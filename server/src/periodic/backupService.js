@@ -20,8 +20,8 @@ const DAY = 86_400_000;
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 const KNOWN_MAX = 200_000;
 const KNOWN_KEEP_MS = 3 * DAY;
-/** 복제 잡 기록 보관 개수(vmclone/store.js HISTORY_MAX · 엣지 보고 slice(-30)) — 이 수가 차 있으면 그보다 앞 실행은 밀려났다. */
-const CLONE_HISTORY_KEEP = 30;
+/** 복제 잡 기록 보관 개수(vmclone/store.js HISTORY_MAX · 엣지 보고 slice(-30)) — 이 수가 차 있으면 그보다 앞 실행은 밀려났다. 세 값이 같음은 시험이 고정한다(반증 9회차 관찰). */
+export const CLONE_HISTORY_KEEP = 30;
 let _busy = false;
 let _last = null;           // { at, ok, reason?, inserted, sealed, resealed, ms, vcs, clones, demo?, droppedDemo? }
 const _known = new Map();   // `${출처}|${product}|${vm}|${endedAt}` → endedAt — 이미 넣은 관측(같은 결과를 틱마다 다시 쓰지 않게 · 재시작하면 비어 OR IGNORE 가 거른다)
@@ -293,7 +293,7 @@ export async function backupFacts(ctx) {
     for (const c of clones || []) {
       if (!c.enabled || !mine(c.demo)) continue;   // 데모 잡 · 모의 실행 줄은 데모 모드에만(같은 잡의 실제 실행 줄은 따로 온다 — cloneSources)
       const x = vcOf(c.vc);
-      if (!x.clone) x.clone = { jobs: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0, unknownJobs: 0, unknown: false };
+      if (!x.clone) x.clone = { jobs: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0, unknownJobs: 0, noRunJobs: 0, unknown: false };
       const f = x.clone;
       f.jobs += 1;
       // 담당 엣지가 지금 보고하지 않은 위임 잡 — 결과 · RPO 를 모른다(만든 시각부터 세어 '7일 넘음' 을 지어내지 않는다 — 엣지 축 E1)
@@ -306,7 +306,8 @@ export async function backupFacts(ctx) {
       //   (그 하한이 7일을 넘을 때만 '7일 넘음' · 아니면 마지막 성공 모름 — 데모 모드의 모의 실행이 실제 기록을 밀어낸 잡이 거짓 '이상' 이 되지 않게).
       //   반증 8회차 R8-1: '지금 결과를 모름' 은 하한과 따로 — 기록이 잘렸는데 이 출처의 실행이 하나도 남지 않은 줄(모의 실행이 실제 기록을 다 밀어냄)만이다.
       //   실행이 남아 있으면 지금 결과는 그 실행이고(30번 연속 실패한 잡 — 실패 중임을 안다) 모르는 것은 마지막 성공뿐이다(법인의 지금 실패를 통째로 빼지 않는다).
-      if (c.full && !runs.length) { f.unknown = true; nowUnknown.add(`${c.vc}|clone`); }
+      //   그 수(noRunJobs)는 항목 글이 '지금 결과 모름' 으로 밝힌다(반증 9회차 — '지금 실패 0' 만 쓰면 모르는 것을 0 으로 읽힌다).
+      if (c.full && !runs.length) { f.noRunJobs += 1; f.unknown = true; nowUnknown.add(`${c.vc}|clone`); }
       if (c.lastOkAt == null && c.full) {
         const floor = ageOf(c.oldestAt);
         if (floor != null && floor > 3 * DAY) f.rpo3 += 1;

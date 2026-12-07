@@ -706,6 +706,51 @@ test('R8 반증 8회차 — 기록이 잘려도 실제 실행이 남은 잡은 �
   } finally { rs.setDataSource('live'); }
 });
 
+test('R9 반증 9회차 — 기록에 셀 실행이 없는 잡(인증 정지 건너뜀 30줄 · 모의 실행만)은 지금 결과 모름 · 항목 글이 그 수를 밝힘 · 채널도 메일과 같은 지금 실패 글 · 기록 보관 개수 세 곳이 같음', async () => {
+  const cs = await import('../src/vmclone/store.js');
+  const SVC = await import('../src/periodic/readers/services.js');
+  const DP = await import('../src/vmclone/dispatch.js');
+  const realNow = Date.now;
+  const now = realNow();
+  const at = (fn, ms) => { Date.now = () => ms; try { return fn(); } finally { Date.now = realNow; } };
+  for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+  const mkJob = (vmId, schedule) => at(() => cs.saveJob({ vcenterId: 'vc-cl', vmId, vmName: vmId, dest: { type: 'datastore', datastoreName: 'ds1' }, schedule }), now - 60 * DAY);
+  // 매시간 잡이 30시간 넘게 vCenter 인증 정지로 건너뜀(runner 가 기록 30줄 안에 쌓는다) — 끝난 실행이 하나도 남지 않음(변이 N02)
+  const jA = mkJob('vm-r9a', { mode: 'interval', hours: 1 });
+  for (let k = 30; k >= 1; k--) cs.recordRun(jA.id, { ok: false, skipped: 'auth-stopped', detail: 'vCenter 인증 정지', historyAt: now - k * H });
+  setPeriodicProvider('backup-observe', async () => ({ at: now, vcs: [] }));
+  rs.setDataSource('live');
+  try {
+    const ctx = () => ({ now, cache: new Map() });
+    const f = await SV.backupFacts(ctx());
+    const cl = f.vcs.get('vc-cl').clone;
+    assert.deepEqual([cl.noRunJobs, cl.unknown, cl.rpoUnknown, cl.fails.length, f.nowUnknown.has('vc-cl|clone')], [1, true, 1, 0, true], JSON.stringify(cl));
+    let row = (await SVC.vmClone(ctx())).rows.find((r) => r.vc === 'vc-cl' || JSON.stringify(r).includes('vc-cl'));
+    assert.ok(row && row.status === 'unknown' && /지금 결과 모름 1\(보관한 최근 기록이 건너뜀 · 모의 실행뿐\)/.test(JSON.stringify(row)), `건너뜀만 30줄 — 확인 불가 · 그 까닭: ${JSON.stringify(row)}`);
+    // 데모 모드 모의 실행이 30일에 걸쳐 기록을 다 채운 매일 잡 — 7일 넘음은 확정(이상)이지만 지금 결과는 모른다는 것도 글에(반증 9회차 확정 1)
+    const jB = mkJob('vm-r9b', { mode: 'daily', time: '01:00' });
+    for (let k = 30; k >= 1; k--) cs.recordRun(jB.id, { ok: true, detail: `mock 복제 완료 — ${k}`, demo: true, historyAt: now - k * DAY });
+    const f2 = await SV.backupFacts(ctx());
+    const c2 = f2.vcs.get('vc-cl').clone;
+    assert.deepEqual([c2.noRunJobs, c2.rpo7, c2.rpoUnknown], [2, 1, 1], JSON.stringify(c2));
+    row = (await SVC.vmClone(ctx())).rows.find((r) => JSON.stringify(r).includes('vc-cl'));
+    assert.ok(row && row.status === 'crit' && /지금 실패 0 · 마지막 성공 7일 넘음 1.*지금 결과 모름 2\(/.test(JSON.stringify(row)), `지금 실패 0 옆에 지금 결과 모름: ${JSON.stringify(row)}`);
+  } finally { rs.setDataSource('live'); for (const jb of cs.listJobs()) cs.deleteJob(jb.id); }
+  // 채널 — 메일과 같은 지금 실패 글(못 읽어 뺀 법인 · 모름 — 반증 9회차 확정 2)
+  const base = await SV.backupSectionFor({ from: dayStartMs(D), to: dayStartMs(D + 1), now: dayStartMs(D + 2), settings: R.settingsOf({}) });
+  const s0 = RD.backupParts(base).summary;
+  const withNow = (failNow, nowPartial) => ({ ...base, summary: { ...s0, total: { ...s0.total, kd: 1 }, failNow, nowPartial } });
+  const part = withNow(1, 1);
+  assert.match(RD.backupChat(part), / · 지금 실패 상태 1대\(법인 1곳은 지금 결과를 못 읽어 뺌\)$/, RD.backupChat(part));
+  assert.ok(RD.backupLine(part).includes(' · 지금 실패 상태 1대(법인 1곳은 지금 결과를 못 읽어 뺌)'), '메일과 같은 글');
+  assert.match(RD.backupChat(withNow(null, 0)), / · 지금 실패 상태 모름\(결과를 읽지 못함\)$/, '모름은 모름으로');
+  assert.ok(!/지금 실패/.test(RD.backupChat(withNow(0, 0))), '0 이고 뺀 법인이 없으면 싣지 않는다(예전대로)');
+  // 기록 보관 개수 — 원장(HISTORY_MAX) · 엣지 보고 정제(slice) · 정기 보고 완결 판정(CLONE_HISTORY_KEEP)이 같은 수(한쪽만 바뀌면 완결 판정이 어긋난다)
+  assert.equal(SV.CLONE_HISTORY_KEEP, cs.HISTORY_MAX);
+  const many = Array.from({ length: cs.HISTORY_MAX + 10 }, (_, i) => ({ at: now - i * H, kind: 'backup', ok: true, detail: '' }));
+  assert.equal(DP.sanitizeReport({ jobs: [{ id: 'x', history: many }] }).jobs[0].history.length, SV.CLONE_HISTORY_KEEP);
+});
+
 test('R6-3 손상된 데모 원장 — 열 때 옮기고 새로 만든다(재시작 전까지 막히지 않음) · 세대가 바뀌면 대상 목록 · 이미 넣음 기억을 버린다 · 손상이 아닌 실패는 시한 뒤 다시 연다', async () => {
   const t = Date.now(); const lrt = t - 2 * H;
   const cap = () => runCaptures({ from: t - 30 * 60_000, to: t, vcs: [(day, at) => veeamVc('vc-us-east', at, [['vm1', 'Failed', lrt]], { demo: true })] });

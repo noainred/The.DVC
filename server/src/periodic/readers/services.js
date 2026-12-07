@@ -132,7 +132,9 @@ export async function vmClone(ctx) {
     if (!c) continue;
     jobs += c.jobs;
     const st = backupJudge({ failNow: c.fails.length, failRepeat: repeatOf(c), rpo7: c.rpo7, rpo3: c.rpo3, unknown: c.unknown });
-    rows.push(vcRow(vc, st, c.fails.length + c.rpo7, `잡 ${n(c.jobs)} · ${backupText(c)}${c.unknownJobs ? ` · 결과 모름 ${n(c.unknownJobs)}(담당 엣지 보고 없음)` : ''}`));
+    // 반증 9회차: 보관한 최근 기록에 셀 실행이 없는 잡(인증 정지 건너뜀 · 데모 모드 모의 실행이 기록을 다 채움)은 지금 결과를 모른다 — '지금 실패 0' 이 그 잡을 0 으로 세지 않았음을 밝힌다
+    rows.push(vcRow(vc, st, c.fails.length + c.rpo7, `잡 ${n(c.jobs)} · ${backupText(c)}${c.unknownJobs ? ` · 결과 모름 ${n(c.unknownJobs)}(담당 엣지 보고 없음)` : ''}`
+      + `${c.noRunJobs ? ` · 지금 결과 모름 ${n(c.noRunJobs)}(보관한 최근 기록이 건너뜀 · 모의 실행뿐)` : ''}`));
   }
   if (!jobs) return { na: true, basis: '켜진 VM 복제 잡이 없습니다' };
   return { rows, basis: `잡 ${n(jobs)}개 · ${rowsBasis(rows)}` };
