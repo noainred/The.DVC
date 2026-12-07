@@ -22,6 +22,8 @@ export const MISSED_TEXT = Object.freeze({
   late: '정한 시각보다 30분 넘게 늦게 확인(몰아서 보내지 않음)',
   clock: '서버 시계가 뒤로 감',
   'busy-restart': '다른 회차가 돌던 중 포탈이 재시작돼 보내지 못함(몰아서 보내지 않음)',
+  'busy-late': '다른 회차가 너무 오래 돌았거나 그 사이 다음 회차가 옴(몰아서 보내지 않음)',
+  'schedule-changed': '다른 회차가 도는 동안 일정을 바꾸거나 꺼서 보내지 않음',
 });
 export const STATE_TEXT = Object.freeze({ sent: '보냄', partial: '일부 보냄', skipped: '생략', failed: '실패', missed: '놓침', aborted: '멈춤' });
 export const STATE_TONE = Object.freeze({ sent: 'var(--green)', partial: 'var(--amber)', skipped: 'var(--amber)', failed: 'var(--red)', missed: 'var(--amber)', aborted: 'var(--amber)' });
