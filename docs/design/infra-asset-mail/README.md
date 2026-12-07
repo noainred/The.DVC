@@ -1,7 +1,7 @@
 # 설계: 법인 인프라 자산 주간 메일
 
 작성 2026-12-07 · 상태 **시안(컨펌 대기 — 구현 전)** · 시안 캔버스: https://claude.ai/artifact/5BhKqQnrtCzQEioFS73KmT
-(아트보드 3장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인명·수치·주소는 가상이고 색은 `web/src/styles.css` `:root` 토큰.)
+(아트보드 4장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인명·수치·주소는 가상이고 색은 `web/src/styles.css` `:root` 토큰.)
 
 ## 1. 요구 (사용자 요청 2026-12-07)
 
@@ -25,8 +25,12 @@
 - ② `Mail.dc.html` — 법인 담당자가 받는 메일 본문(수 6칸 · 지난주와 달라진 것 · 시트 목록 · 못 읽은 자료)
 - ③ `Xlsx.dc.html` — 법인당 엑셀 1개, 시트 7장(요약 · VM · 가상화 호스트 · 베어메탈 · 물리 서버 전체 · IP 스캔 · IP 대장)
 
+- ④ `Columns.dc.html` — 시트별 열 명세(열 · 출처 · 내용 · ‘새로 붙임’ 표시). 근거: VM 은 `vcenter/vmExportCatalog.js` 11묶음, 서버는 `FleetInventory.jsx:169` 7열 +
+  `insights/fleetInventory.js` 행 필드 + `idrac/redfish.js` 인벤토리(bios · idrac · cpu · memory · nics · gpus · psus · 디스크), IP 스캔은 `ipamExport.js:235` 8열, IP 대장은 `ipam/excel.js:36` 9열.
+  하드웨어 열의 정확한 필드 이름(코어 합계 · 최고 링크 속도 등)은 인벤토리 객체에서 유도해야 하며 구현 때 확정한다(시안은 판독 기준).
+
 ## 4. 재사용할 것 · 확인이 남은 것
 
 - 일정·받는 사람 규칙은 `isidu/digestRules.planDigestTick` · `isidu/mailRules.js`(스토리지 사용량 메일 `storage/usageMailRules.js` 와 같은 방식), 발송은 `mail/service.js sendPortalMail`(첨부 지원) + `mail/kinds.js` 에 종류 추가.
 - 확인 남음: IP 스캔 결과는 vCenter 귀속이 없다(`ipamExport.js:236` 주석) — 법인별로 나누는 기준(스캔 대역의 법인 지정)을 구현 전에 확인할 것.
-  IP 대장 시트의 열 이름은 현재 `ipam.xlsx` 에서 그대로 가져온다(시안의 열은 예시). 법인 담당자 주소 등록부는 새로 만든다(`datacenters.json` 에 담당자 필드 없음).
+  IP 대장은 현재 `ipam.xlsx` 의 9열(`ipam/excel.js:36`)에 ‘대역’ 열을 앞에 더해 한 시트로 잇는다. 통합 서버 인벤토리는 범위 계정에 403(`insights.js:174`) — 베어메탈은 귀속이 없으면 ‘미지정’ 이라 법인 파일에 못 넣는다. 법인 담당자 주소 등록부는 새로 만든다(`datacenters.json` 에 담당자 필드 없음).
