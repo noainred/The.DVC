@@ -19,7 +19,9 @@ const HEAD_KV_RE = /^([a-z]{1,12})=([A-Za-z0-9._-]{0,64})$/;
 // 제어 문자(탭 · 줄바꿈 포함)와 유니코드 방향 제어 문자 — 화면에서 글자 순서를 뒤집어 보이게 하는 글자(U+202A~202E · U+2066~2069)도 지운다.
 const CTRL_RE = /[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
 
-export const cleanValue = (s) => String(s ?? '').slice(0, VALUE_MAX_CHARS * 2).replace(CTRL_RE, ' ').replace(/ {2,}/g, ' ').trim().slice(0, VALUE_MAX_CHARS);
+/** 제어 문자를 지우고 max 글자로 — 값(VALUE_MAX_CHARS)과 회차 노트(service/handlers.js RUN_NOTE_MAX — 8회차)가 같은 정제를 쓴다. */
+export const cleanTextMax = (s, max) => String(s ?? '').slice(0, max * 2).replace(CTRL_RE, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
+export const cleanValue = (s) => cleanTextMax(s, VALUE_MAX_CHARS);
 
 /**
  * @param {string} stdout

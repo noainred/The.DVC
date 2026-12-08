@@ -677,6 +677,15 @@ async function executeRun(run, targets, cfg, { now }) {
   }, (vcId) => { broken.add(vcId); }));   // vCenter 하나의 뜻밖의 오류 — 그 vCenter 만 멈추고(다음 회차 앞으로) 다른 vCenter 는 계속
   if (run.halt) throw run.halt;
   state.unfinishedVc = new Set([...unfinished, ...broken]);   // 둘 다 다음 회차에 앞으로
+  return runNote({ run, unfinished, broken, vcNames, now });
+}
+
+/**
+ * 회차 노트(8회차 — 반증 7회차 관찰: 수동 회차에 새 정지 · 두 식힘 · 끊김 · 상한이 겹치면 311자로 서비스의 300자 상한에 끝이 잘림).
+ * 노트를 한 함수로 모아 최악 길이를 시험이 잰다(ossecDbg5R) — 서비스 상한은 handlers.js RUN_NOTE_MAX(최악 길이보다 넉넉히).
+ * @param {{ run: object, unfinished: Set<string>, broken: Set<string>, vcNames: Map<string,string>, now: () => number }} o
+ */
+export function runNote({ run, unfinished, broken, vcNames, now }) {
   const notes = [];
   if (unfinished.size) notes.push(`회차 상한(6시간)에 걸려 vCenter ${unfinished.size}곳의 남은 대상을 시작하지 않았습니다 — 다음 회차에 그 vCenter 부터 돕니다`);
   if (broken.size) notes.push(`뜻밖의 오류로 vCenter ${broken.size}곳의 남은 대상을 돌지 못했습니다(포탈 로그 [ossec]) — 다음 회차에 그 vCenter 부터 돕니다`);

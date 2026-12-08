@@ -14,6 +14,7 @@
  * 시간: 상태 묻기는 50ms(pollMs) · 가짜 게스트 프로세스는 '상태를 몇 번 물으면 끝남' 으로(벽시계가 아니라 사건 수) 끝난다.
  */
 import './_isolateConfig.js';
+import { pamTmpBase } from './_pamTmp.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -389,7 +390,7 @@ test('GA12 내려간 길 — 시한 초과여도 돌고 있는 것을 봤으면(
 
 /* ═════════ R3-5 — faillock(실제 sh) ═════════ */
 function runLinux({ files: fsx = {}, replace = {} } = {}) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg3r-sh-'));
+  const d = fs.mkdtempSync(path.join(pamTmpBase(), 'ossec-dbg3r-sh-'));
   let s = SCR.buildLinuxScript({ nonce: '0123456789abcdef' });
   if (isRoot) s = s.replace('L=/run/portal-ossec.lock', `L=${d}/root-ossec.lock`);
   for (const [from, rel] of Object.entries(replace)) s = s.split(from).join(path.join(d, rel));

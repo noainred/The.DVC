@@ -8,6 +8,7 @@
  *  R3-C 상세 타입 없는 계정 거부(문구만)도 계정 거부로 · R3-D/E faillock 거짓 통과 꼴 · R3-G 살아남은 변이(A7 · A8 · D2).
  */
 import './_isolateConfig.js';
+import { pamTmpBase } from './_pamTmp.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -662,15 +663,15 @@ test('R3-G 서비스 상태 — 실패 뒤 서비스가 답한 오류(answered)�
 
 /* ═════════ R3-D · R3-E — faillock 거짓 통과 꼴(실제 sh) ═════════ */
 let lastStderr = '';
-function runLinux({ files: fsx = {}, dirs = [] } = {}) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg4r-sh-'));
+function runLinux({ files: fsx = {}, dirs = [], shell = ['sh'] } = {}) {
+  const d = fs.mkdtempSync(path.join(pamTmpBase(), 'ossec-dbg4r-sh-'));
   let s = SCR.buildLinuxScript({ nonce: '0123456789abcdef' });
   if (process.getuid?.() === 0) s = s.replace('L=/run/portal-ossec.lock', `L=${d}/root-ossec.lock`);
   s = s.split('/etc/pam.d').join(path.join(d, 'pamd')).split('/etc/security/faillock.conf').join(path.join(d, 'faillock.conf'));
   for (const rel of dirs) fs.mkdirSync(path.join(d, rel), { recursive: true });
   for (const [rel, body] of Object.entries(fsx)) { const f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body.split('@D@').join(d)); }
   const f = path.join(d, 's.sh'); fs.writeFileSync(f, s);
-  const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 120_000 });
+  const r = spawnSync(shell[0], [...shell.slice(1), f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 120_000 });
   fs.rmSync(d, { recursive: true, force: true });
   lastStderr = String(r.stderr || '');
   return r.stdout;
@@ -724,7 +725,7 @@ test('R3-D · R3-E faillock — 파일 하나에만 deny=3(다른 파일은 conf
 });
 
 test('R6-L2 — include 이름을 셸로 넘기기 전에 글자를 본다: 작은따옴표 · $ 가 든 이름은 실행되지 않고 못 읽음', { skip: process.platform !== 'linux' }, () => {
-  const mark = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg4r-mark-'));
+  const mark = fs.mkdtempSync(path.join(pamTmpBase(), 'ossec-dbg4r-mark-'));
   try {
     const target = path.join(mark, 'pwned');
     const evil = `x';touch$` + `{IFS}${target};'`;
@@ -733,4 +734,66 @@ test('R6-L2 — include 이름을 셸로 넘기기 전에 글자를 본다: 작�
     assert.equal(fs.existsSync(target), false, '이름 안의 명령이 실행되지 않는다');
     assert.equal(it.result, 'unread', `${it.result} ${it.observed}`);
   } finally { fs.rmSync(mark, { recursive: true, force: true }); }
+});
+
+/* ═════════ 8회차 R7-L1 — faillock 사슬 걷기의 남은 변이(Q4 · Q12 · Q6 · Q10) ═════════ */
+const SHELLS = [['dash', ['sh']], ['bash --posix', ['bash', '--posix']]];
+const hasBash = spawnSync('bash', ['--version']).status === 0;
+
+test('Q4 — 이름 글자 검사는 앞 · 끝 모두 맞춤: 주입이 앞(끝이 허용 글자) · 가운데 · 끝에 있어도 실행되지 않고 못 읽음(dash · bash --posix)', { skip: process.platform !== 'linux' }, () => {
+  const F = 'auth required pam_faillock.so preauth silent';
+  for (const [label, shell] of SHELLS) {
+    if (shell[0] === 'bash' && !hasBash) continue;
+    const mark = fs.mkdtempSync(path.join(pamTmpBase(), 'ossec-dbg4r-q4-'));
+    try {
+      const M = (k) => path.join(mark, `m-${k}`);
+      const forms = {
+        // 앞에 주입 · 끝은 허용 글자(뒤 맞춤만으로는 걸리지 않는 꼴 — 반증 Q4)
+        head: `x';touch$` + `{IFS}${M('head')};echo$` + `{IFS}'y`,
+        // 가운데(앞 · 끝 모두 허용 글자)
+        mid: `a';touch$` + `{IFS}${M('mid')};'b`,
+        // 끝(끝이 작은따옴표)
+        tail: `x';touch$` + `{IFS}${M('tail')};'`,
+        // 명령 치환 · 백틱(앞뒤 허용 글자)
+        subst: `a$(touch$` + `{IFS}${M('subst')})b`,
+        tick: `a\`touch$` + `{IFS}${M('tick')}\`b`,
+      };
+      for (const [k, name] of Object.entries(forms)) {
+        const it = judge03(runLinux({ shell, files: { 'pamd/sshd': `auth include ${name}\n`, 'pamd/system-auth': `${F} deny=5\n` } }));
+        assert.equal(fs.existsSync(M(k)), false, `${label} · ${k}: 이름 안의 명령이 실행됨`);
+        assert.equal(it.result, 'unread', `${label} · ${k}: ${it.result} ${it.observed}`);
+      }
+    } finally { fs.rmSync(mark, { recursive: true, force: true }); }
+  }
+});
+
+test('Q12 — system() 이 1 이 아닌 실패 값(-1: SIGCHLD 를 무시한 채 bash 가 띄움)을 돌려주면 그 파일은 못 읽음(파일로 보고 읽지 않음)', { skip: process.platform !== 'linux' || !hasBash || spawnSync('python3', ['-V']).status !== 0 }, () => {
+  const F = 'auth required pam_faillock.so preauth silent';
+  const files = { 'pamd/sshd': 'auth substack password-auth\n', 'pamd/password-auth': `${F} deny=5\n`, 'pamd/login': 'auth include system-auth\n', 'pamd/system-auth': `${F} deny=5\n` };
+  const plain = judge03(runLinux({ shell: ['bash', '--posix'], files }));
+  assert.equal(plain.result, 'pass', `보통: ${plain.result} ${plain.observed}`);
+  // SIGCHLD 를 무시(SIG_IGN)로 둔 채 bash 를 띄움 — 무시는 exec 를 넘어 awk 까지 내려가 system() 이 -1(반증 7회차 [2-c] 와 같은 방법 · 관찰: 안전한 쪽 '못 읽음').
+  // (dash 의 trap '' CHLD 뒤 exec 로는 bash 가 무시를 이어받지 않아 이 장면이 생기지 않았다 — 실측)
+  const ign = judge03(runLinux({ shell: ['python3', '-c', 'import signal,os,sys\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\nos.execvp(sys.argv[1], sys.argv[1:])', 'bash', '--posix'], files }));
+  assert.equal(ign.result, 'unread', `SIGCHLD 무시: ${ign.result} ${ign.observed}`);
+});
+
+test('Q6 · Q10 — pa() 는 보통 파일만 읽음(password-auth 가 폴더여도 셸 오류 없음) · 넓은 사슬의 파일 수 상한(64개 통과 · 65개 못 읽음)', { skip: process.platform !== 'linux' }, () => {
+  const F = 'auth required pam_faillock.so preauth silent';
+  // Q6: sshd 없음 · password-auth 가 폴더 — 셸의 'Is a directory' 가 새지 않음 · 로컬(system-auth)만 봄
+  const q6 = judge03(runLinux({ dirs: ['pamd/password-auth'], files: { 'pamd/system-auth': `${F} deny=5\n` } }));
+  assert.equal(lastStderr, '', `stderr: ${lastStderr.slice(0, 200)}`);
+  assert.equal(q6.result, 'pass', `${q6.result} ${q6.observed}`);
+  // sshd · password-auth 둘 다 없음 — pa() 가 없는 파일을 셸 리디렉트로 열지 않는다(셸의 'cannot open' 이 새지 않음 · 반증 6회차 관찰)
+  const q6b = judge03(runLinux({ files: { 'pamd/system-auth': `${F} deny=5\n` } }));
+  assert.equal(lastStderr, '', `stderr: ${lastStderr.slice(0, 200)}`);
+  assert.equal(q6b.result, 'pass', `${q6b.result} ${q6b.observed}`);
+  // Q10: sshd 가 n 개를 include — 잠금은 마지막 파일에만. 걷는 파일 수 = sshd 1 + n · 상한 64
+  const wide = (n) => {
+    const files = { 'pamd/system-auth': `${F} deny=5\n`, 'pamd/sshd': Array.from({ length: n }, (_, i) => `auth include w${i}\n`).join('') };
+    for (let i = 0; i < n; i++) files[`pamd/w${i}`] = i === n - 1 ? `${F} deny=5\n` : 'auth sufficient pam_unix.so\n';
+    return judge03(runLinux({ files }));
+  };
+  assert.equal(wide(63).result, 'pass', '파일 64개(= 상한) — 끝의 잠금까지 읽음');
+  assert.equal(wide(64).result, 'unread', '파일 65개 — 상한에서 못 읽음');
 });

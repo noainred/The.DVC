@@ -56,6 +56,8 @@ class FakeVc {
   constructor(vc) { this.vc = vc; this.held = new Set(); this.alive = false; }
   async login() {
     if (this.vc.loginMs) await sleep(this.vc.loginMs);
+    // 8회차: 차례를 시험이 정한다 — waitFor 가 참이 될 때까지(10초 안) 로그인을 미룬다(계정 문 밖에서 기다리므로 다른 vCenter 를 막지 않음)
+    if (typeof this.vc.waitFor === 'function') for (let i = 0; i < 1000 && !this.vc.waitFor(); i++) await sleep(10);
     vcStat.tries[this.vc.id] = (vcStat.tries[this.vc.id] || 0) + 1;
     const f = vcStat.fail.get(this.vc.id);
     if (f === 'auth') throw Object.assign(new Error('Cannot complete login due to an incorrect user name or password.'), { authFailed: true });
@@ -72,7 +74,7 @@ class FakeVc {
 function harness({ tag, vcs, bad = new Set(), same = true, okMs = 10, badMs = 2, validateMs = 0, onCall = null }) {
   const VCS = vcs.map(([id, n, o]) => ({ id: `${tag}${id}`, host: 'x', n, ...(o || {}) }));
   const vms = []; for (const v of VCS) for (let i = 0; i < v.n; i++) vms.push(vmOf(v.id, `${v.id}-${String(i).padStart(3, '0')}`));
-  const st = { rejBy: {}, okBy: {}, calls: 0, checks: 0, checkDead: 0, rej: 0, active: 0, peakAfter: 0, marked: false };
+  const st = { rejBy: {}, okBy: {}, calls: 0, checks: 0, checkDead: 0, rej: 0, active: 0, peakAfter: 0, marked: false, order: [] };
   const vcOfName = (nm) => nm.slice(0, nm.lastIndexOf('-'));
   const nameOf = (m) => String(m).split(':').pop();
   const deps = {
@@ -87,7 +89,7 @@ function harness({ tag, vcs, bad = new Set(), same = true, okMs = 10, badMs = 2,
       return true;
     },
     async runGuestScript(c, m, cr, text) {
-      const nm = nameOf(m); const vc = vcOfName(nm); st.calls += 1;
+      const nm = nameOf(m); const vc = vcOfName(nm); st.calls += 1; st.order.push(nm);
       if (onCall) await onCall(nm, st);
       st.active += 1; if (st.marked) st.peakAfter = Math.max(st.peakAfter, st.active);
       try {
@@ -101,7 +103,7 @@ function harness({ tag, vcs, bad = new Set(), same = true, okMs = 10, badMs = 2,
   const creds = (vcId) => deps.loadGpuGuestSettings().vcenters[vcId];
   const recOf = (vcId) => gpuAuthGuard.peekAuthStop(guestAccountStopDev(vcId, creds(vcId)));
   const goodIn = (vcId) => vms.filter((v) => v.vcenterId === vcId && !bad.has(v.name)).length;
-  const reset = () => { st.rejBy = {}; st.okBy = {}; st.calls = 0; st.checks = 0; st.checkDead = 0; st.rej = 0; st.peakAfter = 0; st.marked = false; };
+  const reset = () => { st.rejBy = {}; st.okBy = {}; st.calls = 0; st.checks = 0; st.checkDead = 0; st.rej = 0; st.peakAfter = 0; st.marked = false; st.order = []; };
   return { VCS, vms, st, deps, recOf, goodIn, reset, id: (k) => `${tag}${k}` };
 }
 const names = (vcId, idx) => idx.map((i) => `${vcId}-${String(i).padStart(3, '0')}`);
@@ -232,11 +234,17 @@ test('R4-A 문턱 3(vCenter 마다 다른 계정) · 다음 주기는 사유 vc-
 });
 
 test('R4-B 같은 계정 — 멈춘 vCenter 의 정상 VM 1대가 통하는 사이 다른 vCenter 거부로 세대가 바뀌어도 그 vCenter 의 근거 없음 기록은 지워진다', { timeout: 60_000 }, async () => {
-  await setCfg({ conc: 4, enabled: true });
+  await setCfg({ conc: 2, enabled: true });
   gpuAuthGuard._resetForTest();
   const tag = 'r4b-';
-  // C 는 큰 vCenter(거부 VM 이 섞임 · 수동은 다 두드림) · S 는 정상 1대(+ 거부 3대 — 지난 회차 VM 정지 기록)
-  const h = harness({ tag, vcs: [['C', 12], ['S', 4]], bad: new Set([...names(`${tag}C`, [1, 2, 4, 5, 7, 8]), ...names(`${tag}S`, [0, 1, 2])]), okMs: 60, badMs: 5 });
+  /*
+   * 8회차 R7-L2: 차례를 시험이 정한다(예전에는 S 의 정상 VM 과 C 의 다음 대상이 계정 문에 들어가는 차례에 기대 4줄 병렬에서 2~4% 실패 — S 의 셋째 거부가
+   * 정리될 때 정상 VM 이 아직 문 밖이면 S 가 다시 근거 없음으로 멈춤). 이제 S 는 정상 VM 하나뿐(S 에 거부가 없어 회차 안에서 멈출 길이 없음):
+   *   C-000(정상 · 60ms)이 먼저 홀로(첫 성공 전 문 1) → S 는 로그인이 30ms 늦어 C-000 이 도는 동안 문 앞에 섬 → C-000 이 통해 문이 2로 열리면 S-000(300ms)이
+   *   먼저 들어가고 C-001(거부 · 5ms)이 뒤따라 들어가 S-000 이 도는 동안 거부(세대가 바뀜) → S-000 통함은 계정 단위 '통함' 이 아님(R4-B 갈래).
+   */
+  const h = harness({ tag, vcs: [['C', 2], ['S', 1, { loginMs: 30 }]], bad: new Set(names(`${tag}C`, [1])), okMs: 60, badMs: 5,
+    onCall: async (nm) => { if (nm === `${tag}S-000`) await sleep(240); } });
   RUN._setRunnerDepsForTest(h.deps);
   const S = h.id('S');
   const cr = h.deps.loadGpuGuestSettings().vcenters[S];
@@ -245,7 +253,8 @@ test('R4-B 같은 계정 — 멈춘 vCenter 의 정상 VM 1대가 통하는 사�
   const base = Date.now();
   await runOnce({ now: () => base + 40 * T });
   assert.equal(h.st.okBy[S], 1, 'S 의 정상 1대가 통함');
-  assert.ok((h.st.rejBy[h.id('C')] || 0) >= 1, '그 사이 C 의 거부(세대가 바뀜)');
+  assert.equal(h.st.rejBy[h.id('C')], 1, '그 사이 C 의 거부(세대가 바뀜)');
+  assert.deepEqual(h.st.order, [`${tag}C-000`, `${tag}S-000`, `${tag}C-001`], `차례 ${h.st.order.join(',')}`);
   assert.equal(h.recOf(S), null, 'S 의 근거 없음 기록이 지워짐(세대와 무관)');
   // 계정 단위 기록(근거 없음이 아님)은 세대 규칙대로 남는다 — 대조
   gpuAuthGuard._resetForTest();
@@ -306,7 +315,12 @@ test('R4-L6 확인 단계 — vCenter 쪽 거부(InvalidLogin · authFailed 만 
  * 확인 결과에 달림: 통하면 F 전부 · 판정 못 하면 그 회차가 끊겨 F 는 breaker. at — E 의 첫 대상에서 A1~A4 에 할 일(정지 · 위임 · 로그인 실패).
  */
 function relogHarness(tag, at = null) {
-  const h = harness({ tag, vcs: [['A1', 2], ['A2', 2], ['A3', 2], ['A4', 2], ['E', 6], ['F', 5, { loginMs: 250 }]], bad: new Set(names(`${tag}E`, [0, 1, 2])) });
+  // 8회차: 차례를 결정적으로(예전에는 로그인 지연에 기대 — A 가 아직 돌 때 E 의 거부가 끼면 계정 연속 수가 0 으로 돌아가 확인 없이 E 만 근거 없음으로 멈춰
+  // 4줄 병렬에서 드물게 실패): E 는 A1~A4 가 모두 로그아웃한 뒤 · F 는 그 회차의 E 가 끝난(로그아웃 — 거부 셋과 확인 뒤) 뒤에 로그인
+  const h = harness({ tag, vcs: [['A1', 2], ['A2', 2], ['A3', 2], ['A4', 2], ['E', 6], ['F', 5]], bad: new Set(names(`${tag}E`, [0, 1, 2])) });
+  const E = h.VCS.find((v) => v.id === `${tag}E`); const Fv = h.VCS.find((v) => v.id === `${tag}F`);
+  E.waitFor = () => h.VCS.slice(0, 4).every((v) => (vcStat.logouts[v.id] || 0) >= 1);
+  Fv.waitFor = () => (vcStat.logouts[E.id] || 0) > (vcStat.logins[Fv.id] || 0);
   const reg = h.deps.loadVcenterConfig;
   let flip = null;
   h.deps.loadVcenterConfig = () => (flip ? { vcenters: reg().vcenters.map((v) => (v.id.startsWith(`${tag}A`) ? { ...v, ...flip } : v)) } : reg());
@@ -486,6 +500,10 @@ test('R6-L1 — 계정 식힘(판정 못 함 뒤 30분) 안의 수동 회차도 
   h.reset(); await runOnce({ now: () => base + 2 * T });
   assert.equal(h.st.calls, 0, '재시작 뒤 — 시도 0');
   assert.match(await lastNote(), /같은 게스트 계정의 거부로 식히는 중 — 대상 \d+개를 건너뜀 · 약 (28|29)분 뒤부터 다시 시도/, await lastNote());
+  // P1: 식힘 안의 주기 회차는 계정 식힘 건너뜀을 노트에 세지 않는다(통하던 A1~A4 는 기록 없이 계정 식힘만으로 건너뜀 — 이 갈래를 지나는 장면)
+  h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 3 * T });
+  assert.equal(h.st.calls, 0, '주기 — 시도 0');
+  assert.doesNotMatch(await lastNote(), /식히는 중/, await lastNote());
   await setCfg({ conc: 4, enabled: false });
 });
 
@@ -533,5 +551,145 @@ test('R6-L3 — 계정 식힘 노트의 \'약 M분 뒤\' 도 가장 늦게 풀�
   await runOnce({ now: () => base + 20 * T });
   assert.equal(calls, 0);
   assert.match(await lastNote(), /같은 게스트 계정의 거부로 식히는 중 — 대상 16개를 건너뜀 · 약 20분 뒤부터 다시 시도/, await lastNote());
+  await setCfg({ conc: 4, enabled: false });
+});
+
+/* ═════════ 8회차 — 노트 길이(반증 7회차 관찰: 300자 상한에 끝이 잘림) ═════════ */
+test('노트 길이 — 수동 회차에 새 근거 없음 정지 · 계정 식힘 · vCenter 식힘 · 회차 끊김 · 회차 상한(6시간)이 겹쳐도 노트가 잘리지 않는다(실제 회차) · 최악 길이 ≤ 서비스 상한', { timeout: 60_000 }, async (t) => {
+  const { RUN_NOTE_MAX } = await import('../src/ossec/service/handlers.js');
+  await setCfg({ conc: 1, enabled: true });
+  gpuAuthGuard._resetForTest(); resetVc();
+  const tag = 'r8n-';
+  const LONG = (k) => `${k}-${'법인이름이아주긴vCenter'.repeat(4)}`.slice(0, 60);
+  const vcs = [['wA', 3], ['wB', 20, { loginMs: 100 }], ['wC', 3], ['wD', 20, { loginMs: 100 }], ['wE', 5], ['wF', 3], ['wG', 3], ['wH', 80]];   // wB · wD 는 로그인이 늦음 — 같은 계정의 wA · wC 가 먼저 통함
+  const h = harness({ tag, vcs, bad: new Set(names(`${tag}wB`, [0, 1, 2])) });
+  for (const v of h.VCS) v.name = LONG(v.id.slice(tag.length));
+  const acct = { wA: 'x', wB: 'x', wC: 'y', wD: 'y', wE: 'z', wF: 'w', wG: 'w', wH: 'h' };
+  const keyOf = (id) => acct[id.slice(tag.length)];
+  h.deps.loadGpuGuestSettings = () => ({ vcenters: Object.fromEntries(h.VCS.map((v) => [v.id, { username: `scan-${tag}${keyOf(v.id)}`, password: 'pw' }])) });
+  const phase3 = new Set(['wE', 'wF', 'wG', 'wH'].map((k) => `${tag}${k}`));
+  let step = 1;
+  const allVms = h.vms.slice();
+  h.deps.getSnapshot = () => ({ vcenters: h.VCS.map((v) => ({ id: v.id, status: 'ok' })), hosts: [], vms: step >= 3 ? allVms : allVms.filter((v) => !phase3.has(v.vcenterId)) });
+  h.deps.validateGuestCreds = async (c, m, cr) => { h.st.checks += 1; if (cr.username.endsWith('x')) throw new Error('GuestOperationsUnavailable'); return true; };
+  let jump = false; let nowAt = 0;
+  const now = () => (jump ? nowAt + 7 * 60 * T : nowAt);
+  h.deps.runGuestScript = ((orig) => async (c, m, ...a) => { if (String(m).includes(`${tag}wH-`) && vcStat.logouts[`${tag}wB`] && vcStat.logouts[`${tag}wD`]) jump = true; return orig(c, m, ...a); })(h.deps.runGuestScript);
+  RUN._setRunnerDepsForTest(h.deps);
+  const base = Date.now();
+  nowAt = base; await runOnce({ trigger: 'schedule', now });                  // X: wB 첫 셋 거부 · 확인 판정 못 함 → 계정 식힘
+  // wD 는 둘째 회차부터 첫 셋이 거부(Y 는 wC 에서 통함 → 확인 통함 → wD 만 근거 없음 정지)
+  const badSet = new Set([...names(`${tag}wB`, [0, 1, 2]), ...names(`${tag}wD`, [0, 1, 2]), ...names(`${tag}wE`, [0, 1, 2, 3, 4]), ...names(`${tag}wF`, [0, 1, 2]), ...names(`${tag}wG`, [0, 1, 2])]);
+  const orig2 = h.deps.runGuestScript;
+  h.deps.runGuestScript = async (c, m, cr, text) => {
+    const nm = String(m).split(':').pop();
+    if (badSet.has(nm)) { h.st.rej += 1; throw authE(); }
+    return orig2(c, m, cr, text);
+  };
+  step = 2; RUN._setRunnerDepsForTest(h.deps);
+  nowAt = base + 10 * T; await runOnce({ now });
+  step = 3; RUN._setRunnerDepsForTest(h.deps); resetVc();
+  // 고른 대상 수동(전부 고름) — 수동 전체 회차의 '정지 기록 vCenter 를 뒤로' 순서를 쓰지 않아 wB · wD 가 첫 묶음에서 건너뛰어지고, 상한(시계를 7시간 넘김)은
+  // wB · wD 가 끝난(로그아웃) 뒤의 wH 대상에서 걸린다(시계를 7시간 넘김 — 그때 wE · wF · wG 의 거부는 이미 끝남)
+  nowAt = base + 20 * T; jump = false; await runOnce({ now, targetIds: allVms.map((v) => RUN.targetIdOf(v).id) });
+  const note = await lastNote();
+  for (const re of [/점검을 멈춤/, /같은 게스트 계정의 거부로 식히는 중/, /멈춘 지 30분이 안 된 vCenter/, /회차를 끊음\(어디서도 안 통함 1\)/, /회차 상한\(6시간\)/]) assert.match(note, re, note);
+  assert.ok(note.length > 300, `이 장면의 노트 ${note.length}자 — 예전 상한 300 을 넘는다`);
+  assert.ok(note.length <= RUN_NOTE_MAX, `${note.length} ≤ ${RUN_NOTE_MAX}`);
+  assert.ok(note.endsWith(')'), '끝이 잘리지 않음');
+  // 최악 길이(모든 노트 · vCenter 이름 60자 셋 · 수는 7자리) — 회차 끝의 덧붙임(받지 않은 결과 · 뜻밖의 오류)까지
+  const big = 9_999_999;
+  const worst = RUN.runNote({ run: { vcChanged: big, credsUnread: big, vcNoBasis: new Set(['a', 'b', 'c', 'd']), noBasisSkips: big, acctCoolSkips: big, acctCoolUntil: base + 30 * T, coolSkips: big, coolUntil: base + 30 * T, acctCuts: { confirmed: big, unconfirmed: big, nobasis: big } },
+    unfinished: new Set(Array.from({ length: 999 }, (_, i) => `u${i}`)), broken: new Set(Array.from({ length: 999 }, (_, i) => `b${i}`)), vcNames: new Map(['a', 'b', 'c'].map((k) => [k, 'x'.repeat(60)])), now: () => base })
+    + ` · 보안 서비스가 받지 않은 결과 ${big}건(포탈 로그 [ossec]) · 뜻밖의 오류 ${big}건(포탈 로그 [ossec])`;
+  t.diagnostic(`실제 회차 노트 ${note.length}자 · 최악 ${worst.length}자 · 상한 ${RUN_NOTE_MAX}`);
+  assert.ok(worst.length <= RUN_NOTE_MAX, `최악 ${worst.length} ≤ ${RUN_NOTE_MAX}`);
+  await setCfg({ conc: 4, enabled: false });
+});
+
+/* ═════════ 8회차 R7-L1 — 식힘 노트의 남은 변이(P1 · P2 · P6 · P7 · P8 · P9 · P14 · P15) ═════════ */
+/** vCenter 마다 계정을 정하는 틀 — acct(vCenter 짧은 이름 → 계정 글자) · 그 밖은 harness 그대로. */
+function acctHarness({ tag, vcs, acct, bad = new Set(), validate = null }) {
+  const h = harness({ tag, vcs, bad });
+  h.deps.loadGpuGuestSettings = () => ({ vcenters: Object.fromEntries(h.VCS.map((v) => [v.id, { username: `scan-${tag}${acct[v.id.slice(tag.length)]}`, password: 'pw' }])) });
+  if (validate) h.deps.validateGuestCreds = validate;
+  return h;
+}
+const coolNotes = (note) => ({
+  acct: /같은 게스트 계정의 거부로 식히는 중 — 대상 (\d+)개를 건너뜀 · 약 (-?\d+)분 뒤부터 다시 시도/.exec(note)?.slice(1).map(Number) || null,
+  vc: /멈춘 지 30분이 안 된 vCenter 의 대상 (\d+)개를 건너뜀 — 약 (-?\d+)분 뒤부터 다시 시도/.exec(note)?.slice(1).map(Number) || null,
+});
+
+test('P8 · P9 · P7 · P2 · P1 — 두 식힘 노트가 한 회차에: 각자의 대상 수 · 분(올림 · 분 경계 밖) · 끊긴 그 회차엔 식힘 노트 없음 · 주기 회차는 계정 식힘을 세지 않음', { timeout: 60_000 }, async () => {
+  await setCfg({ conc: 1, enabled: true });
+  gpuAuthGuard._resetForTest(); resetVc();
+  const tag = 'r8p-';
+  // 계정 X: XA · XB 전부 거부(어디서도 안 통함 → 둘 이상 합 4 → 계정 끊김 = 계정 식힘) · 계정 Y: YA 정상 · YB 는 둘째 회차부터 첫 셋 거부(Y 는 YA 에서 통함 → YB 만 근거 없음 정지 = vCenter 식힘)
+  const bad = new Set([...names(`${tag}XA`, [0, 1, 2, 3]), ...names(`${tag}XB`, [0, 1, 2, 3])]);
+  const h = acctHarness({ tag, vcs: [['XA', 4], ['XB', 4], ['YA', 3], ['YB', 6, { loginMs: 80 }]], acct: { XA: 'x', XB: 'x', YA: 'y', YB: 'y' }, bad });
+  RUN._setRunnerDepsForTest(h.deps);
+  const base = Date.now();
+  await runOnce({ now: () => base });                       // 수동 — X 가 이 회차에서 끊김
+  const n1 = await lastNote();
+  assert.match(n1, /회차를 끊음\(어디서도 안 통함 1\)/);
+  assert.doesNotMatch(n1, /식히는 중/, 'P2: 이 회차에서 끊긴 대상은 계정 식힘 건너뜀으로 세지 않음');
+  h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 5 * T });   // 주기 — X 는 계정 식힘으로 건너뜀
+  assert.doesNotMatch(await lastNote(), /식히는 중/, 'P1: 주기 회차는 계정 식힘 건너뜀을 노트에 세지 않음');
+  for (const nm of names(`${tag}YB`, [0, 1, 2])) bad.add(nm);
+  RUN._setRunnerDepsForTest(h.deps);
+  h.reset(); await runOnce({ now: () => base + 10 * T });   // 수동 — YB 첫 셋 거부 → YB 만 정지(10분)
+  assert.equal(h.st.rejBy[h.id('YB')], 3);
+  // 20분 30초에 수동(분 경계 밖) — X: 30분 + 기록 ms 까지 남은 9분 30초 남짓 → 올림 10 · YB: 40분까지 19분 30초 → 올림 20
+  h.reset(); await runOnce({ now: () => base + 20 * T + 30_000 });
+  const n3 = coolNotes(await lastNote());
+  assert.deepEqual(n3.acct, [8, 10], `계정 식힘 노트 ${await lastNote()}`);
+  assert.deepEqual(n3.vc, [6, 20], `vCenter 식힘 노트 ${await lastNote()}`);
+  await setCfg({ conc: 4, enabled: false });
+});
+
+test('P14 · P15 — \'가장 늦게 풀리는 것\' 은 건너뛴 차례와 무관(늦게 멈춘 쪽을 먼저 건너뛰어도 · 나중에 건너뛰어도 같은 분)', { timeout: 60_000 }, async () => {
+  await setCfg({ conc: 1, enabled: true });
+  for (const lateFirst of [false, true]) {
+    gpuAuthGuard._resetForTest(); resetVc();
+    const tag = `r8o${lateFirst ? 'l' : 'e'}-`;
+    // vCenter 식힘: B(0분) · C(10분) — 계정 식힘: 계정 P(0분) · Q(10분). 늦게 멈춘 쪽(C · Q)의 로그인을 빠르게/느리게 해 건너뛰는 차례를 뒤집는다
+    const slow = { loginMs: 120 };
+    const bad = new Set([...names(`${tag}B`, [0, 1, 2]), ...names(`${tag}P1`, [0, 1]), ...names(`${tag}P2`, [0, 1])]);
+    const h = acctHarness({ tag, acct: { B: 'b', C: 'c', P1: 'p', P2: 'p', Q1: 'q', Q2: 'q' }, bad,
+      vcs: [['B', 6, lateFirst ? slow : {}], ['C', 6, lateFirst ? {} : slow], ['P1', 2, lateFirst ? slow : {}], ['P2', 2, lateFirst ? slow : {}], ['Q1', 2, lateFirst ? {} : slow], ['Q2', 2, lateFirst ? {} : slow]] });
+    RUN._setRunnerDepsForTest(h.deps);
+    const base = Date.now();
+    await runOnce({ trigger: 'schedule', now: () => base });              // B 정지 · P 끊김(0분) · C · Q 는 통함
+    for (const nm of [...names(`${tag}C`, [0, 1, 2]), ...names(`${tag}Q1`, [0, 1]), ...names(`${tag}Q2`, [0, 1])]) bad.add(nm);
+    RUN._setRunnerDepsForTest(h.deps);
+    h.reset(); await runOnce({ now: () => base + 10 * T });              // C 정지 · Q 끊김(10분)
+    h.reset(); await runOnce({ now: () => base + 20 * T + 30_000 });     // 20분 30초 — 가장 늦은 것(C · Q 40분)까지 19분 30초 → 20
+    const n = coolNotes(await lastNote());
+    assert.equal(n.vc?.[1], 20, `${lateFirst ? '늦게 멈춘 쪽 먼저' : '늦게 멈춘 쪽 나중'} — vCenter 식힘 ${await lastNote()}`);
+    assert.equal(n.acct?.[1], 20, `${lateFirst ? '늦게 멈춘 쪽 먼저' : '늦게 멈춘 쪽 나중'} — 계정 식힘 ${await lastNote()}`);
+  }
+  await setCfg({ conc: 4, enabled: false });
+});
+
+test('P6 — 식힘이 회차 도중에 끝나도 노트의 분은 아래 끝 1(0 · 음수가 아님)', { timeout: 60_000 }, async () => {
+  await setCfg({ conc: 1, enabled: true });
+  gpuAuthGuard._resetForTest(); resetVc();
+  const tag = 'r8z-';
+  // X: 전부 거부 → 끊김(0분) · S: 다른 계정의 느린 대상 하나(회차를 6초 끌어 노트를 만들 때 식힘 끝을 넘기게)
+  const bad = new Set([...names(`${tag}XA`, [0, 1, 2]), ...names(`${tag}XB`, [0, 1, 2])]);
+  const h = acctHarness({ tag, vcs: [['XA', 3], ['XB', 3], ['S', 1]], acct: { XA: 'x', XB: 'x', S: 's' }, bad });
+  let slowS = false;
+  h.deps.runGuestScript = ((orig) => async (c, m, ...a) => { if (slowS && String(m).includes(`${tag}S-000`)) await sleep(6000); return orig(c, m, ...a); })(h.deps.runGuestScript);
+  RUN._setRunnerDepsForTest(h.deps);
+  const base = Date.now();
+  await runOnce({ trigger: 'schedule', now: () => base });
+  assert.match(await lastNote(), /회차를 끊음/);
+  slowS = true;
+  // 시계는 실제로 흐른다: 식힘 끝 3초 전에 시작 → 건너뛰기는 처음 1초 안 · 노트는 6초 뒤(끝을 넘김)
+  const t0 = Date.now();
+  h.reset(); await runOnce({ now: () => base + 30 * T - 3000 + (Date.now() - t0) });
+  const n = coolNotes(await lastNote());
+  assert.ok(n.acct, `계정 식힘으로 건너뜀(시작이 늦어 식힘이 이미 끝났으면 이 시험은 틀린 까닭으로 실패) — ${await lastNote()}`);
+  assert.equal(n.acct[1], 1, `아래 끝 1 — ${await lastNote()}`);
   await setCfg({ conc: 4, enabled: false });
 });

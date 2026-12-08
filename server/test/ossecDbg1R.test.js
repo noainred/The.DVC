@@ -19,6 +19,7 @@
  *  R16 514/tcp 를 rsyslogd · syslog-ng 가 듣고 있으면 r-서비스로 세지 않는다(실제 sh · 가짜 ss).
  */
 import './_isolateConfig.js';
+import { pamTmpBase } from './_pamTmp.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -81,7 +82,7 @@ const call = async (u, method, p, body) => {
 /* ── 셸 스크립트 하네스 — 대상 파일 경로 · PATH 를 시험 폴더로 바꾼 사본을 실제 sh 로 돌린다 ───────────── */
 const NONCE = '0123456789abcdef';
 function runLinux({ files = {}, bin = {}, replace = {} } = {}) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg1r-'));
+  const d = fs.mkdtempSync(path.join(pamTmpBase(), 'ossec-dbg1r-'));
   let s = SCR.buildLinuxScript({ nonce: NONCE });
   if (process.getuid?.() === 0) s = s.replace('L=/run/portal-ossec.lock', `L=${d}/root-ossec.lock`);
   const fb = path.join(d, 'bin'); fs.mkdirSync(fb);

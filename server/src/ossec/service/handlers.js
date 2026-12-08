@@ -9,7 +9,7 @@
  * 범위: 포탈이 사용자의 범위(scope.vcenters — null 이면 전체)와 관리자 판본 여부(detail)를 붙여 묻는다. 이 서비스는 그 범위로
  * 자르고, detail 이 아니면 대상 이름이 든 목록을 내지 않는다(결정 3 — 이름 · 읽은 값은 관리자만).
  */
-import { parseOutput, classifyNoOutput, runAsAdmin, cleanValue } from '../parse.js';
+import { parseOutput, classifyNoOutput, runAsAdmin, cleanValue, cleanTextMax } from '../parse.js';
 import { judgeTarget, summarize, applyExceptions, rejudgeLifecycle, LIFE_CHECKS, SCORE_MIN_RATIO } from '../judge.js';
 import { CHECKS, checkById, AREAS } from '../catalog.js';
 import { normalizeConfig, applyConfigOp, configScopeOf, TARGET_ID_RE, VC_ID_RE, MAX_DAYS, LIMITS } from '../config.js';
@@ -25,6 +25,12 @@ const TARGETS_PAGE_MAX = 500;   // 대상별 목록 한 쪽 상한
 /** 화면이 글로 쓰는 상수 — 화면에 숫자를 박지 않는다(루트 CLAUDE.md · 5축 4-3). */
 const LIMITS_VIEW = Object.freeze({ checks: CHECKS.length, scoreMinRatio: SCORE_MIN_RATIO, targetsPageMax: TARGETS_PAGE_MAX, failingMax: FAILING_MAX, maxDays: MAX_DAYS, reasonMax: LIMITS.reason });
 export const TRIGGERS = Object.freeze(['manual', 'schedule']);
+/**
+ * 회차 노트 상한(글자) — 8회차: 300 → 1000. 반증 7회차 관찰(수동 회차에 새 정지 · 두 식힘 · 끊김 · 상한이 겹치면 311자 · 끝의 '회차를 끊음(…)' 이 잘림)을
+ * 실제 회차로 재 보니 이름이 긴 vCenter 둘이면 그보다 길었다(ossecDbg5R '노트 길이'). 노트는 포탈 실행기가 만드는 글이고 최악 길이(모든 노트 · 이름 60자 셋 ·
+ * 수 7자리 · 끝의 덧붙임)를 시험이 runner.runNote 로 재어 이 상한 안임을 고정한다 — 잘라서 조용히 잃지 않게.
+ */
+export const RUN_NOTE_MAX = 1000;
 /** 포탈 쪽 실행기가 보내는 실패 코드 → 화면 글. 모르는 코드는 '실행 실패'. */
 export const FAILURE_TEXT = Object.freeze({
   'no-creds': '게스트 계정 없음',
@@ -330,7 +336,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       return { ok: true };
     }
     if (a.phase === 'end') {
-      st.runEnd.run(now(), Number.isSafeInteger(a.done) ? a.done : 0, cleanValue(a.note).slice(0, 300), id);
+      st.runEnd.run(now(), Number.isSafeInteger(a.done) ? a.done : 0, cleanTextMax(a.note, RUN_NOTE_MAX), id);
       bump();
       const r = st.runOne.get(id);
       return r ? runView(r) : null;

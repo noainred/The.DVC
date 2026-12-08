@@ -17,6 +17,7 @@
  * 느린 기계에서도 깨지지 않는다. 붙잡는 동안 허용보다 많이 들어오면 그 순간 놓는다).
  */
 import './_isolateConfig.js';
+import { pamTmpBase } from './_pamTmp.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -803,7 +804,7 @@ test('N7 · N8 vCLS 판정 — 소문자 접두는 시스템 · 앞에 다른 �
 
 /* ═════════ L3 — faillock.conf 해석(실제 sh) ═════════ */
 function runLinux({ files = {}, bin = {}, replace = {}, pathOnly = false } = {}) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg2r-sh-'));
+  const d = fs.mkdtempSync(path.join(pamTmpBase(), 'ossec-dbg2r-sh-'));
   let s = SCR.buildLinuxScript({ nonce: '0123456789abcdef' });
   if (isRoot) s = s.replace('L=/run/portal-ossec.lock', `L=${d}/root-ossec.lock`);
   const fb = path.join(d, 'bin'); fs.mkdirSync(fb);
