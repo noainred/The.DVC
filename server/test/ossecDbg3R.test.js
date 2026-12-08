@@ -151,10 +151,13 @@ test('R3-1 계정이 회차 도중 거부되기 시작하면 — 계정이 실�
     console.log(`[R3-1 동시 ${conc}] ${JSON.stringify(R31[R31.length - 1])}`);
     // 상한: 던진 대상(그 순간 자리에 있던 대상 — 대상마다 거부 호출 1번)은 max(3, 동시 수) · 그와 별도로 이미 끝나 자리를 비운 대상의 정리 호출(기다리지 않는다 — 대상마다 최대 1번)이 동시 수까지
     assert.ok(counts.threwAuth <= Math.max(3, conc), `동시 ${conc}: 던진 대상 ${counts.threwAuth}(상한 ${Math.max(3, conc)}) · ${JSON.stringify(st.byCall)}`);
-    assert.ok(before <= Math.max(3, conc) + conc, `동시 ${conc}: 계정이 받은 거부 호출 ${before}번 · ${JSON.stringify(st.byCall)}`);
-    // 거부 호출은 '던진 대상마다 1번' + '이미 끝난 대상의 정리 호출 1번'(정리는 차례로 · 거부면 나머지를 보내지 않는다) 뿐
+    // 4회차 R3-B: 연속 3에 닿으면 통했던 VM 으로 확인(ValidateCredentialsInGuest — 거부면 1번 · 판정 못 하면 2곳까지)
+    const confirmRej = st.byCall.ValidateCredentialsInGuest || 0;
+    assert.ok(confirmRej <= 2, `확인 거부 ${confirmRej}`);
+    assert.ok(before <= Math.max(3, conc) + conc + 2, `동시 ${conc}: 계정이 받은 거부 호출 ${before}번 · ${JSON.stringify(st.byCall)}`);
+    // 거부 호출은 '던진 대상마다 1번' + '이미 끝난 대상의 정리 호출 1번'(정리는 차례로 · 거부면 나머지를 보내지 않는다) + 확인 뿐
     const cleanupRej = (st.byCall.DeleteFileInGuest || 0) + (st.byCall.DeleteDirectoryInGuest || 0);
-    assert.equal(before, counts.threwAuth + cleanupRej, `거부 호출 = 던진 대상 ${counts.threwAuth} + 정리 ${cleanupRej}: ${JSON.stringify(st.byCall)}`);
+    assert.equal(before, counts.threwAuth + cleanupRej + confirmRej, `거부 호출 = 던진 대상 ${counts.threwAuth} + 정리 ${cleanupRej} + 확인 ${confirmRej}: ${JSON.stringify(st.byCall)}`);
     assert.ok(recs >= 1, '계정 정지 기록이 남는다(거부가 시작된 뒤 돌아온 성공이 지우지 않는다)');
     assert.equal(counts.calls - c0, 0, '바로 이은 수동 회차는 그 계정으로 시도하지 않는다');
     assert.equal(st.rejected - before, 0);
@@ -174,9 +177,9 @@ test('R3-1 암호를 바꾸고 포탈 설정도 고친 경우(rotate) — 옛 �
   const rs = reasonsOf(await rowsNamed(tag));
   R31.push({ conc: 4, mode: 'rotate', rejected: st.rejected, byCall: st.byCall, results: rs });
   console.log(`[R3-1 rotate 동시 4] ${JSON.stringify(R31[R31.length - 1])}`);
-  assert.ok(st.rejected <= 4, `옛 암호 거부 호출 ${st.rejected}번 ≤ 동시 4`);
+  assert.ok(st.rejected <= 4 + 2, `옛 암호 거부 호출 ${st.rejected}번 ≤ 동시 4 + 확인 2`);
   assert.equal((rs.ok || 0) + (rs[FAILURE_TEXT['guest-auth']] || 0), 32, JSON.stringify(rs));
-  assert.equal(rs[FAILURE_TEXT['guest-auth']] || 0, st.rejected, '거부 하나가 대상 하나');
+  assert.equal(rs[FAILURE_TEXT['guest-auth']] || 0, st.rejected - (st.byCall.ValidateCredentialsInGuest || 0), '거부 하나가 대상 하나(확인 호출은 대상이 아니다)');
 });
 
 test('R3-1 runGuestScript 단독 — 상태 묻기 · 받기에서 계정 거부면 그 자리에서 멈추고(authFailed · guestAuth) 그 뒤 어떤 호출도 보내지 않는다', async () => {
@@ -227,6 +230,7 @@ test('R3-1 세대 — 계정이 거부되기 시작한 뒤(차단기가 끊긴 �
   const authE = () => Object.assign(new Error('게스트 로그인 실패: InvalidGuestLogin'), { authFailed: true, guestAuth: true });
   RUN._setRunnerDepsForTest(baseDeps({
     loadVcenterConfig: () => ({ vcenters: VCS }), getSnapshot: () => SNAP, loadGpuGuestSettings: () => ({ vcenters: { [VCS[0].id]: { username: 'svc-gen', password: 'old' } } }),
+    async validateGuestCreds() { throw authE(); },   // 4회차: 연속 3 뒤 통했던 VM 으로 확인 — 잠긴 계정이라 거부
     async runGuestScript(c, m, cr, text) {
       calls += 1; const me = calls;
       if (me === 1) return { ok: true, ended: true, exitCode: 0, stdout: okOut(nonceOf(text)), stderr: '' };   // 문을 연다

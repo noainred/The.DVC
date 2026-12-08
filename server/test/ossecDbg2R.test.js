@@ -716,7 +716,8 @@ test('M4 같은 계정의 다른 표기(CORP\\svc · corp\\svc · svc@corp.local
     RUN._setRunnerDepsForTest(baseDeps({ loadVcenterConfig: () => ({ vcenters: VCS }), getSnapshot: () => SNAP, loadGpuGuestSettings: () => credSet(VCS, (i) => names[i], 'pw'),
       runGuestScript: (c, m, cr, ...a) => { sent.add(cr.username); return g.runGuestScript(c, m, cr, ...a); } }));
     await withTimeout(manualRun(), 60_000, 'M4');
-    assert.ok(g.st.rejects <= 3, `세 표기 · 같은 암호 — 한 회차 거부 ${g.st.rejects}번(반증 재현 9번)`);
+    // 4회차 R3-B: 어디서도 통하지 않은 계정은 서로 다른 vCenter 에서 거부 합 4(= 3 + 1)에 끊긴다(acctGate) — 표기가 셋이어도 한 계정
+    assert.ok(g.st.rejects <= 4, `세 표기 · 같은 암호 — 한 회차 거부 ${g.st.rejects}번(반증 재현 9번)`);
     for (const u of sent) assert.ok(names.includes(u), `게스트에는 원래 표기로 보낸다: ${u}`);
   }
   {
@@ -756,19 +757,28 @@ test('N10 · N1 · N2 식힘 — 29분 59초는 식힘 · 30분 1초는 아님 �
   const deps = (vcs, snapVms) => baseDeps({ loadVcenterConfig: () => ({ vcenters: vcs }), getSnapshot: () => ({ vcenters: vcs.map((v) => ({ id: v.id, status: 'ok' })), hosts: [], vms: snapVms }),
     loadGpuGuestSettings: () => ({ vcenters: Object.fromEntries(vcs.map((v) => [v.id, { username: 'scan', password: 'bad' }])) }),
     async runGuestScript() { tries += 1; throw authErr(); } });
-  // vcN1 에서 끊김(디스크에 acct|vcN1|scan)
-  RUN._setRunnerDepsForTest(deps(VCS, vmsOf('vcN1', 'n-a-')));
+  // 계정 전체 끊김 — vcN1 · vcN3 둘 다 거부(어디서도 통하지 않음 → 합 4 에서 끊김 · 두 vCenter 에 계정 정지 기록 — 4회차 R3-B)
+  const VCS3 = [...VCS, { id: 'vcN3', host: 'c' }];
+  RUN._setRunnerDepsForTest(deps(VCS3, [...vmsOf('vcN1', 'n-a-'), ...vmsOf('vcN3', 'n-a-')]));
   await manualRun();
-  assert.equal(tries, 3);
+  assert.equal(tries, 4);
   const at = gpuAuthGuard.peekAuthStop({ id: 'acct|vcN1|scan', username: 'scan', password: 'bad' })?.at;
   assert.ok(Number.isFinite(at));
   // 재시작 흉내 · vcN2 의 대상만 도는 회차 — 등록부 전체(vcN1 포함)의 기록을 본다(N1)
   for (const [off, want] of [[30 * 60_000 - 1000, 0], [30 * 60_000 + 1000, 1]]) {
-    RUN._setRunnerDepsForTest(deps(VCS, vmsOf('vcN2', `n-b${off}-`))); tries = 0;
+    RUN._setRunnerDepsForTest(deps(VCS3, vmsOf('vcN2', `n-b${off}-`))); tries = 0;
     await manualRun({ now: () => at + off });
     if (want === 0) assert.equal(tries, 0, `끊긴 뒤 ${off / 1000}초 — 식힘(다른 vCenter 에서 끊긴 것도)`);
     else assert.ok(tries >= 1, `끊긴 뒤 ${off / 1000}초 — 식힘이 끝났다`);
   }
+  // 대조(4회차 R3-B): vCenter 하나에서만 '근거 없음' 으로 멈춘 것은 그 vCenter 만의 일 — 다른 vCenter 는 식히지 않는다
+  gpuAuthGuard._resetForTest();
+  RUN._setRunnerDepsForTest(deps(VCS3, vmsOf('vcN1', 'n-x-'))); tries = 0;
+  await manualRun();
+  assert.equal(tries, 3, 'vCenter 하나 — 근거 없음 정지는 3번');
+  RUN._setRunnerDepsForTest(deps(VCS3, vmsOf('vcN2', 'n-y-'))); tries = 0;
+  await manualRun();
+  assert.ok(tries >= 1, '다른 vCenter 는 그 정지로 막지 않는다');
   // N2: 정지 기록 파일을 못 읽는 동안의 '모름' 은 끊김이 아니다 — 식힘으로 막지 않는다
   gpuAuthGuard._resetForTest();
   const FILE = gpuAuthGuard._fileForTest();

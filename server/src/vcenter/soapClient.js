@@ -183,7 +183,15 @@ const PERF_RETENTION_CACHE = new Map();
 export const PERF_RETENTION_DEFAULT = Object.freeze({ realtime: 3600, day: 86400, week: 604800, month: 2592000, year: 31536000 });
 const PERF_COUNTER_TTL_MS = Math.max(60_000, envPositive(process.env.PERF_COUNTER_TTL_MS, 6 * 3_600_000));
 
+/**
+ * 4회차 R3-A: 로그아웃이 기다리는 뒷일(holdLogout)의 상한 — 뒷일이 걸려도 로그아웃(세션 정리)이 무한정 밀리지 않게.
+ * 뒷일은 게스트 정리(지우기 사슬 — 호출 한두 번) 같은 짧은 것이다. 800ms 법인에서 지우기 셋이 약 2.4초 · 건별 시한은 호출하는 쪽이 정한다.
+ */
+export const LOGOUT_HOLD_MAX_MS = 15_000;
+
 export class VimSoapClient {
+  /** 로그아웃 전에 끝내야 하는 뒷일(프라미스) — 끝난 것은 스스로 빠진다(세션을 오래 쥐어도 쌓이지 않는다). */
+  #held = new Set();
   /**
    * @param {object} vc
    * @param {{signal?: AbortSignal}} [opts] signal — 호출자의 데드라인(v2.590 — 감사 F7). 만료되면 **진행 중인
@@ -284,7 +292,37 @@ export class VimSoapClient {
     );
   }
 
-  async logout({ timeoutMs = null } = {}) {
+  /**
+   * 4회차 R3-A: 이 세션으로 보내는 **뒷일**을 맡긴다 — `logout()` 은 Logout 을 보내기 전에 맡은 뒷일이 끝나기를 기다린다(LOGOUT_HOLD_MAX_MS 까지 ·
+   * 기다리는 사이 새로 맡은 것도 포함). 기다리지 않는 정리 호출(게스트 지우기 사슬)이 로그아웃 뒤에 도착해 조용히 실패하고 게스트에 파일이 남던 것
+   * (OS 보안 점검 Linux 63대 중 22대 · GPU 수집 주기마다 .err) — 호출처마다 기다리게 하지 않고 세션이 자기 뒷일을 끝내고 닫는다.
+   * 맡긴 프라미스의 결과 · 오류는 바꾸지 않는다(그대로 돌려준다 · 이쪽에서는 삼킨다).
+   * @template T @param {Promise<T>} p @returns {Promise<T>}
+   */
+  holdLogout(p) {
+    if (!p || typeof p.then !== 'function') return p;
+    const h = Promise.resolve(p).then(() => {}, () => {});
+    this.#held.add(h);
+    h.then(() => this.#held.delete(h));
+    return p;
+  }
+  /** 맡은 뒷일 수(시험 · 진단). */
+  heldCount() { return this.#held.size; }
+  async #drainHeld(maxMs) {
+    const until = Date.now() + Math.max(0, maxMs);
+    while (this.#held.size) {
+      const left = until - Date.now();
+      if (left <= 0) return false;
+      let t = null;
+      const timer = new Promise((r) => { t = setTimeout(r, left); });
+      try { await Promise.race([Promise.allSettled([...this.#held]), timer]); } finally { clearTimeout(t); }
+    }
+    return true;
+  }
+
+  async logout({ timeoutMs = null, holdMaxMs = LOGOUT_HOLD_MAX_MS } = {}) {
+    // 맡은 뒷일이 먼저(R3-A) — 세션이 없어도(로그인 실패) 기다릴 것은 없다: 뒷일은 세션이 있을 때만 생긴다
+    if (this.#held.size) await this.#drainHeld(holdMaxMs);
     if (!this.sc?.sessionManager) return;
     try {
       // 데드라인으로 끊긴 뒤에도 세션은 정리한다(외부 신호 무시 · 건별 시한만, v2.590) — 남기면 세션 수를 먹는다.

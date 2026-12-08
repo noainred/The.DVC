@@ -38,11 +38,12 @@
 - `chown -R` 은 `vp_chown_retry`(사라진 파일 하나로 설치가 끝나지 않게 · 남은 것은 find 로 판정 · 확인 불가면 멈춤).
 
 ## 대상에 보내는 것 · 받는 것
-- 실행기: vCenter 끼리 병렬(VC_PARALLEL 4) · 상한에 걸린 vCenter 를 다음 회차 앞에 · 서비스가 받지 않은 결과는 따로 세어 회차 기록에.
-- **계정 문은 세는 문**: 같은 계정(키 `acctKeyOf` — `acctKeyUser` 소문자 · 도메인 표기 제거 + 암호)은 모든 vCenter 를 통틀어 첫 성공 전 · 거부 뒤 1, 그 밖에는 `cfg.concurrency` 까지(FIFO) ·
-  **게스트 호출은 계정 거부면 그 자리에서 멈추고 던진다**(삼키면 대상마다 시한까지 1초마다 다시 로그온 — 동시 4 에 256번) · 그 뒤 정리 호출도 안 보냄 · 거부 호출 ≈ max(3, 동시 수) ·
-  거부 뒤에 돌아온 '통함' 은 계정 단위 기록을 지우지 않음(`rejGen`) · 차단기도 같은 키 · 디스크 정지 기록 · 게스트에 보내는 계정은 원래 표기 ·
-  자리를 얻은 뒤 회차 상한 · 멈춤 · VM 정지 · 차단기 · 식힘을 다시 본다 · 30분 식힘은 디스크의 계정 정지 기록도 본다(`diskTripAt` — 재시작 뒤에도).
+- 실행기: vCenter 끼리 병렬(VC_PARALLEL 4) · 순서 `orderVcenters`(수동 전체는 계정 정지 기록 vCenter 뒤 → 상한 걸린 곳 앞) · 서비스가 안 받은 결과는 회차 기록.
+- **계정 상태 기계**(`acctGate.js` 머리말의 표): 계정 문은 세는 문(키 `acctKeyOf` · vCenter 통틀어 첫 성공 전 · 거부 뒤 1, 그 밖 `cfg.concurrency` · FIFO) ·
+  게스트 호출은 계정 거부면 그 자리에서 멈춤(정리도 안 보냄) · 연속 3 → 이 회차에 통한 VM 으로 `ValidateCredentialsInGuest`(2곳까지) 확인 뒤 끊음 ·
+  그 vCenter 에서 통한 적 없이 3 → 그곳만 정지 · 정지 · 확인은 안에 딴 대상이 없을 때만(아니면 `end` 로 미룸) · 어디서도 안 통하면 vCenter 둘 이상 합 4 → 끊음 ·
+  거부 뒤 '통함' 은 계정 기록 안 지움(`rejGen`) · 확인은 건별 시한 · 수동 전체는 VM 정지 대상을 맨 뒤 · vCenter 안은 섞음 ·
+  30분 식힘은 디스크 기록도(vCenter 만 정지는 아님).
 - 회차 도중 다시 읽기: 등록부는 vCenter 시작 때(없음 · 끔 · 위임 · 점검중이면 로그인 · 결과 없음 — `vcChanged`) · 게스트 계정 설정은 vCenter 시작 · 거부 · `GSET_REFRESH_MS` 마다(`credsNow`) ·
   못 읽으면 '계정 없음' 을 넣지 않음(`credsUnread`).
 - 시작하지 못함(begin 전): `registry-unreadable` · `creds-unreadable`(데모 제외) · `no-targets`(회차를 만들지 않음 — 범위 알림은 보냄 · 주기는 슬롯마다 한 번 `presenceSlot`).
@@ -50,11 +51,11 @@
 - 주기: 켠 시각 뒤의 슬롯만 · 놓친 슬롯은 3시간(CATCHUP_MS) 안 · 슬롯은 포탈 시각(`util/dayKey.js DAY_OFFSET_MIN`).
 - id: vCenter id 는 등록부와 같은 규칙(`VC_ID_RE` — 1~128자 · 제어 문자만 거부) · 대상 id `vm|<idPart(vCenter id)>|<instanceUuid>`(안전 글자 밖 %XX · 짝 없는 대리 문자 %uXXXX).
 - 게스트 출력(`gpu/guestops.js`): /tmp 에 직접 두지 않고 전용 폴더에 — 이름이 명령줄에 보이기 **전에** `MakeDirectoryInGuest` 로 만들고 실행 줄은 확인만(`linuxRunLine` — 진짜 폴더 · 링크 아님 · 우리 소유 · chmod 700) ·
-  안 되면 '있으면 우리 것인지 확인 · 없으면 `mkdir -m 700`'(`outDirFallback`) · 113 이면 읽지 않음 — 실행기만 결과(`out-blocked`)로 받고 다른 호출처에는 던진다(`blockedAsResult`) · 우리 것이 확인된 폴더만 지움.
+  안 되면 '있으면 우리 것인지 확인 · 없으면 `mkdir -m 700`'(`outDirFallback`) · 113 이면 읽지 않음 — 실행기만 결과(`out-blocked`) · 다른 호출처는 던짐(`blockedAsResult`) · 우리 것이 확인된 폴더만 지움(정리는 로그아웃 전 — `holdLogout`).
   옛 `set -C` 는 FIFO 를 막지 못했다(위조 통과 재현). `MakeDirectoryInGuest` · Windows 줄(`/s /c "…"`)은 실기 미검증.
 - 스크립트(`script.js`)는 고정 — 끼우는 값은 회차 표지 하나 · 읽기 전용 · 파일 본문 · 암호 해시 · 키를 내보내지 않음 · 줄마다 `timeout 20` · 잠금은 남이 먼저 못 만드는 곳에만(root /run · 자기 HOME) ·
   rpm 은 끝났을 때만 · 포트 칸은 '-' 로 늘 · POSIX sh · ASCII · os-release 를 source 하지 않음. /etc/shadow 빈 줄은 계정 아님 ·
-  faillock.conf 는 등호 없는 꼴 · 꼬리 주석 · CR 을 받고 수로 읽히는 마지막 줄을 쓴다(pam 처럼) · 수가 없거나 PAM 줄의 `conf=` 면 못 읽음 · rsyslogd · syslog-ng 가 듣는 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 리터럴 안에 `[/]` 금지.
+  faillock: PAM `#` 뒤 버림 · 파일끼리 다르면 느슨한 쪽(deny 없으면 conf 값) · conf 는 수로 읽히는 마지막 줄 · 수 뒤 글 · 다른 `conf=` 면 못 읽음 · rsyslogd · syslog-ng 가 듣는 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 리터럴 안에 `[/]` 금지.
   Windows: .bat 이 `.ps1` 을 `-ExecutionPolicy Bypass` 로(그룹 정책이 막으면 '실행 정책' 못 읽음) · PowerShell 도우미 이름은 `Ossec` 접두(별칭이 함수보다 앞선다 — `RV` 가 `rv` 에 가려졌다).
 - 해석(`parse.js`): 머리(`OSSEC1 H nonce=…`) 이후만 · nonce · OS 가 다르면 버림 · 상한(64000자 · 줄 700 · 600줄 · 값 300) · 같은 칸 두 번이면 첫 값 · 줄 머리 BOM 제거.
 - 판정(`judge.js`): 못 읽음은 0 점이 아니다(정수 `/^-?\d{1,15}$/` · 해석 못 하는 값은 못 읽음 · 음수가 못 읽음인 것은 잠금 횟수(L-AC-03 · W-AC-03)뿐 — 다른 항목은 제 규칙대로(통과는 없음) · 판정 / 해당 < 2/3 또는 판정 0건이면 판정 부족 ·

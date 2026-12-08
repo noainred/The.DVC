@@ -56,11 +56,14 @@ function cleanGuestError(msg) {
  * **fault 타입으로 판정한다**(soapClient 가 `err.fault` 로 싣는다). 문구(faultstring)는 로캘·버전마다 달라
  * 보조로만 본다. ⚠ `cleanGuestError` 의 넓은 `authentication` 정규식을 여기 쓰지 말 것 — 요약용이다.
  */
+// 4회차 R3-C: 상세 타입(xsi:type)이 없는 응답(문구만)의 계정 거부도 — vSphere 가 InvalidGuestLogin 에 싣는 faultstring 의 **그 문장만**(좁게 · 다른 오류를 거부로
+// 오인하면 일시 장애가 계정 정지가 된다 — util/authGuard.js 머리말 4번). 예전에는 타입이 없으면 상태 묻기 · 받기 · 정리가 거부를 삼켜 대상 시한까지 물었다(반증 27번/1.2초).
+const GUEST_LOGIN_TEXT_RE = /InvalidGuestLogin|Failed to authenticate with the guest operating system using the supplied credentials/;
 export function isGuestLoginFault(e) {
   if (!e) return false;
   if (e.guestAuth === true) return true;
   if (e.fault === 'InvalidGuestLogin') return true;
-  return /InvalidGuestLogin/.test(String(e.message || ''));
+  return GUEST_LOGIN_TEXT_RE.test(String(e.message || '').slice(0, 2000));
 }
 /**
  * 오류에 **게스트 계정 거부** 표시를 출처에서 붙인다(v2.591). `authFailed` 는 공용 판정(`isGpuAuthError`)이
@@ -97,6 +100,26 @@ const tmpId = () => `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
  *   - login: ValidateCredentialsInGuest 성공 여부(게스트에 명령 실행 X, 인증만 확인)
  *   - read : nvidia-smi로 GPU 사용률을 실제로 읽었는지
  */
+/**
+ * 게스트 계정 확인만(ValidateCredentialsInGuest — 게스트에 아무것도 실행하지 않는다 · 로그온 한 번). 통하면 true, 계정 거부면 authFailed · guestAuth 로 던진다.
+ * 4회차 R3-B: OS 보안 점검 실행기가 '통했던 VM' 으로 계정이 살아 있는지 확인하는 데도 쓴다(testVmGuest 와 한 벌).
+ * GuestAuthManager 를 모르면(오래된 vCenter) unsupported 로 던진다 — 확인하지 못함(계정 거부가 아니다).
+ */
+/**
+ * 4회차 보완 F4: 확인 호출의 건별 시한 — OS 보안 점검 실행기는 계정 문을 쥔 채 이 확인을 기다린다(그동안 그 계정의 다른 대상은 못 들어온다).
+ * 시한을 넘기면 거부 아닌 오류(판정 못 함 — 실행기는 다른 '통했던 VM' 으로 한 번 더 · 둘 다면 그 회차만 끊음). 세션 뒷일 상한(LOGOUT_HOLD_MAX_MS 15초)보다
+ * 짧게 — 확인이 로그아웃 뒤로 밀리지 않게(관리자 조회(guestManagers)는 클라이언트 기본 시한 — 남긴 것).
+ */
+export const GUEST_VALIDATE_TIMEOUT_MS = 10_000;
+export async function validateGuestCreds(c, vmMoref, creds, { authManager = null, timeoutMs = GUEST_VALIDATE_TIMEOUT_MS } = {}) {
+  const am = authManager || (await guestManagers(c)).authManager;
+  if (!am) { const e = new Error('GuestAuthManager 를 모름 — 게스트 계정을 확인하지 못함'); e.unsupported = true; throw e; }
+  const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`;
+  await c.callRaw(`<ValidateCredentialsInGuest xmlns="urn:vim25"><_this type="GuestAuthManager">${am}</_this>${vmRef}${authXml(creds)}</ValidateCredentialsInGuest>`, { timeoutMs })
+    .catch((e) => { throw tagGuestAuth(e, e); });
+  return true;
+}
+
 export async function testVmGuest(c, vmMoref, creds, { isWindows = false, timeoutMs = 15_000, dlHosts = [], trace = null } = {}) {
   const out = { login: false, read: false, error: null, sample: null, trace: trace || [] };
   const tr = out.trace;
@@ -110,9 +133,7 @@ export async function testVmGuest(c, vmMoref, creds, { isWindows = false, timeou
   // 1) 로그인(자격증명) 검증 — 게스트에 아무것도 실행하지 않고 인증만 확인.
   try {
     tlog(tr, `SOAP ValidateCredentialsInGuest (계정=${creds.username}${creds.password ? '' : ' · 비번없음(passwordless)'}) — 인증만 확인(명령 실행 X)`);
-    if (authManager) {
-      await c.callRaw(`<ValidateCredentialsInGuest xmlns="urn:vim25"><_this type="GuestAuthManager">${authManager}</_this>${vmRef}${auth}</ValidateCredentialsInGuest>`);
-    }
+    if (authManager) await validateGuestCreds(c, vmMoref, creds, { authManager });
     out.login = true;
     tlog(tr, `✓ 로그인 성공`);
   } catch (e) { tlog(tr, `✗ 로그인 실패: ${cleanGuestError(e.message)}`); out.error = cleanGuestError(e.message); return out; }
@@ -252,18 +273,30 @@ const delFileXml = (fileManager, vmRef, auth, guestPath) => `<DeleteFileInGuest 
 /** 게스트 폴더를 안의 파일째 지운다(DeleteDirectoryInGuest recursive) — 우리가 만든 것이 확인된 출력 폴더에만 쓴다. */
 const delDirXml = (fileManager, vmRef, auth, dirPath) => `<DeleteDirectoryInGuest xmlns="urn:vim25"><_this type="GuestFileManager">${fileManager}</_this>${vmRef}${auth}` +
   `<directoryPath>${esc(dirPath)}</directoryPath><recursive>true</recursive></DeleteDirectoryInGuest>`;
+/** 정리 호출 하나의 건별 시한 — 정리는 바깥 신호(회차 멈춤 · 데드라인)가 끊긴 뒤에도 보낸다(soapClient callRaw ignoreExternal — logout 과 같은 규칙). */
+export const CLEANUP_CALL_TIMEOUT_MS = 10_000;
 /**
- * 정리 호출(지우기) — 실패해도 조용히 · 결과를 기다리지 않는다(대상 하나의 시간을 늘리지 않게).
+ * 정리 호출(지우기) — 실패해도 조용히 · 대상 하나의 결과를 기다리게 하지 않는다(대상 하나의 시간을 늘리지 않게).
  * 3회차 R3-1: 정리도 게스트 로그온이다 — 하나씩 차례로 보내고 **계정 거부를 받으면 나머지를 보내지 않는다**(예전에는 한꺼번에 보내, 작업이 끝난 직후
  * 계정이 거부되기 시작하면 대상 하나가 거부를 2번 더 받았다 — 실측 동시 16 에서 정리 거부 4번). 첫 호출은 바로 보낸다.
+ * 4회차 R3-A: 차례로 보내면 둘째 이후 호출이 한 왕복씩 늦어, 호출처가 풀을 끝내고 바로 로그아웃하면 **로그아웃 뒤에** 도착해 게스트에 파일이 남았다
+ * (반증 실측 Linux 63대 중 22대 · Windows 80개 · GPU .err 주기마다). 이제 사슬 프라미스를 세션(VimSoapClient.holdLogout)에 맡긴다 — 세션이
+ * 로그아웃 전에 끝내므로 호출처는 아무것도 기다리지 않아도 된다. holdLogout 이 없는 클라이언트(시험의 가짜)에서도 죽지 않는다.
+ * @returns {Promise<void>} 사슬이 끝나면(성공 · 실패 · 거부로 멈춤 모두) 풀린다
  */
 function cleanupGuest(c, xmls) {
   const list = xmls.filter(Boolean);
-  if (!list.length) return;
-  const step = (i) => { if (i >= list.length) return; c.callRaw(list[i]).then(() => step(i + 1), (e) => { if (!isGuestLoginFault(e)) step(i + 1); }); };
-  step(0);
+  if (!list.length) return Promise.resolve();
+  const opts = { ignoreExternal: true, timeoutMs: CLEANUP_CALL_TIMEOUT_MS };
+  const chain = (async () => {
+    for (const xml of list) {
+      try { await c.callRaw(xml, opts); }
+      catch (e) { if (isGuestLoginFault(e)) return; }   // 계정 거부 — 나머지를 보내지 않는다
+    }
+  })();
+  if (typeof c?.holdLogout === 'function') c.holdLogout(chain);
+  return chain;
 }
-
 /**
  * v3.78(점검 R2 → 2회차 R2-H1): Linux 게스트에서 출력을 받는 **전용 폴더**의 끝 코드 — 폴더를 배타적으로 만들지 못했으면(그 이름에 무엇이든 이미 있음 —
  * 다른 계정이 먼저 만듦) 명령을 돌리지 않고 이 값으로 끝난다. 이 값이면 그 자리는 남의 것이라 읽지도 지우지도 않는다(`outputBlocked`).

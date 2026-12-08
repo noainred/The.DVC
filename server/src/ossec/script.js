@@ -61,23 +61,45 @@ else o "E L-AC-01 perm"; fi
 
 # L-AC-03 lockout module and deny
 if [ -d /etc/pam.d ]; then
-  PF=$(cat /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/common-auth 2>/dev/null | grep -E '^[[:space:]]*auth[[:space:]]' | grep -E 'pam_(faillock|tally2|tally)[.]so')
+  # a '#' starts a comment to the end of the line (also after the arguments). '-auth' lines are auth lines too (the '-' only hides a missing module)
+  PF=$(cat /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/common-auth 2>/dev/null | sed 's/#.*//' | grep -E '^[[:space:]]*-?auth[[:space:]]' | grep -E 'pam_(faillock|tally2|tally)[.]so')
   MOD=$(printf '%s\n' "$PF" | grep -oE 'pam_(faillock|tally2|tally)' | head -n 1)
   if [ -z "$MOD" ]; then MOD=none; fi
   o "V L-AC-03 module $MOD"
-  # deny on the pam lines: when system-auth and password-auth (etc.) disagree, report the looser one (0 = never lock, else the largest)
-  PD=$(printf '%s\n' "$PF" | grep -oE 'deny=[0-9]+' | cut -d= -f2 | awk '{v=$1+0; n++; if (v==0) z=1; if (v>m) m=v} END {if (n) print (z ? 0 : m)}')
-  o "V L-AC-03 pam_deny $PD"
-  # a pam line that points pam_faillock at another config file (conf=...) - that file is not read here: unread unless the pam line sets deny
-  if [ -z "$PD" ] && printf '%s\n' "$PF" | grep -qE 'pam_faillock[.]so.*[[:space:]]conf='; then o "E L-AC-03 fail"
+  # deny=N on a pam line (a whole argument). lines without it: pam_faillock takes faillock.conf (or 3), pam_tally(2) does not lock (0)
+  DR='(^|[[:space:]])deny=[0-9]+([[:space:]]|$)'
+  ND=$(printf '%s\n' "$PF" | grep -cE "$DR")
+  FM=$(printf '%s\n' "$PF" | grep 'pam_faillock[.]so' | grep -cvE "$DR")
+  TM=$(printf '%s\n' "$PF" | grep -E 'pam_tally2?[.]so' | grep -cvE "$DR")
+  # the looser value wins when the files disagree (0 = never lock, else the largest)
+  PD=$(printf '%s\n' "$PF" | grep -oE "$DR" | grep -oE '[0-9]+' | awk '{v=$1+0; n++; if (v==0) z=1; if (v>m) m=v} END {if (n) print (z ? 0 : m)}')
+  # faillock.conf: CV = the value pam_faillock uses, CU = cannot tell (unread - not the default 3)
+  CV=""; CU=""
+  CP=$(printf '%s\n' "$PF" | grep 'pam_faillock[.]so' | grep -oE '(^|[[:space:]])conf=[^[:space:]]+' | sed 's/.*conf=//' | sort -u)
+  if [ -n "$CP" ] && [ "$CP" != "/etc/security/faillock.conf" ]; then CU=1
   elif [ -r /etc/security/faillock.conf ]; then
-    # pam_faillock reads 'name = value' and 'name value' (the '=' is optional) and drops a trailing comment ('deny = 10 # note').
-    # a line whose value it cannot take (empty, not a number) keeps the earlier value - so the last line with a number wins.
-    # deny lines but none with a number: unread, not the default 3 (only when the pam line has no deny - the pam line wins over the file)
+    # 'name = value' and 'name value' (the '=' is optional) and a trailing comment. a line whose value pam_faillock cannot take (empty, not a number)
+    # keeps the earlier value - so the last line with a number wins. a value that starts with a number and goes on ('20 attempts') may be read
+    # as that number - cannot tell: unread. deny lines but none with a number: unread, not the default 3
     DN=$(grep -cE '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null)
-    CD=$(grep -E '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null | tr -d '\r' | sed -e 's/#.*//' -e 's/^[[:space:]]*deny[[:space:]=]*//' -e 's/[[:space:]]*$//' | grep -xE '[0-9]+' | tail -n 1)
-    if [ -n "$CD" ] || [ "$DN" = "0" ]; then o "V L-AC-03 conf_deny $CD"
-    elif [ -z "$PD" ]; then o "E L-AC-03 fail"; fi
+    DV=$(grep -E '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null | tr -d '\r' | sed -e 's/#.*//' -e 's/^[[:space:]]*deny[[:space:]=]*//' -e 's/[[:space:]]*$//')
+    CV=$(printf '%s\n' "$DV" | grep -xE '[0-9]+' | tail -n 1)
+    if printf '%s\n' "$DV" | grep -qE '^[0-9]+[^0-9]'; then CU=1; CV=""
+    elif [ -z "$CV" ] && [ "$DN" != "0" ]; then CU=1; fi
+  fi
+  if [ "$ND" != "0" ]; then
+    # the pam line wins over the file - but only on that line: other lines still use faillock.conf (pam_faillock) or do not lock (pam_tally)
+    EV=$PD; EU=""
+    if [ "$TM" != "0" ]; then EV=0; fi
+    if [ "$FM" != "0" ]; then
+      if [ -n "$CU" ]; then EU=1
+      else FV=$CV; [ -n "$FV" ] || FV=3
+        EV=$(printf '%s\n%s\n' "$EV" "$FV" | awk '{v=$1+0; if (v==0) z=1; if (v>m) m=v} END {print (z ? 0 : m)}'); fi
+    fi
+    if [ -n "$EU" ]; then o "V L-AC-03 pam_deny "; o "E L-AC-03 fail"; else o "V L-AC-03 pam_deny $EV"; fi
+  else
+    o "V L-AC-03 pam_deny "
+    if [ -n "$CU" ]; then o "E L-AC-03 fail"; else o "V L-AC-03 conf_deny $CV"; fi
   fi
 else o "E L-AC-03 nocmd"; fi
 
