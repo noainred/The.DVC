@@ -306,6 +306,7 @@ export function roomSummary(view) {
     heightsText: [...heights].sort((a, b) => b[0] - a[0]).map(([h, n]) => `${h}U ${n}`).join(' · '),
     totalU, usedU, freeU: Math.max(0, totalU - usedU), usePct: totalU ? Math.round((usedU / totalU) * 100) : null,
     usedStale: racks.some((r) => r.totalsStale),   // 끌어 놓기를 먼저 반영한 랙이 있다 — 사용 U 합은 다시 불러올 때까지 옛 값(화면이 숫자 대신 밝힌다)
+    staleNote: staleTotalsNote(view),   // 그 안내 글 — 다시 불러오지 못한(낡은) 화면이면 '불러오는 중' 이 아니다(39회차 R39W-3)
     devices: places.length,
     manual: places.filter((p) => p.kind !== 'server').length,
     servers: servers.length,
@@ -487,6 +488,39 @@ export function viewAfterMove(view, roomId, placeId, rackId, uStart) {
  *   떨어져 dragend 를 받지 못했고, 미리 보기 상자 · 초록 테두리 · 흐린 장비는 편집 여부와 상관없이 그려져 '다시 시도' · 면 바꾸기 · '편집 끝내기' 뒤에도 남았다.
  *   그리기는 편집 여부로 거르고, 상태 자체는 편집이 잠기는 순간 비운다(`RackTool.jsx` — 다시 열려도 옛 끌기가 되살아나지 않게).
  */
+/**
+ * 끌어 놓기 상태(끄는 것 `info` · 미리 보기 `preview`)의 전이 — 순수(39회차 R39W-1: 끝내기 · 편집 잠김이 미리 보기까지 비우는지를 컴포넌트 밖에서 시험한다 —
+ *   38회차는 `drag.end()` 를 부르는지만 고정해, 끝내기가 끄는 것만 비우고 미리 보기를 남기는 변이가 살아남았다(다시 열린 화면에 옛 'U25 에 놓기' 가 되살아남 — W Chromium 재현)).
+ *  · start — 새로 끄는 것 · 미리 보기는 비운다(앞 끌기의 미리 보기를 잇지 않는다)
+ *  · end — 둘 다 비운다(놓기 · dragend · 편집이 잠김 — `RackTool.jsx` 효과)
+ *  · over — 후보(cand)가 지금 미리 보기와 다를 때만 바꾼다(같으면 같은 상태)
+ *  · leave — 그 랙의 미리 보기만 비운다 · room — 전산실을 바꾸면 미리 보기만 비운다(끄는 것은 dragend 가 비운다)
+ */
+export const DRAG_IDLE = Object.freeze({ info: null, preview: null });
+/** 미리 보기 둘이 같은 자리 · 같은 판정인가(끌어 놓기 중 dragover 마다 다시 그리지 않게 — 랙 · 시작 U · 놓을 수 있음). */
+export function samePreview(a, b) {
+  return !!a && !!b && a.rackId === b.rackId && a.uStart === b.uStart && a.ok === b.ok;
+}
+export function dragReducer(state, action) {
+  const s = state || DRAG_IDLE;
+  switch (action?.type) {
+    case 'start': return { info: action.info || null, preview: null };
+    case 'end': return s.info || s.preview ? DRAG_IDLE : s;
+    case 'over': return action.cand && !samePreview(s.preview, action.cand) ? { ...s, preview: action.cand } : s;
+    case 'leave': return s.preview && s.preview.rackId === action.rackId ? { ...s, preview: null } : s;
+    case 'room': return s.preview ? { ...s, preview: null } : s;
+    default: return s;
+  }
+}
+
+/**
+ * 끌어 놓기로 화면에 먼저 반영해 합계가 옛 값인 랙 · 사용 U 타일의 안내(39회차 R39W-3 — W Chromium 재현 · 11-26 2회차 C6 합계 낡음 × B-3 낡은 화면 잠금부터):
+ *   놓은 뒤 다시 불러오기가 실패하면(낡은 화면 · `staleErr`) 아무것도 불러오지 않는데 '다시 불러오는 중…' 이 '다시 시도' 가 성공할 때까지 남았다.
+ */
+export function staleTotalsNote(view) {
+  return view?.staleErr ? '다시 불러오지 못함' : '다시 불러오는 중…';
+}
+
 export function dragMarks(edit, drag, preview, rackId) {
   if (!edit) return { pv: null, dragId: '' };
   return { pv: preview && preview.rackId === rackId ? preview : null, dragId: drag?.type === 'place' && drag.id != null ? String(drag.id) : '' };

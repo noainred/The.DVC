@@ -59,9 +59,9 @@ describe('RackTool.jsx 배선(5회차) — 주석을 뺀 소스에서 본다', (
     expect(src).toMatch(/if \(!busy\) \{ setSlowSave\(false\); return undefined; \}\s*const t = setTimeout\(\(\) => setSlowSave\(true\), SLOW_SAVE_MS\);\s*return \(\) => clearTimeout\(t\);\s*\}, \[busy\]\);/);
     expect(src).toMatch(/const SLOW_SAVE_MS = \d{3,};/);
   });
-  it('J17: 요약 타일은 합계가 낡았으면 사용 U 숫자 대신 — 를, 부제에는 다시 불러오는 중을', () => {
+  it('J17: 요약 타일은 합계가 낡았으면 사용 U 숫자 대신 — 를, 부제에는 낡음 안내(다시 불러오는 중 · 못함 — 39회차 R39W-3 의 staleNote)를', () => {
     expect(src).toContain('n={sum.usedStale ? `— / ${sum.totalU}U` : `${sum.usedU} / ${sum.totalU}U`}');
-    expect(src).toContain("s={sum.usedStale ? '다시 불러오는 중…' :");
+    expect(src).toContain('s={sum.usedStale ? sum.staleNote :');
   });
   it('J19: 충돌 안내의 세 갈래 — fresh 만 다시 저장을 권하고, gone 은 닫고 새로 고침', () => {
     expect(src).toMatch(/setModalErr\(hint === 'fresh' \? `[^`]*다시 저장하면 고친 칸만 반영합니다\.` : hint === 'gone' \? `[^`]*창을 닫고 새로 고친 뒤 다시 하세요\.` : `[^`]*잠시 뒤 다시 저장하세요/);

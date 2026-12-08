@@ -6,7 +6,7 @@
  * 판정(겹침 · 범위 · 권한)은 서버가 한다 — 화면은 끌어 놓는 동안 미리 보기만 하고, 놓으면 서버 응답(409 사유)을 그대로 보여 준다.
  * 폴링하지 않는다(열 때 1회 + 새로 고침 + 쓰기 뒤 재조회). 늦게 온 이전 응답은 버린다(요청 순번).
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { fetchJson, postJson, downloadFile, canCsv, retryWaitMs } from '../../api.js';
 import { Loading, ErrorBox, SearchBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
@@ -19,7 +19,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, dragMarks, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, dragMarks, dragReducer, DRAG_IDLE, samePreview, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -88,7 +88,7 @@ export function RoomTiles({ sum }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
       <Tile k="랙" n={sum.racks} s={sum.heightsText || '—'} />
-      <Tile k="사용 U" n={sum.usedStale ? `— / ${sum.totalU}U` : `${sum.usedU} / ${sum.totalU}U`} s={sum.usedStale ? '다시 불러오는 중…' : sum.usePct == null ? '—' : `${sum.usePct}% · 빈 자리 ${sum.freeU}U`} />
+      <Tile k="사용 U" n={sum.usedStale ? `— / ${sum.totalU}U` : `${sum.usedU} / ${sum.totalU}U`} s={sum.usedStale ? sum.staleNote : sum.usePct == null ? '—' : `${sum.usePct}% · 빈 자리 ${sum.freeU}U`} />
       <Tile k="배치된 장비" n={sum.devices} s={`서버 ${sum.servers} · 그 밖 ${sum.manual}`} />
       <Tile k="미배치 서버" n={sum.unplaced ?? '—'} s={sum.unplaced == null ? UNPLACED_UNKNOWN_SUB : 'iDRAC 등록 · 원장에 없음'} color={sum.unplaced ? '#fcd34d' : undefined} />
       <Tile k="서버 장애 · 경고" n={`${sum.crit} · ${sum.warn}`} s={`못 읽음 ${sum.unknown} · 연결 안 됨 ${sum.nolink}`} color={sum.crit ? '#fca5a5' : undefined} />
@@ -107,7 +107,7 @@ export function DemoNoticeBar({ notice, busy, onAccept }) {
 }
 
 /** 랙 하나(정면도). 편집 모드면 끌어 놓기 대상. */
-export function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, onDragOverRack, onDropRack, onDragLeaveRack, preview }) {
+export function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, onDragOverRack, onDropRack, onDragLeaveRack, preview, totalsNote = '다시 불러오는 중…' }) {
   const H = rack.heightU;
   const shown = placesForFace(places, face);
   const us = useMemo(() => Array.from({ length: H }, (_, i) => H - i), [H]);
@@ -128,7 +128,7 @@ export function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, d
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 10.5, color: 'var(--text-dim)', padding: '0 2px 6px' }}>
         {rackRowRoleText(rack) ? <span data-rack-rowrole="" style={{ flex: '1 1 100%', minWidth: 0, fontSize: 11, overflowWrap: 'anywhere' }}>{rackRowRoleText(rack)}</span> : null}
         {/* 끌어 놓기를 화면에 먼저 반영한 랙은 합계가 옛 값이다 — 다시 불러올 때까지 숫자 대신 밝힌다(2회차 반증 C6) */}
-        <span>{rack.totalsStale ? '합계 다시 불러오는 중…' : `운전 ${wattText(t.opW, t.opRead, t.devices)}`}</span>
+        <span>{rack.totalsStale ? `합계 ${totalsNote}` : `운전 ${wattText(t.opW, t.opRead, t.devices)}`}</span>
         <span>세로 PDU A {rack.pduA} · B {rack.pduB}</span>
       </div>
       <div style={{ display: 'flex', gap: 4, border: `2px solid ${pv ? (pv.ok ? 'var(--green)' : 'var(--red)') : '#3a4866'}`, borderRadius: 6, background: 'var(--bg)', padding: 4 }}>
@@ -597,8 +597,10 @@ export default function RackTool() {
   const lastRoomErr = useRef(null);   // 가장 최근 전산실 조회 실패(충돌 뒤 문구가 ‘없어짐’ 과 ‘일시 실패’ 를 가른다)
   const [modalErr, setModalErr] = useState('');
   const [note, setNote] = useState(null);     // { tone, text }
-  const [dragInfo, setDragInfo] = useState(null);
-  const [preview, setPreview] = useState(null);
+  // 끌기 상태(끄는 것 · 미리 보기)의 전이는 rackView.js dragReducer 하나(39회차 R39W-1)
+  const [dnd, dispatchDrag] = useReducer(dragReducer, DRAG_IDLE);
+  const dragInfo = dnd.info;
+  const preview = dnd.preview;
   // 전산실 조회의 순번 · 앞 요청 끊기(17회차 K17-1 — 재현: 쓰기 뒤 다시 불러오기마다 새 요청을 보내고 앞 응답은 버리는데, 서버는 그 앞 요청도 끝까지 다시 읽어
   //   병적 원장의 이어 끌어 놓기에서 마지막 화면이 약 4배 늦었다 · 서버는 끊긴 요청을 다시 읽지 않는다 — 웹만 끊어서는 효과가 없었다). 판정은 rackView.js roomRequests 하나(18회차 T18-2).
   const roomReq = useRef(null);
@@ -658,7 +660,7 @@ export default function RackTool() {
   useEffect(() => { if (tree && !sites.some((s) => s.id === siteId)) setSiteId(sites[0]?.id || ''); }, [tree, sites, siteId]);
   useEffect(() => { if (tree && !rooms.some((r) => r.id === roomId)) setRoomId(rooms[0]?.id || ''); }, [tree, rooms, roomId]);
   // 전산실을 바꾸면 고른 장비 · 미리 보기를 지우고 다시 불러온다(알림 줄은 사용자가 직접 고를 때만 지운다 — 선택 칸의 onChange).
-  useEffect(() => { setSelId(''); setPreview(null); loadRoom(roomId); }, [roomId, loadRoom]);
+  useEffect(() => { setSelId(''); dispatchDrag({ type: 'room' }); loadRoom(roomId); }, [roomId, loadRoom]);
 
   const corp = (tree?.corps || []).find((c) => c.id === corpId);
   const canEdit = !!view?.canEdit && !view.staleErr;   // 다시 불러오지 못한(낡은) 화면에서는 편집을 잠근다 — ‘다시 시도’ 로 최신을 받은 뒤에
@@ -733,8 +735,8 @@ export default function RackTool() {
 
   // ── 끌어 놓기 ──
   const drag = useMemo(() => ({
-    start: (d) => setDragInfo(d),
-    end: () => { setDragInfo(null); setPreview(null); },
+    start: (d) => dispatchDrag({ type: 'start', info: d }),
+    end: () => dispatchDrag({ type: 'end' }),
   }), []);
   // 편집이 잠기면(낡은 화면 · 권한 회수 · 편집 끝내기) 끌기 상태를 비운다 — 다시 열려도 옛 끌기 · 미리 보기가 되살아나지 않게(38회차 R38W-1)
   const editing = edit && canEdit;
@@ -750,13 +752,13 @@ export default function RackTool() {
   };
   const onDragOverRack = (rack, y) => {
     const c = candOf(rack, y);
-    if (c && (!preview || preview.rackId !== c.rackId || preview.uStart !== c.uStart || preview.ok !== c.ok)) setPreview(c);
+    if (c && !samePreview(preview, c)) dispatchDrag({ type: 'over', cand: c });   // 같은 자리면 보내지 않는다(dragover 마다 다시 그리지 않게)
   };
-  const onDragLeaveRack = (rack) => { setPreview((pv) => (pv && pv.rackId === rack.id ? null : pv)); };
+  const onDragLeaveRack = (rack) => { dispatchDrag({ type: 'leave', rackId: rack.id }); };
   const onDropRack = async (rack, y) => {
     const c = candOf(rack, y);
     const d = dragInfo;
-    setDragInfo(null); setPreview(null);
+    drag.end();
     if (!c || !d) return;
     if (busy) { say('warn', '앞 변경을 저장하는 중입니다 — 끝난 뒤 다시 놓으세요.'); return; }
     if (!c.ok) { say('err', `${rack.name} U${c.uStart} 자리에는 놓을 수 없습니다(${c.reason}).`); return; }
@@ -930,8 +932,8 @@ export default function RackTool() {
                   {racks.map((r) => (
                     <div key={r.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '0 0 auto' }}>
                       <RackColumn rack={r} places={placesByRack.get(r.id) || []} mode={mode} face={face} q={q} selId={selId} onPick={setSelId}
-                        edit={edit && canEdit} drag={{ ...drag, ...(dragInfo || {}) }} onDragOverRack={onDragOverRack} onDropRack={onDropRack} onDragLeaveRack={onDragLeaveRack} preview={preview} />
-                      {edit && canEdit ? <button type="button" style={{ ...btn, height: 26, alignSelf: 'flex-start' }} aria-label={`랙 ${r.name} 고치기`} onClick={() => { setModalErr(''); setModal({ kind: 'rack', init: r }); }}>랙 고치기</button> : null}
+                        edit={editing} drag={{ ...drag, ...(dragInfo || {}) }} onDragOverRack={onDragOverRack} onDropRack={onDropRack} onDragLeaveRack={onDragLeaveRack} preview={preview} totalsNote={sum.staleNote} />
+                      {editing ? <button type="button" style={{ ...btn, height: 26, alignSelf: 'flex-start' }} aria-label={`랙 ${r.name} 고치기`} onClick={() => { setModalErr(''); setModal({ kind: 'rack', init: r }); }}>랙 고치기</button> : null}
                     </div>
                   ))}
                 </div>
@@ -945,27 +947,27 @@ export default function RackTool() {
 
             <div style={{ flex: '1 1 300px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div data-focus-rescue="" style={card}>
-                <Detail p={selected} rack={selRack} edit={edit && canEdit} canFix={demoFixable(corps, view.corp?.id ?? corpId)} onEdit={() => { setModalErr(''); setModal({ kind: 'place', init: { ...selected } }); }} />
+                <Detail p={selected} rack={selRack} edit={editing} canFix={demoFixable(corps, view.corp?.id ?? corpId)} onEdit={() => { setModalErr(''); setModal({ kind: 'place', init: { ...selected } }); }} />
               </div>
               <div data-focus-rescue="" style={card}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px' }}>
                   <strong>미배치 서버</strong><span style={{ color: 'var(--text-dim)' }}>{view.unplacedTotal == null ? '—' : q.trim() && unplacedMode(view) === 'list' ? `${unplacedHit.length} / ${view.unplacedTotal}` : view.unplacedTotal}</span>
-                  <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-dim)' }}>{unplacedMode(view) === 'unknown' ? UNPLACED_UNKNOWN_SUB : edit && canEdit ? '랙으로 끌어 놓기' : 'iDRAC 등록 · 원장에 없음'}</span>
+                  <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-dim)' }}>{unplacedMode(view) === 'unknown' ? UNPLACED_UNKNOWN_SUB : editing ? '랙으로 끌어 놓기' : 'iDRAC 등록 · 원장에 없음'}</span>
                 </div>
                 {unplacedMode(view) === 'unknown' ? <div role="status" style={{ padding: '8px 14px', fontSize: 12, color: '#fde68a', borderTop: '1px solid var(--border-soft)' }}>{UNPLACED_UNKNOWN_TEXT}</div> : unplacedMode(view) === 'list' ? (<>
                 <div style={{ maxHeight: 360, overflowY: 'auto' }}>
                 {unplacedHit.slice(0, unplacedShow).map((u) => (
                   <div key={u.serverId}
-                    draggable={edit && canEdit}
-                    onDragStart={edit && canEdit ? (e) => { try { e.dataTransfer.setData('text/plain', u.serverId); } catch { /* */ } setDragInfo({ type: 'server', size: 1, face: 'full', ...u }); } : undefined}
+                    draggable={editing}
+                    onDragStart={editing ? (e) => { try { e.dataTransfer.setData('text/plain', u.serverId); } catch { /* */ } drag.start({ type: 'server', size: 1, face: 'full', ...u }); } : undefined}
                     onDragEnd={() => drag.end()}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderTop: '1px solid var(--border-soft)', minHeight: 44, boxSizing: 'border-box', cursor: edit && canEdit ? 'grab' : 'default' }}>
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderTop: '1px solid var(--border-soft)', minHeight: 44, boxSizing: 'border-box', cursor: editing ? 'grab' : 'default' }}>
                     <span style={{ fontSize: 10, fontWeight: 700, border: '1px solid var(--border)', borderRadius: 5, padding: '1px 6px', color: '#c3cee0' }}>서버</span>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ ...mono, fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.name || u.hostname || u.serverId}</div>
                       <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{[u.model, u.serviceTag].filter(Boolean).join(' · ') || '—'}</div>
                     </div>
-                    {edit && canEdit && racks.length ? <button type="button" style={{ ...btn, height: 26 }} aria-label={`${u.name || u.hostname || '서버'} 놓기`} onClick={() => { setModalErr(''); setModal({ kind: 'place', init: { rackId: racks[0].id, kind: 'server', label: defaultLabelOf(u), model: u.model || '', serial: u.serviceTag || '' } }); }}>놓기</button> : null}
+                    {editing && racks.length ? <button type="button" style={{ ...btn, height: 26 }} aria-label={`${u.name || u.hostname || '서버'} 놓기`} onClick={() => { setModalErr(''); setModal({ kind: 'place', init: { rackId: racks[0].id, kind: 'server', label: defaultLabelOf(u), model: u.model || '', serial: u.serviceTag || '' } }); }}>놓기</button> : null}
                   </div>
                 ))}
                 </div>

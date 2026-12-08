@@ -72,7 +72,7 @@ describe('demoLeftText — 남은 데모 자료 안내', () => {
     expect(aria).toBeTruthy();
     expect(aria.trim().endsWith("${p.demo ? ', 데모' : ''}`}")).toBe(true);
     expect(tool).toMatch(/\{p\.demo \? <div role="note"[^>]*>\{canFix \? DEMO_PLACE_NOTE : DEMO_PLACE_NOTE_RO\}<\/div> : null\}/);
-    expect(tool).toMatch(/<Detail p=\{selected\} rack=\{selRack\} edit=\{edit && canEdit\} canFix=\{demoFixable\(corps, view\.corp\?\.id \?\? corpId\)\}/);
+    expect(tool).toMatch(/<Detail p=\{selected\} rack=\{selRack\} edit=\{editing\} canFix=\{demoFixable\(corps, view\.corp\?\.id \?\? corpId\)\}/);   // 39회차 R39W-2: editing = edit && canEdit
     expect(tool).toMatch(/\{rack\.demo \? <span title="데모\(mock\) 때 넣은 랙"/);
     expect(tool).toMatch(/\{s\.name\}\{s\.demo \? ' \(데모\)' : ''\}<\/option>/);
     expect(tool).toContain("rooms.map((r) => [r.id, r.name, `${r.demo ? ' (데모)' : ''} · 랙 ${r.racks}`])");

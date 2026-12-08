@@ -132,7 +132,7 @@ describe('R20S-3 · R20W-9: 서버 목록 재료를 다 읽지 못함', () => {
   });
   it('배선: 미배치 칸 unknown 이면 안내 한 줄 · 머리 오른쪽도 ‘끌어 놓기’ 대신 못 읽음 · 타일 부제 상수', () => {
     expect(TOOL).toContain("{unplacedMode(view) === 'unknown' ? <div role=\"status\" style={{ padding: '8px 14px', fontSize: 12, color: '#fde68a', borderTop: '1px solid var(--border-soft)' }}>{UNPLACED_UNKNOWN_TEXT}</div> : unplacedMode(view) === 'list' ? (<>");
-    expect(TOOL).toContain("{unplacedMode(view) === 'unknown' ? UNPLACED_UNKNOWN_SUB : edit && canEdit ? '랙으로 끌어 놓기' : 'iDRAC 등록 · 원장에 없음'}");
+    expect(TOOL).toContain("{unplacedMode(view) === 'unknown' ? UNPLACED_UNKNOWN_SUB : editing ? '랙으로 끌어 놓기' : 'iDRAC 등록 · 원장에 없음'}");   // 39회차 R39W-2: 편집 판정은 editing 한 값
     expect(TOOL).toContain("s={sum.unplaced == null ? UNPLACED_UNKNOWN_SUB : 'iDRAC 등록 · 원장에 없음'}");
   });
 });
