@@ -739,3 +739,28 @@ test('F13(반증 E 5 · 6회차) 열쇠 칸은 자르지 않는다(읽을 수 �
   assert.deepEqual(NM.natureState().corruptFile, { name: `${bn}.corrupt.${NOW - DAY}`, at: NOW - DAY }, '미래 이름(2255)이 진짜 보존 파일을 가리지 않는다');
   for (const n of fs.readdirSync(dir)) if (n.startsWith(`${bn}.corrupt`)) fs.rmSync(path.join(dir, n), { recursive: true });
 });
+
+test('G1(디버깅 2026-12-08) 사유 · 제품 이름은 길면 자르지 않고 거절 · 엣지 포탈 VM 목록에 엣지 표지', async () => {
+  reset();
+  const T = (k) => ({ vcenterId: 'vc-1', uuid: k, expectRev: null });
+  let r = NM.setNatures([T('uu-vc1a')], { nature: 'appliance', reason: '가'.repeat(201) }, 'fadm', NOW);
+  assert.deepEqual([r.ok, r.status, r.field], [false, 400, 'reason'], '201자 사유 — 예전에는 200자로 잘라 저장했다(감사 기록도 잘림)');
+  r = NM.setNatures([T('uu-vc1a')], { nature: 'appliance', reason: 'r', product: 'P'.repeat(101) }, 'fadm', NOW);
+  assert.deepEqual([r.ok, r.status, r.field], [false, 400, 'product']);
+  assert.equal(NM.natureLookup().map.size, 0, '거절은 무변경');
+  assert.equal(NM.setNatures([T('uu-vc1a')], { nature: 'appliance', reason: '가'.repeat(200), product: 'P'.repeat(100) }, 'fadm', NOW).ok, true, '상한 그대로는 받는다');
+  assert.equal(NM.setNatures([T('uu-vc1b')], { nature: 'general', reason: 'r', product: 'P'.repeat(300) }, 'fadm', NOW + 1).ok, true, '일반 VM 의 제품 이름은 쓰지 않으므로 길이를 보지 않는다');
+  assert.equal(NM.setNatures([{ ...T('uu-vc1a'), expectRev: revOf(KEY_A) }], { nature: 'auto', reason: '가'.repeat(500) }, 'fadm', NOW + 2).ok, true, '되돌리기는 사유를 쓰지 않는다');
+  // 라우트 — 400 · field(화면이 칸을 가리킨다)
+  const res = await send('fadm', 'PUT', URL, { nature: 'appliance', reason: '나'.repeat(250), targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:a', expectRev: null }] });
+  assert.deepEqual([res.status, res.body.field], [400, 'reason']);
+  // 엣지 포탈 — VM 목록에 엣지 표지(화면이 '중앙에서 지정' 을 말한다) · 중앙에는 없다
+  assert.equal((await send('fadm', 'GET', '/api/tools/guest-os/actual-vms')).body.natureEdge, undefined);
+  const prev = { ...config.agent };
+  config.agent.centralUrl = 'https://central.example'; config.agent.centralToken = 't';
+  try {
+    const v = (await send('fadm', 'GET', '/api/tools/guest-os/actual-vms?edge=1')).body;
+    assert.deepEqual([v.natureEdge, v.canDesignate], [true, false]);
+    assert.equal((await send('fadm', 'GET', `${URL}?edge=1`)).body.central, false);
+  } finally { config.agent.centralUrl = prev.centralUrl; config.agent.centralToken = prev.centralToken; }
+});
