@@ -63,7 +63,7 @@ else o "E L-AC-01 perm"; fi
 if [ -d /etc/pam.d ]; then
   # auth lines of one pam file: a line ending in '\' goes on in the next line (joined per file), a '#' starts a comment to the end of the line
   # (also after the arguments). '-auth' lines are auth lines too (the '-' only hides a missing module)
-  pa() { tr -d '\r' < "$1" 2>/dev/null | awk '{ n = length($0); if (n > 0 && substr($0, n, 1) == "\\") { b = b substr($0, 1, n - 1) " "; next } print b $0; b = "" } END { if (b != "") print b }' | sed 's/#.*//' | grep -E '^[[:space:]]*-?auth[[:space:]]'; }
+  pa() { [ -f "$1" ] || return 0; tr -d '\r' < "$1" 2>/dev/null | awk '{ n = length($0); if (n > 0 && substr($0, n, 1) == "\\") { b = b substr($0, 1, n - 1) " "; next } print b $0; b = "" } END { if (b != "") print b }' | sed 's/#.*//' | grep -E '^[[:space:]]*-?auth[[:space:]]'; }
   LR='pam_(faillock|tally2|tally)[.]so'
   PF=$(for F in /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/common-auth; do [ -r "$F" ] && pa "$F"; done | grep -E "$LR")
   MOD=$(printf '%s\n' "$PF" | grep -oE 'pam_(faillock|tally2|tally)' | head -n 1)
@@ -77,6 +77,10 @@ if [ -d /etc/pam.d ]; then
     function walk(f, d,   p, ln, b, n, r, x) {
       if (d > 8 || ++W > 64) { print "UNREAD"; return }
       p = (substr(f, 1, 1) == "/") ? f : D "/" f
+      # read only a regular file: a folder is end of file to some awks (mawk - no error), so the chain would look lock-free. the name goes to
+      # the shell only when it is plain path characters (a pam name never needs more) - anything else is unread. \047 is the single quote
+      # (a bare one would end the shell quoting of this program)
+      if (p !~ "^[-A-Za-z0-9._/]+$" || system("test -f \047" p "\047") != 0) { print "UNREAD"; return }
       b = ""
       while ((r = (getline ln < p)) > 0) {
         if (++L > 20000) { print "UNREAD"; return }

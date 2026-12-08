@@ -488,14 +488,16 @@ async function executeRun(run, targets, cfg, { now }) {
     for (const t of list) (stoppedVm(t) ? back : front).push(t);
     if (back.length) byVc.set(vcId, [...front, ...back]);
   }
+  /** 계정 식힘 — 식힘이 끝나는 시각(식힘이 아니면 0). 메모리(credTrips)와 디스크 기록 가운데 가장 늦게 풀리는 것(7회차 R6-L1 — 노트의 '약 M분 뒤'). */
   const cooling = (g, creds) => {
+    let until = 0;
     const at = credTrips.get(g.k);
-    if (at != null && now() - at < CRED_COOLDOWN_MS) return true;
+    if (at != null && now() - at < CRED_COOLDOWN_MS) until = at + CRED_COOLDOWN_MS;
     // 디스크의 계정 단위 정지 기록은 id 에 원래 표기가 들어 있다(다른 도구와 공유 — 바꾸지 않는다) — 이 회차에서 본 표기마다 한 번씩 본다
     const u = String(creds?.username || '');
     if (!g.disk.has(u)) g.disk.set(u, diskTripAt(creds, regIds));
-    for (const dat of g.disk.values()) if (dat != null && now() - dat < CRED_COOLDOWN_MS) return true;
-    return false;
+    for (const dat of g.disk.values()) if (dat != null && now() - dat < CRED_COOLDOWN_MS) until = Math.max(until, dat + CRED_COOLDOWN_MS);
+    return until;
   };
   /** vCenter 하나 — 로그인 한 번 · 회로 차단기 · 대상 시한 · vCenter 안 동시 cfg.concurrency. 시작하지 못한 대상이 있으면 false. */
   const runVc = async (vcId, list) => {
@@ -569,7 +571,13 @@ async function executeRun(run, targets, cfg, { now }) {
           }
           // 계정 끊김(회차 안 · 계정 식힘)이 먼저 — 그 계정 전체가 멈춘 것이 사실이다. 그다음이 그 vCenter 만의 정지(회차 안 · 30분 식힘 — 수동에도)
           const bl = book.blocked(gate, vcId);
-          if (bl === 'tripped' || cooling(gate, creds)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
+          const acu = bl === 'tripped' ? 0 : cooling(gate, creds);
+          if (bl === 'tripped' || acu) {
+            // 7회차 R6-L1: 계정 식힘(판정 못 함 · 확인해도 거부 · 어디서도 안 통함 뒤 30분)으로 건너뛴 수동 회차도 노트에 — 몇 대 · 언제부터 다시
+            // (이 회차에서 끊긴 것(tripped)은 '회차를 끊음' 노트가 따로 있다)
+            if (acu && manual) { run.acctCoolSkips = (run.acctCoolSkips || 0) + 1; run.acctCoolUntil = Math.max(run.acctCoolUntil || 0, acu); }
+            await ingest(run, t, { failure: { code: 'breaker' } }); return;
+          }
           const vcu = bl === 'vc-stopped' ? 0 : vcCooling(gate, vcId, creds);
           if (bl === 'vc-stopped' || vcu) {
             // 6회차 R5-L2: 식힘으로 건너뛴 수동 회차는 노트에 — 몇 대 · 언제부터 다시(말없이 건너뛰지 않게)
@@ -679,8 +687,12 @@ async function executeRun(run, targets, cfg, { now }) {
     const names = [...run.vcNoBasis].slice(0, 3).map((id) => vcNames.get(id) || id).join(', ');
     notes.push(`통한 VM 없이 게스트 계정 거부가 이어져 vCenter ${run.vcNoBasis.size}곳(${names}${run.vcNoBasis.size > 3 ? ' 외' : ''})의 점검을 멈춤 — 계정이 맞으면 30분 뒤 지금 점검으로 다시 확인`);
   }
-  if (run.noBasisSkips) notes.push(`'근거 없음' · '확인하지 못함' 정지 기록으로 건너뛴 대상 ${run.noBasisSkips}개(지금 점검으로 다시 확인)`);
-  if (run.coolSkips) notes.push(`멈춘 지 30분이 안 된 vCenter 의 대상 ${run.coolSkips}개를 건너뜀 — 약 ${Math.max(1, Math.ceil((run.coolUntil - now()) / 60_000))}분 뒤부터 다시 시도`);
+  if (run.noBasisSkips) notes.push(`'근거 없음' · '확인하지 못함' 정지 기록으로 건너뛴 대상 ${run.noBasisSkips}개(멈춘 지 30분 뒤 지금 점검으로 다시 확인)`);
+  // '약 M분 뒤' 는 그 회차에서 건너뛴 것 가운데 **가장 늦게 풀리는 것** 기준(여러 계정 · 여러 vCenter 가 다른 때 멈췄으면 이른 쪽은 더 일찍 되지만,
+  // 이 노트를 보고 그 시각에 다시 누르면 건너뛴 것이 모두 풀려 있다 — 7회차 R6-L1 · 반증 6회차 관찰)
+  const mins = (until) => Math.max(1, Math.ceil((until - now()) / 60_000));
+  if (run.acctCoolSkips) notes.push(`같은 게스트 계정의 거부로 식히는 중 — 대상 ${run.acctCoolSkips}개를 건너뜀 · 약 ${mins(run.acctCoolUntil)}분 뒤부터 다시 시도`);
+  if (run.coolSkips) notes.push(`멈춘 지 30분이 안 된 vCenter 의 대상 ${run.coolSkips}개를 건너뜀 — 약 ${mins(run.coolUntil)}분 뒤부터 다시 시도`);
   const cuts = run.acctCuts || {};
   const cutText = [cuts.confirmed ? `확인해도 거부 ${cuts.confirmed}` : '', cuts.unconfirmed ? `확인하지 못함 ${cuts.unconfirmed}` : '', cuts.nobasis ? `어디서도 안 통함 ${cuts.nobasis}` : ''].filter(Boolean).join(' · ');
   if (cutText) notes.push(`같은 게스트 계정 거부가 이어져 회차를 끊음(${cutText})`);

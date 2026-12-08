@@ -661,15 +661,18 @@ test('R3-G 서비스 상태 — 실패 뒤 서비스가 답한 오류(answered)�
 });
 
 /* ═════════ R3-D · R3-E — faillock 거짓 통과 꼴(실제 sh) ═════════ */
-function runLinux({ files: fsx = {} } = {}) {
+let lastStderr = '';
+function runLinux({ files: fsx = {}, dirs = [] } = {}) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg4r-sh-'));
   let s = SCR.buildLinuxScript({ nonce: '0123456789abcdef' });
   if (process.getuid?.() === 0) s = s.replace('L=/run/portal-ossec.lock', `L=${d}/root-ossec.lock`);
   s = s.split('/etc/pam.d').join(path.join(d, 'pamd')).split('/etc/security/faillock.conf').join(path.join(d, 'faillock.conf'));
+  for (const rel of dirs) fs.mkdirSync(path.join(d, rel), { recursive: true });
   for (const [rel, body] of Object.entries(fsx)) { const f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body.split('@D@').join(d)); }
   const f = path.join(d, 's.sh'); fs.writeFileSync(f, s);
   const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 120_000 });
   fs.rmSync(d, { recursive: true, force: true });
+  lastStderr = String(r.stderr || '');
   return r.stdout;
 }
 const judge03 = (out) => JDG.judgeTarget(PAR.parseOutput(out, { os: 'linux', nonce: '0123456789abcdef' }), { os: 'linux', now: Date.UTC(2026, 11, 7, 12, 0) }).find((i) => i.id === 'L-AC-03');
@@ -702,12 +705,32 @@ test('R3-D · R3-E faillock — 파일 하나에만 deny=3(다른 파일은 conf
     ['R5-L1 sshd 사슬이 없는 파일을 가리킴 → 못 읽음(거짓 실패 아님)', { 'pamd/sshd': 'auth substack missing-stack\n', 'pamd/system-auth': `${F} deny=5\n` }, 'unread', null],
     ['R5-L1 로컬(login) 사슬에 잠금 없음', { 'pamd/login': 'auth sufficient pam_unix.so\n', 'pamd/system-auth': `${F} deny=5\n` }, 'fail', /login/],
     ['R5-L1 순환 include 는 깊이 상한에서 멈춤(못 읽음)', { 'pamd/sshd': 'auth include loop-a\n', 'pamd/loop-a': 'auth include loop-b\n', 'pamd/loop-b': 'auth include loop-a\n', 'pamd/system-auth': `${F} deny=5\n` }, 'unread', null],
+    // 7회차 R6-L2 · R6-L3
+    ['R6-L2 include 대상이 폴더 → 못 읽음(실패 아님 · stderr 없음)', { 'pamd/sshd': 'auth include adir\n', 'pamd/system-auth': `${F} deny=5\n`, '@dirs': ['pamd/adir'] }, 'unread', null],
+    ['R6-L3 깊이 9 사슬(순환 아님)의 끝에만 잠금 → 못 읽음(깊이 상한 8)', { 'pamd/sshd': 'auth include c1\n', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((i) => [`pamd/c${i}`, `auth include c${i + 1}\n`])), 'pamd/c9': `${F} deny=5\n`, 'pamd/system-auth': `${F} deny=5\n` }, 'unread', null],
+    ['R6-L3 대조 — 깊이 8 사슬의 끝에 잠금 → 통과', { 'pamd/sshd': 'auth include c1\n', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((i) => [`pamd/c${i}`, `auth include c${i + 1}\n`])), 'pamd/c8': `${F} deny=5\n`, 'pamd/system-auth': `${F} deny=5\n` }, 'pass', /5/],
+    ['R6-L3 사슬 안 파일이 20,000줄을 넘고 그 뒤에 잠금 → 못 읽음(줄 수 상한)', { 'pamd/sshd': `${'# filler\n'.repeat(20_001)}${F} deny=5\n`, 'pamd/system-auth': `${F} deny=5\n` }, 'unread', null],
+    ['R6-L3 login 이 없으면 로컬은 system-auth — 거기 잠금 없음 → 실패(system-auth)', { 'pamd/password-auth': `${F} deny=5\n`, 'pamd/system-auth': 'auth sufficient pam_unix.so\n' }, 'fail', /system-auth/],
   ];
   const got = [];
-  for (const [name, fsx, want, re] of cases) {
-    const it = judge03(runLinux({ files: fsx }));
+  for (const [name, fsx0, want, re] of cases) {
+    const { '@dirs': dirs = [], ...fsx } = fsx0;
+    const it = judge03(runLinux({ files: fsx, dirs }));
+    if (dirs.length) assert.doesNotMatch(lastStderr, /directory/i, `${name}: stderr ${lastStderr.slice(0, 200)}`);
     got.push(`${name}: ${it.result}(${it.observed || ''})`);
     assert.equal(it.result, want, `${name}: ${it.result} ${it.observed}`);
     if (re) assert.match(String(it.observed || ''), re, name);
   }
+});
+
+test('R6-L2 — include 이름을 셸로 넘기기 전에 글자를 본다: 작은따옴표 · $ 가 든 이름은 실행되지 않고 못 읽음', { skip: process.platform !== 'linux' }, () => {
+  const mark = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg4r-mark-'));
+  try {
+    const target = path.join(mark, 'pwned');
+    const evil = `x';touch$` + `{IFS}${target};'`;
+    const F = 'auth required pam_faillock.so preauth silent';
+    const it = judge03(runLinux({ files: { 'pamd/sshd': `auth include ${evil}\n`, 'pamd/system-auth': `${F} deny=5\n` } }));
+    assert.equal(fs.existsSync(target), false, '이름 안의 명령이 실행되지 않는다');
+    assert.equal(it.result, 'unread', `${it.result} ${it.observed}`);
+  } finally { fs.rmSync(mark, { recursive: true, force: true }); }
 });
