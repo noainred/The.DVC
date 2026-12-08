@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainModule } from '../server/src/util/isMainModule.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const FIX_DIR = path.join(ROOT, 'server', 'test', 'fixtures', 'focusmon');
@@ -137,6 +138,7 @@ async function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+// 진입 판정은 공용 util/isMainModule.js 하나(실제 경로 · 확장자 없는 진입 — 링크로 불리면 출력 없이 끝 코드 0 으로 끝나던 결함).
+if (isMainModule(import.meta)) {
   main(process.argv).then((rc) => process.exit(rc)).catch((e) => { console.error(String(e?.message || e).slice(0, 300)); process.exit(1); });
 }

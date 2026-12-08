@@ -10,7 +10,7 @@
   호출 다섯 가지뿐(지우기 호출 금지) · 요청 1MB 는 읽는 중에 · 연결 32 · 응답 뒤 2초에 닫음 · 끊김은 '응답 없음'(503).
   표지를 확인한 뒤의 검사 오류(시각 · 되보내기 · 모르는 호출 · args)는 그 표지로 답한다(`rpc.js badN` → `main.js replyNonceOf`).
 - 소켓은 끝날 때 지우지 않는다(Node 의 server.close 가 지운다) · 남은 소켓은 시작 때 `clearStaleSocket` · 소켓 경로 stat 은 **bigint 만**(숫자형 stat 은 realpathSync 와 공유 statValues 를 써 뒤의 모듈 경로가 링크를 풀지 않았다).
-- 진입 판정(`isMainModule`)은 실제 경로로(+ 확장자 없이 부른 진입) — 설치 폴더가 링크면 출력 없이 끝 코드 0 으로 끝났다.
+- 진입 판정은 `util/isMainModule.js` 하나(실경로 · 확장자 없음) — 설치 폴더가 링크면 출력 없이 끝 코드 0 으로 끝났다.
 - 길은 `mode.js ossecMode` 하나(사용자 결정 '격리 단위 하나'): 운영은 install.sh 가 깐 단위 하나(`OSSEC_SERVICE=systemd` + 절대 `OSSEC_DIR` — 두 단위 파일에 같은 값) ·
   자식은 데이터 원천이 지금 mock 일 때만(단위가 있어도 데모면 자식) · 그 밖(업그레이드만 받은 서버 · Windows · 반쪽 단위 · off)은 설치 필요 — client.js 가 연결하지 않고 503 `ossec-not-installed` ·
   주기 · 지금 점검 · 설정이 돌지 않음. `OSSEC_SERVICE=child` 류로 운영에 자식 길을 열지 말 것(시험 ②). 판정은 매 호출.

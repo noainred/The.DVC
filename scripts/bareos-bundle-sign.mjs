@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { isMainModule } from '../server/src/util/isMainModule.js';
 import { buildManifest, signManifest, serializeEnvelope, VERSION_RE } from '../server/src/upgrade/signatureCore.js';
 import { preflight, privateKeyFromEnv, loadRepoTrust, DEFAULT_KEYS_FILE } from './release-sign.mjs';
 import { tarName, contentsName, manifestName, POINTER_NAME, buildPointer, verifyBundle } from '../server/src/bareos/install/bundleDoc.js';
@@ -49,7 +49,7 @@ export function signBundle({ version, dist, keysFile = DEFAULT_KEYS_FILE, env = 
   return { keyId: pre.keyId, pointer, contents: { bareosVersion: v.contents.bareosVersion, pyvmomi: v.contents.pyvmomi.versions, vddk: v.contents.vddk } };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+if (isMainModule(import.meta)) {
   const a = process.argv.slice(2);
   const get = (k) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
   try {
