@@ -1914,8 +1914,16 @@ test('R22 반증 22 · 23회차 — 옛 키 찾기는 지울 수 없는 기본 �
   assert.deepEqual([mx1.ok, mx1.inserted, mx1.legacy ?? null], [true, 1, null], JSON.stringify(mx1));
   insOldRow('bareos', vx, dx);   // 실제 원장의 옛 줄 — 가르기가 데모 원장으로 옮긴다
   origPrepare('DELETE FROM pr_bk_meta WHERE k = ?').run(S.LEGACY_SPLIT_KEY);
+  // 반증 27회차 G27: 가르기 전에 데모 기억을 키 넷 · 날 둘 · 칸 셋으로 — 하나뿐이면 '수를 잘못 되돌리는' 지우기(날 수만큼 · 칸 수만큼 · 하나만 빼기)도 0 이 되어 못 가른다
+  {
+    const g1 = await S.recordCapture({ obs: [], seen: [sv('r22-dk1', dx, ['r22-dk1:o1', 'r22-dk1:o2'])], now: dayStartMs(dx) + 9 * H, demo: true });
+    const g2 = await S.recordCapture({ obs: [], seen: [sv('r22-dk2', dx - 1, ['r22-dk2:o1'])], now: dayStartMs(dx - 1) + 9 * H, demo: true });
+    const gm = S._legacyMissForTest(await conn(true));
+    assert.deepEqual([g1.ok, g2.ok, gm.n, gm.sum, gm.days.length], [true, true, 4, 4, 2], 'G27 전제(mx1 의 1키 + 3키 · 날 둘 · 칸 셋) ' + JSON.stringify(gm));
+  }
   const sp = await S.splitLegacyDemo({ isDemoVc: (vc) => vc === vx, now: dayStartMs(dx) + 9 * H });
   assert.deepEqual([sp.ok, sp.moved, sp.vcs], [true, 1, [vx]], JSON.stringify(sp));
+  assert.deepEqual(S._legacyMissForTest(await conn(true)), { n: 0, sum: 0, days: [] }, 'G27 첫 가르기 뒤 데모 기억(키 넷 · 날 둘 · 칸 셋을 모두 지움)');
   const mx2 = await S.recordCapture({ obs: [{ ...one('bareos', vx, dx), endedAt: dayStartMs(dx) + 5 * H, runId: 'r22-demo-2' }], seen: [], now: dayStartMs(dx) + 10 * H, demo: true });
   const dLossy = (await conn(true)).prepare('SELECT lossy FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?').get('bareos', vx, dx)?.lossy ?? null;
   assert.deepEqual([mx2.ok, mx2.inserted, mx2.legacy, dLossy], [true, 1, { skipped: 0, mixedDays: 1 }, 1], JSON.stringify(mx2));
