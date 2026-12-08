@@ -36,6 +36,13 @@ export function msgPlace(msg, { tab, targetSel }) {
   if (msg.from != null && tab === 'targets' && targetSel === msg.from) return 'detail';
   return 'main';
 }
+/**
+ * 지금 점검 알림의 묶임(반증 7회차 W7-2 · W7-3) — 시작 알림(kind 'run')은 그때의 지켜보기(serial), 409 busy 알림(kind 'busy')은 그 지켜보기와 그때의 회차 id
+ * ('*' 에 이름이 붙으면 '세우는 중' 알림이 더는 맞지 않다). 지켜보기가 없으면 'none'. w: osSecurityWatch 상태의 watch.
+ */
+export const noticeEpoch = (kind, w) => (!w ? 'none' : kind === 'busy' ? `s${w.serial}:${w.id}` : `s${w.serial}`);
+/** 그 알림이 아직 맞나 — 묶인 지켜보기가 그대로일 때만(끝 · 오류 상자로 내림 · 다른 회차 · 이름 붙임이면 화면이 치운다). kind 없는 알림(거절 · 오류)은 늘 맞다. */
+export const noticeLive = (m, w) => !m || !m.kind || m.epoch === noticeEpoch(m.kind, w);
 /** 머리에 보일 때의 결과 글 — 상세에서 누른 것이면 대상 이름을 앞에(상세를 닫거나 옮기면 어느 대상의 글인지 없었다 — 반증 2회차 N6). */
 export function msgText(msg, place) {
   if (!msg) return '';

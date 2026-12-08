@@ -57,13 +57,20 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(WATCH).not.toMatch(/setTimeout\([^;]*,\s*\d/);
     expect(MAIN).not.toMatch(/setTimeout\(/);
   });
-  it('J4 · R1 회차 끝 — reduce 가 끝 처리 수(ends)를 올리면 실행기가 탭을 다시 읽고 시작 알림을 치운다(전체 현황 다시 읽기는 reduce 가 보낸 요청) · 규칙은 화면에 없다', () => {
-    expect(MAIN).toMatch(/const onEnded = useCallback\(\(\) => \{ refreshTabs\(\); setMsg\(\(m\) => \(m\?\.kind === 'run' \? null : m\)\); \}, \[refreshTabs\]\);/);
-    expect(MAIN).toMatch(/const \[w, send\] = useWatch\(onEnded\);/);
-    expect(WATCH).toMatch(/const next = reduce\(prev, \{ \.\.\.ev, now: Date\.now\(\) \}\);\s*if \(next === prev\) return;/);
-    expect(WATCH).toMatch(/if \(next\.ends > prev\.ends\) onEnded\(\);/);
-    // 202 · 409 의 지켜보기는 reduce 가 — 화면은 응답을 사건으로 보낸 뒤 알림만
-    expect(MAIN).toMatch(/\n\s*send\(\{ type: 'run', status: r\.status, data: r\.data \}\);\s*\n\s*if \(r\.status === 202\) setMsg\(/);
+  it('J4 · R1 · W7-2 · W7-3 회차 끝 — reduce 가 끝 처리 수(ends)를 올리면 실행기가 탭을 다시 읽고, 지켜보기가 바뀌면 거기 묶인 알림을 치운다 · 규칙은 화면에 없다', () => {
+    expect(MAIN).toMatch(/const onEnded = useCallback\(\(\) => \{ refreshTabs\(\); \}, \[refreshTabs\]\);/);
+    expect(MAIN).toMatch(/const onWatch = useCallback\(\(nw\) => \{ setMsg\(\(m\) => \(noticeLive\(m, nw\) \? m : null\)\); \}, \[\]\);/);
+    expect(MAIN).toMatch(/const \[w, send\] = useWatch\(onEnded, onWatch\);/);
+    expect(WATCH).toMatch(/const next = reduce\(prev, \{ \.\.\.ev, now: Date\.now\(\) \}\);\s*if \(next === prev\) return prev;/);
+    expect(WATCH).toMatch(/if \(next\.ends > prev\.ends\) onEnded\(\);\s*if \(watchKey\(next\.watch\) !== watchKey\(prev\.watch\)\) onWatch\(next\.watch\);\s*setS\(next\);\s*return next;/);
+    // M15(반증 7회차 W7-6 다): 화면을 떠난 뒤에는 어떤 사건도 상태를 바꾸지 않는다 — 늦게 닿은 지금 점검 응답이 /service 를 보내지 않게(동작 시험 'M15' 가 실제로 본다)
+    expect(WATCH).toMatch(/const send = useCallback\(\(ev\) => \{\s*const b = box\.current;\s*if \(!b\.alive\) return null;/);
+    // 202 · 409 의 지켜보기는 reduce 가 — 화면은 보냄(post) · 응답(run)을 사건으로 보낸 뒤 알림을 그 결과의 지켜보기에 묶는다(W7-1 · W7-3)
+    expect(MAIN).toMatch(/send\(\{ type: 'post' \}\);[^\n]*\n\s*const r = await sendJsonStatus\('\/tools\/os-security\/run'/);
+    expect(MAIN).toMatch(/\n\s*const st = send\(\{ type: 'run', status: r\.status, data: r\.data \}\);/);
+    expect(MAIN).toMatch(/if \(r\.status === 202\) setMsg\(\{ tone: 'ok', kind: 'run', epoch: noticeEpoch\('run', nw\),/);
+    expect(MAIN).toMatch(/\.\.\.\(busy \? \{ kind: 'busy', epoch: noticeEpoch\('busy', nw\) \} : \{\}\)/);
+    expect(MAIN).toMatch(/st\?\.lastRun\?\.endedAlready/);
     // 처음 열 때 전체 현황 + /service(open) · 오류 상자로 바뀌면 연 탭 기억을 비운다(W3-5) · 마지막 회차 줄은 지금 회차와 같은 값(lastRunTail)
     expect(WATCH).toMatch(/b\.alive = true;\s*send\(\{ type: 'open' \}\);/);
     expect(MAIN).toMatch(/useEffect\(\(\) => \{ if \(err\) setVisited\(new Set\(\)\); \}, \[err\]\);/);
@@ -153,7 +160,7 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
   it('W4-5 · W4-2 · W4-4 · W4-7 · W6-3 — 요청 수는 같은 id 한 번 · 지켜보기는 reduce · 같은 경로는 동시에 하나(끊고 새로) · 세우는 중 알림은 같은 말', () => {
     // 화면은 지금 대상 하나만 보내 동작 시험으로는 같은 id 두 번을 만들 수 없다 — 넘겨 주는 줄을 고정한다(V9)
     expect(MAIN).toMatch(/const requested = requestedCount\(targetIds\);/);
-    expect(MAIN).toMatch(/text: runStartedText\(r\.data, requested\)/);
+    expect(MAIN).toMatch(/runStartedText\(r\.data, requested\)/);
     // 세우는 중의 409 busy 알림은 띠와 같은 말(W6-3) · 다시 읽기는 사건 하나(전체 현황 + /service — 덮음은 reduce)
     expect(MAIN).toMatch(/\(r\.status === 409 \? busyText\(r\.data\) : null\)/);
     expect(MAIN).toMatch(/const reloadAll = useCallback\(\(\) => \{ send\(\{ type: 'reload' \}\); refreshTabs\(\); \}/);

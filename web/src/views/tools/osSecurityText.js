@@ -263,9 +263,9 @@ export const DENIED_TAIL = ' · 권한이 없어 더 묻지 않습니다 — 다
  */
 export function runStateText(rv, fmt) {
   if (!rv) return null;
-  const srcName = rv.src === 'base' ? '전체 현황' : '진행 조회';
-  // 못 읽는 중 — 보이는 값이 어느 응답의 것인지 · 그 요청을 보낸 시각(반증 4회차 관찰 · V13)
-  const staleTail = (what) => (rv.stale ? ` — 진행 상태를 읽지 못하고 있습니다${rv.at != null ? `(${what} ${fmt(rv.at)}에 보낸 ${srcName}의 값)` : ''}${rv.denied ? DENIED_TAIL : ''}` : '');
+  const srcName = rv.src === 'base' ? '전체 현황' : rv.src === 'run' ? '지금 점검 요청' : '진행 조회';
+  // 못 읽는 중 — 보이는 값이 어느 응답의 것인지 · 그 요청을 보낸 시각(반증 4회차 관찰 · V13). 진행 수가 없는 세우는 중은 이 지켜보기의 첫 실패부터(진행 모름과 같게 — W7-3)
+  const staleTail = (what, on = rv.stale) => (on ? ` — 진행 상태를 읽지 못하고 있습니다${rv.at != null ? `(${what} ${fmt(rv.at)}에 보낸 ${srcName}의 값)` : ''}${rv.denied ? DENIED_TAIL : ''}` : '');
   if (rv.kind === 'run') {
     const h = headRun(null, rv.run);
     return {
@@ -274,10 +274,12 @@ export function runStateText(rv, fmt) {
       title: BUSY_TITLE,
     };
   }
-  if (rv.kind === 'starting') return { band: `점검 중 — ${STARTING_TEXT}${staleTail('세우는 중은')}`, head: STARTING_TEXT, title: `${STARTING_TEXT} — 끝나면 누를 수 있습니다` };
+  if (rv.kind === 'starting') return { band: `점검 중 — ${STARTING_TEXT}${staleTail('세우는 중은', rv.stale || rv.failing)}`, head: STARTING_TEXT, title: `${STARTING_TEXT} — 끝나면 누를 수 있습니다` };
   const how = rv.denied ? `진행 상태를 읽지 못하고 있습니다${DENIED_TAIL}` : rv.failing ? '진행 상태를 읽지 못하고 있습니다' : '진행 상태를 묻는 중입니다';
   return { band: `점검 중 — ${how}`, head: UNKNOWN_HEAD, title: `${BUSY_TITLE}(진행 상태를 아직 읽지 못함)` };
 }
+/** 늦게 닿은 지금 점검 응답(202 · 409)이 가리킨 회차를 이 화면이 이미 끝 처리했을 때 알림 끝에 붙인다(W7-1). */
+export const RUN_ALREADY_ENDED = '그 회차는 이미 끝났습니다';
 /** 409 busy 알림 — runId 가 null 이면 서버가 회차를 세우는 중(runner.js startRun)이라 띠 · 머리와 같은 말로(W6-3). 그 밖은 null(서버 글을 쓴다). */
 export function busyText(data) {
   if (!data || typeof data !== 'object' || data.error !== 'busy' || !Object.prototype.hasOwnProperty.call(data, 'runId') || data.runId !== null) return null;

@@ -22,11 +22,11 @@ import {
   unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint, isNotInstalled,
   notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
   exceptionUntilText, ratioText, judgedText, historyScoreText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
-  runStateText, busyText,
+  runStateText, busyText, RUN_ALREADY_ENDED,
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
-  syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid,
+  syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, noticeEpoch, noticeLive,
 } from './osSecurityState.js';
 import { initWatch, reduce, timerPlan, runView } from './osSecurityWatch.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
@@ -47,19 +47,22 @@ async function readJson(path, params, signal) {
 const WATCH_PATH = Object.freeze({ base: '/tools/os-security', svc: '/tools/os-security/service' });
 /**
  * 회차 지켜보기 · 진행 조회의 실행기 — 상태는 osSecurityWatch 의 한 객체, 바꾸는 것은 reduce 하나. 여기는 그 결과를 실행만 한다:
- *   out(보낼 요청)을 보내고 같은 경로에 가던 요청은 끊는다(I1) · 응답을 reply 사건으로 돌려준다 · ends 가 오르면 onEnded(끝 처리) · 시계는 화면이 timerPlan 으로 건다.
+ *   out(보낼 요청)을 보내고 같은 경로에 가던 요청은 끊는다(I1) · 응답을 reply 사건으로 돌려준다 · ends 가 오르면 onEnded(끝 처리) · 지켜보기(회차)가 바뀌면
+ *   onWatch(그 지켜보기에 묶인 알림을 화면이 치운다 — W7-2 · W7-3) · 시계는 timerPlan 으로 건다. send 는 새 상태를 돌려준다(화면을 떠났으면 null —
+ *   그 뒤에 닿은 지금 점검 응답이 요청을 보내지 않는다).
  * 규칙을 여기에 두지 않는다 — box 는 상태 하나와 실행기 장부(가는 요청의 중단 손잡이 · 살아 있음)뿐이다.
  */
-function useWatch(onEnded) {
+const watchKey = (w) => (w ? `${w.serial}:${w.id}` : '');
+function useWatch(onEnded, onWatch) {
   const box = useRef(null);
   if (box.current == null) box.current = { s: initWatch(), live: {}, alive: false };
   const [s, setS] = useState(box.current.s);
   const send = useCallback((ev) => {
     const b = box.current;
-    if (!b.alive) return;
+    if (!b.alive) return null;
     const prev = b.s;
     const next = reduce(prev, { ...ev, now: Date.now() });
-    if (next === prev) return;
+    if (next === prev) return prev;
     b.s = next;
     for (const { path, no } of next.out) {
       if (b.live[path]) b.live[path].abort();
@@ -71,8 +74,10 @@ function useWatch(onEnded) {
       });
     }
     if (next.ends > prev.ends) onEnded();
+    if (watchKey(next.watch) !== watchKey(prev.watch)) onWatch(next.watch);
     setS(next);
-  }, [onEnded]);
+    return next;
+  }, [onEnded, onWatch]);
   useEffect(() => {
     const b = box.current; b.alive = true;
     send({ type: 'open' });
@@ -90,16 +95,17 @@ function useWatch(onEnded) {
 
 export default function OsSecurityTool() {
   const [tab, setTab] = useState('overview');
-  const [msg, setMsg] = useState(null);         // { tone, text, kind?, from? } — kind 'run' 은 회차 시작 알림(회차가 끝나면 치운다) · from 은 누른 상세의 대상 id
+  const [msg, setMsg] = useState(null);         // { tone, text, kind?, epoch?, from? } — kind 'run'(시작) · 'busy'(409) 는 그 지켜보기에 묶인 알림(바뀌면 치운다 — noticeLive) · from 은 누른 상세의 대상 id
   const [reloadKey, setReloadKey] = useState(0); // 탭 내용 새로 읽기 번호 — '다시 읽기' · 회차 끝 · 쓰기 성공에서만 올린다(주기로 돌리지 않음 · 점검 f4)
   const [runBusy, setRunBusy] = useState(false); // '지금 점검' 보내는 중(점검 o7 · f7)
   const [targetSel, setTargetSel] = useState(null);   // 대상별의 고른 대상(결과 글을 그 상세에 보이려고 위에서 든다 — 반증 R3)
   const [visited, setVisited] = useState(() => new Set(['overview']));   // 한 번 연 탭은 숨겨 둔다(반증 R14)
   const [tabKeys, setTabKeys] = useState({});
   const refreshTabs = useCallback(() => setReloadKey((k) => k + 1), []);
-  // 회차 끝 처리 — 보이는 탭을 다시 읽고 회차 시작 알림을 치운다(전체 현황 다시 읽기는 reduce 가 보낸 요청)
-  const onEnded = useCallback(() => { refreshTabs(); setMsg((m) => (m?.kind === 'run' ? null : m)); }, [refreshTabs]);
-  const [w, send] = useWatch(onEnded);
+  // 회차 끝 처리 — 보이는 탭을 다시 읽는다(전체 현황 다시 읽기는 reduce 가 보낸 요청). 지켜보기가 바뀌면(끝 · 오류 상자로 내림 · 다른 회차 · 이름 붙임) 거기 묶인 알림을 치운다
+  const onEnded = useCallback(() => { refreshTabs(); }, [refreshTabs]);
+  const onWatch = useCallback((nw) => { setMsg((m) => (noticeLive(m, nw) ? m : null)); }, []);
+  const [w, send] = useWatch(onEnded, onWatch);
   const base = w.base.body;     // GET /tools/os-security(마지막 성공)
   const down = w.base.down;     // 503 본문(보안 서비스 사유만 — 반증 R16)
   const err = w.base.err;       // 처음 읽기 실패 · 401/403 — 이미 보이는 화면이 있으면 stale 로(반증 R2)
@@ -122,14 +128,19 @@ export default function OsSecurityTool() {
     setMsg(null); setRunBusy(true);
     const requested = requestedCount(targetIds);   // 같은 id 는 한 번(서버와 같게 — W4-5)
     try {
+      send({ type: 'post' });                      // 응답의 값이 언제 것인지 — 보낸 차례를 상태 기계에 적는다(W7-1)
       const r = await sendJsonStatus('/tools/os-security/run', 'POST', targetIds ? { targetIds } : {}).catch((e) => ({ status: 0, data: { message: String(e?.message || e) } }));
-      // 지켜보기 · 진행 조회는 reduce 가 정한다(202 · 409 busy → 그 회차를 지켜봄 · 409 → 진행 조회 한 번)
-      send({ type: 'run', status: r.status, data: r.data });
-      if (r.status === 202) setMsg({ tone: 'ok', kind: 'run', from, fromName, text: runStartedText(r.data, requested) });
+      // 지켜보기 · 진행 조회는 reduce 가 정한다(202 · 409 busy → 그 회차를 지켜봄 · 409 → 진행 조회 한 번) · 알림은 그 결과의 지켜보기에 묶는다
+      const st = send({ type: 'run', status: r.status, data: r.data });
+      const nw = st ? st.watch : null;
+      const ended = (r.status === 202 || r.status === 409) && !!st?.lastRun?.endedAlready;   // 늦게 닿은 응답이 가리킨 회차를 이미 끝 처리함(W7-1)
+      if (r.status === 202) setMsg({ tone: 'ok', kind: 'run', epoch: noticeEpoch('run', nw), from, fromName, text: ended ? `${runStartedText(r.data, requested)} · ${RUN_ALREADY_ENDED}` : runStartedText(r.data, requested) });
       else {
         // no-targets 는 그 요청의 사유로(다른 VM 수 '요청하지 않음 N' 을 싣지 않는다 — W3-8) · 세우는 중의 409 busy 는 띠와 같은 말로(W6-3) · 그 밖은 서버 글
         const nt = r.status === 409 && r.data?.error === 'no-targets' ? noTargetsText(r.data, requested) : null;
-        setMsg({ tone: 'bad', from, fromName, text: nt || (r.status === 409 ? busyText(r.data) : null) || errorText({ status: r.status, body: r.data }) });
+        const text = nt || (r.status === 409 ? busyText(r.data) : null) || errorText({ status: r.status, body: r.data });
+        const busy = r.status === 409 && r.data?.error === 'busy';
+        setMsg({ tone: 'bad', ...(busy ? { kind: 'busy', epoch: noticeEpoch('busy', nw) } : {}), from, fromName, text: ended ? `${text} — ${RUN_ALREADY_ENDED}` : text });
       }
     } finally { setRunBusy(false); }
   }, [send]);

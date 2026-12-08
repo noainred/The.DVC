@@ -45,7 +45,7 @@ const ROWS = [
   ['idle', 'runId 없는 202 — 다음에 보는 회차(\'*\')', [], 'run 202 -', { watch: '*', out: ['svc'] }],
   ['idle', '409 busy runId — 그 회차를 지켜본다(W4-2)', [], 'run 409 busy x9', { watch: 'x9', out: ['svc'] }],
   ['idle', '409 busy runId null — 세우는 중(\'*\') · 띠 · 머리 · 설명이 같은 말(W6-3)', [], 'run 409 busy null', { watch: '*', out: ['svc'] }],
-  ['idle', '그 밖의 /run 응답(503 등)은 아무것도 바꾸지 않는다', [], 'run 503', { same: true }],
+  ['idle', '그 밖의 /run 응답(503 등)은 아무것도 바꾸지 않는다', ['post'], 'late 503', { same: true }],
   ['idle', '다시 읽기 — 전체 현황 + /service(같은 사건)', [], 'reload', { out: ['base', 'svc'] }],
   ['idle', '쓰기 성공 · 오류 상자 — 전체 현황만', [], 'reloadBase', { out: ['base'] }],
   ['idle', '시계가 없을 때의 늦은 시계는 버린다', [], 'tick old', { same: true }],
@@ -99,6 +99,23 @@ const ROWS = [
   ['err', '회복 — 전체 현황의 도는 회차로 지켜본다', ['reloadBase'], 'base ok r2:3', { watch: 'r2', band: 'run' }],
   ['errSeen', '값을 받은 적이 있어도 오류 상자를 보이는 중이면 다른 실패는 한 줄이 아니라 상자로(W3-6)', ['reloadBase'], 'base 0', { errNot403: true, staleNull: true }],
   ['pre202x', '202 전에 받은 응답(다른 회차가 도는 중)은 띠 값이 아니다 — 진행 모름(W3-2)', [], 'run 202 r9', { watch: 'r9', band: 'unknown' }],
+  // 반증 7회차 — W7-1(늦게 닿은 /run 응답) · W7-3 · W7-4 · W7-5 · 자동 전체 현황 차례(관찰)
+  ['idle', 'W7-1 — POST 가 가는 동안 그 회차를 다른 응답으로 지켜보고 끝냈으면 늦게 닿은 202 는 다시 지켜보지 않는다(끝 처리 한 번)', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 202 r9', { watch: null, ends: 0, out: ['svc'], lastRunEnded: true, plan: null }],
+  ['idle', 'W7-1 — 반증의 사건열 그대로(끝낸 뒤 그 회차의 202) — 끝 처리 한 번', ['reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'run 202 r9', { watch: null, ends: 0, lastRunEnded: true }],
+  ['idle', 'W7-1 — 늦게 닿은 409 busy(끝낸 회차)도 다시 지켜보지 않는다', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy r9', { watch: null, ends: 0, lastRunEnded: true }],
+  ['idle', 'W7-1 — POST 가 가는 동안 앞 회차가 끝났고 응답이 새 회차면 지켜본다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 202 r2', { watch: 'r2', ends: 0, band: 'unknown', lastRunEnded: false }],
+  ['idle', 'W7-1 — 끝 처리 뒤에 닿은 이름 없는 409(세우는 중)는 바로 믿지 않고 새로 읽는다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy null', { watch: null, out: ['svc', 'base'] }],
+  ['idle', 'W7-1 — 지켜보기가 POST 뒤에 안 것이면(더 새 값) 늦은 응답의 다른 회차로 바꾸지 않는다', ['post', 'reload', 'base ok -', 'svc ok r5:1'], 'late 202 r6', { watch: 'r5', ends: 0 }],
+  ['watchSvc', 'W7-1 — 지켜보기가 POST 보다 먼저 안 것이면 POST 가 본 다른 회차가 더 새 값(앞 회차 끝)', ['post'], 'late 409 busy r2', { watch: 'r2', ends: 1, out: ['base', 'svc'] }],
+  ['star', 'W7-3 — 409 busy null 뒤 /service 실패 — 띠도 세우는 중(알림 · 머리와 같은 말 · 지금 점검 요청의 값)', [], 'svc 500', { band: 'starting', textRe: /^점검 중 — 회차를 세우는 중입니다 — 진행 상태를 읽지 못하고 있습니다\(세우는 중은 @\d+에 보낸 지금 점검 요청의 값\)$/ }],
+  ['star', 'W7-3 — 409 busy null 직후(응답 전)도 세우는 중', [], 'wait 0', { band: 'starting', textRe: /^점검 중 — 회차를 세우는 중입니다$/ }],
+  ['idle', 'W7-4 — id 없는 회차는 앞 회차의 최고 진행 수를 끌고 오지 않는다', ['reload', 'base ok -', 'svc ok ?:900', 'tick'], 'svc ok ?:3', { band: 'run', done: 3 }],
+  ['idle', 'W7-5 — 더 새 /service 가 세우는 중이면 못 읽게 된 순간 옛 전체 현황의 안 돎으로 끝내지 않는다(새로 읽음)', ['run 409 busy null', 'svc ok *', 'reloadBase', 'base ok -', 'tick', 'svc ok *', 'tick', 'svc 500', 'tick'], 'svc 500', { watch: '*', ends: 0, out: ['base'] }],
+  ['idle', 'W7-5 — 그 새 전체 현황(마지막 /service 성공보다 나중)이 안 돎이면 그때 끝', ['run 409 busy null', 'svc ok *', 'reloadBase', 'base ok -', 'tick', 'svc ok *', 'tick', 'svc 500', 'tick', 'svc 500'], 'base ok -', { watch: null, ends: 1 }],
+  ['watchBase', '관찰 — 지켜보기 전부터 못 읽던 /service 가 못 읽음 문턱을 넘는 첫 실패에서 전체 현황을 읽는다(한 박자 늦지 않게)', ['tick'], 'svc 500', { out: ['base'] }],
+  ['stale', '관찰 — 전체 현황을 보낸 뒤에는 실패 3번째에서만(4번째는 읽지 않음)', ['tick', 'svc 500', 'tick'], 'svc 500', { out: [] }],
+  ['watchSvc', '끝 처리 뒤, 그 전에 보낸 /service 가 세우는 중을 알리면 끝난 회차의 옛 모습일 수 있어 새로 읽는다(fence · 이름 없는 값)', ['tick', 'svc 500', 'tick', 'svc 500', 'tick', 'base ok -'], 'svc ok *', { watch: null, out: ['base', 'svc'] }],
+  ['watchSvc', '— 그 새로 읽은 값이 세우는 중이면 그때 지켜본다', ['tick', 'svc 500', 'tick', 'svc 500', 'tick', 'base ok -', 'svc ok *'], 'base ok *', { watch: '*', band: 'starting' }],
 ];
 
 describe('osSecurityWatch (a) 상태 × 사건 표', () => {
@@ -119,6 +136,7 @@ describe('osSecurityWatch (a) 상태 × 사건 표', () => {
       if ('text' in want) expect(runStateText(band(s), fmt).band).toContain(want.text);
       if ('textRe' in want) expect(runStateText(band(s), fmt).band).toMatch(want.textRe);
       if (want.staleNull) expect(s.base.stale).toBeNull();
+      if ('lastRunEnded' in want) expect(!!s.lastRun?.endedAlready).toBe(want.lastRunEnded);
       if (want.errNot403) { expect(s.base.err).toBeTruthy(); expect(s.base.err?.status).not.toBe(403); }
       // 표의 모든 줄에서 — 띠 ⟺ 지켜보기(I6)
       expect(!!band(s)).toBe(!!s.watch && !s.base.err);
@@ -216,8 +234,9 @@ class World {
     this.net = []; this.live = { base: null, svc: null }; this.snap = new Map();
     this.deps = { key: null, delay: 0 }; this.timer = null;
     this.ended = new Set(); this.shown = new Map(); this.applied = new Set(); this.reliable = false;
+    this.posts = []; this.lastEndEv = 0;   // 가는 POST /run(서버에 닿는 때 · 답하는 때 — 다른 응답 · 시계와 섞인다 · W7-1) · 마지막 끝의 증거 번호(I12)
     this.stats = { events: 0, sends: 0, ends: 0, endBySvc: 0, endByBase: 0, endByRun: 0, replace: 0, retarget: 0, seedSvc: 0, seedBase: 0, watch202: 0, watchBusy: 0, watchBusyNull: 0,
-      starting: 0, unknown: 0, runBand: 0, denied: 0, race: 0, hang: 0, err: 0, autoBase: 0 };
+      starting: 0, unknown: 0, runBand: 0, denied: 0, race: 0, hang: 0, err: 0, autoBase: 0, latePost: 0, endedAlready: 0, freshRead: 0, hintBand: 0 };
     this.fails = [];
   }
   pick(a) { return a[Math.floor(this.rnd() * a.length)]; }
@@ -260,6 +279,10 @@ class World {
       if (it.replyAt <= limit && (!best || it.replyAt < best.t)) best = { t: it.replyAt, kind: 'reply', it };
     }
     if (this.timer && this.timer.at <= limit && (!best || this.timer.at < best.t)) best = { t: this.timer.at, kind: 'timer' };
+    for (const p of this.posts) {
+      if (!p.arrived && p.arriveAt <= limit && (!best || p.arriveAt < best.t)) best = { t: p.arriveAt, kind: 'postArrive', p };
+      if (p.arrived && p.replyAt <= limit && (!best || p.replyAt < best.t)) best = { t: p.replyAt, kind: 'postReply', p };
+    }
     return best;
   }
   advance(ms) {
@@ -270,6 +293,8 @@ class World {
       this.now = d.t;
       if (d.kind === 'arrive') { d.it.arrived = true; this.snap.set(d.it.no, { ...this.truthRunner(), mode: this.modes[d.it.path] }); continue; }
       if (d.kind === 'timer') { const k = this.timer.key; this.timer = null; this.dispatch({ type: 'tick', key: k }); continue; }
+      if (d.kind === 'postArrive') { this.decidePost(d.p); continue; }
+      if (d.kind === 'postReply') { this.posts = this.posts.filter((x) => x !== d.p); this.dispatch({ type: 'run', status: d.p.r.status, data: d.p.r.data }, { postTruth: d.p.truth, postNo: d.p.no }); continue; }
       const it = d.it; this.net = this.net.filter((x) => x !== it);
       if (it.aborted && !it.race) continue;
       if (it.aborted) this.stats.race += 1;
@@ -289,8 +314,16 @@ class World {
     if (m === '503') return failR(503, downBody(sn.running, { starting: sn.starting }));
     return failR(Number(m));
   }
-  /** 사람이 '지금 점검' — 서버는 누른 순간의 실행 상태로 답한다(runner.js startRun). */
+  /** 사람이 '지금 점검' — 화면은 post 사건을 보내고 POST 를 보낸다. 서버는 POST 가 닿은 순간의 실행 상태로 정하고(runner.js startRun) 응답은 늦게 닿을 수 있다(W7-1). */
   click() {
+    this.dispatch({ type: 'post' });
+    const p = { no: this.s.post ? this.s.post.no : null, arriveAt: this.now + this.pick([0, 0, 30, 300, 1200]), arrived: false, r: null, truth: null };
+    p.replyAt = p.arriveAt + this.pick([0, 0, 50, 400, 1500, 4000, 9000]);
+    if (p.replyAt > this.now) this.stats.latePost += 1;
+    this.posts.push(p);
+  }
+  decidePost(p) {
+    p.arrived = true;
     const t = this.truth; let r;
     if (t.phase === 'running') r = { status: 409, data: this.rnd() < 0.1 ? { ok: false, error: 'busy' } : { ok: false, error: 'busy', runId: t.id } };
     else if (t.phase === 'starting') r = { status: 409, data: { ok: false, error: 'busy', runId: null } };
@@ -300,7 +333,7 @@ class World {
       else if (x < 0.2) r = { status: 503, data: { ok: false, error: 'registry-unreadable' } };
       else { const id = `r${this.nextId++}`; this.truth = { phase: 'running', id, done: 0 }; r = { status: 202, data: this.rnd() < 0.1 ? { ok: true, planned: 100 } : { ok: true, runId: id, planned: 100 } }; }
     }
-    this.dispatch({ type: 'run', status: r.status, data: r.data }, { postTruth: this.truthRunner() });
+    p.r = r; p.truth = this.truthRunner();
   }
   truthStep() {
     const t = this.truth; const x = this.rnd();
@@ -329,7 +362,9 @@ class World {
     }
     // I9 — 권한 거절 중 시계는 /service 를 보내지 않는다
     if (ev.type === 'tick' && W.isDenied(prev.svc.status) && next.out.some((o) => o.path === 'svc')) this.bad('I9 403 뒤 시계가 /service 를 보냄');
-    if (next.out.some((o) => o.path === 'svc') && !['open', 'reload', 'run', 'tick'].includes(ev.type)) this.bad('I9 사람 동작 · 시계가 아닌 사건이 /service 를 보냄');
+    const svcOut = next.out.some((o) => o.path === 'svc');
+    if (svcOut && !['open', 'reload', 'run', 'tick', 'reply'].includes(ev.type)) this.bad('I9 사람 동작 · 시계가 아닌 사건이 /service 를 보냄');
+    if (svcOut && ev.type === 'reply') { if (prev.watch || next.watch || W.isDenied(prev.svc.status)) this.bad('I9 응답이 /service 를 보냄(이름 없는 옛 값 확인이 아님)'); else st.freshRead += 1; }
     // I3 · I4 · I5 — 끝 처리
     if (next.ends !== prev.ends) {
       st.ends += 1;
@@ -337,11 +372,17 @@ class World {
       const id = prev.watch?.id;
       if (id && id !== '*' && id !== '?') { if (this.ended.has(id)) this.bad(`I3 같은 회차 ${id} 를 두 번 끝냄`); this.ended.add(id); }
       // 끝을 알린 증거 — 응답(그 요청이 서버에 닿은 순간의 값) · 못 읽음 재확인(이미 받은 전체 현황) · /run 응답(누른 순간)
-      let ev2 = null; let by = 'run';
-      if (ev.type === 'reply' && ev.r?.ok) { ev2 = this.snap.get(ev.no); by = ev.path; }
-      else if (ev.type === 'reply' && ev.path === 'base') { ev2 = this.snap.get(ev.no); by = 'base'; }
-      else if (ev.type === 'reply' && ev.path === 'svc') { ev2 = this.snap.get(next.base.no); by = 'base'; }
-      else if (ev.type === 'run') ev2 = ctx.postTruth;
+      let ev2 = null; let by = 'run'; let evNo = null;
+      if (ev.type === 'reply' && ev.r?.ok) { ev2 = this.snap.get(ev.no); by = ev.path; evNo = ev.no; }
+      else if (ev.type === 'reply' && ev.path === 'base') { ev2 = this.snap.get(ev.no); by = 'base'; evNo = ev.no; }
+      else if (ev.type === 'reply' && ev.path === 'svc') { ev2 = this.snap.get(next.base.no); by = 'base'; evNo = next.base.no; }
+      else if (ev.type === 'run') { ev2 = ctx.postTruth; evNo = ctx.postNo; }
+      if (evNo != null) this.lastEndEv = Math.max(this.lastEndEv, evNo);
+      // W7-5 · W7-6 나: 전체 현황이 정한 끝은 마지막 /service 성공보다 나중 값이어야 한다 — 더 새 /service 가 그 회차(세우는 중)를 보였으면 어긋난 끝
+      if (by === 'base' && evNo != null && prev.svc.no > evNo && prev.svc.body) {
+        const sv = W.runnerOf(prev.svc.body);
+        if (id === '*' ? (sv.starting || sv.running) : sv.id === id) this.bad(`W7-5 더 새 /service(${sv.id || (sv.starting ? '세우는 중' : '-')})와 어긋난 전체 현황의 끝(${id})`);
+      }
       st[by === 'svc' ? 'endBySvc' : by === 'base' ? 'endByBase' : 'endByRun'] += 1;
       if (!ev2) this.bad('I4 증거 없는 끝');
       else if (id === '*' ? (ev2.running || ev2.starting) : ev2.running?.id === id) this.bad(`I4/I5 끝이 아닌데 끝(${id} · 증거 ${JSON.stringify({ r: ev2.running?.id, s: ev2.starting })})`);
@@ -358,7 +399,7 @@ class World {
       else if (!prev.watch && ev.type === 'reply') {
         st[ev.path === 'svc' ? 'seedSvc' : 'seedBase'] += 1;
         const other = ev.path === 'svc' ? next.base.no : next.svc.no;
-        if (ev.no <= prev.fence || other > ev.no) this.bad('I3 옛 응답이 지켜보기를 심음');
+        if (other > ev.no || ((next.watch.id === '*' || next.watch.id === '?') && ev.no <= prev.fence)) this.bad('I3 옛 응답이 지켜보기를 심음');
       }
     }
     if (ev.type === 'reply' && ev.path === 'svc' && !ev.r?.ok && next.out.some((o) => o.path === 'base') && next.ends === prev.ends) st.autoBase += 1;
@@ -370,9 +411,14 @@ class World {
         const body = rv.src === 'svc' ? next.svc.body : (next.base.body || next.base.down);
         const at = rv.src === 'svc' ? next.svc.at : next.base.at;
         const rn = W.runnerOf(body);
-        if (rv.kind === 'starting' && rv.at !== at) this.bad('I7 띠의 시각이 그 값을 준 응답의 것이 아님');
+        if (rv.kind === 'starting' && rv.src === 'run') {
+          st.hintBand += 1;
+          if (!(next.watch.id === '*' && next.watch.hint && rv.at === next.watch.hint.at)) this.bad('I7 세우는 중 띠(지금 점검 응답)인데 409 busy null 로 안 \'*\' 가 아님');
+        } else {
+          if (rv.kind === 'starting' && rv.at !== at) this.bad('I7 띠의 시각이 그 값을 준 응답의 것이 아님');
+          if (rv.kind === 'starting' && !rn.starting) this.bad('I7 세우는 중 띠인데 그 응답이 세우는 중이 아님');
+        }
         if (rv.kind === 'run' && !this.applied.has(`${rv.src}|${rv.at}|${rv.id}|${rv.run.done}`)) this.bad('I7 띠의 진행 수 · 시각이 받은 응답의 값이 아님');
-        if (rv.kind === 'starting' && !rn.starting) this.bad('I7 세우는 중 띠인데 그 응답이 세우는 중이 아님');
       }
       if (rv.kind === 'run' && Number.isSafeInteger(rv.run.done)) {
         const k = `${next.watch.serial}|${rv.id}`; const was = this.shown.get(k);
@@ -387,6 +433,17 @@ class World {
       if (rv.kind === 'run' && t.title !== BUSY_TITLE) this.bad('I11 도는 중 설명이 다름');
     }
     if (next.base.err && !prev.base.err) st.err += 1;
+    if (ev.type === 'run' && next.lastRun?.endedAlready) st.endedAlready += 1;
+    if (ev.type === 'run' && !next.watch && next.out.some((o) => o.path === 'base')) st.freshRead += 1;   // 끝 처리 뒤에 닿은 이름 없는 /run 응답 — 새로 읽음
+    if (!next.base.err && !next.watch) {
+      const bodies = [[next.svc.no, next.svc.body], [next.base.no, next.base.body || next.base.down]].filter(([no, b]) => no > 0 && b).sort((a, b) => b[0] - a[0]);
+      if (bodies.length) {
+        const [no, body] = bodies[0]; const rn = W.runnerOf(body);
+        const positive = rn.starting || (rn.running && !this.ended.has(rn.id));
+        const newerGoing = ['base', 'svc'].some((p) => next[p].q && next[p].q.no > no);
+        if (positive && no > this.lastEndEv && !newerGoing) this.bad(`I12 가장 새 응답(#${no})이 ${rn.id || '세우는 중'} 인데 띠 없음`);
+      }
+    }
   }
   /** 무작위 구간 — 사람 동작 · 서버 실행 상태 · 실패 방식 · 시간. */
   play(steps) {
@@ -394,7 +451,7 @@ class World {
       const x = this.rnd();
       if (x < 0.08) this.dispatch({ type: this.s.base.err ? 'reloadBase' : 'reload' });
       else if (x < 0.11) { if (!this.s.base.err) this.dispatch({ type: 'reloadBase' }); }
-      else if (x < 0.17) { if (!this.s.base.err && (!W.runView(this.s) || this.rnd() < 0.2)) this.click(); }
+      else if (x < 0.17) { if (!this.s.base.err && !this.posts.length && (!W.runView(this.s) || this.rnd() < 0.2)) this.click(); }
       else if (x < 0.27) this.truthStep();
       else if (x < 0.32) this.modes.svc = this.pick(['ok', 'ok', 'ok', '500', '403', '401', 'net']);
       else if (x < 0.35) this.modes.base = this.pick(['ok', 'ok', 'ok', 'ok', '500', '503', '403', 'net']);
@@ -403,6 +460,7 @@ class World {
   }
   /** 조용한 꼬리 — 회차가 끝나고 사람 동작 · 서버 변화가 없을 때 지켜보기가 제한 시간 안에 끝나고(I8) 그 뒤로 요청이 없다(I10). 돌려주는 것: 끝날 때까지 걸린 ms. */
   tail() {
+    for (let i = 0; i < 60 && this.posts.length && !this.fails.length; i += 1) this.advance(500);   // 가는 POST 를 먼저(서버가 회차를 세울 수 있다)
     this.truth = { phase: 'idle', id: null, done: 0 }; this.reliable = true;   // 새 요청은 시한까지 걸리지 않는다(이미 가는 요청은 걸릴 수 있다 — 상한에 넣음)
     this.modes = { svc: this.pick(['ok', '500', '403', 'net']), base: 'ok' };
     const t0 = this.now; let endAt = this.s.watch || this.s.base.err ? null : t0;
@@ -417,7 +475,7 @@ class World {
 }
 
 describe('osSecurityWatch (b) 무작위 사건열 속성 시험', () => {
-  it('시드 고정 3000열 × 160단계 — 매 단계 I1 ~ I11 · 조용한 꼬리에서 I8 · I10', () => {
+  it('시드 고정 3000열 × 160단계(/run 응답도 늦게 닿음) — 매 단계 I1 ~ I12 · W7-5 · 조용한 꼬리에서 I8 · I10', () => {
     const SEEDS = 3000; const total = {}; let maxTail = 0; const bad = [];
     for (let seed = 1; seed <= SEEDS && bad.length < 3; seed += 1) {
       const w = new World(seed);
@@ -430,7 +488,8 @@ describe('osSecurityWatch (b) 무작위 사건열 속성 시험', () => {
     }
     expect(bad, bad.join('\n')).toEqual([]);
     // 생성기가 공간을 실제로 밟았나(어느 갈래도 0 이 아니게) — 수는 보고용
-    for (const k of ['ends', 'endBySvc', 'endByBase', 'endByRun', 'replace', 'retarget', 'seedSvc', 'seedBase', 'watch202', 'watchBusy', 'watchBusyNull', 'starting', 'unknown', 'runBand', 'denied', 'race', 'hang', 'err', 'autoBase']) {
+    for (const k of ['ends', 'endBySvc', 'endByBase', 'endByRun', 'replace', 'retarget', 'seedSvc', 'seedBase', 'watch202', 'watchBusy', 'watchBusyNull', 'starting', 'unknown', 'runBand', 'denied', 'race', 'hang', 'err', 'autoBase',
+      'latePost', 'endedAlready', 'freshRead', 'hintBand']) {
       expect(total[k], k).toBeGreaterThan(0);
     }
     expect(maxTail).toBeLessThanOrEqual(TAIL_LIMIT_MS);
