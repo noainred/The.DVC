@@ -13,7 +13,7 @@ import { WRAP_CELL } from './realOsProbeText.js';
 import { NameText } from './realOsCells.jsx';
 import { statusBadge, osCellText } from './guestOsActualText.js';
 import {
-  NATURE_CODES, previewText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText, natureCorruptText, natureListUnreadText, natureFileIssueText, natureListBlind, NATURE_BLIND_EMPTY,
+  NATURE_CODES, previewText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText, natureCorruptText, natureListUnreadText, natureFileIssueText, NATURE_EDGE_TEXT, NATURE_EDGE_EMPTY, natureListBlind, NATURE_BLIND_EMPTY,
 } from './guestOsActualText.js';
 
 const n = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
@@ -51,11 +51,13 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
   const [err, setErr] = useState('');
   const [pv, setPv] = useState({ state: 'idle', lead: '', tail: '' });
   const count = rows.length;
+  const over = !!(limits && Number.isFinite(limits.batchMax) && count > limits.batchMax);
   // 판(manualRev)도 열쇠에 — 409 · 403 뒤 목록을 다시 받아 지정이 바뀌면 미리 보기도 다시 계산한다(5축 2회차 N5)
   const rowsKey = rows.map((r) => `${r.vcenterId}\n${r.id}\n${r.manualRev ?? ''}`).join('|');
   // 미리 보기는 서버가 계산한다(지정 전후 Summary 지원 상태 칸 — 다른 VM 의 판정 변화까지 · 5축 M2). 고른 줄 · 성격이 바뀌면 잠시 뒤 한 번 · 늦게 온 옛 응답은 버린다
   useEffect(() => {
-    if (!count) return undefined;
+    // 상한을 넘으면 부르지 않는다 — 서버가 같은 이유로 400 을 내고 같은 안내가 두 번 보였다(디버깅 2026-12-08 · 5,991대 '모두 선택')
+    if (!count || over) { setPv({ state: 'idle', lead: '', tail: '' }); return undefined; }
     let live = true;
     setPv((x) => ({ ...x, state: 'loading' }));
     const t = setTimeout(() => {
@@ -67,8 +69,7 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
     }, 250);
     return () => { live = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rowsKey, nature, count]);
-  const over = limits && Number.isFinite(limits.batchMax) && count > limits.batchMax;
+  }, [rowsKey, nature, count, over]);
   const needReason = nature !== 'auto';
   const lock = busy || resync || unreadable || over || !count || (needReason && !reason.trim()) || (nature === 'auto' && !rows.some((r) => r.manual));
   const names = rows.slice(0, 4).map((r) => r.name).join(' · ') + (count > 4 ? ` 외 ${n(count - 4)}대` : '');
@@ -79,9 +80,15 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
       const d = await statusWrite(() => sendJsonStatus('/tools/guest-os/nature', 'PUT', natureBody(rows, nature, product, reason)), okShape, NATURE_CODES);
       onDone(nature === 'auto' ? `${n(d.changed)}대의 수동 지정을 지웠습니다(자동 판정으로).` : `${n(d.changed)}대를 ${NATURE_TO[nature]} 지정했습니다.`);
     } catch (e) {
-      setErr(String(e?.message || e));
-      if (staleAfter(e)) onStale(STALE_TEXT[e?.outcome] || STALE_TEXT.unknown);
-      else if (refreshAfter(e) && onRefresh) onRefresh();
+      // 목록을 다시 받는 결과(판이 바뀜 · 대상 없음 · 결과 모름)는 위 알림 하나로 말한다 — 칸 안에도 서버 사유를 적어 같은 말이 두 번 보였다(디버깅 2026-12-08).
+      //   결과 모름은 원인(HTTP · 연결)을 덧붙인다. 받지 않은 거절(400 · 403 · 503 …)만 칸 안에 적는다(칸에서 고칠 것이므로)
+      if (staleAfter(e)) {
+        const base = STALE_TEXT[e?.outcome] || STALE_TEXT.unknown;
+        onStale(e?.outcome === 'changed' || e?.outcome === 'gone' ? base : `${base}(${String(e?.message || e).slice(0, 160)})`);
+      } else {
+        setErr(String(e?.message || e));
+        if (refreshAfter(e) && onRefresh) onRefresh();
+      }
     } finally { setBusy(false); }
   };
   return (
@@ -114,7 +121,7 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
           {pv.state === 'loading' ? <span className="muted">바뀌는 지원 상태 수를 계산하는 중…</span> : null}
           {pv.state === 'ok' && pv.lead ? <><b>{pv.lead}</b>{pv.tail ? ` — ${pv.tail}` : ''}<span className="muted"> (Summary 기준 · 범위 전체)</span></> : null}
           {pv.state === 'err' ? <span className="muted">바뀌는 수를 계산하지 못했습니다({pv.tail}){pv.canSave ? ' — 저장은 할 수 있습니다' : ''}</span> : null}
-          {over ? <span style={{ color: 'var(--amber)' }}> · 한 번에 {n(limits.batchMax)}대까지 바꿀 수 있습니다</span> : null}
+          {over ? <span style={{ color: 'var(--amber)' }}>{pv.state === 'idle' ? '' : ' · '}한 번에 {n(limits.batchMax)}대까지 바꿀 수 있습니다</span> : null}
           {unreadable ? <span style={{ color: 'var(--amber)' }}> · 지정 파일을 읽지 못해 지금은 저장할 수 없습니다(서버가 다시 읽으면 풀립니다)</span> : null}
           {resync ? <span className="muted"> · 최신 목록을 다시 받는 중입니다</span> : null}
         </span>
@@ -177,6 +184,7 @@ export function NatureList({ scope, onChanged }) {
     .filter(([key, , c]) => key === 'all' || c > 0 || key === filter);
   return (
     <div>
+      {data.central === false && <div className="banner" role="note" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{NATURE_EDGE_TEXT}</div>}
       {/* 파일 상태 배너는 숫자 칸 위에 — 400px 에서 '—' 칸 넷이 이유보다 먼저 보였다(반증 E 3회차 R-4) */}
       {data.unreadable && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureListUnreadText(data)}</div>}
       {data.corrupt && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureCorruptText(data)}</div>}
@@ -240,7 +248,7 @@ export function NatureList({ scope, onChanged }) {
               </tr>
             );
           })}
-          {!rows.length && <tr><td colSpan={7 + (canWrite ? 1 : 0) + (data.detail ? 1 : 0)} className="center muted" style={{ padding: 16 }}>{blind ? NATURE_BLIND_EMPTY : all.length ? '이 조건에 맞는 지정이 없습니다.' : '수동 지정이 없습니다 — VM 목록에서 줄을 골라 ‘선택한 VM 성격 지정’ 으로 지정합니다.'}</td></tr>}
+          {!rows.length && <tr><td colSpan={7 + (canWrite ? 1 : 0) + (data.detail ? 1 : 0)} className="center muted" style={{ padding: 16 }}>{blind ? NATURE_BLIND_EMPTY : all.length ? '이 조건에 맞는 지정이 없습니다.' : data.central === false ? NATURE_EDGE_EMPTY : data.canDesignate ? '수동 지정이 없습니다 — VM 목록에서 줄을 골라 ‘선택한 VM 성격 지정’ 으로 지정합니다.' : '수동 지정이 없습니다.'}</td></tr>}
         </tbody>
       </STable>
       <p className="muted" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.6, whiteSpace: 'normal' }}>

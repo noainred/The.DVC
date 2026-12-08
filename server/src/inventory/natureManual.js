@@ -205,6 +205,9 @@ export function setNatures(targets, what, user, now = Date.now()) {
   if (issue) return { ok: false, status: 400, reason: issue };
   const nature = what?.nature;
   if (nature !== 'auto' && !MANUAL_NATURES.includes(nature)) return { ok: false, status: 400, reason: '성격은 어플라이언스 · 일반 VM · 자동 판정 중 하나입니다.' };
+  // 길이를 넘으면 자르지 않고 거절한다(디버깅 2026-12-08: API 로 250자를 보내면 200 으로 받고 200자로 잘라 저장 · 감사 기록에도 잘린 사유가 남았다 — 화면은 입력 칸 상한이 있다)
+  if (nature !== 'auto' && typeof what?.reason === 'string' && what.reason.trim().length > NATURE_REASON_MAX) return { ok: false, status: 400, reason: `사유는 ${NATURE_REASON_MAX}자까지입니다.`, field: 'reason' };
+  if (nature === 'appliance' && typeof what?.product === 'string' && what.product.trim().length > NATURE_PRODUCT_MAX) return { ok: false, status: 400, reason: `제품 이름은 ${NATURE_PRODUCT_MAX}자까지입니다.`, field: 'product' };
   const reason = txt(what?.reason, NATURE_REASON_MAX);
   if (nature !== 'auto' && !reason) return { ok: false, status: 400, reason: '지정 사유를 적어 주세요(감사 기록에 남습니다).', field: 'reason' };
   const cur = _file.load();
