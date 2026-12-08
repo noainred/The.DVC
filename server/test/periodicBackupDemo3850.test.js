@@ -1572,3 +1572,81 @@ test("R19 반증 19회차 E1′ — 콜론으로 늘린 vCenter id 짝('corp' ·
     fs.writeFileSync(VC_FILE, keep);
   }
 });
+
+test('R20 반증 20회차 P20-1 — 옛 키 하나를 VM 여럿이 나눠 쓰는 법인(3.86 이 VM id 를 128자에서 자름)의 이력이 길어도 새 실행마다 그 키의 줄을 훑지 않는다(옛 줄 전용 부분 색인 · INDEXED BY) · 실행 계획 · 3.86 표 열기 · memo 키(법인 · 날) · 조각 사이 memo', async () => {
+  const d = await conn();
+  const lossyOf = (vc, day) => d.prepare('SELECT lossy FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?').get('bareos', vc, day)?.lossy ?? null;
+  // ① 실행 계획 — 옛 줄 조회는 같음 조건과 같은 열의 색인만(`+` 로 다른 색인을 피하지 않는다)
+  const explain = (sql) => d.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...sql.match(/\?/g).map(() => 'x')).map((r) => r.detail).join(' | ');
+  assert.match(explain(S.LEGACY_LOOKUP_SQL.oldOnDay), /USING INDEX pr_bk_obs_old \(product=\? AND vc=\? AND day=\? AND vm=\?\)/);
+  assert.match(explain(S.LEGACY_LOOKUP_SQL.obsAt), /\(product=\? AND vm=\? AND ended_at=\?\)/);
+  assert.match(S.LEGACY_LOOKUP_SQL.oldOnDay, /INDEXED BY pr_bk_obs_old/, '색인이 없거나 쓸 수 없으면 문장 준비가 실패해야 한다(조용히 다른 색인으로 훑지 않게)');
+  for (const db of [d, await conn(true)]) {
+    const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'pr_bk_obs_old'").get()?.sql || '';
+    assert.match(sql, /ON pr_bk_obs\(product, vc, day, vm\) WHERE kv IS NULL$/, `옛 줄 전용 부분 색인(실제 · 데모 원장): ${sql}`);
+  }
+  // ② 3.86 이 만든 표(kv · tkv 칸 없음)를 연다 — 칸을 더한 뒤에 색인을 만든다(BACKUP_SCHEMA 안이면 'no such column: kv' 로 원장 전체가 열리지 않는다)
+  const { DatabaseSync } = await import('node:sqlite');
+  const old = fs.mkdtempSync(path.join(path.dirname(CFG), 'r20old-'));
+  const od = new DatabaseSync(path.join(old, 'periodic.db'));
+  od.exec(`CREATE TABLE pr_bk_obs (product TEXT NOT NULL, vm TEXT NOT NULL, ended_at INTEGER NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, state TEXT NOT NULL,
+      started_at INTEGER, name TEXT, reason TEXT, reason_pub TEXT, run_id TEXT, seen_at INTEGER NOT NULL, PRIMARY KEY (product, vm, ended_at));
+    CREATE INDEX pr_bk_obs_day ON pr_bk_obs(day); CREATE INDEX pr_bk_obs_pvd ON pr_bk_obs(product, vc, day);
+    CREATE TABLE pr_bk_seen (product TEXT NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER, last_at INTEGER, max_gap INTEGER NOT NULL DEFAULT 0, lossy INTEGER NOT NULL DEFAULT 0,
+      n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, PRIMARY KEY (product, vc, day));
+    INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, seen_at) VALUES ('bareos', 'old-a', 1, 'corp', 5, 'ok', 2), ('bareos', 'old-b', 2, 'corp', 5, 'ok', 2);`);
+  od.close();
+  const { execFileSync } = await import('node:child_process');
+  const dbMod = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../src/periodic/db.js');
+  const out = execFileSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '-e',
+    `import(${JSON.stringify(dbMod)}).then(async (m) => { const db = await m.getPeriodicDb(); if (!db) { console.log(JSON.stringify({ err: m.periodicDbError() })); process.exit(0); }
+      const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pr_bk_obs' ORDER BY name").all().map((r) => r.name);
+      const n = db.prepare('SELECT COUNT(*) AS n FROM pr_bk_obs INDEXED BY pr_bk_obs_old WHERE kv IS NULL').get().n;
+      console.log(JSON.stringify({ idx, n, tkv: db.prepare('PRAGMA table_info(pr_bk_seen)').all().some((c) => c.name === 'tkv') })); process.exit(0); })`],
+  { env: { ...process.env, CONFIG_DIR: old }, encoding: 'utf8' });
+  const got = JSON.parse(out.trim().split('\n').pop());
+  assert.deepEqual(got, { idx: ['pr_bk_obs_day', 'pr_bk_obs_old', 'pr_bk_obs_pvd', 'sqlite_autoindex_pr_bk_obs_1'], n: 2, tkv: true }, `3.86 표를 열고 옛 줄로 색인을 만든다: ${out}`);
+  fs.rmSync(old, { recursive: true, force: true });
+
+  // ③ 옛 키 하나를 VM N 이 나눠 쓰고 그 키의 옛 줄이 이력 HIST 일 — 다음 날 새 실행 N 건(규칙 ① · ② 모두 그 키로 찾는다)
+  const day = D + 7; const N = 2_000; const HIST = 5;
+  const SHARED = `r20-shared:${'v'.repeat(20)}`;   // 3.86 이 자른 옛 키 흉내(VM 전부가 같은 키)
+  const insOld = d.prepare('INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)');   // kv 비움 — 옛 판(3.86) 줄
+  d.exec('BEGIN');
+  for (let h = 1; h <= HIST; h++) for (let i = 0; i < N; i++) insOld.run('bareos', SHARED, dayStartMs(day - h) + 2 * H + i, 'r20-shared', day - h, 'ok', dayStartMs(day - h) + 3 * H);
+  d.exec('COMMIT');
+  const runs = (vc, old, at) => Array.from({ length: N }, (_, i) => ({ product: 'bareos', vm: `${vc}:vm-${i}`, old, endedAt: at + i, vc, state: 'ok', runId: `${vc}-${i}` }));
+  const timed = async (obs, now) => { const t = performance.now(); const r = await S.recordCapture({ obs, seen: [], now }); return [performance.now() - t, r]; };
+  await timed(runs('r20-warm', 'r20-warm:old', dayStartMs(day) + 2 * H).slice(0, 200), dayStartMs(day) + 5 * H);
+  const [tBase, rBase] = await timed(runs('r20-sbase', 'r20-sbase:old', dayStartMs(day) + 2 * H), dayStartMs(day) + 5 * H);   // 같은 경로 · 옛 줄 이력 없음
+  const [tShared, rShared] = await timed(runs('r20-shared', SHARED, dayStartMs(day) + 2 * H), dayStartMs(day) + 5 * H);
+  assert.deepEqual([rBase.inserted, rShared.inserted, rShared.legacy ?? null], [N, N, null], '옛 줄이 없는 날 — 넣고 섞인 날이 아니다');
+  // 고치기 전(19회차 판): 새 실행마다 그 키의 줄 N × HIST 를 훑었다(관측 수 × 이력 — 반증 실측 VM 5,850 · 이력 7일 69.6초)
+  const cap = Math.max(8 * tBase, 400);
+  assert.ok(tShared < cap, `공유 옛 키 이력을 새 실행마다 훑었다: 보통 ${tBase.toFixed(0)}ms · 공유 키 ${tShared.toFixed(0)}ms (상한 ${cap.toFixed(0)}ms)`);
+  // 그날 그 키의 옛 줄이 있으면 섞인 날이다(색인이 같은 판정을 한다)
+  insOld.run('bareos', SHARED, dayStartMs(day + 1) + 2 * H, 'r20-shared', day + 1, 'ok', dayStartMs(day + 1) + 3 * H);
+  const mixedNext = await S.recordCapture({ obs: [{ product: 'bareos', vm: 'r20-shared:vm-0', old: SHARED, endedAt: dayStartMs(day + 1) + 2 * H + 5, vc: 'r20-shared', state: 'ok', runId: 'n0' }], seen: [], now: dayStartMs(day + 1) + 5 * H });
+  assert.deepEqual([mixedNext.inserted, mixedNext.legacy], [1, { skipped: 0, mixedDays: 1 }]);
+  assert.equal(lossyOf('r20-shared', day + 1), 1);
+
+  // ④ memo 키는 (백업, 법인, 날) — 한 기록에 법인 셋 · 날 둘: 앞 법인 · 앞 날의 '옛 목록 없음' 이 뒤 법인 · 뒷날에 쓰이면 섞인 날을 놓친다(반증 20회차 변이 M6 · M8)
+  const d1 = D + 9; const d2 = d1 + 1;
+  const putOldTargets = (vc, dd, targets) => d.prepare('INSERT OR REPLACE INTO pr_bk_seen(product, vc, day, first_at, last_at, max_gap, n_fresh, targets) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
+    .run('bareos', vc, dd, dayStartMs(dd), dayStartMs(dd), H, JSON.stringify(targets));   // tkv 비움 — 옛 판 대상 목록
+  putOldTargets('r20-mB', d2, ['r20-mB:old-1']); putOldTargets('r20-mC', d2, ['r20-mC:old-1']);
+  const one = (vc, dd) => ({ product: 'bareos', vm: `${vc}:vm-1`, old: `${vc}:old-1`, endedAt: dayStartMs(dd) + 4 * H, vc, state: 'ok', runId: `${vc}-${dd}` });
+  const mk = await S.recordCapture({ obs: [one('r20-mA', d2), one('r20-mB', d2), one('r20-mC', d1), one('r20-mC', d2)], seen: [], now: dayStartMs(d2) + 8 * H });
+  assert.deepEqual([mk.inserted, mk.legacy], [4, { skipped: 0, mixedDays: 2 }], JSON.stringify(mk));
+  assert.deepEqual([lossyOf('r20-mA', d2), lossyOf('r20-mB', d2), lossyOf('r20-mC', d1), lossyOf('r20-mC', d2)], [null, 1, null, 1], '법인 · 날마다 따로 본다');
+
+  // ⑤ 첫 관측이 트랜잭션 조각(4,000 줄)을 넘어도 memo 는 기록 전체에 하나 — 옛 목록에 옛 키가 없는 날(섞이지 않음)은 관측마다 목록 JSON 을 다시 파싱하지 않는다(변이 M9)
+  const day5 = D + 12; const N5 = 4_500;
+  putOldTargets('r20-chunk', day5, Array.from({ length: N5 }, (_, i) => `r20-chunk:zz-${i}`));
+  const runs5 = (vc, withOld) => Array.from({ length: N5 }, (_, i) => ({ product: 'bareos', vm: `${vc}:vm-${i}`, ...(withOld ? { old: `${vc}:old-${i}` } : {}), endedAt: dayStartMs(day5) + 2 * H + i, vc, state: 'ok', runId: `${vc}-${i}` }));
+  const [t5b, r5b] = await timed(runs5('r20-cbase', false), dayStartMs(day5) + 5 * H);
+  const [t5c, r5c] = await timed(runs5('r20-chunk', true), dayStartMs(day5) + 5 * H);
+  assert.deepEqual([r5b.inserted, r5c.inserted, r5c.legacy ?? null, lossyOf('r20-chunk', day5)], [N5, N5, null, 0]);
+  const cap5 = Math.max(8 * t5b, 400);
+  assert.ok(t5c < cap5, `조각마다 옛 목록을 다시 읽었다: 보통 ${t5b.toFixed(0)}ms · 옛 목록 있음 ${t5c.toFixed(0)}ms (상한 ${cap5.toFixed(0)}ms)`);
+});

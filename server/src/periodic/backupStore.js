@@ -48,6 +48,20 @@ const _stOf = new WeakMap();   // 연결마다 문장(원장이 둘이다)
 const _targetsSig = new Map();
 const sigKey = (demo, product, vc, day) => `${demo ? 'd' : 'r'}|${product}|${vc}|${day}`;
 
+/**
+ * 옛 판(3.86) 줄(kv 없음) 조회(반증 18회차 F1) — 같은 실행(옛 키 · 끝난 시각)이 있는가 · 그날 그 법인에 옛 키 줄이 있는가. 조회마다 **같음 조건과 같은 열의 색인**을 쓴다:
+ *   obsAt 은 기본 키(product, vm, ended_at) 같음 셋 · oldOnDay 는 옛 줄 전용 부분 색인 pr_bk_obs_old(product, vc, day, vm) WHERE kv IS NULL(db.js — 칸을 더한 뒤 만든다)의
+ *   같음 넷이고 `INDEXED BY` 로 고정한다(그 색인이 없거나 쓸 수 없으면 문장 준비가 실패한다 — 조용히 다른 색인으로 훑지 않는다).
+ *   지난 두 판의 실패(실행 계획 실측): 18회차 판은 (product, vc, day) 색인을 골라 관측마다 그날 줄 전체를 훑었고(19회차 P1), 19회차 판은 `+vc` · `+day` 로 그 색인을
+ *   피해 기본 키 앞부분(product, vm)을 쓰게 했는데 3.86 이 VM id 를 128자에서 잘라 VM 여럿이 옛 키 하나를 나눠 쓰는 법인(vCenter id 약 123자 이상)에서는
+ *   그 키의 줄 전체(3.86 이력 일수 × VM 수)를 새 실행마다 훑었다(20회차 P20-1 — VM 5,850 · 이력 7일 69.6초 · 39일 390초).
+ *   '+' 로 색인을 피하는 것은 남는 색인 열의 줄 분포에 기대는 것이다 — 분포가 다른 원장에서 다시 터진다(docs/rules/perf-db.md).
+ */
+export const LEGACY_LOOKUP_SQL = Object.freeze({
+  obsAt: 'SELECT vc FROM pr_bk_obs WHERE product = ? AND vm = ? AND ended_at = ? AND kv IS NULL',
+  oldOnDay: 'SELECT 1 AS x FROM pr_bk_obs INDEXED BY pr_bk_obs_old WHERE product = ? AND vc = ? AND day = ? AND vm = ? AND kv IS NULL LIMIT 1',
+});
+
 function stmts(db) {
   const hit = _stOf.get(db);
   if (hit) return hit;
@@ -68,11 +82,8 @@ function stmts(db) {
     getSeen: db.prepare('SELECT first_at, last_at, max_gap, lossy, n_fresh, n_stale, targets, tkv FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?'),
     obsOfDay: db.prepare('SELECT vm, ended_at, state, name, reason, reason_pub FROM pr_bk_obs WHERE product = ? AND vc = ? AND day = ?'),
     getDay: db.prepare('SELECT status, sealed_at FROM pr_bk_day WHERE day = ? AND product = ? AND vc = ?'),
-    // 옛 판(3.86) 줄(kv 없음) — 같은 실행(옛 키 · 끝난 시각)이 있는가 · 그날 그 법인에 옛 키 줄이 있는가(반증 18회차 F1 — PK 앞부분(product, vm)으로 찾는다).
-    //   oldOnDay 의 `+vc` · `+day` 는 (product, vc, day) 색인을 고르지 않게 한다(반증 19회차 P1 — 같음 조건이 더 많은 그 색인을 골라 관측마다 그날 줄 전체를 훑어
-    //   VM 수의 제곱이었다: 실행 계획 'USING INDEX pr_bk_obs_pvd' 실측). 한 VM 의 줄은 보관 기간의 실행 수뿐이다.
-    obsAt: db.prepare('SELECT vc FROM pr_bk_obs WHERE product = ? AND vm = ? AND ended_at = ? AND kv IS NULL'),
-    oldOnDay: db.prepare('SELECT 1 AS x FROM pr_bk_obs WHERE product = ? AND vm = ? AND +vc = ? AND +day = ? AND kv IS NULL LIMIT 1'),
+    obsAt: db.prepare(LEGACY_LOOKUP_SQL.obsAt),
+    oldOnDay: db.prepare(LEGACY_LOOKUP_SQL.oldOnDay),
     putDay: db.prepare(`INSERT INTO pr_bk_day(day, product, vc, status, targets, ended, ok, warn, fail, norun, sealed_at, late) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(day, product, vc) DO UPDATE SET status = excluded.status, targets = excluded.targets, ended = excluded.ended, ok = excluded.ok, warn = excluded.warn,
         fail = excluded.fail, norun = excluded.norun, sealed_at = excluded.sealed_at, late = excluded.late`),
@@ -115,7 +126,7 @@ const oldKeysOf = (o) => (typeof o?.old === 'string' && o.old && o.old !== o.vm 
  *   쓰이므로(관측 범위 경로) 넣기 동안 memo 는 낡지 않는다.
  */
 function oldTraceOnDay(st, product, vc, day, olds, { targets = true, memo = null } = {}) {
-  for (const k of olds) if (st.oldOnDay.get(product, k, vc, day)) return true;
+  for (const k of olds) if (st.oldOnDay.get(product, vc, day, k)) return true;
   if (!targets) return false;
   const mk = `${product}|${vc}|${day}`;
   let set = memo ? memo.get(mk) : undefined;

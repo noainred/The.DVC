@@ -62,10 +62,14 @@
     CLAUDE.md 의 `idrac/db.js withLatestCache`(v2.292) 항목이 이미 같은 함정을 기록해 두었는데
     ("latestAll(GROUP BY MAX)은 테이블 풀스캔이라 … 초 단위 블로킹이었음") 새 모듈이 그 교훈을
     놓쳤다 — **새 '최신값' 조회를 만들 때 이 두 줄을 먼저 읽을 것.**
-  - ⚠ **키 하나를 찾는 조회는 실행 계획을 본다 — 같음 조건이 더 많은 색인을 고르면 키 조회가 범위 훑기가 된다**(v3.87 반증 19회차 P1 · `periodic/backupStore.js oldOnDay`):
-    `WHERE product = ? AND vm = ? AND vc = ? AND day = ?` 는 기본 키(product, vm, ended_at) 대신 (product, vc, day) 색인을 골라(통계 없음 — 같음 3개 > 2개)
-    관측마다 그날 줄 전체를 훑었다(VM 3,000 · 711ms — 관측 수의 제곱). 고르지 않을 칸에 단항 `+`(`+vc = ? AND +day = ?`)를 붙여 기본 키 앞부분을 쓰게 하고,
-    시험은 같은 입력의 보통 경로 대비 시간 비율로 고정한다(`periodicBackupDemo3850` R19).
+  - ⚠ **키 하나를 찾는 조회는 그 같음 조건과 같은 열의 색인을 두고 `INDEXED BY` 로 고정한다 — 다른 색인을 `+` 로 피하지 말 것**(v3.87 반증 19 · 20회차 · `periodic/backupStore.js LEGACY_LOOKUP_SQL`):
+    `WHERE product = ? AND vm = ? AND vc = ? AND day = ? AND kv IS NULL` 에 맞는 색인이 없었다. 18회차 판은 (product, vc, day) 색인을 골라 관측마다 그날 줄 전체를 훑었고(19회차 P1 — VM 3,000 · 711ms),
+    19회차 판은 단항 `+`(`+vc = ? AND +day = ?`)로 그 색인을 피해 기본 키 앞부분(product, vm)을 쓰게 했는데 — '한 VM 의 줄은 보관 기간의 실행 수뿐' 이라는 **분포 가정**이
+    3.86 이 VM id 를 128자에서 잘라 VM 여럿이 옛 키 하나를 나눠 쓰는 법인에서 틀려, 새 실행마다 그 키의 줄 전체(이력 일수 × VM 수)를 훑었다(20회차 P20-1 — VM 5,850 · 이력 7일 69.6초 · 39일 390초).
+    `+` 는 남는 색인 열의 줄 분포에 기대는 것이라 분포가 다른 원장에서 다시 터진다. 지금 판: 옛 줄 전용 **부분 색인** `pr_bk_obs_old(product, vc, day, vm) WHERE kv IS NULL`(`periodic/db.js` —
+    칸을 더한 **뒤에** 만든다: 앞 판 표에는 칸이 없어 스키마 안에 두면 'no such column') + 조회에 `INDEXED BY`(색인이 없거나 쓸 수 없으면 문장 준비가 실패 — 조용히 다른 색인으로 훑지 않는다).
+    새 판 줄은 색인에 들지 않아 쓰기 비용이 없고, 업그레이드 뒤 첫 열기에 한 번 만든다(디스크 원장 46.8만 줄 · 307MB 에 1.3초 실측). 시험은 실행 계획 문자열(같음 넷)과
+    **분포를 바꾼 입력**(공유 키 · 다일 이력)의 보통 경로 대비 시간 비율 둘 다로 고정한다(`periodicBackupDemo3850` R19 · R20).
     · ⚠ **`WHERE ts>=?` 로 최근 구간만 좁히는 대안은 효과가 없다**(실측 **303ms**) — 옵티마이저가
       `GROUP BY agent,key` 때문에 여전히 PK 커버링 인덱스를 스캔한다. 그 방향으로 되돌리지 말 것.
     · 최신값 upsert 는 **`ts` 가 더 클 때만** 갱신한다(`WHERE excluded.ts > usage_latest.ts`) —
