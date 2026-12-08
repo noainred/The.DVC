@@ -652,8 +652,13 @@ async function runOp(req, res) {
         if (!isAdminDetailUser(req.user) || !isFullReadWriteScope(req.user, store.get())) {
           return res.status(403).json({ ok: false, error: 'forbidden', reason: '가림 재료 기록은 조회 · 쓰기 모두 전체 범위인 관리자만 지울 수 있습니다.' });
         }
-        const raw = Array.isArray(b.items) ? b.items.slice(0, MASK_FORGET_MAX + 1) : [];
-        if (!raw.length || raw.length > MASK_FORGET_MAX) return res.status(400).json({ ok: false, reason: `지울 값을 1~${MASK_FORGET_MAX}개 고르세요.` });
+        // 34회차 R34S-2(33회차가 만든 것 — 재현): 목록(GET mask-seen)은 주소 · 태그와 원장 시리얼을 **따로** 상한까지 싣는다 — 상한도 종류 묶음마다 따로 센다
+        //   (합으로 세면 두 묶음이 합쳐 1,000건을 넘는 동안 '보이는 것 모두 고르기' → 지우기가 늘 400 이었다).
+        const raw = Array.isArray(b.items) ? b.items.slice(0, 2 * MASK_FORGET_MAX + 1) : [];
+        const nSerial = raw.filter((x) => x?.kind === 's').length;
+        if (!raw.length || nSerial > MASK_FORGET_MAX || raw.length - nSerial > MASK_FORGET_MAX) {
+          return res.status(400).json({ ok: false, reason: `지울 값을 고르세요 — 주소 · 태그 ${MASK_FORGET_MAX.toLocaleString()}개 · 원장 시리얼 ${MASK_FORGET_MAX.toLocaleString()}개까지입니다.` });
+        }
         // 33회차 R33S-1: 's' = 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 전 법인 조회 계정의 글을 가린다 · 지금 원장에 있는 값은 건너뛴다)
         const items = raw.filter((x) => x && (x.kind === 'h' || x.kind === 't' || x.kind === 's') && typeof x.key === 'string' && x.key && x.key.length <= 255);
         if (items.length !== raw.length) return res.status(400).json({ ok: false, reason: '지울 값의 꼴이 올바르지 않습니다.' });
