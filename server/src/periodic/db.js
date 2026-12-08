@@ -96,14 +96,6 @@ export function addBackupColumns(conn) {
     }
   }
 }
-/**
- * 칸을 더한 **뒤에** 만드는 색인 — 앞 판 표에는 아직 그 칸이 없어 BACKUP_SCHEMA 안에 둘 수 없다(`WHERE kv IS NULL` 이 'no such column').
- *  · pr_bk_obs_old: 옛 판(3.86) 관측 줄만 담는 부분 색인 — 업그레이드 뒤 '그날 그 법인에 옛 키 줄이 있는가' 를 (백업, 법인, 날, 옛 키) 같음 넷으로 찾는다
- *    (backupStore LEGACY_LOOKUP_SQL.oldOnDay 가 INDEXED BY 로 고정 · 반증 20회차 P20-1 — 3.86 이 VM id 를 128자에서 잘라 VM 여럿이 한 옛 키를 나눠 쓰는 법인에서
- *    기본 키 앞부분(product, vm)으로 찾으면 그 키의 줄 전체를 새 실행마다 훑었다). 새 판 줄(kv = 1)은 담지 않아 쓰기 비용이 없고, 옛 줄이 보관 기간(RAW_KEEP_DAYS)을
- *    지나 지워지면 빈 색인이다. 업그레이드 뒤 첫 열기에 옛 줄 전부로 한 번 만든다(실측: 디스크 원장 46.8만 줄 · 307MB 에 1.3초 — 그 뒤 열기는 있음 확인만).
- */
-const BACKUP_INDEXES_AFTER_COLUMNS = 'CREATE INDEX IF NOT EXISTS pr_bk_obs_old ON pr_bk_obs(product, vc, day, vm) WHERE kv IS NULL;';
 const lockRetry = createLockRetry();
 const DAY = 86_400_000;
 const META_SCHEMA = 'CREATE TABLE IF NOT EXISTS pr_bk_meta (k TEXT PRIMARY KEY, v TEXT)';
@@ -154,8 +146,9 @@ async function openDb() {
     conn.exec(META_SCHEMA);
     if (freshLedger) conn.prepare('INSERT OR IGNORE INTO pr_bk_meta(k, v) VALUES (?, ?)').run(LEGACY_SPLIT_KEY, JSON.stringify({ at: Date.now(), fresh: true }));
     // 칸 더하기 — 앞 판(릴리스 전 빌드 포함)이 만든 표에 새 칸이 없으면 더한다(반증 R5 — 'no such column' 으로 3절 전체가 읽히지 않았다). 다음 칸도 여기에.
+    //   ⚠ 열기 경로에 옛 줄 전부를 읽거나 쓰는 일(색인 만들기 · 줄 고치기)을 두지 말 것 — 반증 21회차: 옛 줄로 부분 색인을 만들게 했더니 빈 자리가 모자라거나
+    //   표 쪽 하나가 손상된 원장에서 periodic.db 전체(정기 보고 회차 포함)가 열리지 않고 남은 WAL 이 디스크를 채웠다. 칸 더하기는 스키마만 고친다(옛 줄 고치기는 pr_bk_seen 한 표 · 업그레이드 한 번).
     addBackupColumns(conn);
-    conn.exec(BACKUP_INDEXES_AFTER_COLUMNS);
     lockRetry.ok();
     _db = conn; _err = '';
   } catch (e) {
@@ -228,7 +221,6 @@ async function openDemoDb(retry = true) {
     try { fs.chmodSync(DEMO_FILE(), 0o600); } catch { /* best effort */ }
     conn.exec(BACKUP_SCHEMA);
     addBackupColumns(conn);
-    conn.exec(BACKUP_INDEXES_AFTER_COLUMNS);
     demoLockRetry.ok();
     _demo = conn; _demoErr = '';
   } catch (e) {

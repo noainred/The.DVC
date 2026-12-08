@@ -1573,40 +1573,59 @@ test("R19 반증 19회차 E1′ — 콜론으로 늘린 vCenter id 짝('corp' ·
   }
 });
 
-test('R20 반증 20회차 P20-1 — 옛 키 하나를 VM 여럿이 나눠 쓰는 법인(3.86 이 VM id 를 128자에서 자름)의 이력이 길어도 새 실행마다 그 키의 줄을 훑지 않는다(옛 줄 전용 부분 색인 · INDEXED BY) · 실행 계획 · 3.86 표 열기 · memo 키(법인 · 날) · 조각 사이 memo', async () => {
+test('R20 · R21 반증 20 · 21회차 — 옛 키 하나를 VM 여럿이 나눠 쓰는 법인(3.86 이 VM id 를 128자에서 자름)의 이력이 길어도 새 실행마다 그 키의 줄을 훑지 않는다(그날 옛 키 묶음 memo) · 실행 계획 · 3.86 원장 첫 열기는 옛 줄을 읽거나 쓰지 않는다(색인 없음 · WAL 작음 · 부분 손상에도 열림) · memo 키(법인 · 날) · 조각 사이 memo', async () => {
   const d = await conn();
   const lossyOf = (vc, day) => d.prepare('SELECT lossy FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?').get('bareos', vc, day)?.lossy ?? null;
-  // ① 실행 계획 — 옛 줄 조회는 같음 조건과 같은 열의 색인만(`+` 로 다른 색인을 피하지 않는다)
+  // ① 실행 계획 — 옛 줄 조회는 3.86 부터 있는 색인만 쓴다(같은 실행 = 기본 키 같음 셋 · 그날 옛 키 묶음 = (백업, 법인, 날) 색인으로 그날 그 법인 줄만)
   const explain = (sql) => d.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...sql.match(/\?/g).map(() => 'x')).map((r) => r.detail).join(' | ');
-  assert.match(explain(S.LEGACY_LOOKUP_SQL.oldOnDay), /USING INDEX pr_bk_obs_old \(product=\? AND vc=\? AND day=\? AND vm=\?\)/);
+  assert.match(explain(S.LEGACY_LOOKUP_SQL.oldKeysOnDay), /USING INDEX pr_bk_obs_pvd \(product=\? AND vc=\? AND day=\?\)/);
   assert.match(explain(S.LEGACY_LOOKUP_SQL.obsAt), /\(product=\? AND vm=\? AND ended_at=\?\)/);
-  assert.match(S.LEGACY_LOOKUP_SQL.oldOnDay, /INDEXED BY pr_bk_obs_old/, '색인이 없거나 쓸 수 없으면 문장 준비가 실패해야 한다(조용히 다른 색인으로 훑지 않게)');
+  assert.match(S.LEGACY_LOOKUP_SQL.oldKeysOnDay, /INDEXED BY pr_bk_obs_pvd/, '통계가 생겨도 다른 색인(기본 키 앞부분 · 날)으로 훑지 않게 고정');
+  assert.equal(S.LEGACY_LOOKUP_SQL.oldOnDay, undefined, 'VM 키마다 조회하지 않는다(공유 옛 키에서 그 키의 줄 전체 — 20회차 P20-1)');
   for (const db of [d, await conn(true)]) {
-    const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'pr_bk_obs_old'").get()?.sql || '';
-    assert.match(sql, /ON pr_bk_obs\(product, vc, day, vm\) WHERE kv IS NULL$/, `옛 줄 전용 부분 색인(실제 · 데모 원장): ${sql}`);
+    const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pr_bk_obs' ORDER BY name").all().map((r) => r.name);
+    assert.deepEqual(idx, ['pr_bk_obs_day', 'pr_bk_obs_pvd', 'sqlite_autoindex_pr_bk_obs_1'], '업그레이드 판정을 위해 색인을 더하지 않는다(21회차 P21-1 · P21-2)');
   }
-  // ② 3.86 이 만든 표(kv · tkv 칸 없음)를 연다 — 칸을 더한 뒤에 색인을 만든다(BACKUP_SCHEMA 안이면 'no such column: kv' 로 원장 전체가 열리지 않는다)
+  // ② 3.86 이 만든 원장(kv · tkv 칸 없음 · 옛 줄 20,000)을 처음 연다 — 열기는 스키마만 고치고 옛 줄을 읽거나 쓰지 않는다(반증 21회차):
+  //    옛 줄로 색인을 만들면 빈 자리가 '색인 × 2 + 정렬 임시' 만큼 들고, 모자라거나 표 쪽 하나가 손상되면 periodic.db 전체(회차 포함)가 열리지 않았다.
   const { DatabaseSync } = await import('node:sqlite');
-  const old = fs.mkdtempSync(path.join(path.dirname(CFG), 'r20old-'));
-  const od = new DatabaseSync(path.join(old, 'periodic.db'));
-  od.exec(`CREATE TABLE pr_bk_obs (product TEXT NOT NULL, vm TEXT NOT NULL, ended_at INTEGER NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, state TEXT NOT NULL,
-      started_at INTEGER, name TEXT, reason TEXT, reason_pub TEXT, run_id TEXT, seen_at INTEGER NOT NULL, PRIMARY KEY (product, vm, ended_at));
-    CREATE INDEX pr_bk_obs_day ON pr_bk_obs(day); CREATE INDEX pr_bk_obs_pvd ON pr_bk_obs(product, vc, day);
-    CREATE TABLE pr_bk_seen (product TEXT NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER, last_at INTEGER, max_gap INTEGER NOT NULL DEFAULT 0, lossy INTEGER NOT NULL DEFAULT 0,
-      n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, PRIMARY KEY (product, vc, day));
-    INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, seen_at) VALUES ('bareos', 'old-a', 1, 'corp', 5, 'ok', 2), ('bareos', 'old-b', 2, 'corp', 5, 'ok', 2);`);
-  od.close();
   const { execFileSync } = await import('node:child_process');
   const dbMod = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../src/periodic/db.js');
-  const out = execFileSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '-e',
-    `import(${JSON.stringify(dbMod)}).then(async (m) => { const db = await m.getPeriodicDb(); if (!db) { console.log(JSON.stringify({ err: m.periodicDbError() })); process.exit(0); }
+  const make386 = () => {
+    const dir = fs.mkdtempSync(path.join(path.dirname(CFG), 'r21old-'));
+    const od = new DatabaseSync(path.join(dir, 'periodic.db'));
+    od.exec(`CREATE TABLE pr_bk_obs (product TEXT NOT NULL, vm TEXT NOT NULL, ended_at INTEGER NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, state TEXT NOT NULL,
+        started_at INTEGER, name TEXT, reason TEXT, reason_pub TEXT, run_id TEXT, seen_at INTEGER NOT NULL, PRIMARY KEY (product, vm, ended_at));
+      CREATE INDEX pr_bk_obs_day ON pr_bk_obs(day); CREATE INDEX pr_bk_obs_pvd ON pr_bk_obs(product, vc, day);
+      CREATE TABLE pr_bk_seen (product TEXT NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER, last_at INTEGER, max_gap INTEGER NOT NULL DEFAULT 0, lossy INTEGER NOT NULL DEFAULT 0,
+        n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, PRIMARY KEY (product, vc, day));`);
+    const ins = od.prepare('INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, name, run_id, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    od.exec('BEGIN');
+    for (let i = 0; i < 20_000; i++) { const vc = `corp-${i % 7}-${'c'.repeat(40)}`; ins.run(i % 2 ? 'veeam' : 'bareos', `${vc}:vm-${'v'.repeat(30)}-${i}`, i, vc, 5 + (i % 30), 'ok', `vm-${i}`, `run-${i}`, 1); }
+    od.exec('COMMIT');
+    od.close();
+    return dir;
+  };
+  const probe = (dir) => JSON.parse(execFileSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '-e',
+    `import(${JSON.stringify(dbMod)}).then(async (m) => { const fs = await import('node:fs'); const db = await m.getPeriodicDb(); if (!db) { console.log(JSON.stringify({ err: m.periodicDbError() })); process.exit(0); }
       const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pr_bk_obs' ORDER BY name").all().map((r) => r.name);
-      const n = db.prepare('SELECT COUNT(*) AS n FROM pr_bk_obs INDEXED BY pr_bk_obs_old WHERE kv IS NULL').get().n;
-      console.log(JSON.stringify({ idx, n, tkv: db.prepare('PRAGMA table_info(pr_bk_seen)').all().some((c) => c.name === 'tkv') })); process.exit(0); })`],
-  { env: { ...process.env, CONFIG_DIR: old }, encoding: 'utf8' });
-  const got = JSON.parse(out.trim().split('\n').pop());
-  assert.deepEqual(got, { idx: ['pr_bk_obs_day', 'pr_bk_obs_old', 'pr_bk_obs_pvd', 'sqlite_autoindex_pr_bk_obs_1'], n: 2, tkv: true }, `3.86 표를 열고 옛 줄로 색인을 만든다: ${out}`);
-  fs.rmSync(old, { recursive: true, force: true });
+      let wal = 0; try { wal = fs.statSync(m.periodicDbFile() + '-wal').size; } catch {}
+      console.log(JSON.stringify({ idx, wal, runs: db.prepare('SELECT COUNT(*) AS n FROM pr_runs').get().n, tkv: db.prepare('PRAGMA table_info(pr_bk_seen)').all().some((c) => c.name === 'tkv') })); process.exit(0); })`],
+  { env: { ...process.env, CONFIG_DIR: dir }, encoding: 'utf8' }).trim().split('\n').pop());
+  const fresh = make386();
+  const g1 = probe(fresh);
+  assert.deepEqual([g1.err, g1.idx, g1.runs, g1.tkv], [undefined, ['pr_bk_obs_day', 'pr_bk_obs_pvd', 'sqlite_autoindex_pr_bk_obs_1'], 0, true], JSON.stringify(g1));
+  assert.ok(g1.wal < 256 * 1024, `첫 열기가 옛 줄 크기만큼 썼다(WAL ${g1.wal} 바이트) — 열기 경로에 옛 줄 전부를 읽거나 쓰는 일을 두지 말 것`);
+  // 부분 손상 — pr_bk_obs 잎 쪽 하나를 망가뜨려도 periodic.db(회차 표)는 열린다(손상은 그 쪽을 읽는 3절 조회에만 걸린다 — 3.86 과 같다)
+  const broken = make386();
+  { const f = path.join(broken, 'periodic.db'); const rd = new DatabaseSync(f, { readOnly: true });
+    const ps = rd.prepare('PRAGMA page_size').get().page_size;
+    const leaves = rd.prepare("SELECT pageno FROM dbstat WHERE name = 'pr_bk_obs' AND pagetype = 'leaf' ORDER BY pageno").all().map((r) => r.pageno);
+    rd.close();
+    const fd = fs.openSync(f, 'r+'); fs.writeSync(fd, Buffer.alloc(ps, 0xA5), 0, ps, (leaves[Math.floor(leaves.length / 2)] - 1) * ps); fs.closeSync(fd); }
+  const g2 = probe(broken);
+  assert.deepEqual([g2.err, g2.runs], [undefined, 0], `표 쪽 하나가 손상된 원장도 열린다: ${JSON.stringify(g2)}`);
+  for (const dir of [fresh, broken]) fs.rmSync(dir, { recursive: true, force: true });
 
   // ③ 옛 키 하나를 VM N 이 나눠 쓰고 그 키의 옛 줄이 이력 HIST 일 — 다음 날 새 실행 N 건(규칙 ① · ② 모두 그 키로 찾는다)
   const day = D + 7; const N = 2_000; const HIST = 5;
@@ -1639,6 +1658,18 @@ test('R20 반증 20회차 P20-1 — 옛 키 하나를 VM 여럿이 나눠 쓰는
   const mk = await S.recordCapture({ obs: [one('r20-mA', d2), one('r20-mB', d2), one('r20-mC', d1), one('r20-mC', d2)], seen: [], now: dayStartMs(d2) + 8 * H });
   assert.deepEqual([mk.inserted, mk.legacy], [4, { skipped: 0, mixedDays: 2 }], JSON.stringify(mk));
   assert.deepEqual([lossyOf('r20-mA', d2), lossyOf('r20-mB', d2), lossyOf('r20-mC', d1), lossyOf('r20-mC', d2)], [null, 1, null, 1], '법인 · 날마다 따로 본다');
+  // 옛 키 관측 줄도 같은 memo — 앞 법인(옛 줄 없음) · 앞 날(옛 줄 없음)의 빈 묶음을 뒤 법인 · 뒷날에 쓰지 않는다
+  const insOldRow = (vc, dd) => d.prepare('INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('bareos', `${vc}:old-1`, dayStartMs(dd) + 1 * H, vc, dd, 'ok', dayStartMs(dd) + 2 * H);
+  insOldRow('r20-mF', d2); insOldRow('r20-mD', d2);
+  const mr = await S.recordCapture({ obs: [one('r20-mE', d2), one('r20-mF', d2), one('r20-mD', d1), one('r20-mD', d2)], seen: [], now: dayStartMs(d2) + 8 * H });
+  assert.deepEqual([mr.inserted, mr.legacy], [4, { skipped: 0, mixedDays: 2 }], JSON.stringify(mr));
+  assert.deepEqual([lossyOf('r20-mE', d2), lossyOf('r20-mF', d2), lossyOf('r20-mD', d1), lossyOf('r20-mD', d2)], [null, 1, null, 1], '옛 키 줄 — 법인 · 날마다 따로 본다');
+  // 관측 범위 경로(대상 목록의 옛 키 — targets:false)도 같은 memo 를 쓴다: 그날 옛 줄이 있는 법인만 섞인 날
+  insOldRow('r20-sH', d2);
+  const sv = (vc) => ({ product: 'bareos', vc, fresh: true, dataAt: dayStartMs(d2) + 9 * H, horizon: dayStartMs(d2) - DAY, targets: [`${vc}:vm-1`], olds: [`${vc}:old-1`] });
+  const ms = await S.recordCapture({ obs: [], seen: [sv('r20-sG'), sv('r20-sH')], now: dayStartMs(d2) + 9 * H });
+  assert.deepEqual([ms.ok, ms.legacy], [true, { skipped: 0, mixedDays: 1 }], JSON.stringify(ms));
+  assert.deepEqual([lossyOf('r20-sG', d2) ?? 0, lossyOf('r20-sH', d2)], [0, 1]);
 
   // ⑤ 첫 관측이 트랜잭션 조각(4,000 줄)을 넘어도 memo 는 기록 전체에 하나 — 옛 목록에 옛 키가 없는 날(섞이지 않음)은 관측마다 목록 JSON 을 다시 파싱하지 않는다(변이 M9)
   const day5 = D + 12; const N5 = 4_500;

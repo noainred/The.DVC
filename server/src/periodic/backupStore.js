@@ -49,17 +49,17 @@ const _targetsSig = new Map();
 const sigKey = (demo, product, vc, day) => `${demo ? 'd' : 'r'}|${product}|${vc}|${day}`;
 
 /**
- * 옛 판(3.86) 줄(kv 없음) 조회(반증 18회차 F1) — 같은 실행(옛 키 · 끝난 시각)이 있는가 · 그날 그 법인에 옛 키 줄이 있는가. 조회마다 **같음 조건과 같은 열의 색인**을 쓴다:
- *   obsAt 은 기본 키(product, vm, ended_at) 같음 셋 · oldOnDay 는 옛 줄 전용 부분 색인 pr_bk_obs_old(product, vc, day, vm) WHERE kv IS NULL(db.js — 칸을 더한 뒤 만든다)의
- *   같음 넷이고 `INDEXED BY` 로 고정한다(그 색인이 없거나 쓸 수 없으면 문장 준비가 실패한다 — 조용히 다른 색인으로 훑지 않는다).
- *   지난 두 판의 실패(실행 계획 실측): 18회차 판은 (product, vc, day) 색인을 골라 관측마다 그날 줄 전체를 훑었고(19회차 P1), 19회차 판은 `+vc` · `+day` 로 그 색인을
- *   피해 기본 키 앞부분(product, vm)을 쓰게 했는데 3.86 이 VM id 를 128자에서 잘라 VM 여럿이 옛 키 하나를 나눠 쓰는 법인(vCenter id 약 123자 이상)에서는
- *   그 키의 줄 전체(3.86 이력 일수 × VM 수)를 새 실행마다 훑었다(20회차 P20-1 — VM 5,850 · 이력 7일 69.6초 · 39일 390초).
- *   '+' 로 색인을 피하는 것은 남는 색인 열의 줄 분포에 기대는 것이다 — 분포가 다른 원장에서 다시 터진다(docs/rules/perf-db.md).
+ * 옛 판(3.86) 줄(kv 없음) 조회(반증 18회차 F1) — 같은 실행(옛 키 · 끝난 시각)이 있는가 · 그날 그 법인의 옛 키 줄 VM 키 묶음.
+ *   obsAt 은 기본 키(product, vm, ended_at) 같음 셋(한 줄). oldKeysOnDay 는 (백업, 법인, 날) 색인(pr_bk_obs_pvd — 3.86 부터 있다)으로 **그날 그 법인 줄만** 읽고
+ *   `INDEXED BY` 로 고정한다 — 기록 한 번 안에서 (백업, 법인, 날)마다 한 번만 부른다(oldTraceOf memo). 읽는 양은 확정의 obsOfDay 와 같은 상한이고 옛 키 분포와 무관하다.
+ *   지난 세 판의 실패(모두 반증 재현): 18회차 판은 관측마다 (product, vc, day) 색인으로 그날 줄을 훑었고(19회차 P1 — VM 수의 제곱), 19회차 판은 `+vc` · `+day` 로
+ *   기본 키 앞부분(product, vm)을 쓰게 했는데 3.86 이 VM id 를 128자에서 잘라 VM 여럿이 옛 키 하나를 나눠 쓰는 법인에서 새 실행마다 그 키의 줄 전체를 훑었고
+ *   (20회차 P20-1 — VM 5,850 · 이력 7일 69.6초), 20회차 판은 옛 줄 전용 부분 색인을 periodic.db 열기 때 만들게 해 빈 자리가 모자라거나 표 쪽 하나가 손상된 원장에서
+ *   periodic.db 전체가 열리지 않았다(21회차 P21-1 · P21-2). 업그레이드 판정용 조회를 위해 스키마 객체를 더하지 말 것(docs/rules/perf-db.md).
  */
 export const LEGACY_LOOKUP_SQL = Object.freeze({
   obsAt: 'SELECT vc FROM pr_bk_obs WHERE product = ? AND vm = ? AND ended_at = ? AND kv IS NULL',
-  oldOnDay: 'SELECT 1 AS x FROM pr_bk_obs INDEXED BY pr_bk_obs_old WHERE product = ? AND vc = ? AND day = ? AND vm = ? AND kv IS NULL LIMIT 1',
+  oldKeysOnDay: 'SELECT DISTINCT vm FROM pr_bk_obs INDEXED BY pr_bk_obs_pvd WHERE product = ? AND vc = ? AND day = ? AND kv IS NULL',
 });
 
 function stmts(db) {
@@ -83,7 +83,7 @@ function stmts(db) {
     obsOfDay: db.prepare('SELECT vm, ended_at, state, name, reason, reason_pub FROM pr_bk_obs WHERE product = ? AND vc = ? AND day = ?'),
     getDay: db.prepare('SELECT status, sealed_at FROM pr_bk_day WHERE day = ? AND product = ? AND vc = ?'),
     obsAt: db.prepare(LEGACY_LOOKUP_SQL.obsAt),
-    oldOnDay: db.prepare(LEGACY_LOOKUP_SQL.oldOnDay),
+    oldKeysOnDay: db.prepare(LEGACY_LOOKUP_SQL.oldKeysOnDay),
     putDay: db.prepare(`INSERT INTO pr_bk_day(day, product, vc, status, targets, ended, ok, warn, fail, norun, sealed_at, late) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(day, product, vc) DO UPDATE SET status = excluded.status, targets = excluded.targets, ended = excluded.ended, ok = excluded.ok, warn = excluded.warn,
         fail = excluded.fail, norun = excluded.norun, sealed_at = excluded.sealed_at, late = excluded.late`),
@@ -120,23 +120,27 @@ function tx(db, fn) {
  */
 const oldKeysOf = (o) => (typeof o?.old === 'string' && o.old && o.old !== o.vm ? [o.old] : []);
 /**
- * 그날 그 법인 · 백업에 옛 판 흔적(옛 판이 쓴 옛 키 관측 줄 · 옛 판이 쓴 대상 목록의 옛 키)이 있는가. 새 판 줄(kv · tkv = 1)은 보지 않는다.
- *   memo — 한 번의 기록(recordCapture) 안에서 (백업, 법인, 날)마다 옛 판 대상 목록을 **한 번만** 읽어 Set 으로 둔다(반증 19회차 P1 — 관측마다 목록 JSON 을
- *   다시 파싱해 VM 수의 제곱이었다: VM 5,850 법인의 업그레이드 뒤 첫 관측 약 15초 · 이벤트 루프 최대 5.6초 멈춤). 대상 목록은 그 기록의 넣기가 끝난 뒤에만
- *   쓰이므로(관측 범위 경로) 넣기 동안 memo 는 낡지 않는다.
+ * 그날 그 법인 · 백업의 옛 판 흔적 — 옛 판이 쓴 관측 줄의 VM 키 묶음(keys) · 옛 판이 쓴 대상 목록(targets — 없으면 null). 새 판 줄(kv · tkv = 1)은 보지 않는다.
+ *   memo: 한 번의 기록(recordCapture) 안에서 (백업, 법인, 날)마다 **한 번만** 읽는다(반증 19회차 P1 · 21회차 — 관측마다 읽으면 VM 수의 제곱).
+ *   기록 안에서 낡지 않는다: 이 판은 kv · tkv 없는 줄을 쓰지 않고(옛 키 묶음 불변), 대상 목록은 그 기록의 넣기가 끝난 뒤 관측 범위 경로에서만 쓰며 그 경로는 대상 목록을 보지 않는다.
+ *   memo 키는 (백업, 법인, 날) 셋 다 — 하나라도 빼면 앞 법인 · 앞 날의 '흔적 없음' 이 뒤에 쓰여 섞인 날을 놓친다(반증 20회차 변이 M6 · M8).
  */
-function oldTraceOnDay(st, product, vc, day, olds, { targets = true, memo = null } = {}) {
-  for (const k of olds) if (st.oldOnDay.get(product, vc, day, k)) return true;
-  if (!targets) return false;
+function oldTraceOf(st, memo, product, vc, day, { targets }) {
   const mk = `${product}|${vc}|${day}`;
-  let set = memo ? memo.get(mk) : undefined;
-  if (set === undefined) {
+  let tr = memo.get(mk);
+  if (!tr) { tr = { keys: new Set(st.oldKeysOnDay.all(product, vc, day).map((r) => r.vm)), targets: undefined }; memo.set(mk, tr); }
+  if (targets && tr.targets === undefined) {
     const row = st.getSeen.get(product, vc, day);
     const t = row && row.tkv == null ? jsonOr(row.targets, null) : null;
-    set = Array.isArray(t) ? new Set(t) : null;
-    if (memo) memo.set(mk, set);
+    tr.targets = Array.isArray(t) ? new Set(t) : null;
   }
-  return set != null && olds.some((k) => set.has(k));
+  return tr;
+}
+/** 그날 그 법인 · 백업에 옛 판 흔적(옛 키 관측 줄 · 옛 대상 목록의 옛 키)이 있는가 — targets:false 면 관측 줄만 본다(관측 범위 경로). */
+function oldTraceOnDay(st, memo, product, vc, day, olds, { targets = true } = {}) {
+  const tr = oldTraceOf(st, memo, product, vc, day, { targets });
+  if (olds.some((k) => tr.keys.has(k))) return true;
+  return targets && tr.targets != null && olds.some((k) => tr.targets.has(k));
 }
 /** 섞인 날을 잃은 날로 적는다(트랜잭션 안) — 이미 확정한 날이면 다시 확정한다(확인 불가로). */
 function markMixed(st, product, vc, day, dirty, mixed) {
@@ -157,7 +161,7 @@ function insertObs(st, list, now, dirty, mixed, legacy, memo) {
       inserted += 1;
       if (st.getDay.get(day, o.product, o.vc)) dirty.set(`${o.product}|${o.vc}|${day}`, [o.product, o.vc, day]);
       // ② 새 키가 옛 키 날에 — 이미 섞인 날로 적었으면 다시 보지 않는다(반증 19회차 P1)
-      if (olds.length && !mixed.has(`${o.product}|${o.vc}|${day}`) && oldTraceOnDay(st, o.product, o.vc, day, olds, { memo })) markMixed(st, o.product, o.vc, day, dirty, mixed);
+      if (olds.length && !mixed.has(`${o.product}|${o.vc}|${day}`) && oldTraceOnDay(st, memo, o.product, o.vc, day, olds)) markMixed(st, o.product, o.vc, day, dirty, mixed);
     }
   }
   return inserted;
@@ -175,7 +179,7 @@ export async function recordCapture({ obs = [], seen = [], now = Date.now(), dem
   const st = stmts(db);
   const dirty = new Map();
   const mixed = new Set(); const legacy = { skipped: 0 };   // 옛 판 키(반증 18회차 F1) — 섞여 확인 불가로 적은 날 · 옛 키로 이미 있어 넣지 않은 실행
-  const traceMemo = new Map();   // (백업, 법인, 날) → 옛 판 대상 목록 Set · null(반증 19회차 P1 — 기록 한 번 안에서 한 번만 읽는다)
+  const traceMemo = new Map();   // (백업, 법인, 날) → 옛 판 흔적(옛 키 줄 묶음 · 옛 대상 목록) — 기록 한 번 안에서 한 번만 읽는다(반증 19 · 21회차 · oldTraceOf)
   let inserted = 0;
   try {
     let i = 0;
@@ -201,7 +205,7 @@ export async function recordCapture({ obs = [], seen = [], now = Date.now(), dem
             const day = dayOf(s.dataAt);
             // ② 새 키 대상 목록을 옛 키 관측 줄이 있는 날에 쓴다 — 그날은 옛 키 · 새 키가 섞인다(대상 · 실행 없음이 VM 하나를 둘로 센다). 대상 목록은 곧 새 키로 바뀌므로 줄만 본다.
             const olds = Array.isArray(s.olds) ? s.olds.filter((k) => typeof k === 'string' && k) : [];
-            if (olds.length && !mixed.has(`${s.product}|${s.vc}|${day}`) && oldTraceOnDay(st, s.product, s.vc, day, olds, { targets: false })) markMixed(st, s.product, s.vc, day, dirty, mixed);
+            if (olds.length && !mixed.has(`${s.product}|${s.vc}|${day}`) && oldTraceOnDay(st, traceMemo, s.product, s.vc, day, olds, { targets: false })) markMixed(st, s.product, s.vc, day, dirty, mixed);
             let targets = Array.isArray(s.targets) ? JSON.stringify(s.targets.slice(0, TARGETS_MAX)) : null;
             const sk = sigKey(demo, s.product, s.vc, day);
             if (targets != null && _targetsSig.get(sk) === targets) targets = null;   // 같은 목록 — 다시 쓰지 않는다(COALESCE 가 둔다)
