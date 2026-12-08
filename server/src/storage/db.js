@@ -22,6 +22,7 @@ import { numOrNull } from '../util/numOrNull.js';
 import { envPositive } from '../util/envNumber.js';   // 57회차 I3: 보존 일수 env 폴백 — 음수 · Infinity 를 통과시키지 않는다(파괴적 sink)
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { createYielder } from '../util/timeSlice.js';   // v2.743 DB-01: 합계 추이 조각 사이 양보(시간 기준)
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.80 3차: 쓰기 차례(WAL 체크포인트 · 다시 시작은 워커 스레드)
 import { pushAll } from '../util/pushAll.js';
 import { normalizeResourceList, resourceKey } from './resources.js';   // v2.789 하위 항목
 import { nodeLoadRowsOf, sampleRowsOf, METRIC_BY_KEY, NODE_LOAD_GROUPS, NODE_LOAD_METRICS, NODE_LOAD_LIMIT, sanitizeNodeUnits } from './nodeLoad.js';   // v2.926 노드 부하 · v2.932 5분 표본
@@ -151,6 +152,15 @@ async function open() {
   _opening = openInner().finally(() => { _opening = null; });
   return _opening;
 }
+/**
+ * v3.80 3차 — 쓰기 차례 안에서 동기 쓰기 fn 을 돌린다(util/walCheckpointer.js walWriteTurn). fn 은 **동기**여야 한다(await 금지 — 차례를 await 너머로 쥐지 않는다).
+ * 중복 판정 · 직전 상태 읽기처럼 쓰기가 기대는 읽기도 fn 안에 둔다 — 차례를 기다리는 동안 같은 장비의 다른 저장이 끼어들 수 있다.
+ * 워커로 옮기지 못한 연결(꺼짐 · 되돌림)은 기다리지 않는다(빈 해제 함수 — 예전과 같다).
+ */
+async function inWriteTurn(db, fn) {
+  const done = await walWriteTurn(db.conn);
+  try { return fn(); } finally { done(); }
+}
 async function openInner() {
   if (_db) return _db === 'unavailable' ? null : _db;
   let conn = null;
@@ -158,7 +168,10 @@ async function openInner() {
     const { DatabaseSync } = await import('node:sqlite');
     // v2.447(감사 S4) DB 파일 권한 0600 · v2.611(DB2611-01) 기존 -wal/-shm 잔재까지 0600 · v2.597(L2597-02) busy_timeout 을
     // journal_mode 보다 먼저 — 셋 다 openSqlite 가 한다(chmod → busy_timeout → WAL/NORMAL). 잠금이면 핸들을 닫고 던진다.
-    conn = openSqlite(new DatabaseSync(FILE()));
+    // v3.80 3차(2026-12-04 멈춤 표본 — 노드 부하 적재 COMMIT 180~227ms 3/6회): 체크포인트(fsync)는 워커 스레드에서(util/walCheckpointer.js).
+    //   이 파일은 수명 중 지우거나 다시 만들지 않는다(DB 위치 이동은 재시작 뒤 — insights/dbLocation.js · host-temp.db 와 같은 부류).
+    //   ⚠ 이 연결의 쓰기는 **전부** inWriteTurn(또는 chunkedDelete 의 turn) 안에서 — 차례 밖 쓰기는 워커의 WAL 다시 시작과 겹치면 busy_timeout 만큼 주 스레드를 세운다.
+    conn = openSqlite(new DatabaseSync(FILE()), { walWorker: true });
     try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort — openSqlite 가 이미 했다(secAudit2535 스윕 규약 유지) */ }
     conn.exec(`CREATE TABLE IF NOT EXISTS api_latest (
         device_id TEXT NOT NULL, area TEXT NOT NULL, endpoint TEXT NOT NULL,
@@ -540,20 +553,22 @@ export async function saveAreaResults(deviceId, results) {
   const db = await open();
   if (!db) return false;
   const ts = Date.now();
-  db.conn.exec('BEGIN');
-  try {
-    for (const r of results) {
-      let json = null, truncated = 0, bytes = 0;
-      if (r.ok && r.data !== undefined) {
-        json = JSON.stringify(r.data);
-        bytes = Buffer.byteLength(json);
-        if (bytes > MAX_JSON_BYTES) { json = json.slice(0, MAX_JSON_BYTES); truncated = 1; } // 절단 명시
+  await inWriteTurn(db, () => {
+    db.conn.exec('BEGIN IMMEDIATE');
+    try {
+      for (const r of results) {
+        let json = null, truncated = 0, bytes = 0;
+        if (r.ok && r.data !== undefined) {
+          json = JSON.stringify(r.data);
+          bytes = Buffer.byteLength(json);
+          if (bytes > MAX_JSON_BYTES) { json = json.slice(0, MAX_JSON_BYTES); truncated = 1; } // 절단 명시
+        }
+        db.upLatest.run(deviceId, r.area, r.endpoint, ts, r.ok ? 1 : 0, bytes, truncated, json, r.error || null);
+        db.insHist.run(deviceId, r.area, ts, r.ok ? 1 : 0, bytes, r.error || null);
       }
-      db.upLatest.run(deviceId, r.area, r.endpoint, ts, r.ok ? 1 : 0, bytes, truncated, json, r.error || null);
-      db.insHist.run(deviceId, r.area, ts, r.ok ? 1 : 0, bytes, r.error || null);
-    }
-    db.conn.exec('COMMIT');
-  } catch (e) { db.conn.exec('ROLLBACK'); throw e; }
+      db.conn.exec('COMMIT');
+    } catch (e) { db.conn.exec('ROLLBACK'); throw e; }
+  });
   maybePrune(db);
   return true;
 }
@@ -594,27 +609,28 @@ function runPrune(db) {
   const now = Date.now();
   const key = { cut: now - raw * DAY_MS, dayCut: dayIndex(now) - daily, nodeCut: now - nodeRaw * DAY_MS,
     nodeHourCut: hourIndex(now) - nodeHourly * 24, clientCut: now - clientRaw * DAY_MS, clientHourCut: hourIndex(now) - clientHourly * 24, clientDayCut: dayIndex(now) - clientDaily };
+  const turn = () => walWriteTurn(db.conn);   // v3.80 3차: 청크마다 쓰기 차례
   return _pruneFlight.run(key, async () => {
-    const a = await chunkedDelete(db.prune1, [key.cut], { label: 'storage api_history' });
-    const c = await chunkedDelete(db.prune2, [key.cut], { label: 'storage capacity_history' });
-    const d = Number(db.prune3.run(key.dayCut)?.changes || 0);
+    const a = await chunkedDelete(db.prune1, [key.cut], { label: 'storage api_history', turn });
+    const c = await chunkedDelete(db.prune2, [key.cut], { label: 'storage capacity_history', turn });
+    const d = await inWriteTurn(db, () => Number(db.prune3.run(key.dayCut)?.changes || 0));
     // v2.789: 하위 항목 일 롤업도 같은 보존일(청크 — 아래 prune4 주석).
-    const r = await chunkedDelete(db.prune4, [key.dayCut], { label: 'storage resource_daily' });
+    const r = await chunkedDelete(db.prune4, [key.dayCut], { label: 'storage resource_daily', turn });
     // v2.926: 노드 부하 — 원시·표본은 노드 원시 보존일, 일 롤업은 일 롤업 보존일(청크 — ts·day 단독 인덱스).
-    const n1 = await chunkedDelete(db.pruneNode1, [key.nodeCut], { label: 'storage node_load_history' });
-    const n2 = await chunkedDelete(db.pruneNode2, [key.nodeCut], { label: 'storage node_load_sample' });
-    const n3 = await chunkedDelete(db.pruneNode3, [key.dayCut], { label: 'storage node_load_daily' });
+    const n1 = await chunkedDelete(db.pruneNode1, [key.nodeCut], { label: 'storage node_load_history', turn });
+    const n2 = await chunkedDelete(db.pruneNode2, [key.nodeCut], { label: 'storage node_load_sample', turn });
+    const n3 = await chunkedDelete(db.pruneNode3, [key.dayCut], { label: 'storage node_load_daily', turn });
     // v2.932: 노드 시간 요약 · 클라이언트(원시·시간·일) · 프로토콜(시간 = 클라이언트 시간 보존 · 일 = 클라이언트 일 보존).
-    const n4 = await chunkedDelete(db.pruneNodeHourly, [key.nodeHourCut], { label: 'storage node_load_hourly' });
-    const c1 = await chunkedDelete(db.pruneClient1, [key.clientCut], { label: 'storage node_client_sample' });
-    const c2 = await chunkedDelete(db.pruneClient2, [key.clientHourCut], { label: 'storage node_client_hourly' });
-    const c3 = await chunkedDelete(db.pruneClient3, [key.clientDayCut], { label: 'storage node_client_daily' });
-    const p1 = await chunkedDelete(db.pruneProto1, [key.clientHourCut], { label: 'storage node_proto_hourly' });
-    const p2 = await chunkedDelete(db.pruneProto2, [key.clientDayCut], { label: 'storage node_proto_daily' });
+    const n4 = await chunkedDelete(db.pruneNodeHourly, [key.nodeHourCut], { label: 'storage node_load_hourly', turn });
+    const c1 = await chunkedDelete(db.pruneClient1, [key.clientCut], { label: 'storage node_client_sample', turn });
+    const c2 = await chunkedDelete(db.pruneClient2, [key.clientHourCut], { label: 'storage node_client_hourly', turn });
+    const c3 = await chunkedDelete(db.pruneClient3, [key.clientDayCut], { label: 'storage node_client_daily', turn });
+    const p1 = await chunkedDelete(db.pruneProto1, [key.clientHourCut], { label: 'storage node_proto_hourly', turn });
+    const p2 = await chunkedDelete(db.pruneProto2, [key.clientDayCut], { label: 'storage node_proto_daily', turn });
     // v3.35.0: 인터페이스 변화 이력 · 오래 안 보인 포트 상태 — 일 롤업 보존일(시각 기준 · 청크).
     const ifCut = now - daily * DAY_MS;
-    const i1 = await chunkedDelete(db.pruneIf1, [ifCut], { label: 'storage iface_change' });
-    const i2 = await chunkedDelete(db.pruneIf2, [ifCut], { label: 'storage iface_state' });
+    const i1 = await chunkedDelete(db.pruneIf1, [ifCut], { label: 'storage iface_change', turn });
+    const i2 = await chunkedDelete(db.pruneIf2, [ifCut], { label: 'storage iface_state', turn });
     return { apiHistory: a.deleted, capacityHistory: c.deleted, capacityDaily: d, resourceDaily: r.deleted,
       nodeLoadHistory: n1.deleted, nodeLoadSample: n2.deleted, nodeLoadDaily: n3.deleted, nodeLoadHourly: n4.deleted,
       nodeClientSample: c1.deleted, nodeClientHourly: c2.deleted, nodeClientDaily: c3.deleted, nodeProtoHourly: p1.deleted, nodeProtoDaily: p2.deleted,
@@ -704,13 +720,17 @@ export async function saveCapacityPoint(snap) {
   const hT = numOrNull(snap.media?.hdd?.totalBytes); const hU = numOrNull(snap.media?.hdd?.usedBytes);
   const sT = numOrNull(snap.media?.ssd?.totalBytes); const sU = numOrNull(snap.media?.ssd?.usedBytes);
 
-  if (db.hasCap.get(snap.deviceId, ts)) return { saved: false, duplicate: true, reason: 'duplicate' };
-  db.insCap.run(snap.deviceId, ts, total, used, hT, hU, sT, sU);
-  const day = dayIndex(ts);
-  db.upDaily.run(snap.deviceId, day, ts, total, used, hT, hU, sT, sU, used);
-  const resources = saveResourceRows(db, snap, day, ts);
-  maybePrune(db);
-  return { saved: true, day, ...(resources ? { resources } : {}) };
+  // v3.80 3차: 중복 판정부터 쓰기까지 한 차례 안에서(기다리는 동안 같은 점이 먼저 들어올 수 있다 — 판정을 쓰기 직전에).
+  const out = await inWriteTurn(db, () => {
+    if (db.hasCap.get(snap.deviceId, ts)) return { saved: false, duplicate: true, reason: 'duplicate' };
+    db.insCap.run(snap.deviceId, ts, total, used, hT, hU, sT, sU);
+    const day = dayIndex(ts);
+    db.upDaily.run(snap.deviceId, day, ts, total, used, hT, hU, sT, sU, used);
+    const resources = saveResourceRows(db, snap, day, ts);
+    return { saved: true, day, ...(resources ? { resources } : {}) };
+  });
+  if (out.saved) maybePrune(db);
+  return out;
 }
 
 /**
@@ -726,7 +746,7 @@ function saveResourceRows(db, snap, day, ts) {
   const { list } = normalizeResourceList(raw);
   const rows = list.filter((r) => r.totalBytes != null);
   if (!rows.length) return 0;
-  db.conn.exec('BEGIN');
+  db.conn.exec('BEGIN IMMEDIATE');
   try {
     for (const r of rows) {
       db.upRes.run(snap.deviceId, resourceKey(r), day, ts, r.kind, r.name, r.pool, r.totalBytes, r.usedBytes);
@@ -994,31 +1014,34 @@ const RESET_KEY = (id) => `capacity_reset:${id}`;
 export async function resetCapacityHistory(deviceIds, { reason = '측정 기준 변경', once = null, at = Date.now() } = {}) {
   const db = await open();
   if (!db) return { ran: false, devices: 0, rows: 0 };
-  if (once) {
-    const done = db.metaGet.get(`migration:${once}`);
-    if (done) return { ran: false, devices: 0, rows: 0 };
-  }
-  let rows = 0; let devices = 0;
   const ids = [...new Set((deviceIds || []).map((x) => String(x || '')).filter(Boolean))];
-  db.conn.exec('BEGIN');
-  try {
-    for (const id of ids) {
-      const a = db.delCapDev.run(id);
-      const b = db.delDailyDev.run(id);
-      const c = db.delResDev.run(id);   // v2.789 — 하위 항목 이력도 같은 기준 재시작
-      const n = Number(a?.changes || 0) + Number(b?.changes || 0) + Number(c?.changes || 0);
-      rows += n;
-      if (n > 0) devices += 1;
-      // 지운 행이 0 이어도 기록한다 — '새로 등록된 장비' 와 '기준이 바뀐 장비' 는 다르다.
-      db.metaSet.run(RESET_KEY(id), JSON.stringify({ at, reason, rows: n }));
+  // v3.80 3차: 1회 마커 확인부터 COMMIT 까지 한 쓰기 차례 안에서(기다리는 동안 같은 마커의 다른 호출이 먼저 끝날 수 있다).
+  return inWriteTurn(db, () => {
+    if (once) {
+      const done = db.metaGet.get(`migration:${once}`);
+      if (done) return { ran: false, devices: 0, rows: 0 };
     }
-    if (once) db.metaSet.run(`migration:${once}`, JSON.stringify({ at, devices: ids.length, rows }));
-    db.conn.exec('COMMIT');
-  } catch (e) {
-    try { db.conn.exec('ROLLBACK'); } catch { /* */ }
-    throw e;
-  }
-  return { ran: true, devices, rows };
+    let rows = 0; let devices = 0;
+    db.conn.exec('BEGIN IMMEDIATE');
+    try {
+      for (const id of ids) {
+        const a = db.delCapDev.run(id);
+        const b = db.delDailyDev.run(id);
+        const c = db.delResDev.run(id);   // v2.789 — 하위 항목 이력도 같은 기준 재시작
+        const n = Number(a?.changes || 0) + Number(b?.changes || 0) + Number(c?.changes || 0);
+        rows += n;
+        if (n > 0) devices += 1;
+        // 지운 행이 0 이어도 기록한다 — '새로 등록된 장비' 와 '기준이 바뀐 장비' 는 다르다.
+        db.metaSet.run(RESET_KEY(id), JSON.stringify({ at, reason, rows: n }));
+      }
+      if (once) db.metaSet.run(`migration:${once}`, JSON.stringify({ at, devices: ids.length, rows }));
+      db.conn.exec('COMMIT');
+    } catch (e) {
+      try { db.conn.exec('ROLLBACK'); } catch { /* */ }
+      throw e;
+    }
+    return { ran: true, devices, rows };
+  });
 }
 
 /**
@@ -1055,41 +1078,46 @@ export async function resetCapacityHistory(deviceIds, { reason = '측정 기준 
 export async function _insertRawCapacityForTest(deviceId, ts, totalBytes, usedBytes) {
   const db = await open();
   if (!db) return false;
-  db.insCap.run(deviceId, ts, totalBytes, usedBytes, null, null, null, null);
-  db.upDaily.run(deviceId, dayIndex(ts), ts, totalBytes, usedBytes, null, null, null, null, usedBytes);
+  await inWriteTurn(db, () => {
+    db.insCap.run(deviceId, ts, totalBytes, usedBytes, null, null, null, null);
+    db.upDaily.run(deviceId, dayIndex(ts), ts, totalBytes, usedBytes, null, null, null, null, usedBytes);
+  });
   return true;
 }
 
 export async function purgeZeroCapacityRows({ once = null, reason = '0 바이트 용량 행 제거', at = Date.now() } = {}) {
   const db = await open();
   if (!db) return { ran: false, devices: 0, rows: 0 };
-  if (once) {
-    const done = db.metaGet.get(`migration:${once}`);
-    if (done) return { ran: false, devices: 0, rows: 0 };
-  }
-  const BAD = 'total_bytes IS NULL OR total_bytes <= 0';
-  let rows = 0; let devices = 0;
-  db.conn.exec('BEGIN');
-  try {
-    // 어느 장비가 몇 행을 잃는지 **먼저** 센다(지운 뒤에는 알 수 없다 — 배지의 근거다).
-    const per = new Map();
-    for (const t of ['capacity_history', 'capacity_daily']) {
-      const q = db.conn.prepare(`SELECT device_id AS id, COUNT(*) AS n FROM ${t} WHERE ${BAD} GROUP BY device_id`);
-      for (const r of q.all()) per.set(String(r.id), (per.get(String(r.id)) || 0) + Number(r.n || 0));
+  // v3.80 3차: 1회 마커 확인부터 COMMIT 까지 한 쓰기 차례 안에서.
+  return inWriteTurn(db, () => {
+    if (once) {
+      const done = db.metaGet.get(`migration:${once}`);
+      if (done) return { ran: false, devices: 0, rows: 0 };
     }
-    for (const t of ['capacity_history', 'capacity_daily']) db.conn.prepare(`DELETE FROM ${t} WHERE ${BAD}`).run();
-    for (const [id, n] of per) {
-      if (!n) continue;
-      rows += n; devices += 1;
-      db.metaSet.run(RESET_KEY(id), JSON.stringify({ at, reason, rows: n, kind: 'zero-rows' }));
+    const BAD = 'total_bytes IS NULL OR total_bytes <= 0';
+    let rows = 0; let devices = 0;
+    db.conn.exec('BEGIN IMMEDIATE');
+    try {
+      // 어느 장비가 몇 행을 잃는지 **먼저** 센다(지운 뒤에는 알 수 없다 — 배지의 근거다).
+      const per = new Map();
+      for (const t of ['capacity_history', 'capacity_daily']) {
+        const q = db.conn.prepare(`SELECT device_id AS id, COUNT(*) AS n FROM ${t} WHERE ${BAD} GROUP BY device_id`);
+        for (const r of q.all()) per.set(String(r.id), (per.get(String(r.id)) || 0) + Number(r.n || 0));
+      }
+      for (const t of ['capacity_history', 'capacity_daily']) db.conn.prepare(`DELETE FROM ${t} WHERE ${BAD}`).run();
+      for (const [id, n] of per) {
+        if (!n) continue;
+        rows += n; devices += 1;
+        db.metaSet.run(RESET_KEY(id), JSON.stringify({ at, reason, rows: n, kind: 'zero-rows' }));
+      }
+      if (once) db.metaSet.run(`migration:${once}`, JSON.stringify({ at, devices, rows }));
+      db.conn.exec('COMMIT');
+    } catch (e) {
+      try { db.conn.exec('ROLLBACK'); } catch { /* */ }
+      throw e;
     }
-    if (once) db.metaSet.run(`migration:${once}`, JSON.stringify({ at, devices, rows }));
-    db.conn.exec('COMMIT');
-  } catch (e) {
-    try { db.conn.exec('ROLLBACK'); } catch { /* */ }
-    throw e;
-  }
-  return { ran: true, devices, rows };
+    return { ran: true, devices, rows };
+  });
 }
 
 /**
@@ -1135,7 +1163,7 @@ export async function saveNodeLoadPoint(snap) {
   if (!r.ok) return { saved: false, reason: r.reason };
   const db = await open();
   if (!db) return { saved: false, reason: 'db-unavailable' };
-  return writeNodeLoad(db, r.deviceId, r.ts, r.nodes, r.jobs, [], []);
+  return inWriteTurn(db, () => writeNodeLoad(db, r.deviceId, r.ts, r.nodes, r.jobs, [], []));   // v3.80 3차: 표본 중복 판정(PK)부터 COMMIT 까지 한 차례
 }
 /**
  * v2.932 — 5분 표본(경량 폴러 · 엣지 표본 고리) 1개. 정제(sampleRowsOf)를 거쳐 노드 행 + 클라이언트 + 프로토콜을 **트랜잭션 하나**로.
@@ -1146,12 +1174,12 @@ export async function saveNodeLoadSample(deviceId, sample) {
   if (!r.ok) return { saved: false, reason: r.reason };
   const db = await open();
   if (!db) return { saved: false, reason: 'db-unavailable' };
-  return writeNodeLoad(db, r.deviceId, r.ts, r.nodes, null, r.clients, r.protos);
+  return inWriteTurn(db, () => writeNodeLoad(db, r.deviceId, r.ts, r.nodes, null, r.clients, r.protos));
 }
 export const hourIndex = (ts) => Math.floor(Number(ts) / 3_600_000);
 function writeNodeLoad(db, deviceId, ts, nodes, jobs, clients, protos) {
   const day = dayIndex(ts); const hour = hourIndex(ts);
-  db.conn.exec('BEGIN');
+  db.conn.exec('BEGIN IMMEDIATE');
   try {
     const ins = db.insNodeSample.run(deviceId, ts, nodes.length, jobs ? JSON.stringify(jobs) : null);
     if (!Number(ins?.changes)) { db.conn.exec('ROLLBACK'); return { saved: false, duplicate: true, reason: 'duplicate' }; }
@@ -1276,16 +1304,18 @@ export async function saveNodeUnits(deviceId, units, now = Date.now()) {
   if (!db || !list.length) return { saved: 0, db: !!db };
   const id = String(deviceId ?? '');
   if (!id) return { saved: 0, db: true };
-  db.conn.exec('BEGIN');
-  try {
-    for (const u of list) db.upNodeUnit.run(id, u.id, u.name, u.kind, u.parent, now, now);
-    db.conn.exec('COMMIT');
-  } catch (e) {
-    try { db.conn.exec('ROLLBACK'); } catch { /* */ }
-    console.warn(`[storage-db] 단위 카탈로그 저장 실패(${id}): ${e.message}`);
-    return { saved: 0, db: true, reason: 'db-error' };
-  }
-  return { saved: list.length, db: true };
+  return inWriteTurn(db, () => {   // v3.80 3차: 쓰기 차례
+    db.conn.exec('BEGIN IMMEDIATE');
+    try {
+      for (const u of list) db.upNodeUnit.run(id, u.id, u.name, u.kind, u.parent, now, now);
+      db.conn.exec('COMMIT');
+    } catch (e) {
+      try { db.conn.exec('ROLLBACK'); } catch { /* */ }
+      console.warn(`[storage-db] 단위 카탈로그 저장 실패(${id}): ${e.message}`);
+      return { saved: 0, db: true, reason: 'db-error' };
+    }
+    return { saved: list.length, db: true };
+  });
 }
 /** 장비의 단위 카탈로그(id → 이름 · 종류 · 부모 · 처음/마지막 본 시각). DB 없음 · 없음은 []. */
 export async function nodeUnitsOf(deviceId) {
@@ -1307,20 +1337,24 @@ export async function saveIfaceState(snap) {
   const db = await open();
   if (!db) return { saved: false, reason: 'db-unavailable' };
   const ts = numOrNull(snap.extra.ifaces.at) ?? numOrNull(snap.collectedAt) ?? Date.now();
-  const prev = new Map(db.selIfState.all(id).map((r) => [r.port, { speedGbps: r.speed, linkUp: r.link == null ? null : r.link === 1, lastUpAt: r.lastUpAt }]));
-  const { changes, next } = diffPortStates(prev, ports, ts);
-  db.conn.exec('BEGIN');
-  try {
-    for (const n of next) db.upIfState.run(id, capStrDb(n.port, 64), n.speedGbps ?? null, n.linkUp == null ? null : (n.linkUp ? 1 : 0), n.lastUpAt ?? null, ts);
-    for (const c of changes) db.insIfChange.run(id, capStrDb(c.port, 64), ts, c.field, capStrDb(c.before, 32), capStrDb(c.after, 32));
-    db.conn.exec('COMMIT');
-  } catch (e) {
-    try { db.conn.exec('ROLLBACK'); } catch { /* */ }
-    console.warn(`[storage-db] 인터페이스 상태 적재 실패(${id}): ${e.message}`);
-    return { saved: false, reason: 'db-error' };
-  }
-  maybePrune(db);
-  return { saved: true, changes: changes.length };
+  // v3.80 3차: 직전 상태 읽기 · 변화 판정 · 쓰기를 한 쓰기 차례 안에서(기다리는 동안 같은 장비의 다른 스냅샷이 먼저 적재되면 옛 기준으로 변화를 두 번 적었다).
+  const out = await inWriteTurn(db, () => {
+    const prev = new Map(db.selIfState.all(id).map((r) => [r.port, { speedGbps: r.speed, linkUp: r.link == null ? null : r.link === 1, lastUpAt: r.lastUpAt }]));
+    const { changes, next } = diffPortStates(prev, ports, ts);
+    db.conn.exec('BEGIN IMMEDIATE');
+    try {
+      for (const n of next) db.upIfState.run(id, capStrDb(n.port, 64), n.speedGbps ?? null, n.linkUp == null ? null : (n.linkUp ? 1 : 0), n.lastUpAt ?? null, ts);
+      for (const c of changes) db.insIfChange.run(id, capStrDb(c.port, 64), ts, c.field, capStrDb(c.before, 32), capStrDb(c.after, 32));
+      db.conn.exec('COMMIT');
+    } catch (e) {
+      try { db.conn.exec('ROLLBACK'); } catch { /* */ }
+      console.warn(`[storage-db] 인터페이스 상태 적재 실패(${id}): ${e.message}`);
+      return { saved: false, reason: 'db-error' };
+    }
+    return { saved: true, changes: changes.length };
+  });
+  if (out.saved) maybePrune(db);
+  return out;
 }
 const capStrDb = (v, n) => String(v ?? '').slice(0, n);
 /** 장비의 포트 상태(포트 id → { speedGbps, linkUp, lastUpAt, updatedAt }). DB 없음은 null. */

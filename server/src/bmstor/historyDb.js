@@ -16,6 +16,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.80 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
 
 const DB_PATH = () => process.env.BMSTOR_HISTORY_DB_PATH
   || path.join(config.dbDir || config.configDir, 'bmstor-history.db');
@@ -77,7 +78,8 @@ async function open() {
       const { DatabaseSync } = await import('node:sqlite');
       const p = DB_PATH();
       fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
-      const db = openSqlite(new DatabaseSync(p));   // chmod 0600 · busy_timeout 먼저 · 잠금이면 닫고 던진다
+      // v3.80: 체크포인트 fsync 는 워커 스레드에서(util/walCheckpointer.js — 기동 33초 주 스레드 fsync 120ms 실측). 수명 중 지우지 않는 파일이다.
+      const db = openSqlite(new DatabaseSync(p), { walWorker: true });   // chmod 0600 · busy_timeout 먼저 · 잠금이면 닫고 던진다
       const st = prepare(db);
       try { fs.chmodSync(p, 0o600); } catch { /* best effort */ }
       lockRetry.ok();
@@ -95,8 +97,9 @@ export async function commitBmHistory({ slot, ts, rows = [] }) {
   const h = await open();
   if (!h) return { ok: false, reason: initError ? String(initError.message || initError).slice(0, 200) : (lockRetry.note() || 'node:sqlite 없음') };
   let written = 0;
-  h.db.exec('BEGIN');
+  const done = await walWriteTurn(h.db);
   try {
+    h.db.exec('BEGIN IMMEDIATE');
     for (const r of rows) {
       const res = h.st.up.run(String(r.kind), String(r.key ?? ''), int(slot), int(ts), String(r.name || '').slice(0, 200),
         int(r.totalBytes), int(r.usedBytes), int(r.availBytes), int(r.servers), int(r.read), r.partial ? 1 : 0);
@@ -106,7 +109,7 @@ export async function commitBmHistory({ slot, ts, rows = [] }) {
   } catch (e) {
     try { h.db.exec('ROLLBACK'); } catch { /* */ }
     return { ok: false, reason: String(e.message || e).slice(0, 200) };
-  }
+  } finally { done(); }
   return { ok: true, written, rows: rows.length };
 }
 
@@ -157,7 +160,7 @@ export async function pruneBmHistory(retentionDays, { every = 12 } = {}) {
   return _pruneFlight.run(days, async () => {
     const before = Date.now() - days * 86_400_000;
     try {
-      const r = await chunkedDelete(h.st.prune, [before], { label: 'bmstor.history' });
+      const r = await chunkedDelete(h.st.prune, [before], { label: 'bmstor.history', turn: () => walWriteTurn(h.db) });
       return { skipped: false, deleted: r.deleted, before, done: r.done };
     } catch (e) {
       console.warn(`[bmstor-history] prune 실패: ${e?.message || e}`);

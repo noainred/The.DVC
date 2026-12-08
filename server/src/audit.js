@@ -183,6 +183,7 @@ const AUDIT_SKIP = new Set([
   'POST /vms/usage',                // VM 사용률 조회(본문 = VM 목록)
   'POST /perf/client-stall',        // 브라우저 지연 보고(텔레메트리, 자체 스로틀)
   'POST /provision/preview',        // VM 생성 미리보기(실행 아님)
+  'POST /tools/asset-mail/plan',    // v3.85 인프라 자산 메일 — 받는 사람 수 세기(저장 · 발송 없음 · 수만) — 칸을 고칠 때마다 부른다(반증 4회차 E3)
   'POST /search/nl',                // 자연어 검색
   'POST /tools/esxi-temp/spark',    // 스파크라인 조회
   'POST /tools/waste/spark',        // 스파크라인 조회
@@ -194,6 +195,7 @@ const AUDIT_SKIP = new Set([
   'POST /tools/credentials/inspect-key', // 개인키 사전 검증(저장하지 않고 지문만)
   'POST /svcmon/targets/hostmap/parse',  // 호스트맵 텍스트 파싱(저장 아님)
   'POST /tools/vm-export/preview',  // VM 전체 정보 미리보기(대상 첫 3대 — 저장 아님, v2.799)
+  'POST /tools/guest-os/nature/preview',   // v3.80 VM 성격 지정 미리 보기(지정 전후 Summary 수 계산만 — 저장 0 · 성격 라디오마다 부른다 · 5축 2회차 N1)
   'POST /tools/vm-export.csv',      // VM 전체 정보 내려받기 — 라우트가 조건·행 수를 담은 감사 줄을 직접 남긴다(두 줄 방지, v2.799)
   'POST /tools/vm-export.xlsx',     // 〃 엑셀
   'POST /tools/host-export.xlsx',   // 호스트 · 클러스터 엑셀 — 라우트가 대상·묶음을 담은 감사 줄을 직접 남긴다(두 줄 방지, v2.802)

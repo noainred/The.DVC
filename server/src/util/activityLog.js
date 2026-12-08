@@ -23,7 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { writeFileQueued, writeFileNowSync, flushQueuedSync } from './queuedWrite.js';   // v3.80 3차: 주기 쓰기는 대기열 원자 쓰기(스레드 풀) — 종료 · 시험 초기화만 동기
 import { registerStateFile } from './stateFiles.js'; // v2.613 PERSIST2613-08
 import { registerExitFlush } from './exitFlush.js'; // v2.621 LIFE-03
 import { envPositive } from './envNumber.js';
@@ -68,19 +68,27 @@ export function createActivityLog({ fileName, max = 500, numFields = [], writeGa
   let lastWriteAt = -Infinity;  // 마지막 파일 쓰기 시각(performance.now — 단조 · 처음은 ‘오래전’ 이라 첫 기록은 곧바로 쓴다)
   let timer = null;     // 뒤 경계 쓰기 예약
   let dirty = false;    // 메모리에만 있고 아직 파일에 없는 기록이 있다
-  function writeNow() {
+  /*
+   * v3.80 3차(2026-12-04 주 스레드 fsync 전수 측정): 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — 같은 tmp → fsync → rename 을 스레드 풀에서)로 —
+   *   간격 묶음이 있어도 한 번의 동기 쓰기가 fsync 로 디스크 저널 커밋을 기다려 주 스레드를 수백 ms 멈출 수 있었다. 쓰는 중에 또 오면 마지막 본문만 쓴다.
+   *   종료 flush · 시험 초기화(다음 load 가 파일을 다시 읽는다)만 동기(sync).
+   */
+  let writeCount = 0;   // 쓰기를 시작한 횟수(대기열에 넣음 + 동기) — 묶음 쓰기 시험이 센다(디스크 rename 은 스레드 풀이라 동기로 셀 수 없다)
+  function writeNow({ sync = false } = {}) {
     if (timer) { clearTimeout(timer); timer = null; }
     if (!buf) return;
     dirty = false;
-    try { atomicWriteFileSync(FILE, JSON.stringify(buf), { mode: 0o600 }); }
-    catch { dirty = true; /* 영속 실패는 무시 — 인메모리 로그는 유지(다음 기록·조회에서 재시도) */ }
+    writeCount += 1;
+    const body = JSON.stringify(buf);
+    if (sync) { try { writeFileNowSync(FILE, body); } catch { dirty = true; /* 영속 실패는 무시 — 인메모리 로그는 유지(다음 기록·조회에서 재시도) */ } }
+    else writeFileQueued(FILE, body, { tag: `activity/${fileName}`.slice(0, 40), onResult: (err) => { if (err) dirty = true; } });   // 실패 — 다음 기록 · 조회 · 종료 flush 가 다시
     // 5회차 재확인 R3: 간격은 단조 시계로 — 벽시계가 뒤로 가면 뒤 경계 타이머가 그 차만큼(예: 1시간) 늦어졌다.
     // v3.34.2(v3.34.1 릴리스 실행 실패의 원인 — 재현): 간격은 쓰기가 **끝난** 시각부터 잰다. 시작 시각으로 재면 쓰기(fsync 2회 + rename)가 간격보다
     //   오래 걸릴 때 같은 묶음의 다음 기록이 ‘간격이 지났다’ 로 보고 곧바로 또 썼다 — 디스크가 느릴수록 기록마다 전량을 다시 쓰는 꼴(묶음 쓰기가 꺼진다).
     lastWriteAt = performance.now();
   }
-  function flush() { if (dirty) writeNow(); }
-  registerExitFlush(`activity/${fileName}`, flush);
+  function flush({ sync = false } = {}) { if (dirty) writeNow({ sync }); }
+  registerExitFlush(`activity/${fileName}`, () => flush({ sync: true }));
 
   function load() {
     if (buf) return buf;
@@ -129,5 +137,6 @@ export function createActivityLog({ fileName, max = 500, numFields = [], writeGa
   }
 
   // _resetForTest: 대기분을 먼저 쓰고 비운다 — 다음 load() 가 파일에서 다시 읽으므로 대기분을 버리면 사라진다.
-  return { recordActivity, listActivity, flush, _resetForTest: () => { flush(); buf = null; lastWriteAt = -Infinity; }, MAX, FILE };
+  // _resetForTest: 진행 중 쓰기를 무르고 그 본문 · 대기분을 동기로 쓴 뒤 비운다(다음 load() 가 파일에서 다시 읽는다 — 늦게 끝난 스레드 풀 쓰기가 시험이 손으로 쓴 파일을 덮지 않게).
+  return { recordActivity, listActivity, flush, _resetForTest: () => { flushQueuedSync(FILE); flush({ sync: true }); buf = null; lastWriteAt = -Infinity; }, _writeCountForTest: () => writeCount, MAX, FILE };
 }

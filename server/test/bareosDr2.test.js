@@ -601,3 +601,33 @@ test('⑰ B3-04 보내는 중인 새 이름 · 진행 중 회차가 쓸 이름�
   assert.match(r.j.reason, /덜 됐습니다/);
 });
 
+
+test('⑱ 보안 잔여 11-27 화면 반증 5회차 N5-2 — 설정 파일을 못 읽으면 점검(✕ Director 가 설정에 없습니다 — 매핑하세요)이 아니라 못 읽음 사유로 멈춘다 · 보내지 않는다 · 고치면 계속할 수 있다', async () => {
+  const S = await import('../src/bareos/settings.js');
+  const f = path.join(tmp, 'bareos.json');
+  const keep = fs.readFileSync(f, 'utf8');
+  const run = RN.createRun({ vcenterId: 'vc-a', directorId: ID.dir, by: 'adm', waves: [{ name: 'U5', concurrency: 1, items: [W('fs7', 'fs-07-u5')] }] });
+  const before = restoreCmds().length;
+  try {
+    fs.rmSync(f, { force: true }); fs.mkdirSync(f);   // 읽기 오류(EISDIR) — 원본을 옮기지 않는 갈래
+    S._resetForTest();
+    assert.ok(S.settingsLoadError(), '시험 전제: 설정 읽기 오류');
+    await tick();
+    const v = view(run.id);
+    assert.equal(v.state, 'paused', `보내지 않고 멈춘다 — ${v.state} · ${v.reason}`);
+    assert.match(v.reason, /설정 파일을 읽지 못해/, v.reason);
+    assert.doesNotMatch(v.reason, /설정에 없습니다|매핑하세요/, '모름을 없음으로 단정하지 않는다');
+    assert.equal(v.waves[0].items[0].state, 'queued', '항목은 대기 그대로');
+    assert.equal(restoreCmds().length, before, '보내지 않는다');
+    // 화면 반증 6회차 N6-6(변이 생존): 멈춤은 파일에도 — 메모리만 바꾸면 재시작 뒤 사유 없이 다시 돌다 같은 자리에서 멈춘다(사람이 본 '멈춤' 이 사라진다)
+    const disk = JSON.parse(fs.readFileSync(path.join(tmp, 'bareos-dr-runs.json'), 'utf8'));
+    const onDisk = (disk.runs || []).find((r) => r.id === run.id) || Object.values(disk.runs || disk || {}).find((r) => r?.id === run.id);
+    assert.ok(onDisk, `시험 전제: 파일에 회차 — 키 ${Object.keys(disk).join(',')}`);
+    assert.deepEqual([onDisk.state, /설정 파일을 읽지 못해/.test(onDisk.reason || '')], ['paused', true], `파일의 회차: ${JSON.stringify({ state: onDisk.state, reason: onDisk.reason })}`);
+  } finally {
+    fs.rmSync(f, { recursive: true, force: true }); fs.writeFileSync(f, keep);
+    S._resetForTest();
+    RN.stopRun(run.id, 'adm');
+  }
+  assert.equal(S.settingsLoadError(), null, '되돌림');
+});

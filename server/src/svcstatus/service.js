@@ -6,6 +6,7 @@
  * ⚠ 엣지 보고는 인증된 agent 의 **자기 몫**만 받는다 — 대상 id · 주소 · 포트가 중앙이 그 엣지에 준 것과 같을 때만(위조 · 오배정 거부, 센다).
  *   엣지 시각은 받지 않는다 — 행마다 '측정 뒤 지난 ms'(a)를 받아 수신 시각에서 뺀다(svcmon v2.x 와 같은 꼴 · 미래 시각이 생기지 않는다).
  */
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11h: 기억 캐시 시한(시계 역행)
 import { currentVersion } from '../config.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { loadSvcStatusSettings, svcStatusSettingsLoadError, svcStatusUsingLastGood } from './settings.js';
@@ -33,7 +34,7 @@ const _issued = new Map();    // agent 소문자 → { intervalMs, at } — 그 
 
 /** 등록부를 읽어 대상을 계산한다(15초 안 재사용 · 진행 중 계산 공유). `force` 는 폴러 주기. */
 export async function getPlan({ force = false, deps = {} } = {}) {
-  if (!force && _plan && Date.now() - _plan.at < PLAN_TTL_MS) return _plan;
+  if (!force && _plan && inRetryWindow(Date.now(), _plan.at + PLAN_TTL_MS, PLAN_TTL_MS)) return _plan;   // 반증 11h 참고 4: 역행해도 곧바로 다시 계산(등록부 값)
   if (_planning) return _planning;
   _planning = computePlan(deps).finally(() => { _planning = null; });
   return _planning;

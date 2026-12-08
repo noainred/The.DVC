@@ -23,7 +23,10 @@ const R_OF = { ok: 'Success', warn: 'Warning', fail: 'Failed' };
 
 let _map = null;
 let _rev = 0;
-export function emVmRev() { return _rev; }
+// 화면 반증 11회차 N11-1(backupMarks.marksRev 와 같은 결함 — 같은 구조라 함께): 읽기 오류(빈 기록 · 캐시 안 함) 뒤 처음 읽히면 세대를 올리고, 세대는 먼저 읽는다 —
+//   아니면 읽기 오류 동안의 응답(EM 출처 VM 0)이 회복 뒤에도 응답 캐시로 남았다.
+let _readErrSeen = false;
+export function emVmRev() { load(); return _rev; }
 
 const parseEms = (t) => {
   const d = JSON.parse(t);
@@ -35,7 +38,8 @@ const _reader = makeJsonFileReader(() => FILE(), { parse: parseEms, tag: 'veeam-
 function load() {
   if (_map) return _map;
   const r = _reader.read();
-  if (r.kind === 'read-error') return new Map();   // 캐시하지 않는다
+  if (r.kind === 'read-error') { _readErrSeen = true; return new Map(); }   // 캐시하지 않는다
+  if (_readErrSeen) { _readErrSeen = false; _rev += 1; }
   _map = new Map();
   if (r.kind === 'ok') for (const [k, v] of Object.entries(r.value)) if (v && typeof v === 'object' && v.vms && typeof v.vms === 'object' && !Array.isArray(v.vms)) _map.set(k, v);
   return _map;
@@ -133,4 +137,4 @@ export function pruneEmVmsExcept(ids) {
   if (n) { save(); _rev++; }
   return n;
 }
-export function _resetEmVmsForTest() { _map = null; _reader.reset(); _rev++; }
+export function _resetEmVmsForTest() { _map = null; _reader.reset(); _readErrSeen = false; _rev++; }

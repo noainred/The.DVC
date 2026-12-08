@@ -14,6 +14,7 @@ import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import DataList from '../../components/DataList.jsx';
 import BoldText from '../../components/boldText.jsx';
+import { demoOmitNote } from '../demoOmitText.js';   // 보안 잔여 11-27 G7: 데모 계정 판본에서 뺀 Director · 그룹 안내
 import { fmtGb, flattenBareosTree, initialBareosOpen, shortTs, stText, runLine, resultsUnknownText } from './bareosViewText.js';
 import { takeBareosGroupHandoff } from './backupViewText.js';   // v2.835 Backup › Detail 'Bareos 그룹 등록 →' 이 넘긴 VM
 import { relayWaitMs, outcomeUnknown, unknownOutcomeText } from './bareosText.js';
@@ -41,7 +42,8 @@ const GRID = '34px minmax(200px, 2fr) 52px 78px minmax(160px, 1.3fr)';
 const loadVc = () => { try { return localStorage.getItem(VC_KEY) || ''; } catch { return ''; } };
 const saveVc = (v) => { try { localStorage.setItem(VC_KEY, v); } catch { /* 저장 못 해도 동작 */ } };
 const errText = (e) => e?.body?.reason || e?.message || String(e);
-const MISSED_REASON = { down: '포탈이 꺼져 있었음', edited: '돌 차례에 스케줄을 고쳐 돌리지 않음', skipped: '회차 중단 때 건너뛰기로 고름', stopped: '회차 중단 때 차례였던 회차라 돌리지 않음' };
+// 화면 반증 7회차 N7-3: held = 예약 틱이 파일을 못 읽어 보류하던 동안 따라잡기 범위를 넘긴 회차(포탈은 켜져 있었다 — 서버 groupRunner 의 _heldSince)
+const MISSED_REASON = { down: '포탈이 꺼져 있었음', held: '예약을 보류하던 중이었음(Bareos 설정 · 그룹 · 원장 파일을 읽지 못함)', edited: '돌 차례에 스케줄을 고쳐 돌리지 않음', skipped: '회차 중단 때 건너뛰기로 고름', stopped: '회차 중단 때 차례였던 회차라 돌리지 않음' };
 const missedReason = (m) => MISSED_REASON[m?.reason] || MISSED_REASON.down;
 const FolderIcon = () => (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
@@ -264,9 +266,12 @@ export default function BareosGroupsTab({ d }) {
   if (vcErr) return <ErrorBox error={vcErr} />;
   if (!vcs) return <Loading />;
   if (!options.length) {
+    // 보안 잔여 11-27 G7: 데모 계정 판본에서 사람 Director 를 뺐다 — '설정 탭에서 추가' 가 아니라 표시할 데모 Director 가 없다는 사실
+    if (demoOmitNote(d, 'directors')) return <div className="card" data-demo-omit="" style={{ padding: 14, fontSize: 13 }}>데모 계정에 표시할 데모 Director 의 법인이 없습니다 — 사람이 등록한 Director 와 그 그룹은 데모 계정에 보이지 않습니다.</div>;
     return <div className="card" style={{ padding: 14, fontSize: 13 }}>Director 에 묶인 법인(vCenter)이 없습니다 — <b>설정</b> 탭에서 법인별 Director 를 추가하고 vCenter 를 묶은 뒤 그룹을 만들 수 있습니다.</div>;
   }
-  const sitesNote = tree && !tree.mapped ? `이 법인의 Director 매핑이 덜 됐습니다(${(tree.mappingMissing || []).join('·') || 'Director 없음'}) — 새 VM 은 등록되지 않습니다(설정 › 백업 › Bareos 백업 서버에서 채우세요).` : '';
+  // G7 후속(반증 S-2): 사람 Director 를 가린 데모 판본(demoMasked.directors)에는 '매핑이 덜 됐습니다 — 채우세요' 가 사실이 아니다(위 빈 상태 안내가 먼저 막지만 같은 판정을 둔다)
+  const sitesNote = tree && !tree.mapped && !demoOmitNote(tree, 'directors') ? `이 법인의 Director 매핑이 덜 됐습니다(${(tree.mappingMissing || []).join('·') || 'Director 없음'}) — 새 VM 은 등록되지 않습니다(설정 › 백업 › Bareos 백업 서버에서 채우세요).` : '';
   const current = view.groupId ? groups.find((x) => x.id === view.groupId) || null : null;
 
   const banners = (
@@ -277,6 +282,7 @@ export default function BareosGroupsTab({ d }) {
       {tree?.groupsLoadError && <div className="banner bad" style={{ marginBottom: 10 }}>백업 그룹 원장을 읽지 못했습니다({keptNote(null, tree.groupsReadError)}) — 그룹 저장과 예약 실행을 멈췄습니다. 서비스 점검에서 확인하세요.</div>}
       {tree?.registryLoadError && <div className="banner bad" style={{ marginBottom: 10 }}>백업 대상 원장을 읽지 못했습니다({keptNote(null, tree.registryReadError)}) — 그룹 저장·실행을 멈췄습니다.</div>}
       {sitesNote && <div className="banner warn" style={{ marginBottom: 10 }}>{sitesNote}</div>}
+      {demoOmitNote(tree, 'groups') && <div className="muted" data-demo-omit="" style={{ fontSize: 12, marginBottom: 8 }}>{demoOmitNote(tree, 'groups')}</div>}
       {tree && !tree.writable && <div className="banner warn" style={{ marginBottom: 10 }}>조회 전용 범위입니다 — 이 법인의 그룹은 볼 수만 있습니다(쓰기 범위가 필요합니다).</div>}
     </>
   );

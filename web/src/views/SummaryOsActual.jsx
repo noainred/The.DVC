@@ -7,8 +7,9 @@ import { useNarrowScreen } from '../components/useNarrowScreen.js';
 import { allocCell } from './summaryAllocText.js';
 import { lifeDateParts, configDiffText, versionSortKey, WRAP_CELL, WRAP_NUM } from './tools/realOsProbeText.js';
 import { DateText } from './tools/realOsCells.jsx';
-import { sourceSegments, sourceLine, supportCards, foldKinds, kindBadges, configRefText, versionSub, totalConfigDiff, KIND_SHOW } from './summaryOsActualText.js';
-import { adminToolAllowed } from '../api.js';
+import { sourceSegments, sourceLine, supportCards, foldKinds, kindBadges, configRefText, versionSub, totalConfigDiff, KIND_SHOW, natureReviewLine } from './summaryOsActualText.js';
+import { adminToolAllowed, toolAllowed } from '../api.js';
+import { natureUnreadText, natureCorruptText, natureFileIssueText } from './tools/guestOsActualText.js';   // v3.80 지정 파일 배너 글 한 벌
 import { ErrorBox } from '../components/ui.jsx';
 
 const n = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
@@ -72,6 +73,11 @@ function SourceBar({ data }) {
 function SupportCards({ data }) {
   return (
     <>
+      {/* v3.80 VM 성격 지정 파일을 못 읽음 · 손상 — 어플라이언스 · 경고 수에 수동 지정이 빠졌을 수 있다(조용히 세지 않는다 — 5축 M1 · 반증 E A3) */}
+      {(data?.natureUnreadable || data?.natureCorrupt) && (
+        <div className="banner warn" style={{ margin: '2px 0 6px', fontSize: 12, whiteSpace: 'normal' }}>{data.natureCorrupt ? natureCorruptText(data) : natureUnreadText(data)}</div>
+      )}
+      {natureFileIssueText(data).map((t) => <div key={t} className="banner warn" style={{ margin: '2px 0 6px', fontSize: 12, whiteSpace: 'normal' }}>{t}</div>)}
       <div style={{ fontSize: 12.5, margin: '2px 0 6px' }}><b>지원 상태</b> <span className="muted">확인된 VM 가운데 어플라이언스를 뺀 VM 기준(시스템 VM · 템플릿 포함) · 어플라이언스는 따로 셉니다 · 지원 기준 표 {data.asOf || '—'}</span></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 10, marginBottom: 12 }}>
         {supportCards(data).map((c) => (
@@ -81,6 +87,12 @@ function SupportCards({ data }) {
             </div>
             <div className="tabular" style={{ fontSize: 22, fontWeight: 800, color: c.count > 0 ? TONE_COLOR[c.tone] : undefined }}>{n(c.count)}</div>
             <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.5, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{c.detail}</div>
+            {c.key === 'appliance' && natureReviewLine(data) && (
+              <div style={{ fontSize: 11.5, marginTop: 4, lineHeight: 1.5, whiteSpace: 'normal' }}>
+                <span className={data.natureReview.old > 0 ? '' : 'muted'} style={data.natureReview.old > 0 ? { color: 'var(--amber)' } : undefined}>{natureReviewLine(data)}</span>
+                {toolAllowed('guestos') && <> · <a href="#/tools/guestos/manual" style={{ color: 'var(--accent)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>지정 목록</a></>}
+              </div>
+            )}
           </div>
         ))}
       </div>

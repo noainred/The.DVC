@@ -1,9 +1,9 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **782개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **789개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-04)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-07)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -12,7 +12,7 @@
 > (`docs/rules/storage.md` '스토리지 폴러 주기는 중앙 배포값' 참조).
 
 
-## 공용 유틸 (38)
+## 공용 유틸 (39)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -42,6 +42,7 @@
 | `SNAP_CACHE_PER_NAME` | `32` |  | util/snapCache.js |
 | `SOAP_PARSE_MIN_CHARS` | `262144` |  | util/soapParsePool.js |
 | `SOAP_PARSE_WORKERS` |  |  | util/soapParsePool.js |
+| `SQLITE_WAL_WORKER` | `기본 적용('0' 로 끄기)` |  | util/walCheckpointer.js |
 | `SSRF_ALLOW_LOOPBACK` | `''` | ✅ | util/ssrfBlock.js |
 | `STORAGE_GROWTH_TZ_OFFSET_MIN` |  |  | util/dayKey.js |
 | `TLS_CA_FILE` |  | ✅ | util/httpsServer.js |
@@ -55,19 +56,23 @@
 | `WAN_TLS_CA_FILE` | `''` | ✅ | util/resilientFetch.js |
 | `WAN_TLS_INSECURE` | `기본 적용('true' 로 끄기)` | ✅ | util/resilientFetch.js |
 
-## 공통 (251)
+## 공통 (256)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
 | `AGENT_AUTO_REGISTER` | `기본 적용('false' 로 끄기)` | ✅ | config.js |
 | `AGENT_GUESTDISK_INTERVAL_MS` | `43200000` |  | config.js |
 | `AGENT_INVENTORY_INTERVAL_MS` | `60000` |  | config.js |
+| `AGENT_INVLIVE_INTERVAL_MS` | `86400000` |  | config.js |
 | `AGENT_PUSH_CURUSER` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_GUESTDISK` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_INVENTORY` | `기본 적용('false' 로 끄기)` |  | config.js |
+| `AGENT_PUSH_INVLIVE` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_OSSCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_VMSERIES` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_SCAN_INTERVAL_MS` | `3600000` | ✅ | config.js |
+| `ASSET_MAIL_XLSX_TIMEOUT_MS` | `300000` |  | assetmail/tableXlsx.js |
+| `ASSET_MAIL_XLSX_WORKER` | `'1'` |  | assetmail/tableXlsx.js |
 | `AUDIT_MAX` | `20000` |  | audit.js |
 | `AUTH_ENABLED` | `기본 적용('false' 로 끄기)` | ✅ | config.js |
 | `AUTH_SECRET` | `''` | ✅ | config.js |
@@ -305,6 +310,7 @@
 | `VMSERIES_MIN_FREE_GB` | `5` |  | vmseries/poller.js |
 | `VMSERIES_READY_PCT` |  |  | vmseries/settings.js |
 | `VMSERIES_RETENTION_DAYS` |  |  | vmseries/settings.js |
+| `VP_LAUNCHER` | `기본 적용('1' 로 끄기)` |  | sshaccess/inboxImportCli.js |
 | `WIKI_MAX_BYTES` |  |  | wiki/store.js |
 | `WINRM_TLS_VERIFY` |  |  | winrm/client.js |
 | `XFER_SPEED_ENABLED` | `''` |  | xferspeed/settings.js |
@@ -485,7 +491,7 @@
 | `UPGRADE_TLS_INSECURE` | `기본 적용('true' 로 끄기)` |  | upgrade/upgradeAgent.js |
 | `UPGRADE_VERSIONS_MAX_BYTES` | `1048576` |  | upgrade/versionsDoc.js |
 
-## 엣지 에이전트 (60)
+## 엣지 에이전트 (61)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -509,6 +515,7 @@
 | `AGENT_GPU_GUEST_WITHHOLD_MAX_MS` | `900000` |  | agent/gpuGuestPush.js |
 | `AGENT_GUESTDISK_PUSH_TIMEOUT_MS` | `120000` |  | agent/guestDiskPush.js |
 | `AGENT_IDRAC_SCAN_POLL_MS` | `5000` |  | agent/idracScanWorker.js |
+| `AGENT_INVLIVE_PUSH_TIMEOUT_MS` | `180000` |  | agent/invLivePush.js |
 | `AGENT_LINKCHECK` | `''` |  | agent/linkCheckWorker.js |
 | `AGENT_LOGQ_POLL_MS` | `4000` |  | agent/logQueryWorker.js |
 | `AGENT_OSSCAN_CHUNK_BYTES` | `700000` |  | agent/osScanPush.js |
@@ -519,7 +526,7 @@
 | `AGENT_PARTFAULT_CONFIG_PULL_MS` | `600000` |  | agent/partFaultConfigPull.js |
 | `AGENT_PING_POLL_MS` | `4000` |  | agent/pingWorker.js |
 | `AGENT_PUSH_FLEET` | `기본 적용('false' 로 끄기)` |  | agent/fleetPush.js |
-| `AGENT_PUSH_GZIP` | `기본 적용('false' 로 끄기)` |  | agent/curUserPush.js, agent/fleetPush.js 외 5 |
+| `AGENT_PUSH_GZIP` | `기본 적용('false' 로 끄기)` |  | agent/curUserPush.js, agent/fleetPush.js 외 6 |
 | `AGENT_PUSH_TIMEOUT_MS` | `60000` |  | agent/fleetPush.js, agent/inventoryPush.js |
 | `AGENT_SVC_STATUS` | `''` |  | agent/svcStatusWorker.js |
 | `AGENT_VEEAM_RUN_POLL_MS` | `5000` |  | agent/veeamRunWorker.js |
@@ -606,12 +613,12 @@
 | `PROXY_HAPROXY_CFG` | `'/etc/haproxy/haproxy.cfg'` |  | proxy/registry.js |
 | `PROXY_PUBLIC_HOST` | `''` |  | proxy/registry.js |
 | `PROXY_PUBLIC_PORT_BASE` | `20000` |  | proxy/registry.js |
-| `PROXY_RELOAD_CMD` | `'systemctl reload haproxy'` |  | proxy/registry.js |
+| `PROXY_RELOAD_CMD` | `'systemctl reload haproxy'(운영자 값 — 문법 검사 없이 그대로 실행 · 호출 시각에 읽음 · 화면 값만 문법 제한)` |  | proxy/registry.js |
 | `PROXY_SSH_HOST` | `''` |  | proxy/registry.js |
 | `PROXY_SSH_PASS` | `''` |  | proxy/registry.js |
 | `PROXY_SSH_PORT` | `22` |  | proxy/registry.js |
 | `PROXY_SSH_USER` | `''` |  | proxy/registry.js |
-| `PROXY_VALIDATE_CMD` | `'haproxy -c -f {file}'` |  | proxy/registry.js |
+| `PROXY_VALIDATE_CMD` | `'haproxy -c -f {file}'(운영자 값 — 문법 검사 없이 그대로 실행 · 호출 시각에 읽음 · 화면 값만 문법 제한)` |  | proxy/registry.js |
 | `REMOTE_IDLE_TIMEOUT_MS` |  |  | proxy/sshGateway.js |
 | `REMOTE_MAPPING_TTL_MS` | `86400000` |  | proxy/expiry.js |
 | `REMOTE_MAX_SESSIONS` | `80` |  | proxy/sshGateway.js |
@@ -790,7 +797,7 @@
 | `RIGHTSIZE_READY_WARN_PCT` |  |  | routes/api/toolsCapacity.js |
 | `RMA_CRED_RATE_PER_MIN` | `120` |  | routes/central/pduSanRoutes.js |
 | `SANSW_PROBLEM_PORT_MAX` | `40` |  | routes/api/sanSwitch.js |
-| `SECRETS_KEY` |  |  | routes/admin/opsSettings.js, security/secretVault.js |
+| `SECRETS_KEY` |  |  | routes/admin/opsSettings.js, security/secretVault.js 외 1 |
 | `SVCMON_XLSX_MAX_BYTES` | `8000000` |  | routes/svcmon/shared.js |
 | `TREND_CLUSTER_MAX_HOSTS` | `40` |  | routes/api/toolsCapacity.js |
 | `UPGRADE_INSTALL_DIR` | `''` | ✅ | config.js, routes/upgrade.js |
@@ -971,4 +978,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 782
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 789

@@ -87,6 +87,40 @@ export function listDatacenters() {
   return applyOrder(cur.datacenters.map((d) => ({ ...d })), cur.order);
 }
 
+/**
+ * 도구 화면의 법인 선택 목록 — **id · 이름만**(표시 순서 그대로). 못 읽으면 빈 목록(예전 호출부의 try/catch 와 같다).
+ *   보안 잔여 11-27 G7 반증 6회차 정정: 도구 조회 다섯(스토리지 · 증가량 · 사용량 · SAN 스위치 · PDU)이 법인 항목을 통째로(메모 포함)실어 operator · 데모 계정이
+ *   관리자 화면에만 있는 메모(메일 · 주소)를 받았다 — 화면은 그 목록에서 id · name 만 쓴다. 메모 · 지역은 관리자 법인 화면(GET /api/admin/datacenters)에만.
+ */
+export function datacenterChoices() {
+  try { return listDatacenters().map((d) => ({ id: d.id, name: d.name })); } catch { return []; }
+}
+
+/**
+ * 보안 잔여 11-27 G7 — 관리자 법인 조회(/api/admin/datacenters · datacenter-order)의 **데모 계정 판본**(순수 — 라우트가 인벤토리 지역을 넘긴다).
+ *   ① 허용 목록(id · name · region · note) — 등록부 파일에 손으로 넣은 다른 칸을 싣지 않는다(반증 7회차 S-3 — 예전 판은 `{ ...d, note: '' }`).
+ *   ② 메모(note)는 비운다 — 관리자가 적는 자유 글자(메일 · 주소 · 반증 6회차 재현). 데모 법인을 가를 표지가 없어 데모 법인의 메모도 빈다.
+ *   ③ 지역(region)도 관리자가 적는 글자(64자)라 **knownRegions(인벤토리 vCenter 지역 값 — operator 도 /vcenters 로 받는 값)에 있는 것만** 싣는다.
+ *      데모 법인은 vCenter 지역을 그대로 쓰므로 데모 화면의 지역 표시는 남는다.
+ * 뺀 수는 demoOnly · demoMasked.{notes, regions}(0 은 싣지 않음).
+ * @param {object[]} list listDatacenters() · @param {Set<string>} knownRegions
+ */
+export function datacenterDemoView(list, knownRegions) {
+  const known = knownRegions instanceof Set ? knownRegions : new Set();
+  let notes = 0; let regions = 0;
+  const datacenters = (Array.isArray(list) ? list : []).map((d) => {
+    const raw = d?.region;
+    const region = typeof raw === 'string' ? raw : '';
+    // 재반증 7회차 nit(N-D): 손으로 고친 등록부의 비문자열 지역(수 · 객체)도 비운 것이므로 센다(빈 값 · 없음은 세지 않는다)
+    const keepRegion = typeof raw === 'string' ? (!region || known.has(region)) : (raw === undefined || raw === null || raw === '');
+    if (d?.note) notes += 1;
+    if (!keepRegion) regions += 1;
+    return { id: d?.id, name: d?.name, region: keepRegion ? region : '', note: '' };
+  });
+  const demoMasked = Object.fromEntries(Object.entries({ notes, regions }).filter(([, n]) => n > 0));
+  return { datacenters, ...(Object.keys(demoMasked).length ? { demoOnly: true, demoMasked } : {}) };
+}
+
 /** 사용자가 지정한 표시 순서(id 배열). */
 export function getDatacenterOrder() { return [...loadRaw().order]; }
 

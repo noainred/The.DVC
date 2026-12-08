@@ -62,7 +62,7 @@ test('statusAll: baseline 대비 분류(ok/warn/crit/down)', async () => {
   for (const c of cases) {
     const { target } = addTarget({ name: c.name, host: `10.9.9.${cases.indexOf(c) + 1}`, baselineMs: 20 });
     ids.push(target.id);
-    db.dropTarget(target.id);
+    await db.dropTarget(target.id);   // v3.82: 첫 지우기 조각도 쓰기 차례 뒤(await) — 기다리지 않으면 아래 적재 뒤에 지운다
     db.insertMany([{ target: target.id, ts: Date.now(), rtt: c.rtt, ok: c.ok }]);
   }
   const s = await statusAll();
@@ -72,7 +72,7 @@ test('statusAll: baseline 대비 분류(ok/warn/crit/down)', async () => {
     assert.equal(row.baseline, 20);
     assert.equal(row.baselineAuto, false);
   }
-  ids.forEach((id) => db.dropTarget(id));
+  for (const id of ids) await db.dropTarget(id);
 });
 
 test('seedVcenterTargets: vCenter 자동 등록(TCP 443) + 멱등 + 삭제 후 부활 방지', () => {
@@ -146,7 +146,7 @@ test('setVcPorts/syncVcPortTargets: vCenter×포트 대상 재구성', () => {
 test('seriesOf: 자동 baseline(중앙값) + 다운샘플 버킷', async () => {
   const db = await getPingDb();
   const { target } = addTarget({ name: 'auto', host: '10.9.8.1' }); // baselineMs 없음 → 자동
-  db.dropTarget(target.id);
+  await db.dropTarget(target.id);   // v3.82: 첫 지우기 조각도 쓰기 차례 뒤(await)
   const now = Date.now();
   // 최근 OK 샘플 중앙값 = 10 (10,10,10,10,100) → 100은 crit(≥15)로 분류돼야
   const rtts = [10, 10, 10, 10, 100];
@@ -156,5 +156,5 @@ test('seriesOf: 자동 baseline(중앙값) + 다운샘플 버킷', async () => {
   assert.equal(r.baselineAuto, true);
   assert.equal(r.baseline, 10);              // 중앙값
   assert.ok(r.series.length >= 1);
-  db.dropTarget(target.id);
+  await db.dropTarget(target.id);
 });

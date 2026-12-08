@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11e: 재시도 간격 판정은 공용 하나(양쪽 비교를 손으로 쓰지 않는다)
 
 export const USAGE_FILE_NAME = 'ssh-key-usage.json';
 const FILE = () => path.join(config.configDir, 'ssh-key-usage.json');   // = USAGE_FILE_NAME
@@ -107,7 +108,7 @@ function schedule() {
 export function flushKeyUsage({ now = Date.now() } = {}) {
   if (!rows || !dirty) return { ok: true, skipped: true };
   if (readErrAt) {
-    if (now - readErrAt < READ_RETRY_MS && now >= readErrAt) { schedule(); return { ok: false, skipped: true, reason: 'read-error' }; }
+    if (inRetryWindow(now, readErrAt + READ_RETRY_MS, READ_RETRY_MS)) { schedule(); return { ok: false, skipped: true, reason: 'read-error' }; }
     if (!rereadAndMerge()) { schedule(); return { ok: false, skipped: true, reason: 'read-error' }; }
   }
   const cut = now - RETAIN_MS;

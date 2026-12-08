@@ -21,6 +21,7 @@ process.env.CONFIG_DIR = tmpDir('fieldcheck2938-');
 process.env.DATA_SOURCE = 'mock';
 process.env.AUTH_ENABLED = 'true';
 const J = await import('../src/fieldcheck/judge.js');
+const HB = await import('../src/bareos/health.js');   // 화면 반증 3회차 S3-1 — 매핑 판정(순수)
 const NOW = Date.UTC(2026, 10, 7, 9, 40, 0);
 
 test('① 항목별 판정', () => {
@@ -47,6 +48,13 @@ test('① 항목별 판정', () => {
   assert.deepEqual(J.judgeLacpPath({ vcInfo: { dvpg: { at: NOW, items: [{ lacp: { enabled: true } }, { lacp: null }] } } }), { state: 'confirmed', detail: '포트그룹 2 읽음 · LACP 사용 1', at: NOW });
   // Bareos
   assert.equal(J.judgeBareosDir({ corp: null }).state, 'na');
+  // 화면 반증 3회차 S3-1: 매핑 여부를 함께 받는다 — 매핑됐고 기록 없음 = 대기 · 설정을 못 읽음(null) = 모름 · 매핑 안 됨(false · 넘기지 않음) = 해당 없음
+  assert.deepEqual(J.judgeBareosDir({ corp: null, mapped: true }), { state: 'pending', detail: '사전 점검 기록이 아직 없습니다', at: null });
+  assert.deepEqual(J.judgeBareosDir({ corp: null, mapped: null }), { state: 'unknown', detail: 'Bareos 설정을 읽지 못해 매핑 여부를 모릅니다', at: null });
+  assert.equal(J.judgeBareosDir({ corp: null, mapped: false }).state, 'na');
+  assert.equal(J.judgeBareosDir({ corp: { at: NOW, items: [{ key: 'dir', status: 'bad', detail: '접속 실패(tls)' }] }, mapped: null }).state, 'failed', '기록이 있으면 매핑 여부와 상관없이 기록 그대로');
+  assert.deepEqual([...HB.mappedIdsOf({ directors: [{ id: 'd1' }], sites: [{ vcenterId: 'a', directorId: 'd1' }, { vcenterId: 'b', directorId: 'gone' }, null, { vcenterId: 'c' }] })], ['a'], '매핑 = 있는 Director 를 가리키는 site 만');
+  assert.deepEqual([...HB.mappedIdsOf(null)], []);
   assert.equal(J.judgeBareosDir({ corp: { at: NOW, from: 'edge', items: [{ key: 'dir', status: 'ok', detail: '응답 · 24.0.1' }] } }).detail, '응답 · 24.0.1 · 엣지 대행');
   assert.equal(J.judgeBareosDir({ corp: { at: NOW, items: [{ key: 'dir', status: 'bad', detail: '접속 실패(tls)' }] } }).state, 'failed');
   assert.equal(J.judgeBareosDir({ corp: { at: NOW, items: [{ key: 'dir', status: 'unknown', detail: '아직 점검하지 않았습니다' }] } }).state, 'pending');

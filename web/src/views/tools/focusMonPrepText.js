@@ -4,6 +4,7 @@
  *  · 판정은 응답 `/tools/focus-mon/prep` 의 행 값만 쓴다 — 키 로그인(login) · 준비 계정(cred) · 설치 계정(credInstall) · 같은 주소(hostShared) · 진행 중 작업(job).
  */
 import { TEST_TEXT } from './focusMonText.js';
+import { numOrNull } from '../../numOrNull.js';
 
 export const DASH = '—';
 
@@ -128,11 +129,30 @@ export function sharedWhy(list) {
 }
 
 /**
+ * 반증 3차 unprep3-4 · 4차 unprep4-2: 되돌린(u) 뒤에 키를 다시 넣었거나 확인한 준비(p)가 있었나 — **서버가 이어 적은 두 시각만** 견준다(판정 코어는 서버
+ *   audit/service.js unprepGoneAt · prepKeyAt 하나 — 무엇을 '넣음 · 확인' · '없음 확인' 으로 세는지는 그쪽 주석).
+ *   lastPrep.keyAt(키를 넣었거나 확인한 준비의 접수 시각) > lastUnprep.goneAt(키가 없음을 확인한 되돌리기의 접수 시각)일 때만 참.
+ *   두 칸은 실패 · lost 결과가 덮어도 앞 값을 잇는다 — 마지막 결과 한 건만 보면 실패한 준비 · 두 번째 되돌리기 한 번으로 판정이 바뀌었다.
+ */
+export function prepRestored(p, u) {
+  const k = numOrNull(p?.keyAt); const g = numOrNull(u?.goneAt);
+  return k !== null && g !== null && k > g;
+}
+
+/**
  * 한 행의 자동 준비 판정.
  * @returns {{settled:boolean, can:boolean, why:string|null, audit:{can:boolean, why:string|null}}}
  */
 export function prepRowState(r, pick = null) {
-  const settled = loginOk(r?.login);
+  // 묶음 C 반증 unprep-6 · 2차 unprep2-2: 되돌리기(키를 거둠 · 계정을 지움)가 성공했으면 **그 뒤 새 준비가 있기 전까지** 다시 준비할 수 있다 —
+  //   로그인 근거 시각과 견주면 엣지 상태 시각이 동기화마다 앞으로 옮겨져(10분 넘으면 지금 − 10분) 되돌린 뒤 다시 잠겼다.
+  // 반증 3차 unprep3-4(재현): '새 준비' 는 **키를 다시 넣었거나 확인한 준비**만 센다(prepRestored) — 실패한 준비(접속 못 함 · sudo 비밀번호 · lost · busy 등)도
+  //   lastPrep 에 남아 그 뒤 낡은 '연결됨'(열린 수집 세션 · 원래 준비의 연결 시험)으로 다시 잠겼다.
+  // 반증 4차 unprep4-2(재현): 마지막 되돌리기 한 건의 '거둔 수' 로 보면 두 번째 되돌리기(이미 없음 — absent) · 실패 · lost 한 번으로 다시 잠겼다 —
+  //   서버가 이어 적는 '키가 없음을 확인한 시각'(goneAt — 거둠 · 원래 없음 · 계정 지움)으로 본다.
+  const u = r?.lastUnprep;
+  const undone = numOrNull(u?.goneAt) !== null && !prepRestored(r?.lastPrep, u);
+  const settled = loginOk(r?.login) && !undone;
   const c = r?.cred || { state: 'error' };
   let why = null;
   if (settled) why = null;
@@ -180,4 +200,54 @@ export const PREP_STEP_LABELS = Object.freeze(['준비 계정', '접속', '권�
 /** 넣을 한 줄의 모양(화면 미리 보기 — 실제 줄은 노드가 자기 공개키로 만든다). */
 export function keyLinePreview(from) {
   return `${from ? 'restrict,from="<대상 서버가 본 그 노드의 주소>"' : 'restrict'} <그 노드의 집중 모니터링 공개키> dvc-focusmon@<노드>`;
+}
+
+/* ── 되돌리기(v3.83.0 묶음 C ⑨ — '만든 계정 지우기 / 키 거두기' · 사용자 "모두 넣어서 구현해줘") ───────────────────────────── */
+/** 결과 까닭(서버 unprep.UNPREP_CODES 와 1:1 — 시험 대조). */
+export const UNPREP_CODE_TEXT = Object.freeze({
+  ok: '되돌림', partial: '키는 거둠 — 계정은 둠', cred: '준비 계정이 정해지지 않음', 'bad-acct': '수집 계정 이름이 규칙에 맞지 않음', 'acct-root': '수집 계정이 root',
+  'acct-prep': '수집 계정이 준비 계정 자신', 'no-key': '이 노드 키를 모름', 'key-stopped': '같은 키가 연달아 거부돼 잠시 쓰지 않음', auth: '준비 계정의 키 로그인 거부', hostkey: '호스트키 승인 필요',
+  unreachable: '접속하지 못함', timeout: '시한 안에 끝나지 않음', 'sudo-password': 'sudo 가 비밀번호를 물음', 'sudo-tty': 'sudo 가 터미널(tty)을 요구함', upload: '되돌리기 파일을 올리지 못함(SFTP)',
+  script: '되돌리기 파일이 멈춤', 'script-other': '되돌리기 파일이 끝까지 돌지 못함', 'not-mine': '엣지가 맡은 서버 목록에 없어 거절함', lost: '결과를 받지 못함',
+  busy: '엣지에서 같은 서버의 작업이 아직 끝나지 않음', 'queue-full': '엣지 대기열이 가득 참',
+});
+/** 계정을 둔 까닭(서버 UNPREP_KEEPS 와 1:1). */
+export const UNPREP_KEEP_TEXT = Object.freeze({
+  unmarked: '포탈이 만든 표지가 없는 계정(사람이 만들었거나 v3.83.0 전에 만듦)', 'other-keys': '다른 키가 남아 있음(홈 · 홈 밖 키 파일)',
+  // 반증 3차 unprep3-7: 수집 중이면 수집기가 그 계정으로 세션을 열어 두어 늘 여기서 둔다 — 할 일을 함께 알린다
+  busy: '그 계정의 프로세스가 돌고 있음 — 수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요',
+  'audit-sudoers': '디스크 점검 sudoers 에 그 계정이 있음 — 디스크 점검을 먼저 제거하세요', 'home-files': '홈에 다른 파일이 있음(대화형 기록 파일 포함)', userdel: '계정을 지우지 못함',
+  'ssh-files': '.ssh 에 다른 파일이 있음(개인키 · authorized_keys2 · config 등)', password: '비밀번호가 걸린 계정(사람이 쓰는 계정)', crontab: '예약 작업(crontab · /etc/cron.d · at)이 있는 계정',
+  'other-auth': '홈 밖의 키 · 인증서 경로(AuthorizedKeysCommand · 인증서 CA)를 sshd 가 쓰는 계정', 'home-unreadable': '홈을 읽지 못해 남은 것이 있는지 모름(NFS 등)',
+  // 반증 4차 unprep4-1: 따옴표 · 맨 앞 = 같은 낯선 키워드 줄도 여기(sshd 는 받아들이지만 포탈은 흉내 내지 않는다)
+  'sshd-unknown': 'sshd 설정을 읽지 못해(설정 · Include 파일 · 따옴표 등 낯선 줄 꼴 · 이 접속의 주소 · 포트 · 모르는 % 토큰) 다른 키가 있는지 모름',
+  // 반증 3차 unprep3-2: 다른 출발지(사람 · 배스천)에만 맞는 Match 블록의 키 소스는 이 노드의 접속으로 본 sshd 설정에 보이지 않는다
+  'sshd-match': 'sshd 설정의 Match 블록 안에 키 소스(AuthorizedKeysFile · AuthorizedKeysCommand · 인증서 CA 등)가 있음 — 다른 접속 경로로 그 계정에 키가 있을 수 있음',
+});
+/** 지우기를 해 본 뒤의 결과(확인 창의 '두는 경우' 목록에 넣지 않는다 — 조건이 아니다). */
+export const UNPREP_KEEP_RESULT_ONLY = Object.freeze(['userdel']);
+/** 반증 3차 unprep3-8: 되돌리기 확인 창의 '계정을 두는 경우' 목록 — UNPREP_KEEP_TEXT 에서 만든다(손으로 적은 목록이 서버 UNPREP_KEEPS 와 어긋났다 · 시험 대조). */
+export function unprepKeepConditions() {
+  return Object.entries(UNPREP_KEEP_TEXT).filter(([k]) => !UNPREP_KEEP_RESULT_ONLY.includes(k)).map(([key, text]) => ({ key, text }));
+}
+/** 되돌리기 파일이 멈춘 까닭(서버 UNPREP_FAILS 와 1:1 · 시험 대조). */
+export const UNPREP_FAIL_TEXT = Object.freeze({
+  args: '계정 이름이 규칙에 맞지 않음', 'not-root': 'root 로 돌지 않음', 'acct-root': 'uid 0 계정', 'no-runuser': 'runuser 가 없음', 'acct-home': '홈 디렉터리가 없거나 이상함(심링크 · 폴더 아님 · 규칙 밖 글자 · 들어갈 수 없음)',
+  'key-symlink': '.ssh 또는 authorized_keys 가 심링크', 'key-write': 'authorized_keys 를 안전하게 바꾸지 못함(원본 그대로)', 'acct-lookup': '계정 정보를 읽지 못함(이름 서비스) — 없다고 단정하지 않음',
+});
+export function unprepResultText(u) {
+  if (!u) return null;
+  const parts = [u.code === 'lost' ? (LOST_WHY_TEXT[u.why] || LOST_WHY_TEXT['no-result']) : '',   // 통합 반증 2차 new 1: 결과를 못 받은 까닭(재시작 · 시한 · 배달 안 됨)을 보인다
+    u.fail ? `멈춤 — ${UNPREP_FAIL_TEXT[u.fail] || '알 수 없는 까닭'}` : '', u.noacct ? '그 계정이 서버에 없음' : u.removed ? `키 줄 ${u.removed}개 거둠` : u.absent ? '이 노드 키가 원래 없음' : '',
+    u.keys != null && !u.noacct ? `남은 키 ${u.keys}줄` : '', u.asked ? (u.deleted ? '계정 지움' : u.keep ? `계정 둠 — ${UNPREP_KEEP_TEXT[u.keep] || u.keep}` : '') : ''].filter(Boolean).join(' · ');
+  // 반증 unprep-5: 계정이 없어 아무것도 하지 않은 것을 '되돌림' 이라 하지 않는다
+  // 반증 2차 unprep2-1: 계정을 찾지 못한 것은 '없음' 과 '이름 서비스 장애' 를 가를 수 없다 — 성공이라 하지 않는다(키가 남았을 수 있다)
+  if (u.code === 'ok' && u.noacct) return { tone: 'warn', label: '계정을 찾지 못함 — 키를 거두지 못했을 수 있음', sub: '계정이 없거나 이름 서비스(LDAP · SSSD)가 응답하지 않습니다 — 서버에서 확인하세요.' };
+  return { tone: u.code === 'ok' ? 'ok' : u.code === 'partial' || u.code === 'lost' ? 'warn' : 'bad', label: UNPREP_CODE_TEXT[u.code] || u.code, sub: [parts, u.homeLeft ? '홈 폴더는 남았을 수 있음(userdel 이 다 지우지 못함)' : ''].filter(Boolean).join(' · ') };
+}
+/** 되돌리기 할 수 있나(순수) — 준비 계정이 정해짐 · 진행 중 작업 없음 · root 아님. */
+export function unprepRowState(r) {
+  const c = r?.cred || {};
+  const credOk = c.state === 'ok' || c.state === 'ambig';
+  return { can: credOk && !r?.job && r?.username !== 'root', needPick: c.state === 'ambig' };
 }

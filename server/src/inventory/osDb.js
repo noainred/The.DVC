@@ -36,6 +36,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11e: 재시도 간격 판정은 공용 하나
+import { walTryTurn, _walReleaseAllSyncForTest } from '../util/walCheckpointer.js';   // v3.82: 체크포인트는 워커 — 동기 트랜잭션(inTx)은 차례가 비어 있으면 잡는다
 
 export const FILE = () => path.join(config.dbDir || config.configDir, 'os-inventory.db');
 /** 변경 이력 보관(일). OS 변경은 드물다(VM 당 몇 년에 몇 번) — 3년. */
@@ -62,7 +64,7 @@ export function isSpaceOrIoError(e) {
   return /database or disk is full|disk I\/O error|SQLITE_(FULL|IOERR)/i.test(String(e?.message || ''));
 }
 /** 벽시계가 뒤로 갔으면(NTP) 막지 않는다 — createLockRetry 와 같은 규칙. */
-const waiting = (at, now = Date.now()) => at > 0 && now < at && now >= at - SPACE_RETRY_MS;
+const waiting = (at, now = Date.now()) => at > 0 && inRetryWindow(now, at, SPACE_RETRY_MS);
 /**
  * v3.76.1 쓰기 순서 표지 칸(vm_os_guest.wt · sq) · 삭제 표지 표(vm_os_guest_gone). 옛 판 파일에 더하는 것은 **쓰기**라 디스크가 가득이면 실패한다 —
  *   그때는 표지 없이(예전 규칙으로) 열고 1분마다 다시 더해 본다(반증 G5: 열지 못하면 main 이 열던 옛 파일을 새 판만 못 열었다). `_x.stamped` 가 그 여부.
@@ -71,7 +73,9 @@ let _upAt = 0;
 function upgrade(db) {
   // 자기 트랜잭션으로 — 칸 · 표를 한꺼번에. 다른 트랜잭션이 열려 있으면 BEGIN 이 던져 여기서 멈춘다(그 트랜잭션이 되돌려지면 ALTER 도 함께 사라져,
   // 표지 있는 문장으로 바꾼 연결이 'no such column' 으로 깨지지 않게 — 1분 뒤 다시).
-  db.exec('BEGIN');
+  // v3.82: IMMEDIATE — 쓰기 차례 없이 열고(여는 때 · 1분 재시도) 첫 문장이 읽기(PRAGMA table_info)다. 늦춘 BEGIN 이면 읽은 뒤 워커의 WAL 다시 시작
+  //   커밋이 끼는 순간 ALTER 가 SQLITE_BUSY(snapshot)로 곧바로 던진다(busy_timeout 이 돕지 못한다 — util/walCheckpointer.js 머리 ⚠).
+  db.exec('BEGIN IMMEDIATE');
   try {
     ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER'], ['ok_wt', 'INTEGER'], ['ok_sq', 'INTEGER'], ['pa', 'INTEGER'], ['po', 'INTEGER']]);
     db.exec('CREATE TABLE IF NOT EXISTS vm_os_guest_gone (vm_id TEXT PRIMARY KEY, wt INTEGER NOT NULL, sq INTEGER NOT NULL, pd INTEGER)');
@@ -234,7 +238,7 @@ export function osDb() {
   let db = null;
   try {
     fs.mkdirSync(path.dirname(FILE()), { recursive: true });
-    db = openSqlite(new mod.DatabaseSync(FILE()));
+    db = openSqlite(new mod.DatabaseSync(FILE()), { walWorker: true });   // v3.82: 체크포인트 · WAL 다시 시작은 워커(디스크 경합 실험 io2 — 이 파일 fsync 최대 168ms)
     schema(db);
     ensureColumns(db, 'vm_os_latest', [['conf_detail', 'TEXT'], ['conf_at', 'INTEGER']]);
     let stamped = true;
@@ -280,10 +284,18 @@ function tryUpgrade() {
 /** 상태 문구(열지 못한 이유) — 열려 있으면 ''. */
 export function osDbError() { return _x ? '' : _err; }
 
-/** 트랜잭션 하나로 fn 을 돈다(던지면 되돌림). */
+/**
+ * 트랜잭션 하나로 fn 을 돈다(던지면 되돌림). 호출부가 동기 흐름이라(기록기 · 저장소) 쓰기 차례는 기다리지 않고 비어 있으면 잡는다
+ * (v3.82 walTryTurn — 워커가 쥐고 있으면 차례 없이 쓴다: 드물게 워커의 WAL 다시 시작이 끝날 때까지 busy_timeout 안에서 기다린다).
+ * ⚠ **BEGIN IMMEDIATE** — fn 은 읽고 나서 쓴다(switchToDb · 기록기). 차례 없이 늦춘 BEGIN 으로 열면 읽은 뒤 워커의 다시 시작 커밋이 끼는 순간
+ *   첫 쓰기가 SQLITE_BUSY(snapshot)로 곧바로 던졌다(realOsStamp3761 간헐 실패의 원인 — 계측으로 확정, walRelease3820 ⑨ 가 재현).
+ */
 export function inTx(x, fn) {
-  x.db.exec('BEGIN');
-  try { const r = fn(); x.db.exec('COMMIT'); return r; } catch (e) { try { x.db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  const turnDone = walTryTurn(x.db);
+  try {
+    x.db.exec('BEGIN IMMEDIATE');
+    try { const r = fn(); x.db.exec('COMMIT'); return r; } catch (e) { try { x.db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } finally { turnDone(); }
 }
 
 export function metaGet(x, k) { try { return x.st.metaGet.get(k)?.v ?? null; } catch { return null; } }
@@ -292,6 +304,7 @@ export function metaSet(x, k, v) { x.st.metaSet.run(k, String(v)); }
 /** 시험용 — 연결을 닫고 상태를 비운다(설정 격리 디렉터리를 바꾼 뒤 다시 열게). */
 export function _resetOsDb() {
   try { _x?.db.close(); } catch { /* */ }
+  _walReleaseAllSyncForTest();   // v3.82: 시험은 닫은 바로 뒤 파일을 지우고 옮긴다 — 워커가 옛 연결을 닫은 뒤에(util/walCheckpointer.js)
   _x = null; _tried = false; _err = ''; _spaceAt = 0; _upAt = 0; lockRetry.ok();
 }
 

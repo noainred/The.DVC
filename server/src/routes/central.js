@@ -30,6 +30,7 @@ import { sanitizeClusterCfgList } from '../clustercfg/parse.js';   // v2.701
 import { sanitizeTagInv } from '../tags/parse.js';   // v2.703
 import { trimTrailingSlashes, COLLECTOR_URL_MAX } from '../util/trimSlashes.js';
 import { summarizeRegistryError } from '../util/registryCore.js'; // v2.744(리드 후속 RY): registryUnreadable 503 사유는 요약(원문 없음)
+import { inRetryWindow } from '../util/jsonFileRead.js';
 import { safeLoadText } from '../util/atomicWrite.js'; // v2.744(회귀 검토 리드): 설정 파일 손상 사유도 요약(원문 = 파일 조각)
 import { Router } from 'express';
 import fs from 'node:fs';   // v2.793: VM 백업 위임 — 등록부 파일 존재 확인(읽지 못함 ≠ 비어 있음)
@@ -269,14 +270,13 @@ export function getCentralAuthStats() {
  * '자기 agent 데이터만' 접근하도록 강제한다(엣지 1대 침해로 전 사이트 자격증명이 새는 것 차단).
  */
 /**
- * v2.538: export 한다 — index.js 의 BIG_JSON 게이트가 **본문을 파싱하기 전에** 이 함수로 토큰을 본다.
- * 토큰 파일 캐시 조회 + 상수시간 비교. sharedStats 갱신은 아래 use() 가 한다. ⚠ 정정(v3.76.0 재반증 5차 — 예전 주석은 '순수(부작용 없음)'):
- *   개별 토큰이 맞으면 resolveAgentByToken 이 사용 시각(lastUsedAt)을 60초 스로틀로 **파일에 적는다** — 이름 바인딩 검사 전이라 403 으로 끝날 요청도 적힌다.
- *   '실제로 받아들인 요청' 이 필요한 판정은 lastUsedAt 을 보지 말 것(데모 정리의 '인증한 시드 이름' 은 아래 미들웨어가 바인딩 통과 뒤 noteAgentClaim 으로 적는다).
+ * v2.538: export 한다 — index.js 의 BIG_JSON 게이트가 **본문을 파싱하기 전에** 이 함수로 토큰을 본다. 보안 잔여 11-27 L4(정정 — 예전 '순수(부작용 없음)' 는 틀렸다: 게이트 · 아래 use() · index.js 오류 처리기가 각자 사용 시각을 디스크에 썼다):
+ * 기본은 사용 시각을 기록하지 않는다(게이트 · 오류 처리기는 인자 하나). 기록(lastUsedAt · 60초 스로틀)은 `{ record: true }`(엄격히 true)를 주는 아래 centralRouter.use 한 곳뿐 · sharedStats 갱신도 use() 가 한다. 캐시가 무효일 때의 동기 파일 읽기(손상이면 보존 rename)는 남는다 — resolveAgentByToken 머리말.
+ *   ⚠ v3.76.0(재반증 5차): lastUsedAt 은 '실제로 받아들인 요청' 의 판정에 쓰지 말 것 — 데모 정리의 '인증한 시드 이름' 은 아래 미들웨어가 바인딩 통과 뒤 noteAgentClaim 으로 적는다.
  */
-export function resolveCentralAuth(req) {
+export function resolveCentralAuth(req, opts) {
   const t = req.get('X-Central-Token') || (req.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-  const bound = resolveAgentByToken(t);
+  const bound = resolveAgentByToken(t, { record: opts?.record === true });
   if (bound) return { ok: true, mode: 'agent', agent: bound };
   if (config.central.token && tokenMatches(t, config.central.token)) {
     if (REQUIRE_AGENT_TOKEN) return { ok: false, reason: '공유 CENTRAL_TOKEN은 비활성입니다(CENTRAL_REQUIRE_AGENT_TOKEN=true) — 이 엣지의 개별 토큰을 사용하세요.' };
@@ -349,7 +349,7 @@ function registerBindingDenied(req, name) {
 
 // 인증 1회 해석 + agent 바인딩 강제(모든 라우트 공통). 라우트별 authed(req)는 이 결과를 읽는다.
 centralRouter.use((req, res, next) => {
-  const auth = resolveCentralAuth(req);
+  const auth = resolveCentralAuth(req, { record: true });   // 보안 잔여 11-27 L4: 개별 토큰 사용 시각(lastUsedAt)을 기록하는 **유일한** 곳 — 인증 성공 직후 · 이름 바인딩 대조 전(뜻 보존 · secResidual1127Csp T4)
   req.centralAuth = auth;
   if (!auth.ok) return next(); // 각 라우트가 404/403을 구분해 응답(하위호환 유지)
   // v2.977(전체 점검 — 심층 방어): agent 는 **글자 하나만**. `?agent[]=edge-b` · 본문 agent:['edge-b'] 는 strAgent 가 '' 로 읽어 아래 대조를 건너뛰고,
@@ -450,7 +450,7 @@ function agentOwnsVcenter(agent, vcenterId) {
 let _vcModes = { at: 0, map: null, unreadable: null };
 function vcCollectModes() {
   const now = Date.now();
-  if (_vcModes.map && now - _vcModes.at < 5_000) return _vcModes.map;
+  if (_vcModes.map && inRetryWindow(now, _vcModes.at + 5_000, 5_000)) return _vcModes.map;   // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 등록부 읽기 오류 판이 역행 동안 남아 엣지 쓰기 라우트가 403)
   let map = null;
   let unreadable = null;
   try {
@@ -1185,6 +1185,122 @@ centralRouter.post('/guest-disk', requireCentral(), async (req, res) => {
     ...(gdSkipped ? { dropped: { vms: Number(commit.skippedVms) || 0, parts: Number(commit.skippedParts) || 0, ...(gdOwn.foreign ? { notOwned: gdOwn.foreign } : {}) } } : {}) });
 });
 
+// 인벤토리 보관 실시간 칸 수신(v3.86 · 오프라인 포함 전체 내보내기 결정 D2) — 엣지가 자기 vCenter 의 NIC MAC · UUID · 생성일 · 디스크 파일을
+// 하루 한 번 떠서 올린다(중앙은 site vCenter 에 로그인하지 않는다). /guest-disk 와 같은 신뢰 경계(개별 토큰 → agent 강제 · site vCenter 만 ·
+// TOFU 소유권 · mock 차단). 받은 칸은 화이트리스트로 정제(invarchive/liveSanitize.js)하고 **중앙 스냅샷에 있는 그 vCenter 의 VM** 만 받는다.
+// 시각은 중앙 수신 시각(엣지 시계를 믿지 않는다). 저장은 보관 수신함(최신 한 벌) — 다음 일 세대가 싣는다.
+// Body: { agent, source, vcenterId, vcenterName, total, items: [[moref, { props, nics, disks, guest }]…], generatedAt }
+// v3.86 인벤토리 보관 실시간 칸 — 엣지가 vCenter 하나를 조각(chunk · chunks · batch)으로 나눠 보낸다(본문 상한 · 5축 P2). 조각은 메모리에 모았다가
+//   다 오면 한 번에 받는다(수신함은 최신 한 벌 — 반쪽을 쓰지 않는다).
+//   묶음 열쇠 = agent · vCenter · batch(반증 3회차 N4 — 열쇠에 batch 가 없어 공유 토큰으로 남의 대기 묶음을 버리게 할 수 있었다) · 30분 넘게 덜 온 묶음은 버린다 ·
+//   동시에 모으는 묶음 64개 · 대략 크기 합 INV_LIVE_PENDING_BYTES 까지(넘으면 가장 오래된 묶음부터 버린다 — 3회차 N5: 바이트 상한이 없었다).
+//   마지막 조각인데 앞 조각이 없으면(중앙 재시작 등) 409 — 엣지가 '보냄' 으로 세지 않고 다음에 처음부터 보낸다(3회차 N3). 조각 없는 옛 엣지 본문은 예전처럼 한 번에.
+const INV_LIVE_PENDING = new Map();   // `${agent}\u0000${vcId}\u0000${batch}` → { chunks, got:Set, details:Map, dropped, at, bytes }
+const INV_LIVE_PENDING_MS = 30 * 60_000;
+const INV_LIVE_PENDING_MAX = 64;
+let INV_LIVE_PENDING_BYTES = 256 * 1_048_576;
+const INV_LIVE_BATCH_RE = /^[A-Za-z0-9_-]{8,64}$/;
+let _invLivePendingBytes = 0;
+// 완성해 받은 묶음 — 응답이 유실돼 엣지가 마지막 조각을 다시 보내면 409 가 아니라 같은 결과를 돌려준다(반증 4회차 4-3 ① — 실패로 세고 한 시간 뒤 전량 재로그인 · 재전송)
+const INV_LIVE_DONE = new Map();      // 묶음 열쇠 → { at, vms }
+const INV_LIVE_DONE_MAX = 256;
+function invLiveDrop(key) { const p = INV_LIVE_PENDING.get(key); if (p) { _invLivePendingBytes -= p.bytes; INV_LIVE_PENDING.delete(key); } }
+function invLivePendingOf(key, chunks, now) {
+  for (const [k, v] of INV_LIVE_PENDING) if (now - v.at > INV_LIVE_PENDING_MS) invLiveDrop(k);
+  let p = INV_LIVE_PENDING.get(key);
+  if (p && p.chunks !== chunks) { invLiveDrop(key); p = null; }
+  if (!p) {
+    while (INV_LIVE_PENDING.size >= INV_LIVE_PENDING_MAX) invLiveDrop(INV_LIVE_PENDING.keys().next().value);
+    p = { chunks, got: new Set(), details: new Map(), dropped: { notVm: 0, bad: 0, over: 0 }, at: now, bytes: 0 };
+    INV_LIVE_PENDING.set(key, p);
+  }
+  return p;
+}
+export function _invLivePendingForTest(cap, { clear = false } = {}) {
+  if (cap !== undefined) INV_LIVE_PENDING_BYTES = cap ?? 256 * 1_048_576;
+  if (clear) { INV_LIVE_PENDING.clear(); INV_LIVE_DONE.clear(); _invLivePendingBytes = 0; }   // 중앙 재시작 흉내(메모리 대기 묶음이 사라진다)
+  return { map: INV_LIVE_PENDING, bytes: _invLivePendingBytes };
+}
+centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
+  const b = req.body || {};
+  if (!b.vcenterId || typeof b.vcenterId !== 'string') return res.status(400).json({ ok: false, reason: 'vcenterId(글자)가 필요합니다.' });
+  const agent = req.centralAuth.agent || String(b.agent && strAgent(b.agent) || '');
+  const deny = edgeVcWriteDenied(b.vcenterId, { requireSite: true });
+  if (deny) { res.locals.ingestReject = { kind: REJECT_KIND.OWNER, reason: deny, vcenterId: String(b.vcenterId).slice(0, 128) }; return res.status(403).json({ ok: false, reason: deny }); }
+  if (req.centralAuth.mode === 'agent' && !agentOwnsVcenter(agent, String(b.vcenterId))) {
+    const owner = getInventory(String(b.vcenterId))?.agent || '';
+    return res.status(403).json({ ok: false, reason: `vcenterId '${b.vcenterId}'는 '${owner}' 소유입니다(다른 엣지가 덮어쓸 수 없습니다).` });
+  }
+  if (b.source === 'mock' || b.mock === true || isMockVcenter({ id: String(b.vcenterId || ''), name: b.vcenterName })) {
+    return res.status(400).json({ ok: false, reason: `엣지 '${agent}' 가 mock(가짜) 실시간 칸을 보냈습니다 — 저장하지 않습니다.`, mockBlocked: true });
+  }
+  const vcId = String(b.vcenterId);
+  const { store: invStore } = await import('../store.js');
+  const snapNow = invStore.get();
+  const knownRefs = new Set((snapNow?.vms || []).filter((v) => v?.vcenterId === vcId && typeof v.id === 'string').map((v) => v.id.slice(vcId.length + 1)));
+  const { sanitizeLiveItems, LIVE_ITEMS_MAX, liveEntryBytes } = await import('../invarchive/liveSanitize.js');
+  let { details, dropped } = sanitizeLiveItems(b.items, knownRefs);
+  let pendingKey = null;
+  // 조각 — chunk(0부터) · chunks(1~200) · batch(엣지가 정한 묶음 표지). 모양이 틀리면 400(옛 엣지는 셋 다 보내지 않는다).
+  const chunked = b.chunks !== undefined || b.chunk !== undefined || b.batch !== undefined;
+  if (chunked) {
+    const chunks = Number(b.chunks); const chunk = Number(b.chunk);
+    if (!Number.isInteger(chunks) || chunks < 1 || chunks > 200 || !Number.isInteger(chunk) || chunk < 0 || chunk >= chunks || typeof b.batch !== 'string' || !INV_LIVE_BATCH_RE.test(b.batch)) {
+      return res.status(400).json({ ok: false, reason: '조각 표지(chunk · chunks · batch)가 틀렸습니다.' });
+    }
+    const key = `${agent}\u0000${vcId}\u0000${b.batch}`;
+    for (const [k, v] of INV_LIVE_DONE) if (Date.now() - v.at > INV_LIVE_PENDING_MS) INV_LIVE_DONE.delete(k);
+    const done = INV_LIVE_DONE.get(key);
+    if (done) return res.json({ ok: true, vcenterId: vcId, vms: done.vms, duplicate: true });
+    // 마지막 조각인데 이 묶음이 없다(앞 조각이 없다 — 중앙 재시작 · 만료) — 묶음을 만들지 않고 409(만들면 곧 버릴 묶음이 개수 · 크기 상한으로 다른 엣지의
+    //   진행 중 묶음을 밀어냈다 — 반증 4회차 4-2: 3회차 보충에서 이 판정을 지운 것이 회귀였다)
+    if (chunks > 1 && chunk === chunks - 1 && !INV_LIVE_PENDING.has(key)) return res.status(409).json({ ok: false, code: 'incomplete', reason: '앞 조각을 받지 못해 이 묶음을 완성할 수 없습니다(중앙 재시작 등) — 처음부터 다시 보내세요.' });
+    const p = invLivePendingOf(key, chunks, Date.now());
+    if (!p.got.has(chunk)) {
+      p.got.add(chunk);
+      let add = 0;
+      for (const [k, v] of details) {
+        if (p.details.size >= LIVE_ITEMS_MAX && !p.details.has(k)) { p.dropped.over += 1; continue; }
+        const nb = liveEntryBytes(v);
+        if (_invLivePendingBytes + add + nb > INV_LIVE_PENDING_BYTES) {
+          // 크기 상한 — 다른(가장 오래된) 묶음을 버려 자리를 만든다. 이 묶음 하나로도 넘으면 이 묶음을 버리고 413
+          const victim = [...INV_LIVE_PENDING.keys()].find((x) => x !== key);
+          if (victim) { invLiveDrop(victim); }
+          if (_invLivePendingBytes + add + nb > INV_LIVE_PENDING_BYTES) {
+            p.bytes += add; _invLivePendingBytes += add; invLiveDrop(key);
+            return res.status(413).json({ ok: false, code: 'too-large', reason: '모으는 실시간 칸이 중앙 메모리 상한을 넘었습니다 — 받지 않았습니다.' });
+          }
+        }
+        p.details.set(k, v); add += nb;
+      }
+      p.bytes += add; _invLivePendingBytes += add;
+      for (const k of ['notVm', 'bad', 'over']) p.dropped[k] += dropped[k] || 0;
+    }
+    if (p.got.size < chunks) {
+      // 마지막 조각까지 보냈는데 덜 모였다(앞 · 중간 조각이 없다 — 중앙 재시작 · 만료) — 완성할 수 없다. 409 로 알려 엣지가 '보냄' 으로 세지 않게(3회차 N3)
+      if (chunk === chunks - 1) { invLiveDrop(key); return res.status(409).json({ ok: false, code: 'incomplete', reason: `조각 ${p.got.size}/${chunks} 만 받았습니다 — 처음부터 다시 보내세요.` }); }
+      return res.json({ ok: true, partial: true, vcenterId: vcId, received: p.got.size, chunks });
+    }
+    details = p.details; dropped = p.dropped;
+    pendingKey = key;   // 받은 뒤에 지운다 — 보관 수신이 실패(503)하면 묶음을 남겨 엣지의 재시도가 완성할 수 있게(4회차 4-3 ②)
+  }
+  if (!details.size) { if (pendingKey) invLiveDrop(pendingKey); return res.status(400).json({ ok: false, reason: '받을 실시간 칸이 없습니다(중앙 스냅샷의 그 vCenter VM 과 맞는 항목 없음).', dropped }); }
+  const { acceptEdgeLive } = await import('../invarchive/service.js');
+  // 이름은 중앙 스냅샷의 이름(엣지가 보낸 이름으로 보관 색인의 이름을 정하지 않는다 — 5축 S5)
+  const centralName = (snapNow?.vcenters || []).find((v) => String(v?.id) === vcId)?.name || '';
+  const r = await acceptEdgeLive(vcId, String(centralName).slice(0, 256) || vcId, details, { agent });
+  if (!r.ok) return res.status(r.status || 503).json({ ok: false, code: r.code, reason: r.reason });
+  if (pendingKey) {
+    invLiveDrop(pendingKey);
+    while (INV_LIVE_DONE.size >= INV_LIVE_DONE_MAX) INV_LIVE_DONE.delete(INV_LIVE_DONE.keys().next().value);
+    INV_LIVE_DONE.set(pendingKey, { at: Date.now(), vms: details.size });
+  }
+  noteVcenterOwner(vcId, agent, { peer: req.socket?.remoteAddress || '', hostname: agentHostnameOf(req) });
+  const n = dropped.notVm + dropped.bad + dropped.over;
+  console.log(`[central] inv-live 수신: agent=${agent} vc=${vcId} vms=${details.size}${n ? ` (뺌 ${n})` : ''}`);
+  res.json({ ok: true, vcenterId: vcId, vms: details.size, ...(n ? { dropped } : {}) });
+});
+
 // 사이트 위임 실시간 스파이크 수신(v2.510) — 엣지 vmseries 폴러가 저장한 같은 주기 결과를 push.
 // /guest-disk 와 같은 신뢰 경계(개별 토큰 → agent 강제 + TOFU 소유권 + mock 차단). 받은 행은 형식·크기를
 // 검증한 뒤 **그 vCenter 의 독립 DB 파일**에 커밋한다(vmseries/db.js — 다른 vCenter 파일에 섞일 길 없음).
@@ -1501,7 +1617,7 @@ const _contactKnownNames = { at: 0, set: null };
 function edgeNameKnown(name, holder = null) {
   const now = Date.now();
   const c = holder || _knownNames;
-  if (!c.set || now - c.at > 5_000) {
+  if (!c.set || !inRetryWindow(now, c.at + 5_000, 5_000)) {   // 반증 11h 참고 4: 역행해도 곧바로 다시 모은다(등록부 · 토큰 파일 값)
     const set = new Set();
     const add = (v) => { if (typeof v === 'string' && v.trim()) set.add(v.trim().toLowerCase()); };
     try { for (const t of listAgentTokens()) add(t.agent); } catch { /* 소스 미초기화 */ }

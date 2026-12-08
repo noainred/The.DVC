@@ -18,7 +18,7 @@
 | RAM | 2 GB | 8 GB+ |
 | 디스크 | 5 GB | 20 GB+ (전력/지표 시계열 DB 보존) |
 | 권한 | 설치에 `sudo`(root) | 동일 |
-| 런타임 | **불필요** — 오프라인 패키지에 Node.js 런타임(릴리스 빌드는 **22.23.2**)이 **포함**됨 | 동일 |
+| 런타임 | **불필요** — 오프라인 패키지에 Node.js 런타임(릴리스 빌드는 **22.23.5**)이 **포함**됨 | 동일 |
 
 - 방화벽에서 포탈 포트(**기본 4000/tcp**)를 열어야 합니다(§6).
 - 인터넷이 없어도 됩니다(에어갭). 자동 업그레이드만 사내 미러 또는 GitHub 릴리스가 필요합니다(§8).
@@ -96,7 +96,7 @@ scp vmware-portal-offline-<버전>-el9-x64.tar.gz <서버>:/tmp/
 git clone https://github.com/noainred/The.DVC.git
 cd The.DVC
 
-# 의존성 설치 + 웹 빌드 (Node 22.x 필요 — engines '>=22.5.0 <23', 검증 버전 22.23.2. 소스 실행은 런타임을 직접 준비해야 함 — 부록 A.0)
+# 의존성 설치 + 웹 빌드 (Node 22.x 필요 — engines '>=22.5.0 <23', 검증 버전 22.23.5. 소스 실행은 런타임을 직접 준비해야 함 — 부록 A.0)
 npm install
 npm run build
 
@@ -173,8 +173,9 @@ sudo vmware-portal-otp admin                     # 설정 키 발급 → 인증 
 sudo vmware-portal-otp admin --confirm 482913    # 앱 코드로 확정
 sudo vmware-portal-otp admin --disable           # 해제(재등록용)
 
-# 바로가기가 없는 경우(구버전 설치본 등)
-sudo /opt/vmware-portal/app/otp-enroll.sh --list
+# 바로가기가 없는 경우(구버전 설치본 등): 새 패키지의 install.sh 를 root 로 다시 실행해 root 소유 래퍼를 만든 뒤 위 명령을 쓴다.
+#   앱 트리의 otp-enroll.sh 를 sudo 로 직접 부르지 말 것 — root 소유 래퍼가 있으면 그쪽으로 넘어가지만, 없으면 서비스 계정이
+#   고칠 수 있는 파일이 root 로 돈다(v2.741 INJPKG-01 · 그 파일 머리말). 암호화 설치는 래퍼가 있어야 SECRETS_KEY 도 넘어간다(M3).
 
 # git 소스/개발 환경
 npm run otp-enroll -- --list
@@ -183,7 +184,12 @@ npm run otp-enroll -- admin --confirm 482913
 
 > 래퍼(`otp-enroll.sh` / `vmware-portal-otp`)가 번들 Node 경로·`CONFIG_DIR`·서비스 계정 강등을
 > 모두 자동 처리합니다. **root로 직접 `node`를 실행하지 마세요** — `users.json`이 root 소유가 되어
-> 이후 포탈이 사용자 정보를 저장하지 못합니다.
+> 이후 포탈이 사용자 정보를 저장하지 못합니다(도구도 root 직접 실행을 거절합니다).
+>
+> **자격증명 저장 방식이 암호화인 설치**(보안 잔여 11-27 M3): OTP 키(시드)도 봉인되므로 콘솔 도구는 포탈과 **같은 키**가 있어야 새 OTP 를 등록합니다.
+> root 소유 래퍼(`vmware-portal-otp` · `vmware-portal-users`)가 `portal.env` 의 `SECRETS_KEY` 를 root 권한으로 읽어 **환경으로** 넘깁니다(명령줄에 싣지 않음).
+> 이 래퍼는 `install.sh` 가 만들기 때문에 **앱 업그레이드만 받은 설치는 새 패키지의 `install.sh` 를 다시 실행해야** 키를 넘깁니다(특히 `portal.env` 가 root:root 인 설치).
+> 키를 정말 잃었으면(`secrets-key` 삭제 · 키 없이 다른 호스트로 복원) `portal.env` 에 `SECRETS_KEY_LOST=true` 를 넣고 한 번 재시작한 뒤 다시 등록하고, 끝나면 그 줄을 지웁니다.
 >
 > **긴급 해제**: `portal.env`에 `OTP_ROLE_ENFORCE=false` → 재시작하면 강제 등록이 비활성화됩니다
 > (복구 후 다시 제거하세요). 포탈 기동 시 OTP 등록 admin이 하나도 없으면 **서버 로그에도 이 절차가
@@ -339,7 +345,7 @@ sudo firewall-cmd --permanent --add-port=4000/tcp && sudo firewall-cmd --reload
 > 동작하되 화면·보안 자가진단이 경고합니다. 꼭 필요한 보호 구간은 설정 › 엣지·원격 › 수집 서버(원격)에서 **사유와 함께 예외**로 두거나 중앙
 > `COLLECTOR_HTTP_ALLOW`(대역) 로 허용합니다.
 
-> **호스트 접근 제어(v2.485)**: 설치 후에는 설정 › 보안 › **호스트 접근 제어**에서 이 호스트의 SSH/포탈 포트 인바운드를 출발지 허용목록으로 좁히거나 SSH 를 완전 차단할 수 있다(firewalld, 런타임 적용 → 미확정 시 자동 복원). 포탈 서비스 계정에 `firewall-cmd` sudo 가 필요하며 `packaging/offline/install.sh` 가 `/etc/sudoers.d/vmware-portal-hostaccess` 로 설치한다. 수동 설치(이 문서 방식)나 v2.485 이전에 설치한 서버는 화면이 안내하는 두 줄을 root 가 `visudo -f /etc/sudoers.d/vmware-portal-hostaccess` 로 추가한다. 상세: [docs/HOST-ACCESS.md](HOST-ACCESS.md).
+> **호스트 접근 제어(v2.485)**: 설치 후에는 설정 › 보안 › **호스트 접근 제어**에서 이 호스트의 SSH/포탈 포트 인바운드를 출발지 허용목록으로 좁히거나 SSH 를 완전 차단할 수 있다(firewalld, 런타임 적용 → 미확정 시 자동 복원). 포탈 서비스 계정에 sudo 가 필요하며 `packaging/offline/install.sh` 가 root 소유 **인자 검사 래퍼**(`/usr/local/libexec/vmware-portal-firewall-cmd` — 포탈이 실제로 쓰는 `firewall-cmd` 인자 형태만 받는다)와 `/etc/sudoers.d/vmware-portal-hostaccess`(래퍼 한 줄 + sshd 줄)를 함께 설치한다(보안 잔여 11-27 M-5 — `firewall-cmd` 인자 무제한 줄은 더 이상 안내하지 않는다). 업그레이드로 올라온 서버는 새 오프라인 패키지의 `install.sh` 를 root 로 다시 실행해야 좁혀진다(자동 업그레이드는 sudoers 를 바꾸지 못한다). 수동 설치(이 문서 방식)는 패키지의 `vmware-portal-firewall-cmd` 를 root:root 0755 로 `/usr/local/libexec/vmware-portal-firewall-cmd` 에 둔 뒤 화면이 안내하는 줄을 root 가 `visudo -f /etc/sudoers.d/vmware-portal-hostaccess` 로 넣는다(래퍼 파일 없이 줄만 넣으면 동작하지 않는다). 상세: [docs/HOST-ACCESS.md](HOST-ACCESS.md).
 
 ---
 
@@ -355,7 +361,7 @@ sudo firewall-cmd --permanent --add-port=4000/tcp && sudo firewall-cmd --reload
 | **데이터 범위(scope)** | 계정별로 **볼 수 있는 vCenter/리전**을 제한할 수 있습니다(외주·감사·데모 계정 권장). 미지정 시 전체. 목록 API뿐 아니라 **id를 직접 받는 단건 라우트**(VM 콘솔 티켓·호스트/VM 지표)도 검사하며, 범위 밖은 **404**로 응답합니다(존재 여부 은닉, v2.207.0). |
 | **특수 계정** | `noainred`(수퍼관리자 — 강등/삭제/차단 불가), `thedvcdemp`(데모 — 비번 설정 시에만 로그인, [로그인 차단]으로 즉시 잠금). §2.2 표 참고. |
 | **★ 설정 접근 계정** | '설정' 탭은 지정 계정만 접근할 수 있습니다(서버측 강제). 세 경로가 **합산** 적용: ① `portal.env` 의 `SETTINGS_OWNERS=계정1,계정2` ② `$CONFIG_DIR/settings-owners.txt`(한 줄에 하나, `#` 주석) ③ 포탈 UI(설정 › 세션 보안). ①②는 **UI 저장으로 지워지지 않아** 아무도 설정에 못 들어가는 잠금 상황의 복구 경로입니다. 편집 후 `systemctl restart vmware-portal` 없이도 즉시 반영되지만(파일은 매 조회 시 읽음), `SETTINGS_OWNERS` 환경변수 변경은 재시작이 필요합니다. |
-| **★ 백업 아카이브 취급** | 포탈 백업에는 `portal.env`(**AUTH_SECRET**·`CENTRAL_TOKEN`)·`users.json`(**TOTP 시크릿**)·`vcenters.json` 사본이 들어갑니다 = **자격증명 사본**. v2.210.0부터 `/api/admin/backup/*` 전부(상태·설정·즉시 백업·다운로드·조회·삭제·복원)와 세션 보안 설정 조회는 **설정 소유자만** 호출할 수 있고, 다운로드·복원은 **감사 로그**에 남습니다. 내려받은 파일은 공유 저장소에 두지 말고 사용 후 삭제하세요(AUTH_SECRET 유출 시 임의 계정 토큰 위조 가능). |
+| **★ 백업 아카이브 취급** | 포탈 백업에는 `users.json`(비밀번호 해시 · **TOTP 시크릿** — 자격증명 저장 방식이 암호화면 봉인된 채로, 키는 번들 밖 · 보안 잔여 11-27 M3)·`vcenters.json` 등 장비 자격증명이 든 설정 JSON 사본이 들어갑니다 = **자격증명 사본**(평문 방식이면 장비 비밀번호 · OTP 시드도 평문). 백업의 `portal.env` 는 `AUTH_SECRET`·`SECRETS_KEY`·`CENTRAL_TOKEN` 같은 키 · 토큰 값을 가려서 싣고(v2.538 — 복원 때 지금 호스트의 값을 이어 씀), `secrets-key`·`auth-secret` 파일과 SSH 키 저장소의 개인키 · 비밀번호도 싣지 않습니다(설정 안내 SETTINGS.md §10 — 다른 호스트로 복원할 때 키를 옮기면 되는 것과 다시 등록할 것). v2.210.0부터 `/api/admin/backup/*` 전부(상태·설정·즉시 백업·다운로드·조회·삭제·복원)와 세션 보안 설정 조회는 **설정 소유자만** 호출할 수 있고, 다운로드·복원은 **감사 로그**에 남습니다. 내려받은 파일은 공유 저장소에 두지 말고 사용 후 삭제하세요(평문 방식이면 장비 비밀번호가 그대로 보이고, 암호화 방식이라도 봉인 키와 함께 새면 봉인된 값이 열립니다). |
 | **HTTPS 권장** | 리버스 프록시(nginx/HAProxy)로 TLS 종단 권장. HTTPS면 `HSTS` 헤더가 자동 적용됩니다. |
 | **CORS** | 기본은 **교차출처 차단**(같은 포탈에서 SPA 사용 시 무영향). 별도 프론트 출처가 있으면 `CORS_ORIGINS=https://포탈주소`. |
 | **/metrics** | 토큰 **미설정 시 404(비활성)**. Prometheus 연동은 `METRICS_EXPORT_TOKEN` + Authorization 헤더(옛 `?token=`은 `METRICS_ALLOW_QUERY_TOKEN=true`). 무인증 공개가 꼭 필요하면 `METRICS_ALLOW_ANON=true`. |
@@ -521,9 +527,11 @@ sudo cat /etc/dc-service-hub/initial-settings-password.txt
 |---|---|---|
 | 지원 major | **Node 22 만** | `server/src/util/runtimeCheck.js` `RUNTIME_CONTRACT` |
 | 범위(engines) | `>=22.5.0 <23` | 루트·`server`·`web` 의 `package.json` `engines` |
-| 검증 버전 | **22.23.2** | `.nvmrc` · `.node-version` · CI(`ci.yml`) · 릴리스(`release.yml NODE_VERSION`) · 오프라인 번들 기본값(`build-package.sh`) |
+| 검증 버전 | **22.23.5** | `.nvmrc` · `.node-version` · CI(`ci.yml`) · 릴리스(`release.yml NODE_VERSION` · `bareos-bundle.yml`) · 오프라인 번들 기본값(`build-package.sh`) |
+| 보안 하한 | **22.23.5** | `RUNTIME_CONTRACT.securityFloor` — 그보다 낮은 런타임은 계약 안이어도 서비스 점검 · 관리자 배너 · 기동 로그가 경고합니다 |
+| 번들 압축본 해시 | 저장소 고정값 | `packaging/node-runtime.sha256` — 빌드가 풀기 전에 대조합니다(고정되지 않은 버전은 `--node-sha256`) |
 
-- **22.5.0 은 기술적 하한**입니다(내장 `node:sqlite` 가 처음 들어간 버전). 검증한 버전은 22.23.2 이고, 22.x 의 다른 패치는 계약 안이지만
+- **22.5.0 은 기술적 하한**입니다(내장 `node:sqlite` 가 처음 들어간 버전). 검증한 버전은 22.23.5 이고, 22.x 의 다른 패치는 계약 안이지만
   CI 로 검증하지 않았습니다. 하한 미만이면 SQLite 대신 NDJSON 폴백이 됩니다.
 - **Node 24 이상은 지원하지 않습니다.** 서버의 장비·엣지 통신은 전역 `fetch` 에 패키지 `undici`(6.x)의 `Agent` 를 넘기는데,
   전역 `fetch` 는 Node 가 내장한 undici 라 major 마다 버전이 다릅니다. 검토 환경 Node 26.6.0 에서는 이 조합이
@@ -538,12 +546,19 @@ sudo cat /etc/dc-service-hub/initial-settings-password.txt
     `error`(판정 불가) · `checking` · `unchecked` 입니다.
   - **비지원 버전이어도 기동을 막지 않습니다**(경고 + 상태 노출). 막으면 업그레이드·런타임 교체 중 포탈 화면 자체가 사라져 원인을 볼 곳이 없어지고,
     관리 화면·백업·비-HTTP 수집(SSH)은 그 상태에서도 동작하기 때문입니다.
-- 오프라인 패키지는 런타임을 함께 담습니다. `build-package.sh --node-tarball` 로 다른 버전을 넣을 수 있으니 반드시 `node-v22.23.2-…` 를 쓰세요
+- 오프라인 패키지는 런타임을 함께 담습니다. `build-package.sh --node-tarball` 로 다른 버전을 넣을 수 있으니 반드시 `node-v22.23.5-…` 를 쓰세요
   (in-app 업그레이드 번들은 앱만 바꾸고 런타임은 그대로 둡니다).
+  압축본은 풀기 전에 저장소 고정값(`packaging/node-runtime.sha256`)과 해시를 대조하고, 다르면 빌드가 멈춥니다.
+- **보안 하한(22.23.5) 미만 런타임**은 계약 안이어도 서비스 점검 'Node 런타임 호환성' 행 · 관리자 배너 · 기동 로그가 '보안 패치가 빠진 Node 런타임' 으로
+  알립니다(기동 · 수집은 막지 않음). 자동 업그레이드는 런타임을 바꾸지 않으므로 최신 설치 패키지로 다시 설치합니다 — 리눅스 `install.sh` ·
+  엣지는 **먼저** 중앙의 설정 › 원격 법인(DC)에 Edge 노드 포탈 설치 › 에이전트 설치 패키지 자동 다운로드에서 중앙 판 이상의 설치 패키지를 받은 뒤
+  엣지 배포 재실행(자동 업그레이드는 설치 패키지를 받아 두지 않습니다 — 예전에 받은 옛 설치 패키지로 다시 깔면 옛 Node 가 그대로입니다.
+  엣지 배포는 판이 가장 높은 설치 패키지를 고르고, 중앙보다 낮은 판이면 '낮은 판 설치 패키지 허용' 을 켜지 않는 한 거절합니다) · Windows 수집기 zip.
+  소스 설치면 Node 를 보안 하한 이상으로 올립니다.
 
 ```bash
-nvm install && nvm use       # .nvmrc(22.23.2)
-node -v                      # v22.23.2
+nvm install && nvm use       # .nvmrc(22.23.5)
+node -v                      # v22.23.5
 ```
 
 ### A.1 Node.js 22 설치 (컴파일러 불필요 · 24 이상 금지 — A.0)
@@ -553,7 +568,7 @@ node -v                      # v22.23.2
 curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash - && sudo dnf install -y nodejs git
 # Ubuntu/Debian
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs git
-node -v   # v22.x (권장 v22.23.2 — 배포판 저장소의 22.x 패치는 계약 안이지만 검증 버전과 다를 수 있음)
+node -v   # v22.x (권장 v22.23.5 — 배포판 저장소의 22.x 패치는 계약 안이지만 검증 버전과 다를 수 있음)
 ```
 
 ### A.2 클론 + 빌드

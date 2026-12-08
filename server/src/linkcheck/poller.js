@@ -29,6 +29,7 @@ import { judge, summaryText } from './phases.js';
 import { isMockMode } from '../mock/demo/flags.js';
 // v2.708: 데모(mock) 모드 — 접속하지 않고 합성 측정값을 적재한다(판정·DB 는 그대로). mock 이 아니면 아무것도 바꾸지 않는다.
 import { demoLinkInputs, demoLinkResult, demoSettingsResult, isDemoCollector } from '../mock/demo/edge.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 /*
  * **측정자 이름은 지어내지 않는다.** 이 폴러는 중앙에서도 엣지에서도 돈다(중계 엣지는 자기
@@ -196,6 +197,8 @@ export async function pollOnce({ trigger = 'timer' } = {}) {
       skippedTruncated: Math.max(0, skippedLinks.length - 20),
       problems: problems.length,
       dbOk: saved.ok !== false, dbError: saved.error || '',
+      // v3.80(반증 3차 확정 1): 조각 적재가 중간에 실패하면 앞 조각은 들어가 있다 — 들어간 결과 수를 따로 실어 화면이 '일부만 기록' 이라 말하게 한다.
+      ...(saved.ok === false && Number(saved.committed) > 0 ? { dbSaved: Math.trunc(Number(saved.committed)), dbTotal: measured.length } : {}),
       events: saved.events || 0,
       ...(pruneSkipped ? { pruneSkipped } : {}),
     };
@@ -220,6 +223,9 @@ async function demoEdgeReports({ ts = Date.now() } = {}) {
     const name = String(c.name || c.id);
     const links = byFrom.get(name) || [];
     await putEdgeLinkReport(name, { version: ver, results: links.map((l) => demoLinkResult(l, { ts, byNode: name, judge, summaryText })), note: links.length ? '' : '잴 링크가 없습니다(데모)' });
+    // v3.80(2026-12-05 7분 측정 p1 — 기동 95초 170ms 멈춤 귀속): 데모 엣지 보고는 DB 가 캐시라 await 가 마이크로태스크뿐이어서 엣지 수십 곳의
+    //   합성 · 적재가 한 덩어리였다. 엣지마다 루프 한 바퀴 양보(운영 엣지 보고는 HTTP 로 따로 온다).
+    await yieldTurn();
   }
 }
 async function demoBackfill({ mine, node }) {
@@ -234,7 +240,7 @@ async function demoBackfill({ mine, node }) {
     const byFrom = new Map();
     for (const l of all) if (l.by === 'edge' && l.enabled !== false) { if (!byFrom.has(l.from)) byFrom.set(l.from, []); byFrom.get(l.from).push(l); }
     for (const [from, links] of byFrom) await putEdgeLinkReport(from, { results: links.map((l) => demoLinkResult(l, { ts, byNode: from, judge, summaryText })) });
-    await new Promise((r) => setImmediate(r));   // 기동 1회 백필이 이벤트 루프를 오래 막지 않게 회차마다 양보
+    await yieldTurn();   // 기동 1회 백필이 이벤트 루프를 오래 막지 않게 회차마다 양보
   }
   console.log(`[mock] 통신 점검 데모 이력 백필: ${Math.round(span / step)}회 × 링크 ${all.length}개`);
 }

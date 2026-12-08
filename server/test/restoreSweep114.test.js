@@ -109,6 +109,7 @@ const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareo
 const ASIS = {
   '설정 — 사람이 고치는 값(되돌리는 것이 복원의 목적 · 본인 OTP 로만 바꾸는 값이 아니다)': [
     'secfeed-settings.json',   // v3.79 보안 자료 꾸러미 받기 설정(주기 · 주소 — 비밀 없음)
+    'vm-nature-manual.json',   // v3.80 VM 성격 수동 지정(관리자가 정한 성격 · 사유 — 비밀 없음 · 되돌리는 것이 복원의 목적 · 결정 ④)
     'agent-assignments.json', 'alarm-mutes.json', 'alerts.json', 'attach-settings.json', 'backup-stale-alert.json', 'backup.json', 'bareos-bundle-source.json', 'bareos-digest.json',
     'bareos-health.json', 'bm-advisories.json', 'bm-assets.json', 'bm-capacity.json', 'bm-cases.json', 'bm-folders.json', 'bm-fw-baseline.json', 'bm-idle.json', 'bm-key-decisions.json', 'bm-perf-compare-sets.json', 'bm-perf-rules.json', 'bm-perf-slo.json',
     'bmusage-distribute.json', 'bmusage-portmap.json', 'bmusage-settings.json', 'bmusage-tuning.json', 'cost-rates.json', 'curuser-settings.json', 'cvp-settings.json', 'datacenters.json',
@@ -122,7 +123,9 @@ const ASIS = {
     'svcmon-templates.json', 'svcmon.json', 'tag-policy.json', 'tool-categories.json', 'ui.json', 'upgrade.json', 'usage-settings.json', 'user-menus.json', 'vcenter-logs.json',
     'vcenter-order.json', 'veeam-em-map.json', 'vm-clone-corp.json', 'vm-clone-nfsds.json', 'vm-dns-policy.json', 'vm-export-prefs.json', 'vm-hygiene.json', 'vm-snapshot-holds.json', 'vm-list-prefs.json', 'vmperf.json',
     'vmseries.json', 'wiki-templates.json', 'xfer-speed-settings.json', 'focusmon-sessions.json', 'svc-status-settings.json',
-    'periodic-report.json'],   // v3.32 정기 점검 보고 설정(실행 회차는 periodic-report-state.json — 지금 것 유지)
+    'periodic-report.json',   // v3.32 정기 점검 보고 설정(실행 회차는 periodic-report-state.json — 지금 것 유지)
+    'inv-archive.json',   // v3.86 인벤토리 보관 설정(간격 · 보존 · 상한 — 비밀 없음 · 보관본 자체는 inv-archive/ 폴더 — 백업에 들지 않는다)
+    'asset-mail.json'],   // v3.85 인프라 자산 주간 메일 설정(일정 · 담당자 주소 · 판본 — 비밀 없음 · 회차 기록은 asset-mail-state.json — 지금 것 유지)
   '등록부 · 자격증명 — 접속처와 비밀이 같은 판본으로 함께 돌아온다(복원의 목적 · 등록 · 수정이 본인 OTP 가 아니다)': [
     'vcenters.json', 'nsx.json', 'collectors.json', 'agent-deploy-targets.json', 'horizon.json', 'idrac.json', 'gpu-guest.json', 'gpu-physical.json', 'cvp-servers.json', 'pdu-devices.json',
     'sanswitch-devices.json', 'storage-devices.json', 'veeam-servers.json', 'veeam-em.json', 'relay-topology.json', 'remote-access.json', 'mail.json', 'llm.json', 'bareos.json', 'nfs-mounts.json',

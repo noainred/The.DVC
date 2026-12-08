@@ -30,7 +30,7 @@ import { powerSeries, envSeries, dbStats } from '../../pdu/db.js';
 import { devicesToCsv, csvToDevices, sampleCsv } from '../../pdu/csv.js';
 import { fillBlankFromSaved } from '../../util/bulkImport.js';
 import { summarize } from '../../pdu/types.js';
-import { listDatacenters } from '../../datacenter/store.js';
+import { listDatacenters, datacenterChoices } from '../../datacenter/store.js';
 import { knownAgentNames } from '../../central/knownAgents.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
 import { isMockMode } from '../../mock/demo/flags.js'; // v2.708 데모(mock 전용)
@@ -126,7 +126,7 @@ export function registerPdu(api) {
       ...(loadErrors ? { loadErrors } : {}),   // 78회차 개선
       devices: admin ? devices : devices.map(maskDeviceAddress),
       ...(admin ? {} : { addressHidden: true }),
-      datacenters: listDatacenters(),
+      datacenters: datacenterChoices(),   // G7 반증 6회차 정정: id · 이름만(메모 없음 — datacenter/store.js)
       agents: knownAgentNames(),
       poller: pduPollerStatus(),
       edges: edgePduStatus(),

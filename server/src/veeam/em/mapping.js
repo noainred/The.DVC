@@ -20,7 +20,8 @@ export const MAX_VCENTERS = 64;
 let cache = null;
 let rev = 0;
 let unreadable = false;
-export function emMapRev() { return rev; }
+// 화면 반증 11회차 N11-1(backupMarks.marksRev 와 같다): 먼저 읽는다 — 회복을 load 가 봐야 rev 가 오른다.
+export function emMapRev() { load(); return rev; }
 export function emMapUnreadable() { load(); return unreadable; }
 /** 113회차 메인: 못 읽은 까닭이 읽기 오류인가(손상이 아니다 — 원본이 그대로 있고 보존본은 없다). 화면 문구가 가른다. */
 export function emMapReadError() { load(); return unreadable && readErr; }

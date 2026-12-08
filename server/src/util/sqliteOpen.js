@@ -8,7 +8,7 @@
  *
  * 규칙:
  *  1) `PRAGMA busy_timeout` 을 **먼저 단독으로** 건다 — journal_mode 전환·스키마 생성도 잠금을 기다리게.
- *     ⚠ v3.79.1 정정: WAL 전환이 **다른 연결의 전환과 겹치면** busy_timeout 이 기다려 주지 않는다(교착 회피로 즉시 SQLITE_BUSY) —
+ *     ⚠ v3.86.1 정정: WAL 전환이 **다른 연결의 전환과 겹치면** busy_timeout 이 기다려 주지 않는다(교착 회피로 즉시 SQLITE_BUSY) —
  *     `applyStdPragmas` 가 같은 시한(busy_timeout) 안에서 SQLite 의 잠금 대기로 기다렸다 다시 한다(아래 주석).
  *  2) journal_mode/synchronous 실패는 구버전 폴백으로 넘기되, **잠금 오류는 다시 던진다**(삼키면 뒤 CREATE 가 같은
  *     잠금으로 실패하는데 원인이 가려진다).
@@ -23,6 +23,7 @@
  */
 import fs from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { offloadWal } from './walCheckpointer.js';
 
 const attempt = new AsyncLocalStorage();
 
@@ -35,7 +36,7 @@ export function isSqliteLockError(e) {
 /**
  * 표준 PRAGMA 묶음(WAL + NORMAL + busy_timeout) — busy_timeout 을 먼저. 잠금 오류만 던진다.
  *
- * v3.79.1: 롤백 저널 파일을 WAL 로 바꾸는 순간이 겹치면(두 프로세스가 같은 순간 처음 연다 · 빈 새 파일 포함) SQLite 는 교착을 피하려고 진 쪽에
+ * v3.86.1: 롤백 저널 파일을 WAL 로 바꾸는 순간이 겹치면(두 프로세스가 같은 순간 처음 연다 · 빈 새 파일 포함) SQLite 는 교착을 피하려고 진 쪽에
  *   busy 처리기를 부르지 않고 곧바로 SQLITE_BUSY 를 준다 — busy_timeout 이 지켜 주지 않는다(실측 0~1ms 에 실패 · 120회 중 22회. 전환은 읽기
  *   트랜잭션을 연 채 쓰기로 올리므로, 다른 연결이 쓰기 예약 잠금을 쥐고 있으면 기다리지 않는다). v3.76.1 · v3.78.0 릴리스 실행이 이 경합
  *   (periodicBackup3590 ⑭)으로 실패했다.
@@ -46,6 +47,8 @@ export function isSqliteLockError(e) {
  *   시한 0 이면 다시 하지 않는다 · 잠금이 아닌 오류는 예전처럼 폴백 · BEGIN 의 잠금이 아닌 오류(읽기 전용 등)는 원래 잠금 오류로.
  *   세 번 다시 짠 까닭(반증 16 · 17 · 18회차) — 셋 다 '무엇을 · 언제까지 기다릴지' 를 우리가 짐작한 탓이었다:
  *    · 우리가 쉬며 다시 하기(예산 = busy_timeout): 다시 하는 문장도 busy_timeout 을 통째로 기다려 최대 2배(K1 — 0ms → 3 · 6초).
+ *      v3.81 의 main 판(다른 세션이 따로 고친 '20ms 씩 쉬며 다시 하기 · busy_timeout 그대로')도 같은 구조라 K1 을 가졌다 — 쓰기 예약 2.99초 뒤
+ *      공유 잠금이 이어지면 5,974ms 동기 대기(조각 판 3,000ms · 실측). v3.86.1 에서 이 판으로 바꿨다.
  *    · 예산 1초: 이긴 쪽의 전환이 느린 디스크(fsync 약 250ms 이상)에서 1초를 넘으면 원래 증상(L1).
  *    · 쓰기 예약 잠금이 풀릴 때까지 BEGIN IMMEDIATE 한 번(시한 전체): 이긴 쪽이 전환을 끝내 파일이 WAL 이 되면 그 BEGIN 은 이긴 쪽의 **WAL 쓰기**를
  *      기다린다 — 전환은 쓰기 잠금 없이 끝나는데도(D1 — 이긴 쪽이 곧바로 5초 쓰면 3초 뒤 잠금 오류 · 이미 'wal'). 또 첫 전환이 busy 대기로 쓴 시간을
@@ -134,6 +137,13 @@ export function openSqlite(db, opts = {}) {
     chmodDbFiles(loc);
   }
   try { applyStdPragmas(db, opts); } catch (e) { try { db.close(); } catch { /* */ } throw e; }
+  // v3.80: 오래 사는 DB 파일은 WAL 체크포인트(fsync)를 워커 스레드로(util/walCheckpointer.js 머리말 — 대량 쓰기 뒤 COMMIT 이 디스크를 1초 넘게 기다렸다).
+  //   ⚠ 수명 중 지우거나 다시 만드는 파일(기간 파일 등)에는 켜지 말 것(같은 머리말 ⚠).
+  if (opts.walWorker === true && opts.wal !== false) {
+    let loc = null;
+    try { loc = typeof db.location === 'function' ? db.location() : null; } catch { loc = null; }
+    offloadWal(db, loc);
+  }
   return db;
 }
 

@@ -16,8 +16,9 @@
 import { VimSoapClient } from '../vcenter/soapClient.js';
 import { VM_COUNTERS, HOST_COUNTERS, REALTIME_STEP_SEC, REALTIME_MAX_SAMPLES } from './counters.js';
 import { alignMoments, splitSpikes, packMoments } from './spikes.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
-const yieldLoop = () => new Promise((r) => setImmediate(r));
+const yieldLoop = () => yieldTurn();
 
 /** PerformanceManager.historicalInterval XML → [{key, samplingPeriod, length, name, level, enabled}]. */
 export function parseHistoricalInterval(xml) {

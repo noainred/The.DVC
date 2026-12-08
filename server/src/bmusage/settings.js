@@ -18,6 +18,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
 import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11f S2: 핫패스 캐시 시한(시계 역행)
 import { makeSettingsLoadError } from '../util/settingsLoadError.js';
 import { clampSetting } from '../util/clampSetting.js'; // v2.613 DEPS2613-12 · RUNTIME2613-08: 숫자 설정 정규화는 하나(빈 칸 = 미지정)
 import crypto from 'node:crypto';
@@ -350,7 +351,7 @@ export function loadLocalBmUsageSettings() { return normalizeSettings(readFile()
 /** 유효 설정 — 엣지가 중앙 배포를 받고 있으면 배포 키만 중앙 값으로 덮는다(Enterprise 는 언제나 로컬). */
 export function loadBmUsageSettings() {
   const now = Date.now();
-  if (_cache && now - _cacheAt < CACHE_MS) return _cache;
+  if (_cache && inRetryWindow(now, _cacheAt + CACHE_MS, CACHE_MS)) return _cache;   // 반증 11f S2: 시계가 뒤로 가면(now < at) 곧바로 다시 읽는다 — 한쪽 비교는 읽기 오류 동안의 값을 그 차만큼 굳혔다
   const local = readFile();
   const copy = readCentralCopy();
   _cache = normalizeSettings(copy ? { ...local, ...pickDistributed(copy.settings) } : local);

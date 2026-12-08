@@ -19,10 +19,11 @@ import { isCredReject } from './collectors/restCommon.js';
 import { saveAreaResults } from './db.js';
 // v2.730(검토 I-03): 요약 한 줄의 모양·멈춘 사유 문구·연속 실패 상한은 순수 모듈 하나가 소유한다(데모 합성과 공유).
 import { TRANSPORT_FAIL_LIMIT, triedAreaEntry, notTriedAreaEntry, disabledAreaEntry, areaTotals } from './onefsAreaSummary.js';
+import { yieldTurn } from '../util/timeSlice.js';
 // 옛 import 경로 호환(audit2598d) — `export … from` 은 이 스코프에 이름을 만들지 않는다(v2.575).
 export { TRANSPORT_FAIL_LIMIT };
 
-const yieldLoop = () => new Promise((r) => setImmediate(r));
+const yieldLoop = () => yieldTurn();
 
 /**
  * 한 장비의 전 영역 수집 → DB 저장 → 요약 반환.
