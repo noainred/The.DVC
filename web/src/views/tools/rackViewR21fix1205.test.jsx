@@ -47,7 +47,7 @@ describe('R21W-2: 데모 안내 줄(DemoNoticeBar) — 그린 결과 · 단추�
   it('받아들일 수 있으면 단추(저장 중이 아니면 열림) · 누르면 그 법인을 넘긴다', () => {
     const html = renderToStaticMarkup(h(DemoNoticeBar, { notice, busy: false, onAccept: () => {} }));
     expect(text(html)).toBe(`${notice.text}실제 자료로 받아들이기`);
-    expect(html).not.toMatch(/<button[^>]*disabled/);
+    expect(html).not.toMatch(/<button[^>]*disabled/);   // aria-disabled 도 없다
     const onAccept = vi.fn();
     const el = DemoNoticeBar({ notice, busy: false, onAccept });
     const button = [].concat(el.props.children).find((c) => c && c.type === 'button');
@@ -55,7 +55,14 @@ describe('R21W-2: 데모 안내 줄(DemoNoticeBar) — 그린 결과 · 단추�
     expect(onAccept).toHaveBeenCalledWith({ corpId: 'kr', name: '한국' });
   });
   it('저장 중이면 단추 잠금 · 받아들일 수 없으면 단추 없음 · 안내가 없으면 아무것도', () => {
-    expect(renderToStaticMarkup(h(DemoNoticeBar, { notice, busy: true, onAccept: () => {} }))).toMatch(/<button[^>]*disabled=""/);
+    // 31회차 R31W-1: 잠금은 disabled 가 아니라 aria-disabled + 누름 무시(누른 단추의 초점이 문서로 빠지지 않게)
+    const busyHtml = renderToStaticMarkup(h(DemoNoticeBar, { notice, busy: true, onAccept: () => {} }));
+    expect(busyHtml).toMatch(/<button[^>]*aria-disabled="true"/);
+    expect(busyHtml).not.toMatch(/<button[^>]*disabled=""/);
+    const onAcceptBusy = vi.fn();
+    const busyBtn = [].concat(DemoNoticeBar({ notice, busy: true, onAccept: onAcceptBusy }).props.children).find((c) => c && c.type === 'button');
+    expect(busyBtn.props.onClick).toBe(undefined);
+    expect(onAcceptBusy).not.toHaveBeenCalled();
     const ro = renderToStaticMarkup(h(DemoNoticeBar, { notice: { ...notice, accept: null }, busy: false, onAccept: () => {} }));
     expect(ro).not.toContain('<button');
     expect(text(ro)).toBe(notice.text);

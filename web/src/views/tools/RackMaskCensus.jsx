@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson } from '../../api.js';
 import { Loading, ErrorBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
-import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText, seenLoadOutcome, forgetFlow, sharedRun } from './rackView.js';
+import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText, seenLoadOutcome, forgetFlow, sharedRun, lockedButtonProps } from './rackView.js';
 
 const btn = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel)', color: 'var(--text)', fontWeight: 600, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' };
 const tile = { flex: '1 1 170px', minWidth: 0, background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' };
@@ -69,7 +69,7 @@ export function RackMaskCensusView({ data, err, busy, onReload }) {
           원장의 글(표시 이름 · 모델 · 랙 · 전산실 · 데이터센터 이름) 가운데 조회 계정에 <strong>가려져 보이는</strong> 글을 셉니다. 원장은 바꾸지 않습니다.
           {data?.at ? ` 센 때 ${new Date(data.at).toLocaleString()} · 법인 ${(data.corps || []).length}곳.` : ''}
         </span>
-        <button type="button" style={{ ...btn, minWidth: 96, opacity: busy ? 0.5 : 1, cursor: busy ? 'not-allowed' : 'pointer' }} disabled={busy} onClick={onReload}>{busy ? '세는 중…' : '다시 세기'}</button>
+        <button type="button" style={{ ...btn, minWidth: 96, opacity: busy ? 0.5 : 1, cursor: busy ? 'not-allowed' : 'pointer' }} {...lockedButtonProps(busy, onReload)}>{busy ? '세는 중…' : '다시 세기'}</button>
       </div>
       {err ? <ErrorBox error={err} /> : null}
       {!data && !err ? <Loading label="가림 집계" /> : null}
@@ -194,7 +194,7 @@ export function SeenRecordsView({ cap, sat, busy, err, msg, list, sel, items, on
         {/* 기본 폭을 준다 — 좁은 화면에서 글이 단추 옆 몇십 px 칸에 세로로 늘어서지 않고, 모자라면 단추가 다음 줄로 간다(7회차 화면 U4) */}
         <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 12, color: cap?.warn ? '#fcd34d' : 'var(--text-dim)' }}>{cap ? cap.text : '—'}{cap?.warn ? ' — 상한에 가깝습니다. 지금 등록부에 없는 기록을 정리하세요.' : ''}</span>
         {/* 단추 글은 바뀌지 않는다(바쁠 때 글을 바꾸면 폭이 줄었다 — 7회차 화면 U5) · 진행은 아래 상태 줄이 알린다 */}
-        <button type="button" aria-busy={busy} style={{ ...btn, opacity: busy ? 0.5 : 1, cursor: busy ? 'not-allowed' : 'pointer' }} disabled={busy} onClick={onLoad}>지금 등록부에 없는 기록 보기</button>
+        <button type="button" aria-busy={busy} style={{ ...btn, opacity: busy ? 0.5 : 1, cursor: busy ? 'not-allowed' : 'pointer' }} {...lockedButtonProps(busy, onLoad)}>지금 등록부에 없는 기록 보기</button>
       </div>
       {/* 끊을 자리 없는 수집 서버 id(16진 48자 · '_' 로만 이은 이름)도 좁은 화면에서 줄을 바꾼다(9회차 F6 — 400px 에서 넘쳐 잘렸다) */}
       {sat ? <div role="alert" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6, overflowWrap: 'anywhere' }}>{sat.text}</div> : null}
@@ -209,7 +209,7 @@ export function SeenRecordsView({ cap, sat, busy, err, msg, list, sel, items, on
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 12 }}>지금 등록부에 없는 기록 {num(list.staleTotal ?? null)}건{list.staleTotal > (list.stale || []).length ? ` — 오래된 순으로 앞 ${num((list.stale || []).length)}건만 보입니다` : ''}</span>
             <button type="button" style={{ ...btn, opacity: busy || !(list.stale || []).length ? 0.5 : 1 }} disabled={busy || !(list.stale || []).length} onClick={onPickAll}>보이는 것 모두 고르기</button>
-            <button type="button" style={{ ...btn, borderColor: items.length ? 'var(--red)' : 'var(--border)', opacity: busy || !items.length ? 0.5 : 1, cursor: busy || !items.length ? 'not-allowed' : 'pointer' }} disabled={busy || !items.length} onClick={onForget}>고른 {items.length.toLocaleString()}건 지우기</button>
+            <button type="button" style={{ ...btn, borderColor: items.length ? 'var(--red)' : 'var(--border)', opacity: busy || !items.length ? 0.5 : 1, cursor: busy || !items.length ? 'not-allowed' : 'pointer' }} {...lockedButtonProps(busy || !items.length, onForget)}>고른 {items.length.toLocaleString()}건 지우기</button>
           </div>
           {(list.stale || []).length ? (
             <div style={{ overflowX: 'auto', maxHeight: 320, overflowY: 'auto', border: '1px solid var(--border-soft)', borderRadius: 8 }}>

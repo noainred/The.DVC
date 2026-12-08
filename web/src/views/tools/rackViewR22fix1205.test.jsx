@@ -100,9 +100,11 @@ describe('R22W-2 · R22W-4(WM4): 가림 재료 기록 절(SeenRecordsView) — �
   it('고른 것이 있으면 지우기 단추 열림 · 바쁘거나 고른 것이 없으면 닫힘', () => {
     const open = draw({ list, sel: new Set(list.stale.slice(0, 1).map(V.seenKeyOf)), items: [{ kind: 'h', key: 'old-1.example' }] });
     expect(open).toMatch(/<button type="button"[^>]*>고른 1건 지우기<\/button>/);
-    expect(open).not.toMatch(/<button[^>]*disabled=""[^>]*>고른 1건 지우기/);
-    expect(draw({ list, items: [{ kind: 'h', key: 'old-1.example' }], busy: true })).toMatch(/<button[^>]*disabled=""[^>]*>고른 1건 지우기/);
-    expect(draw({ list, items: [] })).toMatch(/<button[^>]*disabled=""[^>]*>고른 0건 지우기/);
+    expect(open).not.toMatch(/<button[^>]*disabled[^>]*>고른 1건 지우기/);
+    // 31회차 R31W-1: 잠금은 aria-disabled(누른 단추의 초점이 남게) — disabled 는 걸지 않는다
+    expect(draw({ list, items: [{ kind: 'h', key: 'old-1.example' }], busy: true })).toMatch(/<button[^>]*aria-disabled="true"[^>]*>고른 1건 지우기/);
+    expect(draw({ list, items: [] })).toMatch(/<button[^>]*aria-disabled="true"[^>]*>고른 0건 지우기/);
+    expect(draw({ list, items: [] })).not.toMatch(/<button[^>]* disabled=""[^>]*>고른 0건 지우기/);
   });
 });
 

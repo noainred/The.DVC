@@ -134,7 +134,7 @@ describe('R24W-1: 진행 중 집계는 모듈의 흐름 하나(sharedRun)', () =
     expect(body).toMatch(/<RackMaskCensusView data=\{data\} err=\{err\} busy=\{busy\} onReload=\{load\} \/>/);
     expect(body).not.toMatch(/fetchJson|census\.join\(\)[\s\S]*census\.join\(\)/);
     const view = CENSUS.slice(CENSUS.indexOf('export function RackMaskCensusView('), CENSUS.indexOf('\nfunction SeenRecords('));
-    expect(view).toMatch(/disabled=\{busy\} onClick=\{onReload\}>/);
+    expect(view).toContain('{...lockedButtonProps(busy, onReload)}>');   // 31회차 R31W-1: 초점이 남는 잠금
     expect(view).toMatch(/<SeenRecords material=\{data\.material\} \/>/);   // 25회차 R25W-1: 지운 뒤 집계는 기록 절이 모듈 흐름에 직접(rackViewR25fix1208)
   });
 });
@@ -151,14 +151,14 @@ describe('R24W-2: 가림 집계 본문(RackMaskCensusView) — 상태 갈래를 
   it('불러오는 중(값 · 오류 없음) — 불러오는 중만 · 단추는 바쁨', () => {
     const html = draw({ busy: true });
     expect(has(html)).toEqual({ loading: true, error: false, tiles: false, seen: false, anySeen: false });
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>세는 중…<\/button>/);
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>세는 중…<\/button>/);
   });
   it('오류만(처음 세기 실패) — 오류 상자만(불러오는 중을 함께 그리지 않는다)', () => {
     const html = draw({ err });
     expect(has(html)).toEqual({ loading: false, error: true, tiles: false, seen: false, anySeen: false });
     expect(text(html)).toContain('409');
     expect(html).toMatch(/<button[^>]*>다시 세기<\/button>/);
-    expect(html).not.toMatch(/<button[^>]*disabled/);
+    expect(html).not.toMatch(/<button[^>]*disabled/);   // aria-disabled 도 없다
   });
   it('수치 — 받은 값의 센 때(data.at) · 타일 · 오류 · 불러오는 중 없음', () => {
     const html = draw({ data });
@@ -172,7 +172,7 @@ describe('R24W-2: 가림 집계 본문(RackMaskCensusView) — 상태 갈래를 
   it('다시 세는 중(옛 수치 · 바쁨) — 센 때를 숨기지 않고 단추만 바쁨', () => {
     const html = draw({ data, busy: true });
     expect(has(html)).toEqual({ loading: false, error: false, tiles: true, seen: true, anySeen: true });
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>세는 중…<\/button>/);
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>세는 중…<\/button>/);
     expect((html.match(/세는 중…/g) || []).length).toBe(1);
   });
 });

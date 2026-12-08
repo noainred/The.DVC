@@ -18,7 +18,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -100,7 +100,7 @@ export function DemoNoticeBar({ notice, busy, onAccept }) {
   return (
     <div role="status" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)', minWidth: 0 }}>
       <span style={{ flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }}>{notice.text}</span>
-      {notice.accept ? <button type="button" style={off({ ...btn, height: 28 }, busy)} disabled={busy} onClick={() => onAccept(notice.accept)}>실제 자료로 받아들이기</button> : null}
+      {notice.accept ? <button type="button" style={off({ ...btn, height: 28 }, busy)} {...lockedButtonProps(busy, () => onAccept(notice.accept))}>실제 자료로 받아들이기</button> : null}
     </div>
   );
 }
@@ -267,7 +267,7 @@ export function Detail({ p, rack, onEdit, edit, canFix }) {
 
 const EMPTY_PLACE = { face: 'full', uStart: '', uSize: '', kind: 'server', label: '', model: '', serial: '', extraSerials: '', note: '', opW: '', ratedW: '', weightKg: '' };
 
-function PlaceModal({ init, racks, onClose, onSave, onRemove, busy, saving, error }) {
+export function PlaceModal({ init, racks, onClose, onSave, onRemove, busy, saving, error }) {
   const [f0] = useState(() => ({ ...EMPTY_PLACE, ...init, extraSerials: Array.isArray(init.extraSerials) ? init.extraSerials.join(' / ') : (init.extraSerials || '') }));
   const [f, setF] = useState(f0);   // f0 = 창을 연 때의 값 — 고치기는 달라진 칸만 보낸다(onSave 가 대조)
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -303,17 +303,17 @@ function PlaceModal({ init, racks, onClose, onSave, onRemove, busy, saving, erro
         <label style={{ ...row, flex: 'none' }}><span style={lab}>메모(관리자에게만 보입니다 — 주소 · 접속 방법은 여기에)</span><input style={inp} value={f.note} onChange={set('note')} /></label>
         {error ? <div role="alert" style={{ fontSize: 12, color: '#fecaca', border: '1px solid var(--red)', background: 'rgba(239,68,68,.12)', borderRadius: 8, padding: '8px 10px' }}>{error}</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {init.id ? <button type="button" style={off({ ...btn, color: '#fecaca' }, busy)} disabled={busy} onClick={onRemove}>장비 빼기</button> : null}
+          {init.id ? <button type="button" style={off({ ...btn, color: '#fecaca' }, busy)} {...lockedButtonProps(busy, onRemove)}>장비 빼기</button> : null}
           <span style={{ flex: 1 }} />
           <button type="button" style={btn} onClick={onClose}>취소</button>
-          <button type="button" style={off(btnPri, busy)} disabled={busy} onClick={() => onSave(f, f0)}>{saveText(busy, saving)}</button>
+          <button type="button" style={off(btnPri, busy)} {...lockedButtonProps(busy, () => onSave(f, f0))}>{saveText(busy, saving)}</button>
         </div>
       </div>
     </Modal>
   );
 }
 
-function RackModal({ init, types, onClose, onSave, onRemove, busy, saving, error }) {
+export function RackModal({ init, types, onClose, onSave, onRemove, busy, saving, error }) {
   const [f0] = useState(() => ({ name: '', row: '', role: '', typeId: '', heightU: 42, pduA: 2, pduB: 2, ...init }));
   const [f, setF] = useState(f0);   // f0 = 창을 연 때의 값 — 고치기는 달라진 칸만 보낸다
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -339,17 +339,17 @@ function RackModal({ init, types, onClose, onSave, onRemove, busy, saving, error
         </div>
         {error ? <div role="alert" style={{ fontSize: 12, color: '#fecaca', border: '1px solid var(--red)', background: 'rgba(239,68,68,.12)', borderRadius: 8, padding: '8px 10px' }}>{error}</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {init.id ? <button type="button" style={off({ ...btn, color: '#fecaca' }, busy)} disabled={busy} onClick={onRemove}>랙 지우기(빈 랙만)</button> : null}
+          {init.id ? <button type="button" style={off({ ...btn, color: '#fecaca' }, busy)} {...lockedButtonProps(busy, onRemove)}>랙 지우기(빈 랙만)</button> : null}
           <span style={{ flex: 1 }} />
           <button type="button" style={btn} onClick={onClose}>취소</button>
-          <button type="button" style={off(btnPri, busy)} disabled={busy} onClick={() => onSave(f, f0)}>{saveText(busy, saving)}</button>
+          <button type="button" style={off(btnPri, busy)} {...lockedButtonProps(busy, () => onSave(f, f0))}>{saveText(busy, saving)}</button>
         </div>
       </div>
     </Modal>
   );
 }
 
-function NameModal({ title, init = '', extra = null, onClose, onSave, onRemove, removeLabel, busy, saving, error }) {
+export function NameModal({ title, init = '', extra = null, onClose, onSave, onRemove, removeLabel, busy, saving, error }) {
   const [v, setV] = useState(init);
   return (
     <Modal title={title} onClose={onClose} width={440}>
@@ -360,33 +360,36 @@ function NameModal({ title, init = '', extra = null, onClose, onSave, onRemove, 
         {extra}
         {error ? <div role="alert" style={{ fontSize: 12, color: '#fecaca' }}>{error}</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {onRemove ? <button type="button" style={off({ ...btn, color: '#fecaca' }, busy)} disabled={busy} onClick={onRemove}>{removeLabel}</button> : null}
+          {onRemove ? <button type="button" style={off({ ...btn, color: '#fecaca' }, busy)} {...lockedButtonProps(busy, onRemove)}>{removeLabel}</button> : null}
           <span style={{ flex: 1 }} />
           <button type="button" style={btn} onClick={onClose}>취소</button>
-          <button type="button" style={off(btnPri, busy || !v.trim())} disabled={busy || !v.trim()} onClick={() => onSave(v)}>{saveText(busy, saving)}</button>
+          <button type="button" style={off(btnPri, busy || !v.trim())} {...lockedButtonProps(busy || !v.trim(), () => onSave(v))}>{saveText(busy, saving)}</button>
         </div>
       </div>
     </Modal>
   );
 }
 
-function TypesModal({ types, onClose, onAdd, onRemove, busy, saving, error }) {
+export function TypesModal({ types, onClose, onAdd, onRemove, busy, saving, error }) {
   const [name, setName] = useState(''); const [h, setH] = useState('42');
+  const nameRef = useRef(null);   // 31회차 R31W-1: 지운 줄의 단추가 사라지면 초점이 문서로 빠진다 — 지운 뒤에는 이름 칸으로
+  // 31회차 R31W-2(그 전부터): 표를 감싸지 않아 400px 에서 '지우기' 가 창 밖으로 잘리고(본문은 overflowX hidden — 밀어 볼 수도 없다), 1440 에서도 긴 이름(64자)이
+  //   '높이' 열과 '지우기' 를 밀어냈다 — 표는 가로 스크롤로 감싸고(wrap) 이름은 줄을 바꾸며(전역 td 가 nowrap 이라 normal 을 함께 — Chromium 실측) 높이 · 단추 칸은 한 줄로.
   return (
     <Modal title="랙 종류(전 법인 공용)" onClose={onClose} width={520}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <STable style={{ width: '100%', fontSize: 12 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+        <STable wrap style={{ width: '100%', fontSize: 12 }}>
           <thead><tr><th style={{ textAlign: 'left' }}>이름</th><th style={{ textAlign: 'right' }}>높이</th><th data-nosort="1" /></tr></thead>
           <tbody>{types.map((t) => (
-            <tr key={t.id}><td>{t.name}</td><td style={{ textAlign: 'right' }} data-sort={t.heightU}>{t.heightU}U</td>
-              <td style={{ textAlign: 'right' }}><button type="button" style={off(btn, busy)} disabled={busy} onClick={() => onRemove(t.id)}>지우기</button></td></tr>
+            <tr key={t.id}><td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{t.name}</td><td style={{ textAlign: 'right', whiteSpace: 'nowrap' }} data-sort={t.heightU}>{t.heightU}U</td>
+              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}><button type="button" style={off(btn, busy)} {...lockedButtonProps(busy, () => onRemove(t.id).then((ok) => { if (ok) nameRef.current?.focus?.(); }))}>지우기</button></td></tr>
           ))}</tbody>
         </STable>
         {!types.length ? <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>아직 랙 종류가 없습니다. 랙을 추가할 때 높이를 직접 넣어도 됩니다.</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '2 1 160px' }}><span style={lab}>이름</span><input style={sel} value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 스토리지 랙 40U" autoFocus /></label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '2 1 160px' }}><span style={lab}>이름</span><input ref={nameRef} style={sel} value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 스토리지 랙 40U" autoFocus /></label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 80px' }}><span style={lab}>높이(U)</span><input style={sel} inputMode="numeric" value={h} onChange={(e) => setH(e.target.value)} /></label>
-          <button type="button" style={off(btnPri, busy || !name.trim())} disabled={busy || !name.trim()} onClick={() => onAdd(name, h).then((ok) => { if (ok) setName(''); })}>{saving ? '추가 중…' : busy ? '앞 저장을 기다리는 중…' : '추가'}</button>
+          <button type="button" style={off(btnPri, busy || !name.trim())} {...lockedButtonProps(busy || !name.trim(), () => onAdd(name, h).then((ok) => { if (ok) setName(''); }))}>{saving ? '추가 중…' : busy ? '앞 저장을 기다리는 중…' : '추가'}</button>
         </div>
         {error ? <div role="alert" style={{ fontSize: 12, color: '#fecaca' }}>{error}</div> : null}
       </div>
@@ -524,7 +527,7 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
                         <>
                           <span style={{ fontSize: 12, flex: '1 1 260px' }}>{restoreConfirmText(corpName, selVid, !!detail.restore)}</span>
                           <button type="button" ref={cancelRef} style={off(btn, busy)} disabled={busy} onClick={() => { backToRestore.current = true; setConfirm(false); }}>취소</button>
-                          <button type="button" style={off({ ...btnPri, background: 'var(--red)', borderColor: 'var(--red)', color: '#ffffff' }, busy)} disabled={busy} onClick={restore}>{busy ? '되돌리는 중…' : '되돌리기 확인'}</button>
+                          <button type="button" style={off({ ...btnPri, background: 'var(--red)', borderColor: 'var(--red)', color: '#ffffff' }, busy)} {...lockedButtonProps(busy, restore)}>{busy ? '되돌리는 중…' : '되돌리기 확인'}</button>
                         </>
                       )}
                     </div>
@@ -802,7 +805,7 @@ export default function RackTool() {
   const acceptDemo = async (a) => {
     if (!a || busy) return;
     if (!window.confirm(demoAcceptConfirmText(a.name))) return;
-    const r = await run({ op: 'demo.accept', corpId: a.corpId }, { okText: `‘${a.name}’ 법인의 데모 표시를 지웠습니다 — 실제 자료로 받아들였습니다.`, closeModal: false, corpId: a.corpId });
+    const r = await run({ op: 'demo.accept', corpId: a.corpId }, { okText: demoAcceptDoneText(a.name), closeModal: false, corpId: a.corpId });
     if (r) await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);
   };
 
@@ -854,7 +857,7 @@ export default function RackTool() {
         <SearchBox value={q} onChange={setQ} placeholder="이름 · 모델 · 시리얼 · 호스트 이름 찾기" style={{ flex: '1 1 240px', minWidth: 200 }} />
         {/* 다시 불러오는 중 표시는 이 버튼의 글자로(폭 고정) — 랙 카드 안에 줄로 두면 끌어 놓을 때마다 랙 그림이 27px 내려갔다 올라왔다(5회차 점검 화면 2 · 실측) */}
         <button type="button" style={{ ...btn, minWidth: 112 }} aria-busy={loadingRoom && !!view} onClick={() => { loadTree(); loadRoom(roomId); }}>{loadingRoom && view ? '불러오는 중…' : '새로 고침'}</button>
-        {view && canCsv() ? <button type="button" style={off(btn, !!exporting)} disabled={!!exporting} title={exporting ? `‘${exporting.name}’ 내보내는 중` : undefined} onClick={exportXlsx}>{xlsxButtonText(exporting, view.room?.id)}</button> : null}
+        {view && canCsv() ? <button type="button" style={off(btn, !!exporting)} {...lockedButtonProps(!!exporting, exportXlsx)} title={exporting ? `‘${exporting.name}’ 내보내는 중` : undefined}>{xlsxButtonText(exporting, view.room?.id)}</button> : null}
         {corpId ? <button type="button" style={btn} onClick={() => setModal({ kind: 'versions' })}>판 기록</button> : null}
         {tree.canEditTypes ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'types' }); }}>랙 종류</button> : null}
         {tree.canEditTypes ? <button type="button" style={btn} onClick={() => setModal({ kind: 'census' })}>가림 집계</button> : null}
@@ -1064,7 +1067,7 @@ export default function RackTool() {
       {modal?.kind === 'types' ? (
         <TypesModal types={types} busy={busy} saving={busy && busyModal === modal} error={modalErr} onClose={closeModal}
           onAdd={async (name, heightU) => { const r = await run({ op: 'type.add', name, heightU }, { okText: '랙 종류를 추가했습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }}
-          onRemove={async (id) => { if (!window.confirm(`랙 종류 ‘${types.find((t) => t.id === id)?.name || ''}’ 을(를) 지울까요?`)) return; if (await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false })) await loadTree(); }} />
+          onRemove={async (id) => { if (!window.confirm(`랙 종류 ‘${types.find((t) => t.id === id)?.name || ''}’ 을(를) 지울까요?`)) return false; const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }} />
       ) : null}
     </div>
   );

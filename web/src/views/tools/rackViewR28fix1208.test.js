@@ -151,7 +151,7 @@ describe('R28W-1: 엑셀 내보내기 — 누른 때의 대상(데이터센터 �
     expect(body).not.toContain('view.room');   // 기다리는 사이 화면이 바뀌어도 누른 대상 그대로
     expect(body).toContain("catch (e) { say('err', xlsxFailNotice(job, downloadFailText(e))); }");
     expect(body).toContain('finally { setExporting(null); }');
-    expect(TOOL).toContain('disabled={!!exporting}');
+    expect(TOOL).toContain('{...lockedButtonProps(!!exporting, exportXlsx)}');   // 31회차 R31W-1: disabled 대신 초점이 남는 잠금(rackViewR31fix1208)
     expect(TOOL).toContain('{xlsxButtonText(exporting, view.room?.id)}');
     expect(TOOL).toContain('const [exporting, setExporting] = useState(null);');
   });

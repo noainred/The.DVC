@@ -205,10 +205,11 @@ export function cleanPlaceInput(body = {}, { partial = false } = {}) {
   }
   if (serialAddressLike(out.serial) || (out.extraSerials || []).some(serialAddressLike)) return { error: SERIAL_ADDR_ERR };
   if (!partial || has('note')) out.note = cleanText(b.note, LIMITS.note);
-  for (const [k, label] of [['ratedW', '정격 전력'], ['opW', '운전 전력'], ['weightKg', '무게']]) {
+  // 31회차 R31W-3(그 전부터): 조사를 이름마다 붙인다 — 받침 없는 '무게' 에 '은' 을 붙여 '무게은' 이 나갔다.
+  for (const [k, label] of [['ratedW', '정격 전력은'], ['opW', '운전 전력은'], ['weightKg', '무게는']]) {
     if (partial && !has(k)) continue;
     const v = nonNeg(b[k]);
-    if (v === undefined) return { error: `${label}은 0 이상의 수여야 합니다(비우면 ‘—’).` };
+    if (v === undefined) return { error: `${label} 0 이상의 수여야 합니다(비우면 ‘—’).` };
     out[k] = v;
   }
   if ((!partial || has('label') || has('serial')) && out.label === '' && out.serial === '' && !partial) {

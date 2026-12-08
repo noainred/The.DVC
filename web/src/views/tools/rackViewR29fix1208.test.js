@@ -151,7 +151,7 @@ describe('R29W-1: 판 목록 창 되돌리기 — 보이는 것으로', () => {
     expect(body).toContain("useEffect(() => { setMsg(''); }, [selVid]);");
     expect(body).toContain("try { const r = await fetchJson('/tools/rack/versions', { corp: corpId }); setList(r); setErr(null); return r; } catch (e) { setErr(e); return null; }");
     expect(body).not.toMatch(/postJson\('\/tools\/rack\/op', \{ op: 'version\.restore'/);   // 몸통을 창에 다시 쓰지 않는다
-    expect(TOOL).toMatch(/onClick=\{restore\}/);
+    expect(TOOL).toContain('{...lockedButtonProps(busy, restore)}');   // 31회차 R31W-1: 누름 무시 잠금으로(초점이 남게 — rackViewR31fix1208)
   });
 });
 

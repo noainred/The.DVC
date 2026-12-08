@@ -179,6 +179,18 @@ export function confirmFocusStep(confirm, back) {
   return null;
 }
 
+/**
+ * 누르는 동안 잠그는 단추의 속성(31회차 R31W-1 — 그 전부터 · A/B 재현): 누른 단추에 `disabled` 를 걸면 브라우저가 초점을 문서(body)로 떨어뜨려
+ *   키보드 사용자가 처음부터 다시 Tab 해야 했다(되돌리기 확인 · 저장 · 엑셀 받기 · 기록 정리). 잠금은 `aria-disabled` + 누름 무시로 — 초점은 그 단추에 남는다.
+ *   모양(흐림)은 부르는 쪽이 `off(...)` 로 따로 준다. 판 목록 단추 · '취소' 처럼 잠그는 동안 누를 일이 없는 단추는 `disabled` 그대로다(30회차가 고정).
+ * @param {boolean} locked
+ * @param {Function} onClick
+ * @returns {{ 'aria-disabled'?: true, onClick: Function | undefined }}
+ */
+export function lockedButtonProps(locked, onClick) {
+  return locked ? { 'aria-disabled': true, onClick: undefined } : { onClick };
+}
+
 export const U_PX = 16;          // 1U 높이(화면 px)
 export const KIND_LABEL = Object.freeze({ server: '서버', storage: '스토리지', network: '네트워크', san: 'SAN 스위치', other: '기타' });
 export const FACE_LABEL = Object.freeze({ full: '전체 깊이', front: '앞 반깊이', rear: '뒤(후면 전용)' });
@@ -505,7 +517,11 @@ export function demoNoticeOf(demoLeft, corps, corpId = '') {
 /** 안내 글만(`demoNoticeOf(...).text` — 없으면 ''). */
 export const demoLeftText = (demoLeft, corps, corpId = '') => demoNoticeOf(demoLeft, corps, corpId)?.text || '';
 /** '실제 자료로 받아들이기' 확인 글(순수). */
-export const demoAcceptConfirmText = (name) => `‘${name}’ 법인 원장의 데모(mock) 표시를 모두 지울까요? 원장 내용(이름 · 시리얼 · 배치)은 바뀌지 않고, 그 법인 자료는 실제 자료로 남습니다(실서비스 정리 대상에서도 빠집니다). 되돌릴 수 없습니다.`;
+//   31회차 R31W-4(그 전부터): 이름에 이미 '법인' 이 붙은 표시 이름(‘Ashburn 법인’)이면 ‘Ashburn 법인’ 법인 원장 처럼 겹쳤다 — 이름 뒤에 '법인' 을 덧붙이지 않는다(이름이 비면 '이 법인').
+const demoCorpRef = (name) => (String(name ?? '').trim() ? `‘${name}’` : '이 법인');
+export const demoAcceptConfirmText = (name) => `${demoCorpRef(name)} 원장의 데모(mock) 표시를 모두 지울까요? 원장 내용(이름 · 시리얼 · 배치)은 바뀌지 않고, 그 법인 자료는 실제 자료로 남습니다(실서비스 정리 대상에서도 빠집니다). 되돌릴 수 없습니다.`;
+/** '실제 자료로 받아들이기' 뒤 알림 글(순수 — 31회차 R31W-4: 이름을 두 번 · '법인' 을 겹쳐 쓰지 않는다). */
+export const demoAcceptDoneText = (name) => `${demoCorpRef(name)}의 데모 표시를 지웠습니다 — 실제 자료로 받아들였습니다.`;
 /**
  * 상세 칸 데모 장비 안내를 '고치는 법' 으로 쓸까(순수 — 20회차 R20W-3: 화면은 `view.canEdit`(낡은 화면이면 꺼짐)를, 위 안내 줄은 `corps[].writable` 을 봐
  * 같은 계정 · 같은 법인에 서로 다른 말을 했다). 그 장비의 법인 쓰기 권한 하나로 — 낡은 화면은 편집 잠금이 따로 밝힌다.

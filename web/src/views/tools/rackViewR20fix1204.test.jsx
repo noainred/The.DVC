@@ -51,7 +51,7 @@ describe('R20W-1 · R20W-6: 남은 데모 안내 — 법인마다 그 법인 권
   });
   it('확인 글은 법인 이름 · 원장 내용이 바뀌지 않음 · 정리 대상에서 빠짐 · 되돌릴 수 없음을 말한다', () => {
     const t = V.demoAcceptConfirmText('한국');
-    expect(t).toContain('‘한국’ 법인');
+    expect(t).toContain('‘한국’ 원장의');   // 31회차 R31W-4: 이름 뒤에 '법인' 을 덧붙이지 않는다(‘Ashburn 법인’ 법인 — rackViewR31fix1208)
     expect(t).toContain('원장 내용(이름 · 시리얼 · 배치)은 바뀌지 않고');
     expect(t).toContain('실서비스 정리 대상에서도 빠집니다');
     expect(t).toContain('되돌릴 수 없습니다');
@@ -61,7 +61,7 @@ describe('R20W-1 · R20W-6: 남은 데모 안내 — 법인마다 그 법인 권
     expect(TOOL).toContain('<DemoNoticeBar notice={demoNotice} busy={busy} onAccept={acceptDemo} />');
     expect(TOOL).toContain('if (!window.confirm(demoAcceptConfirmText(a.name))) return;');
     // 21회차 R21W-2(WM1 이 살아남았다): 옵션 전체 — 알림 대상 법인(corpId)이 빠지면 요청 중 다른 법인으로 옮겨도 그 화면에 성공 알림이 떴다
-    expect(TOOL).toContain("const r = await run({ op: 'demo.accept', corpId: a.corpId }, { okText: `‘${a.name}’ 법인의 데모 표시를 지웠습니다 — 실제 자료로 받아들였습니다.`, closeModal: false, corpId: a.corpId });");
+    expect(TOOL).toContain("const r = await run({ op: 'demo.accept', corpId: a.corpId }, { okText: demoAcceptDoneText(a.name), closeModal: false, corpId: a.corpId });");
     expect(TOOL).toContain('if (r) await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);');
   });
 });
