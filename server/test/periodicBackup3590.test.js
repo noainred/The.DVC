@@ -36,6 +36,12 @@ const RD = await import('../src/periodic/render.js');
 const { READERS } = await import('../src/periodic/readers/index.js');
 const { setPeriodicProvider } = await import('../src/periodic/providers.js');
 const { dayIndex, dayStartMs } = await import('../src/util/dayKey.js');
+// ⑪ 이 쓰는 실제 api — 시험 등록 사이에 최상위 await 를 두지 말 것(2026-12-08): 예전에는 ⑩ 과 ⑪ 사이에서 불렀다. 그 await 동안 먼저 등록한 시험(① ~ ⑩)이
+//   모두 끝나 있으면(--test-name-pattern 으로 거른 실행은 늘) 시험 실행기가 파일이 끝났다고 보고 맨 위 after(임시 폴더 지우기)를 먼저 돌려, ⑪ ~ ⑭ 가 지워진
+//   설정 폴더(vcenters.json 없음)에서 돌았다 — ⑭ 를 혼자 돌리면 늘 실패한 까닭. 전체 실행에서도 그 import 가 ① ~ ⑩ 보다 늦게 끝나면 같은 일이 생기는 자리였다
+//   (실측 3회 — ⑥ 도중에 끝났다). 한 번에 다 불러 두면 시험이 모두 등록된 뒤에 돈다.
+const { api } = await import('../src/routes/api.js');
+const pdb = await import('../src/periodic/db.js');
 
 const H = 3_600_000;
 const DAY = 86_400_000;
@@ -381,14 +387,20 @@ test('⑦ DB — 확정 · 짧은 끊김 채움 · 긴 끊김 확인 불가 · �
   assert.deepEqual(S.pendingOf([{ product: 'clone', vc: 'gone', first_day: D, sealed_to: D, active_at: T0 + DAY }], [], { d0: D, d1: D + 20, dueDay: D + 20 }).map((x) => x.day - D), [1, 2, 3, 4, 5, 6, 7, 8],
     '오래 안 보인 법인은 없어졌다고 본다(앞으로의 회차에 확인 불가로 남지 않는다)');
 
+  // 정리는 ⑦ 이 쓴 법인의 줄로 센다(2026-12-08 — 원장 전체 수로 세면 ⑦ 보다 먼저 돈 시험(⑦-2 · ⑭ …)이 뒤 날에 쓴 줄이 남아, 시험 순서를 바꾼 8가지가 모두 여기서 실패했다)
+  const MINE = ['v1', 'v2', 'b1', 'b2', 'b3', 'c9'];
+  const ledger = await pdb.getPeriodicDb();
+  const mine = (table) => ledger.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE vc IN (${MINE.map(() => '?').join(', ')})`).get(...MINE).n;
   const info0 = await S.backupLedgerInfo();
-  assert.ok(info0.obs > 0 && info0.days > 0);
+  const obs0 = mine('pr_bk_obs'); const days0 = mine('pr_bk_day');
+  assert.ok(obs0 > 0 && days0 > 0 && info0.obs >= obs0 && info0.days >= days0, `시험 전제: ⑦ 의 줄이 있다(${obs0} · ${days0} · ${JSON.stringify(info0)})`);
   await S.pruneBackup(400, T0 + (L.RAW_KEEP_DAYS + 7) * DAY);
   const info1 = await S.backupLedgerInfo();
-  assert.equal(info1.obs, 0, '관측 원본은 40일 뒤 지운다');
-  assert.equal(info1.days, info0.days);
+  assert.equal(mine('pr_bk_obs'), 0, '관측 원본은 40일 뒤 지운다');
+  assert.ok(info0.obs - info1.obs >= obs0, `원장 정보의 관측 수도 그만큼 준다(${info0.obs} → ${info1.obs})`);
+  assert.equal(mine('pr_bk_day'), days0, '날 결과는 보관 일수 안이면 남긴다');
   await S.pruneBackup(92, T0 + 100 * DAY);
-  assert.equal((await S.backupLedgerInfo()).days, 0);
+  assert.equal(mine('pr_bk_day'), 0, '날 결과는 보관 일수 뒤 지운다');
 });
 
 test('⑦-2 큰 첫 관측(조각 트랜잭션) · 복제 30회 보기(끊긴 동안 밀려난 마지막 결과)', async () => {
@@ -587,8 +599,6 @@ test('⑩ HTML · 메일 · 채널 — 절 번호 · 확정 없는 수 — · �
 
 /* ── ⑪ 실제 api ── */
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
-const { api } = await import('../src/routes/api.js');
-const pdb = await import('../src/periodic/db.js');
 async function call(urlPath, { user = { username: 'root', role: 'admin', scope: {} } } = {}) {
   const app = express();
   app.use(express.json());
@@ -777,10 +787,17 @@ test('⑭ 반증 2회차 재현 — 죽은 동안 대상 모름 · 3절 연속 �
   const gY = await S.ledgerFor({ p0: dY + 1, d0: dY + 1, d1: dY + 1, now: y0 + 3 * DAY });
   assert.equal(gY.dayRows.find((x) => x.vc === 'cseal')?.status, 'unknown', '확정 뒤에도 커서 출처가 남아 교대를 잡는다(반증 2회차 N7)');
 
-  // N12 — 실제 복제 출처 값(지금 담당 엣지 · 중앙)
-  const srcs = await SV._cloneSourcesForTest(Date.now());
-  assert.ok(srcs.some((x) => x.vc === 'vcS' && x.src === 'edge:edge-a'), '위임 잡의 출처는 지금 담당 엣지');
-  assert.ok(srcs.some((x) => x.vc === 'vcL' && x.src === 'local'));
+  // N12 — 실제 복제 출처 값(지금 담당 엣지 · 중앙). 잡은 여기서 만들고 끝나면 지운다 — 예전에는 ⑨-2 가 만든 잡에 기대 ⑭ 를 혼자 돌리면 늘 실패했다(2026-12-08) ·
+  //   다른 시험의 잡 수 · 판정을 바꾸지 않게 지운다(⑨-2 는 vcL · vcS 잡의 수와 상태를 센다)
+  const cstore = await import('../src/vmclone/store.js');
+  const n12 = ['vcS', 'vcL'].map((vcenterId) => cstore.saveJob({ vcenterId, vmId: `vm-n12-${vcenterId}`, vmName: 'n12', dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'daily', time: '01:00' } }));
+  try {
+    const srcs = (await SV._cloneSourcesForTest(Date.now())) || [];
+    const srcOf = (j) => srcs.filter((x) => x.key === `job:${j.id}` && !x.demo).map((x) => `${x.vc}:${x.src}`);
+    assert.deepEqual(srcOf(n12[0]), ['vcS:edge:edge-a'], '위임 잡의 출처는 지금 담당 엣지');
+    assert.deepEqual(srcOf(n12[1]), ['vcL:local']);
+  } finally { for (const j of n12) cstore.deleteJob(j.id); }
+  assert.ok(!cstore.listJobs().some((j) => n12.some((x) => x.id === j.id)), '만든 잡을 남기지 않는다');
 
   // N13 — 기록을 새로 시작한 시각(runsEpoch) 앞은 없다 — 완결 시작점
   const ev = L.bareosJobView({ vmId: 'e1', recentRuns: [{ jobid: 1, status: 'T', endedAt: T0 }], lastRun: { jobid: 1, status: 'T', endedAt: T0 }, runsEpoch: T0 - H });
@@ -812,13 +829,6 @@ test('⑭ 반증 2회차 재현 — 죽은 동안 대상 모름 · 3절 연속 �
     + "INSERT INTO pr_bk_seen(product, vc, day, max_gap) VALUES ('bareos', 'a', 1, 600000);"
     + 'CREATE TABLE pr_bk_cursor (product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, PRIMARY KEY (product, vc));');
   od2.close();
-  const { spawn } = await import('node:child_process');
-  const openOne = () => new Promise((resolve) => {
-    const ch = spawn(process.execPath, ['--experimental-sqlite', '--no-warnings', '-e',
-      `import(${JSON.stringify(dbMod)}).then(async (m) => { const db = await m.getPeriodicDb(); console.log(JSON.stringify({ ok: !!db, err: m.periodicDbError(), lossy: db ? db.prepare("SELECT lossy FROM pr_bk_seen WHERE vc = 'a'").get()?.lossy : null })); process.exit(0); })`],
-    { env: { ...process.env, CONFIG_DIR: old2 } });
-    let o = ''; ch.stdout.on('data', (d) => { o += d; }); ch.on('close', () => resolve(o.trim().split('\n').pop()));
-  });
   // 경합을 결정적으로 — 칸이 없다고 읽은 뒤 ALTER 가 'duplicate column'(다른 프로세스가 먼저 더함)이면 던지지 않는다(반증 3회차 N1)
   const { addBackupColumns } = await import('../src/periodic/db.js');
   const someCol = () => ({ all: () => [{ name: 'product' }] });   // 표는 있고 더할 칸은 없다(표가 없으면 칸 더하기는 건너뛴다 — 반증 18회차)
@@ -826,8 +836,50 @@ test('⑭ 반증 2회차 재현 — 죽은 동안 대상 모름 · 3절 연속 �
   assert.doesNotThrow(() => addBackupColumns(fake), '경합에서 진 쪽도 연다');
   const bad = { prepare: someCol, exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('disk I/O error'); } };
   assert.throws(() => addBackupColumns(bad), /disk I\/O/, '다른 오류는 숨기지 않는다');
-  const both = (await Promise.all([openOne(), openOne()])).map((x) => JSON.parse(x));
+  // '같은 순간' 도 결정적으로(2026-12-08 — 예전에는 두 자식을 그냥 함께 띄웠다. 모듈을 부르는 시간이 어긋나 두 첫 열기가 중앙값 13ms(병렬 실행 중 50ms 넘게) 벌어져,
+  //   util/sqliteOpen.js applyStdPragmas 의 WAL 전환 경합을 고치기 전 판을 이 시험은 로컬 40회 중 0회 · 떼어 낸 재현은 100회 중 1회만 잡았고 CI 에서 간헐 실패
+  //   (v3.76.1 · v3.78.0 릴리스 실행 등 4건)로만 드러났다): 이 프로세스가 옛 파일(롤백 저널)의 쓰기 예약 잠금(BEGIN IMMEDIATE)을 쥔 채 두 자식을 같은 신호로
+  //   열기에 들여보내고, 둘 다 들어간 것을 본 뒤 HOLD_MS 를 더 쥐었다 놓는다. 쥔 동안의 journal_mode=WAL 은 busy 처리기 없이 곧바로 SQLITE_BUSY(교착 회피 —
+  //   그 경합에서 진 쪽이 받던 것)라 고치기 전 판은 둘 다 못 열고(변이 10/10), 고친 판은 잠금을 기다리다 놓는 순간 둘이 함께 깨어나 전환 · 칸 더하기를 한다
+  //   (계측 40회 — 쥔 동안 둘 다 BUSY 40/40 · 놓은 뒤 서로의 전환에 부딪힘 8/40).
+  const { spawn } = await import('node:child_process');
+  const HOLD_MS = 300;
+  const child = () => {
+    const ch = spawn(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e',
+      `const m = await import(${JSON.stringify(dbMod)});
+       process.stdout.write('R\\n');
+       await new Promise((r) => process.stdin.once('data', r));
+       const t0 = performance.now(); process.stdout.write('C\\n');
+       const db = await m.getPeriodicDb();
+       console.log(JSON.stringify({ ok: !!db, err: m.periodicDbError(), lossy: db ? db.prepare("SELECT lossy FROM pr_bk_seen WHERE vc = 'a'").get()?.lossy : null, ms: Math.round(performance.now() - t0) }));
+       process.exit(0);`],
+    { env: { ...process.env, CONFIG_DIR: old2 }, timeout: 30_000 });
+    let o = ''; let e = ''; let closed = false;
+    const done = new Promise((resolve) => ch.on('close', (code, sig) => { closed = true; resolve({ code, sig, line: o.trim().split('\n').pop(), stderr: e.trim().slice(-300) }); }));
+    ch.stdout.on('data', (d) => { o += d; }); ch.stderr.on('data', (d) => { e += d; });
+    // 그 줄이 왔거나 자식이 끝났으면(끝난 까닭은 done 이 싣는다 — 기다림이 걸려 있지 않게)
+    const until = (tag) => new Promise((r) => { const f = () => { if (closed || o.split('\n').includes(tag)) { ch.stdout.off('data', f); r(); } }; ch.stdout.on('data', f); ch.once('close', f); f(); });
+    return { ch, done, until };
+  };
+  const holder = new DatabaseSync(path.join(old2, 'periodic.db'));
+  holder.exec('BEGIN IMMEDIATE');
+  const kids = [child(), child()];
+  try {
+    await Promise.all(kids.map((k) => k.until('R')));   // 둘 다 모듈을 불렀다
+    for (const k of kids) k.ch.stdin.write('G\n');        // 같은 신호로 열기 시작
+    await Promise.all(kids.map((k) => k.until('C')));   // 둘 다 열기에 들어갔다
+    await new Promise((r) => setTimeout(r, HOLD_MS));
+  } catch (err) {
+    for (const k of kids) k.ch.kill();
+    throw err;
+  } finally {
+    try { holder.exec('ROLLBACK'); } catch { /* 이미 끝남 */ }
+    holder.close();
+  }
+  const both = (await Promise.all(kids.map((k) => k.done))).map((x) => { try { return JSON.parse(x.line); } catch { return { ok: false, exit: x }; } });
   assert.ok(both.every((x) => x.ok), `같은 순간 처음 열어도 둘 다 연다: ${JSON.stringify(both)}`);
+  // 시험 전제 — 둘 다 잠금을 쥔 동안 열기에 들어가 놓을 때까지 기다렸다(놓는 것은 둘의 'C' 를 본 뒤 HOLD_MS 뒤라 고친 판은 그보다 일찍 열 수 없다 · 타이머 오차 50ms)
+  assert.ok(both.every((x) => x.ms >= HOLD_MS - 50), `시험 전제: 둘 다 잠금을 쥔 동안 들어가 기다렸다: ${JSON.stringify(both)}`);
   assert.ok(both.some((x) => x.lossy === 1), `옛 줄은 잃은 틈으로: ${JSON.stringify(both)}`);
 });
 
