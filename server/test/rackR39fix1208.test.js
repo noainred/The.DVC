@@ -50,7 +50,8 @@ test('urlHostStem — URL 이 읽는 이름 · ASCII 평문은 계산하지 않�
     ['https://root@[2001:DB8::7]:443/', '2001:db8::7'],   // 대괄호를 뗀다(다른 변형과 같은 꼴)
   ];
   for (const [h, want] of cases) assert.equal(AM.urlHostStem(h), want, h);
-  for (const h of ['https://STOR01.Corp:8080/', 'idrac-a1.mgmt.example.', '10.0.0.5', '[2001:db8::1]:443', '']) assert.equal(AM.urlHostStem(h), '', `ASCII 평문은 계산하지 않는다: ${h}`);
+  // 40회차: 대괄호 IPv6 는 평문 꼴이 아니라 URL 로 읽는다(이름이 몸과 같으면 변형 목록은 그대로 — `rackR40fix1208`)
+  for (const h of ['https://STOR01.Corp:8080/', 'idrac-a1.mgmt.example.', '10.0.0.5', '']) assert.equal(AM.urlHostStem(h), '', `ASCII 평문은 계산하지 않는다: ${h}`);
   for (const h of ['bad host。x', 'x%zz', 'a@b@', null, undefined, 42]) assert.equal(AM.urlHostStem(h), '', `URL 로 읽히지 않으면 빈 글: ${h}`);
   assert.equal(AM.urlHostStem('https://idrac-j2。mgmt。example'), 'idrac-j2.mgmt.example', '두 번째(기억한 값)도 같다');
 });
