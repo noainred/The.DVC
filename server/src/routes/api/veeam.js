@@ -2,7 +2,7 @@
 // 조회 전용·로그인 사용자(트리를 볼 수 있는 계정이면 배지도 본다 — 어떤 VM 이 백업 대상인지·작업 이름뿐, 계정 없음 · 오류 원문(주소)은 관리자만).
 // scope: id 를 직접 받는 단건 라우트라 범위 밖 vCenter 는 404(존재 은닉 — server/CLAUDE.md). 체크박스를 켰을 때만 60초 폴링한다.
 import { setPeriodicProvider, SYSTEM_REQ } from '../../periodic/providers.js';   // v3.32 정기 점검 보고 공급자
-import { bareosJobView } from '../../periodic/backupLedger.js';   // v3.59 백업 적재 — Bareos 관측용 잡(순수)
+import { bareosJobView, ownVmsByVc } from '../../periodic/backupLedger.js';   // v3.59 백업 적재 — Bareos 관측용 잡(순수)
 import { store } from '../../store.js';
 import { scopedVcenterIds, writeScopedVcenterIds } from '../../auth/scope.js';
 import { serversForVcenter, registryLoadError, listServers } from '../../veeam/registry.js';
@@ -724,6 +724,7 @@ async function vcBackup(vc, vms, req, { initial = false, scope = null, snapEvent
   //   /veeam/backup-counts(v2.758)와 같은 규칙. ⚠ 판정은 vCenter **전체** 목록(vms)으로 — 전원·제외로 거른 목록(sv.vms)이 비었다고('꺼진 VM 0대') 모름이 아니다.
   const noInventory = initial || !vms.length;
   let vcnt = null; let match = null; let views = []; let runningStale = false;
+  let demoVeeam = false;   // 데모 Veeam 결과(demoVeeamMatch)를 썼다 — 정기 보고 적재의 출처 표지(반증 5회차)
   if (registryBroken()) {
     vcnt = { src: 'veeam', n: null, reason: 'registry-unreadable' };
   } else if (linked) {
@@ -740,6 +741,7 @@ async function vcBackup(vc, vms, req, { initial = false, scope = null, snapEvent
     match = demoVeeamMatch(vc.id, vms);
     views = [DEMO_SERVER_VIEW()];
     vcnt = veeamCount({ views, byVm: match.byVm, vmTotal: vms.length });
+    demoVeeam = true;
   }
   const isLinked = linked || (isMockMode() && !!match) || registryBroken();
   // ⚠ v2.780: 매칭·스냅샷 요약은 늘 vCenter **전체** VM 으로 — cachedSnapEvents 는 vCenter 별 캐시라 부분 목록으로 부르면 다른 화면의 값이 바뀐다.
@@ -752,7 +754,7 @@ async function vcBackup(vc, vms, req, { initial = false, scope = null, snapEvent
   // v2.784: 사람이 정한 표시의 수 — 같은 범위(전원·제외) 목록. 연동 없는 vCenter 는 Veeam '없음' 확정이라 백업 필요 표시가 모두 미백업이다.
   // v2.785(GR R-B2): 표시 파일을 못 읽었으면 수는 0 이 아니라 모름(null) — 화면 '—' · CSV 빈칸 · 합계는 backupTotals 가 따로 센다.
   row.marks = marksUnreadable() ? null : markCounts(sv.vms, getMarks(), match?.byVm || null, { veeamKnown: row.veeam != null || !isLinked, absentKnown: !row.veeamAbsentUnknown });
-  return { row, match, ev, vcnt, sc, views, linked: isLinked, scopedVms: sv.vms };
+  return { row, match, ev, vcnt, sc, views, linked: isLinked, scopedVms: sv.vms, ...(demoVeeam ? { demoVeeam: true } : {}) };
 }
 
 /** ?power=all|on|off & excl=1|0(기본 1 — 템플릿·vCLS 제외). 모르는 값은 기본. */
@@ -1323,10 +1325,11 @@ const EM_DETAIL_TTL_MS = 5 * 60_000;
  */
 async function backupObserveData(snap) {
   if (snap?.initial === true || !(Array.isArray(snap?.vms) && snap.vms.length)) return { notReady: true, reason: '인벤토리 첫 수집이 끝나지 않았습니다(재시작 직후)' };
-  const vmsBy = new Map();
-  for (const vm of snap.vms) { const a = vmsBy.get(vm.vcenterId); if (a) a.push(vm); else vmsBy.set(vm.vcenterId, [vm]); }
+  const vmsBy = ownVmsByVc(snap.vms, (snap.vcenters || []).map((v) => v?.id));   // 반증 18 · 19회차 E1 · E1' — 그 vCenter 네임스페이스의 VM 만(최장 프리픽스 — 다른 법인 id 로 온 VM 을 싣지 않는다)
   const maybeYield = createYielder(15);
   const now = Date.now(); const marks = getMarks(); const unreadable = marksUnreadable();
+  const snapMock = snap?.source === 'mock';   // 이 스냅샷이 목 인벤토리(데모 모드) — 모드가 막 바뀌었어도 이 자료의 출처는 스냅샷이 말한다
+  let bareosDemo = false; try { bareosDemo = bareosIsDemoActive() === true; } catch { bareosDemo = false; }
   const vcs = [];
   for (const vc of snap.vcenters || []) {
     if (!vc || vc.status === 'disabled') continue;
@@ -1336,6 +1339,8 @@ async function backupObserveData(snap) {
     const msgOf = taskMsgOf(b.match?.byVm, true);
     const veeam = {
       state: b.row.veeamState, at: Number.isFinite(b.vcnt?.basisTs) ? b.vcnt.basisTs : null,
+      // 출처 표지(반증 5회차 — 원장 파일을 가른다): 데모 Veeam 결과 · 목 인벤토리(데모 모드 스냅샷 — 실제 B&R 결과라도 짝이 가짜) · auto 모드가 목으로 채운 vCenter
+      ...(b.demoVeeam === true || snapMock || vc.mock === true ? { demo: true } : {}),
       vms: vr.vms.filter((r) => r.v).map((r) => {
         const m = /^(fail|warn)/i.test(String(r.v.lr || '')) ? msgOf(r) : '';
         return { id: r.id, name: r.name, lr: r.v.lr || '', lrt: r.v.lrt ?? null, lrs: r.v.lrs ?? null, lb: r.v.lb ?? null, msg: m, msgPub: m ? publicTaskMessage(m, { vmName: r.name }) : '' };
@@ -1345,6 +1350,7 @@ async function backupObserveData(snap) {
     const setUnread = bareosSettingsUnreadable();   // 6회차 S6-1: 못 읽으면 매핑 모름(null) — 'unset'(미설정)으로 단정하지 않는다
     const bmsg = vr.ledger ? new Map(bareosRows(vr.ledger, null, { id: vc.id, name: vc.name || vc.id }, 0).map((x) => [String(x.jobid), x.msg])) : new Map();
     const bareos = {
+      ...(bareosDemo ? { demo: true } : {}),   // 데모 Director(설정에 Director 가 없는 데모 모드) — 범위의 출처 표지 · 잡마다 표지는 bareosJobView
       mapped: setUnread ? null : !!dir && dir.state !== 'unset', state: setUnread ? 'unreadable' : dir?.state || 'unset', resultsKnown: !setUnread && !!dir?.resultsKnown && !!vr.ledger, partial: !!dir?.partial, at: dir?.at ?? null,
       // v3.59 관측용 잡 — 판정 · 중복 제거 · 완결 근거는 backupLedger.bareosJobView 하나(시험이 실제 보기 모양으로 부른다)
       jobs: vr.ledger ? [...vr.ledger.values()].filter((j) => !j.demo || bareosIsDemoActive()).map((j) => bareosJobView(j, (id) => bmsg.get(String(id)))) : [],

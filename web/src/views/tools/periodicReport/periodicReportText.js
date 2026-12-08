@@ -22,6 +22,14 @@ export function numText(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n.toLocaleString('ko-KR') : '—';
 }
+/**
+ * 3절 '지금 실패 상태' 타일 아래 글(요약 s 의 failNow · nowPartial — 서버 backupSummary 가 낸 값).
+ *   반증 11회차: 모든 법인을 뺐으면 합은 모름(null)이고 그 까닭을 밝힌다 — 메일 · 채널 · HTML 과 같은 뜻. 반증 12회차: '다 읽지 못함'(일부를 읽은 법인에 '모두 못 읽음' 은 틀린 말).
+ */
+export function failNowSub(s) {
+  if (s?.failNow == null) return s?.nowPartial ? `법인 ${numText(s.nowPartial)}곳은 지금 결과를 다 읽지 못했습니다` : '지금 결과를 읽지 못했습니다';
+  return s.nowPartial ? `법인 ${numText(s.nowPartial)}곳은 지금 결과를 다 읽지 못해 뺐습니다` : '보고서를 만든 시각의 마지막 결과';
+}
 /** epoch → 'MM-DD HH:MM'(포탈 시각 — 기본 KST). 못 읽으면 '—'. */
 export function kstText(ms, { offsetMin = 540, withYear = false } = {}) {
   const n = Number(ms);
@@ -115,8 +123,28 @@ export function prevMode(s) {
   return s.cmp.pairs === s.cmp.of ? 'all' : 'some';
 }
 export const prevComparable = (s) => prevMode(s) === 'all';
-/** 대상 · 실행 없음 — 대상 목록을 모르는 날(tu)이 있으면 '≥ n'(아는 날의 합 — 적어도). 알았음 줄이 없으면 '—'. */
-export const bkAtLeast = (c, v) => (c && Number(c.kd) > 0 && Number(c.tu || 0) < Number(c.kd) ? `${Number(c.tu) > 0 ? '≥ ' : ''}${numText(v)}` : '—');   // 모든 알았음 줄이 대상을 모르면 '—'(서버 render.js kt 와 같다)
+/** 'none'(견줄 쌍이 없음)의 원인 — 서버 backupLedger.js prevNoneCause 와 같은 글(메일 · HTML · 화면이 같은 말 — 반증 4회차 N4 · 시험 대조). */
+export function prevNoneCause(s) {
+  const sealed = Number(s?.prev?.sealed) || 0; const days = Number(s?.prev?.days) || 0;
+  if (!sealed) return '앞 기간 적재 없음(적재 전이거나 보관 기간 밖)';
+  if (sealed < days) return `앞 기간은 ${sealed} / ${days}일만 적재됨(나머지는 적재 전이거나 보관 기간 밖)`;
+  const w = s?.cmp?.why;   // 실제로 있는 원인만(반증 5회차 F6 — 서버 backupSummary cmp.why)
+  const why = [];
+  if (Number(w?.curGap) > 0) why.push('이번 기간에 확정 줄이 없는 날이 있음');
+  if (Number(w?.prevGap) > 0) why.push('앞 기간에 확정 줄이 없는 날이 있음');
+  if (Number(w?.unk) > 0) why.push('확인 불가 · 확정 대기인 날이 있음');
+  return `두 기간 모든 날을 안 법인 · 백업이 없음${why.length ? `(${why.join(' · ')})` : ''}`;
+}
+/** 대상 · 실행 없음의 하한 — 서버 backupLedger.js lowerBound 와 같은 판정({v, atLeast} · 모르면 null). */
+function lowerBound(c, v) {
+  const kd = Number(c?.kd) || 0; const tu = Number(c?.tu) || 0;
+  if (!(kd > 0) || tu >= kd) return null;
+  return { v: Number(v) || 0, atLeast: tu > 0 };
+}
+/** 대상 · 실행 없음 — 대상 목록을 모르는 날(tu)이 있으면 '≥ n'(적어도). 알았음 줄이 없거나 모든 알았음 줄이 대상을 모르면 '—'(서버 render.js kt 와 같다). */
+export const bkAtLeast = (c, v) => { const b = lowerBound(c, v); return b ? `${b.atLeast ? '≥ ' : ''}${numText(b.v)}` : '—'; };
+/** 그 칸의 정렬 값 — '—' 칸은 null(늘 뒤로 · 반증 4회차 N3: 예전엔 0 으로 정렬됐다). */
+export const bkAtLeastSort = (c, v) => (lowerBound(c, v) ? Number(v) || 0 : null);
 /** 백업 항목들(run.items)에서 법인(vc) 하나의 가장 나쁜 판정 — 항목이 없거나 그 법인 행이 없으면 null. */
 export function backupCorpStatus(items, vc, products = BK_PRODUCTS) {
   const rank = { ok: 0, unknown: 1, warn: 2, crit: 3 };
