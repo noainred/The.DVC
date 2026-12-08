@@ -14,12 +14,21 @@
 import { getPeriodicDb, getDemoLedgerDb, demoLedgerAbsent, LEGACY_SPLIT_KEY, demoLedgerGen, quarantineDemoLedger, isSqliteCorruptError } from './db.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { createYielder, yieldTurn } from '../util/timeSlice.js';
-import { dayIndex, dayStartMs } from '../util/dayKey.js';
+import { dayIndex, dayStartMs, DAY_MS, DAY_OFFSET_MAX_MIN } from '../util/dayKey.js';
 import { coverSegments, sealStatus, sealCounts, refillable, failStreak, SEAL_LAG_MS, REFILL_DAYS, RAW_KEEP_DAYS, PRODUCTS } from './backupLedger.js';
 
 const DAY = 86_400_000;
 const dayOf = (t) => dayIndex(t);
 const dayStartOf = (d) => dayStartMs(d);
+/**
+ * 날 칸이 day 인 줄의 끝난 시각이 있을 수 있는 범위 [시작, 끝) — 그 줄을 쓴 판의 시간대 설정과 무관하다(반증 23회차).
+ *   날 칸은 dayIndex(끝난 시각, 그때의 오프셋)이고(첫 판 v3.58 부터 3.86 · 지금 판까지 같은 코어) 오프셋은 ±DAY_OFFSET_MAX_MIN 안이라
+ *   [day × 하루 − 14시간, (day + 1) × 하루 + 14시간) 밖의 줄은 그 날일 수 없다(52시간). '지금 설정의 앞뒤 하루' 는 설정 차이가 24시간을 넘으면(+14 ↔ −11 등) 빠뜨린다.
+ */
+export function dayRowSpan(day) {
+  const pad = DAY_OFFSET_MAX_MIN * 60_000;
+  return [day * DAY_MS - pad, (day + 1) * DAY_MS + pad];
+}
 const jsonOr = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const TARGETS_MAX = 20_000;
 /** 관측 줄을 한 트랜잭션에 넣는 상한 — 첫 관측(수만 줄)이 이벤트 루프를 수백 ms 막지 않게(성능 축 P4). */
@@ -49,22 +58,24 @@ const _targetsSig = new Map();
 const sigKey = (demo, product, vc, day) => `${demo ? 'd' : 'r'}|${product}|${vc}|${day}`;
 
 /**
- * 옛 판(3.86) 줄(kv 없음) 조회(반증 18회차 F1) — 같은 실행(옛 키 · 끝난 시각)이 있는가 · 그날 그 법인의 옛 키 줄 VM 키 묶음.
- *   obsAt 은 기본 키(product, vm, ended_at) 같음 셋(한 줄). oldKeysOnDay 는 (백업, 법인, 날) 색인(pr_bk_obs_pvd — v3.59 부터 있다)으로 **그날 그 법인 줄만** 읽는다
- *   — 기록 한 번 안에서 (백업, 법인, 날)마다 한 번만 부른다(oldTraceOf memo). 읽는 양은 확정의 obsOfDay 와 같은 상한이고 옛 키 분포와 무관하다.
- *   `INDEXED BY` 로 색인을 강제하지 않는다(반증 22회차 P22-1): 강제하면 그 색인이 없는 원장에서 문장 준비가 'no such index' 로 던져 백업 기록 전부(보통 법인 포함) ·
- *   확정 · 3절 조회가 멈췄다. 대신 겹침 없애기를 `DISTINCT +vm` 으로 쓴다 — 그냥 `DISTINCT vm` 이면 통계가 없는 원장에서 계획기가 vm 순서를 얻으려고 기본 키
- *   (product, vm)를 골라 **그 백업의 줄 전부**를 훑는다(강제를 뺀 시험 원장 실측: `USING INDEX sqlite_autoindex_pr_bk_obs_1 (product=?)`). 단항 + 는 열이 아닌 식이라
- *   색인 순서가 겹침 없애기에 쓰이지 않아, 같음 조건 셋이 모두 맞는 pvd 를 고른다(통계가 있어도 없어도 — 시험이 EXPLAIN 으로 본다). DISTINCT 를 빼고 Set 으로 없애면 하루
- *   여러 번 도는 잡에서 줄이 그만큼 JS 로 와 느리다(VM 5,850 × 하루 24번인 지난날 하나 약 160ms 대 65ms — 22회차 실측). 색인이 없으면 느려질 뿐 돈다.
- *   지난 세 판의 실패(모두 반증 재현): 18회차 판은 관측마다 (product, vc, day) 색인으로 그날 줄을 훑었고(19회차 P1 — VM 수의 제곱), 19회차 판은 `+vc` · `+day` 로
- *   기본 키 앞부분(product, vm)을 쓰게 했는데 3.86 이 VM id 를 128자에서 잘라 VM 여럿이 옛 키 하나를 나눠 쓰는 법인에서 새 실행마다 그 키의 줄 전체를 훑었고
- *   (20회차 P20-1 — VM 5,850 · 이력 7일 69.6초), 20회차 판은 옛 줄 전용 부분 색인을 periodic.db 열기 때 만들게 해 빈 자리가 모자라거나 표 쪽 하나가 손상된 원장에서
- *   periodic.db 전체가 열리지 않았다(21회차 P21-1 · P21-2). 업그레이드 판정용 조회를 위해 스키마 객체를 더하지 말 것(docs/rules/perf-db.md).
+ * 옛 판(3.86) 줄(kv 없음) 조회(반증 18회차 F1) — 같은 실행(옛 키 · 끝난 시각)이 있는가 · 그날 그 법인에 그 옛 키의 옛 줄이 있는가.
+ *   둘 다 **기본 키 색인으로만** 찾는다. obsAt 은 기본 키(product, vm, ended_at) 같음 셋(한 줄). oldRowOfKey 는 기본 키 앞부분(product, vm=옛 키) + 끝난 시각 범위
+ *   (dayRowSpan — 그 날 칸을 가질 수 있는 52시간 · 옛 판의 시간대 설정과 무관)로 찾고 날 · 법인 · 표지를 거른다(LIMIT 1). 옛 키마다 기록 한 번 안에서 한 번만 묻는다(oldTraceOnDay memo).
+ *   `INDEXED BY sqlite_autoindex_pr_bk_obs_1` — 기본 키 자동 색인은 SQLite 가 지우기를 거부하므로 '그 색인이 없는 원장' 이 없고(22회차 P22-1 의 뿌리가 없다),
+ *   통계(sqlite_stat1)가 무엇을 말하든 계획이 같다. 강제하지 않으면 작은 원장에서 만든 낡은 통계('표에 1줄')로 계획기가 표 전체를 훑었다(23회차 P23-1 — 유일 키가 아닌 조회는 다 그렇다).
+ *   읽는 양은 그 옛 키의 52시간 줄이 상한이다 — VM 여럿이 옛 키 하나를 나눠 쓰는 법인(3.86 이 VM id 를 128자에서 자름)도 그 키 한 번이다.
+ *   옛 줄이 없던 옛 키는 **연결(원장)마다 기록을 넘어** 기억한다(rememberMiss) — 이 판은 옛 줄(kv 없음)을 쓰지 않고 정리 · 가르기는 지우기만 하므로 없던 것은 계속 없다.
+ *   예외는 옛 기록 가르기가 데모 원장에 옛 줄을 넣는 것 하나라 그때 데모 원장의 기억을 지운다(splitLegacyDemo → forgetLegacyMiss). 다시 열기 · 재기동은 새 연결이라 새로 시작한다.
+ *   그래서 새 실행 없는 관측(10분마다 · 옛 키 법인은 VM 수만큼 옛 키)은 그날 처음 한 번만 찾는다(23회차 실측: 기억하지 않으면 VM 5,850 법인에서 관측마다 23~55ms —
+ *   22회차 판 8~33ms보다 느렸다). 찾은 키는 기억하지 않는다(부르는 쪽이 그날을 섞인 날로 적고 그 기록에서 다시 묻지 않는다 · 다음 기록은 다시 찾아 다시 적는다).
+ *   지난 판의 실패(모두 반증 재현 — docs/rules/perf-db.md): 18회차 판은 관측마다 (product, vc, day) 색인으로 그날 줄을 훑었고(19회차 P1 — VM 수의 제곱),
+ *   19회차 판은 `+vc` · `+day` 로 기본 키 앞부분만 써 공유 옛 키의 이력 전체를 새 실행마다 훑었고(20회차 P20-1 — VM 5,850 · 이력 7일 69.6초 · 끝난 시각 범위가 없었다),
+ *   20회차 판은 옛 줄 전용 부분 색인을 열기 때 만들어 periodic.db 전체가 닫혔고(21회차 P21-1 · P21-2), 21회차 판은 (product, vc, day) 색인을 `INDEXED BY` 로 강제해 그 색인이
+ *   없으면 기록 · 확정이 멈췄고(22회차 P22-1), 22회차 판은 강제를 빼 낡은 통계에서 표 전체를 훑었다(23회차 P23-1). 업그레이드 판정용으로 스키마 객체를 더하지 말 것.
  */
 export const LEGACY_LOOKUP_SQL = Object.freeze({
   obsAt: 'SELECT vc FROM pr_bk_obs WHERE product = ? AND vm = ? AND ended_at = ? AND kv IS NULL',
-  oldKeysOnDay: 'SELECT DISTINCT +vm AS vm FROM pr_bk_obs WHERE product = ? AND vc = ? AND day = ? AND kv IS NULL',
+  oldRowOfKey: 'SELECT 1 AS hit FROM pr_bk_obs INDEXED BY sqlite_autoindex_pr_bk_obs_1 WHERE product = ? AND vm = ? AND ended_at >= ? AND ended_at < ? AND day = ? AND vc = ? AND kv IS NULL LIMIT 1',
 });
 
 function stmts(db) {
@@ -88,7 +99,7 @@ function stmts(db) {
     obsOfDay: db.prepare('SELECT vm, ended_at, state, name, reason, reason_pub FROM pr_bk_obs WHERE product = ? AND vc = ? AND day = ?'),
     getDay: db.prepare('SELECT status, sealed_at FROM pr_bk_day WHERE day = ? AND product = ? AND vc = ?'),
     obsAt: db.prepare(LEGACY_LOOKUP_SQL.obsAt),
-    oldKeysOnDay: db.prepare(LEGACY_LOOKUP_SQL.oldKeysOnDay),
+    oldRowOfKey: db.prepare(LEGACY_LOOKUP_SQL.oldRowOfKey),
     putDay: db.prepare(`INSERT INTO pr_bk_day(day, product, vc, status, targets, ended, ok, warn, fail, norun, sealed_at, late) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(day, product, vc) DO UPDATE SET status = excluded.status, targets = excluded.targets, ended = excluded.ended, ok = excluded.ok, warn = excluded.warn,
         fail = excluded.fail, norun = excluded.norun, sealed_at = excluded.sealed_at, late = excluded.late`),
@@ -107,6 +118,7 @@ function stmts(db) {
     countObs: db.prepare('SELECT COUNT(*) AS n FROM pr_bk_obs'),
     countDay: db.prepare('SELECT COUNT(*) AS n FROM pr_bk_day'),
   };
+  st.legacyMiss = { byDay: new Map(), n: 0 };   // 옛 줄이 없던 옛 키 — 이 연결(원장)에서 기록을 넘어 기억한다(oldTraceOnDay · rememberMiss)
   _stOf.set(db, st);
   return st;
 }
@@ -125,28 +137,49 @@ function tx(db, fn) {
  */
 const oldKeysOf = (o) => (typeof o?.old === 'string' && o.old && o.old !== o.vm ? [o.old] : []);
 /**
- * 그날 그 법인 · 백업의 옛 판 흔적 — 옛 판이 쓴 관측 줄의 VM 키 묶음(keys) · 옛 판이 쓴 대상 목록(targets — 없으면 null). 새 판 줄(kv · tkv = 1)은 보지 않는다.
- *   memo: 한 번의 기록(recordCapture) 안에서 (백업, 법인, 날)마다 **한 번만** 읽는다(반증 19회차 P1 · 21회차 — 관측마다 읽으면 VM 수의 제곱).
- *   기록 안에서 낡지 않는다: 이 판은 kv · tkv 없는 줄을 쓰지 않고(옛 키 묶음 불변), 대상 목록은 그 기록의 넣기가 끝난 뒤 관측 범위 경로에서만 쓰며 그 경로는 대상 목록을 보지 않는다.
- *   memo 키는 (백업, 법인, 날) 셋 다 — 하나라도 빼면 앞 법인 · 앞 날 · 다른 백업의 흔적(또는 '흔적 없음')이 뒤에 쓰여 섞인 날을 놓치거나 잘못 적는다
- *   (반증 20회차 변이 M6 · M8 · 22회차 V3). '옛 목록 없음'(null)도 기억한다 — 아니면 새 판 대상 목록이 있는 날(업그레이드 다음 날)에 관측마다 그 줄을 다시 읽는다(22회차 V6).
+ * 그날 그 법인 · 백업의 옛 판 흔적이 있는가 — 옛 판이 쓴 관측 줄(옛 키마다 기본 키로 찾는다) · 옛 판이 쓴 대상 목록(tkv 없음)의 옛 키. 새 판 줄(kv · tkv = 1)은 보지 않는다.
+ *   targets:false 면 관측 줄만 본다(관측 범위 경로 — 그 경로가 대상 목록을 새 키로 바꾼다 · memo 를 쓰지 않는다).
+ *   옛 줄이 없던 옛 키는 연결마다 기록을 넘어 기억한다(st.legacyMiss — 위 LEGACY_LOOKUP_SQL 설명). memo: 한 번의 기록(recordCapture) 안에서 (백업, 법인, 날)마다
+ *   옛 대상 목록(없음: 아직 · null 없음 · Set)을 **한 번만** 읽는다(대상 목록은 관측 범위 경로가 바꾸므로 기록을 넘어 기억하지 않는다)
+ *   (반증 19회차 P1 · 20회차 P20-1 — 공유 옛 키를 관측마다 찾으면 VM 수만큼 · 22회차 V6 — '옛 목록 없음' 도 기억하지 않으면 새 판 대상 목록이 있는 날 관측마다 그 줄을 다시 읽는다).
+ *   기록 안에서 낡지 않는다: 이 판의 기록은 kv · tkv 없는 줄을 쓰지 않고, 대상 목록은 그 기록의 넣기가 끝난 뒤 관측 범위 경로에서만 쓰며 그 경로는 대상 목록을 보지 않는다.
+ *   예외는 옛 기록 가르기(데모 원장에 옛 줄 · 옛 대상 목록을 옮겨 넣는다)뿐 — 옛 줄 기억은 그때 지우고(forgetLegacyMiss), 대상 목록 memo 는 기록 한 번뿐이라 데모 원장 기록이
+ *   트랜잭션 조각 사이에서 양보하는 동안 가르기가 끝나는 경우만 남는다(4,000줄 넘는 첫 관측 · 업그레이드 직후 한 번 — 그 기록의 그날 섞임을 놓칠 수 있다 · 19회차부터 같음 · 관찰).
+ *   memo 키는 (백업, 법인, 날) 셋 다 — 하나라도 빼면 앞 법인 · 앞 날 · 다른 백업의 흔적(또는 '흔적 없음')이 뒤에 쓰여 섞인 날을 놓치거나 잘못 적는다(20회차 M6 · M8 · 22회차 V3).
  */
-function oldTraceOf(st, memo, product, vc, day, { targets }) {
-  const mk = `${product}|${vc}|${day}`;
-  let tr = memo.get(mk);
-  if (!tr) { tr = { keys: new Set(st.oldKeysOnDay.all(product, vc, day).map((r) => r.vm)), targets: undefined }; memo.set(mk, tr); }
-  if (targets && tr.targets === undefined) {
-    const row = st.getSeen.get(product, vc, day);
-    const t = row && row.tkv == null ? jsonOr(row.targets, null) : null;
-    tr.targets = Array.isArray(t) ? new Set(t) : null;
-  }
-  return tr;
-}
-/** 그날 그 법인 · 백업에 옛 판 흔적(옛 키 관측 줄 · 옛 대상 목록의 옛 키)이 있는가 — targets:false 면 관측 줄만 본다(관측 범위 경로). */
 function oldTraceOnDay(st, memo, product, vc, day, olds, { targets = true } = {}) {
-  const tr = oldTraceOf(st, memo, product, vc, day, { targets });
-  if (olds.some((k) => tr.keys.has(k))) return true;
-  return targets && tr.targets != null && olds.some((k) => tr.targets.has(k));
+  const mk = `${product}|${vc}|${day}`;
+  const lm = st.legacyMiss;
+  let span;
+  for (const k of olds) {
+    if (lm.byDay.get(mk)?.has(k)) continue;
+    if (span === undefined) span = dayRowSpan(day);
+    if (st.oldRowOfKey.get(product, k, span[0], span[1], day, vc) != null) return true;   // 찾으면 부르는 쪽이 그날을 섞인 날로 적고 다시 묻지 않는다
+    rememberMiss(lm, mk, k);
+  }
+  if (!targets) return false;
+  let t = memo.get(mk);
+  if (t === undefined) {
+    const row = st.getSeen.get(product, vc, day);
+    const list = row && row.tkv == null ? jsonOr(row.targets, null) : null;
+    t = Array.isArray(list) ? new Set(list) : null;
+    memo.set(mk, t);
+  }
+  return t != null && olds.some((k) => t.has(k));
+}
+/** 옛 줄이 없던 옛 키를 기억한다(연결마다) — 상한을 넘으면 통째로 비운다(다시 찾을 뿐 · 판정은 같다).
+ *   찾은 키는 기억하지 않는다 — 그 기록이 되돌려지면(트랜잭션 실패) 섞인 날 표시도 되돌려지므로 다음 기록이 다시 찾아 적어야 한다(시험 R22 ④″). */
+export const LEGACY_MISS_MAX = 50_000;
+function rememberMiss(lm, mk, k) {
+  if (lm.n >= LEGACY_MISS_MAX) { lm.byDay.clear(); lm.n = 0; }
+  let set = lm.byDay.get(mk);
+  if (!set) { set = new Set(); lm.byDay.set(mk, set); }
+  if (!set.has(k)) { set.add(k); lm.n += 1; }
+}
+/** 이 원장에 옛 줄이 들어왔다(옛 기록 가르기 — 데모 원장) — 기억한 '옛 줄 없음' 을 버린다. 문장을 아직 준비하지 않은 연결이면 기억도 없다. */
+function forgetLegacyMiss(db) {
+  const lm = _stOf.get(db)?.legacyMiss;
+  if (lm) { lm.byDay.clear(); lm.n = 0; }
 }
 /** 섞인 날을 잃은 날로 적는다(트랜잭션 안) — 이미 확정한 날이면 다시 확정한다(확인 불가로). */
 function markMixed(st, product, vc, day, dirty, mixed) {
@@ -184,7 +217,7 @@ export async function recordCapture({ obs = [], seen = [], now = Date.now(), dem
   if (!db) return { ok: false, reason: 'db-unavailable' };
   const dirty = new Map();
   const mixed = new Set(); const legacy = { skipped: 0 };   // 옛 판 키(반증 18회차 F1) — 섞여 확인 불가로 적은 날 · 옛 키로 이미 있어 넣지 않은 실행
-  const traceMemo = new Map();   // (백업, 법인, 날) → 옛 판 흔적(옛 키 줄 묶음 · 옛 대상 목록) — 기록 한 번 안에서 한 번만 읽는다(반증 19 · 21회차 · oldTraceOf)
+  const traceMemo = new Map();   // (백업, 법인, 날) → 옛 판 대상 목록 — 기록 한 번 안에서 한 번만 읽는다(반증 19 · 22회차 · 옛 줄 없던 옛 키는 연결마다 — 23회차 · oldTraceOnDay)
   let inserted = 0;
   try {
     // 문장 준비도 try 안 — 준비 실패(스키마: 손으로 고친 원장 등)도 '적재하지 못함' 으로 돌려준다(반증 22회차 P22-1 은 try 밖에서 던져 관측 전체가 거부로 끝났다)
@@ -212,7 +245,7 @@ export async function recordCapture({ obs = [], seen = [], now = Date.now(), dem
             const day = dayOf(s.dataAt);
             // ② 새 키 대상 목록을 옛 키 관측 줄이 있는 날에 쓴다 — 그날은 옛 키 · 새 키가 섞인다(대상 · 실행 없음이 VM 하나를 둘로 센다). 대상 목록은 곧 새 키로 바뀌므로 줄만 본다.
             const olds = Array.isArray(s.olds) ? s.olds.filter((k) => typeof k === 'string' && k) : [];
-            if (olds.length && !mixed.has(`${s.product}|${s.vc}|${day}`) && oldTraceOnDay(st, traceMemo, s.product, s.vc, day, olds, { targets: false })) markMixed(st, s.product, s.vc, day, dirty, mixed);
+            if (olds.length && !mixed.has(`${s.product}|${s.vc}|${day}`) && oldTraceOnDay(st, null, s.product, s.vc, day, olds, { targets: false })) markMixed(st, s.product, s.vc, day, dirty, mixed);
             let targets = Array.isArray(s.targets) ? JSON.stringify(s.targets.slice(0, TARGETS_MAX)) : null;
             const sk = sigKey(demo, s.product, s.vc, day);
             if (targets != null && _targetsSig.get(sk) === targets) targets = null;   // 같은 목록 — 다시 쓰지 않는다(COALESCE 가 둔다)
@@ -508,6 +541,7 @@ export async function splitLegacyDemo({ isDemoVc, now = Date.now() }) {
           const rows = pick.all(product, vc);
           if (!rows.length) break;
           tx(dd, () => { for (const r of rows) put.run(...names.map((c) => r[c])); });
+          forgetLegacyMiss(dd);   // 데모 원장에 옛 줄(kv 없음)이 들어왔다 — 기억한 '옛 줄 없음' 이 틀릴 수 있다(반증 23회차)
           tx(db, () => { for (const r of rows) del.run(r.rid); });
           moved += rows.length;
           await yieldTurn();
