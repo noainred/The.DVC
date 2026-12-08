@@ -843,6 +843,84 @@ export async function maskForget(items = [], { alive = null } = {}) {
   return removed;
 }
 
+// ── 원장 시리얼 기록 관리(33회차 R33S-1 — 재현 · 그 전부터) ──
+//   `rack_serial_seen`(법인별 '한 번이라도 원장에 있었던 시리얼' — 시리얼을 못 보는 계정의 글 가림 재료 · 19회차 S19-2 부터 **전 법인** 색인)은 넣기만 하고 지울 길이 없었다:
+//   한 법인 쓰기 계정이 시리얼 칸에 낱말('Database' · 'R740')을 적었다 고쳐도 그 값이 모든 법인 조회 계정의 랙 이름 · 모델 · 이력을 영구히 가렸다('PowerEdge •••') —
+//   기록 관리(`maskForget`)는 주소 · 태그(rack_mask_seen)만 다뤘다(6회차 R1 '잘못 들어간 재료를 지울 길' 의 남은 틈). 지금 원장 어느 법인에도 없는 키만 지운다(지금 장비의
+//   시리얼은 쓰기마다 다시 들어간다 — 지운 척하지 않게) · 판정과 지우기는 한 트랜잭션(장비 쓰기는 동기 트랜잭션이라 사이에 끼지 않는다) · 지운 법인의 원장 쓰기 번호를 올려
+//   법인 시리얼 색인 캐시(열쇠 = 그 번호)와 진행 중인 조회 계정 읽기(`stableRead`)가 새로 읽게 한다. 기록을 아직 채우지 못했거나(다시 채우면 남은 판에서 되살아난다)
+//   키 색인을 쓸 수 없으면 판정하지 않는다(`MaskUnavailable` — 라우트가 503).
+const SERIAL_SEEN_CORPS_SQL = `WITH RECURSIVE s(c) AS (
+    SELECT (SELECT MIN(corp_id) FROM rack_serial_seen)
+    UNION ALL SELECT (SELECT corp_id FROM rack_serial_seen WHERE corp_id > s.c ORDER BY corp_id LIMIT 1) FROM s WHERE s.c IS NOT NULL)
+  SELECT c FROM s WHERE c IS NOT NULL`;
+const SERIAL_SEEN_PAGE = 2000;
+function serialSeenUsable(db) {
+  retrySeenWith(db);
+  if (!_seenReady || !keysUsable(db, false)) throw new MaskUnavailable('원장 시리얼 기록 · 시리얼 키 색인을 아직 채우지 못했습니다.');
+}
+/** 원장 시리얼 기록을 판정할 수 있는가 — 못 하면 던진다(`MaskUnavailable`). 기록 지우기가 다른 기록을 지우기 **앞에** 본다(한쪽만 지우고 503 을 주지 않게). */
+export async function serialSeenCheck() { serialSeenUsable(await need()); }
+/**
+ * 지금 원장 어느 법인에도 없는 시리얼 기록(지울 후보) — 키(비교 키 · 정리한 글)마다 그 키를 본 법인. 키 순 · `limit` 개. 쪽마다 양보한다(기록은 장비 교체만큼 는다).
+ * **전체 범위 관리자 라우트만** 부른다(값이 시리얼이다).
+ * @returns {Promise<{ total: number, staleTotal: number, stale: { kind: 's', key: string, corps: string[] }[] }>}
+ */
+export async function serialSeenStale({ limit = 1000 } = {}) {
+  const db = await need();
+  serialSeenUsable(db);
+  const pause = createYielder(15);
+  // 행 값 비교로 기본 키를 이어 읽는다 — `corp_id > ? OR (corp_id = ? AND key > ?)` 꼴은 SQLite 가 색인을 쓰지 못해 쪽마다 표를 통째로 훑었다
+  //   (18만 행 실측: 쪽당 최대 13.8ms · 합 563ms → 행 값 비교 2.6ms · 111ms — `EXPLAIN QUERY PLAN` 이 SCAN → SEARCH USING PRIMARY KEY).
+  const page = db.prepare(`SELECT corp_id AS c, key AS k FROM rack_serial_seen WHERE (corp_id, key) > (?, ?) ORDER BY corp_id, key LIMIT ${SERIAL_SEEN_PAGE}`);
+  const cur = db.prepare('SELECT 1 AS x FROM rack_place_key WHERE key = ? LIMIT 1');
+  const keys = new Map();   // key → { current, corps:Set }
+  for (let lc = '', lk = ''; ;) {
+    const rows = page.all(lc, lk);
+    for (const { c, k } of rows) {
+      let e = keys.get(k);
+      if (!e) { e = { current: !!cur.get(k), corps: new Set() }; keys.set(k, e); }
+      e.corps.add(c);
+    }
+    if (rows.length < SERIAL_SEEN_PAGE) break;
+    lc = rows[rows.length - 1].c; lk = rows[rows.length - 1].k;
+    await pause();
+  }
+  const stale = [];
+  for (const [k, e] of keys) if (!e.current) stale.push(k);
+  stale.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return { total: keys.size, staleTotal: stale.length, stale: stale.slice(0, Math.max(0, limit)).map((k) => ({ kind: 's', key: k, corps: [...keys.get(k).corps].sort() })) };
+}
+let _serialForgetFault = null;
+/** 시험용 — 다음 `serialSeenForget` 한 번이 이 오류로 던진다(33회차 — 주소 · 태그를 지운 뒤 멈춘 갈래). */
+export function _faultSerialForgetOnceForTest(e) { _serialForgetFault = e; }
+/**
+ * 시리얼 기록에서 지운다(전체 범위 관리자 라우트만 — 권한 · 감사는 라우트). 지금 원장 어느 법인에든 있는 키는 건너뛴다.
+ * @param {string[]} keys 비교 키(`serialSeenStale` 의 key)
+ * @returns {Promise<{ removed: number, skippedCurrent: number }>}
+ */
+export async function serialSeenForget(keys = []) {
+  const db = await need();
+  if (_serialForgetFault) { const e = _serialForgetFault; _serialForgetFault = null; throw e; }
+  serialSeenUsable(db);
+  const list = [...new Set((keys || []).filter((k) => typeof k === 'string' && k))];
+  const corps = new Set(); let removed = 0; let skippedCurrent = 0;
+  if (!list.length) return { removed, skippedCurrent };
+  tx(db, () => {
+    const cur = db.prepare('SELECT 1 AS x FROM rack_place_key WHERE key = ? LIMIT 1');
+    const del = db.prepare('DELETE FROM rack_serial_seen WHERE corp_id = ? AND key = ?');
+    const corpIds = db.prepare(SERIAL_SEEN_CORPS_SQL).all().map((r) => r.c);   // 법인 수만큼 건너뛰어 읽는다(기록 표를 키로 훑지 않는다 — 키 단독 색인이 없다)
+    for (const k of list) {
+      if (cur.get(k)) { skippedCurrent += 1; continue; }
+      let hit = false;
+      for (const c of corpIds) if (Number(del.run(c, k).changes) > 0) { corps.add(c); hit = true; }
+      if (hit) removed += 1;
+    }
+  });
+  if (corps.size) bumpLedger(corps);   // COMMIT 과 같은 동기 덩어리 — 법인 시리얼 색인 캐시 열쇠 · 진행 중인 읽기의 표식
+  return { removed, skippedCurrent };
+}
+
 /**
  * 그 법인 원장의 자유 글(가림 집계용 — `routes/api/rack.js` 의 관리자 전용 집계만 쓴다 · 응답에 그대로 싣는 곳은 그 라우트뿐).
  * 조회 계정에 보이는 칸(표시 이름 · 모델 · 랙의 이름 · 줄 · 용도 · 전산실 · 데이터센터 이름)을 칸 이름 · 위치 · 그 장비의 시리얼과 함께. 메모는 건수만.
@@ -1665,6 +1743,8 @@ export async function retrySeenBackfill() {
 }
 /** 시리얼 기록이 이 핸들에서 채워졌는가(진단 · 시험). */
 export const seenReady = () => _seenReady;
+/** 시험용 — 시리얼 기록을 '아직 채우지 못함' 으로 붙잡는다(on=false 면 놓아 다음 읽기가 다시 채운다 · 33회차 R33S-1 의 못 읽음 갈래). */
+export function _holdSeenForTest(on = true) { if (on) { _seenReady = false; _seenRetryAt = Number.MAX_SAFE_INTEGER; } else _seenRetryAt = 0; }
 function seeSerials(db, corpId, keys) {
   if (!corpId || !keys || !keys.size) return;
   const ins = db.prepare('INSERT OR IGNORE INTO rack_serial_seen (corp_id, key) VALUES (?, ?)');

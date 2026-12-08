@@ -22,13 +22,14 @@ describe('R23W-1: 무거운 집계는 한 번에 하나 — 24회차 sharedRun �
 describe('R23W-3: 기록 관리 상태 → 그리기 넘김 자리', () => {
   const seen = CENSUS.slice(CENSUS.indexOf('\nfunction SeenRecords('), CENSUS.indexOf('export function SeenRecordsView('));
   it('SeenRecordsView 에 상태 · 동작을 그대로 넘긴다(오류 · 결과 문구 · 바쁨 · 포화 · 크기 · 목록 · 고른 것 · 지울 항목 · 모두 고르기 · 고르기)', () => {
-    expect(seen).toMatch(/return <SeenRecordsView cap=\{cap\} sat=\{sat\} busy=\{busy\} err=\{err\} msg=\{msg\} list=\{list\} sel=\{sel\} items=\{items\}\n\s+onLoad=\{\(\) => load\(\)\} onPickAll=\{\(\) => setSel\(new Set\(\(list\?\.stale \|\| \[\]\)\.map\(seenKeyOf\)\)\)\} onForget=\{forget\} onToggle=\{toggle\} \/>;/);
+    expect(seen).toMatch(/return <SeenRecordsView cap=\{cap\} sat=\{sat\} busy=\{busy\} err=\{err\} msg=\{msg\} list=\{list\} sel=\{sel\} items=\{items\}\n\s+onLoad=\{\(\) => load\(\)\} onPickAll=\{\(\) => setSel\(new Set\(rows\.map\(seenKeyOf\)\)\)\} onForget=\{forget\} onToggle=\{toggle\} \/>;/);
     expect((seen.match(/<SeenRecordsView /g) || []).length).toBe(1);
   });
   it('넘기는 값의 출처 — 크기 · 포화 안내 · 지울 항목 · 고르기 토글', () => {
     expect(seen).toMatch(/const cap = seenCapText\(material\);/);
     expect(seen).toMatch(/const sat = saturationText\(material\);/);
-    expect(seen).toMatch(/const items = forgetItemsOf\(list\?\.stale, sel\);/);
+    expect(seen).toMatch(/const rows = seenRowsOf\(list\);/);   // 33회차: 주소 · 태그 + 원장 시리얼
+    expect(seen).toMatch(/const items = forgetItemsOf\(rows, sel\);/);
     expect(seen).toMatch(/const toggle = \(k\) => setSel\(\(s0\) => \{ const s1 = new Set\(s0\); if \(s1\.has\(k\)\) s1\.delete\(k\); else s1\.add\(k\); return s1; \}\);/);
     // 상태는 각각 한 번만 선언 — 다른 이름으로 바꿔 넘기는 변이를 막는다
     for (const k of ['list', 'err', 'busy', 'sel', 'msg']) expect((seen.match(new RegExp(`const \\[${k}, set`, 'g')) || []).length).toBe(1);

@@ -12,8 +12,16 @@
 //   · 복구 자리는 평소 초점을 받지 않는 칸(div)이다 — 옮길 때만 tabindex=-1 을 붙이고 초점이 떠나면 뗀다(평소 누름 · 끌기에는 영향 없음). 화면은 굴리지 않는다.
 //     자리 값에 요소 id 를 주면 그 칸으로 옮긴다(랙 종류 창 — 이름 칸).
 //   Chromium 은 초점을 가진 요소를 지울 때 focusout 을 낸다(153 실측) — 내지 않는 브라우저는 MutationObserver 로 같은 판정을 한다.
+//   33회차(32회차 수정이 만든 것 셋 — R33W-1~3):
+//   · 본문에서 잃은 초점은 **뿌리로 옮기지 않는다**(R33W-1): 뿌리로 옮기면 다음 Tab 이 화면 처음('법인' 고르기)으로 가고 화면이 맨 위로 굴렀다 —
+//     옮기지 않으면 Chromium 이 지운 자리를 Tab 시작점으로 기억해 바로 아래로 이어 간다(32회차 전 동작). 그래서 배너 · 알림 · 본문을 감싼 자리를 따로 둔다(`RackTool.jsx`).
+//     창을 닫은 뒤 되돌리기(`restoreFocusAfterClose`)는 뿌리를 쓴다 — 창은 문서 끝에 그려져 body 에 두면 다음 Tab 이 페이지 처음(사이드바)으로 간다.
+//   · 붙인 tabindex 는 **초점이 정말 떠날 때만** 뗀다(R33W-2): 브라우저 탭 · 창을 잠깐 떠날 때도 blur 가 나는데 그때 떼면 Chromium 이 초점을 body 로 내려
+//     돌아왔을 때 초점이 없었다 — blur 안에서 activeElement 가 그 칸이면(창을 떠남) 남긴다.
+//   · 훅의 콜백 ref 는 **한 번만 만든다**(R33W-3 — `useState`): 렌더마다 바뀌면 React 가 앞 ref(null) → 새 ref(el) 를 불러 기억(마지막 초점 요소)을 잃고
+//     지워진 단추를 잊어 복구가 통째로 꺼졌다(시험 101건이 통과한 채).
 //   판정 함수는 DOM 최소 면(parentElement · getAttribute · isConnected · contains · activeElement)만 써 가짜 요소로 시험한다(`rackFocus1208.test.js`) — 실제 동작은 Chromium 확인.
-import { useCallback, useRef } from 'react';
+import { useState } from 'react';
 
 export const RESCUE_ATTR = 'data-focus-rescue';
 
@@ -63,7 +71,13 @@ export function moveFocus(el) {
   if (typeof el?.focus !== 'function') return false;
   if (!el.hasAttribute?.('tabindex') && !(el.tabIndex >= 0)) {
     el.setAttribute('tabindex', '-1');
-    el.addEventListener?.('blur', () => el.removeAttribute('tabindex'), { once: true });
+    // 33회차 R33W-2: 창 · 탭을 떠난 blur(activeElement 가 그대로 이 칸)에는 떼지 않는다 — 떼면 Chromium 이 초점을 body 로 내린다
+    const off = () => {
+      if (el.ownerDocument?.activeElement === el) return;
+      el.removeAttribute('tabindex');
+      el.removeEventListener?.('blur', off);
+    };
+    el.addEventListener?.('blur', off);
   }
   el.focus({ preventScroll: true });
   return true;
@@ -93,7 +107,8 @@ export function attachFocusRescue(root, env = {}) {
     forget();
     if (t) moveFocus(t);
   };
-  const onIn = (e) => { last = e.target; chain = rescueChain(e.target, root); };
+  // 33회차 R33W-1: 본문에서는 뿌리를 빼고 본다 — 가까운 자리가 없으면 옮기지 않는다(브라우저의 Tab 시작점이 지운 자리 근처로 이어 간다)
+  const onIn = (e) => { last = e.target; chain = rescueChain(e.target, root).filter((n) => n !== root); };
   const onOut = () => { later(check); };
   const mo = typeof MO === 'function' ? new MO(() => { if (last && !last.isConnected) check(); }) : null;
   root.addEventListener('focusin', onIn);
@@ -127,17 +142,28 @@ export function restoreFocusAfterClose(saved, doc) {
 }
 
 /**
+ * 뿌리에 거는 콜백 ref 한 벌(순수 — 시험은 `attach` 를 바꿔 센다). 같은 요소를 다시 받으면 그대로 둔다(떼었다 붙이면 마지막 초점 요소 기억을 잃는다).
+ * @returns {{ ref: (el: Element | null) => void, rootRef: { current: Element | null } }}
+ */
+export function rescueRefOf(attach = attachFocusRescue) {
+  const rootRef = { current: null };
+  let detach = null;
+  const ref = (el) => {
+    if ((el ?? null) === rootRef.current) return;
+    detach?.();
+    detach = null;
+    rootRef.current = el ?? null;
+    if (el) detach = attach(el);
+  };
+  return { ref, rootRef };
+}
+
+/**
  * 랙 화면 뿌리에 거는 훅 — 콜백 ref 와 뿌리 요소 ref 를 돌려준다(뿌리가 조기 return 뒤에만 그려져도 붙었다 떨어진다).
+ * ref 는 처음 한 번만 만든다(`useState` 초깃값 — 33회차 R33W-3: 렌더마다 새 함수면 React 가 ref 를 떼었다 붙여 복구가 꺼진다).
  * @returns {[(el: Element | null) => void, { current: Element | null }]}
  */
 export function useFocusRescue() {
-  const rootRef = useRef(null);
-  const detach = useRef(null);
-  const ref = useCallback((el) => {
-    detach.current?.();
-    detach.current = null;
-    rootRef.current = el;
-    if (el) detach.current = attachFocusRescue(el);
-  }, []);
-  return [ref, rootRef];
+  const [r] = useState(rescueRefOf);
+  return [r.ref, r.rootRef];
 }

@@ -599,7 +599,8 @@ export function forgetResultText(r) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   const removed = n(r?.removed); const skipped = n(r?.skippedCurrent);
   if (removed == null) return '지웠습니다(지운 수를 받지 못했습니다).';
-  return `${removed.toLocaleString()}건을 지웠습니다${skipped ? ` · 지금 등록부에 있는 ${skipped.toLocaleString()}건은 건너뛰었습니다` : ''}.`;
+  // 33회차 R33S-1: 원장 시리얼 기록도 지운다 — 지금 원장(어느 법인이든)에 있는 시리얼은 건너뛴다
+  return `${removed.toLocaleString()}건을 지웠습니다${skipped ? ` · 지금 등록부 · 원장에 있는 ${skipped.toLocaleString()}건은 건너뛰었습니다` : ''}.`;
 }
 
 /**
@@ -665,9 +666,55 @@ export const censusHitsText = (hits) => (hits || []).map((h) => CENSUS_HIT_LABEL
 
 // ───────────────────────── 가림 재료 기록 관리(전체 범위 관리자 — 서버 `GET /tools/rack/mask-seen` · 연산 `mask.forget`) ─────────────────────────
 
-export const SEEN_KIND_LABEL = Object.freeze({ h: '관리 주소', t: '서비스 태그' });
+export const SEEN_KIND_LABEL = Object.freeze({ h: '관리 주소', t: '서비스 태그', s: '원장 시리얼' });
 /** 기록 행 하나의 키(고르기 · 목록 키) — 종류와 값을 합친다(같은 글자가 주소와 태그 양쪽에 있을 수 있다). */
 export const seenKeyOf = (x) => `${x?.kind || ''}\u0000${x?.key || ''}`;
+/**
+ * 기록 목록 응답 → 표의 행(순수 · 33회차 R33S-1). 주소 · 태그(`stale` — 오래된 순)에 원장 시리얼(`serials.stale` — 값 순 · 처음 본 때가 없다 · 들어간 법인 `corps`)을 잇는다.
+ * 원장 시리얼은 장비의 시리얼 칸에 한 번 들어간 값이다 — 장비를 고치거나 빼도 남아 전 법인 조회 계정의 글(랙 이름 · 표시 이름 · 모델)을 가린다
+ * (예전엔 볼 곳도 지울 곳도 없어 다른 법인 관리자가 시리얼 칸에 잘못 넣은 낱말이 모든 법인의 글을 계속 가렸다).
+ */
+export function seenRowsOf(list) {
+  const ht = Array.isArray(list?.stale) ? list.stale : [];
+  const ss = Array.isArray(list?.serials?.stale) ? list.serials.stale.map((x) => ({ ...x, kind: 's' })) : [];
+  return [...ht, ...ss];
+}
+/**
+ * 기록 목록 머리 줄(순수) — 지울 후보 수(주소 · 태그 · 원장 시리얼 따로)와 '앞 N건만' 안내. 못 읽은 수는 0 으로 접지 않는다('—').
+ * 원장 시리얼을 판정하지 못했으면(기록 · 키 색인을 아직 채우지 못함) 그 몫만 못 읽음으로 밝힌다(주소 · 태그 관리는 그대로 쓴다).
+ * @returns {{ text: string, serialNote: string }}
+ */
+export function seenSummaryOf(list) {
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const f = (v) => (v == null ? '—' : v.toLocaleString());
+  const ht = n(list?.staleTotal); const htShown = Array.isArray(list?.stale) ? list.stale.length : 0;
+  const sv = list?.serials;
+  const sOk = !!sv && !sv.unavailable;
+  const st = sOk ? n(sv.staleTotal) : null; const stShown = sOk && Array.isArray(sv.stale) ? sv.stale.length : 0;
+  const total = ht != null && st != null ? ht + st : null;
+  const cut = [ht != null && ht > htShown ? `주소 · 태그는 오래된 순으로 앞 ${htShown.toLocaleString()}건` : '', st != null && st > stShown ? `원장 시리얼은 값 순으로 앞 ${stShown.toLocaleString()}건` : ''].filter(Boolean);
+  // 값이 없으면 단위를 붙이지 않는다('—건' 금지 — CLAUDE.md 반복된 교훈 · 33회차 화면 확인에서 내 첫 판이 어긴 것)
+  const text = `지금 쓰이지 않는 기록 ${total == null ? '—' : `${f(total)}건`}(주소 · 태그 ${f(ht)} · 원장 시리얼 ${f(st)})${cut.length ? ` — ${cut.join(' · ')}만 보입니다` : ''}`;
+  const serialNote = !sv ? '원장 시리얼 기록을 받지 못했습니다(서버가 싣지 않았습니다).'
+    : sv.unavailable ? `원장 시리얼 기록은 지금 볼 수 없습니다 — ${sv.reason || '사유를 받지 못했습니다.'}` : '';
+  return { text, serialNote };
+}
+/** 지운 값을 목록에서 뺀다(순수 — 다시 읽기가 실패해도 지운 행이 골라진 채 남아 같은 값을 또 지우게 되지 않게 · 9회차 F2). 수는 뺀 행만큼 줄인다. */
+export function seenAfterForget(list, items) {
+  if (!list) return list;
+  const done = new Set((items || []).map(seenKeyOf));
+  const cut = (rows, kindOf) => {
+    const kept = (rows || []).filter((x) => !done.has(seenKeyOf({ kind: kindOf(x), key: x.key })));
+    return { kept, gone: (rows || []).length - kept.length };
+  };
+  const a = cut(list.stale, (x) => x.kind);
+  const out = { ...list, stale: a.kept, staleTotal: typeof list.staleTotal === 'number' ? Math.max(0, list.staleTotal - a.gone) : list.staleTotal };
+  if (list.serials && !list.serials.unavailable) {
+    const b = cut(list.serials.stale, () => 's');
+    out.serials = { ...list.serials, stale: b.kept, staleTotal: typeof list.serials.staleTotal === 'number' ? Math.max(0, list.serials.staleTotal - b.gone) : list.serials.staleTotal };
+  }
+  return out;
+}
 /** 고른 행 → 지울 값 목록(서버 연산 본문). 목록에 없는 키는 버린다(늦게 온 응답으로 목록이 바뀐 뒤 고른 것이 남지 않게). */
 export function forgetItemsOf(stale, selected) {
   const sel = selected instanceof Set ? selected : new Set(selected || []);

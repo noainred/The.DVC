@@ -22,7 +22,7 @@ import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
 import { isPullTarget } from '../collector/pullTarget.js';
-import { hasCollectorServers, remoteDedupKey } from '../collector/remoteInventory.js';
+import { hasCollectorServers, collectorServersDropped, remoteDedupKey } from '../collector/remoteInventory.js';
 import { scanRangesLoadError } from '../idrac/scanRanges.js';
 import { datacentersLoadError } from '../datacenter/store.js';
 import { store } from '../store.js';
@@ -105,32 +105,45 @@ export function fleetSourceGaps(src = null) {
     //   매칭된 엣지만이면 `corps` = 그 법인들(전산실 조회는 그 법인에만 — `gapAppliesTo`), 매칭 없는 엣지가 하나라도 있으면 null(엣지 태그 · 이름 맞춤 · vCenter 할당 중 무엇이 될지 모른다 — 전 법인).
     //   기록 관리(전 법인 공용 기록)는 어느 쪽이든 닫힌다 — `edges` 는 그 503 사유에 싣는 이름(기록 관리는 전체 범위 관리자 전용 — 조회 계정 응답에는 싣지 않는다).
     const what = '수집 서버(엣지)가 보고한 서버 목록(포탈이 켜진 뒤 아직 받지 못함)';
-    let pend = null; let manual = null;
-    try { pend = loadCollectors().filter((c) => isPullTarget(c) && !hasCollectorServers(c.id)); } catch { pend = null; }
-    if (pend === null) out.push({ code: 'remotePending', what, material: true, corps: null, edges: [] });
-    else if (pend.length) {
-      try { ({ manual } = collectorDcMaps()); } catch { manual = null; }
+    // 33회차 R33L-1(재현 · 그 전부터 — 20회차 공백 설계가 빠뜨린 재료): 받은 목록이 **일부**인 엣지(상한 `COLLECTOR_REMOTE_SERVERS_MAX` 를 넘었거나 형식이 틀린 원소를 버림 —
+    //   `collectorServersDropped`)도 받지 못한 엣지와 같다 — 버린 서버가 '찾지 못함(연결 안 됨)' · 미배치 수에서 빠지고 기록 관리가 그 서버의 주소 · 태그를 지울 후보로 내놓았다
+    //   (재현: 상한 100 · 150대 → 버린 50대 장비 not-found · 기록 관리 200 + 지울 후보 100건). 법인 · 떠 있는 열쇠 판정은 받지 못한 엣지와 같은 함수(`edgeGap`).
+    const cutWhat = '수집 서버(엣지)가 보고한 서버 목록(상한을 넘었거나 형식이 틀려 일부만 받음)';
+    let pend = null; let cut = null; let manual; let manualRead = false; let resolved;
+    try {
+      const cols = loadCollectors().filter((c) => isPullTarget(c));
+      pend = cols.filter((c) => !hasCollectorServers(c.id));
+      cut = cols.filter((c) => hasCollectorServers(c.id) && collectorServersDropped(c.id) > 0);
+    } catch { pend = null; cut = null; }
+    // 22회차 R22S-1(재현 · 21회차 수정이 연 틈): 받지 못한 매칭 엣지가 들어오면 원격 합치기(`dedupRemoteServers` — 같은 물리 키면 법인이 있는 쪽으로 바꿔 넣는다)가
+    //   이미 받은 **법인 없는** 같은 서버(vCenter · 대역으로 다른 법인에 귀속돼 있던 것)를 그 엣지 판으로 바꿔 넣어 **그 다른 법인**의 연결 · 미배치도 바뀐다 —
+    //   `corps` 만으로는 그 법인이 공백 없이 단정했다. 그런 서버의 합치기 키(`floating`)를 싣고, 전산실 조회는 그 법인 서버 가운데 하나라도 그 키면 공백으로 본다
+    //   (`gapAppliesTo` 의 셋째 인자 — 어느 법인인지는 서버 법인 해석이 정한다. 여기서 따로 풀지 않는다). 법인 없는 받은 서버가 없으면(모든 엣지가 매칭 · 이름 맞춤 · 엣지 태그) 그대로.
+    // 23회차 R23S-1(재현 · 22회차 수정이 만든 것): 열쇠를 합치기 **전** 사본마다 모아, 같은 서버를 법인 있는 사본과 법인 없는 사본이 함께 올리면(같은 엣지를 수집 서버
+    //   두 항목이 끌어오는 'nj' · 'NJ' 꼴 — 합치기가 있는 까닭) 합치기가 이미 법인 있는 사본을 남겨 받지 못한 엣지가 무엇을 올려도 답이 바뀌지 않는 법인까지 '못 읽음' 으로 묶었다.
+    //   합치기는 **남은 사본에 법인이 없을 때만** 바꿔 넣는다(`dedupRemoteServers`) — 목록을 만드는 바로 그 해석 · 합치기(`remoteServersResolved` — 매칭 → 엣지 태그 → 이름 맞춤 → 합치기)의
+    //   결과에서 법인이 빈 **남은 사본**의 열쇠만 싣는다(판정을 따로 흉내 내지 않는다 — 판정 코어는 하나). 받지 못한 엣지는 아직 표에 없어 합치기 순서에 끼지 못한다(들어오면 끝에 붙는다).
+    const edgeGap = (code, gw, list, field) => {
+      if (!manualRead) { manualRead = true; try { ({ manual } = collectorDcMaps()); } catch { manual = null; } }
       const corps = new Set(); let anyCorp = !manual;
-      for (const c of pend) { const k = manual?.get(String(c.id)); if (k) corps.add(String(k)); else anyCorp = true; }
-      // 22회차 R22S-1(재현 · 21회차 수정이 연 틈): 받지 못한 매칭 엣지가 들어오면 원격 합치기(`dedupRemoteServers` — 같은 물리 키면 법인이 있는 쪽으로 바꿔 넣는다)가
-      //   이미 받은 **법인 없는** 같은 서버(vCenter · 대역으로 다른 법인에 귀속돼 있던 것)를 그 엣지 판으로 바꿔 넣어 **그 다른 법인**의 연결 · 미배치도 바뀐다 —
-      //   `corps` 만으로는 그 법인이 공백 없이 단정했다. 그런 서버의 합치기 키(`floating`)를 싣고, 전산실 조회는 그 법인 서버 가운데 하나라도 그 키면 공백으로 본다
-      //   (`gapAppliesTo` 의 셋째 인자 — 어느 법인인지는 서버 법인 해석이 정한다. 여기서 따로 풀지 않는다). 법인 없는 받은 서버가 없으면(모든 엣지가 매칭 · 이름 맞춤 · 엣지 태그) 그대로.
-      // 23회차 R23S-1(재현 · 22회차 수정이 만든 것): 열쇠를 합치기 **전** 사본마다 모아, 같은 서버를 법인 있는 사본과 법인 없는 사본이 함께 올리면(같은 엣지를 수집 서버
-      //   두 항목이 끌어오는 'nj' · 'NJ' 꼴 — 합치기가 있는 까닭) 합치기가 이미 법인 있는 사본을 남겨 받지 못한 엣지가 무엇을 올려도 답이 바뀌지 않는 법인까지 '못 읽음' 으로 묶었다.
-      //   합치기는 **남은 사본에 법인이 없을 때만** 바꿔 넣는다(`dedupRemoteServers`) — 목록을 만드는 바로 그 해석 · 합치기(`remoteServersResolved` — 매칭 → 엣지 태그 → 이름 맞춤 → 합치기)의
-      //   결과에서 법인이 빈 **남은 사본**의 열쇠만 싣는다(판정을 따로 흉내 내지 않는다 — 판정 코어는 하나). 받지 못한 엣지는 아직 표에 없어 합치기 순서에 끼지 못한다(들어오면 끝에 붙는다).
+      for (const c of list) { const k = manual?.get(String(c.id)); if (k) corps.add(String(k)); else anyCorp = true; }
       let floating = null;
       if (!anyCorp) {
         try {
-          for (const s of (Array.isArray(src?.resolvedRemote) ? src.resolvedRemote : remoteServersResolved())) {
+          if (resolved === undefined) resolved = Array.isArray(src?.resolvedRemote) ? src.resolvedRemote : remoteServersResolved();
+          for (const s of resolved) {
             if (String(s.datacenterId || '')) continue;
             const key = remoteDedupKey(s);
             if (key) (floating ||= new Set()).add(key);
           }
         } catch { anyCorp = true; }   // 받은 목록을 못 훑으면 어느 법인이 바뀔지 모른다 — 전 법인
       }
-      out.push({ code: 'remotePending', what, material: true, corps: anyCorp ? null : [...corps], edges: pend.map((c) => String(c.name || c.id || '')).filter(Boolean), ...(floating && !anyCorp ? { floating } : {}) });
+      return { code, what: gw, material: true, corps: anyCorp ? null : [...corps], [field]: list.map((c) => String(c.name || c.id || '')).filter(Boolean), ...(floating && !anyCorp ? { floating } : {}) };
+    };
+    if (pend === null) out.push({ code: 'remotePending', what, material: true, corps: null, edges: [] });
+    else {
+      if (pend.length) out.push(edgeGap('remotePending', what, pend, 'edges'));
+      if (cut.length) out.push(edgeGap('remotePartial', cutWhat, cut, 'cutEdges'));
     }
   }
   if (bad(scanRangesLoadError)) out.push({ code: 'scanRanges', what: 'iDRAC 스캔 대역', material: false });
@@ -172,7 +185,8 @@ export function materialGapOf(gaps) {
   const all = (gaps || []).filter((g) => g?.material);
   if (all.length <= 1) return all[0] || null;
   const edges = [...new Set(all.flatMap((g) => (Array.isArray(g.edges) ? g.edges : [])))];
-  return { ...all[0], what: all.map((g) => g.what).join(' · '), edges, corps: null };
+  const cutEdges = [...new Set(all.flatMap((g) => (Array.isArray(g.cutEdges) ? g.cutEdges : [])))];   // 33회차 R33L-1 — 일부만 받은 수집 서버
+  return { ...all[0], what: all.map((g) => g.what).join(' · '), edges, cutEdges, corps: null };
 }
 /** 기록 관리가 '지금 값' 을 가를 수 없을 때(차례 안 판정) — 라우트가 503 `registryUnreadable` 로 바꾼다. */
 export class MaterialGap extends Error {
@@ -417,7 +431,11 @@ export function currentMaterialSets(mat) {
  * @returns {Promise<{ removed: number, forget: {kind,key}[], skippedCurrent: number }>}
  */
 export async function forgetMaterial(items = []) {
+  // 33회차 R33S-1: 원장 시리얼 기록('s' — `R.serialSeenForget`)도 같은 요청에서 — 판정할 수 없으면 **아무것도 지우기 전에** 던진다(한쪽만 지우고 503 을 주지 않게).
+  const ht = items.filter((x) => x.kind !== 's');
+  const ss = items.filter((x) => x.kind === 's');
   const job = newJob('forget', async (alive) => {
+    if (ss.length) await R.serialSeenCheck();
     // 19회차 반증 S19-1: 등록부를 못 읽으면 지금 값이 빈 표로 판정돼 지금 값까지 지웠다 — 차례 안에서 다시 본다(라우트 앞 판정과 차례 사이에 못 읽게 될 수 있다).
     //   20회차 R20S-4(재현): iDRAC 등록부만 봤다 — 엣지 목록을 아직 받지 못한 동안 · 수집 서버 목록을 못 읽은 동안에도 그 서버의 값이 '지금 없음' 이 됐다.
     //   판정은 등록부 읽기와 같은 동기 덩어리에서(`fleetSourceGaps` 의 material 재료).
@@ -426,9 +444,21 @@ export async function forgetMaterial(items = []) {
     const gap = materialGapOf(fleetSourceGaps(fm));
     if (gap) throw new MaterialGap(gap);
     const cur = currentMaterialSets(mat);
-    const forget = items.filter((x) => !cur[x.kind]?.has(x.key));
+    const forget = ht.filter((x) => !cur[x.kind]?.has(x.key));
     const removed = forget.length ? await R.maskForget(forget, { alive }) : 0;
-    return { removed, forget, skippedCurrent: items.length - forget.length };
+    // 원장 시리얼은 주소 · 태그를 지운 **뒤** 따로 한 트랜잭션(둘은 다른 표 · 다른 트랜잭션이다). 차례 시한은 앞 `maskForget` 이 지우기 전에 본다 — 여기서 다시 보지 않는다.
+    //   앞에서 판정할 수 있음을 봤어도 그 사이 원장 핸들이 다시 열리면 던질 수 있다 — 주소 · 태그를 이미 지웠으면 '지우지 않았다' 가 아니라 **일부만 지웠다** 로 올린다
+    //   (`partial` — 라우트가 지운 몫을 감사에 남기고 그대로 답한다).
+    let sr = { removed: 0, skippedCurrent: 0 };
+    if (ss.length) {
+      try { sr = await R.serialSeenForget(ss.map((x) => x.key)); } catch (e) {
+        if (!removed) throw e;
+        const p = new R.MaskUnavailable(`주소 · 태그 ${removed}건은 지웠지만 원장 시리얼 기록은 지우지 못했습니다 — ${e?.message || e}`);
+        p.partial = { removed, forget };
+        throw p;
+      }
+    }
+    return { removed: removed + sr.removed, forget, serialRemoved: sr.removed, skippedCurrent: (ht.length - forget.length) + sr.skippedCurrent };
   });
   _turns.push(job);
   pumpTurns();

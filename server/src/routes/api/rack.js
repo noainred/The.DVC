@@ -114,7 +114,11 @@ function materialGapBody(gap, tail) {
   // 21회차 R21S-1: 받지 못한 엣지면 어느 수집 서버인지 밝힌다(기록 관리는 전체 범위 관리자 전용 — 설정에서 보는 이름) · 꺼진 엣지가 기록 관리를 붙잡고 있을 때 할 일.
   const edges = Array.isArray(gap?.edges) ? gap.edges.slice(0, 10) : [];
   const who = edges.length ? ` 받지 못한 수집 서버: ${edges.join(', ')}${gap.edges.length > edges.length ? ` 외 ${gap.edges.length - edges.length}곳` : ''} — 응답하지 않으면 설정의 수집 서버 상태를 확인하고, 쓰지 않는 수집 서버면 끄세요(꺼진 수집 서버는 기다리지 않습니다).` : '';
-  return { ok: false, code: 'registryUnreadable', reason: `${gap?.what || '서버 목록 재료'} 을(를) 다 읽지 못해 지금 등록부에 있는 값인지 가를 수 없습니다 — ${tail}${who}` };
+  // 33회차 R33L-1: 일부만 받은 수집 서버(상한 · 형식으로 원소를 버림) — 할 일이 다르다(기다려도 풀리지 않는다)
+  const cutAll = Array.isArray(gap?.cutEdges) ? gap.cutEdges : [];
+  const cut = cutAll.slice(0, 10);
+  const whoCut = cut.length ? ` 일부만 받은 수집 서버: ${cut.join(', ')}${cutAll.length > cut.length ? ` 외 ${cutAll.length - cut.length}곳` : ''} — 설정의 수집 서버 상태에서 버린 서버 원소 수를 확인하세요(상한 COLLECTOR_REMOTE_SERVERS_MAX 를 넘었거나 형식이 틀린 원소).` : '';
+  return { ok: false, code: 'registryUnreadable', reason: `${gap?.what || '서버 목록 재료'} 을(를) 다 읽지 못해 지금 등록부에 있는 값인지 가를 수 없습니다 — ${tail}${who}${whoCut}` };
 }
 
 /** 27회차 R27S-1: 엑셀 만들기 실패 본문 — 공용 워커 코드(timeout · worker-oom · worker-exit · worker-error)는 `code` 로도 싣는다(화면은 사유만 본다). */
@@ -650,7 +654,8 @@ async function runOp(req, res) {
         }
         const raw = Array.isArray(b.items) ? b.items.slice(0, MASK_FORGET_MAX + 1) : [];
         if (!raw.length || raw.length > MASK_FORGET_MAX) return res.status(400).json({ ok: false, reason: `지울 값을 1~${MASK_FORGET_MAX}개 고르세요.` });
-        const items = raw.filter((x) => x && (x.kind === 'h' || x.kind === 't') && typeof x.key === 'string' && x.key && x.key.length <= 255);
+        // 33회차 R33S-1: 's' = 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 전 법인 조회 계정의 글을 가린다 · 지금 원장에 있는 값은 건너뛴다)
+        const items = raw.filter((x) => x && (x.kind === 'h' || x.kind === 't' || x.kind === 's') && typeof x.key === 'string' && x.key && x.key.length <= 255);
         if (items.length !== raw.length) return res.status(400).json({ ok: false, reason: '지울 값의 꼴이 올바르지 않습니다.' });
         // 19회차 반증 S19-1: iDRAC 등록부를 못 읽으면 '지금 등록부에 있는 값은 지우지 않는다' 가 빈 등록부로 판정돼 지금 값까지 지웠다.
         //   20회차 R20S-4(재현): 엣지 목록을 아직 받지 못한 동안 · 수집 서버 목록을 못 읽은 동안도 같다 — 판정 하나(`fleetSourceGaps` 의 material 재료)를
@@ -659,12 +664,18 @@ async function runOp(req, res) {
         let done;
         try { done = await forgetMaterial(items); } catch (e) {
           // 기록을 못 읽음 · 차례 시한(시작 전에 그만 기다리면 지우지 않는다) — 서버 오류(500)가 아니라 사유와 함께
+          // 33회차: 주소 · 태그를 지운 뒤 원장 시리얼에서 멈췄으면(`partial`) 지운 몫을 감사에 남기고 그 사실대로 답한다('지우지 않았습니다' 를 붙이지 않는다)
+          if (e instanceof R.MaskUnavailable && e.partial) {
+            const pf = e.partial.forget || [];
+            audit(req, 'rack.mask.forget', 'all', `${e.partial.removed}건(주소 ${pf.filter((x) => x.kind === 'h').length} · 태그 ${pf.filter((x) => x.kind === 't').length} · 원장 시리얼 0 — 원장 시리얼은 지우지 못함)`);
+            return res.status(503).json({ ok: false, reason: `${e.message} 잠시 뒤 원장 시리얼만 다시 지우세요.`, code: 'maskPartial', removed: e.partial.removed });
+          }
           if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: `${e.message} 기록은 지우지 않았습니다.`, code: 'maskUnavailable' });
           if (e instanceof MaterialGap) return res.status(503).json(materialGapBody(e.gap, '기록은 지우지 않았습니다.'));
           throw e;
         }
-        const { removed, forget, skippedCurrent } = done;
-        audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${forget.filter((x) => x.kind === 'h').length} · 태그 ${forget.filter((x) => x.kind === 't').length}) · 지금 등록부에 있어 건너뜀 ${skippedCurrent}`);
+        const { removed, forget, skippedCurrent, serialRemoved = 0 } = done;
+        audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${forget.filter((x) => x.kind === 'h').length} · 태그 ${forget.filter((x) => x.kind === 't').length} · 원장 시리얼 ${serialRemoved}) · 지금 등록부 · 원장에 있어 건너뜀 ${skippedCurrent}`);
         return res.json({ ok: true, removed, skippedCurrent });
       }
       case 'site.add': {
@@ -985,7 +996,18 @@ export function registerRack(api) {
       const rows = await R.maskSeenRows();
       const stale = rows.filter((r) => !cur[r.kind]?.has(r.key));
       stale.sort((a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || KEY_ORDER.compare(a.key, b.key));   // 콜레이터 하나(흡수 한 번에 든 값은 firstSeen 이 같다 — 비교마다 localeCompare 면 수만 건에 초 단위)
-      return res.json({ ok: true, counts: await R.maskSeenCounts(), total: rows.length, staleTotal: stale.length, stale: stale.slice(0, MASK_FORGET_MAX), limit: MASK_FORGET_MAX });
+      // 33회차 R33S-1: 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 장비를 고치거나 빼도 남아 전 법인 조회 계정의 글을 가린다) 가운데 지금 원장 어느 법인에도 없는 것.
+      //   등록부와 무관한 기록이라 따로 싣는다 · 판정할 수 없으면(기록 · 키 색인을 아직 채우지 못함) 그 몫만 못 읽음으로 — 주소 · 태그 관리를 막지 않는다.
+      let serials;
+      try {
+        const names = new Map(listDatacenters().map((d) => [String(d.id), d.name || String(d.id)]));
+        const sv = await R.serialSeenStale({ limit: MASK_FORGET_MAX });
+        serials = { total: sv.total, staleTotal: sv.staleTotal, stale: sv.stale.map((x) => ({ ...x, corps: x.corps.map((c) => names.get(c) || c) })) };
+      } catch (e) {
+        if (!(e instanceof R.MaskUnavailable)) throw e;
+        serials = { unavailable: true, reason: `${e.message} 잠시 뒤 다시 보세요.` };
+      }
+      return res.json({ ok: true, counts: await R.maskSeenCounts(), total: rows.length, staleTotal: stale.length, stale: stale.slice(0, MASK_FORGET_MAX), limit: MASK_FORGET_MAX, serials });
     } catch (e) {
       if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: MASK_UNAVAILABLE_REASON, code: 'maskUnavailable' });
       return sendErr(res, e);

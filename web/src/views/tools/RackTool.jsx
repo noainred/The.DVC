@@ -883,6 +883,10 @@ export default function RackTool() {
         </div>
       ) : null}
 
+      {/* 33회차 R33W-1: 배너 · 알림 · 본문을 감싼 복구 자리 — 배너의 단추(다시 시도 · 받아들이기 · 알림 닫기)가 그 결과로 사라지면 여기로 옮긴다.
+          예전엔 가장 가까운 자리가 뿌리라 다음 Tab 이 화면 처음('법인' 고르기)으로 가고 화면이 맨 위로 굴렀다(뿌리로는 본문에서 옮기지 않는다 — `rackFocus.js`).
+          이 칸 다음 Tab 은 본문의 첫 단추(랙 판)로 이어진다 · 뿌리와 같은 세로 묶음 · 같은 간격이라 모양은 바뀌지 않는다. */}
+      <div data-focus-rescue="" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
       {treeErr && tree ? <StaleBanner what="목록을" error={treeErr} onRetry={() => { loadTree(); loadRoom(roomIdRef.current); }} /> : null}
       {/* 실서비스 원장에 남은 데모(mock) 장비(반증 D5 — 사람 손이 닿아 자동 정리에서 남긴 법인) */}
       {/*   20회차 R20W-1: 데모 값과 실제 값이 같으면 고쳐서 표시를 풀 길이 없다 — 지금 법인을 고칠 수 있으면 '실제 자료로 받아들이기'(법인 표시를 한 번에 지운다 · 확인 · 감사) */}
@@ -994,6 +998,7 @@ export default function RackTool() {
           </div>
         </>
       )}
+      </div>
 
       {modal?.kind === 'place' ? (
         <PlaceModal init={modal.init} racks={racks} busy={busy} saving={busy && busyModal === modal} error={roomChangedText || shownModalErr} onClose={closeModal} onSave={savePlace}

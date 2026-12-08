@@ -95,8 +95,8 @@ describe('R31W-1: 창 단추 — 바쁘면 초점이 남는 잠금, 아니면 �
     expect(locked(buttonTag(renderToStaticMarkup(h(RackMaskCensusView, { data: null, err: null, busy: true, onReload: noop })), '세는 중…'))).toBe(true);
     expect(open(buttonTag(renderToStaticMarkup(h(RackMaskCensusView, { data: null, err: null, busy: false, onReload: noop })), '다시 세기'))).toBe(true);
     const seen = (p) => renderToStaticMarkup(h(SeenRecordsView, { cap: null, sat: null, busy: false, err: null, msg: '', list: null, sel: new Set(), items: [], onLoad: noop, onPickAll: noop, onForget: noop, onToggle: noop, ...p }));
-    expect(locked(buttonTag(seen({ busy: true }), '지금 등록부에 없는 기록 보기'))).toBe(true);
-    expect(open(buttonTag(seen({}), '지금 등록부에 없는 기록 보기'))).toBe(true);
+    expect(locked(buttonTag(seen({ busy: true }), '지금 쓰이지 않는 기록 보기'))).toBe(true);
+    expect(open(buttonTag(seen({}), '지금 쓰이지 않는 기록 보기'))).toBe(true);
   });
 });
 
@@ -135,7 +135,7 @@ describe('R31W-1: 배선 — disabled 는 잠그는 동안 누를 일이 없는 
     expect(list).toHaveLength(1);
     expect(list[0]).toContain('보이는 것 모두 고르기');
     expect(CENSUS).toContain('{...lockedButtonProps(busy, onReload, { ...btn, minWidth: 96 })}>');
-    expect(CENSUS).toContain('{...lockedButtonProps(busy, onLoad, btn)}>지금 등록부에 없는 기록 보기</button>');
+    expect(CENSUS).toContain('{...lockedButtonProps(busy, onLoad, btn)}>지금 쓰이지 않는 기록 보기</button>');
     expect(CENSUS).toContain('{...lockedButtonProps(busy || !items.length, onForget, { ...btn, borderColor: items.length ? \'var(--red)\' : \'var(--border)\' })}>');
   });
 });

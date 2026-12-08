@@ -33,7 +33,14 @@ class El {
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   hasAttribute(k) { return this.attrs.has(k); }
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
-  removeAttribute(k) { this.attrs.delete(k); }
+  removeAttribute(k) {
+    this.attrs.delete(k);
+    // 33회차: Chromium 은 초점을 가진 칸의 tabindex 를 떼면(원래 초점을 받지 않는 칸) 초점을 body 로 내리고 blur 를 낸다(에이전트 실측 c1order)
+    const doc = this.ownerDocument;
+    if (k === 'tabindex' && doc.activeElement === this && !FOCUSABLE.has(this.tagName)) {
+      doc.activeElement = doc.body; this.dispatch('blur', { relatedTarget: null }, false); this.dispatch('focusout', { relatedTarget: null }, true);
+    }
+  }
   append(...cs) { for (const c of cs) { c.parentElement = this; this.children.push(c); } return this; }
   get isConnected() { let n = this; while (n.parentElement) n = n.parentElement; return n === this.ownerDocument.documentElement; }
   contains(x) { for (let n = x; n; n = n.parentElement) if (n === this) return true; return false; }
@@ -70,12 +77,13 @@ function makeDoc() {
   doc.setFocus = (el) => {
     const old = doc.activeElement;
     if (old === el) return;
-    if (old && old !== doc.body) { old.dispatch('blur', { relatedTarget: el }, false); old.dispatch('focusout', { relatedTarget: el }, true); }
+    // blur 처리기 안의 activeElement 는 body(Chromium 실측 — 33회차: Tab 으로 옮김 · 배경 누름은 body, 창을 떠남만 그 요소 그대로)
+    if (old && old !== doc.body) { doc.activeElement = doc.body; old.dispatch('blur', { relatedTarget: el }, false); old.dispatch('focusout', { relatedTarget: el }, true); }
     doc.activeElement = el;
     el.dispatch('focus', { relatedTarget: old }, false); el.dispatch('focusin', { relatedTarget: old }, true);
   };
   /** 사용자가 초점을 받지 않는 배경을 눌렀다 — 초점이 body 로(요소는 남아 있다). */
-  doc.clickBackground = () => { const old = doc.activeElement; if (old && old !== doc.body) { old.dispatch('blur', { relatedTarget: null }, false); old.dispatch('focusout', { relatedTarget: null }, true); } doc.activeElement = doc.body; };
+  doc.clickBackground = () => { const old = doc.activeElement; doc.activeElement = doc.body; if (old && old !== doc.body) { old.dispatch('blur', { relatedTarget: null }, false); old.dispatch('focusout', { relatedTarget: null }, true); } };
   /** 브라우저 창을 떠났다(다른 프로그램 · 확인 창) — focusout 은 나지만 activeElement 는 그대로. */
   doc.leaveWindow = () => { const a = doc.activeElement; if (a && a !== doc.body) { a.dispatch('blur', { relatedTarget: null }, false); a.dispatch('focusout', { relatedTarget: null }, true); } };
   doc.MO = class { constructor(cb) { this.cb = cb; this.root = null; doc.observers.push(this); } observe(root) { this.root = root; } disconnect() { this.root = null; } };
@@ -191,15 +199,16 @@ describe('R32W-1 · 4: 누른 단추가 그 결과로 사라지면 가까운 자
   });
   it('MutationObserver 가 없는 환경 — focusout 만으로 옮긴다', () => {
     const { doc, mk } = makeDoc();
-    const root = mk('div', { [RA]: '' }); const b = mk('button'); root.append(b); doc.body.append(root);
+    const root = mk('div', { [RA]: '' }); const spot = mk('div', { [RA]: '' }); const b = mk('button'); spot.append(b); root.append(spot); doc.body.append(root);
     F.attachFocusRescue(root, { later: doc.later });   // MutationObserver 없음(node 의 globalThis)
     b.focus(); b.remove(); doc.runLater();
-    expect(doc.activeElement).toBe(root);
+    expect(doc.activeElement).toBe(spot);
   });
-  it('자리째 사라지면 그 바깥 자리로(판이 통째로 사라짐 → 뿌리)', () => {
+  it('자리째 사라지고 바깥 자리가 뿌리뿐이면 옮기지 않는다(33회차 R33W-1 — 뿌리로 옮기면 다음 Tab 이 화면 처음으로 간다)', () => {
     const s = scene();
     s.retry.focus(); s.panel.remove(); s.doc.settle();
-    expect(s.doc.activeElement).toBe(s.root);
+    expect(s.doc.activeElement).toBe(s.doc.body);
+    expect(s.root.focusCalls).toHaveLength(0);
   });
   it('창 안: 오류 상자째 사라지면 창 본문 자리로(창 밖으로 나가지 않는다)', () => {
     const s = scene();
@@ -393,7 +402,7 @@ describe('R32W: 잠금 모양은 같은 잠금 값으로(lockedButtonProps 세 �
     expect(lookLocked(tag(cv(true), '세는 중…'))).toBe(true); expect(lookOpen(tag(cv(false), '다시 세기'))).toBe(true);
     const list = { stale: [{ kind: 'addr', key: 'k1', value: '10.0.0.1', corpId: 'c' }], staleTotal: 1 };
     const sr = (busy, items) => renderToStaticMarkup(h(SeenRecordsView, { cap: null, sat: null, busy, err: null, msg: '', list, sel: new Set(), items, onLoad: noop, onPickAll: noop, onForget: noop, onToggle: noop }));
-    expect(lookLocked(tag(sr(true, []), '지금 등록부에 없는 기록 보기'))).toBe(true); expect(lookOpen(tag(sr(false, []), '지금 등록부에 없는 기록 보기'))).toBe(true);
+    expect(lookLocked(tag(sr(true, []), '지금 쓰이지 않는 기록 보기'))).toBe(true); expect(lookOpen(tag(sr(false, []), '지금 쓰이지 않는 기록 보기'))).toBe(true);
     expect(lookLocked(tag(sr(false, []), '고른 0건 지우기'))).toBe(true);
     expect(lookOpen(tag(sr(false, [{ k: 1 }]), '고른 1건 지우기'))).toBe(true);
     expect(tag(sr(false, [{ k: 1 }]), '고른 1건 지우기')).toMatch(/border-color:var\(--red\)/);
@@ -436,5 +445,88 @@ describe('R32W: 배선 — 복구 자리 · 연 자리 되돌림', () => {
     ]) expect(TOOL).toContain(s);
     // 훅은 조기 return 위에서 부른다
     expect(TOOL.indexOf('useFocusRescue();')).toBeLessThan(TOOL.indexOf("if (!tree) return <Loading label=\"랙 실장도\" />;"));
+  });
+});
+
+describe('33회차 R33W-1 · 2 · 3: 32회차 초점 규칙이 만든 것', () => {
+  it('R33W-1 본문: 가까운 자리가 뿌리뿐이면 옮기지 않는다(MO · focusout 두 길 모두) — 브라우저의 Tab 시작점에 맡긴다', () => {
+    const { doc, mk } = makeDoc();
+    const root = mk('div', { [RA]: '' }); const bar = mk('div'); const close = mk('button'); bar.append(close); root.append(bar); doc.body.append(root);
+    F.attachFocusRescue(root, { MutationObserver: doc.MO, later: doc.later });
+    close.focus(); bar.remove(); doc.settle();
+    expect(doc.activeElement).toBe(doc.body);
+    expect(root.focusCalls).toHaveLength(0);
+    expect(root.hasAttribute('tabindex')).toBe(false);
+    const b2 = mk('button'); root.append(b2); b2.focus(); b2.remove({ quiet: true }); doc.flushMO();
+    expect(root.focusCalls).toHaveLength(0);
+  });
+  it('R33W-1 창을 닫은 뒤 되돌리기는 뿌리를 쓴다(창은 문서 끝 — body 에 두면 다음 Tab 이 페이지 처음으로)', () => {
+    const s = scene();
+    const lone = s.mk('button'); s.root.append(lone);
+    lone.focus(); const saved = F.openerOf(s.doc, s.root);
+    expect(saved.chain).toEqual([s.root]);
+    s.nameInput.focus(); s.dialog.remove(); lone.remove(); s.doc.settle();
+    expect(s.doc.activeElement).toBe(s.doc.body);                 // 본문 규칙은 옮기지 않았다
+    expect(F.restoreFocusAfterClose(saved, s.doc)).toBe('rescue');
+    expect(s.doc.activeElement).toBe(s.root);
+  });
+  it('R33W-2 복구한 칸에서 브라우저 탭 · 창을 잠깐 떠났다 돌아와도 초점 · tabindex 가 남는다 — 정말 떠날 때만 뗀다', () => {
+    const s = scene();
+    s.retry.focus(); s.banner.remove(); s.doc.settle();
+    expect(s.doc.activeElement).toBe(s.panel);
+    s.doc.leaveWindow();
+    expect(s.doc.activeElement).toBe(s.panel);
+    expect(s.panel.getAttribute('tabindex')).toBe('-1');
+    s.doc.leaveWindow();                                            // 여러 번 떠나도
+    expect(s.panel.getAttribute('tabindex')).toBe('-1');
+    expect(s.panel.listenerCount('blur')).toBe(1);
+    s.ok.focus();                                                   // 정말 떠나면 뗀다(리스너도)
+    expect(s.panel.hasAttribute('tabindex')).toBe(false);
+    expect(s.panel.listenerCount('blur')).toBe(0);
+    expect(s.doc.activeElement).toBe(s.ok);
+  });
+  it('R33W-2 배경을 눌러 뺀 초점도 뗀다', () => {
+    const { doc, mk } = makeDoc(); const div = mk('div'); doc.body.append(div);
+    F.moveFocus(div); doc.clickBackground();
+    expect(div.hasAttribute('tabindex')).toBe(false);
+    expect(div.listenerCount('blur')).toBe(0);
+  });
+  it('R33W-3 rescueRefOf — 같은 요소를 다시 받으면 떼지 않는다 · null 이면 뗀다 · 다른 요소면 바꿔 단다', () => {
+    const log = [];
+    const attach = (el) => { log.push(['attach', el.n]); return () => log.push(['detach', el.n]); };
+    const { ref, rootRef } = F.rescueRefOf(attach);
+    const a = { n: 'a' }; const b = { n: 'b' };
+    ref(a); ref(a);
+    expect(log).toEqual([['attach', 'a']]);
+    expect(rootRef.current).toBe(a);
+    ref(null); ref(null);
+    expect(log).toEqual([['attach', 'a'], ['detach', 'a']]);
+    expect(rootRef.current).toBe(null);
+    ref(b); ref(a);
+    expect(log).toEqual([['attach', 'a'], ['detach', 'a'], ['attach', 'b'], ['detach', 'b'], ['attach', 'a']]);
+  });
+  it('R33W-3 같은 요소를 다시 받아도 기억(마지막 초점 요소)을 잃지 않는다 — 지워진 단추를 복구한다', () => {
+    const { doc, mk } = makeDoc();
+    const root = mk('div', { [RA]: '' }); const spot = mk('div', { [RA]: '' }); const b = mk('button'); spot.append(b); root.append(spot); doc.body.append(root);
+    const { ref } = F.rescueRefOf((el) => F.attachFocusRescue(el, { MutationObserver: doc.MO, later: doc.later }));
+    ref(root); b.focus();
+    ref(root);                                                      // 다시 그려 같은 뿌리를 다시 받음
+    b.remove(); doc.settle();
+    expect(doc.activeElement).toBe(spot);
+  });
+  it('R33W-3 훅은 ref 를 한 번만 만든다(useState 초깃값) — 렌더마다 새 함수를 만드는 꼴(useCallback 없앰 · 매번 호출)이 없다', () => {
+    const FOCUS = fs.readFileSync(new URL('./rackFocus.js', import.meta.url), 'utf8');
+    const hook = FOCUS.slice(FOCUS.indexOf('export function useFocusRescue()'));
+    expect(hook).toMatch(/^export function useFocusRescue\(\) \{\n  const \[r\] = useState\(rescueRefOf\);\n  return \[r\.ref, r\.rootRef\];\n\}/);
+    expect(FOCUS).toContain("import { useState } from 'react';");
+    expect(FOCUS).not.toMatch(/useCallback|useRef/);
+  });
+  it('R33W-1 배선 — 배너 · 알림 · 본문을 감싼 자리(뿌리와 같은 세로 묶음) · 창은 그 밖', () => {
+    const open = '<div data-focus-rescue="" style={{ display: \'flex\', flexDirection: \'column\', gap: 12, minWidth: 0 }}>\n      {treeErr && tree ? <StaleBanner';
+    expect(TOOL).toContain(open);
+    const i = TOOL.indexOf(open);
+    const seg = TOOL.slice(i, TOOL.indexOf("{modal?.kind === 'place' ? (", i));
+    for (const x of ['<DemoNoticeBar ', "onClick={() => setNote(null)}>닫기</button>", "{!corps.length ? ("]) expect(seg).toContain(x);
+    expect(seg.trimEnd().endsWith('</div>')).toBe(true);
   });
 });

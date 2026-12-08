@@ -121,7 +121,8 @@ describe('2026-11-27 6회차 수정 — 되돌리기 미리 보기 자리 · 랙
     expect(CENSUS).toContain("post: (its) => postJson('/tools/rack/op', { op: 'mask.forget', items: its }),");   // 22회차: 흐름은 forgetFlow(보내는 것은 고른 items)
     expect(CENSUS).toMatch(/await forgetFlow\(\{\n\s*items,\n/);
     expect(CENSUS).toContain('window.confirm(');
-    expect(CENSUS).toContain('const items = forgetItemsOf(list?.stale, sel);');
+    expect(CENSUS).toContain('const rows = seenRowsOf(list);');   // 33회차: 주소 · 태그 + 원장 시리얼
+    expect(CENSUS).toContain('const items = forgetItemsOf(rows, sel);');
     expect(CENSUS).toContain('if (my === seq.current) put(seenLoadOutcome(r, null));');   // 21회차 R21W-3 — 성공 · 실패 같은 함수
     expect(CENSUS).toContain('const put = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };');
     expect(CENSUS).toContain('const apply = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };');   // 22회차 R22W-1: 지우기 실패도 같은 꼴

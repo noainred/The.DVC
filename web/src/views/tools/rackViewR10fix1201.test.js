@@ -57,7 +57,8 @@ describe('10회차 R10U-3: 살아남은 변이를 잡는 배선 · 경계', () =
     expect(f.indexOf("post: (its) => postJson('/tools/rack/op'")).toBeGreaterThan(0);
     expect(sentBody).toContain('setList((l) =>');
     expect(f.indexOf('setList((l) =>')).toBeGreaterThan(f.indexOf('sent: (r) => {'));
-    expect(sentBody).toContain('staleTotal: Math.max(0, (l.staleTotal || 0) - done.size)');
+    // 33회차: 목록 · 수 빼기는 순수 함수 seenAfterForget(주소 · 태그 + 원장 시리얼 — 동작은 rackViewR33fix1208)
+    expect(sentBody).toContain('setList((l) => seenAfterForget(l, items));');
   });
   it('[X07] 메모리 몫이 0 · 0 이면 글에 싣지 않는다', () => {
     expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflowBy: { h: 0, t: 0 }, overMax: 50000 }).text).toBe('본 적 있는 주소 1 · 태그 1(종류마다 상한 200,000)');

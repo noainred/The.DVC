@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson } from '../../api.js';
 import { Loading, ErrorBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
-import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText, seenLoadOutcome, forgetFlow, sharedRun, lockedButtonProps } from './rackView.js';
+import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenRowsOf, seenSummaryOf, seenAfterForget, seenCapText, forgetResultText, saturationText, seenLoadOutcome, forgetFlow, sharedRun, lockedButtonProps } from './rackView.js';
 
 const btn = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel)', color: 'var(--text)', fontWeight: 600, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' };
 const tile = { flex: '1 1 170px', minWidth: 0, background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' };
@@ -151,7 +151,8 @@ function SeenRecords({ material }) {
     finally { if (my === seq.current) setBusy(false); }
   }, []);
   useEffect(() => { alive.current = true; return () => { alive.current = false; seq.current += 1; }; }, []);
-  const items = forgetItemsOf(list?.stale, sel);
+  const rows = seenRowsOf(list);   // 33회차 R33S-1: 주소 · 태그 + 원장 시리얼
+  const items = forgetItemsOf(rows, sel);
   const forget = async () => {
     if (!items.length) return;
     if (!window.confirm(`고른 ${items.length}건을 가림 재료 기록에서 지울까요? 그 값이 든 이름은 조회 계정에 다시 원문으로 보입니다(감사 로그에 남습니다).`)) return;
@@ -164,9 +165,8 @@ function SeenRecords({ material }) {
       alive: () => alive.current,
       sent: (r) => {
         setMsg(forgetResultText(r));
-        // 보낸 값은 목록에서 먼저 뺀다 — 다시 읽기가 실패해도 지운 행이 골라진 채 남아 같은 값을 또 지우게 되지 않게(9회차 F2)
-        const done = new Set(items.map(seenKeyOf));
-        setList((l) => (l ? { ...l, stale: (l.stale || []).filter((x) => !done.has(seenKeyOf(x))), staleTotal: Math.max(0, (l.staleTotal || 0) - done.size) } : l));
+        // 보낸 값은 목록에서 먼저 뺀다 — 다시 읽기가 실패해도 지운 행이 골라진 채 남아 같은 값을 또 지우게 되지 않게(9회차 F2 · 원장 시리얼 포함 — 33회차)
+        setList((l) => seenAfterForget(l, items));
         setSel(new Set());
       },
       fail: (e) => { apply(seenLoadOutcome(null, e)); setBusy(false); },
@@ -179,7 +179,7 @@ function SeenRecords({ material }) {
   };
   const toggle = (k) => setSel((s0) => { const s1 = new Set(s0); if (s1.has(k)) s1.delete(k); else s1.add(k); return s1; });
   return <SeenRecordsView cap={cap} sat={sat} busy={busy} err={err} msg={msg} list={list} sel={sel} items={items}
-    onLoad={() => load()} onPickAll={() => setSel(new Set((list?.stale || []).map(seenKeyOf)))} onForget={forget} onToggle={toggle} />;
+    onLoad={() => load()} onPickAll={() => setSel(new Set(rows.map(seenKeyOf)))} onForget={forget} onToggle={toggle} />;
 }
 
 /**
@@ -187,6 +187,8 @@ function SeenRecords({ material }) {
  * 오류 사유에는 끊을 자리 없는 수집 서버 이름(16진 48자 · '_' 로만 이은 이름)이 실린다 — 좁은 화면에서도 줄을 바꾼다(R22W-2 — 400px 에서 잘렸다 · 9회차 F6 과 같은 꼴).
  */
 export function SeenRecordsView({ cap, sat, busy, err, msg, list, sel, items, onLoad, onPickAll, onForget, onToggle }) {
+  const rows = seenRowsOf(list);
+  const sum = list ? seenSummaryOf(list) : null;
   return (
     <div data-focus-rescue="" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border-soft)', paddingTop: 10, minWidth: 0 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -194,12 +196,12 @@ export function SeenRecordsView({ cap, sat, busy, err, msg, list, sel, items, on
         {/* 기본 폭을 준다 — 좁은 화면에서 글이 단추 옆 몇십 px 칸에 세로로 늘어서지 않고, 모자라면 단추가 다음 줄로 간다(7회차 화면 U4) */}
         <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 12, color: cap?.warn ? '#fcd34d' : 'var(--text-dim)' }}>{cap ? cap.text : '—'}{cap?.warn ? ' — 상한에 가깝습니다. 지금 등록부에 없는 기록을 정리하세요.' : ''}</span>
         {/* 단추 글은 바뀌지 않는다(바쁠 때 글을 바꾸면 폭이 줄었다 — 7회차 화면 U5) · 진행은 아래 상태 줄이 알린다 */}
-        <button type="button" aria-busy={busy} {...lockedButtonProps(busy, onLoad, btn)}>지금 등록부에 없는 기록 보기</button>
+        <button type="button" aria-busy={busy} {...lockedButtonProps(busy, onLoad, btn)}>지금 쓰이지 않는 기록 보기</button>
       </div>
       {/* 끊을 자리 없는 수집 서버 id(16진 48자 · '_' 로만 이은 이름)도 좁은 화면에서 줄을 바꾼다(9회차 F6 — 400px 에서 넘쳐 잘렸다) */}
       {sat ? <div role="alert" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6, overflowWrap: 'anywhere' }}>{sat.text}</div> : null}
       <div style={{ fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
-        한 번 본 관리 주소 · 서비스 태그는 서버가 등록부에서 사라져도 기록에 남아 이름을 계속 가립니다. 잘못 들어간 값만 골라 지우세요.
+        한 번 본 관리 주소 · 서비스 태그는 서버가 등록부에서 사라져도, 장비 시리얼 칸에 한 번 들어간 값(원장 시리얼)은 장비를 고치거나 빼도 기록에 남아 모든 법인 조회 계정의 이름을 계속 가립니다. 잘못 들어간 값만 골라 지우세요. 원장 시리얼은 비교에 쓰는 꼴(소문자 · 반각)로 보입니다.
       </div>
       {err ? <div data-seen-error="" style={{ overflowWrap: 'anywhere', minWidth: 0 }}><ErrorBox error={err} /></div> : null}
       {msg ? <div role="status" style={{ fontSize: 12 }}>{msg}</div> : null}
@@ -207,28 +209,31 @@ export function SeenRecordsView({ cap, sat, busy, err, msg, list, sel, items, on
       {list ? (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 12 }}>지금 등록부에 없는 기록 {num(list.staleTotal ?? null)}건{list.staleTotal > (list.stale || []).length ? ` — 오래된 순으로 앞 ${num((list.stale || []).length)}건만 보입니다` : ''}</span>
-            <button type="button" style={{ ...btn, opacity: busy || !(list.stale || []).length ? 0.5 : 1 }} disabled={busy || !(list.stale || []).length} onClick={onPickAll}>보이는 것 모두 고르기</button>
+            <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 12 }}>{sum.text}</span>
+            <button type="button" style={{ ...btn, opacity: busy || !rows.length ? 0.5 : 1 }} disabled={busy || !rows.length} onClick={onPickAll}>보이는 것 모두 고르기</button>
             <button type="button" {...lockedButtonProps(busy || !items.length, onForget, { ...btn, borderColor: items.length ? 'var(--red)' : 'var(--border)' })}>고른 {items.length.toLocaleString()}건 지우기</button>
           </div>
-          {(list.stale || []).length ? (
+          {sum.serialNote ? <div data-seen-serial-note="" style={{ fontSize: 12, color: '#fcd34d', lineHeight: 1.6, overflowWrap: 'anywhere', minWidth: 0 }}>{sum.serialNote}</div> : null}
+          {rows.length ? (
             <div style={{ overflowX: 'auto', maxHeight: 320, overflowY: 'auto', border: '1px solid var(--border-soft)', borderRadius: 8 }}>
-              <STable minWidth={560} style={{ width: '100%', fontSize: 12 }}>
-                <thead><tr><th data-nosort="1" style={{ width: 36 }} /><th style={th}>종류</th><th style={th}>값</th><th style={th}>처음 본 때</th></tr></thead>
-                <tbody>{list.stale.map((x) => {
+              <STable minWidth={680} style={{ width: '100%', fontSize: 12 }}>
+                <thead><tr><th data-nosort="1" style={{ width: 36 }} /><th style={th}>종류</th><th style={th}>값</th><th style={th}>들어간 법인</th><th style={th}>처음 본 때</th></tr></thead>
+                <tbody>{rows.map((x) => {
                   const k = seenKeyOf(x);
                   return (
                     <tr key={k}>
                       <td><input type="checkbox" aria-label={`${SEEN_KIND_LABEL[x.kind] || x.kind} ${x.key} 고르기`} checked={sel.has(k)} onChange={() => onToggle(k)} /></td>
                       <td style={{ whiteSpace: 'nowrap' }}>{SEEN_KIND_LABEL[x.kind] || x.kind}</td>
                       <td style={{ ...mono, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 220 }}>{x.key}</td>
+                      {/* 원장 시리얼만 법인이 있다(시리얼 칸에 그 값이 들어간 법인 — 가림은 전 법인 조회 계정에 걸린다) · 주소 · 태그 기록은 법인 구분이 없다 */}
+                      <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 100 }}>{Array.isArray(x.corps) && x.corps.length ? x.corps.join(' · ') : '—'}</td>
                       <td style={{ whiteSpace: 'nowrap' }} data-sort={x.firstSeen || ''}>{x.firstSeen ? new Date(x.firstSeen).toLocaleString() : '—'}{x.pending ? ' · 파일에 쓰는 중' : ''}</td>
                     </tr>
                   );
                 })}</tbody>
               </STable>
             </div>
-          ) : <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>지울 후보가 없습니다 — 기록이 모두 지금 등록부에 있습니다.</div>}
+          ) : <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>{sum.serialNote ? '주소 · 태그 기록에는 지울 후보가 없습니다 — 기록이 모두 지금 등록부에 있습니다.' : '지울 후보가 없습니다 — 기록이 모두 지금 등록부 · 원장에 있습니다.'}</div>}
         </>
       ) : null}
     </div>

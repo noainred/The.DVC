@@ -72,7 +72,7 @@ describe('9회차 F2 · F6: 기록 관리 창 배선', () => {
     const iSent = f.indexOf('sent: (r) => {'); const iSet = f.indexOf('setList((l) =>'); const iSel = f.indexOf('setSel(new Set());', iSet); const iFail = f.indexOf('fail: (e) =>');
     expect(iSent > 0 && iSet > iSent && iSel > iSet && iFail > iSel).toBe(true);
     expect(f).toContain('reload: () => load({ keepMsg: true }),');
-    expect(f).toContain('stale: (l.stale || []).filter((x) => !done.has(seenKeyOf(x)))');
+    expect(f).toContain('setList((l) => seenAfterForget(l, items));');   // 33회차: 빼기는 순수 함수로(동작은 rackViewR33fix1208)
   });
   it('F6: 포화 안내 줄은 끊을 자리 없는 id 도 줄을 바꾼다', () => {
     expect(seen).toContain("<div role=\"alert\" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6, overflowWrap: 'anywhere' }}>{sat.text}</div>");
