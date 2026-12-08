@@ -1580,7 +1580,7 @@ test('R20 · R21 반증 20 · 21회차 — 옛 키 하나를 VM 여럿이 나눠
   const explain = (sql) => d.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...sql.match(/\?/g).map(() => 'x')).map((r) => r.detail).join(' | ');
   assert.match(explain(S.LEGACY_LOOKUP_SQL.oldKeysOnDay), /USING INDEX pr_bk_obs_pvd \(product=\? AND vc=\? AND day=\?\)/);
   assert.match(explain(S.LEGACY_LOOKUP_SQL.obsAt), /\(product=\? AND vm=\? AND ended_at=\?\)/);
-  assert.match(S.LEGACY_LOOKUP_SQL.oldKeysOnDay, /INDEXED BY pr_bk_obs_pvd/, '통계가 생겨도 다른 색인(기본 키 앞부분 · 날)으로 훑지 않게 고정');
+  assert.doesNotMatch(S.LEGACY_LOOKUP_SQL.oldKeysOnDay, /INDEXED BY/, '색인을 강제하지 않는다 — 그 색인이 없는 원장에서 문장 준비가 던져 기록 · 확정이 멈췄다(22회차 P22-1) · 계획은 위 EXPLAIN 이 본다');
   assert.equal(S.LEGACY_LOOKUP_SQL.oldOnDay, undefined, 'VM 키마다 조회하지 않는다(공유 옛 키에서 그 키의 줄 전체 — 20회차 P20-1)');
   for (const db of [d, await conn(true)]) {
     const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pr_bk_obs' ORDER BY name").all().map((r) => r.name);
@@ -1680,4 +1680,121 @@ test('R20 · R21 반증 20 · 21회차 — 옛 키 하나를 VM 여럿이 나눠
   assert.deepEqual([r5b.inserted, r5c.inserted, r5c.legacy ?? null, lossyOf('r20-chunk', day5)], [N5, N5, null, 0]);
   const cap5 = Math.max(8 * t5b, 400);
   assert.ok(t5c < cap5, `조각마다 옛 목록을 다시 읽었다: 보통 ${t5b.toFixed(0)}ms · 옛 목록 있음 ${t5c.toFixed(0)}ms (상한 ${cap5.toFixed(0)}ms)`);
+});
+
+test('R22 반증 22회차 — 옛 키 조회는 색인을 강제하지 않는다(P22-1: pr_bk_obs_pvd 가 없는 원장에서도 기록 · 확정 · 조회가 돈다 · 문장 준비 실패는 적재 실패로) · memo 키의 백업(V3) · 관측 범위 경로는 옛 키 하나라도(V10) · 관측 범위 경로는 넣기 경로가 읽은 옛 대상 목록을 보지 않음(V7) · (백업, 법인, 날)마다 한 번 읽음(옛 목록 없음도 기억 — V6 · V14)', async () => {
+  // 새 연결 — 아직 문장을 준비하지 않은 연결에서 옛 흔적 조회 횟수를 센다(시험 쪽 가로채기 — 운영 코드에 시험용 칸을 두지 않는다)
+  pdb._resetPeriodicDbForTest();
+  const d = await conn();
+  const reads = { keys: 0, targets: 0 };
+  const origPrepare = d.prepare.bind(d);
+  d.prepare = (sql) => {
+    const st = origPrepare(sql);
+    const kind = sql === S.LEGACY_LOOKUP_SQL.oldKeysOnDay ? 'keys' : sql.startsWith('SELECT first_at, last_at, max_gap, lossy, n_fresh, n_stale, targets, tkv FROM pr_bk_seen') ? 'targets' : null;
+    if (!kind) return st;
+    return new Proxy(st, { get(t, p) { const v = t[p]; return typeof v === 'function' ? (...a) => { if (p === 'all' || p === 'get') reads[kind] += 1; return v.apply(t, a); } : v; } });
+  };
+  const resetReads = () => Object.assign(reads, { keys: 0, targets: 0 });
+  const lossy = (product, vc, day) => origPrepare('SELECT lossy FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?').get(product, vc, day)?.lossy ?? null;
+  const insOldRow = (product, vc, dd, k = 1) => origPrepare('INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(product, `${vc}:old-${k}`, dayStartMs(dd) + H + k, vc, dd, 'ok', dayStartMs(dd) + 2 * H);   // kv 비움 — 옛 판(3.86) 줄
+  const putSeen = (vc, dd, targets, tkv) => origPrepare('INSERT OR REPLACE INTO pr_bk_seen(product, vc, day, first_at, last_at, max_gap, n_fresh, targets, tkv) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)')
+    .run('bareos', vc, dd, dayStartMs(dd), dayStartMs(dd), H, JSON.stringify(targets), tkv);
+  const one = (product, vc, dd, k = 1) => ({ product, vm: `${vc}:vm-${k}`, old: `${vc}:old-${k}`, endedAt: dayStartMs(dd) + 4 * H + k, vc, state: 'ok', runId: `${product}-${vc}-${dd}-${k}` });
+  const plain = (vc, dd, k) => ({ product: 'bareos', vm: `${vc}:vm-${k}`, endedAt: dayStartMs(dd) + 4 * H + k, vc, state: 'ok', runId: `${vc}-${dd}-${k}` });
+  const sv = (vc, dd, olds, targets = [`${vc}:vm-1`, `${vc}:vm-2`]) => ({ product: 'bareos', vc, fresh: true, dataAt: dayStartMs(dd) + 9 * H, horizon: dayStartMs(dd) - DAY, targets, ...(olds ? { olds } : {}) });
+
+  // ⓪ 실행 계획 — 강제(INDEXED BY) 없이 (백업, 법인, 날) 색인: 통계(ANALYZE)가 있고 옛 키 하나를 VM 여럿이 나눠 쓰는 원장에서도(없는 원장은 위 R20 · R21 ①)
+  //    (겹침 없애기를 열 그대로 'DISTINCT vm' 으로 두면 계획기가 vm 순서를 얻으려고 기본 키(product=?)로 그 백업의 줄 전부를 훑었다 — 22회차 수정 중 시험 원장 실측)
+  assert.doesNotMatch(S.LEGACY_LOOKUP_SQL.oldKeysOnDay, /INDEXED BY|DISTINCT vm|GROUP BY vm/);
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const m = new DatabaseSync(':memory:');
+    for (const r of origPrepare("SELECT sql FROM sqlite_master WHERE tbl_name = 'pr_bk_obs' AND sql IS NOT NULL ORDER BY type DESC").all()) m.exec(r.sql);
+    const ins = m.prepare('INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, seen_at, kv) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    m.exec('BEGIN');
+    for (let c = 0; c < 4; c++) for (let dd = 0; dd < 30; dd++) for (let i = 0; i < 150; i++) for (const p of ['bareos', 'veeam']) {
+      ins.run(p, c === 0 ? `c0:${'v'.repeat(40)}` : `c${c}:vm-${i}`, dd * 1e6 + i * 10 + c, `c${c}`, dd, 'ok', 1, dd > 20 ? 1 : null);
+    }
+    m.exec('COMMIT'); m.exec('ANALYZE');
+    const plan = m.prepare(`EXPLAIN QUERY PLAN ${S.LEGACY_LOOKUP_SQL.oldKeysOnDay}`).all('bareos', 'c0', 5).map((r) => r.detail).join(' | ');
+    assert.match(plan, /USING INDEX pr_bk_obs_pvd \(product=\? AND vc=\? AND day=\?\)/, plan);
+    assert.match(plan, /USE TEMP B-TREE FOR DISTINCT/, `겹치는 키는 DB 가 없앤다 — 하루 여러 번 도는 잡의 줄을 모두 JS 로 옮기면 VM 5,850 × 하루 24번 지난날 하나에 약 2.5배(22회차 실측): ${plan}`);
+    assert.deepEqual([...new Set(m.prepare(S.LEGACY_LOOKUP_SQL.oldKeysOnDay).all('bareos', 'c0', 5).map((r) => r.vm))], [`c0:${'v'.repeat(40)}`]);
+    m.close();
+  }
+
+  // ① memo 키의 백업(V3) — 한 법인 · 한 날에 Veeam(그날 옛 줄 있음) · Bareos(옛 줄 없음): 순서를 바꾼 두 법인 모두 백업마다 따로 본다
+  //    (백업을 빼면 앞 백업의 묶음을 뒤 백업이 써서 Bareos 날을 섞인 날로 적거나(pv) Veeam 날을 놓친다(pw))
+  const d1 = D + 15;
+  insOldRow('veeam', 'r22-pv', d1); insOldRow('veeam', 'r22-pw', d1);
+  const m1 = await S.recordCapture({ obs: [one('veeam', 'r22-pv', d1), one('bareos', 'r22-pv', d1), one('bareos', 'r22-pw', d1), one('veeam', 'r22-pw', d1)], seen: [], now: dayStartMs(d1) + 8 * H });
+  assert.deepEqual([m1.ok, m1.inserted, m1.legacy], [true, 4, { skipped: 0, mixedDays: 2 }], JSON.stringify(m1));
+  assert.deepEqual([lossy('veeam', 'r22-pv', d1), lossy('bareos', 'r22-pv', d1), lossy('veeam', 'r22-pw', d1), lossy('bareos', 'r22-pw', d1)], [1, null, 1, null], '백업마다 따로 — 다른 백업의 옛 줄로 섞인 날을 적거나 놓치지 않는다');
+  assert.deepEqual(reads, { keys: 4, targets: 4 }, '(백업, 법인, 날) 넷 — 넷 다 한 번씩');
+
+  // ② 관측 범위 경로는 대상의 옛 키 하나라도 그날 옛 줄이면 섞인 날(V10 — some): 옛 키 둘 가운데 둘째만 옛 줄 · 둘 다 없음
+  const d2 = D + 16;
+  insOldRow('bareos', 'r22-s2', d2, 2);
+  resetReads();
+  const m2 = await S.recordCapture({ obs: [], seen: [sv('r22-s2', d2, ['r22-s2:old-1', 'r22-s2:old-2']), sv('r22-s0', d2, ['r22-s0:old-1', 'r22-s0:old-2'])], now: dayStartMs(d2) + 9 * H });
+  assert.deepEqual([m2.ok, m2.legacy], [true, { skipped: 0, mixedDays: 1 }], JSON.stringify(m2));
+  assert.deepEqual([lossy('bareos', 'r22-s2', d2), lossy('bareos', 'r22-s0', d2) ?? 0], [1, 0]);
+  assert.deepEqual(reads, { keys: 2, targets: 0 }, '관측 범위 경로는 옛 대상 목록을 읽지 않는다');
+
+  // ③ 관측 범위 경로는 넣기 경로가 같은 칸에 읽어 둔 옛 대상 목록도 보지 않는다(V7): 그날 옛 판 대상 목록에 old-2(옛 키 줄 없음) ·
+  //    넣기 경로(옛 키 old-1)가 칸을 만든 뒤 관측 범위 경로(대상의 옛 키 old-2) — 대상 목록은 곧 새 키로 바뀌므로 섞인 날이 아니다
+  const d3 = D + 17;
+  putSeen('r22-t', d3, ['r22-t:old-2'], null);
+  const m3 = await S.recordCapture({ obs: [one('bareos', 'r22-t', d3, 1)], seen: [sv('r22-t', d3, ['r22-t:old-2'])], now: dayStartMs(d3) + 9 * H });
+  assert.deepEqual([m3.ok, m3.inserted, m3.legacy ?? null, lossy('bareos', 'r22-t', d3)], [true, 1, null, 0], JSON.stringify(m3));
+
+  // ④ 업그레이드 다음 날 꼴 — 그날 대상 목록은 이미 새 판(tkv=1)이 썼다: '옛 목록 없음' 도 기억해 관측마다 그 줄(대상 목록 JSON)을 다시 읽지 않는다(V6 —
+  //    반증 실측 VM 5,850 에서 기록 133ms → 3.4초) · 관측 범위 경로는 같은 칸을 다시 읽지 않는다(V14) · 옛 키 없는 법인은 읽지 않는다
+  const d4 = D + 18; const N4 = 40;
+  putSeen('r22-n', d4, Array.from({ length: N4 }, (_, i) => `r22-n:vm-${i}`), 1);
+  resetReads();
+  const m4 = await S.recordCapture({ obs: [...Array.from({ length: N4 }, (_, i) => plain('r22-p', d4, i)), ...Array.from({ length: N4 }, (_, i) => one('bareos', 'r22-n', d4, i))],
+    seen: [sv('r22-n', d4, ['r22-n:old-0'], Array.from({ length: N4 }, (_, i) => `r22-n:vm-${i}`)), sv('r22-p', d4, null)], now: dayStartMs(d4) + 9 * H });
+  assert.deepEqual([m4.ok, m4.inserted, m4.legacy ?? null, lossy('bareos', 'r22-n', d4)], [true, 2 * N4, null, 0], JSON.stringify(m4));
+  assert.deepEqual(reads, { keys: 1, targets: 1 }, `(백업, 법인, 날) 하나 — 한 번씩(옛 키 관측 ${N4} · 관측 범위 1 · 옛 키 없는 법인 0)`);
+
+  // ⑤ P22-1 — 문장을 준비해 둔 뒤 색인이 없어져도(손으로 지움) 기록이 돈다: 보통 법인 줄이 함께 되돌려지지 않고 섞인 날 판정도 같다(날 색인으로 느려질 뿐)
+  const d5 = D + 19;
+  origPrepare('SELECT 1').get();
+  d.exec('DROP INDEX pr_bk_obs_pvd');
+  insOldRow('bareos', 'r22-x', d5);
+  const m5 = await S.recordCapture({ obs: [one('bareos', 'r22-x', d5), plain('r22-y', d5, 1)], seen: [], now: dayStartMs(d5) + 8 * H });
+  assert.deepEqual([m5.ok, m5.inserted, m5.legacy, lossy('bareos', 'r22-x', d5)], [true, 2, { skipped: 0, mixedDays: 1 }, 1], JSON.stringify(m5));
+  const m5s = await S.recordCapture({ obs: [], seen: [sv('r22-x', d5, ['r22-x:old-1'])], now: dayStartMs(d5) + 9 * H });
+  assert.equal(m5s.ok, true, JSON.stringify(m5s));
+
+  // ⑥ P22-1 — 색인이 없는 원장을 새로 열어 문장을 처음 준비해도(열기는 색인을 다시 만들므로 연 뒤에 지운다) 기록 · 확정 · 3절 조회 · 적재 상태가 돈다
+  pdb._resetPeriodicDbForTest();
+  const e = await conn();
+  e.exec('DROP INDEX IF EXISTS pr_bk_obs_pvd');
+  e.prepare('INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('bareos', 'r22-x:old-2', dayStartMs(d5) + H + 2, 'r22-x', d5, 'ok', dayStartMs(d5) + 2 * H);
+  const now6 = dayStartMs(d5) + 10 * H;
+  const m6 = await S.recordCapture({ obs: [one('bareos', 'r22-x', d5, 2), plain('r22-y', d5, 2)], seen: [], now: now6 });
+  assert.deepEqual([m6.ok, m6.inserted, m6.legacy], [true, 2, { skipped: 0, mixedDays: 1 }], JSON.stringify(m6));
+  assert.equal((await S.sealDue({ now: now6 })).ok, true);
+  assert.ok(await S.ledgerFor({ p0: d5 - 2, d0: d5 - 1, d1: d5, now: now6 }));
+  assert.ok((await S.vmFacts(['bareos|r22-y:vm-1'])) instanceof Map);
+  assert.ok((await S.backupLedgerInfo()).obs > 0);
+
+  // ⑦ 문장 준비가 실패해도(스키마 — 손으로 고친 원장) 관측이 거부(reject)로 끝나지 않고 적재 실패로 돌아온다 · 고치면 다음 기록은 다시 준비해 쌓는다
+  pdb._resetPeriodicDbForTest();
+  const f = await conn();
+  f.exec('ALTER TABLE pr_bk_cursor RENAME TO pr_bk_cursor_r22');
+  const m7 = await S.recordCapture({ obs: [plain('r22-z', d5, 1)], seen: [], now: now6 });
+  assert.deepEqual([m7.ok, m7.inserted], [false, 0], JSON.stringify(m7));
+  assert.match(m7.reason, /no such table/);
+  f.exec('ALTER TABLE pr_bk_cursor_r22 RENAME TO pr_bk_cursor');
+  const m7b = await S.recordCapture({ obs: [plain('r22-z', d5, 1)], seen: [], now: now6 });
+  assert.deepEqual([m7b.ok, m7b.inserted], [true, 1], JSON.stringify(m7b));
+
+  // 뒷정리 — 다음 연결이 보통 원장으로 열리게(열기가 색인을 다시 만든다)
+  pdb._resetPeriodicDbForTest();
+  const g = await conn();
+  assert.ok(g.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'pr_bk_obs_pvd'").get(), '다시 열면 열기 경로의 스키마가 색인을 되살린다');
 });

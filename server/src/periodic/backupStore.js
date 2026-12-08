@@ -50,8 +50,13 @@ const sigKey = (demo, product, vc, day) => `${demo ? 'd' : 'r'}|${product}|${vc}
 
 /**
  * 옛 판(3.86) 줄(kv 없음) 조회(반증 18회차 F1) — 같은 실행(옛 키 · 끝난 시각)이 있는가 · 그날 그 법인의 옛 키 줄 VM 키 묶음.
- *   obsAt 은 기본 키(product, vm, ended_at) 같음 셋(한 줄). oldKeysOnDay 는 (백업, 법인, 날) 색인(pr_bk_obs_pvd — 3.86 부터 있다)으로 **그날 그 법인 줄만** 읽고
- *   `INDEXED BY` 로 고정한다 — 기록 한 번 안에서 (백업, 법인, 날)마다 한 번만 부른다(oldTraceOf memo). 읽는 양은 확정의 obsOfDay 와 같은 상한이고 옛 키 분포와 무관하다.
+ *   obsAt 은 기본 키(product, vm, ended_at) 같음 셋(한 줄). oldKeysOnDay 는 (백업, 법인, 날) 색인(pr_bk_obs_pvd — v3.59 부터 있다)으로 **그날 그 법인 줄만** 읽는다
+ *   — 기록 한 번 안에서 (백업, 법인, 날)마다 한 번만 부른다(oldTraceOf memo). 읽는 양은 확정의 obsOfDay 와 같은 상한이고 옛 키 분포와 무관하다.
+ *   `INDEXED BY` 로 색인을 강제하지 않는다(반증 22회차 P22-1): 강제하면 그 색인이 없는 원장에서 문장 준비가 'no such index' 로 던져 백업 기록 전부(보통 법인 포함) ·
+ *   확정 · 3절 조회가 멈췄다. 대신 겹침 없애기를 `DISTINCT +vm` 으로 쓴다 — 그냥 `DISTINCT vm` 이면 통계가 없는 원장에서 계획기가 vm 순서를 얻으려고 기본 키
+ *   (product, vm)를 골라 **그 백업의 줄 전부**를 훑는다(강제를 뺀 시험 원장 실측: `USING INDEX sqlite_autoindex_pr_bk_obs_1 (product=?)`). 단항 + 는 열이 아닌 식이라
+ *   색인 순서가 겹침 없애기에 쓰이지 않아, 같음 조건 셋이 모두 맞는 pvd 를 고른다(통계가 있어도 없어도 — 시험이 EXPLAIN 으로 본다). DISTINCT 를 빼고 Set 으로 없애면 하루
+ *   여러 번 도는 잡에서 줄이 그만큼 JS 로 와 느리다(VM 5,850 × 하루 24번인 지난날 하나 약 160ms 대 65ms — 22회차 실측). 색인이 없으면 느려질 뿐 돈다.
  *   지난 세 판의 실패(모두 반증 재현): 18회차 판은 관측마다 (product, vc, day) 색인으로 그날 줄을 훑었고(19회차 P1 — VM 수의 제곱), 19회차 판은 `+vc` · `+day` 로
  *   기본 키 앞부분(product, vm)을 쓰게 했는데 3.86 이 VM id 를 128자에서 잘라 VM 여럿이 옛 키 하나를 나눠 쓰는 법인에서 새 실행마다 그 키의 줄 전체를 훑었고
  *   (20회차 P20-1 — VM 5,850 · 이력 7일 69.6초), 20회차 판은 옛 줄 전용 부분 색인을 periodic.db 열기 때 만들게 해 빈 자리가 모자라거나 표 쪽 하나가 손상된 원장에서
@@ -59,7 +64,7 @@ const sigKey = (demo, product, vc, day) => `${demo ? 'd' : 'r'}|${product}|${vc}
  */
 export const LEGACY_LOOKUP_SQL = Object.freeze({
   obsAt: 'SELECT vc FROM pr_bk_obs WHERE product = ? AND vm = ? AND ended_at = ? AND kv IS NULL',
-  oldKeysOnDay: 'SELECT DISTINCT vm FROM pr_bk_obs INDEXED BY pr_bk_obs_pvd WHERE product = ? AND vc = ? AND day = ? AND kv IS NULL',
+  oldKeysOnDay: 'SELECT DISTINCT +vm AS vm FROM pr_bk_obs WHERE product = ? AND vc = ? AND day = ? AND kv IS NULL',
 });
 
 function stmts(db) {
@@ -123,7 +128,8 @@ const oldKeysOf = (o) => (typeof o?.old === 'string' && o.old && o.old !== o.vm 
  * 그날 그 법인 · 백업의 옛 판 흔적 — 옛 판이 쓴 관측 줄의 VM 키 묶음(keys) · 옛 판이 쓴 대상 목록(targets — 없으면 null). 새 판 줄(kv · tkv = 1)은 보지 않는다.
  *   memo: 한 번의 기록(recordCapture) 안에서 (백업, 법인, 날)마다 **한 번만** 읽는다(반증 19회차 P1 · 21회차 — 관측마다 읽으면 VM 수의 제곱).
  *   기록 안에서 낡지 않는다: 이 판은 kv · tkv 없는 줄을 쓰지 않고(옛 키 묶음 불변), 대상 목록은 그 기록의 넣기가 끝난 뒤 관측 범위 경로에서만 쓰며 그 경로는 대상 목록을 보지 않는다.
- *   memo 키는 (백업, 법인, 날) 셋 다 — 하나라도 빼면 앞 법인 · 앞 날의 '흔적 없음' 이 뒤에 쓰여 섞인 날을 놓친다(반증 20회차 변이 M6 · M8).
+ *   memo 키는 (백업, 법인, 날) 셋 다 — 하나라도 빼면 앞 법인 · 앞 날 · 다른 백업의 흔적(또는 '흔적 없음')이 뒤에 쓰여 섞인 날을 놓치거나 잘못 적는다
+ *   (반증 20회차 변이 M6 · M8 · 22회차 V3). '옛 목록 없음'(null)도 기억한다 — 아니면 새 판 대상 목록이 있는 날(업그레이드 다음 날)에 관측마다 그 줄을 다시 읽는다(22회차 V6).
  */
 function oldTraceOf(st, memo, product, vc, day, { targets }) {
   const mk = `${product}|${vc}|${day}`;
@@ -176,12 +182,13 @@ function insertObs(st, list, now, dirty, mixed, legacy, memo) {
 export async function recordCapture({ obs = [], seen = [], now = Date.now(), demo = false }) {
   const db = await ledgerDb(demo);
   if (!db) return { ok: false, reason: 'db-unavailable' };
-  const st = stmts(db);
   const dirty = new Map();
   const mixed = new Set(); const legacy = { skipped: 0 };   // 옛 판 키(반증 18회차 F1) — 섞여 확인 불가로 적은 날 · 옛 키로 이미 있어 넣지 않은 실행
   const traceMemo = new Map();   // (백업, 법인, 날) → 옛 판 흔적(옛 키 줄 묶음 · 옛 대상 목록) — 기록 한 번 안에서 한 번만 읽는다(반증 19 · 21회차 · oldTraceOf)
   let inserted = 0;
   try {
+    // 문장 준비도 try 안 — 준비 실패(스키마: 손으로 고친 원장 등)도 '적재하지 못함' 으로 돌려준다(반증 22회차 P22-1 은 try 밖에서 던져 관측 전체가 거부로 끝났다)
+    const st = stmts(db);
     let i = 0;
     while (obs.length - i > OBS_TX_MAX) {
       const part = obs.slice(i, i + OBS_TX_MAX);
