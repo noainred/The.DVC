@@ -86,6 +86,12 @@ function makeDoc() {
   doc.clickBackground = () => { const old = doc.activeElement; doc.activeElement = doc.body; if (old && old !== doc.body) { old.dispatch('blur', { relatedTarget: null }, false); old.dispatch('focusout', { relatedTarget: null }, true); } };
   /** 브라우저 창을 떠났다(다른 프로그램 · 확인 창) — focusout 은 나지만 activeElement 는 그대로. */
   doc.leaveWindow = () => { const a = doc.activeElement; if (a && a !== doc.body) { a.dispatch('blur', { relatedTarget: null }, false); a.dispatch('focusout', { relatedTarget: null }, true); } };
+  /** 34회차: 마우스로 el 을 누른다 — pointerdown(조상까지) 뒤 기본 동작: 가장 가까운 초점 받는 조상(자신 포함 · tabindex 있거나 원래 초점을 받는 요소)으로, 없으면 body(Chromium). */
+  doc.pointerDown = (el) => {
+    el.dispatch('pointerdown', {}, true);
+    let n = el; while (n && n !== doc.body && !(n.hasAttribute('tabindex') || FOCUSABLE.has(n.tagName))) n = n.parentElement;
+    if (n && n !== doc.body) doc.setFocus(n); else doc.clickBackground();
+  };
   doc.MO = class { constructor(cb) { this.cb = cb; this.root = null; doc.observers.push(this); } observe(root) { this.root = root; } disconnect() { this.root = null; } };
   doc.flushMO = () => { const ps = doc.pending.splice(0); for (const o of [...doc.observers]) if (o.root && ps.some((p) => o.root.contains(p))) o.cb([]); };
   doc.later = (fn) => { doc.queue.push(fn); };
@@ -528,5 +534,68 @@ describe('33회차 R33W-1 · 2 · 3: 32회차 초점 규칙이 만든 것', () =
     const seg = TOOL.slice(i, TOOL.indexOf("{modal?.kind === 'place' ? (", i));
     for (const x of ['<DemoNoticeBar ', "onClick={() => setNote(null)}>닫기</button>", "{!corps.length ? ("]) expect(seg).toContain(x);
     expect(seg.trimEnd().endsWith('</div>')).toBe(true);
+  });
+});
+
+describe('34회차 R34W-3: 복구한 칸 안을 마우스로 누르면 칸이 초점을 붙들지 않는다(32회차가 만든 것)', () => {
+  it('글자를 누르면 — 누르는 순간 tabindex 를 떼어 초점이 body 로(복구 없는 화면과 같다 · 다음 Tab 은 누른 자리 다음) · 리스너도 뗀다', () => {
+    const s = scene();
+    const txt = s.mk('span'); s.panel.append(txt);
+    s.retry.focus(); s.banner.remove(); s.doc.settle();
+    expect(s.doc.activeElement).toBe(s.panel);
+    expect(s.panel.listenerCount('pointerdown')).toBe(1);
+    s.doc.pointerDown(txt);
+    expect(s.doc.activeElement).toBe(s.doc.body);
+    expect(s.panel.hasAttribute('tabindex')).toBe(false);
+    expect(s.panel.listenerCount('pointerdown')).toBe(0);
+    expect(s.panel.listenerCount('blur')).toBe(0);
+    // 대조: 복구한 적 없는 칸의 글자를 누르면 같은 결과
+    const { doc, mk } = makeDoc(); const div = mk('div'); const t2 = mk('span'); div.append(t2); doc.body.append(div);
+    doc.pointerDown(t2);
+    expect(doc.activeElement).toBe(doc.body);
+  });
+  it('칸 안의 단추를 누르면 그 단추로 · 칸의 tabindex 는 뗀다', () => {
+    const s = scene();
+    s.retry.focus(); s.banner.remove(); s.doc.settle();
+    s.doc.pointerDown(s.ok);
+    expect(s.doc.activeElement).toBe(s.ok);
+    expect(s.panel.hasAttribute('tabindex')).toBe(false);
+    expect(s.panel.listenerCount('pointerdown')).toBe(0);
+  });
+  it('칸 자체(빈 곳)를 눌러도 붙들지 않는다', () => {
+    const { doc, mk } = makeDoc(); const div = mk('div'); doc.body.append(div);
+    F.moveFocus(div);
+    expect(doc.activeElement).toBe(div);
+    doc.pointerDown(div);
+    expect(doc.activeElement).toBe(doc.body);
+    expect(div.hasAttribute('tabindex')).toBe(false);
+  });
+  it('정말 떠나면(Tab · 배경) pointerdown 리스너도 함께 뗀다 · 창을 떠난 동안은 둘 다 남는다', () => {
+    const s = scene();
+    s.retry.focus(); s.banner.remove(); s.doc.settle();
+    s.doc.leaveWindow();
+    expect(s.panel.listenerCount('pointerdown')).toBe(1);
+    expect(s.panel.listenerCount('blur')).toBe(1);
+    s.ok.focus();
+    expect(s.panel.listenerCount('pointerdown')).toBe(0);
+    expect(s.panel.listenerCount('blur')).toBe(0);
+    const { doc, mk } = makeDoc(); const div = mk('div'); doc.body.append(div);
+    F.moveFocus(div); doc.clickBackground();
+    expect(div.listenerCount('pointerdown')).toBe(0);
+  });
+  it('원래 초점을 받는 칸(단추 · tabindex 있는 칸)으로 옮길 때는 아무것도 달지 않는다 — 떼면 안 되는 tabindex 를 떼지 않는다', () => {
+    const { doc, mk } = makeDoc(); const own = mk('div', { tabindex: '0' }); const b = mk('button'); doc.body.append(own, b);
+    F.moveFocus(own); F.moveFocus(b);
+    expect(own.getAttribute('tabindex')).toBe('0');
+    expect(own.listenerCount('pointerdown')).toBe(0);
+    expect(b.listenerCount('pointerdown')).toBe(0);
+    doc.pointerDown(own);
+    expect(own.getAttribute('tabindex')).toBe('0');
+    expect(doc.activeElement).toBe(own);
+  });
+  it('소스 — pointerdown 은 캡처로 달고(누르기 기본 동작보다 먼저) 같은 함수로 뗀다', () => {
+    const FOCUS = fs.readFileSync(new URL('./rackFocus.js', import.meta.url), 'utf8');
+    expect(FOCUS).toContain("el.addEventListener?.('pointerdown', release, true);");
+    expect(FOCUS).toContain("el.removeEventListener?.('pointerdown', release, true);");
   });
 });

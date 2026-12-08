@@ -9,7 +9,7 @@
 //   · 사용자가 배경을 눌러 스스로 초점을 뺐으면(요소는 남아 있음) 잊는다 — 나중에 그 요소가 지워져도 옮기지 않는다.
 //   · 창(role=dialog) 안에서 잃었으면 그 창 안의 자리만 본다. 창이 닫혀 사라졌으면 창을 연 자리로 되돌리는 쪽(`restoreFocusAfterClose`)이 맡는다 —
 //     연 요소가 그 저장으로 지워졌으면(R32W-2) 연 때 적어 둔 그 요소의 복구 자리로.
-//   · 복구 자리는 평소 초점을 받지 않는 칸(div)이다 — 옮길 때만 tabindex=-1 을 붙이고 초점이 떠나면 뗀다(평소 누름 · 끌기에는 영향 없음). 화면은 굴리지 않는다.
+//   · 복구 자리는 평소 초점을 받지 않는 칸(div)이다 — 옮길 때만 tabindex=-1 을 붙이고 초점이 떠나거나 그 칸 안을 누르면 뗀다(평소 누름 · 끌기에는 영향 없음 — 34회차 정정: 누를 때 떼기 전에는 복구한 칸이 누름을 붙들었다). 화면은 굴리지 않는다.
 //     자리 값에 요소 id 를 주면 그 칸으로 옮긴다(랙 종류 창 — 이름 칸).
 //   Chromium 은 초점을 가진 요소를 지울 때 focusout 을 낸다(153 실측) — 내지 않는 브라우저는 MutationObserver 로 같은 판정을 한다.
 //   33회차(32회차 수정이 만든 것 셋 — R33W-1~3):
@@ -20,6 +20,8 @@
 //     돌아왔을 때 초점이 없었다 — blur 안에서 activeElement 가 그 칸이면(창을 떠남) 남긴다.
 //   · 훅의 콜백 ref 는 **한 번만 만든다**(R33W-3 — `useState`): 렌더마다 바뀌면 React 가 앞 ref(null) → 새 ref(el) 를 불러 기억(마지막 초점 요소)을 잃고
 //     지워진 단추를 잊어 복구가 통째로 꺼졌다(시험 101건이 통과한 채).
+//   34회차(R34W-3 — 32회차가 만든 것): 붙인 tabindex 는 그 칸 안을 **마우스로 누르는 순간**에도 뗀다 — 남기면 칸이 누른 글자 대신 초점을 붙들어
+//     다음 Tab 이 누른 자리 다음이 아니라 칸의 처음으로 갔다.
 //   판정 함수는 DOM 최소 면(parentElement · getAttribute · isConnected · contains · activeElement)만 써 가짜 요소로 시험한다(`rackFocus1208.test.js`) — 실제 동작은 Chromium 확인.
 import { useState } from 'react';
 
@@ -71,13 +73,18 @@ export function moveFocus(el) {
   if (typeof el?.focus !== 'function') return false;
   if (!el.hasAttribute?.('tabindex') && !(el.tabIndex >= 0)) {
     el.setAttribute('tabindex', '-1');
-    // 33회차 R33W-2: 창 · 탭을 떠난 blur(activeElement 가 그대로 이 칸)에는 떼지 않는다 — 떼면 Chromium 이 초점을 body 로 내린다
-    const off = () => {
-      if (el.ownerDocument?.activeElement === el) return;
-      el.removeAttribute('tabindex');
+    const release = () => {
       el.removeEventListener?.('blur', off);
+      el.removeEventListener?.('pointerdown', release, true);
+      el.removeAttribute('tabindex');
     };
+    // 33회차 R33W-2: 창 · 탭을 떠난 blur(activeElement 가 그대로 이 칸)에는 떼지 않는다 — 떼면 Chromium 이 초점을 body 로 내린다
+    const off = () => { if (el.ownerDocument?.activeElement !== el) release(); };
     el.addEventListener?.('blur', off);
+    // 34회차 R34W-3(32회차가 만든 것 — 재현): 이 칸 안을 마우스로 누르면 **누르는 순간** 뗀다 — 남겨 두면 칸이 '가장 가까운 초점 받는 조상' 이 되어
+    //   글자를 눌러도 칸이 초점을 붙들고(테두리가 본문 전체에 남음) 다음 Tab 이 누른 자리 다음이 아니라 칸의 처음으로 갔다(복구 없는 화면은 누른 자리 다음으로).
+    //   누르기 기본 동작(초점 옮김 · Tab 시작점)보다 먼저 떼야 해서 pointerdown(캡처)이다.
+    el.addEventListener?.('pointerdown', release, true);
   }
   el.focus({ preventScroll: true });
   return true;
