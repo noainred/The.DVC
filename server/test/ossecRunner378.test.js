@@ -181,7 +181,8 @@ test('④ 회로 차단기 — 같은 계정 거부 3회 뒤 남은 대상은 �
   await (await RUN.startRun({ trigger: 'manual' })).done;
   assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '워밍업 중 하나씩 — 3회에서 끊는다');
   const rows = (await q('targets', { q: 'kr-bulk', limit: 500 })).rows;
-  assert.equal(rows.filter((r) => /이어져/.test(r.reason)).length, 5);
+  // 5회차 R4-L8: vCenter 하나 · 어디서도 안 통함 → 그 vCenter 의 '근거 없음' 정지 — 남은 대상의 사유는 사실대로(계정이 틀렸다고 단정하지 않음)
+  assert.equal(rows.filter((r) => /통한 VM 이 없어/.test(r.reason)).length, 5);
 });
 
 test('⑧ vCenter 끼리 병렬 — 느린 vCenter 하나가 다른 vCenter 를 기다리게 하지 않는다(루트 \'병렬 + per-vCenter\' · 5축 3-1)', async () => {
@@ -227,7 +228,7 @@ test('⑨ 점검 범위 알림 — 온전한 vCenter 만 · 등록부를 못 읽
   assert.ok(t.every((r) => r.vcenterId !== 'vcA' || !SNAP.vms.some((v) => `vm|vcA|${String(v.instanceUuid).toLowerCase()}` === r.targetId)), '인벤토리에 있는 vcA 대상은 범위 밖이 아니다');
 });
 
-test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 하나의 거부는 3번까지(반증 3 — 예전에는 vCenter 마다 3번 · 6곳이면 18번)', async () => {
+test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 하나의 거부는 4번까지(반증 3 — 예전에는 vCenter 마다 3번 · 6곳이면 18번 · 4회차 R3-B: 어디서도 통하지 않으면 서로 다른 vCenter 에서 합 3 + 1)', async () => {
   const ids = ['vcL1', 'vcL2', 'vcL3', 'vcL4', 'vcL5', 'vcL6'];
   const vcs = ids.map((id) => ({ id, host: `${id}.example`, enabled: true }));
   const vms = ids.flatMap((id, k) => [0, 1, 2].map((j) => ({ ...vm(80 + k * 3 + j), id: `${id}:vm-${80 + k * 3 + j}`, vcenterId: id, name: `lock-${id}-${j}`, host: 'esx9' })));
@@ -238,17 +239,17 @@ test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 �
   }));
   const r = await RUN.startRun({ trigger: 'manual', targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) });
   await r.done;
-  assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '계정 하나에 회차 하나의 로그온 거부는 3번');
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 4, '계정 하나에 회차 하나의 로그온 거부는 4번(3 + 다른 vCenter 1 — acctGate)');
   const rows = (await q('targets', { q: 'lock-', limit: 500 })).rows;
   assert.equal(rows.length, vms.length, '시도하지 않은 대상도 사유와 함께 남는다');
-  assert.equal(rows.filter((x) => /이어져/.test(x.reason)).length, vms.length - 3);
+  assert.equal(rows.filter((x) => /이어져/.test(x.reason)).length, vms.length - 4);
   // 다음 회차(수동이어도)는 30분 동안 그 계정으로 시도하지 않는다 — 회차를 잇달아 눌러도 30분 안 거부는 3번(반증 2차 — 예전에는 회차마다 3번)
   calls.length = 0;
   await (await RUN.startRun({ trigger: 'manual', targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) })).done;
   assert.equal(calls.filter((c) => c.kind === 'run').length, 0, '식힘 중');
   calls.length = 0;
   await (await RUN.startRun({ trigger: 'manual', now: () => Date.now() + 31 * 60_000, targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) })).done;
-  assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '30분 뒤에는 다시 3번까지');
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 4, '30분 뒤에는 다시 4번까지');
   authFailFor = new Set();
 });
 

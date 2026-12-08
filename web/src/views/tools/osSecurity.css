@@ -3,6 +3,8 @@
 .oss-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; justify-content: space-between; min-width: 0; }
 .oss-title { display: grid; gap: 4px; min-width: 0; flex: 1 1 420px; }
 .oss-title h2, .oss-title h3 { margin: 0; }
+/* 끊을 곳 없는 긴 이름(vSphere VM 이름 상한 80자)이 상세 머리에서 넘쳤다(점검 f12 — 400px 가로 넘침 485px) */
+.oss-title h3 { overflow-wrap: anywhere; min-width: 0; }
 .oss-dim { color: var(--text-dim); font-size: 12.5px; overflow-wrap: anywhere; }
 .oss-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 .oss-actions.left { justify-content: flex-start; }
@@ -26,6 +28,10 @@
 .oss-card { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); min-width: 0; }
 .oss-card h3 { margin: 0; font-size: 15px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .oss-t tbody td { white-space: normal; vertical-align: top; }
+/* 끊을 곳 없는 긴 사유(120자) · 이름이 표를 2,078px 로 늘렸다(점검 f19) — 칸 안에서 줄바꿈 */
+.oss-t td.oss-wrap { overflow-wrap: anywhere; word-break: break-word; min-width: 120px; }
+.oss-t td.oss-name { overflow-wrap: anywhere; min-width: 140px; }
+.oss-bad { color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
 .oss-row { cursor: pointer; }
 .oss-row.on td { background: var(--hover); }
 .oss-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; min-width: 0; }
@@ -52,3 +58,12 @@
 .oss .mono { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 /* 열면 그 자리로 스크롤할 때 위쪽 고정 막대(400px 에서는 두 줄)에 머리(이름 · 버튼)가 가리지 않게(Chromium 판독) */
 .oss-detail, .oss-card, .oss-form { scroll-margin-top: 110px; }
+/* 한 번 연 탭은 숨겨 둔다(반증 R14) — 다른 규칙이 display 를 덮어 숨긴 탭이 보이지 않게 */
+.oss-pane { min-width: 0; }
+.oss-pane[hidden] { display: none !important; }
+.oss-stale { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-width: 0; }
+.oss-stale > span { min-width: 0; flex: 1 1 260px; }
+/* 범위 표기(· 1 ~ 16)는 수 사이에서 줄을 바꾸지 않는다(반증 3회차 W3-11 — '· 1 ~' / '16' 으로 갈렸다) */
+.oss-nowrap { white-space: nowrap; }
+/* 칸 이름은 낱말 가운데서 줄을 바꾸지 않는다(1440 에서 '점' / '검' 으로 갈렸다 — 4회차 Chromium 판독) */
+.oss-field > span { word-break: keep-all; }

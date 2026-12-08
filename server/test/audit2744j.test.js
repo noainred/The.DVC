@@ -258,9 +258,10 @@ function runConfig(env, { bak = '' } = {}) {
   const node = path.join(prefix, 'runtime', 'node', 'bin', 'node');
   fs.writeFileSync(node, '#!/bin/sh\necho 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n', { mode: 0o755 });
   fs.chmodSync(node, 0o755);
-  const appDst = path.join(env.d, 'app');
+  const appDst = path.join(prefix, 'app');
   fs.mkdirSync(path.join(appDst, 'server', 'config'), { recursive: true });
-  const script = `CONFIG_DIR="$1"; SCRIPT_DIR="$2"; PREFIX="$3"; PORT=4711; BAK="$4"; APP_DST="$5"\n${CFG_REGION}`;
+  // VP_PREFIX_REAL — install.sh 2) 가 구하는 설치 폴더의 실제 경로(4) 설정 이전이 후보 폴더의 실제 경로를 이것과 대조한다 · dbg2 I2-F1)
+  const script = `CONFIG_DIR="$1"; SCRIPT_DIR="$2"; PREFIX="$3"; PORT=4711; BAK="$4"; APP_DST="$5"\nVP_PREFIX_REAL="$(cd -P -- "$PREFIX" && pwd -P)"; VP_PREFIX_ID="$(stat -c %d:%i -- "$VP_PREFIX_REAL")"   # install.sh 2) 가 고정하는 설치 폴더(dbg4 vp_cd_prefix)\n${CFG_REGION}`;
   return bash(script, [env.cfg, path.join(ROOT, 'packaging', 'offline'), prefix, bak, appDst]);
 }
 
@@ -282,7 +283,7 @@ test('INJPKG-01 ⑦ 4) — portal.env 가 링크면 대상에 덧붙이거나(>>
 
 test('INJPKG-01 ⑦-b 4) — 설정 이전: CONFIG_DIR 쪽이 매달린 링크면 cp 로 따라 쓰지 않고(설치를 멈추지도 않는다) 건너뛴다', () => {
   const env = mkEnv();
-  const bak = path.join(env.d, 'bak');
+  const bak = path.join(env.d, 'prefix', 'app.bak.1');   // 실제 배치 — 백업은 $PREFIX/app.bak.<초>(dbg2 I2-F1 은 그 실제 경로를 확인한다)
   fs.mkdirSync(path.join(bak, 'server', 'config'), { recursive: true });
   fs.writeFileSync(path.join(bak, 'server', 'config', 'users.json'), '{"users":[]}');
   fs.writeFileSync(path.join(env.cfg, 'portal.env'), 'CONFIG_DIR=/x\n');
@@ -296,7 +297,7 @@ test('INJPKG-01 ⑦-b 4) — 설정 이전: CONFIG_DIR 쪽이 매달린 링크�
 
 test('INJPKG-01 ⑦-c 4) — 정상 경로: 새 portal.env(AUTH_SECRET·PORT·CONFIG_DIR · root 0640) · settings-owners(0600) · 설정 이전', { skip: IS_ROOT ? false : 'root 소유(0:0)로 만드는 경로 — 비 root 는 chown 0 을 할 수 없어 건너뜀' }, () => {
   const env = mkEnv();
-  const bak = path.join(env.d, 'bak');
+  const bak = path.join(env.d, 'prefix', 'app.bak.1');   // 실제 배치 — 백업은 $PREFIX/app.bak.<초>(dbg2 I2-F1 은 그 실제 경로를 확인한다)
   fs.mkdirSync(path.join(bak, 'server', 'config'), { recursive: true });
   fs.writeFileSync(path.join(bak, 'server', 'config', 'vcenters.json'), '[1]');
   const r = runConfig(env, { bak });
@@ -333,7 +334,7 @@ function runPerm(env, { swapTo = null } = {}) {
   const swap = swapTo
     ? `eval "orig_$(declare -f vp_chown_tree_except)"\nvp_chown_tree_except() { orig_vp_chown_tree_except "$@"; rm -f -- "$CONFIG_DIR/release-signing-keys.conf"; ln -s "$SWAP" "$CONFIG_DIR/release-signing-keys.conf"; }`
     : '';
-  const script = `CONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"; SWAP="$4"\n${swap}\n${PERM_REGION}`;
+  const script = `CONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"; SWAP="$4"\nVP_PREFIX_REAL="$(cd -P -- "$PREFIX" && pwd -P)"; VP_PREFIX_ID="$(stat -c %d:%i -- "$VP_PREFIX_REAL")"   # install.sh 2) 가 고정하는 설치 폴더(dbg4 vp_cd_prefix)\n${swap}\n${PERM_REGION}`;
   return bash(script, [env.cfg, SVC, prefix, swapTo || '']);
 }
 

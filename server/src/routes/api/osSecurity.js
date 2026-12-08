@@ -23,13 +23,23 @@ import { startRun, runnerStatus, buildCandidates, vcenterList } from '../../osse
 import { supervisorStatus, supervisorInstallHint } from '../../ossec/supervisor.js';
 import { CHECKS, AREAS } from '../../ossec/catalog.js';
 import { DAY_OFFSET_MIN } from '../../util/dayKey.js';
-import { normalizeConfig, nextScheduledAt, CATCHUP_MS } from '../../ossec/config.js';
+import { numOrNull } from '../../util/numOrNull.js';
+import { normalizeConfig, nextScheduledAt, CATCHUP_MS, TARGET_ID_RE, VC_ID_RE, CONFIG_RANGES } from '../../ossec/config.js';
+import { REQUEST_PLAIN_MAX_BYTES } from '../../ossec/rpc.js';
+import { START_BLOCKED } from '../../ossec/runner.js';
 
 const adminOnly = requireRole('admin');
 const fullScopeOnly = fullScopeOnlyWith('OS 보안 점검의 설정 · 지금 점검은 전 법인에 걸리는 동작이라 전체 범위(vCenter 제한 없는) 관리자만 할 수 있습니다.');
 const who = (req) => String(req.user?.username || '').slice(0, 64);
 const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
 const RUN_IDS_MAX = 2000;
+// id 는 보안 서비스 · 실행기와 같은 규칙으로 본다(점검 R4 — 예전에는 200 · 120자로 잘라 한글 vCenter id 의 대상 상세 · 고른 대상 점검 · vCenter 거르기가 빠졌다)
+const isTargetId = (v) => typeof v === 'string' && TARGET_ID_RE.test(v);
+const isVcId = (v) => typeof v === 'string' && VC_ID_RE.test(v);
+/** 건너뜀 수 → 글(0 인 칸은 뺀다). 이름은 실행기 · 대상 고르기의 칸 그대로의 뜻. */
+const SKIP_LABEL = Object.freeze({ excluded: '점검에서 뺌', excludedExpired: '뺀 기한 지남(계속 뺌)', notCollectable: '꺼짐', off: 'vCenter 점검 끔', notSelected: '고른 대상 밖', notRequested: '요청하지 않음', delegated: '엣지 위임', system: '시스템 VM(vCLS)' });
+const skipText = (sk) => Object.entries(sk || {}).filter(([k, v]) => SKIP_LABEL[k] && Number.isSafeInteger(v) && v > 0).map(([k, v]) => `${SKIP_LABEL[k]} ${v}`).join(' · ') || '없음';
+const badId = (res, what) => res.status(400).json({ ok: false, error: 'invalid', message: `${what} 형식이 아닙니다` });
 
 function scopeOf(req) {
   const s = scopedVcenterIds(req.user, store.get());
@@ -61,7 +71,7 @@ function forViewer(detail, scoped, { runner, health, supervisor, runs, canInstal
   if (h && !detail) h.pid = undefined;
   if (h && scoped) { h.latestCount = undefined; h.dbBytes = undefined; }
   return {
-    runner: runner && { running: run(runner.running), last: run(runner.last) },
+    runner: runner && { running: run(runner.running), last: run(runner.last), starting: !!runner.starting },   // 시작 중 표지(사람 · 수 단서 없음 — 화면 W5-1)
     health: h,
     supervisor: supervisor && (detail ? supervisor : { mode: supervisor.mode, reason: supervisor.reason, external: supervisor.external }),
     runs: Array.isArray(runs) ? runs.map(run) : runs,
@@ -113,15 +123,19 @@ export function registerOsSecurity(api) {
   });
   api.get('/tools/os-security/targets', async (req, res) => {
     if (detailOnly(req, res)) return;
-    const n = (v) => { const x = Number(String(v ?? '')); return Number.isSafeInteger(x) ? x : undefined; };
+    // 점검 R18: 없는 값 · 빈 글 · 수가 아닌 글은 undefined(핸들러 기본값) — Number('') === 0 이라 limit 없이 부르면 1행이 됐다
+    const n = (v) => { const x = typeof v === 'string' ? numOrNull(v) : null; return x != null && Number.isSafeInteger(x) ? x : undefined; };
+    const vc = req.query.vc == null || req.query.vc === '' ? null : req.query.vc;
+    if (vc != null && !isVcId(vc)) return badId(res, 'vCenter id');
     try {
       res.json({ ok: true, ...(await ossecCall('query', { view: 'targets', scope: scopeOf(req), detail: true,
-        params: { vcenterId: str(req.query.vc, 120) || null, q: str(req.query.q, 80), state: str(req.query.state, 16) || null, limit: n(req.query.limit), offset: n(req.query.offset) } })), vcNames: vcNames(req) });
+        params: { vcenterId: vc, q: str(req.query.q, 80), state: str(req.query.state, 16) || null, limit: n(req.query.limit), offset: n(req.query.offset) } })), vcNames: vcNames(req) });
     } catch (e) { fail(res, e); }
   });
   api.get('/tools/os-security/target', async (req, res) => {
     if (detailOnly(req, res)) return;
-    try { res.json({ ok: true, ...(await ossecCall('query', { view: 'target', scope: scopeOf(req), detail: true, params: { id: str(req.query.id, 200) } })), vcNames: vcNames(req) }); }
+    if (!isTargetId(req.query.id)) return badId(res, '대상 id');
+    try { res.json({ ok: true, ...(await ossecCall('query', { view: 'target', scope: scopeOf(req), detail: true, params: { id: req.query.id } })), vcNames: vcNames(req) }); }
     catch (e) { fail(res, e); }
   });
   api.get('/tools/os-security/runs', async (req, res) => {
@@ -143,7 +157,8 @@ export function registerOsSecurity(api) {
     } catch (e) {
       const h = httpOf(e);
       const v = forViewer(detail, isScoped(req), { runner: runnerStatus(), supervisor: supervisorStatus(), canInstall: canWriteOf(req) });
-      res.status(h.status === 503 ? 200 : h.status).json({ ok: h.status === 503, up: false, error: h.body.error, message: h.body.message, status: statusFor(detail), runner: v.runner, supervisor: v.supervisor });
+      // code — 화면이 서비스 탭에서도 '판이 다름(version-mismatch)' · 설치 필요 등을 가를 수 있게(후속 F-C · W 묶음 요청)
+      res.status(h.status === 503 ? 200 : h.status).json({ ok: h.status === 503, up: false, error: h.body.error, code: h.body.code ?? (typeof e?.code === 'string' ? e.code.slice(0, 40) : null), message: h.body.message, status: statusFor(detail), runner: v.runner, supervisor: v.supervisor });
     }
   });
 
@@ -162,7 +177,9 @@ export function registerOsSecurity(api) {
       // 다음 주기 회차 예정(5축 1-2) — 실행기와 같은 판정(config.js nextScheduledAt · 포탈 시각)
       let lastSched = null; try { lastSched = (await ossecCall('run', { phase: 'last-schedule', id: 'view' }))?.started ?? null; } catch { lastSched = null; }
       const nextAt = nextScheduledAt(normalizeConfig(cfg), { now: Date.now(), lastScheduledAt: lastSched, tzOffsetMin: DAY_OFFSET_MIN });
-      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus(), offsetMin: DAY_OFFSET_MIN, nextScheduledAt: nextAt, catchupMs: CATCHUP_MS });
+      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus(), offsetMin: DAY_OFFSET_MIN, nextScheduledAt: nextAt, catchupMs: CATCHUP_MS,
+        // 수 칸의 범위(후속 F-B) — 화면은 숫자를 박지 않고 이것을 쓴다(OsSecurityTool Settings 의 s.limits?.concurrency · targetTimeoutSec)
+        limits: { concurrency: CONFIG_RANGES.concurrency, targetTimeoutSec: CONFIG_RANGES.targetTimeoutSec } });
     } catch (e) { fail(res, e); }
   });
   api.put('/tools/os-security/settings', adminOnly, fullScopeOnly, async (req, res) => {
@@ -170,15 +187,21 @@ export function registerOsSecurity(api) {
     const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const r = b.req && typeof b.req === 'object' && !Array.isArray(b.req) ? b.req : null;
     if (!r) return res.status(400).json({ ok: false, error: 'invalid', message: '설정 연산이 없습니다' });
-    // 보안 서비스 통신 상한(1MB) 안으로 — 넘으면 500 이 아니라 400 으로 안내(반증 6)
-    if (JSON.stringify(r).length > 900_000) return res.status(400).json({ ok: false, error: 'invalid', message: '설정 요청이 너무 큽니다 — 고른 대상을 줄여 주세요' });
+    const tooBig = () => res.status(400).json({ ok: false, error: 'invalid', message: '설정 요청이 너무 큽니다 — 고른 대상을 줄여 주세요' });
+    // 보안 서비스 통신 상한 안으로 — 넘으면 500 이 아니라 400 으로 안내(반증 6). 점검 R5: 견주는 것은 **봉인 전 평문의 바이트**(한글 3바이트)이고
+    // 상한은 봉인(base64 · 약 4/3 배) 뒤 한 줄 1MB 에서 계산한 값이다(rpc.js REQUEST_PLAIN_MAX_BYTES — 예전 900,000 글자는 봉인 뒤 1MB 를 넘어 500 이었다).
+    // 문자열 길이 상한(글자)으로 먼저 걸러 큰 본문을 Buffer 로 두 번 세지 않는다.
+    let rawLen = 0; try { rawLen = JSON.stringify(r).length; } catch { return tooBig(); }
+    if (rawLen > REQUEST_PLAIN_MAX_BYTES) return tooBig();
     try {
       // 빼기 · 예외의 이름 · vCenter 는 화면이 보낸 값이 아니라 인벤토리 값으로 채운다(인벤토리에 없으면 — 지운 VM — 보낸 값을 정제해 둔다).
       if ((r.op === 'exclude-add' || r.op === 'exception-add') && typeof r.targetId === 'string') {
         const c = buildCandidates().candidates.find((x) => x.id === r.targetId);
         if (c) { r.name = c.name; r.vcenterId = c.vcenterId; }
       }
-      const cfg = await ossecCall('config', { op: 'set', actor: who(req), req: r });
+      const args = { op: 'set', actor: who(req), req: r };
+      if (Buffer.byteLength(JSON.stringify(args), 'utf8') > REQUEST_PLAIN_MAX_BYTES) return tooBig();
+      const cfg = await ossecCall('config', args);
       logAudit({ user: who(req), action: `os-security.settings.${str(r.op, 24)}`, target: str(r.targetId, 120) || str(r.vcenterId, 120) || '설정', ip: req.ip || '',
         detail: JSON.stringify({ rev: cfg.rev, op: str(r.op, 24), checkId: str(r.checkId, 16) || undefined, until: Number.isSafeInteger(r.until) ? r.until : undefined, reason: str(r.reason, 200) || undefined, enabled: typeof r.enabled === 'boolean' ? r.enabled : undefined }).slice(0, 400) });
       res.json({ ok: true, config: cfg });
@@ -191,14 +214,17 @@ export function registerOsSecurity(api) {
     const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     let ids = null;
     if (b.targetIds != null) {
-      if (!Array.isArray(b.targetIds) || b.targetIds.length > RUN_IDS_MAX || !b.targetIds.every((x) => typeof x === 'string' && x.length <= 200)) {
+      if (!Array.isArray(b.targetIds) || b.targetIds.length > RUN_IDS_MAX || !b.targetIds.every(isTargetId)) {
         return res.status(400).json({ ok: false, error: 'invalid', message: `고른 대상은 ${RUN_IDS_MAX}개까지 · 글자 id 만` });
       }
       ids = b.targetIds;
     }
     try {
       const r = await startRun({ trigger: 'manual', actor: who(req), targetIds: ids });
-      logAudit({ user: who(req), action: 'os-security.run', target: r.ok ? `${r.planned}대` : 'busy', ip: req.ip || '', detail: JSON.stringify(r.ok ? { runId: r.runId, planned: r.planned, chosen: ids ? ids.length : 'all', skipped: r.skipped } : { ok: false, reason: r.reason }).slice(0, 400) });
+      logAudit({ user: who(req), action: 'os-security.run', target: r.ok ? `${r.planned}대` : String(r.reason || 'busy').slice(0, 40), ip: req.ip || '', detail: JSON.stringify(r.ok ? { runId: r.runId, planned: r.planned, chosen: ids ? ids.length : 'all', skipped: r.skipped } : { ok: false, reason: r.reason }).slice(0, 400) });
+      // 등록부 · 게스트 계정 설정을 못 읽어 시작하지 않음(점검 R6 · R13) — 겹침(409)과 다른 503 과 할 일
+      if (!r.ok && START_BLOCKED[r.reason]) return res.status(503).json({ ok: false, error: r.reason, message: `점검을 시작하지 않았습니다 — ${START_BLOCKED[r.reason]}` });
+      if (!r.ok && r.reason === 'no-targets') return res.status(409).json({ ok: false, error: 'no-targets', message: `점검할 대상이 없습니다 — 건너뜀: ${skipText(r.skipped)}`, skipped: r.skipped });
       if (!r.ok) return res.status(409).json({ ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: r.runId });
       r.done.then(() => { const last = runnerStatus().last; logAudit({ user: who(req), action: 'os-security.run.done', target: `${last?.done ?? '?'}/${last?.planned ?? '?'}대`, ip: req.ip || '', detail: JSON.stringify({ runId: r.runId }) }); }).catch(() => {});
       res.status(202).json({ ok: true, started: true, runId: r.runId, planned: r.planned, skipped: r.skipped });

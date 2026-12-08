@@ -53,21 +53,98 @@ T=""
 if command -v timeout >/dev/null 2>&1; then T="timeout 20"; fi
 o "H nonce=$N pid=$$ os=linux uid=$U v=1"
 
-# L-AC-01 empty password accounts: names and count only (no hashes)
+# L-AC-01 empty password accounts: names and count only (no hashes). only lines with a name (a blank line is not an account)
 if [ -r /etc/shadow ]; then
-  o "V L-AC-01 count $(awk -F: '$2==""{c++} END{print c+0}' /etc/shadow 2>/dev/null)"
-  o "V L-AC-01 names $(awk -F: '$2==""{print $1}' /etc/shadow 2>/dev/null | head -n 20 | tr '\n' ' ')"
+  o "V L-AC-01 count $(awk -F: '$1!="" && $2==""{c++} END{print c+0}' /etc/shadow 2>/dev/null)"
+  o "V L-AC-01 names $(awk -F: '$1!="" && $2==""{print $1}' /etc/shadow 2>/dev/null | head -n 20 | tr '\n' ' ')"
 else o "E L-AC-01 perm"; fi
 
 # L-AC-03 lockout module and deny
 if [ -d /etc/pam.d ]; then
-  PF=$(cat /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/common-auth 2>/dev/null | grep -E '^[[:space:]]*auth[[:space:]]' | grep -E 'pam_(faillock|tally2|tally)[.]so')
+  # auth lines of one pam file: a line ending in '\' goes on in the next line (joined per file), a '#' starts a comment to the end of the line
+  # (also after the arguments). '-auth' lines are auth lines too (the '-' only hides a missing module)
+  pa() { [ -f "$1" ] || return 0; tr -d '\r' < "$1" 2>/dev/null | awk '{ n = length($0); if (n > 0 && substr($0, n, 1) == "\\") { b = b substr($0, 1, n - 1) " "; next } print b $0; b = "" } END { if (b != "") print b }' | sed 's/#.*//' | grep -E '^[[:space:]]*-?auth[[:space:]]'; }
+  LR='pam_(faillock|tally2|tally)[.]so'
+  PF=$(for F in /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/common-auth; do [ -r "$F" ] && pa "$F"; done | grep -E "$LR")
   MOD=$(printf '%s\n' "$PF" | grep -oE 'pam_(faillock|tally2|tally)' | head -n 1)
   if [ -z "$MOD" ]; then MOD=none; fi
   o "V L-AC-03 module $MOD"
-  o "V L-AC-03 pam_deny $(printf '%s\n' "$PF" | grep -oE 'deny=[0-9]+' | head -n 1 | cut -d= -f2)"
-  if [ -r /etc/security/faillock.conf ]; then
-    o "V L-AC-03 conf_deny $(grep -E '^[[:space:]]*deny[[:space:]]*=' /etc/security/faillock.conf 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d ' \t')"
+  # the stacks logins really use (6th round: not 'both RHEL files must lock' - that failed a password-auth reaching the lock over a third file
+  # and an unused password-auth): from a pam service follow '@include' and 'auth include|substack' (depth 8, '\' joined, '#' comments cut).
+  # prints LOCK when a lock module is on the chain, UNREAD when a file on the chain cannot be read (or the chain loops - 64 files / 20000 lines at most:
+  # a file read again from inside itself would start over)
+  ch() { awk -v D=/etc/pam.d -v S="$1" '
+    function walk(f, d,   p, ln, b, n, r, x) {
+      if (d > 8 || ++W > 64) { print "UNREAD"; return }
+      p = (substr(f, 1, 1) == "/") ? f : D "/" f
+      # read only a regular file: a folder is end of file to some awks (mawk - no error), so the chain would look lock-free. the name goes to
+      # the shell only when it is plain path characters (a pam name never needs more) - anything else is unread. \047 is the single quote
+      # (a bare one would end the shell quoting of this program)
+      if (p !~ "^[-A-Za-z0-9._/]+$" || system("test -f \047" p "\047") != 0) { print "UNREAD"; return }
+      b = ""
+      while ((r = (getline ln < p)) > 0) {
+        if (++L > 20000) { print "UNREAD"; return }
+        gsub(/\r/, "", ln); n = length(ln)
+        if (n > 0 && substr(ln, n, 1) == "\\") { b = b substr(ln, 1, n - 1) " "; continue }
+        ln = b ln; b = ""; sub(/#.*/, "", ln); sub(/^[ \t]+/, "", ln)
+        if (ln ~ /^@include[ \t]/) { split(ln, x, /[ \t]+/); walk(x[2], d + 1); continue }
+        if (ln !~ /^-?auth[ \t]/) continue
+        if (ln ~ /pam_(faillock|tally2|tally)[.]so/) print "LOCK"
+        if (ln ~ /^-?auth[ \t]+(include|substack)[ \t]/) { split(ln, x, /[ \t]+/); walk(x[3], d + 1) }
+      }
+      if (r < 0) print "UNREAD"
+      close(p)
+    }
+    BEGIN { walk(S, 0) }'; }
+  # remote logins: sshd (or, with no sshd pam file, a password-auth that has auth lines - the RHEL remote stack). local logins: login (or system-auth).
+  # a missing start file is not checked (no such login) - a file on the chain that cannot be read is unread, never a fail
+  NL=""; NU=""
+  if [ "$MOD" != none ]; then
+    RS=""; if [ -e /etc/pam.d/sshd ]; then RS=sshd; elif [ -n "$(pa /etc/pam.d/password-auth)" ]; then RS=password-auth; fi
+    LS=""; if [ -e /etc/pam.d/login ]; then LS=login; elif [ -e /etc/pam.d/system-auth ]; then LS=system-auth; fi
+    for SV in $RS $LS; do
+      CR=$(ch "$SV")
+      if printf '%s\n' "$CR" | grep -qx LOCK; then :
+      elif printf '%s\n' "$CR" | grep -qx UNREAD; then NU="$NU $SV"
+      else NL="$NL $SV"; fi
+    done
+  fi
+  if [ -n "$NL" ]; then o "V L-AC-03 nolock$NL"; fi
+  if [ -n "$NU" ]; then o "V L-AC-03 chain_unread$NU"; fi
+  # deny=N on a pam line (a whole argument). lines without it: pam_faillock takes faillock.conf (or 3), pam_tally(2) does not lock (0)
+  DR='(^|[[:space:]])deny=[0-9]+([[:space:]]|$)'
+  ND=$(printf '%s\n' "$PF" | grep -cE "$DR")
+  FM=$(printf '%s\n' "$PF" | grep 'pam_faillock[.]so' | grep -cvE "$DR")
+  TM=$(printf '%s\n' "$PF" | grep -E 'pam_tally2?[.]so' | grep -cvE "$DR")
+  # the looser value wins when the files disagree (0 = never lock, else the largest)
+  PD=$(printf '%s\n' "$PF" | grep -oE "$DR" | grep -oE '[0-9]+' | awk '{v=$1+0; n++; if (v==0) z=1; if (v>m) m=v} END {if (n) print (z ? 0 : m)}')
+  # faillock.conf: CV = the value pam_faillock uses, CU = cannot tell (unread - not the default 3)
+  CV=""; CU=""
+  CP=$(printf '%s\n' "$PF" | grep 'pam_faillock[.]so' | grep -oE '(^|[[:space:]])conf=[^[:space:]]+' | sed 's/.*conf=//' | sort -u)
+  if [ -n "$CP" ] && [ "$CP" != "/etc/security/faillock.conf" ]; then CU=1
+  elif [ -r /etc/security/faillock.conf ]; then
+    # 'name = value' and 'name value' (the '=' is optional) and a trailing comment. a line whose value pam_faillock cannot take (empty, not a number)
+    # keeps the earlier value - so the last line with a number wins. a value that starts with a number and goes on ('20 attempts') may be read
+    # as that number - cannot tell: unread. deny lines but none with a number: unread, not the default 3
+    DN=$(grep -cE '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null)
+    DV=$(grep -E '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null | tr -d '\r' | sed -e 's/#.*//' -e 's/^[[:space:]]*deny[[:space:]=]*//' -e 's/[[:space:]]*$//')
+    CV=$(printf '%s\n' "$DV" | grep -xE '[0-9]+' | tail -n 1)
+    if printf '%s\n' "$DV" | grep -qE '^[0-9]+[^0-9]'; then CU=1; CV=""
+    elif [ -z "$CV" ] && [ "$DN" != "0" ]; then CU=1; fi
+  fi
+  if [ "$ND" != "0" ]; then
+    # the pam line wins over the file - but only on that line: other lines still use faillock.conf (pam_faillock) or do not lock (pam_tally)
+    EV=$PD; EU=""
+    if [ "$TM" != "0" ]; then EV=0; fi
+    if [ "$FM" != "0" ]; then
+      if [ -n "$CU" ]; then EU=1
+      else FV=$CV; [ -n "$FV" ] || FV=3
+        EV=$(printf '%s\n%s\n' "$EV" "$FV" | awk '{v=$1+0; if (v==0) z=1; if (v>m) m=v} END {print (z ? 0 : m)}'); fi
+    fi
+    if [ -n "$EU" ]; then o "V L-AC-03 pam_deny "; o "E L-AC-03 fail"; else o "V L-AC-03 pam_deny $EV"; fi
+  else
+    o "V L-AC-03 pam_deny "
+    if [ -n "$CU" ]; then o "E L-AC-03 fail"; else o "V L-AC-03 conf_deny $CV"; fi
   fi
 else o "E L-AC-03 nocmd"; fi
 
@@ -92,8 +169,9 @@ if [ -e /etc/shadow ]; then o "V L-FS-02 stat $(stat -c '%U %G %a' /etc/shadow 2
 
 # L-SV-01 cleartext remote service ports (only these five are reported)
 TL=""
-if command -v ss >/dev/null 2>&1; then P=$($T ss -ltn 2>/dev/null); R=$?; TL=ss
-elif command -v netstat >/dev/null 2>&1; then P=$($T netstat -ltn 2>/dev/null); R=$?; TL=netstat; fi
+# -p adds the listening process name when it can be read (root); without it the listing is the same as before
+if command -v ss >/dev/null 2>&1; then P=$($T ss -ltnp 2>/dev/null); R=$?; TL=ss
+elif command -v netstat >/dev/null 2>&1; then P=$($T netstat -ltnp 2>/dev/null); R=$?; TL=netstat; fi
 if [ -z "$TL" ]; then o "E L-SV-01 nocmd"
 elif [ "$R" != "0" ]; then o "E L-SV-01 fail"
 elif ! command -v awk >/dev/null 2>&1; then o "E L-SV-01 nocmd"
@@ -102,7 +180,9 @@ else
   # '-' = none of the five; the judge treats a missing bad field as unread (a broken pipe must not read as pass)
   # count the listening sockets that were parsed - zero means the listing was not understood (not 'no cleartext ports')
   LC=$(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {n++; break}} END {print n+0}')
-  B=$(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {print $i; break}}' | sed 's/.*[:.]//' | grep -xE '21|23|512|513|514' | sort -un | tr '\n' ' ')
+  # 514/tcp is also syslog over tcp: when the listener is known to be rsyslogd / syslog-ng it is not the rsh service.
+  # when the process name cannot be read the port is reported as before
+  B=$(printf '%s\n' "$P" | awk '{a=""; for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {a=$i; break}; if (a=="") next; sub(/.*[:.]/, "", a); if (a=="514" && ($0 ~ /users:[(][(]"(rsyslogd|syslog-ng)"/ || $0 ~ "[0-9]+/(rsyslogd|syslog-ng)")) next; print a}' | grep -xE '21|23|512|513|514' | sort -un | tr '\n' ' ')
   if [ -z "$B" ]; then B=-; fi
   o "V L-SV-01 listen $LC"
   o "V L-SV-01 bad $B"
@@ -140,27 +220,29 @@ export function buildLinuxScript({ nonce }) {
 }
 
 /* ── Windows(PowerShell 파일 + 그것을 부르는 .bat) ───────────────────────────────────────── */
+// 도우미 함수 이름은 모두 'Ossec' 접두 — PowerShell 의 명령 우선순위는 별칭 > 함수 > cmdlet 이고 이름은 대소문자를 가리지 않는다.
+// 예전 이름 RV 는 기본 별칭 rv(Remove-Variable)에 가려져 레지스트리 항목이 늘 '못 읽음' 이었다(점검 R1). 시험이 기본 별칭 표와 대조한다.
 const WIN_PS1_BODY = String.raw`$ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-function O([string]$s) { [Console]::Out.WriteLine('OSSEC1 ' + $s) }
-function V([string]$id, [string]$k, $v) { $t = [string]$v; $t = $t -replace '[\r\n\t]', ' '; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }; O ('V ' + $id + ' ' + $k + ' ' + $t) }
-function E([string]$id, [string]$code) { O ('E ' + $id + ' ' + $code) }
-function NA([string]$id) { O ('N ' + $id) }
-function Q([string]$cls, [string]$flt) {
+function OssecOut([string]$s) { [Console]::Out.WriteLine('OSSEC1 ' + $s) }
+function OssecVal([string]$id, [string]$k, $v) { $t = [string]$v; $t = $t -replace '[\r\n\t]', ' '; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }; OssecOut ('V ' + $id + ' ' + $k + ' ' + $t) }
+function OssecErr([string]$id, [string]$code) { OssecOut ('E ' + $id + ' ' + $code) }
+function OssecNA([string]$id) { OssecOut ('N ' + $id) }
+function OssecQuery([string]$cls, [string]$flt) {
   if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
     if ($flt) { return Get-CimInstance -ClassName $cls -Filter $flt } else { return Get-CimInstance -ClassName $cls }
   }
   if ($flt) { return Get-WmiObject -Class $cls -Filter $flt } else { return Get-WmiObject -Class $cls }
 }
-function RV([string]$path, [string]$name) {
+function OssecReg([string]$path, [string]$name) {
   try { $k = Get-ItemProperty -LiteralPath $path -ErrorAction Stop } catch { return 'nokey' }
   if ($k.PSObject.Properties[$name]) { return [string]$k.$name } else { return 'absent' }
 }
-function EP($d) { return [int64](($d.ToUniversalTime()) - (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc))).TotalSeconds }
+function OssecEpoch($d) { return [int64](($d.ToUniversalTime()) - (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc))).TotalSeconds }
 
 $mx = $null; $got = $false
 try { $mx = New-Object System.Threading.Mutex($false, 'Global\PortalOssecCheck'); try { $got = $mx.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true } } catch { $got = $true }
-if (-not $got) { O ('H nonce=' + $N + ' busy=1'); exit 0 }
+if (-not $got) { OssecOut ('H nonce=' + $N + ' busy=1'); exit 0 }
 # self-deadline: a hung WMI / secedit call must not hold the global mutex forever (next runs would all be busy).
 # a hidden helper ends this process after 300 s; the mutex is then abandoned and the next run takes it (AbandonedMutexException above).
 $wd = $null
@@ -170,10 +252,10 @@ try {
   try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
   $adm = $false
   try { $adm = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch {}
-  O ('H nonce=' + $N + ' pid=' + $PID + ' os=windows admin=' + [int]$adm + ' v=1')
+  OssecOut ('H nonce=' + $N + ' pid=' + $PID + ' os=windows admin=' + [int]$adm + ' v=1')
 
   # W-AC-01 built-in guest (SID ...-501)
-  try { $g = @(Q 'Win32_UserAccount' "LocalAccount=True AND SID LIKE '%-501'"); if ($g.Count -gt 0) { V 'W-AC-01' 'disabled' ([int][bool]$g[0].Disabled) } else { NA 'W-AC-01' } } catch { E 'W-AC-01' 'fail' }
+  try { $g = @(OssecQuery 'Win32_UserAccount' "LocalAccount=True AND SID LIKE '%-501'"); if ($g.Count -gt 0) { OssecVal 'W-AC-01' 'disabled' ([int][bool]$g[0].Disabled) } else { OssecNA 'W-AC-01' } } catch { OssecErr 'W-AC-01' 'fail' }
 
   # W-AC-03/05 local security policy (export to a temp file, read two lines, delete)
   $inf = Join-Path $env:windir ('Temp\portal-ossec-' + $N + '.inf')
@@ -183,48 +265,48 @@ try {
       $lines = @(Get-Content -LiteralPath $inf)
       $lc = $lines | Where-Object { $_ -match '^\s*LockoutBadCount\s*=' } | Select-Object -First 1
       $pc = $lines | Where-Object { $_ -match '^\s*PasswordComplexity\s*=' } | Select-Object -First 1
-      if ($lc) { V 'W-AC-03' 'lockout' (($lc -split '=', 2)[1].Trim()) } else { V 'W-AC-03' 'lockout' '' }
-      if ($pc) { V 'W-AC-05' 'complexity' (($pc -split '=', 2)[1].Trim()) } else { V 'W-AC-05' 'complexity' '' }
-    } else { E 'W-AC-03' 'perm'; E 'W-AC-05' 'perm' }
-  } catch { E 'W-AC-03' 'fail'; E 'W-AC-05' 'fail' }
+      if ($lc) { OssecVal 'W-AC-03' 'lockout' (($lc -split '=', 2)[1].Trim()) } else { OssecVal 'W-AC-03' 'lockout' '' }
+      if ($pc) { OssecVal 'W-AC-05' 'complexity' (($pc -split '=', 2)[1].Trim()) } else { OssecVal 'W-AC-05' 'complexity' '' }
+    } else { OssecErr 'W-AC-03' 'perm'; OssecErr 'W-AC-05' 'perm' }
+  } catch { OssecErr 'W-AC-03' 'fail'; OssecErr 'W-AC-05' 'fail' }
   finally { Remove-Item -LiteralPath $inf -Force -ErrorAction SilentlyContinue }
 
   # W-AC-04 blank password use limited to console
-  try { V 'W-AC-04' 'value' (RV 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' 'LimitBlankPasswordUse') } catch { E 'W-AC-04' 'fail' }
+  try { OssecVal 'W-AC-04' 'value' (OssecReg 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' 'LimitBlankPasswordUse') } catch { OssecErr 'W-AC-04' 'fail' }
 
   # W-RD-01 remote desktop allowed and NLA (local and policy)
   try {
     $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
     $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
-    V 'W-RD-01' 'deny' (RV $ts 'fDenyTSConnections')
-    V 'W-RD-01' 'deny_policy' (RV $pol 'fDenyTSConnections')
-    V 'W-RD-01' 'nla' (RV ($ts + '\WinStations\RDP-Tcp') 'UserAuthentication')
-    V 'W-RD-01' 'nla_policy' (RV $pol 'UserAuthentication')
-  } catch { E 'W-RD-01' 'fail' }
+    OssecVal 'W-RD-01' 'deny' (OssecReg $ts 'fDenyTSConnections')
+    OssecVal 'W-RD-01' 'deny_policy' (OssecReg $pol 'fDenyTSConnections')
+    OssecVal 'W-RD-01' 'nla' (OssecReg ($ts + '\WinStations\RDP-Tcp') 'UserAuthentication')
+    OssecVal 'W-RD-01' 'nla_policy' (OssecReg $pol 'UserAuthentication')
+  } catch { OssecErr 'W-RD-01' 'fail' }
 
   # W-SV-01 SMBv1
   try {
-    if (Get-Command Get-SmbServerConfiguration -ErrorAction SilentlyContinue) { V 'W-SV-01' 'smb1' ([int][bool](Get-SmbServerConfiguration).EnableSMB1Protocol); V 'W-SV-01' 'source' 'cmdlet' }
-    else { V 'W-SV-01' 'smb1' (RV 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1'); V 'W-SV-01' 'source' 'registry' }
-  } catch { E 'W-SV-01' 'fail' }
+    if (Get-Command Get-SmbServerConfiguration -ErrorAction SilentlyContinue) { OssecVal 'W-SV-01' 'smb1' ([int][bool](Get-SmbServerConfiguration).EnableSMB1Protocol); OssecVal 'W-SV-01' 'source' 'cmdlet' }
+    else { OssecVal 'W-SV-01' 'smb1' (OssecReg 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1'); OssecVal 'W-SV-01' 'source' 'registry' }
+  } catch { OssecErr 'W-SV-01' 'fail' }
 
   # W-PT-01 latest update install date (target clock)
   try {
     $h = Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
-    if ($h) { V 'W-PT-01' 'last' (EP $h.InstalledOn); V 'W-PT-01' 'kb' $h.HotFixID } else { V 'W-PT-01' 'last' '' }
-    V 'W-PT-01' 'now' (EP (Get-Date))
-  } catch { E 'W-PT-01' 'fail' }
+    if ($h) { OssecVal 'W-PT-01' 'last' (OssecEpoch $h.InstalledOn); OssecVal 'W-PT-01' 'kb' $h.HotFixID } else { OssecVal 'W-PT-01' 'last' '' }
+    OssecVal 'W-PT-01' 'now' (OssecEpoch (Get-Date))
+  } catch { OssecErr 'W-PT-01' 'fail' }
 
   # W-PT-02 build number and product type
-  try { $os = @(Q 'Win32_OperatingSystem' '')[0]; V 'W-PT-02' 'build' $os.BuildNumber; V 'W-PT-02' 'producttype' $os.ProductType } catch { E 'W-PT-02' 'fail' }
+  try { $os = @(OssecQuery 'Win32_OperatingSystem' '')[0]; OssecVal 'W-PT-02' 'build' $os.BuildNumber; OssecVal 'W-PT-02' 'producttype' $os.ProductType } catch { OssecErr 'W-PT-02' 'fail' }
 
   # W-AV-01 Defender running mode and real-time protection
   try {
-    if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) { $s = Get-MpComputerStatus; V 'W-AV-01' 'mode' $s.AMRunningMode; V 'W-AV-01' 'rtp' ([int][bool]$s.RealTimeProtectionEnabled) }
-    else { E 'W-AV-01' 'nocmd' }
-  } catch { E 'W-AV-01' 'fail' }
+    if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) { $s = Get-MpComputerStatus; OssecVal 'W-AV-01' 'mode' $s.AMRunningMode; OssecVal 'W-AV-01' 'rtp' ([int][bool]$s.RealTimeProtectionEnabled) }
+    else { OssecErr 'W-AV-01' 'nocmd' }
+  } catch { OssecErr 'W-AV-01' 'fail' }
 
-  O 'END'
+  OssecOut 'END'
 } finally { if ($wd) { try { $wd.Kill() } catch {} }; if ($mx) { try { $mx.ReleaseMutex() } catch {} } }
 `;
 

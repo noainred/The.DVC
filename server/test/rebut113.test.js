@@ -175,28 +175,35 @@ test('R2 install.sh — 함수가 쓰는 위치 인자($N)보다 적게 주는 �
   assert.deepEqual(bad, []);
 });
 
-const SWAP_REGION = region('# 2) Runtime', '# 4) Config');
-test('R3 install.sh vp_stage_tree — 지난 설치의 찌꺼기를 지우지 못하면 멈춘다(그 안으로 복사해 bin/node 없는 런타임을 놓지 않는다)', () => {
+function shellFn(text, name) {
+  const a = text.indexOf(`\n${name}() {`);
+  if (a < 0) return null;
+  const b = text.indexOf('\n}\n', a + 1);
+  return b < 0 ? null : text.slice(a + 1, b + 2);
+}
+// dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
+const SWAP_REGION = `${['vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n')}\n${region('# 2) Runtime', '# 4) Config')}`;
+test('R3 install.sh — 지난 설치의 찌꺼기(node.new)가 있어도 그 안으로 복사해 bin/node 없는 런타임을 놓지 않는다(dbg2: 복사는 매번 새 작업 폴더 안)', () => {
   const d = fs.mkdtempSync(path.join(TMP, 'stage-'));
   const pkg = mk(path.join(d, 'pkg'), ['runtime/node/bin/node', 'app/server/src/index.js', 'app/package.json']);
   fs.writeFileSync(path.join(pkg, 'runtime/node/bin/node'), 'NEW-NODE');
   const prefix = mk(path.join(d, 'prefix'), ['runtime/node/bin/node', 'app/package.json', 'runtime/node.new/stale/f']);
   fs.writeFileSync(path.join(prefix, 'runtime/node/bin/node'), 'OLD-NODE');
   fs.writeFileSync(path.join(prefix, 'app/package.json'), 'OLD-APP');
-  // 임시 폴더(node.new)만 지워지지 않는다 — 변경 불가 속성 · 마운트 지점 흉내(실제 rm 은 그런 폴더에서 1 을 돌려준다)
-  const shim = 'rm() { if [[ "$*" == *"node.new"* ]]; then echo "rm: cannot remove: Operation not permitted" >&2; return 1; fi; command rm "$@"; }';
+  // 작업 폴더를 만들 수 없으면(이미 있음 · 읽기 전용 흉내) 아무것도 바꾸지 않고 멈춘다 — 예전 판의 '찌꺼기를 못 지우면 멈춤' 과 같은 자리
+  const shim = 'mkdir() { if [[ "${*: -1}" == ./.vp-install.* ]]; then echo "mkdir: cannot create directory: File exists" >&2; return 1; fi; command mkdir "$@"; }';
   const script = `set -euo pipefail\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"\n${SWAP_REGION}\necho "BAK=$BAK"`;
   const r = spawnSync('bash', ['-c', script, '_', pkg, prefix], { encoding: 'utf8' });
-  assert.notEqual(r.status, 0, '찌꺼기를 못 지웠는데 설치가 계속됐다');
-  assert.match(r.stderr, /임시 폴더.*지우지 못했습니다/);
+  assert.notEqual(r.status, 0, '작업 폴더 없이 설치가 계속됐다');
+  assert.match(r.stderr, /작업 폴더를 만들지 못했습니다/);
   assert.equal(fs.readFileSync(path.join(prefix, 'runtime/node/bin/node'), 'utf8'), 'OLD-NODE', '기존 런타임 그대로');
   assert.equal(fs.readFileSync(path.join(prefix, 'app/package.json'), 'utf8'), 'OLD-APP', '기존 앱 그대로');
-  assert.equal(fs.existsSync(path.join(prefix, 'runtime/node/node')), false, '런타임 자리에 중첩 폴더(node/node)가 놓이지 않는다');
   assert.equal(fs.readdirSync(prefix).some((n) => n.startsWith('app.bak.')), false, '앱 백업도 만들지 않았다(무변경)');
-  // 찌꺼기를 지울 수 있으면 예전처럼 정상 교체(109회차 A-2 동작 유지)
+  // 정상이면 찌꺼기와 섞이지 않고 교체(109회차 A-2 동작 유지)
   const ok = spawnSync('bash', ['-c', `set -euo pipefail\nSCRIPT_DIR="$1"; PREFIX="$2"\n${SWAP_REGION}`, '_', pkg, prefix], { encoding: 'utf8' });
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(fs.readFileSync(path.join(prefix, 'runtime/node/bin/node'), 'utf8'), 'NEW-NODE');
+  assert.equal(fs.existsSync(path.join(prefix, 'runtime/node/node')), false, '런타임 자리에 중첩 폴더(node/node)가 놓이지 않는다');
   assert.equal(fs.existsSync(path.join(prefix, 'runtime/node/stale')), false);
   assert.equal(fs.existsSync(path.join(prefix, 'runtime/node.new')), false);
 });
@@ -206,15 +213,16 @@ test('R5 install.sh 설정 이전 — 첫 설치(백업 없음)에서 파일시�
   const b = INSTALL.indexOf('\ndone\n', a);
   assert.ok(a >= 0 && b > a, 'install.sh 의 설정 이전 구간을 찾지 못했다');
   const loop = INSTALL.slice(a + 1, b + 6);
-  const d = fs.mkdtempSync(path.join(TMP, 'mig-'));
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(TMP, 'mig-')));
   const app = mk(path.join(d, 'app'), ['server/config/users.json']);
   const bak = mk(path.join(d, 'app.bak.1'), ['server/config/users.json', 'server/config/vcenters.json']);
   const cfg = path.join(d, 'cfg'); fs.mkdirSync(cfg);
-  // vp_cfg_state 1 = 그 설정 파일이 아직 없다 · vp_cfg_copy_new 는 무엇을 어디로 옮기려 했는지만 적는다. 판정 줄은 xtrace 로 본다.
-  const run = (bakDir) => spawnSync('bash', ['-c', `set -euo pipefail\nvp_cfg_state() { return 1; }\nvp_cfg_copy_new() { echo "COPY $1"; }\nBAK="$1"; APP_DST="$2"; CONFIG_DIR="$3"\nset -x\n${loop}`, '_', bakDir, app, cfg], { encoding: 'utf8' });
+  // vp_cfg_state 1 = 그 설정 파일이 아직 없다 · vp_cfg_copy_new 는 무엇을 어디로 옮기려 했는지만 적는다(dbg2 I2-F1: 원본은 cwd 상대 './<파일>' — 실제 경로로 풀어 적는다). 판정 줄은 xtrace 로 본다.
+  const run = (bakDir) => spawnSync('bash', ['-c', `set -euo pipefail\nvp_cfg_state() { return 1; }\nvp_cfg_copy_new() { echo "COPY $(pwd -P)/\${1#./}"; }\n${shellFn(INSTALL, 'vp_cd_prefix')}\n${shellFn(INSTALL, 'vp_enter_child')}\nBAK="$1"; APP_DST="$2"; CONFIG_DIR="$3"; PREFIX="$4"; VP_PREFIX_REAL="$4"; VP_PREFIX_ID="$(stat -c %d:%i -- "$4")"\nset -x\n${loop}`, '_', bakDir, app, cfg, d], { encoding: 'utf8' });
   const first = run('');
   assert.equal(first.status, 0, first.stderr);
   assert.doesNotMatch(first.stderr, /-f \/server\/config\//, '백업이 없는데 /server/config/… 를 살폈다');
+  assert.doesNotMatch(first.stderr, /cd -P -- \/server\/config/, '백업이 없는데 /server/config 로 들어갔다(dbg2 I2-F1 꼴)');
   assert.deepEqual(first.stdout.split('\n').filter((l) => l.startsWith('COPY ')), [`COPY ${app}/server/config/users.json`], '첫 설치는 새 앱의 옛 위치만 본다');
   const re = run(bak);
   assert.equal(re.status, 0, re.stderr);

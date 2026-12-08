@@ -389,7 +389,7 @@ test('INJPKG-03 유닛 값은 글롭으로 펼치지 않는다 · RMA 줄이 없
   // install.sh 의 순서 — chown -R 전에 읽는다 · 예전 grep 파이프가 남아 있지 않다
   const s = INSTALL.replace(/^\s*#.*$/gm, '');
   assert.ok(s.indexOf('vp_rma_env_request "$CONFIG_DIR/portal.env"') > 0);
-  assert.ok(s.indexOf('vp_rma_env_request "$CONFIG_DIR/portal.env"') < s.indexOf('chown -R "$SERVICE_USER:$SERVICE_USER" "$PREFIX"'), 'chown -R 전에 소유자를 본다');
+  assert.ok(s.indexOf('vp_rma_env_request "$CONFIG_DIR/portal.env"') < s.indexOf('chown -R -- "$SERVICE_USER:$SERVICE_USER" .'), 'chown -R 전에 소유자를 본다(dbg4: 고정한 설치 폴더 안에서 \'.\')');
   assert.doesNotMatch(s, /grep -E '\^RMA_SERVICE_UNITS='/);
   assert.match(s, /vp_rma_sudoers "\$SERVICE_USER" "\$VP_RMA_ENV_ROOT" "\$VP_RMA_UNITS" "\$VP_RMA_REBOOT" \/etc\/sudoers\.d\/vmware-portal-rma > "\$SUDO_TMP"/);
   assert.match(s, /RMA_INSTANCES="\$\(grep -E '\^RMA_INSTANCES='[^\n]*\|\| true\)"/, 'RMA_INSTANCES 줄이 없어도 계속한다');

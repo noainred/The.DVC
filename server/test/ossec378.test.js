@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { stripComments } from './_stripComments.js';
 
 const CAT = await import('../src/ossec/catalog.js');
 const SCR = await import('../src/ossec/script.js');
@@ -176,7 +177,15 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
   assert.match(w, /finally \{ if \(\$wd\) \{ try \{ \$wd\.Kill\(\) \} catch \{\} \}/);
   // 2-4: 게스트 도우미가 출력 파일을 0600 으로 만든다(돌아가는 동안 다른 사용자가 빈 암호 계정 이름을 읽지 않게)
   const go = fs.readFileSync(new URL('../src/gpu/guestops.js', import.meta.url), 'utf8');
-  assert.match(go, /args: `-c "umask 077; set -C; sh \$\{scriptPath\} 1>\$\{outFile\} 2>\$\{errFile\}"`/, '0600 · 이미 있는 파일을 열지 않는다(반증 5ⓐ)');
+  // 2회차 R2-H1: 출력은 배타적으로 만든 전용 폴더(mkdir · 0700) 안에 — 못 만들면 OUT_BLOCKED_EXIT(옛 set -C 줄은 FIFO 를 막지 못했다 · 실제 sh 시험은 ossecDbg2R)
+  // 후속 F-A: 출력 폴더는 MakeDirectoryInGuest 로 이름이 보이기 전에 만들고 실행 줄은 확인만(made) · 안 되면 실행 줄 mkdir 로 내려간다(실제 sh 시험은 ossecDbg2R)
+  // 3회차 R3-2 · R3-3: 확인하는 꼴(own) 하나 — 만든 길은 확인만, 내려간 길은 '우리 것이면 쓰고 · 아니면 배타적 mkdir'
+  assert.match(go, /const own = `\[ -d \$\{dir\} \] && \[ ! -L \$\{dir\} \] && \[ -O \$\{dir\} \] && chmod 700 \$\{dir\} && rm -rf -- \$\{o\.out\} \$\{o\.err\}`;/, '만든 폴더는 확인 · 0700 으로 닫기');
+  assert.match(go, /\? `\$\{own\} \|\| exit \$\{OUT_BLOCKED_EXIT\}`/);
+  assert.match(go, /: `\{ \$\{own\}; \} \|\| mkdir -m 700 \$\{dir\} \|\| exit \$\{OUT_BLOCKED_EXIT\}`;/, '내려가는 길은 확인 또는 배타적 mkdir(반증 5ⓐ · 점검 R2 · 2회차 R2-H1 · 3회차 R3-2)');
+  assert.match(go, /return `umask 077; \$\{prep\}; \{ \$\{cmd\}; \} 1>\$\{o\.out\} 2>\$\{o\.err\}`;/, '0600');
+  assert.match(go, /args: `-c "\$\{linuxRunLine\(\{ dir: outDir, cmd: `sh \$\{scriptPath\}`, made \}\)\}"`/);
+  assert.doesNotMatch(stripComments(go), /set -C/, '옛 noclobber 줄이 남지 않는다');
 });
 
 test('④ 해석기 — 다른 회차 · 겹침 · OS 불일치 · 모르는 줄 · 둘째 머리 · 길이 상한 · 제어 문자', () => {
@@ -326,7 +335,7 @@ test('⑤-2 출력에 없음 · 오류 코드 · 해당 없음 · 예외(만료)
   assert.equal(i2.find((i) => i.id === 'L-SSH-01').result, 'na', '해당 없음에는 예외를 씌우지 않는다');
 });
 
-test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만이면 판정 부족, 판정 0 이면 없음', () => {
+test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만(판정 0 포함)이면 판정 부족, 해당 없음뿐이면 없음', () => {
   const mk = (arr) => arr.map((r, i) => ({ id: CAT.checksFor('linux')[i % 9].id, result: r }));
   const a = JDG.summarize(mk(['pass', 'pass', 'pass', 'fail', 'na', 'unread', 'pass', 'pass', 'fail']));
   assert.equal(a.applicable, 8); assert.equal(a.judged, 7);
@@ -335,7 +344,10 @@ test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만이�
   assert.equal(b.score, null, '판정 3 ÷ 해당 6 = 0.5 < 2/3');
   assert.equal(b.scoreState, 'insufficient');
   const c = JDG.summarize(mk(['unread', 'unread', 'na']));
-  assert.equal(c.score, null); assert.equal(c.scoreState, 'none', '못 읽음만 있으면 0 점이 아니라 점수 없음');
+  // dbg1 f1-8: 해당 항목이 있는데 판정 0건이면 '판정 부족'(예전 'none' 은 현황 어느 칸에도 세어지지 않았다) · 전부 해당 없음이면 'none'
+  assert.equal(c.score, null); assert.equal(c.scoreState, 'insufficient', '못 읽음만 있으면 0 점이 아니라 판정 부족');
+  const c2 = JDG.summarize(mk(['na', 'na']));
+  assert.equal(c2.score, null); assert.equal(c2.scoreState, 'none', '전부 해당 없음 — 판정할 것이 없음');
   const d = JDG.summarize(mk(['pass', 'exception', 'pass', 'pass']));
   assert.equal(d.applicable, 3, '예외는 분모에서 뺀다'); assert.equal(d.score, 100);
   // 2/3 정확히는 점수를 낸다

@@ -19,7 +19,9 @@ const HEAD_KV_RE = /^([a-z]{1,12})=([A-Za-z0-9._-]{0,64})$/;
 // 제어 문자(탭 · 줄바꿈 포함)와 유니코드 방향 제어 문자 — 화면에서 글자 순서를 뒤집어 보이게 하는 글자(U+202A~202E · U+2066~2069)도 지운다.
 const CTRL_RE = /[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
 
-export const cleanValue = (s) => String(s ?? '').slice(0, VALUE_MAX_CHARS * 2).replace(CTRL_RE, ' ').replace(/ {2,}/g, ' ').trim().slice(0, VALUE_MAX_CHARS);
+/** 제어 문자를 지우고 max 글자로 — 값(VALUE_MAX_CHARS)과 회차 노트(service/handlers.js RUN_NOTE_MAX — 8회차)가 같은 정제를 쓴다. */
+export const cleanTextMax = (s, max) => String(s ?? '').slice(0, max * 2).replace(CTRL_RE, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
+export const cleanValue = (s) => cleanTextMax(s, VALUE_MAX_CHARS);
 
 /**
  * @param {string} stdout
@@ -37,7 +39,9 @@ export function parseOutput(stdout, { os, nonce }) {
     return out.items[id];
   };
   for (const full of lines.slice(0, LINES_MAX)) {
-    const line = full.slice(0, LINE_MAX_CHARS);
+    // 줄 머리의 BOM(U+FEFF)을 뗀다 — Windows PowerShell 이 리디렉션 출력 맨 앞에 붙이면 머리 줄을 못 찾아 Windows 대상 전부가 못 읽음이 된다
+    // (붙는지는 실기로 확인하지 못함 — 방어 · dbg1 f1-11). 길이를 자른 뒤 앵커 있는 짧은 반복만.
+    const line = full.slice(0, LINE_MAX_CHARS).replace(/^\uFEFF{1,4}/, '');
     if (!line.startsWith('OSSEC1 ')) { if (line.trim()) out.ignored += 1; continue; }
     const rest = line.slice(7);
     const kind = rest.slice(0, 2);
