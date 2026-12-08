@@ -265,7 +265,7 @@ test('R33S-1 ⑤ 주소 · 태그를 지운 뒤 원장 시리얼에서 멈추면
   assert.ok(!f.body.reason.includes('지우지 않았습니다'), '지운 것을 지우지 않았다고 하지 않는다');
   const au = A.auditEntriesWithAction('rack.mask.forget');
   assert.equal(au.length, before + 1, '지운 몫은 감사에 남는다');
-  assert.match(au[au.length - 1].detail, /^1건\(주소 1 · 태그 0 · 원장 시리얼 0 — 원장 시리얼은 지우지 못함\)$/);
+  assert.match(au[au.length - 1].detail, /^1건\(주소 1 · 태그 0 · 원장 시리얼 0 — 원장 시리얼은 지우지 못함\) · 지금 등록부에 있어 건너뜀 0$/);   // 35회차: 건너뜀도 남긴다
   const s = await seenOf();
   assert.ok(!s.body.stale.some((x) => x.key === 'partial-host.example'), '주소는 지워졌다');
   assert.ok(s.body.serials.stale.some((x) => x.key === 'krx1234'), '원장 시리얼은 남았다');

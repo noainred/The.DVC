@@ -825,7 +825,8 @@ export async function maskSeenRows() {
 }
 
 /** 기록에서 지운다(전체 범위 관리자 · 감사는 라우트가). 사본 · 대기 · 파일에서 함께. 돌려주는 값 = 지운 수. 운영 경로는 차례 안에서만(`rack/material.js forgetMaterial`) · `alive` 는 `maskAbsorb` 와 같다. */
-export async function maskForget(items = [], { alive = null } = {}) {
+// 35회차 R35S-1: `counts`(선택 — { h, t })에 종류별로 **실제로 지운 수**를 더한다(감사가 요청 수가 아니라 지운 수를 적게 — 라우트 `mask.forget`).
+export async function maskForget(items = [], { alive = null, counts = null } = {}) {
   const db = await need();
   const m = await maskLoad();
   if (alive && !alive()) throw new MaskUnavailable('가림 재료 기록 지우기가 시한을 넘겨 지우지 않았습니다.');
@@ -837,7 +838,7 @@ export async function maskForget(items = [], { alive = null } = {}) {
   });
   for (const { kind, key } of list) {
     const had = m[kind].delete(key) | m.over[kind].delete(key) | _matPend[kind].delete(key);
-    if (had) removed += 1;
+    if (had) { removed += 1; if (counts) counts[kind] = (counts[kind] || 0) + 1; }
   }
   if (removed) _matGen += 1;
   return removed;

@@ -445,7 +445,11 @@ export async function forgetMaterial(items = []) {
     if (gap) throw new MaterialGap(gap);
     const cur = currentMaterialSets(mat);
     const forget = ht.filter((x) => !cur[x.kind]?.has(x.key));
-    const removed = forget.length ? await R.maskForget(forget, { alive }) : 0;
+    // 35회차 R35S-1(그 전부터 — 재현): 감사의 주소 · 태그 수가 `forget`(요청 중 지금 값이 아닌 것 — 시도한 수)이었다 — 기록에 이미 없던 값(두 창이 함께 지움 · API 직접)도
+    //   '주소 n' 으로 남아 같은 줄의 합계(실제 지운 수)와 어긋났다. 종류별 **실제로 지운 수**를 받는다.
+    const byKind = { h: 0, t: 0 };
+    const removed = forget.length ? await R.maskForget(forget, { alive, counts: byKind }) : 0;
+    const htSkipped = ht.length - forget.length;
     // 원장 시리얼은 주소 · 태그를 지운 **뒤** 따로 한 트랜잭션(둘은 다른 표 · 다른 트랜잭션이다). 차례 시한은 앞 `maskForget` 이 지우기 전에 본다 — 여기서 다시 보지 않는다.
     //   앞에서 판정할 수 있음을 봤어도 그 사이 원장 핸들이 다시 열리면 던질 수 있다 — 주소 · 태그를 이미 지웠으면 '지우지 않았다' 가 아니라 **일부만 지웠다** 로 올린다
     //   (`partial` — 라우트가 지운 몫을 감사에 남기고 그대로 답한다).
@@ -453,12 +457,14 @@ export async function forgetMaterial(items = []) {
     if (ss.length) {
       try { sr = await R.serialSeenForget(ss.map((x) => x.key)); } catch (e) {
         if (!removed) throw e;
-        const p = new R.MaskUnavailable(`주소 · 태그 ${removed}건은 지웠지만 원장 시리얼 기록은 지우지 못했습니다 — ${e?.message || e}`);
-        p.partial = { removed, forget };
+        // 안쪽 오류 글(SQLite 영문 · 'database is locked')은 마침표 없이 끝난다 — 라우트가 뒤에 이을 문장과 붙지 않게 마침표를 맞춘다(35회차)
+        const why = String(e?.message || e).trim();
+        const p = new R.MaskUnavailable(`주소 · 태그 ${removed}건은 지웠지만 원장 시리얼 기록은 지우지 못했습니다 — ${why}${/[.!?。]$/.test(why) ? '' : '.'}`);
+        p.partial = { removed, forget, byKind, skippedCurrent: htSkipped };
         throw p;
       }
     }
-    return { removed: removed + sr.removed, forget, serialRemoved: sr.removed, skippedCurrent: (ht.length - forget.length) + sr.skippedCurrent };
+    return { removed: removed + sr.removed, forget, byKind, serialRemoved: sr.removed, skippedCurrent: htSkipped + sr.skippedCurrent };
   });
   _turns.push(job);
   pumpTurns();

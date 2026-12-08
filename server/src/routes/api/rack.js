@@ -671,16 +671,18 @@ async function runOp(req, res) {
           // 기록을 못 읽음 · 차례 시한(시작 전에 그만 기다리면 지우지 않는다) — 서버 오류(500)가 아니라 사유와 함께
           // 33회차: 주소 · 태그를 지운 뒤 원장 시리얼에서 멈췄으면(`partial`) 지운 몫을 감사에 남기고 그 사실대로 답한다('지우지 않았습니다' 를 붙이지 않는다)
           if (e instanceof R.MaskUnavailable && e.partial) {
-            const pf = e.partial.forget || [];
-            audit(req, 'rack.mask.forget', 'all', `${e.partial.removed}건(주소 ${pf.filter((x) => x.kind === 'h').length} · 태그 ${pf.filter((x) => x.kind === 't').length} · 원장 시리얼 0 — 원장 시리얼은 지우지 못함)`);
+            // 35회차 R35S-1: 종류별 수는 실제로 지운 수(`byKind`) · 지금 등록부 값이라 건너뛴 수도 남긴다(성공 줄과 같은 기준)
+            const pk = e.partial.byKind || { h: 0, t: 0 };
+            audit(req, 'rack.mask.forget', 'all', `${e.partial.removed}건(주소 ${pk.h} · 태그 ${pk.t} · 원장 시리얼 0 — 원장 시리얼은 지우지 못함) · 지금 등록부에 있어 건너뜀 ${e.partial.skippedCurrent ?? 0}`);
             return res.status(503).json({ ok: false, reason: `${e.message} 잠시 뒤 원장 시리얼만 다시 지우세요.`, code: 'maskPartial', removed: e.partial.removed });
           }
           if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: `${e.message} 기록은 지우지 않았습니다.`, code: 'maskUnavailable' });
           if (e instanceof MaterialGap) return res.status(503).json(materialGapBody(e.gap, '기록은 지우지 않았습니다.'));
           throw e;
         }
-        const { removed, forget, skippedCurrent, serialRemoved = 0 } = done;
-        audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${forget.filter((x) => x.kind === 'h').length} · 태그 ${forget.filter((x) => x.kind === 't').length} · 원장 시리얼 ${serialRemoved}) · 지금 등록부 · 원장에 있어 건너뜀 ${skippedCurrent}`);
+        const { removed, byKind, skippedCurrent, serialRemoved = 0 } = done;
+        // 35회차 R35S-1(그 전부터 — 재현): 종류별 수는 **실제로 지운 수** — 예전엔 주소 · 태그만 요청 수라 '2건(주소 5 · …)' 처럼 한 줄 안에서 기준이 섞였다
+        audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${byKind.h} · 태그 ${byKind.t} · 원장 시리얼 ${serialRemoved}) · 지금 등록부 · 원장에 있어 건너뜀 ${skippedCurrent}`);
         return res.json({ ok: true, removed, skippedCurrent });
       }
       case 'site.add': {
