@@ -424,7 +424,12 @@ export function _setBeforeDemoMarksForTest(fn = null) { _beforeDemoMarksForTest 
  *   `req.socket.destroyed` 가 참(keep-alive 의 다음 요청은 거짓). 판정이 틀려도 해는 '다시 읽지 않고 503(일시)' 뿐이다 — 섞인 응답을 보내지 않는다.
  */
 const requestGone = (req) => req?.res?.destroyed === true || req?.socket?.destroyed === true;
-async function stableRead(req, read, corpIds = null) {
+/**
+ * @param {{ adminOnePoint?: boolean }} [o] adminOnePoint — `read` 가 원장을 **한 동기 덩어리에서** 읽어 관리자 응답이 그 결과 하나뿐인 길(판 상세 — 28회차 ⑨)에서만 참.
+ *   관리자 판본은 그 사이 쓰기가 있어도 다시 읽지 않는다(29회차 R29L-1 — 재현: 계산마다 쓰기 1건이면 맞는 결과를 세 번 버리고 503 · 장비 2만 대 쓰기 300ms 간격 18/18).
+ *   여러 번 나눠 읽는 길(전산실 보기 — 16회차 K16-1)과 가림 재료를 맞춰야 하는 조회 계정은 그대로 비교한다.
+ */
+async function stableRead(req, read, corpIds = null, { adminOnePoint = false } = {}) {
   for (let i = 0; i < STABLE_TRIES; i += 1) {
     if (i > 0 && requestGone(req)) break;   // 받을 쪽이 없다 — 다시 읽지 않는다(17회차 K17-1)
     const pre = R.ledgerMark();   // 흡수가 표식을 돌려주지 않은 때(없어야 한다)의 닫힌 쪽 — 차례를 기다리기 전
@@ -435,6 +440,7 @@ async function stableRead(req, read, corpIds = null) {
     // 20회차 R20S-2(재현): 법인 목록 판정은 라우트 입구 한 번이었다 — 읽는 도중 못 읽게 되면 같은 응답이 빈 할당으로(서버 '찾지 못함' · 미배치 0 · 법인 이름이 id) 200 으로 나갔다.
     //   읽은 뒤 다시 본다(못 읽음 상태는 한 번 들면 30초 다시 읽기 간격 동안 유지된다 — 요청 하나 안에서 풀렸다 다시 드는 틈은 그보다 길어야 한다).
     { const ce = corpListUnreadable(); if (ce) throw ce; }
+    if (adminOnePoint && v.admin) return out;
     if (!R.ledgerChanged(mark, corpIds)) return out;
   }
   throw new R.RackError(503, LEDGER_BUSY_REASON, { code: 'ledgerBusy' });
@@ -1001,6 +1007,7 @@ export function registerRack(api) {
     } catch (e) { return sendErr(res, e); }
   });
   api.get('/tools/rack/versions/:vid', toolsPerm, async (req, res) => {
+    const ac = new AbortController();   // catch 도 이 요청의 신호를 본다(29회차 R29S-1)
     try {
       const ce = corpListUnreadable(); if (ce) return sendErr(res, ce);
       const corpId = cleanText(req.query?.corp, 64);
@@ -1008,14 +1015,13 @@ export function registerRack(api) {
       if (!corpId || !canRead(acc, corpId) || !/^\d{1,12}$/.test(String(req.params.vid))) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
       // 27회차 R27L-1: 판 상세 계산은 한 번에 하나씩 줄을 선다 — 받을 사람이 떠나면(화면이 다른 판을 눌러 앞 요청을 끊음) 줄에서 빠진다(그 계산을 기다리는 요청이 없으면 시작하지 않는다).
       //   28회차: 이미 시작한 계산은 끝까지 돌아 캐시에 든다 — 시한으로 끊긴 뒤 다시 보낸 요청이 처음부터 하지 않는다(R28L-2).
-      const ac = new AbortController();
       res.on?.('close', () => { if (!res.writableEnded) ac.abort(); });   // ?. — 라우트를 직접 부르는 시험의 가짜 응답에는 on 이 없다
       const { mask, d } = await stableRead(req, async (v) => {
         const mask = await v.forCorp(corpId);
         // 되돌리기 미리 보기(restore)는 관리자 판본에만 싣는다 — 비관리자 요청은 계산도 하지 않는다(26회차 R26L-2 — 버릴 차이를 계산했다)
         const opts = mask.admin ? { restore: true } : { maskRow: mask.row, maskItem: mask.name, restore: false };
         return { mask, d: await R.versionDetail(corpId, Number(req.params.vid), { ...opts, signal: ac.signal }) };
-      }, [corpId]);
+      }, [corpId], { adminOnePoint: true });   // 29회차 R29L-1 — 관리자 결과는 계산 하나(한 시점)
       if (!d) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
       if (mask.admin) return res.json({ ok: true, ...d });
       // 비관리자: 칸 목록으로 — 차이 항목의 위치 글(랙 이름)은 가림을 거치고, 관리자 전용 칸의 이름(메모)은 빼고,
@@ -1030,7 +1036,7 @@ export function registerRack(api) {
         restore: null,
       });
     } catch (e) {
-      if (e?.code === 'aborted') return undefined;   // 받을 사람이 떠났다 — 응답하지 않는다
+      if (e?.code === 'aborted' && ac.signal.aborted) return undefined;   // 받을 사람이 떠났다 — 응답하지 않는다(29회차 R29S-1: **이 요청의** 신호일 때만 — 남의 끊김이면 오류로 응답해 매달리지 않게)
       return sendErr(res, e);
     }
   });

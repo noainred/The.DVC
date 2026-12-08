@@ -114,7 +114,12 @@ describe('RackTool.jsx 배선 — 컴포넌트가 위 판정을 실제로 쓴다
     expect(src).toMatch(/setView\(\(v\) => viewAfterLoadFail\(v, id, my, e\)\)/);
     expect(src).toMatch(/setView\(\(v\) => viewAfterMove\(v, writeRoom, d\.id, rack\.id, c\.uStart\)\)/);
     expect(src).toMatch(/setView\(\{ \.\.\.v, loadSeq: my \}\)/);
-    expect(src).toMatch(/onFailed=\{\(text, forCorp\) =>/); expect(src.match(/onFailed\?\.\(/g)?.length).toBe(2);
+    expect(src).toMatch(/onFailed=\{\(text, forCorp\) =>/);
+    // 29회차 R29W-1: 되돌리기 몸통이 rackView.js versionRestoreRun 으로 옮겨 갔다 — 창은 onFailed 를 넘기고, 실패 두 갈래(서버 거절 · 던짐)는 그 함수가 부모에 알린다(행동은 rackViewR29fix1208 이 본다)
+    expect(src).toMatch(/onRestored, onFailed,\s*\}\);/);
+    const view = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8');
+    const run = view.slice(view.indexOf('export async function versionRestoreRun('), view.indexOf('export function restoreConflictText('));
+    expect(run.match(/onFailed\?\.\(/g)?.length).toBe(2);
     expect(src).toMatch(/rack\.totalsStale \? `— \/ \$\{H\}U`/); expect(src).toMatch(/sum\.usedStale \?/);
   });
   it('저장 중 줄은 busy · slowSave · 창 없음이 함께일 때만 · 다시 불러오는 중 표시는 자리를 차지하는 줄이 아니다(5회차 화면 1 · 2)', () => {

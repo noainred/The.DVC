@@ -140,7 +140,7 @@ describe('R28W-1: 엑셀 내보내기 — 누른 때의 대상(데이터센터 �
     const t = V.xlsxTarget(view);
     const why = downloadFailText({ status: 500, serverReason: '엑셀을 만들지 못했습니다 — 엑셀 생성이 300초 안에 끝나지 않아 멈췄습니다.' });
     const n = V.xlsxFailNotice(t, why);
-    expect(n.startsWith('‘Ashburn 본센터 › 2층 전산실 B’ 엑셀 내보내기 실패 — ')).toBe(true);
+    expect(n.startsWith('‘Ashburn 본센터 › 2층 전산실 B’ 엑셀을 내려받지 못했습니다 (HTTP 500) — ')).toBe(true);   // 29회차 R29M-1 — 실패를 한 번만 말한다
     expect(n).toContain('300초 안에 끝나지 않아 멈췄습니다');
     expect(n).not.toContain('`');
   });

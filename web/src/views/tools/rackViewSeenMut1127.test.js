@@ -85,7 +85,7 @@ describe('7회차 화면 수정', () => {
     expect(V.restoreMissingText(true)).toMatch(/^지금 원장과 비교하지 못했습니다\(지금 원장을 판 꼴로 읽지 못했습니다\)/);
     expect(V.restoreMissingText(true)).not.toMatch(/되살릴 수 없습니다/);
     const a = V.restoreConfirmText('KR', 7, true); const b = V.restoreConfirmText('KR', 7, false);
-    expect(a).toBe('KR 의 랙 실장도 전체가 판 #7 의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.');
+    expect(a).toBe('‘KR’의 랙 실장도 전체가 판 #7의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.');   // 29회차 R29W-2 — 조사 앞 띄어쓰기 없음
     expect(b.startsWith(a)).toBe(true);
     expect(b).toMatch(/⚠ 미리 보기 없이 되돌립니다/);
     const TOOL = strip(fs.readFileSync(path.join(here, 'RackTool.jsx'), 'utf8'));

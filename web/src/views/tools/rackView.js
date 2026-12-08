@@ -80,9 +80,56 @@ export function xlsxButtonText(target, roomId) {
   if (!target) return '엑셀 내보내기';
   return target.roomId === roomId ? '내보내는 중…' : '다른 전산실 내보내는 중…';
 }
-/** 엑셀 실패 알림 — 대상 이름을 앞에(지금 화면이 다른 전산실이어도 어느 것이 실패했는지 읽힌다). */
+/**
+ * 엑셀 실패 알림 — 대상 이름을 앞에(지금 화면이 다른 전산실이어도 어느 것이 실패했는지 읽힌다).
+ * 29회차 R29M-1(28회차가 만든 것): '…엑셀 내보내기 실패 — 내려받지 못했습니다 (HTTP 500) — …' 처럼 실패를 두 번 말했다 — 내려받기 실패 글(downloadFailText)은
+ *   늘 '내려받지 못했습니다' 로 시작하므로 그 앞에 대상을 붙여 한 문장으로 읽게 한다(‘서울 › 전산실 A’ 엑셀을 내려받지 못했습니다 …). 그 꼴이 아니면 예전 머리.
+ */
 export function xlsxFailNotice(target, text) {
-  return `‘${target?.name || '전산실'}’ 엑셀 내보내기 실패 — ${text}`;
+  const what = target?.name ? `‘${target.name}’ 엑셀` : '전산실 엑셀';
+  const t = String(text ?? '');
+  return t.startsWith('내려받지 못했습니다') ? `${what}을 ${t}` : `${what} 내보내기 실패 — ${t}`;
+}
+
+/**
+ * 판 목록 창의 '되돌리기' 한 번 — 창의 restore 몸통을 통째로 여기서(29회차 R29W-1 — 재현: 충돌 뒤 고른 판의 미리 보기를 다시 읽는 줄(점검 C14)을 지워도
+ *   시험이 모두 통과했고, Chromium 에서는 목록에 새 판이 보이는데 미리 보기는 낡은 채로 다시 확인을 누를 수 있었다). 창은 setter 만 넘기고 시험은 창과 같은 순서의 모형으로 본다.
+ *   성공: 목록 다시 읽기 → 고른 판 풀기 → 부모 알림. 실패: 사유 글 + 부모 알림(되돌리는 중 창을 닫았어도 보이게 — 2회차 반증 B-4).
+ *   충돌(versionConflict): 목록 다시 읽기 → 확인 끄기 → 고른 판의 미리 보기 다시 읽기 → 목록을 받았으면 그렇게 밝힌다(restoreConflictText).
+ * @returns {Promise<'ok'|'failed'|'conflict'|'error'>}
+ */
+export async function versionRestoreRun({ corpId, versionId, latestId }, io) {
+  const { post, reload, setBusy, setMsg, setConfirm, refreshDetail, clearPick, onRestored, onFailed } = io;
+  setBusy(true); setMsg('');
+  try {
+    const r = await post({ op: 'version.restore', corpId, versionId, expectLatestId: latestId });
+    if (r?.ok === false) {
+      const why = r.reason || '되돌리지 못했습니다.';
+      setMsg(why);
+      onFailed?.(why, corpId);
+      if (r.code !== 'versionConflict') return 'failed';
+      const fresh = await reload();
+      setConfirm(false);
+      refreshDetail();
+      if (fresh) setMsg(restoreConflictText());
+      return 'conflict';
+    }
+    await reload();
+    clearPick();
+    onRestored(`판 #${r.restoredFrom} 상태로 되돌렸습니다(되돌린 결과는 새 판 #${r.latestId} — 다시 되돌릴 수 있습니다).`, corpId);
+    return 'ok';
+  } catch (e) {
+    const why = e?.serverReason || e?.message || '되돌리지 못했습니다.';
+    setMsg(why); onFailed?.(why, corpId);
+    return 'error';
+  } finally { setBusy(false); }
+}
+/**
+ * 되돌리기 충돌 뒤 문구 — 목록을 다시 받았을 때만(못 받았으면 서버 사유 '…다시 불러온 뒤 고르세요' 가 그대로 남는다).
+ * 29회차 R29M-2(그 전부터): 서버 사유 뒤에 붙여 '…판 목록을 다시 불러온 뒤 고르세요. 판 목록을 다시 불러왔습니다.' 로 같은 말을 되풀이했다.
+ */
+export function restoreConflictText() {
+  return '그 사이 이 법인의 랙 실장도가 바뀌어 되돌리지 않았습니다 — 판 목록을 다시 불러왔습니다. 바뀐 미리 보기를 확인한 뒤 다시 누르세요.';
 }
 
 /** 데이터센터가 없는 법인 안내(28회차 — 화면 확인 중 발견: '폴란드 법인 에 등록된…' 처럼 조사 앞에 띄어쓰기가 있었고 이름이 없으면 ' 에 등록된…' 이었다). */
@@ -490,7 +537,9 @@ export function restoreMissingText(isAdmin) {
  * @param {string} corpName  @param {number} vid  @param {boolean} hasPreview  서버가 되돌리기 미리 보기(`restore`)를 실었는가
  */
 export function restoreConfirmText(corpName, vid, hasPreview) {
-  const base = `${corpName} 의 랙 실장도 전체가 판 #${vid} 의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.`;
+  // 29회차 R29W-2(그 전부터 — R28M-1 과 같은 꼴): 'Ashburn 법인 의 … 판 #2 의 모습' 처럼 조사 앞에 띄어쓰기가 있었고 이름이 없으면 ' 의 …' 였다.
+  const n = String(corpName ?? '').trim();
+  const base = `${n ? `‘${n}’의` : '이 법인의'} 랙 실장도 전체가 판 #${vid}의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.`;
   return hasPreview ? base : `${base} ⚠ 미리 보기 없이 되돌립니다 — 무엇이 바뀌는지 확인하지 못했습니다.`;
 }
 /** 가림 재료 기록에서 지운 결과 문구(순수) — 서버가 돌려준 지운 수 · 건너뛴 수(못 읽은 값은 0 으로 지어내지 않는다). */

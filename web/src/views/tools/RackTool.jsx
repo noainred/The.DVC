@@ -18,7 +18,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -423,26 +423,21 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
     });
   }, [selVid, corpId, detailTick]);
   useEffect(() => { setMsg(''); }, [selVid]);
+  // 29회차 R29W-4(그 전부터 — 400px 실측: 충돌 뒤 미리 보기가 '읽는 중' 으로 줄며 창이 맨 위로 튀고, 맨 아래 사유 글은 화면 밖(위 954 > 높이 900)이었다):
+  //   사유 글은 오른쪽 칸 맨 위에 두고(아래 미리 보기가 다시 그려져도 밀리지 않게) 바뀌면 보이는 곳으로 당긴다.
+  const msgRef = useRef(null);
+  useEffect(() => { if (msg) msgRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [msg]);
   const retryDetail = () => setDetailTick((x) => x + 1);   // 27회차 R27W-2: 같은 판 다시 읽기(고른 값이 같으면 고르기로는 요청이 나가지 않는다)
   const pickVersion = (vid) => {
     const a = versionPickAction(vid, selVid, !!detailErr);
     if (a === 'select') setSelVid(vid); else if (a === 'retry') retryDetail();
   };
+  // 29회차 R29W-1: 되돌리기 몸통은 rackView.js versionRestoreRun 하나 — 창은 setter 만 넘긴다(충돌 뒤 미리 보기 다시 읽기(점검 C14)를 시험이 행동으로 본다)
   const restore = async () => {
-    setBusy(true); setMsg('');
-    try {
-      const r = await postJson('/tools/rack/op', { op: 'version.restore', corpId, versionId: selVid, expectLatestId: list?.latestId });
-      if (r?.ok === false) {
-        setMsg(r.reason || '되돌리지 못했습니다.');
-        // 되돌리는 중 창을 닫았으면 이 창의 문구는 보이지 않는다 — 실패도 부모에 알린다(성공만 올리던 것 · 2회차 반증 B-4)
-        onFailed?.(r.reason || '되돌리지 못했습니다.', corpId);
-        if (r.code === 'versionConflict') { const fresh = await load(); setConfirm(false); setDetailTick((x) => x + 1); if (fresh) setMsg(`${r.reason || '그 사이 원장이 바뀌었습니다.'} 판 목록을 다시 불러왔습니다.`); }
-        return;
-      }
-      await load();
-      setSelVid(null);
-      onRestored(`판 #${r.restoredFrom} 상태로 되돌렸습니다(되돌린 결과는 새 판 #${r.latestId} — 다시 되돌릴 수 있습니다).`, corpId);
-    } catch (e) { const why = e?.serverReason || e?.message || '되돌리지 못했습니다.'; setMsg(why); onFailed?.(why, corpId); } finally { setBusy(false); }
+    await versionRestoreRun({ corpId, versionId: selVid, latestId: list?.latestId }, {
+      post: (body) => postJson('/tools/rack/op', body), reload: load,
+      setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null), onRestored, onFailed,
+    });
   };
   const versions = list?.versions || [];
   const sel = versions.find((v) => v.id === selVid);
@@ -488,6 +483,7 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
               {!versions.length ? <li style={{ padding: 12, fontSize: 12, color: 'var(--text-dim)' }}>아직 저장된 판이 없습니다.</li> : null}
             </ul>
             <div style={{ flex: '2 1 420px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {msg ? <div ref={msgRef} role="alert" style={{ fontSize: 12, color: '#fecaca', border: '1px solid var(--red)', background: 'rgba(239,68,68,.12)', borderRadius: 8, padding: '8px 10px', overflowWrap: 'anywhere' }}>{msg}</div> : null}
               {selVid == null && versions.length ? <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>목록에서 판을 고르면 무엇이 바뀌었는지 보여 줍니다.</span> : null}
               {detailErr ? (
                 <div role="alert" style={{ fontSize: 12, color: '#fecaca', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
@@ -524,7 +520,6 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
                   {!list.canRestore ? <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>되돌리기는 관리자(이 법인 쓰기 범위)만 할 수 있습니다.</span> : null}
                 </>
               ) : null}
-              {msg ? <div role="alert" style={{ fontSize: 12, color: '#fecaca', border: '1px solid var(--red)', background: 'rgba(239,68,68,.12)', borderRadius: 8, padding: '8px 10px' }}>{msg}</div> : null}
             </div>
           </div>
         )}

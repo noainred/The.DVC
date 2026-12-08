@@ -1916,10 +1916,13 @@ export function _holdDetailGateForTest() {
 }
 function startDetailRun(key, corpId, versionId, restore) {
   const ent = { live: 0, run: null };   // live = 지금 기다리는 요청 수
+  // ⑦ 시작 전이고 받을 요청이 없으면 건너뛴다 — 진행 표에서 **판정과 같은 동기 덩어리에서** 뺀다(29회차 R29S-1 — 재현: 던진 뒤 finally 가 지우기까지
+  //   몇 마이크로태스크 사이에 같은 키로 들어온 요청이 이 항목에 합류해 남의 '끊김' 거절을 받았고, 라우트는 그 요청에 응답하지 않았다)
+  const skip = () => { DETAIL_SKIPPED += 1; if (DETAIL_INFLIGHT.get(key) === ent) DETAIL_INFLIGHT.delete(key); throw detailAborted(); };
   const job = async () => {
-    if (ent.live === 0) { DETAIL_SKIPPED += 1; throw detailAborted(); }   // ⑦ 시작 전 — 받을 요청이 없다
+    if (ent.live === 0) skip();
     const db = await need();
-    if (ent.live === 0) { DETAIL_SKIPPED += 1; throw detailAborted(); }
+    if (ent.live === 0) skip();
     // ⑨ 이 시점의 키 — 아래 versionDetailRaw 의 원장 읽기와 같은 동기 덩어리(그 사이에 await 를 넣지 말 것)
     const base = detailBase(db, corpId, versionId);
     const hit = DETAIL_CACHE.get(`${base}\0r`) || (restore ? null : DETAIL_CACHE.get(`${base}\0-`));
