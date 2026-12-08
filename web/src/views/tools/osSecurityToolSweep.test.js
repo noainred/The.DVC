@@ -20,6 +20,8 @@ function fnBody(name) {
   return next < 0 ? rest : rest.slice(0, next + 1);
 }
 const MAIN = fnBody('OsSecurityTool');
+/** 지켜보기 실행기(useWatch) — 소문자 이름이라 fnBody 의 경계(대문자 함수)와 따로 자른다. */
+const WATCH = (() => { const at = SRC.indexOf('\nfunction useWatch('); const end = SRC.indexOf('\nexport default function OsSecurityTool('); if (at < 0 || end < at) throw new Error('useWatch 없음'); return SRC.slice(at + 1, end); })();
 const TARGETS = fnBody('Targets');
 const DETAIL = fnBody('TargetDetail');
 const CHECKS = fnBody('Checks');
@@ -44,44 +46,64 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
   it('J1 대상 상세는 대상마다 새 인스턴스(key) — 앞 대상의 폼이 다른 대상에 저장되던 높음 결함(W1)', () => {
     expect(TARGETS).toMatch(/<TargetDetail key=\{sel\} id=\{sel\}/);
   });
-  it('J2 · J10 · R1 · R6 진행 폴링 — svcPollPlan 으로 정하고 · 응답마다(svcTick) 다시 걸고 · 타이머를 정리한다', () => {
-    const e = effectWith(MAIN, 'svcPollPlan(');
-    expect(e, '폴링 effect').not.toBeNull();
-    expect(e.chunk).toMatch(/if \(!plan\.poll\) return undefined;/);
-    expect(e.chunk).toMatch(/const id = setTimeout\(\(\) => \{ if \(!svcInflight\.current\) loadSvc\(\); \}, plan\.delay\);\s*return \(\) => clearTimeout\(id\);/);
-    expect(e.chunk).toMatch(/watching: watchId != null/);
-    for (const dep of ['running', 'watchId', 'svcTick', 'svcRead', 'loadSvc']) expect(e.deps.split(/[\s,[\]]+/)).toContain(dep);
-    // 폴링 간격 숫자를 화면에 박지 않는다(상수는 osSecurityState)
-    expect(MAIN).not.toMatch(/setTimeout\(loadSvc, \d/);
+  it('J2 · J10 · R1 · R6 진행 폴링 — 시계는 timerPlan 이 정하고 · key 가 바뀔 때만(응답마다) 다시 걸고 · 정리한다 · 시계 사건은 reduce 가 거른다', () => {
+    expect(WATCH).toMatch(/const plan = timerPlan\(s\);/);
+    const e = effectWith(WATCH, "type: 'tick'");
+    expect(e, '시계 effect').not.toBeNull();
+    expect(e.chunk).toMatch(/if \(planKey == null\) return undefined;/);
+    expect(e.chunk).toMatch(/const id = setTimeout\(\(\) => send\(\{ type: 'tick', key: planKey \}\), planDelay\);\s*return \(\) => clearTimeout\(id\);/);
+    for (const dep of ['planKey', 'planDelay', 'send']) expect(e.deps.split(/[\s,[\]]+/)).toContain(dep);
+    // 폴링 간격 숫자를 화면에 박지 않는다(상수는 osSecurityWatch) · 화면 본문에는 시계가 없다
+    expect(WATCH).not.toMatch(/setTimeout\([^;]*,\s*\d/);
+    expect(MAIN).not.toMatch(/setTimeout\(/);
   });
-  it('J4 · R1 회차 끝 — loadSvc 가 nextRunTrack 으로 판정하고, 끝나면 전체 현황 · 탭을 다시 읽고 시작 알림을 치운다', () => {
-    expect(MAIN).toMatch(/const onRunEnded = useCallback\(\(\) => \{ load\(\); refreshTabs\(\); setMsg\(\(m\) => \(m\?\.kind === 'run' \? null : m\)\); \}/);
-    expect(MAIN).toMatch(/const t = nextRunTrack\(track\.current, r\.j\?\.runner\);\s*setTrack\(t\.track, \{ svc: my - 1, base: seq\.current \}\);\s*if \(t\.ended\) onRunEnded\(\);/);
-    // 202 를 받은 순간부터 그 회차를 지켜본다(빨리 끝나는 회차)
-    expect(MAIN).toMatch(/if \(r\.status === 202\) \{\s*setTrack\(startedTrack\(r\.data\?\.runId\), \{ svc: svcSeq\.current, base: seq\.current \}\);/);
-    // 전체 현황은 지켜보기 시작만(seed) — 끝 판정을 하지 않는다
-    expect(MAIN).toMatch(/if \(maySeedFromBase\(sentAt, svcSent\.current\)\) setTrack\(seedRunTrack\(track\.current, r\.j\?\.runner\), \{ svc: svcSeq\.current, base: my - 1 \}\)/);
-    expect(MAIN.match(/nextRunTrack\(/g)).toHaveLength(1);
-    // '한 번 도는 것을 봐야 끝' 이던 옛 판정이 돌아오지 않게
-    expect(MAIN).not.toMatch(/wasRunning/);
+  it('J4 · R1 · W7-2 · W7-3 · W8 회차 끝 — reduce 가 끝 처리 수(ends)를 올리면 실행기가 탭을 다시 읽는다 · 알림의 수명은 상태 기계의 notice 만(화면은 읽기만) · 규칙은 화면에 없다', () => {
+    expect(MAIN).toMatch(/const onEnded = useCallback\(\(\) => \{ refreshTabs\(\); \}, \[refreshTabs\]\);/);
+    expect(MAIN).toMatch(/const \[w, send\] = useWatch\(onEnded\);/);
+    expect(WATCH).toMatch(/const next = reduce\(prev, \{ \.\.\.ev, now: Date\.now\(\) \}\);\s*if \(next === prev\) return prev;/);
+    expect(WATCH).toMatch(/if \(next\.ends > prev\.ends\) onEnded\(\);\s*setS\(next\);\s*return next;/);
+    // 반증 8회차: 화면이 알림을 지켜보기에 묶던 꼴(onWatch · noticeEpoch · noticeLive · lastRun)이 돌아오지 않게 — 알림은 shownMsg(msg, w.notice) 로 읽기만
+    for (const old of ['onWatch', 'noticeEpoch', 'noticeLive', 'watchKey', 'lastRun?.', 'RUN_ALREADY_ENDED']) expect(SRC.includes(old), old).toBe(false);
+    expect(MAIN).toMatch(/const live = shownMsg\(msg, w\.notice\);/);
+    // M15(반증 7회차 W7-6 다): 화면을 떠난 뒤에는 어떤 사건도 상태를 바꾸지 않는다 — 늦게 닿은 지금 점검 응답이 /service 를 보내지 않게(동작 시험 'M15' 가 실제로 본다)
+    expect(WATCH).toMatch(/const send = useCallback\(\(ev\) => \{\s*const b = box\.current;\s*if \(!b\.alive\) return null;/);
+    // 202 · 409 의 지켜보기는 reduce 가 — 화면은 보냄(post) · 응답(run)을 사건으로 보낸 뒤 알림을 그 결과의 지켜보기에 묶는다(W7-1 · W7-3)
+    expect(MAIN).toMatch(/send\(\{ type: 'post' \}\);[^\n]*\n\s*const r = await sendJsonStatus\('\/tools\/os-security\/run'/);
+    expect(MAIN).toMatch(/\n\s*const st = send\(\{ type: 'run', status: r\.status, data: r\.data \}\);/);
+    expect(MAIN).toMatch(/const seq = st && st\.notice \? st\.notice\.seq : null;/);
+    expect(MAIN).toMatch(/if \(r\.status === 202\) setMsg\(\{ tone: 'ok', seq, from, fromName, text: runStartedText\(r\.data, requested\) \}\);/);
+    expect(MAIN).toMatch(/setMsg\(\{ tone: 'bad', seq: busy \? seq : null, from, fromName, text \}\);/);
+    // 처음 열 때 전체 현황 + /service(open) · 오류 상자로 바뀌면 연 탭 기억을 비운다(W3-5) · 마지막 회차 줄은 지금 회차와 같은 값(lastRunTail)
+    expect(WATCH).toMatch(/b\.alive = true;\s*send\(\{ type: 'open' \}\);/);
+    expect(MAIN).toMatch(/useEffect\(\(\) => \{ if \(err\) setVisited\(new Set\(\)\); \}, \[err\]\);/);
+    expect(MAIN).toMatch(/<Overview ov=\{ov\} vcName=\{vcName\} running=\{rv\?\.kind === 'run' \? rv\.run : rv \? \{ id: rv\.id \} : null\} \/>/);
+    // 규칙을 ref 여러 개로 나눠 갖던 옛 꼴이 돌아오지 않게 — 화면 본문에 ref 없음 · 실행기는 상자 하나
+    expect(MAIN).not.toMatch(/useRef\(/);
+    expect(WATCH.match(/useRef\(/g)).toHaveLength(1);
+    for (const old of ['nextRunTrack', 'runningOf', 'svcPollPlan', 'maySeedFromBase', 'reloadBaseOnSvcFail', 'baseEndsWatch', 'wasRunning', 'setTrack']) expect(SRC).not.toMatch(new RegExp(old));
   });
-  it('R6 · N1 진행 여부는 보낸 시각 · 지켜보는 회차 · 못 읽음으로 가른다 · 띠는 못 읽음을 알린다', () => {
-    expect(MAIN).toMatch(/const runInfo = runningOf\(svc, base, svcAt, infoAt, \{ watching: watchId != null, svcStale: svcIsStale, watchId,/);
-    // 보낸 시각을 요청 전에 적고 그 응답과 함께 반영(받은 시각 Date.now() 를 쓰지 않는다)
-    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*baseInflight\.current = true; baseInflightNo\.current = my;\s*const r = await readJson\('\/tools\/os-security'\);/);
-    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*svcInflight\.current = true;\s*const r = await readJson\('\/tools\/os-security\/service'\);/);
-    expect(MAIN).not.toMatch(/set(Svc|Info)At\(Date\.now\(\)\)/);
-    expect(MAIN).toMatch(/const svcIsStale = svcStale\(svcRead\);/);
-    expect(MAIN).toMatch(/svcIsStale \? ` — 진행 상태를 읽지 못하고 있습니다/);
+  it('R6 · N1 · W6-3 진행 띠 · 머리 · 지금 점검 설명은 runView 하나를 runStateText 하나가 글로 — 보낸 시각은 실행기가 사건에 싣는다', () => {
+    expect(MAIN).toMatch(/const rv = runView\(w\);/);
+    expect(MAIN).toMatch(/const rt = runStateText\(rv, fmtTime\);/);
+    expect(MAIN).toMatch(/\{rt && <div className="oss-run" role="status"><Dot tone="warn" \/> \{rt\.band\}<\/div>\}/);
+    expect(MAIN).toMatch(/\{rt \? <span className="oss-dim">\{rt\.head\}<\/span> :/);
+    expect(MAIN).toMatch(/title=\{down \? downLine : rt \? rt\.title :/);
+    expect(MAIN).toMatch(/runTitle=\{rt\?\.title\}/);
+    expect(DETAIL).toMatch(/title=\{rerunWhy \|\| \(running \? runTitle : undefined\)\}/);
+    // 띠 글을 화면이 따로 짓지 않는다(세 곳이 같은 말 — W6-3)
+    expect(MAIN).not.toMatch(/점검 중 —|진행 상태를 묻는 중|회차를 세우는 중|이미 돌고 있습니다/);
+    // 보낸 시각은 사건 하나에서만(실행기) — 받은 시각을 적는 길이 없다
+    expect(SRC.match(/now: Date\.now\(\)/g)).toHaveLength(1);
+    expect(MAIN).not.toMatch(/set(Svc|Info)At\(/);
     expect(MAIN).toMatch(/<Service [^>]*svcAt=\{svcAt\}/);
     expect(SERVICE).toMatch(/serviceSource\(svc, svcFailed, baseService, svcFailed\)/);
   });
   it('R2 · R16 다시 읽기 실패는 가진 화면을 둔다 — 오류 상자는 처음 읽기 실패만 · ErrorBox 에 없는 prop(onRetry)을 넘기지 않는다', () => {
-    expect(MAIN).toMatch(/const out = loadOutcome\(r, hasInfo\.current\);/);
-    expect(MAIN).toMatch(/else if \(out === 'stale' && !errRef\.current\) setStale\(/);
+    // 읽기 결과(ok · down · stale · error)는 reduce 가 가른다(loadOutcome) — 화면은 상태를 그리기만
+    expect(MAIN).not.toMatch(/loadOutcome\(/);
     expect(MAIN).not.toMatch(/r\.s === 503 && r\.j/);
     expect(SRC).not.toMatch(/onRetry=/);
-    expect(MAIN).toMatch(/if \(err\) return <div className="oss"><ErrorBox error=\{err\} \/>.*onClick=\{load\}>다시 읽기<\/button>/);
+    expect(MAIN).toMatch(/if \(err\) return <div className="oss"><ErrorBox error=\{err\} \/>.*onClick=\{reloadBase\}>다시 읽기<\/button>/);
     expect(MAIN).toMatch(/\{stale && <div [^>]*>.*보이는 값은 \{fmtTime\(infoAt\)\} 기준/);
   });
   it('J9 503 본문의 권한으로 탭을 보인다 · J12 지금 점검 잠금을 늘 푼다', () => {
@@ -89,9 +111,9 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(MAIN).toMatch(/\} finally \{ setRunBusy\(false\); \}/);
   });
   it('R3 상세에서 누른 다시 점검의 결과는 그 상세에(한쪽에만)', () => {
-    expect(MAIN).toMatch(/const place = msgPlace\(msg, \{ tab, targetSel \}\);/);
-    expect(MAIN).toMatch(/\{place === 'main' && <div className="oss-msg"/);
-    expect(MAIN).toMatch(/runMsg=\{place === 'detail' \? msg : null\}/);
+    expect(MAIN).toMatch(/const place = msgPlace\(live, \{ tab, targetSel \}\);/);
+    expect(MAIN).toMatch(/\{place === 'main' && <div className="oss-msg" style=\{\{ borderColor: toneVar\(live\.tone\) \}\}>\{msgText\(live, place\)\}/);
+    expect(MAIN).toMatch(/runMsg=\{place === 'detail' \? live : null\}/);
     expect(TARGETS).toMatch(/runMsg=\{runMsg\?\.from === sel \? runMsg : null\}/);
     expect(DETAIL).toMatch(/\{runMsg && <div className="oss-msg"/);
     expect(DETAIL).toMatch(/onClick=\{\(\) => onRun\(\[id\], id, d\?\.name\)\}/);
@@ -137,12 +159,19 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(TARGETS).toMatch(/const vcs = useMemo\(\(\) => vcOptions\(names, vc\), \[names, vc\]\);/);
     expect(TARGETS).toMatch(/setNames\(r\.j\?\.vcNames \|\| \{\}\)/);
   });
-  it('W4-5 · W4-2 · W4-4 · W4-7 — 요청 수는 같은 id 한 번 · 409 busy 지켜보기 · 다시 읽기 조회는 현황을 또 부르지 않음 · 가는 중이면 폴링 안 함', () => {
+  it('W4-5 · W4-2 · W4-4 · W4-7 · W6-3 — 요청 수는 같은 id 한 번 · 지켜보기는 reduce · 같은 경로는 동시에 하나(끊고 새로) · 세우는 중 알림은 같은 말', () => {
     // 화면은 지금 대상 하나만 보내 동작 시험으로는 같은 id 두 번을 만들 수 없다 — 넘겨 주는 줄을 고정한다(V9)
     expect(MAIN).toMatch(/const requested = requestedCount\(targetIds\);/);
-    expect(MAIN).toMatch(/text: runStartedText\(r\.data, requested\)/);
-    expect(MAIN).toMatch(/r\.data\?\.error === 'busy'\) setTrack\(startedTrack\(r\.data\?\.runId\)/);
-    expect(MAIN).toMatch(/const reloadAll = useCallback\(\(\) => \{ load\(\); loadSvc\(\{ baseCovered: true \}\); refreshTabs\(\); \}/);
+    expect(MAIN).toMatch(/runStartedText\(r\.data, requested\)/);
+    // 세우는 중의 409 busy 알림은 띠와 같은 말(W6-3) · 다시 읽기는 사건 하나(전체 현황 + /service — 덮음은 reduce)
+    expect(MAIN).toMatch(/\(r\.status === 409 \? busyText\(r\.data\) : null\)/);
+    expect(MAIN).toMatch(/const reloadAll = useCallback\(\(\) => \{ send\(\{ type: 'reload' \}\); refreshTabs\(\); \}/);
+    // W4-7 · I1: 실행기는 같은 경로에 가던 요청을 끊고 새로 보낸다 · 끊긴 응답은 버린다 · 화면을 떠나면 모두 끊는다
+    expect(WATCH).toMatch(/for \(const \{ path, no \} of next\.out\) \{\s*if \(b\.live\[path\]\) b\.live\[path\]\.abort\(\);/);
+    expect(WATCH).toMatch(/readJson\(WATCH_PATH\[path\], undefined, ctl\.signal\)\.then\(\(r\) => \{\s*if \(ctl\.signal\.aborted\) return;/);
+    expect(WATCH).toMatch(/send\(\{ type: 'reply', path, no, r \}\);/);
+    expect(WATCH).toMatch(/return \(\) => \{ b\.alive = false; for \(const k of Object\.keys\(b\.live\)\) \{ if \(b\.live\[k\]\) b\.live\[k\]\.abort\(\); \}/);
+    expect(SRC).toMatch(/fetchJson\(path, params \|\| \{\}, signal, \{ retries: 0 \}\)/);
   });
   it('J7 고른 항목이 바뀌면 앞 본문을 비운다(W10)', () => {
     expect(CHECKS).toMatch(/setOne\(null\);\s*if \(!sel \|\| !detail\) return;/);

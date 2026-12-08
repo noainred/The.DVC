@@ -1,20 +1,36 @@
 /**
  * v3.78 OS 보안 점검 화면 상태 판정(osSecurityState.js) — 점검 수정(W2 · W5 · W8 · W13 · W17 · W19 · W20).
+ *
+ * 반증 6회차 뒤 재설계: 회차 지켜보기 판정(runningOf · nextRunTrack · svcPollPlan · maySeedFromBase · reloadBaseOnSvcFail · baseEndsWatch · runInfoSource ·
+ * baseInflightCovers …)은 osSecurityWatch.js 의 상태 기계 하나로 옮겼다. 그 함수들을 보던 시험은 **같은 뜻을 상태 기계의 사건열로** 옮겼다
+ * (각 it 의 이름 · 반증 번호는 그대로 — 무엇을 지키는지 따라갈 수 있게). 바뀐 것은 이 파일의 각 블록 주석에 적었다.
  */
 import { describe, it, expect } from 'vitest';
 import * as S from './osSecurityState.js';
+import * as W from './osSecurityWatch.js';
+import { Drive } from '../../test/_osSecWatchKit.js';
 
 const TABS = [['overview', '전체 현황'], ['targets', '대상별'], ['checks', '항목별'], ['settings', '설정 · 예외'], ['service', '보안 서비스']];
+/** 띠(runView) — 없으면 null, 있으면 { kind, id, done } 만. */
+const band = (d) => { const v = W.runView(d.s); return v ? { kind: v.kind, id: v.id, done: v.run?.done ?? null, src: v.src ?? null } : null; };
+const dv = (...lines) => { const d = new Drive(); d.do(...lines); return d; };
 
 describe('osSecurityState', () => {
   it('W2 진행 여부 — /service 를 읽었으면 그것만(처음 읽은 전체 현황의 실행 상태가 남지 않는다)', () => {
-    const base = { runner: { running: { id: 'r1', done: 16, planned: 4935 } } };
-    expect(S.runningOf(null, base)).toEqual({ id: 'r1', done: 16, planned: 4935 }, '아직 /service 를 못 읽었으면 전체 현황의 값');
-    expect(S.runningOf({ runner: { running: null } }, base)).toBeNull();
-    expect(S.runningOf({ up: false, runner: { running: null } }, base)).toBeNull();
-    expect(S.runningOf({ runner: { running: { id: 'r2' } } }, { runner: { running: null } })).toEqual({ id: 'r2' });
-    expect(S.runningOf({}, base)).toBeNull();
-    expect(S.runningOf(null, null)).toBeNull();
+    // 아직 /service 를 못 읽었으면 전체 현황의 값
+    expect(band(dv('open', 'base ok r1:16'))).toMatchObject({ kind: 'run', id: 'r1', done: 16 });
+    // /service(함께 보냈고 더 나중 번호)가 돌지 않음이면 전체 현황의 도는 중이 남지 않는다
+    expect(band(dv('open', 'svc ok -', 'base ok r1:16'))).toBeNull();
+    expect(band(dv('open', 'svc ok {}', 'base ok r1:16'))).toBeNull();
+    // 전체 현황이 먼저 닿아 심었어도 /service 를 그 뒤에 한 번 읽으면(다음 폴링 — 심은 뒤에 보낸 것) 남지 않는다.
+    // 옛 판정은 심을 때 가던 /service 로도 끝냈다 — 이제는 심은 뒤에 보낸 응답만 끝을 정한다(순서가 바뀐 옛 응답의 가짜 끝을 막으려고 · osSecurityWatch I4).
+    const d = dv('open', 'base ok r1:16', 'svc ok -');
+    expect(band(d)?.kind).toBe('run');
+    d.do('tick', 'svc ok -');
+    expect(band(d)).toBeNull(); expect(d.s.ends).toBe(1);
+    expect(band(dv('open', 'base ok -', 'svc ok r2:1'))).toMatchObject({ kind: 'run', id: 'r2' });
+    expect(band(dv('open'))).toBeNull();
+    expect(band(new Drive())).toBeNull();
   });
   it('W5 탭 — 503 본문의 detail · canWrite 로 보이고, 없어진 탭에 서 있으면 첫 탭으로', () => {
     const down = { error: 'ossec-unavailable', detail: true, canWrite: true };
@@ -71,66 +87,86 @@ describe('osSecurityState', () => {
     expect(S.rerunAllowed({ d: { exclusion: { reason: 'x' } }, err: null, disabled: false, busy: false, running: false })).toBe(false);
   });
   it('반증 R1 회차 끝 — 회차 id 로 판정(빨리 끝나 첫 /service 가 이미 안 돎이어도)', () => {
+    const idle = ['open', 'base ok -', 'svc ok -'];
     // 내가 시작: 202 의 runId 를 기억 → 첫 /service 가 이미 끝(running null · last 가 그 회차)
-    let t = S.startedTrack('r9');
-    expect(t).toBe('r9');
-    expect(S.nextRunTrack(t, { running: null, last: { id: 'r9' } })).toEqual({ ended: true, track: null });
+    let d = dv(idle, 'run 202 r9');
+    expect(d.s.watch.id).toBe('r9');
+    d.do('svc ok -');
+    expect([d.s.watch, d.s.ends]).toEqual([null, 1]);
     // 아직 도는 중이면 끝이 아니고 계속 지켜본다
-    expect(S.nextRunTrack(t, { running: { id: 'r9' } })).toEqual({ ended: false, track: 'r9' });
+    d = dv(idle, 'run 202 r9', 'svc ok r9:1');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['r9', 0]);
     // 남이 시작한 회차 · 주기 회차 — 지켜보는 것이 없다가 도는 것을 본 순간부터
-    let r = S.nextRunTrack(null, { running: { id: 'x1' } });
-    expect(r).toEqual({ ended: false, track: 'x1' });
-    r = S.nextRunTrack(r.track, { running: { id: 'x1' } });
-    expect(r.ended).toBe(false);
-    r = S.nextRunTrack(r.track, { running: null, last: { id: 'x1' } });
-    expect(r).toEqual({ ended: true, track: null });
+    d = dv(idle, 'reload', 'base ok -', 'svc ok x1:1');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['x1', 0]);
+    d.do('tick', 'svc ok x1:2');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['x1', 0]);
+    d.do('tick', 'svc ok -');
+    expect([d.s.watch, d.s.ends]).toEqual([null, 1]);
     // 두 폴링 사이에 앞 회차가 끝나고 새 회차가 시작 — 앞 회차의 끝을 놓치지 않고 새 회차를 지켜본다
-    expect(S.nextRunTrack('x1', { running: { id: 'x2' } })).toEqual({ ended: true, track: 'x2' });
+    d = dv(idle, 'run 202 x1', 'svc ok x1:1', 'tick', 'svc ok x2:1');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['x2', 1]);
     // 아무것도 지켜보지 않고 돌지도 않으면 끝이 아니다(화면을 연 채 가만히 — 다시 읽기만 번지지 않게)
-    expect(S.nextRunTrack(null, { running: null, last: { id: 'x0' } })).toEqual({ ended: false, track: null });
-    expect(S.nextRunTrack(null, null)).toEqual({ ended: false, track: null });
+    d = dv(idle, 'reload', 'base ok -', 'svc ok -');
+    expect([d.s.watch, d.s.ends, W.timerPlan(d.s)]).toEqual([null, 0, null]);
     // 202 에 id 가 없는 옛 응답: 다음에 보는 회차가 그것 · 이미 안 돎이면 끝
-    expect(S.startedTrack(undefined)).toBe('*');
-    expect(S.startedTrack('')).toBe('*');
-    expect(S.nextRunTrack('*', { running: null })).toEqual({ ended: true, track: null });
-    expect(S.nextRunTrack('*', { running: { id: 'r3' } })).toEqual({ ended: false, track: 'r3' });
+    d = dv(idle, 'run 202 -');
+    expect(d.s.watch.id).toBe('*');
+    expect(W.watchIdOf(undefined)).toBe('*'); expect(W.watchIdOf('')).toBe('*'); expect(W.watchIdOf(null)).toBe('*');
+    d.do('svc ok -');
+    expect([d.s.watch, d.s.ends]).toEqual([null, 1]);
+    d = dv(idle, 'run 202 -', 'svc ok r3:1');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['r3', 0]);
     // id 없는 실행 상태(옛 응답)도 '도는 중' 으로 본다
-    expect(S.nextRunTrack(null, { running: { done: 1 } })).toEqual({ ended: false, track: '?' });
-    expect(S.nextRunTrack('?', { running: null })).toEqual({ ended: true, track: null });
+    d = dv(idle, 'reload', 'base ok -', 'svc ok ?:1');
+    expect(d.s.watch.id).toBe('?');
+    d.do('tick', 'svc ok -');
+    expect([d.s.watch, d.s.ends]).toEqual([null, 1]);
     // 전체 현황은 지켜보기 시작만 — 이미 지켜보는 회차를 바꾸지 않는다(늦게 온 옛 현황이 끝을 만들지 않게)
-    expect(S.seedRunTrack(null, { running: { id: 'b1' } })).toBe('b1');
-    expect(S.seedRunTrack('r9', { running: { id: 'b1' } })).toBe('r9');
-    expect(S.seedRunTrack('r9', { running: null })).toBe('r9');
-    expect(S.seedRunTrack(null, { running: null })).toBeNull();
-    // 흐름 한 벌: 202(r5) → 첫 /service 실패(끝 판정 없음 · 계속 지켜봄) → 다음 /service 가 끝
-    t = S.startedTrack('r5');
-    expect(S.svcPollPlan({ running: false, watching: t != null, status: 0, fails: 1 }).poll).toBe(true);
-    expect(S.nextRunTrack(t, { running: null, last: { id: 'r5' } }).ended).toBe(true);
+    expect(dv('open', 'svc 500', 'base ok b1:1').s.watch.id).toBe('b1');
+    d = dv(idle, 'run 202 r9', 'svc ok r9:1', 'reloadBase', 'base ok b1:1');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['r9', 0]);
+    d.do('reloadBase', 'base ok -');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['r9', 0]);
+    expect(dv('open', 'svc 500', 'base ok -').s.watch).toBeNull();
+    // 흐름 한 벌: 202(r5) → 첫 /service 실패(끝 판정 없음 · 계속 지켜봄 — 다음 조회가 걸린다) → 다음 /service 가 끝
+    d = dv(idle, 'run 202 r5', 'svc 500');
+    expect(W.timerPlan(d.s)?.path).toBe('svc');
+    d.do('tick', 'svc ok -');
+    expect(d.s.ends).toBe(1);
   });
-  it('반증 R6 진행 폴링 · 오래된 /service — 늦게 받은 쪽 · 403 이면 멈춤 · 실패가 이어지면 넓힘', () => {
-    const svcRun = { runner: { running: { id: 'r1', done: 100, planned: 4935 } } };
-    const baseIdle = { runner: { running: null } };
-    expect(S.runningOf(svcRun, baseIdle, 1000, 5000)).toBeNull();
-    expect(S.runningOf(svcRun, baseIdle, 5000, 1000)).toEqual({ id: 'r1', done: 100, planned: 4935 });
-    expect(S.runningOf(svcRun, baseIdle, 5000, 5000)).toEqual({ id: 'r1', done: 100, planned: 4935 }, '같은 시각이면 /service');
-    expect(S.runningOf(svcRun, baseIdle, null, 5000)).toEqual({ id: 'r1', done: 100, planned: 4935 }, '받은 시각이 없으면 /service');
-    expect(S.runningOf(null, { runner: { running: { id: 'b' } } }, null, 1)).toEqual({ id: 'b' });
-    expect(S.runningOf({ runner: { running: null } }, { runner: { running: { id: 'b' } } }, 1, 2)).toEqual({ id: 'b' });
-    // 폴링 계획
-    expect(S.svcPollPlan({ running: true, watching: false, status: 200, fails: 0 })).toEqual({ poll: true, delay: S.SVC_POLL_MS, why: '' });
-    expect(S.svcPollPlan({ running: true, watching: false, status: 0, fails: 1 }).delay).toBe(S.SVC_POLL_MS);
-    expect(S.svcPollPlan({ running: true, watching: false, status: 0, fails: 2 }).delay).toBe(2 * S.SVC_POLL_MS);
-    expect(S.svcPollPlan({ running: true, watching: false, status: 0, fails: 3 }).delay).toBe(4 * S.SVC_POLL_MS);
-    expect(S.svcPollPlan({ running: true, watching: false, status: 0, fails: 50 }).delay).toBe(4 * S.SVC_POLL_MS, '상한');
-    expect(S.svcPollPlan({ running: true, watching: true, status: 403, fails: 3 })).toEqual({ poll: false, delay: 0, why: 'denied' });
-    expect(S.svcPollPlan({ running: true, watching: false, status: 401, fails: 1 }).poll).toBe(false);
-    expect(S.svcPollPlan({ running: false, watching: false, status: 200, fails: 0 })).toEqual({ poll: false, delay: 0, why: 'idle' });
-    expect(S.svcPollPlan({ running: false, watching: true, status: 200, fails: 0 }).poll).toBe(true);
+  it('반증 R6 진행 폴링 · 오래된 /service — 나중에 보낸 쪽 · 403 이면 멈춤 · 실패가 이어지면 넓힘', () => {
+    // 지켜보지 않을 때: 나중에 **보낸** 전체 현황(안 돎)이 먼저 보낸 /service(도는 중)를 이긴다 — 받은 순서와 무관
+    let d = dv('open', 'base ok -', 'svc ok -', 'reload', 'reloadBase', 'base ok -', 'svc ok r1:100');
+    expect(band(d)).toBeNull();
+    // /service 가 나중에 보냈으면 /service 의 값 · 함께 보냈으면(같은 사건 — 전체 현황 먼저) /service
+    expect(band(dv('open', 'base ok -', 'svc ok r1:100'))).toMatchObject({ id: 'r1', done: 100 });
+    expect(band(dv('open', 'svc ok r1:100', 'base ok -'))).toMatchObject({ id: 'r1', done: 100 });
+    // 옛 '받은 시각이 없으면 /service' 는 없어진 경우다 — 반영한 응답은 늘 번호 · 보낸 시각을 가진다
+    d = dv('open', 'base ok -', 'svc ok r1:1');
+    expect(d.s.svc.no).toBeGreaterThan(d.s.base.no); expect(Number.isFinite(d.s.svc.at)).toBe(true);
+    expect(band(dv('open', 'base ok b:1'))).toMatchObject({ id: 'b' });
+    expect(band(dv('open', 'base ok -', 'svc ok -', 'reload', 'svc ok -', 'reloadBase', 'base ok b:1'))).toMatchObject({ id: 'b' });
+    // 폴링 간격 — 성공 뒤 3초 · 실패 1 → 3초 · 2 → 6초 · 3 → 12초 · 그 뒤 12초(상한)
+    expect([0, 1, 2, 3, 50].map(W.pollDelay)).toEqual([W.SVC_POLL_MS, W.SVC_POLL_MS, 2 * W.SVC_POLL_MS, 4 * W.SVC_POLL_MS, 4 * W.SVC_POLL_MS]);
+    d = dv('open', 'base ok r1:1', 'svc ok r1:1');
+    const delays = [W.timerPlan(d.s).delay];
+    for (let i = 0; i < 4; i += 1) { d.do('tick', 'svc 500'); delays.push(W.timerPlan(d.s).delay); }
+    expect(delays).toEqual([3000, 3000, 6000, 12000, 12000]);
+    // 403 · 401 이면 /service 를 시계로 묻지 않는다(전체 현황 36초 시계만)
+    for (const st of ['403', '401']) {
+      d = dv('open', 'base ok r1:1', 'svc ok r1:1', 'tick', `svc ${st}`);
+      expect(W.timerPlan(d.s)?.path ?? null).not.toBe('svc');
+    }
+    // 돌지 않고 지켜보지 않으면 시계 없음 · 지켜보기만 있어도(202 뒤 첫 /service 실패) 시계
+    expect(W.timerPlan(dv('open', 'base ok -', 'svc ok -').s)).toBeNull();
+    expect(W.timerPlan(dv('open', 'base ok -', 'svc ok -', 'run 202 r9', 'svc 500').s)?.path).toBe('svc');
     // '진행 상태를 읽지 못함' — 연속 실패가 상수 이상 · 권한 거절
-    expect(S.svcStale({ fails: S.SVC_STALE_FAILS - 1, status: 500 })).toBe(false);
-    expect(S.svcStale({ fails: S.SVC_STALE_FAILS, status: 500 })).toBe(true);
-    expect(S.svcStale({ fails: 0, status: 200 })).toBe(false);
-    expect(S.svcStale({ fails: 1, status: 403 })).toBe(true);
+    const st = (...l) => W.svcStale(dv('open', 'base ok -', ...l).s);
+    expect(st('svc 500')).toBe(false);
+    expect(st('svc 500', 'reload', 'svc 500')).toBe(true);
+    expect(st('svc ok -')).toBe(false);
+    expect(st('svc 403')).toBe(true);
     // 보안 서비스 탭: /service 를 읽었어도 새로 읽지 못하면 failed(옛 값을 '지금' 으로 보이지 않게)
     expect(S.serviceSource({ up: true }, true, null, true)).toMatchObject({ src: { up: true }, fromBase: false, failed: true });
     expect(S.serviceSource({ up: true }, true, null, false)).toMatchObject({ failed: false });
@@ -223,29 +259,42 @@ describe('osSecurityState', () => {
     }
     for (const st of ['', 'highfail', 'ok']) expect(S.targetsCountText(600, 500, st)).toMatch(/점수 낮은 순/);
   });
-  it('반증 2회차 N1 — 보낸 시각 · 지켜보는 회차 · /service 못 읽음 · 진행 수는 뒤로 가지 않음', () => {
-    const run = (done, id = 'r1') => ({ runner: { running: { id, done, planned: 4918 } } });
-    const idle = { runner: { running: null } };
-    // N1 재현: 회차 시작 전에 보낸 전체 현황(보낸 시각 100 · 안 돎)이 /service(보낸 시각 300 · 도는 중)보다 늦게 닿아도 /service 가 더 최신
-    expect(S.runningOf(run(8), idle, 300, 100, { watching: true })).toEqual({ id: 'r1', done: 8, planned: 4918 });
-    expect(S.runningOf(run(8), idle, 300, 100, { watching: false })).toEqual({ id: 'r1', done: 8, planned: 4918 });
+  it('반증 2회차 N1 — 보낸 차례 · 지켜보는 회차 · /service 못 읽음 · 진행 수는 뒤로 가지 않음', () => {
+    // N1 재현: 회차 시작 전에 보낸 전체 현황(안 돎)이 /service(시작 뒤 · 도는 중)보다 늦게 닿아도 /service 가 더 최신
+    let d = dv('open', 'base ok -', 'svc ok -', 'reload', 'svc ok -', 'run 202 r1', 'svc ok r1:8', 'base ok -');
+    expect(band(d)).toMatchObject({ kind: 'run', id: 'r1', done: 8 });
+    // 지켜보지 않을 때도 더 나중에 보낸 /service 의 도는 중
+    expect(band(dv('open', 'base ok -', 'svc ok r1:8'))).toMatchObject({ id: 'r1', done: 8 });
     // 전체 현황을 더 나중에 보냈어도 지켜보는 회차가 있고 /service 가 살아 있으면 '안 돎' 으로 덮지 않는다(끝은 /service 만)
-    expect(S.runningOf(run(8), idle, 100, 300, { watching: true, svcStale: false })).toEqual({ id: 'r1', done: 8, planned: 4918 });
-    // 지켜보는 회차가 없으면 더 최신인 전체 현황의 '안 돎'
-    expect(S.runningOf(run(8), idle, 100, 300, { watching: false, svcStale: false })).toBeNull();
+    d = dv('open', 'base ok -', 'svc ok r1:8', 'reloadBase', 'base ok -');
+    expect([band(d)?.done, d.s.ends]).toEqual([8, 0]);
+    // 지켜보는 회차가 없으면 더 최신인 전체 현황의 '안 돎'(R6 블록)
     // 1회차 R6 가 되돌아가지 않게: /service 를 새로 읽지 못하고 있으면 더 최신인 전체 현황의 '안 돎' 이 이긴다(지켜보는 회차가 있어도)
-    expect(S.runningOf(run(8), idle, 100, 300, { watching: true, svcStale: true })).toBeNull();
+    d = dv('open', 'base ok -', 'svc ok r1:8', 'tick', 'svc 500', 'tick', 'svc 500', 'base ok -');
+    expect([band(d), d.s.ends]).toEqual([null, 1]);
     // 더 최신인 전체 현황이 도는 중이면 그 값
-    expect(S.runningOf(idle, run(9, 'r2'), 100, 300, { watching: false })).toEqual({ id: 'r2', done: 9, planned: 4918 });
+    expect(band(dv('open', 'base ok -', 'svc ok -', 'reload', 'svc ok -', 'reloadBase', 'base ok r2:9'))).toMatchObject({ id: 'r2', done: 9 });
     // 진행 수는 같은 회차면 큰 쪽(46 → 52 → 51 처럼 뒤로 가지 않게)
-    expect(S.runningOf(run(52), run(51), 300, 100).done).toBe(52);
-    expect(S.runningOf(run(51), run(57), 100, 300).done).toBe(57);
-    expect(S.runningOf(run(51), run(46), 100, 300).done).toBe(51, '더 최신인 전체 현황이 골라져도 같은 회차의 더 큰 진행 수');
-    expect(S.runningOf(run(5, 'a'), run(50, 'b'), 300, 100).done).toBe(5, '다른 회차면 섞지 않는다');
-    expect(S.sameRunMax({ id: 'x', done: null }, { id: 'x', done: 3 }).done).toBe(3);
-    expect(S.sameRunMax({ id: 'x', done: 4 }, { id: 'x', done: null }).done).toBe(4);
-    expect(S.sameRunMax(null, { id: 'x', done: 3 })).toBeNull();
-    expect(S.sameRunMax({ id: null, done: 1 }, { id: null, done: 3 }).done).toBe(1);
+    expect(band(dv('open', 'base ok r1:51', 'svc ok r1:52')).done).toBe(52);
+    expect(band(dv('open', 'base ok r1:1', 'svc ok r1:51', 'reloadBase', 'base ok r1:57')).done).toBe(57);
+    expect(band(dv('open', 'base ok r1:1', 'svc ok r1:51', 'reloadBase', 'base ok r1:46')).done).toBe(51, '더 최신인 전체 현황이 골라져도 같은 회차의 더 큰 진행 수');
+    expect(band(dv('open', 'svc 500', 'base ok b:50', 'tick', 'svc ok a:5'))).toMatchObject({ id: 'a', done: 5 }, '다른 회차면 섞지 않는다');
+    // 진행 수가 없는 응답 · id 없는 회차
+    expect(band(dv('open', 'base ok r1:3', 'svc ok r1:x')).done).toBe(3);
+    expect(band(dv('open', 'svc 500', 'base ok ?:1', 'tick', 'svc ok ?:3')).done).toBe(3, 'id 없는 회차는 섞지 않는다(가장 나중 값)');
+  });
+  it('반증 7 · 8회차 W7-2 · W7-3 · W8-1 · W8-2 · J2 — 화면 알림은 상태 기계의 알림(notice)이 같은 번호일 때만 · 이미 끝남 글은 그 상태에서', () => {
+    const started = { tone: 'ok', seq: 3, text: '점검을 시작했습니다 — 대상 1대' };
+    expect(S.shownMsg(started, { seq: 3, kind: 'run', serial: 2, endedAlready: false })).toBe(started);
+    expect(S.shownMsg(started, null)).toBeNull('상태 기계가 치운 알림(끝 · 오류 상자 · 바뀜)은 보이지 않는다');
+    expect(S.shownMsg(started, { seq: 4, kind: 'run' })).toBeNull('다른 지금 점검의 알림');
+    expect(S.shownMsg(started, { seq: 3, kind: 'run', endedAlready: true }).text).toBe('점검을 시작했습니다 — 대상 1대 · 그 회차는 그 사이 끝났습니다');
+    const busy = { tone: 'bad', seq: 5, text: '점검이 이미 돌고 있습니다' };
+    expect(S.shownMsg(busy, { seq: 5, kind: 'busy', endedAlready: true }).text).toBe('점검이 이미 돌고 있습니다 — 그 회차는 그 사이 끝났습니다', 'J2 — 409 알림도');
+    expect(S.shownMsg(busy, { seq: 5, kind: 'busy', serial: null, endedAlready: false })).toBe(busy, '기다리는 알림도 보인다(W8-2)');
+    const plain = { tone: 'bad', text: '점검할 대상이 없습니다' };
+    expect(S.shownMsg(plain, null)).toBe(plain, '번호 없는 알림(거절 · 오류)은 늘 둔다');
+    expect(S.shownMsg(null, { seq: 1 })).toBeNull();
   });
   it('반증 2회차 N3 · N6 · N2 · P12 — 권한 거절 · 머리 결과 글 이름 · 새로 읽는 중 잠금 · 401', () => {
     expect(S.loadOutcome({ ok: false, s: 403, j: { error: 'forbidden' } }, true)).toBe('error');
@@ -259,79 +308,96 @@ describe('osSecurityState', () => {
     expect(S.msgText(null, 'main')).toBe('');
     expect(S.detailWritable({ d: { name: 'a' }, err: null, disabled: false, busy: false, loading: true })).toBe(false);
     expect(S.detailWritable({ d: { name: 'a' }, err: null, disabled: false, busy: false })).toBe(true);
-    expect(S.svcStale({ fails: 0, status: 401 })).toBe(true);
+    expect(W.svcStale(dv('open', 'base ok -', 'svc 401').s)).toBe(true);
   });
   it('반증 3회차 W3-2 · W3-4 — 202 뒤 진행을 못 읽음 · 옛 전체 현황은 지켜보기를 심지 않음 · 스스로 다시 읽기', () => {
-    const idle = { runner: { running: null } };
-    const run = (done, id = 'r9') => ({ runner: { running: { id, done, planned: 10 } } });
-    const W = { watching: true, watchId: 'r9' };
-    const before = { svcAfterStart: false, baseAfterStart: false };
+    const idle = ['open', 'base ok -', 'svc ok -'];
     // 202 뒤에 보낸 /service 가 없음 — 그 전의 '안 돎' 으로 풀지 않는다(진행 수 없이 '점검 중')
-    expect(S.runningOf(idle, idle, 500, 400, { ...W, ...before, svcStale: false })).toEqual({ id: 'r9', unknown: true });
-    expect(S.runningOf(idle, idle, 500, 400, { ...W, ...before, svcStale: true })).toEqual({ id: 'r9', unknown: true }, '그 뒤에 보낸 전체 현황이 없으면 못 읽음이어도 그대로');
-    expect(S.runningOf(null, null, null, null, { ...W, ...before })).toEqual({ id: 'r9', unknown: true });
+    expect(band(dv(idle, 'run 202 r9'))).toEqual({ kind: 'unknown', id: 'r9', done: null, src: null });
+    expect(band(dv('open', 'base ok -', 'svc 500', 'reload', 'base ok -', 'svc 500', 'run 202 r9'))).toMatchObject({ kind: 'unknown', id: 'r9' }, '그 뒤에 보낸 전체 현황이 없으면 못 읽음이어도 그대로');
+    expect(band(dv('open', 'run 202 r9'))).toMatchObject({ kind: 'unknown', id: 'r9' });
     // 그 뒤에 보낸 전체 현황: 도는 중이면 그 값 · 안 돎이면 /service 를 못 읽을 때만 풂(R6)
-    const baseAfter = { svcAfterStart: false, baseAfterStart: true };
-    expect(S.runningOf(idle, run(4), 500, 1200, { ...W, ...baseAfter })).toEqual({ id: 'r9', done: 4, planned: 10 });
-    expect(S.runningOf(idle, idle, 500, 1200, { ...W, ...baseAfter, svcStale: true })).toBeNull();
-    expect(S.runningOf(idle, idle, 500, 1200, { ...W, ...baseAfter, svcStale: false })).toEqual({ id: 'r9', unknown: true });
+    expect(band(dv(idle, 'run 202 r9', 'svc 500', 'reloadBase', 'base ok r9:4'))).toMatchObject({ kind: 'run', id: 'r9', done: 4 });
+    let d = dv(idle, 'run 202 r9', 'svc 500', 'tick', 'svc 500', 'base ok -');
+    expect([band(d), d.s.ends]).toEqual([null, 1]);
+    d = dv(idle, 'run 202 r9', 'svc 500', 'reloadBase', 'base ok -');
+    expect(band(d)).toMatchObject({ kind: 'unknown', id: 'r9' });
     // 그 뒤에 보낸 /service 가 있으면 앞 표(N1) 그대로 — 같은 ms 여도 요청 번호로 가른다
-    expect(S.runningOf(run(3), idle, 1000, 1000, { ...W, svcAfterStart: true, baseAfterStart: false })).toEqual({ id: 'r9', done: 3, planned: 10 });
-    expect(S.runningOf(idle, idle, 1000, 400, { ...W, svcAfterStart: true })).toBeNull();
-    // 지켜보지 않거나 표지가 없으면(옛 호출) 이 규칙을 쓰지 않는다
-    expect(S.runningOf(idle, idle, 500, 400, { watching: false, ...before })).toBeNull();
-    expect(S.runningOf(idle, idle, 500, 400, { watching: true })).toBeNull();
-    // W3-4: 더 나중에 보낸 /service 가 있으면 전체 현황으로 지켜보기를 심지 않는다
-    expect(S.maySeedFromBase(100, 200)).toBe(false);
-    expect(S.maySeedFromBase(200, 100)).toBe(true);
-    expect(S.maySeedFromBase(200, 200)).toBe(false, '같은 ms — 다시 읽기는 전체 현황 → /service 순으로 보낸다');
-    expect(S.maySeedFromBase(200, null)).toBe(true);
-    // 지켜보기 시작 시각 — id 가 바뀔 때만
-    expect(S.nextWatchSince(null, null, 'r1', 50)).toBe(50);
-    expect(S.nextWatchSince('r1', 50, 'r1', 90)).toBe(50);
-    expect(S.nextWatchSince('r1', 50, 'r2', 90)).toBe(90);
-    expect(S.nextWatchSince('r1', 50, null, 90)).toBeNull();
+    expect(band(dv(idle, 'run 202 r9', 'svc ok r9:3'))).toMatchObject({ kind: 'run', done: 3 });
+    d = dv(idle, 'run 202 r9', 'svc ok -');
+    expect([band(d), d.s.ends]).toEqual([null, 1]);
+    // 지켜보지 않으면 진행 모름 띠는 없다(띠 ⟺ 지켜보기)
+    expect(band(dv(idle))).toBeNull();
+    // W3-4: 더 나중에 보낸 /service 가 있으면 전체 현황으로 지켜보기를 심지 않는다 · 같은 사건이면 /service 가 나중 · /service 가 없으면 심는다
+    expect(dv('open', 'base ok -', 'svc ok -', 'reload', 'svc ok -', 'base ok r1:1').s.watch).toBeNull();
+    expect(dv('open', 'base ok -', 'svc ok -', 'reload', 'svc ok -', 'reloadBase', 'base ok r1:1').s.watch?.id).toBe('r1');
+    expect(dv('open', 'svc ok -', 'base ok r1:1').s.watch).toBeNull('같은 사건 — 다시 읽기는 전체 현황 → /service 순으로 보낸다');
+    expect(dv('open', 'svc 500', 'base ok r1:1').s.watch?.id).toBe('r1');
+    // 지켜보기 시작 표지 — id 가 바뀔 때만(같은 회차의 응답은 표지를 그대로 둔다)
+    d = dv(idle, 'run 202 r1');
+    const since = d.s.watch.since;
+    d.do('svc ok r1:1', 'tick', 'svc ok r1:2');
+    expect(d.s.watch.since).toBe(since);
+    d.do('tick', 'svc ok r2:1');
+    expect(d.s.watch.since).toBeGreaterThan(since);
+    d.do('tick', 'svc ok -');
+    expect(d.s.watch).toBeNull();
     // 스스로 다시 읽기 — 못 읽음 문턱에서 한 번 · 그 뒤 세 번마다 · 403 이면 한 번 · 지켜보지 않으면 없음
-    const at = (fails, status = 500) => S.reloadBaseOnSvcFail({ fails, status, watching: true });
-    expect([1, 2, 3, 4, 5, 6, 7, 8].map((f) => at(f))).toEqual([false, true, false, false, true, false, false, true]);
-    expect(at(1, 403)).toBe(true);
-    expect(at(1, 401)).toBe(true);
-    expect(S.reloadBaseOnSvcFail({ fails: 2, status: 500, watching: false })).toBe(false);
-    expect(S.reloadBaseOnSvcFail({ fails: 2, status: 403, watching: false })).toBe(false);
+    d = dv(idle, 'run 202 r9', 'svc ok r9:1');
+    const per = [];
+    for (let i = 0; i < 8; i += 1) { d.do('tick', 'svc 500'); per.push(d.outPaths().includes('base')); if (d.s.base.q) d.do('base ok r9:1'); }
+    expect(per).toEqual([false, true, false, false, true, false, false, true]);
+    for (const st of ['403', '401']) expect(dv(idle, 'run 202 r9', 'svc ok r9:1', 'tick', `svc ${st}`).outPaths()).toEqual(['base']);
+    expect(dv(idle, 'run 409 nt', 'svc 500').outPaths()).toEqual([]);
+    expect(dv(idle, 'run 409 nt', 'svc 403').outPaths()).toEqual([]);
   });
   it('반증 4회차 W4-3 · 관찰 — 다시 읽은 전체 현황이 지켜보기를 끝내는 조건 · 띠의 진행 수 출처', () => {
-    const ok = { watching: true, baseAfterStart: true, baseRunning: false, svcStale: true };
-    expect(S.baseEndsWatch(ok)).toBe(true);
-    expect(S.baseEndsWatch({ ...ok, watching: false })).toBe(false);
-    expect(S.baseEndsWatch({ ...ok, baseAfterStart: false })).toBe(false, '회차 시작 전에 보낸 현황은 끝내지 않는다');
-    expect(S.baseEndsWatch({ ...ok, baseAfterStart: undefined })).toBe(false);
-    expect(S.baseEndsWatch({ ...ok, baseRunning: true })).toBe(false);
-    expect(S.baseEndsWatch({ ...ok, svcStale: false })).toBe(false, '/service 가 살아 있으면 끝은 /service 만(N1 ②)');
-    const run = (id, done) => ({ runner: { running: { id, done } } });
-    expect(S.runInfoSource({ id: 'r1', done: 5 }, run('r1', 5), run('r1', 5))).toBe('svc');
-    expect(S.runInfoSource({ id: 'r1', done: 7 }, run('r1', 5), run('r1', 7))).toBe('base');
-    expect(S.runInfoSource({ id: 'r1', done: 7 }, { runner: { running: null } }, run('r1', 7))).toBe('base');
-    expect(S.runInfoSource({ id: 'r1', unknown: true }, null, null)).toBeNull();
-    expect(S.runInfoSource(null, null, null)).toBeNull();
+    const idle = ['open', 'base ok -', 'svc ok -'];
+    const stale = [idle, 'run 202 r9', 'svc 500', 'tick', 'svc 500'];   // 지켜봄 · 못 읽음(자동 전체 현황이 가는 중)
+    let d = dv(stale, 'base ok -');
+    expect([d.s.watch, d.s.ends]).toEqual([null, 1]);
+    d = dv(idle, 'run 409 nt', 'svc 500', 'reload', 'svc 500', 'base ok -');
+    expect(d.s.ends).toBe(0, '지켜보지 않으면 끝 처리가 없다');
+    d = dv(idle, 'reload', 'run 202 r9', 'svc 500', 'tick', 'svc 500');
+    expect(d.s.base.q.no).toBeGreaterThan(d.s.watch.since, '시작 전에 보낸 현황은 대체됐다');
+    d = dv(idle, 'reload', 'svc 500', 'run 202 r9', 'base ok -');
+    expect([d.s.watch?.id, d.s.ends]).toEqual(['r9', 0], '회차 시작 전에 보낸 현황은 끝내지 않는다');
+    d = dv(stale, 'base ok r9:2');
+    expect([d.s.watch?.id, d.s.ends]).toEqual(['r9', 0]);
+    d = dv(idle, 'run 202 r9', 'svc ok r9:1', 'reloadBase', 'base ok -');
+    expect([d.s.watch?.id, d.s.ends]).toEqual(['r9', 0], '/service 가 살아 있으면 끝은 /service 만(N1 ②)');
+    // 띠의 진행 수가 어느 응답의 값인가 — 같으면 /service · 전체 현황이 크면 전체 현황 · /service 가 안 돎이면 전체 현황
+    expect(band(dv('open', 'base ok r1:5', 'svc ok r1:5')).src).toBe('svc');
+    expect(band(dv('open', 'base ok r1:1', 'svc ok r1:5', 'reloadBase', 'base ok r1:7')).src).toBe('base');
+    expect(band(dv(idle, 'run 202 r1', 'svc 500', 'reloadBase', 'base ok r1:7')).src).toBe('base');
+    expect(band(dv(idle, 'run 202 r1')).src).toBeNull();
+    expect(band(dv(idle))).toBeNull();
   });
   it('반증 5회차 W5-1 · W5-2 — 회차를 세우는 중은 끝이 아니다 · 시작 전에 보낸 가는 중 현황은 자동 다시 읽기를 막지 않는다', () => {
-    const starting = { running: null, last: null, starting: true };
+    const idle = ['open', 'base ok -', 'svc ok -'];
     // runId null 인 409 → '*' — 세우는 중이면 끝내지 않고 계속 '*'
-    expect(S.nextRunTrack('*', starting)).toEqual({ ended: false, track: '*' });
-    expect(S.nextRunTrack(null, starting)).toEqual({ ended: false, track: '*' }, '세우는 회차를 본 순간부터 지켜본다');
+    let d = dv(idle, 'run 409 busy null', 'svc ok *');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['*', 0]);
+    expect(dv(idle, 'reload', 'base ok -', 'svc ok *').s.watch.id).toBe('*', '세우는 회차를 본 순간부터 지켜본다');
     // 지켜보던 회차가 끝나고 다른 회차를 세우는 중 — 앞 회차는 끝 · 세우는 회차를 지켜봄
-    expect(S.nextRunTrack('r1', starting)).toEqual({ ended: true, track: '*' });
+    d = dv(idle, 'run 202 r1', 'svc ok r1:1', 'tick', 'svc ok *');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['*', 1]);
     // 세우기가 대상 0 · 막힘으로 끝나 starting 이 내려가면 '*' 는 끝
-    expect(S.nextRunTrack('*', { running: null, last: null, starting: false })).toEqual({ ended: true, track: null });
-    // 세운 뒤 도는 회차가 보이면 그 회차
-    expect(S.nextRunTrack('*', { running: { id: 'r5' }, starting: false })).toEqual({ ended: false, track: 'r5' });
-    // 띠 — 지켜보는 중 · /service 가 세우는 중이면 진행 모름(시작 중)
-    const idleBase = { runner: { running: null } };
-    expect(S.runningOf({ runner: starting }, idleBase, 100, 50, { watching: true, watchId: '*', svcAfterStart: true })).toEqual({ id: '*', unknown: true, starting: true });
-    expect(S.runningOf({ runner: starting }, idleBase, 100, 50, { watching: false })).toBeNull('지켜보지 않으면 세우는 중이어도 띠 없음');
-    // W5-2
-    expect(S.baseInflightCovers({ inflightNo: 5, startBase: 4 })).toBe(true);
-    expect(S.baseInflightCovers({ inflightNo: 4, startBase: 4 })).toBe(false, '시작 전에 보낸 현황');
-    expect(S.baseInflightCovers({ inflightNo: 5, startBase: undefined })).toBe(false);
+    d = dv(idle, 'run 409 busy null', 'svc ok *', 'tick', 'svc ok -');
+    expect([d.s.watch, d.s.ends]).toEqual([null, 1]);
+    // 세운 뒤 도는 회차가 보이면 그 회차(이름 붙임 — 끝 처리 없음)
+    d = dv(idle, 'run 409 busy null', 'svc ok *', 'tick', 'svc ok r5:1');
+    expect([d.s.watch.id, d.s.ends]).toEqual(['r5', 0]);
+    // 띠 — 지켜보는 중 · /service 가 세우는 중이면 진행 모름(세우는 중) · 지켜보지 않으면 띠 없음(세우는 중을 보면 곧 지켜본다 — 띠 ⟺ 지켜보기)
+    expect(band(dv(idle, 'run 409 busy null', 'svc ok *'))).toEqual({ kind: 'starting', id: '*', done: null, src: 'svc' });
+    d = dv(idle, 'run 409 busy null', 'svc ok *', 'tick', 'svc ok -');
+    expect(band(d)).toBeNull();
+    // W5-2 — 시작 뒤에 보낸 가는 현황은 자동 다시 읽기를 덮고(보내지 않음), 시작 전에 보낸 것은 덮지 않는다(새로 보내 대체)
+    d = dv(idle, 'run 202 r9', 'svc 500', 'reloadBase', 'tick', 'svc 500');
+    expect(d.outPaths()).toEqual([], '시작 뒤에 보낸 현황이 가는 중');
+    d = dv(idle, 'reloadBase', 'run 202 r9', 'svc 500', 'tick', 'svc 500');
+    expect(d.outPaths()).toEqual(['base'], '시작 전에 보낸 현황(같은 번호대가 아니다)');
+    d = dv(idle, 'run 202 r9', 'svc 500', 'tick', 'svc 500');
+    expect(d.outPaths()).toEqual(['base'], '가는 현황이 없음');
   });
 });

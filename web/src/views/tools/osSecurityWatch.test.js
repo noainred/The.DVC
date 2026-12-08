@@ -1,0 +1,547 @@
+/**
+ * osSecurityWatch.js(회차 지켜보기 상태 기계) 시험 — 반증 6회차 뒤 재설계.
+ *  (a) 상태 × 사건 표 — 지켜보기 상태마다 사건 하나가 무엇을 바꾸나(지켜보는 회차 · 끝 처리 · 보낸 요청 · 띠 · 시계)
+ *  (b) 무작위 사건열 속성 시험 — 시드 고정 · 가짜 서버(실행 상태 · 요청이 서버에 닿는 순간의 값 · 지연 · 순서 바뀜 · 대체된 응답 · 시한) 위에서
+ *      모듈 머리말의 불변식 I1 ~ I11 을 매 단계 검사하고, 끝에 '조용한 꼬리'(회차 없음 · 사람 동작 없음)에서 지켜보기가 제한 시간 안에 끝나는지 본다.
+ */
+import { describe, it, expect } from 'vitest';
+import * as W from './osSecurityWatch.js';
+import { runStateText, busyText, STARTING_TEXT, UNKNOWN_HEAD, BUSY_TITLE } from './osSecurityText.js';
+import { Drive, T0, run, svcBody, baseBody, downBody, okR, failR } from '../../test/_osSecWatchKit.js';
+
+const fmt = (t) => `@${t}`;
+const band = (s) => W.runView(s);
+const plan = (s) => { const p = W.timerPlan(s); return p ? `${p.path}:${p.delay}` : null; };
+const wid = (s) => (s.watch ? s.watch.id : null);
+
+// ── (a) 상태 × 사건 표 ─────────────────────────────────────────────────────────────────────────────────────────
+// 상태(앞 사건열) — 이름 붙여 여러 사건과 짝짓는다
+const ST = {
+  idle: ['open', 'base ok -', 'svc ok -'],
+  watchSvc: ['open', 'base ok -', 'svc ok r1:5'],                     // /service 가 처음 본 회차(살아 있음)
+  watchBase: ['open', 'svc 500', 'base ok r1:5'],                     // 전체 현황이 심은 회차(/service 실패 1)
+  baseFirst: ['open', 'base ok r1:5'],                                // 처음 — 전체 현황이 먼저 닿아 심음(/service 는 가는 중)
+  pre202: ['open', 'base ok -', 'svc ok -', 'reload', 'svc ok -'],    // 다시 읽기의 전체 현황이 가는 중
+  watch202: ['open', 'base ok -', 'svc ok -', 'run 202 r9'],          // 202 — /service 응답 전(진행 모름 · 묻는 중)
+  watch202run: ['open', 'base ok -', 'svc ok -', 'run 202 r9', 'svc ok r9:3'],
+  stale: ['open', 'base ok -', 'svc ok r1:5', 'tick', 'svc 500', 'tick', 'svc 500', 'base ok r1:6'],   // 못 읽음 문턱(실패 2) — 자동 전체 현황이 r1 6 을 받음
+  denied: ['open', 'base ok -', 'svc ok r1:5', 'tick', 'svc 403', 'base ok r1:6'],
+  star: ['open', 'base ok -', 'svc ok -', 'run 409 busy null'],       // 세우는 중의 409 — '*'
+  starting: ['open', 'base ok -', 'svc ok -', 'run 409 busy null', 'svc ok *'],
+  err: ['open', 'svc ok -', 'base 403'],
+  errSeen: ['open', 'svc ok -', 'base ok -', 'reloadBase', 'base 403'],   // 값을 받은 적이 있는 뒤의 오류 상자
+  pre202x: ['open', 'base ok -', 'svc ok -', 'reload', 'svc ok -', 'base ok r1:5'],   // 더 새 /service(안 돎) 때문에 심지 않은 옛 전체 현황(r1)
+};
+const ROWS = [
+  // 지켜보지 않음
+  ['idle', 'svc 의 도는 회차를 본 순간부터 지켜본다(남이 · 주기로 시작한 회차)', ['reload', 'base ok -'], 'svc ok r2:1', { watch: 'r2', ends: 0, band: 'run', plan: 'svc:3000' }],
+  ['idle', '세우는 중을 본 순간부터 \'*\' 로 지켜본다', ['reload', 'base ok -'], 'svc ok *', { watch: '*', band: 'starting' }],
+  ['idle', '돌지 않으면 시계가 없다(상시 폴링 없음 · I10)', ['reload', 'base ok -'], 'svc ok -', { watch: null, band: null, plan: null, out: [] }],
+  ['idle', '전체 현황의 도는 회차로 지켜보기를 심는다', ['reload', 'svc 500'], 'base ok r3:2', { watch: 'r3', band: 'run' }],
+  ['idle', '더 나중에 보낸 /service(안 돎)가 이미 있으면 옛 전체 현황(도는 중)은 심지 않는다(W3-4)', ['reload', 'svc ok -'], 'base ok r3:2', { watch: null, plan: null }],
+  ['idle', '지켜보지 않으면 /service 실패가 전체 현황을 부르지 않는다(W9)', ['run 409 nt'], 'svc 500', { out: [], plan: null }],
+  ['idle', '409 no-targets — 지켜보지 않고 진행만 한 번 묻는다(K32)', [], 'run 409 nt', { watch: null, out: ['svc'] }],
+  ['idle', '202 — 그 회차를 지켜보고 진행을 묻는다 · 응답 전 띠는 진행 모름(묻는 중)', [], 'run 202 r9', { watch: 'r9', out: ['svc'], band: 'unknown', text: '진행 상태를 묻는 중입니다' }],
+  ['idle', 'runId 없는 202 — 다음에 보는 회차(\'*\')', [], 'run 202 -', { watch: '*', out: ['svc'] }],
+  ['idle', '409 busy runId — 그 회차를 지켜본다(W4-2)', [], 'run 409 busy x9', { watch: 'x9', out: ['svc'] }],
+  ['idle', '409 busy runId null — 세우는 중(\'*\') · 띠 · 머리 · 설명이 같은 말(W6-3)', [], 'run 409 busy null', { watch: '*', out: ['svc'] }],
+  ['idle', '그 밖의 /run 응답(503 등)은 지켜보기 · 요청 · 알림을 바꾸지 않고 가는 POST 표지만 내린다(반증 8회차 관찰 1)', ['post'], 'late 503', { watch: null, out: [], plan: null, postNull: true, notice: null }],
+  ['idle', '— 가는 POST 가 없을 때의 그 밖의 응답은 아무것도 바꾸지 않는다(같은 객체)', [], 'late 503', { same: true }],
+  ['idle', '다시 읽기 — 전체 현황 + /service(같은 사건)', [], 'reload', { out: ['base', 'svc'] }],
+  ['idle', '쓰기 성공 · 오류 상자 — 전체 현황만', [], 'reloadBase', { out: ['base'] }],
+  ['idle', '시계가 없을 때의 늦은 시계는 버린다', [], 'tick old', { same: true }],
+  // /service 로 지켜봄(살아 있음)
+  ['watchSvc', '같은 회차 — 계속(3초)', ['tick'], 'svc ok r1:9', { watch: 'r1', ends: 0, plan: 'svc:3000', done: 9 }],
+  ['watchSvc', '돌지 않음 — 끝 처리 한 번 · 전체 현황을 다시 읽는다', ['tick'], 'svc ok -', { watch: null, ends: 1, out: ['base'], band: null, plan: null }],
+  ['watchSvc', '두 폴링 사이에 회차가 바뀜 — 앞 회차 끝 · 새 회차를 지켜봄', ['tick'], 'svc ok r2:1', { watch: 'r2', ends: 1, out: ['base'], band: 'run' }],
+  ['watchSvc', '앞 회차가 끝나고 다음을 세우는 중 — 앞 회차 끝 · \'*\'(W5-1)', ['tick'], 'svc ok *', { watch: '*', ends: 1, out: ['base'], band: 'starting' }],
+  ['watchSvc', 'runner 없는 /service 응답은 돌지 않음(옛 판정과 같게)', ['tick'], 'svc ok {}', { watch: null, ends: 1 }],
+  ['watchSvc', '/service 가 살아 있으면 나중에 보낸 전체 현황의 안 돎도 끝을 정하지 않는다(N1 ②)', ['reload', 'svc ok r1:6', 'reloadBase'], 'base ok -', { watch: 'r1', ends: 0, band: 'run', done: 6 }],
+  ['watchSvc', '같은 회차의 진행 수는 큰 쪽(뒤로 가지 않음 · N1 ③)', ['reload', 'svc ok r1:52', 'reloadBase'], 'base ok r1:46', { done: 52, src: 'svc' }],
+  ['watchSvc', '실패 1 — 3초 · 자동 전체 현황 없음', ['tick'], 'svc 500', { out: [], plan: 'svc:3000', ends: 0 }],
+  ['watchSvc', '403 — /service 는 더 묻지 않고 전체 현황을 한 번 · 그 뒤 36초마다(I8 · I9)', ['tick'], 'svc 403', { out: ['base'], plan: null }],
+  ['watchSvc', '늦은 시계(계획이 바뀐 뒤)는 버린다', [], 'tick old', { same: true }],
+  ['watchSvc', '전체 현황의 안 돎을 받아 둔 뒤 /service 가 못 읽음이 되면 그 값으로 끝낸다(재확인 · I4 · I6)', ['reloadBase', 'base ok -', 'tick', 'svc 500', 'tick'], 'svc 500', { watch: null, ends: 1, out: [], band: null }],
+  ['watchSvc', '시계 — 앞 응답이 온 뒤에만 /service(겹친 조회 없음 · W4-7)', [], 'tick', { out: ['svc'], plan: null }],
+  // 전체 현황으로 지켜봄(/service 실패 1 — 살아 있다고 봄)
+  ['watchBase', '그 뒤 /service 가 돌지 않음 — 끝(시작 뒤에 보냄)', ['tick'], 'svc ok -', { watch: null, ends: 1 }],
+  ['baseFirst', '전체 현황을 심을 때 가던 /service(그 전에 보냄)는 끝을 정하지 않는다', [], 'svc ok -', { watch: 'r1', ends: 0, band: 'run', plan: 'svc:3000' }],
+  // 202 — 진행 모름
+  ['watch202', '/service 실패 — 진행 모름(읽지 못하고 있음) · 잠금 유지', [], 'svc 500', { watch: 'r9', band: 'unknown', text: '진행 상태를 읽지 못하고 있습니다' }],
+  ['watch202', '빨리 끝난 회차 — 첫 /service 가 벌써 안 돎이어도 끝 처리(X1 · R1)', [], 'svc ok -', { watch: null, ends: 1, out: ['base'] }],
+  ['pre202', '202 전에 보낸 전체 현황(안 돎)은 띠를 풀지 않는다(N1)', ['run 202 r9'], 'base ok -', { watch: 'r9', ends: 0, band: 'unknown' }],
+  ['watch202run', '/service 가 진행 수를 준다', ['tick'], 'svc ok r9:4', { band: 'run', done: 4, src: 'svc' }],
+  // 못 읽음(연속 실패 2 · 자동 전체 현황이 r1 6)
+  ['stale', '띠의 진행 수 · 시각은 그 값을 준 전체 현황의 것(V13)', [], 'wait 0', { band: 'run', done: 6, src: 'base', textRe: /\(진행 수는 @\d+에 보낸 전체 현황의 값\)/ }],
+  ['stale', '실패 뒤 성공하면 폴링은 다시 3초(K4)', ['tick'], 'svc ok r1:7', { plan: 'svc:3000' }],
+  ['stale', '못 읽음으로 전체 현황이 끝낸 뒤, 그 전에 보낸 /service 가 늦게 도는 중을 알려도 되살리지 않는다(fence · I3)', ['tick', 'svc 500', 'tick', 'svc 500', 'tick', 'svc 500', 'tick', 'base ok -'], 'svc ok r1:9', { watch: null, ends: 0, plan: null }],
+  ['stale', '못 읽는 동안 다시 읽은 전체 현황의 안 돎이 끝을 정한다(R6 · K15)', ['reload', 'svc 500'], 'base ok -', { watch: null, ends: 1, out: [] }],
+  ['stale', '실패 3 · 4 는 자동 전체 현황 없음 · 5 에서 다시(간격 상한 — I8)', ['tick', 'svc 500', 'tick', 'svc 500', 'tick'], 'svc 500', { out: ['base'] }],
+  ['stale', '시작 뒤에 보낸 전체 현황이 가는 중이면 자동 다시 읽기는 덮는다(W5-2 · W4-4)', ['tick', 'svc 500', 'reload', 'svc 500', 'tick'], 'svc 500', { out: [] }],
+  ['stale', '폴링 간격은 실패 수로 넓힌다(상한 4배)', ['tick', 'svc 500', 'tick', 'svc 500', 'tick'], 'svc 500', { plan: 'svc:12000' }],
+  // 권한 거절
+  ['denied', '/service 를 시계로 묻지 않고 전체 현황을 36초마다(I9 · I8)', [], 'wait 0', { plan: `base:${W.BASE_EVERY_MS}`, band: 'run', text: '권한이 없어 더 묻지 않습니다' }],
+  ['denied', '36초 시계 — 전체 현황만(/service 없음)', [], 'tick', { out: ['base'] }],
+  ['denied', '그 전체 현황이 안 돎 — 끝(못 읽는 중이라 전체 현황이 정함 · R13)', ['tick'], 'base ok -', { watch: null, ends: 1, out: [] }],
+  ['denied', '다시 읽기 — /service 를 한 번 다시 묻는다(사람의 동작 · I9)', [], 'reload', { out: ['base', 'svc'] }],
+  ['denied', '다시 읽기의 /service 가 또 403 — 함께 보낸 전체 현황이 덮어 더 보내지 않는다(W4-4)', ['reload'], 'svc 403', { out: [] }],
+  ['denied', '다시 읽기의 /service 가 살아나면 전체 현황의 안 돎으로 끝내지 않는다(R17)', ['reload', 'svc ok r1:7'], 'base ok -', { watch: 'r1', ends: 0 }],
+  // '*'
+  ['star', '세우는 중 — 끝이 아니다(I5 · W5-1)', [], 'svc ok *', { watch: '*', ends: 0, band: 'starting', plan: 'svc:3000' }],
+  ['star', '세우기가 대상 0 으로 끝남 — \'*\' 끝', [], 'svc ok -', { watch: null, ends: 1 }],
+  ['starting', '세운 뒤 도는 회차 — 이름을 붙인다(끝 처리 없음)', ['tick'], 'svc ok r5:9', { watch: 'r5', ends: 0, band: 'run', done: 9 }],
+  ['starting', '세우는 중을 본 뒤 /service 가 계속 실패해도 더 새 전체 현황(도는 중)이 띠를 정한다(W6-1)', ['tick', 'svc 500', 'tick'], 'svc 500', { out: ['base'] }],
+  ['starting', '— 그 전체 현황이 r5 1234 를 주면 띠는 그 값 · 못 읽음(W6-1)', ['tick', 'svc 500', 'tick', 'svc 500'], 'base ok r5:34', { band: 'run', done: 34, src: 'base', text: '진행 상태를 읽지 못하고 있습니다' }],
+  ['starting', '/service 가 살아 있을 때 전체 현황의 도는 회차는 \'*\' 에 이름만 붙인다', ['reload', 'svc ok *', 'reloadBase'], 'base ok r5:2', { watch: 'r5', ends: 0, band: 'run' }],
+  // 오류 상자
+  ['err', '오류 상자 — 지켜보기 · 시계 · 띠 없음(I10)', [], 'wait 0', { watch: null, band: null, plan: null }],
+  ['err', '오류 상자에서 /service 가 도는 회차를 보여도 지켜보지 않는다', ['reload'], 'svc ok r1:1', { watch: null, plan: null }],
+  ['err', '오류 상자에서 다른 사유로 실패하면 그 사유로(W3-6)', ['reloadBase'], 'base 0', { errNot403: true }],
+  ['err', '회복 — 전체 현황의 도는 회차로 지켜본다', ['reloadBase'], 'base ok r2:3', { watch: 'r2', band: 'run' }],
+  ['errSeen', '값을 받은 적이 있어도 오류 상자를 보이는 중이면 다른 실패는 한 줄이 아니라 상자로(W3-6)', ['reloadBase'], 'base 0', { errNot403: true, staleNull: true }],
+  ['pre202x', '202 전에 받은 응답(다른 회차가 도는 중)은 띠 값이 아니다 — 진행 모름(W3-2)', [], 'run 202 r9', { watch: 'r9', band: 'unknown' }],
+  // 반증 7회차 — W7-1(늦게 닿은 /run 응답) · W7-3 · W7-4 · W7-5 · 자동 전체 현황 차례(관찰)
+  ['idle', 'W7-1 — POST 가 가는 동안 그 회차를 다른 응답으로 지켜보고 끝냈으면 늦게 닿은 202 는 다시 지켜보지 않는다(끝 처리 한 번)', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 202 r9', { watch: null, ends: 0, out: ['svc'], noticeEnded: true, plan: null }],
+  ['idle', 'W8-3 — 끝 처리 뒤에 보낸 POST 가 그 회차를 도는 중이라 하면(틀린 끝 · id 를 다시 쓰는 서버) 되살려 지켜본다 · 이미 끝났다고 단정하지 않음', ['reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'run 202 r9', { watch: 'r9', ends: 0, noticeEnded: false, notice: 'run:bound' }],
+  ['idle', 'W8-3 — 끝 처리 뒤에 보낸 응답이 그 회차를 도는 중이라 하면 되살린다(틀린 끝 — runner 칸 없는 200 이 끝냄)', ['reload', 'base ok -', 'svc ok r1:1', 'tick', 'svc ok {}', 'base ok r1:9', 'reload', 'base ok r1:12'], 'svc ok r1:12', { watch: 'r1', band: 'run', done: 12 }],
+  ['idle', 'W8-3 — 끝 처리 전에 보낸 옛 응답은 그 회차를 되살리지 못한다(W7-1 유지)', ['reload', 'base ok -', 'svc ok r1:1', 'reloadBase', 'tick', 'svc ok -'], '#3 base ok r1:2', { watch: null }],
+  ['idle', 'W7-1 — 늦게 닿은 409 busy(끝낸 회차)도 다시 지켜보지 않는다', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy r9', { watch: null, ends: 0, noticeEnded: true }],
+  ['idle', 'W7-1 — POST 가 가는 동안 앞 회차가 끝났고 응답이 새 회차면 지켜본다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 202 r2', { watch: 'r2', ends: 0, band: 'unknown', noticeEnded: false }],
+  ['idle', 'W7-1 — 끝 처리 뒤에 닿은 이름 없는 409(세우는 중)는 바로 믿지 않고 새로 읽는다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy null', { watch: null, out: ['svc', 'base'] }],
+  ['idle', 'W7-1 — 지켜보기가 POST 뒤에 안 것이면(더 새 값) 늦은 응답의 다른 회차로 바꾸지 않는다', ['post', 'reload', 'base ok -', 'svc ok r5:1'], 'late 202 r6', { watch: 'r5', ends: 0 }],
+  ['watchSvc', 'W7-1 — 지켜보기가 POST 보다 먼저 안 것이면 POST 가 본 다른 회차가 더 새 값(앞 회차 끝)', ['post'], 'late 409 busy r2', { watch: 'r2', ends: 1, out: ['base', 'svc'] }],
+  ['idle', '알림 — 202 는 그 회차의 지켜보기에 묶인다', [], 'run 202 r9', { notice: 'run:bound' }],
+  ['watch202run', '알림 — 그 회차가 끝나면 시작 알림을 치운다(X1)', ['tick'], 'svc ok -', { notice: null }],
+  ['watch202run', '알림 — 오류 상자로 지켜보기를 내리면 기다림으로(상자뿐이라 보이지 않음 · 회복한 값이 정한다)', ['reload'], 'base 403', { notice: 'run:pending', watch: null }],
+  ['watch202run', 'W7-2 — 회복한 전체 현황이 안 돎이면(그동안 끝남) 시작 알림을 치운다', ['reload', 'base 403', 'reloadBase'], 'base ok -', { notice: null, watch: null }],
+  ['watch202run', 'N1 — 회복한 전체 현황이 그 회차가 아직 돈다고 하면 시작 알림을 다시 묶는다', ['reload', 'base 403', 'reloadBase'], 'base ok r9:5', { notice: 'run:bound', watch: 'r9' }],
+  ['star', '알림 — 세우던 회차에 이름이 붙으면(돌기 시작) 세우는 중 알림을 치운다(W7-3)', [], 'svc ok r5:1', { notice: null, watch: 'r5' }],
+  ['star', '알림 — 세우는 중이 이어지면 그대로', [], 'svc ok *', { notice: 'busy:bound' }],
+  ['idle', 'W8-1 — POST 전에 보낸 /service 가 POST 뒤 · 202 앞에 닿아 심은 지켜보기(r8)는 202(r9)가 이긴다(보낸 차례로 견줌) · 시작 알림은 r9 에 묶임', ['reload', 'post', 'base ok -', 'svc ok r8:50'], 'late 202 r9', { watch: 'r9', ends: 1, notice: 'run:bound' }],
+  ['idle', 'W8-1 — 그 다음 /service 가 r9 를 보여도 시작 알림은 남는다', ['reload', 'post', 'base ok -', 'svc ok r8:50', 'late 202 r9'], 'svc ok r9:1', { watch: 'r9', notice: 'run:bound' }],
+  ['idle', 'W8-1 — POST 뒤에 보낸 응답이 심은 지켜보기(r5)는 늦은 202(r6)가 바꾸지 않고, 알림은 r6 을 기다린다', ['post', 'reload', 'base ok -', 'svc ok r5:5'], 'late 202 r6', { watch: 'r5', ends: 0, notice: 'run:pending' }],
+  ['idle', '— 그 뒤(알림 뒤에 보낸) /service 가 r5 를 보이면 r6 은 이미 끝난 것(알림 글 끝에 붙음)', ['post', 'reload', 'base ok -', 'svc ok r5:5', 'late 202 r6'], 'svc ok r5:6', { watch: 'r5', notice: 'run:ended' }],
+  ['idle', '— 그 /service 가 r6 을 보이면 r6 을 지켜보고 알림을 묶는다', ['post', 'reload', 'base ok -', 'svc ok r5:5', 'late 202 r6'], 'svc ok r6:1', { watch: 'r6', notice: 'run:bound' }],
+  ['idle', 'W8-2 — 끝 처리 뒤에 닿은 이름 없는 409 busy null 의 알림은 새로 읽기 동안 기다린다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy null', { watch: null, notice: 'busy:pending' }],
+  ['idle', 'W8-2 — 새로 읽기가 세우는 중 지켜보기를 심으면 그 알림을 그 지켜보기에 묶는다(사라지지 않음)', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -', 'late 409 busy null'], 'svc ok *', { watch: '*', notice: 'busy:bound' }],
+  ['idle', 'W8-2 — 새로 읽기가 안 돎이면 세우던 회차는 끝났다 — 세우는 중 알림을 치운다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -', 'late 409 busy null'], 'svc ok -', { watch: null, notice: null }],
+  ['idle', 'W8-2 — runId 없는 202 도 같다(새로 읽기가 도는 회차를 보이면 묶음)', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -', 'late 202 -'], 'svc ok r7:1', { watch: 'r7', notice: 'run:bound' }],
+  ['idle', '알림 — 기다리는 알림은 권한 없는 관측(/service 가 살아 있을 때의 전체 현황 — 끝을 정하지 못하는 값)이 정하지 않는다', ['post', 'reload', 'base ok -', 'svc ok r5:5', 'late 202 r6', 'reloadBase'], 'base ok -', { watch: 'r5', notice: 'run:pending' }],
+  ['idle', '알림 — 기다리는 알림은 그 알림 전에 보낸 응답이 정하지 않는다(POST 보다 먼저 처리됐을 수 있다 — 알림 뒤에 보낸 응답이 정함)', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'late 409 busy null'], 'base ok -', { watch: null, notice: 'busy:pending' }],
+  ['idle', 'W8-3 — 이미 끝남이던 알림은 끝 뒤에 보낸 응답이 그 회차를 되살리면 다시 묶인다(글에서 이미 끝남이 빠짐) · 끝낸 기억에서도 뺀다', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -', 'late 202 r9'], 'svc ok r9:3', { watch: 'r9', notice: 'run:bound', noticeEnded: false, ended: [] }],
+  ['idle', 'W8-3 — 세우는 중(\'*\')에 이름을 붙이며 되살려도 끝낸 기억에서 뺀다', ['reload', 'base ok -', 'svc ok r1:1', 'tick', 'svc ok *', 'base ok *', 'tick'], 'svc ok r1:2', { watch: 'r1', ends: 0, ended: [] }],
+  ['idle', 'W8-3 — 되살린 회차를 다시 끝내면 그 끝의 fence 로 — 그 사이에 보낸 POST 의 늦은 409 는 다시 지켜보지 않는다', [...['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -', 'late 202 r9'], 'svc ok r9:3', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy r9', { watch: null, ends: 0, noticeEnded: true, ended: ['r9'] }],
+  ['idle', '알림 — 다음 지금 점검을 누르면(post) 앞 알림은 치운다', ['run 202 r9'], 'post', { notice: null }],
+  ['idle', 'W8-4 J2 — 늦은 409 busy(이미 끝낸 회차)는 이미 끝남 알림(글은 화면이 붙임)', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy r9', { notice: 'busy:ended' }],
+  ['idle', 'W8-4 G5 — 지켜보던 \'*\'(id 없는 202)에 409 busy null 이 닿으면 응답 값이 없어도 띠는 세우는 중', ['run 202 -', 'post'], 'late 409 busy null', { watch: '*', band: 'starting' }],
+  ['idle', 'W8-4 G8 — runId 칸이 없는 옛 409 busy 는 세우는 중이 아니다(진행 모름)', [], 'run 409 busy', { watch: '*', band: 'unknown' }],
+  ['watchSvc', 'W8-4 G7 — 새로 읽기는 끝 처리 뒤에 보낸 가는 요청이 있으면 그 경로는 다시 보내지 않는다', ['tick', 'svc 500', 'tick', 'svc 500', 'tick', 'base ok -', 'reloadBase'], 'svc ok *', { watch: null, out: ['svc'] }],
+  ['idle', 'W8-4 G3b — 끝 처리 뒤 늦은 이름 없는 409 의 새로 읽기도 가는 전체 현황(끝 뒤에 보냄)은 다시 보내지 않는다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -'], 'late 409 busy null', { watch: null, out: ['svc'] }],
+  ['idle', 'W8-4 V14 — 새로 읽기는 403 중에 /service 를 묻지 않는다(I9 · 반증 8회차가 찾은 길)', ['run 409 busy null', 'svc ok *', 'reloadBase', 'base ok -', 'reload', 'svc 403'], 'base ok *', { watch: null, out: ['base'] }],
+  ['star', 'W7-3 — 409 busy null 뒤 /service 실패 — 띠도 세우는 중(알림 · 머리와 같은 말 · 지금 점검 요청의 값)', [], 'svc 500', { band: 'starting', textRe: /^점검 중 — 회차를 세우는 중입니다 — 진행 상태를 읽지 못하고 있습니다\(세우는 중은 @\d+에 보낸 지금 점검 요청의 값\)$/ }],
+  ['star', 'W7-3 — 409 busy null 직후(응답 전)도 세우는 중', [], 'wait 0', { band: 'starting', textRe: /^점검 중 — 회차를 세우는 중입니다$/ }],
+  ['idle', 'W7-4 — id 없는 회차는 앞 회차의 최고 진행 수를 끌고 오지 않는다', ['reload', 'base ok -', 'svc ok ?:900', 'tick'], 'svc ok ?:3', { band: 'run', done: 3 }],
+  ['idle', 'W7-5 — 더 새 /service 가 세우는 중이면 못 읽게 된 순간 옛 전체 현황의 안 돎으로 끝내지 않는다(새로 읽음)', ['run 409 busy null', 'svc ok *', 'reloadBase', 'base ok -', 'tick', 'svc ok *', 'tick', 'svc 500', 'tick'], 'svc 500', { watch: '*', ends: 0, out: ['base'] }],
+  ['idle', 'W7-5 — 그 새 전체 현황(마지막 /service 성공보다 나중)이 안 돎이면 그때 끝', ['run 409 busy null', 'svc ok *', 'reloadBase', 'base ok -', 'tick', 'svc ok *', 'tick', 'svc 500', 'tick', 'svc 500'], 'base ok -', { watch: null, ends: 1 }],
+  ['watchBase', '관찰 — 지켜보기 전부터 못 읽던 /service 가 못 읽음 문턱을 넘는 첫 실패에서 전체 현황을 읽는다(한 박자 늦지 않게)', ['tick'], 'svc 500', { out: ['base'] }],
+  ['stale', '관찰 — 전체 현황을 보낸 뒤에는 실패 3번째에서만(4번째는 읽지 않음)', ['tick', 'svc 500', 'tick'], 'svc 500', { out: [] }],
+  ['watchSvc', '끝 처리 뒤, 그 전에 보낸 /service 가 세우는 중을 알리면 끝난 회차의 옛 모습일 수 있어 새로 읽는다(fence · 이름 없는 값)', ['tick', 'svc 500', 'tick', 'svc 500', 'tick', 'base ok -'], 'svc ok *', { watch: null, out: ['base', 'svc'] }],
+  ['watchSvc', '— 그 새로 읽은 값이 세우는 중이면 그때 지켜본다', ['tick', 'svc 500', 'tick', 'svc 500', 'tick', 'base ok -', 'svc ok *'], 'base ok *', { watch: '*', band: 'starting' }],
+];
+
+describe('osSecurityWatch (a) 상태 × 사건 표', () => {
+  for (const [st, name, pre, evLine, want] of ROWS) {
+    it(`${st} × ${evLine} — ${name}`, () => {
+      const d = new Drive();
+      d.do(ST[st], pre);
+      const prev = d.s;
+      const s = d.do(evLine);
+      if (want.same) { expect(s).toBe(prev); return; }
+      if ('watch' in want) expect(wid(s)).toBe(want.watch);
+      if ('ends' in want) expect(s.ends - prev.ends).toBe(want.ends);
+      if ('out' in want) expect(s === prev ? [] : d.outPaths()).toEqual(want.out);
+      if ('band' in want) expect(band(s)?.kind ?? null).toBe(want.band);
+      if ('plan' in want) expect(plan(s)).toBe(want.plan);
+      if ('done' in want) expect(band(s).run.done).toBe(want.done);
+      if ('src' in want) expect(band(s).src).toBe(want.src);
+      if ('text' in want) expect(runStateText(band(s), fmt).band).toContain(want.text);
+      if ('textRe' in want) expect(runStateText(band(s), fmt).band).toMatch(want.textRe);
+      if (want.staleNull) expect(s.base.stale).toBeNull();
+      if (want.postNull) expect(s.post).toBeNull();
+      if ('noticeEnded' in want) expect(!!s.notice?.endedAlready).toBe(want.noticeEnded);
+      if ('ended' in want) expect(s.ended.map((x) => x.id)).toEqual(want.ended);
+      if ('notice' in want) expect(s.notice ? `${s.notice.kind}:${s.notice.serial != null ? (s.watch && s.notice.serial === s.watch.serial ? 'bound' : 'BAD') : s.notice.endedAlready ? 'ended' : 'pending'}` : null).toBe(want.notice);
+      if (want.errNot403) { expect(s.base.err).toBeTruthy(); expect(s.base.err?.status).not.toBe(403); }
+      // 표의 모든 줄에서 — 띠 ⟺ 지켜보기(I6)
+      expect(!!band(s)).toBe(!!s.watch && !s.base.err);
+    });
+  }
+  it('늦게 닿은 옛 응답 · 대체된 응답은 상태를 바꾸지 않는다(I2) — 같은 객체', () => {
+    const d = new Drive(); d.do('open');
+    const old = d.s.svc.q.no;
+    d.do('reload');                                     // /service 를 다시 보냄 — 앞 요청은 대체
+    const prev = d.s;
+    expect(d.do(`#${old} svc ok r1:1`)).toBe(prev);
+    expect(d.do(`#${old - 1} base ok r1:1`)).toBe(prev);
+    expect(d.do('#999 svc ok -')).toBe(prev);
+    expect(W.reduce(prev, { type: 'nope', now: T0 })).toBe(prev);
+  });
+  it('요청 번호 — 두 경로 공용 · 보낸 차례 · 같은 경로에 가던 것은 대체(I1)', () => {
+    const d = new Drive(); d.do('open');
+    expect(d.sent.map((o) => `${o.path}#${o.no}`)).toEqual(['base#1', 'svc#2']);
+    d.do('reload');
+    expect(d.s.base.q.no).toBe(3); expect(d.s.svc.q.no).toBe(4);
+    expect(d.s.base.q.at).toBe(T0); expect(d.s.svc.q.step).toBe(d.s.base.q.step, '같은 사건(함께 보냄)');
+    d.do('wait 5000', 'svc ok -');
+    expect(d.s.svc.at).toBe(T0, "띠 · 탭의 기준 시각은 **보낸** 시각(받은 시각이 아니다 — N1)");
+  });
+  it('끝 처리는 지켜보기마다 한 번 · 끝난 회차를 그 전에 보낸 응답이 되살리지 않는다(I3 · fence)', () => {
+    const d = new Drive();
+    d.do('open', 'base ok -', 'svc ok r1:5');
+    const ord = d.s.ord;
+    d.do('reloadBase');                                 // 이 전체 현황(#ord+1)은 끝 판정 전에 보냄
+    const early = d.s.base.q.no;
+    d.do('tick', 'svc ok -');                           // 끝 — 전체 현황을 다시 읽는다(앞의 것은 대체)
+    expect(d.s.ends).toBe(1); expect(d.s.base.q.no).toBeGreaterThan(early);
+    expect(d.do(`#${early} base ok r1:9`).watch).toBeNull();   // 대체된 응답
+    d.do('base ok -');                                  // 끝 처리의 전체 현황
+    expect(d.s.watch).toBeNull(); expect(d.s.ends).toBe(1); expect(W.timerPlan(d.s)).toBeNull();
+    expect(ord).toBeGreaterThan(0);
+  });
+  it('W6-2 — 들어올 때 /service 403 이 전체 현황보다 먼저 닿아도 요청은 한 건씩 · 띠는 처음부터 권한 안내', () => {
+    const d = new Drive();
+    d.do('open', 'svc 403', 'base ok r1:3');
+    expect(wid(d.s)).toBe('r1');
+    expect(d.count('svc')).toBe(1); expect(d.count('base')).toBe(1);
+    expect(plan(d.s)).toBe(`base:${W.BASE_EVERY_MS}`, '시계는 /service 가 아니라 36초 전체 현황');
+    expect(runStateText(band(d.s), fmt).band).toContain('권한이 없어 더 묻지 않습니다');
+    // 반대 순서(R9)도 같다
+    const e = new Drive(); e.do('open', 'base ok r1:3', 'svc 403');
+    expect(e.count('svc')).toBe(1); expect(e.count('base')).toBe(1);
+  });
+  it('W6-3 — 세우는 중 · 진행 모름 · 도는 중이 띠 · 머리 · 지금 점검 설명에서 같은 말', () => {
+    const d = new Drive(); d.do(ST.starting);
+    const t = runStateText(band(d.s), fmt);
+    for (const x of [t.band, t.head, t.title]) expect(x).toContain(STARTING_TEXT.replace('입니다', ''));
+    expect(t.head).not.toMatch(/지금 도는 회차/);
+    expect(t.title).not.toMatch(/이미 돌고/);
+    const u = new Drive(); u.do(ST.watch202, 'svc 500');
+    const tu = runStateText(band(u.s), fmt);
+    expect(tu.head).toBe(UNKNOWN_HEAD);
+    for (const x of [tu.band, tu.head, tu.title]) expect(x).toContain('진행 상태');
+    const r = new Drive(); r.do(ST.watch202run);
+    const tr = runStateText(band(r.s), fmt);
+    expect(tr.title).toBe(BUSY_TITLE);
+    expect(tr.head).toBe(`지금 도는 회차 시작 @${T0 - 60_000} · 수동`);
+    expect(tr.band).toBe(`점검 중 · 수동 · 시작 @${T0 - 60_000} · 3 / 100대`);
+    expect(runStateText(null, fmt)).toBeNull();
+    // 409 busy 알림 — runId 칸이 있고 null(세우는 중)일 때만 같은 말 · 그 밖은 서버 글(null)
+    expect(busyText({ ok: false, error: 'busy', runId: null })).toContain(STARTING_TEXT.replace('입니다', ''));
+    for (const d of [{ error: 'busy', runId: 'r1' }, { error: 'busy' }, { error: 'no-targets', runId: null }, null, 'busy']) expect(busyText(d)).toBeNull();
+  });
+  it('503(보안 서비스 사유) 본문의 실행 상태도 전체 현황으로 쓴다 · 그 밖의 503 은 다시 읽기 실패 한 줄', () => {
+    const d = new Drive(); d.do('open', 'svc 500', 'base 503 r2:4');
+    expect(wid(d.s)).toBe('r2'); expect(d.s.base.down).toBeTruthy(); expect(d.s.base.body).toBeNull();
+    d.do('reloadBase', 'base 503x');
+    expect(d.s.base.stale?.text).toMatch(/HTTP 503/); expect(d.s.base.err).toBeNull();
+  });
+});
+
+// ── (b) 무작위 사건열 속성 시험 ─────────────────────────────────────────────────────────────────────────────────
+const realIdT = (id) => id != null && id !== '' && id !== '*' && id !== '?';
+/** 시드 고정 의사난수(mulberry32). */
+function prng(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const HANG_MS = 20_000;   // api.js GET 시한
+const TAIL_LIMIT_MS = 75_000;   // 조용한 꼬리에서 지켜보기가 끝나야 하는 상한(/service 403 · 연속 실패 · 가는 요청의 시한까지 넣은 값)
+
+/**
+ * 가짜 세상 하나 — 서버의 실제 실행 상태(truth) · 요청이 서버에 닿는 순간의 값 · 지연 · 대체(끊음) · 시계(React effect 처럼 key · delay 가 바뀔 때만 다시 건다).
+ * 실행기(useWatch)와 같은 규칙으로 out 을 보내고 응답을 reply 사건으로 돌려준다.
+ */
+class World {
+  constructor(seed) {
+    this.rnd = prng(seed); this.now = T0; this.s = W.initWatch();
+    this.truth = { phase: 'idle', id: null, done: 0 }; this.nextId = 1;
+    this.modes = { svc: 'ok', base: 'ok' };
+    this.net = []; this.live = { base: null, svc: null }; this.snap = new Map();
+    this.deps = { key: null, delay: 0 }; this.timer = null;
+    this.ended = new Set(); this.shown = new Map(); this.applied = new Set(); this.reliable = false;
+    this.posts = []; this.lastEndEv = 0;   // 가는 POST /run(서버에 닿는 때 · 답하는 때 — 다른 응답 · 시계와 섞인다 · W7-1) · 마지막 끝의 증거 번호(I12)
+    this.stats = { events: 0, sends: 0, ends: 0, endBySvc: 0, endByBase: 0, endByRun: 0, replace: 0, retarget: 0, seedSvc: 0, seedBase: 0, watch202: 0, watchBusy: 0, watchBusyNull: 0,
+      starting: 0, unknown: 0, runBand: 0, denied: 0, race: 0, hang: 0, err: 0, autoBase: 0, latePost: 0, endedAlready: 0, freshRead: 0, hintBand: 0, noticePending: 0, noticeBound: 0 };
+    this.fails = [];
+  }
+  pick(a) { return a[Math.floor(this.rnd() * a.length)]; }
+  truthRunner() {
+    const t = this.truth;
+    if (t.phase === 'running') return { running: run(t.id, t.done), starting: false };
+    return { running: null, starting: t.phase === 'starting' };
+  }
+  bad(msg) { if (this.fails.length < 5) this.fails.push(`${msg} (step ${this.stats.events} · now +${this.now - T0}ms)`); }
+  /** 사건 하나 — 실행기처럼: reduce · 불변식 검사 · out 을 보냄 · 시계를 다시 걸지 본다. */
+  dispatch(ev, ctx = {}) {
+    const prev = this.s;
+    const next = W.reduce(prev, { ...ev, now: this.now });
+    this.stats.events += 1;
+    if (ev.type === 'reply' && (!prev[ev.path].q || prev[ev.path].q.no !== ev.no) && next !== prev) this.bad('I2 대체된 · 늦은 응답이 상태를 바꿈');
+    if (next === prev) return;
+    this.s = next;
+    next.out.forEach((o, i) => { if (o.no !== prev.ord + i + 1) this.bad('I1 요청 번호가 보낸 차례가 아님'); this.send(o); });
+    this.check(prev, next, ev, ctx);
+    this.arm();
+  }
+  send(o) {
+    const old = this.live[o.path];
+    if (old) { old.aborted = true; if (this.rnd() < 0.15) old.race = true; }   // 대체 — 실행기가 끊는다(가끔은 끊기 전에 응답이 닿는다: race)
+    const lat = () => this.pick([0, 5, 40, 200, 700, 1500]);
+    const it = { path: o.path, no: o.no, sendAt: this.now, arriveAt: this.now + lat(), aborted: false, race: false, hang: !this.reliable && this.rnd() < 0.03 };
+    it.replyAt = it.hang ? this.now + HANG_MS : it.arriveAt + lat();
+    this.net.push(it); this.live[o.path] = it; this.stats.sends += 1;
+  }
+  arm() {
+    const p = W.timerPlan(this.s);
+    const key = p ? p.key : null; const delay = p ? p.delay : 0;
+    if (key !== this.deps.key || delay !== this.deps.delay) { this.deps = { key, delay }; this.timer = key == null ? null : { key, at: this.now + delay }; }
+  }
+  /** 실행기 · 가짜 서버가 할 일 중 가장 이른 것 하나(시각 순) — 없으면 null. */
+  nextDue(limit) {
+    let best = null;
+    for (const it of this.net) {
+      if (!it.arrived && !it.hang && it.arriveAt <= limit && (!best || it.arriveAt < best.t)) best = { t: it.arriveAt, kind: 'arrive', it };
+      if (it.replyAt <= limit && (!best || it.replyAt < best.t)) best = { t: it.replyAt, kind: 'reply', it };
+    }
+    if (this.timer && this.timer.at <= limit && (!best || this.timer.at < best.t)) best = { t: this.timer.at, kind: 'timer' };
+    for (const p of this.posts) {
+      if (!p.arrived && p.arriveAt <= limit && (!best || p.arriveAt < best.t)) best = { t: p.arriveAt, kind: 'postArrive', p };
+      if (p.arrived && p.replyAt <= limit && (!best || p.replyAt < best.t)) best = { t: p.replyAt, kind: 'postReply', p };
+    }
+    return best;
+  }
+  advance(ms) {
+    const limit = this.now + ms;
+    for (let guard = 0; guard < 500; guard += 1) {
+      const d = this.nextDue(limit);
+      if (!d) break;
+      this.now = d.t;
+      if (d.kind === 'arrive') { d.it.arrived = true; this.snap.set(d.it.no, { ...this.truthRunner(), mode: this.modes[d.it.path] }); continue; }
+      if (d.kind === 'timer') { const k = this.timer.key; this.timer = null; this.dispatch({ type: 'tick', key: k }); continue; }
+      if (d.kind === 'postArrive') { this.decidePost(d.p); continue; }
+      if (d.kind === 'postReply') { this.posts = this.posts.filter((x) => x !== d.p); this.dispatch({ type: 'run', status: d.p.r.status, data: d.p.r.data }, { postTruth: d.p.truth, postNo: d.p.no }); continue; }
+      const it = d.it; this.net = this.net.filter((x) => x !== it);
+      if (it.aborted && !it.race) continue;
+      if (it.aborted) this.stats.race += 1;
+      if (this.live[it.path] === it) this.live[it.path] = null;
+      this.dispatch({ type: 'reply', path: it.path, no: it.no, r: this.replyOf(it) });
+    }
+    this.now = limit;
+  }
+  replyOf(it) {
+    if (it.hang) { this.stats.hang += 1; return failR(0); }
+    const sn = this.snap.get(it.no); const m = sn.mode;
+    if (it.path === 'svc') {
+      if (m === 'ok') return okR(svcBody(sn.running, { starting: sn.starting }));
+      return m === 'net' ? failR(0) : failR(Number(m));
+    }
+    if (m === 'ok') return okR(baseBody(sn.running, { starting: sn.starting }));
+    if (m === '503') return failR(503, downBody(sn.running, { starting: sn.starting }));
+    return failR(Number(m));
+  }
+  /** 사람이 '지금 점검' — 화면은 post 사건을 보내고 POST 를 보낸다. 서버는 POST 가 닿은 순간의 실행 상태로 정하고(runner.js startRun) 응답은 늦게 닿을 수 있다(W7-1). */
+  click() {
+    this.dispatch({ type: 'post' });
+    const p = { no: this.s.post ? this.s.post.no : null, arriveAt: this.now + this.pick([0, 0, 30, 300, 1200]), arrived: false, r: null, truth: null };
+    p.replyAt = p.arriveAt + this.pick([0, 0, 50, 400, 1500, 4000, 9000]);
+    if (p.replyAt > this.now) this.stats.latePost += 1;
+    this.posts.push(p);
+  }
+  decidePost(p) {
+    p.arrived = true;
+    const t = this.truth; let r;
+    if (t.phase === 'running') r = { status: 409, data: this.rnd() < 0.1 ? { ok: false, error: 'busy' } : { ok: false, error: 'busy', runId: t.id } };
+    else if (t.phase === 'starting') r = { status: 409, data: { ok: false, error: 'busy', runId: null } };
+    else {
+      const x = this.rnd();
+      if (x < 0.15) r = { status: 409, data: { ok: false, error: 'no-targets', skipped: {} } };
+      else if (x < 0.2) r = { status: 503, data: { ok: false, error: 'registry-unreadable' } };
+      else { const id = `r${this.nextId++}`; this.truth = { phase: 'running', id, done: 0 }; r = { status: 202, data: this.rnd() < 0.1 ? { ok: true, planned: 100 } : { ok: true, runId: id, planned: 100 } }; }
+    }
+    p.r = r; p.truth = this.truthRunner();
+  }
+  truthStep() {
+    const t = this.truth; const x = this.rnd();
+    if (t.phase === 'idle') { if (x < 0.5) this.truth = { phase: 'starting', id: null, done: 0 }; return; }
+    if (t.phase === 'starting') { this.truth = x < 0.7 ? { phase: 'running', id: `r${this.nextId++}`, done: 0 } : { phase: 'idle', id: null, done: 0 }; return; }
+    if (x < 0.7) this.truth = { ...t, done: t.done + 1 + Math.floor(this.rnd() * 30) };
+    else this.truth = { phase: 'idle', id: null, done: 0 };
+  }
+  /** 매 사건 뒤 불변식. */
+  check(prev, next, ev, ctx) {
+    const st = this.stats;
+    // I1 — 상태가 가는 요청으로 아는 번호 = 실제로 가는(끊지 않은) 요청
+    for (const p of ['base', 'svc']) if ((next[p].q?.no ?? null) !== (this.live[p]?.no ?? null)) this.bad(`I1 ${p} 가는 요청 장부가 어긋남`);
+    // I6 · I10
+    const rv = W.runView(next); const pl = W.timerPlan(next);
+    // 반영된 응답의 (경로 · 보낸 시각 · 회차 · 진행 수) — 띠의 값은 이 가운데 하나여야 한다(I7)
+    for (const [p, body] of [['svc', next.svc.body], ['base', next.base.body || next.base.down]]) {
+      const rn = W.runnerOf(body); if (rn.running) this.applied.add(`${p}|${next[p].at}|${rn.id}|${rn.running.done}`);
+    }
+    if (!!rv !== (!!next.watch && !next.base.err)) this.bad('I6 띠 ⟺ 지켜보기 어긋남');
+    if (next.base.err && (next.watch || pl)) this.bad('I10 오류 상자인데 지켜보기 · 시계');
+    if (!next.watch && pl) this.bad('I10 지켜보지 않는데 시계');
+    if (next.watch && !next.base.err) {
+      if (W.isDenied(next.svc.status)) { if (!next.base.q && (!pl || pl.path !== 'base' || pl.delay !== W.BASE_EVERY_MS)) this.bad('I8 권한 거절 중 36초 전체 현황 시계 없음'); }
+      else if (!next.svc.q && (!pl || pl.path !== 'svc' || pl.delay > W.SVC_POLL_MS * W.POLL_BACKOFF_MAX)) this.bad('I10 지켜보는데 가는 /service 도 시계도 없음(멈춤)');
+    }
+    // I9 — 권한 거절 중 시계는 /service 를 보내지 않는다
+    if (ev.type === 'tick' && W.isDenied(prev.svc.status) && next.out.some((o) => o.path === 'svc')) this.bad('I9 403 뒤 시계가 /service 를 보냄');
+    const svcOut = next.out.some((o) => o.path === 'svc');
+    if (svcOut && !['open', 'reload', 'run', 'tick', 'reply'].includes(ev.type)) this.bad('I9 사람 동작 · 시계가 아닌 사건이 /service 를 보냄');
+    if (svcOut && ev.type === 'reply') { if (prev.watch || next.watch || W.isDenied(prev.svc.status)) this.bad('I9 응답이 /service 를 보냄(이름 없는 옛 값 확인이 아님)'); else st.freshRead += 1; }
+    // I3 · I4 · I5 — 끝 처리
+    if (next.ends !== prev.ends) {
+      st.ends += 1;
+      if (next.ends - prev.ends !== 1 || !prev.watch) this.bad('I3 끝 처리가 한 번이 아님');
+      const id = prev.watch?.id;
+      if (id && id !== '*' && id !== '?') { if (this.ended.has(id)) this.bad(`I3 같은 회차 ${id} 를 두 번 끝냄`); this.ended.add(id); }
+      // 끝을 알린 증거 — 응답(그 요청이 서버에 닿은 순간의 값) · 못 읽음 재확인(이미 받은 전체 현황) · /run 응답(누른 순간)
+      let ev2 = null; let by = 'run'; let evNo = null;
+      if (ev.type === 'reply' && ev.r?.ok) { ev2 = this.snap.get(ev.no); by = ev.path; evNo = ev.no; }
+      else if (ev.type === 'reply' && ev.path === 'base') { ev2 = this.snap.get(ev.no); by = 'base'; evNo = ev.no; }
+      else if (ev.type === 'reply' && ev.path === 'svc') { ev2 = this.snap.get(next.base.no); by = 'base'; evNo = next.base.no; }
+      else if (ev.type === 'run') { ev2 = ctx.postTruth; evNo = ctx.postNo; }
+      if (evNo != null) this.lastEndEv = Math.max(this.lastEndEv, evNo);
+      // W7-5 · W7-6 나: 전체 현황이 정한 끝은 마지막 /service 성공보다 나중 값이어야 한다 — 더 새 /service 가 그 회차(세우는 중)를 보였으면 어긋난 끝
+      if (by === 'base' && evNo != null && prev.svc.no > evNo && prev.svc.body) {
+        const sv = W.runnerOf(prev.svc.body);
+        if (id === '*' ? (sv.starting || sv.running) : sv.id === id) this.bad(`W7-5 더 새 /service(${sv.id || (sv.starting ? '세우는 중' : '-')})와 어긋난 전체 현황의 끝(${id})`);
+      }
+      st[by === 'svc' ? 'endBySvc' : by === 'base' ? 'endByBase' : 'endByRun'] += 1;
+      if (!ev2) this.bad('I4 증거 없는 끝');
+      else if (id === '*' ? (ev2.running || ev2.starting) : ev2.running?.id === id) this.bad(`I4/I5 끝이 아닌데 끝(${id} · 증거 ${JSON.stringify({ r: ev2.running?.id, s: ev2.starting })})`);
+      if (by === 'base' && ev.type === 'reply' && !W.svcStale(next) && !W.svcStale(prev)) this.bad('I4 /service 가 살아 있는데 전체 현황이 끝을 정함');
+      if (ev.type === 'reply' && ev.r?.ok && ev.no < prev.watch.since) this.bad('I4 시작 전에 보낸 응답이 끝을 정함');
+      if (next.watch && next.watch.serial !== prev.watch.serial) st.replace += 1;
+    }
+    // 새 지켜보기 · 이름 붙이기 — 끝난 회차를 되살리지 않는다(I3) · 응답으로 심을 때는 가장 나중에 보낸 값 · fence 뒤(W3-4)
+    if (next.watch && (!prev.watch || next.watch.serial !== prev.watch.serial || next.watch.id !== prev.watch.id)) {
+      const id = next.watch.id;
+      if (id !== '*' && id !== '?' && this.ended.has(id)) this.bad(`I3 끝난 회차 ${id} 를 다시 지켜봄`);
+      if (prev.watch && prev.watch.serial === next.watch.serial) st.retarget += 1;
+      else if (ev.type === 'run') st[ev.status === 202 ? 'watch202' : ev.data?.runId === null ? 'watchBusyNull' : 'watchBusy'] += 1;
+      else if (!prev.watch && ev.type === 'reply') {
+        st[ev.path === 'svc' ? 'seedSvc' : 'seedBase'] += 1;
+        const other = ev.path === 'svc' ? next.base.no : next.svc.no;
+        if (other > ev.no || ((next.watch.id === '*' || next.watch.id === '?') && ev.no <= prev.fence)) this.bad('I3 옛 응답이 지켜보기를 심음');
+      }
+    }
+    if (ev.type === 'reply' && ev.path === 'svc' && !ev.r?.ok && next.out.some((o) => o.path === 'base') && next.ends === prev.ends) st.autoBase += 1;
+    // I7 — 띠의 값은 그 응답의 값 · 같은 회차의 진행 수는 뒤로 가지 않는다
+    if (rv) {
+      st[rv.kind === 'run' ? 'runBand' : rv.kind] += 1;
+      if (rv.denied) st.denied += 1;
+      if (rv.kind === 'run' || rv.kind === 'starting') {
+        const body = rv.src === 'svc' ? next.svc.body : (next.base.body || next.base.down);
+        const at = rv.src === 'svc' ? next.svc.at : next.base.at;
+        const rn = W.runnerOf(body);
+        if (rv.kind === 'starting' && rv.src === 'run') {
+          st.hintBand += 1;
+          if (!(next.watch.id === '*' && next.watch.hint && rv.at === next.watch.hint.at)) this.bad('I7 세우는 중 띠(지금 점검 응답)인데 409 busy null 로 안 \'*\' 가 아님');
+        } else {
+          if (rv.kind === 'starting' && rv.at !== at) this.bad('I7 띠의 시각이 그 값을 준 응답의 것이 아님');
+          if (rv.kind === 'starting' && !rn.starting) this.bad('I7 세우는 중 띠인데 그 응답이 세우는 중이 아님');
+        }
+        if (rv.kind === 'run' && !this.applied.has(`${rv.src}|${rv.at}|${rv.id}|${rv.run.done}`)) this.bad('I7 띠의 진행 수 · 시각이 받은 응답의 값이 아님');
+      }
+      if (rv.kind === 'run' && Number.isSafeInteger(rv.run.done)) {
+        const k = `${next.watch.serial}|${rv.id}`; const was = this.shown.get(k);
+        if (was != null && rv.run.done < was) this.bad(`I7 같은 회차 진행 수가 뒤로 감(${was} → ${rv.run.done})`);
+        this.shown.set(k, rv.run.done);
+      }
+      // I11 — 한 상태를 세 곳이 같은 말로
+      const t = runStateText(rv, fmt);
+      const all = [t.band, t.head, t.title];
+      if (rv.kind === 'starting' ? !all.every((x) => x.includes('회차를 세우는 중')) : all.some((x) => x.includes('세우는 중'))) this.bad('I11 세우는 중 글이 셋에서 다름');
+      if (rv.kind === 'unknown' && !(t.head === UNKNOWN_HEAD && all.every((x) => x.includes('진행 상태')))) this.bad('I11 진행 모름 글이 셋에서 다름');
+      if (rv.kind === 'run' && t.title !== BUSY_TITLE) this.bad('I11 도는 중 설명이 다름');
+    }
+    if (next.base.err && !prev.base.err) st.err += 1;
+    if (ev.type === 'run' && next.notice?.endedAlready) st.endedAlready += 1;
+    // 알림(반증 8회차 — 수명은 상태 기계만): N2 묶인 알림은 그 지켜보기가 살아 있을 때만(409 는 이름도 같을 때) · N3 끝 · 내림 · 바뀜이면 사라짐(N2 와 같은 검사) ·
+    // N1 내 POST 의 202 가 알린 회차를 지켜보는 중이면 그 시작 알림이 있다 · 이미 끝남이라는 알림은 서버에서도 그 회차가 돌지 않는다
+    const nt = next.notice;
+    if (nt && nt.serial != null && (!next.watch || next.watch.serial !== nt.serial || (nt.kind === 'busy' && next.watch.id !== nt.bindId))) this.bad('N2 · N3 묶인 알림인데 그 지켜보기가 없거나 바뀜');
+    if (nt && nt.serial != null && nt.kind === 'run' && realIdT(nt.id) && next.watch.id !== nt.id) this.bad('N2 시작 알림이 다른 회차의 지켜보기에 묶임');
+    if (ev.type === 'post') this.myRun = null;
+    if (ev.type === 'run' && ev.status === 202 && realIdT(ev.data?.runId)) this.myRun = { id: String(ev.data.runId), seq: nt ? nt.seq : null };
+    if (this.myRun && next.watch && next.watch.id === this.myRun.id && !next.base.err && !(nt && nt.seq === this.myRun.seq && nt.serial === next.watch.serial)) this.bad(`N1 내가 시작한 회차 ${this.myRun.id} 를 지켜보는데 시작 알림이 없음`);
+    if (nt && nt.endedAlready && realIdT(nt.id) && this.truth.phase === 'running' && this.truth.id === nt.id) this.bad(`N4 서버는 ${nt.id} 가 도는데 알림이 이미 끝났다고 함`);
+    if (next.watch && next.ended.some((x) => x.id === next.watch.id)) this.bad('I3 지켜보는 회차가 끝낸 회차 기억에 있음(되살림 — W8-3)');
+    if (new Set(next.ended.map((x) => x.id)).size !== next.ended.length) this.bad('I3 끝낸 회차 기억에 같은 id 가 둘');
+    if (nt && nt.serial == null && !nt.endedAlready) st.noticePending += 1;
+    if (nt && nt.serial != null) st.noticeBound += 1;
+    if (ev.type === 'run' && !next.watch && next.out.some((o) => o.path === 'base')) st.freshRead += 1;   // 끝 처리 뒤에 닿은 이름 없는 /run 응답 — 새로 읽음
+    if (!next.base.err && !next.watch) {
+      const bodies = [[next.svc.no, next.svc.body], [next.base.no, next.base.body || next.base.down]].filter(([no, b]) => no > 0 && b).sort((a, b) => b[0] - a[0]);
+      if (bodies.length) {
+        const [no, body] = bodies[0]; const rn = W.runnerOf(body);
+        const positive = rn.starting || (rn.running && !this.ended.has(rn.id));
+        const newerGoing = ['base', 'svc'].some((p) => next[p].q && next[p].q.no > no);
+        if (positive && no > this.lastEndEv && !newerGoing) this.bad(`I12 가장 새 응답(#${no})이 ${rn.id || '세우는 중'} 인데 띠 없음`);
+      }
+    }
+  }
+  /** 무작위 구간 — 사람 동작 · 서버 실행 상태 · 실패 방식 · 시간. */
+  play(steps) {
+    for (let i = 0; i < steps && !this.fails.length; i += 1) {
+      const x = this.rnd();
+      if (x < 0.08) this.dispatch({ type: this.s.base.err ? 'reloadBase' : 'reload' });
+      else if (x < 0.11) { if (!this.s.base.err) this.dispatch({ type: 'reloadBase' }); }
+      else if (x < 0.17) { if (!this.s.base.err && !this.posts.length && (!W.runView(this.s) || this.rnd() < 0.2)) this.click(); }
+      else if (x < 0.27) this.truthStep();
+      else if (x < 0.32) this.modes.svc = this.pick(['ok', 'ok', 'ok', '500', '403', '401', 'net']);
+      else if (x < 0.35) this.modes.base = this.pick(['ok', 'ok', 'ok', 'ok', '500', '503', '403', 'net']);
+      else this.advance(this.pick([0, 1, 30, 300, 1000, 3000, 6000, 12_000, 25_000]));
+    }
+  }
+  /** 조용한 꼬리 — 회차가 끝나고 사람 동작 · 서버 변화가 없을 때 지켜보기가 제한 시간 안에 끝나고(I8) 그 뒤로 요청이 없다(I10). 돌려주는 것: 끝날 때까지 걸린 ms. */
+  tail() {
+    for (let i = 0; i < 60 && this.posts.length && !this.fails.length; i += 1) this.advance(500);   // 가는 POST 를 먼저(서버가 회차를 세울 수 있다)
+    this.truth = { phase: 'idle', id: null, done: 0 }; this.reliable = true;   // 새 요청은 시한까지 걸리지 않는다(이미 가는 요청은 걸릴 수 있다 — 상한에 넣음)
+    this.modes = { svc: this.pick(['ok', '500', '403', 'net']), base: 'ok' };
+    const t0 = this.now; let endAt = this.s.watch || this.s.base.err ? null : t0;
+    for (let ms = 0; ms < TAIL_LIMIT_MS + 30_000 && !this.fails.length; ms += 500) { this.advance(500); if (endAt == null && !this.s.watch) endAt = this.now; }
+    if (this.s.base.err) return 0;
+    if (this.s.watch || endAt == null || endAt - t0 > TAIL_LIMIT_MS) { this.bad(`I8 조용한 꼬리에서 지켜보기가 ${TAIL_LIMIT_MS}ms 안에 끝나지 않음(svc ${this.modes.svc} · ${this.s.watch?.id})`); return null; }
+    const sends = this.stats.sends;
+    this.advance(120_000);
+    if (this.stats.sends !== sends) this.bad(`I10 끝난 뒤에도 요청 ${this.stats.sends - sends}건`);
+    return endAt - t0;
+  }
+}
+
+describe('osSecurityWatch (b) 무작위 사건열 속성 시험', () => {
+  it('시드 고정 3000열 × 160단계(/run 응답도 늦게 닿음) — 매 단계 I1 ~ I12 · W7-5 · 알림 N1 ~ N4 · 조용한 꼬리에서 I8 · I10', () => {
+    const SEEDS = 3000; const total = {}; let maxTail = 0; const bad = [];
+    for (let seed = 1; seed <= SEEDS && bad.length < 3; seed += 1) {
+      const w = new World(seed);
+      w.dispatch({ type: 'open' });
+      w.play(160);
+      const t = w.fails.length ? null : w.tail();
+      if (t != null) maxTail = Math.max(maxTail, t);
+      for (const [k, v] of Object.entries(w.stats)) total[k] = (total[k] || 0) + v;
+      if (w.fails.length) bad.push(`시드 ${seed}: ${w.fails.join(' / ')}`);
+    }
+    expect(bad, bad.join('\n')).toEqual([]);
+    // 생성기가 공간을 실제로 밟았나(어느 갈래도 0 이 아니게) — 수는 보고용
+    for (const k of ['ends', 'endBySvc', 'endByBase', 'endByRun', 'replace', 'retarget', 'seedSvc', 'seedBase', 'watch202', 'watchBusy', 'watchBusyNull', 'starting', 'unknown', 'runBand', 'denied', 'race', 'hang', 'err', 'autoBase',
+      'latePost', 'endedAlready', 'freshRead', 'hintBand', 'noticePending', 'noticeBound']) {
+      expect(total[k], k).toBeGreaterThan(0);
+    }
+    expect(maxTail).toBeLessThanOrEqual(TAIL_LIMIT_MS);
+    // eslint-disable-next-line no-console
+    console.log(`[osSecurityWatch 속성] ${SEEDS}열 · 사건 ${total.events} · ${JSON.stringify(total)} · 꼬리 최장 ${maxTail}ms`);
+  }, 120_000);
+});
