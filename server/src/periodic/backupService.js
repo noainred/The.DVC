@@ -7,7 +7,7 @@
 import { periodicProvider } from './providers.js';
 import { dayIndex, dayLabel } from '../util/dayKey.js';
 import {
-  PRODUCTS, CAPTURE_MS, SEAL_LAG_MS, observeOf, veeamStateOf, bareosStateOf, cloneStateOf, failStreak, buildBackupSection, LEDGER_KEEP, ledgerVcId, restoreVcIds,
+  PRODUCTS, CAPTURE_MS, SEAL_LAG_MS, observeOf, veeamStateOf, bareosStateOf, cloneStateOf, failStreak, buildBackupSection, LEDGER_KEEP, ledgerVcId, ledgerVmId,
 } from './backupLedger.js';
 import * as bs from './backupStore.js';
 import { isMockMode } from '../mock/demo/flags.js';
@@ -261,7 +261,7 @@ export async function backupFacts(ctx) {
           f.vms += 1;
           const age = ageOf(m.lb);
           if (age == null) f.rpoUnknown += 1; else { if (age > 3 * DAY) f.rpo3 += 1; if (age > 7 * DAY) f.rpo7 += 1; }
-          if (veeamStateOf(m.lr) === 'fail' && Number.isFinite(m.lrt)) { f.fails.push({ vm: String(m.id), name: m.name, endedAt: m.lrt, lastOkAt: Number.isFinite(m.lb) ? m.lb : null }); failKeys.push(`veeam|${m.id}`); }
+          if (veeamStateOf(m.lr) === 'fail' && Number.isFinite(m.lrt)) { const vm = ledgerVmId(m.id); f.fails.push({ vm, name: m.name, endedAt: m.lrt, lastOkAt: Number.isFinite(m.lb) ? m.lb : null }); failKeys.push(`veeam|${vm}`); }
         }
         if (f.unknown) nowUnknown.add(`${ledgerVcId(vc.id)}|veeam`);
         x.veeam = f;
@@ -285,7 +285,7 @@ export async function backupFacts(ctx) {
           const age = ageOf(Number.isFinite(j.lastOkAt) ? j.lastOkAt : j.createdAt);
           if (age == null) f.rpoUnknown += 1; else { if (age > 3 * DAY) f.rpo3 += 1; if (age > 7 * DAY) f.rpo7 += 1; }
           const streak = failStreak(runs);
-          if (streak > 0) f.fails.push({ vm: String(j.vmId), name: j.vmName, streak, endedAt: runs.sort((a, c) => c.endedAt - a.endedAt)[0]?.endedAt ?? null, lastOkAt: Number.isFinite(j.lastOkAt) ? j.lastOkAt : null });
+          if (streak > 0) f.fails.push({ vm: ledgerVmId(j.vmId), name: j.vmName, streak, endedAt: runs.sort((a, c) => c.endedAt - a.endedAt)[0]?.endedAt ?? null, lastOkAt: Number.isFinite(j.lastOkAt) ? j.lastOkAt : null });
         }
         x.bareos = f;
       }
@@ -300,7 +300,7 @@ export async function backupFacts(ctx) {
       if (!c.known) { f.unknownJobs += 1; f.unknown = true; nowUnknown.add(`${ledgerVcId(c.vc)}|clone`); continue; }
       const runs = (c.runs || []).map((h) => ({ endedAt: Number(h.at), state: cloneStateOf(h) })).filter((r) => r.state && Number.isFinite(r.endedAt));
       const streak = failStreak(runs);
-      if (streak > 0) f.fails.push({ vm: c.key, name: c.name, streak, endedAt: runs.sort((a, d) => d.endedAt - a.endedAt)[0]?.endedAt ?? null, lastOkAt: c.lastOkAt ?? null });
+      if (streak > 0) f.fails.push({ vm: ledgerVmId(c.key), name: c.name, streak, endedAt: runs.sort((a, d) => d.endedAt - a.endedAt)[0]?.endedAt ?? null, lastOkAt: c.lastOkAt ?? null });
       // 컨펌 ⑤ 그대로 — 마지막 성공 3일 · 7일(모든 백업 같은 기준 · 판정 축 F7). 성공이 없으면 만든 시각부터.
       //   반증 7회차 R7-4: 기록이 보관 상한에서 잘렸으면(full) 잘린 앞에 성공이 있었을 수 있다 — 만든 시각부터 세지 않고 남은 기록의 가장 오래된 시각을 하한으로
       //   (그 하한이 7일을 넘을 때만 '7일 넘음' · 아니면 마지막 성공 모름 — 데모 모드의 모의 실행이 실제 기록을 밀어낸 잡이 거짓 '이상' 이 되지 않게).
@@ -330,7 +330,7 @@ export async function backupFacts(ctx) {
       for (const f of x.bareos?.fails || []) nowList.push({ vc: ledgerVcId(id), product: 'bareos', vm: f.vm, name: f.name });
       for (const f of x.clone?.fails || []) nowList.push({ vc: ledgerVcId(id), product: 'clone', vm: f.vm, name: f.name });
     }
-    // 반증 14회차 K1: 지금 실패 · 모름 · 관측 목록의 법인 id 는 원장과 같은 다듬기(ledgerVcId — 제어 문자 · 앞뒤 공백 · 길이) — String 그대로면 id 에 DEL · 끝 공백이 있는 vCenter 가 원장 법인과 갈려 늘 모름 · 두 줄이 됐다(3절만 — 2절 항목 줄의 키는 그대로)
+    // 반증 14 · 16회차: 지금 실패 · 모름 · 관측 목록의 법인 id · VM id 는 원장 id(ledgerVcId · ledgerVmId — 원래 id 그대로 · SQLite 가 못 돌려주는 NUL 등만 바꾼다)
     // 반증 13회차 근거 2: 지금 관측한 법인(공급자 자료에 있는 vCenter) — 없는 법인(비활성 · 지운 vCenter)의 Veeam · Bareos 지금 결과는 읽지 않은 것이다(3절이 '아는 0' 으로 세지 않게)
     const nowSeen = provider.ok && data ? new Set((data.vcs || []).map((v) => ledgerVcId(v?.id))) : null;
     return { provider, cloneOk: clones != null, at: data?.at ?? now, vcs, now: nowList, nowUnknown, nowSeen };
@@ -378,31 +378,17 @@ export async function backupSectionFor({ from, to, now = Date.now(), settings, c
     for (const r of got.vmRows) byVm.set(`${r.product}|${r.vm}`, (byVm.get(`${r.product}|${r.vm}`) || 0) + 1);
     strips = await bs.vmDayStates([...byVm.entries()].filter(([, n]) => n >= 2).map(([k]) => k).slice(0, 200), d0, d1, { demo });
   }
-  const built = buildBackupSection({
+  const sec = buildBackupSection({
     days, prevDays, dayRows: got.dayRows.filter(inCur), vmRows: got.vmRows, prevDayRows: got.dayRows.filter((r) => r.day < d0), pending: got.pending.filter(inCur),
     vmFacts, strips, now: facts ? facts.now : [], nowOk, nowUnknown: facts ? facts.nowUnknown : [], nowSeen: facts ? facts.nowSeen : null,
     products, dayLabel: dayText, firstDay: got.firstDay, asOf: _last?.ok ? _last.at : null,
   });
-  // 반증 15회차: 계산은 원장 id 로 · 문서는 원래 vCenter id 로(경계 한 곳 — 범위 판본 · 법인판 · 이름 · 2절 판정 칸이 원래 id 로 잇는다)
-  const sec = restoreVcIds(built, await rawVcIds(facts));
+  // 반증 16회차: 원장 id = 원래 id 라 문서의 법인 id 가 곧 원래 vCenter id 다(15회차의 경계 되돌림 restoreVcIds 를 걷어냈다 — 되돌림 원천이 섞이면 막히고 · 겹치면 다른 범위로 샜다)
   // 반증 6회차 R6-3: 옛 기록 가르기를 마치지 못한(미룸 · 실패) 채 만든 live 회차 — 보고서를 읽는 사람이 알게 한 줄(적재 상태 화면에만 있으면 독자는 모른다).
   //   법인 이름은 싣지 않는다(범위 판본에도 그대로 간다 — 가를 법인을 아직 모르는 경우도 있다). 반증 7회차 R7-1: 글은 고정 — 사유 원문(내부 코드 · 영문 오류)은
   //   모든 수신자에게 가는 보고서에 싣지 않고 적재 상태 화면(splitNote)에만 둔다.
   if (!demo && split && split.ok === false) sec.legacy = legacyNoteText(split);
   return sec;
-}
-
-/** 원래 vCenter id — 지금 사실(공급자 · 복제 잡)과 등록부(화면 등록부 · 수집 경로). 등록부를 못 읽으면 지금 사실의 id 만(되돌릴 id 가 줄 뿐 — 지어내지 않는다). */
-async function rawVcIds(facts) {
-  const ids = new Set(facts?.vcs ? [...facts.vcs.keys()].map(String) : []);
-  try {
-    const reg = await import('../vcenter/registry.js');
-    if (!reg.registryLoadError()) for (const v of reg.loadRegistry() || []) ids.add(String(v?.id ?? ''));
-    const { loadVcenterConfig } = await import('../config.js');
-    const cfg = loadVcenterConfig();
-    if (!cfg?.readError) for (const v of cfg?.vcenters || []) ids.add(String(v?.id ?? ''));
-  } catch { /* 등록부를 못 읽음 — 지금 사실의 id 만 */ }
-  return ids;
 }
 
 /** 옛 기록 가르기를 마치지 못한 live 회차의 3절 '주의' 글(고정 — 반증 7회차 R7-1). */
