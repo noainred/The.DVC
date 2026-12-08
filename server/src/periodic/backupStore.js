@@ -118,7 +118,7 @@ function stmts(db) {
     countObs: db.prepare('SELECT COUNT(*) AS n FROM pr_bk_obs'),
     countDay: db.prepare('SELECT COUNT(*) AS n FROM pr_bk_day'),
   };
-  st.legacyMiss = { byDay: new Map(), n: 0 };   // 옛 줄이 없던 옛 키 — 이 연결(원장)에서 기록을 넘어 기억한다(oldTraceOnDay · rememberMiss)
+  st.legacyMiss = { days: new Map(), n: 0 };   // 옛 줄이 없던 옛 키 — 이 연결(원장)에서 기록을 넘어 기억한다(날 → { n, slots: (백업|법인) → Set } · oldTraceOnDay · rememberMiss)
   _stOf.set(db, st);
   return st;
 }
@@ -148,14 +148,16 @@ const oldKeysOf = (o) => (typeof o?.old === 'string' && o.old && o.old !== o.vm 
  *   memo 키는 (백업, 법인, 날) 셋 다 — 하나라도 빼면 앞 법인 · 앞 날 · 다른 백업의 흔적(또는 '흔적 없음')이 뒤에 쓰여 섞인 날을 놓치거나 잘못 적는다(20회차 M6 · M8 · 22회차 V3).
  */
 function oldTraceOnDay(st, memo, product, vc, day, olds, { targets = true } = {}) {
-  const mk = `${product}|${vc}|${day}`;
+  const pv = `${product}|${vc}`;
+  const mk = `${pv}|${day}`;
   const lm = st.legacyMiss;
+  let slot = lm.days.get(day)?.slots.get(pv);
   let span;
   for (const k of olds) {
-    if (lm.byDay.get(mk)?.has(k)) continue;
+    if (slot?.has(k)) continue;
     if (span === undefined) span = dayRowSpan(day);
     if (st.oldRowOfKey.get(product, k, span[0], span[1], day, vc) != null) return true;   // 찾으면 부르는 쪽이 그날을 섞인 날로 적고 다시 묻지 않는다
-    rememberMiss(lm, mk, k);
+    slot = rememberMiss(lm, day, pv, k) ?? slot;
   }
   if (!targets) return false;
   let t = memo.get(mk);
@@ -167,25 +169,52 @@ function oldTraceOnDay(st, memo, product, vc, day, olds, { targets = true } = {}
   }
   return t != null && olds.some((k) => t.has(k));
 }
-/** 옛 줄이 없던 옛 키를 기억한다(연결마다) — 상한을 넘으면 통째로 비운다(다시 찾을 뿐 · 판정은 같다).
+/** 옛 줄이 없던 옛 키를 기억한다(연결마다 · 날 → (백업|법인) → 키) — 그 키가 든 칸(Set)을 돌려준다(더 기억하지 못하면 원래 칸 · 없으면 undefined).
  *   찾은 키는 기억하지 않는다 — 그 기록이 되돌려지면(트랜잭션 실패) 섞인 날 표시도 되돌려지므로 다음 기록이 다시 찾아 적어야 한다(시험 R22 ④″).
- *   상한: 쓰는 양은 옛 키가 있는 VM 수 × 그날 · 늦은 실행 날(지금 VM 약 5,850 · 30 vCenter 확장 약 7천 → 1~2일치 7천~1.4만 — 추정) — 그 위로 두되
- *   키가 두 바이트 글자여도 10MB 안팎에서 멈추게 3만(실측 3만 키 · 128자: 영문 4.8MB · 한글 섞임 8.5MB).
+ *   상한에 닿으면 **넣는 날보다 오래된 날부터 날째** 버리고, 버릴 날이 없으면 더 기억하지 않는다(넘친 키만 다시 찾는다 — 판정은 같다).
+ *   통째로 비우던 24회차 판은 날이 바뀔 때 무거운 기록이 두 번이었고(어제 + 오늘이 상한을 넘으면 오늘 것까지 비움) 하루 키가 상한을 넘으면 기록마다 비워
+ *   기억이 꺼졌다(반증 25회차 O25-2 · 실측 3.06만 키: 기록마다 3.06만 번 찾음). 늦은 실행(지난날 넣기)은 그보다 새 날을 버리지 않는다(평상시 관측은 오늘이다).
+ *   상한: 하루에 쓰는 양은 백업 종류 × 옛 키가 있는 VM 수(최악 — 모든 VM 이 서로 다른 옛 키: 3 × 지금 5,850 ≈ 1.76만 · 30 vCenter 확장 약 7천 ≈ 2.1만 — 추정)라
+ *   하루치가 다 들어가는 3만(반증 25회차 O25-3 정정: 24회차 판 주석은 백업 종류를 곱하지 않아 '0.7~1.4만' 이라 적었다).
+ *   메모리(실측 · 3만 키 · 128자 · GC 뒤): 칸 하나 영문 4.8MB · 한글 섞임 8.5MB · 백업 3 × 법인 30 × 날로 나뉘면 5.4 · 9.0MB(키마다 칸 하나인 최악 배치 12.9 · 16.4MB).
  *   키는 **복사본**으로 기억한다(ownCopy) — 관측의 옛 키는 원래 VM id 에서 자른 글자라 V8 이 원래 글자 전체를 쥔 채 남긴다
- *   (반증 24회차 O2 · 실측 3만 키: 복사본이면 원래 id 512 · 4,096자 모두 4.8MB — 그대로 쥐던 23회차 판은 5만 키 · 4,096자에서 199.6MB). */
+ *   (반증 24회차 O2 · 실측: 복사본이면 원래 id 512 · 4,096자 모두 3만 키 4.8MB — 그대로 쥐던 23회차 판은 5만 키 · 4,096자에서 199.6MB).
+ *   복사는 기억이 빈 기록(재기동 뒤 · 날 바뀜)에서만 일어난다(2.1만 키 +14ms 실측 — `(' ' + s).slice(1)` 은 더 싸지만 V8 의 평평하게 만들기에 기댄다). */
 export const LEGACY_MISS_MAX = 30_000;
 /** 같은 글자의 새 사본(원본 글자를 쥐지 않는다) — utf16le 왕복은 짝 없는 대리 글자까지 그대로 둔다(utf8 왕복은 바꾼다). */
 const ownCopy = (s) => Buffer.from(s, 'utf16le').toString('utf16le');
-function rememberMiss(lm, mk, k) {
-  if (lm.n >= LEGACY_MISS_MAX) { lm.byDay.clear(); lm.n = 0; }
-  let set = lm.byDay.get(mk);
-  if (!set) { set = new Set(); lm.byDay.set(mk, set); }
-  if (!set.has(k)) { set.add(ownCopy(k)); lm.n += 1; }
+function rememberMiss(lm, day, pv, k) {
+  let dm = lm.days.get(day);
+  let slot = dm?.slots.get(pv);
+  if (slot?.has(k)) return slot;
+  if (lm.n >= LEGACY_MISS_MAX && !dropOlderDays(lm, day)) return slot;
+  if (!dm) { dm = { n: 0, slots: new Map() }; lm.days.set(day, dm); }
+  if (!slot) { slot = new Set(); dm.slots.set(ownCopy(pv), slot); }
+  slot.add(ownCopy(k)); dm.n += 1; lm.n += 1;
+  return slot;
+}
+/** 상한에 닿았다 — day 보다 오래된 날을 오래된 것부터 날째 버린다. 상한 아래로 내려가면 true · 버릴 날이 없으면 false(그 키는 기억하지 않는다). */
+function dropOlderDays(lm, day) {
+  const older = [...lm.days.keys()].filter((d) => d < day).sort((a, b) => a - b);
+  for (const d of older) {
+    lm.n -= lm.days.get(d).n;
+    lm.days.delete(d);
+    if (lm.n < LEGACY_MISS_MAX) return true;
+  }
+  return false;
 }
 /** 이 원장에 옛 줄이 들어왔다(옛 기록 가르기 — 데모 원장) — 기억한 '옛 줄 없음' 을 버린다. 문장을 아직 준비하지 않은 연결이면 기억도 없다. */
 function forgetLegacyMiss(db) {
   const lm = _stOf.get(db)?.legacyMiss;
-  if (lm) { lm.byDay.clear(); lm.n = 0; }
+  if (lm) { lm.days.clear(); lm.n = 0; }
+}
+/** 시험용 — 이 연결의 기억 크기(n · 칸 크기 합 · 날별 수). 운영 코드는 부르지 않는다. */
+export function _legacyMissForTest(db) {
+  const lm = _stOf.get(db)?.legacyMiss;
+  if (!lm) return null;
+  let sum = 0; const days = [];
+  for (const [d, dm] of lm.days) { let ds = 0; for (const set of dm.slots.values()) ds += set.size; sum += ds; days.push([d, dm.n, ds]); }
+  return { n: lm.n, sum, days: days.sort((a, b) => a[0] - b[0]) };
 }
 /** 섞인 날을 잃은 날로 적는다(트랜잭션 안) — 이미 확정한 날이면 다시 확정한다(확인 불가로). */
 function markMixed(st, product, vc, day, dirty, mixed) {
