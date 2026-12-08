@@ -925,18 +925,20 @@ export async function placedSerialIndex(corpId, { partners = true } = {}) {
   return out;
 }
 
-let _pickScanned = 0;   // smallestN 이 받은 항목 수의 합(시험 전용 — 아래 _pickScannedForTest · 함수보다 먼저 선언 — TDZ)
+let _pickScanned = 0;   // smallestN 이 실제로 훑은 항목 수의 합(시험 전용 — 아래 _pickScannedForTest)
 /** 가장 작은 n 개(코드 단위 글자 순 — `[...items].sort().slice(0, n)` 과 같다) — 전부 정렬하지 않는다(12회차 P12-1). n 이 무한이면 전부 정렬. */
 export function smallestN(items, n) {
-  _pickScanned += typeof items?.size === 'number' ? items.size : (Number(items?.length) || 0);   // 시험이 훑은 수를 센다(L13-2 — 시간 비율 대신 결정적으로)
-  if (!(n < Infinity)) return [...items].sort();
-  const top = [];
+  // 실제로 훑은 수를 센다(반복자 · 생성기도 — size · length 로 세면 0 이 된다 · L13-2 반증 F2). 한 번에 더한다(고리 안 전역 쓰기 없음).
+  if (!(n < Infinity)) { const all = [...items]; _pickScanned += all.length; return all.sort(); }
+  const top = []; let seen = 0;
   for (const x of items) {
+    seen += 1;
     if (top.length >= n) { if (!(x < top[n - 1])) continue; top.pop(); }
     let i = top.length;
     while (i > 0 && x < top[i - 1]) i -= 1;
     top.splice(i, 0, x);
   }
+  _pickScanned += seen;
   return top;
 }
 /**
@@ -960,7 +962,7 @@ export const _sharedGroupsForTest = (byKey) => sharedGroups(byKey);
 let _unionRuns = 0;
 /** 시험 전용 — 지금까지 시작한 합집합 셈 수(무리 조합마다 한 번인지 — 16회차 K16-5). */
 export const _unionRunsForTest = () => _unionRuns;
-/** 시험 전용 — `smallestN` 이 지금까지 받은 항목 수의 합(무리마다 한 번 고르는지 — L13-2 를 시간 비율이 아니라 결정적으로 본다 · 2026-12-08). */
+/** 시험 전용 — `smallestN` 이 지금까지 훑은 항목 수의 합(무리마다 한 번 고르는지 — L13-2 를 시간 비율이 아니라 결정적인 성장비로 본다 · 2026-12-08). */
 export const _pickScannedForTest = () => _pickScanned;
 function sharedGroups(byKey) {
   const member = new Map();   // 장비 id → 그 장비가 든 무리들

@@ -261,7 +261,7 @@ test('L13-2: 상대 무리 — 무작위 무리(주 + 추가 시리얼 · 여러
   }
 });
 
-test('L13-2: 한 키를 모두가 나눠도 상대 고르기는 선형(무리마다 한 번 — 비율로 본다) · 조회 계정은 무리를 만들지 않는다', async () => {
+test('L13-2: 한 키를 모두가 나눠도 상대 고르기는 선형(무리마다 한 번 — 훑은 수의 성장비 · 시간 비율은 보조) · 조회 계정은 무리를 만들지 않는다', async () => {
   const one = (N) => { const g = new Set(); for (let i = 0; i < N; i += 1) g.add(`id${String(i).padStart(6, '0')}`); return new Map([['k', g]]); };
   // 16회차 K16-7(재현): 예전 판(4배 크기 · 기준 9배 · 벽시계 · 작은 쪽 3회 뒤 큰 쪽 3회)은 다른 시험 · 점검이 함께 돌면 흔들려(15.4배 — 제곱 신호와 같은 값)
   //   변이 판정에 잡음을 넣었다(무관한 변이를 '잡힘' 으로 · 생존 변이 MA8 을 가렸다). docs/rules/common.md 의 비율 시험 틀로 — **8배 크기**(선형 약 8 · 제곱 약 64) ·
@@ -271,22 +271,26 @@ test('L13-2: 한 키를 모두가 나눠도 상대 고르기는 선형(무리마
   //   크기를 키우면 더 나쁘다(4천 → 3만 2천 대는 부하 없이도 약 21배 — 작업 집합이 캐시를 넘는다고 추정). **크기는 작게 · 일은 반복**한다(500 → 4천 대 × REPS 번 —
   //   작은 쪽 약 3~4ms): 이 파일 안 단독 5회 8.0~9.3배 · 메모리 부하 2개 + 다른 랙 시험 8개 병렬 속 20회 7.5~11.1배(10번 반복 판은 같은 조건 6.5~15.6배라 20번) ·
   //   제곱 변이 2건(장비마다 무리 전체에서 다시 고르기 · 무리마다 한 번 기억 없음) 61.5 · 59.5배로 실패. 틀은 docs/rules/common.md 비율 시험.
-  // 2026-12-08(흔들림 고침): 위 틀도 '극단 부하에서 두 번 실패'(rack.md 16회차)가 남았고, 같은 코드를 한 프로세스에서 10번 재면 평시에도 8.6~14.9배로 오르내렸다.
-  //   그래서 **주 단언은 결정적인 일의 양**이다 — 무리를 만들고 모두의 상대를 고를 때 `smallestN` 이 받은 항목 수(`_pickScannedForTest`)와 합집합 셈 수.
-  //   무리 하나면 그 무리를 **한 번** 훑는다(= 장비 수) — 제곱 변이(장비마다 무리 전체에서 다시 고르기 · 무리마다 한 번 기억 없음)는 장비 수² 라 시각과 무관하게 걸린다.
-  //   시간 비율은 셈이 닿지 않는 제곱(예: 장비마다 무리를 정렬)을 위한 **보조**로 남긴다 — 한 번 튄 부하는 다음 측정까지 이어지지 않으므로 기준을 넘으면 데우기부터
-  //   다시 재고(최대 3번) 세 번 모두 넘을 때만 실패한다(제곱은 약 60배로 매번 넘는다).
+  // 2026-12-08(흔들림 줄임): 위 틀도 '극단 부하에서 두 번 실패'(rack.md 16회차)가 남았고, 같은 코드를 한 프로세스에서 10번 재면 평시에도 8.6~14.9배로 오르내렸다.
+  //   그래서 **주 단언은 결정적인 일의 양**이다 — 무리를 만들고 모두의 상대를 고를 때 `smallestN` 이 실제로 훑은 수(`_pickScannedForTest`)와 합집합 셈 수.
+  //   ① 4천 대 / 5백 대의 훑은 수 성장비 < 16(선형 8 · N^1.5 약 23 · 제곱 64 — 결정적이라 흔들리지 않는다) ② 무리의 모든 장비를 적어도 한 번 훑는다(고르기가
+  //   smallestN 을 거치지 않으면 셈이 0 이라 ① 이 헛통과한다 — 그런 리팩터링이면 계수기와 이 단언을 함께 고칠 것) ③ 합집합 셈 0.
+  //   정확히 N 으로 묶지 않는다(반증 F2 — 무리마다 한 번 정렬해 두기 · 상위 n+1 안에서 다시 고르기 같은 선형 리팩터링을 막았다).
+  //   시간 비율은 셈이 닿지 않는 악화(예: 장비마다 무리를 정렬)를 위한 **보조** — **세 번 중 두 번**이 24배를 넘으면 실패(앞 두 번이 같으면 거기서 끝).
+  //   반증 F1: '세 번 모두 넘어야 실패' 판은 기준 근처(20~30배)의 악화를 한 번 판보다도 덜 잡았다(같은 표본 탐지 1/16 · 7/16 → 셋 중 둘 8/16 · 15/16).
+  //   거짓 실패는 두 번 튀어야 난다(측정이 서로 독립이면 약 3p² — 17회차의 '그 프로세스 내내 높다' 꼴이면 줄지 않는다). 이 시험의 제곱 변이는 45~70배였다.
   const work = (byKey) => {
     const p0 = R._pickScannedForTest(); const u0 = R._unionRunsForTest();
     const sh = R._sharedGroupsForTest(byKey);
     for (const id of byKey.get('k')) sh.partners(id, RT.SERIAL_DUP_SHOW);
     return { picked: R._pickScannedForTest() - p0, unions: R._unionRunsForTest() - u0 };
   };
-  for (const N of [500, 4000]) {
-    const w = work(one(N));
-    assert.equal(w.picked, N, `무리 하나(${N}대) — 무리를 한 번만 훑어 고른다(장비마다 다시 고르면 ${N}² · 지금 ${w.picked})`);
+  const w5 = work(one(500)); const w40 = work(one(4000));
+  for (const [N, w] of [[500, w5], [4000, w40]]) {
+    assert.ok(w.picked >= N, `무리 하나(${N}대)의 장비를 적어도 한 번 훑는다 — 지금 ${w.picked}(고르기가 smallestN 을 거치지 않으면 계수기와 이 단언을 함께 고칠 것)`);
     assert.equal(w.unions, 0, '무리 하나면 합집합 셈이 없다');
   }
+  assert.ok(w40.picked / w5.picked < 16, `8배 대수에 훑은 수 ${(w40.picked / w5.picked).toFixed(1)}배(선형 8 · 제곱 64) — ${w5.picked} → ${w40.picked}`);
   const REPS = 20;
   const cpu = (byKey) => {
     const c0 = process.cpuUsage();
@@ -304,8 +308,12 @@ test('L13-2: 한 키를 모두가 나눠도 상대 고르기는 선형(무리마
     return { r: b / Math.max(a, 0.2), a, b };
   };
   const tries = [];
-  for (let t = 0; t < 3; t += 1) { const m = ratioOnce(); tries.push(m); if (m.r < 24) break; }
-  assert.ok(tries.some((m) => m.r < 24), `8배 대수에 세 번 모두 24배 이상(무리² 면 약 64배) — ${tries.map((m) => `${m.r.toFixed(1)}배(CPU ${m.a.toFixed(2)} → ${m.b.toFixed(2)}ms)`).join(' · ')}`);
+  for (let t = 0; t < 3; t += 1) {
+    tries.push(ratioOnce());
+    const over = tries.filter((m) => m.r >= 24).length;
+    if (over >= 2 || tries.length - over >= 2) break;   // 셋 중 둘이 정해지면 끝
+  }
+  assert.ok(tries.filter((m) => m.r >= 24).length < 2, `8배 대수에 세 번 중 두 번 이상 24배 이상(무리² 면 약 64배) — ${tries.map((m) => `${m.r.toFixed(1)}배(CPU ${m.a.toFixed(2)} → ${m.b.toFixed(2)}ms)`).join(' · ')}`);
   const ix = await R.placedSerialIndex('kr', { partners: false });
   assert.equal(ix.shared, null, '조회 계정 판본은 무리를 만들지 않는다');
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
