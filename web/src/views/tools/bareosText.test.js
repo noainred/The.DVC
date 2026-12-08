@@ -47,6 +47,10 @@ describe('bareosText (v2.820 Bareos VM 백업)', () => {
   it('머리 상태 줄 — 데모·미설정·가림·인증 정지·조회 실패', () => {
     expect(directorLine({ demo: true })).toMatch(/데모 Director/);
     expect(directorLine({ configured: false })).toMatch(/설정되지 않았습니다/);
+    // 화면 반증 6회차: 설정 파일을 못 읽으면 '없음 — 추가하세요' 가 아니라 '모름'
+    const unread = directorLine({ configured: false, directors: [], settingsLoadError: { reason: '읽기 오류' } });
+    expect(unread).toMatch(/Director 모름/);
+    expect(unread).not.toMatch(/설정되지 않았습니다|추가하/);
     expect(directorLine({ configured: false, directors: [{ name: '폴란드 법인', configured: false }] })).toMatch(/1개 — 아직 콘솔 접속값/);   // 추가한 뒤 '추가하고' 라고 하지 않는다
     // v2.823 법인별 Director — 상태별 개수 요약(조회 실패·인증 정지는 굵게) · 가린 판본은 그렇다고 밝힌다
     const masked = directorLine({ configured: true, directors: [{ masked: true, configured: true, poll: { ok: true } }], poller: {} });
@@ -367,5 +371,30 @@ describe('백업 대상 OS 거르기', () => {
     const rows = [{ os: 'windows' }, { os: 'linux' }, { os: 'linux' }, { os: 'other' }, { os: null }, {}];
     expect(osCounts(rows)).toEqual({ '': 6, windows: 1, linux: 2, other: 1, unknown: 2 });
     expect(osCounts(null)).toEqual({ '': 0, windows: 0, linux: 0, other: 0, unknown: 0 });
+  });
+});
+
+describe('보안 잔여 11-27 G7 후속(반증 S-2) — 등록 후보 머리 줄: 사람 Director 를 가린 데모 판본은 설정 안내가 아니라 중립 문구', () => {
+  it('서버 문구와 같은 글자 · 가린 판본은 묶여 있지 않습니다를 말하지 않는다 · 다른 판본은 그대로', async () => {
+    const T = await import('./bareosText.js');
+    const S = await import('../../../../server/src/bareos/demoView.js');
+    expect(T.DEMO_DIRECTOR_HIDDEN_TEXT).toBe(S.DEMO_DIRECTOR_HIDDEN_TEXT);
+    const hidden = { items: [], director: null, mapped: false, mappingMissing: null, writable: true, demoOnly: true, demoMasked: { directors: 1 } };
+    expect(T.candidateDirectorNote(hidden)).toBe(` · ${S.DEMO_DIRECTOR_HIDDEN_TEXT}`);
+    expect(T.candidateDirectorNote(hidden)).not.toMatch(/묶여 있지 않습니다|설정 ›/);
+    // 다른 판본(관리자 · operator 범위 · 옛 서버) — 그대로
+    expect(T.candidateDirectorNote({ director: null, writable: true })).toBe(' · 이 vCenter 는 어느 법인 Director 에도 묶여 있지 않습니다(설정 › 백업 › Bareos 백업 서버 › Director)');
+    expect(T.candidateDirectorNote({ director: { name: 'kr' }, mappingMissing: ['FD 이름'], writable: false })).toBe(' · 잡을 만들 법인 Director ‘kr’ · 매핑이 덜 됐습니다(FD 이름) · 조회 전용 범위라 등록할 수 없습니다');
+    expect(T.candidateDirectorNote({ director: null, writable: true, demoOnly: true, demoMasked: { directors: 0 } })).toMatch(/묶여 있지 않습니다/);   // 뺀 것 없음(데모 모드) — 데모 설정의 사실
+    expect(T.candidateDirectorNote(null)).toBe('');
+    expect(/`/.test(T.DEMO_DIRECTOR_HIDDEN_TEXT)).toBe(false);
+  });
+  it('화면 — 등록 후보 머리 줄은 candidateDirectorNote 하나 · 그룹 탭의 매핑 안내는 가린 판본에서 말하지 않는다', async () => {
+    const fs = (await import('node:fs')).default;
+    const tool = fs.readFileSync(new URL('./BareosBackupTool.jsx', import.meta.url), 'utf8');
+    expect(tool).toMatch(/\{candidateSummary\(cand\)\}\{candidateDirectorNote\(cand\)\}/);
+    expect(tool).not.toMatch(/어느 법인 Director 에도 묶여 있지 않습니다/);
+    const g = fs.readFileSync(new URL('./BareosGroupsTab.jsx', import.meta.url), 'utf8');
+    expect(g).toMatch(/const sitesNote = tree && !tree\.mapped && !demoOmitNote\(tree, 'directors'\)/);
   });
 });

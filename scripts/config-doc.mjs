@@ -22,11 +22,14 @@ const OUT = path.join(ROOT, 'docs', 'CONFIG-FILES.md');
 
 /** 파일별 사람이 쓴 설명·주의사항. 코드에서 뽑을 수 없는 '지우면 어떻게 되는가'를 담는다. */
 const NOTES = {
-  'portal.env': ['환경변수(설치본이 읽는 유일한 설정 파일)', '⚠ 지우면 인증 비밀·중앙 토큰이 사라져 로그인·수집이 전부 끊긴다. 백업 필수. 자세한 키는 docs/ENV.md'],
-  'auth-secret': ['세션 토큰 서명 키(자동 생성)', '⚠ 바뀌면 전 사용자 세션 무효(재로그인). 유출 시 임의 계정 토큰 위조 가능 — 0600 유지'],
-  'users.json': ['포탈 계정(역할·비밀번호 해시·TOTP 시크릿)', '⚠ 지우면 관리자 계정이 사라진다. 기동 시 초기 관리자만 재생성'],
-  'secrets-key': ['자격증명 봉인 키(암호화 모드)', '⚠ 지우면 저장된 모든 비밀번호를 복호할 수 없다(재입력 필요)'],
+  'portal.env': ['환경변수(설치본이 읽는 유일한 설정 파일)', '⚠ 지우면 인증 비밀·중앙 토큰이 사라져 로그인·수집이 전부 끊긴다. 포탈 백업에 들어가지만 키 · 토큰 값(SECRETS_KEY · AUTH_SECRET · *_TOKEN 등)은 가려서 싣고 복원 때 지금 호스트의 값을 이어 쓴다 — 그 값은 백업과 따로 보관. 자세한 키는 docs/ENV.md'],
+  'auth-secret': ['세션 토큰 서명 키(자동 생성)', '⚠ 바뀌면 전 사용자 세션 무효(재로그인). 유출 시 임의 계정 토큰 위조 가능 — 0600 유지. 포탈 백업에 들어가지 않는다(확장자 없음) — 없으면 새로 만들고 모두 다시 로그인할 뿐이다'],
+  'users.json': ['포탈 계정(역할·비밀번호 해시·OTP 시드 — 자격증명 저장 방식이 암호화면 OTP 시드는 봉인, 키는 secrets-key/SECRETS_KEY 로 번들 밖 · 보안 잔여 11-27 M3)', '⚠ 지우면 관리자 계정이 사라진다. 기동 시 초기 관리자만 재생성. 암호화 설치의 OTP 시드는 이 호스트의 키로만 열린다 — 키 없이 다른 호스트로 복원하면 OTP 재등록이 필요하다(복원 예약 경고가 알린다)'],
+  'secrets-keycheck': ['포탈이 쓰는 키 확인 값(포탈 키로 봉인한 상수 — 보안 잔여 11-27 M3)', '비밀이 아니다. 콘솔 OTP 도구(vmware-portal-otp · vmware-portal-users)가 자기 키가 포탈과 같은지 이 값으로 확인한다(같을 때만 새 OTP 시드를 봉인). 확장자가 없어 백업에 들어가지 않는다. 지우면 포탈이 다음 기동 때 다시 쓴다 — 그 전까지 콘솔 도구의 새 OTP 등록은 거절된다'],
+  'ssh-keys.json': ["SSH 키 저장소 + 법인 공통 계정(7b단계 · 설계 PROFILES §18 'SSH 키 저장소' · §19 자격증명).", '⚠ 개인키 · passphrase · 공통 계정 비밀번호는 봉인돼 있어도 포탈 백업에는 싣지 않는다(지문 · 공개키 · 이름만 — bmusage/onboard/keyBundle.js). 복원은 지금 파일의 같은 키 · 계정 값을 이어 붙이므로 다른 호스트로 복원하면 봉인 키를 함께 옮겨도 그 키는 빠지고 계정은 비밀번호 없이 남는다 — 설정 › 보안 › 서버 접속(SSH · Windows)에서 다시 등록(위 🔐)'],
+  'secrets-key': ['자격증명 봉인 키(암호화 모드)', '⚠ 포탈 백업에 들어가지 않는다(확장자 없음 — portal.env 의 SECRETS_KEY 값도 가려진다). 백업과 따로 보관할 것. 지우거나 키 없이 다른 호스트로 복원하면 봉인된 장비 비밀번호(다시 입력)와 OTP 시드(sudo vmware-portal-otp 로 다시 등록)를 열 수 없다 — 복구는 SECRETS_KEY_LOST=true 를 넣고 한 번 재시작(위 🔑)'],
   'secrets-policy.trusted.json': ['자격증명 저장 방식 정책의 신뢰 사본(S-07)', '정책 파일이 손상·유실되면 이 사본으로 복구한다. 둘 다 없는데 암호화 흔적이 있으면 새 비밀 저장을 막는다(평문 저장 금지) — 지우지 말 것'],
+  'security-session.trusted.json': ['세션 보안 설정의 신뢰 사본(98회차 — S-07 과 같은 모양)', '정상으로 읽거나 저장할 때 본 파일과 같게 맞춘다. 본 파일이 손상·읽기 오류·유실이면 직전 값 → 이 사본 순으로 쓰고, 둘 다 없는 손상·읽기 오류는 엄격 값(전 계정 OTP 전용 · 단일 세션 · 총 상한 8시간)으로 돈다. 백업 복원 대상이 아니다. 기본값으로 되돌리려면 두 파일을 함께 지운다'],
   'peer-trust.json': ['장비 SSH 호스트키·TLS 인증서 지문 신뢰 저장소(검토 S-01·S-02)', '종류(ssh/tls)·호스트·포트마다 승인·관찰·거부 지문과 정책(enforce/observe)을 담는다. 손상이면 보존 후 두 종류 모두 enforce 로 닫는다 — 지우면 승인 기록이 사라져 새 설치처럼 엄격 모드로 시작한다(장비마다 다시 승인)'],
   'tls-ca-bundle.pem': ['장비 TLS 사설 CA 번들(PEM — 관리자가 직접 둔다, 검토 S-02)', '비밀이 아니다. 백업 확장자 화이트리스트 밖이라 백업에 들어가지 않는다 — 복원 뒤 다시 둘 것. 개인키를 넣지 말 것(인증서가 아닌 블록은 세어 경고한다)'],
   'release-signing-keys.conf': ['업그레이드 서명 신뢰 공개키(호스트 관리자가 직접 둔다, 검토 S-10)', '비밀 없음(공개키). 웹 경로로 쓸 수 없는 확장자다. 회수(revoked)는 저장소 키 파일보다 이긴다. 0600/0640 권장'],
@@ -36,6 +39,14 @@ const NOTES = {
   'scan-journal.json': ['실행 중 스캔 기록 + 재시작 뒤 자동 재개(상태, v2.737)', "상태 파일(백업 감시 제외). 아이실론 du·iDRAC 대역·IP 스캔이 시작할 때 적고 끝나면 지운다 — 업그레이드·재시작으로 남은 항목은 다음 기동 2분 뒤(SCAN_RESUME_DELAY_MS) 자동으로 다시 시작한다(사슬마다 최대 2번). 비밀은 적지 않는다(대상 id·대역 id·원격 작업 id). 지우면 끊긴 스캔이 다음 주기까지 다시 돌지 않을 뿐 다른 영향은 없다"],
   'upgrade-status.json': ['업그레이드 확인·적용·자동 확인·엣지 동기화 기록(상태, v2.736.2 · v2.865 lastEdgeSync)', '상태 파일(백업 감시 제외). 서버 프로세스만 쓴다. 자동 업그레이드로 재시작한 뒤에도 업그레이드 화면이 \'언제 무엇을 했는지\' 를 보이기 위한 것 — 지우면 그 표시가 다음 확인까지 비고, 업그레이드 동작에는 영향이 없다'],
   'upgrade-kept-bundles.json': ['중앙이 패키지 폴더에 보관한 업그레이드 번들 기록(상태, v2.859)', '상태 파일(백업 감시 제외). 중앙이 자기 업그레이드를 적용한 번들(+서명 manifest)을 패키지 폴더(packages)에 복사해 두고 그 이름을 적는다 — 엣지 자동 업그레이드(뒤처진 엣지에 다시 push)와 /dl(엣지 자체 확인)이 그 번들을 쓴다. 여기 적힌 파일만 UPGRADE_KEEP_BUNDLES(기본 3)개를 넘으면 오래된 것부터 지운다(관리자가 내려받은 패키지는 건드리지 않는다). 지우면 정리 대상에서 빠질 뿐 동작에는 영향이 없다'],
+  'bm-assets.json': ['물리서버 자산 원장(보증 · 계약 — v3.45. 서비스 태그별 보증 만료일 · 종류 · 구매일 · 계약 번호 · 지원 종료일. 비밀 없음)', '전체 범위 관리자가 CSV 로 올린다(특수 기능 › Bare Metal Server › 자산 원장). 지우면 모든 서버의 보증이 ‘모름’ 이 된다 — 같은 CSV 를 다시 올리면 복구된다. 손상이면 보존하고 쓰기(409)를 막는다'],
+  'bm-fw-baseline.json': ['물리서버 펌웨어 기준(관리자 지정 — v3.45. 모델 · 구성요소별 기준 버전. 비밀 없음)', '지우면 지정 기준이 사라지고 같은 법인 · 같은 모델의 다수 버전으로만 대조한다. 손상이면 보존하고 쓰기(409)를 막으며 다수 버전으로만 대조했다고 화면에 밝힌다'],
+  'bm-power.json': ['물리서버 원격 전원 조작 · 위치 LED 켜기 스위치(v3.52 — 켜기 · 강제 동작 허용 · 바꾼 사람 · 시각. 기본 꺼짐. 비밀 없음)', '지우면 꺼짐(전원 · LED 단추가 막힌다). 손상이면 꺼짐으로 읽고 쓰기를 막는다(서비스 점검). 바꾸기는 전체 범위 관리자 + 본인 OTP. 복원은 지금 것을 유지한다(백업이 OTP 없이 다시 켜지 않게).'],
+  'bm-events.json': ['물리서버 장애 바로 받기(Redfish 이벤트 구독) 설정(v3.52 — 켜기 · 받는 주소 · 받는 주소 비밀 · Context 열쇠. 기본 꺼짐. **비밀이 들어 있다** — 비밀 금고 정책대로 봉인 · 0600)', '지우면 꺼짐(장비가 보내는 이벤트를 404 로 거절 — 장비의 구독은 남는다). 비밀이 새면 ‘다시 점검하라’ 신호만 보낼 수 있다(장애를 지어내지 못한다) — 설정에서 비밀을 새로 만들고 다시 구독한다. 복원은 지금 것을 유지한다.'],
+  'partfault-escalation.json': ['부품 장애 알림 단계 올리기 · 당직 설정(v3.51 — 정책 · 단계 분 · 받는 메일 주소 · 요일별 당직 이름 · 메일. 기본 꺼짐. 비밀 없음)', '지우면 꺼짐(단계 알림이 멈춘다 — 지금 알림은 그대로). 손상이면 쓰기를 막는다(서비스 점검).'],
+  'partfault-escalation-state.json': ['부품 장애 알림 단계 올리기 진행 기록(v3.51 — 장애마다 보낸 단계 · 확인한 사람 · 시각. 상태 파일)', '지우면 열린 장애의 단계를 처음부터 다시 센다(보낸 단계를 다시 보낼 수 있다). 복원 때는 지금 것을 유지한다.'],
+  'bm-cases.json': ['물리서버 제조사 케이스 기록(v3.50 — 서비스 태그별 케이스 번호 · 진행 상태 · 이력. 비밀 없음)', '지우면 케이스 기록이 사라진다(제조사 쪽 케이스는 그대로). 손상이면 쓰기를 막는다(서비스 점검).'],
+  'bm-advisories.json': ['물리서버 펌웨어 보안 권고 표(v3.50 — 사람이 확인해 올린 권고 번호 · 종류 · 고친 버전. 비밀 없음)', '지우면 권고 대조를 하지 않는다(‘대조하지 않았음’ 으로 보인다). 손상이면 쓰기를 막는다.'],
   'bareos-rehearsal.json': ['Bareos 복원 검증(리허설) 정책(v2.862 — 켜기 · 요일 · 시각 · 법인마다 대수 · 성공한 검증용 VM 지우기 · 법인별 데이터스토어. 비밀 없음)', '기본은 꺼짐(검증은 VM 을 만들고 데이터스토어를 쓴다 — 전체 범위 관리자 + 본인 OTP 로 켠다). 손상이면 보존하고 검증 · 저장을 멈춘다. 지우면 꺼진 기본값'],
   'bareos-rehearsal-state.json': ['Bareos 복원 검증 회차 · 마지막 검증 시각 · 최근 회차 20건(상태, v2.862)', '상태 파일(백업 감시 제외). 회차는 보내기 전에 적는다(같은 날 다시 돌지 않게). 지우면 오늘 차례가 지난 법인이 한 번 더 돌 수 있고 돌아가며 고르는 순서가 처음부터 다시 시작한다'],
   'bareos-digest.json': ['Bareos 일일 요약 메일 설정(v2.862 — 켜기 · 시각. 비밀 없음)', '기본은 켬 08:30(사용자 결정). 손상이면 보존하고 발송 · 저장을 멈춘다. 지우면 기본값'],
@@ -47,6 +58,7 @@ const NOTES = {
   'isidu-edge-targets.json': ['엣지가 받은 아이실론 디렉터리 사용량 대상 사본(상태, v2.736)', '상태 파일(백업 감시 제외). 지우면 다음 설정 pull(5분)까지 그 엣지의 조사가 멈춘다'],
   'isidu-push.json': ['아이실론 디렉터리 사용량 엣지 push 커서(상태, v2.736)', '지우면 처음부터 다시 보낸다 — 중앙이 같은 대상·시각을 한 번만 넣으므로 중복되지 않는다'],
   'ssh': ['아이실론 디렉터리 사용량 SSH 키 디렉터리(ssh/isidu_key — 0700/0600, v2.736)', '⚠ 비밀(개인키). 백업에 들어가지 않는다(확장자 화이트리스트 밖). 지우면 다음 조사 때 새 키가 생기고 아이실론 authorized_keys 에 공개키를 다시 넣어야 한다'],
+  'svc-status-settings.json': ['포탈 서비스 상태 모니터링 설정(v3.54 — 측정 켜짐 · 주기 · 시한 · 끊김/지연 기준 · 보관 · 종류 · 알림 · 측정 제외)', '중앙 전용(엣지는 중앙이 계산한 자기 몫만 받는다). 손상이면 보존하고, 이 프로세스가 한 번 읽은 값(제외 · 알림)으로 계속 돈다'],
   'xfer-speed-settings.json': ['법인 간 전송 속도 측정 설정(v2.735 — 자동 측정 켬·간격 실행·예약 실행·제외 엣지)', '중앙 전용(엣지로 배포하지 않는다). 손상이면 보존하고 기본값(꺼짐)으로 읽는다'],
   'xfer-speed-schedule-state.json': ['법인 간 전송 속도 예약 실행 처리 기록(상태, v2.735)', '상태 파일(백업 감시 제외). 지우면 지난 예약 시각을 다시 판정한다 — 유예(30분) 안의 시각은 한 번 더 실행될 수 있다'],
   'idrac.json': ['iDRAC 등록부 — 전력·온도·인벤토리를 수집하는 Dell·HPE 서버 목록(v2.628 에 bmusage/poller.js 가 손상 여부만 확인하도록 읽는다)', ''],
@@ -95,6 +107,8 @@ const NOTES = {
   'pdu.db': ['PDU 전력 시계열', ''],
   'rma-history.db': ['원격 명령(RMA) 실행 이력', ''],
   'rma-tests.db': ['원격 점검(RMA) 결과 이력', '상태 변화 + 1시간 단위만 저장(diff-저장)'],
+  'os-inventory.json': ['게스트 조회 실제 OS 저장소 — DB(os-inventory.db)를 열지 못할 때의 저장소이자 DB 의 내보내기본(VM 별 1행 — 게스트에서 읽은 실제 OS · ESXi 보고 guestOS 와의 불일치 · 쓰기 순서 표지)',
+    '옆에 `os-inventory.json.floor`(v3.76.1 — 이 파일을 쓴 포탈이 아는 가장 늦은 쓰기 순서 표지 한 줄 · 비밀 없음 · 0600)를 함께 둔다. 지우면 바닥 근거가 JSON 첫 기록의 칸 · 파일 수정 시각만 남아, 시계가 앞서 있던 때 쓴 VM 을 지운 뒤 DB 없이 다시 조회한 결과가 다음 기동에서 걸러질 수 있다 — JSON 을 옛 사본으로 되돌릴 때도 옆 파일은 그대로 둔다(이 기계가 아는 바닥이 남아야 한다). 저장소를 처음부터 다시 만들 때(JSON · os-inventory.db 를 지울 때)는 옆 파일도 함께 지운다(남으면 그 바닥이 이어진다). 두 파일 다 일반 파일이 아니면(폴더 · 이름 있는 파이프) 읽지 않는다'],
   'ipam.db': ['IPAM IP 관리대장(외부 프로그램이 직접 읽는 공유 파일)',
     '⚠ WAL 로 전환하지 말 것(외부 리더의 -wal/-shm 호환 미확인). **DB 경로 이관 대상에서도 제외**된다 — 외부 연동이 경로를 고정으로 알고 있기 때문'],
   'vcenter-logs-cursor.json': ['vCenter 이벤트 수집 커서(상태, v2.765 — 읽은 마지막 시각·온전한 시각·연속 상한 수)', '상태 파일(백업 감시 제외). 지우면 다음 수집이 마지막 저장 시각부터 다시 읽는다(중복 저장은 없음 — 번호@시각 키)'],
@@ -117,15 +131,23 @@ function moduleSummary(text) {
 }
 
 const files = new Map(); // fileName -> { modules:Set, atomic:bool, preserve:bool, mode600:bool, summary }
+// 공용 읽기 판정(util/jsonFileRead.js readJsonFile · makeJsonFileReader · jsonFileLoad.js makeJsonFileLoader — 반증 11g N-f)은 기본이 손상 보존(preserve = true) — `preserve: false` 를 주지 않은 호출이 하나라도 있으면
+// 보존으로 센다(일부러 옮기지 않는 모듈(긴급중단 · 수집 서버 전력 등)은 그대로 빈칸). 11d 에 release-notes.js 가 이 판정으로 옮겨 표에서 빠졌다.
+// 한계(다른 칸과 같다): 모듈 단위라 한 모듈이 여러 파일을 다루면 모두 같은 표시다(예: 세션 보안의 신뢰 사본은 옮기지 않지만 ✅).
+const readerPreserves = (text) => [...text.matchAll(/\b(?:readJsonFile|makeJsonFileReader|makeJsonFileLoader)\(([^\n]*)/g)].some((m) => !/\bpreserve:\s*false\b/.test(m[1]));
+// v3.80: 주기 상태 파일은 대기열 원자 쓰기(util/queuedWrite.js — 같은 tmp → fsync → rename · 기본 mode 0o600)로 옮겼다. 그 호출 꼴도 '원자적' · '0600' 으로 센다 —
+//   예전 판정(atomicWriteFileSync 낱말만)은 옮긴 파일 20여 종을 '원자적 아님 · 0600 아님' 으로 거짓 표시했다.
+const ATOMIC_RE = /atomicWriteFileSync|atomicWriteFileAsync\(|writeFileQueued\(|writeFileNowSync\(|writeFileDurable\(/;
+const MODE600_RE = /0o600|writeFileQueued\(|writeFileNowSync\(|writeFileDurable\(/;
 // v2.591: 인증 실패 정지 파일은 `createAuthGuard({ file: '<name>' })` 로 만든다 — 위 두 패턴이 못 읽어 v2.590 의 7종과
 // v2.591 의 4종이 이 문서에 **하나도 없었다**(그런데 --check 는 통과했다). 쓰기 속성은 호출 모듈이 아니라 공용 코어
 // (util/authGuard.js)의 것이므로 거기서 읽는다(주석 속 낱말이 아니라 **호출 꼴**로 — 그 머리말이 preserveCorrupt 를
 // '하지 않는다' 고 적고 있다).
 const GUARD_TEXT = fs.readFileSync(path.join(SRC, 'util/authGuard.js'), 'utf8');
-const GUARD_FLAGS = { atomic: /atomicWriteFileSync\(/.test(GUARD_TEXT), preserve: /preserveCorrupt\(/.test(GUARD_TEXT), mode600: /0o600/.test(GUARD_TEXT) };
+const GUARD_FLAGS = { atomic: ATOMIC_RE.test(GUARD_TEXT), preserve: /preserveCorrupt\(/.test(GUARD_TEXT), mode600: MODE600_RE.test(GUARD_TEXT) };
 // v2.595(감사 FS-6): 작업 로그 링버퍼는 `createActivityLog({ fileName: '<name>' })` 로 만든다 — 같은 이유로 6종이 빠져 있었다.
 const ACT_TEXT = fs.readFileSync(path.join(SRC, 'util/activityLog.js'), 'utf8');
-const ACT_FLAGS = { atomic: /atomicWriteFileSync\(/.test(ACT_TEXT), preserve: /preserveCorrupt\(/.test(ACT_TEXT), mode600: /0o600/.test(ACT_TEXT) };
+const ACT_FLAGS = { atomic: ATOMIC_RE.test(ACT_TEXT), preserve: /preserveCorrupt\(/.test(ACT_TEXT), mode600: MODE600_RE.test(ACT_TEXT) };
 for (const f of walk(SRC)) {
   const text = fs.readFileSync(f, 'utf8');
   for (const m of text.matchAll(/createActivityLog\(\s*\{\s*fileName:\s*'([^']+)'/g)) {
@@ -158,9 +180,10 @@ for (const f of walk(SRC)) {
     if (!name || name.includes('/') || name.startsWith('.')) continue;
     const cur = files.get(name) || { modules: new Set(), atomic: false, preserve: false, mode600: false, summary: '' };
     cur.modules.add(rel);
-    if (/atomicWriteFileSync/.test(text)) cur.atomic = true;
-    if (/preserveCorrupt/.test(text)) cur.preserve = true;
-    if (/0o600/.test(text)) cur.mode600 = true;
+    if (ATOMIC_RE.test(text)) cur.atomic = true;
+    // 공용 읽기 판정(util/jsonFileRead.js readJsonFile · makeJsonFileReader)은 기본이 손상 보존(preserve = true) — 그 호출도 보존으로 센다(11d 에 release-notes.js 가 옮겨 표에서 빠졌다)
+    if (/preserveCorrupt/.test(text) || readerPreserves(text)) cur.preserve = true;
+    if (MODE600_RE.test(text)) cur.mode600 = true;
     if (!cur.summary && summary) cur.summary = summary;
     files.set(name, cur);
   }
@@ -180,7 +203,15 @@ let md = `# 설정·데이터 파일 레퍼런스 (자동 생성)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이다. 설명 보완은 \`scripts/config-doc.mjs\` 의 \`NOTES\` 에 추가한다.
 - 열 의미: **원자적** = 쓰기 도중 크래시에도 파일이 깨지지 않음(\`atomicWriteFileSync\`) · **손상보존** = 읽기 실패 시 원본을 \`.corrupt.<ts>\` 로 보존 · **0600** = 소유자만 읽기
 
-> ⚠️ **백업**: 설정 › 포탈 백업이 이 디렉터리를 통째로 담는다. 수동 백업 시에도 \`portal.env\`·\`auth-secret\`·\`secrets-key\`·\`users.json\` 은 반드시 포함할 것 — 이 넷이 없으면 복원해도 로그인·복호가 안 된다.
+> ⚠️ **백업**: 설정 › 포탈 백업은 이 디렉터리 맨 위의 \`.json\`·\`.env\` 파일만 담는다(큰 수집 파일 4개(\`central-inventory.json\` · \`central-agent-config.json\` — 엣지 설정 사본은 엣지별로 따로 담는다 · \`ipam-scan-history.json\` · \`ipam-scan-results.json\`) · DB 는 빼고, 엣지 수집본을 포함한 상태 파일은 담되 변경 감시 · 엣지 설정 push 에서는 뺀다 — 복원은 그 일부를 건너뛰거나 지금 값을 둔다 · \`portal.env\` 는 키 · 토큰 값을 가려서). **비밀 키는 백업에 없다** — \`secrets-key\`·\`auth-secret\` 은 확장자가 없어 들어가지 않고 \`portal.env\` 의 \`SECRETS_KEY\`·\`AUTH_SECRET\` 값은 가려진다(복원 때 지금 호스트의 값을 이어 쓴다). 자격증명 저장 방식이 암호화인 설치는 키(\`secrets-key\` 또는 \`SECRETS_KEY\`)를 **백업과 따로** 보관할 것(잃었을 때는 아래 🔑). \`auth-secret\` 은 없으면 새로 만들어지고 모두 다시 로그인할 뿐이다. 수동 백업이면 \`portal.env\`·\`users.json\` 과 함께 이 키 파일을 둔다.
+>
+> 🔑 **키 없이 다른 호스트로 복원**(보안 잔여 11-27 M3): 자격증명 저장 방식이 암호화면 \`users.json\` 의 OTP 시드도 봉인돼 있어, 키(\`secrets-key\` 또는 \`SECRETS_KEY\`)를 함께 옮기지 않으면
+> OTP 로그인이 되지 않고 콘솔 OTP 도구도 새 등록을 거절한다(키 확인 값 불일치). 키를 정말 잃었으면 포탈 환경(리눅스 설치본은 \`portal.env\`)에 \`SECRETS_KEY_LOST=true\` 를 한 줄 넣고 한 번 재시작한 뒤
+> (옛 키로 봉인된 비밀 값은 전부 다시 입력해야 한다) \`sudo vmware-portal-otp\` 로 다시 등록하고, 끝나면 그 줄을 지운다.
+>
+> 🔐 **키를 옮겨도 되살아나지 않는 것**(반증 3회차 정정): SSH 키 저장소(\`ssh-keys.json\`)의 개인키 · passphrase · 법인 공통 계정 비밀번호는 봉인돼 있어도 백업에 싣지 않는다(지문 · 공개키 · 이름만).
+> 복원은 지금 파일의 같은 키(지문) · 같은 계정 값을 이어 붙이므로, 다른 호스트로 복원하면 **키를 함께 옮겨도** 그 키는 빠지고 계정은 비밀번호 없이 남는다(설정 › 보안 › 서버 접속(SSH · Windows)에서 다시 등록).
+> \`portal.env\` 의 토큰 값(\`CENTRAL_TOKEN\` 등)도 새 호스트 값을 쓴다 — 엣지가 쓰던 값을 이어 쓰려면 복원 전에 새 호스트 \`portal.env\` 에 옮겨 둔다.
 >
 > 💾 **용량**: 디스크를 쓰는 것은 거의 전부 \`.db\`(SQLite 시계열)다. 특수 기능 › 포탈 DB 에서
 > 파일별 크기를 보고, 필요하면 \`db-location.json\` 으로 큰 볼륨에 옮긴다.

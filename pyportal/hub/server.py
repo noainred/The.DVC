@@ -14,10 +14,13 @@
 from __future__ import annotations
 
 import hmac
+import io
 import json
 import mimetypes
 import posixpath
 import re
+import socket
+import sqlite3
 import time
 import traceback
 from http import HTTPStatus
@@ -25,13 +28,15 @@ from http.cookies import SimpleCookie
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .auth import AuthError
 from .catstore import COLORS as CATEGORY_COLORS, DEFAULT_CATEGORY_ID, slugify as cat_slugify
 from . import csvio
 from .config import APP_NAME, STATIC_DIR, VERSION, config
 from .history import RANGE_LABELS, RANGES
+from .inbound import SLOW_PHASES, TRUSTED_PHASES, ConnPhase, InboundDeadline, PhaseReader, PhaseWriter
+from .jsonfile import load_error_text
 from .settings import BACKUP_INTERVAL_CHOICES, HEALTH_INTERVAL_CHOICES
 from .ssrf import ValidationError
 
@@ -53,18 +58,181 @@ SECURITY_HEADERS = {
 
 ID_PATTERN = r"([A-Za-z0-9_-]{1,64})"
 NAME_PATTERN = r"([A-Za-z0-9._-]{1,80})"
+# 전체 점검 31회차 F1(재현): 사용자 라우트는 ID_PATTERN 을 쓰면 안 된다 — 계정 생성은 1~64자 아무 글자나 받는데(`.`·`@`·한글)
+#   관리 라우트가 [A-Za-z0-9_-] 만 받아 그런 계정은 로그인은 되지만 중지·삭제·비밀번호 변경이 전부 404 였다(퇴사자 계정을 폐기할 수 없음).
+#   퍼센트 인코딩된 한 경로 조각을 받아 핸들러가 디코드한다(_user_arg — 64자 넘으면 404).
+USER_PATTERN = r"([^/]{1,800})"
 
 
 def _route(pattern: str):
     return re.compile("^" + pattern + "$")
 
 
+def _reject_lone_surrogates(value) -> None:
+    """전체 점검 117회차 F3(재현): JSON 은 짝 없는 서로게이트("\\ud800" — 잘린 이모지 등)를 그대로 str 로 읽지만 UTF-8 로는 쓸 수 없다.
+    저장소는 메모리 목록을 먼저 바꾼 뒤 파일에 쓰므로, viewer 가 그런 이름의 바로가기를 하나 만들면 저장은 400 으로 실패하고 **메모리에만 남아**
+    공개 GET /api/shortcuts · 내보내기가 전부 400(대시보드 빈 화면), 그 뒤의 모든 바로가기 저장도 400 이었다(재기동 전까지 — 임시 파일도 남음).
+    들어오는 경계에서 막는다 — 요청 본문과 서버 파일 가져오기(JSON)가 이 함수를 지난다."""
+    try:
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValidationError("저장할 수 없는 문자가 들어 있습니다(짝이 맞지 않는 서로게이트 — 잘린 이모지 등). 그 글자를 지우고 다시 시도하세요.") from None
+    except (ValueError, RecursionError):
+        pass   # NaN · 순환 등은 이 검사의 대상이 아니다(각 저장소의 정규화가 다룬다)
+
+
 class HubHandler(BaseHTTPRequestHandler):
     server_version = f"GlobalDCServiceHub/{VERSION}"
     protocol_version = "HTTP/1.1"
-    # 데이터를 보내지 않고 연결만 붙잡는 클라이언트(slowloris)가 스레드를 점유하지
-    # 못하게 한다. keep-alive 유휴 연결도 이 시간이 지나면 닫힌다.
+    # keep-alive 유휴 시한(recv 1회 단위 소켓 시한). 이것만으로는 1바이트씩 흘리는 연결이 끊기지 않는다 —
+    # 요청 줄·헤더·본문의 전체 시한은 아래 단계 시한(보안 잔여 11-27 L12 — hub/inbound.py)이 맡는다.
     timeout = 20
+    # 통합 점검 2회차(성능): TCP_NODELAY — 응답은 PhaseWriter 조각(약 40KB)마다 · stdlib 는 헤더와 본문을 따로 쓴다.
+    # 네이글이 켜져 있으면 상대의 지연 ACK 를 기다려 keep-alive 응답마다 약 40ms 멈췄다(tests KeepAliveLatencyTest).
+    disable_nagle_algorithm = True
+
+    # ---------- 수신 단계 시한(보안 잔여 11-27 L12) ----------
+
+    def setup(self):
+        super().setup()
+        stock = self.rfile
+        seat = getattr(self.server, "conn_phase", None)
+        self._conn = (seat(self.request) if seat is not None else None) or ConnPhase()
+        self._rx = PhaseReader(self.connection, self.timeout, tracker=self._conn)
+        self.rfile = io.BufferedReader(self._rx, io.DEFAULT_BUFFER_SIZE)
+        stock.close()   # makefile 참조를 명시적으로 돌려준다(CPython 은 참조 수로도 닫지만 그것에 기대지 않는다)
+        # 반증 1회차 M1: 응답 쓰기도 단계 시한 — base(헤더 시한) + 보낸 바이트/최저 속도, 상한(본문과 같은 값).
+        self._tx = PhaseWriter(self.connection, self.timeout, tracker=self._conn,
+                               auto=(self._srv_value("header_timeout", config.header_timeout),
+                                     self._srv_value("body_min_rate", config.body_min_rate),
+                                     self._srv_value("body_timeout_max", config.body_timeout_max)))
+        self.wfile = self._tx
+        self._first_request = True
+
+    def _note_drop(self, kind) -> None:
+        """연결 보호 집계 — 서버가 자리를 되찾으려고 끊은 연결(shed)은 서버가 이미 셌다."""
+        if self._conn.shed:
+            return
+        note = getattr(self.server, "note_inbound_drop", None)
+        if note:
+            note(kind)
+
+    def _srv_value(self, name, fallback):
+        value = getattr(self.server, name, None)
+        return fallback if value is None else value
+
+    def handle_one_request(self):
+        """요청 하나 — 유휴 대기와 헤더 단계를 나눈다.
+
+        - 새 연결의 첫 요청: 입장(스레드 시작) 시각부터 헤더 시한 — 아무것도 안 보내는 연결이 유휴 20초 + 헤더 시한을 쥐지 못하게.
+        - keep-alive 다음 요청: 유휴 대기(소켓 시한 20초 · 무로그)는 세지 않고, 첫 바이트부터 헤더 시한.
+        - 유휴 상태에서는 서버의 입장 표에 '유휴' 로 올라, 자리가 가득 찼을 때 오래 쉰 연결부터 되찾을 수 있다(서버 conn_idle/conn_busy).
+          요청을 마친 연결이 스스로 자리를 넘기지는 않는다(반증 1회차 M1 — 넘기면 공격 중 정상 keep-alive 만 끊겼다).
+        - 시한 초과는 응답 없이 닫는다(요청 줄도 못 받았을 수 있다 — send_error 가 이전 요청 속성을 쓰게 된다).
+        """
+        rx = self._rx
+        srv = self.server
+        first = self._first_request
+        self._first_request = False
+        rx.end()
+        self._tx.end()
+        self._conn.trusted = False
+        self._conn.user = None
+        header_timeout = self._srv_value("header_timeout", config.header_timeout)
+        try:
+            if first:
+                # 입장 시각부터(반증 2회차 R2-1 — 서버가 자리를 잡으면서 ConnPhase 를 헤더 단계로 열어 둔다. 스레드 시작 지연만큼
+                #   헤더 시한이 늘거나, 그사이 '처리 중' 으로 보여 되찾기 예측에서 빠지지 않게).
+                conn = self._conn
+                rx.begin("header", header_timeout, started=conn.started if conn.phase == "header" else None)
+                got = self.rfile.peek(1)
+            else:
+                conn_idle = getattr(srv, "conn_idle", None)
+                if conn_idle is not None and not conn_idle(self.request):
+                    self.close_connection = True   # 이미 자리를 되찾긴 연결
+                    return
+                got = self.rfile.peek(1)            # 유휴 대기 — 버퍼에 남은 파이프라인 바이트가 있으면 바로 돌아온다
+                conn_busy = getattr(srv, "conn_busy", None)
+                if got and conn_busy is not None and not conn_busy(self.request):
+                    self.close_connection = True   # 대기 중 내보내졌다(자리 가득)
+                    return
+                if got:
+                    rx.begin("header", header_timeout)
+        except InboundDeadline:
+            self.close_connection = True           # 새 연결이 아무것도 보내지 않았다
+            self._note_drop("silent")
+            rx.end()
+            return
+        except OSError:
+            self.close_connection = True           # 유휴 시한(socket.timeout 은 OSError 하위)·리셋 — 정상 종료, 로그 없음
+            rx.end()
+            return
+        if not got:
+            self.close_connection = True
+            rx.end()
+            return
+        try:
+            super().handle_one_request()
+        except InboundDeadline as exc:
+            self.close_connection = True
+            self._note_drop(exc.phase)
+        except ConnectionError:
+            # 상대가 요청 도중 끊었다(리셋 · 깨진 파이프) — 서버 오류가 아니다. 예전에는 stdlib 가 연결마다 traceback 을 찍어
+            #   미인증 연결이 RST 만으로 로그를 채울 수 있었다(되찾기 · 시한으로 끊긴 공격 연결이 다시 붙을 때 흔하다).
+            self.close_connection = True
+        finally:
+            rx.end()
+            self._tx.end()
+
+    def parse_request(self):
+        ok = super().parse_request()
+        if ok and self._rx.eof_in_phase:
+            # 빈 줄 대신 EOF 로 끝난 헤더 — 요청을 다 받지 못했다(상대가 닫았거나 서버가 자리를 되찾았다). 처리하지도 응답하지도 않는다.
+            self.close_connection = True
+            self._note_drop("eof")
+            return False
+        if ok:
+            # 헤더를 다 받았다 — 헤더 단계를 닫는다. 열어 두면 본문 없는 요청의 처리 시간이 '헤더 단계' 로 보여 서버가 처리 중인
+            # 연결을 자리 되찾기 대상으로 고른다(본문 단계는 _drain_body 가 따로 연다).
+            self._rx.end()
+        return ok
+
+    def _reply_and_linger(self, status, message, **extra) -> None:
+        """라우팅하지 않고 오류로 답한 뒤 연결을 닫는다.
+
+        상대가 아직 본문을 보내는 중에 읽지 않은 데이터를 남긴 채 닫으면 커널이 RST 를 보내고, RST 를 받으면 아직 읽지 않은 응답을
+        버리는 클라이언트 스택이 있다(Apache lingering close 와 같은 이유 — 리눅스 루프백 실측에서는 응답이 남았다) —
+        SHUT_WR 뒤 짧게(1초 · 64KiB) 읽어 버린다. 쓰기는 2초 시한(응답을 받아 가지 않는 상대에게 20초 묶이지 않게).
+        """
+        self.close_connection = True
+        payload = {"success": False, "error": message}
+        payload.update(extra)
+        tx = self._tx
+        tx.end()
+        tx.begin("write", 2.0)
+        try:
+            self._json(payload, status=status, extra_headers={"Connection": "close"})
+        except (InboundDeadline, OSError):
+            pass
+        finally:
+            tx.end()
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        rx = self._rx
+        rx.begin("linger", 1.0)
+        try:
+            drained = 0
+            while drained < 65536:
+                chunk = self.rfile.read1(65536)
+                if not chunk:
+                    break
+                drained += len(chunk)
+        except (InboundDeadline, OSError, ValueError):
+            pass
+        finally:
+            rx.end()
 
     # ---------- 응답 헬퍼 ----------
 
@@ -106,13 +274,22 @@ class HubHandler(BaseHTTPRequestHandler):
             self._body_raw = b""
             self._body_error = "chunked 전송은 지원하지 않습니다(Content-Length 필요)."
             return
-        raw = self.headers.get("Content-Length", "0")
-        try:
-            length = int(raw)
-        except ValueError:
+        # 보안 잔여 11-27 L12: Content-Length 는 엄격히(RFC 9112 §6.3) — int() 는 '1_0'·'+5'·' -1' 을 받아들이고, 잘못된 값에도 연결을
+        #   재사용해 남은 바이트가 다음 요청으로 파싱됐다. 서로 다른 중복 · 숫자 밖 · 12자리 초과는 라우팅 전 400 + 연결 종료.
+        #   반증 1회차 N1: 앞뒤 공백은 OWS(SP · HTAB)만 — str.strip() 은 '\xa0'·'\x0b'·'\x1c' 까지 지워 '2\xa0' 를 2 로 받았다.
+        #   반증 4회차 should(재현 — 3.13): HTTP/0.9 요청 줄('GET /')이면 stdlib 가 headers 를 {}(dict — get_all 없음)로 둬 AttributeError →
+        #   _dispatch 밖이라 미인증 한 줄로 traceback 32줄이 찍혔다(a821fd9e 는 200). get_all 이 없으면 Content-Length 없음과 같다.
+        getter = getattr(self.headers, "get_all", None)
+        values = [str(v).strip(" \t") for v in ((getter("Content-Length") if callable(getter) else None) or [])]
+        if not values:
+            values = ["0"]
+        if len(set(values)) != 1 or not re.fullmatch(r"[0-9]{1,12}", values[0]):
+            self.close_connection = True
             self._body_raw = b""
             self._body_error = "Content-Length 가 올바르지 않습니다."
+            self._body_reject = (HTTPStatus.BAD_REQUEST, self._body_error, {})
             return
+        length = int(values[0])
         if length <= 0:
             self._body_raw = b""
             self._body_error = None
@@ -123,7 +300,56 @@ class HubHandler(BaseHTTPRequestHandler):
             self._body_raw = b""
             self._body_error = "요청 본문이 너무 큽니다."
             return
-        self._body_raw = self.rfile.read(length)
+        preauth = min(self._srv_value("preauth_max_body", config.preauth_max_body), config.max_body_bytes)
+        if length > preauth and not self._conn.trusted:
+            # 반증 1회차 S2: 로그인 세션이 없는 요청의 큰 본문은 **읽기 전에** 거절한다. 본문을 받는 미인증 라우트는 로그인 ·
+            #   공개 재점검뿐이라(수 KB) 큰 본문은 쓸 데가 없고, 읽어 주면 최저 속도를 겨우 넘겨 보내는 연결이 자리를 74초씩 쥔다
+            #   (없는 경로로도). 본문을 남긴 채 닫으므로 keep-alive desync 는 없다(연결 종료 + 린저).
+            self.close_connection = True
+            self._body_raw = b""
+            path = urlsplit(self.path).path
+            if not path.startswith("/api/"):
+                self._body_reject = (HTTPStatus.NOT_FOUND, "없는 경로입니다.", {})
+            elif not self._hub_token_ok():
+                self._body_reject = (HTTPStatus.UNAUTHORIZED, "접근 토큰이 필요합니다.", {"code": "hub_token_required"})
+            else:
+                self._body_reject = (HTTPStatus.UNAUTHORIZED,
+                                     "로그인하지 않은 요청의 본문은 {} KB 까지입니다. 설정 비밀번호로 로그인해야 합니다."
+                                     .format(max(1, int(preauth) // 1024)),
+                                     {"code": "settings_login_required"})
+            self._body_error = self._body_reject[1]
+            return
+        # 본문 단계 시한: 헤더 시한 + 받은 바이트/최저 속도(상한) — 선언한 길이로 늘리지 않는다(1바이트 드립이 상한까지 쥐지 못하게).
+        rx = self._rx
+        base = self._srv_value("header_timeout", config.header_timeout)
+        rate = self._srv_value("body_min_rate", config.body_min_rate)
+        cap = self._srv_value("body_timeout_max", config.body_timeout_max)
+        rx.begin("body", base, min_rate=rate, cap=cap)
+        try:
+            raw = self.rfile.read(length)
+        except InboundDeadline:
+            self.close_connection = True
+            self._body_raw = b""
+            self._body_error = "요청 본문을 제시간에 다 받지 못했습니다."
+            self._note_drop("body")
+            self._body_reject = (HTTPStatus.REQUEST_TIMEOUT,
+                                 "요청 본문을 제시간에 다 받지 못했습니다(초당 최소 {} KB · 최대 {}초). "
+                                 "네트워크 상태를 확인한 뒤 다시 시도하세요.".format(int(rate) // 1024, int(cap)),
+                                 {"code": "request_timeout"})
+            return
+        finally:
+            rx.end()
+        if len(raw) < length:
+            # 끝까지 오지 않은 본문(상대가 중간에 닫음) — 앞부분이 유효한 JSON·CSV 라도 처리하지 않는다.
+            self.close_connection = True
+            self._body_raw = b""
+            if self._conn.shed:
+                self._body_drop = True   # 서버가 자리를 되찾으려고 끊었다 — 응답하지 않는다
+                return
+            self._body_error = "요청 본문이 끝까지 오지 않았습니다(연결이 중간에 끊김)."
+            self._body_reject = (HTTPStatus.BAD_REQUEST, self._body_error, {})
+            return
+        self._body_raw = raw
         self._body_error = None
 
     def _read_json(self):
@@ -133,9 +359,16 @@ class HubHandler(BaseHTTPRequestHandler):
         if not raw:
             return {}
         try:
-            return json.loads(raw.decode("utf-8"))
+            payload = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             raise ValidationError("JSON 형식이 올바르지 않습니다.")
+        except RecursionError:
+            # 전체 점검 117회차 F4(재현): 깊게 중첩된 본문('[' 20만 개)은 RecursionError(ValueError 아님)라 미인증 요청 한 번마다
+            #   500 + traceback 이 콘솔에 쌓였다(POST /api/health/check 는 로그인 없이 본문을 읽는다) — 형식 오류 400 으로.
+            raise ValidationError("JSON 형식이 올바르지 않습니다(중첩이 너무 깊습니다).") from None
+        if b"\\u" in raw:
+            _reject_lone_surrogates(payload)
+        return payload
 
     def _body_dict(self):
         payload = self._read_json()
@@ -268,7 +501,25 @@ class HubHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method):
         self._response_started = False   # keep-alive 로 같은 핸들러가 여러 요청을 처리한다 — 요청마다 초기화
+        self._body_reject = None
+        self._body_drop = False
+        self._tx.end()   # 'Expect: 100-continue' 의 100 응답이 연 쓰기 단계를 닫는다(본문 수신 · 처리 시간을 쓰기 시한에 세지 않게)
+        # 반증 1회차 S2 · M1: 로그인 세션을 가진 요청인지 — 큰 본문 허용 · 자리 되찾기 제외에 쓴다(판정 실패는 미인증으로).
+        #   반증 2회차 S: 계정도 적는다 — 되찾기 제외는 계정당 몇 개까지(HubServer.trusted_slow_per_user)라 viewer 계정 하나로 64칸을 못 쥔다.
+        try:
+            user = self._session_user() if self._hub_token_ok() else None
+            self._conn.trusted = bool(user)
+            self._conn.user = str(user.get("username", "")) if user else None
+        except Exception:  # noqa: BLE001 — 신뢰 판정일 뿐이다(라우트가 같은 판정을 다시 하고 오류는 그쪽에서 답한다)
+            self._conn.trusted = False
+            self._conn.user = None
         self._drain_body()
+        if self._body_drop:
+            return None
+        if self._body_reject:
+            # 보안 잔여 11-27 L12: 본문 시한 초과(408)·끝까지 오지 않은 본문·잘못된 Content-Length(400)는 라우팅하지 않는다.
+            status, message, extra = self._body_reject
+            return self._reply_and_linger(status, message, **extra)
         path = urlsplit(self.path).path
         if not path.startswith("/api/"):
             if method in ("GET", "HEAD"):
@@ -298,6 +549,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 return self._error(HTTPStatus.NOT_FOUND, "대상을 찾을 수 없습니다.")
             except ValueError as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            except InboundDeadline:
+                raise   # 보안 잔여 11-27 L12: 쓰기 시한 · 자리 되찾기 — 500 을 덧쓰지 않고 핸들러가 조용히 닫는다
             except Exception as exc:  # noqa: BLE001
                 # v2.768(점검 R3-C3-3·C3-6): 위 목록 밖 예외(http.client.HTTPException·csv.Error 등)는 예전에
                 # 응답 없이 연결을 끊었다(화면은 원인 대신 네트워크 오류). 원문은 응답에 싣지 않고(내부 경로·
@@ -327,6 +580,9 @@ class HubHandler(BaseHTTPRequestHandler):
                 self.ctx.settings.section("display").get("datacenterLimit", 0))),
             "datacenterRegistered": len(self.ctx.datacenters.all()),
             "shortcutCount": len(self.ctx.shortcuts.all()),
+            # 47회차 #6: 분류 · 바로가기 파일을 못 읽었으면 화면이 '0개 · 없음' 대신 못 읽음을 밝힌다(상태만 — 경로는 싣지 않는다)
+            "loadErrors": {k: v for k, v in (("categories", self.ctx.categories.load_error()),
+                                             ("shortcuts", self.ctx.shortcuts.load_error())) if v} or None,
             "healthTlsVerify": config.health_tls_verify,
             # 메인 모니터링 포탈로 돌아가는 링크(설정된 경우에만). 등록된 바로가기 URL 이
             # 이미 공개 조회로 나가므로 이 주소만 따로 감출 이유는 없다.
@@ -337,7 +593,8 @@ class HubHandler(BaseHTTPRequestHandler):
             # 경로는 **로그인한 사용자에게만** 준다(6차 감사 수정). 미인증 응답에 절대경로를
             # 실으면 서버 구조가 드러나고, "초기 비밀번호가 아직 살아 있다"는 사실까지 알려
             # 공격자에게 표적을 지정해 주는 셈이 된다.
-            "initialPasswordFile": (str(config.initial_password_file)
+            # 35회차 R4: 경로(데이터 폴더 절대경로)는 admin 에게만 — 그 밖의 로그인 사용자는 있음 여부만(true).
+            "initialPasswordFile": ((str(config.initial_password_file) if user.get("role") == "admin" else True)
                                     if user and self.ctx.users.initial_password_present() else None),
             "setupPending": bool(self.ctx.users.initial_password_present()) if user else None,
         })
@@ -355,13 +612,17 @@ class HubHandler(BaseHTTPRequestHandler):
             "summary": self.ctx.datacenters.summary(visible),
             "displayLimit": limit,
             "totalRegistered": len(self.ctx.datacenters.all()),
+            # 46회차 H2: 목록을 못 읽었으면 '0곳' 이 아니라 못 읽음(손상 · 읽기 오류 — 내장 샘플을 대신 보이지 않는다)
+            "loadError": self.ctx.datacenters.load_error(),
         })
 
-    def api_health_latest(self):
+    def _latest_alive(self):
         # 삭제된 바로가기의 이력은 차트에는 남기되 '최근 상태' 표에는 띄우지 않는다.
         alive = {item["id"] for item in self.ctx.shortcuts.all()}
-        results = [row for row in self.ctx.history.latest().values() if row["id"] in alive]
-        return self._json({"success": True, "results": results})
+        return [row for row in self.ctx.history.latest().values() if row["id"] in alive]
+
+    def api_health_latest(self):
+        return self._json({"success": True, "results": self._latest_alive()})
 
     def api_health_history(self):
         query = self._query()
@@ -395,8 +656,9 @@ class HubHandler(BaseHTTPRequestHandler):
         results = self.ctx.run_health_check(targets)
         if results is None:
             # 이전 점검이 아직 진행 중 — 새로 돌리지 않고 최신 결과를 돌려준다.
-            return self._json({"success": True, "results": list(self.ctx.history.latest().values()),
-                               "skipped": True})
+            # 56회차 F6(재현): /api/health/latest 와 같은 규칙으로 삭제된 바로가기의 옛 이력은 뺀다 — 예전에는 이 응답만 그 행을 실어
+            #   '최근 상태' 표에 '(삭제됨)' 줄이 떠올랐다(다음 30초 갱신까지).
+            return self._json({"success": True, "results": self._latest_alive(), "skipped": True})
         return self._json({"success": True, "results": results, "skipped": False,
                            "checkedAt": self.date_time_string()})
 
@@ -423,24 +685,41 @@ class HubHandler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.UNAUTHORIZED, "로그인되어 있지 않습니다.")
         return self._json({"success": True, "user": user})
 
+    def _begin_auth_attempt(self, client) -> bool:
+        """전체 점검 131회차: 잠금 검사 + 진행 중인 시도 예약(SessionStore.begin_attempt — 잠금 검사와 실패 기록 사이의 동시 요청이 임계를 넘겨 평가되지 않게).
+        거절이면 429 를 쓰고 False. True 면 호출부가 인증 결과를 기록한 뒤 end_attempt 로 돌려준다(finally)."""
+        wait = self.ctx.sessions.begin_attempt(client)
+        if wait == 0:
+            return True
+        if wait > 0:
+            self._error(HTTPStatus.TOO_MANY_REQUESTS,
+                        f"로그인 시도가 많아 잠겼습니다. {wait}초 후 다시 시도하세요.")
+        else:
+            self._error(HTTPStatus.TOO_MANY_REQUESTS,
+                        "같은 출발지에서 확인 중인 로그인 시도가 많습니다. 잠시 후 다시 시도하세요.")
+        return False
+
     def api_session_login(self):
         client = self.client_address[0] if self.client_address else "-"
-        remaining = self.ctx.sessions.lock_remaining(client)
-        if remaining > 0:
-            return self._error(HTTPStatus.TOO_MANY_REQUESTS,
-                               f"로그인 시도가 많아 잠겼습니다. {remaining}초 후 다시 시도하세요.")
-        payload = self._body_dict()
-        username = payload.get("username")
-        password = payload.get("password")
-        user = self.ctx.users.authenticate(username if isinstance(username, str) else "",
-                                           password if isinstance(password, str) else "")
+        if not self._begin_auth_attempt(client):
+            return None
+        try:
+            payload = self._body_dict()
+            username = payload.get("username")
+            password = payload.get("password")
+            user = self.ctx.users.authenticate(username if isinstance(username, str) else "",
+                                               password if isinstance(password, str) else "")
+            if not user:
+                self.ctx.sessions.note_failure(client, username if isinstance(username, str) else "")   # 117회차 F2: 어느 계정을 틀렸는지
+            else:
+                self.ctx.sessions.note_success(client, user["username"])   # 117회차 F2: 이 계정의 실패만 지운다
+        finally:
+            self.ctx.sessions.end_attempt(client)   # 131회차: 결과를 기록한 뒤 · 응답을 쓰기 전에 돌려준다(본문 오류 · 예외에서도)
         if not user:
-            self.ctx.sessions.note_failure(client)
             print(f"[auth] 설정 로그인 실패 (from {client})", flush=True)
             self._audit("login", actor="-", result="fail")
             # 사용자명이 틀렸는지 비밀번호가 틀렸는지 구분해서 알리지 않는다(계정 열거 차단).
             return self._error(HTTPStatus.UNAUTHORIZED, "사용자명 또는 비밀번호가 올바르지 않습니다.")
-        self.ctx.sessions.note_success(client)
         session = self.ctx.sessions.create(user)
         print(f"[auth] 설정 로그인: {user['username']}", flush=True)
         self._audit("login", actor=user["username"], detail={"role": user.get("role")})
@@ -464,12 +743,22 @@ class HubHandler(BaseHTTPRequestHandler):
         # admin 전용인데 값 읽기가 일반 세션에 열려 권한 경계가 어긋났다. 비-admin 에게는 저장
         # 여부만 알린다(있다/없다) — 값을 가린 사실을 숨기지 않으려 hasWebhookUrl 로 표시한다.
         settings = self.ctx.settings.all()
-        if user.get("role") != "admin":
+        is_admin = user.get("role") == "admin"
+        # 31회차 F4(재현): 백업 개수 · 최신 파일명 · 저장 디렉터리 절대경로와 데이터 폴더 경로는 admin 에게만 — v2.500 L2 가 백업 목록 라우트를
+        #   admin 전용으로 막은 것과 같은 값이 이 응답으로 viewer 에게 나갔다(가림은 그 값이 실리는 응답 경로 전부에).
+        backup = self.ctx.backups.status() if is_admin else {"settings": (self.ctx.backups.status() or {}).get("settings"), "redacted": True}
+        if not is_admin:
             notify = dict(settings.get("notify") or {})
             notify["hasWebhookUrl"] = bool(notify.get("webhookUrl"))
             notify["webhookUrl"] = ""
             notify["redacted"] = True
             settings = {**settings, "notify": notify}
+        # 117회차 F7: 이력 DB 를 못 읽어도(잠김 · 손상 · 디스크) 설정 화면은 열린다 — 예전에는 이 한 칸으로 응답 전체가 500 이라
+        #   백업 · 복원 · 계정 관리에 들어갈 수 없었다. 못 읽으면 null(화면은 이 값을 쓰지 않는다).
+        try:
+            history_stats = self.ctx.history.stats()
+        except sqlite3.Error:
+            history_stats = None
         return self._json({
             "success": True,
             "settings": settings,
@@ -478,11 +767,14 @@ class HubHandler(BaseHTTPRequestHandler):
                 "healthIntervalMinutes": list(HEALTH_INTERVAL_CHOICES),
             },
             "users": self.ctx.users.public_list(),
-            "backup": self.ctx.backups.status(),
-            "history": self.ctx.history.stats(),
-            "initialPasswordFile": (str(config.initial_password_file)
+            "backup": backup,
+            "history": history_stats,
+            # 35회차 R4: 초기 비밀번호 파일 경로도 데이터 폴더 절대경로다 — 비-admin 에게는 있음 여부만.
+            "initialPasswordFile": ((str(config.initial_password_file) if is_admin else True)
                                     if self.ctx.users.initial_password_present() else None),
-            "dataDir": str(self.ctx.data_dir),
+            "dataDir": str(self.ctx.data_dir) if is_admin else None,
+            # 결정(56~75 남긴 것): 로그아웃 폐기 목록을 못 믿어 기동 때 전원 세션을 끊었으면 그 사유(파일 이름 · 상태 · 시각 — 경로 없음)
+            "sessionRevokedError": self.ctx.sessions.revoked_load_error(),
         })
 
     def api_settings_section(self, section):
@@ -537,6 +829,11 @@ class HubHandler(BaseHTTPRequestHandler):
         if not actor:
             return None
         payload = self._body_dict()
+        # 반증(결정 G1b ② — 사용자 결정 '권장안대로'): admin 계정을 새로 만들 때도 요청자 본인의 현재 비밀번호를 확인한다
+        #   (세션 토큰만 가로채서는 관리자를 늘릴 수 없게 — 같은 실패 카운터 · 잠금). viewer 생성은 그대로.
+        if payload.get("role") == "admin" and not self._verify_current_password(
+                actor, payload, what="admin 계정을 만들려면", action="user.create", target=payload.get("username")):
+            return None
         users = self.ctx.users.add(payload.get("username"), payload.get("role", "viewer"),
                                    payload.get("password", ""))
         self._audit("user.create", actor=actor["username"],
@@ -544,11 +841,31 @@ class HubHandler(BaseHTTPRequestHandler):
                             "role": str(payload.get("role", "viewer"))[:16]})
         return self._json({"success": True, "users": users}, status=HTTPStatus.CREATED)
 
+    @staticmethod
+    def _user_arg(raw):
+        """사용자 라우트의 경로 조각 → 사용자명(퍼센트 디코드). 64자 넘으면 None(없는 계정 — 31회차 F1)."""
+        name = unquote(str(raw or ""), errors="strict") if raw else ""
+        return name if 0 < len(name) <= 64 else None
+
     def api_users_update(self, username):
         actor = self._require_admin()
         if not actor:
             return None
+        username = self._user_arg(username)
+        if username is None:
+            return self._error(HTTPStatus.NOT_FOUND, "사용자를 찾을 수 없습니다.")
         payload = self._body_dict()
+        # 반증(결정 G1b ②): 다른 계정을 admin 으로 올릴 때도 요청자 본인의 현재 비밀번호(중지 · viewer 로 낮추기 · 삭제는 그대로).
+        current = self.ctx.users.get(username)
+        if payload.get("role") == "admin" and current is not None and current.get("role") != "admin" \
+                and not self._verify_current_password(actor, payload, what="admin 권한을 주려면", action="user.update", target=username):
+            return None
+        # 결정(반증 G1b 남긴 것): 중지된 admin 을 다시 켜는 것(enabled false → true · 역할은 admin 그대로)도 admin 을 늘리는 동작 —
+        #   같은 확인(요청자 본인 · 같은 카운터 · 잠금). viewer 다시 켜기 · 중지 · 'viewer 로 낮추며 켜기'(결과가 admin 이 아님)는 그대로.
+        if current is not None and current.get("role") == "admin" and not current.get("enabled", True) \
+                and payload.get("enabled") is True and payload.get("role") in (None, "admin") \
+                and not self._verify_current_password(actor, payload, what="중지된 admin 계정을 다시 켜려면", action="user.update", target=username):
+            return None
         users = self.ctx.users.update(username, role=payload.get("role"),
                                       enabled=payload.get("enabled"))
         if payload.get("enabled") is False:
@@ -562,20 +879,65 @@ class HubHandler(BaseHTTPRequestHandler):
         actor = self._require_session()
         if not actor:
             return None
+        username = self._user_arg(username)
+        if username is None:
+            return self._error(HTTPStatus.NOT_FOUND, "사용자를 찾을 수 없습니다.")
         # 남의 비밀번호를 바꾸려면 admin 이어야 한다(자기 것은 누구나).
         if actor["username"] != username and actor.get("role") != "admin":
             return self._error(HTTPStatus.FORBIDDEN, "본인 비밀번호만 변경할 수 있습니다.")
         payload = self._body_dict()
+        if actor["username"] == username and not self._verify_current_password(actor, payload):
+            return None
+        # 반증(결정 G1b ②): 다른 admin 의 비밀번호 재설정도 요청자 본인의 현재 비밀번호(viewer 재설정은 그대로).
+        target = self.ctx.users.get(username) if actor["username"] != username else None
+        if target is not None and target.get("role") == "admin" and not self._verify_current_password(
+                actor, payload, what="다른 admin 계정의 비밀번호를 재설정하려면", target=username):
+            return None
         self.ctx.users.set_password(username, payload.get("password", ""))
         # 비밀번호가 바뀐 계정의 기존 세션은 끊는다.
         self.ctx.sessions.destroy_user(username)
         self._audit("user.password", actor=actor["username"], detail={"target": username})
         return self._json({"success": True, "users": self.ctx.users.public_list()})
 
+    def _verify_current_password(self, actor, payload, *, what="본인 비밀번호를 바꾸려면", action="user.password", target=None) -> bool:
+        """결정(56~75 남긴 것 · 31회차 E3): 본인 비밀번호 변경은 현재 비밀번호를 확인한다 — 예전에는 세션 토큰(브라우저 저장소 · 8시간)만
+        가로채도 비밀번호를 바꿔 계정을 영구히 가져갈 수 있었다. 확인 · 실패 카운터 · 잠금은 로그인과 같은 함수
+        (authenticate · 출발지별 lock_remaining · note_failure · note_success)를 쓴다.
+        반증(결정 G1b ②): admin 을 늘리는 관리 동작(admin 생성 · 다른 admin 재설정 · admin 으로 올리기 · 중지된 admin 다시 켜기)도 **요청자 본인**의 현재 비밀번호를 이 함수로 본다.
+        실패면 응답을 쓰고 False."""
+        client = self.client_address[0] if self.client_address else "-"
+        if not self._begin_auth_attempt(client):   # 131회차: 잠금 검사 + 진행 중인 시도 예약(로그인과 같은 규칙)
+            return False
+        verdict = None   # None = 현재 비밀번호 없음(인증하지 않았다) · True · False
+        try:
+            current = payload.get("currentPassword")
+            if isinstance(current, str) and current:
+                verdict = bool(self.ctx.users.authenticate(actor["username"], current))
+                if verdict:
+                    self.ctx.sessions.note_success(client, actor["username"])
+                else:
+                    self.ctx.sessions.note_failure(client, actor["username"])
+        finally:
+            self.ctx.sessions.end_attempt(client)
+        if verdict is None:
+            self._error(HTTPStatus.BAD_REQUEST, f"{what} 요청한 본인의 현재 비밀번호를 입력하세요.",
+                        code="current_password_required")
+            return False
+        if not verdict:
+            print(f"[auth] {action} 거절 — 요청자 현재 비밀번호 불일치 (from {client})", flush=True)
+            self._audit(action, actor=actor["username"], result="fail",
+                        detail={"target": str(target if target is not None else actor["username"])[:64], "reason": "current_mismatch"})
+            self._error(HTTPStatus.FORBIDDEN, "현재 비밀번호가 올바르지 않습니다(요청한 본인의 비밀번호).", code="current_password_invalid")
+            return False
+        return True
+
     def api_users_delete(self, username):
         actor = self._require_admin()
         if not actor:
             return None
+        username = self._user_arg(username)
+        if username is None:
+            return self._error(HTTPStatus.NOT_FOUND, "사용자를 찾을 수 없습니다.")
         if actor["username"] == username:
             return self._error(HTTPStatus.BAD_REQUEST, "로그인 중인 계정은 삭제할 수 없습니다.")
         users = self.ctx.users.delete(username)
@@ -594,28 +956,35 @@ class HubHandler(BaseHTTPRequestHandler):
                            .get("datacenterLimit", 0)})
 
     def api_dc_create(self):
-        if not self._require_admin():
+        actor = self._require_admin()
+        if not actor:
             return None
         created = self.ctx.datacenters.add(self._body_dict())
+        # 56회차 F5: README 가 약속한 '설정 변경' 감사 — 데이터센터 생성 · 수정 · 삭제 · 이동이 빠져 있었다(초기화만 남았다)
+        self._audit("datacenter.create", actor=actor["username"], detail={"id": created["id"]})
         return self._json({"success": True, "datacenter": created,
                            "datacenters": self.ctx.datacenters.all()}, status=HTTPStatus.CREATED)
 
     def api_dc_update(self, dc_id):
-        if not self._require_admin():
+        actor = self._require_admin()
+        if not actor:
             return None
         updated = self.ctx.datacenters.update(dc_id, self._body_dict())
         if not updated:
             return self._error(HTTPStatus.NOT_FOUND, "데이터센터를 찾을 수 없습니다.")
+        self._audit("datacenter.update", actor=actor["username"], detail={"id": dc_id})
         return self._json({"success": True, "datacenter": updated,
                            "datacenters": self.ctx.datacenters.all()})
 
     def api_dc_delete(self, dc_id):
-        if not self._require_admin():
+        actor = self._require_admin()
+        if not actor:
             return None
         if not self.ctx.datacenters.delete(dc_id):
             return self._error(HTTPStatus.NOT_FOUND, "데이터센터를 찾을 수 없습니다.")
         # v2.760(점검 B-07): 그 데이터센터에 묶인 바로가기는 '전체'로 옮긴다(카테고리 삭제와 같은 규칙).
         moved = self.ctx.shortcuts.reassign_missing_datacenters(self.ctx.datacenters.ids())
+        self._audit("datacenter.delete", actor=actor["username"], detail={"id": dc_id, "movedShortcuts": moved})
         return self._json({"success": True, "datacenters": self.ctx.datacenters.all(),
                            "shortcuts": self.ctx.shortcuts.all(), "movedShortcuts": moved})
 
@@ -623,20 +992,23 @@ class HubHandler(BaseHTTPRequestHandler):
         actor = self._require_admin()
         if not actor:
             return None
-        self._audit("datacenter.reset", actor=actor["username"])
         datacenters = self.ctx.datacenters.reset()
+        self._audit("datacenter.reset", actor=actor["username"])   # 47회차 #1: 거절(손상 · 읽기 오류)이면 남기지 않는다 — 성공한 뒤에
         moved = self.ctx.shortcuts.reassign_missing_datacenters({dc["id"] for dc in datacenters})
         return self._json({"success": True, "datacenters": datacenters,
                            "shortcuts": self.ctx.shortcuts.all(), "movedShortcuts": moved})
 
     def api_dc_move(self, dc_id):
-        if not self._require_admin():
+        actor = self._require_admin()
+        if not actor:
             return None
         items = self.ctx.datacenters.move(dc_id, self._move_delta())
         if items is None:
             # 이미 맨 위/맨 아래 — 오류가 아니라 '변경 없음' 이다.
             return self._json({"success": True, "moved": False,
                                "datacenters": self.ctx.datacenters.all()})
+        # '표시 개수 N' 이 앞에서 N곳을 자르므로 순서 변경은 공개 화면에 보이는 센터를 바꾼다 — 설정 변경으로 남긴다.
+        self._audit("datacenter.move", actor=actor["username"], detail={"id": dc_id})
         return self._json({"success": True, "moved": True, "datacenters": items})
 
     def _move_delta(self) -> int:
@@ -664,11 +1036,13 @@ class HubHandler(BaseHTTPRequestHandler):
                            "categories": self.ctx.categories.all()}, status=HTTPStatus.CREATED)
 
     def api_cat_update(self, cat_id):
-        if not self._require_admin():
+        actor = self._require_admin()
+        if not actor:
             return None
         updated = self.ctx.categories.update(cat_id, self._body_dict())
         if not updated:
             return self._error(HTTPStatus.NOT_FOUND, "카테고리를 찾을 수 없습니다.")
+        self._audit("category.update", actor=actor["username"], detail={"id": cat_id})   # 56회차 F5
         return self._json({"success": True, "category": updated,
                            "categories": self.ctx.categories.all()})
 
@@ -686,12 +1060,14 @@ class HubHandler(BaseHTTPRequestHandler):
                            "shortcuts": self.ctx.shortcuts.all(), "movedShortcuts": moved})
 
     def api_cat_move(self, cat_id):
-        if not self._require_admin():
+        actor = self._require_admin()
+        if not actor:
             return None
         items = self.ctx.categories.move(cat_id, self._move_delta())
         if items is None:
             return self._json({"success": True, "moved": False,
                                "categories": self.ctx.categories.all()})
+        self._audit("category.move", actor=actor["username"], detail={"id": cat_id})   # 56회차 F5
         return self._json({"success": True, "moved": True, "categories": items})
 
     def api_cat_reset(self):
@@ -795,16 +1171,25 @@ class HubHandler(BaseHTTPRequestHandler):
         return self._json({"success": True, "moved": True, "shortcuts": items})
 
     def api_shortcut_delete(self, shortcut_id):
-        if not self._require_session():
+        user = self._require_session()
+        if not user:
             return None
+        before = self.ctx.shortcuts.get(shortcut_id)
         if not self.ctx.shortcuts.delete(shortcut_id):
             return self._error(HTTPStatus.NOT_FOUND, "바로가기를 찾을 수 없습니다.")
+        # 56회차 F5: 지우는 동작은 남긴다(viewer 도 할 수 있다) — 같은 꼴의 '교체' 가져오기(shortcuts.import)는 이미 남기는데 삭제 · 초기화만 빠져 있었다
+        self._audit("shortcut.delete", actor=user["username"],
+                    detail={"id": shortcut_id, "name": (before or {}).get("name", "")})
         return self._json({"success": True, "shortcuts": self.ctx.shortcuts.all()})
 
     def api_shortcut_reset(self):
-        if not self._require_session():
+        user = self._require_session()
+        if not user:
             return None
-        return self._json({"success": True, "shortcuts": self.ctx.shortcuts.reset()})
+        before = len(self.ctx.shortcuts.all())
+        shortcuts = self.ctx.shortcuts.reset()
+        self._audit("shortcuts.reset", actor=user["username"], detail={"removed": before, "added": len(shortcuts)})   # 56회차 F5
+        return self._json({"success": True, "shortcuts": shortcuts})
 
     def _resolve_import_category(self, user, value):
         """가져오기 일괄 카테고리(v2.219) — id/라벨로 찾고, 없으면 admin 에 한해 즉석 생성.
@@ -821,6 +1206,10 @@ class HubHandler(BaseHTTPRequestHandler):
         if user.get("role") != "admin":
             return None, self._error(HTTPStatus.BAD_REQUEST,
                                      f"카테고리가 없습니다: {text} (생성은 admin 만 가능)")
+        cat_err = self.ctx.categories.load_error()
+        if cat_err:
+            # 47회차 #1: 분류 파일을 못 읽는 동안의 거절을 '슬러그 충돌' 로 오인해 접미를 붙여 수십 번 다시 만들지 않는다
+            return None, self._error(HTTPStatus.BAD_REQUEST, load_error_text("categories.json", cat_err))
         try:
             created = self.ctx.categories.add({"label": text})
         except ValidationError:
@@ -975,7 +1364,12 @@ class HubHandler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.NOT_FOUND, f"파일이 없습니다: {name}")
         if path.stat().st_size > self.IMPORT_MAX_BYTES:
             return self._error(HTTPStatus.BAD_REQUEST, "파일이 너무 큽니다(최대 2MB).")
-        text = path.read_text(encoding="utf-8-sig")  # 엑셀 BOM 허용
+        try:
+            text = path.read_text(encoding="utf-8-sig")  # 엑셀 BOM 허용
+        except OSError as exc:
+            # 56회차 개선: 권한 오류(root 가 올린 0600 파일 등)는 예전에 _dispatch 의 '서버 내부 오류'(500)로 떨어져 원인을 알 수 없었다
+            return self._error(HTTPStatus.BAD_REQUEST,
+                               f"파일을 읽지 못했습니다: {name} ({exc.strerror or type(exc).__name__}) — 파일 소유자 · 권한을 확인하세요.")
         if name.lower().endswith(".csv"):
             entries = csvio.parse_csv(text)
         else:
@@ -983,6 +1377,9 @@ class HubHandler(BaseHTTPRequestHandler):
                 parsed = json.loads(text)
             except ValueError as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, f"JSON 해석 실패: {exc}")
+            except RecursionError:
+                return self._error(HTTPStatus.BAD_REQUEST, "JSON 해석 실패: 중첩이 너무 깊습니다.")
+            _reject_lone_surrogates(parsed)   # 117회차 F3: 요청 본문과 같은 경계
             entries = parsed.get("shortcuts") if isinstance(parsed, dict) else parsed
         if not isinstance(entries, list) or not entries:
             return self._error(HTTPStatus.BAD_REQUEST,
@@ -1004,12 +1401,15 @@ class HubHandler(BaseHTTPRequestHandler):
 
         # '..' 이나 절대경로로 STATIC_DIR 밖을 읽지 못하게 정규화 후 재확인한다.
         relative = posixpath.normpath(path).lstrip("/")
-        candidate = (STATIC_DIR / relative).resolve()
         try:
+            candidate = (STATIC_DIR / relative).resolve()
             candidate.relative_to(STATIC_DIR.resolve())
-        except ValueError:
+            servable = candidate.suffix.lower() in STATIC_SUFFIXES and candidate.is_file()
+        except (ValueError, OSError):
+            # 56회차 F8(재현): NUL 이 든 경로(ValueError)·너무 긴 파일 이름(ENAMETOOLONG)은 이 함수가 _dispatch 의 try 밖이라
+            #   응답 없이 연결이 끊기고 요청 줄 전체가 든 traceback 이 로그에 쌓였다(미인증 요청 한 줄 — v2.768 R3-C3-3 과 같은 꼴).
             return self._error(HTTPStatus.NOT_FOUND, "없는 경로입니다.")
-        if candidate.suffix.lower() not in STATIC_SUFFIXES or not candidate.is_file():
+        if not servable:
             # SPA 해시 라우팅(#/settings 등)은 서버에 오지 않지만, 오탈자 경로는
             # 404 대신 첫 화면으로 보내 사용자가 막히지 않게 한다.
             return self._send_file(STATIC_DIR / "index.html")
@@ -1067,10 +1467,10 @@ ROUTES = [
 
     ("GET", _route(r"/api/settings/users"), HubHandler.api_users_list),
     ("POST", _route(r"/api/settings/users"), HubHandler.api_users_create),
-    ("POST", _route(r"/api/settings/users/" + ID_PATTERN + r"/password"),
+    ("POST", _route(r"/api/settings/users/" + USER_PATTERN + r"/password"),
      HubHandler.api_users_password),
-    ("PUT", _route(r"/api/settings/users/" + ID_PATTERN), HubHandler.api_users_update),
-    ("DELETE", _route(r"/api/settings/users/" + ID_PATTERN), HubHandler.api_users_delete),
+    ("PUT", _route(r"/api/settings/users/" + USER_PATTERN), HubHandler.api_users_update),
+    ("DELETE", _route(r"/api/settings/users/" + USER_PATTERN), HubHandler.api_users_delete),
 
     ("GET", _route(r"/api/settings/datacenters"), HubHandler.api_dc_list),
     ("POST", _route(r"/api/settings/datacenters/reset"), HubHandler.api_dc_reset),
@@ -1108,31 +1508,370 @@ ROUTES = [
 ]
 
 
+class _Seat:
+    """입장 표의 자리 하나. state: 'busy'(요청 중) | 'idle'(keep-alive 대기) | 'evicted'(되찾음 — 반환 대기)."""
+
+    __slots__ = ("sock", "client", "state", "since", "reclaimed_at", "conn")
+
+    def __init__(self, sock, client, half_life=20.0):
+        self.sock = sock
+        self.client = client
+        self.state = "busy"
+        self.since = time.monotonic()
+        self.reclaimed_at = 0.0
+        self.conn = ConnPhase(half_life)
+        self.conn.enter("header", self.since)   # 새 연결은 입장부터 클라이언트의 요청 줄을 기다린다(첫 헤더 단계)
+
+
 class HubServer(ThreadingHTTPServer):
     """요청마다 스레드 — 링크 점검이 몇 초 걸려도 화면 조회가 멈추지 않는다.
 
     스레드 수에 상한을 둔다(6차 감사). 연결 하나당 스레드 하나를 무제한으로 만들면
     미인증 연결만으로 메모리·FD 를 고갈시킬 수 있다.
+
+    보안 잔여 11-27 L12 — 연결 자리(입장 표):
+    - 자리는 **스레드를 만들기 전에** accept 루프(process_request)에서 잡는다. 예전에는 스레드 안에서 세마포어를 5초 기다려,
+      거절될 연결에도 스레드가 먼저 생겼다.
+    - 출발지 상한 초과는 즉시 끊는다. 전체가 가득 차면 accept 루프에서 유한 대기한다(스레드 없음). accept 를 멈추면 커널
+      listen 대기열이 도착 순서로 줄을 세워, 시한마다 다시 붙는 연결과 정상 사용자가 '빈자리 복권' 을 다투지 않는다
+      (즉시 거절이면 정상 성공률이 0~4% 였다 — 반증 실측).
+    - 기다리는 동안 **느린 연결**의 자리를 하나씩 되찾는다(_reclaim_one_locked). 점수 = 연결 단위로 클라이언트를 기다린 시간
+      (헤더 · 본문 · 응답 쓰기 — 로그인 세션의 본문 · 쓰기는 빼고)의 반감기 누계 + 지금 단계 진행분(hub/inbound.py ConnPhase).
+      점수가 reclaim_after(기본 헤더 시한의 절반) 이상인 자리 중 큰 것이 먼저(쉬는 중이어도). 그런 자리가 대기 마감 직전까지
+      생기지 않을 때만 대체 후보 — 점수가 기준의 1/4 이상인 연결, 그다음 reclaim_after 넘게 쉰 유휴 keep-alive. 공격 중(최근
+      느린 연결을 끊었다)이면 대체 후보는 대기자가 reclaim_after 를 기다린 뒤에만.
+      서버가 처리 중인 요청 · 린저 · 로그인 세션의 본문 · 쓰기(계정당 trusted_slow_per_user 개)는 되찾지 않는다.
+      반증 1회차 M1: 1회차는 '요청을 마친 연결이 기다리는 연결에 자리를 넘김' 이었는데, 공격 연결은 늘 처리 중(busy)이라
+      넘기는 쪽은 정상 keep-alive 뿐이었다. 반증 2회차 R2-1: '지금 단계의 시작' 만 보면 단계마다 기준 직전에 다음 단계로
+      갈아타는 연결이 끝내 후보가 되지 않았고(새 사용자 0/5), 마감 직전 쉬던 정상 keep-alive 가 대신 끊겼다(수정 전보다 나쁨).
+      쓰기 단계 시한(PhaseWriter)과 함께 모든 미인증 보유가 유한해져 '대기 상한 안에 자리가 난다' 는 전제가 선다.
+    - 반환은 shutdown_request 하나 — 소켓을 닫기 **전에** 잠금 안에서 표에서 뺀다(되찾기의 shutdown 이 닫힌 뒤 재사용된
+      FD 를 건드리지 않게). pop 기반이라 멱등.
     """
 
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 64
+    _drop_log_interval = 60.0
+    _DROP_LABELS = (("header", "헤더 시한 초과"), ("body", "본문 시한 초과"), ("write", "응답 쓰기 시한 초과"),
+                    ("full", "자리 대기 만료"), ("per_client", "출발지 상한 거절"), ("evicted", "유휴 연결 정리"),
+                    ("shed", "느린 연결 정리"))
+    # 되찾을 수 있는 단계(클라이언트를 기다리는 단계) · 로그인 세션이면 빼는 단계
+    _RECLAIM_PHASES = SLOW_PHASES      # hub/inbound.py 의 누계 판정과 같은 목록(한 곳)
+    _TRUSTED_PHASES = TRUSTED_PHASES
+    # 로그인 세션의 본문 · 쓰기를 되찾기에서 빼는 개수(계정당). 정상 사용자는 가져오기 · 복원 · 백업 내려받기를 한두 개 넘게 동시에 하지 않는다.
+    trusted_slow_per_user = 2
+    slow_half_life = None   # None = 4 × reclaim_after
 
-    def __init__(self, address, handler, ctx, max_connections: int = 64):
+    def __init__(self, address, handler, ctx, max_connections: int = 64, max_per_client=None,
+                 header_timeout=None, body_min_rate=None, body_timeout_max=None, admit_wait=None,
+                 reclaim_after=None, preauth_max_body=None):
         super().__init__(address, handler)
         self.ctx = ctx
-        self._slots = threading.BoundedSemaphore(max_connections)
+        self._max_conn = max(1, int(max_connections))
+        # 전체 점검 124회차(117회차 결정 D1 — 재현: 헤더를 흘리는 연결 64개가 소켓 시한을 지나서도 전체 상한을 쥐었다): 출발지(IP)당 동시 연결 상한.
+        #   한 출발지가 쥘 수 있는 자리를 전체보다 작게 두어 나머지 자리로 다른 사용자가 붙는다. 여러 출발지에서 나눠 여는 공격은 막지 못한다(앞단 프록시의 일).
+        per = config.max_conn_per_client if max_per_client is None else max_per_client
+        self._per_client_max = max(0, int(per))   # 0 = 끔
+        self._per_client = {}
+        self.header_timeout = config.header_timeout if header_timeout is None else float(header_timeout)
+        self.body_min_rate = config.body_min_rate if body_min_rate is None else body_min_rate
+        self.body_timeout_max = config.body_timeout_max if body_timeout_max is None else float(body_timeout_max)
+        self.preauth_max_body = config.preauth_max_body if preauth_max_body is None else int(preauth_max_body)
+        # 가득 찼을 때 accept 루프가 기다리는 상한.
+        self.admit_wait = self.header_timeout if admit_wait is None else float(admit_wait)
+        # 가득 찼을 때 되찾는 기준 — 느린 단계 점수(연결 단위 누계 + 진행분) · 유휴 시간. 대기 상한의 절반이라 막 쥔 자리만
+        #   있어도 대기 중에 하나는 되찾을 수 있다. 요청이 빠르고 이보다 자주 쓰는 keep-alive 는 공격 중에도 자리를 지킨다.
+        self.reclaim_after = self.header_timeout / 2 if reclaim_after is None else float(reclaim_after)
+        self._cond = threading.Condition(threading.Lock())
+        self._admitted = {}      # request 소켓 → _Seat
+        self._attack_seen_at = None   # 마지막으로 느린 연결을 끊은 시각(monotonic) — _under_attack
+        self._closing = False
+        self._drop_lock = threading.Lock()
+        self.inbound_drops = {k: 0 for k in ("silent", "header", "body", "write", "eof", "full", "per_client",
+                                             "evicted", "shed")}
+        self._drop_pending = {}
+        self._drop_last_log = None
+        self._drop_timer = None
 
-    def process_request_thread(self, request, client_address):
-        if not self._slots.acquire(timeout=5):
-            # 상한을 넘으면 새 연결을 기다리게 하지 않고 즉시 끊는다(큐가 무한정 늘지 않게).
+    # ---------- 입장 표 ----------
+
+    def active_connections(self) -> int:
+        with self._cond:
+            return len(self._admitted)
+
+    def _admit(self, request, client):
+        """(None(입장) | 'per_client' | 'full', 되찾은 종류 목록). 잠금 하나에서 전체·출발지를 함께 판정·기록한다."""
+        reclaimed = []
+        with self._cond:
+            if self._per_client_max and self._per_client.get(client, 0) >= self._per_client_max:
+                return "per_client", reclaimed
+            if len(self._admitted) >= self._max_conn:
+                deadline = time.monotonic() + self.admit_wait
+                # 단계 시작 · 처리 끝은 표를 깨우지 않는다 — 되찾을 후보가 생길 때를 놓치지 않게 짧게 다시 본다.
+                poll = self._poll_interval()
+                while not self._closing and len(self._admitted) >= self._max_conn:
+                    now = time.monotonic()
+                    next_at = None
+                    if not self._reclaim_pending_locked(now):
+                        kind, next_at = self._reclaim_one_locked(now, deadline)
+                        if kind:
+                            reclaimed.append(kind)
+                            next_at = None
+                    left = deadline - now
+                    if left <= 0:
+                        break
+                    wait = min(left, poll)
+                    if next_at is not None:
+                        wait = min(wait, max(0.005, next_at - now))
+                    self._cond.wait(wait)
+                if self._closing or len(self._admitted) >= self._max_conn:
+                    return "full", reclaimed
+            self._admitted[request] = _Seat(request, client, self._slow_half_life())
+            if self._per_client_max:
+                self._per_client[client] = self._per_client.get(client, 0) + 1
+            return None, reclaimed
+
+    def _under_attack(self, now) -> bool:
+        """최근(느린 단계 반감기 안)에 느린 연결을 끊었다 — 되찾기 · 단계 시한 초과."""
+        seen = self._attack_seen_at
+        return seen is not None and now - seen < self._slow_half_life()
+
+    def _poll_interval(self) -> float:
+        return min(0.25, max(0.01, self.reclaim_after / 4))
+
+    def _slow_half_life(self) -> float:
+        """느린 단계 누계의 반감기 — 기본 되찾기 기준의 4배(운영 20초). 짧으면 갈아타기 공격이 순환마다 쌓을 수 있는 느린 시간이
+        늘고(반감기 2배일 때 순환당 약 1.8초 · 4배일 때 약 0.9초 — 유휴 4.9초 순환 계산), 길면 한 번 느렸던 정상 연결이 오래 앞줄에 선다."""
+        half = self.slow_half_life
+        return 4.0 * self.reclaim_after if half is None else float(half)
+
+    def _reclaim_pending_locked(self, now) -> bool:
+        """되찾으려고 끊은 연결의 자리가 아직 안 돌아왔다(되찾기 기준 · 상한 1초 안) — 대기자 하나에 하나만 끊는다.
+        반증 2회차 nit: 창을 절대값 1초로 두면 축소 비율 시험(되찾기 0.5초)에서 비율이 어긋났다 — 되찾기 기준에 맞춘다(운영은 그대로 1초)."""
+        grace = min(1.0, self.reclaim_after)
+        return any(seat.state == "evicted" and now - seat.reclaimed_at < grace for seat in self._admitted.values())
+
+    def _reclaim_one_locked(self, now, deadline=None):
+        """가득 찼을 때 자리 하나를 되찾는다(잠금 안 — 표에 있는 동안은 소켓이 닫히지 않았다).
+
+        **느린 연결이 먼저**: 점수 = 연결의 느린 단계 누계(반감기로 줄임 — ConnPhase.slow_score) + 지금 쌓이는 단계의 진행분.
+        ① 점수가 reclaim_after 이상인 자리 중 점수가 가장 큰 것(유휴 · 헤더 · 본문 · 쓰기 어느 상태든 — 갈아타기 공격은 유휴로
+        쉬는 동안에도 앞줄이다) ② 그런 자리가 지금도, 대기 마감 직전(deadline − 2 × 폴링 간격)까지도 생기지 않을 때만 대체 후보 —
+        점수가 기준의 1/4 이상인 연결(큰 순), 그다음 reclaim_after 넘게 쉰 유휴 keep-alive(오래 쉰 순). 공격 중(_under_attack)이면
+        대체 후보는 대기자가 reclaim_after 를 기다린 뒤에만.
+        대상이 아닌 자리: 서버가 처리 중(단계 없음) · 린저 · 로그인 세션의 본문 · 쓰기(계정당 trusted_slow_per_user 개까지 —
+        오래 진행한 것부터 보호하고, 넘는 것은 진행분으로 후보가 된다).
+        반증 1회차 M1: 유휴를 먼저 고르면 공격 중 몇 초 쉰 정상 사용자가 요청마다 자리를 잃었다(공격 연결은 늘 단계 중).
+        반증 2회차 R2-1: '지금 단계 시작' 만 보면 단계를 reclaim_after 직전에 갈아타는 연결이 후보가 되지 않았고, 대기 마감 전까지
+        '곧 후보가 될 느린 단계' 를 기다리느라 유휴 정리까지 막혔다(대기자 0/5 · 기존 keep-alive 가 수정 전보다 먼저 끊김).
+        돌려주는 값: (되찾은 종류 | None, 다시 볼 시각 | None).
+        """
+        threshold = self.reclaim_after
+        # 로그인 세션의 본문 · 쓰기 — 계정당 보호 개수까지만(오래 진행한 것부터)
+        trusted = {}
+        for seat in self._admitted.values():
+            ph = seat.conn
+            if seat.state == "busy" and ph.trusted and ph.phase in self._TRUSTED_PHASES:
+                trusted.setdefault(ph.user, []).append(seat)
+        overflow = set()
+        keep = max(0, int(self.trusted_slow_per_user))
+        for seats in trusted.values():
+            seats.sort(key=lambda st: st.conn.started)
+            overflow.update(id(st) for st in seats[keep:])
+        floor = threshold / 4   # 대기 마감 직전 대체 후보로 볼 '조금 느린' 기준
+        slow = fallback = None
+        slow_score = fallback_key = idle_next = busy_next = None
+        for seat in self._admitted.values():
+            ph = seat.conn
+            if seat.state == "idle":
+                score = ph.slow_score(now, current=False)
+                growing = False
+            elif seat.state == "busy":
+                phase = ph.phase
+                if phase not in self._RECLAIM_PHASES:
+                    continue   # 서버가 처리 중 · 린저
+                if ph.trusted and phase in self._TRUSTED_PHASES:
+                    if id(seat) not in overflow:
+                        continue   # 로그인 세션의 업로드/내려받기(계정당 보호 개수 안)
+                    score = ph.slow_score(now) + max(0.0, now - ph.started)
+                else:
+                    score = ph.slow_score(now)
+                growing = True
+            else:
+                continue
+            if score >= threshold:
+                if slow is None or score > slow_score:
+                    slow, slow_score = seat, score
+                continue
+            idle_age = now - seat.since if seat.state == "idle" else 0.0
+            if growing:
+                ready = now + (threshold - score)   # 이 단계에 그대로 머물면 후보가 되는 때
+                busy_next = ready if busy_next is None else min(busy_next, ready)
+            if score >= floor or idle_age >= threshold:
+                # 대체 후보: 조금이라도 느린 연결(점수 큰 순)이 먼저, 그다음 오래 쉰 유휴(정상적으로 요청을 마치고 쉬는 쪽)
+                key = (score if score >= floor else 0.0, idle_age)
+                if fallback is None or key > fallback_key:
+                    fallback, fallback_key = seat, key
+            elif seat.state == "idle":
+                ready = seat.since + threshold
+                idle_next = ready if idle_next is None else min(idle_next, ready)
+        target = slow
+        if target is None and fallback is not None:
+            # 곧 느린 후보가 생기면 쉬고 있는 정상 연결 대신 그것을 기다린다 — 단 대기 마감 직전까지만. 그때도 후보가 없으면
+            #   조금이라도 느린 연결을 먼저 고른다(반증 2회차 R2-1: 갈아타는 연결의 '곧 후보' 가 끝내 오지 않으면 마감 직전에 쉬던
+            #   정상 keep-alive 가 대신 끊겼다 — 수정 전보다 나빴다).
+            shield_until = None if deadline is None else deadline - 2 * self._poll_interval()
+            if busy_next is None or (shield_until is not None and busy_next > shield_until):
+                target = fallback
+            # 공격 중(최근 느린 연결을 끊었다)이면 대체 후보는 대기자가 reclaim_after 를 기다린 뒤에만 — 대기 줄에서 요청을 미리 흘려 둔
+            #   공격 연결은 입장 직후 요청이 빨라 '쉬는 정상 연결' 과 구별되지 않는다. reclaim_after 안에 그 연결이 다시 느린 단계에
+            #   들어가거나(→ 위 예측이 막는다) 오래 쉰 쪽이 된다. 공격이 없으면(가득 찬 정상 keep-alive) 기다리지 않는다.
+            grace_until = None if deadline is None else deadline - self.admit_wait + threshold
+            if target is not None and grace_until is not None and now < grace_until and self._under_attack(now):
+                target = None
+                idle_next = grace_until if idle_next is None else min(idle_next, grace_until)
+        if target is None:
+            nexts = [t for t in (busy_next, idle_next) if t is not None]
+            return None, (min(nexts) if nexts else None)
+        kind = "evicted" if (target.state == "idle" and target is not slow and fallback_key[0] == 0.0) else "shed"
+        if kind == "shed":
+            self._attack_seen_at = now
+        target.state = "evicted"
+        target.reclaimed_at = now
+        target.conn.shed = True
+        try:
+            target.sock.shutdown(socket.SHUT_RDWR)   # 유휴 peek · 단계 recv/send 를 깨운다 — 핸들러가 조용히 닫고 shutdown_request 에서 반환
+        except OSError:
+            pass
+        return kind, None
+
+    def conn_phase(self, request):
+        """핸들러가 단계를 알릴 ConnPhase(입장 표의 자리와 공유). 표에 없으면 None."""
+        with self._cond:
+            seat = self._admitted.get(request)
+            return seat.conn if seat is not None else None
+
+    def conn_idle(self, request) -> bool:
+        """핸들러가 keep-alive 유휴 대기에 들어간다. False = 이미 자리를 되찾겼다(닫을 것).
+
+        반증 1회차 M1: 기다리는 연결이 있어도 스스로 넘기지 않는다 — 유휴 시각을 적고 대기자를 깨워, reclaim_after 가
+        지나도 다음 요청이 없을 때만 되찾게 한다.
+        """
+        with self._cond:
+            seat = self._admitted.get(request)
+            if seat is None:
+                return True
+            if seat.state == "evicted":
+                return False
+            seat.state = "idle"
+            seat.since = time.monotonic()
+            self._cond.notify_all()
+            return True
+
+    def conn_busy(self, request) -> bool:
+        """유휴 대기에서 첫 바이트가 왔다. False = 그사이 내보내졌다(닫을 것)."""
+        with self._cond:
+            seat = self._admitted.get(request)
+            if seat is None:
+                return True
+            if seat.state == "evicted":
+                return False
+            seat.state = "busy"
+            return True
+
+    def _release(self, request) -> None:
+        """자리 반환 — 멱등(표에 있을 때만 전체·출발지를 줄인다)."""
+        with self._cond:
+            seat = self._admitted.pop(request, None)
+            if seat is None:
+                return
+            client = seat.client
+            if self._per_client_max and client in self._per_client:
+                count = self._per_client[client] - 1
+                if count > 0:
+                    self._per_client[client] = count
+                else:
+                    self._per_client.pop(client, None)   # 0 이면 지운다 — 출발지 수만큼 자라지 않게
+            self._cond.notify_all()
+
+    def process_request(self, request, client_address):
+        client = client_address[0] if client_address else "-"
+        reason, reclaimed = self._admit(request, client)
+        for kind in reclaimed:
+            self.note_inbound_drop(kind)
+        if reason:
+            # 스레드를 만들지 않고 응답 없이 끊는다(요청을 읽지 않고 쓰면 RST 로 응답이 버려지기 쉽고, accept 스레드에서 쓰게 된다).
+            self.note_inbound_drop(reason)
             self.shutdown_request(request)
             return
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._slots.release()
+        # 스레드 시작이 실패하면 stdlib _handle_request_noblock 이 shutdown_request 를 부른다 → 거기서 반환된다.
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        self._release(request)   # 닫기 전에 표에서 뺀다 — 모든 닫기 경로(스레드 finally · 거절 · start 실패)가 여기를 지난다
+        super().shutdown_request(request)
+
+    def serve_forever(self, poll_interval=0.5):
+        with self._cond:
+            self._closing = False   # 반증 1회차 N2: 종료 요청은 그 루프에만 — 같은 객체로 다시 돌리면 자리 대기가 살아 있게
+        super().serve_forever(poll_interval)
+
+    def shutdown(self):
+        with self._cond:
+            self._closing = True       # accept 루프의 자리 대기를 깨워 serve_forever 종료가 대기 상한만큼 늦지 않게
+            self._cond.notify_all()
+        with self._drop_lock:
+            if self._drop_timer is not None:
+                self._drop_timer.cancel()
+                self._drop_timer = None
+        super().shutdown()
+
+    # ---------- 연결 보호 집계 · 로그 ----------
+
+    def note_inbound_drop(self, kind: str) -> None:
+        """누적 카운트 + '연결 보호' 로그(간격당 1줄 · ERROR 접두 없음 — 공격 신호지만 운영 로그를 채우지 않게).
+
+        첫 건은 바로 찍고, 간격 안의 건은 모아 두었다가 간격이 지나면 타이머가 '지난 N초' 로 한 줄 더 찍는다(버스트 꼬리가 다음
+        사건까지 숨지 않게). silent(아무것도 안 보낸 새 연결 — 브라우저 사전 연결도 이렇다)·eof 는 세기만 한다.
+        """
+        if kind in ("header", "body", "write"):
+            self._attack_seen_at = time.monotonic()   # 단계 시한 초과도 공격 신호(값 대입 하나 — 잠금 밖)
+        with self._drop_lock:
+            self.inbound_drops[kind] = self.inbound_drops.get(kind, 0) + 1
+            if kind not in dict(self._DROP_LABELS):
+                return
+            self._drop_pending[kind] = self._drop_pending.get(kind, 0) + 1
+            now = time.monotonic()
+            if self._drop_last_log is None or now - self._drop_last_log >= self._drop_log_interval:
+                line = self._drop_line_locked(now)
+            else:
+                line = None
+                if self._drop_timer is None and not self._closing:
+                    delay = max(0.0, self._drop_last_log + self._drop_log_interval - now)
+                    self._drop_timer = threading.Timer(delay, self._flush_drop_log)
+                    self._drop_timer.daemon = True
+                    self._drop_timer.start()
+        if line:
+            print(line, flush=True)
+
+    def _drop_line_locked(self, now):
+        if not self._drop_pending:
+            return None
+        span = None if self._drop_last_log is None else now - self._drop_last_log
+        parts = ["{} {}건".format(label, self._drop_pending[key])
+                 for key, label in self._DROP_LABELS if self._drop_pending.get(key)]
+        self._drop_pending = {}
+        self._drop_last_log = now
+        head = "지난 {:.0f}초 동안 ".format(span) if span is not None else ""
+        return "[hub] 연결 보호: {}{} 을(를) 끊었습니다.".format(head, " · ".join(parts))
+
+    def _flush_drop_log(self):
+        with self._drop_lock:
+            self._drop_timer = None
+            line = self._drop_line_locked(time.monotonic())
+        if line:
+            print(line, flush=True)
 
 
 def create_server(host: str = None, port: int = None, ctx=None) -> HubServer:

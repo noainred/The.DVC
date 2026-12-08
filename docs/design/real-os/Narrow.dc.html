@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>실제 설치 OS 합계 — 400px</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.dim{color:#8b9bb4}
+.sel{height:44px;padding:0 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;font:inherit;font-size:13px;flex:1 1 120px;min-width:0}
+.seg{display:flex;border:1px solid #243049;border-radius:8px;overflow:hidden}
+.seg button{flex:1 1 0;height:44px;border:0;background:#0f1626;color:#aebbd0;font:inherit;font-size:13px;font-weight:600}
+.seg button.on{background:#3b82f6;color:#fff}
+.sq{width:10px;height:10px;border-radius:3px;display:inline-block;flex:0 0 auto}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:0 0 auto}
+.g{display:flex;flex-direction:column;gap:7px;padding:12px;border:1px solid #243049;border-radius:10px;background:#0f1626;min-width:0}
+.g .h{display:flex;align-items:center;gap:8px;font-weight:700;min-width:0}
+.g .h .n{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
+.g .m{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:#aebbd0;font-variant-numeric:tabular-nums}
+.bs{display:flex;flex-wrap:wrap;gap:6px}
+.v{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:8px 0 0 17px;font-size:12.5px;color:#c3cee0;border-top:1px solid #1f2a40}
+.v .n{margin-left:auto;font-variant-numeric:tabular-nums}
+.b{display:inline-flex;align-items:center;min-height:20px;padding:1px 7px;border-radius:5px;font-size:10.5px;font-weight:700}
+.b-diff,.s-warn{background:rgba(245,158,11,.18);color:#fcd34d}
+.s-eol{background:rgba(239,68,68,.2);color:#fecaca}
+.s-ven{background:rgba(139,155,180,.16);color:#c3cee0;border:1px solid #243049}
+.s-ok{color:#99f6e4;font-weight:600;font-size:12px}
+.kpi{min-width:0;padding:10px 12px;border:1px solid #243049;border-radius:10px;background:#0f1626;display:flex;flex-direction:column;gap:2px}
+.kpi .t{font-size:11.5px;font-weight:600;color:#aebbd0;line-height:1.4}
+.kpi .n{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
+</style>
+</helmet>
+<div style="width: 400px; min-height: 1640px; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: #0a0e17">
+<div class="dim" style="font-size: 12.5px; font-weight: 700">OS별 할당 자원 합계</div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<b style="font-size: 14px">OS 종류 · 버전별 합계</b>
+<div class="seg" role="group" aria-label="분류 기준"><button type="button" class="on">실제 설치 OS</button><button type="button">vCenter 설정값</button></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<select class="sel" aria-label="전원"><option>전원 전체</option></select>
+<select class="sel" aria-label="종류"><option>VM+템플릿</option></select>
+<select class="sel" aria-label="VM 성격"><option>전체 VM</option></select>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #243049; border-radius: 10px; background: #0f1626">
+<div style="font-size: 12.5px"><b>확인 출처</b> <span class="dim">· 확인됨 3,018 / 6,004</span></div>
+<div style="display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden" role="img" aria-label="확인 출처 비율 — Tools 보고 3,018, 확인 안 됨 2,986">
+<div style="width: 50.27%; background: #34e0b4"></div><div style="width: 19.69%; background: #fbbf24"></div><div style="width: 17.9%; background: #b45309"></div><div style="width: 6.96%; background: #f87171"></div><div style="width: 5.18%; background: #64748b"></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #aebbd0">
+<span style="display: flex; align-items: center; gap: 6px"><i class="sq" style="background: #34e0b4"></i>VMware Tools 보고 <b class="mono" style="margin-left: auto">3,018</b></span>
+<span style="display: flex; align-items: center; gap: 6px"><i class="sq" style="background: #fbbf24"></i>Tools 11.2 미만 <b class="mono" style="margin-left: auto">1,182</b></span>
+<span style="display: flex; align-items: center; gap: 6px"><i class="sq" style="background: #b45309"></i>전원 꺼짐 <b class="mono" style="margin-left: auto">1,075</b></span>
+<span style="display: flex; align-items: center; gap: 6px"><i class="sq" style="background: #f87171"></i>원인 미상 <b class="mono" style="margin-left: auto">418</b></span>
+<span style="display: flex; align-items: center; gap: 6px"><i class="sq" style="background: #64748b"></i>템플릿 · 그 밖 <b class="mono" style="margin-left: auto">311</b></span>
+</div>
+<a href="NoReport.dc.html" style="font-size: 12.5px; font-weight: 600; min-height: 44px; display: inline-flex; align-items: center">확인 안 된 사유 보기</a>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<div class="kpi"><div class="t">지원 종료</div><div class="n" style="color: #fecaca">431</div></div>
+<div class="kpi"><div class="t">표준 지원 종료 · 연장 별도</div><div class="n" style="color: #fcd34d">199</div></div>
+<div class="kpi"><div class="t">최신 마이너 · 서비스 팩 아님</div><div class="n" style="color: #fcd34d">955</div></div>
+<div class="kpi"><div class="t">어플라이언스 — 제조사 관리</div><div class="n">429</div></div>
+</div>
+
+<div class="g">
+<div class="h"><i class="dot" style="background: #34d399"></i>Rocky Linux<span class="n">923 VM</span></div>
+<div class="m"><span>vCPU 13,501</span><span>메모리 103,238 GB</span><span>디스크 290,981 GB</span></div>
+<div class="bs"><span class="b s-warn">최신 마이너 아님 919</span><span class="b b-diff">설정값과 다름 760</span></div>
+<div class="v">9.8<span class="s-ok">지원 중</span><span class="n">4</span></div>
+<div class="v">9.7<span class="b s-warn">최신 마이너 아님</span><span class="n">5</span></div>
+<div class="v">9.6<span class="b s-warn">최신 마이너 아님</span><span class="n">48</span></div>
+<div class="v">9.5<span class="b s-warn">최신 마이너 아님</span><span class="n">3</span></div>
+<div class="v">9.4<span class="b s-warn">최신 마이너 아님</span><span class="n">809</span></div>
+<div class="v">8.7<span class="b s-warn">최신 마이너 아님</span><span class="n">4</span></div>
+<div class="v">8.5<span class="b s-warn">최신 마이너 아님</span><span class="n">50</span></div>
+</div>
+<div class="g">
+<div class="h"><i class="dot" style="background: #3b82f6"></i>Windows Server<span class="n">892 VM</span></div>
+<div class="m"><span>vCPU 12,856</span><span>메모리 73,156 GB</span><span>디스크 582,350 GB</span></div>
+<div class="v">2022<span class="s-ok">지원 중</span><span class="n">201</span></div>
+<div class="v">2019<span class="s-ok">지원 중</span><span class="n">691</span></div>
+</div>
+<div class="g">
+<div class="h"><i class="dot" style="background: #f59e0b"></i>Ubuntu<span class="dim" style="font-weight: 500; font-size: 12px">2 버전</span><span class="n">482 VM</span></div>
+<div class="m"><span>vCPU 4,059</span><span>메모리 27,124 GB</span><span>디스크 287,688 GB</span></div>
+<div class="bs"><span class="b s-warn">표준 지원 종료 199</span><span class="b s-ven">어플라이언스 283</span></div>
+</div>
+<div class="g">
+<div class="h"><i class="dot" style="background: #a855f7"></i>CentOS<span class="dim" style="font-weight: 500; font-size: 12px">2 버전</span><span class="n">404 VM</span></div>
+<div class="m"><span>vCPU 3,904</span><span>메모리 29,816 GB</span><span>디스크 1,127,905 GB</span></div>
+<div class="bs"><span class="b s-eol">지원 종료 403</span></div>
+</div>
+<div class="g" style="border-color: rgba(245,158,11,.45)">
+<div class="h"><i class="dot" style="background: #f59e0b"></i>확인 안 됨<span class="n">2,986 VM</span></div>
+<div class="m"><span>vCPU 28,695</span><span>메모리 193,010 GB</span><span>디스크 4,326,866 GB</span></div>
+<div class="m"><span>설정값 참고 — CentOS 약 1,150 · Ubuntu 약 550 · Windows 약 520</span></div>
+</div>
+<div style="display: flex; justify-content: space-between; padding: 12px 2px 0; border-top: 2px solid #3b82f6; font-weight: 800"><span>합계</span><span>6,004 VM · 64,998 vCPU</span></div>
+<div class="dim" style="font-size: 12px; line-height: 1.6">Photon OS · RHEL · Windows 10 · AlmaLinux · SUSE · 그 밖 18가지는 이 그림에서 생략했습니다. 실제 화면은 모든 종류를 같은 카드로 보여 줍니다.</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":1640}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

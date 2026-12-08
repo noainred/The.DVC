@@ -1,0 +1,136 @@
+/**
+ * util/watchedJsonFile.js — 사람이 정하는 작은 JSON 설정 파일(목록 하나)을 읽고 · 쓰고 · **세대**(적용한 내용이 바뀌면 오르는 수)를 따라가는 공용 틀.
+ *   v3.80(실제 OS VM 성격 수동 지정)에서 스냅샷 보류(vmhygiene/holds.js — v3.77 재반증 r3770o ~ r3770s 가 다듬은 규칙)를 그대로 떼어 냈다.
+ *   보류와 성격 지정이 같은 판정을 두 벌 갖지 않게(루트 CLAUDE.md '판정 코어는 하나') — 규칙을 고치면 이 파일 하나만 고친다.
+ *
+ * 규칙(보류에서 옮긴 그대로 — 근거는 각 줄의 회차):
+ *   · 못 읽은 파일(read-error)은 **빈 목록이 아니다** — 직전에 적용한 목록을 이어 쓰고(기동 직후면 빈 목록) unreadable 로 알린다. 쓰기는 부르는 쪽이 거절한다.
+ *   · 손상(corrupt)은 보존(preserveCorrupt — jsonFileRead)하고 빈 목록으로 시작한다 · 없음(missing)은 빈 목록.
+ *   · 세대는 **적용한 내용이 바뀔 때마다** 오른다 — 쓰기 API 만이 아니라 밖에서 바뀐 파일(손으로 고침 · 손상 · 지움 · 못 읽음에서 다른 내용으로 풀림)도(r3770p P1 · P1b · P3).
+ *   · 세대를 물을 때 읽히는 동안에는 stat 서명만 본다(다르면 다시 읽는다) — 서명에 ctime 을 넣고(사람이 되돌릴 수 없다) **막 바뀐 파일은 서명을 믿지 않는다**
+ *     (ctime · mtime 이 racyMs 안 — 시각 눈금 안의 같은 크기 재쓰기 · r3770q R3). 서명이 같아도 RECHECK_MS(단조 시계)마다 한 번 내용을 본다(r3770r C1).
+ *   · 못 읽는 동안에는 리더의 재읽기 간격 안이면 디스크를 보지 않는다(stat 도 — r3770q E1).
+ *   · 목록과 세대는 **같은 읽기**에서 얻는다(load 가 함께 돌려준다 — r3770q R2 · R2b).
+ *
+ * ⚠ util/ 규약(arch2579): 도메인 모듈을 import 하지 않는다 — fs · atomicWrite · jsonFileRead 만.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { atomicWriteFileSync } from './atomicWrite.js';
+import { makeJsonFileReader } from './jsonFileRead.js';
+
+export const WATCHED_RACY_MS = 2_000;
+export const WATCHED_RECHECK_MS = 30_000;
+const CORRUPT_AT_MIN = Date.UTC(2000, 0, 1);
+const monoNow = () => performance.now();
+
+/**
+ * @param {() => string} fileOf  파일 경로(설정 폴더가 바뀌는 시험을 위해 함수)
+ * @param {{ parse: (text:string) => any, normalize: (value:any|null) => any, tag: string, emptyWarn?: string, corruptSibling?: boolean }} o
+ *   parse — 모양이 틀리면 던진다(손상으로 본다) · normalize(value) — 적용할 목록(손상 · 없음이면 normalize(null)) · emptyWarn — 손상으로 빈 목록이 될 때 콘솔 글
+ *   corruptSibling — 파일이 없을 때 옆의 보존 파일(<이름>.corrupt.*)을 손상 표지로 볼지(VM 성격 지정만 켠다 — 보류는 corrupt() 를 쓰지 않아 폴더를 훑지 않는다)
+ */
+export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn = '파일을 읽지 못해 보존하고 빈 목록으로 시작합니다', corruptSibling = false }) {
+  const reader = makeJsonFileReader(fileOf, { parse, tag });
+  let last = normalize(null);   // 마지막으로 적용한 목록(읽기 오류 동안 이어 쓴다)
+  let unreadable = false;
+  let onChange = null;
+  let gen = 0;
+  let sig = null;    // 마지막으로 적용한 내용(ok 면 원문, 없음 · 손상이면 '') — null 이면 아직 읽지 않음
+  let stat = null;   // 그때 파일의 stat 서명
+  let racyMs = WATCHED_RACY_MS;
+  let mono = monoNow;
+  let readAt = -Infinity;   // 마지막으로 내용을 읽은(못 읽음 제외) 단조 시각
+  // 손상 표지(v3.80 반증 E C2) — 보존은 원본을 옆으로 **옮기므로** 다음 읽기는 '없음' 이다. 그래서 '없음' 이면 옆의 보존 파일로 판정한다(corruptSibling):
+  //   재시작 뒤에도 남고(반증 E 2회차 N2) · 보존 파일을 지우면 다음 읽기에 풀린다(오래된 보존 파일 하나가 표지를 영원히 켜지 않게 — 반증 E 3회차 R-3).
+  //   쓰기(commit) · 정상 읽기(ok)는 늘 푼다. corruptFile = 가장 새 보존 파일 { name, at }(화면이 이름 · 시각을 보인다 — 지울 파일을 알게).
+  let corruptSeen = false;
+  let corruptFile = null;
+
+  /**
+   * 가장 새 보존 파일 { name, at } — 없으면 null. 보존이 만드는 이름(atomicWrite.corruptBackupPath — '<이름>.corrupt.<ms>')의 **일반 파일만** 본다
+   *   (반증 E 4회차 S-2: 앞부분만 보면 관리자가 만든 '…corrupt-archive' 폴더도 표지를 켰고 줄바꿈 · 태그가 든 이름이 응답에 실렸다).
+   *   at = 이름의 ms(보존한 시각 — 4회차 S-3: 수정 시각은 손상된 내용이 마지막으로 쓰인 날이라 몇 달 앞일 수 있다).
+   *   ms 가 2000년 ~ 지금(+1일) 밖이면(보존 때 시계가 틀림 · 손으로 붙인 이름) 표지는 켜되 날짜는 null 이고, 범위 안의 파일이 있으면 그것을 고른다
+   *   (5회차 T-3: 미래 이름이 진짜 보존 파일을 가렸다 · 6회차 U-3: 범위 밖을 아예 버리면 1970 시계로 보존한 진짜 파일을 놓쳤다).
+   */
+  function newestCorruptSibling() {
+    try {
+      const f = fileOf(); const dir = path.dirname(f); const pre = `${path.basename(f)}.corrupt.`;
+      const hi = Date.now() + 86_400_000;
+      let inRange = null; let outRange = null;
+      for (const n of fs.readdirSync(dir)) {
+        if (!n.startsWith(pre)) continue;
+        const tail = n.slice(pre.length);
+        if (!/^\d{1,16}$/.test(tail)) continue;
+        try { if (!fs.lstatSync(path.join(dir, n)).isFile()) continue; } catch { continue; }   // 그 사이 지워짐 · 폴더 · 링크
+        const ms = Number(tail);
+        if (ms >= CORRUPT_AT_MIN && ms <= hi) { if (!inRange || ms > inRange.at) inRange = { name: n, at: ms }; }
+        else if (!outRange || ms > outRange.ms) outRange = { name: n, ms };
+      }
+      return inRange || (outRange ? { name: outRange.name, at: null } : null);
+    } catch { return null; }
+  }
+  function statSig(now = Date.now()) {
+    try {
+      const st = fs.statSync(fileOf());
+      const age = now - Math.max(st.mtimeMs, st.ctimeMs);
+      if (age >= 0 && age < racyMs) return null;   // 막 바뀜 — 서명으로 판정하지 않는다(다음 물음에 다시 읽는다). 미래 시각(시계 어긋남)은 서명을 믿는다
+      return `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
+    } catch (e) { return e?.code === 'ENOENT' ? 'missing' : 'stat-error'; }
+  }
+
+  /** 지금 내용을 읽어 적용한다 — { value, unreadable, gen }(같은 읽기의 목록과 세대). */
+  function load() {
+    // 읽기 **전** 서명 — 읽는 사이 파일이 바뀌면 다음 세대 확인에서 다시 읽는다(놓치지 않는 쪽). 리더가 재읽기 간격 안이면 stat 도 하지 않는다(r3770q E1)
+    const st = reader.due() ? statSig() : null;
+    const t0 = mono();   // 읽기 **전** 시각(읽는 사이 바뀐 것은 다음 간격에)
+    const r = reader.read();
+    if (r.kind === 'ok') { corruptSeen = false; corruptFile = null; }
+    else if (r.kind === 'corrupt') { corruptSeen = true; corruptFile = corruptSibling ? newestCorruptSibling() : null; }
+    // '없음' — 보존이 원본을 옮겼거나(직전 손상 · 재시작 뒤) 사람이 지웠다. 옆에 보존 파일이 있는 동안만 손상으로 본다(읽을 때마다 다시 — 지우면 풀린다)
+    else if (r.kind === 'missing') { corruptFile = corruptSibling ? newestCorruptSibling() : null; corruptSeen = corruptSibling ? !!corruptFile : corruptSeen; }
+    if (r.kind === 'read-error') unreadable = true;   // 직전 목록을 이어 쓴다 — 세대 그대로(판이 바뀐 것이 아니다)
+    else {
+      if (r.kind === 'ok') last = normalize(r.value);
+      else { if (r.kind !== 'missing') console.warn(`[${tag}] ${emptyWarn}`); last = normalize(null); }
+      const s = r.kind === 'ok' ? r.text : '';
+      // 적용한 내용이 바뀌면 세대. 못 읽는 동안 last 는 sig 의 목록 그대로라 같은 내용으로 풀리면 판이 같다(올리지 않는다) · 기동 때 못 읽었으면 sig 가 null 이라 풀릴 때 오른다
+      if (s !== sig) gen += 1;
+      unreadable = false; sig = s; stat = st; readAt = t0;
+    }
+    return { value: last, unreadable, gen };
+  }
+
+  return {
+    load,
+    /** 세대 — 돌려주기 전에 파일이 바뀌었는지 본다(규칙은 머리 주석). 응답 캐시 열쇠는 처리 **전에** 만들므로 세대가 파일 상태를 따라와야 한다(r3770o O1b). */
+    generation() {
+      if (unreadable || stat === null) load();   // 못 읽음 — 리더 간격 안이면 stat 도 하지 않는다(r3770q E1)
+      else if (mono() >= readAt + WATCHED_RECHECK_MS) load();   // 서명이 같아도 간격마다 한 번 내용을 본다(r3770r C1) — 더하기로 견준다(r3770s F1)
+      else if (statSig() !== stat) load();   // 서명이 다르거나 막 바뀐 파일
+      return gen;
+    },
+    /** 마지막 load 가 읽기 오류였는가. */
+    unreadable: () => unreadable,
+    /** 지금 적용한 목록이 손상 파일을 보존하고 시작한 빈 목록인가(쓰기 · 정상 읽기 · 보존 파일 지움이 오면 풀린다). */
+    corrupt: () => corruptSeen,
+    /** 가장 새 보존 파일 { name, at }(corruptSibling 일 때만 · 손상 표지가 켜진 동안). */
+    corruptFile: () => (corruptSeen ? corruptFile : null),
+    /** 이 프로세스가 내용을 한 번이라도 적용했는가(못 읽음이 기동 뒤 처음부터인지 — 직전 목록이 빈 목록인지 가른다 · 5축 2회차 N6). */
+    everRead: () => sig !== null,
+    /** 쓰기 — 원자적으로 쓰고 곧바로 적용한다(세대 +1 · 바뀜 알림). 못 읽은 파일 위에 쓰지 않는 판정은 부르는 쪽이 먼저 한다. */
+    commit(text, value) {
+      atomicWriteFileSync(fileOf(), text);
+      reader.reset(); last = value; gen += 1; sig = text; stat = statSig(); corruptSeen = false; corruptFile = null;
+      if (onChange) { try { onChange(); } catch { /* 캐시 무효화 실패는 다음 읽기에 맡긴다 */ } }
+    },
+    onChange(fn) { onChange = typeof fn === 'function' ? fn : null; },
+    /** 시험 — 읽은 상태를 비운다(세대 · 단조 시각은 둔다 — stat null 이면 다음 확인이 먼저 읽는다). */
+    _reset() { reader.reset(); last = normalize(null); unreadable = false; sig = null; stat = null; corruptSeen = false; corruptFile = null; },
+    /** 시험 — 막 바뀐 파일을 믿지 않는 창(ms). 인자 없으면 기본값. */
+    _setRacyMs(ms = WATCHED_RACY_MS) { racyMs = ms; },
+    /** 시험 — 다시 읽기 간격의 단조 시계(ms 를 돌려주는 함수). 인자 없으면 performance.now. */
+    _setClock(fn) { mono = typeof fn === 'function' ? fn : monoNow; },
+  };
+}

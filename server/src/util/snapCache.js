@@ -16,6 +16,7 @@
  *   LRU 로 들고 있어 사용자·필터 조합이 그 안이면 설계 의도(스냅샷당 1회 계산)대로 동작한다.
  *   엔트리 수는 (엔드포인트 42개 × MAX_PER_NAME) 로 유계이고, 값은 스냅샷이 넘어가면 교체된다.
  */
+import { inRetryWindow } from './jsonFileRead.js';
 import { withJob } from '../perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
 
 // v2.503(성능 감사 P3): 기본값 12 는 **운영 vCenter 수(28, 30+ 확장 예정)보다 작다**.
@@ -70,14 +71,15 @@ function touch(b, key, entry) {
  * @param ttlMs   값 유효시간(백스톱)
  * @param compute async () => value
  */
-export async function snapMemo(name, key, ttlMs, compute) {
+export async function snapMemo(name, key, ttlMs, compute, { dropSuperseded = false } = {}) {
   const now = Date.now();
   const b = bucket(name);
   const cur = b.get(key);
   if (cur) {
     // v2.447(감사 B14): 'has' 플래그로 값 유무를 판정한다 — undefined 를 '값 없음'과 '계산 중'의
     // 겸용 센티널로 쓰면 compute() 가 정상적으로 undefined 를 돌려주는 순간 영구 캐시 미스가 된다.
-    if (cur.has && (now - cur.at) < ttlMs) { touch(b, key, cur); return cur.value; }
+    // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 설정 상태 memo 가 역행 뒤 1시간이 지나도 '설정 파일을 읽지 못함' — memoJson 의 모든 라우트 캐시가 이 판정을 탄다)
+    if (cur.has && inRetryWindow(now, cur.at + ttlMs, ttlMs)) { touch(b, key, cur); return cur.value; }
     if (cur.promise) return cur.promise;                                     // 진행 중 계산에 합류
   }
   const promise = (async () => {
@@ -86,11 +88,19 @@ export async function snapMemo(name, key, ttlMs, compute) {
     // 이 계산이 끝났을 때 이미 다른 계산이 이 key 를 차지했으면 덮어쓰지 않는다 — 덮어쓰면
     // 그쪽 in-flight promise 가 사라져 후속 요청이 다시 재계산한다(single-flight 붕괴).
     const s = b.get(key);
+    // 서비스 인벤토리 8차 보강 C단계 반증 1: 계산하는 동안 새 세대가 들어왔으면(쓰기 · 새 스냅샷) 끝난 옛 세대 값은 남기지 않는다 —
+    //   들어올 때는 진행 중이라 축출을 비켜 갔고, 그 뒤 새 세대는 캐시 적중이라 축출이 다시 돌지 않아 옛 응답 한 벌이 남았다(전형 규모 약 6.9MB).
+    //   기다리던 요청은 이 값을 그대로 받는다(약속으로).
+    // ⚠ 재확인 1: '마지막에 시작한 세대' 는 세대가 늘 순서대로 시작한다고 볼 때만 맞다 — 앞서 잡은 스냅샷으로 await 뒤에 부르는 호출부
+    //   (insights fleet-corp 등)는 옛 세대가 뒤에 시작해 새 세대 값을 버렸다. 그래서 **키를 요청 시작에 동기로 만드는 호출부만** 켠다(opt-in).
+    const g = generationOf(key);
+    if (dropSuperseded && g != null && b.latestGen != null && g !== b.latestGen) { if (s && s.promise === promise) b.delete(key); return value; }
     if (!s || s.promise === promise) touch(b, key, { at: Date.now(), value, has: true, promise: null });
     return value;
   })();
   // 진행 중 표시(같은 key 동시 요청이 위에서 promise 에 합류). 이전 값은 있으면 임시 보존.
   evictOtherGenerations(b, key); // v2.580(TUNE-C)
+  if (dropSuperseded && generationOf(key) != null) b.latestGen = generationOf(key);   // 가장 최근에 계산을 시작한 세대(위 완료 처리가 본다 — opt-in 호출부만)
   touch(b, key, { at: now, value: cur ? cur.value : undefined, has: !!cur?.has, promise });
   try {
     return await promise;

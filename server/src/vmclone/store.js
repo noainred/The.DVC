@@ -33,12 +33,13 @@
  * 보존정책이 고아 클론을 인식 못 해 스토리지가 새는 같은 구조의 사고가 난다).
  */
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { preserveCorrupt } from '../util/atomicWrite.js';
+import { writeFileDurable, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';
 import { portalParts, portalMs, localStamp } from '../util/dayKey.js';
 import { makeSettingsLoadError } from '../util/settingsLoadError.js';
+import { makeJsonFileReader, READ_RETRY_MS } from '../util/jsonFileRead.js';   // 103회차 F9: 읽기 오류 ≠ 손상
 
 const FILE = path.join(config.configDir, 'vm-clone.json');
 const MAX_JOBS = 200;
@@ -56,13 +57,36 @@ const _loadErr = makeSettingsLoadError(() => FILE, { label: 'VM 백업 잡(vm-cl
 /** 잡 파일을 못 읽었으면 { at, reason }, 읽었으면 null — 위임 동기화 라우트가 응답 전에 본다. */
 export function jobsLoadError() { load(); return _loadErr.get(); }
 
+/*
+ * 103회차 F9(재현 — EISDIR): 예전 catch 하나는 **읽기 오류**도 손상으로 보고 원본(잡 정의 · 클론 원장)을 `.corrupt.*` 로 옮긴 뒤 빈 목록을 캐시했다 —
+ *   관리자 저장(saveJob)이 로드 오류를 풀면서 그 한 건만 든 파일을 썼다(위임 동기화가 다음 pull 에 나머지 잡을 엣지에서 지운다 · 보존정책이 원장을 잃는다).
+ *   읽기 단계는 공용 읽기(util/jsonFileRead.js — 30초 간격 재읽기): 읽기 오류는 원본을 두고 · 캐시하지 않고 · 표지(readError — 위임 동기화 503 은 그대로)를 세우고 ·
+ *   관리자 저장도 409 로 거절한다(writeFile). parse 실패는 예전과 같다.
+ */
+const _reader = makeJsonFileReader(() => FILE, { parse: (t) => t, preserve: false, tag: 'vmclone' });
+// v2.803: 잡·실행 기록이 바뀔 때마다 오른다 — 백업 현황 Detail 응답 캐시 키(Clone 칸이 실행 직후에도 낡지 않게). 메모리에만 둔 기록도 바뀐 것이다.
+let _rev = 0;
+/*
+ * 보안 잔여 11-27 화면 반증 11b N11b-1(재현): 읽기 오류 동안 load() 는 빈 목록을 캐시하지 않고 돌려주는데 세대는 그대로였다 —
+ *   그 사이 Detail(Clone 칸 '모름' — 탐침 22)이 응답 캐시에 실리면, 30초 뒤 다시 읽혀도 세대가 같아 같은 주소로 그 판이 60초(TTL) 남았다.
+ *   읽기 오류를 본 뒤 적재(ok · 없음 · 손상)가 끝나면 세대를 한 번 올린다(groups.js · policy.js 와 같은 모양).
+ */
+let _readErrSeen = false;
+const settled = () => { if (_readErrSeen) { _readErrSeen = false; _rev += 1; } };
 function load() {
   if (_db) return _db;
+  const rr = _reader.read();
+  if (rr.kind === 'read-error') {
+    _loadErr.readError(rr.error, { retryMs: READ_RETRY_MS });
+    _readErrSeen = true;
+    return { jobs: [], ops: [] };   // 캐시하지 않는다 — 쓰기는 writeFile 이 거절한다(persist 는 오류 중 쓰지 않는다)
+  }
   try {
-    if (fs.existsSync(FILE)) {
-      const p = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    if (rr.kind === 'ok') {
+      const p = JSON.parse(rr.value);
       _db = { jobs: Array.isArray(p.jobs) ? p.jobs : [], ops: Array.isArray(p.ops) ? p.ops : [] };
       _loadErr.ok();
+      settled();
       return _db;
     }
     _loadErr.missing();
@@ -71,22 +95,45 @@ function load() {
     preserveCorrupt(FILE); // 파싱 실패 원본 보존 — 빈 목록 저장이 클론 원장을 지우는 사고 방지
   }
   _db = { jobs: [], ops: [] };
+  settled();
   return _db;
 }
 
-function writeFile() {
+/**
+ * v3.80 3차: 실행 · 작업 기록(persist — 실행 시작 · 단계 · 끝 · 위임 동기화)은 대기열 원자 쓰기(util/queuedWrite.js — 스레드 풀)로 — 2026-12-04 측정에서
+ *   이 파일(29KB)의 동기 원자 쓰기가 주 스레드를 287ms 멈췄다. 관리자 저장(persistByAdmin)은 실패를 화면에 돌려줘야 해서 동기(writeFileNowSync — 대기분을 무른다).
+ *   ⚠ 실행 · 검증 기록(running · verifying)은 '재시작 뒤 남은 스냅샷 정리' 의 근거다(TIMING-01 · v2.794) — 스냅샷 · 클론 · 내려받기 · 전원 켜기를 요청하기 **전에**
+ *   디스크에 있어야 한다. 그래서 대기열 쓰기의 '디스크에 닿음' 약속을 들고 있다가(_lastWrite) 실행기가 그 외부 작업 앞에서 `await jobsDurable()` 로 기다린다
+ *   (주 스레드는 fsync 를 기다리지 않고 그 실행만 기다린다 — 쓰기가 실패하면 던져 예전 동기 쓰기 실패처럼 실행을 멈춘다).
+ */
+let _lastWrite = null;
+function writeFile({ queued = false } = {}) {
   const db = load();
-  atomicWriteFileSync(FILE, JSON.stringify({ version: 1, jobs: db.jobs, ops: db.ops }, null, 2), { mode: 0o600 });
+  // 103회차 F9: 읽기 오류 중에는 db 가 캐시하지 않은 빈 목록이다 — 원본 자리를 그것으로 덮지 않는다(라우트 409).
+  if (_loadErr.get()?.readError) throw Object.assign(new Error('VM 백업 잡 파일(vm-clone.json)을 읽지 못한 상태라 저장하지 않았습니다 — 읽기 오류이고 원본은 그대로 있습니다. 파일 권한 · 소유자 · 디스크를 확인하세요(30초마다 다시 읽고, 읽히면 저장이 다시 열립니다).'), { status: 409, code: 'settings-unreadable', readError: true });
+  const body = JSON.stringify({ version: 1, jobs: db.jobs, ops: db.ops }, null, 2);
+  if (queued) {
+    const p = writeFileDurable(FILE, body, { tag: 'vmclone' });
+    p.catch(() => { /* 기다리는 쪽(jobsDurable)이 받는다 — 아무도 기다리지 않으면 대기열 경고 · 다음 저장 · 종료 flush 가 다시 쓴다 */ });
+    _lastWrite = p;
+    return;
+  }
+  writeFileNowSync(FILE, body);
+  _lastWrite = null;   // 지금 동기로 썼다(앞선 대기분은 이 쓰기가 무르고 풀었다)
 }
+/**
+ * 지금까지 남긴 실행 · 작업 기록이 디스크에 닿을 때까지 기다린다(TIMING-01 — 외부 작업을 요청하기 전에). 쓰기가 실패하면 던진다.
+ * 로드 오류 중(기록을 메모리에만 둔다 — persist 참고)이면 기다릴 쓰기가 없어 바로 돌아간다(예전 동기 판과 같다).
+ */
+export async function jobsDurable() { const p = _lastWrite; if (p) await p; }
 /**
  * 실행·작업 기록 저장. ⚠ 로드 오류(손상 보존본만 남음) 동안은 **파일을 쓰지 않는다**(메모리에만 둔다) — 쓰면 빈 잡 목록이
  *   '정상 파일' 이 되어 재시작 뒤 위임 동기화가 200 jobs:[] 를 내려보내고, 엣지가 위임 잡과 클론 원장을 지운다(v2.793 반증 검토 F2).
  *   관리자 저장(persistByAdmin)·'기본값으로 확정' 만 파일을 쓰고 오류를 푼다.
  */
 let _heldWarned = false;
-// v2.803: 잡·실행 기록이 바뀔 때마다 오른다 — 백업 현황 Detail 응답 캐시 키(Clone 칸이 실행 직후에도 낡지 않게). 메모리에만 둔 기록도 바뀐 것이다.
-let _rev = 0;
-export function jobsRev() { return _rev; }
+/** 응답 캐시 키 전용 — 먼저 load() 를 불러 읽기 오류 뒤의 회복(세대 올림)이 이 값에 실리게 한다(재읽기는 READ_RETRY_MS 간격). */
+export function jobsRev() { load(); return _rev; }
 function persist() {
   _rev++;
   load();
@@ -94,7 +141,7 @@ function persist() {
     if (!_heldWarned) { _heldWarned = true; console.warn('[vmclone] vm-clone.json 을 읽지 못한 상태라 실행 기록을 파일에 쓰지 않습니다(메모리에만) — 손상 보존본을 되돌리거나 VM 백업 화면에서 잡을 저장하면 다시 씁니다'); }
     return;
   }
-  writeFile();
+  writeFile({ queued: true });
 }
 /** 관리자 저장 — 쓰기에 성공하면 로드 오류를 푼다(그 저장이 지금 보이는 목록을 확정한다). */
 function persistByAdmin() { _rev++; writeFile(); _loadErr.ok(); _heldWarned = false; }
@@ -601,4 +648,4 @@ export function jobVmIds(vcenterId) {
   return load().jobs.filter((j) => j.vcenterId === vcenterId && j.enabled).map((j) => j.vmId);
 }
 
-export function _resetForTest() { _db = null; } // CONFIG_DIR 교체 테스트용
+export function _resetForTest() { flushQueuedSync(FILE); _db = null; _reader.reset(); _readErrSeen = false; } // CONFIG_DIR 교체 테스트용 · 재시작 흉내(대기열 본문은 종료 flush 가 쓴다)

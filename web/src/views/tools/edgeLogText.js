@@ -19,6 +19,7 @@
  * ⚠ 주기·상한 **숫자를 문구에 박지 말 것** — 서버가 주는 값(`limits`·`store`·`jobs`)만 쓴다.
  */
 
+import { logLineRedactLimit } from '../logRedactText.js';   // 보안 잔여 11-27 L8: 두 로그 화면 공용 한계 문구
 import { agoText as _ago, elapsedText as _elapsed } from './relTime.js';
 import { numOrNull } from '../../numOrNull.js';
 import { toneVar } from './toneVar.js';
@@ -91,6 +92,7 @@ export function edgeHint(row = {}, { minVersion = '' } = {}) {
 /** pull 실패 `kind` → 사람이 할 일. ⚠ 한 문구로 덮지 말 것(조치가 정반대다). */
 export const FETCH_KIND_TEXT = Object.freeze({
   'not-registered': '수집 서버 등록부에 없는 이름입니다 — 설정 › 엣지·원격 › 수집 서버(원격)에서 등록하세요.',
+  ambiguous: '같은 표시 이름의 수집 서버가 **둘 이상**이라 어느 엣지인지 정할 수 없습니다 — 설정 › 엣지·원격 › 수집 서버(원격)에서 표시 이름을 겹치지 않게 바꾸세요.',
   'disabled-central': '중앙에서 이 수집 서버를 **비활성**으로 두었습니다.',
   'no-url': '이 수집 서버에 **URL 이 없습니다**.',
   auth: '수집 서버 **토큰 불일치** 입니다 — 중앙 등록값과 그 엣지의 **COLLECTOR_TOKEN** 을 대조하세요. 다시 눌러도 결과는 같습니다.',
@@ -100,6 +102,7 @@ export const FETCH_KIND_TEXT = Object.freeze({
   unreachable: '중앙에서 그 엣지로 **닿지 못했습니다**(방화벽·주소·정지).',
   http: '엣지가 오류 상태코드로 답했습니다.',
   'bad-body': '응답 형식이 다릅니다 — 엣지가 아닌 서버(프록시·로드밸런서)에 닿았을 수 있습니다.',
+  'too-large': '엣지 응답이 중앙 **수신 상한**(EDGE_RESPONSE_MAX_BYTES)을 넘어 읽기를 멈췄습니다 — 형식 오류가 아니라 크기 문제입니다.',   // 다음 작업 ⑤(c)
   error: '요청 처리 중 오류가 났습니다.',
 });
 
@@ -189,11 +192,12 @@ export function maskNote(snap = {}) {
 
 /**
  * 로그 가림의 **한계**를 말한다(항상 표시). `redact.js` 는 상태 객체는 키 이름으로 확실히 가리지만
- * 로그는 자유 문자열이라 `KEY=값`·`Bearer …` 꼴만 잡는다 — 잡지 못하는 형태가 있을 수 있다.
+ * 로그는 자유 문자열이라 꼴로만 잡는다 — 잡지 못하는 형태가 있을 수 있다.
+ * 보안 잔여 11-27 L8: 줄 가림 한계 문장은 설정 › 진단 › 서버 로그와 같은 것 하나(views/logRedactText.js) — 예전 'KEY=값 · Bearer 꼴만' 은 낡았다.
  * ⚠ 이 문구를 지우지 말 것: '가렸다' 고만 말하고 한계를 숨기면 사용자가 로그를 그대로 외부에 공유한다.
  */
 export function logRedactNote() {
-  return '진행상태의 비밀 필드는 **키 이름으로** 가립니다. 로그 줄은 자유 문자열이라 **KEY=값 · Bearer 꼴만** 가립니다 — 다른 형태로 찍힌 값은 남을 수 있으니 로그를 외부에 공유하기 전에 확인하세요.';
+  return `진행상태의 비밀 필드는 **키 이름으로** 가립니다. ${logLineRedactLimit()}`;
 }
 
 /**

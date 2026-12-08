@@ -69,8 +69,32 @@ vp_purge_user() {
   if [[ "$uid" == 0 ]]; then echo "⚠ 계정 '$u' 은 uid 0 이라 지우지 않습니다(서비스를 root 로 돌린 설치)."; return 0; fi
   userdel "$u" 2>/dev/null || true
 }
+# vp_purge_sec_user — 보안 서비스 계정(v3.78)은 **이 설치가 만든 계정일 때만** 지운다(설명 'VMware Portal security service' · 로그인 셸 없음).
+#   install.sh 는 같은 이름의 남의 계정을 쓰지 않는데(vp_sec_account_ok), --purge 가 그 계정을 지우던 것을 막는다(반증 3-9).
+vp_purge_sec_user() {
+  local ent gecos shell
+  ent="$(getent passwd vmportal-sec)" || return 0
+  IFS=: read -r _ _ _ _ gecos _ shell <<<"$ent"
+  if [[ "$gecos" != "VMware Portal security service" ]] || [[ "$shell" != /sbin/nologin && "$shell" != /usr/sbin/nologin ]]; then
+    echo "⚠ 계정 vmportal-sec 은 이 설치가 만든 계정이 아니어서(설명 · 로그인 셸이 다름) 지우지 않습니다."
+    return 0
+  fi
+  vp_purge_user vmportal-sec
+}
 # vp_prefix_is_install <prefix> — rm -rf 대상이 이 포탈의 설치본(앱 진입점 또는 번들 Node 런타임)인가.
 vp_prefix_is_install() { [[ -f "$1/app/server/src/index.js" || -x "$1/runtime/node/bin/node" ]]; }
+# vp_note_sibling_backups <prefix> — 설치 폴더 **옆**의 '<prefix>.bak.*' 는 지우지 않고 알리기만 한다(109회차 A-1).
+#   예전에는 'rm -rf "$PREFIX" "$PREFIX".bak.*' 로 함께 지웠다. 이 포탈의 백업은 설치 폴더 **안**(<prefix>/app.bak.<시각> — install.sh ·
+#   앱 내 업그레이드)에만 생기므로 그 글롭에 걸리는 것은 관리자가 손으로 떠 둔 사본(cp -a /opt/vmware-portal /opt/vmware-portal.bak.<날짜>)
+#   뿐이었다 — 설치본인지 확인도 없이(위 vp_prefix_is_install 은 <prefix> 만 본다) 조용히 지워졌다.
+vp_note_sibling_backups() {
+  local p="$1" b
+  for b in "$p".bak.*; do
+    [[ -e "$b" || -L "$b" ]] || continue
+    echo "    참고: $b 는 지우지 않았습니다 — 이 포탈이 만든 것이 아닙니다(포탈의 백업은 설치 폴더 안 app.bak.<시각> 이었습니다). 필요 없으면 직접 지우세요."
+  done
+  return 0
+}
 
 [[ $EUID -eq 0 ]] || { echo "root 권한으로 실행하세요 (sudo)." >&2; exit 1; }
 
@@ -82,6 +106,12 @@ for u in $(systemctl list-units --all --plain --no-legend 'vmware-portal-rma@*' 
   systemctl disable --now "$u" 2>/dev/null || true
 done
 rm -f /etc/systemd/system/vmware-portal-rma@.service /etc/sudoers.d/vmware-portal-rma /etc/sudoers.d/vmware-portal-hostaccess
+# 보안 잔여 11-27 M-5: 호스트 접근 제어의 firewall-cmd 인자 검사 래퍼(install.sh VP_FW_WRAPPER) — sudoers 를 먼저 지운 뒤(가리킬 것이 없는 순간이 없게).
+#   sudoers 파일과 같은 호스트 단위 하나라 같은 규칙이다(한 호스트에 여러 prefix 를 설치했으면 함께 지워진다).
+rm -f -- /usr/local/libexec/vmware-portal-firewall-cmd
+# v3.78 보안 서비스(OS 보안 점검) 단위 — 보안 기록(/var/lib/vmware-portal-sec)과 계정(vmportal-sec)은 --purge 일 때만 지운다.
+systemctl disable --now vmware-portal-sec 2>/dev/null || true
+rm -f /etc/systemd/system/vmware-portal-sec.service
 systemctl daemon-reload
 
 # v2.689(B5): install.sh 가 만든 OTP 등록 도구 링크. **이 설치본을 가리킬 때만** 지운다 —
@@ -127,7 +157,8 @@ if [[ -d "$TOOLS_DIR" ]]; then rm -rf -- "$TOOLS_DIR" && echo "==> root 소유 �
 
 if vp_prefix_is_install "$PREFIX"; then
   echo "==> 앱/런타임 제거: $PREFIX"
-  rm -rf "$PREFIX" "$PREFIX".bak.* 2>/dev/null || true
+  rm -rf "$PREFIX" 2>/dev/null || true
+  vp_note_sibling_backups "$PREFIX"
 else
   echo "⚠ $PREFIX 에 포탈 설치본(app/server/src/index.js 또는 runtime/node)이 없어 지우지 않습니다 — 경로를 확인한 뒤 직접 정리하세요." >&2
 fi
@@ -141,6 +172,9 @@ if [[ "$PURGE" -eq 1 ]]; then
   echo "==> 설정 및 사용자 제거(purge)"
   rm -rf "$CONFIG_DIR"
   vp_purge_user "$SERVICE_USER"
+  # v3.78 보안 서비스 계정 · 보안 기록(StateDirectory) — --purge 일 때만
+  rm -rf /var/lib/vmware-portal-sec
+  vp_purge_sec_user
 else
   echo "==> 설정 유지: $CONFIG_DIR  (완전 삭제는 --purge)"
 fi

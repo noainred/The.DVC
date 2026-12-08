@@ -37,14 +37,14 @@ import { siteNameOf } from '../../idrac/scanSite.js';
 import { analysisServersWithRemote, scanSiteIndex, invForServer } from '../../insights/analysisServers.js';
 import { listDatacenters } from '../../datacenter/store.js';
 import { adminOnly } from './shared.js';
-import { idracScopeOf, idracInScope, scopeIdracServers } from './idracCore.js';
+import { idracScopeOf, idracInScope, scopeIdracServers, scopeFieldsOf, idracViewSig, idracScopedAccount } from './idracCore.js';   // 보안 잔여 11-27 L7: 데모 판본 · 판본 서명
 import { requirePerm } from '../../auth/auth.js';
 import { csvLine, CSV_BOM } from '../../util/csv.js';
 import { localStamp, fileStamp, DAY_OFFSET_MIN } from '../../util/dayKey.js';
 import { acquireExport } from '../../util/exportBusy.js';
 import { snapMemo, sendCached } from '../../util/snapCache.js';
-import { scopedVcenterIds } from '../../auth/scope.js';
 import { addLineCharts, sheetRef, colLetter } from '../../util/xlsxChart.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 const csvPerm = requirePerm('data.csv');
 const hiddenByScope = (req, s) => { const sc = idracScopeOf(req); return !!sc && !idracInScope(sc, s); };
@@ -76,6 +76,11 @@ export function dayBucketOffsetMs(offsetMin = DAY_OFFSET_MIN) {
   return Number.isFinite(off) && off % HOUR === 0 ? off : 0;
 }
 
+/**
+ * 158회차(재현 — 153회차 N153-3 과 같은 꼴): 요청 값으로 여는 고정 표는 **자기 키만**. `PRESETS['constructor']` 는 상속된 함수라 참이어서
+ *   기간이 기본(24h)으로 떨어지지 않고 start 가 NaN(응답 null · 점 0개 · 파일 이름 'constructor')이 됐다. 모르는 값은 undefined.
+ */
+const presetMs = (range) => (typeof range === 'string' && Object.hasOwn(PRESETS, range) ? PRESETS[range] : undefined);
 /** 요청 → { start, end, bucketMs, offsetMs, custom } | { error } (순수). 끝은 버킷 경계로 올린 배타 경계. */
 export function parseWindow(q, { now = Date.now(), retentionDays = 365, offsetMin = DAY_OFFSET_MIN } = {}) {
   let start, end = now, custom = false;
@@ -88,7 +93,7 @@ export function parseWindow(q, { now = Date.now(), retentionDays = 365, offsetMi
     if (end - start < HOUR) return { error: '기간은 최소 1시간입니다.' };
     if (end > now + MIN) return { error: '종료 시각이 현재 이후입니다.' };
   } else {
-    const span = PRESETS[q?.range] || DAY;
+    const span = presetMs(q?.range) || DAY;
     start = end - span;
   }
   const floor = now - retentionDays * DAY;
@@ -272,7 +277,7 @@ async function seriesFor(s, win, { host = undefined } = {}) {
   const hostGpuFirstTs = {};
   const cpuParts = { telemetry: [], sensor: [], bmIdrac: [], history: [] };
   let firstTs = null;
-  let cpuHistoryKey = null;
+  let cpuHistoryKey = null; let cpuHistoryNote = null;   // v2.922(반증 D14)
   try {
     const db = await getMetricsDb();
     // v2.729: 계열마다 조각으로 읽고 사이에 양보한다(historyRangeAsync — 결과는 historyRange 와 같다). 한 계열 원본을 한 문장으로
@@ -315,6 +320,16 @@ async function seriesFor(s, win, { host = undefined } = {}) {
       const r = await usageCpuRange([s.serviceTag, s.id, s.fleetId], { agent: config.agent?.name || '', start: win.start, end: win.end, bucketMs: off ? MIN : win.bucketMs, idracOnly: true });
       cpuParts.history = off ? rebucketMean(r.rows, win) : r.rows; cpuHistoryKey = r.key;
       if (r.rows.length && (firstTs == null || r.rows[0].ts < firstTs)) firstTs = r.rows[0].ts;
+      /*
+       * v2.922(리눅스 성능 3a · 반증 D14): 베어메탈 원시가 시간 단위 파일로 바뀌며 보존이 90일 → 30일(실효 min(store.rawDays, rawRetentionDays))이 됐다.
+       *   그보다 오래된 구간은 이 출처로 메울 수 없다(1시간 롤업은 행마다 출처(src)가 없어 iDRAC 전용 판정을 못 한다) — 응답이 그 사실을 말한다.
+       */
+      try {
+        const { loadBmUsageSettings, effectiveRawDays } = await import('../../bmusage/settings.js');
+        const rawDays = effectiveRawDays(loadBmUsageSettings());
+        const coverFrom = Date.now() - rawDays * 86_400_000;
+        if (win.start < coverFrom) cpuHistoryNote = { reason: 'bm-raw-retention', rawDays, coverFrom };
+      } catch { /* 참고 문구 — 실패해도 값은 그대로 */ }
     } catch (e) { errors.cpuHistory = e?.message || String(e); }
   }
   const cpu = mergeCpuSeries(win, cpuParts);
@@ -325,7 +340,7 @@ async function seriesFor(s, win, { host = undefined } = {}) {
     power = powerKeyOf(s, { entries: remotePowerEntries(), hasSeries: (k) => (typeof pdb.latest === 'function' ? pdb.latest(k) != null : false) });
     out.powerW = power.key && pdb.bucketRange ? pdb.bucketRange(power.key, win.start, win.end, win.bucketMs, win.offsetMs || 0) : [];
   } catch (e) { errors.powerW = e?.message || String(e); }
-  return { points: mergeSeries(win, out), errors, firstTs, cpuSources: cpu.sources, cpuHistoryKey, power: { found: !!power.key, reason: power.reason }, hostCpuFirstTs, hostGpuFirstTs };
+  return { points: mergeSeries(win, out), errors, firstTs, cpuSources: cpu.sources, cpuHistoryKey, ...(cpuHistoryNote ? { cpuHistoryNote } : {}), power: { found: !!power.key, reason: power.reason }, hostCpuFirstTs, hostGpuFirstTs };
 }
 
 /** 점 [{ts,v}] → 오프셋 버킷 평균(순수 — A-07). */
@@ -484,7 +499,7 @@ function serverRows(req, { gpuKeys = null } = {}) {
       hostId: k.host?.id ? String(k.host.id) : null,
     };
   });
-  return { rows, omitted: r.omitted, scoped: !!r.sc };
+  return { rows, omitted: r.omitted, scoped: !!r.sc, sc: r.sc };
 }
 
 const EXPORT_COLS = { cpuPct: 'CPU 사용률(%)', cpuTemp: 'CPU 온도(℃)', gpuTemp: 'GPU 온도(℃)', inletTemp: '흡기 온도(℃)', exhaustTemp: '배기 온도(℃)', powerW: '소비 전력(W)', hostCpuPct: 'ESXi 호스트 CPU(vCenter, %)', hostGpuPct: 'ESXi 호스트 GPU 사용률(%)', hostGpuMemPct: 'ESXi 호스트 GPU 메모리(%)' };
@@ -495,7 +510,7 @@ export function parseExportStyles(q) {
   const out = {};
   for (const part of String(q || '').slice(0, 400).split(',')) {
     const [k, dash, width, dot] = part.split(':');
-    if (!EXPORT_COLS[k] || !['solid', 'dash', 'dot', 'dashdot'].includes(dash)) continue;
+    if (!Object.hasOwn(EXPORT_COLS, k) || !['solid', 'dash', 'dot', 'dashdot'].includes(dash)) continue;   // 158회차: 자기 키만
     const w = Number(width);
     out[k] = { dash, width: Number.isInteger(w) && w >= 1 && w <= 4 ? w : 2, marker: dot === '1' };
   }
@@ -519,7 +534,7 @@ export function uniqueSheetName(base, used) {
 }
 function periodLabel(req, win) {
   if (win.custom) return `${localStamp(win.start)} ~ ${localStamp(win.end)}`;
-  return PRESETS[req.query.range] ? String(req.query.range) : '24h';
+  return presetMs(req.query.range) ? String(req.query.range) : '24h';
 }
 
 /** CSV·엑셀 공통 — 기간·대상·항목·파일 이름. 오류면 응답을 보내고 null. */
@@ -537,12 +552,12 @@ function exportJob(req, res, ext, gpuKeys) {
   }
   if (req.query.scope === 'dc') { const tf = typeFilterOf(req.query); targets = targets.filter((s) => matchType(s, tf)); }
   if (!targets.length) { res.status(404).json(NOT_FOUND); return null; }
-  const cols = String(req.query.cols || 'cpuPct,cpuTemp,gpuTemp,inletTemp,exhaustTemp,powerW,hostCpuPct,hostGpuPct,hostGpuMemPct').split(',').filter((c) => EXPORT_COLS[c]);
+  const cols = String(req.query.cols || 'cpuPct,cpuTemp,gpuTemp,inletTemp,exhaustTemp,powerW,hostCpuPct,hostGpuPct,hostGpuMemPct').split(',').filter((c) => Object.hasOwn(EXPORT_COLS, c));   // 158회차: 자기 키만 — 'constructor' 가 열로 들어가 머리글이 함수 원문이었다
   if (!cols.length) { res.status(400).json({ ok: false, reason: '내보낼 항목이 없습니다.' }); return null; }
   const max = ext === 'xlsx' ? XLSX_SERVER_MAX : SERVER_EXPORT_MAX;
   const omitted = Math.max(0, targets.length - max);
   const label = String(req.query.scope === 'dc' ? `${targets[0].corpName}-${targets[0].site}` : targets[0].name).replace(/[^\w.\-가-힣]+/g, '_').slice(0, 60);
-  const period = win.custom ? `${fileStamp(win.start).slice(0, 8)}-${fileStamp(win.end).slice(0, 8)}` : (PRESETS[req.query.range] ? req.query.range : '24h');
+  const period = win.custom ? `${fileStamp(win.start).slice(0, 8)}-${fileStamp(win.end).slice(0, 8)}` : (presetMs(req.query.range) ? req.query.range : '24h');
   const stamp = fileStamp();
   return { win, cols, omitted, targets: targets.slice(0, max),
     names: { full: `idrac-trend_${label}_${period}_${stamp}`, ascii: `idrac-trend_${period}_${stamp}` } };
@@ -636,9 +651,9 @@ export function mergeHourly(lists) {
 export const TABLE_MEMO_MS = 30_000;
 export function registerIdracTrend(adminRouter) {
   adminRouter.get('/idrac/trend/servers', adminOnly, async (req, res) => {
-    const { rows, omitted, scoped } = serverRows(req, { gpuKeys: await gpuKeysFn() });
+    const { rows, omitted, sc } = serverRows(req, { gpuKeys: await gpuKeysFn() });
     res.json({ ok: true, servers: rows, retentionDays: trendRetentionDays(), powerRetentionDays: config.idrac.retentionDays || 0,
-      enabled: TREND_SERIES_ENABLED, ...(scoped ? { scoped: true, omittedOutOfScope: omitted } : {}) });
+      enabled: TREND_SERIES_ENABLED, ...scopeFieldsOf(sc, omitted) });
   });
 
   // v2.663: 서버 표 · 조건 검색. corp·site 에 '*' 를 주면 전체. 조건 판정은 화면이 한다(위 머리말).
@@ -648,11 +663,11 @@ export function registerIdracTrend(adminRouter) {
     // v2.682(R3P-02): 같은 조건 요청은 계산 1회에 합류하고 30초 기억한다(동시 10건이 같은 계산을 직렬로 10번 하던 것).
     //   키 = 스냅샷 세대(첫 조각 — 세대가 바뀌면 옛 항목을 버린다) + 조건 + 범위 + 역할. 범위·역할이 다르면 다른 판본이다.
     const snap = store.get();
-    const allowed = scopedVcenterIds(req.user, snap);
     const tf = typeFilterOf(req.query);
     const cond = [hours, String(req.query.corp ?? '*'), String(req.query.site ?? '*'), tf.gpu, tf.kind].map((x) => encodeURIComponent(String(x).slice(0, 200))).join('|');
     const role = `${req.user?.role || ''}${req.user?.superAdmin ? '+sa' : ''}`;
-    const key = `${snap.generatedAt}|idrac-trend-table|${cond}|${allowed ? [...allowed].sort().join(',') : 'all'}|${role}`;
+    // 보안 잔여 11-27 L7: 판본 서명은 idracViewSig — 데모 계정(role admin · 범위 '*')이 전체 관리자와 같은 열쇠였다(30초 캐시가 판본을 섞었다).
+    const key = `${snap.generatedAt}|idrac-trend-table|${cond}|${idracViewSig(req)}|${role}`;
     try {
       const payload = await snapMemo('idrac-trend-table', key, TABLE_MEMO_MS, () => trendTablePayload(req, hours));
       sendCached(req, res, key, payload);
@@ -663,7 +678,7 @@ export function registerIdracTrend(adminRouter) {
   async function trendTablePayload(req, hours) {
     const now = Date.now();
     const since = Math.floor((now - hours * HOUR) / HOUR) * HOUR;
-    const { rows, omitted, scoped } = serverRows(req, { gpuKeys: await gpuKeysFn() });
+    const { rows, omitted, sc } = serverRows(req, { gpuKeys: await gpuKeysFn() });
     const corp = String(req.query.corp ?? '*'); const site = String(req.query.site ?? '*');
     let targets = rows.filter((r) => (corp === '*' || r.corp === corp) && (site === '*' || r.site === site));
     { const tf = typeFilterOf(req.query); targets = targets.filter((r) => matchType(r, tf)); }
@@ -696,7 +711,7 @@ export function registerIdracTrend(adminRouter) {
     } catch (e) { errors.powerW = e?.message || String(e); }
     const out = buildTableRows(targets, { stats, latest, power, powerKeyFor, since });
     return { ok: true, hours, since, now, rows: out, total: out.length, errors,
-      ...(scoped ? { scoped: true, omittedOutOfScope: omitted } : {}) };
+      ...scopeFieldsOf(sc, omitted) };
   }
 
   // v2.676: ESXi 호스트 → iDRAC 서버(호스트 상세 '통합 성능 모니터링'). 서비스태그·호스트네임·IP·MAC 을 각각 판정해 근거를 싣는다
@@ -721,7 +736,7 @@ export function registerIdracTrend(adminRouter) {
       try { const k = srv ? scopeKind(kindOf(srv), hsc) : null; reverse = k ? { hostId: k.host?.id || null, same: k.host?.id === host.id } : null; } catch { reverse = null; }
     }
     res.json({ ok: true, hostId: host.id, hostName: host.name, vcenterId: host.vcenterId || '', ...out, reverse,
-      ...(r.sc ? { scoped: true } : {}) });
+      ...(r.sc && 'scoped' in scopeFieldsOf(r.sc, r.omitted) ? { scoped: true } : {}) });   // 보안 잔여 11-27 L7: 뺀 것 없는 전체 범위 데모 = 관리자와 같은 응답
   });
 
   adminRouter.get('/idrac/trend/export.csv', adminOnly, csvPerm, async (req, res) => {
@@ -740,7 +755,7 @@ export function registerIdracTrend(adminRouter) {
         for (const p of points) {
           lines.push(csvLine([s.corpName, s.site, s.name, s.serviceTag, s.kind === 'esxi' ? 'ESXi' : '베어메탈', localStamp(p.t), ...cols.map((c) => (p[c] == null ? '' : p[c]))]));
         }
-        await new Promise((r) => setImmediate(r)); // 서버 사이 이벤트 루프 양보(v2.503 대량 export 규약)
+        await yieldTurn(); // 서버 사이 이벤트 루프 양보(v2.503 대량 export 규약)
       }
       sendFile(res, names, 'csv', 'text/csv; charset=utf-8', CSV_BOM + lines.join('\r\n') + '\r\n', omitted);
     } finally { lock.release(); }
@@ -799,7 +814,7 @@ export function registerIdracTrend(adminRouter) {
         }
         const st = (k) => { const v = points.map((p) => p[k]).filter((x) => typeof x === 'number'); return v.length ? [Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 10) / 10, Math.max(...v)] : [null, null]; };
         sum.addRow([s.corpName, s.site, s.name, s.serviceTag, s.kind === 'esxi' ? 'ESXi' : '베어메탈', ...cols.flatMap((c) => st(c)), cpuSourceText(cpuSources), name]);
-        await new Promise((r) => setImmediate(r));
+        await yieldTurn();
       }
       sum.columns.forEach((c, i) => { c.width = i < 3 ? 18 : 14; });
       const raw = Buffer.from(await wb.xlsx.writeBuffer());
@@ -871,7 +886,7 @@ export function registerIdracTrend(adminRouter) {
       idracState = idracStateOf(s, {
         now, latest, localCycle: s.remote ? null : sensorPollCycle(now),
         collector: s.remote ? getCollectorStatus(s.collectorId) : null,
-        showError: !idracScopeOf(req),
+        showError: !idracScopedAccount(idracScopeOf(req)),   // 보안 잔여 11-27 L7: 전체 범위 데모 계정은 범위 계정이 아니다(데모 판본은 데모 서버만 — 오류 원문도 데모 서버 것)
         puller: s.remote ? (() => { try { return pullerStatus(now); } catch { return null; } })() : null,
       });
     } catch (e) { idracState = { error: e?.message || String(e) }; }

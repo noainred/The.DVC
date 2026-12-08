@@ -5,10 +5,16 @@
  * 라우터의 토큰 검사보다 **먼저** 돈다. 토큰 없는 요청도 16MB 를 다 읽고 JSON.parse 한 뒤에야
  * 403 을 받는다 — 무인증 메모리 증폭(실측 무토큰 15MB ×6 동시 → RSS +238MB).
  *
- * 해법: 파싱 전에 "이 요청이 이미 유효한 토큰/세션을 들고 있는가" 만 본다(부작용 없는 조회).
+ * 해법: 파싱 전에 "이 요청이 이미 유효한 토큰/세션을 들고 있는가" 만 본다.
  *  - 예 → 큰 파서 실행(그 뒤 전역 1MB 파서는 `req._body` 로 건너뛴다)
  *  - 아니오 → next() (본문은 읽지 않는다). 이어지는 전역 1MB 파서가 Content-Length > 1MB 면
  *    본문을 읽지 않고 413 을 내고, 그 아래면 라우터 인증이 401/403 을 낸다.
+ * ⚠ 판정기의 부작용(보안 잔여 11-27 L4 — 예전 '부작용 없는 조회' 는 틀렸다):
+ *   · central 판정(routes/central.js resolveCentralAuth — 인자 하나)은 **사용 시각을 기록하지 않는다**. 예전에는 유효 토큰이면
+ *     agentTokens touch → 동기 원자적 쓰기(에이전트당 60초 스로틀)를 본문을 읽기도 전에 했다. 기록은 centralRouter 인증 미들웨어 한 곳이다.
+ *     토큰 캐시가 없거나 무효일 때의 동기 파일 읽기(손상이면 보존 rename)는 남는다.
+ *   · session 판정(auth.js resolveTokenUser)의 부작용은 sessionState 의 '처음 본 활동 시각' 기록 하나다 — 멱등이고, 곧 이어지는
+ *     authMiddleware 가 같은 일을 하며, 판정 결과를 바꾸지 않는다(저장은 묶어서 나중에).
  *
  * ⚠ 이것은 **권한 판정이 아니다** — 인증·인가는 여전히 각 라우터가 한다. 여기서 허용해도 라우터가
  *   거부할 수 있고, 여기서 거부해도(파싱 생략) 라우터가 다시 본다. 두 판정이 어긋나도 안전한 쪽
@@ -16,7 +22,8 @@
  * ⚠ 마운트 안에서는 `req.path` 가 마운트 기준(`/`)이라 `req.baseUrl + req.path` 로 전체 경로를 본다.
  *
  * @param {import('express').RequestHandler} parser  express.json({limit:big})
- * @param {{ central:(req)=>boolean, session:(req)=>boolean }} resolvers  경로 계열별 '이미 인증됐나' 판정
+ * @param {{ central:(req)=>({ok:boolean, agent?:string}|boolean), session:(req)=>(object|false), sessionAllowed?:(req, user, full)=>boolean }} resolvers
+ *   경로 계열별 '이미 인증됐나' 판정 — 불리언이나 신원 객체(central {ok, agent} · session 사용자 객체)를 돌려준다(아래 ident).
  */
 /**
  * v2.617: 동시 해석 상한. 2026-09-26 운영 중앙이 기동 약 5분 뒤 한 코어 100%·RSS 5GB 로 멈췄다(GC 헛돎 추정 — 확정 아님).
@@ -48,6 +55,14 @@ const num = (v, d) => { const n = Math.floor(Number(v)); return Number.isFinite(
 
 // v2.621(감사 RECENT-06): 범위 계정도 통과하는 svcmon 큰 본문 경로(canEdit 뿐 — 저장하지 않는 변환).
 const SVCMON_HOSTMAP_PARSE = '/api/svcmon/targets/hostmap/parse';
+const ONBOARD_UPLOAD = new Set(['/api/tools/bm-usage/onboard/analyze', '/api/tools/bm-usage/onboard/apply']);
+/*
+ * 108회차 A4(재현 — 실제 express): 7b 서버 등록 업로드는 **한 번도 큰 파서를 타지 못했다**. index.js 가 두 경로에 이 게이트를 달았지만
+ *   ① classify 가 /api/central · /api/svcmon · /api/admin/log-analysis 만 세션 · 엣지 계열로 알아 이 경로는 next() 로 넘겼고
+ *   ② `app.use(경로, 게이트)` 로 달리면 full(baseUrl + path)이 끝 '/' 로 끝나 ONBOARD_UPLOAD.has(full) 도 빗나갔다
+ *   → 전역 1MB 파서가 413(2MB 본문 실측 — 머리말 '파일 4MB → base64 약 5.4MB' 는 닿을 수 없었다). 끝 '/' 하나를 떼고 본다.
+ */
+const isOnboardUpload = (full) => { const f = String(full || ''); return ONBOARD_UPLOAD.has(f.endsWith('/') ? f.slice(0, -1) : f); };
 
 /**
  * v2.620(RECENT2620-03·SEC2620-06): 세션 계열 큰 본문은 **그 라우트를 통과할 수 있는 사용자만** 슬롯을 잡는다.
@@ -79,7 +94,9 @@ export function sessionBigBodyAllowed(user, full, deps = {}) {
   const role = String(user.role || '');
   const scoped = () => { try { return !!deps.scoped?.(user); } catch { return true; } }; // 판정 실패는 '범위 계정' 으로(파싱 안 함)
   const f = String(full || '');
-  if (f.startsWith('/api/admin/log-analysis/')) return role === 'admin' && !demo && !scoped();
+  // 7b 서버 등록 업로드(ONBOARD_UPLOAD) — 관리자 · 데모 계정 제외 · 범위 계정 포함(행 단위로 자기 법인만 적용된다). 로그 분석 붙여넣기와 한 판정.
+  const onboard = isOnboardUpload(f);
+  if (onboard || f.startsWith('/api/admin/log-analysis/')) return role === 'admin' && !demo && (onboard || !scoped());
   if (f.startsWith('/api/svcmon/')) {
     if (role !== 'admin' && role !== 'operator') return false;
     if (role !== 'admin') { let set = null; try { set = deps.permsOf?.(role); } catch { set = null; } if (!set || !set.has?.('svcmon')) return false; }
@@ -123,7 +140,7 @@ export function bigJsonGate(parser, resolvers, opts = {}) {
     try {
       if (full.startsWith('/api/central/')) { const w = ident(central && central(req)); return w == null ? null : { cls: 'central', who: w }; }
       // v2.590: 로그 분석 붙여넣기(adminOnly, 라우트가 8MB 를 재검사)도 세션 계열이다.
-      if (full.startsWith('/api/svcmon/') || full.startsWith('/api/admin/log-analysis/')) {
+      if (full.startsWith('/api/svcmon/') || full.startsWith('/api/admin/log-analysis/') || isOnboardUpload(full)) {   // 108회차 A4: 서버 등록 업로드도 세션 계열
         const u = session && session(req);
         const w = ident(u); if (w == null) return null;
         // v2.620(RECENT2620-03): 라우트를 통과하지 못할 사용자는 슬롯을 잡지 않는다(판정기가 주어졌을 때만 — 없으면 예전 동작).

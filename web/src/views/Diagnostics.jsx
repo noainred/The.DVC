@@ -4,6 +4,8 @@ import { fetchJson } from '../api.js';
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import Select from '../components/Select.jsx';
 import { numOrNull } from '../numOrNull.js';
+import BoldText from '../components/boldText.jsx';
+import { serverLogRedactNote } from './logRedactText.js';   // 보안 잔여 11-27 L8: 서버가 가린 로그임을 말한다(한계 포함)
 
 const LEVEL_COLOR = { error: '#f87171', warn: '#fbbf24', info: '#93c5fd' };
 
@@ -101,6 +103,7 @@ export default function Diagnostics() {
   // log viewer state
   const [logs, setLogs] = useState([]);
   const [logsDenied, setLogsDenied] = useState(false); // v2.611: 범위 제한 계정은 서버 로그 403 — '로그가 없습니다' 로 말하지 않는다
+  const [logsRedacted, setLogsRedacted] = useState(false); // 보안 잔여 11-27 L8: 서버가 '가렸다' 고 밝힌 응답(redacted:true)을 한 번이라도 받았는가 — 옛 서버에는 안내를 띄우지 않는다
   const [level, setLevel] = useState('all');
   const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
@@ -133,6 +136,7 @@ export default function Diagnostics() {
         const r = await fetchJson('/admin/logs', { since: sinceRef.current });
         if (!on) return;
         sinceRef.current = r.lastId;
+        if (r.redacted === true) setLogsRedacted(true);
         if (r.items?.length) {
           setLogs((prev) => [...prev, ...r.items].slice(-600));
         }
@@ -342,6 +346,11 @@ export default function Diagnostics() {
             </div>
           ))}
         </div>
+        {!logsDenied && logsRedacted && (
+          <div className="muted" style={{ marginTop: 8, fontSize: 12, lineHeight: 1.6, minWidth: 0, overflowWrap: 'anywhere' }}>
+            <BoldText text={serverLogRedactNote({ redacted: true, maskedShown: shown.filter((l) => l.masked === true).length })} />
+          </div>
+        )}
         <div className="muted" style={{ marginTop: 8, fontSize: 12 }}>
           {q || level !== 'all'
             ? <>표시 {shown.length}줄 / 최근 {logs.length}줄 (필터 적용)</>
@@ -359,7 +368,9 @@ function RelayTest({ vcenterId }) {
   const [r, setR] = useState(null);
   const run = async () => {
     setBusy(true); setR(null);
-    try { setR(await fetchJson(`/admin/vcenter/relay-test?vcenterId=${encodeURIComponent(vcenterId)}`)); }
+    // 132회차: 이 GET 은 서버가 실제로 TCP → TLS → HTTP 를 두드린다(단계마다 6초 + 이름 풀이) — 기본 20초 시한 · 재시도 2회를 타면 응답이 늦을 때
+    //   같은 진단이 세 번 시작되고 60초 뒤에야 '시간 초과' 만 보였다. 넉넉히 한 번만 기다린다.
+    try { setR(await fetchJson(`/admin/vcenter/relay-test?vcenterId=${encodeURIComponent(vcenterId)}`, {}, undefined, { timeoutMs: 45_000, retries: 0 })); }
     catch (e) { setR({ ok: false, reason: e.message }); }
     setBusy(false);
   };

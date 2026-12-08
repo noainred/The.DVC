@@ -8,8 +8,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../../config.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../../util/atomicWrite.js';
+import { atomicWriteFileSync } from '../../util/atomicWrite.js';
+import { makeJsonFileReader } from '../../util/jsonFileRead.js';   // 94회차 F2: 읽기 오류 ≠ 손상
 import { registerStateFile } from '../../util/stateFiles.js';
+import { fileMissing } from '../../util/fileMissing.js';   // v3.75.0: 데모 시드 — 파일이 정말 없을 때만
+import { isMockMode } from '../../mock/demo/flags.js';
 
 const FILE_NAME = 'veeam-portal-vms.json';
 registerStateFile(FILE_NAME);
@@ -19,18 +22,21 @@ const RESTORES_MAX = 10;
 const FINAL = new Set(['success', 'warning', 'failed', 'unknown']);
 
 let _map = null;
+// 94회차 F2: 읽기 오류(EACCES · EIO · EISDIR)는 원본을 옮기지 않고 · 캐시하지 않고(30초 간격 재읽기) · 그동안 저장하지 않는다(임시 빈 목록 위의 한 건으로
+//   원본을 덮지 않게). 손상(JSON 파싱 실패)은 예전과 같다(보존본 + 빈 목록).
+const _reader = makeJsonFileReader(() => FILE(), { parse: (t) => JSON.parse(t), tag: 'veeam-portal-vms' });
 function load() {
   if (_map) return _map;
+  const r = _reader.read();
+  if (r.kind === 'read-error') return new Map();   // 캐시하지 않는다
   _map = new Map();
-  if (!fs.existsSync(FILE())) return _map;
-  try {
-    const raw = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
-    for (const r of Array.isArray(raw?.vms) ? raw.vms : []) if (r && typeof r.vmId === 'string' && typeof r.vcenterId === 'string') _map.set(r.vmId, r);
-  } catch (e) { preserveCorrupt(FILE(), e?.message); _map = new Map(); }
+  const raw = r.kind === 'ok' ? r.value : null;
+  for (const x of Array.isArray(raw?.vms) ? raw.vms : []) if (x && typeof x.vmId === 'string' && typeof x.vcenterId === 'string') _map.set(x.vmId, x);
   return _map;
 }
 function persist() {
-  const m = load();
+  if (!_map) { console.warn('[veeam-run] 포탈 백업 VM 목록 파일을 읽지 못한 상태라 저장하지 않았습니다(원본을 덮지 않음)'); return; }   // 94회차 F2
+  const m = _map;
   if (m.size > MAX) {   // 오래된 것부터(마지막 활동 시각)
     const old = [...m.values()].sort((a, b) => (a.touchedAt || 0) - (b.touchedAt || 0)).slice(0, m.size - MAX);
     for (const r of old) m.delete(r.vmId);
@@ -47,6 +53,19 @@ function upsert(vmId, base, patch) {
   if (JSON.stringify(next) === JSON.stringify(cur)) return false;
   m.set(vmId, { ...next, touchedAt: Date.now() });
   return true;
+}
+
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 B&R(`mock-vbr`)로 마지막 백업이 적힌 줄을 걷어 낸다 — 사람이 그 VM 을
+ * 실제 B&R 로 다시 백업했으면 serverId 가 바뀌어 남는다. 읽기 오류 중에는 하지 않는다. 지운 수.
+ */
+export function purgeDemoPortalVms() {
+  const m = load();
+  if (!_map) return 0;
+  let n = 0;
+  for (const [id, r] of m) if (r?.serverId === 'mock-vbr' && /^vbr_mock-/.test(String(r.lastRunId || ''))) { m.delete(id); n += 1; }
+  if (n) persist();
+  return n;
 }
 
 /** 실행 1건을 목록에 반영(백업 방식 VM · 복원). 건너뜀(skipped)은 보낸 것이 아니라 넣지 않는다. 바뀐 것이 있으면 저장. */
@@ -88,10 +107,20 @@ export function notePortalVm(vmId, patch) {
   return false;
 }
 
+/**
+ * v3.75.0 데모(DATA_SOURCE=mock — mock/demo/backupRun.js): 이 목록에 데모 실행을 반영해도 되는가 — mock · 읽기 오류 없음 · 파일이 정말 없음 · 비었음.
+ *   실행 기록(runs.js seedDemoRuns)보다 **먼저** 묻는다 — 사람이 포탈로 백업한 VM 목록에 데모 VM 이 섞이지 않게(실행 기록만 없고 이 목록은 있는 설치본).
+ */
+export function portalVmsDemoSeedable() {
+  if (!isMockMode()) return false;
+  const m = load();
+  return _map != null && m.size === 0 && fileMissing(FILE());   // 읽기 오류면 _map 이 비어 있다(캐시하지 않음)
+}
+
 export function getPortalVm(vmId) { return load().get(vmId) || null; }
 /** allowed = 조회 범위 vCenter 집합(null 이면 전체). vcenterId 를 주면 그 vCenter 만. */
 export function listPortalVms({ allowed = null, vcenterId = '' } = {}) {
   return [...load().values()].filter((r) => (!allowed || allowed.has(r.vcenterId)) && (!vcenterId || r.vcenterId === vcenterId))
     .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
 }
-export function _resetForTest() { _map = null; try { fs.rmSync(FILE()); } catch { /* 없음 */ } }
+export function _resetForTest() { _map = null; _reader.reset(); try { fs.rmSync(FILE()); } catch { /* 없음 */ } }

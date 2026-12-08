@@ -10,7 +10,8 @@
  * ⚠ v2.566 교훈도 여기서 함께 고정한다 — push/pull 진입 함수는 **실제로 호출하는 테스트**가
  * 있어야 TDZ 급 결함이 잡힌다(순수 헬퍼만 고정하면 통과하면서 놓친다).
  */
-import { test, describe } from 'node:test';
+import './_isolateConfig.js';   // 기본 설정 폴더 격리 — 직접 실행(--import 없이)에도 실제 server/config 에 쓰지 않는다(첫 import 여야 한다)
+import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,9 +19,16 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { stripComments } from './_stripComments.js';
 
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
 // v2.613 TESTDOC2613-05: 아래 IMP-06 이 push/pull 진입 함수를 **실제로 부른다** — 개발 트리의 `server/config`
 //   (실제 등록부·자격증명이 있을 수 있다)를 읽지 않게 임시 디렉터리를 먼저 잡는다(config.js 는 로드 시 1회 읽는다).
-process.env.CONFIG_DIR = process.env.CONFIG_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'edgesweep2574-'));
+process.env.CONFIG_DIR = process.env.CONFIG_DIR || tmpDir('edgesweep2574-');
 const { STATUS_SPEC } = await import('../src/edgelog/spec.js');
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
@@ -63,6 +71,10 @@ describe('IMP-07 — edgelog/spec.js 표가 실재하고 빠짐이 없다', () =
       ['collector/state.js', '중앙 전용'], ['partfault/poller.js', '중앙 전용(전이·DB·알림)'],
       ['isidu/digest.js', '중앙 전용(v2.742 종합 메일 — 엣지는 틱을 돌리지 않는다. 상태는 설정 › 수집 › 아이실론 › 종합 메일이 말한다)'],
       ['cvp/faultScan.js', '중앙 전용(CVP 장애 전이·DB·알림, v2.640) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
+      ['svcstatus/poller.js', '중앙 전용(포탈 서비스 상태 — 중앙이 재는 대상 · 엣지 측정은 agent/svcStatusWorker.js 가 spec 에 따로 등재, v3.54) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
+      ['secfeed/service.js', '중앙 전용(보안 자료 꾸러미 — 중앙만 릴리스에서 받는다 · 엣지는 받지 않는다, v3.79) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
+      ['invarchive/service.js', '중앙 전용(인벤토리 보관 — 엣지는 보관하지 않고 실시간 칸만 push.invLive 로 올린다, v3.86) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
+      ['inventory/osRecorder.js', '중앙 전용(실제 OS 기록 — 엣지가 올린 vm.gos 를 중앙 스냅샷에서 기록 · 엣지는 기동하지 않는다, v3.69) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
       ['xferspeed/poller.js', '중앙 전용(법인 간 전송 속도 측정 — 중앙이 엣지와 10MB 를 주고받는다, v2.735) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
       ['central/svcmonSilence.js', '중앙 전용(엣지 무보고 감시) — 엣지에서 읽으면 늘 비어 있다'],
       ['vmclone/notify.js', '중앙 전용(v2.794 VM 백업 실패 메일 — 엣지는 startVmBackupMail 이 돌지 않는다. 발송 이력은 설정 › 메일 발송이 말한다)'],
@@ -76,6 +88,7 @@ describe('IMP-07 — edgelog/spec.js 표가 실재하고 빠짐이 없다', () =
       ['security/loginMonitor.js', '포탈 자체 서비스 — lastSummary 에 로그인 실패 계정명·IP 가 담긴다. 설정 › 보안 화면이 따로 있다. 등재는 별건'],
       ['perf/stallWatch.js', '포탈 자체 감시(v2.617, 수집·push/pull 아님) — 서비스 점검에 전용 행(stallwatch)이 있고, 멈춘 동안의 기록·스택은 그 노드의 journal [stallwatch] 줄에 남는다(엣지 로그 표의 폴러 판정(주기·최근 실행)과 뜻이 맞지 않는다)'],
       ['reports/dailyReport.js', '포탈 자체 서비스(메일 보고) — 설정 › 일일 보고 화면이 상태를 보여준다. 등재는 별건'],
+      ['mock/demo/rack.js', 'mock(데모) · 중앙 전용(v3.75 랙 실장도 데모 원장 — 엣지(EDGE_ALL · CENTRAL_URL)에서는 넣지도 걷지도 않는다. 넣기 · 실패는 콘솔 [mock] 줄, 실서비스 정리는 콘솔 [rack] 줄 · 감사 rack.demo-purge · 랙 화면 남은 데모 안내가 말한다)'],
     ]);
     const inSpec = new Set(STATUS_SPEC.map((s) => path.normalize(s.mod).replace(/^\.\.\//, '')));
     // ① index.js 의 start* import 원천
@@ -157,7 +170,7 @@ describe('IMP-06 — push/pull 진입 함수를 실제로 호출한다(v2.566 TD
     'agent/configPush.js::pushConfigNow', 'agent/curUserConfigPull.js::pullCurUserConfigNow', 'agent/cvpConfigPull.js::pullCvpConfigNow',
     'agent/edgeLogWorker.js::runEdgeLogWorkerOnce', 'agent/fleetPush.js::pushFleetNow', 'agent/gpuGuestConfigPull.js::pullGpuGuestConfigNow',
     'agent/gpuGuestPush.js::pushGpuGuestNow', 'agent/guestDiskPush.js::pushGuestDiskNow', 'agent/idracScanWorker.js::runIdracScanWorkerOnce',
-    'agent/inventoryPush.js::pushInventoryNow', 'agent/ipScanWorker.js::runIpScanAgentOnce', 'agent/linkCheckWorker.js::runLinkCheckWorkerOnce',
+    'agent/inventoryPush.js::pushInventoryNow', 'agent/ipScanWorker.js::runIpScanAgentOnce', 'agent/linkCheckWorker.js::runLinkCheckWorkerOnce', 'agent/svcStatusWorker.js::runSvcStatusWorkerOnce',
     'agent/logQueryWorker.js::runLogQueryWorkerOnce', 'agent/partFaultConfigPull.js::pullPartFaultConfigNow', 'agent/pduConfigPull.js::pullPduConfigNow',
     'agent/pingWorker.js::runPingWorkerOnce', 'agent/sanSwitchConfigPull.js::pullSanSwitchConfigNow', 'agent/storageConfigPull.js::pullStorageConfigNow',
     'agent/svcmonConfigPull.js::pullSvcmonConfigNow', 'agent/svcmonPush.js::pushSvcmonNow', 'agent/usersConfigPull.js::pullUsersConfigNow',
@@ -165,6 +178,8 @@ describe('IMP-06 — push/pull 진입 함수를 실제로 호출한다(v2.566 TD
     'agent/isiduConfigPull.js::pullIsiduConfigNow', // v2.736 — 호출 테스트는 isidu2736.test.js(실제 centralRouter)
     'agent/bareosConfigPull.js::pullBareosConfigNow', 'agent/bareosOpWorker.js::runBareosOpWorkerOnce', // v2.824 — 호출 테스트는 bareosEdge2824.test.js(실제 centralRouter)
     'agent/veeamConfigPull.js::pullVeeamConfigNow', 'veeam/push.js::pushVeeamNow', // v2.751 — 호출 테스트는 veeam2751.test.js(실제 centralRouter)
+    'agent/invLivePush.js::pushInvLiveNow', // v3.86 인벤토리 보관 실시간 칸 — 호출 테스트는 invArchive.test.js ⑩(실제 centralRouter · 가짜 중앙 주소)
+    'agent/osScanConfigPull.js::pullOsScanConfigNow', 'agent/osScanPush.js::pushOsScanNow', // v3.73 실제 OS 5단계 — 호출 테스트는 realOs373edge.test.js(실제 centralRouter · 가짜 중앙)
     'cvp/push.js::pushCvpNow', 'isidu/push.js::pushIsiduNow', 'pdu/push.js::pushPduNow', 'sanswitch/perfPush.js::pushPerfNow', 'sanswitch/push.js::pushSanSwitchNow', 'storage/push.js::pushStorageNow',
   ];
   test('★ 진입 함수 목록은 열거된 기대 목록과 같다(새 push/pull 을 만들면 여기에 더하고 호출 테스트를 함께 쓴다)', () => {

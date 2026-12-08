@@ -2,9 +2,10 @@
 // 않으므로 순환이 없다(설정 조회는 fetchJson 을 인자로 받는다).
 import { startReq, endReq, reportStall, loadPerfClientConfig, ridOf, pollServerStatus } from './perfClient.js';
 import { useEffect, useRef, useState } from 'react';
+import { saveBlob } from './util/saveBlob.js';
 
 const BASE = '/api';
-const TOKEN_KEY = 'vmportal.token';
+export const TOKEN_KEY = 'vmportal.token';
 // 크로스탭 로그아웃 브로드캐스트 키 — sessionStorage 토큰 탭은 자기 sessionStorage 변경으로는
 // 다른 탭의 storage 이벤트를 못 받으므로, localStorage에 마커를 써서 모든 탭이 수신하게 한다.
 export const LOGOUT_BROADCAST_KEY = 'vmportal.logout';
@@ -193,9 +194,20 @@ export function permissionInfoFor(message) {
 /** 이 메시지의 원본 HTTP 정보(상태·경로) — 상태코드가 필요한 화면용. 없으면 null. */
 export function httpInfoFor(message) { return memoHit(message); }
 
+/**
+ * '파일을 못 읽음' 503(reason = 영문 코드 …Unreadable · detail = 한국어 조치)이면 그 detail, 아니면 ''. httpFail 과 화면 결과 변환
+ * (installerVersionText.js deployFailResult)이 함께 쓰는 판정 하나(보안 잔여 11-27 반증 5회차 nit N3 — 정규식 사본이 갈라지지 않게).
+ */
+export function unreadableDetail(data) {
+  return data && typeof data === 'object' && typeof data.reason === 'string' && /^[a-z][A-Za-z]{2,40}Unreadable$/.test(data.reason)
+    && typeof data.detail === 'string' && data.detail.trim() ? data.detail : '';
+}
+
 /** !res.ok 공통 처리 — 사유를 살리고 상태·경로를 사이드 채널에 보존한다. */
 function httpFail(path, res, data) {
-  const msg = data?.reason || data?.error || `${path} -> ${res.status}`;
+  // 전체 점검 30회차 A(재현): '파일을 못 읽음' 503 은 reason 에 영문 코드(registryUnreadable · settingsUnreadable 등 — 엣지 계약)를, detail 에 한국어 조치를 싣는다.
+  //   예전에는 코드가 그대로 메시지가 되어(그리고 아래 serviceDownKind 가 '업그레이드 중' 으로 바꿔) 사람이 할 일이 보이지 않았다 — detail 을 메시지로.
+  const msg = unreadableDetail(data) || data?.reason || data?.error || `${path} -> ${res.status}`;
   const err = new HttpError(msg, { status: res.status, path, body: data });
   noteHttpError(msg, err);
   return err;
@@ -207,9 +219,26 @@ function ridHeader(perfId, extra = {}) {
   return rid ? { ...extra, 'X-Request-Id': rid } : extra;
 }
 
-function authHeaders(extra = {}) {
+function authHeaders(extra = {}, sent = null) {
   const token = getToken();
+  if (sent) sent.token = token || null;   // 이 요청이 실어 보낸 토큰(401 판정용 — expireSession)
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+}
+
+/**
+ * 401 공통 처리(전체 점검 129회차 A1) — **그 요청이 실어 보낸 토큰이 지금 토큰과 같을 때만** 세션을 끝낸다.
+ *
+ * 왜: 예전에는 어느 401 이든 `setToken(null); onUnauthorized()` 였다. 그런데 401 은 '그 요청의 토큰' 이 무효라는 뜻이지
+ *   '지금 세션' 이 무효라는 뜻이 아니다 — 로그아웃 뒤(또는 로그인 화면의 알림 폴링처럼 토큰 없이) 나간 요청의 401 이
+ *   **다시 로그인한 뒤에** 도착하면 새 토큰을 지우고 방금 로그인한 사용자를 내쫓았다(localStorage 토큰이면 다른 탭까지).
+ *   세션 연장으로 토큰이 바뀐 직후 옛 토큰 요청의 401 도 같다. 던지는 오류(계약)는 그대로다.
+ * @param {{token?: string|null}} sent authHeaders 가 채운 기록(없으면 '토큰 없이 보냄' 으로 본다)
+ * @returns {boolean} 세션을 끝냈으면 true
+ */
+function expireSession(sent) {
+  if ((getToken() || null) !== ((sent && sent.token) || null)) return false;
+  setToken(null); onUnauthorized();
+  return true;
 }
 
 // 고RTT/반열림 연결에서 무한 스피너를 막기 위한 클라이언트 타임아웃.
@@ -218,6 +247,21 @@ function authHeaders(extra = {}) {
 const GET_TIMEOUT_MS = 20_000;
 const MUT_TIMEOUT_MS = 180_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** 재시도 간격(시도 번호 0 · 1 · 2 … → 300 · 600 · 1,200ms). */
+export const retryWaitMs = (attempt) => 300 * 2 ** attempt;
+/**
+ * 503 이 '다시 시도해도 같은 상태'(못 읽음 · 가림 재료 포화 — 화면 안내의 `persistent503Body` 와 같은 규칙)인가 — **서버가 응답 머리로 밝힌다**
+ * (`X-Portal-Retry: no` — server/src/util/persistent503.js · 모든 라우터 앞의 미들웨어). fetchJson · pollFetch 공용(11회차 O11-1).
+ * 랙 13회차 W13-2 · W13-3(구조 재설계): 10~12회차는 본문을 시한 안에서 엿봐 정했다 — 본문이 늦으면 요청 수 · 대기가 본문 도착 시각에 따라 흔들렸고
+ *   (11회차 A11-1 시한 없음 · 12회차 LW12-6 간격과 따로 둔 시한 · 13회차 W13-2 늦은 지속 본문 3번 요청 · W13-3 남은 간격을 쉬는지 시험이 못 잡음), 고칠 때마다 다른 틈이 나왔다.
+ *   머리는 상태 줄과 함께 오므로 기다릴 것이 없다: 지속 503 은 한 번만 요청하고 본문(사유)을 요청 시한 안에서 읽는다 · 그 밖의 503 은 본문을 읽지 않고 간격 뒤 다시.
+ *   머리 없는 지속 본문(머리를 달지 않는 응답 — 프록시 · 미들웨어 앞의 응답)은 일시 오류로 다시 시도한다(엿보지 않는다 — 화면 안내는 마지막 본문으로 그대로).
+ */
+const persistent503 = (res) => res.status === 503 && String(res.headers?.get?.('x-portal-retry') || '').trim().toLowerCase() === 'no';
+/** 읽지 않을 본문은 버린다(다시 시도하는 동안 연결을 요청 시한까지 붙잡지 않게). */
+function discardBody(res) {
+  try { const p = res.body?.cancel?.(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch { /* 이미 읽었거나 본문 없음 */ }
+}
 const isTransientFront = (err, status) => {
   if (status) return [408, 425, 429, 500, 502, 503, 504].includes(status);
   const m = `${err?.name || ''} ${err?.message || ''}`;
@@ -229,7 +273,8 @@ const isTransientFront = (err, status) => {
 function timeoutSignal(ms) {
   if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
   const c = new AbortController();
-  setTimeout(() => c.abort(new DOMException('timeout', 'TimeoutError')), ms);
+  // 문구는 Chrome 의 AbortSignal.timeout 과 같게('signal timed out') — 화면의 시한 초과 판정(serviceDownText)이 문장으로 알아본다(129회차 A5).
+  setTimeout(() => c.abort(new DOMException('signal timed out', 'TimeoutError')), ms);
   return c.signal;
 }
 // 호출자 signal(언마운트 취소)과 타임아웃을 결합. AbortSignal.any(Chrome 116+)가 없으면
@@ -271,17 +316,19 @@ export async function fetchJson(path, params = {}, signal, opts = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     let res;
+    const sent = {};
     try {
-      res = await fetch(url, { headers: authHeaders(ridHeader(perfId)), signal: withTimeout(signal, timeoutMs) });
+      res = await fetch(url, { headers: authHeaders(ridHeader(perfId), sent), signal: withTimeout(signal, timeoutMs) });
     } catch (err) {
       lastErr = err;
       if (signal?.aborted) throw err;                 // 사용자가 취소(언마운트) → 재시도 안 함
-      if (attempt < retries && isTransientFront(err)) { await sleep(300 * 2 ** attempt); continue; }
+      if (attempt < retries && isTransientFront(err)) { await sleep(retryWaitMs(attempt)); continue; }
       throw err;
     }
-    if (res.status === 401) { setToken(null); onUnauthorized(); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
+    if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
     if (!res.ok) {
-      if (attempt < retries && isTransientFront(null, res.status)) { await sleep(300 * 2 ** attempt); continue; }
+      // 지속 503(서버가 머리로 밝힘 — `persistent503` · 랙 10회차 R10U-5 · 13회차 W13-2)은 다시 보내지 않는다 · 그 밖의 일시 상태는 본문을 버리고 간격 뒤 다시.
+      if (attempt < retries && !persistent503(res) && isTransientFront(null, res.status)) { discardBody(res); await sleep(retryWaitMs(attempt)); continue; }
       // 서버가 준 사유(reason/error)를 우선 노출 — 불투명한 'path -> 404' 대신 원인을 보여준다.
       // 403 은 권한 정보를 함께 보존해 화면이 '접근 제어 안내'로 렌더할 수 있게 한다(HttpError).
       const data = await res.json().catch(() => null);
@@ -302,14 +349,15 @@ const mutTimeout = (opts) => (opts?.timeoutMs > 0 ? opts.timeoutMs : MUT_TIMEOUT
 
 export async function postJson(path, body = {}, opts = {}) {
   const perfId = startReq(path, 'POST');
+  const sent = {};
   try {
     const res = await fetch(`${BASE}${path}`, {
       method: 'POST',
-      headers: authHeaders(ridHeader(perfId, { 'Content-Type': 'application/json' })),
+      headers: authHeaders(ridHeader(perfId, { 'Content-Type': 'application/json' }), sent),
       body: JSON.stringify(body),
       signal: timeoutSignal(mutTimeout(opts)),
     });
-    if (res.status === 401) { setToken(null); onUnauthorized(); throw new Error('세션이 만료되었습니다.'); }
+    if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다.'); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok && res.status !== 409) throw httpFail(path, res, data);
     return data;
@@ -318,17 +366,41 @@ export async function postJson(path, body = {}, opts = {}) {
 
 export async function sendJson(path, method, body = {}, opts = {}) {
   const perfId = startReq(path, method);
+  const sent = {};
   try {
     const res = await fetch(`${BASE}${path}`, {
       method,
-      headers: authHeaders(ridHeader(perfId, { 'Content-Type': 'application/json' })),
+      headers: authHeaders(ridHeader(perfId, { 'Content-Type': 'application/json' }), sent),
       body: method === 'DELETE' && !Object.keys(body).length ? undefined : JSON.stringify(body),
       signal: timeoutSignal(mutTimeout(opts)),
     });
-    if (res.status === 401) { setToken(null); onUnauthorized(); throw new Error('세션이 만료되었습니다.'); }
+    if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다.'); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok && res.status !== 409 && res.status !== 400) throw httpFail(path, res, data);
     return data;
+  } finally { endReq(perfId); }
+}
+/**
+ * v3.77.0(스냅샷 보류 재반증 r3770j — 구조 재설계): **상태를 버리지 않는 쓰기** — { status, data, redirected } 를 그대로 돌려준다(data = JSON 이 아니면 null).
+ *   sendJson 은 2xx · 400 · 409 의 본문만 돌려주고 그 밖은 던져, 부르는 쪽이 ‘서버가 바꾸지 않았다’ 와 ‘결과를 모른다’ 를 본문 모양으로 추측해야 했다
+ *   (r3770h · r3770i · r3770j 가 추측마다 새 틈을 냈다 — JSON 이 아닌 400 · 409 본문은 {} 로 바뀌어 ‘성공’ 으로까지 읽혔다).
+ *   상태로 가르는 판정은 부르는 쪽 하나(예: snapshots/snapText.js holdOutcome). 던지는 것은 답을 받지 못했을 때(연결 · 시한)와
+ *   401(세션 끝 — sendJson 과 같이 expireSession 뒤 status 401 을 단 오류)뿐이다.
+ */
+export async function sendJsonStatus(path, method, body = {}, opts = {}) {
+  const perfId = startReq(path, method);
+  const sent = {};
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: authHeaders(ridHeader(perfId, { 'Content-Type': 'application/json' }), sent),
+      body: JSON.stringify(body),
+      signal: timeoutSignal(mutTimeout(opts)),
+    });
+    if (res.status === 401) { expireSession(sent); throw Object.assign(new Error('세션이 만료되었습니다.'), { status: 401 }); }
+    const data = await res.json().catch(() => null);
+    // redirected: 앞단이 3xx 로 넘기면 fetch 는 PUT · POST 를 GET 으로 바꿔 따라간다(303) — 받은 것은 다른 요청의 응답이다(재반증 r3770k K1)
+    return { status: res.status, data, redirected: !!res.redirected };
   } finally { endReq(perfId); }
 }
 export const putJson = (path, body, opts) => sendJson(path, 'PUT', body, opts);
@@ -347,16 +419,18 @@ export const delJson = (path, opts) => sendJson(path, 'DELETE', {}, opts);
  * v2.889 파일 본문 올리기(첨부) — application/octet-stream. 실패도 서버 사유를 담은 객체로 돌려준다(400 · 403 · 404 · 409 · 413 — 화면이 사유를 보인다).
  */
 export async function postBinary(path, blob) {
-  const res = await fetch(`${BASE}${path}`, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/octet-stream' }), body: blob });
-  if (res.status === 401) { setToken(null); onUnauthorized(); throw new Error('세션이 만료되었습니다.'); }
+  const sent = {};
+  const res = await fetch(`${BASE}${path}`, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/octet-stream' }, sent), body: blob });
+  if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다.'); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) return { ok: false, status: res.status, reason: data?.reason || data?.error || `HTTP ${res.status}`, ...data };
   return data;
 }
 /** v2.889 인증을 붙여 파일을 받아 Blob 으로(첨부 그림 · 링크 — <img src> 는 인증 머리말을 싣지 못한다). */
 export async function fetchBlob(path) {
-  const res = await fetch(`${BASE}${path}`, { headers: authHeaders() });
-  if (res.status === 401) { setToken(null); onUnauthorized(); throw new Error('세션이 만료되었습니다.'); }
+  const sent = {};
+  const res = await fetch(`${BASE}${path}`, { headers: authHeaders({}, sent) });
+  if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다.'); }
   if (!res.ok) { const data = await res.json().catch(() => ({})); throw httpFail(path, res, data || {}); }
   return res.blob();
 }
@@ -373,22 +447,16 @@ export function dispositionName(cd) {
   return '';
 }
 export async function downloadFile(path, filename = '') {
-  const res = await fetch(`${BASE}${path}`, { headers: authHeaders() });
-  if (res.status === 401) { setToken(null); onUnauthorized(); throw new Error('세션이 만료되었습니다.'); }
+  const sent = {};
+  const res = await fetch(`${BASE}${path}`, { headers: authHeaders({}, sent) });
+  if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다.'); }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     // 403 이면 권한 정보를 보존한다 — 다운로드 버튼도 '권한 없음' 안내로 이어져야 한다.
     throw httpFail(path, res, data || {});
   }
   const name = filename || dispositionName(res.headers.get('content-disposition')) || path.split('/').pop() || 'download';
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveBlob(await res.blob(), name);   // v3.17.5: 공용 util/saveBlob.js(같은 규약 — 붙여 누르고 1초 뒤 revoke)
   return name;
 }
 
@@ -397,40 +465,49 @@ export async function downloadFile(path, filename = '') {
  * 표를 CSV 로 내보내기). GET downloadFile 과 동작은 같고 method/body 만 다르다.
  */
 export async function postDownload(path, body = {}, filename = '') {
+  const sent = {};
   const res = await fetch(`${BASE}${path}`, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    headers: authHeaders({ 'Content-Type': 'application/json' }, sent),
     body: JSON.stringify(body),
     signal: timeoutSignal(MUT_TIMEOUT_MS),
   });
-  if (res.status === 401) { setToken(null); onUnauthorized(); throw new Error('세션이 만료되었습니다.'); }
+  if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다.'); }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     // 403 이면 권한 정보를 보존한다 — 다운로드 버튼도 '권한 없음' 안내로 이어져야 한다.
     throw httpFail(path, res, data || {});
   }
-  const cd = res.headers.get('content-disposition') || '';
-  const m = /filename="?([^";]+)"?/i.exec(cd);
-  const name = filename || (m && decodeURIComponent(m[1])) || path.split('/').pop() || 'download';
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // v3.17.5: 이름 판정은 dispositionName 하나(GET downloadFile 과 같게 — filename* 우선 · 깨진 % 인코딩에 던지지 않는다).
+  const name = filename || dispositionName(res.headers.get('content-disposition')) || path.split('/').pop() || 'download';
+  saveBlob(await res.blob(), name);   // v3.17.5: 공용 util/saveBlob.js(같은 규약 — 붙여 누르고 1초 뒤 revoke)
   return name;
 }
 
+/**
+ * 로그인 응답 시한 문구(161회차). 로그인 요청에는 시한이 없었다(다른 변경 요청 · 부팅 조회 2종은 있다) — 반열림 연결(VPN 끊김 · 프록시 정지 ·
+ *   재시작 중 TCP 만 살아 있음)에서 fetch 가 끝나지 않아 로그인 단추가 ‘진행 중’ 으로 영영 잠겼다(Chromium 실측 — 215초 뒤에도 잠김 · 새로 고침만 남는다).
+ *   시한은 변경 요청과 같은 넉넉한 백스톱이다(서버의 AD 단계 시한 기본 8초보다 훨씬 길다 — 정상 로그인을 끊지 않는다).
+ */
+export const LOGIN_TIMEOUT_TEXT = '로그인 응답이 없습니다(시한 초과) — 네트워크 · 서버 상태를 확인하고 다시 시도하세요.';
+const isTimeoutAbort = (e) => /AbortError|TimeoutError|timed out/i.test(`${e?.name || ''} ${e?.message || ''}`);
+
 export async function login(username, password, { keep = true } = {}) {
+  try { return await loginOnce(username, password, keep, timeoutSignal(MUT_TIMEOUT_MS)); }
+  catch (e) { throw isTimeoutAbort(e) ? new Error(LOGIN_TIMEOUT_TEXT) : e; }
+}
+async function loginOnce(username, password, keep, signal) {
   const res = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
+    signal,
   });
   if (!res.ok) {
-    const msg = res.status === 401 ? '아이디 또는 비밀번호가 올바르지 않습니다.' : `로그인 실패 (${res.status})`;
+    // 전체 점검 20회차 반증 F7: 429(잠금 · 진행 중 인증)는 서버 문구를 보인다 — '로그인 실패 (429)' 만으로는 기다리면 된다는 것을 알 수 없다.
+    let srv = '';
+    if (res.status === 429) { try { srv = String((await res.json())?.error || '').slice(0, 200); } catch { srv = ''; } }
+    const msg = res.status === 401 ? '아이디 또는 비밀번호가 올바르지 않습니다.' : (srv || `로그인 실패 (${res.status})`);
     throw new Error(msg);
   }
   const data = await res.json();
@@ -470,6 +547,7 @@ export async function fetchMe() {
 // 폴링용 조건부 fetch — ETag(If-None-Match) 지원. 서버가 캐시 헤더(ETag)를 주는 무거운
 // 엔드포인트는 변동 없으면 304(본문 없음)를 받아 대역폭/직렬화를 아낀다. ETag 미지원 응답은
 // 기존과 동일하게 전체 본문을 받는다(하위호환). 반환 { notModified, data, etag }.
+export { pollFetch as _pollFetchForTest };
 async function pollFetch(path, params, signal, etag, opts = {}) {
   const qs = new URLSearchParams(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null)
@@ -483,22 +561,24 @@ async function pollFetch(path, params, signal, etag, opts = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     let res;
+    const sent = {};
     try {
       res = await fetch(url, {
-        headers: authHeaders(ridHeader(perfId, etag ? { 'If-None-Match': etag } : {})),
+        headers: authHeaders(ridHeader(perfId, etag ? { 'If-None-Match': etag } : {}), sent),
         signal: withTimeout(signal, timeoutMs),
         cache: 'no-store', // 브라우저 캐시 대신 우리가 ETag/304를 직접 구동(결정적)
       });
     } catch (err) {
       lastErr = err;
       if (signal?.aborted) throw err;
-      if (attempt < retries && isTransientFront(err)) { await sleep(300 * 2 ** attempt); continue; }
+      if (attempt < retries && isTransientFront(err)) { await sleep(retryWaitMs(attempt)); continue; }
       throw err;
     }
-    if (res.status === 401) { setToken(null); onUnauthorized(); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
+    if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
     if (res.status === 304) return { notModified: true, etag: res.headers.get('ETag') || etag };
     if (!res.ok) {
-      if (attempt < retries && isTransientFront(null, res.status)) { await sleep(300 * 2 ** attempt); continue; }
+      // 지속 503 은 다시 요청하지 않는다(fetchJson 과 같은 판정 — 응답 머리 · 11회차 O11-1 · 13회차 W13-2)
+      if (attempt < retries && !persistent503(res) && isTransientFront(null, res.status)) { discardBody(res); await sleep(retryWaitMs(attempt)); continue; }
       // v2.425: 평문 Error 면 err.status 가 없어 usePolling 의 403 중단·AccessDenied 안내가 전부 무력했다(리뷰 #5) → HttpError.
       throw httpFail(path, res, await res.json().catch(() => null));
     }
@@ -535,7 +615,8 @@ export const ensurePerfClientConfig = () => {
 
 /** Poll an endpoint on an interval and expose {data, error, loading}.
  *  최적화: 백그라운드 탭이면 폴링 일시정지(가시화 시 즉시 갱신), 주기에 ±10% 지터(동시 사용자
- *  부하 분산), ETag/304로 변동 없는 응답은 본문 미수신. in-flight 가드·언마운트 취소 유지. */
+ *  부하 분산), ETag/304로 변동 없는 응답은 본문 미수신. in-flight 가드·언마운트 취소 유지.
+ *  `intervalMs` 가 0 이하이면 **1회만 읽고 자동 갱신하지 않는다**(과거 창 · 무거운 조회 — v2.948. 탭 가시화에도 다시 읽지 않는다). */
 export function usePolling(path, params = {}, intervalMs = 15_000, fetchOpts = null) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -587,6 +668,7 @@ export function usePolling(path, params = {}, intervalMs = 15_000, fetchOpts = n
     // 자가 스케줄(지터 적용) — setInterval 대신 매 주기 ±10% 흔들어 다수 사용자 폴링이 한꺼번에
     // 몰리지 않게 분산. 백그라운드 탭(document.hidden)이면 네트워크 호출을 건너뛴다.
     const schedule = () => {
+      if (!(intervalMs > 0)) return;   // 1회 조회 — 주기 없음
       const jitter = intervalMs * (0.9 + Math.random() * 0.2);
       timer = setTimeout(loop, jitter);
     };
@@ -596,7 +678,7 @@ export function usePolling(path, params = {}, intervalMs = 15_000, fetchOpts = n
       if (active && !forbidden) schedule();
     };
     // 탭이 다시 보이면 즉시 한 번 갱신(백그라운드 동안 멈춰 있던 데이터 최신화).
-    const onVisible = () => { if (active && !forbidden && typeof document !== 'undefined' && !document.hidden) tick(); };
+    const onVisible = () => { if (intervalMs > 0 && active && !forbidden && typeof document !== 'undefined' && !document.hidden) tick(); };
 
     tick().then(() => { if (active && !forbidden) schedule(); });
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);

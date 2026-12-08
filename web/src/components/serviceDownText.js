@@ -12,7 +12,33 @@
 
 const NET_RE = /Failed to fetch|NetworkError|load failed|ERR_NETWORK|ERR_CONNECTION_(REFUSED|RESET)/i;
 const TMO_RE = /AbortError|TimeoutError/;
+// 전체 점검 129회차 A5: 브라우저가 실제로 주는 시한 초과 문구는 이름(TimeoutError)이 아니라 본문이다 — Chrome 'signal timed out' ·
+//   Firefox · Safari 'The operation timed out.' · Node 'The operation was aborted due to timeout'. 화면은 대부분 e.message 만 넘기므로
+//   (usePolling 도) 위 판정은 실제 시한 초과에 맞지 않았고 빨간 '오류: signal timed out' 이 떴다(v2.742 '응답 지연' 안내가 닿지 않았다).
+//   장비 · 서버 사유 문장에 든 'timed out' 을 포탈 지연으로 오인하지 않게 **문장 전체가 같을 때만** 받는다.
+const TMO_EXACT_RE = /^(?:signal timed out|The operation timed out\.?|The operation was aborted due to timeout)$/i;
 const DOWN_STATUS = [500, 502, 503, 504];
+
+/**
+ * 503 본문이 '다시 시도해도 같은 상태'(못 읽음 · 사람이 손대야 풀림)를 밝혔는가 — 화면 안내(`serviceDownKind`)와 요청 재시도(`api.js fetchJson`)가 같은 판정 하나를 쓴다.
+ *  · 전체 점검 30회차 A: 등록부 · 설정 손상(`registryUnreadable` 등) · 132~135회차: 표지를 `error` 칸에 싣는 응답 · 점검 1회차(2026-11-20) W5: kebab 표지(`registry-unreadable` · `usage-unknown`)
+ *  · 2026-12-01 랙 실장도 9회차 F3: 가림 재료를 못 읽거나 상한을 넘은 503(`maskUnavailable`) — 관리자가 손대기 전까지 계속된다('업그레이드 중 · 5분 후' 가 아니다)
+ *  · 10회차 R10U-5: 같은 판정으로 재시도도 하지 않는다(포화 중 조회 계정이 화면을 한 번 열면 목록 요청이 3번 나가 서버의 흡수가 3번 돌았다) —
+ *    `api.js` 의 fetchJson · pollFetch 둘 다(11회차 O11-1 — 폴링 화면은 그대로 3번 요청했다).
+ */
+export function persistent503Body(b) {
+  return !!b && typeof b === 'object' && [b.reason, b.code, b.error].some((v) => typeof v === 'string' && (/(?:Unreadable|-unreadable)$/.test(v) || v === 'usage-unknown' || v === 'maskUnavailable'));
+}
+
+/**
+ * 503 본문이 '잠깐 겹쳐 맞추지 못했다'(일시 · 다시 보내면 대개 풀린다)를 **사유와 함께** 밝혔는가 — 업그레이드 · 내부 오류가 아니다.
+ *  · 랙 실장도 17회차 K17-1: 원장이 바뀌는 중(`ledgerBusy` — 같은 법인 쓰기가 읽기와 연달아 겹침)을 첫 불러오기 화면이 '업그레이드 중 · 5분 후' 로 보였다
+ *    (13회차에는 조회 계정만 · 16회차 K16-1 로 관리자도 받는다). 재시도는 그대로 한다(`persistent503Body` 가 아니다) — 안내만 서버 사유로.
+ */
+const BUSY_503_CODES = new Set(['ledgerBusy']);
+export function busy503Body(b) {
+  return !!b && typeof b === 'object' && typeof b.code === 'string' && BUSY_503_CODES.has(b.code) && typeof b.reason === 'string' && !!b.reason.trim();
+}
 
 /**
  * @param {string|Error} message  ErrorBox 가 받은 메시지(문자열 계약)
@@ -23,6 +49,13 @@ export function serviceDownKind(message, http = null) {
   const status = Number(http?.status) || 0;
   // 4xx(권한·잘못된 요청·없음·충돌)는 재시도해도 결과가 같다 — 절대 이 안내로 바꾸지 않는다.
   if (status >= 400 && status < 500) return null;
+  // 전체 점검 30회차 A: 서버가 '파일을 못 읽음'(등록부 · 설정 손상 — registryUnreadable 등)이라고 밝힌 503 은 업그레이드 중이 아니다 —
+  //   다시 시도해도 같고 사람이 보존본을 확인해야 한다. 이 안내로 바꾸지 않고 서버 사유를 그대로 보인다.
+  const b = http?.body;
+  //   132~135회차 묶음 Chromium 검증: 표지를 `error` 칸에 싣는 응답(사용 기록 집계 등 13곳 — `error: 'settingsUnreadable'`)은 이 판정을 비켜 가 '5분 후 재시도' 로 보였다 — error 칸도 본다.
+  //   점검 1회차(2026-11-20) W5: 서버 접속 · 서버 정보 · 명령 실행은 같은 뜻을 kebab 표지로 싣는다(`registry-unreadable` · `state-unreadable` · `usage-unknown`) — 그것도 같다.
+  if (status === 503 && persistent503Body(b)) return null;
+  if (status === 503 && busy503Body(b)) return null;   // 17회차 K17-1: 원장이 바뀌는 중 — 서버 사유('잠시 뒤 다시')를 그대로(재시도는 그대로)
   if (DOWN_STATUS.includes(status)) return status === 500 ? 'internal' : 'gateway';
   const m = typeof message === 'string' ? message : String(message?.message || '');
   if (!m) return null;
@@ -30,7 +63,7 @@ export function serviceDownKind(message, http = null) {
   if (/->\s*500\b/.test(m)) return 'internal';
   if (/->\s*(502|503|504)\b/.test(m)) return 'gateway';
   if (NET_RE.test(m)) return 'network';
-  if (TMO_RE.test(m)) return 'timeout';
+  if (TMO_RE.test(m) || (m.length <= 64 && TMO_EXACT_RE.test(m.trim()))) return 'timeout';
   return null;
 }
 

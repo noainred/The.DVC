@@ -28,6 +28,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 중앙 대상 사본(동기화마다)은 대기열 원자 쓰기(스레드 풀)
 import { makeSettingsLoadError } from '../util/settingsLoadError.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { numOrNull } from '../util/numOrNull.js';
@@ -106,7 +107,7 @@ export function sessionPlanOf(t) {
   return { cmdMs: Math.min(cmd, session - 15_000), sessionMs: session };
 }
 
-const loadErr = makeSettingsLoadError(FILE, { label: '아이실론 디렉터리 사용량 설정', confirm: () => { saveSettingsRaw(emptyValue()); } });
+const loadErr = makeSettingsLoadError(FILE, { label: '아이실론 디렉터리 사용량 설정', confirm: () => { saveSettingsRaw(emptyValue()); }, superOnly: true });   // 20회차 F8: 쓰기 라우트가 super_admin
 export function isiduSettingsLoadError() { load(); return loadErr.get(); }
 
 let _cache = null; // { mtime, size, value }
@@ -134,13 +135,21 @@ export function migrateTimeoutDefault(raw) {
 }
 
 function load() {
-  let st = null;
-  try { st = fs.statSync(FILE()); } catch { st = null; }
-  if (!st) { loadErr.missing(); _cache = { mtime: 0, size: -1, value: emptyValue() }; return _cache.value; }
-  if (_cache && _cache.mtime === st.mtimeMs && _cache.size === st.size) return _cache.value;
+  let st = null; let gone = false;
+  // 134회차(`fs.existsSync` 가드와 같은 꼴): stat 실패를 전부 '파일 없음' 으로 읽었다 — 폴더 수준 읽기 오류(EACCES · EIO · ESTALE)에 표지 없는 빈 설정이 나가
+  //   설정 pull 503 · 저장 409 가 풀렸다. 없음은 ENOENT 뿐이고, 그 밖의 stat 실패는 아래 읽기가 읽기 오류로 가른다(idrac/registry.js 와 같다).
+  try { st = fs.statSync(FILE()); } catch (e) { st = null; gone = e?.code === 'ENOENT'; }
+  if (gone) { loadErr.missing(); _cache = { mtime: 0, size: -1, value: emptyValue() }; return _cache.value; }
+  if (st && _cache && _cache.mtime === st.mtimeMs && _cache.size === st.size) return _cache.value;
   let raw;
+  // 90회차 F3(재현): 읽기 단계 실패(EACCES · EIO · EISDIR)는 손상이 아니다 — 예전 catch 하나는 그것도 손상으로 보고 온전한 원본(대상 · 메일 설정)을
+  //   `.corrupt` 로 옮겨, 지나가는 읽기 오류 하나가 사람이 보존본을 되돌려야 하는 사고가 됐다(결정 G2 의 같은 꼴). 원본을 두고 빈 값으로 돌되
+  //   캐시하지 않는다(다음 읽기가 다시 본다) · 로드 오류가 서 있으니 저장 라우트는 예전처럼 409 이고 설정 pull 은 503 이다.
+  let text;
+  try { text = fs.readFileSync(FILE(), 'utf8'); }
+  catch (e) { loadErr.readError(e); _cache = null; return emptyValue(); }
   try {
-    raw = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
+    raw = JSON.parse(text);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('형식 오류');
   } catch (e) {
     preserveCorrupt(FILE(), e?.message);
@@ -377,9 +386,9 @@ export function applyEdgeTargets(list, retentionDays) {
   const changed = sig(next) !== sig(prev);
   const removed = prev.targets.map((t) => t.id).filter((id) => !clean.some((c) => c.id === id));
   _edge = next;
-  try { atomicWriteFileSync(EDGE_FILE(), JSON.stringify(next, null, 2), { mode: 0o600 }); }
-  catch (e) { console.warn(`[isidu] 중앙 대상 사본을 저장하지 못했습니다(메모리로 계속): ${e.message}`); }
+  // v3.80 3차: 동기화마다 쓰므로 대기열 원자 쓰기(스레드 풀) — 메모리(_edge)가 진실 · 실패는 대기열이 10분에 한 번 경고(메모리로 계속 — 예전과 같다)
+  writeFileQueued(EDGE_FILE(), JSON.stringify(next, null, 2), { tag: 'isidu-edge' });
   return { applied: changed, count: clean.length, rejected, removed };
 }
 
-export function _resetForTest() { _cache = null; _edge = null; loadErr.ok(); }
+export function _resetForTest() { flushQueuedSync(EDGE_FILE()); _cache = null; _edge = null; loadErr.ok(); }   // 재시작 흉내 — 대기열 본문은 종료 flush 가 쓴다

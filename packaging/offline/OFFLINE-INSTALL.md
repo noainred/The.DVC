@@ -12,7 +12,11 @@ vmware-portal-offline-<버전>-el9-x64/
 ├── app/                    # 포탈 (server + 벤더링된 node_modules + web/dist)
 ├── install.sh              # 설치 스크립트
 ├── uninstall.sh            # 제거 스크립트
+├── release-verify-lib.sh   # install.sh 가 쓰는 패키지 서명 확인
 ├── vmware-portal.service   # systemd 유닛 템플릿
+├── vmware-portal-rma@.service  # RMA(원격 명령 에이전트) 유닛 템플릿
+├── vmware-portal-firewall-cmd  # 호스트 접근 제어 firewall-cmd 인자 검사 래퍼(install.sh 가 root 소유로 설치)
+├── vmware-portal-sec.service   # 보안 서비스(OS 보안 점검 — 해석 · 판정 · 저장) 격리 유닛(v3.78)
 ├── portal.env.example      # 환경설정 예시
 ├── VERSION
 └── README.md               # (이 문서)
@@ -34,15 +38,17 @@ packaging/offline/build-package.sh
 미리 두 가지만 준비하면 네트워크 없이도 패키지를 만들 수 있습니다:
 
 1. Node.js 런타임 압축본을 미리 받아 복사:
-   `https://nodejs.org/dist/v22.23.2/node-v22.23.2-linux-x64.tar.xz`
-   (런타임 계약: Node 22.x 만, 검증 버전 22.23.2 — 다른 major 를 넣으면 장비 통신이 실패할 수 있습니다. `docs/INSTALL.md` 부록 A.0)
+   `https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz`
+   (런타임 계약: Node 22.x 만, 검증 버전 22.23.5 — 다른 major 를 넣으면 장비 통신이 실패할 수 있습니다. `docs/INSTALL.md` 부록 A.0)
+   빌드는 압축본을 풀기 전에 해시를 저장소 고정값(`packaging/node-runtime.sha256`)과 대조하고, 다르면 멈춥니다.
+   고정되지 않은 다른 버전은 nodejs.org `SHASUMS256.txt` 의 서명을 확인한 뒤 `--node-sha256 <해시>` 로 지정해야 합니다.
 2. 의존성이 포함된 저장소(온라인에서 `npm run install:all` 1회 실행 → `node_modules` 포함).
 
 그런 다음 네트워크 없이:
 
 ```bash
 packaging/offline/build-package.sh --offline \
-  --node-tarball /경로/node-v22.23.2-linux-x64.tar.xz
+  --node-tarball /경로/node-v22.23.5-linux-x64.tar.xz
 ```
 
 > 인터넷이 어디에도 없다면 빌드 과정 없이 **미리 빌드된 tarball을 받아** 바로 설치하면 됩니다.
@@ -78,33 +84,39 @@ sudo vi /etc/vmware-portal/portal.env      # DATA_SOURCE, vCenter, 비밀번호 
 sudo systemctl restart vmware-portal
 ```
 
+> ⚠ 설치본은 설정 파일을 **`/etc/vmware-portal`**(portal.env 의 `CONFIG_DIR` — install.sh 가 넣는다)에서 읽습니다.
+> 앱 폴더(`/opt/vmware-portal/app/server/config`)에 쓴 `vcenters.json`·`users.json` 은 **읽지 않습니다**(그 폴더에는 예시 파일만 있습니다).
+
 실제 vCenter 연결: `DATA_SOURCE=live` 로 바꾸고
-`/opt/vmware-portal/app/server/config/vcenters.json` 을 작성하세요
-(예시: `vcenters.example.json`).
+`/etc/vmware-portal/vcenters.json` 을 작성하세요(서비스 계정 소유로)
+(예시: `/opt/vmware-portal/app/server/config/vcenters.example.json`).
 
-사용자 관리: `/opt/vmware-portal/app/server/config/users.json` 작성
-(비밀번호 해시 생성):
+사용자 관리: 콘솔 메뉴 `sudo vmware-portal-users`(계정 생성·편집·비밀번호·로그인 방식·OTP) 또는 포탈 화면에서 합니다.
+계정은 `/etc/vmware-portal/users.json` 에 저장됩니다 — root 로 직접 고치면 파일이 root 소유가 되어 포탈이 저장하지 못합니다.
 
-```bash
-cd /opt/vmware-portal/app/server
-sudo -u vmportal /opt/vmware-portal/runtime/node/bin/node \
-  -e "import('./src/auth/auth.js').then(m=>console.log(m.hashPassword(process.argv[1])))" 'YourPassword'
-```
-
-### 호스트 접근 제어 sudoers (v2.485)
+### 호스트 접근 제어 sudoers (v2.485 · 보안 잔여 11-27 M-5 인자 검사 래퍼)
 
 `install.sh` 는 서비스 계정(`vmportal`)이 포탈 화면(설정 › Security › 호스트 접근 제어)에서 firewalld 를 제어할 수 있도록
-`/etc/sudoers.d/vmware-portal-hostaccess` 를 설치한다(`firewall-cmd` 전체 + `systemctl {stop,start,disable,enable} sshd.service`
-만, visudo 검증 실패 시 미설치). **v2.485 이전에 설치해 업그레이드 번들로만 올라온 서버**에는 이 파일이 없으므로 화면의
-'엔진 상태' 가 안내하는 두 줄을 root 가 한 번 추가한다:
+root 소유 **인자 검사 래퍼** `/usr/local/libexec/vmware-portal-firewall-cmd`(이 패키지의 `vmware-portal-firewall-cmd` — 포탈이 실제로 쓰는
+`firewall-cmd` 인자 형태만 받는다)를 root:root 0755 로 놓고, `/etc/sudoers.d/vmware-portal-hostaccess` 에 **그 래퍼 한 줄** +
+`systemctl {stop,start,disable,enable} sshd.service` 만 설치한다(visudo 검증 실패 시 미설치). `firewall-cmd` 를 인자 제한 없이 허용하는 옛 줄은 지운다 —
+그 줄이 있으면 포탈 계정이 탈취됐을 때 기본 존 바꾸기 · direct passthrough · panic 으로 방화벽 전체를 바꿀 수 있었다(2026-09-12 감사 M-5).
+
+**업그레이드 번들로만 올라온 서버**(자동 업그레이드는 서비스 계정으로 앱 트리만 바꿔 sudoers · `/usr/local/libexec` 를 바꾸지 못한다)는
+새 패키지의 `install.sh` 를 root 로 다시 실행하면 래퍼와 sudoers 가 함께 좁혀진다. 그 전까지는 옛 방식으로 예전처럼 동작하고 화면의 계획 보기에
+'옛 설치 방식' 경고가 붙는다. **래퍼 파일 없이 화면 안내 줄만 넣으면 동작하지 않는다**(포탈이 래퍼가 없으면 옛 경로를 부르고 sudo 가 거부한다).
+install.sh 를 쓸 수 없는 수동 설치에서만 root 가 직접:
 
 ```bash
+install -o root -g root -m 0755 ./vmware-portal-firewall-cmd /usr/local/libexec/vmware-portal-firewall-cmd
 visudo -f /etc/sudoers.d/vmware-portal-hostaccess
-# vmportal ALL=(root) NOPASSWD: /usr/bin/firewall-cmd
+# vmportal ALL=(root) NOPASSWD: /usr/local/libexec/vmware-portal-firewall-cmd
 # vmportal ALL=(root) NOPASSWD: /usr/bin/systemctl stop sshd.service, /usr/bin/systemctl start sshd.service, /usr/bin/systemctl disable sshd.service, /usr/bin/systemctl enable sshd.service
 ```
 
-`uninstall.sh` 가 함께 제거한다. 설계·잠금 방지·오픈소스 권고는 `docs/HOST-ACCESS.md`.
+`/usr/local/libexec` 와 그 위 폴더는 root 만 쓸 수 있어야 한다(install.sh 는 길 전체를 확인하고 아니면 설치하지 않는다 — 포탈은 래퍼가 링크 · 비root 소유 ·
+그룹/기타 쓰기 가능이면 쓰지 않는다). `RMA_SERVICE_UNITS` 에 방화벽 유닛(firewalld · nftables · iptables 등)을 넣으면 같은 서비스 계정이 방화벽을 끌 수 있어
+install.sh 가 경고한다. `uninstall.sh` 가 sudoers 와 래퍼를 함께 제거한다. 설계·잠금 방지·남는 권한·오픈소스 권고는 `docs/HOST-ACCESS.md`.
 
 ### RMA sudoers 확장 (v2.742)
 
@@ -126,12 +138,36 @@ sudo ./install.sh --port 4000      # 이 실행이 sudoers 를 넓힌 뒤 portal
 root 소유일 때만 이 파일의 키 추가를 받고, 서비스 계정 소유면 회수 항목만 합친다. install.sh 는 root 소유 파일의 사본을
 `/usr/local/libexec/vmware-portal<설치경로>/trust/` 에 남긴다. 절차는 `docs/RELEASE-SIGNING.md` 8절.
 
+### 보안 서비스 (v3.78 OS 보안 점검)
+
+`vmware-portal-sec.service` 는 특수 기능 'OS 보안 점검' 의 결과를 해석 · 판정 · 저장하는 **별도 프로세스**다(DB `/var/lib/vmware-portal-sec/ossec.db`).
+install.sh 가 계정 `vmportal-sec` 를 만들고 유닛을 설치 · 활성화하며, 포탈 유닛이 함께 띄운다(`Wants=` · 포탈을 멈추거나 다시 시작하면 함께 — `PartOf=`).
+- **데모(데이터 원천 mock)** 에서는 이 유닛이 있어도 쓰지 않는다 — 포탈이 데모 전용 보안 서비스(자식 프로세스 · 설정 폴더 안의 별도 DB)를 띄워 데모 결과가 운영 보안 기록에 섞이지 않는다.
+- `uninstall.sh --purge` 는 계정 `vmportal-sec` 를 이 설치가 만든 것(설명 'VMware Portal security service' · 셸 `/sbin/nologin` 또는 `/usr/sbin/nologin`)일 때만 지운다.
+- **격리**: 포탈과 **다른 OS 계정**으로 돌고 포탈 프로세스를 보지 못한다(같은 계정이면 침해된 보안 서비스가 포탈 프로세스의 비밀을 읽을 수 있었다).
+  설정 폴더를 가리고 파일 시스템을 읽기 전용 · 네트워크 없이 돌린다 — portal.env · 계정 파일을 읽지 못한다. 포탈은 그 계정의 그룹에만 들어가(`SupplementaryGroups=`)
+  `/var/lib/vmware-portal-sec`(systemd 가 만든다 · 0750)의 소켓 · 토큰에 닿는다. 보안 기록과 계정은 `uninstall.sh --purge` 일 때만 지운다.
+- **업그레이드**: 관리자 UI · 자동 업그레이드는 포탈만 다시 시작한다 — 보안 서비스는 새 판을 1분 안에 알아채고 스스로 다시 뜬다.
+- **이 유닛이 없는 설치본**(예전 install.sh 로 설치한 뒤 자동 업그레이드만 받은 서버 · Windows)은 OS 보안 점검을 **돌리지 않는다** — 화면이 '설치 필요' 와 사유를 보이고,
+  전체 범위 관리자에게는 이 서버에 맞는 명령을 보인다(2026-12-04 결정 '격리 단위 하나' — 격리 없는 자식 프로세스로 대신 돌리지 않는다). 쓰려면 **같은 판의 설치 패키지**로
+  위 '방법 1' 처럼 `install.sh` 를 root 로 한 번 실행한다(설정 · 데이터는 그대로 · 포탈이 다시 시작된다). 처음 설치 때 `--prefix` · `--user` · `--port` 를 바꿨으면 같은 값을 준다
+  (`--port` 가 빠지면 firewalld 에 4000/tcp 를 새로 연다 — portal.env 의 PORT 는 그대로라 포탈은 원래 포트로 돈다). 화면에 보이는 명령은 이 값들을 이미 담고 있다.
+  설치 패키지와 같은 판의 `vmware-portal-<판>.manifest.json` 을 **같은 폴더**에 두고 그 폴더에서 푼다(install.sh 가 그 폴더에서 서명 파일을 찾는다).
+- install.sh 가 보안 서비스 단위를 **깔지 않는 경우**(포탈은 그대로 설치되고 화면이 '설치 필요'): ① 계정 `vmportal-sec` 를 만들지 못함 ② 같은 이름의 계정이 이미 있는데
+  시스템 계정이 아니거나 · 로그인 셸이 있거나 · 같은 이름의 그룹에 구성원이 있음(그 사람이 보안 서비스의 토큰 · 소켓에 닿는다 — 남의 계정을 고치지 않는다)
+  ③ 그 계정이 설치 폴더의 런타임 · 앱에 닿지 못함(이미 있는 `$PREFIX` · `runtime` · `app` 을 0750 등으로 좁혀 둔 경우 — 예전 판을 umask 027 서버에 설치했으면 그렇다.
+  install.sh 는 이미 있는 폴더의 권한을 바꾸지 않는다: `chmod o+x` 로 통과만 연 뒤 다시 실행한다 · 설치 패키지를 일반 계정이 umask 027 로 풀었으면 앱 안쪽
+  파일까지 닫혀 있다 — root 로 `umask 022` 에서 다시 푼 뒤 실행한다). 이때 지난 설치가 깐 보안 단위가 있으면 끄고 지운다
+  (보안 기록 `/var/lib/vmware-portal-sec` 은 그대로). 사유는 install.sh 출력의 ⚠ 줄에 있다.
+
 ## 운영 명령
 
 ```bash
 systemctl status vmware-portal       # 상태
 journalctl -u vmware-portal -f       # 실시간 로그
-systemctl restart vmware-portal      # 재시작
+systemctl restart vmware-portal      # 재시작(보안 서비스도 함께)
+systemctl status vmware-portal-sec   # 보안 서비스(OS 보안 점검) 상태
+journalctl -u vmware-portal-sec -f   # 보안 서비스 로그
 ```
 
 ## 업그레이드 (오프라인)

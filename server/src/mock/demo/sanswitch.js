@@ -14,7 +14,7 @@
  * 장비에 접속하지 않는다. 값은 이름 해시(demoHash)로 결정적이고 시간에 따라 조금 흔들린다.
  */
 import { isMockMode, demoHash, demoRand, demoIp } from './flags.js';
-
+import { drainGenerator, drainGeneratorSliced, yieldTurn } from '../../util/timeSlice.js';
 export const SAN_DEMO_PREFIX = 'mock-san-';
 export const isSanDemoId = (id) => String(id || '').startsWith(SAN_DEMO_PREFIX);
 
@@ -50,6 +50,22 @@ function makeArray(vcId, i) {
   return { kind, serial, label: `PSTORE_${serial.slice(-4)}`, ctl: ['NodeA', 'NodeB'], symb: (c, p) => `PowerStore::${serial}::${c} FC${p}::FC::3.6.0`, prefix: ['58', 'cc', 'f0', '9' + (h % 8), hx(h >>> 4)] };
 }
 
+/**
+ * 한 vCenter(법인)의 데모 어레이 계획(순수 · 결정적) — planSanDemo 가 쓰는 것과 같은 목록(v2.915). 스토리지 데모가 PowerMax · VMAX 등의 시리얼을
+ * 여기서 가져와 포트 이름의 시리얼과 맞춘다(아래 sanDemoArraySerial — v2.952).
+ * @returns {Array<{kind:string, serial:string, label:string}>}
+ */
+export function sanDemoArraysFor(vcId) {
+  return Array.from({ length: 2 + (demoHash(`${vcId}|arrays`) % 2) }, (_, i) => makeArray(String(vcId || ''), i));
+}
+/**
+ * v2.952 — 그 vCenter(법인)의 데모 어레이 중 종류(powermax · unity · powerstore)가 맞는 첫 번째의 시리얼. 스토리지 데모 스냅샷이 같은 시리얼을 쓰면
+ * SAN 스토리지 성능 화면 · 베어메탈 SAN 비교가 등록 스토리지(용량 · 알람 · 어레이 측 성능)와 짝을 짓는다. 그 법인에 그 종류가 없으면 null.
+ */
+export function sanDemoArraySerial(vcId, kind) {
+  return sanDemoArraysFor(vcId).find((a) => a.kind === kind)?.serial ?? null;
+}
+
 /** 호스트 HBA 두 개(팹 A/B). 메인 스냅샷의 FC HBA WWN 이 형식에 맞으면 그것을, 아니면 합성(Emulex OUI). */
 function hostHbas(h, used) {
   const fc = (h.hbas || []).filter((x) => /fibre/i.test(String(x.type || '')));
@@ -66,45 +82,74 @@ function hostHbas(h, used) {
 }
 
 /**
+ * vCenter 하나 · 팹 하나의 스위치 머리(포트 없이 — 이름 · 모델 · 시리얼 · 포트 수 …). 판정은 이것 하나 — SAN 데모 배치(`planSanDemo`)와
+ * 랙 데모(`rack.js` — 같은 이름 · 시리얼로 랙에 놓는다 · `planSanHeads`)가 같이 쓴다.
+ */
+function sanSwitchHeads(vcId, fab) {
+  const short = shortOf(vcId);
+  const m = [6, 8, 10][demoHash(`${vcId}|n`) % 3] / 2;   // 팹당 스위치 수(코어 1 + 엣지 m-1)
+  const sws = [];
+  for (let k = 0; k < m; k++) {
+    const id = `${SAN_DEMO_PREFIX}${vcId}-${fab}${k}`;
+    const seed = id;
+    const core = k === 0;
+    const P = core ? (demoHash(`${seed}|P`) % 2 ? 128 : 96) : (demoHash(`${seed}|P`) % 2 ? 64 : 48);
+    const pod = P >= 64 && demoHash(`${seed}|pod`) % 3 === 0 ? 16 : 0;
+    sws.push({
+      id, vcId, fabric: fab, k, core, seed, P, licensed: P - pod,
+      name: `${short}-SAN-${fab}${String(k + 1).padStart(2, '0')}${core ? '-CORE' : ''}`,
+      domain: k + 1,
+      wwn: wwnOf(['10', '00', 'c4', 'f5', '7c'], `${seed}|sw`),
+      model: P >= 96 ? 'G630' : 'G620', switchType: P >= 96 ? '173.0' : '162.0',
+      fos: pick(['v9.1.1c', 'v9.2.0b', 'v9.1.1d'], `${vcId}|fos`),
+      serial: `GEP${String(demoHash(`${seed}|serial`) % 1e7).padStart(7, '0')}`,
+      host: demoIp(`${seed}|mgmt`, 10),
+      bootAt: EPOCH + (demoHash(`${seed}|boot`) % (40 * 24)) * HOUR,
+      psuFault: demoHash(`${seed}|psu`) % 23 === 0,
+      ports: [],
+    });
+  }
+  return sws;
+}
+/**
+ * 스위치 머리만(포트 · 존 없이 — vCenter 순 · 팹 A → B). 랙 데모는 이름 · 모델 · 시리얼만 쓴다 — `planSanDemo` 는 호스트 HBA 포트까지 만들어
+ * 시연 규모에서 약 55ms 를 한 덩어리로 잡았다(2026-12-03 반증 D4 실측). 결과의 머리는 `planSanDemo` 와 같다(시험이 대조).
+ */
+export function planSanHeads(snapshot = {}) {
+  const out = [];
+  for (const vc of (snapshot.vcenters || []).filter((v) => v && v.id)) for (const fab of ['A', 'B']) for (const sw of sanSwitchHeads(String(vc.id), fab)) out.push(sw);
+  return out;
+}
+
+/**
  * 메인 스냅샷 → 스위치 배치(순수). 같은 스냅샷이면 언제나 같은 결과다.
  * @returns {Array<object>} 스위치 layout 배열(장비 id 순)
  */
 export function planSanDemo(snapshot = {}) {
+  return drainGenerator(planSanDemoGen(snapshot));
+}
+
+/**
+ * 배치 코어(생성기 — v3.80 2026-12-04 멈춤 프로파일 기동 50.7초 155~225ms 확정: 시연 규모 배치가 한 덩어리 약 45ms 였고 그 사이 할당이 GC 를
+ * 잇달아 불러 합이 200ms 를 넘었다). 팹 하나마다 `yield` — 동기 판(planSanDemo)과 양보판(sanDemoLayoutsAsync)이 같은 코어라 결과가 갈리지 않는다.
+ * 입력(vCenter · 호스트 목록)은 처음에 받아 둔다(양보 중 스냅샷이 바뀌어도 한 배치는 한 시점).
+ */
+function* planSanDemoGen(snapshot = {}) {
   const vcs = (snapshot.vcenters || []).filter((v) => v && v.id);
-  const hostsAll = snapshot.hosts || [];
+  const hostsAll = [...(snapshot.hosts || [])];
   const layouts = [];
   for (const vc of vcs) {
     const vcId = String(vc.id);
     const short = shortOf(vcId);
     const n = [6, 8, 10][demoHash(`${vcId}|n`) % 3];
     const m = n / 2;                        // 팹당 스위치 수(코어 1 + 엣지 m-1)
-    const arrays = Array.from({ length: 2 + (demoHash(`${vcId}|arrays`) % 2) }, (_, i) => makeArray(vcId, i));
+    const arrays = sanDemoArraysFor(vcId);
     const used = new Set();
     const hosts = hostsAll.filter((h) => h && String(h.vcenterId) === vcId).sort((a, b) => String(a.name).localeCompare(String(b.name)))
       .map((h) => ({ name: String(h.name || 'host').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 40), kind: 'host', hbas: hostHbas(h, used) }));
     for (const fab of ['A', 'B']) {
       const f = fab === 'A' ? 0 : 1;
-      const sws = [];
-      for (let k = 0; k < m; k++) {
-        const id = `${SAN_DEMO_PREFIX}${vcId}-${fab}${k}`;
-        const seed = id;
-        const core = k === 0;
-        const P = core ? (demoHash(`${seed}|P`) % 2 ? 128 : 96) : (demoHash(`${seed}|P`) % 2 ? 64 : 48);
-        const pod = P >= 64 && demoHash(`${seed}|pod`) % 3 === 0 ? 16 : 0;
-        sws.push({
-          id, vcId, fabric: fab, k, core, seed, P, licensed: P - pod,
-          name: `${short}-SAN-${fab}${String(k + 1).padStart(2, '0')}${core ? '-CORE' : ''}`,
-          domain: k + 1,
-          wwn: wwnOf(['10', '00', 'c4', 'f5', '7c'], `${seed}|sw`),
-          model: P >= 96 ? 'G630' : 'G620', switchType: P >= 96 ? '173.0' : '162.0',
-          fos: pick(['v9.1.1c', 'v9.2.0b', 'v9.1.1d'], `${vcId}|fos`),
-          serial: `GEP${String(demoHash(`${seed}|serial`) % 1e7).padStart(7, '0')}`,
-          host: demoIp(`${seed}|mgmt`, 10),
-          bootAt: EPOCH + (demoHash(`${seed}|boot`) % (40 * 24)) * HOUR,
-          psuFault: demoHash(`${seed}|psu`) % 23 === 0,
-          ports: [],
-        });
-      }
+      const sws = sanSwitchHeads(vcId, fab);
       const coreSw = sws[0];
       const take = (sw) => { const i = sw._next ?? 0; sw._next = i + 1; return i; };
       // ① 어레이 포트(코어) — 어레이마다 컨트롤러 2 × 포트 2
@@ -213,6 +258,7 @@ export function planSanDemo(snapshot = {}) {
       const cfgName = `cfg_${short.toLowerCase()}_fab${fab.toLowerCase()}`;
       const fabric = { vcId, fabric: fab, cfgName, zones, aliases, stale, switches: sws.map((s) => ({ name: s.name, domain: s.domain, wwn: s.wwn, host: s.host, core: s.core })) };
       for (const sw of sws) { delete sw._next; sw.fabricInfo = fabric; layouts.push(sw); }
+      yield;
     }
   }
   return layouts;
@@ -418,7 +464,8 @@ export function sanDemoOutputs(sw, t = Date.now()) {
     switchshow: switchshowText(sw),
     chassisshow: h.chassis,
     firmwareshow: `Appl     Primary/Secondary Versions\n------------------------------------------\nFOS      ${sw.fos}\n         ${sw.fos}`,
-    licenseshow: [`${lic}SbRZZ:`, '    Fabric license', '    Enhanced Group Management license', '    Fabric Vision license',
+    // v2.935(C-②): Fabric Vision 은 법인 셋 중 둘에만(가상) — 플로우 모니터 · 호스트 SAN 라이선스 띠가 데모에서도 ‘없음’ 을 보이게.
+    licenseshow: [`${lic}SbRZZ:`, '    Fabric license', '    Enhanced Group Management license', ...(demoHash(`${sw.vcId}|fv`) % 3 ? ['    Fabric Vision license'] : []),
       ...(sw.P - sw.licensed < sw.P / 4 && sw.P > 48 ? ['    Ports on Demand license - additional 16 port upgrade'] : [])].join('\n'),
     porterrshow: porterrshowText(sw, t),
     sfpshow: sfpshowText(sw, t),
@@ -474,14 +521,39 @@ export function sanDemoBackfillTimes(now = Date.now()) {
 
 let _layouts = null;   // Map(id → layout)
 let _planSig = '';
+let _planning = null;  // { sig, promise } — 진행 중인 양보판(같은 스냅샷이면 합류)
+let _planGen = 0;      // 반증 R3-2: 캐시를 채울 권리의 세대 — 나중에 시작한 배치(동기 판 포함)가 이기고, 늦게 끝난 옛 배치는 캐시를 덮지 않는다
+const planSigOf = (snapshot) => `${(snapshot?.vcenters || []).map((v) => v?.id).join(',')}|${(snapshot?.hosts || []).length}`;
 
 /** 메인 스냅샷에서 배치를 만들고 캐시한다(vCenter·호스트 수가 바뀌면 다시 만든다). */
 export function sanDemoLayouts(snapshot) {
-  const sig = `${(snapshot?.vcenters || []).map((v) => v?.id).join(',')}|${(snapshot?.hosts || []).length}`;
+  const sig = planSigOf(snapshot);
   if (_layouts && sig === _planSig) return _layouts;
   _layouts = new Map(planSanDemo(snapshot || {}).map((l) => [l.id, l]));
   _planSig = sig;
+  _planGen += 1;   // 진행 중인 옛 비동기 배치가 이 캐시를 덮지 않게
   return _layouts;
+}
+
+/**
+ * 같은 캐시를 **양보하며** 채운다(v3.80) — 폴러 · 시드가 동기 판(sanDemoLayouts · sanDemoLayoutFor)을 부르기 전에 먼저 기다린다.
+ * 캐시가 맞으면 곧바로 돌려준다. 진행 중인 같은 스냅샷 배치에는 합류한다. 그 사이 동기 판이 같은 스냅샷으로 먼저 채웠으면 그것을 쓴다(객체가 갈리지 않게).
+ */
+export async function sanDemoLayoutsAsync(snapshot, { sliceMs = 15 } = {}) {
+  const sig = planSigOf(snapshot);
+  if (_layouts && sig === _planSig) return _layouts;
+  if (_planning && _planning.sig === sig) return _planning.promise;
+  const gen = ++_planGen;
+  const promise = (async () => {
+    const list = await drainGeneratorSliced(planSanDemoGen(snapshot || {}), sliceMs);
+    if (_layouts && _planSig === sig) return _layouts;
+    if (gen !== _planGen) return new Map(list.map((l) => [l.id, l]));   // 그 사이 다른 배치가 시작했다 — 자기 결과만 돌려준다(캐시는 그대로)
+    _layouts = new Map(list.map((l) => [l.id, l]));
+    _planSig = sig;
+    return _layouts;
+  })();
+  _planning = { sig, promise };
+  try { return await promise; } finally { if (_planning?.promise === promise) _planning = null; }
 }
 
 /**
@@ -498,7 +570,7 @@ export function sanDemoLayoutFor(device, snapshot) {
 }
 
 /** 데모 상태(테스트용 초기화). */
-export function _resetSanDemoForTest() { _layouts = null; _planSig = ''; _primed.clear(); _seed = null; _seedDone = null; _backfill = null; }
+export function _resetSanDemoForTest() { _layouts = null; _planSig = ''; _planning = null; _planGen += 1; _primed.clear(); _seed = null; _seedDone = null; _backfill = null; }
 
 /* ───────────────────────── 스냅샷 조립 ───────────────────────── */
 
@@ -551,12 +623,21 @@ export function ensureSanDemo(deps = {}) {
   if (_seed) return _seed;
   _seed = (async () => {
     const { snapshot, registry, putSnapshot, recordActivity, buildSnapshot, importSamples, recordRun, checkDevice, checkPorts, dcOf = (id) => id,
-      retentionDays = 90, yieldFn = () => new Promise((r) => setImmediate(r)), now = Date.now() } = deps;
+      retentionDays = 90, yieldFn = () => yieldTurn(), now = Date.now() } = deps;
     if (!(snapshot?.vcenters || []).length) return { waiting: true };
-    if (registry.listDevices().length) { _seedDone = { seeded: 0, reason: 'registry-not-empty' }; return _seedDone; }
-    const layouts = [...sanDemoLayouts(snapshot).values()];
-    const devices = sanDemoDevices(layouts, { dcOf, now });
-    const n = registry.seedDemoDevices(devices);
+    const layouts = [...(await sanDemoLayoutsAsync(snapshot)).values()];   // v3.80: 양보하며 채운다 — 아래 동기 조회는 같은 캐시를 맞힌다
+    let devices = sanDemoDevices(layouts, { dcOf, now });
+    let n = 0;
+    if (registry.listDevices().length) {
+      // v3.26.0: v2.914 이전 규모로 시드된 데모 설치본 — 데모 장비뿐이면 새 vCenter 의 스위치만 보충하고 그 장비만 아래 과정을 거친다.
+      const added = typeof registry.topUpDemoDevices === 'function' ? registry.topUpDemoDevices(devices) : [];
+      if (!added.length) { _seedDone = { seeded: 0, reason: 'registry-not-empty' }; return _seedDone; }
+      const set = new Set(added);
+      devices = devices.filter((d) => set.has(d.id));
+      n = devices.length;
+    } else {
+      n = registry.seedDemoDevices(devices);
+    }
     if (!n) { _seedDone = { seeded: 0, reason: 'registry-not-empty' }; return _seedDone; }
     for (const d of devices) {
       const snap = buildSanDemoSnapshot(d, sanDemoLayouts(snapshot).get(d.id), buildSnapshot, now);

@@ -147,6 +147,10 @@ test('③④ 설정: 차단 주소 400 · 비밀번호는 응답에 없음 · �
   // 실제로 쓸 설정: 가짜 Director(127.0.0.1) + vc-a·vc-b 매핑
   r = await call('admin', 'PUT', `/settings/directors/${DIR}`, { host: '127.0.0.1', port: fd.port, consoleName: 'portal', password: 'pw-1', timeoutMs: 5000 });
   assert.equal(r.s, 200, r.t);
+  (await import('../src/bareos/settings.js'))._seedLegacySitesForTest([
+      { vcenterId: 'vc-a', directorId: DIR, vcserver: 'vc-a.corp', client: 'kr-fd', storage: 'kr-sd', pool: 'VMwareKR', schedule: 'VMwareNightly', configFile: '/etc/bareos/vmware/vc-a.ini' },
+      { vcenterId: 'vc-b', directorId: DIR, vcserver: 'vc-b.corp', client: 'pl-fd', storage: 'pl-sd', pool: 'VMwarePL', configFile: '/etc/bareos/vmware/vc-b.ini' },
+    ]);   // 52회차 D1: 옛 설정(Director 하나에 vCenter 여럿 — 업그레이드 전 파일)으로 준비 · 이 시험은 한 Director 로 여러 vCenter 흐름을 본다
   r = await call('admin', 'PUT', '/settings', {
     sites: [
       { vcenterId: 'vc-a', directorId: DIR, vcserver: 'vc-a.corp', client: 'kr-fd', storage: 'kr-sd', pool: 'VMwareKR', schedule: 'VMwareNightly', configFile: '/etc/bareos/vmware/vc-a.ini' },
@@ -297,14 +301,25 @@ test('⑦ 가림·데모: Director 주소는 전체 범위 관리자만 · 데�
   assert.equal(fd0.host, '127.0.0.1');
   assert.equal(fd0.consoleName, 'portal');
   assert.equal(full.j.jobs.find((j) => j.id === jobId).directorId, DIR, '잡에 법인 Director id');
-  for (const u of ['sadm', 'demo']) {
-    const r = await call(u, 'GET', '');
-    assert.equal(r.s, 200, u);
+  {
+    const r = await call('sadm', 'GET', '');
+    assert.equal(r.s, 200);
     const d0 = r.j.directors.find((d) => d.id === DIR);
-    assert.equal(d0.masked, true, u);
-    assert.equal(d0.host, undefined, u);
-    assert.equal(d0.name, '한국', u);
-    assert.doesNotMatch(r.t, /127\.0\.0\.1|"consoleName"/, u);
+    assert.equal(d0.masked, true);
+    assert.equal(d0.host, undefined);
+    assert.equal(d0.name, '한국');
+    assert.doesNotMatch(r.t, /127\.0\.0\.1|"consoleName"/);
+  }
+  {
+    // 보안 잔여 11-27 G7(화면 관찰): 데모 계정 판본은 데모 Director 만 — 사람이 등록한 Director 는 가린 칩으로도 싣지 않고 뺀 수만(작업 목록과 같은 규칙).
+    //   (이전: 가린 칩 'masked · 한국 · 조회 실패' 가 데모 화면에 남았다 — secResidual1127DemoViews 가 다른 경로까지 대조)
+    const r = await call('demo', 'GET', '');
+    assert.equal(r.s, 200);
+    assert.deepEqual(r.j.directors, []);
+    assert.equal(r.j.demoOnly, true);
+    assert.equal(r.j.demoMasked.directors, 1);
+    assert.ok(!r.t.includes(DIR), '사람 Director id 가 없다');
+    assert.doesNotMatch(r.t, /127\.0\.0\.1|"consoleName"/);
   }
   const conns = fd.identities.length;
   for (const p of [`/jobs/${jobId}/history`, `/jobs/${jobId}/restore-points`, `/jobs/${jobId}/log?jobid=100`]) {

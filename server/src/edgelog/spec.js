@@ -45,8 +45,10 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.capacity', label: '리소스 적정성', group: 'push', mod: '../agent/capacityPush.js', fn: 'capacityPushStatus' },
   { key: 'push.fleet', label: '베어메탈 함대', group: 'push', mod: '../agent/fleetPush.js', fn: 'fleetPushStatus' },
   { key: 'push.guestDisk', label: '게스트 디스크', group: 'push', mod: '../agent/guestDiskPush.js', fn: 'guestDiskPushStatus' },
+  { key: 'push.invLive', label: '인벤토리 보관 실시간 칸(v3.86)', group: 'push', mod: '../agent/invLivePush.js', fn: 'invLivePushStatus' },
   { key: 'push.vmseries', label: '실시간 스파이크', group: 'push', mod: '../agent/vmSeriesPush.js', fn: 'vmSeriesPushStatus' },
   { key: 'push.curUser', label: '현재 사용자', group: 'push', mod: '../agent/curUserPush.js', fn: 'curUserPushStatus' },
+  { key: 'push.osScan', label: '실제 OS 게스트 조회', group: 'push', mod: '../agent/osScanPush.js', fn: 'osScanPushStatus' }, // v3.73 — 0건이어도 상태를 올린다(바뀐 것이 있거나 한 시간마다)
   { key: 'push.config', label: '설정 사본', group: 'push', mod: '../agent/configPush.js', fn: 'configPushStatus' }, // v2.583 #34
   { key: 'push.gpuGuest', label: 'GPU 게스트', group: 'push', mod: '../agent/gpuGuestPush.js', fn: 'gpuGuestPushStatus' },
   { key: 'push.svcmon', label: '성능 점검(svcmon)', group: 'push', mod: '../agent/svcmonPush.js', fn: 'svcmonPushStatus' },
@@ -54,10 +56,14 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.sanswitch', label: 'SAN 스위치', group: 'push', mod: '../sanswitch/push.js', fn: 'sanSwitchPushStatus' },
   { key: 'push.sanswitchPerf', label: 'SAN 포트 사용량', group: 'push', mod: '../sanswitch/perfPush.js', fn: 'sanSwitchPerfPushStatus' },
   { key: 'push.cvp', label: 'CVP 네트워크 스위치', group: 'push', mod: '../cvp/push.js', fn: 'cvpPushStatus' },
+  { key: 'push.cvpCfg', label: 'CVP 설정 백업', group: 'push', mod: '../cvp/cfgbak/worker.js', fn: 'cfgPushStatus' }, // v3.60 — 바뀐 판 · 장비 상태(0건이어도 한 시간에 한 번)
+  { key: 'push.cvpFlow', label: 'CVP 흐름 요약', group: 'push', mod: '../cvp/flow/worker.js', fn: 'flowPushStatus' }, // v3.62 — 구간 상위 N · 장비 · 수신기 상태(켜져 있으면 5분 · 꺼져 있으면 한 시간에 한 번)
+  { key: 'push.cvpL3', label: 'CVP 경로 표', group: 'push', mod: '../cvp/l3/push.js', fn: 'l3PushStatus' }, // v3.62 — 바뀐 장비만(0건이어도 한 시간에 한 번)
   { key: 'push.pdu', label: 'PDU', group: 'push', mod: '../pdu/push.js', fn: 'pduPushStatus' },
   { key: 'push.isidu', label: '아이실론 디렉터리 사용량', group: 'push', mod: '../isidu/push.js', fn: 'isiduPushStatus' }, // v2.736
   { key: 'push.veeam', label: 'Veeam 백업 상태', group: 'push', mod: '../veeam/push.js', fn: 'veeamPushStatus' }, // v2.751
   { key: 'push.partFault', label: '파트 장애', group: 'push', mod: '../partfault/push.js', fn: 'partFaultPushStatus' },
+  { key: 'push.diskBad', label: '디스크 배드 섹터 이력', group: 'push', mod: '../diskbad/edge.js', fn: 'diskBadEdgeStatus' }, // v3.8.0 — 중앙 작업을 가져가 iDRAC Lifecycle 로그를 읽고 결과 push
   /*
    * ⚠ v2.554 에 추가 — v2.552 가 이 워커를 만들면서 **이 표에 넣지 않았다**. 그래서 엣지가
    *   보고하지 못하는 상황(개별 토큰 아님 403 · 잴 링크 0개 · 워커 미동작)을 중앙 화면에서도
@@ -65,6 +71,7 @@ export const STATUS_SPEC = Object.freeze([
    *   **새 엣지 워커를 만들면 이 표에 함께 넣을 것.**
    */
   { key: 'push.linkCheck', label: '통신 점검', group: 'push', mod: '../agent/linkCheckWorker.js', fn: 'linkCheckWorkerStatus' },
+  { key: 'push.svcStatus', label: '포탈 서비스 상태 측정', group: 'push', mod: '../agent/svcStatusWorker.js', fn: 'svcStatusWorkerStatus' }, // v3.54 — 담당 대상 TCP 측정 → 중앙
   /*
    * ⚠ v2.561 에 추가 — 이 워커도 표에 없었다. 중앙의 `getLogQueryResult` 는 결과가 없으면
    *   **영원히 `{state:'pending'}`** 이라(`central/logQueries.js:57`) 사용자는 '엣지 로그 조회' 가
@@ -87,10 +94,14 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'pull.svcmon', label: 'svcmon 설정', group: 'pull', mod: '../agent/svcmonConfigPull.js', fn: 'svcmonConfigPullStatus' },
   { key: 'pull.vmClone', label: 'VM 백업 위임', group: 'pull', mod: '../agent/vmCloneWorker.js', fn: 'vmCloneWorkerStatus' }, // v2.793 — 잡 정의·작업 pull + 상태 push
   { key: 'pull.curUser', label: '현재 사용자 설정', group: 'pull', mod: '../agent/curUserConfigPull.js', fn: 'curUserConfigPullStatus' },
+  { key: 'pull.osScan', label: '실제 OS 게스트 조회 설정', group: 'pull', mod: '../agent/osScanConfigPull.js', fn: 'osScanConfigPullStatus' }, // v3.73
   { key: 'pull.vmseries', label: '스파이크 설정', group: 'pull', mod: '../agent/vmSeriesConfigPull.js', fn: 'vmSeriesConfigPullStatus' },
   { key: 'pull.users', label: '계정 배포', group: 'pull', mod: '../agent/usersConfigPull.js', fn: 'usersConfigPullStatus' },
   { key: 'pull.partFault', label: '파트 장애 설정', group: 'pull', mod: '../agent/partFaultConfigPull.js', fn: 'partFaultConfigPullStatus' },
   { key: 'pull.bmUsage', label: '베어메탈 사용률 설정(중앙 배포)', group: 'pull', mod: '../agent/bmUsageConfigPull.js', fn: 'bmUsageConfigPullStatus' },
+  { key: 'pull.bmOnboard', label: '베어메탈 서버 등록 배포(중앙 → 엣지 · 7b)', group: 'pull', mod: '../agent/bmOnboardPull.js', fn: 'bmOnboardPullStatus' },
+  { key: 'pull.bmMaint', label: '베어메탈 정비 창 배포(중앙 → 엣지 · 8a)', group: 'pull', mod: '../agent/bmMaintPull.js', fn: 'bmMaintPullStatus' },
+  { key: 'pull.bmFolders', label: '물리서버 폴더 사본(중앙 → 엣지 · v2.996)', group: 'pull', mod: '../agent/bmFoldersPull.js', fn: 'bmFoldersPullStatus' },
 
   // ── 로컬 수집 ──────────────────────────────────────────────────────────────
   /*
@@ -101,10 +112,16 @@ export const STATUS_SPEC = Object.freeze([
    */
   { key: 'collect.inventory', label: 'vCenter 인벤토리 수집', group: 'collect', mod: '../store.js', fn: 'storeStatus' },
   { key: 'collect.storage', label: '스토리지 수집', group: 'collect', mod: '../storage/poller.js', fn: 'storagePollerStatus' },
+  { key: 'collect.storageNodeLoad', label: '아이실론 노드 부하 표본', group: 'collect', mod: '../storage/nodeLoadPoller.js', fn: 'nodeLoadPollerStatus' }, // v2.932(2차 ⑨) — 수집 주기와 따로 도는 가벼운 폴러(중앙·엣지 공용 · 자기 몫 아이실론만)
+  { key: 'collect.storageInspect', label: 'PowerScale 장비 점검', group: 'collect', mod: '../storage/inspect/runner.js', fn: 'inspectRunnerStatus' }, // v2.965 — 중앙 요청 · 주간 회차로만 돈다(엣지는 스스로 회차를 돌리지 않음) · 0건이어도 상태
   { key: 'collect.sanswitch', label: 'SAN 스위치 수집', group: 'collect', mod: '../sanswitch/poller.js', fn: 'sanSwitchPollerStatus' },
   { key: 'collect.sanswitchPerf', label: 'SAN 포트 사용량 수집', group: 'collect', mod: '../sanswitch/perfPoller.js', fn: 'sanSwitchPerfStatus' },
   { key: 'collect.cvp', label: 'CVP 수집', group: 'collect', mod: '../cvp/poller.js', fn: 'cvpPollerStatus' },
+  { key: 'collect.cvpCfg', label: 'CVP 설정 백업 수집', group: 'collect', mod: '../cvp/cfgbak/worker.js', fn: 'cfgWorkerStatus' }, // v3.60 — 하루 한 번(현지 시각) · 중앙 · 엣지 공용(자기 몫 CVP 만)
+  { key: 'collect.cvpFlow', label: 'CVP 흐름 수신', group: 'collect', mod: '../cvp/flow/worker.js', fn: 'flowWorkerStatus' }, // v3.62 — 60초 틱(구간 저장 · 정리 · 하루 묶음) · 수신은 켜져 있을 때만
+  { key: 'collect.focusMon', label: '서버 집중 모니터링 SSH 수집(서버별 상태)', group: 'collect', mod: '../focusmon/service.js', fn: 'serviceStatus' }, // v2.976 — 중앙 · 엣지 공용(자기 몫 서버만)
   { key: 'collect.isidu', label: '아이실론 디렉터리 사용량 조사', group: 'collect', mod: '../isidu/poller.js', fn: 'isiduPollerStatus' }, // v2.736 — 중앙·엣지 공용(자기 몫 대상만)
+  { key: 'collect.ping', label: 'Ping 연속 측정', group: 'collect', mod: '../ping/monitor.js', fn: 'pingMonitorStatus' }, // v2.964 — 대상마다 쉬지 않는 루프 · 요약 주기 · 마지막 저장(중앙·엣지 공용)
   { key: 'collect.veeam', label: 'Veeam 백업 상태 수집', group: 'collect', mod: '../veeam/poller.js', fn: 'veeamPollerStatus' }, // v2.751 — 중앙·엣지 공용(자기 몫 서버만)
   { key: 'collect.veeamSnap', label: 'Veeam 계정 이벤트 전용 수집', group: 'collect', mod: '../veeam/snapCollector.js', fn: 'veeamSnapCollectorStatus' }, // v2.765 — 직접 수집 vCenter 의 Veeam 계정 이벤트만(로그 폴러가 밀려도 백업 시도는 최신)
   { key: 'collect.pdu', label: 'PDU 수집', group: 'collect', mod: '../pdu/poller.js', fn: 'pduPollerStatus' },
@@ -112,6 +129,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'collect.horizon', label: 'Horizon 세션 수집', group: 'collect', mod: '../horizon/sessionPoller.js', fn: 'hzSessionPollerStatus' },
   { key: 'collect.vmseries', label: '스파이크 수집', group: 'collect', mod: '../vmseries/poller.js', fn: 'vmSeriesPollerStatus' },
   { key: 'collect.vmtrack', label: '추이 트래킹', group: 'collect', mod: '../vmtrack/poller.js', fn: 'vmtrackPollerStatus' },
+  { key: 'collect.snapHist', label: '스냅샷 이력 기록', group: 'collect', mod: '../snaphist/poller.js', fn: 'snapHistPollerStatus' }, // v3.26.0: 스냅샷만 읽는다(왕복 0) · 하루 1번
   { key: 'collect.vmHygiene', label: 'VM 스냅샷 정책 알림', group: 'collect', mod: '../vmhygiene/notifier.js', fn: 'vmHygieneNotifierStatus' }, // v2.698: 스냅샷만 읽는다
   { key: 'collect.vmDns', label: 'VM DNS 변경 이력', group: 'collect', mod: '../vmdns/poller.js', fn: 'vmDnsHistoryStatus' }, // v2.696: 스냅샷만 읽는다(왕복 0)
   { key: 'collect.guestDisk', label: '게스트 디스크 수집', group: 'collect', mod: '../guestdisk/poller.js', fn: 'guestDiskPollerStatus' },
@@ -130,6 +148,7 @@ export const STATUS_SPEC = Object.freeze([
    *   앞의 셋은 상태 export 자체가 없어 `catch { return null; }` 로 **무음 실패**하고 있었다.
    */
   { key: 'push.ping', label: 'Ping 위임', group: 'push', mod: '../agent/pingWorker.js', fn: 'pingWorkerStatus' },
+  { key: 'push.focusMon', label: '서버 집중 모니터링 수집 · 동기화', group: 'push', mod: '../agent/focusMonWorker.js', fn: 'focusMonWorkerStatus' }, // v2.976
   { key: 'push.veeamRun', label: 'Veeam 백업 실행 대행', group: 'push', mod: '../agent/veeamRunWorker.js', fn: 'veeamRunWorkerStatus' }, // v2.818
   { key: 'push.bareosOp', label: 'Bareos 법인 Director 대행', group: 'push', mod: '../agent/bareosOpWorker.js', fn: 'bareosOpWorkerStatus' }, // v2.824
   { key: 'collect.bareos', label: 'Bareos 백업 상태 조회', group: 'collect', mod: '../bareos/poller.js', fn: 'pollerStatus' }, // v2.820 — Director 미설정이면 접속하지 않고 configured:false
@@ -149,6 +168,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'collect.idrac', label: 'iDRAC 수집', group: 'collect', mod: '../idrac/poller.js', fn: 'getPollerStatus' },
   { key: 'collect.idracScanLocal', label: 'iDRAC 스캔(로컬)', group: 'collect', mod: '../idrac/scanPoller.js', fn: 'idracScanStatus' },
   { key: 'collect.powerOff', label: '전원 꺼짐 점검', group: 'collect', mod: '../tools/powerOffPoller.js', fn: 'powerOffPollerStatus' },
+  { key: 'collect.powerWatch', label: 'VM 전원 구간 관측', group: 'collect', mod: '../vmpower/watcher.js', fn: 'powerWatchStatus' },
   { key: 'collect.vmClone', label: 'VM 복제 스케줄러', group: 'collect', mod: '../vmclone/scheduler.js', fn: 'schedulerStatus' },
   /*
    * ⚠ v2.613(CONTRACT2613-06 · RUNTIME2613-02) — 아래 셋은 `index.js` 가 **조건 없이 시작**하는데 표에 없었다.
@@ -170,11 +190,19 @@ export const STATUS_SPEC = Object.freeze([
    */
   { key: 'service.mail', label: '메일 발송(알림)', group: 'service', mod: '../mail/service.js', fn: 'mailStatus' },
   { key: 'service.runtime', label: 'Node 런타임 호환성', group: 'service', mod: '../util/runtimeCheck.js', fn: 'runtimeStatus' }, // 2026-10-09 검토 I-06
+  // 127회차: 인증 정지 기록 파일을 못 읽는 도구 — 수집은 법인 엣지가 하므로 중앙이 엣지의 이 상태를 볼 수 있어야 한다(값: 파일 기본 이름 · 오류 코드 · 지문 수 — 비밀 · 대상 id 없음).
+  //   util/authGuard.js 는 store.js 등이 부팅에 import 한다(캐시 적중 — 새 타이머 없음).
+  { key: 'service.authStops', label: '인증 정지 기록 파일', group: 'service', mod: '../util/authGuard.js', fn: 'authGuardFilesStatus' },
   // v2.871: 이슈 알림 — 묶음 발송 수·실패·주소 없는 사람 수·대기 인원(계정명·주소 없음). 엣지 포탈도 자기 이슈 알림을 보낸다.
   { key: 'service.issueNotify', label: '이슈 알림(메일·팀 채팅)', group: 'service', mod: '../issues/notify.js', fn: 'issueNotifyStatus' },
   // v2.908: 이슈 자동화 규칙(위키 체크 · 상위 검토 · P0 채팅 실행 수 · 실패) · 다른 알람/백업 실패 → 이슈 자동 등록(만든 수 · 상한 · 실패). 계정명 · 주소 없음.
   { key: 'service.issueAutomation', label: '이슈 자동화 규칙', group: 'service', mod: '../issues/automation.js', fn: 'automationStatus' },
   { key: 'service.issueAlertAuto', label: '다른 알람 → 이슈 자동 등록', group: 'service', mod: '../issues/alertIssues.js', fn: 'alertIssuesStatus' },
+  { key: 'service.sanStorageNotify', label: 'SAN 스토리지 성능 알림', group: 'service', mod: '../sanswitch/storagePerfNotify.js', fn: 'storagePerfNotifyStatus' }, // v2.953 — 중앙만(엣지는 보내지 않음 · 상태는 꺼짐으로 보고)
+  { key: 'service.storageInspectSchedule', label: 'PowerScale 주간 점검 회차 · 보고서', group: 'service', mod: '../storage/inspect/schedule.js', fn: 'inspectScheduleStatus' }, // v2.965 — 중앙만(엣지는 edge:true)
+  { key: 'service.sanStorageReport', label: 'SAN 스토리지 성능 월간 보고서', group: 'service', mod: '../sanswitch/storagePerfReportMail.js', fn: 'storagePerfReportStatus' }, // v2.955 — 알림과 같은 짝(인자 없이 부르면 지금 시각)
+  { key: 'service.ossecRunner', label: 'OS 보안 점검 회차', group: 'service', mod: '../ossec/runner.js', fn: 'runnerStatus' }, // v3.78 — 회차 진행 · 마지막 회차(수 · 시각 · 시작한 계정)
+  { key: 'service.ossecService', label: 'OS 보안 점검 보안 서비스(띄우는 방식)', group: 'service', mod: '../ossec/supervisor.js', fn: 'supervisorStatus' }, // v3.78 — 길(단위 · 데모 자식 · 설치 필요 + 사유) · 다시 띄운 횟수 · 걸림으로 끝낸 수(설치 안내 경로는 싣지 않는다)
 ]);
 
 /** 표의 키 집합 — 중앙 수신이 모르는 키를 조용히 받아들이지 않게 한다. */

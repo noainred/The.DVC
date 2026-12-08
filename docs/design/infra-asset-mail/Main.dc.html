@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>인프라 자산 주간 메일 설정</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#a9ccff}
+button,input,select{font-family:inherit}
+.c{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:18px 20px;min-width:0}
+.h{margin:0 0 12px;font-size:15px;font-weight:700;color:#e6edf6}
+.d{color:#9fb0c9;font-size:12.5px;line-height:1.6}
+.th{background:#0f1626;color:#9fb0c9;font-weight:600;font-size:12px;padding:9px 10px;border-bottom:1px solid #243049}
+.td{padding:9px 10px;border-bottom:1px solid #1f2a40;font-size:12.5px;overflow-wrap:anywhere;min-width:0}
+.b{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font-size:13px;font-weight:600}
+.chip{display:inline-flex;align-items:center;padding:5px 10px;border-radius:999px;background:#0f1626;border:1px solid #243049;font-size:12px;color:#e6edf6}
+.m{font-family:'JetBrains Mono',monospace;font-size:12px}
+</style>
+</helmet>
+<div style="box-sizing: border-box; min-height: 100vh; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 28px 32px; display: flex; flex-direction: column; gap: 16px; max-width: 1440px; margin: 0 auto;">
+
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between;">
+  <div style="min-width: 0; flex: 1 1 520px;">
+    <div class="d">특수 기능 › 운영 작업</div>
+    <h1 style="margin: 4px 0 6px; font-size: 22px; font-weight: 700;">인프라 자산 주간 메일</h1>
+    <div class="d">법인마다 VM · 가상화 호스트 · 베어메탈 · 물리 서버 전체 · IP 스캔 · IP 대장 · 스토리지 · 백업 등을 엑셀 13개로 만들어 압축 파일 하나로 묶고, 정한 요일·시각에 그 법인 담당자에게 보냅니다. 관리자만 설정합니다.</div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+    <button class="b">나에게 미리 보내기</button>
+    <button class="b">지금 보내기…</button>
+    <button class="b" style="background: #1d4ed8; border-color: #3b82f6;">저장</button>
+  </div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+  <section class="c" style="flex: 1 1 380px;">
+    <h2 class="h">일정</h2>
+    <label style="display: flex; gap: 8px; align-items: center; min-height: 44px;"><input type="checkbox" checked> <span>주간 메일 켜기</span></label>
+    <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px;">
+      <label style="display: flex; gap: 8px; align-items: center;">요일
+        <select style="min-height: 44px; background: #0f1626; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; padding: 0 10px;"><option>월요일</option></select></label>
+      <label style="display: flex; gap: 8px; align-items: center;">시각
+        <input type="text" value="08:00" style="width: 72px; min-height: 44px; box-sizing: border-box; background: #0f1626; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; padding: 0 10px;"></label>
+      <span class="d">포탈 시각(한국)</span>
+    </div>
+    <div class="d" style="margin-top: 12px;">다음 발송 <b style="color: #e6edf6;">12월 14일(월) 08:00</b> · 정한 시각에서 30분이 넘도록 못 보내면 몰아 보내지 않고 ‘놓침’ 으로 남깁니다(스토리지 사용량 메일과 같은 규칙).</div>
+  </section>
+
+  <section class="c" style="flex: 2 1 620px;">
+    <h2 class="h">압축 파일에 담을 엑셀 — 법인마다 압축 파일 1개</h2>
+    <div style="overflow-x: auto;">
+    <div style="min-width: 600px; display: grid; grid-template-columns: 36px 1.2fr 2fr 1.3fr;">
+      <div class="th"></div><div class="th">파일</div><div class="th">출처 도구</div><div class="th">판본</div>
+      <div class="td"><input type="checkbox" checked aria-label="00_README_요약 포함"></div><div class="td m">00_README_요약.xlsx</div><div class="td">—</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="01_VM 포함"></div><div class="td m">01_VM.xlsx</div><div class="td">VM 전체 정보 내보내기</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="02_가상화호스트 포함"></div><div class="td m">02_가상화호스트.xlsx</div><div class="td">호스트 · 클러스터 엑셀</div><div class="td" style="color: #f5b84a;">하드웨어 묶음은 관리자만</div>
+      <div class="td"><input type="checkbox" checked aria-label="03_물리서버 포함"></div><div class="td m">03_물리서버.xlsx</div><div class="td">통합 서버 인벤토리 · 서버 분석</div><div class="td" style="color: #f5b84a;">하드웨어 열 · 전체 시트는 관리자만</div>
+      <div class="td"><input type="checkbox" checked aria-label="04_GPU 포함"></div><div class="td m">04_GPU.xlsx</div><div class="td">GPU 할당율 · GPU 인벤토리</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="05_스토리지 포함"></div><div class="td m">05_스토리지.xlsx</div><div class="td">vCenter별 스토리지 · 스토리지 모니터링 · 사용량 보고서</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="06_네트워크_전원장비 포함"></div><div class="td m">06_네트워크_전원장비.xlsx</div><div class="td">CVP · SAN 스위치 · PDU</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="07_IP대장 포함"></div><div class="td m">07_IP대장.xlsx</div><div class="td">IP관리(대역별 시트)</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="08_IP스캔 포함"></div><div class="td m">08_IP스캔.xlsx</div><div class="td">IP관리 › 스캔(엣지 법인 기준 · 대역별 시트)</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="09_백업 포함"></div><div class="td m">09_백업.xlsx</div><div class="td">Backup 현황</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="10_만료_점검 포함"></div><div class="td m">10_만료_점검.xlsx</div><div class="td">라이선스 · 인증서 · 스냅샷 · 구성 점검</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="11_주간변경 포함"></div><div class="td m">11_주간변경.xlsx</div><div class="td">VM 생성·삭제 · 이동·구성 변경 이력</div><div class="td" style="color: #9fb0c9;">전체</div>
+      <div class="td"><input type="checkbox" checked aria-label="12_전력 포함"></div><div class="td m">12_전력.xlsx</div><div class="td">전체 소비 전력</div><div class="td" style="color: #9fb0c9;">전체</div>
+      </div>
+    </div>
+    <div class="d" style="margin-top: 10px;">VM 열 구성은 저장값 ‘전체’ · 못 읽은 자료는 빈 파일로 넣지 않고 00 파일과 본문에 <b style="color: #f5b84a;">못 읽음</b> 으로 적습니다. 시트 상세는 ⑩ 최종 구성 참고.</div>
+  </section>
+</div>
+
+<section class="c">
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+    <h2 class="h" style="margin: 0;">담당자 — 받는 사람</h2>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px;"><button class="b" style="background: #1d4ed8; border-color: #3b82f6;">담당자 추가</button><button class="b">CSV 올리기</button><button class="b">CSV 내려받기</button></div>
+  </div>
+  <div class="d" style="margin-bottom: 10px;">담당자는 <b style="color: #e6edf6;">전체 법인 담당자</b>(전 법인 압축 파일)와 <b style="color: #e6edf6;">법인 담당자</b>(자기 법인 압축 파일만) 두 묶음입니다. 역할은 인프라 · 서비스, 판본은 관리자(iDRAC 하드웨어 포함) · 일반입니다.</div>
+  <div style="overflow-x: auto;">
+  <div style="min-width: 860px; display: grid; grid-template-columns: 1.2fr 1fr 1.8fr 0.8fr 0.8fr 90px;">
+    <div class="th">묶음 · 법인</div><div class="th">이름</div><div class="th">메일</div><div class="th">역할</div><div class="th">판본</div><div class="th"></div>
+    <div class="td">전체 법인</div><div class="td">[이름]</div><div class="td m">infra-lead@example.com</div><div class="td">인프라</div><div class="td" style="color: #f5b84a;">관리자</div><div class="td"><button class="b" style="min-height: 44px; padding: 0 10px; font-weight: 500;">고치기</button></div>
+        <div class="td">전체 법인</div><div class="td">[이름]</div><div class="td m">svc-lead@example.com</div><div class="td">서비스</div><div class="td" style="color: #9fb0c9;">일반</div><div class="td"><button class="b" style="min-height: 44px; padding: 0 10px; font-weight: 500;">고치기</button></div>
+        <div class="td">한국 본사</div><div class="td">[이름]</div><div class="td m">kr-infra@example.com</div><div class="td">인프라</div><div class="td" style="color: #f5b84a;">관리자</div><div class="td"><button class="b" style="min-height: 44px; padding: 0 10px; font-weight: 500;">고치기</button></div>
+        <div class="td">한국 본사</div><div class="td">[이름]</div><div class="td m">kr-svc@example.com</div><div class="td">서비스</div><div class="td" style="color: #9fb0c9;">일반</div><div class="td"><button class="b" style="min-height: 44px; padding: 0 10px; font-weight: 500;">고치기</button></div>
+        <div class="td">폴란드</div><div class="td">[이름]</div><div class="td m">pl-infra@example.com</div><div class="td">인프라</div><div class="td" style="color: #f5b84a;">관리자</div><div class="td"><button class="b" style="min-height: 44px; padding: 0 10px; font-weight: 500;">고치기</button></div>
+        <div class="td">미국 동부</div><div class="td">[이름]</div><div class="td m">us-infra@example.com</div><div class="td">인프라</div><div class="td" style="color: #9fb0c9;">일반</div><div class="td"><button class="b" style="min-height: 44px; padding: 0 10px; font-weight: 500;">고치기</button></div>
+        <div class="td">인도</div><div class="td" style="grid-column: span 5; color: #f5b84a;">담당자 없음 — 이 법인 자료는 전체 법인 담당자만 받습니다</div>
+  </div>
+  </div>
+  <div class="d" style="margin-top: 10px;">28개 법인 중 일부만 표시 · 담당자 없는 법인 1곳 · 통합 관리자(메일 설정의 기본 받는 사람)를 전체 법인 담당자에 포함 <input type="checkbox" checked aria-label="통합 관리자 포함"></div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+  <section class="c" style="flex: 2 1 620px;">
+    <h2 class="h">최근 발송</h2>
+    <div style="overflow-x: auto;">
+    <div style="min-width: 600px; display: grid; grid-template-columns: 1.2fr 0.8fr 1fr 2.4fr;">
+      <div class="th">시각</div><div class="th">구분</div><div class="th">결과</div><div class="th">내용</div>
+      <div class="td m">12/07 08:00</div><div class="td">예약</div><div class="td" style="color: #6ee7a0;">27곳 보냄</div><div class="td">미국 동부 — IP 스캔 못 읽음(엣지 응답 없음) · 인도 — 담당자 없음</div>
+      <div class="td m">11/30 08:00</div><div class="td">예약</div><div class="td" style="color: #6ee7a0;">28곳 보냄</div><div class="td">—</div>
+      <div class="td m">11/23 08:41</div><div class="td">예약</div><div class="td" style="color: #f5b84a;">놓침</div><div class="td">정한 시각에 포탈이 꺼져 있었음 — 몰아 보내지 않음</div>
+      <div class="td m">11/20 14:12</div><div class="td">수동</div><div class="td" style="color: #6ee7a0;">1곳 보냄</div><div class="td">admin 이 ‘나에게 미리 보내기’(폴란드)</div>
+    </div>
+    </div>
+  </section>
+  <section class="c" style="flex: 1 1 380px;">
+    <h2 class="h">보안 · 크기</h2>
+    <div class="d">
+      · 서버·IP 목록이 메일로 나갑니다. 받는 주소는 <b style="color: #e6edf6;">허용 도메인</b>(예: example.com)만 저장됩니다.<br>
+      · 설정 변경·수동 발송은 감사 로그에 남고, ‘지금 보내기’ 는 OTP 재인증을 거칩니다.<br>
+      · 비밀번호·계정 정보는 어떤 시트에도 넣지 않습니다.<br>
+      · 압축 파일이 메일 크기 상한을 넘으면 압축 파일을 둘로 나눠 두 통으로 보내고, 그래도 넘으면 첨부 없이 보내며 본문이 그 사실을 밝힙니다.<br>
+      · iDRAC 하드웨어 정보는 판본이 ‘관리자’ 인 담당자에게만 들어갑니다.<br>
+      · 문서는 법인 하나씩 차례로 만들어 포탈 화면이 멈추지 않게 합니다.
+    </div>
+  </section>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

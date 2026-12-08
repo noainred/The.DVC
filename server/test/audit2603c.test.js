@@ -4,13 +4,20 @@
  * 기준 시각에 Date.now() 를 쓰지 않는다 — 보존 경계와 한참 떨어진 고정 시각(2001년)이나 '지금 − N일' 대신
  * 경계를 몇 년 넘긴 과거 값만 쓴다(경계 근처에 표본을 두지 않는다).
  */
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2603c-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const DIR = tmpDir('audit2603c-');
 process.env.CONFIG_DIR = DIR;
 process.env.PRUNE_CHUNK_ROWS = '500';             // 청크를 작게 — 여러 청크로 나뉘는지(양보하는지) 본다
 process.env.PING_DB_PATH = path.join(DIR, 'ping.db');
@@ -296,6 +303,10 @@ test('추가①: createPruneFlight — 같은 키는 공유, 다른 키는 끝�
 
 // 한 번에 지우는 보존 DELETE 가 허용되는 곳 — 사유와 함께. 새 항목을 여기 넣기 전에 청크(chunkedDelete)를 먼저 볼 것.
 const PRUNE_SINGLE_OK = {
+  // v3.62 ⑪ 흐름 — 작은 상태 표(행 수 = 보낸 장비 · 엣지 · 다시 묶을 날 수)라 한 방 DELETE 로 둔다(구간 표 flow_top · flow_bucket 은 청크)
+  'cvp/flow/store.js:flow_exp': '흐름 보낸 장비 상태 — 노드 × 장비 × 방식(수백 행)',
+  'cvp/flow/store.js:flow_node': '흐름 엣지 수신기 상태 — 엣지 수(수십 행)',
+  'cvp/flow/store.js:flow_dirty': '흐름 하루 묶음 대기 날 — 엣지 × 날(수십 행)',
   'vmseries/db.js:cover_batch': '엣지 청크 재전송 표식 — 10분만 보관(행 수 = 최근 청크 수)',
   // v2.744(감사 DB-04): vmtrack/db.js 의 ds_changes·snaps·ds_series·changes 는 청크 정리로 바꿔 목록에서 뺐다.
   'sanswitch/perfDb.js:port_meta': '장비×포트 메타 — 상한 4,096행',
@@ -303,6 +314,8 @@ const PRUNE_SINGLE_OK = {
   'partfault/db.js:part_event': '전이만 적재(상태가 바뀔 때만) — 유계',
   // v2.606(DB2606-02): storage/db.js api_history·capacity_history 는 청크 정리로 바꿔 목록에서 뺐다.
   'storage/db.js:capacity_daily': '장비 × 일 1행(5년) — 20대 3.6만 행',
+  // v2.923: 진단 스냅샷 보관 — 사람이 누를 때만 쌓이고 법인당 24시간 상한(설정 기본 20)이 있다 → 7일 × 상한 = 유계(수백 행).
+  'bmusage/db.js:bm_snapshots': '사람이 누른 진단 스냅샷만 · 법인당 하루 상한(기본 20 — 동시 요청도 예약으로 막는다) · 7일 보관 — 유계(엣지 1대가 법인 1곳이면 20 × 7 = 140행 · 한 노드가 28법인을 직접 수집해도 20 × 28 × 7 ≈ 3,920행)',
 };
 test('추가①: 시계열 보존 정리에 청크 없는 한 방 DELETE 를 새로 만들지 않는다(허용 목록은 사유와 함께)', async () => {
   const { stripComments } = await import('./_stripComments.js');

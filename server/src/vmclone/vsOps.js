@@ -30,7 +30,7 @@ import {
   powerOnVm, powerOffVm, waitToolsRunning, revertToSnapshot, attachNasToHost, detachNasFromHost, validateNfsDsSpec, vmCommittedBytes, nicDisconnectSpec, findVmsByName, destroyClone,
 } from './vsphere.js';
 import {
-  getJob, setVerifying, patchVerifying, clearVerifying, handOffVerifying, interruptedVerifyOf, patchClone, recordJobEvent,
+  getJob, setVerifying, patchVerifying, clearVerifying, handOffVerifying, interruptedVerifyOf, patchClone, recordJobEvent, jobsDurable,
   RECOVER_RETRY_MS, RECOVER_GIVE_UP_MS,
 } from './store.js';
 import { snapshotTreeList } from './snapTree.js';
@@ -128,15 +128,18 @@ export async function verifyClone(job, ref, { setPhase } = {}) {
     if (vcNameNorm(st.name) !== vcNameNorm(led.name)) throw new Error(`원장의 사본 '${led.name}' 자리(${ref})에 다른 이름의 VM '${st.name}' 이 있습니다 — 손대지 않았습니다`);
     if (st.powerState !== 'poweredOff') throw new Error(`사본 '${st.name}' 이 꺼져 있지 않습니다(${st.powerState}) — 누군가 쓰는 중일 수 있어 검증하지 않았습니다`);
     ph.step('검증용 스냅샷');
-    // v2.794: 스냅샷을 요청하기 **전에** 진행 기록을 동기로 남긴다 — 곧바로 재시작이 와도 다음 기동이 이 사본을 끄고 되돌린다.
+    // v2.794: 스냅샷을 요청하기 **전에** 진행 기록을 디스크에 남긴다 — 곧바로 재시작이 와도 다음 기동이 이 사본을 끄고 되돌린다(v3.80 3차: 대기열 쓰기 + jobsDurable).
     snapName = `portal-verify-${fileStamp(Date.now())}`;
     setVerifying(job.id, { ref, cloneName: led.name, snapName, phase: 'snapshot' });
+    await jobsDurable();
     snapRef = await createSnapshot(c, ref, { name: snapName, quiesce: false });
     patchVerifying(job.id, { snapRef, phase: 'nic' });
+    await jobsDurable();
     ph.step('네트워크 끊기');
     await disconnectAllNics(c, ref);
     ph.step('전원 켜기');
     patchVerifying(job.id, { phase: 'power' });
+    await jobsDurable();
     powerTried = true;
     await powerOnVm(c, ref);
     ph.step('VMware Tools 대기');
