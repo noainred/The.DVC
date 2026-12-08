@@ -701,7 +701,9 @@ async function runOp(req, res) {
         const g = await gate(req, res, 'site', b.id); if (!g) return undefined;
         if (op === 'site.rename' && !name) return res.status(400).json({ ok: false, reason: '이름이 비어 있습니다.' });
         const r = op === 'site.rename' ? await R.renameSite({ id: b.id, name, user }) : await R.removeSite({ id: b.id, user });
-        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, name || b.id);   // 바뀐 것이 없는 저장은 감사에도 남기지 않는다
+        // 36회차 R36S-1(그 전부터 — 재현): 지우기도 본문 name 을 적었다 — 지우기 요청에 다른 데이터센터 이름을 실으면 감사가 지우지 않은 대상을 지웠다고 적었다.
+        //   지우기는 서버가 확인한 id(문지기 `gate` 가 원장에서 찾은 것 — 랙 · 장비 감사와 같다) · 이름 바꾸기는 저장한 새 이름.
+        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, op === 'site.rename' ? name : String(b.id));   // 바뀐 것이 없는 저장은 감사에도 남기지 않는다
         return res.json({ ok: true, ...r });
       }
       case 'room.add': {
@@ -715,7 +717,7 @@ async function runOp(req, res) {
         const g = await gate(req, res, 'room', b.id); if (!g) return undefined;
         if (op === 'room.rename' && !name) return res.status(400).json({ ok: false, reason: '이름이 비어 있습니다.' });
         const r = op === 'room.rename' ? await R.renameRoom({ id: b.id, name, user }) : await R.removeRoom({ id: b.id, user });
-        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, name || b.id);   // 바뀐 것이 없는 저장은 감사에도 남기지 않는다
+        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, op === 'room.rename' ? name : String(b.id));   // 지우기는 id(36회차 R36S-1 — 위 데이터센터와 같다) · 바뀐 것이 없는 저장은 감사에 남기지 않는다
         return res.json({ ok: true, ...r });
       }
       case 'version.restore': {

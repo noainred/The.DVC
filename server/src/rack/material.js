@@ -431,9 +431,14 @@ export function currentMaterialSets(mat) {
  * @returns {Promise<{ removed: number, forget: {kind,key}[], skippedCurrent: number }>}
  */
 export async function forgetMaterial(items = []) {
+  // 36회차 R36S-2(재현 — 35회차 R35S-1 이 지운 수만 고치고 건너뜀은 남겼다): 같은 (종류, 값)을 여러 번 보내면 주소 · 태그의 '건너뜀' 은 요청 항목 수로 세고
+  //   원장 시리얼은 서로 다른 키로 세어(`serialSeenForget`) 한 줄 안에서 기준이 섞였다('지금 등록부 · 원장에 있어 건너뜀 4' — 실제로 건너뛴 값 2). 처음에 한 번만 남긴다.
+  const seen = new Set();
+  const uniq = [];
+  for (const x of items) { const k = `${x.kind}\u0000${x.key}`; if (!seen.has(k)) { seen.add(k); uniq.push(x); } }
   // 33회차 R33S-1: 원장 시리얼 기록('s' — `R.serialSeenForget`)도 같은 요청에서 — 판정할 수 없으면 **아무것도 지우기 전에** 던진다(한쪽만 지우고 503 을 주지 않게).
-  const ht = items.filter((x) => x.kind !== 's');
-  const ss = items.filter((x) => x.kind === 's');
+  const ht = uniq.filter((x) => x.kind !== 's');
+  const ss = uniq.filter((x) => x.kind === 's');
   const job = newJob('forget', async (alive) => {
     if (ss.length) await R.serialSeenCheck();
     // 19회차 반증 S19-1: 등록부를 못 읽으면 지금 값이 빈 표로 판정돼 지금 값까지 지웠다 — 차례 안에서 다시 본다(라우트 앞 판정과 차례 사이에 못 읽게 될 수 있다).
