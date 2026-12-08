@@ -331,7 +331,18 @@ export function matchPlace(p, q) {
   // 시리얼은 폭 · 보이지 않는 글자를 접은 글로도 찾고(부분 일치 — 10회차 R10L-1: 'ＦＷ０００１２３' · 'SRV<U+200B>0042' 같은 옛 쌍둥이를 찾지 못해 '한 곳만 남기세요' 를 따를 수 없었다),
   //   구분자까지 지운 비교 키로는 **통째로 같을 때만**(구분자만 다른 쌍둥이 'DDD-0001' · 'ＤＤＤ０００１'). 11회차 W11-3(재현): 비교 키를 부분 일치로 쓰자
   //   주소 · 날짜 · 포트('10.0.0.1' · '2024-11' · ':8443')를 찾는 검색이 그 숫자열을 시리얼에 가진 무관한 장비(SN10001ABC 등)를 강조했다.
-  const sers = [p.serial, ...(p.extraSerials || [])].filter(Boolean);
+  return serialsMatch([p.serial, ...(p.extraSerials || [])], s);
+}
+
+/**
+ * 시리얼 검색 판정 하나(배치 장비 시리얼 · 미배치 서버 서비스 태그 — 36회차 R36W-1: 미배치 쪽은 글자 그대로만 비교해, 등록부 태그가 'ＭＱＬＡ００１' 이면
+ * 'MQLA001' 검색이 놓은 뒤에는 찾고 놓기 전에는 0건이었다 · 전각 검색어 · 구분자만 다름 · 보이지 않는 글자도 같았다).
+ * 폭 · 보이지 않는 글자를 접은 글로 부분 일치 · 구분자까지 지운 비교 키로는 통째로 같을 때만(11회차 W11-3 — 주소 · 날짜 검색이 무관한 시리얼을 잡지 않게).
+ * @param {unknown[]} list 시리얼들(빈 값은 건너뛴다) @param {string} s 소문자로 자른 검색어
+ */
+export function serialsMatch(list, s) {
+  const sers = (Array.isArray(list) ? list : []).filter(Boolean);
+  if (!sers.length || !s) return false;
   const f = serialFold(s);
   if (f && sers.some((x) => serialFold(x).includes(f))) return true;
   const k = serialSearchKey(s);
@@ -357,7 +368,8 @@ export const UNPLACED_PAGE = 100;
 export function matchUnplaced(u, q) {
   const s = String(q || '').trim().toLowerCase().slice(0, 64);
   if (!s) return true;
-  return [u?.name, u?.hostname, u?.model, u?.serviceTag].filter(Boolean).join(' ').toLowerCase().includes(s);
+  if ([u?.name, u?.hostname, u?.model, u?.serviceTag].filter(Boolean).join(' ').toLowerCase().includes(s)) return true;
+  return serialsMatch([u?.serviceTag], s);   // 배치 장비 시리얼과 같은 눈(R36W-1 — 놓기 전후로 검색 결과가 갈리지 않게)
 }
 
 /**

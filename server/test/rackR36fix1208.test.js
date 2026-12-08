@@ -122,3 +122,27 @@ test('R36S-2 ⑤ 중복 판정은 (종류, 값) 쌍 — 같은 글자라도 종�
   assert.equal(f.body.removed, 2);
   assert.equal(last('rack.mask.forget').e.detail, '2건(주소 1 · 태그 1 · 원장 시리얼 0) · 지금 등록부 · 원장에 있어 건너뜀 0');
 });
+
+// R36W-2(시험 공백 · 35회차 시험이 만든 것 — W 변이 SM6 · SM14 가 살아남음): 일부만 지움 감사의 주소 칸 · 마침표 규칙의 '。' 를 앞 시험이 가리지 못했다
+//   (35회차 ④ 는 주소만 지워 주소 = 합계 · ⑤ 는 '。' 로 끝나는 안쪽 글이 없었다).
+test('R36W-2 ⑥ 일부만 지움에 주소 · 태그를 함께 지우면 — 감사의 주소 칸은 주소만(합계가 아니다)', async () => {
+  await R.maskAbsorb(['r36-pt.example'], ['R36TAGP']);
+  R._flushMaskForTest();
+  R._faultSerialForgetOnceForTest(new R.MaskUnavailable('원장을 다시 여는 중입니다.'));
+  const f = await op({ op: 'mask.forget', items: [{ kind: 'h', key: 'r36-pt.example' }, { kind: 't', key: 'R36TAGP' }, { kind: 's', key: 'r36none' }] });
+  assert.equal(f.statusCode, 503, JSON.stringify(f.body));
+  assert.equal(f.body.code, 'maskPartial');
+  assert.equal(f.body.removed, 2);
+  assert.equal(last('rack.mask.forget').e.detail, '2건(주소 1 · 태그 1 · 원장 시리얼 0 — 원장 시리얼은 지우지 못함) · 지금 등록부에 있어 건너뜀 0');
+});
+
+test("R36W-2 ⑦ 일부만 지움 사유 — 안쪽 글이 '。' 로 끝나면 마침표를 덧붙이지 않는다", async () => {
+  await R.maskAbsorb(['r36-q.example'], []);
+  R._flushMaskForTest();
+  R._faultSerialForgetOnceForTest(new Error('停止しました。'));
+  const f = await op({ op: 'mask.forget', items: [{ kind: 'h', key: 'r36-q.example' }, { kind: 's', key: 'r36none' }] });
+  assert.equal(f.statusCode, 503, JSON.stringify(f.body));
+  assert.equal(f.body.code, 'maskPartial');
+  assert.ok(f.body.reason.includes('— 停止しました。 잠시 뒤 원장 시리얼만 다시 지우세요.'), f.body.reason);
+  assert.ok(!f.body.reason.includes('。.'), f.body.reason);
+});
