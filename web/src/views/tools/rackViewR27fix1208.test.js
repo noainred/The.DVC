@@ -1,6 +1,8 @@
 // 랙 실장도 27회차 R27L-1(화면 쪽): 판 목록 창은 판을 바꿔 눌러도 앞 판 상세 요청을 끊지 않았다 — 서버는 이제 판 상세 계산을 한 번에 하나씩 줄 세우고
 //   받을 사람이 떠난 계산은 시작하지 않으므로, 웹이 끊지 않으면 잇달아 누른 판이 모두 계산된 뒤에야 마지막 판이 돈다.
 //   판정은 rackView.js versionDetailLoad 하나(요청표 roomRequests 를 쓴다 — 18회차 T18-2: 소스 글자만 보는 시험은 끊기가 사라져도 통과했다 → 행동으로 본다).
+// 27회차 R27W-2(재현 — 그 전부터): 판 상세 읽기가 실패하면 오류 글은 '잠시 뒤 다시 시도하세요' 인데 같은 판을 다시 눌러도 요청이 나가지 않았다(같은 값 고르기 —
+//   React 가 갱신을 건너뛴다) · 다시 시도 단추도 없었다. 판정은 rackView.js versionPickAction 하나 · 오류 줄에 '다시 시도'.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -85,5 +87,26 @@ describe('R27L-1: 판 상세 요청 — 새 판을 누르면 앞 요청을 끊�
     expect(body).toContain('}, [selVid, corpId, detailTick]);');
     expect(body).not.toMatch(/seqRef/);   // 옛 순번(끊지 않음)은 없다
     expect(TOOL).not.toMatch(/new AbortController\(\)/);   // 끊기는 요청표 하나에서만(17회차 시험과 같은 규칙)
+  });
+});
+
+describe('R27W-2: 판 상세 읽기 실패 뒤 같은 판을 다시 누르면 다시 읽는다 · 오류 줄에 다시 시도', () => {
+  it('versionPickAction — 다른 판은 고르기 · 실패한 같은 판은 다시 읽기 · 읽는 중 · 읽은 같은 판은 그대로', () => {
+    expect(V.versionPickAction(2, 1, false)).toBe('select');
+    expect(V.versionPickAction(2, 1, true)).toBe('select');
+    expect(V.versionPickAction(2, null, false)).toBe('select');
+    expect(V.versionPickAction(1, 1, true)).toBe('retry');
+    expect(V.versionPickAction(1, 1, false)).toBe('none');
+  });
+  it('화면 배선: 판 단추는 pickVersion · 다시 읽기는 detailTick(상세 effect 의 의존) · 오류 줄의 다시 시도 단추', () => {
+    const body = TOOL.slice(TOOL.indexOf('function VersionsModal('), TOOL.indexOf('function ', TOOL.indexOf('function VersionsModal(') + 10));
+    expect(body).toContain('onClick={() => pickVersion(v.id)}');
+    expect(body).not.toContain('onClick={() => setSelVid(v.id)}');
+    expect(body).toMatch(/const pickVersion = \(vid\) => \{\s*const a = versionPickAction\(vid, selVid, !!detailErr\);\s*if \(a === 'select'\) setSelVid\(vid\); else if \(a === 'retry'\) retryDetail\(\);\s*\};/);
+    expect(body).toContain('const retryDetail = () => setDetailTick((x) => x + 1);');
+    expect(body).toContain('}, [selVid, corpId, detailTick]);');
+    const errLine = body.slice(body.indexOf('{detailErr ? ('), body.indexOf(') : null}', body.indexOf('{detailErr ? (')));
+    expect(errLine).toContain('<button type="button" style={btn} onClick={retryDetail}>다시 시도</button>');
+    expect(errLine).toContain('role="alert"');
   });
 });

@@ -1,6 +1,6 @@
 # 랙 실장도(`server/src/rack/` · 라우트 `routes/api/rack.js` · 화면 `web/src/views/tools/RackTool.jsx`) 불변조건
 
-설계: `docs/design/rack-elevation/README.md` · 조회 계정 가림 재설계 `docs/design/rack-mask-redesign/README.md`(2026-11-27 컨펌 — 안 B′ · 1단계 '닫기' 까지). 회귀: `test/rack*.test.js`(회차 기록 `docs/rules/rack.md`) · `test/demoRack1203.test.js` · `test/rackMaskMatrix1126.test.js`(가림 표기 행렬 × 응답 경로 — **가림 판정을 고치면 이 표에 표기를 더할 것**) · `web/src/views/tools/rackView*.test.js(x)`.
+설계: `docs/design/rack-elevation/README.md` · 조회 계정 가림 재설계 `docs/design/rack-mask-redesign/README.md`(11-27 컨펌 · 1단계까지). 회귀: `test/rack*.test.js`(회차 기록 `docs/rules/rack.md`) · `test/demoRack1203.test.js` · `test/rackMaskMatrix1126.test.js`(가림 표기 행렬 × 응답 경로 — **가림 판정을 고치면 이 표에 표기를 더할 것**) · `web/src/views/tools/rackView*.test.js(x)`.
 
 - **원장은 중앙 한 곳**(2026-11-20 사용자 결정). 사람이 정한 위치만 저장한다 — 상태 · 온도 · 전력 측정값은 넣지 않고 화면을 그릴 때 수집 모듈에서 잇는다.
   계층은 법인(`datacenter/store.js` DataCenter = 법인 묶음) → 데이터센터(site · 물리) → 전산실 → 랙 → 배치. 법인 하나에 데이터센터가 여럿일 수 있다.
@@ -16,7 +16,7 @@
   판이 없는 법인은 열 때 기준 판 · 되돌리기 = 관리자 ∧ 법인 쓰기 범위 · 최신 판 id 대조(다르면 409) · 다른 법인 자료와 id 가 겹치면 거절 · 손상 판 거절 ·
   판 번호 = 법인별 순번(seq) · 되살린 전산실 rev = 그 전산실 바닥값(`rack_room_floor`) + 1(전역 값 금지 — 다른 법인 활동이 샌다 · 19회차 S19-3) ·
   되돌리기도 새 판(되돌리기를 되돌릴 수 있다) · 되돌리기는 이력(rack_log)을 지우지 않는다 · 판이 없는 법인은 **첫 변경 전에도** 기준 판(`ensureBaseline`) ·
-  판 압축 해제는 `SNAP_MAX_BYTES` 상한 + 실패 경고(내용 없이) · 차이 결과 캐시는 (법인, 판, 최신 판, 미리 보기) 키 + 사본 반환 · 차이에는 시리얼 값을 싣지 않는다(필드 이름만). 판정은 `rack/versions.js`.
+  판 압축 해제는 `SNAP_MAX_BYTES` 상한 + 실패 경고(내용 없이) · 차이 결과 캐시는 (법인, 판, 최신 판, 종류 세대, 미리 보기) 키 + 사본 반환 · 차이 계산은 한 번에 하나(떠난 요청은 멈춘다) · 차이에는 시리얼 값을 싣지 않는다(필드 이름만). 판정은 `rack/versions.js`.
 - **데모 원장(mock — `docs/rules/demo.md` v3.75.0)**: 쓴 적 없는 원장에만 · 법인마다 트랜잭션 하나 · 실서비스 정리는 최신 판이 넣은 판 그대로인 법인만 — **새 원장 쓰기 경로는 판을 남길 것**(정리가 판으로 사람 손을 본다).
   표시 = 넣을 때 내용 서명이 지금과 같을 때만 데모(`demoHeld` · 서명 빈 옛 표시는 데모) · 지우는 길은 정리 · '받아들이기'(`demoAccept`) · 랙 종류는 표시 없음.
 - 겹침 판정은 서버 `layout.js placementIssue` 가 진실 — 웹 `rackView.js` 는 끌어 놓는 동안 미리 보기만 하고, 두 판정은 `rackView.test.js` 가 같은 입력으로 대조한다.
@@ -31,7 +31,7 @@
   핸들을 열 때 · 닫을 때 비운다 · 판 모양은 여전히 `buildSnapshot` 하나. 시리얼 중복 · 놓인 키 집합은 `rack_place_key(key, place_id)` 색인에서 — 장비 행을 쓰는 곳
   (놓기 · 고치기 · 빼기 · 되돌리기)이 같은 트랜잭션에서 `setPlaceKeys` 로 맞추고, 색인이 없던 원장은 열 때 한 번 채운다(`rack_meta placeKeys`). 새 장비 쓰기 경로(엑셀 가져오기 등)도 `setPlaceKeys` 를 부를 것.
   자기 점검 `RACK_SELF_CHECK=1`(랙 테스트 전부가 켠다)은 캐시로 만든 판 · 색인 판정을 원장 훑기와 매번 대조해 다르면 던진다 — SQL 로 원장을 직접 고친 테스트는 `_resyncForTest()`.
-  실측은 `docs/rules/rack.md`. 미배치 서버 목록은 법인당 `UNPLACED_MAX` 대까지 싣고 화면이 검색어로 거른다(`rackView.js matchUnplaced`).
+  미배치 서버 목록은 법인당 `UNPLACED_MAX` 대까지 싣고 화면이 검색어로 거른다(`rackView.js matchUnplaced`).
 - **조회 계정 응답은 칸 목록 투영 · 가림 재료는 줄지 않는다(2026-11-27 · 사용자 컨펌 '안 B′ · 메모는 관리자 전용' · 6 · 7회차 점검 반영 — 상세 `docs/rules/rack.md` 2026-11-27 · 11-28 절)**:
   응답은 **적어 둔 칸만** 싣는다 — `rack/project.js`(데이터센터 · 전산실 · 랙 종류 · 랙 · 장비 · hw · 연결 정보 `projectLink` · 판 차이)와 라우트(전산실 응답 머리 · 이력 줄 · 판 머리). 행을 펼쳐 싣지 않는다.
   관리자만: 메모 · 등록부 서버 이름 · OS 호스트 이름 · 관리 주소 · 미배치 목록(그 밖에는 대수 + `unplacedListed:false`) · 되돌리기 미리 보기 · 작업자.
@@ -58,4 +58,4 @@
   화면: **판정은 `web/src/views/tools/rackView.js` 의 순수 함수에 둔다**(`spotVisible` · `lostViewReason` · `modalWithRoom` · `conflictHint` · `nameTarget` · `sameSpot` · `viewAfterLoadFail` · `viewAfterMove` · `changedFields`) — `RackTool.jsx` 안에 판단을 새로 쓰지 않는다
   (컴포넌트는 단위 테스트가 닿지 않는다 — `rackViewR4x1126.test.js` 가 함수와 **배선**을 함께 본다). 창은 연 때의 대상(전산실 · 데이터센터 · 법인)에 쓰고, 늦게 온 응답은 그 자리를 아직 보고 있을 때만 알림 · 선택 이동을 한다.
   '다시 불러오지 못한 화면' 표시는 화면 자료(`staleErr`)에 붙는다. 끌어 놓기는 랙 id 를 항상 보내고, 고치기 창은 달라진 칸만 보낸다.
-  테스트: 가림 규칙을 바꾸면 `rackMaskMatrix1126.test.js` 에 행을 먼저 더한다 · 무작위 대조의 난수는 `Math.imul`(`seed * 1103515245` 는 쏠린다) · `RACK_SELF_CHECK=1`.
+  테스트: 가림 규칙을 바꾸면 `rackMaskMatrix1126.test.js` 에 행을 먼저 더한다 · 무작위 대조의 난수는 `Math.imul`(`seed * 1103515245` 는 쏠린다).

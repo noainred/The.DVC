@@ -51,6 +51,16 @@ export function versionDetailLoad(rq, vid, { fetch, onData, onErr }) {
   return Promise.resolve().then(() => fetch(t.signal)).then((d) => { if (mine()) onData(d); }, (e) => { if (mine()) onErr(e); });
 }
 
+/**
+ * 판 목록 단추를 눌렀을 때 할 일(27회차 R27W-2 — 재현: 판 상세 읽기가 실패하면 오류 글은 '잠시 뒤 다시 시도하세요' 인데, 같은 판을 다시 누르면
+ *   같은 값으로 고르기라 React 가 상태 갱신을 건너뛰어 요청이 나가지 않았다 — 다른 판을 눌렀다 돌아와야 읽혔다).
+ * @returns {'select'|'retry'|'none'}  다른 판 = 고르기 · 이미 고른 판이 읽기 실패 상태 = 다시 읽기 · 이미 고른 판(읽는 중 · 읽음) = 그대로
+ */
+export function versionPickAction(vid, selVid, failed) {
+  if (vid !== selVid) return 'select';
+  return failed ? 'retry' : 'none';
+}
+
 export const U_PX = 16;          // 1U 높이(화면 px)
 export const KIND_LABEL = Object.freeze({ server: '서버', storage: '스토리지', network: '네트워크', san: 'SAN 스위치', other: '기타' });
 export const FACE_LABEL = Object.freeze({ full: '전체 깊이', front: '앞 반깊이', rear: '뒤(후면 전용)' });

@@ -18,7 +18,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailLoad, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailLoad, versionPickAction, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -425,6 +425,11 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
     });
   }, [selVid, corpId, detailTick]);
   useEffect(() => { setMsg(''); }, [selVid]);
+  const retryDetail = () => setDetailTick((x) => x + 1);   // 27회차 R27W-2: 같은 판 다시 읽기(고른 값이 같으면 고르기로는 요청이 나가지 않는다)
+  const pickVersion = (vid) => {
+    const a = versionPickAction(vid, selVid, !!detailErr);
+    if (a === 'select') setSelVid(vid); else if (a === 'retry') retryDetail();
+  };
   const restore = async () => {
     setBusy(true); setMsg('');
     try {
@@ -469,7 +474,7 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, flex: '1 1 300px', minWidth: 0, maxHeight: 460, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 10 }}>
               {versions.map((v, i) => (
                 <li key={v.id}>
-                  <button type="button" onClick={() => setSelVid(v.id)} aria-pressed={v.id === selVid} autoFocus={i === 0}
+                  <button type="button" onClick={() => pickVersion(v.id)} aria-pressed={v.id === selVid} autoFocus={i === 0}
                     style={{ width: '100%', textAlign: 'left', padding: '8px 12px', border: 0, borderBottom: '1px solid var(--border-soft)', cursor: 'pointer', background: v.id === selVid ? 'rgba(59,130,246,.16)' : 'transparent', color: 'var(--text)', display: 'flex', flexDirection: 'column', gap: 2, minHeight: 44 }}>
                     <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 11, color: 'var(--text-dim)' }}>
                       <span style={mono}>#{v.id}</span><span style={mono}>{new Date(v.ts).toLocaleString()}</span>
@@ -486,7 +491,12 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
             </ul>
             <div style={{ flex: '2 1 420px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {selVid == null && versions.length ? <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>목록에서 판을 고르면 무엇이 바뀌었는지 보여 줍니다.</span> : null}
-              {detailErr ? <div role="alert" style={{ fontSize: 12, color: '#fecaca' }}>{detailErr}</div> : null}
+              {detailErr ? (
+                <div role="alert" style={{ fontSize: 12, color: '#fecaca', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{detailErr}</span>
+                  <button type="button" style={btn} onClick={retryDetail}>다시 시도</button>
+                </div>
+              ) : null}
               {selVid != null && !detail && !detailErr ? <Loading label="판" /> : null}
               {detail && !detail.readable ? <div role="alert" style={{ fontSize: 12, color: '#fecaca' }}>이 판을 읽지 못했습니다(손상) — 보거나 되돌릴 수 없습니다.</div> : null}
               {detail?.readable ? (
