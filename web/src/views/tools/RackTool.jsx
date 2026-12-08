@@ -18,7 +18,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -425,11 +425,24 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
   useEffect(() => { setMsg(''); }, [selVid]);
   // 29회차 R29W-4(그 전부터 — 400px 실측: 충돌 뒤 미리 보기가 '읽는 중' 으로 줄며 창이 맨 위로 튀고, 맨 아래 사유 글은 화면 밖(위 954 > 높이 900)이었다):
   //   사유 글은 오른쪽 칸 맨 위에 두고(아래 미리 보기가 다시 그려져도 밀리지 않게) 바뀌면 보이는 곳으로 당긴다.
+  //   30회차 R30W-2: 사유 글에 초점도 준다(눌렀던 '되돌리기 확인' 단추가 사라져 초점이 창 밖 문서로 빠지지 않게 · 보조기기가 사유를 읽는다) — 스크롤은 위 당기기 하나로.
   const msgRef = useRef(null);
-  useEffect(() => { if (msg) msgRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [msg]);
+  useEffect(() => { if (!msg) return; const el = msgRef.current; el?.focus?.({ preventScroll: true }); el?.scrollIntoView?.({ block: 'nearest' }); }, [msg]);
+  // 30회차 R30W-2: 창을 열 때 첫 판 단추에 **한 번만** 초점(autoFocus 는 목록을 다시 받아 맨 위에 새 판이 생길 때마다 다시 초점을 잡아 목록을 맨 위로 튀게 했다)
+  const firstVerRef = useRef(null);
+  const firstFocused = useRef(false);
+  useEffect(() => { focusOnce(firstFocused, firstVerRef.current); }, [list]);
+  // 확인 단계를 열면 '취소' · 취소로 닫으면 '이 판으로 되돌리기' 에 초점(누른 단추가 사라져 초점이 창 밖으로 빠지지 않게 — rackView.js confirmFocusStep)
+  const cancelRef = useRef(null);
+  const restoreBtnRef = useRef(null);
+  const backToRestore = useRef(false);
+  useEffect(() => {
+    const t = confirmFocusStep(confirm, backToRestore);
+    (t === 'cancel' ? cancelRef : t === 'restore' ? restoreBtnRef : null)?.current?.focus?.();
+  }, [confirm]);
   const retryDetail = () => setDetailTick((x) => x + 1);   // 27회차 R27W-2: 같은 판 다시 읽기(고른 값이 같으면 고르기로는 요청이 나가지 않는다)
   const pickVersion = (vid) => {
-    const a = versionPickAction(vid, selVid, !!detailErr);
+    const a = versionPickAction(vid, selVid, !!detailErr, busy);   // 30회차 R30W-1 — 되돌리는 동안 판을 바꾸지 않는다
     if (a === 'select') setSelVid(vid); else if (a === 'retry') retryDetail();
   };
   // 29회차 R29W-1: 되돌리기 몸통은 rackView.js versionRestoreRun 하나 — 창은 setter 만 넘긴다(충돌 뒤 미리 보기 다시 읽기(점검 C14)를 시험이 행동으로 본다)
@@ -467,8 +480,8 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, flex: '1 1 300px', minWidth: 0, maxHeight: 460, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 10 }}>
               {versions.map((v, i) => (
                 <li key={v.id}>
-                  <button type="button" onClick={() => pickVersion(v.id)} aria-pressed={v.id === selVid} autoFocus={i === 0}
-                    style={{ width: '100%', textAlign: 'left', padding: '8px 12px', border: 0, borderBottom: '1px solid var(--border-soft)', cursor: 'pointer', background: v.id === selVid ? 'rgba(59,130,246,.16)' : 'transparent', color: 'var(--text)', display: 'flex', flexDirection: 'column', gap: 2, minHeight: 44 }}>
+                  <button type="button" ref={i === 0 ? firstVerRef : undefined} onClick={() => pickVersion(v.id)} aria-pressed={v.id === selVid} disabled={busy}
+                    style={{ width: '100%', textAlign: 'left', padding: '8px 12px', border: 0, borderBottom: '1px solid var(--border-soft)', cursor: busy ? 'not-allowed' : 'pointer', opacity: busy && v.id !== selVid ? 0.55 : 1, background: v.id === selVid ? 'rgba(59,130,246,.16)' : 'transparent', color: 'var(--text)', display: 'flex', flexDirection: 'column', gap: 2, minHeight: 44 }}>
                     <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 11, color: 'var(--text-dim)' }}>
                       <span style={mono}>#{v.id}</span><span style={mono}>{new Date(v.ts).toLocaleString()}</span>
                       {i === 0 ? <span style={{ color: '#93c5fd', fontWeight: 700 }}>지금 원장</span> : null}
@@ -483,7 +496,7 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
               {!versions.length ? <li style={{ padding: 12, fontSize: 12, color: 'var(--text-dim)' }}>아직 저장된 판이 없습니다.</li> : null}
             </ul>
             <div style={{ flex: '2 1 420px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {msg ? <div ref={msgRef} role="alert" style={{ fontSize: 12, color: '#fecaca', border: '1px solid var(--red)', background: 'rgba(239,68,68,.12)', borderRadius: 8, padding: '8px 10px', overflowWrap: 'anywhere' }}>{msg}</div> : null}
+              {msg ? <div ref={msgRef} role="alert" tabIndex={-1} style={{ fontSize: 12, color: '#fecaca', border: '1px solid var(--red)', background: 'rgba(239,68,68,.12)', borderRadius: 8, padding: '8px 10px', overflowWrap: 'anywhere' }}>{msg}</div> : null}
               {selVid == null && versions.length ? <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>목록에서 판을 고르면 무엇이 바뀌었는지 보여 줍니다.</span> : null}
               {detailErr ? (
                 <div role="alert" style={{ fontSize: 12, color: '#fecaca', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
@@ -506,11 +519,11 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
                   {list.canRestore && sel && selVid !== list.latestId ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '10px 12px', border: `1px solid ${confirm ? 'var(--red)' : 'var(--border)'}`, borderRadius: 10, background: confirm ? 'rgba(239,68,68,.10)' : 'transparent' }}>
                       {!confirm ? (
-                        <button type="button" style={btnPri} onClick={() => setConfirm(true)}>이 판으로 되돌리기</button>
+                        <button type="button" ref={restoreBtnRef} style={btnPri} onClick={() => setConfirm(true)}>이 판으로 되돌리기</button>
                       ) : (
                         <>
                           <span style={{ fontSize: 12, flex: '1 1 260px' }}>{restoreConfirmText(corpName, selVid, !!detail.restore)}</span>
-                          <button type="button" style={off(btn, busy)} disabled={busy} onClick={() => setConfirm(false)}>취소</button>
+                          <button type="button" ref={cancelRef} style={off(btn, busy)} disabled={busy} onClick={() => { backToRestore.current = true; setConfirm(false); }}>취소</button>
                           <button type="button" style={off({ ...btnPri, background: 'var(--red)', borderColor: 'var(--red)', color: '#ffffff' }, busy)} disabled={busy} onClick={restore}>{busy ? '되돌리는 중…' : '되돌리기 확인'}</button>
                         </>
                       )}

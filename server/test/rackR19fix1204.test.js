@@ -220,7 +220,7 @@ test('S19-3: 판 번호는 법인별 순번 — 다른 법인의 변경이 끼�
   assert.equal(r.restoredFrom, target); assert.equal(r.latestId, latest + 1);
   assert.equal((await R.getRoom(W.kr.room)).room.name, 'R-kr', '되돌렸다');
   const db = await R.openRackDb();
-  assert.ok(db.prepare("SELECT 1 AS x FROM rack_log WHERE corp_id = 'kr' AND detail = ?").get(`판 #${target} 으로 되돌림`), '이력 글의 번호 = 화면의 판 번호');
+  assert.ok(db.prepare("SELECT 1 AS x FROM rack_log WHERE corp_id = 'kr' AND detail = ?").get(`판 #${target} 상태로 되돌림`), '이력 글의 번호 = 화면의 판 번호');   // 30회차 R30W-3 — 조사
   // 낡은 최신 번호 · 다른 법인의 판 번호는 거절
   const stale = await op({ op: 'version.restore', corpId: 'kr', versionId: target, expectLatestId: latest });
   assert.equal(stale.statusCode, 409); assert.equal(stale.body.code, 'versionConflict'); assert.equal(stale.body.latestId, latest + 1);

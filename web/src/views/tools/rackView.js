@@ -143,9 +143,40 @@ export function emptyCorpText(name) {
  *   같은 값으로 고르기라 React 가 상태 갱신을 건너뛰어 요청이 나가지 않았다 — 다른 판을 눌렀다 돌아와야 읽혔다).
  * @returns {'select'|'retry'|'none'}  다른 판 = 고르기 · 이미 고른 판이 읽기 실패 상태 = 다시 읽기 · 이미 고른 판(읽는 중 · 읽음) = 그대로
  */
-export function versionPickAction(vid, selVid, failed) {
+export function versionPickAction(vid, selVid, failed, busy = false) {
+  // 30회차 R30W-1(그 전부터 — Chromium 재현): 되돌리기 응답을 기다리는 동안 다른 판을 고르면 앞 판의 실패 사유 · '되돌리는 중…' 이 새로 고른 판에 붙었다 —
+  //   되돌리는 동안에는 판을 바꾸지 않는다(창의 목록 단추도 잠근다 — 이 판정은 그 잠금이 빠져도 같은 일을 하게 하는 두 번째 막음).
+  if (busy) return 'none';
   if (vid !== selVid) return 'select';
   return failed ? 'retry' : 'none';
+}
+
+/**
+ * 첫 마운트 때 한 번만 초점을 준다(30회차 R30W-2 — 그 전부터 · A/B 재현: 판 목록 첫 단추의 autoFocus 가 충돌 뒤 목록을 다시 받아 맨 위에
+ *   새 판(새 key)이 생길 때마다 다시 초점을 잡아 목록이 맨 위로 튀고 고른 판이 목록 밖으로 나갔다 · 키보드 Enter 가 최신 판을 골랐다).
+ * @param {{ current: boolean }} done  이미 주었는가(창의 useRef)
+ * @param {{ focus?: Function } | null} el
+ * @returns {boolean} 이번에 주었는가
+ */
+export function focusOnce(done, el) {
+  if (done.current || !el) return false;
+  done.current = true;
+  el.focus?.();
+  return true;
+}
+
+/**
+ * 되돌리기 확인 단계의 초점(30회차 — R30W-2 와 같은 갈래 · 그 전부터 · 메인 Chromium 확인 중 발견): 누른 단추('이 판으로 되돌리기' · '취소')가 바뀌는 순간 사라져
+ *   초점이 창 밖 문서로 빠졌다(키보드 사용자는 처음부터 다시 Tab). 확인 단계를 열면 '취소'(되돌리기는 원장 전체를 바꾸므로 안전한 쪽) · 취소로 닫으면 '이 판으로 되돌리기'.
+ *   판을 바꾸거나(상세 다시 읽기가 확인을 끈다) 충돌로 꺼질 때는 옮기지 않는다 — 그때 초점은 누른 판 단추 · 사유 글에 있다.
+ * @param {boolean} confirm  지금 확인 단계인가
+ * @param {{ current: boolean }} back  '취소' 로 닫았는가(창의 useRef — 한 번 쓰면 내린다)
+ * @returns {'cancel'|'restore'|null}
+ */
+export function confirmFocusStep(confirm, back) {
+  if (confirm) { back.current = false; return 'cancel'; }
+  if (back.current) { back.current = false; return 'restore'; }
+  return null;
 }
 
 export const U_PX = 16;          // 1U 높이(화면 px)

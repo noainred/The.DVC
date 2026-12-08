@@ -34,7 +34,7 @@ function modal() {
   const setSelVid = (v) => { if (v === s.selVid) return; s.selVid = v; detailEffect(); s.msg = ''; };   // 두 effect 를 선언 순서대로
   const retryDetail = () => { s.tick += 1; detailEffect(); };
   const pickVersion = (vid) => {
-    const a = V.versionPickAction(vid, s.selVid, !!s.detailErr);
+    const a = V.versionPickAction(vid, s.selVid, !!s.detailErr, s.busy);   // 30회차 R30W-1 — 창과 같이 진행 중이면 고르지 않는다
     if (a === 'select') setSelVid(vid); else if (a === 'retry') retryDetail();
   };
   // 창의 load(): 받으면 목록 · 못 받으면 null(오류는 배너)
@@ -197,7 +197,7 @@ describe('R29M-1: 엑셀 실패 글 — 실패를 한 번만 말한다(대상 + 
 describe('R29W-4: 창의 사유 글 — 오른쪽 칸 맨 위(미리 보기가 다시 그려져도 밀리지 않는다) · 바뀌면 보이는 곳으로', () => {
   it('화면 배선', () => {
     const body = TOOL.slice(TOOL.indexOf('function VersionsModal('), TOOL.indexOf('\nexport default function RackTool('));
-    expect(body).toContain("useEffect(() => { if (msg) msgRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [msg]);");
+    expect(body).toContain("useEffect(() => { if (!msg) return; const el = msgRef.current; el?.focus?.({ preventScroll: true }); el?.scrollIntoView?.({ block: 'nearest' }); }, [msg]);");   // 30회차 R30W-2 — 초점도
     expect(body.match(/\{msg \? <div ref=\{msgRef\} role="alert"/g)).toHaveLength(1);
     const col = body.indexOf("<div style={{ flex: '2 1 420px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>");
     const m = body.indexOf('{msg ? <div ref={msgRef}');

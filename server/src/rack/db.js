@@ -2089,7 +2089,7 @@ export async function restoreVersion({ corpId, versionId, expectLatestId, user }
       if (insKey) for (const k of ks) insKey.run(k, p.id);
       for (const k of ks) insSeen.run(corpId, k);
     }
-    const detail = `판 #${v.seq} 으로 되돌림`;
+    const detail = `판 #${v.seq} 상태로 되돌림`;   // 30회차 R30W-3: '#2 으로' — 조사가 숫자 받침에 따라 달라 틀렸다(화면 알림 '판 #N 상태로 되돌렸습니다' 와 같은 꼴)
     for (const r of snap.rooms) log(db, { user, corpId, roomId: r.id, action: 'version.restore', detail, version: false });
     saveVersion(db, corpId, { user, action: 'version.restore', detail });
     const next = db.prepare('SELECT seq FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(corpId);

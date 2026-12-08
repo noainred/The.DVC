@@ -102,7 +102,7 @@ describe('R27W-2: 판 상세 읽기 실패 뒤 같은 판을 다시 누르면 �
     const body = TOOL.slice(TOOL.indexOf('function VersionsModal('), TOOL.indexOf('function ', TOOL.indexOf('function VersionsModal(') + 10));
     expect(body).toContain('onClick={() => pickVersion(v.id)}');
     expect(body).not.toContain('onClick={() => setSelVid(v.id)}');
-    expect(body).toMatch(/const pickVersion = \(vid\) => \{\s*const a = versionPickAction\(vid, selVid, !!detailErr\);\s*if \(a === 'select'\) setSelVid\(vid\); else if \(a === 'retry'\) retryDetail\(\);\s*\};/);
+    expect(body).toMatch(/const pickVersion = \(vid\) => \{\s*const a = versionPickAction\(vid, selVid, !!detailErr, busy\);[^\n]*\s*if \(a === 'select'\) setSelVid\(vid\); else if \(a === 'retry'\) retryDetail\(\);\s*\};/);
     expect(body).toContain('const retryDetail = () => setDetailTick((x) => x + 1);');
     expect(body).toContain('}, [selVid, corpId, detailTick]);');
     const errLine = body.slice(body.indexOf('{detailErr ? ('), body.indexOf(') : null}', body.indexOf('{detailErr ? (')));
