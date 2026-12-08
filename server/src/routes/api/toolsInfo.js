@@ -111,6 +111,7 @@ api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJs
     nature: str(req.query.nature, 16), vcenterId, q: str(req.query.q, 100), limit: Number(req.query.limit) || undefined, natures: nl.map, manualDetail: admin });
   // 지정할 수 있는 계정(관리자 · 중앙)에는 쓰기 범위 밖 줄에 ro 를 단다 — 화면이 고르기를 잠근다(섞어 고르면 서버가 전부 403)
   out.canDesignate = admin && !osOnEdge();
+  if (osOnEdge()) out.natureEdge = true;   // 법인 엣지 — 지정은 중앙에서 · 이 화면의 성격은 자동 판정(화면이 이유를 말한다 · 디버깅 2026-12-08)
   // 지정 수(범위 안 · 고른 vCenter) — 칩은 이 수로 · 지정한 VM 이 지금 인벤토리에 없어도 센다(반증 E A4: VM 이 모두 사라지면 칩이 숨어 지정 목록에 갈 길이 없었다)
   out.natureTotal = [...nl.map.values()].filter((e) => (!allowed || allowed.has(e.vcenterId)) && (!vcenterId || e.vcenterId === vcenterId)).length;
   // 기동 뒤 한 번도 못 읽음 — 지정 수는 모른다(0 이 아니다 · 3회차 화면 확인): natureTotal 을 싣지 않고 표지만
