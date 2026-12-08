@@ -792,10 +792,14 @@ vp_plain_dir_or_absent "$APP_DST" "앱 폴더" || exit 1
 #   고정할 실제 경로는 **위 폴더만** 풀고 마지막 이름은 그대로 잇는다(반증 3회차 M-1): 설치 폴더 이름 자체가 링크면(시작 때 vp_prefix_dir_ok 가 거른 뒤 그사이
 #   바뀐 것) 들어간 곳(링크 대상)이 이것과 달라 멈춘다 — 예전처럼 끝까지 풀면 링크 대상을 설치 폴더로 받아 그 안의 runtime · app 을 바꿨다.
 #   들어간 폴더의 장치:inode 도 적어 둔다(VP_PREFIX_ID — 뒤 단계의 vp_cd_prefix 가 같은 폴더인지 본다).
+#   dbg5(반증 4회차 M-1 — 4회차가 만든 회귀): 위 폴더가 '/' 이면(--prefix /vmware-portal · /data) 푼 값 '/' 뒤에 '/' 를 또 이어 '//vmware-portal' 이 되어
+#   pwd -P('/vmware-portal')와 글자가 어긋나 설치 · 재설치가 늘 멈췄다 — 푼 위 폴더의 끝 '/' 를 떼고 잇는다. $PREFIX 는 vp_check_prefix 가 정규화했다
+#   (끝 '/' · 연속 '//' 없음 · '.' · '..' 마디는 거부) — 이름 부분(${PREFIX##*/})이 비지 않는다.
 ( umask 022; mkdir -p -- "$PREFIX" )
-VP_PREFIX_REAL="$(readlink -m -- "$(dirname -- "$PREFIX")")/${PREFIX##*/}"
+VP_E="$(readlink -m -- "$(dirname -- "$PREFIX")")"
+VP_PREFIX_REAL="${VP_E%/}/${PREFIX##*/}"
 if ! cd -P -- "$PREFIX" || [[ "$(pwd -P)" != "$VP_PREFIX_REAL" ]]; then
-  echo "✖ 설치 폴더($PREFIX)로 들어가지 못했거나 들어간 곳이 다릅니다($(pwd -P)) — 아무것도 바꾸지 않고 멈춥니다." >&2
+  echo "✖ 설치 폴더($PREFIX)로 들어가지 못했거나, 들어간 곳($(pwd -P))이 고정할 실제 경로($VP_PREFIX_REAL)와 다릅니다 — 아무것도 바꾸지 않고 멈춥니다." >&2
   cd /; exit 1
 fi
 VP_PREFIX_ID="$(stat -c '%d:%i' -- .)"
@@ -809,9 +813,11 @@ vp_prefix_dir_ok . "$PREFIX" || { cd /; exit 1; }
 VP_PARENT_WHY=""; VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?
 if [[ $VP_E -eq 1 ]]; then
   echo "⚠ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 말고 다른 계정도 바꿀 수 있습니다 — $VP_PARENT_WHY."
-  echo "  그 계정(위 폴더가 sticky 여도 설치 폴더를 가진 서비스 계정)이 설치 폴더 이름을 바꿔치면: 이 설치는 설치 폴더 안에 고정한 자리에서 바꾸므로 바깥에는 작용하지 않지만 멈출 수 있고," \
-       "SELinux 라벨 복원(restorecon)과 서비스 단위가 실행하는 경로는 그 이름을 따릅니다. 위 폴더를 다른 계정이 쓸 수 있으면(sticky 아님) 설치 전에 그 안의 다른 root 폴더를" \
-       "설치 폴더 자리에 옮겨 놓아 그 소유를 서비스 계정에 넘기게 할 수도 있습니다. 위 폴더를 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)으로 두세요(설치는 계속합니다)."
+  echo "  ① 위 폴더를 다른 계정이 쓸 수 있거나(sticky 아님) 준 경로가 다른 계정 폴더 안의 링크를 지나면, 그 계정은 설치가 **시작되기 전에** 설치 폴더 이름 자리에" \
+       "다른 root 폴더(비었거나 app · runtime 을 가진)를 두거나 링크를 다른 곳으로 겨눌 수 있습니다 — 그러면 이 설치가 그 폴더의 runtime 을 지우고 app 을 app.bak.<초> 로 바꾼 뒤" \
+       "새 꾸러미를 놓고 그 폴더 전체의 소유를 서비스 계정에 넘깁니다(설치 폴더 밖 작용)."
+  echo "  ② 설치가 자리를 고정한 뒤의 이름 맞바꿈(위 폴더가 sticky 여도 설치 폴더를 가진 서비스 계정은 할 수 있다)은 바깥에 작용하지 않지만 설치를 멈추게 할 수 있고," \
+       "SELinux 라벨 복원(restorecon)과 서비스 단위가 실행하는 경로는 그 이름을 따릅니다. 위 폴더를 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)으로 두세요(설치는 계속합니다)."
 elif [[ $VP_E -eq 2 ]]; then
   echo "⚠ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 만 바꿀 수 있는지 확인하지 못했습니다(release-verify-lib.sh 없음) — 위 폴더는 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)이어야 합니다(설치는 계속합니다)."
 fi
@@ -855,8 +861,18 @@ if [[ -z "$VP_WORK" ]]; then
   echo "✖ 설치 폴더($PREFIX) 안에 작업 폴더를 만들지 못했습니다 — 아무것도 바꾸지 않고 멈춥니다(읽기 전용 · 공간 부족 확인)." >&2
   cd /; exit 1
 fi
+# vp_work_mode_ok — 작업 폴더(cwd)가 이 프로세스 소유이고 접근 비트가 0700 · setuid 와 sticky 없음인가. dbg5(반증 4회차 M-2): 예전에는 '%u %a' 를 "$EUID 700"
+#   글자로 대조해, 설치 폴더에 setgid 가 있으면(직접 걸었거나 위 폴더에서 물려받음) 새 작업 폴더가 2700 이라 늘 멈추고 '침해 여부' 를 안내했다.
+#   setgid 는 접근 권한이 아니다(0700 이면 그룹도 들어가지 못한다) — 받는다. setuid · sticky 는 폴더에 저절로 붙지 않으므로 붙어 있으면 바뀐 것으로 본다.
+vp_work_mode_ok() {
+  local st m
+  st="$(stat -c '%u %a' -- . 2>/dev/null)" || return 1
+  m="${st##* }"
+  [[ "${st%% *}" == "$EUID" && "$m" =~ ^[0-7]{3,4}$ ]] || return 1
+  (( (8#$m & 8#777) == 8#700 && (8#$m & 8#5000) == 0 ))
+}
 if ! cd -P -- "./$VP_WORK" 2>/dev/null || [[ "$(pwd -P)" != "$VP_PREFIX_REAL/$VP_WORK" ]] \
-   || [[ "$(stat -c '%u %a' -- . 2>/dev/null)" != "$EUID 700" ]] || [[ -n "$(ls -A -- . 2>/dev/null)" ]]; then
+   || ! vp_work_mode_ok || [[ -n "$(ls -A -- . 2>/dev/null)" ]]; then
   echo "✖ 방금 만든 작업 폴더($PREFIX/$VP_WORK)가 그사이 바뀌었습니다(링크 · 다른 소유 · 내용 있음) — 이 설치가 만든 것이 아니라 아무것도 바꾸지 않고 멈춥니다." >&2
   echo "  서비스 계정이 바꿨을 수 있습니다(침해 여부를 확인하세요). $PREFIX/.vp-install.* 를 확인해 치운 뒤 install.sh 를 다시 실행하세요." >&2
   cd /; exit 1

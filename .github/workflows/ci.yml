@@ -70,7 +70,7 @@ jobs:
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/ossec-install-root.tap"
-          sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js test/ossecDbg4I.test.js | tee "$out"
+          sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js test/ossecDbg4I.test.js test/ossecDbg5I.test.js | tee "$out"
           skipped="$(sed -n 's/^# skipped \([0-9][0-9]*\)$/\1/p' "$out" | tail -n 1)"
           if [ -z "$skipped" ]; then echo "::error::건너뛴 시험 수를 읽지 못했습니다(# skipped 줄 없음)"; exit 1; fi
           if [ "$skipped" != 0 ]; then echo "::error::root 로 돌렸는데 건너뛴 시험이 ${skipped}개입니다 — 러너에 daemon 계정 · runuser 가 있는지 확인하세요"; exit 1; fi

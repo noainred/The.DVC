@@ -103,7 +103,7 @@ test('F-1 구한 실제 경로와 들어간 곳이 다르면(readlink 흉내) �
   const shim = 'readlink() { if [[ "${1-}" == -m ]]; then echo "${PREFIX%/*}/elsewhere"; return 0; fi; command readlink "$@"; }';
   const r = run(e, shim);
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /설치 폴더\(.*\)로 들어가지 못했거나 들어간 곳이 다릅니다/);
+  assert.match(r.stderr, /설치 폴더\(.*\)로 들어가지 못했거나, 들어간 곳\(.*\)이 고정할 실제 경로\(.*\)와 다릅니다/);
   assert.doesNotMatch(r.stderr, /작업 폴더/, '작업 폴더 단계까지 가지 않는다');
   assert.deepEqual(snap(e.prefix), before, '설치 폴더는 그대로(작업 폴더 · 백업 없음)');
 });
@@ -120,7 +120,7 @@ test('F-1 $PREFIX 가 링크였다가 실제 경로를 구한 직후 다른 곳�
   const r = run(e, shim);
   assert.ok(fs.existsSync(`${e.log}.swapped`), '맞바꿈이 일어났다');
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /들어간 곳이 다릅니다/);
+  assert.match(r.stderr, /들어간 곳\(.*\)이 고정할 실제 경로\(.*\)와 다릅니다/);
   assert.deepEqual(snap(real), beforeReal, '원래 설치 폴더 그대로');
   assert.deepEqual(snap(other), beforeOther, '바뀐 링크가 가리키는 곳에도 작업 폴더 · 백업을 만들지 않는다');
 });
@@ -211,7 +211,7 @@ test('전제 알림 — 판정 함수가 없으면(release-verify-lib.sh 없는 
 
 test('전제 알림 — install.sh 는 판정 함수를 0) 에서 source 하고, 알림은 설치 폴더를 고정한 뒤 · 교체 전에 · 멈추지 않는다(정적)', () => {
   const src = INSTALL.indexOf('source "$SCRIPT_DIR/release-verify-lib.sh"');
-  const real = INSTALL.indexOf('VP_PREFIX_REAL="$(readlink -m -- "$(dirname -- "$PREFIX")")/${PREFIX##*/}"');
+  const real = INSTALL.indexOf('VP_PREFIX_REAL="${VP_E%/}/${PREFIX##*/}"');
   const chk = INSTALL.indexOf('vp_prefix_parent_ok "$PREFIX" || VP_E=$?');
   const work = INSTALL.indexOf('VP_WORK=""');
   assert.ok(src > 0 && real > src && chk > real && work > chk, `순서 ${src} < ${real} < ${chk} < ${work}`);
@@ -234,7 +234,7 @@ test('F-2 ci.yml — 서버 단위테스트 뒤에 설치 스크립트 시험을
   assert.match(step, /working-directory: server/);
   assert.match(step, /set -o pipefail/, 'tee 로 받아도 시험 실패가 단계 실패가 된다');
   assert.match(step, /sudo env "PATH=\$PATH" node --test --test-reporter=tap --import \.\/test\/_isolateConfig\.js --experimental-sqlite/);
-  for (const f of ['test/ossecDbg1I.test.js', 'test/ossecDbg2I.test.js', 'test/ossecDbg3I.test.js', 'test/ossecDbg4I.test.js']) assert.ok(step.includes(f), f);
+  for (const f of ['test/ossecDbg1I.test.js', 'test/ossecDbg2I.test.js', 'test/ossecDbg3I.test.js', 'test/ossecDbg4I.test.js', 'test/ossecDbg5I.test.js']) assert.ok(step.includes(f), f);
   assert.doesNotMatch(step, /continue-on-error/);
   // 단계의 셸을 그대로 돌린다 — sudo 를 흉내 내 가짜 TAP 출력을 주고 끝 코드를 본다(건너뜀이 조용히 지나가지 않는가)
   const lines = step.split('\n');

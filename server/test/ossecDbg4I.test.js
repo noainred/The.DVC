@@ -156,7 +156,7 @@ test('M-1 — 시작 때(설치 폴더에 들어가기 직전) 이름이 바깥 
   const r = run(e, shim);
   assert.ok(fs.existsSync(`${e.log}.swapped`));
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /들어간 곳이 다릅니다/);
+  assert.match(r.stderr, /들어간 곳\(.*\)이 고정할 실제 경로\(.*\)와 다릅니다/);
   victimSame(e, '시작 때');
   assert.equal(read(path.join(`${e.prefix}.real`, 'runtime/node/bin/node')), 'OLD-NODE');
   assert.ok(before.length > 0);
