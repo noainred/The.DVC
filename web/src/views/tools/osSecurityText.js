@@ -251,6 +251,38 @@ export function headRun(lastRun, running) {
   const tail = planned == null ? '' : ` · 대상 ${withUnit(planned, '대')}`;
   return { label: lastRun.finished ? '마지막 회차' : '마지막 회차 시작(끝 기록 없음)', run: lastRun, tail };
 }
+/** 진행 상태 글의 낱말 — 띠 · 머리 · '지금 점검' 설명 · 409 알림이 같은 말을 쓰게 한 곳에(반증 6회차 W6-3). */
+export const STARTING_TEXT = '회차를 세우는 중입니다';
+export const UNKNOWN_HEAD = '지금 도는 회차(진행 상태를 아직 읽지 못함)';
+export const BUSY_TITLE = '점검이 이미 돌고 있습니다';
+export const DENIED_TAIL = ' · 권한이 없어 더 묻지 않습니다 — 다시 읽기로 다시 물어봅니다';
+/**
+ * 지금 진행 상태 한 벌의 화면 글 — { band(진행 띠), head(머리 회차 글), title('지금 점검' 설명) } | null(돌지 않음).
+ * rv: osSecurityWatch runView · fmt: 시각 표기(화면이 fmtTime — 시험은 바꿔 끼운다). 세우는 중 · 진행 모름 · 도는 중이 세 곳에서 같은 말이다(W6-3:
+ * 띠는 '세우는 중' 인데 머리는 '지금 도는 회차(…)' · 버튼은 '이미 돌고 있습니다' 였다).
+ */
+export function runStateText(rv, fmt) {
+  if (!rv) return null;
+  const srcName = rv.src === 'base' ? '전체 현황' : '진행 조회';
+  // 못 읽는 중 — 보이는 값이 어느 응답의 것인지 · 그 요청을 보낸 시각(반증 4회차 관찰 · V13)
+  const staleTail = (what) => (rv.stale ? ` — 진행 상태를 읽지 못하고 있습니다${rv.at != null ? `(${what} ${fmt(rv.at)}에 보낸 ${srcName}의 값)` : ''}${rv.denied ? DENIED_TAIL : ''}` : '');
+  if (rv.kind === 'run') {
+    const h = headRun(null, rv.run);
+    return {
+      band: `점검 중 · ${triggerText(rv.run.trigger)} · 시작 ${fmt(rv.run.started)}${runCountText(rv.run)}${staleTail('진행 수는')}`,
+      head: `${h.label} ${fmt(rv.run.started)} · ${triggerText(rv.run.trigger)}${h.tail}`,
+      title: BUSY_TITLE,
+    };
+  }
+  if (rv.kind === 'starting') return { band: `점검 중 — ${STARTING_TEXT}${staleTail('세우는 중은')}`, head: STARTING_TEXT, title: `${STARTING_TEXT} — 끝나면 누를 수 있습니다` };
+  const how = rv.denied ? `진행 상태를 읽지 못하고 있습니다${DENIED_TAIL}` : rv.failing ? '진행 상태를 읽지 못하고 있습니다' : '진행 상태를 묻는 중입니다';
+  return { band: `점검 중 — ${how}`, head: UNKNOWN_HEAD, title: `${BUSY_TITLE}(진행 상태를 아직 읽지 못함)` };
+}
+/** 409 busy 알림 — runId 가 null 이면 서버가 회차를 세우는 중(runner.js startRun)이라 띠 · 머리와 같은 말로(W6-3). 그 밖은 null(서버 글을 쓴다). */
+export function busyText(data) {
+  if (!data || typeof data !== 'object' || data.error !== 'busy' || !Object.prototype.hasOwnProperty.call(data, 'runId') || data.runId !== null) return null;
+  return `이미 ${STARTING_TEXT} — 지금 점검을 보내지 않았습니다`;
+}
 /** 보안 서비스를 누가 띄우나(서버 ossec/supervisor.js 의 mode) → 화면 글. */
 export function supervisorText(sup) {
   if (!sup || !sup.mode) return '—';

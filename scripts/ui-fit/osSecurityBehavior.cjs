@@ -175,7 +175,7 @@ const tab = async (page, label) => { await page.locator('.oss-tab', { hasText: l
 const head = (page, label) => page.locator('.oss-head button', { hasText: label }).first();
 const pane = (page) => page.locator('.oss-pane:not([hidden])').first();
 
-async function open(browser, api, { clock = true } = {}) {
+async function open(browser, api, { clock = true, headWait = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const errors = [];
@@ -193,7 +193,7 @@ async function open(browser, api, { clock = true } = {}) {
       return st.call(this, g, delay, ...rest);
     };
     // 같은 경로로 **동시에 가는** 요청 수의 최댓값도 센다(앞 응답이 오기 전에 다음을 보내는지 — W4-7: 지연값만 보면 겹침이 안 보였다)
-    const f = window.fetch; window.__ossSent = []; window.__ossActive = {}; window.__ossMaxActive = {};
+    const f = window.fetch; window.__ossSent = []; window.__ossActive = {}; window.__ossMaxActive = {}; window.__ossAborted = {};
     window.fetch = function (input, init) {
       let p = null;
       try { const u = new URL(typeof input === 'string' ? input : input.url, location.href); if (u.pathname.startsWith('/api/tools/os-security')) { p = u.pathname.slice('/api/tools/os-security'.length) || '/'; window.__ossSent.push({ p, t: Date.now(), timer: cur }); } } catch { /* 기록만 */ }
@@ -201,18 +201,20 @@ async function open(browser, api, { clock = true } = {}) {
       window.__ossActive[p] = (window.__ossActive[p] || 0) + 1;
       window.__ossMaxActive[p] = Math.max(window.__ossMaxActive[p] || 0, window.__ossActive[p]);
       const done = () => { window.__ossActive[p] -= 1; };
-      return f.call(this, input, init).then((r) => { done(); return r; }, (e) => { done(); throw e; });
+      // 화면이 끊은 요청(AbortError)도 센다 — 대체된 요청을 실제로 끊는지(I1)
+      return f.call(this, input, init).then((r) => { done(); return r; }, (e) => { done(); if (e && e.name === 'AbortError') window.__ossAborted[p] = (window.__ossAborted[p] || 0) + 1; throw e; });
     };
   });
   await api.install(page);
   await page.goto(`${BASE}/#/tools/os-security`);
+  if (!headWait) return { ctx, page, errors };   // 전체 현황을 붙든 시험(W6-2) — 머리는 시험이 답한 뒤에 뜬다
   try { await page.locator('.oss-head').first().waitFor({ state: 'visible', timeout: 60_000 }); } catch { throw new Fail('화면 머리(.oss-head)가 60초 안에 뜨지 않았습니다'); }   // 빈 설정 폴더로 갓 띄운 목 서버는 데모 자료를 채우느라 느리다(반증 2회차 실측)
   return { ctx, page, errors };
 }
 
 // ── 시험 ─────────────────────────────────────────────────────────────────────────────────────────────────
 const TESTS = [];
-const test = (name, fn, setup = null) => TESTS.push({ name, fn, setup });
+const test = (name, fn, setup = null, opts = {}) => TESTS.push({ name, fn, setup, opts });
 
 test('처음 · 다시 읽기 — 진행 상태를 묻는다(K28 · K29)', async ({ page, api }) => {
   await api.waitCount('GET /service', 1);
@@ -222,7 +224,7 @@ test('처음 · 다시 읽기 — 진행 상태를 묻는다(K28 · K29)', async
   await api.waitCount('GET /service', 2);
 });
 
-const live = { running: null, mark: null, r6: false, svcHold: null };
+const live = { running: null, mark: null, r6: false, svcHold: null, baseHold: null };
 test('도는 회차 — 띠 · 지금 점검 잠금 · 3초 폴링 · 끝나면 다시 읽기(K7 · K31 · R1)', async ({ page, api }) => {
   await waitVisible(page, '.oss-run', undefined, '도는 회차인데 진행 띠가 없습니다');
   await waitDisabled(page, ['.oss-head button', '지금 점검'], true, "도는 중인데 '지금 점검' 이 열려 있습니다(K7)");
@@ -757,6 +759,80 @@ test('W5-1 — 409 busy 의 runId 가 null(서버가 회차를 세우는 중)이
   await waitVisible(page, '.oss-run', { hasText: '9 / 100대' }, '세운 뒤 도는 회차의 값이 띠에 없습니다(W5-1)');
 });
 
+test('W6-1 — 세우는 중을 본 뒤 /service 를 못 읽으면 더 새 전체 현황(도는 중)이 띠를 정하고 못 읽음을 알린다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  let phase = 'starting';
+  api.handlers['POST /run'] = () => ({ status: 409, body: { ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: null } });
+  api.handlers['GET /service'] = () => (phase === 'starting' ? { status: 200, body: { ...svcBody(null, null), runner: { running: null, last: null, starting: true } } } : { status: 500, body: { ok: false } });
+  api.handlers['GET /'] = () => ({ status: 200, body: base({ running: runOf('r5', 34), mark: 181 }) });
+  await head(page, '지금 점검').click();
+  await waitVisible(page, '.oss-run', { hasText: '점검 중 — 회차를 세우는 중입니다' }, "runId null 인 409 뒤 '세우는 중' 띠가 없습니다");
+  phase = 'fail';
+  const g = api.count('GET /');
+  await fireNext(page, api, 'GET /service', '/service');      // 실패 1
+  await fireNext(page, api, 'GET /service', '/service');      // 실패 2 — 못 읽음 문턱 · 전체 현황을 스스로 읽는다
+  await api.waitCount('GET /', g + 1); await waitMark(page, 181);
+  await waitVisible(page, '.oss-run', { hasText: '34 / 100대' }, "세우는 중을 본 뒤 /service 를 못 읽는데 더 새 전체 현황의 진행 수가 띠에 없습니다(W6-1 — '세우는 중' 에 머묾)");
+  const t = await el(page, '.oss-run').innerText();
+  check1(t.includes('진행 상태를 읽지 못하고 있습니다') && !t.includes('세우는 중'), `띠에 못 읽음 글이 없거나 '세우는 중' 이 남았습니다('${t}' — W6-1)`);
+});
+
+test('W6-2 — 들어올 때 /service 403 이 전체 현황보다 먼저 닿아도 요청은 한 건씩 · 띠는 처음부터 권한 안내', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await live.baseHold.arrived;
+  // /service 403 응답이 화면에 반영될 때까지(그 fetch 가 끝나고 메시지 차례를 흘림) — 그 뒤에 전체 현황을 답한다
+  try { await page.waitForFunction(() => (window.__ossActive || {})['/service'] === 0, null, { timeout: WAIT_MS }); } catch { throw new Fail('/service 403 응답이 화면에 닿지 않았습니다'); }
+  await settle(page);
+  live.baseHold.reply(200, base({ running: runOf('r1', 3), mark: 191 }));
+  await waitMark(page, 191);
+  await waitVisible(page, '.oss-run', undefined, '도는 회차(전체 현황)인데 띠가 없습니다');
+  const t = await el(page, '.oss-run').innerText();
+  check1(t.includes('권한이 없어 더 묻지 않습니다'), `403 을 먼저 받았는데 처음 띠에 권한 안내가 없습니다('${t}' — W6-2)`);
+  await page.clock.runFor(10_000); await settle(page, 8);
+  check1(api.count('GET /service') === 1 && api.count('GET /') === 1, `403 이 먼저 닿은 뒤 요청이 더 갔습니다(진행 ${api.count('GET /service')} · 전체 현황 ${api.count('GET /')} — 각 1이어야 · W6-2)`);
+}, (api) => { live.baseHold = api.hold('GET /'); api.handlers['GET /service'] = () => ({ status: 403, body: { ok: false, error: 'forbidden' } }); }, { headWait: false });
+
+test('W6-3 — 세우는 중일 때 띠 · 머리 · 지금 점검 설명 · 알림이 같은 말(회차를 세우는 중)', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  api.handlers['POST /run'] = () => ({ status: 409, body: { ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: null } });
+  api.handlers['GET /service'] = () => ({ status: 200, body: { ...svcBody(null, null), runner: { running: null, last: null, starting: true } } });
+  await head(page, '지금 점검').click();
+  await waitVisible(page, '.oss-run', { hasText: '회차를 세우는 중' }, '세우는 중 띠가 없습니다');
+  await settle(page);
+  const got = await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('.oss-head button')].find((b) => b.textContent.trim() === '지금 점검');
+    return { band: document.querySelector('.oss-run')?.innerText || '', head: document.querySelector('.oss-head .oss-actions .oss-dim')?.innerText || '', title: btn?.title || '', msg: document.querySelector('.oss > .oss-msg')?.innerText || '' };
+  });
+  const bad = Object.entries(got).filter(([, v]) => !v.includes('회차를 세우는 중')).map(([k, v]) => `${k}='${v}'`);
+  check1(!bad.length, `세우는 중을 곳마다 다르게 말합니다(${bad.join(' · ')} — W6-3)`);
+  check1(!/지금 도는 회차|이미 돌고 있습니다/.test(got.head + got.title + got.msg), `세우는 중인데 '도는 회차' · '이미 돌고 있습니다' 가 보입니다(${JSON.stringify(got)})`);
+});
+
+test('I1 — 가던 요청을 새 요청이 대체하면 앞 요청을 끊는다(같은 경로는 동시에 하나) · 끊긴 응답은 버린다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await api.waitCount('GET /', 1); await settle(page);
+  const h1 = api.hold('GET /service'); const b1 = api.hold('GET /');
+  await head(page, '다시 읽기').click(); await h1.arrived; await b1.arrived;
+  await head(page, '다시 읽기').click();                      // 둘 다 다시 — 가던 둘은 대체된다
+  await api.waitCount('GET /', 3); await api.waitCount('GET /service', 3); await settle(page);
+  const ab = await page.evaluate(() => window.__ossAborted || {});
+  check1(ab['/service'] === 1 && ab['/'] === 1, `대체된 요청을 끊지 않았습니다(끊음 ${JSON.stringify(ab)} — 각 1이어야 · I1)`);
+  h1.reply(200, svcBody(runOf('x1', 1), null)); b1.reply(200, base({ running: runOf('x1', 1), mark: 201 }));   // 끊긴 요청의 응답(도는 중)이 늦게 와도
+  await settle(page, 8);
+  check1(!(await visible(page, '.oss-run')), '끊긴 옛 응답(도는 중)이 띠를 띄웠습니다(I2)');
+  check1(!(await visible(page, '.oss-title p', { hasText: '높음 항목 201개' })), '끊긴 옛 전체 현황이 화면에 반영됐습니다(I2)');
+});
+
+test('I2 — 아무것도 바꾸지 않는 사건(지금 점검 503 · 시작 막힘)은 요청을 보내지 않는다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await api.waitCount('GET /', 1); await settle(page);
+  const h1 = api.hold('GET /service'); const b1 = api.hold('GET /');
+  await head(page, '다시 읽기').click(); await h1.arrived; await b1.arrived;   // 다시 읽기의 두 요청이 가는 중
+  api.handlers['POST /run'] = () => ({ status: 503, body: { ok: false, error: 'registry-unreadable', message: '점검을 시작하지 않았습니다 — vCenter 등록부를 읽지 못했습니다' } });
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 1);
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '점검을 시작하지 않았습니다' });
+  await settle(page, 8);
+  check1(api.count('GET /') === 2 && api.count('GET /service') === 2, `상태를 바꾸지 않는 503 뒤에 요청이 더 갔습니다(전체 현황 ${api.count('GET /')} · 진행 ${api.count('GET /service')} — 각 2여야)`);
+  h1.reply(200, svcBody(null, null)); b1.reply(200, base({ mark: 202 })); await waitMark(page, 202);
+});
+
 test('W5-2 — 지켜보기 전에 보낸 전체 현황이 가는 중이어도 못 읽음 문턱의 자동 다시 읽기는 간다', async ({ page, api }) => {
   await api.waitCount('GET /service', 1); await settle(page);
   api.handlers['GET /service'] = () => ({ status: 500, body: { ok: false } });
@@ -862,7 +938,7 @@ test('R17 — 403 뒤 /service 가 살아나면 못 읽음으로 보지 않는�
     const s = Date.now();
     try {
       if (t.setup) t.setup(api);
-      ({ ctx, page, errors } = await open(browser, api));
+      ({ ctx, page, errors } = await open(browser, api, t.opts));
       await t.fn({ page, api });
       await settle(page);
       if (errors.length) throw new Fail(`화면 오류 ${errors.length}건 — ${errors[0]}`);
