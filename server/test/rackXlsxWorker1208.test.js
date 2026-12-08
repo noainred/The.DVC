@@ -153,7 +153,8 @@ test('⑤ 배선 — 라우트는 renderRoomXlsx(+끊김 신호)만 · 워커 �
   assert.match(route, /buf = await renderRoomXlsx\(v, \{ signal: ac\.signal \}\);/);
   assert.doesNotMatch(route, /await buildRoomXlsx\(/);
   assert.doesNotMatch(route, /writeBuffer\(/);
-  assert.match(route, /res\.on\?\.\('close', \(\) => \{ if \(!res\.writableEnded\) ac\.abort\(\); \}\);/);
+  assert.equal((route.match(/abortWhenClientGone\(req, res, ac\);/g) || []).length, 2, '엑셀 · 판 상세 두 곳 — 끊김 감지는 공용 도우미로(31회차 R31S-1 · res close 만 듣는 줄은 없다)');
+  assert.doesNotMatch(route, /res\.on\?\.\('close'/);
   const w = strip(fs.readFileSync(path.resolve(HERE, '../src/rack/roomXlsxWorker.js'), 'utf8'));
   assert.match(w, /serveXlsxWorker\(parentPort, buildRoomXlsxPayload\)/);
   const mod = strip(fs.readFileSync(path.resolve(HERE, '../src/rack/roomXlsx.js'), 'utf8'));

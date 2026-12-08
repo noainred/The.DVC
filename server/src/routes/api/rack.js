@@ -36,6 +36,7 @@ import { projectSite, projectRoom, projectType, projectRack, projectPlace, proje
 import * as R from '../../rack/db.js';
 import { VERSION_KEEP } from '../../rack/versions.js';
 import { acquireExport } from '../../util/exportBusy.js';
+import { abortWhenClientGone } from '../../util/clientGone.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
@@ -1015,7 +1016,7 @@ export function registerRack(api) {
       if (!corpId || !canRead(acc, corpId) || !/^\d{1,12}$/.test(String(req.params.vid))) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
       // 27회차 R27L-1: 판 상세 계산은 한 번에 하나씩 줄을 선다 — 받을 사람이 떠나면(화면이 다른 판을 눌러 앞 요청을 끊음) 줄에서 빠진다(그 계산을 기다리는 요청이 없으면 시작하지 않는다).
       //   28회차: 이미 시작한 계산은 끝까지 돌아 캐시에 든다 — 시한으로 끊긴 뒤 다시 보낸 요청이 처음부터 하지 않는다(R28L-2).
-      res.on?.('close', () => { if (!res.writableEnded) ac.abort(); });   // ?. — 라우트를 직접 부르는 시험의 가짜 응답에는 on 이 없다
+      abortWhenClientGone(req, res, ac);   // 31회차 R31S-1: res 'close' 만으로는 파이프라인에 줄 선 요청의 끊김을 놓친다 — req 'close' · 이미 끊긴 소켓도
       const { mask, d } = await stableRead(req, async (v) => {
         const mask = await v.forCorp(corpId);
         // 되돌리기 미리 보기(restore)는 관리자 판본에만 싣는다 — 비관리자 요청은 계산도 하지 않는다(26회차 R26L-2 — 버릴 차이를 계산했다)
@@ -1060,10 +1061,10 @@ export function registerRack(api) {
       if (!lock.ok) return res.status(lock.status).json(lock.body);
       // 26회차 R26L-1: 받을 사람이 떠나면(연결 끊김) 워커를 끝내고 잠금을 푼다(ipamExport.js 와 같은 꼴) — 끊긴 요청에는 응답하지 않는다.
       const ac = new AbortController();
-      res.on?.('close', () => { if (!res.writableEnded) ac.abort(); });   // ?. — 라우트를 직접 부르는 시험의 가짜 응답에는 on 이 없다(express 응답에는 늘 있다)
+      abortWhenClientGone(req, res, ac);   // 31회차 R31S-1: 파이프라인에 줄 선 요청은 끊겨도 res 'close' 가 오지 않아 받을 사람 없는 파일을 끝까지 만들며 잠금을 쥐고 감사를 남겼다
       let v; let buf; let making = false;
       try {
-        v = await roomView(req, req.params.id);   // 데모 표시 포함(19회차 W19-1 — 화면과 같은 표시 · roomView 가 한 시점 안에서 붙인다)
+        if (!ac.signal.aborted) v = await roomView(req, req.params.id);   // 데모 표시 포함(19회차 W19-1 — 화면과 같은 표시 · roomView 가 한 시점 안에서 붙인다) · 이미 떠났으면 읽지 않는다
         if (v && !ac.signal.aborted) { making = true; buf = await renderRoomXlsx(v, { signal: ac.signal }); }
       } catch (e) {
         if (e?.code === 'aborted' || ac.signal.aborted) return undefined;   // 응답할 곳이 없다
