@@ -22,7 +22,7 @@ const dayOf = (t) => dayIndex(t);
 const dayStartOf = (d) => dayStartMs(d);
 /**
  * 날 칸이 day 인 줄의 끝난 시각이 있을 수 있는 범위 [시작, 끝) — 그 줄을 쓴 판의 시간대 설정과 무관하다(반증 23회차).
- *   날 칸은 dayIndex(끝난 시각, 그때의 오프셋)이고(첫 판 v3.58 부터 3.86 · 지금 판까지 같은 코어) 오프셋은 ±DAY_OFFSET_MAX_MIN 안이라
+ *   날 칸은 dayIndex(끝난 시각, 그때의 오프셋)이고(원장 첫 릴리스 v3.59 부터 3.86 · 지금 판까지 같은 코어 — 반증 24회차 정정: 앞서 'v3.58' 로 적었다) 오프셋은 ±DAY_OFFSET_MAX_MIN 안이라
  *   [day × 하루 − 14시간, (day + 1) × 하루 + 14시간) 밖의 줄은 그 날일 수 없다(52시간). '지금 설정의 앞뒤 하루' 는 설정 차이가 24시간을 넘으면(+14 ↔ −11 등) 빠뜨린다.
  */
 export function dayRowSpan(day) {
@@ -168,13 +168,19 @@ function oldTraceOnDay(st, memo, product, vc, day, olds, { targets = true } = {}
   return t != null && olds.some((k) => t.has(k));
 }
 /** 옛 줄이 없던 옛 키를 기억한다(연결마다) — 상한을 넘으면 통째로 비운다(다시 찾을 뿐 · 판정은 같다).
- *   찾은 키는 기억하지 않는다 — 그 기록이 되돌려지면(트랜잭션 실패) 섞인 날 표시도 되돌려지므로 다음 기록이 다시 찾아 적어야 한다(시험 R22 ④″). */
-export const LEGACY_MISS_MAX = 50_000;
+ *   찾은 키는 기억하지 않는다 — 그 기록이 되돌려지면(트랜잭션 실패) 섞인 날 표시도 되돌려지므로 다음 기록이 다시 찾아 적어야 한다(시험 R22 ④″).
+ *   상한: 쓰는 양은 옛 키가 있는 VM 수 × 그날 · 늦은 실행 날(지금 VM 약 5,850 · 30 vCenter 확장 약 7천 → 1~2일치 7천~1.4만 — 추정) — 그 위로 두되
+ *   키가 두 바이트 글자여도 10MB 안팎에서 멈추게 3만(실측 3만 키 · 128자: 영문 4.8MB · 한글 섞임 8.5MB).
+ *   키는 **복사본**으로 기억한다(ownCopy) — 관측의 옛 키는 원래 VM id 에서 자른 글자라 V8 이 원래 글자 전체를 쥔 채 남긴다
+ *   (반증 24회차 O2 · 실측 3만 키: 복사본이면 원래 id 512 · 4,096자 모두 4.8MB — 그대로 쥐던 23회차 판은 5만 키 · 4,096자에서 199.6MB). */
+export const LEGACY_MISS_MAX = 30_000;
+/** 같은 글자의 새 사본(원본 글자를 쥐지 않는다) — utf16le 왕복은 짝 없는 대리 글자까지 그대로 둔다(utf8 왕복은 바꾼다). */
+const ownCopy = (s) => Buffer.from(s, 'utf16le').toString('utf16le');
 function rememberMiss(lm, mk, k) {
   if (lm.n >= LEGACY_MISS_MAX) { lm.byDay.clear(); lm.n = 0; }
   let set = lm.byDay.get(mk);
   if (!set) { set = new Set(); lm.byDay.set(mk, set); }
-  if (!set.has(k)) { set.add(k); lm.n += 1; }
+  if (!set.has(k)) { set.add(ownCopy(k)); lm.n += 1; }
 }
 /** 이 원장에 옛 줄이 들어왔다(옛 기록 가르기 — 데모 원장) — 기억한 '옛 줄 없음' 을 버린다. 문장을 아직 준비하지 않은 연결이면 기억도 없다. */
 function forgetLegacyMiss(db) {

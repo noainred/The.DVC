@@ -16,6 +16,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import vm from 'node:vm';
+import v8 from 'node:v8';
 import express from 'express';
 
 const CFG = process.env.CONFIG_DIR;
@@ -37,6 +39,8 @@ const pdb = await import('../src/periodic/db.js');
 const rs = await import('../src/runtime-settings.js');
 const { setPeriodicProvider } = await import('../src/periodic/providers.js');
 const { dayIndex, dayStartMs } = await import('../src/util/dayKey.js');
+const { yieldTurn } = await import('../src/util/timeSlice.js');
+v8.setFlagsFromString('--expose_gc');   // R22 — 기억이 원래 글자를 쥐지 않는지 힙으로 본다(vm.runInNewContext('gc'))
 
 const H = 3_600_000;
 const DAY = 86_400_000;
@@ -1799,6 +1803,37 @@ test('R22 반증 22 · 23회차 — 옛 키 찾기는 지울 수 없는 기본 �
   insOldRow('bareos', 'r22-n', d4 + 1, 3);
   const m4e = await S.recordCapture({ obs: [], seen: [{ ...sv('r22-n', d4 + 1, olds4), dataAt: dayStartMs(d4 + 1) + 9 * H }], now: dayStartMs(d4 + 1) + 9 * H });
   assert.deepEqual([m4e.ok, m4e.legacy, lossy('bareos', 'r22-n', d4 + 1), reads.keys], [true, { skipped: 0, mixedDays: 1 }, 1, 1 + 4], JSON.stringify(m4e));
+  // 관측 범위 경로만 도는 법인(새 실행 없음 — 평상시)도 스스로 기억한다(반증 24회차 T1: 위 단계는 넣기 경로가 먼저 기억해 둔 키라 관측 범위 경로의 기억을 보지 못했다)
+  const seenTwice = async (vc, dd, n) => {
+    const ks = Array.from({ length: n }, (_, i) => `${vc}:old-${i}`);
+    resetReads();
+    const a = await S.recordCapture({ obs: [], seen: [{ ...sv(vc, dd, ks), dataAt: dayStartMs(dd) + 9 * H }], now: dayStartMs(dd) + 9 * H });
+    const first = reads.keys; resetReads();
+    const b = await S.recordCapture({ obs: [], seen: [{ ...sv(vc, dd, ks), dataAt: dayStartMs(dd) + 10 * H }], now: dayStartMs(dd) + 10 * H });
+    return [a.ok, first, b.ok, reads.keys];
+  };
+  assert.deepEqual(await seenTwice('r22-so', d4, 5), [true, 5, true, 0], '관측 범위 경로의 첫 관측은 옛 키마다 한 번 · 다음 관측은 0');
+
+  // 기억하는 키는 복사본이다(반증 24회차 O2) — 관측의 옛 키는 원래 VM id 에서 자른 글자라 그대로 쥐면 원래 글자 전체가 남는다(1MB 원본 80개 → 80MB)
+  {
+    const gc = vm.runInNewContext('gc');
+    const feed = async () => {
+      const ks = Array.from({ length: 80 }, (_, i) => (`r22-mem:${i}:` + 'v'.repeat(1_000_000)).slice(0, 128));
+      return S.recordCapture({ obs: [], seen: [{ ...sv('r22-mem', d4, ks), dataAt: dayStartMs(d4) + 9 * H }], now: dayStartMs(d4) + 9 * H });
+    };
+    gc(); const h0 = process.memoryUsage().heapUsed;
+    const r = await feed();
+    keyArgs.length = 0; gc(); gc();
+    const grew = process.memoryUsage().heapUsed - h0;
+    assert.ok(r.ok && grew < 20e6, `기억이 원래 글자를 쥐지 않는다(힙 ${Math.round(grew / 1e6)}MB 늘어남)`);
+    // 복사는 글자를 바꾸지 않는다 — 외톨이 대리 글자도 그대로(변이 Y29: utf8 왕복은 U+FFFD 로 바꿔 기억이 그 키에 맞지 않고 기록마다 다시 찾는다)
+    const loneKeys = ['r22-sur:old-\ud800', 'r22-sur:old-\udfff-x'];
+    const loneSeen = (h) => S.recordCapture({ obs: [], seen: [{ ...sv('r22-sur', d4, loneKeys), dataAt: dayStartMs(d4) + h * H }], now: dayStartMs(d4) + h * H });
+    resetReads(); const l1 = await loneSeen(9); const lFirst = reads.keys;
+    resetReads(); const l2 = await loneSeen(10);
+    assert.deepEqual([l1.ok, lFirst, l2.ok, reads.keys], [true, 2, true, 0], '외톨이 대리 글자 키도 기억에 맞는다');
+  }
+
   // ④″ 찾은 키는 기억하지 않는다 — 찾은 기록이 되돌려지면(뒤 줄이 넣기에 실패 — 묶을 수 없는 값 · OR IGNORE 가 건너뛰는 빈 칸 위반이 아니라 던진다) 섞인 날 표시도 되돌려지므로 다음 기록이 다시 찾아 적는다
   const d4f = D + 11;
   insOldRow('bareos', 'r22-rb', d4f);
@@ -1814,6 +1849,10 @@ test('R22 반증 22 · 23회차 — 옛 키 찾기는 지울 수 없는 기본 �
   resetReads();
   const mb2 = await S.recordCapture({ obs: [], seen: [{ ...sv('r22-big', d4f, bigOlds), dataAt: dayStartMs(d4f) + 10 * H }], now: dayStartMs(d4f) + 10 * H });
   assert.ok(mb2.ok && reads.keys > 0, `상한을 넘긴 기억은 비워져 다시 찾는다(${reads.keys})`);
+  // 비운 뒤에도 기억은 다시 돈다(반증 24회차 T2 — 비울 때 수를 0 으로 되돌리지 않으면 그 뒤 키마다 비워 재기동 전까지 기억이 꺼진다)
+  assert.deepEqual(await seenTwice('r22-so2', d4f, 5), [true, 5, true, 0], '상한을 넘겨 비운 뒤에도 다음 관측은 0');
+  // 상한의 아래 끝(반증 24회차 T4): 옛 키가 있는 VM 수(지금 약 5,850 · 확장 약 7천) × 그날 · 늦은 실행 날(1~2일) 아래면 평상시에도 비우고 다시 찾는다
+  assert.ok(S.LEGACY_MISS_MAX >= 15_000, `상한 ${S.LEGACY_MISS_MAX}`);
   // 예외: 옛 기록 가르기가 데모 원장에 옛 줄을 옮겨 넣으면 그 원장의 기억을 지운다 — 지우지 않으면 옮겨 온 옛 줄의 날을 섞인 날로 적지 못한다
   const dx = D + 12; const vx = 'r22-demo';
   const mx1 = await S.recordCapture({ obs: [one('bareos', vx, dx)], seen: [], now: dayStartMs(dx) + 8 * H, demo: true });
@@ -1825,6 +1864,26 @@ test('R22 반증 22 · 23회차 — 옛 키 찾기는 지울 수 없는 기본 �
   const mx2 = await S.recordCapture({ obs: [{ ...one('bareos', vx, dx), endedAt: dayStartMs(dx) + 5 * H, runId: 'r22-demo-2' }], seen: [], now: dayStartMs(dx) + 10 * H, demo: true });
   const dLossy = (await conn(true)).prepare('SELECT lossy FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?').get('bareos', vx, dx)?.lossy ?? null;
   assert.deepEqual([mx2.ok, mx2.inserted, mx2.legacy, dLossy], [true, 1, { skipped: 0, mixedDays: 1 }, 1], JSON.stringify(mx2));
+  // 가르기는 조각마다 지운다(반증 24회차 T3) — 가르기가 다음 조각 앞에서 양보하는 동안 돈 데모 기록도 옮겨 온 옛 줄을 본다(끝에서 한 번만 지우면 그 기록이 놓친다)
+  {
+    const vy = 'r22-demo2';
+    const my1 = await S.recordCapture({ obs: [one('bareos', vy, dx)], seen: [], now: dayStartMs(dx) + 8 * H, demo: true });
+    assert.deepEqual([my1.ok, my1.legacy ?? null], [true, null], JSON.stringify(my1));
+    insOldRow('bareos', vy, dx);
+    origPrepare('DELETE FROM pr_bk_meta WHERE k = ?').run(S.LEGACY_SPLIT_KEY);
+    const dconn = await conn(true);
+    const moved = () => dconn.prepare('SELECT 1 AS x FROM pr_bk_obs WHERE product = ? AND vm = ? AND kv IS NULL').get('bareos', `${vy}:old-1`) != null;
+    let splitDone = false;
+    const spP = S.splitLegacyDemo({ isDemoVc: (vc) => vc === vy, now: dayStartMs(dx) + 9 * H }).then((r) => { splitDone = true; return r; });
+    let mid = null; let midWhileSplitting = null;
+    for (let i = 0; i < 400 && !splitDone && !mid; i++) {
+      await yieldTurn();
+      if (moved()) { midWhileSplitting = !splitDone; mid = await S.recordCapture({ obs: [{ ...one('bareos', vy, dx), endedAt: dayStartMs(dx) + 5 * H, runId: 'r22-demo2-2' }], seen: [], now: dayStartMs(dx) + 10 * H, demo: true }); }
+    }
+    const sp2 = await spP;
+    assert.deepEqual([sp2.ok, sp2.moved >= 1, midWhileSplitting], [true, true, true], JSON.stringify(sp2));
+    assert.deepEqual([mid?.ok, mid?.legacy], [true, { skipped: 0, mixedDays: 1 }], JSON.stringify(mid));
+  }
 
   // ⑤ P22-1 — 문장을 준비해 둔 뒤 색인이 없어져도(손으로 지움) 기록이 돈다: 보통 법인 줄이 함께 되돌려지지 않고 섞인 날 판정도 같다(날 색인으로 느려질 뿐)
   const d5 = D + 19;
