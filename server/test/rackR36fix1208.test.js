@@ -74,9 +74,11 @@ test('R36S-1 ② 전산실 지우기도 같다 · 이름 바꾸기는 저장한 
   const rn = await op({ op: 'room.rename', id: r2, name: '  3층  ' });
   assert.equal(rn.statusCode, 200, JSON.stringify(rn.body));
   assert.equal(last('rack.room.rename').e.detail, '3층');
-  const sr = await op({ op: 'site.rename', id: site, name: 'Room DC 2' });
-  assert.equal(sr.statusCode, 200);
-  assert.equal(last('rack.site.rename').e.detail, 'Room DC 2');
+  // 37회차 R37W-1(시험 공백 — W 변이 P6 '`String(b.name)` 원문' 이 살아남음): 데이터센터 이름 바꾸기도 정리가 필요한 이름으로 보내 '저장한 새 이름' 을 고정한다
+  const sr = await op({ op: 'site.rename', id: site, name: '  Ｒｏｏｍ DC 2  ' });
+  assert.equal(sr.statusCode, 200, JSON.stringify(sr.body));
+  assert.equal(last('rack.site.rename').e.detail, 'Room DC 2', '정리 전 원문이 아니라 저장한 이름');
+  assert.ok((await call('GET /tools/rack', { user: ADMIN })).body.sites.some((x) => x.id === site && x.name === 'Room DC 2'), '저장한 이름과 감사가 같다');
   const n0 = last('rack.room.rename').n;
   assert.equal((await op({ op: 'room.rename', id: r2, name: '3층' })).body.unchanged, true);
   assert.equal(last('rack.room.rename').n, n0, '바뀐 것이 없는 저장은 감사 없음');
