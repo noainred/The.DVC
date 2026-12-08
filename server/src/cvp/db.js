@@ -1758,24 +1758,55 @@ export async function fdbByMacs(macs = [], { limit = 2000 } = {}) {
 /**
  * v3.87(통신 경로 점검 법인 현황): 포트 몇 개에서 배운 MAC — 포트마다 한 문장(기본키 앞 (agent, cvp_id, device_key) 범위 + port 거르기).
  *   채널에서 배운 MAC 은 채널 이름으로 저장되므로 호출자가 멤버 포트의 채널 이름도 같이 묻는다. 포트당 상한 perPort(넘으면 truncated).
- * @param {Array<{agent:string,cvpId:string,key:string,port:string}>} list  상한 maxPorts(기본 · 최대 FDB_PORTS_MAX — 넘은 수는 skipped)
- * @returns {Promise<{ map: Map<string, {macs:string[], truncated:boolean}>, skipped?:number, unavailable?:true }>}  키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
+ *   **장비의 MAC 표 상태를 같이 본다**(l2_meta — v3.87 반증 R5-2 · R5-3: 빈 목록 하나로 세 가지가 섞였다):
+ *     state 'never' = 그 장비의 MAC 표를 읽은 적이 없다 · 'over' = 수집 때 MAC 이 상한을 넘어 그 포트의 행을 버렸다(스위치 사이 트렁크로 봄 — parse.js portsOverCap · overMacs 에 수)
+ *     · 'ok' = 읽은 표(빈 목록이면 정말 배운 MAC 없음). failing = 마지막 읽기가 실패해 직전 표다 · devTruncated = 장비 MAC 표가 수집 상한에서 잘렸다(일부 MAC 이 빠졌을 수 있다).
+ *   포트 이름은 대소문자만 무시하고 맞춘다(같은 장비가 쓴 표기).
+ * @param {Array<{agent:string,cvpId:string,key:string,port:string}>} list  상한 maxPorts(기본 · 최대 FDB_PORTS_MAX — 넘은 수는 skipped · 그 포트는 map 에 없다)
+ * @returns {Promise<{ map: Map<string, {state:'ok'|'never'|'over', macs:string[], truncated:boolean, overMacs?:number|null, failing?:true}>, skipped?:number, unavailable?:true }>}  키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
  */
 export const FDB_PORTS_MAX = 800;
 export async function fdbByPorts(list = [], { perPort = 2000, stop = null, maxPorts = FDB_PORTS_MAX } = {}) {
   const db = await open();
   if (!db) return { map: new Map(), unavailable: true };
-  const q = db.conn.prepare('SELECT DISTINCT mac FROM l2_fdb WHERE agent=? AND cvp_id=? AND device_key=? AND port=? LIMIT ?');
+  // 장비마다 표를 한 번 읽어 포트별로 나눈다(l2_fdb 에 port 색인이 없다 — 포트마다 같은 장비 표를 다시 훑지 않게 · 점검 P3). 장비 표는 수집 상한 L2_FDB_MAX 안.
+  const qd = db.conn.prepare('SELECT mac, port FROM l2_fdb WHERE agent=? AND cvp_id=? AND device_key=? LIMIT ?');
+  const qm = db.conn.prepare('SELECT fdb_at, fdb_fail_at, fdb_over_json, fdb_truncated FROM l2_meta WHERE agent=? AND cvp_id=? AND device_key=?');
+  const tables = new Map();
+  const tableOf = (a, c, k) => {
+    const dk = `${a}\u0000${c}\u0000${k}`;
+    if (tables.has(dk)) return tables.get(dk);
+    const byPort = new Map();
+    for (const r of qd.all(a, c, k, L2_FDB_MAX + 1)) { const pl = String(r.port).toLowerCase(); if (!byPort.has(pl)) byPort.set(pl, new Set()); byPort.get(pl).add(r.mac); }
+    tables.set(dk, byPort);
+    return byPort;
+  };
+  const metas = new Map();
+  const metaOf = (a, c, k) => {
+    const dk = `${a}\u0000${c}\u0000${k}`;
+    if (metas.has(dk)) return metas.get(dk);
+    const m = qm.get(a, c, k);
+    let over = new Map();
+    if (m?.fdb_over_json) { try { const arr = JSON.parse(m.fdb_over_json); if (Array.isArray(arr)) over = new Map(arr.filter((x) => x && typeof x.port === 'string').map((x) => [x.port.toLowerCase(), numOrNull(x.macs)])); } catch { over = new Map(); } }
+    const v = { read: !!m && m.fdb_at != null, failing: !!m && m.fdb_fail_at != null && (m.fdb_at == null || Number(m.fdb_fail_at) > Number(m.fdb_at)), over, devTruncated: !!m && Number(m.fdb_truncated) > 0 };
+    metas.set(dk, v);
+    return v;
+  };
   const map = new Map();
   const y = createYielder(15);
   const all = Array.isArray(list) ? list : [];
   const cap = Math.min(FDB_PORTS_MAX, Math.max(1, Math.floor(Number(maxPorts) || FDB_PORTS_MAX)));
   // 상한을 넘은 포트는 읽지 않고 **map 에 넣지 않는다** — 호출자가 '못 읽음' 으로 가른다(빈 목록 = 배운 MAC 없음 과 섞지 않는다)
   for (const p of all.slice(0, cap)) {
-    const k = `${p.agent ?? ''}\u0000${p.cvpId}\u0000${p.key}\u0000${p.port}`;
+    const a = String(p.agent ?? ''); const c = String(p.cvpId); const kk = String(p.key); const port = String(p.port);
+    const k = `${a}\u0000${c}\u0000${kk}\u0000${port}`;
     if (map.has(k)) continue;
-    const rows = q.all(String(p.agent ?? ''), String(p.cvpId), String(p.key), String(p.port), perPort + 1);
-    map.set(k, { macs: rows.slice(0, perPort).map((r) => r.mac), truncated: rows.length > perPort });
+    const m = metaOf(a, c, kk);
+    const fl = { ...(m.failing ? { failing: true } : {}), ...(m.devTruncated ? { devTruncated: true } : {}) };
+    if (!m.read) { map.set(k, { state: 'never', macs: [], truncated: false, ...fl }); continue; }
+    if (m.over.has(port.toLowerCase())) { map.set(k, { state: 'over', macs: [], truncated: false, overMacs: m.over.get(port.toLowerCase()) ?? null, ...fl }); continue; }
+    const got = [...(tableOf(a, c, kk).get(port.toLowerCase()) || [])];
+    map.set(k, { state: 'ok', macs: got.slice(0, perPort), truncated: got.length > perPort, ...fl });
     await y();
     stop?.();
   }

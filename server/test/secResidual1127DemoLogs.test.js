@@ -581,6 +581,31 @@ function harnessScript(phase) {
         '/api/tools/cvp/path': async () => { const vmB = (snap.vms || []).find((v) => v.vcenterId === vcs[0] && v.id !== vmA.id && v.template !== true && (v.ipAddress || (v.ipAddresses || []).length)) || {};
           const ipB = String(vmB.ipAddress || (vmB.ipAddresses || [])[0] || '');
           return [[vmIp, ipB], [vmA.name, vmB.name], [vmIp, hostC.name]].filter(([a, b]) => a && b).map(([a, b]) => '/api/tools/cvp/path?a=' + E(a) + '&b=' + E(b)); },
+        // v3.87 netPath.js(통신 경로 점검): find q = VM 이름(2자 이상 — cvp/locate.parseQuery) · server ref = 'vm:<스냅샷 VM id>' · path ref + peer = 서버 응답의 통신 상대 토큰
+        //   (데모 판본 · 관리자 판본 — 토큰은 판본마다 같다). 흐름 기록이 있는 VM 을 고르려고 후보 몇 개를 서버 응답으로 훑는다.
+        '/api/tools/net-path/find': async () => [vmA.name].filter((x) => String(x || '').length >= 2).map((q) => '/api/tools/net-path/find?q=' + E(q)),
+        '/api/tools/net-path/server': async () => [vmA.id].filter(Boolean).map((id) => '/api/tools/net-path/server?ref=' + E('vm:' + id) + '&range=24h'),
+        '/api/tools/net-path/path': async () => { const out2 = [];
+          // 이 하네스에는 데모 흐름 기록이 없다 — 사람 CVP(cvp-realq)를 등록해 데모 CVP · 흐름 시드(mock/demo/cvpFlow.js)가 '데모 CVP 없음' 으로 건너뛴다(첫 실행 실측:
+          //   상대 0곳 → 경로 URL 0 → ③-r3 400). vmA ↔ 다른 VM 대화 한 줄을 흐름 저장소에 직접 넣어(시간 · 5분 구간) 상대를 만든다 — 경로 응답의 가림 불변식(③-a)을 실제로 태운다.
+          try {
+            const fst = await import(R + '../cvp/flow/store.js'); const fa = await import(R + '../cvp/flow/agg.js');
+            // IPv4 판정은 정규식 없이(이 코드는 템플릿 문자열 안이라 역슬래시가 한 번 풀린다)
+            const v4 = (x) => typeof x === 'string' && x.split('.').length === 4 && x.split('.').every((o) => o !== '' && Number.isInteger(Number(o)) && Number(o) >= 0 && Number(o) <= 255);
+            const vmB = (snap.vms || []).find((v) => v.id !== vmA.id && v.template !== true && v4(v.ipAddress)) || {};
+            if (v4(vmIp) && vmB.ipAddress) for (const res of [3600, 300]) {
+              const ag = fa.createFlowAgg(); const t0 = Date.now();
+              ag.add('10.250.9.1', { src: vmIp, dst: vmB.ipAddress, proto: 6, sport: 40001, dport: 443, input: 3, bytes: 1_500_000, pkts: 1_000, rate: 1, scaled: true });
+              await fst.writeBucket({ agent: fst.LOCAL_AGENT, res, ts: fa.bucketStart(t0 - 2 * res * 1000, res), ...ag.result(), pushed: true, at: t0 });
+            }
+          } catch { /* 넣지 못하면 아래가 URL 0 → ③-r3 가 드러낸다 */ }
+          const cands = [vmA, ...(snap.vms || []).filter((v) => v.id !== vmA.id && v.template !== true && (v.ipAddress || (v.ipAddresses || []).length)).slice(0, 10)];
+          for (const v of cands) {
+            if (out2.length >= 3) break;
+            const s = await jget('demo', '/api/tools/net-path/server?ref=' + E('vm:' + v.id) + '&range=24h');
+            for (const p of uniqTake(valsOf(s && s.flow && s.flow.partners, 'ref'), 2)) out2.push('/api/tools/net-path/path?ref=' + E('vm:' + v.id) + '&peer=' + E(p) + '&range=24h');
+          }
+          return out2.slice(0, 3); },
         // 반증 5회차 M-2: storageMon.js /areas/json — 장비 id(사람 장비 · 데모 PowerScale) + endpoint(관리자 /areas 응답 rows[].endpoint — 데모는 데모 장비만 2xx)
         '/api/tools/storage/devices/:id/areas/json': async () => { const out2 = [];
           for (const id of [seedIds.storage, 'mock-ps-t1'].filter(Boolean)) for (const ep of uniqTake(valsOf(await jget('fadm', '/api/tools/storage/devices/' + E(id) + '/areas'), 'endpoint'), 3)) out2.push('/api/tools/storage/devices/' + E(id) + '/areas/json?endpoint=' + E(ep));

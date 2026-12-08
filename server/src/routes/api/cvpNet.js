@@ -30,7 +30,7 @@ import { reclaimCandidatesAsync, exhaustForecast, saturationForecastAsync, IDLE_
 import { opticTrendsAsync, opticInventory, deviceRxLimits, TREND_DAYS, TREND_MIN_DAYS } from '../../cvp/opticstrend.js';
 import { HORIZON_DAYS } from '../../cvp/trend.js';
 import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';   // v3.42: 무거운 조회 동시 상한 + 같은 조회 합류(3회차 다시 설계)
-import { buildTopology, switchIndex, uplinkPortsOf, hostPortsOf, lldpPortSetsAsync, normPort, shortOf } from '../../cvp/topology.js';
+import { buildTopology, switchIndex, uplinkPortsOf, hostPortsOf, lldpPortSetsAsync, normPort, shortOf, liftChannels } from '../../cvp/topology.js';
 import { parseQuery, subjectsOf, placeRows, MANY_MACS } from '../../cvp/locate.js';
 import { snapshotBody, diffSnapshots } from '../../cvp/snapdiff.js';
 import { complianceFleet } from '../../cvp/compliance.js';     // v3.41 ③
@@ -151,12 +151,7 @@ export async function locateCompute(q, hx) {
   if (ans.size) {
     const pr = await cdb.portRowsOf(b.devices.filter((d) => ans.has(devKey(d.agent, d.cvpId, d.key))), { limit: 400_000 });
     hx.check();
-    for (const r of pr.rows || []) {
-      if (!r.lag) continue;
-      const dk = devKey(r.agent, r.cvpId, r.key); const np = normPort(r.port); const po = normPort(r.lag);
-      if (hostPorts.get(dk)?.has(np)) hostPorts.get(dk).add(po);
-      if (ups.get(dk)?.has(np)) ups.get(dk).add(po);
-    }
+    liftChannels(pr.rows || [], [hostPorts, ups]);   // 판정 하나(topology.js — 통신 경로 점검 법인 현황도 같이 쓴다)
   }
   const placed = placeRows({ fdb: fdbRows, ep: epRows, uplinks: ups, macCount, hostPorts });
   const corp = new Map(b.devices.map((d) => [devKey(d.agent, d.cvpId, d.key), d.corpName]));

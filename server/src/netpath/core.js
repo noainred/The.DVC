@@ -74,9 +74,11 @@ export function partnersOf(ips, rows, { max = PARTNERS_MAX } = {}) {
 }
 
 /**
- * 경로 내부 결과(pathCompute internal) → 읽을 포트 목록(중복 없음 · 나온 순서). 채널(Port-Channel)이면 멤버 포트도 붙인다.
+ * 경로 내부 결과(pathCompute internal) → 읽을 포트 목록(중복 없음 · 나온 순서). 채널(Port-Channel)이면 멤버 포트도, **멤버면 채널과 형제 멤버도** 붙인다
+ *   (⑭ 는 병렬 링크 · 채널 멤버 중 LLDP 링크 하나만 홉으로 남긴다 — 멤버 이름이 오면 형제 · 채널을 읽지 않아 그쪽 드롭을 놓쳤다 · v3.87 점검 A1).
+ *   membersOf 는 '같이 볼 포트' 를 돌려준다(채널 → 멤버 · 멤버 → [채널, 형제 …] — 라우트의 groupOf).
  * @param {{paths:Array<Array<{dev,inPort,outPort}>>, bSide:Array|null, ends:Array<{dev,port}|null>}} internal
- * @param {(dev:string, port:string)=>string[]} membersOf  채널 → 멤버(모르면 [])
+ * @param {(dev:string, port:string)=>string[]} membersOf  같이 볼 포트(모르면 [])
  * @returns {{ ports:Array<{dev:string, port:string, lag?:string}>, truncated:boolean }}
  */
 export function hopPorts(internal, membersOf = () => [], { max = HOP_PORTS_MAX } = {}) {
@@ -103,13 +105,14 @@ const sum2 = (a, b) => { const x = numOrNull(a); const y = numOrNull(b); return 
 /**
  * 포트 기간 합(portWindowSums 항목) → 판정.
  *  · unread   — 표본이 없다(수집 전 · 포트 이름 불일치 · 보관 밖).
- *  · novalue  — 표본은 있는데 드롭 · 오류 값이 한 번도 없다(첫 주기 · 드롭 수집 전 엣지).
- *  · issue    — 드롭 또는 오류가 늘었다(hasDrop · hasErr).
- *  · ok       — 읽은 표본에서 0. 일부 표본에만 값이 있으면 partial(부분 합 — 화면이 '표본 n/전체' 로 밝힌다).
+ *  · novalue  — 표본은 있는데 드롭 · 오류 값이 한 번도 없다(첫 주기). 둘 중 **하나만** 한 번도 없고 다른 하나가 0 이면 그것도 novalue + half
+ *               ('drop' = 드롭 값 없음 — 드롭 수집 전 엣지 판 · 실장비 필드 이름 추정이 틀린 경우가 이 모양이다. 오류 0 만으로 '드롭이 늘지 않았다' 고 하지 않는다 — v3.87 반증 R2-1).
+ *  · issue    — 드롭 또는 오류가 늘었다(hasDrop · hasErr). 한쪽 값이 없어도 읽은 쪽이 늘었으면 issue.
+ *  · ok       — 드롭 · 오류 둘 다 읽었고 0. 일부 표본에만 값이 있으면 partial(부분 합 — 화면이 '표본 n/전체' 로 밝힌다).
  */
 /** 창 앞부분이 비었다고 보는 몫 — 가장 이른 표본이 창 시작에서 이만큼(창 길이의 비율) 넘게 늦으면 '기간 일부'. */
 export const LATE_START_SHARE = 0.1;
-export function portState(s, { since = null, span = null } = {}) {
+export function portState(s, { since = null, span = null, intervalMs = null } = {}) {
   const samples = numOrNull(s?.samples) ?? 0;
   if (!s || samples <= 0) return { state: 'unread', samples: 0 };
   const dropN = numOrNull(s.dropN) ?? 0; const errN = numOrNull(s.errN) ?? 0;
@@ -117,13 +120,19 @@ export function portState(s, { since = null, span = null } = {}) {
   const drop = sum2(inDrop, outDrop); const err = sum2(inErr, outErr);
   // truncated = 표본 상한에 닿아 가장 최근 표본까지만 더했다(portWindowSums) — 합이 기간 전체보다 작을 수 있다(화면이 밝힌다)
   // lateStart = 가장 이른 표본이 창 시작보다 한참 늦다(수집 시작 · 실패 · 보관) — 그 앞 구간의 드롭 · 오류는 모른다
-  const oldest = numOrNull(s.oldestTs); const sn = numOrNull(since); const sp = numOrNull(span);
-  const lateStart = oldest != null && sn != null && sp != null && sp > 0 && oldest - sn > sp * LATE_START_SHARE;
+  //   문턱 = max(창 × 10%, 수집 간격 × 1.5) — 짧은 창 · 긴 주기(1시간 창 · 10분 주기)에서 정상 포트가 늘 '기간 일부' 가 되지 않게(점검 A5).
+  //   간격 = 읽은 표본의 평균 간격(가장 늦은 − 가장 이른) ÷ (표본 − 1), 표본이 하나면 호출자가 준 설정 주기.
+  const oldest = numOrNull(s.oldestTs); const newest = numOrNull(s.newestTs); const sn = numOrNull(since); const sp = numOrNull(span);
+  const step = samples > 1 && oldest != null && newest != null && newest > oldest ? (newest - oldest) / (samples - 1) : numOrNull(intervalMs);
+  const lateGap = sp != null && sp > 0 ? Math.max(sp * LATE_START_SHARE, (step ?? 0) * 1.5) : null;
+  const lateStart = oldest != null && sn != null && lateGap != null && oldest - sn > lateGap;
   const base = { samples, dropN, errN, inDrop, outDrop, inErr, outErr, drop, err, partial: dropN < samples || errN < samples,
     ...(s.truncated ? { truncated: true } : {}), ...(lateStart ? { lateStart: true, oldestTs: oldest } : {}) };
   if (dropN === 0 && errN === 0) return { ...base, state: 'novalue' };
   const hasDrop = (drop ?? 0) > 0; const hasErr = (err ?? 0) > 0;
   if (hasDrop || hasErr) return { ...base, state: 'issue', hasDrop, hasErr };
+  if (dropN === 0) return { ...base, state: 'novalue', half: 'drop' };
+  if (errN === 0) return { ...base, state: 'novalue', half: 'err' };
   return { ...base, state: 'ok' };
 }
 
@@ -189,18 +198,22 @@ export function dropPortsOf(errMap, devInfo, { max = FLEET_PORTS_MAX } = {}) {
 
 /**
  * 포트 하나에서 배운 MAC → 그 포트를 쓰는 서버(이름 순) + 이름을 모르는 MAC 수. 같은 서버의 NIC 여럿은 한 줄.
- * @returns {{ servers:Array<{type:string, id:string, name:string, vcenterId:string, host?:string}>, serversTotal:number, unknownMacs:number, macs:number }}
+ *   keep(server) — 붙일 수 있는 서버(법인 현황은 '스위치와 같은 법인의 vCenter' — MAC 색인이 전 법인이라 vCenter 사이 자동 MAC 이 겹치면
+ *   다른 법인 VM 이름이 붙었다 · v3.87 반증 R5-4). 걸러져 아무도 남지 않은 MAC 은 otherMacs 로 따로 센다(이름 모르는 MAC 과 섞지 않는다).
+ * @returns {{ servers:Array<{type:string, id:string, name:string, vcenterId:string, host?:string}>, serversTotal:number, unknownMacs:number, otherMacs:number, macs:number }}
  */
-export function serversOnPort(macs = [], idx = new Map(), { max = FLEET_SERVERS_PER_PORT } = {}) {
-  const by = new Map(); let unknown = 0;
+export function serversOnPort(macs = [], idx = new Map(), { max = FLEET_SERVERS_PER_PORT, keep = null } = {}) {
+  const by = new Map(); let unknown = 0; let other = 0;
   const uniq = [...new Set((Array.isArray(macs) ? macs : []).map(hex12).filter((x) => x.length === 12))];
   for (const mac of uniq) {
     const hit = idx.get(mac);
     if (!hit || !hit.length) { unknown++; continue; }
-    for (const s of hit) by.set(`${s.type}\u0000${s.id}`, s);
+    const ok = typeof keep === 'function' ? hit.filter((x) => keep(x)) : hit;
+    if (!ok.length) { other++; continue; }
+    for (const s of ok) by.set(`${s.type}\u0000${s.id}`, s);
   }
   const all = [...by.values()].sort((a, b) => (a.type === b.type ? 0 : a.type === 'host' ? -1 : 1) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return { servers: all.slice(0, max), serversTotal: all.length, unknownMacs: unknown, macs: uniq.length };
+  return { servers: all.slice(0, max), serversTotal: all.length, unknownMacs: unknown, otherMacs: other, macs: uniq.length };
 }
 
 /**

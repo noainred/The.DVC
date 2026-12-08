@@ -21,10 +21,14 @@ after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // 법인 · CVP 등록부(노드 → 법인) — 모듈이 처음 읽기 전에 둔다
-fs.writeFileSync(path.join(tmp, 'datacenters.json'), JSON.stringify({ datacenters: [{ id: 'kr', name: 'KR 법인' }, { id: 'pl', name: 'PL 법인' }], assign: { vc1: 'kr' }, deleted: [], order: [] }));
+fs.writeFileSync(path.join(tmp, 'datacenters.json'), JSON.stringify({ datacenters: [{ id: 'kr', name: 'KR 법인' }, { id: 'pl', name: 'PL 법인' }, { id: 'jp', name: 'JP 법인' }, { id: 'cn', name: 'CN 법인' }],
+  assign: { vc1: 'kr', vc2: 'pl', vc3: 'jp', vc4: 'cn' }, deleted: [], order: [] }));
 fs.writeFileSync(path.join(tmp, 'cvp-servers.json'), JSON.stringify({ servers: [
   { id: 'cvp-kr', name: 'KR CVP', host: 'cvp-kr.example', agent: 'edge-kr', datacenterId: 'kr' },
   { id: 'cvp-pl', name: 'PL CVP', host: 'cvp-pl.example', agent: 'edge-pl', datacenterId: 'pl' },
+  // 노드 하나가 법인 둘을 맡는 경우(반증 R1) — JP · CN 을 edge-mix 가 함께 맡는다
+  { id: 'cvp-jp', name: 'JP CVP', host: 'cvp-jp.example', agent: 'edge-mix', datacenterId: 'jp' },
+  { id: 'cvp-cn', name: 'CN CVP', host: 'cvp-cn.example', agent: 'edge-mix', datacenterId: 'cn' },
 ] }));
 
 const C = await import('../src/netpath/core.js');
@@ -107,8 +111,14 @@ test('① 포트 판정 — 표본 없음 · 값 없음 · 드롭 · 오류 · 0
   assert.equal(ok.state, 'ok'); assert.equal(ok.partial, false); assert.equal(ok.truncated, undefined);
   const part = C.portState({ samples: 5, dropN: 2, errN: 5, inDrop: 0, outDrop: null, inErr: 0, outErr: 0 });
   assert.equal(part.state, 'ok'); assert.equal(part.partial, true, '드롭 값이 일부 표본에만'); assert.equal(part.drop, 0);
+  // 반증 R2-1 · 점검 A2: 드롭을 한 번도 못 읽고 오류만 0 이면 '드롭이 늘지 않았다' 가 아니다 — 값 없음(half) · 경로 판정은 '일부만 확인'
   const onlyErr = C.portState({ samples: 4, dropN: 0, errN: 4, inDrop: null, outDrop: null, inErr: 0, outErr: 0 });
-  assert.equal(onlyErr.state, 'ok'); assert.equal(onlyErr.drop, null, '드롭을 한 번도 못 읽었으면 null(0 이 아니다)'); assert.equal(onlyErr.partial, true);
+  assert.equal(onlyErr.state, 'novalue'); assert.equal(onlyErr.half, 'drop'); assert.equal(onlyErr.drop, null, '드롭을 한 번도 못 읽었으면 null(0 이 아니다)'); assert.equal(onlyErr.partial, true);
+  const onlyDrop = C.portState({ samples: 4, dropN: 4, errN: 0, inDrop: 0, outDrop: 0, inErr: null, outErr: null });
+  assert.equal(onlyDrop.state, 'novalue'); assert.equal(onlyDrop.half, 'err');
+  const errUp = C.portState({ samples: 4, dropN: 0, errN: 4, inDrop: null, outDrop: null, inErr: 3, outErr: 0 });
+  assert.equal(errUp.state, 'issue', '드롭을 못 읽어도 읽은 오류가 늘었으면 issue'); assert.equal(errUp.half, undefined);
+  assert.equal(C.pathVerdict([{ hostname: 'a', ports: [{ port: 'x', st: onlyErr }, { port: 'y', st: ok }] }]).state, 'partial', '드롭 못 읽은 포트가 있으면 모두 0 이라 말하지 않는다');
   assert.equal(C.portState({ samples: 9, dropN: 9, errN: 9, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0, truncated: true }).truncated, true, '표본 상한 표지를 넘긴다');
   // 기간 앞부분 공백(가장 이른 표본이 창 시작보다 창의 10% 넘게 늦다) — 24시간 창 · 표본 6개가 마지막 1시간에만 있으면 '0' 이 기간 전체 말이 아니다
   const H24 = 24 * 3600_000; const since = 1_000_000_000_000; const zero = { samples: 6, dropN: 6, errN: 6, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0 };
@@ -119,6 +129,12 @@ test('① 포트 판정 — 표본 없음 · 값 없음 · 드롭 · 오류 · 0
   assert.equal(C.portState({ ...zero, oldestTs: since + 5 * 60_000 }, { since, span: H24 }).lateStart, undefined, '처음부터 표본이 있으면 표지 없음');
   assert.equal(C.portState({ ...zero, oldestTs: since + 23 * 3600_000 }).lateStart, undefined, '창을 모르면 판정하지 않는다');
   assert.equal(C.portState({ ...zero, oldestTs: '' }, { since, span: H24 }).lateStart, undefined, "Number('') 함정 — 빈 글자는 모르는 값");
+  // 점검 A5: 문턱 = max(창 × 10%, 수집 간격 × 1.5) — 1시간 창 · 10분 주기면 첫 표본이 창 시작 9분 뒤여도 '기간 일부' 가 아니다(창 10% = 6분)
+  const H1 = 3600_000; const s10 = { samples: 6, dropN: 6, errN: 6, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0, oldestTs: since + 9 * 60_000, newestTs: since + 59 * 60_000 };
+  assert.equal(C.portState(s10, { since, span: H1 }).lateStart, undefined, '평균 간격 10분 × 1.5 = 15분 문턱');
+  assert.equal(C.portState({ ...s10, oldestTs: since + 16 * 60_000, newestTs: since + 56 * 60_000, samples: 5 }, { since, span: H1 }).lateStart, true, '간격 10분 · 첫 표본 16분 뒤 — 늦다');
+  assert.equal(C.portState({ ...zero, samples: 1, oldestTs: since + 9 * 60_000 }, { since, span: H1, intervalMs: 10 * 60_000 }).lateStart, undefined, '표본 하나면 설정 주기로 문턱');
+  assert.equal(C.portState({ ...zero, samples: 1, oldestTs: since + 9 * 60_000 }, { since, span: H1 }).lateStart, true, '주기를 모르면 창 10% 문턱');
 });
 
 test('① 경로 판정 — 드롭 · 오류 첫 홉 · 일부만 · 모두 0 · 값 없음', () => {
@@ -415,15 +431,18 @@ test('③ 법인 현황 — CVP 장비가 없으면 빈 묶음(오류가 아니�
   assert.equal((await handler('/tools/net-path/fleet', ADMIN, { days: '9999' })).body?.days, 1, '모르는 기간은 오늘');
 });
 
-test('③ 경로 라우트 소스 — 끝 이름 덮어쓰기 · 비관리자 끝 주소 null · 포트 상한 산수 · 보관일 · 못 읽은 MAC', () => {
+test('③ 경로 라우트 소스 — 끝 이름 덮어쓰기 · 비관리자 끝 주소는 있었다는 사실만 · 포트 상한 산수 · 보관일 · 창 · 끝 법인', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server/src/routes/api/netPath.js'), 'utf8');
-  assert.match(src, /a: \{ \.\.\.r\.body\.a, label: subject\.name \|\| \(admin \? x\.via : MASKED\), ip: admin \? r\.body\.a\.ip : null \}/);
-  assert.match(src, /b: \{ \.\.\.r\.body\.b, label: pv\.name \|\| \(admin \? x\.ip : MASKED\), ip: admin \? r\.body\.b\.ip : null \}/);
+  assert.match(src, /a: \{ \.\.\.r\.body\.a, label: subject\.name \|\| \(admin \? x\.via : MASKED\), ip: endIp\(r\.body\.a\.ip\) \}/);
+  assert.match(src, /b: \{ \.\.\.r\.body\.b, label: pv\.name \|\| \(admin \? x\.ip : MASKED\), ip: endIp\(r\.body\.b\.ip\) \}/);
+  assert.match(src, /const endIp = \(v\) => \(admin \? v : \(v \? MASKED : null\)\);/, '비관리자 — 주소 대신 가림 글자(끝 카드 설명이 빠지지 않게 · 점검 B U5)');
   assert.match(src, /const limit = Math\.ceil\(sinceMs \/ CVP_LIMITS\.intervalMs\.min\) \+ 60;/, '포트당 표본 상한 = 창 ÷ 최소 수집 주기');
-  assert.match(src, /if \(!got\.length\) return \{ \.\.\.base, macsUnread: true \};/);
-  // 기간 앞부분 공백 판정 — 표본 범위(span)를 묻고 창(시작 · 길이)을 포트 판정에 넘긴다(홉 포트 · 채널 멤버 둘 다)
+  assert.match(src, /const step = limit > 2000 \? 1 : 2;/, '상한이 크면 포트 하나씩 읽고 양보(점검 P1)');
+  // 기간 앞부분 공백 판정 — 표본 범위(span)를 묻고 창(시작 · 길이 · 수집 주기)을 포트 판정에 넘긴다(홉 포트 · 채널 묶음 둘 다)
   assert.match(src, /portWindowSums\(part, \{ sinceMs, limit, span: true, now: winNow \}\)/);
-  assert.match(src, /const win = \{ since: winFrom, span: sinceMs \};/);
+  assert.match(src, /const win = \{ since: winFrom, span: sinceMs, intervalMs \};/);
+  assert.match(src, /endCorps: \[f\.corp \|\| null, bCorps && bCorps\.size === 1 \? \[\.\.\.bCorps\]\[0\] : null\]/, '끝마다 법인(반증 R2-2)');
+  assert.match(src, /partnersFor\(subject, range, hx, \{ withFirst: false, max: Infinity \}\)/, '경로는 상위 50 밖 상대도 · 첫 기록 시각은 읽지 않는다');
   assert.equal((src.match(/portState\(sums\.get\(`[^`]*`\), win\)/g) || []).length, 2, '홉 포트 · 채널 멤버 둘 다 창을 넘긴다');
   // 7일 창 · 1분 주기 → 상한이 표본 수보다 크다(합이 잘리지 않는다) · DB 상한 안
   const lim = Math.ceil((7 * 24 * H) / 60_000) + 60;
@@ -488,4 +507,156 @@ test('③ 베어메탈 — 후보(엣지 보관분 이름 · OS 주소) · 토�
   const NOBM = { username: 'nobm', role: 'operator' };
   assert.equal((await handler('/tools/net-path/find', NOBM, { q: 'bmsrv' })).body.rows.some((x) => x.type === 'bm'), false);
   assert.equal((await handler('/tools/net-path/server', NOBM, { ref: row.ref, range: '1h' })).status, 404, '토큰을 알아도 권한이 없으면 열지 못한다');
+});
+
+/* ── ⑤ 점검 반영(v3.87 반증 · 점검 A · 점검 B) — 실제 자료로 라우트를 돈다 ────────────────────────────────────────────── */
+
+const OP = { username: 'op1', role: 'operator' };
+const noMac = (o, mac = '001c73aabbcc') => !JSON.stringify(o).toLowerCase().replace(/[:.-]/g, '').includes(mac);
+
+test('⑤ 베어메탈 — 주소 이름 · 키는 비관리자에게 가린다 · 주소 모양 이름 · OS 주소로는 찾지 않는다 · 원문 고르기 값은 받지 않는다(S1 · S2 · R3)', async () => {
+  seedSnap();
+  const BP = await import('../src/central/bmUsageEdgePull.js');
+  BP.putEdgeBmUsage('edge-kr', { ok: true, snap: { targets: [
+    { key: '10.20.30.40', name: '10.20.30.40', vcenterId: 'vc1', osHostName: '10.0.0.51' },   // iDRAC 을 IP 로 등록 — 이름 · 키가 곧 주소
+    { key: '10.20.30.41', name: '', vcenterId: 'vc1', osHostName: '' },                       // 이름 없음 — 키로 대신하지 않는다
+    { key: 'bmkey-1', name: 'bmsrv01', vcenterId: 'vc1', osHostName: '10.0.0.50' },
+  ] } });
+  // 관리자 — 이름 · OS 주소로 찾는다
+  const a = await handler('/tools/net-path/find', ADMIN, { q: '10.20' });
+  const ar = a.body.rows.find((x) => x.type === 'bm' && x.name === '10.20.30.40');
+  assert.ok(ar, JSON.stringify(a.body));
+  assert.ok((await handler('/tools/net-path/find', ADMIN, { q: '10.0.0.51' })).body.rows.some((x) => x.type === 'bm'), '관리자는 OS 주소로 찾는다');
+  // 비관리자 — 주소 모양 이름 · OS 주소로 찾지 않는다(원천이 가리는 값)
+  const o = await handler('/tools/net-path/find', OP, { q: '10.20' });
+  assert.equal(o.status, 200, JSON.stringify(o.body));
+  assert.equal(o.body.rows.some((x) => x.type === 'bm'), false, '주소 모양 이름 조각으로 찾지 않는다');
+  assert.equal((await handler('/tools/net-path/find', OP, { q: '10.0.0.51' })).body.rows.some((x) => x.type === 'bm'), false, 'OS 주소로 찾지 않는다');
+  assert.ok((await handler('/tools/net-path/find', OP, { q: 'bmsrv' })).body.rows.some((x) => x.type === 'bm' && x.name === 'bmsrv01'), '주소가 아닌 이름은 찾는다');
+  // 토큰으로 열면 이름이 가려진다 · 응답 어디에도 그 주소가 없다
+  const sv = await handler('/tools/net-path/server', OP, { ref: ar.ref, range: '1h' });
+  assert.equal(sv.status, 200, JSON.stringify(sv.body));
+  assert.match(sv.body.subject.name, /^masked-[0-9a-f]{12} \(이름 가림\)$/);
+  assert.ok(!JSON.stringify(sv.body).includes('10.20.30.40'), '비관리자 응답에 iDRAC 주소 없음');
+  assert.equal((await handler('/tools/net-path/server', ADMIN, { ref: ar.ref, range: '1h' })).body.subject.name, '10.20.30.40', '관리자는 원문');
+  // 이름 없는 대상 — 키(주소)로 대신하지 않는다
+  const A2 = await handler('/tools/net-path/find', ADMIN, { q: '10.20.30.41' });
+  assert.equal(A2.body.rows.some((x) => x.type === 'bm'), false, '이름이 비면 이름 일치 없음 · OS 주소도 비었다');
+  const { maskedIdToken: tok } = await import('../src/auth/addressMask.js');
+  const nameless = await handler('/tools/net-path/server', OP, { ref: tok('bm:edge-kr\u000110.20.30.41\u0001vc1'), range: '1h' });
+  assert.equal(nameless.status, 200, JSON.stringify(nameless.body));
+  assert.equal(nameless.body.subject.name, '(이름 없는 장비)');
+  assert.ok(!JSON.stringify(nameless.body).includes('10.20.30.41'));
+  // 원문 고르기 값은 관리자 · 비관리자 모두 404(주소를 넣어 보고 있는지 알아내지 못하게)
+  for (const u of [ADMIN, OP]) {
+    assert.equal((await handler('/tools/net-path/server', u, { ref: 'bm:edge-kr\u000110.20.30.40\u0001vc1', range: '1h' })).status, 404, `${u.role} — 원문 ref`);
+    assert.equal((await handler('/tools/net-path/server', u, { ref: 'bm:edge-kr\u000110.20.30.99\u0001vc1', range: '1h' })).status, 404);
+  }
+});
+
+test('⑤ 흐름 노드가 법인 둘을 맡으면 섞임을 밝힌다 · 같은 주소가 다른 법인 인벤토리에 있으면 그 법인 이름(R1) · 첫 기록 시각은 늦게 시작한 노드 기준', async () => {
+  store.snapshot = { ...(store.snapshot || {}), vcenters: [{ id: 'vc3', name: 'VC-JP' }, { id: 'vc4', name: 'VC-CN' }],
+    vms: [{ id: 'vm-j', name: 'jpweb', vcenterId: 'vc3', host: 'esxj', ipAddresses: ['10.5.0.1'] }, { id: 'vm-c', name: 'cnweb', vcenterId: 'vc4', host: 'esxc', ipAddresses: ['10.5.0.1'] },
+      { id: 'vm-k', name: 'jponly', vcenterId: 'vc3', host: 'esxj', ipAddresses: ['10.5.0.7'] }], hosts: [] };
+  await seedFlow([['edge-mix', 3600, NOW - 2 * H, '', 'conv', '10.5.0.1>10.5.0.9|6|443', 100, 1], ['edge-mix', 3600, NOW - 2 * H, '', 'conv', '10.5.0.7>10.5.0.9|6|443', 50, 1]]);
+  const r = await handler('/tools/net-path/server', ADMIN, { ref: 'vm:vm-j', range: '24h' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.flow.corpUnmatched, false);
+  assert.equal(r.body.flow.corpShared, true, '노드(edge-mix)가 JP · CN 둘을 맡는다 — 노드 기록으로는 법인을 가를 수 없다');
+  assert.deepEqual(r.body.flow.ipCollision, ['CN 법인'], '같은 주소 10.5.0.1 이 CN vCenter 에도 있다');
+  const k = await handler('/tools/net-path/server', ADMIN, { ref: 'vm:vm-k', range: '24h' });
+  assert.equal(k.body.flow.corpShared, true);
+  assert.equal(k.body.flow.ipCollision, undefined, '겹치는 주소가 없으면 법인 이름을 싣지 않는다');
+  // 법인 하나만 맡은 노드는 섞임 표시가 없다
+  seedSnap();
+  const kr = await handler('/tools/net-path/server', ADMIN, { ref: 'vm:vm-1', range: '24h' });
+  assert.equal(kr.body.flow.corpShared, undefined);
+});
+
+test('⑤ 게스트 NIC — 첫 스캔뿐이면 비교 없음(compared:false) · 이 기간 스캔이 없으면 noScanInWindow · 이슈가 있으면 스캔한 것', async () => {
+  store.snapshot = { ...(store.snapshot || {}), vcenters: [{ id: 'vc1', name: 'VC-KR' }], vms: [{ id: 'vm-s', name: 'solo', vcenterId: 'vc1', host: 'esx01', ipAddresses: [] }], hosts: [] };
+  NI.recordNetScan({ vcenterId: 'vc1', vm: 'solo', os: 'linux' }, [{ iface: 'eth0', rxDrop: 987654 }]);
+  const r = await handler('/tools/net-path/server', ADMIN, { ref: 'vm:vm-s', range: '1h' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const g = r.body.front.guest;
+  assert.equal(g.scanned, true); assert.equal(g.compared, false, '첫 스캔은 직전 값이 없어 이슈를 낼 수 없다 — 이슈 없음이 아니다');
+  assert.deepEqual(g.ifaces, []);
+  NI.recordNetScan({ vcenterId: 'vc1', vm: 'solo', os: 'linux' }, [{ iface: 'eth0', rxDrop: 987654 }]);
+  assert.equal((await handler('/tools/net-path/server', ADMIN, { ref: 'vm:vm-s', range: '1h' })).body.front.guest.compared, true, '두 번째 스캔부터 비교');
+  const seen = NI.netScanSeen('vc1', 'solo');
+  assert.ok(seen.prevTs > 0 && seen.prevTs <= seen.lastTs);
+  // 이 기간에 스캔이 없다 — 다른 VM 을 30시간 전에 두 번 스캔(비교한 스캔 · 이슈 없음) → 1시간 창에는 스캔이 없다.
+  //   (처음 판은 상태 파일을 고치는 조건부 단정이라 저장이 디바운스(3초)돼 파일이 없으면 단정을 건너뛰었다 — 변이 검증에서 살아남음. 시각을 옮겨 스캔한다)
+  store.snapshot = { ...store.snapshot, vms: [...store.snapshot.vms, { id: 'vm-o', name: 'olds', vcenterId: 'vc1', host: 'esx01', ipAddresses: [] }] };
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() - 30 * H;
+    NI.recordNetScan({ vcenterId: 'vc1', vm: 'olds', os: 'linux' }, [{ iface: 'eth0', rxDrop: 5 }]);
+    Date.now = () => realNow() - 29 * H;
+    NI.recordNetScan({ vcenterId: 'vc1', vm: 'olds', os: 'linux' }, [{ iface: 'eth0', rxDrop: 5 }]);
+  } finally { Date.now = realNow; }
+  const old = (await handler('/tools/net-path/server', ADMIN, { ref: 'vm:vm-o', range: '1h' })).body.front.guest;
+  assert.equal(old.scanned, true); assert.equal(old.compared, true);
+  assert.ok(old.lastScanTs < realNow() - 2 * H, '마지막 스캔이 창 앞');
+  assert.equal(old.noScanInWindow, true, '마지막 스캔이 창 앞 — 이 기간은 모름(이슈 없음이 아니다)');
+  // 같은 VM 을 7일 창으로 보면 그 스캔이 창 안이라 noScanInWindow 가 아니다
+  assert.equal((await handler('/tools/net-path/server', ADMIN, { ref: 'vm:vm-o', range: '7d' })).body.front.guest.noScanInWindow, undefined);
+});
+
+test('⑤ 법인 현황 — 업링크 채널은 업링크 · MAC 표 상태(읽음 · 상한 넘음 · 못 읽음) · 같은 법인 서버만 · 행 id · 비관리자 MAC 가림(R5 · A3 · H2 · S3 · U1)', async () => {
+  if (!(await cdb.available())) return;
+  const T = Date.now();
+  const pt = (name, extra = {}) => ({ name, oper: 'up', admin: 'up', inBps: 1, outBps: 1, inErr: 0, outErr: 0, inDrop: 0, outDrop: 0, ...extra });
+  for (const [i, dd] of [[0, 5], [1, 9]]) {
+    const ts = T - 120_000 + i * 60_000;
+    await cdb.saveDevices({ agent: 'edge-kr', cvpId: 'cvp-kr', samples: true, devices: [
+      { key: 'SNL1', ts, hostname: 'leaf-001c73aabbcc', ports: [pt('Ethernet3', { inDrop: dd }), pt('Ethernet5', { inDrop: dd }), pt('Ethernet49', { lag: 'Port-Channel1' }), pt('Port-Channel1', { inDrop: dd * 10 })] },
+      { key: 'SNL2', ts, hostname: 'leaf2', ports: [pt('Ethernet1', { outDrop: dd })] },
+      { key: 'SNS1', ts, hostname: 'spine1', ports: [pt('Ethernet1')] },
+    ] });
+  }
+  await cdb.saveL2('edge-kr', 'cvp-kr', [
+    { key: 'SNL1', ts: T, fdb: [['005056aabb01', 10, 'Ethernet3'], ['005056cc0001', 10, 'Ethernet3'], ['00aabbccdd01', 10, 'Ethernet3']],
+      fdbMeta: { portsOverCap: [{ port: 'Ethernet5', macs: 900 }] }, lldp: [{ port: 'Ethernet49', idx: '1', sysName: 'spine1', portId: 'Ethernet1' }] },
+    { key: 'SNS1', ts: T, fdb: [], lldp: [{ port: 'Ethernet1', idx: '1', sysName: 'leaf-001c73aabbcc', portId: 'Ethernet49' }] },
+  ]);
+  store.snapshot = { ...(store.snapshot || {}), vcenters: [{ id: 'vc1', name: 'VC-KR' }, { id: 'vc2', name: 'VC-PL' }],
+    vms: [{ id: 'vm-1', name: 'web01', vcenterId: 'vc1', host: 'esx01', ipAddresses: ['10.0.0.1'], dev: { nics: [{ mac: '00:50:56:aa:bb:01' }] } },
+      { id: 'vm-p', name: 'plvm', vcenterId: 'vc2', host: 'esxp', ipAddresses: ['10.0.0.1'], dev: { nics: [{ mac: '00:50:56:cc:00:01' }] } }], hosts: [] };
+  const r = await handler('/tools/net-path/fleet', ADMIN, { days: '1' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const rows = r.body.corps.flatMap((c) => c.rows);
+  const row = (h, p) => rows.find((x) => x.hostname === h && x.port === p);
+  const pc = row('leaf-001c73aabbcc', 'Port-Channel1');
+  assert.ok(pc, JSON.stringify(rows.map((x) => `${x.hostname} ${x.port}`)));
+  assert.equal(pc.kind, 'uplink', '멤버 Ethernet49 의 LLDP 이웃이 스위치 — 채널도 업링크(liftChannels)');
+  assert.equal(pc.servers, undefined, '업링크에는 서버를 늘어놓지 않는다');
+  const e3 = row('leaf-001c73aabbcc', 'Ethernet3');
+  assert.equal(e3.kind, 'edge'); assert.equal(e3.macState, 'ok');
+  assert.deepEqual(e3.servers.map((x) => x.name), ['web01'], 'PL vCenter VM 은 KR 스위치 포트에 붙이지 않는다');
+  assert.equal(e3.otherMacs, 1, '다른 법인 서버의 MAC 은 따로 센다'); assert.equal(e3.unknownMacs, 1);
+  assert.equal(e3.servers[0].ref, 'vm:vm-1');
+  const e5 = row('leaf-001c73aabbcc', 'Ethernet5');
+  assert.equal(e5.macState, 'over', '포트당 상한을 넘어 수집이 뺀 포트 — 배운 MAC 없음이 아니다'); assert.equal(e5.overMacs, 900); assert.equal(e5.servers, undefined);
+  const l2 = row('leaf2', 'Ethernet1');
+  assert.equal(l2.kind, 'unknown'); assert.equal(l2.macState, 'never', 'MAC 표를 읽은 적이 없는 장비');
+  assert.equal(new Set(rows.map((x) => x.rid)).size, rows.length, '행 id 는 겹치지 않는다');
+  assert.ok(rows.every((x) => x.cvpName === 'KR CVP'));
+  // 비관리자 — 장비 이름에 든 MAC 을 가린다(CVP 공통 가림과 같은 판정) · 고르기 값은 그대로
+  const v = await handler('/tools/net-path/fleet', OP, { days: '1' });
+  assert.equal(v.status, 200);
+  assert.ok(noMac(v.body), '비관리자 응답에 MAC 원문 없음');
+  const vrows = v.body.corps.flatMap((c) => c.rows);
+  assert.ok(vrows.some((x) => x.hostname === 'leaf-(MAC 가림)'), JSON.stringify(vrows.map((x) => x.hostname)));
+  assert.equal(vrows.find((x) => x.port === 'Ethernet3' && x.servers)?.servers[0].ref, 'vm:vm-1', '고르기 값은 가림에서 뺀다');
+});
+
+test('⑤ 가림 마무리 — 고르기 토큰(MAC 모양 16진)은 그대로 · 그 밖의 MAC 모양 글자는 가린다', async () => {
+  const t = maskedIdToken('edge-kr\u000110.0.0.9');
+  const b = await RT.maskNetPathBody({ rows: [{ ref: t, name: 'leaf-001c73aabbcc', note: '00:1c:73:aa:bb:cc' }], ref: t, peer: { ref: t, name: 'x' } });
+  assert.equal(b.rows[0].ref, t); assert.equal(b.ref, t); assert.equal(b.peer.ref, t);
+  assert.equal(b.rows[0].name, 'leaf-(MAC 가림)'); assert.ok(noMac(b));
+  // 라우트 넷 모두 비관리자 판본을 이 마무리로 감싼다(공통 처리 /tools/cvp 밖 — 점검 B S3)
+  const src = fs.readFileSync(path.join(ROOT, 'server/src/routes/api/netPath.js'), 'utf8');
+  assert.equal((src.match(/heavyJson\(req, res, heavyKey\('netpath-[a-z]+'[^\n]*, finishing\(admin, async \(hx\) => \{/g) || []).length, 4);
 });

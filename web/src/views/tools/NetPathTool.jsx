@@ -10,7 +10,8 @@ import { EndCard, PathChain } from './CvpPath.jsx';
 import { timeText } from './cvpCfgText.js';
 import { agoText } from './relTime.js';
 import {
-  NP_RANGES, NP_DAYS, NP_NOTE, PORT_COUNTER_NOTE, FLEET_NOTE, typeText, portStateText, pairText, verdictText, flowNotes, guestText, codeText, bmReasonText, kindText, serversTail, pathNotes, corpSumText,
+  NP_RANGES, NP_DAYS, NP_NOTE, PORT_COUNTER_NOTE, FLEET_NOTE, PATH_NOW_NOTE, typeText, portStateText, pairText, verdictText, flowNotes, guestText, codeText, bmReasonText, kindText, serversTail, pathNotes, corpSumText,
+  macStateText, otherCorpNotes,
 } from './netPathText.js';
 
 /**
@@ -67,12 +68,16 @@ function ServerPane({ pick }) {
     if (!sel) return undefined;
     const my = ++seqS.current;
     acS.current?.abort(); const ac = new AbortController(); acS.current = ac;
+    // 앞 서버 · 기간의 경로 요청도 버린다(늦게 온 응답은 seq 로 버리고, 서버에서 도는 무거운 조회는 취소 — 점검 A10 · B U4)
+    ++seqP.current; acP.current?.abort(); acP.current = null;
     setSrv({ busy: true, data: null, err: null }); setPeer(null); setPath({ busy: false, data: null, err: null });
     fetchHeavy('/tools/net-path/server', { ref: sel.ref, range }, ac.signal)
       .then((d) => { if (my === seqS.current) setSrv({ busy: false, data: d, err: null }); })
       .catch((e) => { if (my === seqS.current && e?.name !== 'AbortError') setSrv({ busy: false, data: null, err: e }); });
     return () => ac.abort();
   }, [sel, range]);
+  // 화면을 떠나면 진행 중인 경로 요청을 취소한다(서버 요청은 위 effect 정리가 취소)
+  useEffect(() => () => { ++seqP.current; acP.current?.abort(); }, []);
   // 법인 현황에서 고른 서버
   useEffect(() => { if (pick?.ref) { setSel({ ref: pick.ref, name: pick.name, type: pick.type }); setQ(pick.name || ''); setFind({ busy: false, data: null, err: null }); } }, [pick]);
 
@@ -163,7 +168,7 @@ function FrontCard({ d }) {
           {f.guest.lastScanTs ? <span style={NOTE}>마지막 스캔 {timeText(f.guest.lastScanTs)}({agoText(f.guest.lastScanTs)})</span> : null}</div>
         {(f.guest.ifaces || []).length > 0 && (
           <STable className="v3-table" minWidth={480}>
-            <thead><tr><th>인터페이스</th><th style={{ textAlign: 'right' }}>드롭</th><th style={{ textAlign: 'right' }}>오류</th><th style={{ textAlign: 'right' }}>기록 수</th><th>마지막</th></tr></thead>
+            <thead><tr><th>인터페이스</th><th style={{ textAlign: 'right' }}>드롭 패킷</th><th style={{ textAlign: 'right' }}>오류 패킷</th><th style={{ textAlign: 'right' }}>기록 수</th><th>마지막</th></tr></thead>
             <tbody>{f.guest.ifaces.map((x) => (
               <tr key={x.iface}><td style={MONO}>{x.iface}</td><td style={{ textAlign: 'right' }}>{countText(x.drop)}</td><td style={{ textAlign: 'right' }}>{countText(x.err)}</td>
                 <td style={{ textAlign: 'right' }}>{countText(x.events)}</td><td data-sort={x.lastTs}>{x.lastTs ? timeText(x.lastTs) : '—'}</td></tr>
@@ -198,6 +203,7 @@ function BmFront({ b }) {
           ))}</tbody>
         </STable>
       )}
+      {b.nicsTotal ? <div style={NOTE}>NIC 가 {countText(b.nicsTotal)}개라 앞 {countText(b.nics?.length)}개만 보입니다(위 판정 칸은 전체 기준).</div> : null}
       {b.detailOmitted && <div style={NOTE}>엣지가 보낸 자료에 NIC 별 상세가 빠져 있습니다(봉투 크기 상한).</div>}
     </div>
   );
@@ -258,9 +264,11 @@ function PathView({ r }) {
         chain={<PathChain hops={x.hops || []} a={p.a} b={p.b} complete={x.complete} />} hops={x.hops || []} v={r.verdicts?.[i]} gaps={x.gaps || []} />
     ))}
     {p.bSide && <HopTable title="B 쪽 구간(끊긴 뒤 B 의 게이트웨이에서 B 까지)" chain={<PathChain hops={p.bSide} b={p.b} complete />} hops={p.bSide} v={r.bSideVerdict} gaps={[]} />}
+    {(r.endHops || []).length > 0 && <HopTable title="경로 그림에 들지 않은 끝 포트(서버가 붙은 스위치 포트)" hops={r.endHops} v={r.endVerdict} gaps={[]} />}
     {(p.gaps || []).map((g, k) => <div key={`g${k}`} style={{ fontSize: 12.5, color: 'var(--text-dim)', overflowWrap: 'anywhere' }}><Pill color={g.kind === 'outside' ? TONE.purple : TONE.amber}>{GAP_LABEL[g.kind] || g.kind}</Pill> {g.reason || ''}</div>)}
     <div style={NOTE}><BoldText text={PORT_COUNTER_NOTE} /></div>
-    {pathNotes(r).map((t) => <div key={t} style={{ fontSize: 12.5, color: TONE.amber }}>{t}</div>)}
+    <div style={NOTE}><BoldText text={PATH_NOW_NOTE} /></div>
+    {[...pathNotes(r), ...otherCorpNotes(p)].map((t) => <div key={t} style={{ fontSize: 12.5, color: TONE.amber }}>{t}</div>)}
     {(p.notes || []).map((t, k) => <div key={`n${k}`} style={{ ...NOTE, overflowWrap: 'anywhere' }}>{t}</div>)}
     {(p.steps || []).length > 0 && (
       <details>
@@ -276,17 +284,20 @@ function HopTable({ title, chain, hops, v, gaps }) {
   const rows = [];
   hops.forEach((h, i) => {
     const role = roleText(h.role);
-    const add = (side, port, stv, member = false) => { if (port) rows.push({ k: `${i}-${side}-${port}`, i, h, role, side, port, st: stv, member }); };
-    add('in', h.inPort, h.inSt);
-    for (const m of h.inMembers || []) add('in', m.port, m.st, true);
-    add('out', h.outPort, h.outSt);
-    for (const m of h.outMembers || []) add('out', m.port, m.st, true);
+    // member = 홉 포트와 같은 묶음(채널이면 그 멤버 · 멤버면 그 채널과 형제) · channel = 묶음 채널 자신(장비가 채널 카운터를 따로 주기도 한다)
+    const add = (side, port, stv, member = false, channel = false) => { if (port) rows.push({ k: `${i}-${side}-${port}`, i, h, role, side, port, st: stv, member, channel }); };
+    add('in', h.inPort, h.inSt, false, !!h.inChannel);
+    for (const m of h.inMembers || []) add('in', m.port, m.st, true, !!m.channel);
+    add('out', h.outPort, h.outSt, false, !!h.outChannel);
+    for (const m of h.outMembers || []) add('out', m.port, m.st, true, !!m.channel);
   });
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
       <div style={ROW}><b style={{ fontSize: 13 }}>{title}</b><Pill color={vt.tone}>{vt.label}</Pill><span style={{ ...NOTE, overflowWrap: 'anywhere' }}>{vt.text}</span></div>
       {chain}
       {rows.length > 0 ? (
+        // 정렬 끔(사용자 규칙 '모든 표는 제목 클릭 정렬' 의 예외 — 점검 B U3): 줄 순서가 곧 경로(홉 1 → B)이고 묶음 멤버 줄(└)이 바로 위 포트에 딸려 있어,
+        //   정렬하면 어느 멤버가 어느 홉의 것인지 읽을 수 없다. 드롭이 큰 포트는 위 판정 줄의 '먼저 볼 곳' 이 가리킨다.
         <STable className="v3-table" minWidth={820} sortable={false}>
           <thead><tr><th>홉</th><th>스위치</th><th>역할</th><th>방향</th><th>포트</th><th>상태</th><th style={{ textAlign: 'right' }}>드롭 받음 / 보냄</th><th style={{ textAlign: 'right' }}>오류 받음 / 보냄</th><th style={{ textAlign: 'right' }}>표본</th></tr></thead>
           <tbody>{rows.map((x) => { const s = portStateText(x.st); return (
@@ -295,7 +306,7 @@ function HopTable({ title, chain, hops, v, gaps }) {
               <td style={{ ...MONO, overflowWrap: 'anywhere' }}>{x.h.hostname}</td>
               <td><span style={{ color: x.role.tone, fontSize: 12 }}>{x.role.label}</span></td>
               <td>{x.side === 'in' ? '들어옴' : '나감'}</td>
-              <td style={MONO}>{x.member ? `└ ${x.port}` : x.port}</td>
+              <td style={MONO}>{x.member ? `└ ${x.port}` : x.port}{x.channel ? <span style={NOTE}> 묶음</span> : null}</td>
               <td>{s ? <span title={s.title}><Pill color={s.tone}>{s.label}</Pill></span> : '—'}</td>
               <td style={{ textAlign: 'right' }}>{pairText(x.st?.inDrop, x.st?.outDrop)}</td>
               <td style={{ textAlign: 'right' }}>{pairText(x.st?.inErr, x.st?.outErr)}</td>
@@ -335,7 +346,7 @@ function FleetPane({ onPickServer }) {
         </div>
       </div>
       <div style={NOTE}><BoldText text={FLEET_NOTE} /></div>
-      {d && <div style={NOTE}>기간 {timeText(d.from)} ~ 오늘 · 담당 스위치 {countText(d.devices)}대 · 드롭 · 오류 포트 {countText(d.total)}개{d.truncated ? `(많은 순 앞 ${countText(d.max)}개만)` : ''}{d.lldpUnread ? ` · LLDP 를 못 읽은 스위치 ${countText(d.lldpUnread)}대(포트 종류 모름)` : ''}{d.fdbSkipped ? ` · MAC 표 조회 상한으로 ${countText(d.fdbSkipped)}개 포트는 서버를 붙이지 못함` : ''}{d.portsUnread ? ' · 포트 표를 일부 못 읽음' : ''}{d.addressHidden ? ' · 주소 가림' : ''}{d.demo ? ' · 데모 자료' : ''}</div>}
+      {d && <div style={NOTE}>기간 {timeText(d.from)} ~ 오늘 · 담당 스위치 {countText(d.devices)}대 · 드롭 · 오류 포트 {countText(d.total)}개{d.truncated ? `(많은 순 앞 ${countText(d.max)}개만)` : ''}{d.lldpUnread ? ` · LLDP 를 못 읽은 스위치 ${countText(d.lldpUnread)}대(포트 종류 모름)` : ''}{d.fdbSkipped ? ` · MAC 표 조회 상한으로 ${countText(d.fdbSkipped)}개 포트는 서버를 붙이지 못함` : ''}{d.addressHidden ? ' · 주소 가림' : ''}{d.demo ? ' · 데모 자료' : ''}</div>}
     </div>
     {st.err && <ErrorBox error={st.err} />}
     {st.busy && <Loading />}
@@ -358,14 +369,15 @@ function CorpCard({ c, onPickServer }) {
       <STable className="v3-table" minWidth={900} limit={all ? 0 : CORP_ROWS}>
         <thead><tr><th>스위치</th><th>포트</th><th>종류</th><th style={{ textAlign: 'right' }}>드롭 받음 / 보냄</th><th style={{ textAlign: 'right' }}>오류 받음 / 보냄</th><th>그 포트를 쓰는 서버</th></tr></thead>
         <tbody>{c.rows.map((r) => { const k = kindText(r.kind); const tail = serversTail(r); return (
-          <tr key={`${r.hostname}|${r.port}`}>
-            <td style={{ ...MONO, overflowWrap: 'anywhere' }}>{r.hostname}</td>
+          <tr key={r.rid ?? `${r.hostname}|${r.port}`}>
+            <td style={{ ...MONO, overflowWrap: 'anywhere' }}>{r.hostname}{r.cvpName ? <div style={{ ...NOTE, fontFamily: 'inherit' }}>{r.cvpName}</div> : null}</td>
             <td style={MONO}>{r.port}{r.lag ? <div style={NOTE}>{r.lag}</div> : null}</td>
             <td><Pill color={k.tone}>{k.label}</Pill></td>
             <td style={{ textAlign: 'right' }} data-sort={r.drop ?? ''}>{pairText(r.inDrop, r.outDrop)}</td>
             <td style={{ textAlign: 'right' }} data-sort={r.err ?? ''}>{pairText(r.inErr, r.outErr)}</td>
-            <td data-sort={r.serversTotal ?? -1} style={{ minWidth: 0 }}>
-              {r.kind === 'uplink' ? <span style={NOTE}>스위치 사이 링크 — 지나는 서버가 많아 늘어놓지 않습니다</span> : r.macsUnread ? <span style={{ fontSize: 12, color: TONE.amber }}>이 포트의 MAC 표를 읽지 못했습니다(조회 상한)</span> : (<>
+            {/* 정렬 값: 서버 수를 모르는 줄(스위치 사이 · MAC 표 못 읽음)은 '' — 방향과 상관없이 뒤로(점검 B U2 · web.md) */}
+            <td data-sort={r.kind === 'uplink' || r.macState !== 'ok' ? '' : (r.serversTotal ?? '')} style={{ minWidth: 0 }}>
+              {r.kind === 'uplink' ? <span style={NOTE}>스위치 사이 링크 — 지나는 서버가 많아 늘어놓지 않습니다</span> : r.macState !== 'ok' ? <span style={{ fontSize: 12, color: (macStateText(r) || {}).tone || TONE.amber }}>{(macStateText(r) || {}).text || 'MAC 표 상태를 모릅니다'}</span> : (<>
                 <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 6 }}>
                   {(r.servers || []).map((s) => (
                     <button key={s.ref} type="button" style={{ ...LINKBTN, fontWeight: 500 }} title={`${typeText(s.type)} · ${s.vcenterName}${s.host ? ` · 호스트 ${s.host}` : ''} — 눌러서 서버로 찾기`} onClick={() => onPickServer({ ref: s.ref, name: s.name, type: s.type })}>{s.name}</button>
@@ -373,6 +385,7 @@ function CorpCard({ c, onPickServer }) {
                 </span>
                 {!(r.servers || []).length && !tail ? <span style={NOTE}>배운 MAC 없음</span> : null}
                 {tail ? <div style={NOTE}>{tail}</div> : null}
+                {macStateText(r) ? <div style={{ fontSize: 12, color: macStateText(r).tone }}>{macStateText(r).text}</div> : null}
               </>)}
             </td>
           </tr>

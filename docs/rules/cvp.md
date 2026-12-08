@@ -463,7 +463,12 @@
     **heavyKey 에 판정 비트**(`accessBits` — `c?b?g?`) — 빠지면 같은 조회 합류로 권한이 다른 사용자가 한 결과를 나눠 받는다(v2.932 A1-01 과 같은 함정). 상대 · 베어메탈 고르기는 불투명 토큰만(원문 주소 거부).
   - **포트 기간 합은 조용히 자르지 않는다**: `portWindowSums` 는 가장 최근 표본부터(`ORDER BY ts DESC`) 상한 + 1 행을 읽어 닿으면 `truncated` · 경로는 상한 = 창 ÷ `LIMITS.intervalMs.min` + 60(7일 · 1분 주기도 안 잘린다 — `PORT_WINDOW_LIMIT_MAX` 안) ·
     원시 표본 보관일(`rawRetentionDays`)보다 긴 창은 `retentionClipped` · `span:true` 면 실제로 더한 표본의 `oldestTs` 를 주고 창 시작보다 창의 10% 넘게 늦으면 `lateStart`(화면 '0(기간 일부)' · 경로 판정 '읽은 범위에서 모두 0' 호박색).
-    `fdbByPorts` 의 포트 상한(`FDB_PORTS_MAX`) 밖은 map 에 넣지 않는다 → 그 포트는 `macsUnread`(빈 목록 = '배운 MAC 없음' 과 섞지 않는다).
+    `fdbByPorts` 의 포트 상한(`FDB_PORTS_MAX`) 밖은 map 에 넣지 않는다 → 그 포트는 `macState:'skipped'`(빈 목록 = '배운 MAC 없음' 과 섞지 않는다 · 같은 작업 점검 반영으로 `macsUnread` 를 대체).
+  - **점검 · 반증 반영(같은 작업 — 상세 `docs/design/net-path/README.md` 12.1)**: 판정 코어 하나(`netpath/core.js`) — 한쪽 값만 한 번도 없는 포트는 `novalue` + `half`(0 이 아니다) ·
+    MAC 표 상태 `macState`(skipped · never · over · ok — 장비마다 `l2_meta` 로) · 같은 법인 vCenter 서버만 붙이고 걸러진 MAC 은 `otherMacs` · 채널이면 멤버 · 멤버면 채널과 형제를 같이 읽는다 ·
+    경로 끝 후보는 법인으로 좁힌다(`pathCompute` `endCorps` — ⑭ 는 인자 없음 · 응답 무변경) · 게스트 NIC 은 '직전 값과 비교했나'(`compared` · 저장소 `pts`) ·
+    **비관리자 판본은 `maskNetPathBody`** — 공통 MAC 가림(`maskDeviceKeysAsync`)을 쓰되 `ref` · 토큰 모양 글자를 먼저 빼 두었다 돌려놓는다(그냥 쓰면 `masked-` 토큰의 16진 12자를 MAC 으로 보고 지운다 — 고르기가 깨진다).
+    베어메탈 고르기는 토큰만(원문 `ref` 는 있는지 없는지 오라클 — 반증 재현) · 이름이 그 서버 주소면 가린다.
   - **SQLite LIKE 는 ASCII 대소문자를 무시한다**: 흐름 대화 키 LIKE 뒤의 끝 정확 대조 줄이 그 보정이다(대문자 IPv6). 처음 주석이 '경계를 막는다' 고 적었던 것을 정정 · 시험이 대문자 IPv6 로 고정.
   - 변이 검증: 첫 판 34건(동등 1) · '기간 일부' 11건(동등 2 — oldestTs 가 없거나 빈 글자면 0 이 되어 창 시작보다 이르므로 결과가 같다).
 

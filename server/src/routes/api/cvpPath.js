@@ -13,7 +13,8 @@ import { requirePerm } from '../../auth/auth.js';
 import { isAdminReq } from '../../auth/addressMask.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
 import { listServers } from '../../cvp/registry.js';
-import { rowOwnerOf } from '../../cvp/overview.js';
+import { rowOwnerOf, corpResolver } from '../../cvp/overview.js';
+import { listDatacenters, datacenterOfVcenter } from '../../datacenter/store.js';
 import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';
 import * as cdb from '../../cvp/db.js';
 import { buildTopology, normPort } from '../../cvp/topology.js';
@@ -87,30 +88,49 @@ export const ROUTES_STALE_MS = 24 * 3600_000;
 /**
  * ⑭ 경로 계산(라우트 · 통신 경로 점검 net-path 가 같이 쓴다 — v3.87 에서 라우트 안 함수를 밖으로 옮겼다 · 응답 본문은 같다).
  * @param {object} qa parseQuery 결과(A)  @param {object} qb parseQuery 결과(B)  @param {{check:Function, stop?:Function}} hx heavyGate 문맥
- * @param {{admin:boolean}} o 관리자 판본 여부(가림)
+ * @param {{admin:boolean, endCorps?:Array<string|null>}} o 관리자 판본 여부(가림) · endCorps = 끝마다 법인 id(있으면 **그 법인 장비 · vCenter 에서만** 끝을 찾는다 —
+ *   통신 경로 점검이 흐름에서 꺼낸 주소는 법인이 정해져 있다. 법인끼리 같은 사설 주소를 쓰면 다른 법인 스위치 포트를 끝으로 잡아 그 포트 드롭을 이 서버 첫 홉 값으로 붙였다 ·
+ *   v3.87 반증 R2-2. ⑭ 라우트는 넘기지 않는다 — 응답 그대로)
  * @returns {Promise<{status?:number, body:object, internal?:{paths:Array<Array<{dev:string,inPort:string|null,outPort:string|null}>>, bSide:Array|null, ends:Array<{dev:string,port:string}|null>}}>}
  *   internal 은 **응답에 싣지 않는다**(내부 장비 키 agent␀cvp␀key — 홉 포트의 드롭 · 오류를 읽는 쪽만 쓴다). body.paths[i].hops[j] 와 같은 순서.
  */
-export async function pathCompute(qa, qb, hx, { admin = false } = {}) {
+export async function pathCompute(qa, qb, hx, { admin = false, endCorps = null } = {}) {
   const servers = listServers();
   const own = rowOwnerOf(servers);
+  let dcs = []; try { dcs = listDatacenters(); } catch { dcs = []; }
+  const corpOfCvp = corpResolver(servers, dcs);
+  const vcCorp = new Map();
+  const corpOfVc = (vc) => { if (!vcCorp.has(vc)) { let c = ''; try { c = String(datacenterOfVcenter(vc) || ''); } catch { c = ''; } vcCorp.set(vc, c); } return vcCorp.get(vc); };
+  // 끝 i 의 법인 거르기(없으면 거르지 않는다). 거른 뒤 남은 것이 없으면 '그 법인에서 못 찾음' 이다 — 다른 법인 것으로 대신하지 않는다(dropped 로 밝힌다)
+  const inCorp = (i) => { const c = Array.isArray(endCorps) ? endCorps[i] || null : null; return c ? (row) => corpOfCvp(row.cvpId).corpId === c : null; };
+  const subjIn = (i) => { const c = Array.isArray(endCorps) ? endCorps[i] || null : null; return c ? (x) => corpOfVc(x.vcenterId) === c : null; };
   // L3 자료(인터페이스 IP 색인은 세대로 기억 · 장비별 경로 표는 경로 위 장비만 푼다)
   const [ipc, meta] = await Promise.all([ipIndexFor(servers, own), l3store.l3Meta()]);
   if (ipc.unavailable || meta.unavailable) return { status: 503, body: { ok: false, reason: '경로 표 DB 를 열지 못했습니다.' } };
   // 끝 찾기 — 위치 찾기와 같은 계산. ARP(주소 색인 — 점 조회)로 IP ↔ MAC 을 대조한다: IP 가 vCenter 에 없으면 그 MAC 으로 한 번 더 찾고,
   //   여러 NIC 대상이면 그 IP 의 NIC 포트를 고른다(반증 P3). ARP 에 같은 IP 의 MAC 이 여럿(법인 간 겹침)이면 밝힌다.
   const ends = [];
-  for (const q of [qa, qb]) {
-    let r = await locateCompute(q, hx);
+  for (const [i, q] of [qa, qb].entries()) {
+    const keepRow = inCorp(i); const keepSubj = subjIn(i);
+    let dropped = 0;
+    const narrow = (res) => {
+      if (res.status || (!keepRow && !keepSubj)) return res;
+      const b = res.body || {};
+      const edge = Array.isArray(b.edge) ? b.edge : []; const subj = Array.isArray(b.subjects) ? b.subjects : [];
+      const e2 = keepRow ? edge.filter(keepRow) : edge; const s2 = keepSubj ? subj.filter(keepSubj) : subj;
+      dropped += (edge.length - e2.length) + (subj.length - s2.length);
+      return { ...res, body: { ...b, edge: e2, subjects: s2 } };
+    };
+    let r = narrow(await locateCompute(q, hx));
     if (r.status) return r;
     let viaArp = null; let ipMacs = null;
     if (q.kind === 'ip') {
       const ar = await l3store.arpByIp(q.ip);
-      const rows = (ar.rows || []).filter(own);
+      const rows = (ar.rows || []).filter(own).filter((x) => !keepRow || keepRow(x));
       ipMacs = new Set(rows.map((x) => x.mac));
       if (!(r.body.edge || []).length && rows.length) {
         const first = [...rows].sort((x, y) => (x.mac < y.mac ? -1 : x.mac > y.mac ? 1 : 0))[0];
-        const r2 = await locateCompute({ kind: 'mac', mac: first.mac }, hx);
+        const r2 = narrow(await locateCompute({ kind: 'mac', mac: first.mac }, hx));
         if (!r2.status) r = r2;
         const host = meta.rows.find((m) => m.agent === first.agent && m.cvpId === first.cvpId && m.key === first.key);
         viaArp = { mac: first.mac, hostname: host?.hostname || '', macs: ipMacs.size };
@@ -119,9 +139,9 @@ export async function pathCompute(qa, qb, hx, { admin = false } = {}) {
     let e = endOf(q, r.body, { ipMacs });
     if (q.kind !== 'ip' && e.ipChoices > 1 && e.mac) {
       const ar = await l3store.arpByMac(e.mac);
-      e = endOf(q, r.body, { macIps: new Set((ar.rows || []).filter(own).map((x) => x.ip)) });
+      e = endOf(q, r.body, { macIps: new Set((ar.rows || []).filter(own).filter((x) => !keepRow || keepRow(x)).map((x) => x.ip)) });
     }
-    ends.push({ ...e, ...(viaArp ? { arp: viaArp } : {}) });
+    ends.push({ ...e, ...(viaArp ? { arp: viaArp } : {}), ...(dropped ? { otherCorp: dropped } : {}) });
     hx.check();
   }
   // 토폴로지(링크 그래프)
