@@ -6211,5 +6211,11 @@ B 18건(높음 1 — 엣지 포탈에서 이벤트 구독 창에 닿을 수 없�
   - W9-3: 오류 상자 동안 반영한 /service 가 회복한 전체 현황을 가려 띠 · 시계가 없는 채 멈출 수 있다(401/403 이 풀리는 사이 POST 가 가는 중이어야 함 — 이번 판에서 생긴 것 아님).
   - W9-4: 변이 L16(`since > after` → 참)이 시험을 통과 · 지켜보는 동안의 `isEnded` 두 곳은 죽은 줄(차분 퍼즈 140만 사건 갈림 0).
   - 확인 못 함: React StrictMode 이중 effect(코드 읽기만) · 실제 계정의 권한 축(AUTH 꺼짐 — 403 주입으로만) · 대체된 요청도 서버는 끝까지 계산.
+- 릴리스 실행 실패(PR #1238 머지 225c89c6 · release 48173545659 — PR CI · 로컬 verify 는 통과): `stall2675` ⑦ `database is locked`(0.6ms — 기다리지 않음).
+  지표 · iDRAC DB 는 v3.80 부터 WAL 체크포인트 워커 스레드가 WAL 을 다시 시작하는 동안 쓰기 잠금을 쥐는데(`util/walCheckpointer.js`), 시험이 따로 연 연결이
+  busy_timeout 0 · 늦춘 BEGIN 이라 그 순간과 겹치면 곧바로 던졌다(다른 스레드가 쓰기 잠금 200ms — 고치기 전 0ms 실패 · 고친 뒤 232ms 기다려 성공 재현).
+  → 그 파일의 따로 여는 연결 7곳을 `openRaw`(busy_timeout 5초) · 쓰기 트랜잭션 5곳을 `BEGIN IMMEDIATE` 로. 이번 판 변경(웹 · ossec 시험)과는 무관.
+  - 남긴 것: 같은 꼴(따로 연 연결 + 늦춘 BEGIN · 대기 없음)이 시험 11파일에 더 있다(`audit2602c` · `audit2680b` · `bmPerf2921Migrate` · `bmusageAudit81` · `capForecast2672` ·
+    `capacitySummary2689` · `rackGapsDb1126` · `rackR15fix1202` · `rackR16fix1202` · `rackR9fix1201` · `sweep2932BmPerf`) — 모듈이 그 파일을 워커와 함께 연 뒤에 쓰는 곳인지 가리고 스윕으로 고정하는 것은 별건.
 - 회귀: `web/src/views/tools/osSecurityWatch.test.js`(상태 × 사건 표 + 시드 고정 속성 시험 3,000열 × 160단계 · /run 지연 포함) · `osSecurityState.test.js` · `osSecurityText.test.js` ·
   `osSecurityToolSweep.test.js`(실행기 꼴 고정) · `web/src/test/_osSecWatchKit.js` · 동작 시험 54개 · `server/test/ossecBusyRunIdW7.test.js`.
