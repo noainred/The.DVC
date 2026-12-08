@@ -38,8 +38,9 @@ const { setPeriodicProvider } = await import('../src/periodic/providers.js');
 const { dayIndex, dayStartMs } = await import('../src/util/dayKey.js');
 // ⑪ 이 쓰는 실제 api — 시험 등록 사이에 최상위 await 를 두지 말 것(2026-12-08): 예전에는 ⑩ 과 ⑪ 사이에서 불렀다. 그 await 동안 먼저 등록한 시험(① ~ ⑩)이
 //   모두 끝나 있으면(--test-name-pattern 으로 거른 실행은 늘) 시험 실행기가 파일이 끝났다고 보고 맨 위 after(임시 폴더 지우기)를 먼저 돌려, ⑪ ~ ⑭ 가 지워진
-//   설정 폴더(vcenters.json 없음)에서 돌았다 — ⑭ 를 혼자 돌리면 늘 실패한 까닭. 전체 실행에서도 그 import 가 ① ~ ⑩ 보다 늦게 끝나면 같은 일이 생기는 자리였다
-//   (실측 3회 — ⑥ 도중에 끝났다). 한 번에 다 불러 두면 시험이 모두 등록된 뒤에 돈다.
+//   설정 폴더(vcenters.json 없음)에서 돌았다. 또 그 import 가 어느 시험 도중에 끝나면 그 시험이 건 공급자를 실제 api 의 공급자(veeam.js 'backup-observe')가
+//   덮는다(추정) — ⑨ 를 혼자 돌리면 늘 실패했다(after 를 꺼도 실패 · ⑨ 안에서 import 를 먼저 끝내면 통과 — 실측). 혼자 돌리면 ⑨ · ⑬ · ⑭ 가 실패했고, 전체 실행에서도
+//   import 가 끝나는 때(실측 3회 — ⑥ 도중)에 달린 자리였다. 한 번에 다 불러 두면 시험이 모두 등록된 뒤에 돈다.
 const { api } = await import('../src/routes/api.js');
 const pdb = await import('../src/periodic/db.js');
 
@@ -388,18 +389,26 @@ test('⑦ DB — 확정 · 짧은 끊김 채움 · 긴 끊김 확인 불가 · �
     '오래 안 보인 법인은 없어졌다고 본다(앞으로의 회차에 확인 불가로 남지 않는다)');
 
   // 정리는 ⑦ 이 쓴 법인의 줄로 센다(2026-12-08 — 원장 전체 수로 세면 ⑦ 보다 먼저 돈 시험(⑦-2 · ⑭ …)이 뒤 날에 쓴 줄이 남아, 시험 순서를 바꾼 8가지가 모두 여기서 실패했다)
+  //   원장 정보(backupLedgerInfo — 화면 '적재 상태' 의 수)는 정리 앞뒤마다 같은 순간 그 표의 전체 줄 수와 **같아야** 한다 — 순서와 무관한 정확한 값
+  //   (반증 D1: 한때 '>=' 로만 봐서 COUNT(*) + 5 를 못 잡았다)
   const MINE = ['v1', 'v2', 'b1', 'b2', 'b3', 'c9'];
   const ledger = await pdb.getPeriodicDb();
+  const count = (table) => ledger.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
   const mine = (table) => ledger.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE vc IN (${MINE.map(() => '?').join(', ')})`).get(...MINE).n;
-  const info0 = await S.backupLedgerInfo();
+  const infoIs = async (tag) => {
+    const i = await S.backupLedgerInfo();
+    assert.deepEqual({ obs: i.obs, days: i.days }, { obs: count('pr_bk_obs'), days: count('pr_bk_day') }, `원장 정보의 수 = 그 표의 줄 수(${tag})`);
+  };
+  await infoIs('정리 전');
   const obs0 = mine('pr_bk_obs'); const days0 = mine('pr_bk_day');
-  assert.ok(obs0 > 0 && days0 > 0 && info0.obs >= obs0 && info0.days >= days0, `시험 전제: ⑦ 의 줄이 있다(${obs0} · ${days0} · ${JSON.stringify(info0)})`);
+  assert.ok(obs0 > 0 && days0 > 0, `시험 전제: ⑦ 의 줄이 있다(${obs0} · ${days0})`);
+  assert.notEqual(count('pr_bk_day'), count('pr_bk_vmday'), '시험 전제: 날 결과 수와 VM 실패 줄 수가 달라 다른 표를 세면 드러난다');
   await S.pruneBackup(400, T0 + (L.RAW_KEEP_DAYS + 7) * DAY);
-  const info1 = await S.backupLedgerInfo();
+  await infoIs('관측 정리 뒤');
   assert.equal(mine('pr_bk_obs'), 0, '관측 원본은 40일 뒤 지운다');
-  assert.ok(info0.obs - info1.obs >= obs0, `원장 정보의 관측 수도 그만큼 준다(${info0.obs} → ${info1.obs})`);
   assert.equal(mine('pr_bk_day'), days0, '날 결과는 보관 일수 안이면 남긴다');
   await S.pruneBackup(92, T0 + 100 * DAY);
+  await infoIs('날 결과 정리 뒤');
   assert.equal(mine('pr_bk_day'), 0, '날 결과는 보관 일수 뒤 지운다');
 });
 
