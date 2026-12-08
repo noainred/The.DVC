@@ -128,9 +128,16 @@ test('④ 가림 — 함수', async () => {
   // 호스트 업링크 근거 — v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘")부터 비관리자에게는 NIC 표의 MAC 도 가리므로 근거의 MAC 은 **전부** 가린다
   //   (v3.47 의 '이 호스트 NIC MAC 은 그대로' 는 NIC 표가 MAC 을 보이던 때의 규칙 — maskForeignMacs 함수 자체는 위에서 그대로 시험한다)
   assert.match(src('../src/routes/api/hostSan.js'), /const mkS = \(x\) => \(admin \? x : maskMacText\(mk\(x\)\)\);/);
-  // ReDoS — 길이 10배에 시간이 100배가 되지 않는다
-  const tm = (n) => { const s = '0a:'.repeat(n); const t0 = process.hrtime.bigint(); for (let i = 0; i < 50; i++) C.maskMacText(s); return Number(process.hrtime.bigint() - t0); };
-  tm(100); assert.ok(tm(1300) < tm(130) * 40);
+  // ReDoS — 길이 10배에 시간이 100배가 되지 않는다. 비율 시험 틀(docs/rules/common.md): 예전 판은 50번 · 벽시계 · 한 번씩이라 작은 쪽이 약 0.25ms 였고
+  //   2026-12-08 전량 verify(에이전트 셋과 동시)에서 한 번 기준 40배를 넘었다(단독 9/9 통과). 일은 반복(REPS — 작은 쪽 약 4ms) · 데우기 ·
+  //   작은 쪽과 큰 쪽을 번갈아 5회 재 각각 최솟값 · 이 프로세스의 CPU 시간. 잰 값: 지금 코드 9.6~9.9배 · 접두마다 다시 훑는 제곱 변이 약 95배.
+  const REPS = 800;
+  const cpu = (s) => { const c0 = process.cpuUsage(); for (let i = 0; i < REPS; i += 1) C.maskMacText(s); const d = process.cpuUsage(c0); return (d.user + d.system) / 1000; };
+  const small = '0a:'.repeat(130); const big = '0a:'.repeat(1300);
+  cpu(small); cpu(big);   // 데우기
+  let a = Infinity; let b = Infinity;
+  for (let i = 0; i < 5; i += 1) { a = Math.min(a, cpu(small)); b = Math.min(b, cpu(big)); }
+  assert.ok(b / Math.max(a, 0.2) < 40, `선형(10배 길이에 ${(b / a).toFixed(1)}배 — 제곱이면 약 100배 · CPU ${a.toFixed(2)} → ${b.toFixed(2)}ms)`);
 });
 
 test('④ 가림 — 실제 라우터(비관리자)', async () => {
