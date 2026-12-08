@@ -36,7 +36,17 @@ export function hostVariants(h) {
   const bare = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/.*$/, '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
   // 110회차(재현): 소문자 표기도 함께 — REST 수집(fetch)은 URL 이 호스트 이름을 소문자로 바꿔 쓰므로 오류 문구('getaddrinfo ENOTFOUND stor01.corp' ·
   //   TLS 상대 인증 거부 '… stor01.corp:8080 장비 인증서를 …')가 소문자다. 등록부는 입력한 대소문자를 그대로 둬('STOR01.Corp') 그 문구가 가려지지 않았다.
-  return [...new Set([raw, bare, raw.toLowerCase(), bare.toLowerCase()].filter(Boolean))];
+  // 랙 38회차 R38S-1(재현 · 그 전부터): 끝 점을 뗀 몸도 — 'idrac-t1.mgmt.example.'(DNS 절대 이름)과 'idrac-t1.mgmt.example' 은 같은 이름인데
+  //   변형이 점 붙은 꼴뿐이라 점 없이 적은 글(랙 이름 · 오류 문구)이 가려지지 않았고 랙 시리얼 칸 검사도 통과했다(반대 방향은 짧은 바늘이 먼저 걸려 가려졌다).
+  //   떼기는 선형으로(`/\.+$/` 는 점이 긴 글에서 되짚는다 — 루트 CLAUDE.md 정규식 규칙).
+  const stem = trimTrailingDots(bare);
+  return [...new Set([raw, bare, stem, raw.toLowerCase(), bare.toLowerCase(), stem.toLowerCase()].filter(Boolean))];
+}
+/** 끝의 점(들)을 뗀다 — 선형. 'a.b.' → 'a.b' · '...' → ''. */
+export function trimTrailingDots(s) {
+  let e = s.length;
+  while (e > 0 && s.charCodeAt(e - 1) === 46) e -= 1;
+  return e === s.length ? s : s.slice(0, e);
 }
 
 /*

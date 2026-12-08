@@ -19,7 +19,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, dragMarks, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -107,14 +107,14 @@ export function DemoNoticeBar({ notice, busy, onAccept }) {
 }
 
 /** 랙 하나(정면도). 편집 모드면 끌어 놓기 대상. */
-function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, onDragOverRack, onDropRack, onDragLeaveRack, preview }) {
+export function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, onDragOverRack, onDropRack, onDragLeaveRack, preview }) {
   const H = rack.heightU;
   const shown = placesForFace(places, face);
   const us = useMemo(() => Array.from({ length: H }, (_, i) => H - i), [H]);
   const slotsRef = useRef(null);
   const yOf = (e) => { const r = slotsRef.current?.getBoundingClientRect(); return r ? e.clientY - r.top : 0; };
   const t = rack.totals || {};
-  const pv = preview && preview.rackId === rack.id ? preview : null;
+  const { pv, dragId } = dragMarks(edit, drag, preview, rack.id);   // 편집 중일 때만(38회차 R38W-1)
   return (
     <div style={{ width: 236, flex: '0 0 auto', minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, padding: '0 2px 4px', whiteSpace: 'nowrap', overflow: 'hidden' }}>
@@ -152,14 +152,14 @@ function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, on
             const rearOfFull = face === 'rear' && p.face === 'full';
             const back = rearOfFull && mode !== 'status';   // 상태 보기에서는 뒷면이어도 상태 색을 그대로(장애가 회색에 묻히지 않게)
             const isSel = p.id === selId;
-            const dragging = drag?.type === 'place' && drag.id === p.id;
+            const dragging = !!dragId && dragId === String(p.id);
             return (
               <button
                 key={p.id}
                 type="button"
                 draggable={edit}
                 onDragStart={edit ? (e) => { e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', p.id); } catch { /* */ } drag.start({ type: 'place', id: p.id, size: p.uSize, face: p.face }); } : undefined}
-                onDragEnd={edit ? () => drag.end() : undefined}
+                onDragEnd={() => drag.end()}   // 늘 — 끄는 도중 편집이 잠겨도 끝나면 비운다(38회차 R38W-1)
                 onClick={() => onPick(p.id)}
                 title={`${p.label || p.serial || '이름 없음'} — ${rack.name} ${fmtU(p)} · ${FACE_LABEL[p.face] || ''}${p.demo ? ' · 데모(mock) 때 넣은 장비' : ''}`}
                 aria-label={`${p.label || p.serial || '이름 없음'}, ${rack.name} ${fmtU(p)}, ${rearOfFull ? `뒷면${back ? '' : `, ${c.val}`}` : c.val}${p.demo ? ', 데모' : ''}`}
@@ -736,6 +736,9 @@ export default function RackTool() {
     start: (d) => setDragInfo(d),
     end: () => { setDragInfo(null); setPreview(null); },
   }), []);
+  // 편집이 잠기면(낡은 화면 · 권한 회수 · 편집 끝내기) 끌기 상태를 비운다 — 다시 열려도 옛 끌기 · 미리 보기가 되살아나지 않게(38회차 R38W-1)
+  const editing = edit && canEdit;
+  useEffect(() => { if (!editing) drag.end(); }, [editing, drag]);
   const candOf = (rack, y) => {
     if (!dragInfo) return null;
     const size = dragInfo.size || 1;
@@ -955,7 +958,7 @@ export default function RackTool() {
                   <div key={u.serverId}
                     draggable={edit && canEdit}
                     onDragStart={edit && canEdit ? (e) => { try { e.dataTransfer.setData('text/plain', u.serverId); } catch { /* */ } setDragInfo({ type: 'server', size: 1, face: 'full', ...u }); } : undefined}
-                    onDragEnd={edit && canEdit ? () => drag.end() : undefined}
+                    onDragEnd={() => drag.end()}
                     style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderTop: '1px solid var(--border-soft)', minHeight: 44, boxSizing: 'border-box', cursor: edit && canEdit ? 'grab' : 'default' }}>
                     <span style={{ fontSize: 10, fontWeight: 700, border: '1px solid var(--border)', borderRadius: 5, padding: '1px 6px', color: '#c3cee0' }}>서버</span>
                     <div style={{ minWidth: 0, flex: 1 }}>

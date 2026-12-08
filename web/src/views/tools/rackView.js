@@ -481,6 +481,17 @@ export function viewAfterMove(view, roomId, placeId, rackId, uStart) {
   };
 }
 
+/**
+ * 랙 하나에 그릴 끌기 표시(순수) — 편집 중일 때만: 이 랙의 놓기 미리 보기(`pv`)와 흐리게 그릴 끌던 장비 id(`dragId`).
+ * 38회차 R38W-1(재현 · 11-26 '낡음 표시는 화면 자료에' 부터): 끄는 도중 편집이 잠기면(저장 뒤 다시 불러오기 실패 — 낡은 화면 · 권한 회수) 끌기 · 놓기 손잡이가
+ *   떨어져 dragend 를 받지 못했고, 미리 보기 상자 · 초록 테두리 · 흐린 장비는 편집 여부와 상관없이 그려져 '다시 시도' · 면 바꾸기 · '편집 끝내기' 뒤에도 남았다.
+ *   그리기는 편집 여부로 거르고, 상태 자체는 편집이 잠기는 순간 비운다(`RackTool.jsx` — 다시 열려도 옛 끌기가 되살아나지 않게).
+ */
+export function dragMarks(edit, drag, preview, rackId) {
+  if (!edit) return { pv: null, dragId: '' };
+  return { pv: preview && preview.rackId === rackId ? preview : null, dragId: drag?.type === 'place' && drag.id != null ? String(drag.id) : '' };
+}
+
 /** 이력 action → 글자. */
 export const ACTION_LABEL = Object.freeze({
   'site.add': '데이터센터 추가', 'site.rename': '데이터센터 이름 변경', 'site.remove': '데이터센터 삭제',

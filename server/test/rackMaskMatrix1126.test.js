@@ -35,6 +35,8 @@ registry.importServers([
   { id: '10.20.30.4', name: '10.20.30.4', host: '10.20.30.4', username: 'root', password: 'x', serviceTag: 'IPA0004', vcenterId: 'vc-a' },
   { id: '10.20.30.41', name: '10.20.30.41', host: '10.20.30.41', username: 'root', password: 'x', serviceTag: 'IPA0041', vcenterId: 'vc-a' },
   { id: 's-a', name: 'srv-a', host: 'https://idrac-a1.mgmt.example', username: 'root', password: 'x', serviceTag: 'SVA0001', vcenterId: 'vc-a' },
+  // 38회차 R38S-1: 끝 점(DNS 절대 이름)으로 등록한 주소 — 점 없이 적은 글도 같은 이름이다
+  { id: 's-dot', name: 'srv-dot', host: 'https://idrac-d1.mgmt.example.', username: 'root', password: 'x', serviceTag: 'SVD0001', vcenterId: 'vc-a' },
   // 2회차 반증 C2 · C3: 짧은 등록 주소 · 4자 태그 · 자리표시 태그(범위 밖 vCenter 의 서버 — 재료는 등록부 전체에서 모은다)
   { id: 's-kr1', name: 'srv-kr1', host: 'kr1', username: 'root', password: 'x', serviceTag: 'TEST', vcenterId: 'vc-b' },
   { id: 's-esx', name: 'srv-esx', host: 'esx-07', username: 'root', password: 'x', serviceTag: 'None', vcenterId: 'vc-b' },
@@ -63,6 +65,8 @@ const ADDR_ROWS = [
   ['bmc fe80::a35에 연결', 'fe80::a35'], ['bm9x에 연결된 스위치', 'bm9x'], ['idrac-a1.mgmt.example의 예비', 'idrac-a1'], ['10.20.30.61번 장비', '10.20.30.61'],
   // 4회차 점검 보안 5: 'masked-' 로 시작하는 낱말도 원문이다
   ['masked-10.20.30.62 rear', '10.20.30.62'], ['masked-10.20.30.63', '10.20.30.63'],
+  // 38회차 R38S-1: 끝 점으로 등록한 주소를 점 없이 · 대문자로 적은 글
+  ['bmc idrac-d1.mgmt.example rear', 'idrac-d1'], ['see https://IDRAC-D1.Mgmt.Example/ui', 'idrac-d1'],
 ];
 const KEEP_ROWS = ['가상화서버 #2 (12U)', '점검 12:30 예정', 'fw 1.2.3', 'Unity array (예비)', 'face cafe deadbeef',   // 그대로 보여야 하는 이름
   // 2회차 반증 C3 가: 시각 · 포트 · 콜론이 든 이름은 IPv6 가 아니다
@@ -97,15 +101,15 @@ const paths = (v) => ({
 test('준비: 표기마다 장비 하나씩(관리자) — 랙 둘에 나눠 놓는다', async () => {
   const s = (await op({ op: 'site.add', corpId: 'kr', name: 'S' })).body.id;
   roomId = (await op({ op: 'room.add', siteId: s, name: 'R' })).body.id;
-  const k1 = await op({ op: 'rack.add', roomId, rev: 0, rack: { name: 'A1', heightU: 42 } });
-  const k2 = await op({ op: 'rack.add', roomId, rev: k1.body.rev, rack: { name: 'A2', heightU: 42 } });
-  rev = k2.body.rev;
+  // 랙 셋(한 랙에 40대) — 38회차에 표가 80대를 넘어 셋째 랙을 더했다
+  const racks = []; rev = 0;
+  for (const name of ['A1', 'A2', 'A3']) { const k = await op({ op: 'rack.add', roomId, rev, rack: { name, heightU: 42 } }); racks.push(k.body.id); rev = k.body.rev; }
   const all = [...ADDR_ROWS.map((r) => ({ label: r[0] })), ...KEEP_ROWS.map((label) => ({ label })), ...SER_ROWS.map(([label, serial]) => ({ label, serial, kind: 'storage' })),
     { label: 'EDG2222', serial: 'EDG2222', kind: 'server' }, { label: 'spare EDG2222', kind: 'other' },
     ...SHORT_SERIALS.map(([label, serial]) => ({ label, serial, kind: 'storage' })),
     { label: 'idrac-AB12 spare', kind: 'other' }, { label: 'latest test box', kind: 'other' }, { label: 'lab12 glued', kind: 'other' }];
   for (const [i, x] of all.entries()) {
-    const p = await op({ op: 'place.add', rackId: i < 40 ? k1.body.id : k2.body.id, rev, place: { face: 'full', uStart: (i % 40) + 1, uSize: 1, kind: 'other', ...x } });
+    const p = await op({ op: 'place.add', rackId: racks[Math.floor(i / 40)], rev, place: { face: 'full', uStart: (i % 40) + 1, uSize: 1, kind: 'other', ...x } });
     assert.equal(p.statusCode, 200, `${x.label}: ${JSON.stringify(p.body)}`); rev = p.body.rev;
   }
 });

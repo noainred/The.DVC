@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer, collectorDcMaps, remoteServersResolved } from '../insights/analysisServers.js';
 import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
-import { hostVariants } from '../auth/addressMask.js';
+import { hostVariants, trimTrailingDots } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
@@ -228,7 +228,8 @@ function hostBody(h) {
   const sl = b.indexOf('/'); if (sl >= 0) b = b.slice(0, sl);
   if (b.startsWith('[')) { const e = b.indexOf(']'); return e > 0 ? b.slice(1, e) : b.slice(1); }
   if (isIP(b)) return b;                                       // 대괄호 없는 IPv6 — 마지막 마디는 포트가 아니다
-  return b.replace(/:\d+$/, '');
+  // 끝 점(DNS 절대 이름)도 뗀다 — `hostVariants` 가 뗀 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(38회차 R38S-1: '1-2.' 이 '1-2' 와 달리 주소로 읽혀 '1-2' 바늘이 생기지 않게)
+  return trimTrailingDots(b.replace(/:\d+$/, ''));
 }
 function HOST_BODY_HAS_ADDR(h) {
   const b = hostBody(h);
