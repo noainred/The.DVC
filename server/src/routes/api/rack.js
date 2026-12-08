@@ -1016,7 +1016,7 @@ export function registerRack(api) {
       if (!corpId || !canRead(acc, corpId) || !/^\d{1,12}$/.test(String(req.params.vid))) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
       // 27회차 R27L-1: 판 상세 계산은 한 번에 하나씩 줄을 선다 — 받을 사람이 떠나면(화면이 다른 판을 눌러 앞 요청을 끊음) 줄에서 빠진다(그 계산을 기다리는 요청이 없으면 시작하지 않는다).
       //   28회차: 이미 시작한 계산은 끝까지 돌아 캐시에 든다 — 시한으로 끊긴 뒤 다시 보낸 요청이 처음부터 하지 않는다(R28L-2).
-      abortWhenClientGone(req, res, ac);   // 31회차 R31S-1: res 'close' 만으로는 파이프라인에 줄 선 요청의 끊김을 놓친다 — req 'close' · 이미 끊긴 소켓도
+      abortWhenClientGone(req, res, ac);   // 31회차 R31S-1: res 'close' 만으로는 파이프라인에 줄 선 요청의 끊김을 놓친다 — 소켓 'close' · 이미 끊긴 소켓도(32회차 R32S-1: req 'close' 는 본문을 읽으면 응답 전에 온다)
       const { mask, d } = await stableRead(req, async (v) => {
         const mask = await v.forCorp(corpId);
         // 되돌리기 미리 보기(restore)는 관리자 판본에만 싣는다 — 비관리자 요청은 계산도 하지 않는다(26회차 R26L-2 — 버릴 차이를 계산했다)
