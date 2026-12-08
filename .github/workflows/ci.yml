@@ -38,7 +38,10 @@ concurrency:
 
 jobs:
   server-and-web:
-    timeout-minutes: 30 # v2.480: 기본 6시간 — 127.0.0.1 바인딩 멈춤 사례가 있어 러너 장기 점유 방지
+    # v2.480: 기본 6시간 — 127.0.0.1 바인딩 멈춤 사례가 있어 러너 장기 점유 방지. 2026-12-08: 30 → 45분 — 시험이 늘어 30분이 실제로 모자랐다
+    #   (러너 실측: main v3.86.0 서버 단위시험 단계 24분 37초 · 25분 15초 · 작업 전체 28분 13초 · 28분 44초 / PR #1222 는 단계 27분 25초에서
+    #   웹 시험 도중 30분 시한으로 취소됨 — 시험 실패가 아니라 시한). 멈춤 방지 뜻은 그대로다(파일마다 --test-timeout=120000 이 따로 있다).
+    timeout-minutes: 45
     name: 서버 단위테스트 + 웹 빌드
     runs-on: ubuntu-latest
     steps:
@@ -57,6 +60,20 @@ jobs:
 
       - name: 서버 단위테스트 (node:test)
         run: npm --prefix server test
+
+      # v3.78 dbg3(반증 2회차 F-2): 설치 스크립트의 교체 구간 방어(작업 폴더에 서비스 계정이 들어가지 못함 · 작업 폴더 소유 확인 ·
+      # chown 재시도 · 위 폴더 소유 알림 · dbg4 sticky 부모의 설치 폴더 이름 맞바꾸기(nobody))를 고정하는 시험은 root 와 다른 계정(daemon · nobody · runuser)이 있어야 돈다 — 위 단계(비 root
+      # runner 계정)에서는 건너뛴다. 여기서 root 로 다시 돌리고, **건너뛴 시험이 하나라도 있으면 실패**한다(조용히 지나가지 않게).
+      # 시험이 만드는 임시 폴더는 os.tmpdir()(/tmp) 아래라 작업 트리에 root 소유 파일을 남기지 않는다.
+      - name: 설치 스크립트 시험 — root 로(작업 폴더 · 소유 확인)
+        working-directory: server
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/ossec-install-root.tap"
+          sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js test/ossecDbg4I.test.js test/ossecDbg5I.test.js test/ossecDbg6I.test.js | tee "$out"
+          skipped="$(sed -n 's/^# skipped \([0-9][0-9]*\)$/\1/p' "$out" | tail -n 1)"
+          if [ -z "$skipped" ]; then echo "::error::건너뛴 시험 수를 읽지 못했습니다(# skipped 줄 없음)"; exit 1; fi
+          if [ "$skipped" != 0 ]; then echo "::error::root 로 돌렸는데 건너뛴 시험이 ${skipped}개입니다 — 러너에 daemon · nobody 계정 · runuser · unshare -m(사설 마운트 이름공간) · chroot · python3(ACL 시험) 가 되는지 확인하세요"; exit 1; fi
 
       # v2.689(I1): uagmon(UAG 모니터) 단위테스트가 CI 어디서도 돌지 않아 SSRF 가드(lib/guard.js) 회귀가
       # 게시까지 갈 수 있었다. Node 내장 모듈만 쓰므로 설치가 필요 없다.
@@ -190,6 +207,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ui-fit-shots"
           node scripts/ui-fit/realOsTables.cjs 4797 1280,1366,1369,1440,1548,1920,400 "$RUNNER_TEMP/ui-fit-shots"
 
+      # v3.78 디버깅 3회차: OS 보안 점검 화면(#/tools/os-security)의 동작 회귀 시험 — 숨긴 탭 · 다시 읽기 실패 · 진행 폴링 간격 · 회차 끝 · 결과 글 자리 ·
+      #   늦게 닿은 옛 전체 현황 같은 '구조는 같은데 동작이 틀린' 변이는 vitest(node — jsdom 없음) · 소스 확인 시험이 못 잡았다(반증 2회차 28개 중 24개 생존).
+      #   os-security API 는 스크립트가 만든 응답 · 가짜 시계로 돌려 목 서버 상태와 무관하다(같은 목 서버 · 같은 Chromium).
+      - name: OS 보안 점검 화면 동작
+        env:
+          UI_FIT_PLAYWRIGHT: ${{ runner.temp }}/pw/node_modules/playwright/package.json
+        run: |
+          mkdir -p "$RUNNER_TEMP/os-sec-shots"
+          node scripts/ui-fit/osSecurityBehavior.cjs 4797 "$RUNNER_TEMP/os-sec-shots"
+
       - name: 실패 화면 · 서버 로그 올리기
         if: failure()
         uses: actions/upload-artifact@v4
@@ -197,6 +224,7 @@ jobs:
           name: ui-fit-failure
           path: |
             ${{ runner.temp }}/ui-fit-shots
+            ${{ runner.temp }}/os-sec-shots
             ${{ runner.temp }}/mock.log
           retention-days: 7
 

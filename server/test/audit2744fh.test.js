@@ -464,7 +464,8 @@ test('FH ⑦ install.sh — 6-0-1 이 portal.env 경로를 grep 으로 다시 �
   const body = INSTALL.replace(/^\s*#.*$/gm, '');
   assert.doesNotMatch(RMA_REGION.replace(/^\s*#.*$/gm, ''), /grep[^\n]*"\$PENV"/, '6-0-1 에서 원본 경로를 grep 하지 않는다');
   assert.ok(body.indexOf('vp_rma_env_request "$CONFIG_DIR/portal.env"') > 0);
-  assert.ok(body.indexOf('vp_rma_env_request "$CONFIG_DIR/portal.env"') < body.indexOf('chown -R "$SERVICE_USER:$SERVICE_USER" "$PREFIX"'));
+  assert.ok(body.indexOf('vp_rma_env_request "$CONFIG_DIR/portal.env"') < body.indexOf('chown -R -- "$SERVICE_USER:$SERVICE_USER" .'));   // dbg4: 설치 폴더는 고정한 자리(vp_cd_prefix)에서 '.'
+  assert.ok(body.indexOf('chown -R -- "$SERVICE_USER:$SERVICE_USER" .') > 0);
   const snapFn = shellFn(INSTALL, 'vp_cfg_snap');
   assert.match(snapFn, /"--attributes-only","--preserve=all","--","\/dev\/fd\/3"/, 'node 경로는 연 fd(/dev/fd/3)에서 속성을 옮긴다 — 경로를 다시 찾지 않는다');
   assert.match(snapFn, /O_NOFOLLOW\|C\.O_NONBLOCK/, '단일 열기(O_NOFOLLOW|O_NONBLOCK)는 그대로');

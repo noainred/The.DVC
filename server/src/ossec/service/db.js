@@ -5,6 +5,7 @@
  * 계열 수(루트 CLAUDE.md 성능 규칙 — 먼저 센다):
  *  · latest  : 대상 수만큼(VM 5,850 + 베어메탈 212 ≈ 6,062행 · 행마다 항목 18개 JSON 약 3KB → 약 18MB).
  *  · history : 대상 × 회차. 주 1회 × 6,062 × 400일 ≈ 35만행(행 약 200B → 약 70MB). 400일 넘은 행은 정리한다(조각 · 스로틀).
+ *  · latest 의 범위 밖 행(gone_at)은 조회가 SQL 로 걸러 읽지 않고, 범위 밖이 된 지 400일이 지나면 정리한다(교체되는 VM 이 쌓이지 않게).
  *  · runs    : 회차마다 1행. kv : 설정 문서 1행.
  * 적재는 대상 하나에 트랜잭션 하나(latest + history 두 행) — 대량 적재가 없다(대상마다 따로 온다).
  */
@@ -50,19 +51,39 @@ export async function openOssecDb(file) {
   ensureColumn(db, 'latest', 'prev_items', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, 'latest', 'gone_at', 'INTEGER');
   ensureColumn(db, 'history', 'score_state', "TEXT NOT NULL DEFAULT ''");
+  // 범위 밖 행을 조회에서 SQL 로 거르고(항목 JSON 을 읽지 않게) 오래된 것을 정리한다(dbg1 f1-3) — 칸을 더한 뒤에 만든다(옛 DB 에도).
+  db.exec('CREATE INDEX IF NOT EXISTS idx_latest_gone ON latest (gone_at, vcenter_id, target_id)');
   try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }   // 0600(v2.503 S-5 — 보안 기록) · -wal/-shm 도 chmodDbFiles 가
   chmodDbFiles(file);
   return db;
 }
 
-function ensureColumn(db, table, col, decl) {
+/**
+ * 칸 더하기 — 옛 DB 를 두 프로세스가 같은 순간 처음 열면 진 쪽의 ALTER 가 'duplicate column' 으로 던진다(이미 더해졌으니 그대로 간다 —
+ * periodic/db.js addBackupColumns 와 같은 방식). 다른 오류는 숨기지 않는다.
+ */
+export function ensureColumn(db, table, col, decl) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
-  if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
+  if (cols.includes(col)) return;
+  try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`); } catch (e) { if (!/duplicate column/i.test(String(e?.message || e))) throw e; }
 }
 
 /** 400일 넘은 이력 — 한 번에 최대 n 행(스로틀은 부르는 쪽). 지운 수. */
 export function pruneHistory(db, now, { limit = 5000 } = {}) {
   const cutoff = now - HISTORY_KEEP_DAYS * DAY;
   const r = db.prepare('DELETE FROM history WHERE rowid IN (SELECT rowid FROM history WHERE at < ? ORDER BY at LIMIT ?)').run(cutoff, limit);
+  return Number(r.changes || 0);
+}
+
+/**
+ * 범위 밖이 된 지 보관일이 지난 latest 행 — 한 번에 최대 n 행(스로틀 · 이어 지우기는 부르는 쪽 · idx_latest_gone). 지운 수.
+ * 보관일은 **이력과 같은 상수**(따로 놀지 않게 — 시험이 같음을 본다). 기준은 범위 밖이 된 시각(gone_at)이지 마지막 점검 시각(at)이 아니다.
+ * 지우는 것은 DB 가 범위 밖으로 표시한 행(gone_at — 포탈의 범위 알림)뿐 — gone_at 이 없는 행(범위 안 · 조회 때 설정으로만 범위 밖인
+ * 끈 vCenter · 고르지 않은 대상)은 아무리 오래돼도 지우지 않는다(설정을 되돌리면 바로 다시 보여야 한다). 그 대상의 이력(history)은 이력 보관 규칙(pruneHistory)으로만 지운다.
+ */
+export const GONE_KEEP_DAYS = HISTORY_KEEP_DAYS;
+export function pruneGone(db, now, { limit = 5000 } = {}) {
+  const cutoff = now - GONE_KEEP_DAYS * DAY;
+  const r = db.prepare('DELETE FROM latest WHERE rowid IN (SELECT rowid FROM latest WHERE gone_at IS NOT NULL AND gone_at < ? ORDER BY gone_at LIMIT ?)').run(cutoff, limit);
   return Number(r.changes || 0);
 }

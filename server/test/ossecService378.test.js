@@ -256,10 +256,19 @@ test('③-5 격리 단위(다른 계정) — OSSEC_DIR · 그룹 공유 권한(�
 });
 
 test('③-3 남은 소켓 — 살아 있으면 두 번째 시작을 거부, 소켓이 아닌 파일은 지우지 않음', { skip: process.platform === 'win32' }, async () => {
-  await assert.rejects(SVC.startService({ configDir: cfgDir, dbFile: path.join(dir, 'db2', 'ossec.db'), log: { log() {} } }), (e) => /이미 돌고/.test(e.message) && e.code === 'already-running', '끝 코드 3 으로 이어지는 코드');
+  // 거부돼야 할 시작이 떠 버리면(회귀) 그 서비스를 곧바로 닫는다 — 열린 채 두면 시험 파일이 끝나지 않아 실패가 시한 초과로만 드러났다(반증 3회차 V6 · 변이 N12)
+  const startOrError = async (opts) => {
+    let s;
+    try { s = await SVC.startService(opts); } catch (e) { return e; }
+    await s.close();
+    return null;
+  };
+  const e1 = await startOrError({ configDir: cfgDir, dbFile: path.join(dir, 'db2', 'ossec.db'), log: { log() {} } });
+  assert.ok(e1 && /이미 돌고/.test(e1.message) && e1.code === 'already-running', `끝 코드 3 으로 이어지는 코드 — ${e1 ? e1.message : '두 번째 서비스가 떴다'}`);
   const d2 = path.join(dir, 'cfg2'); fs.mkdirSync(path.join(d2, 'ossec'), { recursive: true });
   fs.writeFileSync(path.join(d2, 'ossec', 'ossec.sock'), 'not a socket');
-  await assert.rejects(SVC.startService({ configDir: d2, dbFile: path.join(dir, 'db3', 'ossec.db'), log: { log() {} } }), /소켓이 아닙니다/);
+  const e2 = await startOrError({ configDir: d2, dbFile: path.join(dir, 'db3', 'ossec.db'), log: { log() {} } });
+  assert.match(e2 ? e2.message : '서비스가 떴다', /소켓이 아닙니다/);
   assert.equal(fs.readFileSync(path.join(d2, 'ossec', 'ossec.sock'), 'utf8'), 'not a socket');
 });
 
@@ -376,22 +385,31 @@ test('⑤ 실제 자식 프로세스 — 띄우고 health · SIGTERM 으로 끝�
   const env = { PATH: process.env.PATH, CONFIG_DIR: d };
   const main = path.join(SRC, 'ossec', 'service', 'main.js');
   const child = spawn(process.execPath, ['--experimental-sqlite', main], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let errOut = ''; child.stderr.on('data', (b) => { errOut += b; });
-  const sock = RPC.socketPathFor(RPC.ossecDirOf(d));
-  for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 100));
-  assert.ok(fs.existsSync(sock), `소켓이 생겨야 함 — ${errOut.slice(0, 300)}`);
-  const h = await CLI.ossecCall('health', {}, { configDir: d });
-  assert.equal(h.pid, child.pid, '다른 프로세스가 답한다');
-  // 같은 폴더로 하나 더 — 끝 코드 3(반복 실행이 그 코드에서 멈춘다) · 살아 있는 소켓을 지우지 않는다
-  const second = spawnSync(process.execPath, ['--experimental-sqlite', main], { env, encoding: 'utf8', timeout: 20_000 });
-  assert.equal(second.status, SVC.EXIT_ALREADY_RUNNING, second.stderr.slice(0, 300));
-  assert.equal((await CLI.ossecCall('health', {}, { configDir: d })).pid, child.pid, '첫 서비스가 그대로 답한다');
-  const exited = new Promise((r) => child.once('exit', (code) => r(code)));
-  child.kill('SIGTERM');
-  assert.equal(await exited, 0);
-  assert.equal(fs.existsSync(sock), false, '끝날 때 소켓을 치운다');
-  await assert.rejects(CLI.ossecCall('health', {}, { configDir: d }), (e) => e.code === 'unavailable');
-  fs.rmSync(d, { recursive: true, force: true });
+  // 단언이 실패해도 띄운 서비스를 고아로 남기지 않는다(반증 2회차 T3 — 실패한 실행 뒤 PPid 1 로 636초째 남아 있었다)
+  try {
+    let errOut = ''; child.stderr.on('data', (b) => { errOut += b; });
+    const sock = RPC.socketPathFor(RPC.ossecDirOf(d));
+    for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(fs.existsSync(sock), `소켓이 생겨야 함 — ${errOut.slice(0, 300)}`);
+    const h = await CLI.ossecCall('health', {}, { configDir: d });
+    assert.equal(h.pid, child.pid, '다른 프로세스가 답한다');
+    // 같은 폴더로 하나 더 — 끝 코드 3(반복 실행이 그 코드에서 멈춘다) · 살아 있는 소켓을 지우지 않는다
+    const second = spawnSync(process.execPath, ['--experimental-sqlite', main], { env, encoding: 'utf8', timeout: 20_000 });
+    assert.equal(second.status, SVC.EXIT_ALREADY_RUNNING, second.stderr.slice(0, 300));
+    assert.equal((await CLI.ossecCall('health', {}, { configDir: d })).pid, child.pid, '첫 서비스가 그대로 답한다');
+    const exited = new Promise((r) => child.once('exit', (code) => r(code)));
+    child.kill('SIGTERM');
+    assert.equal(await exited, 0);
+    assert.equal(fs.existsSync(sock), false, '끝날 때 소켓을 치운다');
+    await assert.rejects(CLI.ossecCall('health', {}, { configDir: d }), (e) => e.code === 'unavailable');
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const gone = new Promise((r) => child.once('exit', r));
+      child.kill('SIGKILL');
+      await gone;
+    }
+    fs.rmSync(d, { recursive: true, force: true });
+  }
 });
 
 test('⑦ 판 바뀜 감시 — 디스크의 판이 바뀌면 한 번만 끝내고, 못 읽음은 바뀜이 아니다', () => {
