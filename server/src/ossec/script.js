@@ -61,11 +61,26 @@ else o "E L-AC-01 perm"; fi
 
 # L-AC-03 lockout module and deny
 if [ -d /etc/pam.d ]; then
-  # a '#' starts a comment to the end of the line (also after the arguments). '-auth' lines are auth lines too (the '-' only hides a missing module)
-  PF=$(cat /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/common-auth 2>/dev/null | sed 's/#.*//' | grep -E '^[[:space:]]*-?auth[[:space:]]' | grep -E 'pam_(faillock|tally2|tally)[.]so')
+  # auth lines of one pam file: a line ending in '\' goes on in the next line (joined per file), a '#' starts a comment to the end of the line
+  # (also after the arguments). '-auth' lines are auth lines too (the '-' only hides a missing module)
+  pa() { tr -d '\r' < "$1" 2>/dev/null | awk '{ n = length($0); if (n > 0 && substr($0, n, 1) == "\\") { b = b substr($0, 1, n - 1) " "; next } print b $0; b = "" } END { if (b != "") print b }' | sed 's/#.*//' | grep -E '^[[:space:]]*-?auth[[:space:]]'; }
+  LR='pam_(faillock|tally2|tally)[.]so'
+  PF=$(for F in /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/common-auth; do [ -r "$F" ] && pa "$F"; done | grep -E "$LR")
   MOD=$(printf '%s\n' "$PF" | grep -oE 'pam_(faillock|tally2|tally)' | head -n 1)
   if [ -z "$MOD" ]; then MOD=none; fi
   o "V L-AC-03 module $MOD"
+  # both RHEL stacks present: each needs the lock itself or an 'auth include|substack' of the other one that has it - password-auth is the
+  # stack of remote logins (sshd), a lock only in system-auth does not lock them
+  NL=""
+  if [ "$MOD" != none ] && [ -r /etc/pam.d/system-auth ] && [ -r /etc/pam.d/password-auth ]; then
+    for N in system-auth password-auth; do
+      if pa /etc/pam.d/$N | grep -qE "$LR"; then continue; fi
+      if [ "$N" = system-auth ]; then OT=password-auth; else OT=system-auth; fi
+      if pa /etc/pam.d/$N | grep -qE "^[[:space:]]*-?auth[[:space:]]+(include|substack)[[:space:]]+$OT([[:space:]]|$)" && pa /etc/pam.d/$OT | grep -qE "$LR"; then continue; fi
+      NL="$NL $N"
+    done
+  fi
+  if [ -n "$NL" ]; then o "V L-AC-03 nolock$NL"; fi
   # deny=N on a pam line (a whole argument). lines without it: pam_faillock takes faillock.conf (or 3), pam_tally(2) does not lock (0)
   DR='(^|[[:space:]])deny=[0-9]+([[:space:]]|$)'
   ND=$(printf '%s\n' "$PF" | grep -cE "$DR")

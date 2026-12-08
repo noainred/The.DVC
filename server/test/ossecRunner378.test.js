@@ -181,7 +181,8 @@ test('④ 회로 차단기 — 같은 계정 거부 3회 뒤 남은 대상은 �
   await (await RUN.startRun({ trigger: 'manual' })).done;
   assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '워밍업 중 하나씩 — 3회에서 끊는다');
   const rows = (await q('targets', { q: 'kr-bulk', limit: 500 })).rows;
-  assert.equal(rows.filter((r) => /이어져/.test(r.reason)).length, 5);
+  // 5회차 R4-L8: vCenter 하나 · 어디서도 안 통함 → 그 vCenter 의 '근거 없음' 정지 — 남은 대상의 사유는 사실대로(계정이 틀렸다고 단정하지 않음)
+  assert.equal(rows.filter((r) => /통한 VM 이 없어/.test(r.reason)).length, 5);
 });
 
 test('⑧ vCenter 끼리 병렬 — 느린 vCenter 하나가 다른 vCenter 를 기다리게 하지 않는다(루트 \'병렬 + per-vCenter\' · 5축 3-1)', async () => {

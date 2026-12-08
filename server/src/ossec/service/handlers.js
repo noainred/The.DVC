@@ -31,6 +31,8 @@ export const FAILURE_TEXT = Object.freeze({
   'guest-auth': '게스트 계정 인증 실패',
   'auth-stopped': '게스트 계정 인증 실패 — 재시도 멈춤(계정을 고친 뒤 지금 점검)',
   breaker: '같은 계정의 거부가 이어져 이번 회차에서 건너뜀',
+  // 5회차 R4-L8: 그 vCenter 만의 '근거 없음' 정지 — 계정이 틀렸다고 단정하지 않는다(그 vCenter 에서 먼저 시도한 VM 들만 거부했을 수 있다)
+  'vc-nobasis': '이 vCenter 에서 먼저 시도한 VM 들이 게스트 계정을 거부하고 통한 VM 이 없어 이 vCenter 의 주기 점검을 멈춤 — 다른 VM 은 계정이 맞을 수 있습니다(지금 점검 한 번으로 다시 확인)',
   tools: 'VMware Tools 응답 없음',
   timeout: '시한 초과',
   'vc-login': 'vCenter 로그인 실패',

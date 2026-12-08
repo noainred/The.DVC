@@ -88,6 +88,9 @@ export const JUDGES = Object.freeze({
     const mod = String(f.module || '').trim();
     if (!mod) return U('잠금 모듈을 읽지 못함');
     if (mod === 'none') return F('잠금 모듈 없음(pam_faillock · pam_tally)');
+    // 5회차 R4-L5: RHEL 의 두 스택 중 하나에만 잠금이 있으면 다른 스택을 쓰는 로그인은 잠기지 않는다(password-auth = sshd 원격 로그인) — 통과가 아니다
+    const nolock = words(f.nolock);
+    if (nolock.length) return F(`잠금 모듈이 없는 PAM 스택: ${nolock.join(', ')} — 그 스택을 쓰는 로그인(password-auth 는 원격 로그인)은 잠기지 않음`);
     const pam = intOf(f.pam_deny); const conf = intOf(f.conf_deny);
     // 칸에 글이 **있는데** 10진 정수가 아니면 못 읽음 — '설정 없음(기본 3회)' 으로 치지 않는다(dbg1 f1-1: 꼬리 주석이 붙은 '10#was3' 이 기본 3회 통과였다)
     if (given(f.pam_deny) && pam == null) return U('PAM 줄의 잠금 횟수(deny)를 해석하지 못함');

@@ -44,7 +44,10 @@ async function guestManagers(c) {
 // vCenter 게스트 작업 fault 메시지를 사람이 읽기 쉬운 한국어로 요약.
 function cleanGuestError(msg) {
   const m = String(msg || '');
-  if (/InvalidGuestLogin|authentication|Failed to authenticate/i.test(m)) return '게스트 로그인 실패 — 계정/비밀번호 확인';
+  // 5회차 R4-L6: '게스트 로그인 실패' 요약은 계정 거부 판정과 같은 한 벌(GUEST_LOGIN_TEXT_RE)일 때만 — 이 요약 문구를 공용 판정(sshCollect isGpuAuthError)이
+  // 글로 다시 읽어 거부로 셌다(올리기 단계: 'authentication' 낱말이 든 다른 fault 도 계정 거부 → VM 정지 · 계정 연속 수). 그 밖의 인증 낱말은 원문 요약으로.
+  if (GUEST_LOGIN_TEXT_RE.test(m.slice(0, 2000))) return '게스트 로그인 실패 — 계정/비밀번호 확인';
+  if (/authentication|Failed to authenticate/i.test(m.slice(0, 2000))) return `게스트 인증 관련 오류(계정 거부로 보지 않음): ${m.slice(0, 120)}`;
   if (/GuestComponentsOutOfDate|GuestOperationsUnavailable|not (?:installed|running)|tools/i.test(m)) return 'VMware Tools 미실행/구버전 — 게스트 작업 불가';
   if (/timeout|timed out|AbortError/i.test(m)) return '게스트 작업 타임아웃';
   if (/powered ?off|not powered on|InvalidPowerState/i.test(m)) return 'VM 전원 꺼짐';
