@@ -652,11 +652,14 @@ test('P14 · P15 — \'가장 늦게 풀리는 것\' 은 건너뛴 차례와 무
   for (const lateFirst of [false, true]) {
     gpuAuthGuard._resetForTest(); resetVc();
     const tag = `r8o${lateFirst ? 'l' : 'e'}-`;
-    // vCenter 식힘: B(0분) · C(10분) — 계정 식힘: 계정 P(0분) · Q(10분). 늦게 멈춘 쪽(C · Q)의 로그인을 빠르게/느리게 해 건너뛰는 차례를 뒤집는다
-    const slow = { loginMs: 120 };
+    // vCenter 식힘: B(0분) · C(10분) — 계정 식힘: 계정 P(0분) · Q(10분). 한쪽 무리의 로그인을 다른 무리가 그 회차에 끝난(로그아웃) 뒤로 미뤄
+    // 건너뛰는 차례를 뒤집는다(9회차: 로그인 지연 120ms 대신 waitFor — 시간에 기대지 않음)
+    const slow = { slow: true };
     const bad = new Set([...names(`${tag}B`, [0, 1, 2]), ...names(`${tag}P1`, [0, 1]), ...names(`${tag}P2`, [0, 1])]);
     const h = acctHarness({ tag, acct: { B: 'b', C: 'c', P1: 'p', P2: 'p', Q1: 'q', Q2: 'q' }, bad,
       vcs: [['B', 6, lateFirst ? slow : {}], ['C', 6, lateFirst ? {} : slow], ['P1', 2, lateFirst ? slow : {}], ['P2', 2, lateFirst ? slow : {}], ['Q1', 2, lateFirst ? {} : slow], ['Q2', 2, lateFirst ? {} : slow]] });
+    const fast = h.VCS.filter((v) => !v.slow);
+    for (const v of h.VCS.filter((x) => x.slow)) v.waitFor = () => fast.every((f) => (vcStat.logouts[f.id] || 0) > (vcStat.logins[v.id] || 0));
     RUN._setRunnerDepsForTest(h.deps);
     const base = Date.now();
     await runOnce({ trigger: 'schedule', now: () => base });              // B 정지 · P 끊김(0분) · C · Q 는 통함
@@ -675,21 +678,77 @@ test('P6 — 식힘이 회차 도중에 끝나도 노트의 분은 아래 끝 1(
   await setCfg({ conc: 1, enabled: true });
   gpuAuthGuard._resetForTest(); resetVc();
   const tag = 'r8z-';
-  // X: 전부 거부 → 끊김(0분) · S: 다른 계정의 느린 대상 하나(회차를 6초 끌어 노트를 만들 때 식힘 끝을 넘기게)
+  // X: 전부 거부 → 끊김(0분) · S: 다른 계정 · 그 회차의 X 가 끝난(로그아웃) 뒤 로그인하고, S 의 대상이 불릴 때 시계를 식힘 끝 1분 뒤로 넘긴다
+  // (9회차: 실제 시간 6초에 기대던 것을 시험이 정하는 시계로 — X 의 건너뛰기는 식힘 안 · 노트는 식힘 끝 뒤)
   const bad = new Set([...names(`${tag}XA`, [0, 1, 2]), ...names(`${tag}XB`, [0, 1, 2])]);
   const h = acctHarness({ tag, vcs: [['XA', 3], ['XB', 3], ['S', 1]], acct: { XA: 'x', XB: 'x', S: 's' }, bad });
-  let slowS = false;
-  h.deps.runGuestScript = ((orig) => async (c, m, ...a) => { if (slowS && String(m).includes(`${tag}S-000`)) await sleep(6000); return orig(c, m, ...a); })(h.deps.runGuestScript);
+  const Sv = h.VCS.find((v) => v.id === `${tag}S`);
+  const xs = h.VCS.filter((v) => v !== Sv);
+  Sv.waitFor = () => xs.every((x) => (vcStat.logouts[x.id] || 0) > (vcStat.logins[Sv.id] || 0));
+  let late = false;
+  h.deps.runGuestScript = ((orig) => async (c, m, ...a) => { if (String(m).includes(`${tag}S-000`)) late = true; return orig(c, m, ...a); })(h.deps.runGuestScript);
   RUN._setRunnerDepsForTest(h.deps);
   const base = Date.now();
   await runOnce({ trigger: 'schedule', now: () => base });
   assert.match(await lastNote(), /회차를 끊음/);
-  slowS = true;
-  // 시계는 실제로 흐른다: 식힘 끝 3초 전에 시작 → 건너뛰기는 처음 1초 안 · 노트는 6초 뒤(끝을 넘김)
-  const t0 = Date.now();
-  h.reset(); await runOnce({ now: () => base + 30 * T - 3000 + (Date.now() - t0) });
+  resetVc(); late = false;
+  h.reset(); await runOnce({ now: () => (late ? base + 31 * T : base + 30 * T - 3000) });
   const n = coolNotes(await lastNote());
-  assert.ok(n.acct, `계정 식힘으로 건너뜀(시작이 늦어 식힘이 이미 끝났으면 이 시험은 틀린 까닭으로 실패) — ${await lastNote()}`);
+  assert.ok(n.acct, `계정 식힘으로 건너뜀 — ${await lastNote()}`);
   assert.equal(n.acct[1], 1, `아래 끝 1 — ${await lastNote()}`);
+  await setCfg({ conc: 4, enabled: false });
+});
+
+/* ═════════ 9회차 — 노트를 서비스에 넣어 되읽기(M1 · M3 · M5) · 실행기의 이름 자르기 · 곳 수 상한(M6 · M7) ═════════ */
+test('M1 · M3 — 최악 길이 노트를 서비스의 회차 끝에 넣으면 글자 그대로(끝 응답 · runs 보기) · 제어 문자 · 방향 제어 · 겹친 공백은 정제', async () => {
+  const { RUN_NOTE_MAX } = await import('../src/ossec/service/handlers.js');
+  const big = 9_999_999; const base = Date.now();
+  const worst = RUN.runNote({ run: { vcChanged: big, credsUnread: big, vcNoBasis: new Set(['a', 'b', 'c', 'd']), noBasisSkips: big, acctCoolSkips: big, acctCoolUntil: base + 30 * T, coolSkips: big, coolUntil: base + 30 * T, acctCuts: { confirmed: big, unconfirmed: big, nobasis: big } },
+    unfinished: new Set(['u']), broken: new Set(['b']), vcNames: new Map(['a', 'b', 'c'].map((k) => [k, 'x'.repeat(60)])), now: () => base })
+    + ` · 보안 서비스가 받지 않은 결과 ${big}건(포탈 로그 [ossec]) · 뜻밖의 오류 ${big}건(포탈 로그 [ossec])`;
+  assert.ok(worst.length > 800 && worst.length <= RUN_NOTE_MAX, `최악 ${worst.length}`);
+  const endWith = async (id, note) => {
+    await CLI.ossecCall('run', { phase: 'begin', id, trigger: 'manual', actor: 't', planned: 0 });
+    const r = await CLI.ossecCall('run', { phase: 'end', id, done: 0, note });
+    const listed = ((await q('runs', {})).runs || []).find((x) => x.id === id);
+    return { r, listed };
+  };
+  const a = await endWith(`r9w${Date.now().toString(36)}`, worst);
+  assert.equal(a.r.note, worst, 'M1: 끝 응답의 노트가 글자 그대로');
+  assert.equal(a.listed?.note, worst, 'M1: runs 보기의 노트가 글자 그대로');
+  // M3: vCenter 이름으로 들어올 수 있는 글자 — 탭 · 줄바꿈 · NUL · U+202E · U+2066 · 겹친 공백
+  const dirty = '법인\tA\n멈춤\u0000 ‮역순⁦격리  공백   끝 ';
+  const b = await endWith(`r9d${Date.now().toString(36)}`, dirty);
+  assert.equal(b.r.note, '법인 A 멈춤 역순 격리 공백 끝', `M3: ${JSON.stringify(b.r.note)}`);
+  assert.equal(b.listed?.note, '법인 A 멈춤 역순 격리 공백 끝');
+});
+
+test('M5 · M6 · M7 — 아무 일 없는 회차의 노트는 빈 글 · 멈춘 vCenter 이름은 실행기가 60자로 자르고 세 곳까지만(그 밖은 \'외\')', { timeout: 60_000 }, async () => {
+  await setCfg({ conc: 1, enabled: true });
+  gpuAuthGuard._resetForTest(); resetVc();
+  // M5: 정상만
+  const g = harness({ tag: 'r9ok-', vcs: [['A', 3]] });
+  RUN._setRunnerDepsForTest(g.deps);
+  await runOnce({ trigger: 'schedule' });
+  assert.strictEqual(await lastNote(), '', 'M5: 아무 일 없는 회차의 노트는 빈 글');
+  // M6 · M7: vCenter 마다 다른 계정 · 다섯 곳 모두 거부(어디서도 안 통함 → 곳마다 근거 없음 정지) · 이름 100자
+  gpuAuthGuard._resetForTest();
+  const tag = 'r9nm-';
+  const ks = ['V1', 'V2', 'V3', 'V4', 'V5'];
+  const h = harness({ tag, same: false, vcs: ks.map((k) => [k, 3]), bad: new Set(ks.flatMap((k) => names(`${tag}${k}`, [0, 1, 2]))) });
+  const longName = (k) => `${k}-${'가나다라마바사아자차'.repeat(10)}`;   // 103자
+  for (const v of h.VCS) v.name = longName(v.id.slice(tag.length));
+  RUN._setRunnerDepsForTest(h.deps);
+  await runOnce({ trigger: 'schedule' });
+  const note = await lastNote();
+  const m = /vCenter 5곳\((.*?)\)의 점검을 멈춤/.exec(note);
+  assert.ok(m, note);
+  assert.ok(m[1].endsWith(' 외'), `M7: 세 곳 뒤에 '외' — ${m[1]}`);
+  const listed = m[1].replace(/ 외$/, '').split(', ');
+  assert.equal(listed.length, 3, `M7: 세 곳까지만 — ${listed.length}`);
+  for (const nm of listed) {
+    assert.equal(nm.length, 60, `M6: 이름은 60자로 — ${nm.length}`);
+    assert.ok(ks.some((k) => longName(k).slice(0, 60) === nm), nm);
+  }
   await setCfg({ conc: 4, enabled: false });
 });

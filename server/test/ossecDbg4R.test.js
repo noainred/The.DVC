@@ -739,11 +739,18 @@ test('R6-L2 — include 이름을 셸로 넘기기 전에 글자를 본다: 작�
 /* ═════════ 8회차 R7-L1 — faillock 사슬 걷기의 남은 변이(Q4 · Q12 · Q6 · Q10) ═════════ */
 const SHELLS = [['dash', ['sh']], ['bash --posix', ['bash', '--posix']]];
 const hasBash = spawnSync('bash', ['--version']).status === 0;
+const hasPy = spawnSync('python3', ['-V']).status === 0;
+/**
+ * 9회차(반증 8회차 관찰): 도구가 없을 때 말없이 건너뛰지 않는다 — CI(process.env.CI)에서는 건너뛰지 않고 까닭을 말하며 실패, 개발 기계에서는 까닭을 붙여 건너뜀.
+ * @param {string|false} missing 없는 것의 설명(있으면 false)
+ */
+const needTool = (missing) => (missing && !process.env.CI ? missing : false);
+const failIfMissingInCi = (missing) => { if (missing && process.env.CI) assert.fail(`CI 에서 이 시험에 필요한 것이 없음: ${missing} — 건너뛰지 않고 실패(설치하거나 시험을 고칠 것)`); };
 
 test('Q4 — 이름 글자 검사는 앞 · 끝 모두 맞춤: 주입이 앞(끝이 허용 글자) · 가운데 · 끝에 있어도 실행되지 않고 못 읽음(dash · bash --posix)', { skip: process.platform !== 'linux' }, () => {
   const F = 'auth required pam_faillock.so preauth silent';
   for (const [label, shell] of SHELLS) {
-    if (shell[0] === 'bash' && !hasBash) continue;
+    if (shell[0] === 'bash' && !hasBash) { failIfMissingInCi('bash'); continue; }
     const mark = fs.mkdtempSync(path.join(pamTmpBase(), 'ossec-dbg4r-q4-'));
     try {
       const M = (k) => path.join(mark, `m-${k}`);
@@ -767,7 +774,8 @@ test('Q4 — 이름 글자 검사는 앞 · 끝 모두 맞춤: 주입이 앞(끝
   }
 });
 
-test('Q12 — system() 이 1 이 아닌 실패 값(-1: SIGCHLD 를 무시한 채 bash 가 띄움)을 돌려주면 그 파일은 못 읽음(파일로 보고 읽지 않음)', { skip: process.platform !== 'linux' || !hasBash || spawnSync('python3', ['-V']).status !== 0 }, () => {
+test('Q12 — system() 이 1 이 아닌 실패 값(-1: SIGCHLD 를 무시한 채 bash 가 띄움)을 돌려주면 그 파일은 못 읽음(파일로 보고 읽지 않음)', { skip: process.platform !== 'linux' || needTool(!hasBash ? 'bash 없음' : !hasPy ? 'python3 없음' : false) }, () => {
+  failIfMissingInCi(!hasBash ? 'bash' : !hasPy ? 'python3' : false);
   const F = 'auth required pam_faillock.so preauth silent';
   const files = { 'pamd/sshd': 'auth substack password-auth\n', 'pamd/password-auth': `${F} deny=5\n`, 'pamd/login': 'auth include system-auth\n', 'pamd/system-auth': `${F} deny=5\n` };
   const plain = judge03(runLinux({ shell: ['bash', '--posix'], files }));
