@@ -7,7 +7,7 @@ import { Loading, ErrorBox } from '../../components/ui.jsx';
 import Select from '../../components/Select.jsx';
 import { WRAP_CELL, WRAP_NUM, versionSortKey } from './realOsProbeText.js';
 import { BreakText, NameText } from './realOsCells.jsx';
-import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText, rowKey, pickBlock, natureUnreadText, natureCorruptText, natureFileIssueText } from './guestOsActualText.js';
+import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText, rowKey, pickBlock, natureUnreadText, natureCorruptText, natureFileIssueText, NATURE_EDGE_TEXT } from './guestOsActualText.js';
 import { NaturePanel, NatureList } from './GuestOsNature.jsx';   // v3.80 VM 성격 수동 지정
 
 /** 표 최소 폭 — 칸 최소 폭 합(VM 150 · vCenter 90 · OS 130 · 커널 190 · 상태 130 · 설정값 170 · 성격 110). 넘으면 표 안 가로 스크롤. */
@@ -84,13 +84,14 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
           </span>
         )}
       </div>
+      {data.natureEdge && <div className="banner" role="note" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{NATURE_EDGE_TEXT}</div>}
       {data.natureUnreadable && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureUnreadText(data)}</div>}
       {data.natureCorrupt && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureCorruptText(data)}</div>}
       {natureFileIssueText(data).map((t) => <div key={t} className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{t}</div>)}
       {notice && <div className={`banner ${notice.ok ? '' : 'warn'}`} role={notice.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal' }}>{notice.text}</div>}
       {canPick && panel && picked.length > 0 && (
         <NaturePanel key={[...sel].sort().join('|')} rows={picked} limits={data.natureLimits || null} unreadable={!!data.natureUnreadable} resync={resync}
-          onCancel={() => setPanel(false)}
+          onCancel={() => setPanel(false)} onSubmit={() => setNotice(null)}
           onDone={(text) => { setNotice({ ok: true, text }); setPanel(false); setSel(new Set()); setResync(true); setV((x) => x + 1); }}
           onStale={(text) => { setNotice({ ok: false, text }); setResync(true); setV((x) => x + 1); }}
           onRefresh={() => setV((x) => x + 1)} />
@@ -150,7 +151,7 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
         설정값이 실제 OS 와 다른 종류면 노란색으로 표시합니다. 꺼진 VM 은 꺼지기 전에 Tools 가 남긴 마지막 보고와 그 시각을 보여 줍니다.
         Tools 보고로 확인되지 않은 VM 은 게스트 조회(실제 OS 스캔) 결과와 그 시각을 보여 줍니다.
         어플라이언스는 vCenter 의 제품 정보로 자동 판정하고, 제품 정보가 없는 어플라이언스나 제품 정보는 있지만 운영자가 OS 를 직접 올리는 VM 은 관리자가 성격을 지정합니다
-        (파란 ‘수동 지정’ 으로 따로 표시 · 누가 · 언제 · 왜 지정했는지 남깁니다 — 쓰기 범위 밖 vCenter 의 VM 과 VM 고유 ID 를 읽지 못한 VM 은 고를 수 없습니다).
+        (파란 ‘수동 지정’ 으로 따로 표시 · 누가 · 언제 · 왜 지정했는지 남깁니다 — 쓰기 범위 밖 vCenter 의 VM 과 VM 고유 ID 를 읽지 못한 VM 은 고를 수 없고, 법인 엣지 포탈에서는 지정하지 않습니다).
         확인 안 된 VM 의 설정값은 참고로만 보여 주고 종류로 세지 않습니다. 지원 상태는 Summary 합계와 같은 판정입니다(칩의 수가 Summary 카드의 수와 같습니다).
       </p>
       </>)}
