@@ -1325,7 +1325,7 @@ const EM_DETAIL_TTL_MS = 5 * 60_000;
  */
 async function backupObserveData(snap) {
   if (snap?.initial === true || !(Array.isArray(snap?.vms) && snap.vms.length)) return { notReady: true, reason: '인벤토리 첫 수집이 끝나지 않았습니다(재시작 직후)' };
-  const vmsBy = ownVmsByVc(snap.vms);   // 반증 18회차 E1 — 그 vCenter 머리말로 시작하는 VM 만(다른 법인 id 로 온 VM 을 싣지 않는다)
+  const vmsBy = ownVmsByVc(snap.vms, (snap.vcenters || []).map((v) => v?.id));   // 반증 18 · 19회차 E1 · E1' — 그 vCenter 네임스페이스의 VM 만(최장 프리픽스 — 다른 법인 id 로 온 VM 을 싣지 않는다)
   const maybeYield = createYielder(15);
   const now = Date.now(); const marks = getMarks(); const unreadable = marksUnreadable();
   const snapMock = snap?.source === 'mock';   // 이 스냅샷이 목 인벤토리(데모 모드) — 모드가 막 바뀌었어도 이 자료의 출처는 스냅샷이 말한다

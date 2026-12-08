@@ -104,6 +104,7 @@ function normalize(body, existing = null, { knownId = false } = {}) {
   if (id.length > 128 || [...id].some((c) => c.charCodeAt(0) < 32)) return [null, 'id에 사용할 수 없는 문자가 있습니다.'];
   // 반증 17회차 S1: 짝 없는 서로게이트(SQLite 가 U+FFFD 로 바꿔 다른 id 와 같아진다) · 원장 해시 키 머리말 — 정기 보고 백업 원장이 id 를 그대로 쌓을 수 있게(util/ledgerId.js)
   //   반증 18회차 O1: **이미 저장된 id 는 그대로 받는다**(3.86 등록부가 받은 id — 고치기 · 가져오기(덮어쓰기 · 전체 교체)가 막히거나 지우지 않게). 원장은 그런 id 를 해시 키로 쌓는다.
+  //   (19회차 O-1 정정: 짝 없는 서로게이트 id 는 고치기 · 지우기 주소(`/vcenters/:id`)가 해석되지 않아(웹 URIError · Express 400 — 3.86 도 같다) 가져오기로만 닿는다 — 고치기 효과는 예약 머리말 id 만.)
   const kept = knownId || (existing && existing.id === id);
   if (!kept && (!wellFormed(id) || id.startsWith(LEDGER_KEY_PREFIX))) return [null, 'id에 사용할 수 없는 문자가 있습니다.'];
   if (!name) return [null, 'name(표시 이름)은 필수입니다.'];

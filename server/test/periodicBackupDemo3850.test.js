@@ -1237,7 +1237,7 @@ test('R18 반증 18회차 E1 · O1 — 공급자 VM 묶기는 그 vCenter 머리
     { id: 'vc:x:vm-1', vcenterId: 'vc:x' }, { id: 7, vcenterId: 'vc-a' }, null, { id: 'vc-b:vm-7', vcenterId: 'vc-b' }, { id: ':vm-9', vcenterId: '' }]);
   assert.deepEqual([...by].map(([k, v]) => [k, v.map((x) => x.id)]), [['vc-a', ['vc-a:vm-1']], ['vc:x', ['vc:x:vm-1']], ['vc-b', ['vc-b:vm-7']]]);
   const src = fs.readFileSync(new URL('../src/routes/api/veeam.js', import.meta.url), 'utf8');
-  assert.match(src.slice(src.indexOf('async function backupObserveData')), /^async function backupObserveData[\s\S]{0,400}const vmsBy = ownVmsByVc\(snap\.vms\);/, '공급자가 그 함수로 묶는다');
+  assert.match(src.slice(src.indexOf('async function backupObserveData')), /^async function backupObserveData[\s\S]{0,400}const vmsBy = ownVmsByVc\(snap\.vms, \(snap\.vcenters \|\| \[\]\)\.map\(\(v\) => v\?\.id\)\);/, '공급자가 그 함수로 묶는다(스냅샷 vCenter 목록 — 19회차 E1′)');
   // O1 — 3.86 등록부가 받은 id 는 고치기 · 가져오기(덮어쓰기 · 전체 교체)에서 그대로(예전: 고치기 거부 · 덮어쓰기 건너뜀 · 전체 교체가 지웠다)
   const regm = await import('../src/vcenter/registry.js');
   const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
@@ -1488,4 +1488,87 @@ test('D 옛 기록 가르기 — vCenter 등록부를 못 읽으면 미룬다(�
   assert.equal(r2.ok, true, JSON.stringify(r2));
   assert.deepEqual(await series('vc-mx-north'), [0, 0, 0, 0, 0], '등록부를 다시 읽게 되면 옮긴다');
   assert.ok(await splitMeta());
+});
+
+test('R19 반증 19회차 P1 — 업그레이드 뒤 첫 관측의 옛 흔적 판정은 (백업, 법인, 날)마다 옛 대상 목록을 한 번만 읽는다(VM 수의 제곱 금지 — 섞인 날 짧은 회로 · 기록 안 memo) · P3 규칙 ① 은 같은 법인의 옛 줄만', async () => {
+  const d = await conn();
+  const day = D + 2; const E = dayStartMs(day) + 4 * H; const N = 3_000;
+  const putOldSeen = (vc, targets) => d.prepare('INSERT OR REPLACE INTO pr_bk_seen(product, vc, day, first_at, last_at, max_gap, n_fresh, targets) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
+    .run('bareos', vc, day, E - H, E - H, H, JSON.stringify(targets));   // tkv 비움 — 옛 판(3.86)이 쓴 대상 목록
+  const obsOf = (vc, withOld) => Array.from({ length: N }, (_, i) => ({ product: 'bareos', vm: `${vc}:vm-${i}`, ...(withOld ? { old: `${vc}:old-${i}` } : {}), endedAt: E + i, vc, state: 'ok', runId: `${vc}-${i}` }));
+  const timed = async (obs) => { const t = performance.now(); const r = await S.recordCapture({ obs, seen: [], now: E + 2 * H }); return [performance.now() - t, r]; };
+  await timed(obsOf('r19-warm', false).slice(0, 200));   // 문장 준비 · 원장 열기
+  const [tBase, rBase] = await timed(obsOf('r19-base', false));
+  // A — 옛 대상 목록에 옛 키가 있다(섞인 날 — 첫 줄에서 정하고 나머지는 다시 보지 않는다)
+  putOldSeen('r19-mix', Array.from({ length: N }, (_, i) => `r19-mix:old-${i}`));
+  const [tMix, rMix] = await timed(obsOf('r19-mix', true));
+  // B — 옛 대상 목록에 옛 키가 없다(섞이지 않음 — 목록을 한 번만 읽어 둔다)
+  putOldSeen('r19-clean', Array.from({ length: N }, (_, i) => `r19-clean:zz-${i}`));
+  const [tClean, rClean] = await timed(obsOf('r19-clean', true));
+  assert.deepEqual([rBase.inserted, rMix.inserted, rClean.inserted], [N, N, N]);
+  assert.deepEqual([rMix.legacy, rClean.legacy ?? null], [{ skipped: 0, mixedDays: 1 }, null], '섞인 날 하나 · 섞이지 않은 날은 표시 없음');
+  assert.equal(d.prepare('SELECT lossy FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?').get('bareos', 'r19-mix', day).lossy, 1);
+  assert.equal(d.prepare('SELECT lossy FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?').get('bareos', 'r19-clean', day).lossy, 0);
+  // 고치기 전: VM 3,000 에서 목록 JSON(3,000개)을 관측마다 다시 파싱 — 옛 흔적이 없는 관측보다 수십 배(에이전트 실측 VM 2,500: 2,143 대 97ms)
+  const cap = Math.max(8 * tBase, 400);
+  assert.ok(tMix < cap && tClean < cap, `옛 흔적 판정이 VM 수의 제곱으로 늘었다: 보통 ${tBase.toFixed(0)}ms · 섞임 ${tMix.toFixed(0)}ms · 안 섞임 ${tClean.toFixed(0)}ms (상한 ${cap.toFixed(0)}ms)`);
+  // P3 — 규칙 ① 은 같은 법인(vc)의 옛 줄만 본다: 판 사이에 법인 키도 바뀐 법인(DEL 이 든 vCenter id — 3.86 은 공백으로 바꿨다)은 새 법인이라 그 실행을 넣는다(대가 ① — 따로 보인다)
+  d.prepare('INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('bareos', 'r19p3 a:vm', E, 'r19p3 a', day, 'fail', E + H);
+  const other = await S.recordCapture({ obs: [{ product: 'bareos', vm: 'r19p3\u007fa:vm', old: 'r19p3 a:vm', endedAt: E, vc: 'r19p3\u007fa', state: 'fail', runId: 'p3' }], seen: [], now: E + 2 * H });
+  assert.deepEqual([other.inserted, other.legacy ?? null], [1, null], '다른 법인 키의 옛 줄은 같은 실행이 아니다');
+  const same = await S.recordCapture({ obs: [{ product: 'bareos', vm: 'r19p3 a:vm-new', old: 'r19p3 a:vm', endedAt: E, vc: 'r19p3 a', state: 'fail', runId: 'p3' }], seen: [], now: E + 2 * H });
+  assert.deepEqual([same.inserted, same.legacy?.skipped], [0, 1], '같은 법인의 옛 줄은 이미 센 실행');
+  // memo 는 기록 한 번 안에서만 — 다음 기록 전에 대상 목록이 새 키(tkv = 1)로 바뀌면 옛 목록을 보지 않는다(기록 사이에 낡은 memo 를 쓰면 거짓 섞인 날)
+  putOldSeen('r19-memo', ['r19-memo:old-B']);
+  const m1 = await S.recordCapture({ obs: [{ product: 'bareos', vm: 'r19-memo:vm-A', old: 'r19-memo:old-A', endedAt: E, vc: 'r19-memo', state: 'ok', runId: 'mA' }], seen: [], now: E + 2 * H });
+  d.prepare('UPDATE pr_bk_seen SET targets = ?, tkv = 1 WHERE product = ? AND vc = ? AND day = ?').run(JSON.stringify(['r19-memo:vm-A', 'r19-memo:vm-B']), 'bareos', 'r19-memo', day);
+  const m2 = await S.recordCapture({ obs: [{ product: 'bareos', vm: 'r19-memo:vm-B', old: 'r19-memo:old-B', endedAt: E + 1, vc: 'r19-memo', state: 'ok', runId: 'mB' }], seen: [], now: E + 2 * H });
+  assert.deepEqual([m1.inserted, m1.legacy ?? null, m2.inserted, m2.legacy ?? null], [1, null, 1, null], '새 키 대상 목록이 된 날은 섞인 날이 아니다');
+  assert.equal(d.prepare('SELECT lossy FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?').get('bareos', 'r19-memo', day).lossy, 0);
+});
+
+test("R19 반증 19회차 E1′ — 콜론으로 늘린 vCenter id 짝('corp' · 'corp:dr')은 최장 프리픽스로 가른다(공용 코어 util/vcNamespace.js — 중앙 정제 · 공급자 묶기 · 게스트 디스크가 같은 판정) · P6 업그레이드가 그날 실행 전이면 Bareos 업그레이드 날은 알았음", async () => {
+  const NS = await import('../src/util/vcNamespace.js');
+  assert.equal(NS.vmOwnerByPrefix('corp:dr:vm-7', ['corp', 'corp:dr']), 'corp:dr');
+  assert.deepEqual(NS.namespaceShadows('corp', ['corp', 'corp:dr', 'corpx', 'corp:', 'co']), ['corp:dr', 'corp:']);
+  assert.deepEqual(['corp:vm-1', 'corp:dr:vm-7', 'corp:drx:vm-2', 'corpx:vm-1', 'corp', ''].map((id) => NS.inVcNamespace(id, 'corp', ['corp:dr'])), [true, false, true, false, false, false]);
+  assert.deepEqual([NS.inVcNamespace('x:vm', '', []), NS.inVcNamespace(':vm-9', '', []), NS.inVcNamespace(':vm-9', null, [])], [false, false, false], '빈 vCenter id 는 아무것도 갖지 않는다(\':\' 로 시작하는 id 도)');
+  // 공급자 묶기 — 스냅샷 vCenter 목록(그 vCenter 에 VM 이 아직 없어도)과 VM 의 vcenterId 로 더 긴 id 를 안다
+  const vms = [{ id: 'corp:vm-1', vcenterId: 'corp' }, { id: 'corp:dr:vm-7', vcenterId: 'corp', name: 'DR-SECRET' }, { id: 'corp:drx:vm-2', vcenterId: 'corp' }];
+  const pick = (by) => [...by].map(([k, v]) => [k, v.map((x) => x.id)]);
+  assert.deepEqual(pick(L.ownVmsByVc(vms, ['corp', 'corp:dr'])), [['corp', ['corp:vm-1', 'corp:drx:vm-2']]], 'corp:dr 의 VM id 는 corp 로 묶지 않는다(corp:dr 에 VM 이 없어도)');
+  assert.deepEqual(pick(L.ownVmsByVc([...vms, { id: 'corp:dr:vm-7', vcenterId: 'corp:dr' }])), [['corp', ['corp:vm-1', 'corp:drx:vm-2']], ['corp:dr', ['corp:dr:vm-7']]], 'VM 의 vcenterId 로도 안다');
+  const GD = await import('../src/guestdisk/analyze.js');
+  assert.equal(GD.vmOwnerByPrefix, NS.vmOwnerByPrefix, '게스트 디스크는 같은 코어를 내보낸다');
+  assert.deepEqual(GD.splitVmsByOwner([{ vmId: 'corp:vm-1' }, { vmId: 'corp:dr:vm-7' }], 'corp', ['corp', 'corp:dr']).foreign, 1);
+  const CE = await import('../src/routes/central.js');
+  const dropped = { notObject: 0, otherVcenter: 0, badId: 0, coerced: 0 };
+  const kept = CE.sanitizeInventoryList([{ id: 'corp:vm-1' }, { id: 'corp:dr:vm-7' }, { id: 'corp:drx:vm-2' }], 'corp', 10, dropped, { ownIds: true, shadows: ['corp:dr'] });
+  assert.deepEqual([kept.map((x) => x.id), dropped.otherVcenter], [['corp:vm-1', 'corp:drx:vm-2'], 1]);
+  for (const [f, re] of [['../src/routes/central.js', /const own = \{ ownIds: true, shadows: namespaceShadows\(vcId, vcCollectModes\(\)\?\.keys\(\) \|\| \[\]\) \};/]]) {
+    assert.match(fs.readFileSync(new URL(f, import.meta.url), 'utf8'), re, '인벤토리 수신이 등록부의 더 긴 id 를 넘긴다');
+  }
+  // P6 — 옛 판이 업그레이드 날 Bareos 실행 전에만 보았다(옛 대상 목록만 · 옛 실행 줄 없음) → 그날 대상 목록은 곧 새 키로 바뀌므로 섞인 날이 아니다(넘치게 확인 불가로 두지 않는다)
+  const LI = await import('../src/util/ledgerId.js');
+  const EARLY = `vc-r19e-${'e'.repeat(117)}`;
+  const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
+  const keep = JSON.stringify(reg);
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: [...reg.vcenters, { id: EARLY, name: 'R19 early', host: 'https://127.0.0.1:67', username: 'u', password: 'p' }] }));
+  const Q0 = T0 + DAY; const U = dayIndex(Q0) + 5;
+  const corp = (key) => (day, at) => ({ id: EARLY,
+    bareos: { mapped: true, state: 'ok', resultsKnown: true, at, jobs: [{ vmId: key(`${EARLY}:vm-2001`), vmName: 'vm-2001', createdAt: T0 - 9 * DAY, lastOkAt: T0 - 2 * DAY,
+      runs: [0, 1, 2, 3, 4].map((k) => day - k).map((x) => ({ jobid: `r19e-${x}`, endedAt: dayStartMs(x) + 4 * H, status: 'f' })).filter((r) => r.endedAt <= at) }] } });
+  try {
+    await runCaptures({ from: Q0 + 30 * 60_000, to: dayStartMs(U) + 30 * 60_000, step: 2 * H, vcs: [corp(LI.legacyLedgerKey)] });
+    const db = await conn();
+    db.prepare('UPDATE pr_bk_obs SET kv = NULL WHERE vc = ?').run(EARLY);
+    db.prepare('UPDATE pr_bk_seen SET tkv = NULL WHERE vc = ?').run(EARLY);
+    assert.ok(JSON.parse(db.prepare('SELECT targets FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?').get('bareos', EARLY, U).targets).includes(LI.legacyLedgerKey(`${EARLY}:vm-2001`)), '옛 판이 업그레이드 날 대상 목록(옛 키)을 썼다');
+    SV._resetBackupServiceForTest(); S._resetBackupStoreForTest();
+    await runCaptures({ from: dayStartMs(U) + H, to: dayStartMs(U + 2) + 6 * H, step: 2 * H, vcs: [corp((x) => x)] });
+    const row = db.prepare('SELECT status, targets, ended, ok, fail FROM pr_bk_day WHERE vc = ? AND product = ? AND day = ?').get(EARLY, 'bareos', U);
+    assert.deepEqual(row && [row.status, row.targets, row.ended, row.ok, row.fail], ['known', 1, 1, 0, 1], `업그레이드 날(그날 실행 전 업그레이드)은 알았음: ${JSON.stringify(row)}`);
+  } finally {
+    fs.writeFileSync(VC_FILE, keep);
+  }
 });

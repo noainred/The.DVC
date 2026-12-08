@@ -83,6 +83,26 @@ test('반증 18회차 E1 — /inventory 는 id 가 본문 vCenter 의 머리말(
     [['vc-site1:host-1'], ['vc-site1:vm-1', null], ['vc-site1:ds-1'], ['vc-site1:net-1'], ['alarm-free-form']], 'id 없는 원소 · 알람(모양이 다르다)은 그대로');
 });
 
+test("반증 19회차 E1′ — 콜론으로 늘린 등록 id('vc-site1:dr')의 머리말 원소는 그쪽 vCenter 것이다(최장 프리픽스 — 'vc-site1' 엣지가 보내면 다른 vCenter 원소로 뺀다)", async () => {
+  const { getInventory } = await import('../src/central/inventory.js');
+  const { _resetVcModesForTest } = await import('../src/routes/central.js');
+  const file = path.join(CFG, 'vcenters.json'); const keep = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, JSON.stringify({ vcenters: [...JSON.parse(keep).vcenters, { id: 'vc-site1:dr', name: 'Site1 DR', host: 'https://10.0.0.3', collectMode: 'site' }] }));
+  _resetVcModesForTest();
+  try {
+    const r = await post('/inventory', {
+      agent: 'edge-a', vcenterId: 'vc-site1', vcenter: { id: 'vc-site1', name: 'Site1' },
+      hosts: [{ id: 'vc-site1:host-1', name: 'esx1' }, { id: 'vc-site1:dr:host-9', name: 'dr-h' }],
+      vms: [{ id: 'vc-site1:vm-1', name: 'mine' }, { id: 'vc-site1:dr:vm-7', name: 'DR-SECRET-VM' }, { id: 'vc-site1:drx:vm-2', name: 'mine-too' }],
+      datastores: [{ id: 'vc-site1:dr:ds-1', name: 'dr-ds' }], networks: [{ id: 'vc-site1:dr:net-1', name: 'dr-n' }], alarms: [],
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.dropped.otherVcenter, 4, `더 긴 등록 id 의 원소는 다른 vCenter 원소: ${JSON.stringify(r.body.dropped)}`);
+    const inv = getInventory('vc-site1').data;
+    assert.deepEqual([inv.hosts.map((h) => h.id), inv.vms.map((v) => v.id), inv.datastores.length, inv.networks.length], [['vc-site1:host-1'], ['vc-site1:vm-1', 'vc-site1:drx:vm-2'], 0, 0]);
+  } finally { fs.writeFileSync(file, keep); _resetVcModesForTest(); }
+});
+
 test('CEN-2599-01 2차 방어 — 디스크에 이미 저장된 null 원소가 있어도 store.refresh 가 스냅샷을 만든다', async () => {
   const { setInventory } = await import('../src/central/inventory.js');
   const { store } = await import('../src/store.js');

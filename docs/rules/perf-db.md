@@ -62,6 +62,10 @@
     CLAUDE.md 의 `idrac/db.js withLatestCache`(v2.292) 항목이 이미 같은 함정을 기록해 두었는데
     ("latestAll(GROUP BY MAX)은 테이블 풀스캔이라 … 초 단위 블로킹이었음") 새 모듈이 그 교훈을
     놓쳤다 — **새 '최신값' 조회를 만들 때 이 두 줄을 먼저 읽을 것.**
+  - ⚠ **키 하나를 찾는 조회는 실행 계획을 본다 — 같음 조건이 더 많은 색인을 고르면 키 조회가 범위 훑기가 된다**(v3.87 반증 19회차 P1 · `periodic/backupStore.js oldOnDay`):
+    `WHERE product = ? AND vm = ? AND vc = ? AND day = ?` 는 기본 키(product, vm, ended_at) 대신 (product, vc, day) 색인을 골라(통계 없음 — 같음 3개 > 2개)
+    관측마다 그날 줄 전체를 훑었다(VM 3,000 · 711ms — 관측 수의 제곱). 고르지 않을 칸에 단항 `+`(`+vc = ? AND +day = ?`)를 붙여 기본 키 앞부분을 쓰게 하고,
+    시험은 같은 입력의 보통 경로 대비 시간 비율로 고정한다(`periodicBackupDemo3850` R19).
     · ⚠ **`WHERE ts>=?` 로 최근 구간만 좁히는 대안은 효과가 없다**(실측 **303ms**) — 옵티마이저가
       `GROUP BY agent,key` 때문에 여전히 PK 커버링 인덱스를 스캔한다. 그 방향으로 되돌리지 말 것.
     · 최신값 upsert 는 **`ts` 가 더 클 때만** 갱신한다(`WHERE excluded.ts > usage_latest.ts`) —

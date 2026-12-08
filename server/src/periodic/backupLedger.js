@@ -23,6 +23,7 @@
 import { statusOf, RECONCILE_RECENT_DAYS, RECENT_RUNS_VIEW } from '../bareos/names.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { ledgerId, legacyLedgerKey } from '../util/ledgerId.js';
+import { namespaceShadows, inVcNamespace } from '../util/vcNamespace.js';   // 반증 19회차 E1' — VM id 네임스페이스(최장 프리픽스)
 
 export const PRODUCTS = Object.freeze(['veeam', 'bareos', 'clone']);
 export const PRODUCT_LABEL = Object.freeze({ veeam: 'Veeam', bareos: 'Bareos', clone: 'VM 백업(복제)' });
@@ -127,15 +128,25 @@ export function bareosJobView(j, msgOf = () => '') {
 }
 
 /**
- * 인벤토리 VM → vCenter 별 묶음(순수 — 공급자 routes/api/veeam.js backupObserveData 가 쓴다). **그 vCenter 머리말(`<vcenterId>:`)로 시작하는 VM 만**
+ * 인벤토리 VM → vCenter 별 묶음(순수 — 공급자 routes/api/veeam.js backupObserveData 가 쓴다). **그 vCenter 네임스페이스의 VM 만**
  *   (반증 18회차 E1 한 겹 더 — 원장 VM 키 · VM 사실에는 법인이 없어 다른 법인 id 로 온 VM 이 그 법인 VM 과 섞였다. 수집기는 늘 `${vc.id}:<moref>` 로 만들고
  *   중앙 정제(routes/central.js sanitizeInventoryList ownIds)가 먼저 뺀다 — 정제 전에 저장된 위임 캐시 · 다른 경로를 여기서 한 번 더 막는다).
+ *   반증 19회차 E1': 머리말만 보면 'corp' 와 'corp:dr' 이 함께 등록된 곳에서 'corp:dr:vm-7' 이 'corp' VM 으로 묶였다 — 최장 프리픽스(`util/vcNamespace.js`)로 가른다.
+ * @param {object[]} vms 스냅샷 VM
+ * @param {Iterable<string>} [knownVcIds] 알려진 vCenter id(스냅샷 vCenter 목록 — 끈 것 포함). VM 의 vcenterId 는 늘 더한다.
  */
-export function ownVmsByVc(vms) {
+export function ownVmsByVc(vms, knownVcIds = []) {
+  const list = Array.isArray(vms) ? vms : [];
+  const known = new Set([...(knownVcIds || [])].map((x) => String(x ?? '')).filter(Boolean));
+  for (const vm of list) if (vm?.vcenterId != null && vm.vcenterId !== '') known.add(String(vm.vcenterId));
+  const shadowsOf = new Map();
   const by = new Map();
-  for (const vm of Array.isArray(vms) ? vms : []) {
+  for (const vm of list) {
     const vc = vm?.vcenterId;
-    if (vc == null || vc === '' || typeof vm.id !== 'string' || !vm.id.startsWith(`${vc}:`)) continue;
+    if (vc == null || vc === '' || typeof vm.id !== 'string') continue;
+    let sh = shadowsOf.get(vc);
+    if (!sh) { sh = namespaceShadows(String(vc), known); shadowsOf.set(vc, sh); }
+    if (!inVcNamespace(vm.id, String(vc), sh)) continue;
     const a = by.get(vc);
     if (a) a.push(vm); else by.set(vc, [vm]);
   }
