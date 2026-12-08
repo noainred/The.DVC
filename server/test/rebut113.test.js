@@ -218,7 +218,7 @@ test('R5 install.sh 설정 이전 — 첫 설치(백업 없음)에서 파일시�
   const bak = mk(path.join(d, 'app.bak.1'), ['server/config/users.json', 'server/config/vcenters.json']);
   const cfg = path.join(d, 'cfg'); fs.mkdirSync(cfg);
   // vp_cfg_state 1 = 그 설정 파일이 아직 없다 · vp_cfg_copy_new 는 무엇을 어디로 옮기려 했는지만 적는다(dbg2 I2-F1: 원본은 cwd 상대 './<파일>' — 실제 경로로 풀어 적는다). 판정 줄은 xtrace 로 본다.
-  const run = (bakDir) => spawnSync('bash', ['-c', `set -euo pipefail\nvp_cfg_state() { return 1; }\nvp_cfg_copy_new() { echo "COPY $(pwd -P)/\${1#./}"; }\n${shellFn(INSTALL, 'vp_cd_prefix')}\nBAK="$1"; APP_DST="$2"; CONFIG_DIR="$3"; PREFIX="$4"; VP_PREFIX_REAL="$4"; VP_PREFIX_ID="$(stat -c %d:%i -- "$4")"\nset -x\n${loop}`, '_', bakDir, app, cfg, d], { encoding: 'utf8' });
+  const run = (bakDir) => spawnSync('bash', ['-c', `set -euo pipefail\nvp_cfg_state() { return 1; }\nvp_cfg_copy_new() { echo "COPY $(pwd -P)/\${1#./}"; }\n${shellFn(INSTALL, 'vp_cd_prefix')}\n${shellFn(INSTALL, 'vp_enter_child')}\nBAK="$1"; APP_DST="$2"; CONFIG_DIR="$3"; PREFIX="$4"; VP_PREFIX_REAL="$4"; VP_PREFIX_ID="$(stat -c %d:%i -- "$4")"\nset -x\n${loop}`, '_', bakDir, app, cfg, d], { encoding: 'utf8' });
   const first = run('');
   assert.equal(first.status, 0, first.stderr);
   assert.doesNotMatch(first.stderr, /-f \/server\/config\//, '백업이 없는데 /server/config/… 를 살폈다');

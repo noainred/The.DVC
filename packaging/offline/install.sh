@@ -787,19 +787,31 @@ echo "==> Node.js 런타임 설치: $PREFIX/runtime/node"
 APP_DST="$PREFIX/app"
 vp_plain_dir_or_absent "$PREFIX/runtime" "런타임 폴더" || exit 1
 vp_plain_dir_or_absent "$APP_DST" "앱 폴더" || exit 1
+# vp_enter_child <이름> — 지금 폴더(cwd)의 **바로 아래 이름**으로 들어간다. 그 이름이 링크가 아닌 폴더이고(lstat), 들어간 곳이 들어가기 전에 그 이름에서 본
+#   폴더(장치:inode)와 같고, 들어간 곳의 '..' 가 방금 있던 폴더(장치:inode)일 때만 0(cwd 가 바뀐다 — 실패하면 부르는 쪽이 멈추거나 서브셸을 끝낸다).
+#   dbg6(반증 5회차 L-3 · 4회차 M-1 의 뿌리 — 구조 재설계): 예전에는 '들어간 곳이 맞는가' 를 pwd -P 와 계산한 실제 경로의 **글자**로 견줬다. 경로 글자는 모양이 여럿이다 —
+#   위 폴더가 '/' 면 readlink 뒤에 붙인 '/' 로 '//이름'(4회차 M-1), 길에 '/' 로 가는 링크가 있으면 bash 의 pwd -P 가 '//portal' 을 낸다(bash 5.2.21 실측 — 5회차 L-3).
+#   '같은 곳인가' 는 글자가 아니라 장치:inode 로, '링크가 아닌가' 는 그 이름을 lstat(stat 은 인자를 따라가지 않는다)해서 본다 — 위 길의 링크(/lnk → /)는 그대로 지나고,
+#   마지막 이름이 링크로 바뀌었거나 그사이 다른 폴더로 바뀌었으면 inode 가 달라 멈춘다. 교체(설치 폴더 · 작업 폴더)와 4) 설정 이전이 이 함수 하나를 쓴다(판정 코어는 하나).
+vp_enter_child() {
+  local n="$1" id up
+  case "$n" in ''|.|..|*/*) return 1 ;; esac
+  [[ -d "./$n" && ! -L "./$n" ]] || return 1
+  id="$(stat -c '%d:%i' -- "./$n" 2>/dev/null)" || return 1
+  up="$(stat -c '%d:%i' -- . 2>/dev/null)" || return 1
+  cd -P -- "./$n" 2>/dev/null || return 1
+  [[ "$(stat -c '%d:%i' -- . 2>/dev/null)" == "$id" && "$(stat -c '%d:%i' -- .. 2>/dev/null)" == "$up" ]]
+}
 # ① 자리 고정. v3.78(반증 3-3): umask 027(CIS 강화) 서버에서 새로 만드는 $PREFIX 가 0750 이 되어 보안 서비스 계정(기타 사용자)이 들어가지 못했다 —
 #   새로 만드는 폴더만 0755 로(이미 있는 폴더의 권한은 바꾸지 않는다 — 좁혀 둔 곳이면 6) 의 vp_sec_can_run 이 알리고 단위를 깔지 않는다).
-#   고정할 실제 경로는 **위 폴더만** 풀고 마지막 이름은 그대로 잇는다(반증 3회차 M-1): 설치 폴더 이름 자체가 링크면(시작 때 vp_prefix_dir_ok 가 거른 뒤 그사이
-#   바뀐 것) 들어간 곳(링크 대상)이 이것과 달라 멈춘다 — 예전처럼 끝까지 풀면 링크 대상을 설치 폴더로 받아 그 안의 runtime · app 을 바꿨다.
-#   들어간 폴더의 장치:inode 도 적어 둔다(VP_PREFIX_ID — 뒤 단계의 vp_cd_prefix 가 같은 폴더인지 본다).
-#   dbg5(반증 4회차 M-1 — 4회차가 만든 회귀): 위 폴더가 '/' 이면(--prefix /vmware-portal · /data) 푼 값 '/' 뒤에 '/' 를 또 이어 '//vmware-portal' 이 되어
-#   pwd -P('/vmware-portal')와 글자가 어긋나 설치 · 재설치가 늘 멈췄다 — 푼 위 폴더의 끝 '/' 를 떼고 잇는다. $PREFIX 는 vp_check_prefix 가 정규화했다
-#   (끝 '/' · 연속 '//' 없음 · '.' · '..' 마디는 거부) — 이름 부분(${PREFIX##*/})이 비지 않는다.
+#   위 폴더로 들어간 뒤(그 길의 링크는 따라간다 — 위 길은 전제 알림의 몫) 설치 폴더 **이름**으로 vp_enter_child — 그 이름이 링크면(시작 때 vp_prefix_dir_ok 가 거른 뒤
+#   그사이 바뀐 것) 멈춘다(반증 3회차 M-1: 링크 대상을 설치 폴더로 받으면 그 안의 runtime · app 을 바꿨다). 들어간 폴더의 장치:inode 를 VP_PREFIX_ID 로 적는다
+#   (뒤 단계의 vp_cd_prefix · 작업 폴더의 '..' 판정). $PREFIX 는 vp_check_prefix 가 정규화했다(끝 '/' · 연속 '//' 없음 · '.' · '..' 마디는 거부) — 이름 부분이 비지 않는다.
+#   경로 글자(pwd -P · readlink)는 판정에 쓰지 않는다(위 vp_enter_child 주석). 안내에는 준 경로($PREFIX)만 보인다.
 ( umask 022; mkdir -p -- "$PREFIX" )
-VP_E="$(readlink -m -- "$(dirname -- "$PREFIX")")"
-VP_PREFIX_REAL="${VP_E%/}/${PREFIX##*/}"
-if ! cd -P -- "$PREFIX" || [[ "$(pwd -P)" != "$VP_PREFIX_REAL" ]]; then
-  echo "✖ 설치 폴더($PREFIX)로 들어가지 못했거나, 들어간 곳($(pwd -P))이 고정할 실제 경로($VP_PREFIX_REAL)와 다릅니다 — 아무것도 바꾸지 않고 멈춥니다." >&2
+if ! cd -P -- "$(dirname -- "$PREFIX")" 2>/dev/null || ! vp_enter_child "${PREFIX##*/}"; then
+  echo "✖ 설치 폴더($PREFIX)로 들어가지 못했습니다 — 그 이름이 폴더가 아니거나 링크이거나, 들어가는 사이 다른 것으로 바뀌었습니다. 아무것도 바꾸지 않고 멈춥니다." >&2
+  echo "  (위 길의 링크는 괜찮습니다 — 설치 폴더 이름 자체가 링크면 실제 폴더 경로를 --prefix 로 주세요.)" >&2
   cd /; exit 1
 fi
 VP_PREFIX_ID="$(stat -c '%d:%i' -- .)"
@@ -813,7 +825,7 @@ vp_prefix_dir_ok . "$PREFIX" || { cd /; exit 1; }
 VP_PARENT_WHY=""; VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?
 if [[ $VP_E -eq 1 ]]; then
   echo "⚠ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 말고 다른 계정도 바꿀 수 있습니다 — $VP_PARENT_WHY."
-  echo "  ① 위 폴더를 다른 계정이 쓸 수 있거나(sticky 아님) 준 경로가 다른 계정 폴더 안의 링크를 지나면, 그 계정은 설치가 **시작되기 전에** 설치 폴더 이름 자리에" \
+  echo "  ① 위 폴더를 다른 계정이 쓸 수 있거나(sticky 아님) 준 경로가 다른 계정 폴더 안의 링크를 지나면, 그 계정은 설치가 자리를 고정하기 **전에**(서명 확인 · 계정 단계 동안 포함) 설치 폴더 이름 자리에" \
        "다른 root 폴더(비었거나 app · runtime 을 가진)를 두거나 링크를 다른 곳으로 겨눌 수 있습니다 — 그러면 이 설치가 그 폴더의 runtime 을 지우고 app 을 app.bak.<초> 로 바꾼 뒤" \
        "새 꾸러미를 놓고 그 폴더 전체의 소유를 서비스 계정에 넘깁니다(설치 폴더 밖 작용)."
   echo "  ② 설치가 자리를 고정한 뒤의 이름 맞바꿈(위 폴더가 sticky 여도 설치 폴더를 가진 서비스 계정은 할 수 있다)은 바깥에 작용하지 않지만 설치를 멈추게 할 수 있고," \
@@ -848,33 +860,46 @@ for VP_E in ./.vp-install.*; do
   VP_E="$PREFIX/${VP_E#./}"
   printf '⚠ 지난 설치가 남긴 임시 폴더가 있습니다(%s) — 이 설치는 건드리지 않습니다. 내용을 확인한 뒤 직접 지우세요: sudo rm -rf -- %q\n' "$VP_E" "$VP_E"
 done
-# ② root 전용 작업 폴더. mkdir 는 이름이 이미 있으면(링크 포함) 실패하고 마지막 이름의 링크를 따라가지 않는다 · umask 077 로 처음부터 0700
-#   (mkdir -m 은 만든 뒤 경로로 chmod 할 수 있다 — 쓰지 않는다). 만든 뒤 들어가기 전에 서비스 계정이 그 이름을 링크 · 자기 폴더 · 다른 root 폴더로
-#   바꿨을 수 있으므로 **들어간 곳**을 본다: 실제 경로 · 이 프로세스(root) 소유 0700 · 비어 있음. 하나라도 아니면 아무것도 바꾸지 않고 멈춘다.
-#   (위 폴더('..')가 고정한 설치 폴더인지는 따로 보지 않는다 — 고정한 cwd 에서 상대 이름으로 들어갔고, 이름이 링크였으면 실제 경로 대조가 잡는다(4회차 변이 D05).)
+# ② root 전용 작업 폴더. mkdir 는 이름이 이미 있으면(링크 포함) 실패하고 마지막 이름의 링크를 따라가지 않는다.
+#   dbg6(반증 5회차 M-1 · 4회차 M-2 의 뿌리 — 구조 재설계): 예전에는 '( umask 077; mkdir ) 이 0700 을 만든다' 고 보고 만든 뒤 권한을 **확인해서 거부**했다 —
+#   setgid 설치 폴더(2700 · 4회차)와 **기본 ACL**(커널이 umask 를 무시 — 755 · 750 · 770 … · 5회차 실측 11가지 중 8가지)에서 늘 멈추고 '침해' 를 안내했다.
+#   이제 권한은 **직접 정한다**. 순서가 중요하다: 만들기 → 들어가기(vp_enter_child — 이름이 링크 아님 · 장치:inode · '..' 가 고정한 설치 폴더) → 소유자가 이 프로세스인가
+#   → chmod 0700 · 특수 비트 지움(u-s,g-s,o-t — GNU chmod 의 숫자 꼴은 폴더의 setgid 를 지우지 않는다) · ACL 지움(setfacl 이 있으면 -b · 없으면 chmod 가 ACL 마스크를
+#   '---' 로 만들어 이름 있는 항목이 아무것도 못 하는 것에 기댄다 — 실측: 기본 ACL u:<서비스>:rwx 로 770 이던 폴더가 chmod 0700 뒤 mask::--- · 그 계정의 touch 거부)
+#   → 권한 확인(vp_work_mode_ok) → **그 뒤에** 비었는지. 기본 ACL 로 다른 계정(설치 폴더의 주인인 서비스 계정도 걸 수 있다 — 5회차 실측)이 만든 직후 안에 무엇을
+#   넣었을 수 있으므로 권한을 닫은 **뒤에** 본다. 닫기 전에 그 계정이 열어 둔 fd 가 있어도, 권한은 연산마다 그 inode 의 지금 권한으로 확인하므로 닫힌 뒤에는 그 fd 로도
+#   안에 만들거나 지울 수 없다(실측: 닫은 뒤 touch 거부). 비었으면 그 뒤로 안의 것은 이 설치가 만든 것뿐이다.
 VP_WORK=""
 for VP_I in 1 2 3 4 5; do
   VP_E=".vp-install.$$.${SRANDOM:-$RANDOM}$RANDOM"
-  if ( umask 077; mkdir -- "./$VP_E" ) 2>/dev/null; then VP_WORK="$VP_E"; break; fi
+  if ( umask 077; mkdir -- "./$VP_E" ) 2>/dev/null; then VP_WORK="$VP_E"; break; fi   # umask 077 은 기본 ACL · setgid 가 없을 때의 첫 권한일 뿐 — 권한은 아래에서 직접 정한다
 done
 if [[ -z "$VP_WORK" ]]; then
   echo "✖ 설치 폴더($PREFIX) 안에 작업 폴더를 만들지 못했습니다 — 아무것도 바꾸지 않고 멈춥니다(읽기 전용 · 공간 부족 확인)." >&2
   cd /; exit 1
 fi
-# vp_work_mode_ok — 작업 폴더(cwd)가 이 프로세스 소유이고 접근 비트가 0700 · setuid 와 sticky 없음인가. dbg5(반증 4회차 M-2): 예전에는 '%u %a' 를 "$EUID 700"
-#   글자로 대조해, 설치 폴더에 setgid 가 있으면(직접 걸었거나 위 폴더에서 물려받음) 새 작업 폴더가 2700 이라 늘 멈추고 '침해 여부' 를 안내했다.
-#   setgid 는 접근 권한이 아니다(0700 이면 그룹도 들어가지 못한다) — 받는다. setuid · sticky 는 폴더에 저절로 붙지 않으므로 붙어 있으면 바뀐 것으로 본다.
+# vp_work_mode_ok — 작업 폴더(cwd)가 이 프로세스 소유이고 권한이 정확히 0700(특수 비트 없음)인가 — 위에서 직접 정한 **뒤에** 확인한다(dbg6).
+#   예전(dbg5)에는 만든 그대로를 보고 setgid 는 받았지만, 이제 g-s 까지 지운 뒤라 0700 만 받는다.
 vp_work_mode_ok() {
   local st m
   st="$(stat -c '%u %a' -- . 2>/dev/null)" || return 1
   m="${st##* }"
   [[ "${st%% *}" == "$EUID" && "$m" =~ ^[0-7]{3,4}$ ]] || return 1
-  (( (8#$m & 8#777) == 8#700 && (8#$m & 8#5000) == 0 ))
+  (( (8#$m & 8#7777) == 8#700 ))
 }
-if ! cd -P -- "./$VP_WORK" 2>/dev/null || [[ "$(pwd -P)" != "$VP_PREFIX_REAL/$VP_WORK" ]] \
-   || ! vp_work_mode_ok || [[ -n "$(ls -A -- . 2>/dev/null)" ]]; then
-  echo "✖ 방금 만든 작업 폴더($PREFIX/$VP_WORK)가 그사이 바뀌었습니다(링크 · 다른 소유 · 내용 있음) — 이 설치가 만든 것이 아니라 아무것도 바꾸지 않고 멈춥니다." >&2
+if ! vp_enter_child "$VP_WORK" || [[ "$(stat -c '%u' -- . 2>/dev/null)" != "$EUID" ]]; then
+  echo "✖ 방금 만든 작업 폴더($PREFIX/$VP_WORK)가 그사이 바뀌었습니다(링크 · 다른 폴더 · 다른 소유) — 이 설치가 만든 것이 아니라 아무것도 바꾸지 않고 멈춥니다." >&2
   echo "  서비스 계정이 바꿨을 수 있습니다(침해 여부를 확인하세요). $PREFIX/.vp-install.* 를 확인해 치운 뒤 install.sh 를 다시 실행하세요." >&2
+  cd /; exit 1
+fi
+if command -v setfacl >/dev/null 2>&1; then setfacl -b -- . 2>/dev/null || true; fi   # 실패해도(ACL 을 안 쓰는 파일 시스템 등) 아래 chmod 가 마스크를 닫는다
+if ! chmod 0700 . || ! chmod u-s,g-s,o-t . || ! vp_work_mode_ok; then
+  echo "✖ 작업 폴더($PREFIX/$VP_WORK)의 권한을 root 전용(0700)으로 맞추지 못했습니다 — 아무것도 바꾸지 않고 멈춥니다(파일 시스템 · ACL 확인)." >&2
+  cd /; exit 1
+fi
+if [[ -n "$(ls -A -- . 2>/dev/null)" ]]; then
+  echo "✖ 방금 만든 작업 폴더($PREFIX/$VP_WORK)에 이 설치가 넣지 않은 것이 있습니다 — 아무것도 바꾸지 않고 멈춥니다." >&2
+  echo "  설치 폴더의 기본 ACL(getfacl $PREFIX)로 다른 계정이 들어왔을 수 있습니다(침해 여부를 확인하세요). 확인해 치운 뒤 install.sh 를 다시 실행하세요." >&2
   cd /; exit 1
 fi
 # ③ 이제부터 설치 폴더는 **'..'** 로만 부른다(반증 3회차 M-1 — 예전에는 교체 · 되돌리기 · 정리가 "$PREFIX/runtime" · "$APP_DST" · "$BAK" 처럼 $PREFIX 를
@@ -884,10 +909,11 @@ fi
 #   설치 폴더 자체가 다른 곳으로 옮겨져도 '..' 는 그 폴더를 따라간다 — 바뀌는 것은 늘 서비스 계정 자신의 폴더 안이다.
 # ③-1 복사(작업 폴더 안 상대 경로). 새 runtime 폴더는 옛 runtime 의 권한을 잇는다(좁혀 둔 곳을 넓히지 않게 · 단 그룹 · 기타 쓰기와 특수 비트는 뺀다) —
 #   옛 것이 없거나 폴더가 아니면 0755(v3.78 반증 3-3: 보안 서비스 계정이 들어가야 한다). 종류와 권한을 한 번의 lstat 으로 읽는다(링크의 권한을 잇지 않게).
+#   dbg6(반증 5회차 L-2): GNU chmod 의 숫자 꼴은 폴더의 setgid 를 지우지 않아(setgid 설치 폴더에서 새 runtime 이 2755 — 실측) 특수 비트는 기호 꼴(u-s,g-s,o-t)로 따로 지운다.
 VP_RT_MODE=755
 VP_E="$(LC_ALL=C stat -c '%F:%a' -- ../runtime 2>/dev/null || true)"   # LC_ALL=C: %F 는 번역된다(ko_KR 이면 '디렉터리')
 if [[ "$VP_E" =~ ^directory:([0-7]{3,4})$ ]]; then VP_RT_MODE="$(printf '%o' $(( 8#${BASH_REMATCH[1]} & 8#755 )))"; fi
-if ! ( umask 022; mkdir -- ./runtime ) || ! chmod -- "$VP_RT_MODE" ./runtime \
+if ! ( umask 022; mkdir -- ./runtime ) || ! chmod -- "$VP_RT_MODE" ./runtime || ! chmod u-s,g-s,o-t ./runtime \
    || ! vp_stage_tree "$SCRIPT_DIR/runtime/node" ./runtime/node "Node.js 런타임" || ! vp_stage_tree "$SCRIPT_DIR/app" ./app "앱"; then
   vp_work_abort; exit 1
 fi
@@ -999,7 +1025,7 @@ for f in vcenters.json users.json upgrade.json; do
     # 113회차 R5: 첫 설치(BAK 가 비어 있다)에서는 첫 후보가 '/server/config/<파일>' — 파일시스템 루트의 남의 파일이었다(있으면 root 가 설정으로 가져온다). 백업이 있을 때만 본다.
     # dbg2 I2-F1: 후보 경로의 중간 이름($BAK 자체 · server · config)은 서비스 계정 소유라 링크로 바꿔 둘 수 있다 — 경로로 읽으면 root 가
     #   설치 폴더 밖의 같은 이름 파일(root 만 읽는 것일 수 있음)을 설정 폴더로 가져오고 5) 의 chown 뒤 서비스 계정이 읽었다(이름이 이 셋인 임의 파일 읽기).
-    #   교체 구간과 같은 원리: 서브셸에서 그 폴더로 들어가(cwd 고정) 실제 경로가 '$VP_PREFIX_REAL/<앱 또는 백업 이름>/server/config' 와 **정확히** 같을 때만
+    #   교체 구간과 같은 원리: 서브셸에서 고정한 설치 폴더로 들어가(cwd 고정) '<앱 또는 백업 이름>/server/config' 를 한 마디씩 링크 아님 · 장치:inode 로 들어갔을 때만
     #   './<파일>' 을 원본으로 넘긴다(마지막 이름은 vp_cfg_snap 이 O_NOFOLLOW · 링크 수 1 로 지킨다). 들어간 뒤 그 폴더가 옮겨져도 cwd 는 같은 폴더라
     #   원본은 확인한 그 폴더(서비스 계정의 것)의 파일이다 — root 소유 폴더는 서비스 계정이 다른 부모로 옮길 수 없다(그 폴더 쓰기 권한이 필요).
     #   dbg4(반증 3회차 M-1): 설치 폴더 자체도 경로로 지나지 않는다 — vp_cd_prefix(고정한 그 폴더인지 · 장치:inode)로 들어간 뒤 그 안의 이름으로.
@@ -1010,11 +1036,14 @@ for f in vcenters.json users.json upgrade.json; do
           echo "⚠ 설치 폴더($PREFIX)가 이 설치가 고정한 자리가 아닙니다(그사이 바뀜) — 옛 위치의 $f 를 설정으로 가져오지 않습니다." >&2
           exit 10
         fi
-        cd -P -- "./$VP_MIG_NAME/server/config" 2>/dev/null || exit 10
-        if [[ "$(pwd -P)" != "$VP_PREFIX_REAL/$VP_MIG_NAME/server/config" ]]; then
-          echo "⚠ $PREFIX/$VP_MIG_NAME/server/config 가 설치 폴더 밖($(pwd -P))으로 이어집니다(중간 이름이 링크) — 이 설치가 만든 것이 아니라 그 안의 $f 를 설정으로 가져오지 않습니다." >&2
-          exit 10
-        fi
+        # dbg6: 마디마다 vp_enter_child(이름이 링크 아님 · 장치:inode · '..') — 경로 글자 대조(pwd -P)를 쓰지 않는다. 없는 마디는 조용히 건너뛴다.
+        for VP_E in "$VP_MIG_NAME" server config; do
+          [[ -e "./$VP_E" || -L "./$VP_E" ]] || exit 10
+          if ! vp_enter_child "$VP_E"; then
+            echo "⚠ $PREFIX/$VP_MIG_NAME/server/config 의 '$VP_E' 가 폴더가 아니거나 링크입니다(설치 폴더 밖으로 이어질 수 있음) — 이 설치가 만든 것이 아니라 그 안의 $f 를 설정으로 가져오지 않습니다." >&2
+            exit 10
+          fi
+        done
         [[ -f "./$f" && ! -L "./$f" ]] || exit 10
         if vp_cfg_copy_new "./$f" "$CONFIG_DIR/$f"; then echo "==> 기존 설정 이전: $f -> $CONFIG_DIR/"; fi
         exit 0
@@ -1038,7 +1067,7 @@ vp_rma_env_request "$CONFIG_DIR/portal.env"
 #   다른 폴더로 바뀌었으면 소유를 넘기지 않고 멈춘다(GNU chown -R 은 맨 앞 링크를 따라가지 않지만, 같은 이름 자리에 옮겨 놓은 다른 폴더는 그대로 넘겼다).
 if ! (
   if ! vp_cd_prefix; then
-    echo "✖ 설치 폴더($PREFIX)가 이 설치가 고정한 자리($VP_PREFIX_REAL)가 아닙니다 — 그사이 이름이 바뀐 것(위 폴더를 바꿀 수 있는 계정)일 수 있어 소유자를 바꾸지 않고 멈춥니다." >&2
+    echo "✖ 설치 폴더($PREFIX)가 이 설치가 고정한 자리(들어갔던 그 폴더)가 아닙니다 — 그사이 이름이 바뀐 것(위 폴더를 바꿀 수 있는 계정)일 수 있어 소유자를 바꾸지 않고 멈춥니다." >&2
     echo "  런타임 · 앱은 이미 이 패키지로 바뀌었고 서비스 단위 설치 · 재시작은 하지 않았습니다. 위 폴더 · 설치 폴더를 확인한 뒤 install.sh 를 다시 실행하세요." >&2
     exit 1
   fi

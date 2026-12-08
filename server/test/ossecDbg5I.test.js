@@ -81,32 +81,7 @@ function newPlaced(prefix, label) {
 }
 
 /* ── M-1 최상위 설치 경로 ───────────────────────────────────────────────────────────────────────────── */
-// 고정 경로를 구하는 줄(들) — VP_PREFIX_REAL= 줄과, 바로 앞에 그 값을 만드는 VP_E= 줄이 있으면 함께
-const REAL_LINES = (() => {
-  const b0 = INSTALL.indexOf('\nVP_PREFIX_REAL=');
-  assert.ok(b0 > 0, '고정 경로를 구하는 줄');
-  const prev = INSTALL.lastIndexOf('\n', b0 - 1);
-  const a = INSTALL.slice(prev + 1, b0).startsWith('VP_E="$(readlink -m') ? prev : b0;
-  const b = INSTALL.indexOf('\n', b0 + 1);
-  return INSTALL.slice(a + 1, b + 1);
-})();
-test('M-1 고정 경로 — 위 폴더가 / 여도 \'//이름\' 이 아니라 \'/이름\' (조각 실행 · 모든 계정)', () => {
-  for (const [p, want] of [['/vmware-portal', '/vmware-portal'], ['/data', '/data'], ['/srv/portal', '/srv/portal']]) {
-    const r = spawnSync('bash', ['-c', `set -euo pipefail\nPREFIX="$1"\n${REAL_LINES}\nprintf '%s' "$VP_PREFIX_REAL"`, '_', p], { encoding: 'utf8' });
-    assert.equal(r.stdout, want, p);
-  }
-});
-
-test('M-1 --prefix 의 다른 모양(끝 / · 연속 //) — vp_check_prefix 가 정규화한 뒤 고정 경로가 그 폴더와 같다 · . · .. 마디는 거부', () => {
-  const chk = (g) => spawnSync('bash', ['-c', `${shellFn(INSTALL, 'vp_check_prefix')}\nVP_PREFIX=""; vp_check_prefix "$1" || exit 9; PREFIX="$VP_PREFIX"\n${REAL_LINES}\nprintf '%s|%s' "$PREFIX" "$VP_PREFIX_REAL"`, '_', g], { encoding: 'utf8' });
-  for (const [g, want] of [['/vmware-portal/', '/vmware-portal'], ['//vmware-portal', '/vmware-portal'], ['/opt/vmware-portal/', '/opt/vmware-portal'], ['/opt//vmware-portal//', '/opt/vmware-portal'], ['/data', '/data']]) {
-    const r = chk(g);
-    assert.equal(r.status, 0, g);
-    assert.equal(r.stdout, `${want}|${want}`, g);
-  }
-  for (const g of ['/opt/./vmware-portal', '/opt/../vmware-portal', '/opt/vmware-portal/..']) assert.equal(chk(g).status, 9, `${g} 는 거부`);
-});
-
+// dbg6: 고정 경로 글자 계산(VP_PREFIX_REAL)이 없어져 그 조각 시험 둘은 지웠다 — 모양별 실제 실행은 ossecDbg6I(이름공간)가 맡는다.
 test('M-1 --prefix 의 다른 모양으로 실제 재설치 — 끝 / · 연속 // 를 준 경로도 끝까지 된다', () => {
   for (const suffix of ['/', '//']) {
     const e = env();
@@ -117,62 +92,15 @@ test('M-1 --prefix 의 다른 모양으로 실제 재설치 — 끝 / · 연속 
   }
 });
 
-const CAN_NS = IS_ROOT && spawnSync('unshare', ['-m', '--propagation', 'private', 'true']).status === 0 && spawnSync('chroot', ['--help']).status === 0;
-/** 사설 마운트 이름공간 안 tmpfs 임시 루트에 chroot 해서 최상위 경로(/이름)로 구간을 돈다 — 호스트의 / 는 건드리지 않는다 */
-function runTop(prefix, kind) {
-  const w = tmp('top');
-  fs.writeFileSync(path.join(w, 'lib.sh'), fs.readFileSync(LIB));
-  fs.writeFileSync(path.join(w, 'deps.sh'), DEPS);
-  fs.writeFileSync(path.join(w, 'region.sh'), SWAP);
-  fs.writeFileSync(path.join(w, 'inner.sh'), `set -uo pipefail
-PFX="$1"; KIND="$2"; E=/work
-mkdir -p $E/pkg/runtime/node/bin $E/pkg/app; echo NEW-NODE > $E/pkg/runtime/node/bin/node; echo NEW-APP > $E/pkg/app/package.json
-if [[ "$KIND" == old ]]; then mkdir -p "$PFX/runtime/node/bin" "$PFX/app"; echo OLD-NODE > "$PFX/runtime/node/bin/node"; echo OLD-APP > "$PFX/app/package.json"; fi
-( set -euo pipefail
-  date() { if [[ "\${1-}" == '+%s' ]]; then echo ${T}; else command date "$@"; fi; }
-  SCRIPT_DIR="$E/pkg"; PREFIX="$PFX"
-  source /w/lib.sh; source /w/deps.sh
-  VP_PREFIX=""; vp_check_prefix "$PREFIX" || exit 9; PREFIX="$VP_PREFIX"
-  source /w/region.sh
-  echo "END rc=0" ) > /work/out.txt 2>&1
-rc=$?
-echo "rc=$rc"
-echo "node=$(cat "\${PFX%/}/runtime/node/bin/node" 2>/dev/null || echo 없음) app=$(cat "\${PFX%/}/app/package.json" 2>/dev/null || echo 없음) bak=$(ls -d "\${PFX%/}"/app.bak.* 2>/dev/null | wc -l) work=$(ls -d "\${PFX%/}"/.vp-install.* 2>/dev/null | wc -l)"
-cat /work/out.txt
-`);
-  const outer = `set -euo pipefail
-W="$1"
-mount --make-rprivate / 2>/dev/null || true
-RT="$(mktemp -d "$W/root.XXXX")"; mount -t tmpfs tmpfs "$RT"
-mkdir -p "$RT/usr" "$RT/dev" "$RT/w" "$RT/work" "$RT/etc" "$RT/proc" "$RT/tmp"
-mount --bind /usr "$RT/usr"; mount --bind "$W" "$RT/w"; mount --rbind /dev "$RT/dev"; mount --bind /proc "$RT/proc" 2>/dev/null || true
-for l in bin lib lib64 lib32 libx32 sbin; do
-  if [[ -L /$l ]]; then ln -s "$(readlink /$l)" "$RT/$l"; elif [[ -d /$l ]]; then mkdir -p "$RT/$l"; mount --bind "/$l" "$RT/$l"; fi
-done
-cp /etc/passwd /etc/group "$RT/etc/"
-chroot "$RT" /bin/bash /w/inner.sh "$2" "$3"`;
-  return spawnSync('unshare', ['-m', '--propagation', 'private', 'bash', '-c', outer, '_', w, prefix, kind], { encoding: 'utf8' });
-}
-test('M-1 최상위 설치 경로(/vmware-portal · /data · 끝 / 를 준 /vmware-portal/) — 재설치 · 첫 설치가 끝까지 된다(사설 이름공간 · tmpfs 루트)', { skip: !CAN_NS && 'root · unshare -m · chroot 필요' }, () => {
-  for (const [p, kind] of [['/vmware-portal', 'old'], ['/vmware-portal', 'first'], ['/data', 'old'], ['/vmware-portal/', 'old']]) {
-    const r = runTop(p, kind);
-    assert.equal(r.status, 0, `${p} ${kind}: ${r.stderr}`);
-    assert.match(r.stdout, /^rc=0$/m, `${p} ${kind}: ${r.stdout}`);
-    assert.match(r.stdout, /^node=NEW-NODE app=NEW-APP bak=(1|0) work=0$/m, `${p} ${kind}: ${r.stdout}`);
-    if (kind === 'old') assert.match(r.stdout, / bak=1 /, '재설치는 백업 하나');
-  }
-});
+// dbg6: 최상위 경로 이름공간 시험은 안전장치를 더해 ossecDbg6I 로 옮겼다(반증 5회차 L-5).
 
-test('L-2 멈춤 안내 — 들어간 곳과 고정할 실제 경로를 둘 다 보인다', () => {
+test('L-2 멈춤 안내 — 준 경로를 보이고, 이름이 링크인 경우의 할 일(실제 폴더 경로를 --prefix 로)을 말한다(dbg6: 경로 글자 판정이 없어 실제 경로는 보이지 않는다)', () => {
   const e = env();
-  const shim = 'readlink() { if [[ "${1-}" == -m ]]; then echo "/elsewhere-dbg5"; return 0; fi; command readlink "$@"; }';
-  const r = run(e, shim);
+  const real = path.join(e.d, 'realp'); fs.renameSync(e.prefix, real); fs.symlinkSync(real, e.prefix);
+  const r = run(e);
   assert.notEqual(r.status, 0);
-  const m = r.stderr.match(/들어간 곳\((.*?)\)이 고정할 실제 경로\((.*?)\)와 다릅니다/);
-  assert.ok(m, r.stderr);
-  assert.equal(m[1], fs.realpathSync(e.prefix));
-  assert.equal(m[2], '/elsewhere-dbg5/p');
-  assert.notEqual(m[1], m[2]);
+  assert.ok(r.stderr.includes(`설치 폴더(${e.prefix})로 들어가지 못했습니다`), r.stderr);
+  assert.match(r.stderr, /설치 폴더 이름 자체가 링크면 실제 폴더 경로를 --prefix 로 주세요/);
 });
 
 /* ── M-2 setgid 설치 폴더 ───────────────────────────────────────────────────────────────────────────── */
@@ -192,7 +120,7 @@ test('M-2 setgid 설치 폴더(직접 · 위 폴더에서 물려받음) — 재�
   }
 });
 
-test('M-2 작업 폴더 권한 판정 — 소유자 · 접근 비트 0700 · setuid/sticky 없음(setgid 는 받음)', () => {
+test('M-2 작업 폴더 권한 판정 — 소유자 · 정확히 0700(dbg6: g-s 까지 직접 지운 뒤 보므로 2700 도 거부)', () => {
   const fn = shellFn(region('# 2) Runtime', '# 4) Config'), 'vp_work_mode_ok');
   assert.ok(fn, 'vp_work_mode_ok');
   const d = tmp('wm');
@@ -201,8 +129,7 @@ test('M-2 작업 폴더 권한 판정 — 소유자 · 접근 비트 0700 · set
     return spawnSync('bash', ['-c', `${fn}\ncd "$1" && vp_work_mode_ok`, '_', w]).status;
   };
   assert.equal(judge(0o700), 0, '0700');
-  assert.equal(judge(0o2700), 0, '2700(setgid) 받음');
-  for (const m of [0o750, 0o755, 0o710, 0o701, 0o1700, 0o4700, 0o600]) assert.equal(judge(m), 1, m.toString(8));
+  for (const m of [0o2700, 0o750, 0o755, 0o710, 0o701, 0o1700, 0o4700, 0o600]) assert.equal(judge(m), 1, m.toString(8));
 });
 
 /* ── L-3 되돌리기 실패 안내의 '제자리 runtime' — 상태 갱신 네 곳 ──────────────────────────────────────── */
@@ -230,12 +157,12 @@ test('L-1 전제 알림 · 문서 — 시작 전 맞바꿈의 결과(runtime 지
   fs.chownSync(e.par, 65534, 65534);
   const r = run(e);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /설치가 \*\*시작되기 전에\*\* 설치 폴더 이름 자리에/);
+  assert.match(r.stdout, /설치가 자리를 고정하기 \*\*전에\*\*\(서명 확인 · 계정 단계 동안 포함\) 설치 폴더 이름 자리에/);
   assert.match(r.stdout, /runtime 을 지우고 app 을 app\.bak\.<초> 로 바꾼 뒤 새 꾸러미를 놓고 그 폴더 전체의 소유를 서비스 계정에 넘깁니다\(설치 폴더 밖 작용\)/);
   assert.match(r.stdout, /자리를 고정한 뒤의 이름 맞바꿈.*바깥에 작용하지 않지만/);
   const doc = fs.readFileSync(path.join(ROOT, 'packaging/offline/OFFLINE-INSTALL.md'), 'utf8');
   assert.match(doc, /전체의 소유를 서비스 계정에 넘긴다\*\*\(설치 폴더 밖 작용/);
-  assert.match(doc, /setgid 가 있어도/);
+  assert.match(doc, /setgid 나 \*\*기본 ACL\*\*/);
   assert.doesNotMatch(doc, /그 조건을 맞춘 폴더면 그 폴더의 소유를 서비스 계정에 넘긴다/, '줄여 말한 옛 문장');
 });
 

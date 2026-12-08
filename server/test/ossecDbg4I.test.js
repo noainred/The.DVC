@@ -149,14 +149,14 @@ test('M-1 이어서 — 그 뒤 4) 설정 이전 · 5) 소유 변경은 바깥(�
   victimSame(e, '4) · 5)');
 });
 
-test('M-1 — 시작 때(설치 폴더에 들어가기 직전) 이름이 바깥 링크로 바뀌어 있으면 들어가지 않고 멈춘다(위 폴더만 풀어 고정)', () => {
+test('M-1 — 시작 때(설치 폴더에 들어가기 직전) 이름이 바깥 링크로 바뀌어 있으면 들어가지 않고 멈춘다(이름 lstat · 장치:inode — dbg6)', () => {
   const e = env({ sticky: true, owner: NB_OK ? NB_UID : null });
   const shim = `mkdir() { command mkdir "$@" || return; if [[ "\${*: -1}" == "$PREFIX" && ! -e "$LOG.swapped" ]]; then : > "$LOG.swapped"; ${asAtk(RENAME_TO_LINK)}; fi; }`;
   const before = snap(`${e.d}/par`);
   const r = run(e, shim);
   assert.ok(fs.existsSync(`${e.log}.swapped`));
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /들어간 곳\(.*\)이 고정할 실제 경로\(.*\)와 다릅니다/);
+  assert.match(r.stderr, /설치 폴더\(.*\)로 들어가지 못했습니다 — 그 이름이 폴더가 아니거나 링크이거나/);
   victimSame(e, '시작 때');
   assert.equal(read(path.join(`${e.prefix}.real`, 'runtime/node/bin/node')), 'OLD-NODE');
   assert.ok(before.length > 0);

@@ -232,19 +232,19 @@ test('R-2 — 복사 도중 서비스 계정이 대상 하위를 밖으로 가�
   newPlaced(e, 'R-2');
 });
 
-for (const [label, make, why] of [
-  ['다른 폴더로 가는 링크(빈 0700 · 내 소유)', 'ln -s "$ALT" "$n"', 'pwd'],
-  ['내 소유지만 0755 인 폴더', 'command mkdir -m 755 "$n"', 'mode'],
-  ['내용이 든 0700 폴더', 'command mkdir -m 700 "$n" && echo planted > "$n/planted"', 'empty'],
+// dbg6(구조 2): 권한은 확인해서 거부하지 않고 직접 정한다 — '내 소유 0755' 로 바뀐 경우는 소유 · 자리(장치:inode)를 확인한 뒤 0700 으로 닫고 비었으면 그대로 쓴다.
+for (const [label, make, why, msg] of [
+  ['다른 폴더로 가는 링크(빈 0700 · 내 소유)', 'ln -s "$ALT" "$n"', '이름 lstat', /작업 폴더.*그사이 바뀌었습니다/],
+  ['내용이 든 0700 폴더', 'command mkdir -m 700 "$n" && echo planted > "$n/planted"', '닫은 뒤 비었는지', /작업 폴더.*이 설치가 넣지 않은 것이 있습니다/],
 ]) {
-  test(`작업 폴더 — mkdir 과 cd 사이에 그 이름이 ${label}로 바뀌면 아무것도 바꾸지 않고 멈춘다(${why} 확인)`, () => {
+  test(`작업 폴더 — mkdir 과 cd 사이에 그 이름이 ${label}로 바뀌면 아무것도 바꾸지 않고 멈춘다(${why})`, () => {
     const e = env();
     const alt = path.join(e.d, 'alt'); fs.mkdirSync(alt, { mode: 0o700 }); fs.chmodSync(alt, 0o700);
     const shim = `mkdir() { command mkdir "$@" || return; local n="\${*: -1}"; if [[ "$n" == ./.vp-install.* && ! -e "$LOG.swapped" ]]; then : > "$LOG.swapped"; command mv "$n" "$PREFIX/.moved-away"; ${make}; fi; }`;
     const r = run(e, shim, { extraEnv: { ALT: alt } });
     assert.ok(fs.existsSync(`${e.log}.swapped`), '공격이 들어갔다');
     assert.notEqual(r.status, 0, '멈춘다');
-    assert.match(r.stderr, /작업 폴더.*그사이 바뀌었습니다/);
+    assert.match(r.stderr, msg);
     oldIntact(e, label);
     assert.deepEqual(fs.readdirSync(alt), [], '링크 대상에 아무것도 쓰지 않는다');
     const sub = works(e).map((n) => path.join(e.prefix, n)).filter((p) => !isLink(p));
@@ -252,6 +252,16 @@ for (const [label, make, why] of [
     victimSame(e, label);
   });
 }
+
+test('작업 폴더 — mkdir 과 cd 사이에 그 이름이 내 소유 0755 빈 폴더로 바뀌면 소유 · 자리를 확인한 뒤 0700 으로 닫고 그대로 쓴다(dbg6 구조 2)', () => {
+  const e = env();
+  const shim = `mkdir() { command mkdir "$@" || return; local n="\${*: -1}"; if [[ "$n" == ./.vp-install.* && ! -e "$LOG.swapped" ]]; then : > "$LOG.swapped"; command mv "$n" "$PREFIX/.moved-away"; command mkdir -m 755 "$n"; fi; }`;
+  const r = run(e, shim);
+  assert.ok(fs.existsSync(`${e.log}.swapped`));
+  assert.equal(r.status, 0, r.stderr);
+  newPlaced(e, '0755 빈 폴더');
+  victimSame(e, '0755 빈 폴더');
+});
 
 test('작업 폴더 — 서비스 계정 소유 0700 폴더로 바뀌면 멈춘다(소유 확인 · root · daemon)', { skip: !SVC_OK && 'root · daemon · runuser 필요' }, () => {
   const e = env();
@@ -453,7 +463,7 @@ for (const [mode, label] of [['cfgLink', '$BAK/server/config 가 밖으로 가�
     const { r, cfg, out, before } = runMig(mode);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.existsSync(path.join(cfg, 'users.json')), false, '밖의 users.json 이 설정 폴더로 오지 않는다');
-    assert.match(r.stderr, /설치 폴더 밖.*이어집니다/);
+    assert.match(r.stderr, /'(app\.bak\.\d+|server|config)' 가 폴더가 아니거나 링크입니다/);
     assert.deepEqual(snap(out), before, '밖은 그대로');
   });
 }
