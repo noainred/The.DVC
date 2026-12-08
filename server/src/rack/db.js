@@ -1885,54 +1885,69 @@ const DETAIL_CACHE_MAX = 40;
 // 27회차 R27L-1(재현): 양보하는 계산이 여럿 동시에 돌면(서로 다른 판을 잇달아 열기 · 여러 사람) 이벤트 루프 한 바퀴에 계산마다 한 단계씩 이어 붙어
 //   정지가 '단계 × 동시 수' 가 되고(장비 2만 대 · 판 10개 동시 최대 1.1초 — 26회차 전 요청당 약 0.5초보다 길다) 판 2~3개씩을 함께 쥐어 힙이 +290MB 였다.
 //   이제 ⑥ 계산은 한 번에 하나(DETAIL_GATE — 들어온 순서) — 계산은 모두 주 스레드라 겹쳐 돌려도 빨라지지 않는다 ⑦ 줄 서 있는 동안 받을 사람이 모두 떠나면
-//   시작하지 않고(DETAIL_SKIPPED), 도는 중이면 다음 단계에서 멈춘다 — 화면은 판을 바꿔 누르면 앞 요청을 끊는다 ⑧ 줄 선 사이 원장이 바뀌었으면(새 판 · 종류 삭제)
-//   계산은 그때 원장으로 하고 옛 키에는 넣지 않는다(키가 말하는 시점과 다르다).
-const DETAIL_INFLIGHT = new Map();   // 키 → { key, run, live(기다리는 요청 수), ctl(계산 멈추기), done }
+//   시작하지 않는다(DETAIL_SKIPPED) — 화면은 판을 바꿔 누르면 앞 요청을 끊는다.
+// 28회차 R28L-1 · R28L-2(재현 — 27회차의 '도는 계산도 멈춤' 과 '요청 때 키' 가 만든 것): 줄 선 사이 같은 법인에 쓰기가 끼면 그때 원장으로 계산하고도
+//   요청 때 키와 달라 어느 키에도 넣지 않았다 — 한 시점 다시 읽기(stableRead)가 같은 계산을 줄 끝에서 또 했다(장비 2만 대 · 1초마다 쓰기 503 20/30).
+//   마지막 요청이 떠나면 도는 계산도 멈춰, 웹 시한으로 끊긴 뒤 다시 보낸 요청이 매번 처음부터 했다(시한을 넘는 규모에서 끝내 받지 못함).
+//   단순화(2026-12-08 사용자 결정 — 덧대지 않고 줄 규칙을 줄였다): ⑧ **시작한 계산은 끝까지 돌려 캐시에 넣는다**(떠난 요청은 자기만 빠진다 · 다시 보낸 요청은 합류하거나 캐시로 받는다 ·
+//   한 번에 하나라 버려질 수 있는 계산은 많아야 하나) ⑨ 캐시 키는 **계산하는 시점**에 — 원장 읽기(versionDetailRaw 의 첫 양보 앞)와 같은 동기 덩어리에서 정하고,
+//   그 키가 이미 캐시에 있으면 계산하지 않는다(키와 읽은 원장이 늘 같은 시점이다).
+const DETAIL_INFLIGHT = new Map();   // 요청 때 키 → { run, live(기다리는 요청 수) } — 다시 보낸 같은 요청은 끝날 때까지 여기서 합류한다
 let DETAIL_GEN = 0;
 function clearDetailCache() { DETAIL_CACHE.clear(); DETAIL_INFLIGHT.clear(); DETAIL_GEN += 1; }
 let DETAIL_RUNS = 0;
 let DETAIL_SKIPPED = 0;
 let DETAIL_ACTIVE = 0; let DETAIL_PEAK = 0;   // 지금 도는 계산 수 · 그 최댓값(시험이 '한 번에 하나' 를 본다)
 let DETAIL_GATE = Promise.resolve();
-const detailAborted = () => Object.assign(new Error('요청이 끊겨 판 상세 계산을 멈췄습니다.'), { code: 'aborted' });
+const detailAborted = () => Object.assign(new Error('요청이 끊겨 판 상세를 기다리지 않습니다.'), { code: 'aborted' });
 const latestSeqOf = (db, corpId) => db.prepare('SELECT seq FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(String(corpId))?.seq ?? 0;
+const detailBase = (db, corpId, versionId) => `${corpId}\0${Number(versionId)}\0${latestSeqOf(db, corpId)}\0${typeGen}`;
+function cacheDetail(k, r) { DETAIL_CACHE.set(k, r); while (DETAIL_CACHE.size > DETAIL_CACHE_MAX) DETAIL_CACHE.delete(DETAIL_CACHE.keys().next().value); }
 /** 시험 전용 — 캐시 키(끝 글자 r = 미리 보기 담음 · - = 안 담음) · 진행 중 계산 수 · 계산한 횟수 · 시작 전에 건너뛴 수. */
 export function _detailCacheForTest({ resetPeak = false } = {}) {
   if (resetPeak) DETAIL_PEAK = DETAIL_ACTIVE;
   return { keys: [...DETAIL_CACHE.keys()].map((k) => k.split("\0")), inflight: DETAIL_INFLIGHT.size, runs: DETAIL_RUNS, skipped: DETAIL_SKIPPED, active: DETAIL_ACTIVE, peak: DETAIL_PEAK };
 }
-function startDetailRun(key, corpId, versionId, restore, latest, tg) {
-  const gen = DETAIL_GEN;
-  const ent = { key, live: 0, ctl: new AbortController(), done: false, run: null };
+/** 시험 전용 — 줄을 붙잡는다(돌려준 함수를 부를 때까지 뒤에 선 계산이 시작하지 않는다). 계산 시간에 기대지 않고 '줄 선 사이' 를 만든다(28회차 R28W 추정 — 빠른 기계). */
+export function _holdDetailGateForTest() {
+  let release; const hold = new Promise((r) => { release = r; });
+  DETAIL_GATE = DETAIL_GATE.then(() => hold);
+  return release;
+}
+function startDetailRun(key, corpId, versionId, restore) {
+  const ent = { live: 0, run: null };   // live = 지금 기다리는 요청 수
   const job = async () => {
-    if (ent.ctl.signal.aborted) { DETAIL_SKIPPED += 1; throw detailAborted(); }
+    if (ent.live === 0) { DETAIL_SKIPPED += 1; throw detailAborted(); }   // ⑦ 시작 전 — 받을 요청이 없다
     const db = await need();
-    if (ent.ctl.signal.aborted) { DETAIL_SKIPPED += 1; throw detailAborted(); }
-    const fresh = latestSeqOf(db, corpId) === latest && typeGen === tg;   // 아래 versionDetailRaw 의 읽기와 같은 동기 덩어리(한 시점)
+    if (ent.live === 0) { DETAIL_SKIPPED += 1; throw detailAborted(); }
+    // ⑨ 이 시점의 키 — 아래 versionDetailRaw 의 원장 읽기와 같은 동기 덩어리(그 사이에 await 를 넣지 말 것)
+    const base = detailBase(db, corpId, versionId);
+    const hit = DETAIL_CACHE.get(`${base}\0r`) || (restore ? null : DETAIL_CACHE.get(`${base}\0-`));
+    if (hit) return hit;
+    const gen = DETAIL_GEN;
     DETAIL_ACTIVE += 1; DETAIL_PEAK = Math.max(DETAIL_PEAK, DETAIL_ACTIVE);
-    try { return { r: await versionDetailRaw(db, corpId, versionId, { restore, signal: ent.ctl.signal }), fresh }; } finally { DETAIL_ACTIVE -= 1; }
+    try {
+      const r = await versionDetailRaw(db, corpId, versionId, { restore });
+      if (r && gen === DETAIL_GEN) cacheDetail(`${base}\0${restore ? 'r' : '-'}`, r);   // 계산 도중 캐시가 비워졌으면(새 핸들 · 데모 정리) 넣지 않는다
+      return r;
+    } finally { DETAIL_ACTIVE -= 1; }
   };
   const p = DETAIL_GATE.then(job, job);
   DETAIL_GATE = p.then(() => {}, () => {});
-  ent.run = p.then(({ r, fresh }) => {
-    if (r && fresh && gen === DETAIL_GEN) { DETAIL_CACHE.set(key, r); while (DETAIL_CACHE.size > DETAIL_CACHE_MAX) DETAIL_CACHE.delete(DETAIL_CACHE.keys().next().value); }
-    return r;
-  }).finally(() => { ent.done = true; if (DETAIL_INFLIGHT.get(key) === ent) DETAIL_INFLIGHT.delete(key); });
+  ent.run = p.finally(() => { if (DETAIL_INFLIGHT.get(key) === ent) DETAIL_INFLIGHT.delete(key); });
+  ent.run.catch(() => {});   // 기다리는 요청이 하나도 붙지 않은 채 건너뛰어도(이미 끊긴 첫 요청) 처리되지 않은 거절이 되지 않게 — 요청마다 자기 거절은 joinDetailRun 이 받는다
   DETAIL_INFLIGHT.set(key, ent);
   return ent;
 }
-/** 진행 중 계산에 합류 — 신호가 끊기면 이 요청만 빠지고(거절 code aborted), 남은 요청이 없으면 계산을 멈추고 진행 표에서 뺀다(다음 같은 요청은 새로 줄 선다). */
+/** 진행 중 계산에 합류 — 신호가 끊기면 **이 요청만** 빠진다(거절 code aborted). 계산은 건드리지 않는다(⑦ 시작 전이고 남은 요청이 없으면 그 차례에 건너뛴다 · ⑧ 시작했으면 끝까지). */
 function joinDetailRun(ent, signal) {
+  if (signal?.aborted) return Promise.reject(detailAborted());   // 이미 끊긴 요청은 기다리는 수에 넣지 않는다
   ent.live += 1;
   if (!signal) return ent.run;   // 끊을 수 없는 요청 — 계산이 끝날 때까지 남는다
   return new Promise((resolve, reject) => {
     let left = false;
     const leave = () => { if (left) return false; left = true; ent.live -= 1; signal.removeEventListener('abort', onAbort); return true; };
-    function onAbort() {
-      if (!leave()) return;
-      if (ent.live === 0 && !ent.done) { ent.ctl.abort(); if (DETAIL_INFLIGHT.get(ent.key) === ent) DETAIL_INFLIGHT.delete(ent.key); }
-      reject(detailAborted());
-    }
+    function onAbort() { if (leave()) reject(detailAborted()); }
     signal.addEventListener('abort', onAbort, { once: true });
     ent.run.then((r) => { if (leave()) resolve(r); }, (e) => { if (leave()) reject(e); });
   });
@@ -1941,19 +1956,17 @@ function joinDetailRun(ent, signal) {
  * @param {object} [o] 비관리자 판본의 가림 함수(routes/api/rack.js textMaskOf) — 캐시에는 가리지 않은 결과를 두고, 꺼낸 사본에 요청마다 적용한다.
  * @param {(detail:string, tags:string[]|null, action:string)=>string} [o.maskRow]  판 글(version.detail)
  * @param {(name:string, tags:string[])=>string} [o.maskItem]  차이 항목 이름(장비면 그 장비의 시리얼을 함께 넘긴다)
- * @param {AbortSignal|null} [o.signal]  받을 사람이 떠나면 끊긴다(27회차 — 거절 code aborted · 그 계산을 기다리는 요청이 없으면 계산도 멈춘다)
+ * @param {AbortSignal|null} [o.signal]  받을 사람이 떠나면 이 요청만 빠진다(거절 code aborted — 28회차: 시작한 계산은 끝까지 돌아 캐시에 든다)
  * 캐시 안의 `_tags`(시리얼 원문)는 **여기서 반드시 지우고** 돌려준다 — 이 함수가 유일한 출구다.
  */
 export async function versionDetail(corpId, versionId, { maskRow = null, maskItem = null, restore = true, signal = null } = {}) {
   if (signal?.aborted) throw detailAborted();
   const db = await need();
-  const latest = latestSeqOf(db, corpId);
-  const tg = typeGen;
-  const base = `${corpId}\0${Number(versionId)}\0${latest}\0${tg}`;
+  const base = detailBase(db, corpId, versionId);
   const fullKey = `${base}\0r`; const key = restore ? fullKey : `${base}\0-`;
   let raw = DETAIL_CACHE.get(fullKey) || DETAIL_CACHE.get(key);   // 미리 보기를 담은 결과는 담지 않은 요청도 쓴다
   if (!raw) {
-    const ent = DETAIL_INFLIGHT.get(fullKey) || DETAIL_INFLIGHT.get(key) || startDetailRun(key, corpId, versionId, restore, latest, tg);
+    const ent = DETAIL_INFLIGHT.get(fullKey) || DETAIL_INFLIGHT.get(key) || startDetailRun(key, corpId, versionId, restore);
     raw = await joinDetailRun(ent, signal);
   }
   if (!raw) return raw;
@@ -1965,8 +1978,8 @@ export async function versionDetail(corpId, versionId, { maskRow = null, maskIte
   }
   return out;
 }
-async function versionDetailRaw(db, corpId, versionId, { restore = true, signal = null } = {}) {
-  // 원장 읽기는 모두 여기서(첫 양보 앞 — 한 시점). 아래 계산은 읽은 값만 쓴다.
+async function versionDetailRaw(db, corpId, versionId, { restore = true } = {}) {
+  // 원장 읽기는 모두 여기서(첫 양보 앞 — 한 시점 · 부르는 쪽이 같은 동기 덩어리에서 캐시 키를 정한다). 아래 계산은 읽은 값만 쓴다.
   const v = db.prepare('SELECT id, seq, ts, user, action, detail, data, tags FROM rack_version WHERE seq = ? AND corp_id = ?').get(Number(versionId), String(corpId));
   if (!v) return null;
   DETAIL_RUNS += 1;
@@ -1974,11 +1987,9 @@ async function versionDetailRaw(db, corpId, versionId, { restore = true, signal 
   const cur = currentSnapshot(db, corpId);
   const typeIds = restore ? new Set(db.prepare('SELECT id FROM rack_type').all().map((r) => r.id)) : null;
   let last = performance.now();
-  const step = async () => {   // 27회차 ⑦: 받을 사람이 모두 떠났으면 다음 단계에서 멈춘다
-    if (signal?.aborted) throw detailAborted();
+  const step = async () => {   // 단계 사이 양보(26회차) — 시작한 계산은 끝까지 간다(28회차 ⑧ — 멈추지 않는다)
     if (performance.now() - last < 15) return;
     await nextLoopTurn(); last = performance.now();
-    if (signal?.aborted) throw detailAborted();
   };
   const snap = unpackSnap(v.data, corpId);
   const head = { id: v.seq, ts: v.ts, user: v.user, action: v.action, detail: v.detail, _tags: rowTags(v.tags) };

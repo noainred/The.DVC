@@ -18,7 +18,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailLoad, versionPickAction, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -417,11 +417,9 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
   }, [corpId]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    setDetail(null); setDetailErr(''); setConfirm(false);
-    versionDetailLoad(detailReq.current, selVid, {
+    versionDetailRefresh(detailReq.current, selVid, {
       load: (signal) => fetchJson(`/tools/rack/versions/${selVid}`, { corp: corpId }, signal),
-      onData: setDetail,
-      onErr: (e) => setDetailErr(e?.serverReason || e?.message || '판을 읽지 못했습니다.'),
+      setDetail, setDetailErr, setConfirm,
     });
   }, [selVid, corpId, detailTick]);
   useEffect(() => { setMsg(''); }, [selVid]);
@@ -660,7 +658,7 @@ export default function RackTool() {
   const selRack = selected ? (view?.racks || []).find((r) => r.id === selected.rackId) : null;
   const sum = useMemo(() => roomSummary(view), [view]);
   // 개선 3: 미배치 서버는 검색어로 거르고(랙 강조와 같은 검색 칸), 한 번에 UNPLACED_PAGE 대씩 그린다(예전엔 앞 50대만 끌 수 있었다).
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState(null);   // 내보내는 대상 { roomId, name } | null
   const [unplacedShow, setUnplacedShow] = useState(UNPLACED_PAGE);
   const unplacedHit = useMemo(() => (view?.unplaced || []).filter((u) => matchUnplaced(u, q)), [view, q]);
   useEffect(() => { setUnplacedShow(UNPLACED_PAGE); }, [q, roomId]);
@@ -801,12 +799,13 @@ export default function RackTool() {
   };
 
   const exportXlsx = async () => {
-    if (exporting || !view?.room?.id) return;
-    setExporting(true);   // 내보내기는 서버에서 동시 1건 — 끝날 때까지 이 버튼만 잠근다
+    const job = xlsxTarget(view);   // 이름을 target 으로 두지 말 것 — 5회차 J20 시험이 추가 창 대상(const target =)을 두 곳으로 센다
+    if (exporting || !job) return;
+    setExporting(job);   // 내보내기는 서버에서 동시 1건 — 끝날 때까지 이 버튼만 잠근다 · 대상(누른 때의 데이터센터 › 전산실)을 잡아 둔다(28회차 R28W-1)
     // 19회차 W19-5: 파일 이름은 서버가 정한다(Content-Disposition — 데이터센터 · 전산실 이름 · 위험 글자 치환). 화면이 이름을 주면 그것이 이겨 데이터센터가 빠지고 치환도 없었다.
-    try { await xlsxRetrying(downloadFile, `/tools/rack/room/${encodeURIComponent(view.room.id)}/xlsx`, '', { waitMs: retryWaitMs }); }
-    catch (e) { say('err', downloadFailText ? downloadFailText(e) : (e?.message || '내려받지 못했습니다.')); }
-    finally { setExporting(false); }
+    try { await xlsxRetrying(downloadFile, `/tools/rack/room/${encodeURIComponent(job.roomId)}/xlsx`, '', { waitMs: retryWaitMs }); }
+    catch (e) { say('err', xlsxFailNotice(job, downloadFailText(e))); }
+    finally { setExporting(null); }
   };
 
   if (treeErr && !tree) return <ErrorBox error={treeErr} />;
@@ -847,7 +846,7 @@ export default function RackTool() {
         <SearchBox value={q} onChange={setQ} placeholder="이름 · 모델 · 시리얼 · 호스트 이름 찾기" style={{ flex: '1 1 240px', minWidth: 200 }} />
         {/* 다시 불러오는 중 표시는 이 버튼의 글자로(폭 고정) — 랙 카드 안에 줄로 두면 끌어 놓을 때마다 랙 그림이 27px 내려갔다 올라왔다(5회차 점검 화면 2 · 실측) */}
         <button type="button" style={{ ...btn, minWidth: 112 }} aria-busy={loadingRoom && !!view} onClick={() => { loadTree(); loadRoom(roomId); }}>{loadingRoom && view ? '불러오는 중…' : '새로 고침'}</button>
-        {view && canCsv() ? <button type="button" style={off(btn, exporting)} disabled={exporting} onClick={exportXlsx}>{exporting ? '내보내는 중…' : '엑셀 내보내기'}</button> : null}
+        {view && canCsv() ? <button type="button" style={off(btn, !!exporting)} disabled={!!exporting} title={exporting ? `‘${exporting.name}’ 내보내는 중` : undefined} onClick={exportXlsx}>{xlsxButtonText(exporting, view.room?.id)}</button> : null}
         {corpId ? <button type="button" style={btn} onClick={() => setModal({ kind: 'versions' })}>판 기록</button> : null}
         {tree.canEditTypes ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'types' }); }}>랙 종류</button> : null}
         {tree.canEditTypes ? <button type="button" style={btn} onClick={() => setModal({ kind: 'census' })}>가림 집계</button> : null}
@@ -887,7 +886,7 @@ export default function RackTool() {
         <div style={{ ...card, padding: 18, fontSize: 13, color: 'var(--text-dim)' }}>이 계정이 볼 수 있는 법인이 없습니다(법인에 할당된 vCenter 가 범위 안에 있어야 합니다).</div>
       ) : !sites.length || !rooms.length ? (
         <div style={{ ...card, padding: 18, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
-          <strong>{!sites.length ? `${corp?.name || ''} 에 등록된 데이터센터가 없습니다.` : '이 데이터센터에 전산실이 없습니다.'}</strong>
+          <strong>{!sites.length ? emptyCorpText(corp?.name) : '이 데이터센터에 전산실이 없습니다.'}</strong>
           <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{corpWritable ? (edit ? '아래 버튼으로 추가하세요.' : '‘배치 편집’ 을 켜고 데이터센터 · 전산실 · 랙을 추가하세요.') : '관리자가 데이터센터 · 전산실 · 랙을 등록하면 여기에 실장도가 나옵니다.'}</span>
           {corpWritable ? <button type="button" style={btnPri} onClick={() => { setEdit(true); setModalErr(''); setModal(!sites.length ? { kind: 'site', corpId } : { kind: 'room', siteId, siteName: sites.find((x) => x.id === siteId)?.name || '' }); }}>{!sites.length ? '데이터센터 추가' : '전산실 추가'}</button> : null}
         </div>

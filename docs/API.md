@@ -1537,9 +1537,9 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/rack` | 권한 `tools` | [server/src/routes/api/rack.js:917](../server/src/routes/api/rack.js#L917) |
 | GET | `/tools/rack/mask-census` | 권한 `tools` | [server/src/routes/api/rack.js:943](../server/src/routes/api/rack.js#L943) |
 | GET | `/tools/rack/mask-seen` | 권한 `tools` | [server/src/routes/api/rack.js:965](../server/src/routes/api/rack.js#L965) |
-| POST | `/tools/rack/op` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/rack.js:1077](../server/src/routes/api/rack.js#L1077) |
-| GET | `/tools/rack/room/:id` | 권한 `tools` | [server/src/routes/api/rack.js:1036](../server/src/routes/api/rack.js#L1036) |
-| GET | `/tools/rack/room/:id/xlsx` | 권한 `tools`, `data.csv` | [server/src/routes/api/rack.js:1045](../server/src/routes/api/rack.js#L1045) |
+| POST | `/tools/rack/op` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/rack.js:1078](../server/src/routes/api/rack.js#L1078) |
+| GET | `/tools/rack/room/:id` | 권한 `tools` | [server/src/routes/api/rack.js:1037](../server/src/routes/api/rack.js#L1037) |
+| GET | `/tools/rack/room/:id/xlsx` | 권한 `tools`, `data.csv` | [server/src/routes/api/rack.js:1046](../server/src/routes/api/rack.js#L1046) |
 | GET | `/tools/rack/versions` | 권한 `tools` | [server/src/routes/api/rack.js:988](../server/src/routes/api/rack.js#L988) |
 | GET | `/tools/rack/versions/:vid` | 권한 `tools` | [server/src/routes/api/rack.js:1003](../server/src/routes/api/rack.js#L1003) |
 | GET | `/tools/relaycheck` | 권한 `tools` | [server/src/routes/api/relaycheck.js:20](../server/src/routes/api/relaycheck.js#L20) |

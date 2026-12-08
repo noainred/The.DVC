@@ -79,11 +79,11 @@ describe('R27L-1: 판 상세 요청 — 새 판을 누르면 앞 요청을 끊�
     await V.versionDetailLoad(rq, 9, { load: () => { throw new Error('즉시'); }, onData: () => {}, onErr: (e) => errs.push(e.message) });
     expect(errs).toEqual(['즉시']);
   });
-  it('화면 배선: 판 목록 창은 요청표 하나(창마다) · 고른 판이 바뀔 때마다 versionDetailLoad · 그 신호로 fetchJson · 언마운트 cancel', () => {
+  it('화면 배선: 판 목록 창은 요청표 하나(창마다) · 고른 판이 바뀔 때마다 versionDetailRefresh(→ versionDetailLoad — 28회차) · 그 신호로 fetchJson · 언마운트 cancel', () => {
     const body = TOOL.slice(TOOL.indexOf('function VersionsModal('), TOOL.indexOf('const restore = async () => {', TOOL.indexOf('function VersionsModal(')));
     expect(body).toContain('if (!detailReq.current) detailReq.current = roomRequests();');
     expect(body).toContain('useEffect(() => () => { detailReq.current?.cancel(); }, []);');
-    expect(body).toMatch(/versionDetailLoad\(detailReq\.current, selVid, \{\s*load: \(signal\) => fetchJson\(`\/tools\/rack\/versions\/\$\{selVid\}`, \{ corp: corpId \}, signal\),/);
+    expect(body).toMatch(/versionDetailRefresh\(detailReq\.current, selVid, \{\s*load: \(signal\) => fetchJson\(`\/tools\/rack\/versions\/\$\{selVid\}`, \{ corp: corpId \}, signal\),/);
     expect(body).toContain('}, [selVid, corpId, detailTick]);');
     expect(body).not.toMatch(/seqRef/);   // 옛 순번(끊지 않음)은 없다
     expect(TOOL).not.toMatch(/new AbortController\(\)/);   // 끊기는 요청표 하나에서만(17회차 시험과 같은 규칙)

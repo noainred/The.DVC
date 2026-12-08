@@ -78,8 +78,9 @@ test('① 큰 판 상세는 계산 도중 이벤트 루프에 양보한다(먼�
   assert.ok(firstStep > 0);
   for (const m of body.matchAll(/db\.prepare\(|currentSnapshot\(/g)) assert.ok(m.index < firstStep, `원장 읽기가 양보 뒤에 있다: ${body.slice(m.index, m.index + 60)}`);
   assert.ok((body.match(/await step\(\);/g) || []).length >= 5, '단계 사이 양보');
-  // 27회차: 단계 앞뒤로 끊김을 본다(받을 사람이 모두 떠났으면 멈춘다)
-  assert.match(body, /const step = async \(\) => \{\s*if \(signal\?\.aborted\) throw detailAborted\(\);\s*if \(performance\.now\(\) - last < 15\) return;\s*await nextLoopTurn\(\); last = performance\.now\(\);\s*if \(signal\?\.aborted\) throw detailAborted\(\);\s*\};/);
+  // 28회차 ⑧: 시작한 계산은 끝까지 간다 — 단계 사이에 양보만 하고 끊김으로 멈추지 않는다(멈추면 시한 뒤 다시 보낸 요청이 처음부터 한다 — R28L-2)
+  assert.match(body, /const step = async \(\) => \{\s*if \(performance\.now\(\) - last < 15\) return;\s*await nextLoopTurn\(\); last = performance\.now\(\);\s*\};/);
+  assert.doesNotMatch(body, /aborted|detailAborted|signal/, '계산 본체는 끊김을 보지 않는다');
 });
 
 let kr;

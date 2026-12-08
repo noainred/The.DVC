@@ -1006,7 +1006,8 @@ export function registerRack(api) {
       const corpId = cleanText(req.query?.corp, 64);
       const acc = accessOf(req);
       if (!corpId || !canRead(acc, corpId) || !/^\d{1,12}$/.test(String(req.params.vid))) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
-      // 27회차 R27L-1: 판 상세 계산은 한 번에 하나씩 줄을 선다 — 받을 사람이 떠나면(화면이 다른 판을 눌러 앞 요청을 끊음) 줄에서 빠진다(그 계산을 기다리는 요청이 없으면 시작하지 않는다)
+      // 27회차 R27L-1: 판 상세 계산은 한 번에 하나씩 줄을 선다 — 받을 사람이 떠나면(화면이 다른 판을 눌러 앞 요청을 끊음) 줄에서 빠진다(그 계산을 기다리는 요청이 없으면 시작하지 않는다).
+      //   28회차: 이미 시작한 계산은 끝까지 돌아 캐시에 든다 — 시한으로 끊긴 뒤 다시 보낸 요청이 처음부터 하지 않는다(R28L-2).
       const ac = new AbortController();
       res.on?.('close', () => { if (!res.writableEnded) ac.abort(); });   // ?. — 라우트를 직접 부르는 시험의 가짜 응답에는 on 이 없다
       const { mask, d } = await stableRead(req, async (v) => {

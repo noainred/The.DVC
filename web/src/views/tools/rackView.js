@@ -52,6 +52,46 @@ export function versionDetailLoad(rq, vid, { load, onData, onErr }) {
 }
 
 /**
+ * 판 목록 창의 상세 읽기 한 번 — 창의 effect 를 통째로 여기서(28회차 R28W-2 — 재현: effect 안의 배선(받으면 상세 · 못 받으면 오류 글 · 다시 읽을 때 앞 오류 지우기)을
+ *   지워도 글자 시험은 통과했다 → 행동을 시험이 직접 본다). 다시 읽을 때 앞 상세 · 오류 · 되돌리기 확인을 지우고, 받으면 상세 · 못 받으면 오류 글(끊긴 · 늦은 응답은 버린다).
+ * @param {{ load:(signal:AbortSignal|undefined)=>Promise<any>, setDetail:(d:any)=>void, setDetailErr:(t:string)=>void, setConfirm:(b:boolean)=>void }} io
+ */
+export function versionDetailRefresh(rq, vid, { load, setDetail, setDetailErr, setConfirm }) {
+  setDetail(null); setDetailErr(''); setConfirm(false);
+  return versionDetailLoad(rq, vid, {
+    load,
+    onData: setDetail,
+    onErr: (e) => setDetailErr(e?.serverReason || e?.message || '판을 읽지 못했습니다.'),
+  });
+}
+
+/**
+ * 엑셀 내보내기 대상(28회차 R28W-1 — 재현: 내보내기는 서버 워커 시한이 5분이라 그 사이 다른 전산실 · 법인으로 옮기면, 실패 글이 대상 이름 없이 지금 화면에 떠
+ *   지금 보는 전산실이 실패한 것처럼 읽혔고 다른 전산실의 단추도 '내보내는 중…' 이었다). 누른 때의 '데이터센터 › 전산실' 을 잡아 둔다.
+ */
+export function xlsxTarget(view) {
+  const room = view?.room;
+  if (!room?.id) return null;
+  const name = [view?.site?.name, room.name].map((x) => String(x || '').trim()).filter(Boolean).join(' › ');
+  return { roomId: room.id, name: name || '전산실' };
+}
+/** 엑셀 단추 글자 — 내보내는 대상이 지금 보는 전산실이 아니면 그렇게 밝힌다(서버 동시 1건이라 잠금은 그대로). */
+export function xlsxButtonText(target, roomId) {
+  if (!target) return '엑셀 내보내기';
+  return target.roomId === roomId ? '내보내는 중…' : '다른 전산실 내보내는 중…';
+}
+/** 엑셀 실패 알림 — 대상 이름을 앞에(지금 화면이 다른 전산실이어도 어느 것이 실패했는지 읽힌다). */
+export function xlsxFailNotice(target, text) {
+  return `‘${target?.name || '전산실'}’ 엑셀 내보내기 실패 — ${text}`;
+}
+
+/** 데이터센터가 없는 법인 안내(28회차 — 화면 확인 중 발견: '폴란드 법인 에 등록된…' 처럼 조사 앞에 띄어쓰기가 있었고 이름이 없으면 ' 에 등록된…' 이었다). */
+export function emptyCorpText(name) {
+  const n = String(name || '').trim();
+  return n ? `‘${n}’에 등록된 데이터센터가 없습니다.` : '이 법인에 등록된 데이터센터가 없습니다.';
+}
+
+/**
  * 판 목록 단추를 눌렀을 때 할 일(27회차 R27W-2 — 재현: 판 상세 읽기가 실패하면 오류 글은 '잠시 뒤 다시 시도하세요' 인데, 같은 판을 다시 누르면
  *   같은 값으로 고르기라 React 가 상태 갱신을 건너뛰어 요청이 나가지 않았다 — 다른 판을 눌렀다 돌아와야 읽혔다).
  * @returns {'select'|'retry'|'none'}  다른 판 = 고르기 · 이미 고른 판이 읽기 실패 상태 = 다시 읽기 · 이미 고른 판(읽는 중 · 읽음) = 그대로

@@ -56,7 +56,7 @@ describe('19회차 W19-3 · W19-4: 400px 넘침', () => {
 
 describe('19회차 W19-5 · W19-6', () => {
   it('엑셀 — 화면이 파일 이름을 주지 않는다(서버 Content-Disposition 이 데이터센터 · 전산실 이름으로 정한다)', () => {
-    expect(TOOL).toMatch(/xlsxRetrying\(downloadFile, `\/tools\/rack\/room\/\$\{encodeURIComponent\(view\.room\.id\)\}\/xlsx`, '', \{ waitMs: retryWaitMs \}\)/);
+    expect(TOOL).toMatch(/xlsxRetrying\(downloadFile, `\/tools\/rack\/room\/\$\{encodeURIComponent\(job\.roomId\)\}\/xlsx`, '', \{ waitMs: retryWaitMs \}\)/);
     expect(TOOL).not.toContain('rack-${view.room.name');
   });
   it('iDRAC 링크는 공용 idracLinks — IPv6 는 괄호 · 형식이 아니면 링크 없음', () => {
