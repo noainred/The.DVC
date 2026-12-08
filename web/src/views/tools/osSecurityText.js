@@ -279,13 +279,14 @@ export function runStateText(rv, fmt) {
   return { band: `점검 중 — ${how}`, head: UNKNOWN_HEAD, title: `${BUSY_TITLE}(진행 상태를 아직 읽지 못함)` };
 }
 /** 늦게 닿은 지금 점검 응답(202 · 409)이 가리킨 회차를 이 화면이 이미 끝 처리했을 때 알림 끝에 붙인다(W7-1). */
-export const RUN_ALREADY_ENDED = '그 회차는 이미 끝났습니다';
+export const RUN_ALREADY_ENDED = '그 회차는 그 사이 끝났습니다';
 /** 이미 끝난 회차를 가리킨 알림의 글 — 시작 알림(202)은 ' · ', 409 busy 알림은 ' — ' 로 잇는다. */
 export const endedLine = (text, kind) => `${text}${kind === 'run' ? ' · ' : ' — '}${RUN_ALREADY_ENDED}`;
 /** 409 busy 알림 — runId 가 null 이면 서버가 회차를 세우는 중(runner.js startRun)이라 띠 · 머리와 같은 말로(W6-3). 그 밖은 null(서버 글을 쓴다). */
 export function busyText(data) {
   if (!data || typeof data !== 'object' || data.error !== 'busy' || !Object.prototype.hasOwnProperty.call(data, 'runId') || data.runId !== null) return null;
-  return `이미 ${STARTING_TEXT} — 지금 점검을 보내지 않았습니다`;
+  // 지금 상태가 아니라 '누른 때' 의 일로 쓴다 — 알림이 남는 동안 회차가 돌기 시작해도 띠와 어긋난 말이 되지 않게(반증 9회차 W9-1)
+  return '지금 점검을 보내지 않았습니다 — 누른 때 서버가 회차를 세우는 중이었습니다';
 }
 /** 보안 서비스를 누가 띄우나(서버 ossec/supervisor.js 의 mode) → 화면 글. */
 export function supervisorText(sup) {

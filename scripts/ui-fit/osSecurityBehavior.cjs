@@ -851,7 +851,7 @@ test('W7-1 — POST 가 가는 동안 그 회차가 돌고 끝났으면 늦게 �
   await api.waitCount('GET /targets', t0 + 1); await settle(page, 6);
   const g = api.count('GET /'); const t1 = api.count('GET /targets');
   post.reply(202, { ok: true, started: true, runId: 'r9', planned: 1, skipped: {} });   // 이제 닿은 202(이미 끝 처리한 r9)
-  await waitVisible(page, '.oss > .oss-msg', { hasText: '그 회차는 이미 끝났습니다' }, '이미 끝난 회차의 202 인데 알림이 그 사실을 말하지 않습니다(W7-1)');
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '그 회차는 그 사이 끝났습니다' }, '이미 끝난 회차의 202 인데 알림이 그 사실을 말하지 않습니다(W7-1)');
   await settle(page, 8); await page.clock.runFor(10_000); await settle(page, 6);
   check1(!(await visible(page, '.oss-run')), '이미 끝 처리한 회차의 늦은 202 가 띠를 다시 띄웠습니다(W7-1)');
   check1(api.count('GET /') === g && api.count('GET /targets') === t1, `늦게 닿은 202 뒤 끝 처리가 한 번 더 돌았습니다(전체 현황 +${api.count('GET /') - g} · 대상 목록 +${api.count('GET /targets') - t1} — W7-1)`);
@@ -908,7 +908,7 @@ test('W8-2 — 끝 처리 뒤에 닿은 409 busy null 의 알림은 새로 읽�
   post.reply(409, { ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: null });
   await waitVisible(page, '.oss-run', { hasText: '회차를 세우는 중' }, '늦은 409 busy null 뒤 새로 읽기의 세우는 중 띠가 없습니다');
   await settle(page, 8);
-  check1(await visible(page, '.oss > .oss-msg', { hasText: '이미 회차를 세우는 중입니다' }), '세우는 중 지켜보기가 생기자 409 알림이 사라졌습니다(W8-2)');
+  check1(await visible(page, '.oss > .oss-msg', { hasText: '누른 때 서버가 회차를 세우는 중이었습니다' }), '세우는 중 지켜보기가 생기자 409 알림이 사라졌습니다(W8-2)');
 });
 
 test('W8-4 J2 — 늦게 닿은 409 busy 가 이미 끝 처리한 회차면 알림이 그 사실을 말한다', async ({ page, api }) => {
@@ -924,10 +924,10 @@ test('W8-4 J2 — 늦게 닿은 409 busy 가 이미 끝 처리한 회차면 알�
   const sv = api.hold('GET /service');                                   // 409 뒤의 진행 조회를 붙든다 — 그 응답이 오기 전에 이미 끝남이어야 한다(409 하나로 정함)
   post.reply(409, { ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: 'r9' });
   await sv.arrived;
-  await waitVisible(page, '.oss > .oss-msg', { hasText: '점검이 이미 돌고 있습니다 — 그 회차는 이미 끝났습니다' }, '이미 끝 처리한 회차의 늦은 409 알림이 그 사실을 말하지 않습니다(J2)');
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '점검이 이미 돌고 있습니다 — 그 회차는 그 사이 끝났습니다' }, '이미 끝 처리한 회차의 늦은 409 알림이 그 사실을 말하지 않습니다(J2)');
   sv.reply(200, svcBody(null, { id: 'r9' }));
   await settle(page, 6);
-  check1(await visible(page, '.oss > .oss-msg', { hasText: '점검이 이미 돌고 있습니다 — 그 회차는 이미 끝났습니다' }), '진행 조회 뒤 이미 끝남 알림이 사라졌습니다(J2)');
+  check1(await visible(page, '.oss > .oss-msg', { hasText: '점검이 이미 돌고 있습니다 — 그 회차는 그 사이 끝났습니다' }), '진행 조회 뒤 이미 끝남 알림이 사라졌습니다(J2)');
   check1(!(await visible(page, '.oss-run')), '이미 끝 처리한 회차의 늦은 409 가 띠를 다시 띄웠습니다');
 });
 
@@ -946,7 +946,7 @@ test('W8-3 — 이미 끝 처리한 회차를 끝 뒤에 보낸 진행 조회가
   await waitVisible(page, '.oss-run', { hasText: '7 / 100대' }, '끝 뒤에 보낸 진행 조회가 r9 가 돈다고 하는데 다시 지켜보지 않습니다(W8-3)');
   await settle(page, 6);
   check1(await visible(page, '.oss > .oss-msg', { hasText: '점검을 시작했습니다' }), '되살린 회차의 시작 알림이 없습니다(W8-3)');
-  check1(!(await visible(page, '.oss > .oss-msg', { hasText: '이미 끝났습니다' })), '되살려 지켜보는 회차인데 알림이 이미 끝났다고 합니다(W8-3)');
+  check1(!(await visible(page, '.oss > .oss-msg', { hasText: '그 사이 끝났습니다' })), '되살려 지켜보는 회차인데 알림이 이미 끝났다고 합니다(W8-3)');
 });
 
 test('W7-2 — 오류 상자 동안 끝난 회차의 시작 알림이 회복 뒤 남지 않는다', async ({ page, api }) => {

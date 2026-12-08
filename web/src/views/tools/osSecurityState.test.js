@@ -288,9 +288,9 @@ describe('osSecurityState', () => {
     expect(S.shownMsg(started, { seq: 3, kind: 'run', serial: 2, endedAlready: false })).toBe(started);
     expect(S.shownMsg(started, null)).toBeNull('상태 기계가 치운 알림(끝 · 오류 상자 · 바뀜)은 보이지 않는다');
     expect(S.shownMsg(started, { seq: 4, kind: 'run' })).toBeNull('다른 지금 점검의 알림');
-    expect(S.shownMsg(started, { seq: 3, kind: 'run', endedAlready: true }).text).toBe('점검을 시작했습니다 — 대상 1대 · 그 회차는 이미 끝났습니다');
+    expect(S.shownMsg(started, { seq: 3, kind: 'run', endedAlready: true }).text).toBe('점검을 시작했습니다 — 대상 1대 · 그 회차는 그 사이 끝났습니다');
     const busy = { tone: 'bad', seq: 5, text: '점검이 이미 돌고 있습니다' };
-    expect(S.shownMsg(busy, { seq: 5, kind: 'busy', endedAlready: true }).text).toBe('점검이 이미 돌고 있습니다 — 그 회차는 이미 끝났습니다', 'J2 — 409 알림도');
+    expect(S.shownMsg(busy, { seq: 5, kind: 'busy', endedAlready: true }).text).toBe('점검이 이미 돌고 있습니다 — 그 회차는 그 사이 끝났습니다', 'J2 — 409 알림도');
     expect(S.shownMsg(busy, { seq: 5, kind: 'busy', serial: null, endedAlready: false })).toBe(busy, '기다리는 알림도 보인다(W8-2)');
     const plain = { tone: 'bad', text: '점검할 대상이 없습니다' };
     expect(S.shownMsg(plain, null)).toBe(plain, '번호 없는 알림(거절 · 오류)은 늘 둔다');
