@@ -4,6 +4,8 @@
 #
 # 포탈이 법인 엣지 노드에 Bareos(Director · Storage · FD · VMware 플러그인 · PostgreSQL 카탈로그)를 인터넷 없이 설치할 때 쓰는 묶음이다.
 # **rockylinux:9 컨테이너 안에서** 실행한다(CI: .github/workflows/bareos-bundle.yml). 인터넷이 되는 곳에서만 만들 수 있다.
+# CI 는 비밀이 없는 build 잡에서 이 폴더만 읽기 전용(/src)으로, 출력 폴더만 쓰기(/out)로 붙인다 — 이 스크립트는 저장소의 다른 파일을 쓰지 않는다
+# (서명 · 게시는 새로 체크아웃한 publish 잡이 한다 · server/test/bareosBundleJobSplit.test.js ⑥).
 #
 #   bash packaging/bareos-bundle/build-bundle.sh <출력 디렉터리>
 #

@@ -3,8 +3,40 @@ name: bareos-bundle
 # Bareos '완전 설치'(v2.844) 오프라인 번들 — rockylinux:9 컨테이너에서 Bareos(download.bareos.org/current/EL_9)·PostgreSQL·pyVmomi 8.x 휠을
 # 의존 전체로 받아 묶고, 포탈 릴리스와 같은 서명 키(RELEASE_SIGNING_KEY)로 manifest 에 서명해 릴리스 태그 'bareos-bundle' 에 올린다.
 # 포탈(중앙)은 설정 › Bareos › 완전 설치에서 이 태그의 bareos-bundle.json(포인터)을 읽고 서명·해시가 맞는 번들만 받는다.
-#   - workflow_dispatch(main): 빌드 + 서명 + 게시(최근 3개 판만 남긴다)
-#   - pull_request(이 파일·빌드 스크립트·서명 스크립트가 바뀔 때): 빌드 + 내용 목록 출력만(게시하지 않는다 — 의존 해석이 되는지 확인)
+#
+# 잡을 나눈다(신뢰 경계 — 선례 secfeed-bundle.yml · docs/design/secfeed-bundle/README.md §9 S-01 과 같은 이유 · 되돌리지 말 것):
+#   build   : 인터넷 스크립트(add_bareos_repositories.sh · dnf · pip)를 컨테이너 안 root 로 돌린다 — 비밀 값 없음 · 저장소 읽기만 · 쓰기 토큰 없음.
+#             컨테이너에는 빌드 스크립트 폴더(읽기 전용)와 출력 폴더만 붙인다(작업 폴더 전체를 붙이지 않는다).
+#             넘기는 것은 **자료 두 파일**(tar.gz · 내용 json)뿐 — 서명 스크립트 · 코드는 산출물에 싣지 않는다.
+#   publish : **새 체크아웃**한 코드로 내려받은 두 파일을 받는 쪽 규칙(scripts/bareos-bundle-check.mjs — 두 일반 파일만 · 판은 파일 이름에서 다시 구함 ·
+#             normContents)으로 다시 본 뒤 서명 · 게시한다. 이 잡만 키와 쓰기 권한(contents: write)을 갖는다 · 의존성 설치 없음 ·
+#             내려받은 폴더(dist-bareos)에서는 아무것도 실행하지 않는다 · build 잡의 출력값을 쓰지 않는다(판은 점검 단계 출력 → env).
+#   verify-artifact : publish 가 돌지 않는 실행(PR · main 이 아닌 수동 실행)에서 **산출물 왕복**(upload → download → strict 점검)을 확인한다 —
+#             publish 와 같은 내려받기(같은 이름 · 같은 경로 · 같은 실행) · **같은 점검 명령** · 비밀 · 토큰 없음 · contents: read · 서명 · 게시 없음.
+#             (이 왕복은 첫 main 실행 전에는 한 번도 돈 적이 없었다 — 폴더 모양이 다르면 publish 에서 처음 드러났다)
+#   예전 한 잡 구조에서는 빌드 컨테이너가 작업 폴더 전체를 쓸 수 있었고 같은 잡의 뒤 단계가 그 폴더의 서명 스크립트를 키와 함께 실행했다
+#   — 빌드가 오염되면 서명 스크립트를 바꿔 포탈 업그레이드도 서명하는 키를 빼낼 수 있었다.
+#   ⚠ 잡 분리가 지키는 것은 **키와 쓰기 권한**이다. 빌드가 오염되면 형식이 맞는 오염 번들은 여전히 서명된다(내용의 진위는 받는 쪽 규칙이 판정하지 못한다).
+#   이 파일은 server/test/bareosBundleJobSplit.test.js 가 **허용 목록**(최상위 · 세 잡의 키 · 단계 수 · uses 판 · with/env 키와 값 · run 본문 · docker 플래그 ·
+#   비밀 · 토큰 참조 자리)으로 고정한다 — 무엇을 더하거나 바꾸면 그 시험의 EXPECTED 도 함께 고치고 위 신뢰 경계를 다시 확인할 것.
+#   이 파일에는 ASCII 공백 · 줄바꿈(LF) 밖의 공백 · 줄 구분 · 제어 · 서식 문자(NBSP · BOM · CR · 탭 · U+2028 등)를 쓰지 않는다 — 해석기마다 주석 · 줄 판정이
+#   갈려 시험과 GitHub 가 다르게 읽는다(시험이 거부한다 · 반증 2회차).
+#
+# Environment(배포 브랜치 규칙)를 아직 쓰지 않는 이유(secfeed 는 'secfeed-publish' 를 쓴다):
+#   - RELEASE_SIGNING_KEY 는 **저장소 비밀**이고 release.yml(태그 v* · 수동)도 같은 비밀을 쓴다. GitHub 문서(github/docs 2026-12-08 판):
+#     'Running a workflow that references an environment that does not exist will create an environment with the referenced name … will not have any
+#     protection rules or secrets configured' · 'if an organization, repository, and environment all have a secret with the same name, the
+#     environment-level secret takes precedence'. 즉 environment: 만 넣으면 게시가 깨지지는 않지만(저장소 비밀이 그대로 쓰임 — 이 판단은 문서 문장에서
+#     읽은 것이고 이 저장소에서 실행해 확인하지는 않았다) **아무것도 막지 못한다** — 저장소 비밀은 어느 브랜치의 워크플로든 읽는다.
+#   - 보호가 생기려면 키를 Environment 로 **옮겨야** 하는데, 그러면 release.yml 이 키를 잃는다. 사용자가 할 일(한 번에):
+#     ① Settings › Environments 에 환경을 만들고 배포 브랜치 · 태그 규칙 = 브랜치 main + 태그 v* ② 그 환경에 RELEASE_SIGNING_KEY 를 넣고
+#     ③ 같은 PR 에서 release.yml 의 서명 잡과 이 파일의 publish 잡에 environment: <그 이름> 을 넣은 뒤 ④ 두 워크플로가 서명하는 것을 확인하고 저장소 비밀을 지운다.
+#     (release.yml 은 npm ci 와 서명이 한 잡이라 같은 S-01 모양이 남아 있다 — 별도 작업)
+#
+# 실행:
+#   - workflow_dispatch(main): build + publish(내려받기 · 점검 · 서명 + 게시 · 최근 3개 판만 남긴다)
+#   - pull_request(이 파일·빌드 스크립트·점검 · 서명 스크립트가 바뀔 때) · main 이 아닌 수동 실행: build + verify-artifact
+#     (게시하지 않는다 — 의존 해석 · 받는 쪽 규칙 · 산출물 왕복을 publish 와 같은 점검으로 확인). 두 조건은 서로 여집합이다(시험이 고정).
 
 on:
   workflow_dispatch:
@@ -12,11 +44,11 @@ on:
     paths:
       - 'packaging/bareos-bundle/**'
       - 'scripts/bareos-bundle-sign.mjs'
+      - 'scripts/bareos-bundle-check.mjs'
       - 'server/src/bareos/install/bundleDoc.js'
       - '.github/workflows/bareos-bundle.yml'
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: bareos-bundle-${{ github.event_name }}
@@ -28,9 +60,11 @@ env:
   KEEP: '3'
 
 jobs:
-  bundle:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,36 +76,77 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Build bundle in rockylinux:9
+      - name: Build bundle in rockylinux:9 (no keys or tokens — script folder read-only, output folder only)
         run: |
           mkdir -p dist-bareos
-          docker run --rm -e RUN_NO="${{ github.run_number }}" -v "$PWD:/w" -w /w rockylinux:9 \
-            bash packaging/bareos-bundle/build-bundle.sh /w/dist-bareos
+          docker run --rm -e RUN_NO="$GITHUB_RUN_NUMBER" \
+            -v "$PWD/packaging/bareos-bundle:/src:ro" -v "$PWD/dist-bareos:/out" rockylinux:9 \
+            bash /src/build-bundle.sh /out
           sudo chown -R "$(id -u):$(id -g)" dist-bareos
           ls -l dist-bareos
 
-      - name: Show bundle contents
-        id: ver
-        run: |
-          f=$(ls dist-bareos/bareos-bundle-*.json | head -1)
-          v=$(basename "$f" .json); v=${v#bareos-bundle-}
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          node -e 'const d=require(process.argv[1]); console.log(JSON.stringify({version:d.version,bareos:d.bareosVersion,postgresql:d.postgresqlVersion,install:d.install,pyvmomi:d.pyvmomi.versions,vddk:d.vddk,packages:d.packages.length},null,1))' "$PWD/$f"
+      - name: Show bundle contents (receiver checks — publish checks again)
+        run: node scripts/bareos-bundle-check.mjs --dist dist-bareos
+
+      - name: Upload bundle data (two data files only)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bareos-bundle-data
+          path: |
+            dist-bareos/bareos-bundle-*.tar.gz
+            dist-bareos/bareos-bundle-*.json
+          # 같은 실행의 publish 잡만 쓴다 — 짧게(실패한 publish 만 다시 돌리려면 하루 안에 · 그 뒤에는 실행 전체를 다시)
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    # 게시는 이벤트와 무관하게 하나씩(취소하지 않는다 — 올리던 판을 끊지 않게)
+    concurrency:
+      group: bareos-bundle-publish
+      cancel-in-progress: false
+    steps:
+      - name: Checkout (fresh — build 잡의 작업 폴더를 쓰지 않는다)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download bundle data
+        uses: actions/download-artifact@v4
+        with:
+          name: bareos-bundle-data
+          path: dist-bareos
+
+      - name: Check bundle (receiver rules — version from the files, not from the build job)
+        id: check
+        run: node scripts/bareos-bundle-check.mjs --dist dist-bareos
 
       - name: Sign (same key as portal releases)
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: node scripts/bareos-bundle-sign.mjs --version "${{ steps.ver.outputs.version }}" --dist dist-bareos
+          BUNDLE_VERSION: ${{ steps.check.outputs.version }}
+        run: node scripts/bareos-bundle-sign.mjs --version "$BUNDLE_VERSION" --dist dist-bareos
 
       - name: Publish to release '${{ env.BUNDLE_TAG }}'
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          BUNDLE_VERSION: ${{ steps.check.outputs.version }}
         run: |
           set -euo pipefail
-          v="${{ steps.ver.outputs.version }}"
+          v="$BUNDLE_VERSION"
+          [[ "$v" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$ ]] || { echo "::error::번들 판 형식이 아닙니다"; exit 1; }
           gh release view "$BUNDLE_TAG" >/dev/null 2>&1 \
             || gh release create "$BUNDLE_TAG" --title "Bareos offline bundle (portal full install)" --latest=false \
                  --notes "포탈 설정 › Bareos › 완전 설치가 쓰는 Rocky/RHEL 9 오프라인 번들. bareos-bundle.json 이 최신 판을 가리킵니다. 서명: 포탈 릴리스와 같은 키."
@@ -89,3 +164,31 @@ jobs:
             for n in "bareos-bundle-$ov.tar.gz" "bareos-bundle-$ov.json" "bareos-bundle-$ov.manifest.json"; do gh release delete-asset "$BUNDLE_TAG" "$n" -y || true; done
           done < old.txt
           echo "게시: bareos-bundle-$v (정리: $(wc -l < old.txt)개 판)"
+
+  verify-artifact:
+    needs: build
+    # publish 가 돌지 않는 실행에서만(publish 조건의 여집합) — main 수동 실행은 publish 가 같은 점검을 한다
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout (fresh — build 잡의 작업 폴더를 쓰지 않는다)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download bundle data (same artifact and path as publish)
+        uses: actions/download-artifact@v4
+        with:
+          name: bareos-bundle-data
+          path: dist-bareos
+
+      - name: Check bundle (same receiver check as publish — no signing, no publishing)
+        run: node scripts/bareos-bundle-check.mjs --dist dist-bareos
