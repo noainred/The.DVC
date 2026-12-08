@@ -22,6 +22,7 @@
  */
 import { statusOf, RECONCILE_RECENT_DAYS, RECENT_RUNS_VIEW } from '../bareos/names.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { ledgerId } from '../util/ledgerId.js';
 
 export const PRODUCTS = Object.freeze(['veeam', 'bareos', 'clone']);
 export const PRODUCT_LABEL = Object.freeze({ veeam: 'Veeam', bareos: 'Bareos', clone: 'VM 백업(복제)' });
@@ -57,20 +58,12 @@ const TEXT_MAX = 300;
 const isFin = (v) => typeof v === 'number' && Number.isFinite(v);
 const str = (v, n = 128) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
 const textOrNull = (v) => { const s = str(v, TEXT_MAX); return s || null; };
-const ID_MAX = 512;
 /**
- * 원장 id(법인 · VM) — **원래 id 그대로**(반증 16회차 · 사용자 결정 '원장 id = 원래 id'). 관측(observeOf) · 지금 사실(backupFacts) · 3절이 같은 함수 하나.
- *   14~16회차 결함(K1 · F1 · G1 · G2 · 겹침 노출 O-A · 긴 id 의 VM 합쳐짐 O-B)은 모두 원장이 id 를 다듬어(제어 문자 → 공백 · 앞뒤 공백 · 128자) 원래 id 와 갈린 데서 나왔다 —
- *   다듬지 않는다. 등록부 API 가 만들 수 있는 id(앞뒤 공백 없음 · 제어 문자 0~31 없음 · 128자 이하 — DEL 은 받는다)는 모두 바뀌지 않는다.
- *   바꾸는 것은 SQLite 가 그대로 돌려주지 못하는 것뿐이다 — NUL(node:sqlite 는 NUL 에서 글자를 자른다 — 실측) · 짝 없는 서로게이트(UTF-8 로 U+FFFD) →
- *   U+FFFD, 그리고 ID_MAX 상한(손으로 고친 파일의 큰 값만 — 자른 끝에 남은 짝 없는 서로게이트도 U+FFFD). 그래서 '쌓은 값 = 읽은 값' 이다.
+ * 원장 id(법인 · VM) — `util/ledgerId.js` 하나(반증 16 · 17회차 · 사용자 결정 '원장 id = 원래 id'): 그대로 쌓을 수 있는 id 는 그대로 ·
+ *   그렇지 않은 id(손으로 고친 파일의 NUL · 짝 없는 서로게이트 · 512자 넘음)는 겹칠 수 없는 해시 키. 관측 · 지금 사실 · 3절이 같은 함수 —
+ *   원래 id 에 한 번만 쓴다(원장 꼴 값에 다시 쓰지 말 것 — 멱등이 아니다).
  */
-export const ledgerId = (v) => {
-  let s = String(v ?? '');
-  if (s.length > ID_MAX) s = s.slice(0, ID_MAX);
-  if (typeof s.toWellFormed === 'function') s = s.toWellFormed();
-  return s.replace(/\u0000/g, '\uFFFD');
-};
+export { ledgerId };
 export const ledgerVcId = ledgerId;
 export const ledgerVmId = ledgerId;
 
@@ -465,7 +458,7 @@ export function buildBackupSection(a) {
       rv: c.rv, fv: c.fv, fn: c.fn, fnu: c.fnu, pn: c.pn })),
     fails: capFair(failList, FAIL_ROWS_MAX, FAIL_ROWS_PER_CORP), failsTotal: failList.length,
     repeat, repeatTotal: repeatAll.length,
-    now: nowList.slice(0, FAIL_ROWS_MAX).map((x) => ({ vc: ledgerVcId(x.vc), product: x.product, vm: ledgerVmId(x.vm), name: str(x.name) })),
+    now: nowList.slice(0, FAIL_ROWS_MAX).map((x) => ({ vc: String(x.vc), product: x.product, vm: String(x.vm), name: str(x.name) })),
   };
 }
 

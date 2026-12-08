@@ -24,6 +24,7 @@ import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.
 const FILE = path.join(config.configDir, 'vcenters.json');
 
 import { REGIONS } from '../util/regions.js'; // v2.575 IMP-10 — 단일 소스
+import { wellFormed, LEDGER_KEY_PREFIX } from '../util/ledgerId.js';
 
 /*
  * 118회차(재현 — 97회차 스윕이 '다른 점검 범위' 로 남긴 등록부 · 116회차 F1 의 형제): 예전에는 읽기와 JSON.parse 를 catch 하나로 받아 **읽기 오류**
@@ -101,6 +102,8 @@ function normalize(body, existing = null) {
   // (it is URL-encoded on the client), so only reject empty/oversized/control chars.
   if (!id) return [null, 'id는 필수입니다.'];
   if (id.length > 128 || [...id].some((c) => c.charCodeAt(0) < 32)) return [null, 'id에 사용할 수 없는 문자가 있습니다.'];
+  // 반증 17회차 S1: 짝 없는 서로게이트(SQLite 가 U+FFFD 로 바꿔 다른 id 와 같아진다) · 원장 해시 키 머리말 — 정기 보고 백업 원장이 id 를 그대로 쌓을 수 있게(util/ledgerId.js)
+  if (!wellFormed(id) || id.startsWith(LEDGER_KEY_PREFIX)) return [null, 'id에 사용할 수 없는 문자가 있습니다.'];
   if (!name) return [null, 'name(표시 이름)은 필수입니다.'];
   if (!/^https?:\/\//.test(host)) return [null, 'host는 https://... 형식이어야 합니다.'];
   if (!username) return [null, 'username은 필수입니다.'];

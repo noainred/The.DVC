@@ -44,7 +44,7 @@
   반증 13회차: 지금 관측(공급자 자료 — `nowSeen`)에 없는 법인(비활성 · 지운 vCenter)은 모름(아는 0 금지) · 모름 키는 마지막 '|' 로 가름(id 에 '|') · 확정 결과 없는 법인의 '실패한 날' · '되풀이 VM' 은 HTML · XLSX 도 '—' · 빈칸(화면과 같은 판정).
   반증 14회차: 3절로 가는 지금 실패 · 모름 키 · 관측 목록의 법인 id 는 `backupLedger.ledgerVcId`(원장 observeOf 와 같은 다듬기) — `String(id)` 금지(DEL · 끝 공백 id 가 늘 모름 · 두 줄) · Veeam 연동 해제 · Director 매핑 해제 vCenter 는 '대상 아님'(아는 0 — 2절 관례).
   ~~반증 15회차~~(16회차에 대체): 3절 계산 안은 원장 id(`ledgerVcId` — observeOf · backupFacts 가 같은 함수) · 문서는 원래 vCenter id(`backupSectionFor` 끝 `restoreVcIds` 한 곳) — 소비처(범위 판본 · 법인판 · 이름 · 판정 칸)에서 다듬지 말 것.
-  반증 16회차(사용자 결정 '원장 id = 원래 id'): 원장 법인 · VM id 는 `backupLedger.ledgerId`(= `ledgerVcId` = `ledgerVmId`) 하나 — **다듬지 않는다**(NUL · 짝 없는 서로게이트 → U+FFFD · 512자만). 관측 · 지금 사실 · 3절이 같은 함수 · 되돌림 경계 없음 · id 를 `str()` · `trim()` 으로 다듬어 원장과 잇지 말 것(14~16회차 결함의 뿌리).
+  반증 16회차(사용자 결정 '원장 id = 원래 id'): 원장 법인 · VM id 는 `util/ledgerId.js ledgerId`(= `ledgerVcId` = `ledgerVmId`) 하나 — **다듬지 않는다**. 그대로 쌓을 수 없는 id(NUL · 짝 없는 서로게이트 · 512자 넘음 · 머리말 `!id-sha256:`)는 겹칠 수 없는 해시 키(17회차 — U+FFFD 로 바꾸면 다른 id 와 합쳐져 범위 노출) · 등록부 API 는 그런 id 를 거부 · 해시 키는 멱등이 아니라 원래 id 에 한 번만. 관측 · 지금 사실 · 3절이 같은 함수 · 되돌림 경계 없음 · id 를 `str()` · `trim()` 으로 다듬어 원장과 잇지 말 것(14~16회차 결함의 뿌리).
   남긴 것: 예제 id 로 등록했다가 지운 실제 vCenter 의 옛 기록은 데모로 옮겨진다 · v3.87 전에 실제 원장에 쌓인 모의 복제 실행 줄은 가를 수 없다(설계 `docs/design/periodic-report/README.md` §9.6 '남긴 것').
   (정정: 앞 기록의 '데모 모드에서 사람이 만든 복제 잡은 실제 출처' 는 사용자 결정을 잘못 옮긴 것이었다 — 반증 6회차 R6-1.)
 
