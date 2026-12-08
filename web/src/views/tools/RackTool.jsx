@@ -419,7 +419,7 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
   useEffect(() => {
     setDetail(null); setDetailErr(''); setConfirm(false);
     versionDetailLoad(detailReq.current, selVid, {
-      fetch: (signal) => fetchJson(`/tools/rack/versions/${selVid}`, { corp: corpId }, signal),
+      load: (signal) => fetchJson(`/tools/rack/versions/${selVid}`, { corp: corpId }, signal),
       onData: setDetail,
       onErr: (e) => setDetailErr(e?.serverReason || e?.message || '판을 읽지 못했습니다.'),
     });

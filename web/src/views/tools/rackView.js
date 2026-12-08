@@ -42,13 +42,13 @@ export function roomRequests(make = () => (typeof AbortController === 'function'
  *   서버는 판 상세 계산을 한 번에 하나씩 줄 세우고 받을 사람이 떠난 계산은 시작하지 않는다 — 웹이 끊지 않으면 잇달아 누른 판이 모두 계산된 뒤에야 마지막 판이 돌았다.
  * @param {ReturnType<typeof roomRequests>} rq  요청표(끊기 · 순번 — 창마다 하나)
  * @param {number|null} vid  고른 판(null 이면 진행 중 요청만 끊는다)
- * @param {{ fetch:(signal:AbortSignal|undefined)=>Promise<any>, onData:(d:any)=>void, onErr:(e:any)=>void }} io
+ * @param {{ load:(signal:AbortSignal|undefined)=>Promise<any>, onData:(d:any)=>void, onErr:(e:any)=>void }} io  load = 요청 하나(이름을 fetch 로 두지 말 것 — views 의 직접 fetch 호출 훑기 WEB2613-10)
  */
-export function versionDetailLoad(rq, vid, { fetch, onData, onErr }) {
+export function versionDetailLoad(rq, vid, { load, onData, onErr }) {
   if (vid == null) { rq.cancel(); return Promise.resolve(); }
   const t = rq.begin();
   const mine = () => rq.latest(t) && !rq.aborted(t);
-  return Promise.resolve().then(() => fetch(t.signal)).then((d) => { if (mine()) onData(d); }, (e) => { if (mine()) onErr(e); });
+  return Promise.resolve().then(() => load(t.signal)).then((d) => { if (mine()) onData(d); }, (e) => { if (mine()) onErr(e); });
 }
 
 /**

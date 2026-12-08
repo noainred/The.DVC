@@ -18,7 +18,7 @@ function harness() {
   const rq = V.roomRequests();
   const calls = []; const data = []; const errs = [];
   const load = (vid) => V.versionDetailLoad(rq, vid, {
-    fetch: (signal) => { const g = gate(); calls.push({ vid, signal, g }); return g.p; },
+    load: (signal) => { const g = gate(); calls.push({ vid, signal, g }); return g.p; },
     onData: (d) => data.push(d), onErr: (e) => errs.push(e),
   });
   return { rq, calls, data, errs, load };
@@ -67,23 +67,23 @@ describe('R27L-1: 판 상세 요청 — 새 판을 누르면 앞 요청을 끊�
   });
   it('끊지 못하는 브라우저(AbortController 없음)에서도 늦게 온 앞 판 응답은 그리지 않는다', async () => {
     const rq = V.roomRequests(() => null); const data = []; const gs = [];
-    const io = { fetch: () => { const g = gate(); gs.push(g); return g.p; }, onData: (d) => data.push(d), onErr: () => {} };
+    const io = { load: () => { const g = gate(); gs.push(g); return g.p; }, onData: (d) => data.push(d), onErr: () => {} };
     const a = V.versionDetailLoad(rq, 1, io); await tick();
     const b = V.versionDetailLoad(rq, 2, io); await tick();
     gs[1].open({ v: 2 }); await b;
     gs[0].open({ v: 1 }); await a;
     expect(data).toEqual([{ v: 2 }]);
   });
-  it('fetch 가 곧바로 던져도 거절이 새지 않고 실패로 알린다', async () => {
+  it('load 가 곧바로 던져도 거절이 새지 않고 실패로 알린다', async () => {
     const rq = V.roomRequests(); const errs = [];
-    await V.versionDetailLoad(rq, 9, { fetch: () => { throw new Error('즉시'); }, onData: () => {}, onErr: (e) => errs.push(e.message) });
+    await V.versionDetailLoad(rq, 9, { load: () => { throw new Error('즉시'); }, onData: () => {}, onErr: (e) => errs.push(e.message) });
     expect(errs).toEqual(['즉시']);
   });
   it('화면 배선: 판 목록 창은 요청표 하나(창마다) · 고른 판이 바뀔 때마다 versionDetailLoad · 그 신호로 fetchJson · 언마운트 cancel', () => {
     const body = TOOL.slice(TOOL.indexOf('function VersionsModal('), TOOL.indexOf('const restore = async () => {', TOOL.indexOf('function VersionsModal(')));
     expect(body).toContain('if (!detailReq.current) detailReq.current = roomRequests();');
     expect(body).toContain('useEffect(() => () => { detailReq.current?.cancel(); }, []);');
-    expect(body).toMatch(/versionDetailLoad\(detailReq\.current, selVid, \{\s*fetch: \(signal\) => fetchJson\(`\/tools\/rack\/versions\/\$\{selVid\}`, \{ corp: corpId \}, signal\),/);
+    expect(body).toMatch(/versionDetailLoad\(detailReq\.current, selVid, \{\s*load: \(signal\) => fetchJson\(`\/tools\/rack\/versions\/\$\{selVid\}`, \{ corp: corpId \}, signal\),/);
     expect(body).toContain('}, [selVid, corpId, detailTick]);');
     expect(body).not.toMatch(/seqRef/);   // 옛 순번(끊지 않음)은 없다
     expect(TOOL).not.toMatch(/new AbortController\(\)/);   // 끊기는 요청표 하나에서만(17회차 시험과 같은 규칙)
