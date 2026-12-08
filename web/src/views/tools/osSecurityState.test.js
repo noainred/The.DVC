@@ -261,4 +261,42 @@ describe('osSecurityState', () => {
     expect(S.detailWritable({ d: { name: 'a' }, err: null, disabled: false, busy: false })).toBe(true);
     expect(S.svcStale({ fails: 0, status: 401 })).toBe(true);
   });
+  it('반증 3회차 W3-2 · W3-4 — 202 뒤 진행을 못 읽음 · 옛 전체 현황은 지켜보기를 심지 않음 · 스스로 다시 읽기', () => {
+    const idle = { runner: { running: null } };
+    const run = (done, id = 'r9') => ({ runner: { running: { id, done, planned: 10 } } });
+    const W = { watching: true, watchId: 'r9' };
+    const before = { svcAfterStart: false, baseAfterStart: false };
+    // 202 뒤에 보낸 /service 가 없음 — 그 전의 '안 돎' 으로 풀지 않는다(진행 수 없이 '점검 중')
+    expect(S.runningOf(idle, idle, 500, 400, { ...W, ...before, svcStale: false })).toEqual({ id: 'r9', unknown: true });
+    expect(S.runningOf(idle, idle, 500, 400, { ...W, ...before, svcStale: true })).toEqual({ id: 'r9', unknown: true }, '그 뒤에 보낸 전체 현황이 없으면 못 읽음이어도 그대로');
+    expect(S.runningOf(null, null, null, null, { ...W, ...before })).toEqual({ id: 'r9', unknown: true });
+    // 그 뒤에 보낸 전체 현황: 도는 중이면 그 값 · 안 돎이면 /service 를 못 읽을 때만 풂(R6)
+    const baseAfter = { svcAfterStart: false, baseAfterStart: true };
+    expect(S.runningOf(idle, run(4), 500, 1200, { ...W, ...baseAfter })).toEqual({ id: 'r9', done: 4, planned: 10 });
+    expect(S.runningOf(idle, idle, 500, 1200, { ...W, ...baseAfter, svcStale: true })).toBeNull();
+    expect(S.runningOf(idle, idle, 500, 1200, { ...W, ...baseAfter, svcStale: false })).toEqual({ id: 'r9', unknown: true });
+    // 그 뒤에 보낸 /service 가 있으면 앞 표(N1) 그대로 — 같은 ms 여도 요청 번호로 가른다
+    expect(S.runningOf(run(3), idle, 1000, 1000, { ...W, svcAfterStart: true, baseAfterStart: false })).toEqual({ id: 'r9', done: 3, planned: 10 });
+    expect(S.runningOf(idle, idle, 1000, 400, { ...W, svcAfterStart: true })).toBeNull();
+    // 지켜보지 않거나 표지가 없으면(옛 호출) 이 규칙을 쓰지 않는다
+    expect(S.runningOf(idle, idle, 500, 400, { watching: false, ...before })).toBeNull();
+    expect(S.runningOf(idle, idle, 500, 400, { watching: true })).toBeNull();
+    // W3-4: 더 나중에 보낸 /service 가 있으면 전체 현황으로 지켜보기를 심지 않는다
+    expect(S.maySeedFromBase(100, 200)).toBe(false);
+    expect(S.maySeedFromBase(200, 100)).toBe(true);
+    expect(S.maySeedFromBase(200, 200)).toBe(false, '같은 ms — 다시 읽기는 전체 현황 → /service 순으로 보낸다');
+    expect(S.maySeedFromBase(200, null)).toBe(true);
+    // 지켜보기 시작 시각 — id 가 바뀔 때만
+    expect(S.nextWatchSince(null, null, 'r1', 50)).toBe(50);
+    expect(S.nextWatchSince('r1', 50, 'r1', 90)).toBe(50);
+    expect(S.nextWatchSince('r1', 50, 'r2', 90)).toBe(90);
+    expect(S.nextWatchSince('r1', 50, null, 90)).toBeNull();
+    // 스스로 다시 읽기 — 못 읽음 문턱에서 한 번 · 그 뒤 세 번마다 · 403 이면 한 번 · 지켜보지 않으면 없음
+    const at = (fails, status = 500) => S.reloadBaseOnSvcFail({ fails, status, watching: true });
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map((f) => at(f))).toEqual([false, true, false, false, true, false, false, true]);
+    expect(at(1, 403)).toBe(true);
+    expect(at(1, 401)).toBe(true);
+    expect(S.reloadBaseOnSvcFail({ fails: 2, status: 500, watching: false })).toBe(false);
+    expect(S.reloadBaseOnSvcFail({ fails: 2, status: 403, watching: false })).toBe(false);
+  });
 });

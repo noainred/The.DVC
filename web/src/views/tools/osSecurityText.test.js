@@ -254,4 +254,30 @@ describe('osSecurityText', () => {
     expect(T.noScoreText(3)).toBe(' · 판정할 항목 없음 3대(예외 · 해당 없음뿐)');
     for (const v of [0, undefined, null, '', 'x', -1]) expect(T.noScoreText(v)).toBe('');
   });
+  it('반증 3회차 W3-8 · W3-9 — 건너뜀 글은 한 함수 · 대상 하나 요청의 409 는 그 대상의 사유 · /service 의 판 다름', () => {
+    const sk = { off: 0, notSelected: 0, excluded: 0, excludedExpired: 0, notCollectable: 0, notRequested: 5630, delegated: 0, system: 2 };
+    // 대상 하나 요청 · 후보에 없음 — '요청하지 않음 5630'(다른 VM 수)을 싣지 않고 사실 문구
+    const t = T.noTargetsText({ error: 'no-targets', skipped: sk }, 1);
+    expect(t).toBe('점검할 대상이 없습니다 — 요청한 대상이 지금 점검 후보에 없습니다(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM)');
+    expect(t).not.toMatch(/5630|5,630|요청하지/);
+    // 대상 하나 요청 · 그 대상이 끈 vCenter
+    expect(T.noTargetsText({ skipped: { ...sk, off: 1 } }, 1)).toBe('점검할 대상이 없습니다 — 건너뜀: 끈 vCenter 1');
+    expect(T.noTargetsText({ skipped: { ...sk, excluded: 1 } }, 2)).toBe('점검할 대상이 없습니다 — 건너뜀: 뺀 대상 1 · 점검 후보에 없음(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM) 1');
+    expect(T.noTargetsText({ skipped: sk }, 3)).toMatch(/요청한 3대가 모두/);
+    // 전 대상 점검의 409 — 화면 낱말 · 쉼표(202 와 같은 함수)
+    expect(T.noTargetsText({ skipped: { off: 1200, notRequested: 0, excluded: 3 } }, null)).toBe('점검할 대상이 없습니다 — 건너뜀: 끈 vCenter 1,200 · 뺀 대상 3');
+    expect(T.noTargetsText({ message: '서버 글' }, 1)).toBeNull();
+    // 202 — 대상 하나면 다른 VM 수를 싣지 않음 · 전 대상이면 쉼표
+    expect(T.runStartedText({ planned: 1, skipped: sk }, 1)).toBe('점검을 시작했습니다 — 대상 1대');
+    expect(T.runStartedText({ planned: 4797, skipped: { notCollectable: 833, system: 2 } }, null)).toBe('점검을 시작했습니다 — 대상 4,797대 · 건너뜀: 꺼진 VM 833 · 시스템 VM(vCLS) 2');
+    expect(T.runStartedText({ planned: null }, null)).toBe('점검을 시작했습니다 — 대상 —');
+    expect(T.runSkipText({ excluded: 1 }, { requested: 2, planned: 1 })).toBe('뺀 대상 1');
+    expect(T.runSkipText({ notRequested: 9 }, { requested: 1, planned: 1 })).toBe('');
+    // /service 실패 본문의 판 다름
+    expect(T.svcVersionMismatch({ up: false, error: 'ossec-unavailable', code: 'version-mismatch' })).toBe(true);
+    expect(T.svcVersionMismatch({ up: true, error: 'ossec-unavailable', code: 'version-mismatch' })).toBe(false);
+    expect(T.svcVersionMismatch({ up: false, error: 'ossec-unavailable', code: 'timeout' })).toBe(false);
+    expect(T.svcVersionMismatch(null)).toBe(false);
+    expect(T.RELOADING_TEXT.includes('`')).toBe(false);
+  });
 });

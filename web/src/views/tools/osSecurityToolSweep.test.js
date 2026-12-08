@@ -56,17 +56,17 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
   });
   it('J4 · R1 회차 끝 — loadSvc 가 nextRunTrack 으로 판정하고, 끝나면 전체 현황 · 탭을 다시 읽고 시작 알림을 치운다', () => {
     expect(MAIN).toMatch(/const onRunEnded = useCallback\(\(\) => \{ load\(\); refreshTabs\(\); setMsg\(\(m\) => \(m\?\.kind === 'run' \? null : m\)\); \}/);
-    expect(MAIN).toMatch(/const t = nextRunTrack\(track\.current, r\.j\?\.runner\);\s*setTrack\(t\.track\);\s*if \(t\.ended\) onRunEnded\(\);/);
+    expect(MAIN).toMatch(/const t = nextRunTrack\(track\.current, r\.j\?\.runner\);\s*setTrack\(t\.track, \{ svc: my - 1, base: seq\.current \}\);\s*if \(t\.ended\) onRunEnded\(\);/);
     // 202 를 받은 순간부터 그 회차를 지켜본다(빨리 끝나는 회차)
-    expect(MAIN).toMatch(/if \(r\.status === 202\) \{\s*setTrack\(startedTrack\(r\.data\?\.runId\)\);/);
+    expect(MAIN).toMatch(/if \(r\.status === 202\) \{\s*setTrack\(startedTrack\(r\.data\?\.runId\), \{ svc: svcSeq\.current, base: seq\.current \}\);/);
     // 전체 현황은 지켜보기 시작만(seed) — 끝 판정을 하지 않는다
-    expect(MAIN).toMatch(/setTrack\(seedRunTrack\(track\.current, r\.j\?\.runner\)\)/);
+    expect(MAIN).toMatch(/if \(maySeedFromBase\(sentAt, svcSent\.current\)\) setTrack\(seedRunTrack\(track\.current, r\.j\?\.runner\), \{ svc: svcSeq\.current, base: my - 1 \}\)/);
     expect(MAIN.match(/nextRunTrack\(/g)).toHaveLength(1);
     // '한 번 도는 것을 봐야 끝' 이던 옛 판정이 돌아오지 않게
     expect(MAIN).not.toMatch(/wasRunning/);
   });
   it('R6 · N1 진행 여부는 보낸 시각 · 지켜보는 회차 · 못 읽음으로 가른다 · 띠는 못 읽음을 알린다', () => {
-    expect(MAIN).toMatch(/const runInfo = runningOf\(svc, base, svcAt, infoAt, \{ watching: watchId != null, svcStale: svcIsStale \}\);/);
+    expect(MAIN).toMatch(/const runInfo = runningOf\(svc, base, svcAt, infoAt, \{ watching: watchId != null, svcStale: svcIsStale, watchId,/);
     // 보낸 시각을 요청 전에 적고 그 응답과 함께 반영(받은 시각 Date.now() 를 쓰지 않는다)
     expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*const r = await readJson\('\/tools\/os-security'\);/);
     expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*const r = await readJson\('\/tools\/os-security\/service'\);/);
@@ -78,7 +78,7 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
   });
   it('R2 · R16 다시 읽기 실패는 가진 화면을 둔다 — 오류 상자는 처음 읽기 실패만 · ErrorBox 에 없는 prop(onRetry)을 넘기지 않는다', () => {
     expect(MAIN).toMatch(/const out = loadOutcome\(r, hasInfo\.current\);/);
-    expect(MAIN).toMatch(/else if \(out === 'stale'\) setStale\(/);
+    expect(MAIN).toMatch(/else if \(out === 'stale' && !errRef\.current\) setStale\(/);
     expect(MAIN).not.toMatch(/r\.s === 503 && r\.j/);
     expect(SRC).not.toMatch(/onRetry=/);
     expect(MAIN).toMatch(/if \(err\) return <div className="oss"><ErrorBox error=\{err\} \/>.*onClick=\{load\}>다시 읽기<\/button>/);

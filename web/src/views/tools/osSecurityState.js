@@ -21,12 +21,29 @@ import { withUnit } from './osSecurityText.js';
  *   | 전체 현황              | 안 돎    | 있음 | 아니오 | /service 의 값(끝은 /service 의 nextRunTrack 만 판정 — N1)
  *   | 전체 현황              | 안 돎    | 있음 | 예   | 안 돎(오래된 /service 가 '점검 중' 을 붙잡지 않는다 — 1회차 R6)
  * 한쪽만 있으면 그 값. 고른 값과 다른 쪽이 **같은 회차**면 진행 수(done)는 큰 쪽(진행 수가 뒤로 가지 않게 — N1 ③).
+ *
+ * 지켜보는 회차가 **시작된 뒤에 보낸** /service 응답이 아직 없을 때(opts.svcAfterStart === false · 반증 3회차 W3-2 — '뒤에 보냈나' 는 시각이 아니라 요청 번호로 가른다:
+ *   같은 ms 에 보낸 두 요청을 시각으로는 가를 수 없다. 시작 = 202 를 받은 때 · 그 회차를 처음 본 응답):
+ *   202 는 그 시각에 회차가 시작됐다는 확실한 사실이다 — 위 표보다 먼저 아래 표로 본다.
+ *   | 그 뒤에 보낸 전체 현황 | /service 못 읽음 | 결과
+ *   | 도는 중                | —               | 전체 현황의 값
+ *   | 안 돎                  | 예              | 안 돎(1회차 R6 — 못 읽는 동안 그 뒤의 '안 돎' 을 믿는다 · 다시 읽기 · 자동 다시 읽기로 풀린다)
+ *   | 안 돎                  | 아니오          | 점검 중(진행 모름 — 끝은 /service 의 nextRunTrack 만)
+ *   | 없음                   | —               | 점검 중(진행 모름) — { id: 지켜보는 id, unknown: true } · 진행 수를 지어내지 않는다
+ *   남는 길: /service 가 읽히면(성공) 위 표로 돌아가고 끝은 nextRunTrack 이 판정 · /service 를 못 읽으면 실패가 쌓여 '못 읽음'(연속 실패 · 시한 20초도 실패로 센다)이 되고
+ *   화면이 전체 현황을 스스로 다시 읽어(reloadBaseOnSvcFail) 그 '안 돎' 으로 풀린다. 403 이면 /service 를 더 묻지 않고 전체 현황을 한 번 다시 읽는다.
  */
 export function runningOf(svc, base, svcAt, baseAt, opts = {}) {
   const hasSvc = !!svc && typeof svc === 'object';
   const hasBase = !!base && typeof base === 'object';
   const sR = hasSvc ? svc.runner?.running || null : null;
   const bR = hasBase ? base.runner?.running || null : null;
+  if (opts.watching && opts.svcAfterStart === false) {
+    const baseAfter = hasBase && opts.baseAfterStart === true;
+    if (baseAfter && bR) return sameRunMax(bR, sR);
+    if (baseAfter && opts.svcStale) return null;
+    return { id: opts.watchId ?? null, unknown: true };
+  }
   if (!hasSvc) return bR;
   if (!hasBase) return sR;
   const baseNewer = Number.isFinite(svcAt) && Number.isFinite(baseAt) && baseAt > svcAt;
@@ -64,6 +81,21 @@ export function nextRunTrack(track, runner) {
 export const startedTrack = (runId) => (runId == null || runId === '' ? '*' : String(runId));
 /** 전체 현황(처음 읽기)이 도는 회차를 보이면 지켜보기만 시작한다 — 끝 판정은 /service 로만(늦게 온 옛 전체 현황이 끝을 만들지 않게). */
 export const seedRunTrack = (track, runner) => (track != null ? track : runKey(runner));
+/** 전체 현황으로 지켜보기를 심어도 되나 — 그보다 **나중에(또는 같은 때) 보낸** /service 응답이 이미 있으면 아니오(같은 ms 면 load → loadSvc 순이라 /service 가 나중)(늦게 닿은 옛 현황이 끝난 회차를 심어 끝 처리가 한 번 더 돌았다 — 반증 3회차 W3-4). */
+export const maySeedFromBase = (baseSentAt, svcSentAt) => !(Number.isFinite(svcSentAt) && Number.isFinite(baseSentAt) && svcSentAt >= baseSentAt);
+/**
+ * 지켜보는 회차의 시작 표지(그때까지 보낸 요청 번호 { svc, base }) — 지켜보는 id 가 바뀔 때만 새로 정한다(같은 회차면 앞 값 유지 · 지켜보지 않으면 null).
+ */
+export const nextWatchSince = (prevTrack, prevSince, track, at) => (track == null ? null : track === prevTrack && prevSince != null ? prevSince : at);
+/**
+ * /service 를 못 읽는 동안 지켜보는 회차가 있으면 전체 현황을 스스로 다시 읽을 때(반증 3회차 W3-2 — '점검 중(진행 모름)' 이 영원히 남지 않게).
+ * 401 · 403(더 묻지 않음)이면 한 번 · 연속 실패는 '못 읽음' 문턱에서 한 번, 그 뒤 세 번 실패마다 한 번(폴링 간격 12초 기준 약 36초마다 — 무거운 요청을 폴링마다 보내지 않게).
+ */
+export function reloadBaseOnSvcFail({ fails, status, watching }) {
+  if (!watching) return false;
+  if (status === 401 || status === 403) return true;
+  return Number.isSafeInteger(fails) && fails >= SVC_STALE_FAILS && (fails - SVC_STALE_FAILS) % 3 === 0;
+}
 
 /**
  * 진행 폴링 — 다음 /service 를 물을지 · 언제(반증 R6 ④: 403 이면 끝없이 묻지 않는다).

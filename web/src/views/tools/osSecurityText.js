@@ -93,6 +93,44 @@ export function skippedText(sk) {
   if (other > 0) parts.push(`기타 ${other.toLocaleString('ko-KR')}`);
   return parts.join(' · ');
 }
+/** 대상 하나가 걸리는 범위 사유(서버 selectTargets — 그 대상의 사유). notRequested · delegated · system 은 다른 VM 의 수라 한 대상 점검의 사유가 아니다. */
+const OWN_SKIP = Object.freeze(['off', 'notSelected', 'excluded', 'excludedExpired', 'notCollectable']);
+const NOT_CANDIDATE = '점검 후보에 없음(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM)';
+/**
+ * 회차의 건너뜀 글 — 202(시작) · 409(no-targets) 가 같은 낱말 · 수 표기를 쓰게 한 곳에서(반증 3회차 W3-8).
+ * requested(대상 id 를 준 요청의 수)가 있으면 그 요청의 사유만: 위 OWN_SKIP 의 수 + '점검 후보에 없음' = 요청 수 − 시작한 수 − OWN_SKIP 의 합
+ * (서버가 후보에 없는 id 는 어느 칸에도 세지 않는다 — selectTargets 가 후보만 돈다). 없으면 skippedText 그대로(전 대상 점검).
+ */
+export function runSkipText(sk, { requested = null, planned = 0 } = {}) {
+  if (!Number.isSafeInteger(requested) || requested <= 0) return skippedText(sk);
+  const own = {}; let sum = 0;
+  for (const k of OWN_SKIP) { const n = sk?.[k]; if (Number.isSafeInteger(n) && n > 0) { own[k] = n; sum += n; } }
+  const p = Number.isSafeInteger(planned) && planned > 0 ? planned : 0;
+  const missing = requested - p - sum;
+  return [skippedText(own), missing > 0 ? `${NOT_CANDIDATE} ${missing.toLocaleString('ko-KR')}` : ''].filter(Boolean).join(' · ');
+}
+/** '지금 점검' · '이 대상만 다시 점검' 의 202 글. */
+export function runStartedText(data, requested = null) {
+  const sk = runSkipText(data?.skipped, { requested, planned: data?.planned });
+  return `점검을 시작했습니다 — 대상 ${withUnit(data?.planned, '대')}${sk ? ` · 건너뜀: ${sk}` : ''}`;
+}
+/**
+ * 409 no-targets 글 — 서버 글('건너뜀: 요청하지 않음 5630' — 다른 VM 수 · 서버 낱말) 대신 위 함수로. 대상 id 를 준 요청이 후보에 없었으면 그 사실을 글로.
+ * skipped 가 없는 옛 응답이면 null(호출자가 서버 글을 쓴다).
+ */
+export function noTargetsText(body, requested = null) {
+  const sk = body?.skipped;
+  if (!sk || typeof sk !== 'object') return null;
+  if (Number.isSafeInteger(requested) && requested > 0) {
+    const own = {}; let sum = 0;
+    for (const k of OWN_SKIP) { const n = sk[k]; if (Number.isSafeInteger(n) && n > 0) { own[k] = n; sum += n; } }
+    if (sum === 0) return requested === 1 ? '점검할 대상이 없습니다 — 요청한 대상이 지금 점검 후보에 없습니다(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM)' : `점검할 대상이 없습니다 — 요청한 ${requested.toLocaleString('ko-KR')}대가 모두 지금 점검 후보에 없습니다(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM)`;
+  }
+  const t = runSkipText(sk, { requested, planned: 0 });
+  return `점검할 대상이 없습니다${t ? ` — 건너뜀: ${t}` : ''}`;
+}
+/** 새로 읽는 동안 쓰기를 잠갔을 때의 한 줄(상세 폼 · 설정 탭이 같은 글 — 반증 3회차 W3-7). */
+export const RELOADING_TEXT = '새로 읽는 중입니다 — 끝나면 저장할 수 있습니다.';
 /** 주기 문구 — 시각은 포탈 시각(서버 PORTAL_TZ_OFFSET_MIN — offsetMin). 이름은 공용 portalTimeLabel('한국 시각' · 'UTC±h'). */
 export const scheduleText = (cfg, offsetMin) => (cfg?.enabled ? `매주 ${WEEKDAYS[cfg.schedule?.weekday] ?? '?'}요일 ${String(cfg.schedule?.hour ?? '?').padStart(2, '0')}시(${portalTimeLabel(offsetMin)})` : '꺼짐 — 주기 점검을 돌리지 않습니다');
 export const triggerText = (t) => (t === 'schedule' ? '주기' : t === 'manual' ? '수동' : '—');
@@ -238,6 +276,8 @@ export function missingTexts(reason) {
 export const VERSION_MISMATCH_TEXT = '포탈과 보안 서비스의 판이 다릅니다 — 둘 다 다시 시작하세요';
 /** 503 본문이 판 다름인가(서버 ossec/client.js — ossec-unavailable + code 'version-mismatch'). */
 export const isVersionMismatch = (down) => down?.error === 'ossec-unavailable' && down?.code === 'version-mismatch';
+/** /service 실패 본문(200 · up:false — 서버가 error · code · message 를 싣는다)이 판 다름인가(반증 3회차 W3-9 — 탭이 전체 현황의 503 본문만 봤다). */
+export const svcVersionMismatch = (svc) => !!svc && svc.up === false && isVersionMismatch(svc);
 /**
  * 보안 서비스를 쓸 수 없을 때(503 본문) 한 줄 — 사유마다(반증 R8 · R9). 설치 필요 · 꺼짐 · Windows · 반쪽 단위는 missingTexts,
  * 판 다름은 서버 글(없으면 기본 글), 그 밖은 '응답하지 않습니다'. 마침표로 끝난다.
