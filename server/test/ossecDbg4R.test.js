@@ -663,11 +663,12 @@ test('R3-G 서비스 상태 — 실패 뒤 서비스가 답한 오류(answered)�
 
 /* ═════════ R3-D · R3-E — faillock 거짓 통과 꼴(실제 sh) ═════════ */
 let lastStderr = '';
-function runLinux({ files: fsx = {}, dirs = [], shell = ['sh'] } = {}) {
+function runLinux({ files: fsx = {}, dirs = [], shell = ['sh'], binDir = null } = {}) {
   const d = fs.mkdtempSync(path.join(pamTmpBase(), 'ossec-dbg4r-sh-'));
   let s = SCR.buildLinuxScript({ nonce: '0123456789abcdef' });
   if (process.getuid?.() === 0) s = s.replace('L=/run/portal-ossec.lock', `L=${d}/root-ossec.lock`);
   s = s.split('/etc/pam.d').join(path.join(d, 'pamd')).split('/etc/security/faillock.conf').join(path.join(d, 'faillock.conf'));
+  if (binDir) { const before = s; s = s.replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH', `PATH=${binDir}:/usr/sbin:/usr/bin:/sbin:/bin:$PATH`); assert.notEqual(s, before, '스크립트의 PATH 줄을 찾지 못함'); }
   for (const rel of dirs) fs.mkdirSync(path.join(d, rel), { recursive: true });
   for (const [rel, body] of Object.entries(fsx)) { const f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body.split('@D@').join(d)); }
   const f = path.join(d, 's.sh'); fs.writeFileSync(f, s);
@@ -774,16 +775,68 @@ test('Q4 — 이름 글자 검사는 앞 · 끝 모두 맞춤: 주입이 앞(끝
   }
 });
 
-test('Q12 — system() 이 1 이 아닌 실패 값(-1: SIGCHLD 를 무시한 채 bash 가 띄움)을 돌려주면 그 파일은 못 읽음(파일로 보고 읽지 않음)', { skip: process.platform !== 'linux' || needTool(!hasBash ? 'bash 없음' : !hasPy ? 'python3 없음' : false) }, () => {
-  failIfMissingInCi(!hasBash ? 'bash' : !hasPy ? 'python3' : false);
+/** 이 기계의 awk — 실경로 · 판(출력에 남김: 러너(GitHub ubuntu)는 gawk 일 수 있고 이 기계는 mawk). */
+const awkInfo = () => {
+  const real = spawnSync('sh', ['-c', 'command -v awk'], { encoding: 'utf8' }).stdout.trim();
+  let resolved = real; try { resolved = fs.realpathSync(real); } catch { /* 그대로 */ }
+  const ver = (spawnSync(real, ['-W', 'version'], { encoding: 'utf8' }).stdout || spawnSync(real, ['--version'], { encoding: 'utf8' }).stdout || '').split('\n')[0].trim();
+  return { real, resolved, ver };
+};
+/**
+ * awk 감싸개(10회차 — CI 의 Q12 실패): 사슬 걷기 프로그램(`function walk(`)의 `system(` 을 시험 함수로 바꿔 정한 값(rc)을 돌려주게 하고 진짜 awk 로 넘긴다.
+ * 그 밖의 awk 호출은 그대로. awk 종류(mawk · gawk · busybox)와 셸에 기대지 않고 'system() 이 0 · 1 이 아닌 값' 을 확정적으로 만든다.
+ */
+function awkShim(rc) {
+  const dir = fs.mkdtempSync(path.join(pamTmpBase(), 'ossec-dbg4r-awk-'));
+  const { real } = awkInfo();
+  assert.ok(real.startsWith('/'), `진짜 awk 를 찾지 못함: ${real}`);
+  const shim = [
+    '#!/bin/sh',
+    'for a do',
+    '  shift',
+    '  case $a in',
+    "    *'function walk('*) a=\"$(printf '%s' \"$a\" | sed 's/system(/q12sys(/g')",
+    `function q12sys(c) { return ${rc} }\" ;;`,
+    '  esac',
+    '  set -- "$@" "$a"',
+    'done',
+    `exec ${real} "$@"`,
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(dir, 'awk'), shim, { mode: 0o755 });
+  return dir;
+}
+
+test('Q12 — 사슬 걷기의 system() 이 0 · 1 이 아닌 값(-1 · 127 · 2)을 돌려주면 그 파일은 못 읽음(파일로 보고 읽지 않음) — awk 감싸개로 확정 · dash · bash --posix', { skip: process.platform !== 'linux' }, (t) => {
+  const info = awkInfo();
+  t.diagnostic(`이 기계의 awk: ${info.real} → ${info.resolved} · ${info.ver || '판 모름'}`);
   const F = 'auth required pam_faillock.so preauth silent';
   const files = { 'pamd/sshd': 'auth substack password-auth\n', 'pamd/password-auth': `${F} deny=5\n`, 'pamd/login': 'auth include system-auth\n', 'pamd/system-auth': `${F} deny=5\n` };
-  const plain = judge03(runLinux({ shell: ['bash', '--posix'], files }));
-  assert.equal(plain.result, 'pass', `보통: ${plain.result} ${plain.observed}`);
-  // SIGCHLD 를 무시(SIG_IGN)로 둔 채 bash 를 띄움 — 무시는 exec 를 넘어 awk 까지 내려가 system() 이 -1(반증 7회차 [2-c] 와 같은 방법 · 관찰: 안전한 쪽 '못 읽음').
-  // (dash 의 trap '' CHLD 뒤 exec 로는 bash 가 무시를 이어받지 않아 이 장면이 생기지 않았다 — 실측)
-  const ign = judge03(runLinux({ shell: ['python3', '-c', 'import signal,os,sys\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\nos.execvp(sys.argv[1], sys.argv[1:])', 'bash', '--posix'], files }));
-  assert.equal(ign.result, 'unread', `SIGCHLD 무시: ${ign.result} ${ign.observed}`);
+  for (const [label, shell] of SHELLS) {
+    if (shell[0] === 'bash' && !hasBash) { failIfMissingInCi('bash'); continue; }
+    for (const [rc, want] of [[0, 'pass'], [1, 'unread'], [-1, 'unread'], [127, 'unread'], [2, 'unread']]) {
+      const dir = awkShim(rc);
+      try {
+        const it = judge03(runLinux({ shell, files, binDir: dir }));
+        assert.equal(it.result, want, `${label} · system()=${rc}: ${it.result} ${it.observed} · stderr ${lastStderr.slice(0, 160)}`);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }
+  }
+});
+
+test('Q12 덧 — SIGCHLD 를 무시(SIG_IGN)한 채 bash 로 띄운 장면: 이 환경에서 system() 이 -1 이 되는지 먼저 재고, 되면 못 읽음 · 안 되면 정상(통과)을 단언', { skip: process.platform !== 'linux' || needTool(!hasBash ? 'bash 없음' : !hasPy ? 'python3 없음' : false) }, (t) => {
+  failIfMissingInCi(!hasBash ? 'bash' : !hasPy ? 'python3' : false);
+  const IGN = ['python3', '-c', 'import signal,os,sys\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\nos.execvp(sys.argv[1], sys.argv[1:])'];
+  const probe = spawnSync(IGN[0], [...IGN.slice(1), 'bash', '--posix', '-c', 'awk \'BEGIN { print system("true") }\''], { encoding: 'utf8' });
+  const rc = String(probe.stdout || '').trim();
+  const info = awkInfo();
+  t.diagnostic(`SIG_IGN 아래 awk system("true") = ${rc || '(출력 없음)'} · awk ${info.resolved} · ${info.ver || '판 모름'}`);
+  const F = 'auth required pam_faillock.so preauth silent';
+  const files = { 'pamd/sshd': 'auth substack password-auth\n', 'pamd/password-auth': `${F} deny=5\n`, 'pamd/login': 'auth include system-auth\n', 'pamd/system-auth': `${F} deny=5\n` };
+  const ign = judge03(runLinux({ shell: [...IGN, 'bash', '--posix'], files }));
+  // 반증 7회차 [2-c]: mawk 는 -1 → 못 읽음(안전한 쪽) · 러너(gawk 로 추정)는 0 → 정상 통과. 어느 쪽이든 거짓 실패 · 거짓 통과는 아니다
+  if (rc === '0') assert.equal(ign.result, 'pass', `이 환경은 SIG_IGN 에도 system() 이 정상(0) — 통과여야: ${ign.result} ${ign.observed}`);
+  else assert.equal(ign.result, 'unread', `이 환경은 SIG_IGN 에서 system() = ${rc} — 못 읽음이어야: ${ign.result} ${ign.observed}`);
 });
 
 test('Q6 · Q10 — pa() 는 보통 파일만 읽음(password-auth 가 폴더여도 셸 오류 없음) · 넓은 사슬의 파일 수 상한(64개 통과 · 65개 못 읽음)', { skip: process.platform !== 'linux' }, () => {
