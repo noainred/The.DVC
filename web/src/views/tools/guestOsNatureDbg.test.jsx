@@ -64,13 +64,13 @@ describe('D1 상한을 넘으면 미리 보기를 부르지 않는다(안내는 
 
 describe('D2 목록을 다시 받는 결과는 위 알림 하나 · 받지 않은 거절만 칸 안에', () => {
   const run = async (resp) => {
-    const onStale = vi.fn(); const onRefresh = vi.fn();
-    const props = { rows: [row(1)], limits: LIMITS, unreadable: false, resync: false, onDone() {}, onStale, onRefresh, onCancel() {} };
+    const onStale = vi.fn(); const onRefresh = vi.fn(); const onSubmit = vi.fn();
+    const props = { rows: [row(1)], limits: LIMITS, unreadable: false, resync: false, onDone() {}, onStale, onRefresh, onCancel() {}, onSubmit };
     send.mockImplementation((path) => (path.endsWith('/preview') ? new Promise(() => {}) : Promise.resolve(resp)));
     const el = render(props);
     const btn = find(el, (e) => e.type === 'button' && e.props.className === 'login-btn')[0];
     btn.props.onClick(); await flush(); await flush();
-    return { onStale, onRefresh, text: textOf(render(props)) };
+    return { onStale, onRefresh, onSubmit, text: textOf(render(props)) };
   };
   it('409 판이 바뀜 — 위 알림(onStale) 하나 · 칸 안 오류 없음', async () => {
     const r = await run({ status: 409, data: { ok: false, code: 'nature-changed', reason: '그 사이 다른 사람이 1대의 지정을 바꿨습니다 — 목록을 다시 받은 뒤 다시 시도하세요.' } });
@@ -83,9 +83,10 @@ describe('D2 목록을 다시 받는 결과는 위 알림 하나 · 받지 않�
     expect(r.onStale.mock.calls[0][0]).toMatch(/^결과를 확인하지 못했습니다 — .*\(.*HTTP 500.*\)$/);
     expect(r.text).not.toMatch(/HTTP 500/);
   });
-  it('받지 않은 거절(400 사유) — 칸 안에 적고 위 알림은 없다', async () => {
+  it('받지 않은 거절(400 사유) — 칸 안에 적고 위 알림은 없다 · 저장을 누르면 지난 위 알림을 비운다(반증 X-1)', async () => {
     const r = await run({ status: 400, data: { ok: false, reason: '사유는 200자까지입니다.', field: 'reason' } });
     expect(r.onStale).not.toHaveBeenCalled();
+    expect(r.onSubmit).toHaveBeenCalledTimes(1);
     expect(r.text).toMatch(/사유는 200자까지입니다/);
   });
   it('받지 않은 거절 403 — 칸 안에 적고 목록만 다시 받는다', async () => {
@@ -120,5 +121,26 @@ describe('D4 법인 엣지 포탈 — 지정은 중앙에서(이유를 말하고
     expect(textOf(GuestOsActual({ scope: '' }))).toContain(T.NATURE_EDGE_TEXT);
     H.slots = []; H.i = 0; H.tool = { loading: false, data: vms, error: null };
     expect(textOf(GuestOsActual({ scope: '' }))).not.toContain(T.NATURE_EDGE_TEXT);
+  });
+});
+
+describe('X-1 VM 목록이 지정 칸에 지난 알림을 비우는 길을 넘긴다', () => {
+  it('GuestOsActual → NaturePanel onSubmit 은 위 알림(notice)을 비운다', () => {
+    const vms = { items: [{ vcenterId: 'vc-1', id: 'vc-1:1', name: 'vm-1', uuid: 'uu-1', nature: 'general', os: 'CentOS', status: 'ended' }], total: 1, counts: { all: 1 }, kinds: [], asOf: '2026-12-01', canDesignate: true, natureLimits: LIMITS };
+    H.slots = []; H.i = 0; H.tool = { loading: false, data: vms, error: null };
+    const el0 = GuestOsActual({ scope: '' }); for (const f of H.effects.splice(0)) f();
+    // 줄을 고르고 지정 칸을 연다(상태 칸을 직접 — 체크 · 단추 처리기)
+    const box = find(el0, (e) => e.type === 'input' && e.props.type === 'checkbox' && /vm-1 선택/.test(e.props['aria-label'] || ''))[0];
+    box.props.onChange();
+    H.i = 0; const el1 = GuestOsActual({ scope: '' });
+    find(el1, (e) => e.type === 'button' && textOf(e) === '선택한 VM 성격 지정')[0].props.onClick();
+    H.i = 0; const el2 = GuestOsActual({ scope: '' });
+    const panel = find(el2, (e) => e.type === NaturePanel)[0];
+    expect(panel).toBeTruthy();
+    panel.props.onStale('지난 409 알림');
+    H.i = 0; expect(textOf(GuestOsActual({ scope: '' }))).toContain('지난 409 알림');
+    H.i = 0; const el3 = GuestOsActual({ scope: '' });
+    find(el3, (e) => e.type === NaturePanel)[0].props.onSubmit();
+    H.i = 0; expect(textOf(GuestOsActual({ scope: '' }))).not.toContain('지난 409 알림');
   });
 });

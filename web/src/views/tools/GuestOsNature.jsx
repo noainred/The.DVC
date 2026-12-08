@@ -43,7 +43,7 @@ const RADIO = [
  *   onDone:(text:string)=>void, onStale:(text:string)=>void, onCancel:()=>void }} p
  *   resync — 쓰기 뒤 목록을 다시 받는 중(옛 판으로 다시 보내지 않게 저장 단추를 잠근다)
  */
-export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale, onRefresh, onCancel }) {
+export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale, onRefresh, onCancel, onSubmit }) {
   const [nature, setNature] = useState(() => defaultNature(rows));
   const [product, setProduct] = useState('');
   const [reason, setReason] = useState('');
@@ -76,6 +76,7 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
   const cur = { appliance: rows.filter((r) => r.nature === 'appliance').length, manual: rows.filter((r) => r.manual).length };
   const submit = async () => {
     setBusy(true); setErr('');
+    if (onSubmit) onSubmit();   // 지난 결과 알림(위 알림 — 409 등)을 비운다 — 새 거절과 함께 두 글이 보였다(디버깅 반증 X-1)
     try {
       const d = await statusWrite(() => sendJsonStatus('/tools/guest-os/nature', 'PUT', natureBody(rows, nature, product, reason)), okShape, NATURE_CODES);
       onDone(nature === 'auto' ? `${n(d.changed)}대의 수동 지정을 지웠습니다(자동 판정으로).` : `${n(d.changed)}대를 ${NATURE_TO[nature]} 지정했습니다.`);

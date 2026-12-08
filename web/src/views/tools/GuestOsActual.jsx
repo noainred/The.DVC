@@ -91,7 +91,7 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
       {notice && <div className={`banner ${notice.ok ? '' : 'warn'}`} role={notice.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal' }}>{notice.text}</div>}
       {canPick && panel && picked.length > 0 && (
         <NaturePanel key={[...sel].sort().join('|')} rows={picked} limits={data.natureLimits || null} unreadable={!!data.natureUnreadable} resync={resync}
-          onCancel={() => setPanel(false)}
+          onCancel={() => setPanel(false)} onSubmit={() => setNotice(null)}
           onDone={(text) => { setNotice({ ok: true, text }); setPanel(false); setSel(new Set()); setResync(true); setV((x) => x + 1); }}
           onStale={(text) => { setNotice({ ok: false, text }); setResync(true); setV((x) => x + 1); }}
           onRefresh={() => setV((x) => x + 1)} />
