@@ -23,7 +23,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMainModule } from '../server/src/util/isMainModule.js';
 import { buildManifest, signManifest, serializeEnvelope, keyIdOf } from '../server/src/upgrade/signatureCore.js';
 import { bodyName, manifestName, pointerName, buildPointer, verifyBundle, parseBody, BODY_NAME_RE, isBundleVersion, sha256Of, SECFEED_PRODUCT, versionFor } from '../server/src/secfeed/bundleDoc.js';
 import { buildSecfeedTrust, SECFEED_KEYS_FILE, RELEASE_KEYS_FILE } from '../server/src/secfeed/trust.js';
@@ -242,8 +243,8 @@ export async function signSecfeed({
   return { version, keyId: pre.keyId, pointer, counts: parsed.stats, prev: { status: prev.status, version: prev.version, note: prev.note, lenientDropped: prev.lenientDropped || 0 } };
 }
 
-const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-if (process.argv[1] && pathToFileURL(realOf(process.argv[1])).href === pathToFileURL(realOf(fileURLToPath(import.meta.url))).href) {
+// 진입 판정은 공용 util/isMainModule.js 하나(실제 경로 · 확장자 없는 진입 — 링크로 불리면 출력 없이 끝 코드 0 으로 끝나던 결함).
+if (isMainModule(import.meta)) {
   const a = process.argv.slice(2);
   const i = a.indexOf('--dist');
   const j = a.indexOf('--prev-base');

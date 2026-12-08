@@ -168,21 +168,22 @@ test('S2-2 현황 — 읽은 대상은 점수 · 판정 부족 · 관리자 아�
 });
 
 /* ── S2-3 확장자 없이 부른 진입 ─────────────────────────────────────────────────────────────────── */
-test('S2-3 진입 판정 — 확장자 없이 불러도 이 파일이면 진입 · 다른 파일 · 없는 파일은 아님', { skip: process.platform === 'win32' }, async () => {
+test('S2-3 진입 판정 폴백 코어(isEntryArgv) — 확장자 없이 불러도 이 파일이면 진입 · 다른 파일 · 없는 파일은 아님 · 실제 프로세스도 확장자 없이 뜬다', { skip: process.platform === 'win32' }, async () => {
+  // 아래 단언은 폴백 코어(import.meta.main 이 없는 Node 의 판정 — util/isMainModule.js isEntryPath)를 본다. 22.18 이상의 실제 진입은 Node 의 답이고 끝의 spawn 이 본다.
   const self = path.join(SERVER, 'src', 'ossec', 'service', 'main');
-  assert.equal(SVC.isMainModule(self), true, '확장자 없는 이 파일');
-  assert.equal(SVC.isMainModule(`${self}.js`), true);
-  assert.equal(SVC.isMainModule(path.join(SERVER, 'src', 'ossec', 'service', 'db')), false, '다른 파일(확장자 없이)');
-  assert.equal(SVC.isMainModule(path.join(SERVER, 'src', 'ossec', 'service', 'nope')), false, '없는 파일');
-  assert.equal(SVC.isMainModule(path.join(SERVER, 'src', 'ossec', 'service')), false, '폴더');
+  assert.equal(SVC.isEntryArgv(self), true, '확장자 없는 이 파일');
+  assert.equal(SVC.isEntryArgv(`${self}.js`), true);
+  assert.equal(SVC.isEntryArgv(path.join(SERVER, 'src', 'ossec', 'service', 'db')), false, '다른 파일(확장자 없이)');
+  assert.equal(SVC.isEntryArgv(path.join(SERVER, 'src', 'ossec', 'service', 'nope')), false, '없는 파일');
+  assert.equal(SVC.isEntryArgv(path.join(SERVER, 'src', 'ossec', 'service')), false, '폴더');
   // 이름이 같은 확장자 없는 파일이 따로 있으면 그것이 진입이다(그 파일을 이 파일로 보지 않는다)
   const d = tmp();
   try {
     fs.writeFileSync(path.join(d, 'main'), '');
     fs.symlinkSync(`${self}.js`, path.join(d, 'main.js'));
-    assert.equal(SVC.isMainModule(path.join(d, 'main')), false);
+    assert.equal(SVC.isEntryArgv(path.join(d, 'main')), false);
     fs.rmSync(path.join(d, 'main'));
-    assert.equal(SVC.isMainModule(path.join(d, 'main')), true, '링크 + 확장자 없음');
+    assert.equal(SVC.isEntryArgv(path.join(d, 'main')), true, '링크 + 확장자 없음');
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
   // 실제 프로세스 — 확장자 없이 띄워도 소켓이 생기고 끝나지 않는다(예전: 출력 없이 끝 코드 0)
   const d2 = tmp();

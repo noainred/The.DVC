@@ -22,10 +22,10 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { resolveConfigDir } from '../../util/configDir.js';   // config.js 를 불러오지 않는다 — 그 모듈이 secretVault 를 동적으로 불러온다(5축 2-2)
 import { atomicWriteFileSync } from '../../util/atomicWrite.js';
 import { envPositive, ENV_INT_MAX } from '../../util/envNumber.js';
+import { isMainModule, isEntryPath } from '../../util/isMainModule.js';
 import { socketPathFor, ensureToken, parseRequest, readLine, responseLine, REQUEST_MAX_BYTES, ossecDirOf } from '../rpc.js';
 import { openOssecDb } from './db.js';
 import { readAppVersion } from '../appVersion.js';
@@ -170,26 +170,13 @@ async function clearStaleSocket(p) {
 }
 
 /*
- * 진입 판정은 **실제 경로(realpath)로** 비교한다(dbg1 a1 — 재현): Node 는 진입 모듈의 import.meta.url 을 실제 경로로 풀지만 argv[1] 은 풀지 않는다.
- * 설치 폴더(또는 그 위)가 심볼릭 링크면 경로 문자열이 달라 startService 를 부르지 않고 **출력 없이 끝 코드 0** 으로 끝났다 —
- * 단위는 Restart=always 라 5초마다 뜨고 끝나기를 되풀이했다. upgrade/verifyCli.js 와 같은 방식.
+ * 진입 판정은 공용 `util/isMainModule.js` 하나(dbg1 a1 · 반증 R4 · T5 를 그리로 옮겼다 — 설치 폴더가 링크면 출력 없이 끝 코드 0 으로 끝났다).
+ * `isEntryArgv` 는 **폴백 코어**(import.meta.main 이 없는 Node 의 판정 — 헬퍼 isEntryPath)를 이 파일 기준으로 보는 시험용 export 다(ossecDbg1S S1 · Dbg2S S2-3).
+ * 실제 진입은 아래 isMainModule(import.meta) — 22.18 이상에서는 Node 의 답이다.
  */
-const realOrNull = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
-const realOf = (p) => realOrNull(p) ?? path.resolve(p);
-export function isMainModule(argv1, selfUrl = import.meta.url) {
-  if (!argv1) return false;
-  const self = realOf(fileURLToPath(selfUrl));
-  const got = realOrNull(argv1);
-  if (got != null) return got === self;
-  // 확장자 없이 부른 진입(`node …/service/main`) — Node 는 main.js 를 돌리지만 argv[1] 에는 확장자가 없다(반증 R4: 출력 없이 끝 코드 0).
-  // 그 이름의 파일이 없을 때만 '.js' 를 붙인 실제 경로를 견준다(정확히 이 파일일 때만 — 다른 파일을 진입으로 보지 않는다).
-  // 남긴 것(반증 2회차 T5 — 이론): ⓐ `node -e` 로 이 모듈을 불러오기만 하면서 첫 인자로 확장자 없는 이 파일 경로를 주면 진입으로 본다 ·
-  // ⓓ 확장자 없는 이름과 같은 이름의 폴더가 옆에 있으면 진입이 아니다. 제품 코드에 그렇게 부르는 곳이 없어(grep) 남겼다.
-  const withJs = realOrNull(`${argv1}.js`);
-  return withJs != null ? withJs === self : path.resolve(argv1) === self;
-}
+export const isEntryArgv = (argv1) => isEntryPath(argv1, import.meta.url);
 
-if (isMainModule(process.argv[1])) {
+if (isMainModule(import.meta)) {
   startService().then((svc) => {
     let stopping = false;
     const stop = () => { if (stopping) return; stopping = true; svc.close().then(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };

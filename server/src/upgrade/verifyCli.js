@@ -20,9 +20,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { decideSignature, readManifestFile, signaturePolicy } from './signature.js';
 import { CANNOT_VERIFY } from './signatureCore.js';
+import { isMainModule } from '../util/isMainModule.js';
 
 export function parseArgs(argv) {
   const o = { json: false };
@@ -72,10 +72,8 @@ export async function runVerify(argv, { log = console.log } = {}) {
   return code;
 }
 
-// ⚠ realpath 로 비교한다 — 설치본은 심볼릭 링크(/usr/local/bin/…·링크된 앱 폴더)로 불리는 일이 있고, 경로 문자열만 비교하면
-//   본체가 **아무것도 하지 않고 종료 코드 0** 으로 끝난다(확인 도구에서 0 은 '서명 확인' 이다 — 실제로 그렇게 실패했다).
-const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-const isMain = !!process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url));
-if (isMain) {
+// ⚠ 진입 판정은 공용 util/isMainModule.js(실제 경로로 견준다) — 설치본은 심볼릭 링크(/usr/local/bin/…·링크된 앱 폴더)로 불리는 일이 있고, 경로 문자열만
+//   비교하면 본체가 **아무것도 하지 않고 종료 코드 0** 으로 끝난다(확인 도구에서 0 은 '서명 확인' 이다 — 실제로 그렇게 실패했다).
+if (isMainModule(import.meta)) {
   runVerify(process.argv.slice(2)).then((c) => { process.exitCode = c; }, (e) => { console.error(`확인 도구 오류: ${e?.message || e}`); process.exitCode = 3; });
 }

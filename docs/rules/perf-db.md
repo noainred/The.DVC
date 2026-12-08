@@ -137,6 +137,8 @@
 - **SQLite PRAGMA**: idrac/metrics/logs DB는 `WAL + synchronous=NORMAL + busy_timeout=3000`(단건 insert 5ms→0.01ms 실측). **ipam.db만 예외** — 외부 프로그램이 직접 읽는 공유 파일이라 저널 기본(DELETE) 유지 + busy_timeout만. WAL 전환 금지(외부 리더의 -wal/-shm 호환 미확인).
   ⚠ v3.81: **롤백 저널 파일을 WAL 로 바꾸는 `journal_mode=WAL` 은 busy_timeout 을 거치지 않는다** — 다른 연결 · 프로세스가 쓰기 잠금을 쥐고 있으면 0ms 에 SQLITE_BUSY(SQLite 가 읽기 → 쓰기로 올리는 자리라 busy 처리기를 부르지 않는다 — 실측). 두 프로세스가 같은 순간 처음 열면 한쪽이 `createLockRetry` 30초 동안 그 DB 를 못 썼다(CI periodicBackup3590 ⑭ 간헐 실패). `applyStdPragmas` 가 잠금 오류면 busy_timeout 안에서 20ms 씩 쉬며 다시 시도한다 — 이 재시도를 빼지 말 것(`sqliteOpenWalRace3810` · 변이 5/5).
     ⚠ v3.86.1 정정: 이 '20ms 씩 쉬며 다시 시도 · busy_timeout 그대로' 는 다시 하는 전환이 busy_timeout 을 통째로 기다려 시한의 최대 2배를 막는다(아래 K1 — 쓰기 예약 2.99초 뒤 공유 잠금이면 5,974ms 실측 · 조각 판 3,000ms) — 아래 조각 판으로 바꿨다. `sqliteOpenWalRace3810` 은 조각 판에서도 그대로 통과해야 한다.
+    ⚠ 2026-12-08: ⑭ 는 이제 이 프로세스가 옛 파일의 쓰기 예약 잠금을 쥔 채 두 자식을 같은 신호로 함께 열게 해 수정 전 결함을 결정적으로 잡는다(수정 전 판 변이 10/10 — 옛 시험은 같은 변이를 로컬 0/40 만 잡았다 · 실측).
+    CI 의 ⑭ 실패 4건(실행 46899690097 · 47230265553 · 47334697328 · 47594888498)은 모두 수정(9be9c2ddd · b78f27117) 전 판이고, 수정 뒤 완료한 41건에서는 0건이었다(실패 잡 로그 전수 확인).
   ⚠ v3.86.1(`util/sqliteOpen.js applyStdPragmas`): **WAL 전환 경합은 busy_timeout 이 지켜 주지 않는다** — 롤백 저널 파일(옛 판 · 외부 도구가 만든 파일)을 두 프로세스가 같은 순간 처음 열면
   진 쪽이 교착 회피로 busy 처리기 없이 곧바로 SQLITE_BUSY 를 받았다(장벽으로 맞춘 재현 120회 중 22회 · 0~1ms · 그 모듈은 30초 뒤 다시 열 뿐이라 그동안 저장이 꺼졌다 —
   `periodicBackup3590` ⑭ 가 v3.76.1 · v3.78.0 릴리스 실행을 막았다). 원인: 전환은 읽기 트랜잭션을 연 채 쓰기 잠금으로 올리고, 다른 연결이 쓰기 예약 잠금(RESERVED)을 쥐고 있으면

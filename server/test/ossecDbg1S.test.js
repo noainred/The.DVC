@@ -64,13 +64,14 @@ const winOut = (nonce, admin, extra) => [`OSSEC1 H nonce=${nonce} pid=9 os=windo
 
 const waitFor = async (fn, ms = 10_000) => { for (let i = 0; i < ms / 50; i++) { if (fn()) return true; await new Promise((r) => setTimeout(r, 50)); } return fn(); };
 
-test('S1 설치 경로에 심볼릭 링크가 끼어도 보안 서비스가 뜬다(조용히 끝 코드 0 으로 끝나지 않는다)', { skip: process.platform === 'win32' }, async () => {
+test('S1 설치 경로에 심볼릭 링크가 끼어도 보안 서비스가 뜬다(조용히 끝 코드 0 으로 끝나지 않는다) · 폴백 코어(isEntryArgv)도 링크를 진입으로 본다', { skip: process.platform === 'win32' }, async () => {
   const d = tmp();
   const link = path.join(d, 'app');
   fs.symlinkSync(SERVER, link);
   const viaLink = path.join(link, 'src', 'ossec', 'service', 'main.js');
-  assert.equal(SVC.isMainModule(viaLink), true, '링크 경로로 불려도 진입으로 본다');
-  assert.equal(SVC.isMainModule(path.join(SERVER, 'src', 'ossec', 'service', 'db.js')), false);
+  // isEntryArgv 는 폴백 코어(import.meta.main 이 없는 Node 의 판정 — util/isMainModule.js isEntryPath)다. 22.18 이상의 실제 진입은 Node 의 답이고 아래 spawn 이 본다.
+  assert.equal(SVC.isEntryArgv(viaLink), true, '링크 경로로 불려도 진입으로 본다(폴백 코어)');
+  assert.equal(SVC.isEntryArgv(path.join(SERVER, 'src', 'ossec', 'service', 'db.js')), false);
   const cfgDir = path.join(d, 'cfg');
   const child = spawn(process.execPath, ['--experimental-sqlite', viaLink], { env: { PATH: process.env.PATH, CONFIG_DIR: cfgDir }, stdio: ['ignore', 'pipe', 'pipe'] });
   let exitCode = null; child.once('exit', (c) => { exitCode = c; });

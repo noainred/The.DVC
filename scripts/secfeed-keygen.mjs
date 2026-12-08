@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { isMainModule } from '../server/src/util/isMainModule.js';
 import { keyIdOf, spkiBase64Of } from '../server/src/upgrade/signatureCore.js';
 import { insideGitTree, addPublicKeyEntry, addToIssue } from './release-keygen.mjs';
 
@@ -62,6 +62,6 @@ function main() {
   console.log('  4) 개인키 파일을 오프라인 매체에 백업하고, 등록 · 백업이 끝나면 이 PC 에서 지우는 것을 권장합니다.');
 }
 
-const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-const isMain = !!process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url));
+// 진입 판정은 공용 util/isMainModule.js 하나(실제 경로 · 확장자 없는 진입 — 링크로 불리면 출력 없이 끝 코드 0 으로 끝나던 결함).
+const isMain = isMainModule(import.meta);
 if (isMain) main();
