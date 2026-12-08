@@ -430,10 +430,29 @@ test('⑧ 설정 정규화 — 백업 · 객체 주기는 400(500 아님)', () =
   assert.equal(R.normalizeSettings({ backup: { ledger: 1 } }, null, { now }).field, 'backup.ledger');
   assert.equal(R.normalizeSettings({ backup: { keepDays: 30 } }, null, { now }).field, 'backup.keepDays');
   assert.equal(R.normalizeSettings({ backup: { keepDays: '' } }, null, { now }).field, 'backup.keepDays', '빈 값은 0 이 아니라 잘못된 값');
-  assert.equal(R.normalizeSettings({ backup: { keepDays: 120 } }, null, { now }).field, 'backup.keepDays', '분기 회차가 앞 분기와 견주려면 190일은 있어야 한다(반증 3회차 N2)');
-  assert.equal(L.LEDGER_KEEP.min, 190);
-  const ok = R.normalizeSettings({ backup: { kinds: ['weekly', 'monthly'], products: { clone: false }, ledger: false, keepDays: 200 } }, null, { now });
-  assert.deepEqual(ok.settings.backup, { kinds: ['weekly', 'monthly'], products: { veeam: true, bareos: true, clone: false }, ledger: false, keepDays: 200 });
+  assert.equal(R.normalizeSettings({ backup: { keepDays: 120 } }, null, { now }).field, 'backup.keepDays', '분기 회차가 앞 분기와 견주려면 하한 이상(반증 3회차 N2)');
+  assert.equal(R.normalizeSettings({ backup: { keepDays: 200 } }, null, { now }).field, 'backup.keepDays', '190~279 는 이제 거절(반증 4회차 N2)');
+  assert.equal(L.LEDGER_KEEP.min, 280);
+  // 반증 4회차 N2: 회차를 만드는 **아무 시각**(수동 · 미리보기 · 예약 1~31일)에서 '오늘 − 앞 기간 첫날' 이 하한 안이다(2026~2034 · 6시간 간격 · 실제 periodOf)
+  let need = 0; let at = null;
+  for (let t = Date.UTC(2026, 0, 1); t < Date.UTC(2035, 0, 1); t += 6 * H) {
+    for (const kind of R.KINDS) {
+      const p = R.periodOf(kind, t);
+      const d0 = dayIndex(p.from); const len = dayIndex(p.to - 1) - d0 + 1;
+      const n = dayIndex(t) - (d0 - len);
+      if (n > need) { need = n; at = `${kind} ${new Date(t).toISOString()}`; }
+    }
+  }
+  assert.ok(need <= L.LEDGER_KEEP.min, `보관 하한 ${L.LEDGER_KEEP.min} < 필요한 ${need}일(${at})`);
+  assert.ok(need >= 270, `산수가 분기 끝 수동 회차를 덮는다(${need} · ${at})`);
+  // 앞 판에서 고른 190~279 는 읽을 때 하한으로(기본값 400 으로 바뀌지 않는다) · 정수가 아니면 기본값
+  assert.equal(R.settingsOf({ backup: { keepDays: 200 } }).backup.keepDays, 280);
+  assert.equal(R.settingsOf({ backup: { keepDays: 5000 } }).backup.keepDays, 1825);
+  assert.equal(R.settingsOf({ backup: { keepDays: 'x' } }).backup.keepDays, 400);
+  assert.equal(R.settingsOf({ backup: { keepDays: '' } }).backup.keepDays, 400);
+  assert.equal(R.settingsOf({ backup: { keepDays: 365 } }).backup.keepDays, 365);
+  const ok = R.normalizeSettings({ backup: { kinds: ['weekly', 'monthly'], products: { clone: false }, ledger: false, keepDays: 300 } }, null, { now });
+  assert.deepEqual(ok.settings.backup, { kinds: ['weekly', 'monthly'], products: { veeam: true, bareos: true, clone: false }, ledger: false, keepDays: 300 });
   assert.deepEqual(R.normalizeSettings({ chat: { enabled: false } }, ok.settings, { now }).settings.backup, ok.settings.backup);
   const doc = { items: [], corps: [], backup: sec };
   assert.deepEqual(R.matrixOf(doc).bk, L.backupMatrixOf(sec));
@@ -558,9 +577,9 @@ test('⑩ HTML · 메일 · 채널 — 절 번호 · 확정 없는 수 — · �
   assert.match(line, /실패 4\(두 기간을 다 안 1 \/ 4 법인 · 백업만 견주면 이번 3 · 앞 기간 1\)/, '견줄 수 있는 쌍만 · 몇 쌍인지 함께(반증 R7)'); assert.match(line, /\n실패 — A 3 · B 1/);
   const cleanSec = L.buildBackupSection({ days: [D, D + 1], prevDays: [D - 2, D - 1], dayRows: dayRows.filter((r) => r.vc === 'a'), vmRows, prevDayRows, products: ['veeam'] });
   assert.match(RD.backupLine(cleanSec), /실패 3\(앞 기간 1\)/);
-  assert.match(line, /법인 1곳은 지금 결과를 못 읽어 뺌/);
+  assert.match(line, /법인 1곳은 지금 결과를 다 읽지 못해 뺌/);
   const half = L.buildBackupSection({ days: [D, D + 1], prevDays: [D - 2, D - 1], dayRows, vmRows, prevDayRows: prevDayRows.slice(1), products: ['veeam'] });
-  assert.match(RD.backupChat(half), /앞 기간과 견줄 법인 · 백업이 없음/, '일부 날만 확정된 앞 기간과 견주지 않는다');
+  assert.match(RD.backupChat(half), /앞 기간과 견주지 않음 — 앞 기간은 1 \/ 2일만 적재됨/, '일부 날만 확정된 앞 기간과 견주지 않는다 — 원인은 앞 기간 적재 부족(반증 4회차 N4)');
   assert.match(RD.renderReportHtml({ ...base, backup: { v: 2, off: true, reason: '하루 치 적재가 꺼져 있습니다' } }, {}), /하루 치 적재가 꺼져 있습니다/);
   const m = RD.renderMail({ ...base, backup: L.publicBackup(sec) }, { portal: 'P' });
   assert.ok(!m.text.includes('raw '));
@@ -629,10 +648,23 @@ test('⑪ 실제 api — 보관함 백업 수 · 보고서 3절 · 범위 계정
   assert.ok(xa && (xa[pi] == null || xa[pi] === ''), `a 는 bareos 쌍의 앞 기간을 몰라 XLSX 앞 기간 칸을 비운다(반증 R2): ${JSON.stringify(xa)}`);
   const r2 = wb2.getWorksheet('백업 법인별').getRow(2).values;
   assert.ok(r2[3] == null || r2[3] === '', '확정된 날이 없는 법인의 끝난 백업은 빈칸');
+  assert.deepEqual([wb2.getWorksheet('백업 법인별').getRow(1).values[10], wb2.getWorksheet('백업 법인별').getRow(1).values[11]], ['실패한 날', '되풀이 VM'], '시험 전제: 칸 위치');
+  assert.ok([r2[10], r2[11]].every((v) => v == null || v === ''), `확정된 날이 없는 법인의 실패한 날 · 되풀이 VM 도 빈칸(0 을 지어내지 않는다 · 반증 13회차 F1): ${JSON.stringify(r2)}`);
   const st = await call('/tools/periodic-report/status', { user: scopedUser });
   assert.deepEqual(Object.keys(st.body.backup || {}).sort(), ['captureMs', 'enabled'], '범위 계정 상태에는 전 법인 적재 수를 싣지 않는다');
   const sa = await call('/tools/periodic-report/status', { user: admin });
   assert.equal(sa.body.backup.captureMs, L.CAPTURE_MS); assert.equal(sa.body.backup.sealLagMs, L.SEAL_LAG_MS);
+  // 반증 6 · 7회차 — 옛 기록 가르기 전 회차의 '주의' 는 XLSX 에도(백업 법인별 끝 줄 · 범위 판본도 같은 글)
+  const lg = { ...doc, id: 'D-2099-01-03', backup: { ...sec, legacy: '주의 글 시험' } };
+  assert.ok((await pdb.putRun(lg, R.matrixOf(lg))).ok);
+  for (const u of [admin, scopedUser]) {
+    const wb3 = new ExcelJS.Workbook(); await wb3.xlsx.load((await call(`/tools/periodic-report/runs/${lg.id}/export.xlsx`, { user: u })).buf);
+    const sh = wb3.getWorksheet('백업 법인별');
+    assert.equal(sh.getRow(sh.rowCount).values[1], '주의 — 주의 글 시험', `${u.username} — XLSX 끝 줄`);
+  }
+  const wb4 = new ExcelJS.Workbook(); await wb4.xlsx.load(xl.buf);
+  const sh4 = wb4.getWorksheet('백업 법인별');
+  assert.ok(!String(sh4.getRow(sh4.rowCount).values[1] || '').startsWith('주의 — '), '주의가 없는 회차에는 끝 줄이 없다');
 });
 
 /* ── ⑫ 반증(2026-11-28) 재현 — 결함마다 하나 ── */
@@ -789,9 +821,10 @@ test('⑭ 반증 2회차 재현 — 죽은 동안 대상 모름 · 3절 연속 �
   });
   // 경합을 결정적으로 — 칸이 없다고 읽은 뒤 ALTER 가 'duplicate column'(다른 프로세스가 먼저 더함)이면 던지지 않는다(반증 3회차 N1)
   const { addBackupColumns } = await import('../src/periodic/db.js');
-  const fake = { prepare: () => ({ all: () => [] }), exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('duplicate column name: lossy'); } };
+  const someCol = () => ({ all: () => [{ name: 'product' }] });   // 표는 있고 더할 칸은 없다(표가 없으면 칸 더하기는 건너뛴다 — 반증 18회차)
+  const fake = { prepare: someCol, exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('duplicate column name: lossy'); } };
   assert.doesNotThrow(() => addBackupColumns(fake), '경합에서 진 쪽도 연다');
-  const bad = { prepare: () => ({ all: () => [] }), exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('disk I/O error'); } };
+  const bad = { prepare: someCol, exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('disk I/O error'); } };
   assert.throws(() => addBackupColumns(bad), /disk I\/O/, '다른 오류는 숨기지 않는다');
   const both = (await Promise.all([openOne(), openOne()])).map((x) => JSON.parse(x));
   assert.ok(both.every((x) => x.ok), `같은 순간 처음 열어도 둘 다 연다: ${JSON.stringify(both)}`);

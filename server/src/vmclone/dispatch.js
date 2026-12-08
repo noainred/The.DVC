@@ -106,7 +106,7 @@ const bool = (v) => v === true;
 function cleanRun(r) {
   if (!r || typeof r !== 'object') return null;
   const at = numOr(r.at); if (at == null) return null;
-  return { at, ok: bool(r.ok), detail: t(r.detail, 400), ms: Math.max(0, numOr(r.ms) || 0), ...(t(r.skipped, 40) ? { skipped: t(r.skipped, 40) } : {}) };
+  return { at, ok: bool(r.ok), detail: t(r.detail, 400), ms: Math.max(0, numOr(r.ms) || 0), ...(t(r.skipped, 40) ? { skipped: t(r.skipped, 40) } : {}), ...(r.demo === true ? { demo: true } : {}) };
 }
 function cleanHist(h) {
   if (!h || typeof h !== 'object') return null;
@@ -114,7 +114,8 @@ function cleanHist(h) {
   const kind = ['backup', 'verify', 'restore'].includes(h.kind) ? h.kind : 'backup';
   const phases = Array.isArray(h.phases) ? h.phases.slice(0, 12).map((p) => ({ n: t(p?.n, 60), ms: Math.max(0, numOr(p?.ms) || 0), ...(p?.ok === false ? { ok: false } : {}) })).filter((p) => p.n) : [];
   return { at, kind, ok: bool(h.ok), detail: t(h.detail, 300), ms: Math.max(0, numOr(h.ms) || 0),
-    ...(t(h.trigger, 20) ? { trigger: t(h.trigger, 20) } : {}), ...(t(h.skipped, 40) ? { skipped: t(h.skipped, 40) } : {}), ...(phases.length ? { phases } : {}) };
+    ...(t(h.trigger, 20) ? { trigger: t(h.trigger, 20) } : {}), ...(t(h.skipped, 40) ? { skipped: t(h.skipped, 40) } : {}), ...(phases.length ? { phases } : {}),
+    ...(h.demo === true ? { demo: true } : {}) };   // 모의 실행 표지(반증 6회차 R6-1 — 엣지가 데모 모드면 그 실행은 데모 출처)
 }
 function cleanClone(c) {
   if (!c || typeof c !== 'object') return null;

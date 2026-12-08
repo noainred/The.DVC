@@ -50,7 +50,9 @@ export async function veeam(ctx) {
     const v = x.veeam;
     if (!v) continue;   // Veeam 연동이 없는 법인은 이 항목 대상이 아니다
     const st = backupJudge({ failNow: v.fails.length, failRepeat: repeatOf(v), rpo7: v.rpo7, rpo3: v.rpo3, unknown: v.unknown });
-    const text = v.unknown && !v.vms ? `Veeam 결과를 읽지 못함(${v.state})` : `백업 VM ${n(v.vms)} · ${backupText(v)}${v.unknown ? ` · 결과 일부 모름(${v.state})` : ''}`;
+    // 반증 7회차 R7-3: live 에 온 데모 출처(목 인벤토리 · auto 모드가 목으로 채운 vCenter)는 실제 결과를 모른다 — 빼지 않고 확인 불가로 그 까닭을
+    const text = v.demoOrigin ? '실제 Veeam 결과를 모름 — 이 법인의 지금 Veeam 결과가 데모 자료입니다(목 인벤토리 · 목으로 채운 vCenter)'
+      : v.unknown && !v.vms ? `Veeam 결과를 읽지 못함(${v.state})` : `백업 VM ${n(v.vms)} · ${backupText(v)}${v.unknown ? ` · 결과 일부 모름(${v.state})` : ''}`;
     rows.push(vcRow(vc, st, v.fails.length + v.rpo7, text));
   }
   if (!rows.length) return { na: true, basis: 'Veeam 이 연동된 법인이 없습니다' };
@@ -81,7 +83,7 @@ export async function bareos(ctx) {
     let bkSt = null; let bkText = '';
     if (!f.provider.ok) { bkSt = 'unknown'; bkText = '백업 결과 모름(공급자 없음)'; }
     else if (b) {
-      if (!b.known) { bkSt = 'unknown'; bkText = `백업 결과 모름(Director ${b.state})`; }
+      if (!b.known) { bkSt = 'unknown'; bkText = b.demoOrigin ? '실제 백업 결과 모름 — 지금 Director 자료가 데모입니다' : `백업 결과 모름(Director ${b.state})`; }
       else { bkSt = backupJudge({ failNow: b.fails.length, failRepeat: repeatOf(b), rpo7: b.rpo7, rpo3: b.rpo3 }); bkText = `잡 ${n(b.jobs)} · ${backupText(b)}`; }
     }
     const st = worstOf([preSt, bkSt].filter(Boolean)) || 'unknown';
@@ -130,7 +132,9 @@ export async function vmClone(ctx) {
     if (!c) continue;
     jobs += c.jobs;
     const st = backupJudge({ failNow: c.fails.length, failRepeat: repeatOf(c), rpo7: c.rpo7, rpo3: c.rpo3, unknown: c.unknown });
-    rows.push(vcRow(vc, st, c.fails.length + c.rpo7, `잡 ${n(c.jobs)} · ${backupText(c)}${c.unknownJobs ? ` · 결과 모름 ${n(c.unknownJobs)}(담당 엣지 보고 없음)` : ''}`));
+    // 반증 9회차: 보관한 최근 기록에 셀 실행이 없는 잡(인증 정지 건너뜀 · 데모 모드 모의 실행이 기록을 다 채움)은 지금 결과를 모른다 — '지금 실패 0' 이 그 잡을 0 으로 세지 않았음을 밝힌다
+    rows.push(vcRow(vc, st, c.fails.length + c.rpo7, `잡 ${n(c.jobs)} · ${backupText(c)}${c.unknownJobs ? ` · 결과 모름 ${n(c.unknownJobs)}(담당 엣지 보고 없음)` : ''}`
+      + `${c.noRunJobs ? ` · 지금 결과 모름 ${n(c.noRunJobs)}(보관한 최근 기록이 건너뜀 · 모의 실행뿐)` : ''}`));
   }
   if (!jobs) return { na: true, basis: '켜진 VM 복제 잡이 없습니다' };
   return { rows, basis: `잡 ${n(jobs)}개 · ${rowsBasis(rows)}` };
