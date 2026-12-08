@@ -283,21 +283,18 @@ describe('osSecurityState', () => {
     expect(band(dv('open', 'base ok r1:3', 'svc ok r1:x')).done).toBe(3);
     expect(band(dv('open', 'svc 500', 'base ok ?:1', 'tick', 'svc ok ?:3')).done).toBe(3, 'id 없는 회차는 섞지 않는다(가장 나중 값)');
   });
-  it('반증 7회차 W7-2 · W7-3 — 지금 점검 알림은 그 지켜보기에 묶여, 끝 · 오류 상자로 내림 · 다른 회차 · 이름 붙임(409)이면 치운다', () => {
-    const w1 = { serial: 3, id: 'r9' }; const star = { serial: 4, id: '*' }; const named = { serial: 4, id: 'r5' };
-    const started = { tone: 'ok', kind: 'run', epoch: S.noticeEpoch('run', w1), text: '점검을 시작했습니다' };
-    expect(S.noticeLive(started, w1)).toBe(true);
-    expect(S.noticeLive(started, null)).toBe(false, '끝(지켜보기 없음) — 시작 알림을 치운다');
-    expect(S.noticeLive(started, { serial: 5, id: 'r9' })).toBe(false, '오류 상자로 내린 뒤 회복해 새로 지켜봄 — 앞 알림은 치운다(W7-2)');
-    const busy = { tone: 'bad', kind: 'busy', epoch: S.noticeEpoch('busy', star), text: '이미 회차를 세우는 중입니다' };
-    expect(S.noticeLive(busy, star)).toBe(true);
-    expect(S.noticeLive(busy, named)).toBe(false, '세우는 중이던 회차에 이름이 붙음(돌기 시작) — 세우는 중 알림은 치운다(W7-3)');
-    expect(S.noticeLive(busy, null)).toBe(false);
-    const run202 = { tone: 'ok', kind: 'run', epoch: S.noticeEpoch('run', star), text: '시작' };
-    expect(S.noticeLive(run202, named)).toBe(true, '이름 없는 202 의 시작 알림은 이름이 붙어도 그 회차의 것');
-    expect(S.noticeLive({ tone: 'bad', kind: 'busy', epoch: 'none', text: 'x' }, null)).toBe(true, '지켜보기가 없을 때 받은 알림은 지켜보기가 생기면 치운다');
-    expect(S.noticeLive({ tone: 'bad', text: '점검할 대상이 없습니다' }, null)).toBe(true, 'kind 없는 알림(거절 · 오류)은 늘 둔다');
-    expect(S.noticeLive(null, w1)).toBe(true);
+  it('반증 7 · 8회차 W7-2 · W7-3 · W8-1 · W8-2 · J2 — 화면 알림은 상태 기계의 알림(notice)이 같은 번호일 때만 · 이미 끝남 글은 그 상태에서', () => {
+    const started = { tone: 'ok', seq: 3, text: '점검을 시작했습니다 — 대상 1대' };
+    expect(S.shownMsg(started, { seq: 3, kind: 'run', serial: 2, endedAlready: false })).toBe(started);
+    expect(S.shownMsg(started, null)).toBeNull('상태 기계가 치운 알림(끝 · 오류 상자 · 바뀜)은 보이지 않는다');
+    expect(S.shownMsg(started, { seq: 4, kind: 'run' })).toBeNull('다른 지금 점검의 알림');
+    expect(S.shownMsg(started, { seq: 3, kind: 'run', endedAlready: true }).text).toBe('점검을 시작했습니다 — 대상 1대 · 그 회차는 이미 끝났습니다');
+    const busy = { tone: 'bad', seq: 5, text: '점검이 이미 돌고 있습니다' };
+    expect(S.shownMsg(busy, { seq: 5, kind: 'busy', endedAlready: true }).text).toBe('점검이 이미 돌고 있습니다 — 그 회차는 이미 끝났습니다', 'J2 — 409 알림도');
+    expect(S.shownMsg(busy, { seq: 5, kind: 'busy', serial: null, endedAlready: false })).toBe(busy, '기다리는 알림도 보인다(W8-2)');
+    const plain = { tone: 'bad', text: '점검할 대상이 없습니다' };
+    expect(S.shownMsg(plain, null)).toBe(plain, '번호 없는 알림(거절 · 오류)은 늘 둔다');
+    expect(S.shownMsg(null, { seq: 1 })).toBeNull();
   });
   it('반증 2회차 N3 · N6 · N2 · P12 — 권한 거절 · 머리 결과 글 이름 · 새로 읽는 중 잠금 · 401', () => {
     expect(S.loadOutcome({ ok: false, s: 403, j: { error: 'forbidden' } }, true)).toBe('error');

@@ -280,6 +280,8 @@ export function runStateText(rv, fmt) {
 }
 /** 늦게 닿은 지금 점검 응답(202 · 409)이 가리킨 회차를 이 화면이 이미 끝 처리했을 때 알림 끝에 붙인다(W7-1). */
 export const RUN_ALREADY_ENDED = '그 회차는 이미 끝났습니다';
+/** 이미 끝난 회차를 가리킨 알림의 글 — 시작 알림(202)은 ' · ', 409 busy 알림은 ' — ' 로 잇는다. */
+export const endedLine = (text, kind) => `${text}${kind === 'run' ? ' · ' : ' — '}${RUN_ALREADY_ENDED}`;
 /** 409 busy 알림 — runId 가 null 이면 서버가 회차를 세우는 중(runner.js startRun)이라 띠 · 머리와 같은 말로(W6-3). 그 밖은 null(서버 글을 쓴다). */
 export function busyText(data) {
   if (!data || typeof data !== 'object' || data.error !== 'busy' || !Object.prototype.hasOwnProperty.call(data, 'runId') || data.runId !== null) return null;

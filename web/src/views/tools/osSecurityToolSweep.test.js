@@ -57,20 +57,22 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(WATCH).not.toMatch(/setTimeout\([^;]*,\s*\d/);
     expect(MAIN).not.toMatch(/setTimeout\(/);
   });
-  it('J4 · R1 · W7-2 · W7-3 회차 끝 — reduce 가 끝 처리 수(ends)를 올리면 실행기가 탭을 다시 읽고, 지켜보기가 바뀌면 거기 묶인 알림을 치운다 · 규칙은 화면에 없다', () => {
+  it('J4 · R1 · W7-2 · W7-3 · W8 회차 끝 — reduce 가 끝 처리 수(ends)를 올리면 실행기가 탭을 다시 읽는다 · 알림의 수명은 상태 기계의 notice 만(화면은 읽기만) · 규칙은 화면에 없다', () => {
     expect(MAIN).toMatch(/const onEnded = useCallback\(\(\) => \{ refreshTabs\(\); \}, \[refreshTabs\]\);/);
-    expect(MAIN).toMatch(/const onWatch = useCallback\(\(nw\) => \{ setMsg\(\(m\) => \(noticeLive\(m, nw\) \? m : null\)\); \}, \[\]\);/);
-    expect(MAIN).toMatch(/const \[w, send\] = useWatch\(onEnded, onWatch\);/);
+    expect(MAIN).toMatch(/const \[w, send\] = useWatch\(onEnded\);/);
     expect(WATCH).toMatch(/const next = reduce\(prev, \{ \.\.\.ev, now: Date\.now\(\) \}\);\s*if \(next === prev\) return prev;/);
-    expect(WATCH).toMatch(/if \(next\.ends > prev\.ends\) onEnded\(\);\s*if \(watchKey\(next\.watch\) !== watchKey\(prev\.watch\)\) onWatch\(next\.watch\);\s*setS\(next\);\s*return next;/);
+    expect(WATCH).toMatch(/if \(next\.ends > prev\.ends\) onEnded\(\);\s*setS\(next\);\s*return next;/);
+    // 반증 8회차: 화면이 알림을 지켜보기에 묶던 꼴(onWatch · noticeEpoch · noticeLive · lastRun)이 돌아오지 않게 — 알림은 shownMsg(msg, w.notice) 로 읽기만
+    for (const old of ['onWatch', 'noticeEpoch', 'noticeLive', 'watchKey', 'lastRun?.', 'RUN_ALREADY_ENDED']) expect(SRC.includes(old), old).toBe(false);
+    expect(MAIN).toMatch(/const live = shownMsg\(msg, w\.notice\);/);
     // M15(반증 7회차 W7-6 다): 화면을 떠난 뒤에는 어떤 사건도 상태를 바꾸지 않는다 — 늦게 닿은 지금 점검 응답이 /service 를 보내지 않게(동작 시험 'M15' 가 실제로 본다)
     expect(WATCH).toMatch(/const send = useCallback\(\(ev\) => \{\s*const b = box\.current;\s*if \(!b\.alive\) return null;/);
     // 202 · 409 의 지켜보기는 reduce 가 — 화면은 보냄(post) · 응답(run)을 사건으로 보낸 뒤 알림을 그 결과의 지켜보기에 묶는다(W7-1 · W7-3)
     expect(MAIN).toMatch(/send\(\{ type: 'post' \}\);[^\n]*\n\s*const r = await sendJsonStatus\('\/tools\/os-security\/run'/);
     expect(MAIN).toMatch(/\n\s*const st = send\(\{ type: 'run', status: r\.status, data: r\.data \}\);/);
-    expect(MAIN).toMatch(/if \(r\.status === 202\) setMsg\(\{ tone: 'ok', kind: 'run', epoch: noticeEpoch\('run', nw\),/);
-    expect(MAIN).toMatch(/\.\.\.\(busy \? \{ kind: 'busy', epoch: noticeEpoch\('busy', nw\) \} : \{\}\)/);
-    expect(MAIN).toMatch(/st\?\.lastRun\?\.endedAlready/);
+    expect(MAIN).toMatch(/const seq = st && st\.notice \? st\.notice\.seq : null;/);
+    expect(MAIN).toMatch(/if \(r\.status === 202\) setMsg\(\{ tone: 'ok', seq, from, fromName, text: runStartedText\(r\.data, requested\) \}\);/);
+    expect(MAIN).toMatch(/setMsg\(\{ tone: 'bad', seq: busy \? seq : null, from, fromName, text \}\);/);
     // 처음 열 때 전체 현황 + /service(open) · 오류 상자로 바뀌면 연 탭 기억을 비운다(W3-5) · 마지막 회차 줄은 지금 회차와 같은 값(lastRunTail)
     expect(WATCH).toMatch(/b\.alive = true;\s*send\(\{ type: 'open' \}\);/);
     expect(MAIN).toMatch(/useEffect\(\(\) => \{ if \(err\) setVisited\(new Set\(\)\); \}, \[err\]\);/);
@@ -109,9 +111,9 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(MAIN).toMatch(/\} finally \{ setRunBusy\(false\); \}/);
   });
   it('R3 상세에서 누른 다시 점검의 결과는 그 상세에(한쪽에만)', () => {
-    expect(MAIN).toMatch(/const place = msgPlace\(msg, \{ tab, targetSel \}\);/);
-    expect(MAIN).toMatch(/\{place === 'main' && <div className="oss-msg"/);
-    expect(MAIN).toMatch(/runMsg=\{place === 'detail' \? msg : null\}/);
+    expect(MAIN).toMatch(/const place = msgPlace\(live, \{ tab, targetSel \}\);/);
+    expect(MAIN).toMatch(/\{place === 'main' && <div className="oss-msg" style=\{\{ borderColor: toneVar\(live\.tone\) \}\}>\{msgText\(live, place\)\}/);
+    expect(MAIN).toMatch(/runMsg=\{place === 'detail' \? live : null\}/);
     expect(TARGETS).toMatch(/runMsg=\{runMsg\?\.from === sel \? runMsg : null\}/);
     expect(DETAIL).toMatch(/\{runMsg && <div className="oss-msg"/);
     expect(DETAIL).toMatch(/onClick=\{\(\) => onRun\(\[id\], id, d\?\.name\)\}/);

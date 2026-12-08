@@ -297,4 +297,9 @@ describe('osSecurityText', () => {
     // 괄호에 템플릿(서버 buildCandidates 가 후보에서 뺌)
     expect(T.noTargetsText({ skipped: { notRequested: 9 } }, 1)).toMatch(/인벤토리에 없음 · 템플릿 · 직접 수집하지 않는 vCenter · 시스템 VM/);
   });
+  it('반증 7 · 8회차 — 이미 끝난 회차를 가리킨 알림의 글(시작 · 409 잇는 꼴이 다름)', () => {
+    expect(T.endedLine('점검을 시작했습니다', 'run')).toBe('점검을 시작했습니다 · 그 회차는 이미 끝났습니다');
+    expect(T.endedLine('점검이 이미 돌고 있습니다', 'busy')).toBe('점검이 이미 돌고 있습니다 — 그 회차는 이미 끝났습니다');
+    expect(T.endedLine('x', 'run').includes('`')).toBe(false);
+  });
 });

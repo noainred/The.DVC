@@ -1,5 +1,5 @@
 /**
- * osSecurityWatch.js — 'OS 보안 점검' 화면의 **회차 지켜보기 · 진행 조회**를 순수 상태 기계 하나로(반증 6회차 뒤 재설계 · 7회차 반증 반영).
+ * osSecurityWatch.js — 'OS 보안 점검' 화면의 **회차 지켜보기 · 진행 조회**를 순수 상태 기계 하나로(반증 6회차 뒤 재설계 · 7 · 8회차 반증 반영).
  *
  * 왜: 반증 W 4 ~ 6회차의 낮음 11건(W4-1 · W5-2 · W5-3 · W6-1 · W6-2 …)은 모두 '앞 회차를 고친 줄' 이 새로 만든 것이었다 — 규칙이 ref 열 개와
  *   effect 셋 · 판정 함수 열다섯에 나뉘어, 한 곳을 고치면 다른 곳의 전제가 깨졌다(루트 CLAUDE.md '부분 수정을 멈추고 구조를 다시 설계' · 사용자 결정 12-08).
@@ -15,9 +15,13 @@
  *            seed(그 회차를 알려 준 응답 번호) · serial · fails(이 지켜보기 안의 /service 실패 — 폴링 간격. 성공에 0) · bfails(마지막으로 전체 현황을 보낸 뒤의
  *            /service 실패 — 자동 전체 현황 차례 · 이 지켜보기에서 아직 안 보냈거나 /service 가 읽혔으면 null) · hint(409 busy null — 응답 값이 없을 때 '세우는 중') ·
  *            peak(띠에 보인 가장 큰 진행 수와 그 응답 { id, done, src, at } — 이름 있는 회차만)
- *   ended    끝 처리한 이름 있는 회차 id(최근 ENDED_MAX 개) — 회차 id 는 서버가 한 번만 만든다: 끝난 회차는 어느 응답으로도 다시 지켜보지 않는다(I3)
+ *   ended    끝 처리한 이름 있는 회차 [{ id, fence: 끝낸 때의 ord }](최근 ENDED_MAX 개) — 그 끝 전에 보낸 응답으로는 다시 지켜보지 않는다 · 끝 뒤에 보낸
+ *            응답이 그 id 가 돈다고 하면 끝 처리가 틀렸던 것(못 읽음의 전체 현황 · 서버 다시 시작 사이 등)이라 되살린다(I3 · W8-3)
  *   fence    마지막으로 지켜보기를 내린 때의 ord — 그때까지 보낸 응답의 이름 없는 값('*' · '?')은 바로 믿지 않고 새로 읽는다
- *   post     가는 POST /run { no, at } — 그 응답의 값이 언제 것인지(W7-1) · lastRun: 마지막 202 · 409 를 어떻게 반영했나(화면이 알림을 지켜보기에 묶는다)
+ *   post     가는 POST /run { no, at } — 그 응답의 값이 언제 것인지(W7-1) · 202 · 409 가 아닌 응답(503 · 연결 실패 · 400)에도 내린다(W8 관찰 1)
+ *   notice   지금 점검 알림(202 시작 · 409 busy)의 수명 { seq, kind: 'run' | 'busy', id, after: 생긴 때의 ord, serial: 묶인 지켜보기(null 이면 기다림), bindId,
+ *            endedAlready, dropped: 오류 상자로 내려 기다리는 중 } — 글은 화면이 만들고(osSecurityState shownMsg) 보일지 · '이미 끝남' 인지는 여기서만 정한다
+ *            (W8 — 화면의 noticeEpoch · noticeLive · onWatch 를 걷어 냄 · 규칙 N1 ~ N4) · noticeSeq: 알림 번호(화면 알림의 seq 와 맞춘다)
  *   ends     회차 끝 처리 수(화면: 보이는 탭 다시 읽기) · out: 이번 사건이 보낸 요청 [{ path, no }](실행기가 그대로 보낸다)
  *
  * 사건(ev.now — 그 순간의 시각. '보냄' 은 따로 사건이 아니다: 보내기로 정한 그 사건 안에서 번호를 정하고 out 에 싣는다):
@@ -28,12 +32,13 @@
  * 불변식(osSecurityWatch.test.js — 상태 × 사건 표 시험 + 시드 고정 무작위 사건열 속성 시험이 매 단계 검사 · 가짜 세상은 /run 응답도 늦게 닿는다):
  *   | I1  | 같은 경로 요청은 동시에 하나 — 새로 보내면 가던 것은 대체(실행기가 끊는다) · 덮을 수 있으면 보내지 않는다(시작 뒤에 보낸 전체 현황이 가는 중 · 같은 사건에 함께 보냄) |
  *   | I2  | 가는 번호가 아닌 응답(늦게 닿은 옛 응답 · 대체된 응답)은 상태를 바꾸지 않는다(reduce 가 같은 객체를 돌려준다) |
- *   | I3  | 회차 끝 처리는 지켜보기마다 한 번 · 같은 회차 id 에 두 번 없다 — 끝낸 회차는 늦게 닿은 /run 응답(202 · 409)으로도 다시 지켜보지 않는다(ended · W7-1) ·
- *   |     | 이름 없는 값은 끝 처리 뒤에 보낸 응답만 바로 믿는다(fence — 그 전 것이면 새로 읽음) |
+ *   | I3  | 회차 끝 처리는 지켜보기마다 한 번 · 같은 회차 id 에 두 번 없다 — 끝낸 회차는 그 끝 전에 보낸 응답(늦게 닿은 /run 202 · 409 포함)으로 다시 지켜보지 않는다(ended · W7-1) ·
+ *   |     | 이름 없는 값은 끝 처리 뒤에 보낸 응답만 바로 믿는다(fence — 그 전 것이면 새로 읽음) · 끝 뒤에 보낸 응답이 끝낸 회차가 돈다고 하면 되살려 다시 지켜본다(W8-3) |
  *   | I4  | 끝은 '시작 뒤에 보낸' 응답만 정한다 — /service 가 살아 있으면 /service 만, 못 읽으면(연속 실패 · 401/403) 마지막 /service 성공보다 나중에 보낸 전체 현황도
  *   |     | (N1 ② · 1회차 R6 · W7-5). '시작' 은 지켜볼 회차를 안 때 — 새 지켜보기 · '*' 에 이름을 붙일 때(시드 82). 같은 사건에서 전체 현황 뒤에 보낸 /service 도
  *   |     | 그 전체 현황이 심은 지켜보기의 '시작 전' 이다(연결이 달라 서버에 닿는 차례는 보낸 차례와 다를 수 있다 — 띠가 다음 폴링까지 남는 쪽을 고름) ·
- *   |     | /run 응답은 POST 를 보낸 때의 값 — 지켜보기가 그 뒤에 안 것이면 그쪽이 이긴다 · 이름 없는 409/202 는 지켜보던 회차를 끝내지 않는다 |
+ *   |     | /run 응답은 POST 를 보낸 때의 값 — 지켜보는 회차를 알려 준 응답(seed · 없으면 since)을 POST 뒤에 보냈을 때만 그쪽이 이긴다(POST 전에 보낸 응답이 POST 뒤에
+ *   |     | 닿은 것은 진다 — W8-1) · 이름 없는 409/202 는 지켜보던 회차를 끝내지 않는다 |
  *   | I5  | 세우는 중(starting)은 끝이 아니다 — '*' 를 이어 지켜본다. 지켜보던 회차가 있으면 그 회차는 끝 · 세우는 회차를 '*' 로(W5-1) |
  *   | I6  | 띠 ⟺ 지켜보기 — 지켜보는 동안 띠가 늘 있고(진행 모름 · 세우는 중 포함) 끝나면 없다. 오류 상자면 둘 다 없다 |
  *   | I7  | 띠의 값은 '시작 뒤' 응답 중 가장 나중에 보낸 것(돌지 않음이라 끝을 정하지 못한 응답은 건너뜀 — W6-1) · 진행 수와 그 시각은 그 수를 준 응답 ·
@@ -43,9 +48,15 @@
  *   | I9  | 401/403 이면 시계로 /service 를 묻지 않는다 — 다시 읽기 · 지금 점검(사람의 동작)에 한 번씩. 그 상태는 /service 응답만 바꾼다(전체 현황이 지켜보기를 심어도 그대로 — W6-2) |
  *   | I10 | 지켜보지 않으면 시계가 없다(상시 폴링 없음) · 오류 상자면 지켜보기 · 시계가 없다 · 지켜보는 동안 가는 /service 가 없으면 반드시 시계가 있다(멈춘 채 남지 않음) |
  *   | I11 | 한 상태를 화면 글 세 곳(띠 · 머리 · 지금 점검 설명)이 같은 말로 — osSecurityText runStateText 하나가 만든다(W6-3) · 409 busy null 로 '*' 를 지켜보면 응답 값이
- *   |     | 없어도 띠는 '세우는 중'(hint — W7-3) · 지금 점검 알림(시작 · 409)은 그 응답이 묶인 지켜보기가 바뀌면 화면이 치운다(lastRun · noticeLive — W7-2 · W7-3) |
+ *   |     | 없어도 띠는 '세우는 중'(hint — W7-3) · 지금 점검 알림의 수명은 아래 N1 ~ N4(notice) |
  *   | I12 | 가장 나중에 보낸 반영 응답이 도는 중(끝내지 않은 회차) · 세우는 중이고 그 응답이 마지막 끝의 증거보다 나중이면 — 오류 상자가 아닌 한 지켜보거나,
  *   |     | 더 나중 요청이 가는 중이다(서버는 돌거나 세우는데 띠가 없는 채로 멈추지 않음 — W7-6 나) |
+ *   | N1  | 내 POST 의 202 가 알린 회차를 지켜보는 동안(오류 상자가 아닌 한) 그 시작 알림이 묶여 있다 — 오류 상자로 내린 알림은 기다렸다가 회복한 응답이 그 회차가
+ *   |     | 아직 돈다고 하면 다시 묶이고, 아니면 사라진다(W7-2 · W8-1) |
+ *   | N2  | 알림은 지켜보는 회차에 묶였거나(시작 알림은 id 가 같음 · 409 알림은 묶인 때의 id 그대로) 기다림이다 — 기다리는 알림은 그 뒤에 보낸 응답이 정한다:
+ *   |     | 그 회차(이름 없으면 알림 뒤에 시작한 지켜보기)를 지켜보면 묶이고 · 돌지 않음이면 사라지거나 '이미 끝남'(W8-2) |
+ *   | N3  | 묶인 지켜보기가 끝나거나 다른 회차 · 다른 지켜보기로 바뀌면 알림은 사라진다 — 오류 상자 동안은 보이지 않는다(W7-2 · W7-3) |
+ *   | N4  | '이미 끝났습니다' 알림은 그 회차가 서버에서도 돌지 않을 때만 — 끝 뒤에 보낸 응답이 돈다고 하면 되살리고 알림도 묶인다(W8-3) · 새 POST 는 앞 알림을 치운다 |
  */
 import { loadOutcome } from './osSecurityState.js';
 import { errorText } from './osSecurityText.js';
@@ -64,7 +75,7 @@ export const isDenied = (status) => status === 401 || status === 403;
 
 export function initWatch() {
   return {
-    step: 0, ord: 0, out: [], fence: 0, serial: 0, ends: 0, watch: null, ended: [], post: null, lastRun: null,
+    step: 0, ord: 0, out: [], fence: 0, serial: 0, ends: 0, watch: null, ended: [], post: null, noticeSeq: 0, notice: null,
     base: { q: null, sent: null, no: 0, at: null, body: null, down: null, err: null, stale: null, seen: false },
     svc: { q: null, sent: null, no: 0, at: null, body: null, failed: false, status: null, fails: 0 },
   };
@@ -80,8 +91,17 @@ export function runnerOf(body) {
 export const watchIdOf = (runId) => (runId == null || runId === '' ? '*' : String(runId));
 /** 이름이 있는 회차인가('*' 세우는 중 · '?' id 없는 옛 응답이 아님) — 끝낸 회차 기억(ended)은 이것만 센다. */
 const realId = (id) => id != null && id !== '*' && id !== '?';
-/** 이미 끝 처리한 회차인가(회차 id 는 서버가 한 번만 만든다 — 끝난 회차는 다시 돌지 않는다 · I3). */
-export const isEnded = (s, id) => realId(id) && s.ended.includes(id);
+/**
+ * 끝낸 회차라 이 값을 믿지 않나(I3) — 그 회차를 끝낸 때(그 끝의 fence)까지 보낸 응답 · POST 가 그 회차를 도는 중이라 하면 끝난 회차의 옛 모습이다.
+ * 끝 처리 **뒤에** 보낸 응답이 도는 중이라 하면 끝이 틀렸거나(틀린 끝 한 번 — 반증 8회차 W8-3) 서버가 id 를 다시 쓴 것 — 그때는 되살린다(ended 에서 뺌).
+ * no: 그 값을 준 요청의 번호(응답 q.no · /run 응답은 POST 번호).
+ */
+export const isEnded = (s, id, no = 0) => {
+  if (!realId(id)) return false;
+  const e = s.ended.find((x) => x.id === id);
+  return !!e && no <= e.fence;
+};
+const unEnd = (s, id) => (s.ended.some((x) => x.id === id) ? { ...s, ended: s.ended.filter((x) => x.id !== id) } : s);
 /** /service 를 '새로 읽지 못하고 있다' — 연속 실패가 문턱 이상이거나 권한 거절(그때는 전체 현황도 끝을 정한다 — I4). */
 export const svcStale = (s) => isDenied(s.svc.status) || s.svc.fails >= SVC_STALE_FAILS;
 /** 실패가 이어지면 간격을 넓힌다(상한 배수까지). */
@@ -109,17 +129,22 @@ function freshRead(s, now) {
   for (const p of ['base', 'svc']) if (!(p === 'svc' && isDenied(n.svc.status)) && !(n[p].q && n[p].q.no > n.fence)) n = send(n, p, now);
   return n;
 }
-/** 새 지켜보기 — 지금부터 보내는 요청이 '시작 뒤'. seed: 그 회차를 알려 준 응답(띠가 그 값을 쓴다) · hint: 응답 값이 없을 때 띠가 말할 상태(409 busy null → 세우는 중). */
-const startWatch = (s, id, seed = null, hint = null) => ({ ...s, serial: s.serial + 1, watch: { id, since: s.ord + 1, seed, serial: s.serial + 1, fails: 0, bfails: null, hint, peak: null } });
+/**
+ * 새 지켜보기 — 지금부터 보내는 요청이 '시작 뒤'. seed: 그 회차를 알려 준 요청의 번호(응답 q.no · /run 응답은 POST 번호 — 띠가 응답 값을 고르고,
+ * 늦게 닿은 /run 응답과 어느 쪽이 더 새 값인지 견준다 · W8-1) · hint: 응답 값이 없을 때 띠가 말할 상태(409 busy null → 세우는 중).
+ * 이름 있는 회차를 지켜보면 끝낸 회차 기억에서 뺀다(되살림 — W8-3).
+ */
+const startWatch = (s, id, seed = null, hint = null) => ({ ...unEnd(s, id), serial: s.serial + 1, watch: { id, since: s.ord + 1, seed, serial: s.serial + 1, fails: 0, bfails: null, hint, peak: null } });
 /**
  * '*' 에 이름을 붙인다 — 끝 처리 없이 같은 지켜보기. 이름을 안 때부터 다시 '시작 뒤' 를 센다: 그 전에 보낸 응답(세우는 중 · 돌지 않음)이
  * 이름 붙은 회차를 끝내지 않게(속성 시험 시드 82 — '*' 일 때 받은 세우는 중이 409 busy 로 이름 붙인 r2 를 끝냈다).
  */
-const nameWatch = (s, id, seed = null) => ({ ...s, watch: { ...s.watch, id, since: s.ord + 1, seed, hint: null } });
-/** 끝 처리 — 지켜보기를 내리고 끝 처리 수를 올린다 · 이름 있는 회차는 끝낸 회차로 기억한다(I3). refetch: /service 가 알린 끝이면 전체 현황을 다시 읽는다. */
+const nameWatch = (s, id, seed = null) => ({ ...unEnd(s, id), watch: { ...s.watch, id, since: s.ord + 1, seed, hint: null } });
+/** 끝 처리 — 지켜보기를 내리고 끝 처리 수를 올린다 · 이름 있는 회차는 끝낸 회차로 기억한다(그때의 fence 와 함께 · I3). refetch: /service 가 알린 끝이면 전체 현황을 다시 읽는다. */
 function endWatch(s, now, refetch) {
   const id = s.watch?.id;
-  const ended = realId(id) ? [...s.ended.filter((x) => x !== id), id].slice(-ENDED_MAX) : s.ended;
+  // 되살릴 때(startWatch · nameWatch) 이미 뺐지만 여기서도 걸러 'id 하나에 기록 하나' 를 이 함수만으로 지킨다(find 가 옛 fence 를 집지 않게)
+  const ended = realId(id) ? [...s.ended.filter((x) => x.id !== id), { id, fence: s.ord }].slice(-ENDED_MAX) : s.ended;
   const n = { ...s, watch: null, ends: s.ends + 1, fence: s.ord, ended };
   return refetch ? send(n, 'base', now) : n;
 }
@@ -130,33 +155,65 @@ function replaceWatch(s, id, seed, now, refetch) {
 }
 
 /**
+ * 지금 점검 알림(notice)의 수명 — 이 상태 기계만 정한다(반증 8회차: 화면이 알림을 묶던 7회차 판이 W8-1 · W8-2 를 만들었다 — 속성 시험이 볼 수 없었다).
+ *   묶임(serial): 그 응답이 가리킨 회차의 지켜보기 — 그 지켜보기가 끝나거나 · 다른 회차로 바뀌거나 · 오류 상자로 내려가면 치운다.
+ *     409 busy 알림은 그 지켜보기의 이름이 바뀌어도(세우는 중 '*' 에 이름이 붙어 돌기 시작) 치운다 — '이미 … 중입니다' 가 더는 맞지 않다(W7-3).
+ *   기다림(serial null): 아직 그 회차를 지켜보지 않는다(늦게 닿은 이름 없는 응답 · 지켜보기가 POST 뒤의 더 새 값). 그 회차의 지켜보기가 생기면 묶고,
+ *     알림 뒤에 보낸 권한 있는 응답이 그 회차가 없다고 하면 이미 끝난 것으로(세우던 회차의 409 는 치운다).
+ *   이미 끝남(endedAlready): 그 회차를 이미 끝 처리했다 — 다음 지금 점검까지 남는다(글 끝에 '그 회차는 이미 끝났습니다'). 그 회차가 되살아나면 다시 묶는다(W8-3).
+ *   오류 상자로 지켜보기를 내리면 묶인 알림은 기다림(dropped)으로 — 회복한 값이 그 회차를 보이면 다시 묶고, 없으면 치운다(W7-2).
+ */
+function noticeBind(s, w) { return { ...s, notice: { ...s.notice, serial: w.serial, bindId: w.id, endedAlready: false, dropped: false } }; }
+/** 권한 있는(auth) · 알림 뒤에 보낸(q.no > after) 관측이 기다리는 알림을 정리한다 — 그 회차의 지켜보기면 묶고, 아니면 이미 끝남(세우던 회차의 409 는 치움). */
+function noticeSees(s, q, auth) {
+  const nt = s.notice;
+  if (!nt || nt.serial != null || nt.endedAlready || q.no <= nt.after) return s;
+  const w = s.watch;
+  if (w && (realId(nt.id) ? w.id === nt.id : w.since > nt.after)) return noticeBind(s, w);
+  if (!auth) return s;
+  // 그 회차가 없다 — 오류 상자로 내렸던 알림 · 세우던 회차의 409 는 치우고, 그 밖은 이미 끝남(W8-2 · W8-3)
+  return nt.dropped || (nt.kind === 'busy' && !realId(nt.id)) ? { ...s, notice: null } : { ...s, notice: { ...nt, endedAlready: true } };
+}
+/** 사건마다 끝에 — 묶인 지켜보기가 바뀌면 치우고, 이름 있는 회차를 기다리거나 이미 끝남이던 알림은 그 회차를 지켜보게 되면 묶는다. */
+function settleNotice(s) {
+  const nt = s.notice; const w = s.watch;
+  if (!nt) return s;
+  if (nt.serial != null) return !w || w.serial !== nt.serial || (nt.kind === 'busy' && w.id !== nt.bindId) ? { ...s, notice: null } : s;
+  return w && realId(nt.id) && w.id === nt.id ? noticeBind(s, w) : s;
+}
+
+/**
  * 응답 하나가 알린 실행 상태를 지켜보기에 반영한다. q: 그 응답의 요청 { no } · rn: runnerOf(본문).
- *   지켜보지 않음: 오류 상자 · 다른 경로에 더 나중에 보낸 응답이 이미 있으면 그대로(W3-4). 이름 있는 도는 회차 → 그 회차(끝낸 회차면 그대로 · I3).
+ *   지켜보지 않음: 오류 상자 · 다른 경로에 더 나중에 보낸 응답이 이미 있으면 그대로(W3-4). 이름 있는 도는 회차 → 그 회차(끝 처리 전에 보낸 응답이 끝낸 회차를 보이면 그대로 · I3).
  *     이름 없는 값(세우는 중 '*' · id 없는 회차 '?'): 마지막 끝 처리(fence) 뒤에 보낸 응답이면 지켜보고, 그 전에 보낸 것이면 끝난 회차의 옛 모습일 수 있어 새로 읽는다.
  *   지켜봄: 시작 전에 보낸 응답은 아무것도 바꾸지 않는다. 끝을 정할 권한 — /service 응답이거나, /service 를 못 읽는 중이고 그 전체 현황이
  *     마지막 /service 성공보다 나중에 보낸 것(I4 · 반증 7회차 W7-5: 더 새 /service 가 세우는 중인데 옛 전체 현황의 '안 돎' 으로 끝냈다).
  *     권한 없음: 더 새 전체 현황이면 '*' 에 이름만 붙인다. 권한 있음: 같은 회차 → 그대로 · '*' → 이름 붙임 · 다른 회차 → 앞 회차 끝 + 그 회차 ·
  *     세우는 중 → '*' 면 그대로(I5) · 아니면 앞 회차 끝 + '*' · 돌지 않음 → 끝.
+ *   기다리는 알림은 결과를 보고 정리한다(noticeSees).
  */
 function observe(s, path, q, rn, now) {
   const w = s.watch;
   const named = realId(rn.id);
   if (!w) {
     if (s.base.err || (path === 'svc' ? s.base.no : s.svc.no) > q.no) return s;
-    if (named) return isEnded(s, rn.id) ? s : startWatch(s, rn.id, q.no);
-    if (!rn.starting && rn.id !== '?') return s;
-    return q.no > s.fence ? startWatch(s, rn.id === '?' ? '?' : '*', q.no) : freshRead(s, now);
+    if (named) return isEnded(s, rn.id, q.no) ? s : noticeSees(startWatch(s, rn.id, q.no), q, true);
+    if (rn.starting || rn.id === '?') return q.no > s.fence ? noticeSees(startWatch(s, rn.id === '?' ? '?' : '*', q.no), q, true) : freshRead(s, now);
+    return noticeSees(s, q, true);   // 돌지 않음 — 이 응답이 가장 새 값
   }
   if (q.no < w.since) return s;
   const refetch = path === 'svc';
-  if (path !== 'svc' && !(svcStale(s) && q.no > s.svc.no)) return named && w.id === '*' && q.no > s.svc.no && !isEnded(s, rn.id) ? nameWatch(s, rn.id, q.no) : s;
-  if (rn.id != null) {
-    if (w.id === rn.id || isEnded(s, rn.id)) return s;
-    if (w.id === '*') return nameWatch(s, rn.id, q.no);
-    return replaceWatch(s, rn.id, q.no, now, refetch);
+  if (path !== 'svc' && !(svcStale(s) && q.no > s.svc.no)) {
+    return noticeSees(named && w.id === '*' && q.no > s.svc.no && !isEnded(s, rn.id, q.no) ? nameWatch(s, rn.id, q.no) : s, q, false);
   }
-  if (rn.starting) return w.id === '*' ? s : replaceWatch(s, '*', q.no, now, refetch);
-  return endWatch(s, now, refetch);
+  let n;
+  if (rn.id != null) {
+    if (w.id === rn.id || isEnded(s, rn.id, q.no)) n = s;
+    else if (w.id === '*') n = nameWatch(s, rn.id, q.no);
+    else n = replaceWatch(s, rn.id, q.no, now, refetch);
+  } else if (rn.starting) n = w.id === '*' ? s : replaceWatch(s, '*', q.no, now, refetch);
+  else n = endWatch(s, now, refetch);
+  return noticeSees(n, q, true);
 }
 
 function onSvc(s, q, r, now) {
@@ -188,45 +245,52 @@ function onBase(s, q, r, now) {
   }
   // 다시 읽기 실패 — 가진 화면을 두고 한 줄로(오류 상자를 보이는 중이면 가장 최근 실패를 상자로 — W3-6)
   if (out === 'stale' && !s.base.err) return { ...s, base: { ...s.base, stale: { text: errorText(r) } } };
-  // 오류 상자(처음 읽기 실패 · 401/403): 화면이 상자뿐이라 지켜보기를 내린다(끝 처리 없음 · 알림은 화면이 지켜보기 바뀜으로 치운다 — W7-2) · 시계도 없다(I10).
-  // 회복은 다시 읽은 전체 현황이 심는다(그 회차가 아직 돌면 새 지켜보기로 띠가 다시 뜬다).
-  return { ...s, base: { ...s.base, err: r.e || errorText(r) }, watch: null, fence: s.ord };
+  // 오류 상자(처음 읽기 실패 · 401/403): 화면이 상자뿐이라 지켜보기를 내린다(끝 처리 없음) · 시계도 없다(I10). 회복은 다시 읽은 전체 현황이 심는다.
+  // 그 지켜보기에 묶인 알림은 기다림으로 — 회복한 값이 그 회차가 아직 돈다고 하면 다시 묶고, 아니면 치운다(W7-2: 끝난 회차의 시작 알림이 남지 않게 · N1)
+  const nt = s.notice;
+  const notice = nt && nt.serial != null ? { ...nt, serial: null, bindId: null, after: s.ord, dropped: true } : nt;
+  return { ...s, base: { ...s.base, err: r.e || errorText(r) }, watch: null, fence: s.ord, notice };
 }
 
 /**
  * POST /run 의 응답(202 · 409) — 그 값은 **POST 를 보낸 때**의 것이다(post 사건이 번호를 받아 둔다 · 반증 7회차 W7-1: 늦게 닿은 202 가
- * 이미 끝 처리한 회차를 다시 지켜봐 끝 처리가 두 번 났다). 끝낸 회차면 지켜보지 않는다 · 지켜보기가 POST 뒤에 안 것이면 그쪽이 더 새 값이다 ·
- * 이름 없는 응답('*')이 그 사이 끝 처리 뒤에 닿으면 새로 읽어 정한다. 결과는 lastRun(화면이 알림을 그 지켜보기에 묶는다 — W7-3).
+ * 이미 끝 처리한 회차를 다시 지켜봐 끝 처리가 두 번 났다). 끝낸 회차면 지켜보지 않는다 · 지켜보기를 알려 준 응답이 POST 뒤에 보낸 것이면 그쪽이 더 새 값이다
+ * (그 응답을 **보낸** 차례로 견준다 — 처리한 차례로 견줘 POST 전에 보낸 응답이 202 를 이겼다 · 반증 8회차 W8-1) · 이름 없는 응답('*')이 그 사이 끝 처리 뒤에
+ * 닿으면 새로 읽어 정한다. 알림(notice)도 여기서 세운다 — 그 응답의 회차를 지켜보면 묶고, 아니면 기다리거나 이미 끝남.
  */
 function onRun(s, ev, now) {
-  if (ev.status !== 202 && ev.status !== 409) return s;
+  if (ev.status !== 202 && ev.status !== 409) return s.post ? { ...begin(s), post: null } : s;   // 503 · 연결 끊김 — 가는 POST 가 끝났다(반증 8회차 관찰 1 · 새 사건이라 out 을 비운다)
   const d = ev.data && typeof ev.data === 'object' ? ev.data : {};
   let n = begin(s);
   const postNo = n.post ? n.post.no : n.ord + 1;   // post 사건이 없었으면(옛 호출) 지금 보낸 것으로
   const postAt = n.post ? n.post.at : now;
   n = { ...n, post: null };
   const busy = ev.status === 409 && d.error === 'busy';
+  if (!busy && ev.status !== 202) return send(n, 'svc', now);   // 409 no-targets — 지켜보기 · 알림 없음, 진행만 한 번(K32)
   const id = watchIdOf(d.runId);
-  let endedAlready = false; let fresh = false;
-  if (!n.base.err && (ev.status === 202 || busy)) {
+  const notice = { seq: n.noticeSeq + 1, kind: busy ? 'busy' : 'run', id, after: n.ord, serial: null, bindId: null, endedAlready: false };
+  n = { ...n, noticeSeq: notice.seq, notice };
+  let fresh = false;
+  if (n.base.err) { /* 오류 상자 — 지켜보기는 회복한 전체 현황이 심는다 · 알림은 기다림 */ }
+  else if (isEnded(n, id, postNo)) n = { ...n, notice: { ...notice, endedAlready: true } };
+  else {
     const starting = busy && Object.prototype.hasOwnProperty.call(d, 'runId') && d.runId === null;
     const hint = starting ? { at: postAt } : null;
     const w = n.watch;
-    if (isEnded(n, id)) endedAlready = true;
-    else if (!w) {
-      if (realId(id)) n = startWatch(n, id);
-      else if (postNo > n.fence) n = startWatch(n, '*', null, hint);
+    if (!w) {
+      if (realId(id)) n = startWatch(n, id, postNo);
+      else if (postNo > n.fence) n = startWatch(n, '*', postNo, hint);
       else fresh = true;
     } else if (id === '*') {
       if (w.id === '*' && hint) n = { ...n, watch: { ...w, hint } };
-    } else if (w.id !== id && w.since <= postNo) {
-      // 지켜보기가 POST 보다 먼저 안 것 — POST 가 본 회차가 더 새 값(한 번에 한 회차만 돈다)
-      n = w.id === '*' ? nameWatch(n, id) : replaceWatch(n, id, null, now, true);
+    } else if (w.id !== id && (w.seed ?? w.since) <= postNo) {
+      // 지켜보기를 알려 준 요청이 POST 보다 먼저 보낸 것 — POST 가 본 회차가 더 새 값(한 번에 한 회차만 돈다)
+      n = w.id === '*' ? nameWatch(n, id, postNo) : replaceWatch(n, id, postNo, now, true);
     }
+    const nw = n.watch;
+    if (nw && (nw.id === id || (id === '*' && nw.id === '*'))) n = noticeBind(n, nw);
   }
-  const nw = n.watch;
-  n = { ...n, lastRun: { status: ev.status, id, endedAlready, serial: nw && (nw.id === id || id === '*') ? nw.serial : null, watchId: nw && (nw.id === id || id === '*') ? nw.id : null } };
-  // 409 no-targets 도 한 번 묻는다(남이 돌리는 회차를 띠로 — K32) · 401/403 이었어도 사람의 동작이면 한 번(I9)
+  // 202 · 409 busy 도 진행을 한 번 묻는다 · 401/403 이었어도 사람의 동작이면 한 번(I9)
   n = send(n, 'svc', now);
   return fresh && !(n.base.q && n.base.q.no > n.fence) ? send(n, 'base', now) : n;
 }
@@ -240,12 +304,12 @@ export function timerPlan(s) {
   return { path: 'svc', delay: pollDelay(w.fails), key: `s${w.serial}.${s.svc.sent ? s.svc.sent.no : 0}` };
 }
 
-export function reduce(s, ev) {
-  const now = Number.isFinite(ev?.now) ? ev.now : null;
+function transition(s, ev, now) {
   switch (ev?.type) {
     case 'open': case 'reload': return send(send(begin(s), 'base', now), 'svc', now);   // 전체 현황 먼저(같은 사건 — /service 가 더 나중에 보낸 것)
     case 'reloadBase': return send(begin(s), 'base', now);
-    case 'post': { const n = begin(s); return { ...n, ord: n.ord + 1, post: { no: n.ord + 1, at: now } }; }   // POST /run 을 보냄 — 번호만(화면이 보낸다)
+    // POST /run 을 보냄 — 번호만(화면이 보낸다) · 앞 지금 점검의 알림은 치운다(화면도 같은 때 알림을 비운다)
+    case 'post': { const n = begin(s); return { ...n, ord: n.ord + 1, post: { no: n.ord + 1, at: now }, notice: null }; }
     case 'reply': {
       const path = ev.path === 'svc' || ev.path === 'base' ? ev.path : null;
       const q = path ? s[path].q : null;
@@ -261,6 +325,10 @@ export function reduce(s, ev) {
     }
     default: return s;
   }
+}
+export function reduce(s, ev) {
+  const n = transition(s, ev, Number.isFinite(ev?.now) ? ev.now : null);
+  return n === s ? s : settleNotice(n);
 }
 
 /**

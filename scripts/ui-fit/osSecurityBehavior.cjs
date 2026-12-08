@@ -874,6 +874,81 @@ test('W7-1 — POST 가 가는 동안 새로 본 회차(r5)는 늦게 닿은 202
   check1(api.count('GET /') === g, `늦게 닿은 202 가 지켜보던 r5 를 끝 처리했습니다(전체 현황 +${api.count('GET /') - g} — W7-1)`);
 });
 
+test('W8-1 — POST 전에 보낸 /service 가 POST 뒤에 닿아 남의 회차(r8)를 보여도 202(r9)가 이기고 내 시작 알림이 남는다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await api.waitCount('GET /', 1); await settle(page);
+  const sv = api.hold('GET /service');
+  await head(page, '다시 읽기').click(); await sv.arrived;             // 다시 읽기의 /service 가 가는 중(그때 서버는 r8 50대)
+  const post = api.hold('POST /run');
+  await head(page, '지금 점검').click(); await post.arrived;            // 그 뒤에 POST
+  sv.reply(200, svcBody(runOf('r8', 50), null));                        // POST 전에 보낸 응답이 POST 뒤에 닿음 — r8 을 지켜봄
+  await waitVisible(page, '.oss-run', { hasText: '50 / 100대' }, 'POST 전에 보낸 /service 의 r8 띠가 없습니다');
+  const sv2 = api.hold('GET /service');                                  // 202 뒤의 진행 조회를 붙든다 — 202 하나로 정해져야 한다(다음 폴링이 고쳐 주기 전에)
+  post.reply(202, { ok: true, started: true, runId: 'r9', planned: 1, skipped: {} });   // 내 회차 r9
+  await sv2.arrived;
+  await waitHidden(page, '.oss-run', { hasText: '50 / 100대' }, '202(r9) 뒤에도 띠가 POST 전에 보낸 응답의 남의 회차(r8)입니다(W8-1)');
+  check1(await visible(page, '.oss > .oss-msg', { hasText: '점검을 시작했습니다' }), '202(r9) 뒤 시작 알림이 보이지 않습니다(W8-1)');
+  sv2.reply(200, svcBody(runOf('r9', 1), null));
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(runOf('r9', 1), null) });
+  await waitVisible(page, '.oss-run', { hasText: '1 / 100대' }, '202(r9) 뒤 띠가 내 회차가 아닙니다(W8-1)');
+  await settle(page, 8);
+  check1(await visible(page, '.oss > .oss-msg', { hasText: '점검을 시작했습니다' }), '내가 시작한 회차를 지켜보는데 시작 알림이 사라졌습니다(W8-1)');
+});
+
+test('W8-2 — 끝 처리 뒤에 닿은 409 busy null 의 알림은 새로 읽기가 세우는 중을 보이면 그 지켜보기와 함께 남는다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  const post = api.hold('POST /run');
+  await head(page, '지금 점검').click(); await post.arrived;
+  let phase = 'run';                                                     // POST 가 가는 동안 r1 이 돌고 끝난다
+  api.handlers['GET /service'] = () => ({ status: 200, body: phase === 'run' ? svcBody(runOf('r1', 4), null) : phase === 'idle' ? svcBody(null, { id: 'r1' }) : { ...svcBody(null, null), runner: { running: null, last: null, starting: true } } });
+  api.handlers['GET /'] = () => ({ status: 200, body: base({ running: phase === 'run' ? runOf('r1', 4) : null, mark: phase === 'run' ? 241 : 242 }) });
+  await head(page, '다시 읽기').click(); await waitMark(page, 241); await waitVisible(page, '.oss-run', { hasText: '4 / 100대' });
+  phase = 'idle';
+  await fireNext(page, api, 'GET /service', '/service'); await waitMark(page, 242); await waitHidden(page, '.oss-run');
+  phase = 'starting';                                                    // 새로 읽기 때 서버는 회차를 세우는 중
+  post.reply(409, { ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: null });
+  await waitVisible(page, '.oss-run', { hasText: '회차를 세우는 중' }, '늦은 409 busy null 뒤 새로 읽기의 세우는 중 띠가 없습니다');
+  await settle(page, 8);
+  check1(await visible(page, '.oss > .oss-msg', { hasText: '이미 회차를 세우는 중입니다' }), '세우는 중 지켜보기가 생기자 409 알림이 사라졌습니다(W8-2)');
+});
+
+test('W8-4 J2 — 늦게 닿은 409 busy 가 이미 끝 처리한 회차면 알림이 그 사실을 말한다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  const post = api.hold('POST /run');
+  await head(page, '지금 점검').click(); await post.arrived;
+  let running = true;
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(running ? runOf('r9', 3) : null, running ? null : { id: 'r9' }) });
+  api.handlers['GET /'] = () => ({ status: 200, body: base({ running: running ? runOf('r9', 3) : null, mark: running ? 251 : 252 }) });
+  await head(page, '다시 읽기').click(); await waitMark(page, 251); await waitVisible(page, '.oss-run', { hasText: '3 / 100대' });
+  running = false;
+  await fireNext(page, api, 'GET /service', '/service'); await waitMark(page, 252); await waitHidden(page, '.oss-run');
+  const sv = api.hold('GET /service');                                   // 409 뒤의 진행 조회를 붙든다 — 그 응답이 오기 전에 이미 끝남이어야 한다(409 하나로 정함)
+  post.reply(409, { ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: 'r9' });
+  await sv.arrived;
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '점검이 이미 돌고 있습니다 — 그 회차는 이미 끝났습니다' }, '이미 끝 처리한 회차의 늦은 409 알림이 그 사실을 말하지 않습니다(J2)');
+  sv.reply(200, svcBody(null, { id: 'r9' }));
+  await settle(page, 6);
+  check1(await visible(page, '.oss > .oss-msg', { hasText: '점검이 이미 돌고 있습니다 — 그 회차는 이미 끝났습니다' }), '진행 조회 뒤 이미 끝남 알림이 사라졌습니다(J2)');
+  check1(!(await visible(page, '.oss-run')), '이미 끝 처리한 회차의 늦은 409 가 띠를 다시 띄웠습니다');
+});
+
+test('W8-3 — 이미 끝 처리한 회차를 끝 뒤에 보낸 진행 조회가 돈다고 하면 되살려 지켜보고 알림에 이미 끝남을 붙이지 않는다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  const post = api.hold('POST /run');
+  await head(page, '지금 점검').click(); await post.arrived;
+  let running = true;
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(running ? runOf('r9', 3) : null, running ? null : { id: 'r9' }) });
+  api.handlers['GET /'] = () => ({ status: 200, body: base({ running: running ? runOf('r9', 3) : null, mark: running ? 261 : 262 }) });
+  await head(page, '다시 읽기').click(); await waitMark(page, 261); await waitVisible(page, '.oss-run', { hasText: '3 / 100대' });
+  running = false;
+  await fireNext(page, api, 'GET /service', '/service'); await waitMark(page, 262); await waitHidden(page, '.oss-run');
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(runOf('r9', 7), null) });   // 끝 처리가 틀렸다 — 끝 뒤에 보낸 진행 조회가 r9 가 돈다고 함
+  post.reply(202, { ok: true, started: true, runId: 'r9', planned: 1, skipped: {} });
+  await waitVisible(page, '.oss-run', { hasText: '7 / 100대' }, '끝 뒤에 보낸 진행 조회가 r9 가 돈다고 하는데 다시 지켜보지 않습니다(W8-3)');
+  await settle(page, 6);
+  check1(await visible(page, '.oss > .oss-msg', { hasText: '점검을 시작했습니다' }), '되살린 회차의 시작 알림이 없습니다(W8-3)');
+  check1(!(await visible(page, '.oss > .oss-msg', { hasText: '이미 끝났습니다' })), '되살려 지켜보는 회차인데 알림이 이미 끝났다고 합니다(W8-3)');
+});
+
 test('W7-2 — 오류 상자 동안 끝난 회차의 시작 알림이 회복 뒤 남지 않는다', async ({ page, api }) => {
   await api.waitCount('GET /service', 1); await settle(page);
   api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(runOf('r9', 2), null) });

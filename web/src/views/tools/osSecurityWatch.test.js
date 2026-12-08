@@ -45,7 +45,8 @@ const ROWS = [
   ['idle', 'runId 없는 202 — 다음에 보는 회차(\'*\')', [], 'run 202 -', { watch: '*', out: ['svc'] }],
   ['idle', '409 busy runId — 그 회차를 지켜본다(W4-2)', [], 'run 409 busy x9', { watch: 'x9', out: ['svc'] }],
   ['idle', '409 busy runId null — 세우는 중(\'*\') · 띠 · 머리 · 설명이 같은 말(W6-3)', [], 'run 409 busy null', { watch: '*', out: ['svc'] }],
-  ['idle', '그 밖의 /run 응답(503 등)은 아무것도 바꾸지 않는다', ['post'], 'late 503', { same: true }],
+  ['idle', '그 밖의 /run 응답(503 등)은 지켜보기 · 요청 · 알림을 바꾸지 않고 가는 POST 표지만 내린다(반증 8회차 관찰 1)', ['post'], 'late 503', { watch: null, out: [], plan: null, postNull: true, notice: null }],
+  ['idle', '— 가는 POST 가 없을 때의 그 밖의 응답은 아무것도 바꾸지 않는다(같은 객체)', [], 'late 503', { same: true }],
   ['idle', '다시 읽기 — 전체 현황 + /service(같은 사건)', [], 'reload', { out: ['base', 'svc'] }],
   ['idle', '쓰기 성공 · 오류 상자 — 전체 현황만', [], 'reloadBase', { out: ['base'] }],
   ['idle', '시계가 없을 때의 늦은 시계는 버린다', [], 'tick old', { same: true }],
@@ -100,13 +101,43 @@ const ROWS = [
   ['errSeen', '값을 받은 적이 있어도 오류 상자를 보이는 중이면 다른 실패는 한 줄이 아니라 상자로(W3-6)', ['reloadBase'], 'base 0', { errNot403: true, staleNull: true }],
   ['pre202x', '202 전에 받은 응답(다른 회차가 도는 중)은 띠 값이 아니다 — 진행 모름(W3-2)', [], 'run 202 r9', { watch: 'r9', band: 'unknown' }],
   // 반증 7회차 — W7-1(늦게 닿은 /run 응답) · W7-3 · W7-4 · W7-5 · 자동 전체 현황 차례(관찰)
-  ['idle', 'W7-1 — POST 가 가는 동안 그 회차를 다른 응답으로 지켜보고 끝냈으면 늦게 닿은 202 는 다시 지켜보지 않는다(끝 처리 한 번)', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 202 r9', { watch: null, ends: 0, out: ['svc'], lastRunEnded: true, plan: null }],
-  ['idle', 'W7-1 — 반증의 사건열 그대로(끝낸 뒤 그 회차의 202) — 끝 처리 한 번', ['reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'run 202 r9', { watch: null, ends: 0, lastRunEnded: true }],
-  ['idle', 'W7-1 — 늦게 닿은 409 busy(끝낸 회차)도 다시 지켜보지 않는다', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy r9', { watch: null, ends: 0, lastRunEnded: true }],
-  ['idle', 'W7-1 — POST 가 가는 동안 앞 회차가 끝났고 응답이 새 회차면 지켜본다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 202 r2', { watch: 'r2', ends: 0, band: 'unknown', lastRunEnded: false }],
+  ['idle', 'W7-1 — POST 가 가는 동안 그 회차를 다른 응답으로 지켜보고 끝냈으면 늦게 닿은 202 는 다시 지켜보지 않는다(끝 처리 한 번)', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 202 r9', { watch: null, ends: 0, out: ['svc'], noticeEnded: true, plan: null }],
+  ['idle', 'W8-3 — 끝 처리 뒤에 보낸 POST 가 그 회차를 도는 중이라 하면(틀린 끝 · id 를 다시 쓰는 서버) 되살려 지켜본다 · 이미 끝났다고 단정하지 않음', ['reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'run 202 r9', { watch: 'r9', ends: 0, noticeEnded: false, notice: 'run:bound' }],
+  ['idle', 'W8-3 — 끝 처리 뒤에 보낸 응답이 그 회차를 도는 중이라 하면 되살린다(틀린 끝 — runner 칸 없는 200 이 끝냄)', ['reload', 'base ok -', 'svc ok r1:1', 'tick', 'svc ok {}', 'base ok r1:9', 'reload', 'base ok r1:12'], 'svc ok r1:12', { watch: 'r1', band: 'run', done: 12 }],
+  ['idle', 'W8-3 — 끝 처리 전에 보낸 옛 응답은 그 회차를 되살리지 못한다(W7-1 유지)', ['reload', 'base ok -', 'svc ok r1:1', 'reloadBase', 'tick', 'svc ok -'], '#3 base ok r1:2', { watch: null }],
+  ['idle', 'W7-1 — 늦게 닿은 409 busy(끝낸 회차)도 다시 지켜보지 않는다', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy r9', { watch: null, ends: 0, noticeEnded: true }],
+  ['idle', 'W7-1 — POST 가 가는 동안 앞 회차가 끝났고 응답이 새 회차면 지켜본다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 202 r2', { watch: 'r2', ends: 0, band: 'unknown', noticeEnded: false }],
   ['idle', 'W7-1 — 끝 처리 뒤에 닿은 이름 없는 409(세우는 중)는 바로 믿지 않고 새로 읽는다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy null', { watch: null, out: ['svc', 'base'] }],
   ['idle', 'W7-1 — 지켜보기가 POST 뒤에 안 것이면(더 새 값) 늦은 응답의 다른 회차로 바꾸지 않는다', ['post', 'reload', 'base ok -', 'svc ok r5:1'], 'late 202 r6', { watch: 'r5', ends: 0 }],
   ['watchSvc', 'W7-1 — 지켜보기가 POST 보다 먼저 안 것이면 POST 가 본 다른 회차가 더 새 값(앞 회차 끝)', ['post'], 'late 409 busy r2', { watch: 'r2', ends: 1, out: ['base', 'svc'] }],
+  ['idle', '알림 — 202 는 그 회차의 지켜보기에 묶인다', [], 'run 202 r9', { notice: 'run:bound' }],
+  ['watch202run', '알림 — 그 회차가 끝나면 시작 알림을 치운다(X1)', ['tick'], 'svc ok -', { notice: null }],
+  ['watch202run', '알림 — 오류 상자로 지켜보기를 내리면 기다림으로(상자뿐이라 보이지 않음 · 회복한 값이 정한다)', ['reload'], 'base 403', { notice: 'run:pending', watch: null }],
+  ['watch202run', 'W7-2 — 회복한 전체 현황이 안 돎이면(그동안 끝남) 시작 알림을 치운다', ['reload', 'base 403', 'reloadBase'], 'base ok -', { notice: null, watch: null }],
+  ['watch202run', 'N1 — 회복한 전체 현황이 그 회차가 아직 돈다고 하면 시작 알림을 다시 묶는다', ['reload', 'base 403', 'reloadBase'], 'base ok r9:5', { notice: 'run:bound', watch: 'r9' }],
+  ['star', '알림 — 세우던 회차에 이름이 붙으면(돌기 시작) 세우는 중 알림을 치운다(W7-3)', [], 'svc ok r5:1', { notice: null, watch: 'r5' }],
+  ['star', '알림 — 세우는 중이 이어지면 그대로', [], 'svc ok *', { notice: 'busy:bound' }],
+  ['idle', 'W8-1 — POST 전에 보낸 /service 가 POST 뒤 · 202 앞에 닿아 심은 지켜보기(r8)는 202(r9)가 이긴다(보낸 차례로 견줌) · 시작 알림은 r9 에 묶임', ['reload', 'post', 'base ok -', 'svc ok r8:50'], 'late 202 r9', { watch: 'r9', ends: 1, notice: 'run:bound' }],
+  ['idle', 'W8-1 — 그 다음 /service 가 r9 를 보여도 시작 알림은 남는다', ['reload', 'post', 'base ok -', 'svc ok r8:50', 'late 202 r9'], 'svc ok r9:1', { watch: 'r9', notice: 'run:bound' }],
+  ['idle', 'W8-1 — POST 뒤에 보낸 응답이 심은 지켜보기(r5)는 늦은 202(r6)가 바꾸지 않고, 알림은 r6 을 기다린다', ['post', 'reload', 'base ok -', 'svc ok r5:5'], 'late 202 r6', { watch: 'r5', ends: 0, notice: 'run:pending' }],
+  ['idle', '— 그 뒤(알림 뒤에 보낸) /service 가 r5 를 보이면 r6 은 이미 끝난 것(알림 글 끝에 붙음)', ['post', 'reload', 'base ok -', 'svc ok r5:5', 'late 202 r6'], 'svc ok r5:6', { watch: 'r5', notice: 'run:ended' }],
+  ['idle', '— 그 /service 가 r6 을 보이면 r6 을 지켜보고 알림을 묶는다', ['post', 'reload', 'base ok -', 'svc ok r5:5', 'late 202 r6'], 'svc ok r6:1', { watch: 'r6', notice: 'run:bound' }],
+  ['idle', 'W8-2 — 끝 처리 뒤에 닿은 이름 없는 409 busy null 의 알림은 새로 읽기 동안 기다린다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy null', { watch: null, notice: 'busy:pending' }],
+  ['idle', 'W8-2 — 새로 읽기가 세우는 중 지켜보기를 심으면 그 알림을 그 지켜보기에 묶는다(사라지지 않음)', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -', 'late 409 busy null'], 'svc ok *', { watch: '*', notice: 'busy:bound' }],
+  ['idle', 'W8-2 — 새로 읽기가 안 돎이면 세우던 회차는 끝났다 — 세우는 중 알림을 치운다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -', 'late 409 busy null'], 'svc ok -', { watch: null, notice: null }],
+  ['idle', 'W8-2 — runId 없는 202 도 같다(새로 읽기가 도는 회차를 보이면 묶음)', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'base ok -', 'late 202 -'], 'svc ok r7:1', { watch: 'r7', notice: 'run:bound' }],
+  ['idle', '알림 — 기다리는 알림은 권한 없는 관측(/service 가 살아 있을 때의 전체 현황 — 끝을 정하지 못하는 값)이 정하지 않는다', ['post', 'reload', 'base ok -', 'svc ok r5:5', 'late 202 r6', 'reloadBase'], 'base ok -', { watch: 'r5', notice: 'run:pending' }],
+  ['idle', '알림 — 기다리는 알림은 그 알림 전에 보낸 응답이 정하지 않는다(POST 보다 먼저 처리됐을 수 있다 — 알림 뒤에 보낸 응답이 정함)', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -', 'late 409 busy null'], 'base ok -', { watch: null, notice: 'busy:pending' }],
+  ['idle', 'W8-3 — 이미 끝남이던 알림은 끝 뒤에 보낸 응답이 그 회차를 되살리면 다시 묶인다(글에서 이미 끝남이 빠짐) · 끝낸 기억에서도 뺀다', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -', 'late 202 r9'], 'svc ok r9:3', { watch: 'r9', notice: 'run:bound', noticeEnded: false, ended: [] }],
+  ['idle', 'W8-3 — 세우는 중(\'*\')에 이름을 붙이며 되살려도 끝낸 기억에서 뺀다', ['reload', 'base ok -', 'svc ok r1:1', 'tick', 'svc ok *', 'base ok *', 'tick'], 'svc ok r1:2', { watch: 'r1', ends: 0, ended: [] }],
+  ['idle', 'W8-3 — 되살린 회차를 다시 끝내면 그 끝의 fence 로 — 그 사이에 보낸 POST 의 늦은 409 는 다시 지켜보지 않는다', [...['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -', 'late 202 r9'], 'svc ok r9:3', 'post', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy r9', { watch: null, ends: 0, noticeEnded: true, ended: ['r9'] }],
+  ['idle', '알림 — 다음 지금 점검을 누르면(post) 앞 알림은 치운다', ['run 202 r9'], 'post', { notice: null }],
+  ['idle', 'W8-4 J2 — 늦은 409 busy(이미 끝낸 회차)는 이미 끝남 알림(글은 화면이 붙임)', ['post', 'reload', 'base ok r9:1', 'svc ok r9:1', 'tick', 'svc ok -', 'base ok -'], 'late 409 busy r9', { notice: 'busy:ended' }],
+  ['idle', 'W8-4 G5 — 지켜보던 \'*\'(id 없는 202)에 409 busy null 이 닿으면 응답 값이 없어도 띠는 세우는 중', ['run 202 -', 'post'], 'late 409 busy null', { watch: '*', band: 'starting' }],
+  ['idle', 'W8-4 G8 — runId 칸이 없는 옛 409 busy 는 세우는 중이 아니다(진행 모름)', [], 'run 409 busy', { watch: '*', band: 'unknown' }],
+  ['watchSvc', 'W8-4 G7 — 새로 읽기는 끝 처리 뒤에 보낸 가는 요청이 있으면 그 경로는 다시 보내지 않는다', ['tick', 'svc 500', 'tick', 'svc 500', 'tick', 'base ok -', 'reloadBase'], 'svc ok *', { watch: null, out: ['svc'] }],
+  ['idle', 'W8-4 G3b — 끝 처리 뒤 늦은 이름 없는 409 의 새로 읽기도 가는 전체 현황(끝 뒤에 보냄)은 다시 보내지 않는다', ['reload', 'base ok -', 'svc ok r1:1', 'post', 'tick', 'svc ok -'], 'late 409 busy null', { watch: null, out: ['svc'] }],
+  ['idle', 'W8-4 V14 — 새로 읽기는 403 중에 /service 를 묻지 않는다(I9 · 반증 8회차가 찾은 길)', ['run 409 busy null', 'svc ok *', 'reloadBase', 'base ok -', 'reload', 'svc 403'], 'base ok *', { watch: null, out: ['base'] }],
   ['star', 'W7-3 — 409 busy null 뒤 /service 실패 — 띠도 세우는 중(알림 · 머리와 같은 말 · 지금 점검 요청의 값)', [], 'svc 500', { band: 'starting', textRe: /^점검 중 — 회차를 세우는 중입니다 — 진행 상태를 읽지 못하고 있습니다\(세우는 중은 @\d+에 보낸 지금 점검 요청의 값\)$/ }],
   ['star', 'W7-3 — 409 busy null 직후(응답 전)도 세우는 중', [], 'wait 0', { band: 'starting', textRe: /^점검 중 — 회차를 세우는 중입니다$/ }],
   ['idle', 'W7-4 — id 없는 회차는 앞 회차의 최고 진행 수를 끌고 오지 않는다', ['reload', 'base ok -', 'svc ok ?:900', 'tick'], 'svc ok ?:3', { band: 'run', done: 3 }],
@@ -136,7 +167,10 @@ describe('osSecurityWatch (a) 상태 × 사건 표', () => {
       if ('text' in want) expect(runStateText(band(s), fmt).band).toContain(want.text);
       if ('textRe' in want) expect(runStateText(band(s), fmt).band).toMatch(want.textRe);
       if (want.staleNull) expect(s.base.stale).toBeNull();
-      if ('lastRunEnded' in want) expect(!!s.lastRun?.endedAlready).toBe(want.lastRunEnded);
+      if (want.postNull) expect(s.post).toBeNull();
+      if ('noticeEnded' in want) expect(!!s.notice?.endedAlready).toBe(want.noticeEnded);
+      if ('ended' in want) expect(s.ended.map((x) => x.id)).toEqual(want.ended);
+      if ('notice' in want) expect(s.notice ? `${s.notice.kind}:${s.notice.serial != null ? (s.watch && s.notice.serial === s.watch.serial ? 'bound' : 'BAD') : s.notice.endedAlready ? 'ended' : 'pending'}` : null).toBe(want.notice);
       if (want.errNot403) { expect(s.base.err).toBeTruthy(); expect(s.base.err?.status).not.toBe(403); }
       // 표의 모든 줄에서 — 띠 ⟺ 지켜보기(I6)
       expect(!!band(s)).toBe(!!s.watch && !s.base.err);
@@ -214,6 +248,7 @@ describe('osSecurityWatch (a) 상태 × 사건 표', () => {
 });
 
 // ── (b) 무작위 사건열 속성 시험 ─────────────────────────────────────────────────────────────────────────────────
+const realIdT = (id) => id != null && id !== '' && id !== '*' && id !== '?';
 /** 시드 고정 의사난수(mulberry32). */
 function prng(seed) {
   let a = seed >>> 0;
@@ -236,7 +271,7 @@ class World {
     this.ended = new Set(); this.shown = new Map(); this.applied = new Set(); this.reliable = false;
     this.posts = []; this.lastEndEv = 0;   // 가는 POST /run(서버에 닿는 때 · 답하는 때 — 다른 응답 · 시계와 섞인다 · W7-1) · 마지막 끝의 증거 번호(I12)
     this.stats = { events: 0, sends: 0, ends: 0, endBySvc: 0, endByBase: 0, endByRun: 0, replace: 0, retarget: 0, seedSvc: 0, seedBase: 0, watch202: 0, watchBusy: 0, watchBusyNull: 0,
-      starting: 0, unknown: 0, runBand: 0, denied: 0, race: 0, hang: 0, err: 0, autoBase: 0, latePost: 0, endedAlready: 0, freshRead: 0, hintBand: 0 };
+      starting: 0, unknown: 0, runBand: 0, denied: 0, race: 0, hang: 0, err: 0, autoBase: 0, latePost: 0, endedAlready: 0, freshRead: 0, hintBand: 0, noticePending: 0, noticeBound: 0 };
     this.fails = [];
   }
   pick(a) { return a[Math.floor(this.rnd() * a.length)]; }
@@ -433,7 +468,20 @@ class World {
       if (rv.kind === 'run' && t.title !== BUSY_TITLE) this.bad('I11 도는 중 설명이 다름');
     }
     if (next.base.err && !prev.base.err) st.err += 1;
-    if (ev.type === 'run' && next.lastRun?.endedAlready) st.endedAlready += 1;
+    if (ev.type === 'run' && next.notice?.endedAlready) st.endedAlready += 1;
+    // 알림(반증 8회차 — 수명은 상태 기계만): N2 묶인 알림은 그 지켜보기가 살아 있을 때만(409 는 이름도 같을 때) · N3 끝 · 내림 · 바뀜이면 사라짐(N2 와 같은 검사) ·
+    // N1 내 POST 의 202 가 알린 회차를 지켜보는 중이면 그 시작 알림이 있다 · 이미 끝남이라는 알림은 서버에서도 그 회차가 돌지 않는다
+    const nt = next.notice;
+    if (nt && nt.serial != null && (!next.watch || next.watch.serial !== nt.serial || (nt.kind === 'busy' && next.watch.id !== nt.bindId))) this.bad('N2 · N3 묶인 알림인데 그 지켜보기가 없거나 바뀜');
+    if (nt && nt.serial != null && nt.kind === 'run' && realIdT(nt.id) && next.watch.id !== nt.id) this.bad('N2 시작 알림이 다른 회차의 지켜보기에 묶임');
+    if (ev.type === 'post') this.myRun = null;
+    if (ev.type === 'run' && ev.status === 202 && realIdT(ev.data?.runId)) this.myRun = { id: String(ev.data.runId), seq: nt ? nt.seq : null };
+    if (this.myRun && next.watch && next.watch.id === this.myRun.id && !next.base.err && !(nt && nt.seq === this.myRun.seq && nt.serial === next.watch.serial)) this.bad(`N1 내가 시작한 회차 ${this.myRun.id} 를 지켜보는데 시작 알림이 없음`);
+    if (nt && nt.endedAlready && realIdT(nt.id) && this.truth.phase === 'running' && this.truth.id === nt.id) this.bad(`N4 서버는 ${nt.id} 가 도는데 알림이 이미 끝났다고 함`);
+    if (next.watch && next.ended.some((x) => x.id === next.watch.id)) this.bad('I3 지켜보는 회차가 끝낸 회차 기억에 있음(되살림 — W8-3)');
+    if (new Set(next.ended.map((x) => x.id)).size !== next.ended.length) this.bad('I3 끝낸 회차 기억에 같은 id 가 둘');
+    if (nt && nt.serial == null && !nt.endedAlready) st.noticePending += 1;
+    if (nt && nt.serial != null) st.noticeBound += 1;
     if (ev.type === 'run' && !next.watch && next.out.some((o) => o.path === 'base')) st.freshRead += 1;   // 끝 처리 뒤에 닿은 이름 없는 /run 응답 — 새로 읽음
     if (!next.base.err && !next.watch) {
       const bodies = [[next.svc.no, next.svc.body], [next.base.no, next.base.body || next.base.down]].filter(([no, b]) => no > 0 && b).sort((a, b) => b[0] - a[0]);
@@ -475,7 +523,7 @@ class World {
 }
 
 describe('osSecurityWatch (b) 무작위 사건열 속성 시험', () => {
-  it('시드 고정 3000열 × 160단계(/run 응답도 늦게 닿음) — 매 단계 I1 ~ I12 · W7-5 · 조용한 꼬리에서 I8 · I10', () => {
+  it('시드 고정 3000열 × 160단계(/run 응답도 늦게 닿음) — 매 단계 I1 ~ I12 · W7-5 · 알림 N1 ~ N4 · 조용한 꼬리에서 I8 · I10', () => {
     const SEEDS = 3000; const total = {}; let maxTail = 0; const bad = [];
     for (let seed = 1; seed <= SEEDS && bad.length < 3; seed += 1) {
       const w = new World(seed);
@@ -489,7 +537,7 @@ describe('osSecurityWatch (b) 무작위 사건열 속성 시험', () => {
     expect(bad, bad.join('\n')).toEqual([]);
     // 생성기가 공간을 실제로 밟았나(어느 갈래도 0 이 아니게) — 수는 보고용
     for (const k of ['ends', 'endBySvc', 'endByBase', 'endByRun', 'replace', 'retarget', 'seedSvc', 'seedBase', 'watch202', 'watchBusy', 'watchBusyNull', 'starting', 'unknown', 'runBand', 'denied', 'race', 'hang', 'err', 'autoBase',
-      'latePost', 'endedAlready', 'freshRead', 'hintBand']) {
+      'latePost', 'endedAlready', 'freshRead', 'hintBand', 'noticePending', 'noticeBound']) {
       expect(total[k], k).toBeGreaterThan(0);
     }
     expect(maxTail).toBeLessThanOrEqual(TAIL_LIMIT_MS);
