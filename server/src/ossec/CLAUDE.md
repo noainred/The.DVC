@@ -38,11 +38,11 @@
 - `chown -R` 은 `vp_chown_retry`(사라진 파일 하나로 설치가 끝나지 않게 · 남은 것은 find 로 판정 · 확인 불가면 멈춤).
 
 ## 대상에 보내는 것 · 받는 것
-- 실행기: vCenter 끼리 병렬(VC_PARALLEL 4) · 순서 `orderVcenters`(수동 전체는 계정 정지 기록 vCenter 뒤 → 상한 걸린 곳 앞) · 서비스가 안 받은 결과는 회차 기록.
-- **계정 상태 기계**(`acctGate.js` 머리말의 표 · 거부 상한): 계정 문은 세는 문(`acctKeyOf` · FIFO) · 계정 거부면 바로 멈춤(정리도 안 보냄) ·
-  연속 3 → 통한 VM 으로 `ValidateCredentialsInGuest` 확인(세션이 닫혔으면 다시 로그인 · 멈춘 회차 안 함) · 정지 · 확인은 안에 딴 대상 없을 때(`end`) ·
-  통한 적 없는 vCenter 는 3(확인된 키는 5)에서 그곳만 정지 — 그곳에서 통하면 기록 지움 · 수동은 계정 산 정지만 안 식힘(R14) · 사유 `vc-nobasis` · 어디서도 안 통하면 둘 이상 합 4 → 끊음 ·
-  거부 뒤 '통함' 은 계정 기록 안 지움(`rejGen`) · 식힘 30분(디스크도) · 수동 전체는 VM 정지 대상 맨 뒤 · vCenter 안 섞음.
+- 실행기: vCenter 끼리 병렬(VC_PARALLEL 4) · 순서 `orderVcenters`(수동 전체: 정지 기록 vCenter 뒤 → 상한 걸린 곳 앞) · 서비스가 안 받은 결과는 회차 기록.
+- **계정 상태 기계**(`acctGate.js` 머리말 표 · 거부 상한): 계정 문은 세는 문(`acctKeyOf` · FIFO) · 거부면 바로 멈춤(정리도 안 함) ·
+  연속 3 → 통한 VM 으로 `ValidateCredentialsInGuest` 확인(닫힌 세션은 다시 로그인 · 멈춘 회차 안 함) · 정지 · 확인은 안에 딴 대상 없을 때(`end`)·
+  통한 적 없는 vCenter 는 3에서 그곳만 정지(6회차: 문턱 5 되돌림) — 그곳에서 통하면 지움 · 수동도 30분 식힘(R14) · 사유 `vc-nobasis` · 판정 못 함은 `acct-unconfirmed` · 어디서도 안 통하면 합 4(둘 이상) → 끊음 ·
+  거부 뒤 '통함' 은 계정 기록 안 지움(`rejGen`) · 식힘 30분(디스크) · 수동 전체는 VM 정지 대상 맨 뒤 · 안은 섞음.
 - 회차 도중 다시 읽기: 등록부는 vCenter 시작 때(없음 · 끔 · 위임 · 점검중이면 로그인 · 결과 없음 — `vcChanged`) · 게스트 계정 설정은 vCenter 시작 · 거부 · `GSET_REFRESH_MS` 마다(`credsNow`) ·
   못 읽으면 '계정 없음' 을 넣지 않음(`credsUnread`).
 - 시작하지 못함(begin 전): `registry-unreadable` · `creds-unreadable`(데모 제외) · `no-targets`(회차를 만들지 않음 — 범위 알림은 보냄 · 주기는 슬롯마다 한 번 `presenceSlot`).
@@ -54,7 +54,7 @@
   옛 `set -C` 는 FIFO 를 막지 못했다(위조 통과 재현). `MakeDirectoryInGuest` · Windows 줄(`/s /c "…"`)은 실기 미검증.
 - 스크립트(`script.js`)는 고정 — 끼우는 값은 회차 표지 하나 · 읽기 전용 · 파일 본문 · 암호 해시 · 키를 내보내지 않음 · 줄마다 `timeout 20` · 잠금은 남이 먼저 못 만드는 곳에만(root /run · 자기 HOME) ·
   rpm 은 끝났을 때만 · 포트 칸은 '-' 로 늘 · POSIX sh · ASCII · os-release 를 source 하지 않음. /etc/shadow 빈 줄은 계정 아님 ·
-  faillock: `\` 줄 이음 · `#` 뒤 버림 · 두 스택 각각 잠금(`nolock`) · 파일끼리 다르면 느슨한 쪽(deny 없으면 conf 값) · conf 는 수로 읽히는 마지막 줄 · 수 뒤 글 · 다른 `conf=` 면 못 읽음 · rsyslogd · syslog-ng 의 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 리터럴 안에 `[/]` 금지.
+  faillock: `\` 줄 이음 · `#` 뒤 버림 · sshd · login 의 include 사슬에 잠금(`nolock` · `chain_unread`) · 파일끼리 다르면 느슨한 쪽(deny 없으면 conf 값) · conf 는 수인 마지막 줄 · 수 뒤 글 · 다른 `conf=` 는 못 읽음 · rsyslog · syslog-ng 의 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 안에 `[/]` 금지.
   Windows: .bat 이 `.ps1` 을 `-ExecutionPolicy Bypass` 로(그룹 정책이 막으면 '실행 정책' 못 읽음) · PowerShell 도우미 이름은 `Ossec` 접두(별칭이 함수보다 앞선다 — `RV` 가 `rv` 에 가려졌다).
 - 해석(`parse.js`): 머리(`OSSEC1 H nonce=…`) 이후만 · nonce · OS 가 다르면 버림 · 상한(64000자 · 줄 700 · 600줄 · 값 300) · 같은 칸 두 번이면 첫 값 · 줄 머리 BOM 제거.
 - 판정(`judge.js`): 못 읽음은 0 점이 아니다(정수 `/^-?\d{1,15}$/` · 해석 못 하는 값은 못 읽음 · 음수가 못 읽음인 것은 잠금 횟수(L-AC-03 · W-AC-03)뿐 — 다른 항목은 제 규칙대로(통과는 없음) · 판정 / 해당 < 2/3 또는 판정 0건이면 판정 부족 ·

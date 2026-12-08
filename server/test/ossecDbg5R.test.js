@@ -1,8 +1,8 @@
 /**
  * v3.78 OS 보안 점검 — 디버깅 5회차 R 묶음(반증 4회차: 중간 R4-A · 낮음 R4-B · R4-C · R4-L3 · R4-L5~L8) 회귀.
  *
- *  R4-A '근거 없음' vCenter 정지 — 확인으로 살아 있음이 증명된 키는 문턱 5(어디서도 안 통하면 3) · 정지 사유 · 회차 노트를 사실대로 ·
- *       수동은 그 정지에 식히지 않음(수동 한 번으로 풀림 — N13 회복 경로를 기본 크기에서 고정).
+ *  R4-A '근거 없음' vCenter 정지 — 문턱 3(6회차: 5회차의 문턱 5 · 의심 vCenter 문 1 · 수동 식힘 면제를 되돌림 — 반증 R5-A · R5-B) · 사유 · 회차 노트를
+ *       사실대로(30분 뒤 지금 점검) · 회복 경로(30분 뒤 수동 한 번 — N13)를 기본 크기에서 고정 · R5-A 장면(계정 문이 1에 굳지 않음) · R5-B 장면(거부 수 3 · 이은 수동 0).
  *  R4-B 그 vCenter 에서 통하면 세대와 무관하게 그 vCenter 의 근거 없음 기록을 지움.
  *  R4-C 확인할 세션이 닫혔으면 다시 로그인해 확인(vCenter 인증 정지면 로그인하지 않음 · 다시 로그인한 세션은 로그아웃).
  *  R4-L3 멈춘 회차는 확인 호출을 보내지 않음 · R4-L6 올리기 단계의 넓은 'authentication' 글은 계정 거부가 아님 ·
@@ -50,10 +50,18 @@ const lastNote = async () => { const runs = (await q('runs', {})).runs || []; re
  * 세션을 흉내 내는 vCenter 클라이언트 — 진짜 VimSoapClient 의 계약(로그아웃은 맡은 뒷일을 기다림 · 로그아웃 뒤 호출은 실패)만.
  * 진짜 클라이언트의 뒷일 기다리기는 ossecDbg4R R3-A 시험이 HTTP 흉내 서버로 고정한다.
  */
-const vcStat = { logins: {}, logouts: {} };
+const vcStat = { logins: {}, logouts: {}, tries: {}, fail: new Map() };
+const resetVc = () => { vcStat.logins = {}; vcStat.logouts = {}; vcStat.tries = {}; vcStat.fail.clear(); };
 class FakeVc {
   constructor(vc) { this.vc = vc; this.held = new Set(); this.alive = false; }
-  async login() { if (this.vc.loginMs) await sleep(this.vc.loginMs); this.alive = true; vcStat.logins[this.vc.id] = (vcStat.logins[this.vc.id] || 0) + 1; }
+  async login() {
+    if (this.vc.loginMs) await sleep(this.vc.loginMs);
+    vcStat.tries[this.vc.id] = (vcStat.tries[this.vc.id] || 0) + 1;
+    const f = vcStat.fail.get(this.vc.id);
+    if (f === 'auth') throw Object.assign(new Error('Cannot complete login due to an incorrect user name or password.'), { authFailed: true });
+    if (f === '503') throw new Error('HTTP 503 Service Unavailable');
+    this.alive = true; vcStat.logins[this.vc.id] = (vcStat.logins[this.vc.id] || 0) + 1;
+  }
   holdLogout(p) { const h = Promise.resolve(p).then(() => {}, () => {}); this.held.add(h); h.then(() => this.held.delete(h)); return p; }
   async logout() { await Promise.allSettled([...this.held]); if (this.alive) vcStat.logouts[this.vc.id] = (vcStat.logouts[this.vc.id] || 0) + 1; this.alive = false; }
 }
@@ -64,7 +72,7 @@ class FakeVc {
 function harness({ tag, vcs, bad = new Set(), same = true, okMs = 10, badMs = 2, validateMs = 0, onCall = null }) {
   const VCS = vcs.map(([id, n, o]) => ({ id: `${tag}${id}`, host: 'x', n, ...(o || {}) }));
   const vms = []; for (const v of VCS) for (let i = 0; i < v.n; i++) vms.push(vmOf(v.id, `${v.id}-${String(i).padStart(3, '0')}`));
-  const st = { rejBy: {}, okBy: {}, calls: 0, checks: 0, checkDead: 0, rej: 0 };
+  const st = { rejBy: {}, okBy: {}, calls: 0, checks: 0, checkDead: 0, rej: 0, active: 0, peakAfter: 0, marked: false };
   const vcOfName = (nm) => nm.slice(0, nm.lastIndexOf('-'));
   const nameOf = (m) => String(m).split(':').pop();
   const deps = {
@@ -81,8 +89,11 @@ function harness({ tag, vcs, bad = new Set(), same = true, okMs = 10, badMs = 2,
     async runGuestScript(c, m, cr, text) {
       const nm = nameOf(m); const vc = vcOfName(nm); st.calls += 1;
       if (onCall) await onCall(nm, st);
-      if (bad.has(nm)) { await sleep(badMs); st.rej += 1; st.rejBy[vc] = (st.rejBy[vc] || 0) + 1; throw authE(); }
-      await sleep(okMs);
+      st.active += 1; if (st.marked) st.peakAfter = Math.max(st.peakAfter, st.active);
+      try {
+        if (bad.has(nm)) { await sleep(badMs); st.rej += 1; st.rejBy[vc] = (st.rejBy[vc] || 0) + 1; throw authE(); }
+        await sleep(okMs);
+      } finally { st.active -= 1; }
       st.okBy[vc] = (st.okBy[vc] || 0) + 1;
       return { ok: true, ended: true, exitCode: 0, stdout: okOut(nonceOf(text)), stderr: '' };
     },
@@ -90,68 +101,103 @@ function harness({ tag, vcs, bad = new Set(), same = true, okMs = 10, badMs = 2,
   const creds = (vcId) => deps.loadGpuGuestSettings().vcenters[vcId];
   const recOf = (vcId) => gpuAuthGuard.peekAuthStop(guestAccountStopDev(vcId, creds(vcId)));
   const goodIn = (vcId) => vms.filter((v) => v.vcenterId === vcId && !bad.has(v.name)).length;
-  const reset = () => { st.rejBy = {}; st.okBy = {}; st.calls = 0; st.checks = 0; st.checkDead = 0; st.rej = 0; };
+  const reset = () => { st.rejBy = {}; st.okBy = {}; st.calls = 0; st.checks = 0; st.checkDead = 0; st.rej = 0; st.peakAfter = 0; st.marked = false; };
   return { VCS, vms, st, deps, recOf, goodIn, reset, id: (k) => `${tag}${k}` };
 }
 const names = (vcId, idx) => idx.map((i) => `${vcId}-${String(i).padStart(3, '0')}`);
 
-/* ═════════ R4-A 문턱 5 — 상태 기계 위의 빈도(씨앗 고정 · 빠름) ═════════ */
-test('R4-A 빈도 — 같은 계정(다른 vCenter 에서 통함 · 확인 통함)이면 첫 시도들이 모두 거부여서 멈추는 비율이 p⁵ 근처 · 어디서도 안 통하면 p³ 그대로(씨앗 고정 · 4,000번)', () => {
-  const lcg = (seed) => { let s = seed % 2147483647 || 1; return () => { s = (s * 48271) % 2147483647; return s / 2147483647; }; };
-  const trial = (rnd, p, shared) => {
-    const b = ACCT.createAcctBook({ concurrency: 4 });
-    const g = b.of('k');
-    if (shared) { const s0 = b.begin(g, 'A', {}); b.succeed(g, 'A', s0, { vcId: 'A', moref: 'a', creds: {} }); b.end(g, 'A'); }
-    for (let i = 0; i < 30; i++) {
-      if (b.blocked(g, 'B')) return true;
-      const gen = b.begin(g, 'B', {});
-      let act;
-      if (rnd() < p) act = b.reject(g, 'B', 'x');
-      else { b.succeed(g, 'B', gen, { vcId: 'B', moref: `b${i}`, creds: {} }); act = { confirm: false, vcStop: [] }; }
-      const e = b.end(g, 'B');
-      for (const a of [act, e]) if (a.confirm) b.confirmed(g, 'ok');   // 확인은 A 의 통했던 VM — 통함
-      if (b.blocked(g, 'B')) return true;
-    }
-    return false;
-  };
-  const rate = (p, shared, n = 4000) => { const rnd = lcg(7 + Math.round(p * 100) + (shared ? 1 : 0)); let k = 0; for (let i = 0; i < n; i++) if (trial(rnd, p, shared)) k += 1; return k / n; };
-  const r20s = rate(0.2, true); const r20d = rate(0.2, false); const r50s = rate(0.5, true); const r50d = rate(0.5, false);
-  // 계산값: 같은 계정 p⁵(0.032% · 3.1%) · 어디서도 안 통함 p³(0.8% · 12.5%)
-  assert.ok(r20d > 0.004 && r20d < 0.013, `20% · 어디서도 안 통함 ${r20d}`);
-  assert.ok(r20s < 0.002, `20% · 같은 계정 ${r20s}`);
-  assert.ok(r50d > 0.10 && r50d < 0.15, `50% · 어디서도 안 통함 ${r50d}`);
-  assert.ok(r50s > 0.015 && r50s < 0.05, `50% · 같은 계정 ${r50s}(계산 3.1%)`);
+/* ═════════ 6회차 — 문턱 3 · 잠금 상한 · R5-A · R5-B ═════════ */
+test('6회차 되돌림 — 상태 기계: 어딘가 통한 키도 그 vCenter 연속 3에서 그 vCenter 만 멈춤(문턱 5 없음) · 멈춘 뒤 문은 다음 통함에서 다시 넓어짐(의심 vCenter 로 굳지 않음)', () => {
+  const b = ACCT.createAcctBook({ concurrency: 4 });
+  const g = b.of('r6');
+  const s0 = b.begin(g, 'A', {}); b.succeed(g, 'A', s0, { vcId: 'A', moref: 'a', creds: {} }); b.end(g, 'A');
+  let last = null;
+  for (let i = 0; i < 3; i++) { b.begin(g, 'B', {}); last = b.reject(g, 'B', 'x'); if (i < 2) b.end(g, 'B'); }
+  assert.deepEqual(last.vcStop, ['B'], '셋째 거부에서 B 만 멈춤');
+  assert.equal(last.confirm, true, '계정 연속 3 — 확인도');
+  b.confirmed(g, 'ok'); b.end(g, 'B');
+  assert.equal(b.blocked(g, 'B'), 'vc-stopped'); assert.equal(b.blocked(g, 'A'), null);
+  // 확인이 통하면 문은 곧바로 동시 수로(5회차의 '의심 vCenter 동안 1' 이 없음)
+  return Promise.all([0, 1, 2, 3].map(() => b.acquire(g))).then((rel) => { assert.equal(g.active, 4, `문 ${g.active}`); rel.forEach((r) => r()); });
 });
 
-/* ═════════ R4-A 실행기 — 문턱 · 사유 · 노트 · 회복(N13) ═════════ */
-test('R4-A 같은 계정 — 다른 vCenter 에서 통한 뒤 B 의 첫 세 대가 거부여도(넷째 정상) B 는 멈추지 않고 정상 전부 · 첫 다섯이 거부면 다섯째에 멈춤(거부 5 · 사유 · 노트)', { timeout: 60_000 }, async () => {
+test('R5-A 장면 — 같은 계정 · 큰 vCenter 셋(정상) + 거부 VM 3대뿐인 작은 vCenter → 작은 vCenter 가 멈춘 뒤에도 동시 수가 1에 굳지 않음 · 정상 전부', { timeout: 60_000 }, async () => {
+  await setCfg({ conc: 4, enabled: true });
+  gpuAuthGuard._resetForTest();
+  const tag = 'r5a-';
+  const h = harness({ tag, vcs: [['S', 3], ['B1', 40, { loginMs: 30 }], ['B2', 40, { loginMs: 30 }], ['B3', 40, { loginMs: 30 }]], bad: new Set(names(`${tag}S`, [0, 1, 2])), okMs: 15 });
+  h.deps.runGuestScript = ((orig) => async (c, m, ...a) => { if (h.st.rej >= 3) h.st.marked = true; return orig(c, m, ...a); })(h.deps.runGuestScript);
+  RUN._setRunnerDepsForTest(h.deps);
+  await runOnce({ trigger: 'schedule' });
+  assert.equal(h.st.rejBy[h.id('S')], 3);
+  for (const k of ['B1', 'B2', 'B3']) assert.equal(h.st.okBy[h.id(k)], 40);
+  assert.ok(h.st.peakAfter >= 3, `작은 vCenter 가 멈춘 뒤 동시 수 최대 ${h.st.peakAfter}(굳으면 1)`);
+  await setCfg({ conc: 4, enabled: false });
+});
+
+test('R5-B 장면 — 같은 계정을 vCenter 하나가 통째로 거부: 주기 3 · 바로 이은 수동 세 번 0 · 0 · 0(30분 식힘 · 노트에 몇 분 뒤) · 40분 뒤 수동 3', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 1, enabled: true });
-  for (const k of [3, 5]) {
+  gpuAuthGuard._resetForTest();
+  const tag = 'r5b-';
+  const h = harness({ tag, vcs: [['A', 6], ['B', 8, { loginMs: 100 }]], bad: new Set(names(`${tag}B`, [...Array(8).keys()])) });
+  RUN._setRunnerDepsForTest(h.deps);
+  const B = h.id('B');
+  const base = Date.now();
+  await runOnce({ trigger: 'schedule', now: () => base });
+  assert.equal(h.st.rejBy[B], 3, `주기 ${h.st.rejBy[B]}`);
+  const rec = h.recOf(B);
+  assert.ok(ACCT.isVcOnlyStop(rec)); assert.match(rec.reason, /3회/);
+  assert.match(await lastNote(), /vCenter 1곳.*점검을 멈춤 — 계정이 맞으면 30분 뒤/);
+  // R5-L2: 근거 없음 정지는 수동도 30분 식힌다 — 사유 글이 '지금 점검 한 번으로' 를 바로 약속하지 않는다
+  for (const code of ['vc-nobasis', 'acct-unconfirmed']) { assert.match(FAILURE_TEXT[code], /멈춘 지 30분 뒤/); assert.doesNotMatch(FAILURE_TEXT[code], /계정을 고친 뒤/); }
+  for (const [i, restart] of [[1, false], [2, true], [3, false]]) {
+    if (restart) RUN._setRunnerDepsForTest(h.deps);   // 재시작 흉내 — 디스크 기록만으로
+    h.reset(); await runOnce({ now: () => base + i * T });
+    assert.equal(h.st.rejBy[B] || 0, 0, `${i}분 뒤 수동 — B 거부 0`);
+    assert.equal(h.st.okBy[h.id('A')], 6, 'A 는 돈다');
+    assert.match(await lastNote(), /멈춘 지 30분이 안 된 vCenter 의 대상 8개를 건너뜀 — 약 \d+분 뒤부터 다시 시도/);
+  }
+  h.reset(); await runOnce({ now: () => base + 40 * T });
+  assert.equal(h.st.rejBy[B], 3, '40분 뒤 수동 — 다시 3');
+  await setCfg({ conc: 4, enabled: false });
+});
+
+test('R5-B 장면(규모) — 같은 계정 · vCenter 8곳 중 3곳이 통째로 거부: 곳마다 거부 ≤ max(3, 동시 수) · 이은 수동 0', { timeout: 60_000 }, async () => {
+  for (const conc of [1, 4]) {
+    await setCfg({ conc, enabled: true });
     gpuAuthGuard._resetForTest();
-    const tag = `r4a${k}-`;
-    const h = harness({ tag, vcs: [['A', 6], ['B', 12, { loginMs: 150 }]], bad: new Set(names(`${tag}B`, [...Array(k).keys()])) });
+    const tag = `r5bs${conc}-`;
+    const vcs = ['G1', 'G2', 'G3', 'G4', 'G5'].map((k) => [k, 6]).concat(['X1', 'X2', 'X3'].map((k) => [k, 6, { loginMs: 60 }]));
+    const bad = new Set(['X1', 'X2', 'X3'].flatMap((k) => names(`${tag}${k}`, [0, 1, 2, 3, 4, 5])));
+    const h = harness({ tag, vcs, bad });
     RUN._setRunnerDepsForTest(h.deps);
-    await runOnce({ trigger: 'schedule' });
-    const B = h.id('B');
-    if (k === 3) {
-      assert.equal(h.st.okBy[B], h.goodIn(B), `첫 셋 거부: B 정상 ${h.goodIn(B)} 중 ${h.st.okBy[B]}`);
-      assert.equal(h.recOf(B), null, '기록 없음');
-      assert.ok(h.st.checks >= 1, '셋째 거부에서 확인 먼저');
-    } else {
-      assert.equal(h.st.rejBy[B], 5, `첫 다섯 거부: B 거부 ${h.st.rejBy[B]}`);
-      assert.equal(h.st.okBy[B] || 0, 0);
-      const rec = h.recOf(B);
-      assert.ok(ACCT.isVcOnlyStop(rec), `근거 없음 기록 ${rec?.reason}`);
-      assert.match(rec.reason, /5회/);
-      const rows = (await q('targets', { q: B, limit: 500 })).rows;
-      assert.equal(rows.filter((r) => r.reason === FAILURE_TEXT['vc-nobasis']).length, 7, '남은 대상의 사유는 사실대로(계정이 틀렸다고 단정하지 않음)');
-      assert.match(await lastNote(), /vCenter 1곳.*점검을 멈춤/);
-    }
+    const base = Date.now();
+    await runOnce({ trigger: 'schedule', now: () => base });
+    for (const k of ['X1', 'X2', 'X3']) assert.ok((h.st.rejBy[h.id(k)] || 0) <= Math.max(3, conc), `동시 ${conc} · ${k} 거부 ${h.st.rejBy[h.id(k)]}`);
+    for (const k of ['G1', 'G2', 'G3', 'G4', 'G5']) assert.equal(h.st.okBy[h.id(k)], 6);
+    h.reset(); await runOnce({ now: () => base + 2 * T });
+    assert.equal(h.st.rej, 0, `동시 ${conc}: 이은 수동 거부 0`);
   }
   await setCfg({ conc: 4, enabled: false });
 });
 
-test('R4-A 어디서도 안 통하면 문턱 3 그대로(vCenter 마다 다른 계정) · 다음 주기는 사유 vc-nobasis 로 건너뜀 · 30분 안 수동은 식힘(R14 — 계정이 어디서도 안 통함) · 30분 뒤 수동 한 번이 풀고 · 그 뒤 주기 전부(N13 회복 경로)', { timeout: 60_000 }, async () => {
+test('잠금 상한 표(4회차 그대로) — 전부 틀린 같은 계정: vCenter 1 → 3 · 여럿 → 4 · 수동 열 번 잇달아 첫 회차 뒤 0', { timeout: 60_000 }, async () => {
+  await setCfg({ conc: 4, enabled: true });
+  for (const n of [1, 4]) {
+    gpuAuthGuard._resetForTest();
+    const tag = `r6all${n}-`;
+    const vcs = Array.from({ length: n }, (_, i) => [`V${i}`, 5]);
+    const h = harness({ tag, vcs, bad: new Set(vcs.flatMap(([k]) => names(`${tag}${k}`, [0, 1, 2, 3, 4]))) });
+    RUN._setRunnerDepsForTest(h.deps);
+    const base = Date.now();
+    const per = [];
+    for (let i = 0; i < 10; i++) { h.reset(); await runOnce({ now: () => base + i * T }); per.push(h.st.rej); }
+    assert.deepEqual(per, [n === 1 ? 3 : 4, 0, 0, 0, 0, 0, 0, 0, 0, 0], `vCenter ${n}: ${per.join(',')}`);
+  }
+  await setCfg({ conc: 4, enabled: false });
+});
+
+test('R4-A 문턱 3(vCenter 마다 다른 계정) · 다음 주기는 사유 vc-nobasis 로 건너뜀 · 30분 안 수동은 식힘(R14) · 노트에 몇 분 뒤(R5-L2) · 30분 뒤 수동 한 번이 풀고 · 그 뒤 주기 전부(N13 회복 경로)', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 1, enabled: true });
   gpuAuthGuard._resetForTest();
   const tag = 'r4rec-';
@@ -163,7 +209,6 @@ test('R4-A 어디서도 안 통하면 문턱 3 그대로(vCenter 마다 다른 �
   assert.equal(h.st.rejBy[B], 3, '어디서도 안 통함 — 3에서 멈춤');
   assert.equal(h.st.checks, 0);
   assert.ok(ACCT.isVcOnlyStop(h.recOf(B)));
-  assert.doesNotMatch(h.recOf(B).reason, new RegExp(ACCT.VC_ALIVE_MARK));
   // 다음 주기 — B 를 건너뛰고 사유는 vc-nobasis(그 vCenter 의 VM 정지 셋은 auth-stopped — 그 VM 이 거부한 것은 사실)
   h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 31 * T });
   assert.equal(h.st.okBy[B] || 0, 0); assert.equal(h.st.okBy[h.id('A')], 5);
@@ -174,6 +219,7 @@ test('R4-A 어디서도 안 통하면 문턱 3 그대로(vCenter 마다 다른 �
   RUN._setRunnerDepsForTest(h.deps);   // 재시작 흉내(메모리 비움) — 디스크 기록으로 이어진다
   h.reset(); await runOnce({ now: () => base + 1 * T });
   assert.equal((h.st.okBy[B] || 0) + (h.st.rejBy[B] || 0), 0, '30분 안 수동 — B 시도 0(A 는 다른 계정이라 돈다)');
+  assert.match(await lastNote(), /멈춘 지 30분이 안 된 vCenter 의 대상 10개를 건너뜀 — 약 \d+분 뒤부터 다시 시도/, 'R5-L2: 말없이 건너뛰지 않음');
   assert.equal(h.st.okBy[h.id('A')], 5);
   // 32분 뒤 수동 — VM 정지 셋은 맨 뒤 · 정상 VM 이 먼저 통해 근거 없음 기록이 지워진다(R4-B)
   h.reset(); await runOnce({ now: () => base + 32 * T });
@@ -182,28 +228,6 @@ test('R4-A 어디서도 안 통하면 문턱 3 그대로(vCenter 마다 다른 �
   h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 62 * T });
   assert.equal(h.st.okBy[B], 7, '그 뒤 주기 B 정상 전부');
   assert.equal(h.st.rejBy[B] || 0, 0, '거부 VM 셋은 VM 정지로 건너뜀');
-  await setCfg({ conc: 4, enabled: false });
-});
-
-test('R4-A 3항 같은 계정(다른 vCenter 에서 통함 — 계정은 살아 있음)의 근거 없음 정지는 수동이 식히지 않는다 — 멈춘 직후(1분 뒤 · 재시작 뒤) 수동 한 번이 풀고 다음 주기 전부', { timeout: 60_000 }, async () => {
-  await setCfg({ conc: 1, enabled: true });
-  for (const restart of [false, true]) {
-    gpuAuthGuard._resetForTest();
-    const tag = `r4alive${restart ? 'r' : 'm'}-`;
-    const h = harness({ tag, vcs: [['A', 6], ['B', 12, { loginMs: 150 }]], bad: new Set(names(`${tag}B`, [0, 1, 2, 3, 4])) });
-    RUN._setRunnerDepsForTest(h.deps);
-    const B = h.id('B');
-    const base = Date.now();
-    await runOnce({ trigger: 'schedule', now: () => base });
-    assert.equal(h.st.rejBy[B], 5);
-    assert.match(h.recOf(B)?.reason || '', new RegExp(ACCT.VC_ALIVE_MARK));
-    if (restart) RUN._setRunnerDepsForTest(h.deps);   // 재시작 흉내(메모리 비움 — 디스크 기록만) · 아니면 이 프로세스의 vCenter 식힘 기억이 남은 채로
-    h.reset(); await runOnce({ now: () => base + 1 * T });
-    assert.equal(h.st.okBy[B], 7, `${restart ? '재시작 뒤' : '같은 프로세스'} 멈춘 직후 수동 — B 정상 7대(${JSON.stringify(h.st.okBy)})`);
-    assert.equal(h.recOf(B), null);
-    h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 40 * T });
-    assert.equal(h.st.okBy[B], 7);
-  }
   await setCfg({ conc: 4, enabled: false });
 });
 
@@ -232,7 +256,7 @@ test('R4-B 같은 계정 — 멈춘 vCenter 의 정상 VM 1대가 통하는 사�
   await setCfg({ conc: 4, enabled: false });
 });
 
-test('R4-A 차례가 섞인 같은 계정(동시 1 — A 의 통함이 사이사이) — B 의 연속 수는 3인데 계정 연속 수는 1이어도 확인을 먼저 보내 문턱 5로 · B 정상 전부', { timeout: 60_000 }, async () => {
+test('R4-A 차례가 섞인 같은 계정(동시 1 — A 의 통함이 사이사이) — 계정 연속 수는 1이어도 B 연속 3에서 B 만 멈춤(거부 3) · A 는 전부 · 확인 없음(계정은 통하는 중)', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 1, enabled: true });
   gpuAuthGuard._resetForTest();
   const tag = 'r4ai-';
@@ -241,9 +265,9 @@ test('R4-A 차례가 섞인 같은 계정(동시 1 — A 의 통함이 사이사
   await runOnce({ trigger: 'schedule' });
   const B = h.id('B');
   assert.equal(h.st.rejBy[B], 3);
-  assert.ok(h.st.checks >= 1, `확인 ${h.st.checks}`);
-  assert.equal(h.st.okBy[B], 7, `B 정상 7대(${JSON.stringify(h.st.okBy)})`);
-  assert.equal(h.recOf(B), null);
+  assert.equal(h.st.okBy[B] || 0, 0, 'B 멈춤(문턱 3)');
+  assert.equal(h.st.okBy[h.id('A')], 12);
+  assert.ok(ACCT.isVcOnlyStop(h.recOf(B)));
   await setCfg({ conc: 4, enabled: false });
 });
 
@@ -277,63 +301,102 @@ test('R4-L6 확인 단계 — vCenter 쪽 거부(InvalidLogin · authFailed 만 
 });
 
 /* ═════════ R4-C 세션이 닫힌 뒤의 확인 — 다시 로그인 ═════════ */
-test('R4-C 같은 계정 — 앞 vCenter 들이 끝나 세션이 닫힌 뒤 새 vCenter 의 첫 셋이 거부 → 다시 로그인해 확인 · 회차가 끊기지 않고 정상 전부 · 다시 로그인한 세션은 로그아웃', { timeout: 60_000 }, async () => {
+/**
+ * R4-C 틀 — A1~A4(정상 2대씩)가 먼저 끝나 세션이 닫힌 뒤 E 가 시작(첫 셋 거부 → E 는 문턱 3 으로 멈추고 계정 연속 3 → 확인) · F(정상 · 로그인이 늦음)는
+ * 확인 결과에 달림: 통하면 F 전부 · 판정 못 하면 그 회차가 끊겨 F 는 breaker. at — E 의 첫 대상에서 A1~A4 에 할 일(정지 · 위임 · 로그인 실패).
+ */
+function relogHarness(tag, at = null) {
+  const h = harness({ tag, vcs: [['A1', 2], ['A2', 2], ['A3', 2], ['A4', 2], ['E', 6], ['F', 5, { loginMs: 250 }]], bad: new Set(names(`${tag}E`, [0, 1, 2])) });
+  const reg = h.deps.loadVcenterConfig;
+  let flip = null;
+  h.deps.loadVcenterConfig = () => (flip ? { vcenters: reg().vcenters.map((v) => (v.id.startsWith(`${tag}A`) ? { ...v, ...flip } : v)) } : reg());
+  h.deps.runGuestScript = ((orig) => async (c, m, ...a) => { if (at && String(m).includes(`${tag}E-000`)) { const r = at(h); if (r) flip = r; } return orig(c, m, ...a); })(h.deps.runGuestScript);
+  return h;
+}
+const aIds = (h) => h.VCS.slice(0, 4).map((v) => v.id);
+const extraLogins = (h) => aIds(h).reduce((n, id) => n + Math.max(0, (vcStat.tries[id] || 0) - 1), 0);
+
+test('R4-C — 앞 vCenter 들의 세션이 닫힌 뒤 계정 연속 3 → 다시 로그인해 확인 · 회차가 끊기지 않음(F 전부) · 다시 로그인한 세션은 로그아웃 · 다시 로그인 ≤ 상한', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 1, enabled: true });
-  gpuAuthGuard._resetForTest();
-  const tag = 'r4c-';
-  vcStat.logins = {}; vcStat.logouts = {};
-  // A1~A4 가 먼저 끝나고(VC_PARALLEL 4) 다섯째 E 가 시작 — 첫 셋 거부
-  const h = harness({ tag, vcs: [['A1', 2], ['A2', 2], ['A3', 2], ['A4', 2], ['E', 8]], bad: new Set(names(`${tag}E`, [0, 1, 2])) });
+  gpuAuthGuard._resetForTest(); resetVc();
+  const h = relogHarness('r4c-');
   RUN._setRunnerDepsForTest(h.deps);
   await runOnce({ trigger: 'schedule' });
-  const E = h.id('E');
-  assert.equal(h.st.okBy[E], 5, `E 정상 5대 전부(${JSON.stringify(h.st.okBy)})`);
-  for (const k of ['A1', 'A2', 'A3', 'A4']) assert.equal(h.st.okBy[h.id(k)], 2);
+  assert.equal(h.st.rejBy[h.id('E')], 3, 'E 는 문턱 3에서 멈춤');
+  assert.equal(h.st.okBy[h.id('F')], 5, `F 정상 5대 — 회차가 끊기지 않음(${JSON.stringify(h.st.okBy)})`);
   assert.ok(h.st.checks >= 1 && h.st.checkDead === 0, `확인 ${h.st.checks} · 닫힌 세션으로 간 확인 ${h.st.checkDead}`);
-  const relogged = Object.entries(vcStat.logins).filter(([, n]) => n >= 2).map(([id]) => id);
-  assert.ok(relogged.length >= 1 && relogged.length <= RUN.CONFIRM_RELOGIN_MAX, `다시 로그인한 vCenter ${relogged.join(',')}`);
+  const n = extraLogins(h);
+  assert.ok(n >= 1 && n <= RUN.CONFIRM_RELOGIN_MAX, `다시 로그인 ${n}`);
   for (const id of Object.keys(vcStat.logins)) assert.equal(vcStat.logouts[id], vcStat.logins[id], `${id} 로그인 ${vcStat.logins[id]} · 로그아웃 ${vcStat.logouts[id]}`);
-  assert.match(await lastNote(), /^((?!회차를 끊음).)*$/, '회차를 끊지 않았다');
+  assert.doesNotMatch(await lastNote(), /회차를 끊음/);
   await setCfg({ conc: 4, enabled: false });
 });
 
-test('R4-C — 후보 vCenter 가 vCenter 인증 정지 중이면 다시 로그인하지 않는다(판정 못 함 → 그 회차만 끊음 · 지금처럼)', { timeout: 60_000 }, async () => {
+test('R4-C 다시 로그인의 규칙(R5-L4) — vCenter 인증 정지 · 위임/끔/점검중이면 로그인하지 않음 · 로그인 거부는 vCenter 인증 정지로 남김(일시 오류는 안 남김) · 실패가 이어져도 확인 한 번에 상한까지만 → 판정 못 함 · 그 회차만 끊음', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 1, enabled: true });
-  gpuAuthGuard._resetForTest();
-  const tag = 'r4cs-';
-  vcStat.logins = {}; vcStat.logouts = {};
-  const h = harness({ tag, vcs: [['A1', 2], ['A2', 2], ['A3', 2], ['A4', 2], ['E', 8]], bad: new Set(names(`${tag}E`, [0, 1, 2])) });
-  // A1~A4 가 끝난 뒤(E 의 첫 대상에서) 네 vCenter 를 vCenter 인증 정지로 — 다시 로그인 금지
-  h.deps.runGuestScript = ((orig) => async (c, m, ...a) => {
-    if (String(m).includes(`${tag}E-000`)) for (const v of h.VCS.slice(0, 4)) vcAuthGuard.markAuthStopped(v.id, v, '시험 — vCenter 인증 실패');
-    return orig(c, m, ...a);
-  })(h.deps.runGuestScript);
+  const cases = [
+    ['vCenter 인증 정지', (h) => { for (const v of h.VCS.slice(0, 4)) vcAuthGuard.markAuthStopped(v.id, v, '시험 — vCenter 인증 실패'); return null; }, 0],
+    ['점검중', () => ({ maintenance: true }), 0],
+    ['끔', () => ({ enabled: false }), 0],
+    ['위임', () => ({ collectMode: 'site' }), 0],
+    ['로그인 거부', (h) => { for (const id of aIds(h)) vcStat.fail.set(id, 'auth'); return null; }, RUN.CONFIRM_RELOGIN_MAX],
+    ['일시 오류(503)', (h) => { for (const id of aIds(h)) vcStat.fail.set(id, '503'); return null; }, RUN.CONFIRM_RELOGIN_MAX],
+  ];
+  for (const [name, at, maxExtra] of cases) {
+    gpuAuthGuard._resetForTest(); resetVc();
+    const tag = `r4cr${cases.findIndex((c) => c[0] === name)}-`;
+    const h = relogHarness(tag, at);
+    RUN._setRunnerDepsForTest(h.deps);
+    try {
+      await runOnce({ trigger: 'schedule' });
+      const n = extraLogins(h);
+      if (maxExtra === 0) assert.equal(n, 0, `${name}: 다시 로그인 시도 0`);
+      else assert.ok(n >= 1 && n <= maxExtra, `${name}: 다시 로그인 시도 ${n} ≤ ${maxExtra}`);
+      assert.equal(h.st.checks, 0, `${name}: 확인 호출 0`);
+      assert.equal(h.st.okBy[h.id('F')] || 0, 0, `${name}: 판정 못 함 — 그 회차만 끊김(F breaker)`);
+      assert.match(await lastNote(), /확인하지 못함 1/);
+      const stopped = aIds(h).filter((id) => vcAuthGuard.peekAuthStop(h.VCS.find((v) => v.id === id)));
+      if (name === '로그인 거부') assert.ok(stopped.length >= 1, '로그인 거부는 vCenter 인증 정지로 남김');
+      if (name === '일시 오류(503)') assert.equal(stopped.length, 0, '일시 오류는 남기지 않음');
+    } finally { for (const v of h.VCS) vcAuthGuard.clearAuthStop?.(v.id); }
+  }
+  await setCfg({ conc: 4, enabled: false });
+});
+
+test('R5-L3 — 판정 못 함(일시 오류)으로 남은 기록의 이은 주기 사유는 \'확인하지 못함\'(계정을 고친 뒤가 아님) · 계정 단위 꼴이라 계정 식힘 30분', { timeout: 60_000 }, async () => {
+  await setCfg({ conc: 1, enabled: true });
+  gpuAuthGuard._resetForTest(); resetVc();
+  const tag = 'r5l3-';
+  const h = relogHarness(tag, (hh) => { for (const id of aIds(hh)) vcStat.fail.set(id, '503'); return null; });
   RUN._setRunnerDepsForTest(h.deps);
-  try {
-    await runOnce({ trigger: 'schedule' });
-    for (const k of ['A1', 'A2', 'A3', 'A4']) assert.equal(vcStat.logins[h.id(k)], 1, `${k}: 다시 로그인하지 않음`);
-    assert.equal(h.st.checks, 0, '확인 호출 0');
-    assert.match(await lastNote(), /확인하지 못함 1/);
-  } finally { for (const v of h.VCS) vcAuthGuard.clearAuthStop?.(v.id); }
+  const base = Date.now();
+  await runOnce({ trigger: 'schedule', now: () => base });
+  const E = h.id('E');
+  assert.ok(ACCT.isUnconfirmedStop(h.recOf(E)), `E 기록 ${h.recOf(E)?.reason}`);
+  assert.equal(ACCT.isVcOnlyStop(h.recOf(E)), false);
+  resetVc();
+  h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 31 * T });
+  const rows = (await q('targets', { q: E, limit: 500 })).rows;
+  assert.equal(rows.filter((r) => r.reason === FAILURE_TEXT['acct-unconfirmed']).length, 3, JSON.stringify(rows.map((r) => r.reason)).slice(0, 300));
+  assert.equal(h.st.okBy[h.id('F')], 5, '이은 주기 — F 는 돈다');
   await setCfg({ conc: 4, enabled: false });
 });
 
 /* ═════════ R4-L7 N1 · N3 — 확인과 로그아웃의 순서 ═════════ */
-test('N1 — 확인(B 의 일꾼)이 A 의 세션으로 가는 사이 A 가 끝나 로그아웃해도 확인은 로그아웃 전에 간다(세션에 맡김 — holdLogout) · A 에 다시 로그인하지 않음', { timeout: 60_000 }, async () => {
+test('N1 — 확인(B 의 일꾼)이 A 의 세션으로 가는 사이 A 가 끝나 로그아웃해도 확인은 로그아웃 전에 간다(세션에 맡김 — holdLogout) · A 에 다시 로그인하지 않음 · 회차가 끊기지 않음', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 1, enabled: true });
-  gpuAuthGuard._resetForTest();
+  gpuAuthGuard._resetForTest(); resetVc();
   const tag = 'r4n1-';
   // A: 정상 1대 + 계정 문을 거치지 않고 끝나는 대상(VMware Tools 꺼짐) 여럿 — 확인이 계정 문을 쥐고 있어도 A 는 그사이 끝나 로그아웃한다.
-  // B: 로그인이 늦고 첫 셋 거부 → 셋째 거부에서 A 의 통했던 VM 으로 확인(0.4초)
-  const h = harness({ tag, vcs: [['A', 1], ['B', 6, { loginMs: 40 }]], bad: new Set(names(`${tag}B`, [0, 1, 2])), validateMs: 400 });
+  // B: 로그인이 늦고 첫 셋 거부 → 셋째 거부에서 A 의 통했던 VM 으로 확인(0.4초) · C: 더 늦게 시작(정상) — 확인 결과에 달림
+  const h = harness({ tag, vcs: [['A', 1], ['B', 6, { loginMs: 40 }], ['C', 4, { loginMs: 300 }]], bad: new Set(names(`${tag}B`, [0, 1, 2])), validateMs: 400 });
   const tools = Array.from({ length: 120 }, (_, i) => ({ ...vmOf(h.id('A'), `${h.id('A')}-t${String(i).padStart(3, '0')}`), toolsStatus: 'NOT_RUNNING' }));
   h.vms.push(...tools);
   RUN._setRunnerDepsForTest(h.deps);
-  vcStat.logins = {}; vcStat.logouts = {};
   await runOnce({ trigger: 'schedule' });
   assert.ok(h.st.checks >= 1);
   assert.equal(h.st.checkDead, 0, '로그아웃한 세션으로 간 확인 0');
-  assert.equal(h.st.okBy[h.id('B')], 3, 'B 정상 3대 — 회차가 끊기지 않음');
+  assert.equal(h.st.okBy[h.id('C')], 4, 'C 정상 4대 — 회차가 끊기지 않음');
   assert.equal(vcStat.logins[h.id('A')], 1, 'A 에 다시 로그인하지 않음(살아 있는 세션으로 확인)');
   await setCfg({ conc: 4, enabled: false });
 });
@@ -388,4 +451,15 @@ test('R4-L6 — 올리기 단계의 fault 글에 authentication 낱말이 있어
     assert.ok(e, msg);
     assert.equal(isGpuAuthError(e), want, `${msg} → ${e.message}`);
   }
+});
+
+test('A10 — 근거 없음 · 확인하지 못함 판정은 못 읽음 정지(attempts 0 · unread)를 그 꼴로 보지 않는다', () => {
+  const vc = { reason: `${ACCT.VC_ONLY_REASON} 3회 — x`, attempts: 2 };
+  assert.equal(ACCT.isVcOnlyStop(vc), true);
+  assert.equal(ACCT.isVcOnlyStop({ ...vc, attempts: 0 }), false);
+  assert.equal(ACCT.isVcOnlyStop({ ...vc, unread: true }), false);
+  const un = { reason: `${ACCT.UNCONFIRMED_REASON} — x`, attempts: 1 };
+  assert.equal(ACCT.isUnconfirmedStop(un), true);
+  assert.equal(ACCT.isUnconfirmedStop({ ...un, unread: true }), false);
+  assert.equal(ACCT.isVcOnlyStop(un), false); assert.equal(ACCT.isUnconfirmedStop(vc), false);
 });

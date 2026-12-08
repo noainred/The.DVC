@@ -69,18 +69,44 @@ if [ -d /etc/pam.d ]; then
   MOD=$(printf '%s\n' "$PF" | grep -oE 'pam_(faillock|tally2|tally)' | head -n 1)
   if [ -z "$MOD" ]; then MOD=none; fi
   o "V L-AC-03 module $MOD"
-  # both RHEL stacks present: each needs the lock itself or an 'auth include|substack' of the other one that has it - password-auth is the
-  # stack of remote logins (sshd), a lock only in system-auth does not lock them
-  NL=""
-  if [ "$MOD" != none ] && [ -r /etc/pam.d/system-auth ] && [ -r /etc/pam.d/password-auth ]; then
-    for N in system-auth password-auth; do
-      if pa /etc/pam.d/$N | grep -qE "$LR"; then continue; fi
-      if [ "$N" = system-auth ]; then OT=password-auth; else OT=system-auth; fi
-      if pa /etc/pam.d/$N | grep -qE "^[[:space:]]*-?auth[[:space:]]+(include|substack)[[:space:]]+$OT([[:space:]]|$)" && pa /etc/pam.d/$OT | grep -qE "$LR"; then continue; fi
-      NL="$NL $N"
+  # the stacks logins really use (6th round: not 'both RHEL files must lock' - that failed a password-auth reaching the lock over a third file
+  # and an unused password-auth): from a pam service follow '@include' and 'auth include|substack' (depth 8, '\' joined, '#' comments cut).
+  # prints LOCK when a lock module is on the chain, UNREAD when a file on the chain cannot be read (or the chain loops - 64 files / 20000 lines at most:
+  # a file read again from inside itself would start over)
+  ch() { awk -v D=/etc/pam.d -v S="$1" '
+    function walk(f, d,   p, ln, b, n, r, x) {
+      if (d > 8 || ++W > 64) { print "UNREAD"; return }
+      p = (substr(f, 1, 1) == "/") ? f : D "/" f
+      b = ""
+      while ((r = (getline ln < p)) > 0) {
+        if (++L > 20000) { print "UNREAD"; return }
+        gsub(/\r/, "", ln); n = length(ln)
+        if (n > 0 && substr(ln, n, 1) == "\\") { b = b substr(ln, 1, n - 1) " "; continue }
+        ln = b ln; b = ""; sub(/#.*/, "", ln); sub(/^[ \t]+/, "", ln)
+        if (ln ~ /^@include[ \t]/) { split(ln, x, /[ \t]+/); walk(x[2], d + 1); continue }
+        if (ln !~ /^-?auth[ \t]/) continue
+        if (ln ~ /pam_(faillock|tally2|tally)[.]so/) print "LOCK"
+        if (ln ~ /^-?auth[ \t]+(include|substack)[ \t]/) { split(ln, x, /[ \t]+/); walk(x[3], d + 1) }
+      }
+      if (r < 0) print "UNREAD"
+      close(p)
+    }
+    BEGIN { walk(S, 0) }'; }
+  # remote logins: sshd (or, with no sshd pam file, a password-auth that has auth lines - the RHEL remote stack). local logins: login (or system-auth).
+  # a missing start file is not checked (no such login) - a file on the chain that cannot be read is unread, never a fail
+  NL=""; NU=""
+  if [ "$MOD" != none ]; then
+    RS=""; if [ -e /etc/pam.d/sshd ]; then RS=sshd; elif [ -n "$(pa /etc/pam.d/password-auth)" ]; then RS=password-auth; fi
+    LS=""; if [ -e /etc/pam.d/login ]; then LS=login; elif [ -e /etc/pam.d/system-auth ]; then LS=system-auth; fi
+    for SV in $RS $LS; do
+      CR=$(ch "$SV")
+      if printf '%s\n' "$CR" | grep -qx LOCK; then :
+      elif printf '%s\n' "$CR" | grep -qx UNREAD; then NU="$NU $SV"
+      else NL="$NL $SV"; fi
     done
   fi
   if [ -n "$NL" ]; then o "V L-AC-03 nolock$NL"; fi
+  if [ -n "$NU" ]; then o "V L-AC-03 chain_unread$NU"; fi
   # deny=N on a pam line (a whole argument). lines without it: pam_faillock takes faillock.conf (or 3), pam_tally(2) does not lock (0)
   DR='(^|[[:space:]])deny=[0-9]+([[:space:]]|$)'
   ND=$(printf '%s\n' "$PF" | grep -cE "$DR")

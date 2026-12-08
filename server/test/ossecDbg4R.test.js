@@ -459,11 +459,9 @@ test('보완 F1 — 문이 열린 계정으로 B 의 첫 4대 중 3대가 거부
   await setCfg({ conc: 4, enabled: false });
 });
 
-// 5회차 R4-A 뒤: B 의 셋째 거부에서 확인(A 의 통했던 VM)이 통하면 문턱이 5 — 넷째가 거부 · 도구 꺼짐이어도 B 는 멈추지 않고 다음 대상을 하나씩 본다(정상이면 풀림).
-// B 전부 거부면 다섯째에서 멈춘다(거부 ≤ max(5, 이미 안에 있던 수)).
-test('보완 F1 · R4-A — 미룬 정지의 세 갈래(넷째가 통함 · 거부 · 도구 꺼짐 — 확인이 통해 문턱 5라 셋 다 멈추지 않음) · B 전부 거부면 다섯째에 정지 · 다음 주기 B 시도 0', { timeout: 60_000 }, async () => {
+test('보완 F1 — 미룬 정지의 세 갈래(넷째가 통함 · 거부 · 도구 꺼짐) · B 전부 거부면 그대로 정지(거부 ≤ 이미 안에 있던 수) · 다음 주기 B 시도 0', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 5, enabled: true });
-  for (const [name, o, stopped, rejCap] of [['통함', { last: 'ok' }, false, 3], ['거부', { last: 'reject' }, false, 4], ['도구 꺼짐', { last: 'tools' }, false, 3], ['B 전부 거부', { allBad: true }, true, 5]]) {
+  for (const [name, o, stopped, rejCap] of [['통함', { last: 'ok' }, false, 3], ['거부', { last: 'reject' }, true, 4], ['도구 꺼짐', { last: 'tools' }, true, 3], ['B 전부 거부', { allBad: true }, true, 4]]) {
     gpuAuthGuard._resetForTest();
     const tag = `f1${name.length}${o.last || 'all'}-`;
     const h = f1Harness({ tag, ...o });
@@ -473,42 +471,34 @@ test('보완 F1 · R4-A — 미룬 정지의 세 갈래(넷째가 통함 · 거�
     assert.equal(h.recB(), stopped, `${name}: B 정지 기록 ${h.recB()}`);
     assert.ok(h.st.rejB <= rejCap, `${name}: B 거부 ${h.st.rejB} ≤ ${rejCap}(이미 안에 있던 수)`);
     assert.ok(h.st.rej - h.st.rejB === 0, `${name}: 확인 호출은 통한 VM 으로만(거부 0)`);
-    if (stopped) { assert.ok(h.st.rejB >= 5, `${name}: 다섯째까지 본 뒤 멈춘다(${h.st.rejB})`); assert.equal(h.st.okB, 0, `${name}: 멈춘 B 의 남은 대상은 시작하지 않는다`); }
-    else assert.equal(h.st.okB, h.goodB, `${name}: B 정상 전부`);
+    if (!stopped) assert.equal(h.st.okB, h.goodB, `${name}: B 정상 전부`);
+    else assert.equal(h.st.okB, 0, `${name}: 멈춘 B 의 남은 대상은 시작하지 않는다`);
     h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 31 * T });
     if (stopped) assert.equal(h.st.callsB, 0, `${name}: 다음 주기 B 시도 0`);
   }
   await setCfg({ conc: 4, enabled: false });
 });
 
-/** 확인으로 살아 있음이 증명된 키(A 에서 통함 → 연속 3 → 확인 통함)를 만든다. */
-function verifiedKey(b, k) {
-  const g = b.of(k);
-  const s0 = b.begin(g, 'A', {}); b.succeed(g, 'A', s0, { vcId: 'A', moref: 'a', creds: {} }); b.end(g, 'A');
-  for (let i = 0; i < 3; i++) { b.begin(g, 'A', {}); const a = b.reject(g, 'A', 'x'); if (i === 2) assert.equal(a.confirm, true); b.end(g, 'A'); }
-  b.confirmed(g, 'ok');
-  assert.equal(b.verified(g), true);
-  return g;
-}
-test('보완 F1 상태 기계 단위 — 안에 다른 대상이 있으면 정지 · 확인을 미루고 마지막 end 에서 결정 · 미루는 동안 문은 1(R4-A 뒤: 살아 있음이 증명된 키의 문턱 5)', () => {
-  const b = ACCT.createAcctBook({ concurrency: 8 });
+test('보완 F1 상태 기계 단위 — 안에 다른 대상이 있으면 정지 · 확인을 미루고 마지막 end 에서 결정 · 미루는 동안 문은 1', () => {
+  const b = ACCT.createAcctBook({ concurrency: 4 });
   for (const [name, finish, want] of [['통함', 'ok', null], ['거부', 'reject', 'vc-stopped'], ['다른 오류', 'end', 'vc-stopped']]) {
-    const g = verifiedKey(b, `f1u-${name}`);
-    const gens = [0, 1, 2, 3, 4, 5].map(() => b.begin(g, 'B', {}));
-    const acts = [0, 1, 2, 3, 4].map(() => b.reject(g, 'B', 'x'));
-    assert.deepEqual(acts[4].vcStop, [], `${name}: 다섯째 거부에서 바로 멈추지 않는다(여섯째가 안에)`);
-    for (let i = 0; i < 5; i++) assert.deepEqual(b.end(g, 'B').vcStop, [], '아직 여섯째가 안에');
+    const g = b.of(`f1u-${name}`);
+    const s0 = b.begin(g, 'A', {}); b.succeed(g, 'A', s0, { vcId: 'A', moref: 'a', creds: {} }); b.end(g, 'A');
+    assert.equal(g.ok, true);
+    const gens = [0, 1, 2, 3].map(() => b.begin(g, 'B', {}));
+    const acts = [0, 1, 2].map(() => b.reject(g, 'B', 'x'));
+    assert.deepEqual(acts[2].vcStop, [], `${name}: 셋째 거부에서 바로 멈추지 않는다(넷째가 안에)`);
+    assert.equal(acts[2].confirm, false, `${name}: 확인도 미룬다`);
+    for (let i = 0; i < 3; i++) assert.deepEqual(b.end(g, 'B').vcStop, [], '아직 넷째가 안에');
     assert.equal(b.blocked(g, 'B'), null);
     let fin;
-    if (finish === 'ok') { b.succeed(g, 'B', gens[5], { vcId: 'B', moref: 'b', creds: {} }); fin = b.end(g, 'B'); }
+    if (finish === 'ok') { b.succeed(g, 'B', gens[3], { vcId: 'B', moref: 'b', creds: {} }); fin = b.end(g, 'B'); }
     else if (finish === 'reject') { fin = b.reject(g, 'B', 'x'); b.end(g, 'B'); }
     else fin = b.end(g, 'B');
-    // 미룬 결정: 연속 ≥ 3 이라 확인이 먼저 — 정지는 확인 결과에서(문턱 5)
+    assert.equal(b.blocked(g, 'B'), want, name);
+    assert.deepEqual(fin.vcStop, want ? ['B'] : [], name);
     assert.equal(fin.confirm, true, `${name}: 미룬 확인이 마지막에`);
     assert.deepEqual(b.candidates(g, 'B').map((x) => x.moref)[0], finish === 'ok' ? 'b' : 'a', '같은 vCenter 에서 통한 VM 먼저');
-    const after = b.confirmed(g, 'ok');
-    assert.equal(b.blocked(g, 'B'), want, name);
-    assert.deepEqual(after.vcStop, want ? ['B'] : [], name);
   }
   // 미루는 동안 확인이 통해도 문을 넓히지 않는다
   const g = b.of('f1u-limit');
@@ -519,7 +509,7 @@ test('보완 F1 상태 기계 단위 — 안에 다른 대상이 있으면 정�
   b.confirmed(g, 'ok');
   let entered = 0; for (let i = 0; i < 3; i++) b.acquire(g).then(() => { entered += 1; });
   return new Promise((r) => setImmediate(r)).then(() => {
-    assert.ok(g.active <= 1, `미룬 결정 · 의심 vCenter 가 있는 동안 문은 1(active ${g.active})`);
+    assert.ok(g.active <= 1, `미룬 결정이 있는 동안 문은 1(active ${g.active})`);
   });
 });
 
@@ -546,7 +536,7 @@ test('보완 F1 — 미룬 확인이 도는 동안(확인이 느림) 자리를 �
 });
 
 /* ═════════ 4회차 보완 F2 — 수동 전체 회차는 계정 정지 기록이 있는 vCenter 를 뒤로 ═════════ */
-test('보완 F2 — 앞 두 vCenter 만 공용 계정이 틀림(기록 있음 · 정상 vCenter 는 로그인이 느림) → 수동 회차가 뒤 vCenter 를 전부 점검 · 앞 두 곳은 각각 거부 ≤ max(5, 동시 수)(R4-A 문턱 5)로 그 vCenter 만 멈춤', { timeout: 60_000 }, async (t) => {
+test('보완 F2 — 앞 두 vCenter 만 공용 계정이 틀림(기록 있음 · 정상 vCenter 는 로그인이 느림) → 수동 회차가 뒤 vCenter 를 전부 점검 · 앞 두 곳은 각각 거부 ≤ max(3, 동시 수)로 그 vCenter 만 멈춤', { timeout: 60_000 }, async (t) => {
   for (const conc of [1, 4]) {
     await setCfg({ conc });
     gpuAuthGuard._resetForTest();
@@ -576,8 +566,7 @@ test('보완 F2 — 앞 두 vCenter 만 공용 계정이 틀림(기록 있음 ·
     t.diagnostic(`동시 ${conc}: 점검 ${st.ok} · 거부 ${JSON.stringify(st.rejBy)} · 확인 ${st.checks}`);
     assert.equal(st.ok, 24, `동시 ${conc}: 뒤 네 vCenter 의 24대 전부(점검 ${st.ok} · 거부 ${JSON.stringify(st.rejBy)})`);
     assert.ok(Object.keys(st.rejBy).every((id) => badVc.has(id)), '거부는 앞 두 vCenter 에서만');
-    // 5회차 R4-A: 정상 vCenter 에서 통하고 확인도 통하면(세션이 닫혔으면 다시 로그인 — R4-C) 문턱 5
-    for (const id of badVc) assert.ok((st.rejBy[id] || 0) <= Math.max(5, conc), `동시 ${conc}: ${id} 거부 ${st.rejBy[id]} ≤ ${Math.max(5, conc)}`);
+    for (const id of badVc) assert.ok((st.rejBy[id] || 0) <= Math.max(3, conc), `동시 ${conc}: ${id} 거부 ${st.rejBy[id]} ≤ ${Math.max(3, conc)}`);
     for (const v of VCS.slice(2)) assert.equal(gpuAuthGuard.peekAuthStop(guestAccountStopDev(v.id, cr)), null, `${v.id} 에는 기록이 없다`);
   }
   await setCfg({ conc: 4 });
@@ -704,6 +693,15 @@ test('R3-D · R3-E faillock — 파일 하나에만 deny=3(다른 파일은 conf
     ['R4-L5 ① 대조 — 두 스택 모두 잠금', { 'pamd/system-auth': `${F} deny=5\n`, 'pamd/password-auth': `${F} deny=5\n` }, 'pass', /5/],
     ['R4-L5 ② 줄을 \\ 로 이어 다음 줄에 deny=20', { 'pamd/system-auth': `${F} \\\n    deny=20\n`, 'pamd/password-auth': `${F} \\\n deny=20\n` }, 'fail', /20/],
     ['R4-L5 ② 이어 쓴 줄 · deny=4', { 'pamd/system-auth': `auth required \\\n pam_faillock.so preauth deny=4\n` }, 'pass', /4/],
+    // 6회차 R5-L1 — 로그인이 실제로 쓰는 스택을 따라간다
+    ['R5-L1 ① sshd → password-auth → 셋째 파일 → system-auth(잠금)', { 'pamd/sshd': 'auth substack password-auth\n', 'pamd/password-auth': 'auth include remote-common\n', 'pamd/remote-common': 'auth include system-auth\n', 'pamd/system-auth': `${F} deny=5\n` }, 'pass', /5/],
+    ['R5-L1 ② 쓰지 않는 빈 password-auth(sshd 는 system-auth)', { 'pamd/sshd': 'auth include system-auth\n', 'pamd/password-auth': '', 'pamd/system-auth': `${F} deny=5\n` }, 'pass', /5/],
+    ['R5-L1 ② sshd 파일 없음 · password-auth 에 auth 줄 없음', { 'pamd/password-auth': '# nothing\n', 'pamd/system-auth': `${F} deny=5\n` }, 'pass', /5/],
+    ['R5-L1 sshd 사슬에 잠금 없음', { 'pamd/sshd': 'auth substack password-auth\n', 'pamd/password-auth': 'auth sufficient pam_unix.so\n', 'pamd/system-auth': `${F} deny=5\n` }, 'fail', /sshd/],
+    ['R5-L1 Debian sshd @include common-auth', { 'pamd/sshd': '@include common-auth\n', 'pamd/login': '@include common-auth\n', 'pamd/common-auth': `${F} deny=4\n` }, 'pass', /4/],
+    ['R5-L1 sshd 사슬이 없는 파일을 가리킴 → 못 읽음(거짓 실패 아님)', { 'pamd/sshd': 'auth substack missing-stack\n', 'pamd/system-auth': `${F} deny=5\n` }, 'unread', null],
+    ['R5-L1 로컬(login) 사슬에 잠금 없음', { 'pamd/login': 'auth sufficient pam_unix.so\n', 'pamd/system-auth': `${F} deny=5\n` }, 'fail', /login/],
+    ['R5-L1 순환 include 는 깊이 상한에서 멈춤(못 읽음)', { 'pamd/sshd': 'auth include loop-a\n', 'pamd/loop-a': 'auth include loop-b\n', 'pamd/loop-b': 'auth include loop-a\n', 'pamd/system-auth': `${F} deny=5\n` }, 'unread', null],
   ];
   const got = [];
   for (const [name, fsx, want, re] of cases) {

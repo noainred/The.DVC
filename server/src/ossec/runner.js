@@ -17,7 +17,7 @@ import { store } from '../store.js';
 import { morefOf } from '../vcenter/registry.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
 import { VimSoapClient, runGuestScript, validateGuestCreds } from '../gpu/guestops.js';
-import { createAcctBook, ACCT_THRESHOLD, VC_THRESHOLD_VERIFIED, VC_ONLY_REASON, VC_ALIVE_MARK, isVcOnlyStop } from './acctGate.js';
+import { createAcctBook, ACCT_THRESHOLD, VC_ONLY_REASON, UNCONFIRMED_REASON, isVcOnlyStop, isUnconfirmedStop } from './acctGate.js';
 import { loadGpuGuestSettings, resolveVmCreds, gpuGuestSettingsLoadError } from '../gpu/settings.js';
 import { createAuthBreaker, runWithBreakerWarmup, isUnreadStop } from '../util/authGuard.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
@@ -368,19 +368,18 @@ async function executeRun(run, targets, cfg, { now }) {
   const gateOf = (creds) => book.of(acctKeyOf(creds));
   const acquire = (g) => book.acquire(g);
   /*
-   * vCenter 마다의 식힘(근거 없음 정지 — vcStop): 이 프로세스 · 디스크(그 vCenter 의 계정 정지 기록 30분 안).
-   * 5회차 R4-A 3항 — 수동 회차는 **계정이 살아 있음을 아는 정지**(멈출 때 그 키가 이 회차 다른 VM 에서 통함 — 기록 사유에 VC_ALIVE_MARK)에는 식히지 않는다:
-   * 계정이 맞는데 그 vCenter 의 첫 시도들만 거부한 경우라 수동이 유일한 회복 길이다. 계정이 어디서도 통한 적 없을 때 멈춘 것(vCenter 하나뿐인 계정 · vCenter 마다
-   * 다른 계정)은 수동도 30분 식힌다 — 그 정지가 그 계정의 유일한 끊김이라 점검 R14(재시작 뒤 수동을 잇달아 눌러 30분 안에 3번씩 더 — AD 잠금 문턱 5)를 지키는 것이
-   * 이 식힘뿐이다(메인 지시의 '계정 단위 식힘이 R14 를 지킨다' 는 vCenter 가 둘 이상일 때만 맞다 — 하나면 계정 끊김이 아니라 근거 없음 정지로 끝난다 · 보고).
+   * vCenter 마다의 식힘(근거 없음 정지 — vcStop): 이 프로세스 · 디스크(그 vCenter 의 계정 정지 기록 30분 안) — 수동에도(점검 R14 — vCenter 하나뿐인 계정은
+   * 끊김이 이 정지로 끝나 이 식힘이 '재시작 뒤 수동을 잇달아 눌러 30분 안에 3번씩 더' 를 막는다). 6회차: 5회차의 '계정이 산 정지는 수동 면제' 를 되돌림(R5-B).
+   * 돌려주는 것: 식힘이 끝나는 시각(식힘이 아니면 0) — 건너뛴 수동 회차의 노트에 '언제부터 다시' 를 적는다(R5-L2).
    */
-  const vcCooling = (g, vcId, creds, manualRun) => {
-    const t = vcTrips.get(`${g.k}|${vcId}`);
-    if (t && now() - t.at < CRED_COOLDOWN_MS && !(manualRun && t.alive)) return true;
+  const vcCooling = (g, vcId, creds) => {
+    let until = 0;
+    const at = vcTrips.get(`${g.k}|${vcId}`);
+    if (at != null && now() - at < CRED_COOLDOWN_MS) until = at + CRED_COOLDOWN_MS;
     let rec = null;
     try { rec = gpuAuthGuard.peekAuthStop(guestAccountStopDev(vcId, creds)); } catch { rec = null; }
-    if (!rec || isUnreadStop(rec) || !Number.isFinite(rec.at) || now() - rec.at >= CRED_COOLDOWN_MS) return false;
-    return !(manualRun && isVcOnlyStop(rec) && String(rec.reason || '').includes(VC_ALIVE_MARK));
+    if (rec && !isUnreadStop(rec) && Number.isFinite(rec.at) && now() - rec.at < CRED_COOLDOWN_MS) until = Math.max(until, rec.at + CRED_COOLDOWN_MS);
+    return until;
   };
   // 살아 있는 vCenter 세션(확인 호출에 쓴다 — 로그아웃 전에 빠진다)
   const sessions = new Map();
@@ -446,17 +445,16 @@ async function executeRun(run, targets, cfg, { now }) {
     const act = book.confirmed(g, result);
     stopVcs(g, act.vcStop);
     if (act.tripAll) { cutOf('confirmed'); tripAccount(g, act.tripAll, `게스트 계정 거부 연속 ${ACCT_THRESHOLD}회 · 이 회차에 통했던 VM 으로 확인해도 거부 — ${msg}`); }
-    if (act.tripRun) { cutOf('unconfirmed'); credTrips.set(g.k, now()); for (const id of act.tripRun) acctRecord(id, book.credsAt(g, id), `게스트 계정 거부 연속 ${ACCT_THRESHOLD}회(통했던 VM 으로 확인하지 못함) — ${msg}`); }
+    // 6회차 R5-L3: 판정 못 함의 기록은 계정 단위 꼴 그대로(계정 식힘 · 세대 규칙 — 계정이 잠겼을 수도 있어 잠금 쪽으로 보수적) · 화면 사유만 사실대로(UNCONFIRMED_REASON → 'acct-unconfirmed')
+    if (act.tripRun) { cutOf('unconfirmed'); credTrips.set(g.k, now()); for (const id of act.tripRun) acctRecord(id, book.credsAt(g, id), `${UNCONFIRMED_REASON} — ${msg}`); }
   };
   /** 회차 노트용 — 계정 끊김 갈래별 수(R4-L8). */
   const cutOf = (kind) => { run.acctCuts = run.acctCuts || {}; run.acctCuts[kind] = (run.acctCuts[kind] || 0) + 1; };
   /** '근거 없음' vCenter 정지 — 이 회차 · 디스크 기록(그 vCenter 만 · VC_ONLY_REASON) · 회차 노트. */
   const stopVcs = (g, ids) => {
     for (const id of ids || []) {
-      const alive = book.anyOk(g);   // 그 키가 이 회차 다른 VM 에서 통했나 — 수동 식힘을 가른다(vcCooling)
-      vcTrips.set(`${g.k}|${id}`, { at: now(), alive });
-      const lim = book.verified(g) ? VC_THRESHOLD_VERIFIED : ACCT_THRESHOLD;
-      acctRecord(id, book.credsAt(g, id), `${VC_ONLY_REASON} ${lim}회${alive ? ` · ${VC_ALIVE_MARK}` : ''} — ${book.msgAt(g, id)}`);
+      vcTrips.set(`${g.k}|${id}`, now());
+      acctRecord(id, book.credsAt(g, id), `${VC_ONLY_REASON} ${ACCT_THRESHOLD}회 — ${book.msgAt(g, id)}`);
       (run.vcNoBasis = run.vcNoBasis || new Set()).add(id);
     }
   };
@@ -561,16 +559,23 @@ async function executeRun(run, targets, cfg, { now }) {
           if (!stillBound(run)) return;   // 게스트 실행 바로 앞 — 길이 바뀌었으면 넣지 않는다
           if (!manual) {
             if (gpuAuthGuard.peekAuthStop(dev)) { await ingest(run, t, { failure: { code: 'auth-stopped' } }); return; }
-            // 5회차 R4-L8: 그 vCenter 만의 '근거 없음' 정지면 사실대로(계정이 틀렸다고 단정하지 않는다 — 다른 VM 은 맞을 수 있음 · 지금 점검으로 다시 확인)
+            // 5회차 R4-L8 · 6회차 R5-L3: 계정 정지 기록의 꼴마다 사실대로 — 그 vCenter 만의 '근거 없음' 정지(다른 VM 은 맞을 수 있음) · 판정 못 함(확인하지 못함) · 그 밖(계정 거부)
             const ar = gpuAuthGuard.authStopFor(guestAccountStopDev(vcId, creds));
-            if (ar) { await ingest(run, t, { failure: { code: isVcOnlyStop(ar) ? 'vc-nobasis' : 'auth-stopped' } }); if (isVcOnlyStop(ar)) run.noBasisSkips = (run.noBasisSkips || 0) + 1; return; }
+            if (ar) {
+              const code = isVcOnlyStop(ar) ? 'vc-nobasis' : isUnconfirmedStop(ar) ? 'acct-unconfirmed' : 'auth-stopped';
+              if (code !== 'auth-stopped') run.noBasisSkips = (run.noBasisSkips || 0) + 1;
+              await ingest(run, t, { failure: { code } }); return;
+            }
           }
-          // 5회차 R4-A 3항: 수동은 계정이 살아 있음을 아는 '근거 없음' 정지에 식히지 않는다(vcCooling 머리말 — 어디서도 안 통한 계정의 정지는 R14 때문에 수동도 식힘).
-          // 계정 단위 식힘(cooling)은 수동에도 그대로.
-          // 계정 끊김(회차 안 · 계정 식힘)이 먼저 — 그 계정 전체가 멈춘 것이 사실이다. 그다음이 그 vCenter 만의 정지
+          // 계정 끊김(회차 안 · 계정 식힘)이 먼저 — 그 계정 전체가 멈춘 것이 사실이다. 그다음이 그 vCenter 만의 정지(회차 안 · 30분 식힘 — 수동에도)
           const bl = book.blocked(gate, vcId);
           if (bl === 'tripped' || cooling(gate, creds)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
-          if (bl === 'vc-stopped' || vcCooling(gate, vcId, creds, manual)) { await ingest(run, t, { failure: { code: 'vc-nobasis' } }); return; }
+          const vcu = bl === 'vc-stopped' ? 0 : vcCooling(gate, vcId, creds);
+          if (bl === 'vc-stopped' || vcu) {
+            // 6회차 R5-L2: 식힘으로 건너뛴 수동 회차는 노트에 — 몇 대 · 언제부터 다시(말없이 건너뛰지 않게)
+            if (vcu && manual) { run.coolSkips = (run.coolSkips || 0) + 1; run.coolUntil = Math.max(run.coolUntil || 0, vcu); }
+            await ingest(run, t, { failure: { code: 'vc-nobasis' } }); return;
+          }
           const moref = morefOf(t.vmId, vcId);
           const h = hostByName.get(t.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
           const nonce = newNonce();
@@ -672,9 +677,10 @@ async function executeRun(run, targets, cfg, { now }) {
   // 5회차 R4-L8: 계정 판정으로 멈춘 것을 회차 노트에 — 화면의 대상 사유만으로는 vCenter 가 통째로 멈춘 것 · 회차가 끊긴 것이 보이지 않았다
   if (run.vcNoBasis?.size) {
     const names = [...run.vcNoBasis].slice(0, 3).map((id) => vcNames.get(id) || id).join(', ');
-    notes.push(`통한 VM 없이 게스트 계정 거부가 이어져 vCenter ${run.vcNoBasis.size}곳(${names}${run.vcNoBasis.size > 3 ? ' 외' : ''})의 점검을 멈춤 — 계정이 맞으면 지금 점검으로 다시 확인`);
+    notes.push(`통한 VM 없이 게스트 계정 거부가 이어져 vCenter ${run.vcNoBasis.size}곳(${names}${run.vcNoBasis.size > 3 ? ' 외' : ''})의 점검을 멈춤 — 계정이 맞으면 30분 뒤 지금 점검으로 다시 확인`);
   }
-  if (run.noBasisSkips) notes.push(`'근거 없음' 정지 기록으로 건너뛴 대상 ${run.noBasisSkips}개(지금 점검으로 다시 확인)`);
+  if (run.noBasisSkips) notes.push(`'근거 없음' · '확인하지 못함' 정지 기록으로 건너뛴 대상 ${run.noBasisSkips}개(지금 점검으로 다시 확인)`);
+  if (run.coolSkips) notes.push(`멈춘 지 30분이 안 된 vCenter 의 대상 ${run.coolSkips}개를 건너뜀 — 약 ${Math.max(1, Math.ceil((run.coolUntil - now()) / 60_000))}분 뒤부터 다시 시도`);
   const cuts = run.acctCuts || {};
   const cutText = [cuts.confirmed ? `확인해도 거부 ${cuts.confirmed}` : '', cuts.unconfirmed ? `확인하지 못함 ${cuts.unconfirmed}` : '', cuts.nobasis ? `어디서도 안 통함 ${cuts.nobasis}` : ''].filter(Boolean).join(' · ');
   if (cutText) notes.push(`같은 게스트 계정 거부가 이어져 회차를 끊음(${cutText})`);

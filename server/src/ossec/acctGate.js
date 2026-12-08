@@ -29,74 +29,56 @@
  *   성공(대상 시작 뒤 그 키에 거부 없음 — 세대 그대로)        → 연속 0 · 문 엶 · 실행기는 식힘 · 계정 정지 기록을 지움(accountClear)
  *   성공(대상 시작 뒤 거부 있었음)                            → 그 vCenter 는 ok(통한 VM 으로 기록) · 계정 단위 기록은 지우지 않음(3회차 R3-1)
  *   거부                                                     → 세대 +1 · 문 1 · 연속 +1 · (그 vCenter 가 통한 적 없으면) vCenter 연속 +1
- *     · 어디서도 통한 적 없음 + 그 vCenter 연속 3              → vcStop: 그 vCenter 만 멈춤(회차 안 + 디스크 계정 정지 기록 · 이 vCenter 식힘)
+ *     · 그 vCenter 가 통한 적 없이 연속 3                     → vcStop: 그 vCenter 만 멈춤(회차 안 + 디스크 계정 정지 기록 · 이 vCenter 식힘)
+ *                                                               (계정이 어디선가 통한 뒤면 안에 다른 대상이 없을 때만 — 있으면 미룸)
  *     · 어디서도 통한 적 없음 + 서로 다른 vCenter 둘 이상에서 거부 합 4(= 3 + 1) → tripAll: 계정 키 전체 끊김(이 회차의 그 키 vCenter 전부에 기록 · 계정 식힘)
- *     · 어딘가 통함 · 아직 확인 전 + 그 vCenter 가 통한 적 없이 연속 3 → confirm 먼저(정지는 확인 결과에서 — R4-A)
- *     · 확인으로 살아 있음 증명(verified) + 그 vCenter 가 통한 적 없이 연속 5 → vcStop(문턱 5 — R4-A)
- *     · 통한 적 있음 + 연속 ≥ 3 + open                         → confirm: 통했던 VM 으로 확인
- *     (어딘가 통한 뒤의 정지 · 확인은 안에 다른 대상이 없을 때만 — 있으면 미룸)
- *   끝(end — 대상 하나가 어떻게든 끝남)                       → 안에 남은 대상이 없고 미룬 결정이 있으면: 확인이 남았으면 confirm · 아니면 그사이 통하지 않은 vCenter 는 vcStop
- *   확인 결과 통함                                            → open · 연속 0 · verified · 문 엶 · 확인을 기다리던 vCenter 는 문턱 5로 다시 봄(그 사이 거부된 VM 의 VM 정지 기록은 그대로)
+ *     · 통한 적 있음 + 연속 ≥ 3 + open                         → confirm: 통했던 VM 으로 확인(안에 다른 대상이 있으면 미룸)
+ *   끝(end — 대상 하나가 어떻게든 끝남)                       → 안에 남은 대상이 없고 미룬 결정이 있으면: 그사이 통하지 않은 vCenter 는 vcStop · 확인이 남았으면 confirm
+ *   확인 결과 통함                                            → open · 연속 0 · 문 엶(그 사이 거부된 VM 의 VM 정지 기록은 그대로)
  *   확인 결과 계정 거부                                       → tripAll(확인된 끊김)
  *   확인 판정 못 함(두 곳 다 거부 아닌 오류 · 살아 있는 세션 없음) → tripRun: 이 회차만 끊음 · 계정 식힘 · 통한 적 없는 vCenter 에만 기록
  *
  * 한 회차 · 한 계정이 받는 거부 로그온의 상한(게스트 작업 한 대상 = 거부 호출 1 — guestops.js R3-1):
  *   · 계정이 어디서도 통하지 않음: 문이 1이라 차례로 — vCenter 하나 3 · 둘 이상 4(동시 수 · vCenter 수 · 차례와 무관).
  *   · 통하다가 잠김: 그 순간 안에 있던 대상(≤ 동시 수) + 문턱까지(3) 중 큰 쪽 + 확인 1~2 — 대략 max(3, 동시 수) + 2.
- *   · 계정은 살아 있는데 한 vCenter 만 그 계정을 받지 않음(5회차 R4-A): 그 vCenter 에서 max(5, 동시 수) — 아직 확인 전이면 셋째 거부에서
- *     확인 1번(통하는 로그온 · 거부 아님)을 보내 살아 있음을 먼저 증명한다. 넷째 · 다섯째는 하나씩(의심 vCenter 가 있는 동안 문 1 — limitOf).
- *     확인 전 · 어디서도 안 통함이면 3(위 두 줄 그대로).
- *   · 확인이 통한 뒤의 거부 VM(그 VM 만 계정을 모름)은 상한이 없다 — 거부 VM 수만큼(반증 4회차 관찰 · 사용자 결정 사항).
  *   (정리 호출의 거부는 따로 — 끝난 대상마다 최대 1 · guestops cleanupGuest.)
+ *
+ * 5회차에 '확인으로 살아 있음이 증명된 키는 근거 없음 정지 문턱 5 · 그동안 계정 문 1 · 그런 정지는 수동이 식히지 않음' 을 넣었다가 6회차에 되돌렸다 —
+ * 반증 5회차 R5-A(문턱 5에 닿지 못하는 작은 vCenter 하나로 계정 문이 회차 끝까지 1 — 운영 규모 환산 5,400대 중 2,264대만) · R5-B(같은 이름의 다른 계정을
+ * 보는 vCenter 면 그 계정이 회차마다 5번 · 수동마다 5번). 남는 설계 한계('첫 셋 모두 거부' 로 멈춤 — 거부 20% 면 0.8% · 회복은 30분 뒤 수동 한 번)는 수용.
  */
 export const ACCT_THRESHOLD = 3;
-/**
- * 5회차 R4-A: '근거 없음' vCenter 정지의 문턱 — 그 계정 키가 **이 회차에 확인으로 살아 있음이 증명된 뒤**(verified — 다른 VM 에서 통했고
- * ValidateCredentialsInGuest 도 통함)에는 3 → 5. 거부 VM 이 20% 인 vCenter 에서 첫 시도들이 모두 거부일 확률이 0.8%(p³) → 0.03%(p⁵).
- * 같은 회차 안의 일이라 '주기의 자동 재시도 금지'(authGuard 머리말)를 건드리지 않는다. 계정이 어디서도 통한 적 없으면 3 그대로(잠금 상한 우선).
- * 대가: 그 vCenter 가 정말 그 계정을 받지 않는 곳이면 그 vCenter 의 거부 2번 더(계정 자체는 살아 있음이 확인된 상태) — 아래 상한 표.
- */
-export const VC_THRESHOLD_VERIFIED = 5;
 /** 확인(ValidateCredentialsInGuest)을 보내는 '통했던 VM' 수 상한 — 판정하지 못하는 오류(도구 꺼짐 · 시한)면 다른 VM 으로 한 번 더. */
 export const CONFIRM_TRIES = 2;
 /** vcStop 의 디스크 정지 기록 사유 머리 — 계정 전체 식힘(diskTripAt)은 이 기록을 계정 끊김으로 세지 않는다(그 vCenter 만의 일). */
 export const VC_ONLY_REASON = '이 vCenter 에서 통한 적 없이 게스트 계정 거부 연속';
-/** 5회차: 근거 없음 정지 기록 사유에 붙는 표지 — 멈출 때 그 키가 이 회차 다른 VM 에서 통했다(계정은 살아 있음 · 수동은 식히지 않는다 — runner vcCooling). */
-export const VC_ALIVE_MARK = '계정은 이 회차 다른 VM 에서 통함';
+/**
+ * 6회차 R5-L3: '판정 못 함'(tripRun)의 디스크 기록 사유 머리 — 계정 단위 기록이다(계정 전체 식힘에 센다 · 세대 규칙으로만 지움 · 잠금 쪽으로 보수적).
+ * 다만 화면 사유는 '계정을 고친 뒤' 가 아니라 사실(확인하지 못해 멈춤)로 — runner 가 이 머리로 실패 코드 'acct-unconfirmed' 를 고른다.
+ */
+export const UNCONFIRMED_REASON = `게스트 계정 거부 연속 ${ACCT_THRESHOLD}회(통했던 VM 으로 확인하지 못함)`;
 const GOOD_PER_VC = 3;
 
 /** @param {{ concurrency: number }} o */
 export function createAcctBook({ concurrency }) {
   const books = new Map();
-  // 미룬 결정이 있으면 1 — 확인이 통해 문이 열려도 결정이 끝날 때까지 넓히지 않는다(위 '결정 미루기').
-  // 5회차 R4-A: 문턱 3을 넘겨 5까지 보는 vCenter(의심 — 통한 적 없이 연속 3 이상 · 아직 멈추지 않음)가 있는 동안도 1 — 넷째 · 다섯째를 하나씩 보게
-  // (넓히면 한 번에 동시 수만큼 더 거부돼 그 vCenter 의 거부가 4 + 동시 수까지 갔다). 의심은 그 vCenter 가 통하거나 멈추면 풀린다.
-  const limitOf = (g) => (g.ok && !hasDue(g) && !hasSuspect(g) ? Math.max(1, Number(concurrency) || 1) : 1);
-  const hasSuspect = (g) => { for (const v of g.vcs.values()) if (!v.ok && !v.stopped && v.consec >= ACCT_THRESHOLD) return true; return false; };
+  // 미룬 결정이 있으면 1 — 확인이 통해 문이 열려도 결정이 끝날 때까지 넓히지 않는다(위 '결정 미루기')
+  const limitOf = (g) => (g.ok && !hasDue(g) ? Math.max(1, Number(concurrency) || 1) : 1);
   const hasDue = (g) => g.due.vcs.size > 0 || g.due.confirm;
-  /** 그 키의 '근거 없음' vCenter 정지 문턱 — 확인으로 살아 있음이 증명됐으면 5(R4-A). */
-  const vcLimit = (g) => (g.verified ? VC_THRESHOLD_VERIFIED : ACCT_THRESHOLD);
   const pump = (g) => { while (g.waiters.length && g.active < limitOf(g)) { g.active += 1; g.waiters.shift()(); } };
   const setOk = (g, ok) => { g.ok = ok; if (ok) pump(g); };
   const vcOf = (g, vcId) => { let v = g.vcs.get(vcId); if (!v) { v = { ok: false, consec: 0, stopped: false, creds: null, msg: '' }; g.vcs.set(vcId, v); } return v; };
   const trip = (g, why) => { g.state = 'tripped'; g.trip = why; };
   const none = () => ({ vcStop: [], tripAll: null, confirm: false });
-  /** 멈출 vCenter 를 고른다 — 그사이 통했으면(ok) 멈추지 않고, 지금 문턱(vcLimit)에 닿은 곳만. */
-  const stopDue = (g, out) => {
-    for (const id of g.due.vcs) { const v = g.vcs.get(id); if (v && !v.ok && !v.stopped && v.consec >= vcLimit(g)) { v.stopped = true; out.vcStop.push(id); } }
-    g.due.vcs.clear();
-  };
-  /**
-   * 미룬 결정을 내린다. 확인이 걸려 있으면 확인을 먼저 보내고 vCenter 정지는 **확인 결과(confirmed)에서** 정한다 — 확인이 통하면 문턱이 5가 되므로(R4-A).
-   * 확인이 없으면 통한 적 없는 vCenter 를 지금 멈춘다(디스크 기록은 실행기).
-   */
+  /** 미룬 결정을 내린다 — 통한 적 없는 vCenter 는 멈추고(디스크 기록은 실행기), 확인은 상태를 confirming 으로. */
   const settle = (g) => {
     const out = none();
-    if (g.state === 'tripped') { g.due.vcs.clear(); g.due.confirm = false; return out; }
-    if (g.state === 'confirming') return out;   // 확인이 도는 중 — 정지는 그 결과(confirmed)에서
-    if (g.due.confirm) { g.state = 'confirming'; g.due.confirm = false; out.confirm = true; return out; }   // due.vcs 는 confirmed 까지 남긴다
+    // 미루는 동안 그 vCenter 에서 통했으면(ok — succeed) 멈추지 않는다 — 미룬 까닭이 이것
+    for (const id of g.due.vcs) { const v = g.vcs.get(id); if (v && !v.ok && !v.stopped) { v.stopped = true; out.vcStop.push(id); } }
+    g.due.vcs.clear();
+    if (g.due.confirm && g.state === 'open' && g.consec >= ACCT_THRESHOLD) { g.state = 'confirming'; out.confirm = true; }
     g.due.confirm = false;
-    stopDue(g, out);
+    if (g.state === 'tripped') return none();
     pump(g);
     return out;
   };
@@ -105,7 +87,7 @@ export function createAcctBook({ concurrency }) {
     of(k) {
       let g = books.get(k);
       if (!g) {
-        g = { k, ok: false, active: 0, waiters: [], rejGen: 0, consec: 0, anyOk: false, state: 'open', trip: null, vcs: new Map(), good: new Map(), disk: new Map(), rejVcs: new Set(), inflight: 0, due: { vcs: new Set(), confirm: false }, verified: false };
+        g = { k, ok: false, active: 0, waiters: [], rejGen: 0, consec: 0, anyOk: false, state: 'open', trip: null, vcs: new Map(), good: new Map(), disk: new Map(), rejVcs: new Set(), inflight: 0, due: { vcs: new Set(), confirm: false } };
         books.set(k, g);
       }
       return g;
@@ -157,11 +139,7 @@ export function createAcctBook({ concurrency }) {
         if (g.consec >= ACCT_THRESHOLD + 1 && g.rejVcs.size >= 2) { trip(g, 'nobasis'); out.tripAll = [...g.vcs.keys()]; }
         return out;
       }
-      if (!v.ok && !v.stopped && v.consec >= ACCT_THRESHOLD) {
-        // R4-A: 확인으로 살아 있음이 증명된 키면 문턱 5 — 아직 증명 전이면 확인을 먼저(통하면 5까지 · 거부면 계정 끊김 · 판정 못 하면 그 회차만 끊음)
-        if (g.verified) { if (v.consec >= VC_THRESHOLD_VERIFIED) g.due.vcs.add(vcId); }
-        else { g.due.vcs.add(vcId); if (g.state === 'open') g.due.confirm = true; }
-      }
+      if (!v.ok && !v.stopped && v.consec >= ACCT_THRESHOLD) g.due.vcs.add(vcId);
       if (g.consec >= ACCT_THRESHOLD && g.state === 'open') g.due.confirm = true;
       // 이 대상 말고 안에 있는 대상이 있으면 미룬다(마지막 end 가 결정)
       return g.inflight > 1 ? none() : settle(g);
@@ -186,29 +164,18 @@ export function createAcctBook({ concurrency }) {
       return out.slice(0, CONFIRM_TRIES);
     },
     /**
-     * 확인 결과 — 'ok' | 'rejected' | 'unknown'. 돌려주는 할 일: { tripAll: vcId[]|null, tripRun: vcId[]|null, vcStop: vcId[] }.
-     * ok — 살아 있음이 증명됨(verified · 연속 0 · 문 엶) · 확인을 기다리던 vCenter 는 문턱 5로 다시 본다(닿은 곳만 멈춤).
+     * 확인 결과 — 'ok' | 'rejected' | 'unknown'. 돌려주는 할 일: { tripAll: vcId[]|null, tripRun: vcId[]|null }.
      * tripRun 의 목록은 통한 적 없는 vCenter(그곳에만 디스크 기록 — 통한 적 있는 vCenter 의 주기 회차를 확인 없이 막지 않는다).
      */
     confirmed(g, result) {
-      const out = { tripAll: null, tripRun: null, vcStop: [] };
-      if (g.state === 'tripped') { g.due.vcs.clear(); return out; }
-      if (result === 'ok') {
-        g.state = 'open'; g.consec = 0; g.verified = true;
-        stopDue(g, out);
-        setOk(g, true); pump(g);
-        return out;
-      }
-      g.due.vcs.clear();
+      const out = { tripAll: null, tripRun: null, vcStop: [] };   // vcStop — 늘 빈 목록(5회차의 '확인 뒤 정지' 를 되돌림 · 실행기 호환)
+      if (g.state === 'tripped') return out;
+      if (result === 'ok') { g.state = 'open'; g.consec = 0; setOk(g, true); return out; }
       if (result === 'rejected') { trip(g, 'confirmed'); out.tripAll = [...g.vcs.keys()]; return out; }
       trip(g, 'unconfirmed');
       out.tripRun = [...g.vcs].filter(([, x]) => !x.ok).map(([id]) => id);
       return out;
     },
-    /** 이 키가 이 회차에 어딘가에서 통했나. */
-    anyOk(g) { return !!g.anyOk; },
-    /** 이 키가 이 회차에 확인으로 살아 있음이 증명됐나(시험 · 진단). */
-    verified(g) { return !!g.verified; },
     /** 그 vCenter 의 마지막 거부 문구(미룬 정지의 기록 사유). */
     msgAt(g, vcId) { return g.vcs.get(vcId)?.msg || ''; },
     /** 그 vCenter 에서 마지막으로 쓴 계정(원래 표기) — 디스크 기록 id 용. */
@@ -223,4 +190,9 @@ export function createAcctBook({ concurrency }) {
  */
 export function isVcOnlyStop(rec) {
   return !!rec && rec.unread !== true && rec.attempts !== 0 && String(rec.reason || '').startsWith(VC_ONLY_REASON);
+}
+
+/** 디스크 정지 기록이 '판정 못 함'(tripRun) 기록인가 — 못 읽음 정지는 아니다(6회차 R5-L3). */
+export function isUnconfirmedStop(rec) {
+  return !!rec && rec.unread !== true && rec.attempts !== 0 && String(rec.reason || '').startsWith(UNCONFIRMED_REASON);
 }
