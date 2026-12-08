@@ -134,7 +134,7 @@ describe('R24W-1: 진행 중 집계는 모듈의 흐름 하나(sharedRun)', () =
     expect(body).toMatch(/<RackMaskCensusView data=\{data\} err=\{err\} busy=\{busy\} onReload=\{load\} \/>/);
     expect(body).not.toMatch(/fetchJson|census\.join\(\)[\s\S]*census\.join\(\)/);
     const view = CENSUS.slice(CENSUS.indexOf('export function RackMaskCensusView('), CENSUS.indexOf('\nfunction SeenRecords('));
-    expect(view).toContain('{...lockedButtonProps(busy, onReload)}>');   // 31회차 R31W-1: 초점이 남는 잠금
+    expect(view).toContain('{...lockedButtonProps(busy, onReload, { ...btn, minWidth: 96 })}>');   // 31회차 R31W-1: 초점이 남는 잠금 · 32회차: 모양도 같은 도우미
     expect(view).toMatch(/<SeenRecords material=\{data\.material\} \/>/);   // 25회차 R25W-1: 지운 뒤 집계는 기록 절이 모듈 흐름에 직접(rackViewR25fix1208)
   });
 });

@@ -182,13 +182,18 @@ export function confirmFocusStep(confirm, back) {
 /**
  * 누르는 동안 잠그는 단추의 속성(31회차 R31W-1 — 그 전부터 · A/B 재현): 누른 단추에 `disabled` 를 걸면 브라우저가 초점을 문서(body)로 떨어뜨려
  *   키보드 사용자가 처음부터 다시 Tab 해야 했다(되돌리기 확인 · 저장 · 엑셀 받기 · 기록 정리). 잠금은 `aria-disabled` + 누름 무시로 — 초점은 그 단추에 남는다.
- *   모양(흐림)은 부르는 쪽이 `off(...)` 로 따로 준다. 판 목록 단추 · '취소' 처럼 잠그는 동안 누를 일이 없는 단추는 `disabled` 그대로다(30회차가 고정).
+ *   판 목록 단추 · '취소' 처럼 잠그는 동안 누를 일이 없는 단추는 `disabled` 그대로다(30회차가 고정).
+ *   모양(흐림 · 금지 커서)은 style 을 넘기면 **같은 잠금 값으로** 여기서 만든다(32회차 — 모양을 부르는 쪽이 따로 주면 둘이 어긋날 수 있었고
+ *   시험이 그 어긋남을 잡지 못했다: 웹 변이 W7~W10 생존). style 을 넘기지 않으면 예전처럼 속성만 돌려준다.
  * @param {boolean} locked
  * @param {Function} onClick
- * @returns {{ 'aria-disabled'?: true, onClick: Function | undefined }}
+ * @param {object} [style]  단추 기본 모양 — 주면 잠금일 때 흐림 · 금지 커서를 얹어 style 로 함께 돌려준다
+ * @returns {{ 'aria-disabled'?: true, onClick: Function | undefined, style?: object }}
  */
-export function lockedButtonProps(locked, onClick) {
-  return locked ? { 'aria-disabled': true, onClick: undefined } : { onClick };
+export function lockedButtonProps(locked, onClick, style) {
+  const p = locked ? { 'aria-disabled': true, onClick: undefined } : { onClick };
+  if (style !== undefined) p.style = locked ? { ...style, opacity: 0.5, cursor: 'not-allowed' } : style;
+  return p;
 }
 
 export const U_PX = 16;          // 1U 높이(화면 px)

@@ -118,24 +118,25 @@ describe('R31W-1: 배선 — disabled 는 잠그는 동안 누를 일이 없는 
     expect(list[0]).toContain('onClick={() => pickVersion(v.id)}');
     expect(list[1]).toContain('ref={cancelRef}');
     for (const s of [
-      '{...lockedButtonProps(busy, () => onAccept(notice.accept))}>실제 자료로 받아들이기</button>',
-      '{...lockedButtonProps(busy, onRemove)}>장비 빼기</button>',
-      '{...lockedButtonProps(busy, onRemove)}>랙 지우기(빈 랙만)</button>',
-      '{...lockedButtonProps(busy, onRemove)}>{removeLabel}</button>',
-      '{...lockedButtonProps(busy || !v.trim(), () => onSave(v))}>',
-      '{...lockedButtonProps(busy, restore)}>{busy ? \'되돌리는 중…\' : \'되돌리기 확인\'}</button>',
-      '{...lockedButtonProps(!!exporting, exportXlsx)}',
-      "{...lockedButtonProps(busy || !name.trim(), () => onAdd(name, h).then((ok) => { if (ok) setName(''); }))}>",
+      // 32회차: 잠금 모양도 같은 도우미의 세 번째 인자로(rackFocus1208 이 모든 호출 자리를 훑는다)
+      '{...lockedButtonProps(busy, () => onAccept(notice.accept), { ...btn, height: 28 })}>실제 자료로 받아들이기</button>',
+      '{...lockedButtonProps(busy, onRemove, { ...btn, color: \'#fecaca\' })}>장비 빼기</button>',
+      '{...lockedButtonProps(busy, onRemove, { ...btn, color: \'#fecaca\' })}>랙 지우기(빈 랙만)</button>',
+      '{...lockedButtonProps(busy, onRemove, { ...btn, color: \'#fecaca\' })}>{removeLabel}</button>',
+      '{...lockedButtonProps(busy || !v.trim(), () => onSave(v), btnPri)}>',
+      '{...lockedButtonProps(busy, restore, { ...btnPri, background: \'var(--red)\', borderColor: \'var(--red)\', color: \'#ffffff\' })}>{busy ? \'되돌리는 중…\' : \'되돌리기 확인\'}</button>',
+      '{...lockedButtonProps(!!exporting, exportXlsx, btn)}',
+      "{...lockedButtonProps(busy || !name.trim(), () => onAdd(name, h).then((ok) => { if (ok) setName(''); }), btnPri)}>",
     ]) expect(TOOL).toContain(s);
-    expect(TOOL.split('{...lockedButtonProps(busy, () => onSave(f, f0))}>{saveText(busy, saving)}</button>')).toHaveLength(3);   // 장비 · 랙 저장 둘
+    expect(TOOL.split('{...lockedButtonProps(busy, () => onSave(f, f0), btnPri)}>{saveText(busy, saving)}</button>')).toHaveLength(3);   // 장비 · 랙 저장 둘
   });
   it('가림 집계: 보이는 것 모두 고르기 하나뿐(누르면 고른 것만 바뀐다 — 26회차가 고정)', () => {
     const list = disabledButtons(CENSUS);
     expect(list).toHaveLength(1);
     expect(list[0]).toContain('보이는 것 모두 고르기');
-    expect(CENSUS).toContain('{...lockedButtonProps(busy, onReload)}>');
-    expect(CENSUS).toContain('{...lockedButtonProps(busy, onLoad)}>지금 등록부에 없는 기록 보기</button>');
-    expect(CENSUS).toContain('{...lockedButtonProps(busy || !items.length, onForget)}>');
+    expect(CENSUS).toContain('{...lockedButtonProps(busy, onReload, { ...btn, minWidth: 96 })}>');
+    expect(CENSUS).toContain('{...lockedButtonProps(busy, onLoad, btn)}>지금 등록부에 없는 기록 보기</button>');
+    expect(CENSUS).toContain('{...lockedButtonProps(busy || !items.length, onForget, { ...btn, borderColor: items.length ? \'var(--red)\' : \'var(--border)\' })}>');
   });
 });
 
@@ -151,10 +152,13 @@ describe('R31W-2: 랙 종류 표 — 감싸기 · 긴 이름 줄 바꿈 · 지�
     expect(row).toMatch(/<td style="text-align:right;white-space:nowrap" data-sort="48">48U<\/td>/);
     expect(row).toMatch(/<td style="text-align:right;white-space:nowrap"><button/);
   });
-  it('지우기가 성공하면 이름 칸으로 초점(부르는 쪽은 성공 여부를 돌려준다 · 취소면 false)', () => {
-    expect(TOOL).toContain('const nameRef = useRef(null);');
-    expect(TOOL).toContain('<input ref={nameRef} style={sel} value={name}');
-    expect(TOOL).toContain('{...lockedButtonProps(busy, () => onRemove(t.id).then((ok) => { if (ok) nameRef.current?.focus?.(); }))}>지우기</button>');
+  // 32회차 R32W-3: 31회차의 '지운 뒤 조건 없이 이름 칸으로' 는 그 사이 사용자가 옮긴 초점을 빼앗았다 — 이제 공용 규칙(초점이 body 로 빠졌을 때만)이
+  //   창의 복구 자리 값(이름 칸 id)으로 옮긴다(rackFocus1208 이 행동을 본다). 부르는 쪽이 성공 여부를 돌려주는 것은 그대로(추가 뒤 이름 비우기 등).
+  it('지운 줄의 단추가 사라지면 공용 규칙이 이름 칸으로(부르는 쪽은 성공 여부를 돌려준다 · 취소면 false)', () => {
+    expect(TOOL).not.toMatch(/nameRef/);
+    expect(TOOL).toContain('<div data-focus-rescue="rk-type-name" ');
+    expect(TOOL).toContain('<input id="rk-type-name" style={sel} value={name}');
+    expect(TOOL).toContain('{...lockedButtonProps(busy, () => onRemove(t.id), btn)}>지우기</button>');
     expect(TOOL).toContain("을(를) 지울까요?`)) return false; const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }} />");
   });
 });

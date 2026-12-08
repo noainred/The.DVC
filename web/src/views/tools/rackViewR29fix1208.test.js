@@ -151,7 +151,7 @@ describe('R29W-1: 판 목록 창 되돌리기 — 보이는 것으로', () => {
     expect(body).toContain("useEffect(() => { setMsg(''); }, [selVid]);");
     expect(body).toContain("try { const r = await fetchJson('/tools/rack/versions', { corp: corpId }); setList(r); setErr(null); return r; } catch (e) { setErr(e); return null; }");
     expect(body).not.toMatch(/postJson\('\/tools\/rack\/op', \{ op: 'version\.restore'/);   // 몸통을 창에 다시 쓰지 않는다
-    expect(TOOL).toContain('{...lockedButtonProps(busy, restore)}');   // 31회차 R31W-1: 누름 무시 잠금으로(초점이 남게 — rackViewR31fix1208)
+    expect(TOOL).toContain('{...lockedButtonProps(busy, restore, ');   // 31회차 R31W-1: 누름 무시 잠금으로(초점이 남게 — rackViewR31fix1208) · 32회차: 모양도 같은 도우미
   });
 });
 
@@ -199,7 +199,7 @@ describe('R29W-4: 창의 사유 글 — 오른쪽 칸 맨 위(미리 보기가 �
     const body = TOOL.slice(TOOL.indexOf('function VersionsModal('), TOOL.indexOf('\nexport default function RackTool('));
     expect(body).toContain("useEffect(() => { if (!msg) return; const el = msgRef.current; el?.focus?.({ preventScroll: true }); el?.scrollIntoView?.({ block: 'nearest' }); }, [msg]);");   // 30회차 R30W-2 — 초점도
     expect(body.match(/\{msg \? <div ref=\{msgRef\} role="alert"/g)).toHaveLength(1);
-    const col = body.indexOf("<div style={{ flex: '2 1 420px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>");
+    const col = body.indexOf("<div data-focus-rescue=\"\" style={{ flex: '2 1 420px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>");
     const m = body.indexOf('{msg ? <div ref={msgRef}');
     expect(col).toBeGreaterThan(0);
     expect(body.slice(col, m)).not.toMatch(/\{(detailErr|detail|selVid)/);   // 칸의 첫 줄 — 상세 · 오류 · 읽는 중보다 위

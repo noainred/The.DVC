@@ -47,7 +47,7 @@ describe('SeenRecords 배선', () => {
     expect(seen).toContain('fail: (e) => { apply(seenLoadOutcome(null, e)); setBusy(false); },');
   });
   it('[c05] 고른 것이 없으면 지우기 버튼은 닫힌다', () => {
-    expect(seen).toContain('{...lockedButtonProps(busy || !items.length, onForget)}');   // 31회차 R31W-1: 초점이 남는 잠금
+    expect(seen).toContain('{...lockedButtonProps(busy || !items.length, onForget, ');   // 31회차 R31W-1: 초점이 남는 잠금 · 32회차: 모양도 같은 도우미
     expect(seen).toContain('onForget={forget}');
   });
   it('[c08] 기록 크기 안내는 seenCapText 로(못 읽으면 —)', () => {
@@ -69,7 +69,7 @@ describe('7회차 화면 수정', () => {
     expect(seen).toContain("const load = useCallback(async ({ keepMsg = false } = {}) => {");
     expect(seen).toContain("setBusy(true); if (!keepMsg) setMsg('');");
     // 단추 onClick 은 이벤트를 load 에 넘기지 않는다(이벤트 객체가 keepMsg 자리에 들어가지 않게)
-    expect(seen).toContain('{...lockedButtonProps(busy, onLoad)}>지금 등록부에 없는 기록 보기</button>');
+    expect(seen).toContain('{...lockedButtonProps(busy, onLoad, btn)}>지금 등록부에 없는 기록 보기</button>');
     expect(seen).toContain('onLoad={() => load()}');   // 22회차: 그리기 컴포넌트로 나눴다 — 이벤트를 load 에 넘기지 않는 것은 그대로
     expect(count(seen, 'onClick={load}')).toBe(0);
   });
