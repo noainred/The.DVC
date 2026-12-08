@@ -261,8 +261,8 @@ function runConfig(env, { bak = '' } = {}) {
   const appDst = path.join(prefix, 'app');
   fs.mkdirSync(path.join(appDst, 'server', 'config'), { recursive: true });
   // VP_PREFIX_REAL — install.sh 2) 가 구하는 설치 폴더의 실제 경로(4) 설정 이전이 후보 폴더의 실제 경로를 이것과 대조한다 · dbg2 I2-F1)
-  const script = `CONFIG_DIR="$1"; SCRIPT_DIR="$2"; PREFIX="$3"; PORT=4711; BAK="$4"; APP_DST="$5"; VP_PREFIX_REAL="$6"\n${CFG_REGION}`;
-  return bash(script, [env.cfg, path.join(ROOT, 'packaging', 'offline'), prefix, bak, appDst, fs.realpathSync(prefix)]);
+  const script = `CONFIG_DIR="$1"; SCRIPT_DIR="$2"; PREFIX="$3"; PORT=4711; BAK="$4"; APP_DST="$5"\nVP_PREFIX_REAL="$(cd -P -- "$PREFIX" && pwd -P)"; VP_PREFIX_ID="$(stat -c %d:%i -- "$VP_PREFIX_REAL")"   # install.sh 2) 가 고정하는 설치 폴더(dbg4 vp_cd_prefix)\n${CFG_REGION}`;
+  return bash(script, [env.cfg, path.join(ROOT, 'packaging', 'offline'), prefix, bak, appDst]);
 }
 
 test('INJPKG-01 ⑦ 4) — portal.env 가 링크면 대상에 덧붙이거나(>>) 그 내용을 CONFIG_DIR 로 옮기지(sed -i) 않는다 · settings-owners.txt 매달린 링크로 파일을 만들지 않는다', () => {
@@ -334,7 +334,7 @@ function runPerm(env, { swapTo = null } = {}) {
   const swap = swapTo
     ? `eval "orig_$(declare -f vp_chown_tree_except)"\nvp_chown_tree_except() { orig_vp_chown_tree_except "$@"; rm -f -- "$CONFIG_DIR/release-signing-keys.conf"; ln -s "$SWAP" "$CONFIG_DIR/release-signing-keys.conf"; }`
     : '';
-  const script = `CONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"; SWAP="$4"\n${swap}\n${PERM_REGION}`;
+  const script = `CONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"; SWAP="$4"\nVP_PREFIX_REAL="$(cd -P -- "$PREFIX" && pwd -P)"; VP_PREFIX_ID="$(stat -c %d:%i -- "$VP_PREFIX_REAL")"   # install.sh 2) 가 고정하는 설치 폴더(dbg4 vp_cd_prefix)\n${swap}\n${PERM_REGION}`;
   return bash(script, [env.cfg, SVC, prefix, swapTo || '']);
 }
 

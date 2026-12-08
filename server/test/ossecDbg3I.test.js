@@ -55,7 +55,14 @@ function snap(dir) {
   return out;
 }
 
-const SWAP = region('# 2) Runtime', '# 4) Config');
+function shellFn(text, name) {
+  const a = text.indexOf(`\n${name}() {`);
+  if (a < 0) return null;
+  const b = text.indexOf('\n}\n', a + 1);
+  return b < 0 ? null : text.slice(a + 1, b + 2);
+}
+// dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
+const SWAP = `${['vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n')}\n${region('# 2) Runtime', '# 4) Config')}`;
 const T = 1764900000;
 function env({ withOld = true } = {}) {
   const d = tmp('e');
@@ -121,12 +128,12 @@ test('F-1 $PREFIX 가 링크였다가 실제 경로를 구한 직후 다른 곳�
 /* ── F-3 되돌리기까지 실패한 갈래마다 — 안내가 가리키는 것이 실제로 있다 · 작업 폴더에 있는 것은 모두 안내에 있다 ───────────── */
 const failMv = (cond) => `mv() { local s="\${@: -2:1}" d="\${@: -1}"; if ${cond}; then echo "mv: 흉내 실패 $s -> $d" >&2; return 1; fi; command mv "$@"; }`;
 const STUCK = [
-  ['4b 실패 + 앱 되돌리기 실패', '[[ ( "$s" == "$PREFIX/runtime" && "$d" == ./runtime.old ) || "$s" == *"/app.bak."* ]]'],
-  ['4c 실패 + 옛 런타임 되돌리기 실패', '[[ ( "$s" == ./runtime && "$d" == "$PREFIX/runtime" ) || "$s" == ./runtime.old ]]'],
-  ['4c 실패 + 앱 되돌리기 실패', '[[ ( "$s" == ./runtime && "$d" == "$PREFIX/runtime" ) || "$s" == *"/app.bak."* ]]'],
-  ['4d 실패 + 새 런타임 거두기 실패', '[[ "$s" == ./app || ( "$s" == "$PREFIX/runtime" && "$d" == ./runtime ) ]]'],
+  ['4b 실패 + 앱 되돌리기 실패', '[[ ( "$s" == ../runtime && "$d" == ./runtime.old ) || "$s" == ../app.bak.* ]]'],
+  ['4c 실패 + 옛 런타임 되돌리기 실패', '[[ ( "$s" == ./runtime && "$d" == ../runtime ) || "$s" == ./runtime.old ]]'],
+  ['4c 실패 + 앱 되돌리기 실패', '[[ ( "$s" == ./runtime && "$d" == ../runtime ) || "$s" == ../app.bak.* ]]'],
+  ['4d 실패 + 새 런타임 거두기 실패', '[[ "$s" == ./app || ( "$s" == ../runtime && "$d" == ./runtime ) ]]'],
   ['4d 실패 + 옛 런타임 되돌리기 실패', '[[ "$s" == ./app || "$s" == ./runtime.old ]]'],
-  ['4d 실패 + 앱 되돌리기 실패(반증 F-3 갈래)', '[[ "$s" == ./app || "$s" == *"/app.bak."* ]]'],
+  ['4d 실패 + 앱 되돌리기 실패(반증 F-3 갈래)', '[[ "$s" == ./app || "$s" == ../app.bak.* ]]'],
 ];
 const NAME_OF = { 'runtime.old': /runtime\.old\(옛 런타임\)/, runtime: /(^|· )runtime\(새 꾸러미의 런타임 복사본\)/, app: /(^|· )app\(새 꾸러미의 앱 복사본\)/ };
 for (const [label, cond] of STUCK) {
@@ -154,30 +161,30 @@ for (const [label, cond] of STUCK) {
   });
 }
 
-/* ── 전제 알림 — $PREFIX 의 위 폴더 소유 ───────────────────────────────────────────────────────────── */
-const PARENT_WARN = /⚠ 설치 폴더의 위 폴더\(.*\)가 root 소유가 아니라, 서비스 계정이 침해된 경우 설치 폴더 이름 자체를 바꿔칠 수 있습니다/;
-/** 이 시험의 임시 폴더 길이 root 전용인가(같은 판정 함수로) — 아니면 '조용' 시험의 전제가 없다 */
-const baseRootOnly = IS_ROOT && spawnSync('bash', ['-c', `source ${JSON.stringify(LIB)}; vp_path_root_only "$1"`, '_', BASE]).status === 0;
+/* ── 전제 알림 — $PREFIX 의 위 길(dbg4 반증 3회차 M-1 · L-1 로 판정 바뀜: 바로 위 폴더는 sticky 도 '다른 계정이 쓸 수 있음') ─────────── */
+const PARENT_WARN = /^⚠ 설치 폴더의 위 길\(.*\)을 root 말고 다른 계정도 바꿀 수 있습니다 — /m;
+const INSTALL_FN = (n) => { const a = INSTALL.indexOf(`\n${n}() {`); const b = INSTALL.indexOf('\n}\n', a + 1); return INSTALL.slice(a + 1, b + 2); };
+/** 이 시험의 임시 폴더 아래 설치 폴더의 위 길이 root 전용인가(install.sh 의 같은 판정 함수로) — 아니면 '조용' 시험의 전제가 없다 */
+const baseRootOnly = IS_ROOT && spawnSync('bash', ['-c', `source ${JSON.stringify(LIB)}\n${INSTALL_FN('vp_prefix_parent_ok')}\nvp_prefix_parent_ok "$1"`, '_', path.join(BASE, 'p')]).status === 0;
 
-test('전제 알림 — 위 폴더가 root 소유(그룹 · 기타 쓰기 없음)면 조용하다 · sticky 폴더(1777)는 받는다', { skip: !baseRootOnly && 'root 이고 임시 폴더의 위 폴더들이 root 전용이어야 한다' }, () => {
+test('전제 알림 — 위 길이 root 전용(바로 위 폴더 0755 · 그 위 sticky 폴더의 root 항목은 괜찮음)이면 조용하다', { skip: !baseRootOnly && 'root 이고 임시 폴더의 위 길이 root 전용이어야 한다' }, () => {
   const e = env();
   const r = run(e, '', { lib: true });
   assert.equal(r.status, 0, r.stderr);
-  assert.doesNotMatch(r.stdout + r.stderr, /위 폴더/);
+  assert.doesNotMatch(r.stdout + r.stderr, /위 길|위 폴더/);
   newPlaced(e, 'root 위 폴더');
-  const f = env();
-  fs.chmodSync(f.d, 0o1777);
-  const r2 = run(f, '', { lib: true });
-  assert.equal(r2.status, 0, r2.stderr);
-  assert.doesNotMatch(r2.stdout + r2.stderr, /위 폴더/, 'sticky 는 남의 항목을 바꾸지 못한다');
 });
 
-test('전제 알림 — 위 폴더가 root 소유가 아니면(서비스 계정 소유 · 그룹 쓰기) ⚠ 한 줄만 · 설치는 계속한다', () => {
+test('전제 알림 — 위 길을 다른 계정이 바꿀 수 있으면(바로 위 sticky 1777 · 1775 · 다른 계정 소유 · 그룹 쓰기 · 더 위가 다른 계정 · 남의 폴더 안 링크) ⚠ 하나 · 설치는 계속한다', () => {
   const cases = [];
   if (IS_ROOT) {
+    cases.push(['바로 위 폴더가 sticky 1777(반증 3회차 M-1 — 예전에는 조용했다)', (e) => fs.chmodSync(e.d, 0o1777)]);
+    cases.push(['바로 위 폴더가 sticky 1775(그룹 쓰기)', (e) => fs.chmodSync(e.d, 0o1775)]);
     cases.push(['다른 계정 소유', (e) => fs.chownSync(e.d, 65534, 65534)]);
     cases.push(['root 소유 · 그룹 쓰기', (e) => fs.chmodSync(e.d, 0o775)]);
     cases.push(['더 위 폴더가 다른 계정 소유', (e) => { const up = path.dirname(e.d); const mid = path.join(up, `mid${++seq}`); fs.mkdirSync(mid); fs.chmodSync(mid, 0o755); const nd = path.join(mid, 'e'); fs.renameSync(e.d, nd); fs.chownSync(mid, 65534, 65534); e.d = nd; e.pkg = path.join(nd, 'pkg'); e.prefix = path.join(nd, 'p'); e.log = path.join(nd, 'log'); }]);
+    // 반증 3회차 L-1: 준 경로가 '다른 계정 소유 폴더 안의 링크' 를 지난다(실제 경로의 위 폴더는 root 0755) — 예전에는 실제 경로만 봐 조용했다
+    cases.push(['남의 폴더 안 링크를 지나는 경로(L-1)', (e) => { const up = path.dirname(e.d); const a = path.join(up, `a${++seq}`); fs.mkdirSync(a); fs.chmodSync(a, 0o755); fs.symlinkSync(e.d, path.join(a, 'b')); fs.chownSync(a, 65534, 65534); e.prefix = path.join(a, 'b', 'p'); }]);
   } else {
     cases.push(['이 계정 소유(비 root)', () => {}]);
   }
@@ -187,8 +194,9 @@ test('전제 알림 — 위 폴더가 root 소유가 아니면(서비스 계정 
     const r = run(e, '', { lib: true });
     assert.equal(r.status, 0, `${label} — 설치는 계속: ${r.stderr}`);
     assert.match(r.stdout, PARENT_WARN, label);
-    assert.equal((r.stdout + r.stderr).split('\n').filter((l) => l.includes('위 폴더')).length, 1, `${label} — 한 줄`);
-    assert.ok(r.stdout.includes(`위 폴더(${path.dirname(fs.realpathSync(e.prefix))} 또는 그 위)`), `${label} — 본 폴더를 적는다`);
+    assert.equal((r.stdout.match(/^⚠ 설치 폴더의 위 길/gm) || []).length, 1, `${label} — ⚠ 하나`);
+    assert.ok(r.stdout.includes(`위 길(${path.dirname(e.prefix)} 쪽)`), `${label} — 준 경로의 위 폴더를 적는다`);
+    assert.match(r.stdout, /SELinux 라벨 복원\(restorecon\)과 서비스 단위가 실행하는 경로는 그 이름을 따릅니다/, `${label} — 남는 전제를 사실대로`);
     newPlaced(e, label);
   }
 });
@@ -197,19 +205,22 @@ test('전제 알림 — 판정 함수가 없으면(release-verify-lib.sh 없는 
   const e = env();
   const r = run(e, '', { lib: false });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /root 소유인지 확인하지 못했습니다\(release-verify-lib\.sh 없음\)/);
+  assert.match(r.stdout, /root 만 바꿀 수 있는지 확인하지 못했습니다\(release-verify-lib\.sh 없음\)/);
   newPlaced(e, '판정 함수 없음');
 });
 
-test('전제 알림 — install.sh 는 판정 함수를 0) 에서 source 하고, 알림은 실제 경로를 구한 뒤 · 교체 전에 · 멈추지 않는다(정적)', () => {
+test('전제 알림 — install.sh 는 판정 함수를 0) 에서 source 하고, 알림은 설치 폴더를 고정한 뒤 · 교체 전에 · 멈추지 않는다(정적)', () => {
   const src = INSTALL.indexOf('source "$SCRIPT_DIR/release-verify-lib.sh"');
-  const real = INSTALL.indexOf('VP_PREFIX_REAL="$(readlink -m -- "$PREFIX")"');
-  const chk = INSTALL.indexOf('vp_path_root_only "$VP_E"');
+  const real = INSTALL.indexOf('VP_PREFIX_REAL="$(readlink -m -- "$(dirname -- "$PREFIX")")/${PREFIX##*/}"');
+  const chk = INSTALL.indexOf('vp_prefix_parent_ok "$PREFIX" || VP_E=$?');
   const work = INSTALL.indexOf('VP_WORK=""');
   assert.ok(src > 0 && real > src && chk > real && work > chk, `순서 ${src} < ${real} < ${chk} < ${work}`);
   const blk = INSTALL.slice(chk, INSTALL.indexOf('\nfi\n', chk));
   assert.doesNotMatch(blk, /\bexit\b|\breturn\b/, '알리기만 — 멈추지 않는다');
-  assert.match(fs.readFileSync(path.join(ROOT, 'packaging/offline/OFFLINE-INSTALL.md'), 'utf8'), /위 폴더.*root 소유/, '설치 문서에 한 줄');
+  assert.doesNotMatch(INSTALL, /vp_path_root_only "\$VP_E"/, 'sticky 를 받는 옛 판정(vp_path_root_only)으로 설치 폴더의 위를 보지 않는다');
+  const doc = fs.readFileSync(path.join(ROOT, 'packaging/offline/OFFLINE-INSTALL.md'), 'utf8');
+  assert.match(doc, /바로 위 폴더는 sticky\(`\/tmp` 같은 1777\)여도 해당한다/, '설치 문서 — sticky 도 해당');
+  assert.doesNotMatch(doc, /sticky 폴더는 괜찮음/, '틀린 옛 문장이 남지 않는다');
 });
 
 /* ── F-2 root 로만 도는 설치 시험을 CI 에서 돌린다 ─────────────────────────────────────────────────── */
@@ -223,7 +234,7 @@ test('F-2 ci.yml — 서버 단위테스트 뒤에 설치 스크립트 시험을
   assert.match(step, /working-directory: server/);
   assert.match(step, /set -o pipefail/, 'tee 로 받아도 시험 실패가 단계 실패가 된다');
   assert.match(step, /sudo env "PATH=\$PATH" node --test --test-reporter=tap --import \.\/test\/_isolateConfig\.js --experimental-sqlite/);
-  for (const f of ['test/ossecDbg1I.test.js', 'test/ossecDbg2I.test.js', 'test/ossecDbg3I.test.js']) assert.ok(step.includes(f), f);
+  for (const f of ['test/ossecDbg1I.test.js', 'test/ossecDbg2I.test.js', 'test/ossecDbg3I.test.js', 'test/ossecDbg4I.test.js']) assert.ok(step.includes(f), f);
   assert.doesNotMatch(step, /continue-on-error/);
   // 단계의 셸을 그대로 돌린다 — sudo 를 흉내 내 가짜 TAP 출력을 주고 끝 코드를 본다(건너뜀이 조용히 지나가지 않는가)
   const lines = step.split('\n');

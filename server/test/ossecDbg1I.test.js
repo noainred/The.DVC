@@ -50,7 +50,8 @@ const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return 
 const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
 
 /* ── 2) 3) 런타임 · 앱 교체 ─────────────────────────────────────────────────────────────────────────── */
-const SWAP = region('# 2) Runtime', '# 4) Config');
+// dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
+const SWAP = `${['vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n')}\n${region('# 2) Runtime', '# 4) Config')}`;
 const T = 1764900000;
 /** 옛 런타임 · 앱이 있는 설치 폴더 + 새 꾸러미. shim 은 구간 앞에 끼우는 셸(흉내). */
 function swapEnv() {
@@ -201,7 +202,7 @@ vp_fail_now() {
   return 0; }
 chown() { if [[ " $* " != *" -R "* ]]; then command chown "$@"; return; fi; command chown "$@" 2>/dev/null || true; vp_fail_now; }
 find() { if [[ "$*" != *"-exec chown"* ]]; then command find "$@"; return; fi; command find "$@" 2>/dev/null || true; vp_fail_now; }`;
-  const script = `set -euo pipefail\n${FNS}\n${shim}\nCONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"\n${PERM}\necho END`;
+  const script = `set -euo pipefail\n${FNS}\n${shim}\nCONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"\nVP_PREFIX_REAL="$(cd -P -- "$PREFIX" && pwd -P)"; VP_PREFIX_ID="$(stat -c %d:%i -- "$VP_PREFIX_REAL")"   # install.sh 2) 가 고정하는 설치 폴더(dbg4 vp_cd_prefix)\n${PERM}\necho END`;
   const r = spawnSync('bash', ['-c', script, '_', cfg, SVC, prefix], { encoding: 'utf8', env: { ...process.env, MODE: mode, CNT: path.join(d, 'cnt'), STUCK: stuck } });
   return { r, cfg, prefix, stuck };
 }

@@ -81,16 +81,16 @@ vp_check_prefix() {
 # vp_prefix_dir_ok <prefix> — 이미 있는 폴더는 이 포탈의 설치본(app·runtime·이전 백업 · 끊긴 설치의 작업 폴더 .vp-install.*)이거나 비어 있을 때만(lost+found 만 있는 마운트 지점 포함).
 #   다른 프로그램의 폴더를 서비스 계정 소유로 바꾸지 않게 한다(chown -R).
 vp_prefix_dir_ok() {
-  local p="$1" e n=0
+  local p="$1" shown="${2:-$1}" e n=0
   [[ -e "$p" ]] || return 0
-  [[ -d "$p" && ! -L "$p" ]] || { echo "--prefix '$p' 는 폴더가 아닙니다(또는 심볼릭 링크)." >&2; return 1; }
+  [[ -d "$p" && ! -L "$p" ]] || { echo "--prefix '$shown' 는 폴더가 아닙니다(또는 심볼릭 링크)." >&2; return 1; }
   [[ -d "$p/app" || -d "$p/runtime" ]] && return 0
   for e in "$p"/* "$p"/.[!.]*; do
     [[ -e "$e" || -L "$e" ]] || continue
     case "${e##*/}" in lost+found|app.bak.*|app.new.*|.vp-install.*) ;; *) n=$((n + 1)) ;; esac
   done
   if (( n > 0 )); then
-    echo "--prefix '$p' 는 이미 다른 파일이 든 폴더입니다(포탈 설치본 app/·runtime/ 이 없음) — 서비스 계정 소유로 바꾸지 않도록 멈춥니다. 빈 전용 폴더를 지정하세요." >&2
+    echo "--prefix '$shown' 는 이미 다른 파일이 든 폴더입니다(포탈 설치본 app/·runtime/ 이 없음) — 서비스 계정 소유로 바꾸지 않도록 멈춥니다. 빈 전용 폴더를 지정하세요." >&2
     return 1
   fi
   return 0
@@ -128,7 +128,7 @@ vp_chown_tree_except() {
 #   남은 것이 없으면 0(사라진 파일만 탓한 것) · 남았으면 사유와 함께 1(호출 줄이 set -e 로 멈춘다).
 #   ⚠ INJPKG-01: 다시 할 때도 같은 함수로 — root 소유 호스트 키 파일을 넘기지 않고(vp_chown_tree_except) 링크를 따라가지 않는다(-h · -R 기본 -P).
 vp_chown_retry() {
-  local dir="$1" owner="$2" keep="$3" i u g left
+  local dir="$1" owner="$2" keep="$3" shown="${4:-$1}" i u g left
   for i in 1 2 3; do
     sleep 1
     if [[ -n "$keep" ]]; then
@@ -140,7 +140,7 @@ vp_chown_retry() {
   u="${owner%%:*}"; g="${owner#*:}"
   # 확인할 수 없으면 '남은 것 없음' 으로 치지 않는다(find 가 계정 이름을 몰라 빈 출력을 내는 경우 등)
   if [[ ! -d "$dir" || -L "$dir" ]] || ! getent passwd "$u" >/dev/null 2>&1 || ! getent group "$g" >/dev/null 2>&1; then
-    echo "✖ $dir 의 소유자를 $owner 로 바꾸지 못했고(위 chown 오류) 남은 것을 확인할 수도 없습니다 — 설치를 멈춥니다." >&2
+    echo "✖ $shown 의 소유자를 $owner 로 바꾸지 못했고(위 chown 오류) 남은 것을 확인할 수도 없습니다 — 설치를 멈춥니다." >&2
     echo "  런타임 · 앱은 이미 이 패키지로 바뀌었고 서비스 단위 설치 · 재시작은 하지 않았습니다. 원인을 고친 뒤 install.sh 를 다시 실행하세요." >&2
     return 1
   fi
@@ -150,12 +150,42 @@ vp_chown_retry() {
     left="$(find "$dir" \( ! -user "$u" -o ! -group "$g" \) -print -quit 2>/dev/null || true)"
   fi
   if [[ -z "$left" ]]; then
-    echo "⚠ $dir 의 chown 이 오류를 냈지만(도는 포탈이 쓰고 지운 임시 파일 등 — 위 오류) 남은 파일은 모두 $owner 소유입니다 — 설치를 계속합니다."
+    echo "⚠ $shown 의 chown 이 오류를 냈지만(도는 포탈이 쓰고 지운 임시 파일 등 — 위 오류) 남은 파일은 모두 $owner 소유입니다 — 설치를 계속합니다."
     return 0
   fi
-  echo "✖ $dir 안에 소유자를 $owner 로 바꾸지 못한 것이 남았습니다(예: $left) — 설치를 멈춥니다(포탈이 읽거나 쓰지 못한다)." >&2
+  echo "✖ $shown 안에 소유자를 $owner 로 바꾸지 못한 것이 남았습니다(예: $left) — 설치를 멈춥니다(포탈이 읽거나 쓰지 못한다)." >&2
   echo "  런타임 · 앱은 이미 이 패키지로 바뀌었고 서비스 단위 설치 · 재시작은 하지 않았습니다. 그 파일을 확인한 뒤(변경 불가 속성 lsattr · 읽기 전용 마운트) install.sh 를 다시 실행하세요." >&2
   return 1
+}
+# vp_cd_prefix — (서브셸 안에서 부른다 — cwd 가 바뀐다) 설치 폴더로 들어가, 2) 에서 고정한 **그 폴더**(장치:inode)인지 본다. 0 = 들어감.
+#   반증 3회차 M-1: 설치 폴더는 서비스 계정 소유라, 위 폴더가 sticky(1777)여도 그 계정이 자기 폴더 이름을 바꾸고 그 자리에 바깥으로 가는 링크를 둘 수 있다
+#   (sticky 는 남의 항목만 막는다). 그래서 2) 뒤에도 root 가 설치 폴더 안을 바꾸는 곳(5) 소유 변경 · SELinux 보정 · 4) 설정 이전)은 '$PREFIX/…' 경로를
+#   쓰지 않고 이 함수로 들어간 자리에서 상대 경로로 한다. 경로가 아니라 장치:inode 로 보는 이유 — 다른 계정이 쓸 수 있는 위 폴더면 같은 이름 자리에
+#   그 안의 다른 root 폴더를 옮겨 놓을 수 있다(경로 대조는 같은 이름이라 통과한다). 장치:inode 가 같으면 그 폴더 자체다(경로 대조는 더할 것이 없어
+#   두지 않는다 — 4회차 변이 D04 생존으로 확인 · 설치 폴더가 다른 곳으로 옮겨졌어도 그 폴더 안을 바꾸는 것이라 바깥에 작용하지 않는다).
+vp_cd_prefix() {
+  cd -P -- "$PREFIX" 2>/dev/null || return 1
+  [[ "$(stat -c '%d:%i' -- . 2>/dev/null)" == "$VP_PREFIX_ID" ]]
+}
+# vp_prefix_parent_ok <prefix> — 전제 알림용: 설치 폴더를 찾아가는 **위 길**을 root 말고 누가 바꿀 수 있는가(반증 3회차 M-1 · L-1).
+#   0 = root 만 · 1 = 다른 계정도(VP_PARENT_WHY 에 사유) · 2 = 판정 함수 없음(release-verify-lib.sh 없는 옛 형식).
+#   ① 준 경로의 위 폴더 길을 마디마다(링크는 링크가 놓인 폴더까지) vp_path_controllers 로 — 실제 경로의 위 폴더만 보면 '남의 폴더 안 링크' 를 놓친다(L-1).
+#      그 함수는 sticky 폴더를 받는다 — 그 안의 **다음 마디가 root 소유**면 맞다(남이 root 항목을 바꾸지 못한다 · 남의 소유면 그 소유자를 답한다).
+#   ② 바로 위 폴더는 sticky 여도 안 된다 — 그 안의 다음 마디가 곧 설치 폴더이고, 설치 폴더는 5) 뒤 서비스 계정 소유라 그 계정이 이름을 바꿀 수 있다
+#      (sticky 를 받던 vp_path_root_only 판정이 이 경우 조용했다 — M-1). 그래서 바로 위 폴더는 그룹 · 기타 쓰기가 아예 없어야 한다.
+vp_prefix_parent_ok() {
+  local parent c m
+  VP_PARENT_WHY=""
+  declare -F vp_path_controllers >/dev/null || return 2
+  parent="$(dirname -- "$1")"
+  if ! c="$(vp_path_controllers "$parent")"; then VP_PARENT_WHY="$(vp_path_controllers_text "$c")"; return 1; fi
+  if [[ -n "$c" ]]; then VP_PARENT_WHY="그 길에 root 가 아닌 소유자가 있습니다(uid:gid $c)"; return 1; fi
+  if ! m="$(LC_ALL=C stat -L -c '%a' -- "$parent" 2>/dev/null)" || ! [[ "$m" =~ ^[0-7]{3,4}$ ]]; then VP_PARENT_WHY="$parent 를 확인하지 못했습니다"; return 1; fi
+  if (( 8#$m & 8#022 )); then
+    VP_PARENT_WHY="$parent 를 다른 계정도 쓸 수 있습니다(권한 $m — sticky 여도 설치 폴더는 서비스 계정 소유라 그 계정이 이름을 바꿀 수 있습니다)"
+    return 1
+  fi
+  return 0
 }
 
 # vp_rma_env_request <portal.env> — RMA sudoers 를 넓히는 요청 값(RMA_SERVICE_UNITS·RMA_ALLOW_REBOOT)과 그 파일을 믿을 수 있는지.
@@ -679,10 +709,13 @@ fi
 #   ① 자리는 현재 폴더(cwd)로 고정한다 — 폴더의 inode 는 이름이 rename 돼도 그대로라 상대 경로는 갈아끼울 수 없다.
 #   ② 복사 · 지우기는 root 만 들어갈 수 있는 작업 폴더($PREFIX/.vp-install.<무작위> · root 0700) **안에서만** 상대 경로로 한다 —
 #      서비스 계정은 그 안의 이름을 바꿀 수 없다(들어갈 수도 없다).
-#   ③ 제자리 교체는 $PREFIX **바로 아래 이름의 rename(mv -T)** 으로만 한다 — rename 은 마지막 이름이 링크여도 따라가지 않는다
-#      (링크면 링크 자체가 옮겨지고 · 내용 있는 폴더면 실패한다).
-#   ⚠ 전제: $PREFIX 의 부모 폴더들은 root 소유다(서비스 계정이 $PREFIX 이름 자체를 바꿀 수 없다) — 이번 범위에서 부모 소유는 검사하지 않는다.
-#   ⚠ 이 구간에 '$PREFIX 아래 두 단계 이상' 을 경로로 지우거나 복사하는 줄을 두지 말 것(test/ossecDbg1I.test.js 가 막는다).
+#   ③ 제자리 교체는 설치 폴더 **바로 아래 이름의 rename(mv -T)** 으로만 하고, 설치 폴더는 작업 폴더에서 본 '..' 로 부른다(dbg4 — 아래 ③ 근거) —
+#      rename 은 마지막 이름이 링크여도 따라가지 않는다(링크면 링크 자체가 옮겨지고 · 내용 있는 폴더면 실패한다).
+#   dbg4(반증 3회차 M-1): 예전에는 '$PREFIX 의 부모 폴더들은 root 소유' 를 전제로 교체를 "$PREFIX/runtime" 같은 경로로 했다 — 위 폴더가 sticky(/tmp 등)면
+#   그 전제가 깨져도 알림이 조용했고, 서비스 계정이 설치 폴더 이름을 바깥으로 가는 링크로 바꿔 root 가 바깥을 지우고 덮었다(재현 3/3). 이제 교체 · 되돌리기 ·
+#   정리는 그 전제가 필요 없다. 남는 전제(경로로 받는 restorecon · 서비스 단위)는 아래 전제 알림이 사실대로 알린다.
+#   ⚠ 설치 폴더에 들어간 뒤로는 이 구간 · 4) 설정 이전 · 5) 소유 변경 · SELinux 보정에서 $PREFIX · $APP_DST · $BAK 를 경로로 받아 바꾸는 줄을 두지 말 것
+#     (작업 폴더에서 본 '..' · vp_cd_prefix 안의 '.' 로만 — test/ossecDbg4I.test.js '정적' 이 막는다).
 #   복사본은 root 로 실행하지 않는다(위 VP_CFG_NODE 규칙 그대로).
 # vp_stage_tree <원본 폴더> <작업 폴더 안 상대 경로> <이름> — 원본을 작업 폴더 안으로 통째로 복사한다(실패하면 알리고 1 — 정리는 부르는 쪽 vp_work_abort).
 #   -T: 대상이 이미 있으면 그 **안으로** 넣지 않는다(작업 폴더는 방금 만든 빈 폴더라 이미 있을 수 없다 — 방어 깊이).
@@ -713,87 +746,106 @@ vp_plain_dir_or_absent() {
 }
 # vp_work_abort — 아무것도 바꾸지 않은 채(또는 다 되돌린 뒤) 멈출 때: 작업 폴더 안의 복사본만 지우고(cwd 상대 — root 전용 폴더 안) 작업 폴더를 지운다.
 #   옛 런타임(./runtime.old)이 작업 폴더에 남아 있으면 부르지 않는다(vp_work_stuck).
+#   작업 폴더는 '..'(= 고정한 설치 폴더 — 아래 ③ 근거)에서 그 이름으로 지운다. 서비스 계정이 이름을 바꿔 두었으면 rmdir 이 실패하거나 그 계정의 빈 폴더를 지울 뿐이다.
 vp_work_abort() {
   rm -rf -- ./runtime ./app || true
-  cd / || return 0
-  rmdir -- "${PREFIX:?}/${VP_WORK:?}" 2>/dev/null || echo "⚠ 작업 폴더($PREFIX/$VP_WORK)를 지우지 못했습니다 — 확인한 뒤 직접 지우세요." >&2
+  cd .. 2>/dev/null && rmdir -- "./${VP_WORK:?}" 2>/dev/null || echo "⚠ 작업 폴더($PREFIX/$VP_WORK)를 지우지 못했습니다 — 확인한 뒤 직접 지우세요." >&2
+  cd / || true
   return 0
 }
 # vp_work_stuck — 되돌리기까지 실패했을 때: 지금 무엇이 어디에 있는지 그대로 알리고 아무것도 더 지우지 않는다(조용히 넘어가지 않는다).
-#   부르는 곳은 모두 작업 폴더 안(cwd)이다 — 안에 **지금 실제로 있는 것만** 적는다(반증 2회차 F-3: 4d 실패 갈래는 runtime.old 를 이미
-#   제자리로 되돌렸는데 안내가 '안의 runtime.old 는 옛 런타임' 이라고 적었다). 옛 앱도 백업 이름에 실제로 있을 때만 적는다.
+#   부르는 곳은 모두 작업 폴더 안(cwd)이다 — 안에 **지금 실제로 있는 것만** 적는다(반증 2회차 F-3). 부르는 갈래(4b · 4c · 4d 실패)마다 작업 폴더에는
+#   늘 새 꾸러미 복사본(runtime 또는 app)이 남아 있다 — '비어 있음' 갈래는 닿지 않아 두지 않는다(반증 3회차 L-4 K4).
+#   반증 3회차 L-2: ① 백업 이름을 정했는데 그 자리에 없으면(누가 옮김) 그 사실을 적는다 ② 제자리 runtime · app 이 이 설치가 둔 것 기준으로 무엇인지
+#   적는다(4d 실패 + 새 런타임 빼기 실패면 제자리 runtime 은 **새** 런타임이다 — 옛 앱과 섞인 상태).
 vp_work_stuck() {
-  local inside=""
+  local inside="" rt="" app=""
   echo "✖ 되돌리기도 실패했습니다 — 설치 폴더가 반쯤 바뀐 상태일 수 있습니다. 아무것도 더 지우지 않고 멈춥니다. 지금 있는 곳:" >&2
-  if [[ -n "$BAK" ]] && [[ -e "$BAK" || -L "$BAK" ]]; then echo "  옛 앱: $BAK (제자리 $APP_DST 로 옮기면 되돌아갑니다 — 그 자리에 다른 것이 있으면 먼저 확인)" >&2; fi
+  if [[ -n "$BAK" ]]; then
+    if [[ -e "../$VP_BAK_NAME" || -L "../$VP_BAK_NAME" ]]; then
+      echo "  옛 앱: $BAK (제자리 $APP_DST 로 옮기면 되돌아갑니다 — 그 자리에 다른 것이 있으면 먼저 확인)" >&2
+    elif [[ "$VP_APP_AT" != old ]]; then
+      echo "  옛 앱: 백업 이름($BAK)에 없습니다 — 이 설치가 옮긴 뒤 누가 옮겼을 수 있습니다(침해 여부를 확인하세요). $PREFIX 의 app.bak.* 와 제자리 $APP_DST 를 확인하세요." >&2
+    fi
+  fi
   if [[ -e ./runtime.old || -L ./runtime.old ]]; then inside+=" · runtime.old(옛 런타임)"; fi
   if [[ -e ./runtime || -L ./runtime ]]; then inside+=" · runtime(새 꾸러미의 런타임 복사본)"; fi
   if [[ -e ./app || -L ./app ]]; then inside+=" · app(새 꾸러미의 앱 복사본)"; fi
-  if [[ -n "$inside" ]]; then
-    echo "  작업 폴더: $PREFIX/$VP_WORK (root 전용) — 안에 ${inside# · }" >&2
-  else
-    echo "  작업 폴더: $PREFIX/$VP_WORK (root 전용 — 비어 있음)" >&2
-  fi
-  echo "  제자리: $PREFIX/runtime · $APP_DST — 각각 무엇인지 ls -la 로 확인한 뒤 옛 것을 제자리로 옮기고(mv -T) install.sh 를 다시 실행하세요." >&2
+  echo "  작업 폴더: $PREFIX/$VP_WORK (root 전용) — 안에 ${inside# · }" >&2
+  case "$VP_RT_AT" in old) rt="옛 런타임" ;; new) rt="**새** 꾸러미의 런타임(옛 앱과 맞지 않을 수 있습니다)" ;; *) rt="이 설치가 둔 것 없음(비어 있어야 합니다)" ;; esac
+  case "$VP_APP_AT" in old) app="옛 앱" ;; new) app="새 꾸러미의 앱" ;; *) app="이 설치가 둔 것 없음(비어 있어야 합니다)" ;; esac
+  echo "  제자리(이 설치가 마지막으로 둔 것 기준): $PREFIX/runtime = $rt · $APP_DST = $app — ls -la 로 실제를 확인한 뒤 옛 것을 제자리로 옮기고(mv -T) install.sh 를 다시 실행하세요." >&2
   cd / || true
 }
-# vp_undo_app — 백업으로 옮긴 옛 앱을 제자리로(백업이 없으면 할 일 없음)
+# vp_undo_app — 백업으로 옮긴 옛 앱을 제자리로(백업이 없으면 할 일 없음). 작업 폴더에서 본 상대 경로(아래 ③).
 vp_undo_app() {
   [[ -n "$BAK" ]] || return 0
-  if mv -T -- "$BAK" "$APP_DST"; then echo "  기존 앱을 되돌렸습니다($APP_DST) — 서비스는 건드리지 않았습니다." >&2; return 0; fi
+  if mv -T -- "../$VP_BAK_NAME" ../app; then VP_APP_AT=old; echo "  기존 앱을 되돌렸습니다($APP_DST) — 서비스는 건드리지 않았습니다." >&2; return 0; fi
   return 1
 }
 echo "==> Node.js 런타임 설치: $PREFIX/runtime/node"
 APP_DST="$PREFIX/app"
 vp_plain_dir_or_absent "$PREFIX/runtime" "런타임 폴더" || exit 1
 vp_plain_dir_or_absent "$APP_DST" "앱 폴더" || exit 1
-# dbg1 I2: 앱 백업 이름은 런타임을 바꾸기 **전에** 정한다 — `date +%s` 라 서비스 계정이 미리 알고 그 이름의 링크를 심어 둘 수 있었다
-#   (폴더로 가는 링크면 옛 앱이 그 폴더 **안으로** 옮겨졌고 · 매달린 링크면 mv 가 실패해 런타임만 바뀐 채 끝났다 — 재현 dbg1 C/bak · C/bak2).
-#   이미 있는 이름(파일 · 폴더 · 링크)은 피해 다음 초로 — 숫자 꼬리를 지켜 앱 내 업그레이드의 정리(upgrade.js pruneOldBackups)가 그대로 센다.
-#   50개가 모두 있으면 멈춘다(누가 일부러 심은 것 — 아무것도 바꾸지 않은 때). 고른 뒤 그 이름이 생겨도 아래 mv -T 가 실패할 뿐이다(안으로 옮기지 않는다).
-BAK=""
-if [[ -d "$APP_DST" ]]; then
-  BAK="$APP_DST.bak.$(date +%s)"
-  VP_BAK_S="${BAK##*.}"; VP_BAK_N=0
-  if ! [[ "$VP_BAK_S" =~ ^[0-9]{1,12}$ ]]; then echo "✖ 앱 백업 이름의 시각(date +%s)을 읽지 못했습니다('$VP_BAK_S') — 아무것도 바꾸지 않고 멈춥니다." >&2; exit 1; fi
-  while [[ -e "$BAK" || -L "$BAK" ]]; do
-    VP_BAK_N=$((VP_BAK_N + 1))
-    if (( VP_BAK_N > 50 )); then
-      echo "✖ 앱 백업 이름($APP_DST.bak.<초>)이 $((10#$VP_BAK_S)) ~ $((10#$VP_BAK_S + 50)) 모두 이미 있습니다 — 이 설치가 만든 것이 아닐 수 있어 아무것도 바꾸지 않고 멈춥니다." >&2
-      echo "  $PREFIX 의 app.bak.* 를 확인(링크 · 남의 파일이면 침해 여부 확인)해 치운 뒤 install.sh 를 다시 실행하세요." >&2
-      exit 1
-    fi
-    BAK="$APP_DST.bak.$((10#$VP_BAK_S + VP_BAK_N))"
-  done
-fi
 # ① 자리 고정. v3.78(반증 3-3): umask 027(CIS 강화) 서버에서 새로 만드는 $PREFIX 가 0750 이 되어 보안 서비스 계정(기타 사용자)이 들어가지 못했다 —
 #   새로 만드는 폴더만 0755 로(이미 있는 폴더의 권한은 바꾸지 않는다 — 좁혀 둔 곳이면 6) 의 vp_sec_can_run 이 알리고 단위를 깔지 않는다).
+#   고정할 실제 경로는 **위 폴더만** 풀고 마지막 이름은 그대로 잇는다(반증 3회차 M-1): 설치 폴더 이름 자체가 링크면(시작 때 vp_prefix_dir_ok 가 거른 뒤 그사이
+#   바뀐 것) 들어간 곳(링크 대상)이 이것과 달라 멈춘다 — 예전처럼 끝까지 풀면 링크 대상을 설치 폴더로 받아 그 안의 runtime · app 을 바꿨다.
+#   들어간 폴더의 장치:inode 도 적어 둔다(VP_PREFIX_ID — 뒤 단계의 vp_cd_prefix 가 같은 폴더인지 본다).
 ( umask 022; mkdir -p -- "$PREFIX" )
-VP_PREFIX_REAL="$(readlink -m -- "$PREFIX")"
+VP_PREFIX_REAL="$(readlink -m -- "$(dirname -- "$PREFIX")")/${PREFIX##*/}"
 if ! cd -P -- "$PREFIX" || [[ "$(pwd -P)" != "$VP_PREFIX_REAL" ]]; then
   echo "✖ 설치 폴더($PREFIX)로 들어가지 못했거나 들어간 곳이 다릅니다($(pwd -P)) — 아무것도 바꾸지 않고 멈춥니다." >&2
   cd /; exit 1
 fi
-# 전제 알림(반증 2회차 I-4): 위 구조의 방어는 $PREFIX 의 위 폴더들이 root 소유(그룹 · 기타 쓰기 없음 — sticky 는 허용)일 때 성립한다 —
-#   아니면 서비스 계정이 $PREFIX 이름 자체를 바깥으로 가는 링크로 바꿔칠 수 있다(아래 교체는 $PREFIX 문자열 경로로 rename 한다).
-#   판정은 release-verify-lib.sh vp_path_root_only 하나(0) 에서 source). **멈추지 않고 알리기만 한다** — 특이한 경로에 설치한 서버의
-#   업그레이드를 막지 않기 위해서다(그 서버는 지금까지 이 조건 없이 설치 · 업그레이드됐다). 판정 함수가 없으면(옛 패키지 형식) 확인하지 못했다고 알린다.
-VP_E="$(dirname -- "$VP_PREFIX_REAL")"
-if declare -F vp_path_root_only >/dev/null; then
-  if ! vp_path_root_only "$VP_E"; then
-    echo "⚠ 설치 폴더의 위 폴더($VP_E 또는 그 위)가 root 소유가 아니라, 서비스 계정이 침해된 경우 설치 폴더 이름 자체를 바꿔칠 수 있습니다 — 위 폴더를 root 소유(그룹 · 기타 쓰기 없음)로 바꾸는 것을 권합니다(설치는 계속합니다)."
-  fi
-else
-  echo "⚠ 설치 폴더의 위 폴더($VP_E)가 root 소유인지 확인하지 못했습니다(release-verify-lib.sh 없음) — 위 폴더는 root 소유(그룹 · 기타 쓰기 없음)여야 합니다(설치는 계속합니다)."
+VP_PREFIX_ID="$(stat -c '%d:%i' -- .)"
+# 들어간 폴더를 다시 본다(시작 때의 vp_prefix_dir_ok 는 경로로 봤다 — 그 뒤 다른 계정이 쓸 수 있는 위 폴더면 같은 이름 자리에 다른 폴더를 옮겨 놓을 수 있다).
+vp_prefix_dir_ok . "$PREFIX" || { cd /; exit 1; }
+# 전제 알림(반증 2회차 I-4 → 3회차 M-1 · L-1): 이 설치가 root 로 설치 폴더 안을 바꾸는 곳은 모두 고정한 자리(cwd · 장치:inode)에서 하므로 위 폴더를
+#   누가 바꿀 수 있든 설치 폴더 **밖**에 작용하지 않는다(아래 ③ · 4) · 5)). 그래도 위 길을 다른 계정이 바꿀 수 있으면 ① 설치 폴더 이름을 바꿔쳐 설치를
+#   멈추게 할 수 있고 ② SELinux 라벨 복원(restorecon — 경로로 받는다)과 서비스 단위(systemd — 경로로 실행)는 그 이름을 따른다 — 그래서 알린다.
+#   판정은 vp_prefix_parent_ok(바로 위 폴더는 sticky 도 '다른 계정이 쓸 수 있음'). **멈추지 않고 알리기만 한다** — 특이한 경로에 설치한 서버의
+#   업그레이드를 막지 않기 위해서다(거부로 바꿀지는 사용자 결정 사항). 판정 함수가 없으면(옛 패키지 형식) 확인하지 못했다고 알린다.
+VP_PARENT_WHY=""; VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?
+if [[ $VP_E -eq 1 ]]; then
+  echo "⚠ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 말고 다른 계정도 바꿀 수 있습니다 — $VP_PARENT_WHY."
+  echo "  그 계정(위 폴더가 sticky 여도 설치 폴더를 가진 서비스 계정)이 설치 폴더 이름을 바꿔치면: 이 설치는 설치 폴더 안에 고정한 자리에서 바꾸므로 바깥에는 작용하지 않지만 멈출 수 있고," \
+       "SELinux 라벨 복원(restorecon)과 서비스 단위가 실행하는 경로는 그 이름을 따릅니다. 위 폴더를 다른 계정이 쓸 수 있으면(sticky 아님) 설치 전에 그 안의 다른 root 폴더를" \
+       "설치 폴더 자리에 옮겨 놓아 그 소유를 서비스 계정에 넘기게 할 수도 있습니다. 위 폴더를 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)으로 두세요(설치는 계속합니다)."
+elif [[ $VP_E -eq 2 ]]; then
+  echo "⚠ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 만 바꿀 수 있는지 확인하지 못했습니다(release-verify-lib.sh 없음) — 위 폴더는 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)이어야 합니다(설치는 계속합니다)."
+fi
+# dbg1 I2: 앱 백업 이름은 런타임을 바꾸기 **전에** 정한다 — `date +%s` 라 서비스 계정이 미리 알고 그 이름의 링크를 심어 둘 수 있었다
+#   (폴더로 가는 링크면 옛 앱이 그 폴더 **안으로** 옮겨졌고 · 매달린 링크면 mv 가 실패해 런타임만 바뀐 채 끝났다 — 재현 dbg1 C/bak · C/bak2).
+#   이미 있는 이름(파일 · 폴더 · 링크)은 피해 다음 초로 — 숫자 꼬리를 지켜 앱 내 업그레이드의 정리(upgrade.js pruneOldBackups)가 그대로 센다.
+#   50개가 모두 있으면 멈춘다(누가 일부러 심은 것 — 아무것도 바꾸지 않은 때). 고른 뒤 그 이름이 생겨도 아래 mv -T 가 실패할 뿐이다(안으로 옮기지 않는다).
+#   있는지는 고정한 자리(cwd = 설치 폴더)에서 이름으로 본다. BAK 는 안내 · 4) 설정 이전에 쓰는 표시용 전체 경로다.
+BAK=""; VP_BAK_NAME=""
+if [[ -d ./app ]]; then
+  BAK="$APP_DST.bak.$(date +%s)"
+  VP_BAK_S="${BAK##*.}"; VP_BAK_N=0
+  if ! [[ "$VP_BAK_S" =~ ^[0-9]{1,12}$ ]]; then echo "✖ 앱 백업 이름의 시각(date +%s)을 읽지 못했습니다('$VP_BAK_S') — 아무것도 바꾸지 않고 멈춥니다." >&2; cd /; exit 1; fi
+  while [[ -e "./${BAK##*/}" || -L "./${BAK##*/}" ]]; do
+    VP_BAK_N=$((VP_BAK_N + 1))
+    if (( VP_BAK_N > 50 )); then
+      echo "✖ 앱 백업 이름($APP_DST.bak.<초>)이 $((10#$VP_BAK_S)) ~ $((10#$VP_BAK_S + 50)) 모두 이미 있습니다 — 이 설치가 만든 것이 아닐 수 있어 아무것도 바꾸지 않고 멈춥니다." >&2
+      echo "  $PREFIX 의 app.bak.* 를 확인(링크 · 남의 파일이면 침해 여부 확인)해 치운 뒤 install.sh 를 다시 실행하세요." >&2
+      cd /; exit 1
+    fi
+    BAK="$APP_DST.bak.$((10#$VP_BAK_S + VP_BAK_N))"
+  done
+  VP_BAK_NAME="${BAK##*/}"
 fi
 # 지난 실행이 남긴 작업 폴더는 건드리지 않는다(경로로 지우지 않는다 — 이름은 서비스 계정이 바꿀 수 있다). 알리기만 한다.
-for VP_E in "$PREFIX"/.vp-install.*; do
+for VP_E in ./.vp-install.*; do
   [[ -e "$VP_E" || -L "$VP_E" ]] || continue
+  VP_E="$PREFIX/${VP_E#./}"
   printf '⚠ 지난 설치가 남긴 임시 폴더가 있습니다(%s) — 이 설치는 건드리지 않습니다. 내용을 확인한 뒤 직접 지우세요: sudo rm -rf -- %q\n' "$VP_E" "$VP_E"
 done
 # ② root 전용 작업 폴더. mkdir 는 이름이 이미 있으면(링크 포함) 실패하고 마지막 이름의 링크를 따라가지 않는다 · umask 077 로 처음부터 0700
 #   (mkdir -m 은 만든 뒤 경로로 chmod 할 수 있다 — 쓰지 않는다). 만든 뒤 들어가기 전에 서비스 계정이 그 이름을 링크 · 자기 폴더 · 다른 root 폴더로
 #   바꿨을 수 있으므로 **들어간 곳**을 본다: 실제 경로 · 이 프로세스(root) 소유 0700 · 비어 있음. 하나라도 아니면 아무것도 바꾸지 않고 멈춘다.
+#   (위 폴더('..')가 고정한 설치 폴더인지는 따로 보지 않는다 — 고정한 cwd 에서 상대 이름으로 들어갔고, 이름이 링크였으면 실제 경로 대조가 잡는다(4회차 변이 D05).)
 VP_WORK=""
 for VP_I in 1 2 3 4 5; do
   VP_E=".vp-install.$$.${SRANDOM:-$RANDOM}$RANDOM"
@@ -809,48 +861,65 @@ if ! cd -P -- "./$VP_WORK" 2>/dev/null || [[ "$(pwd -P)" != "$VP_PREFIX_REAL/$VP
   echo "  서비스 계정이 바꿨을 수 있습니다(침해 여부를 확인하세요). $PREFIX/.vp-install.* 를 확인해 치운 뒤 install.sh 를 다시 실행하세요." >&2
   cd /; exit 1
 fi
-# ③ 복사(작업 폴더 안 상대 경로). 새 runtime 폴더는 옛 runtime 의 권한을 잇는다(좁혀 둔 곳을 넓히지 않게 · 단 그룹 · 기타 쓰기와 특수 비트는 뺀다) —
+# ③ 이제부터 설치 폴더는 **'..'** 로만 부른다(반증 3회차 M-1 — 예전에는 교체 · 되돌리기 · 정리가 "$PREFIX/runtime" · "$APP_DST" · "$BAK" 처럼 $PREFIX 를
+#   다시 지나는 경로였다. 위 폴더가 sticky 여도 서비스 계정이 설치 폴더 이름을 바깥으로 가는 링크로 바꾸면, root 가 그 바깥의 runtime 을 지우고 app 을 덮었다 — 재현 3/3).
+#   근거(실측 · 실제 nobody 계정): root 0700 작업 폴더는 서비스 계정이 **같은 부모 안에서 개명**은 할 수 있어도 **다른 부모로 옮길 수는 없다**(그 폴더의 쓰기 권한이
+#   필요 — Permission denied) → 작업 폴더의 '..' 는 늘 고정한 설치 폴더다. 작업 폴더가 비었을 때 지워져도 '..' 는 같은 폴더를 가리키고(실측) 그 안 쓰기만 실패한다.
+#   설치 폴더 자체가 다른 곳으로 옮겨져도 '..' 는 그 폴더를 따라간다 — 바뀌는 것은 늘 서비스 계정 자신의 폴더 안이다.
+# ③-1 복사(작업 폴더 안 상대 경로). 새 runtime 폴더는 옛 runtime 의 권한을 잇는다(좁혀 둔 곳을 넓히지 않게 · 단 그룹 · 기타 쓰기와 특수 비트는 뺀다) —
 #   옛 것이 없거나 폴더가 아니면 0755(v3.78 반증 3-3: 보안 서비스 계정이 들어가야 한다). 종류와 권한을 한 번의 lstat 으로 읽는다(링크의 권한을 잇지 않게).
 VP_RT_MODE=755
-VP_E="$(LC_ALL=C stat -c '%F:%a' -- "$PREFIX/runtime" 2>/dev/null || true)"   # LC_ALL=C: %F 는 번역된다(ko_KR 이면 '디렉터리')
+VP_E="$(LC_ALL=C stat -c '%F:%a' -- ../runtime 2>/dev/null || true)"   # LC_ALL=C: %F 는 번역된다(ko_KR 이면 '디렉터리')
 if [[ "$VP_E" =~ ^directory:([0-7]{3,4})$ ]]; then VP_RT_MODE="$(printf '%o' $(( 8#${BASH_REMATCH[1]} & 8#755 )))"; fi
 if ! ( umask 022; mkdir -- ./runtime ) || ! chmod -- "$VP_RT_MODE" ./runtime \
    || ! vp_stage_tree "$SCRIPT_DIR/runtime/node" ./runtime/node "Node.js 런타임" || ! vp_stage_tree "$SCRIPT_DIR/app" ./app "앱"; then
   vp_work_abort; exit 1
 fi
 # 3) App (swap with backup; aligns with the in-app auto-upgrade) -------------
-# ④ 교체 — 모두 rename(mv -T --). 순서: 옛 앱 → 백업 · 옛 런타임 → 작업 폴더 · 새 런타임 → 제자리 · 새 앱 → 제자리.
+# ④ 교체 — 모두 rename(mv -T --) · 설치 폴더는 '..'. 순서: 옛 앱 → 백업 · 옛 런타임 → 작업 폴더 · 새 런타임 → 제자리 · 새 앱 → 제자리.
 #   실패하면 한 단계씩 되돌린다. 되돌리기도 실패하면 무엇이 어디 있는지 알리고 멈춘다(vp_work_stuck — 옛 런타임이 든 작업 폴더를 지우지 않는다).
-VP_HAD_RT=0
-if [[ -e "$PREFIX/runtime" || -L "$PREFIX/runtime" ]]; then VP_HAD_RT=1; fi
+#   VP_RT_AT · VP_APP_AT — 제자리에 이 설치가 마지막으로 둔 것(old · new · none — vp_work_stuck 의 안내용).
+VP_HAD_RT=0; VP_RT_AT=none; VP_APP_AT=none
+if [[ -e ../runtime || -L ../runtime ]]; then VP_HAD_RT=1; VP_RT_AT=old; fi
+if [[ -n "$BAK" ]]; then VP_APP_AT=old; fi
 if [[ -n "$BAK" ]]; then
   echo "==> 기존 앱 백업: $BAK"
-  if ! mv -T -- "$APP_DST" "$BAK"; then
+  if ! mv -T -- ../app "../$VP_BAK_NAME"; then
     vp_work_abort
     echo "✖ 기존 앱을 백업($BAK)으로 옮기지 못했습니다 — 그 이름이 방금 생겼을 수 있습니다(이 설치가 만든 것이 아님). 런타임 · 앱 · 서비스는 바꾸지 않았습니다." >&2
     echo "  $PREFIX 의 app.bak.* 를 확인(링크 · 남의 파일이면 침해 여부 확인)한 뒤 install.sh 를 다시 실행하세요." >&2
     exit 1
   fi
+  VP_APP_AT=none
 fi
-if (( VP_HAD_RT )) && ! mv -T -- "$PREFIX/runtime" ./runtime.old; then
-  echo "✖ 기존 런타임($PREFIX/runtime)을 옮기지 못했습니다 — 런타임은 바꾸지 않았습니다." >&2
-  if vp_undo_app; then vp_work_abort; else vp_work_stuck; fi
-  exit 1
+if (( VP_HAD_RT )); then
+  if ! mv -T -- ../runtime ./runtime.old; then
+    echo "✖ 기존 런타임($PREFIX/runtime)을 옮기지 못했습니다 — 런타임은 바꾸지 않았습니다." >&2
+    if vp_undo_app; then vp_work_abort; else vp_work_stuck; fi
+    exit 1
+  fi
+  VP_RT_AT=none
 fi
-if ! mv -T -- ./runtime "$PREFIX/runtime"; then   # -T: 그사이 그 이름에 폴더가 생겨도 그 안으로 들어가지 않는다(빈 폴더면 바꿔 놓고 내용이 있거나 링크면 실패)
+if ! mv -T -- ./runtime ../runtime; then   # -T: 그사이 그 이름에 폴더가 생겨도 그 안으로 들어가지 않는다(빈 폴더면 바꿔 놓고 내용이 있거나 링크면 실패)
   echo "✖ 새 런타임을 제자리($PREFIX/runtime)에 놓지 못했습니다." >&2
   VP_OK=1
-  if (( VP_HAD_RT )); then mv -T -- ./runtime.old "$PREFIX/runtime" || VP_OK=0; fi
+  if (( VP_HAD_RT )); then
+    if mv -T -- ./runtime.old ../runtime; then VP_RT_AT=old; else VP_OK=0; fi
+  fi
   vp_undo_app || VP_OK=0
   if (( VP_OK )); then vp_work_abort; echo "  런타임 자리를 확인한 뒤 install.sh 를 다시 실행하세요." >&2; else vp_work_stuck; fi
   exit 1
 fi
+VP_RT_AT=new
 echo "==> 앱 설치: $APP_DST"
-if ! mv -T -- ./app "$APP_DST"; then
+if ! mv -T -- ./app ../app; then
   echo "✖ 새 앱을 제자리($APP_DST)에 놓지 못했습니다." >&2
   VP_OK=1
-  if mv -T -- "$PREFIX/runtime" ./runtime; then
-    if (( VP_HAD_RT )); then mv -T -- ./runtime.old "$PREFIX/runtime" || VP_OK=0; fi
+  if mv -T -- ../runtime ./runtime; then
+    VP_RT_AT=none
+    if (( VP_HAD_RT )); then
+      if mv -T -- ./runtime.old ../runtime; then VP_RT_AT=old; else VP_OK=0; fi
+    fi
   else
     VP_OK=0
   fi
@@ -858,13 +927,14 @@ if ! mv -T -- ./app "$APP_DST"; then
   if (( VP_OK )); then vp_work_abort; else vp_work_stuck; fi
   exit 1
 fi
+VP_APP_AT=new
 # ⑤ 정리 — 옛 런타임은 작업 폴더 안에서 지운다(cwd 상대). 지난 판(v3.78 이전)이 남긴 임시 이름 app.new.install 도 작업 폴더로 옮겨 지운다(rename 은 링크를 따라가지 않는다).
 if (( VP_HAD_RT )); then rm -rf -- ./runtime.old || echo "⚠ 옛 런타임($PREFIX/$VP_WORK/runtime.old)을 다 지우지 못했습니다 — 확인한 뒤 직접 지우세요." >&2; fi
-if [[ -e "$APP_DST.new.install" || -L "$APP_DST.new.install" ]] && mv -T -- "$APP_DST.new.install" ./stale.app.new.install; then
+if [[ -e ../app.new.install || -L ../app.new.install ]] && mv -T -- ../app.new.install ./stale.app.new.install; then
   rm -rf -- ./stale.app.new.install || true
 fi
+cd .. 2>/dev/null && rmdir -- "./${VP_WORK:?}" 2>/dev/null || echo "⚠ 작업 폴더($PREFIX/$VP_WORK)를 지우지 못했습니다 — 확인한 뒤 직접 지우세요(설치는 끝났습니다)." >&2
 cd /
-rmdir -- "${PREFIX:?}/${VP_WORK:?}" 2>/dev/null || echo "⚠ 작업 폴더($PREFIX/$VP_WORK)를 지우지 못했습니다 — 확인한 뒤 직접 지우세요(설치는 끝났습니다)." >&2
 
 # 4) Config — lives in $CONFIG_DIR (OUTSIDE the app), so upgrades never touch it
 mkdir -p "$CONFIG_DIR"
@@ -916,12 +986,17 @@ for f in vcenters.json users.json upgrade.json; do
     #   교체 구간과 같은 원리: 서브셸에서 그 폴더로 들어가(cwd 고정) 실제 경로가 '$VP_PREFIX_REAL/<앱 또는 백업 이름>/server/config' 와 **정확히** 같을 때만
     #   './<파일>' 을 원본으로 넘긴다(마지막 이름은 vp_cfg_snap 이 O_NOFOLLOW · 링크 수 1 로 지킨다). 들어간 뒤 그 폴더가 옮겨져도 cwd 는 같은 폴더라
     #   원본은 확인한 그 폴더(서비스 계정의 것)의 파일이다 — root 소유 폴더는 서비스 계정이 다른 부모로 옮길 수 없다(그 폴더 쓰기 권한이 필요).
-    for VP_MIG_DIR in ${BAK:+"$BAK"} "$APP_DST"; do
+    #   dbg4(반증 3회차 M-1): 설치 폴더 자체도 경로로 지나지 않는다 — vp_cd_prefix(고정한 그 폴더인지 · 장치:inode)로 들어간 뒤 그 안의 이름으로.
+    for VP_MIG_NAME in ${BAK:+"${BAK##*/}"} "${APP_DST##*/}"; do
       VP_MIG_RC=0
       (
-        cd -P -- "$VP_MIG_DIR/server/config" 2>/dev/null || exit 10
-        if [[ "$(pwd -P)" != "$VP_PREFIX_REAL/${VP_MIG_DIR##*/}/server/config" ]]; then
-          echo "⚠ $VP_MIG_DIR/server/config 가 설치 폴더 밖($(pwd -P))으로 이어집니다(중간 이름이 링크) — 이 설치가 만든 것이 아니라 그 안의 $f 를 설정으로 가져오지 않습니다." >&2
+        if ! vp_cd_prefix; then
+          echo "⚠ 설치 폴더($PREFIX)가 이 설치가 고정한 자리가 아닙니다(그사이 바뀜) — 옛 위치의 $f 를 설정으로 가져오지 않습니다." >&2
+          exit 10
+        fi
+        cd -P -- "./$VP_MIG_NAME/server/config" 2>/dev/null || exit 10
+        if [[ "$(pwd -P)" != "$VP_PREFIX_REAL/$VP_MIG_NAME/server/config" ]]; then
+          echo "⚠ $PREFIX/$VP_MIG_NAME/server/config 가 설치 폴더 밖($(pwd -P))으로 이어집니다(중간 이름이 링크) — 이 설치가 만든 것이 아니라 그 안의 $f 를 설정으로 가져오지 않습니다." >&2
           exit 10
         fi
         [[ -f "./$f" && ! -L "./$f" ]] || exit 10
@@ -943,7 +1018,16 @@ if [[ -f "$HOSTKEYS" && ! -L "$HOSTKEYS" && "$(stat -c %u -- "$HOSTKEYS" 2>/dev/
 # v2.742(INJPKG-03): RMA sudoers 를 넓히는 portal.env 값은 chown -R 전에 — 그때의 소유자로 믿을지 정한다(아래 6-0).
 vp_rma_env_request "$CONFIG_DIR/portal.env"
 # dbg1 I6: 도는 포탈의 임시 파일이 사라져 chown 이 1 이어도 설치를 반쪽으로 끝내지 않는다 — 다시 하고, 바뀌지 않은 것이 남았을 때만 멈춘다(vp_chown_retry).
-chown -R "$SERVICE_USER:$SERVICE_USER" "$PREFIX" || vp_chown_retry "$PREFIX" "$SERVICE_USER:$SERVICE_USER" ""
+# dbg4(반증 3회차 M-1): 설치 폴더는 경로로 받지 않고 고정한 그 폴더(vp_cd_prefix)에 들어가 '.' 를 바꾼다 — 그사이 이름이 바깥으로 가는 링크나
+#   다른 폴더로 바뀌었으면 소유를 넘기지 않고 멈춘다(GNU chown -R 은 맨 앞 링크를 따라가지 않지만, 같은 이름 자리에 옮겨 놓은 다른 폴더는 그대로 넘겼다).
+if ! (
+  if ! vp_cd_prefix; then
+    echo "✖ 설치 폴더($PREFIX)가 이 설치가 고정한 자리($VP_PREFIX_REAL)가 아닙니다 — 그사이 이름이 바뀐 것(위 폴더를 바꿀 수 있는 계정)일 수 있어 소유자를 바꾸지 않고 멈춥니다." >&2
+    echo "  런타임 · 앱은 이미 이 패키지로 바뀌었고 서비스 단위 설치 · 재시작은 하지 않았습니다. 위 폴더 · 설치 폴더를 확인한 뒤 install.sh 를 다시 실행하세요." >&2
+    exit 1
+  fi
+  chown -R -- "$SERVICE_USER:$SERVICE_USER" . || vp_chown_retry . "$SERVICE_USER:$SERVICE_USER" "" "$PREFIX"
+); then exit 1; fi
 VP_CHOWN_KEEP=""
 if [[ $HOSTKEYS_ROOT -eq 1 ]]; then VP_CHOWN_KEEP="$HOSTKEYS"; fi
 if [[ $HOSTKEYS_ROOT -eq 1 ]]; then
@@ -983,11 +1067,13 @@ if [[ "$SEL_MODE" == "Enforcing" || "$SEL_MODE" == "Permissive" ]]; then
   if command -v restorecon >/dev/null 2>&1; then
     restorecon -R "$PREFIX" "$CONFIG_DIR" 2>/dev/null || true
   fi
-  NODE_TYPE="$(stat -c %C "$PREFIX/runtime/node/bin/node" 2>/dev/null | awk -F: '{print $3}' || true)"
+  # dbg4: 라벨 확인 · 임시 보정도 고정한 설치 폴더(vp_cd_prefix) 안에서 상대 경로로(chcon -R 은 경로가 아니라 '.' — 라벨 종류만 바꾸므로 같은 결과).
+  #   restorecon 은 경로로 받는다 — 정책 기본 라벨을 경로로 찾기 때문이다(전제 알림이 이 사실을 알린다).
+  NODE_TYPE="$( ( vp_cd_prefix && stat -c %C ./runtime/node/bin/node ) 2>/dev/null | awk -F: '{print $3}' || true)"
   case "$NODE_TYPE" in
     default_t|var_t|tmp_t|user_tmp_t|user_home_t|admin_home_t|home_root_t|mnt_t)
       echo "⚠ SELinux: ${PREFIX} 라벨(${NODE_TYPE})은 systemd 가 실행을 거부하는 타입입니다."
-      chcon -R -t usr_t "$PREFIX" 2>/dev/null \
+      ( vp_cd_prefix && chcon -R -t usr_t . ) 2>/dev/null \
         && echo "   chcon 으로 usr_t 임시 보정했습니다(전체 재라벨 시 원복될 수 있음)." || true
       if ! command -v semanage >/dev/null 2>&1; then
         echo "   영구 반영(권장): dnf install policycoreutils-python-utils 후"

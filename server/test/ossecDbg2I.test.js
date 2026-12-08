@@ -67,6 +67,8 @@ function snap(dir) {
 }
 
 const SWAP = region('# 2) Runtime', '# 4) Config');
+// dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
+const SWAP_RUN = `${['vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n')}\n${SWAP}`;
 const T = 1764900000;
 /** 옛 런타임 · 앱이 있는 설치 폴더 + 새 꾸러미 + 설치 폴더 밖의 피해 폴더 */
 function env({ withOld = true } = {}) {
@@ -90,7 +92,7 @@ function env({ withOld = true } = {}) {
 }
 function run(e, shim = '', { umask = '022', extraEnv = {} } = {}) {
   const dateShim = `date() { if [[ "\${1-}" == "+%s" ]]; then echo "\${FAKE_DATE-${T}}"; else command date "$@"; fi; }`;
-  const script = `set -euo pipefail\numask ${umask}\n${dateShim}\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"; VICTIM="$3"; LOG="$4"\n${SWAP}\necho "BAK=$BAK"\necho "PWD=$(pwd -P)"`;
+  const script = `set -euo pipefail\numask ${umask}\n${dateShim}\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"; VICTIM="$3"; LOG="$4"\n${SWAP_RUN}\necho "BAK=$BAK"\necho "PWD=$(pwd -P)"`;
   return spawnSync('bash', ['-c', script, '_', e.pkg, e.prefix, e.victim, e.log], { encoding: 'utf8', env: { ...process.env, ...extraEnv } });
 }
 const victimSame = (e, label) => assert.deepEqual(snap(e.victim), e.before, `${label} — 설치 폴더 밖(victim)은 그대로`);
@@ -176,8 +178,8 @@ test('지난 실행이 남긴 작업 폴더(.vp-install.*)는 건드리지 않�
 /* ── 2. 능동 맞바꾸기(결정적) ─────────────────────────────────────────────────────────────────────── */
 test('R-1 — 옛 런타임을 건드리는 바로 그 호출 직전에 runtime 을 폴더 밖 링크로 맞바꿔도 밖의 node 를 지우지 않는다', () => {
   const e = env();
-  // $PREFIX/runtime(· /node)를 인자로 받는 첫 동작(rm · mv · cp · chmod · chown) 직전에 — 수정 전 판에서는 `rm -rf "$PREFIX/runtime/node"` 가 그 호출이다
-  const attack = 'vp_atk() { local a; [[ -e "$LOG.swapped" ]] && return 0; for a in "$@"; do if [[ "$a" == "$PREFIX/runtime" || "$a" == "$PREFIX/runtime/node" ]]; then : > "$LOG.swapped"; command mv "$PREFIX/runtime" "$PREFIX/runtime.real"; command ln -s "$VICTIM" "$PREFIX/runtime"; return 0; fi; done; }';
+  // $PREFIX/runtime(· /node · dbg4 부터는 작업 폴더에서 본 ../runtime)를 인자로 받는 첫 동작(rm · mv · cp · chmod · chown) 직전에 — 수정 전 판에서는 `rm -rf "$PREFIX/runtime/node"` 가 그 호출이다
+  const attack = 'vp_atk() { local a; [[ -e "$LOG.swapped" ]] && return 0; for a in "$@"; do if [[ "$a" == "$PREFIX/runtime" || "$a" == "$PREFIX/runtime/node" || "$a" == ../runtime ]]; then : > "$LOG.swapped"; command mv "$PREFIX/runtime" "$PREFIX/runtime.real"; command ln -s "$VICTIM" "$PREFIX/runtime"; return 0; fi; done; }';
   const shim = `${attack}\nfor c in rm mv cp chmod chown; do eval "$c() { vp_atk \\"\\$@\\"; command $c \\"\\$@\\"; }"; done`;
   const r = run(e, shim);
   assert.ok(fs.existsSync(`${e.log}.swapped`), '공격이 실제로 들어갔다');
@@ -265,9 +267,9 @@ test('작업 폴더 — 서비스 계정 소유 0700 폴더로 바뀌면 멈춘�
 /** mv 의 원본(-T -- 뒤 첫 인자)이 pat 와 같은 n 번째 호출을 실패시킨다 */
 const failMv = (cond) => `mv() { local s="\${@: -2:1}" d="\${@: -1}"; if ${cond}; then echo "mv: 흉내 실패 $s -> $d" >&2; return 1; fi; command mv "$@"; }`;
 for (const [step, cond] of [
-  ['4a 옛 앱 → 백업', '[[ "$s" == "$PREFIX/app" && "$d" == *"/app.bak."* ]]'],
-  ['4b 옛 런타임 → 작업 폴더', '[[ "$s" == "$PREFIX/runtime" && "$d" == ./runtime.old ]]'],
-  ['4c 새 런타임 → 제자리', '[[ "$s" == ./runtime && "$d" == "$PREFIX/runtime" ]]'],
+  ['4a 옛 앱 → 백업', '[[ "$s" == ../app && "$d" == ../app.bak.* ]]'],
+  ['4b 옛 런타임 → 작업 폴더', '[[ "$s" == ../runtime && "$d" == ./runtime.old ]]'],
+  ['4c 새 런타임 → 제자리', '[[ "$s" == ./runtime && "$d" == ../runtime ]]'],
   ['4d 새 앱 → 제자리', '[[ "$s" == ./app ]]'],
 ]) {
   test(`되돌리기 — ${step} 가 실패하면 옛 런타임 · 앱이 제자리 · 백업 · 작업 폴더를 남기지 않는다`, () => {
@@ -292,7 +294,7 @@ test('되돌리기 — 첫 설치에서 새 앱을 놓지 못하면 놓았던 �
 test('되돌리기도 실패하면 — 무엇이 어디 있는지 알리고 옛 런타임이 든 작업 폴더를 지우지 않는다', () => {
   // 4c 실패 + 옛 런타임 되돌리기 실패
   const e = env();
-  const r = run(e, failMv('[[ ( "$s" == ./runtime && "$d" == "$PREFIX/runtime" ) || "$s" == ./runtime.old ]]'));
+  const r = run(e, failMv('[[ ( "$s" == ./runtime && "$d" == ../runtime ) || "$s" == ./runtime.old ]]'));
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /되돌리기도 실패했습니다/);
   assert.match(r.stderr, /작업 폴더: .*\.vp-install\./);
@@ -302,7 +304,7 @@ test('되돌리기도 실패하면 — 무엇이 어디 있는지 알리고 옛 
   assert.equal(read(path.join(e.prefix, 'app/package.json')), 'OLD-APP', '앱은 되돌렸다');
   // 4d 실패 + 새 런타임 거두기 실패
   const f = env();
-  const r2 = run(f, failMv('[[ "$s" == ./app || ( "$s" == "$PREFIX/runtime" && "$d" == ./runtime ) ]]'));
+  const r2 = run(f, failMv('[[ "$s" == ./app || ( "$s" == ../runtime && "$d" == ./runtime ) ]]'));
   assert.notEqual(r2.status, 0);
   assert.match(r2.stderr, /되돌리기도 실패했습니다/);
   // 옛 앱은 되돌렸으므로(백업 이름에 없다) '옛 앱: <백업>' 을 적지 않는다 — 안내는 지금 실제로 있는 것만(반증 2회차 F-3 · 세부는 ossecDbg3I)
@@ -351,7 +353,7 @@ test('구간 정적 — rm · cp · mv · chmod · chown · mkdir · ln · rmdir
     if (/"\$\{?(PREFIX|APP_DST|BAK)(:\?)?\}?\/[^"\s]*\/|"\$\{?(APP_DST|BAK)\}?\/|\$\{?PREFIX\}?\/runtime\/|\$\{?PREFIX\}?\/app\//.test(m[0])) bad.push(m[0].trim());
   }
   assert.deepEqual(bad, []);
-  for (const s of ['mv -T -- "$APP_DST" "$BAK"', 'mv -T -- "$PREFIX/runtime" ./runtime.old', 'mv -T -- ./runtime "$PREFIX/runtime"', 'mv -T -- ./app "$APP_DST"']) {
+  for (const s of ['mv -T -- ../app "../$VP_BAK_NAME"', 'mv -T -- ../runtime ./runtime.old', 'mv -T -- ./runtime ../runtime', 'mv -T -- ./app ../app']) {
     assert.ok(code.includes(s), s);
   }
   assert.doesNotMatch(code, /\bmv (?!-T)/, '모든 mv 는 -T');
@@ -435,7 +437,7 @@ function runMig(mode) {
     if (mode === 'cfgLink') { fs.mkdirSync(path.join(bak, 'server')); fs.symlinkSync(path.join(out, 'cfgdir'), path.join(bak, 'server/config')); }
   }
   const cfg = path.join(d, 'cfg'); fs.mkdirSync(cfg);
-  const script = `set -euo pipefail\n${ALLFNS}\nVP_CFG_NODE=${JSON.stringify(process.execPath)}; PREFIX="$1"; VP_PREFIX_REAL="$1"; BAK="$2"; APP_DST="$3"; CONFIG_DIR="$4"\n${MIG}\necho "END PWD=$(pwd -P)"`;
+  const script = `set -euo pipefail\n${ALLFNS}\nVP_CFG_NODE=${JSON.stringify(process.execPath)}; PREFIX="$1"; VP_PREFIX_REAL="$1"; VP_PREFIX_ID="$(stat -c %d:%i -- "$1")"; BAK="$2"; APP_DST="$3"; CONFIG_DIR="$4"\n${MIG}\necho "END PWD=$(pwd -P)"`;
   const r = spawnSync('bash', ['-c', script, '_', prefix, bak, app, cfg], { encoding: 'utf8', cwd: d });
   return { r, cfg, out, before, d };
 }

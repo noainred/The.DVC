@@ -62,7 +62,7 @@ jobs:
         run: npm --prefix server test
 
       # v3.78 dbg3(반증 2회차 F-2): 설치 스크립트의 교체 구간 방어(작업 폴더에 서비스 계정이 들어가지 못함 · 작업 폴더 소유 확인 ·
-      # chown 재시도 · 위 폴더 소유 알림)를 고정하는 시험은 root 와 다른 계정(daemon · runuser)이 있어야 돈다 — 위 단계(비 root
+      # chown 재시도 · 위 폴더 소유 알림 · dbg4 sticky 부모의 설치 폴더 이름 맞바꾸기(nobody))를 고정하는 시험은 root 와 다른 계정(daemon · nobody · runuser)이 있어야 돈다 — 위 단계(비 root
       # runner 계정)에서는 건너뛴다. 여기서 root 로 다시 돌리고, **건너뛴 시험이 하나라도 있으면 실패**한다(조용히 지나가지 않게).
       # 시험이 만드는 임시 폴더는 os.tmpdir()(/tmp) 아래라 작업 트리에 root 소유 파일을 남기지 않는다.
       - name: 설치 스크립트 시험 — root 로(작업 폴더 · 소유 확인)
@@ -70,7 +70,7 @@ jobs:
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/ossec-install-root.tap"
-          sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js | tee "$out"
+          sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js test/ossecDbg4I.test.js | tee "$out"
           skipped="$(sed -n 's/^# skipped \([0-9][0-9]*\)$/\1/p' "$out" | tail -n 1)"
           if [ -z "$skipped" ]; then echo "::error::건너뛴 시험 수를 읽지 못했습니다(# skipped 줄 없음)"; exit 1; fi
           if [ "$skipped" != 0 ]; then echo "::error::root 로 돌렸는데 건너뛴 시험이 ${skipped}개입니다 — 러너에 daemon 계정 · runuser 가 있는지 확인하세요"; exit 1; fi
