@@ -40,7 +40,34 @@ export function hostVariants(h) {
   //   변형이 점 붙은 꼴뿐이라 점 없이 적은 글(랙 이름 · 오류 문구)이 가려지지 않았고 랙 시리얼 칸 검사도 통과했다(반대 방향은 짧은 바늘이 먼저 걸려 가려졌다).
   //   떼기는 선형으로(`/\.+$/` 는 점이 긴 글에서 되짚는다 — 루트 CLAUDE.md 정규식 규칙).
   const stem = trimTrailingDots(bare);
-  return [...new Set([raw, bare, stem, raw.toLowerCase(), bare.toLowerCase(), stem.toLowerCase()].filter(Boolean))];
+  // 랙 39회차 R39S-1(재현 · 그 전부터): URL 이 실제로 읽는 이름도 — 'https://idrac-j2。mgmt。example'(이체 마침표 · '｡' · 전각 글자 · 사용자 정보 'root@' · '%2D')은
+  //   수집(fetch)이 'idrac-j2.mgmt.example' 로 읽어 같은 장비에 붙는데 변형이 입력한 꼴뿐이라, 정상 표기로 적은 글이 조회 계정에 원문으로 나가고 랙 시리얼 칸 검사도 통과했다.
+  //   ASCII 만이고 '%' · '@' · '\' 가 없으면 URL 이름 = 위 몸의 소문자라 계산하지 않는다(값은 맨 뒤에 — 예전 목록 · 순서는 그대로).
+  const canon = urlHostStem(raw);
+  return [...new Set([raw, bare, stem, raw.toLowerCase(), bare.toLowerCase(), stem.toLowerCase(), canon].filter(Boolean))];
+}
+const URL_NAME_GATE = /[^\x00-\x7f]|[%@\\]/;
+const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+const urlNameMemo = new Map();
+const URL_NAME_MEMO_MAX = 100000;
+/**
+ * 등록 주소를 URL(https)로 읽었을 때의 호스트 이름 — 끝 점을 떼고 대괄호를 뗀 꼴. ASCII 만이고 '%' · '@' · '\' 가 없거나 URL 로 읽히지 않으면 ''.
+ * 스킴은 https 로 바꿔 읽는다(그 밖의 스킴은 이름을 IDNA 로 읽지 않는다 — 수집 클라이언트는 https 다).
+ * 같은 값은 기억해 둔다(글자가 긴 비 ASCII 이름은 하나에 약 18µs — 6만 대 엣지 홍수에서 시리얼 칸 쓰기마다 다시 읽지 않게 · 상한을 넘으면 비운다).
+ */
+export function urlHostStem(raw) {
+  if (typeof raw !== 'string' || !raw || !URL_NAME_GATE.test(raw)) return '';
+  const hit = urlNameMemo.get(raw);
+  if (hit !== undefined) return hit;
+  let out = '';
+  try {
+    let h = new URL(`https://${raw.trim().replace(SCHEME_RE, '')}`).hostname;
+    if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
+    out = trimTrailingDots(h);
+  } catch { out = ''; }
+  if (urlNameMemo.size >= URL_NAME_MEMO_MAX) urlNameMemo.clear();
+  urlNameMemo.set(raw, out);
+  return out;
 }
 /** 끝의 점(들)을 뗀다 — 선형. 'a.b.' → 'a.b' · '...' → ''. */
 export function trimTrailingDots(s) {

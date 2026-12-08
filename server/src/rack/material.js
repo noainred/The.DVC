@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer, collectorDcMaps, remoteServersResolved } from '../insights/analysisServers.js';
 import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
-import { hostVariants, trimTrailingDots } from '../auth/addressMask.js';
+import { hostVariants, trimTrailingDots, urlHostStem } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
@@ -223,6 +223,9 @@ function addrPlaceholder(b) {
   return /^(.)\1*$/.test(a);                                // 한 글자 반복 — 'x' · 'xxx' · '000'(길이는 HOST_MAX_LEN 으로 이미 잘렸다)
 }
 function hostBody(h) {
+  // URL 이 실제로 읽는 이름이 있으면 그것이 몸이다 — `hostVariants` 가 그 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(39회차 R39S-1: '1-2。' 가 '1-2' 바늘을 만들지 않게 · 38회차 '1-2.' 와 같은 결정)
+  const canon = urlHostStem(h);
+  if (canon) return canon;
   let b = h;
   const sch = /^[a-z][a-z0-9+.-]*:\/\//i.exec(b); if (sch) b = b.slice(sch[0].length);
   const sl = b.indexOf('/'); if (sl >= 0) b = b.slice(0, sl);
