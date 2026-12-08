@@ -730,6 +730,13 @@ export function seenLoadOutcome(r, e) {
   return e ? { list: null, err: e, sel: new Set() } : { list: r ?? null, err: null, sel: new Set() };
 }
 /**
+ * 지우기 실패가 '일부는 지웠다' 인가(순수 — 35회차 R35W-1). 서버 `mask.forget` 은 주소 · 태그를 지운 뒤 원장 시리얼에서 멈추면 503 `maskPartial`(+ removed)로 답한다
+ * (`server/src/routes/api/rack.js` — 33회차 R33S-1). 그 밖의 실패(시한 · 끊김 · 400 · 403 · 다른 503)는 지웠는지 모르거나 안 지운 것이다.
+ */
+export function forgetPartiallyDone(e) {
+  return e?.status === 503 && e?.body?.code === 'maskPartial';
+}
+/**
  * 기록 지우기 흐름(부작용은 받은 함수로 — 22회차 R22W-1 · R22W-3).
  *  · 지우기가 실패하면 `fail(e)` — 화면은 다시 읽기 실패와 같게 옛 지울 후보 · 고른 것을 버린다(`seenLoadOutcome(null, e)` — 예전엔 503 오류 상자 아래
  *    옛 후보 · 체크 · 열린 '고른 N건 지우기' 가 남아 같은 지우기를 또 보낼 수 있었다).
@@ -743,7 +750,16 @@ export function seenLoadOutcome(r, e) {
  */
 export async function forgetFlow({ items, post, alive, sent, fail, reload, changed, stale }) {
   let r;
-  try { r = await post(items); } catch (e) { stale?.(); if (alive()) fail(e); return 'failed'; }
+  try { r = await post(items); } catch (e) {
+    const mark = stale?.();
+    if (!alive()) return 'failed';
+    fail(e);
+    // 35회차 R35W-1(33회차가 만든 것 — 재현): 일부만 지움(503 `maskPartial`)은 주소 · 태그를 **지운** 실패다 — 예전엔 다른 실패처럼 표식만 남겨
+    //   돌고 있는 집계가 없으면 다시 세지 않았다(오류 상자는 'n건은 지웠지만' 인데 위 집계 타일 · 걸린 글 표는 지우기 전 값 그대로 — '다시 세기' 를 눌러야 맞았다).
+    //   성공과 같게 `changed(mark)`(그 뒤 새로 시작한 집계가 있으면 또 세지 않는다). 시한 · 끊김(지웠는지 모름)은 그대로 표식만(25회차 — 무거운 집계를 짐작으로 보내지 않는다).
+    if (forgetPartiallyDone(e)) changed?.(mark);
+    return 'failed';
+  }
   const mark = stale?.();
   if (!alive()) return 'closed';
   sent(r);
