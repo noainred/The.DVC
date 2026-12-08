@@ -95,7 +95,23 @@ export function skippedText(sk) {
 }
 /** 대상 하나가 걸리는 범위 사유(서버 selectTargets — 그 대상의 사유). notRequested · delegated · system 은 다른 VM 의 수라 한 대상 점검의 사유가 아니다. */
 const OWN_SKIP = Object.freeze(['off', 'notSelected', 'excluded', 'excludedExpired', 'notCollectable']);
-const NOT_CANDIDATE = '점검 후보에 없음(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM)';
+/** 다른 VM 의 수(한 대상 점검의 사유가 아님) — 서버 selectTargets · buildCandidates 의 칸. */
+const OTHERS_SKIP = Object.freeze(['notRequested', 'delegated', 'system']);
+/** 후보에서 빠지는 것(서버 runner.js buildCandidates — 인벤토리에 없음 · 템플릿 · 직접 수집 아닌 vCenter · 위임 · 시스템 VM). */
+const NOT_CANDIDATE_WHY = '인벤토리에 없음 · 템플릿 · 직접 수집하지 않는 vCenter · 시스템 VM';
+const NOT_CANDIDATE = `점검 후보에 없음(${NOT_CANDIDATE_WHY})`;
+/**
+ * 대상 id 를 준 요청의 사유 나누기 — { own, sum, unknown } 또는 null(수를 믿을 수 없음).
+ * 서버가 모르는 사유 칸(위 두 목록 밖)을 주면 unknown 에 더한다(그때는 '후보에 없음' 을 계산하지 않는다 — W4-5).
+ */
+function splitOwn(sk) {
+  const own = {}; let sum = 0; let unknown = 0;
+  for (const [k, n] of Object.entries(sk && typeof sk === 'object' ? sk : {})) {
+    if (!Number.isSafeInteger(n) || n <= 0) continue;
+    if (OWN_SKIP.includes(k)) { own[k] = n; sum += n; } else if (!OTHERS_SKIP.includes(k)) unknown += n;
+  }
+  return { own, sum, unknown };
+}
 /**
  * 회차의 건너뜀 글 — 202(시작) · 409(no-targets) 가 같은 낱말 · 수 표기를 쓰게 한 곳에서(반증 3회차 W3-8).
  * requested(대상 id 를 준 요청의 수)가 있으면 그 요청의 사유만: 위 OWN_SKIP 의 수 + '점검 후보에 없음' = 요청 수 − 시작한 수 − OWN_SKIP 의 합
@@ -103,16 +119,23 @@ const NOT_CANDIDATE = '점검 후보에 없음(인벤토리에 없음 · 직접 
  */
 export function runSkipText(sk, { requested = null, planned = 0 } = {}) {
   if (!Number.isSafeInteger(requested) || requested <= 0) return skippedText(sk);
-  const own = {}; let sum = 0;
-  for (const k of OWN_SKIP) { const n = sk?.[k]; if (Number.isSafeInteger(n) && n > 0) { own[k] = n; sum += n; } }
-  const p = Number.isSafeInteger(planned) && planned > 0 ? planned : 0;
-  const missing = requested - p - sum;
-  return [skippedText(own), missing > 0 ? `${NOT_CANDIDATE} ${missing.toLocaleString('ko-KR')}` : ''].filter(Boolean).join(' · ');
+  const { own, sum, unknown } = splitOwn(sk);
+  const parts = [skippedText(own), unknown > 0 ? `기타 ${unknown.toLocaleString('ko-KR')}` : ''];
+  // '후보에 없음' 은 수를 다 믿을 수 있을 때만 — 시작 수가 정수 · 모르는 사유 칸 없음(W4-5: 글자 planned · 새 사유 칸이면 단정하지 않는다)
+  if (unknown === 0 && Number.isSafeInteger(planned) && planned >= 0) {
+    const missing = requested - planned - sum;
+    if (missing > 0) parts.push(`${NOT_CANDIDATE} ${missing.toLocaleString('ko-KR')}`);
+  }
+  return parts.filter(Boolean).join(' · ');
 }
+/** 요청한 대상 id 의 수 — 같은 id 는 한 번(서버 selectTargets 가 Set 으로 센다 — W4-5). 목록이 아니면 null(전 대상 점검). */
+export const requestedCount = (ids) => (Array.isArray(ids) ? new Set(ids.filter((x) => typeof x === 'string' && x)).size : null);
 /** '지금 점검' · '이 대상만 다시 점검' 의 202 글. */
 export function runStartedText(data, requested = null) {
-  const sk = runSkipText(data?.skipped, { requested, planned: data?.planned });
-  return `점검을 시작했습니다 — 대상 ${withUnit(data?.planned, '대')}${sk ? ` · 건너뜀: ${sk}` : ''}`;
+  // 시작 수는 한 번만 읽는다(글자 수도 같은 읽기로 — 대상 수 표기와 '후보에 없음' 계산이 서로 다른 값을 보지 않게 — W4-5)
+  const p = numOrNull(data?.planned); const planned = Number.isSafeInteger(p) && p >= 0 ? p : null;
+  const sk = runSkipText(data?.skipped, { requested, planned });
+  return `점검을 시작했습니다 — 대상 ${withUnit(planned, '대')}${sk ? ` · 건너뜀: ${sk}` : ''}`;
 }
 /**
  * 409 no-targets 글 — 서버 글('건너뜀: 요청하지 않음 5630' — 다른 VM 수 · 서버 낱말) 대신 위 함수로. 대상 id 를 준 요청이 후보에 없었으면 그 사실을 글로.
@@ -122,9 +145,9 @@ export function noTargetsText(body, requested = null) {
   const sk = body?.skipped;
   if (!sk || typeof sk !== 'object') return null;
   if (Number.isSafeInteger(requested) && requested > 0) {
-    const own = {}; let sum = 0;
-    for (const k of OWN_SKIP) { const n = sk[k]; if (Number.isSafeInteger(n) && n > 0) { own[k] = n; sum += n; } }
-    if (sum === 0) return requested === 1 ? '점검할 대상이 없습니다 — 요청한 대상이 지금 점검 후보에 없습니다(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM)' : `점검할 대상이 없습니다 — 요청한 ${requested.toLocaleString('ko-KR')}대가 모두 지금 점검 후보에 없습니다(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM)`;
+    const { sum, unknown } = splitOwn(sk);
+    if (unknown > 0) return null;   // 서버가 모르는 사유 칸 — 후보에 없다고 단정하지 않고 서버 글로(W4-5)
+    if (sum === 0) return requested === 1 ? `점검할 대상이 없습니다 — 요청한 대상이 지금 점검 후보에 없습니다(${NOT_CANDIDATE_WHY})` : `점검할 대상이 없습니다 — 요청한 ${requested.toLocaleString('ko-KR')}대가 모두 지금 점검 후보에 없습니다(${NOT_CANDIDATE_WHY})`;
   }
   const t = runSkipText(sk, { requested, planned: 0 });
   return `점검할 대상이 없습니다${t ? ` — 건너뜀: ${t}` : ''}`;

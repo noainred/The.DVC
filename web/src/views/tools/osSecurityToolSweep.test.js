@@ -48,7 +48,7 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     const e = effectWith(MAIN, 'svcPollPlan(');
     expect(e, '폴링 effect').not.toBeNull();
     expect(e.chunk).toMatch(/if \(!plan\.poll\) return undefined;/);
-    expect(e.chunk).toMatch(/const id = setTimeout\(loadSvc, plan\.delay\);\s*return \(\) => clearTimeout\(id\);/);
+    expect(e.chunk).toMatch(/const id = setTimeout\(\(\) => \{ if \(!svcInflight\.current\) loadSvc\(\); \}, plan\.delay\);\s*return \(\) => clearTimeout\(id\);/);
     expect(e.chunk).toMatch(/watching: watchId != null/);
     for (const dep of ['running', 'watchId', 'svcTick', 'svcRead', 'loadSvc']) expect(e.deps.split(/[\s,[\]]+/)).toContain(dep);
     // 폴링 간격 숫자를 화면에 박지 않는다(상수는 osSecurityState)
@@ -68,8 +68,8 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
   it('R6 · N1 진행 여부는 보낸 시각 · 지켜보는 회차 · 못 읽음으로 가른다 · 띠는 못 읽음을 알린다', () => {
     expect(MAIN).toMatch(/const runInfo = runningOf\(svc, base, svcAt, infoAt, \{ watching: watchId != null, svcStale: svcIsStale, watchId,/);
     // 보낸 시각을 요청 전에 적고 그 응답과 함께 반영(받은 시각 Date.now() 를 쓰지 않는다)
-    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*const r = await readJson\('\/tools\/os-security'\);/);
-    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*const r = await readJson\('\/tools\/os-security\/service'\);/);
+    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*baseInflight\.current = true;\s*const r = await readJson\('\/tools\/os-security'\);/);
+    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*svcInflight\.current = true;\s*const r = await readJson\('\/tools\/os-security\/service'\);/);
     expect(MAIN).not.toMatch(/set(Svc|Info)At\(Date\.now\(\)\)/);
     expect(MAIN).toMatch(/const svcIsStale = svcStale\(svcRead\);/);
     expect(MAIN).toMatch(/svcIsStale \? ` — 진행 상태를 읽지 못하고 있습니다/);
@@ -136,6 +136,13 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(TARGETS).toMatch(/\{err \? null : !data \? <Loading label="대상 목록" \/> : \(/);
     expect(TARGETS).toMatch(/const vcs = useMemo\(\(\) => vcOptions\(names, vc\), \[names, vc\]\);/);
     expect(TARGETS).toMatch(/setNames\(r\.j\?\.vcNames \|\| \{\}\)/);
+  });
+  it('W4-5 · W4-2 · W4-4 · W4-7 — 요청 수는 같은 id 한 번 · 409 busy 지켜보기 · 다시 읽기 조회는 현황을 또 부르지 않음 · 가는 중이면 폴링 안 함', () => {
+    // 화면은 지금 대상 하나만 보내 동작 시험으로는 같은 id 두 번을 만들 수 없다 — 넘겨 주는 줄을 고정한다(V9)
+    expect(MAIN).toMatch(/const requested = requestedCount\(targetIds\);/);
+    expect(MAIN).toMatch(/text: runStartedText\(r\.data, requested\)/);
+    expect(MAIN).toMatch(/r\.data\?\.error === 'busy'\) setTrack\(startedTrack\(r\.data\?\.runId\)/);
+    expect(MAIN).toMatch(/const reloadAll = useCallback\(\(\) => \{ load\(\); loadSvc\(\{ baseCovered: true \}\); refreshTabs\(\); \}/);
   });
   it('J7 고른 항목이 바뀌면 앞 본문을 비운다(W10)', () => {
     expect(CHECKS).toMatch(/setOne\(null\);\s*if \(!sel \|\| !detail\) return;/);

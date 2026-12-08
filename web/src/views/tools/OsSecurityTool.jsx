@@ -19,11 +19,11 @@ import {
   RESULT_TEXT, RESULT_TONE, SEVERITY_TEXT, STATE_TEXT, WEEKDAYS, MODE_TEXT, SKIP_TEXT,
   scoreText, scoreSort, scoreTone, deltaText, avgDeltaText, skippedText, scheduleText, triggerText, untilState, untilFromDays,
   unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint, isNotInstalled,
-  notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, RELOADING_TEXT,
+  notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
   exceptionUntilText, ratioText, judgedText, historyScoreText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
 } from './osSecurityText.js';
 import {
-  runningOf, visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
+  runningOf, visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText, baseEndsWatch, runInfoSource,
   nextRunTrack, startedTrack, seedRunTrack, maySeedFromBase, nextWatchSince, reloadBaseOnSvcFail, svcPollPlan, svcStale, loadOutcome, syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid,
 } from './osSecurityState.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
@@ -76,17 +76,29 @@ export default function OsSecurityTool() {
   const [baseNo, setBaseNo] = useState(0);      // 반영한 전체 현황 · 503 본문의 요청 번호
   const [svcNo, setSvcNo] = useState(0);        // 반영한 /service 응답의 요청 번호
   const svcSent = useRef(null);                 // 반영한 /service 응답을 보낸 시각(옛 전체 현황이 지켜보기를 심지 않게 — W3-4)
+  const failsRef = useRef(0);                   // /service 연속 실패 수
+  const svcStatusRef = useRef(null);            // 마지막 /service 상태(전체 현황 load 가 '못 읽는 중' 을 판정 — W4-3)
+  const baseInflight = useRef(false);           // 전체 현황 요청이 가는 중(자동 다시 읽기가 겹쳐 보내지 않게 — W4-4)
+  const svcInflight = useRef(false);            // /service 요청이 가는 중(폴링 타이머가 겹쳐 보내지 않게 — W4-7)
   const refreshTabs = useCallback(() => setReloadKey((k) => k + 1), []);
   const load = useCallback(async () => {
     const my = ++seq.current;
     const sentAt = Date.now();
+    baseInflight.current = true;
     const r = await readJson('/tools/os-security');
     if (my !== seq.current) return;
+    baseInflight.current = false;
     const out = loadOutcome(r, hasInfo.current);
     if (out === 'ok') {
       hasInfo.current = true; setBase(r.j); setBaseNo(my); setDown(null); setErr(null); setStale(null); setInfoAt(sentAt);
       // 더 나중에 보낸 /service 응답이 이미 있으면 이 현황으로 지켜보기를 심지 않는다(그 /service 가 더 최신 — W3-4)
       if (maySeedFromBase(sentAt, svcSent.current)) setTrack(seedRunTrack(track.current, r.j?.runner), { svc: svcSeq.current, base: my - 1 });
+      // /service 를 못 읽는 동안 그 회차가 시작된 뒤에 보낸 이 현황이 '안 돎' 이면 지켜보기를 끝낸다 — 띠를 푸는 규칙과 같은 조건(W4-3: 풀린 뒤에도
+      // /service 12초 · 전체 현황 36초 요청이 끝없이 이어졌다). 회차 끝 처리처럼 보이는 탭을 다시 읽고 시작 알림을 치운다(전체 현황은 지금 받았다).
+      const stale = svcStale({ fails: failsRef.current, status: svcStatusRef.current });
+      if (baseEndsWatch({ watching: track.current != null, baseAfterStart: !!since.current && my > since.current.base, baseRunning: !!r.j?.runner?.running, svcStale: stale })) {
+        setTrack(null); refreshTabs(); setMsg((m) => (m?.kind === 'run' ? null : m));
+      }
     }
     else if (out === 'down') { hasInfo.current = true; setDown(r.j); setBaseNo(my); setBase(null); setErr(null); setStale(null); setInfoAt(sentAt); }
     // 오류 상자를 보이는 중이면(403 등) 다른 사유의 실패도 상자로 — 가장 최근 실패를 보인다(W3-6)
@@ -100,38 +112,46 @@ export default function OsSecurityTool() {
   useEffect(() => { load(); }, [load]);
   // 회차가 끝나면 — 전체 현황 · 보이는 탭을 한 번 다시 읽고 회차 시작 알림을 치운다
   const onRunEnded = useCallback(() => { load(); refreshTabs(); setMsg((m) => (m?.kind === 'run' ? null : m)); }, [load, refreshTabs]);
-  const failsRef = useRef(0);
-  const loadSvc = useCallback(async () => {
+  // baseCovered: 이 조회와 함께 전체 현황도 보냈다(다시 읽기) — 실패해도 전체 현황을 스스로 또 읽지 않는다(W4-4)
+  const loadSvc = useCallback(async ({ baseCovered = false } = {}) => {
     const my = ++svcSeq.current;
     const sentAt = Date.now();
+    svcInflight.current = true;
     const r = await readJson('/tools/os-security/service');
     if (my !== svcSeq.current) return;
+    svcInflight.current = false;
     if (r.ok) {
-      svcSent.current = sentAt; failsRef.current = 0;
+      svcSent.current = sentAt; failsRef.current = 0; svcStatusRef.current = 200;
       setSvc(r.j); setSvcNo(my); setSvcAt(sentAt); setSvcFailed(false); setSvcRead({ status: 200, fails: 0 });
       const t = nextRunTrack(track.current, r.j?.runner);
       setTrack(t.track, { svc: my - 1, base: seq.current });
       if (t.ended) onRunEnded();
     } else {
       const fails = ++failsRef.current; const status = r.s ?? 0;
+      svcStatusRef.current = status;
       setSvcFailed(true); setSvcRead({ status, fails });
-      // 지켜보는 회차가 있는데 /service 를 못 읽고 있으면 전체 현황을 스스로 다시 읽는다 — '점검 중(진행 모름)' 이 영원히 남지 않게(W3-2)
-      if (reloadBaseOnSvcFail({ fails, status, watching: track.current != null })) load();
+      // 지켜보는 회차가 있는데 /service 를 못 읽고 있으면 전체 현황을 스스로 다시 읽는다 — '점검 중(진행 모름)' 이 영원히 남지 않게(W3-2).
+      // 이미 가는 전체 현황 요청이 있으면(다시 읽기와 겹침) 다시 보내지 않는다(W4-4)
+      if (reloadBaseOnSvcFail({ fails, status, watching: track.current != null }) && !baseCovered && !baseInflight.current) load();
     }
     setSvcTick((t) => t + 1);
   }, [onRunEnded, setTrack, load]);
-  useEffect(() => { loadSvc(); }, [loadSvc]);
+  useEffect(() => { loadSvc({ baseCovered: true }); }, [loadSvc]);   // 처음에도 전체 현황을 함께 읽는다
   // 진행 여부 — 보낸 시각 · 지켜보는 회차 · /service 못 읽음으로 가른다(판정 표는 osSecurityState runningOf — 점검 o2 · f1 · 반증 R6 · 2회차 N1)
   const svcIsStale = svcStale(svcRead);
   const runInfo = runningOf(svc, base, svcAt, infoAt, { watching: watchId != null, svcStale: svcIsStale, watchId,
     svcAfterStart: watchStart ? svcNo > watchStart.svc : undefined, baseAfterStart: watchStart ? baseNo > watchStart.base : undefined });
   const running = !!runInfo;
+  // 띠의 진행 수가 어느 응답의 값인지 · 그 시각(반증 4회차 관찰 — '마지막 확인' 은 /service 시각인데 수는 그 뒤 전체 현황의 값이었다)
+  const runSrc = runInfoSource(runInfo, svc, base);
+  const runAt = runSrc === 'base' ? infoAt : runSrc === 'svc' ? svcAt : null;
   // 점검이 도는 동안(또는 끝을 기다리는 회차가 있는 동안) — 앞 응답(성공이든 실패든)이 온 뒤에 다음을 건다(겹친 요청 없음 · 화면을 떠나면 정리).
   // 403 이면 멈춘다 · 실패가 이어지면 간격을 넓힌다(svcPollPlan). 끝 판정은 loadSvc 의 nextRunTrack.
   useEffect(() => {
     const plan = svcPollPlan({ running, watching: watchId != null, status: svcRead.status, fails: svcRead.fails });
     if (!plan.poll) return undefined;
-    const id = setTimeout(loadSvc, plan.delay);
+    // 앞 /service 요청이 아직 가는 중이면(202 직후 startRun 의 조회 등) 보내지 않는다 — 그 응답이 오면 svcTick 으로 다시 건다(W4-7)
+    const id = setTimeout(() => { if (!svcInflight.current) loadSvc(); }, plan.delay);
     return () => clearTimeout(id);
   }, [running, watchId, svcTick, svcRead, loadSvc]);
 
@@ -142,7 +162,7 @@ export default function OsSecurityTool() {
   const vcName = useCallback((id) => (base?.vcNames || down?.vcNames || {})[id] || id, [base, down]);
   const startRun = useCallback(async (targetIds = null, from = null, fromName = null) => {
     setMsg(null); setRunBusy(true);
-    const requested = Array.isArray(targetIds) ? targetIds.length : null;
+    const requested = requestedCount(targetIds);   // 같은 id 는 한 번(서버와 같게 — W4-5)
     try {
       const r = await sendJsonStatus('/tools/os-security/run', 'POST', targetIds ? { targetIds } : {}).catch((e) => ({ status: 0, data: { message: String(e?.message || e) } }));
       if (r.status === 202) {
@@ -153,17 +173,20 @@ export default function OsSecurityTool() {
         // no-targets 는 그 요청의 사유로(다른 VM 수 '요청하지 않음 N' 을 싣지 않는다 — W3-8) · 사유 칸이 없는 옛 응답은 서버 글
         const nt = r.status === 409 && r.data?.error === 'no-targets' ? noTargetsText(r.data, requested) : null;
         setMsg({ tone: 'bad', from, fromName, text: nt || errorText({ status: r.status, body: r.data }) });
+        // 409 busy 는 지금 도는 회차의 id 를 준다 — 202 처럼 그 회차를 지켜본다(W4-2: /service 를 못 읽으면 도는 중을 몰랐다 · 띠 없음 · 지금 점검 열림)
+        if (r.status === 409 && r.data?.error === 'busy') setTrack(startedTrack(r.data?.runId), { svc: svcSeq.current, base: seq.current });
         if (r.status === 409) await loadSvc();
       }
     } finally { setRunBusy(false); }
   }, [loadSvc, setTrack]);
-  const reloadAll = useCallback(() => { load(); loadSvc(); refreshTabs(); }, [load, loadSvc, refreshTabs]);
+  const reloadAll = useCallback(() => { load(); loadSvc({ baseCovered: true }); refreshTabs(); }, [load, loadSvc, refreshTabs]);
   const onChanged = useCallback(() => { load(); refreshTabs(); }, [load, refreshTabs]);
   const tabs = useMemo(() => visibleTabs(TABS, info), [info]);
   // 서 있던 탭이 목록에서 없어졌으면(권한이 실제로 달라짐) 남은 탭으로 — 탭 아래가 빈 화면이 되지 않게
   useEffect(() => { if (info) { const t = fixTab(tab, tabs); if (t !== tab) setTab(t); } }, [info, tab, tabs]);
   // 연 탭을 기억하고, 새로 읽기 번호는 보이는 탭만 따라간다(숨긴 탭은 다시 열 때 한 번 — 반증 R14)
-  useEffect(() => { setVisited((v) => markVisited(v, tab)); setTabKeys((p) => syncTabKeys(p, tab, reloadKey)); }, [tab, reloadKey]);
+  // 오류 상자에서 회복할 때(err 가 바뀔 때)도 서 있는 탭을 기억에 넣는다 — 오류 상자로 바꿀 때 기억을 비우므로 회복한 탭이 첫 이동에 언마운트됐다(W4-1)
+  useEffect(() => { setVisited((v) => markVisited(v, tab)); setTabKeys((p) => syncTabKeys(p, tab, reloadKey)); }, [tab, reloadKey, err]);
   const keyOf = (k) => (tab === k ? reloadKey : (tabKeys[k] ?? reloadKey));
   const shown = (k) => tab === k || visited.has(k);
 
@@ -207,7 +230,7 @@ export default function OsSecurityTool() {
       )}
       {/* 202 뒤 진행을 아직 못 읽음(W3-2) — 진행 수 · 시작 시각을 지어내지 않는다 */}
       {runInfo?.unknown && <div className="oss-run" role="status"><Dot tone="warn" /> 점검 중 — {svcRead.fails > 0 || svcRead.status === 403 || svcRead.status === 401 ? `진행 상태를 읽지 못하고 있습니다${svcRead.status === 403 || svcRead.status === 401 ? ' · 권한이 없어 더 묻지 않습니다 — 다시 읽기로 다시 물어봅니다' : ''}` : '진행 상태를 묻는 중입니다'}</div>}
-      {runInfo && !runInfo.unknown && <div className="oss-run" role="status"><Dot tone="warn" /> 점검 중 · {triggerText(runInfo.trigger)} · 시작 {fmtTime(runInfo.started)}{runCountText(runInfo)}{svcIsStale ? ` — 진행 상태를 읽지 못하고 있습니다${svcAt ? `(마지막 확인 ${fmtTime(svcAt)})` : ''}${svcRead.status === 403 || svcRead.status === 401 ? ' · 권한이 없어 더 묻지 않습니다 — 다시 읽기로 다시 물어봅니다' : ''}` : ''}</div>}
+      {runInfo && !runInfo.unknown && <div className="oss-run" role="status"><Dot tone="warn" /> 점검 중 · {triggerText(runInfo.trigger)} · 시작 {fmtTime(runInfo.started)}{runCountText(runInfo)}{svcIsStale ? ` — 진행 상태를 읽지 못하고 있습니다${runAt ? `(진행 수는 ${fmtTime(runAt)}에 보낸 ${runSrc === 'base' ? '전체 현황' : '진행 조회'}의 값)` : ''}${svcRead.status === 403 || svcRead.status === 401 ? ' · 권한이 없어 더 묻지 않습니다 — 다시 읽기로 다시 물어봅니다' : ''}` : ''}</div>}
       {place === 'main' && <div className="oss-msg" style={{ borderColor: toneVar(msg.tone) }}>{msgText(msg, place)}</div>}
       <div className="oss-tabs" role="tablist">
         {tabs.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`oss-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{label}</button>)}

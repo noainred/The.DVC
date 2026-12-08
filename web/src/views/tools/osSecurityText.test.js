@@ -258,11 +258,11 @@ describe('osSecurityText', () => {
     const sk = { off: 0, notSelected: 0, excluded: 0, excludedExpired: 0, notCollectable: 0, notRequested: 5630, delegated: 0, system: 2 };
     // 대상 하나 요청 · 후보에 없음 — '요청하지 않음 5630'(다른 VM 수)을 싣지 않고 사실 문구
     const t = T.noTargetsText({ error: 'no-targets', skipped: sk }, 1);
-    expect(t).toBe('점검할 대상이 없습니다 — 요청한 대상이 지금 점검 후보에 없습니다(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM)');
+    expect(t).toBe('점검할 대상이 없습니다 — 요청한 대상이 지금 점검 후보에 없습니다(인벤토리에 없음 · 템플릿 · 직접 수집하지 않는 vCenter · 시스템 VM)');
     expect(t).not.toMatch(/5630|5,630|요청하지/);
     // 대상 하나 요청 · 그 대상이 끈 vCenter
     expect(T.noTargetsText({ skipped: { ...sk, off: 1 } }, 1)).toBe('점검할 대상이 없습니다 — 건너뜀: 끈 vCenter 1');
-    expect(T.noTargetsText({ skipped: { ...sk, excluded: 1 } }, 2)).toBe('점검할 대상이 없습니다 — 건너뜀: 뺀 대상 1 · 점검 후보에 없음(인벤토리에 없음 · 직접 수집하지 않는 vCenter · 시스템 VM) 1');
+    expect(T.noTargetsText({ skipped: { ...sk, excluded: 1 } }, 2)).toBe('점검할 대상이 없습니다 — 건너뜀: 뺀 대상 1 · 점검 후보에 없음(인벤토리에 없음 · 템플릿 · 직접 수집하지 않는 vCenter · 시스템 VM) 1');
     expect(T.noTargetsText({ skipped: sk }, 3)).toMatch(/요청한 3대가 모두/);
     // 전 대상 점검의 409 — 화면 낱말 · 쉼표(202 와 같은 함수)
     expect(T.noTargetsText({ skipped: { off: 1200, notRequested: 0, excluded: 3 } }, null)).toBe('점검할 대상이 없습니다 — 건너뜀: 끈 vCenter 1,200 · 뺀 대상 3');
@@ -279,5 +279,22 @@ describe('osSecurityText', () => {
     expect(T.svcVersionMismatch({ up: false, error: 'ossec-unavailable', code: 'timeout' })).toBe(false);
     expect(T.svcVersionMismatch(null)).toBe(false);
     expect(T.RELOADING_TEXT.includes('`')).toBe(false);
+  });
+  it('반증 4회차 W4-5 — 같은 id 는 한 번 · 글자 planned · 서버의 새 사유 칸이면 후보에 없음으로 단정하지 않음', () => {
+    expect(T.requestedCount(['a', 'a'])).toBe(1);
+    expect(T.requestedCount(['a', 'b', '', null])).toBe(2);
+    expect(T.requestedCount(null)).toBeNull();
+    // 같은 id 두 번 · planned 1 → 후보에 없음 없음
+    expect(T.runStartedText({ planned: 1, skipped: { notRequested: 9 } }, T.requestedCount(['a', 'a']))).toBe('점검을 시작했습니다 — 대상 1대');
+    // 글자 planned — 대상 수와 '후보에 없음' 계산이 같은 읽기(1)를 쓴다 · 수가 아니면 둘 다 하지 않는다
+    expect(T.runStartedText({ planned: '1', skipped: { notRequested: 9 } }, 1)).toBe('점검을 시작했습니다 — 대상 1대');
+    expect(T.runStartedText({ planned: 'x', skipped: { notRequested: 9 } }, 1)).toBe('점검을 시작했습니다 — 대상 —');
+    expect(T.runStartedText({ planned: 1.5, skipped: {} }, 2)).toBe('점검을 시작했습니다 — 대상 —');
+    expect(T.runSkipText({ notRequested: 9 }, { requested: 1, planned: null })).toBe('');
+    // 서버의 새 사유 칸 — 409 는 서버 글로(null) · 202 는 '기타 N' 으로 싣고 후보에 없음을 계산하지 않음
+    expect(T.noTargetsText({ skipped: { notRequested: 9, zzzNew: 1 } }, 1)).toBeNull();
+    expect(T.runSkipText({ zzzNew: 1, notRequested: 9 }, { requested: 2, planned: 0 })).toBe('기타 1');
+    // 괄호에 템플릿(서버 buildCandidates 가 후보에서 뺌)
+    expect(T.noTargetsText({ skipped: { notRequested: 9 } }, 1)).toMatch(/인벤토리에 없음 · 템플릿 · 직접 수집하지 않는 vCenter · 시스템 VM/);
   });
 });

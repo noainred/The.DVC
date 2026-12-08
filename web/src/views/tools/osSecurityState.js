@@ -91,6 +91,23 @@ export const nextWatchSince = (prevTrack, prevSince, track, at) => (track == nul
  * /service 를 못 읽는 동안 지켜보는 회차가 있으면 전체 현황을 스스로 다시 읽을 때(반증 3회차 W3-2 — '점검 중(진행 모름)' 이 영원히 남지 않게).
  * 401 · 403(더 묻지 않음)이면 한 번 · 연속 실패는 '못 읽음' 문턱에서 한 번, 그 뒤 세 번 실패마다 한 번(폴링 간격 12초 기준 약 36초마다 — 무거운 요청을 폴링마다 보내지 않게).
  */
+/**
+ * 다시 읽은 전체 현황이 지켜보던 회차를 끝내나(반증 4회차 W4-3 — 풀린 뒤에도 /service 12초 · 전체 현황 36초 요청이 끝없이 이어졌다).
+ * 지켜보는 중 · /service 를 못 읽는 중 · 그 회차가 시작된 **뒤에 보낸** 전체 현황이 '안 돎' 이면 — 띠를 푸는 규칙(runningOf ②)과 같은 조건 — 지켜보기도 끝낸다.
+ * /service 가 살아 있으면 끝은 /service 만 판정한다(N1 ②).
+ */
+export const baseEndsWatch = ({ watching, baseAfterStart, baseRunning, svcStale: stale }) => !!watching && baseAfterStart === true && !baseRunning && !!stale;
+/**
+ * 띠의 진행 수가 어느 응답의 값인가 — 'svc' · 'base' · null(진행 모름). 기준 시각을 그 값의 시각으로 보이려고(반증 4회차 관찰 — '마지막 확인' 은
+ * /service 시각인데 수는 그 뒤의 전체 현황 값이었다). 두 응답이 같은 값이면 /service.
+ */
+export function runInfoSource(runInfo, svc, base) {
+  if (!runInfo || runInfo.unknown) return null;
+  const same = (r) => !!r && r.id === runInfo.id && (r.done ?? null) === (runInfo.done ?? null);
+  if (same(svc?.runner?.running)) return 'svc';
+  if (same(base?.runner?.running)) return 'base';
+  return svc?.runner?.running?.id === runInfo.id ? 'svc' : 'base';
+}
 export function reloadBaseOnSvcFail({ fails, status, watching }) {
   if (!watching) return false;
   if (status === 401 || status === 403) return true;

@@ -299,4 +299,19 @@ describe('osSecurityState', () => {
     expect(S.reloadBaseOnSvcFail({ fails: 2, status: 500, watching: false })).toBe(false);
     expect(S.reloadBaseOnSvcFail({ fails: 2, status: 403, watching: false })).toBe(false);
   });
+  it('반증 4회차 W4-3 · 관찰 — 다시 읽은 전체 현황이 지켜보기를 끝내는 조건 · 띠의 진행 수 출처', () => {
+    const ok = { watching: true, baseAfterStart: true, baseRunning: false, svcStale: true };
+    expect(S.baseEndsWatch(ok)).toBe(true);
+    expect(S.baseEndsWatch({ ...ok, watching: false })).toBe(false);
+    expect(S.baseEndsWatch({ ...ok, baseAfterStart: false })).toBe(false, '회차 시작 전에 보낸 현황은 끝내지 않는다');
+    expect(S.baseEndsWatch({ ...ok, baseAfterStart: undefined })).toBe(false);
+    expect(S.baseEndsWatch({ ...ok, baseRunning: true })).toBe(false);
+    expect(S.baseEndsWatch({ ...ok, svcStale: false })).toBe(false, '/service 가 살아 있으면 끝은 /service 만(N1 ②)');
+    const run = (id, done) => ({ runner: { running: { id, done } } });
+    expect(S.runInfoSource({ id: 'r1', done: 5 }, run('r1', 5), run('r1', 5))).toBe('svc');
+    expect(S.runInfoSource({ id: 'r1', done: 7 }, run('r1', 5), run('r1', 7))).toBe('base');
+    expect(S.runInfoSource({ id: 'r1', done: 7 }, { runner: { running: null } }, run('r1', 7))).toBe('base');
+    expect(S.runInfoSource({ id: 'r1', unknown: true }, null, null)).toBeNull();
+    expect(S.runInfoSource(null, null, null)).toBeNull();
+  });
 });
