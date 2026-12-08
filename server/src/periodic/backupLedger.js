@@ -57,7 +57,10 @@ const TEXT_MAX = 300;
 const isFin = (v) => typeof v === 'number' && Number.isFinite(v);
 const str = (v, n = 128) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
 const textOrNull = (v) => { const s = str(v, TEXT_MAX); return s || null; };
-/** 원장 법인 id(관측 observeOf 와 같은 다듬기) — 3절의 지금 실패 · 모름 · 관측 목록도 이 id 로 만들어야 원장 법인과 맞는다(반증 14회차 K1). */
+/**
+ * 원장 법인 id — 관측(observeOf)과 3절의 지금 실패 · 모름 · 관측 목록(backupFacts)이 함께 쓰는 다듬기 하나(반증 14회차 K1).
+ *   3절 계산 안은 이 id 로 잇고, 문서를 내보낼 때 restoreVcIds 가 원래 vCenter id 로 되돌린다(반증 15회차 — 범위 판본 · 법인판 · 이름 · 2절 판정 칸은 원래 id 로 잇는다).
+ */
 export const ledgerVcId = (v) => str(v);
 
 /** Veeam task 결과 글자 → 'ok' · 'warn' · 'fail' · null(끝난 결과가 아님 — None · Running 등). Summary R24 와 같은 갈래. */
@@ -132,7 +135,7 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
   const obs = []; const seen = [];
   const okTime = (t) => isFin(t) && t > 0 && t <= now + CLOCK_SKEW_MS;
   for (const vc of Array.isArray(vcs) ? vcs : []) {
-    const id = str(vc?.id);
+    const id = ledgerVcId(vc?.id);   // 원장 법인 id — 지금 사실(backupFacts)과 같은 함수 하나(반증 15회차)
     if (!id) continue;
     const v = vc.veeam;
     if (v && v.state !== 'unlinked') {
@@ -185,7 +188,7 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
   // 복제 — 법인 · 출처(데모 잡 · 실제 잡)마다 잡을 모아 관측 범위 하나(데이터 시각 = 그 묶음 잡 출처 중 가장 이른 것 — 지금 보고가 없는 잡이 있으면 그 법인은 오래됨).
   const cloneBy = new Map();
   for (const c of Array.isArray(clones) ? clones : []) {
-    const vc = str(c?.vc); const key = str(c?.key);
+    const vc = ledgerVcId(c?.vc); const key = str(c?.key);
     if (!vc || !key) continue;
     const demo = c.demo === true;
     const gk = `${demo ? 1 : 0}|${vc}`;
@@ -460,6 +463,30 @@ export function buildBackupSection(a) {
  *   알았음 줄(kd)이 0 인 묶음의 수는 '모름' 이다(0 이 아니다 — 화면은 '—'). 앞 기간은 확정된 날 수(sealed / days)를 함께 낸다 — 다 확정되지 않았으면 견주지 않는다.
  *   '지금 실패' 는 지금 결과를 다 읽은 법인만 더하고(nowPartial = 빠진 법인 수) · 공급자를 못 읽었으면 null.
  */
+/**
+ * 3절 문서의 법인 id 를 원래 vCenter id 로 되돌린다(반증 15회차 — 경계 한 곳). 계산 안은 원장 id(ledgerVcId)라 id 에 DEL · 앞뒤 공백이 있거나
+ *   128자를 넘는 vCenter 는 다듬은 id 로 나온다 — 그대로 내보내면 범위 판본(scopeCutBackup — 원래 id 집합) · 법인판 · 이름 · 2절 판정 칸과 이어지지 않아
+ *   범위 계정 보고서에서 아는 지금 실패가 0 으로 빠졌다. 다듬으면 같아지는 원래 id 가 둘 이상이면 어느 것인지 몰라 되돌리지 않는다. 보통 id 는 바뀌지 않는다.
+ * @param {object} sec buildBackupSection 의 결과
+ * @param {Iterable<string>} rawIds 원래 vCenter id(등록부 · 지금 사실)
+ */
+export function restoreVcIds(sec, rawIds) {
+  if (!sec || !Array.isArray(sec.corps)) return sec;
+  const by = new Map();
+  for (const r of rawIds || []) {
+    const raw = String(r ?? '');
+    if (!raw) continue;
+    const k = ledgerVcId(raw);
+    const s = by.get(k) || new Set();
+    s.add(raw); by.set(k, s);
+  }
+  const back = new Map();
+  for (const [k, s] of by) if (s.size === 1) { const [raw] = s; if (raw !== k) back.set(k, raw); }
+  if (!back.size) return sec;
+  const fix = (x) => (x && back.has(String(x.vc)) ? { ...x, vc: back.get(String(x.vc)) } : x);
+  return { ...sec, corps: sec.corps.map(fix), fails: (sec.fails || []).map(fix), repeat: (sec.repeat || []).map(fix), now: (sec.now || []).map(fix) };
+}
+
 export function backupSummary(sec) {
   if (!sec || !Array.isArray(sec.corps)) return null;
   const products = sec.products || PRODUCTS;

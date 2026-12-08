@@ -924,12 +924,78 @@ test('R14 반증 14회차 — 지금 실패 · 모름 · 관측 목록의 법인
     assert.ok(f.vcs.has(odd), '2절 항목 줄의 키는 그대로(이 수정은 3절만)');
     assert.ok(f.nowUnknown.has('vc-r14 y|bareos') && f.nowUnknown.has('vc-r14 w|clone') && f.now.some((x) => x.vc === 'vc-r14 z' && x.product === 'clone'), `모름 키도 원장 id 로: ${JSON.stringify([...f.nowUnknown])}`);
     const sec = await SV.backupSectionFor({ from: ctx.from, to: ctx.to, now, settings: R.settingsOf({}), ctx });
-    const mine = (sec.corps || []).filter((c) => /^vc-r14/.test(c.vc)).map((c) => [c.vc, c.fn, c.fnu]).sort();
-    assert.deepEqual(mine, [['vc-r14 w', 0, true], ['vc-r14 x', 1, false], ['vc-r14 y', 0, true], ['vc-r14 z', 1, true], ['vc-r14c', 1, true]], `원장 법인 한 줄 · 관측한 지금 실패 · 복제 잡만 있는 관측 밖 법인은 모름: ${JSON.stringify(mine)}`);
+    // 반증 15회차: 문서의 법인 id 는 원래 vCenter id(계산 안은 원장 id — restoreVcIds 가 경계에서 되돌린다)
+    const mine = Object.fromEntries((sec.corps || []).filter((c) => /^vc-r14/.test(c.vc)).map((c) => [c.vc, [c.fn, c.fnu]]));
+    assert.deepEqual(mine, { [odd]: [1, false], 'vc-r14\u007fw': [0, true], 'vc-r14\u007fy': [0, true], 'vc-r14\u007fz': [1, true], 'vc-r14c': [1, true] },
+      `원장 법인 한 줄(원래 id) · 관측한 지금 실패 · 복제 잡만 있는 관측 밖 법인은 모름: ${JSON.stringify(mine)}`);
   } finally {
     fs.writeFileSync(VC_FILE, keep);
     for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
     d.prepare("DELETE FROM pr_bk_day WHERE vc LIKE 'vc-r14%'").run();
+  }
+});
+
+test('R15 반증 15회차 — 3절 계산은 원장 id · 문서는 원래 vCenter id(경계 한 곳 restoreVcIds) · 범위 판본이 아는 지금 실패를 잃지 않음 · 모든 지금 사실 경로가 같은 다듬기', async () => {
+  // 순수 — 보통 id 는 그대로(같은 문서) · 다듬은 id 는 원래 id 로 · 다듬으면 같아지는 원래 id 가 둘이면 되돌리지 않음 · 128자 넘는 id
+  const long = `vc-${'x'.repeat(128)}`;
+  const base = { corps: [{ vc: 'vc-a' }, { vc: 'X Y' }, { vc: 'A' }, { vc: long.slice(0, 128) }], fails: [{ vc: 'X Y', vm: 'v' }], repeat: [{ vc: 'X Y', vm: 'v' }], now: [{ vc: 'X Y', vm: 'v' }] };
+  const plain = { corps: [{ vc: 'vc-a' }], fails: [], repeat: [], now: [] };
+  assert.equal(L.restoreVcIds(plain, ['vc-a', 'vc-b']), plain, '보통 id 뿐이면 같은 문서');
+  const r = L.restoreVcIds(base, ['vc-a', 'X\u007fY', 'A', 'A\u007f', long]);
+  assert.deepEqual(r.corps.map((c) => c.vc), ['vc-a', 'X\u007fY', 'A', long]);
+  assert.deepEqual([r.fails[0].vc, r.repeat[0].vc, r.now[0].vc], ['X\u007fY', 'X\u007fY', 'X\u007fY']);
+  assert.equal(L.ledgerVcId(long).length, 128, '시험 전제: 128자 넘는 id 는 원장에서 잘린다');
+  assert.equal(L.restoreVcIds(base, ['A\u007f', 'A']).corps[2].vc, 'A', '다듬으면 같아지는 원래 id 가 둘이면 어느 순서로 와도 되돌리지 않는다');
+  assert.equal(L.restoreVcIds(base, ['A\u007f', 'X\u007fY', 'X\u0001Y']).corps[1].vc, 'X Y', '둘 다 다듬은 id 가 같으면(어느 것인지 모름) 그대로');
+  assert.deepEqual(L.observeOf({ vcs: [{ id: long, veeam: { state: 'unlinked' }, bareos: { mapped: false } }], clones: [{ vc: long, key: 'job:1', at: 1, known: true, runs: [] }], now: 10 }).seen.map((x) => x.vc), [L.ledgerVcId(long)], '관측도 같은 함수(ledgerVcId)');
+  // 서비스 단 — 지금 사실의 모든 경로(Veeam 데모 출처 · Veeam 일부 모름 · Bareos 데모 출처 · Bareos 결과 모름 · Bareos 지금 실패 · 복제 기록이 건너뜀뿐)가 원장 id 로 잇고 문서는 원래 id
+  const cs = await import('../src/vmclone/store.js');
+  const now = Date.now(); const today = dayIndex(now);
+  const id = (c) => `vc-r15\u007f${c}`; const lid = (c) => `vc-r15 ${c}`;
+  const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
+  const keep = JSON.stringify(reg);
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: [...reg.vcenters, ...'abcdefgx'.split('').map((c, i) => ({ id: id(c), name: `R15 ${c.toUpperCase()}`, host: `https://127.0.0.1:${20 + i}`, username: 'u', password: 'p' }))] }));
+  const d = await conn();
+  const ins = d.prepare("INSERT OR REPLACE INTO pr_bk_day(day, product, vc, status, targets, ended, ok, warn, fail, norun, sealed_at, late) VALUES (?, ?, ?, 'known', 3, 3, 3, 0, 0, 0, 0, 0)");
+  for (const c of 'abcdefgx'.split('')) for (const p of ['veeam', 'bareos', 'clone']) ins.run(today - 1, p, lid(c));   // g = 등록부에만 있는 vCenter(공급자 자료에 없음 — 비활성 등)
+  const vOk = (c, extra = {}) => ({ state: 'ok', at: now - 1000, vms: [{ id: `${id(c)}:vm`, name: `vm-${c}`, lr: 'Success', lrt: now - 2 * H, lb: now - 2 * H }], ...extra });
+  const bOff = { mapped: false, state: 'unset' };
+  setPeriodicProvider('backup-observe', async () => ({ at: now - 1000, vcs: [
+    { id: id('a'), veeam: vOk('a', { demo: true }), bareos: bOff },                                                     // Veeam 데모 출처(live) — 모름
+    { id: id('b'), veeam: { ...vOk('b'), state: 'stale' }, bareos: bOff },                                             // Veeam 오래됨 — 모름
+    { id: id('c'), veeam: vOk('c'), bareos: { demo: true, mapped: true, state: 'ok', resultsKnown: true, jobs: [] } },  // Bareos 데모 출처 — 모름
+    { id: id('d'), veeam: vOk('d'), bareos: { mapped: true, state: 'ok', resultsKnown: false, jobs: [] } },            // Bareos 결과 모름
+    { id: id('e'), veeam: vOk('e'), bareos: { mapped: true, state: 'ok', resultsKnown: true, jobs: [{ vmId: 'vm-be', vmName: 'vm-be', createdAt: now - 9 * DAY, lastOkAt: now - 3 * DAY, runs: [{ endedAt: now - 2 * H, status: 'f' }] }] } },   // Bareos 지금 실패
+    { id: id('f'), veeam: vOk('f'), bareos: bOff },                                                                     // 복제 기록이 건너뜀뿐 — 모름
+    { id: id('x'), veeam: { ...vOk('x'), vms: [{ id: `${id('x')}:vm`, name: 'vm-x', lr: 'Failed', lrt: now - 2 * H, lb: now - 2 * DAY }] }, bareos: bOff },   // Veeam 지금 실패(아는 값)
+  ] }));
+  rs.setDataSource('live');
+  try {
+    for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+    const realNow = Date.now;
+    Date.now = () => now - 60 * DAY;
+    let jf; try { jf = cs.saveJob({ vcenterId: id('f'), vmId: 'vm-cf', vmName: 'vm-cf', dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'interval', hours: 1 } }); } finally { Date.now = realNow; }
+    for (let k = 30; k >= 1; k--) cs.recordRun(jf.id, { ok: false, skipped: 'auth-stopped', detail: 'vCenter 인증 정지', historyAt: now - k * H });
+    const ctx = { cache: new Map(), now, from: dayStartMs(today - 1), to: dayStartMs(today) };
+    const f = await SV.backupFacts(ctx);
+    assert.deepEqual(['a|veeam', 'b|veeam', 'c|bareos', 'd|bareos', 'f|clone'].filter((k) => !f.nowUnknown.has(`vc-r15 ${k}`)), [], `모름 키는 원장 id: ${JSON.stringify([...f.nowUnknown])}`);
+    assert.ok(f.now.some((x) => x.vc === lid('e') && x.product === 'bareos') && f.now.some((x) => x.vc === lid('x') && x.product === 'veeam'), `지금 실패는 원장 id: ${JSON.stringify(f.now)}`);
+    const sec = await SV.backupSectionFor({ from: ctx.from, to: ctx.to, now, settings: R.settingsOf({}), ctx });
+    const mine = (sec.corps || []).filter((c) => /^vc-r15/.test(c.vc));
+    assert.equal(mine.length, 8, `원래 id 하나에 한 줄: ${JSON.stringify(mine.map((c) => c.vc))}`);
+    assert.deepEqual(Object.fromEntries(mine.map((c) => [c.vc, [c.fn, c.fnu]])), {
+      [id('a')]: [0, true], [id('b')]: [0, true], [id('c')]: [0, true], [id('d')]: [0, true], [id('e')]: [1, false], [id('f')]: [0, true], [id('g')]: [0, true], [id('x')]: [1, false],
+    });
+    assert.ok((sec.now || []).filter((x) => /^vc-r15/.test(x.vc)).every((x) => x.vc === id('e') || x.vc === id('x')), '지금 실패 목록도 원래 id');
+    // 범위 판본(원래 id 집합) — 아는 지금 실패를 잃지 않는다(14회차 수정 뒤 0 으로 빠졌다 — 반증 15회차 F1)
+    const cut = L.scopeCutBackup(sec, new Set([id('x')]));
+    assert.deepEqual([cut.corps.length, L.backupSummary(cut).failNow, L.backupSummary(cut).nowPartial], [1, 1, 0], JSON.stringify(cut.corps));
+    const html = RD.renderReportHtml({ id: 'h', kind: 'daily', items: [], corps: [{ vc: id('x'), name: 'R15 X' }], counts: {}, overall: 'ok', backup: cut }, {});
+    assert.ok(html.includes('지금 실패 상태 <b>1</b>대') && html.includes('<td>R15 X</td>'), '범위 판본 HTML — 아는 1대 · 법인 이름');
+  } finally {
+    fs.writeFileSync(VC_FILE, keep);
+    for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+    d.prepare("DELETE FROM pr_bk_day WHERE vc LIKE 'vc-r15%'").run();
   }
 });
 

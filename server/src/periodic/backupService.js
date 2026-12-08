@@ -7,7 +7,7 @@
 import { periodicProvider } from './providers.js';
 import { dayIndex, dayLabel } from '../util/dayKey.js';
 import {
-  PRODUCTS, CAPTURE_MS, SEAL_LAG_MS, observeOf, veeamStateOf, bareosStateOf, cloneStateOf, failStreak, buildBackupSection, LEDGER_KEEP, ledgerVcId,
+  PRODUCTS, CAPTURE_MS, SEAL_LAG_MS, observeOf, veeamStateOf, bareosStateOf, cloneStateOf, failStreak, buildBackupSection, LEDGER_KEEP, ledgerVcId, restoreVcIds,
 } from './backupLedger.js';
 import * as bs from './backupStore.js';
 import { isMockMode } from '../mock/demo/flags.js';
@@ -378,16 +378,31 @@ export async function backupSectionFor({ from, to, now = Date.now(), settings, c
     for (const r of got.vmRows) byVm.set(`${r.product}|${r.vm}`, (byVm.get(`${r.product}|${r.vm}`) || 0) + 1);
     strips = await bs.vmDayStates([...byVm.entries()].filter(([, n]) => n >= 2).map(([k]) => k).slice(0, 200), d0, d1, { demo });
   }
-  const sec = buildBackupSection({
+  const built = buildBackupSection({
     days, prevDays, dayRows: got.dayRows.filter(inCur), vmRows: got.vmRows, prevDayRows: got.dayRows.filter((r) => r.day < d0), pending: got.pending.filter(inCur),
     vmFacts, strips, now: facts ? facts.now : [], nowOk, nowUnknown: facts ? facts.nowUnknown : [], nowSeen: facts ? facts.nowSeen : null,
     products, dayLabel: dayText, firstDay: got.firstDay, asOf: _last?.ok ? _last.at : null,
   });
+  // 반증 15회차: 계산은 원장 id 로 · 문서는 원래 vCenter id 로(경계 한 곳 — 범위 판본 · 법인판 · 이름 · 2절 판정 칸이 원래 id 로 잇는다)
+  const sec = restoreVcIds(built, await rawVcIds(facts));
   // 반증 6회차 R6-3: 옛 기록 가르기를 마치지 못한(미룸 · 실패) 채 만든 live 회차 — 보고서를 읽는 사람이 알게 한 줄(적재 상태 화면에만 있으면 독자는 모른다).
   //   법인 이름은 싣지 않는다(범위 판본에도 그대로 간다 — 가를 법인을 아직 모르는 경우도 있다). 반증 7회차 R7-1: 글은 고정 — 사유 원문(내부 코드 · 영문 오류)은
   //   모든 수신자에게 가는 보고서에 싣지 않고 적재 상태 화면(splitNote)에만 둔다.
   if (!demo && split && split.ok === false) sec.legacy = legacyNoteText(split);
   return sec;
+}
+
+/** 원래 vCenter id — 지금 사실(공급자 · 복제 잡)과 등록부(화면 등록부 · 수집 경로). 등록부를 못 읽으면 지금 사실의 id 만(되돌릴 id 가 줄 뿐 — 지어내지 않는다). */
+async function rawVcIds(facts) {
+  const ids = new Set(facts?.vcs ? [...facts.vcs.keys()].map(String) : []);
+  try {
+    const reg = await import('../vcenter/registry.js');
+    if (!reg.registryLoadError()) for (const v of reg.loadRegistry() || []) ids.add(String(v?.id ?? ''));
+    const { loadVcenterConfig } = await import('../config.js');
+    const cfg = loadVcenterConfig();
+    if (!cfg?.readError) for (const v of cfg?.vcenters || []) ids.add(String(v?.id ?? ''));
+  } catch { /* 등록부를 못 읽음 — 지금 사실의 id 만 */ }
+  return ids;
 }
 
 /** 옛 기록 가르기를 마치지 못한 live 회차의 3절 '주의' 글(고정 — 반증 7회차 R7-1). */
