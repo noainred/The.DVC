@@ -44,6 +44,8 @@ export function runningOf(svc, base, svcAt, baseAt, opts = {}) {
     if (baseAfter && opts.svcStale) return null;
     return { id: opts.watchId ?? null, unknown: true };
   }
+  // 지켜보는 중인데 /service 가 '회차를 세우는 중' 이라고 하면(W5-1) 진행 모름 · 시작 중으로
+  if (opts.watching && hasSvc && !sR && svc.runner?.starting === true && opts.svcAfterStart !== false) return { id: opts.watchId ?? null, unknown: true, starting: true };
   if (!hasSvc) return bR;
   if (!hasBase) return sR;
   const baseNewer = Number.isFinite(svcAt) && Number.isFinite(baseAt) && baseAt > svcAt;
@@ -73,6 +75,12 @@ const runKey = (runner) => { const r = runner?.running; return r && typeof r ===
  */
 export function nextRunTrack(track, runner) {
   const cur = runKey(runner);
+  // 서버가 회차를 세우는 중(runner.starting — 화면 반증 5회차 W5-1): 아직 도는 회차는 없지만 끝난 것도 아니다. 지켜보던 회차가 있으면 그 회차는 끝났고
+  // 세우는 회차를 '*'(다음에 보는 회차)로 지켜본다. 서버는 시작이 대상 0 · 막힘으로 끝나도 starting 을 내린다 — 그 다음 응답에서 '*' 가 끝난다.
+  if (!cur && runner?.starting === true) {
+    if (track == null || track === '*') return { ended: false, track: '*' };
+    return { ended: true, track: '*' };
+  }
   if (track === '*') return cur ? { ended: false, track: cur } : { ended: true, track: null };
   if (track != null && track !== cur) return { ended: true, track: cur };
   return { ended: false, track: cur };   // 여기 오면 track 은 null 이거나 cur 와 같다
@@ -108,6 +116,11 @@ export function runInfoSource(runInfo, svc, base) {
   if (same(base?.runner?.running)) return 'base';
   return svc?.runner?.running?.id === runInfo.id ? 'svc' : 'base';
 }
+/**
+ * 자동 다시 읽기를 가는 중인 전체 현황 때문에 건너뛸까 — 그 요청이 지켜보기 시작 **뒤에** 보낸 것일 때만(그 응답이 띠를 풀거나 값을 준다).
+ * 시작 전에 보낸 것이면 그 응답은 '시작 뒤' 가 아니라 아무것도 하지 못하므로 막지 않는다(반증 5회차 W5-2 — 다음 자동 다시 읽기까지 30초를 기다렸다).
+ */
+export const baseInflightCovers = ({ inflightNo, startBase }) => Number.isSafeInteger(inflightNo) && Number.isSafeInteger(startBase) && inflightNo > startBase;
 export function reloadBaseOnSvcFail({ fails, status, watching }) {
   if (!watching) return false;
   if (status === 401 || status === 403) return true;

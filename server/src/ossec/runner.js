@@ -180,7 +180,10 @@ export const GSET_REFRESH_MS = 60_000;
 /** 실행 상태(화면 · 라우트). */
 export function runnerStatus() {
   const r = state.running;
-  return { running: r ? { id: r.id, trigger: r.trigger, actor: r.actor, started: r.started, planned: r.planned, done: r.done } : null, last: state.last };
+  // starting: 회차를 세우는 중(설정 읽기 · 시작 기록 — 아직 running 이 없음). 그동안 '지금 점검' 은 409 busy 에 runId null 을 받으므로, 화면이 이 칸으로
+  //   '아직 시작 중 — 끝난 것이 아니다' 를 안다(화면 반증 5회차 W5-1: runId null 이면 첫 /service 의 '안 돎' 을 끝으로 판정해 그 뒤 도는 회차를 몰랐다).
+  //   시작이 대상 0 · 막힘(등록부 · 계정 못 읽음 · 길 바뀜)으로 끝나도 startRun 의 finally 가 내린다.
+  return { running: r ? { id: r.id, trigger: r.trigger, actor: r.actor, started: r.started, planned: r.planned, done: r.done } : null, last: state.last, starting: !!state.starting && !r };
 }
 
 /**

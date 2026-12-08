@@ -71,7 +71,7 @@ function forViewer(detail, scoped, { runner, health, supervisor, runs, canInstal
   if (h && !detail) h.pid = undefined;
   if (h && scoped) { h.latestCount = undefined; h.dbBytes = undefined; }
   return {
-    runner: runner && { running: run(runner.running), last: run(runner.last) },
+    runner: runner && { running: run(runner.running), last: run(runner.last), starting: !!runner.starting },   // 시작 중 표지(사람 · 수 단서 없음 — 화면 W5-1)
     health: h,
     supervisor: supervisor && (detail ? supervisor : { mode: supervisor.mode, reason: supervisor.reason, external: supervisor.external }),
     runs: Array.isArray(runs) ? runs.map(run) : runs,

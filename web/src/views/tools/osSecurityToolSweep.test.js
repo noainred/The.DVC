@@ -68,7 +68,7 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
   it('R6 · N1 진행 여부는 보낸 시각 · 지켜보는 회차 · 못 읽음으로 가른다 · 띠는 못 읽음을 알린다', () => {
     expect(MAIN).toMatch(/const runInfo = runningOf\(svc, base, svcAt, infoAt, \{ watching: watchId != null, svcStale: svcIsStale, watchId,/);
     // 보낸 시각을 요청 전에 적고 그 응답과 함께 반영(받은 시각 Date.now() 를 쓰지 않는다)
-    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*baseInflight\.current = true;\s*const r = await readJson\('\/tools\/os-security'\);/);
+    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*baseInflight\.current = true; baseInflightNo\.current = my;\s*const r = await readJson\('\/tools\/os-security'\);/);
     expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*svcInflight\.current = true;\s*const r = await readJson\('\/tools\/os-security\/service'\);/);
     expect(MAIN).not.toMatch(/set(Svc|Info)At\(Date\.now\(\)\)/);
     expect(MAIN).toMatch(/const svcIsStale = svcStale\(svcRead\);/);

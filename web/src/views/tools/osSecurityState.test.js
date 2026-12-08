@@ -314,4 +314,24 @@ describe('osSecurityState', () => {
     expect(S.runInfoSource({ id: 'r1', unknown: true }, null, null)).toBeNull();
     expect(S.runInfoSource(null, null, null)).toBeNull();
   });
+  it('반증 5회차 W5-1 · W5-2 — 회차를 세우는 중은 끝이 아니다 · 시작 전에 보낸 가는 중 현황은 자동 다시 읽기를 막지 않는다', () => {
+    const starting = { running: null, last: null, starting: true };
+    // runId null 인 409 → '*' — 세우는 중이면 끝내지 않고 계속 '*'
+    expect(S.nextRunTrack('*', starting)).toEqual({ ended: false, track: '*' });
+    expect(S.nextRunTrack(null, starting)).toEqual({ ended: false, track: '*' }, '세우는 회차를 본 순간부터 지켜본다');
+    // 지켜보던 회차가 끝나고 다른 회차를 세우는 중 — 앞 회차는 끝 · 세우는 회차를 지켜봄
+    expect(S.nextRunTrack('r1', starting)).toEqual({ ended: true, track: '*' });
+    // 세우기가 대상 0 · 막힘으로 끝나 starting 이 내려가면 '*' 는 끝
+    expect(S.nextRunTrack('*', { running: null, last: null, starting: false })).toEqual({ ended: true, track: null });
+    // 세운 뒤 도는 회차가 보이면 그 회차
+    expect(S.nextRunTrack('*', { running: { id: 'r5' }, starting: false })).toEqual({ ended: false, track: 'r5' });
+    // 띠 — 지켜보는 중 · /service 가 세우는 중이면 진행 모름(시작 중)
+    const idleBase = { runner: { running: null } };
+    expect(S.runningOf({ runner: starting }, idleBase, 100, 50, { watching: true, watchId: '*', svcAfterStart: true })).toEqual({ id: '*', unknown: true, starting: true });
+    expect(S.runningOf({ runner: starting }, idleBase, 100, 50, { watching: false })).toBeNull('지켜보지 않으면 세우는 중이어도 띠 없음');
+    // W5-2
+    expect(S.baseInflightCovers({ inflightNo: 5, startBase: 4 })).toBe(true);
+    expect(S.baseInflightCovers({ inflightNo: 4, startBase: 4 })).toBe(false, '시작 전에 보낸 현황');
+    expect(S.baseInflightCovers({ inflightNo: 5, startBase: undefined })).toBe(false);
+  });
 });
