@@ -47,6 +47,7 @@ export const TOOL_PATH_KEYS = Object.freeze({
   'capacity-forecast': 'forecast',
   credentials: 'credentials',
   cvp: 'cvp',                        // CvpTool.jsx 전용(v2.608) — Arista CloudVision 네트워크 스위치
+  'net-path': 'net-path',            // NetPathTool.jsx 전용(v3.87) — 통신 경로 점검(서버 → 통신 상대 → 경로 홉 드롭 · 법인 현황 · 세그먼트 = 키)
   curuser: 'curuser',                // '현재 사용자'(v2.520) — CurrentUsers.jsx 전용 엔드포인트
   // v2.613(CATALOG2613-03): 같은 화면(CurrentUsers.jsx — '전체(합집합)'·'VDI' 탭)이 쓰는 형제 경로 둘이 매핑에 없어
   //   `curuser` 를 거부해도 세 탭 중 둘이 그대로 동작했다(관리 화면은 '서버 집행' 이라 말했다). 둘 다 CurrentUsers 전용임을

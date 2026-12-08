@@ -81,7 +81,7 @@ export function planRange(rangeMs, { now = Date.now(), edge = false, edgeHourlyD
 }
 
 /** 엣지(agent) → 표시 이름(법인). '' = 이 노드가 직접 받은 것. */
-function nodeLabels(servers) {
+export function nodeLabels(servers) {
   const corpOf = corpResolver(servers, dcList());
   const by = new Map();
   for (const s of servers) {
@@ -101,7 +101,7 @@ function nodeLabels(servers) {
  * @returns {Map<string, Map<string, {name, kind}|'ambig'>>} corpId → (주소 → 이름 · 같은 법인 안에서 둘 이상이면 'ambig')
  */
 const _nameIdx = new WeakMap();
-function nameIndex(snap) {
+export function nameIndex(snap) {
   if (!snap || typeof snap !== 'object') return new Map();
   const hit = _nameIdx.get(snap);
   if (hit) return hit;
@@ -130,7 +130,7 @@ function nameIndex(snap) {
   return out;
 }
 /** 엣지(agent) → 법인 id 집합(등록부 CVP 의 datacenterId). '' = 중앙 직접. */
-function agentCorps(servers) {
+export function agentCorps(servers) {
   const m = new Map();
   for (const sv of servers) {
     const a = String(sv.agent ?? '').trim() ? String(sv.agent) : '';
@@ -140,7 +140,7 @@ function agentCorps(servers) {
   return m;
 }
 /** 그 엣지 법인들 안에서 이름 찾기 — 하나면 이름 · 둘 이상(법인끼리 · 법인 안 겹침)이면 모호(이름을 붙이지 않는다). */
-function nameFor(names, corps, ip) {
+export function nameFor(names, corps, ip) {
   let found = null;
   for (const c of corps && corps.size ? corps : names.keys()) {
     const v = names.get(c)?.get(ip);

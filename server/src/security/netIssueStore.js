@@ -60,6 +60,24 @@ export function recordNetScan({ vcenterId = '', vm = '', os = '' } = {}, ifaces 
 
 export function getNetIssues(sinceTs = 0) { load(); return issues.filter((r) => r.ts >= sinceTs); }
 
+/**
+ * v3.87(통신 경로 점검): 이 VM 의 게스트 NIC 를 스캔한 적이 있나 — 직전 카운터 표의 키(`vcenterId|vm|iface`)에서 인터페이스 수 · 마지막 시각.
+ *   이슈가 없다는 것과 스캔을 안 했다는 것을 가르려고 쓴다(이슈 기록만으로는 둘이 같아 보인다). 못 찾으면 null.
+ * @returns {{ ifaces:number, lastTs:number }|null}
+ */
+export function netScanSeen(vcenterId = '', vm = '') {
+  load();
+  const pre = `${vcenterId}|${vm}|`;
+  let ifaces = 0; let lastTs = 0;
+  for (const [k, v] of Object.entries(last || {})) {
+    if (!k.startsWith(pre)) continue;
+    ifaces++;
+    const ts = Number(v?.ts);
+    if (Number.isFinite(ts) && ts > lastTs) lastTs = ts;
+  }
+  return ifaces ? { ifaces, lastTs: lastTs || null } : null;
+}
+
 /*
  * v2.708 데모(mock) — 게스트 스캔 없이 화면을 채우는 합성 이슈. **저장소(issues·파일)에는 넣지 않는다** —
  * 분석 시점에만 섞으므로 live 로 바꾸면 그대로 사라진다. 10분 단위로 다시 만든다(시간이 흐르면 새 이슈가 보이게).

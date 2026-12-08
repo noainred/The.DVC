@@ -76,6 +76,7 @@ const SanStorageTool = React.lazy(() => import('./tools/SanStorageTool.jsx'));  
 const PsInspectTool = React.lazy(() => import('./tools/PsInspectTool.jsx'));     // v2.965 PowerScale 장비 점검(독립 도구)
 const PeriodicReport = React.lazy(() => import('./tools/PeriodicReport.jsx'));   // v3.32 정기 점검 보고(일일 · 주간 · 월간 · 분기)
 const CvpTool = React.lazy(() => import('./tools/CvpTool.jsx'));         // Arista CloudVision(v2.608)
+const NetPathTool = React.lazy(() => import('./tools/NetPathTool.jsx')); // 통신 경로 점검(v3.87)
 const VmHygieneTool = React.lazy(() => import('./tools/VmHygieneTool.jsx')); // VM 구성 점검(v2.698)
 const HostHygieneTool = React.lazy(() => import('./tools/HostHygieneTool.jsx')); // ESXi 호스트 구성 점검(v2.699)
 const ClusterCheckTool = React.lazy(() => import('./tools/ClusterCheckTool.jsx')); // 클러스터 HA·DRS 점검(v2.701)
@@ -672,6 +673,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'ps-inspect' && <PsInspectTool />}
       {tool === 'periodic-report' && <PeriodicReport />}
       {tool === 'cvp' && <CvpTool />}
+      {tool === 'net-path' && <NetPathTool />}
       {tool === 'pdu' && <PduTool />}
       {tool === 'rma' && <RemoteCommand />}
       {tool === 'credentials' && <CredentialManager />}

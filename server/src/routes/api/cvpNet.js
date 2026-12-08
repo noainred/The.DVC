@@ -63,7 +63,7 @@ const dcList = () => { try { return listDatacenters().map((d) => ({ id: String(d
  *  · 같은 조건의 요청이 겹치면 진행 중인 결과를 함께 쓴다(값은 요청마다 새로 읽는다 — 기억하지 않는다).
  */
 const _baseFlight = new Map();
-function baseOf(opts = {}) {
+export function baseOf(opts = {}) {
   const k = `${opts.cvpId || ''}\u0000${opts.withPorts !== false}`;
   if (_baseFlight.has(k)) return _baseFlight.get(k);
   const p = baseOfInner(opts).finally(() => _baseFlight.delete(k));
@@ -100,7 +100,7 @@ const unknownCvp = (id) => id && !listServers().some((x) => String(x.id) === id)
 const LOCATE_DEVS_MAX = 1000;
 
 /** 가상화 호스트 짧은 이름 집합(LLDP 이웃이 ESXi 인 포트 판정). */
-const hostNamesOf = (snap) => new Set((snap.hosts || []).map((h) => shortOf(h?.name || '')).filter((n) => n.length >= 3));
+export const hostNamesOf = (snap) => new Set((snap.hosts || []).map((h) => shortOf(h?.name || '')).filter((n) => n.length >= 3));
 
 /**
  * ① 위치 찾기 계산(라우트 · ⑭ 경로 추적이 같이 쓴다 — v3.62 에서 라우트 안 함수를 밖으로 옮겼다 · 동작 같음).
