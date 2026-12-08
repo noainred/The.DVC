@@ -91,7 +91,7 @@ export function listRegistry() {
 }
 
 /** Validate and normalize an incoming vCenter payload. Returns [entry, error]. */
-function normalize(body, existing = null) {
+function normalize(body, existing = null, { knownId = false } = {}) {
   const e = existing ? { ...existing } : {};
   const id = String(body.id ?? e.id ?? '').trim();
   const name = String(body.name ?? e.name ?? '').trim();
@@ -103,7 +103,9 @@ function normalize(body, existing = null) {
   if (!id) return [null, 'id는 필수입니다.'];
   if (id.length > 128 || [...id].some((c) => c.charCodeAt(0) < 32)) return [null, 'id에 사용할 수 없는 문자가 있습니다.'];
   // 반증 17회차 S1: 짝 없는 서로게이트(SQLite 가 U+FFFD 로 바꿔 다른 id 와 같아진다) · 원장 해시 키 머리말 — 정기 보고 백업 원장이 id 를 그대로 쌓을 수 있게(util/ledgerId.js)
-  if (!wellFormed(id) || id.startsWith(LEDGER_KEY_PREFIX)) return [null, 'id에 사용할 수 없는 문자가 있습니다.'];
+  //   반증 18회차 O1: **이미 저장된 id 는 그대로 받는다**(3.86 등록부가 받은 id — 고치기 · 가져오기(덮어쓰기 · 전체 교체)가 막히거나 지우지 않게). 원장은 그런 id 를 해시 키로 쌓는다.
+  const kept = knownId || (existing && existing.id === id);
+  if (!kept && (!wellFormed(id) || id.startsWith(LEDGER_KEY_PREFIX))) return [null, 'id에 사용할 수 없는 문자가 있습니다.'];
   if (!name) return [null, 'name(표시 이름)은 필수입니다.'];
   if (!/^https?:\/\//.test(host)) return [null, 'host는 https://... 형식이어야 합니다.'];
   if (!username) return [null, 'username은 필수입니다.'];
@@ -202,7 +204,8 @@ export function importVcenters(incoming, mode = 'merge') {
   const skipped = [];
   for (const raw of incoming) {
     const base = mode === 'replace' ? null : existing.find((v) => v.id === raw?.id);
-    const [entry, err] = normalize(raw || {}, base);
+    const rawId = String(raw?.id ?? '').trim();
+    const [entry, err] = normalize(raw || {}, base, { knownId: !!rawId && existing.some((v) => v.id === rawId) });   // 반증 18회차 O1 — 전체 교체도 지금 등록부에 있는 id 는 받는다
     if (err) { skipped.push({ id: raw?.id || '(id 없음)', reason: err }); continue; }
     const idx = result.findIndex((v) => v.id === entry.id);
     if (idx >= 0) { result[idx] = entry; updated++; } else { result.push(entry); added++; }

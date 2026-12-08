@@ -52,22 +52,25 @@ function stmts(db) {
   const hit = _stOf.get(db);
   if (hit) return hit;
   const st = {
-    insObs: db.prepare(`INSERT OR IGNORE INTO pr_bk_obs(product, vm, ended_at, vc, day, state, started_at, name, reason, reason_pub, run_id, seen_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    insObs: db.prepare(`INSERT OR IGNORE INTO pr_bk_obs(product, vm, ended_at, vc, day, state, started_at, name, reason, reason_pub, run_id, seen_at, kv)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`),
     getCursor: db.prepare('SELECT product, vc, last_at, first_day, sealed_to, active_at, src FROM pr_bk_cursor WHERE product = ? AND vc = ?'),
     allCursors: db.prepare('SELECT product, vc, last_at, first_day, sealed_to, active_at, src FROM pr_bk_cursor'),
     putCursor: db.prepare(`INSERT INTO pr_bk_cursor(product, vc, last_at, first_day, sealed_to, active_at, src) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(product, vc) DO UPDATE SET last_at = excluded.last_at, first_day = excluded.first_day, sealed_to = excluded.sealed_to, active_at = excluded.active_at, src = excluded.src`),
     gapSeen: db.prepare(`INSERT INTO pr_bk_seen(product, vc, day, max_gap, lossy) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(product, vc, day) DO UPDATE SET max_gap = MAX(max_gap, excluded.max_gap), lossy = MAX(lossy, excluded.lossy)`),
-    freshSeen: db.prepare(`INSERT INTO pr_bk_seen(product, vc, day, first_at, last_at, n_fresh, targets) VALUES (?, ?, ?, ?, ?, 1, ?)
+    freshSeen: db.prepare(`INSERT INTO pr_bk_seen(product, vc, day, first_at, last_at, n_fresh, targets, tkv) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
       ON CONFLICT(product, vc, day) DO UPDATE SET first_at = COALESCE(first_at, excluded.first_at), last_at = excluded.last_at, n_fresh = n_fresh + 1,
-        targets = COALESCE(excluded.targets, targets)`),
+        targets = COALESCE(excluded.targets, targets), tkv = COALESCE(excluded.tkv, tkv)`),
     staleSeen: db.prepare(`INSERT INTO pr_bk_seen(product, vc, day, n_stale) VALUES (?, ?, ?, 1)
       ON CONFLICT(product, vc, day) DO UPDATE SET n_stale = n_stale + 1`),
-    getSeen: db.prepare('SELECT first_at, last_at, max_gap, lossy, n_fresh, n_stale, targets FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?'),
+    getSeen: db.prepare('SELECT first_at, last_at, max_gap, lossy, n_fresh, n_stale, targets, tkv FROM pr_bk_seen WHERE product = ? AND vc = ? AND day = ?'),
     obsOfDay: db.prepare('SELECT vm, ended_at, state, name, reason, reason_pub FROM pr_bk_obs WHERE product = ? AND vc = ? AND day = ?'),
     getDay: db.prepare('SELECT status, sealed_at FROM pr_bk_day WHERE day = ? AND product = ? AND vc = ?'),
+    // 옛 판(3.86) 줄(kv 없음) — 같은 실행(옛 키 · 끝난 시각)이 있는가 · 그날 그 법인에 옛 키 줄이 있는가(반증 18회차 F1 — PK 앞부분(product, vm)으로 찾는다)
+    obsAt: db.prepare('SELECT vc FROM pr_bk_obs WHERE product = ? AND vm = ? AND ended_at = ? AND kv IS NULL'),
+    oldOnDay: db.prepare('SELECT 1 AS x FROM pr_bk_obs WHERE product = ? AND vm = ? AND vc = ? AND day = ? AND kv IS NULL LIMIT 1'),
     putDay: db.prepare(`INSERT INTO pr_bk_day(day, product, vc, status, targets, ended, ok, warn, fail, norun, sealed_at, late) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(day, product, vc) DO UPDATE SET status = excluded.status, targets = excluded.targets, ended = excluded.ended, ok = excluded.ok, warn = excluded.warn,
         fail = excluded.fail, norun = excluded.norun, sealed_at = excluded.sealed_at, late = excluded.late`),
@@ -96,15 +99,41 @@ function tx(db, fn) {
   catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
 }
 
-/** 관측 줄 묶음 넣기(트랜잭션 안) — 새로 넣은 수 · 이미 확정한 날에 새로 들어온 줄(다시 확정할 법인 · 백업 · 날). */
-function insertObs(st, list, now, dirty) {
+/**
+ * 업그레이드 뒤 옛 판(3.86) 키 줄 처리(반증 18회차 F1 · 사용자 결정 '다시 넣기 막기 + 그날 확인 불가'). 3.86 은 VM id 를 다듬어(제어 문자 → 공백 · trim · 128자) 키로 썼고
+ *   새 판은 원래 id 를 쓴다 — 법인 id 는 같고 VM 키만 바뀐 법인(120자 넘는 vCenter id 등)은 옛 키로 확정한 날에 같은 실행이 새 키로 다시 들어가 이중 집계됐다.
+ *   ① 같은 법인 · 같은 실행(옛 키 · 끝난 시각)이 이미 있으면 넣지 않는다 ② 옛 키 · 새 키가 한 날에 섞이면(그날 그 법인에 옛 키 줄이 있거나 그날 대상 목록이 옛 키) 그날을
+ *   잃은 날(lossy)로 적어 확인 불가로 확정하고 다시 채우지 않는다 — 옛 줄을 새 키로 옮기지 않는다(사용자 결정 '이전 안 함').
+ */
+const oldKeysOf = (o) => (typeof o?.old === 'string' && o.old && o.old !== o.vm ? [o.old] : []);
+/** 그날 그 법인 · 백업에 옛 판 흔적(옛 판이 쓴 옛 키 관측 줄 · 옛 판이 쓴 대상 목록의 옛 키)이 있는가. 새 판 줄(kv · tkv = 1)은 보지 않는다. */
+function oldTraceOnDay(st, product, vc, day, olds, { targets = true } = {}) {
+  for (const k of olds) if (st.oldOnDay.get(product, k, vc, day)) return true;
+  if (!targets) return false;
+  const row = st.getSeen.get(product, vc, day);
+  if (!row || row.tkv != null) return false;
+  const t = jsonOr(row.targets, null);
+  return Array.isArray(t) && olds.some((k) => t.includes(k));
+}
+/** 섞인 날을 잃은 날로 적는다(트랜잭션 안) — 이미 확정한 날이면 다시 확정한다(확인 불가로). */
+function markMixed(st, product, vc, day, dirty, mixed) {
+  st.gapSeen.run(product, vc, day, 0, 1);
+  mixed.add(`${product}|${vc}|${day}`);
+  if (st.getDay.get(day, product, vc)) dirty.set(`${product}|${vc}|${day}`, [product, vc, day]);
+}
+
+/** 관측 줄 묶음 넣기(트랜잭션 안) — 새로 넣은 수 · 이미 확정한 날에 새로 들어온 줄(다시 확정할 법인 · 백업 · 날) · 옛 키로 이미 센 실행(넣지 않음). */
+function insertObs(st, list, now, dirty, mixed, legacy) {
   let inserted = 0;
   for (const o of list) {
     const day = dayOf(o.endedAt);
+    const olds = oldKeysOf(o);
+    if (olds.length && st.obsAt.get(o.product, olds[0], o.endedAt)?.vc === o.vc) { legacy.skipped += 1; continue; }   // ① 옛 키로 이미 센 실행
     const r = st.insObs.run(o.product, o.vm, o.endedAt, o.vc, day, o.state, o.startedAt ?? null, o.name || null, o.reason ?? null, o.reasonPub ?? null, o.runId ?? null, now);
     if (Number(r.changes) > 0) {
       inserted += 1;
       if (st.getDay.get(day, o.product, o.vc)) dirty.set(`${o.product}|${o.vc}|${day}`, [o.product, o.vc, day]);
+      if (olds.length && oldTraceOnDay(st, o.product, o.vc, day, olds)) markMixed(st, o.product, o.vc, day, dirty, mixed);   // ② 새 키가 옛 키 날에
     }
   }
   return inserted;
@@ -121,19 +150,20 @@ export async function recordCapture({ obs = [], seen = [], now = Date.now(), dem
   if (!db) return { ok: false, reason: 'db-unavailable' };
   const st = stmts(db);
   const dirty = new Map();
+  const mixed = new Set(); const legacy = { skipped: 0 };   // 옛 판 키(반증 18회차 F1) — 섞여 확인 불가로 적은 날 · 옛 키로 이미 있어 넣지 않은 실행
   let inserted = 0;
   try {
     let i = 0;
     while (obs.length - i > OBS_TX_MAX) {
       const part = obs.slice(i, i + OBS_TX_MAX);
-      inserted += tx(db, () => insertObs(st, part, now, dirty));
+      inserted += tx(db, () => insertObs(st, part, now, dirty, mixed, legacy));
       i += OBS_TX_MAX;
       await yieldTurn();
     }
     const rest = i ? obs.slice(i) : obs;
     const sigs = [];   // 커밋한 뒤에만 기억한다(되돌린 트랜잭션이 '썼다' 로 남지 않게)
     tx(db, () => {
-      inserted += insertObs(st, rest, now, dirty);
+      inserted += insertObs(st, rest, now, dirty, mixed, legacy);
       for (const s of seen) {
         const cur = st.getCursor.get(s.product, s.vc);
         const base = { last: cur?.last_at ?? null, first: cur?.first_day ?? null, sealedTo: cur?.sealed_to ?? null, src: cur?.src ?? null };
@@ -144,11 +174,14 @@ export async function recordCapture({ obs = [], seen = [], now = Date.now(), dem
             const srcChanged = s.src != null && base.src != null && s.src !== base.src;
             for (const [d, gap, lossy] of step.segs) st.gapSeen.run(s.product, s.vc, d, gap, lossy || srcChanged ? 1 : 0);
             const day = dayOf(s.dataAt);
+            // ② 새 키 대상 목록을 옛 키 관측 줄이 있는 날에 쓴다 — 그날은 옛 키 · 새 키가 섞인다(대상 · 실행 없음이 VM 하나를 둘로 센다). 대상 목록은 곧 새 키로 바뀌므로 줄만 본다.
+            const olds = Array.isArray(s.olds) ? s.olds.filter((k) => typeof k === 'string' && k) : [];
+            if (olds.length && !mixed.has(`${s.product}|${s.vc}|${day}`) && oldTraceOnDay(st, s.product, s.vc, day, olds, { targets: false })) markMixed(st, s.product, s.vc, day, dirty, mixed);
             let targets = Array.isArray(s.targets) ? JSON.stringify(s.targets.slice(0, TARGETS_MAX)) : null;
             const sk = sigKey(demo, s.product, s.vc, day);
             if (targets != null && _targetsSig.get(sk) === targets) targets = null;   // 같은 목록 — 다시 쓰지 않는다(COALESCE 가 둔다)
             else if (targets != null) sigs.push([sk, targets]);
-            st.freshSeen.run(s.product, s.vc, day, s.dataAt, s.dataAt, targets);
+            st.freshSeen.run(s.product, s.vc, day, s.dataAt, s.dataAt, targets, targets != null ? 1 : null);
             const first = base.first ?? dayOf(s.dataAt);
             // 처음 적재하는 법인 · 백업 — 그 앞날은 확정하지 않는다(적재 전 · 소급 없음)
             st.putCursor.run(s.product, s.vc, s.dataAt, first, base.sealedTo ?? first - 1, now, s.src ?? base.src);
@@ -160,7 +193,7 @@ export async function recordCapture({ obs = [], seen = [], now = Date.now(), dem
     });
     for (const [k, v] of sigs) { _targetsSig.delete(k); _targetsSig.set(k, v); }
     while (_targetsSig.size > 2_000) _targetsSig.delete(_targetsSig.keys().next().value);
-    return { ok: true, inserted, dirty: [...dirty.values()] };
+    return { ok: true, inserted, dirty: [...dirty.values()], ...(legacy.skipped || mixed.size ? { legacy: { skipped: legacy.skipped, mixedDays: mixed.size } } : {}) };
   } catch (e) { onDemoWriteError(demo, e); return { ok: false, reason: String(e?.message || e).slice(0, 200), inserted }; }
 }
 
@@ -373,8 +406,8 @@ export async function backupLedgerInfo({ demo = false } = {}) {
 /* ── 데모 원장 비우기 · 옛 기록 가르기 ── */
 /** 원장 표와 칸(옮기기 · 비우기 — 칸 목록을 밝혀 쓴다: 앞 빌드가 더한 칸이 있어도 같은 칸만 옮긴다). 커서는 마지막(확정은 커서가 있어야 한다). */
 const LEDGER_TABLES = Object.freeze([
-  ['pr_bk_obs', 'product, vm, ended_at, vc, day, state, started_at, name, reason, reason_pub, run_id, seen_at'],
-  ['pr_bk_seen', 'product, vc, day, first_at, last_at, max_gap, lossy, n_fresh, n_stale, targets'],
+  ['pr_bk_obs', 'product, vm, ended_at, vc, day, state, started_at, name, reason, reason_pub, run_id, seen_at, kv'],
+  ['pr_bk_seen', 'product, vc, day, first_at, last_at, max_gap, lossy, n_fresh, n_stale, targets, tkv'],
   ['pr_bk_day', 'day, product, vc, status, targets, ended, ok, warn, fail, norun, sealed_at, late'],
   ['pr_bk_vmday', 'day, product, vm, vc, state, name, ended_at, reason, reason_pub'],
   ['pr_bk_cursor', 'product, vc, last_at, first_day, sealed_to, active_at, src'],

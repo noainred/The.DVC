@@ -196,6 +196,8 @@ export async function captureBackups({ now = Date.now() } = {}) {
       if (!r.ok) { errs.push(`${label ? `${label} ` : ''}적재하지 못했습니다: ${r.reason}`); continue; }
       remember(fresh, now);
       sum.inserted += r.inserted || 0;
+      // 옛 판(3.86) 키 — 옛 키로 이미 있어 넣지 않은 실행 · 옛 키 · 새 키가 섞여 확인 불가로 적은 날(반증 18회차 F1 — 적재 상태에 밝힌다)
+      if (r.legacy) { sum.legacySkipped = (sum.legacySkipped || 0) + r.legacy.skipped; sum.legacyMixedDays = (sum.legacyMixedDays || 0) + r.legacy.mixedDays; }
       const sl = await bs.sealDue({ now, dirty: r.dirty || [], demo });
       if (!sl.ok) { errs.push(`${label ? `${label} ` : ''}확정하지 못했습니다: ${sl.reason}`); continue; }
       sum.sealed += sl.sealed ?? 0; sum.resealed += sl.resealed ?? 0;
@@ -330,7 +332,8 @@ export async function backupFacts(ctx) {
       for (const f of x.bareos?.fails || []) nowList.push({ vc: ledgerVcId(id), product: 'bareos', vm: f.vm, name: f.name });
       for (const f of x.clone?.fails || []) nowList.push({ vc: ledgerVcId(id), product: 'clone', vm: f.vm, name: f.name });
     }
-    // 반증 14 · 16회차: 지금 실패 · 모름 · 관측 목록의 법인 id · VM id 는 원장 id(ledgerVcId · ledgerVmId — 원래 id 그대로 · SQLite 가 못 돌려주는 NUL 등만 바꾼다)
+    // 반증 14 · 16 · 17회차: 지금 실패 · 모름 · 관측 목록의 법인 id · VM id 는 원장 id(ledgerVcId · ledgerVmId — util/ledgerId.js: 그대로 쌓을 수 있는 id 는 그대로 ·
+    //   그렇지 않은 id(NUL · 짝 없는 서로게이트 · 512자 넘음 · 예약 머리말)는 겹칠 수 없는 해시 키 · 원래 id 에 한 번만)
     // 반증 13회차 근거 2: 지금 관측한 법인(공급자 자료에 있는 vCenter) — 없는 법인(비활성 · 지운 vCenter)의 Veeam · Bareos 지금 결과는 읽지 않은 것이다(3절이 '아는 0' 으로 세지 않게)
     const nowSeen = provider.ok && data ? new Set((data.vcs || []).map((v) => ledgerVcId(v?.id))) : null;
     return { provider, cloneOk: clones != null, at: data?.at ?? now, vcs, now: nowList, nowUnknown, nowSeen };

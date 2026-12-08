@@ -821,9 +821,10 @@ test('⑭ 반증 2회차 재현 — 죽은 동안 대상 모름 · 3절 연속 �
   });
   // 경합을 결정적으로 — 칸이 없다고 읽은 뒤 ALTER 가 'duplicate column'(다른 프로세스가 먼저 더함)이면 던지지 않는다(반증 3회차 N1)
   const { addBackupColumns } = await import('../src/periodic/db.js');
-  const fake = { prepare: () => ({ all: () => [] }), exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('duplicate column name: lossy'); } };
+  const someCol = () => ({ all: () => [{ name: 'product' }] });   // 표는 있고 더할 칸은 없다(표가 없으면 칸 더하기는 건너뛴다 — 반증 18회차)
+  const fake = { prepare: someCol, exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('duplicate column name: lossy'); } };
   assert.doesNotThrow(() => addBackupColumns(fake), '경합에서 진 쪽도 연다');
-  const bad = { prepare: () => ({ all: () => [] }), exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('disk I/O error'); } };
+  const bad = { prepare: someCol, exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('disk I/O error'); } };
   assert.throws(() => addBackupColumns(bad), /disk I\/O/, '다른 오류는 숨기지 않는다');
   const both = (await Promise.all([openOne(), openOne()])).map((x) => JSON.parse(x));
   assert.ok(both.every((x) => x.ok), `같은 순간 처음 열어도 둘 다 연다: ${JSON.stringify(both)}`);

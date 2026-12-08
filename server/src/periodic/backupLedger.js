@@ -22,7 +22,7 @@
  */
 import { statusOf, RECONCILE_RECENT_DAYS, RECENT_RUNS_VIEW } from '../bareos/names.js';
 import { numOrNull } from '../util/numOrNull.js';
-import { ledgerId } from '../util/ledgerId.js';
+import { ledgerId, legacyLedgerKey } from '../util/ledgerId.js';
 
 export const PRODUCTS = Object.freeze(['veeam', 'bareos', 'clone']);
 export const PRODUCT_LABEL = Object.freeze({ veeam: 'Veeam', bareos: 'Bareos', clone: 'VM 백업(복제)' });
@@ -60,12 +60,17 @@ const str = (v, n = 128) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, '
 const textOrNull = (v) => { const s = str(v, TEXT_MAX); return s || null; };
 /**
  * 원장 id(법인 · VM) — `util/ledgerId.js` 하나(반증 16 · 17회차 · 사용자 결정 '원장 id = 원래 id'): 그대로 쌓을 수 있는 id 는 그대로 ·
- *   그렇지 않은 id(손으로 고친 파일의 NUL · 짝 없는 서로게이트 · 512자 넘음)는 겹칠 수 없는 해시 키. 관측 · 지금 사실 · 3절이 같은 함수 —
+ *   그렇지 않은 id(손으로 고친 파일의 NUL · 3.86 등록부가 받은 짝 없는 서로게이트 · 512자 넘음 · 예약 머리말)는 겹칠 수 없는 해시 키. 관측 · 지금 사실 · 3절이 같은 함수 —
  *   원래 id 에 한 번만 쓴다(원장 꼴 값에 다시 쓰지 말 것 — 멱등이 아니다).
  */
 export { ledgerId };
 export const ledgerVcId = ledgerId;
 export const ledgerVmId = ledgerId;
+/**
+ * 옛 판(릴리스 3.86) 원장 키가 새 원장 키와 다르면 그 옛 키(같으면 null) — 업그레이드 뒤 옛 키로 이미 센 실행을 다시 넣지 않고 옛 키 · 새 키가 섞이는 날을
+ *   확인 불가로 확정하는 데 쓴다(반증 18회차 F1 · 사용자 결정 '다시 넣기 막기 + 그날 확인 불가' — backupStore.recordCapture). 원래 id 와 그 원장 id 를 받는다.
+ */
+const oldKeyOf = (raw, key) => { const o = legacyLedgerKey(raw); return o && o !== key ? o : null; };
 
 /** Veeam task 결과 글자 → 'ok' · 'warn' · 'fail' · null(끝난 결과가 아님 — None · Running 등). Summary R24 와 같은 갈래. */
 export function veeamStateOf(lr) {
@@ -122,14 +127,31 @@ export function bareosJobView(j, msgOf = () => '') {
 }
 
 /**
+ * 인벤토리 VM → vCenter 별 묶음(순수 — 공급자 routes/api/veeam.js backupObserveData 가 쓴다). **그 vCenter 머리말(`<vcenterId>:`)로 시작하는 VM 만**
+ *   (반증 18회차 E1 한 겹 더 — 원장 VM 키 · VM 사실에는 법인이 없어 다른 법인 id 로 온 VM 이 그 법인 VM 과 섞였다. 수집기는 늘 `${vc.id}:<moref>` 로 만들고
+ *   중앙 정제(routes/central.js sanitizeInventoryList ownIds)가 먼저 뺀다 — 정제 전에 저장된 위임 캐시 · 다른 경로를 여기서 한 번 더 막는다).
+ */
+export function ownVmsByVc(vms) {
+  const by = new Map();
+  for (const vm of Array.isArray(vms) ? vms : []) {
+    const vc = vm?.vcenterId;
+    if (vc == null || vc === '' || typeof vm.id !== 'string' || !vm.id.startsWith(`${vc}:`)) continue;
+    const a = by.get(vc);
+    if (a) a.push(vm); else by.set(vc, [vm]);
+  }
+  return by;
+}
+
+/**
  * 공급자 자료 → 관측(obs) · 관측 범위(seen). 순수.
  * @param {{vcs?:Array, clones?:Array, now?:number}} a
  *   vcs[]: { id, veeam?: { state, at, demo?, vms:[{id,name,lr,lrt,lrs,msg,msgPub}] },
  *            bareos?: { mapped, resultsKnown, partial, at, demo?, jobs:[{vmId,vmName,enabled,missing,full,oldestAt,epoch,demo?,runs:[{jobid,status,startedAt,endedAt,msg}]}] } }
  *   clones[]: { vc, key, name, at(데이터 시각 — 0 이면 모름), target:boolean, full, oldestAt, demo?, runs:[{at,ok,kind,skipped,detail,ms}] }
  * @returns {{obs:object[], seen:object[]}}
- *   obs: { product, vc, vm, name, endedAt, startedAt, state, reason, reasonPub, runId, demo }
- *   seen: { product, vc, fresh, dataAt, targets:string[]|null, horizon:number|null, windowMs:number|null, src?:string|null, demo }
+ *   obs: { product, vc, vm, name, endedAt, startedAt, state, reason, reasonPub, runId, demo, old? }
+ *   seen: { product, vc, fresh, dataAt, targets:string[]|null, horizon:number|null, windowMs:number|null, src?:string|null, demo, olds?:string[] }
+ *     old · olds = 옛 판(3.86) 원장 키가 새 키와 다른 VM 의 옛 키(반증 18회차 F1 — 그런 VM 이 없으면 칸이 없다 · backupStore 가 업그레이드 뒤 옛 줄을 알아본다).
  *     src = 그 법인 결과의 출처(복제 — 'local' · 'edge:<담당 엣지>'). 출처가 바뀐 틈은 잃은 틈이다(옛 출처가 끝낸 실행을 새 출처 기록은 모른다 — 반증 F5).
  *   **demo = 이 관측이 데모(목) 자료에서 왔는가**(반증 5회차 · 사용자 결정 '출처 표지 + 데모 파일 분리' — 원장 파일을 가른다). 자료를 만든 곳이 정한 표지를 그대로 옮긴다:
  *     Veeam 은 블록 표지(공급자 — 데모 Veeam 결과 · 목 인벤토리 · 목으로 채운 vCenter) · Bareos 관측은 잡 표지 · Bareos 범위는 블록 표지(데모 Director)이고 대상은 같은 출처의 잡만 ·
@@ -145,17 +167,19 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
     if (v && v.state !== 'unlinked') {
       const demo = v.demo === true;
       const fresh = v.state === 'ok' && okTime(v.at);
-      const targets = [];
+      const targets = []; const olds = new Set();
       for (const m of Array.isArray(v.vms) ? v.vms : []) {
         const vm = ledgerVmId(m?.id);
         if (!vm) continue;
         targets.push(vm);
+        const old = oldKeyOf(m.id, vm);
+        if (old) olds.add(old);
         const st = veeamStateOf(m.lr);
         if (!st || !okTime(m.lrt)) continue;
         obs.push({ product: 'veeam', vc: id, vm, name: str(m.name), endedAt: m.lrt, startedAt: isFin(m.lrs) && m.lrs <= m.lrt ? m.lrs : null, state: st,
-          reason: st === 'ok' ? null : textOrNull(m.msg), reasonPub: st === 'ok' ? null : textOrNull(m.msgPub), runId: null, demo });
+          reason: st === 'ok' ? null : textOrNull(m.msg), reasonPub: st === 'ok' ? null : textOrNull(m.msgPub), runId: null, demo, ...(old ? { old } : {}) });
       }
-      seen.push({ product: 'veeam', vc: id, fresh, dataAt: fresh ? Math.min(v.at, now) : null, targets: fresh ? targets : null, horizon: null, windowMs: null, demo });
+      seen.push({ product: 'veeam', vc: id, fresh, dataAt: fresh ? Math.min(v.at, now) : null, targets: fresh ? targets : null, horizon: null, windowMs: null, demo, ...(olds.size ? { olds: [...olds] } : {}) });
     }
     const b = vc.bareos;
     if (b && b.mapped === true) {
@@ -164,11 +188,13 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
       // 범위(신선함 · 데이터 시각)는 Director 정보 — 그 출처(데모 Director 면 데모)의 범위 하나만 쓰고, 대상 · 완결 근거는 같은 출처의 잡만 센다.
       //   다른 출처 잡(데모 Director 를 쓰는 동안 남아 있는 실제 원장 잡)의 실행은 관측으로만 싣는다 — 그 출처 범위를 지어내지 않는다.
       const bDemo = b.demo === true;
-      const targets = [];
+      const targets = []; const olds = new Set();
       let horizon = -Infinity;
       for (const j of Array.isArray(b.jobs) ? b.jobs : []) {
         const vm = ledgerVmId(j?.vmId);
         if (!vm) continue;
+        const old = oldKeyOf(j.vmId, vm);
+        if (old) olds.add(old);
         const jDemo = j.demo === true;
         if (jDemo === bDemo) {
           if (j.enabled !== false && j.missing !== true) targets.push(vm);
@@ -183,10 +209,11 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
           if (rid) seenJob.add(rid);
           const msg = st === 'ok' ? null : textOrNull(r.msg);
           obs.push({ product: 'bareos', vc: id, vm, name: str(j.vmName), endedAt: r.endedAt, startedAt: isFin(r.startedAt) && r.startedAt <= r.endedAt ? r.startedAt : null,
-            state: st, reason: msg, reasonPub: msg, runId: rid, demo: jDemo });
+            state: st, reason: msg, reasonPub: msg, runId: rid, demo: jDemo, ...(old ? { old } : {}) });
         }
       }
-      seen.push({ product: 'bareos', vc: id, fresh, dataAt: fresh ? Math.min(b.at, now) : null, targets: fresh ? targets : null, horizon: fresh ? horizon : null, windowMs: BAREOS_WINDOW_MS, demo: bDemo });
+      seen.push({ product: 'bareos', vc: id, fresh, dataAt: fresh ? Math.min(b.at, now) : null, targets: fresh ? targets : null, horizon: fresh ? horizon : null, windowMs: BAREOS_WINDOW_MS, demo: bDemo,
+        ...(olds.size ? { olds: [...olds] } : {}) });
     }
   }
   // 복제 — 법인 · 출처(데모 잡 · 실제 잡)마다 잡을 모아 관측 범위 하나(데이터 시각 = 그 묶음 잡 출처 중 가장 이른 것 — 지금 보고가 없는 잡이 있으면 그 법인은 오래됨).
@@ -196,8 +223,10 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
     if (!vc || !key) continue;
     const demo = c.demo === true;
     const gk = `${demo ? 1 : 0}|${vc}`;
-    const g = cloneBy.get(gk) || { vc, demo, at: Infinity, targets: [], horizon: -Infinity, src: null };
+    const g = cloneBy.get(gk) || { vc, demo, at: Infinity, targets: [], horizon: -Infinity, src: null, olds: new Set() };
     if (c.target === true) g.targets.push(key);
+    const old = oldKeyOf(c.key, key);
+    if (old) g.olds.add(old);
     const cs = typeof c.src === 'string' && c.src ? c.src : null;
     g.src = g.src == null ? cs : (g.src === cs ? g.src : 'mixed');
     g.at = Math.min(g.at, okTime(c.at) ? c.at : -Infinity);
@@ -209,12 +238,13 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
       if (!st || !okTime(h.at) || seenAt.has(h.at)) continue;
       seenAt.add(h.at);
       obs.push({ product: 'clone', vc, vm: key, name: str(c.name), endedAt: h.at, startedAt: isFin(h.ms) && h.ms >= 0 && h.ms <= h.at ? h.at - h.ms : null, state: st,
-        reason: st === 'ok' ? null : textOrNull(h.detail), reasonPub: st === 'ok' ? null : '복제 백업 실패 — 사유는 백업 › VM 백업 화면', runId: null, demo });
+        reason: st === 'ok' ? null : textOrNull(h.detail), reasonPub: st === 'ok' ? null : '복제 백업 실패 — 사유는 백업 › VM 백업 화면', runId: null, demo, ...(old ? { old } : {}) });
     }
   }
   for (const g of cloneBy.values()) {
     const fresh = isFin(g.at) && g.at > 0;
-    seen.push({ product: 'clone', vc: g.vc, fresh, dataAt: fresh ? Math.min(g.at, now) : null, targets: fresh ? g.targets : null, horizon: fresh ? g.horizon : null, windowMs: null, src: g.src, demo: g.demo });
+    seen.push({ product: 'clone', vc: g.vc, fresh, dataAt: fresh ? Math.min(g.at, now) : null, targets: fresh ? g.targets : null, horizon: fresh ? g.horizon : null, windowMs: null, src: g.src, demo: g.demo,
+      ...(g.olds.size ? { olds: [...g.olds] } : {}) });
   }
   return { obs, seen };
 }

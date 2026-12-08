@@ -921,8 +921,14 @@ export function sanitizeVmGpuField(v) {
   return { value: o, coerced };
 }
 
-export function sanitizeInventoryList(list, vcId, max, dropped) {
+/**
+ * @param {{ownIds?:boolean}} [opts] ownIds — 원소 id 가 `<vcId>:` 로 시작해야 한다(호스트 · VM · 데이터스토어 · 네트워크 — 수집기가 늘 `${vc.id}:<moref>` 로 만든다
+ *   restClient · soapClient). 반증 18회차 E1: 예전엔 vcenterId 만 본문 값으로 고정해 vc-a 엣지가 'vc-b:vm-7' 을 보내면 그대로 받았고, VM id 로 묶는 곳
+ *   (정기 보고 3절 원장 · VM 사실)에서 두 법인의 VM 이 섞였다(범위 계정에 다른 법인 VM 의 실패한 날 · 마지막 성공이 보였다). 다른 vCenter 원소로 센다.
+ */
+export function sanitizeInventoryList(list, vcId, max, dropped, { ownIds = false } = {}) {
   const out = [];
+  const own = `${vcId}:`;
   // v2.727(감사 D-04): 상한(max)으로 넘친 원소 수를 센다 — 예전 `slice(0, max)` 는 셋째 원소가 어디에도 남지 않았다(조용한 상한 금지).
   //   넘침이 없으면 키를 만들지 않는다(응답 `dropped` 의 모양은 예전 그대로 — 기존 소비처·테스트 호환).
   const over = Array.isArray(list) ? Math.max(0, list.length - max) : 0;
@@ -931,6 +937,7 @@ export function sanitizeInventoryList(list, vcId, max, dropped) {
     if (!isPlainObj(x)) { dropped.notObject += 1; continue; }
     if (x.vcenterId != null && String(x.vcenterId) !== vcId) { dropped.otherVcenter += 1; continue; }
     if (x.id != null && typeof x.id !== 'string' && !(typeof x.id === 'number' && Number.isFinite(x.id))) { dropped.badId += 1; continue; }
+    if (ownIds && x.id != null && !String(x.id).startsWith(own)) { dropped.otherVcenter += 1; continue; }   // 반증 18회차 E1 — 다른 vCenter 의 id
     const o = { ...x, vcenterId: vcId };
     for (const k of INV_TEXT_KEYS) {
       const v = o[k];
@@ -1113,10 +1120,10 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
   if (top.droppedCount) console.warn(`[central] inventory: agent=${agent} vc=${vcId} vcenter 객체의 모르는 필드 ${top.droppedCount}개를 버렸습니다(${top.droppedKeys.join(', ')}) — 엣지가 중앙보다 새 버전이면 중앙을 올리세요`);
   const slice = {
     vcenter: { ...top.value, id: vcId },
-    hosts: sanitizeInventoryList(b.hosts, vcId, 50_000, dropped),
-    vms: sanitizeInventoryList(b.vms, vcId, 500_000, dropped),
-    datastores: sanitizeInventoryList(b.datastores, vcId, 50_000, dropped),
-    networks: sanitizeInventoryList(b.networks, vcId, 50_000, dropped),
+    hosts: sanitizeInventoryList(b.hosts, vcId, 50_000, dropped, { ownIds: true }),
+    vms: sanitizeInventoryList(b.vms, vcId, 500_000, dropped, { ownIds: true }),
+    datastores: sanitizeInventoryList(b.datastores, vcId, 50_000, dropped, { ownIds: true }),
+    networks: sanitizeInventoryList(b.networks, vcId, 50_000, dropped, { ownIds: true }),
     alarms: sanitizeInventoryList(b.alarms, vcId, 50_000, dropped),
   };
   const droppedN = dropped.notObject + dropped.otherVcenter + dropped.badId + (dropped.overCount || 0); // v2.727(D-04): 상한 넘침도 '뺀 것' 이다

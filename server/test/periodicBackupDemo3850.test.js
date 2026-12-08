@@ -198,7 +198,7 @@ test('N1 · N5 칸 더하기 — 칸마다 쓰기 잠금 트랜잭션 하나(부
   } };
   pdb.addBackupColumns(watch);
   assert.match(seenByOther[0] || '', /locked|busy/i, `칸 더하기와 옛 줄 고치기 사이에 다른 연결이 썼다: ${seenByOther}`);
-  assert.ok(cols('pr_bk_seen').includes('lossy') && cols('pr_bk_cursor').includes('src'));
+  assert.ok(cols('pr_bk_seen').includes('lossy') && cols('pr_bk_cursor').includes('src') && cols('pr_bk_seen').includes('tkv'));
   assert.ok(!cols('pr_bk_cursor').includes('demo'), '묶음 데모 표지 칸은 없다(반증 5회차 — 출처는 원장 파일로 가른다)');
   const lossy = Object.fromEntries(real.prepare("SELECT product, lossy FROM pr_bk_seen WHERE vc = 'a'").all().map((r) => [r.product, r.lossy]));
   assert.deepEqual(lossy, { bareos: 1, clone: 1, veeam: 0 }, 'Veeam 은 max_gap 이 같은 판정을 하므로 표시하지 않는다(반증 4회차 N5)');
@@ -215,13 +215,16 @@ test('N1 · N5 칸 더하기 — 칸마다 쓰기 잠금 트랜잭션 하나(부
     if (sql === 'BEGIN IMMEDIATE' && !seq.length) { r1.exec('ALTER TABLE pr_bk_seen ADD COLUMN lossy INTEGER NOT NULL DEFAULT 0'); r1.exec("UPDATE pr_bk_seen SET lossy = 7"); }
     seq.push(sql.split(' ').slice(0, 2).join(' ')); return r0.exec(sql);
   } });
-  assert.deepEqual(seq, ['BEGIN IMMEDIATE', 'COMMIT'], `잠금 안에서 다시 보고 건너뛴다: ${seq}`);
+  // lossy — 잠금 안에서 다시 보고 건너뛴다(BEGIN · COMMIT) · src 는 있다 · kv 는 표(pr_bk_obs)가 없어 건너뛴다 · tkv 는 더한다(반증 18회차 F1 표지)
+  assert.deepEqual(seq, ['BEGIN IMMEDIATE', 'COMMIT', 'BEGIN IMMEDIATE', 'ALTER TABLE', 'COMMIT'], `잠금 안에서 다시 보고 건너뛴다: ${seq}`);
+  assert.ok(!r0.prepare("SELECT 1 AS x FROM sqlite_master WHERE name = 'pr_bk_obs'").get(), '없는 표는 칸 더하기가 만들지 않는다(BACKUP_SCHEMA 가 칸과 함께 만든다)');
   assert.equal(r0.prepare('SELECT lossy FROM pr_bk_seen').get().lossy, 7, '다른 프로세스가 고친 값을 다시 고치지 않는다');
   r0.close(); r1.close();
   // ⑤ 'duplicate column'(잠금 안에서는 생기지 않지만)은 이미 더해진 것으로 — 다른 오류는 던진다
-  const dup = { prepare: () => ({ all: () => [] }), exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('duplicate column name: lossy'); } };
+  const someCol = () => ({ all: () => [{ name: 'product' }] });   // 표는 있고 더할 칸은 없다
+  const dup = { prepare: someCol, exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('duplicate column name: lossy'); } };
   assert.doesNotThrow(() => pdb.addBackupColumns(dup));
-  const bad = { prepare: () => ({ all: () => [] }), exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('disk I/O error'); } };
+  const bad = { prepare: someCol, exec: (sql) => { if (/^ALTER/.test(sql)) throw new Error('disk I/O error'); } };
   assert.throws(() => pdb.addBackupColumns(bad), /disk I\/O/);
   real.close(); other.close();
 });
@@ -352,6 +355,9 @@ test('D 옛 기록 가르기 — 목 사이트 id 이고 등록부에 없는 법
   c.prepare("DELETE FROM pr_bk_meta WHERE k = 'legacy-demo-split'").run();
   const W = D + 60;
   for (const [p, v] of [['veeam', 'vc-us-west'], ['clone', 'vc-br-sao'], ['veeam', 'vc-jp-east'], ['veeam', 'corp-legacy']]) { putLegacy(c, p, v, W); putLegacy(c, p, v, W + 1); }
+  // 새 판이 쓴 줄의 표지(kv · tkv — 반증 18회차 F1)도 옮긴다 — 잃으면 옮긴 새 줄이 옛 판 줄로 읽힌다(변이 F18)
+  c.prepare("UPDATE pr_bk_obs SET kv = 1 WHERE vc = 'vc-us-west' AND day = ?").run(W);
+  c.prepare("UPDATE pr_bk_seen SET tkv = 1 WHERE vc = 'vc-us-west' AND day = ?").run(W);
   SV._resetBackupServiceForTest();   // 재시작 흉내(가르기는 프로세스마다 한 번 확인)
   // 업그레이드 직후 첫 회차(live)가 첫 관측보다 먼저 온다 — 그 회차부터 옛 데모 기록을 싣지 않는다
   const sec = await SV.backupSectionFor({ from: dayStartMs(W), to: dayStartMs(W + 2), now: dayStartMs(W + 3), settings: R.settingsOf({}) });
@@ -364,6 +370,9 @@ test('D 옛 기록 가르기 — 목 사이트 id 이고 등록부에 없는 법
     assert.deepEqual(await series(vc), [2, 2, 2, 2, 1], `${vc} — 실제 원장에 그대로`);
     assert.deepEqual(await series(vc, true), [0, 0, 0, 0, 0]);
   }
+  const dc = await conn(true);
+  assert.deepEqual([W, W + 1].map((d) => [dc.prepare("SELECT kv FROM pr_bk_obs WHERE vc = 'vc-us-west' AND day = ?").get(d)?.kv ?? null,
+    dc.prepare("SELECT tkv FROM pr_bk_seen WHERE vc = 'vc-us-west' AND day = ?").get(d)?.tkv ?? null]), [[1, 1], [null, null]], '표지 칸을 그대로 옮긴다(새 줄 1 · 옛 줄 NULL)');
   const m = JSON.parse((await splitMeta())?.v || '{}');
   assert.deepEqual([m.moved, [...m.vcs].sort()], [18, ['vc-br-sao', 'vc-us-west']], JSON.stringify(m));
   // 한 번 — 재시작 뒤 같은 법인의 실제 출처 줄이 생겨도(사람이 만든 복제 잡 등) 다시 옮기지 않는다
@@ -1098,6 +1107,158 @@ test('R16 반증 16회차 — 원장 id = 원래 id(사용자 결정): 관측 �
     fs.writeFileSync(VC_FILE, keep);
     for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
   }
+});
+
+test('R18 반증 18회차 F1 — 업그레이드(3.86 의 다듬은 VM 키) 뒤 옛 키로 이미 센 실행을 다시 넣지 않음 · 옛 키 · 새 키가 섞인 날은 확인 불가(사용자 결정) · 새 판만 쓴 원장은 다듬은 키가 다른 VM 의 키와 같아도 섞인 날로 보지 않음(표지 칸)', async () => {
+  const LI = await import('../src/util/ledgerId.js');
+  // LONG — 등록부 API 가 받는 125자 id(법인 id 는 그대로 · VM id 만 128자를 넘어 3.86 은 잘랐다 — 두 Veeam VM 이 한 키로 합쳐졌다)
+  // COL — 120자 id: vm-1001 은 128자(그대로) · vm-10011 은 129자라 다듬은 키가 vm-1001 의 키와 같다(새 판만 쓴 원장 — 섞인 날이 아니다)
+  const LONG = `vc-r18-${'x'.repeat(118)}`; const COL = `vc-r18c-${'y'.repeat(112)}`;
+  assert.deepEqual([LONG.length, COL.length], [125, 120]);
+  assert.equal(LI.legacyLedgerKey(`${COL}:vm-10011`), `${COL}:vm-1001`, '다듬은 키가 다른 VM 의 새 키와 같다');
+  assert.equal(LI.legacyLedgerKey(`${LONG}:vm-1001`), LI.legacyLedgerKey(`${LONG}:vm-1002`), '3.86 은 두 VM 을 한 키로 합쳤다');
+  assert.equal(LI.legacyLedgerKey(' a\u0000\u007fb '), 'a b', '3.86 str() 과 같은 다듬기');
+  const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
+  const keep = JSON.stringify(reg);
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: [...reg.vcenters, { id: LONG, name: 'R18 L', host: 'https://127.0.0.1:61', username: 'u', password: 'p' },
+    { id: COL, name: 'R18 C', host: 'https://127.0.0.1:62', username: 'u', password: 'p' }] }));
+  const Q0 = T0 + DAY; const U = dayIndex(Q0) + 5;   // U = 업그레이드 날
+  // key = 원장에 실릴 VM id(옛 판 흉내는 3.86 의 다듬은 키) — Veeam: vm1 은 날마다 02시 실패 · vm2 는 03시 성공(sameTime 이면 02시) · Bareos: 잡 하나 날마다 04시 실패(최근 5건 보기 ·
+  //   missDay 의 실행은 보이지 않는다 — 옛 판이 보지 못한 실행)
+  const corpOf = (id, [vm1, vm2], key, { sameTime = false, missDay = null } = {}) => (day, at) => ({ id,
+    veeam: { state: 'ok', at, vms: [{ id: key(`${id}:${vm1}`), name: vm1, lr: 'Failed', lrt: Math.min(at, dayStartMs(day) + 2 * H), lb: T0 - DAY, msg: 'boom' },
+      { id: key(`${id}:${vm2}`), name: vm2, lr: 'Success', lrt: Math.min(at, dayStartMs(day) + (sameTime ? 2 : 3) * H), lb: Math.min(at, dayStartMs(day) + (sameTime ? 2 : 3) * H) }] },
+    bareos: { mapped: true, state: 'ok', resultsKnown: true, at, jobs: [{ vmId: key(`${id}:vm-2001`), vmName: 'vm-2001', createdAt: T0 - 9 * DAY, lastOkAt: T0 - 2 * DAY,
+      runs: [0, 1, 2, 3, 4].map((k) => day - k).filter((d) => d !== missDay).map((d) => ({ jobid: `r18-${id.length}-${d}`, endedAt: dayStartMs(d) + 4 * H, status: 'f' })).filter((r) => r.endedAt <= at) }] } });
+  const colOf = corpOf(COL, ['vm-1001', 'vm-10011'], (x) => x, { sameTime: true });   // 같은 시각에 끝난 두 VM — 새 판 줄을 옛 줄로 보면 vm-10011 실행을 잃는다
+  const same = (x) => x;
+  try {
+    // ① 옛 판 흉내 — LONG 은 3.86 의 다듬은 키로 쌓고 표지 칸을 비운다(3.86 이 쓴 줄 그대로) · COL 은 처음부터 새 판
+    await runCaptures({ from: Q0 + 30 * 60_000, to: dayStartMs(U) + 5 * H, step: 2 * H, vcs: [corpOf(LONG, ['vm-1001', 'vm-1002'], LI.legacyLedgerKey, { missDay: U - 2 }), colOf] });
+    const d = await conn();
+    d.prepare('UPDATE pr_bk_obs SET kv = NULL WHERE vc = ?').run(LONG);
+    d.prepare('UPDATE pr_bk_seen SET tkv = NULL WHERE vc = ?').run(LONG);
+    const dayRows = (vc, product) => Object.fromEntries(d.prepare('SELECT day, status, targets, ended, ok, fail FROM pr_bk_day WHERE vc = ? AND product = ? ORDER BY day').all(vc, product)
+      .map((r) => [r.day - U, r.status === 'known' ? [r.targets, r.ended, r.ok, r.fail] : r.status]));
+    const before = { veeam: dayRows(LONG, 'veeam'), bareos: dayRows(LONG, 'bareos') };
+    assert.deepEqual(before.bareos, { '-5': [1, 1, 0, 1], '-4': [1, 1, 0, 1], '-3': [1, 1, 0, 1], '-2': [1, 0, 0, 0], '-1': [1, 1, 0, 1] }, `옛 판 Bareos(U-2 는 실행을 못 봄 — 대상 1 · 실행 없음): ${JSON.stringify(before.bareos)}`);
+    assert.deepEqual(before.veeam['-1'], [1, 1, 1, 0], '옛 판 Veeam 은 두 VM 을 한 키로 합쳤다(마지막 결과 03시 성공 하나 — 3.86 의 O-B)');
+    // ② 업그레이드(재시작) — 새 판이 원래 id 로 이어 쌓는다
+    SV._resetBackupServiceForTest(); S._resetBackupStoreForTest();
+    await runCaptures({ from: dayStartMs(U) + 6 * H, to: dayStartMs(U) + 6 * H, vcs: [corpOf(LONG, ['vm-1001', 'vm-1002'], same), colOf] });
+    const last = (await SV.ledgerStatus()).last;
+    assert.deepEqual([last.legacySkipped, last.legacyMixedDays], [6, 3], `옛 키로 이미 센 실행(Bareos 4 · Veeam 2)은 넣지 않고 섞인 날(업그레이드 날 Veeam · Bareos · 옛 판이 못 본 실행이 새 키로 든 U-2)을 밝힌다: ${JSON.stringify(last)}`);
+    await runCaptures({ from: dayStartMs(U) + 8 * H, to: dayStartMs(U + 3) + 6 * H, step: 2 * H, vcs: [corpOf(LONG, ['vm-1001', 'vm-1002'], same), colOf] });
+    const after = { veeam: dayRows(LONG, 'veeam'), bareos: dayRows(LONG, 'bareos') };
+    // 옛 판이 확정한 날은 그대로(같은 실행이 새 키로 다시 들어가 이중 집계되지 않는다) · 업그레이드 날 · 옛 판이 못 본 실행이 새 키로 든 날(옛 대상 목록과 섞임)은 확인 불가 · 그 뒤는 새 키로 바른 수
+    assert.deepEqual(after.bareos, { ...before.bareos, '-2': 'unknown', 0: 'unknown', 1: [1, 1, 0, 1], 2: [1, 1, 0, 1] }, `Bareos: ${JSON.stringify(after.bareos)}`);
+    assert.deepEqual(after.veeam, { ...before.veeam, 0: 'unknown', 1: [2, 2, 1, 1], 2: [2, 2, 1, 1] }, `Veeam: ${JSON.stringify(after.veeam)}`);
+    assert.deepEqual(d.prepare('SELECT day FROM pr_bk_obs WHERE vc = ? AND day < ? AND kv = 1').all(LONG, U).map((r) => r.day - U), [-2], '옛 판이 본 실행은 새 키로 다시 넣지 않았다(못 본 U-2 실행만 새 키)');
+    assert.deepEqual(d.prepare('SELECT product, lossy FROM pr_bk_seen WHERE vc = ? AND day = ? ORDER BY product').all(LONG, U).map((r) => [r.product, r.lossy]), [['bareos', 1], ['veeam', 1]],
+      '섞인 날은 잃은 날(다시 채우지 않는다)');
+    // 새 판만 쓴 법인 — 다듬은 키가 다른 VM 의 새 키와 같아도(표지 칸이 가른다) 날마다 바른 수 · 확인 불가 없음
+    const col = { veeam: dayRows(COL, 'veeam'), bareos: dayRows(COL, 'bareos') };
+    assert.ok(Object.keys(col.veeam).length >= 7 && Object.values(col.veeam).every((v) => JSON.stringify(v) === '[2,2,1,1]'), `COL Veeam: ${JSON.stringify(col.veeam)}`);
+    assert.ok(Object.keys(col.bareos).length >= 7 && Object.values(col.bareos).every((v) => JSON.stringify(v) === '[1,1,0,1]'), `COL Bareos: ${JSON.stringify(col.bareos)}`);
+    assert.equal(d.prepare('SELECT COUNT(*) n FROM pr_bk_seen WHERE vc = ? AND lossy = 1').get(COL).n, 0);
+    // 3절 — 업그레이드 앞뒤 기간에서 Bareos 끝남 = 실패 = 아는 날 수(이중 집계 없음) · 업그레이드 날 하루가 확인 불가
+    const from = dayStartMs(U - 4); const to = dayStartMs(U + 3); const now = dayStartMs(U + 3) + 6 * H;
+    const sec = await SV.backupSectionFor({ from, to, now, settings: R.settingsOf({}), ctx: { cache: new Map(), now, from, to } });
+    const L18 = sec.corps.find((c) => c.vc === LONG);
+    assert.deepEqual([L18.p.bareos.kd, L18.p.bareos.ud, L18.p.bareos.e, L18.p.bareos.f], [5, 2, 5, 5], JSON.stringify(L18.p.bareos));
+  } finally {
+    fs.writeFileSync(VC_FILE, keep);
+  }
+});
+
+test('R18 반증 18회차 시험 빈틈 — 해시 키 법인(3.86 이 받은 짝 없는 서로게이트 id)의 복제 갈래(관측 · 지금 모름 두 경로 · 지금 실패) · 대상 목록(Veeam · Bareos) · 범위 판본의 지금 실패 목록', async () => {
+  const cs = await import('../src/vmclone/store.js');
+  // Q1 = U+FFFD 를 보통 글자로 쓴 id(그대로) · Q2 = 짝 없는 서로게이트 id(해시 키 — 그대로 쌓으면 SQLite 가 U+FFFD 로 바꿔 Q1 과 한 법인이 된다 · 17회차 S1)
+  //   Qs = 사이트 위임 해시 키 id(담당 엣지 보고 없음 — 복제 지금 결과 모름 경로)
+  const Q1 = 'vc-r18q�'; const Q2 = 'vc-r18q\uD800'; const Qs = 'vc-r18s\uD800';
+  const K2 = L.ledgerId(Q2); const Ks = L.ledgerId(Qs);
+  assert.ok(K2.startsWith('!id-sha256:') && Ks.startsWith('!id-sha256:') && L.ledgerId(Q1) === Q1);
+  const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
+  const keep = JSON.stringify(reg);
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: [...reg.vcenters, { id: Q1, name: 'R18 Q1', host: 'https://127.0.0.1:63', username: 'u', password: 'p' },
+    { id: Q2, name: 'R18 Q2', host: 'https://127.0.0.1:64', username: 'u', password: 'p' },
+    { id: Qs, name: 'R18 Qs', host: 'https://127.0.0.1:65', username: 'u', password: 'p', collectMode: 'site', remoteAgent: 'edge-r18' }] }));
+  const V0 = T0 + 15 * DAY;
+  const vcAt = (day, at) => [Q1, Q2].map((id) => ({ id,
+    veeam: { state: 'ok', at, vms: [{ id: `${id}:vm-1`, name: `own@${id === Q1 ? 'q1' : 'q2'}`, lr: 'Success', lrt: Math.min(at, dayStartMs(day) + 2 * H), lb: Math.min(at, dayStartMs(day) + 2 * H) }] },
+    bareos: id === Q1 ? { mapped: false, state: 'unset' } : { mapped: true, state: 'ok', resultsKnown: true, at, jobs: [{ vmId: `${Q2}:vmb`, vmName: 'vmb', createdAt: V0 - 9 * DAY, lastOkAt: V0 - 5 * DAY,
+      runs: [{ jobid: `q2-${day}`, endedAt: Math.min(at, dayStartMs(day) + 3 * H), status: 'f' }].filter((r) => r.endedAt <= at) }] } }));
+  rs.setDataSource('live');
+  try {
+    for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+    const job = (vc, vmName) => cs.saveJob({ vcenterId: vc, vmId: `vm-${vmName}`, vmName, dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'daily', time: '01:00' } });
+    const jF = job(Q2, 'SECRET-clone-lone');   // 날마다 01시 실패(다른 법인의 비밀 VM)
+    const jN = job(Q2, 'skip-only');           // 기록 30줄이 모두 건너뜀 — 지금 결과 모름(실행 없음 경로)
+    job(Qs, 'site-unreported');                // 담당 엣지 보고 없음 — 지금 결과 모름(보고 없음 경로)
+    for (let k = 30; k >= 1; k--) cs.recordRun(jN.id, { ok: false, skipped: 'auth-stopped', detail: 'vCenter 인증 정지', historyAt: V0 - k * H });
+    let lastDay = -1;
+    for (let t = V0 + 30 * 60_000; t <= V0 + 3 * DAY + 6 * H; t += 2 * H) {
+      const day = dayIndex(t);
+      if (day !== lastDay && t >= dayStartMs(day) + H) { cs.recordRun(jF.id, { ok: false, detail: 'clone failed — secret reason', historyAt: dayStartMs(day) + H }); lastDay = day; }
+      await runCaptures({ from: t, to: t, vcs: vcAt(day, t - 60_000).map((v) => () => v) });
+    }
+    const now = V0 + 3 * DAY + 7 * H;
+    setPeriodicProvider('backup-observe', async () => ({ at: now - 60_000, vcs: vcAt(dayIndex(now), now - 60_000) }));
+    const ctx = { cache: new Map(), now, from: V0, to: V0 + 3 * DAY };
+    // 지금 사실 — 복제 모름 두 경로 · 지금 실패의 법인 키는 원장 id(해시 키 · 변이 N2 · N3 · N4)
+    const f = await SV.backupFacts(ctx);
+    assert.deepEqual([f.nowUnknown.has(`${Ks}|clone`), f.nowUnknown.has(`${Qs}|clone`)], [true, false], '보고 없는 위임 잡의 모름 키는 해시 키(N2)');
+    assert.deepEqual([f.nowUnknown.has(`${K2}|clone`), f.nowUnknown.has(`${Q2}|clone`)], [true, false], '실행 없음(건너뜀만) 잡의 모름 키는 해시 키(N3)');
+    assert.deepEqual(f.now.filter((x) => x.product === 'clone').map((x) => [x.vc, x.name]), [[K2, 'SECRET-clone-lone']], '복제 지금 실패 법인은 해시 키(N4)');
+    const sec = await SV.backupSectionFor({ from: V0, to: V0 + 3 * DAY, now, settings: R.settingsOf({}), ctx });
+    const c1 = sec.corps.find((c) => c.vc === Q1); const c2 = sec.corps.find((c) => c.vc === K2);
+    assert.ok(c1 && c2 && !sec.corps.some((c) => c.vc === Q2 || c.vc === Qs), `법인 줄: ${JSON.stringify(sec.corps.map((c) => c.vc.length))}`);
+    // 관측 복제 갈래도 해시 키 — 그대로 쌓으면 Q2 의 복제가 Q1(U+FFFD) 법인으로 합쳐져 Q1 범위에 보였다(변이 N1 · S1 재발)
+    assert.ok(c2.p.clone.e >= 3 && c2.p.clone.f === c2.p.clone.e && !(c1.p.clone.e > 0), `복제 끝남: Q1 ${c1.p.clone.e} · Q2 ${c2.p.clone.e}/${c2.p.clone.f}`);
+    // 대상 목록도 원장 VM id — 원래 id 를 넣으면 같은 VM 이 원래 id · 해시 키 둘로 '대상 2 · 실행 없음 1' 이 된다(변이 N7 · N8)
+    assert.deepEqual([c2.p.veeam.t, c2.p.veeam.e, c2.p.veeam.n, c2.p.bareos.t, c2.p.bareos.e, c2.p.bareos.n], [c2.p.veeam.kd, c2.p.veeam.kd, 0, c2.p.bareos.kd, c2.p.bareos.kd, 0],
+      `대상 = 끝남(VM 하나 · 날마다) · 실행 없음 0: ${JSON.stringify([c2.p.veeam, c2.p.bareos])}`);
+    assert.ok(c2.p.veeam.kd >= 3 && c2.p.bareos.kd >= 3);
+    // 범위 판본 — Q1 계정의 지금 실패 목록 · 실패 표에 Q2 것이 없다(변이 N14 — 지금 목록 거르기)
+    assert.ok(sec.now.some((x) => x.vc === K2), '전제: 전체 판본의 지금 목록에 Q2 줄');
+    const cut1 = L.scopeCutBackup(sec, new Set([Q1]));
+    assert.deepEqual([cut1.corps.map((c) => c.vc), (cut1.now || []).filter((x) => x.vc !== Q1).length, JSON.stringify(cut1).includes('SECRET')], [[Q1], 0, false], JSON.stringify(cut1.now));
+    const cut2 = L.scopeCutBackup(sec, new Set([K2]));
+    assert.ok((cut2.now || []).length > 0 && cut2.now.every((x) => x.vc === K2) && JSON.stringify(cut2).includes('SECRET-clone-lone'), '해시 키 범위에는 자기 지금 실패');
+  } finally {
+    fs.writeFileSync(VC_FILE, keep);
+    for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+  }
+});
+
+test('R18 반증 18회차 E1 · O1 — 공급자 VM 묶기는 그 vCenter 머리말로 시작하는 VM 만 · 등록부는 이미 저장된 id(3.86 이 받은 짝 없는 서로게이트 · 예약 머리말)를 고치기 · 가져오기에서 그대로 받는다(새 id 는 거부)', async () => {
+  // E1 한 겹 더 — 원장 VM 키에 법인이 없어 다른 법인 id 로 온 VM 이 섞였다(중앙 정제가 먼저 뺀다 · 정제 전 위임 캐시는 여기서)
+  const by = L.ownVmsByVc([{ id: 'vc-a:vm-1', vcenterId: 'vc-a' }, { id: 'vc-b:vm-7', vcenterId: 'vc-a' }, { id: 'vc-a', vcenterId: 'vc-a' }, { id: 'vc-ax:vm-1', vcenterId: 'vc-a' },
+    { id: 'vc:x:vm-1', vcenterId: 'vc:x' }, { id: 7, vcenterId: 'vc-a' }, null, { id: 'vc-b:vm-7', vcenterId: 'vc-b' }, { id: ':vm-9', vcenterId: '' }]);
+  assert.deepEqual([...by].map(([k, v]) => [k, v.map((x) => x.id)]), [['vc-a', ['vc-a:vm-1']], ['vc:x', ['vc:x:vm-1']], ['vc-b', ['vc-b:vm-7']]]);
+  const src = fs.readFileSync(new URL('../src/routes/api/veeam.js', import.meta.url), 'utf8');
+  assert.match(src.slice(src.indexOf('async function backupObserveData')), /^async function backupObserveData[\s\S]{0,400}const vmsBy = ownVmsByVc\(snap\.vms\);/, '공급자가 그 함수로 묶는다');
+  // O1 — 3.86 등록부가 받은 id 는 고치기 · 가져오기(덮어쓰기 · 전체 교체)에서 그대로(예전: 고치기 거부 · 덮어쓰기 건너뜀 · 전체 교체가 지웠다)
+  const regm = await import('../src/vcenter/registry.js');
+  const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
+  const keep = JSON.stringify(reg);
+  const LONE = 'vc-r18o\uD800'; const PFX = '!id-sha256:r18-legacy';
+  const ent = (id, name) => ({ id, name, host: 'https://127.0.0.1:66', username: 'u', password: 'p' });
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: [...reg.vcenters, ent(LONE, 'R18 lone'), ent(PFX, 'R18 pfx')] }));
+  try {
+    for (const id of [LONE, PFX]) {
+      const u = regm.updateVcenter(id, { name: `renamed ${id.length}` });
+      assert.equal(u.ok, true, `고치기: ${JSON.stringify(u)}`);
+    }
+    const m = regm.importVcenters([ent(LONE, 'merged'), ent(PFX, 'merged p')], 'merge');
+    assert.deepEqual([m.ok, m.updated, m.skipped.length], [true, 2, 0], JSON.stringify(m));
+    const cur = JSON.parse(fs.readFileSync(VC_FILE, 'utf8')).vcenters;
+    const r = regm.importVcenters([...cur.map((v) => ent(v.id, v.name)), ent('vc-r18o-new\uDC00', 'new lone')], 'replace');
+    assert.deepEqual([r.ok, r.skipped.map((x) => x.id)], [true, ['vc-r18o-new\uDC00']], `전체 교체 — 있던 id 는 받고 새 id 는 거부: ${JSON.stringify(r.skipped)}`);
+    const ids = JSON.parse(fs.readFileSync(VC_FILE, 'utf8')).vcenters.map((v) => v.id);
+    assert.ok(ids.includes(LONE) && ids.includes(PFX));
+    for (const bad of ['vc-r18o2\uD800', '!id-sha256:r18-new']) assert.equal(regm.addVcenter(ent(bad, 'bad')).ok, false, `새로 만드는 id 는 거부: ${JSON.stringify(bad)}`);
+  } finally { fs.writeFileSync(VC_FILE, keep); }
 });
 
 test('R6-3 손상된 데모 원장 — 열 때 옮기고 새로 만든다(재시작 전까지 막히지 않음) · 세대가 바뀌면 대상 목록 · 이미 넣음 기억을 버린다 · 손상이 아닌 실패는 시한 뒤 다시 연다', async () => {

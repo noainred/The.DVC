@@ -2,7 +2,7 @@
 // 조회 전용·로그인 사용자(트리를 볼 수 있는 계정이면 배지도 본다 — 어떤 VM 이 백업 대상인지·작업 이름뿐, 계정 없음 · 오류 원문(주소)은 관리자만).
 // scope: id 를 직접 받는 단건 라우트라 범위 밖 vCenter 는 404(존재 은닉 — server/CLAUDE.md). 체크박스를 켰을 때만 60초 폴링한다.
 import { setPeriodicProvider, SYSTEM_REQ } from '../../periodic/providers.js';   // v3.32 정기 점검 보고 공급자
-import { bareosJobView } from '../../periodic/backupLedger.js';   // v3.59 백업 적재 — Bareos 관측용 잡(순수)
+import { bareosJobView, ownVmsByVc } from '../../periodic/backupLedger.js';   // v3.59 백업 적재 — Bareos 관측용 잡(순수)
 import { store } from '../../store.js';
 import { scopedVcenterIds, writeScopedVcenterIds } from '../../auth/scope.js';
 import { serversForVcenter, registryLoadError, listServers } from '../../veeam/registry.js';
@@ -1325,8 +1325,7 @@ const EM_DETAIL_TTL_MS = 5 * 60_000;
  */
 async function backupObserveData(snap) {
   if (snap?.initial === true || !(Array.isArray(snap?.vms) && snap.vms.length)) return { notReady: true, reason: '인벤토리 첫 수집이 끝나지 않았습니다(재시작 직후)' };
-  const vmsBy = new Map();
-  for (const vm of snap.vms) { const a = vmsBy.get(vm.vcenterId); if (a) a.push(vm); else vmsBy.set(vm.vcenterId, [vm]); }
+  const vmsBy = ownVmsByVc(snap.vms);   // 반증 18회차 E1 — 그 vCenter 머리말로 시작하는 VM 만(다른 법인 id 로 온 VM 을 싣지 않는다)
   const maybeYield = createYielder(15);
   const now = Date.now(); const marks = getMarks(); const unreadable = marksUnreadable();
   const snapMock = snap?.source === 'mock';   // 이 스냅샷이 목 인벤토리(데모 모드) — 모드가 막 바뀌었어도 이 자료의 출처는 스냅샷이 말한다

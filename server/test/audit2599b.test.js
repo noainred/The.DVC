@@ -49,8 +49,8 @@ test('CEN-2599-01·02·03 — /inventory 는 객체 아닌 원소·다른 vCente
   const { getInventory } = await import('../src/central/inventory.js');
   const r = await post('/inventory', {
     agent: 'edge-a', vcenterId: 'vc-site1', vcenter: { id: 'vc-other', name: 'Site1' },
-    hosts: [null, 'x', 7, { id: 'h9', name: 'injected-host', vcenterId: 'vc-other' }, { id: 'h1', name: 'esx1', vcenterId: 'vc-site1', connectionState: 'CONNECTED' }],
-    vms: [{ id: 'v1', name: { x: 1 }, vcenterId: 'vc-site1' }, { id: { o: 1 }, name: 'bad-id' }],
+    hosts: [null, 'x', 7, { id: 'vc-other:h9', name: 'injected-host', vcenterId: 'vc-other' }, { id: 'vc-site1:h1', name: 'esx1', vcenterId: 'vc-site1', connectionState: 'CONNECTED' }],
+    vms: [{ id: 'vc-site1:v1', name: { x: 1 }, vcenterId: 'vc-site1' }, { id: { o: 1 }, name: 'bad-id' }],
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.hosts, 1, '객체 아닌 원소·다른 vCenter 원소는 저장하지 않는다');
@@ -58,12 +58,29 @@ test('CEN-2599-01·02·03 — /inventory 는 객체 아닌 원소·다른 vCente
   assert.deepEqual({ ...r.body.dropped, coerced: undefined }, { notObject: 3, otherVcenter: 1, badId: 1, coerced: undefined });
   const inv = getInventory('vc-site1');
   assert.equal(inv.data.vcenter.id, 'vc-site1', 'vcenter.id 는 본문 vcenterId 로 고정');
-  assert.deepEqual(inv.data.hosts.map((h) => h.id), ['h1']);
+  assert.deepEqual(inv.data.hosts.map((h) => h.id), ['vc-site1:h1']);
   assert.equal(inv.data.vms[0].name, null, '객체 이름은 null(화면 React #31 방지)');
   assert.equal(inv.data.vms[0].vcenterId, 'vc-site1');
   // vcenter 가 객체가 아니면 400
   const bad = await post('/inventory', { vcenterId: 'vc-site1', vcenter: 'Site1', hosts: [] });
   assert.equal(bad.status, 400);
+});
+
+test('반증 18회차 E1 — /inventory 는 id 가 본문 vCenter 의 머리말(`<vcId>:`)로 시작하지 않는 호스트 · VM · 데이터스토어 · 네트워크를 다른 vCenter 원소로 뺀다(vcenterId 를 바꿔 달아도)', async () => {
+  const { getInventory } = await import('../src/central/inventory.js');
+  const r = await post('/inventory', {
+    agent: 'edge-a', vcenterId: 'vc-site1', vcenter: { id: 'vc-site1', name: 'Site1' },
+    hosts: [{ id: 'vc-site1:host-1', name: 'esx1', vcenterId: 'vc-site1' }, { id: 'vc-site2:host-1', name: 'spoof-h', vcenterId: 'vc-site1' }, { id: 7, name: 'num-id' }],
+    vms: [{ id: 'vc-site1:vm-1', name: 'mine' }, { id: 'vc-b:vm-7', name: 'B-SECRET-VM', vcenterId: 'vc-site1' }, { id: 'vc-site1', name: 'no-colon' }, { id: 'vc-site1x:vm-1', name: 'longer' }, { name: 'no-id' }],
+    datastores: [{ id: 'vc-site1:ds-1', name: 'ds1' }, { id: 'ds-1', name: 'bare' }],
+    networks: [{ id: 'vc-site1:net-1', name: 'n1' }, { id: 'other:net-1', name: 'n2' }],
+    alarms: [{ id: 'alarm-free-form', name: 'a1' }],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.dropped.otherVcenter, 7, `머리말이 다른 id 는 다른 vCenter 원소: ${JSON.stringify(r.body.dropped)}`);
+  const inv = getInventory('vc-site1').data;
+  assert.deepEqual([inv.hosts.map((h) => h.id), inv.vms.map((v) => v.id ?? null), inv.datastores.map((d) => d.id), inv.networks.map((n) => n.id), inv.alarms.map((a) => a.id)],
+    [['vc-site1:host-1'], ['vc-site1:vm-1', null], ['vc-site1:ds-1'], ['vc-site1:net-1'], ['alarm-free-form']], 'id 없는 원소 · 알람(모양이 다르다)은 그대로');
 });
 
 test('CEN-2599-01 2차 방어 — 디스크에 이미 저장된 null 원소가 있어도 store.refresh 가 스냅샷을 만든다', async () => {

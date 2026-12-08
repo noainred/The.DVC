@@ -249,7 +249,7 @@ test('RECENT2600-02 — 엣지 scopeSnapshot 도 포트 축약 뒤 조닝을 잘
 test('EDGE2600-04 — 인벤토리를 읽지 못한 빈 조각(unreachable·호스트/VM 0)은 중앙의 마지막 정상 목록을 지우지 않는다', async () => {
   const inv = await import('../src/central/inventory.js');
   const good = { vcenter: { id: 'vc-site1', name: 'Site1', status: 'connected', location: REG_LOC },
-    hosts: [{ id: 'h1', name: 'esx1', vcenterId: 'vc-site1' }], vms: [{ id: 'v1', name: 'vm1', vcenterId: 'vc-site1' }], datastores: [], networks: [], alarms: [] };
+    hosts: [{ id: 'vc-site1:h1', name: 'esx1', vcenterId: 'vc-site1' }], vms: [{ id: 'vc-site1:v1', name: 'vm1', vcenterId: 'vc-site1' }], datastores: [], networks: [], alarms: [] };
   const r0 = await post('/inventory', { agent: 'edge-a', vcenterId: 'vc-site1', ...good });
   assert.equal(r0.status, 200, JSON.stringify(r0.body));
   const at0 = inv.getInventory('vc-site1').at;
@@ -259,8 +259,8 @@ test('EDGE2600-04 — 인벤토리를 읽지 못한 빈 조각(unreachable·호�
   assert.equal(r1.status, 200);
   assert.equal(r1.body.held, true);
   const e = inv.getInventory('vc-site1');
-  assert.deepEqual(e.data.hosts.map((h) => h.id), ['h1'], '마지막 정상 호스트 목록이 남아야 한다');
-  assert.deepEqual(e.data.vms.map((v) => v.id), ['v1']);
+  assert.deepEqual(e.data.hosts.map((h) => h.id), ['vc-site1:h1'], '마지막 정상 호스트 목록이 남아야 한다');
+  assert.deepEqual(e.data.vms.map((v) => v.id), ['vc-site1:v1']);
   assert.equal(e.data.vcenter.status, 'unreachable', '상태는 갱신한다(지금 값인 척하지 않는다)');
   assert.equal(e.data.vcenter.error, 'connect ETIMEDOUT');
   assert.equal(e.at, at0, '데이터 시각은 그대로 — store 가 stale 로 표시한다');

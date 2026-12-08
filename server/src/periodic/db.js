@@ -21,8 +21,9 @@ import { inRetryWindow } from '../util/jsonFileRead.js';
 const FILE = () => path.join(config.dbDir || config.configDir, 'periodic.db');
 /**
  * v3.59 백업 적재(3절 — backupLedger.js · backupStore.js). 날은 포탈 시각의 dayIndex(util/dayKey.js) — 정리는 날 단독 인덱스 + 청크.
- *  · pr_bk_obs    끝난 실행 관측(백업 · VM · 끝난 시각이 키 — 같은 실행을 두 번 넣지 않는다) — RAW_KEEP_DAYS 보관
- *  · pr_bk_seen   법인 · 백업 · 날의 관측 범위(신선한 관측 첫 · 마지막 데이터 시각 · 그날에 걸친 가장 긴 틈 · 그날 걸친 틈이 잃은 것이 있는가(lossy) · 그날 대상 목록) — RAW_KEEP_DAYS
+ *  · pr_bk_obs    끝난 실행 관측(백업 · VM · 끝난 시각이 키 — 같은 실행을 두 번 넣지 않는다 · kv = 1 이면 이 판의 원장 키(원래 id) — 없으면 3.86 까지의 다듬은 키) — RAW_KEEP_DAYS 보관
+ *  · pr_bk_seen   법인 · 백업 · 날의 관측 범위(신선한 관측 첫 · 마지막 데이터 시각 · 그날에 걸친 가장 긴 틈 · 그날 걸친 틈이 잃은 것이 있는가(lossy) · 그날 대상 목록 ·
+ *                 tkv = 1 이면 그 목록이 이 판의 원장 키) — RAW_KEEP_DAYS
  *  · pr_bk_cursor 법인 · 백업의 마지막 데이터 시각 · 적재 시작 날 · 확정한 마지막 날 · 마지막으로 본 시각 · 결과 출처(복제 — 바뀌면 그 틈은 잃은 틈)
  *  · pr_bk_day    날의 확정 결과(법인 · 백업 한 줄 — 확인 불가면 수 칸은 NULL) — 설정 보관 일수
  *  · pr_bk_vmday  그날 마지막 결과가 실패인 VM(목록 · 되풀이 실패) — 설정 보관 일수
@@ -35,13 +36,13 @@ const FILE = () => path.join(config.dbDir || config.configDir, 'periodic.db');
  */
 const BACKUP_SCHEMA = `CREATE TABLE IF NOT EXISTS pr_bk_obs (
     product TEXT NOT NULL, vm TEXT NOT NULL, ended_at INTEGER NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, state TEXT NOT NULL,
-    started_at INTEGER, name TEXT, reason TEXT, reason_pub TEXT, run_id TEXT, seen_at INTEGER NOT NULL, PRIMARY KEY (product, vm, ended_at)
+    started_at INTEGER, name TEXT, reason TEXT, reason_pub TEXT, run_id TEXT, seen_at INTEGER NOT NULL, kv INTEGER, PRIMARY KEY (product, vm, ended_at)
   );
   CREATE INDEX IF NOT EXISTS pr_bk_obs_day ON pr_bk_obs(day);
   CREATE INDEX IF NOT EXISTS pr_bk_obs_pvd ON pr_bk_obs(product, vc, day);
   CREATE TABLE IF NOT EXISTS pr_bk_seen (
     product TEXT NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER, last_at INTEGER, max_gap INTEGER NOT NULL DEFAULT 0, lossy INTEGER NOT NULL DEFAULT 0,
-    n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, PRIMARY KEY (product, vc, day)
+    n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, tkv INTEGER, PRIMARY KEY (product, vc, day)
   );
   CREATE INDEX IF NOT EXISTS pr_bk_seen_day ON pr_bk_seen(day);
   CREATE TABLE IF NOT EXISTS pr_bk_cursor (
@@ -63,6 +64,10 @@ const BACKUP_COLUMNS = Object.freeze([
   //   표시하면 정보 없이 '알았음' 날을 버린다(반증 4회차 N5). Bareos · 복제는 옛 판이 지평(horizon) · 출처를 적지 않아 모른다.
   ['pr_bk_seen', 'lossy', 'INTEGER NOT NULL DEFAULT 0', "UPDATE pr_bk_seen SET lossy = 1 WHERE product <> 'veeam'"],
   ['pr_bk_cursor', 'src', 'TEXT', null],
+  // 원장 키 판 표지(반증 18회차 F1) — 이 판부터 쓰는 관측 줄은 kv = 1 · 대상 목록은 tkv = 1. 옛 줄(릴리스 3.86 까지 — VM 키를 다듬어 128자로 자름)은 NULL 로 남는다.
+  //   업그레이드 뒤 '옛 키로 이미 센 실행' · '옛 키가 섞인 날' 을 옛 줄에서만 찾는다(글자만 견주면 다듬은 옛 키가 다른 VM 의 새 키와 같을 때 새 줄을 옛 줄로 본다).
+  ['pr_bk_obs', 'kv', 'INTEGER', null],
+  ['pr_bk_seen', 'tkv', 'INTEGER', null],
 ]);
 /**
  * 나중에 더한 칸을 앞 판 표에 더한다(순수 — conn 만 쓴다 · 시험이 경합을 흉내 낸 conn 으로 부른다).
@@ -72,9 +77,12 @@ const BACKUP_COLUMNS = Object.freeze([
  *   'duplicate column' 은 잠금 안에서 다시 보므로 생기지 않지만 생기면 이미 더해진 것으로 본다(반증 3회차 N1 — periodic.db 전체가 닫히지 않게).
  */
 export function addBackupColumns(conn) {
-  const has = (table, col) => conn.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+  const colsOf = (table) => conn.prepare(`PRAGMA table_info(${table})`).all();
+  const has = (table, col) => colsOf(table).some((c) => c.name === col);
   for (const [table, col, ddl, after] of BACKUP_COLUMNS) {
-    if (has(table, col)) continue;
+    const present = colsOf(table);
+    if (!present.length) continue;   // 표가 아직 없다 — BACKUP_SCHEMA 가 칸과 함께 만든다(더할 옛 표가 없다)
+    if (present.some((c) => c.name === col)) continue;
     conn.exec('BEGIN IMMEDIATE');
     try {
       if (!has(table, col)) {   // 잠금을 잡은 뒤 다시 본다 — 그사이 다른 프로세스가 더하고 고쳤다면 건너뛴다
