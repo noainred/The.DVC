@@ -78,7 +78,8 @@ test('① 큰 판 상세는 계산 도중 이벤트 루프에 양보한다(먼�
   assert.ok(firstStep > 0);
   for (const m of body.matchAll(/db\.prepare\(|currentSnapshot\(/g)) assert.ok(m.index < firstStep, `원장 읽기가 양보 뒤에 있다: ${body.slice(m.index, m.index + 60)}`);
   assert.ok((body.match(/await step\(\);/g) || []).length >= 5, '단계 사이 양보');
-  assert.match(body, /const step = async \(\) => \{ if \(performance\.now\(\) - last < 15\) return; await nextLoopTurn\(\); last = performance\.now\(\); \};/);
+  // 27회차: 단계 앞뒤로 끊김을 본다(받을 사람이 모두 떠났으면 멈춘다)
+  assert.match(body, /const step = async \(\) => \{\s*if \(signal\?\.aborted\) throw detailAborted\(\);\s*if \(performance\.now\(\) - last < 15\) return;\s*await nextLoopTurn\(\); last = performance\.now\(\);\s*if \(signal\?\.aborted\) throw detailAborted\(\);\s*\};/);
 });
 
 let kr;
@@ -131,7 +132,7 @@ test('③ 라우트: 비관리자 요청은 미리 보기를 계산하지 않는
   assert.equal(o3.statusCode, 200); assert.equal(o3.body.restore, null);
   assert.equal(runs(), r1 + 1, '관리자가 계산한 결과를 쓴다(다시 계산하지 않는다)');
   const route = strip(fs.readFileSync(path.resolve(HERE, '../src/routes/api/rack.js'), 'utf8'));
-  assert.match(route, /R\.versionDetail\(corpId, Number\(req\.params\.vid\), mask\.admin \? \{ restore: true \} : \{ maskRow: mask\.row, maskItem: mask\.name, restore: false \}\)/);
+  assert.match(route, /const opts = mask\.admin \? \{ restore: true \} : \{ maskRow: mask\.row, maskItem: mask\.name, restore: false \};\s*return \{ mask, d: await R\.versionDetail\(corpId, Number\(req\.params\.vid\), \{ \.\.\.opts, signal: ac\.signal \}\) \};/);
 });
 
 test('④ 같은 키의 계산은 하나 — 동시 두 요청 · 미리 보기 계산 중의 비관리자 요청', async () => {

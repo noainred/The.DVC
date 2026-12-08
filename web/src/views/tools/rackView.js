@@ -37,6 +37,20 @@ export function roomRequests(make = () => (typeof AbortController === 'function'
   };
 }
 
+/**
+ * 판 상세 요청 하나(27회차 R27L-1) — 판을 바꿔 누르거나 고른 판을 풀면 앞 요청을 끊고, 늦은 · 끊긴 응답은 버린다.
+ *   서버는 판 상세 계산을 한 번에 하나씩 줄 세우고 받을 사람이 떠난 계산은 시작하지 않는다 — 웹이 끊지 않으면 잇달아 누른 판이 모두 계산된 뒤에야 마지막 판이 돌았다.
+ * @param {ReturnType<typeof roomRequests>} rq  요청표(끊기 · 순번 — 창마다 하나)
+ * @param {number|null} vid  고른 판(null 이면 진행 중 요청만 끊는다)
+ * @param {{ fetch:(signal:AbortSignal|undefined)=>Promise<any>, onData:(d:any)=>void, onErr:(e:any)=>void }} io
+ */
+export function versionDetailLoad(rq, vid, { fetch, onData, onErr }) {
+  if (vid == null) { rq.cancel(); return Promise.resolve(); }
+  const t = rq.begin();
+  const mine = () => rq.latest(t) && !rq.aborted(t);
+  return Promise.resolve().then(() => fetch(t.signal)).then((d) => { if (mine()) onData(d); }, (e) => { if (mine()) onErr(e); });
+}
+
 export const U_PX = 16;          // 1U 높이(화면 px)
 export const KIND_LABEL = Object.freeze({ server: '서버', storage: '스토리지', network: '네트워크', san: 'SAN 스위치', other: '기타' });
 export const FACE_LABEL = Object.freeze({ full: '전체 깊이', front: '앞 반깊이', rear: '뒤(후면 전용)' });

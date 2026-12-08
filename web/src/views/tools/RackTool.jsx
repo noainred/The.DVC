@@ -18,7 +18,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailLoad, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -408,18 +408,21 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [detailTick, setDetailTick] = useState(0);   // 되돌리기 충돌 뒤 고른 판의 차이를 새 원장 기준으로 다시 읽는다(점검 C14)
-  const seqRef = useRef(0);
+  // 27회차 R27L-1: 판을 바꿔 누르거나 창을 닫으면 앞 판 상세 요청을 끊는다(서버는 떠난 요청의 계산을 시작하지 않는다) — 끊기 · 늦은 응답 버리기는 요청표 하나(rackView.js)
+  const detailReq = useRef(null);
+  if (!detailReq.current) detailReq.current = roomRequests();
+  useEffect(() => () => { detailReq.current?.cancel(); }, []);
   const load = useCallback(async () => {
     try { const r = await fetchJson('/tools/rack/versions', { corp: corpId }); setList(r); setErr(null); return r; } catch (e) { setErr(e); return null; }
   }, [corpId]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     setDetail(null); setDetailErr(''); setConfirm(false);
-    if (selVid == null) return;
-    const my = ++seqRef.current;
-    fetchJson(`/tools/rack/versions/${selVid}`, { corp: corpId })
-      .then((d) => { if (my === seqRef.current) setDetail(d); })
-      .catch((e) => { if (my === seqRef.current) setDetailErr(e?.serverReason || e?.message || '판을 읽지 못했습니다.'); });
+    versionDetailLoad(detailReq.current, selVid, {
+      fetch: (signal) => fetchJson(`/tools/rack/versions/${selVid}`, { corp: corpId }, signal),
+      onData: setDetail,
+      onErr: (e) => setDetailErr(e?.serverReason || e?.message || '판을 읽지 못했습니다.'),
+    });
   }, [selVid, corpId, detailTick]);
   useEffect(() => { setMsg(''); }, [selVid]);
   const restore = async () => {

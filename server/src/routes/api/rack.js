@@ -1006,10 +1006,14 @@ export function registerRack(api) {
       const corpId = cleanText(req.query?.corp, 64);
       const acc = accessOf(req);
       if (!corpId || !canRead(acc, corpId) || !/^\d{1,12}$/.test(String(req.params.vid))) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
+      // 27회차 R27L-1: 판 상세 계산은 한 번에 하나씩 줄을 선다 — 받을 사람이 떠나면(화면이 다른 판을 눌러 앞 요청을 끊음) 줄에서 빠진다(그 계산을 기다리는 요청이 없으면 시작하지 않는다)
+      const ac = new AbortController();
+      res.on?.('close', () => { if (!res.writableEnded) ac.abort(); });   // ?. — 라우트를 직접 부르는 시험의 가짜 응답에는 on 이 없다
       const { mask, d } = await stableRead(req, async (v) => {
         const mask = await v.forCorp(corpId);
         // 되돌리기 미리 보기(restore)는 관리자 판본에만 싣는다 — 비관리자 요청은 계산도 하지 않는다(26회차 R26L-2 — 버릴 차이를 계산했다)
-        return { mask, d: await R.versionDetail(corpId, Number(req.params.vid), mask.admin ? { restore: true } : { maskRow: mask.row, maskItem: mask.name, restore: false }) };
+        const opts = mask.admin ? { restore: true } : { maskRow: mask.row, maskItem: mask.name, restore: false };
+        return { mask, d: await R.versionDetail(corpId, Number(req.params.vid), { ...opts, signal: ac.signal }) };
       }, [corpId]);
       if (!d) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
       if (mask.admin) return res.json({ ok: true, ...d });
@@ -1024,7 +1028,10 @@ export function registerRack(api) {
         ...(d.prevUnreadable !== undefined ? { prevUnreadable: d.prevUnreadable } : {}),
         restore: null,
       });
-    } catch (e) { return sendErr(res, e); }
+    } catch (e) {
+      if (e?.code === 'aborted') return undefined;   // 받을 사람이 떠났다 — 응답하지 않는다
+      return sendErr(res, e);
+    }
   });
   api.get('/tools/rack/room/:id', toolsPerm, async (req, res) => {
     if (!isId(req.params.id)) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
