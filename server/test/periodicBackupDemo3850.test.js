@@ -1830,17 +1830,18 @@ test('R22 반증 22 · 23회차 — 옛 키 찾기는 지울 수 없는 기본 �
   // 기억하는 키는 복사본이다(반증 24회차 O2) — 관측의 옛 키는 원래 VM id 에서 자른 글자라 그대로 쥐면 원래 글자 전체가 남는다(1MB 원본 80개 → 80MB)
   {
     const gc = vm.runInNewContext('gc');
-    const feed = async () => {
+    const feed = async (h) => {
       const ks = Array.from({ length: 80 }, (_, i) => (`r22-mem:${i}:` + 'v'.repeat(1_000_000)).slice(0, 128));
-      return S.recordCapture({ obs: [], seen: [{ ...sv('r22-mem', d4, ks), dataAt: dayStartMs(d4) + 9 * H }], now: dayStartMs(d4) + 9 * H });
+      return S.recordCapture({ obs: [], seen: [{ ...sv('r22-mem', d4, ks), dataAt: dayStartMs(d4) + h * H }], now: dayStartMs(d4) + h * H });
     };
     gc(); const h0 = process.memoryUsage().heapUsed;
-    const r = await feed();
+    resetReads(); const r = await feed(9); const memFirst = reads.keys;
     keyArgs.length = 0; gc(); gc();
     const grew = process.memoryUsage().heapUsed - h0;
     assert.ok(r.ok && grew < 20e6, `기억이 원래 글자를 쥐지 않는다(힙 ${Math.round(grew / 1e6)}MB 늘어남)`);
-    resetReads(); const r2 = await feed();
-    assert.deepEqual([r2.ok, reads.keys], [true, 0], '복사본이 원래 키와 같다(128자 키 — 두 번째 관측 찾기 0)');
+    // 둘째 관측은 더 늦은 시각으로 — 같은 시각이면 관측 범위 경로가 앞으로 가지 않아 옛 키를 묻지 않으므로 기억과 무관하게 0 이다(반증 26회차 T26-1: 25회차에 더한 이 단언이 그랬다)
+    resetReads(); const r2 = await feed(10);
+    assert.deepEqual([memFirst, r2.ok, reads.keys], [80, true, 0], '복사본이 원래 키와 같다(128자 키 — 첫 관측 80 · 더 늦은 두 번째 관측 찾기 0)');
     // 복사는 글자를 바꾸지 않는다 — 외톨이 대리 글자도 그대로(변이 Y29: utf8 왕복은 U+FFFD 로 바꿔 기억이 그 키에 맞지 않고 기록마다 다시 찾는다)
     const loneKeys = ['r22-sur:old-\ud800', 'r22-sur:old-\udfff-x'];
     const loneSeen = (h) => S.recordCapture({ obs: [], seen: [{ ...sv('r22-sur', d4, loneKeys), dataAt: dayStartMs(d4) + h * H }], now: dayStartMs(d4) + h * H });
@@ -1866,6 +1867,7 @@ test('R22 반증 22 · 23회차 — 옛 키 찾기는 지울 수 없는 기본 �
   };
   memOk('상한 앞');
   const dOld = D + 20; const dNew = D + 21; const dNewer = D + 22;   // 앞 단계가 기억한 날(D + 19 까지)보다 새 날
+  assert.ok(mem().days.every(([dd]) => dd < dOld), `이 블록의 전제: 앞 단계가 기억한 날은 모두 dOld 보다 오래됐다(반증 26회차 O26-2 — 앞에 더 새 날을 쓰는 단계를 더하면 여기서 먼저 알린다) ${JSON.stringify(mem().days.map(([dd]) => dd - D))}`);
   const big = (dd, ks, h) => S.recordCapture({ obs: [], seen: [{ ...sv('r22-big', dd, ks), dataAt: dayStartMs(dd) + h * H }], now: dayStartMs(dd) + h * H });
   assert.deepEqual(await seenTwice('r22-ev', dOld, 5), [true, 5, true, 0], '어제 꼴 — 기억해 둔다');
   const bigOlds = Array.from({ length: S.LEGACY_MISS_MAX }, (_, i) => `r22-big:old-${i}`);
@@ -1894,6 +1896,16 @@ test('R22 반증 22 · 23회차 — 옛 키 찾기는 지울 수 없는 기본 �
   assert.deepEqual(await seenTwice('r22-ev3', dC, 1), [true, 1, true, 0]);
   mm = memOk('오래된 날부터');
   assert.deepEqual(mm.days.map(([dd, dn]) => [dd, dn]), [[dB, S.LEGACY_MISS_MAX - 5], [dC, 1]], '가장 오래된 날(dNewer)만 버렸다');
+  // 차례는 날 순서다 — 넣은 차례(먼저 만든 날)도 작은 날(키가 적은 날)도 아니다(반증 26회차 G26-1): 큰 날 dB 를 먼저 만들고 · 작은 날 dC · dE 다음 · 늦은 실행 꼴로 가장 오래된 날 dA 를 마지막에 만든 뒤
+  //   가장 새 날 dF 에 넣으면 dA 만 버린다(넣은 차례면 dB · 작은 날부터면 dC · 새 것부터면 dE 를 버린다)
+  const dA = D + 23; const dE = D + 27; const dF = D + 28;
+  assert.deepEqual(await seenTwice('r22-o1', dE, 2), [true, 2, true, 0]);
+  assert.deepEqual(await seenTwice('r22-o2', dA, 2), [true, 2, true, 0], '상한까지는 지난날도 기억한다');
+  mm = memOk('상한에 닿음');
+  assert.equal(mm.n, S.LEGACY_MISS_MAX);
+  assert.deepEqual(await seenTwice('r22-o3', dF, 1), [true, 1, true, 0]);
+  mm = memOk('날 순서로 버림');
+  assert.deepEqual(mm.days.map(([dd, dn]) => [dd, dn]), [[dB, S.LEGACY_MISS_MAX - 5], [dC, 1], [dE, 2], [dF, 1]], '가장 오래된 날(dA)만 버렸다 — 넣은 차례 · 크기와 무관');
   // 상한의 아래 끝(반증 25회차 G3 · O25-3): 하루치(백업 3종 × 옛 키 있는 VM — 확장 약 7천 · 모든 VM 이 서로 다른 옛 키인 최악) 아래면 평상시 관측마다 넘친 키를 다시 찾는다
   assert.ok(S.LEGACY_MISS_MAX >= 21_000, `상한 ${S.LEGACY_MISS_MAX}`);
   // 예외: 옛 기록 가르기가 데모 원장에 옛 줄을 옮겨 넣으면 그 원장의 기억을 지운다 — 지우지 않으면 옮겨 온 옛 줄의 날을 섞인 날로 적지 못한다
@@ -1933,6 +1945,8 @@ test('R22 반증 22 · 23회차 — 옛 키 찾기는 지울 수 없는 기본 �
       } else if (oldIn(second)) { midWhileSplitting = !splitDone; rMid = await rec(second, 5, 'r22-demo3-mid'); }
     }
     const sp3 = await spP;
+    // 가르기가 끝나면 데모 원장의 기억은 비고 수도 0 이다(반증 26회차 G26-2 — 지울 때 수를 되돌리지 않으면 그 원장의 기억 자리가 줄고, 상한 이상 남으면 재기동 전까지 꺼진다)
+    assert.deepEqual(S._legacyMissForTest(dconn), { n: 0, sum: 0, days: [] }, '가르기 뒤 데모 원장 기억');
     assert.deepEqual([sp3.ok, sp3.moved, second != null], [true, 2_002, true], JSON.stringify(sp3));
     assert.deepEqual([r1?.ok, r1?.legacy ?? null], [true, null], '첫 기록은 둘째 법인의 옛 줄이 옮겨 오기 전에 돈다(옛 줄 없음을 기억)');
     assert.deepEqual([midWhileSplitting, rMid?.ok, rMid?.legacy], [true, true, { skipped: 0, mixedDays: 1 }], JSON.stringify(rMid));
