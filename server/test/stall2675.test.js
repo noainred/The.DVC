@@ -37,16 +37,20 @@ const DAY = 86_400_000;
 // 경계에서 떨어진 고정 기준(v2.517 규약) — 정시 −30분.
 const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * MIN;
 const { DatabaseSync } = await import('node:sqlite');
+// v3.87.3 릴리스 실행 실패(⑦ database is locked · 0.6ms): 지표 · iDRAC DB 는 v3.80 부터 WAL 체크포인트 워커 스레드가 WAL 을 다시 시작하는 동안 쓰기 잠금을 쥔다
+//   (util/walCheckpointer.js). 이 시험이 따로 여는 연결이 busy_timeout 0 · 늦춘 BEGIN 이면 그 순간과 겹칠 때 기다리지 않고 곧바로 던졌다 —
+//   따로 여는 연결은 기다리게 하고(5초) 쓰기 트랜잭션은 BEGIN IMMEDIATE 로 연다(모듈 쪽 규약과 같다 — walCheckpointer 머리 ⚠ v3.82).
+const openRaw = (p) => { const r = new DatabaseSync(p); r.exec('PRAGMA busy_timeout=5000'); return r; };
 const SRC_DIR = new URL('../src/', import.meta.url);
 const readSrc = (rel) => fs.readFileSync(new URL(rel, SRC_DIR), 'utf8');
 
 // ⑥ 이 DB 는 어떤 모듈이 먼저 열기 전에 만들어 둔다(구버전 DB: 원본만 있고 롤업이 비어 있다).
 {
-  const raw = new DatabaseSync(IDRAC_DB);
+  const raw = openRaw(IDRAC_DB);
   raw.exec(`CREATE TABLE power_samples (server_id TEXT NOT NULL, watts INTEGER NOT NULL, ts INTEGER NOT NULL);
     CREATE INDEX idx_power_server_ts ON power_samples (server_id, ts);`);
   const ins = raw.prepare('INSERT INTO power_samples (server_id, watts, ts) VALUES (?, ?, ?)');
-  raw.exec('BEGIN');
+  raw.exec('BEGIN IMMEDIATE');
   for (let i = 0; i < 30; i++) {
     const n = 1 + (i % 7);
     for (let j = 0; j < n; j++) ins.run(`srv-${String(i).padStart(2, '0')}`, 200 + i * 3 + j, NOW - (i * 1_013 + j * 5 * MIN));
@@ -71,11 +75,11 @@ const OLD_LATEST_SQL = `SELECT s.k AS k, s.v AS v, s.ts AS ts FROM samples s
 test('① 최신값 시드 — 옛 GROUP BY MAX 와 같다 · 소스에 GROUP BY 가 없다 · 원본이 많아도 빠르다', async () => {
   const db = await getMetricsDb();
   assert.equal(db.kind, 'sqlite');
-  const raw = new DatabaseSync(config.temp.dbPath);
+  const raw = openRaw(config.temp.dbPath);
   const M = 'seed_2675';
   try {
     const ins = raw.prepare('INSERT INTO samples (metric, k, v, ts) VALUES (?, ?, ?, ?)');
-    raw.exec('BEGIN');
+    raw.exec('BEGIN IMMEDIATE');
     let x = 7;
     // 키 40개 · 키마다 표본 수와 시각이 다르다(같은 키 안에서 ts 는 겹치지 않게 — 옛 JOIN 은 동률이면 두 행을 준다)
     for (let i = 0; i < 40; i++) {
@@ -111,11 +115,11 @@ test('① 최신값 시드 — 옛 GROUP BY MAX 와 같다 · 소스에 GROUP BY
 
 test('② historyAllSliced = historyAll — 버킷·상한·미래 시각·경계 아닌 since · 키 순서 · 조각 사이 양보', async () => {
   const db = await getMetricsDb();
-  const raw = new DatabaseSync(config.temp.dbPath);
+  const raw = openRaw(config.temp.dbPath);
   const M = 'slice_2675';
   try {
     const ins = raw.prepare('INSERT INTO samples (metric, k, v, ts) VALUES (?, ?, ?, ?)');
-    raw.exec('BEGIN');
+    raw.exec('BEGIN IMMEDIATE');
     let x = 11;
     for (let i = 0; i < 25; i++) {
       const k = `h-${String(25 - i).padStart(2, '0')}`;   // 삽입 순서와 정렬 순서가 다르게
@@ -148,7 +152,7 @@ test('② historyAllSliced = historyAll — 버킷·상한·미래 시각·경�
 
 test('③ metaRange·countAsync = meta · keysOf = DISTINCT(원본 ∪ 롤업)', async () => {
   const db = await getMetricsDb();
-  const raw = new DatabaseSync(config.temp.dbPath);
+  const raw = openRaw(config.temp.dbPath);
   try {
     const M = 'slice_2675';
     const m = db.meta(M);
@@ -194,11 +198,11 @@ test('④ 롤업 백필 — 집계 정확 · 중간에 멈춰도 이어진다 ·
   const db = await getMetricsDb();
   const BF = await import('../src/metrics/rollupBackfill.js');
   BF._resetRollupBackfillForTest();
-  const raw = new DatabaseSync(config.temp.dbPath);
+  const raw = openRaw(config.temp.dbPath);
   const M = 'bf_2675';
   try {
     const ins = raw.prepare('INSERT INTO samples (metric, k, v, ts) VALUES (?, ?, ?, ?)');
-    raw.exec('BEGIN');
+    raw.exec('BEGIN IMMEDIATE');
     let x = 3;
     const rnd = () => { x = (x * 48271) % 2147483647; return x; };
     // K1: 롤업 도입 이전 원본(10일 전 ~ 3일 전, 2~4분 간격) — 롤업 없음
@@ -338,7 +342,7 @@ test('⑤ 백필 — 디스크 여유 가드(표지 없이 멈춘다) · 빈 env
 test('⑥ iDRAC 최신값 시드 = 옛 GROUP BY MAX · 구버전 DB 롤업 마이그레이션은 그대로 돈다 · 소스', async () => {
   const { getDb } = await import('../src/idrac/db.js');
   const db = await getDb();
-  const raw = new DatabaseSync(IDRAC_DB);
+  const raw = openRaw(IDRAC_DB);
   try {
     const old = new Map();
     for (const r of raw.prepare(`SELECT s.server_id AS server_id, s.watts AS watts, s.ts AS ts FROM power_samples s
@@ -357,10 +361,10 @@ test('⑥ iDRAC 최신값 시드 = 옛 GROUP BY MAX · 구버전 DB 롤업 마�
 
 test('⑦ 이상 탐지 — 조각 집계를 쓰고 결과가 예전 경로와 같다', async () => {
   const db = await getMetricsDb();
-  const raw = new DatabaseSync(config.temp.dbPath);
+  const raw = openRaw(config.temp.dbPath);
   try {
     const ins = raw.prepare('INSERT INTO samples (metric, k, v, ts) VALUES (?, ?, ?, ?)');
-    raw.exec('BEGIN');
+    raw.exec('BEGIN IMMEDIATE');
     // temp_host: 24시간 · 10분 간격 · 평소 30±2℃, 'h-spike' 만 마지막 값 70℃
     let x = 5;
     for (const k of ['h-a', 'h-b', 'h-spike']) {
