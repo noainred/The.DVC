@@ -1005,14 +1005,19 @@ export async function deviceDetail(agent, cvpId, key) {
  * v2.923(B-①): 포트 몇 개의 최근 창(기본 24시간) 오류·드롭 합 — 원시 표본(port_sample, 고유 인덱스 (agent,cvp,key,port,ts))을 읽어 JS 로 더한다
  *   (집계 함수 두 개를 한 문장에 쓰지 않는다 — perf-db 규약). 값이 없는 표본(첫 주기·간격 비정상·리셋·드롭 수집 전·구버전 엣지)은 더하지 않고
  *   n 에 세지 않는다 — 화면이 '표본 n/전체' 로 부분 합임을 밝힌다.
+ *   v3.87(통신 경로 점검): 포트당 표본 상한 `limit`(기본 5,000 — 예전 값) — 닿으면 **가장 최근 표본부터** 읽고 `truncated:true` 를 단다
+ *   (예전에는 아무 5,000행을 읽고 말없이 잘랐다 — 7일 창 · 1분 주기면 10,080행이라 합이 모자랐다). 큰 창은 호출자가 limit 을 창 ÷ 최소 주기로 준다.
+ *   span:true 면 읽은 표본의 oldestTs · newestTs 도 싣는다(기본은 싣지 않는다 — 기존 호출자의 모양 그대로).
  * @param {Array<{agent:string,cvpId:string,key:string,port:string}>} ports  상한 16
- * @returns {Promise<Map<string,{inErr:number|null,outErr:number|null,inDrop:number|null,outDrop:number|null,samples:number,dropN:number,errN:number}>>} 키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
+ * @returns {Promise<Map<string,{inErr:number|null,outErr:number|null,inDrop:number|null,outDrop:number|null,samples:number,dropN:number,errN:number,truncated?:true}>>} 키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
  */
-export async function portWindowSums(ports = [], { sinceMs = 24 * 3600_000, recentMs = 0, now = Date.now() } = {}) {
+export const PORT_WINDOW_LIMIT_MAX = 20_000;
+export async function portWindowSums(ports = [], { sinceMs = 24 * 3600_000, recentMs = 0, now = Date.now(), limit = 5000, span = false } = {}) {
   const out = new Map();
   const db = await open();
   if (!db) return out;
-  const q = db.conn.prepare('SELECT ts, in_err, out_err, in_drop, out_drop FROM port_sample WHERE agent=? AND cvp_id=? AND device_key=? AND port=? AND ts>=? LIMIT 5000');
+  const lim = Math.min(PORT_WINDOW_LIMIT_MAX, Math.max(1, Math.floor(Number(limit) || 5000)));
+  const q = db.conn.prepare('SELECT ts, in_err, out_err, in_drop, out_drop FROM port_sample WHERE agent=? AND cvp_id=? AND device_key=? AND port=? AND ts>=? ORDER BY ts DESC LIMIT ?');
   const rec = Number(recentMs) > 0 ? now - Number(recentMs) : null;
   for (const p of (Array.isArray(ports) ? ports : []).slice(0, 16)) {
     const fresh = () => ({ inErr: null, outErr: null, inDrop: null, outDrop: null, samples: 0, dropN: 0, errN: 0 });
@@ -1026,10 +1031,14 @@ export async function portWindowSums(ports = [], { sinceMs = 24 * 3600_000, rece
       if (e1 || e2) a.errN += 1;
       if (d1 || d2) a.dropN += 1;
     };
-    for (const r of q.all(String(p.agent ?? ''), String(p.cvpId), String(p.key), String(p.port), now - sinceMs)) {
+    const got = q.all(String(p.agent ?? ''), String(p.cvpId), String(p.key), String(p.port), now - sinceMs, lim + 1);
+    for (const r of got.length > lim ? got.slice(0, lim) : got) {
       addTo(acc, r);
       if (recent && Number(r.ts) >= rec) addTo(recent, r);
     }
+    if (got.length > lim) acc.truncated = true;
+    // span(선택 · v3.87): 읽은 표본의 가장 이른 · 늦은 시각 — 창 앞부분에 표본이 없으면(수집 시작 · 실패 · 보관) 호출자가 '기간 일부' 로 밝힌다
+    if (span && got.length) { const used = got.length > lim ? got.slice(0, lim) : got; acc.newestTs = Number(used[0].ts); acc.oldestTs = Number(used[used.length - 1].ts); }
     if (recent) acc.recent = recent;
     out.set(`${p.agent ?? ''}\u0000${p.cvpId}\u0000${p.key}\u0000${p.port}`, acc);
   }
@@ -1745,6 +1754,63 @@ export async function fdbByMacs(macs = [], { limit = 2000 } = {}) {
   }
   if (i < list.length) truncated = true;   // 상한에 닿아 묻지 못한 MAC 조각이 남았다
   return { rows, ...(truncated ? { truncated: true } : {}) };
+}
+/**
+ * v3.87(통신 경로 점검 법인 현황): 포트 몇 개에서 배운 MAC — 포트마다 한 문장(기본키 앞 (agent, cvp_id, device_key) 범위 + port 거르기).
+ *   채널에서 배운 MAC 은 채널 이름으로 저장되므로 호출자가 멤버 포트의 채널 이름도 같이 묻는다. 포트당 상한 perPort(넘으면 truncated).
+ *   **장비의 MAC 표 상태를 같이 본다**(l2_meta — v3.87 반증 R5-2 · R5-3: 빈 목록 하나로 세 가지가 섞였다):
+ *     state 'never' = 그 장비의 MAC 표를 읽은 적이 없다 · 'over' = 수집 때 MAC 이 상한을 넘어 그 포트의 행을 버렸다(스위치 사이 트렁크로 봄 — parse.js portsOverCap · overMacs 에 수)
+ *     · 'ok' = 읽은 표(빈 목록이면 정말 배운 MAC 없음). failing = 마지막 읽기가 실패해 직전 표다 · devTruncated = 장비 MAC 표가 수집 상한에서 잘렸다(일부 MAC 이 빠졌을 수 있다).
+ *   포트 이름은 대소문자만 무시하고 맞춘다(같은 장비가 쓴 표기).
+ * @param {Array<{agent:string,cvpId:string,key:string,port:string}>} list  상한 maxPorts(기본 · 최대 FDB_PORTS_MAX — 넘은 수는 skipped · 그 포트는 map 에 없다)
+ * @returns {Promise<{ map: Map<string, {state:'ok'|'never'|'over', macs:string[], truncated:boolean, overMacs?:number|null, failing?:true}>, skipped?:number, unavailable?:true }>}  키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
+ */
+export const FDB_PORTS_MAX = 800;
+export async function fdbByPorts(list = [], { perPort = 2000, stop = null, maxPorts = FDB_PORTS_MAX } = {}) {
+  const db = await open();
+  if (!db) return { map: new Map(), unavailable: true };
+  // 장비마다 표를 한 번 읽어 포트별로 나눈다(l2_fdb 에 port 색인이 없다 — 포트마다 같은 장비 표를 다시 훑지 않게 · 점검 P3). 장비 표는 수집 상한 L2_FDB_MAX 안.
+  const qd = db.conn.prepare('SELECT mac, port FROM l2_fdb WHERE agent=? AND cvp_id=? AND device_key=? LIMIT ?');
+  const qm = db.conn.prepare('SELECT fdb_at, fdb_fail_at, fdb_over_json, fdb_truncated FROM l2_meta WHERE agent=? AND cvp_id=? AND device_key=?');
+  const tables = new Map();
+  const tableOf = (a, c, k) => {
+    const dk = `${a}\u0000${c}\u0000${k}`;
+    if (tables.has(dk)) return tables.get(dk);
+    const byPort = new Map();
+    for (const r of qd.all(a, c, k, L2_FDB_MAX + 1)) { const pl = String(r.port).toLowerCase(); if (!byPort.has(pl)) byPort.set(pl, new Set()); byPort.get(pl).add(r.mac); }
+    tables.set(dk, byPort);
+    return byPort;
+  };
+  const metas = new Map();
+  const metaOf = (a, c, k) => {
+    const dk = `${a}\u0000${c}\u0000${k}`;
+    if (metas.has(dk)) return metas.get(dk);
+    const m = qm.get(a, c, k);
+    let over = new Map();
+    if (m?.fdb_over_json) { try { const arr = JSON.parse(m.fdb_over_json); if (Array.isArray(arr)) over = new Map(arr.filter((x) => x && typeof x.port === 'string').map((x) => [x.port.toLowerCase(), numOrNull(x.macs)])); } catch { over = new Map(); } }
+    const v = { read: !!m && m.fdb_at != null, failing: !!m && m.fdb_fail_at != null && (m.fdb_at == null || Number(m.fdb_fail_at) > Number(m.fdb_at)), over, devTruncated: !!m && Number(m.fdb_truncated) > 0 };
+    metas.set(dk, v);
+    return v;
+  };
+  const map = new Map();
+  const y = createYielder(15);
+  const all = Array.isArray(list) ? list : [];
+  const cap = Math.min(FDB_PORTS_MAX, Math.max(1, Math.floor(Number(maxPorts) || FDB_PORTS_MAX)));
+  // 상한을 넘은 포트는 읽지 않고 **map 에 넣지 않는다** — 호출자가 '못 읽음' 으로 가른다(빈 목록 = 배운 MAC 없음 과 섞지 않는다)
+  for (const p of all.slice(0, cap)) {
+    const a = String(p.agent ?? ''); const c = String(p.cvpId); const kk = String(p.key); const port = String(p.port);
+    const k = `${a}\u0000${c}\u0000${kk}\u0000${port}`;
+    if (map.has(k)) continue;
+    const m = metaOf(a, c, kk);
+    const fl = { ...(m.failing ? { failing: true } : {}), ...(m.devTruncated ? { devTruncated: true } : {}) };
+    if (!m.read) { map.set(k, { state: 'never', macs: [], truncated: false, ...fl }); continue; }
+    if (m.over.has(port.toLowerCase())) { map.set(k, { state: 'over', macs: [], truncated: false, overMacs: m.over.get(port.toLowerCase()) ?? null, ...fl }); continue; }
+    const got = [...(tableOf(a, c, kk).get(port.toLowerCase()) || [])];
+    map.set(k, { state: 'ok', macs: got.slice(0, perPort), truncated: got.length > perPort, ...fl });
+    await y();
+    stop?.();
+  }
+  return { map, ...(all.length > cap ? { skipped: all.length - cap } : {}) };
 }
 /** 장비들의 포트별 학습 MAC 수(장비마다 한 문장 · 집계 함수 하나). key: `${agent}\u0000${cvpId}\u0000${key}` → Map(port → n). */
 export async function fdbPortTotals(devices = [], { max = 64 } = {}) {

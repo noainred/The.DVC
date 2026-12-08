@@ -61,6 +61,7 @@ export const MENU_GROUPS = Object.freeze([
   ] },
   { id: 'network', label: '네트워크', children: [
     { id: 'cvp', label: '전체 네트워크 장비', tool: 'cvp' },
+    { id: 'netpath', label: '통신 경로 점검', tool: 'net-path' },
     { id: 'pg', label: '가상화 네트워크', tab: 'networks' },
     { id: 'comm', label: '통신 지도', tool: 'comm-map' },
     { id: 'netcheck', label: '글로벌 네트워크 점검', tool: 'net-check' },

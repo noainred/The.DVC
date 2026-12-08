@@ -161,7 +161,7 @@ function cellN(x, k) {
   return `${countText(x.n?.[k])}${t ? ` (+${countText(t)} 잘림)` : ''}`;
 }
 
-function EndCard({ label, e, mode }) {
+export function EndCard({ label, e, mode }) {
   if (!e) return null;
   return (
     <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -178,7 +178,7 @@ function EndCard({ label, e, mode }) {
 }
 
 /** 홉 사슬(줄 바꿈 — 좁은 화면에서도 가로로 넘치지 않는다). */
-function PathChain({ hops, a, b, complete = false }) {
+export function PathChain({ hops, a, b, complete = false }) {
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', gap: 6, minWidth: 0 }}>
       {a?.front?.length ? <Chip text={a.front.map((f) => f.name).join(' › ')} sub="A" /> : a?.label ? <Chip text={a.label} sub="A" /> : null}

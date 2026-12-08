@@ -309,6 +309,44 @@ export async function rangeTop({ res, dim, from, to, agents = null, exporter = '
   const t = topOfMap(m, n);
   return { top: t.top, rest: t.rest, keys: t.keys, rows };
 }
+/** LIKE 글자 이스케이프(\ % _ — ESCAPE '\'). */
+const likeEsc = (s) => String(s).replace(/[\\%_]/g, (c) => `\\${c}`);
+/** 주소 꼴(IPv4 · IPv6 — 흐름 레코드가 쓰는 소문자 표기). 이것만 대화 키 조회에 넣는다. */
+export const FLOW_IP_RE = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:.]{2,45})$/;
+/**
+ * 한 주소가 끝(보내는 쪽 · 받는 쪽)인 대화 행만(v3.87 통신 경로 점검 — 노드 줄 exporter='' · 구간별 상위 N 에 든 대화만 있다).
+ *   키 `'<src>><dst>|<proto>|<svc>'` 를 LIKE 두 갈래로 거른다(인덱스 (res,dim,exporter,ts) 범위 + 키 거르기). 시간 조각 + 양보는 rangeTop 과 같다.
+ * @returns {Promise<{ rows:Array<[agent:string, k:string, bytes:number, pkts:number]>, truncated?:boolean, unavailable?:boolean }>}
+ */
+export const CONV_FOR_MAX = 50_000;
+export async function rangeConvFor({ res, from, to, ip, agents = null, stop = null, max = CONV_FOR_MAX } = {}) {
+  const db = await open();
+  if (!db) return { rows: [], unavailable: true };
+  const a = String(ip ?? '').toLowerCase();
+  if (!FLOW_IP_RE.test(a)) return { rows: [] };
+  const q = db.conn.prepare("SELECT agent, k, bytes, pkts FROM flow_top WHERE res=? AND dim='conv' AND exporter='' AND ts>=? AND ts<? AND (k LIKE ? ESCAPE '\\' OR k LIKE ? ESCAPE '\\')");
+  const pSrc = `${likeEsc(a)}>%`; const pDst = `%>${likeEsc(a)}|%`;
+  const step = Math.max(res * 1000, sliceSpan(res));
+  const out = []; let truncated = false;
+  const y = createYielder(15);
+  for (let t = from; t < to; t += step) {
+    for (const r of q.all(res, t, Math.min(to, t + step), pSrc, pDst)) {
+      if (agents && !agents.has(r.agent)) continue;
+      // 끝이 글자 그대로 이 주소인지 한 번 더 — SQLite LIKE 는 ASCII 대소문자를 가리지 않아 'FD00::1>…' 같은 대문자 IPv6 키도 걸린다
+      //   (이 서버 주소는 소문자로 비교한다 — partnersOf 와 같은 기준). 경계('>' · '|')는 패턴이 이미 고정한다(10.0.0.1 이 10.0.0.10 에 걸리지 않는다).
+      //   v3.87 정정: 처음 주석은 이 줄이 경계를 막는다고 적었다(변이 검증에서 패턴만으로 막힘을 확인 — 이 줄의 실제 역할은 대소문자).
+      const k = String(r.k); const gt = k.indexOf('>'); const bar = k.indexOf('|', gt + 1);
+      if (gt < 0 || bar < 0) continue;
+      if (k.slice(0, gt) !== a && k.slice(gt + 1, bar) !== a) continue;
+      if (out.length >= max) { truncated = true; break; }
+      out.push([r.agent, k, Number(r.bytes), Number(r.pkts)]);
+    }
+    if (truncated) break;
+    await y();
+    stop?.();
+  }
+  return { rows: out, ...(truncated ? { truncated: true } : {}) };
+}
 /** 조각 하나가 대략 SLICE_ROWS 행이 되게 하는 시간 폭(ms) — 구간 하나에 상위 N 200행 · 노드 28 가정. */
 function sliceSpan(res) { return Math.max(1, Math.floor(SLICE_ROWS / (200 * 28))) * res * 1000; }
 

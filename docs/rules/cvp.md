@@ -24,6 +24,7 @@
 - (v3.52 · 표지 v3.47) 결정 6건 구현(MAC 포트 ID 가림 · GBIC 일 기록 120일 · 포트 처음 본 날 · 양쪽 설명 링크 · 장비 Rx 임계 먼저 · 읽기 순서) + 버그 점검 5회차
 - (v3.53) MLAG 상태로 피어 · 층 확정(D-8) · 호스트 업링크 이름 겹침 시 LLDP 근거 제외
 - (v3.62 · 실제 릴리스 v3.63.0) ⑪ 트래픽 흐름(sFlow · IPFIX 수신 · 작업 스레드 · 노드별 송신원 · 넓히는 저장 OTP) · ⑭ 경로 추적(L3 새 수집 · 종류별 전송 · 법인 · VRF 주인 고르기)
+- (v3.87) 통신 경로 점검(net-path) — 흐름 · 경로 추적 · 포트 표본을 잇는다 · 원천 기능 권한 그대로 · 포트 기간 합은 조용히 자르지 않는다
 
 ## 본문
 
@@ -454,4 +455,20 @@
     U1' IPFIX 옵션 비율을 관찰 도메인마다 하나로 둔다(Arista 가 트래커마다 도메인을 가르는지 미확인 — 섞이면 전수 샘플러 레코드가 부풀려진다) ·
     P6 경로 표가 오래됐거나 마지막 읽기가 실패해도 status 는 그대로 두고 notes · 자료 시각 표에만 밝힌다.
   - ⚠ 실장비로 확인하지 못했다: CVP 경로 표 · ARP · 인터페이스 IP 경로(후보) · IPFIX 설정 문구(EOS 판본마다 다름 — 문구 머리에 밝힘).
+- ⚠⚠ **(v3.87) 통신 경로 점검(`net-path`) — 사용자 "VM, 베어메탈 서버가 어디와 통신하고 패킷드랍이나 로스가 어느 구간에서 발생하는지"(시안 `docs/design/net-path` → "구현해줘" · 범위 '1차 + 법인 현황')**
+  (`server/src/netpath/core.js` 순수 판정 · `routes/api/netPath.js` · `web/src/views/tools/NetPathTool.jsx` · `netPathText.js` · 시험 `server/test/netPath387.test.js` · `web/.../netPathText.test.js`)
+  - **새 수집 없음**: 통신 상대 = ⑪ 흐름 대화(`fstore.rangeConvFor` — 끝이 정확히 그 주소 · 와일드카드 주입 거부) · 경로 = ⑭ 계산 **하나**(`cvpPath.js pathCompute` 로 꺼냈다 — 화면 둘이 다른 경로를 그리지 않게) ·
+    홉 포트 = `port_sample` 기간 합 · 법인 현황 = `port_daily` 드롭 포트 → `l2_fdb` MAC → vCenter VM · 호스트 NIC. 앞 구간은 게스트 NIC 스캔 기록 · `HostNicCounters`(버튼) · 베어메탈 NIC 표.
+  - **원천 기능 권한을 그대로**(가림 · 권한은 그 값이 실리는 응답 경로 전부에): 흐름 · 경로 · 포트 · 법인 현황 = `issueFor(user,'cvp')` · 베어메탈 = `'bm-usage'` · 게스트 NIC 이슈 = 관리자(원천이 adminOnly).
+    **heavyKey 에 판정 비트**(`accessBits` — `c?b?g?`) — 빠지면 같은 조회 합류로 권한이 다른 사용자가 한 결과를 나눠 받는다(v2.932 A1-01 과 같은 함정). 상대 · 베어메탈 고르기는 불투명 토큰만(원문 주소 거부).
+  - **포트 기간 합은 조용히 자르지 않는다**: `portWindowSums` 는 가장 최근 표본부터(`ORDER BY ts DESC`) 상한 + 1 행을 읽어 닿으면 `truncated` · 경로는 상한 = 창 ÷ `LIMITS.intervalMs.min` + 60(7일 · 1분 주기도 안 잘린다 — `PORT_WINDOW_LIMIT_MAX` 안) ·
+    원시 표본 보관일(`rawRetentionDays`)보다 긴 창은 `retentionClipped` · `span:true` 면 실제로 더한 표본의 `oldestTs` 를 주고 창 시작보다 창의 10% 넘게 늦으면 `lateStart`(화면 '0(기간 일부)' · 경로 판정 '읽은 범위에서 모두 0' 호박색).
+    `fdbByPorts` 의 포트 상한(`FDB_PORTS_MAX`) 밖은 map 에 넣지 않는다 → 그 포트는 `macState:'skipped'`(빈 목록 = '배운 MAC 없음' 과 섞지 않는다 · 같은 작업 점검 반영으로 `macsUnread` 를 대체).
+  - **점검 · 반증 반영(같은 작업 — 상세 `docs/design/net-path/README.md` 12.1)**: 판정 코어 하나(`netpath/core.js`) — 한쪽 값만 한 번도 없는 포트는 `novalue` + `half`(0 이 아니다) ·
+    MAC 표 상태 `macState`(skipped · never · over · ok — 장비마다 `l2_meta` 로) · 같은 법인 vCenter 서버만 붙이고 걸러진 MAC 은 `otherMacs` · 채널이면 멤버 · 멤버면 채널과 형제를 같이 읽는다 ·
+    경로 끝 후보는 법인으로 좁힌다(`pathCompute` `endCorps` — ⑭ 는 인자 없음 · 응답 무변경) · 게스트 NIC 은 '직전 값과 비교했나'(`compared` · 저장소 `pts`) ·
+    **비관리자 판본은 `maskNetPathBody`** — 공통 MAC 가림(`maskDeviceKeysAsync`)을 쓰되 `ref` · 토큰 모양 글자를 먼저 빼 두었다 돌려놓는다(그냥 쓰면 `masked-` 토큰의 16진 12자를 MAC 으로 보고 지운다 — 고르기가 깨진다).
+    베어메탈 고르기는 토큰만(원문 `ref` 는 있는지 없는지 오라클 — 반증 재현) · 이름이 그 서버 주소면 가린다.
+  - **SQLite LIKE 는 ASCII 대소문자를 무시한다**: 흐름 대화 키 LIKE 뒤의 끝 정확 대조 줄이 그 보정이다(대문자 IPv6). 처음 주석이 '경계를 막는다' 고 적었던 것을 정정 · 시험이 대문자 IPv6 로 고정.
+  - 변이 검증: 첫 판 34건(동등 1) · '기간 일부' 11건(동등 2 — oldestTs 가 없거나 빈 글자면 0 이 되어 창 시작보다 이르므로 결과가 같다).
 

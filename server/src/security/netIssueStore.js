@@ -40,7 +40,8 @@ export function recordNetScan({ vcenterId = '', vm = '', os = '' } = {}, ifaces 
   for (const f of ifaces) {
     const key = `${vcenterId}|${vm}|${f.iface}`;
     const prev = last[key];
-    const cur = { rxDrop: f.rxDrop || 0, txDrop: f.txDrop || 0, rxErr: f.rxErr || 0, txErr: f.txErr || 0, rxPkts: f.rxPkts || 0, txPkts: f.txPkts || 0, ts: now };
+    // pts(v3.87) = 직전 스캔 시각 — 이슈는 직전 값과의 차이로만 생기므로 직전이 없던 스캔(첫 스캔)은 이슈를 낼 수 없다. 통신 경로 점검이 '비교했나' 를 가른다.
+    const cur = { rxDrop: f.rxDrop || 0, txDrop: f.txDrop || 0, rxErr: f.rxErr || 0, txErr: f.txErr || 0, rxPkts: f.rxPkts || 0, txPkts: f.txPkts || 0, ts: now, pts: prev ? (Number(prev.ts) || null) : null };
     if (prev) {
       const d = (a, b) => Math.max(0, (a || 0) - (b || 0)); // 카운터 리셋(재부팅) 시 음수 방지
       const newDrop = d(cur.rxDrop, prev.rxDrop) + d(cur.txDrop, prev.txDrop);
@@ -59,6 +60,30 @@ export function recordNetScan({ vcenterId = '', vm = '', os = '' } = {}, ifaces 
 }
 
 export function getNetIssues(sinceTs = 0) { load(); return issues.filter((r) => r.ts >= sinceTs); }
+
+/**
+ * v3.87(통신 경로 점검): 이 VM 의 게스트 NIC 를 스캔한 적이 있나 — 직전 카운터 표의 키(`vcenterId|vm|iface`)에서 인터페이스 수 · 마지막 시각 · 비교 여부.
+ *   이슈가 없다는 것과 스캔을 안 했다는 것을 가르려고 쓴다(이슈 기록만으로는 둘이 같아 보인다). 못 찾으면 null.
+ *   키 끝(iface)에 '|' 가 있으면 다른 VM 이름의 일부로 본다(VM 'db09|old' 의 키가 'db09' 접두에 걸렸다 — v3.87 반증 R2-3b. 이 키 모양으로는 둘을 완전히 가를 수 없어 '안 걸림' 쪽으로).
+ *   compared: 직전 값과 비교한 스캔이 있었나(true · false = 첫 스캔만 · null = 이 판 전에 쓴 기록이라 모름) · prevTs = 비교 구간 시작(가장 늦은 pts).
+ * @returns {{ ifaces:number, lastTs:number|null, compared:boolean|null, prevTs:number|null }|null}
+ */
+export function netScanSeen(vcenterId = '', vm = '') {
+  load();
+  const pre = `${vcenterId}|${vm}|`;
+  let ifaces = 0; let lastTs = 0; let prevTs = 0; let any = false; let legacy = false;
+  for (const [k, v] of Object.entries(last || {})) {
+    if (!k.startsWith(pre) || k.slice(pre.length).includes('|')) continue;
+    ifaces++;
+    const ts = Number(v?.ts);
+    if (Number.isFinite(ts) && ts > lastTs) lastTs = ts;
+    if (!v || !Object.hasOwn(v, 'pts')) { legacy = true; continue; }
+    const p = Number(v.pts);
+    if (v.pts != null && Number.isFinite(p) && p > 0) { any = true; if (p > prevTs) prevTs = p; }
+  }
+  if (!ifaces) return null;
+  return { ifaces, lastTs: lastTs || null, compared: any ? true : legacy ? null : false, prevTs: prevTs || null };
+}
 
 /*
  * v2.708 데모(mock) — 게스트 스캔 없이 화면을 채우는 합성 이슈. **저장소(issues·파일)에는 넣지 않는다** —
