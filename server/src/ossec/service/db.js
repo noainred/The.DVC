@@ -6,7 +6,7 @@
  *  · latest  : 대상 수만큼(VM 5,850 + 베어메탈 212 ≈ 6,062행 · 행마다 항목 18개 JSON 약 3KB → 약 18MB).
  *  · history : 대상 × 회차. 주 1회 × 6,062 × 400일 ≈ 35만행(행 약 200B → 약 70MB). 400일 넘은 행은 정리한다(조각 · 스로틀).
  *  · latest 의 범위 밖 행(gone_at)은 조회가 SQL 로 걸러 읽지 않고, 범위 밖이 된 지 400일이 지나면 정리한다(교체되는 VM 이 쌓이지 않게).
- *  · runs    : 회차마다 1행(cut — 끊긴 회차 표지). kv : 설정 문서 1행.
+ *  · runs    : 회차마다 1행(cut — 끊긴 회차 표지 · resume_of — 같은 슬롯 한 번 더가 잇는 끊긴 회차). kv : 설정 문서 1행.
  * 적재는 대상 하나에 트랜잭션 하나(latest + history 두 행) — 대량 적재가 없다(대상마다 따로 온다).
  */
 import fs from 'node:fs';
@@ -54,6 +54,9 @@ export async function openOssecDb(file) {
   // 끊긴 회차 표지(반증 10회차 S10-2 · 계약 C2) — 보안 서비스가 '포탈 재시작 · 업그레이드로 멈춤' 으로 끝 기록을 적었거나 실행기가 멈춘 회차(halted)라고 알린 회차.
   // 주기 확인(config.js scheduleDue)이 그 슬롯을 한 번 더 돌지 정하는 데 쓴다 — 노트 글을 대조하지 않는다.
   ensureColumn(db, 'runs', 'cut', 'INTEGER NOT NULL DEFAULT 0');
+  // 같은 슬롯 한 번 더(반증 11회차 S11-1 · 사용자 결정 2026-12-12 '(a) 끊긴 회차는 지난 판정 기준에서 뺌') — 이 주기 회차가 이어 도는 끊긴 주기 회차의 id(없으면 NULL).
+  // 적재가 그 회차의 결과를 '지난 판정' 으로 쓰지 않고 그 앞의 온전한 판정과 견준다(handlers.js prevBasisOf).
+  ensureColumn(db, 'runs', 'resume_of', 'TEXT');
   // 범위 밖 행을 조회에서 SQL 로 거르고(항목 JSON 을 읽지 않게) 오래된 것을 정리한다(dbg1 f1-3) — 칸을 더한 뒤에 만든다(옛 DB 에도).
   db.exec('CREATE INDEX IF NOT EXISTS idx_latest_gone ON latest (gone_at, vcenter_id, target_id)');
   // 0600(v2.503 S-5 — 보안 기록). 본 파일은 chmodDbFiles 도 0600 으로 하지만(겹침 — 반증 10회차 S10-11 · 변이 M48 동치) 이 줄은 둔다:

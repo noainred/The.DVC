@@ -12,7 +12,7 @@
 import { parseOutput, classifyNoOutput, runAsAdmin, cleanValue, cleanTextMax } from '../parse.js';
 import { judgeTarget, summarize, applyExceptions, rejudgeLifecycle, lifeRejudgable, LIFE_CHECKS, SCORE_MIN_RATIO } from '../judge.js';
 import { CHECKS, checkById, AREAS } from '../catalog.js';
-import { normalizeConfig, applyConfigOp, configScopeOf, TARGET_ID_RE, VC_ID_RE, MAX_DAYS, LIMITS, EXCEPTION_EXPIRED_KEEP_DAYS } from '../config.js';
+import { normalizeConfig, applyConfigOp, configScopeOf, TARGET_ID_RE, VC_ID_RE, MAX_DAYS, LIMITS, EXCEPTION_EXPIRED_KEEP_DAYS, CATCHUP_MS } from '../config.js';
 import { NONCE_RE } from '../script.js';
 import { normLifecycleTable, lifecycleSourceOf, lifeBasisText } from '../lifecycle.js';
 import { pruneHistory, pruneGone, HISTORY_KEEP_DAYS } from './db.js';
@@ -45,6 +45,9 @@ export const FAILURE_TEXT = Object.freeze({
   'vc-nobasis': '이 vCenter 에서 먼저 시도한 VM 들이 게스트 계정을 거부하고 통한 VM 이 없어 이 vCenter 의 점검을 멈춤 — 다른 VM 은 계정이 맞을 수 있습니다 · 멈춘 지 30분 뒤 첫 주기 점검이 한 번 다시 확인합니다(그때도 거부되면 지금 점검으로 직접 확인 · 멈춘 지 30분 뒤면 지금 점검 한 번으로도 확인할 수 있습니다)',
   // 6회차 R5-L3: 판정 못 함(계정 거부가 이어졌는데 통했던 VM 으로 확인하지 못함 — 일시 오류일 수도) — '계정을 고친 뒤' 가 아니다
   'acct-unconfirmed': '같은 게스트 계정의 거부가 이어졌는데 통했던 VM 으로 확인하지 못해(일시 오류일 수 있음) 이 vCenter 의 주기 점검을 멈춤 — 멈춘 지 30분 뒤 첫 주기 점검이 한 번 다시 확인합니다(그때도 거부되면 지금 점검으로 직접 확인 · 멈춘 지 30분 뒤면 지금 점검 한 번으로도 확인할 수 있습니다)',
+  // 11회차 계약 C6(R-L6): 위 두 기록에 '다시 시도해도 거부'(acctGate RETRY_SPENT_MARK)가 붙으면 R 그룹 실행기가 이 코드를 고른다 — 한 번 다시는 이미 썼다(사실대로 · 같은 갈래: '실행 실패' 가 아님)
+  'vc-nobasis-spent': '이 vCenter 에서 먼저 시도한 VM 들이 게스트 계정을 거부하고 통한 VM 이 없어 점검을 멈췄고, 멈춘 지 30분 뒤 첫 주기 점검의 한 번 다시 확인도 거부됨 — 주기 점검은 더 시도하지 않습니다(계정을 고친 뒤 멈춘 지 30분이 지나면 지금 점검으로 확인)',
+  'acct-unconfirmed-spent': '같은 게스트 계정의 거부가 이어졌는데 통했던 VM 으로 확인하지 못해 주기 점검을 멈췄고, 멈춘 지 30분 뒤 첫 주기 점검의 한 번 다시 확인도 거부됨 — 주기 점검은 더 시도하지 않습니다(계정을 고친 뒤 멈춘 지 30분이 지나면 지금 점검으로 확인)',
   // 10회차 R 그룹 L2 · C4 — 실행기의 새 실패 코드(글은 R 보고의 기본 글 · 화면 규칙: 백틱 없음 · 값 인용은 ‘ ’)
   'guest-perm': '게스트 작업 권한 없음(vCenter 역할의 게스트 작업 권한 · 게스트 안 권한 확인)',
   'guest-xfer': '포탈 ↔ ESXi 파일 전송 실패(443 · 인증서 · 프록시 확인)',
@@ -68,6 +71,8 @@ const PARSE_TEXT = Object.freeze({
   'os-mismatch': 'OS 가 인벤토리와 다름',
 });
 const bad = (msg, status = 400, code = 'invalid') => Object.assign(new Error(msg), { status, code });
+/** 코드 → 글 — 표의 **자기 칸만**(반증 11회차 S11-5: FAILURE_TEXT['constructor'] 가 Object 함수라 저장이 던졌다 · 모르는 코드는 fallback). */
+const textOf = (table, key, fallback) => (Object.hasOwn(table, String(key)) ? table[String(key)] : fallback);
 const intOrNull = (v) => (Number.isSafeInteger(v) ? v : null);
 // 판정 직후 항목(result)과 저장된 항목(r — 짧은 키)은 모양이 다르다 — 둘을 섞어 쓰면 '지난번 실패' 가 늘 비어 '새로 실패' 가 거짓이 된다(시험 ④ 가 잡음).
 const failsOf = (items) => items.filter((i) => i.result === 'fail').map((i) => i.id).join(',');
@@ -116,6 +121,14 @@ export const PRESENT_HOLD_MS = 10 * 60_000;
 export const LIFE_REJUDGE_MS = 24 * 3_600_000;
 export const LIFE_REJUDGE_CHECK_MS = 10 * 60_000;
 export const PRESENT_KEYS_MAX = LIMITS.vcenters;
+/**
+ * 같은 슬롯 한 번 더(반증 11회차 S11-1 · 사용자 결정 2026-12-12 '(a) 끊긴 회차는 지난 판정 기준에서 뺌'): 주기 회차가 시작할 때 바로 앞 주기 회차가
+ * **끊겼고(cut)** 그 시작이 이 시각 안이면 그 회차를 잇는 회차(runs.resume_of)로 적는다. 실행기의 규칙(config.js scheduleDue — 슬롯의 주기 회차가 끊긴 하나뿐이고
+ * 슬롯에서 따라잡기 창 CATCHUP_MS 안일 때만 한 번 더)과 같은 창이다: 끊긴 회차는 슬롯 뒤에 시작했고 한 번 더는 슬롯 + 창 안에 시작하므로 둘의 시작 차는 창 이하 ·
+ * 주기는 주 단위라 다른 슬롯의 회차가 창 안에 들어오지 않는다(요일 · 시각을 바꾼 직후만 예외 — 그때도 견주는 기준이 끊긴 회차 앞의 온전한 판정일 뿐이다).
+ * 보안 서비스는 포탈 시각(슬롯의 시간대)을 모른다 — 슬롯을 다시 셈하지 않고 회차 기록으로 가린다(실행기 계약을 바꾸지 않음).
+ */
+export const RESUME_WINDOW_MS = CATCHUP_MS;
 export const PRESENT_IDS_MAX = 200_000;
 
 function validTarget(t) {
@@ -149,7 +162,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     rejudgeUp: db.prepare(`UPDATE latest SET items = ?, score = ?, score_state = ?, pass = ?, fail = ?, na = ?, unread = ?, exception = ?, high_fail = ?
         WHERE target_id = ? AND at = ? AND state = 'ok'`),
     putLife: db.prepare("INSERT INTO kv (k, v, at) VALUES ('lifecycle', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
-    prev: db.prepare('SELECT score, at, items, state, admin, prev_score, prev_at, prev_fails, prev_items FROM latest WHERE target_id = ?'),
+    prev: db.prepare('SELECT run_id, score, at, items, state, admin, prev_score, prev_at, prev_fails, prev_items FROM latest WHERE target_id = ?'),
     upLatest: db.prepare(`INSERT INTO latest (target_id, vcenter_id, name, os, kind, guest_os, id_stable, run_id, at, ms, state, reason, admin, score, score_state,
         pass, fail, na, unread, exception, high_fail, items, prev_score, prev_at, prev_fails, ignored, prev_items, gone_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
@@ -163,7 +176,11 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     vcIds: db.prepare('SELECT DISTINCT vcenter_id FROM latest'),
     setGone: db.prepare('UPDATE latest SET gone_at = ? WHERE target_id = ? AND gone_at IS NULL'),
     clearGone: db.prepare('UPDATE latest SET gone_at = NULL WHERE target_id = ? AND gone_at IS NOT NULL'),
-    runBegin: db.prepare('INSERT INTO runs (id, started, trigger, actor, planned, skipped) VALUES (?, ?, ?, ?, ?, ?)'),
+    runBegin: db.prepare('INSERT INTO runs (id, started, trigger, actor, planned, skipped, resume_of) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    // 바로 앞 주기 회차(이 회차 밖 · 새것 하나) — 같은 슬롯 한 번 더인지 가린다(S11-1) · 회차의 resume_of · cut(기본 키)
+    prevSched: db.prepare("SELECT id, started, cut FROM runs WHERE trigger = 'schedule' AND id <> ? ORDER BY started DESC LIMIT 1"),
+    resumeOfRun: db.prepare('SELECT resume_of FROM runs WHERE id = ?'),
+    cutOfRun: db.prepare('SELECT cut FROM runs WHERE id = ?'),
     // 회차는 한 번에 하나(포탈 실행기의 가드) — 새 회차가 시작될 때 · 실행기가 '지금 도는 회차' 를 알릴 때(last-schedule runningId) 끝 기록이 없는
     // 다른 회차는 중간에 멈춘 것이다(포탈 재시작 · 업그레이드). 끝 기록을 적는다(closeOpenRuns — 반증 10회차 S10-2: 예전에는 노트만 다음 회차 시작 때 적혔다).
     runOpen: db.prepare('SELECT id, started FROM runs WHERE finished IS NULL AND id <> ?'),
@@ -189,7 +206,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     getKv: db.prepare('SELECT v FROM kv WHERE k = ?'),
     putKv: db.prepare('INSERT INTO kv (k, v, at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at'),
     latestOne: db.prepare('SELECT * FROM latest WHERE target_id = ?'),
-    histOf: db.prepare('SELECT at, state, score, pass, fail, high_fail, score_state FROM history WHERE target_id = ? ORDER BY at DESC LIMIT 12'),
+    histOf: db.prepare('SELECT at, run_id, state, score, pass, fail, high_fail, score_state FROM history WHERE target_id = ? ORDER BY at DESC LIMIT 12'),
     // 집계 함수는 한 문장에 하나(루트 CLAUDE.md 성능 규칙 — MIN · MAX 단독은 색인 한 번).
     lastAt: db.prepare('SELECT MAX(at) AS last FROM latest'),
   };
@@ -253,6 +270,9 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
    * 저장된 수명 항목(L-PT-02 · W-PT-02)에 읽은 칸(f)이 있으면 지금 표 · **지금 시각**으로 다시 판정하고 요약 칸을 고친다(judge.js rejudgeLifecycle — 판정 코어 하나).
    * 언제: ① 수명 표가 바뀔 때 ② 서비스가 뜰 때 ③ 마지막 다시 판정 뒤 하루(maybeDailyRejudge — main.js 가 10분마다 묻는다). 대상에 접속하지 않는다(저장된 칸으로).
    * 기준 시각은 한 차례에 하나(passNow — 그 차례를 시작한 시각) — 예전에는 행의 수집 시각이었다(반증 10회차 남긴 것 2: 주기 점검이 꺼져 있으면 '지난 종료일 + 통과' 가 무기한 남았다).
+   * 단 **행의 수집 시각보다 이른 기준으로는 판정하지 않는다**(max(passNow, 수집 시각) — 반증 11회차 S11-2: 차례가 도는 사이(첫 조각은 다음 틱 · 3만 행이면 약 2초)
+   * 들어온 더 새 수집 결과를 차례 시작 시각으로 다시 판정해 방금 '지남(실패)' 으로 들어온 결과를 '통과' 로 되돌렸다 · 시계가 뒤로 간 채 뜬 기동 차례도 같았다).
+   * 그 행은 적재 때 자기 수집 시각 · 지금 표로 판정됐으므로 다시 판정해도 같아 쓰지 않는다 — 화면의 판정 기준 시각(lifeBasisOf = max(수집 시각, 차례 시각))과도 같다.
    * 끝난 차례의 기준 시각은 kv(LIFE_KV)에 남긴다 — 조회가 항목마다 '판정 기준 시각'(lifeBasisAt = max(수집 시각, 그 시각))을 싣는다(화면이 '점검 시각 기준' 을 밝힌다).
    * 90일 패치 항목(L-PT-01 · W-PT-01)은 대상 시계가 필요해 다시 판정하지 않는다. 기록(history) · 지난 판정(prev_*)은 고치지 않는다 · 읽은 칸이 없는 옛 저장분은 다음 점검 때.
    * 시간 조각(REJUDGE_SLICE_MS — 커밋 포함 · 행 상한)마다 트랜잭션 하나 + setImmediate 양보 — 6천 대여도 health 가 막히지 않게. 조각 안에서 행을 새로 읽고 바로 쓰므로(동기)
@@ -285,7 +305,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
           while (i < ids.length && n < REJUDGE_MAX_ROWS && performance.now() - t0 < budget) {
             const r = st.latestOne.get(ids[i]); i += 1; n += 1;
             if (!r || r.state !== 'ok') continue;
-            const res = rejudgeLifecycle(toRaw(r.items), { now: passNow, lifecycle: life });
+            const res = rejudgeLifecycle(toRaw(r.items), { now: Number.isSafeInteger(r.at) && r.at > passNow ? r.at : passNow, lifecycle: life });
             if (!res.changed) continue;
             const sum = summarize(res.items, { admin: r.admin == null ? null : !!r.admin });
             wrote += Number(st.rejudgeUp.run(JSON.stringify(res.items.map(storeItem)), sum.score ?? null, sum.scoreState, sum.pass, sum.fail, sum.na, sum.unread, sum.exception, sum.highFail, r.target_id, r.at).changes || 0);
@@ -343,7 +363,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const out = { ...r, excluded: c.excl.has(r.target_id), gone: !!why, gone_reason: why || null };
     // 'none'(판정 0건)으로 저장된 옛 행도 지금 규칙으로 다시 센다(dbg1 f1-8 — 해당 항목이 있는데 판정 0건이면 '판정 부족')
     if (r.state === 'ok' && (exm || r.exception > 0 || r.score_state === 'none')) {
-      const s = summarize(applyExceptions(toRaw(r.items), exm, c.now), { admin: r.admin == null ? null : !!r.admin });
+      const s = summarize(itemsOf(r, c), { admin: r.admin == null ? null : !!r.admin });
       Object.assign(out, { score: s.score, score_state: s.scoreState, pass: s.pass, fail: s.fail, na: s.na, unread: s.unread, exception: s.exception, high_fail: s.highFail });
     }
     // 지난 점수는 **저장된 지난 점수가 있을 때만** 예외를 얹어 다시 센다 · 없으면 null 그대로(dbg1 a2 · 반증 R2).
@@ -352,14 +372,19 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     // 없던 회차는 예외를 얹어도 점수가 없다. 그래서 그 회차의 관리자 여부를 따로 적어 둘 필요가 없다(칸을 두면 옛 판으로 내려 깔았다
     // 다시 올릴 때 낡은 값이 남아 같은 증상이 났다). 저장된 지난 점수가 있으면 그 회차는 관리자 아님이 아니었다(admin 모름으로 셈).
     if (exm && r.prev_items && r.prev_items !== '[]' && Number.isSafeInteger(r.prev_score)) {
-      const ps = summarize(applyExceptions(toRaw(r.prev_items), exm, c.now), { admin: null });
+      const ps = summarize(prevItemsOf(r, c), { admin: null });
       out.prev_score = ps.scoreState === 'ok' ? ps.score : null;
     }
     return out;
   }
+  /*
+   * 지금 판정 · 지난 판정의 항목에 지금 예외를 얹는 곳은 이 둘뿐(판정 코어 하나 — 반증 11회차 S11-1 결정 때 모음: 현황 · 항목별 · 항목 상세 · 대상 상세 ·
+   * 못 읽은 대상의 지난 판정이 같은 함수). 지난 판정 자체(prev_*)는 적재 때 prevBasisOf 하나가 정한다.
+   */
   const itemsOf = (r, c) => applyExceptions(toRaw(r.items), c.ex.get(r.target_id), c.now);
+  const prevItemsOf = (r, c) => applyExceptions(toRaw(r.prev_items), c.ex.get(r.target_id), c.now);
   /** 지난 판정의 항목별 결과(예외를 같은 기준으로 얹어) — '새로 실패' 는 지난번 **통과** 였던 항목만(5축 1-9). */
-  const prevResOf = (r, c) => new Map(applyExceptions(toRaw(r.prev_items), c.ex.get(r.target_id), c.now).map((i) => [i.id, i.result]));
+  const prevResOf = (r, c) => new Map(prevItemsOf(r, c).map((i) => [i.id, i.result]));
   const counted = (r) => !r.excluded && !r.gone;
 
   /*
@@ -390,7 +415,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   }
   function runView(r) {
     let skipped = {}; try { skipped = JSON.parse(r.skipped); } catch { skipped = {}; }
-    return { id: r.id, started: r.started, finished: r.finished ?? null, trigger: r.trigger, actor: r.actor, planned: r.planned, done: r.done, skipped, note: r.note, cut: !!r.cut };
+    return { id: r.id, started: r.started, finished: r.finished ?? null, trigger: r.trigger, actor: r.actor, planned: r.planned, done: r.done, skipped, note: r.note, cut: !!r.cut, resumeOf: r.resume_of ?? null };
   }
   /** 트랜잭션 하나로(대량 · 여러 행 쓰기 — 루트 CLAUDE.md). */
   const tx = (fn) => {
@@ -413,6 +438,37 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     return n;
   }
 
+  /*
+   * 회차 → 잇는 끊긴 회차(resume_of) — 적재마다 기본 키를 읽지 않게 기억한다(회차 시작 때 넣고 · 다시 뜬 서비스는 처음 적재 때 한 번 읽음 · 작게).
+   */
+  const resumeMemo = new Map();
+  const resumeOfRun = (runId) => {
+    if (resumeMemo.has(runId)) return resumeMemo.get(runId);
+    let v = null;
+    try { v = st.resumeOfRun.get(runId)?.resume_of ?? null; } catch { v = null; }
+    if (resumeMemo.size > 64) resumeMemo.clear();
+    resumeMemo.set(runId, typeof v === 'string' && v ? v : null);
+    return resumeMemo.get(runId);
+  };
+  /**
+   * '지난 판정'(지난 점검 대비 · 새로 실패 · 못 읽은 대상의 알려진 실패가 견주는 기준) — **판정 코어 하나**(적재만 정하고 저장 · 조회는 저장된 prev_* 를 읽는다:
+   * 전체 현황 delta · 항목별 · 항목 상세 · 대상 상세가 같은 기준).
+   *  · 직전 결과가 판정됐으면(ok) 그것 — 못 읽은 회차가 끼면 그 회차가 들고 있던 지난 판정을 잇는다(비교 기준이 사라지지 않게).
+   *  · 직전 결과가 **이 회차가 잇는 끊긴 회차(skipRunId — 같은 슬롯 한 번 더)의 것**이면 그 결과도 건너뛰고 그 결과가 들고 있던 지난 판정을 잇는다
+   *    (반증 11회차 S11-1 · 사용자 결정: 끊긴 회차가 이미 점검한 대상의 '새로 실패 · 지난 대비' 가 20분 전 자기 결과와 견주어 0 이 되던 것).
+   *    끊긴 회차의 결과 자체(최신 판정 · 이력)는 그대로 둔다 — 한 번 더가 닿지 못한 대상은 그 결과가 최신이고, 다음 주 회차는 그것과 견준다.
+   * 수동 회차 · 다음 주 회차는 건너뛰지 않는다(사람이 다시 돌린 것 · 끊긴 회차의 대상 결과도 그 대상의 온전한 판정이다).
+   * @returns {{ score: number|null, at: number|null, fails: string, items: string }}
+   */
+  function prevBasisOf(prev, skipRunId = null) {
+    if (!prev) return { score: null, at: null, fails: '', items: '[]' };
+    if (prev.state === 'ok' && !(skipRunId != null && prev.run_id === skipRunId)) {
+      // 저장 모양은 이번 결과와 같은 함수(storeItem) — 수명 항목의 읽은 칸(f) · 표 근거(ls · lh)도 함께 옮긴다(병합 v3.79 — 지난 판정은 다시 판정하지 않는다)
+      return { score: prev.score ?? null, at: prev.at ?? null, fails: storedFailsOf(parseItems(prev.items)), items: JSON.stringify(toRaw(prev.items).map(storeItem)) };
+    }
+    return { score: prev.prev_score ?? null, at: prev.prev_at ?? null, fails: prev.prev_fails || '', items: prev.prev_items || '[]' };
+  }
+
   function run(a) {
     const id = String(a.id ?? '');
     if (!RUN_ID_RE.test(id)) throw bad('회차 id 형식이 아닙니다');
@@ -420,10 +476,18 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       if (!TRIGGERS.includes(a.trigger)) throw bad('회차 종류가 틀렸습니다');
       const planned = Number.isSafeInteger(a.planned) && a.planned >= 0 ? a.planned : 0;
       const skipped = a.skipped && typeof a.skipped === 'object' ? Object.fromEntries(Object.entries(a.skipped).filter(([k, v]) => /^[a-zA-Z]{1,24}$/.test(k) && Number.isSafeInteger(v)).slice(0, 20)) : {};
+      let resumeOf = null;
       tx(() => {
         closeOpenRunsIn(id);
-        st.runBegin.run(id, now(), a.trigger, cleanValue(a.actor).slice(0, 80), planned, JSON.stringify(skipped));
+        const t = now();
+        // 같은 슬롯 한 번 더(S11-1) — 주기 회차만 · 바로 앞 주기 회차가 끊겼고(위에서 닫힌 것 포함) 그 시작이 RESUME_WINDOW_MS 안
+        if (a.trigger === 'schedule') {
+          const p = st.prevSched.get(id);
+          if (p && Number(p.cut) === 1 && Number.isSafeInteger(p.started) && t - p.started >= 0 && t - p.started <= RESUME_WINDOW_MS) resumeOf = p.id;
+        }
+        st.runBegin.run(id, t, a.trigger, cleanValue(a.actor).slice(0, 80), planned, JSON.stringify(skipped), resumeOf);
       });
+      resumeMemo.set(id, resumeOf);
       bump();
       return { ok: true };
     }
@@ -525,7 +589,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const ms = Number.isSafeInteger(a.output?.ms) && a.output.ms >= 0 ? a.output.ms : null;
     let state = 'unread'; let reason = ''; let admin = null; let items = []; let sum = null; let ignored = 0;
     if (a.failure) {
-      reason = FAILURE_TEXT[String(a.failure.code)] || FAILURE_TEXT.error;
+      reason = textOf(FAILURE_TEXT, a.failure.code, FAILURE_TEXT.error);
     } else {
       if (!NONCE_RE.test(String(a.nonce ?? ''))) throw bad('회차 표지 형식이 아닙니다');
       const p = parseOutput(String(a.output?.stdout ?? ''), { os: t.os, nonce: a.nonce });
@@ -536,8 +600,8 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
           // 머리 줄이 없다 — 오류 출력으로 이유를 가르되, 오류 출력이 비었는데 표준 출력에 글이 있으면 '출력 없음' 이 아니다(dbg1 f1-11)
           const cls = classifyNoOutput(a.output?.stderr);
           const hasOut = /\S/.test(String(a.output?.stdout ?? '').slice(0, 64_000).replace(/\uFEFF/g, ''));
-          reason = cls === 'empty' && hasOut ? PARSE_TEXT['no-header'] : PARSE_TEXT[cls];
-        } else reason = PARSE_TEXT[p.reason] || PARSE_TEXT.unknown;
+          reason = cls === 'empty' && hasOut ? PARSE_TEXT['no-header'] : textOf(PARSE_TEXT, cls, PARSE_TEXT.unknown);
+        } else reason = textOf(PARSE_TEXT, p.reason, PARSE_TEXT.unknown);
       } else {
         admin = runAsAdmin(p.header);
         items = judgeTarget(p, { os: t.os, now: at, lifecycle: life });   // 원래 결과 — 예외는 조회 때 얹는다(5축 1-1) · v3.79 꾸러미 수명 표가 있으면 먼저
@@ -546,14 +610,10 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         if (!p.end) reason = p.truncated ? '출력이 길어 잘림(일부 항목 못 읽음)' : '출력이 중간에 끊김(일부 항목 못 읽음)';
       }
     }
-    // '지난 점검 대비' 는 지난 **판정된** 회차와 견준다 — 못 읽은 회차가 끼어도 비교 기준이 사라지지 않게
-    const prevOk = prev?.state === 'ok';
-    const prevScore = prevOk ? prev.score : (prev?.prev_score ?? null);
-    const prevAt = prevOk ? prev.at : (prev?.prev_at ?? null);
-    const prevFails = prevOk ? storedFailsOf(parseItems(prev.items)) : (prev?.prev_fails || '');
+    // '지난 점검 대비' 는 지난 **판정된** 회차와 견준다 — 못 읽은 회차 · 이 회차가 잇는 끊긴 회차(같은 슬롯 한 번 더)가 끼어도 비교 기준이 사라지지 않게(prevBasisOf 하나)
     // 지난 판정의 항목(원래 결과) — '새로 실패' · 예외를 얹은 지난 점수 · 못 읽은 대상의 지난 판정(5축 1-8)에 쓴다
-    // 저장 모양은 이번 결과와 같은 함수(storeItem) — 수명 항목의 읽은 칸(f) · 표 근거(ls · lh)도 함께 옮긴다(병합 v3.79 — 지난 판정은 다시 판정하지 않는다)
-    const prevItems = prevOk ? JSON.stringify(toRaw(prev.items).map(storeItem)) : (prev?.prev_items || '[]');
+    const basis = prevBasisOf(prev, prev ? resumeOfRun(runId) : null);
+    const prevScore = basis.score; const prevAt = basis.at; const prevFails = basis.fails; const prevItems = basis.items;
     const itemsJson = JSON.stringify(items.map(storeItem));
     db.exec('BEGIN');
     try {
@@ -725,7 +785,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   function rowView(r) {
     return { targetId: r.target_id, name: r.name, vcenterId: r.vcenter_id, os: r.os, kind: r.kind, guestOS: r.guest_os, idStable: !!r.id_stable,
       at: r.at, ms: r.ms, state: r.state, reason: r.reason, admin: r.admin == null ? null : !!r.admin, score: r.score, scoreState: r.score_state,
-      pass: r.pass, fail: r.fail, na: r.na, unread: r.unread, exception: r.exception, highFail: r.high_fail, prevScore: r.prev_score,
+      pass: r.pass, fail: r.fail, na: r.na, unread: r.unread, exception: r.exception, highFail: r.high_fail, prevScore: r.prev_score, prevAt: Number.isSafeInteger(r.prev_at) ? r.prev_at : null,
       excluded: !!r.excluded, gone: !!r.gone, goneAt: Number.isSafeInteger(r.gone_at) ? r.gone_at : null,
       // 범위 밖 까닭 — 'inventory'(인벤토리에 없음 · 위임 · 등록부에서 지움 — goneAt 있음) · 'off'(설정에서 끈 vCenter) · 'notSelected'(고른 대상만에서 고르지 않음) · null
       goneReason: r.gone_reason ?? (Number.isSafeInteger(r.gone_at) ? 'inventory' : null) };
@@ -743,11 +803,14 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       lifeBasisAt: lifeBasisOf(rawById.get(it.id) || it, r.at) }));
     // 못 읽은 · 겹친 회차면 지난 판정을 함께 — 알려진 실패가 '못 읽음' 뒤로 숨지 않게(5축 1-8)
     const lastJudged = r.state !== 'ok' && r.prev_items && r.prev_items !== '[]'
-      ? { at: r.prev_at ?? null, items: applyExceptions(toRaw(r.prev_items), c.ex.get(r.target_id), c.now).filter((i) => i.result === 'fail').map((i) => ({ id: i.id, title: checkById.get(i.id)?.title || i.id, severity: checkById.get(i.id)?.severity || null, observed: i.observed ?? null })) }
+      ? { at: r.prev_at ?? null, items: prevItemsOf(r, c).filter((i) => i.result === 'fail').map((i) => ({ id: i.id, title: checkById.get(i.id)?.title || i.id, severity: checkById.get(i.id)?.severity || null, observed: i.observed ?? null })) }
       : null;
     return { ...rowView(r), items, ignored: r.ignored, lastJudged, rev: c.cfg.rev,
       exceptions: c.cfg.exceptions.filter((e) => e.targetId === r.target_id), exclusion: c.cfg.exclusions.find((e) => e.targetId === r.target_id) || null,
-      history: st.histOf.all(r.target_id).map((h) => ({ at: h.at, state: h.state, score: h.score, scoreState: h.score_state || null, pass: h.pass, fail: h.fail, highFail: h.high_fail })) };
+      // 이력 — 그 회차가 끊겼는가(cut) · 지금의 '지난 판정'(prevScore · 새로 실패가 견주는 것)이 이 줄인가(basis — 같은 시각) · S11-1: 같은 슬롯 한 번 더 뒤에는 끊긴 회차의 줄이 basis 가 아니다
+      history: (() => { const cuts = new Map(); const cutOf = (rid) => { if (!cuts.has(rid)) cuts.set(rid, Number(st.cutOfRun.get(rid)?.cut) === 1); return cuts.get(rid); };
+        return st.histOf.all(r.target_id).map((h) => ({ at: h.at, state: h.state, score: h.score, scoreState: h.score_state || null, pass: h.pass, fail: h.fail, highFail: h.high_fail,
+          cut: cutOf(h.run_id), basis: Number.isSafeInteger(r.prev_at) && h.at === r.prev_at })); })() };
   }
 
   function query(a) {

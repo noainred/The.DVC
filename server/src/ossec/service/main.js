@@ -18,6 +18,7 @@
  * 이 서비스는 옛 코드로 계속 돌 수 있으므로, 디스크의 판(package.json)을 1분마다 보고 **판이 바뀌면 스스로 끝낸다** — systemd
  * (Restart=always)가 새 코드로 다시 띄운다(PartOf 가 자동 재시작에도 퍼지는지에 기대지 않는다 · 데모 자식은 포탈이 다시 띄운다).
  * 이미 다른 보안 서비스가 돌고 있으면 끝 코드 3 으로 끝난다(단위는 RestartPreventExitStatus=3 — 같은 서비스를 둘 띄우지 않게).
+ * 3 은 **소켓에 살아 있는 서비스가 답할 때만**이다 — 시작 표지를 잡지 못한 시한 · 그 밖의 시작 실패는 1(단위 · 감독기가 다시 띄운다 — 반증 11회차 S11-3).
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -32,8 +33,11 @@ import { readAppVersion } from '../appVersion.js';
 import { createHandlers, LIFE_REJUDGE_CHECK_MS } from './handlers.js';
 import { RUN_VC_PARALLEL, CONFIG_RANGES } from '../config.js';
 import { startStallWatch } from './stallWatch.js';
+import { withStartLock } from './startLock.js';
 
 export { readAppVersion };
+// 시작 표지(반증 11회차 S11-3 — 쥔 프로세스 확인 · 시한 끝 코드 1)는 startLock.js 하나 — 시험 · 예전 부르는 쪽을 위해 여기서도 내보낸다
+export { withStartLock, pidAlive, START_LOCK_NAME, START_LOCK_OWNER, START_LOCK_STALE_MS, START_LOCK_WAIT_MS } from './startLock.js';
 const APP = readAppVersion() || '';
 /**
  * 연결 상한(계약 C1 · 반증 10회차 S10-1 — 재현: 동시 적재 64 에서 회차가 거짓 '응답 없음' 으로 멈췄다).
@@ -81,31 +85,6 @@ export function createDiag({ log = console, now = () => Date.now(), conn = null 
   };
 }
 
-/**
- * 시작 표지(남긴 것 4 · 반증 10회차 재현: 죽은 소켓이 남은 채 서비스 둘이 같은 순간 뜨면 20번 중 6번 둘 다 떴다).
- * 폴더 안의 표지 폴더를 mkdir 한 번으로 **잡은 쪽만** 토큰 확인 · 남은 소켓 확인 · 지우기 · 듣기를 하고 놓는다 — 확인과 지우기 사이에 남의 새 소켓을 지우지 않게.
- * 잡은 채 죽은 표지는 START_LOCK_STALE_MS 뒤 남은 것으로 보고 치운다(이름을 바꿔 치움 — 같은 표지를 둘이 치우지 않게). 기다림은 START_LOCK_WAIT_MS 까지.
- */
-export const START_LOCK_NAME = 'start.lock';
-export const START_LOCK_STALE_MS = 30_000;
-export const START_LOCK_WAIT_MS = 10_000;
-export async function withStartLock(dir, fn, { now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  const lockDir = path.join(dir, START_LOCK_NAME);
-  const t0 = now();
-  for (;;) {
-    try { fs.mkdirSync(lockDir, { mode: 0o700 }); break; } catch (e) { if (e?.code !== 'EEXIST') throw e; }
-    let st = null;
-    try { st = fs.statSync(lockDir); } catch { continue; }   // 방금 풀렸다 — 다시 잡아 본다
-    if (now() - st.mtimeMs > START_LOCK_STALE_MS) {
-      const gone = `${lockDir}.stale-${process.pid}-${now()}`;
-      try { fs.renameSync(lockDir, gone); fs.rmdirSync(gone); } catch { /* 다른 쪽이 먼저 치웠다 */ }
-      continue;
-    }
-    if (now() - t0 > START_LOCK_WAIT_MS) throw Object.assign(new Error(`보안 서비스 시작 표지(${lockDir})를 ${Math.round(START_LOCK_WAIT_MS / 1000)}초 안에 잡지 못했습니다 — 다른 보안 서비스가 시작 중입니다`), { code: 'already-running' });
-    await sleep(25);
-  }
-  try { return await fn(); } finally { try { fs.rmdirSync(lockDir); } catch { /* 이미 없음 */ } }
-}
 const NONCE32_RE = /^[0-9a-f]{32}$/;   // 통신 요청 표지(rpc.js callService — 16바이트 hex)
 /** 오류 응답에 되돌릴 요청 표지 — 요청을 다 읽었으면 그 표지, 검사 단계 오류면 오류에 붙은 표지(e.nonce · 32hex), 그 밖은 빈 표지. */
 export function replyNonceOf(reqNonce, err) {

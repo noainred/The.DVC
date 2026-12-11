@@ -29,10 +29,19 @@ const U = (reason) => ({ result: 'unread', observed: null, reason });
 const intOf = (s) => { const t = String(s ?? '').trim(); return /^-?\d{1,15}$/.test(t) ? numOrNull(t) : null; };
 const words = (s) => String(s ?? '').split(' ').map((x) => x.trim()).filter(Boolean);
 const regOf = (s) => { const t = String(s ?? '').trim(); return t === 'absent' || t === 'nokey' ? null : intOf(t); };
+/**
+ * 레지스트리 칸의 **아는 값**만(반증 11회차 S11-5): 'absent' · 'nokey'(설정 없음 → null) · 10진 정수(그 수). 그 밖(빈 글 · REG_BINARY 꼴 '1 0 0 0' · REG_SZ 글)은
+ * 모르는 값(undefined) — 부르는 쪽이 못 읽음으로. regOf 는 모르는 값도 null(설정 없음)로 접어 정책 칸이 로컬 값으로 넘어갔다(W-RD-01 거짓 통과 · 거짓 해당 없음).
+ */
+const regKnown = (s) => { const t = String(s ?? '').trim(); if (t === 'absent' || t === 'nokey') return null; const n = intOf(t); return n == null ? undefined : n; };
 /** 칸에 글이 있는가 — 빈 칸(설정 없음)과 '읽었지만 수가 아님'(못 읽음)을 가른다(dbg1 f1-1). */
 const given = (s) => String(s ?? '').trim() !== '';
 /** /etc/shadow 를 그룹이 읽어도 되는 그룹(L-FS-02 — 사용자 결정 2026-12-12 'root · shadow 그룹만 허용'). */
 export const SHADOW_READ_GROUPS = Object.freeze(['root', 'shadow']);
+/** L-AC-03 잠금 모듈의 아는 이름(스크립트 script.js 의 LR · MOD 와 같은 셋 — 시험이 대조) · 'none' 은 따로. 밖이면 못 읽음(반증 11회차 S11-5). */
+export const LOCK_MODULES = Object.freeze(['pam_faillock', 'pam_tally2', 'pam_tally']);
+/** L-SV-01 평문 원격 서비스 포트 — 스크립트가 내는 것은 이 다섯(grep -xE) 또는 '-'(없음)뿐. 밖의 낱말은 모르는 값(반증 11회차 S11-5). */
+export const CLEARTEXT_PORTS = Object.freeze(['21', '23', '512', '513', '514']);
 /** Windows 빌드 번호 — 10진 3~6자리(lifecycle.js 의 꾸러미 표 키 BUILD_RE 와 같은 규칙). */
 const WIN_BUILD_RE = /^\d{3,6}$/;
 
@@ -142,6 +151,8 @@ export const JUDGES = Object.freeze({
     const kind = (s) => (s === 'sshd' || s === 'password-auth' ? `${s}(원격 로그인)` : `${s}(로컬 로그인)`);
     const nolock = words(f.nolock);
     if (nolock.length) return F(`잠금 모듈이 없는 로그인 스택: ${nolock.map(kind).join(', ')} — 그 로그인은 잠기지 않음`);
+    // 아는 모듈 이름만(반증 11회차 S11-5 — 모르는 이름은 pam 줄 deny 로 판정해 통과가 됐다). 잠금 없는 스택(위 — 읽은 사실)이 앞선다
+    if (!LOCK_MODULES.includes(mod)) return U(`잠금 모듈 이름을 모름(${mod.slice(0, 40)})`);
     const unreadChain = words(f.chain_unread);
     if (unreadChain.length) return U(`로그인 스택을 끝까지 읽지 못함: ${unreadChain.map(kind).join(', ')}`);
     const pam = intOf(f.pam_deny); const conf = intOf(f.conf_deny);
@@ -190,8 +201,13 @@ export const JUDGES = Object.freeze({
     // 듣는 소켓을 하나도 읽지 못했으면 목록을 이해하지 못한 것 — '-'(없음)를 통과로 치지 않는다(5축 재확인 N7)
     const lc = intOf(f.listen);
     if (lc == null || lc < 1) return U('듣는 포트 목록을 읽지 못함');
-    const bad = words(f.bad).filter((p) => /^\d{1,5}$/.test(p));
-    return bad.length ? F(`듣는 포트: ${bad.join(', ')}`) : P('23 · 21 · 512 · 513 · 514 듣지 않음');
+    // 아는 값만(반증 11회차 S11-5 — 포트 꼴이 아닌 낱말을 조용히 버려 통과였다): 다섯 포트 중 듣는 것이 있으면 실패(읽은 사실이 앞선다 — L-AC-03 과 같은 순서) ·
+    // 없음은 '-' 하나뿐 · 그 밖의 낱말이 있으면 못 읽음
+    const toks = words(f.bad);
+    const bad = toks.filter((p) => CLEARTEXT_PORTS.includes(p));
+    if (bad.length) return F(`듣는 포트: ${bad.join(', ')}`);
+    if (toks.length !== 1 || toks[0] !== '-') return U(`포트 목록에 모르는 값이 있음(${toks.join(' ').slice(0, 40)})`);
+    return P('23 · 21 · 512 · 513 · 514 듣지 않음');
   },
   'L-PT-01': (f) => ageJudge(f, '마지막 갱신 시각'),
   'L-PT-02': (f, ctx) => eolJudge(linuxEolSourced(f.id, f.version, ctx.lifecycle, ctx.linuxTable), `${f.id || '?'} ${f.version || '?'}`, ctx.now, ctx.lifecycle),
@@ -222,10 +238,18 @@ export const JUDGES = Object.freeze({
     return n === 1 ? P('사용') : F('사용 안 함');
   },
   'W-RD-01': (f) => {
-    const deny = regOf(f.deny_policy) ?? regOf(f.deny);
+    // 정책 칸이 먼저(설정 없음 — absent · nokey — 이면 로컬 값). 보는 칸의 값이 아는 값이 아니면 못 읽음(반증 11회차 S11-5 — 정책 칸이 글 · 빈 값이면
+    // 로컬 값으로 넘어가 통과 · 해당 없음이었다. Windows 가 그 정책을 어떻게 읽는지는 실기 미확인 — 모르는 것을 통과로 만들지 않는다)
+    const denyPol = regKnown(f.deny_policy);
+    if (denyPol === undefined) return U('원격 데스크톱 정책 값(fDenyTSConnections)을 해석하지 못함');
+    const deny = denyPol ?? regKnown(f.deny);
+    if (deny === undefined) return U('원격 데스크톱 값(fDenyTSConnections)을 해석하지 못함');
     if (deny === 1) return NA('원격 데스크톱 꺼짐');
-    const nla = regOf(f.nla_policy) ?? regOf(f.nla);
-    const src = regOf(f.nla_policy) != null ? '그룹 정책' : '로컬 설정';
+    const nlaPol = regKnown(f.nla_policy);
+    if (nlaPol === undefined) return U('NLA 정책 값(UserAuthentication)을 해석하지 못함');
+    const nla = nlaPol ?? regKnown(f.nla);
+    if (nla === undefined) return U('NLA 값(UserAuthentication)을 해석하지 못함');
+    const src = nlaPol != null ? '그룹 정책' : '로컬 설정';
     if (nla == null) return U('NLA 값을 읽지 못함');
     return nla === 1 ? P(`NLA 사용(${src})`) : F(`NLA 사용 안 함(${src})`);
   },
@@ -274,7 +298,7 @@ export function judgeTarget(parsed, ctx) {
     let r;
     if (!it) r = U('출력에 없음');
     else if (it.na) r = NA('해당 없음');
-    else if (it.error) r = U(ERROR_TEXT[it.error] || '못 읽음');
+    else if (it.error) r = U(Object.hasOwn(ERROR_TEXT, it.error) ? ERROR_TEXT[it.error] : '못 읽음');
     else {
       const miss = missingFields(c.id, it.fields);
       if (miss.length) r = U(`출력에 판정할 칸이 없음(${miss.join(' · ')}) — 끝까지 읽지 못함`);
@@ -291,7 +315,8 @@ export function judgeTarget(parsed, ctx) {
 
 /**
  * 수명 표가 바뀐 뒤 — 저장된 읽은 칸(fields)이 있는 수명 항목만 **지금 표로 다시 판정**한다(판정 코어 하나 — JUDGES 를 그대로 부른다).
- * 시각은 그 판정의 시각(ctx.now = 행의 수집 시각) — 표만 바꾼 재판정이다. 읽은 칸이 없는 항목(v3.78 저장분 · 못 읽음)은 그대로 둔다.
+ * 시각(ctx.now)은 부르는 쪽이 정한다 — 보안 서비스는 그 다시 판정 차례의 시각(행의 수집 시각보다 이르지 않게 · handlers.js scheduleRejudge).
+ * 읽은 칸이 없는 항목(v3.78 저장분 · 못 읽음)은 그대로 둔다.
  * @param {Array} items  원래 결과(예외를 얹기 전 — 보안 서비스 toRaw)
  * @returns {{ items: Array, changed: boolean }}
  */

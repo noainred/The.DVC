@@ -200,9 +200,12 @@ export function registerOsSecurity(api) {
       const cand = candidates.slice(0, 20_000).map((c) => ({ id: c.id, name: c.name, vcenterId: c.vcenterId, os: c.os, on: c.collectable, idStable: c.idStable }));
       // 다음 주기 회차 예정(5축 1-2) — 실행기와 같은 판정(config.js nextScheduledAt · 포탈 시각)
       // runningId 를 싣지 않는다 — 보기 호출은 끊긴 회차를 닫지 않는다(그 판단은 실행기의 주기 확인 몫 · 계약 C2). recent — 끊긴 회차의 한 번 더도 같은 판정으로
+      // 판정에는 지금 도는 회차 id 를 넘긴다(반증 11회차 S11-4 — 끝 기록이 아직 없는 도는 회차를 끊긴 회차로 보아 '다음' 이 지난 슬롯이었다).
+      // 실행기 상태는 서비스에 묻기 **전에** 읽는다 — 묻는 사이에 그 회차가 끝나면 서비스 쪽 끝 기록이 이미 있다(뒤에 읽으면 '안 돎' + 끝 기록 없음이 겹칠 수 있다)
+      const runner = runnerStatus();
       let ls = null; try { ls = await ossecCall('run', { phase: 'last-schedule', id: 'view' }); } catch { ls = null; }
-      const nextAt = nextScheduledAt(normalizeConfig(cfg), { now: Date.now(), lastScheduledAt: ls?.started ?? null, recentScheduled: Array.isArray(ls?.recent) ? ls.recent : null, tzOffsetMin: DAY_OFFSET_MIN });
-      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus(), offsetMin: DAY_OFFSET_MIN, nextScheduledAt: nextAt, catchupMs: CATCHUP_MS,
+      const nextAt = nextScheduledAt(normalizeConfig(cfg), { now: Date.now(), lastScheduledAt: ls?.started ?? null, recentScheduled: Array.isArray(ls?.recent) ? ls.recent : null, tzOffsetMin: DAY_OFFSET_MIN, runningId: runner.running?.id ?? null });
+      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner, offsetMin: DAY_OFFSET_MIN, nextScheduledAt: nextAt, catchupMs: CATCHUP_MS,
         // 수 칸의 범위(후속 F-B) — 화면은 숫자를 박지 않고 이것을 쓴다(OsSecurityTool Settings 의 s.limits?.concurrency · targetTimeoutSec)
         limits: { concurrency: CONFIG_RANGES.concurrency, targetTimeoutSec: CONFIG_RANGES.targetTimeoutSec } });
     } catch (e) { fail(res, e); }

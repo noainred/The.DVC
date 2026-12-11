@@ -741,15 +741,16 @@ test('남긴 것 4 시작 표지 — 죽은 소켓이 남은 채 같은 순간 �
     assert.equal(ends, SVC.EXIT_ALREADY_RUNNING, `프로세스 회차 ${i}: 하나는 끝 코드 3`);
     assert.equal(alive, 1, `프로세스 회차 ${i}: 하나만 산다`);
   }
-  // 잡은 채 죽은 표지(오래됨)는 치우고 뜬다 · 갓 잡힌 표지는 기다리다 시한에 already-running
+  // 잡은 채 죽은 표지(오래됨)는 치우고 뜬다 · 갓 잡힌 표지(쥔 쪽 모름)는 기다리다 시한에 start-lock-busy(반증 11회차 S11-3 — 예전 already-running 은 끝 코드 3 이라 단위가 다시 띄우지 않았다)
   const d = mkTmp(); const dir = path.join(d, 'sec'); fs.mkdirSync(path.join(dir, SVC.START_LOCK_NAME), { recursive: true });
   const old = (Date.now() - SVC.START_LOCK_STALE_MS - 5_000) / 1000;
   fs.utimesSync(path.join(dir, SVC.START_LOCK_NAME), old, old);
   const s = await SVC.startService({ configDir: d, dir, dbFile: path.join(d, 'o.db'), log: quiet });
   await s.close();
   fs.mkdirSync(path.join(dir, SVC.START_LOCK_NAME));
-  let t = 0; let ran = false;
-  await assert.rejects(SVC.withStartLock(dir, async () => { ran = true; }, { now: () => t, sleep: async (ms) => { t += ms * 100; } }), (e) => e.code === 'already-running');
+  // 가짜 시계는 실제 시각에서 시작한다 — 11회차부터 30초 넘게 미래인 표지(시계가 뒤로 감)는 남은 것으로 치운다(0 에서 시작하면 방금 만든 표지가 미래로 보인다)
+  let t = Date.now(); let ran = false;
+  await assert.rejects(SVC.withStartLock(dir, async () => { ran = true; }, { now: () => t, sleep: async (ms) => { t += ms * 100; } }), (e) => e.code === 'start-lock-busy');
   assert.equal(ran, false, '잡지 못하면 치우기 · 듣기를 하지 않는다');
   fs.rmdirSync(path.join(dir, SVC.START_LOCK_NAME));
 });
