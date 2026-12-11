@@ -56,8 +56,10 @@ export async function openOssecDb(file) {
   ensureColumn(db, 'runs', 'cut', 'INTEGER NOT NULL DEFAULT 0');
   // 범위 밖 행을 조회에서 SQL 로 거르고(항목 JSON 을 읽지 않게) 오래된 것을 정리한다(dbg1 f1-3) — 칸을 더한 뒤에 만든다(옛 DB 에도).
   db.exec('CREATE INDEX IF NOT EXISTS idx_latest_gone ON latest (gone_at, vcenter_id, target_id)');
-  // 0600(v2.503 S-5 — 보안 기록) — 본 파일 · -wal · -shm 모두 chmodDbFiles 하나가(예전 바로 위의 chmodSync(file) 는 같은 일을 겹쳐 했다 — 반증 10회차 S10-11 · 변이 M48 동치)
-  chmodDbFiles(file);
+  // 0600(v2.503 S-5 — 보안 기록). 본 파일은 chmodDbFiles 도 0600 으로 하지만(겹침 — 반증 10회차 S10-11 · 변이 M48 동치) 이 줄은 둔다:
+  // DB 를 여는 모듈마다 'chmodSync(…0o600' 을 소스로 고정하는 보안 스윕(secAudit2535 ★)이 이 줄을 본다.
+  try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
+  chmodDbFiles(file);   // -wal · -shm 도
   return db;
 }
 

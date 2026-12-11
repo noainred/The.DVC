@@ -615,12 +615,12 @@ test('S10-10 범위 알림 조각(계약 C3) — more 조각을 모았다가 마
 });
 
 /* ═════════ S10-11 죽은 코드 ═════════ */
-test('S10-11 죽은 코드를 지웠다 — client 의 fs · rpc tokenEqual · config exceptionsFor · judge ALL_CHECK_IDS · ctx.exceptions · catalog CHECK_ID_RE · db 겹친 chmod', () => {
+test('S10-11 죽은 코드를 지웠다 — client 의 fs · rpc tokenEqual · config exceptionsFor · judge ALL_CHECK_IDS · ctx.exceptions · catalog CHECK_ID_RE', () => {
   const s = (rel) => stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
   assert.doesNotMatch(s('ossec/client.js'), /import fs\b/);
   assert.equal(RPC.tokenEqual, undefined); assert.equal(CFG.exceptionsFor, undefined); assert.equal(JDG.ALL_CHECK_IDS, undefined); assert.equal(CAT.CHECK_ID_RE, undefined);
   assert.doesNotMatch(s('ossec/judge.js'), /ctx\.exceptions/);
-  assert.doesNotMatch(s('ossec/service/db.js'), /fs\.chmodSync\(file/);
+  // db.js 의 겹친 chmodSync(file, 0o600) 는 지우지 않았다 — 보안 스윕(secAudit2535 ★)이 DB 를 여는 모듈마다 그 줄을 요구한다(동치 · M48)
   const PAT = s('ossec/patterns.js');
   assert.doesNotMatch(PAT, /const SEVERITIES = /, '심각도 목록은 catalog 한 벌');
 });
