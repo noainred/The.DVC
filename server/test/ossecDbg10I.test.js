@@ -569,7 +569,11 @@ chmod 1777 "$RT/tmp" "$RT/var/tmp"
 mount --bind /usr "$RT/usr"; mount -o remount,bind,ro "$RT/usr"
 mount -t tmpfs -o mode=0755 tmpfs "$RT/usr/local"; mkdir -p "$RT/usr/local/bin" "$RT/usr/local/libexec" "$RT/usr/local/sbin"
 mount --bind "$NODEDIR" "$RT/hostnode"; mount -o remount,bind,ro "$RT/hostnode"
-mount --bind "$W" "$RT/w"; mount --rbind /dev "$RT/dev"; mount --bind /proc "$RT/proc" 2>/dev/null || true
+mount --bind "$W" "$RT/w"; mount --bind /proc "$RT/proc" 2>/dev/null || true
+# /dev 는 통째로 묶지 않는다(반증 11회차 뒤 메인 — rbind 면 안쪽 스크립트의 rm · mv 가 호스트 /dev 를 바꾼다: 변이 실행 중 호스트 /dev/null 이
+# 보통 파일로 바뀌어 nobody 로 도는 다른 시험이 깨졌다). 쓰는 장치 몇 개만 하나씩 묶는다 — 묶인 자리는 지우기 · 이름 바꾸기가 EBUSY 라 호스트 장치가 그대로다
+for n in null zero random urandom tty; do : > "$RT/dev/$n"; mount --bind "/dev/$n" "$RT/dev/$n"; done
+ln -s /proc/self/fd "$RT/dev/fd"; ln -s /proc/self/fd/0 "$RT/dev/stdin"; ln -s /proc/self/fd/1 "$RT/dev/stdout"; ln -s /proc/self/fd/2 "$RT/dev/stderr"
 for l in bin lib lib64 lib32 libx32 sbin; do
   if [[ -L /$l ]]; then ln -s "$(readlink /$l)" "$RT/$l"
   elif [[ -d /$l ]]; then mkdir -p "$RT/$l"; mount --bind "/$l" "$RT/$l"; mount -o remount,bind,ro "$RT/$l"; fi
@@ -581,10 +585,13 @@ printf 'UID_MIN 1000\\nUSERGROUPS_ENAB yes\\n' > "$RT/etc/login.defs"
 cp -a "$W/shim/." "$RT/shim/"
 # 안쪽 환경은 깨끗하게(시험 격리가 정한 TMPDIR 등 호스트 경로를 넘기지 않는다)
 env -i PATH="/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME=/root LANG=C.UTF-8 chroot "$RT" /bin/bash /w/inner.sh`;
-  const b = { root: hostRoot(), mounts: mountCount(), etc: fs.statSync('/etc').mtimeMs, passwd: fs.statSync('/etc/passwd').mtimeMs };
+  const devOf = (f) => { try { const x = fs.lstatSync(f); return `${x.isCharacterDevice() ? 'c' : 'x'} ${x.rdev} ${(x.mode & 0o777).toString(8)} ${x.ino}`; } catch { return 'absent'; } };
+  const DEVS = ['/dev/null', '/dev/zero', '/dev/random', '/dev/urandom', '/dev/tty'];
+  const b = { root: hostRoot(), mounts: mountCount(), etc: fs.statSync('/etc').mtimeMs, passwd: fs.statSync('/etc/passwd').mtimeMs, dev: DEVS.map(devOf) };
   const r = spawnSync('unshare', ['-m', '--propagation', 'private', 'bash', '-c', outer, '_', w, mark, NODE_DIR], { encoding: 'utf8', timeout: 300000 });
   assert.equal(hostRoot(), b.root, '호스트 / 목록이 그대로');
   assert.equal(mountCount(), b.mounts, '호스트 마운트 수가 그대로');
+  assert.deepEqual(DEVS.map(devOf), b.dev, '호스트 /dev 장치(null · zero · random · urandom · tty)가 그대로 — 같은 장치 · 권한 · inode');
   assert.equal(fs.statSync('/etc').mtimeMs, b.etc, '호스트 /etc 가 그대로');
   assert.equal(fs.statSync('/etc/passwd').mtimeMs, b.passwd, '호스트 /etc/passwd 가 그대로');
   assert.deepEqual(mountsUnder(BASE), [], '임시 폴더 아래 마운트가 남지 않는다');
