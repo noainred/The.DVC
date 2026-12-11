@@ -6290,6 +6290,9 @@ shadow 그룹 root · shadow 만 · 수명 항목 매일 다시 판정 · 지난
 - 실기가 있어야 확인되는 것(0건 셈 밖): Windows(절대 경로 실행 · workingDirectory · 원시 출력 Write 한 번 = WriteFile 한 번 · PS 2.0) · 실제 vCenter fault 꼴(NotAuthenticated · NoPermission) ·
   미리 얻은 authManager 의 ValidateCredentialsInGuest · systemd(SIGKILL 뒤 다시 뜸 · 렌더한 단위 수용 · mask · `/home` 등 설치의 203/EXEC) · SELinux Enforcing · 실제 userdel 그룹 처리 ·
   setfacl · coreutils 8.32 · bash 5.1 · 배포판별 /etc/shadow 그룹 이름 · Ubuntu 26.04 종료일.
-- 회귀: `server/test/ossecDbg10S.test.js`(33 + 메인 1) · `ossecDbg10R.test.js`(25) · `ossecDbg10I.test.js`(19 — 통째 실행) · `authStop2591` 2건 · 기대값을 바꾼 기존 시험(ossecRoutes378 viewer 200 → 403 ·
+- **11회차 반증(2026-12-12 — 같은 Fable 4 · 스냅샷 2f6ee59e6)**: 10회차 높음 2(X-1 · D1)는 닫힘 · 중간 3 · 낮음 32. 중간 I-M1(10회차 L1 잠금 파일이 0644 — 권한 없는 계정이 쥐면 설치 · 제거가 멈춤)은
+  메인이 게시 전에 고침(d2e76a9ae — root 0600 · 옛 0644 는 지우고 새로 · 변이 2 잡힘) → I 반증 재확인 닫힘 · 새 낮음 N1(옛 0644 파일이 남은 첫 실행의 겹침 — 운영에는 그 파일이 없다). 나머지 중간 2(S11-1 · R11-M1)와
+  낮음은 3.87.4 게시(사용자 규칙 '높음은 즉시') 뒤 11회차 수정에서 — 사용자 결정 4건(끊긴 회차는 지난 판정 기준에서 뺌 · 수동에도 probation · 게스트 조사 계정 단위로 셈 · 확인 시계 36초 이어 읽기).
+- 회귀: `server/test/ossecDbg10S.test.js`(33 + 메인 1) · `ossecDbg10R.test.js`(25) · `ossecDbg10I.test.js`(19 — 통째 실행 · I-M1 1 더함) · `authStop2591` 2건 · 기대값을 바꾼 기존 시험(ossecRoutes378 viewer 200 → 403 ·
   ossecService378 ③-2 · ossec378 ⑤-4 · ossecDbg4S K24 · secfeedOssec379 ③ · ossecDbg4R · ossecDbg5R · ossecRunner378 · ossecDbg2R · authGuardProbe127 · leftover128 예외 한 줄 — 이유는 각 시험) ·
   웹 `osSecurityText.test.js`(W2 6건) · `osSecurityState.test.js`(runBody).
