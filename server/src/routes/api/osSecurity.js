@@ -226,10 +226,13 @@ export function registerOsSecurity(api) {
       }
       const args = { op: 'set', actor: who(req), req: r };
       if (Buffer.byteLength(JSON.stringify(args), 'utf8') > REQUEST_PLAIN_MAX_BYTES) return tooBig();
-      const cfg = await ossecCall('config', args);
+      const res0 = await ossecCall('config', args);
+      // 지운 지난 예외 수(사용자 결정 2026-12-12 — 예외를 더할 때 기한이 지난 지 30일 넘은 예외를 지운다) — 설정 문서에서 떼어 감사 로그 · 응답 칸으로
+      const { prunedExceptions: pruned0, ...cfg } = res0 || {};
+      const prunedExceptions = Number.isSafeInteger(pruned0) && pruned0 > 0 ? pruned0 : 0;
       logAudit({ user: who(req), action: `os-security.settings.${str(r.op, 24)}`, target: str(r.targetId, 120) || str(r.vcenterId, 120) || '설정', ip: req.ip || '',
-        detail: JSON.stringify({ rev: cfg.rev, op: str(r.op, 24), checkId: str(r.checkId, 16) || undefined, until: Number.isSafeInteger(r.until) ? r.until : undefined, reason: str(r.reason, 200) || undefined, enabled: typeof r.enabled === 'boolean' ? r.enabled : undefined }).slice(0, 400) });
-      res.json({ ok: true, config: cfg });
+        detail: JSON.stringify({ rev: cfg.rev, op: str(r.op, 24), prunedExceptions: prunedExceptions || undefined, checkId: str(r.checkId, 16) || undefined, until: Number.isSafeInteger(r.until) ? r.until : undefined, reason: str(r.reason, 200) || undefined, enabled: typeof r.enabled === 'boolean' ? r.enabled : undefined }).slice(0, 400) });
+      res.json({ ok: true, config: cfg, ...(prunedExceptions ? { prunedExceptions } : {}) });
     } catch (e) { fail(res, e); }
   });
 

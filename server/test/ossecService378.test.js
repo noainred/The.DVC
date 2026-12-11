@@ -195,14 +195,15 @@ test('③-2 소켓 · 토큰 파일 0600 · 토큰이 틀리면 거부 · 모르
   assert.equal(bad.ok, false); assert.equal(bad.error.code, 'unauthorized');
   const unk = body(await raw(req({ call: 'purge' })));
   assert.equal(unk.error.code, 'unknown-call');
-  // 응답을 받고도 닫지 않는 연결 32개(자리 상한)가 자리를 무기한 차지하지 않는다 — 서비스가 응답 뒤 2초 안에 자기 쪽을 닫는다(반증 4ⓐ)
-  const holders = await Promise.all(Array.from({ length: 32 }, () => new Promise((resolve) => {
+  // 응답을 받고도 닫지 않는 연결이 자리 상한(SVC.MAX_CONN — 반증 10회차 S10-1 에서 32 → 실행기 최대 동시 수 + 여유)만큼 있어도 자리를 무기한 차지하지 않는다 —
+  // 서비스가 응답 뒤 2초 안에 자기 쪽을 닫는다(반증 4ⓐ). 상한을 다 채워야 그 닫기가 없을 때(변이 M02) 다음 호출이 자리를 못 얻는다(기다림 시한에 끊김)
+  const holders = await Promise.all(Array.from({ length: SVC.MAX_CONN }, () => new Promise((resolve) => {
     const s = net.createConnection({ path: svc.socketPath, allowHalfOpen: true }, () => s.write(req({})));
     s.on('error', () => {}); s.on('data', () => resolve(s)); s.on('end', () => {});
   })));
   await new Promise((r) => setTimeout(r, 2_600));
   const after = await CLI.ossecCall('health', {}, { configDir: cfgDir }).catch((e) => ({ err: e.code }));
-  assert.ok(after && !after.err, `붙잡힌 연결 32개 뒤에도 호출이 통한다: ${JSON.stringify(after).slice(0, 80)}`);
+  assert.ok(after && !after.err, `붙잡힌 연결 ${SVC.MAX_CONN}개 뒤에도 호출이 통한다: ${JSON.stringify(after).slice(0, 80)}`);
   for (const h of holders) h.destroy();
   const t0 = Date.now();
   const big = await raw(`{"v":1,"x":"${'a'.repeat(RPC.REQUEST_MAX_BYTES + 10)}`);

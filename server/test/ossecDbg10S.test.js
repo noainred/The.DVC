@@ -314,10 +314,11 @@ test('S10-1 요청을 보내지 않는 연결은 읽기 시한에 닫는다(변�
   const d = mkTmp(); const dir = path.join(d, 'sec');
   const logs = [];
   const s = await SVC.startService({ configDir: d, dir, dbFile: path.join(d, 'o.db'), log: { log() {}, warn: (m) => logs.push(m), error: (m) => logs.push(m) }, maxConn: 1, waitMax: 5, waitMs: 300, readMs: 400 });
+  const socks = [];
   try {
     const t0 = Date.now();
-    const c1 = net.createConnection(s.socketPath); c1.on('error', () => {});
-    const c2 = net.createConnection(s.socketPath); c2.on('error', () => {});
+    const c1 = net.createConnection(s.socketPath); c1.on('error', () => {}); socks.push(c1);
+    const c2 = net.createConnection(s.socketPath); c2.on('error', () => {}); socks.push(c2);
     const closedAt = (c) => new Promise((res) => { c.once('close', () => res(Date.now() - t0)); setTimeout(() => res(null), 3_000); });
     const [a, b] = await Promise.all([closedAt(c1), closedAt(c2)]);
     assert.ok(a != null && a < 2_000, `보내지 않는 연결은 읽기 시한(400ms)에 닫힌다: ${a}`);
@@ -325,7 +326,7 @@ test('S10-1 요청을 보내지 않는 연결은 읽기 시한에 닫는다(변�
     assert.ok(logs.some((m) => /자리를 기다리다 끊겼습니다/.test(m)), logs.join(' | '));
     const h = await RPC.callService({ socketPath: s.socketPath, token: RPC.readToken(dir), call: 'health', timeoutMs: 5_000 });
     assert.ok(h.conn.readFails >= 1); assert.ok(h.conn.waitTimeouts >= 1);
-  } finally { await s.close(); }
+  } finally { for (const c of socks) c.destroy(); await s.close(); }   // 실패해도 연결을 닫는다 — 열린 연결이 남으면 close 가 끝나지 않아 시험이 멈췄다(변이 M03b 실행에서 확인)
 });
 
 /* ═════════ S10-2 끊긴 주기 회차 ═════════ */
@@ -757,4 +758,133 @@ test('계약 C4 — 지금 점검의 retryStopped 는 본문이 정확히 true �
   const src = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'api', 'osSecurity.js'), 'utf8'));
   assert.match(src, /const retryStopped = b\.retryStopped === true;/);
   assert.match(src, /startRun\(\{ trigger: 'manual', actor: who\(req\), targetIds: ids, retryStopped \}\)/);
+});
+
+/* ═════════ 사용자 결정 2026-12-12 ═════════ */
+test('결정 1(S10-6) 예외를 더할 때 기한이 지난 지 30일 넘은 예외를 먼저 지운 뒤 상한을 본다 · 30일 안은 남김 · 빼기는 그대로 · 지운 수는 감사 로그', async () => {
+  assert.equal(CFG.EXCEPTION_EXPIRED_KEEP_DAYS, 30);
+  const base = CFG.normalizeConfig(null);
+  const NOW = T0;
+  const ex = (i, until) => ({ id: `e${i}`, targetId: `vm|vcA|t-${i}`, name: '', vcenterId: 'vcA', checkId: 'L-SSH-01', reason: '사유 있음', until, by: 'a', at: 1 });
+  const full = CFG.normalizeConfig({ ...base, exceptions: [
+    ...Array.from({ length: CFG.LIMITS.exceptions - 2 }, (_, i) => ex(i, NOW - 31 * DAY)),   // 지난 지 31일 — 지운다
+    ex('k1', NOW - 29 * DAY), ex('k2', NOW + 10 * DAY),                                           // 지난 지 29일 · 아직 — 남긴다
+  ], exclusions: [{ id: 'x1', targetId: 'vm|vcA|old', reason: '오래된 빼기', until: NOW - 400 * DAY, by: 'a', at: 1 }] });
+  assert.equal(full.exceptions.length, CFG.LIMITS.exceptions);
+  const stats = {};
+  const ctx = { now: NOW, actor: 'own', newId: () => 'new1', stats };
+  const next = CFG.applyConfigOp(full, { op: 'exception-add', rev: full.rev, targetId: 'vm|vcA|new', checkId: 'L-SSH-01', reason: '점검 창 대기', until: NOW + 30 * DAY }, ctx);
+  assert.equal(stats.prunedExceptions, CFG.LIMITS.exceptions - 2);
+  assert.deepEqual(next.exceptions.map((e) => e.id).sort(), ['ek1', 'ek2', 'new1'].sort());
+  assert.equal(next.exclusions.length, 1, '빼기는 기한이 지나도 그대로(결정 24)');
+  // 30일 경계 — 딱 30일 지난 것은 남긴다(지난 지 30일을 '넘은' 것만)
+  const edge = CFG.normalizeConfig({ ...base, exceptions: [ex('b', NOW - 30 * DAY)] });
+  const s2 = {}; CFG.applyConfigOp(edge, { op: 'exception-add', rev: 0, targetId: 'vm|vcA|n2', checkId: 'L-SSH-01', reason: '점검 창 대기', until: NOW + DAY }, { ...ctx, stats: s2 });
+  assert.equal(s2.prunedExceptions, 0);
+  // 라우트 — 응답 · 감사 로그에 지운 수(설정 문서 칸은 아니다)
+  const g = await call('own', 'GET', '/tools/os-security/settings');
+  const before = auditLines().length;
+  const dbFile = path.join(config.configDir, 'ossec.db');
+  const raw = openRawDb(dbFile);
+  try {
+    const cur = JSON.parse(raw.prepare("SELECT v FROM kv WHERE k = 'config'").get()?.v || '{}');
+    const old = Date.now() - 40 * DAY;
+    cur.exceptions = [...(cur.exceptions || []), ex('o1', old), ex('o2', old)].map((e) => ({ ...e, checkId: 'L-SSH-01' }));
+    raw.prepare("UPDATE kv SET v = ? WHERE k = 'config'").run(JSON.stringify(cur));
+  } finally { raw.close(); }
+  const rev = (await CLI.ossecCall('config', { op: 'get' })).rev;
+  assert.equal(g.s, 200);
+  const r = await call('own', 'PUT', '/tools/os-security/settings', { req: { op: 'exception-add', rev, targetId: `vm|vcA|${IU(2)}`, checkId: 'L-SSH-01', reason: '점검 창 대기', until: Date.now() + 5 * DAY } });
+  assert.equal(r.s, 200, r.txt); assert.equal(r.j.prunedExceptions, 2); assert.equal(r.j.config.prunedExceptions, undefined, '설정 문서 칸이 아니다');
+  const a = auditLines().slice(before).find((x) => x.action === 'os-security.settings.exception-add');
+  assert.equal(JSON.parse(a.detail).prunedExceptions, 2);
+  assert.equal((await CLI.ossecCall('config', { op: 'get' })).prunedExceptions, undefined, '저장 문서에 싣지 않는다');
+});
+
+test('결정 2(S10-8) L-FS-02 — 그룹 읽기는 그룹이 root · shadow 일 때만 · 그룹 칸이 없으면 못 읽음 · 스크립트는 그룹 이름(%G)을 낸다', () => {
+  const R = (stat) => JDG.JUDGES['L-FS-02']({ stat }, {});
+  for (const s of ['root shadow 640', 'root root 640', 'root shadow 0', 'root users 600', 'root nobody 400', 'root users 0']) assert.equal(R(s).result, 'pass', s);
+  for (const s of ['root users 640', 'root nobody 640', 'root users 4640', 'root wheel 440', 'root UNKNOWN 640']) {
+    const r = R(s); assert.equal(r.result, 'fail', s); assert.match(r.observed, /그룹 \S+ 이 읽을 수 있음/, s);
+  }
+  assert.equal(R('root shadow 660').result, 'fail', '그룹 쓰기는 어느 그룹이든 실패');
+  assert.equal(R('bob shadow 640').result, 'fail');
+  assert.equal(R('root 640').result, 'unread', '그룹 칸이 없으면(칸 둘) 못 읽음');
+  assert.deepEqual([...JDG.SHADOW_READ_GROUPS], ['root', 'shadow']);
+  assert.match(SCR.buildLinuxScript({ nonce: NONCE }), /stat -c '%U %G %a' \/etc\/shadow/, '그룹은 이름으로');
+  assert.match(CAT.checkById.get('L-FS-02').expected, /root 또는 shadow/);
+  assert.match(CAT.checkById.get('L-FS-02').readHow, /그룹 이름/);
+});
+
+test('결정 3(남긴 것 2) 수명 항목 매일 다시 판정 — 지금 시각으로 · 하루 한 번 · 판정 기준 시각을 응답에 · 90일 패치 항목 · 기록은 그대로', async () => {
+  const x = await mkHandlers();
+  try {
+    const META = { version: '1.1.1', builtAt: '2026-12-01T00:00:00.000Z', label: '시험 꾸러미' };
+    const eolDay = new Date(T0 + 2 * DAY).toISOString().slice(0, 10);
+    x.h.config({ op: 'lifecycle', table: { linux: { almalinux: { 8: eolDay } }, windows: {} }, meta: META });
+    const out = { stdout: `${H('linux')}\nOSSEC1 V L-AC-01 count 0\nOSSEC1 V L-AC-04 names root\nOSSEC1 V L-PT-01 last ${sec - 10 * 86400}\nOSSEC1 V L-PT-01 now ${sec}\nOSSEC1 V L-PT-02 id almalinux\nOSSEC1 V L-PT-02 version 8.10\nOSSEC1 END\n`, stderr: '' };
+    x.h.ingest({ runId: 'r1', target: tgt(1), nonce: NONCE, output: out });
+    const idle = async () => { for (let i = 0; i < 20000 && x.h.health().lifecycleRejudge.state === 'running'; i++) await new Promise((r) => setImmediate(r)); };
+    await idle();
+    const pt = () => x.h.query({ view: 'target', scope: null, detail: true, params: { id: tgt(1).id } }).items.find((i) => i.id === 'L-PT-02');
+    assert.equal(pt().result, 'pass');
+    const histN = () => x.db.prepare('SELECT COUNT(*) AS n FROM history').get().n;
+    const h0 = histN();
+    x.clock.t = T0 + HOUR;
+    assert.equal(x.h.maybeDailyRejudge(), false, '하루가 안 지났으면 돌지 않는다');
+    x.clock.t = T0 + 3 * DAY;   // 종료일 뒤 · 마지막 다시 판정 뒤 하루 넘음
+    assert.equal(x.h.maybeDailyRejudge(), true);
+    assert.equal(x.h.maybeDailyRejudge(), false, '도는 중이면 두 번 시작하지 않는다');
+    await idle();
+    const it = pt();
+    assert.equal(it.result, 'fail', '지금 시각으로 지원 종료 지남'); assert.match(it.observed, /\(지남\)/);
+    assert.equal(it.lifeBasisAt, T0 + 3 * DAY, '판정 기준 시각 = 이번 다시 판정 시각');
+    const l1 = x.h.query({ view: 'target', scope: null, detail: true, params: { id: tgt(1).id } });
+    assert.equal(l1.items.find((i) => i.id === 'L-PT-01').lifeBasisAt, null, '90일 패치 항목은 다시 판정하지 않는다(대상 시계) — 기준 시각 칸 없음');
+    assert.equal(l1.at, T0, '수집 시각은 그대로');
+    assert.equal(histN(), h0, '기록(history)은 고치지 않는다');
+    assert.equal(x.h.health().lifecycleBasisAt, T0 + 3 * DAY);
+    assert.equal(x.h.query({ view: 'overview', scope: null }).lifecycleBasisAt, T0 + 3 * DAY);
+    assert.equal(x.h.query({ view: 'overview', scope: null }).limits.exceptionKeepDays, 30);
+    const ck = x.h.query({ view: 'check', scope: null, detail: true, params: { id: 'L-PT-02' } });
+    assert.equal(ck.failing[0].lifeBasisAt, T0 + 3 * DAY);
+    // 새로 읽은 대상은 수집 시각이 기준(다시 판정 뒤에 넣었다)
+    x.clock.t = T0 + 4 * DAY;
+    x.h.ingest({ runId: 'r1', target: tgt(2), nonce: NONCE, output: out });
+    assert.equal(x.h.query({ view: 'target', scope: null, detail: true, params: { id: tgt(2).id } }).items.find((i) => i.id === 'L-PT-02').lifeBasisAt, T0 + 4 * DAY);
+    // 다시 뜬 서비스도 기준 시각을 이어 받는다(kv)
+    const h2 = HND.createHandlers({ db: x.db, now: () => T0 + 4 * DAY, startedAt: T0 + 4 * DAY });
+    assert.ok([T0 + 3 * DAY, T0 + 4 * DAY].includes(h2.health().lifecycleBasisAt));
+  } finally { x.close(); }
+  const src = stripComments(fs.readFileSync(path.join(SRC, 'ossec', 'service', 'main.js'), 'utf8'));
+  assert.match(src, /setInterval\(\(\) => \{ try \{ h\.maybeDailyRejudge\(\); \}/, '서비스가 매일 다시 판정을 확인한다');
+  assert.match(src, /clearInterval\(lifeTimer\)/);
+  assert.equal(HND.LIFE_REJUDGE_MS, DAY);
+});
+
+test('결정 4(남긴 것 1) 내장 수명 표 — 더한 판(Rocky · AlmaLinux 10 · Debian 13 · Ubuntu 26.04) · 고친 판(Ubuntu 22.04 · 24.04) · RHEL 10 은 없음 · 출처 글 · 기동 다시 판정이 옛 표 판정을 고친다', async () => {
+  assert.deepEqual(LIFE.linuxEol('rocky', '10.0'), { name: 'Rocky Linux 10', eol: '2035-05-31' });
+  assert.deepEqual(LIFE.linuxEol('almalinux', '10.1'), { name: 'AlmaLinux 10', eol: '2035-05-31' });
+  assert.deepEqual(LIFE.linuxEol('debian', '13'), { name: 'Debian 13', eol: '2030-06-30' });
+  assert.deepEqual(LIFE.linuxEol('ubuntu', '26.04'), { name: 'Ubuntu 26.04', eol: '2031-05-31' });
+  assert.deepEqual(LIFE.linuxEol('ubuntu', '22.04'), { name: 'Ubuntu 22.04', eol: '2027-05-31' });
+  assert.deepEqual(LIFE.linuxEol('ubuntu', '24.04'), { name: 'Ubuntu 24.04', eol: '2029-05-31' });
+  assert.equal(LIFE.linuxEol('rhel', '10.0'), null, 'RHEL 10 은 종료일을 확인하지 못해 싣지 않는다(못 읽음)');
+  assert.equal(JDG.JUDGES['L-PT-02']({ id: 'rhel', version: '10.0' }, { now: T0 }).result, 'unread');
+  const src = fs.readFileSync(path.join(SRC, 'ossec', 'lifecycle.js'), 'utf8');
+  for (const u of ['https://docs.rockylinux.org/10/releases', 'https://wiki.almalinux.org/release-notes', 'https://www.debian.org/releases/trixie/', 'https://ubuntu.com/about/release-cycle']) assert.ok(src.includes(u), u);
+  assert.match(src, /다시 대조 못 함/);
+  assert.equal(LIFE.lifecycleSourceOf(null).label, LIFE.BUILTIN_LABEL);
+  // 옛 표로 판정된 저장분(22.04 = 2027-06-30) — 서비스가 뜰 때 지금 표 · 지금 시각으로 다시 판정한다
+  const x = await mkHandlers();
+  try {
+    const out = { stdout: `${H('linux')}\nOSSEC1 V L-AC-01 count 0\nOSSEC1 V L-AC-04 names root\nOSSEC1 V L-PT-02 id ubuntu\nOSSEC1 V L-PT-02 version 22.04\nOSSEC1 END\n`, stderr: '' };
+    x.h.ingest({ runId: 'r1', target: tgt(9), nonce: NONCE, output: out });
+    const row = () => x.db.prepare('SELECT items FROM latest WHERE target_id = ?').get(tgt(9).id);
+    const items = JSON.parse(row().items).map((i) => (i.id === 'L-PT-02' ? { ...i, o: 'Ubuntu 22.04 · 지원 종료 2027-06-30' } : i));
+    x.db.prepare('UPDATE latest SET items = ? WHERE target_id = ?').run(JSON.stringify(items), tgt(9).id);
+    const h2 = HND.createHandlers({ db: x.db, now: () => T0 + HOUR, startedAt: T0 + HOUR });
+    for (let i = 0; i < 20000 && h2.health().lifecycleRejudge.state === 'running'; i++) await new Promise((r) => setImmediate(r));
+    assert.equal(JSON.parse(row().items).find((i) => i.id === 'L-PT-02').o, 'Ubuntu 22.04 · 지원 종료 2027-05-31');
+  } finally { x.close(); }
 });

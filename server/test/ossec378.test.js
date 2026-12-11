@@ -361,7 +361,8 @@ test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만(판
 
 test('⑤-4 수명 표 — 모르는 판은 null · 클라이언트 판 제외 · 프로토타입 키 · 날짜 끝', () => {
   assert.deepEqual(LIFE.linuxEol('rhel', '8.6'), { name: 'RHEL 8', eol: '2029-05-31' });
-  assert.deepEqual(LIFE.linuxEol('ubuntu', '22.04.3'), { name: 'Ubuntu 22.04', eol: '2027-06-30' });
+  // 22.04 는 2026-12-12 제조사 문서(ubuntu.com/about/release-cycle 'May 2027') 대조로 2027-06-30 → 2027-05-31 로 고쳤다(사용자 결정 — 예전 날은 늦은 쪽이라 거짓 통과 쪽 오류)
+  assert.deepEqual(LIFE.linuxEol('ubuntu', '22.04.3'), { name: 'Ubuntu 22.04', eol: '2027-05-31' });
   assert.equal(LIFE.linuxEol('ubuntu', '23.10'), null);
   assert.equal(LIFE.linuxEol('constructor', '1'), null);
   assert.equal(LIFE.linuxEol('rhel', '8;rm'), null);
@@ -370,7 +371,9 @@ test('⑤-4 수명 표 — 모르는 판은 null · 클라이언트 판 제외 �
   assert.equal(LIFE.windowsEol('toString', '3'), null);
   assert.equal(LIFE.eolEndMs('2026-08-31'), Date.UTC(2026, 8, 1));
   assert.equal(LIFE.eolEndMs('nope'), null);
-  assert.equal(LIFE.LIFECYCLE_SOURCE.verified, 'memory', '기억 기준임을 밝힌다');
+  // 2026-12-12 대조(사용자 결정) 뒤로는 '일부 줄만 대조' 임을 밝힌다(예전 'memory' — 전부 기억 기준이던 판)
+  assert.equal(LIFE.LIFECYCLE_SOURCE.verified, 'partial', '일부 줄만 제조사 문서와 대조했음을 밝힌다');
+  assert.match(LIFE.LIFECYCLE_SOURCE.label, /대조 2026-12-12 — 일부 줄은 대조 못 함/);
 });
 
 const BUILTIN_PATH = path.join(HERE, '..', 'src', 'ossec', 'builtin-patterns.json');

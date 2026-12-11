@@ -29,7 +29,7 @@ import { isMainModule, isEntryPath } from '../../util/isMainModule.js';
 import { socketPathFor, ensureToken, parseRequest, readLine, responseLine, REQUEST_MAX_BYTES, ossecDirOf } from '../rpc.js';
 import { openOssecDb } from './db.js';
 import { readAppVersion } from '../appVersion.js';
-import { createHandlers } from './handlers.js';
+import { createHandlers, LIFE_REJUDGE_CHECK_MS } from './handlers.js';
 import { RUN_VC_PARALLEL, CONFIG_RANGES } from '../config.js';
 import { startStallWatch } from './stallWatch.js';
 
@@ -265,7 +265,11 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   // 콜백은 연결이 다 끝나야 온다 · v22.23.5 실측 — 시험 S2-5). 콜백에서 경로로 지우면 그 사이 같은 경로로 뜬 새 서비스의 소켓을 지웠고
   // (dbg1 a6), dev · ino 표지는 같은 경로에 새로 만든 소켓이 같은 ino 를 받을 수 있어(반증 R6 의 ext4 실측) 그것을 막지 못했다.
   log.log?.(`[ossec] 보안 서비스 시작 — 소켓 ${socketPath} · DB ${dbFile} · pid ${process.pid}`);
+  // 수명 항목 매일 다시 판정(사용자 결정 2026-12-12) — 10분마다 '하루 지났나' 만 본다(다시 판정 자체는 조각 · 양보)
+  const lifeTimer = setInterval(() => { try { h.maybeDailyRejudge(); } catch (e) { diag.note('rejudge', e); } }, LIFE_REJUDGE_CHECK_MS);
+  lifeTimer.unref?.();
   const close = () => new Promise((resolve) => {
+    clearInterval(lifeTimer);
     server.close(() => {
       try { db.close(); } catch { /* 이미 닫힘 */ }
       resolve();

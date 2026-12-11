@@ -31,6 +31,8 @@ const words = (s) => String(s ?? '').split(' ').map((x) => x.trim()).filter(Bool
 const regOf = (s) => { const t = String(s ?? '').trim(); return t === 'absent' || t === 'nokey' ? null : intOf(t); };
 /** 칸에 글이 있는가 — 빈 칸(설정 없음)과 '읽었지만 수가 아님'(못 읽음)을 가른다(dbg1 f1-1). */
 const given = (s) => String(s ?? '').trim() !== '';
+/** /etc/shadow 를 그룹이 읽어도 되는 그룹(L-FS-02 — 사용자 결정 2026-12-12 'root · shadow 그룹만 허용'). */
+export const SHADOW_READ_GROUPS = Object.freeze(['root', 'shadow']);
 /** Windows 빌드 번호 — 10진 3~6자리(lifecycle.js 의 꾸러미 표 키 BUILD_RE 와 같은 규칙). */
 const WIN_BUILD_RE = /^\d{3,6}$/;
 
@@ -112,6 +114,8 @@ export function needFieldsOf(id, fields) {
   return base;
 }
 const missingFields = (id, fields) => { const f = fields && typeof fields === 'object' ? fields : {}; return needFieldsOf(id, f).filter((k) => !Object.hasOwn(f, k)); };
+/** 다시 판정할 수 있는 수명 항목인가(rejudgeLifecycle 이 실제로 다시 보는 항목과 같은 판정) — 읽은 칸이 다 있고 예외가 얹히기 전. */
+export const lifeRejudgable = (it) => Object.hasOwn(LIFE_CHECKS, it?.id) && !!it.fields && typeof it.fields === 'object' && !missingFields(it.id, it.fields).length;
 /**
  * '칸이 없으면 기본값 · 꺼짐' 으로 읽는 항목(반증 10회차 R-D1 — 카탈로그 18항목 전수):
  *  · L-AC-03 — nolock · chain_unread 줄이 없으면 '잠금 있음', pam_deny · conf_deny 가 비면 기본값(pam_faillock 3회).
@@ -169,11 +173,15 @@ export const JUDGES = Object.freeze({
     return U('설정 값을 읽지 못함');
   },
   'L-FS-02': (f) => {
+    // 스크립트는 'stat -c %U %G %a' — 소유자 · 그룹 **이름** · 권한(8진). 그룹 칸이 없으면 권한 칸도 없어 못 읽음(거짓 통과 금지)
     const [owner, group, mode] = words(f.stat);
-    if (!owner || !/^[0-7]{1,4}$/.test(mode || '')) return U('권한을 읽지 못함');
+    if (!owner || !group || !/^[0-7]{1,4}$/.test(mode || '')) return U('권한을 읽지 못함');
     const m = parseInt(mode, 8);
     const txt = `${owner}:${group} ${mode}`;
-    return owner === 'root' && (m & 0o027) === 0 ? P(txt) : F(txt);
+    if (owner !== 'root' || (m & 0o027) !== 0) return F(txt);
+    // 그룹 읽기(040)는 그룹이 root · shadow 일 때만(사용자 결정 2026-12-12 · 반증 10회차 S10-8: 'chgrp users /etc/shadow' 면 그 그룹 구성원이 해시를 읽는데 통과였다)
+    if ((m & 0o040) !== 0 && !SHADOW_READ_GROUPS.includes(group)) return F(`${txt} — 그룹 ${group} 이 읽을 수 있음(root · shadow 그룹만 허용)`);
+    return P(txt);
   },
   'L-SV-01': (f) => {
     if (!f.tool) return U('포트 목록을 읽지 못함');
@@ -291,8 +299,8 @@ export function rejudgeLifecycle(items, ctx) {
   let changed = false;
   const now = Number(ctx.now);
   const out = items.map((it) => {
-    if (!Object.hasOwn(LIFE_CHECKS, it.id) || !it.fields || typeof it.fields !== 'object' || it.underlying) return it;
-    if (missingFields(it.id, it.fields).length) return it;   // 판정할 칸이 모자란 저장분은 그대로(judgeTarget 과 같은 규칙)
+    // 판정할 칸이 모자란 저장분은 그대로(judgeTarget 과 같은 규칙) · 예외가 얹힌 옛 저장분도 그대로
+    if (!lifeRejudgable(it) || it.underlying) return it;
     let r;
     try { r = JUDGES[it.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
     const next = { id: it.id, ...r, fields: lifeFieldsOf(it.id, it.fields) };

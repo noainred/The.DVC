@@ -10,9 +10,9 @@
  * 자르고, detail 이 아니면 대상 이름이 든 목록을 내지 않는다(결정 3 — 이름 · 읽은 값은 관리자만).
  */
 import { parseOutput, classifyNoOutput, runAsAdmin, cleanValue, cleanTextMax } from '../parse.js';
-import { judgeTarget, summarize, applyExceptions, rejudgeLifecycle, LIFE_CHECKS, SCORE_MIN_RATIO } from '../judge.js';
+import { judgeTarget, summarize, applyExceptions, rejudgeLifecycle, lifeRejudgable, LIFE_CHECKS, SCORE_MIN_RATIO } from '../judge.js';
 import { CHECKS, checkById, AREAS } from '../catalog.js';
-import { normalizeConfig, applyConfigOp, configScopeOf, TARGET_ID_RE, VC_ID_RE, MAX_DAYS, LIMITS } from '../config.js';
+import { normalizeConfig, applyConfigOp, configScopeOf, TARGET_ID_RE, VC_ID_RE, MAX_DAYS, LIMITS, EXCEPTION_EXPIRED_KEEP_DAYS } from '../config.js';
 import { NONCE_RE } from '../script.js';
 import { normLifecycleTable, lifecycleSourceOf, lifeBasisText } from '../lifecycle.js';
 import { pruneHistory, pruneGone, HISTORY_KEEP_DAYS } from './db.js';
@@ -23,7 +23,8 @@ const RUN_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const FAILING_MAX = 500;        // 항목 상세의 실패 대상 목록 상한
 const TARGETS_PAGE_MAX = 500;   // 대상별 목록 한 쪽 상한
 /** 화면이 글로 쓰는 상수 — 화면에 숫자를 박지 않는다(루트 CLAUDE.md · 5축 4-3). */
-const LIMITS_VIEW = Object.freeze({ checks: CHECKS.length, scoreMinRatio: SCORE_MIN_RATIO, targetsPageMax: TARGETS_PAGE_MAX, failingMax: FAILING_MAX, maxDays: MAX_DAYS, reasonMax: LIMITS.reason });
+const LIMITS_VIEW = Object.freeze({ checks: CHECKS.length, scoreMinRatio: SCORE_MIN_RATIO, targetsPageMax: TARGETS_PAGE_MAX, failingMax: FAILING_MAX, maxDays: MAX_DAYS, reasonMax: LIMITS.reason,
+  exceptionKeepDays: EXCEPTION_EXPIRED_KEEP_DAYS, lifeRejudgeHours: 24 });
 export const TRIGGERS = Object.freeze(['manual', 'schedule']);
 /**
  * 회차 노트 상한(글자) — 8회차: 300 → 1000. 반증 7회차 관찰(수동 회차에 새 정지 · 두 식힘 · 끊김 · 상한이 겹치면 311자 · 끝의 '회차를 끊음(…)' 이 잘림)을
@@ -104,6 +105,9 @@ export const CUT_MIN_AGE_MS = 60_000;
  * 범위 밖 표시를 하지 않는다 — 마지막 조각의 대상만 범위 안으로 보고 나머지를 범위 밖으로 만들지 않게. part 가 없으면 예전 계약(마지막 조각 = 그 vCenter 의 전부가 아닐 수 있음을 모른다).
  */
 export const PRESENT_HOLD_MS = 10 * 60_000;
+/** 수명 항목 다시 판정 간격(사용자 결정 2026-12-12 '매일') — main.js 가 LIFE_REJUDGE_CHECK_MS 마다 maybeDailyRejudge 를 부른다. */
+export const LIFE_REJUDGE_MS = 24 * 3_600_000;
+export const LIFE_REJUDGE_CHECK_MS = 10 * 60_000;
 export const PRESENT_KEYS_MAX = LIMITS.vcenters;
 export const PRESENT_IDS_MAX = 200_000;
 
@@ -238,19 +242,30 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   let life = loadLife();
 
   /*
-   * ── 수명 표가 바뀐 뒤 다시 판정(v3.79 점검 A5-02) ────────────────────────────────────────────────
-   * 저장된 수명 항목(L-PT-02 · W-PT-02)에 읽은 칸(f)이 있으면 지금 표로 다시 판정하고 요약 칸을 고친다(judge.js rejudgeLifecycle — 판정 코어 하나).
-   * 시각은 그 행의 수집 시각(표만 바꾼 재판정) · 기록(history) · 지난 판정(prev_*)은 고치지 않는다 · 읽은 칸이 없는 옛 저장분은 다음 점검 때.
+   * ── 수명 항목 다시 판정(v3.79 점검 A5-02 · 사용자 결정 2026-12-12 '수명 항목 매일 다시 판정') ───────────────────────────
+   * 저장된 수명 항목(L-PT-02 · W-PT-02)에 읽은 칸(f)이 있으면 지금 표 · **지금 시각**으로 다시 판정하고 요약 칸을 고친다(judge.js rejudgeLifecycle — 판정 코어 하나).
+   * 언제: ① 수명 표가 바뀔 때 ② 서비스가 뜰 때 ③ 마지막 다시 판정 뒤 하루(maybeDailyRejudge — main.js 가 10분마다 묻는다). 대상에 접속하지 않는다(저장된 칸으로).
+   * 기준 시각은 한 차례에 하나(passNow — 그 차례를 시작한 시각) — 예전에는 행의 수집 시각이었다(반증 10회차 남긴 것 2: 주기 점검이 꺼져 있으면 '지난 종료일 + 통과' 가 무기한 남았다).
+   * 끝난 차례의 기준 시각은 kv(LIFE_KV)에 남긴다 — 조회가 항목마다 '판정 기준 시각'(lifeBasisAt = max(수집 시각, 그 시각))을 싣는다(화면이 '점검 시각 기준' 을 밝힌다).
+   * 90일 패치 항목(L-PT-01 · W-PT-01)은 대상 시계가 필요해 다시 판정하지 않는다. 기록(history) · 지난 판정(prev_*)은 고치지 않는다 · 읽은 칸이 없는 옛 저장분은 다음 점검 때.
    * 시간 조각(REJUDGE_SLICE_MS — 커밋 포함 · 행 상한)마다 트랜잭션 하나 + setImmediate 양보 — 6천 대여도 health 가 막히지 않게. 조각 안에서 행을 새로 읽고 바로 쓰므로(동기)
-   * 그 사이 들어온 수집 결과를 덮지 않는다(at 도 대조). 새 표가 오면 도는 일을 버리고 처음부터(세대).
+   * 그 사이 들어온 수집 결과를 덮지 않는다(at 도 대조). 결과 · 읽은 값 · 표 근거가 같은 행은 쓰지 않는다(쓰기 증폭 없음). 새 표가 오면 도는 일을 버리고 처음부터(세대).
    */
-  const rejudge = { state: 'idle', gen: 0, total: 0, done: 0, changed: 0, at: null, error: null };
-  function scheduleRejudge() {
+  const LIFE_KV = 'lifeRejudgedAt';
+  const kvInt = (k) => { let v = null; try { v = Number(st.getKv.get(k)?.v); } catch { v = null; } return Number.isSafeInteger(v) && v > 0 ? v : null; };
+  let lifeBasisAt = kvInt(LIFE_KV);
+  const rejudge = { state: 'idle', gen: 0, total: 0, done: 0, changed: 0, at: null, error: null, kind: null };
+  function scheduleRejudge(kind = 'table') {
     const g = ++rejudge.gen;
+    const passNow = now();
     let ids;
     try { ids = st.okIds.all().map((r) => r.target_id); } catch (e) { Object.assign(rejudge, { state: 'failed', error: String(e?.code || 'error').slice(0, 40) }); diag?.note('rejudge', e); return; }
-    Object.assign(rejudge, { state: ids.length ? 'running' : 'idle', total: ids.length, done: 0, changed: 0, at: now(), error: null });
-    if (!ids.length) return;
+    Object.assign(rejudge, { state: ids.length ? 'running' : 'idle', total: ids.length, done: 0, changed: 0, at: passNow, error: null, kind });
+    const finish = () => {
+      rejudge.state = 'idle';
+      try { st.putKv.run(LIFE_KV, String(passNow), passNow); lifeBasisAt = passNow; bump(); } catch (e) { diag?.note('rejudge', e); }
+    };
+    if (!ids.length) { finish(); return; }
     let i = 0; let commitMs = REJUDGE_SLICE_MS / 2;   // 첫 조각은 커밋 시간을 모른다 — 예산의 절반으로 어림하고 재서 고친다
     const step = () => {
       if (g !== rejudge.gen) return;   // 더 새 표가 왔다 — 그쪽이 처음부터 돈다
@@ -263,7 +278,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
           while (i < ids.length && n < REJUDGE_MAX_ROWS && performance.now() - t0 < budget) {
             const r = st.latestOne.get(ids[i]); i += 1; n += 1;
             if (!r || r.state !== 'ok') continue;
-            const res = rejudgeLifecycle(toRaw(r.items), { now: r.at, lifecycle: life });
+            const res = rejudgeLifecycle(toRaw(r.items), { now: passNow, lifecycle: life });
             if (!res.changed) continue;
             const sum = summarize(res.items, { admin: r.admin == null ? null : !!r.admin });
             wrote += Number(st.rejudgeUp.run(JSON.stringify(res.items.map(storeItem)), sum.score ?? null, sum.scoreState, sum.pass, sum.fail, sum.na, sum.unread, sum.exception, sum.highFail, r.target_id, r.at).changes || 0);
@@ -280,10 +295,23 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       rejudge.done = i; rejudge.changed += wrote;
       if (wrote) bump();
       if (i < ids.length) setImmediate(step);
-      else rejudge.state = 'idle';
+      else finish();
     };
     setImmediate(step);
   }
+  /** 하루 한 번(마지막으로 끝난 다시 판정 뒤 LIFE_REJUDGE_MS) — 도는 중이면 두고 · 시계가 거꾸로 갔으면 다시. 시작했으면 true. */
+  function maybeDailyRejudge() {
+    if (rejudge.state === 'running') return false;
+    const t = now();
+    if (lifeBasisAt != null && t >= lifeBasisAt && t - lifeBasisAt < LIFE_REJUDGE_MS) return false;
+    scheduleRejudge('daily');
+    return true;
+  }
+  /** 항목의 수명 판정 기준 시각 — 다시 판정할 수 있는 항목이면 max(수집 시각, 마지막 다시 판정 시각) · 아니면 수집 시각. 수명 항목이 아니면 null. */
+  const lifeBasisOf = (it, rowAt) => {
+    if (!Object.hasOwn(LIFE_CHECKS, it.id)) return null;
+    return lifeRejudgable(it) && lifeBasisAt != null ? Math.max(rowAt, lifeBasisAt) : rowAt;
+  };
 
 
   /*
@@ -348,6 +376,8 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       historyDays: HISTORY_KEEP_DAYS, configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null, lifecycle: lifecycleSourceOf(life),
       // 다시 판정의 상태만(수 · 진행률은 싣지 않는다 — 전 법인 대상 수라 범위 계정 화면(routes forViewer)에 새면 안 된다)
       lifecycleRejudge: { state: rejudge.state, at: rejudge.at, error: rejudge.error },
+      // 수명 항목의 마지막 다시 판정 기준 시각(사용자 결정 2026-12-12 — 화면 '점검 시각 기준' 의 근거) · 없으면 null
+      lifecycleBasisAt: lifeBasisAt,
       // 연결 · 뜻밖의 오류 수(반증 10회차 S10-1 · S10-3) — 운영 단서라 관리자 판본만(routes forViewer 가 pid 와 같이 가린다)
       ...(diag ? diag.view() : {}) };
   }
@@ -605,6 +635,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         .sort((x, y) => (x.avg ?? 101) - (y.avg ?? 101) || x.vcenterId.localeCompare(y.vcenterId)),
       lastRun: (() => { const r = st.runs.all()[0]; return r ? runView(r) : null; })(),
       lifecycle: lifecycleSourceOf(life),
+      lifecycleBasisAt: lifeBasisAt,
       limits: LIMITS_VIEW,
       generatedAt: c.now,
     };
@@ -653,7 +684,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       v.fail += 1; byVc.set(r.vcenter_id, v); failN += 1;
       const o = String(it.observed ?? '').slice(0, 120);
       observed.set(o, (observed.get(o) || 0) + 1);
-      if (failing.length < FAILING_MAX) failing.push({ targetId: r.target_id, name: r.name, vcenterId: r.vcenter_id, observed: it.observed ?? null, newFail: prevResOf(r, c).get(id) === 'pass', at: r.at });
+      if (failing.length < FAILING_MAX) failing.push({ targetId: r.target_id, name: r.name, vcenterId: r.vcenter_id, observed: it.observed ?? null, newFail: prevResOf(r, c).get(id) === 'pass', at: r.at, lifeBasisAt: lifeBasisOf(it, r.at) });
     }
     return { check: cat, byVcenter: [...byVc.values()].sort((x, y) => y.fail - x.fail), observedTop: [...observed.entries()].sort((x, y) => y[1] - x[1]).slice(0, 10).map(([value, n]) => ({ value, n })), failing, failingTruncated: failN > failing.length };
   }
@@ -698,8 +729,11 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const c = viewCtx();
     const r = eff(r0, c);
     const prev = prevResOf(r, c);
+    const rawById = new Map(toRaw(r.items).map((i) => [i.id, i]));   // 예외를 얹기 전 항목(읽은 칸 — 판정 기준 시각)
     const items = itemsOf(r, c).map((it) => ({ ...catalogOf(it.id), readHow: readHowFor(catalogOf(it.id), it), result: it.result, observed: it.observed ?? null, reason: it.reason || null, underlying: it.underlying || null,
-      exceptionUntil: it.exceptionUntil || null, newFail: it.result === 'fail' && prev.get(it.id) === 'pass' }));
+      exceptionUntil: it.exceptionUntil || null, newFail: it.result === 'fail' && prev.get(it.id) === 'pass',
+      // 수명 항목의 판정 기준 시각(지원 종료일과 견준 시각 — 매일 다시 판정) · 그 밖 항목은 null(점검 시각 = at)
+      lifeBasisAt: lifeBasisOf(rawById.get(it.id) || it, r.at) }));
     // 못 읽은 · 겹친 회차면 지난 판정을 함께 — 알려진 실패가 '못 읽음' 뒤로 숨지 않게(5축 1-8)
     const lastJudged = r.state !== 'ok' && r.prev_items && r.prev_items !== '[]'
       ? { at: r.prev_at ?? null, items: applyExceptions(toRaw(r.prev_items), c.ex.get(r.target_id), c.now).filter((i) => i.result === 'fail').map((i) => ({ id: i.id, title: checkById.get(i.id)?.title || i.id, severity: checkById.get(i.id)?.severity || null, observed: i.observed ?? null })) }
@@ -732,10 +766,12 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       const cur = loadCfg();
       // 예외는 그 대상의 OS 항목에만(dbg1 d1) — 대상의 OS 는 최신 결과에서(없으면 검사하지 않는다: 얹힐 결과가 없다)
       const osOf = (tid) => { const o = st.osOf.get(String(tid ?? ''))?.os; return o === 'linux' || o === 'windows' ? o : null; };
-      const next = applyConfigOp(cur, a.req, { now: now(), actor: String(a.actor || ''), newId: () => `x${now().toString(36)}${(++idSeq).toString(36)}`, osOf });
+      const stats = {};
+      const next = applyConfigOp(cur, a.req, { now: now(), actor: String(a.actor || ''), newId: () => `x${now().toString(36)}${(++idSeq).toString(36)}`, osOf, stats });
       st.putCfg.run(JSON.stringify(next), now());
       bump();
-      return next;
+      // 지운 지난 예외 수(사용자 결정 2026-12-12 — 포탈이 감사 로그에 남긴다) — 설정 문서 칸이 아니다(저장하지 않는다)
+      return Number.isSafeInteger(stats.prunedExceptions) && stats.prunedExceptions > 0 ? { ...next, prunedExceptions: stats.prunedExceptions } : next;
     }
     /*
      * v3.79 보안 자료 꾸러미의 수명 표 — 포탈이 서명 · 해시 · 형식을 확인한 꾸러미에서 뽑아 넘긴다. **여기서 다시 검사**한다(아는 칸 · 상한 · 타입 —
@@ -762,7 +798,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     throw bad('설정 연산이 틀렸습니다');
   }
 
-  // 기동 때 한 번 — 지난 실행이 다시 판정하다 멈췄으면(재시작) 마저 한다(같은 표로 판정된 행은 바뀌지 않아 쓰지 않는다) · 첫 조각은 다음 틱(아래 함수가 다 정의된 뒤)
-  scheduleRejudge();
-  return { health, run, ingest, query, config };
+  // 기동 때 한 번 — 지금 표 · 지금 시각으로(지난 실행이 다시 판정하다 멈췄거나 업그레이드로 내장 표가 바뀌었을 수 있다 · 같은 결과인 행은 쓰지 않는다) · 첫 조각은 다음 틱
+  scheduleRejudge('start');
+  return { health, run, ingest, query, config, maybeDailyRejudge };
 }

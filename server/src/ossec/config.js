@@ -19,6 +19,12 @@ export const MAX_DAYS = 365;
 // 통신 상한(1MB)을 넘는다. 크기는 라우트가 바이트로 막는다(dbg1 a5 · f1-6 — 예전 주석 '1만 ≈ 0.6MB 라 상한 안' 은 봉인 팽창을 빼고 셈한 것).
 export const LIMITS = Object.freeze({ exclusions: 5000, exceptions: 5000, selected: 10_000, reason: 200, vcenters: 200 });
 /**
+ * 기한이 지난 예외를 남겨 두는 날(사용자 결정 2026-12-12 · 반증 10회차 S10-6): 예외를 더할 때 기한이 지난 지 이 날수를 넘은 예외를 먼저 지운 뒤 개수 상한을 본다
+ * (지난 예외가 상한 5000 을 채워 새 예외를 막았다). 이 날수 동안은 누가 언제 끝났는지 화면에서 볼 수 있다. 예외는 지나면 원래 결과라 지워도 판정이 같다.
+ * 빼기(결정 24 — 기한이 지나도 저절로 다시 넣지 않음)는 건드리지 않는다.
+ */
+export const EXCEPTION_EXPIRED_KEEP_DAYS = 30;
+/**
  * 설정 수 칸의 범위 — 정규화(normalizeConfig) · 저장 검사(applyConfigOp) · 오류 문구가 이 상수 하나를 쓴다.
  * 화면은 숫자를 박지 않고 이 값을 받는다(라우트가 설정 조회 응답에 싣는다 — 루트 CLAUDE.md '주기 · 상한 숫자를 화면에 박지 말 것').
  */
@@ -110,9 +116,10 @@ const targetOf = (v) => { const t = String(v ?? ''); if (!TARGET_ID_RE.test(t)) 
  * 변경 연산 하나를 적용한 **새 문서**를 돌려준다(입력은 바꾸지 않는다). rev 가 다르면 409.
  * @param {object} cur normalizeConfig 결과
  * @param {{ op:string, rev:number, ... }} req
- * @param {{ now:number, actor:string, newId:()=>string, osOf?:(targetId:string)=>('linux'|'windows'|null) }} ctx  osOf — 대상의 최신 결과 OS(예외 검사)
+ * @param {{ now:number, actor:string, newId:()=>string, osOf?:(targetId:string)=>('linux'|'windows'|null), stats?:object }} ctx  osOf — 대상의 최신 결과 OS(예외 검사) ·
+ *   stats — 넘기면 연산이 한 일을 적는다(exception-add: prunedExceptions — 지운 지난 예외 수)
  */
-export function applyConfigOp(cur, req, { now, actor, newId, osOf = null }) {
+export function applyConfigOp(cur, req, { now, actor, newId, osOf = null, stats = null }) {
   if (!req || typeof req !== 'object') throw bad('요청 형식이 아닙니다');
   if (req.rev !== cur.rev) throw Object.assign(new Error('다른 사람이 먼저 설정을 바꿨습니다 — 화면을 새로 읽고 다시 저장하세요'), { status: 409, code: 'rev-mismatch', rev: cur.rev });
   const next = structuredClone(cur);
@@ -170,6 +177,11 @@ export function applyConfigOp(cur, req, { now, actor, newId, osOf = null }) {
       if (tos && checkById.get(req.checkId).os !== tos) throw bad(`이 대상(${tos === 'linux' ? 'Linux' : 'Windows'})의 항목이 아닙니다`);
       // 기한이 지난 예외는 없는 것으로 보고 새 것으로 바꾼다(dbg1 d9 — '이미 예외가 있습니다' 409 였다)
       next.exceptions = next.exceptions.filter((x) => !(x.targetId === targetId && x.checkId === req.checkId && x.until <= now));
+      // 기한이 지난 지 EXCEPTION_EXPIRED_KEEP_DAYS 를 넘은 예외를 지운 뒤 상한을 본다(사용자 결정 2026-12-12) — 지운 수는 stats 로(감사 로그)
+      const keepFrom = now - EXCEPTION_EXPIRED_KEEP_DAYS * DAY;
+      const before = next.exceptions.length;
+      next.exceptions = next.exceptions.filter((x) => x.until >= keepFrom);   // 지난 지 정확히 30일은 남긴다(30일을 "넘은" 것만)
+      if (stats) stats.prunedExceptions = before - next.exceptions.length;
       if (next.exceptions.some((x) => x.targetId === targetId && x.checkId === req.checkId)) throw Object.assign(new Error('이미 예외가 있습니다'), { status: 409, code: 'exists' });
       if (next.exceptions.length >= LIMITS.exceptions) throw bad('예외가 너무 많습니다');
       // 이름 · vCenter 도 싣는다 — 빼기 목록과 같이 화면이 내부 id 대신 이름을 보인다(Chromium 판독: 예외 목록에 'vm|vc…|uuid' 가 나왔다).
