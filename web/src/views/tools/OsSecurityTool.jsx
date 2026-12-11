@@ -22,7 +22,7 @@ import {
   unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint, isNotInstalled,
   notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
   exceptionUntilText, ratioText, judgedText, historyScoreText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
-  runStateText, busyText, retryStoppedText, lifeBasisText, itemBasisText, prunedText, expiredKeepText, svcDiagText,
+  runStateText, busyText, retryStoppedText, lifeBasisText, itemBasisText, prunedText, expiredKeepText, svcDiagText, sharedParentText,
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
@@ -642,6 +642,7 @@ function InstallGuide({ sup, reason }) {
         <li>이 포탈과 같은 판{ins.version ? `(v${ins.version})` : ''}의 오프라인 설치 패키지{ins.package ? `(${ins.package})` : ''}와 서명 파일{ins.manifest ? `(${ins.manifest})` : ''}을 서버의 같은 폴더에 올리고 그 폴더에서 패키지를 풉니다 — install.sh 가 그 폴더에서 서명 파일을 찾습니다.</li>
         <li>풀린 폴더로 들어가 아래 명령을 실행합니다. 설치 패키지의 서명을 먼저 확인하고, 보안 서비스 계정(vmportal-sec)과 격리 단위(vmware-portal-sec.service)를 만듭니다.
           <pre className="oss-cmd">{ins.command}</pre>
+          <span className="oss-dim">{sharedParentText(ins.prefix)}</span>
         </li>
         <li>포탈이 다시 뜬 뒤 이 탭이 'systemd 단위(격리 …)' 로 보이면 끝입니다. 상태 칸이 그대로(‘{missingTexts(reason).kpi}’)면 install.sh 출력의 ⚠ 줄에 단위를 깔지 않은 사유(계정 · 설치 폴더 권한)가 있습니다.</li>
       </ol>

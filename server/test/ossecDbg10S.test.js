@@ -925,3 +925,34 @@ test('R 몫 — 회차 노트 상한 1600(실행기 10회차 노트 최악 1,245
     assert.doesNotMatch(HND.FAILURE_TEXT[code], /계정을 고친 뒤/, code);
   }
 });
+
+/* ═════════ 메인(합친 뒤) — 설치 안내가 install.sh vp_prefix_unit_visible 과 같은 규칙(I '실기 3' · 단위가 못 보는 경로) ═════════ */
+test('메인 — 설치 안내: /home · /root · /run/user · /tmp · /var/tmp 아래 설치 폴더는 install.sh 처럼 거부(셸 함수와 같은 입력 대조 · 링크를 푼 경로도) · 명령 없음', { skip: process.platform !== 'linux' }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const MODE = await import('../src/ossec/mode.js');
+  const inst = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'packaging', 'offline', 'install.sh'), 'utf8');
+  const a = inst.indexOf('vp_prefix_unit_visible() {');
+  assert.ok(a > 0, '셸 함수를 찾았다');
+  const fn = inst.slice(a, inst.indexOf('\n}\n', a) + 3);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-unitvis-'));
+  try {
+    // 링크: 숨는 자리 밖(/dev/shm — tmpfs · 시험이 시스템 폴더에 쓰지 않게)에 둔 링크가 /tmp 아래를 가리키면 둘 다 거부(링크를 푼 경로). /dev/shm 이 없으면 링크 칸은 뺀다
+    const shm = fs.existsSync('/dev/shm') ? fs.mkdtempSync('/dev/shm/ossec-unitvis-') : null;
+    try {
+      const link = shm ? path.join(shm, 'lnk') : null;
+      if (link) fs.symlinkSync(tmp, link);
+      const inputs = ['/opt/vmware-portal', '/data/vp', '/home/u/vp', '/home', '/homes/vp', '/root/vp', '/run/user/1000/vp', '/run/users/vp', '/tmp/vp', '/tmpx/vp', '/var/tmp/vp', '/var/tmpx/vp',
+        '/srv/vp', ...(link ? [path.join(link, 'vp'), link] : [])];
+      const bash = spawnSync('bash', ['-c', `${fn}\nfor p in "$@"; do if vp_prefix_unit_visible "$p" 2>/dev/null; then echo 1; else echo 0; fi; done`, 'x', ...inputs], { encoding: 'utf8' });
+      assert.equal(bash.status, 0, bash.stderr);
+      const sh = bash.stdout.trim().split('\n').map((x) => x === '1');
+      assert.equal(sh.length, inputs.length);
+      for (const [i, p] of inputs.entries()) assert.equal(MODE.installPrefixUnitVisible(p), sh[i], `규칙이 갈린다: ${JSON.stringify(p)} (install.sh ${sh[i]})`);
+      if (link) assert.equal(MODE.installPrefixUnitVisible(path.join(link, 'vp')), false, '링크를 푼 경로가 /tmp 아래면 거부');
+    } finally { if (shm) fs.rmSync(shm, { recursive: true, force: true }); }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  const h = MODE.installHint({ configDir: '/etc/vmware-portal', here: '/home/ops/vp/app/server/src/ossec/mode.js', user: 'vmportal', version: '3.87.4', port: '4000' });
+  assert.equal(h.why, 'prefix-hidden'); assert.equal(h.command, null); assert.equal(h.standard, false);
+  const ok = MODE.installHint({ configDir: '/etc/vmware-portal', here: '/data/vp/app/server/src/ossec/mode.js', user: 'vmportal', version: '3.87.4', port: '4000' });
+  assert.equal(ok.why, ''); assert.equal(ok.command, 'sudo ./install.sh --prefix /data/vp');
+});

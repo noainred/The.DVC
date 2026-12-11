@@ -18,6 +18,7 @@
  * 보안 서비스 폴더(소켓 · 토큰 · DB)도 길이 정한다(`ossecDirFor`): systemd 는 단위의 OSSEC_DIR, child 는 CONFIG_DIR/ossec.
  * 자식에는 OSSEC_DIR 을 넘기지 않으므로(supervisor childEnv) 포탈이 OSSEC_DIR 을 들고 있어도 데모에서 두 쪽이 어긋나지 않는다.
  */
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +85,25 @@ export function installPrefixOk(v) {
   if ((top === 'usr' || top === 'var' || top === 'home') && !rest.slice(1).includes('/')) return false;
   return true;
 }
+/**
+ * install.sh `vp_prefix_unit_visible` 과 같은 규칙(반증 10회차 I '실기 3' — 메인이 화면 안내에 맞춤): 포탈 · 보안 서비스 단위는 ProtectHome=true · PrivateTmp=true 라
+ * /home · /root · /run/user · /tmp · /var/tmp 아래의 설치 폴더를 단위 안에서 보지 못한다(systemd.exec(5)) — install.sh 가 거부하므로 그 명령을 보이지 않는다.
+ * 준 경로와 링크를 푼 경로(`readlink -m` 처럼 — 있는 마디까지 실경로 · 없는 마디는 그대로) 둘 다 본다. 시험(`ossecDbg10R` 메인 절)이 셸 함수와 같은 입력으로 대조한다.
+ */
+const UNIT_HIDDEN_RE = /^\/(home|root|run\/user|tmp|var\/tmp)\//;
+function resolveLikeReadlinkM(p) {
+  const parts = path.resolve(p).split('/').filter(Boolean);
+  for (let i = parts.length; i >= 0; i -= 1) {
+    const head = `/${parts.slice(0, i).join('/')}`;
+    try { const real = fs.realpathSync(head); return path.join(real, ...parts.slice(i)); } catch { /* 없는 마디 — 한 단계 위로 */ }
+  }
+  return p;
+}
+export function installPrefixUnitVisible(v) {
+  const raw = String(v ?? '');
+  for (const x of [raw, resolveLikeReadlinkM(raw)]) if (UNIT_HIDDEN_RE.test(`${x}/`)) return false;
+  return true;
+}
 /** 셸에 그대로 붙여도 되게 — 안전 글자 밖이면 작은따옴표로 감싼다(보이기만 한다 · 실행하지 않는다). */
 export const shellArg = (v) => (/^[A-Za-z0-9._/@%+=:,-]+$/.test(v) ? v : `'${String(v).replace(/'/g, `'\\''`)}'`);
 /**
@@ -101,6 +121,7 @@ export function installHint({ configDir, here = fileURLToPath(import.meta.url), 
   let why = '';
   if (!prefix) why = 'layout';
   else if (!installPrefixOk(prefix)) why = 'prefix';
+  else if (!installPrefixUnitVisible(prefix)) why = 'prefix-hidden';
   else if (!configDir || path.resolve(configDir) !== INSTALL_DEFAULT.configDir) why = 'config-dir';
   else if (!u || !INSTALL_USER_RE.test(u)) why = 'user';
   else if (u === SEC_USER) why = 'sec-user';   // 돌려도 보안 단위가 깔리지 않는 명령을 보이지 않는다

@@ -356,3 +356,18 @@ describe('반증 10회차 화면(W2) — 정지 대상 다시 시도 · 판정 �
     expect(T.lastRunTail({ id: 'r', finished: 5, done: 9, planned: 9 }, null)).toBe(' · 9 / 9대');
   });
 });
+
+describe('설치 안내 — 반증 10회차 I(단위가 못 보는 경로 · 공유 위 폴더)', () => {
+  it('prefix-hidden — 명령 대신 사유 · 공유 위 폴더 — 멈춤 · 우회 인자를 사실대로 · 백틱 없음', () => {
+    const t = T.installWhyText({ why: 'prefix-hidden', prefix: '/home/u/vp' });
+    expect(t).toMatch(/\/home\/u\/vp/);
+    expect(t).toMatch(/ProtectHome/);
+    const s = T.sharedParentText('/data/vp');
+    expect(s).toMatch(/^\/data\/vp 를/);
+    expect(s).toMatch(/--allow-shared-parent/);
+    expect(s).toMatch(/아무것도 바꾸지 않고 멈추/);
+    expect(T.sharedParentText(null)).toMatch(/^설치 폴더를 찾아가는/);
+    expect((t + s).includes('`')).toBe(false);
+  });
+});
+

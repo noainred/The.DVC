@@ -40,6 +40,7 @@ export function installWhyText(ins) {
   const why = ins?.why;
   const tail = ' 보안 서비스는 install.sh 배치에서만 씁니다 — 설치 문서(OFFLINE-INSTALL.md)의 ‘보안 서비스’ 절을 보세요.';
   if (why === 'prefix') return `설치 경로가 install.sh 가 받는 경로(영문 · 숫자 · . _ - / 만 · 시스템 폴더 밖)가 아니어서 명령을 만들지 않았습니다.${tail}`;
+  if (why === 'prefix-hidden') return `설치 경로(${ins?.prefix || '—'})가 /home · /root · /run/user · /tmp · /var/tmp 아래라 명령을 만들지 않았습니다 — 포탈 · 보안 서비스 단위(ProtectHome · PrivateTmp)가 그 폴더를 단위 안에서 비워 실행하지 못하므로 install.sh 가 거부합니다. 다른 전용 폴더로 다시 설치하세요.${tail}`;
   if (why === 'sec-user') return '포탈이 보안 서비스 계정(vmportal-sec)으로 돌고 있어 명령을 만들지 않았습니다 — 보안 서비스는 포탈과 다른 계정으로만 돕니다(포탈을 다른 --user 로 설치).';
   if (why === 'user') return `서비스 계정 이름(${ins?.user || '—'})이 install.sh 의 계정 규칙(영문 소문자 · 숫자 · _ · -)에 맞지 않아 안내할 명령을 만들지 않았습니다.${tail}`;
   if (why === 'port') return `포탈 포트를 읽지 못해 안내할 명령을 만들지 않았습니다.${tail}`;
@@ -451,4 +452,12 @@ export function svcDiagText(h, fmt) {
   if (e) parts.push(`뜻밖의 오류 ${k(e.count)}건${Number.isSafeInteger(e.lastAt) && e.lastAt > 0 ? `(마지막 ${fmt(e.lastAt)} · ${String(e.lastWhere || '—').slice(0, 40)} · ${String(e.lastCode || '—').slice(0, 40)} — 서비스 로그 [ossec])` : ''}`);
   const bad = (c && ((c.refused > 0) || (c.waitTimeouts > 0) || (c.readFails > 0))) || (e && e.count > 0);
   return { tone: bad ? 'warn' : 'muted', text: `서비스가 켜진 뒤 — ${parts.join(' · ')}` };
+}
+/**
+ * 설치 명령 아래 — install.sh 가 아무것도 바꾸기 전에 멈추는 경우(반증 10회차 I D1 · 사용자 결정 '거부 + 우회 인자'). 위 길의 소유 · 권한 · ACL 은 포탈 계정으로 다 볼 수 없어
+ * (ACL · 남의 폴더) 명령을 숨기지 않고 사실과 할 일을 글로 둔다. prefix 는 서버 값.
+ */
+export function sharedParentText(prefix) {
+  const p = typeof prefix === 'string' && prefix ? `${prefix} 를` : '설치 폴더를';
+  return `${p} 찾아가는 위 폴더 길을 root 말고 다른 계정도 바꿀 수 있으면(소유자 · 그룹 · 기타 쓰기 · ACL) install.sh 가 아무것도 바꾸지 않고 멈추며 사유를 알립니다 — 위 폴더를 root 전용으로 고치고 다시 실행하세요. 공유 위 폴더를 알고도 쓰려면 --allow-shared-parent 를 붙입니다(설치 · 제거 모두).`;
 }
