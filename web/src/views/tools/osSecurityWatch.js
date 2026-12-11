@@ -1,5 +1,5 @@
 /**
- * osSecurityWatch.js — 'OS 보안 점검' 화면의 **회차 지켜보기 · 진행 조회**를 순수 상태 기계 하나로(반증 6회차 뒤 재설계 · 7 ~ 10회차 반증 반영).
+ * osSecurityWatch.js — 'OS 보안 점검' 화면의 **회차 지켜보기 · 진행 조회**를 순수 상태 기계 하나로(반증 6회차 뒤 재설계 · 7 ~ 11회차 반증 반영).
  *
  * 왜: 반증 W 4 ~ 6회차의 낮음 11건(W4-1 · W5-2 · W5-3 · W6-1 · W6-2 …)은 모두 '앞 회차를 고친 줄' 이 새로 만든 것이었다 — 규칙이 ref 열 개와
  *   effect 셋 · 판정 함수 열다섯에 나뉘어, 한 곳을 고치면 다른 곳의 전제가 깨졌다(루트 CLAUDE.md '부분 수정을 멈추고 구조를 다시 설계' · 사용자 결정 12-08).
@@ -8,13 +8,17 @@
  *
  * 상태(initWatch):
  *   ord      요청 번호(보낸 차례 — 두 경로와 POST /run 이 함께 쓴다). '늦게 닿은 옛 응답' · '지켜보기 시작 뒤에 보냈나' 는 시각이 아니라 이 번호로 가른다.
+ *            보낸 차례는 **서버에 닿은 차례가 아니다**(연결이 다르다) — 응답 하나를 받고 나서 보낸 요청만 그 응답보다 서버에 늦게 닿는다(반증 11회차 W11-2).
  *   base     GET /tools/os-security — q(가는 요청 { no, at: 보낸 시각, step }) · sent(마지막으로 보낸 { no, step }) · no · at(반영한 응답의 번호 · 보낸 시각) ·
- *            body(성공 본문) · down(503 보안 서비스 사유 본문) · err(오류 상자) · stale(다시 읽기 실패 한 줄) · seen(값을 한 번이라도 받음)
- *   svc      GET /tools/os-security/service — q · sent · no · at · body(마지막 성공 본문) · failed(마지막 시도 실패) · status(마지막 상태 · 성공 200) · fails(연속 실패 · 성공에 0)
- *   watch    지켜보는 회차 | null — id(회차 id · '*' 는 세우는 중 · id 없는 202: 다음에 보는 회차 · '?' id 없는 옛 응답의 도는 회차) · since(이 번호부터 '시작 뒤') ·
+ *            rcv(그 응답을 받은 때의 ord — 그 뒤 번호의 요청은 그 응답을 받은 뒤에 보냈다 · I13 다) · body(성공 본문) · down(503 보안 서비스 사유 본문) · err(오류 상자) ·
+ *            stale(다시 읽기 실패 한 줄) · seen(값을 한 번이라도 받음)
+ *   svc      GET /tools/os-security/service — q · sent · no · rcv · at · body(마지막 성공 본문) · failed(마지막 시도 실패) · status(마지막 상태 · 성공 200) · fails(연속 실패 · 성공에 0)
+ *   watch    지켜보는 회차 | null — id(회차 id · '*' 는 세우는 중(409 busy runId null) — 이름 없는 202 · runId 칸 없는 409 도 '*' · '?' id 없는 회차. 이름 없는 202 · runId 칸 없는 409 ·
+ *            id 없는 회차는 **어느 서버 판도 보내지 않는다**(첫 판부터 202 · 409 busy 에 runId · 실행기 running 에 id — 반증 11회차 L-5) — 닿지 않는 방어 길이다) · since(이 번호부터 '시작 뒤') ·
  *            seed(그 회차를 알려 준 응답 번호) · serial · fails(이 지켜보기 안의 /service 실패 — 폴링 간격. 성공에 0) · bfails(마지막으로 전체 현황을 보낸 뒤의
  *            /service 실패 — 자동 전체 현황 차례 · 이 지켜보기에서 아직 안 보냈거나 /service 가 읽혔으면 null) · hint(409 busy null — 응답 값이 없을 때 '세우는 중') ·
- *            peak(띠에 보인 가장 큰 진행 수와 그 응답 { id, done, src, at } — 이름 있는 회차만)
+ *            peaks(띠에 보인 회차마다 가장 큰 진행 수와 그 응답 [{ id, done, src, at }] — 이름 있는 회차만 · 최근 PEAK_IDS 개 · 반증 11회차: 한 칸이라
+ *            지켜보는 동안 권한 없는 전체 현황이 다른 회차를 보이면 앞 회차의 최고치를 덮어 그 회차로 돌아온 띠가 29 → 0 으로 뒤로 갔다)
  *   ended    끝 처리한 이름 있는 회차 [{ id, fence: 끝낸 때의 ord }](최근 ENDED_MAX 개) — 그 끝 전에 보낸 응답으로는 다시 지켜보지 않는다 · 끝 뒤에 보낸
  *            응답이 그 id 가 돈다고 하면 끝 처리가 틀렸던 것(못 읽음의 전체 현황 · 서버 다시 시작 사이 등)이라 되살린다(I3 · W8-3)
  *   fence    마지막으로 지켜보기를 내린 때의 ord — 그때까지 보낸 응답의 이름 없는 값('*' · '?')은 바로 믿지 않고 새로 읽는다
@@ -22,11 +26,12 @@
  *   notice   지금 점검 알림(202 시작 · 409 busy)의 수명 { seq, kind: 'run' | 'busy', id, after: 생긴 때의 ord, serial: 묶인 지켜보기(null 이면 기다림), bindId,
  *            endedAlready, dropped: 오류 상자로 내려 기다리는 중 } — 글은 화면이 만들고(osSecurityState shownMsg) 보일지 · '이미 끝남' 인지는 여기서만 정한다
  *            (W8 — 화면의 noticeEpoch · noticeLive · onWatch 를 걷어 냄 · 규칙 N1 ~ N4) · noticeSeq: 알림 번호(화면 알림의 seq 와 맞춘다)
- *   check    확인 시계로 다시 읽은 수 { n } | null — 확인할 것이 없으면(unsettled 거짓) 비운다(I13 · W9-2)
+ *   check    확인 시계로 다시 읽은 수 { n }(CHECK_RETRIES 에서 더 세지 않음 — 그 뒤는 36초 간격) | null — 확인할 것이 없으면(unsettled 거짓) 비운다(I13 · W9-2 · L-2)
  *   ends     회차 끝 처리 수(화면: 보이는 탭 다시 읽기) · out: 이번 사건이 보낸 요청 [{ path, no }](실행기가 그대로 보낸다)
  *
  * 사건(ev.now — 그 순간의 시각. '보냄' 은 따로 사건이 아니다: 보내기로 정한 그 사건 안에서 번호를 정하고 out 에 싣는다):
  *   open · reload(머리 · 한 줄 · **오류 상자**의 다시 읽기 — 사람의 동작 · 반증 10회차 W10-1) → 전체 현황 + /service · reloadBase(쓰기 성공) → 전체 현황
+ *   (오류 상자 중이면 다시 읽기처럼 + /service — 반증 11회차 L-1)
  *   post(화면이 POST /run 을 보냄 — 번호만) · run { status, data }(그 응답 — 202 · 409 busy(runId | null) · 409 no-targets · 그 밖)
  *   reply { path, no, r }(readJson 결과 — 성공 · 503 · 실패 · 403. 401 은 상태 없는 실패로 닿는다 — isDenied) ·
  *   tick { key }(시계 — timerPlan 의 key 와 같을 때만 · 아니면 늦은 시계로 버린다)
@@ -38,30 +43,35 @@
  *   |     | 이름 없는 값은 끝 처리 뒤에 보낸 응답만 바로 믿는다(fence — 그 전 것이면 새로 읽음) · 끝 뒤에 보낸 응답이 끝낸 회차가 돈다고 하면 되살려 다시 지켜본다(W8-3) ·
  *   |     | 지켜보는 동안 끝낸 회차 기억의 fence 는 모두 그 지켜보기의 since 보다 작다(끝 처리는 지켜보던 회차만 · 새 지켜보기 · 이름 붙이기는 since = ord + 1) —
  *   |     | 그래서 지켜보는 동안의 응답(since 뒤에 보냄)에는 끝낸 회차 확인이 필요 없다(반증 10회차 W10-3 E1 · E2 — 죽은 줄을 지움) ·
- *   |     | fence 이하 번호로 가는 요청은 많아야 한 경로다(fence 를 올리는 사건은 한 경로의 응답이거나 두 경로를 다시 보낸다 — freshRead 의 '>' 가 '>=' 와 같은 까닭) |
+ *   |     | fence 이하 번호로 가는 요청은 많아야 한 경로다(fence 를 올리는 사건은 한 경로의 응답이거나 두 경로를 다시 보낸다 — freshRead 의 '>' 가 '>=' 와 같은 까닭) ·
+ *   |     | /run 응답은 지켜보는 회차를 바꾸지 않는다(I4 — 반증 11회차 W11-2: 그 응답이 도는 회차를 끝 처리해 같은 회차를 두 번 끝냈다) |
  *   | I4  | 끝은 '시작 뒤에 보낸' 응답만 정한다 — /service 가 살아 있으면 /service 만, 못 읽으면(연속 실패 · 403) 마지막 /service 성공보다 나중에 보낸 전체 현황도
  *   |     | (N1 ② · 1회차 R6 · W7-5). '시작' 은 지켜볼 회차를 안 때 — 새 지켜보기 · '*' 에 이름을 붙일 때(시드 82). 같은 사건에서 전체 현황 뒤에 보낸 /service 도
  *   |     | 그 전체 현황이 심은 지켜보기의 '시작 전' 이다(연결이 달라 서버에 닿는 차례는 보낸 차례와 다를 수 있다 — 띠가 다음 폴링까지 남는 쪽을 고름) ·
- *   |     | /run 응답은 POST 를 보낸 때의 값 — 지켜보는 회차를 알려 준 응답(seed · 없으면 since)을 POST 뒤에 보냈을 때만 그쪽이 이긴다(POST 전에 보낸 응답이 POST 뒤에
- *   |     | 닿은 것은 진다 — W8-1) · 이름 없는 409/202 는 지켜보던 회차를 끝내지 않는다 |
+ *   |     | /run 응답(POST 가 서버에 닿은 때의 값)은 지켜보지 않을 때만 지켜보기를 심는다 — 지켜보는 중이면 그 회차가 같을 때 알림을 묶고, 다르면 알림을 기다림으로 두고
+ *   |     | 그 응답 뒤에 보낸 /service(응답을 받고 보냄 — 서버에도 POST 뒤에 닿는다)가 정한다(N2 — 그 회차를 보이면 바꾸고 아니면 '그 사이 끝났습니다'). 예전에는 보낸 차례로
+ *   |     | 견줘 POST 가 이기게 했다(W8-1) — 보낸 차례 ≠ 닿은 차례라 거꾸로 닿은 때 I3 을 어겼다(반증 11회차 W11-2) |
  *   | I5  | 세우는 중(starting)은 끝이 아니다 — '*' 를 이어 지켜본다. 지켜보던 회차가 있으면 그 회차는 끝 · 세우는 회차를 '*' 로(W5-1) |
  *   | I6  | 띠 ⟺ 지켜보기 — 지켜보는 동안 띠가 늘 있고(진행 모름 · 세우는 중 포함) 끝나면 없다. 오류 상자면 둘 다 없다 |
  *   | I7  | 띠의 값은 '시작 뒤' 응답 중 가장 나중에 보낸 것(돌지 않음이라 끝을 정하지 못한 응답은 건너뜀 — W6-1) · 진행 수와 그 시각은 그 수를 준 응답 ·
- *   |     | 같은 회차의 진행 수는 뒤로 가지 않는다(두 응답의 큰 쪽 · 이 지켜보기에서 보인 최고치 peak — 시드 226 · id 없는 회차는 peak 없음 — W7-4) |
+ *   |     | 같은 회차의 진행 수는 뒤로 가지 않는다(두 응답의 큰 쪽 · 이 지켜보기에서 그 회차에 보인 최고치 peaks — 시드 226 · 반증 11회차 · id 없는 회차는 없음 — W7-4) |
  *   | I8  | /service 를 못 읽어도 지켜보기가 영원히 남지 않는다 — 못 읽음이 된 첫 실패에 전체 현황 · 그 뒤 실패 3번마다(폴링 간격 상한 12초 → 약 36초) ·
  *   |     | 403 이면 전체 현황을 36초마다. 전제: 보낸 요청은 시한(api.js 20초) 안에 응답 · 실패로 돌아온다(실행기가 그 결과를 reply 로 보낸다) |
- *   | I9  | 403 이면 시계로 /service 를 묻지 않는다 — 다시 읽기(머리 · 한 줄 · 오류 상자) · 지금 점검(사람의 동작)에 한 번씩(W10-1). 그 상태는 /service 응답만 바꾼다
+ *   | I9  | 403 이면 시계로 /service 를 묻지 않는다 — 다시 읽기(머리 · 한 줄 · 오류 상자) · 오류 상자 중의 쓰기 성공 · 지금 점검(사람의 동작)에 한 번씩(W10-1 · 반증 11회차
+ *   |     | L-1: 오류 상자가 뜬 순간 가던 저장이 성공해 회복하면 전체 현황만 물어 /service 403 이 남았다). 그 상태는 /service 응답만 바꾼다
  *   |     | (전체 현황이 지켜보기를 심어도 그대로 — W6-2). 401 은 거절로 보지 않는다 — 실제 401 은 상태 없이 닿고, 화면이 남는 401 은 다음 요청이 지금 토큰으로 간다(W10-2) |
- *   | I10 | 지켜보지 않으면 시계가 없다(상시 폴링 없음 — 확인 중(I13)의 다시 읽기만 예외 · 상한 있음) · 오류 상자면 지켜보기 · 시계가 없다 ·
+ *   | I10 | 지켜보지 않으면 시계가 없다(상시 폴링 없음 — 확인 중(I13)의 다시 읽기만 예외 · 그 읽기가 실패하는 동안만) · 오류 상자면 지켜보기 · 시계가 없다 ·
  *   |     | 지켜보는 동안 가는 /service 가 없으면 반드시 시계가 있다(멈춘 채 남지 않음) |
  *   | I11 | 한 상태를 화면 글 세 곳(띠 · 머리 · 지금 점검 설명)이 같은 말로 — osSecurityText runStateText 하나가 만든다(W6-3) · 409 busy null 로 '*' 를 지켜보면 응답 값이
  *   |     | 없어도 띠는 '세우는 중'(hint — W7-3) · 지금 점검 알림의 수명은 아래 N1 ~ N4(notice) |
  *   | I12 | 가장 나중에 보낸 반영 응답이 도는 중(끝내지 않은 회차) · 세우는 중이고 그 응답이 마지막 끝의 증거보다 나중이면 — 오류 상자가 아닌 한 지켜보거나,
- *   |     | 더 나중 요청이 가는 중이다(서버는 돌거나 세우는데 띠가 없는 채로 멈추지 않음 — W7-6 나) |
+ *   |     | 더 나중 요청이 가는 중이거나, 확인 중(I13 — 끝 처리 전에 보낸 이름 없는 값을 새로 읽다 실패)이다(서버는 돌거나 세우는데 띠가 없는 채로 멈추지 않음 — W7-6 나) |
  *   | I13 | 확인 중(unsettled) — 지켜보지 않고 오류 상자가 아닌데 기다리는 알림이 있거나 · 가진 응답 중 가장 나중에 보낸 것이 끝 처리 전에 보낸 이름 없는 값이거나 ·
  *   |     | 가진 두 응답이 어긋나면(가장 나중 것은 안 돎 · 그 앞 것은 끝 처리 뒤에 보냈고 도는 중 — W3-4 로 버린 값) 가는 요청이 있거나 확인 시계가 있다.
- *   |     | 시계로 다시 읽는 것은 CHECK_RETRIES 번까지(간격 3 · 6 · 12초 — 시한 · 그 뒤는 사람의 동작까지) ·
- *   |     | 그 뒤에 보낸 응답 하나가 성공하면 풀린다(반증 9회차 W9-2: 새로 읽기가 실패하면 시계가 없어 서버가 돌아도 띠 · 알림이 멈췄다) |
+ *   |     | 시계로 다시 읽는 간격은 CHECK_RETRIES 번까지 3 · 6 · 12초, 그 뒤는 BASE_EVERY_MS(36초)마다 — 확인할 것이 없어질 때까지(그 뒤에 보낸 응답 하나가 성공하면
+ *   |     | 풀린다 · 반증 9회차 W9-2: 새로 읽기가 실패하면 시계가 없어 서버가 돌아도 띠 · 알림이 멈췄다 · 사용자 결정 2026-12-12(반증 11회차 L-2): 예전에는 세 번 뒤
+ *   |     | 사람의 동작까지 멈춰, 통신이 돌아와도 띠 · 알림이 멈춘 채 남았다 — 이제 실패하는 동안 36초마다 이어 읽어 스스로 회복한다. 지켜보지 않는 동안의 시계라
+ *   |     | 성공하면 없어지고(상시 폴링이 아님) · 화면을 떠나면 실행기가 끊는다 · 늦게 온 이전 응답은 I2 가 버린다) |
  *   | I14 | 오류 상자 동안 닿은 응답은 값만 적고 관측하지 않는다 — 회복하는 순간(오류 상자 뒤에 보낸 전체 현황이 성공) 가진 응답 중 가장 나중에 보낸 것 하나로
  *   |     | 관측한다(오류 상자 동안 닿은 더 새 /service 가 회복한 전체 현황을 '더 옛 값' 으로 가려 띠 · 시계 없이 멈췄다 — W9-3). 그 응답은 늘 오류 상자 뒤에 보낸 것이다 |
  *   | N1  | 내 POST 의 202 가 알린 회차를 지켜보는 동안(오류 상자가 아닌 한) 그 시작 알림이 묶여 있다 — 오류 상자로 내린 알림은 기다렸다가 회복한 응답이 그 회차가
@@ -81,10 +91,17 @@ export const SVC_STALE_FAILS = 2;
 export const BASE_EVERY_FAILS = 3;
 /** 403 으로 /service 를 묻지 않는 동안 전체 현황을 다시 읽는 간격 — 연속 실패의 자동 다시 읽기 간격(12초 × 3)과 같다. */
 export const BASE_EVERY_MS = SVC_POLL_MS * POLL_BACKOFF_MAX * BASE_EVERY_FAILS;
-/** 확인 중(I13)에 시계로 다시 읽는 수 상한 — 간격은 pollDelay(1 · 2 · 3) = 3 · 6 · 12초. 지켜보지 않는 동안의 시계라 상한이 있다(상시 폴링 없음 · I10). */
+/**
+ * 확인 중(I13)에 짧은 간격으로 다시 읽는 수 — 간격은 pollDelay(1 · 2 · 3) = 3 · 6 · 12초. 그 뒤로는 확인할 것이 없어질 때까지 CHECK_SLOW_MS 마다
+ * (사용자 결정 2026-12-12 · 반증 11회차 L-2 — 예전에는 여기서 멈췄다). 시도 수는 이 수에서 더 세지 않는다(상태가 커지지 않게).
+ */
 export const CHECK_RETRIES = 3;
+/** 짧은 확인 뒤의 이어 읽기 간격 — 연속 실패의 자동 전체 현황 간격(BASE_EVERY_MS = 12초 × 3)과 같다. 화면 글에 박지 않는다. */
+export const CHECK_SLOW_MS = BASE_EVERY_MS;
 /** 끝낸 회차 id 를 몇 개까지 기억하나 — 늦게 닿는 응답은 몇 초 안의 것이다(한 화면이 그 사이 끝내는 회차는 많아야 몇 개). 시험이 읽는다(넘친 뒤의 동작). */
 export const ENDED_MAX = 32;
+/** 한 지켜보기에서 최고 진행 수를 기억하는 회차 수 — 지켜보는 회차 + 권한 없는 전체 현황이 보인 다른 회차(살아 있는 /service 가 곧 정한다 — 많아야 몇 개). */
+export const PEAK_IDS = 8;
 
 /**
  * 권한 거절 — 403 만(도구 게이트). 401 은 여기 오지 않는다: api.js fetchJson 은 401 에 상태 없는 Error 를 던진다(세션 끝 처리 — expireSession).
@@ -96,12 +113,12 @@ export const isDenied = (status) => status === 403;
 export function initWatch() {
   return {
     step: 0, ord: 0, out: [], fence: 0, serial: 0, ends: 0, watch: null, ended: [], post: null, noticeSeq: 0, notice: null, check: null,
-    base: { q: null, sent: null, no: 0, at: null, body: null, down: null, err: null, stale: null, seen: false },
-    svc: { q: null, sent: null, no: 0, at: null, body: null, failed: false, status: null, fails: 0 },
+    base: { q: null, sent: null, no: 0, rcv: 0, at: null, body: null, down: null, err: null, stale: null, seen: false },
+    svc: { q: null, sent: null, no: 0, rcv: 0, at: null, body: null, failed: false, status: null, fails: 0 },
   };
 }
 
-/** 응답 본문의 실행 상태 — { running(객체 | null), id(문자열 — id 없는 옛 응답은 '?' | null), starting }. runner 가 없으면 '돌지 않음'(옛 판정과 같게). */
+/** 응답 본문의 실행 상태 — { running(객체 | null), id(문자열 — id 없는 회차는 '?'(어느 서버 판도 보내지 않는 꼴 — 방어) | null), starting }. runner 가 없으면 '돌지 않음'. */
 export function runnerOf(body) {
   const r = body && typeof body === 'object' ? body.runner : null;
   const run = r && typeof r === 'object' && r.running && typeof r.running === 'object' ? r.running : null;
@@ -109,7 +126,7 @@ export function runnerOf(body) {
 }
 /** 202 · 409 busy 의 runId → 지켜볼 id. 없거나 null(서버가 회차를 세우는 중 — runner.js startRun)이면 '*'. */
 export const watchIdOf = (runId) => (runId == null || runId === '' ? '*' : String(runId));
-/** 이름이 있는 회차인가('*' 세우는 중 · '?' id 없는 옛 응답이 아님) — 끝낸 회차 기억(ended)은 이것만 센다. */
+/** 이름이 있는 회차인가('*' 세우는 중 · '?' id 없는 회차가 아님) — 끝낸 회차 기억(ended)은 이것만 센다. */
 const realId = (id) => id != null && id !== '*' && id !== '?';
 /**
  * 끝낸 회차라 이 값을 믿지 않나(I3) — 그 회차를 끝낸 때(그 끝의 fence)까지 보낸 응답 · POST 가 그 회차를 도는 중이라 하면 끝난 회차의 옛 모습이다.
@@ -129,8 +146,8 @@ export const pollDelay = (fails) => SVC_POLL_MS * Math.min(POLL_BACKOFF_MAX, 2 *
 /** 가진 응답(성공 본문 · 503 본문)을 나중에 보낸 차례로 — [가장 나중 것, 그 앞 것] (각각 { path, no, rn } | null). 두 경로의 번호는 겹치지 않는다(보낸 차례 하나). */
 function heldPair(s) {
   const bb = s.base.body || s.base.down;
-  const svc = s.svc.body && s.svc.no > 0 ? { path: 'svc', no: s.svc.no, rn: runnerOf(s.svc.body) } : null;
-  const base = bb && s.base.no > 0 ? { path: 'base', no: s.base.no, rn: runnerOf(bb) } : null;
+  const svc = s.svc.body && s.svc.no > 0 ? { path: 'svc', no: s.svc.no, rcv: s.svc.rcv, rn: runnerOf(s.svc.body) } : null;
+  const base = bb && s.base.no > 0 ? { path: 'base', no: s.base.no, rcv: s.base.rcv, rn: runnerOf(bb) } : null;
   if (!svc || !base) return [svc || base, null];
   return svc.no > base.no ? [svc, base] : [base, svc];
 }
@@ -140,9 +157,11 @@ const positive = (rn) => !!rn.running || rn.starting;
  * 확인 중인가(I13) — 지켜보지 않고 오류 상자가 아닌데, 회차가 도는지 이 화면이 아직 정하지 못했다:
  *   (가) 기다리는 알림(지금 점검 응답이 가리킨 회차를 아직 정하지 못함)이 있다
  *   (나) 가진 응답 중 가장 나중에 보낸 것이 마지막 끝 처리 전에 보낸 이름 없는 값(세우는 중 · id 없는 회차 — 끝난 회차의 옛 모습일 수 있어 새로 읽는 값 · I3)이다
- *   (다) 가진 두 응답이 어긋난다 — 가장 나중에 보낸 것은 안 돎인데 그 앞 것(끝 처리 뒤에 보냄)은 도는 중 · 세우는 중이다. 앞 것이 늦게 닿아 '더 옛 값' 으로
- *        버려진 때(W3-4 — 지켜보기는 심지 않는다)이고, 두 요청이 서버에 닿은 사이에 회차가 시작했거나 끝났다 — 어느 쪽인지 다시 읽어 정한다
- *        (반증 10회차 살아남 검사: 서버가 그 회차를 2분 돌아도 띠가 없었다 · 2만 열 중 1열).
+ *   (다) 가진 두 응답이 어긋난다 — 가장 나중에 보낸 것은 안 돎인데 그 앞 것(끝 처리 뒤에 보냄)은 도는 중 · 세우는 중이고, 가장 나중 것을 **그 앞 것을 받기 전에**
+ *        보냈다(서버에 닿은 차례를 모름). 앞 것이 늦게 닿아 '더 옛 값' 으로 버려진 때(W3-4 — 지켜보기는 심지 않는다)이고, 두 요청이 서버에 닿은 사이에 회차가
+ *        시작했거나 끝났다 — 어느 쪽인지 다시 읽어 정한다(반증 10회차 살아남 검사: 서버가 그 회차를 2분 돌아도 띠가 없었다 · 2만 열 중 1열).
+ *        앞 것을 받은 뒤에 보낸 응답이 안 돎이면 서버에도 나중에 닿은 값이라 정해진 것이다(반증 11회차 L-2 를 넣으며: 이 조건이 없어 /service 만 실패하는 동안
+ *        전체 현황이 거듭 안 돎을 읽어도 확인이 풀리지 않았다 — 이어 읽기가 끝나지 않을 뻔했다).
  * 새로 읽기가 실패해도 이것이 시계를 건다(반증 9회차 W9-2 — 그 전에는 사람의 동작까지 띠 · 알림이 멈췄다).
  */
 export function unsettled(s) {
@@ -152,7 +171,7 @@ export function unsettled(s) {
   const [h, o] = heldPair(s);
   if (!h) return false;
   if (h.no <= s.fence && (h.rn.starting || h.rn.id === '?')) return true;
-  return !!o && !positive(h.rn) && o.no > s.fence && positive(o.rn);
+  return !!o && !positive(h.rn) && o.no > s.fence && positive(o.rn) && h.no <= o.rcv;
 }
 /**
  * 지금 전체 현황을 스스로 다시 읽을 차례인가(I8) — 403 이면 그 응답마다(시계가 /service 를 더 묻지 않으므로 사람의 동작마다 한 번) ·
@@ -184,7 +203,7 @@ function freshRead(s, now) {
  * 늦게 닿은 /run 응답과 어느 쪽이 더 새 값인지 견준다 · W8-1) · hint: 응답 값이 없을 때 띠가 말할 상태(409 busy null → 세우는 중).
  * 이름 있는 회차를 지켜보면 끝낸 회차 기억에서 뺀다(되살림 — W8-3).
  */
-const startWatch = (s, id, seed = null, hint = null) => ({ ...unEnd(s, id), serial: s.serial + 1, watch: { id, since: s.ord + 1, seed, serial: s.serial + 1, fails: 0, bfails: null, hint, peak: null } });
+const startWatch = (s, id, seed = null, hint = null) => ({ ...unEnd(s, id), serial: s.serial + 1, watch: { id, since: s.ord + 1, seed, serial: s.serial + 1, fails: 0, bfails: null, hint, peaks: [] } });
 /**
  * '*' 에 이름을 붙인다 — 끝 처리 없이 같은 지켜보기. 이름을 안 때부터 다시 '시작 뒤' 를 센다: 그 전에 보낸 응답(세우는 중 · 돌지 않음)이
  * 이름 붙은 회차를 끝내지 않게(속성 시험 시드 82 — '*' 일 때 받은 세우는 중이 409 busy 로 이름 붙인 r2 를 끝냈다).
@@ -278,7 +297,7 @@ function observe(s, path, q, rn, now) {
 
 function onSvc(s, q, r, now) {
   if (r.ok) {
-    let n = { ...s, svc: { ...s.svc, no: q.no, at: q.at, body: r.j, failed: false, status: 200, fails: 0 } };
+    let n = { ...s, svc: { ...s.svc, no: q.no, rcv: s.ord, at: q.at, body: r.j, failed: false, status: 200, fails: 0 } };
     // 읽혔다 — 폴링 간격을 되돌리고, 다시 못 읽게 되면 그 첫 실패에서 전체 현황을 읽는다(bfails null)
     if (n.watch) n = { ...n, watch: { ...n.watch, fails: 0, bfails: null } };
     return observe(n, 'svc', q, runnerOf(r.j), now);
@@ -300,7 +319,7 @@ function onSvc(s, q, r, now) {
 function onBase(s, q, r, now) {
   const out = loadOutcome(r, s.base.seen);
   if (out === 'ok' || out === 'down') {
-    const n = { ...s, base: { ...s.base, no: q.no, at: q.at, body: out === 'ok' ? r.j : null, down: out === 'down' ? r.j : null, err: null, stale: null, seen: true } };
+    const n = { ...s, base: { ...s.base, no: q.no, rcv: s.ord, at: q.at, body: out === 'ok' ? r.j : null, down: out === 'down' ? r.j : null, err: null, stale: null, seen: true } };
     if (!s.base.err) return observe(n, 'base', q, runnerOf(r.j), now);   // 503 본문에도 포탈 실행기의 상태가 실린다(routes/api/osSecurity.js)
     // 오류 상자에서 회복(I14) — 상자 동안 닿은 /service 는 값만 적고 관측하지 않았다(지켜보기를 내린 상태). 이 응답이 아니라 가진 응답 중
     // 가장 나중에 보낸 것 하나로 관측한다: 상자 동안의 다시 읽기 · 지금 점검이 보낸 /service 가 이 전체 현황보다 나중이면 그것이 정한다(반증 9회차 W9-3 —
@@ -318,16 +337,18 @@ function onBase(s, q, r, now) {
 }
 
 /**
- * POST /run 의 응답(202 · 409) — 그 값은 **POST 를 보낸 때**의 것이다(post 사건이 번호를 받아 둔다 · 반증 7회차 W7-1: 늦게 닿은 202 가
- * 이미 끝 처리한 회차를 다시 지켜봐 끝 처리가 두 번 났다). 끝낸 회차면 지켜보지 않는다 · 지켜보기를 알려 준 응답이 POST 뒤에 보낸 것이면 그쪽이 더 새 값이다
- * (그 응답을 **보낸** 차례로 견준다 — 처리한 차례로 견줘 POST 전에 보낸 응답이 202 를 이겼다 · 반증 8회차 W8-1) · 이름 없는 응답('*')이 그 사이 끝 처리 뒤에
- * 닿으면 새로 읽어 정한다. 알림(notice)도 여기서 세운다 — 그 응답의 회차를 지켜보면 묶고, 아니면 기다리거나 이미 끝남.
+ * POST /run 의 응답(202 · 409) — 그 값은 **POST 가 서버에 닿은 때**의 것이다(post 사건이 보낸 번호를 받아 둔다 · 반증 7회차 W7-1: 늦게 닿은 202 가
+ * 이미 끝 처리한 회차를 다시 지켜봐 끝 처리가 두 번 났다). 끝낸 회차면 지켜보지 않는다 · 지켜보지 않으면 그 회차를 지켜본다 · 이름 없는 응답('*')이 그 사이
+ * 끝 처리 뒤에 닿으면 새로 읽어 정한다. **지켜보는 중이면 지켜보는 회차를 바꾸지 않는다** — 다른 회차를 보이면 알림을 기다림으로 두고 아래에서 보내는 /service 가
+ * 정한다(반증 11회차 W11-2: 지켜보기를 알려 준 응답과 POST 중 어느 쪽이 서버에 먼저 닿았는지는 보낸 차례로 모른다 — 8회차 W8-1 은 보낸 차례로 견줘
+ * POST 가 이기게 했고, 먼저 보냈지만 늦게 닿은 /service 의 도는 회차를 끝 처리해 같은 회차를 두 번 끝냈다). 알림(notice)도 여기서 세운다 —
+ * 그 응답의 회차를 지켜보면 묶고, 아니면 기다리거나 이미 끝남.
  */
 function onRun(s, ev, now) {
   if (ev.status !== 202 && ev.status !== 409) return s.post ? { ...begin(s), post: null } : s;   // 503 · 연결 끊김 — 가는 POST 가 끝났다(반증 8회차 관찰 1 · 새 사건이라 out 을 비운다)
   const d = ev.data && typeof ev.data === 'object' ? ev.data : {};
   let n = begin(s);
-  const postNo = n.post ? n.post.no : n.ord + 1;   // post 사건이 없었으면(옛 호출) 지금 보낸 것으로
+  const postNo = n.post ? n.post.no : n.ord + 1;   // post 사건이 없었으면 지금 보낸 것으로(화면은 늘 post 를 먼저 보낸다 — 닿지 않는 방어 길)
   const postAt = n.post ? n.post.at : now;
   n = { ...n, post: null };
   const busy = ev.status === 409 && d.error === 'busy';
@@ -346,12 +367,9 @@ function onRun(s, ev, now) {
       if (realId(id)) n = startWatch(n, id, postNo);
       else if (postNo > n.fence) n = startWatch(n, '*', postNo, hint);
       else fresh = true;
-    } else if (id === '*') {
-      if (w.id === '*' && hint) n = { ...n, watch: { ...w, hint } };
-    } else if (w.id !== id && (w.seed ?? w.since) <= postNo) {
-      // 지켜보기를 알려 준 요청이 POST 보다 먼저 보낸 것 — POST 가 본 회차가 더 새 값(한 번에 한 회차만 돈다)
-      n = w.id === '*' ? nameWatch(n, id, postNo) : replaceWatch(n, id, postNo, now, true);
-    }
+    } else if (id === '*' && w.id === '*' && hint) n = { ...n, watch: { ...w, hint } };
+    // 지켜보는 중이면 여기서 지켜보기를 바꾸지 않는다(W11-2) — 다른 회차('*' 에 이름을 붙이는 것도)는 아래 /service 가 정한다: 그 회차를 보이면 바꾸고(이름 붙임 ·
+    // 앞 회차 끝) 알림을 묶고, 다른 회차 · 안 돎이면 알림은 '그 사이 끝났습니다'(N2 · N4 — 한 번에 한 회차만 돌고, 그 /service 는 이 응답을 받은 뒤에 보내 서버에도 늦게 닿는다)
     const nw = n.watch;
     if (nw && (nw.id === id || (id === '*' && nw.id === '*'))) n = noticeBind(n, nw);
   }
@@ -362,14 +380,16 @@ function onRun(s, ev, now) {
 
 /**
  * 다음 시계 — null(시계 없음) | { path, delay, key }. key 가 바뀔 때만 실행기가 다시 건다(같은 key 면 걸린 시계를 그대로 둔다).
- * path 'check' 는 확인 시계(I13) — 지켜보지 않는 동안의 유일한 시계로, 가는 요청이 없을 때만 · CHECK_RETRIES 번까지 새로 읽는다(base · svc).
+ * path 'check' 는 확인 시계(I13) — 지켜보지 않는 동안의 유일한 시계로, 가는 요청이 없을 때만 새로 읽는다(base · svc): CHECK_RETRIES 번까지 3 · 6 · 12초,
+ * 그 뒤는 확인할 것이 없어질 때까지 CHECK_SLOW_MS 마다(L-2). key 에 보낸 차례(ord)가 들어 있어 시도마다 새 시계다.
  */
 export function timerPlan(s) {
   const w = s.watch;
   if (s.base.err) return null;
   if (!w) {
     const tries = s.check ? s.check.n : 0;
-    return unsettled(s) && !s.base.q && !s.svc.q && tries < CHECK_RETRIES ? { path: 'check', delay: pollDelay(tries + 1), key: `c${tries}.${s.ord}` } : null;
+    if (!unsettled(s) || s.base.q || s.svc.q) return null;
+    return { path: 'check', delay: tries < CHECK_RETRIES ? pollDelay(tries + 1) : CHECK_SLOW_MS, key: `c${tries}.${s.ord}` };
   }
   if (isDenied(s.svc.status)) return s.base.q ? null : { path: 'base', delay: BASE_EVERY_MS, key: `b${w.serial}.${s.base.sent ? s.base.sent.no : 0}` };
   if (s.svc.q) return null;   // 앞 응답이 온 뒤에 다음을 건다(겹친 조회 없음 — W4-7)
@@ -379,7 +399,9 @@ export function timerPlan(s) {
 function transition(s, ev, now) {
   switch (ev?.type) {
     case 'open': case 'reload': return send(send(begin(s), 'base', now), 'svc', now);   // 전체 현황 먼저(같은 사건 — /service 가 더 나중에 보낸 것)
-    case 'reloadBase': return send(begin(s), 'base', now);
+    // 쓰기 성공 — 전체 현황만. 오류 상자 중이면 사람의 동작으로 회복하는 것이라 다시 읽기처럼 두 경로(I9 · 반증 11회차 L-1: 오류 상자가 뜬 순간 가던 저장이 성공해
+    // 회복하면 /service 403 이 남아 권한이 돌아왔는데도 '권한이 없어 더 묻지 않습니다' 와 36초 전체 현황만 남았다)
+    case 'reloadBase': return s.base.err ? send(send(begin(s), 'base', now), 'svc', now) : send(begin(s), 'base', now);
     // POST /run 을 보냄 — 번호만(화면이 보낸다) · 앞 지금 점검의 알림은 치운다(화면도 같은 때 알림을 비운다)
     case 'post': { const n = begin(s); return { ...n, ord: n.ord + 1, post: { no: n.ord + 1, at: now }, notice: null }; }
     case 'reply': {
@@ -394,8 +416,8 @@ function transition(s, ev, now) {
     case 'tick': {
       const p = timerPlan(s);
       if (!p || p.key !== ev.key) return s;
-      // 확인 시계(I13) — 새로 읽고 시도 수를 센다
-      return p.path === 'check' ? freshRead({ ...begin(s), check: { n: (s.check ? s.check.n : 0) + 1 } }, now) : send(begin(s), p.path, now);
+      // 확인 시계(I13) — 새로 읽고 시도 수를 센다(CHECK_RETRIES 에서 멈춤 — 그 뒤 간격은 CHECK_SLOW_MS)
+      return p.path === 'check' ? freshRead({ ...begin(s), check: { n: Math.min(CHECK_RETRIES, (s.check ? s.check.n : 0) + 1) } }, now) : send(begin(s), p.path, now);
     }
     default: return s;
   }
@@ -415,16 +437,22 @@ export function reduce(s, ev) {
  *   공통 stale(/service 못 읽는 중 — 연속 실패 · 403) · failing(이 지켜보기에서 /service 실패가 있음 · 403) · denied(403 이고 지금 묻는 /service 가 없음).
  */
 export function runView(s) {
-  const v = rawView(s); const p = s.watch?.peak;
-  // 이 지켜보기에서 보인 가장 큰 진행 수(그 값을 준 응답 · 시각과 함께) — 끝을 정하지 못한 더 새 응답이 띠를 옛 값으로 되돌리지 않게(속성 시험 시드 226: 109 → 46)
-  if (v?.kind === 'run' && p && p.id === v.id && Number.isSafeInteger(v.run.done) && p.done > v.run.done) return { ...v, run: { ...v.run, done: p.done }, src: p.src, at: p.at };
+  const v = rawView(s);
+  // 이 지켜보기에서 그 회차에 보인 가장 큰 진행 수(그 값을 준 응답 · 시각과 함께) — 끝을 정하지 못한 더 새 응답이 띠를 옛 값으로 되돌리지 않게(속성 시험 시드 226: 109 → 46) ·
+  // 회차마다 따로(반증 11회차 — 다른 회차를 보인 응답이 앞 회차의 최고치를 덮었다)
+  const p = v?.kind === 'run' ? peakOf(s.watch, v.id) : null;
+  if (p && Number.isSafeInteger(v.run.done) && p.done > v.run.done) return { ...v, run: { ...v.run, done: p.done }, src: p.src, at: p.at };
   return v;
 }
-/** 응답을 반영한 뒤 띠의 진행 수가 이 지켜보기의 최고치를 넘으면 적어 둔다(runView 가 쓴다). id 없는 회차('?')는 적지 않는다 — 다음 회차와 가를 수 없다(W7-4). */
+const peakOf = (w, id) => (w && Array.isArray(w.peaks) ? w.peaks.find((x) => x.id === id) || null : null);
+/** 응답을 반영한 뒤 띠의 진행 수가 그 회차의 최고치를 넘으면 적어 둔다(runView 가 쓴다). id 없는 회차('?')는 적지 않는다 — 다음 회차와 가를 수 없다(W7-4). */
 function withPeak(s) {
   const w = s.watch; const v = w ? rawView(s) : null;
-  if (v?.kind !== 'run' || !realId(v.id) || !Number.isSafeInteger(v.run.done) || (w.peak && w.peak.id === v.id && w.peak.done >= v.run.done)) return s;
-  return { ...s, watch: { ...w, peak: { id: v.id, done: v.run.done, src: v.src, at: v.at } } };
+  if (v?.kind !== 'run' || !realId(v.id) || !Number.isSafeInteger(v.run.done)) return s;
+  const p = peakOf(w, v.id);
+  if (p && p.done >= v.run.done) return s;
+  const peaks = [...(w.peaks || []).filter((x) => x.id !== v.id), { id: v.id, done: v.run.done, src: v.src, at: v.at }].slice(-PEAK_IDS);
+  return { ...s, watch: { ...w, peaks } };
 }
 function rawView(s) {
   const w = s.watch;

@@ -244,12 +244,15 @@ export function lastRunTail(lastRun, running) {
 /**
  * 머리줄의 회차 글 — 도는 중이면 **지금 회차**(진행 띠와 같은 값 — 점검 o5: 전에 읽은 현황의 지난 회차 시각을 '지금' 으로 불렀다).
  * 끝난 회차는 '마지막 회차' 로 부르고 대상 수를 붙인다 — 한 대상만 다시 점검한 회차가 '마지막 점검' 으로 읽혀 전 대상을 그때 본 것처럼 보였다(점검 f18).
- * 범위 계정은 대상 수를 받지 않는다(그때는 붙이지 않음). 돌려주는 것: { label, run } — 시각 표기는 화면이(fmtTime).
+ * 멈춘 회차(cut === true — 포탈 재시작 · 업그레이드 · 응답 없음 · 길 바뀜)는 이름에 그 사실을 넣고 대상 수 대신 '한 수 / 대상 수' 를 붙인다 — 머리줄은 모든 탭에서
+ * 보이는데 멈춤 표지는 전체 현황 탭에만 있어, 1,200대에서 멈춘 회차가 '대상 4,917대' 로 전 대상을 본 것처럼 읽혔다(반증 11회차 W11-7 · 범위 계정도 이 이름은 본다).
+ * 범위 계정은 대상 수를 받지 않는다(그때는 붙이지 않음). 돌려주는 것: { label, run, tail } — 시각 표기는 화면이(fmtTime).
  */
 export function headRun(lastRun, running) {
   if (running) return { label: '지금 도는 회차 시작', run: running, tail: '' };
   if (!lastRun) return null;
   const planned = numOrNull(lastRun.planned);
+  if (lastRun.finished && lastRun.cut === true) return { label: '마지막 회차(끝까지 돌지 못하고 멈춤)', run: lastRun, tail: planned == null ? '' : runCountText(lastRun) };
   const tail = planned == null ? '' : ` · 대상 ${withUnit(planned, '대')}`;
   return { label: lastRun.finished ? '마지막 회차' : '마지막 회차 시작(끝 기록 없음)', run: lastRun, tail };
 }
@@ -376,10 +379,19 @@ export const NETWORK_ERROR_TEXT = '응답이 늦거나 연결이 끊겼습니다
  * 이 글과 '상태 없음' 은 osSecurityToolSweep 이 api.js 원문과 대조한다 — api.js 가 바뀌면 그 시험이 먼저 깨진다.
  */
 export const API_401_MESSAGE = '세션이 만료되었습니다. 다시 로그인하세요.';
-export const SESSION_CHANGED_TEXT = '로그인 세션이 바뀌어 그 요청이 거절됐습니다 — 다시 읽기로 다시 해 보세요.';
+export const SESSION_CHANGED_TEXT = '로그인 세션이 바뀌어 그 요청이 거절됐습니다 — 다시 하면 지금 세션으로 보냅니다.';
+/**
+ * 화면이 남아 받은 401 인가 — 읽기 · 쓰기 한 판정(반증 11회차 W11-4: 읽기만 고쳐 같은 순간의 쓰기는 '세션이 만료되었습니다.' 로 떠 다시 로그인해야 하는 것처럼 읽혔다).
+ *   읽기: api.js fetchJson 은 401 에 상태 없는 Error(API_401_MESSAGE)를 던진다 · 쓰기: sendJsonStatus 는 status 401 을 단 Error 를 던지고 화면이 writeFailed 로
+ *   그 상태를 싣는다(둘 다 osSecurityToolSweep 이 api.js 원문과 대조). 세션이 정말 끝났으면 api.js 가 로그아웃해 이 화면이 남지 않는다 — 남았으면 그 요청의 토큰이
+ *   지금 토큰과 달랐던 것(세션 연장 · 다른 창에서 다시 로그인)이고 다음 요청은 지금 토큰으로 간다.
+ */
+export function isSessionChanged(st, err) {
+  return st === 401 || (st == null && err?.message === API_401_MESSAGE);
+}
 /**
  * 서버 오류 → 화면 글. 503 은 '보안 서비스 응답 없음'.
- * 받는 모양: { status, body }(쓰기) · readJson 이 감싼 { ok, s, j, e }(읽기) · Error. 본문 없이 실패한 읽기(시한 · 연결 끊김 · 502 · 504)를
+ * 받는 모양: { status, body }(쓰기 — writeFailed) · readJson 이 감싼 { ok, s, j, e }(읽기) · Error. 본문 없이 실패한 읽기(시한 · 연결 끊김 · 502 · 504)를
  * '[object Object]' 로 쓰던 것(점검 f6 — 감싼 객체를 글로 바꿨다)을 막는다.
  */
 export function errorText(e) {
@@ -387,6 +399,8 @@ export function errorText(e) {
   const st = e?.status ?? e?.s ?? inner?.status;
   const body = e?.body ?? e?.j ?? inner?.body ?? null;
   const bmsg = typeof body?.message === 'string' && body.message.trim() ? body.message : '';
+  // 401 은 본문 글보다 먼저 — 쓰기의 Error 글('세션이 만료되었습니다.')이 본문 글로 실려 온다(W11-4)
+  if (isSessionChanged(st, inner ?? e)) return SESSION_CHANGED_TEXT;
   if (isNotInstalled(body)) return bmsg || notInstalledText(body?.reason);
   // 503 이라도 보안 서비스 문제가 아닌 것(계정 저장소 · 등록부를 못 읽음 — X3)은 서버 글 그대로. 상태 코드가 아니라 error 칸으로 가른다.
   // 503 이라도 본문의 error 가 보안 서비스 사유가 아니면(포탈 재시작 · 앞단 프록시 · 본문 없음) '보안 서비스 응답 없음' 으로 단정하지 않는다(반증 R16).
@@ -395,7 +409,6 @@ export function errorText(e) {
   if (st === 403) return body?.reason || bmsg || '권한이 없습니다';
   if (st === 409) return bmsg || '다른 작업과 겹쳤습니다 — 새로 읽고 다시 하세요';
   if (bmsg) return bmsg;
-  if (st == null && (inner ?? e)?.message === API_401_MESSAGE) return SESSION_CHANGED_TEXT;
   if (st == null || st === 0 || st === 502 || st === 504 || st === 408) return NETWORK_ERROR_TEXT;
   // 본문 없는 실패의 Error 글은 api.js 의 '<경로> -> <상태>' 라 사람이 읽는 글이 아니다(반증 R10) — 상태 코드만 괄호로
   return `서버가 요청을 처리하지 못했습니다(HTTP ${st}) — 잠시 뒤 다시 읽기로 다시 해 보세요.`;
@@ -405,23 +418,30 @@ export function errorText(e) {
 /**
  * '정지 대상도 다시 시도'(10회차 C4 — 사용자 결정 '정지 VM 은 기본 건너뜀')를 고른 동안 보이는 글. 고르지 않았으면 '' —
  * 건너뛴 수는 회차 노트가 말한다('멈춘 VM N개는 건너뜀'). 모바일에는 title 이 없어 글로 둔다.
+ * 고른 것은 **누르는 다음 전체 점검 한 번**에만 실린다 — 그 점검이 시작되면(202) 화면이 풀어 기본(건너뜀)으로 돌아간다(반증 11회차 W11-1: 회차 뒤에도 남아
+ * 건드리지 않은 다음 전체 점검이 정지 대상을 또 두드렸고, 글은 '이번' 이었다). 시작하지 못했으면(겹침 · 서비스 없음) 고른 채 남는다.
  */
 export function retryStoppedText(on) {
   return on
-    ? '정지 대상도 다시 시도 — 게스트 계정 거부로 멈춘 VM 도 이번 전체 점검의 맨 뒤에 시도합니다. 계정을 고친 뒤에 쓰세요(같은 계정이 다시 거부되면 거부가 쌓여 계정이 잠길 수 있습니다). 대상 하나 다시 점검에는 상관없습니다.'
+    ? '정지 대상도 다시 시도 — 누르는 다음 전체 ‘지금 점검’ 한 번만 게스트 계정 거부로 멈춘 VM 도 맨 뒤에 시도합니다(점검이 시작되면 이 선택은 풀립니다). 계정을 고친 뒤에 쓰세요(같은 계정이 다시 거부되면 거부가 쌓여 계정이 잠길 수 있습니다). 대상 하나 다시 점검에는 상관없습니다.'
     : '';
 }
 /**
- * 지원 종료 항목(L-PT-02 · W-PT-02)의 판정 기준 시각 — 보안 서비스가 표 바뀜 · 기동 · 하루 한 번 그때 시각으로 다시 판정한다(10회차 결정 '매일 다시 판정').
+ * 다시 판정 주기 — 서버 값(overview.limits.lifeRejudgeHours — 보안 서비스 handlers 의 LIMITS_VIEW)으로. 값이 없으면 숫자를 쓰지 않는다
+ * (반증 11회차 W11-3: '하루 한 번' 을 박아 서버 값을 아무도 읽지 않았다 — 루트 규칙 '주기 · 상한 숫자를 화면에 박지 말 것').
+ */
+export const rejudgeEveryText = (hours) => (Number.isSafeInteger(hours) && hours > 0 ? `${hours.toLocaleString('ko-KR')}시간마다` : '주기적으로');
+/**
+ * 지원 종료 항목(L-PT-02 · W-PT-02)의 판정 기준 시각 — 보안 서비스가 표 바뀜 · 기동 · 정한 주기(hours — 서버 값)마다 그때 시각으로 다시 판정한다(10회차 결정 '매일 다시 판정').
  * 값이 없으면(옛 서비스 · 아직 다시 판정하지 않음) '' — 시각을 지어내지 않는다.
  */
-export function lifeBasisText(at, fmt) {
-  return Number.isSafeInteger(at) && at > 0 ? ` · 마지막으로 다시 판정한 시각 ${fmt(at)}(하루 한 번 그때 시각으로 다시 판정)` : '';
+export function lifeBasisText(at, fmt, hours) {
+  return Number.isSafeInteger(at) && at > 0 ? ` · 마지막으로 다시 판정한 시각 ${fmt(at)}(${rejudgeEveryText(hours)} 그때 시각으로 다시 판정)` : '';
 }
-/** 항목 하나의 판정 기준 — 점검 시각과 같으면(지원 종료 항목이 아니거나 그 뒤 다시 판정하지 않음) null. */
-export function itemBasisText(basisAt, at, fmt) {
+/** 항목 하나의 판정 기준 — 점검 시각과 같으면(지원 종료 항목이 아니거나 그 뒤 다시 판정하지 않음) null. hours: 다시 판정 주기(서버 값 — 없으면 숫자 없이). */
+export function itemBasisText(basisAt, at, fmt, hours) {
   if (!Number.isSafeInteger(basisAt) || basisAt <= 0 || basisAt === at) return null;
-  return `${fmt(basisAt)} 기준 — 지원 종료일은 하루 한 번 그때 시각으로 다시 판정합니다(읽은 판은 점검 ${Number.isSafeInteger(at) ? fmt(at) : '—'} 때의 값)`;
+  return `${fmt(basisAt)} 기준 — 지원 종료일은 ${rejudgeEveryText(hours)} 그때 시각으로 다시 판정합니다(읽은 판은 점검 ${Number.isSafeInteger(at) ? fmt(at) : '—'} 때의 값)`;
 }
 /** 예외를 등록하며 지운 '지난 지 오래된 예외' 수(10회차 결정 — 저장할 때 정리 · 감사 로그). 0 · 없음이면 ''. 보관 일수는 서버 값(화면에 박지 않음). */
 export function prunedText(count, keepDays) {
@@ -442,15 +462,18 @@ export function svcDiagText(h, fmt) {
   const c = h?.conn && typeof h.conn === 'object' ? h.conn : null;
   const e = h?.errors && typeof h.errors === 'object' ? h.errors : null;
   if (!c && !e) return null;
-  const k = (v) => (Number.isSafeInteger(v) && v >= 0 ? v.toLocaleString('ko-KR') : '—');
+  // 값이 아니면(음수 · 글자 · 없음) 단위 없이 '—'(반증 11회차 W 수정 중 발견: '기다림 —회' · '오류 —건' 처럼 단위가 붙었다 — 루트 규칙 '값이 없으면 단위를 붙이지 않는다')
+  const k = (v, unit = '') => (Number.isSafeInteger(v) && v >= 0 ? `${v.toLocaleString('ko-KR')}${unit}` : '—');
+  const pos = (v) => Number.isSafeInteger(v) && v > 0;
   const parts = [];
   if (c) {
     parts.push(`연결 ${k(c.open)} / 상한 ${k(c.max)}(가장 많을 때 ${k(c.peakOpen)})`);
-    parts.push(`상한에 걸려 기다림 ${k(c.waited)}회(한 번에 가장 많이 ${k(c.peakWaiting)})`);
-    parts.push(`넘쳐 끊음 ${k(c.refused)}회 · 기다림 시한 ${k(c.waitTimeouts)}회 · 요청 읽기 시한 ${k(c.readFails)}회`);
+    parts.push(`상한에 걸려 기다림 ${k(c.waited, '회')}(한 번에 가장 많이 ${k(c.peakWaiting)})`);
+    parts.push(`넘쳐 끊음 ${k(c.refused, '회')} · 기다림 시한 ${k(c.waitTimeouts, '회')} · 요청 읽기 시한 ${k(c.readFails, '회')}`);
   }
-  if (e) parts.push(`뜻밖의 오류 ${k(e.count)}건${Number.isSafeInteger(e.lastAt) && e.lastAt > 0 ? `(마지막 ${fmt(e.lastAt)} · ${String(e.lastWhere || '—').slice(0, 40)} · ${String(e.lastCode || '—').slice(0, 40)} — 서비스 로그 [ossec])` : ''}`);
-  const bad = (c && ((c.refused > 0) || (c.waitTimeouts > 0) || (c.readFails > 0))) || (e && e.count > 0);
+  if (e) parts.push(`뜻밖의 오류 ${k(e.count, '건')}${Number.isSafeInteger(e.lastAt) && e.lastAt > 0 ? `(마지막 ${fmt(e.lastAt)} · ${String(e.lastWhere || '—').slice(0, 40)} · ${String(e.lastCode || '—').slice(0, 40)} — 서비스 로그 [ossec])` : ''}`);
+  // 경고 판정도 같은 값 판정으로(글은 '—' 인데 경고 색인 일이 없게)
+  const bad = (c && (pos(c.refused) || pos(c.waitTimeouts) || pos(c.readFails))) || (e && pos(e.count));
   return { tone: bad ? 'warn' : 'muted', text: `서비스가 켜진 뒤 — ${parts.join(' · ')}` };
 }
 /**

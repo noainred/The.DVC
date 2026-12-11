@@ -148,3 +148,17 @@ export function runBody(targetIds, retryStopped) {
   if (Array.isArray(targetIds) && targetIds.length) return { targetIds };
   return retryStopped === true ? { retryStopped: true } : {};
 }
+/**
+ * '정지 대상도 다시 시도' 를 풀 때인가 — 그 선택을 실은 전체 점검이 시작됐을 때(202)만(반증 11회차 W11-1: 한 번의 전체 점검에만 — 회차 뒤에도 남아 다음 전체 점검이
+ * 정지 대상을 또 두드렸다). 시작하지 못했으면(409 겹침 · 503 · 연결 끊김) 고른 채 둔다 · 대상 하나 다시 점검(본문에 선택이 없음)은 건드리지 않는다.
+ */
+export const retryStoppedSpent = (body, status) => status === 202 && body?.retryStopped === true;
+/**
+ * 쓰기(sendJsonStatus)가 던진 오류 → 쓰기 응답 꼴 { status, data }. 401 은 상태를 싣는다 — api.js 는 그 401 에 status 401 을 단 Error 를 던지고,
+ * 화면이 남았으면 그 요청의 토큰이 지금 토큰과 달랐던 것이라 글은 읽기와 같은 판정(osSecurityText isSessionChanged — 반증 11회차 W11-4: 쓰기는 상태를 버리고
+ * '세션이 만료되었습니다.' 만 보였다). 상태 없는 오류(연결 끊김 · 시한 — sendJsonStatus 가 던지는 나머지)는 { status: 0, data: null } — 글은 읽기의 연결 실패와 같은
+ * errorText 의 글(11회차 W 수정 중 발견: Error 글을 본문 글로 실어 'Failed to fetch' · 'signal timed out' 같은 브라우저 영문 글이 그대로 보였다).
+ */
+export const writeFailed = (e) => (Number.isSafeInteger(e?.status) && e.status > 0 ? { status: e.status, data: { message: String(e?.message || e) } } : { status: 0, data: null });
+/** '지금 점검' · '정지 대상도 다시 시도' 의 잠금 — 보안 서비스를 쓸 수 없음 · 지켜보는 회차가 있음 · 보내는 중(둘이 같은 조건 — 반증 11회차 W11-6). */
+export const runLocked = ({ down, running, runBusy }) => !!down || !!running || !!runBusy;

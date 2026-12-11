@@ -7,7 +7,7 @@
  *     'svc 401'(실제 꼴 — 상태 없는 실패 · api.js 의 401 글 · expiredR · 반증 10회차 W10-2: 예전에는 상태 401 을 지어 넣어 운영에서 오지 않는 가지를 시험했다)
  *   'base ok -' · 'base ok r1:5' · 'base ok *' · 'base 503 -'(보안 서비스 응답 없음 본문) · 'base 503x'(그 밖의 503) · 'base 500' · 'base 403' · 'base 401'(실제 꼴) · 'base 0'
  *   '#7 svc ok -' — 요청 번호를 정해 답한다(늦게 닿은 옛 응답 · 대체된 응답)
- *   'run 202 r9' · 'run 202 -'(runId 없음) · 'run 409 busy r9' · 'run 409 busy null' · 'run 409 busy'(runId 칸 없음) · 'run 409 nt' · 'run 503'
+ *   'run 202 r9' · 'run 202 -'(runId 없음) · 'run 409 busy r9' · 'run 409 busy null' · 'run 409 busy'(runId 칸 없음 — 어느 서버 판도 보내지 않는 꼴 · 방어 길을 시험) · 'run 409 nt' · 'run 503'
  *     — 화면처럼 post(보냄) 뒤 곧바로 응답. 'post' 만 먼저 하고 한참 뒤 'late 202 r9' 처럼 쓰면 늦게 닿은 응답(W7-1)
  *   'tick'(지금 걸린 시계) · 'tick old'(늦은 시계) · 'wait 3000'(시각을 흘림)
  */
@@ -31,7 +31,7 @@ export function failR(s, j = { ok: false, error: 'x' }) {
  */
 export const expiredR = () => ({ ok: false, s: undefined, j: null, e: new Error(API_401_MESSAGE) });
 
-/** 'r1:5' → run('r1', 5) · '-' → null · '*' → 세우는 중 · '?:3' → id 없는 회차. 돌려주는 것: { running, starting }. */
+/** 'r1:5' → run('r1', 5) · '-' → null · '*' → 세우는 중 · '?:3' → id 없는 회차(어느 서버 판도 보내지 않는 꼴 — 방어 길). 돌려주는 것: { running, starting }. */
 function runToken(t) {
   if (t === '-' || t == null) return { running: null, starting: false };
   if (t === '*') return { running: null, starting: true };

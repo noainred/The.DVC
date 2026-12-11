@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import * as S from './osSecurityState.js';
 import * as W from './osSecurityWatch.js';
 import { Drive, expiredR } from '../../test/_osSecWatchKit.js';
+import { errorText, NETWORK_ERROR_TEXT } from './osSecurityText.js';
 
 const TABS = [['overview', '전체 현황'], ['targets', '대상별'], ['checks', '항목별'], ['settings', '설정 · 예외'], ['service', '보안 서비스']];
 /** 띠(runView) — 없으면 null, 있으면 { kind, id, done } 만. */
@@ -418,3 +419,30 @@ describe('runBody — 지금 점검 요청 본문(반증 10회차 C4)', () => {
     expect(S.runBody(null, 'true')).toEqual({});
   });
 });
+
+describe('반증 11회차 W11-1 · W11-4 · W11-6 — 정지 대상 선택을 푸는 때 · 쓰기 오류의 꼴 · 지금 점검 잠금', () => {
+  it('W11-1 선택을 실은 전체 점검이 시작됐을 때(202)만 푼다 — 겹침 · 서비스 없음 · 연결 끊김 · 대상 하나 다시 점검은 그대로', () => {
+    expect(S.retryStoppedSpent(S.runBody(null, true), 202)).toBe(true);
+    for (const st of [409, 503, 0, 400, 200, 201]) expect(S.retryStoppedSpent(S.runBody(null, true), st), String(st)).toBe(false);
+    expect(S.retryStoppedSpent(S.runBody(['t1'], true), 202)).toBe(false);
+    expect(S.retryStoppedSpent(S.runBody(null, false), 202)).toBe(false);
+    expect(S.retryStoppedSpent(null, 202)).toBe(false);
+    expect(S.retryStoppedSpent({ retryStopped: 'true' }, 202)).toBe(false);
+  });
+  it('W11-4 쓰기 오류 — 401 은 상태를 싣고(글은 읽기와 같은 판정) · 상태 없는 오류(연결 끊김 · 시한)는 본문 없이 0 — 브라우저 영문 글을 싣지 않는다', () => {
+    expect(S.writeFailed(Object.assign(new Error('세션이 만료되었습니다.'), { status: 401 }))).toEqual({ status: 401, data: { message: '세션이 만료되었습니다.' } });
+    for (const e of [new TypeError('Failed to fetch'), Object.assign(new Error('signal timed out'), { name: 'TimeoutError' }), 'boom', undefined, Object.assign(new Error('x'), { status: '401' }), Object.assign(new Error('x'), { status: 0 })]) {
+      expect(S.writeFailed(e), String(e)).toEqual({ status: 0, data: null });
+    }
+    // 그 꼴의 글 — 읽기의 연결 실패와 같은 글(영문 'Failed to fetch' 가 아님)
+    const r = S.writeFailed(new TypeError('Failed to fetch'));
+    expect(errorText({ status: r.status, body: r.data })).toBe(NETWORK_ERROR_TEXT);
+  });
+  it('W11-6 지금 점검 · 정지 대상 선택의 잠금 — 서비스 없음 · 지켜보는 회차 · 보내는 중 하나만 있어도', () => {
+    expect(S.runLocked({ down: null, running: false, runBusy: false })).toBe(false);
+    expect(S.runLocked({ down: { error: 'ossec-unavailable' }, running: false, runBusy: false })).toBe(true);
+    expect(S.runLocked({ down: null, running: true, runBusy: false })).toBe(true);
+    expect(S.runLocked({ down: null, running: false, runBusy: true })).toBe(true);
+  });
+});
+
