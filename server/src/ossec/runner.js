@@ -229,10 +229,11 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
       // 길이 바뀌었으면 범위 알림을 보내지 않는다(지금 인벤토리는 다른 길의 것 — 데모 vCenter 목록으로 운영 대상을 '범위 밖' 으로 만들지 않게).
       // 끝 기록은 **시작한 서비스**로 보낸다(pinMode — 5축 N2: 보내지 않으면 운영 DB 에 '끝 기록 없음 · done 0' 으로 남았다). 멈춘 다른 사유(응답 없음 · 설치 필요)는 예전처럼.
       if (run.stopped === MODE_CHANGED) {
-        try { await rawOssecCall('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }, { pinMode: startMode }); } catch { /* 시작한 서비스가 이미 내려갔다(데모 자식) — 끝 기록만 빠진다 */ }
+        try { await rawOssecCall('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '', halted: true }, { pinMode: startMode }); } catch { /* 시작한 서비스가 이미 내려갔다(데모 자식) — 끝 기록만 빠진다 */ }
       } else {
         try { await reportPresence(id, { call, demo }); } catch (e) { console.warn(`[ossec] 점검 범위 알림 실패(다음 회차에 다시): ${String(e?.message || e).slice(0, 200)}`); }
-        const end = { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' };
+        // halted — 회차가 멈췄다(응답 없음 · 설치 필요 · 뜻밖의 오류): 서비스가 끊긴 회차(cut)로 적어 주기 확인이 그 슬롯을 한 번 더 돌 수 있게(10회차 C2 · 한 슬롯 최대 두 번)
+        const end = { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '', ...(run.halt ? { halted: true } : {}) };
         try { await call('run', end); }
         catch (e) {
           // 점검 R10: 회차 본체가 끝난 직후 길이 바뀌면 묶인 호출이 mode-changed 로 실패해 끝 기록이 빠졌다 — 시작한 서비스로 한 번 더(pinMode)
@@ -296,7 +297,7 @@ export async function reportPresence(runId, { call = ossecCall, demo = !!deps.is
     // vCenter 하나가 거부돼도 나머지는 알린다(반증 2 — 예전에는 첫 거부에서 멈춰 뒤쪽 vCenter 의 지운 VM 이 계속 남았다)
     const parts = presenceChunks(ids);
     try {
-      for (let i = 0; i < parts.length; i += 1) await call('run', { phase: 'present', id: runId, vcenterId: vc.id, ids: parts[i], ...(i < parts.length - 1 ? { more: true } : {}) });
+      for (let i = 0; i < parts.length; i += 1) await call('run', { phase: 'present', id: runId, vcenterId: vc.id, ids: parts[i], part: i, ...(i < parts.length - 1 ? { more: true } : {}) });   // part — 서비스가 차례를 대조(앞 조각을 잃었으면 표시하지 않음 · 10회차 S10-10)
       sent += 1;
     } catch (e) { if (STOP_RUN(e)) throw e; console.warn(`[ossec] 점검 범위 알림 거부(${String(vc.id).slice(0, 60)}): ${String(e?.message || e).slice(0, 160)}`); }
   }

@@ -880,7 +880,7 @@ test('결정 4(남긴 것 1) 내장 수명 표 — 더한 판(Rocky · AlmaLinux
   assert.deepEqual(LIFE.linuxEol('rocky', '10.0'), { name: 'Rocky Linux 10', eol: '2035-05-31' });
   assert.deepEqual(LIFE.linuxEol('almalinux', '10.1'), { name: 'AlmaLinux 10', eol: '2035-05-31' });
   assert.deepEqual(LIFE.linuxEol('debian', '13'), { name: 'Debian 13', eol: '2030-06-30' });
-  assert.deepEqual(LIFE.linuxEol('ubuntu', '26.04'), { name: 'Ubuntu 26.04', eol: '2031-05-31' });
+  assert.deepEqual(LIFE.linuxEol('ubuntu', '26.04'), { name: 'Ubuntu 26.04', eol: '2031-04-30' });   // 두 문서가 어긋나 이른 쪽(거짓 통과를 피함)
   assert.deepEqual(LIFE.linuxEol('ubuntu', '22.04'), { name: 'Ubuntu 22.04', eol: '2027-05-31' });
   assert.deepEqual(LIFE.linuxEol('ubuntu', '24.04'), { name: 'Ubuntu 24.04', eol: '2029-05-31' });
   assert.equal(LIFE.linuxEol('rhel', '10.0'), null, 'RHEL 10 은 종료일을 확인하지 못해 싣지 않는다(못 읽음)');

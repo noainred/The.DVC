@@ -152,6 +152,7 @@ test('②③⑤ 수동 회차 — 계정 · Tools · 인증 거부 · 실제 출
   assert.ok(gpuAuthGuard.peekAuthStop({ id: 'vm|vcA|vcA:vm-3', username: 'Administrator', password: 'pw-win' }), '거부는 GPU 폴러와 같은 VM 정지 기록에');
   const last = (await CLI.ossecCall('query', { view: 'runs', scope: null })).runs[0];
   assert.equal(last.done, 5); assert.equal(last.skipped.delegated, 1);
+  assert.equal(last.cut, false, '끝까지 돈 회차는 끊긴 회차가 아니다(끝 기록에 halted 없음 — 10회차 C2)');
 
   // 수동은 정지를 무시하고 한 번 다시 시도 — 이번엔 통과
   authFailFor = new Set(); calls.length = 0;
@@ -299,6 +300,7 @@ test('⑩ 운영 길 회차 도중 길이 바뀌면 — 게스트 스크립트�
   const runs = (await CLI.ossecCall('query', { view: 'runs', scope: { vcenters: null } })).runs;
   const mine = runs.find((x) => x.id === r.runId);
   assert.ok(mine?.finished && /데이터 원천이 바뀌어/.test(mine.note), '끝 기록은 시작한 서비스에');
+  assert.equal(mine.cut, true, '멈춘 회차는 끝 기록에 halted — 서비스가 끊긴 회차로 적는다(10회차 C2 · 주기면 그 슬롯을 한 번 더)');
   assert.doesNotMatch(mine.note, /뜻밖의 오류/);
 });
 

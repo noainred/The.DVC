@@ -759,18 +759,17 @@ test('C3 — 범위 알림: vCenter 하나의 대상 id 를 바이트(256KB) · 
   const call = async (c, a) => { sent.push(a); if (a.vcenterId === 'p-bad') throw Object.assign(new Error('too-large'), { code: 'bad-request', answered: true }); return { ok: true }; };
   await quietly(() => RUN.reportPresence('r1', { call, demo: false }));
   const of = (id) => sent.filter((a) => a.vcenterId === id);
-  assert.deepEqual(of('p-big').map((a) => [a.ids.length, a.more === true]), [[5000, true], [1000, false]]);
+  assert.deepEqual(of('p-big').map((a) => [a.ids.length, a.more === true, a.part]), [[5000, true, 0], [1000, false, 1]], '조각 번호 part 0 부터(서비스가 앞 조각 유실을 가린다 — S10-10)');
   assert.equal(of('p-bad').length, 1, '거부된 vCenter 는 첫 조각 뒤로 보내지 않음');
-  assert.deepEqual(of('p-small').map((a) => [a.ids.length, a.more === true]), [[3, false]]);
+  assert.deepEqual(of('p-small').map((a) => [a.ids.length, a.more === true, a.part]), [[3, false, 0]]);
   assert.ok(sent.some((a) => Array.isArray(a.known)), 'known 은 보냄');
   RUN._setRunnerDepsForTest(null);
 });
 
 /* ══════════════════ 노트 길이 — 10회차에 더한 노트(D4 · L1 · L2 · L3 · 11 · C4)까지의 최악 ══════════════════ */
 /**
- * 서비스의 노트 상한(service/handlers.js RUN_NOTE_MAX — S · 메인 몫)은 이 회차 전 1000 이다. 10회차 노트를 더한 최악은 그보다 길다(아래 실측) —
- * 메인이 합칠 때 RUN_NOTE_MAX 를 NOTE_WORST_BUDGET 이상으로 올린다(다른 그룹에 넘길 것). 이 시험은 실행기 쪽 최악이 그 예산을 넘지 않게 고정한다
- * (노트가 늘어나면 예산 · 서비스 상한을 함께 다시 본다 — 잘라서 조용히 잃지 않게).
+ * 서비스의 노트 상한(service/handlers.js RUN_NOTE_MAX)은 이 회차 전 1000 이었다. 10회차 노트를 더한 최악은 그보다 길어(아래 실측 1,245자) S 가 1600 으로 올렸다(합친 뒤 메인).
+ * 이 시험은 실행기 쪽 최악이 예산을 넘지 않고 · 예산이 서비스 상한 안인지 함께 고정한다(노트가 늘어나면 예산 · 서비스 상한을 함께 다시 본다 — 잘라서 조용히 잃지 않게).
  */
 const NOTE_WORST_BUDGET = 1300;
 test('노트 길이 — 모든 노트 · 수 7자리 · vCenter 이름 60자 셋 · 회차 끝 덧붙임까지 최악 ≤ 예산(서비스 상한은 메인이 이 이상으로)', (t) => {
@@ -780,8 +779,9 @@ test('노트 길이 — 모든 노트 · 수 7자리 · vCenter 이름 60자 셋
     vcLost: many('l', big), vcPaused: many('p', big), stopsUnread: big, retriedVc: 999, vmStoppedSkips: big, fails: { 'guest-perm': big, 'guest-xfer': big, tools: big, error: big, 'vc-session': big } },
   unfinished: new Set(Array.from({ length: 999 }, (_, i) => `u${i}`)), broken: new Set(Array.from({ length: 999 }, (_, i) => `b${i}`)), vcNames: new Map(['a', 'b', 'c'].map((k) => [k, 'x'.repeat(60)])), now: () => base })
     + ` · 보안 서비스가 받지 않은 결과 ${big}건(포탈 로그 [ossec]) · 뜻밖의 오류 ${big}건(포탈 로그 [ossec])`;
-  t.diagnostic(`10회차 노트까지의 최악 ${worst.length}자 · 예산 ${NOTE_WORST_BUDGET} · 지금 서비스 상한 RUN_NOTE_MAX ${RUN_NOTE_MAX}${RUN_NOTE_MAX < worst.length ? ' — 메인이 올릴 것(다른 그룹에 넘길 것)' : ''}`);
+  t.diagnostic(`10회차 노트까지의 최악 ${worst.length}자 · 예산 ${NOTE_WORST_BUDGET} · 서비스 상한 RUN_NOTE_MAX ${RUN_NOTE_MAX}`);
   assert.ok(worst.length <= NOTE_WORST_BUDGET, `최악 ${worst.length} ≤ ${NOTE_WORST_BUDGET}`);
+  assert.ok(NOTE_WORST_BUDGET <= RUN_NOTE_MAX, `예산 ${NOTE_WORST_BUDGET} ≤ 서비스 상한 ${RUN_NOTE_MAX}(넘으면 서비스가 노트 끝을 조용히 자른다)`);
   for (const re of [/vCenter 세션이 끊겨 999곳/, /끔이 된 vCenter 999곳/, /정지 기록 파일을 읽지 못해/, /멈춰 있던 vCenter 999곳/, /멈춘 VM 9999999개는 건너뜀/, /실행 실패 \d+대\(/]) assert.match(worst, re);
   assert.doesNotMatch(worst, /vCenter 세션 끊김 \d/, '세션 끊김은 실행 실패 갈래에 세지 않음(따로 된 줄)');
 });
