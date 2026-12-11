@@ -30,7 +30,9 @@
 - 보안 단위는 포탈과 다른 OS 계정 `vmportal-sec`(검사 `vp_sec_account_ok` · `vp_sec_can_run` · `uninstall.sh --purge` 는 이 설치가 만든 계정만) · StateDirectory 권한(0750 · 소켓 0660 · 토큰 0640 · DB 0600) ·
   격리 지시어(ProtectProc · ProtectSystem=strict · PrivateNetwork · AF_UNIX · 권한 0 · EnvironmentFile 없음 · `ConditionPathExists=`)를 빼지 말 것.
 - **런타임 · 앱 교체: 확인을 더하지 말고 경로가 지나는 자리를 없앤다**(cwd 고정 · root 0700 작업 폴더 안 상대 경로 · `$PREFIX` 바로 아래 `mv -T` 만 · 단계별 되돌리기 · 두 단계 이상 경로 지우기 · 복사 금지 시험) ·
-  `chown -R` 은 `vp_chown_retry`.
+  `chown -R` 은 `vp_chown_retry`. 이름으로 들어가기는 `vp_enter_child`(장치:inode — `pwd -P` 글자 대조 아님).
+- 위 길 판정 `vp_prefix_parent_ok` · 잠금 `vp_install_lock` 은 `release-verify-lib.sh` 하나(복제 금지) · 위 길이 root 전용이 아니면 바꾸기 전에 멈춤(`--allow-shared-parent` 만 계속) ·
+  단위가 가리는 `--prefix` 는 install.sh · `installPrefixUnitVisible` 이 같은 규칙으로 거부 · 통째 실행 시험 `ossecDbg10I`(CI root 단계).
 
 ## 대상에 보내는 것 · 받는 것
 - 실행기: vCenter 끼리 병렬(`VC_PARALLEL` = `config.js RUN_VC_PARALLEL` 하나 — 서비스 연결 상한과 공유) · 노트 상한 `RUN_NOTE_MAX` 1600(실행기 최악이 그 안 — 시험) · 순서 `orderVcenters`(수동 전체: 정지 기록 vCenter 뒤 → 상한 걸린 곳 앞) · 안 받은 결과는 회차 기록.
@@ -68,7 +70,7 @@
 - 패턴(`patterns.js`)은 선언형(자유 정규식 없음 · 오류 하나면 전체 거부) · 1차는 엔진만.
 
 ## 라우트(`routes/api/osSecurity.js`)
-- **모든 경로의 첫 게이트는 `toolsPerm`(`requirePerm('tools')`)** — 조회 경로가 빠져 도구 권한 없는 viewer 가 200(10회차 X-1).
+- **모든 경로의 첫 게이트는 `toolsPerm`**(`requirePerm('tools')` — 10회차 X-1).
 - 모든 조회에 범위(`scopedVcenterIds`) · 관리자 판본(`isAdminDetailUser`)이 아니면 대상 이름 · 읽은 값 · 계정 · pid · 끝 코드를 싣지 않음 · 범위 계정에는 전 법인 수 · 범위 밖 vCenter 이름도(`forViewer` · `vcNames` · `statusFor`).
 - 설정 · 지금 점검은 관리자 + 전체 범위(`fullScopeOnlyWith`) + 관리자 판본(데모 계정 제외) · rev 409 · 빼기 · 예외의 이름 · vCenter 는 인벤토리 값.
 - id 는 자르지 않고 규칙으로 검증(`TARGET_ID_RE` · `VC_ID_RE` — 밖이면 400) · 크기 문지기는 봉인 전 바이트(`REQUEST_PLAIN_MAX_BYTES` — 넘으면 400).

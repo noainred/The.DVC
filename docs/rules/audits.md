@@ -6235,3 +6235,61 @@ B 18건(높음 1 — 엣지 포탈에서 이벤트 구독 창에 닿을 수 없�
       '옛 연결을 닫고 워커가 놓을 때까지' — 닫는 줄을 빼면 실패하는 것 확인).
 - 회귀: `web/src/views/tools/osSecurityWatch.test.js`(상태 × 사건 표 + 시드 고정 속성 시험 3,000열 × 160단계 · /run 지연 포함) · `osSecurityState.test.js` · `osSecurityText.test.js` ·
   `osSecurityToolSweep.test.js`(실행기 꼴 고정) · `web/src/test/_osSecWatchKit.js` · 동작 시험 54개 · `server/test/ossecBusyRunIdW7.test.js`.
+
+### v3.87.4 OS 보안 점검 디버깅 10회차(2026-12-11~12 — 점검 Fable 4(S · R · I · W) → 수정 Opus 4 그룹 → 메인 Opus 합침 · 사용자 '남은 버그 안나올때까지 디버깅' · 멈출 조건 '모든 등급 0건')
+
+왜: v3.87.3 뒤 남은 것(시험 11파일 스윕 · 남긴 것 목록)과 OS 보안 전체를 다시 반증했다. 점검 결과 높음 2 · 중간 4 · 낮음 35(S 중간 2 · 낮음 10 · R 높음 1 · 중간 2 · 낮음 7 · I 낮음 13 · W 낮음 5 ·
+W 가 찾은 X-1 높음). 사용자 결정 12건(설치 상위 폴더 거부 + 우회 인자 · vCenter 정지 다음 주기 한 번 다시 · 세 도구 한 판정 코어 · 수동 전체 정지 VM 건너뜀 · purge 만든 계정만 ·
+shadow 그룹 root · shadow 만 · 수명 항목 매일 다시 판정 · 지난 예외 저장할 때 정리 · 수명표 내장 표에 추가(권장 아님 — 제조사 문서 대조) · 400일 삭제 그대로 · 높음은 즉시 릴리스).
+상세 불변조건은 `docs/rules/ossec.md` '반증 10회차 반영 상세'(이번에 `server/src/ossec/CLAUDE.md` 가 디렉터리 상한에 닿아 새로 만듦).
+
+- 높음:
+  - **X-1**(W 가 찾음): `GET /tools/os-security` · `/checks` · `/runs` · `/service` 에 `requirePerm('tools')` 가 없어 도구 권한 없는 viewer 가 200(다른 /tools 372 경로는 403 · 설계 결정 3 '도구 권한 + 법인 범위').
+    `ossecRoutes378` 이 viewer 200 을 기대값으로 고정하고 있었다 — 구현 쪽 가정이 설계와 어긋난 것으로 판정해 403 으로 바꿨다. → 등록 경로 10개 모두 첫 게이트 `toolsPerm`(설치 필요 503 보다 먼저).
+  - **R-D1**: 출력이 끊기면(대상 시한 · kill) L-AC-03 이 'module 줄은 있고 deny 줄은 없음 = 기본 3회' 로 **거짓 통과** · W-RD-01 도 같은 꼴. 스크립트(항목 줄 한 번에 — Linux `o`/`fl` ·
+    Windows `OssecOut`/`OssecFlush` 원시 출력 Write 한 번) + 판정(`NEED_FIELDS` · END 없으면 기본값 추론 항목 판정 안 함 · 잘린 마지막 항목 줄 버림) 두 쪽에서 막았다.
+    글자 경계 전수(5,000곳+) 거짓 0 · 반증 재현 `d1_partial` 40/40 → 0/40 · `d1_sweep` 거짓 11 → 0.
+- 중간:
+  - S10-1: 서비스 연결 상한 32 < 실행기 최대 동시 64(VC_PARALLEL 4 × 동시 16) — 일꾼 64 에서 942건 실패 · 회차가 '응답 없음' 으로 멈춤 → `RUN_VC_PARALLEL` 한 값에서 계산한 96 + 넘으면 기다림(줄 · 시한).
+  - S10-2 = R-D3: 포탈 재시작 · 업그레이드가 주기 회차를 끊으면 그 슬롯이 '돈 것' 으로 남아 다음 주까지 점검이 없음 → `runs.cut` · `last-schedule runningId` · `halted` · 같은 슬롯 한 번 더(최대 두 번) · 업그레이드 대기 목록에 OS 보안 회차.
+  - R-D2: OS 판별 · 게스트 조사가 확인 없는 '연속 3회' 차단기로 같은 계정 정지 기록을 써 OS 보안 주기 회차까지 무기한 멈춤 → 세 도구 한 판정 코어 `acctGate.createAcctRun`(사용자 결정).
+- 낮음(고친 것): S10-3 진단 · S10-4 감독기 묻는 중 · S10-5 멈춤 감시 · S10-6 지난 예외 정리 · S10-7 W-PT-02 빌드 파싱 · S10-8 L-FS-02 그룹 · S10-9 byVcenter busy · S10-10 범위 알림 조각 · S10-11 죽은 코드 ·
+  S10-12 살아남은 변이 13 · 남긴 것 4(시작 표지 경합 · awk system() 의 SIGCHLD) · R-D4 세션 끊김 · R-D5 계정 전체 끊김 기록 · R-L1 ~ L5 · W10-1 ~ 3 · W9-2 · W9-3 · I(아래 '설치 그룹').
+- 설치 그룹(I — 낮음 13 · 결정 3):
+  - D1(사용자 결정 '거부 + 우회 인자'): 위 길 판정 `vp_prefix_parent_ok` 를 `release-verify-lib.sh` 하나로(install · uninstall 공용 — 두 번째 정의 없음 시험) · 아무것도 바꾸기 전에 한 번 ·
+    root 말고 바꿀 수 있으면 끝 코드 1 · `--allow-shared-parent` 만 계속 · 없는 위 폴더는 가장 가까운 조상 + ACL. 반증 '남긴 것' 1(자리 고정 전 맞바꿈) · 2(restorecon · systemd 경로) · 5(부모 소유 전제)가 기본 경로에서 닫힘.
+  - D2(메인 결정): 통째 실행 시험 `ossecDbg10I`(사설 이름공간 + tmpfs 루트 + chroot · 30회 · 대역 10개 · 매 실행 뒤 호스트 그대로 단언) — CI root 단계.
+  - L1 잠금(flock) · 작업 폴더 소유 넘김 · L2 uninstall 자리 고정 삭제 · L3 keys 링크 · 빈 폴더 · L4 맨 앞 설치본 확인 · `--force` · L5 링크 prefix · L6(사용자 결정) purge 는 표지 있는 계정만 ·
+    L7 · L8 `vp_unit_render`(임시 파일 + `mv -T` · mask 링크 · 지난 단위는 일반 파일만) · L9 is-active · L10 처음 막힌 마디 · L11 변이 m3 · m4 · m5 · m14 · L12 문서 정정 · L13 교체 중 신호 ·
+    실기 3 → 단위가 가리는 `--prefix` 거부(`vp_prefix_unit_visible`) · 실기 6 → 남은 빈 그룹 정리.
+  - 변이 48 모두 잡힘(실기6-d 는 첫 돌림 생존 → '그 경우 출력이 비어야 함' 단언으로 잡음) · 반증 원래 변이 23: 18 잡힘 · m11 동치 · 원문이 바뀐 4는 새 원문으로 다시 만들어 잡음.
+  - 타협(메인 수용): lib 를 지시보다 넓게 바꿈(판정 하나 · 복제 금지 규칙) → install · uninstall 모두 lib 없으면 멈춤 · flock 없음 · 잠금 자리 확인 못 함은 멈춤 · L13 은 안내만 ·
+    보안 단위 렌더 실패면 지난 보안 단위도 끄고 지움 · `uninstall.sh` 뒤 `--purge` 를 따로 돌리려면 `--force`.
+  - 사고(I 자진 보고): 변이 사본이 `server/src` 를 심볼릭 링크로 두었는데 `audit2741l` 의 `fs.cpSync` 가 링크를 복사해 작업 사본의 `release-signing-keys.json` 을 시험 키로 덮었다 —
+    `git status` 로 발견 · 되돌림 · 그 실행 결과 버림(원 저장소 영향 없음). 교훈: **변이 사본을 링크로 만들면 시험의 cpSync · 쓰기가 원본을 고친다** — 사본은 복사로.
+- 메인이 합치며 고친 것: 범위 알림 조각 `part`(S 가 넘김 — 없으면 앞 조각 유실 뒤 남은 대상을 범위 밖으로 잘못 표시) · 멈춘 회차 끝 기록 `halted`(cut — 같은 슬롯 한 번 더) ·
+  Ubuntu 26.04 를 이른 쪽(2031-04-30)으로(release-cycle 'May' · 릴리스 노트 'April' — 메인이 처음 5월을 고르고 주석에 '사용자 결정은 5월' 이라 적은 것은 사실과 달라 정정) ·
+  노트 예산 ≤ 서비스 상한 시험 · 화면(정지 대상도 다시 시도 · 겹침 열 · 판정 기준 시각 · 지난 예외 정리 · 서비스 진단 · 멈춘 회차 · 공유 위 폴더 안내) · `pdu/db.js _resetForTest`(시험 스윕이 찾은 것) ·
+  설치 안내 `mode.js installPrefixUnitVisible`(I 가 넘김 — install.sh 의 새 거부와 같은 규칙 · 셸 함수 대조 · 변이 2 잡힘). 메인 실수: 그 대조 시험의 링크 칸을 처음에 `/var/lib` 아래
+  임시 폴더로 만들어 한 번 돌렸다(만들고 지움 · 남은 것 없음 확인 — 지시 '시스템 폴더에 쓰지 않음' 위반) → `/dev/shm` 으로 바꿈.
+  `server/src/ossec/CLAUDE.md` 가 디렉터리 상한(15,000B)에 닿아 설치 · 게스트 출력 · 스크립트 절을 원문 그대로 `docs/rules/ossec.md` 로 옮김(새 영역 문서 — 루트 CLAUDE.md 는 상한 29,998B 라 색인 행을 더하지 않음 · rules README 에만).
+  변이 2(halted 빼기 · part 빼기) 잡힘.
+- 정정(메인 · 이전 보고): 기억 기반 수명표의 Ubuntu 22.04 · 24.04 가 6월 30일이었다 — 제조사 문서는 5월(늦은 쪽이라 6월 한 달 '지원 종료' 가 '통과'). `common.md` 항목 수 14 는 이미 낡은 값이었다(실제 16 → 이번 17).
+- 변이: S 136(잡힘 131 · 동치 3 M09 · M44 · G2 · 시험을 고친 뒤 잡힘 6) · R 63(잡힘 62 · 동치 1 R9) · I 48(모두 잡힘) · 메인 4/4 · W(동치 증명 M16 · M18 · M11 · M22 · M33).
+- 작업 방식 교훈:
+  - **모듈 값으로 짠 시험은 그 값을 바꾼 변이를 못 잡는다** — 칸 명세(NEED)를 시험에 따로 적는다(D1f 생존).
+  - **실패한 시험이 연 자원을 닫지 않으면 변이가 시한으로만 드러난다** — finally 로 닫는다(M03b · C1b · L4a).
+  - 차례에 기대는 상한은 시험이 그 차례를 강제해야 잡힌다(R8 · R21 첫 돌림 생존 — 넓은 문으로 첫 묶음이 함께 들어가는 차례를 만들어 잡음).
+  - 하위 에이전트는 보고 파일 쓰기가 막힐 수 있다(S) — 최종 메시지로 받는다. 그룹 시험이 겹치면 이 기계(4코어)의 load 가 10을 넘어 비율 · 시한 시험이 깜빡인다.
+  - 규칙 알림(R 자진 보고): 셸 `rm -rf` 1회(스크래치 안 사본 — 지시 위반) · 권한 검사가 막은 `rm -f /dev/null` 섞인 명령 1회(실행 안 됨).
+- 남긴 것(타협 — 11회차 반증이 다시 판정):
+  - S: 응답 없음 한 번으로 회차를 멈추는 `STOP_RUN` 그대로(health 재확인 없음 — 멈추면 cut 으로 슬롯 한 번 더) · `CUT_MIN_AGE_MS` 1분은 경험값 · 시작 표지의 '오래된 표지 치우기' 는 잡은 쪽이 죽고 둘이 동시에 뜰 때만 이론상 경합.
+  - R: probation 은 거부 아닌 오류에 열리지 않음(그 vCenter 는 끝까지 하나씩) · 수동 회차에는 probation 없음 · L1 감지 지연 ≤ 60초 · faillock 사슬의 목록 밖 경로는 못 읽음 ·
+    OS 판별 · 게스트 조사 수동도 30분 식힘 · 다른 도구의 Windows 게스트 작업에는 작업 폴더를 주지 않음.
+  - I: `--allow-shared-parent` 를 준 경우의 잔여(자리 고정 전 맞바꿈 · uninstall 의 고정 전 설치본 꼴 폴더 바꿔치기 — 알림만).
+- 실기가 있어야 확인되는 것(0건 셈 밖): Windows(절대 경로 실행 · workingDirectory · 원시 출력 Write 한 번 = WriteFile 한 번 · PS 2.0) · 실제 vCenter fault 꼴(NotAuthenticated · NoPermission) ·
+  미리 얻은 authManager 의 ValidateCredentialsInGuest · systemd(SIGKILL 뒤 다시 뜸 · 렌더한 단위 수용 · mask · `/home` 등 설치의 203/EXEC) · SELinux Enforcing · 실제 userdel 그룹 처리 ·
+  setfacl · coreutils 8.32 · bash 5.1 · 배포판별 /etc/shadow 그룹 이름 · Ubuntu 26.04 종료일.
+- 회귀: `server/test/ossecDbg10S.test.js`(33 + 메인 1) · `ossecDbg10R.test.js`(25) · `ossecDbg10I.test.js`(19 — 통째 실행) · `authStop2591` 2건 · 기대값을 바꾼 기존 시험(ossecRoutes378 viewer 200 → 403 ·
+  ossecService378 ③-2 · ossec378 ⑤-4 · ossecDbg4S K24 · secfeedOssec379 ③ · ossecDbg4R · ossecDbg5R · ossecRunner378 · ossecDbg2R · authGuardProbe127 · leftover128 예외 한 줄 — 이유는 각 시험) ·
+  웹 `osSecurityText.test.js`(W2 6건) · `osSecurityState.test.js`(runBody).

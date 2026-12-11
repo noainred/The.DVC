@@ -24,6 +24,26 @@
   새 `$PREFIX` 는 umask 022(027 서버에서 0750 이라 영영 안 깔렸다) · 새 runtime 권한은 옛 권한 & 0755(없으면 0755).
 - `chown -R` 은 `vp_chown_retry`(사라진 파일 하나로 설치가 끝나지 않게 · 남은 것은 find 로 판정 · 확인 불가면 멈춤).
 
+- **정정(2026-12-12 · 반증 10회차 I L12)**: 위 원문의 '자리는 cwd 로 고정(`cd -P` + `pwd -P` 대조)' 와 '전제: 부모는 root 소유' 는 낡았다.
+  이름으로 들어가기는 `vp_enter_child` 하나(이름 lstat 이 링크 아님 · 들어간 곳과 `..` 의 장치:inode — 경로 글자 `pwd -P` 대조 금지 · 6회차 `ossecDbg6I` 가 고정) · 설치 폴더에 다시 들어갈 때는
+  `vp_cd_prefix`(장치:inode) · 설정 이전도 마디마다 `vp_enter_child` 뒤 `./파일`. 부모 소유는 전제가 아니라 **검사 후 거부**다(아래 D1).
+- 반증 10회차 I(2026-12-12 — 상세 경위는 `docs/rules/audits.md` 10회차 절):
+  - **위 길 판정(D1 · 사용자 결정 '거부 + 우회 인자')**: `vp_prefix_parent_ok` 를 `release-verify-lib.sh` 하나에 두고 install.sh · uninstall.sh 가 함께 쓴다(두 번째 정의 없음 — 시험).
+    아무것도 바꾸기 전(꾸러미 확인 → lib → 위 길 판정 → 포탈 단위 링크 확인 → 잠금 → 서명 확인 → 계정)에 한 번 · root 말고 바꿀 수 있으면 끝 코드 1 · `--allow-shared-parent` 일 때만 알리고 계속.
+    첫 설치라 위 폴더가 없으면 가장 가까운 조상을 같은 규칙으로 보고 그 조상에 ACL(`ls -ld` 첫 칸 `+` · SELinux `.` 는 아님)이 있으면 판정 못 함(1). 바로 위 폴더는 sticky 여도 그룹 · 기타 쓰기 금지.
+    자동 업그레이드는 install.sh 를 부르지 않고 엣지 배포는 `--prefix` 없이 기본 경로(시험이 고정) — 기본 `/opt/vmware-portal` 은 걸리지 않는다.
+  - 잠금: `vp_install_lock`(root 전용 `/run/vmware-portal-install.lock` · `flock -n` · 자리가 링크 · 일반 파일 아님 · 길이 root 전용 아님이면 열지 않음) — 설치 · 제거가 한 번에 하나(L1). flock 이 없으면 멈춤(닫히는 쪽).
+  - 5) 소유 변경은 작업 폴더 `.vp-install.*` 를 넘기지 않는다(`vp_chown_install_tree` · L1). 교체 ④ 도중 신호면 지금 상태를 알리고 128+신호로 끝냄(L13 — 되돌리지 않음).
+  - 단위는 `vp_unit_render`(같은 폴더 임시 파일 + sed 한 번 + `mv -f -T` — 실패하면 이전 단위 그대로 · L8) · 자리가 링크(mask)면 쓰지 않음 · 지난 단위 지우기는 일반 파일만(L7) · 포탈 단위 mask · 꾸러미 손상은 맨 앞에서 멈춤 ·
+    보안 단위를 포탈 단위보다 먼저 렌더(실패하면 깔지 않은 것으로 · 지난 보안 단위도 끄고 지움) · 설치 끝에 보안 단위 is-active 를 보고 알림(L9) · 막히면 처음 막힌 마디를 알림(L10 · `vp_sec_first_block`).
+  - `--prefix` 거부 추가: 링크(L5) · 단위가 가리는 자리 `/home` · `/root` · `/run/user` · `/tmp` · `/var/tmp`(`vp_prefix_unit_visible` — ProtectHome · PrivateTmp · systemd.exec(5) · install.sh 전용 —
+    `vp_check_prefix` 는 uninstall.sh 와 글자 그대로 같아야 해서 넣지 않음). 화면 안내 `mode.js installPrefixUnitVisible` 이 같은 규칙(셸 함수와 대조 시험 — `ossecDbg10S` 메인 절).
+  - uninstall.sh: 맨 앞(서비스 중지 전)에 설치본 확인 — 아니면 끝 코드 1 · `--force`(설치 폴더는 어떤 경우에도 설치본일 때만 지움)(L4) · 자리 고정(`vp_enter_child`) 뒤 그 자리에서 다시 확인하고 비움 ·
+    빈 폴더는 같은 장치:inode 일 때만 rmdir(L2) · `vmware-portal-keys` 링크 · 빈 도구 폴더까지 지우고 '유지' 와 '제거' 를 함께 알리지 않음(L3).
+  - `--purge`(사용자 결정 '만든 계정만 지움'): install.sh 가 포탈 계정을 새로 만들 때 설명 칸에 'VMware Portal service' 표지 · `vp_purge_marked_user` 하나(보안 서비스 계정과 판정 코어
+    `vp_account_made_here` 공유) · 표지 없는 계정은 지우지 않고 알림 · 남은 빈 그룹 정리(실기 6 · L6).
+  - 통째 실행 시험 `server/test/ossecDbg10I.test.js`(D2 — 사설 이름공간 + tmpfs 루트 + chroot · 대역 10개 · `env -i` · 표지 파일 없으면 아무것도 안 함 · 매 실행 뒤 호스트 `/` · 마운트 · `/etc` · `/etc/passwd` 그대로 단언) — CI root 단계.
+
 ## 게스트 출력 · 스크립트 — 옮긴 원문
 
 - 게스트 출력(`gpu/guestops.js`): /tmp 에 직접 두지 않고 전용 폴더에 — 이름이 명령줄에 보이기 **전에** `MakeDirectoryInGuest` 로 만들고 실행 줄은 확인만(`linuxRunLine` — 진짜 폴더 · 링크 아님 · 우리 소유 · chmod 700) ·
