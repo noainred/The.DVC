@@ -269,7 +269,8 @@ test(`R3-B 혼합 환경(무작위 10% · 20% · 이름순 앞쪽 20% × 같은 
           }
           designTotal += designStops.size;
         }
-        const want = name === '주기 1' || name === '31분 뒤 주기' ? h.good - goodIn(designStops) : h.good;
+        // 10회차(사용자 결정 '다음 주기에 한 번 다시'): '31분 뒤 주기' 는 설계상 정지 vCenter 를 한 번 다시 시도한다 — 거부 VM 은 VM 정지로 건너뛰므로 정상 VM 전부
+        const want = name === '주기 1' ? h.good - goodIn(designStops) : h.good;
         if (h.st.ok !== want) fails.push(`${tag}(${accounts}) ${name}: 정상 ${want} 중 ${h.st.ok} · 거부 ${h.st.rej} · 확인 ${h.st.checks}`);
         if (name !== '주기 1' && name !== '수동' && h.st.badCalls !== 0) fails.push(`${tag} ${name}: 주기 회차가 거부 VM 을 다시 시도 ${h.st.badCalls}`);
       }
@@ -294,14 +295,19 @@ test('R3-B 계정이 전부 틀림 — 한 회차 거부 로그온 ≤ 상한(vC
       const cap = nVc === 1 ? 3 : 4;
       assert.ok(h.st.rej <= cap, `동시 ${conc} · vCenter ${nVc}: 거부 ${h.st.rej} ≤ ${cap}`);
       assert.equal(h.st.checks, 0, '통한 VM 이 없으면 확인 호출 없음');
+      // 10회차(사용자 결정 '다음 주기에 한 번 다시'): vCenter 하나뿐이면 끊김이 '근거 없음'(soft)이라 31분 뒤 주기가 **한 번** 다시 시도한다 — 추가 거부 ≤ 3 ·
+      //   다시 거부되면 표지(다시 시도함)를 달고 그 뒤 주기는 0. vCenter 둘 이상이면 '어디서도 안 통함'(계정 전체 — 수동 회복)이라 31분 뒤 주기도 0.
       h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 31 * T });
-      assert.equal(h.st.calls + h.st.checks, 0, `동시 ${conc} · vCenter ${nVc}: 이은 주기 회차 시도 0`);
+      if (nVc === 1) { assert.ok(h.st.rej <= 3, `동시 ${conc} · vCenter 1: 한 번 다시의 추가 거부 ${h.st.rej} ≤ 3`); assert.equal(h.st.checks, 0); }
+      else assert.equal(h.st.calls + h.st.checks, 0, `동시 ${conc} · vCenter ${nVc}: 이은 주기 회차 시도 0`);
+      h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 63 * T });
+      assert.equal(h.st.calls + h.st.checks, 0, `동시 ${conc} · vCenter ${nVc}: 그다음 주기 시도 0(다시 시도는 한 번)`);
       h.reset(); await runOnce({ now: () => base + 5 * T });
       // 5회차: vCenter 하나뿐이면 끊김이 '근거 없음' 정지로 끝난다 — 계정이 어디서도 안 통했으므로 수동도 30분 식힌다(R14 · runner vcCooling 머리말)
       assert.equal(h.st.calls + h.st.checks, 0, `동시 ${conc} · vCenter ${nVc}: 30분 안 수동 회차 시도 0(식힘)`);
       // 암호를 고침 — 자격이 바뀌면 자동 재개(주기)
       portal = `right-${tag}`;
-      h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 32 * T });
+      h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 64 * T });
       assert.equal(h.st.ok, nVc * 20, `동시 ${conc} · vCenter ${nVc}: 고친 뒤 전부 점검`);
       assert.equal(h.st.rej, 0);
     }
@@ -343,8 +349,11 @@ test('R3-B 한 vCenter 만 공용 계정을 전부 거부 — 그 vCenter 만 �
     await runOnce({ trigger: 'schedule' });
     assert.equal(h.st.ok, 90, `동시 ${conc}: 나머지 세 vCenter 전부(${JSON.stringify(h.st.okBy)})`);
     assert.ok(h.st.rej <= 3 + 2, `거부 ${h.st.rej}`);
+    // 10회차(사용자 결정): 31분 뒤 주기가 멈춘 vCenter 를 한 번 다시 — 거부 VM 셋은 VM 정지로 건너뛰고 새 VM 에서 추가 거부 ≤ 3 · 다시 멈춤(표지) · 그다음 주기는 0
     h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 31 * T });
-    assert.equal(h.st.ok, 90); assert.equal(h.st.badCalls, 0, '멈춘 vCenter 는 다음 주기에 건너뜀');
+    assert.equal(h.st.ok, 90); assert.ok(h.st.badCalls <= 3, `한 번 다시의 추가 거부 ${h.st.badCalls} ≤ 3`);
+    h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 62 * T });
+    assert.equal(h.st.ok, 90); assert.equal(h.st.badCalls, 0, '다시 시도를 쓴 vCenter 는 그다음 주기에 건너뜀');
   }
   await setCfg({ conc: 4, enabled: false });
 });
@@ -364,10 +373,16 @@ test('R3-B 순서 — vCenter 안 대상은 회차마다 섞이고(씨앗 고정
   gpuAuthGuard._resetForTest(); RUN._setRunnerDepsForTest(h2.deps); await runOnce();
   assert.deepEqual(h2.st.order, first);
   // 이제 거부 VM 넷에 VM 정지 기록이 있다 — 수동 전체 회차는 그 넷을 맨 뒤에
+  // 10회차 C4: 맨 뒤에 시도하는 것은 '정지 대상도 다시 시도'(retryStopped) 를 골랐을 때다 — 기본은 건너뜀(아래 덧)
   const h3 = mixed({ tag, nVc: 1, perVc: 12, bad: new Set(names), seed: 99 });
-  RUN._setRunnerDepsForTest(h3.deps); await runOnce();
+  RUN._setRunnerDepsForTest(h3.deps); await runOnce({ retryStopped: true });
   const tail = h3.st.order.slice(-4).sort();
   assert.deepEqual(tail, [...names].sort(), `VM 정지 대상이 맨 뒤: ${h3.st.order.join(',')}`);
+  // 덧(C4 기본): 고르지 않으면 VM 정지 넷은 시도하지 않는다
+  const h3b = mixed({ tag, nVc: 1, perVc: 12, bad: new Set(names), seed: 99 });
+  RUN._setRunnerDepsForTest(h3b.deps); await runOnce();
+  assert.equal(h3b.st.badCalls, 0, `기본 수동 전체 — VM 정지 대상 시도 0: ${h3b.st.order.join(',')}`);
+  assert.equal(h3b.st.order.length, 8, '나머지 여덟만');
   // 대상 id 를 준 수동('이 대상만 다시')은 앞당기거나 미루지 않고 섞기만 — 같은 씨앗이면 순서가 같고, VM 정지 대상이 맨 뒤로 모이지 않는다(이 씨앗에서)
   const h4 = mixed({ tag, nVc: 1, perVc: 12, bad: new Set(names), seed: 99 });
   const ids = h4.vms.map((v) => RUN.targetIdOf(v).id);
@@ -474,8 +489,18 @@ test('보완 F1 — 미룬 정지의 세 갈래(넷째가 통함 · 거부 · �
     assert.ok(h.st.rej - h.st.rejB === 0, `${name}: 확인 호출은 통한 VM 으로만(거부 0)`);
     if (!stopped) assert.equal(h.st.okB, h.goodB, `${name}: B 정상 전부`);
     else assert.equal(h.st.okB, 0, `${name}: 멈춘 B 의 남은 대상은 시작하지 않는다`);
+    // 10회차(사용자 결정 '다음 주기에 한 번 다시'): 31분 뒤 주기는 멈춘 B 를 한 번 다시 — 거부 VM 은 VM 정지로 건너뛰므로 추가 거부 ≤ 3. B 에 정상 VM 이 있으면 통해서 풀리고
+    //   (기록 지움 · 정상 전부), B 전부 거부면 다시 멈춤(표지) — 그다음 주기 B 시도 0
     h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 31 * T });
-    if (stopped) assert.equal(h.st.callsB, 0, `${name}: 다음 주기 B 시도 0`);
+    if (stopped) {
+      assert.ok(h.st.rejB <= 3, `${name}: 한 번 다시의 추가 거부 ${h.st.rejB} ≤ 3`);
+      const allBad = !!o.allBad;
+      assert.equal(h.recB(), allBad, `${name}: 한 번 다시 뒤 B 기록 ${h.recB()}`);
+      if (!allBad) assert.equal(h.st.okB, h.goodB, `${name}: 한 번 다시에 B 정상 전부`);
+      h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 62 * T });
+      if (allBad) assert.equal(h.st.callsB, 0, `${name}: 다시 시도를 쓴 뒤 주기 B 시도 0`);
+      else assert.equal(h.st.rejB, 0, `${name}: 풀린 뒤 주기 — 거부 VM 은 VM 정지로 건너뜀`);
+    }
   }
   await setCfg({ conc: 4, enabled: false });
 });
@@ -807,14 +832,18 @@ function awkShim(rc) {
   return dir;
 }
 
-test('Q12 — 사슬 걷기의 system() 이 0 · 1 이 아닌 값(-1 · 127 · 2)을 돌려주면 그 파일은 못 읽음(파일로 보고 읽지 않음) — awk 감싸개로 확정 · dash · bash --posix', { skip: process.platform !== 'linux' }, (t) => {
+// 10회차 R(남긴 것 4 · 사용자 결정 '고칠 수 있음'): 사슬 걷기는 awk 의 system("test -f …") 을 쓰지 않는다 — 셸이 보통 파일 목록(RL)을 먼저 만들어 넘긴다.
+//   예전 기대(system() 이 0 이 아니면 못 읽음)는 system() 이 있을 때의 규칙이었다. 이제는 system() 이 무엇을 돌려주든 결과가 같아야 한다(통과) —
+//   감싸개가 걷기 프로그램의 system( 을 바꿔도 아무 일이 없다는 것으로 '의존 없음' 을 고정한다(다시 들어오면 rc 1 · -1 에서 깨진다).
+test('Q12(10회차 R 고침) — 사슬 걷기는 system() 에 기대지 않음: 감싸개가 system() 을 0 · 1 · -1 · 127 · 2 로 바꿔도 통과(정상 사슬) — dash · bash --posix', { skip: process.platform !== 'linux' }, (t) => {
+  assert.equal(/function walk\([\s\S]*system\(/.test(SCR.buildLinuxScript({ nonce: '0123456789abcdef' })), false, '걷기 프로그램에 system( 이 다시 들어옴');
   const info = awkInfo();
   t.diagnostic(`이 기계의 awk: ${info.real} → ${info.resolved} · ${info.ver || '판 모름'}`);
   const F = 'auth required pam_faillock.so preauth silent';
   const files = { 'pamd/sshd': 'auth substack password-auth\n', 'pamd/password-auth': `${F} deny=5\n`, 'pamd/login': 'auth include system-auth\n', 'pamd/system-auth': `${F} deny=5\n` };
   for (const [label, shell] of SHELLS) {
     if (shell[0] === 'bash' && !hasBash) { failIfMissingInCi('bash'); continue; }
-    for (const [rc, want] of [[0, 'pass'], [1, 'unread'], [-1, 'unread'], [127, 'unread'], [2, 'unread']]) {
+    for (const [rc, want] of [[0, 'pass'], [1, 'pass'], [-1, 'pass'], [127, 'pass'], [2, 'pass']]) {
       const dir = awkShim(rc);
       try {
         const it = judge03(runLinux({ shell, files, binDir: dir }));
@@ -824,7 +853,8 @@ test('Q12 — 사슬 걷기의 system() 이 0 · 1 이 아닌 값(-1 · 127 · 2
   }
 });
 
-test('Q12 덧 — SIGCHLD 를 무시(SIG_IGN)한 채 bash 로 띄운 장면: 이 환경에서 system() 이 -1 이 되는지 먼저 재고, 되면 못 읽음 · 안 되면 정상(통과)을 단언', { skip: process.platform !== 'linux' || needTool(!hasBash ? 'bash 없음' : !hasPy ? 'python3 없음' : false) }, (t) => {
+// 10회차 R(남긴 것 4): SIGCHLD 무시로 띄워져도 사슬은 정상이어야 한다 — 예전 기대('system() 이 -1 인 환경이면 못 읽음')는 고친 결함 자체였다(bash + mawk 에서 잠금 항목이 늘 못 읽음).
+test('Q12 덧(10회차 R 고침) — SIGCHLD 를 무시(SIG_IGN)한 채 bash · dash 로 띄운 장면: awk 의 system() 이 무엇이든 사슬은 정상(통과)', { skip: process.platform !== 'linux' || needTool(!hasBash ? 'bash 없음' : !hasPy ? 'python3 없음' : false) }, (t) => {
   failIfMissingInCi(!hasBash ? 'bash' : !hasPy ? 'python3' : false);
   const IGN = ['python3', '-c', 'import signal,os,sys\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\nos.execvp(sys.argv[1], sys.argv[1:])'];
   const probe = spawnSync(IGN[0], [...IGN.slice(1), 'bash', '--posix', '-c', 'awk \'BEGIN { print system("true") }\''], { encoding: 'utf8' });
@@ -833,10 +863,11 @@ test('Q12 덧 — SIGCHLD 를 무시(SIG_IGN)한 채 bash 로 띄운 장면: 이
   t.diagnostic(`SIG_IGN 아래 awk system("true") = ${rc || '(출력 없음)'} · awk ${info.resolved} · ${info.ver || '판 모름'}`);
   const F = 'auth required pam_faillock.so preauth silent';
   const files = { 'pamd/sshd': 'auth substack password-auth\n', 'pamd/password-auth': `${F} deny=5\n`, 'pamd/login': 'auth include system-auth\n', 'pamd/system-auth': `${F} deny=5\n` };
-  const ign = judge03(runLinux({ shell: [...IGN, 'bash', '--posix'], files }));
-  // 반증 7회차 [2-c]: mawk 는 -1 → 못 읽음(안전한 쪽) · 러너(gawk 로 추정)는 0 → 정상 통과. 어느 쪽이든 거짓 실패 · 거짓 통과는 아니다
-  if (rc === '0') assert.equal(ign.result, 'pass', `이 환경은 SIG_IGN 에도 system() 이 정상(0) — 통과여야: ${ign.result} ${ign.observed}`);
-  else assert.equal(ign.result, 'unread', `이 환경은 SIG_IGN 에서 system() = ${rc} — 못 읽음이어야: ${ign.result} ${ign.observed}`);
+  for (const sh of [['bash', '--posix'], ['bash'], ['dash']]) {
+    if (spawnSync(sh[0], ['-c', 'true']).status !== 0) { failIfMissingInCi(sh[0]); continue; }
+    const ign = judge03(runLinux({ shell: [...IGN, ...sh], files }));
+    assert.equal(ign.result, 'pass', `${sh.join(' ')} · SIG_IGN 아래 system()=${rc || '?'} — 사슬은 정상이어야: ${ign.result} ${ign.observed} · stderr ${lastStderr.slice(0, 160)}`);
+  }
 });
 
 test('Q6 · Q10 — pa() 는 보통 파일만 읽음(password-auth 가 폴더여도 셸 오류 없음) · 넓은 사슬의 파일 수 상한(64개 통과 · 65개 못 읽음)', { skip: process.platform !== 'linux' }, () => {

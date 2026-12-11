@@ -743,8 +743,11 @@ test('M4 같은 계정의 다른 표기(CORP\\svc · corp\\svc · svc@corp.local
     assert.equal(g.st.rejects, 6, '암호가 다르면 다른 계정 — 각자 차단기 3번');
   }
   // 디스크의 계정 정지 기록 id 는 원래 표기 그대로(다른 도구와 공유)
+  // 10회차 D2: 계정 단위 기록 쓰기는 세 도구 공용 판정 코어(acctGate createAcctRun)로 옮겼다 — 그 코어가 넘겨받은 stopDev(= guestAccountStopDev · 원래 표기)로 쓴다
   const src = fs.readFileSync(new URL('../src/ossec/runner.js', import.meta.url), 'utf8');
-  assert.match(src, /const ad = guestAccountStopDev\(vcId, creds\); gpuAuthGuard\.markAuthStopped\(ad\.id, ad,/);
+  const asrc = fs.readFileSync(new URL('../src/ossec/acctGate.js', import.meta.url), 'utf8');
+  assert.match(src, /stopDev: guestAccountStopDev,/);
+  assert.match(asrc, /const ad = stopDev\(vcId, creds\);[\s\S]{0,600}guard\.markAuthStopped\(ad\.id, ad, text\.slice\(0, 200\)\)/);
   assert.match(src, /gpuAuthGuard\.markAuthStopped\(stopId, dev, e\.message\)/);
   gpuAuthGuard._resetForTest();
 });

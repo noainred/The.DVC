@@ -40,6 +40,37 @@ async function guestManagers(c) {
   if (!p.processManager || !p.fileManager) throw new Error('GuestOperationsManager 사용 불가');
   return { processManager: p.processManager, fileManager: p.fileManager, authManager: p.authManager };
 }
+/** 관리 객체 참조 꼴(vim25 moref 값 — 글자 · 숫자 · '-' · '_' · '.' 만). 넘겨받은 참조를 XML 에 넣기 전에 본다. */
+const MOREF_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const validManagers = (m) => !!m && MOREF_RE.test(String(m.processManager || '')) && MOREF_RE.test(String(m.fileManager || ''));
+/**
+ * 10회차 L5(반증 — 확인 호출의 관리자 조회가 클라이언트 기본 시한 30초라 세션 뒷일 상한(15초)보다 길었다): vCenter 를 시작할 때 한 번 게스트 작업 관리자 참조를
+ * 얻어 둔다(processManager · fileManager · authManager — 세션과 무관한 고정 참조라 다시 로그인한 세션에도 그대로 쓴다). 실패하면 null(호출처는 예전처럼 호출마다 조회).
+ * 받은 값은 runGuestScript({ managers }) · validateGuestCreds({ authManager }) 에 넘긴다 — 대상마다의 조회(800ms 법인이면 대상당 한 왕복)도 줄어든다.
+ */
+export async function guestManagerRefs(c) {
+  try { const m = await guestManagers(c); return validManagers(m) ? m : null; } catch { return null; }
+}
+/**
+ * 10회차 D4: vCenter **세션이 끊겼는가**(vpxd 재시작 · 세션 강제 종료 · 유휴 시한) — fault 타입 NotAuthenticated 만(문구로 넓히지 않는다 — 다른 오류를 세션 끊김으로
+ * 읽으면 다시 로그인이 늘어난다). 게스트 계정 거부가 아니다(게스트에 닿기 전에 vCenter 가 거절) — 계정 잠금과 무관하다.
+ */
+export function isVcSessionLost(e) {
+  return !!e && (e.vcSessionLost === true || e.fault === 'NotAuthenticated');
+}
+/**
+ * 10회차 L2: 게스트 작업 오류의 갈래 — 'guest-perm'(vCenter 계정에 게스트 작업 권한 없음 · 게스트 안 권한 거부) · 'guest-xfer'(포탈 ↔ ESXi 파일 전송 실패 — 443 막힘 등) ·
+ * 'vc-session'(vCenter 세션 끊김) · 'tools'(VMware Tools 응답 없음) · 'error'(그 밖). 계정 거부(guestAuth)는 여기서 가르지 않는다(호출처가 먼저 본다).
+ * 판정은 출처에서 붙인 표지 · fault 타입이 먼저이고, 문구는 vSphere 의 그 문장만 좁게 본다.
+ */
+export function guestErrorKind(e) {
+  if (!e) return 'error';
+  if (isVcSessionLost(e)) return 'vc-session';
+  if (e.fault === 'NoPermission' || e.fault === 'GuestPermissionDenied' || /\bNoPermission\b|GuestPermissionDenied|Permission to perform this operation was denied/.test(String(e.message || '').slice(0, 2000))) return 'guest-perm';
+  if (e.xferFailed === true) return 'guest-xfer';
+  if (/tools|guest operations|GuestOperations/i.test(String(e.message || ''))) return 'tools';
+  return 'error';
+}
 
 // vCenter 게스트 작업 fault 메시지를 사람이 읽기 쉬운 한국어로 요약.
 function cleanGuestError(msg) {
@@ -213,7 +244,7 @@ async function readGuestFile(c, fileManager, vmRef, auth, guestPath, timeoutMs, 
   } catch (e) {
     console.warn(`[gpu-guest]     [${tag}] InitiateFileTransferFromGuest 실패: ${e.message}`);
     tlog(tr, `  ✗ 파일전송요청 실패: ${cleanGuestError(e.message)}`);
-    return { text: '', error: `파일전송요청 실패: ${cleanGuestError(e.message)}`, ...(isGuestLoginFault(e) ? { authFailed: true } : {}) };
+    return { text: '', error: `파일전송요청 실패: ${cleanGuestError(e.message)}`, ...(e?.fault ? { fault: e.fault } : {}), ...(isGuestLoginFault(e) ? { authFailed: true } : {}) };
   }
   // ⭐ 근본 원인 수정: SOAP 응답의 <url>은 XML이라 '&'가 '&amp;'로 인코딩되어 온다.
   // 디코딩하지 않으면 URL이 'id=N&amp;token=T'가 되어 token 파라미터가 깨지고 → ESXi가
@@ -268,7 +299,7 @@ async function readGuestFile(c, fileManager, vmRef, auth, guestPath, timeoutMs, 
       tries.push(`${candHost}${isOrig ? '(원본)' : ''}=${String(e.message || 'err').slice(0, 60)}`);
     }
   }
-  return { text: '', error: `파일 다운로드 실패(size=${size ?? '?'}B): ${tries.join(' | ')}` };
+  return { text: '', error: `파일 다운로드 실패(size=${size ?? '?'}B): ${tries.join(' | ')}`, transfer: size !== '0' };   // 10회차 L2: 크기 0 의 404 는 빈 파일일 수 있다
 }
 
 const delFileXml = (fileManager, vmRef, auth, guestPath) => `<DeleteFileInGuest xmlns="urn:vim25"><_this type="GuestFileManager">${fileManager}</_this>${vmRef}${auth}` +
@@ -597,7 +628,7 @@ async function writeGuestFile(c, fileManager, vmRef, auth, guestPath, content, {
   try {
     xml = await c.callRaw(`<InitiateFileTransferToGuest xmlns="urn:vim25"><_this type="GuestFileManager">${fileManager}</_this>${vmRef}${auth}` +
       `<guestFilePath>${esc(guestPath)}</guestFilePath>${attrs}<fileSize>${bytes}</fileSize><overwrite>true</overwrite></InitiateFileTransferToGuest>`);
-  } catch (e) { return { ok: false, error: `업로드요청 실패: ${cleanGuestError(e.message)}`, ...(isGuestLoginFault(e) ? { authFailed: true } : {}) }; }
+  } catch (e) { return { ok: false, error: `업로드요청 실패: ${cleanGuestError(e.message)}`, ...(e?.fault ? { fault: e.fault } : {}), ...(isGuestLoginFault(e) ? { authFailed: true } : {}) }; }
   const url = URL_DECODE(/<returnval[^>]*>([^<]+)<\/returnval>/.exec(xml)?.[1] || '');
   if (!url) return { ok: false, error: '업로드 URL을 반환하지 않음' };
   const tries = [];
@@ -609,7 +640,7 @@ async function writeGuestFile(c, fileManager, vmRef, auth, guestPath, content, {
       tries.push(`HTTP${res.status}`);
     } catch (e) { tries.push(String(e.message).slice(0, 50)); }
   }
-  return { ok: false, error: `업로드 실패: ${tries.join(' | ')}` };
+  return { ok: false, error: `업로드 실패: ${tries.join(' | ')}`, transfer: true };   // 10회차 L2: 포탈 → ESXi 전송 단계(호출은 됐다)
 }
 
 /** 게스트에 스크립트(+부가 파일)를 올려 실행하고 stdout/stderr/exitCode를 회수. */
@@ -623,7 +654,13 @@ async function writeGuestFile(c, fileManager, vmRef, auth, guestPath, content, {
  *   collectVmGpu 와 같은 꼴). 예전에는 결과로만 돌려줘, outputBlocked 를 보지 않는 호출처(로그인 실패 조사 · 네트워크 카운터 · OS 판별 · 심층 검색)가 빈 출력을
  *   '0건 · 일치 없음' 으로 읽었다. 막힘을 결과로 받고 싶은 호출처(OS 보안 점검 실행기 — 실패 코드 out-blocked)만 blockedAsResult: true 로 받는다.
  */
-export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows = false, dlHosts = [], timeoutMs = 30_000, files = [], outMax = 2000, pollMs = 1000, blockedAsResult = false } = {}) {
+/*
+ * 10회차(반증 R): managers — 미리 얻은 관리자 참조(guestManagerRefs · 꼴이 맞을 때만 쓴다 — 아니면 예전처럼 조회) · workDir — 게스트 프로그램의 작업 폴더
+ *   (GuestProgramSpec.workingDirectory — L4: 정하지 않으면 Windows 에서는 어디가 될지 정해져 있지 않다(vSphere 문서 · 기억 기준) · 넘긴 호출처만 · 실기 미확인).
+ *   세션 끊김(D4 — fault NotAuthenticated)은 상태 묻기에서도 그 자리에서 던진다(예전에는 삼켜 대상 시한까지 물었다 — 끊긴 세션은 돌아오지 않는다 · 게스트 로그온 아님).
+ *   결과의 readFailed — 결과 파일을 받지 못했다({ transfer, error } — L2: 예전에는 빈 출력으로 돌려 '출력 없음' 이 됐다).
+ */
+export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows = false, dlHosts = [], timeoutMs = 30_000, files = [], outMax = 2000, pollMs = 1000, blockedAsResult = false, managers = null, workDir = null } = {}) {
   const blocked = (r) => {
     if (blockedAsResult) return r;
     const e = new Error('게스트 출력 폴더 자리를 다른 계정이 먼저 차지했거나 확인하지 못해 스크립트 출력을 읽지 않았습니다(게스트 임시 폴더 확인)');
@@ -631,7 +668,9 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
     throw e;
   };
   const cap = Math.min(256_000, Math.max(256, Number.isFinite(Number(outMax)) ? Math.floor(Number(outMax)) : 2000));
-  const { processManager, fileManager } = await guestManagers(c);
+  const { processManager, fileManager } = validManagers(managers) ? managers : await guestManagers(c);
+  if (workDir != null && !(isWindows ? /^[A-Za-z]:\\[A-Za-z0-9 _\\.-]{0,120}$/ : /^\/[A-Za-z0-9._/-]{0,120}$/).test(String(workDir))) throw new Error('게스트 작업 폴더 형식이 아닙니다');
+  const wdXml = workDir != null ? `<workingDirectory>${esc(workDir)}</workingDirectory>` : '';
   const auth = authXml(creds);
   const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`;
   const ts = tmpId();
@@ -644,7 +683,8 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
   const outFile = isWindows ? `C:\\Windows\\Temp\\portal-out-${ots}.out` : outPathsOf(outDir).out;
   const errFile = isWindows ? `C:\\Windows\\Temp\\portal-out-${ots}.err` : outPathsOf(outDir).err;
   // v2.591: 업로드 요청이 게스트 계정 거부면 그 표시를 오류에 싣는다(호출부가 VM 단위 정지·회로 차단기를 건다).
-  const upErr = (msg, w) => { const e = new Error(msg); if (w?.authFailed) { e.authFailed = true; e.guestAuth = true; } return e; };
+  // 10회차: fault 타입(세션 끊김 · 권한) · 전송 단계 실패(L2)도 싣는다 — 호출처가 문구가 아니라 표지로 가른다
+  const upErr = (msg, w) => { const e = new Error(msg); if (w?.authFailed) { e.authFailed = true; e.guestAuth = true; } if (w?.fault) e.fault = w.fault; if (w?.transfer) e.xferFailed = true; return e; };
   /*
    * v2.599(감사 SEC2599-03 — 재현): 삭제가 **정상 경로 끝에만** 있어, 스크립트 업로드 실패·StartProgramInGuest 예외·pid 없음에서
    *   이미 올린 파일(addGuestUser 의 **평문 비밀번호 파일**·net user 명령이 담긴 .bat)이 게스트 임시 폴더에 남았다.
@@ -669,6 +709,7 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
       try { await makeGuestDir(c, fileManager, vmRef, auth, outDir); made = true; ownDir = true; }
       catch (e) {
         if (isGuestLoginFault(e)) throw upErr(`출력 폴더 만들기 실패: ${cleanGuestError(e.message)}`, { authFailed: true });
+        if (isVcSessionLost(e)) throw e;   // 10회차 D4: 세션이 끊겼다 — 내려간 길로 가지 않는다(다음 호출도 같은 이유로 실패한다)
         if (/FileAlreadyExists/.test(`${e?.fault || ''} ${e?.message || ''}`)) return blocked({ ok: false, exitCode: null, ended: false, stdout: '', stdoutTruncated: false, stderr: '', outputBlocked: true });
         fallback = true;
         if (!warnedMkdirFallback) { warnedMkdirFallback = true; console.warn(`[gpu-guest] MakeDirectoryInGuest 가 되지 않아 실행 줄의 mkdir 로 내려갑니다(한 번만 알림): ${cleanGuestError(e?.message || e)}`); }
@@ -686,7 +727,7 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
       : { path: '/bin/sh', args: `-c "${linuxRunLine({ dir: outDir, cmd: `sh ${scriptPath}`, made })}"` };
     if (isWindows) cleanup.push(outFile, errFile);   // 시작 요청 이후 — 셸이 리다이렉트로 만들었을 수 있다(Linux 는 폴더째 — 아래 ownDir)
     const startXml = await c.callRaw(`<StartProgramInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}` +
-      `<spec xsi:type="GuestProgramSpec"><programPath>${esc(prog.path)}</programPath><arguments>${esc(prog.args)}</arguments></spec></StartProgramInGuest>`)
+      `<spec xsi:type="GuestProgramSpec"><programPath>${esc(prog.path)}</programPath><arguments>${esc(prog.args)}</arguments>${wdXml}</spec></StartProgramInGuest>`)
       .catch((e) => { throw tagGuestAuth(e, e); });
     const pid = /<returnval>(\d+)<\/returnval>/.exec(startXml)?.[1];
     if (!pid) { const fault = /<faultstring>([^<]*)<\/faultstring>/.exec(startXml)?.[1] || startXml.slice(0, 160); throw new Error(`StartProgramInGuest 실패: ${cleanGuestError(fault)}`); }
@@ -697,7 +738,7 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
       await sleep(poll);
       // R3-1: 전송 · 일시 오류는 예전처럼 넘기고 다시 묻는다. 계정 거부는 그 자리에서 멈춘다(던짐 → authRejected — 받기 · 정리도 보내지 않는다)
       const listXml = await c.callRaw(`<ListProcessesInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}<pids>${pid}</pids></ListProcessesInGuest>`)
-        .catch((e) => { if (isGuestLoginFault(e)) throw guestAuthError('ListProcessesInGuest 게스트 계정 거부', e); return ''; });
+        .catch((e) => { if (isGuestLoginFault(e)) throw guestAuthError('ListProcessesInGuest 게스트 계정 거부', e); if (isVcSessionLost(e)) throw e; return ''; });
       const ps = procState(listXml, pid);
       if (ps.running) sawRunning = true;
       if (ps.ended) { ended = true; exitCode = ps.exitCode; break; }
@@ -712,10 +753,12 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
     const dl = Math.min(timeoutMs, 8000);
     const out = await readGuestFile(c, fileManager, vmRef, auth, outFile, dl, dlHosts, vmMoref);
     if (out.authFailed) throw guestAuthError('결과 받기(InitiateFileTransferFromGuest) 게스트 계정 거부', out.error);   // R3-1
+    if (out.fault === 'NotAuthenticated') throw Object.assign(new Error(`결과 받기: ${out.error}`), { fault: 'NotAuthenticated', vcSessionLost: true });   // 10회차 D4
     const err = await readGuestFile(c, fileManager, vmRef, auth, errFile, dl, dlHosts, `${vmMoref}.err`);
     if (err.authFailed) throw guestAuthError('오류 받기(InitiateFileTransferFromGuest) 게스트 계정 거부', err.error);
     const rawOut = (out.text || '').trim();
-    return { ok: exitCode === 0 || (exitCode == null && ended), exitCode, ended, stdout: rawOut.slice(0, cap), stdoutTruncated: rawOut.length > cap, stderr: (err.text || '').trim().slice(0, 2000), ...fb };
+    const readFailed = out.error && !rawOut ? { transfer: out.transfer === true, error: String(out.error).slice(0, 300) } : null;
+    return { ok: exitCode === 0 || (exitCode == null && ended), exitCode, ended, stdout: rawOut.slice(0, cap), stdoutTruncated: rawOut.length > cap, stderr: (err.text || '').trim().slice(0, 2000), ...fb, ...(readFailed ? { readFailed } : {}) };
   } catch (e) {
     if (e?.guestAuth || e?.authFailed) authRejected = true;
     throw e;

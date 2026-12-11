@@ -43,7 +43,10 @@ const authE = () => Object.assign(new Error('게스트 로그인 실패: Invalid
 const q = (view, params) => CLI.ossecCall('query', { view, scope: { vcenters: null }, detail: true, params });
 const setCfg = async ({ conc = 4, enabled = false } = {}) => { const c = await CLI.ossecCall('config', { op: 'get' }); await CLI.ossecCall('config', { op: 'set', actor: 'a', req: { op: 'schedule', rev: c.rev, enabled, schedule: c.schedule, concurrency: conc, targetTimeoutSec: 60 } }); };
 const quietly = async (fn) => { const ow = console.warn; const ol = console.log; console.warn = () => {}; console.log = () => {}; try { return await fn(); } finally { console.warn = ow; console.log = ol; } };
-const runOnce = (o = {}) => quietly(async () => { const r = await RUN.startRun({ actor: 't', trigger: 'manual', ...o }); if (r.ok) { await r.done; await waitIdle(); } return r; });
+// 10회차 C4(사용자 결정 '정지 VM 은 기본 건너뜀'): 수동 전체 회차의 기본은 VM 정지 대상을 건너뛴다(실패 코드 vm-stopped). 이 묶음의 시험은 그 전에 쓴 것으로
+//   '수동은 정지 대상도 맨 뒤에 시도' 를 전제로 대상 수 · 식힘 노트를 센다 — 그 길은 이제 retryStopped: true(화면의 '정지 대상도 다시 시도')라 그것을 기본으로 넘긴다.
+//   기본(건너뜀) 길은 ossecDbg10R 이 고정한다.
+const runOnce = (o = {}) => quietly(async () => { const r = await RUN.startRun({ actor: 't', trigger: 'manual', retryStopped: true, ...o }); if (r.ok) { await r.done; await waitIdle(); } return r; });
 const lastNote = async () => { const runs = (await q('runs', {})).runs || []; return String(runs.sort((a, b) => b.started - a.started)[0]?.note || ''); };
 
 /**
@@ -199,7 +202,9 @@ test('잠금 상한 표(4회차 그대로) — 전부 틀린 같은 계정: vCen
   await setCfg({ conc: 4, enabled: false });
 });
 
-test('R4-A 문턱 3(vCenter 마다 다른 계정) · 다음 주기는 사유 vc-nobasis 로 건너뜀 · 30분 안 수동은 식힘(R14) · 노트에 몇 분 뒤(R5-L2) · 30분 뒤 수동 한 번이 풀고 · 그 뒤 주기 전부(N13 회복 경로)', { timeout: 60_000 }, async () => {
+// 10회차(사용자 결정 '다음 주기에 한 번 다시'): 근거 없음 기록이 있는 vCenter 를 주기 회차가 건너뛰는 것은 멈춘 지 30분 안까지다 — 그 뒤 첫 주기 회차는 한 번 다시 시도한다
+//   (ossecDbg10R 이 고정). 그래서 '다음 주기 건너뜀' 을 31분 뒤가 아니라 10분 뒤 주기로 본다(사유 · 노트 단언은 그대로).
+test('R4-A 문턱 3(vCenter 마다 다른 계정) · 30분 안 주기는 사유 vc-nobasis 로 건너뜀 · 30분 안 수동은 식힘(R14) · 노트에 몇 분 뒤(R5-L2) · 30분 뒤 수동 한 번이 풀고 · 그 뒤 주기 전부(N13 회복 경로)', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 1, enabled: true });
   gpuAuthGuard._resetForTest();
   const tag = 'r4rec-';
@@ -211,8 +216,8 @@ test('R4-A 문턱 3(vCenter 마다 다른 계정) · 다음 주기는 사유 vc-
   assert.equal(h.st.rejBy[B], 3, '어디서도 안 통함 — 3에서 멈춤');
   assert.equal(h.st.checks, 0);
   assert.ok(ACCT.isVcOnlyStop(h.recOf(B)));
-  // 다음 주기 — B 를 건너뛰고 사유는 vc-nobasis(그 vCenter 의 VM 정지 셋은 auth-stopped — 그 VM 이 거부한 것은 사실)
-  h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 31 * T });
+  // 다음 주기(30분 안) — B 를 건너뛰고 사유는 vc-nobasis(그 vCenter 의 VM 정지 셋은 auth-stopped — 그 VM 이 거부한 것은 사실)
+  h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 10 * T });
   assert.equal(h.st.okBy[B] || 0, 0); assert.equal(h.st.okBy[h.id('A')], 5);
   const rows = (await q('targets', { q: B, limit: 500 })).rows;
   assert.equal(rows.filter((r) => r.reason === FAILURE_TEXT['vc-nobasis']).length, 7);
@@ -377,7 +382,10 @@ test('R4-C 다시 로그인의 규칙(R5-L4) — vCenter 인증 정지 · 위임
   await setCfg({ conc: 4, enabled: false });
 });
 
-test('R5-L3 — 판정 못 함(일시 오류)으로 남은 기록의 이은 주기 사유는 \'확인하지 못함\'(계정을 고친 뒤가 아님) · 계정 단위 꼴이라 계정 식힘 30분', { timeout: 60_000 }, async () => {
+// 10회차(사용자 결정 '다음 주기에 한 번 다시'): 판정 못 함 기록도 멈춘 지 30분 뒤 첫 주기 회차가 한 번 다시 시도한다 — 예전 기대(31분 뒤 주기가 '확인하지 못함' 으로
+//   건너뜀)는 그 결정으로 바뀌었다. 이제 31분 뒤 주기는 E 를 다시 돌고(거부 VM 셋은 VM 정지로 건너뜀 · 나머지 셋이 통해 기록이 지워짐), '확인하지 못함' 사유는
+//   다시 시도를 쓴 기록(표지)에서 보인다(ossecDbg10R 의 '갈래별 건너뜀 사유').
+test('R5-L3 — 판정 못 함(일시 오류)으로 남은 기록은 계정 단위 꼴(기록 갈래 unconfirmed · 근거 없음 아님) · 31분 뒤 주기가 한 번 다시 시도해 통하면 기록이 지워짐', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 1, enabled: true });
   gpuAuthGuard._resetForTest(); resetVc();
   const tag = 'r5l3-';
@@ -391,7 +399,11 @@ test('R5-L3 — 판정 못 함(일시 오류)으로 남은 기록의 이은 주�
   resetVc();
   h.reset(); await runOnce({ trigger: 'schedule', now: () => base + 31 * T });
   const rows = (await q('targets', { q: E, limit: 500 })).rows;
-  assert.equal(rows.filter((r) => r.reason === FAILURE_TEXT['acct-unconfirmed']).length, 3, JSON.stringify(rows.map((r) => r.reason)).slice(0, 300));
+  assert.equal(rows.filter((r) => r.reason === FAILURE_TEXT['acct-unconfirmed']).length, 0, JSON.stringify(rows.map((r) => r.reason)).slice(0, 300));
+  assert.equal(h.st.okBy[E], 3, '한 번 다시 — E 의 거부 VM 셋은 VM 정지로 건너뛰고 나머지 셋이 통함');
+  assert.equal(h.st.rejBy[E] || 0, 0, '다시 시도에서 추가 거부 0(거부 VM 은 VM 정지)');
+  assert.equal(h.recOf(E), null, '통해서 기록이 지워짐');
+  assert.match(await lastNote(), /멈춰 있던 vCenter 1곳을 한 번 다시 시도/);
   assert.equal(h.st.okBy[h.id('F')], 5, '이은 주기 — F 는 돈다');
   await setCfg({ conc: 4, enabled: false });
 });
