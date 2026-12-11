@@ -139,3 +139,12 @@ export function rerunBlockedText(d) {
 }
 /** '이 대상만 다시 점검' — 쓰기 조건 + 도는 중 · 보내는 중이 아니고 막는 이유가 없을 때(점검 f18 · 반증 R17). */
 export const rerunAllowed = ({ d, err, disabled, busy, running }) => detailWritable({ d, err, disabled, busy }) && !running && !rerunBlockedText(d);
+
+/**
+ * '지금 점검' 요청 본문(10회차 C4) — 대상을 고른 다시 점검은 targetIds 만(정지 대상 건너뛰기는 전체 수동 회차에만 있다) ·
+ * 전체 회차는 '정지 대상도 다시 시도' 를 골랐을 때만 retryStopped: true(서버는 === true 만 본다).
+ */
+export function runBody(targetIds, retryStopped) {
+  if (Array.isArray(targetIds) && targetIds.length) return { targetIds };
+  return retryStopped === true ? { retryStopped: true } : {};
+}

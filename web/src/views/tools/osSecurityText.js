@@ -235,7 +235,8 @@ export function runCountText(r) {
  */
 export function lastRunTail(lastRun, running) {
   if (!lastRun) return '';
-  if (lastRun.finished) return runCountText(lastRun);
+  // 10회차 C2: 끝 기록이 있어도 멈춘 회차(포탈 재시작 · 업그레이드 · 응답 없음 · 길 바뀜)는 그렇게 밝힌다 — 범위 계정은 노트를 받지 않아 이 표지만 본다
+  if (lastRun.finished) return `${runCountText(lastRun)}${lastRun.cut === true ? ' · 끝까지 돌지 못하고 멈춘 회차' : ''}`;
   if (running && running.id != null && running.id === lastRun.id) return `${runCountText(running)} · 진행 중`;
   return ' · 끝 기록 없음(중단됐거나 진행 중)';
 }
@@ -397,4 +398,57 @@ export function errorText(e) {
   if (st == null || st === 0 || st === 502 || st === 504 || st === 408) return NETWORK_ERROR_TEXT;
   // 본문 없는 실패의 Error 글은 api.js 의 '<경로> -> <상태>' 라 사람이 읽는 글이 아니다(반증 R10) — 상태 코드만 괄호로
   return `서버가 요청을 처리하지 못했습니다(HTTP ${st}) — 잠시 뒤 다시 읽기로 다시 해 보세요.`;
+}
+
+/* ═════════ 반증 10회차 화면(W2) — 정지 대상 다시 시도 · 지원 종료 판정 기준 시각 · 지난 예외 정리 ═════════ */
+/**
+ * '정지 대상도 다시 시도'(10회차 C4 — 사용자 결정 '정지 VM 은 기본 건너뜀')를 고른 동안 보이는 글. 고르지 않았으면 '' —
+ * 건너뛴 수는 회차 노트가 말한다('멈춘 VM N개는 건너뜀'). 모바일에는 title 이 없어 글로 둔다.
+ */
+export function retryStoppedText(on) {
+  return on
+    ? '정지 대상도 다시 시도 — 게스트 계정 거부로 멈춘 VM 도 이번 전체 점검의 맨 뒤에 시도합니다. 계정을 고친 뒤에 쓰세요(같은 계정이 다시 거부되면 거부가 쌓여 계정이 잠길 수 있습니다). 대상 하나 다시 점검에는 상관없습니다.'
+    : '';
+}
+/**
+ * 지원 종료 항목(L-PT-02 · W-PT-02)의 판정 기준 시각 — 보안 서비스가 표 바뀜 · 기동 · 하루 한 번 그때 시각으로 다시 판정한다(10회차 결정 '매일 다시 판정').
+ * 값이 없으면(옛 서비스 · 아직 다시 판정하지 않음) '' — 시각을 지어내지 않는다.
+ */
+export function lifeBasisText(at, fmt) {
+  return Number.isSafeInteger(at) && at > 0 ? ` · 마지막으로 다시 판정한 시각 ${fmt(at)}(하루 한 번 그때 시각으로 다시 판정)` : '';
+}
+/** 항목 하나의 판정 기준 — 점검 시각과 같으면(지원 종료 항목이 아니거나 그 뒤 다시 판정하지 않음) null. */
+export function itemBasisText(basisAt, at, fmt) {
+  if (!Number.isSafeInteger(basisAt) || basisAt <= 0 || basisAt === at) return null;
+  return `${fmt(basisAt)} 기준 — 지원 종료일은 하루 한 번 그때 시각으로 다시 판정합니다(읽은 판은 점검 ${Number.isSafeInteger(at) ? fmt(at) : '—'} 때의 값)`;
+}
+/** 예외를 등록하며 지운 '지난 지 오래된 예외' 수(10회차 결정 — 저장할 때 정리 · 감사 로그). 0 · 없음이면 ''. 보관 일수는 서버 값(화면에 박지 않음). */
+export function prunedText(count, keepDays) {
+  if (!Number.isSafeInteger(count) || count <= 0) return '';
+  const older = Number.isSafeInteger(keepDays) && keepDays > 0 ? `기한이 지난 지 ${keepDays}일이 넘은` : '기한이 지난 지 오래된';
+  return ` · ${older} 예외 ${count}건을 지웠습니다(감사 로그에 지운 수)`;
+}
+/** 설정 탭 예외 표 아래 — 지난 예외가 있을 때만. */
+export function expiredKeepText(keepDays) {
+  const older = Number.isSafeInteger(keepDays) && keepDays > 0 ? `지난 지 ${keepDays}일이 넘은 것` : '지난 지 오래된 것';
+  return `기한이 지난 예외는 원래 결과로 돌아가 있습니다 — ${older}은 다음 예외 등록 때 지웁니다(감사 로그에 지운 수).`;
+}
+/**
+ * 보안 서비스 진단(10회차 S10-1 · S10-3 — 관리자 판본에만 실린다: health.conn · health.errors). 둘 다 없으면 null(화면이 줄을 그리지 않음).
+ * 수는 서비스가 켜진 뒤 센 값 · 연결 상한은 서비스 값(화면에 박지 않음). tone — 넘쳐 끊음 · 시한 · 뜻밖의 오류가 하나라도 있으면 warn.
+ */
+export function svcDiagText(h, fmt) {
+  const c = h?.conn && typeof h.conn === 'object' ? h.conn : null;
+  const e = h?.errors && typeof h.errors === 'object' ? h.errors : null;
+  if (!c && !e) return null;
+  const k = (v) => (Number.isSafeInteger(v) && v >= 0 ? v.toLocaleString('ko-KR') : '—');
+  const parts = [];
+  if (c) {
+    parts.push(`연결 ${k(c.open)} / 상한 ${k(c.max)}(가장 많을 때 ${k(c.peakOpen)})`);
+    parts.push(`상한에 걸려 기다림 ${k(c.waited)}회(한 번에 가장 많이 ${k(c.peakWaiting)})`);
+    parts.push(`넘쳐 끊음 ${k(c.refused)}회 · 기다림 시한 ${k(c.waitTimeouts)}회 · 요청 읽기 시한 ${k(c.readFails)}회`);
+  }
+  if (e) parts.push(`뜻밖의 오류 ${k(e.count)}건${Number.isSafeInteger(e.lastAt) && e.lastAt > 0 ? `(마지막 ${fmt(e.lastAt)} · ${String(e.lastWhere || '—').slice(0, 40)} · ${String(e.lastCode || '—').slice(0, 40)} — 서비스 로그 [ossec])` : ''}`);
+  const bad = (c && ((c.refused > 0) || (c.waitTimeouts > 0) || (c.readFails > 0))) || (e && e.count > 0);
+  return { tone: bad ? 'warn' : 'muted', text: `서비스가 켜진 뒤 — ${parts.join(' · ')}` };
 }

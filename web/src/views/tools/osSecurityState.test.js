@@ -408,3 +408,13 @@ describe('osSecurityState', () => {
     expect(d.outPaths()).toEqual(['base'], '가는 현황이 없음');
   });
 });
+
+describe('runBody — 지금 점검 요청 본문(반증 10회차 C4)', () => {
+  it('대상을 고른 다시 점검은 targetIds 만 · 전체는 고른 때만 retryStopped: true', () => {
+    expect(S.runBody(['a'], true)).toEqual({ targetIds: ['a'] });
+    expect(S.runBody(null, false)).toEqual({});
+    expect(S.runBody(null, true)).toEqual({ retryStopped: true });
+    expect(S.runBody([], true)).toEqual({ retryStopped: true });
+    expect(S.runBody(null, 'true')).toEqual({});
+  });
+});

@@ -22,11 +22,11 @@ import {
   unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint, isNotInstalled,
   notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
   exceptionUntilText, ratioText, judgedText, historyScoreText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
-  runStateText, busyText,
+  runStateText, busyText, retryStoppedText, lifeBasisText, itemBasisText, prunedText, expiredKeepText, svcDiagText,
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
-  syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, shownMsg,
+  syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, shownMsg, runBody,
 } from './osSecurityState.js';
 import { initWatch, reduce, timerPlan, runView } from './osSecurityWatch.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
@@ -95,6 +95,8 @@ export default function OsSecurityTool() {
   const [msg, setMsg] = useState(null);         // { tone, text, seq?, from? } — seq 가 있으면 지금 점검 알림(보이는 동안 · 이미 끝남 글은 상태 기계의 notice — shownMsg) · from 은 누른 상세의 대상 id
   const [reloadKey, setReloadKey] = useState(0); // 탭 내용 새로 읽기 번호 — '다시 읽기' · 회차 끝 · 쓰기 성공에서만 올린다(주기로 돌리지 않음 · 점검 f4)
   const [runBusy, setRunBusy] = useState(false); // '지금 점검' 보내는 중(점검 o7 · f7)
+  // 10회차 C4(사용자 결정 '정지 VM 은 기본 건너뜀'): 전체 '지금 점검' 이 게스트 계정 거부로 멈춘 VM 도 맨 뒤에 시도할 것인가 — 기본 아니오 · 대상 하나 다시 점검과 무관
+  const [retryStopped, setRetryStopped] = useState(false);
   const [targetSel, setTargetSel] = useState(null);   // 대상별의 고른 대상(결과 글을 그 상세에 보이려고 위에서 든다 — 반증 R3)
   const [visited, setVisited] = useState(() => new Set(['overview']));   // 한 번 연 탭은 숨겨 둔다(반증 R14)
   const [tabKeys, setTabKeys] = useState({});
@@ -127,7 +129,7 @@ export default function OsSecurityTool() {
     const requested = requestedCount(targetIds);   // 같은 id 는 한 번(서버와 같게 — W4-5)
     try {
       send({ type: 'post' });                      // 응답의 값이 언제 것인지 — 보낸 차례를 상태 기계에 적는다(W7-1)
-      const r = await sendJsonStatus('/tools/os-security/run', 'POST', targetIds ? { targetIds } : {}).catch((e) => ({ status: 0, data: { message: String(e?.message || e) } }));
+      const r = await sendJsonStatus('/tools/os-security/run', 'POST', runBody(targetIds, retryStopped)).catch((e) => ({ status: 0, data: { message: String(e?.message || e) } }));
       // 지켜보기 · 진행 조회 · 알림의 수명은 reduce 가 정한다(202 · 409 busy → 그 회차를 지켜봄 · 알림을 세움 · 409 → 진행 조회 한 번). 화면은 글만 그 알림 번호에 둔다
       const st = send({ type: 'run', status: r.status, data: r.data });
       const seq = st && st.notice ? st.notice.seq : null;   // 이 응답이 세운 알림(post 가 앞 알림을 치웠다)
@@ -140,7 +142,7 @@ export default function OsSecurityTool() {
         setMsg({ tone: 'bad', seq: busy ? seq : null, from, fromName, text });
       }
     } finally { setRunBusy(false); }
-  }, [send]);
+  }, [send, retryStopped]);
   const reloadAll = useCallback(() => { send({ type: 'reload' }); refreshTabs(); }, [send, refreshTabs]);
   const onChanged = useCallback(() => { send({ type: 'reloadBase' }); refreshTabs(); }, [send, refreshTabs]);
   const tabs = useMemo(() => visibleTabs(TABS, info), [info]);
@@ -173,9 +175,12 @@ export default function OsSecurityTool() {
           {/* 도는 중이면 지금 회차(진행 띠와 같은 말 — runStateText) · 끝난 회차는 '마지막 회차' + 대상 수(한 대상 재점검이 '전 대상 점검' 으로 읽히지 않게) */}
           {rt ? <span className="oss-dim">{rt.head}</span> : last && <span className="oss-dim">{last.label} {fmtTime(last.run.started)} · {triggerText(last.run.trigger)}{last.tail}</span>}
           <button type="button" className="btn" onClick={reloadAll}>다시 읽기</button>
+          {canWrite && <label className="oss-check"><input type="checkbox" checked={retryStopped} disabled={!!down || running || runBusy} onChange={(e) => setRetryStopped(e.target.checked)} />정지 대상도 다시 시도</label>}
           {canWrite && <button type="button" className="btn primary" disabled={!!down || running || runBusy} onClick={() => startRun()} title={down ? downLine : rt ? rt.title : runBusy ? '보내는 중입니다' : '전 법인의 직접 수집 VM 을 지금 점검합니다'}>{runBusy ? '보내는 중…' : '지금 점검'}</button>}
         </div>
       </div>
+      {/* 모바일에는 title 이 없다 — 고른 동안 무엇이 달라지는지 보이는 글로 */}
+      {canWrite && retryStopped && <p className="oss-dim">{retryStoppedText(true)}</p>}
       {/* 다시 읽기 실패 — 가진 화면(편집 · 열린 폼 · 서 있던 탭)을 두고, 보이는 값이 언제 것인지 밝힌다(반증 R2) */}
       {stale && <div className="oss-msg oss-stale" role="status" style={{ borderColor: toneVar('warn') }}><span>새로 읽지 못했습니다 — 보이는 값은 {fmtTime(infoAt)} 기준입니다({stale.text})</span><button type="button" className="btn" onClick={reloadAll}>다시 읽기</button></div>}
       {notInst && (
@@ -226,16 +231,16 @@ function Overview({ ov, vcName, running }) {
       <section className="oss-card">
         <h3>vCenter 별 <span className="oss-dim">점수 낮은 순</span></h3>
         {ov.byVcenter.length ? (
-          <STable minWidth={760} className="oss-t">
-            <thead><tr><th>vCenter</th><th>대상</th><th>점검함</th><th>못 읽음</th><th>판정 부족</th><th>평균 점수</th><th>높음 실패</th><th>높음 실패 대상</th></tr></thead>
+          <STable minWidth={820} className="oss-t">
+            <thead><tr><th>vCenter</th><th>대상</th><th>점검함</th><th>못 읽음</th><th>겹침</th><th>판정 부족</th><th>평균 점수</th><th>높음 실패</th><th>높음 실패 대상</th></tr></thead>
             <tbody>{ov.byVcenter.map((v) => (
-              <tr key={v.vcenterId}><td>{vcName(v.vcenterId)}</td><td data-sort={v.targets}>{n(v.targets)}</td><td data-sort={v.ok}>{n(v.ok)}</td><td data-sort={v.unread}>{n(v.unread)}</td><td data-sort={v.insufficient}>{n(v.insufficient)}</td>
+              <tr key={v.vcenterId}><td>{vcName(v.vcenterId)}</td><td data-sort={v.targets}>{n(v.targets)}</td><td data-sort={v.ok}>{n(v.ok)}</td><td data-sort={v.unread}>{n(v.unread)}</td><td data-sort={v.busy ?? ''}>{n(v.busy)}</td><td data-sort={v.insufficient}>{n(v.insufficient)}</td>
                 <td data-sort={v.avg ?? ''}>{v.avg ?? '—'}</td><td data-sort={v.highFail}>{n(v.highFail)}</td><td data-sort={v.highFailTargets}>{n(v.highFailTargets)}</td></tr>
             ))}</tbody>
           </STable>
         ) : <p className="oss-dim">아직 점검 결과가 없습니다. 관리자가 '지금 점검' 을 누르거나 설정에서 주기 점검을 켜면 채워집니다.</p>}
       </section>
-      <p className="oss-dim">지원 종료 판정은 {ov.lifecycle?.label || '내장 표'}를 씁니다. 판정 · 저장은 별도 보안 서비스가 합니다 — 결과는 이 포탈의 다른 DB 와 섞이지 않습니다.</p>
+      <p className="oss-dim">지원 종료 판정은 {ov.lifecycle?.label || '내장 표'}를 씁니다{lifeBasisText(ov.lifecycleBasisAt, fmtTime)}. 판정 · 저장은 별도 보안 서비스가 합니다 — 결과는 이 포탈의 다른 DB 와 섞이지 않습니다.</p>
     </div>
   );
 }
@@ -329,7 +334,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runTitle, runBu
       if (r.status === 200) {
         // 응답의 새 판을 바로 쓴다 — 다시 읽기가 오기 전에 누른 다음 저장이 옛 판으로 가 409 가 났다(반증 R5)
         setD((x) => withSavedRev(x, r.data));
-        setNote({ tone: 'ok', text: form.kind === 'exception' ? '예외를 등록했습니다 — 바로 적용됩니다(다시 점검하지 않아도)' : '점검에서 뺐습니다 — 집계에서 빠지고, 기한이 지나도 저절로 다시 넣지 않습니다' }); setForm(null); onChanged?.();
+        setNote({ tone: 'ok', text: `${form.kind === 'exception' ? '예외를 등록했습니다 — 바로 적용됩니다(다시 점검하지 않아도)' : '점검에서 뺐습니다 — 집계에서 빠지고, 기한이 지나도 저절로 다시 넣지 않습니다'}${prunedText(r.data?.prunedExceptions, limits?.exceptionKeepDays)}` }); setForm(null); onChanged?.();
       }
       else { setNote({ tone: 'bad', text: errorText({ status: r.status, body: r.data }) }); if (r.status === 409) await load(); }
     } finally { setBusy(false); }
@@ -383,6 +388,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runTitle, runBu
                 <dl className="oss-kv">
                   <dt>읽은 값</dt><dd>{it.observed ?? (it.reason ? `— (${it.reason})` : '—')}</dd>
                   <dt>기대 값</dt><dd>{it.expected}</dd>
+                  {itemBasisText(it.lifeBasisAt, d.at, fmtTime) && <><dt>판정 기준</dt><dd>{itemBasisText(it.lifeBasisAt, d.at, fmtTime)}</dd></>}
                   {it.result === 'exception' && <><dt>예외</dt><dd>원래 결과 {RESULT_TEXT[it.underlying] || it.underlying} · {exceptionUntilText(it.exceptionUntil, Date.now())}</dd></>}
                   <dt>왜</dt><dd>{it.why}</dd>
                   <dt>조치 방법</dt><dd>{it.fix}</dd>
@@ -508,7 +514,7 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
         if (schedule) { editedRef.current = false; setEdited(false); }
         // 응답의 새 판을 바로 쓴다 — 다시 읽기가 끝나기 전에 누른 다음 저장이 옛 판으로 가지 않게
         if (r.data?.config && typeof r.data.config === 'object') { setS((x) => (x ? { ...x, config: r.data.config } : x)); if (schedule) setSched(schedOf(r.data.config)); }
-        setNote({ tone: 'ok', text: okText });
+        setNote({ tone: 'ok', text: `${okText}${prunedText(r.data?.prunedExceptions, limits?.exceptionKeepDays)}` });
         onChanged?.();   // 전체 현황 · 이 탭을 다시 읽는다(새로 읽기 번호)
         return true;
       }
@@ -516,7 +522,7 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
       if (r.status === 409) await load();
       return false;
     } finally { busyRef.current = false; setSaving(false); }
-  }, [s, load, onChanged]);
+  }, [s, load, onChanged, limits]);
   const now = Date.now();
   const cands = useMemo(() => (s?.candidates || []).filter((c) => c.vcenterId === pickVc && (!pickQ || c.name.toLowerCase().includes(pickQ.toLowerCase()))), [s, pickVc, pickQ]);
   const pickBox = useScrollIntoView(pickVc);
@@ -612,6 +618,7 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
             ); })}</tbody>
           </STable>
         ) : <p className="oss-dim">예외가 없습니다. 대상별 상세의 항목에서 등록합니다(만료일 필수).</p>}
+        {cfg.exceptions.some((x) => untilState(x.until, now).expired) && <p className="oss-dim">{expiredKeepText(limits?.exceptionKeepDays)}</p>}
       </section>
       <p className="oss-dim">설정 판 {cfg.rev}{cfg.updatedAt ? ` · 마지막 저장 ${fmtTime(cfg.updatedAt)} · ${cfg.updatedBy}` : ''} — 다른 사람이 먼저 저장했으면 저장이 거절되고 새로 읽습니다.</p>
     </div>
@@ -650,6 +657,7 @@ function Service({ svc, svcFailed, svcAt, baseService, supervisor, down }) {
   const mismatchSrc = isVersionMismatch(down) ? down : svcVersionMismatch(svc) ? svc : null;
   const mismatch = !!mismatchSrc;
   const h = src?.health;
+  const diag = svcDiagText(h, fmtTime);
   const sup = svc?.supervisor || supervisor || down?.supervisor || null;
   const missing = sup?.mode === 'not-installed' || sup?.mode === 'off' || isNotInstalled(down) || svc?.error === 'ossec-not-installed';
   const reason = sup?.reason || down?.reason || '';
@@ -673,6 +681,8 @@ function Service({ svc, svcFailed, svcAt, baseService, supervisor, down }) {
         <div className="oss-kpi"><span className="l">보안 DB</span><b>{bytesText(h?.dbBytes)}</b><span className="s">{h ? `점검한 대상 ${withUnit(h.latestCount, '대')}${h.historyDays ? ` · 이력 ${withUnit(h.historyDays, '일')} 보관` : ''}` : unknown}</span></div>
         <div className="oss-kpi"><span className="l">마지막으로 받은 결과</span><b>{h?.lastIngestAt ? fmtAgo(h.lastIngestAt) : '—'}</b><span className="s">{!h ? unknown : h.lastIngestAt ? fmtTime(h.lastIngestAt) : '아직 받은 결과 없음'}</span></div>
       </div>
+      {/* 연결 · 뜻밖의 오류(관리자 판본에만 실린다 — 10회차 S10-1 · S10-3) */}
+      {diag && <p className="oss-dim" style={{ color: diag.tone === 'warn' ? toneVar('warn') : undefined }}>{diag.text}</p>}
       {/* 설치가 필요하면 할 일을 먼저(Chromium 판독: 설치 카드가 맨 아래였다) */}
       {missing && (
         <section className="oss-card">
