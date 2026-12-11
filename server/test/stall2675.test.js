@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -36,17 +37,16 @@ const HOUR = 3_600_000;
 const DAY = 86_400_000;
 // 경계에서 떨어진 고정 기준(v2.517 규약) — 정시 −30분.
 const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * MIN;
-const { DatabaseSync } = await import('node:sqlite');
 // v3.87.3 릴리스 실행 실패(⑦ database is locked · 0.6ms): 지표 · iDRAC DB 는 v3.80 부터 WAL 체크포인트 워커 스레드가 WAL 을 다시 시작하는 동안 쓰기 잠금을 쥔다
 //   (util/walCheckpointer.js). 이 시험이 따로 여는 연결이 busy_timeout 0 · 늦춘 BEGIN 이면 그 순간과 겹칠 때 기다리지 않고 곧바로 던졌다 —
-//   따로 여는 연결은 기다리게 하고(5초) 쓰기 트랜잭션은 BEGIN IMMEDIATE 로 연다(모듈 쪽 규약과 같다 — walCheckpointer 머리 ⚠ v3.82).
-const openRaw = (p) => { const r = new DatabaseSync(p); r.exec('PRAGMA busy_timeout=5000'); return r; };
+//   따로 여는 연결은 기다리게 하고(test/_rawDb.js openRawDb — 5초) 쓰기 트랜잭션은 BEGIN IMMEDIATE 로 연다(모듈 쪽 규약과 같다 — walCheckpointer 머리 ⚠ v3.82).
+//   같은 꼴은 rawDbBusySweep.test.js 가 시험 소스 전체에서 막는다.
 const SRC_DIR = new URL('../src/', import.meta.url);
 const readSrc = (rel) => fs.readFileSync(new URL(rel, SRC_DIR), 'utf8');
 
 // ⑥ 이 DB 는 어떤 모듈이 먼저 열기 전에 만들어 둔다(구버전 DB: 원본만 있고 롤업이 비어 있다).
 {
-  const raw = openRaw(IDRAC_DB);
+  const raw = openRawDb(IDRAC_DB);
   raw.exec(`CREATE TABLE power_samples (server_id TEXT NOT NULL, watts INTEGER NOT NULL, ts INTEGER NOT NULL);
     CREATE INDEX idx_power_server_ts ON power_samples (server_id, ts);`);
   const ins = raw.prepare('INSERT INTO power_samples (server_id, watts, ts) VALUES (?, ?, ?)');
@@ -75,7 +75,7 @@ const OLD_LATEST_SQL = `SELECT s.k AS k, s.v AS v, s.ts AS ts FROM samples s
 test('① 최신값 시드 — 옛 GROUP BY MAX 와 같다 · 소스에 GROUP BY 가 없다 · 원본이 많아도 빠르다', async () => {
   const db = await getMetricsDb();
   assert.equal(db.kind, 'sqlite');
-  const raw = openRaw(config.temp.dbPath);
+  const raw = openRawDb(config.temp.dbPath);
   const M = 'seed_2675';
   try {
     const ins = raw.prepare('INSERT INTO samples (metric, k, v, ts) VALUES (?, ?, ?, ?)');
@@ -115,7 +115,7 @@ test('① 최신값 시드 — 옛 GROUP BY MAX 와 같다 · 소스에 GROUP BY
 
 test('② historyAllSliced = historyAll — 버킷·상한·미래 시각·경계 아닌 since · 키 순서 · 조각 사이 양보', async () => {
   const db = await getMetricsDb();
-  const raw = openRaw(config.temp.dbPath);
+  const raw = openRawDb(config.temp.dbPath);
   const M = 'slice_2675';
   try {
     const ins = raw.prepare('INSERT INTO samples (metric, k, v, ts) VALUES (?, ?, ?, ?)');
@@ -152,7 +152,7 @@ test('② historyAllSliced = historyAll — 버킷·상한·미래 시각·경�
 
 test('③ metaRange·countAsync = meta · keysOf = DISTINCT(원본 ∪ 롤업)', async () => {
   const db = await getMetricsDb();
-  const raw = openRaw(config.temp.dbPath);
+  const raw = openRawDb(config.temp.dbPath);
   try {
     const M = 'slice_2675';
     const m = db.meta(M);
@@ -198,7 +198,7 @@ test('④ 롤업 백필 — 집계 정확 · 중간에 멈춰도 이어진다 ·
   const db = await getMetricsDb();
   const BF = await import('../src/metrics/rollupBackfill.js');
   BF._resetRollupBackfillForTest();
-  const raw = openRaw(config.temp.dbPath);
+  const raw = openRawDb(config.temp.dbPath);
   const M = 'bf_2675';
   try {
     const ins = raw.prepare('INSERT INTO samples (metric, k, v, ts) VALUES (?, ?, ?, ?)');
@@ -342,7 +342,7 @@ test('⑤ 백필 — 디스크 여유 가드(표지 없이 멈춘다) · 빈 env
 test('⑥ iDRAC 최신값 시드 = 옛 GROUP BY MAX · 구버전 DB 롤업 마이그레이션은 그대로 돈다 · 소스', async () => {
   const { getDb } = await import('../src/idrac/db.js');
   const db = await getDb();
-  const raw = openRaw(IDRAC_DB);
+  const raw = openRawDb(IDRAC_DB);
   try {
     const old = new Map();
     for (const r of raw.prepare(`SELECT s.server_id AS server_id, s.watts AS watts, s.ts AS ts FROM power_samples s
@@ -361,7 +361,7 @@ test('⑥ iDRAC 최신값 시드 = 옛 GROUP BY MAX · 구버전 DB 롤업 마�
 
 test('⑦ 이상 탐지 — 조각 집계를 쓰고 결과가 예전 경로와 같다', async () => {
   const db = await getMetricsDb();
-  const raw = openRaw(config.temp.dbPath);
+  const raw = openRawDb(config.temp.dbPath);
   try {
     const ins = raw.prepare('INSERT INTO samples (metric, k, v, ts) VALUES (?, ?, ?, ?)');
     raw.exec('BEGIN IMMEDIATE');

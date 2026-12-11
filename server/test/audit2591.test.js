@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -86,7 +87,7 @@ test('★ R-D1: 점검 생략(unchecked)은 okCount 가 아니라 uncheckedCount
   let DatabaseSync;
   try { ({ DatabaseSync } = await import('node:sqlite')); } catch { return; }
   const p = path.join(TMP, 'd1.db');
-  const d = new DatabaseSync(p); d.exec('CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);'); d.close();
+  const d = openRawDb(p); d.exec('CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);'); d.close();
   const { inspectMany } = await import('../src/insights/dbHealth.js');
   const r = await inspectMany([p], { full: false });
   assert.equal(r.okCount, 0, "생략한 점검을 '정상' 에 셌다");

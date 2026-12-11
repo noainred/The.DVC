@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { openRawDb } from './_rawDb.js';
 
 const TOKEN = 'tok-2603a-shared';
 const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-2603a-'));
@@ -38,7 +39,7 @@ fs.writeFileSync(path.join(CFG, 'vcenters.json'), JSON.stringify({ vcenters: [
 const { DatabaseSync } = await import('node:sqlite');
 const IPAM_DB = path.join(CFG, 'ipam.db');
 {
-  const old = new DatabaseSync(IPAM_DB);
+  const old = openRawDb(IPAM_DB);
   old.exec(`CREATE TABLE ip_records (ip TEXT NOT NULL, ip_num INTEGER, vcenter_id TEXT NOT NULL, vcenter_name TEXT, owner_type TEXT NOT NULL,
     owner_name TEXT NOT NULL, power_state TEXT, guest_os TEXT, host_name TEXT, cluster TEXT, multi_homed INTEGER DEFAULT 0,
     duplicate INTEGER DEFAULT 0, updated_at TEXT NOT NULL);

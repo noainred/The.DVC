@@ -16,6 +16,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { openRawDb } from './_rawDb.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(HERE, '../src');
@@ -126,10 +127,9 @@ test('LEFT2612-05: ping 조회 응답의 meta 는 bounds(MIN·MAX 따로, 건수
 });
 
 test('DB2612-02: 시드 중 최상위 행이 지워진 뒤 적재된 행(rowid 재사용)을 시드가 다시 세지 않는다', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
   const file = path.join(TMP, 'seed-ping.db');
   const T0 = Date.UTC(2026, 0, 5, 10, 30);
-  { const d = new DatabaseSync(file);
+  { const d = openRawDb(file);
     d.exec('CREATE TABLE samples (target TEXT NOT NULL, ts INTEGER NOT NULL, rtt REAL, ok INTEGER NOT NULL)');
     d.exec('CREATE TABLE ping_meta (k TEXT PRIMARY KEY, v TEXT)');
     const ins = d.prepare('INSERT INTO samples (rowid, target, ts, rtt, ok) VALUES (?,?,?,?,?)');
@@ -142,6 +142,7 @@ test('DB2612-02: 시드 중 최상위 행이 지워진 뒤 적재된 행(rowid �
     const { getPingDb } = await import(${url('ping/db.js')});
     const db = await getPingDb();            // 첫 청크만 동기로 돌고 둘째 청크는 양보 뒤
     const other = new DatabaseSync(${JSON.stringify(file)});
+    other.exec('PRAGMA busy_timeout = 5000');   // 모듈(ping · WAL 워커)이 연 파일 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js 와 같은 규칙)
     other.exec("DELETE FROM samples WHERE target='c'");   // 최상위 rowid 가 사라진다
     other.close();
     db.insertMany([{ target: 'b', ts: ${T0} + 20000, rtt: 9, ok: true }]);   // rowid 60005 재사용 — 시드 경계 안

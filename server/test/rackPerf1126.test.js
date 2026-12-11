@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackperf-'));
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
@@ -115,8 +116,7 @@ test('개선 1: 원장을 다시 열면 조각을 비운다(다른 파일로 바
   // 핸들을 닫은 사이 밖에서 원장이 바뀐 상황을 흉내 — rev 는 그대로 두고 장비 하나를 지운다
   const victim = db.prepare("SELECT p.id FROM rack_place p WHERE p.rack_id = ? AND p.label = 'real'").get(rackId).id;
   R._closeForTest();
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(process.env.RACK_DB);
+  const raw = openRawDb(process.env.RACK_DB);
   raw.prepare('DELETE FROM rack_place WHERE id = ?').run(victim); raw.close();
   await R.renameSite({ id: kr.s1, name: 'KR-1c', user: 'a' });
   assert.ok(!(await latestSnap('kr')).places.some((p) => p.id === victim), '다시 연 뒤 판은 지금 원장을 읽는다');

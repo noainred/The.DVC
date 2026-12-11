@@ -6215,7 +6215,21 @@ B 18건(높음 1 — 엣지 포탈에서 이벤트 구독 창에 닿을 수 없�
   지표 · iDRAC DB 는 v3.80 부터 WAL 체크포인트 워커 스레드가 WAL 을 다시 시작하는 동안 쓰기 잠금을 쥐는데(`util/walCheckpointer.js`), 시험이 따로 연 연결이
   busy_timeout 0 · 늦춘 BEGIN 이라 그 순간과 겹치면 곧바로 던졌다(다른 스레드가 쓰기 잠금 200ms — 고치기 전 0ms 실패 · 고친 뒤 232ms 기다려 성공 재현).
   → 그 파일의 따로 여는 연결 7곳을 `openRaw`(busy_timeout 5초) · 쓰기 트랜잭션 5곳을 `BEGIN IMMEDIATE` 로. 이번 판 변경(웹 · ossec 시험)과는 무관.
-  - 남긴 것: 같은 꼴(따로 연 연결 + 늦춘 BEGIN · 대기 없음)이 시험 11파일에 더 있다(`audit2602c` · `audit2680b` · `bmPerf2921Migrate` · `bmusageAudit81` · `capForecast2672` ·
-    `capacitySummary2689` · `rackGapsDb1126` · `rackR15fix1202` · `rackR16fix1202` · `rackR9fix1201` · `sweep2932BmPerf`) — 모듈이 그 파일을 워커와 함께 연 뒤에 쓰는 곳인지 가리고 스윕으로 고정하는 것은 별건.
+  - ~~남긴 것: 같은 꼴(따로 연 연결 + 늦춘 BEGIN · 대기 없음)이 시험 11파일에 더 있다(…) — 모듈이 그 파일을 워커와 함께 연 뒤에 쓰는 곳인지 가리고 스윕으로 고정하는 것은 별건.~~
+    → **정정 · 처리(2026-12-11 후속)**: 11파일 중 모듈이 같은 파일을 WAL 워커와 함께 **연 뒤에** 대기 없이 쓰던 곳은 `audit2602c`(bm-usage) · `audit2680b`(지표 · iDRAC) ·
+    `capForecast2672`(지표) 셋이었다. `sweep2932BmPerf` 는 원시 연결 쓰기가 없고 모듈 연결(busy_timeout 3초 · 첫 문장이 쓰기)의 늦춘 BEGIN 이라 실패 위험은 낮았다(IMMEDIATE 로 맞춤).
+    `bmPerf2921Migrate` · `bmusageAudit81` 은 모듈이 열기 전의 시드(초기화가 워커 해제를 동기로 기다린 뒤 파일을 지운 다음), `capacitySummary2689` · `rackGapsDb1126` ·
+    `rackR15fix1202` · `rackR16fix1202` 는 워커 대상이 아닌 파일(capacity · rack)이라 경합이 없었고, `rackR9fix1201` 은 원시 연결이 `:memory:` 뿐이라 바꾸지 않았다.
+    grep(늦춘 BEGIN 만 봄)이 놓친 같은 꼴 — 자동 커밋 쓰기 · 자식 프로세스 글 안의 연결 — 에서 경합이 있던 곳이 9파일 더 있었다: `audit2612e`(ping · 자식) · `audit2680e` · `audit2681e` ·
+    `cvpBugRound342` · `cvpBugRound5347` · `cvpDecisions347`(CVP) · `audit2769c`(PDU — `_resetForTest` 가 옛 연결을 닫지 않아 워커가 그 파일을 쥔 채) · `bmPerf2919Review`(bm-usage) ·
+    `linkCheckSliceRebut3800`(링크 점검). `audit2606f` · `audit2743l`(storage)은 busy_timeout 은 있었고 늦춘 BEGIN 만이었다(IMMEDIATE 로 맞춤).
+    나머지는 시드 · 워커 대상이 아닌 파일 · 시험 전용 파일이라 경합이 없었지만 같은 헬퍼로 통일했다(시험 의미는 그대로 — 대기 설정만 더함).
+    → 공용 헬퍼 `server/test/_rawDb.js`(`openRawDb` — busy_timeout 5초를 먼저 · `withWriteTxn` — BEGIN IMMEDIATE · node:sqlite 는 부를 때 가져온다) · 바꾼 시험 62파일
+    (`stall2675` 의 로컬 `openRaw` 도 헬퍼로) · 재발 방지 `server/test/rawDbBusySweep.test.js`(① 실제 스레드 재현 · ② 헬퍼 단위 · ③ 판정기 자체 시험 · ④ 시험 소스 스윕 ·
+    ⑤ 허용 목록 20항목 — 잠금 자체를 시험하는 연결만 · 더는 걸리지 않는 항목은 실패). 규약은 `common.md` '시험이 따로 여는 SQLite 연결'.
+    변이: 헬퍼 busy_timeout 줄 제거 → ① 이 `database is locked` 로 실패(PRAGMA 값 단언을 빼도) · `audit2680b` 를 고치기 전으로 → ④ 실패 · withWriteTxn 을 늦춘 BEGIN 으로 → ① c·d 실패 ·
+    고친 파일의 IMMEDIATE 하나를 늦춘 BEGIN 으로 → ④ 실패 · 판정기의 늦춘 BEGIN 규칙 제거 → ③ 실패 · 죽은 허용 항목 → ⑤ 실패.
+    - 남긴 것: 판정기는 이름으로 연결을 따라가는 정적 분석이라 연결을 모듈 함수에 넘겨 그 함수가 쓰는 것(예 `ensureColumns(db)`) · 모듈이 돌려준 연결로 직접 쓰는 것은 보지 못한다.
+      포탈 소스 `pdu/db.js` `_resetForTest` 가 옛 연결을 닫지 않는다(시험 전용 함수 — 옛 연결이 워커에 등록된 채 남는다 · 고치지 않음).
 - 회귀: `web/src/views/tools/osSecurityWatch.test.js`(상태 × 사건 표 + 시드 고정 속성 시험 3,000열 × 160단계 · /run 지연 포함) · `osSecurityState.test.js` · `osSecurityText.test.js` ·
   `osSecurityToolSweep.test.js`(실행기 꼴 고정) · `web/src/test/_osSecWatchKit.js` · 동작 시험 54개 · `server/test/ossecBusyRunIdW7.test.js`.

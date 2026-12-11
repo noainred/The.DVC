@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvpdec347-'));
 process.env.CONFIG_DIR = tmp;
@@ -129,8 +130,7 @@ test('D-5 회수 기준 = 포트를 처음 본 날', async () => {
   assert.equal(ll.portFirst.has('\u0000cf\u0000F\u0000Management1'), false, '관리 포트는 적지 않는다');
   // 업그레이드 전부터 있던 포트(처음 본 날 행이 없다)는 첫 저장 때 **seed**(장비 기록 시작일을 따른다) — 날짜로 굳히지 않는다
   //   (5회차 A1-1 · A2-F1: 첫 저장 순간의 장비 시작일로 굳혔더니 그 뒤 백필이 시작일을 앞당겨도 따라가지 않아 예전 후보가 '아직 판단 못 함' 으로 빠졌다)
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(path.join(tmp, 'cvp.db'));
+  const raw = openRawDb(path.join(tmp, 'cvp.db'));   // 모듈(CVP · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   raw.prepare("DELETE FROM port_firstseen WHERE cvp_id='cf'").run();
   raw.prepare("UPDATE dev_linkhist SET first_day=? WHERE cvp_id='cf'").run(dayIndex(NOW - 3 * DAY));   // 백필 전 — 장비 기록 시작일이 아직 3일 전
   cdb._resetForTest();

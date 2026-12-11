@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bmdesign352b-'));
 const rmTmp = () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } };
@@ -238,8 +239,7 @@ test('13c N1 — 판정 폴러의 가상 전이: DB 에 없는 기록의 장비�
     assert.equal(E.loadEscalationState().items[key].pk, undefined);
     assert.ok(E.phantomOf(key, E.loadEscalationState().items[key])?.deviceId === 'synth-n1d', 'sig 로 만든 가상 장애');
     // 새 DB 처럼 — 열린 행을 닫힘 이벤트 없이 지운다(그 열쇠의 마지막 이벤트는 ‘열림’ — DB 근거 없음)
-    const { DatabaseSync } = await import('node:sqlite');
-    const raw = new DatabaseSync(path.join(tmp, 'part-faults.db'));
+    const raw = openRawDb(path.join(tmp, 'part-faults.db'));
     raw.prepare('DELETE FROM part_state WHERE agent=?').run('synth-n1');
     raw.close();
     // ① 장비를 읽지 못함 → 가상 전이가 보류 → 근거 없음 → 기록 유지 · 정리 대상으로 세지 않음(일시적 — 15c P2)

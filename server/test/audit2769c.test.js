@@ -21,6 +21,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 import { centralSource } from './_centralSource.js'; // v2.954: central.js 가 영역별 파일로 나뉘었다(소스 스윕은 합친 소스로)
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
@@ -123,8 +124,8 @@ test('D4-01 조각 판본의 결과가 예전 한 문장과 같다(데이지체�
 });
 
 test('D4-01 큰 조회 동안 이벤트 루프가 돈다 — 최장 정지가 예전 한 문장 조회 시간의 절반 미만(비율 비교)', async () => {
-  pdb._resetForTest();
-  const conn = new DatabaseSync(path.join(DIR, 'pdu.db'));
+  pdb._resetForTest();   // 옛 모듈 연결은 닫지 않는다(워커도 그 파일을 쥔 채) — 따로 여는 연결은 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
+  const conn = openRawDb(path.join(DIR, 'pdu.db'));
   closers.push(() => conn.close());
   conn.exec('DELETE FROM pdu_sample; DELETE FROM pdu_env; DELETE FROM pdu_bank;');
   const D = 40; const DAYS = 10; const step = 5 * 60_000; const n = Math.floor(DAYS * DAY / step);

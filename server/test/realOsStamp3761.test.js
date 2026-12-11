@@ -14,6 +14,7 @@ import { osDb, osDbError, FILE as DB_FILE, _resetOsDb } from '../src/inventory/o
 import { _resetOsRecorder } from '../src/inventory/osRecorder.js';
 import { runExitFlush } from '../src/util/exitFlush.js';
 import * as osStore from '../src/inventory/osStore.js';
+import { openRawDb } from './_rawDb.js';
 
 const JSON_FILE = () => path.join(config.configDir, 'os-inventory.json');
 /**
@@ -169,10 +170,8 @@ test('④ 옛 형식 JSON(표지 없음)은 예전 규칙 그대로 — 시도 �
 
 test('⑤ 옛 판이 만든 DB(wt · sq 칸 없음)를 열면 칸을 더하고 그대로 쓴다', () => {
   fresh();
-  const require = createRequire(import.meta.url);
-  const { DatabaseSync } = require('node:sqlite');
   fs.mkdirSync(path.dirname(DB_FILE()), { recursive: true });
-  const db = new DatabaseSync(DB_FILE());
+  const db = openRawDb(DB_FILE());
   db.exec(`CREATE TABLE vm_os_guest (vm_id TEXT PRIMARY KEY, vc TEXT, vkey TEXT, vm_name TEXT, host TEXT, cluster TEXT, esxi_guest_os TEXT,
     os TEXT, os_id TEXT, os_version TEXT, family TEXT, kernel TEXT, mismatch INTEGER NOT NULL DEFAULT 0, error TEXT, at INTEGER, ok_at INTEGER, error_at INTEGER)`);
   const T = realNow() - 3_600_000;
@@ -460,7 +459,7 @@ test('⑯ 디스크 가득 · 입출력 오류 — 옛 판 DB 는 표지 없이 
     // (가) 옛 판 파일(표지 칸 · 삭제 표지 표 없음) + ALTER 가 디스크 가득 — main 처럼 연다(표지 없이 · 예전 규칙)
     fresh();
     fs.mkdirSync(path.dirname(DB_FILE()), { recursive: true });
-    const db = new DatabaseSync(DB_FILE());
+    const db = openRawDb(DB_FILE());
     db.exec(`CREATE TABLE vm_os_guest (vm_id TEXT PRIMARY KEY, vc TEXT, vkey TEXT, vm_name TEXT, host TEXT, cluster TEXT, esxi_guest_os TEXT,
       os TEXT, os_id TEXT, os_version TEXT, family TEXT, kernel TEXT, mismatch INTEGER NOT NULL DEFAULT 0, error TEXT, at INTEGER, ok_at INTEGER, error_at INTEGER)`);
     db.close();
@@ -520,9 +519,9 @@ test('⑯ 디스크 가득 · 입출력 오류 — 옛 판 DB 는 표지 없이 
 // ── 반증 3회차(v3.76.1) — H1 · H2 · H3 와 '들여오기를 미룬 동안의 삭제' 회귀 시험 ──
 
 /** 옛 판 파일(표지 칸 · 삭제 표지 표 없음)을 만든다. */
-function legacyDbFile(DatabaseSync) {
+function legacyDbFile() {
   fs.mkdirSync(path.dirname(DB_FILE()), { recursive: true });
-  const db = new DatabaseSync(DB_FILE());
+  const db = openRawDb(DB_FILE());
   db.exec(`CREATE TABLE vm_os_guest (vm_id TEXT PRIMARY KEY, vc TEXT, vkey TEXT, vm_name TEXT, host TEXT, cluster TEXT, esxi_guest_os TEXT,
     os TEXT, os_id TEXT, os_version TEXT, family TEXT, kernel TEXT, mismatch INTEGER NOT NULL DEFAULT 0, error TEXT, at INTEGER, ok_at INTEGER, error_at INTEGER)`);
   db.close();
@@ -566,7 +565,7 @@ test('⑱ 표지 칸 없이 연 옛 파일(칸 더하기가 디스크 가득)에
   try {
     for (const upAtReboot of [false, true]) {
       fresh(); failAlter = true;
-      legacyDbFile(DatabaseSync);
+      legacyDbFile();
       _resetOsDb(); osStore._resetOsStore();
       osStore.getOsResults();
       assert.equal(osDb().stamped, false, '시험 전제 — 표지 칸 없이 열려야 한다');
@@ -1307,11 +1306,9 @@ test('㊱ 옛 판 DB 의 행(표지 칸 없음 — 시도 시각만)이 지금�
   const warn0 = console.warn; console.warn = () => {};
   try {
     fresh();
-    const require = createRequire(import.meta.url);
-    const { DatabaseSync } = require('node:sqlite');
-    legacyDbFile(DatabaseSync);
+    legacyDbFile();
     const T = realNow() + 100_000;                            // 옛 판이 시계가 앞선 채 쓴 행
-    const db = new DatabaseSync(DB_FILE());
+    const db = openRawDb(DB_FILE());
     db.prepare('INSERT INTO vm_os_guest (vm_id, vc, vkey, vm_name, os, os_id, os_version, family, at, ok_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run('vc-a:x', 'vc-a', 'vm:vc-a:x', 'x', RHEL94.os, 'rhel', '9.4', 'RHEL', T, T);
     db.close();

@@ -16,6 +16,7 @@ import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -172,10 +173,9 @@ test('DB2606-02: 스토리지 api_history·capacity_history 보존 정리는 청
   const sdb = await import('../src/storage/db.js');
   assert.equal(await sdb.dbAvailable(), true);
   const file = path.join(TMP, 'storage-history.db');
-  const side = new DatabaseSync(file);
-  side.exec('PRAGMA busy_timeout=3000');
+  const side = openRawDb(file);   // 모듈(storage · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   const old = Date.now() - 200 * DAY;
-  side.exec('BEGIN');
+  side.exec('BEGIN IMMEDIATE');
   const ia = side.prepare('INSERT INTO api_history (device_id, area, ts, ok, bytes, error) VALUES (?,?,?,?,?,?)');
   const ic = side.prepare('INSERT INTO capacity_history (device_id, ts, total_bytes, used_bytes) VALUES (?,?,?,?)');
   for (let i = 0; i < 3000; i++) { ia.run('d1', 'a', old + i, 1, 10, null); ic.run('d1', old + i, 100, 50); }
@@ -224,7 +224,7 @@ test('DB2606-05: RMA 이력의 NOCASE agent 조회가 인덱스를 타고, testH
   const planH = side.prepare('EXPLAIN QUERY PLAN SELECT * FROM rma_history WHERE agent = ? COLLATE NOCASE ORDER BY done_at DESC LIMIT ?').all('EDGE-A', 10).map((r) => r.detail).join(' | ');
   assert.match(planH, /idx_rma_agent_nc_done/, `실행 이력 조회 계획: ${planH}(예전 SCAN USING INDEX idx_rma_done)`);
   side.close();
-  const side2 = new DatabaseSync(path.join(TMP, 'rma-tests.db'));
+  const side2 = openRawDb(path.join(TMP, 'rma-tests.db'));
   const planT = side2.prepare('EXPLAIN QUERY PLAN SELECT * FROM test_results WHERE agent = ? COLLATE NOCASE AND test_id = ? AND ts >= ? ORDER BY ts DESC LIMIT ?').all('EDGE-A', 't1', 0, 10).map((r) => r.detail).join(' | ');
   assert.match(planT, /idx_tr_key_nc_ts/, `점검 이력 조회 계획: ${planT}(예전 idx_tr_ts 범위 전 agent)`);
   // 보존일(기본 90일)보다 오래된 행은 hours 를 크게 줘도 나오지 않는다

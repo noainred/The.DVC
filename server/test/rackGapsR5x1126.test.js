@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr5x-'));
@@ -250,8 +251,7 @@ test("M34: 등록부 이름('주소가 이름' · 300자를 넘는 낱말)은 �
   assert.ok(admNames.includes('10.9.8.77') && admNames.includes(LONG_NAME), `관리자 판본의 미배치 목록은 등록부 이름 원문(이 시험이 그 이름을 실제로 등록했다): ${JSON.stringify(admNames.map((n) => n.slice(0, 20)))}`);
   // 표시 이름으로 옮긴 M34 — 옛 판본이 그대로 저장한 이름(원장에 직접 넣는다 · 새 입력은 cleanText 가 다듬고 96자에서 자른다)
   await add('legacy-m34-pad'); await add('legacy-m34-long');
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(process.env.RACK_DB);
+  const raw = openRawDb(process.env.RACK_DB);
   const set = (label, v) => raw.prepare('UPDATE rack_place SET label = ? WHERE id = ?').run(v, idOf.get(label));
   set('legacy-m34-pad', '  10.9.8.79  ');                        // 앞뒤 공백이 붙은 '주소가 이름'
   set('legacy-m34-long', `${'n'.repeat(310)}.10.9.8.80`);        // 300자를 넘는 한 낱말(주소가 들었다)
@@ -276,8 +276,7 @@ test('M09: 등록부 태그 칸이 차 있어도 장비가 답한 인벤토리 �
 
 test('M31 · M32 · M40: 이 정리가 생기기 전에 저장된 이름(보이지 않는 글자가 낀 주소) — 낱말 하나면 이름 가림 표기 · 그 이름으로 만든 이력 글에도 주소가 남지 않는다', async () => {
   await add('legacy-one'); await add('legacy-pad'); await add('legacy-move');
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(process.env.RACK_DB);
+  const raw = openRawDb(process.env.RACK_DB);
   const set = (label, v) => raw.prepare('UPDATE rack_place SET label = ? WHERE id = ?').run(v, idOf.get(label));
   set('legacy-one', '10.20️.31.81');          // 화면에는 '10.20.31.81' 한 낱말로 보인다
   set('legacy-pad', '10.20.31.82 ️');         // 보이지 않는 글자를 지우면 끝에 공백이 남는다 — 그래도 한 낱말

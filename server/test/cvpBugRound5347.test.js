@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvpbug5347-'));
 process.env.CONFIG_DIR = tmp;
@@ -58,8 +59,7 @@ test('① D-5 — seed · 장비 단위 기억 · 데모 가져오기', async ()
   // 재시작 뒤 첫 저장은 DB 에서 그 장비의 적힌 포트를 읽는다 — 이미 적힌 포트의 seed · 날짜가 바뀌지 않는다
   cdb._resetForTest();
   await save('B', NOW - 28 * DAY, [pt('Ethernet1', 'up'), pt('Ethernet2', 'down')]);
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(path.join(tmp, 'cvp.db'));
+  const raw = openRawDb(path.join(tmp, 'cvp.db'));   // 모듈(CVP · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   const rowsOf = (key) => raw.prepare("SELECT port, first_day, seed FROM port_firstseen WHERE cvp_id='m5' AND device_key=? ORDER BY port").all(key).map((r) => [r.port, dayIndex(NOW) - Number(r.first_day), Number(r.seed)]);
   assert.deepEqual(rowsOf('B'), [['Ethernet1', 30, 0], ['Ethernet2', 30, 0]], '장비 첫 레코드의 포트는 그날 · seed 아님');
   // A2-F2: 데모 · 시험 가져오기 — 겹치면 이른 날 · seed 는 하나라도 1 이면 1

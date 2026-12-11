@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-2602c-'));
 process.env.CONFIG_DIR = CFG;
@@ -128,8 +129,7 @@ test('DB2602-02(v2.728 정정) — perfDbStats 는 행을 세지 않고 rowid �
   assert.equal(a.rowsApprox, true, '어림값임을 밝힌다');
   assert.equal('countsAt' in a, false, '캐시가 없으므로 캐시 시각도 없다');
   const before = a.rows;
-  const { DatabaseSync } = await import('node:sqlite');
-  const conn = new DatabaseSync(path.join(CFG, 'sanswitch-perf.db'));
+  const conn = openRawDb(path.join(CFG, 'sanswitch-perf.db'));
   conn.prepare('INSERT INTO port_perf (device_id, ts, port, bps) VALUES (?,?,?,?)').run('swX', now, 1, 1);
   conn.close();
   const b = await db.perfDbStats({ now: T0 + 30_000 });
@@ -203,8 +203,8 @@ test('DB2602-01(bmusage) — pruneUsage 는 청크로 지우며 양보하고, �
   const { DatabaseSync } = await import('node:sqlite');
   await bm.dbStatus();   // 파일·스키마 생성
   const now = Date.now();
-  const c = new DatabaseSync(path.join(CFG, 'bm-usage.db'));
-  c.exec('BEGIN');
+  const c = openRawDb(path.join(CFG, 'bm-usage.db'));   // 모듈(bm-usage · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
+  c.exec('BEGIN IMMEDIATE');
   const ins = c.prepare('INSERT INTO usage_history (agent, key, ts) VALUES (?,?,?)');
   for (let i = 0; i < 3000; i++) ins.run('', `k${i % 7}`, now - 200 * 86400e3 + i);
   for (let i = 0; i < 5; i++) ins.run('', 'recent', now - i * 1000);

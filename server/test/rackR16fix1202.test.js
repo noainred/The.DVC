@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr16fix-'));
@@ -158,10 +159,9 @@ test('K16-5: 합집합 셈은 무리 조합마다 한 번 — 동기판 · 비�
 // ── K16-1 · K16-3(병적 원장 — SQL 로 만든 큰 겹침) ──
 async function pathological(D, tag) {
   await R.openRackDb(); R._closeForTest();   // 표가 있게(이 시험만 돌려도)
-  const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(process.env.RACK_DB);
+  const db = openRawDb(process.env.RACK_DB);
   let n = 0; const id = () => `${tag}${(++n).toString(16).padStart(13, '0')}`;
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   const site = id(); db.prepare('INSERT INTO rack_site (id,corp_id,name,sort,created_at) VALUES (?,?,?,?,?)').run(site, 'px', `PS-${tag}`, 0, 0);
   const room = id(); db.prepare('INSERT INTO rack_room (id,site_id,name,sort,rev,updated_at) VALUES (?,?,?,?,0,?)').run(room, site, 'PR', 0, 0);
   const insRack = db.prepare('INSERT INTO rack_rack (id,room_id,name,row_name,type_id,height_u,role,pdu_a,pdu_b,sort) VALUES (?,?,?,?,?,?,?,?,?,?)');
@@ -229,13 +229,12 @@ test('K16-1: 같은 흡수 차례를 함께 탄 관리자 조회와 쓰기 — �
 test('K16-2 · T17-1 · T18-1: 무리 여럿 꼴(장비마다 무리 17개)에서 상대 id 고르기도 장비마다 양보한다 — 그 구간 안 최대 정지 40ms 미만 · 답은 양보 없는 셈과 같다', async () => {
   // SQL 로 고친 원장(R14L-5 와 같은 도달 조건): 장비마다 주 시리얼 + 추가 시리얼 16개 — 키 하나를 약 50대가 나눈다(16회차 반증 G2 꼴)
   await R.openRackDb(); R._closeForTest();
-  const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(process.env.RACK_DB);
+  const db = openRawDb(process.env.RACK_DB);
   const D = 3000; const nKey = Math.floor(D * 17 / 50);
   let n = 0; const id = () => `c2${(++n).toString(16).padStart(14, '0')}`;
   let seed = 7; const rr = (m) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % m; };
   const key = () => `G2K${String(rr(nKey)).padStart(6, '0')}Z`;
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   const site = id(); db.prepare('INSERT INTO rack_site (id,corp_id,name,sort,created_at) VALUES (?,?,?,?,?)').run(site, 'px', 'PS-g2', 0, 0);
   const room = id(); db.prepare('INSERT INTO rack_room (id,site_id,name,sort,rev,updated_at) VALUES (?,?,?,?,0,?)').run(room, site, 'PR', 0, 0);
   const insRack = db.prepare('INSERT INTO rack_rack (id,room_id,name,row_name,type_id,height_u,role,pdu_a,pdu_b,sort) VALUES (?,?,?,?,?,?,?,?,?,?)');
