@@ -75,13 +75,21 @@ VP_PREFIX=""
 vp_check_prefix "$PREFIX" || exit 1
 PREFIX="$VP_PREFIX"
 vp_check_user "$SERVICE_USER" || exit 1
-# vp_purge_user <계정> — --purge 의 계정 삭제. uid 0(--user root 로 설치한 경우)은 지우지 않는다 — 시스템 관리자 계정이다.
+# vp_purge_keep_uid0 <계정> — 그 계정이 uid 0(--user root 로 설치한 경우 · root 와 uid 를 함께 쓰는 다른 이름 포함)이면 지우지 않는다고 알리고 0, 아니면 1.
+#   시스템 관리자 계정이다 — 어떤 표지 · 판정보다 먼저 본다(반증 11회차 I L3: 예전에는 표지 판정이 먼저라 '--purge --user root' 가 '직접 userdel root' 를 권했고,
+#   이 보호 문구는 닿지 않았다). 판정과 문구는 이 함수 하나 — vp_purge_marked_user(맨 앞) · vp_purge_user(방어) 가 함께 쓴다.
+vp_purge_keep_uid0() {
+  if [[ "$(id -u "$1" 2>/dev/null || true)" != 0 ]]; then return 1; fi
+  echo "⚠ 계정 '$1' 은 uid 0 이라 지우지 않습니다(서비스를 root 로 돌린 설치 — 시스템 관리자 계정)."
+  return 0
+}
+# vp_purge_user <계정> — --purge 의 계정 삭제. uid 0(--user root 로 설치한 경우)은 지우지 않는다 — 시스템 관리자 계정이다(vp_purge_keep_uid0).
 #   dbg10 I: userdel 이 실패해도(그 계정의 프로세스가 남음 등) 조용히 넘어가지 않고 알린다.
 vp_purge_user() {
   local u="$1" uid
   uid="$(id -u "$u" 2>/dev/null || true)"
   if [[ -z "$uid" ]]; then return 0; fi
-  if [[ "$uid" == 0 ]]; then echo "⚠ 계정 '$u' 은 uid 0 이라 지우지 않습니다(서비스를 root 로 돌린 설치)."; return 0; fi
+  if vp_purge_keep_uid0 "$u"; then return 0; fi
   userdel "$u" 2>/dev/null || true
   if id -u "$u" >/dev/null 2>&1; then echo "⚠ 계정 '$u' 을 지우지 못했습니다(그 계정의 프로세스가 남았을 수 있다) — 확인한 뒤 userdel $u"; fi
   return 0
@@ -121,6 +129,7 @@ VP_SEC_MARK="VMware Portal security service"
 #   반증 3-9(보안 서비스 계정) · dbg10 I L6(포탈 계정 — 2026-12-12 사용자 결정 '만든 계정만 지움': 예전에는 --user 로 준 이미 있던 공용 계정도 userdel 했다).
 vp_purge_marked_user() {
   local u="$1" mark="$2" rc=0 gid
+  if vp_purge_keep_uid0 "$u"; then return 0; fi
   vp_account_made_here "$u" "$mark" || rc=$?
   if [[ $rc -eq 2 ]]; then return 0; fi
   if [[ $rc -ne 0 ]]; then
@@ -210,6 +219,8 @@ rm -f -- /usr/local/libexec/vmware-portal-firewall-cmd
 # v3.78 보안 서비스(OS 보안 점검) 단위 — 보안 기록(/var/lib/vmware-portal-sec)과 계정(vmportal-sec)은 --purge 일 때만 지운다.
 systemctl disable --now vmware-portal-sec 2>/dev/null || true
 rm -f /etc/systemd/system/vmware-portal-sec.service
+# 반증 11회차 I L7: install.sh 가 단위를 쓰다 끊겨(신호 · 전원) 남긴 임시 파일(.<단위>.XXXXXX)도 지운다 — install.sh 와 같은 함수(release-verify-lib.sh)
+for VP_E in "${SERVICE_NAME}.service" vmware-portal-sec.service vmware-portal-rma@.service; do vp_unit_tmp_sweep "/etc/systemd/system/$VP_E"; done
 systemctl daemon-reload
 
 # v2.741(INJPKG-01): install.sh 가 만든 root 소유 콘솔 도구 폴더(앱 트리 밖)와 그것을 가리키는 링크.
@@ -223,7 +234,11 @@ for name in vmware-portal-otp vmware-portal-users vmware-portal-verify vmware-po
     rm -f "$link" && echo "==> 콘솔 도구 링크 제거: $link"
   fi
 done
-if [[ -d "$TOOLS_DIR" && ! -L "$TOOLS_DIR" ]]; then rm -rf -- "$TOOLS_DIR" && echo "==> root 소유 콘솔 도구 제거: $TOOLS_DIR"; fi
+if [[ -d "$TOOLS_DIR" && ! -L "$TOOLS_DIR" ]]; then rm -rf -- "$TOOLS_DIR" && echo "==> root 소유 콘솔 도구 제거: $TOOLS_DIR"
+elif [[ -L "$TOOLS_DIR" ]]; then
+  # install.sh 는 그 자리에 폴더만 만든다(vp_install_root_tools) — 링크는 이 설치가 둔 것이 아니라 지우지도 따라가지도 않고 알린다(반증 11회차 I L5 m18 — 예전에는 조용히 남겼다).
+  echo "⚠ root 소유 콘솔 도구 자리($TOOLS_DIR)가 링크입니다(→ $(readlink -- "$TOOLS_DIR" 2>/dev/null || echo '?')) — 이 설치가 둔 것이 아니라 지우지 않았습니다. 확인한 뒤 직접 정리하세요."
+fi
 # dbg10 I L3: install.sh 가 mkdir -p 로 만든 빈 위 폴더(<기준>/opt 등)를 기준 폴더까지 **비었을 때만** 지운다(rmdir — 다른 설치본의 도구가 있으면 비지 않아 그대로).
 VP_TOOLS_BASE="${VP_ROOT_TOOLS_BASE:-$VP_ROOT_TOOLS_BASE_DEFAULT}"
 VP_D="$(dirname -- "$TOOLS_DIR")"
@@ -290,8 +305,11 @@ if [[ $VP_HAVE_INSTALL -eq 1 ]]; then
 fi
 
 # 설치가 /opt·/usr 밖 prefix 에 등록한 SELinux 영구 라벨 규칙 정리(best-effort).
+#   반증 11회차 I L7: install.sh 와 같은 규칙 글자(vp_sel_spec — '.' 을 '\.' 로)를 지우고, 예전 판이 '.' 을 그대로 등록한 규칙도(글자가 다를 때만) 지운다.
 if [[ "$PREFIX" != /opt/* && "$PREFIX" != /usr/* ]] && command -v semanage >/dev/null 2>&1; then
-  semanage fcontext -d "${PREFIX}(/.*)?" 2>/dev/null || true
+  VP_SEL_SPEC="$(vp_sel_spec "$PREFIX")"
+  semanage fcontext -d "$VP_SEL_SPEC" 2>/dev/null || true
+  if [[ "$VP_SEL_SPEC" != "${PREFIX}(/.*)?" ]]; then semanage fcontext -d "${PREFIX}(/.*)?" 2>/dev/null || true; fi
 fi
 
 if [[ "$PURGE" -eq 1 ]]; then

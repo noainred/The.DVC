@@ -263,6 +263,8 @@ function runSec({ existing = null, group = null, more = [], groups = [], portalU
   const body = SECTION.replaceAll('/etc/systemd/system', unitDir).replaceAll('/etc/login.defs', ld);
   const script = [
     'set -euo pipefail',
+    // install.sh 는 이 구간 전에 release-verify-lib.sh 를 source 한다(vp_unit_render → vp_unit_tmp_sweep — 반증 11회차 I L7)
+    `source ${JSON.stringify(path.join(ROOT, 'packaging/offline/release-verify-lib.sh'))}`,
     `SCRIPT_DIR=${JSON.stringify(pkg)}; PREFIX=/opt/vmware-portal; SERVICE_USER=${q(user)}; CONFIG_DIR=${JSON.stringify(cfg)}; SERVICE_NAME=vmware-portal`,
     `useradd() { echo "useradd $*" >> ${calls}; return ${useraddFails ? 1 : 0}; }`,
     `userdel() { echo "userdel $*" >> ${calls}; }`,

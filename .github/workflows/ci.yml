@@ -73,7 +73,7 @@ jobs:
           sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js test/ossecDbg4I.test.js test/ossecDbg5I.test.js test/ossecDbg6I.test.js test/ossecDbg10I.test.js | tee "$out"
           skipped="$(sed -n 's/^# skipped \([0-9][0-9]*\)$/\1/p' "$out" | tail -n 1)"
           if [ -z "$skipped" ]; then echo "::error::건너뛴 시험 수를 읽지 못했습니다(# skipped 줄 없음)"; exit 1; fi
-          if [ "$skipped" != 0 ]; then echo "::error::root 로 돌렸는데 건너뛴 시험이 ${skipped}개입니다 — 러너에 daemon · nobody 계정 · runuser · unshare -m(사설 마운트 이름공간) · chroot · python3(ACL 시험) 가 되는지 확인하세요"; exit 1; fi
+          if [ "$skipped" != 0 ]; then echo "::error::root 로 돌렸는데 건너뛴 시험이 ${skipped}개입니다 — 러너에 daemon · nobody 계정 · runuser · unshare -m(사설 마운트 이름공간) · chroot · setpriv · flock(ossecDbg10I 통째 실행) · python3(ACL 시험) 가 되는지 확인하세요"; exit 1; fi
 
       # v2.689(I1): uagmon(UAG 모니터) 단위테스트가 CI 어디서도 돌지 않아 SSRF 가드(lib/guard.js) 회귀가
       # 게시까지 갈 수 있었다. Node 내장 모듈만 쓰므로 설치가 필요 없다.

@@ -456,8 +456,12 @@ test('LEFT-07 install.sh·uninstall.sh 의 --user 형식 검사는 같은 함수
 });
 
 test('LEFT-07 uninstall --purge 는 uid 0 계정을 지우지 않는다', () => {
-  const fn = shellFn(rd('packaging/offline/uninstall.sh'), 'vp_purge_user');
-  assert.ok(fn, 'uninstall.sh vp_purge_user');
+  // 반증 11회차 I L3: uid 0 판정 · 문구는 vp_purge_keep_uid0 하나(vp_purge_marked_user 맨 앞 · vp_purge_user 방어가 함께 쓴다) — 떼어 돌릴 때 그 정의를 붙인다
+  const keep = shellFn(rd('packaging/offline/uninstall.sh'), 'vp_purge_keep_uid0');
+  assert.ok(keep, 'uninstall.sh vp_purge_keep_uid0');
+  const purge = shellFn(rd('packaging/offline/uninstall.sh'), 'vp_purge_user');
+  assert.ok(purge, 'uninstall.sh vp_purge_user');
+  const fn = `${keep}\n${purge}`;
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2742a-userdel-'));
   cleanup.push(d);
   const log = path.join(d, 'calls');

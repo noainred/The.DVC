@@ -94,6 +94,8 @@ function runSection({ withSecUnit, useraddFails = false, existing = null, group 
   const pw = existing ? [existing, ...more] : more;
   const script = [
     'set -euo pipefail',
+    // install.sh 는 이 구간 전에 release-verify-lib.sh 를 source 한다(vp_unit_render → vp_unit_tmp_sweep — 반증 11회차 I L7)
+    `source ${JSON.stringify(path.join(ROOT, 'packaging/offline/release-verify-lib.sh'))}`,
     `SCRIPT_DIR=${JSON.stringify(pkg)}; PREFIX=/opt/vmware-portal; SERVICE_USER=vmportal; CONFIG_DIR=${JSON.stringify(cfg)}; SERVICE_NAME=vmware-portal`,
     // 계정 흉내 — useradd · id · getent 를 적기만 한다(이 기계의 계정을 만들지 않는다)
     `useradd() { echo "useradd $*" >> ${calls}; return ${useraddFails ? 1 : 0}; }`,

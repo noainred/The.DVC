@@ -219,7 +219,8 @@ test('위 길 판정 — 다른 계정이 바꿀 수 있으면(바로 위 sticky
 
 test('위 길 판정 — install.sh 는 release-verify-lib.sh 가 없으면 아무것도 바꾸기 전에 멈추고, 판정은 서명 확인 · 계정 단계 · 잠금 · 자리 고정보다 앞이다(정적)', () => {
   const at = (needle) => { const i = INSTALL.indexOf(needle); assert.ok(i > 0, needle); return i; };
-  const need = at('for VP_E in release-verify-lib.sh vmware-portal.service; do');
+  // 반증 11회차 I L4: 꾸러미 확인 목록은 VP_PKG_FILES 배열 하나(목록 자체는 ossecDbg10I '반증 11회차 L4' 가 build-package.sh 와 대조한다)
+  const need = at('for VP_E in "${VP_PKG_FILES[@]}"; do');
   const src = at('source "$SCRIPT_DIR/release-verify-lib.sh"');
   const chk = at('VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?');
   const lock = at('vp_install_lock || exit 1');

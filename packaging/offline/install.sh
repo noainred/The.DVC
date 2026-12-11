@@ -113,7 +113,9 @@ vp_check_user() {
 # vp_prefix_unit_visible <prefix(정규화된 것)> — 서비스 단위가 그 자리를 볼 수 있는가(dbg10 I — 반증 10회차 '실기 필요' 3 을 코드로 막음). 설치에만 쓴다.
 #   포탈 단위 · 보안 서비스 단위는 둘 다 ProtectHome=true · PrivateTmp=true 다. systemd.exec(5): ProtectHome=true 는 /home · /root · /run/user 를 그 단위의
 #   프로세스에게 '비어 있고 접근할 수 없게' 하고, PrivateTmp=true 는 /tmp · /var/tmp 를 그 단위만의 새 폴더로 바꿔 단다 — 그 아래에 둔 node · 앱은 단위 안에서
-#   보이지 않아 ExecStart 가 시작하지 못하고(203/EXEC 로 추정 — systemd 실기 확인 전) Restart=always 로 되풀이한다. 그래서 그 자리는 처음부터 받지 않는다.
+#   보이지 않아 단위가 시작하지 못하고 Restart=always 로 되풀이한다(종료 코드는 추정 — 두 단위 모두 WorkingDirectory=$PREFIX/app 이 ExecStart 보다 먼저라 200/CHDIR,
+#   포탈 단위의 ReadWritePaths=$PREFIX 가 먼저 걸리면 226/NAMESPACE 일 수 있다 · 203/EXEC 는 그 둘을 지난 경우 — systemd 실기 확인 전. 거부의 근거는 '보이지 않는다' 자체다).
+#   그래서 그 자리는 처음부터 받지 않는다.
 #   준 경로와 링크를 푼 경로(readlink -m — 없는 마디도 그대로 잇는다) 둘 다 본다(위 길의 링크가 그 자리를 가리켜도 단위 안에서는 같은 폴더가 비어 있다).
 #   ⚠ vp_check_prefix 에 넣지 않는다 — 그 함수는 uninstall.sh 와 글자 그대로 같아야 하고(audit2741l), 제거는 예전에 그 자리에 깐 설치본도 지울 수 있어야 한다.
 vp_prefix_unit_visible() {
@@ -178,8 +180,14 @@ vp_chown_retry() {
   done
   u="${owner%%:*}"; g="${owner#*:}"
   # 확인할 수 없으면 '남은 것 없음' 으로 치지 않는다(find 가 계정 이름을 몰라 빈 출력을 내는 경우 등)
-  if [[ ! -d "$dir" || -L "$dir" ]] || ! getent passwd "$u" >/dev/null 2>&1 || ! getent group "$g" >/dev/null 2>&1; then
-    echo "✖ $shown 의 소유자를 $owner 로 바꾸지 못했고(위 chown 오류) 남은 것을 확인할 수도 없습니다 — 설치를 멈춥니다." >&2
+  # 반증 11회차 I L2: 무엇을 확인하지 못했는지(계정 · 그룹 · 폴더)를 사유에 싣는다 — 예전 문구는 그룹이 없어 멈춘 경우에도 그룹을 가리키지 않았다.
+  left=""
+  if [[ ! -d "$dir" || -L "$dir" ]]; then left="$shown 이 폴더가 아니거나 링크입니다"
+  elif ! getent passwd "$u" >/dev/null 2>&1; then left="계정 $u 이 없습니다"
+  elif ! getent group "$g" >/dev/null 2>&1; then left="그룹 $g 이 없습니다"
+  fi
+  if [[ -n "$left" ]]; then
+    echo "✖ $shown 의 소유자를 $owner 로 바꾸지 못했고(위 chown 오류) 남은 것을 확인할 수도 없습니다($left) — 설치를 멈춥니다." >&2
     echo "  런타임 · 앱은 이미 이 패키지로 바뀌었고 서비스 단위 설치 · 재시작은 하지 않았습니다. 원인을 고친 뒤 install.sh 를 다시 실행하세요." >&2
     return 1
   fi
@@ -694,7 +702,12 @@ fi
 # dbg10 I: 이 판의 install.sh 는 같은 꾸러미의 release-verify-lib.sh(서명 확인 · 설치 폴더 자리 판정 vp_prefix_parent_ok · vp_enter_child · 잠금)와 포탈 단위 원본이
 #   있어야 돈다 — 없으면 꾸러미가 손상된 것이다(build-package.sh 가 늘 함께 넣는다). 아무것도 바꾸기 전에 멈춘다(예전에는 단위 원본이 없으면 런타임 · 앱을 바꾼 뒤
 #   단위 렌더에서 멈추며 이전 단위를 0바이트로 남겼다 — 반증 10회차 L8).
-for VP_E in release-verify-lib.sh vmware-portal.service; do
+# 반증 11회차 I L4: 목록이 lib · 포탈 단위 둘뿐이라 보안 서비스 단위 원본이 없으면 알림 없이 보안 서비스를 뺐다(재설치는 지난 단위를 끄고 지우며 '위 사유' 를 가리켰지만
+#   사유 줄이 없었다 · 첫 설치는 관련 줄이 하나도 없었다). 이제 build-package.sh 가 꾸러미에 늘 넣는 설치 파일(4) Installer assets — install.sh · uninstall.sh ·
+#   README.md · VERSION 빼고)을 **모두** 여기서 본다 — 하나라도 없으면 손상된 꾸러미다(RMA 템플릿 · 방화벽 래퍼 · portal.env.example 도 예전에는 없으면 각자 그 자리에서 빠졌다).
+#   목록 하나(VP_PKG_FILES)를 시험이 build-package.sh 의 목록 · 이 스크립트의 "$SCRIPT_DIR/<이름>" 사용처와 대조한다.
+VP_PKG_FILES=(release-verify-lib.sh vmware-portal.service vmware-portal-sec.service vmware-portal-rma@.service vmware-portal-firewall-cmd portal.env.example)
+for VP_E in "${VP_PKG_FILES[@]}"; do
   if [[ ! -f "$SCRIPT_DIR/$VP_E" ]]; then
     echo "패키지 구조가 올바르지 않습니다 — 이 스크립트와 같은 폴더에 $VP_E 가 없습니다(손상된 꾸러미). 아무것도 바꾸지 않고 멈춥니다 — 설치 패키지를 다시 받아 푸세요." >&2
     exit 1
@@ -734,6 +747,36 @@ if [[ -L "/etc/systemd/system/${SERVICE_NAME}.service" ]]; then
        "따라가 쓰거나 갈아끼우지 않고 멈춥니다. 아무것도 바꾸지 않았습니다. 확인한 뒤 systemctl unmask ${SERVICE_NAME}(또는 그 링크를 치우고) install.sh 를 다시 실행하세요." >&2
   exit 1
 fi
+# vp_portal_account_ok <계정> — 포탈 계정 · 그룹을 이 설치가 쓸 수 있는가(반증 11회차 I L2). 0 = 쓸 수 있음 · 1 = 아님(VP_ACCT_WHY · VP_ACCT_FIX 에 사유 · 할 일).
+#   설치 전체가 '계정 이름 = 그룹 이름' 을 쓴다 — 5) 의 소유 변경(계정:계정) · 단위 Group= · RMA 환경 파일. 예전에는 확인하지 않아 그 그룹이 없으면
+#   런타임 · 앱을 바꾼 **뒤** 5) 에서 'chown: invalid group' 으로 멈췄고 사유가 그룹임을 말하지 않았다(USERGROUPS_ENAB no 서버의 첫 설치 — useradd 가 그룹을 만들지 않음 ·
+#   기본 그룹이 다른 이름인 기존 계정을 --user 로 준 경우 — 재현). 이제 아무것도 바꾸기 전에 본다:
+#   ① 계정이 있으면 같은 이름의 그룹이 있어야 한다(없으면 멈춤 — 그룹을 대신 만들거나 기본 그룹을 바꾸지 않는다: 남의 계정이다).
+#   ② 계정이 없으면 같은 이름의 그룹도 없어야 한다 — 1) 의 useradd --user-group 이 둘을 함께 만든다(USERGROUPS_ENAB 와 상관없이). 그룹만 남아 있으면 쓰지도 지우지도
+#      않고 멈춘다(구성원이 있으면 그 사람이 설정 폴더(0750 — portal.env 의 비밀)를 읽게 된다 · 보안 서비스 계정의 '그룹만 남음' 과 같은 원칙).
+vp_portal_account_ok() {
+  local u="$1" ent gid gname
+  VP_ACCT_WHY=""; VP_ACCT_FIX=""
+  if ent="$(getent passwd "$u" 2>/dev/null)"; then
+    if getent group "$u" >/dev/null 2>&1; then return 0; fi
+    IFS=: read -r _ _ _ gid _ <<<"$ent"
+    gname="$(getent group "$gid" 2>/dev/null | cut -d: -f1 || true)"
+    VP_ACCT_WHY="계정 $u 은 있는데 같은 이름의 그룹이 없습니다(그 계정의 기본 그룹: ${gname:-?}(gid ${gid:-?}))"
+    VP_ACCT_FIX="같은 이름의 그룹을 만든 뒤(groupadd $u — 필요하면 usermod -g $u $u 로 기본 그룹도) 다시 실행하거나, 다른 --user 를 주세요(기본 vmportal 은 install.sh 가 계정 · 그룹을 함께 만듭니다)."
+    return 1
+  fi
+  if ent="$(getent group "$u" 2>/dev/null)"; then
+    VP_ACCT_WHY="계정 $u 은 없는데 같은 이름의 그룹만 있습니다(${ent})"
+    VP_ACCT_FIX="install.sh 는 그 그룹을 쓰거나 지우지 않습니다(구성원이 있으면 설정 폴더를 읽게 됩니다). 그 그룹을 쓰는 곳이 없으면 groupdel $u 뒤 다시 실행하거나, 다른 --user 를 주세요."
+    return 1
+  fi
+  return 0
+}
+if ! vp_portal_account_ok "$SERVICE_USER"; then
+  echo "✖ 포탈 계정을 쓸 수 없어 설치를 멈춥니다 — ${VP_ACCT_WHY}. 이 설치는 설치 폴더 · 설정 폴더 · 서비스 단위의 그룹으로 계정과 같은 이름의 그룹을 씁니다. 아무것도 바꾸지 않았습니다." >&2
+  echo "  ${VP_ACCT_FIX}" >&2
+  exit 1
+fi
 # dbg10 I L1: 설치 · 제거는 한 번에 하나만(겹치면 나중 쪽의 5) 이 먼저 쪽의 root 전용 작업 폴더를 넘겼다 — 재현). 프로세스가 끝나면 풀린다.
 vp_install_lock || exit 1
 
@@ -754,9 +797,12 @@ fi
 # dbg10 I L6(2026-12-12 사용자 결정 '만든 계정만 지움'): 새로 만들 때 설명 칸에 표지('VMware Portal service')를 단다 — uninstall.sh --purge 는 그 표지가 있고
 #   로그인 셸이 없는 계정만 지운다(보안 서비스 계정의 'VMware Portal security service' 와 같은 원리 · 같은 판정 vp_account_made_here). 이미 있는 계정(--user 로 준
 #   공용 계정 · 예전 판이 표지 없이 만든 계정)에는 표지를 달지 않는다 — 그 계정은 purge 가 지우지 않고 알린다.
-if ! id "$SERVICE_USER" &>/dev/null; then
+# 반증 11회차 I L2: --user-group 으로 같은 이름의 그룹을 함께 만든다(보안 서비스 계정과 같게) — USERGROUPS_ENAB no 서버의 useradd 는 그룹을 만들지 않아(useradd(8))
+#   5) 의 소유 변경(계정:계정)이 'invalid group' 으로 멈췄다. 계정이 있는지는 맨 앞 판정(vp_portal_account_ok)과 같은 getent 로 본다 — 계정이 없는데 같은 이름의 그룹이
+#   남아 있으면 그 판정이 이미 멈췄다.
+if ! getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
   echo "==> 시스템 사용자 생성: $SERVICE_USER"
-  useradd --system --no-create-home --shell /sbin/nologin --comment "VMware Portal service" "$SERVICE_USER"
+  useradd --system --no-create-home --shell /sbin/nologin --user-group --comment "VMware Portal service" "$SERVICE_USER"
 fi
 
 # 2) Runtime -----------------------------------------------------------------
@@ -1165,9 +1211,13 @@ fi
 SEL_MODE="$(getenforce 2>/dev/null || echo Disabled)"
 if [[ "$SEL_MODE" == "Enforcing" || "$SEL_MODE" == "Permissive" ]]; then
   echo "==> SELinux(${SEL_MODE}) 라벨 처리"
+  # 반증 11회차 I L7: 규칙은 정규식이다 — '.' 을 '\.' 로 바꾼 vp_sel_spec(release-verify-lib.sh · uninstall.sh 와 같은 함수)로 넘긴다(/data/my.portal 규칙이 /data/myXportal 에
+  #   맞지 않게). 예전 판이 '.' 을 그대로 넘겨 등록한 규칙이 남아 있으면(글자가 다를 때만) 먼저 지운다 — 이웃 경로의 기본 라벨을 usr_t 로 바꾸던 그 규칙이다.
+  VP_SEL_SPEC="$(vp_sel_spec "$PREFIX")"
   if [[ "$PREFIX" != /opt/* && "$PREFIX" != /usr/* ]] && command -v semanage >/dev/null 2>&1; then
-    semanage fcontext -a -t usr_t "${PREFIX}(/.*)?" 2>/dev/null \
-      || semanage fcontext -m -t usr_t "${PREFIX}(/.*)?" 2>/dev/null || true
+    if [[ "$VP_SEL_SPEC" != "${PREFIX}(/.*)?" ]]; then semanage fcontext -d "${PREFIX}(/.*)?" 2>/dev/null || true; fi
+    semanage fcontext -a -t usr_t "$VP_SEL_SPEC" 2>/dev/null \
+      || semanage fcontext -m -t usr_t "$VP_SEL_SPEC" 2>/dev/null || true
   fi
   if command -v restorecon >/dev/null 2>&1; then
     restorecon -R "$PREFIX" "$CONFIG_DIR" 2>/dev/null || true
@@ -1182,7 +1232,7 @@ if [[ "$SEL_MODE" == "Enforcing" || "$SEL_MODE" == "Permissive" ]]; then
         && echo "   chcon 으로 usr_t 임시 보정했습니다(전체 재라벨 시 원복될 수 있음)." || true
       if ! command -v semanage >/dev/null 2>&1; then
         echo "   영구 반영(권장): dnf install policycoreutils-python-utils 후"
-        echo "     semanage fcontext -a -t usr_t '${PREFIX}(/.*)?' && restorecon -R '${PREFIX}'"
+        echo "     semanage fcontext -a -t usr_t '${VP_SEL_SPEC}' && restorecon -R '${PREFIX}'"
       fi
       ;;
   esac
@@ -1328,6 +1378,8 @@ vp_unit_render() {
     ex+=(-e '/^Environment=OSSEC_SERVICE=systemd$/d' -e '/^Environment=OSSEC_DIR=/d' -e '/^SupplementaryGroups=/d' -e '/^Wants=vmware-portal-sec\.service$/d')
   fi
   if [[ -L "$dst" ]]; then return 2; fi
+  # 반증 11회차 I L7: 지난 실행이 mktemp 와 mv -T 사이에 끊겨(신호 · 전원) 남긴 임시 파일을 먼저 치운다(release-verify-lib.sh — uninstall.sh 와 같은 함수 · 알린다)
+  vp_unit_tmp_sweep "$dst"
   t="$(mktemp -- "$(dirname -- "$dst")/.${dst##*/}.XXXXXX" 2>/dev/null)" || return 1
   if sed "${ex[@]}" -- "$src" > "$t" && [[ -s "$t" ]] && chmod 0644 -- "$t" && mv -f -T -- "$t" "$dst"; then return 0; fi
   rm -f -- "$t"
@@ -1380,6 +1432,10 @@ if [[ -f "$SCRIPT_DIR/vmware-portal-sec.service" ]]; then
     fi
     echo "  그때까지 포탈 화면은 '설치 필요' 를 보입니다."
   fi
+else
+  # 반증 11회차 I L4: 맨 앞 꾸러미 확인(VP_PKG_FILES)이 이 원본이 없으면 이미 멈춘다 — 여기는 그 뒤에 사라진 경우의 방어다. 사유 없이 빼지 않는다
+  #   (아래 '지난 설치가 깐 보안 서비스 단위를 끄고 지웠습니다(… 위 사유)' 가 가리킬 줄).
+  echo "⚠ 꾸러미에 보안 서비스 단위 원본($SCRIPT_DIR/vmware-portal-sec.service)이 없어 보안 서비스 단위를 깔지 않습니다(포탈 화면 '설치 필요') — 설치 패키지를 다시 받아 푼 뒤 install.sh 를 다시 실행하세요."
 fi
 # 6-00) 보안 서비스(v3.78 OS 보안 점검 — 설계 docs/design/os-security §5-14 · 결정 42) — 격리된 별도 단위(다른 OS 계정).
 #   보안 서비스의 폴더는 systemd 가 StateDirectory 로 만든다(/var/lib/vmware-portal-sec · 0750 · 그 계정 소유) — root 가 서비스 계정 소유
