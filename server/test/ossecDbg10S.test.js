@@ -220,8 +220,15 @@ test('R-D1 END 없는 출력 — 칸 없음 = 기본값 항목(L-AC-03 · W-RD-0
   assert.equal(PAR.parseOutput(`${H('linux')}\nOSSEC1 V L-AC-01 count 0\nOSSEC1 END`, { os: 'linux', nonce: NONCE }).end, true);
 });
 
+// 판정에 쓰는 칸의 명세 — 모듈 값을 그대로 믿지 않고 시험이 따로 적는다(모듈에서 칸을 빼도 시험이 그 칸을 요구하게 — 변이 D1f 가 모듈 값으로 짠 시험을 통과했다)
+const NEED_SPEC = {
+  'L-AC-01': ['count'], 'L-AC-03': ['module', 'pam_deny'], 'L-AC-04': ['names'], 'L-SSH-01': ['permitrootlogin'], 'L-SSH-02': ['permitemptypasswords'], 'L-FS-02': ['stat'],
+  'L-SV-01': ['tool', 'listen', 'bad'], 'L-PT-01': ['last', 'now'], 'L-PT-02': ['id', 'version'], 'W-AC-01': ['disabled'], 'W-AC-03': ['lockout'], 'W-AC-04': ['value'],
+  'W-AC-05': ['complexity'], 'W-RD-01': ['deny', 'deny_policy', 'nla', 'nla_policy'], 'W-SV-01': ['smb1', 'source'], 'W-PT-01': ['last', 'now'], 'W-PT-02': ['build', 'producttype'], 'W-AV-01': ['mode', 'rtp'],
+};
 test('R-D1 판정에 쓰는 칸(NEED_FIELDS) — 카탈로그 18항목 전부 · 스크립트가 그 항목으로 내는 칸 · 하나라도 없으면 못 읽음(END 가 있어도)', () => {
   assert.deepEqual(Object.keys(JDG.NEED_FIELDS).sort(), CAT.CHECKS.map((c) => c.id).sort());
+  assert.deepEqual(Object.fromEntries(Object.entries(JDG.NEED_FIELDS).map(([k, v]) => [k, [...v]])), NEED_SPEC, '명세와 같다');
   const linux = SCR.buildLinuxScript({ nonce: NONCE });
   const ps1 = SCR.buildWindowsScript({ nonce: NONCE }).ps1;
   for (const [id, fields] of Object.entries(JDG.NEED_FIELDS)) {
@@ -237,7 +244,8 @@ test('R-D1 판정에 쓰는 칸(NEED_FIELDS) — 카탈로그 18항목 전부 ·
     lines.forEach((ln, i) => {
       const m = /^OSSEC1 V (\S+) (\S+)/.exec(ln);
       if (!m) return;
-      const need = JDG.needFieldsOf(m[1], Object.fromEntries(lines.map((x) => /^OSSEC1 V (\S+) (\S+) ?(.*)$/.exec(x)).filter((x) => x && x[1] === m[1]).map((x) => [x[2], x[3]])));
+      const f = Object.fromEntries(lines.map((x) => /^OSSEC1 V (\S+) (\S+) ?(.*)$/.exec(x)).filter((x) => x && x[1] === m[1]).map((x) => [x[2], x[3]]));
+      const need = [...NEED_SPEC[m[1]], ...(m[1] === 'L-AC-03' && f.module !== 'none' && Object.hasOwn(f, 'pam_deny') && !String(f.pam_deny).trim() ? ['conf_deny'] : [])];
       const got = judgeText(osn, `${lines.filter((_, j) => j !== i).join('\n')}\n`).get(m[1]);
       if (need.includes(m[2]) && want.get(m[1]).result !== 'unread') assert.equal(got.result, 'unread', `[${name}] ${m[1]} ${m[2]} 칸이 없으면 못 읽음`);
     });
