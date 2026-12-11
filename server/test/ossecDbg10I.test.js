@@ -12,6 +12,8 @@
  *  L9  설치 끝에 보안 단위 is-active 를 보고 알린다.   L10 vp_sec_can_run 실패 때 처음 막힌 마디를 알린다.   L11 살아남은 변이 4개(m3 · m4 · m5 · m14)를 잡는다.
  *  L13 교체 ④ 도중 신호로 끊기면 지금 상태와 다시 실행 안내.   실기 3  단위의 ProtectHome · PrivateTmp 가 가리는 --prefix 를 받지 않는다.
  *  실기 6  --purge 뒤 이 설치가 만든 계정의 그룹만 남으면(USERGROUPS_ENAB no) 구성원 없을 때만 지운다.
+ *  L6  (2026-12-12 사용자 결정 '만든 계정만 지움') install.sh 가 포탈 계정을 새로 만들 때 설명 칸 표지를 달고, --purge 는 표지 · 로그인 셸 없음이 맞는 계정만 지운다
+ *      — 보안 서비스 계정과 같은 판정(vp_account_made_here → vp_purge_marked_user · 남은 그룹 정리 포함). 표지 없는 계정은 지우지 않고 알린다.
  *
  * ⚠ D2 통째 실행은 ossecDbg6I 와 같은 격리 **안에서만** 한다 — 사설 마운트 이름공간 + tmpfs 임시 루트(mode 0755) + chroot, 안쪽은 임시 루트의 표지 파일이 없으면
  *   아무것도 하지 않고 끝난다. 호스트 /usr 는 읽기 전용 바인드, /usr/local 은 tmpfs(콘솔 도구 · 래퍼 자리), node 는 이 프로세스의 node 폴더를 읽기 전용으로 바인드한다.
@@ -65,6 +67,19 @@ function region(from, to) {
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const strip = (t) => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 const SECTION = (() => { const a = INSTALL.indexOf('# 6) systemd service'); const b = INSTALL.indexOf('# 6-0) RMA'); assert.ok(a > 0 && b > a); return INSTALL.slice(a, b); })();
+
+test('L6 — install.sh 가 새 계정에 다는 표지(useradd --comment)와 uninstall.sh 가 지울 때 보는 표지가 글자 그대로 같다 · purge 는 두 계정 모두 같은 판정(vp_purge_marked_user)', () => {
+  const portal = /useradd --system --no-create-home --shell \/sbin\/nologin --comment "([^"]+)" "\$SERVICE_USER"/.exec(INSTALL);
+  const sec = /useradd --system --no-create-home --home-dir \/nonexistent --shell \/sbin\/nologin --user-group --comment "([^"]+)" "\$VP_SEC_USER"/.exec(INSTALL);
+  assert.ok(portal && sec, 'install.sh 의 두 useradd');
+  assert.equal(/^VP_PORTAL_MARK="([^"]+)"$/m.exec(UNINSTALL)?.[1], portal[1]);
+  assert.equal(/^VP_SEC_MARK="([^"]+)"$/m.exec(UNINSTALL)?.[1], sec[1]);
+  assert.notEqual(portal[1], sec[1], '두 표지는 서로 다르다(한쪽 계정을 다른 쪽 표지로 지우지 않게)');
+  const u = strip(UNINSTALL);
+  assert.match(u, /\n {2}vp_purge_marked_user "\$SERVICE_USER" "\$VP_PORTAL_MARK"\n/, '포탈 계정 — 표지 판정 뒤에만');
+  assert.match(u, /vp_purge_sec_user\(\) \{ vp_purge_marked_user vmportal-sec "\$VP_SEC_MARK"; \}/, '보안 서비스 계정 — 같은 함수');
+  assert.equal((u.match(/\bvp_purge_user "/g) || []).length, 1, 'userdel 로 가는 길은 vp_purge_marked_user 안 한 곳뿐');
+});
 
 /* ── 공용 판정 함수 · 정적 ──────────────────────────────────────────────────────────────────────────── */
 test('D1 · L2 공용 판정 — vp_prefix_parent_ok · vp_enter_child · vp_install_lock 은 release-verify-lib.sh 하나에만 있고 두 스크립트가 그것을 source 해 쓴다(복제 없음)', () => {
@@ -567,15 +582,14 @@ mkdir -p /var/lib/vmware-portal-sec && echo db > /var/lib/vmware-portal-sec/osse
 sed -i 's/^USERGROUPS_ENAB yes$/USERGROUPS_ENAB no/' /etc/login.defs
 step s06 ${UNINST('pkg2', '--purge')}
 sed -i 's/^USERGROUPS_ENAB no$/USERGROUPS_ENAB yes/' /etc/login.defs
-cp /etc/group /w/out/s06.group.before-fix
-sed -i '/^vmportal:/d' /etc/group   # 포탈 계정의 남은 그룹 — 이 판의 purge 는 보안 서비스 계정 몫만 정리한다(포탈 계정은 L6 결정 대기)
 step s07 ${INST('pkg2')}
 `);
   // s01 첫 설치
   assert.equal(o.rc('s01'), 0, o.all('s01'));
   assert.match(o('s01', 'out'), /✅ 설치 완료/);
   assert.doesNotMatch(o.all('s01'), /위 길|unbound variable|⚠ 보안 서비스\(vmware-portal-sec\)가 실행 중이 아닙니다/, '기본 /opt/vmware-portal 은 위 길 판정에 걸리지 않는다(D1 영향 없음)');
-  assert.match(o('s01', 'calls'), /^useradd --system --no-create-home --shell \/sbin\/nologin .*vmportal$/m);
+  assert.match(o('s01', 'calls'), /^useradd --system --no-create-home --shell \/sbin\/nologin --comment VMware Portal service vmportal$/m, 'L6 — 새 포탈 계정에 표지');
+  assert.match(pw(o, 's01', 'vmportal'), /^vmportal:x:\d+:\d+:VMware Portal service:\/home\/vmportal:\/sbin\/nologin$/);
   assert.match(o('s01', 'calls'), /^useradd --system --no-create-home --home-dir \/nonexistent --shell \/sbin\/nologin --user-group --comment VMware Portal security service vmportal-sec$/m);
   assert.match(o('s01', 'calls'), /^systemctl enable vmware-portal-sec$/m);
   assert.match(o('s01', 'calls'), /^systemctl is-active --quiet vmware-portal-sec$/m, 'L9 — 보안 단위 상태를 본다');
@@ -621,6 +635,11 @@ step s07 ${INST('pkg2')}
   assert.equal(gr(o, 's06', 'vmportal-sec'), null, '실기 6 — 남은 같은 이름의 그룹도 지운다');
   assert.match(o('s06', 'out'), /남은 그룹 제거: vmportal-sec/);
   assert.match(o('s06', 'calls'), /^groupdel vmportal-sec$/m);
+  // L6 — 이 설치가 만든 포탈 계정(표지)은 지우고, 남은 같은 이름의 그룹도 같은 판정으로 정리한다
+  assert.equal(pw(o, 's06', 'vmportal'), null, 'L6 — 새로 만든 포탈 계정은 지운다');
+  assert.equal(gr(o, 's06', 'vmportal'), null, 'L6 · 실기 6 — 포탈 계정의 남은 그룹도');
+  assert.match(o('s06', 'out'), /남은 그룹 제거: vmportal$/m);
+  assert.doesNotMatch(o('s06', 'out'), /이 설치가 만든 계정인지 알 수 없어/);
   assert.ok(!has(o, 's06', /\/var\/lib\/vmware-portal-sec/) && !has(o, 's06', /\/etc\/vmware-portal/));
   // s07 purge 뒤 다시 설치 — '그룹만 남음' 갈래로 빠지지 않고 보안 단위를 깐다
   assert.equal(o.rc('s07'), 0, o.all('s07'));
@@ -699,6 +718,10 @@ ln -s /opt/vmware-portal /opt/plink
 snap s22b
 step s23 ${UNINST('pkg1', '--purge --prefix /opt/plink')}
 step s24 ${UNINST('pkg1', '--purge --force --prefix /opt/vmware-portl')}
+# L6 — 이미 있는 계정으로 설치(표지 없음 — 공용 계정 · 예전 판이 만든 계정 흉내) → purge 는 그 계정을 지우지 않는다
+/shim/useradd --system --no-create-home --shell /sbin/nologin ops
+step s25 ${INST('pkg1', '--user ops')}
+step s26 ${UNINST('pkg1', '--purge --user ops')}
 `);
   assert.equal(o.rc('s21'), 0, o.all('s21'));
   assert.equal(o.rc('s22'), 1, o.all('s22'));
@@ -714,6 +737,16 @@ step s24 ${UNINST('pkg1', '--purge --force --prefix /opt/vmware-portl')}
   assert.ok(has(o, 's24', /\/opt\/vmware-portal\/app\/server\/src\/index\.js/), '설치본은 그대로(--prefix 가 가리키는 곳이 아니다)');
   assert.ok(!has(o, 's24', /\/etc\/systemd\/system\/vmware-portal/) && !has(o, 's24', /\/etc\/vmware-portal/), '단위 · 설정은 지운다');
   assert.match(o('s24', 'out'), /✅ 제거 완료\(설치 폴더는 지우지 않았습니다 — 위 안내\)/);
+  // s25 · s26 — 이미 있는 계정(표지 없음)은 install.sh 가 표지를 달지 않고 · purge 가 지우지 않는다(L6)
+  assert.equal(o.rc('s25'), 0, o.all('s25'));
+  assert.doesNotMatch(o('s25', 'calls'), /^useradd [^\n]* ops$/m, '이미 있는 계정은 만들지 않는다');
+  assert.match(pw(o, 's25', 'ops'), /^ops:x:\d+:\d+::/, '표지를 달지 않는다(설명 칸 그대로)');
+  assert.equal(o.rc('s26'), 0, o.all('s26'));
+  assert.ok(pw(o, 's26', 'ops'), 'L6 — 이 설치가 만들지 않은 계정은 남는다');
+  assert.doesNotMatch(o('s26', 'calls'), /^userdel ops$/m, 'userdel 을 부르지 않는다');
+  assert.match(o('s26', 'out'), /⚠ 계정 ops 은 이 설치가 만든 계정인지 알 수 없어\(.*\) 지우지 않았습니다 — 필요하면 확인한 뒤 직접 userdel ops$/m);
+  assert.equal(pw(o, 's26', 'vmportal-sec'), null, '보안 서비스 계정(이 설치가 만든 것)은 지운다');
+  assert.match(rd('packaging/offline/OFFLINE-INSTALL.md'), /\*\*`--purge` 는 이 설치가 만든 계정만 지운다\*\*/, 'L6 문서 한 줄');
   const doc = rd('packaging/offline/OFFLINE-INSTALL.md');
   assert.match(doc, /\*\*`--prefix` 를 바꿔 설치했으면 같은 값을 준다\.\*\*/, 'L4 문서 한 줄');
   assert.match(doc, /sudo \.\/uninstall\.sh --prefix \/data\/vmware-portal/);

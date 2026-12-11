@@ -297,6 +297,9 @@ sudo ./uninstall.sh --prefix /data/vmware-portal   # 설치 때 --prefix 를 바
 ```
 
 `--user` 는 설치와 같은 형식 검사를 한다. `--purge` 는 uid 0 계정(서비스를 root 로 돌린 설치)을 지우지 않는다.
+**`--purge` 는 이 설치가 만든 계정만 지운다**(2026-12-12 결정): install.sh 가 포탈 계정을 새로 만들 때 단 설명 'VMware Portal service'(보안 서비스 계정은
+'VMware Portal security service')와 로그인 셸 없음이 맞을 때만. 이미 있던 계정으로 설치한 서버 · 이 표지를 달기 전 판이 만든 계정은 지우지 않고
+'이 설치가 만든 계정인지 알 수 없어 지우지 않았습니다' 로 알린다 — 필요하면 확인한 뒤 직접 `userdel <계정>`.
 설치 패키지를 푼 폴더에서 실행한다(같은 폴더의 `release-verify-lib.sh` 를 쓴다).
 
 - **`--prefix` 를 바꿔 설치했으면 같은 값을 준다.** 준 폴더에 포탈 설치본이 없으면(경로를 잘못 줌) 서비스 · 단위 · sudoers · 설정 · 계정까지 **아무것도 바꾸지 않고 멈춘다**.

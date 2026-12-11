@@ -751,9 +751,12 @@ if ! verify_release_package "$PREFIX" "$SCRIPT_DIR" "$CONFIG_DIR" "$VERSION" "$P
 fi
 
 # 1) Service user ------------------------------------------------------------
+# dbg10 I L6(2026-12-12 사용자 결정 '만든 계정만 지움'): 새로 만들 때 설명 칸에 표지('VMware Portal service')를 단다 — uninstall.sh --purge 는 그 표지가 있고
+#   로그인 셸이 없는 계정만 지운다(보안 서비스 계정의 'VMware Portal security service' 와 같은 원리 · 같은 판정 vp_account_made_here). 이미 있는 계정(--user 로 준
+#   공용 계정 · 예전 판이 표지 없이 만든 계정)에는 표지를 달지 않는다 — 그 계정은 purge 가 지우지 않고 알린다.
 if ! id "$SERVICE_USER" &>/dev/null; then
   echo "==> 시스템 사용자 생성: $SERVICE_USER"
-  useradd --system --no-create-home --shell /sbin/nologin "$SERVICE_USER"
+  useradd --system --no-create-home --shell /sbin/nologin --comment "VMware Portal service" "$SERVICE_USER"
 fi
 
 # 2) Runtime -----------------------------------------------------------------

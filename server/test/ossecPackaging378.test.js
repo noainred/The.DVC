@@ -210,7 +210,9 @@ test('④ uninstall.sh 가 멈추고 지우고 · build-package.sh 가 꾸러미
     `getent() { if [[ "$1" == passwd ]]; then ${pw ? `echo ${JSON.stringify(pw)}` : 'return 2'}; else return 2; fi; }`,
     'vp_purge_user() { echo "DEL $1"; }',
     'vp_purge_own_group() { echo "GROUP $1 $2"; }',
-    fnOf('vp_account_made_here'), fnOf('vp_purge_sec_user'), 'vp_purge_sec_user',
+    // dbg10 I L6: 판정 · 지우기는 vp_purge_marked_user 하나(포탈 계정과 같은 함수) · 표지는 VP_SEC_MARK
+    /^VP_SEC_MARK=.*$/m.exec(un)[0],
+    fnOf('vp_account_made_here'), fnOf('vp_purge_marked_user'), /^vp_purge_sec_user\(\) \{.*\}$/m.exec(un)[0], 'vp_purge_sec_user',
   ].join('\n')], { encoding: 'utf8' });
   const own = purge('vmportal-sec:x:991:991:VMware Portal security service:/nonexistent:/sbin/nologin');
   assert.match(own.stdout, /^DEL vmportal-sec$/m);
@@ -221,7 +223,7 @@ test('④ uninstall.sh 가 멈추고 지우고 · build-package.sh 가 꾸러미
   // 반증 10회차 L11(m14 생존): 설명은 같고 셸만 다른 계정 — 셸 조건이 없으면 지운다
   const shell = purge('vmportal-sec:x:991:991:VMware Portal security service:/nonexistent:/bin/bash');
   assert.doesNotMatch(shell.stdout, /DEL|GROUP/, '설명이 같아도 로그인 셸이 있으면 지우지 않는다');
-  assert.match(shell.stdout, /이 설치가 만든 계정이 아니어서/);
+  assert.match(shell.stdout, /이 설치가 만든 계정인지 알 수 없어/);
   assert.equal(purge(null).status, 0, '계정이 없으면 조용히');
   assert.equal(purge(null).stdout, '');
   assert.match(rd('packaging/offline/build-package.sh'), /cp "\$SCRIPT_DIR\/vmware-portal-sec\.service" "\$STAGE\/"/);

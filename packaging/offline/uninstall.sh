@@ -113,20 +113,26 @@ vp_purge_own_group() {
   if groupdel "$n" 2>/dev/null; then echo "==> 남은 그룹 제거: $n"; else echo "⚠ 그룹 $n 을 지우지 못했습니다 — 확인한 뒤 groupdel $n"; fi
   return 0
 }
-# vp_purge_sec_user — 보안 서비스 계정(v3.78)은 **이 설치가 만든 계정일 때만** 지운다(설명 'VMware Portal security service' · 로그인 셸 없음).
-#   install.sh 는 같은 이름의 남의 계정을 쓰지 않는데(vp_sec_account_ok), --purge 가 그 계정을 지우던 것을 막는다(반증 3-9).
-vp_purge_sec_user() {
-  local rc=0 gid
-  vp_account_made_here vmportal-sec "VMware Portal security service" || rc=$?
+# install.sh 가 계정을 **새로 만들 때** 설명 칸에 다는 표지(시험이 install.sh 의 useradd --comment 와 글자 그대로 대조한다).
+VP_PORTAL_MARK="VMware Portal service"
+VP_SEC_MARK="VMware Portal security service"
+# vp_purge_marked_user <계정> <표지> — --purge 의 계정 삭제는 **이 설치가 만든 계정일 때만**(설명 칸 표지 · 로그인 셸 없음 — vp_account_made_here).
+#   지운 뒤 같은 이름의 그룹이 남았으면 vp_purge_own_group 이 같은 원리로 정리한다. 표지가 없는 계정은 지우지 않고 알린다.
+#   반증 3-9(보안 서비스 계정) · dbg10 I L6(포탈 계정 — 2026-12-12 사용자 결정 '만든 계정만 지움': 예전에는 --user 로 준 이미 있던 공용 계정도 userdel 했다).
+vp_purge_marked_user() {
+  local u="$1" mark="$2" rc=0 gid
+  vp_account_made_here "$u" "$mark" || rc=$?
   if [[ $rc -eq 2 ]]; then return 0; fi
   if [[ $rc -ne 0 ]]; then
-    echo "⚠ 계정 vmportal-sec 은 이 설치가 만든 계정이 아니어서(설명 · 로그인 셸이 다름) 지우지 않습니다."
+    echo "⚠ 계정 $u 은 이 설치가 만든 계정인지 알 수 없어(설명 칸의 표지 '$mark' · 로그인 셸 없음이 아님 — 이미 있던 계정으로 설치했거나 표지를 달기 전 판이 만든 계정) 지우지 않았습니다 — 필요하면 확인한 뒤 직접 userdel $u"
     return 0
   fi
-  gid="$(getent passwd vmportal-sec | cut -d: -f4)" || gid=""
-  vp_purge_user vmportal-sec
-  vp_purge_own_group vmportal-sec "$gid"
+  gid="$(getent passwd "$u" | cut -d: -f4)" || gid=""
+  vp_purge_user "$u"
+  vp_purge_own_group "$u" "$gid"
 }
+# vp_purge_sec_user — 보안 서비스 계정(v3.78). install.sh 는 같은 이름의 남의 계정을 쓰지 않는데(vp_sec_account_ok), --purge 가 그 계정을 지우던 것을 막는다(반증 3-9).
+vp_purge_sec_user() { vp_purge_marked_user vmportal-sec "$VP_SEC_MARK"; }
 # vp_prefix_is_install <prefix> — rm -rf 대상이 이 포탈의 설치본(앱 진입점 또는 번들 Node 런타임)인가.
 vp_prefix_is_install() { [[ -f "$1/app/server/src/index.js" || -x "$1/runtime/node/bin/node" ]]; }
 # vp_note_sibling_backups <prefix> — 설치 폴더 **옆**의 '<prefix>.bak.*' 는 지우지 않고 알리기만 한다(109회차 A-1).
@@ -291,7 +297,7 @@ fi
 if [[ "$PURGE" -eq 1 ]]; then
   echo "==> 설정 및 사용자 제거(purge)"
   rm -rf "$CONFIG_DIR"
-  vp_purge_user "$SERVICE_USER"
+  vp_purge_marked_user "$SERVICE_USER" "$VP_PORTAL_MARK"
   # v3.78 보안 서비스 계정 · 보안 기록(StateDirectory) — --purge 일 때만
   rm -rf /var/lib/vmware-portal-sec
   vp_purge_sec_user
