@@ -7,8 +7,9 @@
 import { runGuestScript } from '../gpu/guestops.js';
 
 const LINUX_SCRIPT = 'cat /proc/net/dev 2>/dev/null';
+// 11회차(반증 10회차 남긴 것 K6): powershell 은 절대 경로로 — cmd 는 이름만 준 실행 파일을 작업 폴더에서 먼저 찾는다(OS 보안 script.js 와 같은 꼴)
 const WIN_SCRIPT =
-  '@echo off\r\npowershell -NoProfile -Command "try { Get-NetAdapterStatistics -ErrorAction Stop | ForEach-Object { ' +
+  '@echo off\r\n"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command "try { Get-NetAdapterStatistics -ErrorAction Stop | ForEach-Object { ' +
   'Write-Output (\'N|\'+$_.Name+\'|\'+[int64]$_.ReceivedPacketErrors+\'|\'+[int64]$_.ReceivedDiscardedPackets+\'|\'+[int64]$_.OutboundPacketErrors+\'|\'+[int64]$_.OutboundDiscardedPackets+\'|\'+[int64]$_.ReceivedUnicastPackets+\'|\'+[int64]$_.SentUnicastPackets) } } catch { Write-Output \'NOACCESS\' }"\r\n';
 
 /** 한 VM의 인터페이스 카운터 조사 → [{ iface, rxErr, rxDrop, txErr, txDrop, rxPkts, txPkts }]. */

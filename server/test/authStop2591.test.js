@@ -380,7 +380,11 @@ test('F2 게스트 조사: 인증과 무관한 실패(도구 미동작)가 끼�
   await seedSnapshot({ vcenters: [{ id: 'vc-gs3', name: 'VC-GS3' }], vms: Array.from({ length: 10 }, (_, i) => vmRow('vc-gs3', i + 1)) });
   const gs = await import('../src/security/guestScanScheduler.js');
   const saved = gs.saveGuestScan({ name: 'LF3', type: 'login-fails', vcenterId: 'vc-gs3', os: 'all', intervalMin: 1, maxVms: 100, guestUser: 'dom\\mix', guestPass: 'bad' });
-  const r = await gs.runGuestScanNow(saved.id, { trigger: 'manual' });
+  // 11회차 R11-M1: 두 도구도 vCenter 안 차례를 섞는다 — 이 시험은 아래 주석의 차례(스냅샷 차례)를 고정해 본다(섞인 차례의 최악은 무관 5대가 셋째 거부 앞에 모두 와
+  //   시도 = 거부 3 + 무관 5 × (요청 + 정리) = 13 — 무관한 실패가 연속을 리셋하지 않는다는 이 시험의 뜻과 다른 수다)
+  gs._setTargetRandomForTest(() => 0.999999);
+  let r;
+  try { r = await gs.runGuestScanNow(saved.id, { trigger: 'manual' }); } finally { gs._setTargetRandomForTest(null); }
   const tried = vc.st.guestByUser.get('dom\\mix');
   // 순서: vm-1 거부(1) · vm-2 무관 · vm-3 거부(2) · vm-4 무관 · vm-5 거부(3) → 끊김. 무관 3회로 워밍업이 끝나도 상한은 임계+동시수−1
   assert.ok(tried < 10, `무관한 실패가 연속 카운터를 리셋하면 전 VM 에 로그온한다(시도 ${tried})`);
@@ -447,7 +451,9 @@ test('F2 OS 판별 스캐너: 인증과 무관한 실패가 끼어도 거부는 
   writeJson('gpu-guest.json', { vcenters: { 'vc-os3': { username: 'dom\\osmix', password: 'bad' } } });
   writeJson('os-scan.json', { enabled: true, intervalMin: 5, scope: 'vc-os3', maxVms: 50, concurrency: 4, rescanDays: 0 });
   const os3 = await import('../src/inventory/osScanner.js');
-  const r = await os3.runOsScanNow('vc-os3', { trigger: 'auto' });
+  os3._setTargetRandomForTest(() => 0.999999);   // 11회차 R11-M1: 차례를 섞는다 — 이 시험은 스냅샷 차례로 본다(위 게스트 조사 시험의 주석)
+  let r;
+  try { r = await os3.runOsScanNow('vc-os3', { trigger: 'auto' }); } finally { os3._setTargetRandomForTest(null); }
   const tried = vc.st.guestByUser.get('dom\\osmix');
   assert.ok(tried < 10, `무관한 실패가 연속 카운터를 리셋하면 전 VM 에 로그온한다(시도 ${tried})`);
   assert.equal(r.auth?.breakerTripped?.length, 1, JSON.stringify(r.auth));

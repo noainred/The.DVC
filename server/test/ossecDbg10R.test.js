@@ -523,7 +523,9 @@ test('11 — 근거 없음(그 vCenter 만): 30분 안 주기는 건너뜀(vc-no
     const base = Date.now();
     await runOnce({ trigger: 'schedule', now: () => base });
     const B = h.id('B');
-    t.diagnostic(`동시 ${conc}: 첫 주기(처음 멈춤 — 다시 시도 아님)의 B 거부 ${h.st.rejBy[B] || 0}(설계 상한 max(3, 동시 수))`);
+    t.diagnostic(`동시 ${conc}: 첫 주기(처음 멈춤 — 다시 시도 아님)의 B 거부 ${h.st.rejBy[B] || 0}(상한 max(3, 동시 수 + 2) — 11회차 R11-L4 정정)`);
+    // 11회차 R11-L4: 진단만 있던 상한을 단언으로(acctGate 머리말의 산수 — 연속 2 인 채로 문이 다시 넓어지면 동시 수만큼이 함께 들어간다)
+    assert.ok((h.st.rejBy[B] || 0) <= Math.max(ACCT.ACCT_THRESHOLD, conc + 2), `동시 ${conc}: 처음 멈춤 거부 ${h.st.rejBy[B]} ≤ max(3, 동시 수 + 2)`);
     assert.equal(ACCT.acctStopKind(h.recOf(B)), 'vc-only', `동시 ${conc}: 첫 주기 — B 만 근거 없음`);
     assert.equal(ACCT.isRetrySpent(h.recOf(B)), false);
     h.reset(); okA = false; await runOnce({ trigger: 'schedule', now: () => base + 10 * T });
@@ -584,7 +586,10 @@ test('11 — 실행기의 갈래별 건너뜀 사유: 표지 단 판정 못 함 
   const base = Date.now();
   await runOnce({ trigger: 'schedule', now: () => base + 7 * 24 * 60 * T });
   const rowsU = await rowsOf(h.id('U')); const rowsC = await rowsOf(h.id('C'));
-  assert.equal(rowsU.filter((r) => r.reason === FAILURE_TEXT['acct-unconfirmed']).length, 4, JSON.stringify(tally(rowsU)));
+  // 11회차 C6(계약): 표지 단 기록은 실패 코드 acct-unconfirmed-spent(글은 S 그룹 FAILURE_TEXT — 합치기 전 판에는 없어 서비스가 '실행 실패' 로 둔다) · 노트로 실행기 쪽 갈래를 함께 본다.
+  //   예전 기대(acct-unconfirmed)의 글은 '30분 뒤 첫 주기 점검이 한 번 다시' 를 말해 표지 뒤에는 사실이 아니었다(반증 11회차 R11-M1 덧붙임 · L6)
+  assert.equal(rowsU.filter((r) => r.reason === (FAILURE_TEXT['acct-unconfirmed-spent'] || FAILURE_TEXT.error)).length, 4, JSON.stringify(tally(rowsU)));
+  assert.match(await lastNote(), /다시 시도해도 거부된 정지 기록으로 건너뛴 대상 4개/);
   assert.equal(rowsC.filter((r) => r.reason === FAILURE_TEXT['auth-stopped']).length, 4, JSON.stringify(tally(rowsC)));
   assert.equal(h.st.okBy[h.id('L')], 4, '옛 판 기록 — 한 번 다시 돌아 통함');
   assert.equal(h.recOf(h.id('L')), null, '통해서 지움');
@@ -774,17 +779,18 @@ test('C3 — 범위 알림: vCenter 하나의 대상 id 를 바이트(256KB) · 
  * 서비스의 노트 상한(service/handlers.js RUN_NOTE_MAX)은 이 회차 전 1000 이었다. 10회차 노트를 더한 최악은 그보다 길어(아래 실측 1,245자) S 가 1600 으로 올렸다(합친 뒤 메인).
  * 이 시험은 실행기 쪽 최악이 예산을 넘지 않고 · 예산이 서비스 상한 안인지 함께 고정한다(노트가 늘어나면 예산 · 서비스 상한을 함께 다시 본다 — 잘라서 조용히 잃지 않게).
  */
-const NOTE_WORST_BUDGET = 1300;
+// 11회차(C7): 다시 시도해도 거부된 기록으로 건너뛴 노트(C6 — spentSkips)를 더해 예산 1300 → 1400(서비스 상한 1600 안)
+const NOTE_WORST_BUDGET = 1400;
 test('노트 길이 — 모든 노트 · 수 7자리 · vCenter 이름 60자 셋 · 회차 끝 덧붙임까지 최악 ≤ 예산(서비스 상한은 메인이 이 이상으로)', (t) => {
   const big = 9_999_999; const base = Date.UTC(2026, 11, 7, 3, 0);
   const many = (p, v) => new Map(Array.from({ length: 999 }, (_, i) => [`${p}${i}`, i ? 0 : v]));
-  const worst = RUN.runNote({ run: { vcChanged: big, credsUnread: big, vcNoBasis: new Set(['a', 'b', 'c', 'd']), noBasisSkips: big, acctCoolSkips: big, acctCoolUntil: base + 30 * T, coolSkips: big, coolUntil: base + 30 * T, acctCuts: { confirmed: big, unconfirmed: big, nobasis: big },
+  const worst = RUN.runNote({ run: { vcChanged: big, credsUnread: big, vcNoBasis: new Set(['a', 'b', 'c', 'd']), noBasisSkips: big, spentSkips: big, acctCoolSkips: big, acctCoolUntil: base + 30 * T, coolSkips: big, coolUntil: base + 30 * T, acctCuts: { confirmed: big, unconfirmed: big, nobasis: big },
     vcLost: many('l', big), vcPaused: many('p', big), stopsUnread: big, retriedVc: 999, vmStoppedSkips: big, fails: { 'guest-perm': big, 'guest-xfer': big, tools: big, error: big, 'vc-session': big } },
   unfinished: new Set(Array.from({ length: 999 }, (_, i) => `u${i}`)), broken: new Set(Array.from({ length: 999 }, (_, i) => `b${i}`)), vcNames: new Map(['a', 'b', 'c'].map((k) => [k, 'x'.repeat(60)])), now: () => base })
     + ` · 보안 서비스가 받지 않은 결과 ${big}건(포탈 로그 [ossec]) · 뜻밖의 오류 ${big}건(포탈 로그 [ossec])`;
   t.diagnostic(`10회차 노트까지의 최악 ${worst.length}자 · 예산 ${NOTE_WORST_BUDGET} · 서비스 상한 RUN_NOTE_MAX ${RUN_NOTE_MAX}`);
   assert.ok(worst.length <= NOTE_WORST_BUDGET, `최악 ${worst.length} ≤ ${NOTE_WORST_BUDGET}`);
   assert.ok(NOTE_WORST_BUDGET <= RUN_NOTE_MAX, `예산 ${NOTE_WORST_BUDGET} ≤ 서비스 상한 ${RUN_NOTE_MAX}(넘으면 서비스가 노트 끝을 조용히 자른다)`);
-  for (const re of [/vCenter 세션이 끊겨 999곳/, /끔이 된 vCenter 999곳/, /정지 기록 파일을 읽지 못해/, /멈춰 있던 vCenter 999곳/, /멈춘 VM 9999999개는 건너뜀/, /실행 실패 \d+대\(/]) assert.match(worst, re);
+  for (const re of [/vCenter 세션이 끊겨 999곳/, /끔이 된 vCenter 999곳/, /정지 기록 파일을 읽지 못해/, /멈춰 있던 vCenter 999곳/, /멈춘 VM 9999999개는 건너뜀/, /실행 실패 \d+대\(/, /다시 시도해도 거부된 정지 기록으로 건너뛴 대상 9999999개/]) assert.match(worst, re);
   assert.doesNotMatch(worst, /vCenter 세션 끊김 \d/, '세션 끊김은 실행 실패 갈래에 세지 않음(따로 된 줄)');
 });

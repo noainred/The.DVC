@@ -40,11 +40,18 @@ export function vcAuthSkipNote(list, { what = '이 수집', manual = '' } = {}) 
  * 게스트 계정 조사(OS 판별 스캐너 `lastAuth` · 게스트 스캔 작업 `lastAuth`)의 인증 관련 결과(F2).
  * 두 모양을 다 받는다 — vcStopped 가 배열(OS 스캐너)이거나 객체(게스트 스캔), 차단기가 `breakerTripped`/`breakerSkipped`
  * (OS 스캐너)이거나 `breaker:{threshold,tripped,skipped}`(게스트 스캔).
+ *
+ * 11회차(반증 10회차 남긴 것 K5 — 사실대로 · 언제 다시): 건너뛴 VM 은 둘로 나눠 말한다.
+ *  · 이 실행에서 끊김(breakerTripped · breaker.tripped 가 있음) — '연속 N회라 남은 VM 을 시작하지 않았다'(그 실행에서 실제로 연속 거부가 났다).
+ *  · 앞선 거부의 30분 식힘(`breakerCool` · `breaker.cool` — 서버가 센 수 · `breakerCoolUntil` · `breaker.coolUntil` — 풀리는 시각) — 이 실행의 거부가 아니다.
+ *    예전 글은 식힘만으로 건너뛴 실행(거부 0)에도 '연속 3회라' 라고 했고 언제 다시 되는지 말하지 않았다. 식힘 수를 싣지 않은 옛 기록은 끊김이 없으면 식힘으로 본다
+ *    (끊김 · 그 vCenter 멈춤으로 건너뛴 것은 언제나 같은 실행의 끊김 기록과 함께 온다).
+ *  · 정지 기록 파일을 못 읽어 조사하지 않은 VM(`vmUnread` — 11회차 L8) — 인증 실패가 확인된 것이 아니다.
  * @param {object|null} a lastAuth
- * @param {{manual?: string}} [opts]
+ * @param {{manual?: string, now?: number}} [opts] now — '약 N분 뒤' 의 기준(기본 지금)
  * @returns {string[]} 문장 목록(없으면 빈 배열) — 화면이 줄마다 BoldText 로 그린다
  */
-export function guestAuthLines(a, { manual = '' } = {}) {
+export function guestAuthLines(a, { manual = '', now = Date.now() } = {}) {
   if (!a || typeof a !== 'object') return [];
   const out = [];
   const vcs = Array.isArray(a.vcStopped) ? a.vcStopped : (a.vcStopped ? [a.vcStopped] : []);
@@ -58,11 +65,21 @@ export function guestAuthLines(a, { manual = '' } = {}) {
   const trippedN = Array.isArray(a.breakerTripped) ? a.breakerTripped.length : (a.breaker?.tripped?.length || 0);
   const breakerSkipped = n0(a.breakerSkipped ?? a.breaker?.skipped);
   const threshold = n0(a.breaker?.threshold) || 3;
-  if (trippedN || breakerSkipped) {
-    out.push(`**같은 게스트 계정의 거부가 연속 ${threshold}회라 남은 VM ${breakerSkipped}대를 시작하지 않았습니다** — 한 실행에서 수백 대에 같은 틀린 비밀번호로 로그인하면 계정이 잠깁니다.`);
+  const coolRaw = a.breakerCool ?? a.breaker?.cool;
+  const cool = coolRaw == null ? (trippedN ? 0 : breakerSkipped) : Math.min(breakerSkipped, n0(coolRaw));
+  const runSkipped = breakerSkipped - cool;
+  if (trippedN || runSkipped) {
+    out.push(`**이 실행에서 같은 게스트 계정의 거부가 연속 ${threshold}회라 남은 VM ${runSkipped}대를 시작하지 않았습니다** — 한 실행에서 수백 대에 같은 틀린 비밀번호로 로그인하면 계정이 잠깁니다.`);
+  }
+  if (cool) {
+    const untilN = n0(a.breakerCoolUntil ?? a.breaker?.coolUntil);
+    const left = untilN ? Math.ceil((untilN - n0(now)) / 60_000) : null;
+    const when = left == null ? '멈춘 지 30분이 지나면 다시 시도할 수 있습니다' : left > 0 ? `약 ${left}분 뒤부터 다시 시도할 수 있습니다` : '지금은 다시 시도할 수 있습니다(30분이 지났습니다)';
+    out.push(`**같은 게스트 계정이 앞서 거부돼 멈춘 지 30분이 안 되어 VM ${cool}대를 시작하지 않았습니다**(이 실행에서 거부된 것이 아닙니다) — ${when}.`);
   }
   if (n0(a.vmStopped)) out.push(`게스트 로그인 거부 ${n0(a.vmStopped)}대 — 그 VM 은 계정을 고칠 때까지 다음 주기부터 건너뜁니다.`);
   if (n0(a.vmSkipped)) out.push(`직전 거부로 이번 주기에 건너뛴 VM ${n0(a.vmSkipped)}대(계정을 고치면 자동 재개).`);
+  if (n0(a.vmUnread)) out.push(`정지 기록 파일을 읽지 못해 이번 주기에 조사하지 않은 VM ${n0(a.vmUnread)}대 — 인증 실패가 확인된 것이 아닙니다(파일을 다시 읽으면 이어서 조사합니다 · 서비스 점검 화면).`);
   return out;
 }
 

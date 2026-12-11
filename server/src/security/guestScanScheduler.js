@@ -10,7 +10,7 @@ import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜
 import path from 'node:path';
 import { config, loadVcenterConfig } from '../config.js';
 import { store } from '../store.js';
-import { VimSoapClient, validateGuestCreds, guestManagerRefs } from '../gpu/guestops.js';
+import { VimSoapClient, validateGuestCreds, guestManagerRefs, guestLogonAccepted } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
 import { scanGuestLoginFails } from './guestLoginScan.js';
 import { scanGuestNetCounters } from './guestNetScan.js';
@@ -24,7 +24,8 @@ import { createAuthGuard, authStopView, authStopText, createAuthBreaker, runWith
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
 // 10회차 D2(사용자 결정 '세 도구를 한 판정 코어로'): 게스트 계정 판정은 OS 보안 점검과 같은 상태 기계 · 디스크 기록 뜻(ossec/acctGate.js createAcctRun)
-import { createAcctRun, planAccounts, ACCT_THRESHOLD } from '../ossec/acctGate.js';
+import { createAcctRun, planAccounts, ACCT_THRESHOLD, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf, acctKeyOf, acctStopKind, isRetrySpent, CRED_COOLDOWN_MS } from '../ossec/acctGate.js';
+// 11회차 R11-M1: 대상 준비(vCLS 제외 · Windows VM 에 Linux 공용 계정을 쓰지 않음 · 차례 섞기)도 OS 보안 점검 실행기와 같은 코어(acctGate)
 import { numOrNull } from '../util/numOrNull.js';
 import { fileMissing } from '../util/fileMissing.js';
 import { isMockMode } from '../mock/demo/flags.js';   // v3.75.0 데모 작업(mock/demo/guestscan.js)
@@ -194,6 +195,90 @@ export function removeGuestScan(id) {
  */
 export const guestScanAuthGuard = createAuthGuard({ file: 'guestscan-auth-stops.json' });
 const jobDevOf = (j) => ({ id: `gscan|${j.id}`, username: j.guestUser, password: j.guestPass });
+const jobCredsOf = (j) => (j?.guestUser && j?.guestPass ? { username: j.guestUser, password: j.guestPass } : null);
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+ * 사용자 결정(2026-12-12 R-L3 '계정 단위로 묶어 셈'): 게스트 조사의 작업들이 같은 계정 · vCenter 를 쓰면 **한 판정 코어 장부**(acctGate createAcctRun 하나)로 센다 —
+ * 작업마다 장부를 따로 두면 공용 도메인 계정이 전 vCenter 에서 틀렸을 때 작업 J 개가 3J · 다시 시도로 +3J(28곳 168 — 반증 11회차 R11-L3), 같은 vCenter 의
+ * 두 작업이 겹치면 3 + 3(R11-L2)이었다. 한 장부면 계정 문(첫 통함 전 1 · FIFO) · vCenter 연속 · '어디서도 안 통함 — 둘 이상 4' 를 작업들이 함께 써
+ * 거부 상한이 실행기 한 회차와 같다(vCenter 하나 3 · 둘 이상 4 · 다시 시도 ≤ 3).
+ *   · 장부는 기록 갈래별로 둘 — 공용 계정('gpu': gpuAuthGuard · `acct|<vCenter>|<계정>` — 세 도구 같은 뜻) · 작업 계정('job': guestScanAuthGuard).
+ *     작업 계정의 기록은 예전처럼 작업마다(`gscan|<작업>` — 화면 '작업 계정 정지'). 장부는 같은 계정(계정 키)을 같은 vCenter 에 쓰는 작업 무리를 한 기록처럼
+ *     본다(jobGuard — 쓰기 · 지우기는 무리 전부에 · 보기는 무리에서 가장 무거운 것).
+ *   · 수명: 작업이 시작할 때 지금 장부가 만든 지 30분(식힘과 같은 창) 안이고 (도는 작업이 있거나 마지막 작업이 끝난 지 30분 안)이면 그 장부에 든다 — 동시에 ·
+ *     차례로 도는 작업이 같이 센다. 그 밖이면 새 장부(앞 장부의 끊김 · 멈춤은 디스크 기록 · 메모리 식힘이 이어 막는다). 만든 지 30분이 지난 장부에 새 작업을
+ *     넣지 않는 것은 장부의 끊김 상태가 식힘(30분)을 넘어 수동을 막지 않게다(든 작업은 끝날 때까지 그 장부 — 실행기 한 회차와 같다).
+ * ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
+const liveJobs = new Map();   // 도는 작업(id → 작업) — 목록에서 지워진 채 도는 작업도 무리에 넣는다
+const jobDevs = new Map();    // 작업 계정 장부의 기록 dev id → { vcId, creds }
+const JOB_DEVS_MAX = 4_096;
+/** 작업 계정 장부의 기록 dev — 그 vCenter · 그 계정 키의 작업 무리 하나(id 에 계정 키 해시 — 비밀번호를 그대로 싣지 않는다 · 메모리에만). */
+function jobStopDev(vcId, creds) {
+  const id = `gscanacct|${vcId}|${acctKeyOf(creds)}`;
+  // 가장 오래 쓰지 않은 것부터 덜어낸다(통째로 비우면 쓰기 직전의 dev 를 잃어 기록이 빠질 수 있다 — 장부는 쓰기 바로 앞에 이 함수를 부른다)
+  jobDevs.delete(id);
+  if (jobDevs.size >= JOB_DEVS_MAX) jobDevs.delete(jobDevs.keys().next().value);
+  jobDevs.set(id, { vcId, creds });
+  return { id, username: creds?.username, password: creds?.password };
+}
+/** 그 dev 의 작업 무리 — 작업 계정이 있고 · 그 vCenter 이고 · 계정 키가 같은 작업(목록 + 도는 작업). */
+function jobsOfDev(id) {
+  const d = jobDevs.get(id);
+  if (!d) return [];
+  const k = acctKeyOf(d.creds);
+  const out = new Map();
+  for (const x of [...(load() || []), ...liveJobs.values()]) {
+    const cr = jobCredsOf(x);
+    if (cr && x.vcenterId === d.vcId && acctKeyOf(cr) === k && !out.has(x.id)) out.set(x.id, x);
+  }
+  return [...out.values()];
+}
+/** 무리의 기록 가운데 가장 무거운 것 — 확인된 끊김 > 다시 시도를 쓴 soft > soft > 못 읽음(같은 무게면 늦은 것). 잠금 쪽으로 보수적. */
+function heaviestRec(recs) {
+  const w = (r) => { const k = acctStopKind(r); return k === 'account' ? 3 : k ? (isRetrySpent(r) ? 2 : 1) : 0; };
+  let best = null;
+  for (const r of recs) if (r && (!best || w(r) > w(best) || (w(r) === w(best) && Number(r.at) > Number(best.at)))) best = r;
+  return best;
+}
+/** 작업 계정 장부의 가드 — 무리의 작업마다 기록(`gscan|<작업>` · 그 작업의 원래 표기)에 쓰고 지우고, 보기는 가장 무거운 것. */
+const jobGuard = {
+  unreadable: () => guestScanAuthGuard.unreadable(),
+  peekAuthStop: (dev) => heaviestRec(jobsOfDev(dev?.id).map((x) => guestScanAuthGuard.peekAuthStop(jobDevOf(x)))),
+  authStopFor: (dev) => jobGuard.peekAuthStop(dev),
+  markAuthStopped(id, dev, reason) { let last = null; for (const x of jobsOfDev(id)) last = guestScanAuthGuard.markAuthStopped(`gscan|${x.id}`, jobDevOf(x), reason); return last; },
+  // 장부(acctGate)의 지우기는 통함(succeed — 성공 신호)뿐이다 — 무리의 작업마다 그대로 넘긴다
+  clearAuthStop: (id, o) => { let any = false; for (const x of jobsOfDev(id)) any = guestScanAuthGuard.clearAuthStop(`gscan|${x.id}`, o) || any; return any; },
+};
+const ledgers = new Map();   // 'gpu' | 'job' → 장부
+function newLedger(kind, t) {
+  const L = { kind, created: t, users: 0, idleSince: t, planned: new Map(), regIds: [], runs: new Set(), acct: null };
+  try { for (const x of loadVcenterConfig().vcenters || []) if (typeof x?.id === 'string') L.regIds.push(x.id); } catch { /* 작업의 vCenter 만(든 작업이 넣는다) */ }
+  L.acct = createAcctRun({
+    now: () => acctClock(),
+    concurrency: 4,
+    guard: kind === 'job' ? jobGuard : gpuAuthGuard,
+    stopDev: kind === 'job' ? jobStopDev : guestAccountStopDev,
+    planned: L.planned, regIds: L.regIds,
+    validate: (sc, moref, creds, o) => validateGuestCreds(sc, moref, creds, o),
+    sessionOf: (id) => { for (const r of L.runs) if (r.vcId === id && r.session) return r.session; return null; },
+    managersOf: (id) => { for (const r of L.runs) if (r.vcId === id && r.session) return r.managers; return null; },
+    hooks: {
+      // 그 계정을 쓰는 작업에만 알린다(계정 키 — acctGate 11회차)
+      onCut: (cut, vcId, k) => { for (const r of L.runs) if (r.keys.has(k)) r.onCut(cut); },
+      onVcStop: (vcId, k) => { for (const r of L.runs) if (r.vcId === vcId && r.keys.has(k)) r.onVcStop(); },
+    },
+  });
+  return L;
+}
+/** 작업이 장부에 든다(위 머리말의 수명 규칙). t — 계정 판정의 시계(acctClock). */
+function joinLedger(kind, t) {
+  let L = ledgers.get(kind);
+  const fresh = !!L && t >= L.created && t - L.created < CRED_COOLDOWN_MS && (L.users > 0 || (t >= L.idleSince && t - L.idleSince < CRED_COOLDOWN_MS));
+  if (!fresh) { L = newLedger(kind, t); ledgers.set(kind, L); }
+  L.users += 1;
+  return L;
+}
+function leaveLedger(L, t) { L.users = Math.max(0, L.users - 1); if (!L.users) L.idleSince = t; }
 
 async function runJob(j, { manual = false } = {}) {
   // v3.75.0 데모(mock): 데모 작업은 게스트에 접속하지 않는다 — 화면 분석과 같은 합성 자료로 발견 수만 채운다(mock/demo/guestscan.js · 저장소에 쓰지 않음).
@@ -211,9 +296,17 @@ async function runJob(j, { manual = false } = {}) {
   const vc = (loadVcenterConfig().vcenters || []).find((v) => v.id === j.vcenterId);
   if (!vc) { const cur = (load() || []).find((x) => x.id === j.id) || j; cur.lastRun = j.lastRun = Date.now(); cur.lastErr = j.lastErr = 'vCenter 설정 없음(live 필요)'; persist(); return; }
   const jobCreds = !!(j.guestUser && j.guestPass);
-  const lastAuth = { at: Date.now(), manual, vcStopped: null, jobStopped: null, vmStopped: 0, vmSkipped: 0, breaker: null };
+  // 사용자 결정(R-L3): 같은 계정을 쓰는 작업들과 한 장부 — 위 머리말. 든 뒤에는 어떤 길로 끝나도 나간다(finally)
+  const L = joinLedger(jobCreds ? 'job' : 'gpu', acctClock());
+  liveJobs.set(j.id, j);
+  try { await runJobIn(L, j, { manual, jobCreds, vc }); } finally { liveJobs.delete(j.id); leaveLedger(L, acctClock()); }
+}
+
+async function runJobIn(L, j, { manual, jobCreds, vc }) {
+  // 11회차 L8: vmUnread — 정지 기록 파일을 못 읽어 이번 실행에서 조사하지 않은 VM(인증 실패가 아니다 · 화면 authSkipText)
+  const lastAuth = { at: Date.now(), manual, vcStopped: null, jobStopped: null, vmStopped: 0, vmSkipped: 0, vmUnread: 0, breaker: null };
   const finish = (found, errs) => {
-    const any = lastAuth.vcStopped || lastAuth.jobStopped || lastAuth.vmStopped || lastAuth.vmSkipped || lastAuth.breaker;
+    const any = lastAuth.vcStopped || lastAuth.jobStopped || lastAuth.vmStopped || lastAuth.vmSkipped || lastAuth.vmUnread || lastAuth.breaker;
     // v2.595(감사 FS-3): 실행 중 편집으로 캐시 항목이 새 객체가 됐으면 **현재 항목**에 쓴다(옛 객체에 쓰면 lastRun 이 사라져 곧바로 재실행).
     const fields = { lastRun: Date.now(), lastFound: found, lastErr: errs.slice(0, 5).join(' · '), lastAuth: any ? lastAuth : null };
     Object.assign(j, fields);
@@ -224,134 +317,157 @@ async function runJob(j, { manual = false } = {}) {
   /*
    * 10회차 D2: 계정 판정 — OS 보안 점검 · OS 판별과 같은 코어(acctGate createAcctRun). 작업 계정이면 기록은 이 작업의 이름공간(guestScanAuthGuard · 계정 단위 `gscan|<작업>`),
    * 공용 계정이면 GPU 게스트 기록(gpuAuthGuard · `acct|<vCenter>|<계정>` — 세 도구가 같은 뜻). 통했던 VM 으로 확인한 뒤에만 계정 전체를 끊고(그 전에는 그 vCenter 만 ·
-   * 근거 없음 — 작업은 vCenter 하나라 작업 단위 기록) · 판정 못 함은 따로 · soft 기록은 멈춘 지 30분 뒤 첫 주기 실행이 한 번 다시(사용자 결정).
+   * 근거 없음) · 판정 못 함은 따로 · soft 기록은 멈춘 지 30분 뒤 첫 주기 실행이 한 번 다시(사용자 결정). 사용자 결정(R-L3): 장부는 같은 계정을 쓰는 작업들과 하나(L — 위 머리말).
    */
-  const guard = jobCreds ? guestScanAuthGuard : gpuAuthGuard;
-  const breakerView = { threshold: ACCT_THRESHOLD, tripped: [], skipped: 0 };
-  let session = null; let managers = null;
-  const planned = new Map();   // 이 실행이 그 계정으로 돌 vCenter(D5 — 대상을 고른 뒤 채운다)
-  let regIds = [j.vcenterId];
-  try { regIds = [...new Set([...regIds, ...(loadVcenterConfig().vcenters || []).map((x) => x?.id).filter((x) => typeof x === 'string')])]; } catch { /* 이 작업의 vCenter 만 */ }
-  const acct = createAcctRun({
-    now: () => acctClock(),
-    concurrency: 4, guard, stopDev: jobCreds ? () => jobDevOf(j) : guestAccountStopDev, planned, regIds,
-    validate: (sc, moref, creds, o) => validateGuestCreds(sc, moref, creds, o),
-    sessionOf: (id) => (id === j.vcenterId ? session : null), managersOf: (id) => (id === j.vcenterId ? managers : null),
-    hooks: {
-      onCut: (kind) => { breakerView.tripped.push({ kind, at: Date.now() }); console.warn(`[gscan] ${j.name}: 같은 게스트 계정 거부가 이어져 이번 실행에서 그 계정을 끊었습니다(${kind})`); },
-      onVcStop: () => { breakerView.tripped.push({ kind: 'vc-only', at: Date.now() }); console.warn(`[gscan] ${j.name}: 통한 VM 없이 게스트 계정 거부 연속 ${ACCT_THRESHOLD}회 — 이 작업의 주기 실행을 멈춥니다(멈춘 지 30분 뒤 한 번 다시)`); },
-    },
-  });
-  // v2.591(감사 F1): 인벤토리 수집과 같은 vCenter 계정 — 멈춰 있으면 **주기 실행**은 로그인하지 않는다(읽기 전용 조회 —
-  //   해제는 주 폴러·연결 테스트만). 수동 '지금 실행' 은 막지 않는다.
-  if (!manual) {
-    const st = vcAuthGuard.peekAuthStop(vc);
-    if (st) { lastAuth.vcStopped = authStopView(st); finish(null, [authStopText(st, `vCenter 인증 실패로 주기 실행 정지(${st.attempts}회) — 비밀번호를 고치거나 설정 › vCenter 연결 테스트가 성공하면 재개`)]); return; }
-    // 작업 계정이 인증 실패로 멈춰 있으면 주기 실행은 시작하지 않는다(확인된 끊김 · 다시 시도를 쓴 soft 기록 · 30분 안의 soft 기록). 계정을 고치면 credHash 가
-    // 바뀌어 기록을 지우고 이번 주기부터 다시 돈다(자동 재개). soft 기록이 30분 지났으면 한 번 다시(acctGate periodicVerdict).
-    if (jobCreds) {
-      const v = acct.periodic(j.vcenterId, { username: j.guestUser, password: j.guestPass });
-      if (v.skip) {
-        const js = guestScanAuthGuard.peekAuthStop(jobDevOf(j));
-        lastAuth.jobStopped = authStopView(js);
-        finish(null, [authStopText(js, (x) => `작업 계정 ${j.guestUser} 인증 실패로 주기 실행 정지(${x?.attempts ?? 0}회) — 계정을 고치면 자동 재개`)]); return;
+  const acct = L.acct;
+  const jc = jobCredsOf(j);
+  // 11회차 K5: cool · coolUntil — 건너뜀 가운데 앞선 거부의 30분 식힘(이 실행의 거부가 아니다 · 언제까지) — 화면이 '연속 3회라' 로 말하지 않게
+  const breakerView = { threshold: ACCT_THRESHOLD, tripped: [], skipped: 0, cool: 0, coolUntil: null };
+  // 장부 속 이 작업 — 세션(확인 호출) · 계정 키(알림을 받을 계정 — 대상을 고른 뒤 채운다)
+  const me = {
+    vcId: j.vcenterId, session: null, managers: null, keys: new Set(jc ? [acctKeyOf(jc)] : []),
+    onCut: (kind) => { breakerView.tripped.push({ kind, at: Date.now() }); console.warn(`[gscan] ${j.name}: 같은 게스트 계정 거부가 이어져 그 계정을 끊었습니다(${kind} — 같은 계정을 쓰는 작업들의 한 장부)`); },
+    onVcStop: () => { breakerView.tripped.push({ kind: 'vc-only', at: Date.now() }); console.warn(`[gscan] ${j.name}: 통한 VM 없이 게스트 계정 거부 연속 ${ACCT_THRESHOLD}회 — 이 vCenter 의 그 계정 주기 실행을 멈춥니다(멈춘 지 30분 뒤 한 번 다시)`); },
+  };
+  L.runs.add(me);
+  if (!L.regIds.includes(j.vcenterId)) L.regIds.push(j.vcenterId);
+  try { await scanJob(); } finally { L.runs.delete(me); }
+  async function scanJob() {
+    // v2.591(감사 F1): 인벤토리 수집과 같은 vCenter 계정 — 멈춰 있으면 **주기 실행**은 로그인하지 않는다(읽기 전용 조회 —
+    //   해제는 주 폴러·연결 테스트만). 수동 '지금 실행' 은 막지 않는다.
+    if (!manual) {
+      const st = vcAuthGuard.peekAuthStop(vc);
+      if (st) { lastAuth.vcStopped = authStopView(st); finish(null, [authStopText(st, `vCenter 인증 실패로 주기 실행 정지(${st.attempts}회) — 비밀번호를 고치거나 설정 › vCenter 연결 테스트가 성공하면 재개`)]); return; }
+      // 작업 계정이 인증 실패로 멈춰 있으면 주기 실행은 시작하지 않는다(확인된 끊김 · 다시 시도를 쓴 soft 기록 · 30분 안의 soft 기록). 계정을 고치면 지문이 달라
+      // 기록에 걸리지 않아 이번 주기부터 다시 돈다(자동 재개 — 11회차 R11-L1: 기록은 보기만 · 지우지 않는다). soft 기록이 30분 지났으면 한 번 다시(acctGate periodicVerdict).
+      if (jobCreds) {
+        const v = acct.periodic(j.vcenterId, jc);
+        if (v.skip) {
+          const js = jobGuard.peekAuthStop(jobStopDev(j.vcenterId, jc));   // 같은 계정 · vCenter 의 작업 무리 기록(R-L3)
+          lastAuth.jobStopped = authStopView(js);
+          finish(null, [authStopText(js, (x) => `작업 계정 ${j.guestUser} 인증 실패로 주기 실행 정지(${x?.attempts ?? 0}회) — 계정을 고치면 자동 재개`)]); return;
+        }
       }
     }
-  }
-  const snap = store.get();
-  const hostByName = new Map(); for (const h of snap.hosts || []) if (h.vcenterId === j.vcenterId) hostByName.set(h.name, h);
-  const gset = loadGpuGuestSettings();
-  let vms = (snap.vms || []).filter((v) => v.vcenterId === j.vcenterId && !v.template && v.powerState === 'POWERED_ON' && v.toolsStatus === 'RUNNING');
-  if (j.os === 'linux') vms = vms.filter((v) => !/windows/i.test(v.guestOS || ''));
-  else if (j.os === 'windows') vms = vms.filter((v) => /windows/i.test(v.guestOS || ''));
-  // VM 마다 쓸 계정·정지 기록 — 작업 계정이면 이 작업의 이름공간, 아니면 GPU 게스트 공용 기록.
-  const credOf = (v) => {
-    const isWindows = /windows/i.test(v.guestOS || '');
-    if (jobCreds) return { isWindows, creds: { username: j.guestUser, password: j.guestPass }, guard: guestScanAuthGuard, id: `gscan|${j.id}|${v.id}` };
-    const creds = resolveVmCreds(gset, j.vcenterId, v.id, isWindows);
-    return { isWindows, creds, guard: gpuAuthGuard, id: `vm|${j.vcenterId}|${v.id}` };
-  };
-  // 주기 실행: 게스트 계정이 멈춘 VM 은 고르지 않는다(maxVms 슬롯을 정지 VM 이 차지하지 않게). 개수는 밝힌다.
-  if (!manual) {
-    vms = vms.filter((v) => {
-      const k = credOf(v);
-      if (k.creds?.username && k.guard.peekAuthStop({ id: k.id, username: k.creds.username, password: k.creds.password })) { lastAuth.vmSkipped += 1; return false; }
-      // 공용 계정(GPU 게스트 설정)의 계정 단위 기록 — 세 도구 공용 판정(확인된 끊김은 건너뜀 · soft 는 30분 뒤 한 번 다시). 작업 계정은 위의 작업 단위 판단이 담당한다.
-      if (!jobCreds && k.creds?.username && acct.periodic(j.vcenterId, k.creds).skip) { lastAuth.vmSkipped += 1; return false; }
-      return true;
-    });
-  }
-  vms = vms.slice(0, j.maxVms);
-  // 이 실행이 그 계정으로 돌 vCenter(D5 — 작업은 하나)
-  for (const [k, m] of planAccounts(vms.map((v) => ({ vcenterId: j.vcenterId, v })), (t) => credOf(t.v).creds)) planned.set(k, m);
-
-  // v2.591(감사 F2): 첫 로그인 성공 전까지는 하나씩 돈다(워밍업만 — 계정 판정은 acct). 수동 실행에도 적용한다(한 번 누르면 수천 대일 수 있다 — 도메인 계정은
-  //   첫 실행에 잠금 임계를 넘는다). 멈춘 지 30분 안의 수동도 식힌다(OS 보안 점검과 같은 규칙 · 점검 R14).
-  const breaker = createAuthBreaker({ threshold: ACCT_THRESHOLD });
-  const c = new VimSoapClient(vc);
-  let found = 0; const errs = [];
-  try {
-    try { await c.login(); }
-    catch (e) {
-      if (isVcAuthError(e)) lastAuth.vcStopped = authStopView(vcAuthGuard.markAuthStopped(vc.id, vc, e.message));
-      throw e;
+    const snap = store.get();
+    const hostByName = new Map(); for (const h of snap.hosts || []) if (h.vcenterId === j.vcenterId) hostByName.set(h.name, h);
+    const gset = loadGpuGuestSettings();
+    let vms = (snap.vms || []).filter((v) => v.vcenterId === j.vcenterId && !v.template && v.powerState === 'POWERED_ON' && v.toolsStatus === 'RUNNING');
+    if (j.os === 'linux') vms = vms.filter((v) => !/windows/i.test(v.guestOS || ''));
+    else if (j.os === 'windows') vms = vms.filter((v) => /windows/i.test(v.guestOS || ''));
+    // 11회차 R11-M1: vSphere 시스템 VM(vCLS)은 조사하지 않는다(acctGate isSystemVm — 세 도구 공용 · 수는 로그에)
+    const systemN = vms.filter((v) => isSystemVm(v)).length;
+    if (systemN) vms = vms.filter((v) => !isSystemVm(v));
+    // VM 마다 쓸 계정·정지 기록 — 작업 계정이면 이 작업의 이름공간, 아니면 GPU 게스트 공용 기록.
+    // 11회차 R11-M1: 공용 계정은 세 도구 공용 규칙(acctGate guestCredsOf) — Windows VM 에 Linux 공용 계정을 쓰지 않는다(없으면 '계정없음'). 작업 계정은 사람이 그 작업에 고른 것 그대로.
+    const credOf = (v) => {
+      const isWindows = /windows/i.test(v.guestOS || '');
+      if (jobCreds) return { isWindows, creds: { username: j.guestUser, password: j.guestPass }, guard: guestScanAuthGuard, id: `gscan|${j.id}|${v.id}` };
+      const creds = guestCredsOf(resolveVmCreds(gset, j.vcenterId, v.id, isWindows), isWindows);
+      return { isWindows, creds, guard: gpuAuthGuard, id: `vm|${j.vcenterId}|${v.id}` };
+    };
+    // 주기 실행: 게스트 계정이 멈춘 VM 은 고르지 않는다(maxVms 슬롯을 정지 VM 이 차지하지 않게). 개수는 밝힌다.
+    if (!manual) {
+      vms = vms.filter((v) => {
+        const k = credOf(v);
+        // 11회차 R11-L8: 보기만(탐침을 주지 않음) — 실제 정지만 뺀다. 못 읽음 정지는 남겨 일꾼이 authStopFor 로(지문마다 한 대상이 탐침 — 세 도구 공용 vmStopOf)
+        if (k.creds?.username) { const vs = vmStopOf(k.guard, { id: k.id, username: k.creds.username, password: k.creds.password }, { grant: false }); if (vs && !vs.unread) { lastAuth.vmSkipped += 1; return false; } }
+        // 공용 계정(GPU 게스트 설정)의 계정 단위 기록 — 세 도구 공용 판정(확인된 끊김은 건너뜀 · soft 는 30분 뒤 한 번 다시). 작업 계정은 위의 작업 단위 판단이 담당한다.
+        if (!jobCreds && k.creds?.username && acct.periodic(j.vcenterId, k.creds).skip) { lastAuth.vmSkipped += 1; return false; }
+        return true;
+      });
     }
-    session = c;
-    managers = await guestManagerRefs(c);
-    await runWithBreakerWarmup(vms, 4, breaker, async (v) => {
-      const { isWindows, creds, guard: vmGuard, id } = credOf(v);
-      if (!creds || !creds.username) { errs.push(`${v.name}:계정없음`); return; }
-      if (!manual) acct.periodic(j.vcenterId, creds);   // 다시 시도하는 vCenter 면 첫 통함까지 한 번에 하나(probation — 위에서 이미 판단 · 같은 값)
-      const g = acct.gateOf(creds);
-      const release = await acct.acquire(g, j.vcenterId);
-      try {
-        if (acct.blockedWhy(g, j.vcenterId, creds)) { breakerView.skipped += 1; return; }   // 이 실행에서 끊김 · 멈춤 · 식힘 — 시작하지 않는다
-        const dev = { id, username: creds.username, password: creds.password };
-        const moref = morefOf(v.id, v.vcenterId || j.vcenterId);
-        const os = isWindows ? 'windows' : 'linux';
-        const h = hostByName.get(v.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
-        const gen0 = acct.begin(g, j.vcenterId, creds);
+    // 11회차 R11-M1: 고른 대상(maxVms 까지 — 어느 VM 을 고르는지는 예전 그대로)의 차례를 실행마다 섞는다(세 도구 공용 — acctGate shuffleTargets)
+    vms = shuffleTargets(vms.slice(0, j.maxVms), targetRandom);
+    // 이 실행이 그 계정으로 돌 vCenter(D5 — 장부의 계획에 더한다 · 같은 장부의 다른 작업 vCenter 와 함께 계정 전체 끊김의 기록 자리) · 알림 받을 계정 키
+    for (const [k, m] of planAccounts(vms.map((v) => ({ vcenterId: j.vcenterId, v })), (t) => credOf(t.v).creds)) {
+      me.keys.add(k);
+      let M = L.planned.get(k); if (!M) { M = new Map(); L.planned.set(k, M); }
+      for (const [id, c] of m) if (!M.has(id)) M.set(id, c);
+    }
+
+    // v2.591(감사 F2): 첫 로그인 성공 전까지는 하나씩 돈다(워밍업만 — 계정 판정은 acct). 수동 실행에도 적용한다(한 번 누르면 수천 대일 수 있다 — 도메인 계정은
+    //   첫 실행에 잠금 임계를 넘는다). 멈춘 지 30분 안의 수동도 식힌다(OS 보안 점검과 같은 규칙 · 점검 R14).
+    const breaker = createAuthBreaker({ threshold: ACCT_THRESHOLD });
+    const c = new VimSoapClient(vc);
+    let found = 0; const errs = [];
+    try {
+      try { await c.login(); }
+      catch (e) {
+        if (isVcAuthError(e)) lastAuth.vcStopped = authStopView(vcAuthGuard.markAuthStopped(vc.id, vc, e.message));
+        throw e;
+      }
+      me.session = c;
+      me.managers = await guestManagerRefs(c);
+      await runWithBreakerWarmup(vms, 4, breaker, async (v) => {
+        const { isWindows, creds, guard: vmGuard, id } = credOf(v);
+        if (!creds || !creds.username) { errs.push(`${v.name}:계정없음`); return; }
+        // 다시 시도하는 vCenter 면 첫 통함까지 한 번에 하나(probation — 위에서 이미 판단 · 같은 값) · 수동도 멈춰 있던(soft · 30분 지남) vCenter 는 하나씩(사용자 결정 2026-12-12)
+        if (!manual) acct.periodic(j.vcenterId, creds); else acct.manualProbation(j.vcenterId, creds);
+        const g = acct.gateOf(creds);
+        const release = await acct.acquire(g, j.vcenterId);
         try {
-          if (j.type === 'login-fails') {
-            const fails = await scanGuestLoginFails(c, moref, creds, { isWindows, days: j.days, dlHosts });
-            found += recordLoginFails(fails.map((f) => ({ ...f, source: v.name, kind: 'guest', vm: v.name, vcenterId: j.vcenterId, os })));
-          } else {
-            const ifaces = await scanGuestNetCounters(c, moref, creds, { isWindows, dlHosts });
-            const issues = recordNetScan({ vcenterId: j.vcenterId, vm: v.name, os }, ifaces, { threshold: 1 });
-            if (issues.length) { found += issues.length; notify({ key: `netissue:${j.vcenterId}:${v.name}`, severity: 'warning', title: `게스트 네트워크 이슈: ${v.name}`, detail: issues.map((i) => `${i.iface} 드롭 ${i.newDrop}/에러 ${i.newErr}`).join(', ') }).catch(() => {}); }
+          const bw = acct.blockedWhy(g, j.vcenterId, creds);
+          if (bw) {   // 이 실행에서 끊김 · 멈춤 · 식힘 — 시작하지 않는다(K5: 식힘은 따로 세고 언제까지)
+            breakerView.skipped += 1;
+            if (bw.why === 'acct-cool' || bw.why === 'vc-cool') { breakerView.cool += 1; breakerView.coolUntil = Math.max(breakerView.coolUntil || 0, Number(bw.until) || 0) || null; }
+            return;
           }
-          breaker.ok(dev);
-          vmGuard.clearAuthStop(id);
-          // 계정 단위(공용 계정 `acct|…` · 작업 계정 `gscan|<작업>`)의 '통함' 은 세대 규칙대로(acctGate — 거부가 끼지 않은 성공만 계정 기록을 지운다)
-          acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds });
-        } catch (e) {
-          if (isGpuAuthError(e)) {
-            const rec = vmGuard.markAuthStopped(id, dev, e.message);
-            lastAuth.vmStopped += 1;
-            errs.push(`${v.name}:게스트 인증 실패(${rec.attempts}회)`);
-            await acct.reject(g, j.vcenterId, e.message);
-          } else {
-            breaker.neutral();   // 인증과 무관한 실패 — 계정이 맞는지 모른다(도구 미동작·시한 초과도 여기로 온다). 성공으로 세지 않는다
-            errs.push(`${v.name}:${String(e.message).slice(0, 50)}`);
+          const dev = { id, username: creds.username, password: creds.password };
+          // 11회차 R11-L8: 주기 — VM 단위를 게스트 작업 바로 앞에서 다시(authStopFor — 못 읽는 동안 지문마다 한 대상이 탐침). 못 읽음 정지는 조사하지 않고 따로 센다.
+          if (!manual) { const vs = vmStopOf(vmGuard, dev); if (vs) { if (vs.unread) lastAuth.vmUnread += 1; else lastAuth.vmSkipped += 1; return; } }
+          const moref = morefOf(v.id, v.vcenterId || j.vcenterId);
+          const os = isWindows ? 'windows' : 'linux';
+          const h = hostByName.get(v.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
+          const gen0 = acct.begin(g, j.vcenterId, creds);
+          try {
+            if (j.type === 'login-fails') {
+              const fails = await scanGuestLoginFails(c, moref, creds, { isWindows, days: j.days, dlHosts });
+              found += recordLoginFails(fails.map((f) => ({ ...f, source: v.name, kind: 'guest', vm: v.name, vcenterId: j.vcenterId, os })));
+            } else {
+              const ifaces = await scanGuestNetCounters(c, moref, creds, { isWindows, dlHosts });
+              const issues = recordNetScan({ vcenterId: j.vcenterId, vm: v.name, os }, ifaces, { threshold: 1 });
+              if (issues.length) { found += issues.length; notify({ key: `netissue:${j.vcenterId}:${v.name}`, severity: 'warning', title: `게스트 네트워크 이슈: ${v.name}`, detail: issues.map((i) => `${i.iface} 드롭 ${i.newDrop}/에러 ${i.newErr}`).join(', ') }).catch(() => {}); }
+            }
+            breaker.ok(dev);
+            vmGuard.clearAuthStop(id);
+            // 계정 단위(공용 계정 `acct|…` · 작업 계정 `gscan|<작업>`)의 '통함' 은 세대 규칙대로(acctGate — 거부가 끼지 않은 성공만 계정 기록을 지운다)
+            acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds });
+          } catch (e) {
+            if (isGpuAuthError(e)) {
+              const rec = vmGuard.markAuthStopped(id, dev, e.message);
+              lastAuth.vmStopped += 1;
+              errs.push(`${v.name}:게스트 인증 실패(${rec.attempts}회)`);
+              await acct.reject(g, j.vcenterId, e.message);
+            } else {
+              // 11회차 K1: 게스트가 계정을 받아들인 뒤의 실패(올리기 전송 등 — guestLogonAccepted)는 계정이 통한 것이다(세 도구 같은 규칙)
+              if (guestLogonAccepted(e)) { breaker.ok(dev); vmGuard.clearAuthStop(id); acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds }); }
+              else breaker.neutral();   // 인증과 무관한 실패 — 계정이 맞는지 모른다(도구 미동작·시한 초과도 여기로 온다). 성공으로 세지 않는다
+              errs.push(`${v.name}:${String(e.message).slice(0, 50)}`);
+            }
+          } finally {
+            try { await acct.end(g, j.vcenterId); } catch (e2) { console.warn('[gscan] 계정 상태 끝 처리 실패:', e2?.message || e2); }
           }
-        } finally {
-          try { await acct.end(g, j.vcenterId); } catch (e2) { console.warn('[gscan] 계정 상태 끝 처리 실패:', e2?.message || e2); }
-        }
-      } finally { release(); }
-    });
-  } catch (e) { errs.push(`로그인:${e.message}`); }
-  finally { session = null; await c.logout().catch(() => {}); }
-  if (breakerView.tripped.length || breakerView.skipped) lastAuth.breaker = breakerView;
-  // 작업 계정의 작업 단위 기록이 있으면(이 실행에서 멈춤 · 끊김) 상태에 싣는다 — 다음 주기의 건너뜀을 화면이 말한다
-  if (jobCreds) { const js = guestScanAuthGuard.peekAuthStop(jobDevOf(j)); if (js) lastAuth.jobStopped = authStopView(js); }
-  finish(found, errs);
-  console.log(`[gscan] ${j.name}(${j.type}/${j.os}) ${vms.length}대 조사 → ${found}건${breakerView.skipped ? ` · 인증 차단기로 건너뜀 ${breakerView.skipped}대` : ''}${lastAuth.vmSkipped ? ` · 정지 VM 제외 ${lastAuth.vmSkipped}대` : ''}`);
+        } finally { release(); }
+      });
+    } catch (e) { errs.push(`로그인:${e.message}`); }
+    finally { me.session = null; await c.logout().catch(() => {}); }
+    if (breakerView.tripped.length || breakerView.skipped) lastAuth.breaker = breakerView;
+    // 작업 계정의 작업 단위 기록이 있으면(이 실행에서 멈춤 · 끊김) 상태에 싣는다 — 다음 주기의 건너뜀을 화면이 말한다(같은 계정 · vCenter 무리의 기록 — R-L3)
+    if (jobCreds) { const js = jobGuard.peekAuthStop(jobStopDev(j.vcenterId, jc)); if (js) lastAuth.jobStopped = authStopView(js); }
+    finish(found, errs);
+    console.log(`[gscan] ${j.name}(${j.type}/${j.os}) ${vms.length}대 조사 → ${found}건${breakerView.skipped ? ` · 인증 차단기로 건너뜀 ${breakerView.skipped}대` : ''}${lastAuth.vmSkipped ? ` · 정지 VM 제외 ${lastAuth.vmSkipped}대` : ''}${lastAuth.vmUnread ? ` · 정지 기록 파일을 못 읽어 건너뜀 ${lastAuth.vmUnread}대` : ''}${systemN ? ` · vCLS 시스템 VM 제외 ${systemN}대` : ''}`);
+  }
 }
 
 /** 10회차: 계정 판정의 시계(식힘 30분 · 다시 시도 시각) — 시험이 '30분 뒤' 를 만든다. */
 let acctClock = () => Date.now();
 /** 시험 전용. */
 export function _setAcctClockForTest(fn = null) { acctClock = typeof fn === 'function' ? fn : () => Date.now(); }
+/** 11회차 R11-M1: vCenter 안 대상 차례를 섞는 난수(acctGate shuffleTargets) — 시험이 차례를 고정한다. */
+let targetRandom = Math.random;
+/** 시험 전용. */
+export function _setTargetRandomForTest(fn = null) { targetRandom = typeof fn === 'function' ? fn : Math.random; }
 let timer = null;
 const runningJobs = new Set(); // 작업 id별 재진입 방지(긴 조사가 다음 tick과 겹치지 않게)
 /**
@@ -389,4 +505,6 @@ export async function runGuestScanNow(id, { trigger = 'manual' } = {}) {
 }
 
 /** 테스트 전용(103회차). */
-export function _resetGuestScansForTest() { cache = null; _readErr = null; _undecryptable = 0; _reader.reset(); }
+export function _resetGuestScansForTest() { cache = null; _readErr = null; _undecryptable = 0; _reader.reset(); ledgers.clear(); jobDevs.clear(); }
+/** 시험 전용(11회차 R-L3) — 작업들의 장부를 비운다. */
+export function _resetGuestScanLedgersForTest() { ledgers.clear(); jobDevs.clear(); }

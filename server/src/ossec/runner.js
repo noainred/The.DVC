@@ -15,8 +15,8 @@ import { loadVcenterConfig } from '../config.js';
 import { store } from '../store.js';
 import { morefOf } from '../vcenter/registry.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
-import { VimSoapClient, runGuestScript, validateGuestCreds, guestManagerRefs, guestErrorKind } from '../gpu/guestops.js';
-import { createAcctRun, planAccounts, makeVcRelogin, acctKeyOf, acctKeyUser, ACCT_THRESHOLD, _resetAcctMemoryForTest } from './acctGate.js';
+import { VimSoapClient, runGuestScript, validateGuestCreds, guestManagerRefs, guestErrorKind, guestLogonAccepted } from '../gpu/guestops.js';
+import { createAcctRun, planAccounts, makeVcRelogin, acctKeyOf, acctKeyUser, ACCT_THRESHOLD, _resetAcctMemoryForTest, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf } from './acctGate.js';
 import { loadGpuGuestSettings, resolveVmCreds, gpuGuestSettingsLoadError } from '../gpu/settings.js';
 import { createAuthBreaker, runWithBreakerWarmup, isUnreadStop } from '../util/authGuard.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
@@ -77,11 +77,11 @@ export const vcenterList = (demo = deps.isMockMode()) => (demo
   : (deps.loadVcenterConfig().vcenters || []));
 
 /**
- * vSphere 가 관리하는 시스템 VM(vCLS — 고객이 로그온할 수 없다)인가. 판정은 `veeam/backupStatus.js isSystemVm` 의 이름 규칙과 같다(이름이 vCLS 로 시작 · 대소문자 무시).
- * 점검 R11: 후보에 넣으면 공용 계정이 거부되고, 이름이 이어진 vCLS 셋이 연속 거부 3번으로 회로 차단기를 끊어 그 계정의 남은 대상이 전부 건너뛰고
- * 계정 정지 · 30분 식힘이 됐다. 스냅샷 VM 에는 managedBy 칸이 없다(vmcfg 캐시에만 — 그래서 이름으로만 본다).
+ * vSphere 가 관리하는 시스템 VM(vCLS — 고객이 로그온할 수 없다)인가 — 점검 R11: 후보에 넣으면 공용 계정이 거부되고, 이름이 이어진 vCLS 셋이 연속 거부 3번으로
+ * 회로 차단기를 끊어 그 계정의 남은 대상이 전부 건너뛰고 계정 정지 · 30분 식힘이 됐다. 11회차 R11-M1: 판정은 acctGate.js 하나(OS 판별 · 게스트 조사도 같이 쓴다) —
+ * 예전 자리에서도 쓴다(시험 · 호출처).
  */
-export const isSystemVm = (v) => /^vcls/i.test(String(v?.name || ''));
+export { isSystemVm };
 /**
  * 후보 — 이 포탈이 직접 수집하는 vCenter 의 VM(템플릿 · vCLS 시스템 VM 제외). 위임 · 끈 vCenter 의 VM 은 수만 센다.
  * @returns {{ candidates: object[], delegated: number, notDirect: number, system: number }}
@@ -374,8 +374,8 @@ async function executeRun(run, targets, cfg, { now }) {
   try { regIds = [...new Set([...regIds, ...(deps.loadVcenterConfig()?.vcenters || []).map((v) => v?.id).filter((x) => typeof x === 'string')])]; } catch { /* 이 회차의 vCenter 만 */ }
   // 첫 성공 전 하나씩(워밍업) — 계정 판정은 하지 않는다(allow · fail 은 쓰지 않음 · 계정 판정은 acctGate.js createAcctRun 이 한다)
   const breaker = createAuthBreaker({ threshold: ACCT_THRESHOLD });
-  /** 이 대상의 계정 — 없으면 null(Windows 에 Linux 공용 계정으로 넘어간 것은 쓰지 않는다 — 머리말). */
-  const credsFor = (cs, t) => { const cr = deps.resolveVmCreds(cs.gset, t.vcenterId, t.vmId, t.os === 'windows'); return !cr?.username || (t.os === 'windows' && cr.source === 'vc') ? null : cr; };
+  /** 이 대상의 계정 — 없으면 null(Windows 에 Linux 공용 계정으로 넘어간 것은 쓰지 않는다 — 머리말 · 판정은 acctGate guestCredsOf 하나 — 세 도구 공용 · 11회차 R11-M1). */
+  const credsFor = (cs, t) => guestCredsOf(deps.resolveVmCreds(cs.gset, t.vcenterId, t.vmId, t.os === 'windows'), t.os === 'windows');
   // 살아 있는 vCenter 세션(확인 호출에 쓴다 — 로그아웃 전에 빠진다) · 게스트 작업 관리자 참조(L5 — vCenter 를 시작할 때 한 번 · 세션과 무관해 다시 로그인해도 그대로)
   const sessions = new Map();
   const managers = new Map();
@@ -422,11 +422,13 @@ async function executeRun(run, targets, cfg, { now }) {
   const rnd = typeof deps.random === 'function' ? deps.random : Math.random;
   const stoppedSkips = new Map();   // vCenter → 이 수동 전체 회차가 건너뛸 VM 정지 대상
   for (const [vcId, list] of byVc) {
-    for (let i = list.length - 1; i > 0; i -= 1) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+    shuffleTargets(list, rnd);   // 세 도구 공용(acctGate — 11회차 R11-M1)
     if (!manual || run.selected) continue;
     const stoppedVm = (t) => {
       let cr = null;
-      try { cr = deps.resolveVmCreds(cred.gset, vcId, t.vmId, t.os === 'windows'); } catch { cr = null; }   // 대상 하나의 계정 풀이 오류가 회차를 멈추지 않게(그 대상은 일꾼에서 'error')
+      // 11회차 R11-L5: 실행기가 쓸 계정(credsFor — Windows 에 Linux 공용 계정을 쓰지 않음)으로 본다. 예전에는 resolveVmCreds 를 직접 써서, 다른 도구가 그 Linux 계정으로
+      //   Windows VM 에 남긴 VM 기록 때문에 '게스트 계정 없음' 이어야 할 Windows VM 이 vm-stopped 로 나왔다(주기 회차와 사유가 달랐다).
+      try { cr = credsFor(cred, t); } catch { cr = null; }   // 대상 하나의 계정 풀이 오류가 회차를 멈추지 않게(그 대상은 일꾼에서 'error')
       if (!cr?.username) return false;
       let rec = null; try { rec = gpuAuthGuard.peekAuthStop({ id: `vm|${vcId}|${t.vmId}`, username: cr.username, password: cr.password }); } catch { rec = null; }
       return !!rec && !isUnreadStop(rec);
@@ -511,8 +513,11 @@ async function executeRun(run, targets, cfg, { now }) {
         let creds = credsFor(cs, t);
         if (!creds) { await noCreds(cs); return; }
         // 주기 회차: 계정 기록 판단을 자리를 얻기 **전에** 한 번 — 다시 시도로 들어가는 vCenter 면 그 vCenter 는 첫 통함까지 한 번에 하나(acctGate probation ·
-        // 시도마다 추가 거부 ≤ 3). 건너뜀 여부는 자리를 얻은 뒤 지금 값으로 다시 본다(아래)
-        if (!manual) acct.periodic(vcId, creds);
+        // 시도마다 추가 거부 ≤ 3). 건너뜀 여부는 자리를 얻은 뒤 지금 값으로 다시 본다(아래).
+        // 사용자 결정(2026-12-12 '수동 회차에도 probation'): 수동 회차(전체 · 고른 대상 모두 — 같은 코어 · 같은 규칙)도 멈춰 있던(soft 기록 · 30분 지남) vCenter 는 첫 통함까지 하나씩.
+        //   고른 대상 회차는 대상이 하나면 원래 하나씩이라 달라지지 않는다(여럿이면 그 vCenter 안에서 하나씩 — 거부 ≤ 3).
+        const enter = (cr) => { if (!manual) acct.periodic(vcId, cr); else acct.manualProbation(vcId, cr); };
+        enter(creds);
         let gate = acct.gateOf(creds);
         let release = await acct.acquire(gate, vcId);
         try {
@@ -522,7 +527,7 @@ async function executeRun(run, targets, cfg, { now }) {
             const fresh = credsFor(cs, t);
             if (!fresh) { await noCreds(cs); return; }
             if (acctKeyOf(fresh) === gate.k) { creds = fresh; break; }
-            release(); creds = fresh; gate = acct.gateOf(creds); release = await acct.acquire(gate, vcId);
+            release(); creds = fresh; enter(creds); gate = acct.gateOf(creds); release = await acct.acquire(gate, vcId);
           }
           const stopId = `vm|${vcId}|${t.vmId}`;
           // dev — 디스크의 정지 기록(다른 도구와 공유)용: 원래 표기. bdev — 이 회차의 차단기(메모리 · 워밍업)용: 표기와 무관한 계정 키(R2-M4)
@@ -535,18 +540,20 @@ async function executeRun(run, targets, cfg, { now }) {
           if (regWhy()) { notRun.paused += 1; return; }
           if (!manual) {
             // 10회차 L3: VM 단위도 authStopFor(정지 기록 파일을 못 읽는 동안 지문마다 한 대상이 탐침 — 예전 peekAuthStop 은 탐침을 주지 않아 전 대상이 건너뛰었다).
-            //   못 읽음 정지(탐침을 기다림 · 거부된 지문)는 인증 실패가 아니다 — 결과를 넣지 않는다(지난 결과 유지 · 노트).
-            const vs = gpuAuthGuard.authStopFor(dev);
+            //   못 읽음 정지(탐침을 기다림 · 거부된 지문)는 인증 실패가 아니다 — 결과를 넣지 않는다(지난 결과 유지 · 노트). 판단은 acctGate vmStopOf 하나(세 도구 공용 — 11회차 L8)
+            const vs = vmStopOf(gpuAuthGuard, dev);
             if (vs) {
-              if (isUnreadStop(vs)) { run.stopsUnread = (run.stopsUnread || 0) + 1; return; }
+              if (vs.unread) { run.stopsUnread = (run.stopsUnread || 0) + 1; return; }
               await ingest(run, t, { failure: { code: 'auth-stopped' } }); return;
             }
-            // 계정 단위 기록 — 갈래마다 사실대로(R4-L8 · R5-L3) · soft(근거 없음 · 확인하지 못함)는 멈춘 지 30분 뒤 첫 주기 회차가 한 번 다시(사용자 결정 · acctGate 머리말)
+            // 계정 단위 기록 — 갈래마다 사실대로(R4-L8 · R5-L3) · soft(근거 없음 · 확인하지 못함)는 멈춘 지 30분 뒤 첫 주기 회차가 한 번 다시(사용자 결정 · acctGate 머리말).
+            // 11회차 C6: 다시 시도해도 거부된 기록(표지)이면 -spent 코드 — 그 글은 '한 번 다시' 를 말하지 않는다(주기는 더 시도하지 않음 · 수동으로 확인)
             const v = acct.periodic(vcId, creds);
             if (v.skip) {
               if (v.unread) { run.stopsUnread = (run.stopsUnread || 0) + 1; return; }
-              const code = v.kind === 'vc-only' ? 'vc-nobasis' : v.kind === 'unconfirmed' ? 'acct-unconfirmed' : 'auth-stopped';
-              if (code !== 'auth-stopped') run.noBasisSkips = (run.noBasisSkips || 0) + 1;
+              const code = v.kind === 'vc-only' ? (v.spent ? 'vc-nobasis-spent' : 'vc-nobasis') : v.kind === 'unconfirmed' ? (v.spent ? 'acct-unconfirmed-spent' : 'acct-unconfirmed') : 'auth-stopped';
+              if (code === 'vc-nobasis' || code === 'acct-unconfirmed') run.noBasisSkips = (run.noBasisSkips || 0) + 1;
+              else if (code !== 'auth-stopped') run.spentSkips = (run.spentSkips || 0) + 1;
               await ingest(run, t, { failure: { code } }); return;
             }
           }
@@ -560,7 +567,8 @@ async function executeRun(run, targets, cfg, { now }) {
             }
             // 6회차 R5-L2: 식힘으로 건너뛴 수동 회차는 노트에 — 몇 대 · 언제부터 다시(말없이 건너뛰지 않게)
             if (bw.why === 'vc-cool' && manual) { run.coolSkips = (run.coolSkips || 0) + 1; run.coolUntil = Math.max(run.coolUntil || 0, bw.until); }
-            await ingest(run, t, { failure: { code: 'vc-nobasis' } }); return;
+            // 11회차 C6: 그 vCenter 의 기록이 '다시 시도해도 거부'(이 회차가 다시 시도로 다시 멈춘 것 포함)면 -spent 코드
+            await ingest(run, t, { failure: { code: bw.spent ? 'vc-nobasis-spent' : 'vc-nobasis' } }); return;
           }
           const moref = morefOf(t.vmId, vcId);
           const h = hostByName.get(t.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
@@ -584,9 +592,12 @@ async function executeRun(run, targets, cfg, { now }) {
               // 점검 R2: 출력 파일 자리를 다른 계정이 먼저 차지했다 — 스크립트는 돌지 않았고 포탈은 그 파일을 읽지 않았다
               if (r?.outputBlocked) { await ingest(run, t, { failure: { code: 'out-blocked' } }); return; }
               const stdout = String(r.stdout || '');
-              // 10회차 L2: 결과 파일을 받지 못했다(포탈 → ESXi 전송 · 요청 실패) — 빈 출력('출력 없음')으로 넣지 않는다
-              if (!stdout && r?.readFailed) { const kind = r.readFailed.transfer ? 'guest-xfer' : 'error'; failNote(run, kind, t, r.readFailed.error); await ingest(run, t, { failure: { code: kind } }); return; }
+              // 11회차 R11-L7: 끝나지 않은 대상은 시한이 먼저(예전에는 빈 출력 받기 실패가 '실행 실패' 로 시한을 가렸다)
               if (!r.ended && !stdout.includes('OSSEC1 H ')) { await ingest(run, t, { failure: { code: 'timeout' } }); return; }
+              // 10회차 L2: 결과 파일을 받지 못했다(포탈 → ESXi 전송 · 요청 실패) — 빈 출력('출력 없음')으로 넣지 않는다.
+              // 11회차 R11-L7: 게스트가 크기 0 이라고 알린 파일(readFailed.empty — ESXi 가 빈 파일 받기에 404 를 줄 수 있다)은 받기 실패가 아니라 빈 출력이다 —
+              //   오류 출력(실행 정책이 막음 등)과 함께 넣어 보안 서비스의 분류에 맡긴다(예전에는 '실행 실패' 가 그 사유를 가렸다).
+              if (!stdout && r?.readFailed && r.readFailed.empty !== true) { const kind = r.readFailed.transfer ? 'guest-xfer' : 'error'; failNote(run, kind, t, r.readFailed.error); await ingest(run, t, { failure: { code: kind } }); return; }
               await ingest(run, t, { nonce, output: { stdout, stderr: String(r.stderr || ''), ms: Math.max(0, now() - t0) } });
             } catch (e) {
               if (isGpuAuthError(e)) {
@@ -600,7 +611,10 @@ async function executeRun(run, targets, cfg, { now }) {
                 // 멈춘 회차 · 결과 저장이 멈춤으로 실패 — 게스트 오류로 삼켜 'error' 로 다시 넣지 않는다(반증 3b-1). 멈춤 사유를 던진다(뜻밖의 오류로 세지 않게)
                 if (run.halt) throw run.halt;
                 if (STOP_RUN(e)) throw e;
-                breaker.neutral();
+                // 11회차 K1: 게스트가 계정을 받아들인 뒤의 오류(올리기 전송 실패 · 시작 뒤 실패 등 — guestops logonAccepted)는 계정이 통한 것이다 — 통함으로 넘긴다
+                //   (다시 시도 중인 vCenter 의 한 번에 하나 · 계정 문이 그런 오류만으로 끝까지 닫혀 있던 것 — 반증 11회차 재현 G). 대상의 결과는 그 오류 그대로.
+                if (guestLogonAccepted(e)) { gpuAuthGuard.clearAuthStop(stopId); breaker.ok(bdev); acct.succeed(gate, vcId, gen0, creds, { vcId, moref, creds }); }
+                else breaker.neutral();
                 const kind = guestErrorKind(e);
                 // D4: 세션 끊김 — 이 대상에 결과를 넣지 않고(지난 결과 유지) 그 vCenter 에 한 번 다시 로그인(이 대상을 다시 돌리지는 않는다)
                 if (kind === 'vc-session') { notRun.lost += 1; failNote(run, kind, t, e?.message); await lost(gen); return; }
@@ -626,7 +640,7 @@ async function executeRun(run, targets, cfg, { now }) {
   // 4회차 보완 F2: 수동 전체 회차는 **그 vCenter 대상의 계정(같은 자격)에 계정 정지 기록이 있는 vCenter 를 뒤로** — 첫째 열쇠.
   //  왜: 공용 계정이 앞 순서의 vCenter 들에서만 틀린 환경에서 수동 회차가 매번 그곳부터 두드려 '어디서도 통한 적 없음 · 합 4' 로 끊기고 뒤의 정상
   //  vCenter 에 닿지 못했다(주기 회차는 기록이 있는 vCenter 를 건너뛰어 스스로 회복하지만 수동은 기록을 무시한다). 정상 vCenter 가 먼저 돌면 계정이
-  //  어디선가 통해 기록이 있는 vCenter 는 그 vCenter 만 멈춘다(acctGate vcStop — 거부 ≤ max(3, 동시 수)).
+  //  어디선가 통해 기록이 있는 vCenter 는 그 vCenter 만 멈춘다(acctGate vcStop — 거부 ≤ max(3, 동시 수 + 2) · 11회차 R11-L4 정정).
   //  '상한으로 못 돈 vCenter 를 앞에' 는 둘째 열쇠(같은 무리 안에서) — 기록이 있는 vCenter 는 주기 회차가 어차피 건너뛰므로 앞세울 까닭이 약하고,
   //  기록이 있는 vCenter 를 앞세우면 위의 끊김이 다시 난다. 주기 회차 · 대상 id 를 준 수동은 이 열쇠를 쓰지 않는다(기록이 있으면 주기는 건너뛴다).
   const acctStopped = new Set();
@@ -683,6 +697,8 @@ export function runNote({ run, unfinished, broken, vcNames, now }) {
   }
   // 10회차: 멈춘 지 30분 뒤 첫 주기 회차도 한 번 다시 시도한다(사용자 결정) — 앞부분('멈춘 지 30분 뒤 지금 점검')은 예전 글 그대로(시험 · 화면이 대조)
   if (run.noBasisSkips) notes.push(`'근거 없음' · '확인하지 못함' 정지 기록으로 건너뛴 대상 ${run.noBasisSkips}개(멈춘 지 30분 뒤 지금 점검으로 다시 확인 · 다음 주기 회차도 한 번 다시 시도)`);
+  // 11회차 C6: 다시 시도해도 거부된 기록(표지)으로 건너뛴 것은 '한 번 다시' 를 말하지 않는다
+  if (run.spentSkips) notes.push(`다시 시도해도 거부된 정지 기록으로 건너뛴 대상 ${run.spentSkips}개(주기 회차는 더 시도하지 않음 — 계정을 고친 뒤 지금 점검으로 확인)`);
   // '약 M분 뒤' 는 그 회차에서 건너뛴 것 가운데 **가장 늦게 풀리는 것** 기준(여러 계정 · 여러 vCenter 가 다른 때 멈췄으면 이른 쪽은 더 일찍 되지만,
   // 이 노트를 보고 그 시각에 다시 누르면 건너뛴 것이 모두 풀려 있다 — 7회차 R6-L1 · 반증 6회차 관찰)
   const mins = (until) => Math.max(1, Math.ceil((until - now()) / 60_000));

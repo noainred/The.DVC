@@ -89,8 +89,9 @@ export function parseLinuxFailOutput(stdout, { nowMs = Date.now() } = {}) {
   return fails;
 }
 
+// 11회차(반증 10회차 남긴 것 K6): powershell 은 절대 경로로 — cmd 는 이름만 준 실행 파일을 작업 폴더에서 먼저 찾는다(OS 보안 script.js 와 같은 꼴)
 const WIN_SCRIPT = (n) =>
-  '@echo off\r\npowershell -NoProfile -Command "try { Get-WinEvent -FilterHashtable @{LogName=\'Security\';Id=4625} -MaxEvents ' + n +
+  '@echo off\r\n"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command "try { Get-WinEvent -FilterHashtable @{LogName=\'Security\';Id=4625} -MaxEvents ' + n +
   ' -ErrorAction Stop | ForEach-Object { $x=[xml]$_.ToXml(); $u=($x.Event.EventData.Data | Where-Object {$_.Name -eq \'TargetUserName\'}).\'#text\'; ' +
   '$ip=($x.Event.EventData.Data | Where-Object {$_.Name -eq \'IpAddress\'}).\'#text\'; ' +
   'Write-Output (\'F|\'+$u+\'|\'+$ip+\'|\'+$_.TimeCreated.ToUniversalTime().ToString(\'o\')) } } catch { Write-Output \'NOACCESS\' }"\r\n';

@@ -64,6 +64,37 @@ describe('guestAuthLines (F2)', () => {
     const lines = guestAuthLines({ jobStopped: { attempts: null } });
     expect(lines[0]).not.toContain('실패 0회');
   });
+
+  // 11회차(반증 10회차 남긴 것 K5): 앞선 거부의 30분 식힘으로 건너뛴 것은 '연속 3회라' 가 아니다 — 사실과 언제 다시 되는지
+  it('식힘만으로 건너뜀(이 실행의 끊김 없음) — 연속 N회를 말하지 않고 약 N분 뒤를 말한다(두 모양)', () => {
+    const os = guestAuthLines({ breakerTripped: [], breakerSkipped: 5, breakerCool: 5, breakerCoolUntil: NOW + 12 * 60_000 }, { now: NOW });
+    expect(os.join(' ')).not.toContain('연속');
+    expect(os[0]).toContain('앞서 거부돼');
+    expect(os[0]).toContain('VM 5대');
+    expect(os[0]).toContain('이 실행에서 거부된 것이 아닙니다');
+    expect(os[0]).toContain('약 12분 뒤부터');
+    const gs = guestAuthLines({ breaker: { threshold: 3, tripped: [], skipped: 4, cool: 4, coolUntil: NOW - 60_000 } }, { now: NOW });
+    expect(gs.join(' ')).not.toContain('연속');
+    expect(gs[0]).toContain('지금은 다시 시도할 수 있습니다');
+  });
+
+  it('끊김과 식힘이 섞이면 둘로 나눠 센다 · 식힘 수를 싣지 않은 옛 기록은 끊김이 없을 때만 식힘으로 본다 · 풀리는 시각을 모르면 지어내지 않는다', () => {
+    const mix = guestAuthLines({ breakerTripped: [{ vcenterId: 'a' }], breakerSkipped: 9, breakerCool: 4, breakerCoolUntil: NOW + 60_000 }, { now: NOW });
+    expect(mix[0]).toContain('연속 3회라 남은 VM 5대');
+    expect(mix[1]).toContain('VM 4대');
+    const old = guestAuthLines({ breakerSkipped: 3 }, { now: NOW });
+    expect(old.join(' ')).not.toContain('연속');
+    expect(old[0]).toContain('멈춘 지 30분이 지나면');
+    expect(guestAuthLines({ breakerTripped: [1], breakerSkipped: 3 }, { now: NOW })[0]).toContain('연속 3회라 남은 VM 3대');
+    expect(guestAuthLines({ breaker: { tripped: [], skipped: 2, cool: 2 } }, { now: NOW })[0]).toContain('멈춘 지 30분이 지나면');
+  });
+
+  it('정지 기록 파일을 못 읽어 조사하지 않은 VM(vmUnread) — 인증 실패라고 말하지 않는다', () => {
+    const lines = guestAuthLines({ vmUnread: 3 });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('VM 3대');
+    expect(lines[0]).toContain('인증 실패가 확인된 것이 아닙니다');
+  });
 });
 
 describe('mailAuthStopText (F4) / netmonStopBadge (F5)', () => {
@@ -100,6 +131,7 @@ describe('문구 위생', () => {
     const all = [
       vcAuthSkipNote([{ vcenterId: 'vc1' }], { manual: '지금 수집' }),
       ...guestAuthLines({ vcStopped: [{ vcenterId: 'v' }], jobStopped: { attempts: 1 }, breaker: { tripped: [1], skipped: 2 }, vmStopped: 1, vmSkipped: 1 }, { manual: '지금' }),
+      ...guestAuthLines({ breaker: { tripped: [], skipped: 2, cool: 2, coolUntil: NOW + 60_000 }, vmUnread: 1 }, { now: NOW }),
       mailAuthStopText(stop, NOW),
       netmonStopBadge({ A: stop }, NOW).title,
     ].join('\n');

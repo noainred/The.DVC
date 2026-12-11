@@ -59,6 +59,17 @@ export function isVcSessionLost(e) {
   return !!e && (e.vcSessionLost === true || e.fault === 'NotAuthenticated');
 }
 /**
+ * 11회차 K1: 이 오류가 **게스트가 계정을 받아들인 뒤**에 났는가(runGuestScript 가 표지 logonAccepted 를 붙인다 — 게스트 계정을 싣는 호출 하나가 이미 통한 뒤의
+ * 거부 아닌 오류: 올리기 요청이 URL 을 돌려준 뒤의 전송 실패 · 시작 뒤의 실패 · 결과를 받지 못함 등). 계정 거부(guestAuth)면 아니다.
+ * 호출처(세 도구)는 이것을 '계정은 통함' 으로 넘긴다(다시 시도 중인 vCenter 의 한 번에 하나 · 계정 문을 연다 — 반증 11회차 재현 G: 올리기 전송 실패만 나는
+ * vCenter 가 동시 8 설정에서 끝까지 하나씩 돌았다). 올리기 요청(InitiateFileTransferToGuest)이 URL 을 돌려준 것을 계정 수락으로 보는 것은 vSphere 의 게스트
+ * 작업이 호출마다 게스트 계정을 확인한다는 이 파일의 전제(R3-1)에서 온다 — 실기 미확인.
+ */
+export function guestLogonAccepted(e) {
+  // xferFailed(올리기 단계 전송 실패 — upErr 가 붙임)는 올리기 요청이 URL 을 돌려준 뒤에만 선다(writeGuestFile transfer) — 그 자체가 수락의 증거
+  return !!e && (e.logonAccepted === true || e.xferFailed === true) && e.guestAuth !== true && e.authFailed !== true;
+}
+/**
  * 10회차 L2: 게스트 작업 오류의 갈래 — 'guest-perm'(vCenter 계정에 게스트 작업 권한 없음 · 게스트 안 권한 거부) · 'guest-xfer'(포탈 ↔ ESXi 파일 전송 실패 — 443 막힘 등) ·
  * 'vc-session'(vCenter 세션 끊김) · 'tools'(VMware Tools 응답 없음) · 'error'(그 밖). 계정 거부(guestAuth)는 여기서 가르지 않는다(호출처가 먼저 본다).
  * 판정은 출처에서 붙인 표지 · fault 타입이 먼저이고, 문구는 vSphere 의 그 문장만 좁게 본다.
@@ -299,7 +310,8 @@ async function readGuestFile(c, fileManager, vmRef, auth, guestPath, timeoutMs, 
       tries.push(`${candHost}${isOrig ? '(원본)' : ''}=${String(e.message || 'err').slice(0, 60)}`);
     }
   }
-  return { text: '', error: `파일 다운로드 실패(size=${size ?? '?'}B): ${tries.join(' | ')}`, transfer: size !== '0' };   // 10회차 L2: 크기 0 의 404 는 빈 파일일 수 있다
+  // 10회차 L2: 크기 0 의 404 는 빈 파일일 수 있다 · 11회차 R11-L7: 그때는 empty — 게스트가 크기 0 이라고 알린 파일은 받지 못한 것이 아니라 빈 파일이다(호출처가 빈 출력으로)
+  return { text: '', error: `파일 다운로드 실패(size=${size ?? '?'}B): ${tries.join(' | ')}`, transfer: size !== '0', ...(size === '0' ? { empty: true } : {}) };
 }
 
 const delFileXml = (fileManager, vmRef, auth, guestPath) => `<DeleteFileInGuest xmlns="urn:vim25"><_this type="GuestFileManager">${fileManager}</_this>${vmRef}${auth}` +
@@ -696,10 +708,13 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
   const cleanup = [];
   let authRejected = false;
   let ownDir = false;   // Linux 출력 폴더를 우리가 만든 것이 확인됐나(그때만 통째로 지운다 — 113 · 모름이면 남의 것일 수 있다)
+  // 11회차 K1: 게스트 계정을 싣는 호출 하나가 통했나(올리기 요청이 URL 을 돌려줌 — 그 뒤 전송만 실패해도) — 그 뒤의 거부 아닌 오류에 logonAccepted 를 붙인다
+  let accepted = false;
+  const wrote = (w) => { if (w?.ok || w?.transfer === true) accepted = true; return w; };
   try {
-    for (const f of files) { cleanup.push(f.path); const w = await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts }); if (!w.ok) throw upErr(`파일 업로드 실패(${f.path}): ${w.error}`, w); }
+    for (const f of files) { cleanup.push(f.path); const w = wrote(await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts })); if (!w.ok) throw upErr(`파일 업로드 실패(${f.path}): ${w.error}`, w); }
     cleanup.push(scriptPath);
-    const ws = await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts });
+    const ws = wrote(await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts }));
     if (!ws.ok) throw upErr(`스크립트 업로드 실패: ${ws.error}`, ws);
     // 후속 F-A: Linux 출력 폴더를 시작 **전에** 만든다 — 이 순간까지 이름은 포탈이 방금 고른 무작위 값이라 어디에도 보이지 않는다.
     //  ① 게스트 계정 거부 → 업로드와 같은 표시(호출부의 정지 · 차단기가 그대로 돈다) ② 이미 있음(FileAlreadyExists) → 스크립트를 돌리지 않고 outputBlocked
@@ -757,10 +772,12 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
     const err = await readGuestFile(c, fileManager, vmRef, auth, errFile, dl, dlHosts, `${vmMoref}.err`);
     if (err.authFailed) throw guestAuthError('오류 받기(InitiateFileTransferFromGuest) 게스트 계정 거부', err.error);
     const rawOut = (out.text || '').trim();
-    const readFailed = out.error && !rawOut ? { transfer: out.transfer === true, error: String(out.error).slice(0, 300) } : null;
+    // 11회차 R11-L7: empty — 게스트가 크기 0 이라고 알린 파일의 받기 실패(빈 출력 — 호출처는 오류 출력과 함께 분류에 맡긴다)
+    const readFailed = out.error && !rawOut ? { transfer: out.transfer === true, error: String(out.error).slice(0, 300), ...(out.empty === true ? { empty: true } : {}) } : null;
     return { ok: exitCode === 0 || (exitCode == null && ended), exitCode, ended, stdout: rawOut.slice(0, cap), stdoutTruncated: rawOut.length > cap, stderr: (err.text || '').trim().slice(0, 2000), ...fb, ...(readFailed ? { readFailed } : {}) };
   } catch (e) {
     if (e?.guestAuth || e?.authFailed) authRejected = true;
+    else if (accepted && e && typeof e === 'object') e.logonAccepted = true;   // 11회차 K1(guestLogonAccepted)
     throw e;
   } finally {
     if (!authRejected) cleanupGuest(c, [...cleanup.map((p) => delFileXml(fileManager, vmRef, auth, p)), ownDir ? delDirXml(fileManager, vmRef, auth, outDir) : null]);

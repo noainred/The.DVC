@@ -60,9 +60,15 @@ if command -v timeout >/dev/null 2>&1; then T="timeout 20"; fi
 o "H nonce=$N pid=$$ os=linux uid=$U v=1"; fl
 
 # L-AC-01 empty password accounts: names and count only (no hashes). only lines with a name (a blank line is not an account)
+# the count is printed only when awk read lines: an awk that cannot open the file (readable by test -r but denied on open - selinux, or gone
+# in between) still runs END in gawk and printed 0, a pass. no lines read (or no number) is a read failure (a real shadow file has root)
 if [ -r /etc/shadow ]; then
-  o "V L-AC-01 count $(awk -F: '$1!="" && $2==""{c++} END{print c+0}' /etc/shadow 2>/dev/null)"
-  o "V L-AC-01 names $(awk -F: '$1!="" && $2==""{print $1}' /etc/shadow 2>/dev/null | head -n 20 | tr '\n' ' ')"
+  SC=$(awk -F: '$1!="" && $2==""{c++} END{if (NR > 0) print c+0}' /etc/shadow 2>/dev/null)
+  case $SC in
+    ''|*[!0-9]*) o "E L-AC-01 fail" ;;
+    *) o "V L-AC-01 count $SC"
+       o "V L-AC-01 names $(awk -F: '$1!="" && $2==""{print $1}' /etc/shadow 2>/dev/null | head -n 20 | tr '\n' ' ')" ;;
+  esac
 else o "E L-AC-01 perm"; fi
 fl
 

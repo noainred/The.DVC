@@ -491,13 +491,15 @@ test('⑨ 호출부 분류표 — clearAuthStop 호출이 늘거나 줄면 성�
   // [전체 호출 수, 그중 verified:false 수]. 성공 신호 = 저장된 자격증명으로 로그인이 통한 직후. 정리 = 삭제 · 접속처 변경 · 낡은 기록 · 시도 없이 사람이 누른 해제.
   // 10회차 D2: 게스트 계정 단위 기록의 지우기(통함 — 세대 규칙 · 그 vCenter 의 근거 없음)는 세 도구 공용 판정 코어(ossec/acctGate.js — 둘 다 성공 신호)로 옮겼다 —
   //   ossec/runner.js 3 → 1 · inventory/osScanner.js 2 → 1 · security/guestScanScheduler.js 3 → 1(남은 것은 VM 단위 기록의 통함).
+  // 11회차 K1: 게스트가 계정을 받아들인 뒤의 오류(guestops guestLogonAccepted — 로그온 수락)도 VM 단위 기록의 통함(성공 신호)으로 — ossec/runner.js 1 → 2 ·
+  //   inventory/osScanner.js 1 → 2 · security/guestScanScheduler.js 1 → 3(+ K1 · 작업 계정 무리의 장부 가드가 acctGate 의 통함을 무리 작업마다 넘김 — 사용자 결정 R-L3).
   const TABLE = {
     'agent/bareosConfigPull.js': [1, 1], 'agent/veeamConfigPull.js': [2, 2], 'bareos/autoSetup.js': [2, 1], 'bareos/edgeSetup.js': [1, 1], 'bareos/service.js': [2, 0],
     'bmstor/poller.js': [2, 0], 'bmusage/poller.js': [5, 0], 'cvp/poller.js': [3, 0], 'diskbad/scan.js': [1, 0], 'focusmon/audit/prep.js': [1, 1], 'focusmon/audit/runner.js': [1, 0],
     'focusmon/collector.js': [3, 1], 'focusmon/runner.js': [1, 1], 'gpu/physicalPoller.js': [1, 0], 'gpu/poller.js': [1, 0], 'horizon/sessionPoller.js': [2, 1], 'idrac/poller.js': [2, 0],
-    'idrac/scanAuth.js': [1, 0], 'inventory/osScanner.js': [1, 0], 'isidu/collect.js': [2, 0], 'mail/service.js': [1, 0], 'net/monitor.js': [3, 2], 'nsx/registry.js': [1, 0], 'nsx/store.js': [1, 0], 'ossec/acctGate.js': [2, 0], 'ossec/runner.js': [1, 0],
+    'idrac/scanAuth.js': [1, 0], 'inventory/osScanner.js': [2, 0], 'isidu/collect.js': [2, 0], 'mail/service.js': [1, 0], 'net/monitor.js': [3, 2], 'nsx/registry.js': [1, 0], 'nsx/store.js': [1, 0], 'ossec/acctGate.js': [2, 0], 'ossec/runner.js': [2, 0],
     'pdu/poller.js': [1, 0], 'routes/admin/gpuGuest.js': [2, 0], 'routes/admin/veeam.js': [4, 3], 'routes/admin/veeamEm.js': [3, 2], 'routes/api/bareosBackup.js': [2, 1],
-    'sanswitch/flowJobs.js': [1, 0], 'sanswitch/poller.js': [1, 0], 'security/guestScanScheduler.js': [1, 0], 'storage/authGuard.js': [1, 0], 'storage/inspect/runner.js': [1, 0],
+    'sanswitch/flowJobs.js': [1, 0], 'sanswitch/poller.js': [1, 0], 'security/guestScanScheduler.js': [3, 0], 'storage/authGuard.js': [1, 0], 'storage/inspect/runner.js': [1, 0],
     'storage/nodeLoadPoller.js': [1, 0], 'storage/poller.js': [1, 0], 'store.js': [1, 0], 'vcenter/registry.js': [1, 0], 'veeam/em/poller.js': [1, 0], 'veeam/poller.js': [1, 0],
   };
   const walk = (dir, out = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p, out); else if (e.name.endsWith('.js')) out.push(p); } return out; };
