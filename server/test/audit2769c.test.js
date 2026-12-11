@@ -124,7 +124,7 @@ test('D4-01 조각 판본의 결과가 예전 한 문장과 같다(데이지체�
 });
 
 test('D4-01 큰 조회 동안 이벤트 루프가 돈다 — 최장 정지가 예전 한 문장 조회 시간의 절반 미만(비율 비교)', async () => {
-  pdb._resetForTest();   // 옛 모듈 연결은 닫지 않는다(워커도 그 파일을 쥔 채) — 따로 여는 연결은 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
+  pdb._resetForTest();   // 옛 모듈 연결을 닫고 워커가 놓을 때까지 기다린다(10회차) — 그래도 따로 여는 연결은 openRawDb(뒤에 열릴 모듈 연결 · 워커와 겹칠 수 있다)
   const conn = openRawDb(path.join(DIR, 'pdu.db'));
   closers.push(() => conn.close());
   conn.exec('DELETE FROM pdu_sample; DELETE FROM pdu_env; DELETE FROM pdu_bank;');
@@ -534,6 +534,21 @@ test('D4-06 연결 시험 — 편집 중인 다른 포트로 성공해도 저장
   assert.equal(C.sameConnIdentity(null, { host: 'a' }), false);
   // 엣지 isidu-test 도 같은 판정을 쓴다.
   assert.match(stripComments(read('isidu/edgeOps.js')), /clearStopId: saved && sameConnIdentity\(t, saved\) \? t\.id : ''/);
+});
+
+// 10회차(시험 스윕이 찾음): pdu/db.js _resetForTest 는 옛 모듈 연결을 닫고 WAL 워커가 그 파일 연결을 놓을 때까지 기다린다 —
+//   예전에는 닫지 않아 워커 등록이 남은 채 시험이 같은 파일을 따로 열어 썼다(bmusage/db.js 와 같은 꼴로).
+test('pdu/db.js _resetForTest — 옛 연결을 닫고 워커가 놓을 때까지 기다린다', async () => {
+  pdb._resetForTest();
+  await pdb.recordSnapshot({ id: 'reset-probe', collectedAt: NOW, units: [{ index: 1, powerW: 10 }], sensors: [] });
+  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/pdu/db.js'), 'utf8');
+  const body = src.slice(src.indexOf('export function _resetForTest'));
+  assert.match(body.split('\n')[0], /_db\?\.conn\?\.close\(\)[\s\S]*_walReleaseAllSyncForTest\(\)[\s\S]*_db = null/, '닫기 · 워커 놓기 · 비우기 순서');
+  pdb._resetForTest();
+  // 닫은 뒤에도 같은 파일을 다시 열어 쓸 수 있다(새 모듈 연결)
+  await pdb.recordSnapshot({ id: 'reset-probe', collectedAt: NOW + 60_000, units: [{ index: 1, powerW: 11 }], sensors: [] });
+  const st = await pdb.dbStats();
+  assert.ok(st.sample.n >= 2, JSON.stringify(st.sample));
 });
 
 // v3.18.8: 정리 훅은 파일 끝에서 등록한다 — 시험 사이에 최상위 await 가 있으면 앞 시험이 끝난 시점에 루트 after 가 먼저 돌아

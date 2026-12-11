@@ -19,7 +19,7 @@ import { config } from '../config.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
-import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.82: 체크포인트 · WAL 다시 시작은 워커 — 주 쓰기는 차례를 기다린다
+import { walWriteTurn, _walReleaseAllSyncForTest } from '../util/walCheckpointer.js';   // v3.82: 체크포인트 · WAL 다시 시작은 워커 — 주 쓰기는 차례를 기다린다
 import { createYielder, yieldTurn } from '../util/timeSlice.js';
 const lockRetry = createLockRetry();
 
@@ -379,4 +379,6 @@ export async function dbStats() {
   return { file: FILE, bytes, retainDays: RETAIN_DAYS, sample: q('pdu_sample'), env: q('pdu_env'), bank: q('pdu_bank') };
 }
 
-export function _resetForTest() { lockRetry.ok(); _db = null; _tick = 0; _unavailable = false; }
+// 시험 전용: 옛 연결을 닫고 워커가 그 파일 연결을 놓을 때까지 동기로 기다린다(bmusage/db.js 와 같은 꼴 — 10회차 스윕이 찾음: 예전에는 닫지 않아
+//   워커 등록이 남은 채 시험이 같은 파일을 따로 열어 썼다).
+export function _resetForTest() { lockRetry.ok(); try { _db?.conn?.close(); } catch { /* 이미 닫힘 */ } _walReleaseAllSyncForTest(); _db = null; _tick = 0; _unavailable = false; }
