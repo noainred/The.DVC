@@ -557,7 +557,7 @@ test('X3 — 지금 점검을 누르면 보내는 동안 앞 알림을 지운다
   p.reply(409, { ok: false, error: 'no-targets', message: '점검할 대상이 없습니다 — 건너뜀: 끈 vCenter 3' });
 }, (api) => { api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(null, null) }); });
 
-test('W3-4 — 늦게 닿은 옛 전체 현황(도는 중)은 더 새 /service(안 돎)가 있으면 지켜보기를 심지 않는다(군더더기 끝 처리 없음)', async ({ page, api }) => {
+test('W3-4 — 늦게 닿은 옛 전체 현황(도는 중)은 더 새 /service(안 돎)가 있으면 지켜보기를 심지 않는다(군더더기 끝 처리 없음) · 어긋난 두 응답은 확인 읽기 한 번(I13)', async ({ page, api }) => {
   await api.waitCount('GET /service', 1); await settle(page);
   const old = api.hold('GET /');
   await head(page, '다시 읽기').click();
@@ -566,9 +566,30 @@ test('W3-4 — 늦게 닿은 옛 전체 현황(도는 중)은 더 새 /service(�
   old.reply(200, base({ running: runOf('x1', 5), mark: 81 }));
   await waitMark(page, 81);
   const g = api.count('GET /'); const v = api.count('GET /service');
-  await page.clock.runFor(20_000); await settle(page);
-  check1(api.count('GET /') === g && api.count('GET /service') === v, `옛 전체 현황이 지켜보기를 심어 요청이 더 갔습니다(전체 현황 +${api.count('GET /') - g} · 진행 +${api.count('GET /service') - v} — W3-4)`);
   check1(!(await visible(page, '.oss-run')), '옛 전체 현황 때문에 진행 띠가 떴습니다');
+  // 두 응답이 어긋났다(옛 전체 현황은 도는 중 · 더 새 /service 는 안 돎 — 두 요청이 서버에 닿은 사이에 회차가 시작했거나 끝났다) — 지켜보기는 심지 않고
+  // 확인 읽기를 한 번(I13 다 · 반증 10회차 살아남 검사: 그 사이 시작한 회차를 2분 동안 띠 없이 두었다). 그 확인이 둘 다 안 돎이면 더 묻지 않는다
+  await page.clock.runFor(20_000); await settle(page);
+  check1(api.count('GET /') === g + 1 && api.count('GET /service') === v + 1, `어긋난 두 응답의 확인 읽기가 한 번이 아닙니다(전체 현황 +${api.count('GET /') - g} · 진행 +${api.count('GET /service') - v} — W3-4 · I13)`);
+  check1(!(await visible(page, '.oss-run')), '확인 읽기가 안 돎인데 진행 띠가 떴습니다');
+  await page.clock.runFor(60_000); await settle(page);
+  check1(api.count('GET /') === g + 1 && api.count('GET /service') === v + 1, `확인 읽기가 둘 다 안 돎인데 더 물었습니다(상시 폴링 — I10 · 전체 현황 +${api.count('GET /') - g - 1} · 진행 +${api.count('GET /service') - v - 1})`);
+});
+
+test('I13 다 — 늦게 닿은 옛 전체 현황이 보인 회차가 실제로 도는 중이면(그 사이 시작) 확인 읽기가 지켜보기를 연다(서버는 도는데 띠 없이 멈추지 않음)', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  const old = api.hold('GET /');
+  await head(page, '다시 읽기').click();
+  await old.arrived;
+  await api.waitCount('GET /service', 2); await settle(page);   // 이 /service 는 회차가 시작하기 전에 닿음 — 안 돎
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(runOf('x2', 3), null) });
+  api.handlers['GET /'] = () => ({ status: 200, body: base({ running: runOf('x2', 3), mark: 181 }) });
+  old.reply(200, base({ running: runOf('x2', 1), mark: 82 }));
+  await waitMark(page, 82);
+  check1(!(await visible(page, '.oss-run')), '옛 전체 현황 하나로 진행 띠가 떴습니다(W3-4 — 더 새 /service 는 안 돎)');
+  await page.clock.runFor(4_000); await settle(page, 10);
+  await waitMark(page, 181, '어긋난 두 응답의 확인 읽기(전체 현황)가 가지 않았습니다(I13)');
+  await waitVisible(page, '.oss-run', { hasText: '3 / 100대' }, '확인 읽기가 그 회차(x2)를 보였는데 진행 띠가 없습니다(I13)');
 });
 
 test('W3-5 · W3-6 — 403 회복 때 보이는 탭만 읽고 · 403 화면에서 다른 사유의 실패는 그 사유로', async ({ page, api }) => {
@@ -1089,6 +1110,59 @@ test('R17 — 403 뒤 /service 가 살아나면 못 읽음으로 보지 않는�
   await head(page, '다시 읽기').click(); await waitMark(page, 162);
   check1(await visible(page, '.oss-run'), "/service 가 살아 있는데 전체 현황의 '안 돎' 이 지켜보기를 끝냈습니다(403 상태가 남음 — R17)");
   h.reply(200, svcBody(runOf('r9', 6), null));
+});
+
+test('W10-1 — 오류 상자의 다시 읽기는 /service 도 묻는다 · 권한이 돌아오면 띠에 권한 안내 없이 3초 폴링 · 보안 서비스 탭도 새 값', async ({ page, api }) => {
+  await waitVisible(page, '.oss-run', { hasText: '5 / 100대' }, '도는 회차인데 진행 띠가 없습니다');
+  // 도구 거부 — 전체 현황 · /service 둘 다 403(권한 안내)
+  api.handlers['GET /'] = () => ({ status: 403, body: { ok: false, error: 'forbidden', reason: '이 도구를 볼 권한이 없습니다' } });
+  api.handlers['GET /service'] = () => ({ status: 403, body: { ok: false, error: 'forbidden' } });
+  const v0 = api.count('GET /service');
+  await head(page, '다시 읽기').click();
+  await api.waitCount('GET /service', v0 + 1);
+  await waitVisible(page, '.access-denied .ad-title', { hasText: '권한이 없습니다' }, '403 인데 권한 안내가 없습니다');
+  await settle(page);
+  // 권한 회복 — 오류 상자의 다시 읽기(사람의 동작)는 두 경로를 묻는다
+  api.handlers['GET /'] = () => ({ status: 200, body: base({ running: runOf('r1', 6), mark: 171 }) });
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(runOf('r1', 7), null) });
+  const v = api.count('GET /service');
+  await page.locator('.oss .oss-actions button', { hasText: '다시 읽기' }).click();
+  await api.waitCount('GET /service', v + 1).catch(() => { throw new Fail('오류 상자의 다시 읽기가 /service 를 묻지 않았습니다(W10-1)'); });
+  await waitMark(page, 171); await settle(page, 10);
+  await waitVisible(page, '.oss-run', undefined, '회복했는데 진행 띠가 없습니다');
+  check1(!(await visible(page, '.oss-run', { hasText: '권한이 없어' })), "권한이 돌아왔는데 띠에 '권한이 없어 더 묻지 않습니다' 가 남았습니다(W10-1)");
+  const gap = await fireNext(page, api, 'GET /service', '/service');
+  check1(gap === 3_000, `회복한 뒤 진행 조회 타이머가 3초가 아닙니다(${gap}ms — /service 403 이 남으면 묻지 않는다)`);
+  await waitVisible(page, '.oss-run', { hasText: '7 / 100대' }, '회복한 뒤 띠가 /service 의 진행 수(7)를 보이지 않습니다');
+  await tab(page, '보안 서비스');
+  check1(!(await visible(page, 'p.oss-dim', { hasText: '새로 읽지 못하고 있습니다' })), '회복한 뒤 보안 서비스 탭이 새로 읽지 못한다고 합니다(W10-1)');
+}, (api) => {
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(runOf('r1', 5), null) });
+  api.handlers['GET /'] = () => ({ status: 200, body: base({ running: runOf('r1', 5) }) });
+});
+
+test('W10-2 — 실제 401(그 요청을 보낸 뒤 토큰이 바뀜)은 화면을 두고 세션이 바뀌었다는 한 줄 · 진행 조회는 3초 뒤 다시(거절로 멈추지 않음)', async ({ page, api }) => {
+  await waitVisible(page, '.oss-run', { hasText: '5 / 100대' }, '도는 회차인데 진행 띠가 없습니다');
+  // 그 요청이 가는 동안 다른 창에서 다시 로그인한 꼴 — api.js 는 그 401 에 세션을 끝내지 않고 상태 없는 오류를 던진다(expireSession)
+  const swap = () => page.evaluate(() => localStorage.setItem('vmportal.token', 'w10-2-new-token'));
+  const hs = api.hold('GET /service');
+  await fireNext(page, api, 'GET /service', '/service').catch(() => {});
+  await hs.arrived; await swap();
+  hs.reply(401, { ok: false, error: 'unauthorized' });
+  await settle(page, 8);
+  check1(!(await visible(page, '.oss-run', { hasText: '권한이 없어' })), '실제 401 을 권한 거절로 보아 띠에 권한 안내가 떴습니다(W10-2)');
+  const gap = await fireNext(page, api, 'GET /service', '/service');
+  check1(gap === 3_000, `실제 401 뒤 진행 조회 타이머가 3초가 아닙니다(${gap}ms — 거절로 멈추면 묻지 않는다)`);
+  const hb = api.hold('GET /');
+  await head(page, '다시 읽기').click(); await hb.arrived;
+  await page.evaluate(() => localStorage.setItem('vmportal.token', 'w10-2-newer-token'));
+  hb.reply(401, { ok: false, error: 'unauthorized' });
+  await waitVisible(page, '.oss-stale', { hasText: '로그인 세션이 바뀌어 그 요청이 거절됐습니다' }, "전체 현황의 실제 401 에 '세션이 바뀌었다' 는 한 줄이 없습니다(W10-2 — 예전: '응답이 늦거나 연결이 끊겼습니다')");
+  check1(await page.locator('.oss-tab').count() === 5, '실제 401 에 탭이 사라졌습니다(가진 화면을 둬야 — 오류 상자 아님)');
+  await page.evaluate(() => localStorage.removeItem('vmportal.token'));
+}, (api) => {
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(runOf('r1', 5), null) });
+  api.handlers['GET /'] = () => ({ status: 200, body: base({ running: runOf('r1', 5) }) });
 });
 
 // ── 실행 ────────────────────────────────────────────────────────────────────────────────────────────────

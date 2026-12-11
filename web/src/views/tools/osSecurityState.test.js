@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import * as S from './osSecurityState.js';
 import * as W from './osSecurityWatch.js';
-import { Drive } from '../../test/_osSecWatchKit.js';
+import { Drive, expiredR } from '../../test/_osSecWatchKit.js';
 
 const TABS = [['overview', '전체 현황'], ['targets', '대상별'], ['checks', '항목별'], ['settings', '설정 · 예외'], ['service', '보안 서비스']];
 /** 띠(runView) — 없으면 null, 있으면 { kind, id, done } 만. */
@@ -153,11 +153,13 @@ describe('osSecurityState', () => {
     const delays = [W.timerPlan(d.s).delay];
     for (let i = 0; i < 4; i += 1) { d.do('tick', 'svc 500'); delays.push(W.timerPlan(d.s).delay); }
     expect(delays).toEqual([3000, 3000, 6000, 12000, 12000]);
-    // 403 · 401 이면 /service 를 시계로 묻지 않는다(전체 현황 36초 시계만)
-    for (const st of ['403', '401']) {
-      d = dv('open', 'base ok r1:1', 'svc ok r1:1', 'tick', `svc ${st}`);
-      expect(W.timerPlan(d.s)?.path ?? null).not.toBe('svc');
-    }
+    // 403 이면 /service 를 시계로 묻지 않는다(전체 현황 36초 시계만)
+    d = dv('open', 'base ok r1:1', 'svc ok r1:1', 'tick', 'svc 403');
+    expect(W.timerPlan(d.s)?.path ?? null).not.toBe('svc');
+    // 실제 401(상태 없는 실패 — api.js)은 거절이 아니다: 화면이 남는 401 은 다음 요청이 지금 토큰으로 간다 — 일시 실패처럼 3초 뒤 다시 묻는다
+    // (반증 10회차 W10-2 — 이 줄은 예전에 상태 401 을 지어 넣어 '멈춤' 을 기대했다. 운영에서 그 가지는 오지 않았다)
+    d = dv('open', 'base ok r1:1', 'svc ok r1:1', 'tick', 'svc 401');
+    expect(W.timerPlan(d.s)).toMatchObject({ path: 'svc', delay: W.SVC_POLL_MS });
     // 돌지 않고 지켜보지 않으면 시계 없음 · 지켜보기만 있어도(202 뒤 첫 /service 실패) 시계
     expect(W.timerPlan(dv('open', 'base ok -', 'svc ok -').s)).toBeNull();
     expect(W.timerPlan(dv('open', 'base ok -', 'svc ok -', 'run 202 r9', 'svc 500').s)?.path).toBe('svc');
@@ -298,7 +300,10 @@ describe('osSecurityState', () => {
   });
   it('반증 2회차 N3 · N6 · N2 · P12 — 권한 거절 · 머리 결과 글 이름 · 새로 읽는 중 잠금 · 401', () => {
     expect(S.loadOutcome({ ok: false, s: 403, j: { error: 'forbidden' } }, true)).toBe('error');
-    expect(S.loadOutcome({ ok: false, s: 401, j: null }, true)).toBe('error');
+    // 401 은 상태 없이 닿는다(api.js fetchJson) — 가진 화면이 있으면 한 줄 · 없으면 오류 상자(일시 실패와 같다 · W10-2). 글은 세션이 바뀌었다고 밝힌다
+    expect(S.loadOutcome(expiredR(), true)).toBe('stale');
+    expect(S.loadOutcome(expiredR(), false)).toBe('error');
+    expect(S.loadOutcome({ ok: false, s: 401, j: null }, true)).toBe('stale', '상태 401 이 붙어 와도 거절(오류 상자)이 아니다 — 다음 다시 읽기가 지금 토큰으로 간다(isDenied 와 같은 판정)');
     expect(S.loadOutcome({ ok: false, s: 500, j: null }, true)).toBe('stale');
     const m = { tone: 'bad', text: '점검할 대상이 없습니다', from: 't1', fromName: 'app-01' };
     expect(S.msgText(m, 'main')).toBe('app-01 — 점검할 대상이 없습니다');
@@ -308,7 +313,8 @@ describe('osSecurityState', () => {
     expect(S.msgText(null, 'main')).toBe('');
     expect(S.detailWritable({ d: { name: 'a' }, err: null, disabled: false, busy: false, loading: true })).toBe(false);
     expect(S.detailWritable({ d: { name: 'a' }, err: null, disabled: false, busy: false })).toBe(true);
-    expect(W.svcStale(dv('open', 'base ok -', 'svc 401').s)).toBe(true);
+    expect(W.svcStale(dv('open', 'base ok -', 'svc 401').s)).toBe(false, '실제 401 한 번은 거절이 아니다(W10-2)');
+    expect(W.svcStale(dv('open', 'base ok -', 'svc 401', 'reload', 'svc 401').s)).toBe(true, '이어지면 다른 실패처럼 못 읽음');
   });
   it('반증 3회차 W3-2 · W3-4 — 202 뒤 진행을 못 읽음 · 옛 전체 현황은 지켜보기를 심지 않음 · 스스로 다시 읽기', () => {
     const idle = ['open', 'base ok -', 'svc ok -'];
@@ -347,7 +353,8 @@ describe('osSecurityState', () => {
     const per = [];
     for (let i = 0; i < 8; i += 1) { d.do('tick', 'svc 500'); per.push(d.outPaths().includes('base')); if (d.s.base.q) d.do('base ok r9:1'); }
     expect(per).toEqual([false, true, false, false, true, false, false, true]);
-    for (const st of ['403', '401']) expect(dv(idle, 'run 202 r9', 'svc ok r9:1', 'tick', `svc ${st}`).outPaths()).toEqual(['base']);
+    expect(dv(idle, 'run 202 r9', 'svc ok r9:1', 'tick', 'svc 403').outPaths()).toEqual(['base']);
+    expect(dv(idle, 'run 202 r9', 'svc ok r9:1', 'tick', 'svc 401').outPaths()).toEqual([], '실제 401 은 첫 실패 — 일시 실패와 같다(W10-2 · 예전 기대 [\'base\'] 는 지어 넣은 상태 401 의 것)');
     expect(dv(idle, 'run 409 nt', 'svc 500').outPaths()).toEqual([]);
     expect(dv(idle, 'run 409 nt', 'svc 403').outPaths()).toEqual([]);
   });

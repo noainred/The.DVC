@@ -8,6 +8,8 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { stripComments } from '../../test/_stripComments.js';
+import { expiredR } from '../../test/_osSecWatchKit.js';
+import { API_401_MESSAGE } from './osSecurityText.js';
 
 const SRC = stripComments(fs.readFileSync(new URL('./OsSecurityTool.jsx', import.meta.url), 'utf8'));
 /** 이름 붙은 함수 컴포넌트 본문(다음 최상위 function 까지). */
@@ -103,7 +105,10 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(MAIN).not.toMatch(/loadOutcome\(/);
     expect(MAIN).not.toMatch(/r\.s === 503 && r\.j/);
     expect(SRC).not.toMatch(/onRetry=/);
-    expect(MAIN).toMatch(/if \(err\) return <div className="oss"><ErrorBox error=\{err\} \/>.*onClick=\{reloadBase\}>다시 읽기<\/button>/);
+    // 오류 상자의 다시 읽기는 사람의 동작 — 두 경로(reload)를 묻는다(반증 10회차 W10-1: 전체 현황만(reloadBase) 물어 권한이 돌아와도 /service 403 이 남았다)
+    expect(MAIN).toMatch(/if \(err\) return <div className="oss"><ErrorBox error=\{err\} \/>.*onClick=\{reloadFromErr\}>다시 읽기<\/button>/);
+    expect(MAIN).toMatch(/const reloadFromErr = useCallback\(\(\) => send\(\{ type: 'reload' \}\), \[send\]\);/);
+    expect(MAIN).not.toMatch(/type: 'reloadBase' \}\), \[send\]\)/);
     expect(MAIN).toMatch(/\{stale && <div [^>]*>.*보이는 값은 \{fmtTime\(infoAt\)\} 기준/);
   });
   it('J9 503 본문의 권한으로 탭을 보인다 · J12 지금 점검 잠금을 늘 푼다', () => {
@@ -172,6 +177,21 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(WATCH).toMatch(/send\(\{ type: 'reply', path, no, r \}\);/);
     expect(WATCH).toMatch(/return \(\) => \{ b\.alive = false; for \(const k of Object\.keys\(b\.live\)\) \{ if \(b\.live\[k\]\) b\.live\[k\]\.abort\(\); \}/);
     expect(SRC).toMatch(/fetchJson\(path, params \|\| \{\}, signal, \{ retries: 0 \}\)/);
+  });
+  it('W10-2 — 실제 401 의 꼴: api.js fetchJson 은 상태 없는 Error(글은 osSecurityText 의 API_401_MESSAGE)를 던지고 화면 readJson 은 e.status 를 s 로 싣는다', () => {
+    // 상태 기계는 401 가지를 두지 않는다(isDenied = 403) — 그 전제가 api.js 원문과 맞는지 여기서 대조한다. api.js 가 401 에 상태를 달면 이 시험이 먼저 깨진다
+    // (그때는 화면이 남는 401 — 다음 요청이 지금 토큰 — 을 거절로 볼지 다시 정해야 한다). 시험 도우미의 'svc 401' 은 이 꼴이다(expiredR)
+    const API = stripComments(fs.readFileSync(new URL('../../api.js', import.meta.url), 'utf8'));
+    const at = API.indexOf('export async function fetchJson(');
+    expect(at).toBeGreaterThan(0);
+    const body = API.slice(at, API.indexOf('\nexport ', at + 10));
+    const lines = body.split('\n').filter((l) => /res\.status === 401/.test(l));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`throw new Error('${API_401_MESSAGE}');`);
+    expect(lines[0]).not.toMatch(/status:|Object\.assign|HttpError/);
+    expect(SRC).toMatch(/catch \(e\) \{ return \{ ok: false, s: e\?\.status, j: e\?\.body \|\| null, e \}; \}/);
+    const r = expiredR();
+    expect([r.ok, r.s, r.j, r.e.message, 'status' in r.e]).toEqual([false, undefined, null, API_401_MESSAGE, false]);
   });
   it('J7 고른 항목이 바뀌면 앞 본문을 비운다(W10)', () => {
     expect(CHECKS).toMatch(/setOne\(null\);\s*if \(!sel \|\| !detail\) return;/);

@@ -104,7 +104,7 @@ export default function OsSecurityTool() {
   const [w, send] = useWatch(onEnded);
   const base = w.base.body;     // GET /tools/os-security(마지막 성공)
   const down = w.base.down;     // 503 본문(보안 서비스 사유만 — 반증 R16)
-  const err = w.base.err;       // 처음 읽기 실패 · 401/403 — 이미 보이는 화면이 있으면 stale 로(반증 R2)
+  const err = w.base.err;       // 처음 읽기 실패 · 403 — 이미 보이는 화면이 있으면 stale 로(반증 R2)
   const stale = w.base.stale;   // { text } 다시 읽기 실패 — 가진 화면을 두고 한 줄로 알린다
   const infoAt = w.base.at;     // base · down 의 요청을 **보낸** 시각(기준 시각 표기)
   const svc = w.svc.body;       // GET /service — 마지막으로 성공한 응답
@@ -113,7 +113,9 @@ export default function OsSecurityTool() {
   const rv = runView(w);        // 진행 띠의 상태(지켜보는 동안만 — I6)
   const running = !!rv;
   const rt = runStateText(rv, fmtTime);   // 띠 · 머리 · 지금 점검 설명이 같은 말로(W6-3)
-  const reloadBase = useCallback(() => send({ type: 'reloadBase' }), [send]);
+  // 오류 상자의 다시 읽기 — 사람의 동작이라 머리의 다시 읽기처럼 두 경로를 묻는다(반증 10회차 W10-1: 전체 현황만 물어 권한이 돌아와도 /service 403 이 남았다 · I9).
+  // 탭 새로 읽기 번호는 올리지 않는다 — 오류 상자 동안 탭은 그려지지 않고, 회복하면 서 있는 탭이 새로 마운트되며 한 번 읽는다(W3-5)
+  const reloadFromErr = useCallback(() => send({ type: 'reload' }), [send]);
 
   const info = base || down;                    // 503 본문에도 detail · canWrite · vcNames · catalog 가 실린다(점검 o4 · f5)
   const detail = !!info?.detail;
@@ -153,7 +155,7 @@ export default function OsSecurityTool() {
   const shown = (k) => tab === k || visited.has(k);
 
   // 처음 읽기 실패만 오류 상자 — ErrorBox 는 다시 시도 prop 을 받지 않는다(일시 미가용 화면의 '다시 시도' 는 페이지 새로고침). 제자리에서 다시 읽는 버튼을 둔다.
-  if (err) return <div className="oss"><ErrorBox error={err} /><div className="oss-actions left"><button type="button" className="btn" onClick={reloadBase}>다시 읽기</button></div></div>;
+  if (err) return <div className="oss"><ErrorBox error={err} /><div className="oss-actions left"><button type="button" className="btn" onClick={reloadFromErr}>다시 읽기</button></div></div>;
   if (!base && !down) return <Loading label="OS 보안 점검을 읽는 중" />;
   const ov = base?.overview;
   const last = headRun(ov?.lastRun, null);

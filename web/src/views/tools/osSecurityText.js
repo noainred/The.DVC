@@ -369,6 +369,13 @@ export function supervisorHint(sup) {
 export const isNotInstalled = (body) => body?.error === 'ossec-not-installed';
 export const NETWORK_ERROR_TEXT = '응답이 늦거나 연결이 끊겼습니다 — 잠시 뒤 다시 읽기로 다시 해 보세요.';
 /**
+ * api.js fetchJson 이 401 에 던지는 글 — 상태 없는 Error 다(세션 끝 처리 expireSession 뒤). 화면이 남아 이 글을 받는 것은 그 요청에 실은 토큰이
+ * 지금 토큰과 다를 때(세션 연장 · 다른 창에서 다시 로그인)뿐이라 '연결이 끊겼습니다' 가 아니라 그 사실을 쓴다(반증 10회차 W10-2).
+ * 이 글과 '상태 없음' 은 osSecurityToolSweep 이 api.js 원문과 대조한다 — api.js 가 바뀌면 그 시험이 먼저 깨진다.
+ */
+export const API_401_MESSAGE = '세션이 만료되었습니다. 다시 로그인하세요.';
+export const SESSION_CHANGED_TEXT = '로그인 세션이 바뀌어 그 요청이 거절됐습니다 — 다시 읽기로 다시 해 보세요.';
+/**
  * 서버 오류 → 화면 글. 503 은 '보안 서비스 응답 없음'.
  * 받는 모양: { status, body }(쓰기) · readJson 이 감싼 { ok, s, j, e }(읽기) · Error. 본문 없이 실패한 읽기(시한 · 연결 끊김 · 502 · 504)를
  * '[object Object]' 로 쓰던 것(점검 f6 — 감싼 객체를 글로 바꿨다)을 막는다.
@@ -386,6 +393,7 @@ export function errorText(e) {
   if (st === 403) return body?.reason || bmsg || '권한이 없습니다';
   if (st === 409) return bmsg || '다른 작업과 겹쳤습니다 — 새로 읽고 다시 하세요';
   if (bmsg) return bmsg;
+  if (st == null && (inner ?? e)?.message === API_401_MESSAGE) return SESSION_CHANGED_TEXT;
   if (st == null || st === 0 || st === 502 || st === 504 || st === 408) return NETWORK_ERROR_TEXT;
   // 본문 없는 실패의 Error 글은 api.js 의 '<경로> -> <상태>' 라 사람이 읽는 글이 아니다(반증 R10) — 상태 코드만 괄호로
   return `서버가 요청을 처리하지 못했습니다(HTTP ${st}) — 잠시 뒤 다시 읽기로 다시 해 보세요.`;

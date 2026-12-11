@@ -121,6 +121,11 @@ describe('osSecurityText', () => {
     expect(T.errorText({ ok: false, s: 503, j: { error: 'ossec-unavailable' }, e: new Error('x') })).toBe('보안 서비스가 응답하지 않습니다');
     expect(T.errorText({ status: 0, body: { message: 'Failed to fetch' } })).toBe('Failed to fetch');
     for (const x of [{ ok: false, s: undefined, j: null, e: {} }, {}, null, undefined]) expect(T.errorText(x)).not.toMatch(/object Object/);
+    // 반증 10회차 W10-2: 실제 401 은 상태 없는 Error(api.js 의 글)로 닿는다 — '연결이 끊겼습니다' 가 아니라 세션이 바뀌었다고(화면이 남는 401 은 그때뿐)
+    expect(T.errorText({ ok: false, s: undefined, j: null, e: new Error(T.API_401_MESSAGE) })).toBe(T.SESSION_CHANGED_TEXT);
+    expect(T.errorText(new Error(T.API_401_MESSAGE))).toBe(T.SESSION_CHANGED_TEXT);
+    expect(T.errorText({ ok: false, s: 500, j: null, e: new Error(T.API_401_MESSAGE) })).toMatch(/HTTP 500/, '상태가 있으면 그 상태의 글');
+    expect(T.SESSION_CHANGED_TEXT).not.toMatch(/[`(]/);
     // W15: 지난 대비 정렬 — 0 은 0 자리 · 값이 없으면 '' (뒤로)
     expect(T.deltaSort(41, 41)).toBe('0');
     expect(T.deltaSort(38, 41)).toBe('-3');
