@@ -32,8 +32,16 @@ export function parseOutput(stdout, { os, nonce }) {
   const known = new Set(checksFor(os).map((c) => c.id));
   const raw = String(stdout ?? '');
   const truncated = raw.length > OUT_MAX_CHARS;
-  const lines = raw.slice(0, OUT_MAX_CHARS).split(/\r?\n/, LINES_MAX + 1);
+  const body = raw.slice(0, OUT_MAX_CHARS);
+  const lines = body.split(/\r?\n/, LINES_MAX + 1);
   const out = { ok: false, header: null, items: {}, end: false, ignored: 0, truncated: truncated || lines.length > LINES_MAX };
+  // 마지막 줄이 줄바꿈 없이 끝났으면 잘린 줄일 수 있다(도는 중인 출력 파일을 읽음 · 길이 상한에서 자름) — **항목 줄(V · E · N)이면 버리고 센다**
+  // (반증 10회차 R-D1: 'lockout 10' 이 'lockout 1' 로 잘리면 통과였다). 다 받은 출력은 늘 줄바꿈으로 끝난다(스크립트의 o · OssecOut 이 줄마다 줄바꿈).
+  // 머리(H) · END 줄은 둔다 — 잘린 머리는 표지 · OS 가 맞지 않아 버려지거나 관리자 여부가 '모름' 이 될 뿐 판정을 만들지 않는다(겹침 줄 'busy=1' 만 오는 출력).
+  if (lines.length <= LINES_MAX && body !== '' && !body.endsWith('\n')) {
+    const tail = lines[lines.length - 1].slice(0, LINE_MAX_CHARS).replace(/^\uFEFF{1,4}/, '');
+    if (/^OSSEC1 [VEN] /.test(tail)) { lines.pop(); out.ignored += 1; }
+  }
   const item = (id) => {
     if (!Object.hasOwn(out.items, id)) out.items[id] = { fields: {}, error: null, na: false };
     return out.items[id];

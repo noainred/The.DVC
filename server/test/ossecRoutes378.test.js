@@ -2,7 +2,9 @@
  * v3.78 OS 보안 점검 1차 — 라우트(실제 api 라우터 · 실제 보안 서비스 · 데모 실행기).
  *
  *  ① 조회 범위 — 범위 계정은 자기 vCenter 의 수만 · 범위 밖 대상은 404.
- *  ② 관리자 판본 — 대상 이름 · 읽은 값 · 항목별 실패 대상 · 설정은 isAdminDetailUser 만(운영자 · 뷰어 · 데모 계정은 403 · 전체 현황에 이름 없음).
+ *  ② 관리자 판본 — 대상 이름 · 읽은 값 · 항목별 실패 대상 · 설정은 isAdminDetailUser 만(운영자 · 데모 계정은 403 · 전체 현황에 이름 없음).
+ *  ②-2 도구 권한 — 모든 경로가 requirePerm('tools')(설계 결정 3 '도구 권한 + 법인 범위'). 도구 권한이 없는 viewer 는 조회도 403 requiredPerm ['tools']
+ *       (반증 10회차 X-1 — 예전 이 시험은 viewer 의 조회 200 을 기대했다: 설계와 어긋난 구현 쪽 가정이었다. 다른 도구 라우트 376개는 viewer 에 403).
  *  ③ 바꾸는 것(설정 · 지금 점검)은 관리자 + 전체 범위 · 감사 로그(읽은 값 없음) · rev 409 · 형식 400.
  *  ④ 지금 점검은 202 · 동시에 두 번 누르면 하나만 시작(가드를 await 앞에서 — 처음 판의 틈).
  *  ⑤ 보안 서비스가 내려가면 503(값을 0 으로 바꾸지 않는다) · 상태 보기는 200 + up:false.
@@ -82,8 +84,8 @@ test('①② 조회 — 범위 · 관리자 판본', async () => {
   assert.equal(/"planned":40|"latestCount":40/.test(sown.txt), false, `전 법인 수가 어디에도 없다: ${(sown.txt.match(/.{80}"(planned|latestCount)":40.{40}/) || [''])[0]}`);
   const sruns = await call('sown', 'GET', '/tools/os-security/runs');
   assert.equal(sruns.s, 200); assert.ok(sruns.j.runs.length >= 1); assert.equal(sruns.j.runs[0].planned, undefined);
-  // 관리자 판본이 아니면 회차를 돌린 계정 이름 · pid · 끝난 코드가 없다
-  for (const u of ['v', 'op']) {
+  // 관리자 판본이 아니면 회차를 돌린 계정 이름 · pid · 끝난 코드가 없다(도구 권한이 있는 운영자 — viewer 는 아래에서 403)
+  for (const u of ['op']) {
     const r = await call(u, 'GET', '/tools/os-security');
     assert.equal(r.j.runner.last.actor, undefined, u); assert.equal(r.j.service.health.pid, undefined, u);
     assert.equal(r.j.service.health.lastRun?.actor, undefined, u);
@@ -93,7 +95,12 @@ test('①② 조회 — 범위 · 관리자 판본', async () => {
     assert.equal(rr.j.runs[0].actor, undefined, u);
     assert.equal(/"actor":"own"/.test(r.txt + sv.txt + rr.txt), false, `${u}: 계정 이름 없음`);
   }
-  for (const u of ['op', 'v', 'demo']) {
+  // 도구 권한이 없는 viewer — 조회 네 경로도 403 requiredPerm ['tools'](반증 10회차 X-1 · 예전 기대 200 은 설계 결정 3 과 어긋남)
+  for (const p of ['/tools/os-security', '/tools/os-security/checks', '/tools/os-security/runs', '/tools/os-security/service']) {
+    const r = await call('v', 'GET', p);
+    assert.equal(r.s, 403, `viewer ${p}`); assert.deepEqual(r.j, { error: 'forbidden', requiredPerm: ['tools'] }, `viewer ${p}`);
+  }
+  for (const u of ['op', 'demo']) {
     const r = await call(u, 'GET', '/tools/os-security');
     assert.equal(r.s, 200, u); assert.equal(r.j.detail, false, u);
     assert.equal(/kr-app-|us-app-/.test(r.txt), false, `${u}: 전체 현황에 대상 이름이 없다`);
@@ -173,7 +180,9 @@ test('⑦ 설치 필요(not-installed) — 503 ossec-not-installed · 설치 안
     const wsv = await call('wown', 'GET', '/tools/os-security/service');
     assert.equal(wsv.j.supervisor.install, undefined);
     assert.ok((await call('own', 'GET', '/tools/os-security/service')).j.supervisor.install, '전체 범위 관리자는 /service 에서도 받는다');
-    for (const u of ['v', 'op', 'demo', 'sown']) {
+    // 도구 권한이 없는 viewer 는 설치 필요여도 403(도구 권한이 먼저 — 반증 10회차 X-1)
+    assert.equal((await call('v', 'GET', '/tools/os-security')).s, 403);
+    for (const u of ['op', 'demo', 'sown']) {
       const x = await call(u, 'GET', '/tools/os-security');
       assert.equal(x.s, 503, u); assert.equal(x.j.error, 'ossec-not-installed', u);
       assert.equal(x.j.supervisor.install, undefined, `${u} — 경로 · 계정 이름(설치 안내)은 관리자 판본만`);

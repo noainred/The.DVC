@@ -87,6 +87,25 @@ const isPlain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const REJUDGE_SLICE_MS = 15;
 const REJUDGE_MIN_WORK_MS = 2;
 const REJUDGE_MAX_ROWS = 400;
+/**
+ * 끊긴 회차의 끝 기록(계약 C2 · 반증 10회차 S10-2 · R-D3). 끝 시각은 그 회차의 **마지막으로 받은 결과 시각**(없으면 시작 시각 — 지어낸 시각을 넣지 않는다) ·
+ * 한 수는 보안 서비스가 받은 결과 수 · cut = 1(주기 확인이 그 슬롯을 한 번 더 돌지 본다 — config.js scheduleDue).
+ */
+export const CUT_NOTE = '포탈 재시작 · 업그레이드로 멈춤 — 끝 기록 없음(끝 시각은 마지막으로 받은 결과 · 한 수는 받은 결과 수)';
+/**
+ * 주기 확인(last-schedule · runningId)이 끊김으로 닫지 않는 갓 시작한 회차의 나이 — 확인 요청이 늦게 닿아 막 시작한 회차(begin 이 먼저 처리됨)를 닫지 않게.
+ * 포탈은 다시 뜬 뒤 첫 주기 확인을 5분 뒤에 하므로 끊긴 회차는 늘 이보다 늙었다.
+ */
+export const CUT_MIN_AGE_MS = 60_000;
+/**
+ * 범위 알림 나눠 보내기(계약 C3 · 반증 10회차 S10-10) — 같은 (회차 · vCenter) 의 조각(more: true)을 모았다가 마지막 조각에서만 범위 밖 표시를 한다.
+ * 보류에는 시한(PRESENT_HOLD_MS — 마지막 조각을 받은 뒤부터)과 상한(열쇠 수 · 대상 수) — 마지막 조각이 오지 않으면(포탈 재시작) 버린다(모르는 것을 범위 밖으로 만들지 않음).
+ * 조각 번호 part(0 부터 · 선택 칸 — 실는 것을 권함): 있으면 차례대로 왔는지 본다. 앞 조각을 잃은 마지막 조각(보류가 시한으로 버려짐 · 보안 서비스가 그 사이 다시 뜸)은
+ * 범위 밖 표시를 하지 않는다 — 마지막 조각의 대상만 범위 안으로 보고 나머지를 범위 밖으로 만들지 않게. part 가 없으면 예전 계약(마지막 조각 = 그 vCenter 의 전부가 아닐 수 있음을 모른다).
+ */
+export const PRESENT_HOLD_MS = 10 * 60_000;
+export const PRESENT_KEYS_MAX = LIMITS.vcenters;
+export const PRESENT_IDS_MAX = 200_000;
 
 function validTarget(t) {
   if (!t || typeof t !== 'object') throw bad('대상이 없습니다');
@@ -104,7 +123,11 @@ function scopeOf(s) {
   return new Set(s.vcenters.filter((v) => typeof v === 'string' && VC_ID_RE.test(v)));
 }
 
-export function createHandlers({ db, now = () => Date.now(), app = '', startedAt = Date.now(), dbBytes = () => null }) {
+/**
+ * @param {{ diag?: { note: (where: string, e: unknown) => void, view: () => object } | null }} o  diag — 서비스 진단(service/main.js):
+ *   뜻밖의 오류(정리 · 다시 판정 실패)를 세고 health 에 연결 · 오류 수를 싣는다(반증 10회차 S10-3 — 정리 실패가 무음이었다). 없으면 세지 않는다(시험).
+ */
+export function createHandlers({ db, now = () => Date.now(), app = '', startedAt = Date.now(), dbBytes = () => null, diag = null }) {
   const st = {
     getCfg: db.prepare("SELECT v FROM kv WHERE k = 'config'"),
     putCfg: db.prepare("INSERT INTO kv (k, v, at) VALUES ('config', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
@@ -130,13 +153,20 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     setGone: db.prepare('UPDATE latest SET gone_at = ? WHERE target_id = ? AND gone_at IS NULL'),
     clearGone: db.prepare('UPDATE latest SET gone_at = NULL WHERE target_id = ? AND gone_at IS NOT NULL'),
     runBegin: db.prepare('INSERT INTO runs (id, started, trigger, actor, planned, skipped) VALUES (?, ?, ?, ?, ?, ?)'),
-    // 회차는 한 번에 하나(포탈 실행기의 가드) — 새 회차가 시작될 때 끝 기록이 없는 회차는 중간에 멈춘 것이다(포탈 재시작 등).
-    // 끝 시각은 모르므로 비워 두고 사유만 적는다(지어낸 끝 시각을 넣지 않는다).
-    runAbandon: db.prepare("UPDATE runs SET note = '중단됨 — 끝 기록 없음(포탈이 회차 도중 멈춤)' WHERE finished IS NULL AND id <> ?"),
-    runEnd: db.prepare('UPDATE runs SET finished = ?, done = ?, note = ? WHERE id = ? AND finished IS NULL'),
+    // 회차는 한 번에 하나(포탈 실행기의 가드) — 새 회차가 시작될 때 · 실행기가 '지금 도는 회차' 를 알릴 때(last-schedule runningId) 끝 기록이 없는
+    // 다른 회차는 중간에 멈춘 것이다(포탈 재시작 · 업그레이드). 끝 기록을 적는다(closeOpenRuns — 반증 10회차 S10-2: 예전에는 노트만 다음 회차 시작 때 적혔다).
+    runOpen: db.prepare('SELECT id, started FROM runs WHERE finished IS NULL AND id <> ?'),
+    // 그 회차가 받은 결과 수 · 마지막 결과 시각 — 이력의 시각 색인(idx_hist_at)으로 그 회차 시작 뒤만 본다(집계 함수는 한 문장에 하나)
+    runGot: db.prepare('SELECT COUNT(*) AS n FROM history WHERE at >= ? AND run_id = ?'),
+    runLastAt: db.prepare('SELECT MAX(at) AS t FROM history WHERE at >= ? AND run_id = ?'),
+    runCut: db.prepare('UPDATE runs SET finished = ?, done = ?, note = ?, cut = 1 WHERE id = ? AND finished IS NULL'),
+    // 끝 기록은 한 번만(실행기는 pinMode 로 두 번 보낼 수 있다 — 먼저 온 것을 덮지 않는다)
+    runEnd: db.prepare('UPDATE runs SET finished = ?, done = ?, note = ?, cut = ? WHERE id = ? AND finished IS NULL'),
     runOne: db.prepare('SELECT * FROM runs WHERE id = ?'),
     runs: db.prepare('SELECT * FROM runs ORDER BY started DESC LIMIT 20'),
     lastSched: db.prepare("SELECT started FROM runs WHERE trigger = 'schedule' ORDER BY started DESC LIMIT 1"),
+    // 주기 회차 최근 2개(새것 먼저) — 끊긴 회차를 한 슬롯에 한 번 더 돌지 정한다(config.js scheduleDue · SLOT_RUNS_MAX)
+    recentSched: db.prepare("SELECT id, started, finished, cut FROM runs WHERE trigger = 'schedule' ORDER BY started DESC LIMIT 2"),
     latestGoneAll: db.prepare('SELECT * FROM latest WHERE gone_at IS NOT NULL'),
     liveOfVc: db.prepare('SELECT * FROM latest WHERE gone_at IS NULL AND vcenter_id = ?'),
     // 범위 안 행의 id 만(항목 JSON 없이 — idx_latest_gone 이 덮는다) — health 의 점검한 대상 수
@@ -218,7 +248,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   function scheduleRejudge() {
     const g = ++rejudge.gen;
     let ids;
-    try { ids = st.okIds.all().map((r) => r.target_id); } catch (e) { Object.assign(rejudge, { state: 'failed', error: String(e?.code || 'error').slice(0, 40) }); return; }
+    try { ids = st.okIds.all().map((r) => r.target_id); } catch (e) { Object.assign(rejudge, { state: 'failed', error: String(e?.code || 'error').slice(0, 40) }); diag?.note('rejudge', e); return; }
     Object.assign(rejudge, { state: ids.length ? 'running' : 'idle', total: ids.length, done: 0, changed: 0, at: now(), error: null });
     if (!ids.length) return;
     let i = 0; let commitMs = REJUDGE_SLICE_MS / 2;   // 첫 조각은 커밋 시간을 모른다 — 예산의 절반으로 어림하고 재서 고친다
@@ -244,6 +274,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
       } catch (e) {
         Object.assign(rejudge, { state: 'failed', error: String(e?.code || 'error').slice(0, 40) });
+        diag?.note('rejudge', e);
         return;
       }
       rejudge.done = i; rejudge.changed += wrote;
@@ -316,11 +347,33 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     return { app, pid: process.pid, startedAt, uptimeMs: now() - startedAt, latestCount: targetCount(), lastIngestAt: lastIngestAt ?? intOrNull(la?.last), dbBytes: Number.isSafeInteger(bytes) ? bytes : null,
       historyDays: HISTORY_KEEP_DAYS, configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null, lifecycle: lifecycleSourceOf(life),
       // 다시 판정의 상태만(수 · 진행률은 싣지 않는다 — 전 법인 대상 수라 범위 계정 화면(routes forViewer)에 새면 안 된다)
-      lifecycleRejudge: { state: rejudge.state, at: rejudge.at, error: rejudge.error } };
+      lifecycleRejudge: { state: rejudge.state, at: rejudge.at, error: rejudge.error },
+      // 연결 · 뜻밖의 오류 수(반증 10회차 S10-1 · S10-3) — 운영 단서라 관리자 판본만(routes forViewer 가 pid 와 같이 가린다)
+      ...(diag ? diag.view() : {}) };
   }
   function runView(r) {
     let skipped = {}; try { skipped = JSON.parse(r.skipped); } catch { skipped = {}; }
-    return { id: r.id, started: r.started, finished: r.finished ?? null, trigger: r.trigger, actor: r.actor, planned: r.planned, done: r.done, skipped, note: r.note };
+    return { id: r.id, started: r.started, finished: r.finished ?? null, trigger: r.trigger, actor: r.actor, planned: r.planned, done: r.done, skipped, note: r.note, cut: !!r.cut };
+  }
+  /** 트랜잭션 하나로(대량 · 여러 행 쓰기 — 루트 CLAUDE.md). */
+  const tx = (fn) => {
+    db.exec('BEGIN');
+    try { const v = fn(); db.exec('COMMIT'); return v; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
+  };
+  /**
+   * 끝 기록이 없는 다른 회차(exceptId 밖)를 끊김으로 닫는다 — 트랜잭션 **안에서** 부른다. minAgeMs 보다 갓 시작한 회차는 두지 않는다(늦게 닿은 확인).
+   * @returns {number} 닫은 수
+   */
+  function closeOpenRunsIn(exceptId, minAgeMs = 0) {
+    const t = now();
+    let n = 0;
+    for (const r of st.runOpen.all(String(exceptId ?? ''))) {
+      if (minAgeMs > 0 && t - r.started < minAgeMs) continue;
+      const got = Number(st.runGot.get(r.started, r.id)?.n) || 0;
+      const lastAt = intOrNull(st.runLastAt.get(r.started, r.id)?.t);
+      n += Number(st.runCut.run(lastAt ?? r.started, got, CUT_NOTE, r.id).changes || 0);
+    }
+    return n;
   }
 
   function run(a) {
@@ -330,18 +383,33 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       if (!TRIGGERS.includes(a.trigger)) throw bad('회차 종류가 틀렸습니다');
       const planned = Number.isSafeInteger(a.planned) && a.planned >= 0 ? a.planned : 0;
       const skipped = a.skipped && typeof a.skipped === 'object' ? Object.fromEntries(Object.entries(a.skipped).filter(([k, v]) => /^[a-zA-Z]{1,24}$/.test(k) && Number.isSafeInteger(v)).slice(0, 20)) : {};
-      st.runAbandon.run(id);
-      st.runBegin.run(id, now(), a.trigger, cleanValue(a.actor).slice(0, 80), planned, JSON.stringify(skipped));
+      tx(() => {
+        closeOpenRunsIn(id);
+        st.runBegin.run(id, now(), a.trigger, cleanValue(a.actor).slice(0, 80), planned, JSON.stringify(skipped));
+      });
       bump();
       return { ok: true };
     }
     if (a.phase === 'end') {
-      st.runEnd.run(now(), Number.isSafeInteger(a.done) ? a.done : 0, cleanTextMax(a.note, RUN_NOTE_MAX), id);
+      // halted — 실행기가 회차를 멈췄다고 알림(응답 없음 · 길 바뀜 — 선택 칸): 끊긴 회차로 세어 주기 확인이 그 슬롯을 한 번 더 돌 수 있게
+      st.runEnd.run(now(), Number.isSafeInteger(a.done) ? a.done : 0, cleanTextMax(a.note, RUN_NOTE_MAX), a.halted === true ? 1 : 0, id);
       bump();
       const r = st.runOne.get(id);
       return r ? runView(r) : null;
     }
-    if (a.phase === 'last-schedule') return { started: intOrNull(st.lastSched.get()?.started) };
+    if (a.phase === 'last-schedule') {
+      // runningId(계약 C2) — 실행기가 지금 도는 회차 id(없으면 null). 오면 끝 기록이 없는 다른 회차를 끊김으로 닫는다(포탈 재시작 · 업그레이드로 끊긴 회차).
+      // 칸이 없으면(화면의 다음 예정 보기 · 옛 실행기) 닫지 않는다.
+      let closed = 0;
+      if (Object.hasOwn(a, 'runningId')) {
+        const rid = a.runningId;
+        if (rid !== null && !(typeof rid === 'string' && RUN_ID_RE.test(rid))) throw bad('도는 회차 id 형식이 아닙니다');
+        closed = tx(() => closeOpenRunsIn(rid ?? '', CUT_MIN_AGE_MS));
+        if (closed) bump();
+      }
+      const recent = st.recentSched.all().map((r) => ({ id: r.id, started: r.started, finished: r.finished ?? null, cut: !!r.cut }));
+      return { started: intOrNull(st.lastSched.get()?.started), recent, closed };
+    }
     if (a.phase === 'present') return present(a);
     throw bad('회차 단계가 틀렸습니다');
   }
@@ -353,9 +421,41 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
    *  · { known } — 등록부에 있는 vCenter 전부. 그 밖 vCenter 의 행은 범위 밖(등록부에서 지운 vCenter).
    * 다시 점검 결과가 들어오면(ingest) 범위 밖 표시는 풀린다.
    */
+  const presentHold = new Map();   // `${회차 id}\u0000${vCenter id}` → { ids: Set, at }
   function present(a) {
     const at = now();
     let marked = 0; let cleared = 0;
+    // 시한이 지난 조각 버리기(보류에는 시한 — 마지막 조각이 오지 않은 것) · 시계가 거꾸로 가면 그것도 버린다
+    for (const [k, v] of presentHold) if (at - v.at > PRESENT_HOLD_MS || at < v.at) presentHold.delete(k);
+    let chunkIds = null;
+    if (!Array.isArray(a.known)) {
+      const vc0 = String(a.vcenterId ?? '');
+      if (!VC_ID_RE.test(vc0)) throw bad('vCenter id 형식이 아닙니다');
+      if (!Array.isArray(a.ids) || a.ids.length > LIMITS.selected || !a.ids.every((x) => typeof x === 'string' && TARGET_ID_RE.test(x))) throw bad('대상 목록 형식이 아닙니다');
+      const key = `${String(a.id)}\u0000${vc0}`;
+      if (a.part != null && !(Number.isSafeInteger(a.part) && a.part >= 0)) throw bad('조각 번호 형식이 아닙니다');
+      const part = a.part ?? null;
+      let h = presentHold.get(key) || null;
+      // 조각 번호가 있으면 차례 대조 — 첫 조각(0)이 오면 앞의 남은 보류를 버리고 새로 · 앞 조각을 잃었으면 이 vCenter 는 이번에 표시하지 않는다
+      if (part === 0 && h) { presentHold.delete(key); h = null; }
+      const lost = part != null && part !== (h ? h.next : 0);
+      if (lost) { presentHold.delete(key); return { marked: 0, cleared: 0, incomplete: true }; }
+      if (a.more === true) {
+        if (!h) {
+          if (presentHold.size >= PRESENT_KEYS_MAX) throw bad('범위 알림 조각이 너무 많습니다(마지막 조각이 오지 않은 것이 쌓임)');
+          h = { ids: new Set(), at, next: 0 };
+          presentHold.set(key, h);
+        }
+        for (const x of a.ids) h.ids.add(x);
+        h.at = at; h.next += 1;
+        if (h.ids.size > PRESENT_IDS_MAX) { presentHold.delete(key); throw bad(`범위 알림의 대상이 너무 많습니다(${PRESENT_IDS_MAX}대 초과)`); }
+        return { marked: 0, cleared: 0, held: h.ids.size };
+      }
+      presentHold.delete(key);
+      chunkIds = h ? h.ids : new Set();
+      for (const x of a.ids) chunkIds.add(x);
+      if (chunkIds.size > PRESENT_IDS_MAX) throw bad(`범위 알림의 대상이 너무 많습니다(${PRESENT_IDS_MAX}대 초과)`);
+    }
     db.exec('BEGIN');
     try {
       if (Array.isArray(a.known)) {
@@ -367,9 +467,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         }
       } else {
         const vc = String(a.vcenterId ?? '');
-        if (!VC_ID_RE.test(vc)) throw bad('vCenter id 형식이 아닙니다');
-        if (!Array.isArray(a.ids) || a.ids.length > LIMITS.selected || !a.ids.every((x) => typeof x === 'string' && TARGET_ID_RE.test(x))) throw bad('대상 목록 형식이 아닙니다');
-        const ids = new Set(a.ids);
+        const ids = chunkIds;
         for (const r of st.idsOfVc.all(vc)) {
           if (ids.has(r.target_id)) { if (r.gone_at != null) { st.clearGone.run(r.target_id); cleared += 1; } }
           else if (r.gone_at == null) { st.setGone.run(at, r.target_id); marked += 1; }
@@ -454,7 +552,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       const ng = pruneGone(db, at, { limit });
       if (ng) bump();
       if (nh < limit && ng < limit) { st.putKv.run(PRUNE_KV, String(at), at); prunedAt = at; }
-    } catch { /* 다음 차례에 */ }
+    } catch (e) { diag?.note('prune', e); /* 다음 차례에 다시 — 무음으로 두지 않는다(반증 10회차 S10-3 · health.errors) */ }
   }
 
   /* ── 조회 ───────────────────────────────────────────────────────────────────────── */
@@ -471,11 +569,12 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       // 뺀 대상 · 점검 범위 밖은 어느 판정에도 넣지 않고 따로 센다(화면 글 '빼면 어느 판정에도 넣지 않고 따로 셉니다' 와 같은 규칙 — 5축 1-7)
       if (r.excluded) { tot.excluded += 1; continue; }
       if (r.gone) { tot.gone += 1; continue; }
-      const v = by.get(r.vcenter_id) || { vcenterId: r.vcenter_id, targets: 0, ok: 0, unread: 0, scored: 0, insufficient: 0, noScore: 0, sum: 0, highFail: 0, highFailTargets: 0 };
+      const v = by.get(r.vcenter_id) || { vcenterId: r.vcenter_id, targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, noScore: 0, sum: 0, highFail: 0, highFailTargets: 0 };
       by.set(r.vcenter_id, v);
       tot.targets += 1; v.targets += 1;
+      // vCenter 별로도 겹침을 센다 — 대상 = 점검함 + 못 읽음 + 겹침(반증 10회차 S10-9: 겹침은 전체 합에만 있어 vCenter 표의 수가 맞지 않았다)
       if (r.state === 'ok') { tot.ok += 1; v.ok += 1; }
-      else if (r.state === 'busy') tot.busy += 1;
+      else if (r.state === 'busy') { tot.busy += 1; v.busy += 1; }
       else { tot.unread += 1; v.unread += 1; reasons[r.reason || '모름'] = (reasons[r.reason || '모름'] || 0) + 1; }
       // 못 읽은 · 겹친 회차가 지난 판정의 높음 실패를 가리지 않게 — 따로 센다(5축 1-8 · 재확인 N10: 겹침도)
       if (r.state !== 'ok' && r.prev_items && r.prev_items !== '[]' && [...prevResOf(r, c)].some(([id, res]) => res === 'fail' && checkById.get(id)?.severity === 'high')) tot.unreadKnownHighFail += 1;
@@ -501,7 +600,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       unreadReasons: Object.entries(reasons).sort((x, y) => y[1] - x[1]).slice(0, 20).map(([reason, n]) => ({ reason, n })),
       avg: { all: mean(avg.all), linux: mean(avg.linux), windows: mean(avg.windows), linuxN: avg.linux[1], windowsN: avg.windows[1] },
       delta: delta[1] ? Math.round((delta[0] / delta[1]) * 10) / 10 : null,
-      byVcenter: [...by.values()].map((v) => ({ vcenterId: v.vcenterId, targets: v.targets, ok: v.ok, unread: v.unread, scored: v.scored, insufficient: v.insufficient, noScore: v.noScore,
+      byVcenter: [...by.values()].map((v) => ({ vcenterId: v.vcenterId, targets: v.targets, ok: v.ok, unread: v.unread, busy: v.busy, scored: v.scored, insufficient: v.insufficient, noScore: v.noScore,
         avg: v.scored ? Math.round(v.sum / v.scored) : null, highFail: v.highFail, highFailTargets: v.highFailTargets }))
         .sort((x, y) => (x.avg ?? 101) - (y.avg ?? 101) || x.vcenterId.localeCompare(y.vcenterId)),
       lastRun: (() => { const r = st.runs.all()[0]; return r ? runView(r) : null; })(),

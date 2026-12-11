@@ -2,6 +2,9 @@
  * routes/api/osSecurity.js — 특수 기능 'OS 보안 점검'(v3.78 · 설계 docs/design/os-security · 결정 2~42 확정).
  *
  * 권한(결정 3 · 27 · server/CLAUDE.md):
+ *  · **도구 권한**(`requirePerm('tools')` — 모든 라우트의 첫 게이트 · 반증 10회차 X-1): 설계 결정 3 은 '점수 · 통과/실패 수는 도구 권한 + 법인 범위' 다.
+ *    예전에는 조회 네 경로(현황 · 항목별 · 회차 · 서비스)에 없어 도구 권한이 없는 viewer 가 API 로 전 법인 수 · vCenter 이름 · 점수를 200 으로 읽었다
+ *    (다른 도구 라우트 376개는 403 — 이 넷만 200).
  *  · 도구 키 `os-security` — `/api/tools` 의 toolGate 가 도구별 거부를 집행한다(auth/toolAccess.js TOOL_PATH_KEYS).
  *  · **조회 범위**: 모든 조회에 `scopedVcenterIds` 를 붙여 보안 서비스에 묻는다(서비스가 그 범위로 자른다 · 범위 밖 대상은 404).
  *  · **관리자 판본**(`isAdminDetailUser` — role 직접 비교 금지): 대상 이름이 든 목록 · 대상 상세(읽은 값) · 항목별 실패 대상 · 설정.
@@ -11,7 +14,7 @@
  *  · 감사: 설정 연산 · 지금 점검(시작 · 끝) — 사유 · 대상 수 · 결과 수만(읽은 값 · 계정은 싣지 않는다).
  *  · 보안 서비스가 응답하지 않으면 503 `ossec-unavailable`(화면은 값을 0 으로 바꾸지 않는다).
  */
-import { requireRole } from '../../auth/auth.js';
+import { requireRole, requirePerm } from '../../auth/auth.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { scopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
 import { logAudit } from '../../audit.js';
@@ -29,6 +32,8 @@ import { REQUEST_PLAIN_MAX_BYTES } from '../../ossec/rpc.js';
 import { START_BLOCKED } from '../../ossec/runner.js';
 
 const adminOnly = requireRole('admin');
+// 도구 권한 — 모든 라우트의 첫 게이트(쓰기 라우트도 겹으로 · 시험이 등록된 라우트 전부를 본다)
+const toolsPerm = requirePerm('tools');
 const fullScopeOnly = fullScopeOnlyWith('OS 보안 점검의 설정 · 지금 점검은 전 법인에 걸리는 동작이라 전체 범위(vCenter 제한 없는) 관리자만 할 수 있습니다.');
 const who = (req) => String(req.user?.username || '').slice(0, 64);
 const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -68,7 +73,8 @@ function forViewer(detail, scoped, { runner, health, supervisor, runs, canInstal
     return o;
   };
   const h = health && { ...health, lastRun: run(health.lastRun) };
-  if (h && !detail) h.pid = undefined;
+  // pid · 연결 수 · 뜻밖의 오류(코드 · 어디서) — 운영 단서라 관리자 판본만(반증 10회차 S10-1 · S10-3)
+  if (h && !detail) { h.pid = undefined; h.conn = undefined; h.errors = undefined; }
   if (h && scoped) { h.latestCount = undefined; h.dbBytes = undefined; }
   return {
     runner: runner && { running: run(runner.running), last: run(runner.last), starting: !!runner.starting },   // 시작 중 표지(사람 · 수 단서 없음 — 화면 W5-1)
@@ -85,7 +91,25 @@ function statusFor(detail) {
   const s = serviceStatus();
   return { okAt: s.okAt, failAt: s.failAt, code: s.code, up: s.up, ...(detail ? { error: s.error } : {}) };
 }
-const fail = (res, e) => { const h = httpOf(e); res.status(h.status).json(h.body); };
+/*
+ * 응답 실패. 500(보안 서비스 처리 중 오류 · 요청 오류)은 포탈 로그에 한 줄 — 같은 코드는 1분에 한 번(반증 10회차 S10-3: 화면은 '처리 중 오류' 만 받고
+ * 서비스 로그 · 포탈 로그 어디에도 남지 않았다). 응답 없음 · 설치 필요(503)는 client.js 의 상태 · 서비스 탭이 말한다.
+ */
+const FAIL_LOG_EVERY_MS = 60_000;
+const failLogged = new Map();
+const fail = (res, e) => {
+  const h = httpOf(e);
+  if (h.status >= 500 && h.status !== 503) {
+    const key = String(h.body?.code || h.body?.error || 'error').slice(0, 40);
+    const t = Date.now(); const last = failLogged.get(key);
+    if (last == null || t - last >= FAIL_LOG_EVERY_MS || t < last) {
+      if (failLogged.size > 100) failLogged.clear();
+      failLogged.set(key, t);
+      console.warn(`[ossec] 라우트 ${String(res.req?.method || '')} ${String(res.req?.path || '').slice(0, 80)} — 보안 서비스 오류 ${h.status}(${key}): ${String(e?.message || '').split('\n', 1)[0].slice(0, 160)}`);
+    }
+  }
+  res.status(h.status).json(h.body);
+};
 const detailOnly = (req, res) => {
   if (isAdminDetailUser(req.user)) return false;
   res.status(403).json({ ok: false, error: 'forbidden', reason: '대상 이름 · 읽은 값은 관리자만 볼 수 있습니다(수와 점수는 전체 현황 · 항목별에서 볼 수 있습니다).' });
@@ -94,7 +118,7 @@ const detailOnly = (req, res) => {
 
 export function registerOsSecurity(api) {
   // 전체 현황 + 항목 목록(글) + 서비스 · 실행 상태 — 화면이 처음 한 번 부른다(주기 조회 없음 · 버튼으로 다시)
-  api.get('/tools/os-security', async (req, res) => {
+  api.get('/tools/os-security', toolsPerm, async (req, res) => {
     const detail = isAdminDetailUser(req.user);
     // canWrite — 설정 · 지금 점검을 쓸 수 있는가(관리자 판본 ∧ 조회 · 쓰기 전체 범위). 화면이 버튼 · 탭을 잠그는 데만 쓴다(서버는 라우트마다 다시 본다).
     const canWrite = canWriteOf(req);
@@ -112,16 +136,16 @@ export function registerOsSecurity(api) {
     }
   });
 
-  api.get('/tools/os-security/checks', async (req, res) => {
+  api.get('/tools/os-security/checks', toolsPerm, async (req, res) => {
     try { res.json({ ok: true, ...(await ossecCall('query', { view: 'checks', scope: scopeOf(req), detail: isAdminDetailUser(req.user) })) }); }
     catch (e) { fail(res, e); }
   });
-  api.get('/tools/os-security/check', async (req, res) => {
+  api.get('/tools/os-security/check', toolsPerm, async (req, res) => {
     if (detailOnly(req, res)) return;
     try { res.json({ ok: true, ...(await ossecCall('query', { view: 'check', scope: scopeOf(req), detail: true, params: { id: str(req.query.id, 16) } })), vcNames: vcNames(req) }); }
     catch (e) { fail(res, e); }
   });
-  api.get('/tools/os-security/targets', async (req, res) => {
+  api.get('/tools/os-security/targets', toolsPerm, async (req, res) => {
     if (detailOnly(req, res)) return;
     // 점검 R18: 없는 값 · 빈 글 · 수가 아닌 글은 undefined(핸들러 기본값) — Number('') === 0 이라 limit 없이 부르면 1행이 됐다
     const n = (v) => { const x = typeof v === 'string' ? numOrNull(v) : null; return x != null && Number.isSafeInteger(x) ? x : undefined; };
@@ -132,13 +156,13 @@ export function registerOsSecurity(api) {
         params: { vcenterId: vc, q: str(req.query.q, 80), state: str(req.query.state, 16) || null, limit: n(req.query.limit), offset: n(req.query.offset) } })), vcNames: vcNames(req) });
     } catch (e) { fail(res, e); }
   });
-  api.get('/tools/os-security/target', async (req, res) => {
+  api.get('/tools/os-security/target', toolsPerm, async (req, res) => {
     if (detailOnly(req, res)) return;
     if (!isTargetId(req.query.id)) return badId(res, '대상 id');
     try { res.json({ ok: true, ...(await ossecCall('query', { view: 'target', scope: scopeOf(req), detail: true, params: { id: req.query.id } })), vcNames: vcNames(req) }); }
     catch (e) { fail(res, e); }
   });
-  api.get('/tools/os-security/runs', async (req, res) => {
+  api.get('/tools/os-security/runs', toolsPerm, async (req, res) => {
     try {
       const detail = isAdminDetailUser(req.user);
       const q = await ossecCall('query', { view: 'runs', scope: scopeOf(req) });
@@ -148,7 +172,7 @@ export function registerOsSecurity(api) {
     catch (e) { fail(res, e); }
   });
   // 서비스 상태(목업 ㉔) — 살아 있는지 묻고, 실패면 마지막으로 응답한 시각과 함께
-  api.get('/tools/os-security/service', async (req, res) => {
+  api.get('/tools/os-security/service', toolsPerm, async (req, res) => {
     const detail = isAdminDetailUser(req.user);
     try {
       const health = await ossecCall('health');
@@ -164,7 +188,7 @@ export function registerOsSecurity(api) {
 
   // 설정 — 보기 · 바꾸기 모두 관리자 + 전체 범위
   // 데모 계정은 요청 문맥이 role 'admin' 이라 adminOnly 를 지난다 — 관리자 판본 판정(isAdminDetailUser)을 함께 건다(설정에는 뺀 대상 이름 · 사유가 있다)
-  api.get('/tools/os-security/settings', adminOnly, fullScopeOnly, async (req, res) => {
+  api.get('/tools/os-security/settings', toolsPerm, adminOnly, fullScopeOnly, async (req, res) => {
     if (detailOnly(req, res)) return;
     try {
       const cfg = await ossecCall('config', { op: 'get' });
@@ -175,14 +199,15 @@ export function registerOsSecurity(api) {
       // '고른 대상만' 을 고를 후보(관리자 판본 · 이 화면만) — 이름 · id · OS · 켜짐 여부만(계정 · 주소 없음)
       const cand = candidates.slice(0, 20_000).map((c) => ({ id: c.id, name: c.name, vcenterId: c.vcenterId, os: c.os, on: c.collectable, idStable: c.idStable }));
       // 다음 주기 회차 예정(5축 1-2) — 실행기와 같은 판정(config.js nextScheduledAt · 포탈 시각)
-      let lastSched = null; try { lastSched = (await ossecCall('run', { phase: 'last-schedule', id: 'view' }))?.started ?? null; } catch { lastSched = null; }
-      const nextAt = nextScheduledAt(normalizeConfig(cfg), { now: Date.now(), lastScheduledAt: lastSched, tzOffsetMin: DAY_OFFSET_MIN });
+      // runningId 를 싣지 않는다 — 보기 호출은 끊긴 회차를 닫지 않는다(그 판단은 실행기의 주기 확인 몫 · 계약 C2). recent — 끊긴 회차의 한 번 더도 같은 판정으로
+      let ls = null; try { ls = await ossecCall('run', { phase: 'last-schedule', id: 'view' }); } catch { ls = null; }
+      const nextAt = nextScheduledAt(normalizeConfig(cfg), { now: Date.now(), lastScheduledAt: ls?.started ?? null, recentScheduled: Array.isArray(ls?.recent) ? ls.recent : null, tzOffsetMin: DAY_OFFSET_MIN });
       res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus(), offsetMin: DAY_OFFSET_MIN, nextScheduledAt: nextAt, catchupMs: CATCHUP_MS,
         // 수 칸의 범위(후속 F-B) — 화면은 숫자를 박지 않고 이것을 쓴다(OsSecurityTool Settings 의 s.limits?.concurrency · targetTimeoutSec)
         limits: { concurrency: CONFIG_RANGES.concurrency, targetTimeoutSec: CONFIG_RANGES.targetTimeoutSec } });
     } catch (e) { fail(res, e); }
   });
-  api.put('/tools/os-security/settings', adminOnly, fullScopeOnly, async (req, res) => {
+  api.put('/tools/os-security/settings', toolsPerm, adminOnly, fullScopeOnly, async (req, res) => {
     if (detailOnly(req, res)) return;
     const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const r = b.req && typeof b.req === 'object' && !Array.isArray(b.req) ? b.req : null;
@@ -209,7 +234,7 @@ export function registerOsSecurity(api) {
   });
 
   // 지금 점검 — 시작만 하고 202(대상이 많으면 수십 분 — 화면이 /service 로 진행을 본다) · 돌고 있으면 409
-  api.post('/tools/os-security/run', adminOnly, fullScopeOnly, async (req, res) => {
+  api.post('/tools/os-security/run', toolsPerm, adminOnly, fullScopeOnly, async (req, res) => {
     if (detailOnly(req, res)) return;
     const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     let ids = null;
@@ -219,9 +244,11 @@ export function registerOsSecurity(api) {
       }
       ids = b.targetIds;
     }
+    // 계정 정지 VM 다시 시도(계약 C4 — 사용자 결정 '정지 VM 은 기본 건너뜀'): 수동 전체 회차는 VM 단위 계정 정지 대상을 건너뛰고, 본문이 정확히 true 일 때만 시도한다
+    const retryStopped = b.retryStopped === true;
     try {
-      const r = await startRun({ trigger: 'manual', actor: who(req), targetIds: ids });
-      logAudit({ user: who(req), action: 'os-security.run', target: r.ok ? `${r.planned}대` : String(r.reason || 'busy').slice(0, 40), ip: req.ip || '', detail: JSON.stringify(r.ok ? { runId: r.runId, planned: r.planned, chosen: ids ? ids.length : 'all', skipped: r.skipped } : { ok: false, reason: r.reason }).slice(0, 400) });
+      const r = await startRun({ trigger: 'manual', actor: who(req), targetIds: ids, retryStopped });
+      logAudit({ user: who(req), action: 'os-security.run', target: r.ok ? `${r.planned}대` : String(r.reason || 'busy').slice(0, 40), ip: req.ip || '', detail: JSON.stringify(r.ok ? { runId: r.runId, planned: r.planned, chosen: ids ? ids.length : 'all', skipped: r.skipped, ...(retryStopped ? { retryStopped: true } : {}) } : { ok: false, reason: r.reason }).slice(0, 400) });
       // 등록부 · 게스트 계정 설정을 못 읽어 시작하지 않음(점검 R6 · R13) — 겹침(409)과 다른 503 과 할 일
       if (!r.ok && START_BLOCKED[r.reason]) return res.status(503).json({ ok: false, error: r.reason, message: `점검을 시작하지 않았습니다 — ${START_BLOCKED[r.reason]}` });
       if (!r.ok && r.reason === 'no-targets') return res.status(409).json({ ok: false, error: 'no-targets', message: `점검할 대상이 없습니다 — 건너뜀: ${skipText(r.skipped)}`, skipped: r.skipped });

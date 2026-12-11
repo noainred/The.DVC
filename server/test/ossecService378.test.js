@@ -74,7 +74,8 @@ test('① 설정 연산 — rev · 사유 · 기한 · 겹침 · 모르는 연�
   assert.equal(c4.exceptions.length, 1);
   assert.throws(() => CFG.applyConfigOp(c4, { op: 'exception-add', rev: 4, targetId: tid, checkId: 'L-XX-99', reason: '모름', until: NOW + DAY }, ctx()), /모르는 항목/);
   assert.throws(() => CFG.applyConfigOp(c4, { op: 'delete-all', rev: 4 }, ctx()), /모르는 설정 연산/);
-  assert.deepEqual([...CFG.exceptionsFor(c4, tid).keys()], ['L-SSH-01']);
+  // 예전 exceptionsFor(대상 하나의 예외 Map)는 호출처 없는 죽은 코드라 지웠다(반증 10회차 S10-11 — 보안 서비스는 viewCtx 가 직접 만든다) — 저장된 예외로 같은 것을 본다
+  assert.deepEqual(c4.exceptions.filter((e) => e.targetId === tid).map((e) => e.checkId), ['L-SSH-01']);
   // 읽기는 관대하게 — 틀린 줄은 버리고, 모르는 칸은 버린다
   const n = CFG.normalizeConfig({ rev: 3, enabled: true, evil: 1, exclusions: [{ id: 'a', targetId: 'ok|x', until: 5 }, { id: 'b', targetId: 'bad id', until: 5 }], exceptions: [{ id: 'c', targetId: 'ok|x', checkId: 'NOPE', until: 5 }] });
   assert.equal(n.exclusions.length, 1); assert.equal(n.exceptions.length, 0); assert.equal(n.evil, undefined);
@@ -153,7 +154,9 @@ test('③ 통신 — 경로 · 토큰 · 요청 검사', () => {
   const res = JSON.parse(RPC.responseLine(tok, 'f'.repeat(32), { ok: true, result: 1 }));
   assert.equal(JSON.parse(RPC.openBody(tok, 'res', res.body)).nonce, 'f'.repeat(32));
   assert.deepEqual([...RPC.CALLS], ['health', 'run', 'ingest', 'query', 'config'], '호출은 다섯 가지 — 지우기 호출 없음');
-  assert.equal(RPC.tokenEqual(tok, tok), true); assert.equal(RPC.tokenEqual(tok, 'a'), false);
+  // 토큰은 선에 싣지 않는다(봉인 키로만) — 예전 tokenEqual(대조)은 호출처 없는 죽은 코드라 지웠다(반증 10회차 S10-11)
+  assert.equal(RPC.tokenEqual, undefined);
+  assert.equal(mk().includes(tok), false, '요청 줄에 토큰이 없다');
 });
 
 /* ── 끝에서 끝(같은 프로세스 안에서 서비스를 띄움) ── */
@@ -362,10 +365,11 @@ test('④-2 다시 켠 뒤 — 마지막으로 받은 결과는 DB 의 최신 �
   const nc = SCR.newNonce();
   const out = [`OSSEC1 H nonce=${nc} pid=9 os=linux uid=0 v=1`, 'OSSEC1 V L-AC-01 count 0', 'OSSEC1 V L-AC-04 names root', 'OSSEC1 END'].join('\n');
   A.ingest({ runId: 'r9', target: { id: 'vm|vcA|u-9', vcenterId: 'vcA', name: 'x', os: 'linux', kind: 'vm' }, nonce: nc, output: { stdout: out, stderr: '' } });
-  // 끝 기록 없이 다음 회차가 시작되면 앞 회차는 '중단됨' — 끝 시각은 지어내지 않는다
+  // 끝 기록 없이 다음 회차가 시작되면 앞 회차는 끊긴 회차 — 끝 기록을 적는다(반증 10회차 S10-2 · 계약 C2: 예전에는 finished null · 노트만이라 '돈 것' 으로 슬롯을 소진했다).
+  // 끝 시각은 지어내지 않는다 — 그 회차가 **마지막으로 받은 결과의 시각**(여기서는 적재 시각 NOW) · 한 수는 받은 결과 수(1) · 끊김 표지 cut.
   A.run({ phase: 'begin', id: 'r10', trigger: 'schedule', actor: '주기 점검', planned: 0 });
-  const r9 = db.prepare("SELECT finished, note FROM runs WHERE id = 'r9'").get();
-  assert.equal(r9.finished, null); assert.match(r9.note, /중단됨/);
+  const r9 = db.prepare("SELECT finished, done, note, cut FROM runs WHERE id = 'r9'").get();
+  assert.deepEqual({ ...r9 }, { finished: NOW, done: 1, note: '포탈 재시작 · 업그레이드로 멈춤 — 끝 기록 없음(끝 시각은 마지막으로 받은 결과 · 한 수는 받은 결과 수)', cut: 1 });
   assert.equal(db.prepare("SELECT note FROM runs WHERE id = 'r10'").get().note, '', '새 회차는 건드리지 않는다');
   const B = createHandlers({ db, now: () => NOW + 60_000 });
   const h = B.health();

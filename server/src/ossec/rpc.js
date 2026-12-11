@@ -67,10 +67,7 @@ export function ensureToken(configDir, { write, mode = 0o600 }) {
   write(tokenPathFor(configDir), `${t}\n`, { mode });
   return t;
 }
-export function tokenEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || !TOKEN_RE.test(a) || !TOKEN_RE.test(b)) return false;
-  return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-}
+// 예전 tokenEqual(토큰 대조)은 지웠다 — 통신 판 2 부터 토큰을 선에 싣지 않고 봉인 키로만 쓴다(반증 10회차 S10-11 — 호출처 없음)
 
 const bad = (code, message) => Object.assign(new Error(message), { code });
 const NONCE_RE = /^[0-9a-f]{32}$/;

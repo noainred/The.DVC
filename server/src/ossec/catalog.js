@@ -23,7 +23,7 @@ export const AREAS = Object.freeze({
   av: '백신',
 });
 
-/** 심각도 — 1차는 높음만 싣는다(결정 6 · 35). 보통 · 낮음은 2차에서 늘린다. */
+/** 심각도 — 1차는 높음만 싣는다(결정 6 · 35). 보통 · 낮음은 2차에서 늘린다. 패턴 문서 검사(patterns.js)도 이 목록 하나를 쓴다. */
 export const SEVERITIES = Object.freeze(['high', 'medium', 'low']);
 
 const C = (o) => Object.freeze({ basis: Object.freeze([]), ...o });
@@ -145,4 +145,3 @@ export const CHECKS = Object.freeze([
 export const checkById = new Map(CHECKS.map((c) => [c.id, c]));
 /** 그 OS 의 항목들(목록 순서 그대로). */
 export const checksFor = (os) => CHECKS.filter((c) => c.os === os);
-export const CHECK_ID_RE = /^[LW]-[A-Z]{2,3}-\d{2}$/;

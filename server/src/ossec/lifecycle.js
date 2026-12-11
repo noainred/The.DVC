@@ -59,9 +59,12 @@ export function linuxEol(id, version, table = LINUX) {
  * @returns {{ name:string, eol:string, eolMax?:string } | null}
  */
 export function windowsEol(build, productType, table = WINDOWS_SERVER) {
-  const b = Number(String(build ?? '').trim());
-  const pt = Number(String(productType ?? '').trim());
-  if (!Number.isSafeInteger(b) || b <= 0) return null;
+  // 10진 정수만(반증 10회차 S10-7 — Number() 가 '0x4563' · '1.7763e4' · '0b…' 를 17763 으로 받아 표의 판으로 통과했다 · judge.js 의 다른 칸 규칙과 같게)
+  const bs = String(build ?? '').trim();
+  const ps = String(productType ?? '').trim();
+  if (!BUILD_RE.test(bs) || !/^\d{1,2}$/.test(ps)) return null;
+  const b = Number(bs); const pt = Number(ps);
+  if (b <= 0) return null;
   if (pt !== 2 && pt !== 3) return null;
   const row = own(table, String(b));
   if (!row) return null;

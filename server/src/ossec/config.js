@@ -26,6 +26,12 @@ export const CONFIG_RANGES = Object.freeze({
   concurrency: Object.freeze({ min: 1, max: 16 }),
   targetTimeoutSec: Object.freeze({ min: 30, max: 600 }),
 });
+/**
+ * 회차 안에서 동시에 도는 vCenter 수(계약 C1 · 반증 10회차 S10-1) — 실행기(runner.js VC_PARALLEL)와 보안 서비스의 연결 상한(service/main.js MAX_CONN)이
+ * **같은 상수**에서 셈한다. 일꾼은 vCenter 마다 '동시에 점검' 수(CONFIG_RANGES.concurrency 최대 16)만큼이고 일꾼마다 결과를 연결 하나로 넣으므로
+ * 보안 서비스가 동시에 받는 적재는 최대 RUN_VC_PARALLEL × concurrency.max 다(예전 연결 상한 32 는 4 × 16 = 64 보다 작아 회차가 거짓 '응답 없음' 으로 멈췄다).
+ */
+export const RUN_VC_PARALLEL = 4;
 const DAY = 86_400_000;
 // 대상 id — VM 은 `vm|<vCenter id>|<instanceUuid>`(재등록 · 이름 변경에도 같다 — 설계 §10 D-22), instanceUuid 가 없으면 `vmid|<VM id>`(runner.js targetIdOf).
 // 대상 id — `vm|<encodeURIComponent(vCenter id)>|<instanceUuid>` · `vmid|<encodeURIComponent(VM id)>`(runner.js targetIdOf).
@@ -184,17 +190,6 @@ export function applyConfigOp(cur, req, { now, actor, newId, osOf = null }) {
   return normalizeConfig(next);
 }
 
-/** 대상 하나에 걸린 예외 → judge.js 가 받는 Map(checkId → { until, reason }). 기한 지난 것도 넘긴다(judge 가 거른다). */
-export function exceptionsFor(cfg, targetId) {
-  const m = new Map();
-  for (const e of cfg.exceptions) if (e.targetId === targetId) m.set(e.checkId, { until: e.until, reason: e.reason });
-  return m;
-}
-
-/**
- * 이번 회차에 점검할 대상을 고른다. 후보는 포탈이 인벤토리에서 만든다({ id, vcenterId, name, os, collectable, why }).
- * @returns {{ targets: object[], skipped: Object<string, number> }}
- */
 /**
  * 설정이 정한 점검 범위 판정 — 회차의 대상 고르기와 조회(보안 서비스의 '범위 밖')가 **같은 판정**을 쓴다(dbg1 f8 · 판정 코어 하나).
  * 돌려주는 함수: (vCenter id, 대상 id) → 'off'(그 vCenter 를 끔) · 'notSelected'(고른 대상만인데 고르지 않음) · null(범위 안).
@@ -216,6 +211,10 @@ export function configScopeOf(cfg) {
   };
 }
 
+/**
+ * 이번 회차에 점검할 대상을 고른다. 후보는 포탈이 인벤토리에서 만든다({ id, vcenterId, name, os, collectable, why }).
+ * @returns {{ targets: object[], skipped: Object<string, number> }}
+ */
 export function selectTargets(candidates, cfg, { now, onlyIds = null } = {}) {
   const skipped = { off: 0, notSelected: 0, excluded: 0, excludedExpired: 0, notCollectable: 0, notRequested: 0 };
   const excl = new Map(cfg.exclusions.map((e) => [e.targetId, e]));
@@ -237,6 +236,8 @@ export function selectTargets(candidates, cfg, { now, onlyIds = null } = {}) {
 /** 주기 점검을 돌릴 때인가 — 이번 주의 정한 요일 · 시각이 지났고 그 뒤로 주기 점검이 없었으면. now · lastScheduledAt 은 ms, tzOffsetMin 은 포탈 시각의 UTC 차(분). */
 /** 놓친 슬롯을 따라잡는 창 — 포탈이 슬롯 시각에 꺼져 있었으면 이 안에서만 돈다(그 뒤는 다음 주 — 백업 시간대를 피해 정한 시각이 업무 시간으로 밀리지 않게). */
 export const CATCHUP_MS = 3 * 3_600_000;
+/** 한 슬롯에 도는 주기 회차의 최대 수 — 끊긴 회차(포탈 재시작 · 업그레이드)를 한 번만 더 돈다(계약 C2 · 반증 10회차 S10-2 · R-D3). */
+export const SLOT_RUNS_MAX = 2;
 /** now 이하의 가장 가까운 슬롯(epoch ms) — 포탈 시각(tzOffsetMin) 기준. */
 function lastSlotAt(cfg, now, tzOffsetMin) {
   const local = new Date(now + tzOffsetMin * 60_000);
@@ -246,21 +247,33 @@ function lastSlotAt(cfg, now, tzOffsetMin) {
   if (slot > now) slot -= 7 * DAY;
   return slot;
 }
+/** 끊긴 회차인가 — 끝 기록이 없거나(포탈이 끝 기록을 보내지 못함) 보안 서비스가 '끊김' 으로 끝 기록을 적은 회차(cut). */
+const isCutRun = (r) => r.finished == null || r.cut === true;
 /**
- * 주기 회차를 지금 시작할까. 셋 다 맞을 때만:
- *  ① 슬롯이 켠(또는 요일 · 시각을 바꾼) 시각 **뒤** ② 슬롯에서 CATCHUP_MS 안 ③ 그 슬롯에 아직 주기 회차가 없다.
+ * 주기 회차를 지금 시작할까. 넷 다 맞을 때만:
+ *  ① 슬롯이 켠(또는 요일 · 시각을 바꾼) 시각 **뒤** ② 슬롯에서 CATCHUP_MS 안 ③ 그 슬롯에 아직 주기 회차가 없다 —
+ *     또는 ④ 그 슬롯의 주기 회차가 **하나뿐이고 끊겼다**(끝 기록 없음 · 끊김으로 끝남) — 한 번 더(한 슬롯에 최대 SLOT_RUNS_MAX 번).
  * 5축 점검 1-2(재현): 예전에는 지난 주기 회차가 없으면 바로 '돌 때' 였다 — 화 02시로 켜도 목 14:00 에 켜면 5분 안에 전 대상에 스크립트가 들어갔다.
+ * 반증 10회차 S10-2 · R-D3(재현): 회차 도중 포탈이 다시 시작하면(자동 업그레이드) 끝 기록 없는 회차가 그 슬롯을 '돈 것' 으로 만들어 남은 대상이 다음 주까지 남았다.
+ * recentScheduled — 보안 서비스 `run` 의 last-schedule 응답 `recent`(주기 회차 최근 2개 · 새것 먼저 · { id, started, finished, cut }). 없으면(옛 서비스) 예전 판정(lastScheduledAt 만).
  */
-export function scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin = 540 }) {
+export function scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin = 540, recentScheduled = null }) {
   if (!cfg.enabled) return false;
   const slot = lastSlotAt(cfg, now, tzOffsetMin);
   if (Number.isSafeInteger(cfg.scheduleSetAt) && slot <= cfg.scheduleSetAt) return false;
   if (now - slot > CATCHUP_MS) return false;
+  if (Array.isArray(recentScheduled)) {
+    const inSlot = recentScheduled.filter((r) => r && typeof r === 'object' && Number.isFinite(r.started) && r.started >= slot);
+    // 서비스가 준 목록이 lastScheduledAt 과 어긋나면(목록이 비었는데 lastScheduledAt 은 슬롯 뒤) 덜 도는 쪽(돌지 않음)으로 — 같은 슬롯을 거듭 돌리지 않는다
+    if (!inSlot.length) return !(Number.isFinite(lastScheduledAt) && lastScheduledAt >= slot);
+    if (inSlot.length >= SLOT_RUNS_MAX) return false;
+    return isCutRun(inSlot[0]);
+  }
   return !(Number.isFinite(lastScheduledAt) && lastScheduledAt >= slot);
 }
-/** 다음 주기 회차 예정 시각(화면) — 꺼져 있으면 null. 지금 슬롯이 아직 돌 수 있으면(따라잡기 창 안) 그 슬롯. */
-export function nextScheduledAt(cfg, { now, lastScheduledAt, tzOffsetMin = 540 }) {
+/** 다음 주기 회차 예정 시각(화면) — 꺼져 있으면 null. 지금 슬롯이 아직 돌 수 있으면(따라잡기 창 안 · 끊긴 회차의 한 번 더 포함) 그 슬롯. */
+export function nextScheduledAt(cfg, { now, lastScheduledAt, tzOffsetMin = 540, recentScheduled = null }) {
   if (!cfg.enabled) return null;
-  if (scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin })) return lastSlotAt(cfg, now, tzOffsetMin);
+  if (scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin, recentScheduled })) return lastSlotAt(cfg, now, tzOffsetMin);
   return lastSlotAt(cfg, now, tzOffsetMin) + 7 * DAY;
 }
