@@ -203,17 +203,27 @@ test('④ uninstall.sh 가 멈추고 지우고 · build-package.sh 가 꾸러미
   assert.match(un, /rm -f \/etc\/systemd\/system\/vmware-portal-sec\.service/);
   assert.match(un, /rm -rf \/var\/lib\/vmware-portal-sec\n  vp_purge_sec_user/, '보안 기록 · 계정은 --purge 일 때만');
   // 이 설치가 만든 계정(설명 · nologin)만 지운다 — install.sh 가 남의 것이라 쓰지 않은 같은 이름의 계정을 지우지 않는다(반증 3-9)
-  const fn = un.slice(un.indexOf('vp_purge_sec_user() {'), un.indexOf('\n}\n', un.indexOf('vp_purge_sec_user() {')) + 2);
+  const fnOf = (n) => un.slice(un.indexOf(`${n}() {`), un.indexOf('\n}\n', un.indexOf(`${n}() {`)) + 2);
+  // dbg10 I: 판정은 vp_account_made_here 하나(설명 · 셸) · 남은 그룹 정리는 vp_purge_own_group(여기서는 흉내 — 이 기계의 그룹을 건드리지 않는다)
   const purge = (pw) => spawnSync('bash', ['-c', [
     'set -euo pipefail',
-    `getent() { ${pw ? `echo ${JSON.stringify(pw)}` : 'return 2'}; }`,
+    `getent() { if [[ "$1" == passwd ]]; then ${pw ? `echo ${JSON.stringify(pw)}` : 'return 2'}; else return 2; fi; }`,
     'vp_purge_user() { echo "DEL $1"; }',
-    fn, 'vp_purge_sec_user',
+    'vp_purge_own_group() { echo "GROUP $1 $2"; }',
+    fnOf('vp_account_made_here'), fnOf('vp_purge_sec_user'), 'vp_purge_sec_user',
   ].join('\n')], { encoding: 'utf8' });
-  assert.match(purge('vmportal-sec:x:991:991:VMware Portal security service:/nonexistent:/sbin/nologin').stdout, /^DEL vmportal-sec$/m);
+  const own = purge('vmportal-sec:x:991:991:VMware Portal security service:/nonexistent:/sbin/nologin');
+  assert.match(own.stdout, /^DEL vmportal-sec$/m);
+  assert.match(own.stdout, /^GROUP vmportal-sec 991$/m, '지운 계정의 기본 그룹(gid)을 넘겨 남은 그룹을 본다');
+  assert.match(purge('vmportal-sec:x:991:991:VMware Portal security service:/nonexistent:/usr/sbin/nologin').stdout, /^DEL vmportal-sec$/m);
   assert.doesNotMatch(purge('vmportal-sec:x:1001:1001:Alice:/home/a:/bin/bash').stdout, /DEL/);
   assert.doesNotMatch(purge('vmportal-sec:x:991:991:someone else:/nonexistent:/sbin/nologin').stdout, /DEL/);
+  // 반증 10회차 L11(m14 생존): 설명은 같고 셸만 다른 계정 — 셸 조건이 없으면 지운다
+  const shell = purge('vmportal-sec:x:991:991:VMware Portal security service:/nonexistent:/bin/bash');
+  assert.doesNotMatch(shell.stdout, /DEL|GROUP/, '설명이 같아도 로그인 셸이 있으면 지우지 않는다');
+  assert.match(shell.stdout, /이 설치가 만든 계정이 아니어서/);
   assert.equal(purge(null).status, 0, '계정이 없으면 조용히');
+  assert.equal(purge(null).stdout, '');
   assert.match(rd('packaging/offline/build-package.sh'), /cp "\$SCRIPT_DIR\/vmware-portal-sec\.service" "\$STAGE\/"/);
 });
 

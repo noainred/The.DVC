@@ -54,7 +54,11 @@ function shellFn(text, name) {
 }
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const SWAP = region('# 2) Runtime', '# 4) Config');
-const DEPS = ['vp_check_prefix', 'vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n');
+// dbg10 I: vp_prefix_parent_ok · vp_enter_child 는 release-verify-lib.sh 에 있다(구간 실행은 그 파일을 source 한다 · uninstall.sh 와 같은 함수 하나)
+const LIBTXT = fs.readFileSync(LIB, 'utf8');
+const DEPS = ['vp_check_prefix', 'vp_prefix_dir_ok'].map((n) => shellFn(INSTALL, n)).join('\n');
+// 사용자 결정 D1(dbg10 I): 위 길 판정은 install.sh 맨 앞(서명 확인 · 계정 단계 전)으로 옮겼다 — 그 블록을 그대로 꺼내 구간 앞에 붙인다(--allow-shared-parent 로 계속하는 갈래)
+const GATE = (() => { const a = INSTALL.indexOf('\nVP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?\n'); assert.ok(a > 0, '위 길 판정 블록'); return INSTALL.slice(a + 1, INSTALL.indexOf('\nfi\n', a + 1) + 4); })();
 const T = 1764900000;
 const works = (dir) => fs.readdirSync(dir).filter((n) => n.startsWith('.vp-install.'));
 const strip = (t) => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
@@ -75,9 +79,9 @@ function env({ withOld = true, owner = null } = {}) {
   }
   return { d, pkg, par, prefix, log: path.join(d, 'log') };
 }
-function run(e, shim = '') {
+function run(e, shim = '', pre = '') {
   const dateShim = `date() { if [[ "\${1-}" == "+%s" ]]; then echo "${T}"; else command date "$@"; fi; }`;
-  const script = `set -euo pipefail\numask 022\nsource ${JSON.stringify(LIB)}\n${DEPS}\n${dateShim}\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"; LOG="$3"\nVP_PREFIX=""; vp_check_prefix "$PREFIX" || exit 9; PREFIX="$VP_PREFIX"\n${SWAP}\necho "BAK=$BAK"`;
+  const script = `set -euo pipefail\numask 022\nsource ${JSON.stringify(LIB)}\n${DEPS}\n${dateShim}\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"; LOG="$3"\nVP_PREFIX=""; vp_check_prefix "$PREFIX" || exit 9; PREFIX="$VP_PREFIX"\n${pre}\n${SWAP}\necho "BAK=$BAK"`;
   return spawnSync('bash', ['-c', script, '_', e.pkg, e.prefix, e.log], { encoding: 'utf8' });
 }
 function newPlaced(prefix, label) {
@@ -93,8 +97,9 @@ test('구조 1 정적 — 교체 구간 · 4) 설정 이전이 pwd -P · readlin
   assert.match(code, /cd -P -- "\$\(dirname -- "\$PREFIX"\)" 2>\/dev\/null \|\| ! vp_enter_child "\$\{PREFIX##\*\/\}"/, '설치 폴더 — 위 폴더 · 이름');
   assert.match(code, /if ! vp_enter_child "\$VP_WORK"/, '작업 폴더');
   assert.match(code, /for VP_E in "\$VP_MIG_NAME" server config; do[\s\S]*?vp_enter_child "\$VP_E"/, '설정 이전 — 마디마다');
-  const fn = shellFn(INSTALL, 'vp_enter_child');
+  const fn = shellFn(LIBTXT, 'vp_enter_child');
   assert.ok(fn);
+  assert.equal(shellFn(INSTALL, 'vp_enter_child'), null, 'install.sh 에 두 번째 정의가 없다(dbg10 — uninstall.sh 와 같은 함수 하나)');
   assert.match(fn, /\[\[ -d "\.\/\$n" && ! -L "\.\/\$n" \]\]/, '이름이 링크 아님(lstat)');
   assert.doesNotMatch(fn, /stat -L|stat --dereference/, '이름 stat 은 따라가지 않는다');
   assert.match(fn, /stat -c '%d:%i' -- "\.\/\$n"/);
@@ -103,7 +108,7 @@ test('구조 1 정적 — 교체 구간 · 4) 설정 이전이 pwd -P · readlin
 });
 
 test('vp_enter_child — 링크 이름 · 파일 · 없는 이름 · . · .. · 슬래시는 거부 · 폴더는 들어간다', () => {
-  const fn = shellFn(INSTALL, 'vp_enter_child');
+  const fn = shellFn(LIBTXT, 'vp_enter_child');
   const d = tmp('ec');
   fs.mkdirSync(path.join(d, 'dir')); fs.symlinkSync(path.join(d, 'dir'), path.join(d, 'lnk')); fs.writeFileSync(path.join(d, 'file'), 'x');
   const rc = (n) => spawnSync('bash', ['-c', `${fn}\ncd "$1" && vp_enter_child "$2" && pwd -P`, '_', d, n], { encoding: 'utf8' });
@@ -312,7 +317,11 @@ test('구조 2 정적 — 순서: 들어가기(vp_enter_child) → 소유자 →
 test('L-1 · L-4 전제 알림 · 문서 문구(자리 고정 전 · sticky 조건 · 결과)', { skip: !IS_ROOT && '다른 계정 소유 위 폴더를 만들어야 한다' }, () => {
   const e = env();
   fs.chownSync(e.par, 65534, 65534);
-  const r = run(e);
+  // dbg10 D1: 기본은 멈춘다 — 알림 문구는 --allow-shared-parent 로 계속할 때 나온다
+  const stop = run(e, '', GATE.replace(/^/, 'ALLOW_SHARED_PARENT=0\n'));
+  assert.equal(stop.status, 1, stop.stdout);
+  assert.match(stop.stderr, /설치를 멈춥니다 — .*아무것도 바꾸지 않았습니다/);
+  const r = run(e, '', `ALLOW_SHARED_PARENT=1\n${GATE}`);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /① 위 폴더를 다른 계정이 쓸 수 있거나\(sticky 아님\)/, 'M17');
   assert.match(r.stdout, /설치가 자리를 고정하기 \*\*전에\*\*\(서명 확인 · 계정 단계 동안 포함\)/, 'L-1');

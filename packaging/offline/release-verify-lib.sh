@@ -120,6 +120,89 @@ vp_path_controllers_text() {
   esac
 }
 
+# ── 설치 폴더 자리 판정 — install.sh · uninstall.sh 공용(dbg10 I: 두 스크립트가 같은 함수 하나를 쓴다 · 판정 코어는 하나) ─────────────
+# 예전에는 아래 두 함수가 install.sh 안에만 있었다. 제거(uninstall.sh)도 같은 판정이 필요해(반증 10회차 L2 · 사용자 결정 D1) 이 파일로 옮겼다 —
+#   두 스크립트 모두 같은 폴더의 이 파일을 source 한다(설치 패키지에 함께 들어 있다 — build-package.sh).
+
+# vp_enter_child <이름> — 지금 폴더(cwd)의 **바로 아래 이름**으로 들어간다. 그 이름이 링크가 아닌 폴더이고(lstat), 들어간 곳이 들어가기 전에 그 이름에서 본
+#   폴더(장치:inode)와 같고, 들어간 곳의 '..' 가 방금 있던 폴더(장치:inode)일 때만 0(cwd 가 바뀐다 — 실패하면 부르는 쪽이 멈추거나 서브셸을 끝낸다).
+#   dbg6(반증 5회차 L-3 · 4회차 M-1 의 뿌리 — 구조 재설계): 예전에는 '들어간 곳이 맞는가' 를 pwd -P 와 계산한 실제 경로의 **글자**로 견줬다. 경로 글자는 모양이 여럿이다 —
+#   위 폴더가 '/' 면 readlink 뒤에 붙인 '/' 로 '//이름'(4회차 M-1), 길에 '/' 로 가는 링크가 있으면 bash 의 pwd -P 가 '//portal' 을 낸다(bash 5.2.21 실측 — 5회차 L-3).
+#   '같은 곳인가' 는 글자가 아니라 장치:inode 로, '링크가 아닌가' 는 그 이름을 lstat(stat 은 인자를 따라가지 않는다)해서 본다 — 위 길의 링크(/lnk → /)는 그대로 지나고,
+#   마지막 이름이 링크로 바뀌었거나 그사이 다른 폴더로 바뀌었으면 inode 가 달라 멈춘다. 설치(설치 폴더 · 작업 폴더 · 4) 설정 이전)와 제거(설치 폴더)가 이 함수 하나를 쓴다.
+vp_enter_child() {
+  local n="$1" id up
+  case "$n" in ''|.|..|*/*) return 1 ;; esac
+  [[ -d "./$n" && ! -L "./$n" ]] || return 1
+  id="$(stat -c '%d:%i' -- "./$n" 2>/dev/null)" || return 1
+  up="$(stat -c '%d:%i' -- . 2>/dev/null)" || return 1
+  cd -P -- "./$n" 2>/dev/null || return 1
+  [[ "$(stat -c '%d:%i' -- . 2>/dev/null)" == "$id" && "$(stat -c '%d:%i' -- .. 2>/dev/null)" == "$up" ]]
+}
+
+# vp_prefix_parent_ok <prefix> — 설치 폴더를 찾아가는 **위 길**을 root 말고 누가 바꿀 수 있는가(반증 3회차 M-1 · L-1).
+#   0 = root 만 · 1 = 다른 계정도(VP_PARENT_WHY 에 사유). 이 판정 하나로 install.sh 와 uninstall.sh 가 멈출지 정한다(사용자 결정 D1 — 1 이면 기본은 멈추고
+#   --allow-shared-parent 일 때만 알리고 계속한다).
+#   ① 준 경로의 위 폴더 길을 마디마다(링크는 링크가 놓인 폴더까지) vp_path_controllers 로 — 실제 경로의 위 폴더만 보면 '남의 폴더 안 링크' 를 놓친다(L-1).
+#      그 함수는 sticky 폴더를 받는다 — 그 안의 **다음 마디가 root 소유**면 맞다(남이 root 항목을 바꾸지 못한다 · 남의 소유면 그 소유자를 답한다).
+#   ② 바로 위 폴더는 sticky 여도 안 된다 — 그 안의 다음 마디가 곧 설치 폴더이고, 설치 폴더는 5) 뒤 서비스 계정 소유라 그 계정이 이름을 바꿀 수 있다
+#      (sticky 를 받던 vp_path_root_only 판정이 이 경우 조용했다 — M-1). 그래서 바로 위 폴더는 그룹 · 기타 쓰기가 아예 없어야 한다.
+#   ③ dbg10 I(D1 — 이제 이 판정을 **아무것도 바꾸기 전에** 한다): 첫 설치라 위 폴더가 아직 없으면(install.sh 가 umask 022 로 mkdir -p 한다) 있는 가장 가까운
+#      조상을 ①·② 로 보고, 그 조상에 ACL 이 걸려 있으면(ls 의 '+' — 기본 ACL 은 umask 를 무시하고 새 폴더에 남의 쓰기를 줄 수 있다) 판정하지 못한 것으로 친다.
+#      root 만 쓸 수 있는 조상 아래에 root 가 umask 022 로 만든 폴더는 root 만 바꿀 수 있다.
+vp_prefix_parent_ok() {
+  local parent c m a acl
+  VP_PARENT_WHY=""
+  parent="$(dirname -- "$1")"
+  a="$parent"
+  while [[ ! -e "$a" && ! -L "$a" && "$a" != / ]]; do a="$(dirname -- "$a")"; done
+  if ! c="$(vp_path_controllers "$a")"; then VP_PARENT_WHY="$(vp_path_controllers_text "$c")"; return 1; fi
+  if [[ -n "$c" ]]; then VP_PARENT_WHY="그 길에 root 가 아닌 소유자가 있습니다(uid:gid $c)"; return 1; fi
+  if ! m="$(LC_ALL=C stat -L -c '%a' -- "$a" 2>/dev/null)" || ! [[ "$m" =~ ^[0-7]{3,4}$ ]]; then VP_PARENT_WHY="$a 를 확인하지 못했습니다"; return 1; fi
+  if (( 8#$m & 8#022 )); then
+    VP_PARENT_WHY="$a 를 다른 계정도 쓸 수 있습니다(권한 $m — sticky 여도 설치 폴더는 서비스 계정 소유라 그 계정이 이름을 바꿀 수 있습니다)"
+    return 1
+  fi
+  if [[ "$a" != "$parent" ]]; then
+    # 첫 칸은 'drwxr-xr-x' 에 ACL 이면 '+' · SELinux 문맥만 있으면 '.' 가 붙는다(GNU ls) — '.' 는 ACL 이 아니다
+    acl="$(LC_ALL=C ls -ld -- "$a" 2>/dev/null)" || acl="?"
+    acl="${acl%% *}"
+    if [[ ! "$acl" =~ ^d[rwxsStT-]{9}\.?$ ]]; then
+      VP_PARENT_WHY="$a 에 ACL 이 있어(또는 확인하지 못해 — ls -ld 첫 칸 '$acl') 그 아래에 새로 만들 위 폴더($parent)를 누가 바꿀 수 있는지 알 수 없습니다"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+# vp_install_lock — install.sh · uninstall.sh 를 한 번에 하나만 돌린다(dbg10 I L1: 두 설치가 겹치면 나중 쪽의 5) 소유 변경이 먼저 쪽의 root 전용 작업 폴더를
+#   서비스 계정에 넘겼다 — 교체 구조의 전제가 깨진다). root 만 쓸 수 있는 /run 의 잠금 파일을 flock -n 으로 잡고 fd 를 열어 둔다 — 프로세스가 끝나면
+#   커널이 푼다(남는 잠금이 없다 · 끊긴 실행 뒤에도 다음 실행이 막히지 않는다). 0 = 잡음 · 1 = 못 잡음(사유를 알렸다 — 부르는 쪽이 아무것도 바꾸지 않고 멈춘다).
+#   ⚠ 잠금 파일 자리의 길이 root 전용이 아니거나 그 자리가 링크 · 일반 파일이 아니면 열지 않는다(root 가 남이 둔 링크를 따라 파일을 만들지 않게).
+VP_INSTALL_LOCK=/run/vmware-portal-install.lock
+vp_install_lock() {
+  local f="$VP_INSTALL_LOCK" c
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "✖ flock(util-linux)이 없어 설치 · 제거가 겹치지 않게 막을 수 없습니다 — 아무것도 바꾸지 않고 멈춥니다(dnf install util-linux)." >&2; return 1
+  fi
+  if ! c="$(vp_path_controllers "$(dirname -- "$f")")" || [[ -n "$c" ]]; then
+    echo "✖ 잠금 파일 자리($(dirname -- "$f"))를 root 말고도 바꿀 수 있거나 확인하지 못해(${c:-?}) 잠금을 두지 않습니다 — 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
+  fi
+  if [[ -L "$f" ]] || { [[ -e "$f" ]] && [[ ! -f "$f" ]]; }; then
+    echo "✖ 잠금 파일($f)이 링크이거나 일반 파일이 아닙니다 — 확인해 치운 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2; return 1
+  fi
+  if ! exec {VP_LOCK_FD}>>"$f"; then
+    echo "✖ 잠금 파일($f)을 열지 못했습니다 — 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
+  fi
+  if ! flock -n "$VP_LOCK_FD"; then
+    exec {VP_LOCK_FD}>&-
+    echo "✖ 다른 install.sh 또는 uninstall.sh 가 지금 돌고 있습니다(잠금 $f) — 그 실행이 끝난 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2
+    echo "  (돌고 있는 것: ps -ef | grep -E 'install\\.sh|uninstall\\.sh')" >&2
+    return 1
+  fi
+  return 0
+}
+
 # vp_policy_reader <후보 node>… — root 로 portal.env 를 읽을 때 실행해도 되는 node 하나(v2.744 최종 수정분 검토 VERIFY-02).
 #   후보 가운데 **길 전체가 root 전용**(vp_path_controllers 가 비-root 소유자 없이 판정)이고 실행할 수 있는 첫 node 를 돌려준다. 없으면 빈 값 —
 #   호출부는 node 없이(vp_safe_read 의 시한 있는 한 번 열기) 읽는다. 예전에는 서비스 계정이 바꿀 수 있는 옛 설치본 node 를 정책 한 줄을

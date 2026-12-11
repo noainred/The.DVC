@@ -48,7 +48,10 @@ function shellFn(text, name) {
 }
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const SWAP = region('# 2) Runtime', '# 4) Config');
-const DEPS = ['vp_check_prefix', 'vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n');
+// dbg10 I: vp_prefix_parent_ok · vp_enter_child 는 release-verify-lib.sh 에 있다(아래 run 이 source 한다)
+const DEPS = ['vp_check_prefix', 'vp_prefix_dir_ok'].map((n) => shellFn(INSTALL, n)).join('\n');
+// 사용자 결정 D1(dbg10 I): 위 길 판정은 install.sh 맨 앞(서명 확인 · 계정 단계 전)으로 옮겼다 — 그 블록을 그대로 꺼내 구간 앞에 붙인다(--allow-shared-parent 로 계속하는 갈래)
+const GATE = (() => { const a = INSTALL.indexOf('\nVP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?\n'); assert.ok(a > 0, '위 길 판정 블록'); return INSTALL.slice(a + 1, INSTALL.indexOf('\nfi\n', a + 1) + 4); })();
 const T = 1764900000;
 const works = (dir) => fs.readdirSync(dir).filter((n) => n.startsWith('.vp-install.'));
 
@@ -69,9 +72,9 @@ function env({ withOld = true, prefixMode = null, parentMode = null } = {}) {
   return { d, pkg, par, prefix, log: path.join(d, 'log') };
 }
 /** given: --prefix 로 준 글자(없으면 e.prefix) — vp_check_prefix 로 정규화한 뒤 구간을 돈다(install.sh 앞부분과 같은 순서) */
-function run(e, shim = '', { given = null } = {}) {
+function run(e, shim = '', { given = null, pre = '' } = {}) {
   const dateShim = `date() { if [[ "\${1-}" == "+%s" ]]; then echo "${T}"; else command date "$@"; fi; }`;
-  const script = `set -euo pipefail\numask 022\nsource ${JSON.stringify(LIB)}\n${DEPS}\n${dateShim}\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"; LOG="$3"\nVP_PREFIX=""; vp_check_prefix "$PREFIX" || exit 9; PREFIX="$VP_PREFIX"\n${SWAP}\necho "BAK=$BAK"`;
+  const script = `set -euo pipefail\numask 022\nsource ${JSON.stringify(LIB)}\n${DEPS}\n${dateShim}\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"; LOG="$3"\nVP_PREFIX=""; vp_check_prefix "$PREFIX" || exit 9; PREFIX="$VP_PREFIX"\n${pre}\n${SWAP}\necho "BAK=$BAK"`;
   return spawnSync('bash', ['-c', script, '_', e.pkg, given ?? e.prefix, e.log], { encoding: 'utf8' });
 }
 function newPlaced(prefix, label) {
@@ -155,7 +158,8 @@ for (const [label, cond, want, actual] of [
 test('L-1 전제 알림 · 문서 — 시작 전 맞바꿈의 결과(runtime 지움 · app 개명 · 새 꾸러미 · 전체 소유 넘김 · 바깥 작용)를 사실대로', { skip: !IS_ROOT && '다른 계정 소유 위 폴더를 만들어야 한다' }, () => {
   const e = env();
   fs.chownSync(e.par, 65534, 65534);
-  const r = run(e);
+  // dbg10 D1: 기본은 멈춘다(ossecDbg3I '위 길 판정') — 알림 문구는 --allow-shared-parent 로 계속할 때 나온다
+  const r = run(e, '', { pre: `ALLOW_SHARED_PARENT=1\n${GATE}` });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /설치가 자리를 고정하기 \*\*전에\*\*\(서명 확인 · 계정 단계 동안 포함\) 설치 폴더 이름 자리에/);
   assert.match(r.stdout, /runtime 을 지우고 app 을 app\.bak\.<초> 로 바꾼 뒤 새 꾸러미를 놓고 그 폴더 전체의 소유를 서비스 계정에 넘깁니다\(설치 폴더 밖 작용\)/);

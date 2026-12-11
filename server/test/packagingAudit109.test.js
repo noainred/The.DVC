@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// dbg10 I: vp_enter_child · vp_prefix_parent_ok 는 release-verify-lib.sh 로 옮겼다(uninstall.sh 와 같은 함수 하나) — 구간만 떼어 돌릴 때 그 정의를 붙인다
+const LIB_ENTER = (() => { const t = rd('packaging/offline/release-verify-lib.sh'); const a = t.indexOf('\nvp_enter_child() {'); return t.slice(a + 1, t.indexOf('\n}\n', a + 1) + 2); })();
 const cleanup = [];
 after(() => { for (const d of cleanup) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } } });
 
@@ -34,9 +36,11 @@ function shellFn(text, name) {
   return b < 0 ? null : text.slice(a + 1, b + 2);
 }
 
-/** uninstall.sh 의 '앱/런타임 제거' 블록(if vp_prefix_is_install … fi)을 그대로 꺼낸다. */
+/** uninstall.sh 의 '앱/런타임 제거' 블록을 그대로 꺼낸다.
+ *  dbg10 I L2 · L4: 설치본 확인은 맨 앞(VP_HAVE_INSTALL — 아니면 아무것도 바꾸지 않고 멈춘다)으로 옮겼고, 지우기는 자리를 고정한 뒤 그 자리에서 다시 확인한다
+ *  (VP_RM_RC=0 · if [[ $VP_HAVE_INSTALL -eq 1 ]] … fi). 맨 앞 확인은 그 줄 그대로 붙여 돌린다. */
 function removeBlock(text) {
-  const a = text.indexOf('\nif vp_prefix_is_install "$PREFIX"; then\n');
+  const a = text.indexOf('\nVP_RM_RC=0\nif [[ $VP_HAVE_INSTALL -eq 1 ]]; then\n');
   assert.ok(a >= 0, "uninstall.sh 에서 제거 블록을 찾지 못했다");
   const b = text.indexOf('\nfi\n', a);
   assert.ok(b > a);
@@ -46,7 +50,7 @@ function removeBlock(text) {
 function runRemove(prefix) {
   const un = rd('packaging/offline/uninstall.sh');
   const fns = ['vp_prefix_is_install', 'vp_note_sibling_backups'].map((n) => shellFn(un, n)).filter(Boolean).join('\n');
-  const script = `set -euo pipefail\n${fns}\nPREFIX="$1"\n${removeBlock(un)}`;
+  const script = `set -euo pipefail\n${fns}\n${LIB_ENTER}\nPREFIX="$1"\nVP_HAVE_INSTALL=0; if vp_prefix_is_install "$PREFIX"; then VP_HAVE_INSTALL=1; fi\n${removeBlock(un)}`;
   return spawnSync('bash', ['-c', script, '_', prefix], { encoding: 'utf8' });
 }
 
@@ -113,7 +117,7 @@ function region(from, to) {
 }
 const SWAP_REGION = region('# 2) Runtime', '# 4) Config');
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
-const SWAP_RUN = `${['vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n')}\n${SWAP_REGION}`;
+const SWAP_RUN = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${SWAP_REGION}`;
 
 /** 구간을 실제로 실행한다. failOn 이 있으면 그 글자가 든 cp 는 **반쯤 복사한 뒤 실패**한다(디스크 부족 흉내). */
 function runSwap({ withOld = true, failOn = '' } = {}) {
