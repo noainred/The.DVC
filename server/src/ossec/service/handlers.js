@@ -22,9 +22,11 @@ import { pushAll } from '../../util/pushAll.js';
 const RUN_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const FAILING_MAX = 500;        // 항목 상세의 실패 대상 목록 상한
 const TARGETS_PAGE_MAX = 500;   // 대상별 목록 한 쪽 상한
+/** 수명 항목 다시 판정 간격(사용자 결정 2026-12-12 '매일') — main.js 가 LIFE_REJUDGE_CHECK_MS 마다 maybeDailyRejudge 를 부른다. 화면(LIMITS_VIEW.lifeRejudgeHours)도 이 값에서. */
+export const LIFE_REJUDGE_MS = 24 * 3_600_000;
 /** 화면이 글로 쓰는 상수 — 화면에 숫자를 박지 않는다(루트 CLAUDE.md · 5축 4-3). */
 const LIMITS_VIEW = Object.freeze({ checks: CHECKS.length, scoreMinRatio: SCORE_MIN_RATIO, targetsPageMax: TARGETS_PAGE_MAX, failingMax: FAILING_MAX, maxDays: MAX_DAYS, reasonMax: LIMITS.reason,
-  exceptionKeepDays: EXCEPTION_EXPIRED_KEEP_DAYS, lifeRejudgeHours: 24 });
+  exceptionKeepDays: EXCEPTION_EXPIRED_KEEP_DAYS, lifeRejudgeHours: LIFE_REJUDGE_MS / 3_600_000 });
 export const TRIGGERS = Object.freeze(['manual', 'schedule']);
 /**
  * 회차 노트 상한(글자) — 8회차: 300 → 1000. 반증 7회차 관찰(수동 회차에 새 정지 · 두 식힘 · 끊김 · 상한이 겹치면 311자 · 끝의 '회차를 끊음(…)' 이 잘림)을
@@ -117,8 +119,6 @@ export const CUT_MIN_AGE_MS = 60_000;
  * 범위 밖 표시를 하지 않는다 — 마지막 조각의 대상만 범위 안으로 보고 나머지를 범위 밖으로 만들지 않게. part 가 없으면 예전 계약(마지막 조각 = 그 vCenter 의 전부가 아닐 수 있음을 모른다).
  */
 export const PRESENT_HOLD_MS = 10 * 60_000;
-/** 수명 항목 다시 판정 간격(사용자 결정 2026-12-12 '매일') — main.js 가 LIFE_REJUDGE_CHECK_MS 마다 maybeDailyRejudge 를 부른다. */
-export const LIFE_REJUDGE_MS = 24 * 3_600_000;
 export const LIFE_REJUDGE_CHECK_MS = 10 * 60_000;
 export const PRESENT_KEYS_MAX = LIMITS.vcenters;
 /**

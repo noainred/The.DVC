@@ -595,3 +595,10 @@ test('S11-7 업그레이드 관리자의 긴 작업 import 주석이 제 줄에(
   assert.match(lineOf(/^import \{ runnerStatus as ossecRunnerStatus \}/), /S10-2/);
   for (const l of lines.filter((x) => x.startsWith('import '))) assert.ok((l.match(/\/\/ /g) || []).length <= 1, `한 줄에 주석 하나: ${l.slice(0, 80)}`);
 });
+
+test('메인(합친 뒤 — W 가 넘김) — 화면이 읽는 limits.lifeRejudgeHours 는 다시 판정 간격 LIFE_REJUDGE_MS 에서 나온다(숫자를 두 곳에 두지 않음)', () => {
+  const src = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'ossec', 'service', 'handlers.js'), 'utf8'));
+  assert.match(src, /lifeRejudgeHours: LIFE_REJUDGE_MS \/ 3_600_000/);
+  assert.doesNotMatch(src, /lifeRejudgeHours: \d/);
+});
+
