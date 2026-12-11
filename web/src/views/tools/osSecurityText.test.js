@@ -441,3 +441,32 @@ describe('반증 11회차 화면 글(W11-1 · W11-3 · W11-4 · W11-6 · W11-7)'
   });
 });
 
+describe('반증 11회차 S11-1 의 화면 몫 — 견준 지난 판정 시각 · 끊긴 회차 · 같은 슬롯 한 번 더(칸이 없는 응답은 지금처럼)', () => {
+  const fmt = (t) => `T${t}`;
+  it('지난 점검 — 견준 판정의 시각(prevAt)을 괄호로 · 없으면 예전 글 · 점수가 없으면 빈 글(0 은 점수)', () => {
+    expect(T.prevScoreText(100, 7, fmt)).toBe(' · 지난 점검 100(T7)');
+    expect(T.prevScoreText(100, null, fmt)).toBe(' · 지난 점검 100');
+    expect(T.prevScoreText(100, undefined, fmt)).toBe(' · 지난 점검 100');
+    expect(T.prevScoreText(100, 0, fmt)).toBe(' · 지난 점검 100');
+    expect(T.prevScoreText(100, '7', fmt)).toBe(' · 지난 점검 100');
+    expect(T.prevScoreText(0, 7, fmt)).toBe(' · 지난 점검 0(T7)');
+    for (const x of [null, undefined, '', 'x']) expect(T.prevScoreText(x, 7, fmt), String(x)).toBe('');
+  });
+  it('이력 한 칸 — 끊긴 회차 · 지난 점검으로 견준 줄을 밝힌다(true 만 — 참스러운 값 · 칸 없음은 표지 없음)', () => {
+    const h = { at: 5, state: 'ok', scoreState: 'ok', score: 83 };
+    expect(T.historyEntryText(h, fmt)).toBe('T5 83');
+    expect(T.historyEntryText({ ...h, cut: true }, fmt)).toBe('T5 83(끊긴 회차)');
+    expect(T.historyEntryText({ ...h, basis: true }, fmt)).toBe('T5 83(지난 점검으로 견줌)');
+    expect(T.historyEntryText({ ...h, cut: true, basis: true }, fmt)).toBe('T5 83(끊긴 회차 · 지난 점검으로 견줌)');
+    for (const v of [1, 'true', {}, false, null]) expect(T.historyEntryText({ ...h, cut: v, basis: v }, fmt), String(v)).toBe('T5 83');
+    expect(T.historyEntryText({ at: 5, state: 'unread', cut: true }, fmt)).toBe('T5 못 읽음(끊긴 회차)');
+    expect(T.historyEntryText(null, fmt)).toBe('—');
+    expect((T.historyEntryText({ ...h, cut: true, basis: true }, fmt)).includes('`')).toBe(false);
+  });
+  it('같은 슬롯 한 번 더(resumeOf) — 마지막 회차 줄 꼬리 · 칸이 없거나 빈 값이면 없음', () => {
+    expect(T.resumeText({ id: 'r7', resumeOf: 'r6' })).toMatch(/^ · 끊긴 앞 회차를 같은 슬롯에서 다시 돈 회차\(지난 점검 대비는 끊긴 회차를 건너뛰고 그 앞 판정과 견줌\)$/);
+    for (const v of [undefined, null, '', 6, true]) expect(T.resumeText({ id: 'r7', resumeOf: v }), String(v)).toBe('');
+    expect(T.resumeText(null)).toBe('');
+  });
+});
+

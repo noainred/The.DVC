@@ -21,8 +21,9 @@ import {
   scoreText, scoreSort, scoreTone, deltaText, avgDeltaText, skippedText, scheduleText, triggerText, untilState, untilFromDays,
   unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint, isNotInstalled,
   notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
-  exceptionUntilText, ratioText, judgedText, historyScoreText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
+  exceptionUntilText, ratioText, judgedText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
   runStateText, busyText, retryStoppedText, lifeBasisText, itemBasisText, prunedText, expiredKeepText, svcDiagText, sharedParentText,
+  prevScoreText, historyEntryText, resumeText,
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
@@ -231,7 +232,7 @@ function Overview({ ov, vcName, running }) {
         <div className="oss-kpi"><span className="l">지난 점검 대비</span><b>{avgDeltaText(ov.delta)}</b><span className="s">두 번 판정된 대상의 평균 변화</span></div>
       </div>
       {(t.excluded > 0 || t.gone > 0) && <p className="oss-dim">위 수에는 {[t.excluded > 0 ? `점검에서 뺀 대상 ${n(t.excluded)}대` : null, t.gone > 0 ? `지금 점검 범위 밖(${GONE_TEXT}) ${n(t.gone)}대` : null].filter(Boolean).join('와 ')}를 넣지 않았습니다 — 대상별 화면의 상태 거르기로 볼 수 있습니다.</p>}
-      {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}{lastRunTail(ov.lastRun, running)}{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ''}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}{typeof ov.lastRun.note === 'string' && ov.lastRun.note.trim() ? ` · ${ov.lastRun.note}` : ''}</p>}
+      {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}{lastRunTail(ov.lastRun, running)}{resumeText(ov.lastRun)}{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ''}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}{typeof ov.lastRun.note === 'string' && ov.lastRun.note.trim() ? ` · ${ov.lastRun.note}` : ''}</p>}
       <section className="oss-card">
         <h3>vCenter 별 <span className="oss-dim">점수 낮은 순</span></h3>
         {ov.byVcenter.length ? (
@@ -380,7 +381,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runTitle, runBu
       {!d ? (!err && <Loading label="대상 상세" />) : (
         <>
           <div className="oss-kpis small">
-            <div className="oss-kpi"><span className="l">점수</span><b style={{ color: toneVar(scoreTone(d)) }}>{scoreText(d)}</b><span className="s">{judgedText(d)}{d.prevScore != null ? ` · 지난 점검 ${d.prevScore}` : ''}</span></div>
+            <div className="oss-kpi"><span className="l">점수</span><b style={{ color: toneVar(scoreTone(d)) }}>{scoreText(d)}</b><span className="s">{judgedText(d)}{prevScoreText(d.prevScore, d.prevAt, fmtTime)}</span></div>
             <div className="oss-kpi"><span className="l">실패 · 못 읽음 · 해당 없음 · 예외</span><b>{n(d.fail)} · {n(d.unread)} · {n(d.na)} · {n(d.exception)}</b><span className="s">{d.state === 'ok' ? '' : `${STATE_TEXT[d.state] || d.state} — ${d.reason}`}</span></div>
           </div>
           {/* 못 읽은 · 겹친 회차여도 지난 판정의 실패를 숨기지 않는다(5축 1-8) */}
@@ -404,7 +405,9 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runTitle, runBu
             ))}
           </div>
           <p className="oss-dim">읽은 값에는 설정 줄 · 개수 · 이름만 싣습니다 — 암호 해시 · 키 · 파일 본문은 대상 밖으로 가져오지 않습니다.{d.ignored ? ` 해석하지 못한 출력 줄 ${n(d.ignored)}개는 버렸습니다.` : ''}</p>
-          {d.history?.length > 1 && <p className="oss-dim">지난 점검: {d.history.slice(0, 6).map((h) => `${fmtTime(h.at)} ${historyScoreText(h)}`).join(' · ')}(그 회차의 판정 — 지금 예외는 얹지 않음)</p>}
+          {/* 끊긴 회차 · 지금의 '지난 점검' 으로 견준 줄을 밝힌다(반증 11회차 S11-1 — 칸이 없는 응답은 표지 없이). 이름은 '점검 이력' — 이번 판정도 든 목록이라
+              점수 칸의 '지난 점검(견준 판정)' 과 같은 낱말이면 어느 것을 견줬는지 헷갈렸다(Chromium 판독) */}
+          {d.history?.length > 1 && <p className="oss-dim">점검 이력: {d.history.slice(0, 6).map((h) => historyEntryText(h, fmtTime)).join(' · ')} — 각 회차의 판정(지금 예외는 얹지 않음)</p>}
         </>
       )}
     </section>

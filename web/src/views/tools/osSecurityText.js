@@ -484,3 +484,26 @@ export function sharedParentText(prefix) {
   const p = typeof prefix === 'string' && prefix ? `${prefix} 를` : '설치 폴더를';
   return `${p} 찾아가는 위 폴더 길을 root 말고 다른 계정도 바꿀 수 있으면(소유자 · 그룹 · 기타 쓰기 · ACL) install.sh 가 아무것도 바꾸지 않고 멈추며 사유를 알립니다 — 위 폴더를 root 전용으로 고치고 다시 실행하세요. 공유 위 폴더를 알고도 쓰려면 --allow-shared-parent 를 붙입니다(설치 · 제거 모두).`;
 }
+
+/* ═════════ 반증 11회차 S11-1 의 화면 몫(사용자 결정 '끊긴 회차는 지난 판정 기준에서 뺌') — 견준 지난 판정 · 끊긴 회차 · 같은 슬롯 한 번 더 ═════════ */
+/**
+ * 대상 상세 점수 칸의 '지난 점검' — 견준 판정의 시각(prevAt)이 있으면 괄호로 밝힌다. 같은 슬롯에서 한 번 더 돈 회차는 끊긴 회차의 결과를 건너뛰고 그 앞의
+ * 온전한 판정과 견주므로(보안 서비스 prevBasisOf) 바로 앞 이력 줄이 '지난 점검' 이 아닐 수 있다 — 어느 판정인지 시각으로. 점수가 없으면 ''(0 은 점수).
+ * prevAt 이 없는 응답이면 괄호 없이 예전 글.
+ */
+export function prevScoreText(prevScore, prevAt, fmt) {
+  const p = numOrNull(prevScore);
+  if (p == null) return '';
+  return ` · 지난 점검 ${p}${Number.isSafeInteger(prevAt) && prevAt > 0 ? `(${fmt(prevAt)})` : ''}`;
+}
+/**
+ * 이력 한 칸 — 시각 · 그 회차의 판정 · 끊긴 회차(cut === true) · 지금의 '지난 점검' 으로 견준 줄(basis === true). 그 칸이 없는 응답은 표지 없이(지어내지 않음).
+ * 반증 11회차 S 가 넘긴 것: '지난 점검 100' 옆 이력에 끊긴 회차의 83 이 표시 없이 보여 어느 것과 견줬는지 헷갈렸다.
+ */
+export function historyEntryText(h, fmt) {
+  if (!h || typeof h !== 'object') return '—';
+  const tags = [h.cut === true ? '끊긴 회차' : null, h.basis === true ? '지난 점검으로 견줌' : null].filter(Boolean);
+  return `${fmt(h.at)} ${historyScoreText(h)}${tags.length ? `(${tags.join(' · ')})` : ''}`;
+}
+/** 회차가 같은 주기 슬롯에서 끊긴 앞 회차를 한 번 더 돈 것이면(resumeOf — 그 끊긴 회차 id) 전체 현황 '마지막 회차' 줄 꼬리. 칸이 없거나 빈 값이면 ''. */
+export const resumeText = (run) => (typeof run?.resumeOf === 'string' && run.resumeOf ? ' · 끊긴 앞 회차를 같은 슬롯에서 다시 돈 회차(지난 점검 대비는 끊긴 회차를 건너뛰고 그 앞 판정과 견줌)' : '');

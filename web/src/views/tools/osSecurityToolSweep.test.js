@@ -282,3 +282,13 @@ describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4
     expect(errorText(expiredR())).toBe(SESSION_CHANGED_TEXT);
   });
 });
+
+describe('OsSecurityTool 배선(반증 11회차 S11-1 의 화면 몫)', () => {
+  it('대상 상세 — 지난 점검은 견준 판정의 시각과 함께 · 이력 줄은 끊긴 회차 · 견준 줄 표지 · 전체 현황 마지막 회차는 같은 슬롯 한 번 더', () => {
+    expect(DETAIL).toMatch(/<span className="s">\{judgedText\(d\)\}\{prevScoreText\(d\.prevScore, d\.prevAt, fmtTime\)\}<\/span>/);
+    expect(DETAIL).toMatch(/\{d\.history\?\.length > 1 && <p className="oss-dim">점검 이력: \{d\.history\.slice\(0, 6\)\.map\(\(h\) => historyEntryText\(h, fmtTime\)\)\.join\(' · '\)\}/);
+    expect(DETAIL).not.toMatch(/지난 점검 \$\{d\.prevScore\}/);
+    expect(fnBody('Overview')).toMatch(/\{lastRunTail\(ov\.lastRun, running\)\}\{resumeText\(ov\.lastRun\)\}/);
+  });
+});
+

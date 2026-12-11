@@ -1420,6 +1420,39 @@ test('L-1 — 오류 상자가 뜬 순간 가던 저장이 성공해 회복하�
   api.handlers['GET /'] = () => ({ status: 200, body: base({ running: runOf('r1', 5) }) });
 });
 
+// 반증 11회차 S11-1 의 화면 몫(S 가 더한 칸 — 대상 prevAt · 이력 cut · basis · 회차 resumeOf). 이 사본에는 S 서버 변경이 없어 응답 꼴을 흉내 낸다
+const H_NOW = T0 - 3_600_000; const H_CUT = T0 - 2 * 86_400_000; const H_PREV = T0 - 7 * 86_400_000;
+const histRow = (at, score, extra = {}) => ({ at, state: 'ok', score, scoreState: 'ok', pass: 5, fail: 2, highFail: 1, ...extra });
+test('S11-1 화면 — 대상 상세: 지난 점검은 견준 판정의 시각과 함께 · 이력 줄에 끊긴 회차 · 지난 점검으로 견준 줄 · 마지막 회차 줄에 같은 슬롯 한 번 더', async ({ page, api }) => {
+  await waitVisible(page, '.oss p.oss-dim', { hasText: '끊긴 앞 회차를 같은 슬롯에서 다시 돈 회차' }, '마지막 회차가 같은 슬롯 한 번 더(resumeOf)인데 줄에 그 사실이 없습니다');
+  await tab(page, '대상별'); await page.locator('.oss-row', { hasText: 'vm-a' }).click(); await waitVisible(page, '.oss-detail .oss-kpis');
+  const kpi = await el(page, '.oss-detail .oss-kpi', { hasText: '점수' }).innerText();
+  const hist = await el(page, '.oss-detail p.oss-dim', { hasText: '점검 이력:' }).innerText();
+  // 견준 판정(이력의 basis 줄)의 시각이 점수 칸의 '지난 점검 100(…)' 괄호와 같다
+  const m = /지난 점검 100\(([^)]+)\)/.exec(kpi);
+  check1(!!m, `점수 칸에 견준 판정의 시각이 없습니다('${kpi.replace(/\s+/g, ' ')}')`);
+  check1(hist.includes(`${m[1]} 100(지난 점검으로 견줌)`), `이력의 견준 줄이 점수 칸의 지난 점검 시각과 다르거나 표지가 없습니다('${hist}' · 점수 칸 '${m[1]}')`);
+  check1(/ 83\(끊긴 회차\)/.test(hist), `이력에 끊긴 회차의 83 이 표지 없이 보입니다('${hist}')`);
+  check1(!/ 90\(/.test(hist), `이번 판정(90)에 표지가 붙었습니다('${hist}')`);
+}, (api) => {
+  api.handlers['GET /'] = () => ({ status: 200, body: baseOv({}, { lastRun: { id: 'r7', trigger: 'schedule', started: T0 - 3_700_000, finished: T0 - 3_000_000, planned: 3, done: 3, resumeOf: 'r6' } }) });
+  api.handlers['GET /target'] = (e) => ({ status: 200, body: target(e.q.id, { rev: api.rev, score: 90, prevScore: 100, prevAt: H_PREV,
+    history: [histRow(H_NOW, 90, { cut: false, basis: false }), histRow(H_CUT, 83, { cut: true, basis: false }), histRow(H_PREV, 100, { cut: false, basis: true })] }) });
+});
+
+test('S11-1 화면 — 칸이 없는 옛 응답이면 지금처럼(괄호 · 표지 · 한 번 더 글을 지어내지 않음)', async ({ page, api }) => {
+  await waitVisible(page, '.oss p.oss-dim', { hasText: '마지막 회차:' });
+  check1(!(await visible(page, '.oss p.oss-dim', { hasText: '같은 슬롯에서 다시 돈' })), 'resumeOf 칸이 없는데 한 번 더 글이 보입니다');
+  await tab(page, '대상별'); await page.locator('.oss-row', { hasText: 'vm-a' }).click(); await waitVisible(page, '.oss-detail .oss-kpis');
+  const kpi = await el(page, '.oss-detail .oss-kpi', { hasText: '점수' }).innerText();
+  const hist = await el(page, '.oss-detail p.oss-dim', { hasText: '점검 이력:' }).innerText();
+  check1(/지난 점검 100/.test(kpi) && !/지난 점검 100\(/.test(kpi), `prevAt 이 없는데 점수 칸에 괄호가 생겼습니다('${kpi.replace(/\s+/g, ' ')}')`);
+  check1(!/끊긴 회차|견줌/.test(hist), `cut · basis 칸이 없는데 이력에 표지가 생겼습니다('${hist}')`);
+}, (api) => {
+  api.handlers['GET /'] = () => ({ status: 200, body: baseOv({}, { lastRun: { id: 'r7', trigger: 'schedule', started: T0 - 3_700_000, finished: T0 - 3_000_000, planned: 3, done: 3 } }) });
+  api.handlers['GET /target'] = (e) => ({ status: 200, body: target(e.q.id, { rev: api.rev, score: 90, prevScore: 100, history: [histRow(H_NOW, 90), histRow(H_CUT, 83), histRow(H_PREV, 100)] }) });
+});
+
 // ── 실행 ────────────────────────────────────────────────────────────────────────────────────────────────
 (async () => {
   const t0 = Date.now();
