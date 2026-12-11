@@ -848,6 +848,11 @@ test('결정 3(남긴 것 2) 수명 항목 매일 다시 판정 — 지금 시�
     assert.equal(x.h.query({ view: 'overview', scope: null }).limits.exceptionKeepDays, 30);
     const ck = x.h.query({ view: 'check', scope: null, detail: true, params: { id: 'L-PT-02' } });
     assert.equal(ck.failing[0].lifeBasisAt, T0 + 3 * DAY);
+    // 예외가 얹혀도 기준 시각은 원래 판정의 것(예외를 얹기 전 항목으로)
+    const cfg0 = x.h.config({ op: 'get' });
+    x.h.config({ op: 'set', actor: 'a', req: { op: 'exception-add', rev: cfg0.rev, targetId: tgt(1).id, checkId: 'L-PT-02', reason: '교체 계획 있음', until: T0 + 30 * DAY } });
+    const ex = pt();
+    assert.equal(ex.result, 'exception'); assert.equal(ex.lifeBasisAt, T0 + 3 * DAY);
     // 새로 읽은 대상은 수집 시각이 기준(다시 판정 뒤에 넣었다)
     x.clock.t = T0 + 4 * DAY;
     x.h.ingest({ runId: 'r1', target: tgt(2), nonce: NONCE, output: out });

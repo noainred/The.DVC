@@ -157,7 +157,8 @@ function armWatchdog(child) {
 }
 
 async function watchExternal() {
-  if (st.stopping || st.child || st.probing || !wantChild()) { st.external = false; return; }
+  if (st.probing) return;   // 이미 묻는 중(타이머는 하나라 생기지 않는 꼴 — 겹쳐 묻지 않는다)
+  if (st.stopping || st.child || !wantChild()) { st.external = false; return; }
   let alive = true;
   // 묻는 동안은 표지를 세운다 — 그 사이의 reconcile(1분 주기 · 데이터 원천 PUT)이 자식을 띄우지 않게(반증 10회차 S10-4: 띄운 수 2)
   st.probing = true;
