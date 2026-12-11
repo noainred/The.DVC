@@ -720,12 +720,13 @@ test('남긴 것 4 시작 표지 — 죽은 소켓이 남은 채 같은 순간 �
     const d = mkTmp(); const dir = path.join(d, 'sec'); deadSocket(dir);
     const rs = await Promise.allSettled([0, 1].map((k) => SVC.startService({ configDir: d, dir, dbFile: path.join(d, `o${k}.db`), log: quiet })));
     const up = rs.filter((r) => r.status === 'fulfilled');
-    assert.equal(up.length, 1, `회차 ${i}: 하나만 뜬다`);
-    assert.equal(rs.find((r) => r.status === 'rejected').reason.code, 'already-running');
-    const h = await RPC.callService({ socketPath: up[0].value.socketPath, token: RPC.readToken(dir), call: 'health', timeoutMs: 3_000 });
-    assert.equal(h.pid, process.pid, '뜬 쪽이 소켓 · 토큰을 갖는다');
-    assert.equal(fs.existsSync(path.join(dir, SVC.START_LOCK_NAME)), false, '표지는 놓았다');
-    await up[0].value.close();
+    try {
+      assert.equal(up.length, 1, `회차 ${i}: 하나만 뜬다`);
+      assert.equal(rs.find((r) => r.status === 'rejected').reason.code, 'already-running');
+      const h = await RPC.callService({ socketPath: up[0].value.socketPath, token: RPC.readToken(dir), call: 'health', timeoutMs: 3_000 });
+      assert.equal(h.pid, process.pid, '뜬 쪽이 소켓 · 토큰을 갖는다');
+      assert.equal(fs.existsSync(path.join(dir, SVC.START_LOCK_NAME)), false, '표지는 놓았다');
+    } finally { await Promise.all(up.map((u) => u.value.close())); }   // 둘 다 떠도(회귀) 닫는다 — 열린 채 두면 시험 파일이 끝나지 않았다(변이 L4a 실행에서 확인)
   }
   const main = path.join(SRC, 'ossec', 'service', 'main.js');
   for (let i = 0; i < 3; i++) {
