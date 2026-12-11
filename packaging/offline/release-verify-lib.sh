@@ -179,9 +179,12 @@ vp_prefix_parent_ok() {
 #   서비스 계정에 넘겼다 — 교체 구조의 전제가 깨진다). root 만 쓸 수 있는 /run 의 잠금 파일을 flock -n 으로 잡고 fd 를 열어 둔다 — 프로세스가 끝나면
 #   커널이 푼다(남는 잠금이 없다 · 끊긴 실행 뒤에도 다음 실행이 막히지 않는다). 0 = 잡음 · 1 = 못 잡음(사유를 알렸다 — 부르는 쪽이 아무것도 바꾸지 않고 멈춘다).
 #   ⚠ 잠금 파일 자리의 길이 root 전용이 아니거나 그 자리가 링크 · 일반 파일이 아니면 열지 않는다(root 가 남이 둔 링크를 따라 파일을 만들지 않게).
+#   ⚠ 반증 11회차 I-M1(재현): 잠금 파일이 0644 로 생겨 권한 없는 계정이 읽기로 열고 flock 을 쥐면 root 의 설치 · 제거가 모두 멈췄다(ps 에도 안 보임).
+#     잠금 파일은 root 소유 0600 으로만 쓴다 — 새로 만들 때 umask 077 · 있는 파일이 root 0600 이 아니면(옛 판이 남긴 0644 등) 지우고 새로 만든다
+#     (옛 inode 를 연 남의 fd 는 새 파일을 잠그지 못한다 · 자리의 길은 root 전용이라 그 사이에 남이 끼어들 수 없다) · 연 뒤에도 root 0600 인지 다시 본다.
 VP_INSTALL_LOCK=/run/vmware-portal-install.lock
 vp_install_lock() {
-  local f="$VP_INSTALL_LOCK" c
+  local f="$VP_INSTALL_LOCK" c om um
   if ! command -v flock >/dev/null 2>&1; then
     echo "✖ flock(util-linux)이 없어 설치 · 제거가 겹치지 않게 막을 수 없습니다 — 아무것도 바꾸지 않고 멈춥니다(dnf install util-linux)." >&2; return 1
   fi
@@ -191,8 +194,22 @@ vp_install_lock() {
   if [[ -L "$f" ]] || { [[ -e "$f" ]] && [[ ! -f "$f" ]]; }; then
     echo "✖ 잠금 파일($f)이 링크이거나 일반 파일이 아닙니다 — 확인해 치운 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2; return 1
   fi
+  if [[ -e "$f" ]]; then
+    om="$(LC_ALL=C stat -c '%u %a' -- "$f" 2>/dev/null)" || om=""
+    if [[ "$om" != "0 600" ]] && ! rm -f -- "$f"; then
+      echo "✖ 잠금 파일($f)의 소유 · 권한이 root 0600 이 아니고(${om:-?}) 지우지도 못했습니다 — 확인해 치운 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2; return 1
+    fi
+  fi
+  um="$(umask)"; umask 077
   if ! exec {VP_LOCK_FD}>>"$f"; then
+    umask "$um"
     echo "✖ 잠금 파일($f)을 열지 못했습니다 — 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
+  fi
+  umask "$um"
+  om="$(LC_ALL=C stat -c '%u %a' -- "$f" 2>/dev/null)" || om=""
+  if [[ "$om" != "0 600" ]]; then
+    exec {VP_LOCK_FD}>&-
+    echo "✖ 잠금 파일($f)이 root 0600 이 아닙니다(${om:-?}) — 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
   fi
   if ! flock -n "$VP_LOCK_FD"; then
     exec {VP_LOCK_FD}>&-

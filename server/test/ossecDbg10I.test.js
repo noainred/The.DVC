@@ -230,6 +230,24 @@ test('L1 vp_install_lock — 다른 실행이 쥐고 있으면 1(아무것도 �
   assert.equal(LIBTXT.match(/^VP_INSTALL_LOCK=(.*)$/m)?.[1], '/run/vmware-portal-install.lock', 'root 전용 /run');
 });
 
+test('반증 11회차 I-M1 — 잠금 파일은 root 0600 · 옛 판이 남긴 0644 를 남이 연 채 쥐고 있어도 지우고 새로 만들어 잡는다 · 권한 없는 계정은 새 파일을 열지 못한다', { skip: !baseRootOnly && 'root · root 전용 임시 폴더 필요' }, () => {
+  const d = tmp('lock0600');
+  const f = path.join(d, 'x.lock');
+  const lockFn = (pre = '') => spawnSync('bash', ['-c', `${pre}\nsource ${JSON.stringify(LIB)}\nVP_INSTALL_LOCK="$1"\nvp_install_lock; echo "rc=$?"; stat -c 'mode=%a uid=%u' -- "$1"`, '_', f], { encoding: 'utf8' });
+  // ① 새로 만들면 0600 — 부르는 쪽 umask 가 넓어도(022 · 000)
+  const a = lockFn('umask 000');
+  assert.match(a.stdout, /rc=0/); assert.match(a.stdout, /mode=600 uid=0/, a.stdout + a.stderr);
+  // ② 옛 판(0644)이 남긴 파일을 다른 프로세스가 연 채 flock 을 쥐고 있다(권한 없는 계정이 읽기로 연 것과 같다) → 지우고 새로 만들어 잡는다
+  fs.rmSync(f); fs.writeFileSync(f, ''); fs.chmodSync(f, 0o644);
+  const b = lockFn('exec 9<"$1"; flock -n 9 || exit 3');
+  assert.match(b.stdout, /rc=0/, b.stdout + b.stderr); assert.match(b.stdout, /mode=600 uid=0/);
+  // ③ 권한 없는 계정은 0600 잠금 파일을 열지 못한다(쥘 수 없다)
+  if (spawnSync('setpriv', ['--help']).status === 0) {
+    const n = spawnSync('setpriv', ['--reuid=65534', '--regid=65534', '--clear-groups', 'bash', '-c', 'exec 9<"$1" && echo opened || echo denied', '_', f], { encoding: 'utf8' });
+    assert.match(n.stdout, /denied/, n.stdout + n.stderr);
+  }
+});
+
 /* ── L13 교체 도중 신호 ───────────────────────────────────────────────────────────────────────────────── */
 const T = 1764900000;
 function swapEnv() {
@@ -597,7 +615,7 @@ step s07 ${INST('pkg2')}
   assert.match(o('s01', 'vmware-portal.service'), /^SupplementaryGroups=vmportal-sec$/m);
   for (const n of ['otp', 'users', 'verify', 'keys']) assert.ok(has(o, 's01', new RegExp(`^l\\S+ root:root /usr/local/bin/vmware-portal-${n} -> /usr/local/libexec/vmware-portal/opt/vmware-portal/vmware-portal-${n}$`)), `콘솔 도구 링크 ${n}`);
   assert.ok(has(o, 's01', /^-rwxr-xr-x root:root \/usr\/local\/libexec\/vmware-portal-firewall-cmd -> $/), '방화벽 래퍼');
-  assert.ok(has(o, 's01', /^-rw-r--r-- root:root \/run\/vmware-portal-install\.lock -> $/), 'L1 잠금 파일(root 전용 /run)');
+  assert.ok(has(o, 's01', /^-rw------- root:root \/run\/vmware-portal-install\.lock -> $/), 'L1 잠금 파일(root 전용 /run · root 0600 — 반증 11회차 I-M1)');
   assert.ok(has(o, 's01', /^drwxr-xr-x vmportal:vmportal \/opt\/vmware-portal -> $/));
   assert.ok(!has(o, 's01', /\/opt\/vmware-portal\/\.vp-install\./), '작업 폴더를 남기지 않는다');
   assert.ok(!has(o, 's01', /\/etc\/systemd\/system\/\.vmware-portal/), '단위 임시 파일을 남기지 않는다');
