@@ -442,7 +442,7 @@ test('S10-2 자동 업그레이드는 도는 OS 보안 회차를 기다린다(re
       assert.equal(UPG.restartBlockers({ all: [], queued: [] }).filter((x) => x.kind === 'ossec').length, 0);
     });
     const src = stripComments(fs.readFileSync(path.join(SRC, 'upgrade', 'manager.js'), 'utf8'));
-    assert.match(src, /\.\.\.runningOssecRuns\(\)\]/, '자동 적용 · 중앙 push 보류가 같은 목록');
+    assert.match(src, /return \[[^\n]*\.\.\.runningOssecRuns\(\)[,\]]/, '자동 적용 · 중앙 push 보류가 같은 목록(restartBlockers)');
     assert.match(src, /NON_SCAN_KINDS = new Set\(\[[^\]]*'ossec'/, '스캔 재개 문구에 넣지 않는다');
   } finally { gate = Promise.resolve(); RUN._resetRunnerForTest(); RUN._setRunnerDepsForTest(DEMO_DEPS); }
 });
