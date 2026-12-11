@@ -901,3 +901,26 @@ test('결정 4(남긴 것 1) 내장 수명 표 — 더한 판(Rocky · AlmaLinux
     assert.equal(JSON.parse(row().items).find((i) => i.id === 'L-PT-02').o, 'Ubuntu 22.04 · 지원 종료 2027-05-31');
   } finally { x.close(); }
 });
+
+/* ═════════ R 그룹에서 넘어온 S 몫(10회차) ═════════ */
+test('R 몫 — 회차 노트 상한 1600(실행기 10회차 노트 최악 1,245자 · 잘려 조용히 잃지 않게) · 새 실패 코드 글 · 근거 없음 · 판정 못 함 글의 30분 뒤 한 번 다시', async () => {
+  assert.ok(HND.RUN_NOTE_MAX >= 1300, '최악 길이(1,245자)보다 넉넉히');
+  assert.equal(HND.RUN_NOTE_MAX, 1600);
+  const x = await mkHandlers();
+  try {
+    x.h.run({ phase: 'begin', id: 'n1', trigger: 'manual', actor: 'a', planned: 1 });
+    const note = `${'가'.repeat(1245)} · 끝`;
+    assert.equal(x.h.run({ phase: 'end', id: 'n1', done: 1, note }).note, note, '1,245자 넘는 노트도 끝까지');
+    for (const [code, re] of [['guest-perm', /게스트 작업 권한 없음/], ['guest-xfer', /파일 전송 실패/], ['vm-stopped', /이 수동 회차에서 건너뜀/]]) {
+      assert.match(HND.FAILURE_TEXT[code], re, code);
+      assert.equal(x.h.ingest({ runId: 'n1', target: tgt(code.length), failure: { code } }).reason, HND.FAILURE_TEXT[code], `${code} — '실행 실패' 가 아니다`);
+    }
+    assert.equal(x.h.ingest({ runId: 'n1', target: tgt(99), failure: { code: 'nope' } }).reason, HND.FAILURE_TEXT.error, '모르는 코드는 실행 실패');
+  } finally { x.close(); }
+  for (const [k, v] of Object.entries(HND.FAILURE_TEXT)) assert.doesNotMatch(v, /`/, `${k} — 화면 글에 백틱 없음`);
+  for (const code of ['vc-nobasis', 'acct-unconfirmed']) {
+    assert.match(HND.FAILURE_TEXT[code], /멈춘 지 30분 뒤 첫 주기 점검이 한 번 다시 확인합니다/, code);
+    assert.match(HND.FAILURE_TEXT[code], /그때도 거부되면 지금 점검으로 직접 확인/, code);
+    assert.doesNotMatch(HND.FAILURE_TEXT[code], /계정을 고친 뒤/, code);
+  }
+});
