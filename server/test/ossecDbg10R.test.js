@@ -161,9 +161,12 @@ test('D1 덩어리 경계 전수 — 실제 dash · bash --posix 출력을 내�
     if (shell[0] === 'bash' && !hasBash) { if (process.env.CI) assert.fail('CI 에 bash 없음'); continue; }
     for (const [name, files] of Object.entries(PAM_CASES)) {
       const r = runLinuxBlocks({ shell, files, dirs: name.includes('폴더') ? ['pamd/gone'] : [] });
-      const norm = (x) => x.replace(/ pid=\d+ /, ' pid=N ').replace(/(V L-PT-01 (?:now|last) )\d+/g, '$1T');
-      assert.equal(norm(r.rejoined), norm(r.plain), `${label} · ${name}: 표지를 뺀 출력이 그대로의 출력과 같다(pid · 시각 빼고)`);
-      const full = judgeLinux(r.plain);
+      // 두 번 돌린 실제 스크립트는 이 기계의 값을 읽는다 — pid · 시각과 함께 **열린 포트**(L-SV-01 listen · bad — ss)도 두 실행 사이에 바뀔 수 있다
+      // (CI 에서 같은 기계의 다른 시험이 포트를 열고 닫아 listen 5 · 4 로 갈렸다 — v3.87.4 PR CI). 그 값만 가리고 줄의 꼴 · 차례는 그대로 견준다.
+      const norm = (x) => x.replace(/ pid=\d+ /, ' pid=N ').replace(/(V L-PT-01 (?:now|last) )\d+/g, '$1T').replace(/^(OSSEC1 V L-SV-01 (?:listen|bad) ).*$/gm, '$1X');
+      assert.equal(norm(r.rejoined), norm(r.plain), `${label} · ${name}: 표지를 뺀 출력이 그대로의 출력과 같다(pid · 시각 · 열린 포트 값 빼고)`);
+      // 온전한 판정은 덩어리를 자른 **같은 실행**(표지 판을 다시 이은 것)에서 — 다른 실행이면 이 기계의 포트 값이 달라 견줌이 어긋난다
+      const full = judgeLinux(r.rejoined);
       assert.ok(['fail', 'unread'].includes(full.get('L-AC-03')?.result), `${label} · ${name}: 이 장면은 실패 · 못 읽음이어야(${full.get('L-AC-03')?.result} ${full.get('L-AC-03')?.observed})`);
       for (const b of r.blocks) {
         const ids = new Set(b.split('\n').filter(Boolean).map((l) => (/^OSSEC1 (?:V|E|N) ([LW]-[A-Z]{2,3}-\d{2})/.exec(l)?.[1] || (/^OSSEC1 (H|END)\b/.exec(l)?.[1]) || '?').replace(/^L-SSH-0[12]$/, 'L-SSH')));
