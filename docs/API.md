@@ -1499,11 +1499,11 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/os-security` | 권한 `tools` | [server/src/routes/api/osSecurity.js:121](../server/src/routes/api/osSecurity.js#L121) |
 | GET | `/tools/os-security/check` | 권한 `tools` | [server/src/routes/api/osSecurity.js:143](../server/src/routes/api/osSecurity.js#L143) |
 | GET | `/tools/os-security/checks` | 권한 `tools` | [server/src/routes/api/osSecurity.js:139](../server/src/routes/api/osSecurity.js#L139) |
-| POST | `/tools/os-security/run` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:240](../server/src/routes/api/osSecurity.js#L240) |
+| POST | `/tools/os-security/run` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:243](../server/src/routes/api/osSecurity.js#L243) |
 | GET | `/tools/os-security/runs` | 권한 `tools` | [server/src/routes/api/osSecurity.js:165](../server/src/routes/api/osSecurity.js#L165) |
 | GET | `/tools/os-security/service` | 권한 `tools` | [server/src/routes/api/osSecurity.js:175](../server/src/routes/api/osSecurity.js#L175) |
 | GET | `/tools/os-security/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:191](../server/src/routes/api/osSecurity.js#L191) |
-| PUT | `/tools/os-security/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:210](../server/src/routes/api/osSecurity.js#L210) |
+| PUT | `/tools/os-security/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:213](../server/src/routes/api/osSecurity.js#L213) |
 | GET | `/tools/os-security/target` | 권한 `tools` | [server/src/routes/api/osSecurity.js:159](../server/src/routes/api/osSecurity.js#L159) |
 | GET | `/tools/os-security/targets` | 권한 `tools` | [server/src/routes/api/osSecurity.js:148](../server/src/routes/api/osSecurity.js#L148) |
 | GET | `/tools/part-faults` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/partFaults.js:366](../server/src/routes/api/partFaults.js#L366) |

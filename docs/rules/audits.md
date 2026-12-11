@@ -6296,3 +6296,31 @@ shadow 그룹 root · shadow 만 · 수명 항목 매일 다시 판정 · 지난
 - 회귀: `server/test/ossecDbg10S.test.js`(33 + 메인 1) · `ossecDbg10R.test.js`(25) · `ossecDbg10I.test.js`(19 — 통째 실행 · I-M1 1 더함) · `authStop2591` 2건 · 기대값을 바꾼 기존 시험(ossecRoutes378 viewer 200 → 403 ·
   ossecService378 ③-2 · ossec378 ⑤-4 · ossecDbg4S K24 · secfeedOssec379 ③ · ossecDbg4R · ossecDbg5R · ossecRunner378 · ossecDbg2R · authGuardProbe127 · leftover128 예외 한 줄 — 이유는 각 시험) ·
   웹 `osSecurityText.test.js`(W2 6건) · `osSecurityState.test.js`(runBody).
+
+### OS 보안 점검 반증 11회차 수정(2026-12-12 — 3.87.4 게시 뒤 · 수정 Opus 4 그룹 · 메인 Opus 합침 · 다음 판)
+
+반증 11회차(위 10회차 절 끝)의 중간 2(S11-1 · R11-M1) · 낮음 32 · I-M1 재반증 N1 을 고쳤다. 사용자 결정 4건(끊긴 회차는 지난 판정 기준에서 뺌 · 수동에도 probation · 게스트 조사 계정 단위 장부 · 확인 시계 36초 이어 읽기).
+상세 불변조건은 `docs/rules/ossec.md` '반증 11회차 반영 상세'.
+
+- S(서비스 · 판정): S11-1(결정 a — `runs.resume_of` · `prevBasisOf` 하나 · 이력 `cut` · `basis` · `prevAt` · `resumeOf`) · S11-2(다시 판정 기준 = max(차례 · 수집)) · S11-3(시작 표지 `startLock.js` — 쥔 pid · 시한은 끝 코드 1) ·
+  S11-4(`isCutRun(runningId)`) · S11-5(아는 값만 · `textOf`) · S11-6(변이 10 잡음) · S11-7 · C6 글. 변이 55(잡힘 52 · 동치 3). 새 시험 `ossecDbg11S` 20(+ 메인 1).
+  교훈: 단위가 뜻을 정한 끝 코드(3 = 다시 띄우지 않음)는 확인된 사실에만 쓴다 · 표지 · 잠금은 쥔 쪽을 기록해야 죽은 쪽을 바로 가른다.
+- R(실행 · 계정): R11-M1(대상 준비 공용 `isSystemVm` · `guestCredsOf` · `shuffleTargets` · `vmStopOf` — 재현 정상 Linux 건너뜀 20 → 0) · L1(`peek` · 같은 암호만 지움 — 3,3,3… → 3,3,0) · L2(`vcLanes` · 표지는 다시 시도 뒤) ·
+  L4(상한 문서 max(3, 동시 + 2)) · L5 · L6 · L7 · L8 · K1(logonAccepted) · K5(두 도구 식힘 글) · K6(.bat 절대 경로) · L-AC-01(읽은 줄 0 → 못 읽음) · 결정 ① ②. 변이 31(살아남음 1 — 시험 쪽 동치에 가까움 M-L4).
+  잠금 상한 표는 `docs/rules/ossec.md`. 교훈: 시험 파일 중간의 최상위 await 동안 앞서 선언한 시험이 돈다 — 가짜 서버 · after 는 선언 전에.
+- I(설치 · 제거): L1(`ls -ldL`) · L2(`vp_portal_account_ok` · `--user-group`) · L3(uid 0 먼저) · L4(`VP_PKG_FILES`) · L5(생존 변이 10 + m24) · L6(문서 4곳) · L7(`vp_unit_tmp_sweep` · `vp_sel_spec`) ·
+  N1(제안 방향 '잡은 뒤 대조' 만으로는 두 갈래가 닫히지 않음을 변이로 확인 → 연 fd 판정 · 옛 파일은 쥔 쪽만 지움 · 남이 쥐면 root 보유자 확인). 변이 생존 0(1차 35 · 2차 13 · 3차 3).
+  동작 변화(메인 수용): 계정 없이 같은 이름 그룹만 남은 서버는 설치가 멈춘다.
+- W(화면): W11-1(정지 대상 선택은 202 로 시작하면 풂) · W11-2(/run 응답은 지켜보는 회차를 바꾸지 않음 — 그 뒤 /service 가 정함 · 8회차 비교 지움) · W11-3(`limits.lifeRejudgeHours`) · W11-4(쓰기 401 한 판정) ·
+  W11-5(속성 시험 시드 1 ~ 13,000 · 세 세상 6만 열 위반 0) · W11-6(배선 변이 21 잡음) · W11-7 · L-1 · L-2(결정 — 36초 이어 읽기 · I13 (다) `rcv`) · L-5(주석 정정) · S11-1 화면 몫.
+  수정 중 발견: I7 최고치를 회차마다(10회차 판에도 있던 것) · 진단 '—회' · 쓰기 연결 끊김 영문 글. 변이 새 65 잡힘.
+- 메인:
+  - **호스트 `/dev/null` 이 보통 파일로 바뀜(05:10 — 생성 시각)**: 설치 통째 실행 하네스(10회차 D2)가 `mount --rbind /dev` 로 호스트 /dev 를 묶어, 변이 실행 중 안쪽 스크립트가 호스트 `/dev/null` 을 바꿨다(어느 변이인지는 미확인 — 추정).
+    그 뒤 nobody 로 도는 시험(audit2744vb VERIFY-03 ⑥ · focusMonUninstall3590 uninstall3-5)이 실패했고, 메인 · I · W 가 처음에 '이 작업과 무관한 실패(main 에서도 실패)' 로 보고했다 — **정정**: 판의 결함이 아니라 망가진 환경이었다.
+    → 장치를 되살림(mknod 1,3 · 0666 — 두 시험 통과) · 하네스는 장치 다섯만 하나씩 bind(EBUSY) · 매 실행 뒤 호스트 장치 단언. 11회차 I 반증이 '하네스 격리 — 탈출 길 없음' 으로 판정했던 것도 정정(/dev rbind 를 놓침).
+    교훈: **격리 하네스는 /dev 를 통째로 묶지 않는다** · '호스트 그대로' 단언에 /dev 장치를 넣는다 · 깨진 시험이 여러 판에서 똑같이 실패하면 '예전부터' 가 아니라 환경부터 본다.
+  - `lifeRejudgeHours` 를 `LIFE_REJUDGE_MS` 에서 계산(W 가 넘김) · `server/src/ossec/CLAUDE.md` 가 상한에 닿아 설치 안내 · supervisor · id 등 원문을 `docs/rules/ossec.md` 로 옮김.
+  - 메인 진행 메시지의 시각을 `date` 없이 적은 것이 세 번(03:31~04:07 · 03:59~04:16 · 05:43) — 사용자에게 정정.
+- 남긴 것(12회차 반증이 다시 판정): 세 도구가 서로 다른 vCenter 에서 함께 시작하고 계정이 어디서도 안 통하면 장부마다 4(최악 12 — 계산값) · 공용 · 작업 계정 장부가 따로 · 작업 계정의 VM 단위 기록이 작업마다 따로 ·
+  같은 이름 · 다른 암호가 둘 다 거부되면 기록 자리 하나를 덮어씀 · L7(R) 받기 요청 실패는 error · 장부 수명 30분(R 이 정한 값) · L7(I) 임시 파일은 다음 실행이 치움 · 속성 시험 기본 시드 1 ~ 13,000.
+
