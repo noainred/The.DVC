@@ -40,6 +40,7 @@ export function installWhyText(ins) {
   const why = ins?.why;
   const tail = ' 보안 서비스는 install.sh 배치에서만 씁니다 — 설치 문서(OFFLINE-INSTALL.md)의 ‘보안 서비스’ 절을 보세요.';
   if (why === 'prefix') return `설치 경로가 install.sh 가 받는 경로(영문 · 숫자 · . _ - / 만 · 시스템 폴더 밖)가 아니어서 명령을 만들지 않았습니다.${tail}`;
+  if (why === 'prefix-hidden') return `설치 경로(${ins?.prefix || '—'})가 /home · /root · /run/user · /tmp · /var/tmp 아래라 명령을 만들지 않았습니다 — 포탈 · 보안 서비스 단위(ProtectHome · PrivateTmp)가 그 폴더를 단위 안에서 비워 실행하지 못하므로 install.sh 가 거부합니다. 다른 전용 폴더로 다시 설치하세요.${tail}`;
   if (why === 'sec-user') return '포탈이 보안 서비스 계정(vmportal-sec)으로 돌고 있어 명령을 만들지 않았습니다 — 보안 서비스는 포탈과 다른 계정으로만 돕니다(포탈을 다른 --user 로 설치).';
   if (why === 'user') return `서비스 계정 이름(${ins?.user || '—'})이 install.sh 의 계정 규칙(영문 소문자 · 숫자 · _ · -)에 맞지 않아 안내할 명령을 만들지 않았습니다.${tail}`;
   if (why === 'port') return `포탈 포트를 읽지 못해 안내할 명령을 만들지 않았습니다.${tail}`;
@@ -235,7 +236,8 @@ export function runCountText(r) {
  */
 export function lastRunTail(lastRun, running) {
   if (!lastRun) return '';
-  if (lastRun.finished) return runCountText(lastRun);
+  // 10회차 C2: 끝 기록이 있어도 멈춘 회차(포탈 재시작 · 업그레이드 · 응답 없음 · 길 바뀜)는 그렇게 밝힌다 — 범위 계정은 노트를 받지 않아 이 표지만 본다
+  if (lastRun.finished) return `${runCountText(lastRun)}${lastRun.cut === true ? ' · 끝까지 돌지 못하고 멈춘 회차' : ''}`;
   if (running && running.id != null && running.id === lastRun.id) return `${runCountText(running)} · 진행 중`;
   return ' · 끝 기록 없음(중단됐거나 진행 중)';
 }
@@ -369,6 +371,13 @@ export function supervisorHint(sup) {
 export const isNotInstalled = (body) => body?.error === 'ossec-not-installed';
 export const NETWORK_ERROR_TEXT = '응답이 늦거나 연결이 끊겼습니다 — 잠시 뒤 다시 읽기로 다시 해 보세요.';
 /**
+ * api.js fetchJson 이 401 에 던지는 글 — 상태 없는 Error 다(세션 끝 처리 expireSession 뒤). 화면이 남아 이 글을 받는 것은 그 요청에 실은 토큰이
+ * 지금 토큰과 다를 때(세션 연장 · 다른 창에서 다시 로그인)뿐이라 '연결이 끊겼습니다' 가 아니라 그 사실을 쓴다(반증 10회차 W10-2).
+ * 이 글과 '상태 없음' 은 osSecurityToolSweep 이 api.js 원문과 대조한다 — api.js 가 바뀌면 그 시험이 먼저 깨진다.
+ */
+export const API_401_MESSAGE = '세션이 만료되었습니다. 다시 로그인하세요.';
+export const SESSION_CHANGED_TEXT = '로그인 세션이 바뀌어 그 요청이 거절됐습니다 — 다시 읽기로 다시 해 보세요.';
+/**
  * 서버 오류 → 화면 글. 503 은 '보안 서비스 응답 없음'.
  * 받는 모양: { status, body }(쓰기) · readJson 이 감싼 { ok, s, j, e }(읽기) · Error. 본문 없이 실패한 읽기(시한 · 연결 끊김 · 502 · 504)를
  * '[object Object]' 로 쓰던 것(점검 f6 — 감싼 객체를 글로 바꿨다)을 막는다.
@@ -386,7 +395,69 @@ export function errorText(e) {
   if (st === 403) return body?.reason || bmsg || '권한이 없습니다';
   if (st === 409) return bmsg || '다른 작업과 겹쳤습니다 — 새로 읽고 다시 하세요';
   if (bmsg) return bmsg;
+  if (st == null && (inner ?? e)?.message === API_401_MESSAGE) return SESSION_CHANGED_TEXT;
   if (st == null || st === 0 || st === 502 || st === 504 || st === 408) return NETWORK_ERROR_TEXT;
   // 본문 없는 실패의 Error 글은 api.js 의 '<경로> -> <상태>' 라 사람이 읽는 글이 아니다(반증 R10) — 상태 코드만 괄호로
   return `서버가 요청을 처리하지 못했습니다(HTTP ${st}) — 잠시 뒤 다시 읽기로 다시 해 보세요.`;
+}
+
+/* ═════════ 반증 10회차 화면(W2) — 정지 대상 다시 시도 · 지원 종료 판정 기준 시각 · 지난 예외 정리 ═════════ */
+/**
+ * '정지 대상도 다시 시도'(10회차 C4 — 사용자 결정 '정지 VM 은 기본 건너뜀')를 고른 동안 보이는 글. 고르지 않았으면 '' —
+ * 건너뛴 수는 회차 노트가 말한다('멈춘 VM N개는 건너뜀'). 모바일에는 title 이 없어 글로 둔다.
+ */
+export function retryStoppedText(on) {
+  return on
+    ? '정지 대상도 다시 시도 — 게스트 계정 거부로 멈춘 VM 도 이번 전체 점검의 맨 뒤에 시도합니다. 계정을 고친 뒤에 쓰세요(같은 계정이 다시 거부되면 거부가 쌓여 계정이 잠길 수 있습니다). 대상 하나 다시 점검에는 상관없습니다.'
+    : '';
+}
+/**
+ * 지원 종료 항목(L-PT-02 · W-PT-02)의 판정 기준 시각 — 보안 서비스가 표 바뀜 · 기동 · 하루 한 번 그때 시각으로 다시 판정한다(10회차 결정 '매일 다시 판정').
+ * 값이 없으면(옛 서비스 · 아직 다시 판정하지 않음) '' — 시각을 지어내지 않는다.
+ */
+export function lifeBasisText(at, fmt) {
+  return Number.isSafeInteger(at) && at > 0 ? ` · 마지막으로 다시 판정한 시각 ${fmt(at)}(하루 한 번 그때 시각으로 다시 판정)` : '';
+}
+/** 항목 하나의 판정 기준 — 점검 시각과 같으면(지원 종료 항목이 아니거나 그 뒤 다시 판정하지 않음) null. */
+export function itemBasisText(basisAt, at, fmt) {
+  if (!Number.isSafeInteger(basisAt) || basisAt <= 0 || basisAt === at) return null;
+  return `${fmt(basisAt)} 기준 — 지원 종료일은 하루 한 번 그때 시각으로 다시 판정합니다(읽은 판은 점검 ${Number.isSafeInteger(at) ? fmt(at) : '—'} 때의 값)`;
+}
+/** 예외를 등록하며 지운 '지난 지 오래된 예외' 수(10회차 결정 — 저장할 때 정리 · 감사 로그). 0 · 없음이면 ''. 보관 일수는 서버 값(화면에 박지 않음). */
+export function prunedText(count, keepDays) {
+  if (!Number.isSafeInteger(count) || count <= 0) return '';
+  const older = Number.isSafeInteger(keepDays) && keepDays > 0 ? `기한이 지난 지 ${keepDays}일이 넘은` : '기한이 지난 지 오래된';
+  return ` · ${older} 예외 ${count}건을 지웠습니다(감사 로그에 지운 수)`;
+}
+/** 설정 탭 예외 표 아래 — 지난 예외가 있을 때만. */
+export function expiredKeepText(keepDays) {
+  const older = Number.isSafeInteger(keepDays) && keepDays > 0 ? `지난 지 ${keepDays}일이 넘은 것` : '지난 지 오래된 것';
+  return `기한이 지난 예외는 원래 결과로 돌아가 있습니다 — ${older}은 다음 예외 등록 때 지웁니다(감사 로그에 지운 수).`;
+}
+/**
+ * 보안 서비스 진단(10회차 S10-1 · S10-3 — 관리자 판본에만 실린다: health.conn · health.errors). 둘 다 없으면 null(화면이 줄을 그리지 않음).
+ * 수는 서비스가 켜진 뒤 센 값 · 연결 상한은 서비스 값(화면에 박지 않음). tone — 넘쳐 끊음 · 시한 · 뜻밖의 오류가 하나라도 있으면 warn.
+ */
+export function svcDiagText(h, fmt) {
+  const c = h?.conn && typeof h.conn === 'object' ? h.conn : null;
+  const e = h?.errors && typeof h.errors === 'object' ? h.errors : null;
+  if (!c && !e) return null;
+  const k = (v) => (Number.isSafeInteger(v) && v >= 0 ? v.toLocaleString('ko-KR') : '—');
+  const parts = [];
+  if (c) {
+    parts.push(`연결 ${k(c.open)} / 상한 ${k(c.max)}(가장 많을 때 ${k(c.peakOpen)})`);
+    parts.push(`상한에 걸려 기다림 ${k(c.waited)}회(한 번에 가장 많이 ${k(c.peakWaiting)})`);
+    parts.push(`넘쳐 끊음 ${k(c.refused)}회 · 기다림 시한 ${k(c.waitTimeouts)}회 · 요청 읽기 시한 ${k(c.readFails)}회`);
+  }
+  if (e) parts.push(`뜻밖의 오류 ${k(e.count)}건${Number.isSafeInteger(e.lastAt) && e.lastAt > 0 ? `(마지막 ${fmt(e.lastAt)} · ${String(e.lastWhere || '—').slice(0, 40)} · ${String(e.lastCode || '—').slice(0, 40)} — 서비스 로그 [ossec])` : ''}`);
+  const bad = (c && ((c.refused > 0) || (c.waitTimeouts > 0) || (c.readFails > 0))) || (e && e.count > 0);
+  return { tone: bad ? 'warn' : 'muted', text: `서비스가 켜진 뒤 — ${parts.join(' · ')}` };
+}
+/**
+ * 설치 명령 아래 — install.sh 가 아무것도 바꾸기 전에 멈추는 경우(반증 10회차 I D1 · 사용자 결정 '거부 + 우회 인자'). 위 길의 소유 · 권한 · ACL 은 포탈 계정으로 다 볼 수 없어
+ * (ACL · 남의 폴더) 명령을 숨기지 않고 사실과 할 일을 글로 둔다. prefix 는 서버 값.
+ */
+export function sharedParentText(prefix) {
+  const p = typeof prefix === 'string' && prefix ? `${prefix} 를` : '설치 폴더를';
+  return `${p} 찾아가는 위 폴더 길을 root 말고 다른 계정도 바꿀 수 있으면(소유자 · 그룹 · 기타 쓰기 · ACL) install.sh 가 아무것도 바꾸지 않고 멈추며 사유를 알립니다 — 위 폴더를 root 전용으로 고치고 다시 실행하세요. 공유 위 폴더를 알고도 쓰려면 --allow-shared-parent 를 붙입니다(설치 · 제거 모두).`;
 }

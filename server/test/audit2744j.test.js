@@ -23,6 +23,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const INSTALL = rd('packaging/offline/install.sh');
+// dbg10 I: vp_enter_child · vp_prefix_parent_ok 는 release-verify-lib.sh 로 옮겼다(uninstall.sh 와 같은 함수 하나) — 구간만 떼어 돌릴 때 그 정의를 붙인다
+const LIB_ENTER = (() => { const t = rd('packaging/offline/release-verify-lib.sh'); const a = t.indexOf('\nvp_enter_child() {'); return t.slice(a + 1, t.indexOf('\n}\n', a + 1) + 2); })();
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 const idOf = (flag, u) => { try { return Number(execFileSync('id', [flag, u], { encoding: 'utf8' }).trim()); } catch { return null; } };
 const sh = (args) => { try { return execFileSync(args[0], args.slice(1), { encoding: 'utf8' }).trim(); } catch { return ''; } };
@@ -75,7 +77,7 @@ function region(start, end) {
   assert.ok(a > 0 && b > a, `install.sh 구간을 찾지 못했다: ${start} ~ ${end}`);
   return INSTALL.slice(INSTALL.lastIndexOf('\n', a) + 1, b);
 }
-const FNS = allFns(INSTALL);
+const FNS = `${allFns(INSTALL)}\n${LIB_ENTER}`;
 // v2.744 회귀 검토 GJ-R2: 사본 만들기(cp -a — 재귀)를 vp_cfg_snap 하나로 바꿨다(audit2744rz.test.js 가 그 동작을 고정한다).
 const CFG_FNS = ['vp_cfg_state', 'vp_cfg_tmp', 'vp_cfg_snap', 'vp_cfg_place', 'vp_cfg_create', 'vp_cfg_copy_new', 'vp_cfg_fix', 'vp_cfg_set_line', 'vp_rma_env_file', 'vp_cfg_settings_owners'];
 const bash = (script, args = [], opt = {}) => spawnSync('bash', ['-c', `set -euo pipefail\n${FNS}\n${script}`, '_', ...args], { encoding: 'utf8', ...opt });

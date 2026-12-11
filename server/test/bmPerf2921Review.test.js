@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bm2921rv-'));
 process.env.CONFIG_DIR = DIR;
@@ -75,8 +76,7 @@ test('D1 실제 라우터 — port-map PUT/DELETE: 조회 무제한+쓰기 제�
 
 /* ── D4 · D5 · D6 · D9 (실제 DB 파일) ───────────────────────────────── */
 async function seedLegacy(rowsFn) {
-  const { DatabaseSync } = await import('node:sqlite');
-  const c = new DatabaseSync(path.join(DIR, 'bm-usage.db'));
+  const c = openRawDb(path.join(DIR, 'bm-usage.db'));
   c.exec(`CREATE TABLE usage_history (agent TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, ts INTEGER NOT NULL, name TEXT, vcenter_id TEXT, src TEXT,
       cpu_pct REAL, mem_pct REAL, disk_busy_pct REAL, disk_used_pct REAL, net_pct REAL, net_bps REAL, hba_pct REAL, hba_bps REAL, io_pct REAL, PRIMARY KEY (agent, key, ts));
     CREATE INDEX idx_bmusage_ts ON usage_history(ts);
@@ -87,7 +87,7 @@ async function seedLegacy(rowsFn) {
     CREATE TABLE usage_latest (agent TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, ts INTEGER NOT NULL, name TEXT, vcenter_id TEXT, src TEXT,
       cpu_pct REAL, mem_pct REAL, disk_busy_pct REAL, disk_used_pct REAL, net_pct REAL, net_bps REAL, hba_pct REAL, hba_bps REAL, io_pct REAL, PRIMARY KEY (agent, key));`);
   const ins = c.prepare('INSERT INTO usage_history (agent,key,ts,name,vcenter_id,src,cpu_pct,mem_pct) VALUES (?,?,?,?,?,?,?,?)');
-  c.exec('BEGIN'); rowsFn(ins); c.exec('COMMIT'); c.close();
+  c.exec('BEGIN IMMEDIATE'); rowsFn(ins); c.exec('COMMIT'); c.close();
 }
 async function fresh() {
   const db = await import('../src/bmusage/db.js');
@@ -366,7 +366,7 @@ test('D4 업그레이드 당일: 보정이 1일을 다시 집계해도 옮긴 �
   const H = NOW - 3 * HOUR;
   const { dayKey } = await import('../src/util/dayKey.js');
   await seedLegacy((ins) => { for (let i = 0; i < 6; i++) ins.run('', 'K', H + i * 300_000, 'k', 'vc', 'os', 10, 1); });
-  { const { DatabaseSync } = await import('node:sqlite'); const c = new DatabaseSync(path.join(DIR, 'bm-usage.db'));
+  { const c = openRawDb(path.join(DIR, 'bm-usage.db'));
     c.prepare('INSERT INTO usage_daily (agent,key,day,name,vcenter_id,cpu_sum,cpu_n,cpu_max,mem_sum,mem_n,mem_max,samples,last_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run('', 'K', dayKey(H), 'k', 'vc', 60, 6, 10, 6, 6, 1, 6, H + 25 * 60_000); c.close(); }
   await db.dbStatus();
   assert.equal((await mig.runMonthMigration({ now: NOW })).phase, 'done');

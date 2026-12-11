@@ -121,6 +121,11 @@ describe('osSecurityText', () => {
     expect(T.errorText({ ok: false, s: 503, j: { error: 'ossec-unavailable' }, e: new Error('x') })).toBe('보안 서비스가 응답하지 않습니다');
     expect(T.errorText({ status: 0, body: { message: 'Failed to fetch' } })).toBe('Failed to fetch');
     for (const x of [{ ok: false, s: undefined, j: null, e: {} }, {}, null, undefined]) expect(T.errorText(x)).not.toMatch(/object Object/);
+    // 반증 10회차 W10-2: 실제 401 은 상태 없는 Error(api.js 의 글)로 닿는다 — '연결이 끊겼습니다' 가 아니라 세션이 바뀌었다고(화면이 남는 401 은 그때뿐)
+    expect(T.errorText({ ok: false, s: undefined, j: null, e: new Error(T.API_401_MESSAGE) })).toBe(T.SESSION_CHANGED_TEXT);
+    expect(T.errorText(new Error(T.API_401_MESSAGE))).toBe(T.SESSION_CHANGED_TEXT);
+    expect(T.errorText({ ok: false, s: 500, j: null, e: new Error(T.API_401_MESSAGE) })).toMatch(/HTTP 500/, '상태가 있으면 그 상태의 글');
+    expect(T.SESSION_CHANGED_TEXT).not.toMatch(/[`(]/);
     // W15: 지난 대비 정렬 — 0 은 0 자리 · 값이 없으면 '' (뒤로)
     expect(T.deltaSort(41, 41)).toBe('0');
     expect(T.deltaSort(38, 41)).toBe('-3');
@@ -303,3 +308,66 @@ describe('osSecurityText', () => {
     expect(T.endedLine('x', 'run').includes('`')).toBe(false);
   });
 });
+
+describe('반증 10회차 화면(W2) — 정지 대상 다시 시도 · 판정 기준 시각 · 지난 예외 정리 · 진단 · 멈춘 회차', () => {
+  const fmt = (t) => `T${t}`;
+  it('정지 대상도 다시 시도 — 고른 동안만 글 · 계정을 고친 뒤 · 잠금 위험 · 백틱 없음', () => {
+    expect(T.retryStoppedText(false)).toBe('');
+    const on = T.retryStoppedText(true);
+    expect(on).toMatch(/맨 뒤에 시도/);
+    expect(on).toMatch(/계정을 고친 뒤/);
+    expect(on).toMatch(/잠길 수/);
+    expect(on.includes('`')).toBe(false);
+  });
+  it('지원 종료 판정 기준 시각 — 값이 없으면 지어내지 않음 · 점검 시각과 같으면 줄 없음', () => {
+    expect(T.lifeBasisText(null, fmt)).toBe('');
+    expect(T.lifeBasisText(0, fmt)).toBe('');
+    expect(T.lifeBasisText(1_800_000_000_000, fmt)).toMatch(/T1800000000000/);
+    expect(T.itemBasisText(undefined, 5, fmt)).toBe(null);
+    expect(T.itemBasisText(5, 5, fmt)).toBe(null);
+    expect(T.itemBasisText(9, 5, fmt)).toMatch(/^T9 기준 — .*점검 T5 때의 값/);
+    expect(T.itemBasisText(9, null, fmt)).toMatch(/점검 — 때의 값/);
+  });
+  it('지난 예외 정리 — 0 · 없음이면 빈 글 · 보관 일수는 서버 값(없으면 숫자를 박지 않음)', () => {
+    expect(T.prunedText(0, 30)).toBe('');
+    expect(T.prunedText(undefined, 30)).toBe('');
+    expect(T.prunedText(3, 30)).toBe(' · 기한이 지난 지 30일이 넘은 예외 3건을 지웠습니다(감사 로그에 지운 수)');
+    expect(T.prunedText(3, undefined)).not.toMatch(/\d+일/);
+    expect(T.expiredKeepText(45)).toMatch(/45일이 넘은/);
+    expect(T.expiredKeepText(null)).not.toMatch(/\d+일/);
+  });
+  it('서비스 진단 — 관리자 판본에만 있는 칸 · 둘 다 없으면 null · 끊음 · 시한 · 오류가 있으면 warn', () => {
+    expect(T.svcDiagText(null, fmt)).toBe(null);
+    expect(T.svcDiagText({ uptimeMs: 1 }, fmt)).toBe(null);
+    const calm = T.svcDiagText({ conn: { max: 96, open: 2, peakOpen: 40, waited: 0, peakWaiting: 0, refused: 0, waitTimeouts: 0, readFails: 0 }, errors: { count: 0, lastAt: null } }, fmt);
+    expect(calm.tone).toBe('muted');
+    expect(calm.text).toMatch(/연결 2 \/ 상한 96\(가장 많을 때 40\)/);
+    expect(calm.text).not.toMatch(/마지막/);
+    const hot = T.svcDiagText({ conn: { max: 96, open: 96, peakOpen: 96, waited: 12, peakWaiting: 5, refused: 1, waitTimeouts: 0, readFails: 0 }, errors: { count: 2, lastAt: 7, lastWhere: 'query', lastCode: 'SQLITE_BUSY' } }, fmt);
+    expect(hot.tone).toBe('warn');
+    expect(hot.text).toMatch(/넘쳐 끊음 1회/);
+    expect(hot.text).toMatch(/뜻밖의 오류 2건\(마지막 T7 · query · SQLITE_BUSY/);
+    expect(T.svcDiagText({ errors: { count: 1, lastAt: null } }, fmt).tone).toBe('warn');
+    expect(T.svcDiagText({ conn: { max: 'x' } }, fmt).text).toMatch(/상한 —/);
+  });
+  it('멈춘 회차(cut) — 끝 기록이 있어도 밝힌다 · 끝까지 돈 회차 · 옛 응답(cut 없음)은 그대로', () => {
+    expect(T.lastRunTail({ id: 'r', finished: 5, done: 3, planned: 9, cut: true }, null)).toBe(' · 3 / 9대 · 끝까지 돌지 못하고 멈춘 회차');
+    expect(T.lastRunTail({ id: 'r', finished: 5, done: 9, planned: 9, cut: false }, null)).toBe(' · 9 / 9대');
+    expect(T.lastRunTail({ id: 'r', finished: 5, done: 9, planned: 9 }, null)).toBe(' · 9 / 9대');
+  });
+});
+
+describe('설치 안내 — 반증 10회차 I(단위가 못 보는 경로 · 공유 위 폴더)', () => {
+  it('prefix-hidden — 명령 대신 사유 · 공유 위 폴더 — 멈춤 · 우회 인자를 사실대로 · 백틱 없음', () => {
+    const t = T.installWhyText({ why: 'prefix-hidden', prefix: '/home/u/vp' });
+    expect(t).toMatch(/\/home\/u\/vp/);
+    expect(t).toMatch(/ProtectHome/);
+    const s = T.sharedParentText('/data/vp');
+    expect(s).toMatch(/^\/data\/vp 를/);
+    expect(s).toMatch(/--allow-shared-parent/);
+    expect(s).toMatch(/아무것도 바꾸지 않고 멈추/);
+    expect(T.sharedParentText(null)).toMatch(/^설치 폴더를 찾아가는/);
+    expect((t + s).includes('`')).toBe(false);
+  });
+});
+

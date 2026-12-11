@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { openRawDb } from './_rawDb.js';
 
 process.env.CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'capsum2689-'));
 // 합성 DB 가 약 93MB 다 — 지우지 않으면 전량 테스트마다 /tmp 에 쌓여 디스크 여유 가드 테스트(authStop2591 F1)를 깨뜨린다(v2.744 에 24벌 2.2GB 를 실제로 찾았다).
@@ -28,8 +29,8 @@ const capDb = await getCapacityDb();
 
 // 대량 적재는 별도 연결로(insertSnapshot 은 원본 표본까지 쓰므로 300×10×720 이면 느리다).
 {
-  const raw = new DatabaseSync(config.capacity.dbPath);
-  raw.exec('BEGIN');
+  const raw = openRawDb(config.capacity.dbPath);
+  raw.exec('BEGIN IMMEDIATE');
   const ins = raw.prepare('INSERT OR IGNORE INTO samples_hourly (metric, k, h, n, sum, mn, mx) VALUES (?,?,?,?,?,?,?)');
   const hi = raw.prepare('INSERT OR IGNORE INTO hosts (k, lastTs, meta) VALUES (?,?,?)');
   const h0 = Math.floor(NOW / HOUR) * HOUR;

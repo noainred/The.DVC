@@ -13,12 +13,14 @@ import { withUnit, endedLine } from './osSecurityText.js';
 export const isOssecDownBody = (j) => !!j && typeof j === 'object' && (j.error === 'ossec-unavailable' || j.error === 'ossec-not-installed');
 /**
  * 전체 현황 읽기 결과를 어떻게 반영하나(반증 R2) — 'ok' · 'down'(보안 서비스 사유 503) ·
- * 'stale'(이미 보이는 화면이 있음 — 가진 값을 두고 한 줄로 알림) · 'error'(처음 읽기 실패 · 401/403 — 오류 상자).
+ * 'stale'(이미 보이는 화면이 있음 — 가진 값을 두고 한 줄로 알림) · 'error'(처음 읽기 실패 · 403 — 오류 상자).
  */
 export function loadOutcome(r, hasData) {
   if (r?.ok) return 'ok';
-  // 401 · 403 은 일시 실패가 아니라 권한이 실제로 사라진 것 — 가진 화면을 두지 않고 권한 안내(오류 상자)로(반증 2회차 N3)
-  if (r?.s === 401 || r?.s === 403) return 'error';
+  // 403 은 일시 실패가 아니라 권한이 실제로 사라진 것 — 가진 화면을 두지 않고 권한 안내(오류 상자)로(반증 2회차 N3).
+  // 401 은 상태 없이 닿는다(api.js fetchJson — 세션 끝 처리 뒤 상태 없는 Error). 화면이 남는 401 은 그 요청의 토큰이 지금 토큰과 다를 때뿐이라
+  // 다음 다시 읽기가 지금 토큰으로 간다 — 일시 실패와 같게 둔다(반증 10회차 W10-2 · 글은 osSecurityText errorText 가 세션이 바뀌었다고 밝힌다)
+  if (r?.s === 403) return 'error';
   if (r?.s === 503 && isOssecDownBody(r.j)) return 'down';
   return hasData ? 'stale' : 'error';
 }
@@ -137,3 +139,12 @@ export function rerunBlockedText(d) {
 }
 /** '이 대상만 다시 점검' — 쓰기 조건 + 도는 중 · 보내는 중이 아니고 막는 이유가 없을 때(점검 f18 · 반증 R17). */
 export const rerunAllowed = ({ d, err, disabled, busy, running }) => detailWritable({ d, err, disabled, busy }) && !running && !rerunBlockedText(d);
+
+/**
+ * '지금 점검' 요청 본문(10회차 C4) — 대상을 고른 다시 점검은 targetIds 만(정지 대상 건너뛰기는 전체 수동 회차에만 있다) ·
+ * 전체 회차는 '정지 대상도 다시 시도' 를 골랐을 때만 retryStopped: true(서버는 === true 만 본다).
+ */
+export function runBody(targetIds, retryStopped) {
+  if (Array.isArray(targetIds) && targetIds.length) return { targetIds };
+  return retryStopped === true ? { retryStopped: true } : {};
+}

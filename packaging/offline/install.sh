@@ -12,7 +12,11 @@
 #
 # Usage:  sudo ./install.sh [--port 4000] [--prefix /opt/vmware-portal] [--user vmportal]
 #                          [--package <설치 패키지.tar.gz>] [--manifest <vmware-portal-<버전>.manifest.json>]
-#                          [--skip-signature-check]
+#                          [--skip-signature-check] [--allow-shared-parent]
+#
+# --allow-shared-parent(dbg10 I · 사용자 결정 D1): 설치 폴더의 위 길을 root 말고 다른 계정도 바꿀 수 있으면 install.sh 는 기본으로 **아무것도 바꾸지 않고
+#   멈춘다**(그 계정이 설치 폴더 이름 자리에 다른 폴더를 옮겨 두면 설치가 그 폴더를 바꾸고 소유를 서비스 계정에 넘긴다). 위험을 알고 그대로 진행할 때만 준다
+#   (알리고 계속한다). 기본 /opt/vmware-portal 과 포탈 안의 자동 업그레이드(이 스크립트를 거치지 않는다)는 해당하지 않는다.
 #
 # v2.730(검토 S-10): 기존 설치본 위에 다시 설치(업그레이드)할 때는 **기존 설치본의** 확인 도구·신뢰 공개키로
 #   새 패키지 파일과 서명 manifest 를 먼저 확인한다(release-verify-lib.sh). 기본 위치는 압축을 푼 폴더 옆의
@@ -28,6 +32,7 @@ PORT="4000"
 PKG_FILE=""
 MANIFEST_FILE=""
 SKIP_SIG=0
+ALLOW_SHARED_PARENT=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 while [[ $# -gt 0 ]]; do
@@ -38,6 +43,7 @@ while [[ $# -gt 0 ]]; do
     --package) PKG_FILE="$2"; shift 2 ;;
     --manifest) MANIFEST_FILE="$2"; shift 2 ;;
     --skip-signature-check) SKIP_SIG=1; shift ;;
+    --allow-shared-parent) ALLOW_SHARED_PARENT=1; shift ;;
     -h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
@@ -104,9 +110,29 @@ vp_check_user() {
   fi
   return 0
 }
+# vp_prefix_unit_visible <prefix(정규화된 것)> — 서비스 단위가 그 자리를 볼 수 있는가(dbg10 I — 반증 10회차 '실기 필요' 3 을 코드로 막음). 설치에만 쓴다.
+#   포탈 단위 · 보안 서비스 단위는 둘 다 ProtectHome=true · PrivateTmp=true 다. systemd.exec(5): ProtectHome=true 는 /home · /root · /run/user 를 그 단위의
+#   프로세스에게 '비어 있고 접근할 수 없게' 하고, PrivateTmp=true 는 /tmp · /var/tmp 를 그 단위만의 새 폴더로 바꿔 단다 — 그 아래에 둔 node · 앱은 단위 안에서
+#   보이지 않아 ExecStart 가 시작하지 못하고(203/EXEC 로 추정 — systemd 실기 확인 전) Restart=always 로 되풀이한다. 그래서 그 자리는 처음부터 받지 않는다.
+#   준 경로와 링크를 푼 경로(readlink -m — 없는 마디도 그대로 잇는다) 둘 다 본다(위 길의 링크가 그 자리를 가리켜도 단위 안에서는 같은 폴더가 비어 있다).
+#   ⚠ vp_check_prefix 에 넣지 않는다 — 그 함수는 uninstall.sh 와 글자 그대로 같아야 하고(audit2741l), 제거는 예전에 그 자리에 깐 설치본도 지울 수 있어야 한다.
+vp_prefix_unit_visible() {
+  local x r
+  r="$(readlink -m -- "$1" 2>/dev/null)" || r="$1"
+  for x in "$1" "$r"; do
+    case "$x/" in
+      /home/*|/root/*|/run/user/*|/tmp/*|/var/tmp/*)
+        echo "--prefix '$1' 는 서비스 단위가 보지 못하는 자리입니다($x — /home · /root · /run/user · /tmp · /var/tmp 아래): 포탈 · 보안 서비스 단위의" \
+             "ProtectHome=true · PrivateTmp=true 가 그 폴더를 단위 안에서 비우므로 node 를 실행하지 못합니다. 다른 전용 폴더(예: /opt/vmware-portal · /data/vmware-portal)를 지정하세요." >&2
+        return 1 ;;
+    esac
+  done
+  return 0
+}
 VP_PREFIX=""
 vp_check_prefix "$PREFIX" || exit 1
 PREFIX="$VP_PREFIX"
+vp_prefix_unit_visible "$PREFIX" || exit 1
 vp_check_user "$SERVICE_USER" || exit 1
 
 # vp_chown_tree_except <폴더> <계정:그룹> <건드리지 않을 파일> — chown -R 과 같지만(링크는 따라가지 않는다) 그 파일 하나만 뺀다.
@@ -121,17 +147,30 @@ vp_chown_tree_except() {
     chown -R -- "$owner" "$dir" || return 1
   fi
 }
+# vp_chown_install_tree <계정:그룹> — (cwd = 고정한 설치 폴더) chown -R 과 같지만(링크는 따라가지 않는다 · -h) 바로 아래의 작업 폴더 .vp-install.* 는 넘기지 않는다.
+#   dbg10 I L1(반증 10회차 — 재현): 예전 'chown -R … .' 은 '이 설치는 건드리지 않습니다' 라고 알린 지난 실행의 작업 폴더와, 겹쳐 도는 다른 install.sh 가 지금
+#   복사 중인 작업 폴더까지 서비스 계정 소유로 넘겼다 — 교체 구조(dbg2)의 전제 '작업 폴더는 root 만 들어간다' 가 깨졌다. 작업 폴더는 언제나 root 0700 으로 남긴다
+#   (겹침 자체는 vp_install_lock 이 막는다 · 이 함수는 끊긴 실행이 남긴 폴더와 잠금 이전 판이 남긴 폴더 몫).
+vp_chown_install_tree() {
+  chown -h -- "$1" . || return 1
+  find . -mindepth 1 \( -path './.vp-install.*' -prune \) -o -exec chown -h -- "$1" {} +
+}
 # vp_chown_retry <폴더> <계정:그룹> <건드리지 않을 파일 | ''> — 5) 의 chown -R(· vp_chown_tree_except)이 실패했을 때만 부른다(dbg1 I6).
 #   포탈이 도는 채 재설치하면 포탈의 원자 쓰기 임시 파일(.tmp-* → rename)이 chown 이 목록을 읽은 뒤 사라져 chown 이 1 로 끝났고,
 #   set -e 로 설치가 그 줄에서 끝났다(런타임 · 앱은 이미 새 것 · 단위 렌더 · 재시작이 빠짐 — 재현 dbg1 fable C-4).
 #   몇 번 다시 하고, 그래도 실패면 **실제로 소유가 안 바뀐 것이 남았는지**를 본다(find 는 링크를 따라가지 않는다 · 건드리지 않을 파일은 빼고).
 #   남은 것이 없으면 0(사라진 파일만 탓한 것) · 남았으면 사유와 함께 1(호출 줄이 set -e 로 멈춘다).
 #   ⚠ INJPKG-01: 다시 할 때도 같은 함수로 — root 소유 호스트 키 파일을 넘기지 않고(vp_chown_tree_except) 링크를 따라가지 않는다(-h · -R 기본 -P).
+#   dbg10 I L1: 설치 폴더(<폴더> 가 '.' · 고정한 자리)는 바로 아래 작업 폴더(.vp-install.*)를 빼고 넘긴다(vp_chown_install_tree) — 다시 할 때도 · 남은 것을 볼 때도 같다.
 vp_chown_retry() {
   local dir="$1" owner="$2" keep="$3" shown="${4:-$1}" i u g left
+  local -a skip=()
+  if [[ "$dir" == . ]]; then skip=(-path './.vp-install.*' -prune -o); fi
   for i in 1 2 3; do
     sleep 1
-    if [[ -n "$keep" ]]; then
+    if [[ "$dir" == . ]]; then
+      if vp_chown_install_tree "$owner" 2>/dev/null; then return 0; fi
+    elif [[ -n "$keep" ]]; then
       if vp_chown_tree_except "$dir" "$owner" "$keep" 2>/dev/null; then return 0; fi
     elif chown -R -- "$owner" "$dir" 2>/dev/null; then
       return 0
@@ -147,7 +186,7 @@ vp_chown_retry() {
   if [[ -n "$keep" && -f "$keep" && ! -L "$keep" ]]; then
     left="$(find "$dir" \( -samefile "$keep" -prune \) -o \( ! -user "$u" -o ! -group "$g" \) -print -quit 2>/dev/null || true)"
   else
-    left="$(find "$dir" \( ! -user "$u" -o ! -group "$g" \) -print -quit 2>/dev/null || true)"
+    left="$(find "$dir" "${skip[@]}" \( ! -user "$u" -o ! -group "$g" \) -print -quit 2>/dev/null || true)"
   fi
   if [[ -z "$left" ]]; then
     echo "⚠ $shown 의 chown 이 오류를 냈지만(도는 포탈이 쓰고 지운 임시 파일 등 — 위 오류) 남은 파일은 모두 $owner 소유입니다 — 설치를 계속합니다."
@@ -167,26 +206,7 @@ vp_cd_prefix() {
   cd -P -- "$PREFIX" 2>/dev/null || return 1
   [[ "$(stat -c '%d:%i' -- . 2>/dev/null)" == "$VP_PREFIX_ID" ]]
 }
-# vp_prefix_parent_ok <prefix> — 전제 알림용: 설치 폴더를 찾아가는 **위 길**을 root 말고 누가 바꿀 수 있는가(반증 3회차 M-1 · L-1).
-#   0 = root 만 · 1 = 다른 계정도(VP_PARENT_WHY 에 사유) · 2 = 판정 함수 없음(release-verify-lib.sh 없는 옛 형식).
-#   ① 준 경로의 위 폴더 길을 마디마다(링크는 링크가 놓인 폴더까지) vp_path_controllers 로 — 실제 경로의 위 폴더만 보면 '남의 폴더 안 링크' 를 놓친다(L-1).
-#      그 함수는 sticky 폴더를 받는다 — 그 안의 **다음 마디가 root 소유**면 맞다(남이 root 항목을 바꾸지 못한다 · 남의 소유면 그 소유자를 답한다).
-#   ② 바로 위 폴더는 sticky 여도 안 된다 — 그 안의 다음 마디가 곧 설치 폴더이고, 설치 폴더는 5) 뒤 서비스 계정 소유라 그 계정이 이름을 바꿀 수 있다
-#      (sticky 를 받던 vp_path_root_only 판정이 이 경우 조용했다 — M-1). 그래서 바로 위 폴더는 그룹 · 기타 쓰기가 아예 없어야 한다.
-vp_prefix_parent_ok() {
-  local parent c m
-  VP_PARENT_WHY=""
-  declare -F vp_path_controllers >/dev/null || return 2
-  parent="$(dirname -- "$1")"
-  if ! c="$(vp_path_controllers "$parent")"; then VP_PARENT_WHY="$(vp_path_controllers_text "$c")"; return 1; fi
-  if [[ -n "$c" ]]; then VP_PARENT_WHY="그 길에 root 가 아닌 소유자가 있습니다(uid:gid $c)"; return 1; fi
-  if ! m="$(LC_ALL=C stat -L -c '%a' -- "$parent" 2>/dev/null)" || ! [[ "$m" =~ ^[0-7]{3,4}$ ]]; then VP_PARENT_WHY="$parent 를 확인하지 못했습니다"; return 1; fi
-  if (( 8#$m & 8#022 )); then
-    VP_PARENT_WHY="$parent 를 다른 계정도 쓸 수 있습니다(권한 $m — sticky 여도 설치 폴더는 서비스 계정 소유라 그 계정이 이름을 바꿀 수 있습니다)"
-    return 1
-  fi
-  return 0
-}
+# vp_prefix_parent_ok(설치 폴더의 위 길 판정) · vp_enter_child(이름으로 들어가기)는 release-verify-lib.sh 에 있다(dbg10 I — uninstall.sh 와 같은 함수 하나).
 
 # vp_rma_env_request <portal.env> — RMA sudoers 를 넓히는 요청 값(RMA_SERVICE_UNITS·RMA_ALLOW_REBOOT)과 그 파일을 믿을 수 있는지.
 #   v2.742(감사 INJPKG-03): portal.env 는 chown -R 로 서비스 계정 소유가 되고 포탈도 직접 쓴다(central/token.js) — 그 값으로 root 가
@@ -671,29 +691,72 @@ if [[ ! -d "$SCRIPT_DIR/runtime/node" || ! -d "$SCRIPT_DIR/app" ]]; then
   exit 1
 fi
 
-# v2.744(회귀 검토 GJ-R2): vp_cfg_snap 이 root 로 실행하는 node — 패키지의 것(이 스크립트와 같은 신뢰. 아래 0) 이 이 폴더의
-#   release-verify-lib.sh 를 root 로 source 한다). $PREFIX/runtime/node 는 5) 의 chown -R 뒤 서비스 계정 소유라 root 로 실행하지 않는다.
+# dbg10 I: 이 판의 install.sh 는 같은 꾸러미의 release-verify-lib.sh(서명 확인 · 설치 폴더 자리 판정 vp_prefix_parent_ok · vp_enter_child · 잠금)와 포탈 단위 원본이
+#   있어야 돈다 — 없으면 꾸러미가 손상된 것이다(build-package.sh 가 늘 함께 넣는다). 아무것도 바꾸기 전에 멈춘다(예전에는 단위 원본이 없으면 런타임 · 앱을 바꾼 뒤
+#   단위 렌더에서 멈추며 이전 단위를 0바이트로 남겼다 — 반증 10회차 L8).
+for VP_E in release-verify-lib.sh vmware-portal.service; do
+  if [[ ! -f "$SCRIPT_DIR/$VP_E" ]]; then
+    echo "패키지 구조가 올바르지 않습니다 — 이 스크립트와 같은 폴더에 $VP_E 가 없습니다(손상된 꾸러미). 아무것도 바꾸지 않고 멈춥니다 — 설치 패키지를 다시 받아 푸세요." >&2
+    exit 1
+  fi
+done
+# shellcheck source=release-verify-lib.sh
+source "$SCRIPT_DIR/release-verify-lib.sh"
+
+# 사용자 결정 D1(2026-12-11 — dbg10 I · 반증 10회차 남긴 것 1 · 5): 설치 폴더의 위 길을 root 말고 다른 계정도 바꿀 수 있으면 **기본은 아무것도 바꾸지 않고 멈춘다**.
+#   그 계정은 이 설치가 자리를 고정하기 전에(서명 확인 · 계정 단계 동안 포함) 설치 폴더 이름 자리에 다른 root 폴더를 두거나 링크를 겨눌 수 있고, 그러면 이 설치가
+#   그 폴더의 runtime 을 지우고 app 을 app.bak.<초> 로 바꾼 뒤 새 꾸러미를 놓고 **그 폴더 전체의 소유를 서비스 계정에 넘긴다**(설치 폴더 밖 작용).
+#   자리를 고정한 뒤의 이름 맞바꿈은 밖에 작용하지 않지만 SELinux 라벨 복원(restorecon)과 서비스 단위는 경로를 따른다(남긴 것 2). 위 길이 root 전용이면 이 셋이
+#   모두 생기지 않는다 — root 만 바꿀 수 있는 길은 판정 뒤에도 그대로라 판정은 여기 한 번이다(첫 설치라 위 폴더가 없으면 가장 가까운 조상으로 — 판정 함수 ③).
+#   --allow-shared-parent 면 예전처럼 알리고 계속한다. 기본 /opt/vmware-portal(/ · /opt 는 root 0755)과 포탈 안의 자동 업그레이드 · 관리자 화면 업그레이드
+#   (server/src/upgrade — 이 스크립트를 거치지 않는다)는 해당하지 않는다.
+VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?
+if [[ $VP_E -ne 0 ]]; then
+  if [[ $ALLOW_SHARED_PARENT -ne 1 ]]; then
+    echo "✖ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 말고 다른 계정도 바꿀 수 있어 설치를 멈춥니다 — $VP_PARENT_WHY. 아무것도 바꾸지 않았습니다." >&2
+    echo "  그 계정은 설치가 자리를 고정하기 전에 설치 폴더 이름 자리에 다른 root 폴더를 옮겨 둘 수 있습니다 — 그러면 이 설치가 그 폴더의 runtime 을 지우고 app 을 바꾸고" \
+         "그 폴더 전체의 소유를 서비스 계정에 넘깁니다(설치 폴더 밖 작용)." >&2
+    echo "  고치는 법: 위 폴더를 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)으로 두고 다시 실행하세요(예: chown root:root <폴더> && chmod go-w,-t <폴더>)." >&2
+    echo "  위험을 알고 그대로 진행하려면 --allow-shared-parent 를 더해 다시 실행하세요(알림만 하고 계속합니다)." >&2
+    exit 1
+  fi
+  echo "⚠ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 말고 다른 계정도 바꿀 수 있습니다 — $VP_PARENT_WHY. --allow-shared-parent 로 알리고 계속합니다."
+  echo "  ① 위 폴더를 다른 계정이 쓸 수 있거나(sticky 아님) 준 경로가 다른 계정 폴더 안의 링크를 지나면, 그 계정은 설치가 자리를 고정하기 **전에**(서명 확인 · 계정 단계 동안 포함) 설치 폴더 이름 자리에" \
+       "다른 root 폴더(비었거나 app · runtime 을 가진)를 두거나 링크를 다른 곳으로 겨눌 수 있습니다 — 그러면 이 설치가 그 폴더의 runtime 을 지우고 app 을 app.bak.<초> 로 바꾼 뒤" \
+       "새 꾸러미를 놓고 그 폴더 전체의 소유를 서비스 계정에 넘깁니다(설치 폴더 밖 작용)."
+  echo "  ② 설치가 자리를 고정한 뒤의 이름 맞바꿈(위 폴더가 sticky 여도 설치 폴더를 가진 서비스 계정은 할 수 있다)은 바깥에 작용하지 않지만 설치를 멈추게 할 수 있고," \
+       "SELinux 라벨 복원(restorecon)과 서비스 단위가 실행하는 경로는 그 이름을 따릅니다. 위 폴더를 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)으로 두세요."
+fi
+# dbg10 I L7: 포탈 단위 자리가 링크(systemctl mask · link)면 아무것도 바꾸기 전에 멈춘다 — 예전에는 따라가 썼다(mask 면 /dev/null 에 써서 내용이 버려지고 재시작이 실패).
+#   갈아끼우면 관리자가 건 mask 를 조용히 푼다. 보안 서비스 단위 자리가 링크면 그 단위만 깔지 않는다(6) — 포탈은 그대로 설치한다).
+if [[ -L "/etc/systemd/system/${SERVICE_NAME}.service" ]]; then
+  echo "✖ 포탈 서비스 단위 자리(/etc/systemd/system/${SERVICE_NAME}.service)가 링크입니다(→ $(readlink -- "/etc/systemd/system/${SERVICE_NAME}.service" 2>/dev/null || echo '?')) — systemctl mask · link 로 관리자가 건 것이라" \
+       "따라가 쓰거나 갈아끼우지 않고 멈춥니다. 아무것도 바꾸지 않았습니다. 확인한 뒤 systemctl unmask ${SERVICE_NAME}(또는 그 링크를 치우고) install.sh 를 다시 실행하세요." >&2
+  exit 1
+fi
+# dbg10 I L1: 설치 · 제거는 한 번에 하나만(겹치면 나중 쪽의 5) 이 먼저 쪽의 root 전용 작업 폴더를 넘겼다 — 재현). 프로세스가 끝나면 풀린다.
+vp_install_lock || exit 1
+
+# v2.744(회귀 검토 GJ-R2): vp_cfg_snap 이 root 로 실행하는 node — 패키지의 것(이 스크립트와 같은 신뢰. 위에서 이 폴더의
+#   release-verify-lib.sh 를 root 로 source 했다). $PREFIX/runtime/node 는 5) 의 chown -R 뒤 서비스 계정 소유라 root 로 실행하지 않는다.
 #   없거나 실행되지 않으면(실행 불가 마운트 등) vp_cfg_snap 이 cp 경로로 떨어진다.
 VP_CFG_NODE="$SCRIPT_DIR/runtime/node/bin/node"
 
 VERSION="$(cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo unknown)"
 echo "==> VMware Global Monitoring Portal 오프라인 설치 (v${VERSION}) — Rocky Linux 9"
 
-# 0) 패키지 서명 확인(v2.730 검토 S-10) — 런타임·앱을 바꾸기 **전에**(기존 런타임·도구가 신뢰 기준이다).
-if [[ -f "$SCRIPT_DIR/release-verify-lib.sh" ]]; then
-  # shellcheck source=release-verify-lib.sh
-  source "$SCRIPT_DIR/release-verify-lib.sh"
-  if ! verify_release_package "$PREFIX" "$SCRIPT_DIR" "$CONFIG_DIR" "$VERSION" "$PKG_FILE" "$MANIFEST_FILE" "$SKIP_SIG"; then
-    exit 1
-  fi
-else
-  echo "⚠ release-verify-lib.sh 가 패키지에 없습니다 — 서명 확인을 하지 못했습니다(v2.730 이전 형식의 패키지)."
+# 0) 패키지 서명 확인(v2.730 검토 S-10) — 런타임·앱을 바꾸기 **전에**(기존 런타임·도구가 신뢰 기준이다). 판정 함수는 위에서 source 한 release-verify-lib.sh.
+if ! verify_release_package "$PREFIX" "$SCRIPT_DIR" "$CONFIG_DIR" "$VERSION" "$PKG_FILE" "$MANIFEST_FILE" "$SKIP_SIG"; then
+  exit 1
 fi
 
 # 1) Service user ------------------------------------------------------------
+# dbg10 I L6(2026-12-12 사용자 결정 '만든 계정만 지움'): 새로 만들 때 설명 칸에 표지('VMware Portal service')를 단다 — uninstall.sh --purge 는 그 표지가 있고
+#   로그인 셸이 없는 계정만 지운다(보안 서비스 계정의 'VMware Portal security service' 와 같은 원리 · 같은 판정 vp_account_made_here). 이미 있는 계정(--user 로 준
+#   공용 계정 · 예전 판이 표지 없이 만든 계정)에는 표지를 달지 않는다 — 그 계정은 purge 가 지우지 않고 알린다.
 if ! id "$SERVICE_USER" &>/dev/null; then
   echo "==> 시스템 사용자 생성: $SERVICE_USER"
-  useradd --system --no-create-home --shell /sbin/nologin "$SERVICE_USER"
+  useradd --system --no-create-home --shell /sbin/nologin --comment "VMware Portal service" "$SERVICE_USER"
 fi
 
 # 2) Runtime -----------------------------------------------------------------
@@ -787,21 +850,7 @@ echo "==> Node.js 런타임 설치: $PREFIX/runtime/node"
 APP_DST="$PREFIX/app"
 vp_plain_dir_or_absent "$PREFIX/runtime" "런타임 폴더" || exit 1
 vp_plain_dir_or_absent "$APP_DST" "앱 폴더" || exit 1
-# vp_enter_child <이름> — 지금 폴더(cwd)의 **바로 아래 이름**으로 들어간다. 그 이름이 링크가 아닌 폴더이고(lstat), 들어간 곳이 들어가기 전에 그 이름에서 본
-#   폴더(장치:inode)와 같고, 들어간 곳의 '..' 가 방금 있던 폴더(장치:inode)일 때만 0(cwd 가 바뀐다 — 실패하면 부르는 쪽이 멈추거나 서브셸을 끝낸다).
-#   dbg6(반증 5회차 L-3 · 4회차 M-1 의 뿌리 — 구조 재설계): 예전에는 '들어간 곳이 맞는가' 를 pwd -P 와 계산한 실제 경로의 **글자**로 견줬다. 경로 글자는 모양이 여럿이다 —
-#   위 폴더가 '/' 면 readlink 뒤에 붙인 '/' 로 '//이름'(4회차 M-1), 길에 '/' 로 가는 링크가 있으면 bash 의 pwd -P 가 '//portal' 을 낸다(bash 5.2.21 실측 — 5회차 L-3).
-#   '같은 곳인가' 는 글자가 아니라 장치:inode 로, '링크가 아닌가' 는 그 이름을 lstat(stat 은 인자를 따라가지 않는다)해서 본다 — 위 길의 링크(/lnk → /)는 그대로 지나고,
-#   마지막 이름이 링크로 바뀌었거나 그사이 다른 폴더로 바뀌었으면 inode 가 달라 멈춘다. 교체(설치 폴더 · 작업 폴더)와 4) 설정 이전이 이 함수 하나를 쓴다(판정 코어는 하나).
-vp_enter_child() {
-  local n="$1" id up
-  case "$n" in ''|.|..|*/*) return 1 ;; esac
-  [[ -d "./$n" && ! -L "./$n" ]] || return 1
-  id="$(stat -c '%d:%i' -- "./$n" 2>/dev/null)" || return 1
-  up="$(stat -c '%d:%i' -- . 2>/dev/null)" || return 1
-  cd -P -- "./$n" 2>/dev/null || return 1
-  [[ "$(stat -c '%d:%i' -- . 2>/dev/null)" == "$id" && "$(stat -c '%d:%i' -- .. 2>/dev/null)" == "$up" ]]
-}
+# vp_enter_child <이름> — release-verify-lib.sh(위 '공용 판정 함수' 에서 source) — 이름이 링크 아님(lstat) · 들어간 곳의 장치:inode · '..' 의 장치:inode(dbg6 구조 1).
 # ① 자리 고정. v3.78(반증 3-3): umask 027(CIS 강화) 서버에서 새로 만드는 $PREFIX 가 0750 이 되어 보안 서비스 계정(기타 사용자)이 들어가지 못했다 —
 #   새로 만드는 폴더만 0755 로(이미 있는 폴더의 권한은 바꾸지 않는다 — 좁혀 둔 곳이면 6) 의 vp_sec_can_run 이 알리고 단위를 깔지 않는다).
 #   위 폴더로 들어간 뒤(그 길의 링크는 따라간다 — 위 길은 전제 알림의 몫) 설치 폴더 **이름**으로 vp_enter_child — 그 이름이 링크면(시작 때 vp_prefix_dir_ok 가 거른 뒤
@@ -817,22 +866,9 @@ fi
 VP_PREFIX_ID="$(stat -c '%d:%i' -- .)"
 # 들어간 폴더를 다시 본다(시작 때의 vp_prefix_dir_ok 는 경로로 봤다 — 그 뒤 다른 계정이 쓸 수 있는 위 폴더면 같은 이름 자리에 다른 폴더를 옮겨 놓을 수 있다).
 vp_prefix_dir_ok . "$PREFIX" || { cd /; exit 1; }
-# 전제 알림(반증 2회차 I-4 → 3회차 M-1 · L-1): 이 설치가 root 로 설치 폴더 안을 바꾸는 곳은 모두 고정한 자리(cwd · 장치:inode)에서 하므로 위 폴더를
-#   누가 바꿀 수 있든 설치 폴더 **밖**에 작용하지 않는다(아래 ③ · 4) · 5)). 그래도 위 길을 다른 계정이 바꿀 수 있으면 ① 설치 폴더 이름을 바꿔쳐 설치를
-#   멈추게 할 수 있고 ② SELinux 라벨 복원(restorecon — 경로로 받는다)과 서비스 단위(systemd — 경로로 실행)는 그 이름을 따른다 — 그래서 알린다.
-#   판정은 vp_prefix_parent_ok(바로 위 폴더는 sticky 도 '다른 계정이 쓸 수 있음'). **멈추지 않고 알리기만 한다** — 특이한 경로에 설치한 서버의
-#   업그레이드를 막지 않기 위해서다(거부로 바꿀지는 사용자 결정 사항). 판정 함수가 없으면(옛 패키지 형식) 확인하지 못했다고 알린다.
-VP_PARENT_WHY=""; VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?
-if [[ $VP_E -eq 1 ]]; then
-  echo "⚠ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 말고 다른 계정도 바꿀 수 있습니다 — $VP_PARENT_WHY."
-  echo "  ① 위 폴더를 다른 계정이 쓸 수 있거나(sticky 아님) 준 경로가 다른 계정 폴더 안의 링크를 지나면, 그 계정은 설치가 자리를 고정하기 **전에**(서명 확인 · 계정 단계 동안 포함) 설치 폴더 이름 자리에" \
-       "다른 root 폴더(비었거나 app · runtime 을 가진)를 두거나 링크를 다른 곳으로 겨눌 수 있습니다 — 그러면 이 설치가 그 폴더의 runtime 을 지우고 app 을 app.bak.<초> 로 바꾼 뒤" \
-       "새 꾸러미를 놓고 그 폴더 전체의 소유를 서비스 계정에 넘깁니다(설치 폴더 밖 작용)."
-  echo "  ② 설치가 자리를 고정한 뒤의 이름 맞바꿈(위 폴더가 sticky 여도 설치 폴더를 가진 서비스 계정은 할 수 있다)은 바깥에 작용하지 않지만 설치를 멈추게 할 수 있고," \
-       "SELinux 라벨 복원(restorecon)과 서비스 단위가 실행하는 경로는 그 이름을 따릅니다. 위 폴더를 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)으로 두세요(설치는 계속합니다)."
-elif [[ $VP_E -eq 2 ]]; then
-  echo "⚠ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 만 바꿀 수 있는지 확인하지 못했습니다(release-verify-lib.sh 없음) — 위 폴더는 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)이어야 합니다(설치는 계속합니다)."
-fi
+# 전제(반증 2회차 I-4 → 3회차 M-1 · L-1 → dbg10 D1): 이 설치가 root 로 설치 폴더 안을 바꾸는 곳은 모두 고정한 자리(cwd · 장치:inode)에서 하므로 위 폴더를
+#   누가 바꿀 수 있든 설치 폴더 **밖**에 작용하지 않는다(아래 ③ · 4) · 5)). 위 길을 다른 계정이 바꿀 수 있는 경우는 맨 앞(서명 확인 전)의 판정이 기본으로 멈추고,
+#   --allow-shared-parent 일 때만 알리고 여기까지 온다(판정은 그때 한 번 — root 전용 길은 그 뒤에도 root 만 바꿀 수 있다).
 # dbg1 I2: 앱 백업 이름은 런타임을 바꾸기 **전에** 정한다 — `date +%s` 라 서비스 계정이 미리 알고 그 이름의 링크를 심어 둘 수 있었다
 #   (폴더로 가는 링크면 옛 앱이 그 폴더 **안으로** 옮겨졌고 · 매달린 링크면 mv 가 실패해 런타임만 바뀐 채 끝났다 — 재현 dbg1 C/bak · C/bak2).
 #   이미 있는 이름(파일 · 폴더 · 링크)은 피해 다음 초로 — 숫자 꼬리를 지켜 앱 내 업그레이드의 정리(upgrade.js pruneOldBackups)가 그대로 센다.
@@ -921,6 +957,28 @@ fi
 # ④ 교체 — 모두 rename(mv -T --) · 설치 폴더는 '..'. 순서: 옛 앱 → 백업 · 옛 런타임 → 작업 폴더 · 새 런타임 → 제자리 · 새 앱 → 제자리.
 #   실패하면 한 단계씩 되돌린다. 되돌리기도 실패하면 무엇이 어디 있는지 알리고 멈춘다(vp_work_stuck — 옛 런타임이 든 작업 폴더를 지우지 않는다).
 #   VP_RT_AT · VP_APP_AT — 제자리에 이 설치가 마지막으로 둔 것(old · new · none — vp_work_stuck 의 안내용).
+# dbg10 I L13: ④ 도중 신호(INT · TERM · HUP)로 끊기면 예전에는 'Terminated' 한 줄뿐이었다 — 설치 폴더에 app · runtime 이 없는 채(백업 · 작업 폴더만) 남아도
+#   무엇이 어디 있는지 · 무엇을 하면 되는지 말하지 않았다(도는 포탈은 계속 돌지만 다음 재시작에서 뜨지 못한다). 되돌리지는 않는다 — rename 네 번 사이의 아주
+#   좁은 창이고, 다시 실행하면 새 런타임 · 앱이 놓인다(반증 10회차 재현). 지금 실제로 있는 것만 적고(cwd = 작업 폴더 · '..' = 고정한 설치 폴더) 끝낸다.
+vp_swap_trap() {
+  local sig="$1" n="$2" here="" there=""
+  trap - INT TERM HUP
+  if [[ -e ../runtime || -L ../runtime ]]; then here+=" · runtime 있음"; else here+=" · runtime 없음"; fi
+  if [[ -e ../app || -L ../app ]]; then here+=" · app 있음"; else here+=" · app 없음"; fi
+  if [[ -n "$VP_BAK_NAME" ]] && [[ -e "../$VP_BAK_NAME" || -L "../$VP_BAK_NAME" ]]; then here+=" · 옛 앱 백업 $VP_BAK_NAME 있음"; fi
+  if [[ -e ./runtime.old || -L ./runtime.old ]]; then there+=" · runtime.old(옛 런타임)"; fi
+  if [[ -e ./runtime || -L ./runtime ]]; then there+=" · runtime(새 꾸러미의 런타임 복사본)"; fi
+  if [[ -e ./app || -L ./app ]]; then there+=" · app(새 꾸러미의 앱 복사본)"; fi
+  echo "" >&2
+  echo "✖ 런타임 · 앱을 바꾸는 도중 신호($sig)로 멈췄습니다 — 설치 폴더가 반쯤 바뀐 상태일 수 있습니다. 되돌리지 않고 끝냅니다. 지금 있는 곳:" >&2
+  echo "  설치 폴더 $PREFIX:${here}" >&2
+  echo "  작업 폴더 $PREFIX/$VP_WORK(root 전용):${there:- 비어 있음}" >&2
+  echo "  install.sh 를 다시 실행하세요 — 새 런타임 · 앱을 다시 놓습니다(제자리에 runtime · app 이 없으면 도는 포탈은 다음 재시작에서 뜨지 못하니 그 전에)." >&2
+  echo "  작업 폴더는 다음 실행이 건드리지 않습니다 — 설치가 끝난 뒤 내용을 확인하고 직접 지우세요." >&2
+  cd / || true
+  exit $((128 + n))
+}
+trap 'vp_swap_trap INT 2' INT; trap 'vp_swap_trap TERM 15' TERM; trap 'vp_swap_trap HUP 1' HUP
 VP_HAD_RT=0; VP_RT_AT=none; VP_APP_AT=none
 if [[ -e ../runtime || -L ../runtime ]]; then VP_HAD_RT=1; VP_RT_AT=old; fi
 if [[ -n "$BAK" ]]; then VP_APP_AT=old; fi
@@ -975,6 +1033,7 @@ if (( VP_HAD_RT )); then rm -rf -- ./runtime.old || echo "⚠ 옛 런타임($PRE
 if [[ -e ../app.new.install || -L ../app.new.install ]] && mv -T -- ../app.new.install ./stale.app.new.install; then
   rm -rf -- ./stale.app.new.install || true
 fi
+trap - INT TERM HUP   # ④ 끝 — 위 안내는 교체 구간에만
 cd .. 2>/dev/null && rmdir -- "./${VP_WORK:?}" 2>/dev/null || echo "⚠ 작업 폴더($PREFIX/$VP_WORK)를 지우지 못했습니다 — 확인한 뒤 직접 지우세요(설치는 끝났습니다)." >&2
 cd /
 
@@ -1071,7 +1130,8 @@ if ! (
     echo "  런타임 · 앱은 이미 이 패키지로 바뀌었고 서비스 단위 설치 · 재시작은 하지 않았습니다. 위 폴더 · 설치 폴더를 확인한 뒤 install.sh 를 다시 실행하세요." >&2
     exit 1
   fi
-  chown -R -- "$SERVICE_USER:$SERVICE_USER" . || vp_chown_retry . "$SERVICE_USER:$SERVICE_USER" "" "$PREFIX"
+  # dbg10 I L1: 바로 아래 작업 폴더(.vp-install.* — root 0700)는 넘기지 않는다(vp_chown_install_tree · 다시 할 때 · 남은 것 판정도 같다)
+  vp_chown_install_tree "$SERVICE_USER:$SERVICE_USER" || vp_chown_retry . "$SERVICE_USER:$SERVICE_USER" "" "$PREFIX"
 ); then exit 1; fi
 VP_CHOWN_KEEP=""
 if [[ $HOSTKEYS_ROOT -eq 1 ]]; then VP_CHOWN_KEEP="$HOSTKEYS"; fi
@@ -1217,18 +1277,63 @@ vp_sec_account_ok() {
 #   서비스 계정이 바꿀 수 있는 $PREFIX 의 파일은 실행하지 않는다(반증 3-2 · audit2744va PKG-01 — 처음 판은 그 계정으로 node --check 를 돌렸다:
 #   바꿔 놓은 프로그램이 root 관리자의 터미널 세션에 입력을 밀어 넣거나(TIOCSTI — runuser 는 새 세션을 만들지 않는다) 끝나지 않을 수 있었다).
 #   runuser · /usr/bin/test 가 없으면 확인하지 못했다고 알리고 깐다(단위가 실패하면 포탈 화면 '보안 서비스' 탭이 systemctl status 를 안내한다).
+#   dbg10 I L10: 실패하면 / 부터 그 경로의 마디마다 같은 방식(root 소유 /usr/bin/test · 입력 /dev/null)으로 그 계정이 **처음 막힌 곳**을 찾아 VP_SEC_BLOCKED 에 둔다 —
+#   예전 안내는 설치 폴더 안 세 곳만 가리켜, 위 폴더(예: /srv/priv 0750)가 닫힌 경우 그대로 해도 풀리지 않았다(반증 10회차 재현).
 vp_sec_can_run() {
   local u="$1" f
+  VP_SEC_BLOCKED=""
   if ! command -v runuser >/dev/null 2>&1 || [[ ! -x /usr/bin/test ]]; then
     echo "⚠ runuser 또는 /usr/bin/test 가 없어 보안 서비스 계정($u)이 앱 · 런타임을 읽을 수 있는지 확인하지 못했습니다."
     return 0
   fi
-  runuser -u "$u" -- /usr/bin/test -x "$PREFIX/runtime/node/bin/node" </dev/null || return 1
+  if ! runuser -u "$u" -- /usr/bin/test -x "$PREFIX/runtime/node/bin/node" </dev/null; then
+    VP_SEC_BLOCKED="$(vp_sec_first_block "$u" -x "$PREFIX/runtime/node/bin/node")" || VP_SEC_BLOCKED=""
+    return 1
+  fi
   for f in "$PREFIX/app/server/src/ossec/service/main.js" "$PREFIX/app/server/package.json"; do
-    runuser -u "$u" -- /usr/bin/test -r "$f" </dev/null || return 1
+    if ! runuser -u "$u" -- /usr/bin/test -r "$f" </dev/null; then
+      VP_SEC_BLOCKED="$(vp_sec_first_block "$u" -r "$f")" || VP_SEC_BLOCKED=""
+      return 1
+    fi
   done
   return 0
 }
+# vp_sec_first_block <계정> <-x|-r> <파일> — / 부터 위 폴더마다 그 계정으로 'test -x'(지나가기), 마지막 파일은 <-x|-r> 를 돌려 처음 실패한 곳을 낸다(없으면 1).
+vp_sec_first_block() {
+  local u="$1" op="$2" p="$3" cur="" part
+  local -a parts=()
+  if ! runuser -u "$u" -- /usr/bin/test -x / </dev/null; then printf '/'; return 0; fi
+  IFS=/ read -r -a parts <<< "${p#/}"
+  for part in "${parts[@]}"; do
+    [[ -n "$part" ]] || continue
+    cur+="/$part"
+    if [[ "$cur" == "$p" ]]; then
+      if ! runuser -u "$u" -- /usr/bin/test "$op" "$cur" </dev/null; then printf '%s' "$cur"; return 0; fi
+    elif ! runuser -u "$u" -- /usr/bin/test -x "$cur" </dev/null; then
+      printf '%s' "$cur"; return 0
+    fi
+  done
+  return 1
+}
+# vp_unit_render <원본> <단위 파일> <보안 서비스 네 줄 빼기 0|1> — 자리표시를 채운 단위를 **같은 폴더의 임시 파일**에 쓰고, 비어 있지 않을 때만 rename(mv -T)으로
+#   제자리에 놓는다(dbg10 I L7 · L8). 0 = 놓음 · 1 = 렌더 실패(이전 단위를 그대로 둔다) · 2 = 그 자리가 링크(쓰지도 갈아끼우지도 않는다).
+#   L8: 예전에는 제자리 덮어쓰기('sed … > 단위')라 원본이 없거나(꾸러미 손상) 공간이 모자라면 이전 단위가 0바이트로 남았다(다음 daemon-reload · 재부팅에 포탈이 뜨지 못함).
+#   L7: 예전에는 그 자리의 링크(systemctl mask → /dev/null · systemctl link)를 따라가 썼다 — mask 면 내용이 버려지고 포탈은 '응답 없음' 을 보였다.
+#     갈아끼우면 관리자가 건 mask 를 조용히 푼다 — 그래서 링크면 손대지 않고 부르는 쪽이 알린다.
+#   sed 하나로 채우기와 빼기를 함께 한다(파이프의 앞 명령 실패를 놓치지 않게). 임시 파일은 그 폴더에서 만들어 SELinux 라벨도 그 폴더의 것이다.
+vp_unit_render() {
+  local src="$1" dst="$2" drop="${3:-0}" t
+  local -a ex=(-e "s|@PREFIX@|$PREFIX|g" -e "s|@USER@|$SERVICE_USER|g" -e "s|@SEC_USER@|$VP_SEC_USER|g" -e "s|@CONFIG_DIR@|$CONFIG_DIR|g")
+  if [[ "$drop" == 1 ]]; then
+    ex+=(-e '/^Environment=OSSEC_SERVICE=systemd$/d' -e '/^Environment=OSSEC_DIR=/d' -e '/^SupplementaryGroups=/d' -e '/^Wants=vmware-portal-sec\.service$/d')
+  fi
+  if [[ -L "$dst" ]]; then return 2; fi
+  t="$(mktemp -- "$(dirname -- "$dst")/.${dst##*/}.XXXXXX" 2>/dev/null)" || return 1
+  if sed "${ex[@]}" -- "$src" > "$t" && [[ -s "$t" ]] && chmod 0644 -- "$t" && mv -f -T -- "$t" "$dst"; then return 0; fi
+  rm -f -- "$t"
+  return 1
+}
+VP_SEC_UNIT_FILE=/etc/systemd/system/vmware-portal-sec.service
 if [[ -f "$SCRIPT_DIR/vmware-portal-sec.service" ]]; then
   if [[ "$SERVICE_USER" == "$VP_SEC_USER" ]]; then
     # dbg1 I5: --user vmportal-sec — 포탈 계정이 곧 그 이름이다. 지우라고 안내하면 포탈이 뜨지 못한다(지금 렌더하는 포탈 단위의 User=).
@@ -1260,45 +1365,72 @@ if [[ -f "$SCRIPT_DIR/vmware-portal-sec.service" ]]; then
   if [[ $VP_SEC_UNIT -eq 1 ]] && ! vp_sec_can_run "$VP_SEC_USER"; then
     VP_SEC_UNIT=0
     echo "⚠ 보안 서비스 계정($VP_SEC_USER)이 $PREFIX 의 런타임 · 앱을 실행 · 읽지 못합니다(설치 폴더의 '기타 사용자' 읽기 · 실행 권한) — 보안 서비스 단위를 깔지 않습니다."
-    echo "  ① 설치 폴더를 좁혀 두었으면 통과만 여세요: chmod o+x $PREFIX $PREFIX/app $PREFIX/runtime"
-    echo "  ② 설치 패키지를 일반 계정이 umask 027 등으로 풀었으면 앱 안쪽 파일까지 닫혀 있습니다(cp -a 가 그 권한을 옮긴다 — 반증 3b-4) —"
-    echo "     root 로 'umask 022' 에서 패키지를 다시 푼 뒤 install.sh 를 다시 실행하세요. 그때까지 포탈 화면은 '설치 필요' 를 보입니다."
+    if [[ -d "$VP_SEC_BLOCKED" ]]; then
+      echo "  처음 막힌 곳: $VP_SEC_BLOCKED 폴더($(stat -c '%U:%G %a' -- "$VP_SEC_BLOCKED" 2>/dev/null || echo '?')) — 그 계정(기타 사용자)이 지나가지 못합니다. 통과만 여세요: chmod o+x $VP_SEC_BLOCKED"
+      echo "  (그 뒤에도 막히면 다음 실행이 다음 마디를 알립니다.)"
+    elif [[ -n "$VP_SEC_BLOCKED" ]]; then
+      echo "  처음 막힌 곳: $VP_SEC_BLOCKED 파일($(stat -c '%U:%G %a' -- "$VP_SEC_BLOCKED" 2>/dev/null || echo '?')) — 그 계정(기타 사용자)이 읽거나 실행하지 못합니다."
+    else
+      echo "  ① 설치 폴더를 좁혀 두었으면 통과만 여세요: chmod o+x $PREFIX $PREFIX/app $PREFIX/runtime"
+    fi
+    # 막힌 곳이 설치 폴더의 런타임 · 앱 안(꾸러미에서 복사한 트리)이면 꾸러미를 좁은 umask 로 푼 경우일 수 있다 — 그 안쪽 파일까지 닫혀 있다
+    if [[ -z "$VP_SEC_BLOCKED" || "$VP_SEC_BLOCKED" == "$PREFIX/app"* || "$VP_SEC_BLOCKED" == "$PREFIX/runtime"* ]]; then
+      echo "  ② 설치 패키지를 일반 계정이 umask 027 등으로 풀었으면 앱 안쪽 파일까지 닫혀 있습니다(cp -a 가 그 권한을 옮긴다 — 반증 3b-4) —"
+      echo "     root 로 'umask 022' 에서 패키지를 다시 푼 뒤 install.sh 를 다시 실행하세요."
+    fi
+    echo "  그때까지 포탈 화면은 '설치 필요' 를 보입니다."
+  fi
+fi
+# 6-00) 보안 서비스(v3.78 OS 보안 점검 — 설계 docs/design/os-security §5-14 · 결정 42) — 격리된 별도 단위(다른 OS 계정).
+#   보안 서비스의 폴더는 systemd 가 StateDirectory 로 만든다(/var/lib/vmware-portal-sec · 0750 · 그 계정 소유) — root 가 서비스 계정 소유
+#   폴더 안에 만들지 않는다(서비스 계정이 미리 심어 둔 링크를 따라가는 INJPKG 계열을 피한다).
+#   dbg10 I: 보안 단위를 포탈 단위보다 **먼저** 렌더한다 — 렌더에 실패하거나 그 자리가 링크(mask)면 깔지 않는 것으로 정한 뒤 포탈 단위에서 네 줄을 뺀다
+#   (예전 순서는 포탈 단위에 Wants= · SupplementaryGroups= 를 넣은 뒤 보안 단위를 썼다).
+if [[ $VP_SEC_UNIT -eq 1 ]]; then
+  VP_E=0; vp_unit_render "$SCRIPT_DIR/vmware-portal-sec.service" "$VP_SEC_UNIT_FILE" 0 || VP_E=$?
+  if [[ $VP_E -ne 0 ]]; then
+    VP_SEC_UNIT=0
+    if [[ $VP_E -ne 2 ]]; then
+      echo "⚠ 보안 서비스 단위($VP_SEC_UNIT_FILE)를 쓰지 못했습니다(공간 · 권한) — 이번에는 깔지 않은 것으로 칩니다(포탈 화면 '설치 필요')."
+    fi
   fi
 fi
 # 재점검 N5: 이번에 깔지 않는데 지난 설치의 단위가 남아 있으면 끄고 지운다 — 남겨 두면 포탈 단위(네 줄을 뺀)와 어긋난 단위가 부팅마다 뜬다
 #   (거부된 계정 · 읽지 못하는 앱으로). 보안 기록(/var/lib/vmware-portal-sec)은 그대로 둔다(uninstall.sh --purge 만 지운다).
-if [[ $VP_SEC_UNIT -eq 0 ]] && [[ -e /etc/systemd/system/vmware-portal-sec.service || -L /etc/systemd/system/vmware-portal-sec.service ]]; then
-  systemctl disable --now vmware-portal-sec.service >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/vmware-portal-sec.service
-  echo "⚠ 지난 설치가 깐 보안 서비스 단위를 끄고 지웠습니다(이번에 깔지 않음 — 위 사유). 보안 기록 /var/lib/vmware-portal-sec 은 그대로 둡니다."
+#   dbg10 I L7: 이 설치는 그 자리에 **일반 파일**만 놓는다(vp_unit_render) — 링크(매달린 링크 포함)는 관리자가 건 mask · link 라 끄거나 지우지 않고 알린다
+#   (예전에는 '지난 설치가 깐 단위' 라며 지워 mask 를 풀었다 — 반증 10회차 재현).
+if [[ $VP_SEC_UNIT -eq 0 ]]; then
+  if [[ -L "$VP_SEC_UNIT_FILE" ]]; then
+    echo "⚠ 보안 서비스 단위 자리($VP_SEC_UNIT_FILE)가 링크입니다(→ $(readlink -- "$VP_SEC_UNIT_FILE" 2>/dev/null || echo '?')) — systemctl mask · link 로 관리자가 건 것이라 쓰지도 지우지도 않습니다."
+    echo "  보안 서비스 단위를 깔지 않습니다(포탈 화면 '설치 필요'). 쓰려면 systemctl unmask vmware-portal-sec(또는 그 링크를 치우고) 뒤 install.sh 를 다시 실행하세요."
+  elif [[ -f "$VP_SEC_UNIT_FILE" ]]; then
+    systemctl disable --now vmware-portal-sec.service >/dev/null 2>&1 || true
+    rm -f -- "$VP_SEC_UNIT_FILE"
+    echo "⚠ 지난 설치가 깐 보안 서비스 단위를 끄고 지웠습니다(이번에 깔지 않음 — 위 사유). 보안 기록 /var/lib/vmware-portal-sec 은 그대로 둡니다."
+  fi
 fi
-sed -e "s|@PREFIX@|$PREFIX|g" \
-    -e "s|@USER@|$SERVICE_USER|g" \
-    -e "s|@SEC_USER@|$VP_SEC_USER|g" \
-    -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
-    "$SCRIPT_DIR/vmware-portal.service" \
-  | if [[ $VP_SEC_UNIT -eq 1 ]]; then cat; else sed -e '/^Environment=OSSEC_SERVICE=systemd$/d' -e '/^Environment=OSSEC_DIR=/d' -e '/^SupplementaryGroups=/d' -e '/^Wants=vmware-portal-sec\.service$/d'; fi \
-  > "/etc/systemd/system/${SERVICE_NAME}.service"
-
-# 6-00) 보안 서비스(v3.78 OS 보안 점검 — 설계 docs/design/os-security §5-14 · 결정 42) — 격리된 별도 단위(다른 OS 계정).
-#   보안 서비스의 폴더는 systemd 가 StateDirectory 로 만든다(/var/lib/vmware-portal-sec · 0750 · 그 계정 소유) — root 가 서비스 계정 소유
-#   폴더 안에 만들지 않는다(서비스 계정이 미리 심어 둔 링크를 따라가는 INJPKG 계열을 피한다).
-if [[ $VP_SEC_UNIT -eq 1 ]]; then
-  sed -e "s|@PREFIX@|$PREFIX|g" \
-      -e "s|@USER@|$SERVICE_USER|g" \
-      -e "s|@SEC_USER@|$VP_SEC_USER|g" \
-      -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
-      "$SCRIPT_DIR/vmware-portal-sec.service" > "/etc/systemd/system/vmware-portal-sec.service"
+VP_E=0; vp_unit_render "$SCRIPT_DIR/vmware-portal.service" "/etc/systemd/system/${SERVICE_NAME}.service" "$(( VP_SEC_UNIT == 1 ? 0 : 1 ))" || VP_E=$?
+if [[ $VP_E -ne 0 ]]; then
+  if [[ $VP_E -eq 2 ]]; then
+    echo "✖ 포탈 서비스 단위 자리(/etc/systemd/system/${SERVICE_NAME}.service)가 그사이 링크가 됐습니다 — 따라가 쓰거나 갈아끼우지 않고 멈춥니다." >&2
+  else
+    echo "✖ 포탈 서비스 단위(/etc/systemd/system/${SERVICE_NAME}.service)를 쓰지 못했습니다(꾸러미의 원본 · 공간 · 권한) — 이전 단위를 그대로 두고 멈춥니다." >&2
+  fi
+  echo "  런타임 · 앱은 이미 이 패키지로 바뀌었고 서비스 재시작은 하지 않았습니다. 원인을 고친 뒤 install.sh 를 다시 실행하세요." >&2
+  exit 1
 fi
 
 # 6-0) RMA(원격 명령 에이전트, v2.416) 템플릿 유닛 — 항상 설치하되 인스턴스는 portal.env 의
 # RMA_ENABLED=true 일 때만 기동한다(기본 off — 각 법인 담당자가 명시적으로 켠다).
 # 인스턴스 이름은 RMA_INSTANCES(공백 구분, 기본 'default'). 여러 개면 한 서버에 여러 프로세스.
 if [[ -f "$SCRIPT_DIR/vmware-portal-rma@.service" ]]; then
-  sed -e "s|@PREFIX@|$PREFIX|g" \
-      -e "s|@USER@|$SERVICE_USER|g" \
-      -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
-      "$SCRIPT_DIR/vmware-portal-rma@.service" > "/etc/systemd/system/vmware-portal-rma@.service"
+  # dbg10 I L7 · L8: 임시 파일 + rename(이전 단위를 0바이트로 남기지 않는다) · 그 자리가 링크(mask)면 쓰지 않는다
+  VP_E=0; vp_unit_render "$SCRIPT_DIR/vmware-portal-rma@.service" "/etc/systemd/system/vmware-portal-rma@.service" 0 || VP_E=$?
+  if [[ $VP_E -eq 2 ]]; then
+    echo "⚠ RMA 템플릿 단위 자리(/etc/systemd/system/vmware-portal-rma@.service)가 링크(mask 등)라 쓰지 않았습니다 — RMA 인스턴스가 뜨지 않을 수 있습니다(systemctl unmask 뒤 install.sh 다시)."
+  elif [[ $VP_E -ne 0 ]]; then
+    echo "⚠ RMA 템플릿 단위를 쓰지 못했습니다(공간 · 권한 — 지난 단위는 그대로)."
+  fi
   # sudoers: 포탈 서비스 재시작 프리셋(commands.js portal-restart)만 허용 — visudo 검증 실패 시 설치하지 않음.
   # v2.418: portal.env 의 RMA_SERVICE_UNITS(쉼표/공백 구분)·RMA_ALLOW_REBOOT 로 start/stop/restart·reboot 줄 추가.
   # v2.742(INJPKG-03): 그 값은 portal.env 가 root 소유일 때만 sudoers 를 **넓힌다**(위 5) 에서 chown -R 전에 읽었다). 아니면 지금 설치된
@@ -1351,7 +1483,8 @@ fi
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
 # v3.78: 보안 서비스 — 부팅 때도 뜨게 켜 둔다. 다시 시작은 포탈 재시작이 함께 한다(PartOf · Wants).
-if [[ $VP_SEC_UNIT -eq 1 ]]; then systemctl enable vmware-portal-sec >/dev/null 2>&1 || true; fi
+VP_SEC_ENABLE_RC=0
+if [[ $VP_SEC_UNIT -eq 1 ]]; then systemctl enable vmware-portal-sec >/dev/null 2>&1 || VP_SEC_ENABLE_RC=$?; fi
 systemctl restart "$SERVICE_NAME"
 
 # 6-0-1) RMA 인스턴스 기동(RMA_ENABLED=true 인 경우)
@@ -1447,6 +1580,16 @@ if systemctl is-active --quiet "$SERVICE_NAME"; then
   echo "✅ 설치 완료. 포탈이 실행 중입니다."
 else
   echo "⚠ 서비스가 아직 활성화되지 않았습니다. 로그를 확인하세요."
+fi
+# dbg10 I L9: 보안 서비스 단위를 깔았으면 그 상태도 본다 — 예전에는 enable · 기동 실패가 설치 출력 어디에도 나오지 않고 '✅' 로 끝나, 화면의 '응답 없음' 으로만 드러났다
+#   (mask · SELinux 라벨 · 격리 줄을 모르는 옛 systemd · 진입점이 없는 앱(ConditionPathExists) 등). 설치는 이미 끝났다 — 알리기만 한다.
+if [[ $VP_SEC_UNIT -eq 1 ]]; then
+  if [[ $VP_SEC_ENABLE_RC -ne 0 ]]; then
+    echo "⚠ 보안 서비스 단위를 부팅 때 켜도록 두지 못했습니다(systemctl enable vmware-portal-sec 종료 코드 $VP_SEC_ENABLE_RC) — systemctl status vmware-portal-sec 로 확인하세요."
+  fi
+  if ! systemctl is-active --quiet vmware-portal-sec; then
+    echo "⚠ 보안 서비스(vmware-portal-sec)가 실행 중이 아닙니다 — OS 보안 점검 화면이 '응답 없음' 을 보입니다. 확인: systemctl status vmware-portal-sec · journalctl -u vmware-portal-sec -n 50"
+  fi
 fi
 echo "    URL    : http://<이 서버 IP>:${PORT}"
 echo "    상태   : systemctl status ${SERVICE_NAME}"

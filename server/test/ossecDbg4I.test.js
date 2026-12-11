@@ -53,6 +53,8 @@ function shellFn(text, name) {
   return b < 0 ? null : text.slice(a + 1, b + 2);
 }
 const ALLFNS = [...INSTALL.matchAll(/^([a-z_][a-z0-9_]*)\(\) \{$/gm)].map((m) => shellFn(INSTALL, m[1])).filter(Boolean).join('\n');
+// 사용자 결정 D1(dbg10 I): 위 길 판정은 install.sh 맨 앞(서명 확인 · 계정 단계 전)으로 옮겼다 — 그 블록을 그대로 꺼내 구간 앞에 붙인다(--allow-shared-parent 로 계속하는 갈래)
+const GATE = (() => { const a = INSTALL.indexOf('\nVP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?\n'); assert.ok(a > 0, '위 길 판정 블록'); return INSTALL.slice(a + 1, INSTALL.indexOf('\nfi\n', a + 1) + 4); })();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
 function snap(dir) {
@@ -120,7 +122,8 @@ for (const when of ['런타임 복사 중(첫 cp)', '앱 복사 중(둘째 cp)',
     const shim = when.startsWith('옛 앱')
       ? `mv() { command mv "$@"; local rc=$?; if [[ "\${*: -1}" == ../app.bak.* && ! -e "$LOG.swapped" ]]; then : > "$LOG.swapped"; ${asAtk(RENAME_TO_LINK)}; fi; return $rc; }`
       : `cp() { if ${trig} && [[ ! -e "$LOG.swapped" ]]; then : > "$LOG.swapped"; ${asAtk(RENAME_TO_LINK)}; fi; command cp "$@"; }`;
-    const r = run(e, shim);
+    // dbg10 D1: sticky 부모는 기본으로 멈춘다(아래 '위 길 판정' 시험) — 여기서는 --allow-shared-parent 로 계속한 경우에도 고정한 자리가 밖에 작용하지 않는지 본다
+    const r = run(e, shim, { extra: `ALLOW_SHARED_PARENT=1\n${GATE}` });
     assert.ok(fs.existsSync(`${e.log}.swapped`), '공격이 들어갔다');
     assert.ok(isLink(e.prefix), '설치 폴더 이름은 바깥 링크가 됐다(공격 성공)');
     victimSame(e, when);
@@ -315,7 +318,8 @@ test('정적 — 교체 구간(설치 폴더에 들어간 뒤) · 4) 설정 이�
   assert.deepEqual(bad, [], '교체 구간');
   const perm = strip(PERM);
   assert.doesNotMatch(perm, /chown -R [^|\n]*"\$PREFIX"/, '5) 는 "$PREFIX" 를 chown -R 하지 않는다');
-  assert.match(perm, /chown -R -- "\$SERVICE_USER:\$SERVICE_USER" \. \|\| vp_chown_retry \. /);
+  assert.match(perm, /vp_chown_install_tree "\$SERVICE_USER:\$SERVICE_USER" \|\| vp_chown_retry \. /, '고정한 자리 \'.\' · 작업 폴더를 빼는 함수(dbg10 L1)');
+  assert.match(shellFn(INSTALL, 'vp_chown_install_tree'), /chown -h -- "\$1" \. \|\| return 1\n  find \. -mindepth 1 \\\( -path '\.\/\.vp-install\.\*' -prune \\\) -o -exec chown -h -- "\$1" \{\} \+/);
   const sel = strip(region('# SELinux 라벨 처리', '# 6) systemd service'));
   assert.doesNotMatch(sel, /chcon[^\n]*"\$PREFIX"/);
   assert.match(sel, /\( vp_cd_prefix && chcon -R -t usr_t \. \)/);

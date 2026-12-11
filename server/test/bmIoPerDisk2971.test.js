@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bmio2971-'));
 process.env.CONFIG_DIR = tmp;
@@ -230,8 +231,7 @@ test('적재 · 라우트: io_last 에 디스크별 카운터가 남아 재시�
   assert.equal(rk2.avgBps, 2_000_000); assert.equal(rk2.peakBps, 3_000_000);
 
   // 반증 F2: 구판(v2.970)으로 내렸다 올리면 구판이 io_last 의 ts · 합계만 바꾸고 디스크 맵은 옛것으로 남는다 — 그 맵으로 빼지 않는다(그 구간은 모름).
-  const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(process.env.BMSTOR_IO_DB_PATH);
+  const db = openRawDb(process.env.BMSTOR_IO_DB_PATH);
   try { db.prepare('UPDATE io_last SET ts = ?, uptime = ? WHERE server_id = ?').run(ts(3), 100_000 + 3 * 600, a.server.id); } finally { db.close(); }
   ioDb._resetBmIoDbForTest();
   const stale = ioAt(4);

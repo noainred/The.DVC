@@ -62,7 +62,11 @@ function shellFn(text, name) {
   return b < 0 ? null : text.slice(a + 1, b + 2);
 }
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
-const SWAP = `${['vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n')}\n${region('# 2) Runtime', '# 4) Config')}`;
+// dbg10 I: vp_enter_child · vp_prefix_parent_ok 는 release-verify-lib.sh 로 옮겼다(uninstall.sh 와 같은 함수 하나) — 구간만 떼어 돌릴 때 그 정의를 붙인다
+const LIBTXT = fs.readFileSync(LIB, 'utf8');
+const SWAP = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${shellFn(LIBTXT, 'vp_enter_child')}\n${region('# 2) Runtime', '# 4) Config')}`;
+// 사용자 결정 D1(dbg10): 위 길 판정은 install.sh 맨 앞(서명 확인 · 계정 단계 전)으로 옮겼다 — 그 블록을 그대로 꺼내 구간 앞에 붙인다
+const GATE = (() => { const a = INSTALL.indexOf('\nVP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?\n'); assert.ok(a > 0, '위 길 판정 블록'); return INSTALL.slice(a + 1, INSTALL.indexOf('\nfi\n', a + 1) + 4); })();
 const T = 1764900000;
 function env({ withOld = true } = {}) {
   const d = tmp('e');
@@ -77,11 +81,12 @@ function env({ withOld = true } = {}) {
   }
   return { d, pkg, prefix, log: path.join(d, 'log') };
 }
-/** lib: release-verify-lib.sh 를 install.sh 0) 처럼 먼저 source 한다(전제 알림의 판정 함수 vp_path_root_only). */
-function run(e, shim = '', { lib = false, extraEnv = {} } = {}) {
+/** lib: release-verify-lib.sh 를 install.sh 처럼 먼저 source 한다(판정 함수 vp_path_controllers). gate: 맨 앞 위 길 판정(D1)을 구간 앞에 붙인다 · allow: --allow-shared-parent */
+function run(e, shim = '', { lib = false, extraEnv = {}, gate = false, allow = false } = {}) {
   const dateShim = `date() { if [[ "\${1-}" == "+%s" ]]; then echo "${T}"; else command date "$@"; fi; }`;
   const src = lib ? `source ${JSON.stringify(LIB)}\n` : '';
-  const script = `set -euo pipefail\numask 022\n${src}${dateShim}\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"; LOG="$3"\n${SWAP}\necho "BAK=$BAK"\necho "PWD=$(pwd -P)"`;
+  const g = gate ? `ALLOW_SHARED_PARENT=${allow ? 1 : 0}\n${GATE}\n` : '';
+  const script = `set -euo pipefail\numask 022\n${src}${dateShim}\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"; LOG="$3"\n${g}${SWAP}\necho "BAK=$BAK"\necho "PWD=$(pwd -P)"`;
   return spawnSync('bash', ['-c', script, '_', e.pkg, e.prefix, e.log], { encoding: 'utf8', env: { ...process.env, ...extraEnv } });
 }
 const works = (dir) => fs.readdirSync(dir).filter((n) => n.startsWith('.vp-install.'));
@@ -160,21 +165,21 @@ for (const [label, cond] of STUCK) {
   });
 }
 
-/* ── 전제 알림 — $PREFIX 의 위 길(dbg4 반증 3회차 M-1 · L-1 로 판정 바뀜: 바로 위 폴더는 sticky 도 '다른 계정이 쓸 수 있음') ─────────── */
+/* ── 위 길 판정 — 사용자 결정 D1(dbg10 I): 기본은 아무것도 바꾸지 않고 멈춘다 · --allow-shared-parent 면 알리고 계속(예전 동작) ─────────── */
 const PARENT_WARN = /^⚠ 설치 폴더의 위 길\(.*\)을 root 말고 다른 계정도 바꿀 수 있습니다 — /m;
-const INSTALL_FN = (n) => { const a = INSTALL.indexOf(`\n${n}() {`); const b = INSTALL.indexOf('\n}\n', a + 1); return INSTALL.slice(a + 1, b + 2); };
-/** 이 시험의 임시 폴더 아래 설치 폴더의 위 길이 root 전용인가(install.sh 의 같은 판정 함수로) — 아니면 '조용' 시험의 전제가 없다 */
-const baseRootOnly = IS_ROOT && spawnSync('bash', ['-c', `source ${JSON.stringify(LIB)}\n${INSTALL_FN('vp_prefix_parent_ok')}\nvp_prefix_parent_ok "$1"`, '_', path.join(BASE, 'p')]).status === 0;
+const PARENT_STOP = /^✖ 설치 폴더의 위 길\(.*\)을 root 말고 다른 계정도 바꿀 수 있어 설치를 멈춥니다 — .*아무것도 바꾸지 않았습니다\.$/m;
+/** 이 시험의 임시 폴더 아래 설치 폴더의 위 길이 root 전용인가(같은 판정 함수 — release-verify-lib.sh) — 아니면 '조용' 시험의 전제가 없다 */
+const baseRootOnly = IS_ROOT && spawnSync('bash', ['-c', `source ${JSON.stringify(LIB)}\nvp_prefix_parent_ok "$1"`, '_', path.join(BASE, 'p')]).status === 0;
 
-test('전제 알림 — 위 길이 root 전용(바로 위 폴더 0755 · 그 위 sticky 폴더의 root 항목은 괜찮음)이면 조용하다', { skip: !baseRootOnly && 'root 이고 임시 폴더의 위 길이 root 전용이어야 한다' }, () => {
+test('위 길 판정 — 위 길이 root 전용(바로 위 폴더 0755 · 그 위 sticky 폴더의 root 항목은 괜찮음)이면 조용히 끝까지', { skip: !baseRootOnly && 'root 이고 임시 폴더의 위 길이 root 전용이어야 한다' }, () => {
   const e = env();
-  const r = run(e, '', { lib: true });
+  const r = run(e, '', { lib: true, gate: true });
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stdout + r.stderr, /위 길|위 폴더/);
   newPlaced(e, 'root 위 폴더');
 });
 
-test('전제 알림 — 위 길을 다른 계정이 바꿀 수 있으면(바로 위 sticky 1777 · 1775 · 다른 계정 소유 · 그룹 쓰기 · 더 위가 다른 계정 · 남의 폴더 안 링크) ⚠ 하나 · 설치는 계속한다', () => {
+test('위 길 판정 — 다른 계정이 바꿀 수 있으면(바로 위 sticky 1777 · 1775 · 다른 계정 소유 · 그룹 쓰기 · 더 위가 다른 계정 · 남의 폴더 안 링크) 기본은 아무것도 바꾸지 않고 멈추고, --allow-shared-parent 면 ⚠ 하나 · 끝까지', () => {
   const cases = [];
   if (IS_ROOT) {
     cases.push(['바로 위 폴더가 sticky 1777(반증 3회차 M-1 — 예전에는 조용했다)', (e) => fs.chmodSync(e.d, 0o1777)]);
@@ -188,10 +193,22 @@ test('전제 알림 — 위 길을 다른 계정이 바꿀 수 있으면(바로 
     cases.push(['이 계정 소유(비 root)', () => {}]);
   }
   for (const [label, prep] of cases) {
+    // ① 기본 — 멈춘다(작업 폴더도 만들지 않는다 · 옛 런타임 · 앱 그대로)
+    const s0 = env();
+    prep(s0);
+    const r0 = run(s0, '', { lib: true, gate: true });
+    assert.equal(r0.status, 1, `${label} — 기본은 멈춘다: ${r0.stdout}`);
+    assert.match(r0.stderr, PARENT_STOP, label);
+    assert.ok(r0.stderr.includes(`위 길(${path.dirname(s0.prefix)} 쪽)`), `${label} — 준 경로의 위 폴더를 적는다`);
+    assert.match(r0.stderr, /--allow-shared-parent 를 더해 다시 실행하세요/, `${label} — 우회 방법을 알린다`);
+    assert.doesNotMatch(r0.stdout, /^BAK=/m, `${label} — 교체 구간에 들어가지 않는다`);
+    oldIntact(s0, label);
+    assert.deepEqual(works(s0.prefix), [], `${label} — 작업 폴더를 만들지 않는다`);
+    // ② --allow-shared-parent — 예전처럼 알리고 끝까지
     const e = env();
     prep(e);
-    const r = run(e, '', { lib: true });
-    assert.equal(r.status, 0, `${label} — 설치는 계속: ${r.stderr}`);
+    const r = run(e, '', { lib: true, gate: true, allow: true });
+    assert.equal(r.status, 0, `${label} — 우회 인자면 계속: ${r.stderr}`);
     assert.match(r.stdout, PARENT_WARN, label);
     assert.equal((r.stdout.match(/^⚠ 설치 폴더의 위 길/gm) || []).length, 1, `${label} — ⚠ 하나`);
     assert.ok(r.stdout.includes(`위 길(${path.dirname(e.prefix)} 쪽)`), `${label} — 준 경로의 위 폴더를 적는다`);
@@ -200,26 +217,28 @@ test('전제 알림 — 위 길을 다른 계정이 바꿀 수 있으면(바로 
   }
 });
 
-test('전제 알림 — 판정 함수가 없으면(release-verify-lib.sh 없는 옛 형식) 확인하지 못했다고 알리고 계속한다', () => {
-  const e = env();
-  const r = run(e, '', { lib: false });
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /root 만 바꿀 수 있는지 확인하지 못했습니다\(release-verify-lib\.sh 없음\)/);
-  newPlaced(e, '판정 함수 없음');
-});
-
-test('전제 알림 — install.sh 는 판정 함수를 0) 에서 source 하고, 알림은 설치 폴더를 고정한 뒤 · 교체 전에 · 멈추지 않는다(정적)', () => {
-  const src = INSTALL.indexOf('source "$SCRIPT_DIR/release-verify-lib.sh"');
-  const real = INSTALL.indexOf('vp_enter_child "${PREFIX##*/}"');
-  const chk = INSTALL.indexOf('vp_prefix_parent_ok "$PREFIX" || VP_E=$?');
-  const work = INSTALL.indexOf('VP_WORK=""');
-  assert.ok(src > 0 && real > src && chk > real && work > chk, `순서 ${src} < ${real} < ${chk} < ${work}`);
-  const blk = INSTALL.slice(chk, INSTALL.indexOf('\nfi\n', chk));
-  assert.doesNotMatch(blk, /\bexit\b|\breturn\b/, '알리기만 — 멈추지 않는다');
+test('위 길 판정 — install.sh 는 release-verify-lib.sh 가 없으면 아무것도 바꾸기 전에 멈추고, 판정은 서명 확인 · 계정 단계 · 잠금 · 자리 고정보다 앞이다(정적)', () => {
+  const at = (needle) => { const i = INSTALL.indexOf(needle); assert.ok(i > 0, needle); return i; };
+  const need = at('for VP_E in release-verify-lib.sh vmware-portal.service; do');
+  const src = at('source "$SCRIPT_DIR/release-verify-lib.sh"');
+  const chk = at('VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?');
+  const lock = at('vp_install_lock || exit 1');
+  const sig = at('if ! verify_release_package "$PREFIX"');
+  const user = at('useradd --system --no-create-home --shell /sbin/nologin');
+  const real = at('vp_enter_child "${PREFIX##*/}"');
+  const work = at('VP_WORK=""');
+  assert.ok(need < src && src < chk && chk < lock && lock < sig && sig < user && user < real && real < work, `순서 ${need} < ${src} < ${chk} < ${lock} < ${sig} < ${user} < ${real} < ${work}`);
+  assert.equal(INSTALL.split('vp_prefix_parent_ok "$PREFIX"').length - 1, 1, '판정은 한 번(교체 구간에서 다시 하지 않는다 — root 전용 길은 판정 뒤에도 그대로)');
+  assert.match(GATE, /if \[\[ \$ALLOW_SHARED_PARENT -ne 1 \]\]; then[\s\S]*?exit 1\n  fi/, '기본은 멈춘다');
+  assert.match(INSTALL, /--allow-shared-parent\) ALLOW_SHARED_PARENT=1; shift ;;/);
   assert.doesNotMatch(INSTALL, /vp_path_root_only "\$VP_E"/, 'sticky 를 받는 옛 판정(vp_path_root_only)으로 설치 폴더의 위를 보지 않는다');
+  assert.doesNotMatch(INSTALL, /^vp_prefix_parent_ok\(\) \{|^vp_enter_child\(\) \{/m, '판정 함수는 release-verify-lib.sh 하나(복제 없음)');
   const doc = fs.readFileSync(path.join(ROOT, 'packaging/offline/OFFLINE-INSTALL.md'), 'utf8');
   assert.match(doc, /바로 위 폴더는 sticky\(`\/tmp` 같은 1777\)여도 해당한다/, '설치 문서 — sticky 도 해당');
+  assert.match(doc, /install\.sh 는 \*\*아무것도 바꾸지 않고\s+멈춘다\*\*/, '설치 문서 — 기본은 멈춘다(D1)');
+  assert.match(doc, /`--allow-shared-parent`/);
   assert.doesNotMatch(doc, /sticky 폴더는 괜찮음/, '틀린 옛 문장이 남지 않는다');
+  assert.doesNotMatch(doc, /⚠ 로 알리고 설치는 계속한다/, 'D1 전의 옛 문장이 남지 않는다');
 });
 
 /* ── F-2 root 로만 도는 설치 시험을 CI 에서 돌린다 ─────────────────────────────────────────────────── */

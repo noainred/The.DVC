@@ -19,6 +19,7 @@ import http from 'node:http';
 import vm from 'node:vm';
 import v8 from 'node:v8';
 import express from 'express';
+import { openRawDb } from './_rawDb.js';
 
 const CFG = process.env.CONFIG_DIR;
 Object.assign(process.env, { DATA_SOURCE: 'live', AUTH_ENABLED: 'false' });
@@ -177,7 +178,7 @@ test('N1 · N5 칸 더하기 — 칸마다 쓰기 잠금 트랜잭션 하나(부
   const { DatabaseSync } = await import('node:sqlite');
   const dir = fs.mkdtempSync(path.join(CFG, 'n1-'));
   const file = path.join(dir, 'periodic.db');
-  const old = new DatabaseSync(file);
+  const old = openRawDb(file);
   old.exec('CREATE TABLE pr_bk_seen (product TEXT NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER, last_at INTEGER, max_gap INTEGER NOT NULL DEFAULT 0, n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, PRIMARY KEY (product, vc, day));'
     + "INSERT INTO pr_bk_seen(product, vc, day, max_gap) VALUES ('bareos', 'a', 1, 600000), ('veeam', 'a', 1, 600000), ('clone', 'a', 1, 600000);"
     + 'CREATE TABLE pr_bk_cursor (product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, PRIMARY KEY (product, vc));');
@@ -405,7 +406,7 @@ test('D 옛 기록 표지 — 앞 판이 만든 원장(백업 표가 이미 있�
     `import(${JSON.stringify(dbMod)}).then(async (m) => { const db = await m.getPeriodicDb(); console.log(JSON.stringify(db.prepare("SELECT v FROM pr_bk_meta WHERE k = 'legacy-demo-split'").get() || null)); process.exit(0); })`],
   { env: { ...process.env, CONFIG_DIR: dir }, encoding: 'utf8' }).trim().split('\n').pop());
   const oldDir = fs.mkdtempSync(path.join(CFG, 'legacy-'));
-  const od = new DatabaseSync(path.join(oldDir, 'periodic.db'));
+  const od = openRawDb(path.join(oldDir, 'periodic.db'));
   od.exec('CREATE TABLE pr_bk_cursor (product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, PRIMARY KEY (product, vc));');
   od.close();
   assert.equal(probe(oldDir), null, '앞 판 원장 — 옛 기록 가르기를 해야 한다');
@@ -1598,14 +1599,14 @@ test('R20 · R21 반증 20 · 21회차 — 옛 키 하나를 VM 여럿이 나눠
   const dbMod = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../src/periodic/db.js');
   const make386 = () => {
     const dir = fs.mkdtempSync(path.join(path.dirname(CFG), 'r21old-'));
-    const od = new DatabaseSync(path.join(dir, 'periodic.db'));
+    const od = openRawDb(path.join(dir, 'periodic.db'));
     od.exec(`CREATE TABLE pr_bk_obs (product TEXT NOT NULL, vm TEXT NOT NULL, ended_at INTEGER NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, state TEXT NOT NULL,
         started_at INTEGER, name TEXT, reason TEXT, reason_pub TEXT, run_id TEXT, seen_at INTEGER NOT NULL, PRIMARY KEY (product, vm, ended_at));
       CREATE INDEX pr_bk_obs_day ON pr_bk_obs(day); CREATE INDEX pr_bk_obs_pvd ON pr_bk_obs(product, vc, day);
       CREATE TABLE pr_bk_seen (product TEXT NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER, last_at INTEGER, max_gap INTEGER NOT NULL DEFAULT 0, lossy INTEGER NOT NULL DEFAULT 0,
         n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, PRIMARY KEY (product, vc, day));`);
     const ins = od.prepare('INSERT INTO pr_bk_obs(product, vm, ended_at, vc, day, state, name, run_id, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    od.exec('BEGIN');
+    od.exec('BEGIN IMMEDIATE');
     for (let i = 0; i < 20_000; i++) { const vc = `corp-${i % 7}-${'c'.repeat(40)}`; ins.run(i % 2 ? 'veeam' : 'bareos', `${vc}:vm-${'v'.repeat(30)}-${i}`, i, vc, 5 + (i % 30), 'ok', `vm-${i}`, `run-${i}`, 1); }
     od.exec('COMMIT');
     od.close();

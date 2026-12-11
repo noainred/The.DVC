@@ -23,6 +23,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const INSTALL = rd('packaging/offline/install.sh');
+// dbg10 I: vp_enter_child · vp_prefix_parent_ok 는 release-verify-lib.sh 로 옮겼다(uninstall.sh 와 같은 함수 하나) — 구간만 떼어 돌릴 때 그 정의를 붙인다
+const LIB_ENTER = (() => { const t = rd('packaging/offline/release-verify-lib.sh'); const a = t.indexOf('\nvp_enter_child() {'); return t.slice(a + 1, t.indexOf('\n}\n', a + 1) + 2); })();
 const SEC_UNIT = rd('packaging/offline/vmware-portal-sec.service');
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg1i-'));
@@ -51,7 +53,7 @@ const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch {
 
 /* ── 2) 3) 런타임 · 앱 교체 ─────────────────────────────────────────────────────────────────────────── */
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
-const SWAP = `${['vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n')}\n${region('# 2) Runtime', '# 4) Config')}`;
+const SWAP = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${region('# 2) Runtime', '# 4) Config')}`;
 const T = 1764900000;
 /** 옛 런타임 · 앱이 있는 설치 폴더 + 새 꾸러미. shim 은 구간 앞에 끼우는 셸(흉내). */
 function swapEnv() {
@@ -180,7 +182,7 @@ test('I2 이름을 고른 뒤 백업 직전에 그 이름의 링크가 생겨도
 
 /* ── 5) chown -R 재시도 ─────────────────────────────────────────────────────────────────────────────── */
 const PERM = region('# 5) Permissions', '# SELinux 라벨 처리');
-const FNS = allFns(INSTALL);
+const FNS = `${allFns(INSTALL)}\n${LIB_ENTER}`;
 const SVC = 'daemon';
 const SVC_OK = IS_ROOT && spawnSync('getent', ['passwd', SVC]).status === 0 && spawnSync('getent', ['group', SVC]).status === 0;
 const SVC_UID = SVC_OK ? Number(spawnSync('id', ['-u', SVC], { encoding: 'utf8' }).stdout) : null;

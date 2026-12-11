@@ -6,7 +6,7 @@
  *  · latest  : 대상 수만큼(VM 5,850 + 베어메탈 212 ≈ 6,062행 · 행마다 항목 18개 JSON 약 3KB → 약 18MB).
  *  · history : 대상 × 회차. 주 1회 × 6,062 × 400일 ≈ 35만행(행 약 200B → 약 70MB). 400일 넘은 행은 정리한다(조각 · 스로틀).
  *  · latest 의 범위 밖 행(gone_at)은 조회가 SQL 로 걸러 읽지 않고, 범위 밖이 된 지 400일이 지나면 정리한다(교체되는 VM 이 쌓이지 않게).
- *  · runs    : 회차마다 1행. kv : 설정 문서 1행.
+ *  · runs    : 회차마다 1행(cut — 끊긴 회차 표지). kv : 설정 문서 1행.
  * 적재는 대상 하나에 트랜잭션 하나(latest + history 두 행) — 대량 적재가 없다(대상마다 따로 온다).
  */
 import fs from 'node:fs';
@@ -51,10 +51,15 @@ export async function openOssecDb(file) {
   ensureColumn(db, 'latest', 'prev_items', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, 'latest', 'gone_at', 'INTEGER');
   ensureColumn(db, 'history', 'score_state', "TEXT NOT NULL DEFAULT ''");
+  // 끊긴 회차 표지(반증 10회차 S10-2 · 계약 C2) — 보안 서비스가 '포탈 재시작 · 업그레이드로 멈춤' 으로 끝 기록을 적었거나 실행기가 멈춘 회차(halted)라고 알린 회차.
+  // 주기 확인(config.js scheduleDue)이 그 슬롯을 한 번 더 돌지 정하는 데 쓴다 — 노트 글을 대조하지 않는다.
+  ensureColumn(db, 'runs', 'cut', 'INTEGER NOT NULL DEFAULT 0');
   // 범위 밖 행을 조회에서 SQL 로 거르고(항목 JSON 을 읽지 않게) 오래된 것을 정리한다(dbg1 f1-3) — 칸을 더한 뒤에 만든다(옛 DB 에도).
   db.exec('CREATE INDEX IF NOT EXISTS idx_latest_gone ON latest (gone_at, vcenter_id, target_id)');
-  try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }   // 0600(v2.503 S-5 — 보안 기록) · -wal/-shm 도 chmodDbFiles 가
-  chmodDbFiles(file);
+  // 0600(v2.503 S-5 — 보안 기록). 본 파일은 chmodDbFiles 도 0600 으로 하지만(겹침 — 반증 10회차 S10-11 · 변이 M48 동치) 이 줄은 둔다:
+  // DB 를 여는 모듈마다 'chmodSync(…0o600' 을 소스로 고정하는 보안 스윕(secAudit2535 ★)이 이 줄을 본다.
+  try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
+  chmodDbFiles(file);   // -wal · -shm 도
   return db;
 }
 

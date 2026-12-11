@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { tcpDatagram } from './_flowBytes.js';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvpflow362-'));
 process.env.CONFIG_DIR = tmp;
@@ -168,10 +169,9 @@ test('하루 묶음 — 날짜 오프셋을 바꿔도 하루 행을 지우지 �
 });
 
 test('하루 경계는 흐름 DB 에 고정 — 처음 정한 값을 계속 쓴다(환경 변수가 바뀌어도 겹치는 하루 행이 생기지 않는다 · 반증 F5\'\'\')', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
   await ST.dayOffsetMin();   // 열기(처음이면 지금 값으로 고정)
   const f = ST.flowDbFile();
-  const db = new DatabaseSync(f);
+  const db = openRawDb(f);
   assert.equal(db.prepare("SELECT v FROM flow_meta WHERE k='day_offset_min'").get().v, '540', '처음 열 때 지금 경계(기본 한국 시각)로 고정');
   db.prepare("UPDATE flow_meta SET v='0' WHERE k='day_offset_min'").run();   // 옛 DB 가 UTC 경계로 만들어졌다고 치자
   db.close();
@@ -179,7 +179,7 @@ test('하루 경계는 흐름 DB 에 고정 — 처음 정한 값을 계속 쓴�
   assert.equal(await ST.dayOffsetMin(), 0, '다시 열면 DB 에 고정된 값(환경 변수 540 이 아니라)');
   const t = Date.UTC(2026, 5, 10, 20, 0, 0);
   assert.equal(A.localDayStart(t), Date.UTC(2026, 5, 10), '하루 행 경계도 그 값(UTC 자정)');
-  const db2 = new DatabaseSync(f); db2.prepare("UPDATE flow_meta SET v='540' WHERE k='day_offset_min'").run(); db2.close();
+  const db2 = openRawDb(f); db2.prepare("UPDATE flow_meta SET v='540' WHERE k='day_offset_min'").run(); db2.close();
   ST._closeFlowDbForTest();
   assert.equal(await ST.dayOffsetMin(), 540);
 });

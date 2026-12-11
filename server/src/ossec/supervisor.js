@@ -43,7 +43,8 @@ export function childEnv(env = process.env, configDir = config.configDir, parent
 }
 export function nextBackoff(prev) { return Math.min(BACKOFF_MAX_MS, Math.max(BACKOFF_MIN_MS, prev ? prev * 2 : BACKOFF_MIN_MS)); }
 
-const fresh = () => ({ started: false, mode: null, reason: '', child: null, pid: null, starts: 0, lastExit: null, lastStartAt: null, external: false, stopping: false, timer: null, backoff: 0, wd: null, misses: 0, hungKills: 0, rc: null, leaving: null });
+// probing — 남의 서비스(external)가 살아 있는지 묻는 중(그 사이 timer · child 가 비어 reconcile 이 자식을 또 띄웠다 — 반증 10회차 S10-4) · externalMisses — 남의 것이 이어 무응답인 수
+const fresh = () => ({ started: false, mode: null, reason: '', child: null, pid: null, starts: 0, lastExit: null, lastStartAt: null, external: false, stopping: false, timer: null, backoff: 0, wd: null, misses: 0, hungKills: 0, rc: null, leaving: null, probing: false, externalMisses: 0 });
 const st = fresh();
 const REAL_DEPS = () => ({
   spawn: nodeSpawn, health: () => ossecCall('health', {}, { timeoutMs: 5_000 }), now: () => Date.now(), setTimeout, clearTimeout, log: console,
@@ -85,7 +86,7 @@ function clearPending() {
 }
 
 function spawnChild() {
-  if (st.stopping || st.child || !wantChild()) return;
+  if (st.stopping || st.child || st.probing || !wantChild()) return;
   let child;
   try {
     child = deps.spawn(deps.execPath, ['--experimental-sqlite', '--max-old-space-size=512', MAIN_PATH], {
@@ -156,13 +157,19 @@ function armWatchdog(child) {
 }
 
 async function watchExternal() {
+  if (st.probing) return;   // 이미 묻는 중(타이머는 하나라 생기지 않는 꼴 — 겹쳐 묻지 않는다)
   if (st.stopping || st.child || !wantChild()) { st.external = false; return; }
   let alive = true;
-  try { await deps.health(); } catch { alive = false; }
+  // 묻는 동안은 표지를 세운다 — 그 사이의 reconcile(1분 주기 · 데이터 원천 PUT)이 자식을 띄우지 않게(반증 10회차 S10-4: 띄운 수 2)
+  st.probing = true;
+  try { await deps.health(); } catch { alive = false; } finally { st.probing = false; }
   // 기다리는 사이 길이 바뀌었거나(데모 → live) 끝내는 중이면 — 남의 것을 계속 보지 않는다(5축 D12 — external 이 남았다)
   if (st.stopping || !wantChild()) { st.external = false; return; }
-  if (alive) schedule(watchExternal, EXTERNAL_POLL_MS);
-  else { st.external = false; spawnChild(); }
+  if (alive) { st.externalMisses = 0; schedule(watchExternal, EXTERNAL_POLL_MS); return; }
+  st.externalMisses += 1;
+  // 남의 서비스가 소켓은 붙든 채 답하지 않으면(걸림) 새 자식은 끝 코드 3 으로 곧 끝나 다시 이 길로 온다 — 포탈은 남의 프로세스를 끝내지 못하므로 사람에게 알린다(두 번째부터 · 한 번)
+  if (st.externalMisses === 2) deps.log.warn?.('[ossec] 같은 폴더를 듣는 다른 보안 서비스가 살아 있으나 응답하지 않습니다(걸림) — 포탈은 그 프로세스를 끝내지 못합니다. 그 보안 서비스 프로세스를 끝내 주세요(데모 · 개발 길)');
+  st.external = false; spawnChild();
 }
 
 /** 길이 child 가 아니게 됐을 때 — 자식을 끝낸다(SIGTERM → LEAVE_KILL_MS → SIGKILL). 다시 띄우지 않는다(exit 처리기가 wantChild 를 본다). */
@@ -191,7 +198,7 @@ function reconcile() {
   const changed = m.mode !== st.mode || m.reason !== st.reason;
   st.mode = m.mode; st.reason = m.reason;
   if (changed) announce(m);
-  if (m.mode === 'child') { if (!st.child && !st.timer) spawnChild(); }
+  if (m.mode === 'child') { if (!st.child && !st.timer && !st.probing) spawnChild(); }
   else if (st.child || st.timer) leaveChild();
 }
 function armReconcile() {

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bmdebug8-'));
 const rmTmp = () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } };
@@ -95,8 +96,7 @@ test('반증 12c · 13c — 닫힘 근거가 있는 기록만 정리(새 DB · �
     const st1 = JSON.parse(fs.readFileSync(STATE, 'utf8'));
     st1.items['|kz'] = { since: MIN, sig: 'x', sent: [], ackedAt: 2 * MIN, ackBy: 'oper', pol: 'pf', ps: {} };
     fs.writeFileSync(STATE, JSON.stringify(st1)); E._resetEscalationStateForTest();
-    const { DatabaseSync } = await import('node:sqlite');
-    const raw = new DatabaseSync(DB_PATH);
+    const raw = openRawDb(DB_PATH);
     raw.exec('ALTER TABLE part_event RENAME TO part_event_gone');
     raw.close();
     assert.equal(await DB.partFaultClosedKeysOrNull(['|kz']), null);

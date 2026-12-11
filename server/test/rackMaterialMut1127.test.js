@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { openRawDb } from './_rawDb.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackMatMut-'));
@@ -307,7 +308,7 @@ test('[d37] 집계용 corpTexts 는 전산실마다 양보한다', async () => {
 test('[d44] first_seen 칸이 없는 옛 기록 표를 열면 칸을 더해 쓰기 · 관리 목록이 돈다', async () => {
   R._flushMaskForTest();
   R._closeForTest();
-  const raw = new DatabaseSync(process.env.RACK_DB);
+  const raw = openRawDb(process.env.RACK_DB);
   raw.exec('DROP TABLE rack_mask_seen');
   raw.exec('CREATE TABLE rack_mask_seen (kind TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (kind, key)) WITHOUT ROWID');
   raw.exec("INSERT INTO rack_mask_seen (kind, key) VALUES ('h', 'legacy-row.example')");

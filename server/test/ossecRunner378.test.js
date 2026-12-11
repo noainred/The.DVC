@@ -152,6 +152,7 @@ test('②③⑤ 수동 회차 — 계정 · Tools · 인증 거부 · 실제 출
   assert.ok(gpuAuthGuard.peekAuthStop({ id: 'vm|vcA|vcA:vm-3', username: 'Administrator', password: 'pw-win' }), '거부는 GPU 폴러와 같은 VM 정지 기록에');
   const last = (await CLI.ossecCall('query', { view: 'runs', scope: null })).runs[0];
   assert.equal(last.done, 5); assert.equal(last.skipped.delegated, 1);
+  assert.equal(last.cut, false, '끝까지 돈 회차는 끊긴 회차가 아니다(끝 기록에 halted 없음 — 10회차 C2)');
 
   // 수동은 정지를 무시하고 한 번 다시 시도 — 이번엔 통과
   authFailFor = new Set(); calls.length = 0;
@@ -299,6 +300,7 @@ test('⑩ 운영 길 회차 도중 길이 바뀌면 — 게스트 스크립트�
   const runs = (await CLI.ossecCall('query', { view: 'runs', scope: { vcenters: null } })).runs;
   const mine = runs.find((x) => x.id === r.runId);
   assert.ok(mine?.finished && /데이터 원천이 바뀌어/.test(mine.note), '끝 기록은 시작한 서비스에');
+  assert.equal(mine.cut, true, '멈춘 회차는 끝 기록에 halted — 서비스가 끊긴 회차로 적는다(10회차 C2 · 주기면 그 슬롯을 한 번 더)');
   assert.doesNotMatch(mine.note, /뜻밖의 오류/);
 });
 
@@ -313,7 +315,9 @@ test('⑦ 데모 — 게스트에 접속하지 않고 같은 길로 채운다', 
 
 test('⑦ 주기 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN) — 540 을 박지 않는다', async () => {
   const src = fs.readFileSync(new URL('../src/ossec/runner.js', import.meta.url), 'utf8');
-  assert.match(src, /scheduleDue\(cfg, \{[^}]*tzOffsetMin: DAY_OFFSET_MIN \}\)/);
+  // 10회차 C2: 주기 판정 인자를 한 객체(sched — recentScheduled 를 함께)로 scheduleDue · nextScheduledAt 에 넘긴다(시험이 계약 꼴의 가짜로 바꾸게 deps 경유) — 시각은 그대로 DAY_OFFSET_MIN
+  assert.match(src, /const sched = \{[^}]*tzOffsetMin: DAY_OFFSET_MIN[^}]*\};\n\s*if \(!deps\.scheduleDue\(cfg, sched\)\)/);
+  assert.match(src, /deps\.nextScheduledAt\(cfg, sched\)/);
   const CFGM = await import('../src/ossec/config.js');
   const cfg = CFGM.normalizeConfig({ enabled: true, schedule: { weekday: 2, hour: 2 } });
   const tueUtc2 = Date.UTC(2026, 11, 8, 2, 5);   // 화요일 02:05 UTC

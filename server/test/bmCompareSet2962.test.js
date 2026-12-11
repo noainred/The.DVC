@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bmset2962-'));
 process.env.CONFIG_DIR = tmp;
@@ -25,8 +26,7 @@ const USERS = {
 
 /** v2.956 모양의 I/O DB 를 미리 만든다(열 덧붙이기 검증용 — 새 열이 없는 옛 표 + 옛 행 하나). */
 async function makeV2956Db(file) {
-  const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(file);
+  const db = openRawDb(file);
   const rollup = (t) => `CREATE TABLE ${t} (server_id TEXT NOT NULL, b INTEGER NOT NULL, n INTEGER NOT NULL, n_avg INTEGER NOT NULL, sum_avg REAL NOT NULL, sum_rd REAL NOT NULL,
     sum_wr REAL NOT NULL, max_inst INTEGER, max_rd INTEGER, max_wr INTEGER, max_busy REAL, last_ts INTEGER NOT NULL, PRIMARY KEY (server_id, b));`;
   db.exec(`CREATE TABLE io_raw (server_id TEXT NOT NULL, ts INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', avg_rd INTEGER, avg_wr INTEGER, avg_busy REAL,

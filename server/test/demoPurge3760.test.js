@@ -20,6 +20,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 process.env.DATA_SOURCE = 'mock';
 const { config } = await import('../src/config.js');
@@ -669,9 +670,8 @@ test('⑧ 재반증 N8 · 5차 R4 — 스냅샷 이력은 데모 표지가 있�
 });
 
 test('⑧b 6차 X1 — 옛 DB(표지 이전 판)는 mock 으로 열든 live 로 열든 표지를 달지 않고, 정리는 한 줄도 지우지 않는다(가를 수 없는 기록은 남긴다)', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
   const mk = (file) => {
-    const db = new DatabaseSync(file);
+    const db = openRawDb(file);
     db.exec(`CREATE TABLE snap_vcday (day TEXT NOT NULL, vcenter_id TEXT NOT NULL, status TEXT NOT NULL, vms INTEGER, snaps INTEGER, gb REAL, gb_unknown INTEGER, age_unknown INTEGER, over INTEGER, count_unknown INTEGER, ts INTEGER NOT NULL, PRIMARY KEY (day, vcenter_id));
       CREATE TABLE snap_item (vcenter_id TEXT NOT NULL, vm_id TEXT NOT NULL, skey TEXT NOT NULL, name TEXT, vm_name TEXT, create_ts INTEGER, mem INTEGER, quiesced INTEGER, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, gone_at INTEGER, gone_reason TEXT, PRIMARY KEY (vcenter_id, vm_id, skey));
       CREATE TABLE snap_meta (k TEXT PRIMARY KEY, v TEXT);`);

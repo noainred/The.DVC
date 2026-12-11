@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -127,8 +128,7 @@ test('F-01 — 대소문자 변형 병합이 장애·이벤트·CPU 표본까지
   if (s?.unavailable) return;
   await cdb.importDevSamples('Edge-F', [['cvpF', 'SN1', now, 10, 20, 100]]);
   await cdb.saveEvents('Edge-F', 'cvpF', [{ key: 'ev1', ts: now, severity: 'error', title: 't' }]);
-  const { DatabaseSync } = await import('node:sqlite');
-  const d = new DatabaseSync(path.join(process.env.CONFIG_DIR, 'cvp.db'));
+  const d = openRawDb(path.join(process.env.CONFIG_DIR, 'cvp.db'));   // 모듈(CVP · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   const ins = d.prepare("INSERT INTO cvp_fault_state (agent,cvp_id,device_key,fault_key,kind,state,first_seen,last_seen) VALUES (?,'cvpF','SN1','psu:P1','psu','fault',?,?)");
   ins.run('Edge-F', now - 9000, now - 2000); // 변형: 더 일찍 봤지만 마지막 관측은 저장 키가 더 새것
   ins.run('edge-f', now - 1000, now - 500);  // 저장 키

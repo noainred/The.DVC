@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
+import { openRawDb } from './_rawDb.js';
 
 const TMP_DIRS = [];
 const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
@@ -820,7 +821,7 @@ test('⑭ 반증 2회차 재현 — 죽은 동안 대상 모름 · 3절 연속 �
   // R5 — 앞 판(칸이 없는 표)으로 만든 DB 에 새 칸을 더한다(다른 프로세스 · 새 설정 폴더)
   const { DatabaseSync } = await import('node:sqlite');
   const old = fs.mkdtempSync(path.join(TMP, 'olddb-'));
-  const od = new DatabaseSync(path.join(old, 'periodic.db'));
+  const od = openRawDb(path.join(old, 'periodic.db'));
   od.exec('CREATE TABLE pr_bk_seen (product TEXT NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER, last_at INTEGER, max_gap INTEGER NOT NULL DEFAULT 0, n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, PRIMARY KEY (product, vc, day));'
     + 'CREATE TABLE pr_bk_cursor (product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, PRIMARY KEY (product, vc));');
   od.close();
@@ -833,7 +834,7 @@ test('⑭ 반증 2회차 재현 — 죽은 동안 대상 모름 · 3절 연속 �
   assert.ok(cols.seen.includes('lossy') && cols.cursor.includes('src'), `앞 판 표에 새 칸을 더한다(반증 2회차 R5): ${out}`);
   // 옛 줄은 잃은 틈으로(다시 확정해도 '다 봤다' 로 뒤집히지 않게 — 반증 3회차 N5) · 두 프로세스가 같은 순간 처음 열어도 둘 다 연다(N1)
   const old2 = fs.mkdtempSync(path.join(TMP, 'olddb2-'));
-  const od2 = new DatabaseSync(path.join(old2, 'periodic.db'));
+  const od2 = openRawDb(path.join(old2, 'periodic.db'));
   od2.exec('CREATE TABLE pr_bk_seen (product TEXT NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER, last_at INTEGER, max_gap INTEGER NOT NULL DEFAULT 0, n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, PRIMARY KEY (product, vc, day));'
     + "INSERT INTO pr_bk_seen(product, vc, day, max_gap) VALUES ('bareos', 'a', 1, 600000);"
     + 'CREATE TABLE pr_bk_cursor (product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, PRIMARY KEY (product, vc));');

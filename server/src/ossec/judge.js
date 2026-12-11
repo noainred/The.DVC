@@ -10,7 +10,7 @@
  *  - 시각은 대상의 시계 둘(마지막 갱신 · 지금)의 차로 센다 — 대상과 포탈의 시계가 달라도 나이가 틀리지 않게(§10 D-33).
  *    지원 종료일은 포탈 시각(now)으로 견준다.
  */
-import { CHECKS, checkById, checksFor } from './catalog.js';
+import { checkById, checksFor } from './catalog.js';
 import { linuxEolSourced, windowsEolSourced, eolEndMs } from './lifecycle.js';
 import { numOrNull } from '../util/numOrNull.js';
 
@@ -31,6 +31,10 @@ const words = (s) => String(s ?? '').split(' ').map((x) => x.trim()).filter(Bool
 const regOf = (s) => { const t = String(s ?? '').trim(); return t === 'absent' || t === 'nokey' ? null : intOf(t); };
 /** 칸에 글이 있는가 — 빈 칸(설정 없음)과 '읽었지만 수가 아님'(못 읽음)을 가른다(dbg1 f1-1). */
 const given = (s) => String(s ?? '').trim() !== '';
+/** /etc/shadow 를 그룹이 읽어도 되는 그룹(L-FS-02 — 사용자 결정 2026-12-12 'root · shadow 그룹만 허용'). */
+export const SHADOW_READ_GROUPS = Object.freeze(['root', 'shadow']);
+/** Windows 빌드 번호 — 10진 3~6자리(lifecycle.js 의 꾸러미 표 키 BUILD_RE 와 같은 규칙). */
+const WIN_BUILD_RE = /^\d{3,6}$/;
 
 function ageJudge(f, labelWhat) {
   const last = intOf(f.last); const now = intOf(f.now);
@@ -76,6 +80,51 @@ const lifeFieldsOf = (id, f) => {
   for (const k of keys) { if (f && Object.hasOwn(f, k) && typeof f[k] === 'string') out[k] = f[k].slice(0, 64); }
   return out;
 };
+
+/**
+ * 판정에 쓰는 칸 — 스크립트가 그 항목에서 **늘 내는** 칸 중 판정이 읽는 것(반증 10회차 R-D1 · 계약 C5). 하나라도 출력에 없으면 그 항목을 끝까지 읽지 못한 것이라
+ * 판정하지 않고 못 읽음이다(칸이 없음 ≠ 설정 없음). 키는 catalog 의 항목 번호와 같아야 하고, 칸 이름은 스크립트가 그 항목으로 내는 칸이어야 한다(시험이 대조).
+ * L-AC-03 은 PAM 줄의 deny 가 비었으면(pam_deny 칸이 빈 값) faillock.conf 칸(conf_deny)이 뒤따라야 한다 — 그 칸 또는 오류 줄(E)이 그 항목의 끝이다(needFieldsOf).
+ * 표시에만 쓰는 칸(L-AC-01 names · L-PT-01 source · W-PT-01 kb)과 있을 때만 나오는 칸(L-AC-03 nolock · chain_unread — pam_deny 앞에 나온다)은 넣지 않는다.
+ */
+export const NEED_FIELDS = Object.freeze({
+  'L-AC-01': Object.freeze(['count']),
+  'L-AC-03': Object.freeze(['module', 'pam_deny']),
+  'L-AC-04': Object.freeze(['names']),
+  'L-SSH-01': Object.freeze(['permitrootlogin']),
+  'L-SSH-02': Object.freeze(['permitemptypasswords']),
+  'L-FS-02': Object.freeze(['stat']),
+  'L-SV-01': Object.freeze(['tool', 'listen', 'bad']),
+  'L-PT-01': Object.freeze(['last', 'now']),
+  'L-PT-02': Object.freeze(['id', 'version']),
+  'W-AC-01': Object.freeze(['disabled']),
+  'W-AC-03': Object.freeze(['lockout']),
+  'W-AC-04': Object.freeze(['value']),
+  'W-AC-05': Object.freeze(['complexity']),
+  'W-RD-01': Object.freeze(['deny', 'deny_policy', 'nla', 'nla_policy']),
+  'W-SV-01': Object.freeze(['smb1', 'source']),
+  'W-PT-01': Object.freeze(['last', 'now']),
+  'W-PT-02': Object.freeze(['build', 'producttype']),
+  'W-AV-01': Object.freeze(['mode', 'rtp']),
+});
+/** 그 항목의 출력에서 판정에 필요한 칸(칸 값에 따라 더해지는 것까지). */
+export function needFieldsOf(id, fields) {
+  const base = NEED_FIELDS[id] || [];
+  if (id === 'L-AC-03' && String(fields?.module ?? '').trim() !== 'none' && Object.hasOwn(fields || {}, 'pam_deny') && !given(fields.pam_deny)) return [...base, 'conf_deny'];
+  return base;
+}
+const missingFields = (id, fields) => { const f = fields && typeof fields === 'object' ? fields : {}; return needFieldsOf(id, f).filter((k) => !Object.hasOwn(f, k)); };
+/** 다시 판정할 수 있는 수명 항목인가(rejudgeLifecycle 이 실제로 다시 보는 항목과 같은 판정) — 읽은 칸이 다 있고 예외가 얹히기 전. */
+export const lifeRejudgable = (it) => Object.hasOwn(LIFE_CHECKS, it?.id) && !!it.fields && typeof it.fields === 'object' && !missingFields(it.id, it.fields).length;
+/**
+ * '칸이 없으면 기본값 · 꺼짐' 으로 읽는 항목(반증 10회차 R-D1 — 카탈로그 18항목 전수):
+ *  · L-AC-03 — nolock · chain_unread 줄이 없으면 '잠금 있음', pam_deny · conf_deny 가 비면 기본값(pam_faillock 3회).
+ *  · W-RD-01 — 정책 칸이 없거나 absent 면 로컬 값, deny 가 1 이 아니면 '켜짐' 으로 NLA 를 본다.
+ * END 줄이 없는 출력(끊김 · 시한 · 스크립트가 죽음)에서는 그 칸들이 아직 나오지 않았는지 알 수 없다 — 이 항목은 판정하지 않고 못 읽음(거짓 통과 · 거짓 해당 없음 금지).
+ * 다른 항목은 판정이 읽은 칸의 값만 보거나(없으면 못 읽음) 칸이 다 있어야 판정한다(NEED_FIELDS) — END 와 무관하게 안전하다(시험이 줄 경계 · 글자 경계 전수로 본다).
+ */
+export const ABSENT_DEFAULT_CHECKS = Object.freeze(['L-AC-03', 'W-RD-01']);
+const ABSENT_DEFAULT = new Set(ABSENT_DEFAULT_CHECKS);
 
 /** 항목별 판정 함수 — 키는 catalog 의 항목 번호와 같아야 한다(시험이 대조). */
 export const JUDGES = Object.freeze({
@@ -124,11 +173,15 @@ export const JUDGES = Object.freeze({
     return U('설정 값을 읽지 못함');
   },
   'L-FS-02': (f) => {
+    // 스크립트는 'stat -c %U %G %a' — 소유자 · 그룹 **이름** · 권한(8진). 그룹 칸이 없으면 권한 칸도 없어 못 읽음(거짓 통과 금지)
     const [owner, group, mode] = words(f.stat);
-    if (!owner || !/^[0-7]{1,4}$/.test(mode || '')) return U('권한을 읽지 못함');
+    if (!owner || !group || !/^[0-7]{1,4}$/.test(mode || '')) return U('권한을 읽지 못함');
     const m = parseInt(mode, 8);
     const txt = `${owner}:${group} ${mode}`;
-    return owner === 'root' && (m & 0o027) === 0 ? P(txt) : F(txt);
+    if (owner !== 'root' || (m & 0o027) !== 0) return F(txt);
+    // 그룹 읽기(040)는 그룹이 root · shadow 일 때만(사용자 결정 2026-12-12 · 반증 10회차 S10-8: 'chgrp users /etc/shadow' 면 그 그룹 구성원이 해시를 읽는데 통과였다)
+    if ((m & 0o040) !== 0 && !SHADOW_READ_GROUPS.includes(group)) return F(`${txt} — 그룹 ${group} 이 읽을 수 있음(root · shadow 그룹만 허용)`);
+    return P(txt);
   },
   'L-SV-01': (f) => {
     if (!f.tool) return U('포트 목록을 읽지 못함');
@@ -189,7 +242,12 @@ export const JUDGES = Object.freeze({
     // 제품 종류를 못 읽으면 '수명 표에 없는 판' 이 아니다(dbg1 a16 — 빈 값이 Number('')=0 으로 그 사유가 나왔다)
     if (pt == null) return U('제품 종류(서버 · 클라이언트)를 읽지 못함');
     if (pt === 1) return U('클라이언트 판 — 수명 표에 없음');
-    return eolJudge(windowsEolSourced(f.build, f.producttype, ctx.lifecycle, ctx.windowsTable), `빌드 ${f.build || '?'}`, ctx.now, ctx.lifecycle);
+    // 1 · 2 · 3 밖은 모르는 값 — '수명 표에 없는 판' 이 아니다(반증 10회차 S10-7: 표에 있는 빌드에 그 사유가 나왔다)
+    if (pt !== 2 && pt !== 3) return U(`제품 종류 값을 모름(${pt})`);
+    // 빌드 번호도 10진 정수만(반증 10회차 S10-7 — 이 칸만 Number() 를 타 '0x4563' · '1.7763e4' 가 17763 으로 통과했다) — lifecycle.js windowsEol 도 같은 규칙
+    const build = String(f.build ?? '').trim();
+    if (!WIN_BUILD_RE.test(build)) return U(build ? `빌드 번호 형식을 모름(${build.slice(0, 20)})` : '빌드 번호를 읽지 못함');
+    return eolJudge(windowsEolSourced(build, String(pt), ctx.lifecycle, ctx.windowsTable), `빌드 ${build}`, ctx.now, ctx.lifecycle);
   },
   'W-AV-01': (f) => {
     const mode = String(f.mode || '').trim();
@@ -201,25 +259,34 @@ export const JUDGES = Object.freeze({
 });
 
 /**
- * 해석된 출력(parse.js) → 항목 판정 목록. 출력에 없는 항목은 '못 읽음 · 출력에 없음'.
- * @param {ReturnType<import('./parse.js').parseOutput>} parsed  ok 인 것만
- * @param {{ os:'linux'|'windows', now:number, exceptions?:Map<string,{until:number, reason:string}>, linuxTable?, windowsTable?, lifecycle? }} ctx  lifecycle = 꾸러미 수명 표(v3.79)
+ * 해석된 출력(parse.js) → 항목 판정 목록(원래 결과 — 예외는 조회 때 applyExceptions 로 얹는다). 출력에 없는 항목은 '못 읽음 · 출력에 없음'.
+ * 끝까지 읽었는가(반증 10회차 R-D1 · 계약 C5 — 끊긴 출력의 L-AC-03 이 '기본값 3회' 로 통과였다):
+ *  ① 판정에 쓰는 칸(needFieldsOf)이 하나라도 없으면 못 읽음 — END 가 있어도(옛 스크립트 · 다른 이유의 빠짐).
+ *  ② END 줄이 없는 출력(parsed.end !== true)이면 '칸 없음 = 기본값' 항목(ABSENT_DEFAULT_CHECKS)은 판정하지 않는다.
+ * @param {ReturnType<import('./parse.js').parseOutput>} parsed  ok 인 것만(end — END 줄을 보았는가)
+ * @param {{ os:'linux'|'windows', now:number, linuxTable?, windowsTable?, lifecycle? }} ctx  lifecycle = 꾸러미 수명 표(v3.79)
  */
 export function judgeTarget(parsed, ctx) {
   const now = Number(ctx.now);
-  const raw = checksFor(ctx.os).map((c) => {
+  const ended = parsed?.end === true;
+  return checksFor(ctx.os).map((c) => {
     const it = parsed?.items?.[c.id];
     let r;
     if (!it) r = U('출력에 없음');
     else if (it.na) r = NA('해당 없음');
     else if (it.error) r = U(ERROR_TEXT[it.error] || '못 읽음');
     else {
-      try { r = JUDGES[c.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
-      if (Object.hasOwn(LIFE_CHECKS, c.id)) r = { ...r, fields: lifeFieldsOf(c.id, it.fields) };   // 표가 바뀌면 다시 판정하려고(저장은 보안 서비스)
+      const miss = missingFields(c.id, it.fields);
+      if (miss.length) r = U(`출력에 판정할 칸이 없음(${miss.join(' · ')}) — 끝까지 읽지 못함`);
+      else if (!ended && ABSENT_DEFAULT.has(c.id)) r = U('출력이 끝까지 오지 않아 판정하지 않음(칸이 없으면 기본값으로 보는 항목)');
+      else {
+        try { r = JUDGES[c.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
+        // 표가 바뀌면 다시 판정하려고(저장은 보안 서비스) — 판정한 항목에만(칸이 모자라 못 읽은 항목은 다시 판정하지 않는다)
+        if (Object.hasOwn(LIFE_CHECKS, c.id)) r = { ...r, fields: lifeFieldsOf(c.id, it.fields) };
+      }
     }
     return { id: c.id, ...r };
   });
-  return ctx.exceptions ? applyExceptions(raw, ctx.exceptions, now) : raw;
 }
 
 /**
@@ -232,7 +299,8 @@ export function rejudgeLifecycle(items, ctx) {
   let changed = false;
   const now = Number(ctx.now);
   const out = items.map((it) => {
-    if (!Object.hasOwn(LIFE_CHECKS, it.id) || !it.fields || typeof it.fields !== 'object' || it.underlying) return it;
+    // 판정할 칸이 모자란 저장분은 그대로(judgeTarget 과 같은 규칙) · 예외가 얹힌 옛 저장분도 그대로
+    if (!lifeRejudgable(it) || it.underlying) return it;
     let r;
     try { r = JUDGES[it.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
     const next = { id: it.id, ...r, fields: lifeFieldsOf(it.id, it.fields) };
@@ -295,4 +363,3 @@ export function summarize(items, { admin = null } = {}) {
   return { ...n, total: items.length, applicable, judged, score, scoreState, highFail };
 }
 
-export const ALL_CHECK_IDS = Object.freeze(CHECKS.map((c) => c.id));

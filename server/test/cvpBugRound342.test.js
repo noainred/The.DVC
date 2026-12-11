@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvpbug342-'));
 process.env.CONFIG_DIR = tmp;
@@ -628,8 +629,7 @@ test('⑮ 3회차 DB — 저장할 때 표시(엣지 → 중앙) · 일 기록 �
   // 중앙: 같은 장비를 엣지 이름으로 받는다 — 온전한 판 뒤 일부 판(정제 통과)
   await cdb.saveDevices({ agent: 'edge-c', cvpId: 'de', devices: [{ key: 'E', ts: t0, hostname: 'e', ports: [port('Ethernet1', 'up', { inBps: 5 }), port('Ethernet2', 'up', { inBps: 7 })] }] });
   await cdb.saveDevices({ agent: 'edge-c', cvpId: 'de', devices: [E.cleanDevice(rec, Date.now())] });
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(path.join(tmp, 'cvp.db'));
+  const raw = openRawDb(path.join(tmp, 'cvp.db'));   // 모듈(CVP · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   const c2 = raw.prepare("SELECT oper, in_bps, ts FROM port_latest WHERE agent='edge-c' AND cvp_id='de' AND port='Ethernet2'").get();
   assert.deepEqual([c2.oper, c2.in_bps, Number(c2.ts)], ['unknown', null, t0], '중앙도 스스로 모름으로 적고(처리량 비움) 시각은 마지막으로 본 때 그대로');
   // 다음 온전한 목록이면 표지가 풀리고 사라진 포트는 지워진다

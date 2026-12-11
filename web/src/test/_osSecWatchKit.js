@@ -3,14 +3,16 @@
  *
  * 사건을 글 한 줄로 적는다(시험이 읽히게):
  *   'open' · 'reload' · 'reloadBase'
- *   'svc ok -'(돌지 않음) · 'svc ok r1:5'(r1 이 5대째) · 'svc ok *'(세우는 중) · 'svc ok {}'(runner 없음) · 'svc 500' · 'svc 403' · 'svc 401' · 'svc 0'(연결 끊김 · 시한)
- *   'base ok -' · 'base ok r1:5' · 'base ok *' · 'base 503 -'(보안 서비스 응답 없음 본문) · 'base 503x'(그 밖의 503) · 'base 500' · 'base 403' · 'base 0'
+ *   'svc ok -'(돌지 않음) · 'svc ok r1:5'(r1 이 5대째) · 'svc ok *'(세우는 중) · 'svc ok {}'(runner 없음) · 'svc 500' · 'svc 403' · 'svc 0'(연결 끊김 · 시한) ·
+ *     'svc 401'(실제 꼴 — 상태 없는 실패 · api.js 의 401 글 · expiredR · 반증 10회차 W10-2: 예전에는 상태 401 을 지어 넣어 운영에서 오지 않는 가지를 시험했다)
+ *   'base ok -' · 'base ok r1:5' · 'base ok *' · 'base 503 -'(보안 서비스 응답 없음 본문) · 'base 503x'(그 밖의 503) · 'base 500' · 'base 403' · 'base 401'(실제 꼴) · 'base 0'
  *   '#7 svc ok -' — 요청 번호를 정해 답한다(늦게 닿은 옛 응답 · 대체된 응답)
  *   'run 202 r9' · 'run 202 -'(runId 없음) · 'run 409 busy r9' · 'run 409 busy null' · 'run 409 busy'(runId 칸 없음) · 'run 409 nt' · 'run 503'
  *     — 화면처럼 post(보냄) 뒤 곧바로 응답. 'post' 만 먼저 하고 한참 뒤 'late 202 r9' 처럼 쓰면 늦게 닿은 응답(W7-1)
  *   'tick'(지금 걸린 시계) · 'tick old'(늦은 시계) · 'wait 3000'(시각을 흘림)
  */
 import { initWatch, reduce, timerPlan } from '../views/tools/osSecurityWatch.js';
+import { API_401_MESSAGE } from '../views/tools/osSecurityText.js';
 
 export const T0 = Date.UTC(2026, 11, 7, 3, 0, 0);
 export const run = (id, done = 5, extra = {}) => ({ id, trigger: 'manual', actor: 'x', started: T0 - 60_000, planned: 100, done, ...extra });
@@ -23,6 +25,11 @@ export function failR(s, j = { ok: false, error: 'x' }) {
   if (s) { e.status = s; e.body = j; }
   return { ok: false, s: s || undefined, j: s ? j : null, e };
 }
+/**
+ * 실제 401 꼴 — api.js fetchJson 은 401 에 상태 없는 Error(API_401_MESSAGE)를 던지고(세션 끝 처리 뒤), 화면 readJson 은 그것을 { ok: false, s: undefined, j: null, e } 로 감싼다.
+ * 그 꼴(상태 없음 · 글)은 osSecurityToolSweep 이 api.js · 화면 원문과 대조한다(W10-2).
+ */
+export const expiredR = () => ({ ok: false, s: undefined, j: null, e: new Error(API_401_MESSAGE) });
 
 /** 'r1:5' → run('r1', 5) · '-' → null · '*' → 세우는 중 · '?:3' → id 없는 회차. 돌려주는 것: { running, starting }. */
 function runToken(t) {
@@ -40,6 +47,7 @@ function replyOf(path, words) {
   }
   if (path === 'base' && kind === '503') { const { running, starting } = runToken(tok); return failR(503, downBody(running, { starting })); }
   if (path === 'base' && kind === '503x') return failR(503, { ok: false, error: 'upstream' });
+  if (kind === '401') return expiredR();
   return failR(Number(kind));
 }
 

@@ -13,6 +13,7 @@ import { osDb, osKeyOf, FILE as DB_FILE, _resetOsDb, CHANGE_KEEP_DAYS } from '..
 import { runOsRecordOnce, planVm, osSigOf, idLabel, detailOfRow, osLatestOf, osChangesOf, pruneChanges, osRecorderStatus, REWRITE_MIN_MS, confidentId, differentOs, _resetOsRecorder, _osRecorderMemLoaded } from '../src/inventory/osRecorder.js';
 import { identifyOs } from '../src/inventory/osIdentity.js';
 import * as osStore from '../src/inventory/osStore.js';
+import { openRawDb } from './_rawDb.js';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src');
 const H = 3_600_000;
@@ -751,7 +752,7 @@ test('S29 이력의 직전 시각은 바뀌기 전 OS 를 마지막으로 확실
   fresh();
   const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
   fs.mkdirSync(path.dirname(DB_FILE()), { recursive: true });
-  const old = new DatabaseSync(DB_FILE());
+  const old = openRawDb(DB_FILE());
   old.exec(`CREATE TABLE vm_os_latest (vc TEXT NOT NULL, vkey TEXT NOT NULL, vm_id TEXT, vm_name TEXT, family_name TEXT, distro_name TEXT, distro_ver TEXT, distro_addl TEXT, pretty TEXT,
     kernel TEXT, build TEXT, arch TEXT, bitness TEXT, cpe TEXT, parse TEXT, vapp_name TEXT, vapp_vendor TEXT, vapp_version TEXT, sig TEXT NOT NULL, since_at INTEGER NOT NULL,
     observed_at INTEGER NOT NULL, written_at INTEGER NOT NULL, PRIMARY KEY (vc, vkey))`);

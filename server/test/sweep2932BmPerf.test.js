@@ -338,7 +338,7 @@ test('⑦ 마이그레이션 — 청크 하나 안에서도 양보한다(쓰기 
   const conn = await db.mainDbForMigration();
   const T = Math.floor(Date.now() / HOUR) * HOUR - 6 * HOUR;
   const ins = conn.prepare('INSERT INTO usage_history (agent,key,ts,name,vcenter_id,src,cpu_pct,mem_pct) VALUES (?,?,?,?,?,?,?,?)');
-  conn.exec('BEGIN');
+  conn.exec('BEGIN IMMEDIATE');   // 모듈 연결이지만 쓰기 차례(walWriteTurn) 밖에서 쓴다 — 쓰기 트랜잭션은 IMMEDIATE 로 연다(walCheckpointer 머리 ⚠ v3.82 규약 · test/_rawDb.js)
   let legacy = 0;
   for (let i = 0; i < 48; i++) for (const k of ['A', 'B', 'C', 'D']) { ins.run('', k, T + i * 300_000, `bm-${k}`, 'vc1', 'os', 10 + (i % 7), 40); legacy += 1; }
   conn.exec('COMMIT');

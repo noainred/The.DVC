@@ -7,7 +7,7 @@
 | 파일 | 항목 | 다루는 것 | 언제 읽나 |
 |---|---:|---|---|
 | [perf-db.md](perf-db.md) | 28 | 성능·DB·폴러 규약 | 폴러·DB 모듈·캐시·대량 쓰기·응답 캐시를 새로 만들거나 고칠 때 |
-| [common.md](common.md) | 14 | 공통 코드·테스트·문서 규약(numOrNull·주석 제거·TDZ·생성기·의존 방향·릴리스 워크플로) | 테스트·스윕·문서 생성기·릴리스 워크플로를 만질 때 |
+| [common.md](common.md) | 17 | 공통 코드·테스트·문서 규약(numOrNull·주석 제거·TDZ·생성기·의존 방향·릴리스 워크플로) | 테스트·스윕·문서 생성기·릴리스 워크플로를 만질 때 |
 | [security-api.md](security-api.md) | 26 | 보안·라우트·외부 API·감사 로그·라이선스 | server/src/routes/ · publicapi · auth · 압축 해제 · CSP |
 | [web.md](web.md) | 53 | 웹 화면·메뉴·표·문구 규약 | web/src/ 전반(메뉴·사이드바·표·문구·드롭다운·게시판) |
 | [edge.md](edge.md) | 20 | 중앙↔엣지 통신·엣지 로그·통신 점검·토큰 점검·지도·전송 속도·스캔 재개 | server/src/{agent,central,collector,linkcheck,edgelog,portalcheck,commmap,dataflow,devflow,xferspeed}/ |
@@ -21,8 +21,9 @@
 | [ipam.md](ipam.md) | 20 | IP 관리(IPMS·대역·스캔·원장·VM DNS) | server/src/{ipam,vmdns}/ · web/src/views/tools/Ipam*·Ipms*·IpScan*·VmDns* |
 | [horizon-curuser.md](horizon-curuser.md) | 6 | Horizon 세션·앱 사용·현재 사용자(Windows) | server/src/{horizon,curuser}/ · web/src/views/tools/Horizon*·CurrentUsers* |
 | [demo.md](demo.md) | 12 | 데모(mock) 모드·데모 계정 | server/src/mock/ · auth/demoGuest.js |
-| [audits.md](audits.md) | 87 | 회차별 점검(감사) 기록 v2.583~v3.87.3(전체 점검 1~135회차 · 새 코드 점검 136~145회차 · 결정 반영 146~151회차 · 전체 소스 점검(Fable) 152~162회차 · 결정 구현 163~165회차 · v3.52 물리서버 디버깅 1~11회차 · 반증 12~16 · 보안 잔여 11-27(2026-11-08 감사 잔여) · v3.78 OS 보안 디버깅 1 · 2회차 · v3.87.1 같은 기능 디버깅 3 ~ 8회차 · v3.87.3 화면 지켜보기 재설계 7 ~ 9회차 포함 — 1.2MB · `grep -n` 으로 해당 절만) | 같은 영역을 다시 점검할 때 — 확정분·남긴 것·작업 방식 교훈 |
+| [audits.md](audits.md) | 87 | 회차별 점검(감사) 기록 v2.583~v3.87.4(전체 점검 1~135회차 · 새 코드 점검 136~145회차 · 결정 반영 146~151회차 · 전체 소스 점검(Fable) 152~162회차 · 결정 구현 163~165회차 · v3.52 물리서버 디버깅 1~11회차 · 반증 12~16 · 보안 잔여 11-27(2026-11-08 감사 잔여) · v3.78 OS 보안 디버깅 1 · 2회차 · v3.87.1 같은 기능 디버깅 3 ~ 8회차 · v3.87.3 화면 지켜보기 재설계 7 ~ 9회차 포함 — 1.2MB · `grep -n` 으로 해당 절만) | 같은 영역을 다시 점검할 때 — 확정분·남긴 것·작업 방식 교훈 |
 | [focusmon.md](focusmon.md) | 15 | 서버 집중 모니터링 — v2.976 반증 · v2.978 CSV 대량 등록 · 일괄 시험 · 다시 연결 · v2.979 구간 평균 · v2.981 프로세스 세부 · v2.982 서버 그룹 · v2.983 수집 부하 · v2.992 카드 아래 줄 원문 · v3.11.0 디스크 점검(배드 섹터 프로그램 · sudo 예외 · 묶어 보기) · v3.12.0 더할 지표 · v3.17.0 자동 설치 · v3.18.0 접속 준비 · v3.54.0 보강(엣지 대상 확인 · 같은 서버 · lost · sudo 판정 · 원격 시한) · v3.58.0 기계 경계 · 합쳐 쓰기 · v3.83.0 제거 · 되돌리기 · 그룹별 쓰기 권한 · 키 가져오기 · RHEL 확인 도구 | server/src/focusmon/ · central/focusMonEdge.js · agent/focusMonWorker.js · web/src/views/tools/FocusMon* |
+| [ossec.md](ossec.md) | 3 | OS 보안 점검 — `server/src/ossec/CLAUDE.md` 에서 옮긴 원문(설치 · 제거 · 게스트 출력 · 스크립트) · 반증 10회차 반영 상세(연결 상한 · 시작 표지 · 멈춤 감시 · 세 도구 한 계정 판정 코어 · 끊긴 출력 판정 · 끊긴 회차 · 수명표 대조 · 범위 알림 조각 · 예외 정리 · 도구 권한) | server/src/ossec/ · routes/api/osSecurity.js · packaging/offline/install.sh · uninstall.sh · web/src/views/tools/OsSecurity* |
 | [rack.md](rack.md) | 7 | 랙 실장도 점검 기록(2026-11-26 1~4회차 — 비관리자 가림 규칙 · 화면의 늦은 응답 · 자리표시 태그 · 테스트 공백 · 2026-11-27 칸 목록 투영 · 재료 기록 · 6회차 · 11-28 7회차 — 메모리 몫 · 시리얼 칸 오라클 · 쌍둥이 이름) | server/src/rack/ · routes/api/rack.js · web/src/views/tools/RackTool.jsx·rackView.js |
 | [server-security-history.md](server-security-history.md) | 20절 | 서버 보안 감사 조치 기록 | 서버 인증·권한·SSRF·비밀·엣지 수신 코드를 고칠 때 |
 

@@ -126,6 +126,8 @@ test('R1 sshKeyKdf — 실제 ssh2: 공백 7만 자를 채운 rounds 1,024 키�
 
 /* ── R2 · R3 install.sh ─────────────────────────────────────────────────── */
 const INSTALL = rd('packaging/offline/install.sh');
+// dbg10 I: vp_enter_child · vp_prefix_parent_ok 는 release-verify-lib.sh 로 옮겼다(uninstall.sh 와 같은 함수 하나) — 구간만 떼어 돌릴 때 그 정의를 붙인다
+const LIB_ENTER = (() => { const t = rd('packaging/offline/release-verify-lib.sh'); const a = t.indexOf('\nvp_enter_child() {'); return t.slice(a + 1, t.indexOf('\n}\n', a + 1) + 2); })();
 function region(from, to) {
   const a = INSTALL.indexOf(`\n${from}`);
   const b = INSTALL.indexOf(`\n${to}`, a + 1);
@@ -182,7 +184,7 @@ function shellFn(text, name) {
   return b < 0 ? null : text.slice(a + 1, b + 2);
 }
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
-const SWAP_REGION = `${['vp_prefix_dir_ok', 'vp_prefix_parent_ok'].map((n) => shellFn(INSTALL, n)).join('\n')}\n${region('# 2) Runtime', '# 4) Config')}`;
+const SWAP_REGION = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${region('# 2) Runtime', '# 4) Config')}`;
 test('R3 install.sh — 지난 설치의 찌꺼기(node.new)가 있어도 그 안으로 복사해 bin/node 없는 런타임을 놓지 않는다(dbg2: 복사는 매번 새 작업 폴더 안)', () => {
   const d = fs.mkdtempSync(path.join(TMP, 'stage-'));
   const pkg = mk(path.join(d, 'pkg'), ['runtime/node/bin/node', 'app/server/src/index.js', 'app/package.json']);
@@ -218,7 +220,7 @@ test('R5 install.sh 설정 이전 — 첫 설치(백업 없음)에서 파일시�
   const bak = mk(path.join(d, 'app.bak.1'), ['server/config/users.json', 'server/config/vcenters.json']);
   const cfg = path.join(d, 'cfg'); fs.mkdirSync(cfg);
   // vp_cfg_state 1 = 그 설정 파일이 아직 없다 · vp_cfg_copy_new 는 무엇을 어디로 옮기려 했는지만 적는다(dbg2 I2-F1: 원본은 cwd 상대 './<파일>' — 실제 경로로 풀어 적는다). 판정 줄은 xtrace 로 본다.
-  const run = (bakDir) => spawnSync('bash', ['-c', `set -euo pipefail\nvp_cfg_state() { return 1; }\nvp_cfg_copy_new() { echo "COPY $(pwd -P)/\${1#./}"; }\n${shellFn(INSTALL, 'vp_cd_prefix')}\n${shellFn(INSTALL, 'vp_enter_child')}\nBAK="$1"; APP_DST="$2"; CONFIG_DIR="$3"; PREFIX="$4"; VP_PREFIX_REAL="$4"; VP_PREFIX_ID="$(stat -c %d:%i -- "$4")"\nset -x\n${loop}`, '_', bakDir, app, cfg, d], { encoding: 'utf8' });
+  const run = (bakDir) => spawnSync('bash', ['-c', `set -euo pipefail\nvp_cfg_state() { return 1; }\nvp_cfg_copy_new() { echo "COPY $(pwd -P)/\${1#./}"; }\n${shellFn(INSTALL, 'vp_cd_prefix')}\n${LIB_ENTER}\nBAK="$1"; APP_DST="$2"; CONFIG_DIR="$3"; PREFIX="$4"; VP_PREFIX_REAL="$4"; VP_PREFIX_ID="$(stat -c %d:%i -- "$4")"\nset -x\n${loop}`, '_', bakDir, app, cfg, d], { encoding: 'utf8' });
   const first = run('');
   assert.equal(first.status, 0, first.stderr);
   assert.doesNotMatch(first.stderr, /-f \/server\/config\//, '백업이 없는데 /server/config/… 를 살폈다');

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -278,7 +279,7 @@ test('★ P7: 큰 DB 의 정합성 점검은 이벤트 루프를 막지 않고 �
   let DatabaseSync;
   try { ({ DatabaseSync } = await import('node:sqlite')); } catch { return; }
   const p = path.join(TMP, 'probe.db');
-  const d = new DatabaseSync(p); d.exec('CREATE TABLE t (a INTEGER, ts INTEGER); INSERT INTO t VALUES (1, 5);'); d.close();
+  const d = openRawDb(p); d.exec('CREATE TABLE t (a INTEGER, ts INTEGER); INSERT INTO t VALUES (1, 5);'); d.close();
   const { inspectSqlite } = await import('../src/insights/dbHealth.js');
   const r = await inspectSqlite(p, { full: false });
   assert.equal(r.checks.integrity?.mode, 'skipped', `상한 초과인데 quick_check 를 돌렸다: ${JSON.stringify(r.checks.integrity)}`);
@@ -294,7 +295,7 @@ test('★ P14: 업그레이드 전 WAL 체크포인트가 vCenter 별 하위 디
   const root = tmpDir('ckpt2590-');
   fs.mkdirSync(path.join(root, 'vmperf'));
   const p = path.join(root, 'vmperf', 'vc1.db');
-  const d = new DatabaseSync(p); d.exec('PRAGMA journal_mode=WAL; CREATE TABLE t(a); INSERT INTO t VALUES (1);');
+  const d = openRawDb(p); d.exec('PRAGMA journal_mode=WAL; CREATE TABLE t(a); INSERT INTO t VALUES (1);');
   const { checkpointConfigDbs } = await import('../src/upgrade/dbCheckpoint.js');
   const r = await checkpointConfigDbs(root);
   d.close();

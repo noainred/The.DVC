@@ -8,7 +8,6 @@
  *  - 마지막 상태(`serviceStatus`)를 기억한다 — 상태 칸 · 알림이 쓴다.
  *  - 포탈 코드는 보안 서비스의 DB 를 직접 열지 않는다(이 파일을 거친다 — 시험이 소스를 본다).
  */
-import fs from 'node:fs';
 import { config } from '../config.js';
 import { callService, socketPathFor, readToken } from './rpc.js';
 import { ossecMode, ossecDirFor } from './mode.js';

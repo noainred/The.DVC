@@ -39,6 +39,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
 const W = await import('../src/util/walCheckpointer.js');
@@ -119,9 +120,9 @@ test('② 워커 안전망 — 지우고 다시 만든 파일의 WAL 을 옛 워
   assert.ok(await until(() => W.walOffloadStatus().files.on === 1), '워커가 그 파일 연결을 열었다');
   // walReleased 없이 지우고(시험 정리 · 운영의 예외 경로) 같은 이름으로 새 DB 를 만든다 — 옛 주 연결 · 옛 워커 연결은 지워진 inode 를 쥐고 있다
   for (const x of ['', '-wal', '-shm']) fs.rmSync(`${p}${x}`, { force: true });
-  const fresh = new DatabaseSync(p);
+  const fresh = openRawDb(p);
   fresh.exec('PRAGMA journal_mode=WAL; CREATE TABLE n (k INTEGER PRIMARY KEY, v TEXT)');
-  fresh.exec('BEGIN'); for (let i = 0; i < 50; i++) fresh.prepare('INSERT INTO n VALUES (?, ?)').run(i, 'new'); fresh.exec('COMMIT');
+  fresh.exec('BEGIN IMMEDIATE'); for (let i = 0; i < 50; i++) fresh.prepare('INSERT INTO n VALUES (?, ?)').run(i, 'new'); fresh.exec('COMMIT');
   assert.ok(fs.existsSync(`${p}-wal`), '새 파일의 WAL');
   old.close();   // → 워커 'remove' — 옛 inode 의 마지막 연결
   assert.equal(await W.walReleased(p), true, '워커 답');
@@ -578,10 +579,10 @@ test('⑫ ping 롤업 시드 — 차례를 기다리는 사이 경계가 내려�
     const o = child(`
       const { DatabaseSync } = await import('node:sqlite');
       const HOUR = 3_600_000; const T0 = Math.floor(Date.now() / HOUR) * HOUR - 200 * HOUR;
-      { const d = new DatabaseSync(${JSON.stringify(file)});
+      { const d = new DatabaseSync(${JSON.stringify(file)}); d.exec('PRAGMA busy_timeout = 5000');
         d.exec('PRAGMA journal_mode=WAL; CREATE TABLE samples (target TEXT NOT NULL, ts INTEGER NOT NULL, rtt REAL, ok INTEGER NOT NULL)');
         const st = d.prepare('INSERT INTO samples (target, ts, rtt, ok) VALUES (?, ?, ?, 1)');
-        d.exec('BEGIN'); for (let i = 1; i <= 120000; i++) st.run('a', T0 + i * 5000, 1.0); d.exec('COMMIT'); d.close(); }
+        d.exec('BEGIN IMMEDIATE'); for (let i = 1; i <= 120000; i++) st.run('a', T0 + i * 5000, 1.0); d.exec('COMMIT'); d.close(); }
       const W = await import(${url('util/walCheckpointer.js')});
       await W._resetWalCheckpointerForTest({ tickMs: 60_000, gapMs: 0 });
       // 첫 조각 COMMIT 바로 뒤(차례를 놓은 뒤 · 양보에서 돌아오기 전) 워커가 차례를 잡은 것처럼 — 둘째 조각이 차례를 기다리게
