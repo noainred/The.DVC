@@ -1,0 +1,119 @@
+# OS 보안 점검(`server/src/ossec/`) — 옮긴 불변조건 원문 · 회차 반영 상세
+
+> 2026-12-12(반증 10회차)에 `server/src/ossec/CLAUDE.md` 가 디렉터리 상한(15,000B · `server/test/claudeMdSize.test.js`)에 닿아 절 둘을 **원문 그대로** 옮기고,
+> 10회차 반영분의 상세를 여기에 둔다. 요약 · 지금 규칙은 그 CLAUDE.md 에 있다. 설치 · 제거 · 게스트 출력 · 스크립트 · 계정 판정 · 회차 끊김을 고치기 전에 읽을 것 — 되돌리지 말 것.
+> 회차별 경위 · 재현 · 변이 수는 `docs/rules/audits.md` 'OS 보안 점검 디버깅' 절 · 설계는 `docs/design/os-security/README.md` §5-14.
+
+## 목차
+
+- 단위 · 설치(`packaging/offline/`) — CLAUDE.md 에서 옮긴 원문(2026-12-12)
+- 게스트 출력 · 스크립트 — CLAUDE.md 에서 옮긴 원문(2026-12-12)
+- 반증 10회차 반영 상세(2026-12-12) — 연결 상한 · 시작 표지 · 멈춤 감시 · 진단 · 세 도구 한 판정 코어 · 오류 갈래 · 항목 줄 한 번에 · 판정 칸 · 끊긴 회차 · 수명표 · 범위 알림 조각 · 예외 정리 · 도구 권한
+
+## 단위 · 설치(`packaging/offline/`) — 옮긴 원문
+
+- 보안 단위는 포탈과 다른 OS 계정 `vmportal-sec`(같은 계정이면 `/proc/<포탈>/environ` 으로 AUTH_SECRET 을 읽었다 — systemd 255 실측). 이미 있는 계정은 시스템 계정 · 로그인 셸 없음 ·
+  같은 이름 그룹 · 그 그룹 · gid · uid 를 다른 계정 · 그룹이 쓰지 않음 · 구성원은 자기 자신뿐 · 포탈과 uid 다름일 때만(`vp_sec_account_ok` · 수는 10진).
+  그룹만 남았으면 useradd 를 부르지 않음 · `--user vmportal-sec` 면 보안 단위를 깔지 않음 · 계정이 런타임 · 코드에 닿는지는 root 소유 `/usr/bin/test` 만 그 계정으로(`vp_sec_can_run` — `$PREFIX` 의 파일을 root 세션에서 돌리지 않음) ·
+  못 깔면 포탈 단위의 네 줄을 빼고 지난 보안 단위를 끄고 지움 · `uninstall.sh --purge` 는 이 설치가 만든 계정만.
+- 단위: StateDirectory(0750 · 소켓 0660 · 토큰 0640 · DB 0600) · 포탈 `SupplementaryGroups=vmportal-sec` · ProtectProc=invisible · ProcSubset=pid · 설정 폴더를 빈 tmpfs 로 · ProtectSystem=strict ·
+  PrivateNetwork · AF_UNIX · 권한 0 · EnvironmentFile 없음 · `ConditionPathExists=` 진입점(옛 판 되돌림 뒤 재시작 반복 방지). root 가 서비스 계정 소유 폴더 안에 보안 폴더를 만들지 말 것.
+- **런타임 · 앱 교체: 확인을 더하지 말고 경로가 지나는 자리를 없앤다** — `$PREFIX` 는 서비스 계정 소유라 도중에 이름을 갈아끼울 수 있다(1회차의 '한 번 더 확인' 은 18~20/20 뚫림).
+  자리는 cwd 로 고정(`cd -P` + `pwd -P` 대조) · 복사 · 지우기는 root 0700 작업 폴더 `$PREFIX/.vp-install.*` 안에서 상대 경로로만 · 제자리 교체는 `$PREFIX` 바로 아래 이름의 `mv -T` 만 ·
+  단계별 되돌리기(못 되돌리면 지우지 않고 알림) · 지난 작업 폴더는 알리기만 · 설정 이전도 `cd -P` 대조 뒤 `./파일`. `$PREFIX` 아래 두 단계 이상을 경로로 지우거나 복사하는 줄 금지(시험) · 전제: 부모는 root 소유.
+  새 `$PREFIX` 는 umask 022(027 서버에서 0750 이라 영영 안 깔렸다) · 새 runtime 권한은 옛 권한 & 0755(없으면 0755).
+- `chown -R` 은 `vp_chown_retry`(사라진 파일 하나로 설치가 끝나지 않게 · 남은 것은 find 로 판정 · 확인 불가면 멈춤).
+
+## 게스트 출력 · 스크립트 — 옮긴 원문
+
+- 게스트 출력(`gpu/guestops.js`): /tmp 에 직접 두지 않고 전용 폴더에 — 이름이 명령줄에 보이기 **전에** `MakeDirectoryInGuest` 로 만들고 실행 줄은 확인만(`linuxRunLine` — 진짜 폴더 · 링크 아님 · 우리 소유 · chmod 700) ·
+  안 되면 '있으면 우리 것인지 확인 · 없으면 `mkdir -m 700`'(`outDirFallback`) · 113 이면 읽지 않음 — 실행기만 결과(`out-blocked`) · 다른 호출처는 던짐(`blockedAsResult`) · 우리 것이 확인된 폴더만 지움(정리는 로그아웃 전 — `holdLogout`).
+  옛 `set -C` 는 FIFO 를 막지 못했다(위조 통과 재현). `MakeDirectoryInGuest` · Windows 줄(`/s /c "…"`)은 실기 미검증.
+- 스크립트(`script.js`)는 고정 — 끼우는 값은 회차 표지 하나 · 읽기 전용 · 파일 본문 · 암호 해시 · 키를 내보내지 않음 · 줄마다 `timeout 20` · 잠금은 남이 먼저 못 만드는 곳에만(root /run · 자기 HOME) ·
+  rpm 은 끝났을 때만 · 포트 칸은 '-' 로 늘 · POSIX sh · ASCII · os-release 를 source 하지 않음. /etc/shadow 빈 줄은 계정 아님 ·
+  faillock: `\` 줄 이음 · `#` 뒤 버림 · sshd · login 의 include 사슬에 잠금(보통 파일만 · nolock/chain_unread) · 파일끼리 다르면 느슨한 쪽(deny 없으면 conf 값) · conf 는 수인 마지막 줄 · 수 뒤 글 · 딴 `conf=` 는 못 읽음 · rsyslog · syslog-ng 의 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 안에 `[/]` 금지.
+  Windows: .bat 이 `.ps1` 을 `-ExecutionPolicy Bypass` 로(그룹 정책이 막으면 '실행 정책' 못 읽음) · PowerShell 도우미 이름은 `Ossec` 접두(별칭이 함수보다 앞선다 — `RV` 가 `rv` 에 가려졌다).
+
+## 반증 10회차 반영 상세(2026-12-12)
+
+경위 · 재현 · 변이 수는 `docs/rules/audits.md` 'v3.87.4 OS 보안 점검 디버깅 10회차' 절.
+
+### 보안 서비스(`service/`)
+- **연결 상한**(S10-1): `MAX_CONN = RUN_VC_PARALLEL × CONFIG_RANGES.concurrency.max + CONN_SPARE(32)` = 96. 실행기 최대 동시 수(64)보다 작던 32 가 회차를 '응답 없음' 으로 멈췄다
+  (일꾼 64 에서 942건 실패 재현). 넘는 연결은 끊지 않고 받기를 멈춘 채 **기다리게** 한다(줄 128 · 4초 — 포탈 health 시한 5초보다 짧게) · 줄이 넘치거나 기다림 시한이면 끊되
+  세고 로그(1분에 한 줄) · `health.conn`(관리자 판본) · 요청 읽기 시한 `REQUEST_READ_MS` 15초. 시험이 부등식(실행기 상수 = 계약 상수) · fd 예산을 고정.
+- **시작 표지**(남긴 것 4): 토큰 확인 · 남은 소켓 확인 · 지우기 · 듣기는 `start.lock` 폴더를 mkdir 한 번으로 **잡은 쪽만**(`main.js withStartLock`) — 죽은 소켓이 남은 채 둘이 같은 순간
+  뜨면 20번 중 6번 둘 다 떴다. 30초 넘은 표지는 이름을 바꿔 치움 · 10초 기다려 already-running(끝 코드 3). 첫 설치의 토큰 겹쳐 쓰기 틈도 같이 막힌다.
+- **멈춤 감시**(S10-5 · `service/stallWatch.js`): 워커 스레드가 단조 시계 심박(Atomics)을 봐 60초 넘게 없으면 stderr 한 줄 + SIGKILL → 단위 `Restart=always` 로 다시 뜸(실기 미확인 —
+  `RestartPreventExitStatus=3` 은 SIGKILL 과 무관). 감시 자신의 차례도 늦었으면(통째 멈춤 · SIGSTOP) 판단하지 않는다. main 진입점에서 켠다.
+- **진단**(S10-3 · `main.js createDiag`): status 없는 오류 · 거부 · too-large · 정리 · 다시 판정 실패를 세고 같은 종류는 1분에 한 줄(`[ossec] 뜻밖의 오류(호출 X): 코드 — 첫 줄`) ·
+  `health.errors`(관리자 판본). 라우트는 500(503 제외)이면 `[ossec] 라우트 …` 한 줄 — 응답에 원문을 싣지 않는다.
+- 감독기(S10-4): 묻는 중 표지 `st.probing` — reconcile · spawnChild 가 본다(남의 서비스 무응답 때 둘을 띄웠다).
+- 노트 상한 `RUN_NOTE_MAX` 1600 — 실행기 최악 1,245자(`ossecDbg10R` 이 예산 ≤ 상한을 고정 · 노트를 더하면 둘을 함께 본다 · 넘으면 서비스가 끝을 조용히 자른다).
+- 실패 코드 글(`FAILURE_TEXT`): `guest-perm` · `guest-xfer` · `vm-stopped` 추가 · `vc-nobasis` · `acct-unconfirmed` 에 '30분 뒤 첫 주기 점검이 한 번 다시 확인'.
+
+### 판정(`judge.js` · `parse.js`) — 끊긴 출력(D1 · C5)
+- `NEED_FIELDS`(18항목 전부): 판정에 쓰는 칸이 하나라도 없으면 못 읽음(END 가 있어도). L-AC-03 은 pam_deny 가 빈 값이면 conf_deny 도 필요(`needFieldsOf`).
+- '칸 없음 = 기본값 · 꺼짐' 으로 추론하는 항목은 카탈로그 전수에서 L-AC-03(nolock 없음 = 잠금 있음 · deny 없음 = 기본 3회) · W-RD-01(정책 칸 없음 = 로컬 값 · deny 없음 = 켜짐) 둘뿐 —
+  `ABSENT_DEFAULT_CHECKS` · `parsed.end !== true` 면 판정하지 않는다. 나머지는 한 줄 표지값(W-AC-04 'absent' · L-SV-01 '-' · W-SV-01 registry+absent · W-AV-01 mode)이라 끊김에 안전.
+- 줄바꿈 없이 끝난 마지막 **항목 줄**(V · E · N)은 버림('lockout 10' 이 'lockout 1' 로 잘려 통과). H · END 줄은 둔다.
+- 칸이 모자라 못 읽은 수명 항목은 칸을 저장하지 않고 다시 판정하지 않는다.
+- 시험(`ossecDbg10S`): 온전한 출력 14가지를 글자 경계 전부(5,000곳+)에서 잘라 거짓 통과 · 실패 · 해당 없음 0 · **NEED 명세는 시험에 따로 적어** 모듈 값과 대조(모듈 값으로 짠 대조는 칸을 뺀 변이를 통과했다) ·
+  칸 이름이 스크립트에 있는지(Linux `V <id> <칸>` · Windows `'<id>' '<칸>'`).
+- L-FS-02(사용자 결정): 그룹 읽기(040)는 root · shadow 그룹일 때만 · 그룹 칸이 없으면 못 읽음 · GNU stat 의 UNKNOWN 그룹에 읽기가 있으면 실패(보수적).
+- W-PT-02(S10-7): 빌드 번호는 10진 3~6자리만 · 제품 종류 1 · 2 · 3 밖이면 '제품 종류 값을 모름(n)' — `lifecycle.windowsEol` 도 같은 규칙.
+
+### 스크립트(`script.js`) — 항목 줄 한 번에(D1)
+- Linux: `o` 는 모으기만(`Q`) · 항목 무리마다 `fl` 이 printf 한 번. Windows: `OssecOut` 은 StringBuilder 에 모으기만 · `OssecFlush` 가 `[Console]::OpenStandardOutput()` 에 Write 한 번
+  (`Console.Out` 은 자기 버퍼 크기로 쪼개 내보낸다). 출구 덫 · finally 에서 남은 줄을 내보내지 않는다 — 포탈의 대상 시한으로 읽다 끊기거나 kill 되면 끊긴 항목은 통째로 빠진다.
+  재현: 반증 `d1_partial` dash · bash 40/40 → 0/40 · strace 로 OSSEC1 을 실은 write 수 = 덩어리 수.
+- 사슬 걷기(faillock include)는 awk `system("test -f …")` 를 쓰지 않는다 — 셸이 만든 보통 파일 목록 `RL`(`/etc/pam.d/*` 와 그 줄의 절대 경로 한 단계)만 읽는다.
+  SIGCHLD 무시로 띄워지면 bash + mawk 의 system() 이 -1 이라 모든 파일이 '못 읽음' 이었다. 목록 밖 경로(둘째 단계 · `./x` · 하위 폴더 · 점 파일)는 못 읽음(타협 — 거짓 통과 · 실패가 아님).
+- Windows 실행 파일은 절대 경로(`.bat` 의 `"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"` · secedit · 감시 도우미) · OS 보안 호출만 `GuestProgramSpec.workingDirectory = C:\Windows\System32`
+  (L4 — cmd 는 이름만 준 실행 파일을 작업 폴더에서 먼저 찾는다 · 실기 미확인 · C: 가 아닌 설치면 실패할 수 있음).
+
+### 실행기(`runner.js`) · 계정 판정(`acctGate.js`)
+- **세 도구 한 판정 코어**(D2 · 사용자 결정): `acctGate.createAcctRun` 을 OS 보안 실행기 · OS 판별(`inventory/osScanner.js`) · 게스트 조사(`security/guestScanScheduler.js`)가 같이 쓴다 —
+  상태 기계(`createAcctBook`) · 계정 문 · 확인 · 디스크 기록 갈래 · 메모리 식힘(세 도구 공용) · 주기 판단 · 다시 로그인 규칙. 예전 두 도구는 확인 없는 '연속 3회' 차단기로 같은 기록
+  (`acct|<vCenter>|<계정>`)을 써서 일부 VM 만 거부하는 환경에서 그 vCenter 의 OS 보안 주기 회차까지 무기한 멈췄다. 도구별로 판정을 복제하지 않는다.
+- 기록 갈래(`acctStopKind`): vc-only(그 vCenter 에서 통한 적 없이 연속 3) · unconfirmed(확인하지 못함 · 옛 판 두 도구의 '연속 N회') · account(확인해도 거부 · 어디서도 안 통함 · 모르는 글 — 보수적).
+- soft 기록(vc-only · unconfirmed)은 멈춘 지 30분(`SOFT_RETRY_AFTER_MS`) 뒤 첫 **주기** 실행이 **한 번** 다시(사용자 결정 '다음 주기에 한 번 다시') — 그 vCenter 는 첫 통함까지 대상을
+  하나씩(probation — 추가 거부 ≤ 3) · 다시 멈추면 `RETRY_SPENT_MARK` 를 달아 수동 회복 · 확인된 끊김(account)은 soft 로 덮어 낮추지 않는다. 기록 파일을 못 읽는 동안은 계정 기록을 보지 않는다
+  (VM 단위 탐침이 판정). probation 은 거부 아닌 오류(Tools · 시한)에는 열리지 않는다(타협 — 그 vCenter 는 끝까지 하나씩 · 잠금 쪽으로 보수적) · 수동 회차에는 probation 이 없다.
+- 자동 재시도 예외는 위 하나와 **세션 끊긴 vCenter 의 다시 로그인 한 번**(D4 — fault `NotAuthenticated` 만 · 등록부 다시 읽음 · 위임 · 끔 · 점검중 · vCenter 인증 정지면 안 함 ·
+  끊긴 대상 · 남은 대상은 결과를 넣지 않고 노트 · 다음 회차에 앞으로) 둘뿐(authGuard 규칙).
+- 계정 전체 끊김은 그 회차가 그 계정으로 돌 예정이던 vCenter 전부에 기록(D5 — `planAccounts` · 예전 4/8). 계정 키 단위 기록 하나는 고르지 않았다 — 기록 id 에 소금 없는 비밀번호 파생 해시가 들어간다.
+- 수동 전체 회차는 VM 단위 정지 대상을 기본으로 **건너뛴다**(실패 코드 `vm-stopped` · 사용자 결정 '정지 VM 은 기본 건너뜀' — 수동 전체마다 거부 VM 수만큼 거부가 쌓였다) ·
+  `retryStopped`(라우트 `req.body.retryStopped === true` · 화면 '정지 대상도 다시 시도')일 때만 맨 뒤에 시도 · 고른 대상 회차는 건너뛰지 않는다. OS 판별 · 게스트 조사의 수동도 이제 30분 식힘(한 코어의 결과).
+- 등록부는 vCenter 시작 때 + 도는 동안 60초마다 다시 본다(L1 — 끔 · 위임 · 점검중이 되면 남은 대상을 시작하지 않음 · `vcPaused` 노트 · 감지 지연 ≤ 60초).
+- 오류 갈래(L2 · `guestops.guestErrorKind`): guest-perm(NoPermission · GuestPermissionDenied) · guest-xfer(포탈 ↔ ESXi 전송 단계) · vc-session · tools · error — 출처 표지 · fault 타입이 먼저, 문구는 좁게.
+  갈래마다 첫 3건 로그(이름 60자 · 사유 160자 · 토큰 가림) · 노트 '실행 실패 n대(상위 2)'. VM 단위도 `authStopFor`(탐침 규칙)로 묻고 못 읽음 정지는 결과를 넣지 않는다(L3).
+- 관리자 참조(L5 · `guestManagerRefs`): vCenter 를 시작할 때 한 번 얻어 게스트 작업 · 확인 호출에 넘긴다(moref 꼴 검사 — 아니면 예전처럼 조회).
+- `VC_PARALLEL` = `config.js RUN_VC_PARALLEL`(C1 — 서비스 연결 상한 산수와 한 값).
+
+### 회차 끊김 · 주기(C2)
+- `runs.cut`: 서비스가 `last-schedule` 의 `runningId`(null 또는 id 형식 — 아니면 400)를 받으면 끝 기록 없는 다른 회차를 닫는다(finished = 마지막 결과 시각 · done = 받은 결과 수 ·
+  note = `CUT_NOTE` · cut = 1) — 칸이 없으면(화면 보기) 닫지 않고, 시작 1분 안(`CUT_MIN_AGE_MS`)은 닫지 않는다(늦게 닿은 확인이 막 시작한 회차를 닫는 경합). begin 도 같은 꼴로 닫는다.
+- 실행기가 멈춘 회차(`run.halt` — 응답 없음 · 설치 필요 · 길 바뀜 · 뜻밖의 오류)는 끝 기록에 `halted: true` → cut.
+- `scheduleDue` · `nextScheduledAt` 의 `recentScheduled`(주기 회차 최근 2개): 그 슬롯의 주기 회차가 0개면 돎 · 1개이고 끝 기록이 없거나 cut 이며 따라잡기 창 안이면 **한 번 더** · 2개 이상이면 안 돎(`SLOT_RUNS_MAX`).
+- 포탈 업그레이드 대기 목록(`upgrade/manager.js restartBlockers`)에 도는 OS 보안 회차(`runningOssecRuns`).
+- 남긴 것: 응답 없음 한 번으로 회차를 멈추는 `STOP_RUN` 은 그대로(짧은 health 재확인은 하지 않음 — 연결 상한을 고쳐 잘 닿지 않는 길 · 멈추면 cut 으로 슬롯 한 번 더).
+
+### 수명표(`lifecycle.js`) · 매일 다시 판정
+- 내장 표는 제조사 문서와 대조(2026-12-12 · `verified='partial'` · `BUILTIN_LABEL` 하나를 출처 글 · 근거 글이 씀) — 줄마다 출처 URL · 대조일 · 'URL 받지 못함' · '다시 대조 못 함' 주석.
+  더함: Rocky · AlmaLinux 10 → 2035-05-31 · Debian 13 → 2030-06-30(LTS 끝) · Ubuntu 26.04 → **2031-04-30**(release-cycle 'May 2031' · 릴리스 노트 'April 2031' 이 어긋나 이른 쪽 — 늦은 쪽이 틀리면 한 달 거짓 통과).
+  고침: Ubuntu 22.04 · 24.04 → 5월 31일(예전 6월 30일 — 늦은 쪽이라 거짓 통과 쪽 오류). 넣지 않음: RHEL 10(정비 지원 종료일 확인 못 함 — 못 읽음). 대조 못 한 줄: RHEL 7 · CentOS 7/8 · Debian 9.
+- 다시 판정(사용자 결정 '매일 다시 판정'): `scheduleRejudge(kind)` 하나(코어 · 조각 · 양보 · 트랜잭션 공유)의 기준 시각을 **그 차례의 지금 시각**으로 — 차례는 표 바뀜 · 기동 · `maybeDailyRejudge`(10분마다 확인 · 24시간).
+  끝난 차례의 시각은 kv → `health.lifecycleBasisAt` · 현황 `lifecycleBasisAt` · 항목 `lifeBasisAt`(예외가 얹혀도 원래 항목으로). 90일 패치 항목 · 기록 · 지난 판정 · 수집 시각은 그대로.
+  업그레이드로 서비스가 다시 뜰 때 기동 차례가 새 표로 저장된 결과를 다시 판정한다(v3.78 칸 없는 저장분만 다음 점검까지).
+
+### 범위 알림 조각(C3 · S10-10)
+- 실행기 `presenceChunks`(256KB · 5000개) · 조각마다 `part`(0부터) · 마지막이 아닌 조각에 `more` · 한 조각이 거부되면 그 vCenter 의 남은 조각은 보내지 않음.
+- 서비스는 (회차 · vCenter) 마다 모았다가 마지막 조각에서만 범위 밖을 표시(보류 10분 · 열쇠 200 · 대상 20만) · `part` 로 차례 대조 — 앞 조각을 잃었으면(보류 시한 · 서비스 재시작) 이번에 표시하지 않고 `incomplete`.
+
+### 설정 · 라우트
+- 예외 정리(S10-6 · 사용자 결정): exception-add 가 기한이 지난 지 30일(`EXCEPTION_EXPIRED_KEEP_DAYS`)이 **넘은** 예외를 먼저 지우고 상한을 본다(딱 30일은 남김) · 지운 수는 서비스 응답 → 라우트 응답 `prunedExceptions` · 감사 로그 detail
+  (설정 문서에는 싣지 않음) · 현황 `limits.exceptionKeepDays`. 빼기(exclusion)는 그대로(결정 24).
+- **도구 권한**(X-1 · 높음): `routes/api/osSecurity.js` 의 등록 경로 10개 모두 첫 게이트가 `toolsPerm = requirePerm('tools')` — 조회 네 경로(`/tools/os-security` · `/checks` · `/runs` · `/service`)가 빠져
+  도구 권한 없는 viewer 가 200 을 받았다(다른 /tools 372 경로는 403 · 설계 결정 3 '도구 권한 + 법인 범위'). 설치 필요 503 보다 먼저 본다. 시험이 가짜 api 로 등록 경로 전부의 첫 게이트와 소스의 등록 줄 수를 대조.
+- 현황 `byVcenter[].busy`(S10-9 — 화면 '겹침' 열).

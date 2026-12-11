@@ -6230,6 +6230,8 @@ B 18건(높음 1 — 엣지 포탈에서 이벤트 구독 창에 닿을 수 없�
     변이: 헬퍼 busy_timeout 줄 제거 → ① 이 `database is locked` 로 실패(PRAGMA 값 단언을 빼도) · `audit2680b` 를 고치기 전으로 → ④ 실패 · withWriteTxn 을 늦춘 BEGIN 으로 → ① c·d 실패 ·
     고친 파일의 IMMEDIATE 하나를 늦춘 BEGIN 으로 → ④ 실패 · 판정기의 늦춘 BEGIN 규칙 제거 → ③ 실패 · 죽은 허용 항목 → ⑤ 실패.
     - 남긴 것: 판정기는 이름으로 연결을 따라가는 정적 분석이라 연결을 모듈 함수에 넘겨 그 함수가 쓰는 것(예 `ensureColumns(db)`) · 모듈이 돌려준 연결로 직접 쓰는 것은 보지 못한다.
-      포탈 소스 `pdu/db.js` `_resetForTest` 가 옛 연결을 닫지 않는다(시험 전용 함수 — 옛 연결이 워커에 등록된 채 남는다 · 고치지 않음).
+      ~~포탈 소스 `pdu/db.js` `_resetForTest` 가 옛 연결을 닫지 않는다(시험 전용 함수 — 옛 연결이 워커에 등록된 채 남는다 · 고치지 않음).~~
+      → **처리(2026-12-12)**: `_resetForTest` 가 옛 연결을 닫고 `_walReleaseAllSyncForTest()` 로 워커가 놓을 때까지 기다린다(커밋 9f271c7f6 · 시험 `audit2769c` 의
+      '옛 연결을 닫고 워커가 놓을 때까지' — 닫는 줄을 빼면 실패하는 것 확인).
 - 회귀: `web/src/views/tools/osSecurityWatch.test.js`(상태 × 사건 표 + 시드 고정 속성 시험 3,000열 × 160단계 · /run 지연 포함) · `osSecurityState.test.js` · `osSecurityText.test.js` ·
   `osSecurityToolSweep.test.js`(실행기 꼴 고정) · `web/src/test/_osSecWatchKit.js` · 동작 시험 54개 · `server/test/ossecBusyRunIdW7.test.js`.
