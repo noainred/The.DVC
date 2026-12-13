@@ -1535,12 +1535,16 @@ test('W12-1 — 정지 대상 선택: 202 를 잃어도 서버가 그 선택을 
 test('W12-1(메인 결정 — 표지 · 시한) — 응답을 잃은 뒤 서버가 남의 표지(선택을 실은 남의 회차)만 보이면 풀지 않고, 시한까지 내 회차가 보이지 않으면 기다림을 내려 \'시작하지 않은 것으로 보입니다(확인 못 함)\' · 선택은 남는다 · 그 뒤 요청 없음', async ({ page, api }) => {
   await api.waitCount('GET /service', 1); await settle(page);
   let running = null;
-  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(running, null) });
-  api.handlers['GET /'] = () => ({ status: 200, body: base({ running }) });
+  // 가짜 서버는 표지를 실은 최근 회차 목록(recentRefs — 메인 5a0329bda)도 싣는다 — 여기에는 남의 표지만
+  let refs = [];
+  const withRefs = (b) => ({ ...b, runner: { ...b.runner, recentRefs: refs } });
+  api.handlers['GET /service'] = () => ({ status: 200, body: withRefs(svcBody(running, null)) });
+  api.handlers['GET /'] = () => ({ status: 200, body: withRefs(base({ running })) });
   await runBox(page).check(); await settle(page);
   const post = api.hold('POST /run');
   await head(page, '지금 점검').click(); await post.arrived;
   running = { ...runOf('x1', 4), retryStopped: true, clientRef: 'someoneelse0001' };   // 남이 같은 때 누른 회차(선택을 실음) — 내 POST 는 겹침이었다
+  refs = [{ clientRef: 'someoneelse0001', retryStopped: true, id: 'x1', started: running.started }];
   const s0 = api.count('GET /service');
   post.reply('abort');
   await api.waitCount('GET /service', s0 + 1);
@@ -1563,6 +1567,26 @@ test('W12-1(메인 결정 — 표지 · 시한) — 응답을 잃은 뒤 서버�
   // 사람이 선택을 바꾸면 그 글은 지운다
   await runBox(page).uncheck(); await runBox(page).check(); await settle(page);
   check1(!(await visible(page, '.oss > p.oss-dim', { hasText: '시작하지 않은 것으로 보입니다' })), '선택을 다시 골랐는데 시한 글이 남았습니다');
+});
+
+test('W12-1(recentRefs) — 응답을 잃은 사이 내 회차가 끝나고 다른 회차까지 끝나 running · last 에서 밀려나도, 표지를 실은 최근 회차 목록에 내 표지가 있으면 풀린다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  let refs = []; let last = null;
+  const body = () => ({ ...svcBody(null, last), runner: { running: null, last, recentRefs: refs } });
+  api.handlers['GET /service'] = () => ({ status: 200, body: body() });
+  api.handlers['GET /'] = () => { const b = base({}); return { status: 200, body: { ...b, runner: { running: null, last, recentRefs: refs } } }; };
+  await runBox(page).check(); await settle(page);
+  const post = api.hold('POST /run');
+  await head(page, '지금 점검').click(); const sentE = await post.arrived;
+  // 서버: 내 회차 r5(선택 · 내 표지)가 돌고 끝났고, 그 뒤 주기 회차 r6 이 돌고 끝났다 — last 는 r6 · 목록에는 내 표지
+  last = { ...runOf('r6', 100), trigger: 'schedule', finished: T0 };
+  refs = [{ clientRef: sentE.body?.clientRef, retryStopped: true, id: 'r5', started: T0 - 120_000 }];
+  const s0 = api.count('GET /service');
+  post.reply('abort');
+  await api.waitCount('GET /service', s0 + 1); await settle(page, 8);
+  check1(!(await runBox(page).isChecked()), '목록(recentRefs)에 내 표지가 있는데 선택이 남았습니다(running · last 에서 밀려난 내 회차를 못 찾음)');
+  check1(!(await visible(page, '.oss > p.oss-dim', { hasText: '정지 대상도 다시 시도 —' })), '선택이 풀렸는데 정지 대상 글이 남았습니다');
+  check1(!(await visible(page, '.oss-run')), '돌지 않는 서버인데 띠가 떴습니다');
 });
 
 test('W12-2 — 쓰기의 결과는 writeOutcome 한 벌: 앞단이 303 으로 넘긴 PUT(같은 주소의 GET 200) · JSON 아닌 200 · 넘긴 지금 점검은 성공 글이 아니라 \'모릅니다 — 다시 읽기로 확인\'', async ({ page, api }) => {

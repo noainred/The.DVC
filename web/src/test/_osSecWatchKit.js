@@ -16,16 +16,19 @@
  *     'noref'(202 에 표지 없음) · 'badref'(다른 표지)를 줄에 쓰면 그 꼴
  *   'tick'(지금 걸린 시계) · 'tick old'(늦은 시계) · 'wait 3000'(시각을 흘림)
  *   회차 글자: 'r1:5'(r1 이 5대째) · 'r1:5!'(내 마지막 표지 · retryStopped:true — 내 선택을 실은 회차) · 'r1:5%'(남의 표지 · retryStopped:true) ·
- *     'r1:5&'(내 표지 · retryStopped:false) · 'r1:5@30000'(시작 시각 = T0 + 30초 · 없으면 T0 − 1분) · 응답 끝에 'L<회차 글자>'(마지막 회차 — runner.last · 예 'svc ok - Lr9:100!')
+ *     'r1:5&'(내 표지 · retryStopped:false) · 'r1:5@30000'(시작 시각 = T0 + 30초 · 없으면 T0 − 1분) · 응답 끝에 'L<회차 글자>'(마지막 회차 — runner.last · 예 'svc ok - Lr9:100!') ·
+ *     'R:<회차 글자>,…'(표지를 실은 최근 회차 목록 — runner.recentRefs · 'R:' 는 빈 목록 · 없으면 옛 응답 꼴 · 예 'svc ok - R:r5!,r4%')
  */
 import { initWatch, reduce, timerPlan } from '../views/tools/osSecurityWatch.js';
 import { API_401_MESSAGE } from '../views/tools/osSecurityText.js';
 
 export const T0 = Date.UTC(2026, 11, 7, 3, 0, 0);
 export const run = (id, done = 5, extra = {}) => ({ id, trigger: 'manual', actor: 'x', started: T0 - 60_000, planned: 100, done, ...extra });
-export const svcBody = (running = null, { starting = false, last = null } = {}) => ({ ok: true, up: true, runner: { running, last, starting } });
-export const baseBody = (running = null, { starting = false, last = null } = {}) => ({ ok: true, detail: true, canWrite: true, runner: { running, last, starting }, overview: { totals: {} } });
-export const downBody = (running = null, { starting = false, last = null } = {}) => ({ ok: false, error: 'ossec-unavailable', message: '보안 서비스가 응답하지 않습니다', detail: true, canWrite: true, runner: { running, last, starting } });
+/** 실행 상태 — recentRefs(표지를 실은 최근 회차 목록 — 계약 C8 보강)는 준 때만 싣는다(없으면 옛 응답 꼴). */
+const runnerOfBody = (running, starting, last, recentRefs) => ({ running, last, starting, ...(recentRefs !== undefined ? { recentRefs } : {}) });
+export const svcBody = (running = null, { starting = false, last = null, recentRefs } = {}) => ({ ok: true, up: true, runner: runnerOfBody(running, starting, last, recentRefs) });
+export const baseBody = (running = null, { starting = false, last = null, recentRefs } = {}) => ({ ok: true, detail: true, canWrite: true, runner: runnerOfBody(running, starting, last, recentRefs), overview: { totals: {} } });
+export const downBody = (running = null, { starting = false, last = null, recentRefs } = {}) => ({ ok: false, error: 'ossec-unavailable', message: '보안 서비스가 응답하지 않습니다', detail: true, canWrite: true, runner: runnerOfBody(running, starting, last, recentRefs) });
 export const okR = (j) => ({ ok: true, j });
 export function failR(s, j = { ok: false, error: 'x' }) {
   const e = new Error(s ? `HTTP ${s}` : 'fetch failed');
@@ -58,15 +61,22 @@ function runToken(t, mine) {
 }
 /** 응답 끝의 'L<회차 글자>' → runner.last(끝난 회차 — finished 를 단다). 없으면 null. */
 const lastOf = (w, mine) => (typeof w === 'string' && w.startsWith('L') ? { ...runOf(w.slice(1), mine), finished: T0 } : null);
+/** 응답 끝의 'R:<회차 글자>,<회차 글자>…' → runner.recentRefs(표지 · 선택 · id · 시작 — 'R:' 만이면 빈 목록). 없으면 undefined(옛 응답 꼴). */
+const refsListOf = (ws, mine) => {
+  const w = ws.find((x) => typeof x === 'string' && x.startsWith('R:'));
+  if (w == null) return undefined;
+  return w.slice(2).split(',').filter(Boolean).map((t) => { const x = runOf(t, mine); return { clientRef: x.clientRef ?? null, retryStopped: x.retryStopped === true, id: x.id ?? null, started: x.started }; });
+};
 function replyOf(path, words, mine) {
-  const [kind, tok, lw] = words;
-  const last = lastOf(lw, mine);
+  const [kind, tok, ...rest] = words;
+  const last = lastOf(rest.find((x) => typeof x === 'string' && x.startsWith('L')), mine);
+  const recentRefs = refsListOf(rest, mine);
   if (kind === 'ok') {
     if (tok === '{}') return okR({ ok: true });
     const { running, starting } = runToken(tok, mine);
-    return okR(path === 'svc' ? svcBody(running, { starting, last }) : baseBody(running, { starting, last }));
+    return okR(path === 'svc' ? svcBody(running, { starting, last, recentRefs }) : baseBody(running, { starting, last, recentRefs }));
   }
-  if (path === 'base' && kind === '503') { const { running, starting } = runToken(tok, mine); return failR(503, downBody(running, { starting, last })); }
+  if (path === 'base' && kind === '503') { const { running, starting } = runToken(tok, mine); return failR(503, downBody(running, { starting, last, recentRefs })); }
   if (path === 'base' && kind === '503x') return failR(503, { ok: false, error: 'upstream' });
   if (kind === '401') return expiredR();
   return failR(Number(kind));

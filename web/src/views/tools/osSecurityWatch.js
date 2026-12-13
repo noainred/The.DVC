@@ -91,14 +91,16 @@
  *   | N3  | 묶인 지켜보기가 끝나거나 다른 회차 · 다른 지켜보기로 바뀌면 알림은 사라진다 — 오류 상자 동안은 보이지 않는다(W7-2 · W7-3) |
  *   | N4  | '그 사이 끝났습니다' 알림은 그 회차가 서버에서도 돌지 않을 때만 — 끝 뒤에 보낸 응답이 돈다고 하면 되살리고 알림도 묶인다(W8-3) · 새 POST 는 앞 알림을 치운다 |
  *   | P1  | 선택(pick.on)은 pick 사건으로만 켜지고, 풀리는 것은 서버가 **그 POST 의 표지(clientRef)** 를 가진 회차를 보였을 때뿐이다 — 그 POST 의 202(본문 clientRef 가
- *   |     | 같음 · retryStopped 가 false 가 아님 · 칸이 없으면 202 를 증거로) 또는 응답 하나의 실행 상태(running · last)에 같은 clientRef · retryStopped:true 인 회차(pickProof).
- *   |     | 남의 회차 · 내 앞 POST 의 회차 · 선택이 없는 회차로는 풀지 않는다 — 선택은 남는다(계약 C8) |
+ *   |     | 같음 · retryStopped 가 false 가 아님 · 칸이 없으면 202 를 증거로) 또는 응답 하나의 실행 상태(running · last · 표지를 실은 최근 회차 목록 recentRefs)에 같은
+ *   |     | clientRef · retryStopped:true 인 회차(pickProof). 남의 회차 · 내 앞 POST 의 회차 · 선택이 없는 회차로는 풀지 않는다 — 선택은 남는다(계약 C8 · 같은 표지인데
+ *   |     | 선택이 없다고 하면 기다림만 내린다) |
  *   | P2  | 선택을 실은 POST 가 회차를 시작했으면 화면이 그 회차를 보는 응답 하나(202 · 그 회차가 running · last 인 응답)에서 풀린다 — 202 를 잃어도(W12-1).
  *   |     | 서버가 시작하지 않았다고 답하면(409 · 4xx · 사유를 붙인 503) · 202 의 표지가 다르거나 없으면 기다림을 내리고 선택은 남는다 · 결과를 모르면(답 없음 · 5xx ·
  *   |     | 앞단이 넘긴 응답) 기다림을 두고(시한 until = 그 응답 + PICK_SETTLE_MS) 진행을 한 번 묻는다(사람의 동작 — I9) |
  *   | P3  | 기다림(pick.wait)은 선택이 켜져 있을 때만 있다 · 이 상태 기계는 POST 를 보내지 않는다(자동으로 다시 보내지 않음 — 화면의 '지금 점검' 클릭만) |
  *   | P4  | 기다림에는 시한이 있다(루트 규칙 '보류에는 반드시 시한') — 시한 뒤에 닿은 응답이 그 회차를 보이지 않고 서버가 회차를 세우는 중도 아니면 기다림을 내리고
- *   |     | 선택은 남긴다(lapsed — '시작하지 않은 것으로 보입니다(확인 못 함)'). 지켜보지 않아 응답이 오지 않으면 'pick' 시계가 시한에 한 번 읽는다(I10 의 둘째 예외 ·
+ *   |     | 선택은 남긴다(lapsed — '시작하지 않은 것으로 보입니다(확인 못 함)' 는 recentRefs 목록에 그 표지가 없거나, 목록이 없는 옛 응답이면 시한 무렵의 읽기가 그 회차를
+ *   |     | 보이지 않을 때만 · 아니면 '확인하지 못했습니다'). 지켜보지 않아 응답이 오지 않으면 'pick' 시계가 시한에 한 번 읽는다(I10 의 둘째 예외 ·
  *   |     | 한 번뿐). 세우는 중이면 지켜보기('*')의 폴링이 정한다(서버가 세우는 단계도 자기 시한이 있다) |
  */
 import { loadOutcome, runOutcome, isOssecDownBody, isPickRef } from './osSecurityState.js';
@@ -296,17 +298,28 @@ const runsOf = (body) => {
   return r ? [r.running, r.last].filter((x) => x && typeof x === 'object') : [];
 };
 /**
- * 이 응답 본문이 기다리는 선택을 실은 회차를 보이나(P1) — running · last 중 하나가 그 POST 의 표지(clientRef)를 갖고 retryStopped:true. 표지는 POST 마다 새로
- * 만들어 남의 회차 · 내 앞 POST 의 회차와 섞이지 않는다(시계를 견주지 않는다 — 메인 결정 2026-12-13).
+ * 응답의 표지를 실은 최근 회차 목록(runner.recentRefs — 계약 C8 보강 · 서버가 회차를 세우는 때 적음 · 가장 새 것부터 상한 8 · { clientRef, retryStopped, id, started }).
+ * 칸이 없거나 배열이 아니면 null(옛 응답 — 예전 규칙: running · last 와 시한 무렵의 읽기만 본다).
+ */
+const recentRefsOf = (body) => {
+  const r = body && typeof body === 'object' && body.runner && typeof body.runner === 'object' ? body.runner : null;
+  return r && Array.isArray(r.recentRefs) ? r.recentRefs.filter((x) => x && typeof x === 'object') : null;
+};
+/** 이 응답이 보인, 그 POST 의 표지를 가진 회차들(running · last · recentRefs). */
+const mineOf = (wait, body) => (wait && isPickRef(wait.ref) ? [...runsOf(body), ...(recentRefsOf(body) || [])].filter((x) => x.clientRef === wait.ref) : []);
+/**
+ * 이 응답 본문이 기다리는 선택을 실은 회차를 보이나(P1) — running · last · recentRefs 중 하나가 그 POST 의 표지(clientRef)를 갖고 retryStopped:true. 표지는 POST 마다
+ * 새로 만들어 남의 회차 · 내 앞 POST 의 회차와 섞이지 않는다(시계를 견주지 않는다 — 메인 결정 2026-12-13). recentRefs 는 그 회차가 running · last 에서 밀려난 뒤에도
+ * 남아(짧은 회차 둘이 끝난 뒤 — 반증 W 가 넘긴 남은 한계 · 메인 5a0329bda) 화면이 자기 회차를 찾는다.
  */
 export function pickProof(wait, body) {
-  if (!wait || !isPickRef(wait.ref)) return false;
-  return runsOf(body).some((x) => x.retryStopped === true && x.clientRef === wait.ref);
+  return mineOf(wait, body).some((x) => x.retryStopped === true);
 }
 /** 선택을 실은 지금 점검의 결과를 아직 모르나 — 기다림에 시한이 정해졌다(그 POST 의 응답이 결과를 모름). 화면 글(retryStoppedText)이 쓴다. */
 export const pickPending = (s) => !!s.pick.wait && s.pick.wait.until != null;
 /**
- * 응답 하나 뒤의 선택(P1 · P2 · P4) — 그 POST 의 표지를 가진 회차를 보이면 푼다. 아니고 시한이 지났으면, 그 응답이 서버가 회차를 세우는 중이라고 하지 않고 아직 가는
+ * 응답 하나 뒤의 선택(P1 · P2 · P4) — 그 POST 의 표지를 가진 회차를 보이면 푼다(선택을 실었으면) · 그 표지의 회차가 선택을 싣지 않았다고 하면(retryStopped 가 true 가
+ * 아님 — 202 의 retryStopped:false 와 같은 뜻) 기다림만 내리고 선택은 남긴다. 아니고 시한이 지났으면, 그 응답이 서버가 회차를 세우는 중이라고 하지 않고 아직 가는
  * 요청(다른 경로의 증거가 올 수 있다)도 없으면 기다림을 내리고 선택은 남긴다(lapsed). 실패한 응답(본문 없음)도 시한 뒤면 내린다 — '확인 못 함'.
  * 503(보안 서비스 사유) 전체 현황 본문에도 포탈 실행기의 상태가 실린다.
  */
@@ -314,11 +327,15 @@ function withPick(s, path, r, now, sentAt) {
   const w = s.pick.wait;
   if (!w) return s;
   const body = r.ok ? r.j : path === 'base' && r.s === 503 && isOssecDownBody(r.j) ? r.j : null;
-  if (pickProof(w, body)) return { ...s, pick: { on: false, wait: null, lapsed: false } };
+  const mine = mineOf(w, body);
+  if (mine.some((x) => x.retryStopped === true)) return { ...s, pick: { on: false, wait: null, lapsed: false } };
+  if (mine.length) return { ...s, pick: { ...s.pick, wait: null } };
   if (w.until == null) return s;
-  // 결과를 모른 뒤 시한 무렵까지(시한 + 마지막 읽기 한 번의 시계) 보낸 읽기가 읽혔나 — 내릴 때의 글('보이지 않음' · '읽지 못함'). 그 뒤에 보낸 읽기(오류 상자에서
-  // 한참 뒤 회복 등)는 그 사이 회차가 끝나 다른 회차에 밀렸을 수 있어 '보이지 않음' 의 근거로 삼지 않는다(속성 시험이 찾은 길)
-  const seen = !!w.seen || (!!body && Number.isFinite(sentAt) && sentAt <= w.until + PICK_SETTLE_MS);
+  // '보이지 않음' 의 근거가 되는 읽기(내릴 때의 글 — 보이지 않음 · 읽지 못함): 시한 **뒤에** 보낸 읽기만 — 그 전에 보낸 읽기는 서버가 그 회차를 아직 싣기 전의 값일 수
+  // 있다(POST 보다 먼저 보낸 읽기가 늦게 닿은 것 · 결과를 모른 직후의 읽기 — 속성 시험이 찾은 길). 최근 회차 목록(recentRefs)을 실은 응답이면 그 목록에 표지가 없다는
+  // 것이 근거다(목록은 회차가 끝나 밀려나도 남는다 — 늦게 보낸 읽기도). 목록이 없는 옛 응답이면 시한 + 마지막 읽기 한 번의 시계까지 보낸 읽기만 — 그 뒤에 보낸
+  // 읽기(오류 상자에서 한참 뒤 회복 등)는 그 사이 회차가 끝나 다른 회차에 밀렸을 수 있다
+  const seen = !!w.seen || (!!body && Number.isFinite(sentAt) && sentAt >= w.until && (recentRefsOf(body) != null || sentAt <= w.until + PICK_SETTLE_MS));
   if (!Number.isFinite(now) || now < w.until || (body && runnerOf(body).starting) || s.base.q || s.svc.q) return seen === !!w.seen ? s : { ...s, pick: { ...s.pick, wait: { ...w, seen } } };
   return { ...s, pick: { ...s.pick, wait: null, lapsed: seen ? 'unseen' : 'unread' } };
 }
