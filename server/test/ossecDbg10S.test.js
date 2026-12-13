@@ -767,7 +767,8 @@ test('계약 C4 — 지금 점검의 retryStopped 는 본문이 정확히 true �
   assert.deepEqual(runs.map((x) => x.retryStopped === true), [false, true]);
   const src = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'api', 'osSecurity.js'), 'utf8'));
   assert.match(src, /const retryStopped = b\.retryStopped === true;/);
-  assert.match(src, /startRun\(\{ trigger: 'manual', actor: who\(req\), targetIds: ids, retryStopped \}\)/);
+  // 12회차 계약 C8: 화면 표지(clientRef)도 함께 넘긴다 — 시험용 의존(runDeps)을 거쳐 부른다(예전 기대 'startRun({ … retryStopped })')
+  assert.match(src, /runDeps\.startRun\(\{ trigger: 'manual', actor: who\(req\), targetIds: ids, retryStopped, clientRef \}\)/);
 });
 
 /* ═════════ 사용자 결정 2026-12-12 ═════════ */

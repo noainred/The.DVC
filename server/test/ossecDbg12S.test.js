@@ -9,7 +9,8 @@
  *        최장 정지를 비율로(절대 시간 아님) · 대상 목록 정렬은 예전(Array.prototype.sort)과 같은 순서 · health 의 대상 수는 예전 셈과 같다.
  *  S12-5 살아남은 변이 P02(시계 역행 가드) · P03(이력 basis 는 견준 줄 하나) · P04(owner 못 씀) + S12-1 장면 고정.
  *  R12-L3 -spent 실패 글이 수동 · 주기 둘 다에 맞는다.
- *  C8    정지 대상 선택 돌려주기 — 회차 칸은 허용 목록(retryStopped · id · started · trigger 는 모든 판본) · POST /run 202 의 retryStopped.
+ *  C8    정지 대상 선택 돌려주기 — 회차 칸은 허용 목록(retryStopped · clientRef · id · started · trigger 는 모든 판본) · POST /run 202 의 retryStopped ·
+ *        화면 표지 clientRef(형식 밖은 무시 · 실행기에 넘기고 202 에 되돌림 · 감사 로그에는 없음 — 메인 결정: 시계 폭 대신 표지 대조).
  * 기준 시각은 실제 시각을 정시 경계로 떨어뜨려 고정한다(docs/rules/common.md).
  */
 import './_isolateConfig.js';
@@ -674,7 +675,7 @@ test('S12-4 서비스 — 큰 조회는 양보 판(queryAsync)으로 · 읽기 �
 test('계약 C8 — 회차 칸은 허용 목록: retryStopped · id · started · trigger 는 모든 판본 · actor 는 관리자 판본 · 수는 범위 없는 계정만 · 모르는 새 칸은 관리자 전체 판본만', async () => {
   const R = await import('../src/routes/api/osSecurity.js');
   const fv = R._forViewerForTest;
-  const running = { id: 'r1', trigger: 'manual', actor: 'own', started: T0, planned: 10, done: 3, retryStopped: true, futureSecret: 'x' };
+  const running = { id: 'r1', trigger: 'manual', actor: 'own', started: T0, planned: 10, done: 3, retryStopped: true, clientRef: 'ref_ABC-12345', futureSecret: 'x' };
   const last = { id: 'r0', trigger: 'schedule', started: T0 - DAY, finished: T0 - DAY + HOUR, planned: 9, done: 9, retryStopped: false, cut: true, resumeOf: 'rz' };
   for (const detail of [true, false]) {
     for (const scoped of [false, true]) {
@@ -682,6 +683,8 @@ test('계약 C8 — 회차 칸은 허용 목록: retryStopped · id · started �
       for (const r of [v.runner.running, v.runner.last, v.health.lastRun, v.runs[0]]) {
         for (const k of ['id', 'started', 'trigger', 'retryStopped']) assert.ok(Object.hasOwn(r, k), `${k} detail=${detail} scoped=${scoped}`);
       }
+      assert.equal(v.runner.running.clientRef, 'ref_ABC-12345', `화면 표지는 모든 판본 detail=${detail} scoped=${scoped}`);
+      assert.equal(v.health.lastRun.clientRef, 'ref_ABC-12345');
       assert.equal(v.runner.running.retryStopped, true); assert.equal(v.runner.last.retryStopped, false);
       assert.deepEqual([v.runner.last.cut, v.runner.last.resumeOf, v.runner.last.finished], [true, 'rz', T0 - DAY + HOUR]);
       assert.equal(Object.hasOwn(v.runner.running, 'actor'), detail, `actor detail=${detail}`);
@@ -721,5 +724,54 @@ test('계약 C8 — POST /run 202 에 retryStopped(수동 전체 회차에 실�
     console.warn = w; console.log = l;
     hs.close(); RUN._setRunnerDepsForTest(null); RUN._resetRunnerForTest(); OSSEC_MODE._setOssecModeForTest(null);
     await svc.close().catch(() => {});
+  }
+});
+
+test('계약 C8 — 화면 표지 clientRef: 형식 안이면 실행기에 넘기고 202 에 되돌림 · 형식 밖(짧음 · 김 · 글자 · 종류)이면 400 이 아니라 null · 감사 로그에는 싣지 않음(가짜 startRun · runnerStatus)', { timeout: 60_000 }, async () => {
+  const R = await import('../src/routes/api/osSecurity.js');
+  const calls = [];
+  let n = 0;
+  R._setRunDepsForTest({
+    startRun: async (o) => { calls.push(o); n += 1; return { ok: true, runId: `rfake${n}`, planned: 3, skipped: {}, done: Promise.resolve() }; },
+    runnerStatus: () => ({ running: null, last: null, starting: false }),
+  });
+  const { store } = await import('../src/store.js');
+  store.snapshot = { ...store.get(), vcenters: [{ id: 'vcA', name: 'KR-SEL' }], vms: [], hosts: [] };
+  const express = (await import('express')).default;
+  const { api: router } = await import('../src/routes/api.js');
+  const app = express(); app.use(express.json());
+  app.use((req, _r, next) => { req.user = { username: 'own', role: 'admin', scope: null }; next(); });
+  app.use('/api', router);
+  const hs = await new Promise((r) => { const sv = app.listen(0, '127.0.0.1', () => r(sv)); });
+  const post = async (body) => { const r = await fetch(`http://127.0.0.1:${hs.address().port}/api/tools/os-security/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { s: r.status, j: await r.json() }; };
+  const auditFile = path.join(config.configDir, 'audit.ndjson');
+  const auditLen = () => { try { return fs.readFileSync(auditFile, 'utf8').length; } catch { return 0; } };
+  try {
+    const a0 = auditLen();
+    const good = ['abcdEFGH', 'r_1-2_3-4abcdefghij', 'x'.repeat(40)];
+    const bad = [undefined, null, 'short7x', 'x'.repeat(41), 'has space1', 'kor한글표지abcd', 'semi;colon1', 12345678, ['abcdefgh'], { a: 'abcdefgh' }];
+    for (const ref of good) {
+      const r = await post({ clientRef: ref });
+      assert.equal(r.s, 202, JSON.stringify(r.j));
+      assert.equal(r.j.clientRef, ref, '202 에 되돌린다');
+      assert.equal(calls.at(-1).clientRef, ref, '실행기에 넘긴다');
+    }
+    for (const ref of bad) {
+      const r = await post(ref === undefined ? {} : { clientRef: ref });
+      assert.equal(r.s, 202, `형식 밖은 400 이 아니다: ${JSON.stringify(ref)}`);
+      assert.equal(r.j.clientRef, null, JSON.stringify(ref));
+      assert.equal(calls.at(-1).clientRef, null, JSON.stringify(ref));
+    }
+    // 다른 칸은 그대로 넘긴다(정지 대상 선택 · 고른 대상)
+    await post({ clientRef: 'abcdEFGH', retryStopped: true });
+    assert.deepEqual([calls.at(-1).trigger, calls.at(-1).retryStopped, calls.at(-1).targetIds], ['manual', true, null]);
+    await new Promise((r) => setTimeout(r, 30));
+    const added = fs.readFileSync(auditFile, 'utf8').slice(a0);
+    assert.match(added, /os-security\.run/, '감사 로그는 남긴다');
+    for (const ref of good) assert.ok(!added.includes(ref), `감사 로그에 화면 표지를 싣지 않는다(${ref})`);
+    assert.ok(!/clientRef/.test(added));
+    assert.ok(R.CLIENT_REF_RE.test('abcdEFGH') && !R.CLIENT_REF_RE.test('abcdEFG'));
+  } finally {
+    hs.close(); R._setRunDepsForTest(null);
   }
 });

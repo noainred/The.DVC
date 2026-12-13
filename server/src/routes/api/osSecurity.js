@@ -57,13 +57,14 @@ const vcNames = (req) => {
 };
 /*
  * 회차 칸(실행기 runnerStatus 의 running · last · 서비스 회차 목록 · health.lastRun)을 관리자 전체 판본이 아닌 계정에 넘길 때의 **허용 목록**(반증 12회차 계약 C8):
- *  · 누구에게나 — 회차 id · 시작 · 끝 · 종류 · 끊김 · 잇는 회차 · 정지 대상 다시 시도(retryStopped — 서버가 그 선택을 실은 회차인가 · 화면이 202 를 잃어도 그 선택이 쓰였는지 안다).
- *    사람 · 수 단서가 아니다(시각 · 종류 · 참거짓).
+ *  · 누구에게나 — 회차 id · 시작 · 끝 · 종류 · 끊김 · 잇는 회차 · 정지 대상 다시 시도(retryStopped — 서버가 그 선택을 실은 회차인가 · 화면이 202 를 잃어도 그 선택이 쓰였는지 안다) ·
+ *    화면 표지(clientRef — 지금 점검을 보낸 화면이 만든 무작위 표지 · 화면이 시계 폭 대신 이 표지로 '내가 보낸 회차' 를 가린다).
+ *    사람 · 수 단서가 아니다(시각 · 종류 · 참거짓 · 무작위 글자).
  *  · 관리자 판본만 — 회차를 돌린 계정 이름(actor).
  *  · 범위 없는 계정만 — 전 법인 수(대상 수 · 한 수 · 건너뛴 수 · 노트).
  * 예전에는 빼는 목록(actor · 수 넷)이라 실행기가 새 칸을 더하면 그대로 모든 판본에 실렸다 — 허용 목록이면 새 칸은 여기에 적어야 실린다(가림 · 범위는 응답 경로 전부에).
  */
-const RUN_KEYS_ALL = Object.freeze(['id', 'started', 'finished', 'trigger', 'cut', 'resumeOf', 'retryStopped']);
+const RUN_KEYS_ALL = Object.freeze(['id', 'started', 'finished', 'trigger', 'cut', 'resumeOf', 'retryStopped', 'clientRef']);
 const RUN_KEYS_DETAIL = Object.freeze(['actor']);
 const RUN_KEYS_FULLSCOPE = Object.freeze(['planned', 'done', 'skipped', 'note']);
 /**
@@ -99,11 +100,20 @@ function forViewer(detail, scoped, { runner, health, supervisor, runs, canInstal
 export { forViewer as _forViewerForTest };
 const isScoped = (req) => scopedVcenterIds(req.user, store.get()) != null;
 /**
+ * 지금 점검의 실행기 의존(계약 C8 — 시험이 가짜 startRun · runnerStatus 로 본다: R 의 startRun 이 clientRef 를 받기 전에도 라우트 몫을 고정).
+ * 조회 경로는 실행기를 직접 부른다(바꿀 까닭이 없다).
+ */
+let runDeps = { startRun, runnerStatus };
+export function _setRunDepsForTest(d) { runDeps = { startRun, runnerStatus, ...(d || {}) }; }
+/** 화면 표지(계약 C8) — 형식 밖(글자 · 길이 · 종류)이면 400 이 아니라 없는 것으로(null). 무작위 표지라 사람 · 수 단서가 아니다. */
+export const CLIENT_REF_RE = /^[A-Za-z0-9_-]{8,40}$/;
+const clientRefOf = (v) => (typeof v === 'string' && CLIENT_REF_RE.test(v) ? v : null);
+/**
  * 202 의 retryStopped(계약 C8) — 실행기 상태(running · last)에 그 회차 id 의 boolean 이 있으면 그것(실행기가 정한 값 하나), 없으면 실행기 규칙과 같은 판정:
  * 본문이 정확히 true 이고 고른 대상 회차가 아닐 때(대상을 고른 회차는 정지 대상과 무관하게 시도 — runner.startRun).
  */
 const retryStoppedOf = (runId, asked, ids) => {
-  const st = runnerStatus();
+  const st = runDeps.runnerStatus();
   for (const r of [st?.running, st?.last]) if (r && r.id === runId && typeof r.retryStopped === 'boolean') return r.retryStopped;
   return asked === true && !(Array.isArray(ids) && ids.length > 0);
 };
@@ -275,16 +285,18 @@ export function registerOsSecurity(api) {
     }
     // 계정 정지 VM 다시 시도(계약 C4 — 사용자 결정 '정지 VM 은 기본 건너뜀'): 수동 전체 회차는 VM 단위 계정 정지 대상을 건너뛰고, 본문이 정확히 true 일 때만 시도한다
     const retryStopped = b.retryStopped === true;
+    // 화면 표지(계약 C8 — 화면이 ±10분 시계 폭 대신 이 표지로 서버의 회차를 맞힌다): 형식 밖이면 무시(null) · 실행기에 넘기고 202 에 되돌린다 · 감사 로그에는 싣지 않는다
+    const clientRef = clientRefOf(b.clientRef);
     try {
-      const r = await startRun({ trigger: 'manual', actor: who(req), targetIds: ids, retryStopped });
+      const r = await runDeps.startRun({ trigger: 'manual', actor: who(req), targetIds: ids, retryStopped, clientRef });
       logAudit({ user: who(req), action: 'os-security.run', target: r.ok ? `${r.planned}대` : String(r.reason || 'busy').slice(0, 40), ip: req.ip || '', detail: JSON.stringify(r.ok ? { runId: r.runId, planned: r.planned, chosen: ids ? ids.length : 'all', skipped: r.skipped, ...(retryStopped ? { retryStopped: true } : {}) } : { ok: false, reason: r.reason }).slice(0, 400) });
       // 등록부 · 게스트 계정 설정을 못 읽어 시작하지 않음(점검 R6 · R13) — 겹침(409)과 다른 503 과 할 일
       if (!r.ok && START_BLOCKED[r.reason]) return res.status(503).json({ ok: false, error: r.reason, message: `점검을 시작하지 않았습니다 — ${START_BLOCKED[r.reason]}` });
       if (!r.ok && r.reason === 'no-targets') return res.status(409).json({ ok: false, error: 'no-targets', message: `점검할 대상이 없습니다 — 건너뜀: ${skipText(r.skipped)}`, skipped: r.skipped });
       if (!r.ok) return res.status(409).json({ ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: r.runId });
-      r.done.then(() => { const last = runnerStatus().last; logAudit({ user: who(req), action: 'os-security.run.done', target: `${last?.done ?? '?'}/${last?.planned ?? '?'}대`, ip: req.ip || '', detail: JSON.stringify({ runId: r.runId }) }); }).catch(() => {});
+      r.done.then(() => { const last = runDeps.runnerStatus().last; logAudit({ user: who(req), action: 'os-security.run.done', target: `${last?.done ?? '?'}/${last?.planned ?? '?'}대`, ip: req.ip || '', detail: JSON.stringify({ runId: r.runId }) }); }).catch(() => {});
       // 계약 C8: 그 회차에 정지 대상 다시 시도가 실렸는가 — 실행기가 회차에 적은 값(runnerStatus — 그 회차 id 일 때)을 먼저, 없으면 같은 규칙(수동 전체 회차에만 · 고른 대상 회차는 해당 없음)
-      res.status(202).json({ ok: true, started: true, runId: r.runId, planned: r.planned, skipped: r.skipped, retryStopped: retryStoppedOf(r.runId, retryStopped, ids) });
+      res.status(202).json({ ok: true, started: true, runId: r.runId, planned: r.planned, skipped: r.skipped, retryStopped: retryStoppedOf(r.runId, retryStopped, ids), clientRef });
     } catch (e) { fail(res, e); }
   });
 }
