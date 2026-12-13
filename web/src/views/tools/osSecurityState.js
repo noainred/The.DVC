@@ -7,7 +7,7 @@
  *  - 503 본문에도 detail · canWrite 가 실린다 — 탭은 잠긴 채 보인다(점검 o4 · f5).
  *  - 수 입력은 친 글자를 그대로 두고 판정만 한다(점검 o14 · f14: 'NaN' · '0' 이 칸에 찍혔다). 범위는 API 값(없으면 정수만 본다).
  */
-import { withUnit, endedLine, pickRunSeenText } from './osSecurityText.js';
+import { withUnit, endedLine, runSeenText } from './osSecurityText.js';
 import { writeOutcome } from '../../writeOutcome.js';
 
 /** 503 본문이 보안 서비스 사유(응답 없음 · 설치 필요)인가 — 그 밖의 503(포탈 재시작 · 앞단 프록시)은 일반 오류다(반증 R16). */
@@ -46,7 +46,7 @@ export function msgPlace(msg, { tab, targetSel }) {
  */
 export function shownMsg(msg, notice, unk = null) {
   if (!msg || msg.seq == null) return msg;
-  if (unk && unk.seq === msg.seq) return unk.seen ? { ...msg, tone: 'ok', text: pickRunSeenText(unk.seen.released === true) } : msg;
+  if (unk && unk.seq === msg.seq) return unk.seen ? { ...msg, tone: 'ok', text: runSeenText(unk.seen.released === true) } : msg;
   if (!notice || notice.seq !== msg.seq) return null;
   return notice.endedAlready ? { ...msg, text: endedLine(msg.text, notice.kind) } : msg;
 }
@@ -162,14 +162,15 @@ export function rerunBlockedText(d) {
 export const rerunAllowed = ({ d, err, disabled, busy, running }) => detailWritable({ d, err, disabled, busy }) && !running && !rerunBlockedText(d);
 
 /**
- * '지금 점검' 요청 본문(10회차 C4) — 대상을 고른 다시 점검은 targetIds 만(정지 대상 건너뛰기는 전체 수동 회차에만 있다) ·
- * 전체 회차는 '정지 대상도 다시 시도' 를 골랐을 때만 retryStopped: true(서버는 === true 만 본다) + 그 POST 의 표지 clientRef(계약 C8 보강 — 서버가 202 와
- * 그 회차의 runner 칸에 돌려준다 · 화면은 같은 표지를 가진 회차만 내 선택을 실은 회차로 본다). 꼴이 맞지 않는 표지는 싣지 않는다.
+ * '지금 점검' 요청 본문(10회차 C4) — 대상을 고른 다시 점검은 targetIds(정지 대상 건너뛰기는 전체 수동 회차에만 있다) · 전체 회차는 '정지 대상도 다시 시도' 를
+ * 실을 때만 retryStopped: true(서버는 === true 만 본다 — 실을지는 상태 기계 post.retry). 표지 clientRef 는 **모든** POST 에(계약 C8 보강 · 13회차 메인 결정 ① —
+ * 서버가 202 와 그 회차의 runner 칸에 돌려준다 · 화면은 결과를 모르는 POST 를 그 표지의 회차로 확인하고, 선택을 실은 표지의 회차만 내 선택을 실은 회차로 본다).
+ * 꼴이 맞지 않는 표지는 싣지 않는다.
  */
 export function runBody(targetIds, retryStopped, clientRef = null) {
-  if (Array.isArray(targetIds) && targetIds.length) return { targetIds };
-  if (retryStopped !== true) return {};
-  return isPickRef(clientRef) ? { retryStopped: true, clientRef } : { retryStopped: true };
+  const ref = isPickRef(clientRef) ? { clientRef } : {};
+  if (Array.isArray(targetIds) && targetIds.length) return { targetIds, ...ref };
+  return retryStopped === true ? { retryStopped: true, ...ref } : ref;
 }
 /** 선택을 실은 POST 의 표지 꼴(계약 C8 보강 — 서버와 같은 정규식). */
 export const PICK_REF_RE = /^[A-Za-z0-9_-]{8,40}$/;

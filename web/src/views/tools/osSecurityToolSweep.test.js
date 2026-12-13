@@ -75,13 +75,16 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     // (반증 12회차 W12-1: 본문의 '정지 대상' 선택은 post 사건이 돌려준 상태 기계의 값(post.retry)으로 만든다 — 11회차의 화면 상태 retryStopped · retryStoppedSpent 를 걷어 냄 ·
     //  W12-2: 응답의 결과는 runOutcome(writeOutcome 한 벌)로 가르고 넘김 여부도 사건에 싣는다 — 예전 기대값 'status === 202' · 'run, status, data' 는 그 전 판)
     // (메인 결정 2026-12-13: 선택을 실은 POST 마다 표지 clientRef — 화면이 crypto 로 만들어 post 사건에 넘기고, 상태 기계가 실을지 정한 값으로 본문을 만든다)
-    expect(MAIN).toMatch(/const full = !\(Array\.isArray\(targetIds\) && targetIds\.length > 0\);\n\s*const sent = send\(\{ type: 'post', full, ref: full \? pickRef\(\) : null \}\);\n\s*const body = runBody\(targetIds, sent\?\.post\?\.retry === true, sent\?\.post\?\.ref\);\n\s*const r = await sendJsonStatus\('\/tools\/os-security\/run', 'POST', body\)\.catch\(writeFailed\);\n\s*const o = runOutcome\(r\);/);
+    // (13회차 메인 결정 ①: 표지는 모든 POST 에 — 예전 기대값 'ref: full ? pickRef() : null')
+    expect(MAIN).toMatch(/const full = !\(Array\.isArray\(targetIds\) && targetIds\.length > 0\);\n\s*const sent = send\(\{ type: 'post', full, ref: pickRef\(\) \}\);\n\s*const body = runBody\(targetIds, sent\?\.post\?\.retry === true, sent\?\.post\?\.ref\);\n\s*const r = await sendJsonStatus\('\/tools\/os-security\/run', 'POST', body\)\.catch\(writeFailed\);\n\s*const o = runOutcome\(r\);/);
     expect(MAIN).toMatch(/\n\s*const st = send\(\{ type: 'run', status: r\.status, data: r\.data, redirected: !!r\.redirected \}\);/);
     expect(MAIN).toMatch(/const seq = st && st\.notice \? st\.notice\.seq : null;/);
-    expect(MAIN).toMatch(/if \(o === 'ok'\) setMsg\(\{ tone: 'ok', seq, from, fromName, text: runStartedText\(r\.data, requested\) \}\);/);
+    // (13회차 메인 결정 ②: 선택을 싣지 않은 POST(held)면 결과 글 끝에 그 사실 — tail)
+    expect(MAIN).toMatch(/const tail = \(t\) => \(sent\?\.post\?\.held \? heldLine\(t\) : t\);/);
+    expect(MAIN).toMatch(/if \(o === 'ok'\) setMsg\(\{ tone: 'ok', seq, from, fromName, text: tail\(runStartedText\(r\.data, requested\)\) \}\);/);
     // (반증 13회차 W13-3: 결과 모름 알림은 상태 기계 unk 의 번호에 둔다 — 서버가 그 POST 의 표지를 가진 회차를 보이면 '확인함' 으로 바뀐다 · 예전 기대값 'seq: busy ? seq : null')
     expect(MAIN).toMatch(/const useq = st && st\.unk \? st\.unk\.seq : null;/);
-    expect(MAIN).toMatch(/setMsg\(\{ tone: o === 'unknown' \? 'warn' : 'bad', seq: busy \? seq : o === 'unknown' \? useq : null, from, fromName, text \}\);/);
+    expect(MAIN).toMatch(/setMsg\(\{ tone: o === 'unknown' \? 'warn' : 'bad', seq: busy \? seq : o === 'unknown' \? useq : null, from, fromName, text: tail\(text\) \}\);/);
     // 처음 열 때 전체 현황 + /service(open) · 오류 상자로 바뀌면 연 탭 기억을 비운다(W3-5) · 마지막 회차 줄은 지금 회차와 같은 값(lastRunTail)
     expect(WATCH).toMatch(/b\.alive = true;\s*send\(\{ type: 'open' \}\);/);
     expect(MAIN).toMatch(/useEffect\(\(\) => \{ if \(err\) setVisited\(new Set\(\)\); \}, \[err\]\);/);
@@ -236,7 +239,8 @@ describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4
     expect(MAIN).toMatch(/const runLock = runLocked\(\{ down, running, runBusy \}\);/);
     expect(MAIN).toMatch(/\{canWrite && <label className="oss-check"><input type="checkbox" checked=\{w\.pick\.on\} disabled=\{runLock\} onChange=\{\(e\) => send\(\{ type: 'pick', on: e\.target\.checked \}\)\} \/>정지 대상도 다시 시도<\/label>\}/);
     expect(MAIN).toMatch(/\{canWrite && <button type="button" className="btn primary" disabled=\{runLock\} onClick=\{\(\) => startRun\(\)\}/);
-    expect(MAIN).toMatch(/\{canWrite && w\.pick\.on && <p className="oss-dim">\{retryStoppedText\(true, pickPending\(w\), w\.pick\.lapsed\)\}<\/p>\}/);
+    // (13회차 메인 결정 ②: 결과를 모르는 선택 POST 가 있는 동안(pickHeld) 글의 머리가 '싣지 않습니다' — 보냄 사건과 같은 판정)
+    expect(MAIN).toMatch(/\{canWrite && w\.pick\.on && <p className="oss-dim">\{retryStoppedText\(true, pickPending\(w\), w\.pick\.lapsed, pickHeld\(w, Date\.now\(\)\)\)\}<\/p>\}/);
     // 잠금 조건을 화면 곳곳에 다시 쓰지 않는다(한 곳 — runLocked)
     expect(MAIN).not.toMatch(/disabled=\{!!down \|\| running \|\| runBusy\}/);
     // 화면은 선택을 따로 들지 않는다 — 푸는 규칙이 두 곳이면 202 를 잃은 길이 다시 생긴다(W12-1)

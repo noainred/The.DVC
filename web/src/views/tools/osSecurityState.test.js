@@ -431,8 +431,9 @@ describe('반증 11회차 W11-1 · W11-4 · W11-6 — 정지 대상 선택을 �
     expect(dv('open', 'base ok -', 'svc ok -', 'run 202 r9').s.pick.on).toBe(false);
     // 본문 — post 사건이 돌려준 값(이 POST 가 선택 · 표지를 싣나)으로 runBody 를 만든다(메인 결정 2026-12-13 — 표지 clientRef)
     const full = dv('open', 'pick on', 'post'); expect(S.runBody(null, full.s.post.retry, full.s.post.ref)).toEqual({ retryStopped: true, clientRef: 'kitref0001' });
-    const one = dv('open', 'pick on', 'post1'); expect(S.runBody(['t1'], one.s.post.retry, one.s.post.ref)).toEqual({ targetIds: ['t1'] }); expect([one.s.post.retry, one.s.post.ref]).toEqual([false, null]);
-    const none = dv('open', 'post'); expect(S.runBody(null, none.s.post.retry, none.s.post.ref)).toEqual({});
+    // (13회차 메인 결정 ①: 표지는 모든 POST 에 — 예전 기대값은 대상 하나 다시 점검 · 선택 없는 전체 점검에 표지가 없었다)
+    const one = dv('open', 'pick on', 'post1'); expect(S.runBody(['t1'], one.s.post.retry, one.s.post.ref)).toEqual({ targetIds: ['t1'], clientRef: 'kitref0001' }); expect([one.s.post.retry, one.s.post.ref]).toEqual([false, 'kitref0001']);
+    const none = dv('open', 'post'); expect(S.runBody(null, none.s.post.retry, none.s.post.ref)).toEqual({ clientRef: 'kitref0001' });
   });
   it('W12-1 표지(계약 C8 보강) — crypto 로 만든 URL 안전 22자 · 꼴 /^[A-Za-z0-9_-]{8,40}$/ · 매번 다름 · crypto 가 없어도 꼴은 같다 · 꼴이 아니면 본문에 싣지 않는다', () => {
     const refs = new Set(Array.from({ length: 2000 }, () => S.pickRef()));
@@ -447,8 +448,11 @@ describe('반증 11회차 W11-1 · W11-4 · W11-6 — 정지 대상 선택을 �
     for (const v of ['abcdefgh', 'A_b-1234', 'a'.repeat(40)]) expect(S.isPickRef(v), v).toBe(true);
     expect(S.runBody(null, true, 'bad ref')).toEqual({ retryStopped: true });
     expect(S.runBody(null, true, 'goodref12')).toEqual({ retryStopped: true, clientRef: 'goodref12' });
-    expect(S.runBody(['t1'], true, 'goodref12')).toEqual({ targetIds: ['t1'] });
-    expect(S.runBody(null, false, 'goodref12')).toEqual({});
+    // 13회차 메인 결정 ① — 표지는 모든 POST 에(대상 하나 다시 점검 · 선택 없는 전체 점검도) · 꼴이 아니면 어디에도 싣지 않는다
+    expect(S.runBody(['t1'], true, 'goodref12')).toEqual({ targetIds: ['t1'], clientRef: 'goodref12' });
+    expect(S.runBody(null, false, 'goodref12')).toEqual({ clientRef: 'goodref12' });
+    expect(S.runBody(['t1'], false, 'bad ref')).toEqual({ targetIds: ['t1'] });
+    expect(S.runBody(null, false, null)).toEqual({});
   });
   it('W12-2 쓰기 결과 — writeOutcome 한 벌: 설정 쓰기는 2xx + ok + 새 판(config.rev 정수)만 성공 · 앞단이 넘긴 응답 · JSON 아닌 2xx · 모양이 다른 2xx 는 모름', () => {
     const cfg = { ok: true, config: { rev: 7 } };
@@ -496,21 +500,29 @@ describe('반증 13회차 — W13-3 모름 알림(unk) · W13-4 주기 설정 �
   it('W13-3 shownMsg — 모름 알림은 상태 기계 unk 의 번호일 때만 · 서버가 그 표지의 회차를 보이면 확인 글(ok) · 푼 사건이면 그 사실 · 번호가 다르면 notice 규칙', () => {
     const m = { tone: 'warn', seq: 7, text: '응답이 늦거나 연결이 끊겨 점검을 시작했는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.' };
     expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: null })).toBe(m);
-    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: { released: true } })).toEqual({ tone: 'ok', seq: 7, text: '응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.' });
-    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: { released: false } }).text).toBe('응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다.');
+    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: { released: true } })).toEqual({ tone: 'ok', seq: 7, text: '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.' });
+    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: { released: false } }).text).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다.');
     expect(S.shownMsg(m, null, null)).toBeNull('새 POST 가 치운 모름 알림');
     expect(S.shownMsg(m, null, { seq: 8, ref: null, seen: null })).toBeNull('다른 지금 점검의 모름 알림');
     expect(S.shownMsg(m, { seq: 7, kind: 'run', endedAlready: false }, { seq: 8, ref: null, seen: null })).toBe(m, 'notice 번호가 같으면 그 규칙');
   });
-  it('W13-3 상태 기계 — 결과 모름이면 unk(그 POST 의 표지 · 선택을 실은 POST 만) · 그 표지의 회차를 보이면 확인함 · 새 POST 가 치움 · 선택 없는 POST 는 표지가 없어 확인되지 않음', () => {
+  it('W13-3 상태 기계 — 결과 모름이면 unk(그 POST 의 표지 — 모든 POST · 메인 결정 ①) · 그 표지의 회차를 보이면 확인함(선택 해제와는 따로) · 새 POST 가 치움', () => {
     const d = new Drive(); d.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0');
     expect(d.s.unk).toEqual({ seq: d.s.noticeSeq, ref: 'kitref0001', seen: null });
     d.do('svc ok r5:2!');
     expect([d.s.unk.seen, d.s.pick.on]).toEqual([{ released: true }, false]);
     d.do('post'); expect(d.s.unk).toBeNull();
+    // 선택 없는 전체 점검 · 대상 하나 다시 점검도 표지가 있어 그 회차(선택 없음 — '&')가 보이면 확인함 · 남의 회차 · 표지 없는 회차로는 아님
     const n = new Drive(); n.do('open', 'base ok -', 'svc ok -', 'run 0');
-    expect(n.s.unk).toEqual({ seq: n.s.noticeSeq, ref: null, seen: null });
+    expect(n.s.unk).toEqual({ seq: n.s.noticeSeq, ref: 'kitref0001', seen: null });
     n.do('svc ok r5:2'); expect(n.s.unk.seen).toBeNull();
+    n.do('tick', 'svc ok r5:3%'); expect(n.s.unk.seen).toBeNull();
+    n.do('tick', 'svc ok r5:4&'); expect([n.s.unk.seen, n.s.pick.on]).toEqual([{ released: false }, false]);
+    const o = new Drive(); o.do('open', 'base ok -', 'svc ok -', 'run1 0'); expect(o.s.unk.ref).toBe('kitref0001');
+    o.do('svc ok - Lr8:1& R:r8&'); expect(o.s.unk.seen).toEqual({ released: false });
+    // 선택을 고른 채 선택 없는 회차(선택 POST 가 아닌 표지)가 보여도 선택은 풀리지 않는다(선택 해제 증거와 섞지 않음)
+    const p = new Drive(); p.do('open', 'base ok -', 'svc ok -', 'pick on', 'run1 0', 'svc ok r8:1! R:r8!');
+    expect([p.s.unk.seen, p.s.pick.on]).toEqual([{ released: false }, true]);
     // 사람이 그 사이 선택을 바꿨으면 풀지 않고(P3) 시작한 사실만 확인
     const t = new Drive(); t.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0', 'svc 0', 'pick off', 'pick on', 'reload', 'base ok r5:2!');
     expect([t.s.unk.seen, t.s.pick.on]).toEqual([{ released: false }, true]);

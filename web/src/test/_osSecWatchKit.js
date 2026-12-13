@@ -12,8 +12,8 @@
  *     반증 12회차(W12-1 · W12-2): 'run' · 'post' 는 전체 점검(post { full: true } — 선택이 켜져 있으면 싣는다) · 'run1' · 'post1' 은 대상 하나 다시 점검(full 거짓) ·
  *     'run 202 r9 rs'(202 에 retryStopped:true) · 'run 202 r9 rs0'(false) · 'run 0'(답 없음 — 응답을 잃음) · 'run 500'(포탈 오류 — 사유 없는 5xx) · 'run 503x'(사유 없는 503 — 앞단) ·
  *     'run redirect'(앞단이 넘긴 응답 — 같은 주소의 GET 꼴 200 · redirected) · 'pick on' · 'pick off'(사람이 '정지 대상도 다시 시도' 를 고름 · 풂)
- *     표지(계약 C8 보강): 전체 점검의 post 는 표지 'kitref0001' … 를 새로 싣고(상태 기계가 선택을 실을 때만 쓴다) 202 는 마지막 표지를 돌려준다 —
- *     'noref'(202 에 표지 없음) · 'badref'(다른 표지)를 줄에 쓰면 그 꼴
+ *     표지(계약 C8 보강 · 13회차 메인 결정 ① — 모든 POST): post · run · post1 · run1 은 표지 'kitref0001' … 를 새로 싣고 202 는 마지막 표지를 돌려준다 —
+ *     'noref'(202 에 표지 없음) · 'badref'(다른 표지)를 줄에 쓰면 그 꼴. 회차 글자의 '!' · '&' 는 그 마지막 표지(대상 하나 다시 점검의 표지일 수도 있다)
  *   'tick'(지금 걸린 시계) · 'tick old'(늦은 시계) · 'wait 3000'(시각을 흘림)
  *   회차 글자: 'r1:5'(r1 이 5대째) · 'r1:5!'(내 마지막 표지 · retryStopped:true — 내 선택을 실은 회차) · 'r1:5%'(남의 표지 · retryStopped:true) ·
  *     'r1:5&'(내 표지 · retryStopped:false) · 'r1:5@30000'(시작 시각 = T0 + 30초 · 없으면 T0 − 1분) · 응답 끝에 'L<회차 글자>'(마지막 회차 — runner.last · 예 'svc ok - Lr9:100!') ·
@@ -85,7 +85,7 @@ function replyOf(path, words, mine) {
 /** 한 화면의 사건 흐름 — 상태 · 시각 · 보낸 요청(sent) · 사건마다의 앞뒤 상태(trace). */
 export class Drive {
   constructor() { this.s = initWatch(); this.now = T0; this.sent = []; this.trace = []; this.ref = null; this.postRef = null; this.refN = 0; }
-  /** 전체 점검의 새 표지(화면의 pickRef 와 같은 꼴 — 시험이 읽게 차례 번호로). */
+  /** POST 의 새 표지(화면의 pickRef 와 같은 꼴 — 시험이 읽게 차례 번호로 · 모든 POST 에). */
   nextRef() { this.refN += 1; this.ref = `kitref${String(this.refN).padStart(4, '0')}`; return this.ref; }
   ev(e) {
     const prev = this.s;
@@ -110,10 +110,10 @@ export class Drive {
       return this.ev({ type: 'tick', key: p.key });
     }
     if (w[0] === 'pick') return this.ev({ type: 'pick', on: w[1] === 'on' });
-    // 표지: 전체 점검의 post 마다 새로(postRef — 그 POST 의 202 가 돌려줄 값 · 대상 하나 다시 점검은 없음)
-    if (w[0] === 'post' || w[0] === 'post1') { this.postRef = w[0] === 'post' ? this.nextRef() : null; return this.ev({ type: 'post', full: w[0] === 'post', ref: this.postRef }); }
+    // 표지: POST 마다 새로(postRef — 그 POST 의 202 가 돌려줄 값 · 대상 하나 다시 점검도 — 13회차 메인 결정 ①)
+    if (w[0] === 'post' || w[0] === 'post1') { this.postRef = this.nextRef(); return this.ev({ type: 'post', full: w[0] === 'post', ref: this.postRef }); }
     if (w[0] === 'run' || w[0] === 'run1' || w[0] === 'late') {
-      if (w[0] !== 'late') { this.postRef = w[0] === 'run' ? this.nextRef() : null; this.ev({ type: 'post', full: w[0] === 'run', ref: this.postRef }); }
+      if (w[0] !== 'late') { this.postRef = this.nextRef(); this.ev({ type: 'post', full: w[0] === 'run', ref: this.postRef }); }
       if (w[1] === 'redirect') return this.ev({ type: 'run', status: 200, data: { ok: true, config: { rev: 1 } }, redirected: true });
       if (w[1] === '503x') return this.ev({ type: 'run', status: 503, data: null });
       const st = Number(w[1]);

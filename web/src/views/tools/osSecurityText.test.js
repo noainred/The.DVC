@@ -540,10 +540,21 @@ describe('반증 13회차 화면 글 — W13-3 모름 알림 확인 · W13-4 주
     const none = T.runStateText({ kind: 'run', id: 'r5', run, src: 'svc', at: 9, stale: false, failing: false, denied: false }, fmt);
     expect(none.band).toBe(off.band);
   });
-  it('W13-3 — 결과를 모르던 지금 점검을 서버가 시작한 것을 확인한 글 · 선택을 푼 사건이면 그 사실을 · 백틱 없음', () => {
-    expect(T.pickRunSeenText(true)).toBe('응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.');
-    expect(T.pickRunSeenText(false)).toBe('응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다.');
-    expect(T.pickRunSeenText(true)).not.toMatch(/`|모릅니다/);
+  it('W13-3 — 결과를 모르던 점검 요청(전체 · 대상 하나)을 서버가 시작한 것을 확인한 글 · 선택을 푼 사건이면 그 사실을 · 백틱 없음', () => {
+    expect(T.runSeenText(true)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.');
+    expect(T.runSeenText(false)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다.');
+    expect(T.runSeenText(true)).not.toMatch(/`|모릅니다/);
+  });
+  it('메인 결정 ② — 결과를 모르는 선택 POST 가 있는 동안(held) 선택 글의 머리는 \'싣지 않습니다\' · 결과 글 끝 · 그 밖은 예전 글 그대로', () => {
+    const held = T.retryStoppedText(true, true, false, true);
+    expect(held.startsWith('정지 대상도 다시 시도 — 고른 상태이지만, 앞서 이 선택을 실어 보낸 지금 점검의 결과를 확인할 때까지 누르는 전체 ‘지금 점검’ 에는 싣지 않습니다(')).toBe(true);
+    expect(held).toMatch(/선택을 풀었다가 다시 고르세요\)\. 앞서 보낸 지금 점검의 응답을 받지 못해 이 선택이 실렸는지 아직 모릅니다/);
+    expect(held).not.toMatch(/한 번만 게스트 계정 거부로 멈춘 VM 도 맨 뒤에 시도합니다|`/);
+    expect(T.retryStoppedText(true, false, 'unseen', true)).toMatch(/에는 싣지 않습니다.*시작하지 않은 것으로 보입니다\(확인 못 함\)/);
+    expect(T.retryStoppedText(true, false, false, false)).toMatch(/^정지 대상도 다시 시도 — 누르는 다음 전체 ‘지금 점검’ 한 번만/);
+    expect(T.retryStoppedText(false, true, 'unread', true)).toBe('');
+    expect(T.heldLine('점검을 시작했습니다 — 대상 1대')).toBe('점검을 시작했습니다 — 대상 1대 · 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(앞서 보낸 지금 점검이 그 선택을 실었는지 아직 모름)');
+    expect(T.heldLine('… 모릅니다 — 다시 읽기로 지금 값을 확인하세요.')).toBe('… 모릅니다 — 다시 읽기로 지금 값을 확인하세요. 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(앞서 보낸 지금 점검이 그 선택을 실었는지 아직 모름).');
   });
   it('W13-4 — 주기 설정 저장값 한 줄(머리에 없는 동시에 점검 · 대상 하나 시한까지) · 값이 없으면 단위 없이 — · 같음 · 다름 글(다르면 저장되지 않았다고 단정하지 않음)', () => {
     const cfg = { enabled: true, schedule: { weekday: 2, hour: 3 }, concurrency: 4, targetTimeoutSec: 120 };

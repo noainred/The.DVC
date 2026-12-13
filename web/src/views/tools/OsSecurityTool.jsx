@@ -23,14 +23,14 @@ import {
   notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
   exceptionUntilText, ratioText, judgedText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
   runStateText, busyText, retryStoppedText, lifeBasisText, itemBasisText, prunedText, expiredKeepText, svcDiagText, sharedParentText,
-  prevScoreText, historyEntryText, resumeText, writeFailText, retryTail, schedSettledText,
+  prevScoreText, historyEntryText, resumeText, writeFailText, retryTail, schedSettledText, heldLine,
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
   syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, shownMsg, runBody, writeFailed, runLocked, settingsOutcome, runOutcome, pickRef,
   schedCompare, schedSameAsSent,
 } from './osSecurityState.js';
-import { initWatch, reduce, timerPlan, runView, pickPending, runRetryOf } from './osSecurityWatch.js';
+import { initWatch, reduce, timerPlan, runView, pickPending, pickHeld, runRetryOf } from './osSecurityWatch.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
 import './osSecurity.css';
 
@@ -131,9 +131,9 @@ export default function OsSecurityTool() {
     const requested = requestedCount(targetIds);   // 같은 id 는 한 번(서버와 같게 — W4-5)
     try {
       // 보낸 차례(응답의 값이 언제 것인지 — W7-1)와 이 POST 가 '정지 대상도 다시 시도' 를 싣는지 · 그 표지(W12-1 — 서버가 그 회차에 돌려준다)를 상태 기계에 적고
-      // 그 값으로 본문을 만든다(선택은 상태 기계의 것 · 표지는 POST 마다 새로 — 상태 기계는 무작위를 쓰지 않는다)
+      // 그 값으로 본문을 만든다(선택은 상태 기계의 것 · 표지는 모든 POST 에 POST 마다 새로 — 13회차 메인 결정 ① · 상태 기계는 무작위를 쓰지 않는다)
       const full = !(Array.isArray(targetIds) && targetIds.length > 0);
-      const sent = send({ type: 'post', full, ref: full ? pickRef() : null });
+      const sent = send({ type: 'post', full, ref: pickRef() });
       const body = runBody(targetIds, sent?.post?.retry === true, sent?.post?.ref);
       const r = await sendJsonStatus('/tools/os-security/run', 'POST', body).catch(writeFailed);
       const o = runOutcome(r);                     // writeOutcome 한 벌(W12-2) — 시작 · 시작하지 않음 · 모름(앞단이 넘긴 응답 · 알아볼 수 없는 2xx · 답 없음 · 5xx)
@@ -142,7 +142,9 @@ export default function OsSecurityTool() {
       const st = send({ type: 'run', status: r.status, data: r.data, redirected: !!r.redirected });
       const seq = st && st.notice ? st.notice.seq : null;   // 이 응답이 세운 알림(post 가 앞 알림을 치웠다)
       const useq = st && st.unk ? st.unk.seq : null;        // 결과 모름 알림 — 서버가 그 POST 의 표지를 가진 회차를 보이면 상태 기계가 '확인함' 으로 바꾼다(W13-3)
-      if (o === 'ok') setMsg({ tone: 'ok', seq, from, fromName, text: runStartedText(r.data, requested) });
+      // 결과를 모르는 선택 POST 가 있어 이 요청에 선택을 싣지 않았으면(P5 · 메인 결정 ②) 결과 글 끝에 그 사실을
+      const tail = (t) => (sent?.post?.held ? heldLine(t) : t);
+      if (o === 'ok') setMsg({ tone: 'ok', seq, from, fromName, text: tail(runStartedText(r.data, requested)) });
       else {
         // no-targets 는 그 요청의 사유로(다른 VM 수 '요청하지 않음 N' 을 싣지 않는다 — W3-8) · 세우는 중의 409 busy 는 띠와 같은 말로(W6-3) · 그 밖은 서버 글 ·
         // 결과를 모르면 성공 글을 쓰지 않는다(W12-2)
@@ -150,7 +152,7 @@ export default function OsSecurityTool() {
         const nt = is409 && r.data?.error === 'no-targets' ? noTargetsText(r.data, requested) : null;
         const text = nt || (is409 ? busyText(r.data) : null) || writeFailText(r, o, '점검을 시작했는지');
         const busy = is409 && r.data?.error === 'busy';
-        setMsg({ tone: o === 'unknown' ? 'warn' : 'bad', seq: busy ? seq : o === 'unknown' ? useq : null, from, fromName, text });
+        setMsg({ tone: o === 'unknown' ? 'warn' : 'bad', seq: busy ? seq : o === 'unknown' ? useq : null, from, fromName, text: tail(text) });
       }
     } finally { setRunBusy(false); }
   }, [send]);
@@ -194,7 +196,7 @@ export default function OsSecurityTool() {
         </div>
       </div>
       {/* 모바일에는 title 이 없다 — 고른 동안 무엇이 달라지는지 보이는 글로 */}
-      {canWrite && w.pick.on && <p className="oss-dim">{retryStoppedText(true, pickPending(w), w.pick.lapsed)}</p>}
+      {canWrite && w.pick.on && <p className="oss-dim">{retryStoppedText(true, pickPending(w), w.pick.lapsed, pickHeld(w, Date.now()))}</p>}
       {/* 다시 읽기 실패 — 가진 화면(편집 · 열린 폼 · 서 있던 탭)을 두고, 보이는 값이 언제 것인지 밝힌다(반증 R2) */}
       {stale && <div className="oss-msg oss-stale" role="status" style={{ borderColor: toneVar('warn') }}><span>새로 읽지 못했습니다 — 보이는 값은 {fmtTime(infoAt)} 기준입니다({stale.text})</span><button type="button" className="btn" onClick={reloadAll}>다시 읽기</button></div>}
       {notInst && (

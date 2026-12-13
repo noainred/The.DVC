@@ -31,15 +31,15 @@
  *            wait(가장 나중에 그 선택을 실은 POST 의 결과 기다림 { no: POST 번호, ref: 그 POST 의 표지 clientRef, until: 기다림의 끝(응답이 결과를 모를 때 정함 — 가는 동안 null),
  *            read: 시한 **뒤에 보낸** 읽기가 닿음(성공 · 실패), seen: 그 가운데 '보이지 않음' 의 근거인 본문을 받음(목록 recentRefs 를 실었거나 · 옛 응답 꼴이면 시한 +
  *            마지막 읽기 시계까지 보낸 것), due: 시한이 지났는데 시한 뒤에 보낸 읽기가 아직 없음(마지막 읽기를 곧바로 — timerPlan 'pick' 0) } | null) ·
- *            refs(이 선택으로 보낸 POST 들의 표지 [{ ref, no, at: 보낸 시각 }] — 서버가 시작하지 않았다고 답했거나 선택을 싣지 않았다고 한 것은 뺀다 · 최근 PICK_REFS_MAX 개 ·
- *            PICK_REFS_TTL_MS 안 · 사람이 선택을 바꾸거나 풀리면 비운다) ·
+ *            refs(이 선택으로 보낸 POST 들의 표지 [{ ref, no, at: 보낸 시각 }] — 서버가 시작하지 않았다고 답했거나 선택을 싣지 않았다고 한 것은 뺀다 · PICK_REFS_TTL_MS 안 ·
+ *            사람이 선택을 바꾸거나 풀리면 비운다 · 기억이나 기다림이 있는 동안은 선택을 싣지 않아(P5) 많아야 하나 — PICK_REFS_MAX 는 방어 상한) ·
  *            lapsed(시한까지 증거가 없어 기다림을 내림 — 'unseen' 시한 뒤에 보낸 읽기의 본문이 그 회차를 보이지 않음 · 'unread' 시한 뒤에 보낸 읽기가 닿았으나 그런 본문이
  *            없음 · 내린 뒤 목록을 실은 성공 응답이 기억한 표지를 보이지 않으면 'unread' → 'unseen' · 화면 글 · 다음 선택 · POST 에서 지움).
  *            반증 12회차 W12-1(사용자 결정 4 · 계약 C8 · 메인 결정 2026-12-13): 11회차 판은 화면이 202 에서만 풀어 응답을 잃으면(서버는 회차를 시작함) 선택이 남아
  *            다음 전체 점검에 또 실렸다 — 서버가 **이 화면이 보낸 표지를 가진** 회차를 보이면 푼다(P1 ~ P4). 시계를 견주지 않는다(보낸 시각 ± 폭은 남의 회차를 내 것으로
  *            볼 수 있었다). 반증 13회차 W13-1: 12회차 판은 기다림의 표지 하나만 대조해, 시한으로 내린 뒤 · 다시 누른 POST 가 기다림을 덮은 뒤(409 busy)에 닿은 증거로
  *            풀지 못했다 — 표지를 기억한다(refs). 알림(notice)처럼 수명을 여기서만 정한다(8회차 교훈: 화면이 수명을 쥐면 속성 시험이 보지 못한다)
- *   unk      결과를 모르는 지금 점검(writeOutcome 'unknown') 알림 { seq(화면 알림의 seq — noticeSeq 를 함께 센다), ref(그 POST 의 표지 — 선택을 실은 POST 만 · 계약 C8),
+ *   unk      결과를 모르는 지금 점검(writeOutcome 'unknown') 알림 { seq(화면 알림의 seq — noticeSeq 를 함께 센다), ref(그 POST 의 표지 — 모든 지금 점검 POST · 13회차 메인 결정 ①),
  *            seen: null | { released }(서버가 그 표지의 회차를 보였다 — 그 사건에 선택을 풀었나) } | null — 새 POST 가 지운다(반증 13회차 W13-3: 서버가 그 회차를 보여
  *            선택까지 풀었는데 '시작했는지 모릅니다' 가 남았다 — 글은 화면이 osSecurityState shownMsg 로)
  *   ends     회차 끝 처리 수(화면: 보이는 탭 다시 읽기) · out: 이번 사건이 보낸 요청 [{ path, no }](실행기가 그대로 보낸다)
@@ -47,8 +47,8 @@
  * 사건(ev.now — 그 순간의 시각. '보냄' 은 따로 사건이 아니다: 보내기로 정한 그 사건 안에서 번호를 정하고 out 에 싣는다):
  *   open · reload(머리 · 한 줄 · **오류 상자**의 다시 읽기 — 사람의 동작 · 반증 10회차 W10-1) → 전체 현황 + /service · reloadBase(쓰기 성공) → 전체 현황
  *   (오류 상자 중이면 다시 읽기처럼 + /service — 반증 11회차 L-1)
- *   post { full, ref }(화면이 POST /run 을 보냄 — 번호 · 전체 점검이고 선택이 켜져 있으면 선택과 표지(ref — 화면이 crypto 로 만든다)를 싣는지 post.retry ·
- *   post.ref 로 돌려준다 — 화면은 그 값으로 본문을 만든다) ·
+ *   post { full, ref }(화면이 POST /run 을 보냄 — 번호 · 표지(ref — 화면이 crypto 로 POST 마다 만든다 · 모든 POST 에 실음 — 13회차 메인 결정 ①) · 전체 점검이고 선택이
+ *   켜져 있고 결과를 모르는 선택 POST 가 없으면 선택을 싣는지 post.retry · 그런 POST 가 있어 싣지 않았으면 post.held(P5) 로 돌려준다 — 화면은 그 값으로 본문 · 글을 만든다) ·
  *   run { status, data, redirected }(그 응답 — osSecurityState runOutcome 이 가른다: 202 · 409 busy(runId | null) · 409 no-targets · 시작하지 않음 · 모름) ·
  *   pick { on }(사람이 '정지 대상도 다시 시도' 를 고르거나 풂 — 기다림 · 기억한 표지를 비운다)
  *   reply { path, no, r }(readJson 결과 — 성공 · 503 · 실패 · 403. 401 은 상태 없는 실패로 닿는다 — isDenied) ·
@@ -110,6 +110,10 @@
  *   |     | 모르면(답 없음 · 5xx · 앞단이 넘긴 응답) 기다림을 두고(시한 until = 그 응답 + PICK_SETTLE_MS) 진행을 한 번 묻는다(사람의 동작 — I9) |
  *   | P3  | 기다림(pick.wait) · 기억(pick.refs)은 선택이 켜져 있을 때만 있다 — 사람이 선택을 바꾸면 둘 다 비운다(그 뒤의 증거로 사람의 새 선택을 풀지 않는다) ·
  *   |     | 이 상태 기계는 POST 를 보내지 않는다(자동으로 다시 보내지 않음 — 화면의 '지금 점검' 클릭만) |
+ *   | P5  | 결과를 모르는 선택 POST 가 있는 동안(기다림 · 시간 상한 안의 기억한 표지) 다시 누른 전체 점검은 선택을 싣지 않는다(post.held · 화면은 글로 밝힌다 —
+ *   |     | 13회차 메인 결정 ②: 앞 회차가 정지 대상을 이미 시도했을 수 있어 두 번 시도하지 않게). 그래서 기억은 많아야 하나다. 다시 싣는 것은 증거로 정해진 뒤
+ *   |     | (풀림 · 시작하지 않음 · 선택 없음) · 사람이 선택을 바꾼 뒤(기억을 비움 — 사람의 새 판단) · 기억의 시간 상한이 지난 뒤뿐이다. 표지는 모든 POST 에 싣되
+ *   |     | 선택을 푸는 증거는 기억한(선택을 실은) 표지 · retryStopped:true 인 회차뿐이다(모름 알림의 '확인함' 과 섞지 않는다) |
  *   | P4  | 기다림에는 시한이 있다(루트 규칙 '보류에는 반드시 시한') — 시한 **뒤에 보낸** 읽기가 닿은 뒤(성공 · 실패), 그 응답이 서버가 회차를 세우는 중이라 하지 않고
  *   |     | 가는 요청이 없으면 기다림을 내리고 선택은 남긴다(lapsed — '시작하지 않은 것으로 보입니다(확인 못 함)' 는 그 읽기의 본문이 근거일 때(wait.seen) · 아니면
  *   |     | '확인하지 못했습니다'). 시한 전에 보내 시한 뒤에 닿은 응답으로는 내리지 않는다(반증 13회차 W13-2: 읽기가 모두 성공했는데 '읽지 못해' 로 내렸다) — 지켜보는
@@ -330,8 +334,9 @@ const recentRefsOf = (body) => {
 };
 /**
  * 그 회차(run — id 로 찾는다)에 '정지 대상도 다시 시도' 가 실렸나 — 가진 응답(진행 조회 · 전체 현황 · 503 본문)의 실행 상태(running · last · recentRefs)에서 같은 id 를 찾아
- * 서버 값 retryStopped(계약 C8 — 모든 판본에 실림)를 돌려준다. 찾지 못하거나 칸이 참거짓이 아니면 null — 화면은 표지를 붙이지 않는다(사용자 결정 3 · 반증 13회차:
- * 진행 띠 · 마지막 회차 줄에 그 회차에 선택이 실렸음을 보인다 · 칸이 없으면 지금처럼). 보안 서비스의 회차 기록(overview.lastRun)에는 그 칸이 없어 실행기 칸으로 찾는다.
+ * 서버 값 retryStopped(계약 C8 — 모든 판본에 실림)를 돌려준다. 실행기 칸에 없으면 그 회차 기록 자신의 칸(run.retryStopped — 계약 C11: 보안 서비스 회차 기록 ·
+ * 현황 lastRun 이 싣는다 · 포탈이 다시 시작해 실행기 칸이 비어도 남는다)으로. 둘 다 없거나 참거짓이 아니면 null — 화면은 표지를 붙이지 않는다(사용자 결정 3 ·
+ * 반증 13회차: 진행 띠 · 마지막 회차 줄에 그 회차에 선택이 실렸음을 보인다 · 칸이 없는 옛 응답이면 지금처럼).
  */
 export function runRetryOf(s, run) {
   const id = run && typeof run === 'object' ? run.id : null;
@@ -339,7 +344,7 @@ export function runRetryOf(s, run) {
   for (const b of [s.svc.body, s.base.body || s.base.down]) {
     for (const x of [...runsOf(b), ...(recentRefsOf(b) || [])]) if (x.id === id && typeof x.retryStopped === 'boolean') return x.retryStopped;
   }
-  return null;
+  return typeof run.retryStopped === 'boolean' ? run.retryStopped : null;
 }
 /** 이 응답이 보인, 표지(refSet 의 것)를 가진 회차들(running · last · recentRefs). 표지 꼴이 아닌 값은 넣지 않는다(꼴이 틀린 POST 는 표지 없이 기다린다). */
 const shownOf = (refSet, body) => (refSet.size ? [...runsOf(body), ...(recentRefsOf(body) || [])].filter((x) => isPickRef(x.clientRef) && refSet.has(x.clientRef)) : []);
@@ -360,6 +365,10 @@ export function pickProof(pick, body) {
 }
 /** 선택을 실은 지금 점검의 결과를 아직 모르나 — 기다림에 시한이 정해졌다(그 POST 의 응답이 결과를 모름). 화면 글(retryStoppedText)이 쓴다. */
 export const pickPending = (s) => !!s.pick.wait && s.pick.wait.until != null;
+/** 선택이 켜져 있고 결과를 모르는 선택 POST 가 있나(기다림 · 시간 상한 안의 기억한 표지) — 그동안 전체 점검은 선택을 싣지 않는다(P5). live: 시간 상한을 걸은 기억. */
+const pickHeldOf = (pick, live) => !!pick.on && (live.length > 0 || !!pick.wait);
+/** 화면 글(retryStoppedText) — 지금 누르는 전체 점검에 선택이 실리지 않나(P5 · 보냄 사건과 같은 판정). now: 시간 상한(그 시각의 기억). */
+export const pickHeld = (s, now) => pickHeldOf(s.pick, liveRefs(s.pick.refs, now));
 /** 풂 — 선택 · 기다림 · 기억을 비운다. 결과를 모르던 지금 점검(unk)이 그 표지의 POST 면 알림을 '확인함 · 풂' 으로(W13-3). */
 function released(s, ref) {
   const u = s.unk;
@@ -402,7 +411,7 @@ function withPick(s, path, r, now, sentAt) {
   }
   return put({ ...pick, wait: null, lapsed: seen ? 'unseen' : 'unread' });
 }
-/** 결과를 모르는 지금 점검(unk)의 표지를 가진 회차가 보이면 '확인함'(풀지 않은 사건 — 사람이 선택을 바꾼 뒤 · 선택을 싣지 않은 회차). 푼 사건은 released 가 적었다. */
+/** 결과를 모르는 지금 점검(unk)의 표지를 가진 회차가 보이면 '확인함'(선택 없는 POST · 풀지 않은 사건 — 사람이 선택을 바꾼 뒤 · 선택을 싣지 않은 회차). 푼 사건은 released 가 적었다. */
 function withUnk(s, path, r) {
   const u = s.unk;
   if (!u || u.seen || !isPickRef(u.ref)) return s;
@@ -510,7 +519,7 @@ function onRun(s, ev, now) {
     const pick = o === 'refused' ? forget(waited ? { ...s.pick, wait: null } : s.pick) : !waited ? s.pick : { ...s.pick, wait: { ...s.pick.wait, until: (Number.isFinite(now) ? now : 0) + PICK_SETTLE_MS } };
     const n = { ...begin(s), post: null, pick };
     if (o !== 'unknown') return n;
-    const unk = { seq: n.noticeSeq + 1, ref: s.post.ref, seen: null };   // post.ref 는 선택을 실은 전체 점검의 표지일 때만 있다('post' 사건 — 그 밖은 null)
+    const unk = { seq: n.noticeSeq + 1, ref: s.post.ref, seen: null };   // 모든 POST 의 표지(13회차 ①) — 그 표지의 회차가 보이면 '확인함'(선택을 푸는 증거와는 따로)
     return send({ ...n, noticeSeq: unk.seq, unk }, 'svc', now);
   }
   const d = ev.data && typeof ev.data === 'object' ? ev.data : {};
@@ -587,11 +596,16 @@ function transition(s, ev, now) {
     // 선택과 표지를 싣는다(post.retry · post.ref — 화면은 그 값으로 본문을 만든다 · runBody) · 기다림을 이 POST 로 새로 세운다(P1 — 표지 · 시한은 응답이 정함)
     case 'post': {
       const n = begin(s); const no = n.ord + 1;
-      const retry = ev.full === true && s.pick.on;
-      const ref = retry && isPickRef(ev.ref) ? ev.ref : null;
-      // 선택을 실으면 그 표지를 기억한다(최근 PICK_REFS_MAX 개 · 보낸 지 PICK_REFS_TTL_MS 안 — P2 · W13-1). 앞 지금 점검의 모름 알림(unk)도 치운다
-      const refs = ref ? [...liveRefs(s.pick.refs, now), { ref, no, at: now }].slice(-PICK_REFS_MAX) : s.pick.refs;
-      return { ...n, ord: no, post: { no, at: now, retry, ref }, notice: null, unk: null, pick: retry ? { ...s.pick, wait: { no, ref, until: null }, lapsed: false, refs } : s.pick };
+      // 표지는 모든 지금 점검 POST 에(메인 결정 · 13회차 ① — 선택 없는 전체 · 대상 하나 다시 점검의 결과 모름도 그 표지의 회차로 확인) · 선택은 전체 점검이고 켜져 있고
+      // 결과를 모르는 선택 POST 가 없을 때만 싣는다(held — 13회차 ② · P5: 앞 회차가 정지 대상을 이미 시도했을 수 있어 계정 잠금 쪽으로 보수적으로)
+      const ref = isPickRef(ev.ref) ? ev.ref : null;
+      const live = liveRefs(s.pick.refs, now);
+      const held = ev.full === true && pickHeldOf(s.pick, live);
+      const retry = ev.full === true && s.pick.on && !held;
+      // 선택을 실으면 그 표지를 기억한다(P2 · W13-1 — held 때문에 기억은 많아야 하나 · PICK_REFS_MAX 는 방어 상한). 앞 지금 점검의 알림(notice · unk)도 치운다
+      const refs = retry && ref ? [...live, { ref, no, at: now }].slice(-PICK_REFS_MAX) : live;
+      const pick = retry ? { ...s.pick, wait: { no, ref, until: null }, lapsed: false, refs } : refs === s.pick.refs ? s.pick : { ...s.pick, refs };
+      return { ...n, ord: no, post: { no, at: now, retry, ref, held }, notice: null, unk: null, pick };
     }
     // 사람이 선택을 바꿈 — 기다림 · 시한 표지 · 기억한 표지는 비운다(그 뒤의 증거로 사람의 새 선택을 풀지 않는다 · P3). 같은 값이면 아무것도 바꾸지 않는다(체크 칸은
     // 늘 뒤집어 보낸다 — 켜는 때는 꺼져 있었으니 기다림 · 기억이 없다 · P3 '기다림 · 기억 ⇒ 켜짐' 을 속성 시험이 매 단계 검사)

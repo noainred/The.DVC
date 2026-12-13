@@ -1252,9 +1252,10 @@ test('W11-1 · W11-6 — 정지 대상 선택: 고른 동안 글 · 시작하지
   await tab(page, '대상별'); await page.locator('.oss-row', { hasText: 'vm-a' }).click(); await waitVisible(page, '.oss-detail .oss-kpis');
   await page.locator('.oss-detail button', { hasText: '이 대상만 다시 점검' }).click(); await api.waitCount('POST /run', n0 + 2); await settle(page, 6);
   const got = bodies(api, 'POST /run');
-  const want = ['{"retryStopped":true,"clientRef":"<ref>"}', '{"retryStopped":true,"clientRef":"<ref>"}', '{}', '{"targetIds":["t-a"]}'];
+  // (13회차 메인 결정 ①: 표지는 모든 POST 에 — 예전 기대값 '{}' · '{"targetIds":["t-a"]}')
+  const want = ['{"retryStopped":true,"clientRef":"<ref>"}', '{"retryStopped":true,"clientRef":"<ref>"}', '{"clientRef":"<ref>"}', '{"targetIds":["t-a"],"clientRef":"<ref>"}'];
   check1(JSON.stringify(got) === JSON.stringify(want), `지금 점검 본문이 다릅니다 — ${got.join(' · ')}(기대 ${want.join(' · ')} — J2 · J3 · J13 · W11-1 · 표지)`);
-  check1(new Set(refsOf(api)).size === 2, `선택을 실은 두 POST 의 표지가 같습니다(${refsOf(api).join(' · ')})`);
+  check1(new Set(refsOf(api)).size === 4, `POST 마다 표지가 새로가 아닙니다(${refsOf(api).join(' · ')})`);
   check1(await runBox(page).isChecked(), '대상 하나 다시 점검이 정지 대상 선택을 건드렸습니다');
 });
 
@@ -1519,17 +1520,30 @@ test('W12-1 — 정지 대상 선택: 202 를 잃어도 서버가 그 선택을 
   await settle(page, 6);
   check1(await runBox(page).isChecked(), '선택이 없는 다른 회차를 봤는데 선택이 풀렸습니다(계약 C8 — 내 선택은 쓰이지 않았다)');
   await waitVisible(page, '.oss > p.oss-dim', { hasText: '응답을 받지 못해 이 선택이 실렸는지 아직 모릅니다' }, '결과를 모르는 동안의 글이 없습니다');
-  // 그 회차가 끝난 뒤 다시 누르면 선택이 실리고, 그 202(retryStopped:true)가 푼다
+  // 그 회차가 끝난 뒤 다시 누르면 — 13회차 메인 결정 ②: 앞 선택 POST 의 결과를 아직 모르므로 선택을 싣지 않고(글로 밝힘) 선택은 남는다.
+  // (예전 기대값: 넷째 POST 가 선택을 싣고 그 202 가 풀었다 — 앞 POST 가 이미 정지 대상을 시도했다면 두 번이 된다)
   running = null;
   await fireNext(page, api, 'GET /service', '/service'); await waitHidden(page, '.oss-run');
   check1(await runBox(page).isChecked(), '회차가 끝났는데 선택이 풀렸습니다');
-  api.handlers['POST /run'] = () => ({ status: 202, body: { ok: true, started: true, runId: 'r7', planned: 100, skipped: {}, retryStopped: true } });
-  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 4); await settle(page, 6);
+  await waitVisible(page, '.oss > p.oss-dim', { hasText: '결과를 확인할 때까지 누르는 전체 ‘지금 점검’ 에는 싣지 않습니다' }, '결과를 모르는 선택 POST 가 있는데 다음 점검에 싣지 않는다는 글이 없습니다(메인 결정 ②)');
+  api.handlers['POST /run'] = () => ({ status: 202, body: { ok: true, started: true, runId: 'r7', planned: 100, skipped: {}, retryStopped: false } });
+  running = { ...runOf('r7', 1), retryStopped: false };   // 서버: 선택 없는 r7 이 돈다(시작 알림은 그 회차를 지켜보는 동안 보인다)
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 4);
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '점검을 시작했습니다 — 대상 100대 · 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(앞서 보낸 지금 점검이 그 선택을 실었는지 아직 모름)' }, '선택을 싣지 않은 POST 의 결과 글에 그 사실이 없습니다(메인 결정 ②)');
+  await settle(page, 6);
+  check1(await runBox(page).isChecked(), '선택을 싣지 않은 POST 의 202 인데 선택이 풀렸습니다');
+  // 사람이 선택을 풀었다가 다시 고르면 다시 싣는다 — 그 202(retryStopped:true · 그 POST 의 표지)가 푼다
+  running = null; await fireNext(page, api, 'GET /service', '/service');
+  await waitHidden(page, '.oss-run', undefined, '끝난 r7 의 띠가 남았습니다'); await settle(page, 4);
+  await runBox(page).uncheck(); await runBox(page).check(); await settle(page);
+  check1(!(await visible(page, '.oss > p.oss-dim', { hasText: '에는 싣지 않습니다' })), '선택을 다시 골랐는데 싣지 않는다는 글이 남았습니다');
+  api.handlers['POST /run'] = () => ({ status: 202, body: { ok: true, started: true, runId: 'r8', planned: 100, skipped: {}, retryStopped: true } });
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 5); await settle(page, 6);
   check1(!(await runBox(page).isChecked()), '선택을 실은 회차의 202(retryStopped:true · 그 POST 의 표지)인데 선택이 남았습니다');
   const got = bodies(api, 'POST /run');
-  const want = ['{"retryStopped":true,"clientRef":"<ref>"}', '{}', '{"retryStopped":true,"clientRef":"<ref>"}', '{"retryStopped":true,"clientRef":"<ref>"}'];
-  check1(JSON.stringify(got) === JSON.stringify(want), `지금 점검 본문이 다릅니다 — ${got.join(' · ')}(기대 ${want.join(' · ')} — W12-1)`);
-  check1(new Set(refsOf(api)).size === 3, `선택을 실은 POST 마다 표지가 새로가 아닙니다(${refsOf(api).join(' · ')})`);
+  const want = ['{"retryStopped":true,"clientRef":"<ref>"}', '{"clientRef":"<ref>"}', '{"retryStopped":true,"clientRef":"<ref>"}', '{"clientRef":"<ref>"}', '{"retryStopped":true,"clientRef":"<ref>"}'];
+  check1(JSON.stringify(got) === JSON.stringify(want), `지금 점검 본문이 다릅니다 — ${got.join(' · ')}(기대 ${want.join(' · ')} — W12-1 · 메인 결정 ① ②)`);
+  check1(new Set(refsOf(api)).size === 5, `POST 마다 표지가 새로가 아닙니다(${refsOf(api).join(' · ')})`);
 });
 
 test('W12-1(메인 결정 — 표지 · 시한) — 응답을 잃은 뒤 서버가 남의 표지(선택을 실은 남의 회차)만 보이면 풀지 않고, 시한까지 내 회차가 보이지 않으면 기다림을 내려 \'시작하지 않은 것으로 보입니다(확인 못 함)\' · 선택은 남는다 · 그 뒤 요청 없음', async ({ page, api }) => {
@@ -1679,7 +1693,7 @@ test('W13-1 ① · W13-3 · 결정 3 — 응답을 잃고 읽기가 시한 넘�
   await head(page, '다시 읽기').click(); await settle(page, 10);
   check1(!(await runBox(page).isChecked()), '시한으로 내린 뒤 다시 읽기가 내 표지의 회차를 보였는데 선택이 남았습니다(W13-1 — 다음 전체 점검에 또 실린다)');
   check1(!(await visible(page, '.oss > p.oss-dim', { hasText: '정지 대상도 다시 시도 —' })), '선택이 풀렸는데 정지 대상 글이 남았습니다');
-  await waitVisible(page, '.oss > .oss-msg', { hasText: '응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.' }, "서버가 그 POST 의 회차를 보였는데 '시작했는지 모릅니다' 가 남았습니다(W13-3)");
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.' }, "서버가 그 POST 의 회차를 보였는데 '시작했는지 모릅니다' 가 남았습니다(W13-3)");
   check1(!(await visible(page, '.oss > .oss-msg', { hasText: '모릅니다' })), "확인했는데 '모릅니다' 글이 남았습니다(W13-3)");
   // 결정 3 — 머리 · 전체 현황 마지막 회차 줄에 그 회차의 표지
   await waitVisible(page, '.oss-head .oss-dim', { hasText: '마지막 회차 ' }, '머리에 마지막 회차가 없습니다');
@@ -1691,7 +1705,7 @@ test('W13-1 ① · W13-3 · 결정 3 — 응답을 잃고 읽기가 시한 넘�
   api.handlers['POST /run'] = () => ({ status: 409, body: { ok: false, error: 'no-targets', message: '점검할 대상이 없습니다', skipped: {} } });
   await head(page, '지금 점검').click(); await api.waitCount('POST /run', 2); await settle(page, 6);
   const got = bodies(api, 'POST /run');
-  check1(JSON.stringify(got) === JSON.stringify(['{"retryStopped":true,"clientRef":"<ref>"}', '{}']), `지금 점검 본문이 다릅니다 — ${got.join(' · ')}(W13-1 — 쓰인 선택이 또 실림)`);
+  check1(JSON.stringify(got) === JSON.stringify(['{"retryStopped":true,"clientRef":"<ref>"}', '{"clientRef":"<ref>"}']), `지금 점검 본문이 다릅니다 — ${got.join(' · ')}(W13-1 — 쓰인 선택이 또 실림)`);
 });
 test('W13-1 ② · 결정 3 — 응답을 잃고 진행 조회도 끊긴 뒤 곧바로 다시 누름 → 409 busy(도는 것은 앞 POST 의 회차): 그 회차의 진행 응답이 앞 표지를 보이면 풀린다 · 띠에 \'정지 대상도 시도\' · 끝난 뒤 본문은 {}(실제 서버 s5 장면)', async ({ page, api }) => {
   await api.waitCount('GET /service', 1); await settle(page);
@@ -1705,9 +1719,11 @@ test('W13-1 ② · 결정 3 — 응답을 잃고 진행 조회도 끊긴 뒤 곧
   await waitVisible(page, '.oss > .oss-msg', { hasText: '점검을 시작했는지 모릅니다' });
   await api.waitCount('GET /service', v0 + 1); await settle(page, 6);
   check1(await runBox(page).isChecked() && !(await visible(page, '.oss-run')), '진행 조회가 끊겼는데 선택이 풀렸거나 띠가 떴습니다(장면 전제)');
-  // 곧바로 다시 누름 — 서버: 이미 r5 가 돈다
+  // 곧바로 다시 누름 — 서버: 이미 r5 가 돈다 · 메인 결정 ②: 앞 POST 의 결과를 모르므로 이 POST 에는 선택을 싣지 않는다(글로 밝힘)
+  await waitVisible(page, '.oss > p.oss-dim', { hasText: '결과를 확인할 때까지 누르는 전체 ‘지금 점검’ 에는 싣지 않습니다' }, '결과를 모르는 선택 POST 가 있는데 다시 누르면 싣지 않는다는 글이 없습니다(메인 결정 ②)');
   api.handlers['POST /run'] = () => ({ status: 409, body: { ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: 'r5' } });
   await head(page, '지금 점검').click(); await api.waitCount('POST /run', 2);
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '점검이 이미 돌고 있습니다 · 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다' }, '선택을 싣지 않은 다시 누름의 결과 글에 그 사실이 없습니다(메인 결정 ②)');
   await waitVisible(page, '.oss-run', { hasText: '2 / 100대' }, '409 busy 뒤 그 회차의 띠가 없습니다'); await settle(page, 6);
   check1(!(await runBox(page).isChecked()), '도는 회차가 앞 POST 의 표지 · 선택을 보이는데 선택이 남았습니다(W13-1 — 그 회차가 끝나면 다음 전체 점검에 또 실린다)');
   const band = await el(page, '.oss-run').innerText();
@@ -1718,9 +1734,10 @@ test('W13-1 ② · 결정 3 — 응답을 잃고 진행 조회도 끊긴 뒤 곧
   api.handlers['POST /run'] = () => ({ status: 409, body: { ok: false, error: 'no-targets', message: '점검할 대상이 없습니다', skipped: {} } });
   await head(page, '지금 점검').click(); await api.waitCount('POST /run', 3); await settle(page, 6);
   const got = bodies(api, 'POST /run');
-  const want = ['{"retryStopped":true,"clientRef":"<ref>"}', '{"retryStopped":true,"clientRef":"<ref>"}', '{}'];
-  check1(JSON.stringify(got) === JSON.stringify(want), `지금 점검 본문이 다릅니다 — ${got.join(' · ')}(기대 ${want.join(' · ')} — W13-1)`);
-  check1(new Set(refsOf(api)).size === 2, `다시 누른 POST 의 표지가 앞 POST 와 같습니다(${refsOf(api).join(' · ')})`);
+  // (13회차 메인 결정 ① ②: 다시 누른 POST 는 선택 없이 표지만 · 끝난 뒤 POST 도 표지만 — 예전 기대값은 둘째가 선택을 실었고 셋째는 '{}')
+  const want = ['{"retryStopped":true,"clientRef":"<ref>"}', '{"clientRef":"<ref>"}', '{"clientRef":"<ref>"}'];
+  check1(JSON.stringify(got) === JSON.stringify(want), `지금 점검 본문이 다릅니다 — ${got.join(' · ')}(기대 ${want.join(' · ')} — W13-1 · 메인 결정 ②)`);
+  check1(new Set(refsOf(api)).size === 3, `POST 마다 표지가 새로가 아닙니다(${refsOf(api).join(' · ')})`);
 });
 test('W13-2 — 남의 회차를 지켜보는 동안 시한 전에 보낸 폴링이 시한 뒤에 닿으면 내리지 않고, 다음 폴링(시한 뒤에 보냄)이 \'시작하지 않은 것으로 보입니다\' 로 내린다(읽기는 모두 성공)', async ({ page, api }) => {
   await api.waitCount('GET /service', 1); await settle(page);
@@ -1778,6 +1795,54 @@ test('W13-4 — 주기 설정 저장의 응답을 잃은 뒤 다시 읽기: 서�
   await waitVisible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: '보낸 주기 점검 설정과 다릅니다 — 지금 서버 값: 자동 점검 꺼짐 · 화요일 02시(한국 시각) · 동시에 점검 6 · 대상 하나 시한 120초' }, '다시 읽은 값이 보낸 값과 다른데 서버 값을 보이지 않았습니다(W13-4)');
   check1(await visible(page, '.oss-pane:not([hidden]) .oss-dim', { hasText: '저장하지 않은 바꿈이 있습니다' }), '서버 값이 칸과 다른데 바꿈 표시가 사라졌습니다');
   check1(await conc().inputValue() === '5', `다른데 칸이 서버 값으로 덮였습니다(${await conc().inputValue()})`);
+});
+
+// ── 13회차 메인 결정 ① ③ — 선택 없는 점검 요청의 '모릅니다' 도 그 표지의 회차로 확인(선택 해제와 섞지 않음) · 마지막 회차 표지는 회차 기록 칸으로도 ──────────────
+test('메인 결정 ① — 선택 없는 전체 점검 · 대상 하나 다시 점검의 응답을 잃어도 서버가 그 표지의 회차를 보이면 \'모릅니다\' 가 확인 글로(선택은 건드리지 않음)', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  const sv = liveServer(api);
+  // 전체 점검(선택 없음) — 응답을 잃음 · 서버는 그 표지로 r5 를 시작(선택 없음)
+  let post = api.hold('POST /run');
+  await head(page, '지금 점검').click(); let sentE = await post.arrived;
+  check1(typeof sentE.body?.clientRef === 'string' && sentE.body.retryStopped === undefined, `선택 없는 전체 점검 본문이 다릅니다(${JSON.stringify(sentE.body)})`);
+  sv.running = { ...runOf('r5', 2), retryStopped: false, clientRef: sentE.body.clientRef }; sv.refs = [refEntry(sv.running)];
+  post.reply('abort');
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다.' }, "선택 없는 점검의 회차가 보였는데 '모릅니다' 가 남았습니다(메인 결정 ①)");
+  check1(!(await visible(page, '.oss > .oss-msg', { hasText: '선택을 풀었습니다' })), '선택 없는 점검인데 선택을 풀었다고 합니다');
+  sv.last = { ...sv.running, done: 100, finished: T0 + 10_000 }; sv.running = null;
+  await fireNext(page, api, 'GET /service', '/service'); await waitHidden(page, '.oss-run'); await settle(page, 4);
+  // 대상 하나 다시 점검(상세) — 선택을 고른 채(선택은 대상 하나에 실리지 않는다) 응답을 잃음 · 서버는 그 표지로 r6
+  await runBox(page).check(); await settle(page);
+  await tab(page, '대상별'); await page.locator('.oss-row', { hasText: 'vm-a' }).click(); await waitVisible(page, '.oss-detail .oss-kpis');
+  post = api.hold('POST /run');
+  await page.locator('.oss-detail button', { hasText: '이 대상만 다시 점검' }).click(); sentE = await post.arrived;
+  check1(JSON.stringify(Object.keys(sentE.body || {})) === '["targetIds","clientRef"]', `대상 하나 다시 점검 본문이 다릅니다(${JSON.stringify(sentE.body)} — 메인 결정 ①)`);
+  sv.running = { ...runOf('r6', 0), planned: 1, retryStopped: false, clientRef: sentE.body.clientRef }; sv.refs = [refEntry(sv.running), ...sv.refs];
+  post.reply('abort');
+  await waitVisible(page, '.oss-detail .oss-msg', { hasText: '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다.' }, "대상 하나 다시 점검의 회차가 보였는데 상세의 '모릅니다' 가 남았습니다(메인 결정 ①)");
+  check1(await runBox(page).isChecked(), '선택 없는 회차의 표지로 정지 대상 선택이 풀렸습니다(선택 해제와 섞임)');
+});
+test('메인 결정 ③ — 실행기 칸이 비어도(포탈 재시작 뒤) 현황 마지막 회차 기록의 retryStopped 로 \'정지 대상도 시도\' · 칸이 없는 옛 응답 · false 면 표지 없음', async ({ page }) => {
+  await waitVisible(page, 'p.oss-dim', { hasText: '마지막 회차:' });
+  const line = await el(page, 'p.oss-dim', { hasText: '마지막 회차:' }).innerText();
+  check1(/ · 수동 · 정지 대상도 시도 · 100 \/ 100대/.test(line), `회차 기록 칸(retryStopped:true)인데 표지가 없습니다('${line}')`);
+  const headLine = await el(page, '.oss-head .oss-dim', { hasText: '마지막 회차 ' }).innerText();
+  check1(/ · 수동 · 정지 대상도 시도 · 대상 100대/.test(headLine), `머리 마지막 회차에 표지가 없습니다('${headLine}')`);
+}, (api) => {
+  api.handlers['GET /'] = () => { const b = base({}); b.runner = { running: null, last: null, starting: false, recentRefs: [] }; b.overview.lastRun = { id: 'r1', trigger: 'manual', started: T0 - 60_000, finished: T0, planned: 100, done: 100, cut: false, skipped: {}, note: '', retryStopped: true }; return { status: 200, body: b }; };
+  api.handlers['GET /service'] = () => ({ status: 200, body: { ...svcBody(null, null), runner: { running: null, last: null, starting: false, recentRefs: [] } } });
+});
+test('메인 결정 ③ — 회차 기록 칸이 없거나 false 면(옛 응답) 표지 없음 · 실행기 칸이 있으면 그것이 먼저', async ({ page, api }) => {
+  await waitVisible(page, 'p.oss-dim', { hasText: '마지막 회차:' });
+  let line = await el(page, 'p.oss-dim', { hasText: '마지막 회차:' }).innerText();
+  check1(!/정지 대상도 시도/.test(line), `칸이 없는 옛 응답인데 표지가 붙었습니다('${line}')`);
+  // 실행기 칸(last · retryStopped:false)이 기록 칸(true)보다 먼저
+  api.handlers['GET /'] = () => { const b = base({}); b.runner = { running: null, last: { id: 'r1', trigger: 'manual', started: T0 - 60_000, finished: T0, retryStopped: false, clientRef: null }, starting: false, recentRefs: [] }; b.overview.lastRun = { id: 'r1', trigger: 'manual', started: T0 - 60_000, finished: T0, planned: 100, done: 100, cut: false, skipped: {}, note: '', retryStopped: true }; return { status: 200, body: b }; };
+  await head(page, '다시 읽기').click(); await settle(page, 8);
+  line = await el(page, 'p.oss-dim', { hasText: '마지막 회차:' }).innerText();
+  check1(!/정지 대상도 시도/.test(line), `실행기 칸(false)이 있는데 기록 칸(true)으로 표지가 붙었습니다('${line}')`);
+}, (api) => {
+  api.handlers['GET /'] = () => { const b = base({}); b.overview.lastRun = { id: 'r1', trigger: 'manual', started: T0 - 60_000, finished: T0, planned: 100, done: 100, cut: false, skipped: {}, note: '' }; return { status: 200, body: b }; };
 });
 
 // ── 실행 ────────────────────────────────────────────────────────────────────────────────────────────────
