@@ -1,4 +1,4 @@
-// 아이실론 OneFS 내장 메뉴(v2.915) — 화면 판정 · 문구(onefsText.js).
+// 아이실론 OneFS 내장 메뉴(v3.88.0) — 화면 판정 · 문구(onefsText.js).
 import { describe, it, expect } from 'vitest';
 import {
   getPath, rowsOf, pickColumns, bytesText, epochText, cellText, sortValue, objectOf, objectRows, editFields, diffChanges, initialForm,

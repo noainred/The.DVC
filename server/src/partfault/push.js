@@ -25,17 +25,18 @@
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { config, currentVersion, clampIntervalMs } from '../config.js';
+import { envPositive } from '../util/envNumber.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { dropSummaryOf, warnDrop } from '../agent/centralReply.js';
 import { runScan } from './scan.js';
 import { partFaultEnabled } from './settings.js';
-import { PUSH_PROTOCOL, partKeyTail, isBad } from './types.js';
+import { PUSH_PROTOCOL, PART_IDENTS_VERSION, KEY_KIND, partKeyTail, isBad } from './types.js';
 import { agentHeaders, withAgentQuery } from '../agent/agentNameCarry.js'; // v2.629 A6-01: 원문 이름 헤더는 한글 이름에서 fetch 가 던진다
 
 const gzipAsync = promisify(zlib.gzip);
 const PUSH_GZIP = process.env.PARTFAULT_PUSH_GZIP !== 'false';
 /** 한 번에 올릴 장비 상한 — 넘치면 **버리지 않고 밝힌다**(조용한 상한 금지). */
-const MAX_DEVICES = Math.max(100, Number(process.env.PARTFAULT_PUSH_MAX_DEVICES) || 5_000);
+const MAX_DEVICES = Math.max(100, envPositive(process.env.PARTFAULT_PUSH_MAX_DEVICES, 5_000));   // 102회차: Infinity → 기본값(상한이 꺼지지 않게)
 const intervalMs = () => clampIntervalMs(Number(process.env.PARTFAULT_PUSH_MS) || 10 * 60_000, 10 * 60_000, 60_000); // v2.600 LO2600-04: 상한(2^31 초과 → setInterval 1ms 루프)
 
 let _timer = null;
@@ -48,18 +49,30 @@ export function buildPayload(scan, { agent = config.agent.name, version = curren
   const devs = (scan.devices || []).slice(0, MAX_DEVICES).map((d) => {
     const states = { ok: [], unknown: [], absent: [] };
     const open = [];
+    // 96회차 ⓐ(93회차 F5 — 결정 권장안): 시리얼 키 파트의 이름. 키 꼬리만으로는 중앙이 keyKind 를 'name' · label 을 partId 로 되살려
+    //   33회차 F2 교체 규칙(같은 이름 자리의 시리얼이 바뀜 → 옛 장애 '제거됨')이 엣지 위임 서버에 한 번도 맞지 않았다.
+    //   **호환 확장**: 프로토콜 판(v)은 2 그대로 두고 칸만 더한다 — 옛 중앙은 모르는 칸을 버리고(정제 화이트리스트) 예전대로 돈다.
+    //   v 를 올리면 옛 중앙이 이 보고를 프로토콜 1(닫지 않는 쪽)로 접는다. 시리얼 키 파트만 싣는다(교체 규칙이 그것만 본다 — 바이트 절약).
+    const serialLabels = {};
     for (const p of d.parts || []) {
       if (isBad(p.state)) open.push({ kind: p.kind, partId: p.partId, keyKind: p.keyKind, state: p.state, rawState: p.rawState, label: p.label, detail: p.detail });
-      else if (states[p.state]) states[p.state].push(partKeyTail(p));
+      else if (states[p.state]) {
+        const tail = partKeyTail(p);
+        states[p.state].push(tail);
+        if (p.keyKind === KEY_KIND.serial && typeof p.label === 'string' && p.label.trim()) serialLabels[tail] = p.label.trim().slice(0, 200);
+      }
     }
     return {
       scope: d.scope, deviceId: d.deviceId, deviceKey: d.deviceKey || d.deviceId, deviceKeyKind: d.deviceKeyKind || 'localId',
       deviceName: d.deviceName, ok: !!d.ok, reason: d.reason || '', failedKinds: d.failedKinds || [],
       capped: !!d.capped, notCollected: d.notCollected || [], states, open,
+      ...(Object.keys(serialLabels).length ? { serialLabels } : {}),
     };
   });
   return {
     v: PUSH_PROTOCOL, agent, version, at: now,
+    // 96회차 ⓐ: 이 엣지가 시리얼 키 파트 이름(serialLabels)을 싣는 판이라는 표지 — 시리얼 키 파트가 0개인 보고도 중앙이 '지원 판' 으로 안다.
+    partIdents: PART_IDENTS_VERSION,
     devices: devs,
     omitted: Math.max(0, (scan.devices || []).length - devs.length),   // ⚠ 상한으로 뺀 장비 수를 밝힌다
     scanned: scan.scanned,
@@ -90,23 +103,29 @@ export async function pushPartFaultsNow({ reason = 'timer' } = {}) {
   if (_busy) { // 재진입 가드(CLAUDE.md 필수) — 거절하지 않고 끝난 뒤 한 번 더
     if (!_again) console.log(`[partfault-push] ${reason} — 이전 push 진행 중, 끝난 뒤 한 번 더 스캔·전송합니다`);
     _again = true;
+    if (reason === 'event') _urgentAgain = true;   // 진행 중인 push 에 합류한 이벤트 보고도 다음 전송에 urgent 를 싣는다(디버깅 2회차 엣지 #4)
     return _busy;
   }
   _busy = (async () => {
-    let r; let why = reason; let rounds = 0;
-    do { _again = false; r = await pushOnce(why); why = `${reason}+again`; rounds++; } while (_again && rounds < 5);
-    if (_again) { _again = false; console.warn('[partfault-push] 재전송 요청이 5회 연속 겹쳤습니다 — 남은 요청은 다음 주기 push 에 실립니다'); }
+    // urgent 가 실패한 push 에 실렸으면 다음 push(주기 포함)에 다시 싣는다 — 성공할 때까지(7회차 엣지 #3: 중앙 재시작 · 끊김 뒤 표지가 사라져 알림이 다음 중앙 주기까지 늦었다)
+    let r; let why = reason; let rounds = 0; let urgent = reason === 'event' || _urgentCarry;
+    do { _again = false; r = await pushOnce(why, { urgent }); if (urgent) _urgentCarry = !r?.ok; urgent = _urgentAgain || _urgentCarry; _urgentAgain = false; why = `${reason}+again`; rounds++; } while (_again && rounds < 5);
+    if (_again) { _again = false; if (urgent) _urgentCarry = true; console.warn('[partfault-push] 재전송 요청이 5회 연속 겹쳤습니다 — 남은 요청은 다음 주기 push 에 실립니다'); }   // 그 요청이 urgent 였으면 다음 push 에 싣는다(디버깅 8회차 엣지 #1)
     return r;
   })().finally(() => { _busy = null; });
   return _busy;
 }
 
-async function pushOnce(reason) {
+let _urgentAgain = false;
+let _urgentCarry = false;   // 보내지 못한 urgent — 다음 push 에 싣는다(7회차 엣지 #3)
+export function _resetPushUrgentForTest() { _urgentAgain = false; _urgentCarry = false; }
+async function pushOnce(reason, { urgent = reason === 'event' } = {}) {
   if (!partFaultEnabled().enabled) return { ok: false, reason: '파트 장애 기능이 꺼져 있습니다' }; // 재전송 사이에 꺼졌을 수 있다
   const t0 = Date.now();
   try {
     const scan = await runScan();
     const payload = buildPayload(scan);
+    if (urgent) payload.urgent = true;   // v3.52 ⑬ — 장비 이벤트 뒤 push: 중앙이 다음 주기를 기다리지 않고 바로 판정하게(디버깅 1회차 엣지 #5)
     const json = JSON.stringify(payload);
     const hdrs = { 'Content-Type': 'application/json', 'X-Central-Token': config.agent.centralToken, ...agentHeaders(config.agent.name) };
     let body = json;

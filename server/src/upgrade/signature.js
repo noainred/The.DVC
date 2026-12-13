@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 import { config, currentVersion } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
 import { registerStateFile } from '../util/stateFiles.js';
+import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
 import { activeOverride, loadOverride } from './signatureOverride.js';   // v2.810 화면에서 시한부로 끈 상태
 import {
   parseKeysDoc, mergeTrust, verifyEnvelopeText, matchArtifact, sha256Hex, strictBase64,
@@ -153,8 +154,9 @@ export function loadTrust({ repoFile = _repoKeysFile, hostFile = hostKeysFile(),
     sources.repo.error = String(e?.code || e?.message || e).slice(0, 120);
     fatal = `저장소 신뢰 키 파일을 읽지 못했습니다(${sources.repo.error})`;
   }
-  let present = false;
-  try { present = fs.existsSync(hostFile); } catch { present = false; }
+  // 134회차: `fs.existsSync` 는 stat 실패(폴더 수준 EACCES · EIO · ESTALE)도 false 라, 호스트 키 파일을 **확인하지 못한** 것이 '파일 없음' 이 되어 그 파일의
+  //   회수 목록 없이 검증을 진행했다(회수한 키로 서명한 번들을 받는다 — 아래 '회수 목록을 알 수 없어 검증을 진행하지 않습니다' 가 닿지 않았다). ENOENT 만 없음이다.
+  const present = !fileMissing(hostFile);
   if (present) {
     sources.host.present = true;
     const label = `호스트 신뢰 키 파일(${HOST_KEYS_NAME})`;
@@ -226,8 +228,35 @@ export function loadTrust({ repoFile = _repoKeysFile, hostFile = hostKeysFile(),
       }
     }
   }
+  // v3.79(반증 1회차 F3): 보안 자료 꾸러미 전용 키는 업그레이드에서 **회수된 키로 본다** — 호스트 파일(release-signing-keys.conf)에 꾸러미 공개키가
+  //   들어가도(오조작) 예약 실행이 쥔 키로 포탈 업그레이드를 서명할 수 없게(양방향 분리 — 꾸러미 쪽은 secfeed/trust.js 가 겹침을 fatal 로 본다).
+  //   저장소 두 목록이 겹치지 않음은 server/test/secfeedBundle379.test.js ⑤ 가 고정한다. 꾸러미 목록이 없거나 못 읽으면 건너뛴다(업그레이드를 막지 않는다 — 상태에 밝힘).
+  //   업그레이드 신뢰에 **실제로 들어온** 꾸러미 키만 회수로 바꾼다 — 꾸러미 목록을 회수 항목으로 '더하면' 릴리스 키가 비어 있는 설치본의 '키 미설정' 판정이 바뀐다(반증 2회차 G6).
+  const sf = secfeedKeyIds(_secfeedKeysFile);
   const t = mergeTrust(parsed);
+  let excluded = 0;
+  for (const id of sf.ids) {
+    const k = t.byId.get(id);
+    if (!k || k.revoked) continue;
+    t.byId.set(id, { ...k, revoked: true, revokedReason: '보안 자료 꾸러미 전용 키 — 포탈 업그레이드에는 쓰지 않는다' });
+    if (k.publicKey) { t.activeCount -= 1; t.revokedCount += 1; }
+    excluded += 1;
+  }
+  sources.secfeed = { file: path.basename(_secfeedKeysFile), excluded, error: sf.error };
+  if (excluded) console.warn(`⚠ 업그레이드 신뢰 키 가운데 ${excluded}개가 보안 자료 꾸러미 전용 키입니다 — 업그레이드 검증에서 회수된 키로 봅니다(호스트 키 파일을 확인하세요)`);
   return { ...t, sources, fatal };
+}
+/** 꾸러미 전용 키 목록의 keyId(키 · 회수 모두). 없으면 빈 목록 · 못 읽으면 빈 목록 + 오류 글. */
+const SECFEED_KEYS_FILE_DEFAULT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'secfeed', 'secfeed-signing-keys.json');
+let _secfeedKeysFile = SECFEED_KEYS_FILE_DEFAULT;
+export function _setSecfeedKeysFileForTest(file) { _secfeedKeysFile = file || SECFEED_KEYS_FILE_DEFAULT; }
+function secfeedKeyIds(file) {
+  let doc;
+  try { const st = fs.statSync(file); if (!st.isFile() || st.size > 262_144) return { ids: [], error: '꾸러미 키 목록이 일반 파일이 아니거나 너무 큽니다' }; doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    return e?.code === 'ENOENT' ? { ids: [], error: null } : { ids: [], error: `꾸러미 키 목록을 읽지 못했습니다(${String(e?.code || 'JSON 아님').slice(0, 32)})` };
+  }
+  const p = parseKeysDoc(doc, 'secfeed');
+  return { ids: [...new Set([...p.keys.map((k) => k.keyId), ...p.revokedIds])], error: p.errors.length ? String(p.errors[0]).slice(0, 120) : null };
 }
 
 /* ── 검증 기록(v2.736.1) ─────────────────────────────────────────────────────────────────────────────────
@@ -431,13 +460,18 @@ export const archiveVersionOf = (archivePath) => ARCHIVE_VER_RE.exec(path.basena
 // 릴리스 산출물 이름 전부(번들·el9·cent9·windows) — update-versions.mjs·release-sign.mjs 의 이름 규칙과 같다.
 const ARTIFACT_VER_RE = /^vmware-portal-(?:offline-|win-)?(\d{1,9}\.\d{1,9}\.\d{1,9})(?:\.tar\.gz|\.tgz|\.zip|(?:-[a-z0-9]{1,16})?-x64\.(?:tar\.gz|zip))$/;
 /**
+ * 산출물 파일 이름의 판(못 읽으면 null). 보안 잔여 11-27 G4 후속: 엣지 배포의 설치 패키지 선택 · 낮은 판 거절(agent/deploy.js)이
+ * manifest 를 찾는 아래 판독과 **같은 규칙**으로 판을 읽는다 — 둘이 다르면 '판이 높아 골랐는데 manifest 는 다른 판' 이 된다.
+ */
+export const artifactVersionOf = (p) => ARTIFACT_VER_RE.exec(path.basename(String(p || '')))?.[1] || null;
+/**
  * 산출물 파일 옆의 manifest 경로 — **있을 때만**(없으면 null). 에이전트 원격 배포(agent/deploy.js)가 설치 패키지와 함께
  * 원격 호스트로 올려 install.sh --package/--manifest 로 넘기는 데 쓴다(기존 설치본이 v2.730 이상이면 install.sh 가 확인을 요구한다).
  */
 export function manifestPathForArtifact(p) {
-  const m = ARTIFACT_VER_RE.exec(path.basename(String(p || '')));
-  if (!m) return null;
-  const mp = path.join(path.dirname(p), manifestNameFor(m[1]));
+  const ver = artifactVersionOf(p);
+  if (!ver) return null;
+  const mp = path.join(path.dirname(p), manifestNameFor(ver));
   try { return fs.statSync(mp).isFile() ? mp : null; } catch { return null; }
 }
 

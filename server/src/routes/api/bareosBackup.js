@@ -15,18 +15,21 @@ import { logAudit } from '../../audit.js';
 import {
   publicSettings, publicDirector, saveSettings, addDirector, updateDirector, checkDirectorUpdate, deleteDirector, settingsLoadError, settingsRev,
   directorConn, directorCred, directorById, loadSettings, jobDirectorId, siteMissing, anyDirectorConfigured, LIMITS,
+  directorEndpointPeers,   // 104회차 D1 우회 — 같은 Director(주소 · 포트 · 담당)를 가리키는 다른 등록(화면의 vCenter 묶기 판정)
+  CORRUPT_CONFIRM_CODE,   // 화면 반증 7회차 S7-1 — 손상 설정 위 저장은 명시 확정만
 } from '../../bareos/settings.js';
 import {
-  listJobs, getJob, patchJob, deleteJob, markPending, addRestore, registryLoadError, jobVmIds, MAX_JOBS, restoreOpen, restoreHeld, restoreUnknownHeld, restoreFinishing, clearPending, applyRunRow, applyRestoreRow, registryRev, inBatch, markCancelReq,
+  listJobs, jobDigests, getJob, patchJob, deleteJob, markPending, addRestore, registryLoadError, jobVmIds, MAX_JOBS, restoreOpen, restoreHeld, restoreUnknownHeld, restoreFinishing, clearPending, applyRunRow, applyRestoreRow, registryRev, inBatch, markCancelReq, runUnknownHeld, RUN_UNKNOWN_HOLD_MS,
 } from '../../bareos/registry.js';
 import { cancelInfo, cancelGate, CANCEL_WAIT_MS } from '../../bareos/cancelState.js';
 import { parseBanner } from '../../bareos/director.js';
 import { diagnoseConsole, DIAG_STAGES } from '../../bareos/console.js';
 import { secretProvided } from '../../util/secretCarry.js';
 import {
-  onDirector, relayToEdge, isDemoActive, effectiveSettings, eligibility, createBackupTarget, createBackupTargets, bareosAuthGuard, clearAuthStopIfSame, isEdgeNode,
+  onDirector, relayToEdge, isDemoActive, effectiveSettings, eligibility, createBackupTarget, createBackupTargets, bareosAuthGuard, clearAuthStopIfSame, isEdgeNode, settingsUnreadableError,
 } from '../../bareos/service.js';
 import { pendingView, relayLimits, RESTORES_DEADLINE_MS, LOGS_DEADLINE_MS } from '../../bareos/edgeOps.js';
+import { lateRunJob, lateRestores, lateRestoreOne } from '../../bareos/lateReplies.js'; // v2.938: 엣지 대행 늦은 회신 반영(제안 6번)
 import { LOGS_MAX } from '../../bareos/ops.js';
 import { compareFirstErrors } from '../../bareos/logFirstError.js';
 import { noteSetupStart, noteSetupEnd, noteRestoreBatchStart, noteRestoreBatchEnd } from '../../bareos/inflight.js';
@@ -46,10 +49,10 @@ import { loadHealthCfg, saveHealthCfg, healthLoadError, healthView, demoHealth, 
 import { osFields } from '../../inventory/osKind.js';
 import { vmGpuMark } from '../../gpu/vgpuProfile.js';
 import { numOrNull } from '../../util/numOrNull.js';
-import { summarizeRegistryError } from '../../util/registryCore.js';
+import { summarizeRegistryError, unreadableNote } from '../../util/registryCore.js';
 import { normLevel } from '../../bareos/names.js';
 import { authStopView } from '../../util/authGuard.js';
-import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js';
+import { isDemoGuest, isAdminDetailUser, demoAccountView, demoMailTextView } from '../../auth/demoGuest.js';
 import { bareosSetupOtpRequired } from '../../security/securitySettings.js';
 import {
   planDirector, setupDirector, planFdIni, setupFdIni, readFdThumbprint, preflight, planFdPlugin, setupFdPlugin, VMWARE_POOL_FULL, VMWARE_SCHEDULE, newConsolePassword,
@@ -58,8 +61,12 @@ import { isSshAuthError, isSshHostKeyError } from '../../proxy/sshExec.js';
 import { tryLockJob, unlockJob, tryHoldNames, releaseNames, heldRestoreNames, restoreNameKey } from '../../bareos/jobLocks.js';
 import { jobPolicyResolver, policyRev } from '../../bareos/policy.js';
 import { listGroups, groupsLoadError, groupsRev } from '../../bareos/groups.js';
+import { demoDirectorSettings, ownerDirectorId, directorIdSet, DEMO_DIRECTOR_HIDDEN_TEXT } from '../../bareos/demoView.js';   // 보안 잔여 11-27 G7: 데모 계정의 Bareos 판본 = 데모 Director 만
 import { getMarks, marksUnreadable, marksRev } from '../../veeam/backupMarks.js';
 import { registryHosts, vcHostOf } from '../../bareos/vcHost.js';
+import { scopeSig } from '../../util/scopeSig.js';
+import { inRetryWindow } from '../../util/jsonFileRead.js';
+import { textFields, rejectNonText } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 const adminOnly = requireRole('admin');
 const fullScopeOnly = fullScopeOnlyWith('Bareos Director 설정은 전 법인 공용이라 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
@@ -111,14 +118,16 @@ const jobDir = (job) => jobDirectorId(job, effectiveSettings());
  * v2.823 검토(C3·C4 — 재현): 잡이 가리키는 Director 가 설정에 **없다**(덜 된 것이 아니라 없음 — 설정 손상·옛 bareos.json 복원·구버전에서 저장한 뒤 다시 올림).
  * 그 잡은 Director 에 명령을 보낼 길이 없어 삭제·취소가 409 로 막히고 매핑 해제도 막혀 손편집만 남았다 — 원장에서만 정리하는 경로를 연다.
  */
-const orphanOf = (job) => !job.demo && !isDemoActive() && !directorById(jobDir(job), loadSettings());
+//   화면 반증 5회차 S5-1(재현): 설정을 못 읽으면 빈 설정이라 모든 사람 잡이 '없음' 으로 읽혀 삭제가 Director 를 끄지 않고 원장에서만 지웠다(200) — 못 읽음은 없음이 아니다.
+//   (라우트는 관문 bareosGate.js 가 먼저 503 으로 막는다 — 이 판정은 다른 호출부 · 관문이 빠진 경우를 위한 두 번째 잠금.)
+export const orphanOf = (job) => !job.demo && !isDemoActive() && !settingsUnreadableError() && !directorById(jobDir(job), loadSettings());
 
 /** 오류 → HTTP 상태(사람이 읽는 사유는 그대로). v2.830: 백업 그룹 라우트(bareosGroups.js)도 같은 표를 쓴다. */
 export function sendBareosErr(res, e) { return sendErr(res, e); }
 function sendErr(res, e) {
   const code = e?.code || '';
   if (code === 'demo-only') return res.status(403).json({ ok: false, code, demoGuest: true, reason: String(e?.message || e) });
-  const status = code === 'invalid' ? 400 : code === 'not-found' ? 404 : code === 'not-configured' || code === 'busy' || code === 'conflict' || code === 'edge-relay' ? 409 : code === 'unavailable' || code === 'not-sent' ? 503 : code === 'unknown' ? 504
+  const status = code === 'invalid' ? 400 : code === 'not-found' ? 404 : code === 'not-configured' || code === 'busy' || code === 'conflict' || code === 'edge-relay' ? 409 : code === 'unavailable' || code === 'not-sent' || code === 'settings-unreadable' ? 503 : code === 'unknown' ? 504
     : ['auth', 'pam', 'tls', 'connect', 'blocked', 'timeout', 'protocol', 'closed', 'too-large', 'jsonrpc', 'auth-stopped'].includes(code) ? 502 : 500;
   res.status(status).json({ ok: false, code: code || 'error', reason: String(e?.message || e).slice(0, 600) });
 }
@@ -197,7 +206,7 @@ export function restoreFolderCounts(jobs, vms) {
 function loadErrorView(err, detail) {
   if (!err) return null;
   const sum = summarizeRegistryError(err) || summarizeRegistryError({ reason: '' });
-  return { at: Number.isFinite(err.at) ? err.at : null, code: sum.code, reason: detail ? sum.text : sum.label, ...(detail ? {} : { reasonDetailHidden: true }) };
+  return { at: Number.isFinite(err.at) ? err.at : null, code: sum.code, reason: detail ? sum.text : sum.label, ...(detail ? {} : { reasonDetailHidden: true }), ...(err.readError ? { readError: true } : {}) };   // readError: 화면이 '손상본 보존' 대신 읽기 오류 조치를(랙 17회차 F1)
 }
 
 /**
@@ -252,6 +261,21 @@ function visibleDirectorIds(user, settings) {
   return ids;
 }
 
+/**
+ * 52회차 D2: 수동 대조를 해도 되는 Director — 그 Director 의 vCenter(매핑 + 대상)가 모두 쓰기 범위 안. 쓰기 무제한이면 null(전부).
+ * 판정이 던지면 빈 집합(대조 없음 — 거부 기본값). vCenter 가 하나도 없는 Director 는 쓰기 범위 계정에 밖이다.
+ */
+function reconcileDirectorIds(user, settings) {
+  let w = null;
+  try { w = writeScopedVcenterIds(user, store.get()); } catch { return new Set(); }
+  if (!w) return null;
+  const vcsOf = new Map();
+  const add = (dir, vc) => { const a = vcsOf.get(dir) || new Set(); a.add(String(vc)); vcsOf.set(dir, a); };
+  for (const s of settings.sites || []) add(s.directorId, s.vcenterId);
+  for (const j of jobDigests()) add(jobDirectorId(j, settings), j.vcenterId);   // 반증 D1b: 얕은 요약으로(깊은 복사 listJobs 는 3,000건 약 100ms)
+  return new Set([...vcsOf.entries()].filter(([, vcs]) => vcs.size > 0 && [...vcs].every((v) => w.has(v))).map(([id]) => id));
+}
+
 /** 범위 필터(조회 범위) — 뺀 개수는 밝힌다. */
 function scopedJobs(user) {
   const all = listJobs();
@@ -259,6 +283,56 @@ function scopedJobs(user) {
   const jobs = allowed ? all.filter((j) => allowed.has(String(j.vcenterId))) : all;
   return { jobs, omitted: all.length - jobs.length, scoped: !!allowed };
 }
+
+/**
+ * 보안 잔여 11-27 L7(반증 2회차 S-1 — 재현): 백업 대상 1건이 이 사용자의 목록에 보이는가. 데모 계정은 **데모 대상(demo:true — 데모 Director 의 원장 행)만**.
+ *   이 도구는 adminOnly 라 operator 판본이 없고, 데모 계정은 요청 문맥이 role admin 이라 사람이 등록한 Director 에 걸린 대상의 FD 클라이언트 · 스토리지 · 풀 ·
+ *   잡 이름(Director 설정의 법인 매핑 — 설정 탭은 데모 계정에 READ_DENY)과 만든 포탈 계정을 받았다. 백업 실행(routes/api/backupRun.js runShownTo)과 같은 원칙 —
+ *   사람이 등록한 장비의 기록은 데모 계정에 싣지 않는다(DEMO_ONLY_REASON). 데모 대상이어도 만든 계정 이름은 demoAccountView 로 가린다.
+ *   다른 역할은 바꾸지 않는다.
+ */
+export const bareosJobShownTo = (user, j) => !isDemoGuest(user) || j?.demo === true;
+/**
+ * 보안 잔여 11-27 G7(화면 관찰 — 재현: 데모 계정 화면에 사람이 등록한 Director 'bd-realq' 가 목록 칩 · 백업 그룹 법인 선택 · 복원 탭에 보였다):
+ *   이 사용자에게 쓰는 Bareos 설정. 데모 계정은 **데모 Director 만**(bareos/demoView.js — 데모 모드가 아니면 Director · 법인 매핑 0개, 뺀 수는 omitted).
+ *   다른 역할은 effectiveSettings 그대로(omitted 0 · demoView false). 모든 Bareos 조회 GET 이 이 함수 하나로 설정을 받는다(목록 · 그룹 · 진행 현황 · 재해 복구 · 검증).
+ *   full = 거르기 전 설정(뺀 수를 범위 안에서 세는 용도 — 내부 전용 · 비밀번호 포함이라 응답에 싣지 않는다).
+ *   G7 후속(반증 S-2): hidden = 데모 판본인데 데모 모드가 아니다(사람 설정의 Director · 매핑을 비웠다). 그 판본의 '묶여 있지 않습니다 · 매핑하세요' 같은
+ *   설정 안내는 사실이 아니라(설정에는 있다 — 데모 계정에만 보이지 않는다) 호출부가 DEMO_DIRECTOR_HIDDEN_TEXT 로 바꾼다(bareosEligibility · dr/check).
+ * @returns {{ settings: object, full: object, omitted: { directors: number, sites: number }, demoView: boolean, hidden: boolean }}
+ */
+export function bareosSettingsFor(user) {
+  const settings = effectiveSettings();
+  if (!isDemoGuest(user)) return { settings, full: settings, omitted: { directors: 0, sites: 0 }, demoView: false, hidden: false };
+  const active = isDemoActive();
+  return { ...demoDirectorSettings(settings, active), full: settings, demoView: true, hidden: active !== true };
+}
+/**
+ * G7 후속(반증 S-2): 이 판본의 등록 가능 판정 — eligibility 그대로, 사람 Director 를 가린 데모 판본(view.hidden)의 '묶여 있지 않습니다' 사유만 중립 문구로.
+ *   (가린 판본에는 매핑이 0개라 모든 vCenter 가 같은 사유 — 매핑된 vCenter 와 아닌 vCenter 가 같은 글자다.)
+ */
+export function bareosEligibility(vm, view) {
+  const el = eligibility(vm, view.settings);
+  // 화면 반증 5회차 N5-3: 설정을 못 읽어도 데모 계정에는 가린 판본 그대로(실제 설정의 못 읽음 상태를 싣지 않는다 — 가린 판본에는 어차피 매핑이 0개)
+  if (view?.hidden === true && (el.code === 'no-site' || el.code === 'settings-unreadable')) return { ok: false, code: 'no-site', reason: DEMO_DIRECTOR_HIDDEN_TEXT };
+  return el;
+}
+/**
+ * G7: 기록(그룹 · 재해 복구 회차 · 복원 검증 회차)이 이 판본에 보이는가 — 데모 판본이면 보이는 Director(bareosSettingsFor 의 settings)의 것만, 그 밖은 모두.
+ * @returns {(x: object) => boolean}
+ */
+export function bareosRecordShown(view) {
+  if (!view?.demoView) return () => true;
+  const ids = directorIdSet(view.settings);
+  return (x) => ids.has(ownerDirectorId(x, view.settings));
+}
+/** G7: 응답에 붙이는 데모 판본 표지 — 뺀 수가 하나라도 있을 때만(다른 역할 · 뺀 것 없음은 빈 객체). */
+export const demoMaskedFields = (counts) => {
+  const m = Object.fromEntries(Object.entries(counts || {}).filter(([, n]) => Number.isInteger(n) && n > 0));
+  return Object.keys(m).length ? { demoOnly: true, demoMasked: m } : {};
+};
+/** 대상의 포탈 계정 칸(만든 사람 · 실행 · 취소 · 복원을 보낸 사람) — 원장 머리말(bareos/registry.js)의 by 는 모두 포탈 계정이다. */
+const BAREOS_JOB_ACCOUNT_KEYS = ['createdBy', 'by'];
 
 /** :id 로 원장 job 을 찾고 범위를 판정한다. 실패 시 응답을 보내고 null. */
 function jobFor(req, res, { write = true } = {}) {
@@ -424,7 +498,7 @@ api.get('/tools/bareos-backup', adminOnly, (req, res) => memoJson(req, res, 'bar
 /**
  * 목록 캐시 열쇠 — '세대가 바뀌면 무엇이 지워지는가'(루트 CLAUDE.md 캐시 규칙)에 대한 답:
  *  · 사람마다 다른 칸: 조회 범위(scopeKey — 범위 계정이 전체 범위 관리자의 캐시를 받지 않게) · 쓰기 범위(대상별 writable · settingsWritable) ·
- *    역할 · 관리자 판본(isAdminDetailUser — Director 주소·콘솔·오류 원문을 보이는가) · 데모 모드.
+ *    역할 · 관리자 판본(isAdminDetailUser — Director 주소·콘솔·오류 원문을 보이는가) · 데모 계정(dg — 데모 대상만 · 계정 가림, 보안 잔여 11-27 L7) · 데모 모드.
  *  · 원장 rev(대상 추가·삭제·실행 결과·대기 — 폴러·엣지 회신이 반영할 때마다 오른다) · 설정 rev(Director·매핑·기본값) · 그룹 rev · 정책 수집 rev · 백업 표시 rev ·
  *    손상 표지(원장·설정·그룹·표시) · 폴러 at·busy 와 Director 별 상태(엣지 회신은 at 없이 ok·relay 만 바꾼다) · 인증 정지(수동 연결 시험이 폴러 없이 바꾼다).
  *  · 스냅샷 세대(memoJson 이 앞에 붙인다 — VM 이름·위치 drift · 게스트 OS · GPU 장치(v2.873) · 그룹 다음 회차 시각). 이 밖의 값이 바뀌어도 늦어야 스냅샷 한 주기다.
@@ -432,7 +506,7 @@ api.get('/tools/bareos-backup', adminOnly, (req, res) => memoJson(req, res, 'bar
 function bareosListKey(req) {
   const snap = store.get();
   let w = 'err';
-  try { const ws = writeScopedVcenterIds(req.user, snap); w = ws ? [...ws].sort().join(',') : 'all'; } catch { w = 'err'; }
+  try { w = scopeSig(writeScopedVcenterIds(req.user, snap)); } catch { w = 'err'; }
   const p = pollerStatus();
   const dirs = Object.entries(p.directors || {}).map(([k, v]) => `${k}:${v?.at ?? ''}:${v?.ok}:${v?.relay || ''}:${v?.code || ''}`).join(',');
   let auth = '';
@@ -442,7 +516,7 @@ function bareosListKey(req) {
   } catch { auth = 'err'; }
   const bad = (f) => { try { return f() ? 1 : 0; } catch { return 1; } };
   return [
-    `s=${scopeKey(req.user, snap)}`, `w=${w}`, `r=${req.user?.role || ''}`, `a=${isAdminDetailUser(req.user) ? 1 : 0}`, `d=${isDemoActive() ? 1 : 0}`,
+    `s=${scopeKey(req.user, snap)}`, `w=${w}`, `r=${req.user?.role || ''}`, `a=${isAdminDetailUser(req.user) ? 1 : 0}`, `dg=${isDemoGuest(req.user) ? 1 : 0}`, `d=${isDemoActive() ? 1 : 0}`,
     `g=${registryRev()}`, `c=${settingsRev()}`, `gr=${groupsRev()}`, `po=${policyRev()}`, `m=${marksRev()}`,
     `e=${bad(registryLoadError)}${bad(settingsLoadError)}${bad(groupsLoadError)}${bad(marksUnreadable)}`,
     `p=${p.at || 0}:${p.busy ? 1 : 0}`, `pd=${dirs}`, `as=${auth}`,
@@ -450,9 +524,12 @@ function bareosListKey(req) {
 }
 
 function bareosListView(req) {
-  const settings = effectiveSettings();
+  const view = bareosSettingsFor(req.user);   // G7: 데모 계정은 데모 Director 만(Director · 매핑 · 그룹 · 폴러 상태)
+  const { settings, demoView } = view;
   const demo = isDemoActive();
-  const { jobs, omitted, scoped } = scopedJobs(req.user);
+  const { jobs: inScopeJobs, omitted, scoped } = scopedJobs(req.user);
+  const jobs = inScopeJobs.filter((j) => bareosJobShownTo(req.user, j));
+  const demoHidden = inScopeJobs.length - jobs.length;   // 데모 판본에서 뺀 대상(사람이 등록한 Director) — 범위 밖과 따로 센다
   // Director 주소·콘솔 이름은 전 법인 설정(설정 탭과 같은 등급) — 범위 계정·데모 계정에는 가리고 법인 이름만 보인다(v2.743 AUTHZ-02 와 같은 원칙).
   const showAddr = addrVisible(req);
   const detail = !scopedVcenterIds(req.user, store.get()) && isAdminDetailUser(req.user);
@@ -463,7 +540,8 @@ function bareosListView(req) {
   // v2.840 '적용 정책' 한 줄(정책 수집본 · 그룹 · 표시 — Director 에 접속하지 않는다). 그룹 · 수집본을 못 읽으면 그 칸은 모름으로(행은 그대로).
   let resolve = null;
   try {
-    const groups = groupsLoadError() ? null : listGroups();
+    const shownGroup = bareosRecordShown(view);
+    const groups = groupsLoadError() ? null : listGroups().filter(shownGroup);
     if (groups) resolve = jobPolicyResolver({ settings, groups });
   } catch { resolve = null; }
   const marksBad = (() => { try { return marksUnreadable(); } catch { return true; } })();
@@ -479,7 +557,7 @@ function bareosListView(req) {
   const now = Date.now();
   // v2.866: finishedRuns 원문은 싣지 않고 마지막 성공(lastOk — 복원 › 폴더 표)만 계산해 싣는다
   // v2.867 cancel = 멈추는 중(취소를 보낸 실행 — cancelState.cancelInfo · 지금 도는 실행일 때만). 원장 칸 cancelReq 는 그대로 싣지 않는다(판정 한 곳)
-  const views = jobs.map(({ finishedRuns, cancelReq, ...j }) => ({ ...viewJob(j, vmById, settings), lastOk: lastOkOf(j.lastRun, finishedRuns), writable: bareosAccess(req.user, j.vcenterId) === 0, policy: policyOf(j), cancel: cancelInfo({ ...j, cancelReq }, now) }));
+  const views = demoAccountView(req.user, jobs.map(({ finishedRuns, cancelReq, ...j }) => ({ ...viewJob(j, vmById, settings), lastOk: lastOkOf(j.lastRun, finishedRuns), writable: bareosAccess(req.user, j.vcenterId) === 0, policy: policyOf(j), cancel: cancelInfo({ ...j, cancelReq }, now) })), BAREOS_JOB_ACCOUNT_KEYS);
   let settingsWritable = false;
   try { settingsWritable = !scopedVcenterIds(req.user, store.get()) && !writeScopedVcenterIds(req.user, store.get()); } catch { settingsWritable = false; }
   const rawPoller = pollerStatus();
@@ -492,16 +570,19 @@ function bareosListView(req) {
       poll: (showAddr ? rawPoller.directors?.[d.id] : maskErr(rawPoller.directors?.[d.id])) || null, authStopped: authStopFor(d, demo, showAddr),
     };
   }).filter((d) => !scoped || d.vcenters.length || d.jobs);   // 범위 계정에는 자기 vCenter 의 법인만
-  const poller = scoped ? scopedPoller(rawPoller, new Set(directors.map((d) => d.id))) : (showAddr ? rawPoller : maskedPoller(rawPoller));
+  // G7: 데모 판본의 폴러 상태도 보이는 Director 만(범위 계정과 같은 함수 — 사람 Director 의 이름 · 실패 칩 · 합계 오류 문구를 싣지 않는다)
+  const poller = scoped || demoView ? scopedPoller(rawPoller, new Set(directors.map((d) => d.id))) : (showAddr ? rawPoller : maskedPoller(rawPoller));
   return {
     demo,
-    configured: demo || anyDirectorConfigured(loadSettings()),
+    configured: demo || (!demoView && anyDirectorConfigured(loadSettings())),   // G7: 데모 판본은 보이는 Director 로(데모 모드가 아니면 0개)
     directors,
     defaults: { level: settings.defaults.level, pollIntervalSec: settings.defaults.pollIntervalSec },
     sitesCount: mapped.length,   // v2.822(S5): 범위 계정에는 보이는 vCenter 의 매핑 수만
     mappedVcenters: mapped,
     jobs: views,
     ...(scoped ? { scoped: true, omittedOutOfScope: omitted } : {}),
+    // G7: 뺀 Director 수(화면 머리 줄이 '표시하지 않습니다' 로) — 범위 계정이면 범위 안 법인의 Director 만 센다(범위 밖 수는 흘리지 않는다)
+    ...demoMaskedFields({ jobs: demoHidden, directors: demoView ? view.full.directors.filter((d) => !scoped || view.full.sites.some((x) => x.directorId === d.id && visibleSite(x))).length - directors.length : 0 }),
     poller,
     relayLimits: relayLimits(),   // v2.824 엣지 대행 Director 의 화면 시한(서버 대기 시간 — 숫자를 화면에 박지 않는다)
     cancelWaitMs: CANCEL_WAIT_MS,   // v2.867 '멈추지 않음' 기준(화면 문구 — 숫자를 박지 않는다)
@@ -522,7 +603,8 @@ api.get('/tools/bareos-backup/settings', adminOnly, fullScopeOnly, (req, res) =>
   res.json({
     demo,
     ...pub,
-    directors: pub.directors.map((d) => ({ ...d, jobs: jobsByDir.get(d.id) || 0, busy: isSetupBusy(d.id) })),
+    // 104회차: sameEndpoint = 같은 Director 를 가리키는 다른 등록 id(서버 directorBindIssue 와 같은 판정 directorEndpointPeers — 화면이 '이미 묶임' 을 같은 규칙으로 막는다)
+    directors: (() => { const peers = directorEndpointPeers(st.directors); return pub.directors.map((d) => ({ ...d, jobs: jobsByDir.get(d.id) || 0, busy: isSetupBusy(d.id), ...(peers.get(d.id)?.length ? { sameEndpoint: peers.get(d.id) } : {}) })); })(),
     rev: revToken(),   // 매핑·기본값 저장 때 돌려보낸다(P4 — 다른 화면의 저장을 덮지 않게)
     agents: (() => { try { return knownAgentNames(); } catch { return []; } })(),   // v2.824 담당 엣지 고르기(중앙이 아는 엣지)
     // v2.824 검토(W11·I3): 대행 작업 인출은 엣지별 개별 토큰 전용 — 토큰이 있는 엣지 이름(화면이 없는 이름을 '대행 불가' 로 표시)
@@ -547,15 +629,27 @@ api.get('/tools/bareos-backup/settings', adminOnly, fullScopeOnly, (req, res) =>
   });
 });
 
+/**
+ * 화면 반증 7회차 S7-1: 손상 설정 위의 저장은 명시 확정(body.resetCorrupt === true)일 때만 — 아니면 409 settings-corrupt-confirm 과
+ *   새로 시작하면 아는 Director 가 없어질 원장 대상 수(orphanJobs — 원장을 못 읽었으면 null · 모름)를 싣는다(화면이 확인 대화에 보인다).
+ */
+function corruptConfirmReply(res, e) {
+  if (e?.code !== CORRUPT_CONFIRM_CODE) return false;
+  let orphanJobs = null;
+  try { if (!registryLoadError()) orphanJobs = listJobs().filter((j) => !j.demo).length; } catch { orphanJobs = null; }
+  res.status(409).json({ ok: false, code: e.code, corrupt: true, orphanJobs, reason: String(e.message || e) });
+  return true;
+}
+
 /** 공통 기본값·매핑 저장(Director 접속값은 /settings/directors). 백업 대상이 있는 vCenter 의 Director 는 바꾸지 않는다. */
-api.put('/tools/bareos-backup/settings', adminOnly, fullScopeOnly, fullWriteOnly, (req, res) => {
+api.put('/tools/bareos-backup/settings', adminOnly, fullScopeOnly, fullWriteOnly, textFields('rev'), (req, res) => {
   const body = req.body || {};
   // v2.823 검토(P4·W17 — 재현): 두 화면(다른 Director 편집)이 각자 마지막에 읽은 매핑 전체를 보내 먼저 저장한 쪽이 조용히 사라졌다 —
   //   화면이 읽은 설정 세대(rev)를 함께 보내면 그 뒤 다른 저장이 있었을 때 409 로 다시 읽게 한다.
   if (body.rev !== undefined && String(body.rev) !== revToken()) return res.status(409).json({ ok: false, code: 'stale', reason: '그사이 다른 화면에서 Bareos 설정이 바뀌었습니다 — 다시 읽은 뒤 저장하세요.' });
   // v2.846 버그 점검(D-7): 매핑 저장은 '백업 대상이 있는 vCenter 의 Director 는 바꾸지 않는다'(jobDirs)를 원장으로 본다 — 원장을 못 읽었으면
   //   대상 0 으로 보고 다른 Director 로 옮겨 버렸다(그 잡들은 옛 Director 의 conf 에 있다). 못 읽었으면 매핑 저장을 받지 않는다(공통 기본값만은 받는다).
-  if (body.sites !== undefined && registryLoadError()) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못한 상태라 매핑을 저장하지 않습니다(어느 vCenter 에 대상이 있는지 모릅니다 — 손상본 보존 · 서비스 점검에서 확인).' });
+  { const le = registryLoadError(); if (body.sites !== undefined && le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못한 상태라 매핑을 저장하지 않습니다(어느 vCenter 에 대상이 있는지 모릅니다 — ${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
   if (Array.isArray(body.sites)) {
     // v2.823 검토(W1 — 재현): 인벤토리에서 빠진 vCenter 의 **이미 저장된** 매핑은 그대로 다시 보내도 받는다(다른 Director 편집의 저장이
     //   전부 400 이던 막다른 길). 새로 묶는 vCenter 만 인벤토리에 있어야 한다.
@@ -568,11 +662,16 @@ api.put('/tools/bareos-backup/settings', adminOnly, fullScopeOnly, fullWriteOnly
     const st = loadSettings();
     const jobDirs = new Map();
     for (const j of listJobs()) { if (j.demo) continue; const set = jobDirs.get(j.vcenterId) || new Set(); set.add(jobDirectorId(j, st)); jobDirs.set(j.vcenterId, set); }
-    const r = saveSettings(body, { jobDirs });
+    const resetCorrupt = body.resetCorrupt === true;
+    const wasCorrupt = resetCorrupt && !!settingsLoadError();
+    const r = saveSettings(body, { jobDirs, resetCorrupt });
     _catalogMemo.clear();
-    audit(req, 'Bareos 설정 저장', '공통 기본값·매핑', `매핑 ${r.settings.sites.length}개 · Director ${r.settings.directors.length}개`);
+    audit(req, 'Bareos 설정 저장', '공통 기본값·매핑', `매핑 ${r.settings.sites.length}개 · Director ${r.settings.directors.length}개${wasCorrupt ? ' · 손상된 설정 파일을 빈 설정에서 새로 시작(확정)' : ''}`);
     res.json({ ok: true, ...r });
-  } catch (e) { res.status(e?.code === 'conflict' ? 409 : 400).json({ ok: false, reason: String(e?.message || e) }); }
+  } catch (e) {
+    if (corruptConfirmReply(res, e)) return;
+    res.status(e?.code === 'conflict' ? 409 : 400).json({ ok: false, reason: String(e?.message || e) });
+  }
 });
 
 /** 법인 Director 추가 — body { name, host, port?, consoleName, password?, timeoutMs?, tlsMax? }. */
@@ -582,11 +681,17 @@ api.post('/tools/bareos-backup/settings/directors', adminOnly, fullScopeOnly, fu
   const ag = pickAgent(b.agent, knownAgentNames(), '');
   if (ag.error) return res.status(400).json({ ok: false, field: 'agent', reason: ag.error });
   b.agent = ag.value;
+  const resetCorrupt = b.resetCorrupt === true;
+  delete b.resetCorrupt;
   try {
-    const r = addDirector(b);
-    audit(req, 'Bareos Director 추가', r.director.name, `${r.director.host || '(주소 없음)'}:${r.director.port} · 콘솔 ${r.director.consoleName || '—'}${r.director.hasPassword ? ' · 비밀번호 있음' : ''} · 담당 ${r.director.agent ? `엣지 ${r.director.agent}` : '중앙 직접'}`);
+    const wasCorrupt = resetCorrupt && !!settingsLoadError();
+    const r = addDirector(b, { resetCorrupt });
+    audit(req, 'Bareos Director 추가', r.director.name, `${r.director.host || '(주소 없음)'}:${r.director.port} · 콘솔 ${r.director.consoleName || '—'}${r.director.hasPassword ? ' · 비밀번호 있음' : ''} · 담당 ${r.director.agent ? `엣지 ${r.director.agent}` : '중앙 직접'}${wasCorrupt ? ' · 손상된 설정 파일을 빈 설정에서 새로 시작(확정)' : ''}`);
     res.status(201).json({ ok: true, ...r });
-  } catch (e) { res.status(400).json({ ok: false, reason: String(e?.message || e) }); }
+  } catch (e) {
+    if (corruptConfirmReply(res, e)) return;
+    res.status(400).json({ ok: false, reason: String(e?.message || e) });
+  }
 });
 
 /** Director 접속값 바꾸기 — 준 칸만. 주소·포트·콘솔 이름이 바뀌면 이 Director 의 저장 비밀번호를 폐기한다(새 비밀번호를 같이 주면 그것). */
@@ -614,7 +719,7 @@ api.delete('/tools/bareos-backup/settings/directors/:directorId', adminOnly, ful
   const id = String(req.params.directorId || '');
   if (isSetupBusy(id)) return res.status(409).json({ ok: false, reason: '이 Director 의 자동 설정이 진행 중입니다.' });
   // v2.846 버그 점검(D-7): 원장을 못 읽었으면 '이 Director 를 쓰는 대상 0' 으로 보지 않는다(지우면 그 잡들이 갈 Director 가 사라진다)
-  if (registryLoadError()) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못한 상태라 Director 를 지우지 않습니다(이 Director 를 쓰는 대상이 있는지 모릅니다 — 손상본 보존 · 서비스 점검에서 확인).' });
+  { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못한 상태라 Director 를 지우지 않습니다(이 Director 를 쓰는 대상이 있는지 모릅니다 — ${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
   const st = loadSettings();
   const inUseByJobs = listJobs().filter((j) => !j.demo && jobDirectorId(j, st) === id).length;
   try {
@@ -734,7 +839,7 @@ async function runSetup(d, kind, b, local) {
   try { value = await relayToEdge(d, kind, args, { secretArgs }); }
   catch (e) {
     // 엣지가 되돌렸다(새 콘솔 접속 실패·저장 실패) — 그사이 주기 조회가 남긴 인증 정지는 사실이 아니다(직접 경로 P2-12 와 같다 · C10)
-    if (kind === 'setup.director' && (e?.code === 'console-login' || e?.code === 'save')) bareosAuthGuard.clearAuthStop(directorCred(d).id);
+    if (kind === 'setup.director' && (e?.code === 'console-login' || e?.code === 'save')) bareosAuthGuard.clearAuthStop(directorCred(d).id, { verified: false });
     throw e;
   }
   if (kind === 'setup.director') {
@@ -833,11 +938,16 @@ api.get('/tools/bareos-backup/vm-candidates', adminOnly, (req, res) => {
   if (!vcenterId) return res.status(400).json({ ok: false, reason: 'vCenter 를 고르세요.' });
   const a = bareosAccess(req.user, vcenterId, { write: false });
   if (a) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
-  const settings = effectiveSettings();
-  const registered = new Set(listJobs().filter((j) => j.vcenterId === vcenterId).map((j) => j.vmId));
+  // G7: 데모 계정은 데모 Director 매핑만. G7 후속(반증 S-2 · 재현): 사람 Director 를 가린 판본은 '먼저 묶으세요' 대신 중립 문구 · 뺀 수(demoMasked.directors)
+  //   — 이 라우트 · 재해 복구 점검 · 그룹 트리는 매핑된 vCenter 와 아닌 vCenter 가 같은 응답(director null · mapped false · mappingMissing null)이다.
+  //   정정(화면 후속 반증 2회차 S-B): 처음 '사람 Director 매핑 여부가 드러나지 않는다' 고 적었으나 넓었다 — 같은 데모 계정이 toolsPerm 현황 화면(bareos-summary ·
+  //   bareos-detail — v2.743 판본, 사용자 결정 사항)에서 vCenter 별 Director 이름을 받는다. 이 셋을 같게 맞춘 것은 '설정 안내 대신 중립 문구' 의 일관성이다.
+  const view = bareosSettingsFor(req.user);
+  const { settings } = view;
+  const registered = new Set(listJobs().filter((j) => j.vcenterId === vcenterId && bareosJobShownTo(req.user, j)).map((j) => j.vmId));
   const all = (store.get()?.vms || []).filter((v) => String(v.vcenterId) === vcenterId);
   const rows = all.slice().sort((x, y) => String(x.name).localeCompare(String(y.name))).slice(0, MAX_CANDIDATES).map((v) => {
-    const el = eligibility(v, settings);
+    const el = bareosEligibility(v, view);
     return { id: v.id, name: v.name, powerState: v.powerState, template: !!v.template, dc: v.vcDcPath ?? null, folder: v.folderPath ?? null, ...osFields(v), gpuDev: vmGpuMark(v), eligible: el.ok, reason: el.ok ? '' : el.reason, registered: registered.has(v.id) };
   });
   const site = settings.sites.find((s) => s.vcenterId === vcenterId);
@@ -849,11 +959,12 @@ api.get('/tools/bareos-backup/vm-candidates', adminOnly, (req, res) => {
     director: dir ? { id: dir.id, name: dir.name, ready: isDemoActive() || !!directorConn(dir).conn, missing: isDemoActive() ? [] : (directorConn(dir).missing || []) } : null,
     mappingMissing: site ? siteMissing(site) : null,
     maxBulk: MAX_BULK, jobsLeft: Math.max(0, MAX_JOBS - listJobs().length),
+    ...demoMaskedFields({ directors: view.hidden ? view.omitted.directors : 0 }),
   });
 });
 
 /** 백업 대상 등록 — body { vcenterId, vmId, level?, schedule? }. 잡은 그 vCenter 의 법인 Director 에 만든다. */
-api.post('/tools/bareos-backup/jobs', adminOnly, async (req, res) => {
+api.post('/tools/bareos-backup/jobs', adminOnly, textFields('vcenterId', 'vmId'), async (req, res) => {
   const b = req.body || {};
   const a = bareosAccess(req.user, b.vcenterId);
   if (a === 404) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
@@ -873,7 +984,7 @@ api.post('/tools/bareos-backup/jobs', adminOnly, async (req, res) => {
  * 범위(조회 밖 404 → 쓰기 밖 403)는 vCenter 단위로 한 번. 원장 여유(MAX_JOBS)를 Director 에 닿기 전에 확인한다.
  * 응답 200 { ok: 하나라도 등록, created, failed, results[{vmId, vmName, ok, jobId?, bareosJob?, reason?}], maxBulk }.
  */
-api.post('/tools/bareos-backup/jobs/bulk', adminOnly, async (req, res) => {
+api.post('/tools/bareos-backup/jobs/bulk', adminOnly, textFields('vcenterId'), async (req, res) => {
   const b = req.body || {};
   const a = bareosAccess(req.user, b.vcenterId);
   if (a === 404) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
@@ -882,7 +993,7 @@ api.post('/tools/bareos-backup/jobs/bulk', adminOnly, async (req, res) => {
   const vmIds = [...new Set(b.vmIds.filter((x) => typeof x === 'string' && x && x.length <= 300))];
   if (!vmIds.length) return res.status(400).json({ ok: false, reason: '등록할 VM 을 고르세요.' });
   if (vmIds.length > MAX_BULK) return res.status(400).json({ ok: false, reason: `한 번에 ${MAX_BULK}대까지 등록할 수 있습니다(${vmIds.length}대를 골랐습니다).`, maxBulk: MAX_BULK });
-  if (registryLoadError()) return res.status(503).json({ ok: false, reason: '백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(손상본 보존).' });
+  { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registryUnreadable', reason: `백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(${unreadableNote(le, { short: true })}).` }); }
   const left = MAX_JOBS - listJobs().length;
   if (vmIds.length > left) return res.status(400).json({ ok: false, reason: `백업 대상은 ${MAX_JOBS}개까지입니다 — 지금 ${Math.max(0, left)}대만 더 등록할 수 있습니다.` });
   const vcenterId = String(b.vcenterId);
@@ -912,17 +1023,21 @@ api.post('/tools/bareos-backup/jobs/:id/run', adminOnly, async (req, res) => {
 async function runRoute(req, res, job) {
   const mm = modeMismatch(job); if (mm) return res.status(409).json({ ok: false, reason: mm });
   if (job.pending?.jobid) return res.status(409).json({ ok: false, reason: `이미 실행 중입니다(jobid ${job.pending.jobid}).` });
+  if (runUnknownHeld(job)) return res.status(409).json({ ok: false, code: 'held', reason: `직전 실행 요청의 결과를 모릅니다(Director 가 받았을 수 있습니다) — 같은 백업이 두 번 돌지 않게 ${Math.round(RUN_UNKNOWN_HOLD_MS / 60_000)}분 동안 다시 보내지 않습니다. Director 에서 실행 여부를 확인하세요(실행이 원장에 보이면 먼저 풀립니다).` });
   if (!job.enabled) return res.status(409).json({ ok: false, reason: '비활성 대상입니다 — 먼저 활성화하세요.' });
   const level = normLevel(req.body?.level || job.level);
   try {
-    const jobid = await onDirector(jobDir(job), 'runJob', { job: job.bareosJob, level });
+    // v2.938(제안 6번): 엣지 대행이 시한으로 '결과 모름' 이 된 뒤 회신이 늦게 오면 그 jobid 를 원장에 넣는다(lateReplies.js)
+    const jobid = await onDirector(jobDir(job), 'runJob', { job: job.bareosJob, level }, { onLate: lateRunJob(job.id, { level, by: req.user?.username, trigger: 'manual' }) });
     markPending(job.id, { jobid, level, by: req.user?.username, trigger: 'manual' });
     audit(req, 'Bareos 백업 실행', `${job.vcenterId}/${job.vmName}`, `jobid ${jobid} · ${level}`);
     res.status(202).json({ ok: true, jobid });
   } catch (e) {
-    patchJob(job.id, { lastError: { at: Date.now(), message: String(e?.message || e).slice(0, 300) } });
-    audit(req, 'Bareos 백업 실행', `${job.vcenterId}/${job.vmName}`, `실패 — ${String(e?.message || e).slice(0, 160)}`);
-    sendErr(res, e);
+    // 전체 점검 3회차(B-3): 보낸 뒤 끊김 · 엣지 대행 결과 모름은 '실패' 가 아니다 — 원장에 결과 모름 표지(시한부 재요청 막기)를 남기고 504
+    const unknown = !!e?.unknown || e?.code === 'unknown';
+    patchJob(job.id, { lastError: { at: Date.now(), message: String(e?.message || e).slice(0, 300), ...(unknown ? { unknown: true } : {}) } });
+    audit(req, 'Bareos 백업 실행', `${job.vcenterId}/${job.vmName}`, `${unknown ? '결과 모름' : '실패'} — ${String(e?.message || e).slice(0, 160)}`);
+    sendErr(res, unknown ? Object.assign(new Error(String(e?.message || e)), { code: 'unknown' }) : e);
   }
 }
 
@@ -1132,8 +1247,10 @@ async function restoreRoute(req, res, job) {
 async function sendRestore(req, res, job, { b, jobid, plan, settings }) {
   const site = settings.sites.find((s) => s.vcenterId === job.vcenterId);
   const client = site?.client || job.client;
+  // v2.938 반증 B-2: 단건 복원도 늦은 회신을 받는다 — 결과 모름 행에 lateKey 를 달아 그 행만 연다(batchId 를 쓰면 묶음 복원 화면에 낀다)
+  const lateKey = `rs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   try {
-    const out = await onDirector(jobDir(job), 'restore', { jobid, name: job.bareosJob, client, restoreJob: settings.defaults.restoreJob, pluginOptions: plan.pluginOptions });
+    const out = await onDirector(jobDir(job), 'restore', { jobid, name: job.bareosJob, client, restoreJob: settings.defaults.restoreJob, pluginOptions: plan.pluginOptions }, { onLate: lateRestoreOne(job.id, lateKey) });
     addRestore(job.id, { jobid: out.rid, fromJobids: out.chain, mode: b.mode, target: plan.target, by: req.user?.username || '', client });
     audit(req, 'Bareos 복원 실행', `${job.vcenterId}/${job.vmName}`, `복원 jobid ${out.rid} · 방식 ${b.mode} · 원본 ${out.chain.join(',')}${plan.target?.name && b.mode === 'newVm' ? ` · 새 VM ${plan.target.name}` : ''}`);
     res.status(202).json({ ok: true, jobid: out.rid, fromJobids: out.chain, target: plan.target });
@@ -1141,7 +1258,7 @@ async function sendRestore(req, res, job, { b, jobid, plan, settings }) {
     const unknown = !!e?.unknown || e?.code === 'unknown';
     audit(req, 'Bareos 복원 실행', `${job.vcenterId}/${job.vmName}`, `${unknown ? '결과 모름' : '실패'} — ${String(e?.message || e).slice(0, 160)}`);
     // v2.874(점검 B5-01): 보낸 뒤 끊김은 원장에 남긴다 — 다시 누른 같은 복원이 두 번 돌지 않게(restoreHeld · 새 VM 이름 예약)
-    if (unknown) { try { addRestore(job.id, { unknown: true, fromJobids: [jobid], mode: b.mode, target: plan.target, by: req.user?.username || '', client }); } catch (e2) { console.warn(`[bareos] 복원 결과 모름 기록 실패: ${String(e2?.message || e2).slice(0, 160)}`); } }
+    if (unknown) { try { addRestore(job.id, { unknown: true, fromJobids: [jobid], mode: b.mode, target: plan.target, by: req.user?.username || '', client, lateKey }); } catch (e2) { console.warn(`[bareos] 복원 결과 모름 기록 실패: ${String(e2?.message || e2).slice(0, 160)}`); } }
     sendErr(res, Object.assign(new Error(String(e?.message || e)), { code: unknown ? 'unknown' : (e?.code || '') }));
   }
 }
@@ -1159,12 +1276,12 @@ const idsOf = (v) => [...new Set((Array.isArray(v) ? v : []).map((x) => String(x
  */
 // v2.866 폴더별 VM 수 — restoreFolderCounts(모듈 위쪽) · 폴더 표를 열 때 한 번 읽는다(폴링 없음 · 조회 범위 안 vCenter 만)
 api.get('/tools/bareos-backup/restore-folders', adminOnly, (req, res) => memoJson(req, res, 'bareos-restore-folders', (snap) => {
-  const { jobs } = scopedJobs(req.user);
+  const jobs = scopedJobs(req.user).jobs.filter((j) => bareosJobShownTo(req.user, j));   // 보안 잔여 11-27 L7(반증 2회차 S-1): 목록과 같은 대상만 센다(캐시 열쇠 dg)
   const allowed = scopedVcenterIds(req.user, snap);
   const vms = allowed ? (snap?.vms || []).filter((v) => allowed.has(String(v.vcenterId))) : (snap?.vms || []);
   const vcNames = Object.fromEntries((snap?.vcenters || []).filter((v) => !allowed || allowed.has(String(v.id))).map((v) => [v.id, v.name || v.id]));
   return { ok: true, folders: restoreFolderCounts(jobs, vms), vcNames, inventoryAt: snap?.generatedAt ?? null };
-}, { extraKey: `${scopeKey(req.user, store.get())}|g=${registryRev()}` }));   // v2.870 감사 A5-03: 원장 세대(대상을 더하고 빼면 304 로 옛 수가 남지 않게)
+}, { extraKey: `${scopeKey(req.user, store.get())}|g=${registryRev()}|dg=${isDemoGuest(req.user) ? 1 : 0}` }));   // v2.870 감사 A5-03: 원장 세대(대상을 더하고 빼면 304 로 옛 수가 남지 않게)
 api.post('/tools/bareos-backup/restore-points/bulk', adminOnly, async (req, res) => {
   const ids = idsOf(req.body?.ids);
   if (!ids.length) return res.status(400).json({ ok: false, reason: '복원 지점을 볼 VM 을 고르세요.' });
@@ -1351,7 +1468,7 @@ api.post('/tools/bareos-backup/restore/bulk', adminOnly, async (req, res) => {
     });
     let out;
     try {
-      out = await onDirector(dir, 'restores', { items: sendItems }, { signal: AbortSignal.timeout(RESTORES_DEADLINE_MS) });   // v2.870 감사 A5-01
+      out = await onDirector(dir, 'restores', { items: sendItems }, { signal: AbortSignal.timeout(RESTORES_DEADLINE_MS), onLate: lateRestores(plan.items.map((r) => ({ jobId: r.id, batchId }))) });   // v2.870 감사 A5-01 · v2.938 늦은 회신
     } catch (e) {
       // 엣지가 가져간 뒤 회신이 없으면 결과 모름 — 시작됐을 수 있다(다시 보내면 두 번 돈다)
       const unknown = !!e?.unknown || e?.code === 'unknown';
@@ -1413,12 +1530,13 @@ api.get('/tools/bareos-backup/dr/check', adminOnly, (req, res) => {
   const vcenterId = String(req.query?.vcenterId || '');
   if (!vcenterId) return res.status(400).json({ ok: false, reason: '법인(vCenter)을 고르세요.' });
   if (bareosAccess(req.user, vcenterId, { write: false }) === 404) return res.status(404).json({ ok: false, reason: '그 vCenter 를 찾을 수 없습니다.' });
-  if (registryLoadError()) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못했습니다(손상본 보존 · 서비스 점검에서 확인).' });
-  const settings = effectiveSettings();
+  { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못했습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
+  const sv = bareosSettingsFor(req.user);   // G7: 데모 계정은 데모 Director 만 · 대상은 목록과 같은 판정
+  const { settings } = sv;
   const site = settings.sites.find((x) => String(x.vcenterId) === vcenterId) || null;
   const director = site?.directorId ? directorById(site.directorId, settings) : null;
   const dirPoll = director ? (pollerStatus().directors || {})[director.id] || null : null;
-  const view = drCheckView({ vcenterId, snapshot: store.get(), jobs: listJobs(), site, director, dirPoll, lastOkOf, registryHost: registryHosts().get(vcenterId) || '' });
+  const view = drCheckView({ vcenterId, snapshot: store.get(), jobs: listJobs().filter((j) => bareosJobShownTo(req.user, j)), site, director, dirPoll, lastOkOf, registryHost: registryHosts().get(vcenterId) || '' });
   // 범위 · 데모 계정에는 Director 접속 정보를 가리는 기존 규칙과 같게 — 사이트 매핑의 INI 경로 · 주소는 전체 범위만
   //   버그 점검 B2-01 · B4-04(재현): 'warn'(매핑 주소 ≠ 포탈 등록 주소 — 다시 설치한 vCenter 의 전형)도 값을 실었다 → bad 가 아니면 모두 가리고 warn 은 사실만
   if (scopedVcenterIds(req.user, store.get()) || isDemoGuest(req.user)) {
@@ -1427,7 +1545,13 @@ api.get('/tools/bareos-backup/dr/check', adminOnly, (req, res) => {
       c.detail = c.state === 'warn' ? '채워져 있음 — 매핑의 vCenter 주소가 포탈 등록 주소와 다릅니다(값은 전체 범위 관리자가 확인 · 실제 접속은 FD INI 의 vcserver 가 우선합니다)' : '채워져 있음';
     }
   }
-  res.json({ ok: true, vcenterId, directorId: director?.id || null, ...view });
+  // G7 후속(반증 S-2 · 재현): 사람 Director 를 가린 데모 판본 — 'Director 가 설정에 없습니다 — 매핑하세요' · '… 이(가) 없습니다 — 채우세요' 는 사실이 아니다(설정에는 있다).
+  //   가린 판본은 매핑이 0개라 두 칸은 늘 ✕(bad — 데모 계정은 이 법인으로 보낼 수 없다 · 화면의 보내기 막기를 열지 않는다) — 글자만 중립 문구로 바꾼다.
+  //   매핑된 vCenter 와 아닌 vCenter 가 같은 글자다.
+  if (sv.hidden) {
+    for (const c of view.checks) if (c.key === 'director' || c.key === 'site') c.detail = DEMO_DIRECTOR_HIDDEN_TEXT;
+  }
+  res.json({ ok: true, vcenterId, directorId: director?.id || null, ...view, ...demoMaskedFields({ directors: sv.hidden ? sv.omitted.directors : 0 }) });
 });
 
 /* ───────────────────────── 재해 복구 2차 — 복구 순서(단계 자동 실행 · bareos/drRunner.js) ───────────────────────── */
@@ -1448,7 +1572,7 @@ function drRunGate(req) {
   if (acc === 403) return { status: 403, reason: READ_ONLY };
   // 상태 파일 · 원장을 못 읽으면 판정하지 않는다(버그 점검 B5-06 · B2-05 — 계획 확인은 ✓ 인데 시작은 503 이었고, 원장 손상은 시험 규칙 400 으로 보였다)
   if (drRunsLoadError()) return { status: 503, code: 'state-unreadable', reason: drRunsLoadError() };
-  if (registryLoadError()) return { status: 503, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못했습니다(손상본 보존 · 서비스 점검에서 확인).' };
+  { const le = registryLoadError(); if (le) return { status: 503, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못했습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }; }
   // 진행 중 회차가 있으면 판정 전에(그 회차의 VM 은 아래 붙잡기 판정에서 모두 막혀 사유 목록이 그것으로 찬다) — 시작은 OTP 앞에서 409
   if (drRunsView().runs.some((r) => r.vcenterId === vcenterId && (r.state === 'running' || r.state === 'paused'))) return { status: 409, reason: DR_ACTIVE_REASON };
   // Director 접속값이 덜 됐으면 OTP 앞에서(버그 점검 B2-03 — 묶음 복원은 409 인데 복구 순서는 OTP 를 쓰고 회차를 만든 뒤 첫 틱에 멈췄다)
@@ -1515,8 +1639,10 @@ api.get('/tools/bareos-backup/dr/runs', adminOnly, (req, res) => {
   if (vc && allowed && !allowed.has(vc)) return res.status(404).json({ ok: false, reason: '그 vCenter 를 찾을 수 없습니다.' });
   const v = drRunsView(allowed);
   // writable — 조회는 되지만 쓰기 범위 밖인 회차는 화면이 멈추기 · 계속 버튼을 잠근다(집행은 drRunAccess 403 · v2.733 관례 · 버그 점검 B2 참고)
-  const list = (vc ? v.runs.filter((r) => r.vcenterId === vc) : v.runs).map((r) => ({ ...r, writable: bareosAccess(req.user, r.vcenterId, { write: true }) === 0 }));
-  res.json({ ok: true, runs: list });
+  const all = vc ? v.runs.filter((r) => r.vcenterId === vc) : v.runs;
+  const shown = bareosRecordShown(bareosSettingsFor(req.user));   // G7: 데모 계정은 데모 Director 의 회차만(뺀 수)
+  const list = all.filter(shown).map((r) => ({ ...r, writable: bareosAccess(req.user, r.vcenterId, { write: true }) === 0 }));
+  res.json({ ok: true, runs: demoAccountView(req.user, list, ['by']), ...demoMaskedFields({ runs: all.length - list.length }) });   // 보안 잔여 11-27 L7(S-2): 회차를 시작한 포탈 계정은 데모 계정에 싣지 않는다
 });
 
 /** 멈춤 · 계속 — 그 회차의 vCenter 쓰기 범위(조회 밖 404 · 쓰기 밖 403). 계속은 본인 OTP(다음 단계 복원을 보낸다). */
@@ -1577,7 +1703,7 @@ api.get('/tools/bareos-backup/health', adminOnly, (req, res) => {
     return res.json({ ok: true, ...v, ...(full ? { config: cfgOut(), loadError: false } : {}), deadlineMs: HEALTH_DEADLINE_MS });
   }
   const v = healthView(allow);
-  res.json({ ok: true, ...v, ...(full ? {} : { last: null, mail: null }), ...(full ? { config: cfgOut(), loadError: !!healthLoadError() } : {}), deadlineMs: HEALTH_DEADLINE_MS });
+  res.json({ ok: true, ...v, ...(full ? {} : { last: null, mail: null }), ...(full ? { config: cfgOut(), loadError: !!healthLoadError(), loadReadError: !!healthLoadError()?.readError } : {}), deadlineMs: HEALTH_DEADLINE_MS }); // 읽기 오류(원본 그대로 · 보존본 없음)면 화면이 조치를 가른다(랙 17회차 F1)
 });
 api.post('/tools/bareos-backup/health/run', adminOnly, async (req, res) => {
   if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, demoGuest: true, reason: '데모 계정은 실제 서버에 접속할 수 없습니다.' });
@@ -1590,7 +1716,7 @@ api.post('/tools/bareos-backup/health/run', adminOnly, async (req, res) => {
     let w = null; try { w = writeScopedVcenterIds(req.user, store.get()); } catch { w = new Set(); }
     if (w) return res.status(403).json({ ok: false, reason: '전 법인 점검은 쓰기 범위가 지정되지 않은 관리자만 할 수 있습니다.' });
     if (isDemoActive()) return res.json({ ok: true, demo: true, started: true });
-    if (settingsLoadError()) return res.status(503).json({ ok: false, code: 'settings-unreadable', reason: 'Bareos 설정 파일을 읽지 못해 점검하지 않았습니다(손상본 보존).' });
+    { const le = settingsLoadError(); if (le) return res.status(503).json({ ok: false, code: 'settings-unreadable', reason: `Bareos 설정 파일을 읽지 못해 점검하지 않았습니다(${unreadableNote(le, { short: true })}).` }); }
     if (healthRunning()) return res.status(409).json({ ok: false, reason: '전 법인 점검이 진행 중입니다.' });
     runHealthAll({ trigger: 'manual' }).catch(() => {});
     audit(req, 'Bareos 사전 점검', '전 법인', '지금 점검(전 법인)');
@@ -1600,7 +1726,7 @@ api.post('/tools/bareos-backup/health/run', adminOnly, async (req, res) => {
   if (a === 404) return res.status(404).json({ ok: false, reason: '법인을 찾을 수 없습니다.' });
   if (a === 403) return res.status(403).json({ ok: false, reason: READ_ONLY });
   if (isDemoActive()) return res.json({ ok: true, demo: true, corp: demoHealth((store.get()?.vcenters || []).filter((x) => x.id === vcenterId)).corps[0] || null });
-  if (settingsLoadError()) return res.status(503).json({ ok: false, code: 'settings-unreadable', reason: 'Bareos 설정 파일을 읽지 못해 점검하지 않았습니다(손상본 보존).' });
+  { const le = settingsLoadError(); if (le) return res.status(503).json({ ok: false, code: 'settings-unreadable', reason: `Bareos 설정 파일을 읽지 못해 점검하지 않았습니다(${unreadableNote(le, { short: true })}).` }); }
   // 그 법인 사이트만(반증 R3 — 같은 Director 의 다른 법인 vcserver 에 접속하고 그 법인 상태 · 메일을 바꾸지 않게)
   const plan = healthPlanForCorp(loadSettings(), vcenterId);
   if (!plan) return res.status(404).json({ ok: false, reason: '이 법인에 매핑된 Director 가 없습니다 — 설정 › 법인별 설정에서 매핑하세요.' });
@@ -1627,7 +1753,7 @@ api.post('/tools/bareos-backup/health/:vcenterId/thumb-accept', adminOnly, (req,
 api.get('/tools/bareos-backup/health/settings', adminOnly, fullScopeOnly, (req, res) => {
   // v2.901(점검 S3): 저장한 관리자 계정명은 관리자 판본에만(mock 모드 데모 계정은 adminOnly 를 통과한다 — /health 의 cfgOut 과 같은 가림)
   const c = loadHealthCfg();
-  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!healthLoadError() });
+  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!healthLoadError(), loadReadError: !!healthLoadError()?.readError });
 });
 api.put('/tools/bareos-backup/health/settings', adminOnly, fullScopeOnly, fullWriteOnly, (req, res) => {
   try {
@@ -1645,24 +1771,27 @@ api.put('/tools/bareos-backup/health/settings', adminOnly, fullScopeOnly, fullWr
  */
 api.get('/tools/bareos-backup/rehearsal', adminOnly, (req, res) => {
   // v2.874(점검 B4-08): 원장을 못 읽으면 결과 목록이 비어 '검증 결과 없음' 으로 보인다 — 503(registryUnreadable 규칙)
-  if (registryLoadError()) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못해 검증 결과를 보여 줄 수 없습니다(손상본 보존 · 서비스 점검에서 확인).' });
+  { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못해 검증 결과를 보여 줄 수 없습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
   const allowed = scopedVcenterIds(req.user, store.get());
   const st = rehearsalStatus();
+  const shownRun = bareosRecordShown(bareosSettingsFor(req.user));   // G7: 데모 계정은 데모 Director 의 회차 · 주차 기록만 · 결과는 목록과 같은 대상만
   const results = [];
   for (const j of listJobs()) {
     if (allowed && !allowed.has(j.vcenterId)) continue;
+    if (!bareosJobShownTo(req.user, j)) continue;
     for (const r of j.restores || []) if (r.verify && !r.dr) results.push({ jobId: j.id, vmName: j.vmName, vcenterId: j.vcenterId, directorId: jobDir(j), rid: r.jobid, at: r.at ?? null, state: r.state, name: r.target?.name || '', finish: r.finish || null, run: r.rehearsal || '' });
   }
   results.sort((a, b) => (b.at || 0) - (a.at || 0));
   // 반증 F1(재현): Director 하나에 vCenter 가 여럿이면 회차 항목 · 정책 데이터스토어에 범위 밖 vCenter 의 VM 이름 · 사유 · DS 이름이 실렸다 —
   //   범위 계정에는 회차 항목을 자기 vCenter 대상만 · 정책 DS 는 자기 vCenter 만 · 저장한 계정은 싣지 않는다(restore-points 와 같은 규칙)
-  const allJobs = listJobs();
+  const allJobs = listJobs().filter((j) => bareosJobShownTo(req.user, j));
   const vcOfJob = new Map(allJobs.map((j) => [j.id, j.vcenterId]));
   const visDirs = allowed ? new Set(allJobs.filter((j) => allowed.has(j.vcenterId)).map(jobDir)) : null;
   const policy = allowed
     ? { ...st.policy, savedBy: '', datastores: Object.fromEntries(Object.entries(st.policy.datastores || {}).filter(([vc]) => allowed.has(vc))) }
     : isAdminDetailUser(req.user) ? st.policy : { ...st.policy, savedBy: '' };   // v2.901(점검 S3): 데모 계정에는 계정명을 싣지 않는다
-  const runs = st.runs.filter((x) => !visDirs || visDirs.has(x.directorId))   // v2.874 B4-03: 상태가 이미 Director 마다 RUNS_PER_DIR 건 — 여기서 전 법인 공용으로 다시 자르지 않는다
+  const scopedRuns = st.runs.filter((x) => !visDirs || visDirs.has(x.directorId));   // v2.874 B4-03: 상태가 이미 Director 마다 RUNS_PER_DIR 건 — 여기서 전 법인 공용으로 다시 자르지 않는다
+  const runs = scopedRuns.filter(shownRun)
     .map((x) => (allowed ? { ...x, items: (x.items || []).filter((it) => allowed.has(vcOfJob.get(it.jobId))) } : x));
   // v2.863 정책 화면의 vCenter 별 데이터스토어 칸 — 활성 대상이 있는 vCenter(정책 편집은 전체 범위 전용이라 범위 계정에는 싣지 않는다)
   let vcenters;
@@ -1673,10 +1802,11 @@ api.get('/tools/bareos-backup/rehearsal', adminOnly, (req, res) => {
     vcenters = [...cnt].map(([id, jobs]) => ({ id, name: vcName.get(id) || id, jobs })).sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
   res.json({
-    ok: true, policy, loadError: st.loadError, fullScope: !allowed,
+    ok: true, policy, loadError: st.loadError, loadReadError: !!st.loadReadError, fullScope: !allowed,
     ...(vcenters ? { vcenters } : {}),
     runs, results: results.slice(0, 100),
-    weeks: Object.fromEntries(Object.entries(st.weeks).filter(([k]) => !visDirs || visDirs.has(k))),   // 법인별 마지막 회차 날짜(포탈 시각)
+    weeks: Object.fromEntries(Object.entries(st.weeks).filter(([k]) => (!visDirs || visDirs.has(k)) && shownRun({ directorId: k }))),   // 법인별 마지막 회차 날짜(포탈 시각)
+    ...demoMaskedFields({ runs: scopedRuns.length - runs.length }),
   });
 });
 api.put('/tools/bareos-backup/rehearsal', adminOnly, fullScopeOnly, fullWriteOnly, (req, res) => {
@@ -1684,7 +1814,7 @@ api.put('/tools/bareos-backup/rehearsal', adminOnly, fullScopeOnly, fullWriteOnl
   if (config.auth.enabled && !getUser(name)?.totpEnabled) return res.status(403).json({ ok: false, needEnroll: true, reason: '복원 검증 정책은 OTP 가 등록된 계정만 저장할 수 있습니다.' });
   let next;
   try { next = normPolicy(req.body || {}); } catch (e) { return res.status(400).json({ ok: false, reason: String(e?.message || e) }); }   // 입력 확인을 OTP 앞에서
-  if (policyLoadError()) return res.status(503).json({ ok: false, code: 'settingsUnreadable', reason: '복원 검증 정책 파일을 읽지 못해 저장하지 않습니다 — 손상본을 확인하세요.' });
+  { const le = policyLoadError(); if (le) return res.status(503).json({ ok: false, code: 'settingsUnreadable', reason: `복원 검증 정책 파일을 읽지 못해 저장하지 않습니다 — ${unreadableNote(le, { file: 'bareos-rehearsal.json' })}.` }); }   // 조치는 오류 종류로(랙 17회차 F1)
   if (config.auth.enabled) { const v = verifyUserOtp(name, req.body?.otp); if (!v.ok) return res.status(403).json({ ok: false, reason: `OTP 인증 실패 — ${v.reason}` }); }
   try {
     const saved = savePolicy(next, { by: name });
@@ -1695,6 +1825,8 @@ api.put('/tools/bareos-backup/rehearsal', adminOnly, fullScopeOnly, fullWriteOnl
 api.post('/tools/bareos-backup/rehearsal/run', adminOnly, fullScopeOnly, fullWriteOnly, async (req, res) => {
   const name = req.user?.username || '';
   if (config.auth.enabled && !getUser(name)?.totpEnabled) return res.status(403).json({ ok: false, needEnroll: true, reason: '복원 검증은 OTP 가 등록된 계정만 실행할 수 있습니다.' });
+  // 165회차(163 반증 — 재현): 163 의 모양 검사가 위 계정 판정(403 · OTP 등록 안내)보다 앞이라 OTP 를 등록하지 않은 계정이 403 대신 400(칸 이름)을 받았다 — 판정 뒤에서 본다
+  if (rejectNonText(res, req.body, ['directorId'])) return undefined;
   const dirId = String(req.body?.directorId || '');
   const settings = effectiveSettings();
   if (!directorById(dirId, settings)) return res.status(404).json({ ok: false, reason: '그 Director 를 찾을 수 없습니다.' });
@@ -1712,10 +1844,14 @@ api.post('/tools/bareos-backup/rehearsal/run', adminOnly, fullScopeOnly, fullWri
   } catch (e) { sendErr(res, e); }
 });
 
-/** 일일 요약 메일 — 설정 · 마지막 발송 · 지금 보내 보기(전 법인 요약이라 전체 범위 관리자). */
+/**
+ * 일일 요약 메일 — 설정 · 마지막 발송 · 지금 보내 보기(전 법인 요약이라 전체 범위 관리자).
+ * 보안 잔여 11-27 L7(반증 4회차 후속 — 재현): 마지막 발송 사유(status.reason)는 메일 서버 응답 원문이다('SMTP 접속 실패(host:port)…') — adminOnly 라
+ *   operator 판본이 없어 데모 계정이 관리자 판본을 받았다. 데모 판본은 그 글자를 고정 문구로(auth/demoGuest.js demoMailTextView — 판정 하나).
+ */
 api.get('/tools/bareos-backup/digest', adminOnly, fullScopeOnly, (req, res) => {
   const c = loadDigest();   // v2.901(점검 S3): 저장한 관리자 계정명은 관리자 판본에만
-  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!digestLoadError(), status: digestStatus() });
+  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!digestLoadError(), loadReadError: !!digestLoadError()?.readError, status: demoMailTextView(req.user, digestStatus()) }); // 읽기 오류(원본 그대로 · 보존본 없음)면 화면이 조치를 가른다(랙 17회차 F1) · 발송 사유 = 메일 서버 응답 원문(보안 잔여 11-27 L7)
 });
 api.put('/tools/bareos-backup/digest', adminOnly, fullScopeOnly, fullWriteOnly, (req, res) => {
   try {
@@ -1728,7 +1864,8 @@ api.put('/tools/bareos-backup/digest', adminOnly, fullScopeOnly, fullWriteOnly, 
 let _digestSentAt = 0;   // '지금 보내 보기' 는 1분에 한 번(반증 F10 — 메일 폭주 방지)
 // v2.870 감사 A3-03: 형제 PUT digest · 리허설 쓰기와 같이 fullWriteOnly(쓰기 제한 관리자가 전 법인 메일을 보내고 1분 제한을 써 버리지 않게)
 api.post('/tools/bareos-backup/digest/send', adminOnly, fullScopeOnly, fullWriteOnly, async (req, res) => {
-  if (Date.now() - _digestSentAt < 60_000) return res.status(429).json({ ok: false, reason: '방금 보냈습니다 — 1분 뒤 다시 누르세요.' });
+  // 반증 11f: 시계가 뒤로 가면 그 차만큼 429 로 막혔다(9시간 역행 = 9시간) — 1분 창 안만
+  if (inRetryWindow(Date.now(), _digestSentAt + 60_000, 60_000)) return res.status(429).json({ ok: false, reason: '방금 보냈습니다 — 1분 뒤 다시 누르세요.' });
   _digestSentAt = Date.now();
   const r = await sendDigestNow({ by: req.user?.username || '' });
   audit(req, 'Bareos 일일 요약 메일 보내 보기', '전 법인', r.ok ? (r.skipped ? '대상 없음' : '보냄') : `실패 — ${r.reason}`);
@@ -1738,12 +1875,16 @@ api.post('/tools/bareos-backup/digest/send', adminOnly, fullScopeOnly, fullWrite
 /** 지금 상태 조회(폴러와 같은 가드 — 모든 Director). */
 api.post('/tools/bareos-backup/poll', adminOnly, async (req, res) => {
   // v2.823 검토(S1): 범위 계정의 '지금 조회' 는 자기 법인 Director 만 조회한다(다른 법인 Director 에 접속·대조를 일으키지 않는다)
-  const vis = visibleDirectorIds(req.user, effectiveSettings());
+  const eff = effectiveSettings();
+  const vis = visibleDirectorIds(req.user, eff);
+  // 52회차 D2(사용자 결정 — 2026-11-17): 수동 조회의 대조(Director 잡 끄기 · 켜기 — 상태 변경)는 그 Director 의 vCenter 가 **모두 쓰기 범위 안**인 계정만.
+  //   조회 전용 범위 계정(writeVcenters 로 좁힌 계정 포함)은 상태만 새로 읽는다 — 예전에는 조회만 되는 계정의 POST 가 Director 잡을 다시 disable 했다.
+  const recOnly = reconcileDirectorIds(req.user, eff);
   if (vis) {
-    const p = vis.size ? await pollOnce({ trigger: 'manual', directorIds: [...vis] }) : pollerStatus();
+    const p = vis.size ? await pollOnce({ trigger: 'manual', directorIds: [...vis], ...(recOnly ? { reconcileOnly: recOnly } : {}) }) : pollerStatus();
     return res.json({ ok: true, poller: scopedPoller(p, vis) });
   }
-  const p = await pollOnce({ trigger: 'manual' });
+  const p = await pollOnce({ trigger: 'manual', ...(recOnly ? { reconcileOnly: recOnly } : {}) });
   res.json({ ok: true, poller: addrVisible(req) ? p : maskedPoller(p) });
 });
 
@@ -1758,3 +1899,6 @@ api.get('/tools/bareos-backup/badges', requirePerm('tools'), (req, res) => {
 });
 
 }
+
+/** 시험 전용(52회차 D2) — 수동 대조를 해도 되는 Director 판정. */
+export const _reconcileDirectorIdsForTest = reconcileDirectorIds;

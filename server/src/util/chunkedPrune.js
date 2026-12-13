@@ -18,6 +18,7 @@
  * '언젠가 정리되게 하면서 그동안 포탈이 살아있게' 하는 것이지 즉시 회수가 아니다.
  * 즉시 디스크를 회수하려면 경로 이동 + VACUUM 이 필요하다(docs/SETTINGS.md 부록 A-2).
  */
+import { yieldTurn } from './timeSlice.js';
 
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
 
@@ -85,8 +86,12 @@ export async function chunkedDelete(stmt, args = [], opt = {}) {
     // 상한에 가까우면 남은 만큼만 요청해 초과 삭제를 막는다.
     const want = maxRows > 0 ? Math.min(chunk, maxRows - deleted) : chunk;
     if (want <= 0) break;
+    // v3.80: 쓰기 차례(util/walCheckpointer.js walWriteTurn — 워커가 WAL 을 옮기고 다시 시작하는 동안은 비동기로 기다린다) · 해제는 같은 동기 구간에서.
+    //   조각 시간(t0)은 차례를 얻은 **뒤부터** 잰다 — 기다림은 루프를 막지 않으니 조각 크기를 줄일 이유가 아니다.
+    const turnDone = typeof opt.turn === 'function' ? await opt.turn() : null;
     const t0 = targetMs ? clock() : 0;
-    const r = stmt.run(...args, want);
+    let r;
+    try { r = stmt.run(...args, want); } finally { if (turnDone) turnDone(); }
     if (targetMs) chunk = nextAdaptiveChunk(chunk, want, clock() - t0, { targetMs, minChunk, maxChunk });
     const n = Number(r?.changes ?? 0);
     deleted += n;
@@ -97,7 +102,7 @@ export async function chunkedDelete(stmt, args = [], opt = {}) {
       return { deleted, done: !(n >= want), chunks };
     }
     // ★ 이벤트 루프 양보 — 이 한 줄이 없으면 위 루프가 곧 동기 DELETE 한 방과 같아진다.
-    await new Promise((res) => setImmediate(res));
+    await yieldTurn();
   }
   return { deleted, done: false, chunks };
 }

@@ -6,7 +6,7 @@ import { listPhysical } from '../../gpu/physicalRegistry.js';
 import { listRegistry as listServers, addServer, testServer, loadRegistry as loadIdracRegistry, isHpeEntry } from '../../idrac/registry.js';
 import { getPollerStatus, pollNow, pollNowManual, idracAuthStops } from '../../idrac/poller.js';
 import { purgeStalePower, measuredPowerBreakdown } from '../../idrac/service.js';
-import { loadPowerSettings, savePowerSettings } from '../../idrac/powerSettings.js';
+import { loadPowerSettings, savePowerSettings, powerSettingsWriteRefusal } from '../../idrac/powerSettings.js';
 import { getInventory as getIdracInventory } from '../../idrac/invCache.js';
 import { idracGpuCounts, gpuModelOf, gpuCountable } from '../../idrac/gpuCount.js'; // v2.683: Overview GPU 카드와 같은 집계
 import { idracServerVcOf, idracCorpIndex } from '../../idrac/corpAttribution.js'; // v2.630 R2630-01: 범위 귀속 한 벌 · v2.909 판정 함수도 이쪽
@@ -21,7 +21,12 @@ import { partBuckets, serversWithPart, isPartCat } from '../../idrac/partsInvent
 import { snapMemo } from '../../util/snapCache.js';
 import { listDatacenters, getDatacenterAssign } from '../../datacenter/store.js';
 import { scopedVcenterIds } from '../../auth/scope.js';
+import { demoRegistryView } from '../../auth/demoGuest.js';   // 보안 잔여 11-27 L7: 관리자 API 의 데모 판본(데모 mock- 항목만)
+import { isDemoEdgeId } from '../../mock/demo/edge.js';
 import { adminOnly, hostVcByTag, hostNameByTag, hostNicsByTag, withMappedVc, remoteServersResolved, analysisServersWithRemote, invForServer, fullScopeOnlyWith } from './shared.js';
+import { scanSiteIndex, withScanDatacenter } from '../../insights/analysisServers.js'; // v2.969: 상태 보드도 Agent 스캔 대역 법인
+import { scopeSig } from '../../util/scopeSig.js';
+import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 // v2.611 AUTHZ2611: 전 법인 등록부·동작은 전체 범위 계정만(v2.607 fleetWideOnly 의 형제 등록부).
 const fleetOnly = fullScopeOnlyWith('iDRAC 등록·연결 테스트·즉시 수집·전력 설정은 전 법인 공용이라 전체 범위(vCenter 제한 없는) 계정만 바꾸거나 실행할 수 있습니다.');
 
@@ -39,16 +44,52 @@ const fleetOnly = fullScopeOnlyWith('iDRAC 등록·연결 테스트·즉시 수�
 // v2.909: 귀속 판정(idTag · idracServerVcOf · idracCorpIndex)은 도메인 모듈 idrac/corpAttribution.js 로 옮겼다 — ⌘K 통합 장비 검색
 //   (search/inventoryIndex.js)이 같은 판정을 쓰려고(도메인 → routes 의존을 만들지 않게). 이 파일은 그대로 다시 내보낸다(호출부 · 테스트 무변경).
 export { idracServerVcOf, idracCorpIndex, _resetIdracCorpIndex } from '../../idrac/corpAttribution.js';
-/** 범위 계정이면 { allowed:Set, tagMap, index } · 전체 범위면 null. */
+/**
+ * 보안 잔여 11-27 L7: 데모(mock-) iDRAC 서버인가 — 로컬 행은 id, 원격(엣지 보고) 행은 **보고한 엣지(collectorId)와 id 가 둘 다** 데모여야 한다
+ * (사람이 등록한 엣지가 mock- id 를 보고해도 데모가 아니다 · 3단 지도 commmap/demoMask 와 같은 mock- 규약). 판정이 던지면 데모 아님(제외 — fail-closed).
+ */
+export function isDemoIdracServer(s) {
+  try {
+    if (!s || typeof s !== 'object') return false;
+    if (!isDemoEdgeId(s.id)) return false;
+    return s.remote ? isDemoEdgeId(s.collectorId) : true;
+  } catch { return false; }
+}
+/**
+ * 범위 계정이면 { allowed:Set, tagMap, index } · 전체 범위면 null.
+ * 보안 잔여 11-27 L7: 관리자 API 의 데모 계정(demoRegistryView)이면 { demoOnly:true, scoped:Set|null, allowed:Set, … } — iDRAC 계열 라우트가
+ *   이 하나로 데모 판본(데모 서버만 · 단건은 404 · 뺀 개수)을 받는다. 데모 계정은 요청 문맥이 role admin · 보통 전체 범위라 예전에는 null(관리자 판본)이었다.
+ *   allowed 는 범위 계정이면 그 범위, 아니면 **스냅샷의 전 vCenter**(mock 생성기 값) — ESXi 매칭(scopeKind) · resolve-host · 법인 선택 목록이
+ *   관리자와 같게 동작하게(빈 집합이면 데모 서버가 모두 베어메탈로 보인다 — 반증 S-6). 범위가 지정된 데모 계정은 범위 판정과 데모 판정을 함께 건다(반증 S-2).
+ */
 export function idracScopeOf(req) {
   const snap = store.get();
   const allowed = scopedVcenterIds(req?.user, snap);
+  if (demoRegistryView(req)) {
+    return { demoOnly: true, scoped: allowed || null, allowed: allowed || new Set((snap?.vcenters || []).map((v) => String(v.id))), tagMap: hostVcByTag(), index: idracCorpIndex(snap) };
+  }
   return allowed ? { allowed, tagMap: hostVcByTag(), index: idracCorpIndex(snap) } : null;
 }
 export function idracInScope(sc, s) {
   if (!sc) return true;
+  if (sc.demoOnly) {
+    if (!isDemoIdracServer(s)) return false;
+    if (!sc.scoped) return true;   // 전체 범위 데모 — 귀속 없는 데모 서버(앱 서버)도 보인다(관리자와 같은 목록)
+  }
   const vc = idracServerVcOf(s, sc.tagMap, sc.index);
   return !!vc && sc.allowed.has(vc);
+}
+/**
+ * 보안 잔여 11-27 L7: 이 요청이 '범위 계정' 판본인가(범위 표지 · 오류 원문 숨김 · 파트 장애 링크 잠금 · 전 법인 합계 거부의 기준).
+ *   전체 범위 데모 계정은 범위 계정이 아니다(반증 M-3 — sc 가 있다는 사실만 보면 사람 장비가 없는 데모 설치본에서도 '전체 범위 계정만' 문구가 나왔다).
+ */
+export const idracScopedAccount = (sc) => !!sc && !(sc.demoOnly && !sc.scoped);
+/** 보안 잔여 11-27 L7: iDRAC 조회 판본 서명(캐시 열쇠) — 데모 판본 · 범위 · 전체가 서로 다른 열쇠(단사 — 'demo|' 는 scopeSig 출력('*' · 's:…')과 겹치지 않는다).
+ *   데모 계정은 role 이 admin 이라 역할 축으로는 관리자와 갈리지 않는다 — iDRAC 조회 캐시는 이 서명으로 만든다(④ 소스 스윕). */
+export function idracViewSig(req) {
+  const sc = idracScopeOf(req);
+  if (sc?.demoOnly) return `demo|${scopeSig(sc.scoped)}`;
+  return scopeSig(sc ? sc.allowed : null);
 }
 /** 서버 목록 절단. 전체 범위면 원본 그대로 + omitted 0. */
 export function scopeIdracServers(req, servers) {
@@ -62,12 +103,22 @@ function scopedDatacenters(r, assign) {
   const all = listDatacenters().map((d) => ({ id: d.id, name: d.name || d.id }));
   if (!r.sc) return all;
   const ids = new Set();
+  if (r.sc.demoOnly && !r.sc.scoped) return all;   // 보안 잔여 11-27 L7: 전체 범위 데모 — 법인 이름은 operator 판본도 싣는다(관리자와 같은 목록)
   for (const vc of r.sc.allowed) { const d = assign[String(vc)]; if (d) ids.add(String(d)); }
   for (const x of r.servers) { const d = String(x.datacenterId || assign[String(x.vcenterId || x.mappedVcenterId || '')] || ''); if (d) ids.add(d); }
   return all.filter((d) => ids.has(String(d.id)));
 }
-/** 응답에 덧붙일 범위 필드(범위 계정만). */
-const scopeFields = (r) => (r.sc ? { scoped: true, omittedOutOfScope: r.omitted } : {});
+/**
+ * 응답에 덧붙일 범위 필드(범위 계정만).
+ * 보안 잔여 11-27 L7: 데모 판본은 뺀 것이 있을 때만 { scoped, demoOnly, omittedOutOfScope } — 사람 장비가 없는 데모 설치본의 응답은 관리자와 같다(반증 M-3).
+ *   뺀 것이 있으면 밝힌다(조용한 제외 금지 — 화면 scopeOmitNote 가 그린다).
+ */
+export const scopeFieldsOf = (sc, omitted) => {
+  if (!sc) return {};
+  if (sc.demoOnly && !sc.scoped) return omitted > 0 ? { scoped: true, demoOnly: true, omittedOutOfScope: omitted } : {};
+  return { scoped: true, omittedOutOfScope: omitted, ...(sc.demoOnly ? { demoOnly: true } : {}) };
+};
+const scopeFields = (r) => scopeFieldsOf(r.sc, r.omitted);
 /**
  * 전산실 온도 시계열 그룹(법인 id | vCenter id | 미지정 | ''=전체)이 범위 계정에 허용되는가.
  * 그룹 합계는 그 그룹의 **모든** 서버로 적재된 값이라, 그룹 안에 범위 밖(또는 귀속 없는) 서버가 하나라도 있으면
@@ -76,6 +127,7 @@ const scopeFields = (r) => (r.sc ? { scoped: true, omittedOutOfScope: r.omitted 
 export function roomTempGroupsAllowed(req, groups) {
   const sc = idracScopeOf(req);
   if (!sc) return { allowed: groups, denied: [], sc: null };
+  const demoFull = sc.demoOnly && !sc.scoped;
   const members = new Map();
   for (const s of analysisServersWithRemote()) {
     const dcId = String(s.datacenterId || '').trim();
@@ -85,6 +137,9 @@ export function roomTempGroupsAllowed(req, groups) {
     m.n += 1; if (!idracInScope(sc, s)) m.out += 1;
     members.set(key, m);
   }
+  // 보안 잔여 11-27 L7(반증 M-3): 전체 범위 데모 계정은 전 법인 합계('')도 — 모든 그룹에 사람이 등록한 서버가 하나도 없을 때만(합계에 사람 장비 값이 섞이지 않을 때).
+  //   그때는 어느 그룹 값에도 사람 장비가 섞일 수 없으므로 관리자와 같은 판정(전부 허용)이다.
+  if (demoFull && [...members.values()].every((m) => m.out === 0)) return { allowed: groups, denied: [], sc: null };
   const ok = (g) => { const m = g ? members.get(g) : null; return !!m && m.n > 0 && m.out === 0; };
   return { allowed: groups.filter(ok), denied: groups.filter((g) => !ok(g)), sc };
 }
@@ -115,7 +170,11 @@ adminRouter.get('/room-temp/history', adminOnly, async (req, res) => {
     // v2.629(AUTHZ2629-03): 범위 계정은 그룹 전원이 범위 안인 법인만(전 법인 합계 '' 는 불허).
     const g = roomTempGroupsAllowed(req, [group]);
     if (g.sc && !g.allowed.length) {
-      return res.status(403).json({ ok: false, error: 'forbidden', reason: group ? '이 법인의 전산실 온도에는 범위 밖(또는 귀속 없는) 서버가 섞여 있어 범위 제한 계정에는 보이지 않습니다.' : '전 법인 합계는 전체 범위(vCenter 제한 없는) 계정만 조회할 수 있습니다.' });
+      // 보안 잔여 11-27 L7: 데모 계정에는 데모 문구(범위 계정 문구는 데모에게 사실이 아니다 — 반증 nit)
+      const demoWhy = g.sc.demoOnly && !g.sc.scoped;
+      return res.status(403).json({ ok: false, error: 'forbidden', reason: demoWhy
+        ? (group ? '이 법인의 전산실 온도에는 사람이 등록한(데모가 아닌) 서버가 섞여 있어 데모 계정에는 보이지 않습니다.' : '전 법인 합계에는 사람이 등록한(데모가 아닌) 서버가 섞여 있어 데모 계정에는 보이지 않습니다.')
+        : (group ? '이 법인의 전산실 온도에는 범위 밖(또는 귀속 없는) 서버가 섞여 있어 범위 제한 계정에는 보이지 않습니다.' : '전 법인 합계는 전체 범위(vCenter 제한 없는) 계정만 조회할 수 있습니다.') });
     }
     const db = await getMetricsDb();
     res.json(await roomTempHistory(db, {
@@ -142,7 +201,7 @@ adminRouter.get('/room-temp/spark', adminOnly, async (req, res) => {
       hours: Number(req.query.hours) || 24,
       groups: g.allowed,
     });
-    res.json(g.sc ? { ...out, scoped: true, omittedOutOfScope: g.denied.length } : out);
+    res.json(g.sc ? { ...out, scoped: true, omittedOutOfScope: g.denied.length, ...(g.sc.demoOnly ? { demoOnly: true } : {}) } : out);
   } catch (e) { res.status(500).json({ ok: false, reason: e.message }); }
 });
 
@@ -177,7 +236,24 @@ adminRouter.get('/idrac', adminOnly, async (req, res) => {
     .filter((s) => !seen.has(String(s.id)))
     .map((s) => { remoteInv.set(String(s.id), s.inv || null); return { id: s.id, name: s.name, host: s.host, serviceTag: s.serviceTag || '', model: s.model || s.inv?.system?.model || '', vcenterId: s.vcenterId || '', mappedVcenterId: s.vcenterId || mapTag(s), datacenterId: s.datacenterId || '', type: s.type || 'idrac', vendor: s.vendor === 'hpe' || s.vendor === 'dell' ? s.vendor : '', remote: true, collectorId: s.collectorId, hasInventory: !!s.inv }; });
   // v2.629(AUTHZ2629-03): 범위 계정은 귀속 vCenter 가 허용 집합인 서버만(BMC 주소·계정명·서비스태그 전 법인분 유출 차단).
-  const r = scopeIdracServers(req, local.concat(remote));
+  // v2.969(사용자 요청 '서버 분석에서도 수집한 Agent 이름에 따라 분류'): 상태 보드 · 법인별 서버 정보가 쓰는 이 목록에도 **Agent 로 스캔한 대역 → 그 Agent 의
+  //   법인** 단계(withScanDatacenter — v2.660)를 건다. 예전에는 온도 · 추이 · 검색 · 하드웨어 내보내기(analysisServersWithRemote)만 이 단계를 거쳐, 같은 서버가
+  //   서버 분석의 탭마다 다른 법인(또는 미지정)으로 보였다. 이미 법인이 있거나 vCenter → 법인 할당이 있는 서버는 건드리지 않는다(그 함수 규칙).
+  //   ⚠ 범위 절단(scopeIdracServers)은 vCenter 기준이라 이 값에 영향받지 않는다 — 표시(법인 묶음)만 바뀐다.
+  //   ⚠ 등록부 값인 datacenterId 는 덮지 않고 **scanDatacenterId** 로 따로 싣는다 — datacenterId 는 '교체' 스캔의 지울 범위를 정하는 값이라
+  //     화면이 행을 그대로 저장하는 경로가 생겨도 등록부가 바뀌지 않게. 웹 dcOfServer 가 datacenterId → vCenter 할당 → scanDatacenterId 순으로 읽는다
+  //     (서버 analysisScope.serverInScope 와 같은 결과 — 스캔 단계는 vCenter 할당이 없을 때만 채운다).
+  let withDc = (s) => s;
+  try {
+    const idx = scanSiteIndex(); const asg = getDatacenterAssign();
+    withDc = (s) => {
+      if (!s || s.type === 'ome' || String(s.datacenterId || '').trim()) return s;
+      const r = withScanDatacenter(s, idx, asg);
+      if (r === s) return s;
+      return { ...s, ...(r.datacenterId ? { scanDatacenterId: r.datacenterId } : {}), ...(r.dcSource ? { dcSource: r.dcSource } : {}), ...(r.scanSite ? { scanSite: r.scanSite } : {}) };
+    };
+  } catch { /* 색인을 못 만들면 예전처럼 */ }
+  const r = scopeIdracServers(req, local.map(withDc).concat(remote.map(withDc)));
   // v2.728: ?parts=1 이면 행마다 부품 상태 요약(장애·경고·확인 불가·빈 슬롯 개수 — 판정은 partfault 추출기 그대로, **표시 전용**).
   //   V4·관제 콘솔이 이 경로를 60초마다 폴링하므로 기본은 싣지 않는다(서버 분석 › 법인별 서버 정보 목록만 요청한다).
   //   요약은 인벤토리 수집 시각으로 기억해 목록을 열 때마다 전 서버를 다시 추출하지 않고(serverPartsCell — 실측 1,000대
@@ -191,30 +267,32 @@ adminRouter.get('/idrac', adminOnly, async (req, res) => {
       await maybeYield();
     }
   }
-  if (!r.sc) return res.json({ servers: r.servers, poller: getPollerStatus() });
+  // 보안 잔여 11-27 L7(반증 M-3): 전체 범위 데모 계정이 뺀 서버가 없으면(사람이 등록한 서버가 없는 데모 설치본) 폴러 상태도 관리자와 같다 —
+  //   폴러가 도는 서버가 모두 데모 서버라 전 함대 성공 · 실패 수 · 오류 목록에 사람 장비가 없다. 뺀 것이 있으면 아래 범위 판본(lastRun null).
+  if (!r.sc || (r.sc.demoOnly && !r.sc.scoped && r.omitted === 0)) return res.json({ servers: r.servers, poller: getPollerStatus() });
   // 폴러 상태는 모양을 유지하되(화면이 읽는 키) 전 법인 집계를 빼고 범위 안 값만 싣는다 — lastRun(전 법인 성공·실패 수·
   //   오류 목록)은 범위로 가를 수 없어 null(첫 수집 전과 같은 표시), 인증 정지 목록은 범위 안 서버만.
   const p = getPollerStatus() || {};
   const keptIds = new Set(r.servers.map((x) => String(x.id)));
   res.json({
     servers: r.servers,
-    poller: { enabled: p.enabled, intervalMs: p.intervalMs, servers: r.servers.filter((x) => !x.remote).length, lastRun: null, authStops: (p.authStops || []).filter((x) => keptIds.has(String(x.id))), scoped: true },
+    poller: { enabled: p.enabled, intervalMs: p.intervalMs, servers: r.servers.filter((x) => !x.remote).length, lastRun: null, authStops: (p.authStops || []).filter((x) => keptIds.has(String(x.id))), scoped: true, ...(r.sc.demoOnly ? { demoOnly: true } : {}) },
     ...scopeFields(r),
   });
 });
 
 // Register a server, then poll immediately so power shows up right away.
-adminRouter.post('/idrac', adminOnly, fleetOnly, async (req, res) => {
+adminRouter.post('/idrac', adminOnly, fleetOnly, textFields('id', 'name', 'host', 'username'), async (req, res) => {
   const result = addServer(req.body || {});
   if (result.ok) pollNow().catch(() => {});
-  res.status(result.ok ? 201 : 400).json(result);
+  res.status(result.ok ? 201 : (result.status || 400)).json(result);   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
 });
 
 // NOTE: 파라미터 라우트 PUT/DELETE '/idrac/:id'는 '/idrac/scan-ranges'·'/idrac/power-settings'
 // 같은 리터럴 라우트를 가리지 않도록 이 섹션의 '맨 끝'(모든 리터럴 라우트 뒤)에 정의한다.
 
 // Test connectivity + read current power for a server (new or saved by id).
-adminRouter.post('/idrac/test', adminOnly, fleetOnly, async (req, res) => {
+adminRouter.post('/idrac/test', adminOnly, fleetOnly, textFields('id', 'name', 'host', 'username', 'password'), async (req, res) => {
   res.json(await testServer(req.body || {}));
 });
 
@@ -230,6 +308,7 @@ adminRouter.post('/idrac/poll', adminOnly, fleetOnly, async (_req, res) => {
 // 전력 집계 표시 설정 — excludeUnmapped: vCenter 미매핑 측정 전력을 총합/보고/목록에서 제외.
 adminRouter.get('/idrac/power-settings', adminOnly, (_req, res) => res.json({ ok: true, settings: loadPowerSettings() }));
 adminRouter.put('/idrac/power-settings', adminOnly, fleetOnly, async (req, res) => {
+  { const no = powerSettingsWriteRefusal(); if (no) return res.status(409).json(no); }   // 96회차 ⓑ: 설정 파일 읽기 오류 — 기본값 위에 쓰지 않는다
   const settings = savePowerSettings(req.body || {});
   await store.refresh().catch(() => {}); // Overview 총합/보고 즉시 반영
   logAudit({ user: req.user?.username, action: '전력 집계 설정 변경', target: `미매핑 제외=${settings.excludeUnmapped}` });
@@ -265,7 +344,7 @@ adminRouter.get('/idrac/hardware-summary', adminOnly, (req, res) => {
   const merged = scoped.servers;
   const servers = merged.filter((s) => (!dcFilter || dcOf(s) === (dcFilter === '__unmapped__' ? '' : dcFilter)) && (dcFilter !== '__unmapped__' || !dcOf(s)));
   const byModel = new Map(), byCpu = new Map(), byMem = new Map(), byGpu = new Map();
-  let collected = 0, missing = 0, totalGpuCards = 0;
+  let collected = 0, missing = 0, totalGpuCards = 0, gpuUnread = 0;
   const bump = (map, key, by = 1) => { const k = String(key || '').trim(); if (!k) return; map.set(k, (map.get(k) || 0) + by); };
   for (const s of servers) {
     const inv = invForServer(s);
@@ -277,12 +356,14 @@ adminRouter.get('/idrac/hardware-summary', adminOnly, (req, res) => {
     bump(byCpu, cpuLabel);
     const gib = inv.memory?.totalGiB;
     if (gib != null && Number.isFinite(Number(gib))) bump(byMem, `${Math.round(Number(gib))} GiB`);
+    // 47회차 #7: Processors 컬렉션을 못 읽은 서버는 GPU 0장이 아니다(GPU 찾기 · 카드와 같은 판정 — 합계는 최소값)
+    if (inv.collections && inv.collections.gpus === 'failed') { gpuUnread++; continue; }
     for (const g of (inv.gpus || [])) { const m = (g.model || g.name || '').trim(); if (m) { bump(byGpu, m); totalGpuCards++; } }
   }
   const toArr = (map, numericKey = false) => [...map.entries()].map(([key, count]) => ({ key, count }))
     .sort((a, b) => (numericKey ? (parseInt(b.key) - parseInt(a.key)) : 0) || b.count - a.count || NUM_COLLATOR.compare(String(a.key), String(b.key)));
   res.json({
-    ok: true, datacenterId: dcFilter, totalServers: servers.length, collected, missing, totalGpuCards,
+    ok: true, datacenterId: dcFilter, totalServers: servers.length, collected, missing, totalGpuCards, gpuUnread,
     byModel: toArr(byModel), byCpu: toArr(byCpu), byMemory: toArr(byMem, true), byGpu: toArr(byGpu),
     ...scopeFields(scoped),
   });
@@ -483,7 +564,19 @@ adminRouter.get('/idrac/unsupported', adminOnly, (req, res) => {
   const datacenterId = String(req.query.datacenterId || '').trim();
   const r = listUnsupportedServers({ datacenterId });
   // v2.629(AUTHZ2629-03): 스캔 발견물은 vCenter 귀속이 없다 — 범위 계정에는 싣지 않고 개수만 밝힌다(귀속 없음 미노출).
-  if (idracScopeOf(req)) return res.json({ ok: true, rows: [], groups: [], total: 0, truncatedGroups: 0, scoped: true, omittedOutOfScope: r.total, generatedAt: Date.now() });
+  const sc = idracScopeOf(req);
+  // 보안 잔여 11-27 L7: 데모 계정(전체 범위)에는 데모 시드 그룹(trigger 'demo' · 중앙 또는 데모 엣지)의 행만 — 사람이 돌린 스캔의 IP · 서비스 이름은 빼고 개수를 밝힌다.
+  //   행은 그 그룹의 (agent · 법인 · 서비스) 열쇠로 고른다(저장소가 이 셋으로 그룹을 하나만 둔다 — central/unsupportedServers.js keyOf).
+  if (sc && sc.demoOnly && !sc.scoped) {
+    const gk = (x) => `${x.agent ?? ''}\u0000${x.datacenterId ?? ''}\u0000${x.service ?? ''}`;
+    const isDemoGroup = (g) => { try { return g?.trigger === 'demo' && (!String(g.agent || '') || isDemoEdgeId(g.agent)); } catch { return false; } };
+    const groups = (r.groups || []).filter(isDemoGroup);
+    const keys = new Set(groups.map(gk));
+    const rows = (r.rows || []).filter((x) => keys.has(gk(x)));
+    const omitted = (r.total || 0) - rows.length;
+    return res.json({ ok: true, rows, groups, total: rows.length, truncatedGroups: groups.filter((g) => g.truncated).length, ...scopeFieldsOf(sc, omitted), generatedAt: Date.now() });
+  }
+  if (sc) return res.json({ ok: true, rows: [], groups: [], total: 0, truncatedGroups: 0, scoped: true, omittedOutOfScope: r.total, ...(sc.demoOnly ? { demoOnly: true } : {}), generatedAt: Date.now() });
   res.json({ ok: true, ...r, generatedAt: Date.now() });
 });
 
@@ -575,7 +668,14 @@ adminRouter.get('/idrac/gpu-inventory', adminOnly, (req, res) => {
   if (vcFilter) physServers = physServers.filter((s) => (vcFilter === '__unmapped__' ? !s.vcenterId : s.vcenterId === vcFilter));
   // v2.629: 물리 GPU 서버도 범위 계정에는 귀속 vCenter 가 허용 집합인 것만(귀속 없음 미노출).
   let physOmitted = 0;
-  if (scoped.sc) { const before = physServers.length; physServers = physServers.filter((s) => s.vcenterId && scoped.sc.allowed.has(String(s.vcenterId))); physOmitted = before - physServers.length; }
+  // 보안 잔여 11-27 L7: 데모 판본은 데모(mock-) 물리 서버만 — allowed 가 스냅샷 전 vCenter 라 귀속 판정만으로는 사람이 등록한 서버가 통과한다.
+  if (scoped.sc) {
+    const before = physServers.length;
+    const sc = scoped.sc;
+    const vcOk = (s) => !!s.vcenterId && sc.allowed.has(String(s.vcenterId));
+    physServers = physServers.filter((s) => (sc.demoOnly ? isDemoEdgeId(s.id) && (!sc.scoped || vcOk(s)) : vcOk(s)));
+    physOmitted = before - physServers.length;
+  }
   let physCount = 0; let physGpus = 0;
   for (const s of physServers) {
     const gms = s.gpuModels || [];
@@ -590,11 +690,11 @@ adminRouter.get('/idrac/gpu-inventory', adminOnly, (req, res) => {
     totalGpus: counts.gpus,
     models,
     servers: serverList.sort((a, b) => b.gpuCount - a.gpuCount),
-    collectedServers: counts.invRead + counts.invStale, totalServers: counts.count,
+    collectedServers: counts.invRead + counts.invStale - (counts.gpuUnread || 0), totalServers: counts.count, gpuUnread: counts.gpuUnread || 0, gpuUnreadServers: counts.gpuUnreadServers || [],   // 46회차 I1: GPU 목록을 못 읽은 서버는 수집으로 세지 않는다
     inventoryStale: counts.invStale, gpusStale: counts.gpusStale, gpusUnnamed: counts.gpusUnnamed, disabledServers: counts.disabled,
     physicalServers: physCount, physicalGpus: physGpus,
     missing,
-    ...(scoped.sc ? { scoped: true, omittedOutOfScope: scoped.omitted + physOmitted } : {}),
+    ...scopeFieldsOf(scoped.sc, scoped.omitted + physOmitted),
   });
 });
 
@@ -607,8 +707,7 @@ adminRouter.get('/idrac/parts-inventory', adminOnly, async (req, res) => {
     const cat = String(req.query.cat || '').trim();
     if (cat && !isPartCat(cat)) return res.status(400).json({ ok: false, reason: `알 수 없는 카테고리: ${cat}` });
     // v2.629(AUTHZ2629-03): 범위 계정은 귀속 서버만 — 캐시 키에 범위를 넣는다(없으면 먼저 연 사람의 판본이 나간다).
-    const sc = idracScopeOf(req);
-    const key = `parts|${sc ? [...sc.allowed].sort().join(',') : 'all'}|${req.originalUrl}`;
+    const key = `parts|${idracViewSig(req)}|${req.originalUrl}`;   // 보안 잔여 11-27 L7: 데모 판본(role admin)이 관리자 · 범위 판본과 열쇠를 나누지 않던 것
     const payload = await snapMemo('idrac-parts', key, 15_000, () => {
       const r = scopeIdracServers(req, analysisServersWithRemote(req));
       const out = partBuckets(r.servers, invForServer, { cat, q: String(req.query.q || '') });

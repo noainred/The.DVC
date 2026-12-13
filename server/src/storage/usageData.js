@@ -13,7 +13,7 @@ import { edgeStorageSnapshots } from '../central/storageEdge.js';
 import { latestMapByDevice } from './latestSnapshots.js';
 import { dailyRange, dailySpans, resourceDailyRange, dbAvailable, dayIndex, dayLabel, DAY_OFFSET_MIN } from './db.js';
 import { STORAGE_TYPES } from './types.js';
-import { listDatacenters } from '../datacenter/store.js';
+import { datacenterChoices } from '../datacenter/store.js';
 import { maskDeviceAddress, maskSnapAddress } from '../auth/addressMask.js';
 import { GRANS, WEEKDAY_LABELS, POOLS, normalizeReportQuery, buildPeriods, buildUsageReport, countForAll } from './usageReport.js';
 import { RESOURCE_KINDS } from './resources.js';
@@ -65,7 +65,7 @@ export async function loadUsageReport({ gran, count, weekday, admin = false, now
     // 화면은 여기 값만 쓴다(단위별 기간 수·요일 이름·하위 항목 구분을 문구에 박지 않는다).
     grans: GRANS, weekdayLabels: WEEKDAY_LABELS, resourceKinds: RESOURCE_KINDS, pools: POOLS,
     types: STORAGE_TYPES.map((t) => ({ type: t.type, label: t.label })),
-    datacenters: (() => { try { return listDatacenters(); } catch { return []; } })(),
+    datacenters: datacenterChoices(),   // G7 반증 6회차 정정: id · 이름만(메모 없음 — datacenter/store.js)
     ...(admin ? {} : { addressHidden: true }),
   };
 }

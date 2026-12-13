@@ -4,24 +4,29 @@
  * 오른쪽: 매트릭스(행 = 전역 서비스, 열 = 지역별 법인, 칸 = 구성원 수) — 칸·행을 누르면 그 서비스의 법인별 투입 자원 → 그 법인의 구성원.
  */
 import React, { useState } from 'react';
+import { pressable } from '../../../components/pressable.js';
 import { STable } from '../../../components/STable.jsx';
 import Select from '../../../components/Select.jsx';
 import { Card } from '../shared.jsx';
 import { TierBadge, UsagePair, BackupCell, MembersPanel } from './parts.jsx';
-import { matrixColumns, numText, gbText, faultsView, MATRIX_MODES, matrixCellValue, regionCell } from '../svcInventoryText.js';
+import { matrixColumns, numText, gbText, faultsView, MATRIX_MODES, matrixCellValue, regionCell, cellUnknown, heldText, backupFailOf, partialText, allocUnknownText } from '../svcInventoryText.js';
 
 const btn = { padding: '5px 10px', fontSize: 12, flex: 'none' };
 const shortCorp = (n) => String(n || '').replace(/^vcenter-/, '');
 
 function MatrixCell({ c, onClick, faultsOn, mode = 'n' }) {
   if (!c) return <td className="muted" style={{ textAlign: 'center' }}>–</td>;
+  if (cellUnknown(c)) {   // 8차 보강 D2: 구성원이 없는데 그 법인을 못 읽음 · 보류 — 0 이 아니다
+    const why = c.held ? `이 법인은 ${heldText(c.held)}이라 구성원을 모릅니다` : '이 법인을 지금 읽지 못해 구성원을 모릅니다';
+    return <td className="muted" style={{ textAlign: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }} {...pressable(onClick)} data-sort="" title={why}>{c.held ? '…' : '?'}</td>;
+  }
   const f = faultsOn && !c.stale ? (c.faults || 0) : null;
   const x = matrixCellValue(c, mode, faultsOn);
   return (
-    <td style={{ textAlign: 'center', cursor: 'pointer', fontWeight: 700, whiteSpace: 'nowrap' }} onClick={onClick} data-sort={x?.v ?? ''}
+    <td style={{ textAlign: 'center', cursor: 'pointer', fontWeight: 700, whiteSpace: 'nowrap' }} {...pressable(onClick)} data-sort={x?.v ?? ''}
       title={`VM ${c.vm} · 베어메탈 ${c.bm}${c.stale ? ' · 이 법인을 지금 읽지 못해 사용률·장애가 지금 값이 아닙니다' : ''}${f ? ` · 부품 장애 ${f}` : ''}${faultsOn && c.faultsUnknown ? ` · 장애를 못 읽은 서버 ${c.faultsUnknown}` : ''}`}>
       {mode === 'faults' ? (x.v ? <span className="badge red">{x.text}</span> : <span className={x.v == null ? 'muted' : ''}>{x.text}</span>) : x.text}
-      {c.stale ? <span className="muted" title="지금 읽지 못함">?</span> : null}
+      {c.stale ? <span className="muted" title="지금 읽지 못함">?</span> : c.held ? <span className="muted" title={`이 법인은 ${heldText(c.held)}이라 VM 이 빠져 있습니다(베어메탈만 셈)`}>?</span> : null}
       {mode === 'n' && f ? <span className="badge red" style={{ marginLeft: 4 }}>{f}</span> : null}
     </td>
   );
@@ -32,8 +37,8 @@ function RegionCell({ list, mode, faultsOn }) {
   if (!x) return <td className="muted" style={{ textAlign: 'center', borderLeft: '1px solid var(--border)' }}>–</td>;
   return (
     <td style={{ textAlign: 'center', fontWeight: 700, whiteSpace: 'nowrap', borderLeft: '1px solid var(--border)', background: 'var(--panel-2)' }} data-sort={x.v ?? ''}
-      title={`지역 합계 · 법인 ${x.corps}곳${x.stale ? ` · 지금 읽지 못한 법인 ${x.stale}곳은 CPU·장애에서 뺐습니다` : ''}${x.unknown ? ` · 장애를 못 읽은 서버 ${x.unknown}` : ''}`}>
-      {mode === 'faults' && x.v ? <span className="badge red">{x.text}</span> : x.text}{x.stale ? <span className="muted">?</span> : null}
+      title={`지역 합계 · 법인 ${x.corps}곳${x.stale ? ` · 지금 읽지 못한 법인 ${x.stale}곳은 CPU·장애에서 뺐습니다` : ''}${x.held ? ` · 첫 수집 전 · 꺼진 법인 ${x.held}곳은 구성원을 모릅니다` : ''}${x.unknown ? ` · 장애를 못 읽은 서버 ${x.unknown}` : ''}`}>
+      {mode === 'faults' && x.v ? <span className="badge red">{x.text}</span> : x.text}{x.stale || x.held ? <span className="muted">?</span> : null}
     </td>
   );
 }
@@ -67,11 +72,11 @@ export default function GlobalAxis({ d, regionOf, corpName, writableOf, op, busy
           </div>
           {!globals.length ? <div className="muted" style={{ padding: 12, fontSize: 13 }}>전역 서비스가 아직 없습니다. {d.canFleet ? '아래에서 만들고, 법인 서비스를 연결하십시오.' : '전체 범위 관리자가 만듭니다.'}</div> : null}
           {globals.map((g) => (
-            <div key={g.id} onClick={() => pick(gsel === g.id ? '' : g.id)} title={g.name} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '7px 12px', cursor: 'pointer', minWidth: 0, background: gsel === g.id ? 'rgba(59,130,246,.18)' : undefined }}>
+            <div key={g.id} {...pressable(() => pick(gsel === g.id ? '' : g.id))} aria-current={gsel === g.id ? 'true' : undefined} title={g.name} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '7px 12px', cursor: 'pointer', minWidth: 0, background: gsel === g.id ? 'rgba(59,130,246,.18)' : undefined }}>
               <TierBadge tier={g.tier} />
               <span style={{ flex: 1, minWidth: 0 }}>
                 <b style={{ display: 'block', overflowWrap: 'anywhere' }}>{g.name}</b>
-                <span className="muted" style={{ fontSize: 11 }}>{g.corps.length}법인 · {g.stat.n.total}대{faultsOn && (g.stat.faults.member + g.stat.faults.host) ? <span style={{ color: 'var(--red)' }}> · 장애 {g.stat.faults.member + g.stat.faults.host}</span> : null}</span>
+                <span className="muted" style={{ fontSize: 11 }}>{g.corps.length}법인 · {g.stat.n.total}대{partialText(g.partial) ? <span title={`${partialText(g.partial)} — 합계가 지금 값이 아니거나 빠진 법인이 있습니다`}> · 일부 모름</span> : null}{faultsOn && (g.stat.faults.member + g.stat.faults.host) ? <span style={{ color: 'var(--red)' }}> · 장애 {g.stat.faults.member + g.stat.faults.host}</span> : null}</span>
               </span>
             </div>
           ))}
@@ -96,7 +101,7 @@ export default function GlobalAxis({ d, regionOf, corpName, writableOf, op, busy
                 const k = u.id; const v = linkPick[k] ?? (u.suggest || '');
                 return (
                   <div key={k} className="flex wrap gap" style={{ padding: '5px 12px', alignItems: 'center', fontSize: 12 }}>
-                    <span style={{ flex: 1, minWidth: 120 }}><b>{u.name}</b> <span className="muted">· {corpName(u.corp)} · {u.n}대</span></span>
+                    <span style={{ flex: 1, minWidth: 120, overflowWrap: 'anywhere' }}><b>{u.name}</b> <span className="muted">· {corpName(u.corp)} · {u.n}대</span></span>
                     {can && globals.length ? (
                       <>
                         <Select className="select" value={v} onChange={(e) => setLinkPick((p) => ({ ...p, [k]: e.target.value }))} style={{ maxWidth: 150, padding: '3px 6px', fontSize: 12 }} aria-label="전역 서비스">
@@ -108,7 +113,7 @@ export default function GlobalAxis({ d, regionOf, corpName, writableOf, op, busy
                   </div>
                 );
               })}
-              {unlinked.length > 200 ? <div className="muted" style={{ padding: '4px 12px 8px', fontSize: 12 }}>… 외 {unlinked.length - 200}개(법인별 인프라 축의 서비스 속성에서도 연결할 수 있습니다)</div> : null}
+              {unlinked.length > 200 ? <div className="muted" style={{ padding: '4px 12px 8px', fontSize: 12 }}>… 외 {unlinked.length - 200}개(법인별 인프라 축에서 서비스를 고르고 ‘⚙ 설정’ 을 눌러도 연결할 수 있습니다)</div> : null}
             </div>
           ) : null}
         </div>
@@ -116,7 +121,7 @@ export default function GlobalAxis({ d, regionOf, corpName, writableOf, op, busy
         {/* 오른쪽: 매트릭스 / 목록 / 선택한 서비스 */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
           <div className="card flex wrap gap" style={{ padding: '10px 14px', alignItems: 'center' }}>
-            <b>서비스별(전 법인)</b>{sel ? <><span className="muted">›</span><b>{sel.name}</b>{gcorp ? <><span className="muted">›</span><span>{gcorp === ALL_CORPS ? '전 법인 구성원' : corpName(gcorp)}</span></> : null}</> : null}
+            <b>서비스별(전 법인)</b>{sel ? <><span className="muted">›</span><b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{sel.name}</b>{gcorp ? <><span className="muted">›</span><span>{gcorp === ALL_CORPS ? '전 법인 구성원' : corpName(gcorp)}</span></> : null}</> : null}
             <span style={{ flex: 1 }} />
             {!sel ? (
               <div className="tabs" style={{ marginLeft: 0 }}>
@@ -149,8 +154,8 @@ export default function GlobalAxis({ d, regionOf, corpName, writableOf, op, busy
                   </thead>
                   <tbody>{globals.map((g) => (
                     <tr key={g.id}>
-                      <td className="svcinv-stick"><b style={{ cursor: 'pointer' }} onClick={() => pick(g.id)}>{g.name}</b></td><td><TierBadge tier={g.tier} /></td>
-                      <td style={{ textAlign: 'center' }}>{g.corps.length}</td><td style={{ textAlign: 'center', borderRight: '1px solid var(--border)' }}><b>{g.stat.n.total}</b></td>
+                      <td className="svcinv-stick"><b style={{ cursor: 'pointer' }} {...pressable(() => pick(g.id))}>{g.name}</b></td><td><TierBadge tier={g.tier} /></td>
+                      <td style={{ textAlign: 'center' }}>{g.corps.length}</td><td style={{ textAlign: 'center', borderRight: '1px solid var(--border)' }} title={partialText(g.partial) ? `${partialText(g.partial)} — 합계가 지금 값이 아니거나 빠진 법인이 있습니다` : undefined}><b>{g.stat.n.total}</b>{partialText(g.partial) ? <span className="muted">+?</span> : null}</td>
                       {cols.flatMap((col) => (folded.has(col.region)
                         ? [<RegionCell key={`r:${col.region}`} list={col.corps.map((c) => cells[g.id]?.[c.vcenterId])} mode={mode} faultsOn={faultsOn} />]
                         : col.corps.map((c) => <MatrixCell key={c.vcenterId} c={cells[g.id]?.[c.vcenterId]} faultsOn={faultsOn} mode={mode} onClick={() => pick(g.id, c.vcenterId)} />)))}
@@ -166,7 +171,7 @@ export default function GlobalAxis({ d, regionOf, corpName, writableOf, op, busy
               <STable className="table svcinv-t" minWidth={760}>
                 <thead><tr><th>서비스</th><th>등급</th><th>법인</th><th>구성원</th><th>vCPU</th><th>VM 메모리</th><th>스토리지</th><th>BM 코어</th><th>부품 장애</th><th>못 읽음</th></tr></thead>
                 <tbody>{globals.map((g) => { const s = g.stat; const fv = faultsView(s.faults, faultsOn); return (
-                  <tr key={g.id} onClick={() => pick(g.id)} style={{ cursor: 'pointer' }}>
+                  <tr key={g.id} {...pressable(() => pick(g.id))} style={{ cursor: 'pointer' }}>
                     <td data-sort={g.name}><b>{g.name}</b><div className="svcinv-sub">{g.owner ? `담당 ${g.owner}` : '전역 담당자 미지정'}</div></td><td data-sort={g.tier}><TierBadge tier={g.tier} /></td>
                     <td data-sort={g.corps.length}>{g.corps.length}</td><td data-sort={s.n.total} style={{ whiteSpace: 'nowrap' }}><b>{s.n.total}</b><div className="svcinv-sub">VM {s.n.vm} · BM {s.n.bm}</div></td>
                     <td data-sort={s.alloc.vcpu}>{numText(s.alloc.vcpu)}</td><td data-sort={s.alloc.vmMemGB}>{gbText(s.alloc.vmMemGB)}</td><td data-sort={s.alloc.storageGB}>{gbText(s.alloc.storageGB)}</td><td data-sort={s.alloc.bmCores}>{numText(s.alloc.bmCores)}</td>
@@ -207,7 +212,7 @@ function GlobalEdit({ g, op, busy, onRemoved }) {
     const n = g.services?.length || 0;
     return (
       <div className="flex wrap gap" style={{ flex: '1 1 100%', alignItems: 'center', minWidth: 0, padding: '6px 8px', border: '1px solid var(--amber)', borderRadius: 6 }}>
-        <span style={{ fontSize: 13, flex: '1 1 260px', minWidth: 0 }}>전역 서비스 <b>{g.name}</b> 을(를) 지웁니다 — 연결된 법인 서비스 <b>{n}</b>개는 그대로 남고 전역 연결만 풀립니다(구성원·규칙·고정은 바뀌지 않습니다).</span>
+        <span style={{ fontSize: 13, flex: '1 1 260px', minWidth: 0, overflowWrap: 'anywhere' }}>전역 서비스 <b>{g.name}</b> 을(를) 지웁니다 — 연결된 법인 서비스 <b>{n}</b>개는 그대로 남고 전역 연결만 풀립니다(구성원·규칙·고정은 바뀌지 않습니다).</span>
         <button type="button" className="login-btn" style={btn} disabled={busy} onClick={async () => { const r = await op({ op: 'global.remove', id: g.id }, `전역 서비스 ‘${g.name}’ 을(를) 지웠습니다(법인 서비스 ${n}개는 연결만 풀림).`); if (r) onRemoved(); }}>지우기</button>
         <button type="button" className="logout-btn" style={btn} onClick={() => setMode('')}>취소</button>
       </div>
@@ -226,27 +231,31 @@ function GlobalDetail({ g, d, corpName, gcorp, setGcorp, faultsOn, reloadKey, op
   const cells = d.global.cells[g.id] || {};
   const unread = s.usage.unread + s.usage.stale;
   const staleCorps = g.corps.filter((c) => cells[c]?.stale).length;
+  const heldCorps = g.corps.filter((c) => cells[c]?.held).length;   // 8차 보강 D2: 첫 수집 전 · 꺼진 법인
   const fv = faultsView(s.faults, faultsOn);
+  const bf = backupFailOf(s.backup, d.meta?.backup);   // 8차 보강 W10: Bareos 미사용 · 못 읽음은 0 이 아니다
+  const failSum = fv && bf.fail != null ? fv.total + bf.fail : fv && bf.na ? fv.total : null;
   return (
     <>
       {d.canFleet ? (
         <div className="card flex wrap gap" style={{ padding: '8px 14px', alignItems: 'center', minWidth: 0 }}>
-          <span className="muted" style={{ fontSize: 12, flex: '1 1 240px', minWidth: 0 }}>전역 서비스 <b>{g.name}</b> · 등급 {g.tier} · 담당 {g.owner || '미지정'}{g.note ? ` · ${g.note}` : ''}</span>
+          <span className="muted" style={{ fontSize: 12, flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }}>전역 서비스 <b>{g.name}</b> · 등급 {g.tier} · 담당 {g.owner || '미지정'}{g.note ? ` · ${g.note}` : ''}</span>
           <GlobalEdit g={g} op={op} busy={busy} onRemoved={onRemoved} />
         </div>
       ) : null}
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
         <Card label="법인" value={g.corps.length} meta={g.corps.length ? `${g.corps.slice(0, 4).map((c) => shortCorp(corpName(c))).join(' · ')}${g.corps.length > 4 ? ` 외 ${g.corps.length - 4}` : ''}` : '연결된 법인 없음'} />
         <Card label="구성원" value={s.n.total} meta={`VM ${s.n.vm} · 베어메탈 ${s.n.bm} · 영향 호스트 ${s.hosts}`} />
-        <Card label="vCPU 합" value={numText(s.alloc.vcpu)} meta={`베어메탈 코어 ${numText(s.alloc.bmCores)} 별도`} />
-        <Card label="메모리" value={gbText((s.alloc.vmMemGB || 0) + (s.alloc.bmMemGB || 0))} meta={`VM 할당 ${gbText(s.alloc.vmMemGB)} · 베어메탈 ${gbText(s.alloc.bmMemGB)}`} />
+        <Card label="vCPU 합" value={numText(s.alloc.vcpu)} meta={`베어메탈 코어 ${numText(s.alloc.bmCores)} 별도${allocUnknownText([['vCPU', s.alloc.vcpuUnknown], ['코어', s.alloc.bmCapUnknown]])}`} />
+        <Card label="메모리" value={gbText((s.alloc.vmMemGB || 0) + (s.alloc.bmMemGB || 0))} meta={`VM 할당 ${gbText(s.alloc.vmMemGB)} · 베어메탈 ${gbText(s.alloc.bmMemGB)}${allocUnknownText([['VM', s.alloc.vmMemUnknown], ['베어메탈', s.alloc.bmMemUnknown]])}`} />
         <Card label="스토리지" value={gbText(s.alloc.storageGB)} meta={s.alloc.storageUnknown ? `VM 할당 · 모름 ${s.alloc.storageUnknown}대` : 'VM 할당(스냅샷)'} />
-        <Card label="장애·백업 실패" value={fv ? fv.total + (s.backup.fail || 0) : '—'} accent={(fv?.total || s.backup.fail) ? 'var(--red)' : undefined} meta={fv ? `부품 장애 ${fv.member}+호스트 ${fv.host} · 백업 실패·지연 ${s.backup.fail || 0}` : '부품 장애 수를 모릅니다'} />
-        <Card label="제외" value={unread + staleCorps} accent={unread + staleCorps ? 'var(--amber)' : undefined} meta={`사용률 못 읽음·오래됨 ${unread}대${staleCorps ? ` · 지금 못 읽는 법인 ${staleCorps}` : ''}`} />
+        <Card label="장애·백업 실패" value={failSum == null ? '—' : failSum} accent={(fv?.total || bf.fail) ? 'var(--red)' : undefined}
+          meta={`${fv ? `부품 장애 ${fv.member}+호스트 ${fv.host}` : '부품 장애 수를 모릅니다'} · ${bf.na ? '백업 해당 없음(Bareos 미사용)' : bf.fail == null ? '백업 결과 모름(Bareos 원장을 못 읽음)' : `백업 실패·지연 ${bf.fail}${bf.unknown ? ` · 모름 ${bf.unknown}대` : ''}`}`} />
+        <Card label="제외" value={unread + staleCorps + heldCorps} accent={unread + staleCorps + heldCorps ? 'var(--amber)' : undefined} meta={`사용률 못 읽음·오래됨 ${unread}대${staleCorps ? ` · 지금 못 읽는 법인 ${staleCorps}` : ''}${heldCorps ? ` · 첫 수집 전 · 꺼진 법인 ${heldCorps}(구성원을 모름)` : ''}`} />
       </div>
       <div className="card" style={{ minWidth: 0 }}>
         <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-          <b>{g.name} — 법인별 투입 자원</b><span className="muted" style={{ fontSize: 12 }}>전역 담당자 {g.owner || '미지정'} · 행을 누르면 그 법인의 구성원·영향 호스트</span>
+          <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{g.name} — 법인별 투입 자원</b><span className="muted" style={{ fontSize: 12 }}>전역 담당자 {g.owner || '미지정'} · 행을 누르면 그 법인의 구성원·영향 호스트</span>
           <span style={{ flex: 1 }} />
           {g.corps.length ? (
             <button type="button" className="logout-btn" aria-pressed={gcorp === ALL_CORPS}
@@ -259,16 +268,20 @@ function GlobalDetail({ g, d, corpName, gcorp, setGcorp, faultsOn, reloadKey, op
           <thead><tr><th>법인</th><th title="VM·베어메탈 · 호스트 = 구성원 VM 이 올라간 ESXi 호스트 수(파생)">구성원</th><th>vCPU</th><th>메모리 GB</th><th>스토리지 GB</th><th title="Σ(사용률×용량)÷Σ용량">사용률</th><th>부품 장애</th><th>백업 24h</th></tr></thead>
           <tbody>{g.corps.map((c) => {
             const x = cells[c]; const ls = g.services.find((y) => y.corp === c);
-            const fx = x && faultsOn && !x.stale ? x.faults : null;
+            const unk = cellUnknown(x);   // 8차 보강 D2: 구성원을 모르는 법인 — 할당 · 장애도 0 이 아니라 '—'
+            const fx = x && faultsOn && !x.stale && !unk ? x.faults : null;
+            const memSum = unk ? null : (x?.alloc?.vmMemGB || 0) + (x?.alloc?.bmMemGB || 0);
+            const a = x?.empty ? { vcpu: 0, storageGB: 0 } : x?.alloc;   // 빈 칸은 짧은 형태(집계 없음 — 구성원 0)
             return (
-              <tr key={c} onClick={() => setGcorp(gcorp === c ? '' : c)} style={{ cursor: 'pointer', background: gcorp === c ? 'rgba(59,130,246,.10)' : undefined }}>
+              <tr key={c} {...pressable(() => setGcorp(gcorp === c ? '' : c))} aria-current={gcorp === c ? 'true' : undefined} style={{ cursor: 'pointer', background: gcorp === c ? 'rgba(59,130,246,.10)' : undefined }}>
                 <td data-sort={corpName(c)} title={corpName(c)}>
                   <b>{shortCorp(corpName(c))}</b>{ls && ls.name.toLowerCase() !== g.name.toLowerCase() ? <span className="badge purple" style={{ marginLeft: 4 }} title="전역 이름과 다름 — 사람이 연결">연결</span> : null}
                   <div className="svcinv-sub">{ls?.name || '—'} · {ls?.owner || '담당자 미지정'}</div>
                 </td>
-                <td data-sort={x ? x.vm + x.bm : 0} style={{ whiteSpace: 'nowrap' }}><b>VM {x?.vm ?? 0}</b><span className="muted"> · </span><b>BM {x?.bm ?? 0}</b><div className="svcinv-sub">호스트 {x?.hosts ?? 0}</div></td>
-                <td data-sort={x?.alloc?.vcpu ?? 0}>{numText(x?.alloc?.vcpu)}</td><td data-sort={(x?.alloc?.vmMemGB || 0) + (x?.alloc?.bmMemGB || 0)}>{numText((x?.alloc?.vmMemGB || 0) + (x?.alloc?.bmMemGB || 0))}</td><td data-sort={x?.alloc?.storageGB ?? 0}>{numText(x?.alloc?.storageGB)}</td>
-                <td data-sort={x?.stale ? '' : (x?.usage?.cpu ?? '')}>{x?.stale ? <span className="muted" title="지금 읽지 못함">—</span> : <UsagePair cpu={x?.usage?.cpu ?? null} mem={x?.usage?.mem ?? null} />}</td>
+                <td data-sort={x && !cellUnknown(x) ? x.vm + x.bm : ''} style={{ whiteSpace: 'nowrap' }}>{cellUnknown(x) ? <span className="muted" title={x.held ? `이 법인은 ${heldText(x.held)}이라 구성원을 모릅니다` : '이 법인을 지금 읽지 못해 구성원을 모릅니다'}>{x.held ? heldText(x.held) : '지금 못 읽음'}</span>
+                  : <><b>VM {x?.vm ?? 0}</b><span className="muted"> · </span><b>BM {x?.bm ?? 0}</b><div className="svcinv-sub">호스트 {x?.hosts ?? 0}{x?.held ? ` · ${heldText(x.held)}(VM 빠짐)` : ''}</div></>}</td>
+                <td data-sort={unk ? '' : (a?.vcpu ?? 0)}>{unk ? <span className="muted">—</span> : numText(a?.vcpu)}</td><td data-sort={memSum ?? ''}>{memSum == null ? <span className="muted">—</span> : numText(memSum)}</td><td data-sort={unk ? '' : (a?.storageGB ?? 0)}>{unk ? <span className="muted">—</span> : numText(a?.storageGB)}</td>
+                <td data-sort={x?.stale || unk ? '' : (x?.usage?.cpu ?? '')}>{x?.stale || unk ? <span className="muted" title={unk ? '구성원을 모름' : '지금 읽지 못함'}>—</span> : <UsagePair cpu={x?.usage?.cpu ?? null} mem={x?.usage?.mem ?? null} />}</td>
                 <td data-sort={fx ?? ''}>{fx == null ? <span className="muted">—</span> : fx ? <span className="badge red">{fx}</span> : <span className="muted">0</span>}</td>
                 <td><BackupCell b={x?.backup} meta={d.meta?.backup} /></td>
               </tr>
@@ -278,7 +291,8 @@ function GlobalDetail({ g, d, corpName, gcorp, setGcorp, faultsOn, reloadKey, op
         <div className="muted" style={{ padding: '8px 14px', fontSize: 12 }}>vCPU·메모리·스토리지 = 할당 합계 · 사용률은 가중 평균(못 읽은 서버 제외) · 지금 읽지 못한 법인은 사용률·장애가 ‘—’.</div>
       </div>
       {gcorp === ALL_CORPS ? <MembersPanel title={`${g.name} · 전 법인`} sub={`구성원 · 법인 ${g.corps.length}곳`} query={{ global: g.id }} reloadKey={reloadKey} corpName={corpName} />
-        : gcorp ? <MembersPanel title={`${g.name} · ${corpName(gcorp)}`} sub="구성원" query={{ global: g.id, corp: gcorp }} reloadKey={reloadKey} /> : null}
+        : gcorp ? <MembersPanel title={`${g.name} · ${corpName(gcorp)}`} sub="구성원" query={{ global: g.id, corp: gcorp }} reloadKey={reloadKey}
+            emptyText={cellUnknown(cells[gcorp]) ? (cells[gcorp].held ? `이 법인은 ${heldText(cells[gcorp].held)}이라 구성원을 아직 모릅니다(없는 것이 아닙니다).` : '이 법인을 지금 읽지 못해 구성원을 모릅니다(없는 것이 아닙니다).') : undefined} /> : null}
     </>
   );
 }

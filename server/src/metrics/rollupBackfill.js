@@ -22,6 +22,7 @@ import { config } from '../config.js';
 import { getMetricsDb } from './db.js';
 import { loadMetricsSettings } from './settings.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -94,7 +95,7 @@ export function runRollupBackfill(opts = {}) {
     let windowStart = performance.now();
     const throttle = async () => {
       if (performance.now() - windowStart < workMs) return;
-      if (restMs > 0) await sleep(restMs); else await new Promise((r) => { setImmediate(r); });
+      if (restMs > 0) await sleep(restMs); else await yieldTurn();
       windowStart = performance.now();
     };
     try {
@@ -114,7 +115,10 @@ export function runRollupBackfill(opts = {}) {
         for (const k of keys) {
           let filled = false;
           for (;;) {
-            const r = db.rollupBackfillStep(metric, k, { minTs, chunkHours, capTs });
+            // v3.80 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 기다린다 — db.writeTurn) · 해제는 같은 동기 구간에서.
+            const turnDone = typeof db.writeTurn === 'function' ? await db.writeTurn() : null;
+            let r;
+            try { r = db.rollupBackfillStep(metric, k, { minTs, chunkHours, capTs }); } finally { if (turnDone) turnDone(); }
             status.steps++;
             if (r.done) break;
             status.rows += r.rows; status.hours += r.hours;
@@ -131,7 +135,9 @@ export function runRollupBackfill(opts = {}) {
         }
       }
       const doneMarker = { doneAt: Date.now(), keys: status.keysTotal, keysFilled: status.keysFilled, rows: status.rows, hours: status.hours };
+      const markTurn = typeof db.writeTurn === 'function' ? await db.writeTurn() : null;
       try { db.setMetaValue?.(BACKFILL_MARKER, doneMarker); } catch (e) { console.warn(`[metrics] 롤업 백필 완료 표지 저장 실패(다음 기동에 다시 훑는다): ${e.message}`); }
+      finally { if (markTurn) markTurn(); }
       Object.assign(status, { state: 'done', finishedAt: Date.now(), marker: doneMarker });
       if (status.keysFilled > 0) {
         console.log(`[metrics] 롤업 백필 완료 — 옛 원본 ${status.rows.toLocaleString()}행을 시간당 ${status.hours.toLocaleString()}행으로 옮겼습니다(키 ${status.keysFilled}/${status.keysTotal}, ${Math.round((Date.now() - t0) / 1000)}초). 긴 기간 차트가 원본 대신 롤업을 씁니다.`);

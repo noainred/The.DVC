@@ -1,5 +1,5 @@
 /**
- * onefs/demo.js — 데모(mock) 장비의 OneFS 메뉴 합성 응답(v2.915).
+ * onefs/demo.js — 데모(mock) 장비의 OneFS 메뉴 합성 응답(v3.88.0).
  *
  * mock 모드 + 데모 장비(`mock-` id — storage/poller.js useDemoSynth) 일 때만 쓴다. 장비 · 엣지에 닿지 않는다.
  * 값은 카탈로그(menu.js)의 열 정의에서 만든 결정적 예시이고, 변경 작업은 이 프로세스 메모리에만 반영한다(재시작하면 처음 값으로 돌아간다).

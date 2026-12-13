@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2680b-'));
 process.env.CONFIG_DIR = DIR;
@@ -37,10 +38,11 @@ const T = await import('../src/routes/admin/idracTrend.js');
 
 test('① E-02 statsSinceAll — 키마다 (metric,k,h) seek · 옛 SQL 과 같은 결과', async () => {
   const db = await getMetricsDb();
-  const raw = new DatabaseSync(process.env.TEMP_DB_PATH);
+  // 지표 · iDRAC DB 는 모듈이 WAL 워커와 함께 연 파일이다 — 따로 여는 연결은 워커의 쓰기 잠금을 기다리고(openRawDb) 쓰기 트랜잭션은 IMMEDIATE(test/_rawDb.js)
+  const raw = openRawDb(process.env.TEMP_DB_PATH);
   const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * MIN;
   const ins = raw.prepare('INSERT OR REPLACE INTO samples_hourly (metric, k, h, n, sum, mn, mx) VALUES (?, ?, ?, ?, ?, ?, ?)');
-  raw.exec('BEGIN');
+  raw.exec('BEGIN IMMEDIATE');
   let seed = 7;
   const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
   for (let i = 0; i < 40; i += 1) {
@@ -93,10 +95,10 @@ test('② A-07 parseWindow — 1일 버킷만 포탈 날짜 경계(오프셋 9�
 
 test('② A-07 historyRange · 전력 bucketRange — 오프셋 버킷이 KST 하루를 묶는다(오프셋 0 은 예전 UTC)', async () => {
   const db = await getMetricsDb();
-  const raw = new DatabaseSync(process.env.TEMP_DB_PATH);
+  const raw = openRawDb(process.env.TEMP_DB_PATH);
   const day0 = Date.UTC(2026, 6, 1) - 9 * HOUR; // KST 2026-07-01 00:00
   const ins = raw.prepare('INSERT OR REPLACE INTO samples_hourly (metric, k, h, n, sum, mn, mx) VALUES (?, ?, ?, 1, ?, ?, ?)');
-  raw.exec('BEGIN');
+  raw.exec('BEGIN IMMEDIATE');
   for (let j = -24; j < 48; j += 1) { const v = j < 24 ? 10 : 40; ins.run('t2680_d', 'k1', day0 + j * HOUR, v, v, v); }
   raw.exec('COMMIT'); raw.close();
   const kst = db.historyRange('t2680_d', 'k1', day0, day0 + 2 * DAY, DAY, 9 * HOUR);
@@ -106,7 +108,7 @@ test('② A-07 historyRange · 전력 bucketRange — 오프셋 버킷이 KST �
   // 전력 — 시간당 롤업 행
   const { getDb } = await import('../src/idrac/db.js');
   const pdb = await getDb();
-  const pr = new DatabaseSync(process.env.IDRAC_DB_PATH);
+  const pr = openRawDb(process.env.IDRAC_DB_PATH);
   const pins = pr.prepare('INSERT OR REPLACE INTO power_hourly (server_id, hb, sumw, cnt, maxw, minw, last_ts) VALUES (?, ?, ?, ?, ?, ?, ?)');
   for (let j = 0; j < 48; j += 1) { const w = j < 24 ? 100 : 300; pins.run('p1', (day0 + j * HOUR) / HOUR, w * 2, 2, w, w, day0 + j * HOUR); }
   pr.close();

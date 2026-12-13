@@ -51,9 +51,10 @@ test('② 해제 뒤 재시작을 안내하고 서비스 이름은 래퍼가 넘
 
 test('③ 래퍼는 두 exec 경로 모두 SERVICE_NAME·OTP_ENROLL_CMD 를 넘긴다', () => {
   const src = fs.readFileSync(WRAPPER, 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
-  // v2.741(INJPKG-01): root 소유 래퍼로 넘기는 exec("$ROOT_TOOL")가 하나 더 있다 — 도구(node)를 실행하는 exec 만 센다.
-  const execs = src.split('\n').filter((l) => /^\s*exec\b.*"\$TOOL"/.test(l));
-  assert.equal(execs.length, 2, '래퍼의 exec 줄은 둘(강등 실행·직접 실행)');
+  // v2.741(INJPKG-01): root 소유 래퍼로 넘기는 exec("$ROOT_TOOL")가 하나 더 있다 — 도구(node)를 실행하는 줄만 센다.
+  // 보안 잔여 11-27 G2 후속: 강등 실행은 exec sudo 가 아니라 vp_as_user(runuser → setpriv — sudo 기록에 키가 남던 결함)다.
+  const execs = src.split('\n').filter((l) => /^\s*(exec|vp_as_user)\b.*"\$TOOL"/.test(l));
+  assert.equal(execs.length, 2, '래퍼의 도구 실행 줄은 둘(강등 실행·직접 실행)');
   for (const l of execs) {
     assert.match(l, /SERVICE_NAME="\$SERVICE_NAME"/, l);
     assert.match(l, /OTP_ENROLL_CMD="\$CMD_HINT"/, l);

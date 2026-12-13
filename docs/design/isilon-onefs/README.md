@@ -1,6 +1,6 @@
 # 설계: 아이실론 OneFS — 포탈 안에서 OneFS 웹 화면과 같은 메뉴
 
-작성 2026-12-13 · 상태 **구현됨 v2.915.0**(컨펌 2026-12-13 — ① 변경 작업 포함 · 한 번에 ② 위험 작업도 조회 + 변경 ③ 메뉴 위치 그대로 ④ 조회용 · 변경용 계정 분리 · 표준 검증) · 시안 캔버스: https://claude.ai/artifact/98W2MhGaxdMkbj5u21dSaA
+작성 2026-12-13 · 상태 **구현됨 v3.88.0**(컨펌 2026-12-13 — ① 변경 작업 포함 · 한 번에 ② 위험 작업도 조회 + 변경 ③ 메뉴 위치 그대로 ④ 조회용 · 변경용 계정 분리 · 표준 검증) · 시안 캔버스: https://claude.ai/artifact/98W2MhGaxdMkbj5u21dSaA
 (아트보드 3장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인 · 클러스터 이름과 수치는 가상이고 색 · 글자는 `web/src/styles.css` `:root` 토큰 그대로.
 계정에 등록된 ‘Design System’ 아티팩트는 내용이 비어 있어 쓰지 않았다.)
 
@@ -50,7 +50,7 @@
 - SSH 방식으로만 수집하는 아이실론 장비에서 영역 수집(REST)이 실제로 성공하는지는 확인하지 않았다(`poller.js:138` 은 장비 종류만 본다).
 - 시안 세 장은 로컬 Chromium 으로 1440(대조표는 1280) · 400px 에서 그려 봤다 — 가로 넘침 0, 자리표시(`{{…}}`) 노출 0. 런타임은 저장소의 옛 `docs/design/server-temp/support.js` 를 썼으므로 캔버스의 현재 런타임과 판본이 다를 수 있다.
 
-## 7. 구현 기록 (v2.915.0)
+## 7. 구현 기록 (v3.88.0)
 
 - 서버: `server/src/onefs/`(menu · plan · exec · edgeOps · demo · CLAUDE.md) · `routes/api/isilonOnefs.js` · `agent/onefsOpWorker.js` · 중앙 `/api/central/onefs-ops`·`onefs-op-result` ·
   `storage/registry.js` 변경용 계정(`opAccount`) · `storage/collectors/isilon.js apiRequest`.

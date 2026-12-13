@@ -10,7 +10,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'demo2708-edge-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+test.after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const TMP = tmpDir('demo2708-edge-');
 process.env.CONFIG_DIR = TMP;
 process.env.DB_DIR = TMP;
 process.env.DATA_SOURCE = 'mock';
@@ -156,8 +163,12 @@ test('⑦ puller·통신 점검 폴러는 데모 항목을 건너뛴다(소스 �
   assert.doesNotMatch(pure, /import\(/, 'edge.js 에 동적 import 금지(순환 — 시드·틱은 edgeSeed.js)');
   assert.deepEqual([...pure.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1]).sort(), ['../../util/tokenFingerprint.js', './flags.js']);
   const src = fs.readFileSync(new URL('../src/collector/puller.js', import.meta.url), 'utf8');
-  assert.match(src, /!isDemoCollector\(c\)\)/, '주기 pull 대상에서 데모 항목 제외');
-  assert.match(src, /!isDemoCollector\(x\)/, '즉시 당김에서 데모 항목 제외');
+  // v3.74.1: pull 대상 판정은 isPullTarget 하나(collector/pullTarget.js — 주기 pull · 즉시 당김 · 서비스 점검 '전력 수집' 행의 판정 증거) — 그 안에서 데모 항목을 뺀다
+  const pt = fs.readFileSync(new URL('../src/collector/pullTarget.js', import.meta.url), 'utf8');
+  assert.match(pt, /export function isPullTarget\(c\) \{[^}]*!isDemoCollector\(c\)/, 'pull 대상 판정이 데모 항목을 뺀다');
+  assert.match(src, /import \{ isPullTarget \} from '\.\/pullTarget\.js'/, 'puller 는 그 판정을 가져다 쓴다(사본 금지)');
+  assert.match(src, /loadCollectors\(\)\.filter\(\(c\) => isPullTarget\(c\)/, '주기 pull 이 같은 판정');
+  assert.match(src, /loadCollectors\(\)\.find\(\(x\) => isPullTarget\(x\)/, '즉시 당김이 같은 판정');
   const lp = fs.readFileSync(new URL('../src/linkcheck/poller.js', import.meta.url), 'utf8');
   assert.match(lp, /demo\s*\?\s*mine\.map\(\(l\) => demoLinkResult/, 'mock 이면 runLink 대신 합성');
 });

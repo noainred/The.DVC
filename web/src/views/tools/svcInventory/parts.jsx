@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import { Loading, ErrorBox } from '../../../components/ui.jsx';
-import { SRC_LABEL, SRC_SHORT, SRC_BADGE, REASON_TEXT, pctText, numText, faultsView, backupView, srcSummary, FAULT_REASON } from '../svcInventoryText.js';
+import { SRC_LABEL, SRC_SHORT, SRC_BADGE, REASON_TEXT, pctText, numText, faultsView, backupView, BACKUP_KINDS, BACKUP_MEMBER, BACKUP_UNKNOWN_TITLE, backupUnknownTitle, srcSummary, FAULT_REASON, UNCHECKED_BY, uncheckedText } from '../svcInventoryText.js';
 
 export function UsageBar({ v, w = 56 }) {
   if (v == null) return <span className="muted">—</span>;
@@ -63,13 +63,14 @@ export function BackupCell({ b, meta }) {
   const v = backupView(b, meta);
   if (!v) return <span className="muted" title="Bareos 백업을 쓰지 않습니다">해당 없음</span>;
   if (v.unknown === true) return <span className="muted" title="Bareos 원장을 읽지 못했습니다">모름</span>;
+  const any = BACKUP_KINDS.some((k) => v[k]);
   return (
-    <span style={{ display: 'inline-flex', gap: 4, whiteSpace: 'nowrap' }}>
-      {v.ok ? <span className="badge green" title="24시간 안에 성공">{v.ok}</span> : null}
-      {v.fail ? <span className="badge red" title="실패 또는 24시간 넘게 성공 없음">{v.fail}</span> : null}
-      {v.none ? <span className="badge gray" title="잡 없음">잡 없음 {v.none}</span> : null}
-      {v.unknown ? <span className="muted" title="Bareos 원장을 읽지 못한 VM">모름 {v.unknown}</span> : null}
-      {!v.ok && !v.fail && !v.none && !v.unknown ? (v.na ? <span className="muted" title="이 법인은 Bareos 를 쓰지 않습니다(Director 매핑 없음)">해당 없음</span> : <span className="muted">—</span>) : null}
+    <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', maxWidth: 220 }}>{/* 8차 보강 D1: 분류가 늘어 한 줄이면 열이 넓어진다 — 줄을 바꾼다 */}
+      {v.ok ? <span className="badge green" title={BACKUP_MEMBER.ok.title}>{v.ok}</span> : null}
+      {v.fail ? <span className="badge red" title={BACKUP_MEMBER.fail.title}>{v.fail}</span> : null}
+      {['never', 'off', 'cancel', 'none'].map((k) => (v[k] ? <span key={k} className={`badge ${BACKUP_MEMBER[k].badge}`} title={BACKUP_MEMBER[k].title}>{BACKUP_MEMBER[k].text} {v[k]}</span> : null))}
+      {v.unknown ? <span className="muted" title={backupUnknownTitle(meta)}>모름 {v.unknown}</span> : null}
+      {!any ? (v.na ? <span className="muted" title="이 법인은 Bareos 를 쓰지 않습니다(Director 매핑 없음)">해당 없음</span> : <span className="muted">—</span>) : null}
     </span>
   );
 }
@@ -93,6 +94,8 @@ function memberSrc(m) {
       <span className={`badge ${SRC_BADGE[m.src] || 'gray'}`} title={`${SRC_LABEL[m.src] || m.src}${m.via ? ` — ${m.via}` : ''}${m.reason ? ` — ${REASON_TEXT[m.reason] || m.reason}` : ''}`}>
         {SRC_SHORT[m.src] || '미지정'}{m.drift ? ' · 드리프트' : ''}{m.unchecked ? ' · 확인 안 됨' : ''}
       </span>
+      {/* 반증 N7: 무엇을 확인하지 못했는지 · 고정한 구성원도 자동 판정을 확인하지 못했으면 알린다 */}
+      {m.unchecked || m.autoUnchecked ? <span className="badge gray" title={uncheckedText(m.uncheckedBy)}>{m.autoUnchecked ? '자동 판정 ' : ''}{UNCHECKED_BY[m.uncheckedBy] || '입력'} 확인 안 됨</span> : null}
       {/* 태그 여럿(5차 M5·R14) — 서비스에 걸리는 값으로 정했다. 둘 이상의 서비스에 걸리면 '모호'(검토 탭 · 고정으로 정한다) */}
       {Array.isArray(m.ruleOverlap) && m.ruleOverlap.length ? <span className="badge amber" title={`다른 서비스로 가는 이름 규칙도 걸립니다: ${m.ruleOverlap.join(', ')} — 적용 순서(접두·접미 > 포함 · 긴 값)로 정했습니다. 맞지 않으면 고정하십시오`}>규칙 겹침</span> : null}
       {multi ? <span className={`badge ${m.tagAmbiguous ? 'amber' : 'gray'}`} title={`태그 ${m.tagValues.length}개: ${m.tagValues.join(', ')}${m.tagAmbiguous ? ' — 둘 이상의 서비스에 걸립니다(정렬 첫 값으로 정함 · 고정으로 정하십시오)' : ' — 서비스에 걸리는 값으로 정했습니다'}`}>{m.tagAmbiguous ? '태그 모호' : `태그 ${m.tagValues.length}`}</span> : null}
@@ -104,14 +107,17 @@ function powerDot(p) {
   if (p === false) return <span className="muted" title="꺼짐">○</span>;
   return <span className="muted" title="전원 상태를 모릅니다(엣지 보고 서버 등)">◌</span>;
 }
-const backupMember = (b) => (b === undefined ? <span className="muted" title="이 법인은 Bareos 를 쓰지 않습니다(Director 매핑 없음)">해당 없음</span> : b === null ? <span className="muted">모름</span>
-  : b === 'ok' ? <span className="badge green">성공</span> : b === 'fail' ? <span className="badge red">실패·지연</span> : <span className="badge gray">잡 없음</span>);
+const backupMember = (b) => {
+  if (b === undefined) return <span className="muted" title="이 법인은 Bareos 를 쓰지 않습니다(Director 매핑 없음)">해당 없음</span>;
+  const x = typeof b === 'string' && Object.hasOwn(BACKUP_MEMBER, b) ? BACKUP_MEMBER[b] : null;   // 모르는 값 · null 은 모름(잡 없음으로 그리지 않는다)
+  return x ? <span className={`badge ${x.badge}`} title={x.title}>{x.text}</span> : <span className="muted" title={BACKUP_UNKNOWN_TITLE}>모름</span>;
+};
 
 /** 구성원 표 + 영향 호스트 표. query 가 바뀌면 다시 읽는다(늦게 온 이전 응답은 버린다). */
 /** 법인 열의 짧은 이름(법인 표와 같은 규칙 — 'vcenter-' 접두를 뗀다 · 전체 이름은 title). */
 const shortCorpName = (n) => String(n || '').replace(/^vcenter-/, '');   // 칸이 좁으면 줄을 바꾼다(전역 tbody td nowrap 을 이 칸만 푼다 — 1440 에서 표 안 가로 스크롤이 생겼다)
 /** corpName 을 주면 법인 열을 보인다(전 법인 보기 — 여러 법인이 한 표에 섞일 때). */
-export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = false, selected, onSelect, corpName = null, showReason = false }) {
+export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = false, selected, onSelect, corpName = null, showReason = false, emptyText = '구성원이 없습니다.' }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   const seq = useRef(0);
@@ -129,10 +135,10 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
     <>
       <div className="card" style={{ minWidth: 0 }}>
         <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-          <b>{title}</b><span className="muted" style={{ fontSize: 12 }}>{sub}{d ? ` · ${ms.length}대${d.omitted ? ` (상한으로 ${d.omitted}대 생략)` : ''}` : ''}</span>
+          <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{title}</b><span className="muted" style={{ fontSize: 12 }}>{sub}{d ? ` · ${ms.length}대${d.omitted ? ` (상한으로 ${d.omitted}대 생략)` : ''}` : ''}</span>
         </div>
-        {err ? <div style={{ padding: 12 }}><ErrorBox error={err} /></div> : !d ? <Loading /> : !ms.length ? <div className="muted" style={{ padding: 16 }}>구성원이 없습니다.</div> : (
-          <STable className="table svcinv-t" minWidth={(selectable ? 820 : 780) + (corpName ? 80 : 0) + (showReason ? 180 : 0)}>
+        {err ? <div style={{ padding: 12 }}><ErrorBox error={err} /></div> : !d ? <Loading /> : !ms.length ? <div className="muted" style={{ padding: 16 }}>{emptyText}</div> : (
+          <STable className="table svcinv-t" minWidth={(selectable ? 820 : 780) + (corpName ? 80 : 0) + (showReason ? 60 : 0)}>{/* 8차 보강 W12: 이유 칸은 줄을 바꾼다 — +180 이면 1440 에서 '호스트 · IP' 열이 표 안 스크롤 뒤로 숨었다(실측 97px) */}
             <thead><tr>
               {selectable ? <th data-nosort /> : null}
               <th>이름</th>{corpName ? <th>법인</th> : null}<th>소속 근거</th>{showReason ? <th title="왜 서비스에 들어가지 않았는가 — 미지정 묶음 제목과 같은 문구">이유</th> : null}<th>사용률</th><th title="VM 은 vCPU·할당 메모리, 베어메탈은 코어·설치 메모리">vCPU·메모리</th><th>부품 장애</th><th>백업</th><th>호스트 · IP</th>
@@ -146,12 +152,12 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
                 </td>
                 {corpName ? <td data-sort={corpName(m.corp)} title={corpName(m.corp)} style={{ fontSize: 12, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 64 }}>{shortCorpName(corpName(m.corp))}</td> : null}
                 <td data-sort={m.src}>{memberSrc(m)}</td>
-                {showReason ? <td data-sort={m.reason || ''} style={{ whiteSpace: 'normal', minWidth: 180, fontSize: 12 }}>{m.reason ? (REASON_TEXT[m.reason] || m.reason) : <span className="muted">—</span>}</td> : null}
+                {showReason ? <td data-sort={m.reason || ''} style={{ whiteSpace: 'normal', minWidth: 130, fontSize: 12 }}>{m.reason ? (REASON_TEXT[m.reason] || m.reason) : <span className="muted">—</span>}{m.unchecked && m.uncheckedBy ? <div className="muted">{uncheckedText(m.uncheckedBy)}</div> : null}</td> : null}
                 <td data-sort={m.usage?.cpu ?? ''}><UsagePair cpu={m.usage?.cpu ?? null} mem={m.usage?.mem ?? null} /></td>
                 <td data-sort={m.cores ?? ''} style={{ whiteSpace: 'nowrap' }}>{numText(m.cores)}<span className="muted"> · {m.memGB == null ? '—' : `${Math.round(m.memGB)}GB`}</span></td>
                 <td data-sort={m.faults ?? ''}>{m.faults == null ? <span className="muted">{m.kind === 'vm' ? '' : '—'}</span> : m.faults ? <span className="badge red">{m.faults}</span> : <span className="muted">0</span>}</td>
                 <td data-sort={m.backup || ''}>{backupMember(m.backup)}</td>
-                <td style={{ fontFamily: 'var(--mono)', fontSize: 12, whiteSpace: 'nowrap' }}>{m.kind === 'vm' ? <>{m.host || '—'}<div className="svcinv-sub">{m.ip || ''}</div></> : '—'}</td>
+                <td style={{ fontFamily: 'var(--mono)', fontSize: 12, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 110 }}>{m.kind === 'vm' ? <>{m.host || '—'}<div className="svcinv-sub">{m.ip || ''}</div></> : '—'}</td>
               </tr>
             ))}</tbody>
           </STable>

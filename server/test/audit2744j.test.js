@@ -23,6 +23,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const INSTALL = rd('packaging/offline/install.sh');
+// dbg10 I: vp_enter_child · vp_prefix_parent_ok 는 release-verify-lib.sh 로 옮겼다(uninstall.sh 와 같은 함수 하나) — 구간만 떼어 돌릴 때 그 정의를 붙인다
+const LIB_ENTER = (() => { const t = rd('packaging/offline/release-verify-lib.sh'); const a = t.indexOf('\nvp_enter_child() {'); return t.slice(a + 1, t.indexOf('\n}\n', a + 1) + 2); })();
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 const idOf = (flag, u) => { try { return Number(execFileSync('id', [flag, u], { encoding: 'utf8' }).trim()); } catch { return null; } };
 const sh = (args) => { try { return execFileSync(args[0], args.slice(1), { encoding: 'utf8' }).trim(); } catch { return ''; } };
@@ -75,7 +77,7 @@ function region(start, end) {
   assert.ok(a > 0 && b > a, `install.sh 구간을 찾지 못했다: ${start} ~ ${end}`);
   return INSTALL.slice(INSTALL.lastIndexOf('\n', a) + 1, b);
 }
-const FNS = allFns(INSTALL);
+const FNS = `${allFns(INSTALL)}\n${LIB_ENTER}`;
 // v2.744 회귀 검토 GJ-R2: 사본 만들기(cp -a — 재귀)를 vp_cfg_snap 하나로 바꿨다(audit2744rz.test.js 가 그 동작을 고정한다).
 const CFG_FNS = ['vp_cfg_state', 'vp_cfg_tmp', 'vp_cfg_snap', 'vp_cfg_place', 'vp_cfg_create', 'vp_cfg_copy_new', 'vp_cfg_fix', 'vp_cfg_set_line', 'vp_rma_env_file', 'vp_cfg_settings_owners'];
 const bash = (script, args = [], opt = {}) => spawnSync('bash', ['-c', `set -euo pipefail\n${FNS}\n${script}`, '_', ...args], { encoding: 'utf8', ...opt });
@@ -258,9 +260,10 @@ function runConfig(env, { bak = '' } = {}) {
   const node = path.join(prefix, 'runtime', 'node', 'bin', 'node');
   fs.writeFileSync(node, '#!/bin/sh\necho 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n', { mode: 0o755 });
   fs.chmodSync(node, 0o755);
-  const appDst = path.join(env.d, 'app');
+  const appDst = path.join(prefix, 'app');
   fs.mkdirSync(path.join(appDst, 'server', 'config'), { recursive: true });
-  const script = `CONFIG_DIR="$1"; SCRIPT_DIR="$2"; PREFIX="$3"; PORT=4711; BAK="$4"; APP_DST="$5"\n${CFG_REGION}`;
+  // VP_PREFIX_REAL — install.sh 2) 가 구하는 설치 폴더의 실제 경로(4) 설정 이전이 후보 폴더의 실제 경로를 이것과 대조한다 · dbg2 I2-F1)
+  const script = `CONFIG_DIR="$1"; SCRIPT_DIR="$2"; PREFIX="$3"; PORT=4711; BAK="$4"; APP_DST="$5"\nVP_PREFIX_REAL="$(cd -P -- "$PREFIX" && pwd -P)"; VP_PREFIX_ID="$(stat -c %d:%i -- "$VP_PREFIX_REAL")"   # install.sh 2) 가 고정하는 설치 폴더(dbg4 vp_cd_prefix)\n${CFG_REGION}`;
   return bash(script, [env.cfg, path.join(ROOT, 'packaging', 'offline'), prefix, bak, appDst]);
 }
 
@@ -282,7 +285,7 @@ test('INJPKG-01 ⑦ 4) — portal.env 가 링크면 대상에 덧붙이거나(>>
 
 test('INJPKG-01 ⑦-b 4) — 설정 이전: CONFIG_DIR 쪽이 매달린 링크면 cp 로 따라 쓰지 않고(설치를 멈추지도 않는다) 건너뛴다', () => {
   const env = mkEnv();
-  const bak = path.join(env.d, 'bak');
+  const bak = path.join(env.d, 'prefix', 'app.bak.1');   // 실제 배치 — 백업은 $PREFIX/app.bak.<초>(dbg2 I2-F1 은 그 실제 경로를 확인한다)
   fs.mkdirSync(path.join(bak, 'server', 'config'), { recursive: true });
   fs.writeFileSync(path.join(bak, 'server', 'config', 'users.json'), '{"users":[]}');
   fs.writeFileSync(path.join(env.cfg, 'portal.env'), 'CONFIG_DIR=/x\n');
@@ -296,7 +299,7 @@ test('INJPKG-01 ⑦-b 4) — 설정 이전: CONFIG_DIR 쪽이 매달린 링크�
 
 test('INJPKG-01 ⑦-c 4) — 정상 경로: 새 portal.env(AUTH_SECRET·PORT·CONFIG_DIR · root 0640) · settings-owners(0600) · 설정 이전', { skip: IS_ROOT ? false : 'root 소유(0:0)로 만드는 경로 — 비 root 는 chown 0 을 할 수 없어 건너뜀' }, () => {
   const env = mkEnv();
-  const bak = path.join(env.d, 'bak');
+  const bak = path.join(env.d, 'prefix', 'app.bak.1');   // 실제 배치 — 백업은 $PREFIX/app.bak.<초>(dbg2 I2-F1 은 그 실제 경로를 확인한다)
   fs.mkdirSync(path.join(bak, 'server', 'config'), { recursive: true });
   fs.writeFileSync(path.join(bak, 'server', 'config', 'vcenters.json'), '[1]');
   const r = runConfig(env, { bak });
@@ -333,7 +336,7 @@ function runPerm(env, { swapTo = null } = {}) {
   const swap = swapTo
     ? `eval "orig_$(declare -f vp_chown_tree_except)"\nvp_chown_tree_except() { orig_vp_chown_tree_except "$@"; rm -f -- "$CONFIG_DIR/release-signing-keys.conf"; ln -s "$SWAP" "$CONFIG_DIR/release-signing-keys.conf"; }`
     : '';
-  const script = `CONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"; SWAP="$4"\n${swap}\n${PERM_REGION}`;
+  const script = `CONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"; SWAP="$4"\nVP_PREFIX_REAL="$(cd -P -- "$PREFIX" && pwd -P)"; VP_PREFIX_ID="$(stat -c %d:%i -- "$VP_PREFIX_REAL")"   # install.sh 2) 가 고정하는 설치 폴더(dbg4 vp_cd_prefix)\n${swap}\n${PERM_REGION}`;
   return bash(script, [env.cfg, SVC, prefix, swapTo || '']);
 }
 

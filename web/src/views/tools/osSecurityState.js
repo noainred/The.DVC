@@ -1,0 +1,150 @@
+/**
+ * osSecurityState.js — 'OS 보안 점검' 화면의 상태 판정(v3.78 점검 수정). **순수**(React · api.js 를 부르지 않는다 — vitest node 환경).
+ *
+ *  - 회차 지켜보기 · 진행 조회(어느 응답을 믿나 · 끝 판정 · 폴링 · 자동 전체 현황)는 osSecurityWatch.js 의 상태 기계 하나가 맡는다(반증 6회차 뒤 재설계 —
+ *    여기에 흩어져 있던 runningOf · nextRunTrack · svcPollPlan 등 판정 열다섯 개를 지웠다).
+ *  - 화면(OsSecurityTool.jsx)은 이 판정을 부르기만 한다 — 화면 파일은 node 시험 환경에서 그릴 수 없어서(반증: 화면 변이 13개 생존).
+ *  - 503 본문에도 detail · canWrite 가 실린다 — 탭은 잠긴 채 보인다(점검 o4 · f5).
+ *  - 수 입력은 친 글자를 그대로 두고 판정만 한다(점검 o14 · f14: 'NaN' · '0' 이 칸에 찍혔다). 범위는 API 값(없으면 정수만 본다).
+ */
+import { withUnit, endedLine } from './osSecurityText.js';
+
+/** 503 본문이 보안 서비스 사유(응답 없음 · 설치 필요)인가 — 그 밖의 503(포탈 재시작 · 앞단 프록시)은 일반 오류다(반증 R16). */
+export const isOssecDownBody = (j) => !!j && typeof j === 'object' && (j.error === 'ossec-unavailable' || j.error === 'ossec-not-installed');
+/**
+ * 전체 현황 읽기 결과를 어떻게 반영하나(반증 R2) — 'ok' · 'down'(보안 서비스 사유 503) ·
+ * 'stale'(이미 보이는 화면이 있음 — 가진 값을 두고 한 줄로 알림) · 'error'(처음 읽기 실패 · 403 — 오류 상자).
+ */
+export function loadOutcome(r, hasData) {
+  if (r?.ok) return 'ok';
+  // 403 은 일시 실패가 아니라 권한이 실제로 사라진 것 — 가진 화면을 두지 않고 권한 안내(오류 상자)로(반증 2회차 N3).
+  // 401 은 상태 없이 닿는다(api.js fetchJson — 세션 끝 처리 뒤 상태 없는 Error). 화면이 남는 401 은 그 요청의 토큰이 지금 토큰과 다를 때뿐이라
+  // 다음 다시 읽기가 지금 토큰으로 간다 — 일시 실패와 같게 둔다(반증 10회차 W10-2 · 글은 osSecurityText errorText 가 세션이 바뀌었다고 밝힌다)
+  if (r?.s === 403) return 'error';
+  if (r?.s === 503 && isOssecDownBody(r.j)) return 'down';
+  return hasData ? 'stale' : 'error';
+}
+
+/** 탭 안 상태 유지(반증 R14) — 한 번 연 탭은 숨겨 두고(언마운트하지 않음) 새로 읽기 번호는 **보이는 탭만** 따라간다(숨긴 탭이 API 를 부르지 않게). */
+export const syncTabKeys = (prev, tab, key) => (prev && prev[tab] === key ? prev : { ...(prev || {}), [tab]: key });
+export const markVisited = (set, tab) => (set.has(tab) ? set : new Set([...set, tab]));
+
+/**
+ * '이 대상만 다시 점검' 의 결과 글을 어디에 보이나(반증 R3) — 누른 상세가 열려 있으면 그 안에(머리 알림은 화면 위로 밀려 보이지 않았다),
+ * 아니면 머리에. 한쪽에만 보인다(같은 글이 두 번 읽히지 않게).
+ */
+export function msgPlace(msg, { tab, targetSel }) {
+  if (!msg) return null;
+  if (msg.from != null && tab === 'targets' && targetSel === msg.from) return 'detail';
+  return 'main';
+}
+/**
+ * 화면에 보일 알림 — 지금 점검 알림(seq 가 있음)의 수명은 상태 기계(osSecurityWatch notice)만 정한다(반증 8회차 — 화면이 묶던 7회차 판이 W8-1 · W8-2 를 만들었다):
+ * 상태 기계의 알림이 같은 번호일 때만 보이고, 그 회차가 이미 끝났으면 글 끝에 그 사실을 붙인다(W7-1 · W8-3 — 되살아나면 떼어진다). 그 밖의 알림(거절 · 오류)은 그대로.
+ */
+export function shownMsg(msg, notice) {
+  if (!msg || msg.seq == null) return msg;
+  if (!notice || notice.seq !== msg.seq) return null;
+  return notice.endedAlready ? { ...msg, text: endedLine(msg.text, notice.kind) } : msg;
+}
+/** 머리에 보일 때의 결과 글 — 상세에서 누른 것이면 대상 이름을 앞에(상세를 닫거나 옮기면 어느 대상의 글인지 없었다 — 반증 2회차 N6). */
+export function msgText(msg, place) {
+  if (!msg) return '';
+  return place === 'main' && msg.from != null && typeof msg.fromName === 'string' && msg.fromName ? `${msg.fromName} — ${msg.text}` : msg.text;
+}
+
+/** 상세 저장 성공 응답의 새 판(rev)을 바로 쓴다(반증 R5 — 다시 읽기 전 두 번째 저장이 옛 판으로 가 409). */
+export function withSavedRev(d, data) {
+  const rev = data?.config?.rev;
+  return d && typeof d === 'object' && Number.isSafeInteger(rev) ? { ...d, rev } : d;
+}
+
+/** vCenter 거르기 선택지 — 마지막으로 성공한 목록의 vCenter + 지금 고른 값(목록이 실패해도 '전체' 로 보이지 않게 — 반증 R10). */
+export function vcOptions(names, vc) {
+  const ids = Object.keys(names && typeof names === 'object' ? names : {});
+  return vc && !ids.includes(vc) ? [...ids, vc] : ids;
+}
+
+/** 연장 폼이 아직 맞나 — 그 빼기 항목이 목록에 남아 있을 때만(반증 R13: 푼 뒤에도 폼이 남아 없는 id 로 보냈다). */
+export const extStillValid = (ext, exclusions) => !!ext && Array.isArray(exclusions) && exclusions.some((x) => x?.id === ext.id);
+
+/** 보이는 탭 — 정상 응답이든 503 본문이든 서버가 준 detail · canWrite 로(값을 못 받았으면 닫는다). */
+export function visibleTabs(all, info) {
+  const detail = !!info?.detail; const canWrite = !!info?.canWrite;
+  return all.filter(([k]) => (k === 'targets' ? detail : k === 'settings' ? canWrite : true));
+}
+/** 서 있던 탭이 목록에서 없어졌으면(권한이 실제로 달라짐) 첫 탭으로. 있으면 그대로. */
+export function fixTab(tab, tabs) {
+  return tabs.some(([k]) => k === tab) ? tab : (tabs[0]?.[0] ?? 'overview');
+}
+
+/**
+ * 수 입력 칸 판정 — 10진 정수 글자만. range = { min, max }(API 값 — 없으면 1 이상만 본다).
+ * 돌려주는 것: { ok, value, error } — error 는 화면 글(범위를 알린다).
+ */
+export function intField(text, range) {
+  const t = String(text ?? '').trim();
+  const min = Number.isSafeInteger(range?.min) ? range.min : null;
+  const max = Number.isSafeInteger(range?.max) ? range.max : null;
+  const span = min != null && max != null ? `${min} ~ ${max}` : min != null ? `${min} 이상` : max != null ? `${max} 이하` : '1 이상';
+  if (!/^\d{1,7}$/.test(t)) return { ok: false, value: null, error: t ? `정수만 넣을 수 있습니다(${span})` : `값을 넣으세요(${span})` };
+  const v = Number(t);
+  if ((min != null && v < min) || (max != null && v > max) || (min == null && v < 1)) return { ok: false, value: null, error: `범위 밖입니다(${span})` };
+  return { ok: true, value: v, error: '' };
+}
+/** 범위 표기(라벨) — API 값이 있을 때만. */
+export const rangeLabel = (range) => (Number.isSafeInteger(range?.min) && Number.isSafeInteger(range?.max) ? ` · ${range.min} ~ ${range.max}` : '');
+
+/**
+ * 대상별 목록 머리의 수 — 서버는 점수 낮은 순(점수 없는 대상은 이름순으로 뒤)으로 자른다.
+ * 못 읽음 · 겹침 · 판정 부족 · 관리자 아닌 계정 거르기는 점수가 없어 '점수 낮은' 이 아니다(점검 f19 · 반증 R12 · 점수 없음(noscore) — 서버는 이름순).
+ */
+const NAME_ORDER_STATES = new Set(['unread', 'busy', 'insufficient', 'noadmin', 'noscore']);
+export function targetsCountText(total, shown, state) {
+  const head = withUnit(total, '대');
+  if (!(Number.isSafeInteger(total) && Number.isSafeInteger(shown) && total > shown)) return head;
+  const how = NAME_ORDER_STATES.has(state) ? '이름순' : '점수 낮은 순';
+  return `${head} 중 ${how}으로 ${withUnit(shown, '대')} 표시 — 찾기 · 거르기로 좁히세요`;
+}
+
+/**
+ * 보안 서비스 탭이 보일 상태의 출처 — /service 를 읽었으면 그것, 아니면 전체 현황 응답의 service(같은 health · 상태).
+ * 둘 다 없으면 읽는 중(pending) 또는 읽지 못함(failed) — '응답 없음 · 응답한 적 없음' 으로 단정하지 않는다(점검 f9).
+ * stale: /service 를 한 번 읽은 뒤 새로 읽지 못하고 있음(반증 R6 ③ — 옛 값이 표시 없이 '지금' 으로 남았다).
+ */
+export function serviceSource(svc, svcFailed, baseService, stale = false) {
+  if (svc && typeof svc === 'object') return { src: svc, fromBase: false, pending: false, failed: !!stale };
+  if (baseService && typeof baseService === 'object') return { src: baseService, fromBase: true, pending: false, failed: !!svcFailed };
+  return { src: null, fromBase: false, pending: !svcFailed, failed: !!svcFailed };
+}
+
+/**
+ * 대상 상세의 쓰기 버튼을 열 수 있나 — 상세를 읽었고(조회 실패가 아니고) 잠기지 않았고 보내는 중이 아니고 **새로 읽는 중이 아닐 때**(점검 o11 ·
+ * 반증 2회차 N2: 숨긴 탭에 열어 둔 폼이 다시 보일 때 새로 읽기가 끝나기 전에 옛 판(rev)으로 저장돼 409).
+ */
+export const detailWritable = ({ d, err, disabled, busy, loading = false }) => !!d && !err && !disabled && !busy && !loading;
+/**
+ * '이 대상만 다시 점검' 을 막는 이유(보이는 글) — 서버가 **반드시** 건너뛰는 것만: 설정이 정한 범위 밖(끈 vCenter · 고르지 않음 — 반증 R17)과 뺀 대상(점검 f18).
+ * 인벤토리 사유(지움 · 위임 · 사유 없는 옛 응답)는 막지 않는다 — 인벤토리로 돌아온 대상은 한 대상 다시 점검이 되고 그때 범위 안으로 돌아온다
+ * (서버 selectTargets 는 지금 인벤토리 후보만 본다 · 반증 2회차 N4). 안 돌아왔으면 서버가 409 no-targets 와 사유를 주고 그 글이 상세 안에 보인다. 막지 않으면 ''.
+ */
+export function rerunBlockedText(d) {
+  if (!d || typeof d !== 'object') return '';
+  if (d.exclusion) return '점검에서 뺀 대상이라 다시 점검해도 건너뜁니다 — 빼기를 풀면 점검합니다.';
+  if (!d.gone) return '';
+  // 왜 범위 밖인지 · 어떻게 되돌리는지는 상세의 범위 밖 줄(goneText)이 말한다 — 여기는 버튼을 잠근 이유만
+  if (d.goneReason === 'off') return '설정에서 끈 vCenter 라 다시 점검해도 건너뜁니다.';
+  if (d.goneReason === 'notSelected') return '‘고른 대상만’ 에서 고르지 않은 대상이라 다시 점검해도 건너뜁니다.';
+  return '';
+}
+/** '이 대상만 다시 점검' — 쓰기 조건 + 도는 중 · 보내는 중이 아니고 막는 이유가 없을 때(점검 f18 · 반증 R17). */
+export const rerunAllowed = ({ d, err, disabled, busy, running }) => detailWritable({ d, err, disabled, busy }) && !running && !rerunBlockedText(d);
+
+/**
+ * '지금 점검' 요청 본문(10회차 C4) — 대상을 고른 다시 점검은 targetIds 만(정지 대상 건너뛰기는 전체 수동 회차에만 있다) ·
+ * 전체 회차는 '정지 대상도 다시 시도' 를 골랐을 때만 retryStopped: true(서버는 === true 만 본다).
+ */
+export function runBody(targetIds, retryStopped) {
+  if (Array.isArray(targetIds) && targetIds.length) return { targetIds };
+  return retryStopped === true ? { retryStopped: true } : {};
+}

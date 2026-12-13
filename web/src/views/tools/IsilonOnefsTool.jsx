@@ -1,5 +1,5 @@
 /**
- * 특수 기능 '아이실론 OneFS'(v2.915) — OneFS 웹 관리 화면에 들어가지 않고 같은 메뉴를 포탈 안에서 쓴다.
+ * 특수 기능 '아이실론 OneFS'(v3.88.0) — OneFS 웹 관리 화면에 들어가지 않고 같은 메뉴를 포탈 안에서 쓴다.
  *
  * 사용자 요청(2026-12-13): "스토리지 정보의 아이실론 메뉴에 oneFS 메뉴와 동일한 메뉴 추가 — onefs 웹 페이지 들어가지 않고 내부에서 모든 동일한 기능".
  * 시안 docs/design/isilon-onefs(① 메뉴 · 화면 ② 변경 흐름 ③ 대조표) · 컨펌: 변경 작업 포함 · 위험 작업도 조회 + 변경 · 위치 그대로 · 계정 분리.
@@ -12,7 +12,7 @@
  *  · 판정 · 문구는 onefsText.js(순수 — 테스트).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchJson, sendJson, postJson } from '../../api.js';
+import { fetchJson, sendJson } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import { Modal } from '../../components/Modal.jsx';
@@ -98,8 +98,8 @@ export default function IsilonOnefsTool() {
     setRead((r) => (r.sel === sel ? { ...r, key, loading: true } : { key, sel, loading: true, res: null, prev: null, readZone: '' }));
     let res;
     try {
-      res = await postJson(`/tools/isilon-onefs/${encodeURIComponent(dev.id)}/read`, { menu: menu.key, tab: tab.key, zone: tab.zone ? zone : undefined, path: tab.ask ? path : undefined },
-        { timeoutMs: waitMs(cat?.limits, 'read') });
+      res = await fetchJson(`/tools/isilon-onefs/${encodeURIComponent(dev.id)}/read`, { menu: menu.key, tab: tab.key, zone: tab.zone ? usedZone : undefined, path: tab.ask ? path : undefined },
+        undefined, { timeoutMs: waitMs(cat?.limits, 'read'), retries: 0 });
     } catch (e) { res = { ok: false, code: 'error', reason: String(e?.message || e) }; }
     if (reqKey.current !== key) return;   // 늦게 온 이전 응답은 버린다
     setRead((r) => ({ key, sel, loading: false, res, prev: res.ok ? res : (r.res?.ok ? r.res : r.prev), readZone: res.ok ? usedZone : r.readZone }));
@@ -339,7 +339,7 @@ function ActionModal({ a, row, dev, menu, tab, zone, cat, onClose, onDone }) {
     if (!generic) return;
     if (a.kind === 'edit') { setGenericBase(row || {}); return; }
     let dead = false;
-    postJson(`/tools/isilon-onefs/${encodeURIComponent(dev.id)}/read`, { menu: menu.key, tab: a.tab, zone: tab?.zone ? zone : undefined }, { timeoutMs: waitMs(cat?.limits, 'read') })
+    fetchJson(`/tools/isilon-onefs/${encodeURIComponent(dev.id)}/read`, { menu: menu.key, tab: a.tab, zone: tab?.zone ? zone : undefined }, undefined, { timeoutMs: waitMs(cat?.limits, 'read'), retries: 0 })
       .then((r) => { if (!dead) setGenericBase(r.ok ? objectOf(r.value?.data) || {} : { __err: r.reason || '현재 값을 읽지 못했습니다' }); })
       .catch((e) => { if (!dead) setGenericBase({ __err: String(e?.message || e) }); });
     return () => { dead = true; };

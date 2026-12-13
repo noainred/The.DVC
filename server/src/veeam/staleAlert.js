@@ -10,11 +10,11 @@
  * 메일 종류 'backup-stale'(mail/kinds.js) — 수신자는 설정 › 메일 발송에서 이 종류의 수신자(비우면 기본 수신자).
  * 엣지에서는 돌지 않는다(중앙 전용 — 전 법인 자료).
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
-import { makeLoadError } from '../util/registryCore.js';
+import { atomicWriteFileSync, safeLoadText } from '../util/atomicWrite.js';
+import { makeLoadError, unreadableNote } from '../util/registryCore.js';
+import { readJsonFile } from '../util/jsonFileRead.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { localClock, localStamp } from '../util/dayKey.js';
 import { staleQueryOf } from './backupSummaryAgg.js';
@@ -50,23 +50,25 @@ export function normAlert(body = {}) {
   return { enabled: b.enabled === true, time, q: { n: q.n, unit: q.unit, src: q.src, excludeNone: q.excludeNone, onlyOn: q.onlyOn, includeNever: q.includeNever, vc: q.vc } };
 }
 
+/** 파일 글 → 설정(형식 · 값 오류는 던진다 — 손상. 예전 try 블록과 같은 범위). */
+function parseAlert(text) {
+  const p = JSON.parse(text);
+  if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('형식 오류');
+  const n = normAlert(p);
+  return { ...n, savedBy: String(p.savedBy || '').slice(0, 64), savedAt: Number.isFinite(p.savedAt) ? p.savedAt : null };
+}
+/*
+ * 94회차 F2: 읽기 오류(EACCES · EIO · EISDIR)는 손상이 아니다 — 예전에는 catch 하나로 받아 온전한 설정을 `.corrupt.*` 로 옮겼다(재시작 뒤에도 보존본만 남아 저장 거절).
+ *   이제 원본을 두고 · 캐시하지 않고(30초 간격 재읽기 — 읽히면 풀림) · 그동안은 보내지 않고 저장을 막는다(alertLoadError — 예전과 같은 효과). 손상은 예전과 같다.
+ */
 export function loadAlert() {
-  if (_cfg) return _cfg;
-  try {
-    if (fs.existsSync(FILE())) {
-      const p = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
-      if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('형식 오류');
-      const n = normAlert(p);
-      _cfg = { ...n, savedBy: String(p.savedBy || '').slice(0, 64), savedAt: Number.isFinite(p.savedAt) ? p.savedAt : null };
-      _loadErr.clear();
-      return _cfg;
-    }
-  } catch (e) {
-    preserveCorrupt(FILE(), e?.message);
-    _loadErr.set(e);
-    console.warn(`[backup] 백업 안 된 VM 메일 설정을 읽지 못했습니다(${safeLoadText(e) || '사유 미상'}) — 손상본을 보존했습니다(보내지 않고 저장을 막습니다).`);
-  }
-  _cfg = { ...DEFAULTS, q: { ...DEFAULTS.q } };
+  if (_cfg && !_loadErr.readPending()) return _cfg;
+  const r = _loadErr.read(FILE(), parseAlert);
+  if (r.kind === 'ok') { _cfg = r.value; _loadErr.clear(); return _cfg; }
+  const d = { ...DEFAULTS, q: { ...DEFAULTS.q } };
+  if (r.kind === 'read-error') { _cfg = null; return d; }   // 캐시하지 않는다
+  if (r.kind === 'corrupt') console.warn(`[backup] 백업 안 된 VM 메일 설정을 읽지 못했습니다(${safeLoadText(_loadErr.get()?.reason || '') || '사유 미상'}) — 손상본을 보존했습니다(보내지 않고 저장을 막습니다).`);
+  _cfg = d;
   _loadErr.checkCorruptOnly(FILE());
   return _cfg;
 }
@@ -75,7 +77,7 @@ export const alertRev = () => _rev;
 
 /** 저장(관리자 · 전체 범위 — 라우트가 정한다). 못 읽은 설정 위에는 쓰지 않는다(손상본을 빈 값으로 덮지 않게). */
 export function saveAlert(body, { by = '', now = Date.now() } = {}) {
-  if (alertLoadError()) throw fail('unreadable', '메일 설정 파일을 읽지 못해 저장하지 않습니다 — 손상본을 확인하세요.');
+  { const le = alertLoadError(); if (le) throw fail('unreadable', `메일 설정 파일을 읽지 못해 저장하지 않습니다 — ${unreadableNote(le, { file: 'backup-stale-alert.json' })}.`); }   // 조치는 오류 종류로(랙 17회차 F1)
   const n = normAlert(body);
   const next = { ...n, savedBy: String(by || '').slice(0, 64), savedAt: now };
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });
@@ -85,15 +87,16 @@ export function saveAlert(body, { by = '', now = Date.now() } = {}) {
 
 function state() {
   if (_state) return _state;
-  try { _state = fs.existsSync(STATE_FILE()) ? JSON.parse(fs.readFileSync(STATE_FILE(), 'utf8')) : {}; } catch { _state = {}; }
-  if (!_state || typeof _state !== 'object' || Array.isArray(_state)) _state = {};
+  // 94회차: 상태 파일도 공용 판정으로 읽는다 — 손상은 보존본으로 옮기고 새 상태(예전엔 조용히 버림 · 잃으면 그날 메일이 한 번 더 갈 수 있다), 읽기 오류 · 없음은 새 상태
+  const r = readJsonFile(STATE_FILE());
+  _state = r.kind === 'ok' ? r.value : {};
   return _state;
 }
 function saveState() {
   try { atomicWriteFileSync(STATE_FILE(), JSON.stringify(_state), { mode: 0o600 }); } catch (e) { console.warn(`[backup] 백업 안 된 VM 메일 상태를 저장하지 못했습니다(${e?.message || e})`); }
 }
 /** 화면용 — 마지막 발송 결과. */
-export function alertStatus() { const s = state(); return { day: s.day || '', at: s.at ?? null, ok: s.ok ?? null, n: s.n ?? null, total: s.total ?? null, reason: s.reason || '', tries: s.tries || 0 }; }
+export function alertStatus() { const s = state(); return { day: s.day || '', at: s.at ?? null, ok: s.ok ?? null, n: s.n ?? null, unknown: s.unknown ?? null, total: s.total ?? null, reason: s.reason || '', tries: s.tries || 0 }; }
 
 /**
  * 지금 보낼 차례인가(순수) — 포탈 시각으로 오늘 그 시각이 지났고, 오늘 성공한 적이 없고, 재시도 시한이 지났고, 오늘 시도가 상한 안.
@@ -117,13 +120,26 @@ const UNIT = { h: '시간', d: '일', w: '주' };
 const KIND = { never: '한 번도 없음', old: '기준 넘음', unknown: '모름' };
 const POL = { veeam: 'Veeam', bareos: 'Bareos', ssh: 'SSH', none: '백업 안함', check: '확인 필요' };
 /**
+ * 머리 수 글 — 모르는 VM(결과를 못 읽음)은 n 에 들지 않는다(staleData — 웹 findStale 과 같은 규칙). 모름이 있으면 n 은 하한이고, 아는 것이 0 이면 수를 모른다.
+ *   화면 반증 10회차 S10-2(재현 — 원장 읽기 오류): 메일 제목 · 머리가 'VM 0대'(모름 1,427대는 둘째 줄에만) — 전체 점검 9회차 V-21('0대' 메일이 이상 없음처럼)과 같은 부류.
+ *   웹 backupViewText.staleCountPhrase 와 한 쌍(시험이 같은 입력으로 대조 — 머리 수의 하한 규칙은 웹 staleCountView 와 같다).
+ */
+export function staleCountPhrase(d) {
+  const n = typeof d?.n === 'number' && Number.isFinite(d.n) ? d.n : 0;
+  const u = typeof d?.unknown === 'number' && Number.isFinite(d.unknown) ? d.unknown : 0;
+  const f = (x) => x.toLocaleString('en-US');
+  if (u > 0) return n === 0 ? `수 모름(아는 것 0 · 결과를 못 읽은 ${f(u)}대)` : `≥${f(n)}대(결과를 못 읽은 ${f(u)}대 제외)`;
+  return `${f(n)}대`;
+}
+
+/**
  * 메일 본문(순수) — 값은 전부 esc · 인라인 스타일 · 포탈 링크 없음(메뉴 경로를 글로 적는다 — bareos/notify 와 같은 규칙).
  * @param {object} d staleData 결과(rows · n · never · old · unknown · failing · excluded · total · sites · q)
  */
 export function renderStaleMail(d, { vcLabel = '' } = {}) {
   const q = d?.q || {};
   const unit = UNIT[q.unit] || '일';
-  const head = `최근 ${q.n}${unit} 동안 성공한 백업이 없는 VM ${d.n}대`;
+  const head = `최근 ${q.n}${unit} 동안 성공한 백업이 없는 VM ${staleCountPhrase(d)}`;   // S10-2: 모름이 있으면 하한 · 아는 것 0 이면 수 모름
   const subject = `[Backup] ${head}${vcLabel ? ` — ${vcLabel}` : ''}`;
   const sub = `한 번도 없음 ${d.never} · 기준 넘음 ${d.old} · 실패만 반복 ${d.failing ?? 0} · 법인 ${d.sites}곳${q.excludeNone ? ` · 백업 안함 정책 ${d.excluded?.none ?? 0}대 제외` : ''}${q.onlyOn ? ` · 꺼진 VM ${d.excluded?.off ?? 0}대 제외` : ''}${d.unknown ? ` · 결과를 못 읽은 ${d.unknown}대는 모름으로 따로` : ''}`;
   const rows = (d.rows || []).filter((x) => x.kind !== 'unknown').slice(0, MAIL_ROWS_MAX);
@@ -158,10 +174,12 @@ function giveUpAfter(ms, p) {
 async function computeAndSend(cfg, { by = 'system' } = {}) {
   if (!_provider) return { ok: false, reason: '계산기가 아직 준비되지 않았습니다.' };
   const d = await giveUpAfter(RUN_DEADLINE_MS, _provider(cfg.q));
+  // 전체 점검 9회차(V-21): 계산기가 '아직 모름'(재시작 직후 골격 스냅샷 — VM 0대)이라고 하면 보내지 않는다 — '0대' 메일이 이상 없음처럼 나가고 그날 발송 완료로 기록됐다
+  if (d?.notReady) return { ok: false, notReady: true, reason: String(d.reason || '인벤토리 첫 수집이 끝나지 않았습니다').slice(0, 200) };
   const vcLabel = cfg.q.vc ? (d.rows?.[0]?.vcName || cfg.q.vc) : '';
   const m = renderStaleMail(d, { vcLabel });
   const r = await sendPortalMail({ kind: MAIL_KIND, subject: m.subject, html: m.html, text: m.text, by });
-  return { ok: !!r?.ok, n: d.n, total: d.total, reason: r?.ok ? '' : String(r?.reason || '발송 실패').slice(0, 200) };
+  return { ok: !!r?.ok, n: d.n, unknown: d.unknown, total: d.total, reason: r?.ok ? '' : String(r?.reason || '발송 실패').slice(0, 200) };
 }
 
 /** 틱 — 차례면 한 번 보낸다(재진입 가드 · 데모 · 엣지 제외). */
@@ -179,7 +197,8 @@ export async function tick(now = Date.now()) {
     const tries = st.day === day ? (Number(st.tries) || 0) + 1 : 1;
     let r;
     try { r = await computeAndSend(cfg); } catch (e) { r = { ok: false, reason: String(e?.message || e).slice(0, 200) }; }
-    _state = { day, at: now, ok: r.ok, n: r.n ?? null, total: r.total ?? null, reason: r.reason || '', tries, nextTry: r.ok ? null : now + RETRY_MS };
+    if (r?.notReady) return r;   // 차례를 쓰지 않는다(시도 횟수 · 재시도 간격도 그대로) — 다음 틱에 다시 본다(V-21)
+    _state = { day, at: now, ok: r.ok, n: r.n ?? null, unknown: r.unknown ?? null, total: r.total ?? null, reason: r.reason || '', tries, nextTry: r.ok ? null : now + RETRY_MS };
     saveState();
     return r;
   } finally { _busy = false; }

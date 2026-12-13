@@ -1,5 +1,5 @@
 /**
- * routes/api/isilonOnefs.js — 특수 기능 '아이실론 OneFS'(v2.915 · 시안 docs/design/isilon-onefs · 컨펌 2026-12-13).
+ * routes/api/isilonOnefs.js — 특수 기능 '아이실론 OneFS'(v3.88.0 · 시안 docs/design/isilon-onefs · 컨펌 2026-12-13).
  *
  * OneFS 웹 관리 화면에 들어가지 않고 같은 메뉴를 포탈 안에서 쓴다 — 메뉴 · 탭 · 동작은 onefs/menu.js 카탈로그 하나가 정한다.
  *
@@ -77,13 +77,13 @@ export function registerIsilonOnefs(api) {
     res.json({ ok: true, devices: onefsDevices() });
   });
 
-  // 읽기 — POST(본문에 탭 · 존 · 경로)지만 장비를 바꾸지 않는다.
-  api.post('/tools/isilon-onefs/:id/read', adminOnly, fullScopeOnly, async (req, res) => {
+  // 읽기 — GET(쿼리에 메뉴 · 탭 · 존 · 경로). 장비를 바꾸지 않는다. 공용 전체 범위 게이트가 POST 를 쓰기로 보므로(6회차 A1) 읽기는 GET 으로 둔다.
+  api.get('/tools/isilon-onefs/:id/read', adminOnly, fullScopeOnly, async (req, res) => {
     const dev = deviceOr404(req, res);
     if (!dev) return;
     if (dev.enabled === false) return res.json({ ok: false, code: 'disabled', reason: '수집을 끈 장비입니다 — 스토리지 현황에서 켠 뒤에 여세요.' });
-    const b = req.body || {};
-    const args = { menu: t(b.menu), tab: t(b.tab), zone: typeof b.zone === 'string' ? b.zone.trim() : null, path: typeof b.path === 'string' ? b.path : null };
+    const b = req.query || {};
+    const args = { menu: t(b.menu), tab: t(b.tab), zone: typeof b.zone === 'string' && b.zone.trim() ? b.zone.trim() : null, path: typeof b.path === 'string' && b.path ? b.path : null };
     try { planRead(args.menu, args.tab, args); } catch (e) { return res.status(400).json(failEnvelope(e)); }
     const r = await readVia(dev, args);
     res.json({ ...r, via: useDemoSynth(dev) ? 'demo' : (t(dev.agent) ? 'edge' : 'central'), agent: dev.agent || '' });

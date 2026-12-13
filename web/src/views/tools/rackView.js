@@ -1,0 +1,546 @@
+/**
+ * 랙 실장도 화면의 순수 계산(설계 docs/design/rack-elevation · 도구 키 rack).
+ * 겹침 · 범위 판정의 **진실은 서버**(server/src/rack/layout.js)다 — 여기 placementIssue 는 끌어 놓는 동안 초록/빨강 미리 보기용이고,
+ * 놓으면 서버가 다시 검사한다. 두 판정은 rackView.test.js 가 같은 입력으로 대조한다(판정 복제 규약).
+ */
+
+import { busy503Body } from '../../components/serviceDownText.js';
+
+/**
+ * 전산실 엑셀 내려받기 — 원장이 바뀌는 중(503 `ledgerBusy` — 일시)이면 조회처럼 두 번 더 보낸다(17회차 K17-1 — 재현: 조회는 웹이 다시 보내는데 엑셀은
+ *   첫 503 이 곧 실패였다 · 16회차 수용 문장 '웹이 다시 보낸다' 가 엑셀에는 거짓이었다). 그 밖의 실패(지속 503 · 내보내기 동시 1건 · 4xx)는 다시 보내지 않는다.
+ * @param {(path:string, name:string) => Promise<any>} download  `api.js downloadFile`
+ * @param {{ waitMs:(attempt:number)=>number, sleep?:(ms:number)=>Promise<void>, tries?:number }} o  waitMs = `api.js retryWaitMs`(조회와 같은 간격)
+ */
+export async function xlsxRetrying(download, path, name, { waitMs, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 3 }) {
+  for (let i = 0; ; i += 1) {
+    try { return await download(path, name); } catch (e) {
+      if (i + 1 >= tries || !(Number(e?.status) === 503 && busy503Body(e?.body))) throw e;
+      await sleep(waitMs(i));
+    }
+  }
+}
+
+/**
+ * 전산실 조회 요청표 — 순번과 앞 요청 끊기를 한 곳에(18회차 T18-2 — 재현: 화면이 컨트롤러를 ref 에 넣는 줄을 빼 끊기가 통째로 사라져도 소스 글자 시험은 통과했다).
+ *   `begin()` 은 앞 요청을 끊고 새 순번 · 신호를 준다 · `latest(t)` 는 늦은 응답 버리기(점검 C1) · `aborted(t)` 는 끊긴 요청(실패로 그리지 않는다) · `cancel()` 은 언마운트.
+ *   서버는 끊긴 요청을 다시 읽지 않는다(17회차 K17-1 — 웹이 실제로 끊어야 효과가 있다).
+ * @param {() => (AbortController|null)} [make]  컨트롤러 만들기(시험이 바꿀 수 있다 — 구형 브라우저는 null: 끊지 못해도 순번 버리기는 그대로)
+ */
+export function roomRequests(make = () => (typeof AbortController === 'function' ? new AbortController() : null)) {
+  let seq = 0; let ctl = null;
+  return {
+    begin() { ctl?.abort(); ctl = make(); seq += 1; return { my: seq, signal: ctl?.signal }; },
+    latest(t) { return !!t && t.my === seq; },
+    aborted(t) { return !!t?.signal?.aborted; },
+    cancel() { ctl?.abort(); ctl = null; },
+  };
+}
+
+export const U_PX = 16;          // 1U 높이(화면 px)
+export const KIND_LABEL = Object.freeze({ server: '서버', storage: '스토리지', network: '네트워크', san: 'SAN 스위치', other: '기타' });
+export const FACE_LABEL = Object.freeze({ full: '전체 깊이', front: '앞 반깊이', rear: '뒤(후면 전용)' });
+
+// 색은 styles.css 토큰과 같은 값(시안 그대로). [배경, 테두리, 글자]
+const KIND_COLOR = {
+  server: ['rgba(59,130,246,.24)', '#3b82f6', '#dbeafe'],
+  storage: ['rgba(52,224,180,.18)', '#2dd4bf', '#ccfbf1'],
+  network: ['rgba(34,211,238,.16)', '#22d3ee', '#cffafe'],
+  san: ['rgba(168,85,247,.26)', '#a855f7', '#ead5ff'],
+  other: ['#1a2236', '#3a4866', '#aebbd0'],
+};
+export const HATCH = 'repeating-linear-gradient(45deg,#1a2236 0 5px,#2b3852 5px 10px)';
+const STATUS_COLOR = {
+  ok: ['rgba(34,197,94,.14)', '#22c55e', '#bbf7d0', '정상'],
+  warn: ['rgba(245,158,11,.32)', '#f59e0b', '#fde68a', '경고'],
+  crit: ['rgba(239,68,68,.5)', '#ef4444', '#ffffff', '장애'],
+  unknown: [HATCH, '#8b9bb4', '#e6edf6', '못 읽음'],
+  nolink: [HATCH, '#5d6b85', '#aebbd0', '연결 안 됨'],
+  na: ['#141b2d', '#2b3852', '#8b9bb4', '감시 안 함'],
+};
+
+/** 장비의 상태 키 — 서버만 iDRAC 상태가 있다. 연결 못 한 서버 · 상태를 못 읽은 서버는 정상으로 세지 않는다. */
+export function statusKeyOf(p) {
+  if (p?.kind !== 'server') return 'na';
+  if (p.linkState !== 'linked' || !p.link) return 'nolink';
+  const h = p.link.health;
+  return h === 'ok' || h === 'warn' || h === 'crit' ? h : 'unknown';
+}
+
+/** 겹쳐 보기 모드별 색 + 오른쪽 값 글자. */
+export function colorOf(p, mode) {
+  if (mode === 'status') {
+    const k = statusKeyOf(p);
+    const c = STATUS_COLOR[k];
+    return { bg: c[0], bd: c[1], fg: c[2], val: c[3] };
+  }
+  const c = KIND_COLOR[p?.kind] || KIND_COLOR.other;
+  return { bg: c[0], bd: c[1], fg: c[2], val: `${p?.uSize || '?'}U` };
+}
+
+export function legendOf(mode) {
+  if (mode === 'status') return Object.entries(STATUS_COLOR).map(([k, c]) => ({ k, bg: c[0], bd: c[1], label: c[3] }));
+  return Object.entries(KIND_COLOR).map(([k, c]) => ({ k, bg: c[0], bd: c[1], label: KIND_LABEL[k] }));
+}
+
+export const fmtU = (p) => `U${p.uStart}${p.uSize > 1 ? `–${p.uStart + p.uSize - 1}` : ''}`;
+
+/** 면 보기에 그릴 장비 — 전면: full · front, 후면: full(뒷면) · rear. */
+export function placesForFace(places, face) {
+  return (places || []).filter((p) => (face === 'rear' ? p.face !== 'front' : p.face !== 'rear'));
+}
+
+/** 같은 U 에서 부딪히는 면인가(서버 layout.js facesClash 와 같은 판정). */
+export function facesClash(a, b) {
+  if (a === 'full' || b === 'full') return true;
+  return a === b;
+}
+
+/** 미리 보기용 겹침 · 범위 판정(서버 placementIssue 와 같은 판정 — 대조 테스트). */
+export function placementIssue(rack, places, cand, ignoreId = '') {
+  const h = Number(rack?.heightU);
+  if (!['full', 'front', 'rear'].includes(cand?.face)) return { code: 'input' };
+  if (!Number.isInteger(cand.uStart) || !Number.isInteger(cand.uSize) || cand.uSize < 1) return { code: 'input' };
+  if (cand.uStart < 1 || cand.uStart + cand.uSize - 1 > h) return { code: 'range' };
+  for (const p of places || []) {
+    if (!p || p.id === ignoreId) continue;
+    if (cand.uStart <= p.uStart + p.uSize - 1 && p.uStart <= cand.uStart + cand.uSize - 1 && facesClash(cand.face, p.face)) return { code: 'overlap', withId: p.id };
+  }
+  return null;
+}
+
+/**
+ * 끌어 놓는 위치 → 시작 U. y = 랙 슬롯 영역 위쪽에서 잰 거리(px). 커서가 가리키는 U 를 장비의 **맨 위** U 로 보고 아래로 size 만큼.
+ * 결과는 1 ~ (H - size + 1) 로 자른다(랙 밖으로 넘치는 자리를 만들지 않는다 — 들어가지 않으면 null).
+ */
+export function dropStartU(y, heightU, size, uPx = U_PX) {
+  const H = Number(heightU); const n = Math.max(1, Number(size) || 1);
+  if (!(H >= 1) || n > H) return null;
+  const topU = H - Math.floor(Math.max(0, y) / uPx);
+  const start = topU - n + 1;
+  return Math.min(Math.max(1, start), H - n + 1);
+}
+
+/** 화면 위 상자 위치(랙 슬롯 영역 안 — bottom 기준 px). */
+export const boxOf = (p, uPx = U_PX) => ({ bottom: (p.uStart - 1) * uPx, height: p.uSize * uPx - 1 });
+
+/** W → '1.2 kW' / '560 W' / '—'. 읽은 대수가 전체보다 적으면 ' (n대 중 m대)' 를 붙인다(부분 합을 전체처럼 보이지 않게). */
+export function wattText(w, read = null, total = null) {
+  if (w == null) return '—';
+  const v = w >= 1000 ? `${(w / 1000).toFixed(1)} kW` : `${Math.round(w)} W`;
+  return read != null && total != null && read < total ? `${v} (${total}대 중 ${read}대)` : v;
+}
+
+/** 전산실 요약 타일 값. */
+export function roomSummary(view) {
+  const racks = view?.racks || [];
+  const places = view?.places || [];
+  const totalU = racks.reduce((a, r) => a + (r.heightU || 0), 0);
+  const usedU = racks.reduce((a, r) => a + (r.totals?.usedU || 0), 0);
+  const servers = places.filter((p) => p.kind === 'server');
+  const by = (k) => servers.filter((p) => statusKeyOf(p) === k).length;
+  const heights = new Map();
+  for (const r of racks) heights.set(r.heightU, (heights.get(r.heightU) || 0) + 1);
+  return {
+    racks: racks.length,
+    heightsText: [...heights].sort((a, b) => b[0] - a[0]).map(([h, n]) => `${h}U ${n}`).join(' · '),
+    totalU, usedU, freeU: Math.max(0, totalU - usedU), usePct: totalU ? Math.round((usedU / totalU) * 100) : null,
+    usedStale: racks.some((r) => r.totalsStale),   // 끌어 놓기를 먼저 반영한 랙이 있다 — 사용 U 합은 다시 불러올 때까지 옛 값(화면이 숫자 대신 밝힌다)
+    devices: places.length,
+    manual: places.filter((p) => p.kind !== 'server').length,
+    servers: servers.length,
+    crit: by('crit'), warn: by('warn'), unknown: by('unknown'), nolink: by('nolink'),
+    unplaced: view?.unplacedTotal ?? 0,
+  };
+}
+
+/** 검색어가 장비와 맞는가(이름 · 모델 · 시리얼 · 호스트 이름 — 대소문자 무시 부분 일치). 빈 검색어는 null(강조 없음). */
+// 시리얼 비교 키 — 서버 `rack/layout.js serialKeyOf`(= insights/serialKey.js normKey(foldWidth(dropInvisible(v))))와 같은 눈(서버 시험이 같은 입력으로 대조한다).
+const KEY_INVIS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+const KEY_WIDE = /[\uff01-\uff5e\u3000]/g;
+export const serialSearchKey = (v) => String(v ?? '').replace(KEY_INVIS, '')
+  .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).toLowerCase().replace(/[\s:_.-]/g, '');
+/** 폭 · 보이지 않는 글자만 접은 글(구분자는 둔다 · 소문자) — 검색의 시리얼 부분 일치용. */
+export const serialFold = (v) => String(v ?? '').replace(KEY_INVIS, '')
+  .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).toLowerCase();
+export function matchPlace(p, q) {
+  const s = String(q || '').trim().toLowerCase().slice(0, 64);
+  if (!s) return null;
+  const hay = [p.label, p.model, p.serial, ...(p.extraSerials || []), p.link?.hostname, p.link?.name, p.note].filter(Boolean).join(' ').toLowerCase();
+  if (hay.includes(s)) return true;
+  // 시리얼은 폭 · 보이지 않는 글자를 접은 글로도 찾고(부분 일치 — 10회차 R10L-1: 'ＦＷ０００１２３' · 'SRV<U+200B>0042' 같은 옛 쌍둥이를 찾지 못해 '한 곳만 남기세요' 를 따를 수 없었다),
+  //   구분자까지 지운 비교 키로는 **통째로 같을 때만**(구분자만 다른 쌍둥이 'DDD-0001' · 'ＤＤＤ０００１'). 11회차 W11-3(재현): 비교 키를 부분 일치로 쓰자
+  //   주소 · 날짜 · 포트('10.0.0.1' · '2024-11' · ':8443')를 찾는 검색이 그 숫자열을 시리얼에 가진 무관한 장비(SN10001ABC 등)를 강조했다.
+  const sers = [p.serial, ...(p.extraSerials || [])].filter(Boolean);
+  const f = serialFold(s);
+  if (f && sers.some((x) => serialFold(x).includes(f))) return true;
+  const k = serialSearchKey(s);
+  return k.length >= 3 && sers.some((x) => serialSearchKey(x) === k);
+}
+
+/**
+ * 겹친 시리얼의 상대 위치 목록(관리자 판본 `serialDupWith` · `serialDupMore`) — 그릴 항목과 남은 수 안내.
+ * 11회차 W11-2(재현): 목록 열쇠를 위치 글로 써(key={w}) 같은 글이 둘이면 장비를 바꿔 고를 때 항목이 늘고 순서가 틀렸다 — 열쇠는 자리 번호 + 글.
+ * S11-5: 서버는 장비마다 앞 몇 곳만 싣고 남은 수를 준다(예전엔 묶음 상한에 걸리면 빈 목록이 소리 없이 왔다).
+ * @returns {{ items: { key: string, text: string }[], more: string } | null}
+ */
+export function serialDupList(p) {
+  const list = Array.isArray(p?.serialDupWith) ? p.serialDupWith.filter((w) => typeof w === 'string' && w) : [];
+  const n = typeof p?.serialDupMore === 'number' && Number.isInteger(p.serialDupMore) && p.serialDupMore > 0 ? p.serialDupMore : 0;
+  if (!list.length && !n) return null;
+  return { items: list.map((w, i) => ({ key: `${i}:${w}`, text: w })), more: n ? `그 밖에 ${n.toLocaleString()}곳 더(위치는 다 싣지 않았습니다 — 검색 칸에 시리얼을 넣어 찾으세요)` : '' };
+}
+
+/** 미배치 서버 목록 한 번에 그리는 수(‘더 보기’ 로 늘린다). */
+export const UNPLACED_PAGE = 100;
+/** 미배치 서버가 검색어와 맞는가(이름 · 호스트 이름 · 모델 · 서비스 태그 — 대소문자 무시 부분 일치). 빈 검색어는 전부 보인다(true). */
+export function matchUnplaced(u, q) {
+  const s = String(q || '').trim().toLowerCase().slice(0, 64);
+  if (!s) return true;
+  return [u?.name, u?.hostname, u?.model, u?.serviceTag].filter(Boolean).join(' ').toLowerCase().includes(s);
+}
+
+/**
+ * 미배치 서버를 놓을 때 입력 창에 채울 표시 이름 — 등록부 이름이 **주소 꼴**(IP 로 등록한 서버는 이름이 곧 관리 주소)이거나 서비스 태그 그대로면 비운다.
+ * 표시 이름은 조회 계정 모두에게 보이는 이름이라 관리 주소 · 태그를 기본값으로 넣지 않는다(1회차 점검 S1 — 서버도 비관리자 판본에서 다시 가린다).
+ */
+export function defaultLabelOf(u) {
+  const name = String(u?.name || '').trim();
+  if (!name) return '';
+  // IPv4 리터럴(포트 포함) 또는 IPv6 리터럴(콜론 2개 이상 · 대괄호 · 포트 포함)만 — 16진 글자와 점으로 된 호스트 이름('ad01.dc1')은 이름이다(1회차 반증 C-4).
+  if (/^\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?$/.test(name)) return '';
+  if (name.length <= 64 && /^\[?[0-9a-f:.]+\]?(:\d{1,5})?$/i.test(name) && name.split(':').length > 2) return '';
+  if (u?.serviceTag && name.toLowerCase() === String(u.serviceTag).trim().toLowerCase()) return '';
+  return name;
+}
+
+/**
+ * 고치기 창에서 **달라진 칸만** 추린다(f0 = 창을 연 때의 값, f = 지금 값 — 앞뒤 공백 · 숫자/글자 차이는 같은 것으로 본다).
+ * 건드리지 않은 칸은 보내지 않는다 — 창을 연 뒤 바뀐 값(내 직전 옮기기 · 다른 관리자의 변경)을 옛 값으로 덮지 않게.
+ */
+export function changedFields(f0, f, keys) {
+  const norm = (v) => String(v ?? '').trim();
+  const out = {};
+  for (const k of keys || []) if (norm(f?.[k]) !== norm(f0?.[k])) out[k] = f[k];
+  return out;
+}
+
+/**
+ * 전산실 조회 실패를 화면 자료에 반영한다(순수 — 2회차 반증 B-3).
+ * 실패한 전산실의 직전 화면이 남아 있으면 ‘낡음’ 표시(staleErr)를 **그 자료에** 붙인다 — 그 전산실을 다시 불러오는 데 성공해 자료가 통째로 바뀔 때만 사라진다.
+ * 오류 상태 하나에 두면 다른 전산실을 눌렀다 곧바로 돌아올 때 표시만 지워져 낡은 화면이 잠금 없이 그려졌다.
+ *  · 다른 전산실의 자료 · 이 시도(seq)보다 **나중에** 받은 자료는 건드리지 않는다(늦게 온 옛 실패가 새 자료를 잠그지 않게).
+ *  · 없어진 전산실(404) · 권한 없음(403)이면 자료를 비운다(일시 실패 5xx · 네트워크는 직전 화면을 둔다).
+ */
+export function viewAfterLoadFail(view, roomId, seq, err) {
+  if (!view || view.room?.id !== roomId || (view.loadSeq || 0) > seq) return view;
+  if (err?.status === 404 || err?.status === 403) return null;
+  return { ...view, staleErr: err || true };
+}
+
+/** 쓰기를 시작한 자리(at)에서 사용자가 옮기지 않았는가(순수) — 법인 · 데이터센터 · 전산실이 같고, 열린 창이 없거나 그 쓰기를 시작한 창 그대로. */
+export function sameSpot(at, now) {
+  if (!at || !now) return false;
+  return now.corp === at.corp && now.site === at.site && now.room === at.room && (!now.modal || now.modal === at.modal);
+}
+
+/**
+ * 쓰기의 대상 자리(target — 전산실 · 데이터센터 · 법인 중 그 쓰기가 정한 것)를 지금도 보고 있는가(순수). 정하지 않은 칸은 따지지 않는다.
+ * 저장 중에도 창을 닫을 수 있어, 응답이 왔을 때 다른 법인 · 전산실 화면에 ‘추가했습니다’ 가 뜨지 않게 알림 앞에서 본다(2회차 반증 C5 · 3회차 점검 화면 2).
+ */
+export function spotVisible(target, now) {
+  const t = target || {}; const n = now || {};
+  return (!t.room || t.room === n.room) && (!t.site || t.site === n.site) && (!t.corp || t.corp === n.corp);
+}
+
+/**
+ * 장비 · 랙 창의 저장을 막을 까닭(순수) — '' 저장해도 됨 · 'noView' 화면 자료가 없음 · 'roomChanged' 창을 연 전산실이 지금 자료의 전산실과 다름
+ * (늦게 온 응답 · 목록 변화로 선택 전산실이 바뀐 뒤 그 창으로 다른 전산실의 rev · 랙에 쓰지 않게 — 3회차 점검 화면 1).
+ */
+export function lostViewReason(view, modal) {
+  if (!view) return 'noView';
+  if (modal?.roomId && modal.roomId !== view.room?.id) return 'roomChanged';
+  return '';
+}
+
+/** 장비 · 랙 창에는 연 때의 전산실을 담는다(순수 — 이미 담겼으면 그대로 · 다른 창은 그대로). */
+export function modalWithRoom(m, roomId) {
+  return m && (m.kind === 'place' || m.kind === 'rack') && !m.roomId ? { ...m, roomId } : m;
+}
+
+/**
+ * 충돌(409 revConflict) 뒤 안내의 갈래(순수) — 'fresh' 최신을 불러왔다(다시 저장하면 반영) · 'gone' 전산실이 없어졌거나 권한이 없다(404 · 403 — 닫고 새로 고침) ·
+ * 'stale' 일시 실패(잠시 뒤 다시).
+ */
+export function conflictHint(fresh, lastErr) {
+  if (fresh) return 'fresh';
+  return lastErr?.status === 404 || lastErr?.status === 403 ? 'gone' : 'stale';
+}
+
+/**
+ * 이름 창(추가 · 이름 바꾸기 · 지우기)이 쓸 대상(순수) — **창을 연 때 담은 대상**이 먼저이고, 없을 때만 지금 자리.
+ * 지금 고른 항목으로 쓰면, 늦게 온 추가 응답이 선택을 바꾼 뒤 새 항목이 지워지거나 이름이 바뀐다(3회차 점검 화면 1 · 재현).
+ *  · 'site'(데이터센터 추가) → { corpId } · 'room'(전산실 추가) → { siteId } · 'site-edit' · 'room-edit' → { id }(창에 담긴 것만 — 없으면 '' 로 두어 쓰지 않게)
+ */
+export function nameTarget(modal, at) {
+  const m = modal || {}; const a = at || {};
+  if (m.kind === 'site') return { corpId: m.corpId || a.corp || '' };
+  if (m.kind === 'room') return { siteId: m.siteId || a.site || '' };
+  if (m.kind === 'site-edit' || m.kind === 'room-edit') return { id: m.id || '' };
+  return {};
+}
+
+/**
+ * 끌어 놓기 성공을 화면에 먼저 반영한다(순수) — 그 장비의 랙 · 시작 U 를 바꾸고, 랙을 건너 옮겼으면 두 랙의 머리 합계를 ‘낡음’(totalsStale)으로 표시한다
+ * (합계는 서버가 계산한 값이라 다시 불러올 때까지 옛 값이다 — 2회차 반증 C6). 같은 랙 안이면 그 랙에 반깊이 장비가 있을 때만 표시한다. 다른 전산실의 자료 · 없는 장비는 그대로.
+ */
+export function viewAfterMove(view, roomId, placeId, rackId, uStart) {
+  if (!view || view.room?.id !== roomId) return view;
+  const cur = (view.places || []).find((p) => p.id === placeId);
+  if (!cur) return view;
+  // 같은 랙 안에서 옮겨도, 그 랙에 반깊이(앞 · 뒤) 장비가 있으면 사용 U 가 바뀔 수 있다(앞 · 뒤가 같은 U 면 한 번만 센다 — 4회차 점검 정확성 3).
+  const halfIn = (view.places || []).some((p) => p.rackId === rackId && (p.face || 'full') !== 'full');
+  const touched = cur.rackId !== rackId ? new Set([cur.rackId, rackId]) : (halfIn ? new Set([rackId]) : null);
+  return {
+    ...view,
+    places: view.places.map((p) => (p.id === placeId ? { ...p, rackId, uStart } : p)),
+    racks: touched ? (view.racks || []).map((k) => (touched.has(k.id) ? { ...k, totalsStale: true } : k)) : view.racks,
+  };
+}
+
+/** 이력 action → 글자. */
+export const ACTION_LABEL = Object.freeze({
+  'site.add': '데이터센터 추가', 'site.rename': '데이터센터 이름 변경', 'site.remove': '데이터센터 삭제',
+  'room.add': '전산실 추가', 'room.rename': '전산실 이름 변경', 'room.remove': '전산실 삭제',
+  'rack.add': '랙 추가', 'rack.update': '랙 수정', 'rack.remove': '랙 삭제',
+  'place.add': '장비 놓기', 'place.move': '장비 옮기기', 'place.update': '장비 정보 수정', 'place.remove': '장비 빼기',
+  'version.restore': '판 되돌리기', 'version.baseline': '기준 판(판 기록 시작)',
+  'demo.seed': '데모(mock) 자료 넣기',
+});
+
+/**
+ * 실서비스 원장에 데모(mock) 때 넣은 장비가 남은 법인 안내(2026-12-03 반증 D5 — 서버 `demoLeft`: 보이는 법인 · 대수만).
+ * 실서비스 정리는 사람 손이 닿은 법인을 통째로 남긴다(사람 자료를 지우지 않는다) — 그 법인에 데모 자료가 섞여 있음을 밝힌다. 지금 법인을 앞에, 나머지는 이름 · 대수로(5곳까지). 없으면 ''.
+ */
+export function demoLeftText(demoLeft, corps, corpId = '') {
+  const list = (Array.isArray(demoLeft) ? demoLeft : []).filter((x) => x && x.corpId && Number(x.places) > 0);
+  if (!list.length) return '';
+  const name = (id) => (corps || []).find((c) => c.id === id)?.name || id;
+  const mine = list.find((x) => x.corpId === corpId);
+  const others = list.filter((x) => x !== mine);
+  const parts = [];
+  if (mine) parts.push(`이 법인(${name(mine.corpId)}) 원장에 데모(mock) 때 넣은 장비 ${mine.places}대가 남아 있습니다.`);
+  if (others.length) {
+    const shown = others.slice(0, 5).map((x) => `${name(x.corpId)} ${x.places}대`).join(' · ');
+    parts.push(`${mine ? '다른 법인에도 남아 있습니다' : '데모(mock) 때 넣은 장비가 남은 법인'}: ${shown}${others.length > 5 ? ` 외 ${others.length - 5}곳` : ''}.`);
+  }
+  parts.push('실서비스로 바뀔 때 사람이 고친 법인은 사람 자료를 지우지 않으려고 자동으로 걷어 내지 않았습니다. 랙에서 ‘데모’ 표시가 붙은 장비입니다 — 쓰지 않으면 빼고, 실제 장비면 이름 · 시리얼 · 모델 · 종류를 실제 값으로 고치면 표시와 이 안내가 사라집니다.');
+  return parts.join(' ');
+}
+/** 상세 칸의 데모 장비 안내(장비 하나 — 반증 2차 N1). */
+export const DEMO_PLACE_NOTE = '데모(mock) 때 자동으로 넣은 장비입니다. 실제 장비가 아니면 빼고, 실제 장비면 이름 · 시리얼 · 모델 · 종류를 실제 값으로 고치세요 — 고치면 이 표시가 사라집니다(옮기기 · 메모만으로는 남습니다).';
+
+const DIFF_PARTS = [
+  ['site', '데이터센터'], ['room', '전산실'], ['rack', '랙'], ['place', '장비'],
+];
+/** 판 차이 개수 → 한 줄 글(0 인 항목은 뺀다). 바뀐 것이 없으면 '바뀐 것 없음'. */
+export function diffCountText(c) {
+  if (!c) return '—';
+  const out = [];
+  for (const [k, label] of DIFF_PARTS) {
+    const bits = [];
+    if (c[`${k}Add`]) bits.push(`추가 ${c[`${k}Add`]}`);
+    if (c[`${k}Remove`]) bits.push(`삭제 ${c[`${k}Remove`]}`);
+    if (k === 'place' && c.placeMove) bits.push(`이동 ${c.placeMove}`);
+    if (c[`${k}Change`]) bits.push(`수정 ${c[`${k}Change`]}`);
+    if (bits.length) out.push(`${label} ${bits.join(' · ')}`);
+  }
+  return out.length ? out.join(' / ') : '바뀐 것 없음';
+}
+export const DIFF_OP_LABEL = Object.freeze({ add: '추가', remove: '삭제', move: '이동', change: '수정' });
+export const DIFF_TYPE_LABEL = Object.freeze({ site: '데이터센터', room: '전산실', rack: '랙', place: '장비' });
+const FIELD_LABEL = { kind: '종류', label: '이름', model: '모델', serial: '시리얼', extraSerials: '추가 시리얼', note: '메모', ratedW: '정격 전력', opW: '운전 전력', weightKg: '무게', name: '이름', row: '줄', typeId: '랙 종류', heightU: '높이', role: '용도', pduA: 'PDU A', pduB: 'PDU B', roomId: '전산실', siteId: '데이터센터' };
+// 바뀐 칸이 하나도 없이 온 '수정' 항목 = 이 계정에 보이지 않는 칸(메모 — 관리자 전용)만 바뀐 변경이다(서버가 그 칸 이름을 빼고 보낸다).
+export const fieldsText = (fields) => ((fields || []).length ? fields.map((f) => FIELD_LABEL[f] || f).join(' · ') : '이 계정에 보이지 않는 칸');
+
+/**
+ * 판 기록 창 '되돌리면 바뀌는 것' 자리에 미리 보기가 없을 때의 글(순수) — 조회 계정에는 서버가 싣지 않고(관리자에게만), 관리자에게 없으면 지금 원장과 비교하지 못한 것이다.
+ * 예전엔 둘 다 '—' 만 보여 '바뀌는 것 없음' 으로 읽혔다(6회차 화면 D5 · 정확성 D5).
+ */
+export function restoreMissingText(isAdmin) {
+  // 서버는 '지금 원장' 을 판 꼴로 읽지 못했을 때만 미리 보기를 비운다(rack/db.js versionDetail — 이 판 자체는 읽혔다). 예전 문구는 '이 판을 되살릴 수 없다' 고도 말해
+  //   되돌리기 단추가 함께 보이는 화면과 어긋났다(7회차 화면 U6).
+  return isAdmin ? '지금 원장과 비교하지 못했습니다(지금 원장을 판 꼴로 읽지 못했습니다) — 되돌리면 무엇이 바뀌는지 미리 볼 수 없습니다.' : '되돌리기 미리 보기는 관리자에게만 보입니다.';
+}
+/**
+ * 되돌리기 확인 문구(순수) — 미리 보기가 없으면 그 사실을 확인 단계에서 다시 밝힌다(7회차 화면 U6).
+ * @param {string} corpName  @param {number} vid  @param {boolean} hasPreview  서버가 되돌리기 미리 보기(`restore`)를 실었는가
+ */
+export function restoreConfirmText(corpName, vid, hasPreview) {
+  const base = `${corpName} 의 랙 실장도 전체가 판 #${vid} 의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.`;
+  return hasPreview ? base : `${base} ⚠ 미리 보기 없이 되돌립니다 — 무엇이 바뀌는지 확인하지 못했습니다.`;
+}
+/** 가림 재료 기록에서 지운 결과 문구(순수) — 서버가 돌려준 지운 수 · 건너뛴 수(못 읽은 값은 0 으로 지어내지 않는다). */
+export function forgetResultText(r) {
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const removed = n(r?.removed); const skipped = n(r?.skippedCurrent);
+  if (removed == null) return '지웠습니다(지운 수를 받지 못했습니다).';
+  return `${removed.toLocaleString()}건을 지웠습니다${skipped ? ` · 지금 등록부에 있는 ${skipped.toLocaleString()}건은 건너뛰었습니다` : ''}.`;
+}
+
+/**
+ * 미배치 서버 패널에 무엇을 그릴까(순수) — 목록(등록부 서버 이름 · 태그)은 관리자 응답에만 실린다(서버 `unplacedListed`).
+ * 'count' 면 대수만 그린다 — 목록 · 검색 결과 · '앞 N대만 받았습니다' 안내를 그리지 않는다(받지 않은 것을 '받다 말았다' 로 읽히게 하지 않는다).
+ * @returns {'list'|'count'}
+ */
+export function unplacedMode(view) {
+  return view && view.unplacedListed === false ? 'count' : 'list';
+}
+
+/**
+ * 연결된 서버의 이름 줄(순수) — 등록부 이름 · OS 호스트 이름은 관리자 응답에만 실린다. 두 칸이 모두 없으면(키 없음) null = 줄을 그리지 않는다.
+ * 키는 있는데 값이 비었으면 '—'(관리자에게 '이름이 없다' 를 보인다).
+ */
+/** 랙의 줄 · 용도 글(없으면 '') — 랙 머리글 아래 줄에 그린다(9회차 F1). */
+export const rackRowRoleText = (rack) => [rack?.row && `${rack.row} 줄`, rack?.role].filter(Boolean).join(' · ');
+export function linkNameText(l) {
+  if (!l || (l.name === undefined && l.hostname === undefined)) return null;
+  return l.hostname || l.name || '—';
+}
+
+const PART_LABEL = { psu: '전원공급장치', disk: '디스크', mem: '메모리', fan: '팬' };
+/** iDRAC 부품 롤업 → 칩. 못 읽은 부품은 '못 읽음' 으로 따로(정상으로 접지 않는다). */
+export function partChips(parts) {
+  if (!parts) return [];
+  const out = [];
+  for (const [k, label] of Object.entries(PART_LABEL)) {
+    const r = parts[k];
+    if (!r) continue;
+    const n = (r.ok || 0) + (r.warn || 0) + (r.fault || 0) + (r.unknown || 0);
+    const tail = r.fault ? ` · 장애 ${r.fault}` : r.warn ? ` · 주의 ${r.warn}` : r.unknown ? ` · 못 읽음 ${r.unknown}` : '';
+    const state = r.fault ? 'crit' : r.warn ? 'warn' : r.unknown ? 'unknown' : 'ok';
+    out.push({ k, state, text: `${label} ${r.ok || 0}/${n}${tail}` });
+  }
+  return out;
+}
+export const chipColor = (state) => STATUS_COLOR[state] || STATUS_COLOR.unknown;
+
+// ───────────────────────── 가림 집계(전체 범위 관리자 — 서버 `GET /tools/rack/mask-census`) ─────────────────────────
+
+export const CENSUS_FIELD_LABEL = Object.freeze({ label: '표시 이름', model: '모델', rackName: '랙 이름', rackRow: '랙의 줄', rackRole: '랙 용도', roomName: '전산실 이름', siteName: '데이터센터 이름' });
+export const CENSUS_HIT_LABEL = Object.freeze({ addr: '주소', tag: '태그 · 시리얼', firstLabel: '등록 주소의 첫 마디', altIp: '구분자를 바꾼 IP' });
+const CENSUS_KEYS = ['total', 'addr', 'tag', 'firstLabel', 'altIp'];
+/** 수가 아니면 null(못 읽은 값을 0 으로 접지 않는다). */
+const cnt = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+/**
+ * 집계 응답 → 표의 행(칸마다) · 합계 · 타일 값(순수). 응답에 없는 칸 · 수가 아닌 값은 null 로 둔다(화면은 '—').
+ * `hidden` = 지금 조회 계정에 가려져 보이는 글(주소 + 태그) · `wider` = 검사의 폭을 넓히면 더 걸릴 글(첫 마디 + 구분자를 바꾼 IP — 한 글이 둘 다면 두 번 센다).
+ */
+export function censusRows(c) {
+  const pick = (o) => Object.fromEntries(CENSUS_KEYS.map((k) => [k, cnt(o?.[k])]));
+  const rows = Object.keys(CENSUS_FIELD_LABEL).map((f) => ({ field: f, label: CENSUS_FIELD_LABEL[f], ...pick(c?.fields?.[f]) }));
+  const sum = pick(c?.sum);
+  const add2 = (a, b) => (a == null || b == null ? null : a + b);
+  return { rows, sum, hidden: add2(sum.addr, sum.tag), wider: add2(sum.firstLabel, sum.altIp), notes: cnt(c?.notes) };
+}
+/** 걸린 종류 글 — 모르는 종류는 그대로. */
+export const censusHitsText = (hits) => (hits || []).map((h) => CENSUS_HIT_LABEL[h] || h).join(' · ');
+
+// ───────────────────────── 가림 재료 기록 관리(전체 범위 관리자 — 서버 `GET /tools/rack/mask-seen` · 연산 `mask.forget`) ─────────────────────────
+
+export const SEEN_KIND_LABEL = Object.freeze({ h: '관리 주소', t: '서비스 태그' });
+/** 기록 행 하나의 키(고르기 · 목록 키) — 종류와 값을 합친다(같은 글자가 주소와 태그 양쪽에 있을 수 있다). */
+export const seenKeyOf = (x) => `${x?.kind || ''}\u0000${x?.key || ''}`;
+/** 고른 행 → 지울 값 목록(서버 연산 본문). 목록에 없는 키는 버린다(늦게 온 응답으로 목록이 바뀐 뒤 고른 것이 남지 않게). */
+export function forgetItemsOf(stale, selected) {
+  const sel = selected instanceof Set ? selected : new Set(selected || []);
+  return (stale || []).filter((x) => sel.has(seenKeyOf(x))).map((x) => ({ kind: x.kind, key: x.key }));
+}
+/**
+ * 기록 크기 안내(순수) — 상한에 가까우면 경고. 값을 못 읽었으면 null(‘—’).
+ * 상한은 **종류마다**(파일 `max` · 메모리 몫 `overMax`) — 종류별 수(`overflowBy`)로 견준다(9회차 F4: 주소 + 태그 합을 종류별 상한과 견줘 각 50% · 40% 에도 경고했다).
+ * @returns {{ text: string, warn: boolean } | null}
+ */
+export function seenCapText(m) {
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const h = n(m?.hosts); const t = n(m?.tags); const max = n(m?.max);
+  if (h == null || t == null) return null;
+  const overMax = n(m?.overMax);
+  const oh = n(m?.overflowBy?.h); const ot = n(m?.overflowBy?.t);
+  // 기록 파일이 상한에 가깝거나 메모리 몫이 거의 찼으면 경고(8회차 S8-2 — 메모리 몫이 가득 차도 경고가 없었다) — 종류별 수가 없으면(못 읽음) 메모리 쪽은 판정하지 않는다
+  const memFull = overMax != null && overMax > 0 && ((oh != null && oh >= overMax * 0.9) || (ot != null && ot >= overMax * 0.9));
+  const warn = (max != null && max > 0 && Math.max(h, t) >= max * 0.9) || memFull;
+  const mem = oh != null || ot != null
+    ? (oh || ot ? `메모리에만 주소 ${(oh ?? 0).toLocaleString()} · 태그 ${(ot ?? 0).toLocaleString()}${overMax != null ? `(종류마다 ${overMax.toLocaleString()})` : ''}` : '')
+    : (n(m?.overflow) ? `메모리에만 ${n(m.overflow).toLocaleString()}` : '');
+  const extra = [n(m?.pending) ? `파일에 쓰는 중 ${n(m.pending).toLocaleString()}` : '', mem].filter(Boolean).join(' · ');
+  return { text: `본 적 있는 주소 ${h.toLocaleString()} · 태그 ${t.toLocaleString()}${max != null ? `(종류마다 상한 ${max.toLocaleString()})` : ''}${extra ? ` · ${extra}` : ''}`, warn };
+}
+/**
+ * 가림 재료 포화 안내(순수) — 마지막 흡수가 지금 재료를 다 담지 못했으면(조회 계정 503) 그 사실과 재료를 보내는 곳 · 할 일을 알린다. 아니면 null.
+ * 8회차 S8-2: 관리자 화면이 조회 계정의 503 을 보여 주지 않았고, 원인 수집 서버를 알 길이 없었다(서버 `material.short` · `material.sources`).
+ * 주소가 모자라면 조회 계정 전부 · 태그만 모자라면 시리얼을 가리는 계정(범위 계정)만 막힌다.
+ * 상한 · 담지 못한 수는 **종류(주소 · 태그)마다** 따로다 — 견주기도 막힌 종류마다(11회차 W11-1 — 재현: 합으로 견줘 주소가 막혔는데 태그를 많이 보내는 정상 수집 서버를
+ * '그곳 하나만 꺼도 풀린다' 고 했고, 꺼도 503 이 남았다). 서버가 종류별 수(`valuesBy` · `onlyBy`)를 주면 막힌 종류의 기여 순으로 앞 3곳을 싣고
+ * (10회차 R10U-1: '그곳만' 순으로 세우면 조금 보내는 곳이 원인을 밀어냈다) 할 일을 담지 못한 수와 견줘 고른다:
+ *  ① 막힌 종류마다 그곳만 보내는 수 ≥ 담지 못한 수인 곳이 있으면 그곳 하나만 손대도 풀린다(앞 3곳 밖이어도 싣는다) ② 없고 함께 보내는 값이 많은 수집 서버가 있으면 '한 곳만 꺼서는 풀리지 않는다'
+ *  ③ 그 밖 — 수집 서버가 있으면 많이 보내는 곳부터 · 중앙 등록부뿐이면 등록부 정리 · 목록이 없으면 원인 미상(9회차 F5).
+ * 종류별 수가 없는 응답(옛 서버)에는 '하나만 꺼도 풀린다' 고 단정하지 않는다(합으로는 알 수 없다).
+ * 13회차 W13-4(재현 · 그 전부터): 서버는 종류마다 앞 10곳만 보내 그 밖의 '하나만 꺼도 풀리는 곳' 을 모른 채 '한 곳만 꺼서는 풀리지 않습니다' 라고 단정했다 —
+ *   서버가 그런 곳(막힌 종류를 다 푸는 곳 · 주소만 푸는 곳)을 순위와 무관하게 싣고 판정에 쓴 담지 못한 수를 `sourcesFor` 로 함께 준다. **`sourcesFor` 가 이 응답의
+ *   담지 못한 수와 같을 때만** '못 푼다' 를 단정한다(아니면 '알 수 없습니다'). 옛 응답(합만)은 목록이 꽉 차지 않았을 때(10곳 미만)만.
+ * @returns {{ text: string } | null}
+ */
+const SAT_KIND = { h: '주소', t: '태그' };
+const LEGACY_SOURCES_MAX = 10;   // 종류별 수가 없던 옛 서버가 싣던 보내는 곳 수의 상한(이만큼이면 잘렸을 수 있다)
+export function saturationText(m) {
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const shortBy = { h: n(m?.short?.h) ?? 0, t: n(m?.short?.t) ?? 0 };
+  const kinds = ['h', 't'].filter((k) => shortBy[k] > 0);
+  if (!kinds.length) return null;
+  const raw = (Array.isArray(m?.sources) ? m.sources : []).filter((x) => x && typeof x.source === 'string' && n(x.values));
+  const byKind = (x) => ['h', 't'].every((k) => n(x.valuesBy?.[k]) != null && n(x.onlyBy?.[k]) != null);
+  const perKind = raw.length > 0 && raw.every(byKind);
+  const sum = (o) => kinds.reduce((a, k) => a + o[k], 0);
+  // 막힌 종류의 기여 · 그곳만(종류별 수가 없으면 합)
+  const list = perKind
+    ? raw.map((x, i) => ({ x, i, v: sum(x.valuesBy), o: sum(x.onlyBy) })).filter((e) => e.v > 0).sort((a, b) => b.v - a.v || b.o - a.o || a.i - b.i)
+    : raw.map((x, i) => ({ x, i, v: x.values, o: n(x.only) }));
+  const nameOf = ({ x }) => (x.source === 'central' ? '중앙 등록부' : `수집 서버 ‘${x.source.replace(/^collector:/, '')}’`);
+  const enough = perKind ? list.filter((e) => kinds.every((k) => e.x.onlyBy[k] >= shortBy[k])).sort((a, b) => b.o - a.o || a.i - b.i)[0] || null : null;
+  const shown = list.slice(0, 3); if (enough && !shown.includes(enough)) shown.push(enough);
+  const itemOf = (e) => (perKind
+    ? `${nameOf(e)} ${kinds.map((k) => `${SAT_KIND[k]} ${e.x.valuesBy[k].toLocaleString()}건(그곳만 ${e.x.onlyBy[k].toLocaleString()})`).join(', ')}`
+    : `${nameOf(e)} ${e.v.toLocaleString()}건${e.o != null ? `(그곳만 ${e.o.toLocaleString()})` : ''}`);
+  // '한 곳만 꺼서는 풀리지 않는다' 는 증명될 때만 — 종류별 수가 있으면 서버가 판정에 충분한 목록을 줬고(`sourcesFor` = 이 담지 못한 수 · 13회차 W13-4) `enough` 가 없을 때,
+  //   옛 응답(합만)이면 목록이 꽉 차지 않았고(옛 서버는 많아야 10곳) 모든 곳의 '그곳만' 합이 막힌 종류의 담지 못한 수 합보다 작을 때
+  //   (한 곳을 꺼서 풀리려면 막힌 종류마다 그곳만 ≥ 담지 못한 수라 합도 그 이상이어야 한다). 12회차 LW12-3(재현): 옛 응답에서 합으로 단정해 한 곳으로 풀리는 상태에 '풀리지 않습니다'.
+  const shortSum = sum(shortBy);
+  const decisive = perKind && n(m?.sourcesFor?.h) === shortBy.h && n(m?.sourcesFor?.t) === shortBy.t;
+  const notOne = perKind ? decisive && !enough : list.length > 0 && list.length < LEGACY_SOURCES_MAX && list.every((e) => e.o != null && e.o < shortSum);
+  const shared = notOne && shown.some((e) => e.x.source !== 'central' && e.o != null && e.v - e.o > e.o);
+  // 둘 다 막혔는데 주소를 한 곳이 다 풀면 — 그곳을 끄면 시리얼을 보는(전체 범위) 조회 계정은 열린다(12회차 LW12-4 — 재현: '풀리지 않는다' 만 말했다)
+  const hostOne = !enough && perKind && kinds.length === 2 && kinds.includes('h')
+    ? list.filter((e) => e.x.onlyBy.h >= shortBy.h).sort((a, b) => b.x.onlyBy.h - a.x.onlyBy.h || a.i - b.i)[0] || null : null;
+  if (hostOne && !shown.includes(hostOne)) shown.push(hostOne);
+  const srcAll = shown.map(itemOf).join(' · ');
+  // 그곳을 끄면 그곳만 보내는 태그도 빠진다 — 남는 태그 = 담지 못한 태그 − 그곳만 태그(13회차 W13-1 — 재현: 담지 못한 태그 전부를 남는다고 적었다 · `enough` 가 아니므로 늘 1건 이상)
+  const partial = hostOne
+    ? ` 다만 ${hostOne.x.source === 'central' ? '중앙 등록부를 고치면' : `${nameOf(hostOne)} 하나만 고치거나 끄면`} 주소는 풀려(그곳만 주소 ${hostOne.x.onlyBy.h.toLocaleString()}건 ≥ ${shortBy.h.toLocaleString()}건) 전체 범위 조회 계정은 열립니다 — 범위가 정해진 조회 계정은 태그 ${Math.max(1, shortBy.t - hostOne.x.onlyBy.t).toLocaleString()}건이 남아 계속 열리지 않습니다.`
+    : '';
+  let todo;
+  if (enough) {
+    const why = `그곳만 보내는 값이 담지 못한 수 이상 — ${kinds.map((k) => `${SAT_KIND[k]} ${enough.x.onlyBy[k].toLocaleString()}건 ≥ ${shortBy[k].toLocaleString()}건`).join(', ')}`;
+    todo = enough.x.source === 'central'
+      ? ` 중앙 등록부에 잘못 들어간 주소 · 태그를 고치면 풀립니다(${why}) — 그 뒤 지금 등록부에 없는 기록을 정리하세요.`
+      : ` ${nameOf(enough)} 하나만 고장을 고치거나 꺼도 풀립니다(${why}) — 그 뒤 지금 등록부에 없는 기록을 정리하세요.`;
+  } else if (shared) todo = ' 한 곳만 꺼서는 풀리지 않습니다 — 같은 값을 여러 수집 서버가 함께 보냅니다. 같은 서버 목록을 올리는 수집 서버를 정리한 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else if (!perKind && !notOne && list.some((e) => e.x.source !== 'central')) todo = ' 종류별 수를 받지 못해 한 곳만 꺼서 풀리는지는 알 수 없습니다 — 보내는 값이 많은 곳부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else if (perKind && !decisive && list.some((e) => e.x.source !== 'central')) todo = ' 보내는 곳 목록이 판정에 충분한지 알 수 없어 한 곳만 꺼서 풀리는지는 알 수 없습니다 — 보내는 값이 많은 곳부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else if (list.some((e) => e.x.source !== 'central')) todo = ' 보내는 값이 많은 곳부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else if (list.length) todo = ' 중앙 등록부에 잘못 들어간 주소 · 태그를 고친 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else todo = ' 보내는 곳을 알지 못했습니다 — 지금 등록부에 없는 기록을 정리하고, 계속되면 수집 서버들의 상태를 확인하세요.';
+  const who = shortBy.h ? '조회 계정' : '범위가 정해진 조회 계정';
+  const shortText = kinds.map((k) => `${SAT_KIND[k]} ${shortBy[k].toLocaleString()}건`).join(' · ');
+  return { text: `${who}의 랙 실장도가 지금 열리지 않습니다(가림 재료 ${shortText}을 담지 못함 — 503).${srcAll ? ` 기록에 들지 못한 재료를 보내는 곳: ${srcAll}.` : ''}${todo}${partial}` };
+}

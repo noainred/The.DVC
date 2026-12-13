@@ -10,19 +10,24 @@ import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜
 import path from 'node:path';
 import { config, loadVcenterConfig } from '../config.js';
 import { store } from '../store.js';
-import { VimSoapClient } from '../gpu/guestops.js';
+import { VimSoapClient, validateGuestCreds, guestManagerRefs } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
 import { scanGuestLoginFails } from './guestLoginScan.js';
 import { scanGuestNetCounters } from './guestNetScan.js';
 import { recordLoginFails } from './loginStore.js';
 import { recordNetScan } from './netIssueStore.js';
 import { enqueueNotify as notify } from '../alerts.js'; // v2.742(감사 TIMING-01): 결과를 기다리지 않는 발송은 alerts.js 대기열로 — 동시 발송이 메일 인증 정지 가드를 우회하지 않게 한 번에 하나씩 보낸다.
-import { atomicWriteFileSync, safeLoadText } from '../util/atomicWrite.js';
-import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // v2.538: 이 파일은 v2.537 까지 봉인 대상 미등록이었다(감사 M4 계열)
-import { createAuthGuard, authStopView, createAuthBreaker, runWithBreakerWarmup } from '../util/authGuard.js';
+import { atomicWriteFileSync, safeLoadText, corruptBackupPath } from '../util/atomicWrite.js';
+import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 103회차 F7: 읽기 오류 ≠ 손상
+import { openSecretsDeep, sealSecretsDeep, decryptFailureCount } from '../security/secretVault.js'; // v2.538: 이 파일은 v2.537 까지 봉인 대상 미등록이었다(감사 M4 계열)
+import { createAuthGuard, authStopView, authStopText, createAuthBreaker, runWithBreakerWarmup } from '../util/authGuard.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
+// 10회차 D2(사용자 결정 '세 도구를 한 판정 코어로'): 게스트 계정 판정은 OS 보안 점검과 같은 상태 기계 · 디스크 기록 뜻(ossec/acctGate.js createAcctRun)
+import { createAcctRun, planAccounts, ACCT_THRESHOLD } from '../ossec/acctGate.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { fileMissing } from '../util/fileMissing.js';
+import { isMockMode } from '../mock/demo/flags.js';   // v3.75.0 데모 작업(mock/demo/guestscan.js)
 
 const FILE = path.join(config.configDir, 'guest-scans.json');
 
@@ -33,7 +38,7 @@ const FILE = path.join(config.configDir, 'guest-scans.json');
  */
 function backupCorrupt(err) {
   try {
-    const bak = `${FILE}.corrupt.${Date.now()}`;
+    const bak = corruptBackupPath(FILE);   // v3.25.1: 같은 밀리초 보존본을 덮어쓰지 않게
     fs.renameSync(FILE, bak);
     // v2.744(최종 수정분 검토 RV2744F-LOAD-01): 사유는 요약(safeLoadText) — V8 JSON.parse 오류 원문은 파일 조각(게스트 비밀번호 앞부분)을 싣는다.
     console.warn(`[gscan] ${FILE} 읽기/파싱 실패(${safeLoadText(err) || '사유 미상'}) — ${bak}로 보존하고 빈 목록으로 시작합니다.`);
@@ -41,21 +46,58 @@ function backupCorrupt(err) {
 }
 
 let cache = null;
+/*
+ * 103회차 F7(재현 — EISDIR): 예전 catch 하나는 **읽기 오류**도 손상으로 보고 원본(게스트 자격증명 봉인본 포함 작업 정의)을 `.corrupt.*` 로 옮긴 뒤
+ *   빈 목록을 캐시했다 — 다음 저장 한 번이 그 한 건만 든 guest-scans.json 을 써서 나머지 작업 · 비밀이 보존본에만 남았다.
+ *   읽기 단계는 공용 읽기(util/jsonFileRead.js — 30초 간격 재읽기): 읽기 오류는 원본을 두고 · 캐시하지 않고 · 저장 · 삭제를 409 로 거절한다
+ *   (실행 기록 persist 는 쓰지 않는다). parse · 형식 · 복호 실패는 예전과 같이 backupCorrupt.
+ */
+const _reader = makeJsonFileReader(() => FILE, { parse: (t) => t, preserve: false, tag: 'gscan' });
+let _readErr = null;   // { at, code }
+/** 103회차 F7: guest-scans.json 읽기 오류(원본은 그대로)면 `{ at, code }`, 아니면 null. */
+export function guestScansReadError() { load(); return _readErr ? { ..._readErr } : null; }
+/*
+ * 105회차 A3(103 추정 반증 · 재현): 복호 실패는 손상으로 옮기지 않는다(openSecret 이 던지지 않고 '' 로 연다) — 103 추정은 틀렸다. 실제 결함은 그 반대다:
+ *   키가 **바뀐**(SECRETS_KEY 가 다른 값) 뒤에는 금고의 저장 거절(키 없음 전용)이 걸리지 않아, 이름만 고친 저장 한 번 · 정기 실행 기록(persist) 한 번이
+ *   **전 작업의 게스트 비밀번호 암호문을 '' 로 덮었다**(키를 되돌려도 복구 불가). 이제 연 값 중 복호 실패가 있으면 실행 기록은 쓰지 않고(메모리만) ·
+ *   저장 · 삭제는 409 로 거절한다(bmusage/onboard/keyStore 의 undecryptable 과 같은 판정). 키를 정말 잃었다고 확정한(SECRETS_KEY_LOST=true) 설치는 예전처럼 저장된다.
+ */
+let _undecryptable = 0;
+/** 105회차 A3: 봉인을 풀지 못한 게스트 비밀 수(0 이면 정상). */
+export function guestScansUndecryptable() { load(); return _undecryptable; }
+const keyLostConfirmed = () => process.env.SECRETS_KEY_LOST === 'true';
+function assertWritable() {
+  if (_undecryptable && !keyLostConfirmed()) throw Object.assign(new Error(`봉인을 풀지 못한 게스트 비밀 ${_undecryptable}개가 있어(자격증명 비밀키 불일치 의심) 게스트 조사 작업을 저장하지 않았습니다 — 저장하면 그 암호문이 지워집니다. 원래 비밀키(SECRETS_KEY · secrets-key)로 되돌린 뒤 다시 시도하세요(키를 정말 잃었으면 SECRETS_KEY_LOST=true 로 재시작).`), { status: 409, code: 'secrets-undecryptable' });   // 105회차 A3
+  if (!_readErr) return;
+  throw Object.assign(new Error(`게스트 조사 작업 파일(guest-scans.json)을 읽지 못한 상태라 저장하지 않았습니다 — 읽기 오류(${_readErr.code})이고 원본(자격증명 포함)은 그대로 있습니다. 파일 권한 · 소유자 · 디스크를 확인하세요(30초마다 다시 읽습니다).`), { status: 409, code: 'settings-unreadable', readError: true });
+}
 function load() {
   if (cache) return cache;
+  const rr = _reader.read();
+  if (rr.kind === 'read-error') {
+    if (!_readErr) _readErr = { at: Date.now(), code: String(rr.error?.code || 'read-error').slice(0, 32) };
+    return [];   // 캐시하지 않는다 — 저장 · 삭제는 assertWritable 이 거절한다
+  }
+  _readErr = null;
   cache = [];
+  _undecryptable = 0;
   try {
-    if (fs.existsSync(FILE)) {
-      const p = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    if (rr.kind === 'ok') {
+      const p = JSON.parse(rr.value);
       if (!Array.isArray(p)) throw new Error('배열이 아님'); // 형식 불일치도 손상으로 취급
+      const failBefore = decryptFailureCount();
       cache = openSecretsDeep(p);
+      _undecryptable = Math.max(0, decryptFailureCount() - failBefore);   // 105회차 A3
     }
-  } catch (e) { cache = []; backupCorrupt(e); }
+  } catch (e) { cache = []; _undecryptable = 0; backupCorrupt(e); }
   return cache;
 }
 // 원자적 쓰기(0600) — runJob이 매 실행마다 lastRun/lastErr을 저장하므로 쓰기 빈도가 높고,
 // 그중 한 번이라도 부분기록으로 끊기면 load가 []가 되어 자격증명 포함 작업 정의가 사라진다.
-function persist() { try { atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(cache), null, 2), { mode: 0o600 }); } catch { /* */ } }
+function persist() { if (!cache || (_undecryptable && !keyLostConfirmed())) return; try { writeList(cache); } catch { /* 실행 기록(lastRun 등)만 — 다음 저장에 함께 */ } }   // 103회차 F7: 캐시가 없으면(읽기 오류) 쓰지 않는다 · 105회차 A3: 복호 실패가 있으면 쓰지 않는다(암호문 보존)
+// 21회차 L-3(재현): 사람이 하는 저장 · 삭제는 쓰기 실패를 삼키지 않는다 — 예전에는 응답이 정상인데 메모리만 바뀌어(파일은 그대로)
+//   메모리 작업이 게스트 로그인을 하고 재시작 뒤 사라졌다(삭제 실패면 되살아났다). 쓰기가 성공한 뒤에만 메모리를 바꾼다.
+function writeList(list) { atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep(list), null, 2), { mode: 0o600 }); }
 
 const redact = (j) => ({ id: j.id, name: j.name, type: j.type, vcenterId: j.vcenterId, os: j.os, intervalMin: j.intervalMin, days: j.days, maxVms: j.maxVms, enabled: j.enabled, lastRun: j.lastRun || null, lastFound: j.lastFound ?? null, lastErr: j.lastErr || '', lastAuth: j.lastAuth || null });
 export function listGuestScans() { return load().map(redact); }
@@ -70,6 +112,7 @@ function posOr(v, max, def) {
 
 export function saveGuestScan(body = {}) {
   load();
+  assertWritable();   // 103회차 F7
   // v2.783: 새 id 는 시각만으로 만들지 않는다 — 같은 밀리초에 두 개를 만들면 id 가 겹쳐 새 항목이 기존 항목의 '수정' 이 되고 이전 값을 물려받았다
   //   (CI 빠른 러너에서 audit2600e LO2600-0x 가 [1440,…] 을 받은 원인). 시각 + 임의 6자리.
   const id = body.id || `gscan_${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
@@ -88,16 +131,58 @@ export function saveGuestScan(body = {}) {
     lastRun: null, lastFound: null, lastErr: '',
   };
   const idx = cache.findIndex((x) => x.id === id);
+  let next;
   if (idx >= 0) {
     const p = cache[idx];
-    j.guestUser = body.guestUser || p.guestUser; j.guestPass = body.guestPass || p.guestPass; // 비우면 기존 유지
+    j.guestUser = body.guestUser || p.guestUser;
+    // 21회차 L-2(재현): 계정 이름이나 vCenter 가 바뀌면 저장된 게스트 비밀번호를 물려주지 않는다(gpu/settings.js v2.611 과 같은 규약 —
+    //   빈 칸 = 기존 유지는 '같은 계정 · 같은 대상' 일 때만). 예전에는 vc-A 의 도메인 계정 비밀번호가 vc-B 의 다른 계정 이름으로 쓰였다.
+    const moved = j.guestUser !== p.guestUser || j.vcenterId !== p.vcenterId;
+    j.guestPass = body.guestPass || (moved ? '' : p.guestPass);
     j.lastRun = p.lastRun; j.lastFound = p.lastFound; j.lastErr = p.lastErr; j.lastAuth = p.lastAuth || null;
-    cache[idx] = j;
-  } else cache.push(j);
-  persist();
+    next = cache.map((x, i) => (i === idx ? j : x));
+  } else next = [...cache, j];
+  writeList(next);   // 21회차 L-3: 실패면 던진다(메모리 불변)
+  cache = next;
   return redact(j);
 }
-export function removeGuestScan(id) { load(); const b = cache.length; cache = cache.filter((x) => x.id !== id); if (cache.length !== b) persist(); return b !== cache.length; }
+/**
+ * v3.75.0 데모(mock): 빈 설치본에 데모 작업을 넣는다 — **파일이 없고**(읽기 오류 · 봉인 불일치 · 이미 있는 작업 없음) mock 일 때만, `mock-gscan-` id 만.
+ * 넣은 수를 돌려준다(0 = 넣지 않음). 사람이 저장한 작업이 하나라도 있으면 아무것도 하지 않는다.
+ */
+export function seedDemoGuestScans(jobs = []) {
+  if (!isMockMode()) return 0;
+  load();
+  if (_readErr || _undecryptable || (cache && cache.length) || !fileMissing(FILE)) return 0;
+  const list = (Array.isArray(jobs) ? jobs : []).filter((j) => j && String(j.id || '').startsWith('mock-gscan-') && !j.guestPass);
+  if (!list.length) return 0;
+  writeList(list);
+  cache = list;
+  return list.length;
+}
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 작업(`mock-gscan-` · 비밀 없음)을 걷어 낸다. 사람이 저장한 작업은 그대로.
+ * 읽기 오류 · 봉인 불일치 중에는 하지 않는다(쓰면 원본 · 암호문을 덮는다). 지운 수.
+ */
+export function purgeDemoGuestScans() {
+  load();
+  if (_readErr || _undecryptable || !cache) return 0;
+  const keep = cache.filter((j) => !(String(j?.id || '').startsWith('mock-gscan-') && !j.guestPass));
+  const n = cache.length - keep.length;
+  if (!n) return 0;
+  writeList(keep);
+  cache = keep;
+  return n;
+}
+export function removeGuestScan(id) {
+  load();
+  assertWritable();   // 103회차 F7
+  const next = cache.filter((x) => x.id !== id);
+  if (next.length === cache.length) return false;
+  writeList(next);   // 21회차 L-3
+  cache = next;
+  return true;
+}
 
 
 /**
@@ -111,6 +196,18 @@ export const guestScanAuthGuard = createAuthGuard({ file: 'guestscan-auth-stops.
 const jobDevOf = (j) => ({ id: `gscan|${j.id}`, username: j.guestUser, password: j.guestPass });
 
 async function runJob(j, { manual = false } = {}) {
+  // v3.75.0 데모(mock): 데모 작업은 게스트에 접속하지 않는다 — 화면 분석과 같은 합성 자료로 발견 수만 채운다(mock/demo/guestscan.js · 저장소에 쓰지 않음).
+  if (isMockMode() && String(j.id).startsWith('mock-gscan-')) {
+    const [{ demoGuestScanFound }, users] = await Promise.all([import('../mock/demo/guestscan.js'), import('../mock/demo/users.js')]);
+    let found = null; try { found = demoGuestScanFound(j, store.get(), Date.now(), users); } catch { found = null; }
+    const fields = { lastRun: Date.now(), lastFound: found, lastErr: '', lastAuth: null };
+    Object.assign(j, fields);
+    const cur = (load() || []).find((x) => x.id === j.id);
+    if (cur && cur !== j) Object.assign(cur, fields);
+    if (cur) persist();
+    console.log(`[gscan] ${j.name} 데모 실행 — 게스트 접속 없음 · ${found ?? '—'}건(합성 자료)`);
+    return;
+  }
   const vc = (loadVcenterConfig().vcenters || []).find((v) => v.id === j.vcenterId);
   if (!vc) { const cur = (load() || []).find((x) => x.id === j.id) || j; cur.lastRun = j.lastRun = Date.now(); cur.lastErr = j.lastErr = 'vCenter 설정 없음(live 필요)'; persist(); return; }
   const jobCreds = !!(j.guestUser && j.guestPass);
@@ -124,15 +221,42 @@ async function runJob(j, { manual = false } = {}) {
     if (cur && cur !== j) Object.assign(cur, fields);
     if (cur) persist();
   };
+  /*
+   * 10회차 D2: 계정 판정 — OS 보안 점검 · OS 판별과 같은 코어(acctGate createAcctRun). 작업 계정이면 기록은 이 작업의 이름공간(guestScanAuthGuard · 계정 단위 `gscan|<작업>`),
+   * 공용 계정이면 GPU 게스트 기록(gpuAuthGuard · `acct|<vCenter>|<계정>` — 세 도구가 같은 뜻). 통했던 VM 으로 확인한 뒤에만 계정 전체를 끊고(그 전에는 그 vCenter 만 ·
+   * 근거 없음 — 작업은 vCenter 하나라 작업 단위 기록) · 판정 못 함은 따로 · soft 기록은 멈춘 지 30분 뒤 첫 주기 실행이 한 번 다시(사용자 결정).
+   */
+  const guard = jobCreds ? guestScanAuthGuard : gpuAuthGuard;
+  const breakerView = { threshold: ACCT_THRESHOLD, tripped: [], skipped: 0 };
+  let session = null; let managers = null;
+  const planned = new Map();   // 이 실행이 그 계정으로 돌 vCenter(D5 — 대상을 고른 뒤 채운다)
+  let regIds = [j.vcenterId];
+  try { regIds = [...new Set([...regIds, ...(loadVcenterConfig().vcenters || []).map((x) => x?.id).filter((x) => typeof x === 'string')])]; } catch { /* 이 작업의 vCenter 만 */ }
+  const acct = createAcctRun({
+    now: () => acctClock(),
+    concurrency: 4, guard, stopDev: jobCreds ? () => jobDevOf(j) : guestAccountStopDev, planned, regIds,
+    validate: (sc, moref, creds, o) => validateGuestCreds(sc, moref, creds, o),
+    sessionOf: (id) => (id === j.vcenterId ? session : null), managersOf: (id) => (id === j.vcenterId ? managers : null),
+    hooks: {
+      onCut: (kind) => { breakerView.tripped.push({ kind, at: Date.now() }); console.warn(`[gscan] ${j.name}: 같은 게스트 계정 거부가 이어져 이번 실행에서 그 계정을 끊었습니다(${kind})`); },
+      onVcStop: () => { breakerView.tripped.push({ kind: 'vc-only', at: Date.now() }); console.warn(`[gscan] ${j.name}: 통한 VM 없이 게스트 계정 거부 연속 ${ACCT_THRESHOLD}회 — 이 작업의 주기 실행을 멈춥니다(멈춘 지 30분 뒤 한 번 다시)`); },
+    },
+  });
   // v2.591(감사 F1): 인벤토리 수집과 같은 vCenter 계정 — 멈춰 있으면 **주기 실행**은 로그인하지 않는다(읽기 전용 조회 —
   //   해제는 주 폴러·연결 테스트만). 수동 '지금 실행' 은 막지 않는다.
   if (!manual) {
     const st = vcAuthGuard.peekAuthStop(vc);
-    if (st) { lastAuth.vcStopped = authStopView(st); finish(null, [`vCenter 인증 실패로 주기 실행 정지(${st.attempts}회) — 비밀번호를 고치거나 설정 › vCenter 연결 테스트가 성공하면 재개`]); return; }
-    // 작업 계정이 인증 실패로 멈춰 있으면(회로 차단기가 기록) 주기 실행은 시작하지 않는다. 계정을 고치면 credHash 가
-    // 바뀌어 authStopFor 가 기록을 지우고 이번 주기부터 다시 돈다(자동 재개).
-    const js = jobCreds ? guestScanAuthGuard.authStopFor(jobDevOf(j)) : null;
-    if (js) { lastAuth.jobStopped = authStopView(js); finish(null, [`작업 계정 ${j.guestUser} 인증 실패로 주기 실행 정지(${js.attempts}회) — 계정을 고치면 자동 재개`]); return; }
+    if (st) { lastAuth.vcStopped = authStopView(st); finish(null, [authStopText(st, `vCenter 인증 실패로 주기 실행 정지(${st.attempts}회) — 비밀번호를 고치거나 설정 › vCenter 연결 테스트가 성공하면 재개`)]); return; }
+    // 작업 계정이 인증 실패로 멈춰 있으면 주기 실행은 시작하지 않는다(확인된 끊김 · 다시 시도를 쓴 soft 기록 · 30분 안의 soft 기록). 계정을 고치면 credHash 가
+    // 바뀌어 기록을 지우고 이번 주기부터 다시 돈다(자동 재개). soft 기록이 30분 지났으면 한 번 다시(acctGate periodicVerdict).
+    if (jobCreds) {
+      const v = acct.periodic(j.vcenterId, { username: j.guestUser, password: j.guestPass });
+      if (v.skip) {
+        const js = guestScanAuthGuard.peekAuthStop(jobDevOf(j));
+        lastAuth.jobStopped = authStopView(js);
+        finish(null, [authStopText(js, (x) => `작업 계정 ${j.guestUser} 인증 실패로 주기 실행 정지(${x?.attempts ?? 0}회) — 계정을 고치면 자동 재개`)]); return;
+      }
+    }
   }
   const snap = store.get();
   const hostByName = new Map(); for (const h of snap.hosts || []) if (h.vcenterId === j.vcenterId) hostByName.set(h.name, h);
@@ -152,17 +276,18 @@ async function runJob(j, { manual = false } = {}) {
     vms = vms.filter((v) => {
       const k = credOf(v);
       if (k.creds?.username && k.guard.peekAuthStop({ id: k.id, username: k.creds.username, password: k.creds.password })) { lastAuth.vmSkipped += 1; return false; }
-      // 공용 계정(GPU 게스트 설정)의 계정 단위 정지 — OS 스캐너와 같은 기록(차단기가 끊은 계정). 작업 계정은 위의 작업 정지가 담당한다.
-      if (!jobCreds && k.creds?.username && gpuAuthGuard.authStopFor(guestAccountStopDev(j.vcenterId, k.creds))) { lastAuth.vmSkipped += 1; return false; }
+      // 공용 계정(GPU 게스트 설정)의 계정 단위 기록 — 세 도구 공용 판정(확인된 끊김은 건너뜀 · soft 는 30분 뒤 한 번 다시). 작업 계정은 위의 작업 단위 판단이 담당한다.
+      if (!jobCreds && k.creds?.username && acct.periodic(j.vcenterId, k.creds).skip) { lastAuth.vmSkipped += 1; return false; }
       return true;
     });
   }
   vms = vms.slice(0, j.maxVms);
+  // 이 실행이 그 계정으로 돌 vCenter(D5 — 작업은 하나)
+  for (const [k, m] of planAccounts(vms.map((v) => ({ vcenterId: j.vcenterId, v })), (t) => credOf(t.v).creds)) planned.set(k, m);
 
-  // v2.591(감사 F2): 한 실행 안의 **회로 차단기** — 같은 계정의 게스트 인증 거부가 연속 3회면 그 계정의 남은 VM 을
-  //   시작하지 않는다. 첫 로그인 성공 전까지는 하나씩 돈다(동시 실행이 임계를 넘겨 새지 않게). 수동 실행에도 적용한다
-  //   (한 번 누르면 수천 대일 수 있다 — 도메인 계정은 첫 실행에 잠금 임계를 넘는다).
-  const breaker = createAuthBreaker({ threshold: 3 });
+  // v2.591(감사 F2): 첫 로그인 성공 전까지는 하나씩 돈다(워밍업만 — 계정 판정은 acct). 수동 실행에도 적용한다(한 번 누르면 수천 대일 수 있다 — 도메인 계정은
+  //   첫 실행에 잠금 임계를 넘는다). 멈춘 지 30분 안의 수동도 식힌다(OS 보안 점검과 같은 규칙 · 점검 R14).
+  const breaker = createAuthBreaker({ threshold: ACCT_THRESHOLD });
   const c = new VimSoapClient(vc);
   let found = 0; const errs = [];
   try {
@@ -171,53 +296,62 @@ async function runJob(j, { manual = false } = {}) {
       if (isVcAuthError(e)) lastAuth.vcStopped = authStopView(vcAuthGuard.markAuthStopped(vc.id, vc, e.message));
       throw e;
     }
+    session = c;
+    managers = await guestManagerRefs(c);
     await runWithBreakerWarmup(vms, 4, breaker, async (v) => {
-      const { isWindows, creds, guard, id } = credOf(v);
+      const { isWindows, creds, guard: vmGuard, id } = credOf(v);
       if (!creds || !creds.username) { errs.push(`${v.name}:계정없음`); return; }
-      const dev = { id, username: creds.username, password: creds.password };
-      if (!breaker.allow(dev)) return;   // 이번 실행에서 이 계정이 끊겼다 — 시작하지 않는다(개수는 차단기가 센다)
-      const moref = morefOf(v.id, v.vcenterId || j.vcenterId);
-      const os = isWindows ? 'windows' : 'linux';
-      const h = hostByName.get(v.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
+      if (!manual) acct.periodic(j.vcenterId, creds);   // 다시 시도하는 vCenter 면 첫 통함까지 한 번에 하나(probation — 위에서 이미 판단 · 같은 값)
+      const g = acct.gateOf(creds);
+      const release = await acct.acquire(g, j.vcenterId);
       try {
-        if (j.type === 'login-fails') {
-          const fails = await scanGuestLoginFails(c, moref, creds, { isWindows, days: j.days, dlHosts });
-          found += recordLoginFails(fails.map((f) => ({ ...f, source: v.name, kind: 'guest', vm: v.name, vcenterId: j.vcenterId, os })));
-        } else {
-          const ifaces = await scanGuestNetCounters(c, moref, creds, { isWindows, dlHosts });
-          const issues = recordNetScan({ vcenterId: j.vcenterId, vm: v.name, os }, ifaces, { threshold: 1 });
-          if (issues.length) { found += issues.length; notify({ key: `netissue:${j.vcenterId}:${v.name}`, severity: 'warning', title: `게스트 네트워크 이슈: ${v.name}`, detail: issues.map((i) => `${i.iface} 드롭 ${i.newDrop}/에러 ${i.newErr}`).join(', ') }).catch(() => {}); }
-        }
-        breaker.ok(dev);
-        guard.clearAuthStop(id);
-        if (!jobCreds) gpuAuthGuard.clearAuthStop(guestAccountStopDev(j.vcenterId, creds).id);   // 공용 계정이 통했다 — 계정 단위 정지도 푼다
-        // 수동 실행이 작업 계정으로 로그인에 성공했다 — 작업 단위 정지를 푼다(계정이 맞다는 증거).
-        if (jobCreds) guestScanAuthGuard.clearAuthStop(`gscan|${j.id}`);
-      } catch (e) {
-        if (isGpuAuthError(e)) {
-          const rec = guard.markAuthStopped(id, dev, e.message);
-          lastAuth.vmStopped += 1;
-          errs.push(`${v.name}:게스트 인증 실패(${rec.attempts}회)`);
-          if (breaker.fail(dev)) {
-            console.warn(`[gscan] ${j.name}: 게스트 계정 ${creds.username} 거부가 연속 ${breaker.summary().threshold}회 — 이번 실행에서 그 계정의 남은 VM 을 건너뜁니다`);
-            // 작업 계정이면 작업 단위로 멈춘다 — 다음 주기가 첫 VM 부터 다시 3회를 쓰지 않게(계정을 고치면 자동 재개).
-            if (jobCreds) lastAuth.jobStopped = authStopView(guestScanAuthGuard.markAuthStopped(`gscan|${j.id}`, jobDevOf(j), `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`));
-            else { const ad = guestAccountStopDev(j.vcenterId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
+        if (acct.blockedWhy(g, j.vcenterId, creds)) { breakerView.skipped += 1; return; }   // 이 실행에서 끊김 · 멈춤 · 식힘 — 시작하지 않는다
+        const dev = { id, username: creds.username, password: creds.password };
+        const moref = morefOf(v.id, v.vcenterId || j.vcenterId);
+        const os = isWindows ? 'windows' : 'linux';
+        const h = hostByName.get(v.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
+        const gen0 = acct.begin(g, j.vcenterId, creds);
+        try {
+          if (j.type === 'login-fails') {
+            const fails = await scanGuestLoginFails(c, moref, creds, { isWindows, days: j.days, dlHosts });
+            found += recordLoginFails(fails.map((f) => ({ ...f, source: v.name, kind: 'guest', vm: v.name, vcenterId: j.vcenterId, os })));
+          } else {
+            const ifaces = await scanGuestNetCounters(c, moref, creds, { isWindows, dlHosts });
+            const issues = recordNetScan({ vcenterId: j.vcenterId, vm: v.name, os }, ifaces, { threshold: 1 });
+            if (issues.length) { found += issues.length; notify({ key: `netissue:${j.vcenterId}:${v.name}`, severity: 'warning', title: `게스트 네트워크 이슈: ${v.name}`, detail: issues.map((i) => `${i.iface} 드롭 ${i.newDrop}/에러 ${i.newErr}`).join(', ') }).catch(() => {}); }
           }
-        } else {
-          breaker.neutral();   // 인증과 무관한 실패 — 계정이 맞는지 모른다(도구 미동작·시한 초과도 여기로 온다). 성공으로 세지 않는다
-          errs.push(`${v.name}:${String(e.message).slice(0, 50)}`);
+          breaker.ok(dev);
+          vmGuard.clearAuthStop(id);
+          // 계정 단위(공용 계정 `acct|…` · 작업 계정 `gscan|<작업>`)의 '통함' 은 세대 규칙대로(acctGate — 거부가 끼지 않은 성공만 계정 기록을 지운다)
+          acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds });
+        } catch (e) {
+          if (isGpuAuthError(e)) {
+            const rec = vmGuard.markAuthStopped(id, dev, e.message);
+            lastAuth.vmStopped += 1;
+            errs.push(`${v.name}:게스트 인증 실패(${rec.attempts}회)`);
+            await acct.reject(g, j.vcenterId, e.message);
+          } else {
+            breaker.neutral();   // 인증과 무관한 실패 — 계정이 맞는지 모른다(도구 미동작·시한 초과도 여기로 온다). 성공으로 세지 않는다
+            errs.push(`${v.name}:${String(e.message).slice(0, 50)}`);
+          }
+        } finally {
+          try { await acct.end(g, j.vcenterId); } catch (e2) { console.warn('[gscan] 계정 상태 끝 처리 실패:', e2?.message || e2); }
         }
-      }
+      } finally { release(); }
     });
   } catch (e) { errs.push(`로그인:${e.message}`); }
-  finally { await c.logout().catch(() => {}); }
-  const bs = breaker.summary();
-  if (bs.tripped.length || bs.skipped) lastAuth.breaker = bs;
+  finally { session = null; await c.logout().catch(() => {}); }
+  if (breakerView.tripped.length || breakerView.skipped) lastAuth.breaker = breakerView;
+  // 작업 계정의 작업 단위 기록이 있으면(이 실행에서 멈춤 · 끊김) 상태에 싣는다 — 다음 주기의 건너뜀을 화면이 말한다
+  if (jobCreds) { const js = guestScanAuthGuard.peekAuthStop(jobDevOf(j)); if (js) lastAuth.jobStopped = authStopView(js); }
   finish(found, errs);
-  console.log(`[gscan] ${j.name}(${j.type}/${j.os}) ${vms.length}대 조사 → ${found}건${bs.skipped ? ` · 인증 차단기로 건너뜀 ${bs.skipped}대` : ''}${lastAuth.vmSkipped ? ` · 정지 VM 제외 ${lastAuth.vmSkipped}대` : ''}`);
+  console.log(`[gscan] ${j.name}(${j.type}/${j.os}) ${vms.length}대 조사 → ${found}건${breakerView.skipped ? ` · 인증 차단기로 건너뜀 ${breakerView.skipped}대` : ''}${lastAuth.vmSkipped ? ` · 정지 VM 제외 ${lastAuth.vmSkipped}대` : ''}`);
 }
 
+/** 10회차: 계정 판정의 시계(식힘 30분 · 다시 시도 시각) — 시험이 '30분 뒤' 를 만든다. */
+let acctClock = () => Date.now();
+/** 시험 전용. */
+export function _setAcctClockForTest(fn = null) { acctClock = typeof fn === 'function' ? fn : () => Date.now(); }
 let timer = null;
 const runningJobs = new Set(); // 작업 id별 재진입 방지(긴 조사가 다음 tick과 겹치지 않게)
 /**
@@ -228,6 +362,7 @@ export function guestScanTick(now = Date.now()) {
   const started = [];
   for (const j of load()) {
     if (!j.enabled || runningJobs.has(j.id)) continue;
+    if (!isMockMode() && String(j.id).startsWith('mock-gscan-')) continue;   // v3.75.0: 데모 작업은 live 에서 돌지 않는다(목 vCenter — 사람이 지운다)
     if (j.lastRun && now - j.lastRun < j.intervalMin * 60_000) continue;
     started.push(runGuestScanNow(j.id, { trigger: 'schedule' }).catch(() => {}));
   }
@@ -252,3 +387,6 @@ export async function runGuestScanNow(id, { trigger = 'manual' } = {}) {
   try { await runJob(j, { manual: trigger === 'manual' }); return { ok: true, ...redact(j) }; }
   finally { runningJobs.delete(id); }
 }
+
+/** 테스트 전용(103회차). */
+export function _resetGuestScansForTest() { cache = null; _readErr = null; _undecryptable = 0; _reader.reset(); }
