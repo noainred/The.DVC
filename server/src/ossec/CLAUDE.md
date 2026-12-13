@@ -3,14 +3,14 @@
 설계 `docs/design/os-security/README.md`(§5-14 · §8 결정 2~42). 재현 · 이유는 §5-14 '회차 멈춤' · '디버깅 회차'.
 1차 범위(결정 35): 높음 18항목 · 이 포탈이 직접 수집하는 vCenter 의 VM(엣지 위임 · 베어메탈 · 메일 · 엑셀 · 침해 흔적은 다음 판).
 상세 · 옮긴 원문 · 회차 반영(10회차~)은 `docs/rules/ossec.md`.
-회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378,Dbg1S~Dbg12S,Dbg1I~Dbg12I,Dbg1R~Dbg12R}.test.js` · `web/src/views/tools/osSecurity{Text,State,ToolSweep}.test.js`.
+회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378,Dbg{1~13}{S,I,R},Dbg13M}.test.js` · `web/src/views/tools/osSecurity{Text,State,ToolSweep}.test.js`.
 
 ## 두 프로세스(결정 42 '나')
 - 해석 · 판정 · 저장 · 집계는 보안 서비스(`service/`)만. 포탈은 원문을 `ingest` 로 넘길 뿐 · `ossec.db` 를 열지 않는다(client.js). 서비스는 계정 저장소를 import 하지 않는다(시험 ⑥).
 - 통신(판 2): 서비스 폴더의 소켓 + 토큰 · 토큰을 선에 싣지 않고 본문을 방향별 키로 AES-256-GCM 봉인(`rpc.js sealBody`) · 요청 표지 되돌림 · 시각 ±5분 · 되보내기 거부 ·
   호출 다섯 가지뿐(지우기 호출 금지) · 요청 1MB 는 읽는 중에 · 연결 상한 `MAX_CONN`(= `RUN_VC_PARALLEL` × 동시 수 상한 + 32 — 넘으면 기다림 · 넘치면 끊되 셈 · 10회차 S10-1) · 응답 뒤 2초에 닫음 · 끊김은 '응답 없음'(503).
   표지를 확인한 뒤의 검사 오류(시각 · 되보내기 · 모르는 호출 · args)는 그 표지로 답한다(`rpc.js badN` → `main.js replyNonceOf`).
-- 소켓은 끝날 때 지우지 않는다(Node 의 server.close 가 지운다) · 남은 소켓은 시작 때 `clearStaleSocket`(토큰 · 치우기 · 듣기는 시작 표지 `withStartLock` 을 잡은 쪽만) · 소켓 경로 stat 은 **bigint 만**(숫자형 stat 은 realpathSync 와 공유 statValues 를 써 뒤의 모듈 경로가 링크를 풀지 않았다).
+- 소켓은 끝날 때 지우지 않는다(Node 의 server.close 가 지운다) · 남은 소켓은 시작 때 `clearStaleSocket`(토큰 · 치우기 · 듣기는 시작 표지 `withStartLock` 을 잡은 쪽만) · 소켓 경로 stat 은 **bigint 만**(이유 ossec.md).
 - 진입 판정은 `util/isMainModule.js` 하나(실경로 · 확장자 없음) — 설치 폴더가 링크면 출력 없이 끝 코드 0 으로 끝났다.
 - 길은 `mode.js ossecMode` 하나(사용자 결정 '격리 단위 하나'): 운영은 install.sh 가 깐 단위 하나(`OSSEC_SERVICE=systemd` + 절대 `OSSEC_DIR` — 두 단위 파일에 같은 값) ·
   자식은 데이터 원천이 지금 mock 일 때만(단위가 있어도 데모면 자식) · 그 밖(업그레이드만 받은 서버 · Windows · 반쪽 단위 · off)은 설치 필요 — client.js 가 연결하지 않고 503 `ossec-not-installed` ·
@@ -41,6 +41,7 @@
   자동 재시도 예외는 그것과 세션 끊긴 vCenter 의 다시 로그인 한 번(D4)뿐 · 계정 전체 끊김은 돌 예정 vCenter 전부(D5) · 기록 id 에 비밀번호 파생 값 금지.
   12회차(결정): 계정 키마다 프로세스에 장부 하나(LEDGER — 세 도구 · 모든 실행) · 실행은 손잡이(실행 문 · 세션 공급자 · close) · vCenter 멈춤은 서로 다른 VM 수 ·
   계정 판정은 거부 로그온마다 · 거부 상한 포탈 전체 4(+ 확인 ≤ 2 · 결정 '4 유지') · 대상 준비 공용(`isSystemVm` · `guestCredsOf` · `shuffleTargets` · `vmStopOf`) — 상세 `docs/rules/ossec.md`.
+  13회차: 확인 후보는 통함 뒤 거부 없는 VM · 거부 뒤 장부 안 수 불변(cap) · 끊김 동안 장부 문 1 · 심층 검색 · GPU 게스트 수집도 같은 장부.
 - 회차 도중 다시 읽기: 등록부는 vCenter 시작 때 + 도는 동안 60초마다(없음 · 끔 · 위임 · 점검중이면 로그인 · 결과 없음 — `vcChanged`) · 게스트 계정 설정은 vCenter 시작 · 거부 · `GSET_REFRESH_MS` 마다(`credsNow`) ·
   못 읽으면 '계정 없음' 을 넣지 않음(`credsUnread`).
 - 주기: 켠 시각 뒤의 슬롯만 · 놓친 슬롯은 3시간(CATCHUP_MS) 안 · 슬롯은 포탈 시각(`util/dayKey.js DAY_OFFSET_MIN`) · 끊긴 회차(`runs.cut` — 재시작 · 업그레이드 · `halted`)는 같은 슬롯을 한 번 더(최대 두 번).
@@ -49,7 +50,7 @@
 - **항목 줄은 한 번에 낸다**(10회차 D1 — 끊긴 출력의 'deny 줄 없음 = 기본 3회' 거짓 통과): Linux `o` 모으기 · `fl` printf 한 번 / Windows `OssecOut` 모으기 · `OssecFlush` 원시 출력 Write 한 번 ·
   출구에서 남은 줄을 내보내지 않는다. 사슬 걷기에 awk `system()` 금지(셸이 만든 보통 파일 목록만).
 - 해석(`parse.js`): 머리(`OSSEC1 H nonce=…`) 이후만 · nonce · OS 가 다르면 버림 · 상한(64000자 · 줄 700 · 600줄 · 값 300) · 같은 칸 두 번이면 첫 값 · 줄 머리 BOM 제거.
-- 시작 표지는 `service/startLock.js` 하나(쥔 pid · 죽은 쪽 표지는 바로 치움 · 시한은 끝 코드 1 · 3 은 살아 있는 서비스가 답할 때만) · 지난 판정은 `prevBasisOf` 하나(판정된 결과만 잇는 고리 전체를 건너뜀 · 못 읽은 결과는 가장 새 판정과 그 기준 `prev_base` · `prev_run`) · 큰 조회는 생성기 코어 + 양보(스냅샷 · 같은 세대만 합류) ·
+- 시작 표지는 `service/startLock.js` 하나(쥔 pid · 죽은 쪽 표지는 바로 치움 · 시한은 끝 코드 1 · 3 은 살아 있는 서비스가 답할 때만) · 지난 판정은 `prevBasisOf` 하나(`prev_base` · `prev_run` — 상세 ossec.md 12회차) · 큰 조회는 생성기 코어 + 양보(스냅샷 · 같은 세대만 합류) ·
   판정 칸은 아는 값만(`regKnown` · `LOCK_MODULES` · `CLEARTEXT_PORTS` — 스크립트 대조) · 코드 → 글 표는 `textOf`(자기 칸만).
 - 판정 칸 `NEED_FIELDS` 가 다 있을 때만 판정 · END 없으면 L-AC-03 · W-RD-01 판정 안 함 · 줄바꿈 없이 끝난 마지막 항목 줄은 버림(10회차 D1 — 글자 경계 전수 시험 · 칸 명세는 시험에 따로).
 - 판정(`judge.js`): 못 읽음은 0 점이 아니다(정수 `/^-?\d{1,15}$/` · 해석 못 하는 값은 못 읽음 · 음수가 못 읽음인 것은 잠금 횟수(L-AC-03 · W-AC-03)뿐 — 다른 항목은 제 규칙대로(통과는 없음) · 판정 / 해당 < 2/3 또는 판정 0건이면 판정 부족 ·
