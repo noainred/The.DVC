@@ -64,6 +64,8 @@ const vcNames = (req) => {
  *  · 범위 없는 계정만 — 전 법인 수(대상 수 · 한 수 · 건너뛴 수 · 노트).
  * 예전에는 빼는 목록(actor · 수 넷)이라 실행기가 새 칸을 더하면 그대로 모든 판본에 실렸다 — 허용 목록이면 새 칸은 여기에 적어야 실린다(가림 · 범위는 응답 경로 전부에).
  */
+/** 실행 상태의 최근 표지 목록 — 아는 칸만 · 상한(실행기 RECENT_REFS_MAX 보다 크게 받지 않음). 배열이 아니면 빈 목록. */
+const recentRefsOf = (a) => (Array.isArray(a) ? a.slice(0, 8).map((x) => ({ clientRef: typeof x?.clientRef === 'string' ? x.clientRef : null, retryStopped: x?.retryStopped === true, id: typeof x?.id === 'string' ? x.id : null, started: Number.isSafeInteger(x?.started) ? x.started : null })) : []);
 const RUN_KEYS_ALL = Object.freeze(['id', 'started', 'finished', 'trigger', 'cut', 'resumeOf', 'retryStopped', 'clientRef']);
 const RUN_KEYS_DETAIL = Object.freeze(['actor']);
 const RUN_KEYS_FULLSCOPE = Object.freeze(['planned', 'done', 'skipped', 'note']);
@@ -90,7 +92,8 @@ function forViewer(detail, scoped, { runner, health, supervisor, runs, canInstal
   if (h && !detail) { h.pid = undefined; h.conn = undefined; h.errors = undefined; }
   if (h && scoped) { h.latestCount = undefined; h.dbBytes = undefined; }
   return {
-    runner: runner && { running: run(runner.running), last: run(runner.last), starting: !!runner.starting },   // 시작 중 표지(사람 · 수 단서 없음 — 화면 W5-1)
+    // recentRefs — 표지를 실은 최근 회차의 표지 · 선택 · id · 시작 시각만(사람 · 수 단서 없음 — 모든 판본 · 12회차 C8 보강)
+    runner: runner && { running: run(runner.running), last: run(runner.last), starting: !!runner.starting, recentRefs: recentRefsOf(runner.recentRefs) },   // 시작 중 표지(사람 · 수 단서 없음 — 화면 W5-1)
     health: h,
     supervisor: supervisor && (detail ? supervisor : { mode: supervisor.mode, reason: supervisor.reason, external: supervisor.external }),
     runs: Array.isArray(runs) ? runs.map(run) : runs,

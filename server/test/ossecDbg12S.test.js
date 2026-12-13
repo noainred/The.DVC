@@ -692,6 +692,15 @@ test('계약 C8 — 회차 칸은 허용 목록: retryStopped · id · started �
       assert.equal(Object.hasOwn(v.runner.running, 'futureSecret'), detail && !scoped, '모르는 칸은 관리자 전체 판본만(허용 목록)');
     }
   }
+  // 메인(C8 보강 — 최근 표지 목록): 범위 · 관리자 아닌 판본에는 아는 칸만 · 상한 8 · 배열이 아니면 빈 목록
+  const refs = Array.from({ length: 12 }, (_, i) => ({ clientRef: `ref_${String(i).padStart(8, '0')}`, retryStopped: i % 2 === 0, id: `r${i}`, started: T0 + i, actor: 'own', planned: 9 }));
+  for (const [detail, scoped] of [[false, false], [true, true], [false, true]]) {
+    const v = fv(detail, scoped, { runner: { running: null, last: null, starting: false, recentRefs: refs } });
+    assert.equal(v.runner.recentRefs.length, 8);
+    assert.deepEqual(v.runner.recentRefs[0], { clientRef: 'ref_00000000', retryStopped: true, id: 'r0', started: T0 });
+    assert.ok(v.runner.recentRefs.every((x) => !Object.hasOwn(x, 'actor') && !Object.hasOwn(x, 'planned')), '사람 · 수 단서 없음');
+  }
+  assert.deepEqual(fv(false, true, { runner: { running: null, last: null, starting: false, recentRefs: 'x' } }).runner.recentRefs, []);
 });
 
 test('계약 C8 — POST /run 202 에 retryStopped(수동 전체 회차에 실렸을 때만 true · 고른 대상 회차는 false · 본문이 정확히 true 일 때만)', { timeout: 60_000 }, async () => {

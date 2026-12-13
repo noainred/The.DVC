@@ -104,7 +104,9 @@ export function buildCandidates(snap = deps.getSnapshot(), vcenters = vcenterLis
   return { candidates, delegated, notDirect, system };
 }
 
-const state = { running: null, starting: false, last: null, unfinishedVc: new Set() };
+const state = { running: null, starting: false, last: null, unfinishedVc: new Set(), recentRefs: [] };
+/** 12회차 C8 보강(W 가 넘긴 남은 한계): 표지를 실은 최근 회차 — running · last 둘만 보이면 짧은 회차 둘이 끝난 뒤 화면이 자기 회차를 못 찾았다. 메모리 · 최근 것부터 상한. */
+export const RECENT_REFS_MAX = 8;
 /** 회차 밖의 호출(주기 확인 등). */
 const ossecCall = (call, args, o) => rawOssecCall(call, args, o);
 /** 회차를 멈추게 하는 오류 — 응답 없음 · 설치 필요 · 길 바뀜(회차 도중 데이터 원천이 바뀜). 대상 하나의 실패로 세지 않는다. */
@@ -155,7 +157,8 @@ export function runnerStatus() {
   //   시작이 대상 0 · 막힘(등록부 · 계정 못 읽음 · 길 바뀜)으로 끝나도 startRun 의 finally 가 내린다.
   // 12회차 계약 C8: retryStopped — 이 회차에 '정지 대상도 다시 시도' 가 실렸나(수동 전체 회차에 실렸을 때만 true) · 회차 id · started · trigger 와 함께(화면이 202 를 잃어도 서버의 회차로 안다)
   //   clientRef — 화면이 그 POST 에 실은 표지(형식 밖이면 null · 메모리 상태만 — 서비스 회차 기록에는 쓰지 않음 · 메인 결정 '시계 비교 대신 표지 대조')
-  return { running: r ? { id: r.id, trigger: r.trigger, actor: r.actor, started: r.started, planned: r.planned, done: r.done, retryStopped: r.retryStopped === true, clientRef: r.clientRef ?? null } : null, last: state.last, starting: !!state.starting && !r };
+  return { running: r ? { id: r.id, trigger: r.trigger, actor: r.actor, started: r.started, planned: r.planned, done: r.done, retryStopped: r.retryStopped === true, clientRef: r.clientRef ?? null } : null, last: state.last, starting: !!state.starting && !r,
+    recentRefs: state.recentRefs.map((x) => ({ ...x })) };
 }
 
 /**
@@ -222,6 +225,7 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
     const selected = Array.isArray(targetIds) && targetIds.length > 0;
     // C8: retryStopped 는 수동 전체 회차에만 뜻이 있다(고른 대상 회차는 이 값과 무관하게 시도 · 주기는 늘 건너뜀 — 10회차 C4) — 그 밖에는 false 로 돌려준다
     run = { id, trigger, actor, selected, retryStopped: retryStopped === true && trigger === 'manual' && !selected, clientRef: clientRefOf(clientRef), started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS, mode, demo, call, stopped: null, halt: null };
+    if (run.clientRef) state.recentRefs = [{ clientRef: run.clientRef, retryStopped: run.retryStopped, id, started: run.started }, ...state.recentRefs.filter((x) => x.id !== id)].slice(0, RECENT_REFS_MAX);
     state.running = run;
   } finally { state.starting = false; }
   const p = executeRun(run, sel.targets, cfg, { now }).catch((e) => {
@@ -798,4 +802,4 @@ export function startOssecScheduler() {
 }
 
 /** 시험 전용. */
-export function _resetRunnerForTest() { state.running = null; state.starting = false; state.last = null; warnedDown = false; warnedStart = null; presenceSlot = null; }
+export function _resetRunnerForTest() { state.running = null; state.starting = false; state.last = null; state.recentRefs = []; warnedDown = false; warnedStart = null; presenceSlot = null; }

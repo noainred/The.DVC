@@ -1048,7 +1048,15 @@ test('L3 · C8(+ clientRef) — 수동 회차 노트는 "첫 통함까지 하나
     await r.done; await waitIdle();
     const last = RUN.runnerStatus().last;
     assert.deepEqual([last.id, last.trigger, typeof last.started, last.retryStopped, last.clientRef], [r.runId, o.trigger || 'manual', 'number', want, ref], `last ${JSON.stringify(o)}`);
+    // 메인(W 가 넘긴 남은 한계): 표지를 실은 회차는 최근 목록에도 — running · last 에서 밀려나도 화면이 자기 회차를 찾는다
+    const rr = RUN.runnerStatus().recentRefs;
+    if (ref) assert.deepEqual(rr[0], { clientRef: ref, retryStopped: want, id: r.runId, started: last.started }, `recentRefs ${JSON.stringify(o)}`);
+    else assert.ok(!rr.some((x) => x.id === r.runId), '표지 없는(형식 밖) 회차는 목록에 없음');
   }
+  // 상한(RECENT_REFS_MAX) — 가장 새 것부터 · 넘친 옛 것은 빠짐 · 같은 회차는 한 줄
+  const before = RUN.runnerStatus().recentRefs.length;
+  assert.ok(before >= 2 && before <= RUN.RECENT_REFS_MAX);
+  assert.equal(RUN.RECENT_REFS_MAX, 8);
   await setCfg({ conc: 4, enabled: false });
 });
 
