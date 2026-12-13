@@ -152,6 +152,11 @@ function scopeOf(s) {
   return new Set(s.vcenters.filter((v) => typeof v === 'string' && VC_ID_RE.test(v)));
 }
 
+/** 깊게 얼린다(일반 객체 · 배열 · 원형 없는 객체 — 설정 문서 모양) — 나눠 쓰는 기억 값을 고치면 조용히 더럽히지 않고 던지게(ESM 은 엄격 모드). */
+function deepFreeze(o) {
+  if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); }
+  return o;
+}
 /**
  * 큰 조회(현황 · 항목별 · 항목 상세 · 대상 목록)의 양보 판이 한 번에 쥐는 시간(ms) — 넘으면 공용 차례 줄로 루프를 내준다(루트 CLAUDE.md '요청 경로의 큰 집계는 조각 + 시간 기준 양보').
  */
@@ -261,7 +266,27 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
   };
 
   const cfgOf = (r) => { let d = null; try { d = r ? JSON.parse(r.v) : null; } catch { d = null; } return normalizeConfig(d); };
+  /** 설정 연산(get · set)의 설정 — 언제나 새로 해석한다(부르는 쪽이 고칠 수 있는 값 · 아래 기억과 나누지 않는다). */
   const loadCfg = () => cfgOf(st.getCfg.get());
+  /*
+   * 읽기 전용 설정 문맥 기억(반증 13회차 관찰 1 — 설정이 상한 근처(예외 · 뺀 대상 5,000 · 약 1MB)면 health 한 번 · 조회 한 번마다 문서를 통째로 해석했다:
+   * 3만 행 실측 health 한 번 20 ~ 48ms — 양보 조회의 조각(QUERY_SLICE_MS)보다 길었다). 같은 원문이면 결과가 같다 — normalizeConfig · configScopeOf 는 **원문만의 함수**(시각 · 바깥 상태를 읽지 않는다 ·
+   * 기한 지난 예외는 판정 때 c.now 로 거른다). 그래서 원문이 같으면 해석 · 예외 표 · 뺀 대상 집합을 다시 만들지 않는다.
+   * 무엇이 지우나: 원문이 바뀌면(설정 저장 · 손으로 고친 DB · 스냅샷이 다른 원천) 다음 읽기가 새로 만든다 — 세대와 무관하다(적재가 세대를 올려도 설정 원문은 그대로).
+   * 나눠 쓰는 값이라 설정은 깊게 얼린다 — 고치려는 코드는 기억을 조용히 더럽히지 않고 던진다(시험이 본다). health · 조회 문맥(viewCtx)만 쓴다.
+   */
+  let cfgCtxMemo = null;   // { raw, base: { cfg, ex, excl, outOf } }
+  const cfgCtxOf = (r) => {
+    const raw = typeof r?.v === 'string' ? r.v : null;
+    if (raw !== null && cfgCtxMemo !== null && cfgCtxMemo.raw === raw) return cfgCtxMemo.base;
+    const cfg = deepFreeze(cfgOf(r));
+    const ex = new Map();
+    for (const e of cfg.exceptions) { if (!ex.has(e.targetId)) ex.set(e.targetId, new Map()); ex.get(e.targetId).set(e.checkId, { until: e.until, reason: e.reason }); }
+    // 설정이 정한 범위(끈 vCenter · 고른 대상만에서 고르지 않은 대상)도 조회 때 지금 설정으로(dbg1 f8) — DB 의 gone_at 은 건드리지 않는다
+    const base = { cfg, ex, excl: new Set(cfg.exclusions.map((x) => x.targetId)), outOf: configScopeOf(cfg) };
+    cfgCtxMemo = raw === null ? null : { raw, base };
+    return base;
+  };
 
   /*
    * ── 조회 원천(반증 12회차 S12-4 · 사용자 결정 2026-12-13 '3만 대상 조회는 조각 + 시간 양보') ─────────────────────────────
@@ -288,7 +313,8 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
     goneIds: conn.prepare(`SELECT rowid AS rid_, target_id, vcenter_id FROM latest WHERE gone_at IS NOT NULL AND rowid > ? ORDER BY rowid LIMIT ${PAGE_ROWS * 4}`),
     vcLiveSum: conn.prepare(`SELECT ${SUM_COLS} FROM latest WHERE gone_at IS NULL AND vcenter_id = ? AND target_id > ? ORDER BY target_id LIMIT ${PAGE_ROWS}`),
     json: conn.prepare('SELECT items, prev_items FROM latest WHERE target_id = ?'),
-    one: conn.prepare('SELECT * FROM latest WHERE target_id = ?'),
+    // 뺀 대상 목록의 한 행(기본 키) — 요약 칸만(항목 JSON 은 필요한 행만 jsonCol 이 같은 원천에서 · 반증 13회차 S13-1)
+    oneSum: conn.prepare(`SELECT ${SUM_COLS} FROM latest WHERE target_id = ?`),
     lastRun: conn.prepare('SELECT * FROM runs ORDER BY started DESC LIMIT 1'),
   });
   const mainSrc = makeSource(db);
@@ -325,6 +351,18 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
       yield rows;
       if (rows.length < PAGE_ROWS) return;
       id = rows[rows.length - 1].target_id;
+    }
+  }
+  /**
+   * 주어진 id 차례대로 기본 키로 한 행씩 — **id PAGE_ROWS 개마다** 한 쪽(DB 에 없는 id 도 센다: 없는 id 가 많아도 한 쪽이 커지지 않게).
+   * 뺀 대상 목록(설정의 뺀 대상 id — 최대 LIMITS.exclusions)이 쓴다(반증 13회차 S13-1 — 예전에는 5,000 id 를 yield 없이 한 덩어리로 읽어 약 90ms 루프를 쥐었다).
+   */
+  function* idPages(stmt, ids) {
+    const list = [...ids];
+    for (let i = 0; i < list.length; i += PAGE_ROWS) {
+      const rows = [];
+      for (let j = i; j < Math.min(i + PAGE_ROWS, list.length); j++) { const r = stmt.get(list[j]); if (r) rows.push(r); }
+      yield rows;
     }
   }
   /*
@@ -432,11 +470,8 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
    * 수명 표 · 마지막 다시 판정 시각(메모리 값)도 이 순간의 것을 잡는다(양보하는 사이 바뀌어도 한 조회는 한 시점).
    */
   function viewCtx(src = mainSrc) {
-    const cfg = cfgOf(src.cfg.get());
-    const ex = new Map();
-    for (const e of cfg.exceptions) { if (!ex.has(e.targetId)) ex.set(e.targetId, new Map()); ex.get(e.targetId).set(e.checkId, { until: e.until, reason: e.reason }); }
-    // 설정이 정한 범위(끈 vCenter · 고른 대상만에서 고르지 않은 대상)도 조회 때 지금 설정으로(dbg1 f8) — DB 의 gone_at 은 건드리지 않는다
-    return { cfg, ex, excl: new Set(cfg.exclusions.map((x) => x.targetId)), outOf: configScopeOf(cfg), now: now(), life, lifeBasisAt, json: (id) => src.json.get(id) };
+    const { cfg, ex, excl, outOf } = cfgCtxOf(src.cfg.get());   // 원문이 같으면 기억한 문맥(위 cfgCtxOf — 원문만의 함수)
+    return { cfg, ex, excl, outOf, now: now(), life, lifeBasisAt, json: (id) => src.json.get(id) };
   }
   /** 행의 항목 JSON(items · prev_items) — 요약 칸만 읽은 행이면 같은 원천에서 기본 키로 한 번 더 읽어 둔다(대부분의 행은 항목이 필요 없다). */
   const jsonCol = (r, c, k) => {
@@ -497,7 +532,7 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
     const la = st.lastAt.get();
     let bytes = null;
     try { bytes = dbBytes(); } catch { bytes = null; }
-    const cfg = loadCfg();
+    const { cfg } = cfgCtxOf(st.getCfg.get());   // 읽기만(rev · enabled) — 기억한 해석(관찰 1)
     const lr = st.runs.all()[0] || null;
     return { app, pid: process.pid, startedAt, uptimeMs: now() - startedAt, latestCount: targetCount(), lastIngestAt: lastIngestAt ?? intOrNull(la?.last), dbBytes: Number.isSafeInteger(bytes) ? bytes : null,
       historyDays: HISTORY_KEEP_DAYS, configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null, lifecycle: lifecycleSourceOf(life),
@@ -920,8 +955,9 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
   /*
    * 대상 목록 — 범위 밖 · 뺀 대상 목록은 범위 안 행 전부를 읽지 않는다(반증 R7: 모든 행을 읽어 범위 밖 3만에서 488ms):
    *  · 'gone'    : DB 범위 밖 행 **전부**(gone_at — rowid 쪽) + 설정이 범위를 좁힌 vCenter(끔 · 고른 대상만)의 범위 안 행(vCenter 로 · 대상 id 쪽).
-   *  · 'excluded': 설정의 뺀 대상 id 로 한 행씩(기본 키 · 최대 LIMITS.exclusions).
-   * 어느 쪽이든 eff 로 같은 판정(gone · excluded)을 다시 걸러 — 결과는 모든 행을 읽고 거르는 것과 같다(시험이 무작위로 대조). 3만 행의 범위 밖 목록도 이제 조각 · 양보.
+   *  · 'excluded': 설정의 뺀 대상 id 로 한 행씩(기본 키 · 요약 칸 · 최대 LIMITS.exclusions — id PAGE_ROWS 개 쪽마다 yield · 반증 13회차 S13-1).
+   * 어느 쪽이든 eff 로 같은 판정(gone · excluded)을 다시 걸러 — 결과는 모든 행을 읽고 거르는 것과 같다(시험이 무작위로 대조). 3만 행의 범위 밖 · 뺀 대상 목록도 조각 · 양보
+   * (세 갈래 모두 한 조각에 읽는 행은 쪽 하나 — ossecDbg13S 가 조각마다 읽은 행 수를 잰다).
    */
   function* targetsGen(src, scope, p) {
     const c = viewCtx(src);
@@ -960,9 +996,8 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
         for (const page of vcPages(src.vcLiveSum, v)) { take(page); yield; }
       }
     } else if (stateF === 'excluded') {
-      const page = [];
-      for (const id of c.excl) { const r = src.one.get(id); if (r) page.push(r); }
-      take(page);
+      // 뺀 대상 id 를 쪽마다(설정 순서 그대로 — 같은 값의 정렬 순서가 예전과 같다) · 쪽 사이 yield(S13-1 — 다른 갈래와 같은 꼴)
+      for (const page of idPages(src.oneSum, c.excl)) { take(page); yield; }
     } else {
       for (const page of livePages(src.liveSum, scope)) { take(page); yield; }
     }
