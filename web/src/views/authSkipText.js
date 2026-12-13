@@ -47,6 +47,9 @@ export function vcAuthSkipNote(list, { what = '이 수집', manual = '' } = {}) 
  *    예전 글은 식힘만으로 건너뛴 실행(거부 0)에도 '연속 3회라' 라고 했고 언제 다시 되는지 말하지 않았다. 식힘 수를 싣지 않은 옛 기록은 끊김이 없으면 식힘으로 본다
  *    (끊김 · 그 vCenter 멈춤으로 건너뛴 것은 언제나 같은 실행의 끊김 기록과 함께 온다).
  *  · 정지 기록 파일을 못 읽어 조사하지 않은 VM(`vmUnread` — 11회차 L8) — 인증 실패가 확인된 것이 아니다.
+ * 13회차(계약 C10 · R13-L6 · W13-7): 문턱은 응답 값(OS 판별 `threshold` · 게스트 조사 `breaker.threshold`)을 쓴다 — 값이 없으면 수를 지어내지 않고 '거부가 이어져' 로 쓴다.
+ *   계정 판정은 거부 로그온마다 · vCenter 멈춤은 서로 다른 VM 으로 센다 — 한 문장이 두 갈래를 말하므로 셈도 갈래마다 밝힌다. 끊김 뒤 식힘이 지난 수동은 거부 1 에서
+ *   다시 끊기므로(누적으로는 문턱 이상) '연속 N회 이상' 으로 쓴다.
  * 12회차(R12-L1 · 계약 C9 — 포탈 전체 장부): 같은 계정을 쓰는 실행 · 도구가 거부를 함께 센다. 서버는 이 실행의 거부가 근거에 든 결정만 끊김(tripped)으로 싣고,
  *   다른 실행이 낸 끊김 · 멈춤으로 건너뛴 것은 식힘(cool · coolUntil)으로 싣는다. 식힘 길이는 응답 값(`coolMin` · `breaker.coolMin`)을 쓴다 — 글에 '30분' 을 박지 않는다
  *   (값을 싣지 않은 옛 기록이면 수를 지어내지 않는다). 끊김이 있는데 남은 VM 이 0 이면 '남은 VM 0대' 를 말하지 않는다.
@@ -67,15 +70,17 @@ export function guestAuthLines(a, { manual = '', now = Date.now() } = {}) {
   }
   const trippedN = Array.isArray(a.breakerTripped) ? a.breakerTripped.length : (a.breaker?.tripped?.length || 0);
   const breakerSkipped = n0(a.breakerSkipped ?? a.breaker?.skipped);
-  const threshold = n0(a.breaker?.threshold) || 3;
+  const threshold = n0(a.threshold ?? a.breaker?.threshold);   // C10 — 응답 값(없으면 0 → 수를 쓰지 않는다)
   const coolRaw = a.breakerCool ?? a.breaker?.cool;
+  // 식힘 수는 건너뜀 수를 넘지 않는다(서버 값이 어긋나도 '남은 VM −n대' 꼴이 되지 않게 — W13-8 시험이 고정)
   const cool = coolRaw == null ? (trippedN ? 0 : breakerSkipped) : Math.min(breakerSkipped, n0(coolRaw));
   const runSkipped = breakerSkipped - cool;
-  const shared = '같은 게스트 계정을 쓰는 실행 · 도구의 거부를 함께 셉니다(서로 다른 VM)';
+  const why = threshold ? `거부가 연속 ${threshold}회 이상이라` : '거부가 이어져';
+  const shared = '같은 게스트 계정을 쓰는 실행 · 도구의 거부를 함께 셉니다(계정은 거부 로그온마다 · vCenter 멈춤은 서로 다른 VM 으로)';
   if (runSkipped) {
-    out.push(`**같은 게스트 계정의 거부가 연속 ${threshold}회라 남은 VM ${runSkipped}대를 시작하지 않았습니다**(이 실행의 거부 포함 — ${shared}) — 한 실행에서 수백 대에 같은 틀린 비밀번호로 로그인하면 계정이 잠깁니다.`);
+    out.push(`**같은 게스트 계정의 ${why} 남은 VM ${runSkipped}대를 시작하지 않았습니다**(이 실행의 거부 포함 — ${shared}) — 한 실행에서 수백 대에 같은 틀린 비밀번호로 로그인하면 계정이 잠깁니다.`);
   } else if (trippedN) {
-    out.push(`**같은 게스트 계정의 거부가 연속 ${threshold}회라 그 계정(또는 그 vCenter)을 멈췄습니다**(이 실행의 거부 포함 — ${shared}) — 같은 틀린 비밀번호로 계속 로그인하면 계정이 잠깁니다.`);
+    out.push(`**같은 게스트 계정의 ${why} 그 계정(또는 그 vCenter)을 멈췄습니다**(이 실행의 거부 포함 — ${shared}) — 같은 틀린 비밀번호로 계속 로그인하면 계정이 잠깁니다.`);
   }
   if (cool) {
     const minN = n0(a.coolMin ?? a.breaker?.coolMin);

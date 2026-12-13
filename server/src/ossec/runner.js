@@ -16,7 +16,7 @@ import { store } from '../store.js';
 import { morefOf } from '../vcenter/registry.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
 import { VimSoapClient, runGuestScript, validateGuestCreds, guestManagerRefs, guestErrorKind, guestLogonAccepted } from '../gpu/guestops.js';
-import { createAcctRun, planAccounts, makeVcRelogin, acctKeyOf, acctKeyUser, ACCT_THRESHOLD, _resetAcctMemoryForTest, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf } from './acctGate.js';
+import { createAcctRun, planAccounts, makeVcRelogin, acctKeyOf, acctKeyUser, ACCT_THRESHOLD, _resetAcctMemoryForTest, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf, peekAcctStop } from './acctGate.js';
 import { loadGpuGuestSettings, resolveVmCreds, gpuGuestSettingsLoadError } from '../gpu/settings.js';
 import { createAuthBreaker, runWithBreakerWarmup, isUnreadStop } from '../util/authGuard.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
@@ -221,10 +221,12 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
       }
       return { ok: false, reason: 'no-targets', runId: null, skipped, presence };
     }
-    await call('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped });
     const selected = Array.isArray(targetIds) && targetIds.length > 0;
     // C8: retryStopped 는 수동 전체 회차에만 뜻이 있다(고른 대상 회차는 이 값과 무관하게 시도 · 주기는 늘 건너뜀 — 10회차 C4) — 그 밖에는 false 로 돌려준다
-    run = { id, trigger, actor, selected, retryStopped: retryStopped === true && trigger === 'manual' && !selected, clientRef: clientRefOf(clientRef), started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS, mode, demo, call, stopped: null, halt: null };
+    const retryRun = retryStopped === true && trigger === 'manual' && !selected;
+    // 13회차 계약 C11(메인 결정 — 포탈이 재시작해도 마지막 회차의 '정지 대상도 시도' 표지가 남게): 서비스의 회차 시작 기록에 싣는다 — 실렸을 때만 칸(그 밖에는 칸 없음 · 서비스가 runs 칸 · 보기)
+    await call('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped, ...(retryRun ? { retryStopped: true } : {}) });
+    run = { id, trigger, actor, selected, retryStopped: retryRun, clientRef: clientRefOf(clientRef), started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS, mode, demo, call, stopped: null, halt: null };
     if (run.clientRef) state.recentRefs = [{ clientRef: run.clientRef, retryStopped: run.retryStopped, id, started: run.started }, ...state.recentRefs.filter((x) => x.id !== id)].slice(0, RECENT_REFS_MAX);
     state.running = run;
   } finally { state.starting = false; }
@@ -607,7 +609,7 @@ async function executeRun(run, targets, cfg, { now }) {
               }
               gpuAuthGuard.clearAuthStop(stopId);   // 이 VM 에서는 통했다
               breaker.ok(bdev);                     // 워밍업 끝(첫 성공)
-              acct.succeed(gate, vcId, gen0, creds, { vcId, moref, creds });   // 계정 단위 '통함'은 세대 규칙대로(acctGate)
+              acct.succeed(gate, vcId, gen0, creds, { vcId, moref, creds, vmId: t.vmId });   // 계정 단위 '통함'은 세대 규칙대로(acctGate)
               // 점검 R2: 출력 파일 자리를 다른 계정이 먼저 차지했다 — 스크립트는 돌지 않았고 포탈은 그 파일을 읽지 않았다
               if (r?.outputBlocked) { await ingest(run, t, { failure: { code: 'out-blocked' } }); return; }
               const stdout = String(r.stdout || '');
@@ -632,7 +634,7 @@ async function executeRun(run, targets, cfg, { now }) {
                 if (STOP_RUN(e)) throw e;
                 // 11회차 K1: 게스트가 계정을 받아들인 뒤의 오류(올리기 전송 실패 · 시작 뒤 실패 등 — guestops logonAccepted)는 계정이 통한 것이다 — 통함으로 넘긴다
                 //   (다시 시도 중인 vCenter 의 한 번에 하나 · 계정 문이 그런 오류만으로 끝까지 닫혀 있던 것 — 반증 11회차 재현 G). 대상의 결과는 그 오류 그대로.
-                if (guestLogonAccepted(e)) { gpuAuthGuard.clearAuthStop(stopId); breaker.ok(bdev); acct.succeed(gate, vcId, gen0, creds, { vcId, moref, creds }); }
+                if (guestLogonAccepted(e)) { gpuAuthGuard.clearAuthStop(stopId); breaker.ok(bdev); acct.succeed(gate, vcId, gen0, creds, { vcId, moref, creds, vmId: t.vmId }); }
                 else breaker.neutral();
                 const kind = guestErrorKind(e);
                 // D4: 세션 끊김 — 이 대상에 결과를 넣지 않고(지난 결과 유지) 그 vCenter 에 한 번 다시 로그인(이 대상을 다시 돌리지는 않는다)
@@ -673,7 +675,8 @@ async function executeRun(run, targets, cfg, { now }) {
         const k = acctKeyOf(cr);
         if (seen.has(k)) continue;
         seen.add(k);
-        let rec = null; try { rec = gpuAuthGuard.peekAuthStop(guestAccountStopDev(vcId, cr)); } catch { rec = null; }
+        // 13회차 R13-L4: 계정 기록 자리 모두(공용 Linux · VM 별 |vm · Windows 공용 |vc-win — 같은 지문만 보인다) — 판정은 acctGate peekAcctStop 하나(장부와 같다)
+        const rec = peekAcctStop(gpuAuthGuard, guestAccountStopDev, vcId, cr);
         if (rec && !isUnreadStop(rec)) { acctStopped.add(vcId); break; }
       }
     }

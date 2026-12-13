@@ -421,7 +421,16 @@ export function nvsmiWinArgs(outFile, errFile) {
   const run = (exe) => `${exe} ${NVSMI_QUERY} 1>"${outFile}" 2>"${errFile}"`;
   return `/c if exist ${WIN_NVSMI_SYS} (${run(WIN_NVSMI_SYS)}) else (${run(WIN_NVSMI_OLD)})`;
 }
-export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 20_000, dlHosts = [], trace = null, pollMs = 1200 } = {}) {
+/**
+ * 13회차(사용자 결정 1 — GPU 게스트 수집도 포탈 전체 계정 장부): 게스트가 계정을 받아들인 뒤(StartProgramInGuest 가 pid 를 돌려줌)의 오류에는 logonAccepted 표지를 단다 —
+ *   runGuestScript 와 같은 규칙(guestLogonAccepted). 폴러가 이것을 장부의 '통함' 으로 넘긴다(nvidia-smi 가 없거나 출력을 받지 못한 VM 도 계정은 통했다).
+ */
+export async function collectVmGpu(c, vmMoref, creds, opts = {}) {
+  let accepted = false;
+  try { return await collectVmGpuInner(c, vmMoref, creds, { ...opts, onAccepted: () => { accepted = true; } }); }
+  catch (e) { if (accepted && e && typeof e === 'object' && e.guestAuth !== true && e.authFailed !== true) e.logonAccepted = true; throw e; }
+}
+async function collectVmGpuInner(c, vmMoref, creds, { isWindows, timeoutMs = 20_000, dlHosts = [], trace = null, pollMs = 1200, onAccepted = () => {} } = {}) {
   const tr = trace;
   const { processManager, fileManager } = await guestManagers(c);
   const auth = authXml(creds);
@@ -458,6 +467,7 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
     tlog(tr, `✗ pid 없음: ${fault}`);
     throw new Error(`StartProgramInGuest 실패(pid 없음): ${fault}`);
   }
+  onAccepted();   // 게스트가 계정을 받아들였다(이 뒤의 오류는 계정 거부가 아니면 logonAccepted)
   console.log(`[gpu-guest]     [${vmMoref}] StartProgram pid=${pid} → ${outFile}`);
   tlog(tr, `→ pid=${pid}, 출력파일=${outFile}`);
 

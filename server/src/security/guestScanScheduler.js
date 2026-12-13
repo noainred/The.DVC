@@ -220,17 +220,46 @@ function jobStopDev(vcId, creds) {
   jobDevs.set(id, { vcId, creds });
   return { id, username: creds?.username, password: creds?.password };
 }
-/** 그 dev 의 작업 무리 — 작업 계정이 있고 · 그 vCenter 이고 · 계정 키가 같은 작업(목록 + 도는 작업). */
-function jobsOfDev(id) {
-  const d = jobDevs.get(id);
-  if (!d) return [];
-  const k = acctKeyOf(d.creds);
+/** 그 vCenter · 그 계정(계정 키)의 작업 무리 — 작업 계정이 있는 작업(목록 + 도는 작업). */
+function jobGroupOf(vcId, creds) {
+  const k = acctKeyOf(creds);
   const out = new Map();
   for (const x of [...(load() || []), ...liveJobs.values()]) {
     const cr = jobCredsOf(x);
-    if (cr && x.vcenterId === d.vcId && acctKeyOf(cr) === k && !out.has(x.id)) out.set(x.id, x);
+    if (cr && x.vcenterId === vcId && acctKeyOf(cr) === k && !out.has(x.id)) out.set(x.id, x);
   }
   return [...out.values()];
+}
+/** 그 dev 의 작업 무리 — 작업 계정이 있고 · 그 vCenter 이고 · 계정 키가 같은 작업(목록 + 도는 작업). */
+function jobsOfDev(id) {
+  const d = jobDevs.get(id);
+  return d ? jobGroupOf(d.vcId, d.creds) : [];
+}
+/**
+ * 13회차(조정 ① — 11R 결정 ② · L2 가 부하 아래 흔들림 · 제품 결함): 작업 계정의 **VM 단위** 기록(`gscan|<작업>|<VM>`)도 무리로 본다.
+ *   예전에는 작업마다 따로 봐, 같은 작업 계정을 같은 vCenter 에 쓰는 두 작업이 같이 돌면 한 작업이 거부된 VM 을 다른 작업이 다시 두드렸다 — 같은 VM 의 되풀이는
+ *   vCenter 멈춤 셈(서로 다른 VM)에 한 번만 들어 '어디서도 안 통함 · vCenter 하나 3' 이 4 ~ 6 이 됐다(차례에 따라 — 부하 아래에서만 보이던 까닭).
+ *   보기는 무리의 그 VM 기록 가운데 가장 무거운 것(이 작업 자리는 authStopFor — 못 읽는 동안의 탐침 규칙 그대로) · 쓰기는 이 작업 자리 · 지우기(통함 — 성공 신호)는 무리 전부
+ *   (다른 작업의 낡은 기록이 통하는 VM 을 무리 전체에서 계속 건너뛰게 하지 않는다).
+ */
+function jobVmGuardOf(j) {
+  const own = `gscan|${j.id}|`;
+  const others = (dev) => {
+    const vmPart = String(dev?.id || '').startsWith(own) ? String(dev.id).slice(own.length) : null;
+    if (vmPart == null) return [];
+    return jobGroupOf(j.vcenterId, dev).filter((x) => x.id !== j.id).map((x) => ({ ...dev, id: `gscan|${x.id}|${vmPart}` }));
+  };
+  return {
+    unreadable: () => guestScanAuthGuard.unreadable(),
+    peekAuthStop: (dev) => heaviestRec([guestScanAuthGuard.peekAuthStop(dev), ...others(dev).map((d) => guestScanAuthGuard.peekAuthStop(d))]),
+    authStopFor: (dev) => heaviestRec([guestScanAuthGuard.authStopFor(dev), ...others(dev).map((d) => guestScanAuthGuard.peekAuthStop(d))]),
+    markAuthStopped: (id, dev, reason) => guestScanAuthGuard.markAuthStopped(id, dev, reason),
+    clearAuthStop: (id, o) => {
+      let any = guestScanAuthGuard.clearAuthStop(id, o);
+      for (const d of others({ id, username: j.guestUser, password: j.guestPass })) any = guestScanAuthGuard.clearAuthStop(d.id, o) || any;
+      return any;
+    },
+  };
 }
 /** 무리의 기록 가운데 가장 무거운 것 — 확인된 끊김 > 다시 시도를 쓴 soft > soft > 못 읽음(같은 무게면 늦은 것 · acctGate heavierRec 하나). 잠금 쪽으로 보수적. */
 function heaviestRec(recs) { return recs.reduce((a, r) => heavierRec(a, r), null); }
@@ -332,9 +361,10 @@ async function runJobIn(j, { manual, jobCreds, vc }) {
     if (systemN) vms = vms.filter((v) => !isSystemVm(v));
     // VM 마다 쓸 계정·정지 기록 — 작업 계정이면 이 작업의 이름공간, 아니면 GPU 게스트 공용 기록.
     // 11회차 R11-M1: 공용 계정은 세 도구 공용 규칙(acctGate guestCredsOf) — Windows VM 에 Linux 공용 계정을 쓰지 않는다(없으면 '계정없음'). 작업 계정은 사람이 그 작업에 고른 것 그대로.
+    const jobVmGuard = jobCreds ? jobVmGuardOf(j) : null;   // 작업 계정의 VM 단위 기록 — 무리로 본다(조정 ①)
     const credOf = (v) => {
       const isWindows = /windows/i.test(v.guestOS || '');
-      if (jobCreds) return { isWindows, creds: { username: j.guestUser, password: j.guestPass }, guard: guestScanAuthGuard, id: `gscan|${j.id}|${v.id}` };
+      if (jobCreds) return { isWindows, creds: { username: j.guestUser, password: j.guestPass }, guard: jobVmGuard, id: `gscan|${j.id}|${v.id}` };
       const creds = guestCredsOf(resolveVmCreds(gset, j.vcenterId, v.id, isWindows), isWindows);
       return { isWindows, creds, guard: gpuAuthGuard, id: `vm|${j.vcenterId}|${v.id}` };
     };
@@ -404,7 +434,7 @@ async function runJobIn(j, { manual, jobCreds, vc }) {
             breaker.ok(dev);
             vmGuard.clearAuthStop(id);
             // 계정 단위(공용 계정 `acct|…` · 작업 계정 `gscan|<작업>`)의 '통함' 은 세대 규칙대로(acctGate — 거부가 끼지 않은 성공만 계정 기록을 지운다)
-            acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds });
+            acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds, vmId: v.id });
           } catch (e) {
             if (isGpuAuthError(e)) {
               const rec = vmGuard.markAuthStopped(id, dev, e.message);
@@ -413,7 +443,7 @@ async function runJobIn(j, { manual, jobCreds, vc }) {
               await acct.reject(g, j.vcenterId, e.message, v.id);   // 서로 다른 VM 셈(12회차 R12-M1)
             } else {
               // 11회차 K1: 게스트가 계정을 받아들인 뒤의 실패(올리기 전송 등 — guestLogonAccepted)는 계정이 통한 것이다(세 도구 같은 규칙)
-              if (guestLogonAccepted(e)) { breaker.ok(dev); vmGuard.clearAuthStop(id); acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds }); }
+              if (guestLogonAccepted(e)) { breaker.ok(dev); vmGuard.clearAuthStop(id); acct.succeed(g, j.vcenterId, gen0, creds, { vcId: j.vcenterId, moref, creds, vmId: v.id }); }
               else breaker.neutral();   // 인증과 무관한 실패 — 계정이 맞는지 모른다(도구 미동작·시한 초과도 여기로 온다). 성공으로 세지 않는다
               errs.push(`${v.name}:${String(e.message).slice(0, 50)}`);
             }

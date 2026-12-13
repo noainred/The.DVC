@@ -287,7 +287,7 @@ async function scanVcenter(vc, targets, settings, { manual = false, acct, sessio
           const detected = await detectGuestOs(c, moref, creds, { isWindows, dlHosts });
           breaker.ok(dev);
           gpuAuthGuard.clearAuthStop(dev.id);
-          acct.succeed(g, vc.id, gen0, creds, { vcId: vc.id, moref, creds });   // 계정 단위 기록은 세대 규칙대로 지운다(acctGate)
+          acct.succeed(g, vc.id, gen0, creds, { vcId: vc.id, moref, creds, vmId: v.id });   // 계정 단위 기록은 세대 규칙대로 지운다(acctGate)
           upsertOs(v, detected); found++;
         } catch (e) {
           if (isGpuAuthError(e)) {
@@ -299,7 +299,7 @@ async function scanVcenter(vc, targets, settings, { manual = false, acct, sessio
             errs.push(`${v.name}:게스트 인증 실패`);
           } else {
             // 11회차 K1: 게스트가 계정을 받아들인 뒤의 실패(올리기 전송 · 결과 파싱 등 — guestLogonAccepted)는 계정이 통한 것이다(세 도구 같은 규칙)
-            if (guestLogonAccepted(e)) { breaker.ok(dev); gpuAuthGuard.clearAuthStop(dev.id); acct.succeed(g, vc.id, gen0, creds, { vcId: vc.id, moref, creds }); }
+            if (guestLogonAccepted(e)) { breaker.ok(dev); gpuAuthGuard.clearAuthStop(dev.id); acct.succeed(g, vc.id, gen0, creds, { vcId: vc.id, moref, creds, vmId: v.id }); }
             else breaker.neutral();   // 인증과 무관한 실패 — 계정이 맞는지 모른다(도구 미동작·시한 초과도 여기로 온다). 성공으로 세지 않는다
             upsertOs(v, null, String(e.message).slice(0, 120)); errs.push(`${v.name}:${String(e.message).slice(0, 40)}`);
           }
@@ -377,7 +377,8 @@ async function runOsScanNowInner(scopeVcId, manual) {
   // v2.591: 인증 정지 사실을 상태에 남긴다(화면이 말한다 — 조용한 정지 금지).
   // 11회차 K5 · L8: breakerCool · breakerCoolUntil(건너뜀 가운데 앞선 거부의 식힘 · 언제까지) · vmUnread(정지 기록 파일을 못 읽어 결과를 넣지 않은 VM) — 화면 authSkipText
   // 12회차 C9: coolMin — 식힘 길이(분 · 화면 글이 '30분' 을 박지 않게)
-  const lastAuth = { at: Date.now(), manual, vcStopped: [], vmStopped: 0, vmSkipped: 0, breakerTripped: [], breakerSkipped: 0, breakerCool: 0, breakerCoolUntil: null, coolMin: COOL_MIN, vmUnread: 0 };
+  // 13회차 계약 C10: threshold — 계정 판정 문턱(화면 글이 '연속 3회' 를 박지 않게 · 게스트 조사의 breaker.threshold 와 같은 값)
+  const lastAuth = { at: Date.now(), manual, vcStopped: [], vmStopped: 0, vmSkipped: 0, breakerTripped: [], breakerSkipped: 0, breakerCool: 0, breakerCoolUntil: null, coolMin: COOL_MIN, threshold: ACCT_THRESHOLD, vmUnread: 0 };
   let systemSkipped = 0;
   let toolsCovered = 0;
   /*
