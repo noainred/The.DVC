@@ -8,6 +8,7 @@
  *  - 수 입력은 친 글자를 그대로 두고 판정만 한다(점검 o14 · f14: 'NaN' · '0' 이 칸에 찍혔다). 범위는 API 값(없으면 정수만 본다).
  */
 import { withUnit, endedLine } from './osSecurityText.js';
+import { writeOutcome } from '../../writeOutcome.js';
 
 /** 503 본문이 보안 서비스 사유(응답 없음 · 설치 필요)인가 — 그 밖의 503(포탈 재시작 · 앞단 프록시)은 일반 오류다(반증 R16). */
 export const isOssecDownBody = (j) => !!j && typeof j === 'object' && (j.error === 'ossec-unavailable' || j.error === 'ossec-not-installed');
@@ -148,11 +149,40 @@ export function runBody(targetIds, retryStopped) {
   if (Array.isArray(targetIds) && targetIds.length) return { targetIds };
   return retryStopped === true ? { retryStopped: true } : {};
 }
-/**
- * '정지 대상도 다시 시도' 를 풀 때인가 — 그 선택을 실은 전체 점검이 시작됐을 때(202)만(반증 11회차 W11-1: 한 번의 전체 점검에만 — 회차 뒤에도 남아 다음 전체 점검이
- * 정지 대상을 또 두드렸다). 시작하지 못했으면(409 겹침 · 503 · 연결 끊김) 고른 채 둔다 · 대상 하나 다시 점검(본문에 선택이 없음)은 건드리지 않는다.
+/*
+ * '정지 대상도 다시 시도' 를 언제 푸나는 지켜보기 상태 기계(osSecurityWatch pick)가 정한다 — 반증 12회차 W12-1(사용자 결정 4 · 계약 C8): 202 응답만 보던
+ * retryStoppedSpent(11회차 W11-1)는 응답을 잃으면(서버는 회차를 시작함) 선택을 남겨 다음 전체 점검에 또 실었다. 이제 서버가 그 선택을 실은 회차를 보이면 푼다.
  */
-export const retryStoppedSpent = (body, status) => status === 202 && body?.retryStopped === true;
+
+/*
+ * 쓰기 결과 — 판정 코어는 writeOutcome.js 한 벌(반증 12회차 W12-2 · 스냅샷 보류 · VM 성격 지정과 같은 규칙: 상태가 먼저 · 앞단이 넘긴(3xx) 응답 · JSON 이 아닌 2xx ·
+ * ok 없는 2xx 는 '모름'). 예전에는 200 이면 본문 · 넘김을 보지 않고 '저장했습니다' 로 읽어, 앞단이 PUT 을 303 으로 넘기면 같은 주소의 GET(설정 본문 200)을
+ * 저장 성공으로 읽었다. 라우트마다 다른 것은 성공 모양과 '시작하지 않음' 의 꼴뿐이다.
+ */
+/**
+ * 설정 쓰기(PUT /settings)의 결과 — 성공 모양은 새 판(config.rev 정수 — 화면이 다음 저장에 쓴다). 'ok' · 'refused' · 'gone' · 'unknown'(writeOutcome 의 'changed' 는
+ * 이 라우트에 없다 — 판 충돌은 409 'refused'). 503 은 보안 서비스를 부르다 멈춘 것이라 쓴 뒤일 수 있어 모름 — 다만 설치 필요(ossec-not-installed)는 부르기 전에
+ * 거절한 것이라 받지 않음(아무것도 쓰지 않았다).
+ */
+export function settingsOutcome(r) {
+  const d = r?.data;
+  if (!r?.redirected && Number(r?.status) === 503 && d && typeof d === 'object' && d.error === 'ossec-not-installed') return 'refused';
+  const o = writeOutcome(r?.status, d, !!r?.redirected);
+  return o === 'ok' && !Number.isSafeInteger(d?.config?.rev) ? 'unknown' : o;
+}
+/**
+ * 지금 점검(POST /run)의 결과 — 'ok'(202 시작) · 'refused'(시작하지 않음 — 409 겹침 · 대상 없음 · 4xx · 포탈이 사유를 붙인 503) · 'unknown'(시작했는지 모름 —
+ * 답 없음 · 5xx · 앞단 오류 · 앞단이 넘긴 응답 · 알아볼 수 없는 2xx).
+ * 포탈의 503 은 사유를 error 칸에 싣는다(START_BLOCKED · 보안 서비스 응답 없음 — 실행기가 회차를 세우기 전에 멈췄다). writeOutcome 의 '못 읽음' 코드는 code 칸을
+ * 보므로 이 꼴만 먼저 가른다. 사유 없는 503(앞단 · 포탈 재시작)은 모름.
+ */
+export function runOutcome(r) {
+  const st = Number(r?.status) || 0; const d = r?.data;
+  if (!r?.redirected && st === 503 && d && typeof d === 'object' && typeof d.error === 'string' && d.error !== '') return 'refused';
+  const o = writeOutcome(st, d, !!r?.redirected);
+  if (o === 'ok') return st === 202 ? 'ok' : 'unknown';
+  return o === 'unknown' ? 'unknown' : 'refused';
+}
 /**
  * 쓰기(sendJsonStatus)가 던진 오류 → 쓰기 응답 꼴 { status, data }. 401 은 상태를 싣는다 — api.js 는 그 401 에 status 401 을 단 Error 를 던지고,
  * 화면이 남았으면 그 요청의 토큰이 지금 토큰과 달랐던 것이라 글은 읽기와 같은 판정(osSecurityText isSessionChanged — 반증 11회차 W11-4: 쓰기는 상태를 버리고

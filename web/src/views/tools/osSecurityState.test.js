@@ -421,13 +421,42 @@ describe('runBody — 지금 점검 요청 본문(반증 10회차 C4)', () => {
 });
 
 describe('반증 11회차 W11-1 · W11-4 · W11-6 — 정지 대상 선택을 푸는 때 · 쓰기 오류의 꼴 · 지금 점검 잠금', () => {
-  it('W11-1 선택을 실은 전체 점검이 시작됐을 때(202)만 푼다 — 겹침 · 서비스 없음 · 연결 끊김 · 대상 하나 다시 점검은 그대로', () => {
-    expect(S.retryStoppedSpent(S.runBody(null, true), 202)).toBe(true);
-    for (const st of [409, 503, 0, 400, 200, 201]) expect(S.retryStoppedSpent(S.runBody(null, true), st), String(st)).toBe(false);
-    expect(S.retryStoppedSpent(S.runBody(['t1'], true), 202)).toBe(false);
-    expect(S.retryStoppedSpent(S.runBody(null, false), 202)).toBe(false);
-    expect(S.retryStoppedSpent(null, 202)).toBe(false);
-    expect(S.retryStoppedSpent({ retryStopped: 'true' }, 202)).toBe(false);
+  // 반증 12회차 W12-1: 푸는 판정(retryStoppedSpent — 202 만 봄)을 지켜보기 상태 기계의 pick 으로 옮겼다(응답을 잃은 길 · 계약 C8). 같은 뜻을 사건열로 —
+  // 202 면 풂 · 시작하지 않음(409 · 503 사유 · 400)은 그대로 · 대상 하나 다시 점검은 무관 · 고르지 않았으면 싣지 않음. 연결 끊김(0)은 이제 '모름' 으로 기다린다(osSecurityWatch (c))
+  it('W11-1 선택을 실은 전체 점검이 시작됐을 때(202)만 푼다 — 겹침 · 서비스 없음 · 대상 하나 다시 점검은 그대로(상태 기계 pick 으로 옮김 — W12-1)', () => {
+    const on = (...l) => dv('open', 'base ok -', 'svc ok -', 'pick on', ...l).s.pick.on;
+    expect(on('run 202 r9')).toBe(false);
+    for (const l of ['run 409 busy x9', 'run 409 nt', 'run 503', 'run 400', 'run1 202 r9']) expect(on(l), l).toBe(true);
+    expect(on('run 0'), '연결 끊김은 결과를 몰라 남는다(서버가 그 회차를 보이면 풂)').toBe(true);
+    expect(dv('open', 'base ok -', 'svc ok -', 'run 202 r9').s.pick.on).toBe(false);
+    // 본문 — post 사건이 돌려준 값(이 POST 가 선택을 싣나)으로 runBody 를 만든다
+    const full = dv('open', 'pick on', 'post'); expect(S.runBody(null, full.s.post.retry)).toEqual({ retryStopped: true });
+    const one = dv('open', 'pick on', 'post1'); expect(S.runBody(['t1'], one.s.post.retry)).toEqual({ targetIds: ['t1'] }); expect(one.s.post.retry).toBe(false);
+    const none = dv('open', 'post'); expect(S.runBody(null, none.s.post.retry)).toEqual({});
+  });
+  it('W12-2 쓰기 결과 — writeOutcome 한 벌: 설정 쓰기는 2xx + ok + 새 판(config.rev 정수)만 성공 · 앞단이 넘긴 응답 · JSON 아닌 2xx · 모양이 다른 2xx 는 모름', () => {
+    const cfg = { ok: true, config: { rev: 7 } };
+    expect(S.settingsOutcome({ status: 200, data: cfg })).toBe('ok');
+    expect(S.settingsOutcome({ status: 200, data: cfg, redirected: true }), '303 → 같은 주소의 GET 설정 본문').toBe('unknown');
+    for (const d of [null, {}, { ok: true }, { ok: true, config: {} }, { ok: true, config: { rev: '7' } }, { ok: true, config: { rev: 1.5 } }, []]) expect(S.settingsOutcome({ status: 200, data: d }), JSON.stringify(d)).toBe('unknown');
+    expect(S.settingsOutcome({ status: 200, data: { ok: false } })).toBe('refused');
+    for (const st of [400, 401, 403, 409, 413, 429]) expect(S.settingsOutcome({ status: st, data: { ok: false } }), String(st)).toBe('refused');
+    expect(S.settingsOutcome({ status: 404, data: { ok: false } })).toBe('gone');
+    // 5xx(보안 서비스 응답 없음 포함 — 처리 도중이면 저장 뒤일 수 있다) · 답 없음은 모름 · 설치 필요는 부르기 전의 거절(아무것도 쓰지 않음)
+    for (const r of [{ status: 503, data: { ok: false, error: 'ossec-unavailable', code: 'timeout' } }, { status: 503, data: null }, { status: 500, data: null }, { status: 502 }, { status: 0, data: null }, null, undefined]) expect(S.settingsOutcome(r), JSON.stringify(r)).toBe('unknown');
+    expect(S.settingsOutcome({ status: 503, data: { ok: false, error: 'ossec-not-installed', reason: 'no-unit' } })).toBe('refused');
+    expect(S.settingsOutcome({ status: 503, data: { ok: false, error: 'ossec-not-installed' }, redirected: true })).toBe('unknown');
+  });
+  it('W12-2 지금 점검 결과 — 202 + ok 만 시작 · 409 · 4xx · 포탈이 사유를 붙인 503 은 시작하지 않음 · 답 없음 · 5xx · 사유 없는 503 · 넘긴 응답 · 알아볼 수 없는 2xx 는 모름', () => {
+    expect(S.runOutcome({ status: 202, data: { ok: true, started: true, runId: 'r1' } })).toBe('ok');
+    expect(S.runOutcome({ status: 202, data: { ok: true }, redirected: true })).toBe('unknown');
+    for (const r of [{ status: 202, data: null }, { status: 202, data: {} }, { status: 200, data: { ok: true } }, { status: 201, data: { ok: true } }]) expect(S.runOutcome(r), JSON.stringify(r)).toBe('unknown');
+    for (const d of [{ ok: false, error: 'busy', runId: 'r1' }, { ok: false, error: 'busy', runId: null }, { ok: false, error: 'no-targets', skipped: {} }]) expect(S.runOutcome({ status: 409, data: d })).toBe('refused');
+    for (const e of ['registry-unreadable', 'guest-settings-unreadable', 'ossec-unavailable', 'ossec-not-installed']) expect(S.runOutcome({ status: 503, data: { ok: false, error: e } }), e).toBe('refused');
+    for (const st of [400, 401, 403, 404, 413, 429]) expect(S.runOutcome({ status: st, data: { ok: false } }), String(st)).toBe('refused');
+    for (const r of [{ status: 503, data: null }, { status: 503, data: { ok: false } }, { status: 503, data: { error: '' } }, { status: 503, data: { error: 'x' }, redirected: true }, { status: 500, data: { ok: false, error: 'error' } }, { status: 502 }, { status: 504, data: null }, { status: 0, data: null }, null]) {
+      expect(S.runOutcome(r), JSON.stringify(r)).toBe('unknown');
+    }
   });
   it('W11-4 쓰기 오류 — 401 은 상태를 싣고(글은 읽기와 같은 판정) · 상태 없는 오류(연결 끊김 · 시한)는 본문 없이 0 — 브라우저 영문 글을 싣지 않는다', () => {
     expect(S.writeFailed(Object.assign(new Error('세션이 만료되었습니다.'), { status: 401 }))).toEqual({ status: 401, data: { message: '세션이 만료되었습니다.' } });

@@ -23,13 +23,13 @@ import {
   notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
   exceptionUntilText, ratioText, judgedText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
   runStateText, busyText, retryStoppedText, lifeBasisText, itemBasisText, prunedText, expiredKeepText, svcDiagText, sharedParentText,
-  prevScoreText, historyEntryText, resumeText,
+  prevScoreText, historyEntryText, resumeText, writeFailText,
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
-  syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, shownMsg, runBody, retryStoppedSpent, writeFailed, runLocked,
+  syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, shownMsg, runBody, writeFailed, runLocked, settingsOutcome, runOutcome,
 } from './osSecurityState.js';
-import { initWatch, reduce, timerPlan, runView } from './osSecurityWatch.js';
+import { initWatch, reduce, timerPlan, runView, pickPending } from './osSecurityWatch.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
 import './osSecurity.css';
 
@@ -96,9 +96,8 @@ export default function OsSecurityTool() {
   const [msg, setMsg] = useState(null);         // { tone, text, seq?, from? } — seq 가 있으면 지금 점검 알림(보이는 동안 · 이미 끝남 글은 상태 기계의 notice — shownMsg) · from 은 누른 상세의 대상 id
   const [reloadKey, setReloadKey] = useState(0); // 탭 내용 새로 읽기 번호 — '다시 읽기' · 회차 끝 · 쓰기 성공에서만 올린다(주기로 돌리지 않음 · 점검 f4)
   const [runBusy, setRunBusy] = useState(false); // '지금 점검' 보내는 중(점검 o7 · f7)
-  // 10회차 C4(사용자 결정 '정지 VM 은 기본 건너뜀'): 다음 전체 '지금 점검' 한 번이 게스트 계정 거부로 멈춘 VM 도 맨 뒤에 시도할 것인가 — 기본 아니오 ·
-  // 그 점검이 시작되면(202) 푼다(반증 11회차 W11-1 — retryStoppedSpent) · 대상 하나 다시 점검과 무관
-  const [retryStopped, setRetryStopped] = useState(false);
+  // 10회차 C4 '정지 대상도 다시 시도'(다음 전체 '지금 점검' 한 번이 게스트 계정 거부로 멈춘 VM 도 시도 — 기본 아니오)는 지켜보기 상태 기계의 pick 이 갖는다:
+  // 켜기 · 끄기는 사람의 pick 사건 · 푸는 것은 서버가 그 선택을 실은 회차를 보였을 때(반증 12회차 W12-1 · 계약 C8 — 11회차 판은 202 에서만 풀어 응답을 잃으면 남았다)
   const [targetSel, setTargetSel] = useState(null);   // 대상별의 고른 대상(결과 글을 그 상세에 보이려고 위에서 든다 — 반증 R3)
   const [visited, setVisited] = useState(() => new Set(['overview']));   // 한 번 연 탭은 숨겨 둔다(반증 R14)
   const [tabKeys, setTabKeys] = useState({});
@@ -130,23 +129,27 @@ export default function OsSecurityTool() {
     setMsg(null); setRunBusy(true);
     const requested = requestedCount(targetIds);   // 같은 id 는 한 번(서버와 같게 — W4-5)
     try {
-      send({ type: 'post' });                      // 응답의 값이 언제 것인지 — 보낸 차례를 상태 기계에 적는다(W7-1)
-      const body = runBody(targetIds, retryStopped);
+      // 보낸 차례(응답의 값이 언제 것인지 — W7-1)와 이 POST 가 '정지 대상도 다시 시도' 를 싣는지(W12-1)를 상태 기계에 적고 그 값으로 본문을 만든다(선택은 상태 기계의 것)
+      const sent = send({ type: 'post', full: !(Array.isArray(targetIds) && targetIds.length > 0) });
+      const body = runBody(targetIds, sent?.post?.retry === true);
       const r = await sendJsonStatus('/tools/os-security/run', 'POST', body).catch(writeFailed);
-      if (retryStoppedSpent(body, r.status)) setRetryStopped(false);   // 그 선택을 실은 전체 점검이 시작됨 — 다음은 기본(건너뜀)으로(W11-1)
-      // 지켜보기 · 진행 조회 · 알림의 수명은 reduce 가 정한다(202 · 409 busy → 그 회차를 지켜봄 · 알림을 세움 · 409 → 진행 조회 한 번). 화면은 글만 그 알림 번호에 둔다
-      const st = send({ type: 'run', status: r.status, data: r.data });
+      const o = runOutcome(r);                     // writeOutcome 한 벌(W12-2) — 시작 · 시작하지 않음 · 모름(앞단이 넘긴 응답 · 알아볼 수 없는 2xx · 답 없음 · 5xx)
+      // 지켜보기 · 진행 조회 · 알림 · 선택의 수명은 reduce 가 정한다(202 · 409 busy → 지켜보지 않을 때만 그 회차를 지켜봄 · 지켜보는 중이면 알림만 묶거나 기다림(W11-2) ·
+      // 409 no-targets · 모름 → 진행 조회 한 번 · 선택을 실은 POST 의 202 → 풂). 화면은 글만 그 알림 번호에 둔다
+      const st = send({ type: 'run', status: r.status, data: r.data, redirected: !!r.redirected });
       const seq = st && st.notice ? st.notice.seq : null;   // 이 응답이 세운 알림(post 가 앞 알림을 치웠다)
-      if (r.status === 202) setMsg({ tone: 'ok', seq, from, fromName, text: runStartedText(r.data, requested) });
+      if (o === 'ok') setMsg({ tone: 'ok', seq, from, fromName, text: runStartedText(r.data, requested) });
       else {
-        // no-targets 는 그 요청의 사유로(다른 VM 수 '요청하지 않음 N' 을 싣지 않는다 — W3-8) · 세우는 중의 409 busy 는 띠와 같은 말로(W6-3) · 그 밖은 서버 글
-        const nt = r.status === 409 && r.data?.error === 'no-targets' ? noTargetsText(r.data, requested) : null;
-        const text = nt || (r.status === 409 ? busyText(r.data) : null) || errorText({ status: r.status, body: r.data });
-        const busy = r.status === 409 && r.data?.error === 'busy';
-        setMsg({ tone: 'bad', seq: busy ? seq : null, from, fromName, text });
+        // no-targets 는 그 요청의 사유로(다른 VM 수 '요청하지 않음 N' 을 싣지 않는다 — W3-8) · 세우는 중의 409 busy 는 띠와 같은 말로(W6-3) · 그 밖은 서버 글 ·
+        // 결과를 모르면 성공 글을 쓰지 않는다(W12-2)
+        const is409 = o === 'refused' && r.status === 409;
+        const nt = is409 && r.data?.error === 'no-targets' ? noTargetsText(r.data, requested) : null;
+        const text = nt || (is409 ? busyText(r.data) : null) || writeFailText(r, o, '점검을 시작했는지');
+        const busy = is409 && r.data?.error === 'busy';
+        setMsg({ tone: o === 'unknown' ? 'warn' : 'bad', seq: busy ? seq : null, from, fromName, text });
       }
     } finally { setRunBusy(false); }
-  }, [send, retryStopped]);
+  }, [send]);
   const reloadAll = useCallback(() => { send({ type: 'reload' }); refreshTabs(); }, [send, refreshTabs]);
   const onChanged = useCallback(() => { send({ type: 'reloadBase' }); refreshTabs(); }, [send, refreshTabs]);
   const runLock = runLocked({ down, running, runBusy });   // 지금 점검 · 정지 대상 선택의 같은 잠금(W11-6)
@@ -180,12 +183,12 @@ export default function OsSecurityTool() {
           {/* 도는 중이면 지금 회차(진행 띠와 같은 말 — runStateText) · 끝난 회차는 '마지막 회차' + 대상 수(한 대상 재점검이 '전 대상 점검' 으로 읽히지 않게) */}
           {rt ? <span className="oss-dim">{rt.head}</span> : last && <span className="oss-dim">{last.label} {fmtTime(last.run.started)} · {triggerText(last.run.trigger)}{last.tail}</span>}
           <button type="button" className="btn" onClick={reloadAll}>다시 읽기</button>
-          {canWrite && <label className="oss-check"><input type="checkbox" checked={retryStopped} disabled={runLock} onChange={(e) => setRetryStopped(e.target.checked)} />정지 대상도 다시 시도</label>}
+          {canWrite && <label className="oss-check"><input type="checkbox" checked={w.pick.on} disabled={runLock} onChange={(e) => send({ type: 'pick', on: e.target.checked })} />정지 대상도 다시 시도</label>}
           {canWrite && <button type="button" className="btn primary" disabled={runLock} onClick={() => startRun()} title={down ? downLine : rt ? rt.title : runBusy ? '보내는 중입니다' : '전 법인의 직접 수집 VM 을 지금 점검합니다'}>{runBusy ? '보내는 중…' : '지금 점검'}</button>}
         </div>
       </div>
       {/* 모바일에는 title 이 없다 — 고른 동안 무엇이 달라지는지 보이는 글로 */}
-      {canWrite && retryStopped && <p className="oss-dim">{retryStoppedText(true)}</p>}
+      {canWrite && w.pick.on && <p className="oss-dim">{retryStoppedText(true, pickPending(w))}</p>}
       {/* 다시 읽기 실패 — 가진 화면(편집 · 열린 폼 · 서 있던 탭)을 두고, 보이는 값이 언제 것인지 밝힌다(반증 R2) */}
       {stale && <div className="oss-msg oss-stale" role="status" style={{ borderColor: toneVar('warn') }}><span>새로 읽지 못했습니다 — 보이는 값은 {fmtTime(infoAt)} 기준입니다({stale.text})</span><button type="button" className="btn" onClick={reloadAll}>다시 읽기</button></div>}
       {notInst && (
@@ -232,7 +235,7 @@ function Overview({ ov, vcName, running }) {
         <div className="oss-kpi"><span className="l">지난 점검 대비</span><b>{avgDeltaText(ov.delta)}</b><span className="s">두 번 판정된 대상의 평균 변화</span></div>
       </div>
       {(t.excluded > 0 || t.gone > 0) && <p className="oss-dim">위 수에는 {[t.excluded > 0 ? `점검에서 뺀 대상 ${n(t.excluded)}대` : null, t.gone > 0 ? `지금 점검 범위 밖(${GONE_TEXT}) ${n(t.gone)}대` : null].filter(Boolean).join('와 ')}를 넣지 않았습니다 — 대상별 화면의 상태 거르기로 볼 수 있습니다.</p>}
-      {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}{lastRunTail(ov.lastRun, running)}{resumeText(ov.lastRun)}{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ''}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}{typeof ov.lastRun.note === 'string' && ov.lastRun.note.trim() ? ` · ${ov.lastRun.note}` : ''}</p>}
+      {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}{lastRunTail(ov.lastRun, running)}{resumeText(ov.lastRun, running)}{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ''}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}{typeof ov.lastRun.note === 'string' && ov.lastRun.note.trim() ? ` · ${ov.lastRun.note}` : ''}</p>}
       <section className="oss-card">
         <h3>vCenter 별 <span className="oss-dim">점수 낮은 순</span></h3>
         {ov.byVcenter.length ? (
@@ -336,12 +339,14 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runTitle, runBu
         ? { op: 'exception-add', rev, targetId: id, name: d?.name, vcenterId: d?.vcenterId, checkId: form.checkId, reason: form.reason, until }
         : { op: 'exclude-add', rev, targetId: id, name: d?.name, vcenterId: d?.vcenterId, reason: form.reason, until };
       const r = await sendJsonStatus('/tools/os-security/settings', 'PUT', { req }).catch(writeFailed);
-      if (r.status === 200) {
+      const o = settingsOutcome(r);   // writeOutcome 한 벌(반증 12회차 W12-2 — 200 이면 본문 · 넘김을 보지 않고 '등록했습니다' 로 읽었다)
+      if (o === 'ok') {
         // 응답의 새 판을 바로 쓴다 — 다시 읽기가 오기 전에 누른 다음 저장이 옛 판으로 가 409 가 났다(반증 R5)
         setD((x) => withSavedRev(x, r.data));
         setNote({ tone: 'ok', text: `${form.kind === 'exception' ? '예외를 등록했습니다 — 바로 적용됩니다(다시 점검하지 않아도)' : '점검에서 뺐습니다 — 집계에서 빠지고, 기한이 지나도 저절로 다시 넣지 않습니다'}${prunedText(r.data?.prunedExceptions, limits?.exceptionKeepDays)}` }); setForm(null); onChanged?.();
       }
-      else { setNote({ tone: 'bad', text: errorText({ status: r.status, body: r.data }) }); if (r.status === 409) await load(); }
+      // 결과를 모르면 폼을 두고 성공 글을 쓰지 않는다 — 다시 읽기로 확인(읽기가 같은 앞단에 막히면 폼까지 잃으므로 스스로 다시 읽지 않는다)
+      else { setNote({ tone: o === 'unknown' ? 'warn' : 'bad', text: writeFailText(r, o, '저장됐는지') }); if (r.status === 409) await load(); }
     } finally { setBusy(false); }
   }, [form, busy, id, d, load, onChanged, limits]);
   const writable = detailWritable({ d, err, disabled, busy, loading });
@@ -517,7 +522,8 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
     busyRef.current = true; setSaving(true); setNote(null);
     try {
       const r = await sendJsonStatus('/tools/os-security/settings', 'PUT', { req: { ...req, rev: s.config.rev } }).catch(writeFailed);
-      if (r.status === 200) {
+      const o = settingsOutcome(r);   // writeOutcome 한 벌(반증 12회차 W12-2 — 앞단이 303 으로 넘긴 PUT 이 같은 주소의 GET 200 을 받아 '저장했습니다' 가 떴다)
+      if (o === 'ok') {
         if (schedule) { editedRef.current = false; setEdited(false); }
         // 응답의 새 판을 바로 쓴다 — 다시 읽기가 끝나기 전에 누른 다음 저장이 옛 판으로 가지 않게
         if (r.data?.config && typeof r.data.config === 'object') { setS((x) => (x ? { ...x, config: r.data.config } : x)); if (schedule) setSched(schedOf(r.data.config)); }
@@ -525,7 +531,8 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
         onChanged?.();   // 전체 현황 · 이 탭을 다시 읽는다(새로 읽기 번호)
         return true;
       }
-      setNote({ tone: 'bad', text: errorText({ status: r.status, body: r.data }) });
+      // 결과를 모르면 편집 · 폼을 두고(저장하지 않은 바꿈 표시도) 성공 글을 쓰지 않는다 — 다시 읽기로 확인
+      setNote({ tone: o === 'unknown' ? 'warn' : 'bad', text: writeFailText(r, o, '저장됐는지') });
       if (r.status === 409) await load();
       return false;
     } finally { busyRef.current = false; setSaving(false); }

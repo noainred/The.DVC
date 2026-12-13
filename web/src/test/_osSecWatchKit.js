@@ -9,7 +9,12 @@
  *   '#7 svc ok -' — 요청 번호를 정해 답한다(늦게 닿은 옛 응답 · 대체된 응답)
  *   'run 202 r9' · 'run 202 -'(runId 없음) · 'run 409 busy r9' · 'run 409 busy null' · 'run 409 busy'(runId 칸 없음 — 어느 서버 판도 보내지 않는 꼴 · 방어 길을 시험) · 'run 409 nt' · 'run 503'
  *     — 화면처럼 post(보냄) 뒤 곧바로 응답. 'post' 만 먼저 하고 한참 뒤 'late 202 r9' 처럼 쓰면 늦게 닿은 응답(W7-1)
+ *     반증 12회차(W12-1 · W12-2): 'run' · 'post' 는 전체 점검(post { full: true } — 선택이 켜져 있으면 싣는다) · 'run1' · 'post1' 은 대상 하나 다시 점검(full 거짓) ·
+ *     'run 202 r9 rs'(202 에 retryStopped:true) · 'run 202 r9 rs0'(false) · 'run 0'(답 없음 — 응답을 잃음) · 'run 500'(포탈 오류 — 사유 없는 5xx) · 'run 503x'(사유 없는 503 — 앞단) ·
+ *     'run redirect'(앞단이 넘긴 응답 — 같은 주소의 GET 꼴 200 · redirected) · 'pick on' · 'pick off'(사람이 '정지 대상도 다시 시도' 를 고름 · 풂)
  *   'tick'(지금 걸린 시계) · 'tick old'(늦은 시계) · 'wait 3000'(시각을 흘림)
+ *   회차 글자: 'r1:5'(r1 이 5대째) · 'r1:5!'(그 회차가 정지 대상 선택을 실음 — retryStopped:true) · 'r1:5@30000'(시작 시각 = T0 + 30초 · 없으면 T0 − 1분) ·
+ *     응답 끝에 'L<회차 글자>'(마지막 회차 — runner.last · 예 'svc ok - Lr9:100!')
  */
 import { initWatch, reduce, timerPlan } from '../views/tools/osSecurityWatch.js';
 import { API_401_MESSAGE } from '../views/tools/osSecurityText.js';
@@ -17,8 +22,8 @@ import { API_401_MESSAGE } from '../views/tools/osSecurityText.js';
 export const T0 = Date.UTC(2026, 11, 7, 3, 0, 0);
 export const run = (id, done = 5, extra = {}) => ({ id, trigger: 'manual', actor: 'x', started: T0 - 60_000, planned: 100, done, ...extra });
 export const svcBody = (running = null, { starting = false, last = null } = {}) => ({ ok: true, up: true, runner: { running, last, starting } });
-export const baseBody = (running = null, { starting = false } = {}) => ({ ok: true, detail: true, canWrite: true, runner: { running, last: null, starting }, overview: { totals: {} } });
-export const downBody = (running = null, { starting = false } = {}) => ({ ok: false, error: 'ossec-unavailable', message: '보안 서비스가 응답하지 않습니다', detail: true, canWrite: true, runner: { running, last: null, starting } });
+export const baseBody = (running = null, { starting = false, last = null } = {}) => ({ ok: true, detail: true, canWrite: true, runner: { running, last, starting }, overview: { totals: {} } });
+export const downBody = (running = null, { starting = false, last = null } = {}) => ({ ok: false, error: 'ossec-unavailable', message: '보안 서비스가 응답하지 않습니다', detail: true, canWrite: true, runner: { running, last, starting } });
 export const okR = (j) => ({ ok: true, j });
 export function failR(s, j = { ok: false, error: 'x' }) {
   const e = new Error(s ? `HTTP ${s}` : 'fetch failed');
@@ -31,21 +36,32 @@ export function failR(s, j = { ok: false, error: 'x' }) {
  */
 export const expiredR = () => ({ ok: false, s: undefined, j: null, e: new Error(API_401_MESSAGE) });
 
+/**
+ * 회차 글자 하나 → 회차 객체('r1:5' · 'r1:5!' 정지 대상 선택을 실음 · 'r1:5@30000' 시작 = T0 + 30초 · '?:3' id 없는 회차 · 'r1:x' 진행 수가 수가 아님(Number → NaN —
+ * 예전 split 꼴 그대로). 꼴이 틀리면 던진다(시험 글자 실수).
+ */
+function runOf(t) {
+  const m = /^([^:@!]+)(?::([^:@!]*))?(!)?(?:@(-?\d+))?$/.exec(t);
+  if (!m) throw new Error(`모르는 회차 글자 — ${t}`);
+  return run(m[1] === '?' ? undefined : m[1], m[2] == null ? 5 : Number(m[2]), { ...(m[3] ? { retryStopped: true } : {}), ...(m[4] != null ? { started: T0 + Number(m[4]) } : {}) });
+}
 /** 'r1:5' → run('r1', 5) · '-' → null · '*' → 세우는 중 · '?:3' → id 없는 회차(어느 서버 판도 보내지 않는 꼴 — 방어 길). 돌려주는 것: { running, starting }. */
 function runToken(t) {
   if (t === '-' || t == null) return { running: null, starting: false };
   if (t === '*') return { running: null, starting: true };
-  const [id, d] = t.split(':');
-  return { running: run(id === '?' ? undefined : id, d == null ? 5 : Number(d)), starting: false };
+  return { running: runOf(t), starting: false };
 }
+/** 응답 끝의 'L<회차 글자>' → runner.last(끝난 회차 — finished 를 단다). 없으면 null. */
+const lastOf = (w) => (typeof w === 'string' && w.startsWith('L') ? { ...runOf(w.slice(1)), finished: T0 } : null);
 function replyOf(path, words) {
-  const [kind, tok] = words;
+  const [kind, tok, lw] = words;
+  const last = lastOf(lw);
   if (kind === 'ok') {
     if (tok === '{}') return okR({ ok: true });
     const { running, starting } = runToken(tok);
-    return okR(path === 'svc' ? svcBody(running, { starting }) : baseBody(running, { starting }));
+    return okR(path === 'svc' ? svcBody(running, { starting, last }) : baseBody(running, { starting, last }));
   }
-  if (path === 'base' && kind === '503') { const { running, starting } = runToken(tok); return failR(503, downBody(running, { starting })); }
+  if (path === 'base' && kind === '503') { const { running, starting } = runToken(tok); return failR(503, downBody(running, { starting, last })); }
   if (path === 'base' && kind === '503x') return failR(503, { ok: false, error: 'upstream' });
   if (kind === '401') return expiredR();
   return failR(Number(kind));
@@ -76,13 +92,21 @@ export class Drive {
       if (!p) throw new Error(`시계가 없는데 tick — ${line}`);
       return this.ev({ type: 'tick', key: p.key });
     }
-    if (w[0] === 'post') return this.ev({ type: 'post' });
-    if (w[0] === 'run' || w[0] === 'late') {
-      if (w[0] === 'run') this.ev({ type: 'post' });
+    if (w[0] === 'pick') return this.ev({ type: 'pick', on: w[1] === 'on' });
+    if (w[0] === 'post' || w[0] === 'post1') return this.ev({ type: 'post', full: w[0] === 'post' });
+    if (w[0] === 'run' || w[0] === 'run1' || w[0] === 'late') {
+      if (w[0] !== 'late') this.ev({ type: 'post', full: w[0] === 'run' });
+      if (w[1] === 'redirect') return this.ev({ type: 'run', status: 200, data: { ok: true, config: { rev: 1 } }, redirected: true });
+      if (w[1] === '503x') return this.ev({ type: 'run', status: 503, data: null });
       const st = Number(w[1]);
-      if (st === 202) return this.ev({ type: 'run', status: 202, data: w[2] === '-' ? { ok: true, started: true, planned: 1 } : { ok: true, started: true, runId: w[2], planned: 1 } });
+      if (st === 202) {
+        const rs = w[3] === 'rs' ? { retryStopped: true } : w[3] === 'rs0' ? { retryStopped: false } : {};
+        return this.ev({ type: 'run', status: 202, data: w[2] === '-' ? { ok: true, started: true, planned: 1, ...rs } : { ok: true, started: true, runId: w[2], planned: 1, ...rs } });
+      }
       if (st === 409 && w[2] === 'busy') return this.ev({ type: 'run', status: 409, data: w.length < 4 ? { ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다' } : { ok: false, error: 'busy', message: '점검이 이미 돌고 있습니다', runId: w[3] === 'null' ? null : w[3] } });
       if (st === 409) return this.ev({ type: 'run', status: 409, data: { ok: false, error: 'no-targets', message: '점검할 대상이 없습니다', skipped: {} } });
+      if (st === 0) return this.ev({ type: 'run', status: 0, data: null });
+      if (st >= 500 && st !== 503) return this.ev({ type: 'run', status: st, data: { ok: false, error: 'error', message: '보안 서비스 처리 중 오류' } });
       return this.ev({ type: 'run', status: st, data: { ok: false, error: 'registry-unreadable' } });
     }
     let no;

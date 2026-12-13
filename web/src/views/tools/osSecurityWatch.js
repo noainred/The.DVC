@@ -22,17 +22,23 @@
  *   ended    끝 처리한 이름 있는 회차 [{ id, fence: 끝낸 때의 ord }](최근 ENDED_MAX 개) — 그 끝 전에 보낸 응답으로는 다시 지켜보지 않는다 · 끝 뒤에 보낸
  *            응답이 그 id 가 돈다고 하면 끝 처리가 틀렸던 것(못 읽음의 전체 현황 · 서버 다시 시작 사이 등)이라 되살린다(I3 · W8-3)
  *   fence    마지막으로 지켜보기를 내린 때의 ord — 그때까지 보낸 응답의 이름 없는 값('*' · '?')은 바로 믿지 않고 새로 읽는다
- *   post     가는 POST /run { no, at } — 그 응답의 값이 언제 것인지(W7-1) · 202 · 409 가 아닌 응답(503 · 연결 실패 · 400)에도 내린다(W8 관찰 1)
+ *   post     가는 POST /run { no, at, retry: 선택을 싣는가 } — 그 응답의 값이 언제 것인지(W7-1) · 202 · 409 가 아닌 응답(503 · 연결 실패 · 400)에도 내린다(W8 관찰 1)
  *   notice   지금 점검 알림(202 시작 · 409 busy)의 수명 { seq, kind: 'run' | 'busy', id, after: 생긴 때의 ord, serial: 묶인 지켜보기(null 이면 기다림), bindId,
  *            endedAlready, dropped: 오류 상자로 내려 기다리는 중 } — 글은 화면이 만들고(osSecurityState shownMsg) 보일지 · '이미 끝남' 인지는 여기서만 정한다
  *            (W8 — 화면의 noticeEpoch · noticeLive · onWatch 를 걷어 냄 · 규칙 N1 ~ N4) · noticeSeq: 알림 번호(화면 알림의 seq 와 맞춘다)
  *   check    확인 시계로 다시 읽은 수 { n }(CHECK_RETRIES 에서 더 세지 않음 — 그 뒤는 36초 간격) | null — 확인할 것이 없으면(unsettled 거짓) 비운다(I13 · W9-2 · L-2)
+ *   pick     '정지 대상도 다시 시도'(10회차 C4) — on(화면의 선택 · 사람의 pick 사건으로만 켜진다) · wait(그 선택을 실은 POST 가 서버에서 쓰였는지 기다림
+ *            { no: POST 번호, at: 보낸 시각, known: 그때 화면이 안 회차 id } | null). 반증 12회차 W12-1(사용자 결정 4 · 계약 C8): 11회차 판은 화면이 202 에서만 풀어
+ *            응답을 잃으면(서버는 회차를 시작함) 선택이 남아 다음 전체 점검에 또 실렸다 — 이제 서버가 그 선택을 실은 회차를 보이면 푼다(P1 ~ P3). 알림(notice)처럼
+ *            수명을 여기서만 정한다(8회차 교훈: 화면이 수명을 쥐면 속성 시험이 보지 못한다)
  *   ends     회차 끝 처리 수(화면: 보이는 탭 다시 읽기) · out: 이번 사건이 보낸 요청 [{ path, no }](실행기가 그대로 보낸다)
  *
  * 사건(ev.now — 그 순간의 시각. '보냄' 은 따로 사건이 아니다: 보내기로 정한 그 사건 안에서 번호를 정하고 out 에 싣는다):
  *   open · reload(머리 · 한 줄 · **오류 상자**의 다시 읽기 — 사람의 동작 · 반증 10회차 W10-1) → 전체 현황 + /service · reloadBase(쓰기 성공) → 전체 현황
  *   (오류 상자 중이면 다시 읽기처럼 + /service — 반증 11회차 L-1)
- *   post(화면이 POST /run 을 보냄 — 번호만) · run { status, data }(그 응답 — 202 · 409 busy(runId | null) · 409 no-targets · 그 밖)
+ *   post { full }(화면이 POST /run 을 보냄 — 번호 · 전체 점검이면 선택을 싣는지 post.retry 로 돌려준다 — 화면은 그 값으로 본문을 만든다) ·
+ *   run { status, data, redirected }(그 응답 — osSecurityState runOutcome 이 가른다: 202 · 409 busy(runId | null) · 409 no-targets · 시작하지 않음 · 모름) ·
+ *   pick { on }(사람이 '정지 대상도 다시 시도' 를 고르거나 풂 — 기다림을 내린다)
  *   reply { path, no, r }(readJson 결과 — 성공 · 503 · 실패 · 403. 401 은 상태 없는 실패로 닿는다 — isDenied) ·
  *   tick { key }(시계 — timerPlan 의 key 와 같을 때만 · 아니면 늦은 시계로 버린다)
  *
@@ -80,8 +86,15 @@
  *   |     | 그 회차(이름 없으면 그 응답이 도는 중 · 세우는 중이라 보인 지켜보기 — W10-3 L16)를 지켜보면 묶이고 · 돌지 않음이면 사라지거나 '이미 끝남'(W8-2) |
  *   | N3  | 묶인 지켜보기가 끝나거나 다른 회차 · 다른 지켜보기로 바뀌면 알림은 사라진다 — 오류 상자 동안은 보이지 않는다(W7-2 · W7-3) |
  *   | N4  | '그 사이 끝났습니다' 알림은 그 회차가 서버에서도 돌지 않을 때만 — 끝 뒤에 보낸 응답이 돈다고 하면 되살리고 알림도 묶인다(W8-3) · 새 POST 는 앞 알림을 치운다 |
+ *   | P1  | 선택(pick.on)은 pick 사건으로만 켜지고, 풀리는 것은 서버가 그 선택을 실은 회차를 보였을 때뿐이다 — 그 POST 의 202(retryStopped 가 false 가 아님 · 칸이 없으면
+ *   |     | 202 를 시작의 증거로) 또는 응답 하나의 실행 상태(running · last)에 retryStopped:true 인 회차가 있고, 그 id 를 POST 때 화면이 몰랐고(known), 시작 시각이
+ *   |     | 보낸 시각 ± PICK_WINDOW_MS 안일 때(pickProof). 선택이 없는 다른 회차를 보이면 선택은 남는다(계약 C8) |
+ *   | P2  | 선택을 실은 POST 가 회차를 시작했으면 화면이 그 회차를 보는 응답 하나(202 · 그 회차가 running · last 인 응답)에서 풀린다 — 202 를 잃어도(W12-1).
+ *   |     | 서버가 시작하지 않았다고 답하면(409 · 4xx · 사유를 붙인 503) 기다림을 내리고 선택은 남는다 · 결과를 모르면(답 없음 · 5xx · 앞단이 넘긴 응답) 기다림을 두고
+ *   |     | 진행을 한 번 묻는다(사람의 동작 — I9) |
+ *   | P3  | 기다림(pick.wait)은 선택이 켜져 있을 때만 있다 · 이 상태 기계는 POST 를 보내지 않는다(자동으로 다시 보내지 않음 — 화면의 '지금 점검' 클릭만) |
  */
-import { loadOutcome } from './osSecurityState.js';
+import { loadOutcome, runOutcome, isOssecDownBody } from './osSecurityState.js';
 import { errorText } from './osSecurityText.js';
 
 /** 진행 폴링 기본 간격 · 실패가 이어질 때 넓히는 상한 배수 · '못 읽음' 으로 볼 연속 실패 수 · 자동 전체 현황 간격(실패 수) — 화면 글에 박지 않는다. */
@@ -102,6 +115,12 @@ export const CHECK_SLOW_MS = BASE_EVERY_MS;
 export const ENDED_MAX = 32;
 /** 한 지켜보기에서 최고 진행 수를 기억하는 회차 수 — 지켜보는 회차 + 권한 없는 전체 현황이 보인 다른 회차(살아 있는 /service 가 곧 정한다 — 많아야 몇 개). */
 export const PEAK_IDS = 8;
+/**
+ * 선택을 실은 POST 와 서버 회차의 시작 시각을 견주는 허용 폭(P1) — 시작 시각은 서버 시계, 보낸 시각은 브라우저 시계다. 폭 = 두 시계의 차 + POST 가 가는 시간.
+ * 사내 PC 의 시계 차는 대개 몇 초로 본다(추정 — 도메인 로그인은 기본 5분을 넘으면 막힌다). 넓히면 내가 모르는 다른 사람의 '정지 대상' 회차(그 폭 안에서 시작)를
+ * 내 것으로 보아 선택을 풀 수 있다 — 기본(건너뜀)으로 돌아가는 안전한 쪽이다. 좁히면 시계가 앞선 PC 에서 내 회차를 못 알아봐 W12-1 이 남는다. 화면 글에 박지 않는다.
+ */
+export const PICK_WINDOW_MS = 10 * 60_000;
 
 /**
  * 권한 거절 — 403 만(도구 게이트). 401 은 여기 오지 않는다: api.js fetchJson 은 401 에 상태 없는 Error 를 던진다(세션 끝 처리 — expireSession).
@@ -112,7 +131,7 @@ export const isDenied = (status) => status === 403;
 
 export function initWatch() {
   return {
-    step: 0, ord: 0, out: [], fence: 0, serial: 0, ends: 0, watch: null, ended: [], post: null, noticeSeq: 0, notice: null, check: null,
+    step: 0, ord: 0, out: [], fence: 0, serial: 0, ends: 0, watch: null, ended: [], post: null, noticeSeq: 0, notice: null, check: null, pick: { on: false, wait: null },
     base: { q: null, sent: null, no: 0, rcv: 0, at: null, body: null, down: null, err: null, stale: null, seen: false },
     svc: { q: null, sent: null, no: 0, rcv: 0, at: null, body: null, failed: false, status: null, fails: 0 },
   };
@@ -199,9 +218,10 @@ function freshRead(s, now) {
   return n;
 }
 /**
- * 새 지켜보기 — 지금부터 보내는 요청이 '시작 뒤'. seed: 그 회차를 알려 준 요청의 번호(응답 q.no · /run 응답은 POST 번호 — 띠가 응답 값을 고르고,
- * 늦게 닿은 /run 응답과 어느 쪽이 더 새 값인지 견준다 · W8-1) · hint: 응답 값이 없을 때 띠가 말할 상태(409 busy null → 세우는 중).
- * 이름 있는 회차를 지켜보면 끝낸 회차 기억에서 뺀다(되살림 — W8-3).
+ * 새 지켜보기 — 지금부터 보내는 요청이 '시작 뒤'. seed: 그 회차를 알려 준 요청의 번호(응답 q.no · /run 응답은 POST 번호) — 띠가 '시작 전' 에 보낸 그 응답의
+ * 값도 쓰게 한다(rawView inWatch 한 곳). 8회차 W8-1 은 이 번호로 늦게 닿은 /run 응답과 어느 쪽이 더 새 값인지 견줬지만, 보낸 차례 ≠ 서버에 닿은 차례라
+ * 같은 회차를 두 번 끝냈다 — 그 견주기는 지웠고 /run 응답은 지켜보는 중이면 지켜보기를 바꾸지 않는다(I3 · I4 · 반증 11회차 W11-2).
+ * hint: 응답 값이 없을 때 띠가 말할 상태(409 busy null → 세우는 중). 이름 있는 회차를 지켜보면 끝낸 회차 기억에서 뺀다(되살림 — W8-3).
  */
 const startWatch = (s, id, seed = null, hint = null) => ({ ...unEnd(s, id), serial: s.serial + 1, watch: { id, since: s.ord + 1, seed, serial: s.serial + 1, fails: 0, bfails: null, hint, peaks: [] } });
 /**
@@ -227,7 +247,8 @@ function replaceWatch(s, id, seed, now, refetch) {
  * 지금 점검 알림(notice)의 수명 — 이 상태 기계만 정한다(반증 8회차: 화면이 알림을 묶던 7회차 판이 W8-1 · W8-2 를 만들었다 — 속성 시험이 볼 수 없었다).
  *   묶임(serial): 그 응답이 가리킨 회차의 지켜보기 — 그 지켜보기가 끝나거나 · 다른 회차로 바뀌거나 · 오류 상자로 내려가면 치운다.
  *     409 busy 알림은 그 지켜보기의 이름이 바뀌어도(세우는 중 '*' 에 이름이 붙어 돌기 시작) 치운다 — '이미 … 중입니다' 가 더는 맞지 않다(W7-3).
- *   기다림(serial null): 아직 그 회차를 지켜보지 않는다(늦게 닿은 이름 없는 응답 · 지켜보기가 POST 뒤의 더 새 값). 그 회차의 지켜보기가 생기면 묶고,
+ *   기다림(serial null): 아직 그 회차를 지켜보지 않는다(늦게 닿은 이름 없는 응답 · 지켜보는 중에 닿은 다른 회차의 /run 응답 — 지켜보기를 바꾸지 않고 그 뒤에
+ *     보낸 /service 가 정한다 · W11-2). 그 회차의 지켜보기가 생기면 묶고,
  *     알림 뒤에 보낸 권한 있는 응답이 그 회차가 없다고 하면 이미 끝난 것으로(세우던 회차의 409 는 치운다).
  *   이미 끝남(endedAlready): 그 회차를 이미 끝 처리했다 — 다음 지금 점검까지 남는다(글 끝에 '그 회차는 그 사이 끝났습니다'). 그 회차가 되살아나면 다시 묶는다(W8-3).
  *   오류 상자로 지켜보기를 내리면 묶인 알림은 기다림(dropped)으로 — 회복한 값이 그 회차를 보이면 다시 묶고, 없으면 치운다(W7-2).
@@ -257,6 +278,42 @@ function settleNotice(s) {
   if (!nt) return s;
   if (nt.serial != null) return !w || w.serial !== nt.serial || (nt.kind === 'busy' && w.id !== nt.bindId) ? { ...s, notice: null } : s;
   return w && realId(nt.id) && w.id === nt.id ? noticeBind(s, w) : s;
+}
+
+/* ── '정지 대상도 다시 시도' 의 수명(pick — P1 ~ P3 · 반증 12회차 W12-1 · 계약 C8) ── */
+/** 응답 본문의 실행 상태에서 회차 둘(running · last — 서버 runnerStatus 의 두 칸) 중 객체인 것. */
+const runsOf = (body) => {
+  const r = body && typeof body === 'object' && body.runner && typeof body.runner === 'object' ? body.runner : null;
+  return r ? [r.running, r.last].filter((x) => x && typeof x === 'object') : [];
+};
+/**
+ * POST 때 이 화면이 이미 안 회차 id — 그 회차들은 이 POST 가 만든 것이 아니다(P1). 가진 응답의 running · last · 지켜보는 회차(202 로만 안 회차 — 본문에 아직 없을 수 있다) ·
+ * 끝낸 회차(끝 처리 뒤 본문에서 사라졌어도 — 틀린 끝이 되살아나면(W8-3) 다시 보인다). 지켜보는 동안의 최고치 기록은 넣지 않는다 — 그 회차들은 지켜보기를 내릴 때
+ * 끝낸 회차 · 본문에 남는다(화면은 지켜보는 동안 지금 점검을 잠근다 — runLocked).
+ */
+function knownRunIds(s) {
+  const ids = new Set();
+  for (const x of [...runsOf(s.svc.body), ...runsOf(s.base.body || s.base.down)]) if (x.id != null && realId(String(x.id))) ids.add(String(x.id));
+  if (s.watch && realId(s.watch.id)) ids.add(s.watch.id);
+  for (const e of s.ended) ids.add(e.id);
+  return [...ids];
+}
+/**
+ * 이 응답 본문이 기다리는 선택을 실은 회차를 보이나(P1) — running · last 중 하나가 retryStopped:true 이고, POST 때 몰랐던 id 이고, 시작 시각이 보낸 시각 ± PICK_WINDOW_MS 안.
+ * 시각 칸이 없거나 수가 아니면 증거가 아니다(지어내지 않음 — 그때는 202 만 푼다).
+ */
+export function pickProof(wait, body) {
+  if (!wait || !Number.isFinite(wait.at)) return false;
+  return runsOf(body).some((x) => x.retryStopped === true && x.id != null && realId(String(x.id)) && !wait.known.includes(String(x.id))
+    && Number.isSafeInteger(x.started) && Math.abs(x.started - wait.at) <= PICK_WINDOW_MS);
+}
+/** 선택을 실은 지금 점검의 결과를 아직 모르나 — 기다림이 있고 그 POST 가 가는 중이 아니다(응답을 잃음 · 결과를 모르는 응답). 화면 글(retryStoppedText)이 쓴다. */
+export const pickPending = (s) => !!s.pick.wait && !(s.post && s.post.no === s.pick.wait.no);
+/** 응답 하나가 기다리는 선택을 실은 회차를 보이면 푼다(P1 · P2). 503(보안 서비스 사유) 전체 현황 본문에도 포탈 실행기의 상태가 실린다. */
+function withPick(s, path, r) {
+  if (!s.pick.wait) return s;
+  const body = r.ok ? r.j : path === 'base' && r.s === 503 && isOssecDownBody(r.j) ? r.j : null;
+  return pickProof(s.pick.wait, body) ? { ...s, pick: { on: false, wait: null } } : s;
 }
 
 /**
@@ -343,13 +400,25 @@ function onBase(s, q, r, now) {
  * 정한다(반증 11회차 W11-2: 지켜보기를 알려 준 응답과 POST 중 어느 쪽이 서버에 먼저 닿았는지는 보낸 차례로 모른다 — 8회차 W8-1 은 보낸 차례로 견줘
  * POST 가 이기게 했고, 먼저 보냈지만 늦게 닿은 /service 의 도는 회차를 끝 처리해 같은 회차를 두 번 끝냈다). 알림(notice)도 여기서 세운다 —
  * 그 응답의 회차를 지켜보면 묶고, 아니면 기다리거나 이미 끝남.
+ * 결과는 osSecurityState runOutcome(writeOutcome 한 벌 — 반증 12회차 W12-2)이 가른다: 시작(202) · 시작하지 않음(409 · 4xx · 사유를 붙인 503) · 모름(답 없음 · 5xx ·
+ * 앞단이 넘긴 응답 · 알아볼 수 없는 2xx). 모르면 진행을 한 번 묻는다 — 서버가 회차를 시작했으면 지켜보고, 선택을 실었으면 그 회차를 보고 푼다(W12-1 · P2).
+ * '정지 대상도 다시 시도' 를 실은 POST 의 응답이면 선택의 기다림도 여기서 정한다(202 → 풂 · 시작하지 않음 → 기다림을 내림 · 모름 → 기다림을 둠).
  */
 function onRun(s, ev, now) {
-  if (ev.status !== 202 && ev.status !== 409) return s.post ? { ...begin(s), post: null } : s;   // 503 · 연결 끊김 — 가는 POST 가 끝났다(반증 8회차 관찰 1 · 새 사건이라 out 을 비운다)
+  const o = runOutcome(ev);
+  const waited = !!s.pick.wait && !!s.post && s.pick.wait.no === s.post.no;   // 이 응답이 선택을 실은 POST 의 것
+  if (o !== 'ok' && !(o === 'refused' && ev.status === 409)) {
+    if (!s.post) return s;   // 가는 POST 가 없을 때의 응답 — 화면은 늘 post 를 먼저 보낸다(닿지 않는 방어 길 · 같은 객체)
+    // 가는 POST 가 끝났다(반증 8회차 관찰 1 · 새 사건이라 out 을 비운다). 시작하지 않음이면 요청 없음 · 선택은 남고 기다림만 내린다
+    const n = { ...begin(s), post: null, pick: waited && o === 'refused' ? { ...s.pick, wait: null } : s.pick };
+    return o === 'unknown' ? send(n, 'svc', now) : n;
+  }
   const d = ev.data && typeof ev.data === 'object' ? ev.data : {};
   let n = begin(s);
   const postNo = n.post ? n.post.no : n.ord + 1;   // post 사건이 없었으면 지금 보낸 것으로(화면은 늘 post 를 먼저 보낸다 — 닿지 않는 방어 길)
   const postAt = n.post ? n.post.at : now;
+  // 선택을 실은 POST — 202 면 그 선택을 실은 회차가 시작됐다(칸이 없는 응답도 · 서버가 retryStopped:false 라 하면 실리지 않은 것) · 409 면 시작하지 않았다
+  if (waited) n = { ...n, pick: ev.status === 202 && d.retryStopped !== false ? { on: false, wait: null } : { ...n.pick, wait: null } };
   n = { ...n, post: null };
   const busy = ev.status === 409 && d.error === 'busy';
   if (!busy && ev.status !== 202) return send(n, 'svc', now);   // 409 no-targets — 지켜보기 · 알림 없음, 진행만 한 번(K32)
@@ -402,15 +471,23 @@ function transition(s, ev, now) {
     // 쓰기 성공 — 전체 현황만. 오류 상자 중이면 사람의 동작으로 회복하는 것이라 다시 읽기처럼 두 경로(I9 · 반증 11회차 L-1: 오류 상자가 뜬 순간 가던 저장이 성공해
     // 회복하면 /service 403 이 남아 권한이 돌아왔는데도 '권한이 없어 더 묻지 않습니다' 와 36초 전체 현황만 남았다)
     case 'reloadBase': return s.base.err ? send(send(begin(s), 'base', now), 'svc', now) : send(begin(s), 'base', now);
-    // POST /run 을 보냄 — 번호만(화면이 보낸다) · 앞 지금 점검의 알림은 치운다(화면도 같은 때 알림을 비운다)
-    case 'post': { const n = begin(s); return { ...n, ord: n.ord + 1, post: { no: n.ord + 1, at: now }, notice: null }; }
+    // POST /run 을 보냄 — 번호만(화면이 보낸다) · 앞 지금 점검의 알림은 치운다(화면도 같은 때 알림을 비운다). 전체 점검(full)이고 선택이 켜져 있으면 이 POST 가
+    // 선택을 싣는다(post.retry — 화면은 그 값으로 본문을 만든다 · runBody) · 기다림을 이 POST 로 새로 세운다(P1 — 그때 안 회차 id 와 보낸 시각)
+    case 'post': {
+      const n = begin(s); const no = n.ord + 1;
+      const retry = ev.full === true && s.pick.on;
+      return { ...n, ord: no, post: { no, at: now, retry }, notice: null, pick: retry ? { ...s.pick, wait: { no, at: now, known: knownRunIds(s) } } : s.pick };
+    }
+    // 사람이 선택을 바꿈 — 기다림은 내린다(그 뒤의 증거로 사람의 새 선택을 풀지 않는다 · P3). 같은 값이면 아무것도 바꾸지 않는다(체크 칸은 늘 뒤집어 보낸다 —
+    // 켜는 때는 꺼져 있었으니 기다림이 없다 · P3 '기다림 ⇒ 켜짐' 을 속성 시험이 매 단계 검사)
+    case 'pick': { const on = ev.on === true; return s.pick.on === on ? s : { ...begin(s), pick: { on, wait: null } }; }
     case 'reply': {
       const path = ev.path === 'svc' || ev.path === 'base' ? ev.path : null;
       const q = path ? s[path].q : null;
       if (!q || ev.no !== q.no) return s;   // I2
       const n = begin(s); n[path] = { ...n[path], q: null };
       const r = ev.r && typeof ev.r === 'object' ? ev.r : {};
-      return withPeak(path === 'svc' ? onSvc(n, q, r, now) : onBase(n, q, r, now));
+      return withPick(withPeak(path === 'svc' ? onSvc(n, q, r, now) : onBase(n, q, r, now)), path, r);
     }
     case 'run': return onRun(s, ev, now);
     case 'tick': {

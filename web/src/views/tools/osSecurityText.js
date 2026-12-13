@@ -418,13 +418,38 @@ export function errorText(e) {
 /**
  * '정지 대상도 다시 시도'(10회차 C4 — 사용자 결정 '정지 VM 은 기본 건너뜀')를 고른 동안 보이는 글. 고르지 않았으면 '' —
  * 건너뛴 수는 회차 노트가 말한다('멈춘 VM N개는 건너뜀'). 모바일에는 title 이 없어 글로 둔다.
- * 고른 것은 **누르는 다음 전체 점검 한 번**에만 실린다 — 그 점검이 시작되면(202) 화면이 풀어 기본(건너뜀)으로 돌아간다(반증 11회차 W11-1: 회차 뒤에도 남아
- * 건드리지 않은 다음 전체 점검이 정지 대상을 또 두드렸고, 글은 '이번' 이었다). 시작하지 못했으면(겹침 · 서비스 없음) 고른 채 남는다.
+ * 고른 것은 **누르는 다음 전체 점검 한 번**에만 실린다 — 서버가 그 선택을 실은 회차를 시작한 것을 화면이 확인하면(202 · 그 뒤 진행 조회가 보인 회차) 풀어
+ * 기본(건너뜀)으로 돌아간다(반증 11회차 W11-1 · 12회차 W12-1: 202 만 보던 11회차 판은 응답을 잃으면 선택을 남겨 다음 전체 점검에 또 실었다). 시작하지 못했으면
+ * (겹침 · 서비스 없음) 고른 채 남는다. pending: 그 선택을 실은 지금 점검의 결과를 아직 모른다(응답을 잃음 — 서버가 그 회차를 보이면 풀린다 · 자동으로 다시 보내지 않는다).
  */
-export function retryStoppedText(on) {
-  return on
-    ? '정지 대상도 다시 시도 — 누르는 다음 전체 ‘지금 점검’ 한 번만 게스트 계정 거부로 멈춘 VM 도 맨 뒤에 시도합니다(점검이 시작되면 이 선택은 풀립니다). 계정을 고친 뒤에 쓰세요(같은 계정이 다시 거부되면 거부가 쌓여 계정이 잠길 수 있습니다). 대상 하나 다시 점검에는 상관없습니다.'
-    : '';
+export function retryStoppedText(on, pending = false) {
+  if (!on) return '';
+  const head = '정지 대상도 다시 시도 — 누르는 다음 전체 ‘지금 점검’ 한 번만 게스트 계정 거부로 멈춘 VM 도 맨 뒤에 시도합니다(서버가 이 선택을 실은 회차를 시작하면 풀립니다).';
+  const wait = pending ? ' 앞서 보낸 지금 점검의 응답을 받지 못해 이 선택이 실렸는지 아직 모릅니다 — 서버가 그 회차를 보이면 풀립니다.' : '';
+  return `${head}${wait} 계정을 고친 뒤에 쓰세요(같은 계정이 다시 거부되면 거부가 쌓여 계정이 잠길 수 있습니다). 대상 하나 다시 점검에는 상관없습니다.`;
+}
+/**
+ * 쓰기 결과를 모를 때(writeOutcome 'unknown' — 그 쓰기가 서버에서 됐는지 모른다)의 한 줄: 까닭 + '{what} 모릅니다 — 다시 읽기로 지금 값을 확인하세요.'
+ * what: '저장됐는지' · '점검을 시작했는지'. 성공 글도, '다시 해 보세요' 도 쓰지 않는다 — 서버에 닿았으면 두 번 쓴다(반증 12회차 W12-2: 303 으로 넘긴 PUT 이 같은 주소의
+ * GET 200 을 받아 '저장했습니다' 가 떴다 · 답 없는 쓰기 · 5xx 는 읽기의 실패 글이라 됐는지 모른다는 사실이 없었다).
+ * 까닭: 앞단이 넘긴(3xx) 응답 · 답 없음(연결 끊김 · 시한 · 앞단 408 · 502 · 504) · 알아볼 수 없는 2xx(JSON 아님 · 모양이 다름) · 처리 도중 오류(그 밖의 5xx — said: 서버 글).
+ */
+export function writeUnknownText(status, redirected, what, said = '') {
+  const st = Number.isSafeInteger(status) ? status : 0;
+  const msg = typeof said === 'string' ? said.trim().slice(0, 80) : '';
+  const why = redirected ? `요청이 다른 주소로 넘겨져(HTTP ${st})`
+    : st === 0 || st === 408 || st === 502 || st === 504 ? '응답이 늦거나 연결이 끊겨'
+      : st >= 200 && st < 300 ? `응답을 알아볼 수 없어(HTTP ${st})`
+        : `처리 도중 오류가 나(HTTP ${st}${msg ? ` · ${msg}` : ''})`;
+  return `${why} ${what} 모릅니다 — 다시 읽기로 지금 값을 확인하세요.`;
+}
+/**
+ * 실패한 쓰기의 글 — 결과(o: osSecurityState settingsOutcome · runOutcome)가 '모름' 이면 writeUnknownText, 아니면(받지 않음 · 대상 없음) errorText(401 은 세션이 바뀐 글 ·
+ * 서버 글 — 읽기와 같은 판정). r: sendJsonStatus · writeFailed 꼴 { status, data, redirected? }.
+ */
+export function writeFailText(r, o, what) {
+  if (o === 'unknown') return writeUnknownText(Number(r?.status) || 0, !!r?.redirected, what, r?.data && typeof r.data === 'object' ? r.data.message : '');
+  return errorText({ status: r?.status, body: r?.data ?? null });
 }
 /**
  * 다시 판정 주기 — 서버 값(overview.limits.lifeRejudgeHours — 보안 서비스 handlers 의 LIMITS_VIEW)으로. 값이 없으면 숫자를 쓰지 않는다
@@ -505,5 +530,12 @@ export function historyEntryText(h, fmt) {
   const tags = [h.cut === true ? '끊긴 회차' : null, h.basis === true ? '지난 점검으로 견줌' : null].filter(Boolean);
   return `${fmt(h.at)} ${historyScoreText(h)}${tags.length ? `(${tags.join(' · ')})` : ''}`;
 }
-/** 회차가 같은 주기 슬롯에서 끊긴 앞 회차를 한 번 더 돈 것이면(resumeOf — 그 끊긴 회차 id) 전체 현황 '마지막 회차' 줄 꼬리. 칸이 없거나 빈 값이면 ''. */
-export const resumeText = (run) => (typeof run?.resumeOf === 'string' && run.resumeOf ? ' · 끊긴 앞 회차를 같은 슬롯에서 다시 돈 회차(지난 점검 대비는 끊긴 회차를 건너뛰고 그 앞 판정과 견줌)' : '');
+/**
+ * 회차가 같은 주기 슬롯에서 끊긴 앞 회차를 한 번 더 돈 것이면(resumeOf — 그 끊긴 회차 id) 전체 현황 '마지막 회차' 줄 꼬리. 칸이 없거나 빈 값이면 ''.
+ * 그 회차가 지금 도는 회차(running — 진행 띠와 같은 값 · lastRunTail 의 '진행 중' 과 같은 판정)이면 '다시 도는', 아니면 '다시 돈'(반증 12회차 판독: 도는 중에 지난 일처럼 읽혔다).
+ */
+export function resumeText(run, running = null) {
+  if (!(typeof run?.resumeOf === 'string' && run.resumeOf)) return '';
+  const now = !run.finished && running && running.id != null && running.id === run.id;
+  return ` · 끊긴 앞 회차를 같은 슬롯에서 다시 ${now ? '도는' : '돈'} 회차(지난 점검 대비는 끊긴 회차를 건너뛰고 그 앞 판정과 견줌)`;
+}

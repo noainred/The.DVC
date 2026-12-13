@@ -328,6 +328,28 @@ describe('osSecurityWatch (a) 상태 × 사건 표', () => {
     e.do('tick');
     expect(e.outPaths()).toEqual(['base']);
   });
+  // 반증 12회차 W12-5: 속성 시험의 I12 예외 길(i12Check — 11회차 W11-5 다)을 기본 시드 1 ~ 13,000 이 한 번도 밟지 않았다. 그 길을 사건열로 고정한다
+  it('W12-5 · I12 예외 길 — 끝을 정한 응답보다 나중에 보냈으나 끝 처리 전에 보낸 세우는 중이 가장 새 응답이고 새로 읽기가 실패하면, 띠 없이 확인 시계(I13)가 다시 읽고 그 세우는 중을 지켜본다', () => {
+    const d = new Drive();
+    d.do('open', 'base ok r1:5', 'svc ok r1:6', 'tick', 'svc 500', 'tick', 'svc 500');   // /service 못 읽음(실패 2) — 자동 전체 현황이 간다(I8)
+    expect(d.outPaths()).toEqual(['base']);
+    d.do('tick');                                                                          // 그 전체 현황이 가는 동안 /service 폴링도 간다
+    const sv = d.s.svc.q.no; const bq = d.s.base.q.no;
+    expect(sv).toBeGreaterThan(bq);
+    d.do('base ok -');                                                                     // 못 읽는 중이라 전체 현황(안 돎)이 끝을 정한다 — 끝의 증거 #bq
+    expect([d.s.ends, wid(d.s), d.s.fence]).toEqual([1, null, sv]);
+    d.do('svc ok *');                                                                      // 끝 처리 전에 보낸 /service(#sv > #bq)가 세우는 중 — 끝난 회차의 옛 모습일 수 있어 새로 읽는다
+    expect([d.outPaths(), wid(d.s)]).toEqual([['base', 'svc'], null]);
+    d.do('base 500', 'svc 500');                                                           // 새로 읽기가 실패
+    // I12 의 조건: 가장 새 응답(#sv)이 세우는 중 · 끝의 증거(#bq)보다 나중에 보냄 · 더 나중 요청이 가지 않음 — 그런데 띠가 없다. 허용하는 까닭은 확인 중(I13)이고 확인 시계가 걸려 있어서다
+    const held = [[d.s.svc.no, d.s.svc.body], [d.s.base.no, d.s.base.body]].sort((a, b) => b[0] - a[0]);
+    expect([held[0][0], W.runnerOf(held[0][1]).starting, held[0][0] > bq, held[0][0] <= d.s.fence, !!d.s.base.q || !!d.s.svc.q]).toEqual([sv, true, true, true, false]);
+    expect([band(d.s), W.unsettled(d.s), plan(d.s)]).toEqual([null, true, 'check:3000']);
+    // 그 시계가 다시 읽고 세우는 중을 보이면 띠(지켜보기)로 — 서버는 세우는데 띠가 없는 채로 멈추지 않는다(I12)
+    d.do('tick'); expect(d.outPaths()).toEqual(['base', 'svc']);
+    d.do('base 500', 'svc ok *');
+    expect([wid(d.s), band(d.s)?.kind, d.s.check, W.unsettled(d.s)]).toEqual(['*', 'starting', null, false]);
+  });
   it('W10-2 — 401 은 거절이 아니다(실제로는 상태 없이 닿는다 · 상태가 붙어 와도 다음 요청이 지금 토큰이라 거절로 멈추지 않는다)', () => {
     expect([W.isDenied(401), W.isDenied(403), W.isDenied(0), W.isDenied(undefined)]).toEqual([false, true, false, false]);
   });
@@ -343,6 +365,108 @@ describe('osSecurityWatch (a) 상태 × 사건 표', () => {
     expect(wid(d.s)).toBe('r2'); expect(d.s.base.down).toBeTruthy(); expect(d.s.base.body).toBeNull();
     d.do('reloadBase', 'base 503x');
     expect(d.s.base.stale?.text).toMatch(/HTTP 503/); expect(d.s.base.err).toBeNull();
+  });
+});
+
+// ── (c) '정지 대상도 다시 시도' 의 수명(pick — 반증 12회차 W12-1 · 사용자 결정 4 · 계약 C8) ─────────────────────────────────────────────
+// 회차 글자의 '!' 는 그 회차가 선택을 실었다(retryStopped:true) · '@ms' 는 서버 시작 시각(T0 + ms — Drive 의 보낸 시각은 T0 부터 흐른다) · 'L…' 은 runner.last
+const picked = (...lines) => { const d = new Drive(); d.do('open', 'base ok -', 'svc ok -', 'pick on', ...lines); return d; };
+describe('osSecurityWatch (c) 정지 대상 선택 — 서버가 그 선택을 실은 회차를 보이면 푼다(P1 ~ P3)', () => {
+  it('W12-1 — 202 를 잃으면(답 없음) 선택 · 기다림이 남고 진행을 한 번 묻는다 · 그 /service 가 선택을 실은 회차를 보이면 풀린다(자동으로 다시 보내지 않음)', () => {
+    const d = picked('run 0');
+    expect([d.s.pick.on, !!d.s.pick.wait, W.pickPending(d.s), d.outPaths()]).toEqual([true, true, true, ['svc']]);
+    expect(d.s.pick.wait.known).toEqual([]);
+    d.do('svc ok r5:3!@1000');
+    expect([d.s.pick.on, d.s.pick.wait, W.pickPending(d.s), wid(d.s)]).toEqual([false, null, false, 'r5']);
+    // 상태 기계는 POST 를 보내지 않는다 — 내보낸 요청은 두 읽기 경로뿐(P3)
+    expect(new Set(d.sent.map((o) => o.path))).toEqual(new Set(['base', 'svc']));
+  });
+  it('W12-1 — 끝난 회차(runner.last)로도 · 503(보안 서비스 사유) 전체 현황 본문으로도 · 사람의 다시 읽기 응답으로도 푼다', () => {
+    expect(picked('run 0', 'svc ok - Lr5:100!@1000').s.pick.on).toBe(false);
+    expect(picked('run 0', 'svc 500', 'reload', 'base 503 r5:2!@500').s.pick.on).toBe(false);
+    expect(picked('run 0', 'svc 0', 'reload', 'base ok r5:9!').s.pick.on).toBe(false);
+  });
+  it('계약 C8 — 선택이 없는 다른 회차 · POST 전에 화면이 안 회차 · 보낸 시각과 동떨어진 회차로는 풀지 않는다(기다림은 남는다)', () => {
+    const other = picked('run 0', 'svc ok r5:3@1000');
+    expect([other.s.pick.on, !!other.s.pick.wait]).toEqual([true, true]);
+    // 그 회차가 끝나고 선택을 실은 다음 회차가 오면 그때 푼다(앞 회차는 남의 것 — 내 POST 는 겹침이었을 수 있다)
+    other.do('tick', 'svc ok r6:1!@60000');
+    expect(other.s.pick.on).toBe(false);
+    // POST 전에 이미 본 회차(선택을 실은 내 앞 회차 r4 — 마지막 회차로 보였음)는 이 POST 의 증거가 아니다
+    const known = new Drive(); known.do('open', 'base ok -', 'svc ok - Lr4:100!', 'pick on', 'run 0');
+    expect(known.s.pick.wait.known).toEqual(['r4']);
+    known.do('svc ok - Lr4:100!');
+    expect(known.s.pick.on).toBe(true);
+    // 끝낸 회차(본문에서는 사라짐)가 되살아나 보여도(W8-3 — 틀린 끝) 이 POST 의 것이 아니다
+    const ended = new Drive(); ended.do('open', 'base ok -', 'svc ok r4:3!@0', 'tick', 'svc ok -', 'pick on', 'run 0');
+    expect([ended.s.ended.map((x) => x.id), ended.s.pick.wait.known]).toEqual([['r4'], ['r4']]);
+    ended.do('svc ok r4:5!@0');
+    expect([wid(ended.s), ended.s.pick.on]).toEqual(['r4', true]);
+    // 202 로만 안 회차(지켜보는 중 — 본문에 아직 없음)도 이 POST 의 것이 아니다(화면은 지켜보는 동안 지금 점검을 잠그지만 상태 기계는 그 사건열도 받는다)
+    const watched = new Drive(); watched.do('open', 'base ok -', 'svc ok -', 'run 202 r9', 'pick on', 'post', 'late 0');
+    expect(watched.s.pick.wait.known).toEqual(['r9']);
+    watched.do('svc ok r9:3!@0');
+    expect(watched.s.pick.on).toBe(true);
+    // 보낸 시각 ± PICK_WINDOW_MS 밖에서 시작한 회차 — 경계 안은 풀고 밖은 둔다(서버 시계와 브라우저 시계의 차 + POST 가 가는 시간)
+    const at = (ms) => picked('run 0', `svc ok r5:1!@${ms}`).s.pick.on;
+    expect(W.PICK_WINDOW_MS).toBe(600_000);
+    expect([at(-W.PICK_WINDOW_MS), at(W.PICK_WINDOW_MS), at(-W.PICK_WINDOW_MS - 1), at(W.PICK_WINDOW_MS + 1)]).toEqual([false, false, true, true]);
+    // 시작 시각이 없거나 수가 아니면 증거가 아니다(지어내지 않음)
+    const noStart = picked('run 0'); const q = noStart.s.svc.q;
+    noStart.ev({ type: 'reply', path: 'svc', no: q.no, r: okR(svcBody({ id: 'r5', retryStopped: true, done: 1, planned: 9, started: '2026' })) });
+    expect(noStart.s.pick.on).toBe(true);
+    // retryStopped 가 true 가 아니면(참스러운 값 포함) 증거가 아니다
+    for (const v of [1, 'true', {}, null]) {
+      const t = picked('run 0'); const qq = t.s.svc.q;
+      t.ev({ type: 'reply', path: 'svc', no: qq.no, r: okR(svcBody({ ...run('r5', 1), started: T0, retryStopped: v })) });
+      expect(t.s.pick.on, String(v)).toBe(true);
+    }
+  });
+  it('W11-1 그대로 — 그 POST 의 202 는 푼다(retryStopped:true · 칸 없음) · 서버가 false 라 하면 남는다 · 시작하지 않았다는 응답은 기다림만 내린다', () => {
+    expect(picked('run 202 r9 rs').s.pick).toEqual({ on: false, wait: null });
+    expect(picked('run 202 r9').s.pick).toEqual({ on: false, wait: null });
+    expect(picked('run 202 - rs').s.pick).toEqual({ on: false, wait: null });
+    expect(picked('run 202 r9 rs0').s.pick).toEqual({ on: true, wait: null });
+    for (const l of ['run 409 busy x9', 'run 409 busy null', 'run 409 nt', 'run 503', 'run 400']) expect(picked(l).s.pick, l).toEqual({ on: true, wait: null });
+    // 그 뒤 선택을 실은 회차가 보여도(내 POST 는 시작하지 않았다 — 남의 회차) 풀지 않는다 · 남는 선택은 다음 전체 점검에 실린다
+    const busy = picked('run 409 busy x9', 'svc ok x9:3!@0');
+    expect(busy.s.pick.on).toBe(true);
+    busy.do('post'); expect(busy.s.post.retry).toBe(true);
+  });
+  it('W12-1 — 결과를 모르는 /run 응답(답 없음 · 5xx · 사유 없는 503 · 앞단이 넘긴 응답)은 진행을 한 번 묻는다 · 시작하지 않았다는 응답은 묻지 않는다(I2 동작 시험)', () => {
+    for (const l of ['run 0', 'run 500', 'run 502', 'run 503x', 'run redirect']) {
+      const d = picked(l);
+      expect([d.outPaths(), !!d.s.pick.wait, d.s.post], l).toEqual([['svc'], true, null]);
+    }
+    for (const l of ['run 503', 'run 400']) expect(picked(l).outPaths(), l).toEqual([]);
+    // 선택이 없어도 같다(서버가 회차를 시작했으면 띠가 뜬다 — 사람의 동작이라 403 이어도 한 번 · I9)
+    const d = new Drive(); d.do('open', 'base ok -', 'svc ok r1:5', 'tick', 'svc 403', 'base ok -', 'run 0');
+    expect(d.outPaths()).toEqual(['svc']);
+    // 가는 POST 가 없을 때의 결과 모름은 아무것도 바꾸지 않는다(같은 객체 — 닿지 않는 방어 길)
+    const e = new Drive(); e.do('open', 'base ok -', 'svc ok -'); const prev = e.s;
+    expect(e.do('late 0')).toBe(prev);
+  });
+  it('P3 — 사람이 선택을 바꾸면 기다림을 내린다(그 뒤 증거로 사람의 새 선택을 풀지 않음) · 대상 하나 다시 점검은 선택을 싣지도 기다림을 바꾸지도 않는다', () => {
+    const d = picked('run 0', 'svc ok -', 'pick off', 'pick on');
+    expect(d.s.pick).toEqual({ on: true, wait: null });
+    d.do('reload', 'base ok r5:3!@1000');
+    expect(d.s.pick.on).toBe(true);
+    const one = picked('run 0', 'svc 0'); const w0 = one.s.pick.wait;
+    one.do('post1'); expect([one.s.post.retry, one.s.pick.wait]).toEqual([false, w0]);
+    one.do('late 202 r7'); expect(one.s.pick).toEqual({ on: true, wait: w0 });
+    // 고르지 않았으면 전체 점검도 싣지 않는다 · 같은 값으로 바꾸면 같은 객체
+    const off = new Drive(); off.do('open', 'post'); expect([off.s.post.retry, off.s.pick.wait]).toEqual([false, null]);
+    const same = new Drive(); same.do('open'); const p0 = same.s; expect(same.do('pick off')).toBe(p0);
+    // 보내는 동안은 '모름' 이 아니다(글 — 가는 POST 가 그 기다림의 것) · 응답을 잃으면 모름
+    const fly = picked('post'); expect([!!fly.s.pick.wait, W.pickPending(fly.s)]).toEqual([true, false]);
+    fly.do('late 0'); expect(W.pickPending(fly.s)).toBe(true);
+  });
+  it('I2 — 늦게 닿은 옛 응답(대체됨)은 선택을 실은 회차를 보여도 상태를 바꾸지 않는다 · 실패 응답 본문은 증거가 아니다', () => {
+    const d = picked('run 0'); const old = d.s.svc.q.no;
+    d.do('reload');                                     // 그 /service 를 대체
+    const prev = d.s;
+    expect(d.do(`#${old} svc ok r5:3!@1000`)).toBe(prev);
+    d.do('base 500'); expect(d.s.pick.on).toBe(true);
   });
 });
 
@@ -365,9 +489,15 @@ class World {
    * bias: 확인 시계(I13 · W9-2)가 도는 길을 자주 밟게 — 도는 중에도 자주 누름 · /run 응답이 더 늦음 · 실패가 잦음(반증 10회차: 기본 세상에서는 3,000열 중 몇 번뿐).
    * anon: 이름 없는 /run 응답(runId 칸 없는 409 busy · 202)의 비율 — 어느 서버 판도 보내지 않는 꼴(반증 11회차 L-5 — 방어 길)이라 0 이면 지금 서버의 꼴만.
    */
-  constructor(seed, { bias = false, anon = null } = {}) {
+  constructor(seed, { bias = false, anon = null, pick = false } = {}) {
     this.bias = bias; this.anon = Number.isFinite(anon) ? anon : bias ? 0.5 : 0.1;
     this.rnd = prng(seed); this.now = T0; this.s = W.initWatch();
+    // pick: '정지 대상도 다시 시도' 세상(반증 12회차 W12-1 · 계약 C8) — 사람이 선택을 고르고 풂 · 대상 하나 다시 점검 · 지금 점검 응답을 잃음(서버는 처리함) ·
+    //   POST 가 서버에 닿지 않음 · 앞단 502 · 서버 회차의 시작 시각(서버 시계 — 브라우저와 ±4분 차) · 마지막 회차(runner.last). 이 세상의 결정은 따로 뽑는 난수(prk)로 —
+    //   pick 이 아닌 두 세상의 난수열 · 사건열은 그대로다(12회차 수정 전후 통계가 같음을 시험 기록에 남김)
+    this.pick = !!pick; this.prk = prng(((seed * 2654435761) ^ 0x9e3779b9) >>> 0);
+    this.skew = this.pick ? [-240_000, 0, 240_000][Math.floor(this.prk() * 3)] : 0;
+    this.runs = new Map(); this.lastRun = null; this.retryRuns = new Set(); this.pickWait = null;
     this.truth = { phase: 'idle', id: null, done: 0 }; this.nextId = 1;
     this.modes = { svc: 'ok', base: 'ok' };
     this.net = []; this.live = { base: null, svc: null }; this.snap = new Map();
@@ -376,14 +506,24 @@ class World {
     this.posts = []; this.lastEndEv = 0;   // 가는 POST /run(서버에 닿는 때 · 답하는 때 — 다른 응답 · 시계와 섞인다 · W7-1) · 마지막 끝의 증거 번호(I12)
     this.stats = { events: 0, sends: 0, ends: 0, endBySvc: 0, endByBase: 0, replace: 0, retarget: 0, seedSvc: 0, seedBase: 0, watch202: 0, watchBusy: 0, watchBusyNull: 0,
       starting: 0, unknown: 0, runBand: 0, denied: 0, race: 0, hang: 0, err: 0, autoBase: 0, latePost: 0, endedAlready: 0, freshRead: 0, hintBand: 0, noticePending: 0, noticeBound: 0,
-      checkTick: 0, checkSlow: 0, unsettled: 0, recover: 0, recoverBySvc: 0, errReload: 0, errWrite: 0, expired401: 0, runKeep: 0, n1Gone: 0, i12Check: 0 };
+      checkTick: 0, checkSlow: 0, unsettled: 0, recover: 0, recoverBySvc: 0, errReload: 0, errWrite: 0, expired401: 0, runKeep: 0, n1Gone: 0, i12Check: 0,
+      pickToggle: 0, pickRetryPost: 0, pickLost: 0, pickNever: 0, pickRelease202: 0, pickReleaseReply: 0, pickReleaseLast: 0, pickKeepRefused: 0, pickKeepOther: 0, unknownRead: 0 };
     this.fails = [];
   }
-  pick(a) { return a[Math.floor(this.rnd() * a.length)]; }
+  pickOf(a) { return a[Math.floor(this.rnd() * a.length)]; }
   truthRunner() {
     const t = this.truth;
-    if (t.phase === 'running') return { running: run(t.id, t.done), starting: false };
-    return { running: null, starting: t.phase === 'starting' };
+    const last = this.pick && this.lastRun ? { ...this.lastRun } : null;
+    const meta = this.pick && t.id ? this.runs.get(t.id) : null;
+    if (t.phase === 'running') return { running: run(t.id, t.done, meta ? { started: meta.started, retryStopped: meta.retry } : {}), starting: false, last };
+    return { running: null, starting: t.phase === 'starting', last };
+  }
+  /** 서버가 회차를 세운다(서버 시계의 시작 시각 · 선택을 실었나) — pick 세상만 기록한다. */
+  born(id, retry) { if (this.pick) { this.runs.set(id, { started: this.now + this.skew, retry: !!retry }); if (retry) this.retryRuns.add(id); } }
+  /** 회차가 끝났다 — 마지막 회차(runner.last)로. */
+  died() {
+    const t = this.truth; const meta = this.runs.get(t.id);
+    if (this.pick && t.phase === 'running' && meta) this.lastRun = { id: t.id, trigger: 'manual', started: meta.started, finished: this.now + this.skew, planned: 100, done: t.done, retryStopped: meta.retry };
   }
   bad(msg) { if (this.fails.length < 5) this.fails.push(`${msg} (step ${this.stats.events} · now +${this.now - T0}ms)`); }
   /** 사건 하나 — 실행기처럼: reduce · 불변식 검사 · out 을 보냄 · 시계를 다시 걸지 본다. */
@@ -401,7 +541,7 @@ class World {
   send(o) {
     const old = this.live[o.path];
     if (old) { old.aborted = true; if (this.rnd() < 0.15) old.race = true; }   // 대체 — 실행기가 끊는다(가끔은 끊기 전에 응답이 닿는다: race)
-    const lat = () => this.pick([0, 5, 40, 200, 700, 1500]);
+    const lat = () => this.pickOf([0, 5, 40, 200, 700, 1500]);
     const it = { path: o.path, no: o.no, sendAt: this.now, arriveAt: this.now + lat(), aborted: false, race: false, hang: !this.reliable && this.rnd() < 0.03 };
     it.replyAt = it.hang ? this.now + HANG_MS : it.arriveAt + lat();
     this.net.push(it); this.live[o.path] = it; this.stats.sends += 1;
@@ -433,8 +573,12 @@ class World {
       this.now = d.t;
       if (d.kind === 'arrive') { d.it.arrived = true; this.snap.set(d.it.no, { ...this.truthRunner(), mode: this.modes[d.it.path] }); continue; }
       if (d.kind === 'timer') { const k = this.timer.key; this.timer = null; this.dispatch({ type: 'tick', key: k }); continue; }
-      if (d.kind === 'postArrive') { this.decidePost(d.p); continue; }
-      if (d.kind === 'postReply') { this.posts = this.posts.filter((x) => x !== d.p); this.dispatch({ type: 'run', status: d.p.r.status, data: d.p.r.data }, { postTruth: d.p.truth, postNo: d.p.no, created: d.p.created, idle: d.p.idle }); continue; }
+      if (d.kind === 'postArrive') {
+        // 서버에 닿지 않은 POST(pick 세상) — 서버는 아무것도 하지 않고 화면은 답을 받지 못한다
+        if (d.p.never) { d.p.arrived = true; d.p.r = { status: 0, data: null }; d.p.truth = this.truthRunner(); } else this.decidePost(d.p);
+        continue;
+      }
+      if (d.kind === 'postReply') { this.posts = this.posts.filter((x) => x !== d.p); this.dispatch({ type: 'run', status: d.p.r.status, data: d.p.r.data }, { postTruth: d.p.truth, postNo: d.p.no, created: d.p.created, idle: d.p.idle, retry: d.p.retry }); continue; }
       const it = d.it; this.net = this.net.filter((x) => x !== it);
       if (it.aborted && !it.race) continue;
       if (it.aborted) this.stats.race += 1;
@@ -448,20 +592,29 @@ class World {
     const sn = this.snap.get(it.no); const m = sn.mode;
     // 401 은 실제 꼴(상태 없는 실패 — api.js fetchJson · 반증 10회차 W10-2)
     if (m === '401') { this.stats.expired401 += 1; return expiredR(); }
+    // 마지막 회차(runner.last)는 pick 세상만 싣는다(그 밖은 null — 본문이 수정 전과 같다)
     if (it.path === 'svc') {
-      if (m === 'ok') return okR(svcBody(sn.running, { starting: sn.starting }));
+      if (m === 'ok') return okR(svcBody(sn.running, { starting: sn.starting, last: sn.last }));
       return m === 'net' ? failR(0) : failR(Number(m));
     }
-    if (m === 'ok') return okR(baseBody(sn.running, { starting: sn.starting }));
-    if (m === '503') return failR(503, downBody(sn.running, { starting: sn.starting }));
+    if (m === 'ok') return okR(baseBody(sn.running, { starting: sn.starting, last: sn.last }));
+    if (m === '503') return failR(503, downBody(sn.running, { starting: sn.starting, last: sn.last }));
     return m === 'net' ? failR(0) : failR(Number(m));
   }
   /** 사람이 '지금 점검' — 화면은 post 사건을 보내고 POST 를 보낸다. 서버는 POST 가 닿은 순간의 실행 상태로 정하고(runner.js startRun) 응답은 늦게 닿을 수 있다(W7-1). */
   click() {
-    this.dispatch({ type: 'post' });
-    const p = { idle: !W.runView(this.s), no: this.s.post ? this.s.post.no : null, arriveAt: this.now + this.pick([0, 0, 30, 300, 1200]), arrived: false, r: null, truth: null };
-    p.replyAt = p.arriveAt + this.pick(this.bias ? [400, 1500, 4000, 9000, 15000] : [0, 0, 50, 400, 1500, 4000, 9000]);
+    // 전체 점검 · 대상 하나 다시 점검(pick 세상만 — 그 밖은 늘 전체 · 선택이 꺼져 있어 본문은 같다)
+    const full = this.pick ? this.prk() < 0.8 : true;
+    this.dispatch({ type: 'post', full });
+    const p = { idle: !W.runView(this.s), no: this.s.post ? this.s.post.no : null, retry: this.s.post?.retry === true, arriveAt: this.now + this.pickOf([0, 0, 30, 300, 1200]), arrived: false, r: null, truth: null };
+    p.replyAt = p.arriveAt + this.pickOf(this.bias ? [400, 1500, 4000, 9000, 15000] : [0, 0, 50, 400, 1500, 4000, 9000]);
     if (p.replyAt > this.now) this.stats.latePost += 1;
+    if (this.pick) {
+      p.lose = this.prk() < 0.15; p.never = !p.lose && this.prk() < 0.04; p.gw = !p.lose && !p.never && this.prk() < 0.04;
+      if (p.lose || p.never || p.gw) this.stats.pickLost += 1;
+      if (p.never) this.stats.pickNever += 1;
+    }
+    if (p.retry) { this.pickWait = { no: p.no, created: null }; this.stats.pickRetryPost += 1; }
     this.posts.push(p);
   }
   decidePost(p) {
@@ -474,16 +627,25 @@ class World {
       const x = this.rnd();
       if (x < 0.15) r = { status: 409, data: { ok: false, error: 'no-targets', skipped: {} } };
       else if (x < 0.2) r = { status: 503, data: { ok: false, error: 'registry-unreadable' } };
-      else { const id = `r${this.nextId++}`; this.truth = { phase: 'running', id, done: 0 }; p.created = id; r = { status: 202, data: this.rnd() < anon ? { ok: true, planned: 100 } : { ok: true, runId: id, planned: 100 } }; }
+      else {
+        const id = `r${this.nextId++}`; this.truth = { phase: 'running', id, done: 0 }; p.created = id; this.born(id, p.retry);
+        r = { status: 202, data: this.rnd() < anon ? { ok: true, planned: 100 } : { ok: true, runId: id, planned: 100 } };
+        // pick 세상: 202 에 그 회차가 선택을 실었는지(계약 C8 — 칸이 없는 응답도 가끔 · 그때는 202 를 시작의 증거로)
+        if (this.pick && this.prk() >= 0.2) r.data.retryStopped = p.retry;
+        if (p.retry && this.pickWait && this.pickWait.no === p.no) this.pickWait.created = id;
+      }
     }
+    // 응답을 잃음 · 앞단 502(pick 세상) — 서버는 위에서 처리했다(회차를 세웠을 수 있다)
+    if (p.lose) r = { status: 0, data: null };
+    else if (p.gw) r = { status: 502, data: null };
     p.r = r; p.truth = this.truthRunner();
   }
   truthStep() {
     const t = this.truth; const x = this.rnd();
     if (t.phase === 'idle') { if (x < 0.5) this.truth = { phase: 'starting', id: null, done: 0 }; return; }
-    if (t.phase === 'starting') { this.truth = x < 0.7 ? { phase: 'running', id: `r${this.nextId++}`, done: 0 } : { phase: 'idle', id: null, done: 0 }; return; }
+    if (t.phase === 'starting') { this.truth = x < 0.7 ? { phase: 'running', id: `r${this.nextId++}`, done: 0 } : { phase: 'idle', id: null, done: 0 }; if (this.truth.id) this.born(this.truth.id, false); return; }
     if (x < 0.7) this.truth = { ...t, done: t.done + 1 + Math.floor(this.rnd() * 30) };
-    else this.truth = { phase: 'idle', id: null, done: 0 };
+    else { this.died(); this.truth = { phase: 'idle', id: null, done: 0 }; }
   }
   /** 매 사건 뒤 불변식. */
   check(prev, next, ev, ctx) {
@@ -682,10 +844,61 @@ class World {
         }
       }
     }
+    this.checkPick(prev, next, ev, ctx);
+  }
+  /**
+   * P1 ~ P3 — '정지 대상도 다시 시도' 의 수명(반증 12회차 W12-1 · 계약 C8). 가짜 세상은 진실을 안다: 어느 회차가 이 화면의 선택을 실은 POST 로 섰는지(retryRuns) ·
+   * 기다리는 POST 가 회차를 세웠는지(pickWait.created). 상태 기계의 구현(known · 시각 폭)을 다시 쓰지 않고 뜻으로 본다.
+   */
+  checkPick(prev, next, ev, ctx) {
+    const st = this.stats;
+    // 이 응답이 화면에 보인 회차(running · last) — 본문을 받은 응답만(/service 성공 · 전체 현황 성공 · 보안 서비스 사유 503 본문)
+    const seen = ev.type === 'reply' && (ev.r?.ok || (ev.path === 'base' && ev.r?.s === 503 && ev.r?.j?.error === 'ossec-unavailable'))
+      ? [ev.r.j?.runner?.running, ev.r.j?.runner?.last].filter((x) => x && typeof x === 'object') : [];
+    // P3 — 기다림은 선택이 켜져 있을 때만 · 사람이 바꾸면 기다림이 없다
+    if (next.pick.wait && !next.pick.on) this.bad('P3 기다림인데 선택이 꺼짐');
+    if (ev.type === 'pick') { if (next.pick.wait) this.bad('P3 사람이 바꿨는데 기다림이 남음'); return; }
+    // P1 — 켜지는 것은 사람의 동작만 · 풀리는 것은 서버가 그 선택을 실은 회차를 보였을 때만
+    if (!prev.pick.on && next.pick.on) this.bad(`P1 사람의 동작 없이 선택이 켜짐(${ev.type})`);
+    if (prev.pick.on && !next.pick.on) {
+      if (ev.type === 'run') {
+        if (!(ev.status === 202 && ctx.retry && ctx.created && this.retryRuns.has(ctx.created) && ev.data?.retryStopped !== false)) this.bad(`P1 선택을 실은 회차를 세우지 않은 /run 응답(${ev.status})이 선택을 풂`);
+        else st.pickRelease202 += 1;
+      } else if (ev.type === 'reply') {
+        const hit = seen.find((x) => x.retryStopped === true && this.retryRuns.has(String(x.id)));
+        if (!hit) this.bad('P1 선택을 실은 회차를 보이지 않은 응답이 선택을 풂');
+        else { st.pickReleaseReply += 1; if (hit === ev.r.j.runner.last) st.pickReleaseLast += 1; }
+      } else this.bad(`P1 ${ev.type} 사건이 선택을 풂`);
+    }
+    // 그 POST 의 응답 — 시작하지 않음이면 기다림을 내리고 선택은 남음 · 모름이면 기다림을 두고 진행을 한 번 묻는다(P2)
+    if (ev.type === 'run' && prev.pick.wait && ctx.postNo === prev.pick.wait.no) {
+      const o = ev.status === 202 ? 'ok' : ev.status === 409 || (ev.status === 503 && typeof ev.data?.error === 'string') || (ev.status >= 400 && ev.status < 500) ? 'refused' : 'unknown';
+      if (o === 'refused') { if (next.pick.wait || next.pick.on !== prev.pick.on) this.bad('P2 시작하지 않았다는 응답인데 기다림이 남거나 선택이 바뀜'); else st.pickKeepRefused += 1; }
+      if (o === 'unknown' && next.pick.wait !== prev.pick.wait) this.bad('P2 결과를 모르는 응답이 기다림을 바꿈');
+    }
+    if (ev.type === 'run' && ev.status !== 202 && ev.status !== 409 && !(ev.status === 503 && typeof ev.data?.error === 'string') && !(ev.status >= 400 && ev.status < 500)) {
+      if (!next.out.some((o) => o.path === 'svc')) this.bad(`P2 결과를 모르는 /run 응답(${ev.status}) 뒤에 진행을 묻지 않음`);
+      else st.unknownRead += 1;
+    }
+    // P2 — 기다리는 POST 가 세운 회차를 이 사건이 보였으면(그 POST 의 202 · 그 회차가 running · last 인 응답 본문) 선택이 풀려 있다(W12-1 — 응답을 잃어도)
+    const pw = this.pickWait;
+    if (pw && pw.created) {
+      let saw = false;
+      if (ev.type === 'run' && ctx.postNo === pw.no && ev.status === 202) saw = ev.data?.retryStopped !== false;
+      if (seen.some((x) => String(x.id) === pw.created)) saw = true;
+      if (saw && next.pick.on) this.bad(`P2 선택을 실은 회차 ${pw.created} 를 봤는데 선택이 남음(W12-1)`);
+      if (!next.pick.on) this.pickWait = null;
+    }
+    // 기다리는 동안 선택이 없는 다른 회차를 봄 — 선택은 남는다(계약 C8 · 셈만)
+    if (next.pick.wait && next.pick.on && seen.some((x) => x.retryStopped === false)) st.pickKeepOther += 1;
   }
   /** 무작위 구간 — 사람 동작 · 서버 실행 상태 · 실패 방식 · 시간. */
   play(steps) {
     for (let i = 0; i < steps && !this.fails.length; i += 1) {
+      // 사람이 '정지 대상도 다시 시도' 를 고르거나 풂(pick 세상) — 화면처럼 잠기지 않았을 때만(보내는 중 · 지켜보는 회차 · 서비스 없음 · 오류 상자면 잠김 · runLocked)
+      if (this.pick && this.prk() < 0.06 && !this.posts.length && !W.runView(this.s) && !this.s.base.down && !this.s.base.err) {
+        this.dispatch({ type: 'pick', on: !this.s.pick.on }); this.pickWait = null; this.stats.pickToggle += 1; continue;
+      }
       const x = this.rnd();
       // 오류 상자의 다시 읽기도 두 경로(reload — 반증 10회차 W10-1: 예전 가짜 세상은 화면처럼 전체 현황만 보내 W9-3 이 드물었다)
       if (x < 0.08) { if (this.s.base.err) this.stats.errReload += 1; this.dispatch({ type: 'reload' }); }
@@ -693,9 +906,9 @@ class World {
       else if (x < 0.11) { if (!this.s.base.err || this.rnd() < 0.25) this.dispatch({ type: 'reloadBase' }); }
       else if (x < 0.17) { if (!this.s.base.err && !this.posts.length && (!W.runView(this.s) || this.rnd() < (this.bias ? 0.7 : 0.2))) this.click(); }
       else if (x < 0.27) this.truthStep();
-      else if (x < 0.32) this.modes.svc = this.pick(this.bias ? ['ok', 'ok', '500', '401', 'net', 'net', '403'] : ['ok', 'ok', 'ok', '500', '403', '401', 'net']);
-      else if (x < 0.35) this.modes.base = this.pick(this.bias ? ['ok', 'ok', '500', '503', '401', 'net', 'net'] : ['ok', 'ok', 'ok', 'ok', '500', '503', '403', '401', 'net']);
-      else this.advance(this.pick([0, 1, 30, 300, 1000, 3000, 6000, 12_000, 25_000]));
+      else if (x < 0.32) this.modes.svc = this.pickOf(this.bias ? ['ok', 'ok', '500', '401', 'net', 'net', '403'] : ['ok', 'ok', 'ok', '500', '403', '401', 'net']);
+      else if (x < 0.35) this.modes.base = this.pickOf(this.bias ? ['ok', 'ok', '500', '503', '401', 'net', 'net'] : ['ok', 'ok', 'ok', 'ok', '500', '503', '403', '401', 'net']);
+      else this.advance(this.pickOf([0, 1, 30, 300, 1000, 3000, 6000, 12_000, 25_000]));
     }
   }
   /**
@@ -720,7 +933,7 @@ class World {
   tail() {
     for (let i = 0; i < 60 && this.posts.length && !this.fails.length; i += 1) this.advance(500);   // 가는 POST 를 먼저(서버가 회차를 세울 수 있다)
     this.truth = { phase: 'idle', id: null, done: 0 }; this.reliable = true;   // 새 요청은 시한까지 걸리지 않는다(이미 가는 요청은 걸릴 수 있다 — 상한에 넣음)
-    this.modes = { svc: this.pick(['ok', '500', '403', 'net']), base: 'ok' };
+    this.modes = { svc: this.pickOf(['ok', '500', '403', 'net']), base: 'ok' };
     const t0 = this.now; let endAt = this.s.watch || this.s.base.err ? null : t0;
     for (let ms = 0; ms < TAIL_LIMIT_MS + 30_000 && !this.fails.length; ms += 500) { this.advance(500); if (endAt == null && !this.s.watch) endAt = this.now; }
     if (this.s.base.err) return 0;
@@ -802,5 +1015,35 @@ describe('osSecurityWatch (b) 무작위 사건열 속성 시험', () => {
     // 확인 시계가 실제로 돌고(시도) · 상한까지 다 쓴 경우도 밟는다 · 새로 읽기 · 회복 · 끝 뒤 늦은 /run 응답
     // checkSlow — 짧은 확인 세 번 뒤 36초 이어 읽기를 실제로 밟는다(L-2)
     for (const k of ['checkTick', 'checkSlow', 'freshRead', 'recover', 'recoverBySvc', 'endedAlready', 'noticePending']) expect(total[k], k).toBeGreaterThan(0);
+  }, PROP_MS);
+  // 반증 12회차 W12-5: I12 예외 길(i12Check — 확인 중이라 띠 없음을 허용 · 11회차 W11-5 다)은 기본 시드 1 ~ 13,000 의 두 세상에서 0 번이었다. 넓은 시드에서 찾은
+  // 그 길을 밟는 시드(기본 세상 37835 — 이름 없는 응답 0% 세상도 같은 시드)를 따로 돌려 실제로 밟았고 위반이 없는지 단언한다. 세상을 바꿔 이 시드가 더 밟지 않으면
+  // 이 시험이 먼저 깨진다 — 그때는 넓은 시드(OSSEC_WATCH_SEEDS)에서 다시 찾아 바꾼다. 그 길의 뜻은 (a) 'W12-5 · I12 예외 길' 사건열이 고정한다
+  it('W12-5 — I12 예외 길을 밟는 시드(기본 세상 37835)에서 그 길을 실제로 밟고 위반이 없다', () => {
+    for (const opt of [{}, { anon: 0 }]) {
+      const w = new World(37835, opt);
+      w.dispatch({ type: 'open' });
+      w.play(160);
+      if (!w.fails.length) w.tail();
+      expect(w.fails, JSON.stringify(opt)).toEqual([]);
+      expect(w.stats.i12Check, JSON.stringify(opt)).toBeGreaterThan(0);
+    }
+  });
+  // 반증 12회차 W12-1(사용자 결정 4 · 계약 C8) — 선택의 수명을 상태 기계로 옮기며 더한 세상. 위 세 세상의 사건열은 그대로다(선택 · 응답 잃음을 따로 뽑는 난수로)
+  it(`${SEEDS_LABEL} × 160단계 — 정지 대상 선택 세상(사람이 고르고 풂 · 대상 하나 다시 점검 · 지금 점검 응답을 잃음 · 서버에 닿지 않음 · 앞단 502 · 서버 시계 ±4분)에서 P1 ~ P3 와 위 불변식`, () => {
+    const total = {}; const bad = [];
+    for (let seed = SEED_RANGE[0]; seed <= SEED_RANGE[1] && bad.length < 3; seed += 1) {
+      const w = new World(seed, { pick: true });
+      w.dispatch({ type: 'open' });
+      w.play(160);
+      if (!w.fails.length) w.tail();
+      for (const [k, v] of Object.entries(w.stats)) total[k] = (total[k] || 0) + v;
+      if (w.fails.length) bad.push(`시드 ${seed}: ${w.fails.join(' / ')}`);
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[osSecurityWatch 속성 · 정지 대상 선택] ${SEEDS_LABEL} · 사건 ${total.events} · ${JSON.stringify(total)}`);
+    expect(bad, bad.join('\n')).toEqual([]);
+    // 202 로 풂 · 응답 본문(running · last)으로 풂 — 응답을 잃은 길 · 시작하지 않았다는 응답 · 선택 없는 다른 회차를 보며 기다림 · 결과 모름 뒤 진행 조회를 실제로 밟는다
+    for (const k of ['pickToggle', 'pickRetryPost', 'pickLost', 'pickNever', 'pickRelease202', 'pickReleaseReply', 'pickReleaseLast', 'pickKeepRefused', 'pickKeepOther', 'unknownRead']) expect(total[k], k).toBeGreaterThan(0);
   }, PROP_MS);
 });

@@ -373,12 +373,44 @@ describe('설치 안내 — 반증 10회차 I(단위가 못 보는 경로 · 공
 
 describe('반증 11회차 화면 글(W11-1 · W11-3 · W11-4 · W11-6 · W11-7)', () => {
   const fmt = (t) => `T${t}`;
-  it('W11-1 정지 대상 글 — 다음 전체 점검 한 번만 · 시작되면 풀린다(예전: \'이번 전체 점검\' — 상태는 남았다)', () => {
+  // 반증 12회차 W12-1: 푸는 때가 '서버가 이 선택을 실은 회차를 시작하면' 으로 바뀌었다(예전 기대값 '시작되면 이 선택은 풀립니다' 는 202 만 보던 11회차 판의 글)
+  it('W11-1 · W12-1 정지 대상 글 — 다음 전체 점검 한 번만 · 서버가 이 선택을 실은 회차를 시작하면 풀린다 · 결과를 모르면 그 사실(예전: \'이번 전체 점검\' — 상태는 남았다)', () => {
     const on = T.retryStoppedText(true);
     expect(on).toMatch(/다음 전체 ‘지금 점검’ 한 번만/);
-    expect(on).toMatch(/시작되면 이 선택은 풀립니다/);
-    expect(on).not.toMatch(/이번 전체 점검/);
+    expect(on).toMatch(/서버가 이 선택을 실은 회차를 시작하면 풀립니다/);
+    expect(on).not.toMatch(/이번 전체 점검|응답을 받지 못해/);
     expect(on.includes('`')).toBe(false);
+    const wait = T.retryStoppedText(true, true);
+    expect(wait).toMatch(/앞서 보낸 지금 점검의 응답을 받지 못해 이 선택이 실렸는지 아직 모릅니다 — 서버가 그 회차를 보이면 풀립니다\. 계정을 고친 뒤/);
+    expect(wait).toMatch(/계정을 고친 뒤/);
+    expect(wait.includes('`')).toBe(false);
+    expect(T.retryStoppedText(false, true)).toBe('');
+  });
+  it('W12-2 결과를 모르는 쓰기의 글 — 넘긴 응답 · 알아볼 수 없는 2xx 는 \'모릅니다 — 다시 읽기로 확인\' · 성공 글 없음 · 그 밖은 읽기와 같은 errorText', () => {
+    expect(T.writeUnknownText(200, true, '저장됐는지')).toBe('요청이 다른 주소로 넘겨져(HTTP 200) 저장됐는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.');
+    expect(T.writeUnknownText(200, false, '점검을 시작했는지')).toBe('응답을 알아볼 수 없어(HTTP 200) 점검을 시작했는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.');
+    expect(T.writeUnknownText(0, false, '저장됐는지')).toBe('응답이 늦거나 연결이 끊겨 저장됐는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.');
+    expect(T.writeUnknownText(undefined, false, 'x')).toMatch(/^응답이 늦거나 연결이 끊겨 x 모릅니다/);
+    expect(T.writeUnknownText(0, true, 'x')).toMatch(/^요청이 다른 주소로 넘겨져\(HTTP 0\)/);
+    expect(T.writeFailText({ status: 200, data: { ok: true, config: { rev: 2 } }, redirected: true }, 'unknown', '저장됐는지')).toMatch(/^요청이 다른 주소로 넘겨져\(HTTP 200\) 저장됐는지 모릅니다/);
+    expect(T.writeFailText({ status: 200, data: null }, 'unknown', '저장됐는지')).toMatch(/^응답을 알아볼 수 없어\(HTTP 200\)/);
+    // 넘긴 곳의 답이 2xx 가 아니어도(303 → 같은 주소의 GET 이 404 — 지금 점검) 그 쓰기의 답이 아니다 — 서버 글(errorText)이 아니라 결과 모름
+    expect(T.writeFailText({ status: 404, data: { ok: false, error: 'not-found' }, redirected: true }, 'unknown', '점검을 시작했는지')).toBe('요청이 다른 주소로 넘겨져(HTTP 404) 점검을 시작했는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.');
+    // 답이 없으면 '다시 해 보세요'(읽기의 연결 실패 글)가 아니라 모른다는 글 — 서버에 닿았으면 두 번 쓴다 · 앞단 408 · 502 · 504 도 같은 까닭 ·
+    // 그 밖의 5xx 는 처리 도중 오류(서버 글을 곁들임 — 됐는지 모른다) · 401 은 세션이 바뀐 글 · 거절은 서버 글
+    expect(T.writeFailText({ status: 0, data: null }, 'unknown', '점검을 시작했는지')).toBe('응답이 늦거나 연결이 끊겨 점검을 시작했는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.');
+    for (const st of [0, 408, 502, 504]) expect(T.writeFailText({ status: st, data: null }, 'unknown', 'x'), String(st)).toMatch(/^응답이 늦거나 연결이 끊겨 x 모릅니다/);
+    expect(T.writeFailText({ status: 0, data: null }, 'unknown', 'x')).not.toMatch(/다시 해 보세요|Failed to fetch/);
+    expect(T.writeFailText({ status: 503, data: { error: 'ossec-unavailable', message: '보안 서비스가 응답하지 않습니다' } }, 'unknown', '저장됐는지')).toBe('처리 도중 오류가 나(HTTP 503 · 보안 서비스가 응답하지 않습니다) 저장됐는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.');
+    expect(T.writeFailText({ status: 500, data: { ok: false, error: 'error', message: '보안 서비스 처리 중 오류' } }, 'unknown', '점검을 시작했는지')).toBe('처리 도중 오류가 나(HTTP 500 · 보안 서비스 처리 중 오류) 점검을 시작했는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.');
+    expect(T.writeFailText({ status: 503, data: null }, 'unknown', 'x')).toBe('처리 도중 오류가 나(HTTP 503) x 모릅니다 — 다시 읽기로 지금 값을 확인하세요.');
+    expect(T.writeUnknownText(500, false, 'x', 'ㄱ'.repeat(200)).length).toBeLessThan(160);
+    // 받지 않은 쓰기(설치 필요 503 — settingsOutcome 'refused')는 읽기와 같은 글
+    expect(T.writeFailText({ status: 503, data: { error: 'ossec-not-installed', reason: 'no-unit' } }, 'refused', 'x')).toBe(T.errorText({ status: 503, body: { error: 'ossec-not-installed', reason: 'no-unit' } }));
+    expect(T.writeFailText({ status: 401, data: { message: '세션이 만료되었습니다.' } }, 'refused', 'x')).toBe(T.SESSION_CHANGED_TEXT);
+    expect(T.writeFailText({ status: 409, data: { ok: false, message: '다른 사람이 먼저 설정을 바꿨습니다' } }, 'refused', 'x')).toBe('다른 사람이 먼저 설정을 바꿨습니다');
+    expect(T.writeFailText({ status: 200, data: { ok: false, message: '받지 않았습니다' } }, 'refused', 'x')).toBe('받지 않았습니다');
+    for (const t of [T.writeUnknownText(303, true, '저장됐는지'), T.writeFailText({ status: 200, data: null }, 'unknown', '저장됐는지')]) { expect(t).not.toMatch(/저장했습니다|등록했습니다/); expect(t.includes('`')).toBe(false); }
   });
   it('W11-3 다시 판정 주기는 서버 값(limits.lifeRejudgeHours) — 없거나 이상하면 숫자를 쓰지 않는다', () => {
     expect(T.rejudgeEveryText(24)).toBe('24시간마다');
@@ -467,6 +499,14 @@ describe('반증 11회차 S11-1 의 화면 몫 — 견준 지난 판정 시각 �
     expect(T.resumeText({ id: 'r7', resumeOf: 'r6' })).toMatch(/^ · 끊긴 앞 회차를 같은 슬롯에서 다시 돈 회차\(지난 점검 대비는 끊긴 회차를 건너뛰고 그 앞 판정과 견줌\)$/);
     for (const v of [undefined, null, '', 6, true]) expect(T.resumeText({ id: 'r7', resumeOf: v }), String(v)).toBe('');
     expect(T.resumeText(null)).toBe('');
+    // 반증 12회차 판독: 그 회차가 지금 도는 회차(진행 띠와 같은 값)이면 '다시 도는' — 끝났거나 다른 회차가 돌면 '다시 돈'(lastRunTail 의 '진행 중' 과 같은 판정)
+    expect(T.resumeText({ id: 'r7', resumeOf: 'r6', finished: null }, { id: 'r7', done: 12 })).toMatch(/^ · 끊긴 앞 회차를 같은 슬롯에서 다시 도는 회차\(/);
+    expect(T.resumeText({ id: 'r7', resumeOf: 'r6', finished: 5 }, { id: 'r7' })).toMatch(/다시 돈 회차/);
+    expect(T.resumeText({ id: 'r7', resumeOf: 'r6' }, { id: 'r8' })).toMatch(/다시 돈 회차/);
+    expect(T.resumeText({ id: 'r7', resumeOf: 'r6' }, { id: null })).toMatch(/다시 돈 회차/);
+    // lastRunTail 과 같은 판정 — '진행 중' 이면 '다시 도는'
+    const lr = { id: 'r7', resumeOf: 'r6', planned: 100 };
+    expect(T.lastRunTail(lr, { id: 'r7', planned: 100, done: 12 })).toMatch(/진행 중$/);
   });
 });
 

@@ -1349,11 +1349,12 @@ test('W11-4 — 쓰기의 401(그 요청을 보낸 뒤 토큰이 바뀜)도 세�
   await swap('w11-4-a'); put.reply(401, { ok: false, error: 'unauthorized' });
   await waitVisible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: '로그인 세션이 바뀌어 그 요청이 거절됐습니다' }, "설정 저장의 401 이 '세션이 바뀌었다' 가 아닙니다(W11-4 — 예전: '세션이 만료되었습니다.')");
   check1(!(await visible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: '세션이 만료되었습니다' })), "설정 저장의 401 에 '세션이 만료되었습니다' 가 남았습니다");
-  // 연결이 끊긴 쓰기 — 읽기의 연결 실패와 같은 글(브라우저 영문 글 'Failed to fetch' 를 싣지 않음 — 11회차 W 수정 중 발견)
+  // 연결이 끊긴 쓰기 — 브라우저 영문 글 'Failed to fetch' 를 싣지 않음(11회차 W 수정 중 발견). 반증 12회차 W12-2: 답이 없는 쓰기는 결과를 모른다 —
+  // 읽기의 연결 실패 글('…끊겼습니다 — 다시 해 보세요')이 아니라 '…끊겨 저장됐는지 모릅니다 — 다시 읽기로 확인'(예전 기대값은 읽기와 같은 글이었다)
   const put2 = api.hold('PUT /settings');
   await pane(page).locator('button', { hasText: '끔' }).first().click(); await put2.arrived;
   put2.reply('abort');
-  await waitVisible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: '응답이 늦거나 연결이 끊겼습니다' }, '연결이 끊긴 설정 저장에 연결 실패 글이 없습니다');
+  await waitVisible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: '응답이 늦거나 연결이 끊겨 저장됐는지 모릅니다' }, '연결이 끊긴 설정 저장에 결과 모름 글이 없습니다');
   check1(!(await visible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: 'Failed to fetch' })), "연결이 끊긴 설정 저장에 브라우저 영문 글 'Failed to fetch' 가 보입니다");
   const post = api.hold('POST /run');
   await head(page, '지금 점검').click(); await post.arrived;
@@ -1451,6 +1452,114 @@ test('S11-1 화면 — 칸이 없는 옛 응답이면 지금처럼(괄호 · 표
 }, (api) => {
   api.handlers['GET /'] = () => ({ status: 200, body: baseOv({}, { lastRun: { id: 'r7', trigger: 'schedule', started: T0 - 3_700_000, finished: T0 - 3_000_000, planned: 3, done: 3 } }) });
   api.handlers['GET /target'] = (e) => ({ status: 200, body: target(e.q.id, { rev: api.rev, score: 90, prevScore: 100, history: [histRow(H_NOW, 90), histRow(H_CUT, 83), histRow(H_PREV, 100)] }) });
+});
+
+// ── 반증 12회차 W12-1 · W12-2 · W12-4 · 시제 — 정지 대상 선택은 서버가 그 선택을 실은 회차를 보이면 풀림 · 쓰기 결과는 writeOutcome 한 벌 · 쓰기 성공은 전체 현황만 ──────────────
+// 이 사본에는 R · S 의 서버 칸(runner 의 retryStopped · 202 의 retryStopped — 계약 C8)이 아직 없어 응답 꼴을 흉내 낸다. 메인이 합친 뒤 실제 서버로 다시 본다
+const retryRun = (id, done) => ({ ...runOf(id, done), retryStopped: true });
+test('W12-1 — 정지 대상 선택: 202 를 잃어도 서버가 그 선택을 실은 회차를 보이면 풀린다 · 선택 없는 다른 회차로는 풀지 않고 아직 모른다고 밝힌다 · 자동으로 다시 보내지 않는다', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await settle(page);
+  let running = null;
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(running, null) });
+  api.handlers['GET /'] = () => ({ status: 200, body: base({ running }) });
+  // ① 응답을 잃음 — 서버는 그 선택을 실은 r5 를 시작했다. 화면은 진행을 한 번 묻고(사람의 동작) 그 회차를 보면 푼다
+  await runBox(page).check(); await settle(page);
+  let post = api.hold('POST /run');
+  await head(page, '지금 점검').click(); await post.arrived;
+  const s0 = api.count('GET /service');
+  running = retryRun('r5', 3);
+  post.reply('abort');
+  await api.waitCount('GET /service', s0 + 1).catch(() => { throw new Fail('결과를 모르는 지금 점검 뒤에 진행을 묻지 않았습니다(W12-1)'); });
+  await waitVisible(page, '.oss-run', { hasText: '3 / 100대' }, '응답을 잃은 뒤 진행 조회가 서버의 회차를 띠로 보이지 않았습니다');
+  await settle(page, 6);
+  check1(!(await runBox(page).isChecked()), '서버가 그 선택을 실은 회차를 보였는데 선택이 남았습니다(W12-1 — 다음 전체 점검에 또 실린다)');
+  check1(!(await visible(page, '.oss > p.oss-dim', { hasText: '정지 대상도 다시 시도 —' })), '선택이 풀렸는데 정지 대상 글이 남았습니다');
+  running = null;
+  await fireNext(page, api, 'GET /service', '/service'); await waitHidden(page, '.oss-run');
+  check1(api.count('POST /run') === 1, `응답을 잃은 지금 점검을 스스로 다시 보냈습니다(POST ${api.count('POST /run')}번)`);
+  api.handlers['POST /run'] = () => ({ status: 409, body: { ok: false, error: 'no-targets', message: '점검할 대상이 없습니다', skipped: {} } });
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 2); await settle(page, 6);
+  // ② 응답을 잃음 — 서버가 보인 것은 선택이 없는 다른 회차(주기 — 내 POST 는 겹침이었다). 선택은 남고 '아직 모른다' 를 밝힌다(계약 C8)
+  delete api.handlers['POST /run'];
+  await runBox(page).check(); await settle(page);
+  post = api.hold('POST /run');
+  await head(page, '지금 점검').click(); await post.arrived;
+  running = { ...runOf('s1', 4), trigger: 'schedule' };
+  post.reply('abort');
+  await waitVisible(page, '.oss-run', { hasText: '4 / 100대' }, '응답을 잃은 뒤 진행 조회가 서버의 회차를 띠로 보이지 않았습니다');
+  await settle(page, 6);
+  check1(await runBox(page).isChecked(), '선택이 없는 다른 회차를 봤는데 선택이 풀렸습니다(계약 C8 — 내 선택은 쓰이지 않았다)');
+  await waitVisible(page, '.oss > p.oss-dim', { hasText: '응답을 받지 못해 이 선택이 실렸는지 아직 모릅니다' }, '결과를 모르는 동안의 글이 없습니다');
+  // 그 회차가 끝난 뒤 다시 누르면 선택이 실리고, 그 202(retryStopped:true)가 푼다
+  running = null;
+  await fireNext(page, api, 'GET /service', '/service'); await waitHidden(page, '.oss-run');
+  check1(await runBox(page).isChecked(), '회차가 끝났는데 선택이 풀렸습니다');
+  api.handlers['POST /run'] = () => ({ status: 202, body: { ok: true, started: true, runId: 'r7', planned: 100, skipped: {}, retryStopped: true } });
+  await head(page, '지금 점검').click(); await api.waitCount('POST /run', 4); await settle(page, 6);
+  check1(!(await runBox(page).isChecked()), '선택을 실은 회차의 202(retryStopped:true)인데 선택이 남았습니다');
+  const got = bodies(api, 'POST /run');
+  const want = ['{"retryStopped":true}', '{}', '{"retryStopped":true}', '{"retryStopped":true}'];
+  check1(JSON.stringify(got) === JSON.stringify(want), `지금 점검 본문이 다릅니다 — ${got.join(' · ')}(기대 ${want.join(' · ')} — W12-1)`);
+});
+
+test('W12-2 — 쓰기의 결과는 writeOutcome 한 벌: 앞단이 303 으로 넘긴 PUT(같은 주소의 GET 200) · JSON 아닌 200 · 넘긴 지금 점검은 성공 글이 아니라 \'모릅니다 — 다시 읽기로 확인\'', async ({ page, api }) => {
+  let mode = '303';
+  await page.route((u) => u.pathname === '/api/tools/os-security/settings' || u.pathname === '/api/tools/os-security/run', async (route) => {
+    const m = route.request().method();
+    if ((m !== 'PUT' && m !== 'POST') || !mode) return route.fallback();
+    if (mode === '303') return route.fulfill({ status: 303, headers: { location: new URL(route.request().url()).pathname } });
+    return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>maintenance</body></html>' });
+  });
+  const note = () => pane(page).locator('.oss-msg').allInnerTexts();
+  // 설정 저장 — 303 → 같은 주소의 GET(설정 본문 200)
+  await tab(page, '설정 · 예외'); await api.waitCount('GET /settings', 1); await settle(page);
+  await pane(page).locator('button', { hasText: /^저장$/ }).first().click();
+  await waitVisible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: '요청이 다른 주소로 넘겨져' }, '303 으로 넘긴 설정 저장에 결과 모름 글이 없습니다(W12-2)');
+  check1(!(await note()).some((t) => /저장했습니다/.test(t)), `서버가 저장하지 않았는데 '저장했습니다' 가 떴습니다(${(await note()).join(' | ')})`);
+  check1(api.count('PUT /settings') === 0, `가짜 서버가 PUT 을 받았습니다(${api.count('PUT /settings')})`);
+  // JSON 이 아닌 200(앞단의 안내 쪽)
+  mode = 'html';
+  await pane(page).locator('button', { hasText: '끔' }).first().click();
+  await waitVisible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: '응답을 알아볼 수 없어(HTTP 200)' }, 'JSON 이 아닌 200 에 결과 모름 글이 없습니다(W12-2)');
+  check1(!(await note()).some((t) => /vc-one — 끔/.test(t)), '서버 답이 JSON 이 아닌데 바꾸기 성공 글이 떴습니다');
+  // 대상 상세의 예외 등록 — 303
+  mode = '303';
+  await tab(page, '대상별'); await page.locator('.oss-row', { hasText: 'vm-a' }).click(); await waitVisible(page, '.oss-detail .oss-kpis');
+  await page.locator('.oss-detail button', { hasText: '예외 등록' }).first().click(); await settle(page);
+  await page.locator('.oss-form .oss-field', { hasText: '사유' }).locator('input').fill('시험 사유'); await settle(page);
+  await page.locator('.oss-form button', { hasText: /^저장$/ }).click();
+  await waitVisible(page, '.oss-detail .oss-msg', { hasText: '요청이 다른 주소로 넘겨져' }, '303 으로 넘긴 예외 등록에 결과 모름 글이 없습니다(W12-2)');
+  check1(!(await page.locator('.oss-detail .oss-msg').allInnerTexts()).some((t) => /예외를 등록했습니다/.test(t)), "서버가 저장하지 않았는데 '예외를 등록했습니다' 가 떴습니다");
+  check1(await visible(page, '.oss-detail .oss-form'), '결과를 모르는데 폼이 닫혔습니다(다시 하려면 다시 써야 한다)');
+  // 지금 점검 — 303(같은 주소의 GET 은 404) · 결과 모름 글 · 진행을 한 번 묻는다
+  const v0 = api.count('GET /service');
+  await head(page, '지금 점검').click();
+  await waitVisible(page, '.oss > .oss-msg', { hasText: '점검을 시작했는지 모릅니다' }, '넘긴 지금 점검에 결과 모름 글이 없습니다(W12-2)');
+  await api.waitCount('GET /service', v0 + 1).catch(() => { throw new Fail('결과를 모르는 지금 점검 뒤에 진행을 묻지 않았습니다'); });
+  check1(!(await visible(page, '.oss > .oss-msg', { hasText: '점검을 시작했습니다' })), '넘긴 지금 점검에 시작 글이 떴습니다');
+  mode = null;
+});
+
+test('W12-4 — /service 가 403 인 동안 쓰기 성공은 전체 현황만 다시 읽는다(/service 는 사람의 다시 읽기에만 — I9 · reloadBase)', async ({ page, api }) => {
+  await api.waitCount('GET /service', 1); await api.waitCount('GET /', 1); await settle(page);
+  await tab(page, '설정 · 예외'); await api.waitCount('GET /settings', 1); await settle(page);
+  const v0 = api.count('GET /service'); const b0 = api.count('GET /');
+  await pane(page).locator('button', { hasText: '끔' }).first().click();
+  await waitVisible(page, '.oss-pane:not([hidden]) .oss-msg', { hasText: 'vc-one — 끔' }, '설정 저장이 성공하지 않았습니다');
+  await api.waitCount('GET /', b0 + 1); await settle(page, 10);
+  check1(api.count('GET /service') === v0, `/service 403 인데 쓰기 성공이 /service 를 다시 물었습니다(${api.count('GET /service') - v0}번 — W12-4)`);
+  // 사람의 다시 읽기는 /service 도 묻는다
+  await head(page, '다시 읽기').click(); await api.waitCount('GET /service', v0 + 1);
+}, (api) => { api.handlers['GET /service'] = () => ({ status: 403, body: { ok: false, error: 'forbidden' } }); });
+
+test('W12 판독 — 한 번 더 도는 회차가 도는 중이면 마지막 회차 줄은 \'다시 도는 회차\'', async ({ page }) => {
+  await waitVisible(page, '.oss-run');
+  const line = await el(page, 'p.oss-dim', { hasText: '마지막 회차:' }).innerText();
+  check1(/12 \/ 100대 · 진행 중 · 끊긴 앞 회차를 같은 슬롯에서 다시 도는 회차/.test(line), `도는 중인데 '다시 도는 회차' 가 아닙니다('${line}')`);
+}, (api) => {
+  const r = { ...runOf('r1', 12), trigger: 'schedule' };
+  api.handlers['GET /service'] = () => ({ status: 200, body: svcBody(r, null) });
+  api.handlers['GET /'] = () => { const b = base({ running: r }); b.overview.lastRun = { id: 'r1', trigger: 'schedule', started: r.started, finished: null, planned: 100, done: 0, cut: false, resumeOf: 'r0', skipped: {}, note: '' }; return { status: 200, body: b }; };
 });
 
 // ── 실행 ────────────────────────────────────────────────────────────────────────────────────────────────
