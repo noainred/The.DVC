@@ -232,7 +232,7 @@ export function registerOpsRoutes(centralRouter, deps) {
     if (!id) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다(글자).' });
     const { completeOnefsOp } = await import('../../onefs/edgeOps.js');
     const r = completeOnefsOp(id, req.centralAuth.agent, req.body?.result);
-    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason });
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });
     res.json(r);
   });
 

@@ -74,11 +74,12 @@ export default function IsilonOnefsTool() {
   }, [devices, devId]);
   useEffect(() => { try { if (devId) localStorage.setItem(DEV_KEY, devId); } catch { /* */ } }, [devId]);
   // 변경 작업 열림 — 남은 시간 표시 · 시한이 지나면 닫는다
+  //   폴링이 아니라 시계 하나(다음 15초 또는 닫히는 시각까지 한 번 — 다시 그린 뒤 다음 것을 잡는다)
   useEffect(() => {
     if (!writeUntil) return undefined;
-    const t = setInterval(() => { const n = Date.now(); setNow(n); if (n >= writeUntil) setWriteUntil(0); }, 15_000);
-    return () => clearInterval(t);
-  }, [writeUntil]);
+    const t = setTimeout(() => { const n = Date.now(); setNow(n); if (n >= writeUntil) setWriteUntil(0); }, Math.max(250, Math.min(15_000, writeUntil - Date.now())));
+    return () => clearTimeout(t);
+  }, [writeUntil, now]);
 
   const menus = cat?.menus || [];
   const menu = menus.find((m) => m.key === menuKey) || null;
