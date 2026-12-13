@@ -153,7 +153,9 @@ export function runnerStatus() {
   // starting: 회차를 세우는 중(설정 읽기 · 시작 기록 — 아직 running 이 없음). 그동안 '지금 점검' 은 409 busy 에 runId null 을 받으므로, 화면이 이 칸으로
   //   '아직 시작 중 — 끝난 것이 아니다' 를 안다(화면 반증 5회차 W5-1: runId null 이면 첫 /service 의 '안 돎' 을 끝으로 판정해 그 뒤 도는 회차를 몰랐다).
   //   시작이 대상 0 · 막힘(등록부 · 계정 못 읽음 · 길 바뀜)으로 끝나도 startRun 의 finally 가 내린다.
-  return { running: r ? { id: r.id, trigger: r.trigger, actor: r.actor, started: r.started, planned: r.planned, done: r.done } : null, last: state.last, starting: !!state.starting && !r };
+  // 12회차 계약 C8: retryStopped — 이 회차에 '정지 대상도 다시 시도' 가 실렸나(수동 전체 회차에 실렸을 때만 true) · 회차 id · started · trigger 와 함께(화면이 202 를 잃어도 서버의 회차로 안다)
+  //   clientRef — 화면이 그 POST 에 실은 표지(형식 밖이면 null · 메모리 상태만 — 서비스 회차 기록에는 쓰지 않음 · 메인 결정 '시계 비교 대신 표지 대조')
+  return { running: r ? { id: r.id, trigger: r.trigger, actor: r.actor, started: r.started, planned: r.planned, done: r.done, retryStopped: r.retryStopped === true, clientRef: r.clientRef ?? null } : null, last: state.last, starting: !!state.starting && !r };
 }
 
 /**
@@ -164,7 +166,10 @@ export function runnerStatus() {
  * 10회차 C4(사용자 결정 '정지 VM 은 기본 건너뜀'): retryStopped — 수동 전체 회차가 VM 단위 계정 정지 대상도 시도할 것인가(기본 아니오 · 실패 코드 vm-stopped 로 건너뜀).
  *   대상을 고른 회차(targetIds — '이 대상만 다시')는 이 값과 무관하게 시도한다. 주기 회차는 늘 건너뛴다.
  */
-export async function startRun({ trigger = 'manual', actor = '', targetIds = null, now = () => Date.now(), expectMode = null, sendPresence = true, retryStopped = false } = {}) {
+/** 12회차 계약 C8 보강: 화면이 만든 표지(clientRef) 형식 — 밖이면 버린다(null). */
+export const CLIENT_REF_RE = /^[A-Za-z0-9_-]{8,40}$/;
+export const clientRefOf = (v) => (typeof v === 'string' && CLIENT_REF_RE.test(v) ? v : null);
+export async function startRun({ trigger = 'manual', actor = '', targetIds = null, now = () => Date.now(), expectMode = null, sendPresence = true, retryStopped = false, clientRef = null } = {}) {
   // 가드는 **동기로 먼저** 세운다 — 아래 await(설정 읽기 · 회차 기록) 사이에 두 번째 요청이 끼어 둘 다 시작하던 틈(동시 클릭 · 주기와 수동이 겹침)
   if (state.running || state.starting) return { ok: false, reason: 'busy', runId: state.running?.id ?? null };
   // 주기 확인(ossecTick)이 본 길과 지금의 길이 다르면 시작하지 않는다 — 다른 서비스의 주기 설정으로 이 서비스에 회차를 만들지 않게(반증 3b-2).
@@ -214,7 +219,9 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
       return { ok: false, reason: 'no-targets', runId: null, skipped, presence };
     }
     await call('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped });
-    run = { id, trigger, actor, selected: Array.isArray(targetIds) && targetIds.length > 0, retryStopped: retryStopped === true, started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS, mode, demo, call, stopped: null, halt: null };
+    const selected = Array.isArray(targetIds) && targetIds.length > 0;
+    // C8: retryStopped 는 수동 전체 회차에만 뜻이 있다(고른 대상 회차는 이 값과 무관하게 시도 · 주기는 늘 건너뜀 — 10회차 C4) — 그 밖에는 false 로 돌려준다
+    run = { id, trigger, actor, selected, retryStopped: retryStopped === true && trigger === 'manual' && !selected, clientRef: clientRefOf(clientRef), started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS, mode, demo, call, stopped: null, halt: null };
     state.running = run;
   } finally { state.starting = false; }
   const p = executeRun(run, sel.targets, cfg, { now }).catch((e) => {
@@ -241,7 +248,7 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
           /* 그 밖: 서비스가 없으면 회차 끝 기록만 빠진다 */
         }
       }
-      state.last = { id, trigger, started: run.started, finished: now(), planned: run.planned, done: run.done };
+      state.last = { id, trigger, started: run.started, finished: now(), planned: run.planned, done: run.done, retryStopped: run.retryStopped === true, clientRef: run.clientRef ?? null };
       state.running = null;
     });
   return { ok: true, runId: id, planned: sel.targets.length, skipped, done: p };
@@ -407,12 +414,18 @@ async function executeRun(run, targets, cfg, { now }) {
     planned: planAccounts(targets, (t) => credsFor(cred, t)),
     regIds,
     now,
+    manual,   // 12회차: 식힘이 지난 굳은 끊김 — 주기는 건너뛰고(account) 수동은 한 번 시도(authGuard 규칙 3)
     hooks: {
       onCheck: () => { run.acctChecks = (run.acctChecks || 0) + 1; },
       onCut: cutOf,
       onVcStop: (id) => { (run.vcNoBasis = run.vcNoBasis || new Set()).add(id); },
     },
   });
+  // 12회차: 포탈 전체 장부에서 떨어지는 것은 회차가 어떤 길로 끝나든(아래 finally — 마지막 실행이면 그 계정의 마당이 끝난다)
+  try {
+    return await executeVcs();
+  } finally { acct.close(); }
+  async function executeVcs() {
   /*
    * 4회차 R3-B 순서: ① vCenter 안 대상 순서를 회차마다 섞는다(deps.random — 이름순 앞쪽에 계정이 다른 VM 이 몰려 있으면 매번 첫 3대가 거부라
    * '근거 없음' 정지가 났다). ② 수동 전체 회차(대상 id 를 주지 않은 수동): 10회차 C4(사용자 결정 '정지 VM 은 기본 건너뜀') — VM 정지 기록이 있는(같은 자격) 대상은
@@ -560,6 +573,8 @@ async function executeRun(run, targets, cfg, { now }) {
           // 계정 끊김(회차 안 · 계정 식힘)이 먼저 — 그 계정 전체가 멈춘 것이 사실이다. 그다음이 그 vCenter 만의 정지(회차 안 · 30분 식힘 — 수동에도)
           const bw = acct.blockedWhy(gate, vcId, creds);
           if (bw) {
+            // 12회차: 굳은 끊김(확인해도 거부 · 어디서도 안 통함)이 이어지는 동안 주기 회차는 그 계정 전체를 건너뛴다 — 계정 정지와 같은 사유(기록도 남는다 · D5)
+            if (bw.why === 'acct-stopped') { await ingest(run, t, { failure: { code: 'auth-stopped' } }); return; }
             if (bw.why === 'tripped' || bw.why === 'acct-cool') {
               // 7회차 R6-L1: 계정 식힘으로 건너뛴 수동 회차도 노트에 — 몇 대 · 언제부터 다시(이 회차에서 끊긴 것(tripped)은 '회차를 끊음' 노트가 따로 있다)
               if (bw.why === 'acct-cool' && manual) { run.acctCoolSkips = (run.acctCoolSkips || 0) + 1; run.acctCoolUntil = Math.max(run.acctCoolUntil || 0, bw.until); }
@@ -604,7 +619,7 @@ async function executeRun(run, targets, cfg, { now }) {
                 // 계정 거부 기록(VM 정지 · 식힘 · 계정 정지)은 **회차가 멈췄어도 남긴다** — 결과 저장만 건너뛴다(반증 3c-1 — 계정 잠금 규칙 회귀)
                 cred.at = -Infinity;   // R2-M2: 거부되면 다음 대상은 게스트 계정 설정을 다시 읽는다(관리자가 고친 암호를 바로 쓰게)
                 gpuAuthGuard.markAuthStopped(stopId, dev, e.message);
-                await acct.reject(gate, vcId, e.message);   // 상태 기계 — 문 닫기 · vCenter 근거 없음 정지 · 확인 · 끊김
+                await acct.reject(gate, vcId, e.message, t.vmId);   // 상태 기계 — 문 닫기 · vCenter 근거 없음 정지 · 확인 · 끊김(서로 다른 VM 셈 — 12회차 R12-M1)
                 if (run.halt) throw run.halt;
                 await ingest(run, t, { failure: { code: 'guest-auth' } });
               } else {
@@ -677,6 +692,7 @@ async function executeRun(run, targets, cfg, { now }) {
   if (acct.retried.size) run.retriedVc = acct.retried.size;
   state.unfinishedVc = new Set([...unfinished, ...broken, ...(run.vcPaused?.keys() || []), ...(run.vcLost?.keys() || [])]);   // 모두 다음 회차에 앞으로
   return runNote({ run, unfinished, broken, vcNames, now });
+  }
 }
 
 /**
@@ -712,7 +728,10 @@ export function runNote({ run, unfinished, broken, vcNames, now }) {
   if (run.vcLost?.size) notes.push(`vCenter 세션이 끊겨 ${run.vcLost.size}곳에서 대상 ${sumOf(run.vcLost)}개를 돌지 못함(지난 결과 유지 · 다음 회차에 앞으로)`);
   if (run.vcPaused?.size) notes.push(`회차 도중 점검중 · 위임 · 끔이 된 vCenter ${run.vcPaused.size}곳의 대상 ${sumOf(run.vcPaused)}개를 시작하지 않음(지난 결과 유지)`);
   if (run.stopsUnread) notes.push(`정지 기록 파일을 읽지 못해 결과를 넣지 않은 대상 ${run.stopsUnread}개(지난 결과 유지)`);
-  if (run.retriedVc) notes.push(`멈춰 있던 vCenter ${run.retriedVc}곳을 한 번 다시 시도(다시 거부되면 수동 회복)`);
+  // 12회차 R12-L3: 수동 회차는 주기의 '한 번 다시' 가 아니다(사용자 결정 2026-12-12 '수동 회차에도 probation' — 첫 통함까지 하나씩)
+  if (run.retriedVc) notes.push(run.trigger === 'manual'
+    ? `멈춰 있던 vCenter ${run.retriedVc}곳은 첫 통함까지 대상을 하나씩 시도(다시 거부되면 그 vCenter 는 수동 회복)`
+    : `멈춰 있던 vCenter ${run.retriedVc}곳을 한 번 다시 시도(다시 거부되면 수동 회복)`);
   if (run.vmStoppedSkips) notes.push(`게스트 계정 거부로 멈춘 VM ${run.vmStoppedSkips}개는 건너뜀('정지 대상도 다시 시도' 로 시도)`);
   const fails = Object.entries(run.fails || {}).filter(([k]) => k !== 'vc-session').sort((a, b) => b[1] - a[1]);
   if (fails.length) notes.push(`실행 실패 ${fails.reduce((a, [, n]) => a + n, 0)}대(${fails.slice(0, 2).map(([k, n]) => `${FAIL_KIND_TEXT[k] || k} ${n}`).join(' · ')} — 포탈 로그 [ossec])`);

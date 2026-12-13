@@ -84,9 +84,29 @@ describe('guestAuthLines (F2)', () => {
     expect(mix[1]).toContain('VM 4대');
     const old = guestAuthLines({ breakerSkipped: 3 }, { now: NOW });
     expect(old.join(' ')).not.toContain('연속');
-    expect(old[0]).toContain('멈춘 지 30분이 지나면');
+    // 12회차 C9: 식힘 길이는 응답 값(coolMin) — 값을 싣지 않은 옛 기록이면 수를 지어내지 않는다(예전 기대 '멈춘 지 30분이 지나면' 은 글에 박은 수였다)
+    expect(old[0]).toContain('식힘이 끝나면');
+    expect(old[0]).not.toMatch(/\d+분/);
+    expect(guestAuthLines({ breakerSkipped: 3, coolMin: 30 }, { now: NOW })[0]).toContain('멈춘 지 30분이 지나면');
     expect(guestAuthLines({ breakerTripped: [1], breakerSkipped: 3 }, { now: NOW })[0]).toContain('연속 3회라 남은 VM 3대');
-    expect(guestAuthLines({ breaker: { tripped: [], skipped: 2, cool: 2 } }, { now: NOW })[0]).toContain('멈춘 지 30분이 지나면');
+    expect(guestAuthLines({ breaker: { tripped: [], skipped: 2, cool: 2 } }, { now: NOW })[0]).toContain('식힘이 끝나면');   // 12회차 C9 — 값이 없으면 수를 지어내지 않는다
+    expect(guestAuthLines({ breaker: { tripped: [], skipped: 2, cool: 2, coolMin: 30 } }, { now: NOW })[0]).toContain('멈춘 지 30분이 지나면');
+  });
+
+  // 12회차 R12-L1 · C9(포탈 전체 장부): 같은 계정을 쓰는 실행 · 도구가 함께 센다 — 이 실행의 거부가 든 끊김만 '연속 N회라', 다른 실행이 낸 것은 식힘 · 식힘 길이는 응답 값
+  it('식힘 길이는 응답 값(coolMin · breaker.coolMin)을 쓴다 — 30 을 박지 않는다 · 끊김만 있고 남은 VM 0 이면 "남은 VM 0대" 를 말하지 않는다 · 이 실행의 거부 포함을 밝힌다', () => {
+    const os = guestAuthLines({ breakerSkipped: 2, breakerCool: 2, coolMin: 45 }, { now: NOW });
+    expect(os[0]).toContain('멈춘 지 45분이 안 되어');
+    expect(os[0]).toContain('멈춘 지 45분이 지나면');
+    expect(os[0]).not.toContain('30분');
+    const gs = guestAuthLines({ breaker: { tripped: [], skipped: 1, cool: 1, coolMin: 20, coolUntil: NOW - 1 } }, { now: NOW });
+    expect(gs[0]).toContain('지금은 다시 시도할 수 있습니다(20분이 지났습니다)');
+    expect(gs[0]).toContain('다른 실행 · 도구가 멈췄을 수 있습니다');
+    const zero = guestAuthLines({ breaker: { threshold: 3, tripped: [{ kind: 'nobasis' }], skipped: 0 } }, { now: NOW });
+    expect(zero).toHaveLength(1);
+    expect(zero[0]).not.toContain('남은 VM 0대');
+    expect(zero[0]).toContain('그 계정(또는 그 vCenter)을 멈췄습니다');
+    expect(guestAuthLines({ breakerTripped: [1], breakerSkipped: 4 }, { now: NOW })[0]).toContain('이 실행의 거부 포함');
   });
 
   it('정지 기록 파일을 못 읽어 조사하지 않은 VM(vmUnread) — 인증 실패라고 말하지 않는다', () => {
@@ -132,6 +152,7 @@ describe('문구 위생', () => {
       vcAuthSkipNote([{ vcenterId: 'vc1' }], { manual: '지금 수집' }),
       ...guestAuthLines({ vcStopped: [{ vcenterId: 'v' }], jobStopped: { attempts: 1 }, breaker: { tripped: [1], skipped: 2 }, vmStopped: 1, vmSkipped: 1 }, { manual: '지금' }),
       ...guestAuthLines({ breaker: { tripped: [], skipped: 2, cool: 2, coolUntil: NOW + 60_000 }, vmUnread: 1 }, { now: NOW }),
+      ...guestAuthLines({ breaker: { tripped: [1], skipped: 0, coolMin: 30 }, breakerCool: 1, breakerSkipped: 1 }, { now: NOW }),
       mailAuthStopText(stop, NOW),
       netmonStopBadge({ A: stop }, NOW).title,
     ].join('\n');

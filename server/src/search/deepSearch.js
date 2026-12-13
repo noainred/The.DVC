@@ -112,12 +112,18 @@ export const slimVm = (v) => ({
 
 const shq = (s) => `'${String(s).replace(/'/g, "'\\''")}'`; // 셸 작은따옴표 안전
 
-function probeScript(probe, isWindows) {
+/*
+ * 12회차 R12-L2: Windows 배치의 실행 파일은 절대 경로로 부른다(작업 폴더를 주지 않는 게스트 프로그램 — cmd 가 이름만 준 실행 파일을 작업 폴더에서 먼저 찾는다 · 실기 미확인).
+ * nvidia-smi 는 드라이버 판에 따라 System32(DCH) 또는 NVSMI 폴더(옛 드라이버) — gpu/guestops.js 의 두 자리와 같다. `where` 는 PATH 를 뒤지므로 쓰지 않는다.
+ */
+const WIN_TASKLIST = '"%SystemRoot%\\System32\\tasklist.exe"';
+const WIN_FINDSTR = '"%SystemRoot%\\System32\\findstr.exe"';
+export function probeScript(probe, isWindows) {
   if (isWindows) {
-    if (probe.type === 'gpuDriver') return '@echo off\r\nwhere nvidia-smi >nul 2>&1 && (echo MATCH & nvidia-smi -L) || echo NOMATCH\r\n';
+    if (probe.type === 'gpuDriver') return '@echo off\r\nset "NV=%SystemRoot%\\System32\\nvidia-smi.exe"\r\nif not exist "%NV%" set "NV=%ProgramFiles%\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe"\r\nif exist "%NV%" (echo MATCH & "%NV%" -L) else echo NOMATCH\r\n';
     // cmd.exe 배치는 안전한 인용이 없어 메타문자(& | < > ^ ( ) " %)를 화이트리스트로 제거한다(프로세스명만 허용).
     // v2.815: 괄호 안의 파이프는 그대로 `|` 다 — 예전 `^|` 는 파이프가 아니라 글자 '|' 인자로 tasklist 에 넘어가 증거 줄이 비었다(추정 — Windows 실기 미확인).
-    if (probe.type === 'process') { const p = String(probe.pattern || '').replace(/[^A-Za-z0-9._ -]/g, ''); return `@echo off\r\ntasklist | findstr /I /C:"${p}" >nul 2>&1 && (echo MATCH & tasklist | findstr /I /C:"${p}") || echo NOMATCH\r\n`; }
+    if (probe.type === 'process') { const p = String(probe.pattern || '').replace(/[^A-Za-z0-9._ -]/g, ''); return `@echo off\r\n${WIN_TASKLIST} | ${WIN_FINDSTR} /I /C:"${p}" >nul 2>&1 && (echo MATCH & ${WIN_TASKLIST} | ${WIN_FINDSTR} /I /C:"${p}") || echo NOMATCH\r\n`; }
     return '@echo off\r\necho NOMATCH\r\n';
   }
   if (probe.type === 'gpuDriver') return 'if command -v nvidia-smi >/dev/null 2>&1; then echo MATCH; nvidia-smi -L 2>/dev/null | head -2; else echo NOMATCH; fi';

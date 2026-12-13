@@ -252,7 +252,9 @@ test('L2 · 결정 ① — 다시 시도의 한 번에 하나는 실행끼리 �
   assert.equal(r3.inProbation(g3, 'Q'), false, '통해서 열림 — 다른 실행의 줄도');
 });
 
-test('L4 — 처음 멈춤의 상한은 max(3, 동시 수 + 2) 이 정확한 값이다(그 vCenter 연속 2 인 채로 다른 곳의 통함이 문을 다시 넓힌 차례 — 반증 재현 H)', async () => {
+// 12회차: 기대값 N + 2 → 3. 줄(vCenter 마다 — 그 vCenter 에 통함 없는 거부가 있으면 한 번에 하나 · acctGate 머리말)이 '+ 2'(연속 2 인 채로 다른 곳의 통함이 문을 넓혀
+//   동시 수만큼 함께 들어감)를 막는다 — 처음 멈춤 상한은 '그 vCenter 의 첫 거부 순간 그곳에 안에 있던 대상 수와 3 중 큰 쪽'(이 차례는 하나씩이라 3).
+test('L4 — 처음 멈춤: 그 vCenter 연속 2 인 채로 다른 곳의 통함이 문을 다시 넓혀도 그 vCenter 는 줄이 한 번에 하나라 3(예전 max(3, 동시 수 + 2) — 반증 재현 H)', async () => {
   for (const N of [4, 8, 16]) {
     ACCT._resetAcctMemoryForTest();
     const G = memGuard();
@@ -262,7 +264,7 @@ test('L4 — 처음 멈춤의 상한은 max(3, 동시 수 + 2) 이 정확한 값
     const one = async (vc, ok, hold = 1) => { const r = await oneTarget(run, vc, cr, ok, { hold, periodic: false }); if (r === 'rej') rej += 1; return r; };
     await one('B', false); await one('A', true); await one('B', false); await one('A', true);
     await Promise.all(Array.from({ length: N + 6 }, () => one('B', false, 5)));
-    assert.equal(rej, N + 2, `동시 ${N}: 거부 ${rej}(머리말의 max(3, 동시 수 + 2))`);
+    assert.equal(rej, 3, `동시 ${N}: 거부 ${rej}(12회차 — 줄이 '+ 2' 를 막음 · 예전 N + 2)`);
     assert.equal(ACCT.acctStopKind(G.book.get(`acct|B|svcH${N}`)), 'vc-only');
   }
 });
@@ -391,7 +393,9 @@ test('L1(실제 실행기 — 반증 재현 A) — 같은 vCenter 의 공용 roo
   const base = Date.now(); const per = [];
   for (let k = 0; k < 4; k++) { h.reset(); await runOnce({ trigger: 'schedule', now: () => base + k * 7 * 24 * 60 * T }); per.push(h.st.byUser['root/common-wrong']?.rej || 0); }
   await setCfg({ conc: 4, enabled: false });
-  assert.deepEqual(per, [3, 3, 0, 0], `주기별 공용 계정 거부 ${per}`);
+  // 12회차: 둘째 주기(다시 시도)가 3 → 1. 포탈 전체 장부 — 공용 계정은 어디서도 통한 적이 없고(근거 없음 D 가 이어짐) 그 vCenter 에 서로 다른 VM 의 거부가 이미 3 이라
+  //   다시 시도의 첫 거부에서 다시 멈춘다(사용자 결정 '한 번 다시' 그대로 · 상한 3 안). 같은 이름 · 다른 암호의 VM 별 root 는 출처 자리(|vm)가 달라 기록을 덮지 않는다(R12-K2).
+  assert.deepEqual(per, [3, 1, 0, 0], `주기별 공용 계정 거부 ${per}`);
   assert.equal(ACCT.isRetrySpent(gpuAuthGuard.peekAuthStop(guestAccountStopDev(vc, gset[vc]))), true);
   // C6 — 표지 단 기록의 건너뜀: 노트가 '한 번 다시' 를 말하지 않고 -spent 갈래(글은 S 의 FAILURE_TEXT — 합치기 전이면 '실행 실패')
   assert.match(await lastNote(), /다시 시도해도 거부된 정지 기록으로 건너뛴 대상 \d+개\(주기 회차는 더 시도하지 않음/);
@@ -399,7 +403,7 @@ test('L1(실제 실행기 — 반증 재현 A) — 같은 vCenter 의 공용 roo
   const all = await rowsOf(`${vc}-a`);
   const spent = all.filter((r) => r.reason === (FAILURE_TEXT['vc-nobasis-spent'] || FAILURE_TEXT.error)).length;
   const vmStop = all.filter((r) => r.reason === FAILURE_TEXT['auth-stopped']).length;
-  assert.deepEqual([spent, vmStop], [14, 6], `공용 계정 대상 20 = 표지 기록으로 건너뜀 14 + 두 번의 거부로 VM 정지 6`);
+  assert.deepEqual([spent, vmStop], [16, 4], `공용 계정 대상 20 = 표지 기록으로 건너뜀 16 + 두 번의 거부(3 + 1)로 VM 정지 4`);
   assert.equal(all.filter((r) => r.reason === FAILURE_TEXT['vc-nobasis']).length, 0, "표지 뒤에 '한 번 다시' 글(vc-nobasis) 없음");
 });
 

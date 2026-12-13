@@ -47,6 +47,9 @@ export function vcAuthSkipNote(list, { what = '이 수집', manual = '' } = {}) 
  *    예전 글은 식힘만으로 건너뛴 실행(거부 0)에도 '연속 3회라' 라고 했고 언제 다시 되는지 말하지 않았다. 식힘 수를 싣지 않은 옛 기록은 끊김이 없으면 식힘으로 본다
  *    (끊김 · 그 vCenter 멈춤으로 건너뛴 것은 언제나 같은 실행의 끊김 기록과 함께 온다).
  *  · 정지 기록 파일을 못 읽어 조사하지 않은 VM(`vmUnread` — 11회차 L8) — 인증 실패가 확인된 것이 아니다.
+ * 12회차(R12-L1 · 계약 C9 — 포탈 전체 장부): 같은 계정을 쓰는 실행 · 도구가 거부를 함께 센다. 서버는 이 실행의 거부가 근거에 든 결정만 끊김(tripped)으로 싣고,
+ *   다른 실행이 낸 끊김 · 멈춤으로 건너뛴 것은 식힘(cool · coolUntil)으로 싣는다. 식힘 길이는 응답 값(`coolMin` · `breaker.coolMin`)을 쓴다 — 글에 '30분' 을 박지 않는다
+ *   (값을 싣지 않은 옛 기록이면 수를 지어내지 않는다). 끊김이 있는데 남은 VM 이 0 이면 '남은 VM 0대' 를 말하지 않는다.
  * @param {object|null} a lastAuth
  * @param {{manual?: string, now?: number}} [opts] now — '약 N분 뒤' 의 기준(기본 지금)
  * @returns {string[]} 문장 목록(없으면 빈 배열) — 화면이 줄마다 BoldText 로 그린다
@@ -68,14 +71,20 @@ export function guestAuthLines(a, { manual = '', now = Date.now() } = {}) {
   const coolRaw = a.breakerCool ?? a.breaker?.cool;
   const cool = coolRaw == null ? (trippedN ? 0 : breakerSkipped) : Math.min(breakerSkipped, n0(coolRaw));
   const runSkipped = breakerSkipped - cool;
-  if (trippedN || runSkipped) {
-    out.push(`**이 실행에서 같은 게스트 계정의 거부가 연속 ${threshold}회라 남은 VM ${runSkipped}대를 시작하지 않았습니다** — 한 실행에서 수백 대에 같은 틀린 비밀번호로 로그인하면 계정이 잠깁니다.`);
+  const shared = '같은 게스트 계정을 쓰는 실행 · 도구의 거부를 함께 셉니다(서로 다른 VM)';
+  if (runSkipped) {
+    out.push(`**같은 게스트 계정의 거부가 연속 ${threshold}회라 남은 VM ${runSkipped}대를 시작하지 않았습니다**(이 실행의 거부 포함 — ${shared}) — 한 실행에서 수백 대에 같은 틀린 비밀번호로 로그인하면 계정이 잠깁니다.`);
+  } else if (trippedN) {
+    out.push(`**같은 게스트 계정의 거부가 연속 ${threshold}회라 그 계정(또는 그 vCenter)을 멈췄습니다**(이 실행의 거부 포함 — ${shared}) — 같은 틀린 비밀번호로 계속 로그인하면 계정이 잠깁니다.`);
   }
   if (cool) {
+    const minN = n0(a.coolMin ?? a.breaker?.coolMin);
+    const span = minN ? `멈춘 지 ${minN}분이 안 되어` : '멈춘 뒤 식힘 시간이 지나지 않아';
     const untilN = n0(a.breakerCoolUntil ?? a.breaker?.coolUntil);
     const left = untilN ? Math.ceil((untilN - n0(now)) / 60_000) : null;
-    const when = left == null ? '멈춘 지 30분이 지나면 다시 시도할 수 있습니다' : left > 0 ? `약 ${left}분 뒤부터 다시 시도할 수 있습니다` : '지금은 다시 시도할 수 있습니다(30분이 지났습니다)';
-    out.push(`**같은 게스트 계정이 앞서 거부돼 멈춘 지 30분이 안 되어 VM ${cool}대를 시작하지 않았습니다**(이 실행에서 거부된 것이 아닙니다) — ${when}.`);
+    const when = left == null ? (minN ? `멈춘 지 ${minN}분이 지나면 다시 시도할 수 있습니다` : '식힘이 끝나면 다시 시도할 수 있습니다')
+      : left > 0 ? `약 ${left}분 뒤부터 다시 시도할 수 있습니다` : `지금은 다시 시도할 수 있습니다(${minN ? `${minN}분이 지났습니다` : '식힘이 끝났습니다'})`;
+    out.push(`**같은 게스트 계정이 앞서 거부돼 ${span} VM ${cool}대를 시작하지 않았습니다**(이 실행에서 거부된 것이 아닙니다 — 같은 계정을 쓰는 다른 실행 · 도구가 멈췄을 수 있습니다) — ${when}.`);
   }
   if (n0(a.vmStopped)) out.push(`게스트 로그인 거부 ${n0(a.vmStopped)}대 — 그 VM 은 계정을 고칠 때까지 다음 주기부터 건너뜁니다.`);
   if (n0(a.vmSkipped)) out.push(`직전 거부로 이번 주기에 건너뛴 VM ${n0(a.vmSkipped)}대(계정을 고치면 자동 재개).`);

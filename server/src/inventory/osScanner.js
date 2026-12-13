@@ -26,7 +26,7 @@ import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCol
 import { authStopView, authStopText, createAuthBreaker, runWithBreakerWarmup } from '../util/authGuard.js';
 // 10회차 D2(사용자 결정 '세 도구를 한 판정 코어로'): 게스트 계정 판정은 OS 보안 점검과 같은 상태 기계 · 디스크 기록 뜻(ossec/acctGate.js createAcctRun) —
 //   예전의 확인 없는 '연속 3회' 차단기가 쓴 계정 단위 기록이 OS 보안 주기 회차의 그 vCenter 전체를 무기한 멈췄다(반증 10회차 D2).
-import { createAcctRun, planAccounts, makeVcRelogin, ACCT_THRESHOLD, periodicVerdict, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf } from '../ossec/acctGate.js';
+import { createAcctRun, planAccounts, makeVcRelogin, ACCT_THRESHOLD, periodicVerdict, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf, COOL_MIN, CRED_COOLDOWN_MS } from '../ossec/acctGate.js';
 // 11회차 R11-M1: 대상 준비(vCLS 제외 · Windows VM 에 Linux 공용 계정을 쓰지 않음 · vCenter 안 차례 섞기)도 OS 보안 점검 실행기와 같은 코어(acctGate) —
 //   예전에는 스냅샷 차례 그대로 · Windows 에도 Linux 공용 계정으로 돌아, 앞쪽 VM 들의 거부 기록이 OS 보안 주기 회차의 그 vCenter 를 통째로 멈췄다(반증 11회차).
 import { demoOn, isMockMode } from '../mock/demo/flags.js';
@@ -232,6 +232,19 @@ async function scanVcenter(vc, targets, settings, { manual = false, acct, sessio
   // 11회차 K5: 건너뜀(skipped)의 사유 — cool(앞선 거부의 30분 식힘 · coolUntil 까지)은 이 실행의 거부가 아니다(화면이 '연속 3회라' 로 말하지 않게) ·
   //   L8: unread(정지 기록 파일을 못 읽어 결과를 넣지 않음) · vmSkipped(고른 뒤 VM 정지가 된 대상 — 다른 도구가 그사이 멈춤)
   const auth = { vcStopped: null, vmStopped: 0, skipped: 0, cool: 0, coolUntil: 0, unread: 0, vmSkipped: 0 };
+  /*
+   * 12회차 R12-L1(포탈 전체 장부): 이 실행이 붙어 있을 때 난 끊김 · 멈춤이어도 이 실행의 거부가 근거에 들지 않았으면(bw.own 거짓 — 같은 계정을 쓰는 다른 실행 · 도구가 낸 것)
+   *   '이 실행에서 연속 3회라' 가 아니라 식힘으로 센다(그 결정 시각 + 30분까지). 굳은 끊김이 이어져 건너뛴 것(acct-stopped)은 계정 정지와 같은 갈래(vmSkipped).
+   */
+  const skipOf = (bw) => {
+    if (bw.why === 'acct-stopped') { auth.vmSkipped += 1; return; }
+    auth.skipped += 1;
+    const cool = bw.why === 'acct-cool' || bw.why === 'vc-cool' || !bw.own;
+    if (!cool) return;
+    auth.cool += 1;
+    const until = bw.why === 'acct-cool' || bw.why === 'vc-cool' ? Number(bw.until) || 0 : (Number(bw.at) || 0) + CRED_COOLDOWN_MS;
+    auth.coolUntil = Math.max(auth.coolUntil, until);
+  };
   // v2.591(감사 F1): 인벤토리 수집과 같은 vCenter 계정 — 멈춰 있으면 주기 실행은 로그인하지 않는다(읽기 전용 조회 —
   //   해제는 주 폴러·연결 테스트만). 수동 실행은 막지 않는다.
   if (!manual) {
@@ -262,11 +275,7 @@ async function scanVcenter(vc, targets, settings, { manual = false, acct, sessio
       const release = await acct.acquire(g, vc.id);
       try {
         const bw = acct.blockedWhy(g, vc.id, creds);
-        if (bw) {   // 이 실행에서 끊김 · 그 vCenter 만 멈춤 · 식힘 — 시작하지 않는다
-          auth.skipped += 1;
-          if (bw.why === 'acct-cool' || bw.why === 'vc-cool') { auth.cool += 1; auth.coolUntil = Math.max(auth.coolUntil, Number(bw.until) || 0); }
-          return;
-        }
+        if (bw) { skipOf(bw); return; }   // 끊김 · 그 vCenter 만 멈춤 · 식힘 — 시작하지 않는다
         const dev = guestStopDev(vc.id, v.id, creds);
         // 11회차 R11-L8: 주기 — VM 단위를 게스트 작업 바로 앞에서 다시(authStopFor — 못 읽는 동안 지문마다 한 대상이 탐침 · 세 도구 공용 vmStopOf).
         //   못 읽음 정지는 결과를 넣지 않는다(지난 결과 유지 · 인증 실패가 아니다).
@@ -285,7 +294,7 @@ async function scanVcenter(vc, targets, settings, { manual = false, acct, sessio
             // 게스트 계정 거부 — GPU 폴러와 같은 기록(VM 단위)에 올리고, 주기 실행에서 이 VM 을 더는 고르지 않는다.
             const rec = gpuAuthGuard.markAuthStopped(dev.id, dev, e.message);
             auth.vmStopped += 1;
-            await acct.reject(g, vc.id, e.message);
+            await acct.reject(g, vc.id, e.message, v.id);   // 서로 다른 VM 셈(12회차 R12-M1)
             upsertOs(v, null, `게스트 로그인 실패 — 인증 실패로 주기 스캔 정지(${rec.attempts}회)`);
             errs.push(`${v.name}:게스트 인증 실패`);
           } else {
@@ -367,7 +376,8 @@ async function runOsScanNowInner(scopeVcId, manual) {
   let total = 0; const allErrs = [];
   // v2.591: 인증 정지 사실을 상태에 남긴다(화면이 말한다 — 조용한 정지 금지).
   // 11회차 K5 · L8: breakerCool · breakerCoolUntil(건너뜀 가운데 앞선 거부의 식힘 · 언제까지) · vmUnread(정지 기록 파일을 못 읽어 결과를 넣지 않은 VM) — 화면 authSkipText
-  const lastAuth = { at: Date.now(), manual, vcStopped: [], vmStopped: 0, vmSkipped: 0, breakerTripped: [], breakerSkipped: 0, breakerCool: 0, breakerCoolUntil: null, vmUnread: 0 };
+  // 12회차 C9: coolMin — 식힘 길이(분 · 화면 글이 '30분' 을 박지 않게)
+  const lastAuth = { at: Date.now(), manual, vcStopped: [], vmStopped: 0, vmSkipped: 0, breakerTripped: [], breakerSkipped: 0, breakerCool: 0, breakerCoolUntil: null, coolMin: COOL_MIN, vmUnread: 0 };
   let systemSkipped = 0;
   let toolsCovered = 0;
   /*
@@ -384,12 +394,16 @@ async function runOsScanNowInner(scopeVcId, manual) {
     validate: (sc, moref, creds, o) => validateGuestCreds(sc, moref, creds, o),
     sessionOf: (id) => sessions.get(id) || null, managersOf: (id) => managers.get(id) || null,
     relogin: makeVcRelogin({ loadVcenterConfig, newClient: (vc) => new VimSoapClient(vc), vcAuthGuard, isVcAuthError, skipReason: directCollectSkipReason, managersOf: (id) => managers.get(id) || null }),
-    planned, regIds,
+    planned, regIds, manual,
     hooks: {
-      onCut: (kind, vcId) => { lastAuth.breakerTripped.push({ vcenterId: vcId, kind, at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 같은 게스트 계정 거부가 이어져 이번 실행에서 그 계정을 끊었습니다(${kind}) — 계정 단위 정지 기록(세 도구 공용)`); },
-      onVcStop: (vcId) => { lastAuth.breakerTripped.push({ vcenterId: vcId, kind: 'vc-only', at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 그 vCenter 에서 통한 VM 없이 게스트 계정 거부 연속 ${ACCT_THRESHOLD}회 — 그 vCenter 만 멈춥니다`); },
+      // 12회차 R12-L1: breakerTripped 는 이 실행의 거부가 근거에 든 결정만(own) — 같은 계정을 쓰는 다른 실행이 낸 결정의 건너뜀은 식힘으로 센다(scanVcenter skipOf)
+      onCut: (kind, vcId, k, o = {}) => { if (o.own !== false) lastAuth.breakerTripped.push({ vcenterId: vcId, kind, at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 같은 게스트 계정 거부가 이어져 그 계정을 끊었습니다(${kind}${o.own === false ? ' — 같은 계정을 쓰는 다른 실행의 거부' : ''}) — 계정 단위 정지 기록(세 도구 공용)`); },
+      onVcStop: (vcId, k, o = {}) => { if (o.own !== false) lastAuth.breakerTripped.push({ vcenterId: vcId, kind: 'vc-only', at: Date.now() }); console.warn(`[osscan] ${String(vcId).slice(0, 60)}: 그 vCenter 에서 통한 VM 없이 게스트 계정 거부(서로 다른 VM) ${ACCT_THRESHOLD}회 — 그 vCenter 만 멈춥니다`); },
     },
   });
+  // 12회차: 포탈 전체 장부에서 떨어지는 것은 어떤 길로 끝나든(마지막 실행이면 그 계정의 마당이 끝난다)
+  try { return await scanAll(); } finally { acct.close(); }
+  async function scanAll() {
   const picks = [];
   for (const vc of vcs) {
     // v3.80(2026-12-05 7분 측정 p1): 대상이 없는 vCenter(Tools 보고로 다 확인됨)는 scanVcenter 를 건너뛰어 await 가 없었다 — 그런 vCenter 가
@@ -422,6 +436,7 @@ async function runOsScanNowInner(scopeVcId, manual) {
   const anyAuth = lastAuth.vcStopped.length || lastAuth.vmStopped || lastAuth.vmSkipped || lastAuth.breakerTripped.length || lastAuth.breakerSkipped || lastAuth.vmUnread;
   write({ ...rawSettings(), lastRun: Date.now(), lastFound: total, lastErr: allErrs.slice(0, 5).join(' · '), lastAuth: anyAuth ? lastAuth : null, lastSkipped: notCollected.length ? notCollected : null, lastToolsCovered: toolsCovered });
   return { ok: true, found: total, toolsCovered, ...(systemSkipped ? { systemSkipped } : {}), summary: osSummary(null, store.get()), ...(anyAuth ? { auth: lastAuth } : {}), ...(notCollected.length ? { notCollected } : {}) };
+  }
 }
 
 // centralManaged 도 싣는다 — 스캔 기록 쓰기(write({ ...rawSettings(), lastRun … }))가 중앙 배포값 표지를 지우지 않게(반증 D 3회차 B1 — 지워지면 push 를 끈 엣지가 거둬들이지 못했다)

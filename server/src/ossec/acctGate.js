@@ -1,57 +1,59 @@
 /**
- * ossec/acctGate.js — OS 보안 점검 실행기의 **게스트 계정 상태 기계**(한 회차 안 · 계정 키마다). 4회차 R3-B 에서 runner.js 에 흩어져 있던
- * 계정 문(세는 문) · 연속 거부 · 거부 세대 · '끊김' 을 한 자리로 모았다. I/O(게스트 호출 · 디스크 정지 기록 · 식힘)는 하지 않는다 — 실행기가
- * 여기서 돌려준 **할 일(action)** 을 수행한다. 계정 키는 runner.js acctKeyOf(표기와 무관한 이름 + 암호).
+ * ossec/acctGate.js — **게스트 계정 판정 코어**(세 도구 공용 — OS 보안 점검 실행기 · OS 판별 `inventory/osScanner.js` · 게스트 조사 `security/guestScanScheduler.js`).
+ * I/O(게스트 호출 · 디스크 정지 기록 · 확인 호출 · 다시 로그인)는 하지 않는다 — 넘겨받은 함수로만 한다(이 파일은 I/O 모듈을 import 하지 않는다 — 시험이 가짜로 바꾼다).
  *
- * 왜(반증 3회차 R3-B): 계정을 **일부 VM 만** 거부하는 환경(어플라이언스 · 계정을 넣지 않은 VM)에서 연속 거부 3번이 계정 전체를 끊고, 그 vCenter 에
- * 시한 없는 계정 정지 기록이 남아 그 뒤 주기 회차가 정상 VM 까지 건너뛰었다(다른 계정 · 20% 거부 — 정상 473대 중 123대만). 이제 '연속 거부' 만으로
- * 계정 전체를 끊지 않고 **이 회차에서 통했던 VM 으로 확인한 뒤** 끊는다. 계정 잠금 규칙(자동 재시도 금지 · 확인된 거부 뒤에는 주기가 다시 두드리지
- * 않는다 · 수동은 막지 않는다 · 막는 것은 주기뿐)은 util/authGuard.js 머리말 그대로다 — 주기 회차의 반열림 탐침은 넣지 않는다.
+ * ── 12회차 재설계(사용자 결정 2026-12-13 '포탈 전체 하나의 장부') ───────────────────────────────────────────────────────────────────────────
+ * 3회차부터 회차마다 덧댄 줄(실행마다 따로 센 장부 · 11회차의 실행끼리 30분 창 vcLanes · 게스트 조사의 30분 장부 수명)이 새 결함을 만들었다(R12-M1 · M2 · M3 · K1).
+ * 이제 계정 키(acctKeyOf — 표기와 무관한 이름 + 암호)마다 **프로세스에 장부 하나**(아래 LEDGER)를 두고 세 도구 · 모든 실행이 함께 쓴다. 실행은 장부에 붙는 손잡이다.
  *
- * 상태(계정 키 하나 · 한 회차):
- *   open        시도함. 문(동시 수)은 첫 성공 전 · 거부 뒤 1, 성공(거부 뒤에 '시작한' 것) 뒤 cfg.concurrency.
- *   confirming  연속 거부가 문턱(3)에 닿았고 통했던 VM 이 있다 — 그 VM 에 ValidateCredentialsInGuest 를 한 번(최대 2곳) 보내는 중.
- *               그동안 새 대상은 문(1 — 확인하는 일꾼이 쥠)에서 기다린다.
- *   tripped     이 회차에서 그 계정 키로 더 시도하지 않는다(남은 대상은 'breaker').
- * vCenter 마다(계정 키 × vCenter): ok(이 회차에 통한 적 있나) · consec(통한 적 없이 연속 거부) · stopped(그 vCenter 만 멈춤).
- * 계정 키마다 inflight(시작해 아직 끝나지 않은 대상 — begin … end) · due(미룬 결정: 멈출 vCenter · 확인).
+ *   장부(계정 키 하나 · 포탈 전체)                       실행(createAcctRun 한 번 — 회차 · 스캔 · 작업 한 번)
+ *   ─ 근거 없음 D: 서로 다른 VM 의 거부(vCenter 마다)      ─ 실행 문: 그 실행의 동시 수(그 실행에서 거부가 나면 1 — R12-M3)
+ *   ─ 근거: 통했던 VM(확인 후보) · vCenter 마지막 통함     ─ 세션 공급자: 살아 있는 세션 · 다시 로그인(확인 호출 — R12-M2)
+ *   ─ 끊김(cut) · vCenter 멈춤 · 줄 · 장부 문 · 미룬 결정  ─ 기록 쓰기(그 도구의 가드 · 기록 id) · 계획(D5) · 알림
+ *                                                          ─ 본 결정: 붙어 있을 때 난 끊김 · 멈춤은 그 실행이 끝날 때까지 막는다(예전 한 회차 규칙)
  *
- * 결정 미루기(4회차 보완 F1): vCenter 정지 · 확인은 **그 계정 키로 시작해 아직 안 끝난 다른 대상이 없을 때만** 내린다. 있으면 due 에 적어 두고
- * 마지막 대상이 끝날 때(end) 다시 본다 — 그사이 통한 대상이 있으면 그 vCenter 는 멈추지 않는다(ok). 왜: 거부는 첫 호출에서 바로 돌아오고 성공은
- * 스크립트가 끝나야 돌아온다 — 문이 이미 열린(다른 vCenter 에서 통한) 계정으로 새 vCenter 의 첫 대상 4개가 함께 들어가 3개가 거부 VM 이면,
- * 넷째(정상)가 통하기 전에 그 vCenter 가 '근거 없음' 으로 멈추고 디스크 기록이 남아 이후 주기가 그 vCenter 를 통째로 건너뛰었다(R3-B 재발 길).
- * 미루는 동안 새 대상은 들어오지 않는다: 거부 뒤 문은 1이고(setOk false) 안에 대상이 남아 있어 active ≥ 1 — 그리고 미룬 결정이 있는 동안은
- * 확인이 통해도 문을 넓히지 않는다(limitOf). 미루기의 끝: 안에 있는 대상은 모두 대상 시한(runGuestScript timeoutMs · 정리는 holdLogout 상한)으로
- * 반드시 끝나고, 실행기는 대상마다 finally 에서 end 를 부른 **뒤에** 자리를 놓는다(다음 대상이 결정을 보게). 그래서 거부 수는 늘지 않는다 —
- * 미루는 동안 거부되는 것은 이미 안에 있던 대상뿐(≤ 동시 수).
+ * 마당(episode): 그 계정 키에 붙은 실행이 하나라도 있는 동안. **마지막 실행이 닫히면(close)** 마당이 끝난다 — 상태로 정리하지 시각으로 정리하지 않는다(R12-K1:
+ *   11회차의 '만든 지 30분' 장부 수명 경계에서 30분 1초 떨어진 작업마다 3번씩 다시 셌다).
+ *   · 마당이 끝나면 지우는 것: vCenter 마다의 마당 안 거부 셈 · 장부 안 vCenter 멈춤 · 줄 · 장부 문(첫 깨끗한 통함 전 1 로 돌아감). 그 결정은 디스크 기록 · 메모리 식힘이 잇는다.
+ *   · 마당을 넘어 잇는 것: 근거 없음 D(통함으로만 지운다 — 시각으로 지우지 않는다) · 끊김(통함으로만) · 근거(통했던 VM · vCenter 마지막 통함 시각).
+ *   · 메모리 상한: 장부 LEDGERS_MAX(넘으면 붙은 실행이 없는 장부를 가장 오래 쓰지 않은 것부터 덜어낸다) · 장부 안 vCenter VC_MAX · vCenter 마다 서로 다른 VM DISTINCT_MAX
+ *     (그 뒤로는 수만 센다 — 문턱이 3 · 4 라 판정은 같다) · 통했던 VM vCenter 마다 GOOD_PER_VC. 아무것도 들지 않은 장부(근거 · 근거 없음 · 끊김 없음)는 마당이 끝날 때 지운다.
  *
- * 전이(사건 → 할 일):
- *   성공(대상 시작 뒤 그 키에 거부 없음 — 세대 그대로)        → 연속 0 · 문 엶 · 실행기는 식힘 · 계정 정지 기록을 지움(accountClear)
- *   성공(대상 시작 뒤 거부 있었음)                            → 그 vCenter 는 ok(통한 VM 으로 기록) · 계정 단위 기록은 지우지 않음(3회차 R3-1)
- *   거부                                                     → 세대 +1 · 문 1 · 연속 +1 · (그 vCenter 가 통한 적 없으면) vCenter 연속 +1
- *     · 그 vCenter 가 통한 적 없이 연속 3                     → vcStop: 그 vCenter 만 멈춤(회차 안 + 디스크 계정 정지 기록 · 이 vCenter 식힘)
- *                                                               (계정이 어디선가 통한 뒤면 안에 다른 대상이 없을 때만 — 있으면 미룸)
- *     · 어디서도 통한 적 없음 + 서로 다른 vCenter 둘 이상에서 거부 합 4(= 3 + 1) → tripAll: 계정 키 전체 끊김(이 회차의 그 키 vCenter 전부에 기록 · 계정 식힘)
- *     · 통한 적 있음 + 연속 ≥ 3 + open                         → confirm: 통했던 VM 으로 확인(안에 다른 대상이 있으면 미룸)
- *   끝(end — 대상 하나가 어떻게든 끝남)                       → 안에 남은 대상이 없고 미룬 결정이 있으면: 그사이 통하지 않은 vCenter 는 vcStop · 확인이 남았으면 confirm
- *   확인 결과 통함                                            → open · 연속 0 · 문 엶(그 사이 거부된 VM 의 VM 정지 기록은 그대로)
- *   확인 결과 계정 거부                                       → tripAll(확인된 끊김)
- *   확인 판정 못 함(두 곳 다 거부 아닌 오류 · 살아 있는 세션 없음) → tripRun: 이 회차만 끊음 · 계정 식힘 · 통한 적 없는 vCenter 에만 기록
+ * 셈 — vCenter 멈춤은 **서로 다른 VM**(사용자 결정 · R12-M1): 같은 VM 의 되풀이 거부는 그 vCenter 의 셈에 한 번만 든다(수동 '이 대상만 다시' 세 번이 vCenter 를 멈추던 길).
+ *   계정 단위(어디서도 안 통함 · 확인)는 **거부 로그온 하나하나**를 센다 — 같은 VM 을 겹친 수동 실행이 다시 두드려도 실제 실패 로그온이라 상한 4 에 든다
+ *   (서로 다른 VM 으로 세면 수동 실행 셋이 같은 VM 들을 다시 두드려 4 를 넘었다 — 무작위 시험이 찾음). VM id 를 주지 않은 거부는 저마다 다른 VM 으로 센다.
+ *   D(근거 없음): 마지막 '깨끗한 통함'(대상을 시작한 뒤 그 키에 거부가 없던 통함) · 확인 통함 뒤의 거부(vCenter 마다 서로 다른 VM 기억 · 계정 합은 consec). 지우는 것은 깨끗한 통함 · 확인 통함 · 관리자 해제뿐.
+ *   vCenter 마당 거부: 그 vCenter 가 BASIS_TTL(6시간) 안에 통하지 않았을 때의 서로 다른 VM 거부 — 마당 안에서만(겹친 실행은 함께 · 겹치지 않은 실행은 따로 — 11회차 ② 의 거짓 멈춤).
  *
- * 한 회차 · 한 계정이 받는 거부 로그온의 상한(게스트 작업 한 대상 = 거부 호출 1 — guestops.js R3-1):
- *   · 계정이 어디서도 통하지 않음: 문이 1이라 차례로 — vCenter 하나 3 · 둘 이상 4(동시 수 · vCenter 수 · 차례와 무관).
- *   · 계정은 다른 vCenter 에서 통하는데 한 vCenter 에서만 전부 거부(처음 멈춤): 그 vCenter 의 거부 ≤ max(3, 동시 수 + 2) — 그 vCenter 의 연속이 2 인 채로
- *     다른 곳의 통함이 문을 다시 넓히면 동시 수만큼이 함께 들어간다(반증 11회차 R11-L4 — 예전 글 'max(3, 동시 수) + 2' 의 + 2 는 확인 호출로 셌다).
- *     여기에 확인 호출 1~2(통했던 VM — 계정이 막 바뀌었으면 그것도 거부)가 따로 붙는다.
- *   · 통하다가 잠김(계정이 바뀜): 그 순간 안에 있던 대상(≤ 동시 수) + 문턱까지(3) 중 큰 쪽 + 확인 1~2.
- *   · 겹친 실행(같은 계정 키 · 같은 vCenter 를 실행 · 도구 R 개가 함께 — 11회차 R11-L2): 그 vCenter 의 '통함 없는 거부' 는 실행을 가리지 않고 센다(vcLanes) —
- *     처음 멈춤 ≤ 3 + (R − 1)(셋째 거부 순간 다른 실행에 안에 있던 대상 — 각 실행의 문은 첫 통함 전 1) · 멈춰 있던 vCenter 의 다시 시도는 주기 · 수동이
- *     한 번에 하나(probation)를 함께 써 ≤ 3(사용자 결정 2026-12-12 '수동 회차에도 probation').
- *   (정리 호출의 거부는 따로 — 끝난 대상마다 최대 1 · guestops cleanupGuest.)
+ * 판정(거부 하나마다 · 4회차 R3-B 의 '확인 없이 연속 거부만으로 계정 전체를 끊지 않는다' 그대로):
+ *   어디서도 통한 적 없음(anyOk 거짓 — 이 프로세스가 그 키의 통함을 본 적 없음): 장부 문이 처음부터 1 이라 포탈 전체에 대상 하나씩이다.
+ *     · 그 vCenter 의 D(서로 다른 VM · 마당을 넘어 이어진 것 포함 — 작은 실행이 마당마다 둘씩 쌓는 길) ≥ 3 → 그 vCenter 만 멈춤(vc-only)
+ *     · 거부 합 ≥ 4 이고 vCenter 둘 이상 → 계정 전체(nobasis — 확인할 '통했던 VM' 이 없다).
+ *   통한 적 있음:
+ *     · 그 vCenter 의 마당 거부 ≥ 3 → 그 vCenter 만 멈춤(안에 그 키의 다른 대상이 있으면 미룸 — 4회차 F1).
+ *     · 거부 합 ≥ 3 → 통했던 VM 으로 확인(ValidateCredentialsInGuest — 붙은 실행들의 살아 있는 세션 · 없으면 다시 로그인 · 확인 한 번에 최대 CONFIRM_TRIES 곳).
+ *   확인: 통함 → D · 끊김 지움 · 문 엶 / 계정 거부 → 계정 전체(confirmed) /
+ *     판정 못 함 → 거부 합 ≥ 4 이고 vCenter 둘 이상이면 계정 전체(nobasis — 확인할 길이 없는 '어디서도 안 통함') · 거부가 모두 같은 VM 하나면 끊지 않음(계정 셈만 처음부터) ·
+ *       아니면 이번만 끊음(unconfirmed — 통함 없는 vCenter 에만 기록).
+ *   이어진 굳은 끊김(nobasis · confirmed)이 있는데 거부가 오면(수동이 식힘 뒤 다시 시도) 바로 다시 끊는다(거부 1).
  *
- * 5회차에 '확인으로 살아 있음이 증명된 키는 근거 없음 정지 문턱 5 · 그동안 계정 문 1 · 그런 정지는 수동이 식히지 않음' 을 넣었다가 6회차에 되돌렸다 —
- * 반증 5회차 R5-A(문턱 5에 닿지 못하는 작은 vCenter 하나로 계정 문이 회차 끝까지 1 — 운영 규모 환산 5,400대 중 2,264대만) · R5-B(같은 이름의 다른 계정을
- * 보는 vCenter 면 그 계정이 회차마다 5번 · 수동마다 5번). 남는 설계 한계('첫 셋 모두 거부' 로 멈춤 — 거부 20% 면 0.8% · 회복은 30분 뒤 수동 한 번)는 수용.
+ * 문 · 줄(교착 없음 — 줄 → 실행 문 → 장부 문 한 방향 · 장부 문을 쥔 대상은 아무것도 기다리지 않는다):
+ *   · 장부 문(포탈 전체): 마당에서 첫 깨끗한 통함 전 · 미룬 결정이 있는 동안 · 확인하는 동안 1 · 그 밖에는 막지 않는다.
+ *   · 실행 문: 그 실행의 동시 수. 그 실행에서 그 키의 거부가 나면 1 — 어느 실행이든 깨끗한 통함 · 확인 통함이면 다시 넓힌다.
+ *   · 줄(vCenter 마다 · 포탈 전체 · 마당 안): 그 vCenter 에 마당 거부가 있고 6시간 안에 통하지 않았거나(의심) 다시 시도(probation)로 들어갔으면 한 번에 하나.
+ *     그 vCenter 에서 통하면 · 그 vCenter 가 멈추면 · 계정이 끊기면 연다. 거부 아닌 오류(Tools · 시한)는 열지 않는다(계정이 맞는지 모른다 — 타협 그대로).
+ *     11회차 L4 의 '+ 2'(그 vCenter 연속 2 인 채로 다른 곳의 통함이 문을 넓혀 동시 수만큼 함께 들어감)는 줄이 막는다.
+ *
+ * 결정 미루기(4회차 F1 — 포탈 전체로): vCenter 멈춤 · 확인은 그 키로 시작해 아직 안 끝난 대상이 포탈에 없을 때만 내린다. 있으면 미루고 마지막 대상이 끝날 때(end) 다시 본다.
+ *   미루는 동안 장부 문은 1 이고 안에 대상이 있어 새 대상은 들어오지 않는다. 대상은 모두 대상 시한으로 끝나므로 미루기는 반드시 끝난다.
+ *
+ * 한 계정 키가 받는 게스트 거부 로그온의 상한(어떤 겹침에서도 — 세 도구 · 실행 여럿 · 수동 · 주기 · 다시 시도 · 세션 다시 로그인. 정리 호출의 거부는 따로 — 끝난 대상마다 최대 1):
+ *   · 어디서도 통하지 않는 계정: vCenter 하나 3 · 둘 이상 **4**(장부 문이 1 이라 포탈 전체에서 차례로 · D 가 마당을 넘어 이어진다).
+ *     여기에 soft 기록의 '한 번 다시'(사용자 결정)가 끼면 다시 시도 첫 거부에서 다시 멈춰 +1(어디서도 통함 없음 — 그 vCenter 의 D 가 이미 3) — 최악 5.
+ *   · 통하던 계정이 지금은 어디서도 거부: 첫 거부 순간 실행들이 안에 둔 대상(≤ 실행별 동시 수의 합) + 문턱까지 3 + 확인 1~2 · 그 뒤 0(굳은 끊김이 이어짐).
+ *   · 계정은 다른 곳에서 통하는데 한 vCenter 에서만 전부 거부(처음 멈춤): 그 vCenter 의 첫 거부 순간 그곳에 안에 있던 대상 수와 3 중 큰 쪽(줄이 한 번에 하나로) + 확인 1~2
+ *     (예전 max(3, 동시 수 + 2) — '+ 2' 를 줄이 없앴다). 다시 시도는 그 vCenter 당 ≤ 3(줄).
+ *   증명 · 시험: ossecDbg12R(무작위 겹침 수백 회의 최악값 포함).
  */
 import crypto from 'node:crypto';
 
@@ -66,23 +68,78 @@ export const VC_ONLY_REASON = '이 vCenter 에서 통한 적 없이 게스트 �
  */
 export const UNCONFIRMED_REASON = `게스트 계정 거부 연속 ${ACCT_THRESHOLD}회(통했던 VM 으로 확인하지 못함)`;
 const GOOD_PER_VC = 3;
+/** 12회차: vCenter 의 '통함' 근거가 유효한 시간 — 실행기 한 회차의 상한(runner RUN_MAX_MS)과 같다(예전 '이 회차에 통함' 이 이보다 오래 갈 수 없었다 · 시험이 대조). */
+export const BASIS_TTL_MS = 6 * 3_600_000;
+/** 12회차 메모리 상한(머리말 '마당'). */
+export const LEDGERS_MAX = 4_096;
+export const VC_MAX = 1_024;
+export const DISTINCT_MAX = 16;
 
-/** @param {{ concurrency: number }} o */
-export function createAcctBook({ concurrency }) {
+/* ───────────────────────────────────────── 상태 기계(계정 키마다 g) ───────────────────────────────────────── */
+let seq = 0;
+const nextId = () => { seq += 1; return seq; };
+/** 서로 다른 VM 집합 — DISTINCT_MAX 까지 id 를 기억하고 그 뒤로는 수만 늘린다(새 id 로 본다 — 세는 쪽으로 보수적). @returns {boolean} 새 VM 인가 */
+function addDistinct(box, id) {
+  if (box.vms.has(id)) return false;
+  if (box.vms.size < DISTINCT_MAX) box.vms.add(id);
+  box.n += 1;
+  return true;
+}
+
+/**
+ * 계정 상태 기계 — 계정 키마다 장부 g(of). 머리말의 판정 · 문 · 줄 · 마당.
+ * @param {{ concurrency: number, now?: () => number, narrowOnReject?: boolean }} o
+ *   narrowOnReject — 참이면(기본 · 단독으로 쓰는 시험) 장부 문이 거부마다 1 로 좁아진다(예전 한 회차 문). 포탈 전체 장부(LEDGER)는 거짓 — 거부 뒤 좁히기는 실행 문이 한다.
+ */
+export function createAcctBook({ concurrency, now = () => Date.now(), narrowOnReject = true } = {}) {
   const books = new Map();
-  // 미룬 결정이 있으면 1 — 확인이 통해 문이 열려도 결정이 끝날 때까지 넓히지 않는다(위 '결정 미루기')
-  const limitOf = (g) => (g.ok && !hasDue(g) ? Math.max(1, Number(concurrency) || 1) : 1);
+  const conc = Math.max(1, Number(concurrency) || 1);
   const hasDue = (g) => g.due.vcs.size > 0 || g.due.confirm;
+  const limitOf = (g) => {
+    if (hasDue(g) || g.state === 'confirming') return 1;   // 미룬 결정 · 확인 중에는 넓히지 않는다(4회차 F1)
+    return (narrowOnReject ? g.ok : g.opened) ? conc : 1;
+  };
   const pump = (g) => { while (g.waiters.length && g.active < limitOf(g)) { g.active += 1; g.waiters.shift()(); } };
   const setOk = (g, ok) => { g.ok = ok; if (ok) pump(g); };
-  const vcOf = (g, vcId) => { let v = g.vcs.get(vcId); if (!v) { v = { ok: false, consec: 0, stopped: false, creds: null, msg: '' }; g.vcs.set(vcId, v); } return v; };
-  const trip = (g, why) => { g.state = 'tripped'; g.trip = why; };
+  /** 그 vCenter 가 BASIS_TTL 안에 통했나(시계가 뒤로 가 미래 시각이면 아니라고 본다 — 세는 쪽으로 보수적). */
+  const okFresh = (v, t) => !!v && Number.isFinite(v.okAt) && t >= v.okAt && t - v.okAt < BASIS_TTL_MS;
+  const vcOf = (g, vcId) => {
+    let v = g.vcs.get(vcId);
+    if (!v) {
+      if (g.vcs.size >= VC_MAX) { for (const [id, x] of g.vcs) if (!x.stopped && !g.due.vcs.has(id)) { g.vcs.delete(id); break; } }
+      v = { okAt: -Infinity, rej: { vms: new Set(), n: 0 }, stopped: false, stopId: 0, stopAt: -Infinity, creds: null, wr: null, msg: '' };
+      g.vcs.set(vcId, v);
+    }
+    return v;
+  };
+  const dOf = (g, vcId) => g.D.get(vcId) || null;
+  const dVcs = (g) => { let n = 0; for (const b of g.D.values()) if (b.n > 0) n += 1; return n; };
+  /** 근거 없음의 서로 다른 VM 수(vCenter 를 통틀어). */
+  const dDistinct = (g) => { let n = 0; for (const b of g.D.values()) n += b.n; return n; };
+  const clearNegative = (g) => { g.D.clear(); g.consec = 0; g.cut = null; };
+  /* 줄(vCenter 마다) — 닫히면 한 번에 하나. 세대(gen)로 늦은 놓기를 가른다. */
+  const laneOf = (g, vcId) => { let l = g.lanes.get(vcId); if (!l) { l = { closed: false, gen: 0, busy: false, waiters: [] }; g.lanes.set(vcId, l); } return l; };
+  const laneClose = (g, vcId) => { const l = laneOf(g, vcId); if (!l.closed) { l.closed = true; l.gen += 1; l.busy = false; } };   // 열린 줄에는 대기자가 없다
+  const laneOpen = (g, vcId) => {
+    const l = g.lanes.get(vcId);
+    if (!l || !l.closed) return;
+    l.closed = false; l.gen += 1; l.busy = false;
+    for (const w of l.waiters.splice(0)) w(null);
+  };
+  const openAllLanes = (g) => { for (const id of [...g.lanes.keys()]) laneOpen(g, id); };
+  const trip = (g, why, t) => {
+    g.state = 'tripped'; g.trip = why;
+    g.cut = { id: nextId(), kind: why, at: t, hard: why !== 'unconfirmed', recorded: new Set() };
+    openAllLanes(g);
+  };
+  const stopVc = (g, vcId, v, t) => { v.stopped = true; v.stopId = nextId(); v.stopAt = t; laneOpen(g, vcId); };
+  /** 계정 전체 끊김을 남길 vCenter — 이 마당에서 시도한 vCenter + 이어진 근거 없음의 vCenter. */
+  const cutVcs = (g) => [...new Set([...g.vcs.keys(), ...[...g.D].filter(([, b]) => b.n > 0).map(([id]) => id)])];
   const none = () => ({ vcStop: [], tripAll: null, confirm: false });
-  /** 미룬 결정을 내린다 — 통한 적 없는 vCenter 는 멈추고(디스크 기록은 실행기), 확인은 상태를 confirming 으로. */
-  const settle = (g) => {
+  /** 미룬 결정을 내린다 — 미루는 동안 통한 vCenter 는 멈추지 않는다(미룬 까닭). */
+  const settle = (g, t) => {
     const out = none();
-    // 미루는 동안 그 vCenter 에서 통했으면(ok — succeed) 멈추지 않는다 — 미룬 까닭이 이것
-    for (const id of g.due.vcs) { const v = g.vcs.get(id); if (v && !v.ok && !v.stopped) { v.stopped = true; out.vcStop.push(id); } }
+    for (const id of g.due.vcs) { const v = g.vcs.get(id); if (v && !okFresh(v, t) && !v.stopped) { stopVc(g, id, v, t); out.vcStop.push(id); } }
     g.due.vcs.clear();
     if (g.due.confirm && g.state === 'open' && g.consec >= ACCT_THRESHOLD) { g.state = 'confirming'; out.confirm = true; }
     g.due.confirm = false;
@@ -90,20 +147,66 @@ export function createAcctBook({ concurrency }) {
     pump(g);
     return out;
   };
-  return {
-    /** 계정 키의 장부(없으면 만든다). disk — 실행기의 디스크 식힘 기억(표기마다). */
+  const book = {
+    okFresh,
+    /** 계정 키의 장부(없으면 만든다 — 상한을 넘으면 붙은 실행이 없는 장부를 가장 오래 쓰지 않은 것부터 덜어낸다). */
     of(k) {
       let g = books.get(k);
-      if (!g) {
-        g = { k, ok: false, active: 0, waiters: [], rejGen: 0, consec: 0, anyOk: false, state: 'open', trip: null, vcs: new Map(), good: new Map(), disk: new Map(), rejVcs: new Set(), inflight: 0, due: { vcs: new Set(), confirm: false } };
-        books.set(k, g);
-      }
+      if (g) { books.delete(k); books.set(k, g); return g; }
+      if (books.size >= LEDGERS_MAX) for (const [k2, x] of books) { if (!x.runs.size) { books.delete(k2); if (books.size < LEDGERS_MAX) break; } }
+      g = {
+        k, active: 0, waiters: [], ok: false, opened: false, rejGen: 0, consec: 0, anyOk: false, state: 'open', trip: null, cut: null,
+        vcs: new Map(), good: new Map(), D: new Map(), lanes: new Map(), inflight: 0, due: { vcs: new Set(), confirm: false }, runs: new Set(), epoch: 0,
+      };
+      books.set(k, g);
       return g;
     },
-    /** 자리(세는 문 · FIFO) — 놓는 함수를 돌려준다(한 번만 놓인다). */
+    /** 있으면 그 장부(만들지 않는다). */
+    peek(k) { return books.get(k) || null; },
+    /** 실행이 장부에 붙는다 — 붙은 실행이 없던 장부면 새 마당(장부 문은 첫 깨끗한 통함 전 1 — 마당이 끝날 때 detach 가 되돌려 두었다). */
+    attach(g, r) { if (!g.runs.size) g.epoch += 1; g.runs.add(r); },
+    /**
+     * 실행이 떨어진다 — 마지막이면 마당 끝: vCenter 마당 거부 · 장부 안 멈춤 · 줄 · 문 · 미룬 결정을 지운다(근거 없음 D · 끊김 · 근거는 잇는다).
+     * 아무것도 들지 않은 장부는 지운다.
+     */
+    detach(g, r) {
+      if (!g.runs.delete(r) || g.runs.size) return;
+      if (g.state !== 'open') { g.state = 'open'; g.trip = null; }
+      g.due.vcs.clear(); g.due.confirm = false; g.inflight = 0; g.ok = false; g.opened = false; g.lanes.clear();
+      for (const [id, v] of g.vcs) {
+        v.rej = { vms: new Set(), n: 0 }; v.stopped = false; v.stopId = 0; v.stopAt = -Infinity; v.msg = '';
+        if (!Number.isFinite(v.okAt)) g.vcs.delete(id);
+      }
+      if (!g.D.size && !g.cut && !g.good.size && !g.vcs.size) books.delete(g.k);
+    },
+    /** 자리(장부 문 · FIFO) — 놓는 함수를 돌려준다(한 번만 놓인다). */
     acquire(g) {
       return new Promise((resolve) => { g.waiters.push(resolve); pump(g); })
-        .then(() => { let done = false; return () => { if (done) return; done = true; g.active -= 1; pump(g); }; });
+        .then(() => { let done = false; return () => { if (done) return; done = true; g.active = Math.max(0, g.active - 1); pump(g); }; });
+    },
+    /** 줄 — 열려 있으면 바로(null) · 닫혀 있으면 차례(토큰). */
+    laneTake(g, vcId) {
+      const l = laneOf(g, vcId);
+      if (!l.closed) return Promise.resolve(null);
+      if (!l.busy) { l.busy = true; return Promise.resolve({ lane: l, gen: l.gen }); }
+      return new Promise((res) => l.waiters.push(res));   // 받는 값 — 차례(토큰) · 줄이 열렸으면 null
+    },
+    /** 차례를 놓는다 — 다음 대기자에게 넘긴다(같은 세대일 때만 — 줄이 열렸다 닫힌 뒤의 늦은 놓기는 아무것도 하지 않는다). */
+    laneRelease(tok) {
+      if (!tok) return;
+      const l = tok.lane;
+      if (l.gen !== tok.gen || !l.busy) return;
+      const w = l.waiters.shift();
+      if (w) w({ lane: l, gen: l.gen }); else l.busy = false;
+    },
+    /** 이 대상이 줄 규칙을 지키고 있나 — 줄이 닫혔으면 지금 세대의 토큰을 쥐어야 한다. */
+    laneHolds(g, vcId, tok) { const l = g.lanes.get(vcId); return !l || !l.closed || (!!tok && tok.lane === l && tok.gen === l.gen && l.busy); },
+    laneClosed(g, vcId) { return !!g.lanes.get(vcId)?.closed; },
+    /** 다시 시도(probation)로 든 vCenter — 6시간 안에 통하지 않았고 멈추지 않았으면 줄을 닫는다. */
+    laneProbation(g, vcId, t = now()) {
+      const v = g.vcs.get(vcId);
+      if (g.state === 'tripped' || v?.stopped || okFresh(v, t)) return;
+      laneClose(g, vcId);
     },
     /** 이 vCenter 에서 이 키로 시도해도 되나 — 아니면 사유('tripped' · 'vc-stopped'). */
     blocked(g, vcId) {
@@ -111,92 +214,126 @@ export function createAcctBook({ concurrency }) {
       if (g.vcs.get(vcId)?.stopped) return 'vc-stopped';
       return null;
     },
-    /** 시도를 시작한다 — 거부 세대(돌아왔을 때 견준다). creds 는 그 vCenter 에서 쓴 원래 표기(디스크 기록 id). */
-    begin(g, vcId, creds) { vcOf(g, vcId).creds = creds; g.inflight += 1; return g.rejGen; },
+    /** 식힘이 지난 끊김에 실행이 다시 시도한다(수동 · 무른 끊김) — 상태를 다시 열되 근거 없음 · 끊김은 그대로(거부면 그 자리에서 다시 판정). */
+    rearm(g) { if (g.state === 'tripped') { g.state = 'open'; g.trip = null; } g.ok = false; g.opened = false; g.due.vcs.clear(); g.due.confirm = false; pump(g); },
+    /** 식힘이 지난 vCenter 멈춤에 실행이 다시 시도한다 — 그 vCenter 의 마당 거부를 새로 센다(다시 시도 ≤ 3 — 사용자 결정). */
+    rearmVc(g, vcId) { const v = g.vcs.get(vcId); if (v) { v.stopped = false; v.stopId = 0; v.stopAt = -Infinity; v.rej = { vms: new Set(), n: 0 }; } },
+    /** 관리자가 기록을 지웠다(기록한 vCenter 의 기록이 사라짐) — 이어진 근거 없음 · 끊김을 버린다(그 계정은 처음부터). */
+    dropCarried(g) { clearNegative(g); if (g.state === 'tripped') { g.state = 'open'; g.trip = null; } },
+    /** 시도를 시작한다 — 거부 세대(돌아왔을 때 견준다). creds 는 그 vCenter 에서 쓴 원래 표기 · wr 는 그 실행의 기록 쓰기({ fn, gid — 가드 }). */
+    begin(g, vcId, creds, wr = null) { const v = vcOf(g, vcId); v.creds = creds; if (wr) v.wr = wr; g.inflight += 1; return g.rejGen; },
     /**
-     * 통함. good — 확인에 쓸 '통했던 VM'({ vcId, moref, creds, client }). 세대가 그대로일 때만 계정 단위 '통함'.
+     * 통함. good — 확인에 쓸 '통했던 VM'({ vcId, moref, creds, client }). 세대가 그대로일 때만 계정 단위 '깨끗한 통함'(D · 끊김을 지운다 · 문을 엶).
      * @returns {{ accountClear: boolean }}
      */
-    succeed(g, vcId, gen0, good = null) {
+    succeed(g, vcId, gen0, good = null, t = now()) {
       const v = vcOf(g, vcId);
-      v.ok = true; v.consec = 0; g.anyOk = true;
-      if (good) { const list = g.good.get(vcId) || []; list.unshift(good); g.good.set(vcId, list.slice(0, GOOD_PER_VC)); }
+      v.okAt = t; g.anyOk = true;
+      if (good) {
+        const list = g.good.get(vcId) || [];
+        list.unshift({ ...good, at: t });
+        g.good.delete(vcId);
+        if (g.good.size >= VC_MAX) g.good.delete(g.good.keys().next().value);   // vCenter 상한 — 가장 오래 통하지 않은 vCenter 의 후보부터
+        g.good.set(vcId, list.slice(0, GOOD_PER_VC));
+      }
+      laneOpen(g, vcId);
       if (gen0 !== g.rejGen) return { accountClear: false };
-      g.consec = 0;
-      if (g.state === 'open') setOk(g, true);
+      clearNegative(g);
+      if (g.state === 'open') { g.opened = true; setOk(g, true); }
       return { accountClear: true };
     },
     /**
-     * 거부(이 대상은 아직 inflight 에 들어 있다 — end 전). msg 는 미룬 정지의 기록 사유용.
-     * shared — 이 거부까지 센 그 vCenter 의 '통함 없는 거부' 수(실행 · 도구를 가리지 않음 — createAcctRun 의 vcLanes · 11회차 R11-L2). 이 실행의 연속과 큰 쪽으로
-     *   그 vCenter 의 멈춤을 판단한다(줄이기만 한다 — 이 실행에서 그 vCenter 가 통했으면(ok) 멈추지 않는 규칙은 그대로).
+     * 거부(이 대상은 아직 inflight 에 들어 있다 — end 전). msg 는 멈춤의 기록 사유 · vmId 는 서로 다른 VM 셈(없으면 저마다 다른 VM) · wr 는 그 실행의 기록 쓰기.
      * 돌려주는 할 일: { vcStop: vcId[], tripAll: vcId[]|null, confirm: boolean } — 결정을 미뤘으면 빈 할 일(end 가 돌려준다).
      */
-    reject(g, vcId, msg = '', shared = 0) {
-      g.rejGen += 1; setOk(g, false); g.consec += 1;
+    reject(g, vcId, msg = '', vmId = null, t = now(), wr = null) {
+      g.rejGen += 1;
+      if (narrowOnReject) setOk(g, false); else g.ok = false;
       const v = vcOf(g, vcId);
       v.msg = String(msg || '');
-      if (!v.ok) v.consec += 1;
-      const n = Math.max(v.consec, Number.isFinite(Number(shared)) ? Number(shared) : 0);
+      const id = vmId == null || vmId === '' ? `\u0000${nextId()}` : String(vmId);
+      let box = dOf(g, vcId);
+      if (!box) {
+        if (g.D.size >= VC_MAX) g.D.delete(g.D.keys().next().value);   // vCenter 상한(이어진 근거 없음 — 등록부 vCenter 수보다 훨씬 큼)
+        box = { vms: new Set(), n: 0, creds: null, wr: null }; g.D.set(vcId, box);
+      }
+      box.creds = v.creds || box.creds; if (wr || v.wr) box.wr = wr || v.wr;
+      addDistinct(box, id);
+      g.consec += 1;   // 계정 단위는 거부 로그온 하나하나를 센다(같은 VM 의 되풀이도 실제 실패 로그온 — 상한 4 · 그 vCenter 의 멈춤은 서로 다른 VM 으로)
+      const fresh = okFresh(v, t);
+      if (!fresh) addDistinct(v.rej, id);
       if (g.state === 'tripped') return none();
+      if (!fresh && !v.stopped) laneClose(g, vcId);   // 의심 vCenter — 한 번에 하나(줄)
+      // 이어진 굳은 끊김(통함 없이) — 다시 시도한 첫 거부에서 다시 끊는다
+      if (g.cut?.hard) { const out = none(); trip(g, g.cut.kind, t); out.tripAll = cutVcs(g); return out; }
       if (!g.anyOk) {
-        // 어디서도 통한 적 없음 — 문은 처음부터 1이라 안에 있는 대상은 이것 하나(미룰 것이 없다) · 확인할 길도 없다.
-        // 서로 다른 vCenter 둘 이상에서 거부가 합쳐 문턱 + 1(4)에 닿으면 계정 전체를 끊는다.
-        // (메인 설계는 '한 vCenter 가 근거 없음으로 멈춘 뒤 다른 vCenter 의 첫 시도도 거부' — vCenter 끼리 차례가 섞이면(문은 계정 하나에 FIFO 하나)
-        //  vCenter 마다 2번씩 쌓여 vCenter 수 × 2 + 2 까지 갔다(실측 3곳 → 8). 합으로 세면 차례와 무관하게 4 — 차례대로면 설계와 같은 3 + 1)
+        // 어디서도 통한 적 없음 — 장부 문이 처음부터 1 이라 안에 있는 대상은 이것 하나(미룰 것이 없다) · 확인할 길도 없다.
+        // 그 vCenter 만 멈춤: 그 vCenter 의 근거 없음(마당을 넘어 이어진 것 포함 — 작은 실행이 마당마다 둘씩 쌓는 길을 막는다)이 서로 다른 VM 3.
+        // (이어진 것을 4 로 올리면 '앞 실행이 거부 VM 둘만 남긴 vCenter' 의 거짓 멈춤 확률은 p → p² 로 줄지만, 그 vCenter 4 + 다른 vCenter 1 = 5 로 상한 4 를 넘는다 —
+        //  사용자 목표 '포탈 전체 4' 를 따른다. 이 갈래는 그 계정이 이 프로세스에서 아직 한 번도 통하지 않았을 때만이다 — 통한 뒤에는 마당 안 셈만 쓴다)
         const out = none();
-        if (!v.stopped && n >= ACCT_THRESHOLD) { v.stopped = true; out.vcStop.push(vcId); }
-        g.rejVcs.add(vcId);
-        if (g.consec >= ACCT_THRESHOLD + 1 && g.rejVcs.size >= 2) { trip(g, 'nobasis'); out.tripAll = [...g.vcs.keys()]; }
+        if (!v.stopped && Math.max(box.n, v.rej.n) >= ACCT_THRESHOLD) { stopVc(g, vcId, v, t); out.vcStop.push(vcId); }
+        if (g.consec >= ACCT_THRESHOLD + 1 && dVcs(g) >= 2) { trip(g, 'nobasis', t); out.tripAll = cutVcs(g); }
         return out;
       }
-      if (!v.ok && !v.stopped && n >= ACCT_THRESHOLD) g.due.vcs.add(vcId);
+      if (!fresh && !v.stopped && v.rej.n >= ACCT_THRESHOLD) g.due.vcs.add(vcId);
       if (g.consec >= ACCT_THRESHOLD && g.state === 'open') g.due.confirm = true;
-      // 이 대상 말고 안에 있는 대상이 있으면 미룬다(마지막 end 가 결정)
-      return g.inflight > 1 ? none() : settle(g);
+      return g.inflight > 1 ? none() : settle(g, t);
     },
     /**
-     * 대상 하나가 끝났다(통함 · 거부 · 다른 오류 모두 — 실행기 finally, 자리를 놓기 전). 안에 남은 대상이 없으면 미룬 결정을 내린다.
+     * 대상 하나가 끝났다(통함 · 거부 · 다른 오류 모두 — 호출처 finally, 자리를 놓기 전). 안에 남은 대상이 없으면 미룬 결정을 내린다.
      * @returns {{ vcStop: string[], tripAll: string[]|null, confirm: boolean }}
      */
-    end(g, vcId) {
+    end(g, vcId, t = now()) {
       if (g.inflight > 0) g.inflight -= 1;
       if (g.inflight > 0 || !hasDue(g)) return none();
-      return settle(g);
+      return settle(g, t);
     },
     /**
-     * 확인에 쓸 '통했던 VM'(vCenter 마다 최근 것부터 GOOD_PER_VC 대) — 세션이 살아 있는 vCenter 먼저(같은 vCenter → 다른 vCenter), 그다음 세션이 닫힌
-     * vCenter(같은 → 다른 — 실행기가 다시 로그인해 확인 · 5회차 R4-C). alive(vcId) — 그 vCenter 세션이 살아 있나. CONFIRM_TRIES 대까지.
+     * 확인에 쓸 '통했던 VM' — 6시간 안의 것 먼저 · 그 안에서 세션이 살아 있는 vCenter 먼저(같은 vCenter → 다른 vCenter) · 그다음 세션이 닫힌 vCenter(같은 → 다른 —
+     * 호출처가 다시 로그인해 확인 · 5회차 R4-C) · 그다음 6시간보다 오래된 것(같은 규칙). alive(vcId) — 그 vCenter 세션이 살아 있나. CONFIRM_TRIES 대까지.
      */
-    candidates(g, vcId, alive = () => true) {
+    candidates(g, vcId, alive = () => true, t = now()) {
       const order = [vcId, ...[...g.good.keys()].filter((id) => id !== vcId)];
       const out = [];
-      for (const live of [true, false]) for (const id of order) if (!!alive(id) === live) for (const x of g.good.get(id) || []) out.push(x);
+      const fresh = (x) => Number.isFinite(x.at) && t >= x.at && t - x.at < BASIS_TTL_MS;
+      for (const young of [true, false]) for (const live of [true, false]) for (const id of order) if (!!alive(id) === live) for (const x of g.good.get(id) || []) if (fresh(x) === young) out.push(x);
       return out.slice(0, CONFIRM_TRIES);
     },
     /**
-     * 확인 결과 — 'ok' | 'rejected' | 'unknown'. 돌려주는 할 일: { tripAll: vcId[]|null, tripRun: vcId[]|null }.
-     * tripRun 의 목록은 통한 적 없는 vCenter(그곳에만 디스크 기록 — 통한 적 있는 vCenter 의 주기 회차를 확인 없이 막지 않는다).
+     * 확인 결과 — 'ok' | 'rejected' | 'unknown'. 돌려주는 할 일: { tripAll: vcId[]|null, tripRun: vcId[]|null, kind }.
+     * tripRun 의 목록은 6시간 안에 통하지 않은 vCenter(그곳에만 디스크 기록 — 통하는 vCenter 의 주기 실행을 확인 없이 막지 않는다).
      */
-    confirmed(g, result) {
-      const out = { tripAll: null, tripRun: null, vcStop: [] };   // vcStop — 늘 빈 목록(5회차의 '확인 뒤 정지' 를 되돌림 · 실행기 호환)
+    confirmed(g, result, t = now()) {
+      const out = { tripAll: null, tripRun: null, vcStop: [], kind: null };   // vcStop — 늘 빈 목록(5회차의 '확인 뒤 정지' 를 되돌림 · 실행기 호환)
       if (g.state === 'tripped') return out;
-      if (result === 'ok') { g.state = 'open'; g.consec = 0; setOk(g, true); return out; }
-      if (result === 'rejected') { trip(g, 'confirmed'); out.tripAll = [...g.vcs.keys()]; return out; }
-      trip(g, 'unconfirmed');
-      out.tripRun = [...g.vcs].filter(([, x]) => !x.ok).map(([id]) => id);
+      if (result === 'ok') { g.state = 'open'; clearNegative(g); g.opened = true; setOk(g, true); return out; }
+      if (result === 'rejected') { trip(g, 'confirmed', t); out.tripAll = cutVcs(g); out.kind = 'confirmed'; return out; }
+      // 12회차: 판정 못 함이고 근거 없음이 '어디서도 안 통함' 기준(거부 4 · vCenter 둘 이상)이면 — 확인할 길이 없는 어디서도 안 통함과 같다(상한 4 를 지키는 자리)
+      if (g.consec >= ACCT_THRESHOLD + 1 && dVcs(g) >= 2) { trip(g, 'nobasis', t); out.tripAll = cutVcs(g); out.kind = 'nobasis'; return out; }
+      // 12회차: 마지막 통함 뒤의 거부가 모두 **같은 VM 하나**(수동 '이 대상만 다시' 를 거듭 누름)면 계정을 판정할 근거가 아니다 — 끊지 않고 계정 셈만 처음부터
+      //   (그 VM 은 VM 단위 정지 · 계정 셈을 거부 로그온마다 세면서 생긴 거짓 끊김 — 재현 lane_manual: 같은 VM 세 번 → 계정 식힘 30분으로 정상 29대를 건너뜀)
+      if (dDistinct(g) < 2) { g.state = 'open'; g.consec = 0; pump(g); out.kind = 'same-vm'; return out; }
+      trip(g, 'unconfirmed', t);
+      out.tripRun = [...g.vcs].filter(([, x]) => !okFresh(x, t)).map(([id]) => id);
+      out.kind = 'unconfirmed';
       return out;
     },
-    /** 그 vCenter 의 마지막 거부 문구(미룬 정지의 기록 사유). */
+    /** 그 vCenter 의 마지막 거부 문구(멈춤의 기록 사유). */
     msgAt(g, vcId) { return g.vcs.get(vcId)?.msg || ''; },
     /** 그 vCenter 에서 마지막으로 쓴 계정(원래 표기) — 디스크 기록 id 용. */
-    credsAt(g, vcId) { return g.vcs.get(vcId)?.creds || null; },
+    credsAt(g, vcId) { return g.vcs.get(vcId)?.creds || g.D.get(vcId)?.creds || null; },
+    /** 시험 전용 — 모든 장부를 비운다. */
+    _clear() { books.clear(); },
+    /** 시험 · 진단 — 장부 수. */
+    _size() { return books.size; },
   };
+  return book;
 }
 
 /**
  * 디스크 정지 기록이 '근거 없음' vCenter 정지(그 vCenter 만 · VC_ONLY_REASON)인가 — 못 읽음 정지(isUnreadStop)는 아니다.
- * 소비처: 주기 회차의 건너뜀 사유(R4-L8 'vc-nobasis') · 통하면 지우기(R4-B) · 계정 전체 식힘에서 빼기(runner diskTripAt).
+ * 소비처: 주기 회차의 건너뜀 사유(R4-L8 'vc-nobasis') · 통하면 지우기(R4-B) · 계정 전체 식힘에서 빼기(diskTripAt).
  * @param {null|{reason?:string, attempts?:number, unread?:boolean}} rec
  */
 export function isVcOnlyStop(rec) {
@@ -209,39 +346,29 @@ export function isUnconfirmedStop(rec) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
- * 10회차 D2(사용자 결정 '세 도구를 한 판정 코어로') — OS 보안 점검 · OS 판별(inventory/osScanner.js) · 게스트 조사(security/guestScanScheduler.js)가
- * **같은 계정 상태 기계 · 같은 디스크 기록 뜻**을 쓴다. 예전에는 두 도구가 확인 없는 '연속 3회' 차단기로 같은 기록(acct|<vCenter>|<계정>)을 써서,
- * 일부 VM 만 계정을 거부하는 환경에서 그 vCenter 의 OS 보안 주기 회차까지 무기한 멈췄다(반증 10회차 D2 — 4회차 R3-B 증상이 다른 도구 경유로).
- * 아래 createAcctRun 이 한 실행(회차 · 스캔 · 작업 한 번)의 계정 판단 전부다 — 상태 기계(createAcctBook) · 계정 문 · 확인 · 디스크 기록 · 식힘 · 주기의 건너뜀.
- * I/O(정지 기록 · 확인 호출 · 다시 로그인)는 넘겨받은 함수로만 한다(이 파일은 I/O 모듈을 import 하지 않는다 — 시험이 가짜로 바꾼다).
+ * 10회차 D2(사용자 결정 '세 도구를 한 판정 코어로') — 세 도구가 **같은 계정 상태 기계 · 같은 디스크 기록 뜻**을 쓴다(예전 두 도구는 확인 없는 '연속 3회' 차단기로
+ * 같은 기록(acct|<vCenter>|<계정>)을 써서 일부 VM 만 계정을 거부하는 환경에서 그 vCenter 의 OS 보안 주기 회차까지 무기한 멈췄다).
  *
  * 디스크 기록(계정 단위 · 그 vCenter 에서 쓴 원래 표기의 id — gpu/sshCollect.js guestAccountStopDev)의 갈래(acctStopKind):
  *   'vc-only'      VC_ONLY_REASON — 그 vCenter 에서 통한 적 없이 연속 3(다른 VM 은 맞을 수 있음)
  *   'unconfirmed'  UNCONFIRMED_REASON — 연속 거부 뒤 통했던 VM 으로 확인하지 못함 · 옛 판(10회차 전) 두 도구의 '게스트 계정 거부 연속 N회 — …'(확인한 적 없음)
  *   'account'      CONFIRMED_REASON(확인해도 거부) · NOBASIS_REASON(어디서도 통하지 않음 — vCenter 둘 이상) · 그 밖 모르는 글(보수적으로)
+ * 12회차 R12-K2 — 기록 자리: 같은 vCenter 의 같은 이름 · 다른 암호(공용 root 와 VM 별 root)가 한 자리를 서로 덮어 '한 번 다시' 가 주기마다 되풀이됐다.
+ *   이제 계정의 출처(resolveVmCreds source)가 VM 별('vm') · Windows 공용('vc-win')이면 id 뒤에 `|vm` · `|vc-win` 을 붙인 자리에 쓴다(공용 Linux 'vc' 는 예전 자리 그대로 —
+ *   옛 기록을 그대로 읽는다). 읽기는 세 자리를 다 본다(같은 지문일 때만 보인다 — 옛 판이 예전 자리에 쓴 VM 별 계정의 기록도 읽는다). 기록 id 에 비밀번호 파생 값을 넣지 않는다.
+ *   남는 갈래: 같은 이름의 VM 별 계정이 서로 다른 암호로 각각 VM 3대 이상에 있고 둘 다 통째로 거부되면 `|vm` 한 자리를 함께 쓴다(그 계정들의 VM 단위 정지가 대상을 다 덮으면 끝).
  * 주기 실행의 건너뜀(periodicVerdict — 사용자 결정 '다음 주기에 한 번 다시'):
- *   'account' → 건너뜀(지금처럼 수동 회복 · 계정을 고치면 자동 재개 — authGuard 규칙 2).
- *   'vc-only' · 'unconfirmed' → 멈춘 지 SOFT_RETRY_AFTER_MS(30분) 뒤 첫 주기 실행이 **한 번** 다시 시도(상태 기계 아래 — 그 vCenter 에서 통한 적 없이 다시 3이면
- *   그곳만 다시 멈춤). 그 기록은 '다시 시도함' 표지(RETRY_SPENT_MARK)를 달고 그 뒤로는 수동 회복이다. 표지를 다는 것은 **다시 시도가 다시 멈췄을 때**뿐 —
- *   주기 판단이 다시 시도로 들여보낸 실행이거나, 앞선 soft 기록이 식힘(30분)보다 오래됐을 때(수동이 식힘 뒤 다시 멈춤 · 11회차 R11-L2: 예전에는 '같은 id 에
- *   soft 기록이 있으면' 이라, 겹친 실행이 방금 쓴 기록을 보고 처음 멈춤에 표지를 달아 '한 번 다시' 가 사라졌다). 이미 단 표지는 지우지 않는다 ·
- *   한 실행 안에서 같은 id 를 두 번 쓰는 것(근거 없음 뒤 판정 못 함)은 다시 시도로 세지 않는다 · 확인된 끊김(account)을 soft 로 덮어 낮추지 않는다.
- *   주기의 기록 판단은 **보기만**(peekAuthStop — 11회차 R11-L1): 같은 vCenter 의 같은 이름 · 다른 암호(공용 root 와 VM 별 root)가 서로의 기록을 '자격증명이 바뀜' 으로
- *   지워 '한 번 다시' 가 주기마다 되풀이됐다. 암호를 고친 계정은 지문이 달라 기록에 걸리지 않으므로(자동 재개 — authGuard 규칙 2) 지울 까닭이 없다.
- *   지우기는 그 계정(같은 암호)이 그 vCenter 에서 통했을 때만(succeed).
- * 계정 잠금 상한(자동 재시도 예외 1 — 사용자 결정): 다시 시도 한 번이 받는 추가 거부는 그 vCenter 에서 최대 ACCT_THRESHOLD(3)(그 vCenter 에서 통한 적 없을 때 —
- * 계정이 다른 곳에서 통하는 중이면 그 순간 안에 있던 대상 수까지 · 위 머리말 '한 회차 · 한 계정이 받는 거부 로그온의 상한'). 시험이 고정한다(ossecDbg10R).
- * 정지 기록 파일을 못 읽는 동안(가드의 unreadable)은 계정 기록을 보지 않는다 — VM 단위 기록의 탐침(authGuard 127회차 · 지문마다 한 대상)이 판정한다
- * (계정 기록 id 가 같은 지문의 탐침 자리를 차지하면 VM 이 하나도 돌지 못한다). VM 단위 판단도 세 도구가 vmStopOf 하나(11회차 R11-L8).
+ *   'account' → 건너뜀(수동 회복 · 계정을 고치면 자동 재개 — authGuard 규칙 2).
+ *   'vc-only' · 'unconfirmed' → 멈춘 지 SOFT_RETRY_AFTER_MS(30분) 뒤 첫 주기 실행이 **한 번** 다시 시도(그 vCenter 는 첫 통함까지 한 번에 하나 — 줄). 다시 멈추면
+ *   '다시 시도함' 표지(RETRY_SPENT_MARK)를 달고 그 뒤로는 수동 회복이다. 표지를 다는 것은 다시 시도가 다시 멈췄을 때뿐(주기 판단이 다시 시도로 들여보낸 실행 ·
+ *   앞선 soft 기록이 식힘보다 오래됨 · 이미 표지 — 11회차 R11-L2). 확인된 끊김(account)을 soft 로 덮어 낮추지 않는다. 주기의 기록 판단은 **보기만**(peek — 11회차 R11-L1).
+ * 계정 잠금 상한(자동 재시도 예외 1 — 사용자 결정): 다시 시도 한 번이 받는 추가 거부는 그 vCenter 에서 최대 3(줄 · 그 계정이 어디서도 통한 적 없으면 첫 거부에서 다시 멈춤 — 1).
+ * 정지 기록 파일을 못 읽는 동안(가드의 unreadable)은 계정 기록을 보지 않는다 — VM 단위 기록의 탐침(authGuard 127회차 · 지문마다 한 대상)이 판정한다.
  * ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 
 /* ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- * 11회차 R11-M1(반증 — D2 가 닫히지 않은 길): 실행기에만 있던 대상 준비의 세 완충을 OS 판별 · 게스트 조사도 같이 쓴다(도구마다 복제하지 않는다).
- *   ① vSphere 시스템 VM(vCLS)은 대상에서 뺀다(isSystemVm — 고객이 로그온할 수 없어 공용 계정이 늘 거부된다 · 점검 R11).
- *   ② Windows VM 에 Linux 공용 계정(resolveVmCreds 의 source 'vc' — Windows 공용 계정이 없을 때의 폴백)을 쓰지 않는다(guestCredsOf — '게스트 계정 없음').
- *   ③ vCenter 안 대상 차례를 실행마다 섞는다(shuffleTargets — 4회차 R3-B: 스냅샷 차례 앞쪽에 계정이 다른 VM 이 몰려 있으면 매 실행의 첫 3대가 거부라
- *      '근거 없음' 정지가 났다). 두 도구는 매 주기 같은 차례로 돌아 앞 6대(계정 없는 Windows · vCLS · 어플라이언스)가 거부하면 게스트 조사 두 주기 만에
- *      다시 시도를 쓴 기록이 남고, 그 기록이 OS 보안 주기 회차의 그 vCenter 를 통째로 멈췄다(재현 d2_lead6 — 정상 Linux 20대 전부 건너뜀).
+ * 11회차 R11-M1: 대상 준비의 세 완충을 세 도구가 같이 쓴다(도구마다 복제하지 않는다).
+ *   ① vSphere 시스템 VM(vCLS)은 대상에서 뺀다 ② Windows VM 에 Linux 공용 계정을 쓰지 않는다 ③ vCenter 안 대상 차례를 실행마다 섞는다.
  * ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 /**
  * vSphere 가 관리하는 시스템 VM(vCLS — 고객이 로그온할 수 없다)인가. 판정은 `veeam/backupStatus.js isSystemVm` 의 이름 규칙과 같다(이름이 vCLS 로 시작 ·
@@ -270,11 +397,10 @@ export function shuffleTargets(list, rnd = Math.random) {
   return list;
 }
 /**
- * 11회차 R11-L8: VM 단위 정지 기록(`vm|<vCenter>|<VM>` 등 — 그 VM · 그 계정)을 주기 실행이 보는 법 — 세 도구 공용(실행기 10회차 L3 의 규칙을 두 도구도).
+ * 11회차 R11-L8: VM 단위 정지 기록(`vm|<vCenter>|<VM>` 등 — 그 VM · 그 계정)을 주기 실행이 보는 법 — 세 도구 공용.
  *   grant true(일꾼 — 게스트 작업 바로 앞): authStopFor — 정지 기록 파일을 못 읽는 동안 지문마다 한 대상이 탐침으로 지나간다(authGuard 127회차).
  *   grant false(대상 고르기): peekAuthStop — 탐침을 주지 않는다(고른 대상이 돌지 않으면 탐침 자리를 붙잡는다).
- * 돌려주는 값: null(정지 아님) · { unread: true }(못 읽음 정지 — 인증 실패가 아니다: 호출처는 결과를 넣지 않고 따로 센다 · 고르기에서는 빼지 않는다) ·
- *   { unread: false, rec }(실제 정지). 가드가 던지면 못 읽음으로 본다(잠금 쪽으로 보수적 — 시도하지 않음).
+ * 돌려주는 값: null(정지 아님) · { unread: true }(못 읽음 정지 — 인증 실패가 아니다) · { unread: false, rec }(실제 정지). 가드가 던지면 못 읽음으로 본다.
  * @param {{authStopFor: Function, peekAuthStop: Function}} guard @param {{id: string, username?: string, password?: string}} dev @param {{grant?: boolean}} [o]
  */
 export function vmStopOf(guard, dev, { grant = true } = {}) {
@@ -285,9 +411,8 @@ export function vmStopOf(guard, dev, { grant = true } = {}) {
 }
 
 /**
- * 2회차 R2-M4: 계정 문 · 회로 차단기 · 식힘(메모리)의 **계정 키** — 같은 AD 계정을 vCenter 마다 다른 표기로 넣어도(`CORP\svc` · `corp\svc` · `svc@corp.local`)
+ * 2회차 R2-M4: 계정 문 · 장부 · 식힘(메모리)의 **계정 키** — 같은 AD 계정을 vCenter 마다 다른 표기로 넣어도(`CORP\svc` · `corp\svc` · `svc@corp.local`)
  * 한 계정으로 센다. 소문자 · `도메인\이름` 과 `이름@도메인` 은 이름 부분만. **게스트에 보내는 계정 · 디스크의 정지 기록 id 는 원래 표기 그대로**다.
- * (10회차: ossec/runner.js 에서 옮김 — 세 도구가 같은 키)
  */
 export function acctKeyUser(u) {
   let s = String(u ?? '').trim().toLowerCase();
@@ -310,6 +435,8 @@ export const RETRY_SPENT_MARK = '(다시 시도해도 거부 — 수동 회복)'
 /** soft 기록을 주기 실행이 다시 시도하기까지의 최소 시간 — 계정 식힘(CRED_COOLDOWN_MS)과 같다(주기가 짧은 도구가 곧바로 다시 두드리지 않게). */
 export const CRED_COOLDOWN_MS = 30 * 60_000;
 export const SOFT_RETRY_AFTER_MS = CRED_COOLDOWN_MS;
+/** 12회차 C9: 화면 글이 식힘 길이를 박지 않게 — 두 도구의 건너뜀 응답에 싣는 값(분). */
+export const COOL_MIN = Math.round(CRED_COOLDOWN_MS / 60_000);
 const liveRec = (rec) => !!rec && rec.unread !== true && rec.attempts !== 0;
 /** @returns {null|'vc-only'|'unconfirmed'|'account'} 못 읽음 정지 · 없음이면 null */
 export function acctStopKind(rec) {
@@ -342,101 +469,123 @@ export function periodicVerdict(rec, { now }) {
   if (kind !== 'account' && !isRetrySpent(rec) && Number.isFinite(rec.at) && now - rec.at >= SOFT_RETRY_AFTER_MS) return { skip: false, kind, retry: true, unread: false };
   return { skip: true, kind, retry: false, unread: false };
 }
+/** 기록의 무게 — 확인된 끊김 > 다시 시도를 쓴 soft > soft > 없음 · 못 읽음(같은 무게면 늦은 것). 잠금 쪽으로 보수적. */
+export function heavierRec(a, b) {
+  const w = (r) => { const k = acctStopKind(r); return k === 'account' ? 3 : k ? (isRetrySpent(r) ? 2 : 1) : (r ? 0.5 : 0); };
+  if (!a) return b || null;
+  if (!b) return a;
+  return w(b) > w(a) || (w(b) === w(a) && Number(b.at) > Number(a.at)) ? b : a;
+}
 
-/* 메모리 식힘 — 세 도구 공용(이 프로세스). 계정 키 → 끊긴 시각 · `계정 키|vCenter` → 그 vCenter 만 멈춘 시각. */
+/** R12-K2: 출처별 기록 자리 — 공용 Linux('vc' · 출처 없음)는 예전 자리 · VM 별 · Windows 공용은 뒤에 출처를 붙인다(비밀번호 파생 값 없음). */
+export const SLOT_SOURCES = Object.freeze(['vm', 'vc-win']);
+export const slotIdOf = (baseId, source) => (SLOT_SOURCES.includes(source) ? `${baseId}|${source}` : String(baseId));
+
+/* 포탈 전체 장부 · 메모리 식힘(세 도구 공용 · 이 프로세스). 계정 키 → 끊긴 시각 · `계정 키|vCenter` → 그 vCenter 만 멈춘 시각. */
+const LEDGER = createAcctBook({ concurrency: Infinity, narrowOnReject: false });
 const credTrips = new Map();
 const vcTrips = new Map();
-/*
- * 11회차 R11-L2(반증 — 같은 vCenter · 같은 계정의 실행 둘이 겹치면 거부 3 + 3 · 처음 멈춤에 표지): 실행마다 따로 세던 'vCenter 의 통함 없는 거부' 를
- * 이 프로세스의 실행 · 도구를 가리지 않고 센다(`계정 키|vCenter` → { n, at, okAt } — 계정 잠금 판정의 관찰 창처럼 30분 창).
- *   · 그 vCenter 에서 30분 안에 어느 실행이든 통했으면(okAt) 세지 않는다(VM 마다의 사정 — 이 실행의 ok 규칙과 같은 뜻).
- *   · 마지막 거부 뒤 30분이 지나면 0 부터. 이 실행에서 그 vCenter 가 통했으면 호출처가 세지 않는다(reject — v.ok).
- *   · 이 수는 멈춤을 **당기기만** 한다(book.reject 의 shared — 이 실행의 연속과 큰 쪽) — 멈추지 않던 vCenter 를 더 오래 두지 않는다.
- * 다시 시도의 한 번에 하나(probation)도 이 프로세스에 하나다(`계정 키|vCenter` → { open, busy, waiters }) — 다시 시도로 들어간 실행(주기의 periodic ·
- * 수동의 manualProbation — 사용자 결정 2026-12-12)들이 같은 줄에 선다(겹친 두 실행이 따로 하나씩이면 다시 시도의 거부가 3 + 3).
- */
-const vcLanes = new Map();
-const probes = new Map();
-const LANES_MAX = 4_096;
-const laneOf = (key) => vcLanes.get(key) || { n: 0, at: -Infinity, okAt: -Infinity };
-const putLane = (key, s, t) => {
-  vcLanes.set(key, s);
-  if (vcLanes.size > LANES_MAX) for (const [k2, x] of vcLanes) if (t - x.at >= CRED_COOLDOWN_MS && t - x.okAt >= CRED_COOLDOWN_MS) vcLanes.delete(k2);
-};
-/** 그 vCenter 에서 30분 안에 통했나(시계가 뒤로 가 미래 시각이면 아니라고 본다 — 세는 쪽으로 보수적). */
-const laneOkFresh = (s, t) => t >= s.okAt && t - s.okAt < CRED_COOLDOWN_MS;
-function laneOk(key, t) { const s = laneOf(key); s.n = 0; s.okAt = t; putLane(key, s, t); }
-/** 거부 하나를 센다 — 센 뒤의 수(30분 안에 통했으면 0 · 세지 않음). 마지막 거부가 미래 시각이면(시계가 뒤로) 창 안으로 본다. */
-function laneRej(key, t) {
-  const s = laneOf(key);
-  if (laneOkFresh(s, t)) return 0;
-  if (!(t - s.at < CRED_COOLDOWN_MS)) s.n = 0;
-  s.n += 1; s.at = t; putLane(key, s, t);
-  return s.n;
+/** 메모리 식힘 상한 — 넘으면 식힘이 끝난(30분 지난) 것부터 · 그래도 넘으면 가장 오래된 것을 덜어낸다(식힘은 디스크 기록의 시각도 본다 — blockedWhy · diskTripAt). */
+export const TRIPS_MAX = 4_096;
+export function boundedTripPut(map, key, at, max = TRIPS_MAX) {
+  map.delete(key); map.set(key, at);
+  if (map.size <= max) return;
+  for (const [k2, x] of map) { if (map.size <= max) break; if (!(Math.abs(at - x) < CRED_COOLDOWN_MS)) map.delete(k2); }
+  while (map.size > max) map.delete(map.keys().next().value);
 }
+let runSeq = 0;
+/** 기록 이름공간(가드)마다 번호 — 같은 끊김을 같은 자리에 두 번 쓰지 않게 · 관리자 해제 판정(같은 가드의 기록만 본다). */
+const guardIds = new WeakMap();
+const gidOf = (guard) => { let x = guardIds.get(guard); if (!x) { x = nextId(); guardIds.set(guard, x); } return x; };
 /** 시험 전용. */
-export function _resetAcctMemoryForTest() { credTrips.clear(); vcTrips.clear(); vcLanes.clear(); probes.clear(); }
+export function _resetAcctMemoryForTest() { credTrips.clear(); vcTrips.clear(); LEDGER._clear(); }
+/** 시험 · 진단 — 그 계정의 장부(없으면 null · 만들지 않는다). */
+export function _ledgerOfForTest(creds) { return LEDGER.peek(acctKeyOf(creds)); }
+/** 시험 · 진단 — 메모리 크기. */
+export function _acctMemSizesForTest() { return { ledgers: LEDGER._size(), credTrips: credTrips.size, vcTrips: vcTrips.size }; }
 
 /**
- * 한 실행의 계정 판단(위 머리말). 실행기는 대상마다:
- *   g = gateOf(creds) → release = await acquire(g) → (주기면) periodic(vcId, creds) → blockedWhy(g, vcId, creds, manual) → gen0 = begin(g, vcId, creds) →
- *   통함: succeed(g, vcId, gen0, creds, good) · 거부: await reject(g, vcId, msg) · 그 밖: 아무것도 → finally: await end(g, vcId) → release()
+ * 한 실행의 계정 판단 — 포탈 전체 장부(LEDGER)에 붙는 손잡이(머리말). 실행기는 대상마다:
+ *   g = gateOf(creds) → release = await acquire(g, vcId) → (주기면) periodic(vcId, creds) → blockedWhy(g, vcId, creds) → gen0 = begin(g, vcId, creds, vmId) →
+ *   통함: succeed(g, vcId, gen0, creds, good) · 거부: await reject(g, vcId, msg, vmId) · 그 밖: 아무것도 → finally: await end(g, vcId) → release()
+ *   실행이 끝나면 **close()**(finally) — 장부에서 떨어진다(마지막이면 마당 끝).
  * @param {object} o
- * @param {number} o.concurrency  같은 계정의 동시 수(첫 성공 전 · 거부 뒤 1)
+ * @param {number} o.concurrency  이 실행의 같은 계정 동시 수(실행 문 — 그 실행에서 거부가 나면 1)
  * @param {object} o.guard  authGuard — markAuthStopped · clearAuthStop · peekAuthStop · authStopFor · unreadable
- * @param {(vcId: string, creds: object) => {id: string, username?: string, password?: string}} o.stopDev  계정 단위 기록의 dev
+ * @param {(vcId: string, creds: object) => {id: string, username?: string, password?: string}} o.stopDev  계정 단위 기록의 dev(기본 자리 — 출처 자리는 여기서 붙인다)
  * @param {(session: object, moref: string, creds: object, opts?: object) => Promise<unknown>} o.validate  계정 확인(ValidateCredentialsInGuest) — 거부면 e.guestAuth
- * @param {(vcId: string) => object|null} [o.sessionOf]  살아 있는 vCenter 세션
+ * @param {(vcId: string) => object|null} [o.sessionOf]  이 실행의 살아 있는 vCenter 세션(확인 호출 — 장부가 붙은 실행 모두에서 찾는다)
  * @param {(vcId: string) => object|null} [o.managersOf]  그 vCenter 의 게스트 작업 관리자 참조(authManager — 확인 호출에 넘김 · L5)
- * @param {null|((vcId: string) => Promise<null|{session: object, managers?: object}>)} [o.relogin]  세션이 닫힌 vCenter 에 확인용으로 다시 로그인(호출처 규칙)
+ * @param {null|((vcId: string) => Promise<null|{session: object, managers?: object}>)} [o.relogin]  세션이 닫힌 vCenter 에 확인용으로 다시 로그인(makeVcRelogin — 세 도구 모두 · R12-M2)
  * @param {number} [o.reloginMax]  확인 한 번의 다시 로그인 상한
- * @param {() => boolean} [o.canCall]  확인 호출을 보내도 되나(멈춘 회차 · 길 바뀜이면 false)
+ * @param {() => boolean} [o.canCall]  이 실행이 확인 호출을 보내도 되나(멈춘 회차 · 길 바뀜이면 false — 그러면 붙은 다른 실행이 보낸다)
  * @param {Map<string, Map<string, object>>} [o.planned]  계정 키 → (vCenter → 그 vCenter 에서 쓸 계정) — 계정 전체 끊김을 남길 vCenter(D5)
  * @param {string[]} [o.regIds]  계정 식힘(디스크)을 볼 vCenter id(등록부 전체)
+ * @param {boolean} [o.manual]  수동 실행인가(식힘이 지난 굳은 끊김을 한 번 시도할 수 있다 — authGuard 규칙 3 · 주기는 건너뛴다)
  * @param {() => number} [o.now]
- * @param {{ onCheck?: () => void, onCut?: (kind: string, vcId: string, k: string) => void, onVcStop?: (vcId: string, k: string) => void }} [o.hooks]  onCut 의 vcId — 끊김을 낸 대상의 vCenter ·
- *   k — 그 계정 키(11회차: 여러 작업이 한 장부를 쓰는 게스트 조사가 그 계정을 쓰는 작업에만 알린다)
+ * @param {{ onCheck?: () => void, onCut?: (kind: string, vcId: string, k: string, o: {own: boolean}) => void, onVcStop?: (vcId: string, k: string, o: {own: boolean}) => void }} [o.hooks]
+ *   own — 이 실행의 거부가 그 결정의 근거에 들었나(화면 글 — R12-L1)
  */
-export function createAcctRun({ concurrency, guard, stopDev, validate, sessionOf = () => null, managersOf = () => null, relogin = null, reloginMax = 2, canCall = () => true, planned = null, regIds = [], now = () => Date.now(), hooks = {} }) {
-  const book = createAcctBook({ concurrency });
+export function createAcctRun({ concurrency, guard, stopDev: baseStopDev, validate, sessionOf = () => null, managersOf = () => null, relogin = null, reloginMax = 2, canCall = () => true, planned = null, regIds = [], now = () => Date.now(), hooks = {}, manual = false }) {
+  const N = Math.max(1, Number(concurrency) || 1);
   const peek = (dev) => { try { return guard.peekAuthStop(dev); } catch { return null; } };
-  const written = new Map();   // 이 실행에서 쓴 soft 기록 id → 표지를 달았나(같은 실행 안의 두 번째 쓰기는 다시 시도로 세지 않는다)
-  // 11회차 R11-L6: 이 실행이 다시 시도로 **실제로 시작한**(begin) vCenter — 노트 '한 번 다시 시도'. 판단만 하고 시도하지 않은 주기(대상이 모두 VM 정지)는 세지 않는다
-  const retried = new Set();
-  const retryKeys = new Set(); // 주기 판단이 다시 시도로 들여보낸 `계정 키|vCenter`(이 실행) — 한 번에 하나의 줄에 서고 · 다시 멈추면 표지(record)
-  /*
-   * 다시 시도하는 vCenter 의 '한 번에 하나'(probation — `계정 키|vCenter` · 11회차부터 이 프로세스에 하나 — 위 probes): 계정이 다른 vCenter 에서 이미 통해 계정 문이 넓으면(동시 수)
-   * 다시 시도하는 vCenter 의 첫 대상들이 함께 들어가 거부가 동시 수만큼 쌓였다(실측 동시 5 에서 4). 그 vCenter 에서 처음 통할 때까지 그 vCenter 의 대상은 하나씩 — 거부가 이어지면
-   * 셋째에서 다시 멈춘다(시도마다 추가 거부 ≤ ACCT_THRESHOLD). 통하면 · 그 vCenter 가 멈추면 · 계정이 끊기면 연다(기다리던 대상은 들어와 멈춤 · 끊김을 보고 건너뛴다).
-   * 거부 아닌 오류(도구 꺼짐 · 시한)는 열지 않는다 — 계정이 맞는지 모른다. 11회차 K1: 게스트가 계정을 받아들인 뒤의 오류(올리기 전송 실패 등 — guestops logonAccepted)는
-   * 호출처가 통함(succeed)으로 넘긴다 — 그 vCenter 가 끝까지 하나씩 돌던 것(재현 G — 동시 8 설정에서 끝까지 1)을 연다.
-   */
-  const pk = (k, vcId) => `${k}|${vcId}`;
-  /** 이 실행이 그 vCenter 를 그 키로 '한 번에 하나' 에 넣는다(이 실행에서 처음일 때만 — 다른 실행이 세운 닫힌 줄이면 함께 선다 · 열린 줄이면 새로). */
-  const enterProbation = (k, vcId) => {
-    const key = pk(k, vcId);
-    if (retryKeys.has(key)) return;
-    retryKeys.add(key);
-    const p = probes.get(key);
-    if (p && !p.open) return;
-    const g = book.of(k);
-    probes.set(key, { open: laneOkFresh(laneOf(key), now()) || book.blocked(g, vcId) != null || g.state === 'tripped' || !!g.vcs.get(vcId)?.ok, busy: false, waiters: [] });
+  /** 그 vCenter · 그 계정의 기록 자리(쓰기) — R12-K2 출처 자리. */
+  const stopDev = (vcId, creds) => { const d = baseStopDev(vcId, creds); return { ...d, id: slotIdOf(d.id, creds?.source) }; };
+  /** 그 계정의 보이는 기록(세 자리 — 같은 지문일 때만 보인다) — [{ id, rec }]. */
+  const visible = (vcId, creds) => {
+    const d = baseStopDev(vcId, creds);
+    const out = [];
+    for (const id of [d.id, ...SLOT_SOURCES.map((s) => slotIdOf(d.id, s))]) { const rec = peek({ ...d, id }); if (rec) out.push({ id, rec }); }
+    return out;
   };
-  const openProbe = (k, vcId) => { const p = probes.get(pk(k, vcId)); if (!p || p.open) return; p.open = true; const ws = p.waiters.splice(0); for (const w of ws) w(); };
-  const openProbesOf = (k) => { for (const [key, p] of probes) if (key.startsWith(`${k}|`) && !p.open) openProbe(k, key.slice(k.length + 1)); };
-  const takeProbe = (p) => new Promise((res) => {
-    const go = () => {
-      if (p.open) { res(() => {}); return; }
-      p.busy = true;
-      let done = false;
-      res(() => { if (done) return; done = true; p.busy = false; const w = p.waiters.shift(); if (w) w(); });
-    };
-    if (p.open || !p.busy) go(); else p.waiters.push(go);
-  });
+  const peekKey = (vcId, creds) => visible(vcId, creds).reduce((a, x) => heavierRec(a, x.rec), null);
+  const written = new Map();   // 이 실행에서 쓴 soft 기록 id → 표지를 달았나(같은 실행 안의 두 번째 쓰기는 다시 시도로 세지 않는다)
+  const retried = new Set();   // 11회차 R11-L6: 이 실행이 다시 시도로 **실제로 시작한** vCenter(노트)
+  const retryKeys = new Set(); // 주기 · 수동 판단이 다시 시도로 들여보낸 `계정 키|vCenter`(이 실행)
+  const pk = (k, vcId) => `${k}|${vcId}`;
+  const handles = new Map();   // 계정 키 → 이 실행의 손잡이 { k, L, door }
+  const R = {
+    id: (runSeq += 1), manual: !!manual, closed: false, planned, hooks,
+    sessionOf, managersOf, relogin, reloginMax, canCall, validate,
+    seenCuts: new Set(), ownCuts: new Set(), seenStops: new Set(), ownStops: new Set(),
+    rejK: new Map(), rejKV: new Map(), touched: new Map(), disk: new Map() /* 계정 키 → (원래 표기 → 디스크 계정 식힘 시각) */,
+    /** 깨끗한 통함 · 확인 통함 — 이 실행의 그 키 문을 다시 넓힌다. */
+    onClean(k) { const h = handles.get(k); if (h) { h.door.narrow = false; pumpDoor(h); } },
+    /** 결정 알림(이 실행이 붙어 있을 때 난 끊김 · 멈춤) — 이 실행이 끝날 때까지 막는다. */
+    onCutNote(g, cut, vcId) {
+      if (!handles.has(g.k)) return;
+      R.seenCuts.add(cut.id);
+      const own = (R.rejK.get(g.k) || 0) > 0;
+      if (own) R.ownCuts.add(cut.id);
+      hooks.onCut?.(cut.kind, vcId, g.k, { own });
+    },
+    onStopNote(g, vcId, stopId) {
+      if (!handles.has(g.k)) return;
+      R.seenStops.add(stopId);
+      const own = (R.rejKV.get(pk(g.k, vcId)) || 0) > 0;
+      if (own) R.ownStops.add(stopId);
+      const mine = R.touched.get(g.k)?.has(vcId) || !!R.planned?.get(g.k)?.has(vcId);
+      if (mine) hooks.onVcStop?.(vcId, g.k, { own });
+    },
+    wr: null,
+  };
+  /* 실행 문(계정 키마다 — 이 실행의 동시 수 · 그 실행에서 거부가 나면 1) */
+  const pumpDoor = (h) => { const lim = h.door.narrow ? 1 : N; while (h.door.waiters.length && h.door.active < lim) { h.door.active += 1; h.door.waiters.shift()(); } };
+  const takeDoor = (h) => new Promise((res) => { h.door.waiters.push(res); pumpDoor(h); })
+    .then(() => { let done = false; return () => { if (done) return; done = true; h.door.active = Math.max(0, h.door.active - 1); pumpDoor(h); }; });
+  const handleOf = (k) => {
+    let h = handles.get(k);
+    if (!h) {
+      const L = LEDGER.of(k);
+      h = { k, L, door: { active: 0, waiters: [], narrow: false } };
+      handles.set(k, h);
+      if (!R.closed) LEDGER.attach(L, R);
+    }
+    return h;
+  };
   /**
-   * 그 soft 기록 쓰기가 '다시 시도가 다시 멈춤'(표지)인가 — 11회차 R11-L2: 주기 판단이 다시 시도로 들여보낸 실행(retryKeys) · 앞선 soft 기록이 식힘보다 오래됨(수동이
-   * 식힘 뒤 다시 멈춤) · 앞선 기록에 이미 표지(겹친 실행이 먼저 달았다 — 지우지 않는다). 겹친 실행이 방금 쓴 표지 없는 기록(30분 안)은 다시 시도가 아니다
-   * (예전에는 '같은 id 에 soft 기록이 있으면' 이라 처음 멈춤에 표지가 붙어 '한 번 다시' 가 사라졌다). 같은 실행 안의 두 번째 쓰기는 첫 쓰기와 같은 값(written).
+   * 그 soft 기록 쓰기가 '다시 시도가 다시 멈춤'(표지)인가 — 11회차 R11-L2: 다시 시도로 들여보낸 실행(retryKeys) · 앞선 soft 기록이 식힘보다 오래됨 · 앞선 기록에 이미 표지.
+   * 같은 실행 안의 두 번째 쓰기는 첫 쓰기와 같은 값(written).
    */
   const spentOf = (ad, prev, vcId, creds) => {
     if (written.has(ad.id)) return written.get(ad.id);
@@ -445,12 +594,12 @@ export function createAcctRun({ concurrency, guard, stopDev, validate, sessionOf
     const old = Number.isFinite(prev.at) && now() - prev.at >= SOFT_RETRY_AFTER_MS;
     return isRetrySpent(prev) || old || retryKeys.has(pk(acctKeyOf(creds), vcId));
   };
-  /** 계정 단위 기록 쓰기 — kind: 'vc-only' | 'unconfirmed' | 'confirmed' | 'nobasis'. */
+  /** 계정 단위 기록 쓰기 — kind: 'vc-only' | 'unconfirmed' | 'confirmed' | 'nobasis'. 장부가 이 실행을 기록 쓰기로 부른다(실행이 끝난 뒤에도 — 이 도구의 가드 · 자리). */
   const record = (vcId, creds, kind, msg) => {
     if (!creds) return;
     const ad = stopDev(vcId, creds);
     const soft = kind === 'vc-only' || kind === 'unconfirmed';
-    const prev = peek(ad);
+    const prev = peekKey(vcId, creds);
     let text;
     if (soft && acctStopKind(prev) === 'account') text = String(prev.reason || acctReason(kind, msg));   // 확인된 끊김을 낮추지 않는다(시각만 새로)
     else if (soft) {
@@ -460,187 +609,265 @@ export function createAcctRun({ concurrency, guard, stopDev, validate, sessionOf
     } else text = acctReason(kind, msg);
     guard.markAuthStopped(ad.id, ad, text.slice(0, 200));
   };
-  /** 계정 전체 끊김 — 이 실행에서 그 키로 시작한 vCenter + 그 키로 돌 예정이던 vCenter 전부(D5). */
-  const tripAll = (g, kind, touched, msg) => {
-    credTrips.set(g.k, now());
-    openProbesOf(g.k);
-    const at = new Map();
-    for (const id of touched || []) { const c = book.credsAt(g, id); if (c) at.set(id, c); }
-    for (const [id, c] of planned?.get(g.k) || []) if (!at.has(id) && c) at.set(id, c);
-    for (const [id, c] of at) record(id, c, kind, msg);
-    // 끊긴 뒤에 이 장부에 든 vCenter(늦게 시작한 작업 — 게스트 조사의 여러 작업이 한 장부 · 사용자 결정 R-L3)도 기록한다(blockedWhy — D5 의 '돌 예정이던 vCenter 전부')
-    g.tripRec = { kind, msg, done: new Set(at.keys()) };
+  R.wr = { fn: record, gid: gidOf(guard) };
+  /** 붙은 실행들에 결정을 알린다. */
+  const noteCut = (g, vcId) => { for (const r of [...g.runs]) r.onCutNote(g, g.cut, vcId); };
+  const noteStop = (g, vcId) => { const v = g.vcs.get(vcId); if (!v) return; for (const r of [...g.runs]) r.onStopNote(g, vcId, v.stopId); };
+  const noteClean = (g) => { for (const r of [...g.runs]) r.onClean(g.k); };
+  /** 굳은 끊김의 기록 — 아직 남기지 않은 (도구 · vCenter)에 한 번(D5 · 늦게 든 vCenter 포함). */
+  const cutKey = (gid, vcId, creds) => `${gid}\u0000${vcId}\u0000${slotIdOf('', creds?.source)}`;
+  const recordCut = (g, wr, vcId, creds, msg) => {
+    const cut = g.cut;
+    if (!cut || !wr || !creds) return;
+    const key = cutKey(wr.gid, vcId, creds);
+    if (cut.recorded.has(key)) return;
+    cut.recorded.add(key);
+    try { wr.fn(vcId, creds, cut.kind, msg); } catch { /* 기록 실패가 판정을 막지 않는다 */ }
+  };
+  /** 장부가 기억한 기록 쓰기로 쓴다(없으면 이 실행). */
+  const writeVia = (wr, vcId, creds, kind, msg) => { try { (wr || R.wr).fn(vcId, creds, kind, msg); } catch { /* 기록 실패가 판정을 막지 않는다 */ } };
+  /** 계정 전체 끊김 — 이 마당에서 시도한 vCenter + 이어진 근거 없음의 vCenter + 붙은 실행마다 그 키로 돌 예정이던 vCenter(D5). */
+  const tripAll = (g, vcIds, msg, vcId) => {
+    boundedTripPut(credTrips, g.k, g.cut.at);
+    for (const id of vcIds || []) {
+      const v = g.vcs.get(id); const b = g.D.get(id);
+      recordCut(g, v?.wr || b?.wr || R.wr, id, v?.creds || b?.creds, msg);
+    }
+    for (const r of [...g.runs]) for (const [id, c] of r.planned?.get(g.k) || []) recordCut(g, r.wr, id, c, msg);
+    noteCut(g, vcId);
   };
   const stopVcs = (g, ids) => {
     for (const id of ids || []) {
-      vcTrips.set(`${g.k}|${id}`, now());
-      record(id, book.credsAt(g, id), 'vc-only', book.msgAt(g, id));
-      hooks.onVcStop?.(id, g.k);
-      openProbe(g.k, id);
+      const v = g.vcs.get(id);
+      boundedTripPut(vcTrips, pk(g.k, id), v?.stopAt ?? now());
+      writeVia(v?.wr, id, v?.creds || LEDGER.credsAt(g, id), 'vc-only', LEDGER.msgAt(g, id));
+      noteStop(g, id);
     }
   };
+  /** 확인할 vCenter 의 세션 — 붙은 실행들 가운데 살아 있는 세션을 가진 실행. */
+  const liveSession = (g, vcId) => { for (const r of [...g.runs]) { let s = null; try { s = r.sessionOf(vcId); } catch { s = null; } if (s) return { s, mg: (() => { try { return r.managersOf(vcId); } catch { return null; } })() }; } return null; };
   /**
-   * 통했던 VM 으로 계정 확인(최대 CONFIRM_TRIES 곳 · 세션 뒷일로 맡김) — 5회차 R4-C(닫힌 세션이면 다시 로그인 · 확인 한 번에 reloginMax 번까지 · 끝나면 로그아웃) ·
-   * R4-L3(멈춘 실행이면 보내지 않음 — 판정 못 함) · L5(관리자 참조를 넘겨 조회 없이 확인 호출 하나).
+   * 통했던 VM 으로 계정 확인(최대 CONFIRM_TRIES 곳) — 12회차 R12-M2: 세션은 장부에 붙은 **실행들의 세션 공급자**에서 찾고, 없으면 확인을 보내는 실행의 다시 로그인으로
+   * (세 도구 모두 다시 로그인을 넘긴다 · 확인 한 번에 reloginMax 번까지 · 끝나면 로그아웃). 멈춘 실행이면 붙은 다른 실행이 보낸다 · 보낼 실행이 없으면 판정 못 함.
    */
   const confirmAccount = async (g, vcId) => {
     let result = 'unknown';
     const temp = new Map();
     let logins = 0;
+    const runs = [...g.runs];
+    const can = (r) => { try { return !!r.canCall(); } catch { return false; } };
+    const exec = can(R) ? R : (runs.find((r) => can(r)) || null);
     try {
-      for (const x of book.candidates(g, vcId, (id) => !!sessionOf(id))) {
-        if (!canCall()) break;
-        let sc = sessionOf(x.vcId) || null; let mg = sc ? managersOf(x.vcId) : null;
-        if (!sc) {
-          if (!temp.has(x.vcId)) {
-            let r = null;
-            if (relogin && logins < reloginMax) { logins += 1; try { r = await relogin(x.vcId); } catch { r = null; } }
-            temp.set(x.vcId, r);
+      if (exec) {
+        for (const x of LEDGER.candidates(g, vcId, (id) => !!liveSession(g, id), now())) {
+          if (!can(exec)) break;
+          const ls = liveSession(g, x.vcId);
+          let sc = ls?.s || null; let mg = ls?.mg || null;
+          if (!sc) {
+            if (!temp.has(x.vcId)) {
+              let r = null;
+              const rl = exec.relogin || runs.find((q) => typeof q.relogin === 'function')?.relogin || null;
+              if (rl && logins < exec.reloginMax) { logins += 1; try { r = await rl(x.vcId); } catch { r = null; } }
+              temp.set(x.vcId, r);
+            }
+            const r = temp.get(x.vcId);
+            if (!r?.session) continue;
+            sc = r.session; mg = r.managers || null;
           }
-          const r = temp.get(x.vcId);
-          if (!r?.session) continue;
-          sc = r.session; mg = r.managers || managersOf(x.vcId);
+          if (!can(exec)) break;
+          exec.hooks?.onCheck?.();
+          try {
+            const p = exec.validate(sc, x.moref, x.creds, mg?.authManager ? { authManager: mg.authManager } : undefined);
+            if (typeof sc.holdLogout === 'function') sc.holdLogout(p);
+            await p; result = 'ok'; break;
+          } catch (e) { if (e?.guestAuth === true) { result = 'rejected'; break; } }   // 게스트 계정 거부만 · 그 밖은 판정 못 함 — 다른 VM 으로
         }
-        if (!canCall()) break;
-        hooks.onCheck?.();
-        try {
-          const p = validate(sc, x.moref, x.creds, mg?.authManager ? { authManager: mg.authManager } : undefined);
-          if (typeof sc.holdLogout === 'function') sc.holdLogout(p);
-          await p; result = 'ok'; break;
-        } catch (e) { if (e?.guestAuth === true) { result = 'rejected'; break; } }   // 게스트 계정 거부만 · 그 밖은 판정 못 함 — 다른 VM 으로
       }
     } finally {
       for (const r of temp.values()) if (r?.session) await r.session.logout().catch(() => {});
     }
-    const msg = book.msgAt(g, vcId) || '게스트 계정 거부';
-    const act = book.confirmed(g, result);
-    stopVcs(g, act.vcStop);
-    if (act.tripAll) { hooks.onCut?.('confirmed', vcId, g.k); tripAll(g, 'confirmed', act.tripAll, msg); }
-    // 6회차 R5-L3: 판정 못 함의 기록은 계정 단위 꼴(계정 식힘 · 세대 규칙) · 통한 적 없는 vCenter 에만 · 화면 사유는 사실대로(unconfirmed)
-    if (act.tripRun) { hooks.onCut?.('unconfirmed', vcId, g.k); credTrips.set(g.k, now()); for (const id of act.tripRun) record(id, book.credsAt(g, id), 'unconfirmed', msg); }
-    if (act.tripAll || act.tripRun) openProbesOf(g.k);
+    const msg = LEDGER.msgAt(g, vcId) || '게스트 계정 거부';
+    const act = LEDGER.confirmed(g, result, now());
+    if (result === 'ok') { credTrips.delete(g.k); noteClean(g); return; }
+    if (act.tripAll) { tripAll(g, act.tripAll, msg, vcId); return; }
+    // 6회차 R5-L3: 판정 못 함의 기록은 계정 단위 꼴(계정 식힘 · 세대 규칙) · 6시간 안에 통하지 않은 vCenter 에만 · 화면 사유는 사실대로(unconfirmed)
+    if (act.tripRun) {
+      boundedTripPut(credTrips, g.k, g.cut.at);
+      for (const id of act.tripRun) { const v = g.vcs.get(id); writeVia(v?.wr, id, v?.creds || LEDGER.credsAt(g, id), 'unconfirmed', msg); }
+      noteCut(g, vcId);
+    }
   };
   const doActs = async (g, vcId, act) => {
     stopVcs(g, act.vcStop);
-    if (act.tripAll) { hooks.onCut?.('nobasis', vcId, g.k); tripAll(g, 'nobasis', act.tripAll, book.msgAt(g, vcId)); }
+    if (act.tripAll) tripAll(g, act.tripAll, LEDGER.msgAt(g, vcId), vcId);
     if (act.confirm) await confirmAccount(g, vcId);
   };
-  /** 디스크 계정 식힘 — 등록부의 vCenter 마다 계정 기록(그 vCenter 만의 vc-only 는 빼고)의 가장 늦은 시각. 못 읽음은 끊김으로 세지 않는다. */
+  /** 디스크 계정 식힘 — 등록부의 vCenter 마다 계정 기록(그 vCenter 만의 vc-only 는 빼고 · 세 자리)의 가장 늦은 시각. 못 읽음은 끊김으로 세지 않는다. */
   const diskTripAt = (creds) => {
     let at = null;
     for (const id of regIds) {
-      const rec = peek(stopDev(id, creds));
+      const rec = peekKey(id, creds);
       const k = acctStopKind(rec);
       if (!k || k === 'vc-only' || !Number.isFinite(rec.at)) continue;
       if (at == null || rec.at > at) at = rec.at;
     }
     return at;
   };
+  /** 이 실행이 그 vCenter 를 그 키로 다시 시도(probation)에 넣는다 — 줄을 닫는다(포탈 전체 · 6시간 안에 통한 vCenter 면 열린 채). */
+  const enterProbation = (k, vcId) => {
+    retryKeys.add(pk(k, vcId));
+    LEDGER.laneProbation(handleOf(k).L, vcId, now());
+  };
+  /** 굳은 끊김이 이어지는데 기록한 vCenter 의 기록이 사라졌으면(관리자 해제) 이어진 근거를 버린다 — 그 계정은 처음부터. @returns {boolean} 버렸나 */
+  const vanished = (g, vcId, creds) => {
+    const cut = g.cut;
+    if (!cut?.hard) return false;
+    if (!cut.recorded.has(cutKey(R.wr.gid, vcId, creds)) || peekKey(vcId, creds)) return false;
+    LEDGER.dropCarried(g);
+    credTrips.delete(g.k);
+    return true;
+  };
+  const unreadNow = () => { try { return !!guard.unreadable?.(); } catch { return true; } };
   return {
-    book,
-    /** 이 실행이 다시 시도로 실제로 시작한 vCenter id(노트 — 11회차 R11-L6: 판단만 하고 시도하지 않은 vCenter 는 넣지 않는다). */
+    /** 이 실행이 다시 시도로 실제로 시작한 vCenter id(노트 — 11회차 R11-L6). */
     retried,
-    gateOf: (creds) => book.of(acctKeyOf(creds)),
+    /** 수동 실행인가(노트 · 화면). */
+    manual: !!manual,
+    gateOf: (creds) => handleOf(acctKeyOf(creds)),
     /**
-     * 자리 — 이 실행이 다시 시도로 들어간 vCenter 면 그 vCenter 의 한 번에 하나(probation — 이 프로세스에 하나 · 11회차 R11-L2)를 먼저, 그다음 계정 문.
-     * 놓는 함수 하나를 돌려준다(둘 다 놓음 · 한 번만). 줄 → 문의 한 방향뿐이다(문을 쥔 채 줄을 기다리는 길이 없다 — 교착 없음).
+     * 자리 — 줄(그 vCenter 가 의심 · 다시 시도면 한 번에 하나) → 실행 문 → 장부 문. 놓는 함수 하나(셋 다 · 한 번만).
+     * 기다리는 사이 줄이 닫혔고 이 대상이 차례를 쥐지 않았으면 다 놓고 줄에 다시 선다(줄 규칙을 지나 들어간 대상이 동시에 여럿 들어가지 않게).
      */
-    async acquire(g, vcId = null) {
-      const key = vcId != null ? pk(g.k, vcId) : null;
-      const p = key != null && retryKeys.has(key) ? probes.get(key) : null;
-      const relProbe = p && !p.open ? await takeProbe(p) : () => {};
-      const rel = await book.acquire(g);
-      let done = false;
-      return () => { if (done) return; done = true; rel(); relProbe(); };
+    async acquire(h, vcId = null) {
+      for (;;) {
+        const tok = vcId != null ? await LEDGER.laneTake(h.L, vcId) : null;
+        const relDoor = await takeDoor(h);
+        const relGate = await LEDGER.acquire(h.L);
+        if (vcId != null && !LEDGER.laneHolds(h.L, vcId, tok)) { relGate(); relDoor(); LEDGER.laneRelease(tok); continue; }
+        let done = false;
+        return () => { if (done) return; done = true; relGate(); relDoor(); LEDGER.laneRelease(tok); };
+      }
     },
     /** 이 실행이 이 vCenter 를 이 키로 다시 시도 중이고 아직 통하지 않았나(시험 · 진단). */
-    inProbation: (g, vcId) => { const key = pk(g.k, vcId); const p = probes.get(key); return retryKeys.has(key) && !!p && !p.open; },
+    inProbation: (h, vcId) => retryKeys.has(pk(h.k, vcId)) && LEDGER.laneClosed(h.L, vcId),
     /**
-     * 주기 실행의 계정 기록 판단(periodicVerdict) — 다시 시도로 들어가면 한 번에 하나의 줄을 세운다(이 실행에서 처음일 때 · 다른 실행이 세운 닫힌 줄이면 함께 선다).
-     * 기록 파일을 못 읽는 중이면 보지 않는다(위 머리말 — VM 단위 탐침이 판정). 11회차 R11-L1: **보기만**(peekAuthStop — 같은 이름 · 다른 암호의 기록을 지우지 않는다).
-     * 돌려주는 값에 spent — 건너뛰는 기록에 '다시 시도해도 거부' 표지가 있나(11회차 C6 — 실행기가 실패 코드 vc-nobasis-spent · acct-unconfirmed-spent 를 고른다).
+     * 주기 실행의 계정 기록 판단(periodicVerdict) — 다시 시도로 들어가면 줄을 닫는다. 기록 파일을 못 읽는 중이면 보지 않는다(VM 단위 탐침이 판정). **보기만**(11회차 R11-L1).
+     * 12회차: 굳은 끊김이 이어지고(통함 없음) 식힘이 지났으면 주기는 그 계정의 모든 vCenter 를 건너뛴다(account) — 기록이 없는 vCenter 에는 남긴다(D5).
+     * 돌려주는 값에 spent — 건너뛰는 기록에 '다시 시도해도 거부' 표지가 있나(11회차 C6).
      */
     periodic(vcId, creds) {
-      let unread = false; try { unread = !!guard.unreadable?.(); } catch { unread = true; }
-      if (unread) return { skip: false, kind: null, retry: false, unread: false, spent: false };
-      const rec = peek(stopDev(vcId, creds));
-      const v = periodicVerdict(rec, { now: now() });
-      if (v.retry) enterProbation(acctKeyOf(creds), vcId);
+      if (unreadNow()) return { skip: false, kind: null, retry: false, unread: false, spent: false };
+      const k = acctKeyOf(creds);
+      const g = LEDGER.peek(k);
+      const t = now();
+      if (g?.cut?.hard && !R.seenCuts.has(g.cut.id) && t - g.cut.at >= CRED_COOLDOWN_MS && !vanished(g, vcId, creds)) {
+        recordCut(g, R.wr, vcId, creds, LEDGER.msgAt(g, vcId) || '게스트 계정 거부(같은 계정이 끊긴 채)');
+        return { skip: true, kind: 'account', retry: false, unread: false, spent: false };
+      }
+      const rec = peekKey(vcId, creds);
+      const v = periodicVerdict(rec, { now: t });
+      if (v.retry) enterProbation(k, vcId);
       return { ...v, spent: v.skip && !v.unread && isRetrySpent(rec) };
     },
     /**
-     * 사용자 결정(2026-12-12 '수동 회차에도 probation'): 수동 실행도 멈춰 있던 vCenter(soft 기록 — 근거 없음 · 확인하지 못함 · 표지 유무와 무관 · 멈춘 지 30분 지남)는
-     * 그 vCenter 에서 첫 통함까지 한 번에 하나 — 주기의 다시 시도와 같은 줄 · 같은 규칙(추가 거부 ≤ 3 · 다시 멈추면 표지). 수동은 기록으로 건너뛰지 않는다(authGuard 규칙 3 —
-     * 30분 안이면 blockedWhy 의 식힘이 막는다). 확인된 끊김(account) 기록은 대상이 아니다(결정의 범위 — 계정 문이 첫 통함 전 1 이라 그 회차의 처음 시도와 같다).
-     * 기록 파일을 못 읽는 중이면 보지 않는다(periodic 과 같음). @returns {boolean} 한 번에 하나로 들어갔나
+     * 사용자 결정(2026-12-12 '수동 회차에도 probation'): 수동 실행도 멈춰 있던 vCenter(soft 기록 · 멈춘 지 30분 지남)는 그 vCenter 에서 첫 통함까지 한 번에 하나(줄).
+     * 확인된 끊김(account) 기록은 대상이 아니다. 기록 파일을 못 읽는 중이면 보지 않는다. @returns {boolean} 한 번에 하나로 들어갔나
      */
     manualProbation(vcId, creds) {
-      let unread = false; try { unread = !!guard.unreadable?.(); } catch { unread = true; }
-      if (unread) return false;
-      const rec = peek(stopDev(vcId, creds));
-      const k = acctStopKind(rec);
-      if ((k !== 'vc-only' && k !== 'unconfirmed') || !Number.isFinite(rec.at) || now() - rec.at < SOFT_RETRY_AFTER_MS) return false;
+      if (unreadNow()) return false;
+      const rec = peekKey(vcId, creds);
+      const kd = acctStopKind(rec);
+      if ((kd !== 'vc-only' && kd !== 'unconfirmed') || !Number.isFinite(rec.at) || now() - rec.at < SOFT_RETRY_AFTER_MS) return false;
       enterProbation(acctKeyOf(creds), vcId);
       return true;
     },
     /**
-     * 시도해도 되나 — 아니면 { why, until, spent }: 'tripped'(이 실행에서 계정이 끊김) · 'acct-cool'(계정 식힘 30분 — 메모리 · 디스크) ·
-     * 'vc-stopped'(이 실행에서 그 vCenter 만 멈춤) · 'vc-cool'(그 vCenter 식힘 30분). until — 식힘이 끝나는 시각(노트 · 화면 '언제 다시').
-     * spent — 그 vCenter 의 기록에 '다시 시도해도 거부' 표지(vc-stopped · vc-cool — 11회차 C6).
+     * 시도해도 되나 — 아니면 { why, until, spent, own, at }:
+     *   'tripped'      이 실행이 붙어 있을 때 계정이 끊김(이 실행이 끝날 때까지 — 예전 한 회차 규칙) · own — 이 실행의 거부가 근거에 들었나(R12-L1)
+     *   'acct-cool'    계정 식힘 30분(장부의 끊김 · 메모리 · 디스크 — 이 실행이 붙기 전에 난 끊김 포함) · until — 풀리는 시각
+     *   'acct-stopped' 굳은 끊김이 이어짐(식힘 지남) · 주기 실행 — 그 계정 전체를 건너뜀(account)
+     *   'vc-stopped'   이 실행이 붙어 있을 때 그 vCenter 만 멈춤 · 'vc-cool' 그 vCenter 식힘 30분(spent — 그 vCenter 기록에 '다시 시도해도 거부' 표지 · 11회차 C6)
+     * 식힘이 지난 끊김 · 멈춤에 붙지 않았던 실행(수동 · 무른 끊김 · 다시 시도)은 장부를 다시 연다(rearm — 근거 없음 · 끊김은 그대로 → 거부면 그 자리에서 다시 판정).
      */
-    blockedWhy(g, vcId, creds) {
-      const bl = book.blocked(g, vcId);
-      if (bl === 'tripped') {
-        // 계정 전체 끊김(확인해도 거부 · 어디서도 안 통함) 뒤에 처음 보는 vCenter — 끊김 때의 계획에 없던 곳도 같은 기록(D5 · 한 번만)
-        const tr = g.tripRec;
-        if (tr && creds && !tr.done.has(vcId)) { tr.done.add(vcId); record(vcId, creds, tr.kind, tr.msg); }
-        return { why: 'tripped', until: 0, spent: false };
+    blockedWhy(h, vcId, creds) {
+      const g = h.L; const t = now();
+      const cut = g.cut;
+      if (cut) {
+        if (R.seenCuts.has(cut.id)) {
+          if (cut.hard) recordCut(g, R.wr, vcId, creds, LEDGER.msgAt(g, vcId) || '게스트 계정 거부(같은 계정이 끊긴 채)');   // D5 — 끊긴 뒤에 처음 보는 vCenter 도(한 번)
+          return { why: 'tripped', until: 0, spent: false, own: R.ownCuts.has(cut.id), at: cut.at };
+        }
+        if (t - cut.at < CRED_COOLDOWN_MS) {
+          if (cut.hard) recordCut(g, R.wr, vcId, creds, LEDGER.msgAt(g, vcId) || '게스트 계정 거부(같은 계정이 끊긴 채)');   // D5 — 끊긴 뒤 처음 보는 vCenter(이 실행이 늦게 붙었어도)
+          return { why: 'acct-cool', until: cut.at + CRED_COOLDOWN_MS, spent: false, own: false, at: cut.at };
+        }
+        if (cut.hard && !R.manual && !vanished(g, vcId, creds)) {
+          recordCut(g, R.wr, vcId, creds, LEDGER.msgAt(g, vcId) || '게스트 계정 거부(같은 계정이 끊긴 채)');
+          return { why: 'acct-stopped', until: 0, spent: false, own: false, at: cut.at };
+        }
+        if (g.state === 'tripped') LEDGER.rearm(g);
       }
       let until = 0;
       const ct = credTrips.get(g.k);
-      if (ct != null && now() - ct < CRED_COOLDOWN_MS) until = ct + CRED_COOLDOWN_MS;
+      if (ct != null && t - ct < CRED_COOLDOWN_MS) until = ct + CRED_COOLDOWN_MS;
+      // 디스크 식힘 기억은 계정 키마다(그 키를 쓴 원래 표기마다 한 번 읽음 — 다른 계정의 식힘이 섞이지 않게)
+      let dk = R.disk.get(g.k); if (!dk) { dk = new Map(); R.disk.set(g.k, dk); }
       const u = String(creds?.username || '');
-      if (!g.disk.has(u)) g.disk.set(u, diskTripAt(creds));
-      for (const dat of g.disk.values()) if (dat != null && now() - dat < CRED_COOLDOWN_MS) until = Math.max(until, dat + CRED_COOLDOWN_MS);
-      if (until) return { why: 'acct-cool', until, spent: false };
-      const rec = peek(stopDev(vcId, creds));
-      const k = acctStopKind(rec);
-      const spent = (k === 'vc-only' || k === 'unconfirmed') && isRetrySpent(rec);
-      if (bl === 'vc-stopped') return { why: 'vc-stopped', until: 0, spent };
+      if (!dk.has(u)) dk.set(u, diskTripAt(creds));
+      for (const dat of dk.values()) if (dat != null && t - dat < CRED_COOLDOWN_MS) until = Math.max(until, dat + CRED_COOLDOWN_MS);
+      if (until) return { why: 'acct-cool', until, spent: false, own: false, at: until - CRED_COOLDOWN_MS };
+      const rec = peekKey(vcId, creds);
+      const kd = acctStopKind(rec);
+      const spent = (kd === 'vc-only' || kd === 'unconfirmed') && isRetrySpent(rec);
+      const v = g.vcs.get(vcId);
+      if (v?.stopped) {
+        if (R.seenStops.has(v.stopId)) return { why: 'vc-stopped', until: 0, spent, own: R.ownStops.has(v.stopId), at: v.stopAt };
+        if (t - v.stopAt < CRED_COOLDOWN_MS) return { why: 'vc-cool', until: v.stopAt + CRED_COOLDOWN_MS, spent, own: false, at: v.stopAt };
+        LEDGER.rearmVc(g, vcId);
+      }
       let vu = 0;
-      const vt = vcTrips.get(`${g.k}|${vcId}`);
-      if (vt != null && now() - vt < CRED_COOLDOWN_MS) vu = vt + CRED_COOLDOWN_MS;
-      if (liveRec(rec) && Number.isFinite(rec.at) && now() - rec.at < CRED_COOLDOWN_MS) vu = Math.max(vu, rec.at + CRED_COOLDOWN_MS);
-      return vu ? { why: 'vc-cool', until: vu, spent } : null;
+      const vt = vcTrips.get(pk(g.k, vcId));
+      if (vt != null && t - vt < CRED_COOLDOWN_MS) vu = vt + CRED_COOLDOWN_MS;
+      if (liveRec(rec) && Number.isFinite(rec.at) && t - rec.at < CRED_COOLDOWN_MS) vu = Math.max(vu, rec.at + CRED_COOLDOWN_MS);
+      return vu ? { why: 'vc-cool', until: vu, spent, own: false, at: vu - CRED_COOLDOWN_MS } : null;
     },
-    /** 시작 — 이 실행이 다시 시도로 들어간 vCenter 면 노트용으로 적는다(11회차 R11-L6 — 판단 시점이 아니라 실제 시도). */
-    begin: (g, vcId, creds) => { if (retryKeys.has(pk(g.k, vcId))) retried.add(vcId); return book.begin(g, vcId, creds); },
+    /** 시작 — 이 실행이 다시 시도로 들어간 vCenter 면 노트용으로 적는다(11회차 R11-L6). */
+    begin(h, vcId, creds) {
+      if (retryKeys.has(pk(h.k, vcId))) retried.add(vcId);
+      let m = R.touched.get(h.k); if (!m) { m = new Map(); R.touched.set(h.k, m); }
+      m.set(vcId, creds);
+      return LEDGER.begin(h.L, vcId, creds, R.wr);
+    },
     /**
-     * 통함 — 계정 단위 '통함'(식힘 · 계정 기록 지움)은 세대가 그대로일 때만(3회차 R3-1) · 그 vCenter 의 vc-only 기록은 세대와 무관하게 지움(5회차 R4-B).
-     * 11회차 R11-L1: 지우는 기록은 **이 계정(같은 암호)의 것**일 때만 — 같은 이름 · 다른 암호(VM 별 root 가 통함)가 공용 root 의 기록을 지우지 않는다.
-     * 11회차 K1: 게스트가 계정을 받아들인 뒤의 오류(guestops logonAccepted)도 호출처가 여기로 넘긴다(계정은 통했다).
+     * 통함 — 계정 단위 '깨끗한 통함'(근거 없음 · 끊김 · 식힘 · 계정 기록 지움 · 문 엶)은 세대가 그대로일 때만(3회차 R3-1) · 그 vCenter 의 vc-only 기록은 세대와 무관하게 지움(5회차 R4-B).
+     * 지우는 기록은 **이 계정(같은 암호)의 것**(11회차 R11-L1 — 같은 지문일 때만 보인다 · 세 자리 모두). 11회차 K1: 게스트가 계정을 받아들인 뒤의 오류도 호출처가 여기로 넘긴다.
      */
-    succeed(g, vcId, gen0, creds, good = null) {
-      const r = book.succeed(g, vcId, gen0, good);
-      openProbe(g.k, vcId);
-      laneOk(pk(g.k, vcId), now());
-      vcTrips.delete(`${g.k}|${vcId}`);
-      const ad = stopDev(vcId, creds);
-      const mine = peek(ad);   // 같은 id · 같은 지문일 때만 기록이 보인다(다른 암호면 null)
-      if (r.accountClear) { credTrips.delete(g.k); if (mine) guard.clearAuthStop(ad.id); }
-      else if (acctStopKind(mine) === 'vc-only') guard.clearAuthStop(ad.id);
+    succeed(h, vcId, gen0, creds, good = null) {
+      const g = h.L;
+      const r = LEDGER.succeed(g, vcId, gen0, good, now());
+      vcTrips.delete(pk(g.k, vcId));
+      const mine = visible(vcId, creds);
+      if (r.accountClear) { credTrips.delete(g.k); for (const x of mine) guard.clearAuthStop(x.id); noteClean(g); }
+      else for (const x of mine) if (acctStopKind(x.rec) === 'vc-only') guard.clearAuthStop(x.id);
       return r;
     },
     /**
-     * 거부 하나(그 대상은 아직 안에 있다 — end 는 finally). 11회차 R11-L2: 이 실행에서 그 vCenter 가 통한 적 없으면 그 vCenter 의 '통함 없는 거부' 를
-     * 실행 · 도구를 가리지 않고 센 수(vcLanes)를 함께 넘긴다 — 겹친 실행의 거부가 합쳐 문턱에 닿으면 그 vCenter 를 멈춘다.
+     * 거부 하나(그 대상은 아직 안에 있다 — end 는 finally). vmId — 서로 다른 VM 셈(같은 VM 의 되풀이 거부는 한 번 · R12-M1). 이 실행의 그 키 문은 1 로(실행 문).
      */
-    reject: (g, vcId, msg) => {
-      const shared = g.vcs.get(vcId)?.ok ? 0 : laneRej(pk(g.k, vcId), now());
-      return doActs(g, vcId, book.reject(g, vcId, msg, shared));
+    reject: (h, vcId, msg, vmId = null) => {
+      R.rejK.set(h.k, (R.rejK.get(h.k) || 0) + 1);
+      R.rejKV.set(pk(h.k, vcId), (R.rejKV.get(pk(h.k, vcId)) || 0) + 1);
+      h.door.narrow = true;
+      return doActs(h.L, vcId, LEDGER.reject(h.L, vcId, msg, vmId, now(), R.wr));
     },
     /** 대상 하나가 끝남 — 자리를 놓기 **전에**(다음 대상이 미룬 결정을 보게). */
-    end: (g, vcId) => doActs(g, vcId, book.end(g, vcId)),
+    end: (h, vcId) => doActs(h.L, vcId, LEDGER.end(h.L, vcId, now())),
+    /** 실행이 끝났다 — 장부에서 떨어진다(마지막 실행이면 마당 끝 · 머리말). 여러 번 불러도 한 번. */
+    close() {
+      if (R.closed) return;
+      R.closed = true;
+      for (const h of handles.values()) LEDGER.detach(h.L, R);
+    },
   };
 }
 
@@ -662,8 +889,8 @@ export function planAccounts(targets, credsOf) {
 }
 
 /**
- * 확인용 · 세션 끊김 뒤 vCenter 다시 로그인(세 도구 공용 규칙 — 5회차 R4-C · 10회차 D4): 등록부를 다시 읽고 · 위임 · 끔 · 점검중(skipReason)이면 · vCenter 인증 정지면
- * 로그인하지 않는다(수동이어도 — 덤으로 하는 일이라 정지를 넘지 않는다) · 로그인 거부는 vCenter 인증 정지에 남긴다. vCenter 계정 로그인이지 게스트 로그온이 아니다.
+ * 확인용 · 세션 끊김 뒤 vCenter 다시 로그인(세 도구 공용 규칙 — 5회차 R4-C · 10회차 D4 · 12회차 R12-M2 게스트 조사도): 등록부를 다시 읽고 · 위임 · 끔 · 점검중(skipReason)이면 ·
+ * vCenter 인증 정지면 로그인하지 않는다(수동이어도 — 덤으로 하는 일이라 정지를 넘지 않는다) · 로그인 거부는 vCenter 인증 정지에 남긴다. vCenter 계정 로그인이지 게스트 로그온이 아니다.
  * @param {{ loadVcenterConfig: () => any, newClient: (vc: object) => any, vcAuthGuard: object, isVcAuthError: (e: any) => boolean, skipReason: (vc: object) => any,
  *   managersOf?: (vcId: string) => object|null, onLogin?: () => void }} o
  * @returns {(vcId: string) => Promise<null|{session: object, managers: object|null}>}

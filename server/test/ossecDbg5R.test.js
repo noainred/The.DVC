@@ -552,7 +552,8 @@ test('R6-L3 — 계정 식힘 노트의 \'약 M분 뒤\' 도 가장 늦게 풀�
     isMockMode: () => false, resolveVmCreds, gpuGuestSettingsLoadError: () => null, random: () => 0.999999, VimSoapClient: FakeVc,
     loadVcenterConfig: () => ({ vcenters: VCS }), getSnapshot: () => ({ vcenters: VCS.map((v) => ({ id: v.id, status: 'ok' })), hosts: [], vms }),
     loadGpuGuestSettings: () => ({ vcenters: Object.fromEntries(VCS.map((v) => [v.id, { username: acctOf(v.id), password: 'pw' }])) }),
-    async validateGuestCreds() { return true; },
+    // 12회차: 확인 호출도 같은 규칙(yBad 면 Y 계정은 어디서나 거부) — 포탈 전체 장부라 둘째 회차의 Y 는 첫 회차에서 통한 근거로 확인을 보낸다(예전 가짜는 늘 통함)
+    async validateGuestCreds(c, m, cr) { if (cr.username.endsWith('x') || yBad) throw authE(); return true; },
     async runGuestScript(c, m, cr, text) { calls += 1; if (cr.username.endsWith('x') || yBad) throw authE(); return { ok: true, ended: true, exitCode: 0, stdout: okOut(nonceOf(text)), stderr: '' }; },
   });
   const base = Date.now();

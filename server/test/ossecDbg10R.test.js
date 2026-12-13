@@ -622,6 +622,7 @@ test('11 — 확인된 끊김을 낮추지 않음: 수동(식힘 지난 뒤)이 
 });
 
 test('11 — 한 번에 하나(probation)의 수명: 다시 시도로 들어간 vCenter 는 둘째 대상이 첫 대상이 끝날 때까지 기다림 · 그 vCenter 에서 통하면 열림(동시 수로) · 다른 vCenter 는 영향 없음 · 다시 멈추면 열림(기다리던 대상은 멈춤을 봄)', async () => {
+  ACCT._resetAcctMemoryForTest();   // 12회차: 장부가 포탈 전체 하나라 앞 시험이 같은 계정(svc/pw)에 남긴 상태를 비운다
   const book = new Map();
   const at = Date.now() - 31 * T;
   const guard = {
@@ -651,7 +652,8 @@ test('11 — 한 번에 하나(probation)의 수명: 다시 시도로 들어간 
   await run.end(g, 'B'); r1(); (await p2)(); a2();
   // 다시 멈추면 열린다 — 기다리던 대상은 들어와 멈춤(vc-stopped)을 본다
   book.set('acct|C|svc', { since: at, at, attempts: 1, reason: ACCT.acctReason('vc-only', '앞선 정지') });
-  const run2 = ACCT.createAcctRun({ concurrency: 4, guard, stopDev, validate: async () => true });
+  // 12회차: 포탈 전체 장부 — 앞 실행(run)이 A · B 에서 통한 근거가 이어져 C 의 셋째 거부에서 확인을 보낸다. 실제 도구처럼 세션 공급자를 넘긴다(R12-M2 — 없으면 판정 못 함 = 계정 끊김)
+  const run2 = ACCT.createAcctRun({ concurrency: 4, guard, stopDev, validate: async () => true, sessionOf: () => ({}) });
   run2.periodic('C', cr);
   const g2 = run2.gateOf(cr);
   const q1 = await run2.acquire(g2, 'C');
@@ -784,13 +786,14 @@ const NOTE_WORST_BUDGET = 1400;
 test('노트 길이 — 모든 노트 · 수 7자리 · vCenter 이름 60자 셋 · 회차 끝 덧붙임까지 최악 ≤ 예산(서비스 상한은 메인이 이 이상으로)', (t) => {
   const big = 9_999_999; const base = Date.UTC(2026, 11, 7, 3, 0);
   const many = (p, v) => new Map(Array.from({ length: 999 }, (_, i) => [`${p}${i}`, i ? 0 : v]));
-  const worst = RUN.runNote({ run: { vcChanged: big, credsUnread: big, vcNoBasis: new Set(['a', 'b', 'c', 'd']), noBasisSkips: big, spentSkips: big, acctCoolSkips: big, acctCoolUntil: base + 30 * T, coolSkips: big, coolUntil: base + 30 * T, acctCuts: { confirmed: big, unconfirmed: big, nobasis: big },
+  // 12회차 C7: 수동 회차의 다시 시도 노트(R12-L3 — '첫 통함까지 대상을 하나씩')가 주기 글보다 길다 — 최악은 수동(trigger 'manual')
+  const worst = RUN.runNote({ run: { trigger: 'manual', vcChanged: big, credsUnread: big, vcNoBasis: new Set(['a', 'b', 'c', 'd']), noBasisSkips: big, spentSkips: big, acctCoolSkips: big, acctCoolUntil: base + 30 * T, coolSkips: big, coolUntil: base + 30 * T, acctCuts: { confirmed: big, unconfirmed: big, nobasis: big },
     vcLost: many('l', big), vcPaused: many('p', big), stopsUnread: big, retriedVc: 999, vmStoppedSkips: big, fails: { 'guest-perm': big, 'guest-xfer': big, tools: big, error: big, 'vc-session': big } },
   unfinished: new Set(Array.from({ length: 999 }, (_, i) => `u${i}`)), broken: new Set(Array.from({ length: 999 }, (_, i) => `b${i}`)), vcNames: new Map(['a', 'b', 'c'].map((k) => [k, 'x'.repeat(60)])), now: () => base })
     + ` · 보안 서비스가 받지 않은 결과 ${big}건(포탈 로그 [ossec]) · 뜻밖의 오류 ${big}건(포탈 로그 [ossec])`;
   t.diagnostic(`10회차 노트까지의 최악 ${worst.length}자 · 예산 ${NOTE_WORST_BUDGET} · 서비스 상한 RUN_NOTE_MAX ${RUN_NOTE_MAX}`);
   assert.ok(worst.length <= NOTE_WORST_BUDGET, `최악 ${worst.length} ≤ ${NOTE_WORST_BUDGET}`);
   assert.ok(NOTE_WORST_BUDGET <= RUN_NOTE_MAX, `예산 ${NOTE_WORST_BUDGET} ≤ 서비스 상한 ${RUN_NOTE_MAX}(넘으면 서비스가 노트 끝을 조용히 자른다)`);
-  for (const re of [/vCenter 세션이 끊겨 999곳/, /끔이 된 vCenter 999곳/, /정지 기록 파일을 읽지 못해/, /멈춰 있던 vCenter 999곳/, /멈춘 VM 9999999개는 건너뜀/, /실행 실패 \d+대\(/, /다시 시도해도 거부된 정지 기록으로 건너뛴 대상 9999999개/]) assert.match(worst, re);
+  for (const re of [/vCenter 세션이 끊겨 999곳/, /끔이 된 vCenter 999곳/, /정지 기록 파일을 읽지 못해/, /멈춰 있던 vCenter 999곳은 첫 통함까지 대상을 하나씩 시도/, /멈춘 VM 9999999개는 건너뜀/, /실행 실패 \d+대\(/, /다시 시도해도 거부된 정지 기록으로 건너뛴 대상 9999999개/]) assert.match(worst, re);
   assert.doesNotMatch(worst, /vCenter 세션 끊김 \d/, '세션 끊김은 실행 실패 갈래에 세지 않음(따로 된 줄)');
 });

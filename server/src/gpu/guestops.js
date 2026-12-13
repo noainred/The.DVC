@@ -409,6 +409,18 @@ function procState(listXml, pid) {
  * stdout은 outFile, stderr는 errFile로 분리 캡처해, 결과가 비면 stderr/다운로드
  * 사유를 담아 Error를 던진다(테스트에서 정확한 원인 표시). 폴러는 .catch(()=>null).
  */
+/**
+ * 12회차 R12-L2(10회차 L4 · 11회차 K6 의 같은 뿌리): Windows 게스트 명령은 실행 파일을 **절대 경로**로 부른다 — 작업 폴더를 주지 않는 게스트 프로그램에서 cmd 는
+ * 이름만 준 실행 파일을 작업 폴더에서 먼저 찾는다(낮은 권한 계정이 쓸 수 있는 폴더면 바꿔치기 — 실기 미확인). nvidia-smi 는 드라이버 판에 따라
+ * `%SystemRoot%\System32`(DCH 드라이버) 또는 `%ProgramFiles%\NVIDIA Corporation\NVSMI`(옛 드라이버)에 있다 — 둘을 차례로 본다(그 밖의 자리는 찾지 않는다).
+ */
+export const WIN_NVSMI_SYS = '"%SystemRoot%\\System32\\nvidia-smi.exe"';
+export const WIN_NVSMI_OLD = '"%ProgramFiles%\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe"';
+/** collectVmGpu 의 Windows cmd.exe 인자(/c …) — 출력 · 오류를 두 파일로. cmd 의 /c 따옴표 규칙: 첫 글자가 따옴표가 아니면 따옴표를 그대로 둔다. */
+export function nvsmiWinArgs(outFile, errFile) {
+  const run = (exe) => `${exe} ${NVSMI_QUERY} 1>"${outFile}" 2>"${errFile}"`;
+  return `/c if exist ${WIN_NVSMI_SYS} (${run(WIN_NVSMI_SYS)}) else (${run(WIN_NVSMI_OLD)})`;
+}
 export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 20_000, dlHosts = [], trace = null, pollMs = 1200 } = {}) {
   const tr = trace;
   const { processManager, fileManager } = await guestManagers(c);
@@ -420,9 +432,9 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
   const outDir = isWindows ? null : guestOutDir('nvsmi');
   const outFile = isWindows ? `C:\\Windows\\Temp\\nvsmi_${ts}.out` : outPathsOf(outDir).out;
   const errFile = isWindows ? `C:\\Windows\\Temp\\nvsmi_${ts}.err` : outPathsOf(outDir).err;
-  // 비대화형 게스트 작업 셸은 PATH가 비어있을 수 있어 /usr/bin 등을 보강(절대경로 지정 X, 이름 그대로 실행).
+  // 비대화형 게스트 작업 셸은 PATH가 비어있을 수 있어 /usr/bin 등을 보강(Linux 는 이름 그대로 실행). Windows 는 절대 경로(12회차 R12-L2 — nvsmiWinArgs).
   const prog = isWindows
-    ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/c nvidia-smi ${NVSMI_QUERY} 1>"${outFile}" 2>"${errFile}"` }
+    ? { path: 'C:\\Windows\\System32\\cmd.exe', args: nvsmiWinArgs(outFile, errFile) }
     : { path: '/bin/sh', args: `-c "${linuxRunLine({ dir: outDir, cmd: `export PATH=$PATH:/usr/bin:/usr/local/bin:/usr/local/sbin:/usr/local/nvidia/bin; nvidia-smi ${NVSMI_QUERY}` })}"` };
   // 정리 — Windows 는 두 파일, Linux 는 **우리가 만든 것이 확인된** 출력 폴더만 통째로(113 · 확인 못 함이면 남의 것일 수 있어 건드리지 않는다)
   let ownDir = false;
@@ -785,6 +797,12 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
 }
 
 const USERRE = /^[a-z_][a-z0-9_-]{0,31}$/; // 안전한 사용자명만(셸 주입 방지)
+/** Windows 의 net.exe — 절대 경로(12회차 R12-L2 · 위 nvsmiWinArgs 머리말). */
+export const WIN_NET = '"%SystemRoot%\\System32\\net.exe"';
+/** addGuestUser 의 Windows 배치 — 계정 · 암호 검사는 호출처(addGuestUser)가 한다(따옴표 · % · 개행 거부 — 그 처리는 그대로 · 12회차는 실행 파일 경로만 바꿈). */
+export function winAddUserScript(u, p) {
+  return `@echo off\r\n${WIN_NET} user "${u}" "${p}" /add\r\n${WIN_NET} localgroup Administrators "${u}" /add\r\n${WIN_NET} user "${u}"\r\n`;
+}
 
 /** 게스트 OS에 사용자 계정 추가(+sudo). root 게스트 자격증명 필요. */
 export async function addGuestUser(c, vmMoref, creds, { username, password, sudo = true, nopasswd = false, isWindows = false, dlHosts = [], timeoutMs = 30_000 } = {}) {
@@ -800,8 +818,7 @@ export async function addGuestUser(c, vmMoref, creds, { username, password, sudo
     // 비밀번호를 조용히 변조(따옴표 제거)하면 요청과 다른 계정이 생겨 잠금된다. 배치에 안전하게
     // 넣을 수 없는 문자(따옴표/퍼센트 변수확장/개행)는 재작성하지 않고 거부한다.
     if (/["%\r\n]/.test(p)) throw new Error('Windows 비밀번호에 사용할 수 없는 문자가 있습니다("(따옴표), %(퍼센트), 개행 제외).');
-    const script = `@echo off\r\nnet user "${u}" "${p}" /add\r\nnet localgroup Administrators "${u}" /add\r\nnet user "${u}"\r\n`;
-    return runGuestScript(c, vmMoref, creds, script, { isWindows: true, dlHosts, timeoutMs });
+    return runGuestScript(c, vmMoref, creds, winAddUserScript(u, p), { isWindows: true, dlHosts, timeoutMs });
   }
   const pwPath = `/tmp/portal-pw-${ts}`;
   const lines = [
