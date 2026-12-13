@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -163,7 +164,7 @@ test('DB 파일 권한은 0600(v2.503 규약)', async (t) => {
 /** v2.547 이 만들던 스키마 그대로(PK part_key 단일, meta 없음). 손으로 만든 v1 파일. */
 function makeV1File(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const d = new sqlite.DatabaseSync(file);
+  const d = openRawDb(file);
   d.exec(`
     CREATE TABLE part_state (
       part_key TEXT PRIMARY KEY, scope TEXT NOT NULL, device_id TEXT NOT NULL, device_name TEXT,
@@ -244,7 +245,7 @@ test('이 코드보다 높은 스키마 버전의 파일은 열지 않는다 —
   if (!sqlite) return t.skip('node:sqlite 없음');
   const file = path.join(dir, 'v9', 'part-faults.db');
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const d = new sqlite.DatabaseSync(file);
+  const d = openRawDb(file);
   d.exec(`CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT); INSERT INTO meta VALUES ('schema_version','9');
           CREATE TABLE part_state (agent TEXT, part_key TEXT, future_col TEXT, PRIMARY KEY (agent, part_key));
           INSERT INTO part_state VALUES ('x','k','v');`);

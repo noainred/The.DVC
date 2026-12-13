@@ -581,7 +581,7 @@ function harnessScript(phase) {
         '/api/tools/cvp/path': async () => { const vmB = (snap.vms || []).find((v) => v.vcenterId === vcs[0] && v.id !== vmA.id && v.template !== true && (v.ipAddress || (v.ipAddresses || []).length)) || {};
           const ipB = String(vmB.ipAddress || (vmB.ipAddresses || [])[0] || '');
           return [[vmIp, ipB], [vmA.name, vmB.name], [vmIp, hostC.name]].filter(([a, b]) => a && b).map(([a, b]) => '/api/tools/cvp/path?a=' + E(a) + '&b=' + E(b)); },
-        // v3.87 netPath.js(통신 경로 점검): find q = VM 이름(2자 이상 — cvp/locate.parseQuery) · server ref = 'vm:<스냅샷 VM id>' · path ref + peer = 서버 응답의 통신 상대 토큰
+        // v3.88 netPath.js(통신 경로 점검): find q = VM 이름(2자 이상 — cvp/locate.parseQuery) · server ref = 'vm:<스냅샷 VM id>' · path ref + peer = 서버 응답의 통신 상대 토큰
         //   (데모 판본 · 관리자 판본 — 토큰은 판본마다 같다). 흐름 기록이 있는 VM 을 고르려고 후보 몇 개를 서버 응답으로 훑는다.
         '/api/tools/net-path/find': async () => [vmA.name].filter((x) => String(x || '').length >= 2).map((q) => '/api/tools/net-path/find?q=' + E(q)),
         '/api/tools/net-path/server': async () => [vmA.id].filter(Boolean).map((id) => '/api/tools/net-path/server?ref=' + E('vm:' + id) + '&range=24h'),

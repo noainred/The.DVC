@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 #
 # Uninstall the VMware Global Monitoring Portal from a Rocky Linux 9 host.
-# Usage:  sudo ./uninstall.sh [--purge] [--prefix /opt/vmware-portal] [--user vmportal]
-#         (--purge also removes config + user · --user 는 install.sh --user 로 설치했을 때 그 계정)
+# Usage:  sudo ./uninstall.sh [--purge] [--prefix /opt/vmware-portal] [--user vmportal] [--force] [--allow-shared-parent]
+#         (--purge also removes config + user · --user 는 install.sh --user 로 설치했을 때 그 계정 · --prefix 는 install.sh --prefix 로 설치했을 때 같은 값)
+#
+# dbg10 I(반증 10회차 L2 · L4 · L5 · 사용자 결정 D1):
+#   · 아무것도 지우기 전에 --prefix 가 포탈 설치본인지 본다 — 아니면(경로를 잘못 줌) 서비스 · 단위 · sudoers · 설정 · 계정까지 아무것도 바꾸지 않고 멈춘다.
+#     설치 폴더를 이미 지웠고 나머지만 지우려면 --force(설치 폴더는 어떤 경우에도 설치본일 때만 지운다).
+#   · --prefix 가 링크면 멈춘다(링크만 지우고 설치본을 남겼다) — 실제 폴더 경로를 준다.
+#   · 설치 폴더의 위 길을 root 말고 다른 계정도 바꿀 수 있으면 멈춘다(install.sh 와 같은 판정 vp_prefix_parent_ok) — 위험을 알고 진행할 때만 --allow-shared-parent.
+#   · 설치 폴더는 위 폴더로 들어가 그 이름으로 자리를 고정한 뒤(vp_enter_child) **그 자리에서** 설치본인지 다시 보고 안을 지운다(확인과 'rm -rf 경로' 사이의 이름 맞바꿈 차단).
+#   · install.sh 와 같은 잠금(vp_install_lock) — 설치와 제거가 겹치지 않는다.
 
 set -euo pipefail
 
@@ -11,12 +19,18 @@ CONFIG_DIR="/etc/vmware-portal"
 SERVICE_USER="vmportal"
 SERVICE_NAME="vmware-portal"
 PURGE=0
+FORCE=0
+ALLOW_SHARED_PARENT=0
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --purge) PURGE=1; shift ;;
     --prefix) PREFIX="$2"; shift 2 ;;
     --user) SERVICE_USER="$2"; shift 2 ;;
+    --force) FORCE=1; shift ;;
+    --allow-shared-parent) ALLOW_SHARED_PARENT=1; shift ;;
+    -h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -62,25 +76,63 @@ vp_check_prefix "$PREFIX" || exit 1
 PREFIX="$VP_PREFIX"
 vp_check_user "$SERVICE_USER" || exit 1
 # vp_purge_user <계정> — --purge 의 계정 삭제. uid 0(--user root 로 설치한 경우)은 지우지 않는다 — 시스템 관리자 계정이다.
+#   dbg10 I: userdel 이 실패해도(그 계정의 프로세스가 남음 등) 조용히 넘어가지 않고 알린다.
 vp_purge_user() {
   local u="$1" uid
   uid="$(id -u "$u" 2>/dev/null || true)"
   if [[ -z "$uid" ]]; then return 0; fi
   if [[ "$uid" == 0 ]]; then echo "⚠ 계정 '$u' 은 uid 0 이라 지우지 않습니다(서비스를 root 로 돌린 설치)."; return 0; fi
   userdel "$u" 2>/dev/null || true
+  if id -u "$u" >/dev/null 2>&1; then echo "⚠ 계정 '$u' 을 지우지 못했습니다(그 계정의 프로세스가 남았을 수 있다) — 확인한 뒤 userdel $u"; fi
+  return 0
 }
-# vp_purge_sec_user — 보안 서비스 계정(v3.78)은 **이 설치가 만든 계정일 때만** 지운다(설명 'VMware Portal security service' · 로그인 셸 없음).
-#   install.sh 는 같은 이름의 남의 계정을 쓰지 않는데(vp_sec_account_ok), --purge 가 그 계정을 지우던 것을 막는다(반증 3-9).
-vp_purge_sec_user() {
+# vp_account_made_here <계정> <설명> — 이 설치가 만든 계정인가: 설명 칸이 install.sh 가 useradd --comment 로 단 표지와 같고 로그인 셸이 없다.
+#   0 = 맞음 · 1 = 아님 · 2 = 계정 없음. --purge 가 남의 계정을 지우지 않게 하는 판정 하나(반증 3-9).
+vp_account_made_here() {
   local ent gecos shell
-  ent="$(getent passwd vmportal-sec)" || return 0
+  ent="$(getent passwd "$1")" || return 2
   IFS=: read -r _ _ _ _ gecos _ shell <<<"$ent"
-  if [[ "$gecos" != "VMware Portal security service" ]] || [[ "$shell" != /sbin/nologin && "$shell" != /usr/sbin/nologin ]]; then
-    echo "⚠ 계정 vmportal-sec 은 이 설치가 만든 계정이 아니어서(설명 · 로그인 셸이 다름) 지우지 않습니다."
+  if [[ "$gecos" != "$2" ]] || [[ "$shell" != /sbin/nologin && "$shell" != /usr/sbin/nologin ]]; then return 1; fi
+  return 0
+}
+# vp_purge_own_group <이름> <gid> — 이 설치가 만든 계정을 지운 뒤 같은 이름의 그룹이 남았으면 지운다(dbg10 I — 반증 10회차 '실기 필요' 6 을 코드로 막음).
+#   userdel 은 USERGROUPS_ENAB yes 일 때만 같은 이름의 기본 그룹을 함께 지운다(shadow-utils) — no 인 서버에서는 그룹만 남고, 다음 install.sh 가 '그룹만 남음'
+#   갈래로 보안 단위를 깔지 않았다. 지우는 것은 '이 설치가 만든 것만' — 지운 계정의 기본 그룹(이름 · gid 가 같음)이고 · 계정이 정말 지워졌고 · 구성원이 없고 ·
+#   그 그룹을 기본 그룹으로 쓰는 계정이 없을 때만. 아니면 지우지 않고 알린다(실기 확인 전 — userdel 의 그룹 처리는 문서 근거).
+vp_purge_own_group() {
+  local n="$1" gid="$2" ent g mem u og
+  [[ "$gid" =~ ^[0-9]+$ ]] || return 0
+  if getent passwd "$n" >/dev/null 2>&1; then return 0; fi
+  ent="$(getent group "$n")" || return 0
+  IFS=: read -r _ _ g mem <<<"$ent"
+  if [[ "$g" != "$gid" ]]; then echo "⚠ 그룹 $n 이 남았지만 지운 계정의 기본 그룹(gid $gid)이 아니라 지우지 않습니다."; return 0; fi
+  if [[ -n "$mem" ]]; then echo "⚠ 그룹 $n 이 남았고 구성원($mem)이 있어 지우지 않습니다 — 확인한 뒤 groupdel $n"; return 0; fi
+  while IFS=: read -r u _ _ og _; do
+    if [[ "$og" == "$gid" ]]; then echo "⚠ 그룹 $n 을 기본 그룹으로 쓰는 계정($u)이 있어 지우지 않습니다."; return 0; fi
+  done < <(getent passwd || true)
+  if groupdel "$n" 2>/dev/null; then echo "==> 남은 그룹 제거: $n"; else echo "⚠ 그룹 $n 을 지우지 못했습니다 — 확인한 뒤 groupdel $n"; fi
+  return 0
+}
+# install.sh 가 계정을 **새로 만들 때** 설명 칸에 다는 표지(시험이 install.sh 의 useradd --comment 와 글자 그대로 대조한다).
+VP_PORTAL_MARK="VMware Portal service"
+VP_SEC_MARK="VMware Portal security service"
+# vp_purge_marked_user <계정> <표지> — --purge 의 계정 삭제는 **이 설치가 만든 계정일 때만**(설명 칸 표지 · 로그인 셸 없음 — vp_account_made_here).
+#   지운 뒤 같은 이름의 그룹이 남았으면 vp_purge_own_group 이 같은 원리로 정리한다. 표지가 없는 계정은 지우지 않고 알린다.
+#   반증 3-9(보안 서비스 계정) · dbg10 I L6(포탈 계정 — 2026-12-12 사용자 결정 '만든 계정만 지움': 예전에는 --user 로 준 이미 있던 공용 계정도 userdel 했다).
+vp_purge_marked_user() {
+  local u="$1" mark="$2" rc=0 gid
+  vp_account_made_here "$u" "$mark" || rc=$?
+  if [[ $rc -eq 2 ]]; then return 0; fi
+  if [[ $rc -ne 0 ]]; then
+    echo "⚠ 계정 $u 은 이 설치가 만든 계정인지 알 수 없어(설명 칸의 표지 '$mark' · 로그인 셸 없음이 아님 — 이미 있던 계정으로 설치했거나 표지를 달기 전 판이 만든 계정) 지우지 않았습니다 — 필요하면 확인한 뒤 직접 userdel $u"
     return 0
   fi
-  vp_purge_user vmportal-sec
+  gid="$(getent passwd "$u" | cut -d: -f4)" || gid=""
+  vp_purge_user "$u"
+  vp_purge_own_group "$u" "$gid"
 }
+# vp_purge_sec_user — 보안 서비스 계정(v3.78). install.sh 는 같은 이름의 남의 계정을 쓰지 않는데(vp_sec_account_ok), --purge 가 그 계정을 지우던 것을 막는다(반증 3-9).
+vp_purge_sec_user() { vp_purge_marked_user vmportal-sec "$VP_SEC_MARK"; }
 # vp_prefix_is_install <prefix> — rm -rf 대상이 이 포탈의 설치본(앱 진입점 또는 번들 Node 런타임)인가.
 vp_prefix_is_install() { [[ -f "$1/app/server/src/index.js" || -x "$1/runtime/node/bin/node" ]]; }
 # vp_note_sibling_backups <prefix> — 설치 폴더 **옆**의 '<prefix>.bak.*' 는 지우지 않고 알리기만 한다(109회차 A-1).
@@ -98,6 +150,52 @@ vp_note_sibling_backups() {
 
 [[ $EUID -eq 0 ]] || { echo "root 권한으로 실행하세요 (sudo)." >&2; exit 1; }
 
+# 공용 판정 함수(vp_prefix_parent_ok · vp_enter_child · vp_install_lock · vp_root_tools_dir) — install.sh 와 같은 함수 하나(같은 꾸러미의 release-verify-lib.sh).
+if [[ ! -f "$SCRIPT_DIR/release-verify-lib.sh" ]]; then
+  echo "✖ 이 스크립트와 같은 폴더에 release-verify-lib.sh 가 없습니다 — 설치 패키지를 푼 폴더에서 실행하세요. 아무것도 바꾸지 않았습니다." >&2
+  exit 1
+fi
+# shellcheck source=release-verify-lib.sh
+source "$SCRIPT_DIR/release-verify-lib.sh"
+
+# dbg10 I L5: --prefix 가 링크면 멈춘다 — 예전에는 설치본 확인이 링크를 따라가 통과한 뒤 'rm -rf 경로' 가 링크만 지우고 '제거 완료' 라 했다(설치본은 그대로).
+if [[ -L "$PREFIX" ]]; then
+  echo "✖ --prefix '$PREFIX' 는 심볼릭 링크입니다(→ $(readlink -- "$PREFIX" 2>/dev/null || echo '?')) — 링크만 지우고 설치본을 남기게 되므로 아무것도 바꾸지 않고 멈춥니다." >&2
+  echo "  실제 폴더 경로를 --prefix 로 주세요(확인: readlink -f $PREFIX)." >&2
+  exit 1
+fi
+# dbg10 I L4: 설치본 확인을 맨 앞으로 — 예전에는 서비스 중지 · 단위 · sudoers 삭제(되돌릴 수 없는 단계) 뒤에 확인했고, --purge 면 설정 · 보안 기록 · 계정까지
+#   지운 뒤 '제거 완료' 였다(경로를 잘못 준 경우 — 반증 10회차 재현).
+VP_HAVE_INSTALL=0
+if vp_prefix_is_install "$PREFIX"; then
+  VP_HAVE_INSTALL=1
+elif [[ $FORCE -ne 1 ]]; then
+  echo "✖ $PREFIX 에 포탈 설치본(app/server/src/index.js 또는 runtime/node)이 없습니다 — 경로가 틀렸을 수 있어 아무것도 바꾸지 않고 멈춥니다." >&2
+  echo "  install.sh 를 --prefix 로 다른 곳에 설치했으면 같은 값을 주세요(sudo ./uninstall.sh --prefix <설치 폴더>)." >&2
+  echo "  설치 폴더를 이미 지웠고 나머지(서비스 · 단위 · sudoers · --purge 의 설정 · 계정)만 지우려면 --force 를 더하세요(설치 폴더는 설치본일 때만 지웁니다)." >&2
+  exit 1
+else
+  echo "⚠ --force: $PREFIX 에 포탈 설치본이 없어 설치 폴더는 지우지 않고 나머지만 정리합니다."
+fi
+# 사용자 결정 D1: 설치 폴더의 위 길을 root 말고 다른 계정도 바꿀 수 있으면 기본은 멈춘다(install.sh 와 같은 판정 — vp_prefix_parent_ok).
+#   그 계정은 이 확인과 아래 '자리 고정' 사이에 설치 폴더 이름 자리에 설치본 꼴의 다른 폴더를 옮겨 둘 수 있다 — 그러면 그 폴더를 지운다(반증 10회차 L2).
+#   지울 설치 폴더가 있을 때만 본다(--force 로 설치 폴더 없이 나머지만 지울 때는 지우는 폴더가 없다).
+if [[ $VP_HAVE_INSTALL -eq 1 ]]; then
+  VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?
+  if [[ $VP_E -ne 0 ]]; then
+    if [[ $ALLOW_SHARED_PARENT -ne 1 ]]; then
+      echo "✖ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 말고 다른 계정도 바꿀 수 있어 제거를 멈춥니다 — $VP_PARENT_WHY. 아무것도 바꾸지 않았습니다." >&2
+      echo "  그 계정은 이 확인과 지우기 사이에 설치 폴더 이름 자리에 설치본 꼴의 다른 폴더를 옮겨 둘 수 있습니다 — 그러면 그 폴더를 지웁니다." >&2
+      echo "  위 폴더를 root 소유 · 그룹/기타 쓰기 없음(sticky 도 아님)으로 두고 다시 실행하거나, 위험을 알고 진행하려면 --allow-shared-parent 를 더하세요." >&2
+      exit 1
+    fi
+    echo "⚠ 설치 폴더의 위 길($(dirname -- "$PREFIX") 쪽)을 root 말고 다른 계정도 바꿀 수 있습니다 — $VP_PARENT_WHY. --allow-shared-parent 로 알리고 계속합니다"
+    echo "  (그 계정이 이 확인 뒤 설치 폴더 이름 자리에 설치본 꼴의 다른 폴더를 옮겨 두면 그 폴더를 지웁니다 — 자리를 고정한 뒤의 맞바꿈은 고정한 그 폴더 안만 지웁니다)."
+  fi
+fi
+# dbg10 I L1: install.sh 와 같은 잠금 — 설치와 제거가 겹치지 않는다(프로세스가 끝나면 풀린다).
+vp_install_lock || exit 1
+
 echo "==> 서비스 중지/비활성화: $SERVICE_NAME"
 systemctl disable --now "$SERVICE_NAME" 2>/dev/null || true
 rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
@@ -113,6 +211,27 @@ rm -f -- /usr/local/libexec/vmware-portal-firewall-cmd
 systemctl disable --now vmware-portal-sec 2>/dev/null || true
 rm -f /etc/systemd/system/vmware-portal-sec.service
 systemctl daemon-reload
+
+# v2.741(INJPKG-01): install.sh 가 만든 root 소유 콘솔 도구 폴더(앱 트리 밖)와 그것을 가리키는 링크.
+#   dbg10 I L3: vmware-portal-keys(v3.83.0 묶음 C ⑨ — install.sh 6-1 의 vp_link)도 지운다(예전에는 빠져 매달린 링크로 남았다 · 시험이 install.sh 의 vp_link 이름과 대조).
+#   이 블록을 옛 링크 블록(앱 트리를 가리키던 v2.741 이전 판)보다 **먼저** 둔다 — 예전에는 옛 블록이 새 도구 폴더를 가리키는 링크에 '유지(이 설치본이 아님)' 를 알린 뒤
+#   이 블록이 같은 링크를 지웠다.
+TOOLS_DIR="$(vp_root_tools_dir "$PREFIX")"
+for name in vmware-portal-otp vmware-portal-users vmware-portal-verify vmware-portal-keys; do
+  link="/usr/local/bin/$name"
+  if [[ -L "$link" && "$(readlink "$link")" == "$TOOLS_DIR/$name" ]]; then
+    rm -f "$link" && echo "==> 콘솔 도구 링크 제거: $link"
+  fi
+done
+if [[ -d "$TOOLS_DIR" && ! -L "$TOOLS_DIR" ]]; then rm -rf -- "$TOOLS_DIR" && echo "==> root 소유 콘솔 도구 제거: $TOOLS_DIR"; fi
+# dbg10 I L3: install.sh 가 mkdir -p 로 만든 빈 위 폴더(<기준>/opt 등)를 기준 폴더까지 **비었을 때만** 지운다(rmdir — 다른 설치본의 도구가 있으면 비지 않아 그대로).
+VP_TOOLS_BASE="${VP_ROOT_TOOLS_BASE:-$VP_ROOT_TOOLS_BASE_DEFAULT}"
+VP_D="$(dirname -- "$TOOLS_DIR")"
+while [[ "$VP_D" == "$VP_TOOLS_BASE" || "$VP_D" == "$VP_TOOLS_BASE"/* ]]; do
+  rmdir -- "$VP_D" 2>/dev/null || break
+  [[ "$VP_D" != "$VP_TOOLS_BASE" ]] || break
+  VP_D="$(dirname -- "$VP_D")"
+done
 
 # v2.689(B5): install.sh 가 만든 OTP 등록 도구 링크. **이 설치본을 가리킬 때만** 지운다 —
 # 다른 prefix 로 설치한 포탈의 링크를 지우지 않게(ln -sf "$PREFIX/app/otp-enroll.sh" 와 같은 문자열 비교).
@@ -145,22 +264,29 @@ if [[ -L "$VERIFY_LINK" ]]; then
   fi
 fi
 
-# v2.741(INJPKG-01): install.sh 가 만든 root 소유 콘솔 도구 폴더(앱 트리 밖)와 그것을 가리키는 링크.
-TOOLS_DIR="${VP_ROOT_TOOLS_BASE:-/usr/local/libexec/vmware-portal}$PREFIX"
-for name in vmware-portal-otp vmware-portal-users vmware-portal-verify; do
-  link="/usr/local/bin/$name"
-  if [[ -L "$link" && "$(readlink "$link")" == "$TOOLS_DIR/$name" ]]; then
-    rm -f "$link" && echo "==> 콘솔 도구 링크 제거: $link"
-  fi
-done
-if [[ -d "$TOOLS_DIR" ]]; then rm -rf -- "$TOOLS_DIR" && echo "==> root 소유 콘솔 도구 제거: $TOOLS_DIR"; fi
-
-if vp_prefix_is_install "$PREFIX"; then
-  echo "==> 앱/런타임 제거: $PREFIX"
-  rm -rf "$PREFIX" 2>/dev/null || true
+# dbg10 I L2: 설치 폴더는 **자리를 고정한 뒤 그 자리에서** 지운다(install.sh 교체 구간과 같은 구조) — 위 폴더로 들어가 설치 폴더 이름으로 vp_enter_child
+#   (이름이 링크 아님 · 장치:inode · '..'), 들어간 그 폴더가 설치본인지 다시 보고(상대 경로) 안의 것을 지운 뒤, 위 폴더에서 그 이름이 아직 **같은 폴더**(장치:inode)일
+#   때만 rmdir 한다. 예전에는 '확인(경로) → rm -rf 경로' 라 그 사이에 이름을 맞바꾸면 다른 폴더를 지웠다(반증 10회차 재현). GNU rm -r 은 안의 링크를 따라가지 않는다.
+VP_RM_RC=0
+if [[ $VP_HAVE_INSTALL -eq 1 ]]; then
+  (
+    cd -P -- "$(dirname -- "$PREFIX")" 2>/dev/null && vp_enter_child "${PREFIX##*/}" || exit 10
+    vp_prefix_is_install . || exit 11
+    VP_ID="$(stat -c '%d:%i' -- .)" || exit 11
+    echo "==> 앱/런타임 제거: $PREFIX"
+    find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 12
+    cd .. || exit 13
+    [[ "$(stat -c '%d:%i' -- "./${PREFIX##*/}" 2>/dev/null)" == "$VP_ID" ]] || exit 13
+    rmdir -- "./${PREFIX##*/}" || exit 13
+  ) || VP_RM_RC=$?
+  case $VP_RM_RC in
+    0) ;;
+    10) echo "⚠ 설치 폴더($PREFIX)로 들어가지 못했습니다(그사이 링크 · 다른 것으로 바뀌었을 수 있다) — 지우지 않았습니다. 확인한 뒤 직접 정리하세요." >&2 ;;
+    11) echo "⚠ 들어간 설치 폴더($PREFIX)가 포탈 설치본이 아닙니다(그사이 바뀌었을 수 있다) — 지우지 않았습니다. 확인한 뒤 직접 정리하세요." >&2 ;;
+    12) echo "⚠ 설치 폴더($PREFIX) 안의 일부를 지우지 못했습니다(위 오류) — 확인한 뒤 직접 지우세요." >&2 ;;
+    *) echo "⚠ 설치 폴더($PREFIX) 안은 지웠지만 빈 폴더를 지우지 못했습니다(그사이 이름이 바뀌었을 수 있다) — 확인한 뒤 직접 지우세요." >&2 ;;
+  esac
   vp_note_sibling_backups "$PREFIX"
-else
-  echo "⚠ $PREFIX 에 포탈 설치본(app/server/src/index.js 또는 runtime/node)이 없어 지우지 않습니다 — 경로를 확인한 뒤 직접 정리하세요." >&2
 fi
 
 # 설치가 /opt·/usr 밖 prefix 에 등록한 SELinux 영구 라벨 규칙 정리(best-effort).
@@ -171,7 +297,7 @@ fi
 if [[ "$PURGE" -eq 1 ]]; then
   echo "==> 설정 및 사용자 제거(purge)"
   rm -rf "$CONFIG_DIR"
-  vp_purge_user "$SERVICE_USER"
+  vp_purge_marked_user "$SERVICE_USER" "$VP_PORTAL_MARK"
   # v3.78 보안 서비스 계정 · 보안 기록(StateDirectory) — --purge 일 때만
   rm -rf /var/lib/vmware-portal-sec
   vp_purge_sec_user
@@ -184,4 +310,8 @@ if command -v firewall-cmd >/dev/null 2>&1; then
   echo "    참고: 설치 때 연 포트는 그대로입니다. 필요하면: firewall-cmd --permanent --remove-port=<포트>/tcp && firewall-cmd --reload"
 fi
 
-echo "✅ 제거 완료."
+if [[ $VP_HAVE_INSTALL -eq 1 && $VP_RM_RC -eq 0 ]]; then
+  echo "✅ 제거 완료."
+else
+  echo "✅ 제거 완료(설치 폴더는 지우지 않았습니다 — 위 안내)."
+fi

@@ -172,6 +172,7 @@ test('A0 훑기(11d S11d-1 · 반증 11e N2 · 11f S1 · S2 재설계): 실패 �
     ['util/walCheckpointer.js', 'now - _errSince > _stallMs', 'WAL 정체 감시(진단 — 읽기 재시도 아님)'],
     ['mock/demo/storage.js', 'now - t < spec.fail * HOUR', '데모 데이터 생성'],
     ['invarchive/service.js', 'now - downAt >= FAIL_CONFIRM_MS', '장애 직전 확정 대기(끊김이 이어진 시간 — 읽기 재시도 아님 · 미래 끊김 시각은 저장 때 지금으로 바로잡는다 · 반증 3회차 N2)'],
+    ['ossec/acctGate.js', 'now - rec.at >= SOFT_RETRY_AFTER_MS', '게스트 계정 soft 기록의 자동 한 번 다시(계정 잠금 쪽 · 읽기 재시도 아님) — 시계가 뒤로 가면 다시 시도하지 않는다(멈춘 채 · 수동 회복 그대로 · 10회차 결정 11 · ossecDbg10R 이 고정)'],
   ];
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
   const seen = new Map();   // 'file\0expr' → 개수

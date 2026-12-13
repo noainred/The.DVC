@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 // config 싱글턴이 굳기 전에 임시 CONFIG_DIR(저장소 config 를 건드리지 않게 — bmUsagePerf2550 과 같은 이유).
 const CFG = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bmperf2919-'));
@@ -519,7 +520,7 @@ test('⑬ DB — v2.918 스키마 DB 에 migratePerfColumns 를 돌리면 새 �
   const db = await import('../src/bmusage/db.js');
   // A. 옛 스키마(v2.918 CREATE 그대로) 파일 — 마이그레이션 함수만
   const file = path.join(CFG, 'old-2918.db');
-  const old = new DatabaseSync(file);
+  const old = openRawDb(file);
   old.exec(`CREATE TABLE usage_history (agent TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, ts INTEGER NOT NULL, name TEXT, vcenter_id TEXT, src TEXT,
       cpu_pct REAL, mem_pct REAL, disk_busy_pct REAL, disk_used_pct REAL, net_pct REAL, net_bps REAL, hba_pct REAL, hba_bps REAL, io_pct REAL, PRIMARY KEY (agent, key, ts));
     CREATE TABLE usage_daily (agent TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, day TEXT NOT NULL, name TEXT, vcenter_id TEXT,

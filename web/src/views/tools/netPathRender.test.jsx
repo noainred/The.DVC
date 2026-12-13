@@ -1,5 +1,5 @@
 /**
- * 통신 경로 점검(net-path · v3.87) — 법인 현황 카드 · 경로 홉 표 렌더 스모크(서버 없이 계약 모양 응답으로 · renderToStaticMarkup 이라 레이아웃은 Chromium 몫).
+ * 통신 경로 점검(net-path · v3.88) — 법인 현황 카드 · 경로 홉 표 렌더 스모크(서버 없이 계약 모양 응답으로 · renderToStaticMarkup 이라 레이아웃은 Chromium 몫).
  * 고정하는 것: 서버 칸 글자는 macStateText 하나가 정한다('배운 MAC 없음' 을 화면이 따로 붙이지 않는다 — 점검 A N2 · B N1 · A N4) ·
  * 지나는 곳(transit)은 서버를 늘어놓지 않는다(반증 2회차 R5c) · 서버 칸 정렬 값은 다 아는 줄만 수(serversSortValue) · 법인 미지정 서버 표시(R5b) ·
  * 링크가 내려간 묶음 멤버(점검 A N3) · 'null' · 'undefined' · 'NaN' 이 화면에 새지 않는다.

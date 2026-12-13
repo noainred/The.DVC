@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * netPath387b.test.js — 통신 경로 점검(net-path · v3.87) 반증 2회차 · 점검 A/B 2회차 재현을 상설 시험으로(라우트를 실제로 돈다).
+ * netPath388b.test.js — 통신 경로 점검(net-path · v3.88) 반증 2회차 · 점검 A/B 2회차 재현을 상설 시험으로(라우트를 실제로 돈다).
  * 고정하는 것(되돌리면 실패):
  *   R1   흐름 노드가 법인 미지정 CVP 도 맡으면 corpSharedUnassigned · R1b 같은 주소가 법인 미지정 vCenter 에도 있으면 ipCollision ''
  *   R2-1 한 방향(보냄 드롭)만 못 읽은 포트는 0 이 아니다(novalue + missing) — 경로 판정이 '모두 0' 이 되지 않는다

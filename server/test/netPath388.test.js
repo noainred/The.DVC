@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * test/netPath387.test.js — v3.87 통신 경로 점검(net-path · 설계 docs/design/net-path · 사용자 2026-11-26 · 12-08 '구현해줘' 범위 '1차 + 법인 현황').
+ * test/netPath388.test.js — v3.88 통신 경로 점검(net-path · 설계 docs/design/net-path · 사용자 2026-11-26 · 12-08 '구현해줘' 범위 '1차 + 법인 현황').
  *  ① 판정 코어(netpath/core.js — 순수): 대화 키 · 통신 상대 · 경로 포트 목록 · 포트 판정 · 경로 판정 · MAC → 서버 · 법인 현황 포트 · 포트 종류 · 법인 묶음
  *  ② 저장소: 흐름 대화 조회(rangeConvFor — 끝 정확 대조 · 와일드카드 주입 · 노드 거르기 · 상한) · 포트 기간 합 상한(portWindowSums limit) ·
  *     포트별 MAC(fdbByPorts — 상한 밖은 map 에 없음) · 게스트 스캔 여부(netScanSeen)
@@ -560,7 +560,7 @@ test('③ 베어메탈 — 후보(엣지 보관분 이름 · OS 주소) · 토�
   assert.equal((await handler('/tools/net-path/server', NOBM, { ref: row.ref, range: '1h' })).status, 404, '토큰을 알아도 권한이 없으면 열지 못한다');
 });
 
-/* ── ⑤ 점검 반영(v3.87 반증 · 점검 A · 점검 B) — 실제 자료로 라우트를 돈다 ────────────────────────────────────────────── */
+/* ── ⑤ 점검 반영(v3.88 반증 · 점검 A · 점검 B) — 실제 자료로 라우트를 돈다 ────────────────────────────────────────────── */
 
 const OP = { username: 'op1', role: 'operator' };
 const noMac = (o, mac = '001c73aabbcc') => !JSON.stringify(o).toLowerCase().replace(/[:.-]/g, '').includes(mac);

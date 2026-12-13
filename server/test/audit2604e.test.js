@@ -13,6 +13,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -86,9 +87,8 @@ test('DB2604-01: 장기 범위 버킷은 1시간 배수로 올리고 롤업을 �
 });
 
 test('DB2604-01: 구버전 DB(롤업 없음)는 열 때 rowid 경계로 시드하고, 시드 중 적재분을 두 번 세지 않는다', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
   const file = path.join(TMP, 'old-ping.db');
-  { const d = new DatabaseSync(file);
+  { const d = openRawDb(file);
     d.exec('CREATE TABLE samples (target TEXT NOT NULL, ts INTEGER NOT NULL, rtt REAL, ok INTEGER NOT NULL)');
     const ins = d.prepare('INSERT INTO samples VALUES (?,?,?,?)');
     for (let j = 0; j < 500; j++) ins.run('old', T0 - j * 60_000, j % 5 ? 7 : null, j % 9 ? 1 : 0);

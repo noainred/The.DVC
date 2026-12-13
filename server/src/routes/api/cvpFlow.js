@@ -10,7 +10,7 @@
  * 접근 규약은 CVP 네트워크 기능(cvpNet.js)과 같다: 조회 = tools + **전체 범위 계정만**(fullScopeOnly). 설정 = 관리자 + 쓰기 범위 전체.
  *   **비관리자 판본은 주소를 가린다**(isAdminReq — maskErrText 와 같은 등급): 이름(VM · 호스트 · 스위치)으로 이은 끝은 이름만, 잇지 못한 주소는 '(주소 가림)'.
  *   버린 송신원 주소 · 장비 주소는 관리자에게만. **이름이 곧 주소**(IP 로 등록한 ESXi · 주소로 이름 붙인 VM · 장비)면 이름 칸도 '(주소 가림)'
- *   (v3.87 — 판정은 auth/addressMask.js isWholeAddress 하나: 대화 끝 이름 · 인터페이스 장비 · 수신 점검 장비 · 설정 문구 장비).
+ *   (v3.88 — 판정은 auth/addressMask.js isWholeAddress 하나: 대화 끝 이름 · 인터페이스 장비 · 수신 점검 장비 · 설정 문구 장비).
  * 판정 · 합산은 cvp/flow/{agg,store}.js 하나 — 웹은 그리기만. 무거운 범위 조회는 heavyGate(동시 상한 · 같은 조회 합류).
  * 해상도: 1 · 6시간 = 5분 행 · 24시간 · 7일 = 시간 행 · 30일 넘으면 중앙은 하루 행(근사 — 시간별 상위 N 의 합) + 어제부터는 시간 행 · 엣지는 시간 행(보관 30일).
  */
@@ -143,7 +143,7 @@ export function agentCorps(servers) {
   return m;
 }
 /**
- * 법인 미지정 CVP(datacenterId 없음)도 맡는 노드들(v3.87 반증 2회차 R1 — agentCorps 는 그 CVP 를 집합에 넣지 않아 '법인 하나만 맡은 노드' 로 보였다).
+ * 법인 미지정 CVP(datacenterId 없음)도 맡는 노드들(v3.88 반증 2회차 R1 — agentCorps 는 그 CVP 를 집합에 넣지 않아 '법인 하나만 맡은 노드' 로 보였다).
  *   ⑪ 의 이름 찾기(agentCorps)는 그대로 두고, 통신 경로 점검이 '이 노드 기록에는 법인을 모르는 대화도 섞인다' 를 밝히는 데 쓴다.
  */
 export function agentsWithUnassigned(servers) {
@@ -156,7 +156,7 @@ export function agentsWithUnassigned(servers) {
 }
 /**
  * 그 엣지 법인들 안에서 이름 찾기 — 하나면 이름 · 둘 이상(법인끼리 · 법인 안 겹침)이면 모호(이름을 붙이지 않는다).
- *   withCorp(v3.87 통신 경로 점검): 찾은 이름의 법인 id 도 싣는다(같은 이름이 법인 둘에 있으면 null) — 상대 끝을 그 법인에서 먼저 찾는다.
+ *   withCorp(v3.88 통신 경로 점검): 찾은 이름의 법인 id 도 싣는다(같은 이름이 법인 둘에 있으면 null) — 상대 끝을 그 법인에서 먼저 찾는다.
  */
 export function nameFor(names, corps, ip, { withCorp = false } = {}) {
   let found = null; let fc = null;

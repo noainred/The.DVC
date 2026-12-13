@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { isMainModule } from '../server/src/util/isMainModule.js';
 import { keyIdOf, spkiBase64Of, parseKeysDoc, KEYS_FORMAT } from '../server/src/upgrade/signatureCore.js';
 
 export const DEFAULT_OUT_DIR = path.join(os.homedir(), '.vmware-portal-release-keys');
@@ -102,8 +102,7 @@ function main() {
   console.log('  3) 개인키 파일을 오프라인 매체에 백업하고, 등록·백업이 끝나면 이 PC 에서 지우는 것을 권장합니다.');
 }
 
-// ⚠ realpath 로 비교한다 — 설치본은 심볼릭 링크(/usr/local/bin/…·링크된 앱 폴더)로 불리는 일이 있고, 경로 문자열만 비교하면
+// ⚠ 진입 판정은 공용 util/isMainModule.js(실제 경로로 견준다) — 심볼릭 링크로 불렸을 때 경로 문자열만 비교하면
 //   본체가 **아무것도 하지 않고 종료 코드 0** 으로 끝난다(확인 도구에서 0 은 '서명 확인' 이다 — 실제로 그렇게 실패했다).
-const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-const isMain = !!process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url));
+const isMain = isMainModule(import.meta);
 if (isMain) main();

@@ -1005,7 +1005,7 @@ export async function deviceDetail(agent, cvpId, key) {
  * v2.923(B-①): 포트 몇 개의 최근 창(기본 24시간) 오류·드롭 합 — 원시 표본(port_sample, 고유 인덱스 (agent,cvp,key,port,ts))을 읽어 JS 로 더한다
  *   (집계 함수 두 개를 한 문장에 쓰지 않는다 — perf-db 규약). 값이 없는 표본(첫 주기·간격 비정상·리셋·드롭 수집 전·구버전 엣지)은 더하지 않고
  *   n 에 세지 않는다 — 화면이 '표본 n/전체' 로 부분 합임을 밝힌다.
- *   v3.87(통신 경로 점검): 포트당 표본 상한 `limit`(기본 5,000 — 예전 값) — 닿으면 **가장 최근 표본부터** 읽고 `truncated:true` 를 단다
+ *   v3.88(통신 경로 점검): 포트당 표본 상한 `limit`(기본 5,000 — 예전 값) — 닿으면 **가장 최근 표본부터** 읽고 `truncated:true` 를 단다
  *   (예전에는 아무 5,000행을 읽고 말없이 잘랐다 — 7일 창 · 1분 주기면 10,080행이라 합이 모자랐다). 큰 창은 호출자가 limit 을 창 ÷ 최소 주기로 준다.
  *   span:true 면 읽은 표본의 oldestTs · newestTs 도 싣는다(기본은 싣지 않는다 — 기존 호출자의 모양 그대로).
  * @param {Array<{agent:string,cvpId:string,key:string,port:string}>} ports  상한 16
@@ -1037,8 +1037,8 @@ export async function portWindowSums(ports = [], { sinceMs = 24 * 3600_000, rece
       if (recent && Number(r.ts) >= rec) addTo(recent, r);
     }
     if (got.length > lim) acc.truncated = true;
-    // span(선택 · v3.87): 읽은 표본의 가장 이른 · 늦은 시각 — 창 앞부분에 표본이 없으면(수집 시작 · 실패 · 보관) 호출자가 '기간 일부' 로 밝힌다
-    //   medStep(v3.87 점검 A N5): 읽은 표본 간격의 중앙값 — 엣지가 보낸 포트는 그 엣지 수집 주기를 모른다. 평균은 공백 하나에 끌려 커진다.
+    // span(선택 · v3.88): 읽은 표본의 가장 이른 · 늦은 시각 — 창 앞부분에 표본이 없으면(수집 시작 · 실패 · 보관) 호출자가 '기간 일부' 로 밝힌다
+    //   medStep(v3.88 점검 A N5): 읽은 표본 간격의 중앙값 — 엣지가 보낸 포트는 그 엣지 수집 주기를 모른다. 평균은 공백 하나에 끌려 커진다.
     if (span && got.length) {
       const used = got.length > lim ? got.slice(0, lim) : got;
       acc.newestTs = Number(used[0].ts); acc.oldestTs = Number(used[used.length - 1].ts);
@@ -1765,9 +1765,9 @@ export async function fdbByMacs(macs = [], { limit = 2000 } = {}) {
   return { rows, ...(truncated ? { truncated: true } : {}) };
 }
 /**
- * v3.87(통신 경로 점검 법인 현황): 포트 몇 개에서 배운 MAC — 포트마다 한 문장(기본키 앞 (agent, cvp_id, device_key) 범위 + port 거르기).
+ * v3.88(통신 경로 점검 법인 현황): 포트 몇 개에서 배운 MAC — 포트마다 한 문장(기본키 앞 (agent, cvp_id, device_key) 범위 + port 거르기).
  *   채널에서 배운 MAC 은 채널 이름으로 저장되므로 호출자가 멤버 포트의 채널 이름도 같이 묻는다. 포트당 상한 perPort(넘으면 truncated).
- *   **장비의 MAC 표 상태를 같이 본다**(l2_meta — v3.87 반증 R5-2 · R5-3: 빈 목록 하나로 세 가지가 섞였다):
+ *   **장비의 MAC 표 상태를 같이 본다**(l2_meta — v3.88 반증 R5-2 · R5-3: 빈 목록 하나로 세 가지가 섞였다):
  *     state 'never' = 그 장비의 MAC 표를 읽은 적이 없다 · 'over' = 수집 때 MAC 이 상한을 넘어 그 포트의 행을 버렸다(스위치 사이 트렁크로 봄 — parse.js portsOverCap · overMacs 에 수)
  *     · 'ok' = 읽은 표(빈 목록이면 정말 배운 MAC 없음). failing = 마지막 읽기가 실패해 직전 표다 · devTruncated = 장비 MAC 표가 수집 상한에서 잘렸다(일부 MAC 이 빠졌을 수 있다).
  *   포트 이름은 대소문자만 무시하고 맞춘다(같은 장비가 쓴 표기).

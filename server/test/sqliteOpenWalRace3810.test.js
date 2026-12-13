@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { openRawDb } from './_rawDb.js';
 
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
 const { applyStdPragmas, isSqliteLockError } = await import('../src/util/sqliteOpen.js');
@@ -19,7 +20,7 @@ test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 function rollbackFile(name) {
   const { DatabaseSync } = globalThis.__sqlite;
   const f = path.join(DIR, name);
-  const o = new DatabaseSync(f); o.exec('CREATE TABLE t (k INTEGER)'); o.close();   // 앞 판 파일(롤백 저널)
+  const o = openRawDb(f); o.exec('CREATE TABLE t (k INTEGER)'); o.close();   // 앞 판 파일(롤백 저널)
   return f;
 }
 // 다른 스레드가 쓰기 잠금(BEGIN IMMEDIATE)을 holdMs 동안 쥔다 — 이 스레드가 동기로 기다리는 동안에도 풀리게

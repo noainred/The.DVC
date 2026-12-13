@@ -20,6 +20,7 @@ import path from 'node:path';
 import http from 'node:http';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -338,8 +339,7 @@ test('DB2611-06 — 일 롤업 오류 합에 표본 수(inErrN) · 구버전 표
   if (!(await db.available())) return;
   const orig = config.dbDir;
   const dir = tmpDir('audit2611c-legacy-');
-  const { DatabaseSync } = await import('node:sqlite');
-  const old = new DatabaseSync(path.join(dir, 'cvp.db'));
+  const old = openRawDb(path.join(dir, 'cvp.db'));
   old.exec(`CREATE TABLE port_daily (agent TEXT NOT NULL, cvp_id TEXT NOT NULL, device_key TEXT NOT NULL, port TEXT NOT NULL, day INTEGER NOT NULL,
     samples INTEGER NOT NULL DEFAULT 0, in_bps_sum REAL NOT NULL DEFAULT 0, in_bps_n INTEGER NOT NULL DEFAULT 0, in_bps_max REAL,
     out_bps_sum REAL NOT NULL DEFAULT 0, out_bps_n INTEGER NOT NULL DEFAULT 0, out_bps_max REAL, in_util_sum REAL NOT NULL DEFAULT 0, in_util_n INTEGER NOT NULL DEFAULT 0, in_util_max REAL,
@@ -390,7 +390,7 @@ test('DB2611-01 — 본체·-wal·-shm 은 0600(기존 0644 잔재도) · DB 디
   const f = path.join(dir, 'x.db');
   const prevMask = process.umask(0o022);
   try {
-    const raw = new DatabaseSync(f);
+    const raw = openRawDb(f);
     raw.exec('PRAGMA journal_mode=WAL; CREATE TABLE t(a); INSERT INTO t VALUES (1);');
     for (const x of [f, `${f}-wal`, `${f}-shm`]) fs.chmodSync(x, 0o644); // 옛 판본이 남긴 잔재(닫지 않고 종료한 경우)
     const c = openSqlite(new DatabaseSync(f));

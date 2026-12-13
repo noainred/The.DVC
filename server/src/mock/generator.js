@@ -46,6 +46,18 @@ export function mockSiteBareMetal(vcId) {
   return s && Number.isFinite(s.bm) ? s.bm : null;
 }
 
+/**
+ * 목 데이터 · 예제 템플릿 사이트의 vCenter **id** 인가(이름 없이 · 규모 사본 '-c2'~'-c8' 포함 — 지금 MOCK_SCALE 과 무관).
+ *   정기 보고 옛 백업 적재 가르기(periodic/backupService.js — 사용자 결정 '목 사이트 id + 등록부에 없음')가 쓴다. 적재 줄에는 이름이 없어 isMockVcenter 를 쓸 수 없다.
+ *   ⚠ id 만으로는 실제 vCenter 를 예제 id 로 등록했을 수 있다 — 부르는 쪽이 등록부에 그 id 가 없음을 함께 본다.
+ */
+export function isMockSiteId(id) {
+  const s = String(id ?? '').trim();
+  if (!s) return false;
+  const base = s.replace(/-c[2-8]$/, '');
+  return BASE_SITES.some((x) => x.id === base) || EXAMPLE_SITES.some((x) => x.id === s);
+}
+
 /** 이 vCenter(또는 {id,name})가 목 데이터/예제 템플릿인가 — id·이름 동시 일치. */
 export function isMockVcenter(vc) {
   const id = String(vc?.id || '').trim();

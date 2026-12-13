@@ -29,6 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import { openRawDb } from './_rawDb.js';
 
 const SQ = await import('../src/util/sqliteOpen.js');
 const SQ_URL = new URL('../src/util/sqliteOpen.js', import.meta.url).href;
@@ -208,7 +209,7 @@ test('④ 잠금이 아닌 오류는 구버전 폴백 · BEGIN IMMEDIATE 의 잠
 function rollbackDb(dir) {
   const d = fs.mkdtempSync(path.join(TMP, dir));
   const f = path.join(d, 'x.db');
-  const od = new DatabaseSync(f);   // 옛 판 · 외부 도구가 만든 파일 — 롤백 저널(기본 delete)
+  const od = openRawDb(f);   // 옛 판 · 외부 도구가 만든 파일 — 롤백 저널(기본 delete)
   od.exec('CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);');
   assert.equal(od.prepare('PRAGMA journal_mode').get().journal_mode, 'delete');
   od.close();

@@ -23,7 +23,7 @@ export const AREAS = Object.freeze({
   av: '백신',
 });
 
-/** 심각도 — 1차는 높음만 싣는다(결정 6 · 35). 보통 · 낮음은 2차에서 늘린다. */
+/** 심각도 — 1차는 높음만 싣는다(결정 6 · 35). 보통 · 낮음은 2차에서 늘린다. 패턴 문서 검사(patterns.js)도 이 목록 하나를 쓴다. */
 export const SEVERITIES = Object.freeze(['high', 'medium', 'low']);
 
 const C = (o) => Object.freeze({ basis: Object.freeze([]), ...o });
@@ -61,10 +61,10 @@ export const CHECKS = Object.freeze([
     readHow: 'sshd -T 출력에서 해당 줄 하나만 읽습니다.',
     basis: ['KISA 기반시설 · 계정 관리', 'CIS · SSH 서버 설정'] }),
   C({ id: 'L-FS-02', os: 'linux', area: 'fs', severity: 'high', title: '/etc/shadow 소유자 · 권한',
-    expected: '소유자 root, 그룹 쓰기와 다른 사용자 권한 없음(예: 000 · 400 · 600 · 640)',
-    why: '암호 해시 파일을 다른 사용자가 읽을 수 있으면 해시를 가져가 암호를 풀 수 있습니다.',
-    fix: 'chown root /etc/shadow 와 chmod 640(또는 배포판 기본값)으로 되돌립니다.',
-    readHow: '파일의 소유자 · 그룹 · 권한 숫자만 읽습니다(내용은 읽지 않음).',
+    expected: '소유자 root, 그룹 쓰기와 다른 사용자 권한 없음, 그룹 읽기는 그룹이 root 또는 shadow 일 때만(예: 000 · 400 · 600 · root:shadow 640)',
+    why: '암호 해시 파일을 다른 사용자가 읽을 수 있으면 해시를 가져가 암호를 풀 수 있습니다. 그룹이 root · shadow 가 아닌데 그룹 읽기가 있으면 그 그룹의 구성원이 해시를 읽습니다.',
+    fix: 'chown root:shadow /etc/shadow(shadow 그룹이 없는 배포판은 root:root) 와 chmod 640(또는 배포판 기본값)으로 되돌립니다.',
+    readHow: '파일의 소유자 · 그룹 이름 · 권한 숫자만 읽습니다(내용은 읽지 않음). 그룹 읽기 권한이 있으면 그룹 이름이 root 또는 shadow 인지 봅니다.',
     basis: ['KISA 기반시설 · 파일 및 디렉터리 관리', 'CIS · 파일 권한'] }),
   C({ id: 'L-SV-01', os: 'linux', area: 'sv', severity: 'high', title: '평문 원격 서비스(telnet · rsh · FTP) 꺼짐',
     expected: '23 · 21 · 512 · 513 · 514 번 포트를 듣지 않음',
@@ -82,7 +82,7 @@ export const CHECKS = Object.freeze([
     expected: '제조사 지원 종료일이 지나지 않은 판',
     why: '지원이 끝난 OS 는 새 취약점의 수정본이 나오지 않습니다.',
     fix: '지원 중인 판으로 올리거나 옮길 계획을 세웁니다.',
-    readHow: '/etc/os-release 의 ID 와 VERSION_ID 만 읽고 수명 표와 견줍니다 — 보안 자료 꾸러미의 수명 표(endoflife.date)가 있으면 그 표를 먼저, 꾸러미 표에 없는 판은 포탈의 내장 표(기억 기준)를 씁니다(어느 표에도 없는 판은 못 읽음).',
+    readHow: '/etc/os-release 의 ID 와 VERSION_ID 만 읽고 수명 표와 견줍니다 — 보안 자료 꾸러미의 수명 표(endoflife.date)가 있으면 그 표를 먼저, 꾸러미 표에 없는 판은 포탈의 내장 표(제조사 문서와 대조 · 일부 줄은 대조 못 함)를 씁니다(어느 표에도 없는 판은 못 읽음). 지원 종료일과 견주는 시각은 점검 뒤에도 매일 지금 시각으로 다시 봅니다(대상에 접속하지 않음).',
     basis: ['KISA 기반시설 · 패치 관리'] }),
 
   // ── Windows ─────────────────────────────────────────────────────────────────────────
@@ -132,7 +132,7 @@ export const CHECKS = Object.freeze([
     expected: '제조사 지원 종료일이 지나지 않은 판',
     why: '지원이 끝난 OS 는 새 취약점의 수정본이 나오지 않습니다.',
     fix: '지원 중인 판으로 올리거나 옮길 계획을 세웁니다.',
-    readHow: 'OS 빌드 번호와 제품 종류만 읽고 수명 표와 견줍니다 — 보안 자료 꾸러미의 수명 표(endoflife.date)가 있으면 그 표를 먼저, 꾸러미 표에 없는 판은 포탈의 내장 표(기억 기준)를 씁니다(서버 판만 — 어느 표에도 없으면 못 읽음 · 같은 빌드의 판이 여럿이면 후보가 모두 같은 쪽일 때만 판정).',
+    readHow: 'OS 빌드 번호와 제품 종류만 읽고 수명 표와 견줍니다 — 보안 자료 꾸러미의 수명 표(endoflife.date)가 있으면 그 표를 먼저, 꾸러미 표에 없는 판은 포탈의 내장 표(제조사 문서와 대조 · 일부 줄은 대조 못 함)를 씁니다(서버 판만 — 어느 표에도 없으면 못 읽음 · 같은 빌드의 판이 여럿이면 후보가 모두 같은 쪽일 때만 판정). 지원 종료일과 견주는 시각은 점검 뒤에도 매일 지금 시각으로 다시 봅니다(대상에 접속하지 않음).',
     basis: ['KISA 기반시설 · 패치 관리'] }),
   C({ id: 'W-AV-01', os: 'windows', area: 'av', severity: 'high', title: '백신 실시간 보호 켜짐',
     expected: 'Microsoft Defender 실시간 보호가 켜짐(다른 백신이 주 백신이면 해당 없음)',
@@ -145,4 +145,3 @@ export const CHECKS = Object.freeze([
 export const checkById = new Map(CHECKS.map((c) => [c.id, c]));
 /** 그 OS 의 항목들(목록 순서 그대로). */
 export const checksFor = (os) => CHECKS.filter((c) => c.os === os);
-export const CHECK_ID_RE = /^[LW]-[A-Z]{2,3}-\d{2}$/;

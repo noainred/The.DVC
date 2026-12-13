@@ -1,29 +1,47 @@
 /**
  * ossec/lifecycle.js — OS 지원 종료일 **내장 표**(v3.78 안 · L-PT-02 · W-PT-02).
  *
- * ⚠ 정직 기록: 이 표의 날짜는 **기억 기준**이다 — 이 판을 만들며 제조사 문서를 다시 열어 보지 않았다.
- *   그래서 ① 확신하는 판만 싣고(모르는 판은 '못 읽음 · 수명 표에 없음' — 통과로 치지 않는다) ② 화면 · 판정 근거에 '내장 표(기억 기준)' 라고 밝히고
- *   ③ 보안 자료 꾸러미(v3.79 · secfeed/)의 수명 표가 들어오면 그것을 먼저 쓴다(아래 `linuxEolSourced` · `windowsEolSourced` — 없는 판만 이 표).
- *   날짜를 고칠 때는 출처를 이 주석에 적는다.
+ * ⚠ 정직 기록(2026-12-12 사용자 결정 '내장 표에 추가 · 제조사 문서 대조'): 처음 판의 날짜는 기억 기준이었다. 2026-12-12 에 제조사 공식 페이지와 대조해
+ *   맞은 줄 · 고친 줄 · 더한 줄과 **대조하지 못한 줄**을 줄마다 주석으로 밝힌다(출처 URL 이 있는 줄은 URL 도). 대조하지 못한 줄은 기억 기준 그대로다.
+ *   ① 확신하는 판만 싣고(모르는 판은 '못 읽음 · 수명 표에 없음' — 통과로 치지 않는다 · RHEL 10 은 종료일을 확인하지 못해 싣지 않음)
+ *   ② 화면 · 판정 근거에 BUILTIN_LABEL 로 밝히고 ③ 보안 자료 꾸러미(v3.79 · secfeed/)의 수명 표가 들어오면 그것을 먼저 쓴다(아래 `linuxEolSourced` · `windowsEolSourced` — 없는 판만 이 표).
+ *   날짜를 고칠 때는 출처 · 대조일을 그 줄 주석에 적는다. 표를 바꾸면 저장된 판정은 서비스가 뜰 때 · 매일 지금 표로 다시 판정된다(service/handlers.js scheduleRejudge).
  *
- * 날짜는 그날까지 지원(YYYY-MM-DD, 그날 끝까지). 지원 종료일 = 일반 · 보안 수정 지원이 끝나는 날(유료 연장 지원은 넣지 않는다).
+ * 날짜는 그날까지 지원(YYYY-MM-DD, 그날 끝까지). 지원 종료일 = 일반 · 보안 수정 지원이 끝나는 날(유료 연장 지원은 넣지 않는다 · Debian 은 LTS 끝).
  */
 import crypto from 'node:crypto';
 
-export const LIFECYCLE_SOURCE = Object.freeze({ kind: 'builtin', verified: 'memory', label: '내장 표(기억 기준 — 제조사 문서와 대조하지 않음)' });
+/** 내장 표의 출처 글 — 화면 · 판정 근거가 이 글 하나를 쓴다(2026-12-12 대조 · 일부 줄은 대조 못 함). */
+export const BUILTIN_LABEL = '내장 표(제조사 문서와 대조 2026-12-12 — 일부 줄은 대조 못 함)';
+export const LIFECYCLE_SOURCE = Object.freeze({ kind: 'builtin', verified: 'partial', checkedAt: '2026-12-12', label: BUILTIN_LABEL });
 
 /** Linux — os-release 의 ID → 판(주 번호, Ubuntu 는 '22.04' 처럼 둘) → 지원 종료일. */
 const LINUX = Object.freeze({
+  // 대조 2026-12-12(메인 — 제조사 공식 페이지 · 이 줄들의 URL 은 받지 못함): rhel 8 · 9 맞음. rhel 7 은 다시 대조 못 함(기억 기준).
+  // RHEL 10 은 싣지 않는다 — Red Hat 수명 페이지에 닿지 못했고 검색 결과에 정비 지원 끝날이 없었다(못 읽음으로 남음).
   rhel: { 7: '2024-06-30', 8: '2029-05-31', 9: '2032-05-31' },
+  // centos 7 · 8 — 다시 대조 못 함(기억 기준)
   centos: { 7: '2024-06-30', 8: '2021-12-31' },
-  rocky: { 8: '2029-05-31', 9: '2032-05-31' },
-  almalinux: { 8: '2029-03-01', 9: '2032-05-31' },
-  ubuntu: { '18.04': '2023-05-31', '20.04': '2025-05-31', '22.04': '2027-06-30', '24.04': '2029-06-30' },
-  debian: { 9: '2022-06-30', 10: '2024-06-30', 11: '2026-08-31', 12: '2028-06-30' },
+  // rocky 8 · 9 — 대조 2026-12-12 맞음(URL 받지 못함). 10 — 더함: https://docs.rockylinux.org/10/releases ('security support through 31 May 2035') · 대조 2026-12-12
+  rocky: { 8: '2029-05-31', 9: '2032-05-31', 10: '2035-05-31' },
+  // almalinux 8(01 Mar 2029) · 9 — 대조 2026-12-12 맞음(URL 받지 못함). 10 — 더함: https://wiki.almalinux.org/release-notes ('security support until 31 May 2035') · 대조 2026-12-12
+  almalinux: { 8: '2029-03-01', 9: '2032-05-31', 10: '2035-05-31' },
+  // https://ubuntu.com/about/release-cycle(standard security maintenance — 달만 있어 그 달 끝날) · 대조 2026-12-12:
+  //   18.04 · 20.04 맞음 · 22.04 고침(2027-06-30 → 'May 2027') · 24.04 고침(2029-06-30 → 'May 2029') — 예전 날은 늦은 쪽이라 거짓 통과 쪽 오류였다.
+  //   26.04 더함 — ⚠ release-cycle 은 'May 2031', 26.04 릴리스 노트는 'April 2031' 로 두 문서가 어긋난다. 이른 쪽(4월 끝날)을 쓴다 —
+  //   늦은 쪽이 틀렸다면 그 한 달이 거짓 통과(지원 끝난 판을 통과)라서다(메인 판단 2026-12-12 · 사용자 결정은 '내장 표에 추가' 까지).
+  ubuntu: { '18.04': '2023-05-31', '20.04': '2025-05-31', '22.04': '2027-05-31', '24.04': '2029-05-31', '26.04': '2031-04-30' },
+  // Debian 은 LTS 끝날. 10 · 11 · 12 — 대조 2026-12-12 맞음(URL 받지 못함) · 9 — 다시 대조 못 함(기억 기준).
+  // 13 — 더함: https://www.debian.org/releases/trixie/ ('LTS … until June 30th, 2030') · 대조 2026-12-12
+  debian: { 9: '2022-06-30', 10: '2024-06-30', 11: '2026-08-31', 12: '2028-06-30', 13: '2030-06-30' },
 });
 const LINUX_NAME = Object.freeze({ rhel: 'RHEL', centos: 'CentOS', rocky: 'Rocky Linux', almalinux: 'AlmaLinux', ol: 'Oracle Linux', ubuntu: 'Ubuntu', debian: 'Debian' });
 
-/** Windows Server — 빌드 번호 → [이름, 지원 종료일]. 클라이언트 판(제품 종류 1)은 싣지 않는다(같은 빌드라도 수명이 다르다). */
+/**
+ * Windows Server — 빌드 번호 → [이름, 지원 종료일]. 클라이언트 판(제품 종류 1)은 싣지 않는다(같은 빌드라도 수명이 다르다).
+ * 대조 2026-12-12(메인 — Microsoft 수명 주기 공식 페이지 · 이 줄들의 URL 은 받지 못함): 일곱 줄 모두 맞음(2008 R2 1/14/2020 · 2012 · 2012 R2 2023-10-10 ·
+ * 2016 2027-01-12 · 2019 2029-01-09 · 2022 2031-10-14 · 2025 2034-10-10).
+ */
 const WINDOWS_SERVER = Object.freeze({
   7601: ['Windows Server 2008 R2', '2020-01-14'],
   9200: ['Windows Server 2012', '2023-10-10'],
@@ -59,9 +77,12 @@ export function linuxEol(id, version, table = LINUX) {
  * @returns {{ name:string, eol:string, eolMax?:string } | null}
  */
 export function windowsEol(build, productType, table = WINDOWS_SERVER) {
-  const b = Number(String(build ?? '').trim());
-  const pt = Number(String(productType ?? '').trim());
-  if (!Number.isSafeInteger(b) || b <= 0) return null;
+  // 10진 정수만(반증 10회차 S10-7 — Number() 가 '0x4563' · '1.7763e4' · '0b…' 를 17763 으로 받아 표의 판으로 통과했다 · judge.js 의 다른 칸 규칙과 같게)
+  const bs = String(build ?? '').trim();
+  const ps = String(productType ?? '').trim();
+  if (!BUILD_RE.test(bs) || !/^\d{1,2}$/.test(ps)) return null;
+  const b = Number(bs); const pt = Number(ps);
+  if (b <= 0) return null;
   if (pt !== 2 && pt !== 3) return null;
   const row = own(table, String(b));
   if (!row) return null;
@@ -154,7 +175,7 @@ export function normLifecycleTable(table, meta) {
 /** 지금 쓰는 수명 표 출처(화면 · health). stored = normLifecycleTable 결과(ok) 또는 null. */
 export function lifecycleSourceOf(stored) {
   if (!stored?.ok) return { ...LIFECYCLE_SOURCE, hash: null, tableHash: null };
-  return { kind: 'bundle', verified: 'source', label: `${stored.meta.label} — 꾸러미에 없는 판은 내장 표(기억 기준)`, version: stored.meta.version, builtAt: stored.meta.builtAt, hash: stored.hash, tableHash: stored.tableHash };
+  return { kind: 'bundle', verified: 'source', label: `${stored.meta.label} — 꾸러미에 없는 판은 ${BUILTIN_LABEL}`, version: stored.meta.version, builtAt: stored.meta.builtAt, hash: stored.hash, tableHash: stored.tableHash };
 }
 
 /**
@@ -169,7 +190,7 @@ export function lifeBasisText(basis, life, { hasFields = false } = {}) {
   const hash = basis ? (basis.hash ?? null) : null;
   let what;
   if (src === 'bundle') what = life?.ok && hash === cur ? life.meta.label : '그때의 보안 자료 꾸러미 수명 표';
-  else if (src === 'builtin') what = hash ? '내장 표(기억 기준 — 꾸러미 수명 표에 이 판의 종료일이 없음)' : '내장 표(기억 기준)';
+  else if (src === 'builtin') what = hash ? `${BUILTIN_LABEL} · 꾸러미 수명 표에 이 판의 종료일이 없음` : BUILTIN_LABEL;
   else what = hash ? '꾸러미 수명 표 · 내장 표 어디에도 이 판이 없음' : '내장 표에 이 판이 없음';
   // 읽은 칸이 저장된 판정은 표가 바뀌면 보안 서비스가 곧 다시 판정한다 · 없으면(v3.78 저장분) 다음 점검 때
   const stale = hash !== cur ? ` — 지금 수명 표와 다른 표로 판정했습니다(${hasFields ? '지금 표로 다시 판정하는 중' : '다음 점검 때 지금 표로 다시 판정'})` : '';

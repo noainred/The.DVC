@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
 const W = await import('../src/util/walCheckpointer.js');
@@ -34,7 +35,7 @@ const warnsOf = () => { const list = []; const orig = console.warn; console.warn
 async function lockedFile(name) {
   const { DatabaseSync } = await import('node:sqlite');
   const file = path.join(DIR, name);
-  const z = new DatabaseSync(file); z.exec('PRAGMA journal_mode=WAL; CREATE TABLE t (x); INSERT INTO t VALUES (1);'); z.close();
+  const z = openRawDb(file); z.exec('PRAGMA journal_mode=WAL; CREATE TABLE t (x); INSERT INTO t VALUES (1);'); z.close();
   const holder = new DatabaseSync(file);
   holder.exec('PRAGMA locking_mode=EXCLUSIVE;'); holder.exec('BEGIN IMMEDIATE; INSERT INTO t VALUES (2); COMMIT;');
   const db = new DatabaseSync(file);

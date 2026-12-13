@@ -36,7 +36,8 @@ import { getJob as vmcloneJob } from '../vmclone/store.js';
 import { runningBareosFinishes } from '../vmclone/execOp.js';   // v2.874(점검 B2-02): Bareos 복원 마무리(NIC 끊기 · 검증 — vCenter 줄)도 기다린다(읽기만)
 import { runningVeeamWork } from '../veeam/run/inflight.js';
 import { runningAuditWork } from '../focusmon/audit/inflight.js';   // 전체 점검 50회차 R3: 집중 모니터링 root 작업도 기다린다(읽기만)   // 전체 점검 2회차 V-3: Veeam 관리 작업 · 보내는 중 실행 · 엣지 대행 상태 변경도 기다린다(읽기만)
-import { runningBareosWork } from '../bareos/inflight.js';   // v2.825.1(G15): 엣지 대행 작업·늦은 회신·자동 설정도 기다린다(재시작하면 결과를 잃는다 · 읽기만)
+import { runningBareosWork } from '../bareos/inflight.js';
+import { runnerStatus as ossecRunnerStatus } from '../ossec/runner.js';   // 반증 10회차 S10-2(계약 C2): 도는 OS 보안 점검 회차도 기다린다(읽기만)   // v2.825.1(G15): 엣지 대행 작업·늦은 회신·자동 설정도 기다린다(재시작하면 결과를 잃는다 · 읽기만)
 import { poolSettled } from '../util/pool.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { localStamp } from '../util/dayKey.js';       // v2.740(B-08): 사람이 읽는 시각은 포탈 시각
@@ -97,6 +98,20 @@ function focusMonWork() {
   try { return runningAuditWork(); } catch { return []; }
 }
 /**
+ * 반증 10회차 S10-2 · R-D3(계약 C2): 도는 **OS 보안 점검 회차**(ossec/runner.js — 메모리에만 있고 이어 받는 경로가 없다). 주 1회 회차는 대상이 많으면 오래 돌고,
+ *   재시작이 오면 그 자리에서 끝나 남은 대상이 다음 주까지 남았다(주기 회차는 이제 따라잡기 창 안이면 한 번 더 돌지만 — config.js scheduleDue — 끊기지 않는 것이 먼저).
+ *   상한은 다른 긴 작업과 같은 UPGRADE_SCAN_DEFER_MAX_MS. 회차를 세우는 중(starting)은 짧아 기다리지 않는다.
+ */
+export function runningOssecRuns() {
+  let st = null;
+  try { st = ossecRunnerStatus(); } catch { return []; }
+  const r = st?.running;
+  if (!r || !r.id) return [];
+  const kind = r.trigger === 'schedule' ? '주기' : '지금 점검';
+  const prog = Number.isSafeInteger(r.done) && Number.isSafeInteger(r.planned) ? ` ${r.done}/${r.planned}대` : '';
+  return [{ kind: 'ossec', key: `ossec:${String(r.id).slice(0, 60)}`, label: `OS 보안 점검 회차(${kind})${prog}`.slice(0, 120), since: numOrNull(r.started), resumable: false }];
+}
+/**
  * v2.742(감사 RECENT-02): 자동 적용이 기다리는 **시작하지 못한 '지금 수집' 대기 요청**(util/scanJournal queuedScans).
  *   기록이 파일에 남은(resumable) 대기 요청은 재시작 뒤 그 기능의 대기열로 돌아오므로 기다리지 않는다(분리 실행 du 와 같은 판단 — TIMING-03).
  *   기록을 쓰지 못했거나 재개가 꺼진(SCAN_RESUME=0) 기동이면 재시작이 그 요청을 지우므로 기다린다.
@@ -109,11 +124,11 @@ const queuedLabel = (x) => `'지금 수집' 대기 ${x.label || x.key || x.kind}
  * 재시작 뒤 같은 작업에 다시 붙는 스캔(resumable)과 기록이 남은 대기 요청은 뺀다(v2.741 TIMING-03 · v2.742 RECENT-02).
  */
 export function restartBlockers({ all = runningScans(), queued = queuedScans() } = {}) {
-  return [...all.filter((x) => !x.resumable), ...queued.filter((x) => !x.resumable).map((x) => ({ ...x, label: queuedLabel(x) })), ...runningVmClones(), ...runningBulkDeploys(), ...bareosWork(), ...veeamWork(), ...focusMonWork()];
+  return [...all.filter((x) => !x.resumable), ...queued.filter((x) => !x.resumable).map((x) => ({ ...x, label: queuedLabel(x) })), ...runningVmClones(), ...runningBulkDeploys(), ...runningOssecRuns(), ...bareosWork(), ...veeamWork(), ...focusMonWork()];
 }
 
 /** 상한을 넘겨 적용할 때 — 스캔은 자동 재개가 잇고(resumeOutlookText), VM 복제·대량 배포·기록 못 한 대기 요청은 잇지 않는다(조용히 '재개된다' 고 말하지 않는다). */
-const NON_SCAN_KINDS = new Set(['vm-clone', 'bulk-deploy', 'bareos', 'veeam', 'focusmon']);
+const NON_SCAN_KINDS = new Set(['vm-clone', 'bulk-deploy', 'bareos', 'veeam', 'focusmon', 'ossec']);
 const scansOnly = (list) => (Array.isArray(list) ? list : []).filter((x) => !NON_SCAN_KINDS.has(x.kind) && !x.queued);
 function cloneOutlookText(blocking) {
   const list = Array.isArray(blocking) ? blocking : [];
@@ -122,8 +137,10 @@ function cloneOutlookText(blocking) {
   const b = list.filter((x) => x.kind === 'bareos').length;
   const vm = list.filter((x) => x.kind === 'veeam').length;
   const fm = list.filter((x) => x.kind === 'focusmon').length;
+  const os = list.filter((x) => x.kind === 'ossec').length;
   const q = queuedEntries(list).length;
   return joinOutlook(
+    os ? `OS 보안 점검 회차 ${os}건은 중간에 끊깁니다 — 주기 회차는 따라잡기 창 안이면 한 번 더 돌고, 지금 점검은 다시 누르세요` : '',
     fm ? `집중 모니터링 디스크 점검 · 자동 설치 · 접속 준비 ${fm}건은 결과를 받지 못합니다 — 그 서버의 디스크 점검 · 준비 화면에서 다시 실행하세요` : '',   // 51회차 #9
     b ? `Bareos 작업 ${b}건은 결과를 받지 못합니다 — 백업 대상·Director(자동 설정은 그 서버의 설정 파일)를 확인하세요` : '',
     vm ? `Veeam 작업 ${vm}건은 결과를 받지 못합니다 — Veeam 콘솔에서 실행 · 삭제 여부를 확인하세요` : '',

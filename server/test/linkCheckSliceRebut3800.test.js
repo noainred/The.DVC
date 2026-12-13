@@ -18,6 +18,7 @@ import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { openRawDb } from './_rawDb.js';
 
 const CFG = process.env.CONFIG_DIR;
 fs.mkdirSync(CFG, { recursive: true });
@@ -30,7 +31,7 @@ const quiet = () => { const o = { log: console.log, warn: console.warn }; consol
 const dbFile = () => path.join(CFG, 'link-check.db');
 /** 다른 연결에서 표본 INSERT 트리거를 건다 — 그 link_id 의 표본을 넣는 조각이 실패한다. */
 function injectFail(linkId) {
-  const side = new DatabaseSync(dbFile());
+  const side = openRawDb(dbFile());   // 모듈(링크 점검 · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   side.exec(`CREATE TRIGGER inj_fail BEFORE INSERT ON link_sample WHEN NEW.link_id = '${String(linkId).replace(/'/g, "''")}' BEGIN SELECT RAISE(ABORT, 'database or disk is full(모사)'); END;`);
   side.close();
 }
@@ -42,7 +43,7 @@ async function freshDb() {
   assert.ok(await LC.available());
 }
 function clearFail() {
-  const side = new DatabaseSync(dbFile());
+  const side = openRawDb(dbFile());
   side.exec('DROP TRIGGER IF EXISTS inj_fail');
   side.close();
 }
@@ -192,7 +193,7 @@ test('② 같은 링크가 실린 적재끼리는 호출 순서대로 돈다 —
     assert.equal(lat.ok, 1); assert.equal(lat.ts, t2);
     // 앞 적재의 실패가 같은 링크의 뒤 적재를 막지 않는다(차례는 실패에도 풀린다) — 반증 5차: 예전 시험은 C · D 의 링크가 겹치지 않아 차례를 보지 않았다.
     //   실패는 C 의 표본(같은 링크 · C 의 시각)에만 건다 — D 는 같은 링크 'bad' 를 실어 C 뒤에 서고, 자기 표본은 들어간다.
-    { const side = new DatabaseSync(dbFile()); side.exec(`CREATE TRIGGER inj_fail BEFORE INSERT ON link_sample WHEN NEW.link_id = 'bad' AND NEW.ts = ${t2 + 1} BEGIN SELECT RAISE(ABORT, 'database or disk is full(모사)'); END;`); side.close(); }
+    { const side = openRawDb(dbFile()); side.exec(`CREATE TRIGGER inj_fail BEFORE INSERT ON link_sample WHEN NEW.link_id = 'bad' AND NEW.ts = ${t2 + 1} BEGIN SELECT RAISE(ABORT, 'database or disk is full(모사)'); END;`); side.close(); }
     const ordCD = [];
     const C = LC.insertResults([mk('bad', t2 + 1, true)]).then((r) => { ordCD.push('C'); return r; });
     const D = LC.insertResults([mk('bad', t2 + 2, true), mk('after', t2 + 2, true)]).then((r) => { ordCD.push('D'); return r; });
@@ -308,6 +309,7 @@ test('① 중앙 폴러 — 한 주기 적재가 중간에 실패하면 _last �
     D._setInsertSliceMsForTest(0);
     await D.available();
     const side = new DatabaseSync(path.join(C, 'link-check.db'));
+    side.exec('PRAGMA busy_timeout = 5000');   // 모듈(WAL 워커)이 연 파일 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js 와 같은 규칙)
     side.exec("CREATE TRIGGER inj_fail BEFORE INSERT ON link_sample WHEN NEW.link_id = 'central->vcenter|central|vc-d' BEGIN SELECT RAISE(ABORT, 'database or disk is full(모사)'); END;");
     side.close();
     const r = await P.pollOnce({ trigger: 'manual' });

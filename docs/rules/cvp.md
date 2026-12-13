@@ -24,7 +24,7 @@
 - (v3.52 · 표지 v3.47) 결정 6건 구현(MAC 포트 ID 가림 · GBIC 일 기록 120일 · 포트 처음 본 날 · 양쪽 설명 링크 · 장비 Rx 임계 먼저 · 읽기 순서) + 버그 점검 5회차
 - (v3.53) MLAG 상태로 피어 · 층 확정(D-8) · 호스트 업링크 이름 겹침 시 LLDP 근거 제외
 - (v3.62 · 실제 릴리스 v3.63.0) ⑪ 트래픽 흐름(sFlow · IPFIX 수신 · 작업 스레드 · 노드별 송신원 · 넓히는 저장 OTP) · ⑭ 경로 추적(L3 새 수집 · 종류별 전송 · 법인 · VRF 주인 고르기)
-- (v3.87) 통신 경로 점검(net-path) — 흐름 · 경로 추적 · 포트 표본을 잇는다 · 원천 기능 권한 그대로 · 포트 기간 합은 조용히 자르지 않는다
+- (v3.88) 통신 경로 점검(net-path) — 흐름 · 경로 추적 · 포트 표본을 잇는다 · 원천 기능 권한 그대로 · 포트 기간 합은 조용히 자르지 않는다
 
 ## 본문
 
@@ -455,8 +455,8 @@
     U1' IPFIX 옵션 비율을 관찰 도메인마다 하나로 둔다(Arista 가 트래커마다 도메인을 가르는지 미확인 — 섞이면 전수 샘플러 레코드가 부풀려진다) ·
     P6 경로 표가 오래됐거나 마지막 읽기가 실패해도 status 는 그대로 두고 notes · 자료 시각 표에만 밝힌다.
   - ⚠ 실장비로 확인하지 못했다: CVP 경로 표 · ARP · 인터페이스 IP 경로(후보) · IPFIX 설정 문구(EOS 판본마다 다름 — 문구 머리에 밝힘).
-- ⚠⚠ **(v3.87) 통신 경로 점검(`net-path`) — 사용자 "VM, 베어메탈 서버가 어디와 통신하고 패킷드랍이나 로스가 어느 구간에서 발생하는지"(시안 `docs/design/net-path` → "구현해줘" · 범위 '1차 + 법인 현황')**
-  (`server/src/netpath/core.js` 순수 판정 · `routes/api/netPath.js` · `web/src/views/tools/NetPathTool.jsx` · `netPathText.js` · 시험 `server/test/netPath387.test.js` · `web/.../netPathText.test.js`)
+- ⚠⚠ **(v3.88) 통신 경로 점검(`net-path`) — 사용자 "VM, 베어메탈 서버가 어디와 통신하고 패킷드랍이나 로스가 어느 구간에서 발생하는지"(시안 `docs/design/net-path` → "구현해줘" · 범위 '1차 + 법인 현황')**
+  (`server/src/netpath/core.js` 순수 판정 · `routes/api/netPath.js` · `web/src/views/tools/NetPathTool.jsx` · `netPathText.js` · 시험 `server/test/netPath388.test.js` · `web/.../netPathText.test.js`)
   - **새 수집 없음**: 통신 상대 = ⑪ 흐름 대화(`fstore.rangeConvFor` — 끝이 정확히 그 주소 · 와일드카드 주입 거부) · 경로 = ⑭ 계산 **하나**(`cvpPath.js pathCompute` 로 꺼냈다 — 화면 둘이 다른 경로를 그리지 않게) ·
     홉 포트 = `port_sample` 기간 합 · 법인 현황 = `port_daily` 드롭 포트 → `l2_fdb` MAC → vCenter VM · 호스트 NIC. 앞 구간은 게스트 NIC 스캔 기록 · `HostNicCounters`(버튼) · 베어메탈 NIC 표.
   - **원천 기능 권한을 그대로**(가림 · 권한은 그 값이 실리는 응답 경로 전부에): 흐름 · 경로 · 포트 · 법인 현황 = `issueFor(user,'cvp')` · 베어메탈 = `'bm-usage'` · 게스트 NIC 이슈 = 관리자(원천이 adminOnly).
@@ -475,12 +475,12 @@
     포트 못 읽음은 **칸 단위**(`missing`) · 링크가 내려간 멤버는 `down`(못 읽음이 아니다) · 표본 간격은 노드 주기 → `medStep`(중앙값) → 평균 · `sparse` ·
     MAC 표는 포트 + 채널 항목을 **합쳐** 한 상태(`over` 하나라도 → over · `macPartial` · `macStale`) · MAC 이 많은 가장자리는 `transit` ·
     비관리자 판본은 글자 전체가 주소면 가리고 자리표 표식은 부를 때마다 새것 · 베어메탈 이름은 원천 `perfAddressMatcher` 판정기.
-    화면은 서버 칸 글자를 `macStateText` 하나로 정한다(화면이 판정을 덧붙이지 않는다). 시험 `netPath387b.test.js` · `netPathRender.test.jsx`.
+    화면은 서버 칸 글자를 `macStateText` 하나로 정한다(화면이 판정을 덧붙이지 않는다). 시험 `netPath388b.test.js` · `netPathRender.test.jsx`.
   - **흐름 설명의 '이름이 곧 주소' 가림(같은 작업 · 갈라진 과제)**: ⑪ 비관리자 판본은 잇지 못한 주소만 가리고 이름은 그대로 실었다 — IP 로 등록한 ESXi(이름 = 관리 주소) ·
     주소로 이름 붙인 VM · 장비는 이름 칸으로 주소가 나갔다. 이제 `cvpFlow.js nameView` 가 대화 끝 이름 · 인터페이스 장비 · 수신 점검 장비 · 설정 문구(응답 이름 · 머리 줄)를 가린다(종류는 남긴다).
     판정은 `auth/addressMask.js isWholeAddress` **하나**(글자 전체가 주소일 때만 · 64자 상한 — netPath 의 사본을 걷어 공유) · 시험이 두 라우트에 `isIP(` 직접 호출이 없음을 고정.
     남은 것: CVP 장비 목록(`cvp.js publicDevice` 의 `hostname`)과 그 목록을 쓰는 화면(설정 문구 장비 고르기 포함)은 이름이 주소여도 그대로다 — 별건(관리 주소 `mgmtIp` 는 가린다).
-    시험 `cvpFlowNameMask387.test.js`(라우트를 실제로 돈다 · 변이 11/11).
+    시험 `cvpFlowNameMask388.test.js`(라우트를 실제로 돈다 · 변이 11/11).
   - **SQLite LIKE 는 ASCII 대소문자를 무시한다**: 흐름 대화 키 LIKE 뒤의 끝 정확 대조 줄이 그 보정이다(대문자 IPv6). 처음 주석이 '경계를 막는다' 고 적었던 것을 정정 · 시험이 대문자 IPv6 로 고정.
   - 변이 검증: 첫 판 34건(동등 1) · '기간 일부' 11건(동등 2 — oldestTs 가 없거나 빈 글자면 0 이 되어 창 시작보다 이르므로 결과가 같다).
 

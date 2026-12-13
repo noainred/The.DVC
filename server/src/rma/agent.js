@@ -47,6 +47,7 @@ import { buildTest } from './tests.js';
 import { runTest } from './testRunner.js';
 import { inRetryWindow } from '../util/jsonFileRead.js';
 import { envPositive, ENV_INT_MAX } from '../util/envNumber.js'; // 102회차: 별칭(env 객체) 수치도 공용 해석기로
+import { isMainModule } from '../util/isMainModule.js';   // 진입 판정 하나(설치 폴더가 링크면 main 을 부르지 않고 끝 코드 0 으로 끝나던 결함)
 import { agentNameHeader } from '../util/agentNameHeader.js'; // v2.629: 헤더로 안전한 이름만(비-ASCII 는 fetch 가 요청째 던진다)
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -434,8 +435,7 @@ async function main() {
   }
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isMainModule(import.meta)) {
   const shutdown = () => { stopping = true; if (outbox.length) saveJson(OUTBOX_FILE, outbox); log('종료'); setTimeout(() => process.exit(0), 200).unref?.(); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', () => { stopping = true; process.exit(0); });

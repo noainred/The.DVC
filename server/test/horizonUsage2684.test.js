@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const HOUR = 3_600_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * 60_000;
@@ -152,8 +153,7 @@ test('★ DB: 일별 누적 — 같은 ts 재적재는 관측 횟수를 늘리�
 test('DB: 예전 스키마(latest 에 services 열 없음)를 열면 열을 더하고 그대로 쓴다', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hzusage-old-'));
   const p = path.join(dir, 'horizon-sessions.db');
-  const { DatabaseSync } = await import('node:sqlite');
-  const old = new DatabaseSync(p);
+  const old = openRawDb(p);
   old.exec(`CREATE TABLE latest (server_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL,
     ok INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'error', error TEXT NOT NULL DEFAULT '', users INTEGER, users_connected INTEGER,
     sessions INTEGER, connected INTEGER, disconnected INTEGER, pending INTEGER, state_unknown INTEGER, pages INTEGER, truncated INTEGER NOT NULL DEFAULT 0,

@@ -113,9 +113,10 @@ test('③ 판정 — 꾸러미 표가 먼저 · 없는 판은 내장 표 · 출�
   assert.equal(d2.result, 'fail'); assert.equal(d2.observed, 'AlmaLinux 8 · 지원 종료 2029-05-31(지남)');
   // 출처 글(화면 '읽는 방법' 끝)
   assert.equal(lifeBasisText(a.life, life), `이 판정: ${META.label}`);
-  assert.equal(lifeBasisText(b.life, life), '이 판정: 내장 표(기억 기준 — 꾸러미 수명 표에 이 판의 종료일이 없음)');
-  assert.equal(lifeBasisText(c.life, null), '이 판정: 내장 표(기억 기준)');
-  assert.equal(lifeBasisText(null, null), '이 판정: 내장 표(기억 기준)', 'v3.78 저장분 = 내장 표');
+  // 내장 표 출처 글은 2026-12-12 제조사 문서 대조 뒤의 글(사용자 결정 — 예전 '기억 기준') — 글 하나(BUILTIN_LABEL)
+  assert.equal(lifeBasisText(b.life, life), '이 판정: 내장 표(제조사 문서와 대조 2026-12-12 — 일부 줄은 대조 못 함) · 꾸러미 수명 표에 이 판의 종료일이 없음');
+  assert.equal(lifeBasisText(c.life, null), '이 판정: 내장 표(제조사 문서와 대조 2026-12-12 — 일부 줄은 대조 못 함)');
+  assert.equal(lifeBasisText(null, null), '이 판정: 내장 표(제조사 문서와 대조 2026-12-12 — 일부 줄은 대조 못 함)', 'v3.78 저장분 = 내장 표');
   assert.match(lifeBasisText(null, life), /지금 수명 표와 다른 표로 판정했습니다\(다음 점검 때/, '옛 저장분 · 지금은 꾸러미 표');
   assert.match(lifeBasisText(c.life, life, { hasFields: true }), /다시 판정하는 중/);
   assert.match(lifeBasisText(a.life, null), /그때의 보안 자료 꾸러미 수명 표 — 지금 수명 표와 다른 표/);

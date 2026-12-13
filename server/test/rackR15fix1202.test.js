@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr15fix-'));
@@ -200,10 +201,9 @@ test('X15-3: 상대 수 — 비동기판(4,096개마다 멈춤)과 동기판이 
 // ── X15-1 · X15-4(병적 원장 — SQL 로 만든 큰 겹침) ──
 async function pathological(D, tag) {
   R._closeForTest();
-  const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(process.env.RACK_DB);
+  const db = openRawDb(process.env.RACK_DB);
   let n = 0; const id = () => `${tag}${(++n).toString(16).padStart(13, '0')}`;
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   const site = id(); db.prepare('INSERT INTO rack_site (id,corp_id,name,sort,created_at) VALUES (?,?,?,?,?)').run(site, 'px', `PS-${tag}`, 0, 0);
   const room = id(); db.prepare('INSERT INTO rack_room (id,site_id,name,sort,rev,updated_at) VALUES (?,?,?,?,0,?)').run(room, site, 'PR', 0, 0);
   const insRack = db.prepare('INSERT INTO rack_rack (id,room_id,name,row_name,type_id,height_u,role,pdu_a,pdu_b,sort) VALUES (?,?,?,?,?,?,?,?,?,?)');

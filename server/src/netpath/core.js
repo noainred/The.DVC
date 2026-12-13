@@ -1,5 +1,5 @@
 /**
- * netpath/core.js — 통신 경로 점검(net-path) 판정 코어(순수 · v3.87 — 사용자 2026-11-26 "VM, 베어메탈 서버가 어디와 통신하고 패킷드랍이나 로스가
+ * netpath/core.js — 통신 경로 점검(net-path) 판정 코어(순수 · v3.88 — 사용자 2026-11-26 "VM, 베어메탈 서버가 어디와 통신하고 패킷드랍이나 로스가
  *   어느 구간에서 발생하는지" · 2026-12-08 "구현해줘" — 범위 '1차 + 법인 현황').
  *
  * 새 수집은 없다. 이미 있는 판정을 잇는다:
@@ -75,7 +75,7 @@ export function partnersOf(ips, rows, { max = PARTNERS_MAX } = {}) {
 
 /**
  * 경로 내부 결과(pathCompute internal) → 읽을 포트 목록(중복 없음 · 나온 순서). 채널(Port-Channel)이면 멤버 포트도, **멤버면 채널과 형제 멤버도** 붙인다
- *   (⑭ 는 병렬 링크 · 채널 멤버 중 LLDP 링크 하나만 홉으로 남긴다 — 멤버 이름이 오면 형제 · 채널을 읽지 않아 그쪽 드롭을 놓쳤다 · v3.87 점검 A1).
+ *   (⑭ 는 병렬 링크 · 채널 멤버 중 LLDP 링크 하나만 홉으로 남긴다 — 멤버 이름이 오면 형제 · 채널을 읽지 않아 그쪽 드롭을 놓쳤다 · v3.88 점검 A1).
  *   membersOf 는 '같이 볼 포트' 를 돌려준다(채널 → 멤버 · 멤버 → [채널, 형제 …] — 라우트의 groupOf).
  * @param {{paths:Array<Array<{dev,inPort,outPort}>>, bSide:Array|null, ends:Array<{dev,port}|null>}} internal
  * @param {(dev:string, port:string)=>string[]} membersOf  같이 볼 포트(모르면 [])
@@ -104,7 +104,7 @@ const sum2 = (a, b) => { const x = numOrNull(a); const y = numOrNull(b); return 
 
 /**
  * 법인 관계 — 'same' · 'other' · 'unknown'(어느 한쪽이든 법인을 모르면 — **모르는 것을 다르다고 단정하지 않는다**).
- *   v3.87 반증 2회차 R2-2b · R5b · 점검 A N1: 법인 미지정 CVP · vCenter(UNASSIGNED_CORP = '')를 '다른 법인' 으로 버려 경로 끝 · 서버를 잘랐다.
+ *   v3.88 반증 2회차 R2-2b · R5b · 점검 A N1: 법인 미지정 CVP · vCenter(UNASSIGNED_CORP = '')를 '다른 법인' 으로 버려 경로 끝 · 서버를 잘랐다.
  *   경로 끝 좁히기 · 법인 현황 서버 붙이기 · 흐름 노드 법인 판정이 이 하나를 쓴다.
  */
 export function corpRel(want, have) {

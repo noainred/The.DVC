@@ -348,6 +348,9 @@ test('F2 게스트 조사(작업 계정): 10대 중 3회만 시도 · 작업 정
   assert.equal(vc.st.guestByUser.get('dom\\scan'), 3, `차단기가 3회에서 끊어야 한다(시도 ${vc.st.guestByUser.get('dom\\scan')})`);
   assert.equal(r.lastAuth?.breaker?.skipped, 7, JSON.stringify(r.lastAuth));
   assert.ok(r.lastAuth?.jobStopped, '작업 단위 정지를 남겨야 다음 주기가 첫 VM 부터 다시 3회를 쓰지 않는다');
+  // 10회차 D2: 기록은 세 도구 공용 판정 코어의 뜻 — 통한 VM 없이 연속 3(그 vCenter 만 · 근거 없음 · 30분 뒤 한 번 다시)
+  const ACCTM = await import('../src/ossec/acctGate.js');
+  assert.equal(ACCTM.acctStopKind(gs.guestScanAuthGuard.peekAuthStop({ id: `gscan|${saved.id}`, username: 'dom\\scan', password: 'bad' })), 'vc-only');
   const loginsAfterManual = vc.st.soapLogins;
 
   // 다음 주기(스케줄) — 작업 정지라 vCenter 로그인조차 하지 않는다
@@ -356,8 +359,12 @@ test('F2 게스트 조사(작업 계정): 10대 중 3회만 시도 · 작업 정
   assert.equal(vc.st.soapLogins, loginsAfterManual, '작업 정지면 vCenter 에도 로그인하지 않는다');
   assert.ok(r.lastAuth?.jobStopped);
 
-  // 수동은 막지 않는다 — 단 차단기는 수동에도 적용(3회)
+  // 10회차 D2(세 도구 한 판정 코어 — OS 보안 점검의 점검 R14 규칙): 멈춘 지 30분 안의 수동은 식힌다(잇달아 눌러 30분 안에 3번씩 더 쌓이지 않게) — 예전 기대(바로 3회)에서 바뀜
   await gs.runGuestScanNow(saved.id, { trigger: 'manual' });
+  assert.equal(vc.st.guestByUser.get('dom\\scan'), 3, '30분 안 수동은 식힘 — 시도 0');
+  // 30분이 지난 수동은 막지 않는다 — 단 상태 기계는 수동에도 적용(3회에서 다시 멈춤)
+  gs._setAcctClockForTest(() => Date.now() + 31 * 60_000);
+  try { await gs.runGuestScanNow(saved.id, { trigger: 'manual' }); } finally { gs._setAcctClockForTest(null); }
   assert.equal(vc.st.guestByUser.get('dom\\scan'), 6);
 
   // 계정을 고치면(비밀번호 변경) 주기 실행이 스스로 재개된다
@@ -405,6 +412,10 @@ test('F2 OS 판별 스캐너(공용 계정): 주기 실행 3회에서 끊고 계
 
   let r = await os2.runOsScanNow('vc-os', { trigger: 'auto' });
   assert.equal(vc.st.guestByUser.get('dom\\osuser'), 3, `주기 실행도 차단기가 3회에서 끊는다(시도 ${vc.st.guestByUser.get('dom\\osuser')})`);
+  // 10회차 D2: 같은 기록 acct|<vCenter>|<계정> 을 세 도구가 같은 뜻으로 — 통한 VM 없이 연속 3 은 '그 vCenter 만 · 근거 없음'(OS 보안 주기 회차도 그 뜻으로 읽는다)
+  const ACCTM = await import('../src/ossec/acctGate.js');
+  const { gpuAuthGuard: GG, guestAccountStopDev: GAD } = await import('../src/gpu/sshCollect.js');
+  assert.equal(ACCTM.acctStopKind(GG.peekAuthStop(GAD('vc-os', { username: 'dom\\osuser', password: 'bad' }))), 'vc-only');
   assert.equal(r.auth?.breakerSkipped, 7, JSON.stringify(r.auth));
   const { vcAuthGuard } = await import('../src/vcenter/restClient.js');
   const { loadVcenterConfig } = await import('../src/config.js');
@@ -415,8 +426,12 @@ test('F2 OS 판별 스캐너(공용 계정): 주기 실행 3회에서 끊고 계
   assert.equal(vc.st.guestByUser.get('dom\\osuser'), 3, '다음 주기는 0회');
   assert.equal(r.auth?.vmSkipped, 10, `제외 개수를 밝힌다: ${JSON.stringify(r.auth)}`);
 
-  // 수동 '지금 스캔' 은 막지 않는다(차단기 3회)
+  // 10회차 D2(세 도구 한 판정 코어 — 점검 R14): 멈춘 지 30분 안의 수동은 식힌다 — 예전 기대(바로 3회)에서 바뀜
   await os2.runOsScanNow('vc-os', { trigger: 'manual' });
+  assert.equal(vc.st.guestByUser.get('dom\\osuser'), 3, '30분 안 수동은 식힘 — 시도 0');
+  // 30분이 지난 수동 '지금 스캔' 은 막지 않는다(상태 기계 3회)
+  os2._setAcctClockForTest(() => Date.now() + 31 * 60_000);
+  try { await os2.runOsScanNow('vc-os', { trigger: 'manual' }); } finally { os2._setAcctClockForTest(null); }
   assert.equal(vc.st.guestByUser.get('dom\\osuser'), 6);
 
   // 공용 계정 비밀번호를 고치면 주기 실행이 재개된다
@@ -436,6 +451,55 @@ test('F2 OS 판별 스캐너: 인증과 무관한 실패가 끼어도 거부는 
   const tried = vc.st.guestByUser.get('dom\\osmix');
   assert.ok(tried < 10, `무관한 실패가 연속 카운터를 리셋하면 전 VM 에 로그온한다(시도 ${tried})`);
   assert.equal(r.auth?.breakerTripped?.length, 1, JSON.stringify(r.auth));
+});
+
+test('10회차 D2 · 11 — OS 판별이 쓴 근거 없음 기록: 30분 안 주기는 건너뜀 · 30분 뒤 첫 주기가 한 번 다시(거부 VM 은 VM 정지로 건너뛰고 새 VM 에서 추가 거부 ≤ 3) · 다시 멈추면 표지 · 그다음 주기 0', async () => {
+  const vc = await fakeVcenter();
+  upsertVcenters([{ id: 'vc-os9', name: 'VC-OS9', host: vc.host, username: 'administrator@vsphere.local', password: 'good', enabled: true, timeoutMs: 5000 }]);
+  await seedSnapshot({ vcenters: [{ id: 'vc-os9', name: 'VC-OS9' }], vms: Array.from({ length: 12 }, (_, i) => vmRow('vc-os9', i + 1)) });
+  writeJson('gpu-guest.json', { vcenters: { 'vc-os9': { username: 'dom\\os9', password: 'bad' } } });
+  writeJson('os-scan.json', { enabled: true, intervalMin: 5, scope: 'vc-os9', maxVms: 50, concurrency: 4, rescanDays: 0 });
+  const os9 = await import('../src/inventory/osScanner.js');
+  const ACCTM = await import('../src/ossec/acctGate.js');
+  const { gpuAuthGuard: GG, guestAccountStopDev: GAD } = await import('../src/gpu/sshCollect.js');
+  const rec = () => GG.peekAuthStop(GAD('vc-os9', { username: 'dom\\os9', password: 'bad' }));
+  const tries = () => vc.st.guestByUser.get('dom\\os9') || 0;
+  await os9.runOsScanNow('vc-os9', { trigger: 'auto' });
+  assert.equal(tries(), 3); assert.equal(ACCTM.acctStopKind(rec()), 'vc-only'); assert.equal(ACCTM.isRetrySpent(rec()), false);
+  os9._setAcctClockForTest(() => Date.now() + 10 * 60_000);
+  try { await os9.runOsScanNow('vc-os9', { trigger: 'auto' }); } finally { os9._setAcctClockForTest(null); }
+  assert.equal(tries(), 3, '30분 안 주기 0');
+  os9._setAcctClockForTest(() => Date.now() + 31 * 60_000);
+  try { await os9.runOsScanNow('vc-os9', { trigger: 'auto' }); } finally { os9._setAcctClockForTest(null); }
+  assert.ok(tries() - 3 >= 1 && tries() - 3 <= 3, `한 번 다시 — 추가 거부 ${tries() - 3} ≤ 3`);
+  assert.equal(ACCTM.isRetrySpent(rec()), true, `다시 멈춘 기록에 표지: ${rec()?.reason}`);
+  const after = tries();
+  os9._setAcctClockForTest(() => Date.now() + 62 * 60_000);
+  try { await os9.runOsScanNow('vc-os9', { trigger: 'auto' }); } finally { os9._setAcctClockForTest(null); }
+  assert.equal(tries(), after, '다시 시도를 쓴 뒤 주기 0(수동 회복)');
+});
+
+test('10회차 D2 · 11 — 게스트 조사(작업 계정)의 근거 없음 작업 기록: 30분 안 주기는 vCenter 로그인도 없음 · 30분 뒤 첫 주기가 한 번 다시(추가 거부 ≤ 3) · 다시 멈추면 표지 · 그다음 주기는 로그인 0', async () => {
+  const vc = await fakeVcenter();
+  upsertVcenters([{ id: 'vc-gs9', name: 'VC-GS9', host: vc.host, username: 'administrator@vsphere.local', password: 'good', enabled: true, timeoutMs: 5000 }]);
+  await seedSnapshot({ vcenters: [{ id: 'vc-gs9', name: 'VC-GS9' }], vms: Array.from({ length: 12 }, (_, i) => vmRow('vc-gs9', i + 1)) });
+  const gs = await import('../src/security/guestScanScheduler.js');
+  const ACCTM = await import('../src/ossec/acctGate.js');
+  const saved = gs.saveGuestScan({ name: 'LF9', type: 'login-fails', vcenterId: 'vc-gs9', os: 'all', intervalMin: 1, maxVms: 100, guestUser: 'dom\\gs9', guestPass: 'bad' });
+  const rec = () => gs.guestScanAuthGuard.peekAuthStop({ id: `gscan|${saved.id}`, username: 'dom\\gs9', password: 'bad' });
+  const tries = () => vc.st.guestByUser.get('dom\\gs9') || 0;
+  const at = async (min, trigger = 'schedule') => { gs._setAcctClockForTest(() => Date.now() + min * 60_000); try { return await gs.runGuestScanNow(saved.id, { trigger }); } finally { gs._setAcctClockForTest(null); } };
+  await gs.runGuestScanNow(saved.id, { trigger: 'manual' });
+  assert.equal(tries(), 3); assert.equal(ACCTM.acctStopKind(rec()), 'vc-only'); assert.equal(ACCTM.isRetrySpent(rec()), false);
+  const logins0 = vc.st.soapLogins;
+  let r = await at(10);
+  assert.equal(tries(), 3, '30분 안 주기 0'); assert.equal(vc.st.soapLogins, logins0, '30분 안 — vCenter 로그인도 없음'); assert.ok(r.lastAuth?.jobStopped);
+  await at(31);
+  assert.ok(tries() - 3 >= 1 && tries() - 3 <= 3, `한 번 다시 — 추가 거부 ${tries() - 3} ≤ 3`);
+  assert.equal(ACCTM.isRetrySpent(rec()), true, `다시 멈춘 기록에 표지: ${rec()?.reason}`);
+  const after = tries(); const logins1 = vc.st.soapLogins;
+  r = await at(62);
+  assert.equal(tries(), after, '다시 시도를 쓴 뒤 주기 0'); assert.equal(vc.st.soapLogins, logins1, 'vCenter 로그인도 없음'); assert.ok(r.lastAuth?.jobStopped);
 });
 
 /* ════════════════════ F3 — iDRAC 대역 스캔 ════════════════════ */

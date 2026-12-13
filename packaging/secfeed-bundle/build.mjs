@@ -38,7 +38,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMainModule } from '../../server/src/util/isMainModule.js';
 import {
   versionFor, encodeBody, gzipBody, parseBody, normItem, pointerName, pointerIssue, manifestName, verifyBundle, LIMITS, ITEM_KINDS, BODY_NAME_RE, isBundleVersion,
 } from '../../server/src/secfeed/bundleDoc.js';
@@ -419,5 +420,5 @@ async function main() {
   console.log(JSON.stringify({ version: r.version, counts: r.report.counts, bytes: r.report.bytes, newNamesCheck: r.report.newNamesCheck, accepted: r.report.accepted, notes: r.report.notes }, null, 1));
 }
 
-const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-if (process.argv[1] && pathToFileURL(realOf(process.argv[1])).href === pathToFileURL(realOf(fileURLToPath(import.meta.url))).href) await main();
+// 진입 판정은 공용 util/isMainModule.js 하나(실제 경로 · 확장자 없는 진입 — 링크로 불리면 출력 없이 끝 코드 0 으로 끝나던 결함).
+if (isMainModule(import.meta)) await main();

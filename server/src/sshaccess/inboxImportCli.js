@@ -24,6 +24,7 @@ import path from 'node:path';
 import { loadVcenterConfig } from '../config.js';
 import { parsePrivateKey, KEY_REJECT } from '../bmusage/onboard/keyParse.js';
 import { inboxDir, inboxPathOf, folderSlug, serverSlug, MAX_FILE_BYTES } from './inbox.js';
+import { isMainModule } from '../util/isMainModule.js';
 
 const C = fs.constants;
 export const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -181,6 +182,7 @@ export async function main(argv = process.argv.slice(2), { out = (s) => process.
   return EXIT.ok;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+// 진입 판정은 공용 util/isMainModule.js 하나(실제 경로 · 확장자 없는 진입 — 링크로 불리면 출력 없이 끝 코드 0 으로 끝나던 결함).
+if (isMainModule(import.meta)) {
   main().then((c) => process.exit(c), (e) => { process.stderr.write(`✖ ${String(e?.message || e).slice(0, 200)}\n`); process.exit(EXIT.io); });
 }

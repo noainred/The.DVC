@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macmask365b-'));
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
@@ -21,7 +22,7 @@ test('브랜치 판의 옛 MAC 키 기록 표가 남은 DB — 열 때 지우고
   run(`const db = await import('${DB_MOD}'); await db.saveDevices({ agent: '', cvpId: 'c1', devices: [{ key: 'JPE00000001', ts: Date.now(), hostname: 'leaf1', ports: [] }] }); console.log('ok');`);
   const file = path.join(tmp, 'cvp.db');
   // 2096c3b7b 판 구조(device_key PK) + 표지 — 그 판을 돌린 DB 처럼
-  const c = new DatabaseSync(file);
+  const c = openRawDb(file);
   c.exec("DROP TABLE IF EXISTS mac_key_seen; CREATE TABLE mac_key_seen (device_key TEXT PRIMARY KEY, first_ts INTEGER, last_ts INTEGER); INSERT INTO mac_key_seen VALUES ('001c73aabbcc', 1, 1);");
   c.exec("INSERT OR REPLACE INTO cvp_kv (k, v) VALUES ('mac_key_seen_v1', '1'), ('mac_key_seen_v2', '0')");
   c.close();

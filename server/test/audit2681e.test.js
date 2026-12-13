@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -47,8 +48,7 @@ test('R2A-04 — 변형 행이 남아도 처음 본 시각은 더 이른 쪽', a
   const now = Date.now();
   const s = await cdb.saveDevices({ agent: 'Edge-G', cvpId: 'cvpG', devices: [{ key: 'SN1', hostname: 'sw1', ts: now, ports: [] }] });
   if (s?.unavailable) return;
-  const { DatabaseSync } = await import('node:sqlite');
-  const d = new DatabaseSync(path.join(process.env.CONFIG_DIR, 'cvp.db'));
+  const d = openRawDb(path.join(process.env.CONFIG_DIR, 'cvp.db'));   // 모듈(CVP · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   const ins = d.prepare("INSERT INTO cvp_fault_state (agent,cvp_id,device_key,fault_key,kind,state,first_seen,last_seen) VALUES (?,'cvpG','SN1','psu:P1','psu','fault',?,?)");
   ins.run('Edge-G', now - 1000, now - 10);  // 변형: 더 최근에 봤다(남는 쪽)
   ins.run('edge-g', now - 9000, now - 500); // 저장 키: 더 일찍 봤다

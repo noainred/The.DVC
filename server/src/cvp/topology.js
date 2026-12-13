@@ -134,7 +134,7 @@ function uplinkRow(out, r, idx) {
 /**
  * 채널 끌어올리기 — MAC 은 포트 채널 이름으로 배울 수 있다(2회차 A1-F10 · 3회차 A1-F6): **멤버가 업링크(또는 호스트 포트)면 그 채널도 업링크(호스트 포트)**.
  *   위치 찾기(cvpNet locateCompute)와 통신 경로 점검 법인 현황(netPath fleet)이 같이 쓴다 — 법인 현황이 이 규칙을 빠뜨려 업링크 채널을 '가장자리' 로 잡고
- *   서버를 늘어놓았다(v3.87 반증 R5-1). 판정 하나 · 제자리에서 Set 에 더한다.
+ *   서버를 늘어놓았다(v3.88 반증 R5-1). 판정 하나 · 제자리에서 Set 에 더한다.
  * @param {Array<{agent:string, cvpId:string, key:string, port:string, lag?:string|null}>} rows  포트 행(멤버 → 채널)
  * @param {Array<Map<string, Set<string>>>} sets  장비 키 → 정규화 포트 이름 집합(업링크 · 호스트 포트 …)
  */

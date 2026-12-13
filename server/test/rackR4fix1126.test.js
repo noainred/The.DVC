@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr4-'));
@@ -122,8 +123,7 @@ test('3 라우트: 같은 이름에 보이지 않는 글자를 붙인 랙은 중
   }
   // 옛 판본이 그대로 저장한 이름(원장에 직접 넣는다): 화면에는 '10.20.31.5' · 'REAL001' 로 보인다
   const a = await place({ uStart: 7, kind: 'other', label: 'legacy-a' }); const b = await place({ uStart: 8, kind: 'other', label: 'legacy-b' });
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(process.env.RACK_DB);
+  const raw = openRawDb(process.env.RACK_DB);
   raw.prepare('UPDATE rack_place SET label = ? WHERE id = ?').run('bmc 10.20️.31.5 rear', a);
   raw.prepare('UPDATE rack_place SET label = ? WHERE id = ?').run('node REA⁪L001 spare', b);
   raw.close();
@@ -138,8 +138,7 @@ test('3 라우트: 같은 이름에 보이지 않는 글자를 붙인 랙은 중
 
 test('3 라우트(5회차 정확성 1): 보이지 않는 글자가 시리얼과 이름 **양쪽**에 든 옛 값 — 재료도 같은 눈으로 봐서 가린다 · 등록부가 자리표시면 인벤토리의 진짜 태그로 잇는다', async () => {
   const a = await place({ uStart: 20, kind: 'storage', label: 'legacy-c', serial: 'SNX778899' });
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(process.env.RACK_DB);
+  const raw = openRawDb(process.env.RACK_DB);
   raw.prepare('UPDATE rack_place SET label = ?, serial = ?, serial_key = ? WHERE id = ?').run('node SN\ufe0f778899 box', 'SN\ufe0f778899', 'sn\ufe0f778899', a);
   raw.close();
   await R._resyncForTest();

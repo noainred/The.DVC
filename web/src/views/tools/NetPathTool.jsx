@@ -15,7 +15,7 @@ import {
 } from './netPathText.js';
 
 /**
- * 특수 기능 › 통신 경로 점검(net-path · v3.87 · 설계 docs/design/net-path).
+ * 특수 기능 › 통신 경로 점검(net-path · v3.88 · 설계 docs/design/net-path).
  *  ① 서버로 찾기 — 서버(VM · ESXi 호스트 · 베어메탈) → 앞 구간(게스트 NIC · ESXi vmnic · 베어메탈 NIC) + 통신 상대(흐름 기록) → 상대를 누르면 경로 홉 포트마다 드롭 · 오류.
  *  ② 법인 현황 — 드롭 · 오류가 늘어난 스위치 포트 → 그 포트를 쓰는 서버.
  * 판정은 서버(netpath/core.js) 하나 — 이 화면은 그리기만. 버튼을 누를 때만 부른다(폴링 없음 · 무거운 조회라 자동 재시도 끔 · 버린 요청은 취소).
@@ -355,7 +355,7 @@ function FleetPane({ onPickServer }) {
   </>);
 }
 
-/** 법인 하나 — 포트가 많으면 많은 순 CORP_ROWS 개만 먼저(법인마다 200행을 다 펼치면 탭이 수만 px 로 길어진다 — v3.87 화면 검증). */
+/** 법인 하나 — 포트가 많으면 많은 순 CORP_ROWS 개만 먼저(법인마다 200행을 다 펼치면 탭이 수만 px 로 길어진다 — v3.88 화면 검증). */
 const CORP_ROWS = 15;
 export function CorpCard({ c, onPickServer }) {
   const [all, setAll] = useState(false);

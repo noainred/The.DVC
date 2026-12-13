@@ -46,18 +46,18 @@ test('CEN2605-01: /inventory 의 글자 수치는 수로, 수가 아닌 값은 n
   const body = {
     agent: 'edge-inv', vcenterId: 'vc-2605a', vcenter: { name: 'vc-2605a', status: 'ok' },
     hosts: [
-      { id: 'h1', name: 'esx-a', cpuCores: 16, cpuTotalMhz: 40000, cpuUsageMhz: 10000, memTotalMB: 256000, memUsageMB: 1000 },
-      { id: 'h2', name: 'esx-b', cpuCores: '16', cpuTotalMhz: '40000', cpuUsageMhz: '10000', memTotalMB: { toString: 1 }, memUsageMB: 'abc' },
+      { id: 'vc-2605a:h1', name: 'esx-a', cpuCores: 16, cpuTotalMhz: 40000, cpuUsageMhz: 10000, memTotalMB: 256000, memUsageMB: 1000 },
+      { id: 'vc-2605a:h2', name: 'esx-b', cpuCores: '16', cpuTotalMhz: '40000', cpuUsageMhz: '10000', memTotalMB: { toString: 1 }, memUsageMB: 'abc' },
     ],
-    datastores: [{ id: 'ds1', name: 'ds1', capacityGB: '1000', freeGB: '400' }],
-    vms: [{ id: 'vm1', name: 'vm1', cpuCount: '4', memMB: [8] }],
+    datastores: [{ id: 'vc-2605a:ds1', name: 'ds1', capacityGB: '1000', freeGB: '400' }],
+    vms: [{ id: 'vc-2605a:vm1', name: 'vm1', cpuCount: '4', memMB: [8] }],
   };
   const r = await fetch(`${base}/inventory`, { method: 'POST', headers: H, body: JSON.stringify(body) });
   const j = await r.json();
   assert.equal(r.status, 200, JSON.stringify(j));
   const { getInventory } = await import('../src/central/inventory.js');
   const inv = getInventory('vc-2605a').data;
-  const h2 = inv.hosts.find((h) => h.id === 'h2');
+  const h2 = inv.hosts.find((h) => h.id === 'vc-2605a:h2');
   assert.equal(h2.cpuCores, 16);
   assert.equal(h2.cpuTotalMhz, 40000);
   assert.equal(h2.memTotalMB, null);

@@ -26,7 +26,7 @@ import { createYielder } from '../../util/timeSlice.js';
 import { locateCompute, MAC_MASK, NAMELESS, nameFromMacKey } from './cvpNet.js';
 import { kickDemo, isMacString } from './cvp.js';
 import { hasMac } from '../../util/macShape.js';   // v3.65 반증 5차 V1
-import { corpRel, narrowByCorp } from '../../netpath/core.js';   // v3.87 반증 2회차: 끝 법인 판정 하나(모름 ≠ 다름)
+import { corpRel, narrowByCorp } from '../../netpath/core.js';   // v3.88 반증 2회차: 끝 법인 판정 하나(모름 ≠ 다름)
 
 const toolsPerm = requirePerm('tools');
 const fullScopeOnly = fullScopeOnlyWith('CVP 경로 추적은 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
@@ -87,11 +87,11 @@ const MAC_LIKE = { test: (v) => isMacString(v) };   // MAC 모양 판정 하나(
 export const ROUTES_STALE_MS = 24 * 3600_000;
 
 /**
- * ⑭ 경로 계산(라우트 · 통신 경로 점검 net-path 가 같이 쓴다 — v3.87 에서 라우트 안 함수를 밖으로 옮겼다 · 응답 본문은 같다).
+ * ⑭ 경로 계산(라우트 · 통신 경로 점검 net-path 가 같이 쓴다 — v3.88 에서 라우트 안 함수를 밖으로 옮겼다 · 응답 본문은 같다).
  * @param {object} qa parseQuery 결과(A)  @param {object} qb parseQuery 결과(B)  @param {{check:Function, stop?:Function}} hx heavyGate 문맥
  * @param {{admin:boolean, endCorps?:Array<{corp:string, strict:boolean}|null>}} o 관리자 판본 여부(가림) · endCorps = 끝마다 법인(있으면 **법인이 알려졌고 다른** CVP 장비 ·
  *   vCenter 후보를 뺀다 — 통신 경로 점검이 흐름에서 꺼낸 주소는 법인이 정해져 있다. 법인끼리 같은 사설 주소를 쓰면 다른 법인 스위치 포트를 끝으로 잡아 그 포트 드롭을
- *   이 서버 첫 홉 값으로 붙였다 · v3.87 반증 R2-2). 판정은 netpath/core.js corpRel · narrowByCorp 하나 — **법인 미지정은 모름이라 남긴다**(반증 2회차 R2-2b · 점검 A N1:
+ *   이 서버 첫 홉 값으로 붙였다 · v3.88 반증 R2-2). 판정은 netpath/core.js corpRel · narrowByCorp 하나 — **법인 미지정은 모름이라 남긴다**(반증 2회차 R2-2b · 점검 A N1:
  *   '' 를 다른 법인으로 버려 경로를 못 그렸다). strict=false(상대 끝)면 같음 · 모름 후보가 없을 때 다른 법인 후보를 남긴다(법인 사이 통신 — 반증 2회차 R2-2a).
  *   끝마다 otherCorp = { places(스위치 위치 행), servers(인벤토리 서버), corps(법인 이름), kept(다른 법인뿐이라 남김) }. ⑭ 라우트는 넘기지 않는다 — 응답 그대로.
  * @returns {Promise<{status?:number, body:object, internal?:{paths:Array<Array<{dev:string,inPort:string|null,outPort:string|null}>>, bSide:Array|null, ends:Array<{dev:string,port:string}|null>}}>}

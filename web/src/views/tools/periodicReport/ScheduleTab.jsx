@@ -154,8 +154,10 @@ export default function ScheduleTab({ status: given = null, isAdmin = hasRole('a
                 {bks.enabled ? '켜짐' : '꺼짐'}{bks.captureMs ? ` · ${numText(Math.round(bks.captureMs / 60_000))}분마다 관측` : ''}
                 {' · '}마지막 관측 {bks.last ? `${kstText(bks.last.at)} ${bks.last.ok ? '성공' : `실패 — ${bks.last.reason || '사유 미상'}`}` : '아직 없음(포탈 시작 뒤 첫 관측 전)'}
                 {bks.last?.ok ? ` · 새 결과 ${numText(bks.last.inserted)} · 확정 ${numText(bks.last.sealed)} · 다시 확정 ${numText(bks.last.resealed)}` : ''}
+                {bks.last?.droppedDemo ? ` · 데모 자료 관측 ${numText(bks.last.droppedDemo)}건은 쌓지 않음(데모 모드가 아님)` : ''}
+                {bks.last?.splitNote ? ` · ${bks.last.splitNote}` : ''}
                 {bks.busy ? ' · 지금 관측 중' : ''}
-                {bks.db ? ` · 적재 시작 ${bks.db.firstDayAt ? kstText(bks.db.firstDayAt, { withYear: true }).slice(0, 10) : '없음'} · 확정 줄 ${numText(bks.db.days)} · 관측 줄 ${numText(bks.db.obs)}` : ' · 보관 DB 를 열지 못했습니다'}
+                {bks.db ? ` · ${bks.db.ledger === 'demo' ? '데모 원장(데모 모드 회차만 읽음) — ' : ''}적재 시작 ${bks.db.firstDayAt ? kstText(bks.db.firstDayAt, { withYear: true }).slice(0, 10) : '없음'} · 확정 줄 ${numText(bks.db.days)} · 관측 줄 ${numText(bks.db.obs)}` : ' · 보관 DB 를 열지 못했습니다'}
               </> : '—'}
             </div>
             <div className="prr-note">적재는 포탈이 이미 저장한 결과(Veeam 엣지 push · Bareos 원장 · VM 백업 잡 기록)만 읽습니다 — Veeam · Director · 법인 엣지를 새로 부르지 않습니다. 처음 켜기 전 날은 ‘적재 전’ 이고 소급해 채우지 않습니다. 끄거나 포탈이 멈춘 동안의 날은, 다시 켰을 때 원본에 그날 실행 기록이 다 남아 있으면 채우고(Bareos · VM 백업), 다 봤다고 말할 수 없으면 ‘확인 불가’ 로 둡니다(Veeam 은 VM 마다 마지막 결과만 있어 대개 확인 불가). 백업 고르기는 3절에만 적용됩니다 — 항목 판정은 ‘점검 항목’ 에서 켜고 끕니다.</div>
