@@ -464,11 +464,23 @@
   - **포트 기간 합은 조용히 자르지 않는다**: `portWindowSums` 는 가장 최근 표본부터(`ORDER BY ts DESC`) 상한 + 1 행을 읽어 닿으면 `truncated` · 경로는 상한 = 창 ÷ `LIMITS.intervalMs.min` + 60(7일 · 1분 주기도 안 잘린다 — `PORT_WINDOW_LIMIT_MAX` 안) ·
     원시 표본 보관일(`rawRetentionDays`)보다 긴 창은 `retentionClipped` · `span:true` 면 실제로 더한 표본의 `oldestTs` 를 주고 창 시작보다 창의 10% 넘게 늦으면 `lateStart`(화면 '0(기간 일부)' · 경로 판정 '읽은 범위에서 모두 0' 호박색).
     `fdbByPorts` 의 포트 상한(`FDB_PORTS_MAX`) 밖은 map 에 넣지 않는다 → 그 포트는 `macState:'skipped'`(빈 목록 = '배운 MAC 없음' 과 섞지 않는다 · 같은 작업 점검 반영으로 `macsUnread` 를 대체).
-  - **점검 · 반증 반영(같은 작업 — 상세 `docs/design/net-path/README.md` 12.1)**: 판정 코어 하나(`netpath/core.js`) — 한쪽 값만 한 번도 없는 포트는 `novalue` + `half`(0 이 아니다) ·
+  - **점검 · 반증 반영(같은 작업 — 상세 `docs/design/net-path/README.md` 12.1)**: 판정 코어 하나(`netpath/core.js`) — 한 칸이라도(받음 · 보냄 × 드롭 · 오류) 기간 내내 값이 없는 포트는 `novalue` + `missing`(0 이 아니다 — 2회차에 `half` 를 대체) ·
     MAC 표 상태 `macState`(skipped · never · over · ok — 장비마다 `l2_meta` 로) · 같은 법인 vCenter 서버만 붙이고 걸러진 MAC 은 `otherMacs` · 채널이면 멤버 · 멤버면 채널과 형제를 같이 읽는다 ·
     경로 끝 후보는 법인으로 좁힌다(`pathCompute` `endCorps` — ⑭ 는 인자 없음 · 응답 무변경) · 게스트 NIC 은 '직전 값과 비교했나'(`compared` · 저장소 `pts`) ·
     **비관리자 판본은 `maskNetPathBody`** — 공통 MAC 가림(`maskDeviceKeysAsync`)을 쓰되 `ref` · 토큰 모양 글자를 먼저 빼 두었다 돌려놓는다(그냥 쓰면 `masked-` 토큰의 16진 12자를 MAC 으로 보고 지운다 — 고르기가 깨진다).
     베어메탈 고르기는 토큰만(원문 `ref` 는 있는지 없는지 오라클 — 반증 재현) · 이름이 그 서버 주소면 가린다.
+  - **2회차 구조 재설계(같은 작업 — 상세 `docs/design/net-path/README.md` 12.2)**: 부분 수정이 새 결함을 만들어 판정의 모양을 바꿨다 —
+    **법인은 3상태**(`corpRel` 같음 · 다름 · **모름** — 법인 미지정 CVP · vCenter 를 다른 법인으로 자르지 않는다 · `narrowByCorp` 는 다름만 뺀다) ·
+    경로 끝 B 는 엄격하지 않다(다른 법인뿐이면 남기고 `otherCorp.kept` — 법인 사이 통신) · `otherCorp = {places, servers, corps, kept}` ·
+    포트 못 읽음은 **칸 단위**(`missing`) · 링크가 내려간 멤버는 `down`(못 읽음이 아니다) · 표본 간격은 노드 주기 → `medStep`(중앙값) → 평균 · `sparse` ·
+    MAC 표는 포트 + 채널 항목을 **합쳐** 한 상태(`over` 하나라도 → over · `macPartial` · `macStale`) · MAC 이 많은 가장자리는 `transit` ·
+    비관리자 판본은 글자 전체가 주소면 가리고 자리표 표식은 부를 때마다 새것 · 베어메탈 이름은 원천 `perfAddressMatcher` 판정기.
+    화면은 서버 칸 글자를 `macStateText` 하나로 정한다(화면이 판정을 덧붙이지 않는다). 시험 `netPath387b.test.js` · `netPathRender.test.jsx`.
+  - **흐름 설명의 '이름이 곧 주소' 가림(같은 작업 · 갈라진 과제)**: ⑪ 비관리자 판본은 잇지 못한 주소만 가리고 이름은 그대로 실었다 — IP 로 등록한 ESXi(이름 = 관리 주소) ·
+    주소로 이름 붙인 VM · 장비는 이름 칸으로 주소가 나갔다. 이제 `cvpFlow.js nameView` 가 대화 끝 이름 · 인터페이스 장비 · 수신 점검 장비 · 설정 문구(응답 이름 · 머리 줄)를 가린다(종류는 남긴다).
+    판정은 `auth/addressMask.js isWholeAddress` **하나**(글자 전체가 주소일 때만 · 64자 상한 — netPath 의 사본을 걷어 공유) · 시험이 두 라우트에 `isIP(` 직접 호출이 없음을 고정.
+    남은 것: CVP 장비 목록(`cvp.js publicDevice` 의 `hostname`)과 그 목록을 쓰는 화면(설정 문구 장비 고르기 포함)은 이름이 주소여도 그대로다 — 별건(관리 주소 `mgmtIp` 는 가린다).
+    시험 `cvpFlowNameMask387.test.js`(라우트를 실제로 돈다 · 변이 11/11).
   - **SQLite LIKE 는 ASCII 대소문자를 무시한다**: 흐름 대화 키 LIKE 뒤의 끝 정확 대조 줄이 그 보정이다(대문자 IPv6). 처음 주석이 '경계를 막는다' 고 적었던 것을 정정 · 시험이 대문자 IPv6 로 고정.
   - 변이 검증: 첫 판 34건(동등 1) · '기간 일부' 11건(동등 2 — oldestTs 가 없거나 빈 글자면 0 이 되어 창 시작보다 이르므로 결과가 같다).
 

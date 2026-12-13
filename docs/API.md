@@ -1267,20 +1267,20 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/cvp/faults` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:799](../server/src/routes/api/cvp.js#L799) |
 | POST | `/tools/cvp/faults/close` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:839](../server/src/routes/api/cvp.js#L839) |
 | POST | `/tools/cvp/faults/scan` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:827](../server/src/routes/api/cvp.js#L827) |
-| GET | `/tools/cvp/flow` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:240](../server/src/routes/api/cvpFlow.js#L240) |
-| GET | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:430](../server/src/routes/api/cvpFlow.js#L430) |
-| PUT | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullWrite` · `widenGate` | [server/src/routes/api/cvpFlow.js:445](../server/src/routes/api/cvpFlow.js#L445) |
-| GET | `/tools/cvp/flow/snippet` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:370](../server/src/routes/api/cvpFlow.js#L370) |
-| POST | `/tools/cvp/flow/sources` | 역할 `admin` · 권한 `tools` · `fullWrite` · `requireSettingsOwner` · `ownOtpGate` | [server/src/routes/api/cvpFlow.js:464](../server/src/routes/api/cvpFlow.js#L464) |
-| GET | `/tools/cvp/flow/status` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:327](../server/src/routes/api/cvpFlow.js#L327) |
+| GET | `/tools/cvp/flow` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:259](../server/src/routes/api/cvpFlow.js#L259) |
+| GET | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:453](../server/src/routes/api/cvpFlow.js#L453) |
+| PUT | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullWrite` · `widenGate` | [server/src/routes/api/cvpFlow.js:468](../server/src/routes/api/cvpFlow.js#L468) |
+| GET | `/tools/cvp/flow/snippet` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:389](../server/src/routes/api/cvpFlow.js#L389) |
+| POST | `/tools/cvp/flow/sources` | 역할 `admin` · 권한 `tools` · `fullWrite` · `requireSettingsOwner` · `ownOtpGate` | [server/src/routes/api/cvpFlow.js:487](../server/src/routes/api/cvpFlow.js#L487) |
+| GET | `/tools/cvp/flow/status` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:346](../server/src/routes/api/cvpFlow.js#L346) |
 | GET | `/tools/cvp/linkq` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:211](../server/src/routes/api/cvpNet.js#L211) |
 | GET | `/tools/cvp/locate` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:374](../server/src/routes/api/cvpNet.js#L374) |
 | GET | `/tools/cvp/optics` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:635](../server/src/routes/api/cvp.js#L635) |
 | GET | `/tools/cvp/optics/trend` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:319](../server/src/routes/api/cvpNet.js#L319) |
 | GET | `/tools/cvp/overview` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:383](../server/src/routes/api/cvp.js#L383) |
 | POST | `/tools/cvp/parse-preview` | 역할 `admin` · 권한 `tools` · `fullScopeReadPost` | [server/src/routes/api/cvp.js:860](../server/src/routes/api/cvp.js#L860) |
-| GET | `/tools/cvp/path` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpPath.js:233](../server/src/routes/api/cvpPath.js#L233) |
-| GET | `/tools/cvp/path/l3` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpPath.js:248](../server/src/routes/api/cvpPath.js#L248) |
+| GET | `/tools/cvp/path` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpPath.js:250](../server/src/routes/api/cvpPath.js#L250) |
+| GET | `/tools/cvp/path/l3` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpPath.js:265](../server/src/routes/api/cvpPath.js#L265) |
 | GET | `/tools/cvp/port-series` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:898](../server/src/routes/api/cvp.js#L898) |
 | GET | `/tools/cvp/port-usage` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:771](../server/src/routes/api/cvp.js#L771) |
 | GET | `/tools/cvp/portmap` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:487](../server/src/routes/api/cvp.js#L487) |
@@ -1489,10 +1489,10 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/link-check/targets` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/linkCheck.js:234](../server/src/routes/api/linkCheck.js#L234) |
 | GET | `/tools/migration-readiness` | 권한 `tools` | [server/src/routes/api/migrationReadiness.js:34](../server/src/routes/api/migrationReadiness.js#L34) |
 | GET | `/tools/migration-readiness.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/migrationReadiness.js:38](../server/src/routes/api/migrationReadiness.js#L38) |
-| GET | `/tools/net-path/find` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/netPath.js:303](../server/src/routes/api/netPath.js#L303) |
-| GET | `/tools/net-path/fleet` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/netPath.js:524](../server/src/routes/api/netPath.js#L524) |
-| GET | `/tools/net-path/path` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/netPath.js:394](../server/src/routes/api/netPath.js#L394) |
-| GET | `/tools/net-path/server` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/netPath.js:348](../server/src/routes/api/netPath.js#L348) |
+| GET | `/tools/net-path/find` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/netPath.js:346](../server/src/routes/api/netPath.js#L346) |
+| GET | `/tools/net-path/fleet` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/netPath.js:581](../server/src/routes/api/netPath.js#L581) |
+| GET | `/tools/net-path/path` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/netPath.js:439](../server/src/routes/api/netPath.js#L439) |
+| GET | `/tools/net-path/server` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/netPath.js:391](../server/src/routes/api/netPath.js#L391) |
 | GET | `/tools/network-check` | 권한 `tools` | [server/src/routes/api/checksLogs.js:258](../server/src/routes/api/checksLogs.js#L258) |
 | GET | `/tools/offline-export` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/offlineExport.js:55](../server/src/routes/api/offlineExport.js#L55) |
 | DELETE | `/tools/offline-export/gen` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/offlineExport.js:157](../server/src/routes/api/offlineExport.js#L157) |

@@ -109,15 +109,21 @@ test('① 포트 판정 — 표본 없음 · 값 없음 · 드롭 · 오류 · 0
   assert.equal(e.state, 'issue'); assert.equal(e.hasErr, true); assert.equal(e.hasDrop, false);
   const ok = C.portState({ samples: 5, dropN: 5, errN: 5, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0 });
   assert.equal(ok.state, 'ok'); assert.equal(ok.partial, false); assert.equal(ok.truncated, undefined);
-  const part = C.portState({ samples: 5, dropN: 2, errN: 5, inDrop: 0, outDrop: null, inErr: 0, outErr: 0 });
-  assert.equal(part.state, 'ok'); assert.equal(part.partial, true, '드롭 값이 일부 표본에만'); assert.equal(part.drop, 0);
-  // 반증 R2-1 · 점검 A2: 드롭을 한 번도 못 읽고 오류만 0 이면 '드롭이 늘지 않았다' 가 아니다 — 값 없음(half) · 경로 판정은 '일부만 확인'
+  const part = C.portState({ samples: 5, dropN: 2, errN: 5, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0 });
+  assert.equal(part.state, 'ok'); assert.equal(part.partial, true, '드롭 값이 일부 표본에만'); assert.equal(part.drop, 0); assert.equal(part.missing, undefined);
+  // 반증 2회차 R2-1: **한 방향**(보냄 드롭)만 기간 내내 못 읽었으면 0(초록)이 아니다 — novalue + missing(그 칸). 예전 시험은 이 모양을 'ok' 로 고정해 결함을 굳혔다
+  const outMiss = C.portState({ samples: 5, dropN: 5, errN: 5, inDrop: 0, outDrop: null, inErr: 0, outErr: 0 });
+  assert.equal(outMiss.state, 'novalue'); assert.deepEqual(outMiss.missing, ['outDrop']); assert.equal(outMiss.drop, 0, '읽은 방향의 합(부분 합은 missing 으로 밝힌다)');
+  assert.deepEqual(C.portState({ samples: 5, dropN: 5, errN: 5, inDrop: 0, outDrop: 0, inErr: 0, outErr: null }).missing, ['outErr'], '오류 한 방향도');
+  assert.equal(C.pathVerdict([{ hostname: 'a', ports: [{ port: 'x', st: outMiss }] }]).state, 'unread', '못 읽은 칸이 있는 포트뿐이면 모두 0 이 아니다');
+  // 반증 R2-1 · 점검 A2: 드롭을 한 번도 못 읽고 오류만 0 이면 '드롭이 늘지 않았다' 가 아니다 — 값 없음(missing) · 경로 판정은 '일부만 확인'
   const onlyErr = C.portState({ samples: 4, dropN: 0, errN: 4, inDrop: null, outDrop: null, inErr: 0, outErr: 0 });
-  assert.equal(onlyErr.state, 'novalue'); assert.equal(onlyErr.half, 'drop'); assert.equal(onlyErr.drop, null, '드롭을 한 번도 못 읽었으면 null(0 이 아니다)'); assert.equal(onlyErr.partial, true);
+  assert.equal(onlyErr.state, 'novalue'); assert.deepEqual(onlyErr.missing, ['inDrop', 'outDrop']); assert.equal(onlyErr.drop, null, '드롭을 한 번도 못 읽었으면 null(0 이 아니다)'); assert.equal(onlyErr.partial, true);
   const onlyDrop = C.portState({ samples: 4, dropN: 4, errN: 0, inDrop: 0, outDrop: 0, inErr: null, outErr: null });
-  assert.equal(onlyDrop.state, 'novalue'); assert.equal(onlyDrop.half, 'err');
+  assert.equal(onlyDrop.state, 'novalue'); assert.deepEqual(onlyDrop.missing, ['inErr', 'outErr']);
   const errUp = C.portState({ samples: 4, dropN: 0, errN: 4, inDrop: null, outDrop: null, inErr: 3, outErr: 0 });
-  assert.equal(errUp.state, 'issue', '드롭을 못 읽어도 읽은 오류가 늘었으면 issue'); assert.equal(errUp.half, undefined);
+  assert.equal(errUp.state, 'issue', '드롭을 못 읽어도 읽은 오류가 늘었으면 issue'); assert.deepEqual(errUp.missing, ['inDrop', 'outDrop'], '못 읽은 칸은 같이 싣는다');
+  assert.equal(C.portState({ samples: 5, dropN: 0, errN: 0, inDrop: null, outDrop: null, inErr: null, outErr: null }).missing, undefined, '네 칸 모두 못 읽음 = 값 없음(칸 목록 없음)');
   assert.equal(C.pathVerdict([{ hostname: 'a', ports: [{ port: 'x', st: onlyErr }, { port: 'y', st: ok }] }]).state, 'partial', '드롭 못 읽은 포트가 있으면 모두 0 이라 말하지 않는다');
   assert.equal(C.portState({ samples: 9, dropN: 9, errN: 9, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0, truncated: true }).truncated, true, '표본 상한 표지를 넘긴다');
   // 기간 앞부분 공백(가장 이른 표본이 창 시작보다 창의 10% 넘게 늦다) — 24시간 창 · 표본 6개가 마지막 1시간에만 있으면 '0' 이 기간 전체 말이 아니다
@@ -135,6 +141,44 @@ test('① 포트 판정 — 표본 없음 · 값 없음 · 드롭 · 오류 · 0
   assert.equal(C.portState({ ...s10, oldestTs: since + 16 * 60_000, newestTs: since + 56 * 60_000, samples: 5 }, { since, span: H1 }).lateStart, true, '간격 10분 · 첫 표본 16분 뒤 — 늦다');
   assert.equal(C.portState({ ...zero, samples: 1, oldestTs: since + 9 * 60_000 }, { since, span: H1, intervalMs: 10 * 60_000 }).lateStart, undefined, '표본 하나면 설정 주기로 문턱');
   assert.equal(C.portState({ ...zero, samples: 1, oldestTs: since + 9 * 60_000 }, { since, span: H1 }).lateStart, true, '주기를 모르면 창 10% 문턱');
+  // 점검 A N5: 간격은 설정 주기 → 표본 간격 중앙값 → 평균 순. 6시간 창 · 5분 주기 · 표본 3개가 띄엄띄엄(평균 간격 2.5시간)이면 평균으로는 앞 공백 · 덮음 부족을 놓쳤다
+  const H6 = 6 * H1; const sp3 = { samples: 3, dropN: 3, errN: 3, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0, oldestTs: since + 50 * 60_000, newestTs: since + 5.5 * H1 };
+  assert.equal(C.portState(sp3, { since, span: H6 }).lateStart, undefined, '평균 간격(2.5시간)이면 문턱이 3.75시간 — 앞 50분 공백을 놓친다(옛 동작)');
+  const cfg = C.portState(sp3, { since, span: H6, intervalMs: 5 * 60_000 });
+  assert.equal(cfg.lateStart, true, '설정 주기(5분)로 문턱 36분 — 앞 50분 공백'); assert.equal(cfg.sparse, true, '표본 3개 × 5분 = 창의 4% — 덮음 부족'); assert.equal(cfg.cover, 0.04);
+  assert.equal(C.portState({ ...sp3, medStep: 5 * 60_000 }, { since, span: H6 }).sparse, true, '엣지 포트 — 표본 간격 중앙값으로');
+  assert.equal(C.portState({ ...sp3, medStep: 5 * 60_000 }, { since, span: H6, intervalMs: 2 * H1 }).sparse, undefined, '설정 주기가 먼저(중앙값보다)');
+  const full = { samples: 72, dropN: 72, errN: 72, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0, oldestTs: since + 60_000, newestTs: since + H6 - 60_000 };
+  assert.equal(C.portState(full, { since, span: H6, intervalMs: 5 * 60_000 }).sparse, undefined, '창을 다 덮으면(72 × 5분 = 6시간) 표지 없음');
+  assert.equal(C.portState({ ...full, samples: 54 }, { since, span: H6, intervalMs: 5 * 60_000 }).sparse, undefined, '덮음 75% 경계는 부족이 아니다');
+  assert.equal(C.portState({ ...full, samples: 53 }, { since, span: H6, intervalMs: 5 * 60_000 }).sparse, true, '경계 아래는 부족');
+  assert.equal(C.pathVerdict([{ hostname: 'a', ports: [{ port: 'x', st: cfg }] }]).thin, 1, '덮음 부족 0 은 기간 일부(thin)');
+  // 점검 A N3: 표본이 없고 포트 표가 링크 내려감이면 down(못 읽음이 아니다) — 경로 판정은 따로 센다(정상 묶음이 '일부만 확인' 이 되지 않게)
+  assert.deepEqual(C.portState(undefined, { oper: 'down' }), { state: 'down', samples: 0, oper: 'down' });
+  assert.equal(C.portState({ samples: 0 }, { oper: 'notPresent' }).state, 'down');
+  for (const o of ['up', 'unknown', '', null, 5]) assert.equal(C.portState(undefined, { oper: o }).state, 'unread', `oper ${String(o)} — 모름은 못 읽음`);
+  assert.equal(C.portState(ok, { oper: 'down' }).state, 'ok', '표본이 있으면 링크 상태로 덮지 않는다');
+  const dv = C.pathVerdict([{ hostname: 'a', ports: [{ port: 'x', st: ok }, { port: 'y', st: { state: 'down', samples: 0 } }] }]);
+  assert.equal(dv.state, 'ok'); assert.equal(dv.down, 1); assert.equal(dv.ports, 1, '내려간 포트는 판정 포트 수에 들지 않는다');
+  assert.equal(C.pathVerdict([{ hostname: 'a', ports: [{ port: 'x', st: ok }] }]).down, undefined);
+});
+
+test('① 법인 관계 · 후보 좁히기 — 모름은 다름이 아니다 · 상대 끝은 다른 법인뿐이면 남긴다(반증 2회차 R2-2 · 점검 A N1)', () => {
+  assert.equal(C.corpRel('kr', 'kr'), 'same'); assert.equal(C.corpRel('kr', 'pl'), 'other');
+  for (const [w, h] of [['kr', ''], ['', 'kr'], ['kr', null], [undefined, 'pl'], ['', '']]) assert.equal(C.corpRel(w, h), 'unknown', `${w}/${h}`);
+  const rel = (x) => C.corpRel('kr', x.c);
+  const a = C.narrowByCorp([{ c: 'kr' }, { c: '' }, { c: 'pl' }], rel);
+  assert.deepEqual(a.list.map((x) => x.c), ['kr', ''], '모름은 남긴다'); assert.deepEqual(a.dropped.map((x) => x.c), ['pl']); assert.deepEqual(a.kept, []);
+  const only = [{ c: 'pl' }, { c: 'jp' }];
+  assert.deepEqual(C.narrowByCorp(only, rel).list, [], '이 서버 쪽 끝(strict) — 다른 법인뿐이어도 뺀다');
+  const loose = C.narrowByCorp(only, rel, { strict: false });
+  assert.deepEqual(loose.list, only, '상대 끝 — 다른 법인뿐이면 남긴다(법인 사이 통신)'); assert.equal(loose.kept.length, 2); assert.deepEqual(loose.dropped, []);
+  assert.deepEqual(C.narrowByCorp([{ c: 'kr' }, { c: 'pl' }], rel, { strict: false }).list.map((x) => x.c), ['kr'], '같은 법인 후보가 있으면 상대 끝도 다른 법인을 뺀다');
+  assert.deepEqual(C.narrowByCorp([{ c: '' }, { c: 'pl' }], rel, { strict: false }).list.map((x) => x.c), [''], '모름 후보가 있어도');
+  assert.deepEqual(C.narrowByCorp(only, null).list, only, '판정이 없으면 그대로(⑭)');
+  assert.deepEqual(C.narrowByCorp(undefined, rel).list, []);
+  // 틈 문턱 공용
+  assert.equal(C.gapLimit(3600_000, 600_000), 900_000); assert.equal(C.gapLimit(3600_000, null), 360_000); assert.equal(C.gapLimit(null, 1), null); assert.equal(C.gapLimit('', 1), null);
 });
 
 test('① 경로 판정 — 드롭 · 오류 첫 홉 · 일부만 · 모두 0 · 값 없음', () => {
@@ -208,8 +252,11 @@ test('① 법인 묶음 — 이름 순 · 미지정은 맨 뒤 · 합은 읽은 
     { corpName: 'PL', drop: 5, err: null }, { corpName: '', drop: 1, err: 1 }, { corpName: 'KR', drop: 2, err: 3 }, { corpName: 'KR', drop: null, err: 4 },
   ]);
   assert.deepEqual(g.map((x) => x.corpName), ['KR', 'PL', '']);
-  assert.deepEqual({ ...g[0], rows: g[0].rows.length }, { corpName: 'KR', ports: 2, drop: 2, err: 7, dropUnread: 1, errUnread: 0, rows: 2 });
+  assert.deepEqual({ ...g[0], rows: g[0].rows.length }, { corpName: 'KR', ports: 2, drop: 2, err: 7, dropUnread: 1, errUnread: 0, dropHalf: 0, errHalf: 0, rows: 2 });
   assert.equal(g[1].errUnread, 1); assert.equal(g[1].err, 0);
+  // 반증 2회차 R2-1 보조: 한 방향만 못 읽은 포트는 따로 센다(읽은 방향만 더했다 — 화면이 부분 합임을 밝힌다)
+  const h = C.groupByCorp([{ corpName: 'KR', drop: 3, err: 0, inDrop: 3, outDrop: null, inErr: 0, outErr: null }, { corpName: 'KR', drop: 1, err: 0, inDrop: 1, outDrop: 0, inErr: 0, outErr: 0 }]);
+  assert.equal(h[0].dropHalf, 1); assert.equal(h[0].errHalf, 1); assert.equal(h[0].errUnread, 0); assert.equal(h[0].drop, 4);
 });
 
 /* ── ② 저장소 ──────────────────────────────────────────────────────────────────────────────────── */
@@ -440,10 +487,14 @@ test('③ 경로 라우트 소스 — 끝 이름 덮어쓰기 · 비관리자 �
   assert.match(src, /const step = limit > 2000 \? 1 : 2;/, '상한이 크면 포트 하나씩 읽고 양보(점검 P1)');
   // 기간 앞부분 공백 판정 — 표본 범위(span)를 묻고 창(시작 · 길이 · 수집 주기)을 포트 판정에 넘긴다(홉 포트 · 채널 묶음 둘 다)
   assert.match(src, /portWindowSums\(part, \{ sinceMs, limit, span: true, now: winNow \}\)/);
-  assert.match(src, /const win = \{ since: winFrom, span: sinceMs, intervalMs \};/);
-  assert.match(src, /endCorps: \[f\.corp \|\| null, bCorps && bCorps\.size === 1 \? \[\.\.\.bCorps\]\[0\] : null\]/, '끝마다 법인(반증 R2-2)');
+  // 간격은 이 노드 포트만 설정 주기(엣지 포트는 표본 간격 중앙값) · 링크 상태를 함께(점검 A N5 · N3)
+  assert.match(src, /intervalMs: dev\.split\('\\u0000'\)\[0\] === cdb\.LOCAL_AGENT \? intervalMs : null,/);
+  assert.match(src, /oper: operOf\.get\(`\$\{dev\}\\u0000\$\{normPort\(port\)\}`\) \?\? null \}\);/);
+  assert.match(src, /endCorps: \[f\.corp \? \{ corp: f\.corp, strict: true \} : null, bCorp \? \{ corp: bCorp, strict: false \} : null\]/, '끝마다 법인 — A 엄격 · B 느슨(반증 R2-2 · 2회차 R2-2a)');
   assert.match(src, /partnersFor\(subject, range, hx, \{ withFirst: false, max: Infinity \}\)/, '경로는 상위 50 밖 상대도 · 첫 기록 시각은 읽지 않는다');
-  assert.equal((src.match(/portState\(sums\.get\(`[^`]*`\), win\)/g) || []).length, 2, '홉 포트 · 채널 멤버 둘 다 창을 넘긴다');
+  assert.equal((src.match(/portState\(sums\.get\(`[^`]*`\), winOf\(dev, port\)\)/g) || []).length, 1, '포트 판정은 한 곳');
+  assert.match(src, /const stOf = \(dev, port\) => \(port \? one\(dev, realName\(dev, port\)\) : null\);/);
+  assert.match(src, /st: one\(dev, mb\)/, '채널 멤버도 같은 판정');
   // 7일 창 · 1분 주기 → 상한이 표본 수보다 크다(합이 잘리지 않는다) · DB 상한 안
   const lim = Math.ceil((7 * 24 * H) / 60_000) + 60;
   assert.ok(lim > 7 * 24 * 60 && lim <= cdb.PORT_WINDOW_LIMIT_MAX);

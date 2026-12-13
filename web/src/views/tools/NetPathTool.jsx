@@ -11,7 +11,7 @@ import { timeText } from './cvpCfgText.js';
 import { agoText } from './relTime.js';
 import {
   NP_RANGES, NP_DAYS, NP_NOTE, PORT_COUNTER_NOTE, FLEET_NOTE, PATH_NOW_NOTE, typeText, portStateText, pairText, verdictText, flowNotes, guestText, codeText, bmReasonText, kindText, serversTail, pathNotes, corpSumText,
-  macStateText, otherCorpNotes,
+  macStateText, otherCorpNotes, serversSortValue,
 } from './netPathText.js';
 
 /**
@@ -279,7 +279,7 @@ function PathView({ r }) {
   </>);
 }
 
-function HopTable({ title, chain, hops, v, gaps }) {
+export function HopTable({ title, chain, hops, v, gaps }) {
   const vt = verdictText(v);
   const rows = [];
   hops.forEach((h, i) => {
@@ -357,7 +357,7 @@ function FleetPane({ onPickServer }) {
 
 /** 법인 하나 — 포트가 많으면 많은 순 CORP_ROWS 개만 먼저(법인마다 200행을 다 펼치면 탭이 수만 px 로 길어진다 — v3.87 화면 검증). */
 const CORP_ROWS = 15;
-function CorpCard({ c, onPickServer }) {
+export function CorpCard({ c, onPickServer }) {
   const [all, setAll] = useState(false);
   const n = (c.rows || []).length; const more = n > CORP_ROWS;
   return (
@@ -368,25 +368,34 @@ function CorpCard({ c, onPickServer }) {
       </div>
       <STable className="v3-table" minWidth={900} limit={all ? 0 : CORP_ROWS}>
         <thead><tr><th>스위치</th><th>포트</th><th>종류</th><th style={{ textAlign: 'right' }}>드롭 받음 / 보냄</th><th style={{ textAlign: 'right' }}>오류 받음 / 보냄</th><th>그 포트를 쓰는 서버</th></tr></thead>
-        <tbody>{c.rows.map((r) => { const k = kindText(r.kind); const tail = serversTail(r); return (
+        <tbody>{c.rows.map((r) => {
+          const k = kindText(r.kind);
+          // 서버 이름을 늘어놓는 줄 = MAC 표를 읽었고(ok) 스위치 사이 · 지나는 곳이 아닌 포트. MAC 표 상태 · '배운 MAC 없음' 글자는 macStateText 하나가 정한다
+          //   (점검 A N2 · B N1 · A N4 — 이 화면이 따로 '배운 MAC 없음' 을 붙이면 채널 상한 넘음 · 장비 표 잘림과 어긋났다)
+          const list = r.kind !== 'uplink' && r.kind !== 'transit' && r.macState === 'ok';
+          const tail = list ? serversTail(r) : ''; const ms = macStateText(r);
+          return (
           <tr key={r.rid ?? `${r.hostname}|${r.port}`}>
             <td style={{ ...MONO, overflowWrap: 'anywhere' }}>{r.hostname}{r.cvpName ? <div style={{ ...NOTE, fontFamily: 'inherit' }}>{r.cvpName}</div> : null}</td>
             <td style={MONO}>{r.port}{r.lag ? <div style={NOTE}>{r.lag}</div> : null}</td>
             <td><Pill color={k.tone}>{k.label}</Pill></td>
             <td style={{ textAlign: 'right' }} data-sort={r.drop ?? ''}>{pairText(r.inDrop, r.outDrop)}</td>
             <td style={{ textAlign: 'right' }} data-sort={r.err ?? ''}>{pairText(r.inErr, r.outErr)}</td>
-            {/* 정렬 값: 서버 수를 모르는 줄(스위치 사이 · MAC 표 못 읽음)은 '' — 방향과 상관없이 뒤로(점검 B U2 · web.md) */}
-            <td data-sort={r.kind === 'uplink' || r.macState !== 'ok' ? '' : (r.serversTotal ?? '')} style={{ minWidth: 0 }}>
-              {r.kind === 'uplink' ? <span style={NOTE}>스위치 사이 링크 — 지나는 서버가 많아 늘어놓지 않습니다</span> : r.macState !== 'ok' ? <span style={{ fontSize: 12, color: (macStateText(r) || {}).tone || TONE.amber }}>{(macStateText(r) || {}).text || 'MAC 표 상태를 모릅니다'}</span> : (<>
+            {/* 정렬 값: 서버 수를 다 아는 줄만 — 스위치 사이 · 지나는 곳 · MAC 표 못 읽음 · 일부만 · 오래된 표는 '' (방향과 상관없이 뒤로 — 점검 B U2 · web.md) */}
+            {/* 줄바꿈 허용: 공용 CSS 'tbody td { white-space: nowrap }' 때문에 안내 문장이 1440px 에서도 잘렸다(Chromium 3회차 — 표 안 147px 가로 스크롤) · 한글 문장 칸은 keep-all(web.md ⑤) */}
+            <td data-sort={serversSortValue(r)} data-servers="" style={{ minWidth: 280, whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
+              {r.kind === 'uplink' ? <span style={NOTE}>스위치 사이 링크 — 지나는 서버가 많아 늘어놓지 않습니다</span> : null}
+              {list && (r.servers || []).length > 0 ? (
                 <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 6 }}>
-                  {(r.servers || []).map((s) => (
-                    <button key={s.ref} type="button" style={{ ...LINKBTN, fontWeight: 500 }} title={`${typeText(s.type)} · ${s.vcenterName}${s.host ? ` · 호스트 ${s.host}` : ''} — 눌러서 서버로 찾기`} onClick={() => onPickServer({ ref: s.ref, name: s.name, type: s.type })}>{s.name}</button>
+                  {r.servers.map((s) => (
+                    <button key={s.ref} type="button" style={{ ...LINKBTN, fontWeight: 500 }}
+                      title={`${typeText(s.type)} · ${s.vcenterName}${s.host ? ` · 호스트 ${s.host}` : ''}${s.corpUnknown ? ' · 법인이 지정되지 않은 vCenter 의 서버 — 이 스위치와 같은 법인인지 모릅니다' : ''} — 눌러서 서버로 찾기`}
+                      onClick={() => onPickServer({ ref: s.ref, name: s.name, type: s.type })}>{s.name}{s.corpUnknown ? <span style={{ ...NOTE, fontWeight: 400 }}> (법인 미지정)</span> : null}</button>
                   ))}
                 </span>
-                {!(r.servers || []).length && !tail ? <span style={NOTE}>배운 MAC 없음</span> : null}
-                {tail ? <div style={NOTE}>{tail}</div> : null}
-                {macStateText(r) ? <div style={{ fontSize: 12, color: macStateText(r).tone }}>{macStateText(r).text}</div> : null}
-              </>)}
+              ) : null}
+              {tail ? <div style={NOTE}>{tail}</div> : null}
+              {ms ? <div style={{ fontSize: 12, color: ms.tone }}>{ms.text}</div> : null}
             </td>
           </tr>
         ); })}</tbody>

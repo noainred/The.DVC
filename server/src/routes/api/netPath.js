@@ -19,9 +19,10 @@
  *   베어메탈 NIC · 후보 = 베어메탈 사용률('bm-usage') · 게스트 NIC 이슈 = 관리자 전용(원천 /admin/security/net-issues 가 adminOnly).
  *   응답이 이 판정으로 갈리므로 같은 조회 합류 열쇠(heavyKey)에 판정 비트를 넣는다(권한이 다른 두 사용자가 한 결과를 나눠 받지 않게 — v2.932 A1-01 과 같은 함정).
  */
+import { randomBytes } from 'node:crypto';
 import { requirePerm } from '../../auth/auth.js';
 import { issueFor } from '../../auth/toolAccess.js';
-import { isAdminReq, maskedIdToken, MASK_TOKEN_PREFIX, addressMatcher, extendMatcher, maskedAddressName } from '../../auth/addressMask.js';
+import { isAdminReq, maskedIdToken, MASK_TOKEN_PREFIX, addressMatcher, extendMatcher, maskedAddressName, isWholeAddress } from '../../auth/addressMask.js';
 import { maskDeviceKeysAsync } from '../../cvp/keyMask.js';
 import { corpResolver } from '../../cvp/overview.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
@@ -31,7 +32,8 @@ import { listServers } from '../../cvp/registry.js';
 import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';
 import * as cdb from '../../cvp/db.js';
 import { switchIndex, uplinkPortsOf, hostPortsOf, normPort, liftChannels } from '../../cvp/topology.js';
-import { parseQuery, subjectsOf } from '../../cvp/locate.js';
+import { parseQuery, subjectsOf, MANY_MACS } from '../../cvp/locate.js';
+import { PARTS_EVERY_MS } from '../../cvp/faults.js';
 import * as fstore from '../../cvp/flow/store.js';
 import { TOP_NODE, TOP_FINE_CENTRAL } from '../../cvp/flow/agg.js';
 import { loadFlowSettings } from '../../cvp/flow/settings.js';
@@ -43,10 +45,10 @@ import { loadSettings as loadCvpSettings, LIMITS as CVP_LIMITS } from '../../cvp
 import { numOrNull } from '../../util/numOrNull.js';
 import { kickDemo } from './cvp.js';
 import { baseOf, hostNamesOf, nameFromMacKey, NAMELESS } from './cvpNet.js';
-import { planRange, nameIndex, nameFor, agentCorps, nodeLabels } from './cvpFlow.js';
+import { planRange, nameIndex, nameFor, agentCorps, nodeLabels, agentsWithUnassigned } from './cvpFlow.js';
 import { pathCompute } from './cvpPath.js';
 import {
-  NETPATH_RANGES, partnersOf, hopPorts, portState, pathVerdict, macIndexOf, dropPortsOf, serversOnPort, portKind, groupByCorp, FLEET_PORTS_MAX,
+  NETPATH_RANGES, partnersOf, hopPorts, portState, pathVerdict, macIndexOf, dropPortsOf, serversOnPort, portKind, groupByCorp, FLEET_PORTS_MAX, corpRel, gapLimit,
 } from '../../netpath/core.js';
 
 const toolsPerm = requirePerm('tools');
@@ -67,6 +69,11 @@ export const SUBJECT_IPS_MAX = 8;
 export const FIND_MAX = 30;
 /** 베어메탈 NIC 줄 상한(넘으면 nicsTotal 로 밝힌다 — 점검 B L3). */
 export const BM_NICS_MAX = 32;
+/**
+ * MAC 표가 이보다 오래되면 '오래된 표'(macStale) — MAC 표는 부품 주기에 읽고 읽을 때마다 시각이 갱신된다(cvp/db.js saveL2). 기억 시간은 VLAN · 채널 기억과 같은
+ *   부품 주기 × 3(cvp/client.js L2CFG_TTL_MS). ⚠ 엣지가 보낸 표는 그 엣지의 부품 주기로 읽는다 — 엣지가 주기를 늘렸으면 이 문턱이 이르다(추정 · 남는 한계).
+ */
+export const MAC_STALE_MS = 3 * PARTS_EVERY_MS;
 const rangeOf = (req) => (Object.hasOwn(NETPATH_RANGES, req.query.range) ? req.query.range : '24h');
 const dcName = () => { try { return new Map(listDatacenters().map((d) => [String(d.id), String(d.name || d.id)])); } catch { return new Map(); } };
 const corpIdOfVc = (vc) => { try { return String(datacenterOfVcenter(vc) || ''); } catch { return ''; } };
@@ -79,33 +86,45 @@ export function sourceAccess(req) {
 const accessBits = (a) => `${a.cvp ? 'c1' : `c0:${String(a.cvpReason || '').slice(0, 200)}`}${a.bm ? 'b1' : 'b0'}${a.guest ? 'g1' : 'g0'}`;
 
 /**
- * 비관리자 응답 마무리 — MAC 모양 글자를 CVP 공통 가림과 같은 판정으로 가린다(장비 이름 · 키 · 메모 · 이름에 든 MAC).
- *   서버가 만든 값은 자리표로 비켜 두었다가 되돌린다: ① 고르기 값(ref — 토큰 · 인벤토리 id) ② 가림 토큰 · 가린 이름('masked-<16진 12>' · '… (이름 가림)').
+ * 비관리자 응답 마무리 — ① **주소(IPv4 · IPv6) 글자 전체**를 '(주소 가림)' 으로(이름이 곧 주소인 ESXi 호스트 · 상대 · vCenter — 반증 2회차 R3:
+ *   상대 ip 칸은 가렸는데 name 칸이 그 주소였다 · 베어메탈만 '이름 = 주소' 판정을 했다) ② MAC 모양 글자를 CVP 공통 가림과 같은 판정으로
+ *   (장비 이름 · 키 · 메모 · 이름에 든 MAC — cvp/keyMask.js maskDeviceKeysAsync).
+ *   서버가 만든 값은 자리표로 비켜 두었다가 되돌린다: 고르기 값(ref — 토큰 · 인벤토리 id) · 가림 토큰 · 가린 이름('masked-<16진 12>' · '… (이름 가림)').
  *   토큰의 16진 12자리가 MAC 모양이라 그대로 가리면 고르기가 깨지고 가린 이름끼리 구분이 사라진다(실제로 돌려 확인 — '(MAC 가림) (이름 가림)').
+ *   자리표는 **부를 때마다 새 표식**(16진이 아닌 글자 — MAC 판정에 걸리지 않는다)이라 자료 글자가 자리표로 바뀌지 않는다
+ *   (반증 2회차 R3b: 고정 표식 '\u0002' + 번호여서 자료 글자 '\u00020' 이 다른 줄 값으로 바뀌었다).
  *   ⚠ 남는 것(정직 기록): 장비가 스스로 이름을 정확히 'masked-<16진 12>' 로 붙이면 그 글자는 가리지 않는다(그 16진이 MAC 이어도) — 모양으로 가리는 판정의 한계.
+ *   주소는 글자 **전체**가 주소일 때만 가린다(이름 안에 든 주소 조각 'web-10.0.0.5' 은 원천 화면들과 같이 그대로).
  */
-const REF_SLOT = '\u0002';
 const TOKEN_SHAPE = /^masked-[0-9a-f]{12}(?: \(이름 가림\))?$/;
 const keepRaw = (k, x) => typeof x === 'string' && (k === 'ref' || TOKEN_SHAPE.test(x));
-function stashRefs(v, refs, depth = 0) {
+// 글자 전체가 주소인가 — 흐름 설명(cvpFlow explain)과 같은 판정 하나(auth/addressMask.js isWholeAddress — 복제하지 않는다)
+const isAddr = isWholeAddress;
+const NONCE_ABC = 'ghijklmnopqrstuvwxyz';
+function slotMark() { return `\u0002${Array.from(randomBytes(12), (b) => NONCE_ABC[b % NONCE_ABC.length]).join('')}:`; }
+function stashRefs(v, refs, mark, depth = 0) {
   if (depth > 40 || !v || typeof v !== 'object') return v;
-  if (Array.isArray(v)) return v.map((x) => (keepRaw('', x) ? `${REF_SLOT}${refs.push(x) - 1}` : stashRefs(x, refs, depth + 1)));
+  const one = (k, x) => (keepRaw(k, x) ? `${mark}${refs.push(x) - 1}` : isAddr(x) ? MASKED : stashRefs(x, refs, mark, depth + 1));
+  if (Array.isArray(v)) return v.map((x) => one('', x));
   const o = {};
-  for (const [k, x] of Object.entries(v)) o[k] = keepRaw(k, x) ? `${REF_SLOT}${refs.push(x) - 1}` : stashRefs(x, refs, depth + 1);
+  for (const [k, x] of Object.entries(v)) o[k] = one(k, x);
   return o;
 }
-const SLOT_RE = /^\u0002(\d{1,7})$/;
-const back = (x, refs) => { const m = typeof x === 'string' ? SLOT_RE.exec(x) : null; return m && Number(m[1]) < refs.length ? refs[Number(m[1])] : x; };
-function unstashRefs(v, refs, depth = 0) {
+function unstashRefs(v, refs, mark, depth = 0) {
   if (depth > 40 || !v || typeof v !== 'object') return v;
-  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? back(x, refs) : unstashRefs(x, refs, depth + 1)));
+  const back = (x) => {
+    if (typeof x !== 'string' || !x.startsWith(mark)) return typeof x === 'string' ? x : unstashRefs(x, refs, mark, depth + 1);
+    const n = Number(x.slice(mark.length));
+    return Number.isInteger(n) && n >= 0 && n < refs.length ? refs[n] : x;
+  };
+  if (Array.isArray(v)) return v.map(back);
   const o = {};
-  for (const [k, x] of Object.entries(v)) o[k] = typeof x === 'string' ? back(x, refs) : unstashRefs(x, refs, depth + 1);
+  for (const [k, x] of Object.entries(v)) o[k] = back(x);
   return o;
 }
 export async function maskNetPathBody(body) {
-  const refs = [];
-  return unstashRefs(await maskDeviceKeysAsync(stashRefs(body, refs)), refs);
+  const refs = []; const mark = slotMark();
+  return unstashRefs(await maskDeviceKeysAsync(stashRefs(body, refs, mark)), refs, mark);
 }
 /** heavyJson 계산을 감싸 비관리자 판본이면 본문을 가린다(오류 본문 포함 — 사유 글자에 장비 이름이 실릴 수 있다). */
 const finishing = (admin, fn) => async (hx) => {
@@ -116,38 +135,48 @@ const CVP_DENIED = (a) => ({ status: 403, body: { ok: false, reason: `통신 상
 
 /* ── 서버 후보(VM · ESXi 호스트 · 베어메탈) ─────────────────────────────────────────────────────────────────── */
 
-/** 베어메탈 대상(이 노드 + 엣지 보관분). 실패하면 빈 목록 + 사유(후보에서 빠졌음을 밝힌다 — 무음 실패 금지). */
+/**
+ * 베어메탈 대상(이 노드 + 엣지 보관분). 실패하면 빈 목록 + 사유(후보에서 빠졌음을 밝힌다 — 무음 실패 금지).
+ *   match = 원천(베어메탈 사용률 perfAddressMatcher)과 **같은 주소 판정기** — 등록부 전체 · iDRAC 등록부 · 엣지 보관분 주소. 그 대상 자신의 주소만 보면
+ *   다른 대상의 FQDN 과 같은 이름이 원천에서는 가려지고 여기서는 보였다(점검 B N2 · 반증 2회차 R3c). 못 만들면 null(호출자가 자기 주소만으로 — 그 사실은 남는 한계).
+ */
 async function bmTargets() {
-  const out = []; const errors = [];
+  const out = []; const errors = []; let tg = null; let edgeList = null;
   try {
     const { currentTargets } = await import('../../bmusage/poller.js');
-    const tg = await currentTargets();
+    tg = await currentTargets();
     const agent = config.agent?.name || '';
     for (const x of Array.isArray(tg?.targets) ? tg.targets : []) out.push({ via: 'local', agent, t: x, os: typeof x?.osHost === 'object' && x.osHost ? String(x.osHost.host || '') : String(x?.osHost || '') });
   } catch { errors.push('local'); }
   try {
     const { listEdgeBmUsage } = await import('../../central/bmUsageEdgePull.js');
-    for (const rec of listEdgeBmUsage() || []) {
+    edgeList = listEdgeBmUsage() || [];
+    for (const rec of edgeList) {
       for (const x of Array.isArray(rec?.snap?.targets) ? rec.snap.targets : []) out.push({ via: 'edge', agent: String(rec.agent || ''), t: x, os: String(x?.osHostName || '') });
     }
   } catch { errors.push('edge'); }
-  return { list: out, errors };
+  let match = null;
+  try {
+    const { perfAddressMatcher, bmAddressHosts } = await import('./bmUsage.js');
+    match = (await perfAddressMatcher({ bmAddressHosts, listEdgeBmUsage: async () => edgeList || [] }, tg || { targets: [] })).match;
+  } catch { match = null; }
+  return { list: out, errors, match };
 }
 const bmRawRef = (b) => `bm:${b.agent}\u0001${String(b.t?.key ?? '')}\u0001${String(b.t?.vcenterId ?? '')}`;
 /** 베어메탈 고르기 값 — 토큰만(원문을 받지 않는다 · 점검 B S2). */
 const bmToken = (b) => maskedIdToken(bmRawRef(b));
 const strs = (...xs) => xs.filter((x) => typeof x === 'string' && x);
-/** 그 대상의 주소 판정기 — IP · IPv6 리터럴 + 자기 주소(iDRAC · OS) 표기 변형(원천 maskTargetAddress 와 같은 판정 재료). */
-const bmMatch = (b) => extendMatcher(addressMatcher([]), strs(b.os, b.t?.idracHost, b.t?.idrac?.host, b.t?.osHostName));
+/** 그 대상의 주소 판정기 — 원천 판정기(base · 등록부 전체 주소) + 자기 주소(iDRAC · OS) 표기 변형. base 가 없으면 IP · IPv6 리터럴 + 자기 주소. */
+const bmMatch = (b, base = null) => extendMatcher(base || addressMatcher([]), strs(b.os, b.t?.idracHost, b.t?.idrac?.host, b.t?.osHostName));
 /**
  * 베어메탈 이름(화면 글자). 관리자 = 이름(없으면 키). 비관리자 = 이름이 주소면 '<토큰> (이름 가림)'(원천 maskBmIdentity 와 같은 글자) · 이름이 없으면
  *   (이름 없는 장비) — 키로 대신하지 않는다(키가 곧 주소일 수 있다 · 반증 R3-2).
  */
-function bmLabel(b, admin) {
+function bmLabel(b, admin, base = null) {
   const nm = String(b.t?.name || '');
   if (admin) return nm || String(b.t?.key || '') || NAMELESS;
   if (!nm) return NAMELESS;
-  return bmMatch(b)(nm) ? maskedAddressName(nm) : nm;
+  return bmMatch(b, base)(nm) ? maskedAddressName(nm) : nm;
 }
 
 /**
@@ -172,11 +201,11 @@ async function subjectOf(ref, snap, acc = { bm: false }, admin = false) {
   }
   if (r.startsWith(MASK_TOKEN_PREFIX)) {
     if (!acc.bm) return null;   // 베어메탈 사용률 권한이 없으면 베어메탈 서버를 고를 수 없다(후보에도 없다)
-    const { list, errors } = await bmTargets();
+    const { list, errors, match } = await bmTargets();
     const b = list.find((x) => bmToken(x) === r) || null;
     // 목록을 다 읽지 못했으면 '없다' 고 하지 않는다(못 읽은 쪽에 있을 수 있다 — 점검 B L4)
     if (!b) return errors.length ? { unreadable: true } : null;
-    return { type: 'bm', name: bmLabel(b, admin), vcenterId: String(b.t?.vcenterId || ''), ips: v4first([b.os]).slice(0, SUBJECT_IPS_MAX), host: null, bm: b };
+    return { type: 'bm', name: bmLabel(b, admin, match), vcenterId: String(b.t?.vcenterId || ''), ips: v4first([b.os]).slice(0, SUBJECT_IPS_MAX), host: null, bm: b };
   }
   return null;
 }
@@ -186,8 +215,11 @@ async function subjectOf(ref, snap, acc = { bm: false }, admin = false) {
 /**
  * 이 서버 주소들의 대화 → 상대. 법인끼리 같은 사설 주소를 쓰면 다른 법인의 대화가 섞이므로 **그 서버 법인을 맡은 노드의 흐름만** 본다
  *   (agentCorps — 등록부 CVP 의 법인). 법인을 모르거나 맡은 노드가 없으면 전 노드에서 찾고 corpUnmatched 로 밝힌다.
- *   노드 하나가 법인 여럿을 맡으면(중앙 직접 수집 법인들 · 법인 둘을 맡은 엣지) 그 노드 기록 안에서는 법인을 가를 수 없다 — corpShared 로 밝히고,
- *   그 다른 법인 vCenter 인벤토리에 같은 주소가 있으면 ipCollision(법인 이름)으로 '섞였을 수 있다' 를 밝힌다(v3.87 반증 R1 — 섞임을 말하지 않았다).
+ *   노드 하나가 법인 여럿을 맡으면(중앙 직접 수집 법인들 · 법인 둘을 맡은 엣지) 그 노드 기록 안에서는 법인을 가를 수 없다 — corpShared 로 밝힌다.
+ *   법인 미지정 CVP 도 맡는 노드면 corpSharedUnassigned(그 CVP 쪽 대화는 어느 법인 것인지 모른다 — 반증 2회차 R1: agentCorps 가 그 CVP 를 세지 않아
+ *   '법인 하나만 맡은 노드' 로 보였다). 이 서버 주소가 **다른 법인 또는 법인 미지정 vCenter** 인벤토리에도 있으면 ipCollision(법인 이름 · '' = 미지정)으로
+ *   '섞였을 수 있다' 를 밝힌다(반증 R1 · 2회차 R1b — 미지정 vCenter 는 어느 노드 아래 있는지 몰라 노드 판정과 별개로 본다).
+ *   corpsFor(agent) = 상대 이름을 찾을 법인들(법인 미지정 CVP 도 맡은 노드면 미지정 vCenter 도 — 법인을 하나도 모르는 노드는 전 법인).
  * @param {{withFirst?:boolean, max?:number, names?:Map}} o  withFirst = 첫 기록 시각(경로 계산은 쓰지 않는다 — 점검 P2) · max = 상대 상한(경로는 전부 — 상위 50 밖 상대도 찾는다 · 점검 B L2)
  */
 async function partnersFor(subject, range, hx, { withFirst = true, max = undefined, names = null } = {}) {
@@ -197,15 +229,19 @@ async function partnersFor(subject, range, hx, { withFirst = true, max = undefin
   const part = plan.parts[0];
   const servers = listServers();
   const corpsOf = agentCorps(servers);
+  const unassigned = agentsWithUnassigned(servers);
   const corp = corpIdOfVc(subject.vcenterId);
   const mine = corp ? new Set([...corpsOf].filter(([, set]) => set.has(corp)).map(([a]) => a)) : new Set();
   const agents = mine.size ? mine : null;
   const corpShared = !!agents && [...agents].some((a) => (corpsOf.get(a)?.size || 0) > 1);
+  const corpSharedUnassigned = !!agents && [...agents].some((a) => unassigned.has(a));
   const ipCollision = [];
-  if (corpShared && names) {
-    const others = new Set([...agents].flatMap((a) => [...(corpsOf.get(a) || [])]).filter((c) => c !== corp));
-    for (const c of others) if (subject.ips.some((ip) => names.get(c)?.has(ip))) ipCollision.push(c);
+  if (names) {
+    const others = agents ? new Set([...agents].flatMap((a) => [...(corpsOf.get(a) || [])])) : new Set(names.keys());
+    others.add('');
+    for (const c of others) if (c !== corp && subject.ips.some((ip) => names.get(c)?.has(ip))) ipCollision.push(c);
   }
+  const corpsFor = (a) => { const c = corpsOf.get(a); return c && c.size && unassigned.has(a) ? new Set([...c, '']) : c; };
   const rows = []; let truncated = false; let unavailable = false;
   for (const ip of subject.ips) {
     const r = await fstore.rangeConvFor({ res: part.res, from: part.from, to: part.to, ip, agents, stop: hx.check });
@@ -228,12 +264,13 @@ async function partnersFor(subject, range, hx, { withFirst = true, max = undefin
     }
     if (firstUnknownNodes) firstTs = null;
   }
-  return { plan, part, p, rows: rows.length, truncated, corpUnmatched: !agents, corpShared, ipCollision, agents, enabled: !!s.enabled, firstTs, firstUnknownNodes, labels: nodeLabels(servers), corpsOf, corp };
+  return { plan, part, p, rows: rows.length, truncated, corpUnmatched: !agents, corpShared, corpSharedUnassigned, ipCollision, agents, enabled: !!s.enabled, firstTs, firstUnknownNodes,
+    labels: nodeLabels(servers), corpsOf, corpsFor, unassigned, corp };
 }
 
 /** 상대 행 → 응답(이름 잇기 · 가림 · 토큰). */
-function partnerView(x, { names, corpsOf, labels, admin, multiNode }) {
-  const nm = nameFor(names, corpsOf.get(x.agent), x.ip);
+function partnerView(x, { names, corpsFor, labels, admin, multiNode }) {
+  const nm = nameFor(names, corpsFor(x.agent), x.ip);
   const named = nm && !nm.ambiguous ? nm : null;
   return {
     ref: maskedIdToken(`${x.agent}\u0001${x.ip}`),
@@ -249,14 +286,16 @@ function partnerView(x, { names, corpsOf, labels, admin, multiNode }) {
 /**
  * 게스트 NIC(게스트 스캔이 남긴 드롭 · 오류 이슈) — 이슈 없음과 스캔 안 함을 가른다.
  *   이슈는 직전 스캔 값과의 차이로만 생긴다: 이 기간에 스캔이 없었거나(noScanInWindow) 첫 스캔뿐이면(compared:false) '이슈 없음' 이 아니라 '모름' 이다(v3.87 반증 R2-3 · 점검 B H3).
+ *   NIC 일부만 비교됐으면 comparedIfaces(비교된 수 — 나머지는 첫 스캔뿐 · 반증 2회차 R2-3). 마지막 스캔 뒤가 길면 scanTailGap(그 뒤는 비교하지 못했다 —
+ *   문턱은 포트 앞 공백과 같은 gapLimit(창, 스캔 간격) · 점검 B N3).
  *   상태 파일을 못 읽었는데 이슈 기록은 있으면 스캔한 것으로 본다(점검 A8 — '스캔 기록 없음' 과 이슈 표가 함께 나왔다).
  */
 function guestFront(subject, sinceMs) {
   const vc = subject.vcenterId; const vm = subject.name;
-  const since = Date.now() - sinceMs;
+  const now = Date.now(); const since = now - sinceMs;
   const rows = getNetIssues(since).filter((r) => r.vcenterId === vc && r.vm === vm);
   const seen = netScanSeen(vc, vm);
-  const lastTs = seen?.lastTs ?? null;
+  const lastTs = seen?.lastTs ?? null; const prevTs = seen?.prevTs ?? null;
   const by = new Map();
   for (const r of rows) {
     const a = by.get(r.iface) || { iface: String(r.iface || '').slice(0, 64), drop: 0, err: 0, events: 0, lastTs: 0, maxRate: null };
@@ -264,10 +303,14 @@ function guestFront(subject, sinceMs) {
     const rate = numOrNull(r.dropRate); if (rate != null) a.maxRate = Math.max(a.maxRate ?? 0, rate);
     by.set(r.iface, a);
   }
+  const lim = gapLimit(sinceMs, prevTs != null && lastTs != null && lastTs > prevTs ? lastTs - prevTs : null);
+  const tailGap = lastTs != null && lastTs >= since && lim != null && now - lastTs > lim;
+  const partialCmp = seen && seen.compared === false && (seen.comparedIfaces ?? 0) > 0;
   return {
     scanned: !!seen || rows.length > 0, scanIfaces: seen?.ifaces ?? 0, lastScanTs: lastTs,
     ...(seen && lastTs != null && lastTs < since && !rows.length ? { noScanInWindow: true } : {}),
-    compared: seen ? seen.compared : rows.length ? true : null, ...(!seen && rows.length ? { stateUnread: true } : {}),
+    compared: seen ? seen.compared : rows.length ? true : null, ...(partialCmp ? { comparedIfaces: seen.comparedIfaces } : {}),
+    ...(tailGap ? { scanTailGap: true } : {}), ...(!seen && rows.length ? { stateUnread: true } : {}),
     ifaces: [...by.values()].sort((a, b) => (b.drop + b.err) - (a.drop + a.err)),
   };
 }
@@ -322,18 +365,18 @@ export function registerNetPath(api) {
       hx.check();
       // 베어메탈 — 이름 일부 또는 OS 주소(가상화 인벤토리에 없는 서버). MAC 은 베어메탈 등록부가 모른다.
       //   비관리자: 원천이 가리는 값으로는 찾지 않는다 — 주소 모양 이름은 일치에서 빼고 OS 주소 일치는 관리자만(점검 B S1 · security-api v2.909 ③ M-1).
-      const bm = q.kind === 'mac' || !acc.bm ? { list: [], errors: [] } : await bmTargets();
+      const bm = q.kind === 'mac' || !acc.bm ? { list: [], errors: [], match: null } : await bmTargets();
       hx.check();
       let bmMore = false;
       for (const b of bm.list) {
         const nm = String(b.t?.name || '');
         const hit = q.kind === 'ip' ? admin && b.os === q.ip
-          : q.kind === 'name' ? !!nm && (admin || !bmMatch(b)(nm)) && nm.toLowerCase().includes(q.name) : false;
+          : q.kind === 'name' ? !!nm && (admin || !bmMatch(b, bm.match)(nm)) && nm.toLowerCase().includes(q.name) : false;
         if (!hit) continue;
         const tok = bmToken(b);
         if (out.some((x) => x.ref === tok)) continue;
         if (out.length >= FIND_MAX) { bmMore = true; break; }   // 상한 밖 일치가 남았다(점검 A7 — 표지 없이 빠졌다)
-        out.push({ ref: tok, type: 'bm', name: bmLabel(b, admin), vcenterName: vcName.get(b.t?.vcenterId) || '', corpName: corpOf(b.t?.vcenterId), via: b.via,
+        out.push({ ref: tok, type: 'bm', name: bmLabel(b, admin, bm.match), vcenterName: vcName.get(b.t?.vcenterId) || '', corpName: corpOf(b.t?.vcenterId), via: b.via,
           ips: admin ? (b.os ? [b.os] : []) : null, ipCount: b.os && ipOk(b.os) ? 1 : 0 });
       }
       return { body: {
@@ -379,9 +422,11 @@ export function registerNetPath(api) {
         front,
         flow: f ? {
           enabled: f.enabled, res: f.part.res, from: f.part.from, to: f.part.to, rowsRead: f.rows, ...(f.truncated ? { rowsTruncated: true } : {}),
-          partners: f.p.rows.map((x) => partnerView(x, { names, corpsOf: f.corpsOf, labels: f.labels, admin, multiNode })),
+          partners: f.p.rows.map((x) => partnerView(x, { names, corpsFor: f.corpsFor, labels: f.labels, admin, multiNode })),
           partnersTotal: f.p.total, partnersTruncated: f.p.truncated, corpUnmatched: f.corpUnmatched, nodes: f.agents ? f.agents.size : null,
-          ...(f.corpShared ? { corpShared: true } : {}), ...(f.ipCollision.length ? { ipCollision: f.ipCollision.map((c) => dcs.get(c) || c) } : {}),
+          ...(f.corpShared ? { corpShared: true } : {}), ...(f.corpSharedUnassigned ? { corpSharedUnassigned: true } : {}),
+          // '' = 법인 미지정 vCenter(화면이 '법인 미지정 vCenter' 로)
+          ...(f.ipCollision.length ? { ipCollision: f.ipCollision.map((c) => (c === '' ? '' : dcs.get(c) || c)) } : {}),
           firstTs: f.firstTs, ...(f.firstUnknownNodes ? { firstUnknownNodes: f.firstUnknownNodes } : {}),
           topPerBucket: { node: TOP_NODE.conv, centralFine: TOP_FINE_CENTRAL.conv }, edge: isEdge(),
         } : !acc.cvp ? { cvpDenied: true, reason: acc.cvpReason } : { noIp: true },
@@ -411,11 +456,18 @@ export function registerNetPath(api) {
       const x = f ? f.p.rows.find((r) => maskedIdToken(`${r.agent}\u0001${r.ip}`) === peer) : null;
       if (!x) return { status: 404, body: { ok: false, reason: '이 상대가 지금 범위의 흐름 기록에 없습니다(시간이 지나 범위 밖으로 나갔을 수 있습니다) — 통신 상대를 다시 읽어 주세요.' } };
       const names = nameIndex(snap);
-      const pv = partnerView(x, { names, corpsOf: f.corpsOf, labels: f.labels, admin, multiNode: false });
+      const pv = partnerView(x, { names, corpsFor: f.corpsFor, labels: f.labels, admin, multiNode: false });
       if (!pv.v4) return { body: { ok: true, range, peer: pv, noPath: 'ipv6', ...(admin ? {} : { addressHidden: true }) } };
-      // 끝마다 법인 — A = 이 서버 법인 · B = 그 대화를 본 노드가 법인 하나만 맡을 때 그 법인(여럿이면 거르지 않는다 — 모호 표시가 남는다 · 반증 R2-2)
+      // 끝마다 법인(판정 corpRel — 법인 미지정은 모름이라 남긴다):
+      //   A = 이 서버 vCenter 법인 · strict(이 서버는 다른 법인 스위치에 있을 수 없다 — 뺀 후보는 화면이 '같은 주소의 다른 서버 또는 법인 지정 어긋남' 으로 밝힌다)
+      //   B = 상대를 인벤토리 이름으로 이었으면 **그 이름의 법인**, 아니면 그 대화를 본 노드가 법인 하나만(미지정 CVP 없이) 맡을 때 그 법인 · strict 아님
+      //       (같음 · 모름 후보가 없으면 다른 법인 후보를 남긴다 — 법인 사이 통신이 정상 경우다 · 반증 2회차 R2-2a)
+      const nmB = nameFor(names, f.corpsFor(x.agent), x.ip, { withCorp: true });
       const bCorps = f.corpsOf.get(x.agent);
-      const r = await pathCompute(parseQuery(x.via), parseQuery(x.ip), hx, { admin, endCorps: [f.corp || null, bCorps && bCorps.size === 1 ? [...bCorps][0] : null] });
+      const bCorp = nmB && !nmB.ambiguous && nmB.corp ? nmB.corp
+        : bCorps && bCorps.size === 1 && !f.unassigned.has(x.agent) ? [...bCorps][0] : null;
+      const r = await pathCompute(parseQuery(x.via), parseQuery(x.ip), hx, { admin,
+        endCorps: [f.corp ? { corp: f.corp, strict: true } : null, bCorp ? { corp: bCorp, strict: false } : null] });
       if (r.status) return r;
       hx.check();
       // 경로 위 장비의 포트 이름(포트 표의 이름 — LLDP · MAC 표가 쓴 표기와 다를 수 있어 정규화 이름으로 잇는다) · 채널 소속
@@ -427,10 +479,11 @@ export function registerNetPath(api) {
       const pr = devs.size ? await cdb.portRowsOf([...devs.values()], { limit: 50_000 }) : { rows: [] };
       if (pr.unavailable) return { status: 503, body: DB_DOWN };
       hx.check();
-      const stored = new Map(); const members = new Map(); const chanOf = new Map();
+      const stored = new Map(); const members = new Map(); const chanOf = new Map(); const operOf = new Map();
       for (const row of pr.rows || []) {
         const dk = devKey(row.agent, row.cvpId, row.key);
         stored.set(`${dk}\u0000${normPort(row.port)}`, row.port);
+        operOf.set(`${dk}\u0000${normPort(row.port)}`, row.oper);
         if (row.lag) {
           const lk = `${dk}\u0000${normPort(row.lag)}`; if (!members.has(lk)) members.set(lk, []); members.get(lk).push(row.port);
           chanOf.set(`${dk}\u0000${normPort(row.port)}`, row.lag);
@@ -470,9 +523,13 @@ export function registerNetPath(api) {
       let keepDays = null; let intervalMs = null;
       try { const cs = loadCvpSettings(); keepDays = numOrNull(cs?.rawRetentionDays); intervalMs = numOrNull(cs?.intervalMs); } catch { keepDays = null; }
       const clipped = keepDays != null && keepDays * 86_400_000 < sinceMs ? { keepDays } : null;
-      const win = { since: winFrom, span: sinceMs, intervalMs };
-      const stOf = (dev, port) => (port ? portState(sums.get(`${dev}\u0000${realName(dev, port)}`), win) : null);
-      const groupSt = (dev, port) => (port ? groupOf(dev, realName(dev, port)).map((mb) => ({ port: mb, st: portState(sums.get(`${dev}\u0000${mb}`), win), ...(isChannel(dev, mb) ? { channel: true } : {}) })) : []);
+      // 판정 창 — 간격은 이 노드가 모은 포트(agent '')만 설정 주기, 엣지가 보낸 포트는 그 엣지 주기를 몰라 표본 간격 중앙값(portState) ·
+      //   포트 표의 링크 상태(oper)를 함께 넘긴다(표본이 없고 링크가 내려갔으면 'down' — 점검 A N3)
+      const winOf = (dev, port) => ({ since: winFrom, span: sinceMs, intervalMs: dev.split('\u0000')[0] === cdb.LOCAL_AGENT ? intervalMs : null,
+        oper: operOf.get(`${dev}\u0000${normPort(port)}`) ?? null });
+      const one = (dev, port) => portState(sums.get(`${dev}\u0000${port}`), winOf(dev, port));
+      const stOf = (dev, port) => (port ? one(dev, realName(dev, port)) : null);
+      const groupSt = (dev, port) => (port ? groupOf(dev, realName(dev, port)).map((mb) => ({ port: mb, st: one(dev, mb), ...(isChannel(dev, mb) ? { channel: true } : {}) })) : []);
       const annot = (hDev, hBody) => {
         const inM = groupSt(hDev.dev, hDev.inPort); const outM = groupSt(hDev.dev, hDev.outPort);
         return { ...hBody, inSt: stOf(hDev.dev, hDev.inPort), outSt: stOf(hDev.dev, hDev.outPort),
@@ -582,6 +639,7 @@ export function registerNetPath(api) {
       const vcName = new Map((snap.vcenters || []).map((x) => [x.id, x.name || x.id]));
       const vcCorp = new Map();
       const corpOfVc = (vc) => { if (!vcCorp.has(vc)) vcCorp.set(vc, corpIdOfVc(vc)); return vcCorp.get(vc); };
+      const nowMs = Date.now();
       const rows = picked.rows.map((r, i) => {
         const info = devInfo.get(r.dev);
         const base = { rid: String(i), corpName: info.corpName, cvpName: info.cvpName, hostname: info.hostname, port: r.port, kind: kinds[i],
@@ -589,24 +647,37 @@ export function registerNetPath(api) {
         const lag = lagOf(r.dev, r.port);
         if (lag) base.lag = lag;
         if (kinds[i] === 'uplink') return base;
-        // MAC 표 상태 — 못 읽은 것을 '배운 MAC 없음' 으로 말하지 않는다(반증 R5-2 · R5-3 · 점검 A3 · B H2):
-        //   skipped = 조회 상한 밖 · never = 그 장비 MAC 표를 아직 못 읽음 · over = 포트당 상한을 넘어 수집이 그 포트를 뺐다(많음) · ok = 읽음
-        const ents = [fdb.map.get(`${r.dev}\u0000${r.port}`), lag ? fdb.map.get(`${r.dev}\u0000${lag}`) : null].filter(Boolean);
-        const flags = { ...(ents.some((g) => g.failing) ? { macsFailing: true } : {}), ...(ents.some((g) => g.devTruncated) ? { macsDevTruncated: true } : {}) };
-        const okE = ents.filter((g) => g.state === 'ok');
-        const overE = ents.find((g) => g.state === 'over');
-        const over = overE ? { overMacs: overE.overMacs ?? null } : {};
-        if (!okE.length) {
-          const state = !ents.length ? 'skipped' : overE ? 'over' : 'never';
-          return { ...base, macState: state, ...over, ...flags };
+        // MAC 표 상태 — 못 읽은 것을 '배운 MAC 없음' 으로 말하지 않는다(반증 R5-2 · R5-3 · 점검 A3 · B H2). 포트 자신과 채널(멤버면 MAC 은 채널 이름으로 배운다)을
+        //   **함께** 본다(점검 A N2 · B N1: 채널이 '상한 넘음' 인데 멤버 줄이 '배운 MAC 없음' 이었다):
+        //   over 가 하나라도 있으면 over(많음) · 읽은 것이 없으면 never(장비 표를 못 읽음) / skipped(조회 상한 밖) · 일부만 읽었으면 ok + macPartial(못 읽은 항목).
+        //   macStale = 쓴 표 중 가장 오래된 표 시각이 MAC 표 기억 시간(부품 주기 × 3)보다 오래됐다(VM 이 옮겨 갔으면 다른 서버를 지목한다 · 반증 2회차 R5a).
+        const ents = [r.port, ...(lag ? [lag] : [])].map((port) => ({ port, e: fdb.map.get(`${r.dev}\u0000${port}`) || null }));
+        const got = ents.filter((x) => x.e);
+        const okE = got.filter((x) => x.e.state === 'ok'); const overE = got.find((x) => x.e.state === 'over');
+        const notRead = ents.filter((x) => !x.e || x.e.state === 'never').map((x) => ({ port: x.port, state: x.e ? 'never' : 'skipped' }));
+        const flags = { ...(got.some((x) => x.e.failing) ? { macsFailing: true } : {}), ...(got.some((x) => x.e.devTruncated) ? { macsDevTruncated: true } : {}) };
+        const used = [...okE, ...(overE ? [overE] : [])];
+        const ats = used.map((x) => numOrNull(x.e.fdbAt)).filter((v) => v != null);
+        const macAt = ats.length ? Math.min(...ats) : null;
+        const fresh = { ...(macAt != null ? { macAt } : {}), ...(macAt != null && nowMs - macAt > MAC_STALE_MS ? { macStale: true } : {}),
+          ...(used.length && notRead.length ? { macPartial: notRead } : {}) };
+        if (overE) return { ...base, macState: 'over', overMacs: overE.e.overMacs ?? null, ...flags, ...fresh };
+        if (!okE.length) return { ...base, macState: got.length ? 'never' : 'skipped', ...flags };
+        const macs = [...new Set(okE.flatMap((x) => x.e.macs))];
+        const truncatedMacs = okE.some((x) => x.e.truncated) ? { macsTruncated: true } : {};
+        // MAC 이 많은 포트 = 지나는 곳 — 위치 찾기(placeRows)와 같은 기준(MANY_MACS · 가상화 호스트 포트는 VM 이 많아도 가장자리). LLDP 이웃이 등록부 밖
+        //   스위치면 '가장자리' 로 잡혀 서버 수십 대를 늘어놓았다(반증 2회차 R5c — 판정이 두 벌이었다)
+        if ((kinds[i] === 'edge' || kinds[i] === 'unknown') && macs.length >= MANY_MACS) {
+          return { ...base, kind: 'transit', macState: 'ok', macs: macs.length, ...flags, ...fresh, ...truncatedMacs };
         }
-        // 같은 법인 vCenter 의 서버만 붙인다(MAC 색인은 전 법인 — vCenter 사이 자동 MAC 이 겹치면 다른 법인 VM 이 붙었다 · 반증 R5-4). 법인을 모르는 스위치는 거르지 않는다
-        const keep = info.corpId ? (sv) => corpOfVc(sv.vcenterId) === info.corpId : null;
-        const so = serversOnPort(okE.flatMap((g) => g.macs), macIdx, { keep });
-        return { ...base, macState: 'ok', ...over, ...flags,
-          servers: so.servers.map((sv) => ({ type: sv.type, name: sv.name, vcenterName: vcName.get(sv.vcenterId) || sv.vcenterId, ...(sv.host ? { host: sv.host } : {}), ref: `${sv.type}:${sv.id}` })),
+        // 법인 관계(corpRel): 같음 → 붙임 · 모름(법인 미지정 vCenter) → 붙이고 표시 · 다름 → otherMacs(반증 R5-4 · 2회차 R5b). 스위치 법인을 모르면 전부 모름
+        const rel = (sv) => corpRel(info.corpId, corpOfVc(sv.vcenterId));
+        const so = serversOnPort(macs, macIdx, { rel });
+        return { ...base, macState: 'ok', ...flags, ...fresh,
+          servers: so.servers.map((sv) => ({ type: sv.type, name: sv.name, vcenterName: vcName.get(sv.vcenterId) || sv.vcenterId, ...(sv.host ? { host: sv.host } : {}), ref: `${sv.type}:${sv.id}`,
+            ...(sv.corpUnknown && info.corpId ? { corpUnknown: true } : {}) })),
           serversTotal: so.serversTotal, unknownMacs: so.unknownMacs, ...(so.otherMacs ? { otherMacs: so.otherMacs } : {}), macs: so.macs,
-          ...(okE.some((g) => g.truncated) ? { macsTruncated: true } : {}), ...(keep ? {} : { corpUnfiltered: true }) };
+          ...(info.corpId && so.corpUnknown ? { corpUnknownServers: so.corpUnknown } : {}), ...truncatedMacs, ...(info.corpId ? {} : { corpUnfiltered: true }) };
       });
       // 법인 합은 **상한 안 줄만**의 합이다 — 잘렸으면 법인마다 밝힌다(점검 B L1)
       const corps = groupByCorp(rows).map((g) => (picked.truncated ? { ...g, clipped: true } : g));

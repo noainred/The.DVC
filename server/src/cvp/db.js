@@ -1038,7 +1038,16 @@ export async function portWindowSums(ports = [], { sinceMs = 24 * 3600_000, rece
     }
     if (got.length > lim) acc.truncated = true;
     // span(선택 · v3.87): 읽은 표본의 가장 이른 · 늦은 시각 — 창 앞부분에 표본이 없으면(수집 시작 · 실패 · 보관) 호출자가 '기간 일부' 로 밝힌다
-    if (span && got.length) { const used = got.length > lim ? got.slice(0, lim) : got; acc.newestTs = Number(used[0].ts); acc.oldestTs = Number(used[used.length - 1].ts); }
+    //   medStep(v3.87 점검 A N5): 읽은 표본 간격의 중앙값 — 엣지가 보낸 포트는 그 엣지 수집 주기를 모른다. 평균은 공백 하나에 끌려 커진다.
+    if (span && got.length) {
+      const used = got.length > lim ? got.slice(0, lim) : got;
+      acc.newestTs = Number(used[0].ts); acc.oldestTs = Number(used[used.length - 1].ts);
+      if (used.length > 1) {
+        const gaps = [];
+        for (let i = 1; i < used.length; i++) { const g = Number(used[i - 1].ts) - Number(used[i].ts); if (g > 0) gaps.push(g); }
+        if (gaps.length) { gaps.sort((a, b) => a - b); acc.medStep = gaps[Math.floor(gaps.length / 2)]; }
+      }
+    }
     if (recent) acc.recent = recent;
     out.set(`${p.agent ?? ''}\u0000${p.cvpId}\u0000${p.key}\u0000${p.port}`, acc);
   }
@@ -1763,7 +1772,7 @@ export async function fdbByMacs(macs = [], { limit = 2000 } = {}) {
  *     · 'ok' = 읽은 표(빈 목록이면 정말 배운 MAC 없음). failing = 마지막 읽기가 실패해 직전 표다 · devTruncated = 장비 MAC 표가 수집 상한에서 잘렸다(일부 MAC 이 빠졌을 수 있다).
  *   포트 이름은 대소문자만 무시하고 맞춘다(같은 장비가 쓴 표기).
  * @param {Array<{agent:string,cvpId:string,key:string,port:string}>} list  상한 maxPorts(기본 · 최대 FDB_PORTS_MAX — 넘은 수는 skipped · 그 포트는 map 에 없다)
- * @returns {Promise<{ map: Map<string, {state:'ok'|'never'|'over', macs:string[], truncated:boolean, overMacs?:number|null, failing?:true}>, skipped?:number, unavailable?:true }>}  키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
+ * @returns {Promise<{ map: Map<string, {state:'ok'|'never'|'over', macs:string[], truncated:boolean, overMacs?:number|null, failing?:true, devTruncated?:true, fdbAt?:number}>, skipped?:number, unavailable?:true }>}  키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
  */
 export const FDB_PORTS_MAX = 800;
 export async function fdbByPorts(list = [], { perPort = 2000, stop = null, maxPorts = FDB_PORTS_MAX } = {}) {
@@ -1788,7 +1797,8 @@ export async function fdbByPorts(list = [], { perPort = 2000, stop = null, maxPo
     const m = qm.get(a, c, k);
     let over = new Map();
     if (m?.fdb_over_json) { try { const arr = JSON.parse(m.fdb_over_json); if (Array.isArray(arr)) over = new Map(arr.filter((x) => x && typeof x.port === 'string').map((x) => [x.port.toLowerCase(), numOrNull(x.macs)])); } catch { over = new Map(); } }
-    const v = { read: !!m && m.fdb_at != null, failing: !!m && m.fdb_fail_at != null && (m.fdb_at == null || Number(m.fdb_fail_at) > Number(m.fdb_at)), over, devTruncated: !!m && Number(m.fdb_truncated) > 0 };
+    const v = { read: !!m && m.fdb_at != null, failing: !!m && m.fdb_fail_at != null && (m.fdb_at == null || Number(m.fdb_fail_at) > Number(m.fdb_at)), over, devTruncated: !!m && Number(m.fdb_truncated) > 0,
+      fdbAt: m ? numOrNull(m.fdb_at) : null };
     metas.set(dk, v);
     return v;
   };
@@ -1802,7 +1812,8 @@ export async function fdbByPorts(list = [], { perPort = 2000, stop = null, maxPo
     const k = `${a}\u0000${c}\u0000${kk}\u0000${port}`;
     if (map.has(k)) continue;
     const m = metaOf(a, c, kk);
-    const fl = { ...(m.failing ? { failing: true } : {}), ...(m.devTruncated ? { devTruncated: true } : {}) };
+    // fdbAt = 그 장비 MAC 표를 마지막으로 읽은 시각(표가 바뀌지 않아도 읽을 때마다 갱신 — saveL2 fdbMeta). 호출자가 '오래된 표' 를 가른다(반증 2회차 R5a)
+    const fl = { ...(m.failing ? { failing: true } : {}), ...(m.devTruncated ? { devTruncated: true } : {}), ...(m.fdbAt != null ? { fdbAt: m.fdbAt } : {}) };
     if (!m.read) { map.set(k, { state: 'never', macs: [], truncated: false, ...fl }); continue; }
     if (m.over.has(port.toLowerCase())) { map.set(k, { state: 'over', macs: [], truncated: false, overMacs: m.over.get(port.toLowerCase()) ?? null, ...fl }); continue; }
     const got = [...(tableOf(a, c, kk).get(port.toLowerCase()) || [])];
