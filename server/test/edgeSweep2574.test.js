@@ -164,6 +164,7 @@ describe('IMP-06 — push/pull 진입 함수를 실제로 호출한다(v2.566 TD
     'agent/vmSeriesConfigPull.js::pullVmSeriesConfigNow',
     'agent/isiduConfigPull.js::pullIsiduConfigNow', // v2.736 — 호출 테스트는 isidu2736.test.js(실제 centralRouter)
     'agent/bareosConfigPull.js::pullBareosConfigNow', 'agent/bareosOpWorker.js::runBareosOpWorkerOnce', // v2.824 — 호출 테스트는 bareosEdge2824.test.js(실제 centralRouter)
+    'agent/onefsOpWorker.js::runOnefsOpWorkerOnce', // v2.915 — 호출 테스트는 isilonOnefs2915.test.js ⑥(실제 centralRouter · 가짜 OneFS)
     'agent/veeamConfigPull.js::pullVeeamConfigNow', 'veeam/push.js::pushVeeamNow', // v2.751 — 호출 테스트는 veeam2751.test.js(실제 centralRouter)
     'cvp/push.js::pushCvpNow', 'isidu/push.js::pushIsiduNow', 'pdu/push.js::pushPduNow', 'sanswitch/perfPush.js::pushPerfNow', 'sanswitch/push.js::pushSanSwitchNow', 'storage/push.js::pushStorageNow',
   ];

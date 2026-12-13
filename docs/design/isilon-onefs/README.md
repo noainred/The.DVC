@@ -1,6 +1,6 @@
 # 설계: 아이실론 OneFS — 포탈 안에서 OneFS 웹 화면과 같은 메뉴
 
-작성 2026-12-13 · 상태 **시안(컨펌 전 — 구현하지 않았다)** · 시안 캔버스: https://claude.ai/artifact/98W2MhGaxdMkbj5u21dSaA
+작성 2026-12-13 · 상태 **구현됨 v2.915.0**(컨펌 2026-12-13 — ① 변경 작업 포함 · 한 번에 ② 위험 작업도 조회 + 변경 ③ 메뉴 위치 그대로 ④ 조회용 · 변경용 계정 분리 · 표준 검증) · 시안 캔버스: https://claude.ai/artifact/98W2MhGaxdMkbj5u21dSaA
 (아트보드 3장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인 · 클러스터 이름과 수치는 가상이고 색 · 글자는 `web/src/styles.css` `:root` 토큰 그대로.
 계정에 등록된 ‘Design System’ 아티팩트는 내용이 비어 있어 쓰지 않았다.)
 
@@ -49,3 +49,12 @@
 - 시안의 요청 예시(`POST /platform/…/protocols/smb/shares`)의 필드 이름도 같은 이유로 확정값이 아니다.
 - SSH 방식으로만 수집하는 아이실론 장비에서 영역 수집(REST)이 실제로 성공하는지는 확인하지 않았다(`poller.js:138` 은 장비 종류만 본다).
 - 시안 세 장은 로컬 Chromium 으로 1440(대조표는 1280) · 400px 에서 그려 봤다 — 가로 넘침 0, 자리표시(`{{…}}`) 노출 0. 런타임은 저장소의 옛 `docs/design/server-temp/support.js` 를 썼으므로 캔버스의 현재 런타임과 판본이 다를 수 있다.
+
+## 7. 구현 기록 (v2.915.0)
+
+- 서버: `server/src/onefs/`(menu · plan · exec · edgeOps · demo · CLAUDE.md) · `routes/api/isilonOnefs.js` · `agent/onefsOpWorker.js` · 중앙 `/api/central/onefs-ops`·`onefs-op-result` ·
+  `storage/registry.js` 변경용 계정(`opAccount`) · `storage/collectors/isilon.js apiRequest`.
+- 화면: `web/src/views/tools/IsilonOnefsTool.jsx` · `onefsText.js` · 스토리지 현황 장비 양식(변경용 계정 칸) · 아이실론 행 'OneFS 메뉴' 바로가기 · 상단 메뉴 스토리지 › 아이실론 OneFS.
+- 시안과 달라진 점: 법인 · 클러스터 두 칸 대신 '법인 · 장비' 칸 하나(장비 목록이 이미 법인을 싣는다) · 시안의 대표 화면 4개 표 대신 30개 메뉴 전부를 카탈로그 열 정의로 그린다 ·
+  위험 작업은 장비 이름 + 본인 OTP(시안은 이름만) · RBAC 역할 구성원 · 다른 사용자 비밀번호 바꾸기도 위험 작업.
+- 검증: 서버 테스트 8건(가짜 OneFS HTTPS) + 웹 테스트 8건 + 반증 1인 + Chromium(목 서버 · 데모 장비) 1440/400 — 결함 2건(카탈로그 목록 키 · 400px 경로 넘침)을 판독에서 찾아 고쳤다.

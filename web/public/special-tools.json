@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-11-04T13:26:00.150Z",
-  "count": 121,
+  "generatedAt": "2026-12-13T06:57:34.425Z",
+  "count": 122,
   "tools": [
     {
       "k": "service-hub",
@@ -892,6 +892,14 @@
     },
     {
       "k": "dir-usage",
+      "adminOnly": true,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "isilon-onefs",
       "adminOnly": true,
       "perm": null,
       "external": null,

@@ -56,7 +56,7 @@ export const PRESET = Object.freeze([
   {
     id: 'storage', label: '스토리지', icon: '💾',
     tools: ['storage-mon', 'storage-growth', 'storage-usage', 'storage-track', 'bm-storage', 'san-switch', 'dsusage', 'thinvms',
-      'dir-usage', 'isilon-dirusage', 'portaldb', 'snapshots', 'snapshot-age', 'vm-hygiene', 'storage-paths', 'orphanvmdk', 'guest-disk', 'guest-partition'],
+      'dir-usage', 'isilon-onefs', 'isilon-dirusage', 'portaldb', 'snapshots', 'snapshot-age', 'vm-hygiene', 'storage-paths', 'orphanvmdk', 'guest-disk', 'guest-partition'],
   },
   {
     id: 'virtualization', label: '가상화', icon: '🧊',

@@ -64,6 +64,76 @@ export async function get(device, apiPath, { signal } = {}) { // v2.308: 영역 
   return res.json();
 }
 
+/** OneFS 오류 본문({errors:[{code,message}]})에서 사람이 읽을 한 줄 — 없으면 ''. */
+function onefsErrorText(text) {
+  try {
+    const j = JSON.parse(text);
+    const es = Array.isArray(j?.errors) ? j.errors : [];
+    return es.map((e) => [e?.code, e?.message].filter((x) => typeof x === 'string' && x).join(': ')).filter(Boolean).join(' / ').slice(0, 600);
+  } catch { return ''; }
+}
+
+/**
+ * v2.915 아이실론 OneFS 내장 메뉴(onefs/exec.js)용 범용 호출 — 같은 로컬 디스패처(TLS 판정 · SSRF lookup)를 쓴다(새 Agent 금지).
+ * account: 'read'(등록 계정) | 'write'(변경용 계정 device.opAccount — 없으면 던진다). 응답 본문은 maxBytes 로 자른다.
+ * 오류는 'HTTP <상태> — <OneFS 오류 문구>' 로 던지고 e.status 를 싣는다(지어내지 않는다 — 장비가 준 문구 그대로).
+ * @returns {Promise<{ status:number, data:any, truncated:boolean }>}
+ */
+export const WRITE_TIMEOUT_MS = reqTimeoutMs(process.env.STORAGE_ONEFS_WRITE_TIMEOUT_MS, 60_000);   // v2.915 반증 C3 — 변경은 읽기(15초)보다 오래 걸린다(AD 가입 · 업그레이드 시작)
+export async function apiRequest(device, { method = 'GET', path: apiPath, body = null, headers = null, signal, account = 'read', maxBytes = 4 * 1048576 } = {}) {
+  const limitMs = account === 'write' ? WRITE_TIMEOUT_MS : TIMEOUT_MS;
+  let user; let pass;
+  if (account === 'write') {
+    const op = device?.opAccount;
+    if (!op || !op.username || !op.password) { const e = new Error('이 장비에 변경용 계정이 등록되지 않았습니다 — 스토리지 현황 › 장비 수정에서 변경용 계정을 넣으세요.'); e.code = 'no-write-account'; throw e; }
+    user = op.username; pass = op.password;
+  } else { user = device.username; pass = device.password || ''; }
+  const url = `https://${device.host}:${PORT}${apiPath}`;
+  const auth = Buffer.from(`${user}:${pass}`).toString('base64');
+  const outer = signal || null;
+  const h = { Authorization: `Basic ${auth}`, Accept: 'application/json', ...(headers || {}) };
+  if (body !== null && body !== undefined) h['Content-Type'] = 'application/json';
+  let res;
+  try {
+    res = await fetch(url, {
+      method, headers: h, body: body !== null && body !== undefined ? JSON.stringify(body) : undefined,
+      redirect: NO_REDIRECT, dispatcher: isilonDispatcher,
+      signal: outer ? AbortSignal.any([AbortSignal.timeout(limitMs), outer]) : AbortSignal.timeout(limitMs),
+    });
+  } catch (e) {
+    if (!isTransportError(e) && e?.name !== 'TimeoutError' && e?.name !== 'AbortError') throw e;
+    // 반증 C3: 전송 오류 표지 — 연결 자체가 안 된 것(보내지 않음)과 보낸 뒤 끊긴 것(결과 모름)을 호출부(exec.runChange)가 가른다
+    const err = new Error(describeFetchError(e, { host: device.host, port: PORT, timeoutMs: limitMs }), { cause: e });
+    err.transport = true;
+    err.netCode = String(e?.cause?.code || e?.code || e?.name || '');
+    throw err;
+  }
+  refuseRedirect(res, 'Isilon');
+  if (res.status === 401) { const e = credRejectError(); e.account = account; throw e; }
+  // 본문은 상한까지만 읽는다(큰 목록 · 파일 내용이 메모리를 채우지 않게)
+  const reader = res.body?.getReader?.();
+  const chunks = []; let size = 0; let truncated = false;
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maxBytes) { truncated = true; try { await reader.cancel(); } catch { /* */ } break; }
+      chunks.push(value);
+    }
+  }
+  const text = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+  if (!res.ok) {
+    const detail = onefsErrorText(text);
+    const e = new Error(`HTTP ${res.status}${detail ? ` — ${detail}` : ''}`);
+    e.status = res.status;
+    throw e;
+  }
+  if (!text.trim()) return { status: res.status, data: null, truncated: false };
+  if (truncated) return { status: res.status, data: null, truncated: true };
+  try { return { status: res.status, data: JSON.parse(text), truncated: false }; } catch { return { status: res.status, data: { text: text.slice(0, 20000) }, truncated: text.length > 20000 }; }
+}
+
 /** 주 경로 실패 시 대체 경로 순차 시도(버전별 경로 차이 흡수). 전부 실패면 마지막 오류 throw. */
 export async function getAny(device, paths) {
   let err;
