@@ -16,6 +16,12 @@
  *   S-2 vp_as_user 의 실패 닫힘(runuser · setpriv 없음 → 126 · 명령 미실행)을 root 없이 세 사본 각각 고정(G2c — CI 에서도 돈다) ·
  *   N-2 compgen 이 없으면 정리하지 못하므로 멈춘다(실패 닫힘) · N-3 정리 함수의 지역 변수가 같은 이름 export 를 가리지 않게 · N-1 umask 는 sudo 처럼 022 와 합친다 ·
  *   N-4 --pty(터미널) 경로 실측(G3c — python pty.fork · root).
+ *
+ * 반증 13회차 I · 사용자 결정 4(2026-12-13) — 하네스만 바꿨다(시험의 뜻은 그대로): G4 가 가짜 /dev/log 를 두려고 이름공간 안에서 **호스트 /dev 를 통째로(쓰기 가능)**
+ *   임시 폴더에 묶고 그 폴더에서 장치 여섯을 읽기 전용 없이 다시 묶었다 — 안쪽에서 그 폴더를 지우거나 바꾸면 호스트 /dev 가 바뀌는 꼴(11회차 변이 실행 중 호스트 /dev/null 이
+ *   보통 파일로 바뀐 사고와 같은 꼴)이었고 앞뒤 장치 단언도 없었다 · 12회차 스윕(두 꼴)은 이 줄을 못 잡았다. 이제 공용 헬퍼 _nsDev.js nsDevCoverLines(장치 다섯을 하나씩 ·
+ *   읽기 전용 · 무대 폴더에서 /dev/<이름> 으로) + 앞뒤 devState() 단언 · 스윕은 저장소 시험 전체를 뜻으로 본다(ossecDbg12I · ossecDbg13I). /dev/full 은 이 시험이 쓰지 않아 뺐다.
+ *   바뀌지 않은 것: 래퍼 기록에 SECRETS_KEY 가 없다 · 대조 sudo --preserve-env 는 ENV=SECRETS_KEY=<값> 으로 잡힌다 · 두 래퍼 rc 0 · 강등 uid · 키 지문 — 단언 글자 그대로.
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,6 +32,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './_stripComments.js';
+import { nsDevCoverLines, devState } from './_nsDev.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = process.env.G2_SRC ? path.resolve(process.env.G2_SRC) : path.resolve(HERE, '..', '..');
@@ -729,12 +736,12 @@ test('G4 가짜 /dev/log(격리 마운트 이름공간) — 래퍼 실행이 남
     '    if b"vpg2fu-end" in d: break',
   ].join('\n'));
   // 이 이름공간 안에서만 /dev 를 tmpfs 로 가린다(호스트 /dev 는 그대로 — 이름공간이 끝나면 사라진다)
+  // 반증 13회차 I · 사용자 결정 4: 장치는 공용 헬퍼(_nsDev.js nsDevCoverLines)로 — 다섯을 하나씩 · 읽기 전용으로 무대 폴더에 묶고 /dev 를 가린 뒤 다시 묶는다
+  //   (예전: 호스트 /dev 를 통째로 쓰기 가능하게 이름공간 안 폴더에 묶었다 — 머리말 참고). 앞뒤로 호스트 장치를 견준다.
   // 준비가 실패하면 멈추고(set -e), 그 뒤로는 끝 표지 · 수신기 정리를 반드시 한다(수신기가 파이프를 쥐고 남지 않게 — 출력은 /dev/null).
   const script = `set -e
 W="$1"; APP="$2"; CTRL_KEY="$3"; HAS_SUDO="$4"
-mkdir -p "$W/olddev"; mount --bind /dev "$W/olddev"; mount -t tmpfs none /dev
-for n in null zero tty urandom random full; do touch /dev/$n; mount --bind "$W/olddev/$n" /dev/$n; done
-ln -sf /proc/self/fd /dev/fd
+${nsDevCoverLines('"$W/devstage"')}
 set +e
 python3 -I "$W/listen.py" /dev/log "$W/syslog.txt" >/dev/null 2>&1 </dev/null &
 PY=$!
@@ -749,7 +756,9 @@ kill "$PY" 2>/dev/null; wait "$PY" 2>/dev/null
 exit 0
 `;
   const env = wrapperEnv(fx);
+  const devBefore = devState();
   const r = spawnSync('unshare', ['-m', '--propagation', 'private', 'bash', '-c', script, '_', w, fx.app, KEY_CTRL, HAS_SUDO ? '1' : '0'], { encoding: 'utf8', env, cwd: '/', timeout: 90_000 });
+  assert.deepEqual(devState(), devBefore, '호스트 /dev 장치(null · zero · random · urandom · tty)가 그대로 — 종류 · 번호 · 권한 · 소유 · inode(반증 13회차 I · 사용자 결정 4)');
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stdout, /rc-otp=0[^]*rc-users=0/, `두 래퍼가 성공: ${r.stdout}\n${r.stderr}`);
   const outs = String(r.stdout).split('\n').filter((l) => l.startsWith('@@')).map((l) => JSON.parse(l.slice(2)));

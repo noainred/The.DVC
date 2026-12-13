@@ -260,11 +260,24 @@ test('L13 — 교체 ④ 도중 TERM(셋째 rename 직전)이면 설치 폴더 �
   assert.equal(read(path.join(e.prefix, 'runtime/node/bin/node')), 'NEW-runtime/node/bin/node');
   assert.equal(read(path.join(e.prefix, 'app/package.json')), 'NEW-app/package.json');
   assert.match(r2.stdout, /지난 설치가 남긴 임시 폴더가 있습니다/);
+  // 반증 13회차 I L13-1 · L13-2: 예전 셋(INT · TERM · HUP) 밖의 끝내는 신호(USR1)도 같은 안내 · 128+10(예전: 안내 없이 끝났다)
+  const e3 = swapEnv();
+  const r3 = runSwap(e3, 'VP_N=0; mv() { VP_N=$((VP_N+1)); if (( VP_N == 3 )); then kill -USR1 $BASHPID; fi; command mv "$@"; }');
+  assert.equal(r3.status, 138, r3.stderr);
+  assert.match(r3.stderr, /런타임 · 앱을 바꾸는 도중 신호\(USR1\)로 멈췄습니다/);
+  assert.doesNotMatch(r3.stdout, /SWAP-END/);
+  // 반증 13회차 I: 안내를 쓸 표준 오류가 끊겨 있어도(읽는 쪽이 끝남) 보낸 신호의 꼴(143)로 끝난다 — 안내 처리가 뒤 신호(PIPE)를 버린다
+  const e4 = swapEnv();
+  const r4 = runSwap(e4, 'exec 2> >(exec true); sleep 0.3; VP_N=0; mv() { VP_N=$((VP_N+1)); if (( VP_N == 3 )); then kill -TERM $BASHPID; fi; command mv "$@"; }');
+  assert.deepEqual([r4.status, r4.signal], [143, null], `PIPE 로 바뀌지 않는다: ${r4.status} ${r4.signal}`);
   // 신호 안내는 교체 구간에만 — 구간 끝에서 푼다
   const swap = strip(region('# 2) Runtime', '# 4) Config'));
-  const set = swap.indexOf("trap 'vp_swap_trap INT 2' INT");
+  // 반증 13회차 I L13-2: 교체 구간도 lib 의 끝내는 신호 표 전부(예전 INT · TERM · HUP 셋) · 구간 끝에서는 자식의 처리(vp_sig_stop)로 되돌린다(예전 'trap -' 는 그 처리까지 지웠을 것)
+  const set = swap.indexOf('\nvp_trap_term_sigs vp_swap_trap\n');
   assert.ok(set > swap.indexOf('vp_stage_tree "$SCRIPT_DIR/app" ./app "앱"') && set < swap.indexOf('mv -T -- ../app "../$VP_BAK_NAME"'), '복사가 끝난 뒤 · ④ 첫 rename 앞에서 건다');
-  assert.ok(swap.indexOf('trap - INT TERM HUP   ') > swap.indexOf('VP_APP_AT=new'), '④ 뒤에 푼다');
+  assert.ok(swap.indexOf('\nvp_trap_term_sigs vp_sig_stop   ') > swap.indexOf('VP_APP_AT=new'), '④ 뒤에 자식의 처리로 되돌린다');
+  assert.doesNotMatch(swap, /\btrap (-|'vp_swap_trap)/, '신호 처리는 표 하나로만(vp_trap_term_sigs) — 낱낱의 trap 줄이 없다');
+  assert.match(shellFn(INSTALL, 'vp_swap_trap'), /^vp_swap_trap\(\) \{\n  local sig="\$1" n="\$2" here="" there=""\n  vp_trap_term_sigs ':'   #[^\n]*\n  set \+e   /, '안내 처리는 먼저 표 전부를 버림(\':\')으로 — 겹쳐 들어오지 않고 첫 신호의 꼴로 끝난다');
 });
 
 /* ── L7 · L8 단위 렌더 ───────────────────────────────────────────────────────────────────────────────── */

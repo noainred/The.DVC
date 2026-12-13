@@ -24,7 +24,8 @@ SERVICE_NAME="vmware-portal"
 PURGE=0
 FORCE=0
 ALLOW_SHARED_PARENT=0
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 반증 13회차 I L13-8: CDPATH 가 내보내져 있으면 상대 폴더로 들어가는 cd 가 그 경로를 한 줄 출력해 SCRIPT_DIR 이 두 줄이 됐다(다시 실행 · 꾸러미 확인이 틀린 경로) — CDPATH 를 비우고 cd 한다.
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 VP_SELF="$SCRIPT_DIR/${BASH_SOURCE[0]##*/}"
 
 while [[ $# -gt 0 ]]; do
@@ -223,7 +224,8 @@ rm -f -- /usr/local/libexec/vmware-portal-firewall-cmd
 # v3.78 보안 서비스(OS 보안 점검) 단위 — 보안 기록(/var/lib/vmware-portal-sec)과 계정(vmportal-sec)은 --purge 일 때만 지운다.
 systemctl disable --now vmware-portal-sec 2>/dev/null || true
 rm -f /etc/systemd/system/vmware-portal-sec.service
-# 반증 11회차 I L7: install.sh 가 단위를 쓰다 끊겨(신호 · 전원) 남긴 임시 파일(.<단위>.XXXXXX)도 지운다 — install.sh 와 같은 함수(release-verify-lib.sh)
+# 반증 11회차 I L7 · 12회차 L-6: install.sh 가 단위를 쓰다 끊겨(신호 · 전원) 남긴 임시 파일 가운데 이 판의 꼴(.<단위>.vp-tmp.XXXXXX)만 지우고, 지난 판의 꼴(.<단위>.XXXXXX)은
+#   관리자 사본과 가를 수 없어 알리기만 한다 — install.sh 와 같은 함수(release-verify-lib.sh vp_unit_tmp_sweep · 반증 13회차 I L13-7: 이 주석이 옛 꼴을 지운다고 적고 있었다)
 for VP_E in "${SERVICE_NAME}.service" vmware-portal-sec.service vmware-portal-rma@.service; do vp_unit_tmp_sweep "/etc/systemd/system/$VP_E"; done
 systemctl daemon-reload
 

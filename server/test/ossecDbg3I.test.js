@@ -17,6 +17,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { libSigText } from './_libSigs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const INSTALL = fs.readFileSync(path.join(ROOT, 'packaging/offline/install.sh'), 'utf8');
@@ -64,7 +65,7 @@ function shellFn(text, name) {
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
 // dbg10 I: vp_enter_child · vp_prefix_parent_ok 는 release-verify-lib.sh 로 옮겼다(uninstall.sh 와 같은 함수 하나) — 구간만 떼어 돌릴 때 그 정의를 붙인다
 const LIBTXT = fs.readFileSync(LIB, 'utf8');
-const SWAP = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${shellFn(LIBTXT, 'vp_enter_child')}\n${region('# 2) Runtime', '# 4) Config')}`;
+const SWAP = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${shellFn(LIBTXT, 'vp_enter_child')}\n${libSigText(LIBTXT)}${region('# 2) Runtime', '# 4) Config')}`;   // 반증 13회차 I: 교체 구간은 lib 의 신호 표를 쓴다(_libSigs.js)
 // 사용자 결정 D1(dbg10): 위 길 판정은 install.sh 맨 앞(서명 확인 · 계정 단계 전)으로 옮겼다 — 그 블록을 그대로 꺼내 구간 앞에 붙인다
 const GATE = (() => { const a = INSTALL.indexOf('\nVP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?\n'); assert.ok(a > 0, '위 길 판정 블록'); return INSTALL.slice(a + 1, INSTALL.indexOf('\nfi\n', a + 1) + 4); })();
 const T = 1764900000;

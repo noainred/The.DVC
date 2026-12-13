@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { libSigText } from './_libSigs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -53,7 +54,7 @@ const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch {
 
 /* ── 2) 3) 런타임 · 앱 교체 ─────────────────────────────────────────────────────────────────────────── */
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
-const SWAP = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${region('# 2) Runtime', '# 4) Config')}`;
+const SWAP = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${libSigText(rd('packaging/offline/release-verify-lib.sh'))}${region('# 2) Runtime', '# 4) Config')}`;   // 반증 13회차 I: 교체 구간은 lib 의 신호 표를 쓴다(_libSigs.js)
 const T = 1764900000;
 /** 옛 런타임 · 앱이 있는 설치 폴더 + 새 꾸러미. shim 은 구간 앞에 끼우는 셸(흉내). */
 function swapEnv() {

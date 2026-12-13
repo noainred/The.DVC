@@ -31,7 +31,7 @@
   `vp_cd_prefix`(장치:inode) · 설정 이전도 마디마다 `vp_enter_child` 뒤 `./파일`. 부모 소유는 전제가 아니라 **검사 후 거부**다(아래 D1).
 - 반증 10회차 I(2026-12-12 — 상세 경위는 `docs/rules/audits.md` 10회차 절):
   - **위 길 판정(D1 · 사용자 결정 '거부 + 우회 인자')**: `vp_prefix_parent_ok` 를 `release-verify-lib.sh` 하나에 두고 install.sh · uninstall.sh 가 함께 쓴다(두 번째 정의 없음 — 시험).
-    아무것도 바꾸기 전(꾸러미 확인 → lib → 위 길 판정 → 포탈 단위 링크 확인 → 잠금 → 서명 확인 → 계정)에 한 번 · root 말고 바꿀 수 있으면 끝 코드 1 · `--allow-shared-parent` 일 때만 알리고 계속.
+    아무것도 바꾸기 전(**정정(13회차 I L13-7) — 지금 순서**: 꾸러미 확인 → lib → 잠금 → 위 길 판정 → 포탈 단위 링크 확인 → 계정 → 서명 확인 · 10회차 판은 위 길 판정 → 단위 링크 → 잠금 → 서명 → 계정이었다 — 아래 '- 순서:' 줄)에 한 번 · root 말고 바꿀 수 있으면 끝 코드 1 · `--allow-shared-parent` 일 때만 알리고 계속.
     첫 설치라 위 폴더가 없으면 가장 가까운 조상을 같은 규칙으로 보고 그 조상에 ACL(`ls -ld` 첫 칸 `+` · SELinux `.` 는 아님)이 있으면 판정 못 함(1). 바로 위 폴더는 sticky 여도 그룹 · 기타 쓰기 금지.
     자동 업그레이드는 install.sh 를 부르지 않고 엣지 배포는 `--prefix` 없이 기본 경로(시험이 고정) — 기본 `/opt/vmware-portal` 은 걸리지 않는다.
   - 잠금: `vp_install_lock`(root 전용 `/run` 자리의 `/run/vmware-portal-install.lock` · `flock -n` · 자리가 링크 · 일반 파일 아님 · 길이 root 전용 아님이면 열지 않음) — 설치 · 제거가 한 번에 하나(L1). flock 이 없으면 멈춤(닫히는 쪽).

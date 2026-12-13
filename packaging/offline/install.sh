@@ -37,7 +37,8 @@ PKG_FILE=""
 MANIFEST_FILE=""
 SKIP_SIG=0
 ALLOW_SHARED_PARENT=0
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 반증 13회차 I L13-8: CDPATH 가 내보내져 있으면 상대 폴더로 들어가는 cd 가 그 경로를 한 줄 출력해 SCRIPT_DIR 이 두 줄이 됐다(다시 실행 · 꾸러미 확인이 틀린 경로) — CDPATH 를 비우고 cd 한다.
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 VP_SELF="$SCRIPT_DIR/${BASH_SOURCE[0]##*/}"
 
 while [[ $# -gt 0 ]]; do
@@ -1024,7 +1025,8 @@ fi
 #   좁은 창이고, 다시 실행하면 새 런타임 · 앱이 놓인다(반증 10회차 재현). 지금 실제로 있는 것만 적고(cwd = 작업 폴더 · '..' = 고정한 설치 폴더) 끝낸다.
 vp_swap_trap() {
   local sig="$1" n="$2" here="" there=""
-  trap - INT TERM HUP
+  vp_trap_term_sigs ':'   # 반증 13회차 I: 안내를 쓰는 동안 온 신호는 버린다 — 첫 신호의 꼴(128+n)로 끝난다(lib vp_sig_stop 과 같은 까닭)
+  set +e                  #   표준 오류가 끊겨 안내 쓰기가 실패해도(EPIPE) set -e 로 1 이 되지 않고 끝까지 간다(위 버림이 없으면 SIGPIPE 로 죽었다)
   if [[ -e ../runtime || -L ../runtime ]]; then here+=" · runtime 있음"; else here+=" · runtime 없음"; fi
   if [[ -e ../app || -L ../app ]]; then here+=" · app 있음"; else here+=" · app 없음"; fi
   if [[ -n "$VP_BAK_NAME" ]] && [[ -e "../$VP_BAK_NAME" || -L "../$VP_BAK_NAME" ]]; then here+=" · 옛 앱 백업 $VP_BAK_NAME 있음"; fi
@@ -1040,7 +1042,8 @@ vp_swap_trap() {
   cd / || true
   exit $((128 + n))
 }
-trap 'vp_swap_trap INT 2' INT; trap 'vp_swap_trap TERM 15' TERM; trap 'vp_swap_trap HUP 1' HUP
+# 반증 13회차 I L13-2: 교체 구간도 끝내는 신호 표 전부(lib VP_TERM_SIGNUMS — 예전 INT · TERM · HUP 셋뿐이라 그 밖의 신호는 안내 없이 끝났다) · 구간 밖은 자식의 처리(vp_sig_stop)로 되돌린다.
+vp_trap_term_sigs vp_swap_trap
 VP_HAD_RT=0; VP_RT_AT=none; VP_APP_AT=none
 if [[ -e ../runtime || -L ../runtime ]]; then VP_HAD_RT=1; VP_RT_AT=old; fi
 if [[ -n "$BAK" ]]; then VP_APP_AT=old; fi
@@ -1095,7 +1098,7 @@ if (( VP_HAD_RT )); then rm -rf -- ./runtime.old || echo "⚠ 옛 런타임($PRE
 if [[ -e ../app.new.install || -L ../app.new.install ]] && mv -T -- ../app.new.install ./stale.app.new.install; then
   rm -rf -- ./stale.app.new.install || true
 fi
-trap - INT TERM HUP   # ④ 끝 — 위 안내는 교체 구간에만
+vp_trap_term_sigs vp_sig_stop   # ④ 끝 — 위 안내는 교체 구간에만(구간 밖은 lib 잠금 함수가 자식에 건 처리)
 cd .. 2>/dev/null && rmdir -- "./${VP_WORK:?}" 2>/dev/null || echo "⚠ 작업 폴더($PREFIX/$VP_WORK)를 지우지 못했습니다 — 확인한 뒤 직접 지우세요(설치는 끝났습니다)." >&2
 cd /
 

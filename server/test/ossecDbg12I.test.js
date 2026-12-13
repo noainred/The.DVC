@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { nsDevMountLines, devState, NS_DEVS } from './_nsDev.js';
+import { nsDevMountLines, devState, NS_DEVS, findWholeDevBinds, repoTestTexts } from './_nsDev.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OFF = path.join(ROOT, 'packaging/offline');
@@ -68,7 +68,8 @@ test('잠금 ③ · ⑤ 정적 — 두 스크립트의 맨 앞 두 줄(처음 �
     // 표지를 지운 줄보다 앞에 바깥 명령이 없다(set · 대입만) — 자식 표지가 이 스크립트가 부르는 프로그램에 넘어가지 않게
     const head = s.slice(0, s.indexOf('unset VP_INSTALL_LOCK_HELD')).split('\n').filter((l) => l.trim() && !l.startsWith('#!'));
     assert.deepEqual(head, ['set -euo pipefail', 'VP_ARGV=("$@")', 'VP_LOCK_HELD_BY="${VP_INSTALL_LOCK_HELD:-}"; '], `${name} — 표지를 지우기 전에 다른 줄이 없다`);
-    assert.match(s, /\nSCRIPT_DIR="\$\(cd "\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)" && pwd\)"\nVP_SELF="\$SCRIPT_DIR\/\$\{BASH_SOURCE\[0\]##\*\/\}"\n/, `${name} — 다시 실행할 자기 경로`);
+    // 반증 13회차 I L13-8: CDPATH 를 비우고 cd(내보낸 CDPATH 로 상대 폴더에 들어가면 cd 가 경로를 출력해 SCRIPT_DIR 이 두 줄이 됐다) — 실행 시험은 ossecDbg13I
+    assert.match(s, /\nSCRIPT_DIR="\$\(CDPATH= cd -- "\$\(dirname -- "\$\{BASH_SOURCE\[0\]\}"\)" && pwd\)"\nVP_SELF="\$SCRIPT_DIR\/\$\{BASH_SOURCE\[0\]##\*\/\}"\n/, `${name} — 다시 실행할 자기 경로`);
     // lib 를 읽은 바로 다음 줄이 잠금(그 앞의 확인은 오류만 낸다 · 그 뒤의 확인은 자식이 잠금 아래에서)
     assert.match(s, /\nsource "\$SCRIPT_DIR\/release-verify-lib\.sh"\nvp_install_lock "\$VP_SELF" "\$\{VP_ARGV\[@\]\}" \|\| exit 1\n/, `${name} — lib 다음 줄이 잠금`);
     assert.equal(s.split('vp_install_lock ').length - 1, 1, `${name} — 잠금은 한 곳`);
@@ -86,7 +87,10 @@ test('잠금 ① · ② · ③ · ⑥ 정적 — lib: 자리는 /run/vmware-port
   assert.ok(fn);
   const body = strip(fn);
   // ② 잠금 자리를 지우거나 옮기거나 비우는 줄이 없다(이 함수에도 · 세 파일 어디에도)
-  assert.doesNotMatch(body, /\b(rm|rmdir|mv|truncate)\b|: >|(^|[^>])>\s*"\$f"/m, '② 잠금 자리를 지우거나 비우지 않는다(여는 것은 이어 쓰기 >> 뿐)');
+  // 반증 13회차 I L13-4: 안내 문구(따옴표 안)에 관리자가 칠 명령(rm -rf -- <폴더>)을 싣는다 — 명령 낱말 검사는 따옴표 안 글을 빼고 한다(셸이 실행하는 낱말만)
+  const bare = body.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  assert.doesNotMatch(bare, /\b(rm|rmdir|mv|truncate)\b/m, '② 잠금 자리를 지우거나 옮기지 않는다');
+  assert.doesNotMatch(body, /: >|(^|[^>])>\s*"\$f"/m, '② 잠금 자리를 비우지 않는다(여는 것은 이어 쓰기 >> 뿐)');
   for (const t of [LIBTXT, INSTALL, UNINSTALL]) assert.doesNotMatch(strip(t), /(rm|rmdir|mv)\b[^\n]*(VP_INSTALL_LOCK_DIR|vmware-portal-install)/, '② 어느 파일도 잠금 자리를 지우지 않는다');
   assert.doesNotMatch(body, /stat -c '%d:%i'|for try in/, '경로 대조 재시도 없음(②로 필요 없다)');
   // ③ 잠금 fd 를 연 뒤의 줄은 정해진 것뿐 — 바깥 명령은 flock 하나 · 자식 다시 실행 줄은 fd 를 닫는다 · 그 뒤 exit
@@ -96,15 +100,23 @@ test('잠금 ① · ② · ③ · ⑥ 정적 — lib: 자리는 /run/vmware-port
   const after = lines.slice(at + 1).map((l) => l.trim()).filter(Boolean);
   const allowed = [
     /^umask "\$um"$/, /^echo "✖ [^"]*" >&2; return 1$/, /^echo "✖ [^"]*" >&2$/, /^echo " {2}\([^"]*\)" >&2$/, /^return 1$/, /^fi$/, /^\}$/,
-    /^if ! flock -n "\$VP_LOCK_FD"; then$/, /^exec \{VP_LOCK_FD\}>&-$/, /^trap ':' INT TERM HUP QUIT$/,
-    /^VP_INSTALL_LOCK_HELD="\$BASHPID:\$VP_LOCK_FD" "\$BASH" -- "\$self" "\$@" \{VP_LOCK_FD\}>&- \|\| rc=\$\?$/, /^exit "\$rc"$/,
+    /^if ! flock -n "\$VP_LOCK_FD"; then$/, /^exec \{VP_LOCK_FD\}>&-$/, /^vp_trap_term_sigs ':'$/,
+    /^VP_INSTALL_LOCK_HELD="\$BASHPID:\$VP_LOCK_FD" "\$BASH" -- "\$self" "\$@" \{VP_LOCK_FD\}>&- \|\| rc=\$\?$/, /^vp_exit_like "\$rc"$/,
   ];
   for (const l of after) assert.ok(allowed.some((re) => re.test(l)), `잠금 fd 를 연 뒤에 정해지지 않은 줄: ${l}`);
   assert.equal(after.filter((l) => /\bflock\b/.test(l)).length, 1, '바깥 명령 flock 은 한 번');
-  assert.ok(after.indexOf('trap \':\' INT TERM HUP QUIT') < after.findIndex((l) => l.startsWith('VP_INSTALL_LOCK_HELD=')), '④ 신호 trap 은 자식을 띄우기 전에');
-  assert.equal(after[after.length - 2], 'exit "$rc"', '부모는 자식의 끝 코드로 끝난다(돌아오지 않는다)');
+  assert.ok(after.indexOf('vp_trap_term_sigs \':\'') < after.findIndex((l) => l.startsWith('VP_INSTALL_LOCK_HELD=')), '④ 신호 trap 은 자식을 띄우기 전에');
+  assert.equal(after[after.length - 2], 'vp_exit_like "$rc"', '부모는 자식의 끝 코드로 끝난다(돌아오지 않는다 — 13회차 L13-5: 신호로 끝났으면 같은 신호로)');
+  // 반증 13회차 I: 잠금 fd 를 쥔 채 부르는 두 함수(vp_trap_term_sigs · vp_exit_like)도 바깥 명령을 부르지 않는다 — PATH 를 비운 셸에서 그대로 돈다
+  //   (바깥 명령이면 'command not found'). lib 를 source 하는 것도 PATH 없이 된다(표 초기화는 내장 trap · kill 만).
+  const np = (tail) => spawnSync('/bin/bash', ['-c', `source ${JSON.stringify(LIB)}\nvp_trap_term_sigs ':'; trap -p TERM USR1 40; vp_trap_term_sigs -; echo "after=$(trap -p TERM)"\n${tail}`], { encoding: 'utf8', env: { PATH: '/nonexistent' } });
+  const n3 = np('vp_exit_like 3');
+  assert.deepEqual([n3.status, n3.stderr], [3, ''], `PATH 없이: ${n3.stdout}${n3.stderr}`);
+  assert.match(n3.stdout, /trap -- ':' SIGTERM\ntrap -- ':' SIGUSR1\ntrap -- ':' SIGRTMIN\+6\nafter=\n/);
+  const n143 = np('vp_exit_like 143');
+  assert.deepEqual([n143.status, n143.signal, n143.stderr], [null, 'SIGTERM', ''], 'PATH 없이 같은 신호로 스스로 끝난다');
   // ⑤ 자식 확인은 파일을 열지 않는다(/proc 의 부모 fd 와 장치:inode)
-  assert.match(body, /if \[\[ -n "\$held" \]\]; then\n\s+hp="\$\{held%%:\*\}"; hfd="\$\{held#\*:\}"\n\s+if \[\[ "\$hp" =~ \^\[0-9\]\+\$ && "\$hfd" =~ \^\[0-9\]\+\$ && "\$hp" == "\$PPID" \]\] && \[\[ "\/proc\/\$hp\/fd\/\$hfd" -ef "\$f" \]\]; then return 0; fi/);
+  assert.match(body, /if \[\[ -n "\$held" \]\]; then\n\s+hp="\$\{held%%:\*\}"; hfd="\$\{held#\*:\}"\n\s+if \[\[ "\$hp" =~ \^\[0-9\]\+\$ && "\$hfd" =~ \^\[0-9\]\+\$ && "\$hp" == "\$PPID" \]\] && \[\[ "\/proc\/\$hp\/fd\/\$hfd" -ef "\$f" \]\]; then vp_trap_term_sigs vp_sig_stop; return 0; fi/);
   assert.ok(body.indexOf('if [[ -n "$held" ]]; then') < body.indexOf('mkdir -m 0700'), '⑤ 자식은 아무것도 만들기 전에 확인하고 돌아간다');
 });
 
@@ -154,6 +166,8 @@ test('잠금 ② — 다른 실행이 쥐고 있으면 1(아무것도 하지 않
   const FD_SCAN_FAIL = `for x in /proc/$$/fd/*; do t="$(readlink "$x" 2>/dev/null || true)"; case "$t" in *install.lock*) echo "LEAK fail \${x##*/} -> $t";; esac; done;`;
   const { f, lk } = fixture(d, `: > ${JSON.stringify(path.join(d, 'ran'))}`, path.join(d, 'lk'), FD_SCAN_FAIL);
   fs.mkdirSync(lk, { mode: 0o700 });
+  // 반증 13회차 I L13-4: 잠금 파일도 root 소유 · 그룹/기타 권한 없음일 때만 연다 — 쥔 쪽(다른 설치)이 만든 꼴(umask 077 → 0600)로 미리 둔다(예전 시험은 umask 022 의 0644 로 만들었다)
+  fs.writeFileSync(path.join(lk, 'install.lock'), '', { mode: 0o600 });
   const held = spawnSync('bash', ['-c', 'exec 9>>"$1"; flock -n 9 || exit 3; bash "$2" 9>&-; echo "rc=$?"', '_', path.join(lk, 'install.lock'), f], { encoding: 'utf8', cwd: '/' });
   assert.match(held.stdout, /^rc=1$/m, held.stdout + held.stderr);
   assert.match(held.stderr, /✖ 다른 install\.sh 또는 uninstall\.sh 가 지금 돌고 있습니다\(잠금 .*install\.lock\) — 그 실행이 끝난 뒤 다시 실행하세요\. 아무것도 바꾸지 않았습니다\./);
@@ -219,7 +233,7 @@ test('잠금 ④ — 부모가 TERM · INT · HUP · QUIT 를 받아도 자식�
   assert.match(run(f).stdout, /FREE/, '부모가 끝나면 잠금이 풀린다');
 });
 
-test('잠금 ③ · ④ — 자식이 SIGKILL 로 죽으면 부모가 곧 끝나(137) 잠금이 풀린다 · 자식의 남은 프로세스가 아니라 부모가 잠금을 쥔다', { skip: SKIP_LOCK }, async () => {
+test('잠금 ③ · ④ — 자식이 SIGKILL 로 죽으면 부모가 곧 끝나(같은 신호 — 13회차 L13-5) 잠금이 풀린다 · 자식의 남은 프로세스가 아니라 부모가 잠금을 쥔다', { skip: SKIP_LOCK }, async () => {
   const d = tmp('lk5');
   const inF = path.join(d, 'in');
   const { f } = fixture(d, `if [[ "\${1-}" == hold ]]; then sleep 30 & : > ${JSON.stringify(inF)}; wait; exit 0; fi\necho FREE`);
@@ -231,7 +245,8 @@ test('잠금 ③ · ④ — 자식이 SIGKILL 로 죽으면 부모가 곧 끝나
   process.kill(kid, 'SIGKILL');
   const t0 = Date.now();
   const r = await p.done;
-  assert.equal(r.code, 137, JSON.stringify(r));
+  // 반증 13회차 I L13-5: 자식이 신호로 끝나면 부모도 같은 신호로 끝난다(예전 기대 r.code 137 — 정상 종료 꼴이었다 · 셸의 $? 는 그대로 137)
+  assert.deepEqual([r.code, r.sig], [null, 'SIGKILL'], JSON.stringify(r));
   assert.ok(Date.now() - t0 < 5000, '곧 끝난다');
   assert.ok(alive(grand), '자식이 남긴 손자는 아직 살아 있다');
   assert.match(run(f).stdout, /FREE/, '손자가 살아 있어도 잠금은 풀렸다(손자는 잠금 fd 를 갖지 않는다 — 옛 판은 손자가 쥐어 잠금이 남았다)');
@@ -292,7 +307,9 @@ test('잠금 ① — 잠금 폴더 · 파일 자리가 링크 · 폴더 아님 �
     prep(up);
     const r = run(f);
     assert.equal(r.status, 1, `${label}: ${r.stdout}${r.stderr}`);
-    assert.match(r.stderr, /잠금 폴더 자리\(.*\)를 root 말고도 바꿀 수 있거나 확인하지 못해/, label);
+    // 반증 13회차 I L13-3: 원시 사유 코드(writable:… · uid:gid 만)가 아니라 사람이 읽는 문장으로
+    assert.match(r.stderr, label === 'nobody 소유' ? /잠금 폴더 자리\(.*\)의 길에 root 가 아닌 소유자가 있어\(uid:gid 65534:65534\)/ : /잠금 폴더 자리\(.*\)를 판정하지 못해 잠금을 두지 않습니다 — .* 를 그룹·기타가 쓸 수 있습니다/, label);
+    assert.doesNotMatch(r.stderr, /\((writable|stat):/, label);
     assert.equal(fs.existsSync(lk), false, `${label} — 폴더를 만들지 않는다`);
   }
 });
@@ -306,7 +323,12 @@ test('잠금 ① — 권한 없는 계정은 잠금 파일 권한과 상관없�
   assert.match(n.stdout, /^denied$/m, n.stdout + n.stderr);
   assert.match(n.stdout, /^cant$/m);
   assert.match(n.stdout, /^nolock$/m, 'flock(1) 로 경로를 줘도 열지 못한다(옛 L-1: setuid 프로그램에 물려준 fd 도 열 수 있어야 생긴다)');
-  // 그 사이에도 root 의 실행은 그대로 잡힌다
+  // 반증 13회차 I L13-4: 그룹/기타 권한이 있는 잠금 파일은 이 스크립트가 둔 꼴이 아니라 root 도 쓰지 않는다(예전 기대: 0666 그대로 0 — 파일 권한은 보지 않았다)
+  const r666 = run(f);
+  assert.equal(r666.status, 1, r666.stdout + r666.stderr);
+  assert.match(r666.stderr, /잠금 파일\(.*\)이 root 소유 · 그룹\/기타 권한 없음이 아닙니다\(소유 uid · 권한: 0 666\)/);
+  // root 0600 으로 돌리면 root 의 실행은 그대로 잡힌다
+  fs.chmodSync(lock, 0o600);
   assert.equal(run(f).status, 0);
 });
 
@@ -337,14 +359,15 @@ test('L-7 — 위 경로(링크를 푼 대상)가 폴더가 아니면: install.s
 });
 
 /* ── L-4 · L-5 하네스 /dev 격리 ──────────────────────────────────────────────────────────────────────── */
-test('L-4 · L-5 정적 — 시험 소스 어디에도 /dev 를 통째로 묶는 줄(rbind · 임시 루트에 bind)이 없다 · 두 통째 실행 하네스가 공용 헬퍼(하나씩 bind + 읽기 전용)를 쓰고 호스트 장치를 앞뒤로 견준다', () => {
+test('L-4 · L-5 정적 — 저장소 시험 어디에도 /dev 를 통째로 묶는 줄이 없다(13회차 L13-6: 꼴 둘이 아니라 뜻으로 — 공용 스윕 findWholeDevBinds · 저장소 시험 전체) · 두 통째 실행 하네스가 공용 헬퍼(하나씩 bind + 읽기 전용)를 쓰고 호스트 장치를 앞뒤로 견준다', () => {
   const dir = path.dirname(fileURLToPath(import.meta.url));
-  for (const n of fs.readdirSync(dir).filter((x) => /\.(m?js)$/.test(x))) {
-    const t = fs.readFileSync(path.join(dir, n), 'utf8');
-    if (n === path.basename(fileURLToPath(import.meta.url))) continue;   // 이 파일은 대역 장치 폴더로 옛 꼴을 일부러 만든다(아래 '단언이 잡는다')
-    assert.doesNotMatch(t, /--rbind\s+["']?\/dev\b/, `${n}: /dev 를 rbind 하지 않는다`);
-    assert.doesNotMatch(t, /mount\s+--bind\s+["']?\/dev["']?\s+["']?\$RT/, `${n}: /dev 를 임시 루트에 통째로 bind 하지 않는다`);
-  }
+  // 반증 13회차 I L13-6: 12회차의 두 정규식(--rbind /dev · mount --bind /dev "$RT…)은 12꼴 가운데 10꼴을 놓쳤고 server/test 만 봤다 — 스윕 표본(양 · 음)은 ossecDbg13I 가 고정한다.
+  //   허용 목록은 표본 자료 하나(fixtures/devBindSweep.json — 시험이 읽기만 하는 자료 · ossecDbg13I 가 '자료뿐' 임을 단언). 이 파일의 대역 장치 옛 꼴('단언이 잡는다')은 경로가 대역 폴더라 걸리지 않는다.
+  const ALLOW = new Set([path.join('server', 'test', 'fixtures', 'devBindSweep.json')]);
+  const files = repoTestTexts(ROOT);
+  assert.ok(files.length > 1000 && files.some((f) => f.rel.startsWith(`web${path.sep}`)) && files.some((f) => f.rel.startsWith(`pyportal${path.sep}`)), `저장소 시험 전체를 본다(${files.length})`);
+  const hits = files.filter((f) => !ALLOW.has(f.rel)).flatMap((f) => findWholeDevBinds(f.text).map((h) => `${f.rel}:${h.line} ${h.why} — ${h.text}`));
+  assert.deepEqual(hits, [], `/dev 를 통째로 묶는 줄:\n${hits.join('\n')}`);
   for (const n of ['ossecDbg6I.test.js', 'ossecDbg10I.test.js']) {
     const t = fs.readFileSync(path.join(dir, n), 'utf8');
     assert.match(t, /import \{ nsDevMountLines, devState \} from '\.\/_nsDev\.js';/, n);
