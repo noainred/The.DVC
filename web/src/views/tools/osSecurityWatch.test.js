@@ -482,6 +482,19 @@ describe('osSecurityWatch (c) 정지 대상 선택 — 서버가 그 POST 의 �
     w.do('wait 30000', 'tick', 'svc ok r6:2'); expect(W.pickPending(w.s)).toBe(true);
     w.do('wait 30000', 'tick', 'svc ok r6:3'); expect(w.s.pick).toEqual({ on: true, wait: null, lapsed: 'unseen' });
   });
+  it('P4 · I13 — 확인 중(I13)과 선택의 기다림이 겹치면 확인 시계(짧은 간격)가 먼저 — 그 읽기의 응답이 기다림도 정한다 · 확인이 풀리면 선택 시계', () => {
+    // W12-5 의 I12 예외 길로 확인 중을 만든 뒤(끝 처리 전에 보낸 세우는 중이 가장 새 응답 · 새로 읽기 실패) 선택을 실은 지금 점검의 응답을 잃음
+    const d = new Drive();
+    d.do('open', 'base ok r1:5', 'svc ok r1:6', 'tick', 'svc 500', 'tick', 'svc 500', 'tick', 'base ok -', 'svc ok *', 'base 500', 'svc 500');
+    expect([W.unsettled(d.s), plan(d.s)]).toEqual([true, 'check:3000']);
+    d.do('pick on', 'post', 'late 0');
+    expect(d.outPaths()).toEqual(['svc']);
+    d.do('svc 500');
+    expect([W.unsettled(d.s), W.pickPending(d.s), plan(d.s)]).toEqual([true, true, 'check:3000']);
+    // 확인 읽기가 안 돎을 보이면 확인은 풀리고 선택 시계가 걸린다
+    d.do('tick', 'base ok -', 'svc ok -');
+    expect([W.unsettled(d.s), W.pickPending(d.s), plan(d.s)]).toEqual([false, true, `pick:${W.PICK_SETTLE_MS}`]);
+  });
   it('P3 — 사람이 선택을 바꾸면 기다림을 내린다(그 뒤 증거로 사람의 새 선택을 풀지 않음) · 대상 하나 다시 점검은 선택 · 표지를 싣지도 기다림을 바꾸지도 않는다', () => {
     const d = picked('run 0', 'svc ok -', 'pick off', 'pick on');
     expect(d.s.pick).toEqual({ on: true, wait: null, lapsed: false });
