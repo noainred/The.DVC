@@ -7,7 +7,7 @@
  *  - 503 본문에도 detail · canWrite 가 실린다 — 탭은 잠긴 채 보인다(점검 o4 · f5).
  *  - 수 입력은 친 글자를 그대로 두고 판정만 한다(점검 o14 · f14: 'NaN' · '0' 이 칸에 찍혔다). 범위는 API 값(없으면 정수만 본다).
  */
-import { withUnit, endedLine } from './osSecurityText.js';
+import { withUnit, endedLine, pickRunSeenText } from './osSecurityText.js';
 import { writeOutcome } from '../../writeOutcome.js';
 
 /** 503 본문이 보안 서비스 사유(응답 없음 · 설치 필요)인가 — 그 밖의 503(포탈 재시작 · 앞단 프록시)은 일반 오류다(반증 R16). */
@@ -40,11 +40,13 @@ export function msgPlace(msg, { tab, targetSel }) {
   return 'main';
 }
 /**
- * 화면에 보일 알림 — 지금 점검 알림(seq 가 있음)의 수명은 상태 기계(osSecurityWatch notice)만 정한다(반증 8회차 — 화면이 묶던 7회차 판이 W8-1 · W8-2 를 만들었다):
- * 상태 기계의 알림이 같은 번호일 때만 보이고, 그 회차가 이미 끝났으면 글 끝에 그 사실을 붙인다(W7-1 · W8-3 — 되살아나면 떼어진다). 그 밖의 알림(거절 · 오류)은 그대로.
+ * 화면에 보일 알림 — 지금 점검 알림(seq 가 있음)의 수명은 상태 기계(osSecurityWatch notice · unk)만 정한다(반증 8회차 — 화면이 묶던 7회차 판이 W8-1 · W8-2 를 만들었다):
+ * 상태 기계의 알림이 같은 번호일 때만 보이고, 그 회차가 이미 끝났으면 글 끝에 그 사실을 붙인다(W7-1 · W8-3 — 되살아나면 떼어진다).
+ * 결과를 모르는 지금 점검의 알림(unk)은 서버가 그 POST 의 표지를 가진 회차를 보이면 '시작한 것을 확인했습니다' 로 바뀐다(반증 13회차 W13-3). 그 밖의 알림(거절 · 오류)은 그대로.
  */
-export function shownMsg(msg, notice) {
+export function shownMsg(msg, notice, unk = null) {
   if (!msg || msg.seq == null) return msg;
+  if (unk && unk.seq === msg.seq) return unk.seen ? { ...msg, tone: 'ok', text: pickRunSeenText(unk.seen.released === true) } : msg;
   if (!notice || notice.seq !== msg.seq) return null;
   return notice.endedAlready ? { ...msg, text: endedLine(msg.text, notice.kind) } : msg;
 }
@@ -52,6 +54,24 @@ export function shownMsg(msg, notice) {
 export function msgText(msg, place) {
   if (!msg) return '';
   return place === 'main' && msg.from != null && typeof msg.fromName === 'string' && msg.fromName ? `${msg.fromName} — ${msg.text}` : msg.text;
+}
+
+/**
+ * 주기 점검 설정 저장(op 'schedule')의 결과를 모른 뒤 다시 읽은 설정(cfg — GET /settings 의 config)이 보낸 값(sent — 그 PUT 의 enabled · schedule · concurrency ·
+ * targetTimeoutSec)과 같은가 — 'same' | 'differs' | null(견줄 수 없음 — 보낸 값 · 서버 값이 없음). 반증 13회차 W13-4.
+ */
+export function schedCompare(sent, cfg) {
+  if (!sent || typeof sent !== 'object' || !cfg || typeof cfg !== 'object' || !cfg.schedule || typeof cfg.schedule !== 'object') return null;
+  const same = cfg.enabled === sent.enabled && cfg.schedule.weekday === sent.schedule?.weekday && cfg.schedule.hour === sent.schedule?.hour
+    && cfg.concurrency === sent.concurrency && cfg.targetTimeoutSec === sent.targetTimeoutSec;
+  return same ? 'same' : 'differs';
+}
+/** 주기 칸(화면의 편집 값 — 수 칸은 글자)이 보낸 값과 같은가 — 결과를 모른 뒤 칸을 더 고쳤는지(그러면 '저장하지 않은 바꿈' 은 남는다). */
+export function schedSameAsSent(sched, sent) {
+  if (!sched || !sent) return false;
+  const num = (t) => (/^\d{1,7}$/.test(String(t ?? '').trim()) ? Number(String(t).trim()) : null);
+  return sched.enabled === sent.enabled && sched.weekday === sent.schedule?.weekday && sched.hour === sent.schedule?.hour
+    && num(sched.concurrency) === sent.concurrency && num(sched.targetTimeoutSec) === sent.targetTimeoutSec;
 }
 
 /** 상세 저장 성공 응답의 새 판(rev)을 바로 쓴다(반증 R5 — 다시 읽기 전 두 번째 저장이 옛 판으로 가 409). */

@@ -491,3 +491,46 @@ describe('반증 11회차 W11-1 · W11-4 · W11-6 — 정지 대상 선택을 �
   });
 });
 
+
+describe('반증 13회차 — W13-3 모름 알림(unk) · W13-4 주기 설정 견줌', () => {
+  it('W13-3 shownMsg — 모름 알림은 상태 기계 unk 의 번호일 때만 · 서버가 그 표지의 회차를 보이면 확인 글(ok) · 푼 사건이면 그 사실 · 번호가 다르면 notice 규칙', () => {
+    const m = { tone: 'warn', seq: 7, text: '응답이 늦거나 연결이 끊겨 점검을 시작했는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.' };
+    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: null })).toBe(m);
+    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: { released: true } })).toEqual({ tone: 'ok', seq: 7, text: '응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.' });
+    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: { released: false } }).text).toBe('응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다.');
+    expect(S.shownMsg(m, null, null)).toBeNull('새 POST 가 치운 모름 알림');
+    expect(S.shownMsg(m, null, { seq: 8, ref: null, seen: null })).toBeNull('다른 지금 점검의 모름 알림');
+    expect(S.shownMsg(m, { seq: 7, kind: 'run', endedAlready: false }, { seq: 8, ref: null, seen: null })).toBe(m, 'notice 번호가 같으면 그 규칙');
+  });
+  it('W13-3 상태 기계 — 결과 모름이면 unk(그 POST 의 표지 · 선택을 실은 POST 만) · 그 표지의 회차를 보이면 확인함 · 새 POST 가 치움 · 선택 없는 POST 는 표지가 없어 확인되지 않음', () => {
+    const d = new Drive(); d.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0');
+    expect(d.s.unk).toEqual({ seq: d.s.noticeSeq, ref: 'kitref0001', seen: null });
+    d.do('svc ok r5:2!');
+    expect([d.s.unk.seen, d.s.pick.on]).toEqual([{ released: true }, false]);
+    d.do('post'); expect(d.s.unk).toBeNull();
+    const n = new Drive(); n.do('open', 'base ok -', 'svc ok -', 'run 0');
+    expect(n.s.unk).toEqual({ seq: n.s.noticeSeq, ref: null, seen: null });
+    n.do('svc ok r5:2'); expect(n.s.unk.seen).toBeNull();
+    // 사람이 그 사이 선택을 바꿨으면 풀지 않고(P3) 시작한 사실만 확인
+    const t = new Drive(); t.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0', 'svc 0', 'pick off', 'pick on', 'reload', 'base ok r5:2!');
+    expect([t.s.unk.seen, t.s.pick.on]).toEqual([{ released: false }, true]);
+    // 202 · 409 는 결과를 안다 — unk 없음 · 알림 번호는 notice 와 함께 센다(겹치지 않게)
+    const k = new Drive(); k.do('open', 'base ok -', 'svc ok -', 'run 0'); const s0 = k.s.unk.seq;
+    k.do('svc ok -', 'run 409 nt'); expect(k.s.unk).toBeNull();
+    k.do('run 202 r9'); expect(k.s.notice.seq).toBeGreaterThan(s0);
+  });
+  it('W13-4 schedCompare · schedSameAsSent — 다섯 칸이 모두 같아야 같음 · 견줄 수 없으면 null · 칸 글자는 정수로 읽음', () => {
+    const sent = { op: 'schedule', enabled: true, schedule: { weekday: 2, hour: 3 }, concurrency: 4, targetTimeoutSec: 120 };
+    const cfg = { rev: 5, enabled: true, schedule: { weekday: 2, hour: 3 }, concurrency: 4, targetTimeoutSec: 120, vcenters: {} };
+    expect(S.schedCompare(sent, cfg)).toBe('same');
+    for (const [k, v] of [['enabled', false], ['concurrency', 5], ['targetTimeoutSec', 121], ['concurrency', '4']]) expect(S.schedCompare(sent, { ...cfg, [k]: v }), k).toBe('differs');
+    expect(S.schedCompare(sent, { ...cfg, schedule: { weekday: 3, hour: 3 } })).toBe('differs');
+    expect(S.schedCompare(sent, { ...cfg, schedule: { weekday: 2, hour: 4 } })).toBe('differs');
+    for (const [a, b] of [[null, cfg], [sent, null], [sent, { enabled: true }], [sent, { ...cfg, schedule: 'x' }]]) expect(S.schedCompare(a, b)).toBeNull();
+    const form = { enabled: true, weekday: 2, hour: 3, concurrency: ' 4 ', targetTimeoutSec: '120' };
+    expect(S.schedSameAsSent(form, sent)).toBe(true);
+    for (const [k, v] of [['enabled', false], ['weekday', 1], ['hour', 2], ['concurrency', '5'], ['concurrency', '4x'], ['targetTimeoutSec', '']]) expect(S.schedSameAsSent({ ...form, [k]: v }, sent), `${k}=${v}`).toBe(false);
+    expect(S.schedSameAsSent(null, sent)).toBe(false);
+    expect(S.schedSameAsSent(form, null)).toBe(false);
+  });
+});

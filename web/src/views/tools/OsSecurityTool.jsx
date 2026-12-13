@@ -23,13 +23,14 @@ import {
   notInstalledTitle, notInstalledAction, downText, isVersionMismatch, svcVersionMismatch, noScoreText, runStartedText, noTargetsText, requestedCount, RELOADING_TEXT,
   exceptionUntilText, ratioText, judgedText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
   runStateText, busyText, retryStoppedText, lifeBasisText, itemBasisText, prunedText, expiredKeepText, svcDiagText, sharedParentText,
-  prevScoreText, historyEntryText, resumeText, writeFailText,
+  prevScoreText, historyEntryText, resumeText, writeFailText, retryTail, schedSettledText,
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
   syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, shownMsg, runBody, writeFailed, runLocked, settingsOutcome, runOutcome, pickRef,
+  schedCompare, schedSameAsSent,
 } from './osSecurityState.js';
-import { initWatch, reduce, timerPlan, runView, pickPending } from './osSecurityWatch.js';
+import { initWatch, reduce, timerPlan, runView, pickPending, runRetryOf } from './osSecurityWatch.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
 import './osSecurity.css';
 
@@ -140,6 +141,7 @@ export default function OsSecurityTool() {
       // 409 no-targets · 모름 → 진행 조회 한 번 · 선택을 실은 POST 의 202 → 풂). 화면은 글만 그 알림 번호에 둔다
       const st = send({ type: 'run', status: r.status, data: r.data, redirected: !!r.redirected });
       const seq = st && st.notice ? st.notice.seq : null;   // 이 응답이 세운 알림(post 가 앞 알림을 치웠다)
+      const useq = st && st.unk ? st.unk.seq : null;        // 결과 모름 알림 — 서버가 그 POST 의 표지를 가진 회차를 보이면 상태 기계가 '확인함' 으로 바꾼다(W13-3)
       if (o === 'ok') setMsg({ tone: 'ok', seq, from, fromName, text: runStartedText(r.data, requested) });
       else {
         // no-targets 는 그 요청의 사유로(다른 VM 수 '요청하지 않음 N' 을 싣지 않는다 — W3-8) · 세우는 중의 409 busy 는 띠와 같은 말로(W6-3) · 그 밖은 서버 글 ·
@@ -148,7 +150,7 @@ export default function OsSecurityTool() {
         const nt = is409 && r.data?.error === 'no-targets' ? noTargetsText(r.data, requested) : null;
         const text = nt || (is409 ? busyText(r.data) : null) || writeFailText(r, o, '점검을 시작했는지');
         const busy = is409 && r.data?.error === 'busy';
-        setMsg({ tone: o === 'unknown' ? 'warn' : 'bad', seq: busy ? seq : null, from, fromName, text });
+        setMsg({ tone: o === 'unknown' ? 'warn' : 'bad', seq: busy ? seq : o === 'unknown' ? useq : null, from, fromName, text });
       }
     } finally { setRunBusy(false); }
   }, [send]);
@@ -171,7 +173,9 @@ export default function OsSecurityTool() {
   if (!base && !down) return <Loading label="OS 보안 점검을 읽는 중" />;
   const ov = base?.overview;
   const last = headRun(ov?.lastRun, null);
-  const live = shownMsg(msg, w.notice);         // 지금 점검 알림은 상태 기계의 notice 가 살아 있을 때만(끝 · 오류 상자 · 바뀜이면 사라짐)
+  // 마지막 회차에 '정지 대상도 다시 시도' 가 실렸나 — 보안 서비스의 회차 기록에는 그 칸이 없어 실행기 칸(running · last · recentRefs)에서 같은 id 로(사용자 결정 3 · 없으면 표지 없음)
+  const lastRetry = runRetryOf(w, ov?.lastRun);
+  const live = shownMsg(msg, w.notice, w.unk);  // 지금 점검 알림은 상태 기계의 notice · unk 가 살아 있을 때만(끝 · 오류 상자 · 바뀜이면 사라짐 · 모름은 확인되면 바뀜)
   const place = msgPlace(live, { tab, targetSel });
   const downLine = downText(down);
   return (
@@ -183,7 +187,7 @@ export default function OsSecurityTool() {
         </div>
         <div className="oss-actions">
           {/* 도는 중이면 지금 회차(진행 띠와 같은 말 — runStateText) · 끝난 회차는 '마지막 회차' + 대상 수(한 대상 재점검이 '전 대상 점검' 으로 읽히지 않게) */}
-          {rt ? <span className="oss-dim">{rt.head}</span> : last && <span className="oss-dim">{last.label} {fmtTime(last.run.started)} · {triggerText(last.run.trigger)}{last.tail}</span>}
+          {rt ? <span className="oss-dim">{rt.head}</span> : last && <span className="oss-dim">{last.label} {fmtTime(last.run.started)} · {triggerText(last.run.trigger)}{retryTail(lastRetry)}{last.tail}</span>}
           <button type="button" className="btn" onClick={reloadAll}>다시 읽기</button>
           {canWrite && <label className="oss-check"><input type="checkbox" checked={w.pick.on} disabled={runLock} onChange={(e) => send({ type: 'pick', on: e.target.checked })} />정지 대상도 다시 시도</label>}
           {canWrite && <button type="button" className="btn primary" disabled={runLock} onClick={() => startRun()} title={down ? downLine : rt ? rt.title : runBusy ? '보내는 중입니다' : '전 법인의 직접 수집 VM 을 지금 점검합니다'}>{runBusy ? '보내는 중…' : '지금 점검'}</button>}
@@ -214,7 +218,7 @@ export default function OsSecurityTool() {
       <div className="oss-tabs" role="tablist">
         {tabs.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`oss-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
       </div>
-      {tab === 'overview' && (ov ? <Overview ov={ov} vcName={vcName} running={rv?.kind === 'run' ? rv.run : rv ? { id: rv.id } : null} /> : <p className="oss-dim">{notInst ? downLine : `${downLine} 그동안 전체 현황을 볼 수 없습니다.`}</p>)}
+      {tab === 'overview' && (ov ? <Overview ov={ov} vcName={vcName} running={rv?.kind === 'run' ? rv.run : rv ? { id: rv.id } : null} lastRetry={lastRetry} /> : <p className="oss-dim">{notInst ? downLine : `${downLine} 그동안 전체 현황을 볼 수 없습니다.`}</p>)}
       {/* 한 번 연 탭은 숨겨 둔다 — 탭을 옮겨도 저장하지 않은 편집 · 열린 폼 · 거르기가 남는다(반증 R14). 숨긴 탭은 새로 읽기 번호를 따라가지 않는다(keyOf). */}
       {shown('targets') && detail && <div className="oss-pane" hidden={tab !== 'targets'}><Targets vcName={vcName} disabled={!!down} canWrite={canWrite} running={running} runTitle={rt?.title} runBusy={runBusy} onRun={startRun} onChanged={onChanged} limits={ov?.limits} reloadKey={keyOf('targets')} sel={targetSel} setSel={setTargetSel} runMsg={place === 'detail' ? live : null} /></div>}
       {shown('checks') && <div className="oss-pane" hidden={tab !== 'checks'}><Checks detail={detail} catalog={info?.catalog || []} vcName={vcName} disabled={!!down} downLine={downLine} reloadKey={keyOf('checks')} /></div>}
@@ -224,7 +228,7 @@ export default function OsSecurityTool() {
   );
 }
 
-function Overview({ ov, vcName, running }) {
+function Overview({ ov, vcName, running, lastRetry }) {
   const t = ov.totals;
   return (
     <div className="oss-grid">
@@ -237,7 +241,7 @@ function Overview({ ov, vcName, running }) {
         <div className="oss-kpi"><span className="l">지난 점검 대비</span><b>{avgDeltaText(ov.delta)}</b><span className="s">두 번 판정된 대상의 평균 변화</span></div>
       </div>
       {(t.excluded > 0 || t.gone > 0) && <p className="oss-dim">위 수에는 {[t.excluded > 0 ? `점검에서 뺀 대상 ${n(t.excluded)}대` : null, t.gone > 0 ? `지금 점검 범위 밖(${GONE_TEXT}) ${n(t.gone)}대` : null].filter(Boolean).join('와 ')}를 넣지 않았습니다 — 대상별 화면의 상태 거르기로 볼 수 있습니다.</p>}
-      {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}{lastRunTail(ov.lastRun, running)}{resumeText(ov.lastRun, running)}{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ''}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}{typeof ov.lastRun.note === 'string' && ov.lastRun.note.trim() ? ` · ${ov.lastRun.note}` : ''}</p>}
+      {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}{retryTail(lastRetry)}{lastRunTail(ov.lastRun, running)}{resumeText(ov.lastRun, running)}{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ''}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}{typeof ov.lastRun.note === 'string' && ov.lastRun.note.trim() ? ` · ${ov.lastRun.note}` : ''}</p>}
       <section className="oss-card">
         <h3>vCenter 별 <span className="oss-dim">점수 낮은 순</span></h3>
         {ov.byVcenter.length ? (
@@ -506,22 +510,34 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
   const [ext, setExt] = useState(null);   // { id, reason, days }
   const [loading, setLoading] = useState(false);   // 새로 읽는 중 — 그동안 쓰기 버튼을 잠근다(숨긴 탭에서 돌아와 옛 판으로 409 — 반증 2회차 N2)
   const seq = useRef(0);
+  // 결과를 모르는 주기 설정 저장의 보낸 값 — 다음에 읽힌 설정과 견줘 '저장하지 않은 바꿈' · 모름 글을 바로잡는다(반증 13회차 W13-4 — 한 번 견주고 비운다)
+  const unknownSched = useRef(null);
+  const schedNow = useRef(null); schedNow.current = sched;   // 읽기가 끝난 때의 칸(그 뒤에 더 고쳤나 — load 는 칸이 바뀌어도 다시 만들지 않는다)
   const load = useCallback(async () => {
     const my = ++seq.current;
     setLoading(true);
     const r = await readJson('/tools/os-security/settings');
     if (my !== seq.current) return;
     setLoading(false);
-    if (r.ok) { setS(r.j); setErr(null); if (!editedRef.current) setSched(schedOf(r.j.config)); }
-    else { setS(null); setErr(errorText(r)); }
+    if (r.ok) {
+      setS(r.j); setErr(null);
+      const sent = unknownSched.current; const cmp = schedCompare(sent, r.j?.config);
+      if (cmp) {
+        unknownSched.current = null;
+        const later = cmp === 'same' && editedRef.current && !schedSameAsSent(schedNow.current, sent);
+        if (cmp === 'same' && !later) { editedRef.current = false; setEdited(false); }
+        setNote({ tone: cmp === 'same' ? 'ok' : 'warn', text: schedSettledText(cmp, { later, cfg: r.j.config, offsetMin: r.j.offsetMin }) });
+      }
+      if (!editedRef.current) setSched(schedOf(r.j.config));
+    } else { setS(null); setErr(errorText(r)); }
   }, []);
   useEffect(() => { load(); }, [load, reloadKey]);
   const editSched = useCallback((patch) => { editedRef.current = true; setEdited(true); setSched((x) => ({ ...x, ...patch })); }, []);
-  const revertSched = useCallback(() => { editedRef.current = false; setEdited(false); if (s?.config) setSched(schedOf(s.config)); }, [s]);
+  const revertSched = useCallback(() => { editedRef.current = false; setEdited(false); unknownSched.current = null; if (s?.config) setSched(schedOf(s.config)); }, [s]);
   const busyRef = useRef(false);
   const put = useCallback(async (req, okText, { schedule = false } = {}) => {
     if (busyRef.current || !s?.config) return false;
-    busyRef.current = true; setSaving(true); setNote(null);
+    busyRef.current = true; setSaving(true); setNote(null); unknownSched.current = null;
     try {
       const r = await sendJsonStatus('/tools/os-security/settings', 'PUT', { req: { ...req, rev: s.config.rev } }).catch(writeFailed);
       const o = settingsOutcome(r);   // writeOutcome 한 벌(반증 12회차 W12-2 — 앞단이 303 으로 넘긴 PUT 이 같은 주소의 GET 200 을 받아 '저장했습니다' 가 떴다)
@@ -533,7 +549,8 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
         onChanged?.();   // 전체 현황 · 이 탭을 다시 읽는다(새로 읽기 번호)
         return true;
       }
-      // 결과를 모르면 편집 · 폼을 두고(저장하지 않은 바꿈 표시도) 성공 글을 쓰지 않는다 — 다시 읽기로 확인
+      // 결과를 모르면 편집 · 폼을 두고(저장하지 않은 바꿈 표시도) 성공 글을 쓰지 않는다 — 다시 읽기로 확인(주기 설정이면 다음 읽기가 보낸 값과 견준다 — W13-4)
+      if (o === 'unknown' && schedule) unknownSched.current = req;
       setNote({ tone: o === 'unknown' ? 'warn' : 'bad', text: writeFailText(r, o, '저장됐는지') });
       if (r.status === 409) await load();
       return false;

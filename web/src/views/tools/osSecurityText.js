@@ -158,6 +158,24 @@ export const RELOADING_TEXT = '새로 읽는 중입니다 — 끝나면 저장�
 /** 주기 문구 — 시각은 포탈 시각(서버 PORTAL_TZ_OFFSET_MIN — offsetMin). 이름은 공용 portalTimeLabel('한국 시각' · 'UTC±h'). */
 export const scheduleText = (cfg, offsetMin) => (cfg?.enabled ? `매주 ${WEEKDAYS[cfg.schedule?.weekday] ?? '?'}요일 ${String(cfg.schedule?.hour ?? '?').padStart(2, '0')}시(${portalTimeLabel(offsetMin)})` : '꺼짐 — 주기 점검을 돌리지 않습니다');
 export const triggerText = (t) => (t === 'schedule' ? '주기' : t === 'manual' ? '수동' : '—');
+/** 주기 점검 설정의 저장값 한 줄(켜짐 · 요일 · 시각 · 동시에 점검 · 대상 하나 시한) — 카드 머리(scheduleText)는 켜짐 · 요일 · 시각만 보여 나머지 저장값은 보이지 않았다. 값이 없으면 '—'. */
+export function schedValueText(cfg, offsetMin) {
+  const sc = cfg && typeof cfg === 'object' ? cfg.schedule : null;
+  const day = Number.isSafeInteger(sc?.weekday) ? WEEKDAYS[sc.weekday] : undefined;
+  const hr = Number.isSafeInteger(sc?.hour) && sc.hour >= 0 && sc.hour < 24 ? `${String(sc.hour).padStart(2, '0')}시` : '—';
+  const on = cfg?.enabled === true ? '켜짐' : cfg?.enabled === false ? '꺼짐' : '—';
+  return `자동 점검 ${on} · ${day ? `${day}요일` : '—'} ${hr}(${portalTimeLabel(offsetMin)}) · 동시에 점검 ${withUnit(cfg?.concurrency, '')} · 대상 하나 시한 ${withUnit(cfg?.targetTimeoutSec, '초')}`;
+}
+/**
+ * 주기 점검 설정 저장의 결과를 모른 뒤(쓰기 '모름') 다시 읽은 서버 값을 보낸 값과 견준 글(반증 13회차 W13-4 — '다시 읽기로 지금 값을 확인하세요' 대로 다시 읽어도
+ * 칸은 고친 값 · '저장하지 않은 바꿈이 있습니다' 가 남아 저장됐는지 보이지 않았다). cmp: osSecurityState schedCompare 의 'same' | 'differs'.
+ * later: 같을 때 그 뒤에 칸을 더 고쳤나(그 칸은 저장하지 않은 바꿈으로 남는다) · cfg · offsetMin: 다를 때 보일 서버 값.
+ * 다르다고 '저장되지 않았다' 고 쓰지 않는다 — 저장된 뒤 다른 사람이 바꿨을 수도 있다(지금 서버 값만 사실로).
+ */
+export function schedSettledText(cmp, { later = false, cfg = null, offsetMin = null } = {}) {
+  if (cmp === 'same') return `다시 읽은 서버 값이 보낸 주기 점검 설정과 같습니다 — 저장돼 있습니다.${later ? ' 그 뒤에 고친 칸은 아직 저장하지 않았습니다.' : ''}`;
+  return `다시 읽은 서버 값이 보낸 주기 점검 설정과 다릅니다 — 지금 서버 값: ${schedValueText(cfg, offsetMin)}. 칸은 고친 값 그대로입니다(저장하지 않은 바꿈).`;
+}
 /** 빼기 · 예외의 기한 상태 — 날짜가 지나도 저절로 다시 넣지 않는다(결정 24). */
 export function untilState(until, now) {
   const u = numOrNull(until);
@@ -256,6 +274,12 @@ export function headRun(lastRun, running) {
   const tail = planned == null ? '' : ` · 대상 ${withUnit(planned, '대')}`;
   return { label: lastRun.finished ? '마지막 회차' : '마지막 회차 시작(끝 기록 없음)', run: lastRun, tail };
 }
+/**
+ * 회차 표지 '정지 대상도 시도'(사용자 결정 3 · 반증 13회차) — 그 회차에 '정지 대상도 다시 시도' 가 실렸다(서버 값 retryStopped === true · 계약 C8). 진행 띠 · 머리 ·
+ * 마지막 회차 줄에 붙인다. 칸이 없거나 false 면 ''(지금처럼 — 건너뛴 수는 회차 노트가 말한다).
+ */
+export const RETRY_MARK = '정지 대상도 시도';
+export const retryTail = (v) => (v === true ? ` · ${RETRY_MARK}` : '');
 /** 진행 상태 글의 낱말 — 띠 · 머리 · '지금 점검' 설명 · 409 알림이 같은 말을 쓰게 한 곳에(반증 6회차 W6-3). */
 export const STARTING_TEXT = '회차를 세우는 중입니다';
 export const UNKNOWN_HEAD = '지금 도는 회차(진행 상태를 아직 읽지 못함)';
@@ -274,8 +298,8 @@ export function runStateText(rv, fmt) {
   if (rv.kind === 'run') {
     const h = headRun(null, rv.run);
     return {
-      band: `점검 중 · ${triggerText(rv.run.trigger)} · 시작 ${fmt(rv.run.started)}${runCountText(rv.run)}${staleTail('진행 수는')}`,
-      head: `${h.label} ${fmt(rv.run.started)} · ${triggerText(rv.run.trigger)}${h.tail}`,
+      band: `점검 중 · ${triggerText(rv.run.trigger)}${retryTail(rv.run.retryStopped)} · 시작 ${fmt(rv.run.started)}${runCountText(rv.run)}${staleTail('진행 수는')}`,
+      head: `${h.label} ${fmt(rv.run.started)} · ${triggerText(rv.run.trigger)}${retryTail(rv.run.retryStopped)}${h.tail}`,
       title: BUSY_TITLE,
     };
   }
@@ -418,11 +442,12 @@ export function errorText(e) {
 /**
  * '정지 대상도 다시 시도'(10회차 C4 — 사용자 결정 '정지 VM 은 기본 건너뜀')를 고른 동안 보이는 글. 고르지 않았으면 '' —
  * 건너뛴 수는 회차 노트가 말한다('멈춘 VM N개는 건너뜀'). 모바일에는 title 이 없어 글로 둔다.
- * 고른 것은 **누르는 다음 전체 점검 한 번**에만 실린다 — 서버가 그 선택을 실은 회차를 시작한 것을 화면이 확인하면(202 · 그 뒤 진행 조회가 보인 회차) 풀어
- * 기본(건너뜀)으로 돌아간다(반증 11회차 W11-1 · 12회차 W12-1: 202 만 보던 11회차 판은 응답을 잃으면 선택을 남겨 다음 전체 점검에 또 실었다). 시작하지 못했으면
- * (겹침 · 서비스 없음) 고른 채 남는다. pending: 그 선택을 실은 지금 점검의 결과를 아직 모른다(응답을 잃음 — 서버가 그 회차를 보이면 풀린다 · 자동으로 다시 보내지 않는다).
- * lapsed: 기다림의 시한까지 증거가 없어 기다림을 내렸다(osSecurityWatch P4 — 선택은 남김 · 시간 숫자는 쓰지 않는다) — 'unseen' 읽힌 응답들이 그 회차를 보이지 않음
- * (시작하지 않은 것으로 보임 · 확인한 것은 아니다) · 'unread' 진행 상태를 하나도 읽지 못함(시작했는지 모른다 — '보입니다' 라고 쓰지 않는다).
+ * 고른 것은 **누르는 다음 전체 점검 한 번**에만 실린다 — 서버가 그 선택을 실은 회차를 시작한 것을 화면이 확인하면(202 · 그 뒤 응답이 보인 회차 — 이 화면이 보낸
+ * 표지로) 풀어 기본(건너뜀)으로 돌아간다(반증 11회차 W11-1 · 12회차 W12-1 · 13회차 W13-1: 시한으로 내린 뒤 · 다시 누른 409 뒤에 닿은 증거로도 푼다). 시작하지
+ * 못했으면(겹침 · 서비스 없음) 고른 채 남는다. pending: 그 선택을 실은 지금 점검의 결과를 아직 모른다(응답을 잃음 — 서버가 그 회차를 보이면 풀린다 · 자동으로 다시
+ * 보내지 않는다). lapsed: 기다림의 시한까지 증거가 없어 기다림을 내렸다(osSecurityWatch P4 — 선택은 남김 · 시간 숫자는 쓰지 않는다) — 'unseen' 시한 뒤에 보낸
+ * 읽기의 본문이 그 회차를 보이지 않음(시작하지 않은 것으로 보임 · 확인한 것은 아니다) · 'unread' 시한 뒤에 보낸 읽기가 닿았으나 근거가 될 본문이 없음(실패 ·
+ * 시작했는지 모른다 — '보입니다' 라고 쓰지 않는다 · 그 뒤 목록을 실은 읽기가 그 표지를 보이지 않으면 'unseen' 으로 바뀌고, 보이면 풀린다 — 다시 읽기로 확인).
  */
 export function retryStoppedText(on, pending = false, lapsed = false) {
   if (!on) return '';
@@ -431,6 +456,14 @@ export function retryStoppedText(on, pending = false, lapsed = false) {
     : lapsed === 'unseen' ? ' 앞서 보낸 지금 점검은 이 선택을 실은 회차가 서버에 보이지 않아 회차를 시작하지 않은 것으로 보입니다(확인 못 함) — 선택은 그대로 두었습니다.'
       : lapsed === 'unread' ? ' 앞서 보낸 지금 점검이 이 선택을 실은 회차를 시작했는지 진행 상태를 읽지 못해 확인하지 못했습니다 — 선택은 그대로 두었습니다(다시 읽기로 확인할 수 있습니다).' : '';
   return `${head}${wait} 계정을 고친 뒤에 쓰세요(같은 계정이 다시 거부되면 거부가 쌓여 계정이 잠길 수 있습니다). 대상 하나 다시 점검에는 상관없습니다.`;
+}
+/**
+ * 결과를 모르던 지금 점검(osSecurityWatch unk)의 표지를 가진 회차를 서버가 보였을 때 '모릅니다' 알림 대신 보이는 글(반증 13회차 W13-3 — 선택을 풀었는데 '점검을
+ * 시작했는지 모릅니다' 가 띠 옆에 남았다). released: 그 응답에 정지 대상 선택을 풀었나(선택을 실은 회차) — 아니면(사람이 그 사이 선택을 바꿈 · 선택이 실리지 않은
+ * 회차) 시작한 사실만. 표지는 선택을 실은 POST 에만 실리므로(계약 C8) 그 밖의 지금 점검은 이 글이 되지 않는다.
+ */
+export function pickRunSeenText(released) {
+  return `응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다${released ? ' — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다' : ''}.`;
 }
 /**
  * 쓰기 결과를 모를 때(writeOutcome 'unknown' — 그 쓰기가 서버에서 됐는지 모른다)의 한 줄: 까닭 + '{what} 모릅니다 — 다시 읽기로 지금 값을 확인하세요.'

@@ -524,3 +524,37 @@ describe('반증 11회차 S11-1 의 화면 몫 — 견준 지난 판정 시각 �
   });
 });
 
+
+describe('반증 13회차 화면 글 — W13-3 모름 알림 확인 · W13-4 주기 설정 견줌 · 사용자 결정 3 회차 표지', () => {
+  const fmt = (t) => `@${t}`;
+  it('결정 3 — 정지 대상도 시도 표지는 서버 값 true 만(false · 칸 없음 · 참스러운 값은 지금처럼) · 띠 · 지금 회차 머리가 같은 말', () => {
+    expect(T.RETRY_MARK).toBe('정지 대상도 시도');
+    expect(T.retryTail(true)).toBe(' · 정지 대상도 시도');
+    for (const v of [false, undefined, null, 1, 'true']) expect(T.retryTail(v), String(v)).toBe('');
+    const run = { id: 'r5', trigger: 'manual', started: 7, planned: 100, done: 3 };
+    const on = T.runStateText({ kind: 'run', id: 'r5', run: { ...run, retryStopped: true }, src: 'svc', at: 9, stale: false, failing: false, denied: false }, fmt);
+    expect(on.band).toBe('점검 중 · 수동 · 정지 대상도 시도 · 시작 @7 · 3 / 100대');
+    expect(on.head).toBe('지금 도는 회차 시작 @7 · 수동 · 정지 대상도 시도');
+    const off = T.runStateText({ kind: 'run', id: 'r5', run: { ...run, retryStopped: false }, src: 'svc', at: 9, stale: false, failing: false, denied: false }, fmt);
+    expect([off.band, off.head]).toEqual(['점검 중 · 수동 · 시작 @7 · 3 / 100대', '지금 도는 회차 시작 @7 · 수동']);
+    const none = T.runStateText({ kind: 'run', id: 'r5', run, src: 'svc', at: 9, stale: false, failing: false, denied: false }, fmt);
+    expect(none.band).toBe(off.band);
+  });
+  it('W13-3 — 결과를 모르던 지금 점검을 서버가 시작한 것을 확인한 글 · 선택을 푼 사건이면 그 사실을 · 백틱 없음', () => {
+    expect(T.pickRunSeenText(true)).toBe('응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.');
+    expect(T.pickRunSeenText(false)).toBe('응답을 받지 못했던 지금 점검을 서버가 시작한 것을 확인했습니다.');
+    expect(T.pickRunSeenText(true)).not.toMatch(/`|모릅니다/);
+  });
+  it('W13-4 — 주기 설정 저장값 한 줄(머리에 없는 동시에 점검 · 대상 하나 시한까지) · 값이 없으면 단위 없이 — · 같음 · 다름 글(다르면 저장되지 않았다고 단정하지 않음)', () => {
+    const cfg = { enabled: true, schedule: { weekday: 2, hour: 3 }, concurrency: 4, targetTimeoutSec: 120 };
+    expect(T.schedValueText(cfg, 540)).toBe('자동 점검 켜짐 · 화요일 03시(한국 시각) · 동시에 점검 4 · 대상 하나 시한 120초');
+    expect(T.schedValueText({ ...cfg, enabled: false }, 540)).toBe('자동 점검 꺼짐 · 화요일 03시(한국 시각) · 동시에 점검 4 · 대상 하나 시한 120초');
+    expect(T.schedValueText({ schedule: { weekday: 9, hour: 25 } }, 0)).toBe('자동 점검 — · — —(포탈 시각 UTC+0) · 동시에 점검 — · 대상 하나 시한 —');
+    expect(T.schedValueText(null, 540)).toBe('자동 점검 — · — —(한국 시각) · 동시에 점검 — · 대상 하나 시한 —');
+    expect(T.schedSettledText('same')).toBe('다시 읽은 서버 값이 보낸 주기 점검 설정과 같습니다 — 저장돼 있습니다.');
+    expect(T.schedSettledText('same', { later: true })).toBe('다시 읽은 서버 값이 보낸 주기 점검 설정과 같습니다 — 저장돼 있습니다. 그 뒤에 고친 칸은 아직 저장하지 않았습니다.');
+    const diff = T.schedSettledText('differs', { cfg, offsetMin: 540 });
+    expect(diff).toBe('다시 읽은 서버 값이 보낸 주기 점검 설정과 다릅니다 — 지금 서버 값: 자동 점검 켜짐 · 화요일 03시(한국 시각) · 동시에 점검 4 · 대상 하나 시한 120초. 칸은 고친 값 그대로입니다(저장하지 않은 바꿈).');
+    expect(diff).not.toMatch(/저장되지 않았|`/);
+  });
+});

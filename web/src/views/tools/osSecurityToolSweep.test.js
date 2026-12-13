@@ -67,7 +67,8 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(WATCH).toMatch(/if \(next\.ends > prev\.ends\) onEnded\(\);\s*setS\(next\);\s*return next;/);
     // 반증 8회차: 화면이 알림을 지켜보기에 묶던 꼴(onWatch · noticeEpoch · noticeLive · lastRun)이 돌아오지 않게 — 알림은 shownMsg(msg, w.notice) 로 읽기만
     for (const old of ['onWatch', 'noticeEpoch', 'noticeLive', 'watchKey', 'lastRun?.', 'RUN_ALREADY_ENDED']) expect(SRC.includes(old), old).toBe(false);
-    expect(MAIN).toMatch(/const live = shownMsg\(msg, w\.notice\);/);
+    // (반증 13회차 W13-3: 결과 모름 알림도 상태 기계의 unk 가 수명을 갖는다 — 예전 기대값 'shownMsg(msg, w.notice)' 는 그 전 판)
+    expect(MAIN).toMatch(/const live = shownMsg\(msg, w\.notice, w\.unk\);/);
     // M15(반증 7회차 W7-6 다): 화면을 떠난 뒤에는 어떤 사건도 상태를 바꾸지 않는다 — 늦게 닿은 지금 점검 응답이 /service 를 보내지 않게(동작 시험 'M15' 가 실제로 본다)
     expect(WATCH).toMatch(/const send = useCallback\(\(ev\) => \{\s*const b = box\.current;\s*if \(!b\.alive\) return null;/);
     // 202 · 409 의 지켜보기는 reduce 가 — 화면은 보냄(post) · 응답(run)을 사건으로 보낸 뒤 알림을 그 결과의 지켜보기에 묶는다(W7-1 · W7-3)
@@ -78,11 +79,14 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(MAIN).toMatch(/\n\s*const st = send\(\{ type: 'run', status: r\.status, data: r\.data, redirected: !!r\.redirected \}\);/);
     expect(MAIN).toMatch(/const seq = st && st\.notice \? st\.notice\.seq : null;/);
     expect(MAIN).toMatch(/if \(o === 'ok'\) setMsg\(\{ tone: 'ok', seq, from, fromName, text: runStartedText\(r\.data, requested\) \}\);/);
-    expect(MAIN).toMatch(/setMsg\(\{ tone: o === 'unknown' \? 'warn' : 'bad', seq: busy \? seq : null, from, fromName, text \}\);/);
+    // (반증 13회차 W13-3: 결과 모름 알림은 상태 기계 unk 의 번호에 둔다 — 서버가 그 POST 의 표지를 가진 회차를 보이면 '확인함' 으로 바뀐다 · 예전 기대값 'seq: busy ? seq : null')
+    expect(MAIN).toMatch(/const useq = st && st\.unk \? st\.unk\.seq : null;/);
+    expect(MAIN).toMatch(/setMsg\(\{ tone: o === 'unknown' \? 'warn' : 'bad', seq: busy \? seq : o === 'unknown' \? useq : null, from, fromName, text \}\);/);
     // 처음 열 때 전체 현황 + /service(open) · 오류 상자로 바뀌면 연 탭 기억을 비운다(W3-5) · 마지막 회차 줄은 지금 회차와 같은 값(lastRunTail)
     expect(WATCH).toMatch(/b\.alive = true;\s*send\(\{ type: 'open' \}\);/);
     expect(MAIN).toMatch(/useEffect\(\(\) => \{ if \(err\) setVisited\(new Set\(\)\); \}, \[err\]\);/);
-    expect(MAIN).toMatch(/<Overview ov=\{ov\} vcName=\{vcName\} running=\{rv\?\.kind === 'run' \? rv\.run : rv \? \{ id: rv\.id \} : null\} \/>/);
+    // (사용자 결정 3 · 반증 13회차: 마지막 회차 줄의 '정지 대상도 시도' 표지 — lastRetry 는 실행기 칸에서 같은 id 로 찾은 서버 값)
+    expect(MAIN).toMatch(/<Overview ov=\{ov\} vcName=\{vcName\} running=\{rv\?\.kind === 'run' \? rv\.run : rv \? \{ id: rv\.id \} : null\} lastRetry=\{lastRetry\} \/>/);
     // 규칙을 ref 여러 개로 나눠 갖던 옛 꼴이 돌아오지 않게 — 화면 본문에 ref 없음 · 실행기는 상자 하나
     expect(MAIN).not.toMatch(/useRef\(/);
     expect(WATCH.match(/useRef\(/g)).toHaveLength(1);
@@ -287,6 +291,22 @@ describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4
     const ST = stripComments(fs.readFileSync(new URL('./osSecurityState.js', import.meta.url), 'utf8'));
     expect(ST).toMatch(/import \{ writeOutcome \} from '\.\.\/\.\.\/writeOutcome\.js';/);
     expect(SRC).not.toMatch(/redirected \?|\.redirected\)/);
+  });
+  // 반증 13회차 — 사용자 결정 3(회차 표지) · W13-4(주기 설정 '모름' 뒤 다시 읽은 값과 견줌)의 배선. 동작은 osSecurityBehavior.cjs 'W13-' 시험이 실제 화면에서 본다
+  it('결정 3 · W13-4 — 마지막 회차의 정지 대상 표지는 실행기 칸에서 같은 id 로(머리 · 전체 현황 줄 두 곳) · 주기 설정 모름은 보낸 값을 두고 다음 읽기가 견준다', () => {
+    expect(MAIN).toMatch(/const lastRetry = runRetryOf\(w, ov\?\.lastRun\);/);
+    expect(MAIN).toMatch(/\{triggerText\(last\.run\.trigger\)\}\{retryTail\(lastRetry\)\}\{last\.tail\}/);
+    const OV = fnBody('Overview');
+    expect(OV).toMatch(/function Overview\(\{ ov, vcName, running, lastRetry \}\)/);
+    expect(OV).toMatch(/\{triggerText\(ov\.lastRun\.trigger\)\}\{retryTail\(lastRetry\)\}\{lastRunTail\(ov\.lastRun, running\)\}/);
+    expect(SRC.match(/retryTail\(/g)).toHaveLength(2);   // 띠 · 지금 회차 머리는 runStateText 가(같은 말 — W6-3)
+    // 주기 설정 — 모름이면 보낸 값을 두고 · 다음 읽기(성공)가 서버 값과 견줘 표시를 바로잡는다 · 새 저장 · 되돌리기는 그 기억을 비운다
+    expect(SETTINGS).toMatch(/if \(o === 'unknown' && schedule\) unknownSched\.current = req;\n\s*setNote\(\{ tone: o === 'unknown' \? 'warn' : 'bad', text: writeFailText\(r, o, '저장됐는지'\) \}\);/);
+    expect(SETTINGS).toMatch(/const sent = unknownSched\.current; const cmp = schedCompare\(sent, r\.j\?\.config\);/);
+    expect(SETTINGS).toMatch(/if \(cmp\) \{\n\s*unknownSched\.current = null;\n\s*const later = cmp === 'same' && editedRef\.current && !schedSameAsSent\(schedNow\.current, sent\);\n\s*if \(cmp === 'same' && !later\) \{ editedRef\.current = false; setEdited\(false\); \}\n\s*setNote\(\{ tone: cmp === 'same' \? 'ok' : 'warn', text: schedSettledText\(cmp, \{ later, cfg: r\.j\.config, offsetMin: r\.j\.offsetMin \}\) \}\);\n\s*\}\n\s*if \(!editedRef\.current\) setSched\(schedOf\(r\.j\.config\)\);/);
+    expect(SETTINGS).toMatch(/busyRef\.current = true; setSaving\(true\); setNote\(null\); unknownSched\.current = null;/);
+    expect(SETTINGS).toMatch(/const revertSched = useCallback\(\(\) => \{ editedRef\.current = false; setEdited\(false\); unknownSched\.current = null;/);
+    expect(SETTINGS).toMatch(/const schedNow = useRef\(null\); schedNow\.current = sched;/);
   });
   it('J4 vCenter 표 겹침 열 — 머리 순서와 같은 자리에 busy(못 읽음 값이 아님 · 없으면 정렬 뒤로)', () => {
     const OV = fnBody('Overview');
