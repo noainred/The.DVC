@@ -217,18 +217,19 @@ test('위 길 판정 — 다른 계정이 바꿀 수 있으면(바로 위 sticky
   }
 });
 
-test('위 길 판정 — install.sh 는 release-verify-lib.sh 가 없으면 아무것도 바꾸기 전에 멈추고, 판정은 서명 확인 · 계정 단계 · 잠금 · 자리 고정보다 앞이다(정적)', () => {
+test('위 길 판정 — install.sh 는 release-verify-lib.sh 가 없으면 아무것도 바꾸기 전에 멈추고, 판정은 잠금 뒤(잠금 아래) · 서명 확인 · 계정 단계 · 자리 고정보다 앞이다(정적)', () => {
   const at = (needle) => { const i = INSTALL.indexOf(needle); assert.ok(i > 0, needle); return i; };
   // 반증 11회차 I L4: 꾸러미 확인 목록은 VP_PKG_FILES 배열 하나(목록 자체는 ossecDbg10I '반증 11회차 L4' 가 build-package.sh 와 대조한다)
   const need = at('for VP_E in "${VP_PKG_FILES[@]}"; do');
   const src = at('source "$SCRIPT_DIR/release-verify-lib.sh"');
   const chk = at('VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?');
-  const lock = at('vp_install_lock || exit 1');
+  const lock = at('vp_install_lock "$VP_SELF" "${VP_ARGV[@]}" || exit 1');
   const sig = at('if ! verify_release_package "$PREFIX"');
   const user = at('useradd --system --no-create-home --shell /sbin/nologin');
   const real = at('vp_enter_child "${PREFIX##*/}"');
   const work = at('VP_WORK=""');
-  assert.ok(need < src && src < chk && chk < lock && lock < sig && sig < user && user < real && real < work, `순서 ${need} < ${src} < ${chk} < ${lock} < ${sig} < ${user} < ${real} < ${work}`);
+  // 반증 12회차 I: 잠금을 lib 를 읽자마자로 옮겼다(예전: 위 길 판정 뒤) — 위 길 판정은 잠금을 쥔 셸이 다시 실행한 자식이 잠금 아래에서 한 번 한다. 바꾸기 전인 것은 그대로.
+  assert.ok(need < src && src < lock && lock < chk && chk < sig && sig < user && user < real && real < work, `순서 ${need} < ${src} < ${lock} < ${chk} < ${sig} < ${user} < ${real} < ${work}`);
   assert.equal(INSTALL.split('vp_prefix_parent_ok "$PREFIX"').length - 1, 1, '판정은 한 번(교체 구간에서 다시 하지 않는다 — root 전용 길은 판정 뒤에도 그대로)');
   assert.match(GATE, /if \[\[ \$ALLOW_SHARED_PARENT -ne 1 \]\]; then[\s\S]*?exit 1\n  fi/, '기본은 멈춘다');
   assert.match(INSTALL, /--allow-shared-parent\) ALLOW_SHARED_PARENT=1; shift ;;/);

@@ -23,6 +23,10 @@
 #   <패키지>.tar.gz 와 vmware-portal-<버전>.manifest.json 이다. 확인에 실패하면 아무것도 바꾸지 않고 멈춘다.
 
 set -euo pipefail
+# 반증 12회차 I(설치 · 제거 잠금 — release-verify-lib.sh vp_install_lock): 잠금을 잡은 셸이 이 스크립트를 같은 인자로 **자식으로 다시 실행**한다(잠금 fd 는 그 셸만 쥔다).
+#   처음 인자를 그대로 두고, 자식 표지(부모 pid:fd)는 바깥 명령을 하나도 부르기 전에 읽어 지운다(이 스크립트가 부르는 프로그램에 넘기지 않는다). uninstall.sh 와 같은 두 줄.
+VP_ARGV=("$@")
+VP_LOCK_HELD_BY="${VP_INSTALL_LOCK_HELD:-}"; unset VP_INSTALL_LOCK_HELD
 
 PREFIX="/opt/vmware-portal"
 SERVICE_USER="vmportal"
@@ -34,6 +38,7 @@ MANIFEST_FILE=""
 SKIP_SIG=0
 ALLOW_SHARED_PARENT=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VP_SELF="$SCRIPT_DIR/${BASH_SOURCE[0]##*/}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -86,9 +91,19 @@ vp_check_prefix() {
 }
 # vp_prefix_dir_ok <prefix> — 이미 있는 폴더는 이 포탈의 설치본(app·runtime·이전 백업 · 끊긴 설치의 작업 폴더 .vp-install.*)이거나 비어 있을 때만(lost+found 만 있는 마운트 지점 포함).
 #   다른 프로그램의 폴더를 서비스 계정 소유로 바꾸지 않게 한다(chown -R).
+#   반증 12회차 I L-7: 아직 없으면 있는 가장 가까운 조상(링크를 푼 대상)이 폴더여야 한다 — 일반 파일 · 매달린 링크 아래면 설치 폴더를 만들 수 없다
+#   (예전에는 위 길 판정이 'ACL 이 있어'(조상) · 통과(바로 위 폴더)로 가고, 통과면 계정을 만든 뒤 mkdir 에서 멈췄다). --prefix 자체가 매달린 링크면 아래 '있는 것'
+#   갈래가 거절한다(예전에는 -e 가 거짓이라 통과해 같은 자리에서 멈췄다).
 vp_prefix_dir_ok() {
-  local p="$1" shown="${2:-$1}" e n=0
-  [[ -e "$p" ]] || return 0
+  local p="$1" shown="${2:-$1}" e n=0 a
+  if [[ ! -e "$p" && ! -L "$p" ]]; then
+    a="$(dirname -- "$p")"
+    while [[ ! -e "$a" && ! -L "$a" && "$a" != / ]]; do a="$(dirname -- "$a")"; done
+    if [[ ! -d "$a" ]]; then
+      echo "--prefix '$shown' 의 위 경로 $a 가 폴더가 아니어서(일반 파일 · 매달린 링크 등) 설치 폴더를 만들 수 없습니다 — 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
+    fi
+    return 0
+  fi
   [[ -d "$p" && ! -L "$p" ]] || { echo "--prefix '$shown' 는 폴더가 아닙니다(또는 심볼릭 링크)." >&2; return 1; }
   [[ -d "$p/app" || -d "$p/runtime" ]] && return 0
   for e in "$p"/* "$p"/.[!.]*; do
@@ -715,6 +730,10 @@ for VP_E in "${VP_PKG_FILES[@]}"; do
 done
 # shellcheck source=release-verify-lib.sh
 source "$SCRIPT_DIR/release-verify-lib.sh"
+# dbg10 I L1 · 반증 12회차 I(구조 재설계): 설치 · 제거는 한 번에 하나만(겹치면 나중 쪽의 5) 이 먼저 쪽의 root 전용 작업 폴더를 넘겼다 — 재현). lib 를 읽자마자 잡는다 —
+#   잡은 셸은 이 스크립트를 자식으로 다시 실행하고 기다리기만 하며(돌아오지 않는다), 아래의 확인(위 길 · 단위 링크 · 계정)부터 끝까지는 그 자식이 잠금 아래에서 한 번 한다.
+#   잠금 fd 는 잡은 셸만 쥔다 — 이 아래에서 부르는 프로그램(runuser · systemctl · node …)은 갖지 않는다. 잠금 자리(/run/vmware-portal-install/)는 첫 실행 때 생기고 남는다.
+vp_install_lock "$VP_SELF" "${VP_ARGV[@]}" || exit 1
 
 # 사용자 결정 D1(2026-12-11 — dbg10 I · 반증 10회차 남긴 것 1 · 5): 설치 폴더의 위 길을 root 말고 다른 계정도 바꿀 수 있으면 **기본은 아무것도 바꾸지 않고 멈춘다**.
 #   그 계정은 이 설치가 자리를 고정하기 전에(서명 확인 · 계정 단계 동안 포함) 설치 폴더 이름 자리에 다른 root 폴더를 두거나 링크를 겨눌 수 있고, 그러면 이 설치가
@@ -777,9 +796,6 @@ if ! vp_portal_account_ok "$SERVICE_USER"; then
   echo "  ${VP_ACCT_FIX}" >&2
   exit 1
 fi
-# dbg10 I L1: 설치 · 제거는 한 번에 하나만(겹치면 나중 쪽의 5) 이 먼저 쪽의 root 전용 작업 폴더를 넘겼다 — 재현). 프로세스가 끝나면 풀린다.
-vp_install_lock || exit 1
-
 # v2.744(회귀 검토 GJ-R2): vp_cfg_snap 이 root 로 실행하는 node — 패키지의 것(이 스크립트와 같은 신뢰. 위에서 이 폴더의
 #   release-verify-lib.sh 를 root 로 source 했다). $PREFIX/runtime/node 는 5) 의 chown -R 뒤 서비스 계정 소유라 root 로 실행하지 않는다.
 #   없거나 실행되지 않으면(실행 불가 마운트 등) vp_cfg_snap 이 cp 경로로 떨어진다.
@@ -1380,7 +1396,7 @@ vp_unit_render() {
   if [[ -L "$dst" ]]; then return 2; fi
   # 반증 11회차 I L7: 지난 실행이 mktemp 와 mv -T 사이에 끊겨(신호 · 전원) 남긴 임시 파일을 먼저 치운다(release-verify-lib.sh — uninstall.sh 와 같은 함수 · 알린다)
   vp_unit_tmp_sweep "$dst"
-  t="$(mktemp -- "$(dirname -- "$dst")/.${dst##*/}.XXXXXX" 2>/dev/null)" || return 1
+  t="$(mktemp -- "$(vp_unit_tmp_name "$dst")" 2>/dev/null)" || return 1
   if sed "${ex[@]}" -- "$src" > "$t" && [[ -s "$t" ]] && chmod 0644 -- "$t" && mv -f -T -- "$t" "$dst"; then return 0; fi
   rm -f -- "$t"
   return 1

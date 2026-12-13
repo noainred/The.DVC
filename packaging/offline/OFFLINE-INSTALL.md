@@ -202,9 +202,15 @@ install.sh 가 계정 `vmportal-sec` 를 만들고 유닛을 설치 · 활성화
   소유 변경 단계도 그 폴더는 넘기지 않아 root 0700 그대로 남는다). 안에 `runtime.old` 가 있으면 끊긴 시점에 옛 런타임이 거기 있었다는 뜻이니 포탈이 정상인지 먼저 확인하고,
   그 뒤 직접 지운다: `sudo rm -rf -- /opt/vmware-portal/.vp-install.<이름>`. 런타임 · 앱을 바꾸는 도중 Ctrl-C · kill(INT · TERM · HUP)로 끊기면 그때 설치 폴더와 임시 폴더에
   무엇이 있는지 알리고 끝난다 — install.sh 를 다시 실행하면 새 런타임 · 앱을 다시 놓는다.
-- install.sh 와 uninstall.sh 는 **한 번에 하나만** 돈다(잠금 `/run/vmware-portal-install.lock` · `flock`) — 다른 실행이 돌고 있으면 아무것도 바꾸지 않고 멈춘다.
-  잠금은 프로세스가 끝나면 풀린다(끊긴 실행 뒤에도 다음 실행이 막히지 않는다). 잠금 파일은 root 소유 0600 이라 다른 계정은 열어 쥘 수 없다(옛 판이 남긴 다른 권한의 파일은
-  지우고 새로 만든다 — 다만 그 파일을 root 프로세스(옛 판의 install.sh · uninstall.sh 등)가 열고 있으면 다른 실행이 도는 것으로 보고 그 pid 를 알리며 멈춘다).
+- install.sh 와 uninstall.sh 는 **한 번에 하나만** 돈다(잠금 — root 전용 폴더 `/run/vmware-portal-install/` 안의 `install.lock` · `flock`) — 다른 실행이 돌고 있으면 아무것도 바꾸지 않고 멈춘다.
+  그 폴더는 root 소유 0700 이라 다른 계정은 그 안의 파일을 열 수도 쥘 수도 없다(폴더가 링크 · 폴더 아님 · 남의 소유 · 넓은 권한이면 install.sh 가 쓰지 않고 멈춘다).
+  잠금 fd 는 잡은 셸만 쥐고, 설치 · 제거는 그 셸이 같은 스크립트를 같은 인자로 다시 실행한 자식이 한다 — 자식이 부르는 프로그램(보안 서비스 계정으로 내려가는 runuser 등)은
+  잠금을 물려받지 않는다. 그래서 `ps` 에는 install.sh(uninstall.sh)가 둘 보인다(잡은 셸 · 자식). 잠금은 잡은 셸이 끝날 때(= 자식이 끝날 때) 풀린다 — 끊긴 실행 뒤에도 다음 실행이
+  막히지 않는다. 잡은 셸에게만 보낸 Ctrl-C · kill(INT · TERM · HUP · QUIT)은 자식이 끝난 뒤에 처리된다(멈추려면 자식에게 보낸다 — 터미널의 Ctrl-C 는 둘 다에게 간다).
+  잠금 폴더 · 파일은 첫 실행 때 생기고 남는다(빈 파일 · 재부팅 때 사라짐 — 지우지 않는다: 도는 실행이 있을 때 지우면 다음 실행이 새 파일을 잡아 둘이 함께 돌 수 있다).
+  확인에서 멈춘 실행(위 길 · 단위 링크 · 계정 등 — 잠금 아래에서 본다)의 '아무것도 바꾸지 않았습니다' 는 이 잠금 자리를 뺀 말이다.
+  옛 판(v3.87.4)의 잠금 자리 `/run/vmware-portal-install.lock` 은 쓰지 않는다(열지도 지우지도 않는다 — 남아 있으면 그대로 둔다). 그래서 그 판과 이 판의 install.sh · uninstall.sh 를
+  같은 순간에 함께 돌리면 서로 막지 않는다 — 두 판을 겹쳐 돌리지 않는다.
   멈췄을 때 잠금을 쥔 프로세스는 `lslocks | grep vmware-portal-install` 로 본다.
 - `--prefix` 로 `/home` · `/root` · `/run/user` · `/tmp` · `/var/tmp` 아래(링크로 그곳을 가리키는 경로 포함)는 받지 않는다 — 포탈 · 보안 서비스 단위의
   `ProtectHome=true` · `PrivateTmp=true` 가 그 폴더를 단위 안에서 비워 node 를 실행하지 못한다(systemd.exec 문서 근거 · 실기 확인 전).
@@ -316,5 +322,7 @@ sudo ./uninstall.sh --prefix /data/vmware-portal   # 설치 때 --prefix 를 바
   설치 폴더는 위 폴더로 들어가 그 이름으로 자리를 고정한 뒤 그 자리에서 설치본인지 다시 보고 지운다.
 - 콘솔 도구 링크 넷(`vmware-portal-otp` · `-users` · `-verify` · `-keys`)과 root 소유 도구 폴더, 그 도구 폴더의 빈 위 폴더를 지운다.
 - `--purge` 로 이 설치가 만든 계정(포탈 계정 · 보안 서비스 계정)을 지운 뒤 같은 이름의 그룹이 남으면(`USERGROUPS_ENAB no` 인 서버) 지운 계정의 기본 그룹이고 구성원 · 그 그룹을 쓰는 다른 계정이 없을 때만 지운다.
-- install.sh 가 단위 파일을 쓰다 끊겨 남긴 임시 파일(`/etc/systemd/system/.vmware-portal*.service.XXXXXX`)도 지운다(다음 install.sh 도 단위를 쓰기 전에 지운다 · 지운 것을 알린다).
+- install.sh 가 단위 파일을 쓰다 끊겨 남긴 임시 파일(`/etc/systemd/system/.vmware-portal*.service.vp-tmp.XXXXXX`)도 지운다(다음 install.sh 도 단위를 쓰기 전에 지운다 · 지운 것을 알린다).
+  그 꼴(`.vp-tmp.` + 영숫자 6자)만 지운다 — 관리자의 숨김 사본(`.vmware-portal.service.backup` · `.rpmnew` 등)은 건드리지 않는다. 지난 판의 꼴(`.vmware-portal.service.XXXXXX`)은
+  관리자 사본과 이름으로 가를 수 없어 지우지 않고 ⚠ 로 알리기만 한다(확인한 뒤 직접 지운다 — systemd 는 숨김 파일을 단위로 읽지 않는다).
   `--prefix` 가 `/opt` · `/usr` 밖이면 install.sh 가 등록한 SELinux 영구 라벨 규칙을 같은 글자(`.` 은 `\.`)로 지우고, 예전 판이 `.` 을 그대로 등록한 규칙도 지운다.

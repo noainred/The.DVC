@@ -141,12 +141,15 @@ function commandHeads(src) {
       stack.push('cs'); i += 2; heads.push(i); continue;
     }
     if (c === '`') { stack.push('bt'); i++; heads.push(i); continue; }
+    if (ctx === 'arr') { if (c === ')') stack.pop(); i++; continue; }   // 배열 대입 안 — 줄바꿈 · ; · ( 도 명령 경계가 아니다
     if (ctx === 'tst') {
       if (c === ']' && src[i + 1] === ']' && /[\s;)&|]|$/.test(src[i + 2] || '')) { stack.pop(); i += 2; continue; }
       i++; continue;
     }
     if (c === '[' && src[i + 1] === '[' && wordStart(i) && /\s/.test(src[i + 2] || '')) { stack.push('tst'); i += 2; continue; }
     if (c === '(' && src[i + 1] === '(' && wordStart(i)) { i = skipArith(src, i); continue; } // ((…)) 산술 명령
+    // NAME=( … ) 배열 대입 — 안은 낱말이지 명령이 아니다(반증 12회차 I: install.sh 의 VP_ARGV=("$@") 를 명령 "$@" 로 셌다). 안의 따옴표 · $( ) 는 위 규칙 그대로.
+    if (c === '(' && src[i - 1] === '=' && /[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?$/.test(src.slice(Math.max(0, i - 80), i - 1))) { stack.push('arr'); i++; continue; }
     if (c === '<' && src[i + 1] === '<' && src[i + 2] !== '<') {
       const m = /^<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/.exec(src.slice(i));
       if (m) { heredocs.push({ word: m[3], dash: m[1] === '-' }); i += m[0].length; continue; }
@@ -288,6 +291,7 @@ test('PKG-01 ①-a 스윕 자체 — 합성 입력: 명령 자리의 실행은 �
     'case "$k" in\n  a) "$PREFIX/bin/a" ;;\nesac',
     '[[ -x "$APP_DST/t.sh" ]] && "$APP_DST/t.sh" go',
     'if [[ -n x && -f y ]]; then "$PENV" ; fi\nPENV="$CONFIG_DIR/portal.env"',
+    'a=(1 2); "$PREFIX/x" go', 'a=("$(\"$PREFIX/bin/t\")")',
   ];
   for (const s of pos) assert.ok(scanExec(s).tainted.length >= 1, `잡아야 한다: ${s}`);
   const neg = [
@@ -309,6 +313,7 @@ test('PKG-01 ①-a 스윕 자체 — 합성 입력: 명령 자리의 실행은 �
     'while read -r l; do :; done <&"$fd"\nexec {fd}<&-\ncmd 2>&1 >"$PREFIX/log"',
     '(( 10#$PORT < 1 || 10#$PORT > 65535 )) && echo bad',
     'x="${err%%$\'\\n\'*}"; y=1',
+    'VP_ARGV=("$@")', 'a=("$PREFIX/x" "$CONFIG_DIR/y")', 'b+=(-e "s|@PREFIX@|$PREFIX|g")',
   ];
   for (const s of neg) assert.deepEqual(scanExec(s).tainted, [], `잡으면 안 된다: ${s}`);
   // 변수로 실행하는 명령은 따로 센다(허용 목록 대조용)

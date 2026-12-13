@@ -469,8 +469,11 @@ CrowdStrike 가 잘하는 것의 중심은 서버마다 도는 상시 에이전�
   - **남긴 것 · 실기 미검증**:
     - Windows — PowerShell 도우미 이름 · cmd `/s /c` 따옴표는 Microsoft 문서 근거뿐(이 컨테이너에 PowerShell · cmd 없음) · Windows 는 출력 선점 방지도 없다.
     - `MakeDirectoryInGuest` · `DeleteDirectoryInGuest` — 가짜 SOAP 으로만 시험(실제 vSphere 없음).
-    - install.sh 를 통째로 돌리지 못했다 — systemd · 계정 조작 · 시스템 경로 쓰기 금지라 구간만 잘라 흉내로.
-    - `$PREFIX` 부모 폴더가 root 소유라는 전제 — 검사하지 않는다(교체 구조가 기대는 전제).
+    - ~~install.sh 를 통째로 돌리지 못했다 — systemd · 계정 조작 · 시스템 경로 쓰기 금지라 구간만 잘라 흉내로.~~
+      정정(반증 12회차 I L-7): 10회차 D2 에서 닫혔다 — 사설 마운트 이름공간 + tmpfs 임시 루트 + chroot 안에서 install.sh · uninstall.sh 를 통째 실행한다(`server/test/ossecDbg10I.test.js` · CI root 단계).
+      systemd 가 단위를 실제로 받아들이는지는 여전히 실기다.
+    - ~~`$PREFIX` 부모 폴더가 root 소유라는 전제 — 검사하지 않는다(교체 구조가 기대는 전제).~~
+      정정(반증 12회차 I L-7): 10회차 D1 에서 닫혔다 — 전제가 아니라 검사 후 거부다(`vp_prefix_parent_ok` · 기본은 멈춤 · `--allow-shared-parent` 만 알리고 계속).
     - 수명표에 최신 판(RHEL · Rocky · AlmaLinux 10 · Debian 13 · Ubuntu 26.04)이 없다 — 기억 기반이라 판매사 공지로 확인한 뒤 넣는다(Fable A-service 2-4).
     - 지원 종료 · 90일 판정이 결과를 넣을 때 굳는다 — 조회 때 다시 셀지는 설계 판단(Opus A-service 8).
     - 이력의 점수는 넣을 때의 점수라 예외를 얹은 지금 점수와 다를 수 있다(Fable A-service 1-10) — 이력을 다시 세면 조회가 무거워진다.

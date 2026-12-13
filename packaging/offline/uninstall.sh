@@ -10,9 +10,12 @@
 #   · --prefix 가 링크면 멈춘다(링크만 지우고 설치본을 남겼다) — 실제 폴더 경로를 준다.
 #   · 설치 폴더의 위 길을 root 말고 다른 계정도 바꿀 수 있으면 멈춘다(install.sh 와 같은 판정 vp_prefix_parent_ok) — 위험을 알고 진행할 때만 --allow-shared-parent.
 #   · 설치 폴더는 위 폴더로 들어가 그 이름으로 자리를 고정한 뒤(vp_enter_child) **그 자리에서** 설치본인지 다시 보고 안을 지운다(확인과 'rm -rf 경로' 사이의 이름 맞바꿈 차단).
-#   · install.sh 와 같은 잠금(vp_install_lock) — 설치와 제거가 겹치지 않는다.
+#   · install.sh 와 같은 잠금(vp_install_lock) — 설치와 제거가 겹치지 않는다. 잠금을 잡은 셸은 이 스크립트를 자식으로 다시 실행하고 기다리기만 한다(반증 12회차 I).
 
 set -euo pipefail
+# 반증 12회차 I(설치 · 제거 잠금 — release-verify-lib.sh vp_install_lock): install.sh 와 같은 두 줄 — 처음 인자 · 자식 표지(바깥 명령을 부르기 전에 읽어 지운다).
+VP_ARGV=("$@")
+VP_LOCK_HELD_BY="${VP_INSTALL_LOCK_HELD:-}"; unset VP_INSTALL_LOCK_HELD
 
 PREFIX="/opt/vmware-portal"
 CONFIG_DIR="/etc/vmware-portal"
@@ -22,6 +25,7 @@ PURGE=0
 FORCE=0
 ALLOW_SHARED_PARENT=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VP_SELF="$SCRIPT_DIR/${BASH_SOURCE[0]##*/}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -166,6 +170,9 @@ if [[ ! -f "$SCRIPT_DIR/release-verify-lib.sh" ]]; then
 fi
 # shellcheck source=release-verify-lib.sh
 source "$SCRIPT_DIR/release-verify-lib.sh"
+# dbg10 I L1 · 반증 12회차 I(구조 재설계): install.sh 와 같은 잠금 — 설치와 제거가 겹치지 않는다. lib 를 읽자마자 잡는다 — 잡은 셸은 이 스크립트를 자식으로 다시 실행하고
+#   기다리기만 하며, 아래의 확인(링크 · 설치본 · 위 길)부터 끝까지는 그 자식이 잠금 아래에서 한 번 한다(잠금 fd 는 잡은 셸만 쥔다 — 아래의 systemctl 등은 갖지 않는다).
+vp_install_lock "$VP_SELF" "${VP_ARGV[@]}" || exit 1
 
 # dbg10 I L5: --prefix 가 링크면 멈춘다 — 예전에는 설치본 확인이 링크를 따라가 통과한 뒤 'rm -rf 경로' 가 링크만 지우고 '제거 완료' 라 했다(설치본은 그대로).
 if [[ -L "$PREFIX" ]]; then
@@ -202,9 +209,6 @@ if [[ $VP_HAVE_INSTALL -eq 1 ]]; then
     echo "  (그 계정이 이 확인 뒤 설치 폴더 이름 자리에 설치본 꼴의 다른 폴더를 옮겨 두면 그 폴더를 지웁니다 — 자리를 고정한 뒤의 맞바꿈은 고정한 그 폴더 안만 지웁니다)."
   fi
 fi
-# dbg10 I L1: install.sh 와 같은 잠금 — 설치와 제거가 겹치지 않는다(프로세스가 끝나면 풀린다).
-vp_install_lock || exit 1
-
 echo "==> 서비스 중지/비활성화: $SERVICE_NAME"
 systemctl disable --now "$SERVICE_NAME" 2>/dev/null || true
 rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
