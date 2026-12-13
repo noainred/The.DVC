@@ -12,6 +12,8 @@
  *        동기 판 = 양보 판 · 양보 판의 한 조각이 읽는 행은 쪽 하나(PAGE_ROWS × 4) 이하. 보안 모듈 가운데 양보 판을 쓰는 파일도 소스로 고정.
  *  관찰 1 설정 문맥 기억 — 원문이 같으면 다시 해석하지 않는다(health · 조회 · 같은 얼린 객체) · 원문이 바뀌면(설정 연산 · 손으로 고친 DB) 바로 새 값 ·
  *        설정 연산(get · set)은 기억과 나누지 않는다(부르는 쪽이 고쳐도 기억에 닿지 않음).
+ *  C11   '정지 대상도 시도' 표지(메인 결정) — 서비스가 begin 의 retryStopped(정확히 true)를 회차 표에 적고 회차 목록 · 현황 · health 의 lastRun 에 싣는다
+ *        (포탈이 다시 시작해 실행기의 메모리 last 가 사라져도 남는다) · 옛 DB 칸 이주 · 라우트 허용 목록은 모든 판본에.
  * 기준 시각은 실제 시각을 정시 경계로 떨어뜨려 고정한다(docs/rules/common.md).
  */
 import './_isolateConfig.js';
@@ -379,4 +381,97 @@ test('관찰 1 설정 문맥 기억 — 원문이 같으면 health · 조회가 
     db.prepare("UPDATE kv SET v = ? WHERE k = 'config'").run(JSON.stringify(doc));
     assert.equal(h.health().configRev, rev0 + 6);
   } finally { db.close(); }
+});
+
+/* ═════════ 계약 C11 — '정지 대상도 시도' 표지를 서비스가 회차에 적는다(메인 결정 — 포탈이 다시 시작해도 마지막 회차의 표지가 남게) ═════════ */
+test('계약 C11 — begin 의 retryStopped(정확히 true 일 때만)를 회차에 적고 회차 목록 · 현황 lastRun · health lastRun · 끝 기록에 싣는다 · 처리기를 새로 만들어도 · 끊긴 회차로 닫혀도 남는다 · 라우트는 모든 판본에', async () => {
+  const d = mkTmp();
+  const db = await openOssecDb(path.join(d, 'o.db'));
+  const clock = { t: T0 };
+  try {
+    let h = HND.createHandlers({ db, now: () => clock.t, startedAt: T0 });
+    await idle(h);
+    const cases = [['c-true', true, true], ['c-str', 'true', false], ['c-one', 1, false], ['c-none', undefined, false], ['c-false', false, false], ['c-obj', { x: 1 }, false]];
+    for (const [id, v, want] of cases) {
+      clock.t += MIN;
+      h.run({ phase: 'begin', id, trigger: 'manual', actor: 'a', planned: 0, ...(v === undefined ? {} : { retryStopped: v }) });
+      const runs = h.query({ view: 'runs', scope: null }).runs;
+      assert.deepEqual([runs[0].id, runs[0].retryStopped], [id, want], `회차 목록 ${id}`);
+      assert.equal(h.health().lastRun.retryStopped, want, `health lastRun ${id}`);
+      clock.t += 11_000;   // 현황 캐시 밖(MEMO_MS)
+      assert.equal(h.query({ view: 'overview', scope: null }).lastRun.retryStopped, want, `현황 lastRun ${id}`);
+      assert.equal(h.run({ phase: 'end', id, done: 0, note: '' }).retryStopped, want, `끝 기록의 회차 보기 ${id}`);
+    }
+    // 마지막 회차가 표지를 실은 회차 — 처리기를 새로 만들어도(서비스 재시작 · 메모리 상태 없음) DB 의 표지가 이어진다
+    clock.t += MIN;
+    h.run({ phase: 'begin', id: 'last1', trigger: 'manual', actor: 'a', planned: 0, retryStopped: true });
+    h.run({ phase: 'end', id: 'last1', done: 0, note: '' });
+    h = HND.createHandlers({ db, now: () => clock.t, startedAt: clock.t });
+    await idle(h);
+    assert.deepEqual([h.health().lastRun.id, h.health().lastRun.retryStopped], ['last1', true]);
+    assert.deepEqual(h.query({ view: 'runs', scope: null }).runs.slice(0, 2).map((r) => [r.id, r.retryStopped]), [['last1', true], ['c-obj', false]]);
+    // 끝 기록 없이 끊긴 회차로 닫혀도(다음 회차 시작 — closeOpenRunsIn) 표지는 그대로 · 표지 없는 주기 회차는 false
+    clock.t += MIN;
+    h.run({ phase: 'begin', id: 'cut1', trigger: 'manual', actor: 'a', planned: 0, retryStopped: true });
+    clock.t += 2 * MIN;
+    h.run({ phase: 'begin', id: 'after', trigger: 'schedule', actor: '주기 점검', planned: 0 });
+    const rs = h.query({ view: 'runs', scope: null }).runs;
+    assert.deepEqual([rs[0].id, rs[0].retryStopped], ['after', false]);
+    assert.deepEqual([rs[1].id, rs[1].cut, rs[1].retryStopped], ['cut1', true, true]);
+    // 라우트 허용 목록(계약 C8 의 RUN_KEYS_ALL)이 서비스의 실제 회차 보기에서 retryStopped 를 판본 넷 모두에 넘긴다
+    const R = await import('../src/routes/api/osSecurity.js');
+    const lr = rs[1];
+    for (const detail of [true, false]) {
+      for (const scoped of [false, true]) {
+        const v = R._forViewerForTest(detail, scoped, { runner: { running: null, last: lr, starting: false }, health: { lastRun: lr }, runs: [lr] });
+        for (const r of [v.runner.last, v.health.lastRun, v.runs[0]]) assert.equal(r.retryStopped, true, `detail=${detail} scoped=${scoped}`);
+      }
+    }
+  } finally { db.close(); }
+});
+
+test('계약 C11 — 실제 서비스(소켓): begin 의 retryStopped 가 통신을 지나 적히고 서비스를 다시 띄워도 회차 목록 · health 에 남는다', { skip: process.platform === 'win32' }, async () => {
+  const d = mkTmp(); const dir = path.join(d, 'sec'); const dbFile = path.join(d, 'o.db');
+  const callOf = (s) => (c, args) => RPC.callService({ socketPath: s.socketPath, token: RPC.readToken(dir), call: c, args });
+  let s = await SVC.startService({ configDir: d, dir, dbFile, log: QUIET });
+  try {
+    const call = callOf(s);
+    await call('run', { phase: 'begin', id: 'svc1', trigger: 'manual', actor: 'a', planned: 0, retryStopped: true });
+    await call('run', { phase: 'end', id: 'svc1', done: 0, note: '' });
+  } finally { await s.close(); }
+  s = await SVC.startService({ configDir: d, dir, dbFile, log: QUIET });
+  try {
+    const call = callOf(s);
+    const runs = (await call('query', { view: 'runs', scope: null })).runs;
+    assert.deepEqual(runs.map((r) => [r.id, r.retryStopped]), [['svc1', true]]);
+    assert.equal((await call('health', {})).lastRun.retryStopped, true);
+    assert.equal((await call('query', { view: 'overview', scope: null })).lastRun.retryStopped, true);
+  } finally { await s.close(); }
+});
+
+test('계약 C11 — 옛 DB(runs 에 retry_stopped 칸 없음)를 열면 칸을 더하고 옛 회차는 false · 새 회차는 적힌다', async () => {
+  const { openRawDb } = await import('./_rawDb.js');
+  const file = path.join(mkTmp(), 'o.db');
+  const raw = openRawDb(file);
+  try {
+    // 12회차 판의 runs 표(cut · resume_of 까지)와 옛 회차 한 줄
+    raw.exec(`CREATE TABLE runs (id TEXT PRIMARY KEY, started INTEGER NOT NULL, finished INTEGER, trigger TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '',
+      planned INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, skipped TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT '', cut INTEGER NOT NULL DEFAULT 0, resume_of TEXT)`);
+    raw.prepare("INSERT INTO runs (id, started, finished, trigger, actor) VALUES ('old1', ?, ?, 'manual', 'a')").run(T0, T0 + MIN);
+  } finally { raw.close(); }
+  const db = await openOssecDb(file);
+  try {
+    assert.ok(db.prepare('PRAGMA table_info(runs)').all().some((c) => c.name === 'retry_stopped'), '칸을 더했다');
+    const h = HND.createHandlers({ db, now: () => T0 + HOUR, startedAt: T0 + HOUR });
+    await idle(h);
+    assert.deepEqual(h.query({ view: 'runs', scope: null }).runs.map((r) => [r.id, r.retryStopped]), [['old1', false]]);
+    h.run({ phase: 'begin', id: 'new1', trigger: 'manual', actor: 'a', planned: 0, retryStopped: true });
+    assert.deepEqual([h.health().lastRun.id, h.health().lastRun.retryStopped], ['new1', true]);
+    // 표지는 정확히 1 만 참(코드는 0 · 1 만 쓴다 — 손으로 고친 DB 의 다른 값을 표지로 읽지 않는다)
+    db.prepare("UPDATE runs SET retry_stopped = 2 WHERE id = 'old1'").run();
+    assert.equal(h.query({ view: 'runs', scope: null }).runs.find((r) => r.id === 'old1').retryStopped, false);
+  } finally { db.close(); }
+  // 두 번째 열기는 칸을 다시 더하지 않는다(있으면 그대로)
+  const db2 = await openOssecDb(file);
+  try { assert.equal(db2.prepare('PRAGMA table_info(runs)').all().filter((c) => c.name === 'retry_stopped').length, 1); } finally { db2.close(); }
 });

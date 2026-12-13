@@ -7,7 +7,7 @@
  *              하나 더 든다(그 행만 · 항목 JSON 한 벌 — 못 읽음이 10%면 약 +2MB).
  *  · history : 대상 × 회차. 주 1회 × 6,062 × 400일 ≈ 35만행(행 약 200B → 약 70MB). 400일 넘은 행은 정리한다(조각 · 스로틀).
  *  · latest 의 범위 밖 행(gone_at)은 조회가 SQL 로 걸러 읽지 않고, 범위 밖이 된 지 400일이 지나면 정리한다(교체되는 VM 이 쌓이지 않게).
- *  · runs    : 회차마다 1행(cut — 끊긴 회차 표지 · resume_of — 같은 슬롯 한 번 더가 잇는 끊긴 회차). kv : 설정 문서 1행.
+ *  · runs    : 회차마다 1행(cut — 끊긴 회차 표지 · resume_of — 같은 슬롯 한 번 더가 잇는 끊긴 회차 · retry_stopped — '정지 대상도 시도' 표지). kv : 설정 문서 1행.
  * 적재는 대상 하나에 트랜잭션 하나(latest + history 두 행) — 대량 적재가 없다(대상마다 따로 온다).
  */
 import fs from 'node:fs';
@@ -62,6 +62,9 @@ export async function openOssecDb(file) {
   // 같은 슬롯 한 번 더(반증 11회차 S11-1 · 사용자 결정 2026-12-12 '(a) 끊긴 회차는 지난 판정 기준에서 뺌') — 이 주기 회차가 이어 도는 끊긴 주기 회차의 id(없으면 NULL).
   // 적재가 그 회차의 결과를 '지난 판정' 으로 쓰지 않고 그 앞의 온전한 판정과 견준다(handlers.js prevBasisOf).
   ensureColumn(db, 'runs', 'resume_of', 'TEXT');
+  // '정지 대상도 시도' 표지(반증 13회차 계약 C11 — 메인 결정): 실행기가 회차 시작(begin)에 실은 선택(=== true 일 때만 1). 실행기의 메모리 상태(last)는 포탈이
+  // 다시 시작하면 사라지므로 마지막 회차의 표지를 이 칸이 이어 준다(회차 목록 · 현황 · health 의 lastRun.retryStopped). 옛 행은 0(실리지 않음 — 모름이 아니라 그 판엔 표지가 없었다).
+  ensureColumn(db, 'runs', 'retry_stopped', 'INTEGER NOT NULL DEFAULT 0');
   // 지난 판정의 출처(반증 12회차 S12-1 · S12-2 — handlers.js prevBasisOf): prev_run = prev_* 를 낸 회차 id(옛 행은 NULL — 모름) ·
   // prev_base = 못 읽은 · 겹친 행에서 그 지난 판정(가장 새 판정)이 견준 판정(JSON — 점수 · 시각 · 실패 · 항목 · 회차). 판정된 행은 ''.
   // 같은 슬롯 한 번 더가 그 가장 새 판정을 낸 끊긴 회차를 건너뛸 때 그 앞의 온전한 판정을 잃지 않게 한다(조회는 읽지 않는다 — 적재만).

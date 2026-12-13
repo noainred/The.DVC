@@ -215,7 +215,7 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
     vcIds: db.prepare('SELECT DISTINCT vcenter_id FROM latest'),
     setGone: db.prepare('UPDATE latest SET gone_at = ? WHERE target_id = ? AND gone_at IS NULL'),
     clearGone: db.prepare('UPDATE latest SET gone_at = NULL WHERE target_id = ? AND gone_at IS NOT NULL'),
-    runBegin: db.prepare('INSERT INTO runs (id, started, trigger, actor, planned, skipped, resume_of) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    runBegin: db.prepare('INSERT INTO runs (id, started, trigger, actor, planned, skipped, resume_of, retry_stopped) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
     // 바로 앞 주기 회차(이 회차 밖 · 새것 하나) — 같은 슬롯 한 번 더인지 가린다(S11-1) · 회차의 resume_of · cut(기본 키)
     prevSched: db.prepare("SELECT id, started, cut FROM runs WHERE trigger = 'schedule' AND id <> ? ORDER BY started DESC LIMIT 1"),
     resumeOfRun: db.prepare('SELECT resume_of FROM runs WHERE id = ?'),
@@ -545,7 +545,9 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
   }
   function runView(r) {
     let skipped = {}; try { skipped = JSON.parse(r.skipped); } catch { skipped = {}; }
-    return { id: r.id, started: r.started, finished: r.finished ?? null, trigger: r.trigger, actor: r.actor, planned: r.planned, done: r.done, skipped, note: r.note, cut: !!r.cut, resumeOf: r.resume_of ?? null };
+    // retryStopped(계약 C11) — 그 회차에 '정지 대상도 시도' 가 실렸나(회차 목록 · 현황 lastRun · health lastRun — 라우트 허용 목록이 모든 판본에 넘긴다)
+    return { id: r.id, started: r.started, finished: r.finished ?? null, trigger: r.trigger, actor: r.actor, planned: r.planned, done: r.done, skipped, note: r.note, cut: !!r.cut, resumeOf: r.resume_of ?? null,
+      retryStopped: Number(r.retry_stopped) === 1 };
   }
   /** 트랜잭션 하나로(대량 · 여러 행 쓰기 — 루트 CLAUDE.md). */
   const tx = (fn) => {
@@ -659,7 +661,8 @@ export function createHandlers({ db, readDb = null, now = () => Date.now(), app 
           const p = st.prevSched.get(id);
           if (p && Number(p.cut) === 1 && Number.isSafeInteger(p.started) && t - p.started >= 0 && t - p.started <= RESUME_WINDOW_MS) resumeOf = p.id;
         }
-        st.runBegin.run(id, t, a.trigger, cleanValue(a.actor).slice(0, 80), planned, JSON.stringify(skipped), resumeOf);
+        // retryStopped(계약 C11) — 실행기가 정한 선택을 그대로 적는다(정확히 true 일 때만 1 · 문자열 'true' · 1 · 없음은 0). 뜻(수동 전체 회차에만)은 실행기가 정한다.
+        st.runBegin.run(id, t, a.trigger, cleanValue(a.actor).slice(0, 80), planned, JSON.stringify(skipped), resumeOf, a.retryStopped === true ? 1 : 0);
       });
       resumeMemo.set(id, resumeOf);
       chainMemo.delete(id);
