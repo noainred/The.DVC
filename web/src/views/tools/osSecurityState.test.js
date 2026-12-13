@@ -429,10 +429,26 @@ describe('반증 11회차 W11-1 · W11-4 · W11-6 — 정지 대상 선택을 �
     for (const l of ['run 409 busy x9', 'run 409 nt', 'run 503', 'run 400', 'run1 202 r9']) expect(on(l), l).toBe(true);
     expect(on('run 0'), '연결 끊김은 결과를 몰라 남는다(서버가 그 회차를 보이면 풂)').toBe(true);
     expect(dv('open', 'base ok -', 'svc ok -', 'run 202 r9').s.pick.on).toBe(false);
-    // 본문 — post 사건이 돌려준 값(이 POST 가 선택을 싣나)으로 runBody 를 만든다
-    const full = dv('open', 'pick on', 'post'); expect(S.runBody(null, full.s.post.retry)).toEqual({ retryStopped: true });
-    const one = dv('open', 'pick on', 'post1'); expect(S.runBody(['t1'], one.s.post.retry)).toEqual({ targetIds: ['t1'] }); expect(one.s.post.retry).toBe(false);
-    const none = dv('open', 'post'); expect(S.runBody(null, none.s.post.retry)).toEqual({});
+    // 본문 — post 사건이 돌려준 값(이 POST 가 선택 · 표지를 싣나)으로 runBody 를 만든다(메인 결정 2026-12-13 — 표지 clientRef)
+    const full = dv('open', 'pick on', 'post'); expect(S.runBody(null, full.s.post.retry, full.s.post.ref)).toEqual({ retryStopped: true, clientRef: 'kitref0001' });
+    const one = dv('open', 'pick on', 'post1'); expect(S.runBody(['t1'], one.s.post.retry, one.s.post.ref)).toEqual({ targetIds: ['t1'] }); expect([one.s.post.retry, one.s.post.ref]).toEqual([false, null]);
+    const none = dv('open', 'post'); expect(S.runBody(null, none.s.post.retry, none.s.post.ref)).toEqual({});
+  });
+  it('W12-1 표지(계약 C8 보강) — crypto 로 만든 URL 안전 22자 · 꼴 /^[A-Za-z0-9_-]{8,40}$/ · 매번 다름 · crypto 가 없어도 꼴은 같다 · 꼴이 아니면 본문에 싣지 않는다', () => {
+    const refs = new Set(Array.from({ length: 2000 }, () => S.pickRef()));
+    expect(refs.size).toBe(2000);
+    for (const r of refs) { expect(r).toMatch(S.PICK_REF_RE); expect(r).toHaveLength(22); }
+    expect(S.pickRef(null)).toMatch(S.PICK_REF_RE);
+    // 주어진 난수원이 실제로 쓰인다(바이트가 모두 0 이면 'AAA…')
+    expect(S.pickRef({ getRandomValues: (b) => b.fill(0) })).toBe('A'.repeat(22));
+    expect(S.pickRef({ getRandomValues: (b) => b.fill(255) })).toBe('_'.repeat(21) + 'w');
+    expect(S.PICK_REF_RE.source).toBe('^[A-Za-z0-9_-]{8,40}$');
+    for (const v of ['abc', 'a'.repeat(41), 'abcdefg!', 'abcdefgh ', 12345678, null, undefined]) expect(S.isPickRef(v), String(v)).toBe(false);
+    for (const v of ['abcdefgh', 'A_b-1234', 'a'.repeat(40)]) expect(S.isPickRef(v), v).toBe(true);
+    expect(S.runBody(null, true, 'bad ref')).toEqual({ retryStopped: true });
+    expect(S.runBody(null, true, 'goodref12')).toEqual({ retryStopped: true, clientRef: 'goodref12' });
+    expect(S.runBody(['t1'], true, 'goodref12')).toEqual({ targetIds: ['t1'] });
+    expect(S.runBody(null, false, 'goodref12')).toEqual({});
   });
   it('W12-2 쓰기 결과 — writeOutcome 한 벌: 설정 쓰기는 2xx + ok + 새 판(config.rev 정수)만 성공 · 앞단이 넘긴 응답 · JSON 아닌 2xx · 모양이 다른 2xx 는 모름', () => {
     const cfg = { ok: true, config: { rev: 7 } };

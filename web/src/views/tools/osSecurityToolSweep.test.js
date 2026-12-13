@@ -73,7 +73,8 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     // 202 · 409 의 지켜보기는 reduce 가 — 화면은 보냄(post) · 응답(run)을 사건으로 보낸 뒤 알림을 그 결과의 지켜보기에 묶는다(W7-1 · W7-3)
     // (반증 12회차 W12-1: 본문의 '정지 대상' 선택은 post 사건이 돌려준 상태 기계의 값(post.retry)으로 만든다 — 11회차의 화면 상태 retryStopped · retryStoppedSpent 를 걷어 냄 ·
     //  W12-2: 응답의 결과는 runOutcome(writeOutcome 한 벌)로 가르고 넘김 여부도 사건에 싣는다 — 예전 기대값 'status === 202' · 'run, status, data' 는 그 전 판)
-    expect(MAIN).toMatch(/const sent = send\(\{ type: 'post', full: !\(Array\.isArray\(targetIds\) && targetIds\.length > 0\) \}\);\n\s*const body = runBody\(targetIds, sent\?\.post\?\.retry === true\);\n\s*const r = await sendJsonStatus\('\/tools\/os-security\/run', 'POST', body\)\.catch\(writeFailed\);\n\s*const o = runOutcome\(r\);/);
+    // (메인 결정 2026-12-13: 선택을 실은 POST 마다 표지 clientRef — 화면이 crypto 로 만들어 post 사건에 넘기고, 상태 기계가 실을지 정한 값으로 본문을 만든다)
+    expect(MAIN).toMatch(/const full = !\(Array\.isArray\(targetIds\) && targetIds\.length > 0\);\n\s*const sent = send\(\{ type: 'post', full, ref: full \? pickRef\(\) : null \}\);\n\s*const body = runBody\(targetIds, sent\?\.post\?\.retry === true, sent\?\.post\?\.ref\);\n\s*const r = await sendJsonStatus\('\/tools\/os-security\/run', 'POST', body\)\.catch\(writeFailed\);\n\s*const o = runOutcome\(r\);/);
     expect(MAIN).toMatch(/\n\s*const st = send\(\{ type: 'run', status: r\.status, data: r\.data, redirected: !!r\.redirected \}\);/);
     expect(MAIN).toMatch(/const seq = st && st\.notice \? st\.notice\.seq : null;/);
     expect(MAIN).toMatch(/if \(o === 'ok'\) setMsg\(\{ tone: 'ok', seq, from, fromName, text: runStartedText\(r\.data, requested\) \}\);/);
@@ -231,7 +232,7 @@ describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4
     expect(MAIN).toMatch(/const runLock = runLocked\(\{ down, running, runBusy \}\);/);
     expect(MAIN).toMatch(/\{canWrite && <label className="oss-check"><input type="checkbox" checked=\{w\.pick\.on\} disabled=\{runLock\} onChange=\{\(e\) => send\(\{ type: 'pick', on: e\.target\.checked \}\)\} \/>정지 대상도 다시 시도<\/label>\}/);
     expect(MAIN).toMatch(/\{canWrite && <button type="button" className="btn primary" disabled=\{runLock\} onClick=\{\(\) => startRun\(\)\}/);
-    expect(MAIN).toMatch(/\{canWrite && w\.pick\.on && <p className="oss-dim">\{retryStoppedText\(true, pickPending\(w\)\)\}<\/p>\}/);
+    expect(MAIN).toMatch(/\{canWrite && w\.pick\.on && <p className="oss-dim">\{retryStoppedText\(true, pickPending\(w\), w\.pick\.lapsed\)\}<\/p>\}/);
     // 잠금 조건을 화면 곳곳에 다시 쓰지 않는다(한 곳 — runLocked)
     expect(MAIN).not.toMatch(/disabled=\{!!down \|\| running \|\| runBusy\}/);
     // 화면은 선택을 따로 들지 않는다 — 푸는 규칙이 두 곳이면 202 를 잃은 길이 다시 생긴다(W12-1)
@@ -239,7 +240,11 @@ describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4
     expect(SRC.match(/type: 'pick'/g)).toHaveLength(1);
   });
   it('J2 · J3 · J13 · W12-1 지금 점검 본문 — runBody(대상, 상태 기계가 정한 선택) 하나로 · 선택을 화면 상태로 들지 않아 deps 에 없다(낡은 값이 생기지 않는다)', () => {
-    expect(MAIN).toMatch(/const body = runBody\(targetIds, sent\?\.post\?\.retry === true\);/);
+    expect(MAIN).toMatch(/const body = runBody\(targetIds, sent\?\.post\?\.retry === true, sent\?\.post\?\.ref\);/);
+    // 표지는 화면만 만든다(상태 기계는 무작위를 쓰지 않는다 — 순수) · 한 곳
+    expect(SRC.match(/pickRef\(\)/g)).toHaveLength(1);
+    const WS2 = stripComments(fs.readFileSync(new URL('./osSecurityWatch.js', import.meta.url), 'utf8'));
+    expect(WS2).not.toMatch(/Math\.random|getRandomValues|pickRef\(/);
     expect(MAIN.match(/runBody\(/g)).toHaveLength(1);
     const at = MAIN.indexOf('const startRun = useCallback(');
     expect(at).toBeGreaterThan(0);

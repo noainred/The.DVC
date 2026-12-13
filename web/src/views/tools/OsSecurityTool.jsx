@@ -27,7 +27,7 @@ import {
 } from './osSecurityText.js';
 import {
   visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
-  syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, shownMsg, runBody, writeFailed, runLocked, settingsOutcome, runOutcome,
+  syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid, shownMsg, runBody, writeFailed, runLocked, settingsOutcome, runOutcome, pickRef,
 } from './osSecurityState.js';
 import { initWatch, reduce, timerPlan, runView, pickPending } from './osSecurityWatch.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
@@ -129,9 +129,11 @@ export default function OsSecurityTool() {
     setMsg(null); setRunBusy(true);
     const requested = requestedCount(targetIds);   // 같은 id 는 한 번(서버와 같게 — W4-5)
     try {
-      // 보낸 차례(응답의 값이 언제 것인지 — W7-1)와 이 POST 가 '정지 대상도 다시 시도' 를 싣는지(W12-1)를 상태 기계에 적고 그 값으로 본문을 만든다(선택은 상태 기계의 것)
-      const sent = send({ type: 'post', full: !(Array.isArray(targetIds) && targetIds.length > 0) });
-      const body = runBody(targetIds, sent?.post?.retry === true);
+      // 보낸 차례(응답의 값이 언제 것인지 — W7-1)와 이 POST 가 '정지 대상도 다시 시도' 를 싣는지 · 그 표지(W12-1 — 서버가 그 회차에 돌려준다)를 상태 기계에 적고
+      // 그 값으로 본문을 만든다(선택은 상태 기계의 것 · 표지는 POST 마다 새로 — 상태 기계는 무작위를 쓰지 않는다)
+      const full = !(Array.isArray(targetIds) && targetIds.length > 0);
+      const sent = send({ type: 'post', full, ref: full ? pickRef() : null });
+      const body = runBody(targetIds, sent?.post?.retry === true, sent?.post?.ref);
       const r = await sendJsonStatus('/tools/os-security/run', 'POST', body).catch(writeFailed);
       const o = runOutcome(r);                     // writeOutcome 한 벌(W12-2) — 시작 · 시작하지 않음 · 모름(앞단이 넘긴 응답 · 알아볼 수 없는 2xx · 답 없음 · 5xx)
       // 지켜보기 · 진행 조회 · 알림 · 선택의 수명은 reduce 가 정한다(202 · 409 busy → 지켜보지 않을 때만 그 회차를 지켜봄 · 지켜보는 중이면 알림만 묶거나 기다림(W11-2) ·
@@ -188,7 +190,7 @@ export default function OsSecurityTool() {
         </div>
       </div>
       {/* 모바일에는 title 이 없다 — 고른 동안 무엇이 달라지는지 보이는 글로 */}
-      {canWrite && w.pick.on && <p className="oss-dim">{retryStoppedText(true, pickPending(w))}</p>}
+      {canWrite && w.pick.on && <p className="oss-dim">{retryStoppedText(true, pickPending(w), w.pick.lapsed)}</p>}
       {/* 다시 읽기 실패 — 가진 화면(편집 · 열린 폼 · 서 있던 탭)을 두고, 보이는 값이 언제 것인지 밝힌다(반증 R2) */}
       {stale && <div className="oss-msg oss-stale" role="status" style={{ borderColor: toneVar('warn') }}><span>새로 읽지 못했습니다 — 보이는 값은 {fmtTime(infoAt)} 기준입니다({stale.text})</span><button type="button" className="btn" onClick={reloadAll}>다시 읽기</button></div>}
       {notInst && (

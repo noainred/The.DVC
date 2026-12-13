@@ -143,11 +143,32 @@ export const rerunAllowed = ({ d, err, disabled, busy, running }) => detailWrita
 
 /**
  * '지금 점검' 요청 본문(10회차 C4) — 대상을 고른 다시 점검은 targetIds 만(정지 대상 건너뛰기는 전체 수동 회차에만 있다) ·
- * 전체 회차는 '정지 대상도 다시 시도' 를 골랐을 때만 retryStopped: true(서버는 === true 만 본다).
+ * 전체 회차는 '정지 대상도 다시 시도' 를 골랐을 때만 retryStopped: true(서버는 === true 만 본다) + 그 POST 의 표지 clientRef(계약 C8 보강 — 서버가 202 와
+ * 그 회차의 runner 칸에 돌려준다 · 화면은 같은 표지를 가진 회차만 내 선택을 실은 회차로 본다). 꼴이 맞지 않는 표지는 싣지 않는다.
  */
-export function runBody(targetIds, retryStopped) {
+export function runBody(targetIds, retryStopped, clientRef = null) {
   if (Array.isArray(targetIds) && targetIds.length) return { targetIds };
-  return retryStopped === true ? { retryStopped: true } : {};
+  if (retryStopped !== true) return {};
+  return isPickRef(clientRef) ? { retryStopped: true, clientRef } : { retryStopped: true };
+}
+/** 선택을 실은 POST 의 표지 꼴(계약 C8 보강 — 서버와 같은 정규식). */
+export const PICK_REF_RE = /^[A-Za-z0-9_-]{8,40}$/;
+export const isPickRef = (v) => typeof v === 'string' && PICK_REF_RE.test(v);
+/**
+ * 새 표지 — crypto.getRandomValues 16바이트를 URL 안전 base64(22자)로. 내 POST 하나를 서버 회차와 짝짓는 데만 쓴다(비밀이 아니다 · 시계를 견주지 않으려고 —
+ * 메인 결정 2026-12-13: 보낸 시각 ± 폭으로 견주면 남의 회차를 내 것으로 볼 수 있었다). crypto 가 없는 실행 환경이면 Math.random 으로(짝짓기만 하므로 충돌만 피하면 된다).
+ */
+export function pickRef(rand = globalThis.crypto) {
+  const b = new Uint8Array(16);
+  if (rand && typeof rand.getRandomValues === 'function') rand.getRandomValues(b);
+  else for (let i = 0; i < b.length; i += 1) b[i] = Math.floor(Math.random() * 256);
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = '';
+  for (let i = 0; i < b.length; i += 3) {
+    const n = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
+    out += A[(n >> 18) & 63] + A[(n >> 12) & 63] + (i + 1 < b.length ? A[(n >> 6) & 63] : '') + (i + 2 < b.length ? A[n & 63] : '');
+  }
+  return out;
 }
 /*
  * '정지 대상도 다시 시도' 를 언제 푸나는 지켜보기 상태 기계(osSecurityWatch pick)가 정한다 — 반증 12회차 W12-1(사용자 결정 4 · 계약 C8): 202 응답만 보던

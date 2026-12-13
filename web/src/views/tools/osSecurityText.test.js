@@ -385,6 +385,15 @@ describe('반증 11회차 화면 글(W11-1 · W11-3 · W11-4 · W11-6 · W11-7)'
     expect(wait).toMatch(/계정을 고친 뒤/);
     expect(wait.includes('`')).toBe(false);
     expect(T.retryStoppedText(false, true)).toBe('');
+    // 시한까지 증거가 없어 기다림을 내림(메인 결정 2026-12-13 — P4) — 읽힌 응답이 그 회차를 보이지 않음 · 하나도 읽지 못함 · 시간 숫자 없음
+    const unseen = T.retryStoppedText(true, false, 'unseen');
+    expect(unseen).toMatch(/앞서 보낸 지금 점검은 이 선택을 실은 회차가 서버에 보이지 않아 회차를 시작하지 않은 것으로 보입니다\(확인 못 함\) — 선택은 그대로 두었습니다\./);
+    const unread = T.retryStoppedText(true, false, 'unread');
+    expect(unread).toMatch(/앞서 보낸 지금 점검이 이 선택을 실은 회차를 시작했는지 진행 상태를 읽지 못해 확인하지 못했습니다 — 선택은 그대로 두었습니다/);
+    expect(unread).not.toMatch(/보입니다/);
+    for (const t of [unseen, unread, wait]) { expect(t).not.toMatch(/\d+\s*(초|분|시간)/); expect(t.includes('`')).toBe(false); }
+    expect(T.retryStoppedText(true, false, true)).toBe(T.retryStoppedText(true));   // 갈래가 아닌 값은 글이 없다
+    expect(T.retryStoppedText(true, true, 'unseen')).toBe(wait);                    // 기다리는 중이 먼저
   });
   it('W12-2 결과를 모르는 쓰기의 글 — 넘긴 응답 · 알아볼 수 없는 2xx 는 \'모릅니다 — 다시 읽기로 확인\' · 성공 글 없음 · 그 밖은 읽기와 같은 errorText', () => {
     expect(T.writeUnknownText(200, true, '저장됐는지')).toBe('요청이 다른 주소로 넘겨져(HTTP 200) 저장됐는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.');
