@@ -21,6 +21,9 @@ import { randomBytes } from 'node:crypto';
  *  · 치우기는 이름을 바꿔서(같은 표지를 둘이 치우지 않게). 남은 틈(적힌 경합 — 반증 10회차 '남긴 것 3' (나)): 둘이 **같은 순간** 같은 남은 표지를 보고 치우면
  *    늦게 바꾼 쪽이 먼저 잡은 쪽의 새 표지를 옮길 수 있다 — 지원하는 길(단위 하나 · 감독기 자식 하나)은 같은 폴더에 둘을 동시에 띄우지 않는다.
  * 기다림은 START_LOCK_WAIT_MS 까지 — 넘으면 'start-lock-busy'(끝 코드 1 — 'already-running' 이 아니다: 표지만 보고 '이미 돎' 이라고 단정하지 않는다).
+ * 놓기는 **자기 표지만**(반증 12회차 S12-3): 내가 쓴 owner 가 그대로면 지운다. owner 가 없는 표지는 **내가 owner 를 못 썼고 그 폴더가 내가 만든 그 폴더일 때만**
+ * (장치:inode:생성 시각 — mkdir 직후에 잰 값) 지운다 — 예전에는 owner 가 없으면 무조건 지워, 쥔 동안 내 표지가 남은 것으로 판정돼 다른 쪽이 치우고 새로 잡은
+ * 직후(mkdir 은 했고 owner 는 아직 안 씀)의 **남의 새 표지**를 지웠다(그쪽은 표지 없이 임계 구간에 있고 셋째가 또 잡을 수 있었다).
  */
 export const START_LOCK_NAME = 'start.lock';
 export const START_LOCK_OWNER = 'owner';
@@ -51,11 +54,17 @@ function clearStaleLock(lockDir, tag, rename) {
   } catch { /* 표지가 아닌 것이 들어 있으면 두고 간다 — 이름이 달라 다음 잡기를 막지 않는다 */ }
   return true;
 }
+/** 표지 폴더의 정체(장치:inode:생성 시각 — bigint) — 못 읽으면 null. 같은 경로에 새로 만든 폴더와 가른다(놓기 판정). */
+const dirIdOf = (p) => {
+  try { const st = fs.lstatSync(p, { bigint: true }); return st.isDirectory() ? `${st.dev}:${st.ino}:${st.birthtimeNs}` : null; } catch { return null; }
+};
+const writeOwnerFile = (file, stamp) => fs.writeFileSync(file, stamp, { flag: 'wx', mode: 0o600 });
 /**
- * @param {{ now?: () => number, sleep?: (ms: number) => Promise<void>, alive?: (pid: number) => boolean|null, rename?: (a: string, b: string) => void }} [o]
- *   시험이 시계 · 기다림 · 쥔 프로세스 확인 · 이름 바꾸기(치우기 실패)를 바꾼다.
+ * @param {{ now?: () => number, sleep?: (ms: number) => Promise<void>, alive?: (pid: number) => boolean|null, rename?: (a: string, b: string) => void,
+ *   writeOwner?: (file: string, stamp: string) => void }} [o]
+ *   시험이 시계 · 기다림 · 쥔 프로세스 확인 · 이름 바꾸기(치우기 실패) · owner 쓰기(쓰기 실패)를 바꾼다.
  */
-export async function withStartLock(dir, fn, { now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), alive = pidAlive, rename = fs.renameSync } = {}) {
+export async function withStartLock(dir, fn, { now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), alive = pidAlive, rename = fs.renameSync, writeOwner = writeOwnerFile } = {}) {
   const lockDir = path.join(dir, START_LOCK_NAME);
   const ownerFile = path.join(lockDir, START_LOCK_OWNER);
   const stamp = `${process.pid} ${randomBytes(16).toString('hex')}`;
@@ -70,13 +79,21 @@ export async function withStartLock(dir, fn, { now = () => Date.now(), sleep = (
     if (now() - t0 > START_LOCK_WAIT_MS) throw Object.assign(new Error(`보안 서비스 시작 표지(${lockDir})를 ${Math.round(START_LOCK_WAIT_MS / 1000)}초 안에 잡지 못했습니다 — 다른 보안 서비스가 시작 중이거나 표지를 쥔 채 멈췄습니다(끝 코드 1 — 다시 띄우면 그때 다시 봅니다)`), { code: 'start-lock-busy' });
     await sleep(25);
   }
+  // 방금 만든 표지 폴더의 정체 — owner 를 못 썼을 때 놓기가 '내가 만든 그 폴더' 인지 본다(갓 만든 표지는 나이가 0 이라 이 사이에 남이 치우지 않는다)
+  const mine = dirIdOf(lockDir);
   heldStamps.add(stamp);
-  try { fs.writeFileSync(ownerFile, stamp, { flag: 'wx', mode: 0o600 }); } catch { /* 못 씀 — 남으면 다른 쪽은 나이로만 판단(30초) */ }
+  let wrote = false;
+  try { writeOwner(ownerFile, stamp); wrote = true; } catch { /* 못 씀 — 남으면 다른 쪽은 나이로만 판단(30초) */ }
   try { return await fn(); } finally {
     heldStamps.delete(stamp);
-    // 내 표지일 때만 놓는다 — 30초를 넘겨 쥐는 동안 다른 쪽이 치우고 새로 잡은 표지(owner 가 다름)를 지우지 않게. owner 를 못 쓴 내 표지(빈 폴더)는 rmdir 로
+    // 내 표지일 때만 놓는다(S12-3) — 30초를 넘겨 쥐는 동안 다른 쪽이 치우고 새로 잡은 표지는 owner 가 다르거나(썼음) 아직 없다(쓰기 전) — 어느 쪽도 지우지 않는다.
+    // owner 가 없는 표지를 지우는 것은 내가 owner 를 못 썼고 그 자리가 내가 만든 그 폴더일 때뿐(빈 내 표지가 남아 다음 시작이 30초 기다리지 않게 — 반증 12회차 P04)
     const cur = readOwner(ownerFile);
-    if (cur === stamp) { try { fs.unlinkSync(ownerFile); } catch { /* 이미 없음 */ } }
-    if (cur === stamp || cur == null) { try { fs.rmdirSync(lockDir); } catch { /* 이미 없음 · 비어 있지 않음(남의 표지) */ } }
+    if (cur === stamp) {
+      try { fs.unlinkSync(ownerFile); } catch { /* 이미 없음 */ }
+      try { fs.rmdirSync(lockDir); } catch { /* 이미 없음 · 비어 있지 않음(남의 표지) */ }
+    } else if (cur == null && !wrote && mine != null && dirIdOf(lockDir) === mine) {
+      try { fs.rmdirSync(lockDir); } catch { /* 이미 없음 · 비어 있지 않음 */ }
+    }
   }
 }

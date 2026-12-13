@@ -28,7 +28,7 @@ import { atomicWriteFileSync } from '../../util/atomicWrite.js';
 import { envPositive, ENV_INT_MAX } from '../../util/envNumber.js';
 import { isMainModule, isEntryPath } from '../../util/isMainModule.js';
 import { socketPathFor, ensureToken, parseRequest, readLine, responseLine, REQUEST_MAX_BYTES, ossecDirOf } from '../rpc.js';
-import { openOssecDb } from './db.js';
+import { openOssecDb, openOssecReadDb } from './db.js';
 import { readAppVersion } from '../appVersion.js';
 import { createHandlers, LIFE_REJUDGE_CHECK_MS } from './handlers.js';
 import { RUN_VC_PARALLEL, CONFIG_RANGES } from '../config.js';
@@ -143,11 +143,17 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   fs.mkdirSync(dir, { recursive: true, mode: dirMode });
   if (process.platform !== 'win32') { try { fs.chmodSync(dir, dirMode); } catch { /* 이미 있는 폴더 — 소켓 · 토큰 권한이 다음 방어 */ } }
   const db = await openOssecDb(dbFile);
+  // 큰 조회의 읽기 연결(반증 12회차 S12-4 — 조회 한 번을 한 스냅샷으로 감싸 쪽마다 읽고 양보한다 · handlers.js queryAsync)
+  let readDb;
+  try { readDb = await openOssecReadDb(dbFile); } catch (e) { try { db.close(); } catch { /* 이미 닫힘 */ } throw e; }
+  const closeDbs = () => { for (const d of [readDb, db]) { try { d.close(); } catch { /* 이미 닫힘 */ } } };
   const dbBytes = () => { let n = 0; for (const f of [dbFile, `${dbFile}-wal`]) { try { n += fs.statSync(f).size; } catch { /* 없음 */ } } return n; };
   // 연결 수(health.conn — 관리자 판본) · 진단
   const conn = { max: maxConn, open: 0, waiting: 0, peakOpen: 0, peakWaiting: 0, waited: 0, refused: 0, waitTimeouts: 0, readFails: 0, lastRefusedAt: null };
   const diag = createDiag({ log, now: () => Date.now(), conn });
-  const h = createHandlers({ db, now, app: APP, startedAt: now(), dbBytes, diag });
+  const h = createHandlers({ db, readDb, now, app: APP, startedAt: now(), dbBytes, diag });
+  // 호출 → 처리기. 큰 조회는 양보 판(queryAsync — 조각 + 시간 양보 · 스냅샷)으로, 나머지는 그대로(작다 · 동기)
+  const callOf = (name) => (name === 'query' ? h.queryAsync : h[name]);
   const socketPath = socketPathFor(dir);
   let token = null;
 
@@ -155,12 +161,12 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   const queue = [];         // 상한을 넘어 기다리는 연결 { sock, timer } — 받기를 멈춘 채
   const handle = (sock) => {
     let callName = '';
-    readLine(sock, { maxBytes: REQUEST_MAX_BYTES, timeoutMs: readMs }).then((line) => {
+    readLine(sock, { maxBytes: REQUEST_MAX_BYTES, timeoutMs: readMs }).then(async (line) => {
       let res; let nonce = '';
       try {
         const req = parseRequest(line, { token, now: Date.now(), seen });   // 통신 시각 검사는 실제 시계(판정 시계 now 는 시험이 바꾼다)
         nonce = req.nonce; callName = req.call;
-        res = { ok: true, result: h[req.call](req.args) ?? null };
+        res = { ok: true, result: (await callOf(req.call)(req.args)) ?? null };
       } catch (e) {
         // 본문을 푼 뒤의 검사 오류(모르는 호출 · args 형식 · 되보내기 · 시각 폭)는 rpc.js 가 요청 표지(e.nonce)를 붙인다 — 그것으로 답해야
         // 포탈이 원래 코드로 받는다(빈 표지면 '다른 요청의 응답' → 503 응답 없음으로 보였다 — dbg1 f1-5). 표지 형식이 아니면 지금처럼 빈 표지.
@@ -239,7 +245,7 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
       });
       if (process.platform !== 'win32') { try { fs.chmodSync(socketPath, shared ? 0o660 : 0o600); } catch { /* 폴더 권한이 1차 방어 */ } }
     });
-  } catch (e) { try { db.close(); } catch { /* 이미 닫힘 */ } throw e; }
+  } catch (e) { closeDbs(); throw e; }
   // 끝날 때 소켓 파일을 지우지 않는다 — Node 의 server.close() 가 **부른 순간** 유닉스 소켓 파일을 스스로 지운다(연결이 열려 있어도 ·
   // 콜백은 연결이 다 끝나야 온다 · v22.23.5 실측 — 시험 S2-5). 콜백에서 경로로 지우면 그 사이 같은 경로로 뜬 새 서비스의 소켓을 지웠고
   // (dbg1 a6), dev · ino 표지는 같은 경로에 새로 만든 소켓이 같은 ino 를 받을 수 있어(반증 R6 의 ext4 실측) 그것을 막지 못했다.
@@ -250,7 +256,7 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   const close = () => new Promise((resolve) => {
     clearInterval(lifeTimer);
     server.close(() => {
-      try { db.close(); } catch { /* 이미 닫힘 */ }
+      closeDbs();
       resolve();
     });
   });

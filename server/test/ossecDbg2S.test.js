@@ -68,13 +68,16 @@ async function mk({ startedAt = NOW, wrap = null } = {}) {
   return { d, db, h, clock, T, ingest, ingestRaw, fail, q, cfg, close };
 }
 /** 읽은 '항목 JSON 행' 수를 세는 db 감쌈(조회가 어떤 행을 읽었는지). */
+// 읽은 대상 행 수 — 항목 JSON 이 든 행 또는 대상 행(target_id). 12회차 S12-4: 목록 · 현황은 요약 칸(항목 JSON 없음)만 읽으므로 'items' 만 세면 읽은 행이 0 으로 보였다 —
+// 대상 행(요약 칸 포함)도 센다(더 많이 세는 쪽 — 같은 시험이 '그 행만 읽는다' 를 그대로 본다).
+const readsRow = (x) => !!x && ('items' in x || 'target_id' in x);
 function rowCounter() {
   const box = { n: 0 };
   const wrap = (db) => new Proxy(db, { get(t, k) {
     if (k !== 'prepare') { const v = t[k]; return typeof v === 'function' ? v.bind(t) : v; }
     return (sql) => { const st = t.prepare(sql); return new Proxy(st, { get(s, kk) {
-      if (kk === 'all') return (...a) => { const r = s.all(...a); box.n += r.filter((x) => 'items' in x).length; return r; };
-      if (kk === 'get') return (...a) => { const r = s.get(...a); if (r && 'items' in r) box.n += 1; return r; };
+      if (kk === 'all') return (...a) => { const r = s.all(...a); box.n += r.filter(readsRow).length; return r; };
+      if (kk === 'get') return (...a) => { const r = s.get(...a); if (readsRow(r)) box.n += 1; return r; };
       const v = s[kk]; return typeof v === 'function' ? v.bind(s) : v; } }); };
   } });
   return { box, wrap };

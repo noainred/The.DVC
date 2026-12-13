@@ -437,7 +437,8 @@ test('계약 C6 — vc-nobasis-spent · acct-unconfirmed-spent 글: 한 번 다�
   for (const code of ['vc-nobasis-spent', 'acct-unconfirmed-spent']) {
     const t = HND.FAILURE_TEXT[code];
     assert.ok(typeof t === 'string' && t.length > 0, code);
-    assert.match(t, /30분 뒤 첫 주기 점검의 한 번 다시 확인도 거부됨/, code);
+    // 12회차 R12-L3: 표지는 멈춘 지 30분 뒤 수동 회차의 다시 시도로도 붙는다 — 글은 주기 · 수동 둘 다를 말한다(예전 기대 '30분 뒤 첫 주기 점검의 한 번 다시 확인도 거부됨' 은 주기만 말했다)
+    assert.match(t, /멈춘 지 30분 뒤의 다시 시도\(첫 주기 점검의 한 번 또는 지금 점검\)도 거부됨/, code);
     assert.match(t, /주기 점검은 더 시도하지 않습니다/, code);
     assert.match(t, /계정을 고친 뒤 멈춘 지 30분이 지나면 지금 점검으로 확인/, code);
     assert.doesNotMatch(t, /`/, `${code} — 백틱 없음`);

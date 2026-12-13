@@ -165,7 +165,8 @@ test('S5 · S27 범위 밖 — SQL 로 걸러 항목을 읽지 않음 · 설정�
     itemRows = 0;
     const ov = x.q('overview');
     assert.equal(ov.totals.targets, 4); assert.equal(ov.totals.gone, 3);
-    assert.equal(itemRows, 4, '현황이 범위 밖 행(항목 JSON)을 읽지 않는다');
+    // 12회차 S12-4: 현황은 요약 칸만 읽는다 — 범위 밖 행은 물론 항목이 필요 없는 범위 안 행의 항목 JSON 도 읽지 않는다(예전 판은 범위 안 4행을 읽어 4 였다)
+    assert.equal(itemRows, 0, '현황이 범위 밖 행(항목 JSON)을 읽지 않는다');
     itemRows = 0; x.clock.t += 11_000; x.q('checks'); assert.equal(itemRows, 4);
     assert.equal(x.q('targets', { state: 'gone' }).total, 3);
     assert.equal(x.q('overview', null, ['vcB']).totals.gone, 0, '범위 계정에 다른 vCenter 의 범위 밖 수를 싣지 않는다');

@@ -18,6 +18,7 @@ import { normLifecycleTable, lifecycleSourceOf, lifeBasisText } from '../lifecyc
 import { pruneHistory, pruneGone, HISTORY_KEEP_DAYS } from './db.js';
 import { createHash } from 'node:crypto';
 import { pushAll } from '../../util/pushAll.js';
+import { drainGenerator, drainGeneratorSliced, nextLoopTurn } from '../../util/timeSlice.js';
 
 const RUN_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const FAILING_MAX = 500;        // 항목 상세의 실패 대상 목록 상한
@@ -48,8 +49,10 @@ export const FAILURE_TEXT = Object.freeze({
   // 6회차 R5-L3: 판정 못 함(계정 거부가 이어졌는데 통했던 VM 으로 확인하지 못함 — 일시 오류일 수도) — '계정을 고친 뒤' 가 아니다
   'acct-unconfirmed': '같은 게스트 계정의 거부가 이어졌는데 통했던 VM 으로 확인하지 못해(일시 오류일 수 있음) 이 vCenter 의 주기 점검을 멈춤 — 멈춘 지 30분 뒤 첫 주기 점검이 한 번 다시 확인합니다(그때도 거부되면 지금 점검으로 직접 확인 · 멈춘 지 30분 뒤면 지금 점검 한 번으로도 확인할 수 있습니다)',
   // 11회차 계약 C6(R-L6): 위 두 기록에 '다시 시도해도 거부'(acctGate RETRY_SPENT_MARK)가 붙으면 R 그룹 실행기가 이 코드를 고른다 — 한 번 다시는 이미 썼다(사실대로 · 같은 갈래: '실행 실패' 가 아님)
-  'vc-nobasis-spent': '이 vCenter 에서 먼저 시도한 VM 들이 게스트 계정을 거부하고 통한 VM 이 없어 점검을 멈췄고, 멈춘 지 30분 뒤 첫 주기 점검의 한 번 다시 확인도 거부됨 — 주기 점검은 더 시도하지 않습니다(계정을 고친 뒤 멈춘 지 30분이 지나면 지금 점검으로 확인)',
-  'acct-unconfirmed-spent': '같은 게스트 계정의 거부가 이어졌는데 통했던 VM 으로 확인하지 못해 주기 점검을 멈췄고, 멈춘 지 30분 뒤 첫 주기 점검의 한 번 다시 확인도 거부됨 — 주기 점검은 더 시도하지 않습니다(계정을 고친 뒤 멈춘 지 30분이 지나면 지금 점검으로 확인)',
+  // 12회차 R12-L3: 표지는 주기의 한 번 다시만이 아니라 **멈춘 지 30분 뒤 수동 회차(지금 점검)가 다시 멈춘 때**에도 붙는다(acctGate spentOf — 수동 probation) —
+  //   '첫 주기 점검의 한 번 다시 확인도 거부됨' 이라고만 쓰면 주기는 한 번도 다시 시도하지 않은 기록에 틀린 글이었다. 이 글은 수동 · 주기 회차 어느 쪽 대상에도 실린다.
+  'vc-nobasis-spent': '이 vCenter 에서 먼저 시도한 VM 들이 게스트 계정을 거부하고 통한 VM 이 없어 점검을 멈췄고, 멈춘 지 30분 뒤의 다시 시도(첫 주기 점검의 한 번 또는 지금 점검)도 거부됨 — 주기 점검은 더 시도하지 않습니다(계정을 고친 뒤 멈춘 지 30분이 지나면 지금 점검으로 확인)',
+  'acct-unconfirmed-spent': '같은 게스트 계정의 거부가 이어졌는데 통했던 VM 으로 확인하지 못해 주기 점검을 멈췄고, 멈춘 지 30분 뒤의 다시 시도(첫 주기 점검의 한 번 또는 지금 점검)도 거부됨 — 주기 점검은 더 시도하지 않습니다(계정을 고친 뒤 멈춘 지 30분이 지나면 지금 점검으로 확인)',
   // 10회차 R 그룹 L2 · C4 — 실행기의 새 실패 코드(글은 R 보고의 기본 글 · 화면 규칙: 백틱 없음 · 값 인용은 ‘ ’)
   'guest-perm': '게스트 작업 권한 없음(vCenter 역할의 게스트 작업 권한 · 게스트 안 권한 확인)',
   'guest-xfer': '포탈 ↔ ESXi 파일 전송 실패(443 · 인증서 · 프록시 확인)',
@@ -129,6 +132,8 @@ export const PRESENT_KEYS_MAX = LIMITS.vcenters;
  * 보안 서비스는 포탈 시각(슬롯의 시간대)을 모른다 — 슬롯을 다시 셈하지 않고 회차 기록으로 가린다(실행기 계약을 바꾸지 않음).
  */
 export const RESUME_WINDOW_MS = CATCHUP_MS;
+/** 잇는 고리의 상한(S12-2) — 끊긴 회차는 슬롯 + 창 안이고 한 슬롯은 최대 두 번이라 실제 고리는 2~3 이다. 되돌아오는 손상 기록에 헛돌지 않게. */
+export const RESUME_CHAIN_MAX = 16;
 export const PRESENT_IDS_MAX = 200_000;
 
 function validTarget(t) {
@@ -148,10 +153,39 @@ function scopeOf(s) {
 }
 
 /**
- * @param {{ diag?: { note: (where: string, e: unknown) => void, view: () => object } | null }} o  diag — 서비스 진단(service/main.js):
- *   뜻밖의 오류(정리 · 다시 판정 실패)를 세고 health 에 연결 · 오류 수를 싣는다(반증 10회차 S10-3 — 정리 실패가 무음이었다). 없으면 세지 않는다(시험).
+ * 큰 조회(현황 · 항목별 · 항목 상세 · 대상 목록)의 양보 판이 한 번에 쥐는 시간(ms) — 넘으면 공용 차례 줄로 루프를 내준다(루트 CLAUDE.md '요청 경로의 큰 집계는 조각 + 시간 기준 양보').
  */
-export function createHandlers({ db, now = () => Date.now(), app = '', startedAt = Date.now(), dbBytes = () => null, diag = null }) {
+export const QUERY_SLICE_MS = 15;
+/**
+ * 쪽 나눔 정렬 — 안정 병합 정렬(아래에서 위로) · 비교 1024번마다 yield. 비교 함수가 일관되면(전순서) 결과는 Array.prototype.sort(안정)와 같다.
+ * 대상 목록 3만 행 · 한글 이름이면 localeCompare 정렬 한 번이 약 50ms 였다(한 덩어리).
+ */
+function* stableSortGen(arr, cmp) {
+  const n = arr.length;
+  let a = arr.slice(); let b = new Array(n); let ops = 0;
+  for (let w = 1; w < n; w *= 2) {
+    for (let lo = 0; lo < n; lo += 2 * w) {
+      const mid = Math.min(lo + w, n); const hi = Math.min(lo + 2 * w, n);
+      let i = lo; let j = mid; let k = lo;
+      while (i < mid && j < hi) {
+        b[k++] = cmp(a[j], a[i]) < 0 ? a[j++] : a[i++];   // 같으면 왼쪽(앞) 먼저 — 안정
+        if ((++ops & 1023) === 0) yield;
+      }
+      while (i < mid) b[k++] = a[i++];
+      while (j < hi) b[k++] = a[j++];
+    }
+    [a, b] = [b, a];
+  }
+  return a;
+}
+
+/**
+ * @param {{ diag?: { note: (where: string, e: unknown) => void, view: () => object } | null, readDb?: object|null, sliceMs?: number }} o  diag — 서비스 진단(service/main.js):
+ *   뜻밖의 오류(정리 · 다시 판정 실패)를 세고 health 에 연결 · 오류 수를 싣는다(반증 10회차 S10-3 — 정리 실패가 무음이었다). 없으면 세지 않는다(시험).
+ *   readDb — 큰 조회의 양보 판이 읽기 트랜잭션(스냅샷)을 여는 **둘째 연결**(같은 DB 파일 · 읽기 전용 — db.js openOssecReadDb). 없으면 양보 판도 한 덩어리(동기 판과 같다).
+ *   sliceMs — 양보 판의 시간 조각(시험이 줄여 양보를 강제한다).
+ */
+export function createHandlers({ db, readDb = null, now = () => Date.now(), app = '', startedAt = Date.now(), dbBytes = () => null, diag = null, sliceMs = QUERY_SLICE_MS }) {
   const st = {
     getCfg: db.prepare("SELECT v FROM kv WHERE k = 'config'"),
     putCfg: db.prepare("INSERT INTO kv (k, v, at) VALUES ('config', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
@@ -162,15 +196,15 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     rejudgeUp: db.prepare(`UPDATE latest SET items = ?, score = ?, score_state = ?, pass = ?, fail = ?, na = ?, unread = ?, exception = ?, high_fail = ?
         WHERE target_id = ? AND at = ? AND state = 'ok'`),
     putLife: db.prepare("INSERT INTO kv (k, v, at) VALUES ('lifecycle', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
-    prev: db.prepare('SELECT run_id, score, at, items, state, admin, prev_score, prev_at, prev_fails, prev_items FROM latest WHERE target_id = ?'),
+    prev: db.prepare('SELECT run_id, score, at, items, state, admin, prev_score, prev_at, prev_fails, prev_items, prev_run, prev_base FROM latest WHERE target_id = ?'),
     upLatest: db.prepare(`INSERT INTO latest (target_id, vcenter_id, name, os, kind, guest_os, id_stable, run_id, at, ms, state, reason, admin, score, score_state,
-        pass, fail, na, unread, exception, high_fail, items, prev_score, prev_at, prev_fails, ignored, prev_items, gone_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+        pass, fail, na, unread, exception, high_fail, items, prev_score, prev_at, prev_fails, ignored, prev_items, prev_run, prev_base, gone_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
       ON CONFLICT(target_id) DO UPDATE SET vcenter_id = excluded.vcenter_id, name = excluded.name, os = excluded.os, kind = excluded.kind, guest_os = excluded.guest_os,
         id_stable = excluded.id_stable, run_id = excluded.run_id, at = excluded.at, ms = excluded.ms, state = excluded.state, reason = excluded.reason, admin = excluded.admin,
         score = excluded.score, score_state = excluded.score_state, pass = excluded.pass, fail = excluded.fail, na = excluded.na, unread = excluded.unread,
         exception = excluded.exception, high_fail = excluded.high_fail, items = excluded.items, prev_score = excluded.prev_score, prev_at = excluded.prev_at,
-        prev_fails = excluded.prev_fails, ignored = excluded.ignored, prev_items = excluded.prev_items, gone_at = NULL`),
+        prev_fails = excluded.prev_fails, ignored = excluded.ignored, prev_items = excluded.prev_items, prev_run = excluded.prev_run, prev_base = excluded.prev_base, gone_at = NULL`),
     hist: db.prepare('INSERT INTO history (target_id, at, run_id, state, score, pass, fail, high_fail, fails, score_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     idsOfVc: db.prepare('SELECT target_id, gone_at FROM latest WHERE vcenter_id = ?'),
     vcIds: db.prepare('SELECT DISTINCT vcenter_id FROM latest'),
@@ -195,13 +229,10 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     lastSched: db.prepare("SELECT started FROM runs WHERE trigger = 'schedule' ORDER BY started DESC LIMIT 1"),
     // 주기 회차 최근 2개(새것 먼저) — 끊긴 회차를 한 슬롯에 한 번 더 돌지 정한다(config.js scheduleDue · SLOT_RUNS_MAX)
     recentSched: db.prepare("SELECT id, started, finished, cut FROM runs WHERE trigger = 'schedule' ORDER BY started DESC LIMIT 2"),
-    latestGoneAll: db.prepare('SELECT * FROM latest WHERE gone_at IS NOT NULL'),
-    liveOfVc: db.prepare('SELECT * FROM latest WHERE gone_at IS NULL AND vcenter_id = ?'),
-    // 범위 안 행의 id 만(항목 JSON 없이 — idx_latest_gone 이 덮는다) — health 의 점검한 대상 수
-    liveIds: db.prepare('SELECT target_id, vcenter_id FROM latest WHERE gone_at IS NULL'),
-    // 범위 안 행만(dbg1 f1-3 — 범위 밖 행이 쌓여도 조회가 그 항목 JSON 을 읽지 않게 · idx_latest_gone) · 범위 밖은 이름 없이 수만 센다
-    latestLive: db.prepare('SELECT * FROM latest WHERE gone_at IS NULL'),
-    goneIds: db.prepare('SELECT target_id, vcenter_id FROM latest WHERE gone_at IS NOT NULL'),
+    // health 의 점검한 대상 수 — vCenter 별 범위 안 행 수(idx_latest_gone 이 덮는다 · 집계 함수 하나) · 설정이 좁힌 vCenter 의 id · 뺀 대상 한 행(기본 키)
+    liveCountByVc: db.prepare('SELECT vcenter_id, COUNT(*) AS n FROM latest WHERE gone_at IS NULL GROUP BY vcenter_id'),
+    liveIdsOfVc: db.prepare('SELECT target_id FROM latest WHERE gone_at IS NULL AND vcenter_id = ?'),
+    liveVcOf: db.prepare('SELECT vcenter_id FROM latest WHERE target_id = ? AND gone_at IS NULL'),
     osOf: db.prepare('SELECT os FROM latest WHERE target_id = ?'),
     getKv: db.prepare('SELECT v FROM kv WHERE k = ?'),
     putKv: db.prepare('INSERT INTO kv (k, v, at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at'),
@@ -229,28 +260,72 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     return v;
   };
 
-  const loadCfg = () => { const r = st.getCfg.get(); let d = null; try { d = r ? JSON.parse(r.v) : null; } catch { d = null; } return normalizeConfig(d); };
-  const inScope = (scope) => (r) => !scope || scope.has(r.vcenter_id);
-  /** 범위 안(gone_at 없음) 행 — 집계 · 항목별 · 기본 목록. */
-  const rowsLive = (scope) => st.latestLive.all().filter(inScope(scope));
+  const cfgOf = (r) => { let d = null; try { d = r ? JSON.parse(r.v) : null; } catch { d = null; } return normalizeConfig(d); };
+  const loadCfg = () => cfgOf(st.getCfg.get());
+
   /*
-   * 범위 밖 · 뺀 대상 목록 거르기 — 범위 안 행 전부를 읽지 않는다(반증 R7: 모든 행을 읽어 범위 밖 3만에서 488ms).
-   *  · 'gone'    : DB 범위 밖 행 **전부**(gone_at — SQL · 항목 JSON 째) + 설정이 범위를 좁힌 vCenter(끔 · 고른 대상만)의 범위 안 행(vCenter 로 SQL).
-   *                고른 대상 · 뺀 대상 판정은 부르는 쪽(eff). 남긴 것(반증 2회차 T1): 범위 밖 행이 많으면 여전히 무겁다 — 3만 행에서 약 0.4초(373ms ·
-   *                쪽 · 검색어마다 캐시 밖). 관리자 판본 전용 · 드문 조회라 남겼다. 고친다면 정렬 · 쪽에 필요한 칸만 먼저 읽고 그 쪽의 행만 전체를 읽는다.
-   *  · 'excluded': 설정의 뺀 대상 id 로 한 행씩(기본 키 · 최대 LIMITS.exclusions).
-   * 어느 쪽이든 부르는 쪽이 eff 로 같은 판정(gone · excluded)을 다시 걸러 — 결과는 모든 행을 읽고 거르는 것과 같다(시험이 무작위로 대조).
-   * 붙이기는 pushAll(범위 안 행은 인벤토리 규모 — 펼쳐 넣으면 인자 수 상한에서 던진다 · audit2603a 스윕).
+   * ── 조회 원천(반증 12회차 S12-4 · 사용자 결정 2026-12-13 '3만 대상 조회는 조각 + 시간 양보') ─────────────────────────────
+   * 현황 · 항목별 · 항목 상세 · 대상 목록은 **생성기 코어 하나**를 두 판이 함께 쓴다(util/timeSlice.js drainGenerator · drainGeneratorSliced — 판정 복제 금지):
+   *  · 동기 판(query — 시험 · 작은 입력): 주 연결에서 그대로 끝까지(사이에 아무것도 끼지 않는다).
+   *  · 양보 판(queryAsync — 서비스 호출): **읽기 전용 둘째 연결(readDb)의 읽기 트랜잭션 하나** 안에서 쪽(PAGE_ROWS)마다 읽고, 시간 조각(QUERY_SLICE_MS)마다
+   *    이벤트 루프를 내준다(공용 차례 줄). 그 사이 주 연결의 적재 · 다시 판정 · 설정 쓰기가 커밋해도 이 조회는 **시작한 순간의 스냅샷**(WAL)만 본다 —
+   *    결과는 그 한 시점의 DB 와 같다(쪽 사이에 행이 옮겨 가 두 번 · 0번 세지 않는다). 설정 · 수명 표 · 마지막 다시 판정 시각도 그 순간에 잡는다.
+   *    예전 판은 한 덩어리 동기였다 — 3만 대상에서 캐시 밖 조회 한 번이 0.66 ~ 1.03초 루프를 잡아 health 가 5초 시한을 넘겼다(S12-4 재현).
+   * 행 순서는 예전 조회(idx_latest_gone 을 타는 'gone_at IS NULL' — vCenter id · 대상 id 순)와 같다(쪽 열쇠 (vcenter_id, target_id) · 같은 색인) —
+   * 항목 상세의 실패 대상 상한 · 정렬의 같은 값 순서가 예전과 같다(시험이 예전 결과와 대조). 범위 밖 목록은 예전처럼 rowid 순 + vCenter 별 대상 id 순.
+   * 현황 · 대상 목록은 요약 칸만 읽는다(항목 JSON 은 필요한 행만 같은 원천 · 같은 스냅샷에서 기본 키로 — jsonCol).
+   * 붙이기는 pushAll(인벤토리 규모 — audit2603a 스윕).
    */
-  function rowsFor(stateF, scope, c) {
-    if (stateF === 'gone') {
-      const out = st.latestGoneAll.all();
-      for (const [vc, row] of Object.entries(c.cfg.vcenters)) if (row && row.mode !== 'all') pushAll(out, st.liveOfVc.all(vc));
-      return out.filter(inScope(scope));
+  const PAGE_ROWS = 500;
+  // 요약 칸 — 항목 JSON(items · prev_items · prev_base)을 뺀 latest 칸
+  const SUM_COLS = 'target_id, vcenter_id, name, os, kind, guest_os, id_stable, run_id, at, ms, state, reason, admin, score, score_state, pass, fail, na, unread, exception, high_fail, prev_score, prev_at, prev_fails, ignored, gone_at, prev_run';
+  const makeSource = (conn) => ({
+    cfg: conn.prepare("SELECT v FROM kv WHERE k = 'config'"),
+    liveFull: conn.prepare(`SELECT * FROM latest WHERE gone_at IS NULL AND (vcenter_id, target_id) > (?, ?) ORDER BY vcenter_id, target_id LIMIT ${PAGE_ROWS}`),
+    liveSum: conn.prepare(`SELECT ${SUM_COLS} FROM latest WHERE gone_at IS NULL AND (vcenter_id, target_id) > (?, ?) ORDER BY vcenter_id, target_id LIMIT ${PAGE_ROWS}`),
+    // 범위 밖 행(gone_at) — 예전 'SELECT * … gone_at IS NOT NULL' 은 표를 rowid 순으로 훑었다(같은 순서)
+    goneSum: conn.prepare(`SELECT rowid AS rid_, ${SUM_COLS} FROM latest WHERE gone_at IS NOT NULL AND rowid > ? ORDER BY rowid LIMIT ${PAGE_ROWS}`),
+    goneIds: conn.prepare(`SELECT rowid AS rid_, target_id, vcenter_id FROM latest WHERE gone_at IS NOT NULL AND rowid > ? ORDER BY rowid LIMIT ${PAGE_ROWS * 4}`),
+    vcLiveSum: conn.prepare(`SELECT ${SUM_COLS} FROM latest WHERE gone_at IS NULL AND vcenter_id = ? AND target_id > ? ORDER BY target_id LIMIT ${PAGE_ROWS}`),
+    json: conn.prepare('SELECT items, prev_items FROM latest WHERE target_id = ?'),
+    one: conn.prepare('SELECT * FROM latest WHERE target_id = ?'),
+    lastRun: conn.prepare('SELECT * FROM runs ORDER BY started DESC LIMIT 1'),
+  });
+  const mainSrc = makeSource(db);
+  const readSrc = readDb ? makeSource(readDb) : null;
+  /** 범위 안(gone_at 없음) 행 — (vcenter_id, target_id) 열쇠로 쪽마다. 범위 계정이면 그 vCenter 의 행만 넘긴다(예전 rowsLive 와 같은 거르기). */
+  function* livePages(stmt, scope) {
+    let vc = ''; let id = '';
+    for (;;) {
+      const rows = stmt.all(vc, id);
+      if (!rows.length) return;
+      yield scope ? rows.filter((r) => scope.has(r.vcenter_id)) : rows;
+      if (rows.length < PAGE_ROWS) return;
+      vc = rows[rows.length - 1].vcenter_id; id = rows[rows.length - 1].target_id;
     }
-    const out = [];
-    for (const id of c.excl) { const r = st.latestOne.get(id); if (r) out.push(r); }
-    return out.filter(inScope(scope));
+  }
+  /** rowid 열쇠 쪽(범위 밖 행). rid_ 칸은 지우고 넘긴다(응답 모양이 예전과 같게). */
+  function* ridPages(stmt, size) {
+    let k = 0;
+    for (;;) {
+      const rows = stmt.all(k);
+      if (!rows.length) return;
+      k = rows[rows.length - 1].rid_;
+      for (const r of rows) delete r.rid_;
+      yield rows;
+      if (rows.length < size) return;
+    }
+  }
+  /** 한 vCenter 의 범위 안 행 — 대상 id 순 쪽(예전 liveOfVc 와 같은 순서). */
+  function* vcPages(stmt, vc) {
+    let id = '';
+    for (;;) {
+      const rows = stmt.all(vc, id);
+      if (!rows.length) return;
+      yield rows;
+      if (rows.length < PAGE_ROWS) return;
+      id = rows[rows.length - 1].target_id;
+    }
   }
   /*
    * v3.79 꾸러미 수명 표 — 저장된 값도 읽을 때 다시 검사한다(손으로 고친 DB · 옛 판 형식이 판정에 들어가지 않게 — 틀리면 내장 표).
@@ -334,10 +409,13 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     scheduleRejudge('daily');
     return true;
   }
-  /** 항목의 수명 판정 기준 시각 — 다시 판정할 수 있는 항목이면 max(수집 시각, 마지막 다시 판정 시각) · 아니면 수집 시각. 수명 항목이 아니면 null. */
-  const lifeBasisOf = (it, rowAt) => {
+  /**
+   * 항목의 수명 판정 기준 시각 — 다시 판정할 수 있는 항목이면 max(수집 시각, 마지막 다시 판정 시각) · 아니면 수집 시각. 수명 항목이 아니면 null.
+   * lb — 마지막 다시 판정 시각(양보 판 조회는 시작 순간에 잡은 값을 넘긴다 · 기본은 지금 값).
+   */
+  const lifeBasisOf = (it, rowAt, lb = lifeBasisAt) => {
     if (!Object.hasOwn(LIFE_CHECKS, it.id)) return null;
-    return lifeRejudgable(it) && lifeBasisAt != null ? Math.max(rowAt, lifeBasisAt) : rowAt;
+    return lifeRejudgable(it) && lb != null ? Math.max(rowAt, lb) : rowAt;
   };
 
 
@@ -349,13 +427,23 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
    */
   const toRaw = (json) => parseItems(json).map((it) => ({ id: it.id, result: it.u || it.r, observed: it.o ?? null, ...(it.why ? { reason: it.why } : {}),
     ...(isPlain(it.f) ? { fields: it.f } : {}), ...(Object.hasOwn(it, 'ls') || Object.hasOwn(it, 'lh') ? { life: { src: it.ls ?? null, hash: it.lh ?? null } } : {}) }));
-  function viewCtx() {
-    const cfg = loadCfg();
+  /**
+   * 조회 한 번의 문맥 — 설정(예외 · 뺀 대상 · 설정 범위) · 시각 · 항목 JSON 을 더 읽을 원천. src 는 조회 원천(양보 판은 읽기 트랜잭션 안의 둘째 연결 — 같은 스냅샷).
+   * 수명 표 · 마지막 다시 판정 시각(메모리 값)도 이 순간의 것을 잡는다(양보하는 사이 바뀌어도 한 조회는 한 시점).
+   */
+  function viewCtx(src = mainSrc) {
+    const cfg = cfgOf(src.cfg.get());
     const ex = new Map();
     for (const e of cfg.exceptions) { if (!ex.has(e.targetId)) ex.set(e.targetId, new Map()); ex.get(e.targetId).set(e.checkId, { until: e.until, reason: e.reason }); }
     // 설정이 정한 범위(끈 vCenter · 고른 대상만에서 고르지 않은 대상)도 조회 때 지금 설정으로(dbg1 f8) — DB 의 gone_at 은 건드리지 않는다
-    return { cfg, ex, excl: new Set(cfg.exclusions.map((x) => x.targetId)), outOf: configScopeOf(cfg), now: now() };
+    return { cfg, ex, excl: new Set(cfg.exclusions.map((x) => x.targetId)), outOf: configScopeOf(cfg), now: now(), life, lifeBasisAt, json: (id) => src.json.get(id) };
   }
+  /** 행의 항목 JSON(items · prev_items) — 요약 칸만 읽은 행이면 같은 원천에서 기본 키로 한 번 더 읽어 둔다(대부분의 행은 항목이 필요 없다). */
+  const jsonCol = (r, c, k) => {
+    if (r[k] === undefined) { const j = c.json(r.target_id); r.items = j?.items ?? '[]'; r.prev_items = j?.prev_items ?? '[]'; }
+    return r[k];
+  };
+  const hasItems = (s) => !!s && s !== '[]';
   /** 행 하나의 지금 판정 — 요약 칸 · 지난 판정 대비를 예외를 얹어 다시 낸다. */
   function eff(r, c) {
     const exm = c.ex.get(r.target_id);
@@ -371,7 +459,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     // 판정 비율에서 판정으로 세므로(judge.js summarize) 판정 부족 · 관리자 아님 · 판정 없음을 점수로 바꾸지 못한다 — 저장된 지난 점수가
     // 없던 회차는 예외를 얹어도 점수가 없다. 그래서 그 회차의 관리자 여부를 따로 적어 둘 필요가 없다(칸을 두면 옛 판으로 내려 깔았다
     // 다시 올릴 때 낡은 값이 남아 같은 증상이 났다). 저장된 지난 점수가 있으면 그 회차는 관리자 아님이 아니었다(admin 모름으로 셈).
-    if (exm && r.prev_items && r.prev_items !== '[]' && Number.isSafeInteger(r.prev_score)) {
+    if (exm && Number.isSafeInteger(r.prev_score) && hasItems(jsonCol(r, c, 'prev_items'))) {
       const ps = summarize(prevItemsOf(r, c), { admin: null });
       out.prev_score = ps.scoreState === 'ok' ? ps.score : null;
     }
@@ -381,8 +469,8 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
    * 지금 판정 · 지난 판정의 항목에 지금 예외를 얹는 곳은 이 둘뿐(판정 코어 하나 — 반증 11회차 S11-1 결정 때 모음: 현황 · 항목별 · 항목 상세 · 대상 상세 ·
    * 못 읽은 대상의 지난 판정이 같은 함수). 지난 판정 자체(prev_*)는 적재 때 prevBasisOf 하나가 정한다.
    */
-  const itemsOf = (r, c) => applyExceptions(toRaw(r.items), c.ex.get(r.target_id), c.now);
-  const prevItemsOf = (r, c) => applyExceptions(toRaw(r.prev_items), c.ex.get(r.target_id), c.now);
+  const itemsOf = (r, c) => applyExceptions(toRaw(jsonCol(r, c, 'items')), c.ex.get(r.target_id), c.now);
+  const prevItemsOf = (r, c) => applyExceptions(toRaw(jsonCol(r, c, 'prev_items')), c.ex.get(r.target_id), c.now);
   /** 지난 판정의 항목별 결과(예외를 같은 기준으로 얹어) — '새로 실패' 는 지난번 **통과** 였던 항목만(5축 1-9). */
   const prevResOf = (r, c) => new Map(prevItemsOf(r, c).map((i) => [i.id, i.result]));
   const counted = (r) => !r.excluded && !r.gone;
@@ -390,12 +478,19 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   /*
    * 점검한 대상 수(health.latestCount — 화면 '보안 서비스' 탭의 '점검한 대상 N대') — 현황 totals.targets(범위 없음)와 **같은 뜻**:
    * DB 범위 안(gone_at 없음) · 설정 범위 안(끈 vCenter · 고르지 않은 대상 아님) · 뺀 대상 아님. 전 법인 수라 범위 계정에는 라우트가 가린다.
-   * (반증 R8: 주석은 '범위 안만' 인데 설정으로 범위 밖인 대상 · 뺀 대상까지 셌다.) id 두 칸만 읽고(항목 JSON 없음) 조회 캐시를 쓴다.
+   * (반증 R8: 주석은 '범위 안만' 인데 설정으로 범위 밖인 대상 · 뺀 대상까지 셌다.) 조회 캐시를 쓴다.
+   * 반증 12회차 S12-4: 적재마다 캐시가 비워져 health 한 번이 3만 행의 id 를 읽고 걸렀다(약 21ms — 양보 판 조회의 조각보다 길었다). 이제 vCenter 별 수(색인 한 번)를 더하고,
+   * 설정이 그 vCenter 를 좁힌 때(끔 · 고른 대상만)만 그 vCenter 의 id 를 설정 범위(configScopeOf — 같은 판정)로 보고, 뺀 대상은 한 행씩 빼 준다 — 셈은 예전과 같다(시험이 무작위로 대조).
    */
   const targetCount = () => memoized('health-count', () => {
     const c = viewCtx();
     let n = 0;
-    for (const r of st.liveIds.all()) if (!c.excl.has(r.target_id) && !c.outOf(r.vcenter_id, r.target_id)) n += 1;
+    for (const { vcenter_id: vc, n: k } of st.liveCountByVc.all()) {
+      const mode = Object.hasOwn(c.cfg.vcenters, vc) ? c.cfg.vcenters[vc]?.mode : null;
+      if (!mode || mode === 'all') { n += Number(k) || 0; continue; }   // 그 vCenter 는 설정 범위 안 전부(configScopeOf 가 null 을 주는 갈래)
+      for (const r of st.liveIdsOfVc.all(vc)) if (!c.outOf(vc, r.target_id)) n += 1;
+    }
+    for (const id of c.excl) { const r = st.liveVcOf.get(id); if (r && !c.outOf(r.vcenter_id, id)) n -= 1; }
     return n;
   });
   function health() {
@@ -440,6 +535,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
 
   /*
    * 회차 → 잇는 끊긴 회차(resume_of) — 적재마다 기본 키를 읽지 않게 기억한다(회차 시작 때 넣고 · 다시 뜬 서비스는 처음 적재 때 한 번 읽음 · 작게).
+   * resume_of 는 회차 시작 때 정해지고 바뀌지 않는다 — 기억이 낡지 않는다.
    */
   const resumeMemo = new Map();
   const resumeOfRun = (runId) => {
@@ -451,22 +547,65 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     return resumeMemo.get(runId);
   };
   /**
-   * '지난 판정'(지난 점검 대비 · 새로 실패 · 못 읽은 대상의 알려진 실패가 견주는 기준) — **판정 코어 하나**(적재만 정하고 저장 · 조회는 저장된 prev_* 를 읽는다:
-   * 전체 현황 delta · 항목별 · 항목 상세 · 대상 상세가 같은 기준).
-   *  · 직전 결과가 판정됐으면(ok) 그것 — 못 읽은 회차가 끼면 그 회차가 들고 있던 지난 판정을 잇는다(비교 기준이 사라지지 않게).
-   *  · 직전 결과가 **이 회차가 잇는 끊긴 회차(skipRunId — 같은 슬롯 한 번 더)의 것**이면 그 결과도 건너뛰고 그 결과가 들고 있던 지난 판정을 잇는다
-   *    (반증 11회차 S11-1 · 사용자 결정: 끊긴 회차가 이미 점검한 대상의 '새로 실패 · 지난 대비' 가 20분 전 자기 결과와 견주어 0 이 되던 것).
-   *    끊긴 회차의 결과 자체(최신 판정 · 이력)는 그대로 둔다 — 한 번 더가 닿지 못한 대상은 그 결과가 최신이고, 다음 주 회차는 그것과 견준다.
-   * 수동 회차 · 다음 주 회차는 건너뛰지 않는다(사람이 다시 돌린 것 · 끊긴 회차의 대상 결과도 그 대상의 온전한 판정이다).
-   * @returns {{ score: number|null, at: number|null, fails: string, items: string }}
+   * 이 회차가 잇는 끊긴 회차 **고리 전체**(반증 12회차 S12-2 — 예전에는 바로 앞 하나만 봐서, 두 번 끊긴 뒤 세 번째 회차는 첫 끊긴 회차의 결과와 견주었다).
+   * resume_of 를 따라 올라간다(끊긴 회차는 슬롯 + 따라잡기 창 안이라 고리는 몇 개를 넘지 않는다 · 상한 RESUME_CHAIN_MAX · 되돌아오면 멈춤). 회차마다 한 번 셈.
    */
-  function prevBasisOf(prev, skipRunId = null) {
-    if (!prev) return { score: null, at: null, fails: '', items: '[]' };
-    if (prev.state === 'ok' && !(skipRunId != null && prev.run_id === skipRunId)) {
-      // 저장 모양은 이번 결과와 같은 함수(storeItem) — 수명 항목의 읽은 칸(f) · 표 근거(ls · lh)도 함께 옮긴다(병합 v3.79 — 지난 판정은 다시 판정하지 않는다)
-      return { score: prev.score ?? null, at: prev.at ?? null, fails: storedFailsOf(parseItems(prev.items)), items: JSON.stringify(toRaw(prev.items).map(storeItem)) };
-    }
-    return { score: prev.prev_score ?? null, at: prev.prev_at ?? null, fails: prev.prev_fails || '', items: prev.prev_items || '[]' };
+  const chainMemo = new Map();
+  const resumeChainOf = (runId) => {
+    const hit = chainMemo.get(runId);
+    if (hit) return hit;
+    const set = new Set();
+    for (let cur = resumeOfRun(runId); cur && cur !== runId && !set.has(cur) && set.size < RESUME_CHAIN_MAX; cur = resumeOfRun(cur)) set.add(cur);
+    if (chainMemo.size > 64) chainMemo.clear();
+    chainMemo.set(runId, set);
+    return set;
+  };
+  /*
+   * 지난 판정 한 벌(basis) — 점수 · 시각 · 실패 목록 · 항목(저장 모양) · 그 판정을 낸 회차(run — 모르면 null). 저장 칸: prev_score · prev_at · prev_fails · prev_items · prev_run,
+   * 못 읽은 행의 '그 지난 판정이 견준 판정' 은 prev_base(JSON 한 칸 — 적재만 읽는다).
+   */
+  const EMPTY_BASIS = Object.freeze({ score: null, at: null, fails: '', items: '[]', run: null });
+  const NO_SKIP = new Set();
+  /** 판정된 행 자기 결과 — 저장 모양은 이번 결과와 같은 함수(storeItem) · 수명 항목의 읽은 칸(f) · 표 근거(ls · lh)도 함께 옮긴다(병합 v3.79 — 지난 판정은 다시 판정하지 않는다). */
+  const ownBasisOf = (p) => ({ score: p.score ?? null, at: p.at ?? null, fails: storedFailsOf(parseItems(p.items)), items: JSON.stringify(toRaw(p.items).map(storeItem)), run: p.run_id ?? null });
+  /** 행이 들고 있는 지난 판정(prev_*). */
+  const storedBasisOf = (prev) => ({ score: prev.prev_score ?? null, at: prev.prev_at ?? null, fails: prev.prev_fails || '', items: prev.prev_items || '[]', run: typeof prev.prev_run === 'string' && prev.prev_run ? prev.prev_run : null });
+  /** 못 읽은 행의 prev_base(JSON) — 손으로 고친 DB · 옛 행(빈 칸)은 빈 판정. */
+  const baseBasisOf = (p) => {
+    let o = null;
+    try { o = p.prev_base ? JSON.parse(p.prev_base) : null; } catch { o = null; }
+    if (!isPlain(o)) return EMPTY_BASIS;
+    return { score: intOrNull(o.score), at: intOrNull(o.at), fails: typeof o.fails === 'string' ? o.fails : '', items: typeof o.items === 'string' ? o.items : '[]',
+      run: typeof o.run === 'string' && RUN_ID_RE.test(o.run) ? o.run : null };
+  };
+  const basisJson = (b) => (!b || (b.score == null && b.at == null && b.items === '[]' && !b.fails) ? '' : JSON.stringify({ score: b.score, at: b.at, fails: b.fails, items: b.items, run: b.run }));
+  /**
+   * '지난 판정'(지난 점검 대비 · 새로 실패 · 못 읽은 대상의 알려진 실패가 견주는 기준) — **판정 코어 하나**(적재만 정하고 저장 · 조회는 저장된 prev_* 를 읽는다:
+   * 전체 현황 delta · 항목별 · 항목 상세 · 대상 상세 · 못 읽은 대상의 지난 판정이 같은 기준).
+   *
+   * 규칙(반증 11회차 S11-1 · 사용자 결정 '(a) 끊긴 회차는 지난 판정 기준에서 뺌' + 12회차 S12-1 · S12-2) — 대상 하나 · 이번 결과 X(회차 R)에 대해
+   *  · J = X 앞의 가장 새 판정(어느 회차든) · J 의 기준 = J 가 견준 판정(J 를 넣을 때 이 규칙으로 정한 것).
+   *  · X 가 판정됨(ok): R 이 잇는 끊긴 회차 고리(skip — 같은 슬롯 한 번 더)가 J 를 냈으면 J 의 기준 · 아니면 J.
+   *    (끊긴 회차가 이미 점검한 대상의 '새로 실패 · 지난 대비' 가 20분 전 자기 결과와 견주어 0 이 되던 것 — S11-1. 고리 전체 — S12-2.)
+   *  · X 가 못 읽음 · 겹침: J(가장 새 판정 — 못 읽음이 알려진 실패를 가리지 않게 · 5축 1-8) — 그리고 J 의 기준을 prev_base 에 함께 둔다.
+   *    (S12-1: 예전에는 여기서도 끊긴 회차의 J 를 건너뛰어, 끊긴 회차가 방금 판정한 높음 실패가 '알려진 실패' 에서 사라지고 다음 주 회차가 지난주와 견주었다.)
+   * 직전 행(prev)에서 J · J 의 기준을 읽는다: 판정된 행이면 J = 그 결과 · 기준 = 그 행의 prev_* / 못 읽은 행이면 J = 그 행의 prev_* · 기준 = prev_base.
+   * 그래서 끊긴 회차 고리 사이에 못 읽음이 끼어도(고리 안 회차의 못 읽음 · 사이에 낀 수동 회차의 못 읽음) 그 앞의 온전한 판정을 잃지 않는다.
+   * 끊긴 회차의 결과 자체(최신 판정 · 이력)는 그대로 둔다 — 한 번 더가 닿지 못한 대상은 그 결과가 최신이고, 다음 주 회차는 그것과 견준다.
+   * 수동 회차 · 다음 주 회차는 건너뛰지 않는다(skip 이 빈 집합 — 사람이 다시 돌린 것 · 끊긴 회차의 대상 결과도 그 대상의 온전한 판정이다).
+   * 옛 행(prev_run 이 없음)은 출처를 모르니 건너뛰지 않는다(예전 동작).
+   * @param {object|null} prev 직전 행
+   * @param {Set<string>} skip 이번 회차가 잇는 끊긴 회차 고리(resumeChainOf)
+   * @param {boolean} judged 이번 결과가 판정됐는가(state === 'ok')
+   * @returns {{ basis: { score: number|null, at: number|null, fails: string, items: string, run: string|null }, base: object|null }} base — 못 읽은 결과만(prev_base 로 저장)
+   */
+  function prevBasisOf(prev, skip = NO_SKIP, judged = true) {
+    if (!prev) return { basis: EMPTY_BASIS, base: null };
+    const ok = prev.state === 'ok';
+    const newest = ok ? ownBasisOf(prev) : storedBasisOf(prev);
+    const under = () => (ok ? storedBasisOf(prev) : baseBasisOf(prev));
+    if (!judged) return { basis: newest, base: under() };
+    return { basis: newest.run != null && skip.has(newest.run) ? under() : newest, base: null };
   }
 
   function run(a) {
@@ -488,6 +627,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         st.runBegin.run(id, t, a.trigger, cleanValue(a.actor).slice(0, 80), planned, JSON.stringify(skipped), resumeOf);
       });
       resumeMemo.set(id, resumeOf);
+      chainMemo.delete(id);
       bump();
       return { ok: true };
     }
@@ -610,16 +750,18 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         if (!p.end) reason = p.truncated ? '출력이 길어 잘림(일부 항목 못 읽음)' : '출력이 중간에 끊김(일부 항목 못 읽음)';
       }
     }
-    // '지난 점검 대비' 는 지난 **판정된** 회차와 견준다 — 못 읽은 회차 · 이 회차가 잇는 끊긴 회차(같은 슬롯 한 번 더)가 끼어도 비교 기준이 사라지지 않게(prevBasisOf 하나)
-    // 지난 판정의 항목(원래 결과) — '새로 실패' · 예외를 얹은 지난 점수 · 못 읽은 대상의 지난 판정(5축 1-8)에 쓴다
-    const basis = prevBasisOf(prev, prev ? resumeOfRun(runId) : null);
+    // '지난 점검 대비' 는 지난 **판정된** 회차와 견준다 — 못 읽은 회차 · 이 회차가 잇는 끊긴 회차 고리(같은 슬롯 한 번 더)가 끼어도 비교 기준이 사라지지 않게(prevBasisOf 하나)
+    // 지난 판정의 항목(원래 결과) — '새로 실패' · 예외를 얹은 지난 점수 · 못 읽은 대상의 지난 판정(5축 1-8)에 쓴다.
+    // 끊긴 회차를 건너뛰는 것은 이번 결과가 판정됐을 때만(S12-1) — 고리는 그때만 센다
+    const judged = state === 'ok';
+    const { basis, base } = prevBasisOf(prev, prev && judged ? resumeChainOf(runId) : NO_SKIP, judged);
     const prevScore = basis.score; const prevAt = basis.at; const prevFails = basis.fails; const prevItems = basis.items;
     const itemsJson = JSON.stringify(items.map(storeItem));
     db.exec('BEGIN');
     try {
       st.upLatest.run(t.id, t.vcenterId, t.name, t.os, t.kind, t.guestOS, t.idStable ? 1 : 0, runId, at, ms, state, reason, admin == null ? null : (admin ? 1 : 0),
         sum?.score ?? null, sum?.scoreState ?? 'none', sum?.pass ?? null, sum?.fail ?? null, sum?.na ?? null, sum?.unread ?? null, sum?.exception ?? null, sum?.highFail ?? null,
-        itemsJson, prevScore, prevAt, prevFails, ignored, prevItems);
+        itemsJson, prevScore, prevAt, prevFails, ignored, prevItems, basis.run, basisJson(base));
       st.hist.run(t.id, at, runId, state, sum?.score ?? null, sum?.pass ?? null, sum?.fail ?? null, sum?.highFail ?? null, failsOf(items), sum?.scoreState ?? '');
       db.exec('COMMIT');
     } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
@@ -653,45 +795,56 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   }
 
   /* ── 조회 ───────────────────────────────────────────────────────────────────────── */
-  function overview(scope) {
-    const c = viewCtx();
-    const all = rowsLive(scope).map((r) => eff(r, c));
+  /*
+   * 아래 넷(현황 · 항목별 · 항목 상세 · 대상 목록)은 생성기 코어 — 쪽 사이 · 긴 반복 사이에 `yield` 를 둔다(양보 판만 실제로 양보한다 · 동기 판은 그대로 잇는다).
+   * 코어는 처음에 문맥(c — 설정 · 시각 · 수명 표 · 원천)을 잡고 그 뒤로 바깥 상태(life · lifeBasisAt · 설정)를 읽지 않는다(양보 중 바뀔 수 있다 · timeSlice 규약).
+   */
+  function* overviewGen(src, scope) {
+    const c = viewCtx(src);
     const by = new Map();
     // 읽은 대상(ok)은 점수 · 판정 부족 · 관리자 아님 · 점수 없음 넷 중 하나로만 센다 — ok = scored + insufficient + noAdmin + noScore(반증 R3 · 시험이 등식을 본다)
     const tot = { targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, noAdmin: 0, noScore: 0, highFail: 0, highFailTargets: 0, excluded: 0, gone: 0, unreadKnownHighFail: 0 };
     const reasons = {};
     const avg = { all: [0, 0], linux: [0, 0], windows: [0, 0] };
     const delta = [0, 0];
-    for (const r of all) {
-      // 뺀 대상 · 점검 범위 밖은 어느 판정에도 넣지 않고 따로 센다(화면 글 '빼면 어느 판정에도 넣지 않고 따로 셉니다' 와 같은 규칙 — 5축 1-7)
-      if (r.excluded) { tot.excluded += 1; continue; }
-      if (r.gone) { tot.gone += 1; continue; }
-      const v = by.get(r.vcenter_id) || { vcenterId: r.vcenter_id, targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, noScore: 0, sum: 0, highFail: 0, highFailTargets: 0 };
-      by.set(r.vcenter_id, v);
-      tot.targets += 1; v.targets += 1;
-      // vCenter 별로도 겹침을 센다 — 대상 = 점검함 + 못 읽음 + 겹침(반증 10회차 S10-9: 겹침은 전체 합에만 있어 vCenter 표의 수가 맞지 않았다)
-      if (r.state === 'ok') { tot.ok += 1; v.ok += 1; }
-      else if (r.state === 'busy') { tot.busy += 1; v.busy += 1; }
-      else { tot.unread += 1; v.unread += 1; reasons[r.reason || '모름'] = (reasons[r.reason || '모름'] || 0) + 1; }
-      // 못 읽은 · 겹친 회차가 지난 판정의 높음 실패를 가리지 않게 — 따로 센다(5축 1-8 · 재확인 N10: 겹침도)
-      if (r.state !== 'ok' && r.prev_items && r.prev_items !== '[]' && [...prevResOf(r, c)].some(([id, res]) => res === 'fail' && checkById.get(id)?.severity === 'high')) tot.unreadKnownHighFail += 1;
-      if (r.state === 'ok' && r.score_state === 'ok' && Number.isSafeInteger(r.score)) {
-        tot.scored += 1; v.scored += 1; v.sum += r.score;
-        avg.all[0] += r.score; avg.all[1] += 1; avg[r.os][0] += r.score; avg[r.os][1] += 1;
-        if (Number.isSafeInteger(r.prev_score)) { delta[0] += r.score - r.prev_score; delta[1] += 1; }
+    for (const page of livePages(src.liveSum, scope)) {
+      for (const r0 of page) {
+        const r = eff(r0, c);
+        // 뺀 대상 · 점검 범위 밖은 어느 판정에도 넣지 않고 따로 센다(화면 글 '빼면 어느 판정에도 넣지 않고 따로 셉니다' 와 같은 규칙 — 5축 1-7)
+        if (r.excluded) { tot.excluded += 1; continue; }
+        if (r.gone) { tot.gone += 1; continue; }
+        const v = by.get(r.vcenter_id) || { vcenterId: r.vcenter_id, targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, noScore: 0, sum: 0, highFail: 0, highFailTargets: 0 };
+        by.set(r.vcenter_id, v);
+        tot.targets += 1; v.targets += 1;
+        // vCenter 별로도 겹침을 센다 — 대상 = 점검함 + 못 읽음 + 겹침(반증 10회차 S10-9: 겹침은 전체 합에만 있어 vCenter 표의 수가 맞지 않았다)
+        if (r.state === 'ok') { tot.ok += 1; v.ok += 1; }
+        else if (r.state === 'busy') { tot.busy += 1; v.busy += 1; }
+        else { tot.unread += 1; v.unread += 1; reasons[r.reason || '모름'] = (reasons[r.reason || '모름'] || 0) + 1; }
+        // 못 읽은 · 겹친 회차가 지난 판정의 높음 실패를 가리지 않게 — 따로 센다(5축 1-8 · 재확인 N10: 겹침도)
+        if (r.state !== 'ok' && hasItems(jsonCol(r, c, 'prev_items')) && [...prevResOf(r, c)].some(([id, res]) => res === 'fail' && checkById.get(id)?.severity === 'high')) tot.unreadKnownHighFail += 1;
+        if (r.state === 'ok' && r.score_state === 'ok' && Number.isSafeInteger(r.score)) {
+          tot.scored += 1; v.scored += 1; v.sum += r.score;
+          avg.all[0] += r.score; avg.all[1] += 1; avg[r.os][0] += r.score; avg[r.os][1] += 1;
+          if (Number.isSafeInteger(r.prev_score)) { delta[0] += r.score - r.prev_score; delta[1] += 1; }
+        }
+        if (r.state === 'ok' && r.score_state === 'insufficient') { tot.insufficient += 1; v.insufficient += 1; }
+        if (r.state === 'ok' && r.score_state === 'noadmin') { tot.noAdmin += 1; v.insufficient += 1; }
+        // 점수 없음 — 판정할 항목이 없다(전부 해당 없음 · 판정한 항목이 전부 예외). 어느 칸에도 세어지지 않던 것(반증 R3)
+        if (r.state === 'ok' && r.score_state === 'none') { tot.noScore += 1; v.noScore += 1; }
+        if (r.state === 'ok' && r.high_fail > 0) { tot.highFail += r.high_fail; tot.highFailTargets += 1; v.highFail += r.high_fail; v.highFailTargets += 1; }
       }
-      if (r.state === 'ok' && r.score_state === 'insufficient') { tot.insufficient += 1; v.insufficient += 1; }
-      if (r.state === 'ok' && r.score_state === 'noadmin') { tot.noAdmin += 1; v.insufficient += 1; }
-      // 점수 없음 — 판정할 항목이 없다(전부 해당 없음 · 판정한 항목이 전부 예외). 어느 칸에도 세어지지 않던 것(반증 R3)
-      if (r.state === 'ok' && r.score_state === 'none') { tot.noScore += 1; v.noScore += 1; }
-      if (r.state === 'ok' && r.high_fail > 0) { tot.highFail += r.high_fail; tot.highFailTargets += 1; v.highFail += r.high_fail; v.highFailTargets += 1; }
+      yield;
     }
     // 범위 밖 행 — 항목 JSON 없이 수만(뺀 대상이면 뺀 대상으로 — 예전과 같은 순서)
-    for (const g of st.goneIds.all()) {
-      if (scope && !scope.has(g.vcenter_id)) continue;
-      if (c.excl.has(g.target_id)) tot.excluded += 1; else tot.gone += 1;
+    for (const page of ridPages(src.goneIds, PAGE_ROWS * 4)) {
+      for (const g of page) {
+        if (scope && !scope.has(g.vcenter_id)) continue;
+        if (c.excl.has(g.target_id)) tot.excluded += 1; else tot.gone += 1;
+      }
+      yield;
     }
     const mean = ([sum, n]) => (n ? Math.round(sum / n) : null);
+    const lr = src.lastRun.get();
     return {
       totals: tot,
       unreadReasons: Object.entries(reasons).sort((x, y) => y[1] - x[1]).slice(0, 20).map(([reason, n]) => ({ reason, n })),
@@ -700,87 +853,124 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       byVcenter: [...by.values()].map((v) => ({ vcenterId: v.vcenterId, targets: v.targets, ok: v.ok, unread: v.unread, busy: v.busy, scored: v.scored, insufficient: v.insufficient, noScore: v.noScore,
         avg: v.scored ? Math.round(v.sum / v.scored) : null, highFail: v.highFail, highFailTargets: v.highFailTargets }))
         .sort((x, y) => (x.avg ?? 101) - (y.avg ?? 101) || x.vcenterId.localeCompare(y.vcenterId)),
-      lastRun: (() => { const r = st.runs.all()[0]; return r ? runView(r) : null; })(),
-      lifecycle: lifecycleSourceOf(life),
-      lifecycleBasisAt: lifeBasisAt,
+      lastRun: lr ? runView(lr) : null,
+      lifecycle: lifecycleSourceOf(c.life),
+      lifecycleBasisAt: c.lifeBasisAt,
       limits: LIMITS_VIEW,
       generatedAt: c.now,
     };
   }
-  function checks(scope) {
-    const c = viewCtx();
-    const rows = rowsLive(scope).map((r) => eff(r, c)).filter((r) => r.state === 'ok' && counted(r));
+  function* checksGen(src, scope) {
+    const c = viewCtx(src);
     const agg = new Map(CHECKS.map((k) => [k.id, { pass: 0, fail: 0, na: 0, unread: 0, exception: 0, newFail: 0 }]));
-    for (const r of rows) {
-      const prev = prevResOf(r, c);
-      for (const it of itemsOf(r, c)) {
-        const x = agg.get(it.id);
-        if (!x || !Object.hasOwn(x, it.result)) continue;
-        x[it.result] += 1;
-        if (it.result === 'fail' && prev.get(it.id) === 'pass') x.newFail += 1;
+    let n = 0;
+    for (const page of livePages(src.liveFull, scope)) {
+      for (const r0 of page) {
+        const r = eff(r0, c);
+        if (r.state !== 'ok' || !counted(r)) continue;
+        n += 1;
+        // 지난 판정은 실패 항목이 있을 때만 푼다(결과는 같다 — '새로 실패' 는 지금 실패인 항목만 본다)
+        let prev = null;
+        for (const it of itemsOf(r, c)) {
+          const x = agg.get(it.id);
+          if (!x || !Object.hasOwn(x, it.result)) continue;
+          x[it.result] += 1;
+          if (it.result === 'fail') { prev ??= prevResOf(r, c); if (prev.get(it.id) === 'pass') x.newFail += 1; }
+        }
       }
+      yield;
     }
-    return { checks: CHECKS.map((k) => ({ id: k.id, os: k.os, area: k.area, areaLabel: AREAS[k.area], severity: k.severity, title: k.title, ...agg.get(k.id) })), targets: rows.length };
+    return { checks: CHECKS.map((k) => ({ id: k.id, os: k.os, area: k.area, areaLabel: AREAS[k.area], severity: k.severity, title: k.title, ...agg.get(k.id) })), targets: n };
   }
   function catalogOf(id) {
     const k = checkById.get(id);
     return k ? { id: k.id, os: k.os, area: k.area, areaLabel: AREAS[k.area], severity: k.severity, title: k.title, expected: k.expected, why: k.why, fix: k.fix, readHow: k.readHow, basis: k.basis } : null;
   }
-  /** 수명 항목의 '읽는 방법' 끝에 표 출처를 붙인다 — 화면이 이미 보이는 칸(점검 A5-01 · A5-02). */
-  const readHowFor = (cat, it) => {
+  /** 수명 항목의 '읽는 방법' 끝에 표 출처를 붙인다 — 화면이 이미 보이는 칸(점검 A5-01 · A5-02). lf — 그 조회가 잡은 수명 표. */
+  const readHowFor = (cat, it, lf = life) => {
     if (!cat || !Object.hasOwn(LIFE_CHECKS, cat.id)) return cat?.readHow;
-    if (!it) return `${cat.readHow} 지금 표: ${lifecycleSourceOf(life).label}.`;
+    if (!it) return `${cat.readHow} 지금 표: ${lifecycleSourceOf(lf).label}.`;
     // 표로 판정한 항목만(통과 · 실패 · 예외 · 표 때문에 못 읽음) — 출력에 없음 · 권한 부족 같은 못 읽음에는 붙이지 않는다
     const judged = it.life || it.result === 'pass' || it.result === 'fail' || it.result === 'exception';
-    return judged ? `${cat.readHow} ${lifeBasisText(it.life || null, life, { hasFields: !!it.fields })}.` : cat.readHow;
+    return judged ? `${cat.readHow} ${lifeBasisText(it.life || null, lf, { hasFields: !!it.fields })}.` : cat.readHow;
   };
-  function check(scope, id) {
-    const cat0 = catalogOf(id);
-    if (!cat0) throw bad('모르는 항목입니다', 404, 'not-found');
-    const cat = { ...cat0, readHow: readHowFor(cat0, null) };
-    const c = viewCtx();
+  function* checkGen(src, scope, cat0) {
+    const c = viewCtx(src);
+    const id = cat0.id;
+    const cat = { ...cat0, readHow: readHowFor(cat0, null, c.life) };
     const failing = []; const byVc = new Map(); const observed = new Map();
     let failN = 0;
-    for (const r0 of rowsLive(scope)) {
-      if (r0.state !== 'ok') continue;
-      const r = eff(r0, c);
-      if (!counted(r)) continue;
-      const it = itemsOf(r, c).find((x) => x.id === id);
-      if (!it || it.result !== 'fail') continue;
-      const v = byVc.get(r.vcenter_id) || { vcenterId: r.vcenter_id, fail: 0 };
-      v.fail += 1; byVc.set(r.vcenter_id, v); failN += 1;
-      const o = String(it.observed ?? '').slice(0, 120);
-      observed.set(o, (observed.get(o) || 0) + 1);
-      if (failing.length < FAILING_MAX) failing.push({ targetId: r.target_id, name: r.name, vcenterId: r.vcenter_id, observed: it.observed ?? null, newFail: prevResOf(r, c).get(id) === 'pass', at: r.at, lifeBasisAt: lifeBasisOf(it, r.at) });
+    for (const page of livePages(src.liveFull, scope)) {
+      for (const r0 of page) {
+        if (r0.state !== 'ok') continue;
+        const r = eff(r0, c);
+        if (!counted(r)) continue;
+        const it = itemsOf(r, c).find((x) => x.id === id);
+        if (!it || it.result !== 'fail') continue;
+        const v = byVc.get(r.vcenter_id) || { vcenterId: r.vcenter_id, fail: 0 };
+        v.fail += 1; byVc.set(r.vcenter_id, v); failN += 1;
+        const o = String(it.observed ?? '').slice(0, 120);
+        observed.set(o, (observed.get(o) || 0) + 1);
+        if (failing.length < FAILING_MAX) failing.push({ targetId: r.target_id, name: r.name, vcenterId: r.vcenter_id, observed: it.observed ?? null, newFail: prevResOf(r, c).get(id) === 'pass', at: r.at, lifeBasisAt: lifeBasisOf(it, r.at, c.lifeBasisAt) });
+      }
+      yield;
     }
     return { check: cat, byVcenter: [...byVc.values()].sort((x, y) => y.fail - x.fail), observedTop: [...observed.entries()].sort((x, y) => y[1] - x[1]).slice(0, 10).map(([value, n]) => ({ value, n })), failing, failingTruncated: failN > failing.length };
   }
-  function targets(scope, p = {}) {
-    const c = viewCtx();
+  /*
+   * 대상 목록 — 범위 밖 · 뺀 대상 목록은 범위 안 행 전부를 읽지 않는다(반증 R7: 모든 행을 읽어 범위 밖 3만에서 488ms):
+   *  · 'gone'    : DB 범위 밖 행 **전부**(gone_at — rowid 쪽) + 설정이 범위를 좁힌 vCenter(끔 · 고른 대상만)의 범위 안 행(vCenter 로 · 대상 id 쪽).
+   *  · 'excluded': 설정의 뺀 대상 id 로 한 행씩(기본 키 · 최대 LIMITS.exclusions).
+   * 어느 쪽이든 eff 로 같은 판정(gone · excluded)을 다시 걸러 — 결과는 모든 행을 읽고 거르는 것과 같다(시험이 무작위로 대조). 3만 행의 범위 밖 목록도 이제 조각 · 양보.
+   */
+  function* targetsGen(src, scope, p) {
+    const c = viewCtx(src);
     const vc = p.vcenterId ? String(p.vcenterId) : null;
     const q = p.q ? cleanValue(p.q).slice(0, 80).toLowerCase() : '';
     // 모르는 state 값은 거르지 않는다(전체 목록 — 옛 화면 · 북마크 호환. 오류로 바꾸지 않는다).
     const stateF = ['ok', 'unread', 'busy', 'highfail', 'insufficient', 'noadmin', 'noscore', 'excluded', 'gone'].includes(p.state) ? p.state : null;
-    let rows = stateF === 'excluded' || stateF === 'gone' ? rowsFor(stateF, scope, c) : rowsLive(scope);
-    if (vc) rows = rows.filter((r) => r.vcenter_id === vc);
-    if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q));
-    rows = rows.map((r) => eff(r, c));
-    if (stateF === 'excluded') rows = rows.filter((r) => r.excluded);
-    else if (stateF === 'gone') rows = rows.filter((r) => r.gone && !r.excluded);
-    else {
-      rows = rows.filter(counted);   // 기본 목록은 집계와 같은 대상(뺀 대상 · 범위 밖은 그 거르기로 본다)
-      if (stateF === 'highfail') rows = rows.filter((r) => r.state === 'ok' && r.high_fail > 0);
-      else if (stateF === 'insufficient') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'insufficient');
-      else if (stateF === 'noadmin') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'noadmin');
+    const keep = (r) => {
+      if (stateF === 'excluded') return r.excluded;
+      if (stateF === 'gone') return r.gone && !r.excluded;
+      if (!counted(r)) return false;   // 기본 목록은 집계와 같은 대상(뺀 대상 · 범위 밖은 그 거르기로 본다)
+      if (stateF === 'highfail') return r.state === 'ok' && r.high_fail > 0;
+      if (stateF === 'insufficient') return r.state === 'ok' && r.score_state === 'insufficient';
+      if (stateF === 'noadmin') return r.state === 'ok' && r.score_state === 'noadmin';
       // 점수 없음 — 읽었지만 판정할 항목이 없음(해당 없음뿐 · 판정이 전부 예외). 현황 noScore 와 같은 판정(반증 2회차 T6)
-      else if (stateF === 'noscore') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'none');
-      else if (stateF) rows = rows.filter((r) => r.state === stateF);
+      if (stateF === 'noscore') return r.state === 'ok' && r.score_state === 'none';
+      if (stateF) return r.state === stateF;
+      return true;
+    };
+    const rows = [];
+    const take = (page) => {
+      const out = [];
+      for (const r0 of page) {
+        if (scope && !scope.has(r0.vcenter_id)) continue;
+        if (vc && r0.vcenter_id !== vc) continue;
+        if (q && !r0.name.toLowerCase().includes(q)) continue;
+        const r = eff(r0, c);
+        if (keep(r)) out.push(r);
+      }
+      pushAll(rows, out);
+    };
+    if (stateF === 'gone') {
+      for (const page of ridPages(src.goneSum, PAGE_ROWS)) { take(page); yield; }
+      for (const [v, row] of Object.entries(c.cfg.vcenters)) {
+        if (!row || row.mode === 'all') continue;
+        for (const page of vcPages(src.vcLiveSum, v)) { take(page); yield; }
+      }
+    } else if (stateF === 'excluded') {
+      const page = [];
+      for (const id of c.excl) { const r = src.one.get(id); if (r) page.push(r); }
+      take(page);
+    } else {
+      for (const page of livePages(src.liveSum, scope)) { take(page); yield; }
     }
-    rows.sort((x, y) => (x.score ?? 1000) - (y.score ?? 1000) || x.name.localeCompare(y.name));
+    const sorted = yield* stableSortGen(rows, (x, y) => (x.score ?? 1000) - (y.score ?? 1000) || x.name.localeCompare(y.name));
     // 1 이상 정수가 아니면 기본값(dbg1 f1-12 — 0 을 1 로 만들어 한 줄만 나왔다)
     const limit = Number.isSafeInteger(p.limit) && p.limit >= 1 ? Math.min(TARGETS_PAGE_MAX, p.limit) : 200;
     const offset = Math.max(0, Number.isSafeInteger(p.offset) ? p.offset : 0);
-    return { total: rows.length, offset, limit, rows: rows.slice(offset, offset + limit).map(rowView) };
+    return { total: sorted.length, offset, limit, rows: sorted.slice(offset, offset + limit).map(rowView) };
   }
   function rowView(r) {
     return { targetId: r.target_id, name: r.name, vcenterId: r.vcenter_id, os: r.os, kind: r.kind, guestOS: r.guest_os, idStable: !!r.id_stable,
@@ -813,20 +1003,80 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
           cut: cutOf(h.run_id), basis: Number.isSafeInteger(r.prev_at) && h.at === r.prev_at })); })() };
   }
 
-  function query(a) {
+  /**
+   * 조회 계획 — 검증(범위 · 관리자 판본 · 모르는 항목)은 여기서 바로 던진다(줄에 서기 전). 큰 집계는 { key, mk }(캐시 열쇠 · 생성기 코어), 작은 조회는 { direct }.
+   */
+  function planOf(a) {
     const scope = scopeOf(a.scope);
     const detail = a.detail === true;
     const needDetail = () => { if (!detail) throw bad('관리자만 볼 수 있는 내용입니다', 403, 'forbidden'); };
     switch (a.view) {
-      case 'overview': return memoized(memoKey('ov', scope), () => overview(scope));
-      case 'checks': return memoized(memoKey('ck', scope), () => checks(scope));
+      case 'overview': return { key: memoKey('ov', scope), mk: (src) => overviewGen(src, scope) };
+      case 'checks': return { key: memoKey('ck', scope), mk: (src) => checksGen(src, scope) };
       // 관리자 보기도 캐시(반증 2차 — check 100ms · targets 52ms 를 잇달아 부르면 health 가 시한을 넘겼다) · 키에 범위 · 인자
-      case 'check': needDetail(); return memoized(memoKey('c1', scope, String(a.params?.id ?? '')), () => check(scope, a.params?.id));
-      case 'targets': needDetail(); return memoized(memoKey('tl', scope, a.params || {}), () => targets(scope, a.params || {}));
-      case 'target': needDetail(); return target(scope, a.params?.id);
-      case 'runs': return { runs: st.runs.all().map(runView) };
+      case 'check': {
+        needDetail();
+        const cat0 = catalogOf(a.params?.id);
+        if (!cat0) throw bad('모르는 항목입니다', 404, 'not-found');
+        return { key: memoKey('c1', scope, String(a.params?.id ?? '')), mk: (src) => checkGen(src, scope, cat0) };
+      }
+      case 'targets': { needDetail(); const p = a.params || {}; return { key: memoKey('tl', scope, p), mk: (src) => targetsGen(src, scope, p) }; }
+      case 'target': needDetail(); return { direct: () => target(scope, a.params?.id) };
+      case 'runs': return { direct: () => ({ runs: st.runs.all().map(runView) }) };
       default: throw bad('모르는 보기입니다');
     }
+  }
+  /** 동기 판 — 주 연결에서 끝까지(시험 · 작은 입력). 서비스 호출은 queryAsync. */
+  function query(a) {
+    const pl = planOf(a);
+    if (pl.direct) return pl.direct();
+    return memoized(pl.key, () => drainGenerator(pl.mk(mainSrc)));
+  }
+  /*
+   * 양보 판(S12-4) — 서비스 호출(main.js)이 쓴다. 캐시 · 세대 규칙:
+   *  · 캐시는 같은 세대 · MEMO_MS 안이면 그 값(동기 판과 같은 캐시 — 같은 코어 · 같은 세대면 같은 값).
+   *  · 같은 열쇠의 계산이 이미 줄에 있으면(아직 시작 전) 그것에 합류한다 — 시작할 때 잡는 스냅샷은 지금보다 새롭다. 이미 시작했으면 **그 뒤로 세대가 그대로일 때만** 합류한다
+   *    (설정을 바꾼 직후의 조회가 바꾸기 전 스냅샷을 받지 않게).
+   *  · 계산 중 세대가 바뀌면(적재 · 설정 · 다시 판정) 끝난 값은 돌려주되 캐시에 남기지 않는다(그 값의 세대는 이미 지났다).
+   *  · 읽기 연결 하나에 트랜잭션은 하나 — 계산은 한 번에 하나씩 줄을 선다(합류 덕에 줄은 열쇠 수를 넘지 않는다). health · 적재는 이 줄과 무관하게 조각 사이에 돈다.
+   *  · 계산과 계산 사이에는 루프 한 바퀴(nextLoopTurn — 새 I/O 차례)를 둔다: 읽기 트랜잭션이 열려 있는 동안은 WAL 을 처음부터 다시 쓰지 못한다(체크포인트가
+   *    읽는 쪽의 스냅샷 너머를 옮기지 못함). 조회가 쉼 없이 이어지면(일부러 만든 최악 — 조회 고리 8개) 읽는 쪽 없는 커밋이 끼지 않아 WAL 이 15초에 255MB 까지
+   *    컸다(실측). 사이 한 바퀴에 들어온 적재 커밋이 읽는 쪽 없이 체크포인트한다. 커진 WAL 파일은 db.js 의 journal_size_limit 이 다시 시작할 때 자른다.
+   *  · 읽기 연결이 없으면(시험의 옛 부르는 쪽) 동기 판과 같다(한 덩어리 — 스냅샷 없이 양보하지 않는다).
+   */
+  const inflight = new Map();   // 열쇠 → { started, gen, at, p }
+  let readTail = Promise.resolve();
+  const withRead = (fn) => { const p = readTail.then(fn); readTail = p.then(nextLoopTurn, nextLoopTurn); return p; };
+  const memoHit = (key) => { const t = now(); const m = memo.get(key); return m && m.gen === gen && t - m.at >= 0 && t - m.at < MEMO_MS ? m : null; };
+  const memoPut = (key, v, g, at) => { if (g !== gen) return; if (memo.size > 200) memo.clear(); memo.set(key, { v, gen: g, at }); };
+  function queryAsync(a) {
+    let pl;
+    try { pl = planOf(a); } catch (e) { return Promise.reject(e); }
+    if (pl.direct) { try { return Promise.resolve(pl.direct()); } catch (e) { return Promise.reject(e); } }
+    const hit = memoHit(pl.key);
+    if (hit) return Promise.resolve(hit.v);
+    const f = inflight.get(pl.key);
+    if (f && (!f.started || f.gen === gen)) return f.p;
+    const ent = { started: false, gen: -1, at: 0, p: null };
+    ent.p = withRead(async () => {
+      const again = memoHit(pl.key);   // 줄에서 기다리는 사이 같은 세대의 값이 들어왔다
+      if (again) return again.v;
+      if (!readSrc) { ent.started = true; ent.gen = gen; ent.at = now(); const v = drainGenerator(pl.mk(mainSrc)); memoPut(pl.key, v, ent.gen, ent.at); return v; }
+      // 이 연결은 읽기만 하고 트랜잭션은 이 줄에서만 연다 — 앞 계산이 닫지 못한 것이 남았으면(COMMIT · ROLLBACK 이 둘 다 던진 드문 경우) 되돌리고 연다(이후 조회가 영영 실패하지 않게)
+      if (readDb.isTransaction === true) { try { readDb.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } }
+      readDb.exec('BEGIN');
+      try {
+        // 같은 동기 구간에서 세대 · 시각을 잡고 코어의 첫 조각(설정 · 첫 쪽 읽기 — 이 읽기가 스냅샷을 연다)을 돈다. 주 연결의 쓰기는 같은 루프의 동기 구간이라 그 사이에 끼지 않는다.
+        ent.started = true; ent.gen = gen; ent.at = now();
+        const v = await drainGeneratorSliced(pl.mk(readSrc), sliceMs);
+        memoPut(pl.key, v, ent.gen, ent.at);
+        return v;
+      } finally {
+        try { readDb.exec('COMMIT'); } catch { try { readDb.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } }
+      }
+    }).finally(() => { if (inflight.get(pl.key) === ent) inflight.delete(pl.key); });
+    inflight.set(pl.key, ent);
+    return ent.p;
   }
 
   let idSeq = 0;
@@ -870,5 +1120,5 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
 
   // 기동 때 한 번 — 지금 표 · 지금 시각으로(지난 실행이 다시 판정하다 멈췄거나 업그레이드로 내장 표가 바뀌었을 수 있다 · 같은 결과인 행은 쓰지 않는다) · 첫 조각은 다음 틱
   scheduleRejudge('start');
-  return { health, run, ingest, query, config, maybeDailyRejudge };
+  return { health, run, ingest, query, queryAsync, config, maybeDailyRejudge };
 }
