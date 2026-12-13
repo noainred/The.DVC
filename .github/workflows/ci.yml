@@ -65,15 +65,16 @@ jobs:
       # chown 재시도 · 위 폴더 소유 알림 · dbg4 sticky 부모의 설치 폴더 이름 맞바꾸기(nobody))를 고정하는 시험은 root 와 다른 계정(daemon · nobody · runuser)이 있어야 돈다 — 위 단계(비 root
       # runner 계정)에서는 건너뛴다. 여기서 root 로 다시 돌리고, **건너뛴 시험이 하나라도 있으면 실패**한다(조용히 지나가지 않게).
       # 시험이 만드는 임시 폴더는 os.tmpdir()(/tmp) 아래라 작업 트리에 root 소유 파일을 남기지 않는다.
+      # 반증 13회차: secResidual1127G2Sudo(콘솔 래퍼 서비스 계정 강등 · G3 · G4 — /dev 는 _nsDev.js 장치별 묶기)도 root 전용이라 여기서 함께 돌린다.
       - name: 설치 스크립트 시험 — root 로(작업 폴더 · 소유 확인)
         working-directory: server
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/ossec-install-root.tap"
-          sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js test/ossecDbg4I.test.js test/ossecDbg5I.test.js test/ossecDbg6I.test.js test/ossecDbg10I.test.js test/ossecDbg12I.test.js test/ossecDbg13I.test.js | tee "$out"
+          sudo env "PATH=$PATH" node --test --test-reporter=tap --import ./test/_isolateConfig.js --experimental-sqlite test/ossecDbg1I.test.js test/ossecDbg2I.test.js test/ossecDbg3I.test.js test/ossecDbg4I.test.js test/ossecDbg5I.test.js test/ossecDbg6I.test.js test/ossecDbg10I.test.js test/ossecDbg12I.test.js test/ossecDbg13I.test.js test/secResidual1127G2Sudo.test.js | tee "$out"
           skipped="$(sed -n 's/^# skipped \([0-9][0-9]*\)$/\1/p' "$out" | tail -n 1)"
           if [ -z "$skipped" ]; then echo "::error::건너뛴 시험 수를 읽지 못했습니다(# skipped 줄 없음)"; exit 1; fi
-          if [ "$skipped" != 0 ]; then echo "::error::root 로 돌렸는데 건너뛴 시험이 ${skipped}개입니다 — 러너에 daemon · nobody 계정 · runuser · unshare -m(사설 마운트 이름공간) · chroot · setpriv · flock(ossecDbg10I 통째 실행) · mknod(ossecDbg12I · 13I 대역 장치) · env --default-signal(ossecDbg13I 신호 시험 — coreutils 8.31+) · python3(ACL 시험) 가 되는지 확인하세요"; exit 1; fi
+          if [ "$skipped" != 0 ]; then echo "::error::root 로 돌렸는데 건너뛴 시험이 ${skipped}개입니다 — 러너에 daemon · nobody 계정 · runuser · unshare -m(사설 마운트 이름공간) · chroot · setpriv · flock(ossecDbg10I 통째 실행) · mknod(ossecDbg12I · 13I 대역 장치) · env --default-signal(ossecDbg13I 신호 시험 — coreutils 8.31+) · python3(ACL 시험 · secResidual1127G2Sudo G2f ctypes · G3c pty) · logger · runuser --pty(secResidual1127G2Sudo G3c · G4) 가 되는지 확인하세요"; exit 1; fi
 
       # v2.689(I1): uagmon(UAG 모니터) 단위테스트가 CI 어디서도 돌지 않아 SSRF 가드(lib/guard.js) 회귀가
       # 게시까지 갈 수 있었다. Node 내장 모듈만 쓰므로 설치가 필요 없다.
