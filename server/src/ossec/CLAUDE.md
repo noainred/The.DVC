@@ -3,7 +3,7 @@
 설계 `docs/design/os-security/README.md`(§5-14 · §8 결정 2~42). 재현 · 이유는 §5-14 '회차 멈춤' · '디버깅 회차'.
 1차 범위(결정 35): 높음 18항목 · 이 포탈이 직접 수집하는 vCenter 의 VM(엣지 위임 · 베어메탈 · 메일 · 엑셀 · 침해 흔적은 다음 판).
 상세 · 옮긴 원문 · 회차 반영(10회차~)은 `docs/rules/ossec.md`.
-회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378,Dbg1S~Dbg11S,Dbg1I~Dbg10I,Dbg1R~Dbg11R}.test.js` · `web/src/views/tools/osSecurity{Text,State,ToolSweep}.test.js`.
+회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378,Dbg1S~Dbg12S,Dbg1I~Dbg12I,Dbg1R~Dbg12R}.test.js` · `web/src/views/tools/osSecurity{Text,State,ToolSweep}.test.js`.
 
 ## 두 프로세스(결정 42 '나')
 - 해석 · 판정 · 저장 · 집계는 보안 서비스(`service/`)만. 포탈은 원문을 `ingest` 로 넘길 뿐 · `ossec.db` 를 열지 않는다(client.js). 서비스는 계정 저장소를 import 하지 않는다(시험 ⑥).
@@ -29,7 +29,7 @@
   `chown -R` 은 `vp_chown_retry`. 이름으로 들어가기는 `vp_enter_child`(장치:inode — `pwd -P` 글자 대조 아님).
 - 위 길 판정 `vp_prefix_parent_ok` · 잠금 `vp_install_lock` 은 `release-verify-lib.sh` 하나(복제 금지) · 위 길이 root 전용이 아니면 바꾸기 전에 멈춤(`--allow-shared-parent` 만 계속) ·
   단위가 가리는 `--prefix` 는 install.sh · `installPrefixUnitVisible` 이 같은 규칙으로 거부 · 통째 실행 시험 `ossecDbg10I`(CI root 단계).
-  잠금 파일은 root 0600 · 판정은 연 fd · 옛 파일은 그 잠금을 쥔 쪽만 지움(11회차 I-M1 · N1) · 포탈 계정은 같은 이름 그룹 필수(`vp_portal_account_ok`) · 꾸러미 설치 파일은 맨 앞 `VP_PKG_FILES`.
+  잠금은 root 0700 폴더 `/run/vmware-portal-install/` 안 · 잡은 셸은 자식을 다시 실행해 기다리기만(자식은 fd 없음 · 12회차 결정 — 옛 자리 파일은 쓰지 않음) · 포탈 계정은 같은 이름 그룹 필수(`vp_portal_account_ok`) · 꾸러미 설치 파일은 맨 앞 `VP_PKG_FILES`.
 
 ## 대상에 보내는 것 · 받는 것
 - 실행기: vCenter 끼리 병렬(`VC_PARALLEL` = `config.js RUN_VC_PARALLEL` 하나 — 서비스 연결 상한과 공유) · 노트 상한 `RUN_NOTE_MAX` 1600(실행기 최악이 그 안 — 시험) · 순서 `orderVcenters`(수동 전체: 정지 기록 vCenter 뒤 → 상한 걸린 곳 앞) · 안 받은 결과는 회차 기록.
@@ -39,8 +39,8 @@
   거부 뒤 '통함' 은 계정 기록 안 지움(rejGen) · 식힘 30분(디스크 · 노트) · 수동 전체는 VM 정지 대상을 건너뜀(`vm-stopped` — `retryStopped` 일 때만 맨 뒤 · 사용자 결정).
 - **세 도구 한 판정 코어**(10회차 D2): 실행기 · OS 판별 · 게스트 조사는 `acctGate.createAcctRun` 하나(복제 금지 · 같은 기록 뜻) · soft 기록(vc-only · unconfirmed)은 30분 뒤 첫 주기가 한 번 다시(추가 거부 ≤ 3) ·
   자동 재시도 예외는 그것과 세션 끊긴 vCenter 의 다시 로그인 한 번(D4)뿐 · 계정 전체 끊김은 돌 예정 vCenter 전부(D5) · 기록 id 에 비밀번호 파생 값 금지.
-  11회차: 대상 준비도 공용(`isSystemVm` · `guestCredsOf` · `shuffleTargets` · `vmStopOf`) · 주기 기록 판단은 보기만(`peek`) · 통함 없는 거부 · 다시 시도의 한 번에 하나는 프로세스 하나(`vcLanes`) ·
-  수동도 멈춰 있던 vCenter 는 한 번에 하나 · 게스트 조사는 같은 계정 작업이 한 장부(30분 창) · 처음 멈춤 상한 `max(3, 동시 수 + 2)` — 상세 `docs/rules/ossec.md`.
+  12회차(결정): 계정 키마다 프로세스에 장부 하나(LEDGER — 세 도구 · 모든 실행) · 실행은 손잡이(실행 문 · 세션 공급자 · close) · vCenter 멈춤은 서로 다른 VM 수 ·
+  계정 판정은 거부 로그온마다 · 거부 상한 포탈 전체 4(+ 확인 ≤ 2 · 결정 '4 유지') · 대상 준비 공용(`isSystemVm` · `guestCredsOf` · `shuffleTargets` · `vmStopOf`) — 상세 `docs/rules/ossec.md`.
 - 회차 도중 다시 읽기: 등록부는 vCenter 시작 때 + 도는 동안 60초마다(없음 · 끔 · 위임 · 점검중이면 로그인 · 결과 없음 — `vcChanged`) · 게스트 계정 설정은 vCenter 시작 · 거부 · `GSET_REFRESH_MS` 마다(`credsNow`) ·
   못 읽으면 '계정 없음' 을 넣지 않음(`credsUnread`).
 - 주기: 켠 시각 뒤의 슬롯만 · 놓친 슬롯은 3시간(CATCHUP_MS) 안 · 슬롯은 포탈 시각(`util/dayKey.js DAY_OFFSET_MIN`) · 끊긴 회차(`runs.cut` — 재시작 · 업그레이드 · `halted`)는 같은 슬롯을 한 번 더(최대 두 번).
@@ -49,7 +49,7 @@
 - **항목 줄은 한 번에 낸다**(10회차 D1 — 끊긴 출력의 'deny 줄 없음 = 기본 3회' 거짓 통과): Linux `o` 모으기 · `fl` printf 한 번 / Windows `OssecOut` 모으기 · `OssecFlush` 원시 출력 Write 한 번 ·
   출구에서 남은 줄을 내보내지 않는다. 사슬 걷기에 awk `system()` 금지(셸이 만든 보통 파일 목록만).
 - 해석(`parse.js`): 머리(`OSSEC1 H nonce=…`) 이후만 · nonce · OS 가 다르면 버림 · 상한(64000자 · 줄 700 · 600줄 · 값 300) · 같은 칸 두 번이면 첫 값 · 줄 머리 BOM 제거.
-- 시작 표지는 `service/startLock.js` 하나(쥔 pid · 죽은 쪽 표지는 바로 치움 · 시한은 끝 코드 1 · 3 은 살아 있는 서비스가 답할 때만) · 지난 판정은 `prevBasisOf` 하나(같은 슬롯 한 번 더 `resume_of` 는 끊긴 회차를 건너뜀) ·
+- 시작 표지는 `service/startLock.js` 하나(쥔 pid · 죽은 쪽 표지는 바로 치움 · 시한은 끝 코드 1 · 3 은 살아 있는 서비스가 답할 때만) · 지난 판정은 `prevBasisOf` 하나(판정된 결과만 잇는 고리 전체를 건너뜀 · 못 읽은 결과는 가장 새 판정과 그 기준 `prev_base` · `prev_run`) · 큰 조회는 생성기 코어 + 양보(스냅샷 · 같은 세대만 합류) ·
   판정 칸은 아는 값만(`regKnown` · `LOCK_MODULES` · `CLEARTEXT_PORTS` — 스크립트 대조) · 코드 → 글 표는 `textOf`(자기 칸만).
 - 판정 칸 `NEED_FIELDS` 가 다 있을 때만 판정 · END 없으면 L-AC-03 · W-RD-01 판정 안 함 · 줄바꿈 없이 끝난 마지막 항목 줄은 버림(10회차 D1 — 글자 경계 전수 시험 · 칸 명세는 시험에 따로).
 - 판정(`judge.js`): 못 읽음은 0 점이 아니다(정수 `/^-?\d{1,15}$/` · 해석 못 하는 값은 못 읽음 · 음수가 못 읽음인 것은 잠금 횟수(L-AC-03 · W-AC-03)뿐 — 다른 항목은 제 규칙대로(통과는 없음) · 판정 / 해당 < 2/3 또는 판정 0건이면 판정 부족 ·
