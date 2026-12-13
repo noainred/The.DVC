@@ -468,8 +468,9 @@ test('L13-7 · L13-2 · L13-4 — 문서 · 주석이 동작과 같다(잠금 �
   const un = UNINSTALL.slice(UNINSTALL.indexOf('# 반증 11회차 I L7'), UNINSTALL.indexOf('\nfor VP_E in "${SERVICE_NAME}.service"'));
   assert.doesNotMatch(un, /남긴 임시 파일\(\.<단위>\.XXXXXX\)도 지운다/, 'uninstall.sh 주석 — 옛 꼴은 지우지 않고 알리기만');
   assert.match(un, /이 판의 꼴\(\.<단위>\.vp-tmp\.XXXXXX\)만 지우고, 지난 판의 꼴\(\.<단위>\.XXXXXX\)은\n#\s+관리자 사본과 가를 수 없어 알리기만 한다/);
-  const rules = rd('docs/rules/ossec.md').split('\n')[33];
-  assert.match(rules, /정정\(13회차 I L13-7\) — 지금 순서\*\*: 꾸러미 확인 → lib → 잠금 → 위 길 판정 → 포탈 단위 링크 확인 → 계정 → 서명 확인/, 'ossec 규칙 34행');
+  // 줄 번호로 고르지 않는다(앞에 목차 줄이 하나 늘면 깨졌다 — 13회차 합치기) — 정정 표지가 든 줄을 찾아 그 줄의 순서를 본다
+  const rules = rd('docs/rules/ossec.md').split('\n').find((l) => l.includes('정정(13회차 I L13-7)')) || '';
+  assert.match(rules, /정정\(13회차 I L13-7\) — 지금 순서\*\*: 꾸러미 확인 → lib → 잠금 → 위 길 판정 → 포탈 단위 링크 확인 → 계정 → 서명 확인/, 'ossec 규칙 — 위 길 판정 순서 정정 줄');
 });
 
 test('L13-6 · CI — root 단계 목록에 이 파일이 있다(건너뜀 0 요구)', () => {
