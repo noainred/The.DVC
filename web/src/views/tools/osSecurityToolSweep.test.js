@@ -330,7 +330,8 @@ describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4
 describe('OsSecurityTool 배선(반증 11회차 S11-1 의 화면 몫)', () => {
   it('대상 상세 — 지난 점검은 견준 판정의 시각과 함께 · 이력 줄은 끊긴 회차 · 견준 줄 표지 · 전체 현황 마지막 회차는 같은 슬롯 한 번 더', () => {
     expect(DETAIL).toMatch(/<span className="s">\{judgedText\(d\)\}\{prevScoreText\(d\.prevScore, d\.prevAt, fmtTime\)\}<\/span>/);
-    expect(DETAIL).toMatch(/\{d\.history\?\.length > 1 && <p className="oss-dim">점검 이력: \{d\.history\.slice\(0, 6\)\.map\(\(h\) => historyEntryText\(h, fmtTime\)\)\.join\(' · '\)\}/);
+    // 반증 12회차(S12-1 을 S 가 넘김): 못 읽은 대상의 지난 판정 줄은 '견줌' 이 아니다 — 지금 결과가 판정됐는지를 넘긴다(예전 기대값 historyEntryText(h, fmtTime))
+    expect(DETAIL).toMatch(/\{d\.history\?\.length > 1 && <p className="oss-dim">점검 이력: \{d\.history\.slice\(0, 6\)\.map\(\(h\) => historyEntryText\(h, fmtTime, d\.state === 'ok'\)\)\.join\(' · '\)\}/);
     expect(DETAIL).not.toMatch(/지난 점검 \$\{d\.prevScore\}/);
     // 도는 중이면 '다시 도는' — 지금 회차와 같은 값을 넘긴다(반증 12회차 판독 · 예전 기대값 resumeText(ov.lastRun) 은 시제를 몰랐다)
     expect(fnBody('Overview')).toMatch(/\{lastRunTail\(ov\.lastRun, running\)\}\{resumeText\(ov\.lastRun, running\)\}/);

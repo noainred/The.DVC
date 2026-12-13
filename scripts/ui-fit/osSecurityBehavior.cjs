@@ -1454,6 +1454,28 @@ test('S11-1 화면 — 칸이 없는 옛 응답이면 지금처럼(괄호 · 표
   api.handlers['GET /target'] = (e) => ({ status: 200, body: target(e.q.id, { rev: api.rev, score: 90, prevScore: 100, history: [histRow(H_NOW, 90), histRow(H_CUT, 83), histRow(H_PREV, 100)] }) });
 });
 
+// 반증 12회차 S12-1(S 가 넘김): 같은 슬롯 한 번 더가 못 읽은 대상의 지난 판정은 가장 새 판정(끊긴 회차일 수 있음) — 그 줄에 '견줌' 을 붙이지 않는다
+test('S12-1 화면 — 못 읽은 대상의 지난 판정 줄은 \'알려진 지난 판정\'(끊긴 회차여도) · 판정된 대상이 끊긴 회차와 견주면 \'지난 점검으로 견줌\'', async ({ page, api }) => {
+  await tab(page, '대상별'); await page.locator('.oss-row', { hasText: 'vm-a' }).click(); await waitVisible(page, '.oss-detail .oss-kpis');
+  let hist = await el(page, '.oss-detail p.oss-dim', { hasText: '점검 이력:' }).innerText();
+  let kpi = await el(page, '.oss-detail .oss-kpi', { hasText: '점수' }).innerText();
+  check1(/ 83\(끊긴 회차 · 알려진 지난 판정\)/.test(hist) && !/견줌/.test(hist), `못 읽은 대상의 지난 판정 줄 표지가 다릅니다('${hist}')`);
+  check1(/못 읽음/.test(kpi) && /지난 점검 83\(/.test(kpi), `못 읽은 대상의 점수 칸에 알려진 지난 판정이 없습니다('${kpi.replace(/\s+/g, ' ')}')`);
+  await waitVisible(page, '.oss-detail .oss-msg', { hasText: '이번에는 읽지 못해 고쳐졌는지 모릅니다' }, '못 읽은 대상에 알려진 실패 줄이 없습니다');
+  // 판정된 대상(끊긴 회차 뒤의 다음 회차)이 끊긴 회차의 판정과 견줌 — 두 표지가 한 줄에(맞는 말)
+  await page.locator('.oss-row', { hasText: 'vm-b' }).click(); await waitVisible(page, '.oss-detail .oss-kpis');
+  await page.waitForFunction(() => /vm-b/.test(document.querySelector('.oss-detail h3')?.textContent || ''), null, { timeout: 15000 });
+  hist = await el(page, '.oss-detail p.oss-dim', { hasText: '점검 이력:' }).innerText();
+  check1(/ 83\(끊긴 회차 · 지난 점검으로 견줌\)/.test(hist), `판정된 대상이 끊긴 회차와 견준 줄의 표지가 다릅니다('${hist}')`);
+}, (api) => {
+  api.handlers['GET /target'] = (e) => (e.q.id === 't-a'
+    ? { status: 200, body: target('t-a', { rev: api.rev, state: 'unread', reason: 'Tools 응답 없음', score: null, scoreState: null, pass: null, fail: null, prevScore: 83, prevAt: H_CUT,
+      lastJudged: { at: H_CUT, items: [{ id: 'L-AC-01', title: '빈 암호 계정 없음', severity: 'high', observed: '1개' }] },
+      history: [histRow(H_NOW, null, { state: 'unread', cut: false, basis: false }), histRow(H_CUT, 83, { cut: true, basis: true }), histRow(H_PREV, 100, { cut: false, basis: false })] }) }
+    : { status: 200, body: target(e.q.id, { rev: api.rev, score: 83, prevScore: 83, prevAt: H_CUT,
+      history: [histRow(H_NOW, 83, { cut: false, basis: false }), histRow(H_CUT, 83, { cut: true, basis: true }), histRow(H_PREV, 100, { cut: false, basis: false })] }) });
+});
+
 // ── 반증 12회차 W12-1 · W12-2 · W12-4 · 시제 — 정지 대상 선택은 서버가 그 선택을 실은 회차를 보이면 풀림 · 쓰기 결과는 writeOutcome 한 벌 · 쓰기 성공은 전체 현황만 ──────────────
 // 이 사본에는 R · S 의 서버 칸(runner 의 retryStopped · 202 의 retryStopped — 계약 C8)이 아직 없어 응답 꼴을 흉내 낸다. 메인이 합친 뒤 실제 서버로 다시 본다
 const retryRun = (id, done) => ({ ...runOf(id, done), retryStopped: true });

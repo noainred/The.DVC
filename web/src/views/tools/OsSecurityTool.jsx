@@ -412,7 +412,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runTitle, runBu
           <p className="oss-dim">읽은 값에는 설정 줄 · 개수 · 이름만 싣습니다 — 암호 해시 · 키 · 파일 본문은 대상 밖으로 가져오지 않습니다.{d.ignored ? ` 해석하지 못한 출력 줄 ${n(d.ignored)}개는 버렸습니다.` : ''}</p>
           {/* 끊긴 회차 · 지금의 '지난 점검' 으로 견준 줄을 밝힌다(반증 11회차 S11-1 — 칸이 없는 응답은 표지 없이). 이름은 '점검 이력' — 이번 판정도 든 목록이라
               점수 칸의 '지난 점검(견준 판정)' 과 같은 낱말이면 어느 것을 견줬는지 헷갈렸다(Chromium 판독) */}
-          {d.history?.length > 1 && <p className="oss-dim">점검 이력: {d.history.slice(0, 6).map((h) => historyEntryText(h, fmtTime)).join(' · ')} — 각 회차의 판정(지금 예외는 얹지 않음)</p>}
+          {d.history?.length > 1 && <p className="oss-dim">점검 이력: {d.history.slice(0, 6).map((h) => historyEntryText(h, fmtTime, d.state === 'ok')).join(' · ')} — 각 회차의 판정(지금 예외는 얹지 않음)</p>}
         </>
       )}
     </section>

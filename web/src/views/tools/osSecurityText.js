@@ -512,9 +512,9 @@ export function sharedParentText(prefix) {
 
 /* ═════════ 반증 11회차 S11-1 의 화면 몫(사용자 결정 '끊긴 회차는 지난 판정 기준에서 뺌') — 견준 지난 판정 · 끊긴 회차 · 같은 슬롯 한 번 더 ═════════ */
 /**
- * 대상 상세 점수 칸의 '지난 점검' — 견준 판정의 시각(prevAt)이 있으면 괄호로 밝힌다. 같은 슬롯에서 한 번 더 돈 회차는 끊긴 회차의 결과를 건너뛰고 그 앞의
- * 온전한 판정과 견주므로(보안 서비스 prevBasisOf) 바로 앞 이력 줄이 '지난 점검' 이 아닐 수 있다 — 어느 판정인지 시각으로. 점수가 없으면 ''(0 은 점수).
- * prevAt 이 없는 응답이면 괄호 없이 예전 글.
+ * 대상 상세 점수 칸의 '지난 점검' — 그 판정의 시각(prevAt)이 있으면 괄호로 밝힌다. 판정된 대상이면 견준 판정 — 같은 슬롯에서 한 번 더 돈 회차는 끊긴 회차의
+ * 결과를 건너뛰고 그 앞의 온전한 판정과 견주므로(보안 서비스 prevBasisOf) 바로 앞 이력 줄이 '지난 점검' 이 아닐 수 있다. 못 읽은 · 겹친 대상이면 가장 새 판정
+ * (알려진 지난 판정 — 끊긴 회차의 판정일 수 있다 · 반증 12회차 S12-1). 어느 판정인지 시각으로. 점수가 없으면 ''(0 은 점수). prevAt 이 없는 응답이면 괄호 없이 예전 글.
  */
 export function prevScoreText(prevScore, prevAt, fmt) {
   const p = numOrNull(prevScore);
@@ -522,12 +522,15 @@ export function prevScoreText(prevScore, prevAt, fmt) {
   return ` · 지난 점검 ${p}${Number.isSafeInteger(prevAt) && prevAt > 0 ? `(${fmt(prevAt)})` : ''}`;
 }
 /**
- * 이력 한 칸 — 시각 · 그 회차의 판정 · 끊긴 회차(cut === true) · 지금의 '지난 점검' 으로 견준 줄(basis === true). 그 칸이 없는 응답은 표지 없이(지어내지 않음).
+ * 이력 한 칸 — 시각 · 그 회차의 판정 · 끊긴 회차(cut === true) · 지금의 '지난 점검' 줄(basis === true). 그 칸이 없는 응답은 표지 없이(지어내지 않음).
  * 반증 11회차 S 가 넘긴 것: '지난 점검 100' 옆 이력에 끊긴 회차의 83 이 표시 없이 보여 어느 것과 견줬는지 헷갈렸다.
+ * judged: 지금 결과가 판정됐나(대상의 state === 'ok'). 판정됐으면 그 줄은 지난 대비 · 새로 실패가 **견준** 판정('지난 점검으로 견줌'), 못 읽음 · 겹침이면 견준 것이
+ * 없고 그 줄은 가장 새 판정 — 알려진 실패를 그 판정으로 보인다('알려진 지난 판정'). 반증 12회차 S12-1 뒤로는 그 줄이 끊긴 회차일 수 있어 '(끊긴 회차 · 지난 점검으로
+ * 견줌)' 이 못 읽은 대상에 붙으면 없는 비교를 말했다. 판정된 대상의 '(끊긴 회차 · 지난 점검으로 견줌)'(끊긴 회차 뒤의 다음 회차 · 수동 회차가 그 판정과 견줌)은 맞는 말이다.
  */
-export function historyEntryText(h, fmt) {
+export function historyEntryText(h, fmt, judged = true) {
   if (!h || typeof h !== 'object') return '—';
-  const tags = [h.cut === true ? '끊긴 회차' : null, h.basis === true ? '지난 점검으로 견줌' : null].filter(Boolean);
+  const tags = [h.cut === true ? '끊긴 회차' : null, h.basis === true ? (judged ? '지난 점검으로 견줌' : '알려진 지난 판정') : null].filter(Boolean);
   return `${fmt(h.at)} ${historyScoreText(h)}${tags.length ? `(${tags.join(' · ')})` : ''}`;
 }
 /**

@@ -494,6 +494,11 @@ describe('반증 11회차 S11-1 의 화면 몫 — 견준 지난 판정 시각 �
     expect(T.historyEntryText({ at: 5, state: 'unread', cut: true }, fmt)).toBe('T5 못 읽음(끊긴 회차)');
     expect(T.historyEntryText(null, fmt)).toBe('—');
     expect((T.historyEntryText({ ...h, cut: true, basis: true }, fmt)).includes('`')).toBe(false);
+    // 반증 12회차(S12-1 — S 가 넘김): 지금 결과가 못 읽음 · 겹침이면 그 줄은 견준 판정이 아니라 알려진 지난 판정(가장 새 판정 — 끊긴 회차일 수 있다)
+    expect(T.historyEntryText({ ...h, cut: true, basis: true }, fmt, false)).toBe('T5 83(끊긴 회차 · 알려진 지난 판정)');
+    expect(T.historyEntryText({ ...h, basis: true }, fmt, false)).toBe('T5 83(알려진 지난 판정)');
+    expect(T.historyEntryText({ ...h, cut: true }, fmt, false)).toBe('T5 83(끊긴 회차)');
+    expect(T.historyEntryText({ ...h, cut: true, basis: true }, fmt, true)).toBe('T5 83(끊긴 회차 · 지난 점검으로 견줌)');
   });
   it('같은 슬롯 한 번 더(resumeOf) — 마지막 회차 줄 꼬리 · 칸이 없거나 빈 값이면 없음', () => {
     expect(T.resumeText({ id: 'r7', resumeOf: 'r6' })).toMatch(/^ · 끊긴 앞 회차를 같은 슬롯에서 다시 돈 회차\(지난 점검 대비는 끊긴 회차를 건너뛰고 그 앞 판정과 견줌\)$/);
