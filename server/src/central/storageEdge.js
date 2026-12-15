@@ -295,7 +295,26 @@ function dropAgentVariants(key) {
   return gone;
 }
 
-export function saveEdgeStorage(agent, devices, info = {}) {
+/**
+ * v3.90.0: 엣지가 **실제로 쓰는** 수집 주기(엣지 push 본문 `pollMs`) — 정제(정수 · 1분~24시간 · 아니면 null).
+ *   중앙 설정에 엣지별 값이 없고 엣지가 portal.env(STORAGE_POLL_MS)로 현장 값을 잡았으면 중앙은 그 값을 모른다 —
+ *   그때 중앙 기본값(10분)으로 낡음을 재면 1시간 주기 엣지의 장비가 매번 '수집 멈춤 · 끊김' 으로 보였다(storageLink3900 ⑧).
+ */
+export const EDGE_POLL_MIN_MS = 60_000;
+export const EDGE_POLL_MAX_MS = 24 * 3_600_000;
+export function cleanEdgePollMs(v) {
+  const n = numOrNull(v);
+  if (n == null || !Number.isFinite(n)) return null;
+  const r = Math.round(n);
+  return r >= EDGE_POLL_MIN_MS && r <= EDGE_POLL_MAX_MS ? r : null;
+}
+/** 그 엣지가 마지막으로 알려 준 실효 수집 주기(ms) — 모르면 null(옛 엣지 · 보고 없음). */
+export function edgeStoragePollMsOf(agent) {
+  const rec = load().get(storeKeyOf(agent));
+  return rec ? cleanEdgePollMs(rec.pollMs) : null;
+}
+
+export function saveEdgeStorage(agent, devices, info = {}, meta = {}) {
   agent = storeKeyOf(agent); // v2.620(EDGE2620-03)
   const { devices: clean, dropped, coerced } = sanitizeEdgeDevices(devices, { idKey: 'deviceId', altIdKey: 'id', max: MAX_DEVICES_PER_AGENT });
   info.dropped = dropped; info.coerced = coerced;
@@ -306,7 +325,9 @@ export function saveEdgeStorage(agent, devices, info = {}) {
   const list = clean.map((d0) => { const { snap: d, narrowed: n } = narrowStorageSnapshot(d0); narrowed += n; return { ...d, agent }; }); // 표시용 출처 각인(엣지가 뭐라 보냈든 인증된 agent 로 덮음)
   if (narrowed) info.narrowed = narrowed;
   const prev = load().get(agent);
-  load().set(agent, { at: Date.now(), devices: list, ...(prev?.status ? { status: prev.status } : {}) });
+  // v3.90.0: 엣지 실효 수집 주기 — 이번 본문에 없으면(옛 엣지) 직전 값을 지우지 않는다(엣지 업그레이드 · 되돌림 사이에 깜빡이지 않게).
+  const pollMs = cleanEdgePollMs(meta?.pollMs) ?? cleanEdgePollMs(prev?.pollMs);
+  load().set(agent, { at: Date.now(), devices: list, ...(prev?.status ? { status: prev.status } : {}), ...(pollMs != null ? { pollMs } : {}) });
   const variants = dropAgentVariants(agent); if (variants.length) info.variantsRemoved = variants.length; // v2.620(EDGE2620-03)
   writer.save();
   // 작업 로그(v2.315) — 엣지가 보낸 각 장비의 '완료' 이벤트를 중앙 로그에 남긴다(화면 '완료' 구획).

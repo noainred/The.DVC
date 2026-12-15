@@ -843,7 +843,7 @@ export async function capacityHistory(deviceId, sinceMs, bucketMs = 0) {
   if (b > 0) return db.selCapBucket.all(b, b, deviceId, sinceMs, b);
   return db.selCap.all(deviceId, sinceMs);
 }
-/** 장비 한 개의 기본 신선도 한계 — 기본 수집 주기(1시간, storage/intervals.js)의 2배. */
+/** 장비 한 개의 기본 신선도 한계 — 옛 기본 수집 주기(1시간)의 2배. v3.90.0 부터 기본은 10분이지만 주기를 모르는 호출부는 1시간으로 도는 옛 엣지를 위해 이 값을 그대로 둔다(넉넉한 쪽). */
 export const CAPACITY_CARRY_DEFAULT_MS = 2 * 3_600_000;
 /** v2.681(R2D-01): 등록부를 모르는 호출부에서 마지막 행 + 신선도 한계 뒤로 몇 한계 동안 더 '빠진 장비' 로 밝힐지. 그 뒤는 퇴역으로 본다. */
 export const RETIRE_GRACE_CARRIES = 3;

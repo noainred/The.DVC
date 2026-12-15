@@ -1,7 +1,7 @@
 /**
  * storage/nodeLoadPoller.js — 아이실론 노드 부하 **표본** 폴러(v2.932, 2차 ⑨ · 설계 `docs/design/isilon-node-clients/README.md` §4).
  *
- * 왜 따로 도나: 수집 주기(기본 1시간)는 용량·노드 상태·계정·영역까지 읽는 무거운 수집이다. 노드 부하·클라이언트·프로토콜은 '쏠림' 을 보려면
+ * 왜 따로 도나: 수집 주기(기본 10분 — v3.90.0 · 그 전 1시간)는 용량·노드 상태·계정·영역까지 읽는 무거운 수집이다. 노드 부하·클라이언트·프로토콜은 '쏠림' 을 보려면
  * 더 자주 필요하지만(기본 5분) 그 전부를 5분마다 돌릴 수 없다. 이 폴러는 **가벼운 호출 4개**만 한다 —
  *   REST: statistics/current(devid=all · 노드 키) · summary/client · summary/protocol · summary/drive
  *   SSH : 세션 1개에 isi statistics system / client / protocol / drive (--nodes all --format json)
