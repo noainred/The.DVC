@@ -1,11 +1,24 @@
-import { test, beforeEach } from 'node:test';
+import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// 2026-11-26: 프로젝트 모듈을 불러오기 **전에** 설정 폴더를 임시 폴더로 잡는다. 잡지 않아 설정이 실제 `server/config` 로 풀려
+//   ping-targets.json · ping-monitor.db 를 남겼다(같은 체크아웃의 다음 실행이 그것을 읽는다). 정적 import 는 호이스팅돼 아래 대입보다 먼저 돌므로
+//   src 모듈은 동적 import 로 부른다(v3.41.1 arch2582 와 같은 꼴 · 고정: test/configDirPerFile.test.js).
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+process.env.CONFIG_DIR = tmpDir('dvc-pingmon-cfg-');
+
+const {
   listTargets, addTarget, updateTarget, removeTarget, getTarget, enabledTargets, resetTargets, seedVcenterTargets,
   seedEdgeTargets, getVcPorts, setVcPorts, syncVcPortTargets,
-} from '../src/ping/store.js';
-import { getPingDb } from '../src/ping/db.js';
-import { statusAll, seriesOf } from '../src/ping/service.js';
+} = await import('../src/ping/store.js');
+const { getPingDb } = await import('../src/ping/db.js');
+const { statusAll, seriesOf } = await import('../src/ping/service.js');
 
 beforeEach(() => resetTargets());
 
@@ -49,7 +62,7 @@ test('statusAll: baseline 대비 분류(ok/warn/crit/down)', async () => {
   for (const c of cases) {
     const { target } = addTarget({ name: c.name, host: `10.9.9.${cases.indexOf(c) + 1}`, baselineMs: 20 });
     ids.push(target.id);
-    db.dropTarget(target.id);
+    await db.dropTarget(target.id);   // v3.82: 첫 지우기 조각도 쓰기 차례 뒤(await) — 기다리지 않으면 아래 적재 뒤에 지운다
     db.insertMany([{ target: target.id, ts: Date.now(), rtt: c.rtt, ok: c.ok }]);
   }
   const s = await statusAll();
@@ -59,7 +72,7 @@ test('statusAll: baseline 대비 분류(ok/warn/crit/down)', async () => {
     assert.equal(row.baseline, 20);
     assert.equal(row.baselineAuto, false);
   }
-  ids.forEach((id) => db.dropTarget(id));
+  for (const id of ids) await db.dropTarget(id);
 });
 
 test('seedVcenterTargets: vCenter 자동 등록(TCP 443) + 멱등 + 삭제 후 부활 방지', () => {
@@ -133,7 +146,7 @@ test('setVcPorts/syncVcPortTargets: vCenter×포트 대상 재구성', () => {
 test('seriesOf: 자동 baseline(중앙값) + 다운샘플 버킷', async () => {
   const db = await getPingDb();
   const { target } = addTarget({ name: 'auto', host: '10.9.8.1' }); // baselineMs 없음 → 자동
-  db.dropTarget(target.id);
+  await db.dropTarget(target.id);   // v3.82: 첫 지우기 조각도 쓰기 차례 뒤(await)
   const now = Date.now();
   // 최근 OK 샘플 중앙값 = 10 (10,10,10,10,100) → 100은 crit(≥15)로 분류돼야
   const rtts = [10, 10, 10, 10, 100];
@@ -143,5 +156,5 @@ test('seriesOf: 자동 baseline(중앙값) + 다운샘플 버킷', async () => {
   assert.equal(r.baselineAuto, true);
   assert.equal(r.baseline, 10);              // 중앙값
   assert.ok(r.series.length >= 1);
-  db.dropTarget(target.id);
+  await db.dropTarget(target.id);
 });

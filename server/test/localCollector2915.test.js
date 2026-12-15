@@ -159,9 +159,10 @@ test('리스너 — LOCAL_COLLECTOR 면 127.0.0.1 에만 연다', async () => {
 
 test('패키징 — 수집 유닛은 자기 디렉터리만 쓰고 앱은 읽기만, 중앙 유닛은 수집 디렉터리에 쓸 수 있다', () => {
   const unit = fs.readFileSync(path.join(REPO, 'packaging/offline/vmware-portal-collector.service'), 'utf8');
-  assert.match(unit, /^ReadWritePaths=@COLLECTOR_DIR@$/m);
-  assert.match(unit, /^Environment=CONFIG_DIR=@COLLECTOR_DIR@$/m);
-  assert.match(unit, /^EnvironmentFile=@COLLECTOR_DIR@\/portal\.env$/m);
+  assert.match(unit, /^ReadWritePaths=@CONFIG_DIR@-collector$/m);   // install.sh vp_unit_render 가 @CONFIG_DIR@ 만 채운다
+  assert.match(unit, /^Environment=CONFIG_DIR=@CONFIG_DIR@-collector$/m);
+  assert.match(unit, /^EnvironmentFile=@CONFIG_DIR@-collector\/portal\.env$/m);
+  assert.ok(!/@COLLECTOR_DIR@/.test(unit), '렌더 함수가 채우지 않는 자리표시');
   assert.match(unit, /^CPUWeight=50$/m);
   const cunit = fs.readFileSync(path.join(REPO, 'packaging/offline/vmware-portal.service'), 'utf8');
   assert.match(cunit, /^ReadWritePaths=@PREFIX@ @CONFIG_DIR@ -@CONFIG_DIR@-collector$/m);

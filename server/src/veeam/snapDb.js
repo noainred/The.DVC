@@ -31,7 +31,9 @@ export const RETENTION_MS = 31 * DAY;          // 사용자 지시: 최근 1달
 export const BACKFILL_FIRST_MS = 8 * DAY;      // 백필은 이만큼을 먼저(화면 7일 + 공용 계정 짝짓기 12시간) — 그다음 31일까지 넓힌다
 const DAY_ROW_LIMIT = 20_000;                  // 백필 하루 창의 검색어별 상한(넘으면 그날은 일부만 — 로그로 남긴다)
 const PRUNE_EVERY = 30;
-const INGEST_CHUNK_ROWS = 2_000;               // v2.765: ingestSnapRows 조각 — 40,000행 한 트랜잭션 373ms(실측) → 조각당 수십 ms + 양보
+const INGEST_CHUNK_ROWS = 250;                 // v2.765: ingestSnapRows 조각 — 40,000행 한 트랜잭션 373ms(실측) → 조각당 수십 ms + 양보
+// v3.80(2026-12-05 7분 측정 p1 — 기동 41초 멈춤 귀속): 2,000행 조각 하나가 행 해시(rowHash) 포함 약 28ms(프로파일 표본)였고 첫 조각 앞에는 양보가 없어
+//   로그 DB 적재와 한 덩어리였다. 250행(약 4ms) — 양보는 그대로 시간 기준(15ms 마다 · createYielder)이라 조각이 작아도 양보 수는 늘지 않는다.
 
 /** 스냅샷 관련 행인가 — 로그 DB 검색(4열 LIKE '%snapshot%' · '%스냅샷%', ASCII 대소문자 무시)과 같은 판정. */
 export function isSnapRow(r) {

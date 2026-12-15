@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { isMainModule } from '../server/src/util/isMainModule.js';
 import { keyIdOf, spkiBase64Of, parseKeysDoc, KEYS_FORMAT } from '../server/src/upgrade/signatureCore.js';
 
 export const DEFAULT_OUT_DIR = path.join(os.homedir(), '.vmware-portal-release-keys');
@@ -32,6 +32,22 @@ export function insideGitTree(dir) {
     cur = up;
   }
   return null;
+}
+
+/** 용도별 저장소 키 파일 이름 — 포탈 릴리스 키와 보안 자료 꾸러미 키는 섞지 않는다(v3.79 점검 A1-03). */
+export const KEY_FILE_NAMES = Object.freeze({ release: 'release-signing-keys.json', secfeed: 'secfeed-signing-keys.json' });
+
+/**
+ * `--add-to` 대상 판정(순수) — 다른 용도의 키 파일에 넣으려 하면 사유 글. 키를 **만들기 전에** 부른다.
+ *  · release: 꾸러미 키 파일(secfeed-signing-keys.json)이면 거부(호스트 파일 release-signing-keys.conf 등 다른 이름은 받는다).
+ *  · secfeed: 꾸러미 키 파일 이름만 받는다(꾸러미 키를 둘 곳은 그 파일 하나다 — 릴리스 키 목록에 들어가면 예약 실행의 키가 포탈 업그레이드를 서명할 수 있다).
+ */
+export function addToIssue(file, purpose) {
+  if (file == null || file === '') return '';
+  const base = path.basename(String(file));
+  if (purpose === 'release' && base === KEY_FILE_NAMES.secfeed) return `--add-to 가 보안 자료 꾸러미 키 파일(${base})입니다 — 포탈 릴리스 키는 ${KEY_FILE_NAMES.release} 에 넣으세요(용도 분리)`;
+  if (purpose === 'secfeed' && base !== KEY_FILE_NAMES.secfeed) return `--add-to 는 ${KEY_FILE_NAMES.secfeed} 이어야 합니다(받은 이름: ${base}) — 꾸러미 키를 포탈 릴리스 키 목록에 넣으면 꾸러미를 만드는 예약 실행이 포탈 업그레이드를 서명할 수 있게 됩니다`;
+  return '';
 }
 
 /** 공개키 항목을 키 파일에 추가한다(이미 있으면 거부). 개인키는 다루지 않는다. */
@@ -63,7 +79,9 @@ function main() {
     process.exit(o.unknown ? 1 : 0);
   }
   const outDir = path.resolve(o['out-dir'] || DEFAULT_OUT_DIR);
-  // 생성 **전에** 위치를 검사한다 — 거부할 곳이면 키를 만들지 않는다.
+  // 생성 **전에** 위치 · 대상을 검사한다 — 거부할 곳이면 키를 만들지 않는다.
+  const addIssue = addToIssue(o['add-to'], 'release');
+  if (addIssue) { console.error(addIssue); process.exit(1); }
   const repo = insideGitTree(outDir);
   if (repo) { console.error(`개인키를 git 작업 트리(${repo}) 안에 쓰지 않습니다 — 저장소 밖 폴더를 --out-dir 로 지정하세요.`); process.exit(1); }
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
@@ -84,8 +102,7 @@ function main() {
   console.log('  3) 개인키 파일을 오프라인 매체에 백업하고, 등록·백업이 끝나면 이 PC 에서 지우는 것을 권장합니다.');
 }
 
-// ⚠ realpath 로 비교한다 — 설치본은 심볼릭 링크(/usr/local/bin/…·링크된 앱 폴더)로 불리는 일이 있고, 경로 문자열만 비교하면
+// ⚠ 진입 판정은 공용 util/isMainModule.js(실제 경로로 견준다) — 심볼릭 링크로 불렸을 때 경로 문자열만 비교하면
 //   본체가 **아무것도 하지 않고 종료 코드 0** 으로 끝난다(확인 도구에서 0 은 '서명 확인' 이다 — 실제로 그렇게 실패했다).
-const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-const isMain = !!process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url));
+const isMain = isMainModule(import.meta);
 if (isMain) main();

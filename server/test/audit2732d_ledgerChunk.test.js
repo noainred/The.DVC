@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { COLUMNS, toRecord } from '../src/ipam/record.js';
+import { openRawDb } from './_rawDb.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(HERE, '../src');
@@ -93,7 +94,7 @@ function reply(worker, msg) {
 test('① 워커 조각 프로토콜 — 조각은 잠금 없이 모으고 commit 에서만 한 트랜잭션 · 불일치·abort 는 쓰지 않는다 · 옛 메시지 호환', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledgerw2732d-'));
   const dbPath = path.join(dir, 'ipam.db');
-  const db = new DatabaseSync(dbPath);
+  const db = openRawDb(dbPath);
   db.exec(`CREATE TABLE ip_records (${COLUMNS.map((c) => `${c} TEXT`).join(', ')});`);
   const worker = new Worker(new URL('../src/ipam/writeWorker.js', import.meta.url), { workerData: { dbPath } });
   const count = () => db.prepare('SELECT COUNT(*) AS n FROM ip_records').get().n;

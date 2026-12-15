@@ -5,6 +5,7 @@
  *   CONFIG_DIR/service-map.json       — 트리·규칙·전역 카탈로그·설정. 사람이 가끔 바꾼다.
  *     { rev, corps: { [vcenterId]: { folders:[path], services:[{id,name,path,tier,owner,note,globalId}],
  *                                     folderRules:[{prefix,serviceId}], aliases:[{kind:'scan'|'tag',value,serviceId}],
+ *                                     bmFolderRules:[{prefix,serviceId}](v2.987 — 물리서버 폴더 경로 'DB\\Oracle' → 서비스, 베어메탈만),
  *                                     nameRules:[{match:'prefix'|'suffix'|'contains',value,serviceId}], tagEnabled } },
  *       globals:[{id,name,tier,owner,note}], settings:{ tagCategory } }
  *   CONFIG_DIR/service-map-pins.json  — 한 대씩 고정(수동 지정). 자주 바뀐다 — 변경 감시 백업에서 빼려고 나눴다(4차 반증 18).
@@ -20,16 +21,19 @@
  *   복구는 백업 복원 또는 전체 범위 관리자의 '초기화'(손상본을 .corrupt.<ts> 로 옮기고 빈 저장소로 — 감사 로그).
  */
 import fs from 'node:fs';
+import { normalizePin } from './pins.js';
+import { fileMissing } from '../util/fileMissing.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { nowMs, READ_RETRY_MS, inRetryWindow } from '../util/jsonFileRead.js';
 
 const MAP_FILE = () => path.join(config.configDir, 'service-map.json');
 const PIN_FILE = () => path.join(config.configDir, 'service-map-pins.json');
 
 export const LIMITS = Object.freeze({
-  servicesPerCorp: 500, foldersPerCorp: 500, folderRulesPerCorp: 500, aliasesPerCorp: 500, nameRulesPerCorp: 200,
+  servicesPerCorp: 500, foldersPerCorp: 500, folderRulesPerCorp: 500, aliasesPerCorp: 500, nameRulesPerCorp: 200, bmFolderRulesPerCorp: 500,
   globals: 500, pins: 50_000, pinBatch: 500,
   name: 64, owner: 128, note: 256, prefix: 256, alias: 128, nameRule: 64, folderSeg: 60, folderDepth: 10,
 });
@@ -84,7 +88,7 @@ const lc = (s) => String(s ?? '').toLowerCase();
 export const newId = (p) => `${p}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
 function emptyCorp() {
-  return { folders: [], services: [], folderRules: [], aliases: [], nameRules: [], tagEnabled: false };
+  return { folders: [], services: [], folderRules: [], aliases: [], nameRules: [], bmFolderRules: [], tagEnabled: false };
 }
 function emptyMap() { return { rev: 0, corps: {}, globals: [], settings: { tagCategory: '' } }; }
 function emptyPins() { return { rev: 0, pins: {} }; }
@@ -102,7 +106,7 @@ export function normalizeMap(raw) {
     out.globals.push({ id: g.id.slice(0, 64), name: n.value, tier: tierOf(g.tier), owner: cleanText(g.owner, LIMITS.owner, { allowEmpty: true }).value || '', note: cleanText(g.note, LIMITS.note, { allowEmpty: true }).value || '' });
   }
   for (const [vc, c] of Object.entries(isObj(raw.corps) ? raw.corps : {})) {
-    if (!vc || vc.length > 128 || !isObj(c)) continue;
+    if (!vc || vc.length > 128 || !isObj(c) || vc in Object.prototype) continue;   // 8차 보강 A8: 상속 속성 이름은 법인 키가 될 수 없다(파일에 있어도 싣지 않는다)
     const corp = emptyCorp();
     corp.tagEnabled = c.tagEnabled === true;
     for (const f of Array.isArray(c.folders) ? c.folders.slice(0, LIMITS.foldersPerCorp) : []) { const p = cleanFolderPath(f); if (!p.error && p.value && !corp.folders.includes(p.value)) corp.folders.push(p.value); }
@@ -120,6 +124,12 @@ export function normalizeMap(raw) {
       const p = isObj(r) ? cleanFolderPrefix(r.prefix) : { error: 1 };
       if (!p.error && ids.has(r.serviceId)) corp.folderRules.push({ prefix: p.value, serviceId: r.serviceId });
     }
+    // v2.987 물리서버 폴더 규칙 — 경로는 물리서버 폴더와 같은 규약(cleanFolderPath · '\\' 구분 · 빈 경로 = 루트는 받지 않는다). 같은 경로는 하나만.
+    for (const r of Array.isArray(c.bmFolderRules) ? c.bmFolderRules.slice(0, LIMITS.bmFolderRulesPerCorp) : []) {
+      if (!isObj(r) || typeof r.prefix !== 'string') continue;
+      const p = cleanFolderPath(r.prefix);
+      if (!p.error && p.value && ids.has(r.serviceId) && !corp.bmFolderRules.some((x) => x.prefix === p.value)) corp.bmFolderRules.push({ prefix: p.value, serviceId: r.serviceId });
+    }
     for (const a of Array.isArray(c.aliases) ? c.aliases.slice(0, LIMITS.aliasesPerCorp) : []) {
       const v = isObj(a) ? cleanText(a.value, LIMITS.alias) : { error: 1 };
       if (!v.error && (a.kind === 'scan' || a.kind === 'tag') && ids.has(a.serviceId)) corp.aliases.push({ kind: a.kind, value: v.value, serviceId: a.serviceId });
@@ -132,13 +142,8 @@ export function normalizeMap(raw) {
   }
   return out;
 }
-/** 고정 한 건 정리(순수) — 모르는 모양이면 null. normalizePins 와 mutatePins(바뀐 키만)가 같은 함수를 쓴다(판정 복제 금지). */
-export function normalizePin(k, p) {
-  if (!k || typeof k !== 'string' || k.length > 256 || !isObj(p) || typeof p.serviceId !== 'string' || typeof p.corp !== 'string') return null;
-  const o = { serviceId: p.serviceId.slice(0, 64), corp: p.corp.slice(0, 128), by: String(p.by || '').slice(0, 64), at: Number.isFinite(p.at) ? p.at : 0, reviewed: p.reviewed === true };
-  if (o.reviewed && (p.reviewedAuto === null || typeof p.reviewedAuto === 'string')) o.reviewedAuto = p.reviewedAuto === null ? null : p.reviewedAuto.slice(0, 64);
-  return o;
-}
+// 8차 보강: 법인별 고정 — 정리 · 고르기 · 쓰기 도우미는 순수 모듈 pins.js 하나(판정 코어 resolve.js 도 같은 것을 쓴다 · 저장소를 import 하지 않게)
+export { normalizePin, pinFor, pinEntries, withPin, withoutPin, setPinRec } from './pins.js';
 export function normalizePins(raw) {
   const out = emptyPins();
   if (!isObj(raw)) return out;
@@ -156,13 +161,13 @@ export function normalizePins(raw) {
 export function tierOf(v) { const n = Number(v); return n === 1 || n === 2 || n === 3 ? n : 2; }
 
 // ───────── 메모리 상태 ─────────
-const S = { map: null, pins: null, mapErr: null, pinErr: null, timer: null, dirtyMap: false, dirtyPins: false, mapMtime: null, pinMtime: null };
+const S = { map: null, pins: null, mapErr: null, pinErr: null, timer: null, dirtyMap: false, dirtyPins: false, mapMtime: null, pinMtime: null, saveErr: null, retryMs: 0, mapRead: false, pinRead: false, mapReadAt: 0, pinReadAt: 0, recov: 0 };
 
 function readJson(file) {
   let txt;
   try { txt = fs.readFileSync(file, 'utf8'); } catch (e) {
     if (e?.code === 'ENOENT') return { missing: true };
-    return { error: `읽기 실패(${String(e?.code || e?.message || e).slice(0, 60)})` };
+    return { error: `읽기 실패(${String(e?.code || e?.message || e).slice(0, 60)})`, readError: true };
   }
   try { return { value: JSON.parse(txt) }; } catch (e) { return { error: `형식 오류(${safeLoadText(e, 120)})` }; }
 }
@@ -177,19 +182,31 @@ function deepFreeze(o) {
   return o;
 }
 
+/*
+ * 화면 반증 11c S11c-2(재현 — EACCES 흉내): 예전에는 첫 적재의 **읽기 오류**(권한 · EIO · EMFILE — 파일은 온전)도 손상과 같은 상태로 굳어, 다시 읽는 조건이
+ *   mtime 변경 하나뿐이었다 — 권한을 고쳐도 재시작 · touch 전까지 503 이었고, 그동안 화면이 권한 초기화가 **읽히는 원본**을 .corrupt 로 치웠다.
+ *   이제 읽기 오류는 표지(mapRead · pinRead)를 두고 READ_RETRY_MS(30초)마다 다시 읽는다(공용 읽기 결정 62 · 103회차 F19 와 같은 간격). 초기화는 읽기 오류에 거절한다.
+ *   오류에서 회복하면(읽기 오류 · 손상 모두) 회복 세대(recov)를 올려 storeRev 가 바뀐다 — 파일 rev 가 오류 동안의 빈 값(0)과 같아도 캐시 열쇠가 옛 판을 쥐지 않게.
+ */
+// 11d S11d-1: 간격 판정은 공용 inRetryWindow 하나(한쪽 비교 `now - at >= …` 는 시계가 뒤로 가면 그 차만큼 다시 읽지 않는다 — 125회차 F2 와 같은 함정).
+const retryDue = (isRead, at) => isRead && !inRetryWindow(nowMs(), at + READ_RETRY_MS, READ_RETRY_MS);
 function ensureLoaded() {
-  // 손상 상태에서는 파일이 바뀌었으면(사람이 고쳤거나 복원) 다시 읽어 본다 — 그 밖에는 메모리가 진실이다.
-  if (S.map && !(S.mapErr && mtimeOf(MAP_FILE()) !== S.mapMtime)) { /* keep */ } else {
+  // 손상 상태에서는 파일이 바뀌었으면(사람이 고쳤거나 복원) 다시 읽어 본다 · 읽기 오류면 30초마다 — 그 밖에는 메모리가 진실이다.
+  if (S.map && !(S.mapErr && (mtimeOf(MAP_FILE()) !== S.mapMtime || retryDue(S.mapRead, S.mapReadAt)))) { /* keep */ } else {
     const r = readJson(MAP_FILE());
     S.mapMtime = mtimeOf(MAP_FILE());
-    if (r.error) { S.mapErr = r.error; S.map = deepFreeze(emptyMap()); console.error(`[servicemap] service-map.json 을 읽지 못했습니다 — ${r.error}. 빈 트리로 시작하지 않고 쓰기를 막습니다(복원하거나 관리자 '초기화').`); }
-    else { S.mapErr = null; S.map = deepFreeze(normalizeMap(r.missing ? null : r.value)); }
+    if (r.error) {
+      if (S.mapErr !== r.error) console.error(`[servicemap] service-map.json 을 읽지 못했습니다 — ${r.error}. 빈 트리로 시작하지 않고 쓰기를 막습니다(${r.readError ? '읽기 오류 — 원본은 그대로 두고 30초마다 다시 읽습니다' : '복원하거나 관리자가 초기화'}).`);
+      S.mapErr = r.error; S.mapRead = !!r.readError; S.mapReadAt = nowMs(); S.map = deepFreeze(emptyMap());
+    } else { if (S.mapErr) S.recov += 1; S.mapErr = null; S.mapRead = false; S.map = deepFreeze(normalizeMap(r.missing ? null : r.value)); }
   }
-  if (S.pins && !(S.pinErr && mtimeOf(PIN_FILE()) !== S.pinMtime)) { /* keep */ } else {
+  if (S.pins && !(S.pinErr && (mtimeOf(PIN_FILE()) !== S.pinMtime || retryDue(S.pinRead, S.pinReadAt)))) { /* keep */ } else {
     const r = readJson(PIN_FILE());
     S.pinMtime = mtimeOf(PIN_FILE());
-    if (r.error) { S.pinErr = r.error; S.pins = deepFreeze(emptyPins()); console.error(`[servicemap] service-map-pins.json 을 읽지 못했습니다 — ${r.error}. 고정 쓰기를 막습니다.`); }
-    else { S.pinErr = null; S.pins = deepFreeze(normalizePins(r.missing ? null : r.value)); }
+    if (r.error) {
+      if (S.pinErr !== r.error) console.error(`[servicemap] service-map-pins.json 을 읽지 못했습니다 — ${r.error}. 고정 쓰기를 막습니다${r.readError ? '(읽기 오류 — 원본은 그대로 두고 30초마다 다시 읽습니다)' : ''}.`);
+      S.pinErr = r.error; S.pinRead = !!r.readError; S.pinReadAt = nowMs(); S.pins = deepFreeze(emptyPins());
+    } else { if (S.pinErr) S.recov += 1; S.pinErr = null; S.pinRead = false; S.pins = deepFreeze(normalizePins(r.missing ? null : r.value)); }
   }
 }
 
@@ -197,22 +214,41 @@ function ensureLoaded() {
 export function storeLoadError() {
   ensureLoaded();
   if (!S.mapErr && !S.pinErr) return null;
-  return { map: S.mapErr, pins: S.pinErr };
+  // 화면 반증 11d S11d-4: 파일마다 종류를 싣는다 — 하나는 읽기 오류 · 하나는 손상(mixed)이면 '손상이 아니다' 라고 말하지 않게(문구는 util/storeUnreadReason.js · 웹 storeUnreadNote).
+  //   readError = 읽기 오류가 하나라도(초기화 거절 · canReset false 의 기준 — 그대로) · corruptFiles 는 섞였을 때만.
+  const readFiles = []; const corruptFiles = [];
+  if (S.mapErr) (S.mapRead ? readFiles : corruptFiles).push('service-map.json');
+  if (S.pinErr) (S.pinRead ? readFiles : corruptFiles).push('service-map-pins.json');
+  return { map: S.mapErr, pins: S.pinErr, ...(readFiles.length ? { readError: true, readFiles } : {}), ...(readFiles.length && corruptFiles.length ? { mixed: true, corruptFiles } : {}) };
 }
 
+/**
+ * 8차 보강 A7: 디스크 쓰기가 실패하면 변경은 메모리에 남는다(메모리가 진실) — 예전에는 다시 저장하는 장치가 없어 다른 쓰기가 없으면 재시작 때 사라졌고,
+ * 응답은 '다시 시도하십시오' 라 다시 누르면 '이미 있습니다' 409 였다. 이제 실패하면 **점점 늘려 다시 저장을 예약**하고(최대 60초 간격) 실패 상태를 알린다
+ * (`storeSaveError` — 라우트가 응답 문구 · 메인 meta 에 싣는다). 성공하면 표지를 지운다.
+ */
+const RETRY_MIN_MS = 1000; const RETRY_MAX_MS = 60_000;
 function flush() {
   if (S.timer) { clearTimeout(S.timer); S.timer = null; }
-  let ok = true;
+  let ok = true; let why = '';
   if (S.dirtyMap && !S.mapErr) {
     try { atomicWriteFileSync(MAP_FILE(), JSON.stringify(S.map)); S.dirtyMap = false; S.mapMtime = mtimeOf(MAP_FILE()); }
-    catch (e) { ok = false; console.error('[servicemap] service-map.json 저장 실패:', e?.message); }
+    catch (e) { ok = false; why = String(e?.code || e?.message || e).slice(0, 80); console.error('[servicemap] service-map.json 저장 실패:', e?.message); }
   }
   if (S.dirtyPins && !S.pinErr) {
     try { atomicWriteFileSync(PIN_FILE(), JSON.stringify(S.pins)); S.dirtyPins = false; S.pinMtime = mtimeOf(PIN_FILE()); }
-    catch (e) { ok = false; console.error('[servicemap] service-map-pins.json 저장 실패:', e?.message); }
+    catch (e) { ok = false; why = why || String(e?.code || e?.message || e).slice(0, 80); console.error('[servicemap] service-map-pins.json 저장 실패:', e?.message); }
+  }
+  if (ok) { S.saveErr = null; S.retryMs = 0; }
+  else {
+    S.saveErr = { at: S.saveErr?.at || Date.now(), code: why };
+    S.retryMs = Math.min(RETRY_MAX_MS, S.retryMs ? S.retryMs * 2 : RETRY_MIN_MS);
+    S.timer = setTimeout(flush, S.retryMs); S.timer.unref?.();
   }
   return ok;
 }
+/** 8차 보강 A7: 디스크에 아직 저장하지 못한 변경이 있는가 — `{ at, code }` 또는 null(경로 · 파일 조각은 싣지 않는다). */
+export function storeSaveError() { return S.saveErr ? { at: S.saveErr.at, code: S.saveErr.code } : null; }
 /** 쓰기 응답 직전에 부른다 — 실패를 200 으로 감추지 않는다(svcmon 규약). */
 export function flushStore() { return flush(); }
 function schedule() {
@@ -224,7 +260,8 @@ function schedule() {
 /** 읽기 사본(깊은 복사 — 호출부가 고쳐도 상태가 바뀌지 않는다). */
 export function getMap() { ensureLoaded(); return JSON.parse(JSON.stringify(S.map)); }
 export function getPins() { ensureLoaded(); return JSON.parse(JSON.stringify(S.pins)); }
-export function storeRev() { ensureLoaded(); return `${S.map.rev}.${S.pins.rev}`; }
+// 화면 반증 11c S11c-2: 오류에서 회복할 때마다 꼬리(r<n>)가 바뀐다 — 회복이 없으면 예전 모양 그대로.
+export function storeRev() { ensureLoaded(); return `${S.map.rev}.${S.pins.rev}${S.recov ? `r${S.recov}` : ''}`; }
 /** 읽기 전용 참조(동결 — 복사 없음). 판정·집계처럼 읽기만 하는 경로 전용. 고치려면 getMap/getPins 사본이나 mutate* 를 쓴다. */
 export function peekMap() { ensureLoaded(); return S.map; }
 export function peekPins() { ensureLoaded(); return S.pins.pins; }
@@ -235,10 +272,12 @@ export function peekPins() { ensureLoaded(); return S.pins.pins; }
  */
 export function mutateMap(fn) {
   ensureLoaded();
-  if (S.mapErr) return { ok: false, status: 503, error: `service-map.json 을 읽지 못해 쓰기를 막았습니다 — ${S.mapErr}` };
+  if (S.mapErr) return { ok: false, status: 503, code: 'registryUnreadable', error: `service-map.json 을 읽지 못해 쓰기를 막았습니다 — ${S.mapErr}` };
   const draft = JSON.parse(JSON.stringify(S.map));
   const r = fn(draft) || {};
   if (r.error) return { ok: false, status: r.status || 400, error: r.error };
+  // 8차 보강 A15: 바꾼 것이 없으면(fn 이 noop 을 알림) 세대를 올리지 않고 쓰지 않는다 — 0건 쓰기마다 다음 조회의 판정 memo 가 깨지고 파일 전체를 다시 썼다
+  if (r.noop === true) return { ok: true, result: r.result, noop: true };
   draft.rev = (S.map.rev || 0) + 1;
   S.map = deepFreeze(normalizeMap(draft));
   S.dirtyMap = true; schedule();
@@ -252,22 +291,24 @@ export function mutateMap(fn) {
  */
 export function mutatePins(fn) {
   ensureLoaded();
-  if (S.pinErr) return { ok: false, status: 503, error: `service-map-pins.json 을 읽지 못해 쓰기를 막았습니다 — ${S.pinErr}` };
+  if (S.pinErr) return { ok: false, status: 503, code: 'registryUnreadable', error: `service-map-pins.json 을 읽지 못해 쓰기를 막았습니다 — ${S.pinErr}` };
   const prev = S.pins.pins;
   const draft = { rev: S.pins.rev, pins: { ...prev } };
   const r = fn(draft) || {};
   if (r.error) return { ok: false, status: r.status || 400, error: r.error };
+  if (r.noop === true) return { ok: true, result: r.result, noop: true };   // 8차 보강 A15(위와 같다)
   // fn 이 draft.pins 를 통째로 바꿨으면(얕은 사본이 아니면) 그 객체를 고치지 않고 새로 담는다.
   const next = draft.pins === undefined || !isObj(draft.pins) ? {} : (Object.isFrozen(draft.pins) ? { ...draft.pins } : draft.pins);
   // 바뀐 키(새로 넣었거나 다른 객체로 바뀐 키)만 정리한다. 지운 키는 next 에 없으므로 할 일이 없다. 바뀌지 않은 항목은 이미 정리·동결된 지금 값이다.
   const keys = Object.keys(next);
+  let count = keys.length;   // 8차 보강 C8(4축 F2): 개수는 한 번 센 목록에서 — 5만 건 Object.keys 를 두 번 돌지 않는다(약 9ms)
   for (const k of keys) {
     const v = next[k];
     if (v === prev[k]) continue;
     const o = normalizePin(k, v);
-    if (o) next[k] = Object.freeze(o); else delete next[k];
+    if (o) next[k] = Object.freeze(o); else { delete next[k]; count -= 1; }
   }
-  if (Object.keys(next).length > LIMITS.pins) return { ok: false, status: 400, error: `고정은 최대 ${LIMITS.pins}건입니다` };
+  if (count > LIMITS.pins) return { ok: false, status: 400, error: `고정은 최대 ${LIMITS.pins}건입니다` };
   S.pins = Object.freeze({ rev: (S.pins.rev || 0) + 1, pins: Object.freeze(next) });
   S.dirtyPins = true; schedule();
   return { ok: true, result: r.result };
@@ -276,18 +317,32 @@ export function mutatePins(fn) {
 /** 손상 상태에서 빈 저장소로 — 손상본은 .corrupt.<ts> 로 보존. 전체 범위 관리자만 부른다(라우트 게이트). */
 export function resetCorrupt() {
   ensureLoaded();
-  const moved = [];
-  if (S.mapErr) { const b = preserveCorrupt(MAP_FILE(), S.mapErr); if (b) moved.push(path.basename(b)); S.mapErr = null; S.map = deepFreeze(emptyMap()); S.dirtyMap = true; }
-  if (S.pinErr) { const b = preserveCorrupt(PIN_FILE(), S.pinErr); if (b) moved.push(path.basename(b)); S.pinErr = null; S.pins = deepFreeze(emptyPins()); S.dirtyPins = true; }
-  const ok = flush();
-  return { ok, moved };
+  const moved = []; const notMoved = [];
+  // 반증 N3: 손상본을 옮기지 못했는데(파일은 있는데 rename 실패) 오류 상태를 지우면 다음 저장(8차 보강 A7 재저장 타이머 포함)이 원본을 빈 저장소로 덮었다 —
+  //   옮기지 못한 파일은 손상 상태 그대로 두고(쓰기 차단 유지) 알린다. 파일이 아예 없으면 보존할 것이 없으니 비운다.
+  // 화면 반증 11c S11c-2: 읽기 오류(파일은 온전 — 권한 · 디스크)는 치우지 않는다 — 고치면 30초 안에 다시 읽는다. 라우트도 409 로 먼저 거절한다.
+  if (S.mapRead || S.pinRead) return { ok: false, moved, readError: true };
+  const reset = (file, err, apply) => {
+    if (!err) return;
+    const b = preserveCorrupt(file(), err);
+    if (b) { moved.push(path.basename(b)); apply(); return; }
+    if (fileMissing(file())) { apply(); return; }
+    notMoved.push(path.basename(file()));
+  };
+  reset(MAP_FILE, S.mapErr, () => { S.mapErr = null; S.map = deepFreeze(emptyMap()); S.dirtyMap = true; });
+  reset(PIN_FILE, S.pinErr, () => { S.pinErr = null; S.pins = deepFreeze(emptyPins()); S.dirtyPins = true; });
+  const ok = flush() && !notMoved.length;
+  return { ok, moved, ...(notMoved.length ? { notMoved } : {}) };
 }
 
 /** 법인 하나(없으면 빈 모양을 만들어 돌려준다 — draft 전용). */
 export function corpOf(draft, vc) {
-  if (!draft.corps[vc]) draft.corps[vc] = emptyCorp();
+  // 8차 보강 A8: 자기 키만 본다 — 법인 id 가 '__proto__' · 'constructor' 면 `!draft.corps[vc]` 가 상속 속성을 보고 Object.prototype 을 고쳤다(재현: 프로세스 전체 오염)
+  if (!Object.hasOwn(draft.corps, vc)) Object.defineProperty(draft.corps, vc, { value: emptyCorp(), enumerable: true, writable: true, configurable: true });
   return draft.corps[vc];
 }
+/** 8차 보강 A8: 객체의 상속 속성 이름과 같은 법인 id(`__proto__` · `constructor` · `toString` …) — 라우트가 400 으로 막는다. */
+export const unsafeCorpId = (vc) => typeof vc === 'string' && vc in Object.prototype;
 export const sameName = (a, b) => lc(a).trim() === lc(b).trim();
 
-export function _resetForTest() { if (S.timer) clearTimeout(S.timer); Object.assign(S, { map: null, pins: null, mapErr: null, pinErr: null, timer: null, dirtyMap: false, dirtyPins: false, mapMtime: null, pinMtime: null }); }
+export function _resetForTest() { if (S.timer) clearTimeout(S.timer); Object.assign(S, { mapRead: false, pinRead: false, mapReadAt: 0, pinReadAt: 0, recov: 0 }); Object.assign(S, { map: null, pins: null, mapErr: null, pinErr: null, timer: null, dirtyMap: false, dirtyPins: false, mapMtime: null, pinMtime: null, saveErr: null, retryMs: 0 }); }

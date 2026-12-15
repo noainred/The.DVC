@@ -25,8 +25,15 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'rvK-sign-'));
+const CFG = tmpDir('rvK-sign-');
 const EDGE_APP = path.join(CFG, 'edge-app');
 Object.assign(process.env, {
   CONFIG_DIR: CFG, AUTH_ENABLED: 'false', UPGRADE_ENABLED: 'true', UPGRADE_INSTALL_DIR: EDGE_APP,
@@ -507,7 +514,9 @@ test('S-10 ⑧ 오프라인 — verifyCli(같은 판정) 종료 코드 0/1/2 와
   // install.sh 가 실제로 이 함수를 부르고, 런타임을 지우기 전에 부른다
   const sh = fs.readFileSync(path.join(ROOT, 'packaging/offline/install.sh'), 'utf8');
   assert.ok(sh.indexOf('verify_release_package "$PREFIX"') > 0);
-  assert.ok(sh.indexOf('verify_release_package "$PREFIX"') < sh.indexOf('rm -rf "$PREFIX/runtime/node"'), '기존 런타임(신뢰 기준)을 지우기 전에 확인한다');
+  // dbg2: 옛 런타임은 rename 으로 작업 폴더로 옮긴 뒤 지운다 — 그 첫 동작보다 앞
+  assert.ok(sh.indexOf('mv -T -- ../runtime ./runtime.old') > 0);
+  assert.ok(sh.indexOf('verify_release_package "$PREFIX"') < sh.indexOf('mv -T -- ../runtime ./runtime.old'), '기존 런타임(신뢰 기준)을 옮기기 전에 확인한다');
   const bp = fs.readFileSync(path.join(ROOT, 'packaging/offline/build-package.sh'), 'utf8');
   assert.match(bp, /release-verify-lib\.sh/);
   assert.match(bp, /release-verify\.sh" "\$APP\/release-verify\.sh"/);
@@ -590,7 +599,11 @@ test('S-10 ⑨ 서명 키는 manifest·로그·서버 코드·패키지에 들�
   assert.ok(yml.indexOf('release-sign.mjs --check') < yml.indexOf('build-package.sh'), '사전 점검이 빌드보다 앞');
   assert.ok(yml.indexOf('release-sign.mjs --version') < yml.indexOf('update-versions.mjs'), 'versions.json 전에 서명');
   // v2.735.1: 서명 단계는 사전 점검이 signed=true 일 때만, REQUIRE_MANIFEST 는 signed=false 일 때만 0
-  assert.match(yml, /if: steps\.sigpre\.outputs\.signed == 'true'/);
-  assert.match(yml, /REQUIRE_MANIFEST: \$\{\{ steps\.sigpre\.outputs\.signed == 'false' && '0' \|\| '1' \}\}/);
+  // v3.87.5: 사전 점검(sigpre)은 시험 · 빌드보다 먼저 도는 release-preflight 잡 한 곳 — 결과는 job outputs 로 넘긴다
+  assert.match(yml, /\n  release-preflight:\n[\s\S]*?\n    outputs:\n      signed: \$\{\{ steps\.sigpre\.outputs\.signed \}\}\n[\s\S]*?id: sigpre\n[\s\S]*?run: node scripts\/release-sign\.mjs --check\n/);
+  assert.equal((yml.match(/release-sign\.mjs --check/g) || []).length, 1, '사전 점검은 한 곳');
+  assert.match(yml, /if: needs\.release-preflight\.outputs\.signed == 'true'/);
+  assert.match(yml, /REQUIRE_MANIFEST: \$\{\{ needs\.release-preflight\.outputs\.signed == 'false' && '0' \|\| '1' \}\}/);
+  assert.doesNotMatch(yml, /steps\.sigpre\.outputs\.signed ==/, '다른 잡에서 steps.sigpre 를 읽으면 빈 값 — 서명을 건너뛴다');
   assert.doesNotMatch(yml, /continue-on-error:\s*true[\s\S]{0,200}release-sign/);
 });

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>전 법인 로그 분석 보고서</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#ffffff;color:#111827;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#1d4ed8}a:hover{color:#1e3a8a}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px}
+.sm{font-size:11.5px;color:#4b5563;font-weight:400}
+h2{margin:0;font-size:15px;font-weight:800;padding-bottom:6px;border-bottom:2px solid #111827}
+table{border-collapse:collapse;width:100%}
+th{font-size:11.5px;font-weight:700;color:#374151;text-align:left;padding:7px 8px;background:#f3f4f6;border:1px solid #d1d5db}
+td{padding:7px 8px;border:1px solid #d1d5db;vertical-align:top;font-size:12px}
+th.num,td.num{text-align:right;white-space:nowrap}td.nw{white-space:nowrap}
+.v{display:inline-block;padding:1px 8px;border-radius:4px;font-size:11.5px;font-weight:800;white-space:nowrap}
+.v.bad{background:#fee2e2;color:#991b1b}.v.warn{background:#fef3c7;color:#854d0e}.v.ok{background:#dcfce7;color:#166534}.v.unk{background:#e5e7eb;color:#374151}
+.box{border:1px solid #d1d5db;border-radius:6px;padding:10px 12px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.kpi{border:1px solid #d1d5db;border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.kpi .l{font-size:11.5px;color:#4b5563}.kpi .b{font-size:22px;font-weight:800;line-height:1.15}.kpi .b small{font-size:12px;font-weight:600;color:#4b5563;margin-left:3px}
+.sec{display:flex;flex-direction:column;gap:8px}
+ol.todo{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;line-height:1.55}
+ul.lim{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;line-height:1.55;font-size:12px}
+</style>
+</helmet>
+<div style="width:880px;min-height:2720px;box-sizing:border-box;padding:48px 56px;display:flex;flex-direction:column;gap:18px;background:#ffffff">
+
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px">
+    <div style="display:flex;flex-direction:column;gap:4px;min-width:0">
+      <span class="sm">VMware Global Monitoring Portal · OS 보안 점검</span>
+      <h1 style="margin:0;font-size:24px;font-weight:800">전 법인 로그 분석 보고서</h1>
+      <span style="font-size:14px;font-weight:700">법인 28곳 · 분석 기간 2026-11-27 ~ 2026-12-04 (7일)</span>
+    </div>
+    <div class="sm" style="text-align:right;white-space:nowrap">작성 2026-12-04 09:10 KST<br>작성자 [담당자] · 문서 번호 [자동 번호]<br>열람 전체 범위 관리자</div>
+  </div>
+
+  <div class="box" style="display:flex;flex-direction:column;gap:6px;border-color:#991b1b;border-width:2px">
+    <span style="font-weight:800;font-size:14px">결론 — 로그에서 먼저 봐야 할 대상이 3대 있습니다.</span>
+    <span>kr-erp-web-04(한국 본사)는 명령을 실은 웹 요청 388줄 중 371줄이 받아들여졌습니다. us-etl-11(미국 동부)은 기록이 2시간 넘게 끊긴 뒤 서명 없는 커널 모듈이 올라왔습니다. kr-hpc-bm-07(한국 본사)은 감사 기록 서비스가 멈춘 구간에 기록이 끊겼습니다.</span>
+    <span class="sm">이 보고서는 각 법인 안에서 패턴에 걸린 줄을 센 결과를 모은 것입니다. 침해 여부의 최종 판정과 원인 조사는 담지 않습니다. 로그 원문은 싣지 않았습니다(법인 쪽에 있습니다).</span>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><span class="l">패턴에 걸린 대상</span><span class="b">17<small>대</small></span><span class="sm">앞 7일 14대</span></div>
+    <div class="kpi"><span class="l">걸린 줄</span><span class="b">2,318<small>줄</small></span><span class="sm">앞 7일 1,905줄 · 패턴 6종</span></div>
+    <div class="kpi"><span class="l">높음 패턴에 걸린 대상</span><span class="b" style="color:#991b1b">6<small>대</small></span><span class="sm">앞 7일 3대</span></div>
+    <div class="kpi"><span class="l">로그를 못 읽은 대상</span><span class="b">1,291<small>대</small></span><span class="sm">걸린 것 없음이 아님</span></div>
+  </div>
+
+  <div class="sec">
+    <h2>1. 분석 범위</h2>
+    <table>
+      <thead><tr><th>구분</th><th class="num">대상</th><th>설명</th></tr></thead>
+      <tbody>
+        <tr><td>전체 대상</td><td class="num">6,062</td><td>VM 5,850 · 베어메탈 212 · 법인 28곳</td></tr>
+        <tr><td>로그를 읽음</td><td class="num">4,771</td><td>이 보고서의 판정 범위</td></tr>
+        <tr><td>로그를 못 읽음</td><td class="num">1,291</td><td>점검 자체를 못 읽음 966 · 로그 읽기 권한 없음 325 — <b>판정 범위 밖</b></td></tr>
+        <tr><td>패턴 판</td><td class="num">26 / 28곳</td><td>판 2026.12.04-3 을 받은 법인. 멕시코는 2판 뒤처짐, 브라질은 받지 못함(마지막 응답 11-25)</td></tr>
+      </tbody>
+    </table>
+    <span class="sm">읽은 로그: Linux 인증 · 시스템 · 커널 로그와 등록한 웹 접속 로그, Windows 보안 · 시스템 이벤트. 대상 안에서 패턴에 걸린 줄만 세고, 걸린 줄의 일부(대상당 처음 20줄 + 마지막 20줄)만 법인 쪽에 근거로 남깁니다.</span>
+  </div>
+
+  <div class="sec">
+    <h2>2. 패턴별 결과</h2>
+    <table>
+      <thead><tr><th>패턴</th><th>무엇을 뜻하나</th><th>심각도</th><th class="num">대상</th><th class="num">걸린 줄</th><th>마지막</th><th>법인별 대상</th></tr></thead>
+      <tbody><tr><td class="mono">P-LOG-0007</td><td><b>SSH 실패 몰림</b><div class="sm">같은 출발지의 실패가 10분에 100회 이상</div></td><td><span class="v warn">보통</span></td><td class="num">9</td><td class="num">1,640</td><td class="nw">12-04 07:58</td><td>한국 본사 3 · 미국 동부 2 · 폴란드 2 · 인도 1 · 베트남 1</td></tr><tr><td class="mono">P-LOG-0012</td><td><b>웹 요청에 명령 실행 문자열</b><div class="sm">웹 주소에 명령어를 실어 보낸 요청</div></td><td><span class="v bad">높음</span></td><td class="num">3</td><td class="num">412</td><td class="nw">12-03 18:44</td><td>한국 본사 1 · 인도 1 · 베트남 1</td></tr><tr><td class="mono">P-LOG-0019</td><td><b>공격 도구 이름</b><div class="sm">알려진 스캐너 · 공격 도구의 접속 표지</div></td><td><span class="v warn">보통</span></td><td class="num">4</td><td class="num">198</td><td class="nw">12-04 05:11</td><td>인도 2 · 한국 본사 1 · 미국 동부 1</td></tr><tr><td class="mono">P-LOG-0031</td><td><b>sudo 인증 실패 몰림</b><div class="sm">같은 계정의 인증 실패가 5분에 5회 이상</div></td><td><span class="v warn">보통</span></td><td class="num">5</td><td class="num">41</td><td class="nw">12-03 22:10</td><td>한국 본사 2 · 미국 동부 1 · 폴란드 1 · 베트남 1</td></tr><tr><td class="mono">P-LOG-0052</td><td><b>서명 없는 커널 모듈 적재</b><div class="sm">꾸러미에 속하지 않은 모듈이 올라옴</div></td><td><span class="v bad">높음</span></td><td class="num">1</td><td class="num">21</td><td class="nw">11-30 19:03</td><td>미국 동부 1</td></tr><tr><td class="mono">P-LOG-0044</td><td><b>감사 기록 서비스 멈춤</b><div class="sm">감사 기록을 남기는 서비스가 멈추거나 꺼짐</div></td><td><span class="v bad">높음</span></td><td class="num">2</td><td class="num">6</td><td class="nw">11-29 23:38</td><td>한국 본사 1 · 멕시코 1</td></tr></tbody>
+    </table>
+    <span class="sm">한 대상이 여러 패턴에 걸릴 수 있어 대상 수의 합(24)은 걸린 대상 17대보다 큽니다. 걸린 줄의 합은 2,318줄입니다.</span>
+  </div>
+
+  <div class="sec">
+    <h2>3. 법인별 결과</h2>
+    <table>
+      <thead><tr><th>법인</th><th class="num">걸린 대상</th><th class="num">걸린 줄</th><th class="num">높음 패턴 대상</th><th class="num">로그 공백</th><th>패턴 판</th><th>비고</th></tr></thead>
+      <tbody><tr><td><b>한국 본사</b></td><td class="num">6</td><td class="num">991</td><td class="num">2</td><td class="num">1</td><td><span class='v ok'>최신</span></td><td>kr-erp-web-04 · kr-hpc-bm-07</td></tr><tr><td><b>미국 동부</b></td><td class="num">3</td><td class="num">484</td><td class="num">1</td><td class="num">1</td><td><span class='v ok'>최신</span></td><td>us-etl-11</td></tr><tr><td><b>폴란드</b></td><td class="num">2</td><td class="num">370</td><td class="num">—</td><td class="num">—</td><td><span class='v ok'>최신</span></td><td></td></tr><tr><td><b>인도</b></td><td class="num">3</td><td class="num">320</td><td class="num">1</td><td class="num">1</td><td><span class='v ok'>최신</span></td><td>in-web-02 — 시도만</td></tr><tr><td><b>베트남</b></td><td class="num">2</td><td class="num">151</td><td class="num">1</td><td class="num">1</td><td><span class='v ok'>최신</span></td><td>vn-web-01 — 시도만</td></tr><tr><td><b>멕시코</b></td><td class="num">1</td><td class="num">2</td><td class="num">1</td><td class="num">—</td><td><span class='v warn'>2판 뒤처짐</span></td><td>새 패턴 2개로는 보지 못함</td></tr>
+        <tr><td><b>브라질</b></td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td><span class="v unk">받지 못함</span></td><td>마지막 응답 11-25 — <b>이 기간의 결과가 없습니다</b></td></tr>
+        <tr><td>그 밖의 21곳</td><td class="num">0</td><td class="num">0</td><td class="num">—</td><td class="num">—</td><td><span class="v ok">최신</span></td><td>읽은 대상에서 걸린 줄 없음</td></tr>
+        <tr><td><b>합계</b></td><td class="num"><b>17</b></td><td class="num"><b>2,318</b></td><td class="num"><b>6</b></td><td class="num"><b>4</b></td><td></td><td></td></tr>
+      </tbody>
+    </table>
+    <span class="sm">‘걸린 줄 없음’ 은 그 법인에서 로그를 읽은 대상 기준입니다. 법인마다 못 읽은 대상 수는 붙임 Excel 에 있습니다.</span>
+  </div>
+
+  <div class="sec">
+    <h2>4. 법인을 넘어 이어진 것</h2>
+    <table>
+      <thead><tr><th>이어 주는 것</th><th>어디서 걸렸나</th><th>읽는 법</th></tr></thead>
+      <tbody>
+        <tr><td>주소 <span class="mono">198.51.100.24</span><div class="sm">공개된 침해 지표 · 패턴 P-ADDR-0009</div></td><td>한국 본사 kr-erp-web-04 — 웹 요청 388줄<br>미국 동부 us-etl-11 — 바깥 연결(로그가 아닌 연결 기록)</td><td>두 법인의 발견이 같은 주소로 이어집니다. 종합 분석에서 두 대상 모두 ‘침해 의심’ 입니다.</td></tr>
+        <tr><td>패턴 P-LOG-0012<div class="sm">같은 날(12-03) 세 법인</div></td><td>한국 본사 388줄(200 응답 371) · 인도 19줄(전부 404) · 베트남 5줄(전부 404)</td><td>인도 · 베트남의 출발지는 위 주소와 <b>다릅니다</b>. 같은 수법의 시도일 뿐 같은 공격자라고 말할 근거는 없습니다.</td></tr>
+      </tbody>
+    </table>
+    <span class="sm">글자 그대로 같은 주소 · 계정 · 해시 · 패턴이 있을 때만 잇습니다. 시간이 가깝다는 것만으로는 잇지 않습니다.</span>
+  </div>
+
+  <div class="sec">
+    <h2>5. 로그 공백 — 기록이 끊긴 구간</h2>
+    <table>
+      <thead><tr><th>대상</th><th>로그</th><th>끊긴 구간</th><th>함께 본 것</th></tr></thead>
+      <tbody>
+        <tr><td><b>kr-hpc-bm-07</b><div class="sm">한국 본사 · 베어메탈</div></td><td class="mono">/var/log/secure</td><td class="nw">11-29 21:10 ~ 23:38<div class="sm">2시간 28분</div></td><td>그 사이 재부팅 기록 없음 · 로그인 기록 파일 0 바이트 · 감사 기록 서비스 멈춤(P-LOG-0044)</td></tr>
+        <tr><td><b>us-etl-11</b><div class="sm">미국 동부 · VM</div></td><td class="mono">journal</td><td class="nw">11-30 16:40 ~ 19:01<div class="sm">2시간 21분</div></td><td>끊긴 뒤 첫 줄이 서명 없는 커널 모듈 적재(P-LOG-0052)</td></tr>
+        <tr><td>그 밖의 2대<div class="sm">인도 1 · 베트남 1</div></td><td colspan="3">재부팅 · 로그 돌리기 기록과 맞지 않는 공백. 함께 걸린 패턴 없음 — 붙임 Excel</td></tr>
+      </tbody>
+    </table>
+    <span class="sm">지워진 로그에서는 아무것도 찾지 못합니다. 그래서 공백은 ‘걸린 줄 0’ 과 따로 셉니다.</span>
+  </div>
+
+  <div class="sec">
+    <h2>6. 먼저 볼 것</h2>
+    <ol class="todo">
+      <li><b>kr-erp-web-04</b> — 12-03 14:02 에 생긴 <span class="mono">img.php</span> 로 가는 요청이 받아들여졌습니다. 위변조 파일 · 종합 분석의 근거와 함께 보고, 그 법인 엣지에서 발췌 원문을 엽니다.</li>
+      <li><b>us-etl-11</b> — 기록이 끊긴 구간 앞뒤의 로그인과 올라온 모듈의 출처를 확인합니다.</li>
+      <li><b>kr-hpc-bm-07</b> — 감사 기록 서비스를 누가 멈췄는지, 로그인 기록 파일이 왜 비었는지 확인합니다.</li>
+      <li><b>in-web-02 · vn-web-01</b> — 시도만 있고 받아들여지지 않았습니다. 다음 기간에 다시 봅니다.</li>
+      <li><b>멕시코 · 브라질</b> — 패턴 판이 뒤처졌거나 결과가 없습니다. 이 보고서는 두 법인을 온전히 보지 못했습니다.</li>
+    </ol>
+    <span class="sm">포탈은 조치하지 않습니다. 위 항목은 사람이 확인할 순서입니다.</span>
+  </div>
+
+  <div class="sec">
+    <h2>7. 이 보고서가 말하지 못하는 것</h2>
+    <ul class="lim">
+      <li>미리 정한 패턴에 걸린 줄만 셉니다. 패턴에 없는 수법은 보이지 않습니다.</li>
+      <li>로그를 못 읽은 1,291대와 결과가 없는 브라질은 판정 범위 밖입니다.</li>
+      <li>응답 코드로 ‘공격이 성공했다’ 를 단정하지 않습니다. 받아들여진 요청 수만 적습니다.</li>
+      <li>로그 원문은 법인 밖으로 나오지 않습니다. 중앙이 가진 것은 수 · 시각 · ‘확인 필요’ 이상 발견의 주소 · 계정 이름 · 패턴 번호입니다.</li>
+      <li>대상의 시계가 틀리면 시각이 어긋납니다. 이 보고서의 시각은 포탈 시각(KST)으로 바꾼 것입니다.</li>
+    </ul>
+  </div>
+
+  <div class="sec">
+    <h2>근거 자료</h2>
+    <table>
+      <thead><tr><th>근거</th><th>어디서 · 어떻게 읽었나</th><th>읽은 시각</th><th>범위 · 건수</th></tr></thead>
+      <tbody>
+        <tr><td>패턴 정의</td><td>탐지 패턴 판 2026.12.04-3 — 로그 문장 패턴 6종의 조건</td><td class="nw">12-04 08:50</td><td>판 해시로 법인이 받은 판과 대조</td></tr>
+        <tr><td>법인별 결과</td><td>법인 엣지가 올린 패턴별 대상 수 · 줄 수 · 마지막 시각</td><td class="nw">12-04 02:10 ~ 09:02</td><td>27곳 · 브라질 없음</td></tr>
+        <tr><td>발췌 원문</td><td>법인 쪽 저장 — 이 문서에 싣지 않음. 포탈의 ‘원본 열기’(관리자)</td><td class="nw">—</td><td>214줄 · 가린 값은 대상별로 표시</td></tr>
+        <tr><td>이어 주는 열쇠</td><td>‘확인 필요’ 이상 발견의 주소 · 계정 이름 · 패턴 번호를 중앙에서 대조</td><td class="nw">12-04 09:02</td><td>일치 1건(198.51.100.24)</td></tr>
+        <tr><td>못 읽은 대상</td><td>점검 실패 사유와 로그 읽기 권한</td><td class="nw">12-04 09:02</td><td>1,291대 — 붙임 Excel</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="sm" style="border-top:1px solid #d1d5db;padding-top:10px">붙임: Excel(패턴 × 대상 · 법인별 못 읽은 대상 · 로그 공백 4대). 이 문서는 포탈의 로그 분석 화면에서 기간을 골라 만든 것이고, 만든 사람 · 시각 · 기간은 감사 로그에 남습니다.</div>
+</div>
+</x-dc>
+</body>
+</html>

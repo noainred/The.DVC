@@ -2,7 +2,7 @@
 Description=VMware Global Monitoring Portal - local collector (vCenter 수집 전용 두 번째 프로세스)
 Documentation=https://github.com/noainred/The.DVC
 # 2026-12-16(설계 docs/design/cpu-stability R3-B): 중앙(vmware-portal)과 같은 서버 · 같은 앱 디렉터리 · 다른 CONFIG_DIR.
-#   local-collector.sh enable 이 @COLLECTOR_DIR@/portal.env(LOCAL_COLLECTOR=1 · EDGE_MODE=all · CENTRAL_URL=루프백)를 만들고 이 유닛을 켠다.
+#   local-collector.sh enable 이 @CONFIG_DIR@-collector/portal.env(LOCAL_COLLECTOR=1 · EDGE_MODE=all · CENTRAL_URL=루프백)를 만들고 이 유닛을 켠다.
 #   127.0.0.1 에만 열고(LOCAL_COLLECTOR) 스스로 업그레이드하지 않는다 — 중앙이 앱을 바꾸면 버전을 보고 스스로 끝나 아래 Restart 로 새 코드가 뜬다.
 After=network-online.target vmware-portal.service
 Wants=network-online.target
@@ -11,10 +11,10 @@ Wants=network-online.target
 Type=simple
 User=@USER@
 Group=@USER@
-Environment=CONFIG_DIR=@COLLECTOR_DIR@
-EnvironmentFile=@COLLECTOR_DIR@/portal.env
+Environment=CONFIG_DIR=@CONFIG_DIR@-collector
+EnvironmentFile=@CONFIG_DIR@-collector/portal.env
 WorkingDirectory=@PREFIX@/app
-Environment=NODE_OPTIONS="--experimental-sqlite --report-on-fatalerror --report-exclude-env --report-directory=@COLLECTOR_DIR@"
+Environment=NODE_OPTIONS="--experimental-sqlite --report-on-fatalerror --report-exclude-env --report-directory=@CONFIG_DIR@-collector"
 Environment=NODE_ENV=production
 ExecStart=@PREFIX@/runtime/node/bin/node @PREFIX@/app/server/src/index.js
 Restart=always
@@ -33,7 +33,7 @@ ProtectHome=true
 ProtectControlGroups=true
 ProtectKernelTunables=true
 RestrictSUIDSGID=true
-ReadWritePaths=@COLLECTOR_DIR@
+ReadWritePaths=@CONFIG_DIR@-collector
 
 [Install]
 WantedBy=multi-user.target

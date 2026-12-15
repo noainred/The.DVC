@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson, usePolling } from '../api.js';
+import { requireChanged } from './changeResult.js';   // 128회차: 409(비활성 · 인증 정지 vCenter) 사유를 빈 결과 카드로 삼키지 않는다
 import { Loading } from '../components/ui.jsx';
 import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
@@ -46,7 +47,7 @@ export default function GuestAccount() {
     setBusy(true); setMsg(null); setRes(null);
     try {
       const r = await postJson('/admin/guest/add-user', { vcenterId: vc, vmIds: [...sel], username: f.username, password: f.password, sudo: f.sudo, nopasswd: f.nopasswd, guestUser: f.guestUser, guestPass: f.guestPass });
-      setRes(r);
+      setRes(requireChanged(r));
     } catch (e) { setMsg(`오류: ${e.message}`); } finally { setBusy(false); }
   };
 
@@ -109,14 +110,14 @@ export default function GuestAccount() {
 
       {res && (
         <div className="card" style={{ padding: 14 }}>
-          <div className="section-title" style={{ marginTop: 0, fontSize: 15 }}>결과 — 성공 {res.ok} · 실패 {res.fail}</div>
+          <div className="section-title" style={{ marginTop: 0, fontSize: 15 }}>결과 — 성공 {res.ok} · 실패 {res.fail}{res.skipped > 0 ? ` · 건너뜀 ${res.skipped}` : ''}</div>
           <div className="table-wrap" style={{ maxHeight: '44vh' }}>
             <STable><thead><tr><th>VM</th><th>결과</th><th>상세</th></tr></thead>
               <tbody>{(res.results || []).map((r) => (
                 <tr key={r.vmId}>
                   <td><b>{r.name}</b></td>
-                  <td>{r.ok ? <span className="badge green">성공</span> : <span className="badge red">실패</span>}</td>
-                  <td style={{ fontSize: 12 }}>{r.ok ? <span className="muted">{(r.stdout || '').split('\n').slice(-1)[0]}</span> : <span className="badge red" style={{ whiteSpace: 'normal' }}>{r.error}</span>}</td>
+                  <td>{r.ok ? <span className="badge green">성공</span> : r.skipped === true ? <span className="badge gray">건너뜀</span> : <span className="badge red">실패</span>}</td>
+                  <td style={{ fontSize: 12 }}>{r.ok ? <span className="muted">{(r.stdout || '').split('\n').slice(-1)[0]}</span> : <span className={`badge ${r.skipped === true ? 'gray' : 'red'}`} style={{ whiteSpace: 'normal' }}>{r.error}</span>}</td>
                 </tr>
               ))}</tbody></STable>
           </div>

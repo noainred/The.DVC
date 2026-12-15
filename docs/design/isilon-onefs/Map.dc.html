@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>OneFS 메뉴 대조표 — 무엇을 어디까지</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.muted{color:#8b9bb4}
+.scroll{overflow-x:auto}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.info{background:rgba(59,130,246,.18);color:#93c5fd}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t thead th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:8px 12px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+.t tbody th{text-align:left;font-weight:700;font-size:13px;padding:9px 12px;border-bottom:1px solid #1f2a40}
+.t td{padding:9px 12px;border-bottom:1px solid #1f2a40;vertical-align:middle;font-size:13px;line-height:1.45}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:none}
+.kpi{display:flex;flex-direction:column;gap:4px;padding:14px 16px}
+.kpi b{font-size:24px;font-weight:800;line-height:1.15}
+</style>
+</helmet>
+<div style="width:100%;max-width:1280px;margin:0 auto;box-sizing:border-box;padding:18px 24px 28px;display:flex;flex-direction:column;gap:16px">
+  <div>
+    <div class="muted" style="font-size:12px"><a href="Main.dc.html">아이실론 OneFS</a> › 메뉴 대조표</div>
+    <h1 style="margin:2px 0 0;font-size:22px;font-weight:800">OneFS 메뉴 30개를 포탈로 옮기는 범위</h1>
+    <div class="muted" style="font-size:13px">OneFS 웹 관리 화면의 위 메뉴 여섯 개와 그 아래 항목을 그대로 따랐습니다. 줄마다 포탈이 지금 읽고 있는지, 어떤 변경 작업을 넣는지, 몇 차에 만드는지 적었습니다.</div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:12px">
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">지금도 읽고 있는 메뉴</span><b>26 <span style="font-size:14px">/ 30</span></b><span class="muted" style="font-size:12px">스토리지 모니터링의 OneFS 영역 수집이 이미 읽는 값</span></div>
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">새로 읽어야 하는 메뉴</span><b>3</b><span class="muted" style="font-size:12px">일반 설정 · NDMP · FTP · HTTP</span></div>
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">누를 때만 읽는 메뉴</span><b>1</b><span class="muted" style="font-size:12px">파일 시스템 탐색기(경로마다 조회)</span></div>
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">변경 작업을 넣는 메뉴</span><b>22</b><span class="muted" style="font-size:12px">나머지 8개는 조회만(위험 작업 제외 포함)</span></div>
+  </div>
+
+  <section style="display:flex;flex-direction:column;gap:8px">
+    <h2 style="margin:0;font-size:15px;font-weight:800">대시보드 <span class="muted" style="font-size:12px;font-weight:600">메뉴 2개</span></h2>
+    <div class="card scroll">
+    <table class="t" style="min-width:860px">
+      <thead><tr><th scope="col" style="width:19%">OneFS 메뉴</th><th scope="col" style="width:29%">포탈에서 보는 것</th><th scope="col" style="width:10%">읽기</th><th scope="col" style="width:27%">변경 작업</th><th scope="col" style="width:15%">단계</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">클러스터 개요</th><td>용량 · 노드 · 처리량 · 연결 수</td><td><span class="tag ok">수집 중</span></td><td class="muted">—</td><td class="muted">1차</td></tr>
+        <tr><th scope="row">이벤트 · 알림</th><td>미해결 이벤트 · 이력 · 알림 채널</td><td><span class="tag ok">수집 중</span></td><td>해결 처리 · 무시 · 알림 채널 수정</td><td class="muted">1차 조회 · 2차 변경</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+  <section style="display:flex;flex-direction:column;gap:8px">
+    <h2 style="margin:0;font-size:15px;font-weight:800">클러스터 관리 <span class="muted" style="font-size:12px;font-weight:600">메뉴 10개</span></h2>
+    <div class="card scroll">
+    <table class="t" style="min-width:860px">
+      <thead><tr><th scope="col" style="width:19%">OneFS 메뉴</th><th scope="col" style="width:29%">포탈에서 보는 것</th><th scope="col" style="width:10%">읽기</th><th scope="col" style="width:27%">변경 작업</th><th scope="col" style="width:15%">단계</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">하드웨어 구성</th><td>노드 · 드라이브 · 전원 · 펌웨어</td><td><span class="tag ok">수집 중</span></td><td class="muted">조회만 — 드라이브 추가 · 스마트페일 제외</td><td class="muted">1차</td></tr>
+        <tr><th scope="row">네트워크 구성</th><td>그룹넷 · 서브넷 · IP 풀 · 인터페이스</td><td><span class="tag ok">수집 중</span></td><td class="muted">조회만 — 접속이 끊길 수 있는 변경 제외</td><td class="muted">1차</td></tr>
+        <tr><th scope="row">작업 운영 (Job Engine)</th><td>실행 · 대기 작업 · 작업 종류 · 영향 정책</td><td><span class="tag ok">수집 중</span></td><td>작업 시작 · 일시 정지 · 취소</td><td class="muted">1차 조회 · 2차 변경</td></tr>
+        <tr><th scope="row">라이선스</th><td>기능별 상태 · 만료일</td><td><span class="tag ok">수집 중</span></td><td class="muted">—</td><td class="muted">1차</td></tr>
+        <tr><th scope="row">업그레이드</th><td>진행 상태 · 노드별 버전</td><td><span class="tag ok">수집 중</span></td><td class="muted">조회만 — 업그레이드 실행 제외</td><td class="muted">1차</td></tr>
+        <tr><th scope="row">헬스체크</th><td>체크리스트 · 최근 평가 · 실패 항목</td><td><span class="tag ok">수집 중</span></td><td>평가 실행</td><td class="muted">1차 조회 · 2차 변경</td></tr>
+        <tr><th scope="row">일반 설정</th><td>클러스터 이름 · 시각(NTP) · 메일 · SNMP</td><td><span class="tag info">새 수집</span></td><td>NTP · 메일 · SNMP 수정</td><td class="muted">3차</td></tr>
+        <tr><th scope="row">감사</th><td>감사 켜짐 · 대상 존 · 전달처</td><td><span class="tag ok">수집 중</span></td><td>감사 설정 수정</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+        <tr><th scope="row">인증서 · 키 관리</th><td>서버 인증서 만료일 · KMIP 서버</td><td><span class="tag ok">수집 중</span></td><td>인증서 교체</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+        <tr><th scope="row">보안 강화 · IPMI</th><td>강화 적용 상태 · IPMI 설정</td><td><span class="tag ok">수집 중</span></td><td class="muted">—</td><td class="muted">1차</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+  <section style="display:flex;flex-direction:column;gap:8px">
+    <h2 style="margin:0;font-size:15px;font-weight:800">파일 시스템 <span class="muted" style="font-size:12px;font-weight:600">메뉴 5개</span></h2>
+    <div class="card scroll">
+    <table class="t" style="min-width:860px">
+      <thead><tr><th scope="col" style="width:19%">OneFS 메뉴</th><th scope="col" style="width:29%">포탈에서 보는 것</th><th scope="col" style="width:10%">읽기</th><th scope="col" style="width:27%">변경 작업</th><th scope="col" style="width:15%">단계</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">스토리지 풀</th><td>노드 풀 · 티어 · 파일 풀 정책 · CloudPools</td><td><span class="tag ok">수집 중</span></td><td>파일 풀 정책 만들기 · 수정 · 삭제</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+        <tr><th scope="row">SmartQuotas</th><td>쿼터와 사용량 · 보고서 · 설정</td><td><span class="tag ok">수집 중</span></td><td>쿼터 만들기 · 수정 · 삭제</td><td class="muted">1차 조회 · 2차 변경</td></tr>
+        <tr><th scope="row">파일 시스템 탐색기</th><td>/ifs 폴더를 한 단계씩 — 크기 · 소유자 · 권한</td><td><span class="tag unk">요청 시</span></td><td>폴더 만들기 · 권한 수정 (삭제 제외)</td><td class="muted">2차</td></tr>
+        <tr><th scope="row">중복 제거</th><td>대상 경로 · 절감량 보고서</td><td><span class="tag ok">수집 중</span></td><td>대상 경로 수정</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+        <tr><th scope="row">파일 시스템 설정</th><td>접근 시각 추적 · 문자 인코딩 · FSA</td><td><span class="tag ok">수집 중</span></td><td>설정 수정</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+  <section style="display:flex;flex-direction:column;gap:8px">
+    <h2 style="margin:0;font-size:15px;font-weight:800">데이터 보호 <span class="muted" style="font-size:12px;font-weight:600">메뉴 5개</span></h2>
+    <div class="card scroll">
+    <table class="t" style="min-width:860px">
+      <thead><tr><th scope="col" style="width:19%">OneFS 메뉴</th><th scope="col" style="width:29%">포탈에서 보는 것</th><th scope="col" style="width:10%">읽기</th><th scope="col" style="width:27%">변경 작업</th><th scope="col" style="width:15%">단계</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">SnapshotIQ</th><td>스냅샷 · 예약 · 설정</td><td><span class="tag ok">수집 중</span></td><td>스냅샷 만들기 · 삭제 · 예약 수정</td><td class="muted">1차 조회 · 2차 변경</td></tr>
+        <tr><th scope="row">SyncIQ</th><td>복제 정책 · 실행 보고서 · 로컬 대상</td><td><span class="tag ok">수집 중</span></td><td>정책 만들기 · 수정 · 지금 실행 (장애 조치 제외)</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+        <tr><th scope="row">NDMP 백업</th><td>세션 · 백업 장치 · 설정</td><td><span class="tag info">새 수집</span></td><td>설정 수정</td><td class="muted">3차</td></tr>
+        <tr><th scope="row">안티바이러스</th><td>검사 서버 · 정책 · 격리 파일</td><td><span class="tag ok">수집 중</span></td><td>정책 만들기 · 수정</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+        <tr><th scope="row">SmartLock</th><td>WORM 도메인 · 보존 기간</td><td><span class="tag ok">수집 중</span></td><td class="muted">조회만 — 되돌릴 수 없는 변경 제외</td><td class="muted">1차</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+  <section style="display:flex;flex-direction:column;gap:8px">
+    <h2 style="margin:0;font-size:15px;font-weight:800">액세스 <span class="muted" style="font-size:12px;font-weight:600">메뉴 3개</span></h2>
+    <div class="card scroll">
+    <table class="t" style="min-width:860px">
+      <thead><tr><th scope="col" style="width:19%">OneFS 메뉴</th><th scope="col" style="width:29%">포탈에서 보는 것</th><th scope="col" style="width:10%">읽기</th><th scope="col" style="width:27%">변경 작업</th><th scope="col" style="width:15%">단계</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">액세스 존</th><td>존 목록 · 기본 경로 · 인증 공급자</td><td><span class="tag ok">수집 중</span></td><td>존 만들기 · 수정</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+        <tr><th scope="row">인증 공급자</th><td>AD · LDAP · 로컬 · 파일 공급자 연결 상태</td><td><span class="tag ok">수집 중</span></td><td class="muted">조회만 — 도메인 가입 · 탈퇴 제외</td><td class="muted">1차</td></tr>
+        <tr><th scope="row">사용자 · 그룹 · 역할</th><td>로컬 사용자 · 그룹 · 관리 역할 구성원</td><td><span class="tag ok">수집 중</span></td><td>로컬 사용자 만들기 · 수정 · 역할 구성원 수정</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+  <section style="display:flex;flex-direction:column;gap:8px">
+    <h2 style="margin:0;font-size:15px;font-weight:800">프로토콜 <span class="muted" style="font-size:12px;font-weight:600">메뉴 5개</span></h2>
+    <div class="card scroll">
+    <table class="t" style="min-width:860px">
+      <thead><tr><th scope="col" style="width:19%">OneFS 메뉴</th><th scope="col" style="width:29%">포탈에서 보는 것</th><th scope="col" style="width:10%">읽기</th><th scope="col" style="width:27%">변경 작업</th><th scope="col" style="width:15%">단계</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Windows 공유 (SMB)</th><td>공유 목록 · 권한 · 전역 설정</td><td><span class="tag ok">수집 중</span></td><td>공유 만들기 · 수정 · 삭제</td><td class="muted">1차 조회 · 2차 변경</td></tr>
+        <tr><th scope="row">UNIX 공유 (NFS)</th><td>내보내기 · 클라이언트 · 전역 설정</td><td><span class="tag ok">수집 중</span></td><td>내보내기 만들기 · 수정 · 삭제</td><td class="muted">1차 조회 · 2차 변경</td></tr>
+        <tr><th scope="row">객체 스토리지 (S3)</th><td>버킷 · 소유자 · 전역 설정</td><td><span class="tag ok">수집 중</span></td><td>버킷 만들기 · 삭제</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+        <tr><th scope="row">Hadoop (HDFS)</th><td>존별 설정 · 랙 · 프록시 사용자</td><td><span class="tag ok">수집 중</span></td><td>설정 수정</td><td class="muted">1차 조회 · 3차 변경</td></tr>
+        <tr><th scope="row">FTP · HTTP</th><td>서비스 켜짐 · 설정</td><td><span class="tag info">새 수집</span></td><td>서비스 켜기 · 끄기</td><td class="muted">3차</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px">
+    <b style="font-size:14px">단계 제안</b>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:10px 24px;font-size:13px;line-height:1.55">
+      <div><b>1차 — 조회</b><br><span class="muted">이미 읽고 있는 26개 메뉴를 OneFS 와 같은 메뉴 틀로 보여 줌. 장비를 바꾸지 않음.</span></div>
+      <div><b>2차 — 자주 쓰는 변경</b><br><span class="muted">SMB · NFS · 쿼터 · 스냅샷 · 작업 운영 · 헬스체크 · 이벤트 · 탐색기. 변경용 계정 · 확인 절차 · 감사 로그가 여기서 들어옴.</span></div>
+      <div><b>3차 — 나머지</b><br><span class="muted">새로 읽는 3개 메뉴와 설정류 변경(SyncIQ · 존 · 사용자 · S3 · 감사 · 인증서 등).</span></div>
+    </div>
+    <div class="muted" style="font-size:12px;line-height:1.55">구현에서 새로 필요한 것 — 지금 중앙 포탈에는 영역마다 요약만 올라오고 응답 원문은 그 법인 엣지에 있습니다. 화면을 열 때 엣지에서 그 영역 원문을 가져오는 경로와, 변경 작업을 엣지로 보내는 경로가 새로 들어갑니다.</div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":2100}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

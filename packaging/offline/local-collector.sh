@@ -115,8 +115,11 @@ TMP="$(mktemp)"
 install -m 0640 -o root -g "$SERVICE_USER" "$TMP" "$COL_DIR/portal.env"
 rm -f "$TMP"
 
-sed -e "s|@PREFIX@|$PREFIX|g" -e "s|@USER@|$SERVICE_USER|g" -e "s|@COLLECTOR_DIR@|$COL_DIR|g" \
-  "$SCRIPT_DIR/${UNIT}.service" > "$UNIT_FILE"
+# 단위 파일은 임시 파일에 채워 비어 있지 않을 때만 rename 으로 놓는다 · 그 자리가 링크(mask 등)면 손대지 않는다(install.sh vp_unit_render 와 같은 규칙).
+[[ -L "$UNIT_FILE" ]] && die "$UNIT_FILE 가 링크입니다(mask · link) — 관리자가 건 것이라 바꾸지 않습니다. 확인 후 지우고 다시 실행하세요."
+UT="$(mktemp -- "/etc/systemd/system/.${UNIT}.service.vp-tmp.XXXXXX")"
+if sed -e "s|@PREFIX@|$PREFIX|g" -e "s|@USER@|$SERVICE_USER|g" -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" -- "$SCRIPT_DIR/${UNIT}.service" > "$UT" \
+   && [[ -s "$UT" ]] && chmod 0644 -- "$UT" && mv -f -T -- "$UT" "$UNIT_FILE"; then :; else rm -f -- "$UT"; die "단위 파일을 쓰지 못했습니다($UNIT_FILE)"; fi
 systemctl daemon-reload
 [[ $RESTART_CENTRAL -eq 1 ]] && systemctl restart vmware-portal
 systemctl enable "$UNIT" >/dev/null 2>&1 || true

@@ -8,7 +8,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson } from '../../api.js';
 import { fmtNum } from './backupViewText.js';
-import { capacityRows, barPct, linePoints, repoWarn, hourStart, hourLabels, barOf, hm, dayLabel, overlapText, sortSchedRows, bytesText } from './backupSummaryPlan.js';
+import { capacityRows, barPct, linePoints, repoWarn, hourStart, hourLabels, barOf, hm, dayLabel, overlapText, sortSchedRows, bytesText, weekBareosText, schedEmptyText, schedUnreadNote } from './backupSummaryPlan.js';
 
 const C = { veeam: '#3b82f6', bareos: '#14b8a6', full: '#f59e0b' };
 const TONE = { ok: '#86efac', warn: '#fcd34d', bad: '#fca5a5', muted: 'var(--text-dim)' };
@@ -20,7 +20,7 @@ const Legend = ({ items }) => (
 );
 const SITE_N = 8;
 
-function Capacity({ rows, em, bp }) {
+function Capacity({ rows, em, bp, emFleetWide = false }) {   // v3.10.21 emFleetWide: 리전 보기인데 EM 값은 전 법인(나눌 수 없음)
   const [all, setAll] = useState(false);
   const cap = capacityRows(rows, all ? 0 : 5);
   const pts = linePoints(em?.series30);
@@ -50,7 +50,7 @@ function Capacity({ rows, em, bp }) {
       ) : <div className="muted" style={{ fontSize: 12.5 }}>크기를 읽은 VM 이 없습니다 — Veeam 복원 지점 · Bareos 실행 크기를 아직 못 읽었거나 백업이 없습니다(0 이 아닙니다).</div>}
       <div style={{ borderTop: '1px solid var(--border-soft)', paddingTop: 10, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))', gap: 10, fontSize: 12 }}>
         <div style={{ minWidth: 0 }}>
-          <div className="muted">Veeam 저장소 사용 30일 추이(EM)</div>
+          <div className="muted" title={emFleetWide ? 'EM 은 여러 B&R 서버를 묶어 읽어 리전으로 나눌 수 없습니다 — 이 추이 · 30일 전 대비는 전 법인 값입니다' : undefined}>Veeam 저장소 사용 30일 추이(EM{emFleetWide ? ' · 전 법인 기준' : ''})</div>
           {pts ? <svg width="100%" height="44" viewBox="0 0 220 44" preserveAspectRatio="none" role="img" aria-label="Veeam 저장소 사용 30일 추이"><polyline fill="none" stroke="#22d3ee" strokeWidth="2" points={pts} /></svg>
             : <div className="muted" style={{ height: 44, display: 'flex', alignItems: 'center' }}>{em ? '이력이 이틀보다 적습니다' : 'EM 자료는 전체 범위 계정만 봅니다'}</div>}
           <div>{tr ? <>{bytesText(tr.before)} → {bytesText(tr.now)} <span style={{ color: tr.pct > 0 ? TONE.warn : TONE.ok }}>{tr.pct > 0 ? '+' : ''}{tr.pct}%</span></> : <span className="muted">30일 전 값 —</span>}</div>
@@ -63,7 +63,7 @@ function Capacity({ rows, em, bp }) {
             {rw.more > 0 && <div className="muted">… {fmtNum(rw.more)}곳 더 — Veeam 메뉴</div>}
           </> : <div className="muted">EM 자료는 전체 범위 계정만 봅니다</div>}
           <div className={bp?.pools?.full ? undefined : 'muted'} style={bp?.pools?.full ? { color: TONE.bad, fontWeight: 700 } : undefined} title="Director 정책 수집본 — 볼륨 수가 상한에 닿았고 쓸 수 있는 볼륨(Append · Recycle · Purged)과 Scratch 볼륨이 없는 풀 · Bareos › 정책 · 일정">
-            Bareos 풀 가득 참 {bp?.pools ? fmtNum(bp.pools.full) : bp ? '—(풀 수집 실패)' : '—(수집 전)'}{bp?.pools?.errorVols ? ` · 오류 볼륨 ${fmtNum(bp.pools.errorVols)}` : ''}
+            Bareos 풀 가득 참 {bp?.pools ? fmtNum(bp.pools.full) : bp ? '—(풀 수집 실패)' : '—(수집 전)'}{bp?.pools?.unknownFull ? ` · 판정 모름 ${fmtNum(bp.pools.unknownFull)}` : ''}{bp?.pools?.errorVols ? ` · 오류 볼륨 ${fmtNum(bp.pools.errorVols)}` : ''}{bp?.pools?.errorVolsUnknown ? ` · 볼륨 모르는 풀 ${fmtNum(bp.pools.errorVolsUnknown)}` : ''}
           </div>
         </div>
       </div>
@@ -80,7 +80,7 @@ function Lane({ items, from, color, full, top }) {
   });
 }
 
-function Schedule({ reloadKey }) {
+function Schedule({ reloadKey, region = '' }) {   // v3.10.17 region: Summary 의 리전
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -90,11 +90,11 @@ function Schedule({ reloadKey }) {
   const load = useCallback(() => {
     const my = ++gen.current;
     setLoading(true); setError(null);
-    fetchJson('/tools/backup-summary/schedule')
+    fetchJson('/tools/backup-summary/schedule', region ? { region } : {})
       .then((r) => { if (my === gen.current) setData(r); })
       .catch((e) => { if (my === gen.current) setError(e); })
       .finally(() => { if (my === gen.current) setLoading(false); });
-  }, []);
+  }, [region]);
   useEffect(() => { load(); return () => { gen.current++; }; }, [load, reloadKey]);
   const from = hourStart(data?.at || Date.now());
   const rows = sortSchedRows(data?.rows);
@@ -131,7 +131,7 @@ function Schedule({ reloadKey }) {
                           <div style={{ position: 'relative', height: 10 }}><Lane items={[x]} from={from} color={C[k]} full={k === 'bareos'} top={2} /></div>
                         </React.Fragment>
                       ))}
-                      {o && !(r.veeam?.length || r.bareos?.length) && <><span /><span className="muted">24시간 안 일정 없음{r.bareos == null ? ' · Bareos 그룹 모름' : ''}</span></>}
+                      {o && !(r.veeam?.length || r.bareos?.length) && <><span /><span className="muted">{schedEmptyText(r, data)}</span></>}
                     </React.Fragment>
                   );
                 })}
@@ -139,16 +139,19 @@ function Schedule({ reloadKey }) {
               </div>
             </div>
             {rows.length > SITE_N && <button type="button" className="tab" onClick={() => setAll((v) => !v)} style={{ alignSelf: 'flex-start', padding: '2px 10px', fontSize: 11.5 }}>{all ? `${SITE_N}곳만 보기` : `… ${fmtNum(rows.length - SITE_N)}곳 더`}</button>}
-            <div className="muted" style={{ fontSize: 11 }}>법인 이름을 누르면 그 법인의 잡 · 그룹별 줄로 펼칩니다 · 옅은 띠 = 길이를 몰라 60분으로 그린 것(Veeam 은 지난 실행 폭을 압니다){data.groupsUnreadable ? ' · Bareos 그룹 파일을 읽지 못해 Bareos 줄은 모름' : ''}</div>
+            <div className="muted" style={{ fontSize: 11 }}>법인 이름을 누르면 그 법인의 잡 · 그룹별 줄로 펼칩니다 · 옅은 띠 = 길이를 몰라 60분으로 그린 것(Veeam 은 지난 실행 폭을 압니다){schedUnreadNote(data)}</div>
             <div data-backup-week="" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 6, fontSize: 11.5, borderTop: '1px solid var(--border-soft)', paddingTop: 10 }}>
-              {(data.days || []).map((d, i) => (
-                <div key={d.day} style={{ background: 'var(--panel-deep)', borderRadius: 8, padding: '6px 8px', minWidth: 0 }}>
-                  <div className="muted">{dayLabel(d.day, i)}</div>
-                  <b title={`Bareos 회차(그룹 예약 + Director 스케줄) ${d.groups} · 잡 · VM ${d.gvms}`}>Bareos {fmtNum(d.groups)}</b>
-                  <div className="muted">Veeam {d.veeam == null ? '—' : fmtNum(d.veeam)}</div>
-                  <div style={{ color: d.full ? C.full : 'var(--text-dim)' }}>Full {fmtNum(d.full)}</div>
-                </div>
-              ))}
+              {(data.days || []).map((d, i) => {
+                const w = weekBareosText(d, data);   // 화면 반증 7회차: 못 읽은 몫이 있으면 '≥' · 둘 다 모르면 '—'(0 이 아니다)
+                return (
+                  <div key={d.day} data-week-unknown={w.unknown || undefined} style={{ background: 'var(--panel-deep)', borderRadius: 8, padding: '6px 8px', minWidth: 0 }}>
+                    <div className="muted">{dayLabel(d.day, i)}</div>
+                    <b title={`Bareos 회차(그룹 예약 + Director 스케줄) ${w.bareos} · 잡 · VM ${w.gvms}${w.unknown ? ` · ${w.unknown} 모름(읽지 못한 파일)` : ''}`}>Bareos {w.bareos}</b>
+                    <div className="muted">Veeam {d.veeam == null ? '—' : fmtNum(d.veeam)}</div>
+                    <div style={{ color: d.full ? C.full : 'var(--text-dim)' }}>Full {w.full}</div>
+                  </div>
+                );
+              })}
             </div>
             <div className="muted" style={{ fontSize: 11 }}>7일 칸 = Bareos 회차 수(그룹 예약 + Director 스케줄) · Full 회차 수 · Veeam 잡 수(다음 실행이 그날인 것 — 다음 1회만 알아 오늘 · 내일 밖은 —)</div>
             {overlaps.length > 0 && (
@@ -162,11 +165,11 @@ function Schedule({ reloadKey }) {
   );
 }
 
-export default function BackupSummaryCapSched({ rows, em, bp = null, reloadKey }) {
+export default function BackupSummaryCapSched({ rows, em, bp = null, reloadKey, region = '', emFleetWide = false }) {   // v3.10.17 region: Summary 의 리전(일정도 같은 법인만)
   return (
     <div role="group" aria-label="용량과 일정" data-backup-capsched="" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, minWidth: 0 }}>
-      <Capacity rows={rows} em={em} bp={bp} />
-      <Schedule reloadKey={reloadKey} />
+      <Capacity rows={rows} em={em} bp={bp} emFleetWide={emFleetWide} />
+      <Schedule reloadKey={reloadKey} region={region} />
     </div>
   );
 }

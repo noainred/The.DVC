@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { COLUMNS, toRecord } from '../src/ipam/record.js';
+import { openRawDb } from './_rawDb.js';
 
 // IPAM 레저 대량 적재를 worker_threads 로 오프로딩하는 경로(#10-①) 검증.
 // 워커/인라인 어느 쪽으로 가든 **DB 내용이 동일해야** 한다 — 다르면 외부 프로그램이
@@ -49,7 +50,7 @@ test('쓰기 워커: 대량 적재 결과가 인라인 적재와 동일하다', 
   const updatedAt = new Date().toISOString();
 
   // 메인 스레드가 스키마를 만든다(워커는 스키마를 만들지 않는 계약).
-  const db = new DatabaseSync(dbPath);
+  const db = openRawDb(dbPath);
   db.exec(`CREATE TABLE ip_records (${COLUMNS.map((c) => `${c} TEXT`).join(', ')});`);
 
   const worker = new Worker(new URL('../src/ipam/writeWorker.js', import.meta.url), {

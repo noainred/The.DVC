@@ -6,6 +6,7 @@
  *   Bareos 도구 화면이 10초마다 읽던 상태(GET /tools/bareos-backup)는 여기서는 들어올 때 1번 + 저장 뒤에만 읽는다(설정 화면은 실행 현황판이 아니다).
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { keptNote } from './loadErrorText.js';
 import { fetchJson, getCurrentUser, toolAllowed } from '../api.js';
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import BoldText from '../components/boldText.jsx';
@@ -44,8 +45,8 @@ export default function BareosSettingsPage() {
           <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><BoldText text={directorLine(data)} /></span>
         </div>
       )}
-      {data.settingsLoadError && <Note tone="bad">설정 파일을 읽지 못했습니다(손상본 보존) — {data.settingsLoadError.reason}</Note>}
-      {data.registryLoadError && <Note tone="bad">백업 대상 원장을 읽지 못했습니다(손상본 보존 — 새 대상 추가를 막았습니다) — {data.registryLoadError.reason}</Note>}
+      {data.settingsLoadError && <Note tone="bad">설정 파일을 읽지 못했습니다({keptNote(data.settingsLoadError)}) — {data.settingsLoadError.reason}</Note>}
+      {data.registryLoadError && <Note tone="bad">백업 대상 원장을 읽지 못했습니다({keptNote(data.registryLoadError)} — 새 대상 추가를 막았습니다) — {data.registryLoadError.reason}</Note>}
       <SettingsTab onSaved={load} writable={data.settingsWritable !== false} />
     </div>
   );

@@ -27,6 +27,7 @@ import { config } from '../config.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { bySizeThenName } from './parse.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const FILE = () => path.join(config.dbDir || config.configDir, 'isidu.db');
 const lockRetry = createLockRetry();
@@ -96,7 +97,7 @@ export function dbPath() { return FILE(); }
 const n = numOrNull;
 const iOr = (v) => { const x = n(v); return x == null ? null : Math.round(x); };
 const s = (v, max) => (v == null || v === '' ? null : String(v).slice(0, max));
-const yieldNow = () => new Promise((r) => setImmediate(r));
+const yieldNow = () => yieldTurn();
 /**
  * 쓰기 줄 — 적재·정리·삭제는 한 연결에서 트랜잭션을 열고 닫으며 사이사이 양보한다. 두 쓰기가 섞이면 한쪽의 BEGIN 이
  * 다른 쪽의 열린 트랜잭션 안에서 실패하므로 한 줄로 세운다(읽기는 양보 지점 — 트랜잭션이 닫힌 때 — 에만 돈다).

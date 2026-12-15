@@ -16,17 +16,19 @@
  *  · 대상 잠금(jobLocks)은 보내는 동안만 · 잡지 못한 대상은 다음 틱에. 중앙 전용(엣지는 기동하지 않고 라우트가 시작 · 계속을 409 — 반증 F10) · 회차마다 재진입 가드.
  *  · 시작 때 정한 범위 · 권한으로 돈다(백업 그룹 실행과 같은 모델) — 멈춤 · 계속 · 시작은 라우트가 그때의 쓰기 범위를 본다.
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { store } from '../store.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 107회차: 읽기 오류 ≠ 손상(공용 읽기 — 30초 간격 재읽기)
 import { registerStateFile } from '../util/stateFiles.js';
 import { listJobsOf, getJob, addRestore, inBatch, restoreOpen, restoreHeld, restoreUnknownHeld, restoreFinishing, registryLoadError } from './registry.js';
+import { unreadableNote } from '../util/registryCore.js';
 import { jobDirectorId, directorById, directorConn, directorCred } from './settings.js';
 import { bulkRestorePlan, reservedRestoreNames, inventoryAtOf, BULK_RESTORE_MAX } from './restore.js';
-import { onDirector, effectiveSettings, isEdgeNode, isDemoActive, bareosAuthGuard } from './service.js';
+import { onDirector, effectiveSettings, isEdgeNode, isDemoActive, bareosAuthGuard, settingsUnreadableError } from './service.js';
+import { lateRestores } from './lateReplies.js'; // v2.938: 엣지 대행 늦은 회신 반영(제안 6번 — 원장만 · 복구 순서 항목은 '결과 모름' 그대로)
 import { SESSION_DEAD } from './ops.js';
 import { drItemIssue, drGateBlock } from './drPlan.js';
 import { pluginValueIssue } from './names.js';
@@ -35,6 +37,7 @@ import { RESTORES_DEADLINE_MS } from './edgeOps.js';
 import { tryLockJob, unlockJob, tryHoldNames, releaseNames, restoreNameKey } from './jobLocks.js';
 import { registryHosts } from './vcHost.js';
 import { logAudit } from '../audit.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const DR_TICK_MS = 30_000;
 export const DR_WAVES_MAX = 10;
@@ -63,10 +66,24 @@ function shapeIssue(db) {
   }
   return '';
 }
+/*
+ * 107회차(재현 — EISDIR): 읽기 오류(EACCES · EIO · EISDIR)는 손상이 아니다 — 예전 catch 하나는 온전한 원본을 .corrupt 로 옮기고 빈 값을 캐시해 다음 쓰기가 원본 자리를 덮었다.
+ *   읽기 단계는 공용 읽기(30초 간격 재읽기): 원본을 두고 · 캐시하지 않고 · 그동안 쓰지 않는다. parse 실패(손상)는 예전과 같다.
+ *   그동안 실행기는 멈추고(_bad) 새 회차 · 멈춤 · 계속을 거절한다 — 다시 읽히면 저장된 자리에서 이어 간다.
+ */
+const _reader = makeJsonFileReader(() => FILE(), { parse: (t) => t, preserve: false, tag: 'bareos-dr-runs' });
+let _readErr = '';
 function load() {
   if (_db) return _db;
+  const rr = _reader.read();
+  if (rr.kind === 'read-error') {
+    _readErr = String(rr.error?.code || 'read-error').slice(0, 32);
+    _bad = `재해 복구 실행 상태 파일을 읽지 못했습니다(읽기 오류 ${_readErr}) — 원본은 그대로 두었고 30초마다 다시 읽습니다. 그동안 복구 순서를 멈췄습니다`;
+    return { runs: [] };
+  }
+  if (_readErr) { _readErr = ''; _bad = ''; }
   try {
-    _db = fs.existsSync(FILE()) ? JSON.parse(fs.readFileSync(FILE(), 'utf8')) : { runs: [] };
+    _db = rr.kind === 'ok' ? JSON.parse(rr.value) : { runs: [] };
     const bad = shapeIssue(_db);
     if (bad) throw Object.assign(new Error(bad), { shape: true });
   } catch (e) {
@@ -79,7 +96,10 @@ function load() {
   return _db;
 }
 /** 저장 — 실패하면 던진다(보내기 전 'sending' 기록이 남지 않으면 보내지 않는다). */
-function save() { atomicWriteFileSync(FILE(), JSON.stringify(_db), { mode: 0o600 }); }
+function save() {
+  if (!_db) throw fail('unavailable', _bad || '실행 상태 파일을 읽지 못했습니다');   // 107회차: 읽기 오류 중에는 쓰지 않는다('null' 로 원본을 덮지 않게)
+  atomicWriteFileSync(FILE(), JSON.stringify(_db), { mode: 0o600 });
+}
 /**
  * 사람의 동작(시작 · 멈춤 · 계속) 저장 — 실패하면 **메모리를 되돌리고** 던진다(버그 점검 B1-01 · B3-03 — 재현: 400 을 받았는데 메모리는 바뀌어
  *   시작 실패한 회차가 보내고, 멈춤 실패한 회차가 재시작 뒤 다시 돌았다). 응답 문구에 파일 경로를 싣지 않는다(서버 로그에만).
@@ -92,7 +112,7 @@ function saveOrRollback(rollback) {
   }
 }
 export const drRunsLoadError = () => { load(); return _bad; };
-export function _resetDrRunsForTest() { _db = null; _bad = ''; _dirty = false; _stepping.clear(); }
+export function _resetDrRunsForTest() { _db = null; _bad = ''; _dirty = false; _stepping.clear(); _reader.reset(); _readErr = ''; }
 /** 폴러의 Director 조회 상태 공급자(drGateBlock 의 Director 판정 — poller 를 import 하면 순환이라 기동 때 넣는다). */
 export function setDrPollDirs(fn) { _pollDirs = typeof fn === 'function' ? fn : () => ({}); }
 
@@ -254,12 +274,12 @@ function recoverSending(run, now) {
 async function step(run, now) {
   if (run.state !== 'running') return;   // 반증 F2: 틱이 다른 회차를 기다리는 동안 멈춘 회차는 걷지 않는다
   // 회차마다 동기 구간을 따로 — 여러 법인이 함께 돌 때 한 덩어리로 이어 붙지 않게(버그 점검 B3-01)
-  await new Promise((r) => setImmediate(r));
+  await yieldTurn();
   if (run.state !== 'running') return;
   const wave = run.waves[run.cur];
   if (!wave) { Object.assign(run, { state: 'done', updatedAt: now }); save(); return; }
   // 원장을 못 읽으면 갱신도 보내기도 하지 않는다(반증 F8 — 보낸 항목이 '원장에서 사라짐' 실패로 굳었다)
-  if (registryLoadError()) { Object.assign(run, { state: 'paused', reason: '백업 대상 원장을 읽지 못해 멈췄습니다(손상본 보존 · 서비스 점검에서 확인)', updatedAt: now }); save(); return; }
+  { const le = registryLoadError(); if (le) { Object.assign(run, { state: 'paused', reason: `백업 대상 원장을 읽지 못해 멈췄습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인)`, updatedAt: now }); save(); return; } }
   if (run.waves.some((w) => w.items.some((it) => it.state === 'sending'))) {
     const { lost } = recoverSending(run, now);
     if (lost) Object.assign(run, { state: 'paused', reason: `보내던 ${lost}대의 결과를 모릅니다(재시작 · 끊김) — Director 에서 확인한 뒤 계속을 누르세요(그 VM 은 다시 보내지 않습니다)`, updatedAt: now });
@@ -302,6 +322,8 @@ async function step(run, now) {
     run.updatedAt = now; save(); return;
   }
   if (run.waitSince) { delete run.waitSince; run.reason = ''; }
+  // 화면 반증 5회차 N5-2: 설정을 못 읽으면 아래 점검이 'Director 가 설정에 없습니다 — 매핑하세요'(✕)로 멈췄다 — 모름이다. 보내지 않고 그 사유로 멈춘다(계속은 고친 뒤).
+  { const ue = settingsUnreadableError(); if (ue) { Object.assign(run, { state: 'paused', reason: clip(ue.message, 300), updatedAt: now }); save(); return; } }
   const vcJobs = listJobsOf(run.vcenterId);   // 판정 · 이름 예약은 vCenter 로 나뉜다(B3-01)
   // 점검 ✕ 는 보내지 않고 멈춘다(시험 1대 규칙은 시작 때 — 회차는 여러 대라 count 1 로 본다)
   const block = drGateBlock({ items: [{ vcenterId: run.vcenterId }], jobs: vcJobs, settings, snapshot, pollDirs: _pollDirs() || {}, regHosts: registryHosts(), lastOkOf: () => null, directorOf: (id) => directorById(id, settings), now });
@@ -368,7 +390,7 @@ async function step(run, now) {
     }
     noteRestoreBatchStart(batchId, `재해 복구 ${wave.name} ${ready.length}대`);
     let out = null; let err = null;
-    try { out = await onDirector(dirId, 'restores', { items: sendItems }, { trigger: 'dr', signal: AbortSignal.timeout(RESTORES_DEADLINE_MS) }); } catch (e) { err = e; } finally { noteRestoreBatchEnd(batchId); }
+    try { out = await onDirector(dirId, 'restores', { items: sendItems }, { trigger: 'dr', signal: AbortSignal.timeout(RESTORES_DEADLINE_MS), onLate: lateRestores(ready.map(({ it }) => ({ jobId: it.id, batchId }))) }); } catch (e) { err = e; } finally { noteRestoreBatchEnd(batchId); }
     const rec = (it, p, extra) => addRestore(it.id, { mode: 'newVm', target: p.plan.target, by: run.by, client: sendItems[ready.findIndex((x) => x.it === it)].client, batchId, nic: 'disconnect', dr: true, drRun: run.id, ...(wave.verify ? { verify: true, deleteOnOk: false } : {}), ...extra });
     // VM 마다 감사(묶음 복원 라우트와 같은 결 — 버그 점검 B1-05 · B2-02: 결과 모름 · 보내기 오류가 감사에 남지 않았다)
     const auditVm = (it, what) => logAudit({ user: run.by, action: 'Bareos 재해 복구', target: `${run.vcenterId}/${it.vmName || it.id}`, detail: clip(`복구 순서 ${run.id} · ${wave.name} · 묶음 ${batchId} · ${what}`, 600) });

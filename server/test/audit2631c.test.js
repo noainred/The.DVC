@@ -1,14 +1,22 @@
 // v2.631 감사 그룹 c — 게스트 디스크 부분 합 보류가 vm_latest 를 얼리던 것(R2631-01) · 폴러 상태에 부분 합 개수(A6-2631-04) ·
 // IPAM 예약 만료일 되읽기(R2631-02·A6-2631-02) · 저장 디렉터리 검사의 win32 '/' 시작·'.' 세그먼트(R2631-05).
 // 기준 시각은 Date.now() 가 아니라 고정값(CLAUDE.md 규약). DB 는 임시 디렉터리.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2631c-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const TMP = tmpDir('audit2631c-');
 process.env.CONFIG_DIR = TMP;
 const DB = path.join(TMP, 'guest-disk.db');
 process.env.GUESTDISK_DB_PATH = DB;
@@ -18,7 +26,7 @@ const SKIP = !sqlite ? 'node:sqlite 미지원 런타임' : false;
 
 // 구버전 DB(vm_latest 에 partial 열 없음)를 먼저 만들어 둔다 — open 이 열을 더하고 옛 행은 온전한 행으로 읽혀야 한다.
 if (sqlite) {
-  const old = new sqlite.DatabaseSync(DB);
+  const old = openRawDb(DB);
   old.exec(`CREATE TABLE vm_latest (vm_id TEXT PRIMARY KEY, vcenter_id TEXT NOT NULL, vcenter_name TEXT NOT NULL DEFAULT '',
     vm_name TEXT NOT NULL DEFAULT '', alloc_gb REAL NOT NULL DEFAULT 0, used_gb REAL NOT NULL DEFAULT 0,
     part_count INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL)`);

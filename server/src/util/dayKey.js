@@ -17,6 +17,8 @@
  * 빈 문자열·비수치는 무시하고 **0 은 유효한 값(UTC)** 이다.
  */
 export const DEFAULT_DAY_OFFSET_MIN = 540;
+/** 받는 오프셋의 상한(분 · ±) — 이보다 큰 값은 버리고 기본값을 쓴다. 어느 설정으로 센 날이든 그 날의 시각 범위가 이 안에서 정해진다(정기 보고 원장의 옛 줄 찾기가 기댄다). */
+export const DAY_OFFSET_MAX_MIN = 14 * 60;
 export const DAY_MS = 86_400_000;
 
 /** env 에서 오프셋(분)을 고른다. 순수 — 테스트가 우선순위·0 허용을 고정한다. (키를 풀어 쓴 이유: scripts/env-doc.mjs 가 `env.X` 를 읽는다) */
@@ -25,7 +27,7 @@ export function resolveDayOffsetMin(env = process.env) {
   for (const v of candidates) {
     if (v == null || String(v).trim() === '') continue;
     const n = Number(v);
-    if (Number.isFinite(n) && Math.abs(n) <= 14 * 60) return n;
+    if (Number.isFinite(n) && Math.abs(n) <= DAY_OFFSET_MAX_MIN) return n;
   }
   return DEFAULT_DAY_OFFSET_MIN;
 }
@@ -58,9 +60,16 @@ export function dayIndex(ts, offsetMin = DAY_OFFSET_MIN) { return Math.floor((Nu
 /** 일 인덱스 → 그 날의 시작 epoch ms(오프셋 적용). */
 export function dayStartMs(day, offsetMin = DAY_OFFSET_MIN) { return Number(day) * DAY_MS - offsetMin * 60_000; }
 /** 일 인덱스 → `YYYY-MM-DD`(그 지역의 날짜). */
-export function dayLabel(day, offsetMin = DAY_OFFSET_MIN) { return new Date(dayStartMs(day, offsetMin) + offsetMin * 60_000).toISOString().slice(0, 10); }
+// v3.10.3: 날짜 번호가 수가 아니면(NaN · 문자열 ISO 를 dayIndex 에 넣은 경우) `toISOString()` 이 RangeError 로 던졌다 — dayKey 처럼 '' 를 돌려준다.
+export function dayLabel(day, offsetMin = DAY_OFFSET_MIN) {
+  const t = dayStartMs(day, offsetMin);
+  if (!inDateRange(t, offsetMin)) return '';
+  return new Date(t + offsetMin * 60_000).toISOString().slice(0, 10);
+}
 /** 그 지역의 벽시계 — 스케줄 판정용(v2.582 BUG-5: 서버 프로세스 TZ 가 아니라 이 오프셋으로 판정한다). */
 export function localClock(ts = Date.now(), offsetMin = DAY_OFFSET_MIN) {
+  // v3.10.3: 수가 아닌 시각에서 던지지 않는다(못 읽은 시각은 0 시 · 1970 년이 아니라 빈 값이다).
+  if (!inDateRange(Number(ts), offsetMin)) return { day: '', hour: null, minute: null, offsetMin };
   const d = new Date(Number(ts) + offsetMin * 60_000);
   return { day: d.toISOString().slice(0, 10), hour: d.getUTCHours(), minute: d.getUTCMinutes(), offsetMin };
 }
