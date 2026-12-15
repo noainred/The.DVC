@@ -81,7 +81,8 @@ rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
 for u in $(systemctl list-units --all --plain --no-legend 'vmware-portal-rma@*' 2>/dev/null | awk '{print $1}'); do
   systemctl disable --now "$u" 2>/dev/null || true
 done
-rm -f /etc/systemd/system/vmware-portal-rma@.service /etc/sudoers.d/vmware-portal-rma /etc/sudoers.d/vmware-portal-hostaccess
+systemctl disable --now vmware-portal-collector 2>/dev/null || true   # 2026-12-16 로컬 수집 프로세스(R3-B) — 설정 디렉터리(<CONFIG_DIR>-collector)는 CONFIG_DIR 과 같은 규칙으로 남긴다
+rm -f /etc/systemd/system/vmware-portal-rma@.service /etc/systemd/system/vmware-portal-collector.service /etc/sudoers.d/vmware-portal-rma /etc/sudoers.d/vmware-portal-hostaccess
 systemctl daemon-reload
 
 # v2.689(B5): install.sh 가 만든 OTP 등록 도구 링크. **이 설치본을 가리킬 때만** 지운다 —

@@ -715,6 +715,14 @@ sed -e "s|@PREFIX@|$PREFIX|g" \
     -e "s|@USER@|$SERVICE_USER|g" \
     -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
     "$SCRIPT_DIR/vmware-portal.service" > "/etc/systemd/system/${SERVICE_NAME}.service"
+# 6-00) 로컬 수집 프로세스(2026-12-16 설계 cpu-stability R3-B) — 켜 둔 설치면 유닛을 새 템플릿으로 다시 쓰고 아래에서 재시작한다.
+#   처음 켜는 것은 local-collector.sh enable 이 한다(여기서는 켜지 않는다).
+VP_COLLECTOR_ON=0
+if [[ -f "$SCRIPT_DIR/vmware-portal-collector.service" ]] && systemctl is-enabled --quiet vmware-portal-collector 2>/dev/null; then
+  sed -e "s|@PREFIX@|$PREFIX|g" -e "s|@USER@|$SERVICE_USER|g" -e "s|@COLLECTOR_DIR@|${CONFIG_DIR}-collector|g" \
+    "$SCRIPT_DIR/vmware-portal-collector.service" > /etc/systemd/system/vmware-portal-collector.service
+  VP_COLLECTOR_ON=1
+fi
 
 # 6-0) RMA(원격 명령 에이전트, v2.416) 템플릿 유닛 — 항상 설치하되 인스턴스는 portal.env 의
 # RMA_ENABLED=true 일 때만 기동한다(기본 off — 각 법인 담당자가 명시적으로 켠다).
@@ -752,6 +760,7 @@ fi
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
 systemctl restart "$SERVICE_NAME"
+if [[ "${VP_COLLECTOR_ON:-0}" == 1 ]]; then systemctl restart vmware-portal-collector 2>&1 || echo "⚠ 로컬 수집 프로세스 재시작 실패 — journalctl -u vmware-portal-collector"; fi
 
 # 6-0-1) RMA 인스턴스 기동(RMA_ENABLED=true 인 경우)
 # v2.744(INJPKG-01): portal.env 가 링크 등이면(위 4 에서 알렸다) root 가 그 링크를 따라 읽지 않는다.

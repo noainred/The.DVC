@@ -17,8 +17,14 @@
  */
 import { createChangeLogger } from './logThrottle.js'; // v2.733(감사 C4-03): fn 실패 로그 — 같은 오류 반복을 줄인다
 import { numOrNull } from './numOrNull.js';
+import { deferDecision } from './loadGovernor.js';   // 2026-12-16 과부하 보호(설계 docs/design/cpu-stability R2) — opt-in(load: 'defer')만
 
-export function startAdaptiveTimer(getMs, fn, { firstDelayMs = 0, name = '', subscribe = null } = {}) {
+/*
+ * load: 'defer' — 과부하 보호에 동의한다(util/loadGovernor.js). 메인 루프가 과부하면 이번 틱을 짧게 미루고, 연속으로 미룬 시간이
+ *   min(주기 × 2, 10분)을 넘으면 그대로 실행한다(시한). 기본값(미지정)은 예전과 똑같이 늘 실행한다.
+ *   운영 판단이 걸린 폴러(수집 · 엣지 · 알람 · 장비 상태 · 백업 · 정한 시각 메일)에는 주지 말 것 — 이력 · 추이 적재류만.
+ */
+export function startAdaptiveTimer(getMs, fn, { firstDelayMs = 0, name = '', subscribe = null, load = null } = {}) {
   let timer = null;
   // v2.733(감사 C4-03): fn 이 던진 오류를 **로그 없이** 삼키지 않는다 — 스토리지 폴러가 스냅샷 쓰기 ENOSPC 로 매 주기 던지는데
   //   콘솔에 아무것도 남지 않아 수집이 왜 멈췄는지 알 수 없었다. 같은 오류는 1시간에 한 번만 적는다(타이머 동작은 그대로 —
@@ -70,6 +76,11 @@ export function startAdaptiveTimer(getMs, fn, { firstDelayMs = 0, name = '', sub
     timer.unref?.();
   };
   const tick = async () => {
+    if (load === 'defer' && !stopped) {
+      let d = null;
+      try { d = deferDecision(name, numOrNull(safeMs())); } catch { d = null; }
+      if (d?.defer) { arm(d.retryMs); return; }   // 실행하지 않았다 — lastEndAt · ranOnce 는 그대로
+    }
     inFlight = true;
     try { await fn(); } catch (e) {
       // 폴러는 자기 오류를 삼킨다(기존 .catch(()=>{}) 와 동일) — 다만 무음은 아니다(위 v2.733 주석).

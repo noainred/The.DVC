@@ -102,6 +102,7 @@ test('ARCH-1 스윕 — configDir JSON 을 읽고 원자 쓰기로 저장하는 
     'util/activityLog.js', 'tool-usage.js',                  // 링버퍼·사용 횟수 — v2.516 이 'preserveCorrupt 대상이 아니다' 로 못 박은 캐시
     // 'ipam/scanLog.js' — v2.639 S2 에 preserveCorrupt 를 받았다(과거 스캔 사건은 재생성되지 않는다). 예외 목록에서 뺐다 — 스윕 대상.
     'loganalysis/live.js',                                   // v2.583 로그 분석 누적 통계 — 재생성 가능한 집계(손상 시 새로 시작하고 상태에 밝힌다)
+    'localCollector/assign.js',                              // 2026-12-16 R3-B — 수집 프로세스 vcenters.json 이 손상이면 **쓰지 않고 실패**한다(빈 값으로 시작하지 않으니 덮어쓸 일이 없다 · localCollector2915 가 고정)
   ]);
   const missing = [];
   for (const f of walk(SRC)) {

@@ -254,10 +254,13 @@ export function createPortalServers(app, { port, env = process.env, log = consol
   const listen = (cb) => {
     let pending = servers.length;
     for (const { server, scheme, port: p } of servers) {
-      server.listen(p, () => {
+      // LISTEN_HOST(로컬 수집 프로세스는 127.0.0.1 — config.js). 비우면 예전처럼 모든 인터페이스.
+      const host = String(env.LISTEN_HOST || (['1', 'true'].includes(String(env.LOCAL_COLLECTOR || '').toLowerCase()) ? '127.0.0.1' : '')).trim();
+      const onListen = () => {
         _state.listening[scheme === 'https' ? 'tls' : 'http'] = true;
         if (--pending === 0 && typeof cb === 'function') cb();
-      });
+      };
+      if (host) server.listen(p, host, onListen); else server.listen(p, onListen);
     }
     return api;
   };

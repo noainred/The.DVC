@@ -291,7 +291,7 @@ export function startCurUserPoller() {
     if (running) return;                              // 재진입 가드
     if (!demoOn(loadCurUserSettings().enabled)) return;       // opt-in(데모는 켜진 것처럼 — v2.708)
     try { await runCurUserNow('auto'); } catch (e) { console.warn(`[curuser] 폴러 틱 오류: ${e.message}`); }
-  }, { firstDelayMs: FIRST_DELAY_MS, name: 'curuser', subscribe: onCurUserSettingsChange });
+  }, { firstDelayMs: FIRST_DELAY_MS, name: 'curuser', subscribe: onCurUserSettingsChange, load: 'defer' });
   const s = loadCurUserSettings();
   if (demoOn(s.enabled)) console.log(`[curuser] started — 주기 ${Math.round(s.intervalMs / 60_000)}분 · 동시 ${Math.min(CONCURRENCY_CAP, s.concurrency)} · 첫 실행 ${Math.round(FIRST_DELAY_MS / 1000)}초 후${curUserPushEnabled() ? ' · 중앙 push 켜짐' : ''}`);
 }

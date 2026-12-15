@@ -37,7 +37,8 @@ ProtectControlGroups=true
 ProtectKernelTunables=true
 RestrictSUIDSGID=true
 # Allow upgrade to swap @PREFIX@/app (writes alongside it). Adjust if needed.
-ReadWritePaths=@PREFIX@ @CONFIG_DIR@
+# 2026-12-16(R3-B): 로컬 수집 프로세스 디렉터리(@CONFIG_DIR@-collector)에 넘긴 vCenter 를 쓴다 — '-' 는 없으면 무시.
+ReadWritePaths=@PREFIX@ @CONFIG_DIR@ -@CONFIG_DIR@-collector
 
 [Install]
 WantedBy=multi-user.target

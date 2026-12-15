@@ -117,7 +117,7 @@ export async function runVmDnsHistoryOnce({ snap = null, now = Date.now() } = {}
 
 export function startVmDnsHistory() {
   startAdaptiveTimer(() => vmDnsHistoryIntervalMs(), () => runVmDnsHistoryOnce().catch((e) => console.warn(`[vm-dns] ${e?.message || e}`)),
-    { firstDelayMs: 90_000, name: 'vm-dns-history' });
+    { firstDelayMs: 90_000, name: 'vm-dns-history', load: 'defer' });
 }
 
 export function _resetVmDnsHistoryForTest() {

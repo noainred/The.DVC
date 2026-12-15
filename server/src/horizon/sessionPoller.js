@@ -289,7 +289,7 @@ export function startHzSessionPoller() {
     if (running) return;                              // 재진입 가드
     if (!demoOn(loadHzSettings().enabled)) return;            // opt-in(데모는 켜진 것처럼 — v2.708)
     try { await runHzSessionsNow('auto'); } catch (e) { console.warn(`[horizon-sessions] 폴러 틱 오류: ${e.message}`); }
-  }, { firstDelayMs: FIRST_DELAY_MS, name: 'horizon-sessions', subscribe: onHorizonSessionSettingsChange });
+  }, { firstDelayMs: FIRST_DELAY_MS, name: 'horizon-sessions', subscribe: onHorizonSessionSettingsChange, load: 'defer' });
   const s = loadHzSettings();
   if (demoOn(s.enabled)) console.log(`[horizon-sessions] started — 주기 ${Math.round(s.intervalMs / 60_000)}분 · 동시 ${Math.min(CONCURRENCY_CAP, s.concurrency)}`);
 }

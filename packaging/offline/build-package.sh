@@ -162,9 +162,10 @@ cp "$SCRIPT_DIR/install.sh" "$SCRIPT_DIR/uninstall.sh" "$STAGE/"
 cp "$SCRIPT_DIR/release-verify-lib.sh" "$STAGE/"   # v2.730(S-10): install.sh 가 source 하는 패키지 서명 확인
 cp "$SCRIPT_DIR/vmware-portal.service" "$STAGE/"
 cp "$SCRIPT_DIR/vmware-portal-rma@.service" "$STAGE/"
+cp "$SCRIPT_DIR/vmware-portal-collector.service" "$SCRIPT_DIR/local-collector.sh" "$STAGE/"   # 2026-12-16 로컬 수집 프로세스(설계 cpu-stability R3-B)
 cp "$SCRIPT_DIR/portal.env.example" "$STAGE/"
 cp "$SCRIPT_DIR/OFFLINE-INSTALL.md" "$STAGE/README.md"
-chmod +x "$STAGE/install.sh" "$STAGE/uninstall.sh"
+chmod +x "$STAGE/install.sh" "$STAGE/uninstall.sh" "$STAGE/local-collector.sh"
 echo "${VERSION}" > "$STAGE/VERSION"
 
 # 5) Pack the full installer package -----------------------------------------

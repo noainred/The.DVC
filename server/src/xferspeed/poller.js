@@ -372,7 +372,7 @@ export function startXferSpeedPoller() {
   _timer = startAdaptiveTimer(
     () => TICK_MS,
     () => tickXferSchedule(),
-    { firstDelayMs: FIRST_TICK_DELAY_MS, name: 'xferspeed', subscribe: onXferSpeedSettingsChange },
+    { firstDelayMs: FIRST_TICK_DELAY_MS, name: 'xferspeed', subscribe: onXferSpeedSettingsChange, load: 'defer' },
   );
   return _timer;
 }

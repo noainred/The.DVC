@@ -74,6 +74,7 @@ import * as m_certMonitor from '../security/certMonitor.js';
 import * as m_relayCheckPoller from '../relaycheck/poller.js';
 import * as m_partFaultPoller from '../partfault/poller.js';
 import { stallWatchStatus } from '../perf/stallWatch.js';
+import { loadGovernorStatus } from '../util/loadGovernor.js';   // 2026-12-16 과부하 보호(설계 cpu-stability R2)
 import { scanJournalStatus } from '../util/scanJournal.js';   // v2.737: 재시작으로 중단된 스캔 기록·재개
 import { bigJsonStats } from '../util/bigJsonGate.js';
 import { listSettingsLoadErrors } from '../util/settingsLoadError.js';
@@ -273,13 +274,25 @@ export function getServiceCheck(opts = {}) {
 
   // v2.617: 메인 이벤트 루프 멈춤 감시(perf/stallWatch.js). 이 행은 루프가 **풀린 뒤에** 읽히므로 '지금 멈춤' 이 아니라
   //   '최근에 멈춘 적이 있다' 를 말한다. 멈춘 동안의 기록(스택 포함)은 journal 의 [stallwatch] 줄에 있다.
+  // 2026-12-16(설계 docs/design/cpu-stability R2): 과부하 보호 — 지금 상태와 미룬 폴러(이력 · 추이 적재류만 opt-in).
+  checks.push(wrap('load-governor', '과부하 보호', () => {
+    const g = loadGovernorStatus();
+    if (!g.enabled) return { status: 'off', detail: '꺼짐(LOAD_GOVERNOR=0) — 과부하여도 폴러를 미루지 않습니다', at: Date.now() };
+    if (!g.started) return { status: 'off', detail: '시작 전', at: Date.now() };
+    const deferred = g.pollers.filter((p) => p.deferred > 0);
+    const tail = deferred.length ? ` · 미룬 폴러 ${deferred.length}개(${deferred.slice(0, 3).map((p) => `${p.name} ${p.deferred}회`).join(', ')}${deferred.length > 3 ? ' …' : ''})` : ' · 미룬 폴러 없음';
+    const st = g.state === 'overload' ? 'warn' : 'ok';
+    const label = g.state === 'overload' ? '과부하' : g.state === 'busy' ? '바쁨' : '정상';
+    return { status: st, detail: `${label} — 메인 스레드 이용률 최근 5초 평균 ${g.avgPct ?? '—'}%(과부하 기준 ${g.overloadPct}%) · 과부하 ${g.overloadEpisodes}회${tail}`, at: g.since };
+  }));
   checks.push(wrap('stallwatch', '이벤트 루프 멈춤 감시', () => {
     const w = stallWatchStatus();
     if (!w.enabled) return { status: 'off', detail: w.error ? `꺼짐 — ${w.error}` : '꺼짐(STALL_WATCH=0)', at: Date.now() };
     const l = w.last;
     const recent = l && Date.now() - l.at < 24 * 60 * MIN;
     const heap = w.heapWarns ? ` · 힙 한계 근접 경고 ${w.heapWarns}회` : '';
-    if (!l) return { status: w.heapWarns ? 'warn' : 'ok', detail: `기동 후 멈춤 없음(경계 ${Math.round(w.stallMs / 1000)}초)${heap}`, at: Date.now() };
+    const rs = w.restartMs ? ` · 멈춤 ${Math.round(w.restartMs / MIN)}분이면 자동 재시작` : '';
+    if (!l) return { status: w.heapWarns ? 'warn' : 'ok', detail: `기동 후 멈춤 없음(경계 ${Math.round(w.stallMs / 1000)}초)${heap}${rs}`, at: Date.now() };
     const dur = l.durMs == null ? '지속 시간 미상' : `${Math.round(l.durMs / 1000)}초`;
     // v2.617(SEC-2): 스택 프레임에는 설치 절대 경로·소스 줄이 들어 있다 — 관리자에게만 싣는다(operator 는 tools 를 기본 보유).
     const where = Array.isArray(l.frames) && l.frames.length

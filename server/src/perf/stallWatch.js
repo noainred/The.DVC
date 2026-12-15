@@ -37,7 +37,8 @@ const WORKER_SRC = String.raw`
 const req = (n) => (typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule(n) : require(n));
 const { workerData, parentPort } = req('node:worker_threads');
 const fs = req('node:fs');
-const { sab, stallMs, checkMs, pauseWaitMs, heapWarnPct } = workerData;
+const { sab, stallMs, checkMs, pauseWaitMs, heapWarnPct, restartMs } = workerData;
+let restartIssued = false;
 const buf = new Float64Array(sab);
 const w = (line) => { try { fs.writeSync(2, '[stallwatch] ' + line + '\n'); } catch {} };
 const mb = (b) => Number.isFinite(b) && b > 0 ? Math.round(b / 1048576) + 'MB' : '?';
@@ -92,6 +93,14 @@ setInterval(() => {
       lastProgress = now;
       w('여전히 멈춤 — ' + Math.round((now - stalledSince) / 1000) + '초 경과. ' + heapText());
     }
+    // 2026-12-16(설계 cpu-stability R2): 선택 기능 — 멈춤이 restartMs 를 넘기면 프로세스를 끝내 서비스 관리자(systemd Restart=always)가
+    //   다시 띄우게 한다. 기본 꺼짐(STALL_RESTART_MIN 미설정) — 진행 중 작업이 끊기므로 운영자가 켤 때만. 메인이 멈춰 있어 정상 종료 경로는
+    //   돌 수 없다(SIGTERM 처리기도 메인에서 돈다) — 그래서 SIGKILL 이다.
+    if (restartMs > 0 && !restartIssued && now - stalledSince >= restartMs) {
+      restartIssued = true;
+      w('멈춤이 ' + Math.round((now - stalledSince) / 60000) + '분을 넘었습니다 — STALL_RESTART_MIN 설정에 따라 프로세스를 끝냅니다(서비스 관리자가 다시 띄웁니다). ' + heapText());
+      try { process.kill(process.pid, 'SIGKILL'); } catch (e) { w('프로세스 종료 실패: ' + (e && e.message)); }
+    }
   } else if (stalledSince) {
     const dur = beat - stalledSince;
     w('멈춤이 풀렸습니다 — 약 ' + Math.round(dur / 1000) + '초 동안 멈춰 있었습니다. ' + heapText());
@@ -119,6 +128,9 @@ export function startStallWatch({ stallMs, checkMs, beatMs, pauseWaitMs = 10_000
     // 박동 간격은 경계보다 충분히 짧아야 한다 — 같거나 길면 멈추지 않았는데도 박동 사이 간격이 경계를 넘어 거짓 멈춤이 된다.
     const beatEvery = beatMs ?? Math.max(100, Math.min(1_000, Math.floor(stall / 4)));
     const warnPct = heapWarnPct ?? Math.min(99, Math.max(50, Number(process.env.STALL_WATCH_HEAP_WARN_PCT) || 85));
+    // 멈춤 자동 재시작(선택 · 기본 꺼짐) — 분 단위, 2~120분. 0·빈 값·숫자 아님은 꺼짐(하한으로 승격하지 않는다).
+    const rMin = Number(process.env.STALL_RESTART_MIN);
+    const restartMs = Number.isFinite(rMin) && rMin > 0 ? Math.min(120, Math.max(2, rMin)) * 60_000 : 0;
     const sab = new SharedArrayBuffer(8 * 3);
     const buf = new Float64Array(sab);
     const beat = () => {
@@ -128,7 +140,7 @@ export function startStallWatch({ stallMs, checkMs, beatMs, pauseWaitMs = 10_000
     beat();
     beatTimer = setInterval(beat, beatEvery);
     beatTimer.unref?.();
-    worker = new Worker(WORKER_SRC, { eval: true, execArgv: [], workerData: { sab, stallMs: stall, checkMs: check, pauseWaitMs, heapWarnPct: warnPct } });
+    worker = new Worker(WORKER_SRC, { eval: true, execArgv: [], workerData: { sab, stallMs: stall, checkMs: check, pauseWaitMs, heapWarnPct: warnPct, restartMs } });
     worker.unref?.();
     worker.on('message', (m) => {
       if (!m || typeof m !== 'object') return;
@@ -150,7 +162,7 @@ export function startStallWatch({ stallMs, checkMs, beatMs, pauseWaitMs = 10_000
       }
     });
     worker.on('error', (e) => { _state.error = String(e?.message || e); _state.enabled = false; try { console.warn(`[stallwatch] 감시 워커 오류 — 감시 중단: ${_state.error}`); } catch { /* */ } });
-    _state.enabled = true; _state.stallMs = stall;
+    _state.enabled = true; _state.stallMs = stall; _state.restartMs = restartMs;
     return true;
   } catch (e) {
     _state.error = String(e?.message || e);

@@ -1,0 +1,139 @@
+/**
+ * localCollector/assign.js — 로컬 수집 프로세스(설계 `docs/design/cpu-stability` R3-B — 사용자 선택 2026-12-16).
+ *
+ * 왜: 포탈은 HTTP · 인증 · 폴러 약 100개 · vCenter 수집이 **한 Node 프로세스의 메인 스레드 하나**를 나눠 쓴다. 사용자 신고
+ *   'node 한 프로세스 CPU 가 상시 높다' 에 대한 격리안 B 로, vCenter 수집을 **같은 서버의 두 번째 프로세스**로 옮긴다.
+ *   새 수집 경로를 만들지 않고 이미 검증된 위임 수집(엣지 · `collectMode: 'site'`)을 재사용한다:
+ *     [중앙 :4000] ◀── 루프백 push(/api/central/inventory 등) ── [로컬 수집 프로세스 127.0.0.1:4100, EDGE_MODE=all · LOCAL_COLLECTOR=1]
+ *   중앙은 넘긴 vCenter 를 직접 폴링하지 않고(site), 수집 프로세스가 보낸 조각을 병합만 한다.
+ *
+ * 이 모듈은 **중앙에서** 돈다 — 관리자가 고른 vCenter 를
+ *   ① 수집 프로세스의 `vcenters.json` 에 쓰고(그 프로세스가 매 주기 파일을 다시 읽는다 — vcenter/registry.js loadRegistry)
+ *   ② 중앙 등록부의 collectMode 를 site 로 바꾼다. 해제는 반대 순서(중앙을 먼저 direct 로 되돌려 수집 공백을 줄인다).
+ *
+ * 보안 · 정합(되돌리지 말 것):
+ *  - 대상 디렉터리는 env `LOCAL_COLLECTOR_DIR`(기본 `<CONFIG_DIR>-collector`) **하나뿐**이다. 요청이 경로를 고르지 않는다.
+ *    심볼릭 링크 · 디렉터리 아님 · portal.env 에 `LOCAL_COLLECTOR=1` 표지 없음이면 쓰지 않는다(설치 스크립트가 만든 곳만).
+ *  - 자격증명은 중앙 등록부에서 복호한 값을 **중앙의 봉인 규칙(sealSecretsDeep)으로 봉인**해 쓴다 — 중앙이 암호화 정책이면 파일도 암호문이다.
+ *    수집 프로세스가 풀 수 있게 봉인 키 · 정책 파일(`secrets-key` · `secrets-policy.json` · `secrets-policy.trusted.json`)을 같은 내용으로
+ *    맞춘다. 같은 서버 · 같은 서비스 계정 · 0600 이라 신뢰 경계가 늘지 않는다(키가 API · 응답 · 로그로 나가지 않는다).
+ *    `SECRETS_KEY` env 를 쓰는 설치는 설치 스크립트가 같은 줄을 수집 프로세스 portal.env 에 넣는다.
+ *  - 수집 프로세스의 `vcenters.json` 은 **이 함수가 통째로 관리**한다(목록 = 지금 넘긴 vCenter). 못 읽으면(손상) 덮어쓰지 않고 실패한다.
+ *  - 쓰기 · 봉인이 실패하면 중앙 collectMode 를 바꾸지 않는다(넘기기는 '파일 먼저, 중앙 나중').
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from '../config.js';
+import { loadRegistry, updateVcenter } from '../vcenter/registry.js';
+import { sealSecretsDeep } from '../security/secretVault.js';
+import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { listInventory } from '../central/inventory.js';
+
+const MARKER = /^\s*LOCAL_COLLECTOR\s*=\s*["']?(1|true)["']?\s*$/m;
+// 수집 프로세스의 portal.env 는 **읽기만** 한다(쓰는 것은 설치 스크립트 — root 소유 0640). 상수로 두는 이유: 설정 파일 문서 생성기가
+//   'path.join(dir, \'portal.env\')' 꼴을 이 모듈이 그 파일을 원자적으로 쓰는 것으로 읽는다(scripts/config-doc.mjs).
+const ENV_NAME = 'portal.env';
+const VAULT_FILES = ['secrets-key', 'secrets-policy.json', 'secrets-policy.trusted.json'];
+
+export const collectorDir = () => process.env.LOCAL_COLLECTOR_DIR || `${String(config.configDir).replace(/\/+$/, '')}-collector`;
+
+/** 수집 프로세스 디렉터리 상태 — 설치 스크립트가 만든 곳인지. */
+export function collectorDirState(dir = collectorDir()) {
+  let st;
+  try { st = fs.lstatSync(dir); } catch { return { ok: false, dir, reason: `로컬 수집 프로세스가 설치되지 않았습니다(${dir} 없음) — 서버에서 local-collector.sh enable 을 먼저 실행하세요` }; }
+  if (st.isSymbolicLink() || !st.isDirectory()) return { ok: false, dir, reason: `${dir} 가 디렉터리가 아닙니다(심볼릭 링크는 쓰지 않습니다)` };
+  let env = '';
+  try { env = fs.readFileSync(path.join(dir, ENV_NAME), 'utf8'); } catch { return { ok: false, dir, reason: `${dir}/portal.env 를 읽지 못했습니다` }; }
+  if (!MARKER.test(env)) return { ok: false, dir, reason: `${dir}/portal.env 에 LOCAL_COLLECTOR=1 표지가 없습니다 — 설치 스크립트로 만든 디렉터리만 씁니다` };
+  const agent = (/^\s*AGENT_NAME\s*=\s*["']?([^"'\n]+)["']?\s*$/m.exec(env)?.[1] || 'local-collector').trim().slice(0, 64);
+  const port = Number(/^\s*PORT\s*=\s*["']?(\d+)/m.exec(env)?.[1]) || null;
+  return { ok: true, dir, agent, port };
+}
+
+/** 수집 프로세스 vcenters.json 의 id 목록. 파일이 없으면 []. 손상이면 던진다(덮어쓰지 않게). */
+export function collectorVcenterIds(dir) {
+  const f = path.join(dir, 'vcenters.json');
+  if (!fs.existsSync(f)) return [];
+  let p;
+  try { p = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {
+    throw new Error(`${f} 를 읽지 못했습니다(손상) — 덮어쓰지 않습니다. 파일을 확인하거나 옮긴 뒤 다시 시도하세요`);
+  }
+  return (Array.isArray(p?.vcenters) ? p.vcenters : []).map((v) => String(v?.id ?? '')).filter(Boolean);
+}
+
+/** 봉인 키 · 정책 파일을 중앙과 같게 맞춘다(있는 것만). */
+function syncVault(dir) {
+  const copied = [];
+  for (const name of VAULT_FILES) {
+    const src = path.join(config.configDir, name);
+    if (!fs.existsSync(src)) continue;
+    atomicWriteFileSync(path.join(dir, name), fs.readFileSync(src), { mode: 0o600 });
+    copied.push(name);
+  }
+  return copied;
+}
+
+/**
+ * 넘길 vCenter 목록을 통째로 정한다(빈 배열 = 전부 중앙으로 되돌리기).
+ * @returns {{ ok:boolean, status?:number, reason?:string, assigned?:string[], added?:string[], removed?:string[], agent?:string }}
+ */
+export function setLocalCollectorVcenters(ids) {
+  if (!Array.isArray(ids) || ids.length > 500 || ids.some((x) => typeof x !== 'string' || !x || x.length > 128)) {
+    return { ok: false, status: 400, reason: 'vcenterIds 는 128자 이하 글자 배열(최대 500개)이어야 합니다' };
+  }
+  const st = collectorDirState();
+  if (!st.ok) return { ok: false, status: 409, reason: st.reason };
+  const want = new Set(ids);
+  const reg = loadRegistry();
+  const byId = new Map(reg.map((v) => [v.id, v]));
+  const unknown = [...want].filter((id) => !byId.has(id));
+  if (unknown.length) return { ok: false, status: 400, reason: `등록되지 않은 vCenter: ${unknown.slice(0, 5).join(', ')}` };
+  let prev;
+  try { prev = new Set(collectorVcenterIds(st.dir)); } catch (e) { return { ok: false, status: 500, reason: e.message }; }
+  const removed = [...prev].filter((id) => !want.has(id));
+  const added = [...want].filter((id) => !prev.has(id));
+  // ① 되돌릴 것은 중앙을 먼저 direct 로 — 수집 공백을 줄인다(수집 프로세스가 한 번 더 보내도 중앙이 direct 라 403 으로 버린다).
+  for (const id of removed) if (byId.get(id)?.collectMode === 'site') updateVcenter(id, { collectMode: 'direct' });
+  // ② 수집 프로세스 파일(봉인 키 · 정책 먼저) — 실패하면 중앙을 site 로 바꾸지 않는다.
+  const entries = reg.filter((v) => want.has(v.id)).map((v) => ({ ...v, collectMode: 'direct' }));
+  try {
+    syncVault(st.dir);
+    atomicWriteFileSync(path.join(st.dir, 'vcenters.json'), JSON.stringify(sealSecretsDeep({ vcenters: entries }), null, 2), { mode: 0o600 });
+  } catch (e) {
+    return { ok: false, status: 500, reason: `로컬 수집 프로세스 설정을 쓰지 못했습니다 — 중앙 수집 방식은 바꾸지 않았습니다: ${String(e?.message || e).slice(0, 200)}`, removed };
+  }
+  // ③ 넘긴 것은 중앙을 site 로.
+  for (const v of entries) if (byId.get(v.id)?.collectMode !== 'site') updateVcenter(v.id, { collectMode: 'site' });
+  return { ok: true, assigned: [...want], added, removed, agent: st.agent };
+}
+
+/** 화면용 상태. 수집 프로세스 응답 여부는 probe 로(비동기 — 라우트가 붙인다). 비밀은 싣지 않는다. */
+export function localCollectorStatus() {
+  const st = collectorDirState();
+  const reg = loadRegistry();
+  let assigned = new Set(); let assignedError = null;
+  if (st.ok) { try { assigned = new Set(collectorVcenterIds(st.dir)); } catch (e) { assignedError = e.message; } }
+  const inv = new Map(listInventory().map((x) => [String(x.vcenterId), x]));
+  return {
+    configured: st.ok, reason: st.ok ? null : st.reason, dir: st.dir, agent: st.agent || null, port: st.port || null, assignedError,
+    vcenters: reg.map((v) => {
+      const i = inv.get(String(v.id));
+      return {
+        id: v.id, name: v.name, enabled: v.enabled !== false, collectMode: v.collectMode === 'site' ? 'site' : 'direct',
+        assigned: assigned.has(v.id),
+        pushAgent: i?.agent || null, pushAt: i?.pushAt || i?.at || null, hosts: i?.hosts ?? null, vms: i?.vms ?? null,
+      };
+    }),
+  };
+}
+
+/** 수집 프로세스가 응답하는지(루프백 /api/health · 2초). */
+export async function probeLocalCollector(port, { fetchImpl = globalThis.fetch } = {}) {
+  if (!port) return { ok: false, reason: '포트를 모릅니다' };
+  try {
+    const r = await fetchImpl(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2_000) });
+    if (!r.ok) return { ok: false, reason: `HTTP ${r.status}` };
+    const j = await r.json().catch(() => ({}));
+    return { ok: true, version: typeof j?.version === 'string' ? j.version.slice(0, 40) : null, vcenters: Number(j?.vcenters) || 0, vms: Number(j?.vms) || 0 };
+  } catch (e) { return { ok: false, reason: String(e?.name === 'TimeoutError' ? '2초 안에 응답 없음' : e?.message || e).slice(0, 120) }; }
+}
