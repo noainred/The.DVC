@@ -24,12 +24,12 @@ function TopTable({ title, rows, note }) {
       <div style={{ fontWeight: 700, margin: '10px 0 4px' }}>{title}</div>
       {note && <div className="muted" style={{ fontSize: 11.5, marginBottom: 4 }}>{note}</div>}
       {rows?.length ? (
-        <STable className="table" minWidth={520}>
+        <STable className="table" minWidth={340}>
           <thead><tr><th>이름</th><th>시간</th><th>바쁨 대비</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.name}>
               <td style={{ overflowWrap: 'anywhere' }}>{r.name}{r.leaf && r.leaf !== r.name ? <div className="muted" style={{ fontSize: 11 }}>가장 안쪽 {r.leaf}</div> : null}</td>
-              <td data-sort={r.ms}>{r.ms.toLocaleString()}ms</td>
+              <td data-sort={r.ms} style={{ whiteSpace: 'nowrap' }}>{r.ms.toLocaleString()}ms</td>
               <td data-sort={r.pct ?? ''}>{pctText(r.pct)}</td>
             </tr>
           ))}</tbody>
@@ -154,8 +154,8 @@ export default function PerfCpuTab({ d, reload }) {
         <b> 시작한 기능</b>은 각 표본의 호출 스택에서 가장 바깥의 포탈 코드(폴러 · 라우트)이고, <b>모듈 · 함수</b>는 그 순간 실제로 돌던 곳입니다.
       </div>
       {(cp.items || []).length ? (
-        <STable className="table" minWidth={900}>
-          <thead><tr><th>시각</th><th>사유</th><th>길이</th><th>메인 바쁨</th><th>GC</th><th>프로세스 합</th><th>가장 많이 쓴 기능</th><th>가장 뜨거운 함수</th></tr></thead>
+        <STable className="table" minWidth={640}>
+          <thead><tr><th>시각</th><th>사유</th><th>길이</th><th>메인 바쁨</th><th>GC</th><th>가장 많이 쓴 기능 · 가장 뜨거운 함수</th></tr></thead>
           <tbody>{cp.items.map((x) => (
             <tr key={x.id} onClick={() => open(x.id)} style={{ cursor: 'pointer', background: sel?.id === x.id ? 'rgba(96,165,250,.12)' : undefined }}>
               <td data-sort={x.at}>{when(x.at)}</td>
@@ -163,9 +163,10 @@ export default function PerfCpuTab({ d, reload }) {
               <td data-sort={x.seconds}>{x.seconds}초</td>
               <td data-sort={x.busyPct ?? ''}>{pctText(x.busyPct)}</td>
               <td data-sort={x.gcPct ?? ''}>{pctText(x.gcPct)}</td>
-              <td data-sort={x.cpu?.cpuPct ?? ''}>{pctText(x.cpu?.cpuPct)}</td>
-              <td style={{ overflowWrap: 'anywhere' }}>{x.topOwner ? `${x.topOwner.name} ${pctText(x.topOwner.pct)}` : '—'}</td>
-              <td style={{ overflowWrap: 'anywhere' }}>{x.topFunction ? `${x.topFunction.name} ${pctText(x.topFunction.pct)}` : '—'}</td>
+              <td style={{ overflowWrap: 'anywhere' }} data-sort={x.topOwner?.pct ?? ''}>
+                {x.topOwner ? `${x.topOwner.name} ${pctText(x.topOwner.pct)}` : '—'}
+                {x.topFunction ? <div className="muted" style={{ fontSize: 11 }}>{x.topFunction.name} {pctText(x.topFunction.pct)}</div> : null}
+              </td>
             </tr>
           ))}</tbody>
         </STable>
@@ -174,7 +175,7 @@ export default function PerfCpuTab({ d, reload }) {
       {sel && (
         <div style={{ marginTop: 10, minWidth: 0 }}>
           <div style={{ fontWeight: 700 }}>{when(sel.at)} · {reasonText(sel.reason)} {sel.seconds}초 — {profileHeadline(sel)}</div>
-          <div className="muted" style={{ fontSize: 11.5 }}>표본 {unitText(sel.samples, '개', { fmt: (n) => Number(n).toLocaleString() })} · 벽시계 {unitText(sel.wallMs, 'ms', { fmt: (n) => Number(n).toLocaleString() })} · 바쁜 시간 {unitText(sel.busyMs, 'ms', { fmt: (n) => Number(n).toLocaleString() })} · (program) {pctText(sel.programPct)}</div>
+          <div className="muted" style={{ fontSize: 11.5 }}>그때 프로세스 합 {pctText(sel.cpu?.cpuPct)}(메인 {pctText(sel.cpu?.mainPct)} · libuv {pctText(sel.cpu?.libuvPct)} · 그 밖 {pctText(sel.cpu?.otherPct)}) · 표본 {unitText(sel.samples, '개', { fmt: (n) => Number(n).toLocaleString() })} · 벽시계 {unitText(sel.wallMs, 'ms', { fmt: (n) => Number(n).toLocaleString() })} · 바쁜 시간 {unitText(sel.busyMs, 'ms', { fmt: (n) => Number(n).toLocaleString() })} · (program) {pctText(sel.programPct)}</div>
           <TopTable title="시작한 기능(가장 바깥 포탈 코드)" rows={sel.owners} note="이 기능이 시작한 작업이 쓴 시간의 합입니다(그 아래 라이브러리 · Node 내부 포함)." />
           <TopTable title="모듈(자기 시간)" rows={sel.modules} />
           <TopTable title="함수(자기 시간)" rows={sel.functions} />

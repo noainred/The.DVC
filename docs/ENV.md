@@ -1,6 +1,6 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **791개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **798개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
 - 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-15)
@@ -12,7 +12,7 @@
 > (`docs/rules/storage.md` '스토리지 폴러 주기는 중앙 배포값' 참조).
 
 
-## 공용 유틸 (39)
+## 공용 유틸 (43)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -31,6 +31,10 @@
 | `EXPORT_LOCK_MAX_MS` | `1800000(30분 — 1분~6시간)` |  | util/exportBusy.js |
 | `GZIP_MIN_BYTES` | `1024` |  | util/compress.js |
 | `LINKCHECK_TZ_OFFSET_MIN` |  |  | util/dayKey.js |
+| `LISTEN_HOST` |  |  | config.js, util/httpsServer.js |
+| `LOAD_GOVERNOR` | `기본 아님('0' 일 때만 적용)` |  | util/loadGovernor.js |
+| `LOAD_GOVERNOR_OVERLOAD_PCT` | `90` |  | util/loadGovernor.js |
+| `LOCAL_COLLECTOR` | `''` |  | config.js, util/httpsServer.js |
 | `LOOP_LAG_INTERVAL_MS` | `30000` |  | util/loopLag.js |
 | `LOOP_LAG_MONITOR` | `기본 적용('0' 로 끄기)` |  | perf/monitor.js, util/loopLag.js |
 | `LOOP_LAG_WARN_MS` | `500` |  | util/loopLag.js |
@@ -56,7 +60,7 @@
 | `WAN_TLS_CA_FILE` | `''` | ✅ | util/resilientFetch.js |
 | `WAN_TLS_INSECURE` | `기본 적용('true' 로 끄기)` | ✅ | util/resilientFetch.js |
 
-## 공통 (256)
+## 공통 (259)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -125,6 +129,7 @@
 | `CONTENTION_SAMPLES` | `15` |  | config.js |
 | `CONTENTION_SCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `CORS_ORIGINS` | `''` |  | index.js |
+| `CPU_CLK_TCK` | `100` |  | perf/cpuUsage.js |
 | `CSP` | `기본 아님('off' 일 때만 적용)` |  | index.js |
 | `CURUSER_ACTIVITY_MAX` | `500` |  | curuser/activityLog.js |
 | `CURUSER_COUNT_CACHE_MS` | `60000` |  | curuser/db.js |
@@ -189,6 +194,7 @@
 | `LINKCHECK_COUNT_CACHE_MS` | `60000` |  | linkcheck/db.js |
 | `LINKCHECK_DETAIL_MAX` | `8000` |  | linkcheck/db.js |
 | `LINKCHECK_ENABLED` | `''` |  | linkcheck/settings.js |
+| `LOCAL_COLLECTOR_DIR` |  |  | localCollector/assign.js |
 | `LOGANALYSIS_LIVE` | `'1'` |  | loganalysis/live.js |
 | `MOCK_SCALE` | `1` |  | mock/generator.js |
 | `OME_POWER_DURATION` | `0` | ✅ | config.js |
@@ -239,6 +245,7 @@
 | `SNAPHIST_DB_PATH` |  |  | snaphist/db.js |
 | `SNAPHIST_HOUR` | `3` |  | snaphist/poller.js |
 | `SNAPHIST_RETENTION_DAYS` |  |  | snaphist/db.js |
+| `STALL_RESTART_MIN` |  |  | perf/stallWatch.js |
 | `STALL_WATCH` | `기본 아님('0' 일 때만 적용)` |  | perf/stallWatch.js |
 | `STALL_WATCH_HEAP_WARN_PCT` | `85` |  | perf/stallWatch.js |
 | `STALL_WATCH_MS` | `10000` |  | perf/stallWatch.js |
@@ -980,4 +987,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 791
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 798

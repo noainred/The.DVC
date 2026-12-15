@@ -206,6 +206,17 @@ journalctl -u vmware-portal --since "-2h" | grep -E "loop-lag|stallwatch" | tail
     <li>‘설정 › 서버 성능 측정’ 의 ELU 추이가 상시 높은지 · 주기적으로 솟는지도 범위를 좁힙니다.</li>
   </ul>
   <p class="note">이 출력이 있으면 R1 을 기다리지 않고 3층의 대상을 먼저 좁힐 수 있습니다. 상세 근거와 재현 방법은 저장소 <code>docs/design/cpu-stability/README.md</code>.</p>
+
+  <h2>6. 구현 결과 (v3.91.0 · 2026-12-16)</h2>
+  <div class="lead">
+    <ul>
+      <li><strong>운영 규모 갱신</strong> — VM 약 8,000 · 물리 서버 약 2,000 + 스토리지 · 네트워크 장비 · 동시 사용자 약 20명. 같은 방법으로 다시 잰 값(VM 8,366 · ESXi 744): 유휴 8.3%(메인 3.0%) · 동시 사용자 20명 9.6%(메인 5.5%) — 목으로는 여전히 재현되지 않습니다.</li>
+      <li><strong>R1 관측 · R2 과부하 보호</strong> — 제안대로 구현했습니다(설정 › 서버 성능 측정 › CPU 탭 · 서비스 점검 '과부하 보호' 행).</li>
+      <li><strong>R3 는 B(로컬 수집 프로세스)</strong> — 사용자 선택. A(시계열 쓰기 워커)는 정상 상태 적재가 한 코어의 0.06% 로 측정돼 하지 않았습니다(처음 본 37.8% 는 데모 이력 백필 — 정정).</li>
+      <li><strong>개발 중 발견한 위험</strong> — CPU 프로파일마다 워커를 만들고 끝내면 부하 시 프로세스 전체가 SIGABRT 로 죽었습니다(10회 중 4회 · Node 22 코어 경합). 워커를 상주 하나로 바꿔 동시 16회 0회.</li>
+      <li><strong>확인하지 못한 것</strong> — 실제 vCenter 데이터의 루프백 push(이 환경에 vCenter 없음) · 실제 업그레이드 뒤 수집 프로세스 재시작 · Rocky Linux 실설치.</li>
+    </ul>
+  </div>
 </main>
 </body>
 </html>
