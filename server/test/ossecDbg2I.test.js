@@ -19,6 +19,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { libSigText } from './_libSigs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const INSTALL = fs.readFileSync(path.join(ROOT, 'packaging/offline/install.sh'), 'utf8');
@@ -70,7 +71,7 @@ function snap(dir) {
 
 const SWAP = region('# 2) Runtime', '# 4) Config');
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
-const SWAP_RUN = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${SWAP}`;
+const SWAP_RUN = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${libSigText(fs.readFileSync(path.join(ROOT, 'packaging/offline/release-verify-lib.sh'), 'utf8'))}${SWAP}`;   // 반증 13회차 I: 교체 구간은 lib 의 신호 표를 쓴다(_libSigs.js)
 const T = 1764900000;
 /** 옛 런타임 · 앱이 있는 설치 폴더 + 새 꾸러미 + 설치 폴더 밖의 피해 폴더 */
 function env({ withOld = true } = {}) {

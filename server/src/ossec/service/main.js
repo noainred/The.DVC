@@ -18,6 +18,7 @@
  * 이 서비스는 옛 코드로 계속 돌 수 있으므로, 디스크의 판(package.json)을 1분마다 보고 **판이 바뀌면 스스로 끝낸다** — systemd
  * (Restart=always)가 새 코드로 다시 띄운다(PartOf 가 자동 재시작에도 퍼지는지에 기대지 않는다 · 데모 자식은 포탈이 다시 띄운다).
  * 이미 다른 보안 서비스가 돌고 있으면 끝 코드 3 으로 끝난다(단위는 RestartPreventExitStatus=3 — 같은 서비스를 둘 띄우지 않게).
+ * 3 은 **소켓에 살아 있는 서비스가 답할 때만**이다 — 시작 표지를 잡지 못한 시한 · 그 밖의 시작 실패는 1(단위 · 감독기가 다시 띄운다 — 반증 11회차 S11-3).
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -27,13 +28,16 @@ import { atomicWriteFileSync } from '../../util/atomicWrite.js';
 import { envPositive, ENV_INT_MAX } from '../../util/envNumber.js';
 import { isMainModule, isEntryPath } from '../../util/isMainModule.js';
 import { socketPathFor, ensureToken, parseRequest, readLine, responseLine, REQUEST_MAX_BYTES, ossecDirOf } from '../rpc.js';
-import { openOssecDb } from './db.js';
+import { openOssecDb, openOssecReadDb } from './db.js';
 import { readAppVersion } from '../appVersion.js';
 import { createHandlers, LIFE_REJUDGE_CHECK_MS } from './handlers.js';
 import { RUN_VC_PARALLEL, CONFIG_RANGES } from '../config.js';
 import { startStallWatch } from './stallWatch.js';
+import { withStartLock } from './startLock.js';
 
 export { readAppVersion };
+// 시작 표지(반증 11회차 S11-3 — 쥔 프로세스 확인 · 시한 끝 코드 1)는 startLock.js 하나 — 시험 · 예전 부르는 쪽을 위해 여기서도 내보낸다
+export { withStartLock, pidAlive, START_LOCK_NAME, START_LOCK_OWNER, START_LOCK_STALE_MS, START_LOCK_WAIT_MS } from './startLock.js';
 const APP = readAppVersion() || '';
 /**
  * 연결 상한(계약 C1 · 반증 10회차 S10-1 — 재현: 동시 적재 64 에서 회차가 거짓 '응답 없음' 으로 멈췄다).
@@ -81,31 +85,6 @@ export function createDiag({ log = console, now = () => Date.now(), conn = null 
   };
 }
 
-/**
- * 시작 표지(남긴 것 4 · 반증 10회차 재현: 죽은 소켓이 남은 채 서비스 둘이 같은 순간 뜨면 20번 중 6번 둘 다 떴다).
- * 폴더 안의 표지 폴더를 mkdir 한 번으로 **잡은 쪽만** 토큰 확인 · 남은 소켓 확인 · 지우기 · 듣기를 하고 놓는다 — 확인과 지우기 사이에 남의 새 소켓을 지우지 않게.
- * 잡은 채 죽은 표지는 START_LOCK_STALE_MS 뒤 남은 것으로 보고 치운다(이름을 바꿔 치움 — 같은 표지를 둘이 치우지 않게). 기다림은 START_LOCK_WAIT_MS 까지.
- */
-export const START_LOCK_NAME = 'start.lock';
-export const START_LOCK_STALE_MS = 30_000;
-export const START_LOCK_WAIT_MS = 10_000;
-export async function withStartLock(dir, fn, { now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  const lockDir = path.join(dir, START_LOCK_NAME);
-  const t0 = now();
-  for (;;) {
-    try { fs.mkdirSync(lockDir, { mode: 0o700 }); break; } catch (e) { if (e?.code !== 'EEXIST') throw e; }
-    let st = null;
-    try { st = fs.statSync(lockDir); } catch { continue; }   // 방금 풀렸다 — 다시 잡아 본다
-    if (now() - st.mtimeMs > START_LOCK_STALE_MS) {
-      const gone = `${lockDir}.stale-${process.pid}-${now()}`;
-      try { fs.renameSync(lockDir, gone); fs.rmdirSync(gone); } catch { /* 다른 쪽이 먼저 치웠다 */ }
-      continue;
-    }
-    if (now() - t0 > START_LOCK_WAIT_MS) throw Object.assign(new Error(`보안 서비스 시작 표지(${lockDir})를 ${Math.round(START_LOCK_WAIT_MS / 1000)}초 안에 잡지 못했습니다 — 다른 보안 서비스가 시작 중입니다`), { code: 'already-running' });
-    await sleep(25);
-  }
-  try { return await fn(); } finally { try { fs.rmdirSync(lockDir); } catch { /* 이미 없음 */ } }
-}
 const NONCE32_RE = /^[0-9a-f]{32}$/;   // 통신 요청 표지(rpc.js callService — 16바이트 hex)
 /** 오류 응답에 되돌릴 요청 표지 — 요청을 다 읽었으면 그 표지, 검사 단계 오류면 오류에 붙은 표지(e.nonce · 32hex), 그 밖은 빈 표지. */
 export function replyNonceOf(reqNonce, err) {
@@ -164,11 +143,17 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   fs.mkdirSync(dir, { recursive: true, mode: dirMode });
   if (process.platform !== 'win32') { try { fs.chmodSync(dir, dirMode); } catch { /* 이미 있는 폴더 — 소켓 · 토큰 권한이 다음 방어 */ } }
   const db = await openOssecDb(dbFile);
+  // 큰 조회의 읽기 연결(반증 12회차 S12-4 — 조회 한 번을 한 스냅샷으로 감싸 쪽마다 읽고 양보한다 · handlers.js queryAsync)
+  let readDb;
+  try { readDb = await openOssecReadDb(dbFile); } catch (e) { try { db.close(); } catch { /* 이미 닫힘 */ } throw e; }
+  const closeDbs = () => { for (const d of [readDb, db]) { try { d.close(); } catch { /* 이미 닫힘 */ } } };
   const dbBytes = () => { let n = 0; for (const f of [dbFile, `${dbFile}-wal`]) { try { n += fs.statSync(f).size; } catch { /* 없음 */ } } return n; };
   // 연결 수(health.conn — 관리자 판본) · 진단
   const conn = { max: maxConn, open: 0, waiting: 0, peakOpen: 0, peakWaiting: 0, waited: 0, refused: 0, waitTimeouts: 0, readFails: 0, lastRefusedAt: null };
   const diag = createDiag({ log, now: () => Date.now(), conn });
-  const h = createHandlers({ db, now, app: APP, startedAt: now(), dbBytes, diag });
+  const h = createHandlers({ db, readDb, now, app: APP, startedAt: now(), dbBytes, diag });
+  // 호출 → 처리기. 큰 조회는 양보 판(queryAsync — 조각 + 시간 양보 · 스냅샷)으로, 나머지는 그대로(작다 · 동기)
+  const callOf = (name) => (name === 'query' ? h.queryAsync : h[name]);
   const socketPath = socketPathFor(dir);
   let token = null;
 
@@ -176,12 +161,12 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   const queue = [];         // 상한을 넘어 기다리는 연결 { sock, timer } — 받기를 멈춘 채
   const handle = (sock) => {
     let callName = '';
-    readLine(sock, { maxBytes: REQUEST_MAX_BYTES, timeoutMs: readMs }).then((line) => {
+    readLine(sock, { maxBytes: REQUEST_MAX_BYTES, timeoutMs: readMs }).then(async (line) => {
       let res; let nonce = '';
       try {
         const req = parseRequest(line, { token, now: Date.now(), seen });   // 통신 시각 검사는 실제 시계(판정 시계 now 는 시험이 바꾼다)
         nonce = req.nonce; callName = req.call;
-        res = { ok: true, result: h[req.call](req.args) ?? null };
+        res = { ok: true, result: (await callOf(req.call)(req.args)) ?? null };
       } catch (e) {
         // 본문을 푼 뒤의 검사 오류(모르는 호출 · args 형식 · 되보내기 · 시각 폭)는 rpc.js 가 요청 표지(e.nonce)를 붙인다 — 그것으로 답해야
         // 포탈이 원래 코드로 받는다(빈 표지면 '다른 요청의 응답' → 503 응답 없음으로 보였다 — dbg1 f1-5). 표지 형식이 아니면 지금처럼 빈 표지.
@@ -260,7 +245,7 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
       });
       if (process.platform !== 'win32') { try { fs.chmodSync(socketPath, shared ? 0o660 : 0o600); } catch { /* 폴더 권한이 1차 방어 */ } }
     });
-  } catch (e) { try { db.close(); } catch { /* 이미 닫힘 */ } throw e; }
+  } catch (e) { closeDbs(); throw e; }
   // 끝날 때 소켓 파일을 지우지 않는다 — Node 의 server.close() 가 **부른 순간** 유닉스 소켓 파일을 스스로 지운다(연결이 열려 있어도 ·
   // 콜백은 연결이 다 끝나야 온다 · v22.23.5 실측 — 시험 S2-5). 콜백에서 경로로 지우면 그 사이 같은 경로로 뜬 새 서비스의 소켓을 지웠고
   // (dbg1 a6), dev · ino 표지는 같은 경로에 새로 만든 소켓이 같은 ino 를 받을 수 있어(반증 R6 의 ext4 실측) 그것을 막지 못했다.
@@ -271,7 +256,7 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   const close = () => new Promise((resolve) => {
     clearInterval(lifeTimer);
     server.close(() => {
-      try { db.close(); } catch { /* 이미 닫힘 */ }
+      closeDbs();
       resolve();
     });
   });

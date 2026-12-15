@@ -17,6 +17,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { libSigText } from './_libSigs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const INSTALL = fs.readFileSync(path.join(ROOT, 'packaging/offline/install.sh'), 'utf8');
@@ -64,7 +65,7 @@ function shellFn(text, name) {
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
 // dbg10 I: vp_enter_child · vp_prefix_parent_ok 는 release-verify-lib.sh 로 옮겼다(uninstall.sh 와 같은 함수 하나) — 구간만 떼어 돌릴 때 그 정의를 붙인다
 const LIBTXT = fs.readFileSync(LIB, 'utf8');
-const SWAP = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${shellFn(LIBTXT, 'vp_enter_child')}\n${region('# 2) Runtime', '# 4) Config')}`;
+const SWAP = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${shellFn(LIBTXT, 'vp_enter_child')}\n${libSigText(LIBTXT)}${region('# 2) Runtime', '# 4) Config')}`;   // 반증 13회차 I: 교체 구간은 lib 의 신호 표를 쓴다(_libSigs.js)
 // 사용자 결정 D1(dbg10): 위 길 판정은 install.sh 맨 앞(서명 확인 · 계정 단계 전)으로 옮겼다 — 그 블록을 그대로 꺼내 구간 앞에 붙인다
 const GATE = (() => { const a = INSTALL.indexOf('\nVP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?\n'); assert.ok(a > 0, '위 길 판정 블록'); return INSTALL.slice(a + 1, INSTALL.indexOf('\nfi\n', a + 1) + 4); })();
 const T = 1764900000;
@@ -217,17 +218,19 @@ test('위 길 판정 — 다른 계정이 바꿀 수 있으면(바로 위 sticky
   }
 });
 
-test('위 길 판정 — install.sh 는 release-verify-lib.sh 가 없으면 아무것도 바꾸기 전에 멈추고, 판정은 서명 확인 · 계정 단계 · 잠금 · 자리 고정보다 앞이다(정적)', () => {
+test('위 길 판정 — install.sh 는 release-verify-lib.sh 가 없으면 아무것도 바꾸기 전에 멈추고, 판정은 잠금 뒤(잠금 아래) · 서명 확인 · 계정 단계 · 자리 고정보다 앞이다(정적)', () => {
   const at = (needle) => { const i = INSTALL.indexOf(needle); assert.ok(i > 0, needle); return i; };
-  const need = at('for VP_E in release-verify-lib.sh vmware-portal.service; do');
+  // 반증 11회차 I L4: 꾸러미 확인 목록은 VP_PKG_FILES 배열 하나(목록 자체는 ossecDbg10I '반증 11회차 L4' 가 build-package.sh 와 대조한다)
+  const need = at('for VP_E in "${VP_PKG_FILES[@]}"; do');
   const src = at('source "$SCRIPT_DIR/release-verify-lib.sh"');
   const chk = at('VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?');
-  const lock = at('vp_install_lock || exit 1');
+  const lock = at('vp_install_lock "$VP_SELF" "${VP_ARGV[@]}" || exit 1');
   const sig = at('if ! verify_release_package "$PREFIX"');
   const user = at('useradd --system --no-create-home --shell /sbin/nologin');
   const real = at('vp_enter_child "${PREFIX##*/}"');
   const work = at('VP_WORK=""');
-  assert.ok(need < src && src < chk && chk < lock && lock < sig && sig < user && user < real && real < work, `순서 ${need} < ${src} < ${chk} < ${lock} < ${sig} < ${user} < ${real} < ${work}`);
+  // 반증 12회차 I: 잠금을 lib 를 읽자마자로 옮겼다(예전: 위 길 판정 뒤) — 위 길 판정은 잠금을 쥔 셸이 다시 실행한 자식이 잠금 아래에서 한 번 한다. 바꾸기 전인 것은 그대로.
+  assert.ok(need < src && src < lock && lock < chk && chk < sig && sig < user && user < real && real < work, `순서 ${need} < ${src} < ${lock} < ${chk} < ${sig} < ${user} < ${real} < ${work}`);
   assert.equal(INSTALL.split('vp_prefix_parent_ok "$PREFIX"').length - 1, 1, '판정은 한 번(교체 구간에서 다시 하지 않는다 — root 전용 길은 판정 뒤에도 그대로)');
   assert.match(GATE, /if \[\[ \$ALLOW_SHARED_PARENT -ne 1 \]\]; then[\s\S]*?exit 1\n  fi/, '기본은 멈춘다');
   assert.match(INSTALL, /--allow-shared-parent\) ALLOW_SHARED_PARENT=1; shift ;;/);
@@ -242,12 +245,16 @@ test('위 길 판정 — install.sh 는 release-verify-lib.sh 가 없으면 아�
 });
 
 /* ── F-2 root 로만 도는 설치 시험을 CI 에서 돌린다 ─────────────────────────────────────────────────── */
-test('F-2 ci.yml — 서버 단위테스트 뒤에 설치 스크립트 시험을 root 로 돌리고 건너뛴 시험이 있으면 실패한다', () => {
+test('F-2 ci.yml — 의존성을 깐 job 안에서 설치 스크립트 시험을 root 로 돌리고 건너뛴 시험이 있으면 실패한다', () => {
   const ci = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-  const unit = ci.indexOf('- name: 서버 단위테스트 (node:test)');
+  // v3.87.5: 서버 단위테스트는 샤드 job(server-tests)으로 나갔다 — root 단계는 server-and-web job 의 '의존성 설치' 뒤에 있으면 된다(예전: 같은 job 의 서버 단위테스트 뒤)
+  const job = ci.indexOf('\n  server-and-web:');
+  const after = ci.slice(job + 1).search(/\n  [A-Za-z0-9_-]+:\n/);   // 다음 job 머리
+  const jobEnd = after < 0 ? ci.length : job + 1 + after;
+  const deps = ci.indexOf('- name: 의존성 설치', job);
   const a = ci.indexOf('- name: 설치 스크립트 시험 — root 로');
   const next = ci.indexOf('\n      - ', a + 1);
-  assert.ok(unit > 0 && a > unit, '서버 단위테스트 단계 뒤에 있다');
+  assert.ok(job > 0 && deps > job && a > deps && a < jobEnd, 'server-and-web job 의 의존성 설치 뒤에 있다');
   const step = ci.slice(a, next);
   assert.match(step, /working-directory: server/);
   assert.match(step, /set -o pipefail/, 'tee 로 받아도 시험 실패가 단계 실패가 된다');

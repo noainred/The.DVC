@@ -110,14 +110,14 @@ export default function GuestAccount() {
 
       {res && (
         <div className="card" style={{ padding: 14 }}>
-          <div className="section-title" style={{ marginTop: 0, fontSize: 15 }}>결과 — 성공 {res.ok} · 실패 {res.fail}</div>
+          <div className="section-title" style={{ marginTop: 0, fontSize: 15 }}>결과 — 성공 {res.ok} · 실패 {res.fail}{res.skipped > 0 ? ` · 건너뜀 ${res.skipped}` : ''}</div>
           <div className="table-wrap" style={{ maxHeight: '44vh' }}>
             <STable><thead><tr><th>VM</th><th>결과</th><th>상세</th></tr></thead>
               <tbody>{(res.results || []).map((r) => (
                 <tr key={r.vmId}>
                   <td><b>{r.name}</b></td>
-                  <td>{r.ok ? <span className="badge green">성공</span> : <span className="badge red">실패</span>}</td>
-                  <td style={{ fontSize: 12 }}>{r.ok ? <span className="muted">{(r.stdout || '').split('\n').slice(-1)[0]}</span> : <span className="badge red" style={{ whiteSpace: 'normal' }}>{r.error}</span>}</td>
+                  <td>{r.ok ? <span className="badge green">성공</span> : r.skipped === true ? <span className="badge gray">건너뜀</span> : <span className="badge red">실패</span>}</td>
+                  <td style={{ fontSize: 12 }}>{r.ok ? <span className="muted">{(r.stdout || '').split('\n').slice(-1)[0]}</span> : <span className={`badge ${r.skipped === true ? 'gray' : 'red'}`} style={{ whiteSpace: 'normal' }}>{r.error}</span>}</td>
                 </tr>
               ))}</tbody></STable>
           </div>

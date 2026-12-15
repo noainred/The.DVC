@@ -362,15 +362,16 @@ test('F2 게스트 조사(작업 계정): 10대 중 3회만 시도 · 작업 정
   // 10회차 D2(세 도구 한 판정 코어 — OS 보안 점검의 점검 R14 규칙): 멈춘 지 30분 안의 수동은 식힌다(잇달아 눌러 30분 안에 3번씩 더 쌓이지 않게) — 예전 기대(바로 3회)에서 바뀜
   await gs.runGuestScanNow(saved.id, { trigger: 'manual' });
   assert.equal(vc.st.guestByUser.get('dom\\scan'), 3, '30분 안 수동은 식힘 — 시도 0');
-  // 30분이 지난 수동은 막지 않는다 — 단 상태 기계는 수동에도 적용(3회에서 다시 멈춤)
+  // 30분이 지난 수동은 막지 않는다 — 12회차(포탈 전체 장부): 그 계정은 어디서도 통한 적이 없고 그 vCenter 에 서로 다른 VM 거부가 이미 3(근거 없음이 이어짐)이라
+  //   수동의 첫 거부에서 다시 멈춘다(예전 기대 3회 → 1회 · 수동 한 번 시도 — authGuard 규칙 3 · 통하면 풀림)
   gs._setAcctClockForTest(() => Date.now() + 31 * 60_000);
   try { await gs.runGuestScanNow(saved.id, { trigger: 'manual' }); } finally { gs._setAcctClockForTest(null); }
-  assert.equal(vc.st.guestByUser.get('dom\\scan'), 6);
+  assert.equal(vc.st.guestByUser.get('dom\\scan'), 4);
 
   // 계정을 고치면(비밀번호 변경) 주기 실행이 스스로 재개된다
   gs.saveGuestScan({ id: saved.id, name: 'LF', type: 'login-fails', vcenterId: 'vc-gs', os: 'all', intervalMin: 1, maxVms: 100, guestUser: 'dom\\scan', guestPass: 'changed' });
   await gs.runGuestScanNow(saved.id, { trigger: 'schedule' });
-  assert.equal(vc.st.guestByUser.get('dom\\scan'), 9, '자격증명이 바뀌면 자동 재개(차단기 3회)');
+  assert.equal(vc.st.guestByUser.get('dom\\scan'), 7, '자격증명이 바뀌면 자동 재개(차단기 3회 — 새 계정 키 · 새 장부)');
 });
 
 test('F2 게스트 조사: 인증과 무관한 실패(도구 미동작)가 끼어도 거부는 연속으로 센다 — 성공으로 세면 10대 전부 로그온한다', async () => {
@@ -380,7 +381,11 @@ test('F2 게스트 조사: 인증과 무관한 실패(도구 미동작)가 끼�
   await seedSnapshot({ vcenters: [{ id: 'vc-gs3', name: 'VC-GS3' }], vms: Array.from({ length: 10 }, (_, i) => vmRow('vc-gs3', i + 1)) });
   const gs = await import('../src/security/guestScanScheduler.js');
   const saved = gs.saveGuestScan({ name: 'LF3', type: 'login-fails', vcenterId: 'vc-gs3', os: 'all', intervalMin: 1, maxVms: 100, guestUser: 'dom\\mix', guestPass: 'bad' });
-  const r = await gs.runGuestScanNow(saved.id, { trigger: 'manual' });
+  // 11회차 R11-M1: 두 도구도 vCenter 안 차례를 섞는다 — 이 시험은 아래 주석의 차례(스냅샷 차례)를 고정해 본다(섞인 차례의 최악은 무관 5대가 셋째 거부 앞에 모두 와
+  //   시도 = 거부 3 + 무관 5 × (요청 + 정리) = 13 — 무관한 실패가 연속을 리셋하지 않는다는 이 시험의 뜻과 다른 수다)
+  gs._setTargetRandomForTest(() => 0.999999);
+  let r;
+  try { r = await gs.runGuestScanNow(saved.id, { trigger: 'manual' }); } finally { gs._setTargetRandomForTest(null); }
   const tried = vc.st.guestByUser.get('dom\\mix');
   // 순서: vm-1 거부(1) · vm-2 무관 · vm-3 거부(2) · vm-4 무관 · vm-5 거부(3) → 끊김. 무관 3회로 워밍업이 끝나도 상한은 임계+동시수−1
   assert.ok(tried < 10, `무관한 실패가 연속 카운터를 리셋하면 전 VM 에 로그온한다(시도 ${tried})`);
@@ -429,15 +434,15 @@ test('F2 OS 판별 스캐너(공용 계정): 주기 실행 3회에서 끊고 계
   // 10회차 D2(세 도구 한 판정 코어 — 점검 R14): 멈춘 지 30분 안의 수동은 식힌다 — 예전 기대(바로 3회)에서 바뀜
   await os2.runOsScanNow('vc-os', { trigger: 'manual' });
   assert.equal(vc.st.guestByUser.get('dom\\osuser'), 3, '30분 안 수동은 식힘 — 시도 0');
-  // 30분이 지난 수동 '지금 스캔' 은 막지 않는다(상태 기계 3회)
+  // 30분이 지난 수동 '지금 스캔' 은 막지 않는다 — 12회차(포탈 전체 장부): 어디서도 통한 적 없는 계정 · 그 vCenter 의 서로 다른 VM 거부 3 이 이어져 첫 거부에서 다시 멈춤(예전 3회 → 1회)
   os2._setAcctClockForTest(() => Date.now() + 31 * 60_000);
   try { await os2.runOsScanNow('vc-os', { trigger: 'manual' }); } finally { os2._setAcctClockForTest(null); }
-  assert.equal(vc.st.guestByUser.get('dom\\osuser'), 6);
+  assert.equal(vc.st.guestByUser.get('dom\\osuser'), 4);
 
   // 공용 계정 비밀번호를 고치면 주기 실행이 재개된다
   writeJson('gpu-guest.json', { vcenters: { 'vc-os': { username: 'dom\\osuser', password: 'changed' } } });
   await os2.runOsScanNow('vc-os', { trigger: 'auto' });
-  assert.equal(vc.st.guestByUser.get('dom\\osuser'), 9, '자격증명이 바뀌면 자동 재개');
+  assert.equal(vc.st.guestByUser.get('dom\\osuser'), 7, '자격증명이 바뀌면 자동 재개(새 계정 키 · 새 장부 — 3회)');
 });
 
 test('F2 OS 판별 스캐너: 인증과 무관한 실패가 끼어도 거부는 연속으로 센다(성공으로 세지 않는다)', async () => {
@@ -447,7 +452,9 @@ test('F2 OS 판별 스캐너: 인증과 무관한 실패가 끼어도 거부는 
   writeJson('gpu-guest.json', { vcenters: { 'vc-os3': { username: 'dom\\osmix', password: 'bad' } } });
   writeJson('os-scan.json', { enabled: true, intervalMin: 5, scope: 'vc-os3', maxVms: 50, concurrency: 4, rescanDays: 0 });
   const os3 = await import('../src/inventory/osScanner.js');
-  const r = await os3.runOsScanNow('vc-os3', { trigger: 'auto' });
+  os3._setTargetRandomForTest(() => 0.999999);   // 11회차 R11-M1: 차례를 섞는다 — 이 시험은 스냅샷 차례로 본다(위 게스트 조사 시험의 주석)
+  let r;
+  try { r = await os3.runOsScanNow('vc-os3', { trigger: 'auto' }); } finally { os3._setTargetRandomForTest(null); }
   const tried = vc.st.guestByUser.get('dom\\osmix');
   assert.ok(tried < 10, `무관한 실패가 연속 카운터를 리셋하면 전 VM 에 로그온한다(시도 ${tried})`);
   assert.equal(r.auth?.breakerTripped?.length, 1, JSON.stringify(r.auth));
