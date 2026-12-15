@@ -29,6 +29,10 @@ test('① npm test 는 미리 불러오기(_isolateConfig.js)를 붙인다', () 
   const pkg = JSON.parse(fs.readFileSync(path.join(SERVER, 'package.json'), 'utf8'));
   assert.match(pkg.scripts.test, /^node --test --import \.\/test\/_isolateConfig\.js /);
   assert.match(pkg.scripts.test, / test\/\*\.test\.js$/);
+  // v3.88.0: CI 는 동시 실행 수를 고정한 test:ci 를 쓴다(러너 CPU 가 줄면 기본값 'CPU − 1' 이 1 이 되어 45 · 75분 시한에 걸렸다) — 같은 격리 import 를 지녀야 한다
+  assert.match(pkg.scripts['test:ci'], /^node --test --import \.\/test\/_isolateConfig\.js /);
+  assert.match(pkg.scripts['test:ci'], / --test-concurrency=\d+ /);
+  assert.match(pkg.scripts['test:ci'], / test\/\*\.test\.js$/);
   // 미리 불러오기 파일은 시험 글롭(*.test.js)에 걸리지 않아야 한다(시험으로 돌면 안 된다)
   assert.doesNotMatch(path.basename(PRELOAD), /\.test\.js$/);
 });
