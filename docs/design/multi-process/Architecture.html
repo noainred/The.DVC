@@ -77,7 +77,7 @@
       <tr><td>스냅샷 크기(VM 5,991)</td><td class="n">17.6MB</td><td>VM 8,000 이면 약 23MB(비례 추정)</td></tr>
       <tr><td>통째로 받을 때 해석 시간</td><td class="n">66~68ms</td><td>VM 11,218 은 130~156ms — 30초마다 받는 쪽이 그만큼 멈춤</td></tr>
       <tr><td>vCenter 단위 조각</td><td class="n">약 3ms</td><td>조각당 0.9MB(추정) — 기존 위임 수집이 이미 이 단위</td></tr>
-      <tr><td>빈 수집 작업자 1개</td><td class="n">216MB · 0.9%</td><td>작업자 9개면 유휴 약 2GB</td></tr>
+      <tr><td>빈 수집 작업자 1개</td><td class="n">216MB · 0.9%</td><td>작업자 10개면 유휴 약 2.2GB</td></tr>
     </tbody>
   </table>
   </div>
@@ -179,7 +179,7 @@
     <div class="card"><div class="k">Q2 · ‘지금 수집’ 버튼</div><p>약 40곳이 수집 함수를 직접 부릅니다. 기존 엣지용 재수집 요청 경로를 쓰고, 없는 영역은 작업자에 전달합니다.</p></div>
     <div class="card"><div class="k">Q3 · 이중 수집 방지</div><p>같은 대상을 둘이 수집하면 계정이 잠길 수 있습니다. 감독이 작업자 PID 를 쥐고 ‘멈춤 확인’ 뒤에만 넘깁니다.</p></div>
     <div class="card"><div class="k">Q4 · 자격증명 사본</div><p>작업자 폴더마다 봉인된 사본이 생깁니다(같은 계정 · 같은 키). 배정에서 빠지면 지웁니다.</p></div>
-    <div class="card"><div class="k">Q5 · 메모리</div><p>작업자 9개면 유휴 약 2GB + 수집 데이터입니다. 필요한 폴러만 켜는 역할 프로필로 줄이고 실측을 화면에 냅니다.</p></div>
+    <div class="card"><div class="k">Q5 · 메모리</div><p>작업자 10개면 유휴 약 2.2GB + 수집 데이터입니다. 필요한 폴러만 켜는 역할 프로필로 줄이고 실측을 화면에 냅니다.</p></div>
     <div class="card"><div class="k">Q6 · 엣지 안의 분리</div><p>엣지의 작업자가 올린 것을 엣지가 중앙으로 다시 올리는 중계가 영역마다 되는지 아직 확인하지 못했습니다(4단계).</p></div>
   </div>
 
@@ -201,7 +201,7 @@
     <ul>
       <li><strong>방식</strong> — 수집을 작업자 프로세스 N개로 옮기고 기존 위임 경로를 재사용.</li>
       <li><strong>감독</strong> — 포탈 내장(화면에서 켬). v3.91 의 별도 단위 방식은 대체.</li>
-      <li><strong>배정</strong> — 자동이 기본(16코어 기본안: vCenter 3 · 물리 서버 4 · 장비 2) + 수동 고정.</li>
+      <li><strong>배정</strong> — 자동이 기본(16코어 기본안: vCenter 4 · 물리 서버 4 · 장비 2) + 수동 고정.</li>
       <li><strong>순서</strong> — 0 재현기 → 1 vCenter → 2 물리 서버 → 3 장비 → 4 엣지 → 5 조건부.</li>
       <li><strong>기본값</strong> — 단계마다 꺼진 채 배포, 운영 확인 뒤 자동으로.</li>
     </ul>
