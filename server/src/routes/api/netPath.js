@@ -33,7 +33,7 @@ import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';
 import * as cdb from '../../cvp/db.js';
 import { switchIndex, uplinkPortsOf, hostPortsOf, normPort, liftChannels } from '../../cvp/topology.js';
 import { parseQuery, subjectsOf, MANY_MACS } from '../../cvp/locate.js';
-import { PARTS_EVERY_MS } from '../../cvp/faults.js';
+import { PARTS_EVERY_MS, EDGE_FULL_REFRESH_MS } from '../../cvp/faults.js';
 import * as fstore from '../../cvp/flow/store.js';
 import { TOP_NODE, TOP_FINE_CENTRAL } from '../../cvp/flow/agg.js';
 import { loadFlowSettings } from '../../cvp/flow/settings.js';
@@ -48,7 +48,8 @@ import { baseOf, hostNamesOf, nameFromMacKey, NAMELESS } from './cvpNet.js';
 import { planRange, nameIndex, nameFor, agentCorps, nodeLabels, agentsWithUnassigned } from './cvpFlow.js';
 import { pathCompute } from './cvpPath.js';
 import {
-  NETPATH_RANGES, partnersOf, hopPorts, portState, pathVerdict, macIndexOf, dropPortsOf, serversOnPort, portKind, groupByCorp, FLEET_PORTS_MAX, corpRel, gapLimit,
+  NETPATH_RANGES, partnersOf, hopPorts, portState, pathVerdict, altSummary, altEndsFor, withAltEnds, macIndexOf, dropPortsOf, serversOnPort, portKind, groupByCorp, FLEET_PORTS_MAX, corpRel, gapLimit,
+  singleHostOf, LATE_START_SHARE, operFreshMs,
 } from '../../netpath/core.js';
 
 const toolsPerm = requirePerm('tools');
@@ -74,6 +75,13 @@ export const BM_NICS_MAX = 32;
  *   부품 주기 × 3(cvp/client.js L2CFG_TTL_MS). ⚠ 엣지가 보낸 표는 그 엣지의 부품 주기로 읽는다 — 엣지가 주기를 늘렸으면 이 문턱이 이르다(추정 · 남는 한계).
  */
 export const MAC_STALE_MS = 3 * PARTS_EVERY_MS;
+/** MAC 표가 오래됐다고 보는 나이 — 엣지가 보낸 표는 바뀌지 않으면 전량 갱신 주기마다만 다시 오므로 그만큼 넓힌다(partsFresh 와 같은 여유 · 반증 3회차 N5 · 점검 B3-1).
+ *   ⚠ 엣지만 부품 주기(CVP_PARTS_EVERY_MS)를 늘렸으면 중앙은 그 값을 몰라 여전히 일찍 '오래됨' 이라 말할 수 있다(partsFresh 와 같은 정직 기록). */
+export const macStaleAfterMs = (viaEdge) => MAC_STALE_MS + (viaEdge ? EDGE_FULL_REFRESH_MS : 0);
+/** 링크 상태 신선도는 netpath/core.js operFreshMs 하나(경로 끝 고르기와 같이 쓴다 — 다시 내보낸다). */
+export { operFreshMs };
+/** 엣지가 보낸 포트 표본의 전송 지연 여유 — 중앙은 엣지 push 주기(기본 5분)만큼 늦게 받는다. 꼬리 유예 · 끝 공백 문턱에 더한다(엣지 push 주기를 바꿨으면 중앙은 모른다 — 넉넉히 10분). */
+export const EDGE_PUSH_SLACK_MS = 10 * 60_000;
 const rangeOf = (req) => (Object.hasOwn(NETPATH_RANGES, req.query.range) ? req.query.range : '24h');
 const dcName = () => { try { return new Map(listDatacenters().map((d) => [String(d.id), String(d.name || d.id)])); } catch { return new Map(); } };
 const corpIdOfVc = (vc) => { try { return String(datacenterOfVcenter(vc) || ''); } catch { return ''; } };
@@ -305,12 +313,15 @@ function guestFront(subject, sinceMs) {
   }
   const lim = gapLimit(sinceMs, prevTs != null && lastTs != null && lastTs > prevTs ? lastTs - prevTs : null);
   const tailGap = lastTs != null && lastTs >= since && lim != null && now - lastTs > lim;
+  // 점검 B3-3: 문턱은 스캔 주기를 따라 커져 하루 주기 스캔 · 24시간 창이면 꼬리 공백이 영영 잡히지 않았다 — 주기와 상관없이 마지막 스캔 뒤 구간이 창의 10% 를 넘으면
+  //   그 길이를 싣는다(화면이 '마지막 스캔까지는 — 그 뒤 n시간은 모릅니다' 로 말한다 · 색은 주기 밖인가(scanTailGap)로)
+  const tailMs = lastTs != null && lastTs >= since ? now - lastTs : null;
   const partialCmp = seen && seen.compared === false && (seen.comparedIfaces ?? 0) > 0;
   return {
     scanned: !!seen || rows.length > 0, scanIfaces: seen?.ifaces ?? 0, lastScanTs: lastTs,
     ...(seen && lastTs != null && lastTs < since && !rows.length ? { noScanInWindow: true } : {}),
     compared: seen ? seen.compared : rows.length ? true : null, ...(partialCmp ? { comparedIfaces: seen.comparedIfaces } : {}),
-    ...(tailGap ? { scanTailGap: true } : {}), ...(!seen && rows.length ? { stateUnread: true } : {}),
+    ...(tailGap ? { scanTailGap: true } : {}), ...(tailMs != null && tailMs > sinceMs * LATE_START_SHARE ? { scanTailMs: tailMs } : {}), ...(!seen && rows.length ? { stateUnread: true } : {}),
     ifaces: [...by.values()].sort((a, b) => (b.drop + b.err) - (a.drop + a.err)),
   };
 }
@@ -475,7 +486,7 @@ export function registerNetPath(api) {
       const noteDev = (d) => { if (d && !devs.has(d)) { const [a, c, k] = d.split('\u0000'); devs.set(d, { agent: a, cvpId: c, key: k }); } };
       for (const p of r.internal.paths) for (const h of p) noteDev(h.dev);
       for (const h of r.internal.bSide || []) noteDev(h.dev);
-      for (const e of r.internal.ends) if (e) noteDev(e.dev);
+      for (const e of r.internal.ends) if (e) { noteDev(e.dev); for (const a of e.alts || []) noteDev(a.dev); }
       const pr = devs.size ? await cdb.portRowsOf([...devs.values()], { limit: 50_000 }) : { rows: [] };
       if (pr.unavailable) return { status: 503, body: DB_DOWN };
       hx.check();
@@ -483,7 +494,7 @@ export function registerNetPath(api) {
       for (const row of pr.rows || []) {
         const dk = devKey(row.agent, row.cvpId, row.key);
         stored.set(`${dk}\u0000${normPort(row.port)}`, row.port);
-        operOf.set(`${dk}\u0000${normPort(row.port)}`, row.oper);
+        operOf.set(`${dk}\u0000${normPort(row.port)}`, { oper: row.oper, ts: numOrNull(row.ts), edge: String(row.agent ?? '') !== '' });
         if (row.lag) {
           const lk = `${dk}\u0000${normPort(row.lag)}`; if (!members.has(lk)) members.set(lk, []); members.get(lk).push(row.port);
           chanOf.set(`${dk}\u0000${normPort(row.port)}`, row.lag);
@@ -503,7 +514,7 @@ export function registerNetPath(api) {
       const hp = hopPorts({
         paths: r.internal.paths.map((p) => p.map((h) => ({ dev: h.dev, inPort: h.inPort && realName(h.dev, h.inPort), outPort: h.outPort && realName(h.dev, h.outPort) }))),
         bSide: r.internal.bSide ? r.internal.bSide.map((h) => ({ dev: h.dev, inPort: h.inPort && realName(h.dev, h.inPort), outPort: h.outPort && realName(h.dev, h.outPort) })) : null,
-        ends: r.internal.ends.map((e) => (e ? { dev: e.dev, port: realName(e.dev, e.port) } : null)),
+        ends: r.internal.ends.map((e) => (e ? { dev: e.dev, port: realName(e.dev, e.port), ...(e.alts ? { alts: e.alts.map((a) => ({ dev: a.dev, port: realName(a.dev, a.port) })) } : {}) } : null)),
       }, groupOf);
       const sinceMs = NETPATH_RANGES[range];
       // 포트당 표본 상한 = 창 ÷ 최소 수집 주기(1분) + 여유 — 7일이면 1만여 행. 덩어리마다 양보한다(한 번에 여러 포트 × 1만 행을 동기로 읽지 않는다 —
@@ -511,23 +522,41 @@ export function registerNetPath(api) {
       const limit = Math.ceil(sinceMs / CVP_LIMITS.intervalMs.min) + 60;
       const step = limit > 2000 ? 1 : 2;
       const winNow = Date.now(); const winFrom = winNow - sinceMs;
+      // 원시 표본 보관일보다 긴 창이면 보관된 만큼만 더했다(밝힌다)
+      let keepDays = null; let intervalMs = null;
+      try { const cs = loadCvpSettings(); keepDays = numOrNull(cs?.rawRetentionDays); intervalMs = numOrNull(cs?.intervalMs); } catch { keepDays = null; }
       const sums = new Map();
       const yy = createYielder(15);
       for (let i = 0; i < hp.ports.length; i += step) {
+        // 옛 행 추정 상한은 이웃 간격으로(portWindowSums — 지금 설정 주기를 바닥으로 쓰면 주기를 늘린 뒤 옛 공백을 덮었다 · 반증 5회차 E5 · 상한으로 쓰면 주기를 줄인 뒤
+        //   정상 옛 행이 '기간 일부' 가 됐다 · 반증 8회차 H1)
         const part = hp.ports.slice(i, i + step).map((p) => { const [a, c, k] = p.dev.split('\u0000'); return { agent: a, cvpId: c, key: k, port: p.port }; });
         const m = await cdb.portWindowSums(part, { sinceMs, limit, span: true, now: winNow });
         for (const [k, v] of m) sums.set(k, v);
         await yy(); hx.check();
       }
-      // 원시 표본 보관일보다 긴 창이면 보관된 만큼만 더했다(밝힌다)
-      let keepDays = null; let intervalMs = null;
-      try { const cs = loadCvpSettings(); keepDays = numOrNull(cs?.rawRetentionDays); intervalMs = numOrNull(cs?.intervalMs); } catch { keepDays = null; }
       const clipped = keepDays != null && keepDays * 86_400_000 < sinceMs ? { keepDays } : null;
       // 판정 창 — 간격은 이 노드가 모은 포트(agent '')만 설정 주기, 엣지가 보낸 포트는 그 엣지 주기를 몰라 표본 간격 중앙값(portState) ·
       //   포트 표의 링크 상태(oper)를 함께 넘긴다(표본이 없고 링크가 내려갔으면 'down' — 점검 A N3)
-      const winOf = (dev, port) => ({ since: winFrom, span: sinceMs, intervalMs: dev.split('\u0000')[0] === cdb.LOCAL_AGENT ? intervalMs : null,
-        oper: operOf.get(`${dev}\u0000${normPort(port)}`) ?? null });
-      const one = (dev, port) => portState(sums.get(`${dev}\u0000${port}`), winOf(dev, port));
+      //   링크 상태는 **지금** 기준으로 신선한 포트 행일 때만 믿는다(operFreshMs — 반증 4회차 · 점검 A4-3 · B4-3: 창 시작 기준이면 7일 창에서 6일 묵은 oper 를 '지금' 이라 했다).
+      //   member = 살아 있는 묶음의 멤버(묶음 자체가 아닌 · 같은 묶음에 지금 올라온 물리 포트가 있다) — down 제외(대역폭만 줄었다)는 그때만.
+      //   묶음이 통째로 내려갔으면 멤버도 linkDown(반증 4회차 D3 · 점검 A4-1 · B4-1: LACP 로 붙은 서버의 묶음 전체가 내려가도 초록이었다).
+      const operAt = (dev, port) => {
+        const o = operOf.get(`${dev}\u0000${normPort(port)}`);
+        return o && o.ts != null && o.ts >= winNow - operFreshMs(intervalMs, o.edge) ? o.oper : null;
+      };
+      const hasSamples = (dev, port) => (numOrNull(sums.get(`${dev}\u0000${port}`)?.samples) ?? 0) > 0;
+      const memberAlive = (dev, port) => {
+        const np = normPort(port);
+        const ch = chanOf.get(`${dev}\u0000${np}`);
+        if (!ch || isChannel(dev, port)) return false;
+        const phys = members.get(`${dev}\u0000${normPort(ch)}`) || [];
+        // 살아 있음 = 지금 올라온(신선한 oper up) 물리 멤버가 있다 · 링크 상태를 모르면(오래된 행) 창 안 표본이 있는 멤버를 산 것으로 본다
+        return phys.some((m) => { const o = operAt(dev, m); return o === 'up' || (o == null && hasSamples(dev, m)); });
+      };
+      const winOf = (dev, port, member) => ({ since: winFrom, span: sinceMs, intervalMs: dev.split('\u0000')[0] === cdb.LOCAL_AGENT ? intervalMs : null,
+        oper: operAt(dev, port), member, tailSlackMs: dev.split('\u0000')[0] === cdb.LOCAL_AGENT ? 0 : EDGE_PUSH_SLACK_MS });
+      const one = (dev, port) => portState(sums.get(`${dev}\u0000${port}`), winOf(dev, port, memberAlive(dev, port)));
       const stOf = (dev, port) => (port ? one(dev, realName(dev, port)) : null);
       const groupSt = (dev, port) => (port ? groupOf(dev, realName(dev, port)).map((mb) => ({ port: mb, st: one(dev, mb), ...(isChannel(dev, mb) ? { channel: true } : {}) })) : []);
       const annot = (hDev, hBody) => {
@@ -545,31 +574,83 @@ export function registerNetPath(api) {
       const paths = body.paths.map((p, i) => ({ ...p, hops: p.hops.map((h, j) => annot(r.internal.paths[i][j], h)) }));
       const bSide = body.bSide && r.internal.bSide ? body.bSide.map((h, j) => annot(r.internal.bSide[j], h)) : body.bSide;
       // 홉에 들지 않은 끝 포트(경로가 끊겨 B 쪽 구간으로 그렸을 때 B 가 붙은 포트 등) — 따로 한 줄로 보이고 판정한다(점검 A4 — 읽고도 버렸다)
+      const pk = (dev, port) => `${dev}\u0000${normPort(port)}`;
       const covered = new Set();
-      for (const p of [...r.internal.paths, r.internal.bSide || []]) for (const h of p) for (const pt of [h.inPort, h.outPort]) if (pt) covered.add(`${h.dev}\u0000${normPort(pt)}`);
-      const endHops = [];
+      for (const p of [...r.internal.paths, r.internal.bSide || []]) for (const h of p) for (const pt of [h.inPort, h.outPort]) if (pt) covered.add(pk(h.dev, pt));
+      const endHops = []; const endDevs = [];
       r.internal.ends.forEach((e, i) => {
-        if (!e || !e.port || covered.has(`${e.dev}\u0000${normPort(e.port)}`)) return;
+        if (!e || !e.port || covered.has(pk(e.dev, e.port))) return;
         const port = realName(e.dev, e.port);
         const hDev = i === 0 ? { dev: e.dev, inPort: port, outPort: null } : { dev: e.dev, inPort: null, outPort: port };
+        endDevs.push(hDev);
         endHops.push(annot(hDev, { hostname: (i === 0 ? body.a : body.b).edge?.hostname || NAMELESS, role: i === 0 ? 'edge-a' : 'edge-b', inPort: hDev.inPort, outPort: hDev.outPort, via: null, linkKind: null }));
       });
+      // 판정마다 그 판정이 센 포트(본 포트 + 같은 묶음) — 후보가 그 안에 있으면 이미 판정한 포트(반증 7회차 G5) · 끝 기점이 그 안에 있으면 그 끝의 후보 요약을 단다(G3)
+      const keysOf = (hDevs) => {
+        const s = new Set();
+        for (const h of hDevs || []) for (const pt of [h.inPort, h.outPort]) {
+          if (!pt) continue;
+          s.add(pk(h.dev, pt));
+          for (const mb of groupOf(h.dev, realName(h.dev, pt))) s.add(pk(h.dev, mb));
+        }
+        return s;
+      };
+      const pathKeys = r.internal.paths.map((p) => keysOf(p));
+      const bSideKeys = bSide ? keysOf(r.internal.bSide) : null;
+      const endKeys = keysOf(endDevs);
+      const onPathKeys = new Set([...pathKeys.flatMap((s) => [...s]), ...(bSideKeys || []), ...endKeys]);
       // 판정 — 갈래마다(채널이면 채널 값과 멤버 값을 함께 센다). 채널 자체 표본이 없고(장비가 채널 카운터를 주지 않는다) 같은 묶음의 물리 포트를 읽었으면
       //   그 채널의 '못 읽음' 은 세지 않는다(멤버가 모두 0 인데 '일부만 확인' 이 되지 않게 — 점검 A 관찰)
+      //   physRead = 표본이 실제로 있는 물리 포트(멤버 down 은 읽은 것이 아니다 — 반증 4회차 D3 · 점검 A4-1 · B4-1) · 지금 링크가 내려간 채널 줄(linkDown)은 거르지 않는다
       const sidePorts = (port, st, isCh, list) => {
         const all = [...(st ? [{ port, st, channel: !!isCh }] : []), ...(list || []).map((m) => ({ port: m.port, st: m.st, channel: !!m.channel }))];
-        const physRead = all.some((x) => !x.channel && x.st?.state !== 'unread');
-        return all.filter((x) => !(x.channel && x.st?.state === 'unread' && physRead));
+        const physRead = all.some((x) => !x.channel && (numOrNull(x.st?.samples) ?? 0) > 0);
+        // 묶음이 통째로 내려갔으면(채널 줄이 linkDown) 표본 없는 멤버의 linkDown 은 같은 사실이라 한 번만 센다(반증 5회차 E8 — '포트 3개' 로 셌다).
+        //   창 안에서 최근에 내려가 멤버에 표본이 있으면 그 멤버는 남기되(드롭 · 오류 합은 센다) 링크 내려감 수에서는 뺀다(sameLink — 반증 9회차 I1)
+        const chDown = all.some((x) => x.channel && x.st?.linkDown);
+        // 채널 행을 주지 않는 장비(채널 줄은 표본 · 상태 없음)에서 물리 멤버가 모두 지금 내려갔으면 채널의 '못 읽음' 은 같은 사실이다 — 세지 않는다(반증 8회차 H2 장면 화면 측정:
+        //   '링크 내려간 포트 2개 · 값을 못 읽은 포트 1개' 로 없는 채널 줄을 못 읽음으로 셌다)
+        const phys = all.filter((x) => !x.channel);
+        const physAllDown = phys.length > 0 && phys.every((x) => x.st?.linkDown);
+        return all.filter((x) => !(x.channel && x.st?.state === 'unread' && !x.st?.linkDown && (physRead || physAllDown))
+          && !(chDown && !x.channel && x.st?.linkDown && (numOrNull(x.st?.samples) ?? 0) === 0))
+          // 채널 행이 없는 장비(physAllDown)는 내려간 멤버 하나만 링크로 세고 나머지는 같은 링크(반증 10회차 J1 — 링크 하나를 멤버 수로 셌다)
+          .map((x, k, arr) => (!x.channel && x.st?.linkDown && (chDown || (physAllDown && arr.findIndex((y) => !y.channel && y.st?.linkDown) !== k)) ? { ...x, sameLink: true } : x));
       };
-      const verdictOf = (hops) => pathVerdict(hops.map((h) => ({ hostname: h.hostname, ports: [
+      const hopPortsOf = (h) => [
         ...sidePorts(h.inPort, h.inSt, h.inChannel, h.inMembers).map((p) => ({ ...p, side: 'in' })),
         ...sidePorts(h.outPort, h.outSt, h.outChannel, h.outMembers).map((p) => ({ ...p, side: 'out' })),
-      ] })));
+      ];
+      // 끝 위치 후보(같은 MAC 이 보이는 다른 위치 — v3.88 재설계 · 반증 6회차 F1 · 7회차 재구성): 끝마다 한 줄씩 판정해 따로 보이고 **끝마다 한 번** 요약한다(altSummary).
+      //   경로 판정의 state 는 바꾸지 않고 그 판정이 지나는 끝의 요약만 단다(withAltEnds — 화면이 초록을 주황으로 올린다 · 어느 쪽이 지금 위치인지 판정하지 않는다).
+      //   경로 · 끝 줄에 이미 든 포트와 같은 후보는 onPath(그 판정이 이미 센다 — 두 번 말하지 않는다 · G5)
+      const altHops = []; const altEnds = {};
+      r.internal.ends.forEach((e, i) => {
+        const which = i === 0 ? 'a' : 'b';
+        const bodyAlts = (i === 0 ? body.a : body.b)?.alts || [];
+        const list = [];
+        (e?.alts || []).forEach((a, k) => {
+          const port = realName(a.dev, a.port);
+          const hDev = i === 0 ? { dev: a.dev, inPort: port, outPort: null } : { dev: a.dev, inPort: null, outPort: port };
+          const onPath = onPathKeys.has(pk(a.dev, a.port));
+          const row = annot(hDev, { hostname: bodyAlts[k]?.hostname || NAMELESS, role: `alt-${which}`, inPort: hDev.inPort, outPort: hDev.outPort, via: null, linkKind: null, ...(onPath ? { onPath: true } : {}) });
+          altHops.push(row);
+          list.push({ ports: hopPortsOf(row), onPath });
+        });
+        // 기점 내려감도 후보와 같은 포트 묶음(채널 · 멤버)으로 판정한다(반증 8회차 H2 — 채널 행을 주지 않는 장비에서 기점 줄 하나만 봐 '살아 있는 짝' 을 놓쳤다)
+        const pickRow = e?.port ? (() => { const port = realName(e.dev, e.port);
+          return annot(i === 0 ? { dev: e.dev, inPort: port, outPort: null } : { dev: e.dev, inPort: null, outPort: port }, { inPort: i === 0 ? port : null, outPort: i === 0 ? null : port }); })() : null;
+        const sum = altSummary(which, list, pickRow ? hopPortsOf(pickRow) : null);
+        if (sum) altEnds[which] = sum;
+      });
+      const endPick = r.internal.ends.map((e) => (e?.port ? pk(e.dev, e.port) : null));
+      const verdictOf = (hops, keys) => withAltEnds(pathVerdict(hops.map((h) => ({ hostname: h.hostname, ports: hopPortsOf(h) }))), altEndsFor(keys, endPick, altEnds));
       return { body: {
         ok: true, range, sinceMs, peer: pv,
         path: { ...body, paths, ...(bSide ? { bSide } : {}) },
-        verdicts: paths.map((p) => verdictOf(p.hops)), ...(bSide ? { bSideVerdict: verdictOf(bSide) } : {}),
-        ...(endHops.length ? { endHops, endVerdict: verdictOf(endHops) } : {}),
+        verdicts: paths.map((p, i) => verdictOf(p.hops, pathKeys[i])), ...(bSide ? { bSideVerdict: verdictOf(bSide, bSideKeys) } : {}),
+        ...(endHops.length ? { endHops, endVerdict: verdictOf(endHops, endKeys) } : {}),
+        ...(altHops.length ? { altHops, altEnds } : {}),
         ports: hp.ports.length, ...(hp.truncated ? { portsTruncated: true } : {}), ...(clipped ? { retentionClipped: clipped } : {}),
         samplesTruncated: [...sums.values()].filter((v) => v?.truncated).length,
         ...(isMockMode() ? { demo: true } : {}), ...(admin ? {} : { addressHidden: true }),
@@ -602,7 +683,7 @@ export function registerNetPath(api) {
       const snap = store.get() || {};
       const idx = switchIndex(b.devices);
       const hostNames = hostNamesOf(snap);
-      const ups = new Map(); const hostPorts = new Map(); const lldpUnread = new Set();
+      const ups = new Map(); const hostPorts = new Map(); const lldpUnread = new Set(); const lldpSeen = new Map();   // lldpSeen = LLDP 이웃이 있는 포트(장비별)
       const y = createYielder(15);
       for (const dk of pickedDevs) {
         const { d } = devInfo.get(dk);
@@ -610,6 +691,7 @@ export function registerNetPath(api) {
         if (l.unavailable) return { status: 503, body: DB_DOWN };
         if (!l.read) { lldpUnread.add(dk); continue; }
         const rows = l.rows.map((r) => ({ ...r, agent: d.agent, cvpId: d.cvpId, key: d.key }));
+        lldpSeen.set(dk, new Set(rows.map((r) => normPort(r.port))));
         ups.set(dk, uplinkPortsOf(rows, idx).get(dk) || new Set());
         const hp = hostPortsOf(rows, hostNames).get(dk);
         if (hp) hostPorts.set(dk, hp);
@@ -640,7 +722,9 @@ export function registerNetPath(api) {
       const vcCorp = new Map();
       const corpOfVc = (vc) => { if (!vcCorp.has(vc)) vcCorp.set(vc, corpIdOfVc(vc)); return vcCorp.get(vc); };
       const nowMs = Date.now();
-      const rows = picked.rows.map((r, i) => {
+      // 줄마다 MAC 수백 개를 인벤토리와 맞춘다(singleHostOf · serversOnPort) — 줄 루프에 시간 기준 양보(점검 A4 P2: 300줄 × 512 MAC 에서 양보 없이 150ms 안팎)
+      const yr = createYielder(15);
+      const rowOf = (r, i) => {
         const info = devInfo.get(r.dev);
         const base = { rid: String(i), corpName: info.corpName, cvpName: info.cvpName, hostname: info.hostname, port: r.port, kind: kinds[i],
           inDrop: r.inDrop, outDrop: r.outDrop, inErr: r.inErr, outErr: r.outErr, drop: r.drop, err: r.err, days: r.days };
@@ -659,17 +743,28 @@ export function registerNetPath(api) {
         const used = [...okE, ...(overE ? [overE] : [])];
         const ats = used.map((x) => numOrNull(x.e.fdbAt)).filter((v) => v != null);
         const macAt = ats.length ? Math.min(...ats) : null;
-        const fresh = { ...(macAt != null ? { macAt } : {}), ...(macAt != null && nowMs - macAt > MAC_STALE_MS ? { macStale: true } : {}),
+        // 엣지가 보낸 표는 바뀌지 않으면 전량 갱신 주기(EDGE_FULL_REFRESH_MS)마다만 다시 온다 — 그만큼 문턱을 넓힌다(부품 신선도 partsFresh 와 같은 여유 · 반증 3회차 N5 · 점검 B3-1).
+        //   엣지 행이면 macViaEdge — 화면이 '읽지 못했다' 가 아니라 '중앙이 받은 표' 로 말한다(엣지가 읽었는데 중앙이 다시 받지 못한 것일 수 있다)
+        const viaEdge = String(info.d?.agent ?? '') !== '';
+        const fresh = { ...(macAt != null ? { macAt } : {}), ...(macAt != null && nowMs - macAt > macStaleAfterMs(viaEdge) ? { macStale: true, ...(viaEdge ? { macViaEdge: true } : {}) } : {}),
           ...(used.length && notRead.length ? { macPartial: notRead } : {}) };
-        if (overE) return { ...base, macState: 'over', overMacs: overE.e.overMacs ?? null, ...flags, ...fresh };
+        // overPort = 상한을 넘은 항목(채널이면 묶음 이름 — 멤버 줄에 '이 포트에서 배운 MAC' 이라 말하지 않게 · 점검 B3-4)
+        if (overE) return { ...base, macState: 'over', overMacs: overE.e.overMacs ?? null, overPort: overE.port, ...flags, ...fresh };
         if (!okE.length) return { ...base, macState: got.length ? 'never' : 'skipped', ...flags };
         const macs = [...new Set(okE.flatMap((x) => x.e.macs))];
         const truncatedMacs = okE.some((x) => x.e.truncated) ? { macsTruncated: true } : {};
         // MAC 이 많은 포트 = 지나는 곳 — 위치 찾기(placeRows)와 같은 기준(MANY_MACS · 가상화 호스트 포트는 VM 이 많아도 가장자리). LLDP 이웃이 등록부 밖
         //   스위치면 '가장자리' 로 잡혀 서버 수십 대를 늘어놓았다(반증 2회차 R5c — 판정이 두 벌이었다)
-        if ((kinds[i] === 'edge' || kinds[i] === 'unknown') && macs.length >= MANY_MACS) {
+        //   반증 3회차 N4: 지나는 곳이라 부르기 전에 그 MAC 들이 한 ESXi 호스트의 VM + 그 호스트 NIC 인지 본다(LLDP 를 안 보내는 호스트 포트) — 그러면 가상화 호스트 포트
+        //   LLDP 이웃이 **있는** 가장자리(등록부 밖 스위치)는 그대로 지나는 곳 — 이웃이 없거나 LLDP 를 못 읽은 포트만 인벤토리로 가른다
+        const seenN = lldpSeen.get(r.dev);
+        const noNbr = kinds[i] === 'unknown' || !(seenN && (seenN.has(normPort(r.port)) || (lag && seenN.has(normPort(lag)))));
+        const oneHost = (kinds[i] === 'edge' || kinds[i] === 'unknown') && macs.length >= MANY_MACS && noNbr ? singleHostOf(macs, macIdx) : null;
+        if ((kinds[i] === 'edge' || kinds[i] === 'unknown') && macs.length >= MANY_MACS && !oneHost) {
           return { ...base, kind: 'transit', macState: 'ok', macs: macs.length, ...flags, ...fresh, ...truncatedMacs };
         }
+        // hostByInventory = 판정 근거(이웃 없음 · LLDP 못 읽음 — 화면이 근거를 말한다 · 점검 B4-8)
+        if (oneHost) { base.hostByInventory = kinds[i] === 'unknown' ? 'lldpUnread' : 'noNeighbor'; base.kind = 'host'; }
         // 법인 관계(corpRel): 같음 → 붙임 · 모름(법인 미지정 vCenter) → 붙이고 표시 · 다름 → otherMacs(반증 R5-4 · 2회차 R5b). 스위치 법인을 모르면 전부 모름
         const rel = (sv) => corpRel(info.corpId, corpOfVc(sv.vcenterId));
         const so = serversOnPort(macs, macIdx, { rel });
@@ -678,7 +773,9 @@ export function registerNetPath(api) {
             ...(sv.corpUnknown && info.corpId ? { corpUnknown: true } : {}) })),
           serversTotal: so.serversTotal, unknownMacs: so.unknownMacs, ...(so.otherMacs ? { otherMacs: so.otherMacs } : {}), macs: so.macs,
           ...(info.corpId && so.corpUnknown ? { corpUnknownServers: so.corpUnknown } : {}), ...truncatedMacs, ...(info.corpId ? {} : { corpUnfiltered: true }) };
-      });
+      };
+      const rows = [];
+      for (let i = 0; i < picked.rows.length; i++) { rows.push(rowOf(picked.rows[i], i)); await yr(); hx.check(); }
       // 법인 합은 **상한 안 줄만**의 합이다 — 잘렸으면 법인마다 밝힌다(점검 B L1)
       const corps = groupByCorp(rows).map((g) => (picked.truncated ? { ...g, clipped: true } : g));
       return { body: {

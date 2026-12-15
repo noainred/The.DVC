@@ -170,3 +170,21 @@ test('⑤ 설정 문구 — 응답 이름 · 문구 머리 줄의 장비 이름�
   assert.equal(a.body.hostname, SW_IP);
   assert.ok(a.body.text.includes(`— ${SW_IP}`), '관리자는 원문');
 });
+
+test('⑥ 점검 B4-4 — CVP 공통 가림: 장비 이름 칸(hostname · deviceName · devName)이 주소 그대로면 가린다 · 검색 대조에서도 뺀다', async () => {
+  const KM = await import('../src/cvp/keyMask.js');
+  const body = { devices: [{ key: 'SNIP', hostname: SW_IP, mgmtIp: '' }, { key: 'SNOK', hostname: 'leaf-b' }], faults: [{ deviceName: SW_IP, devName: ` ${SW_IP} ` }], servers: [{ name: '10.99.0.51' }] };
+  const m = await KM.maskDeviceKeysAsync(body);
+  assert.equal(m.devices[0].hostname, MASKED, '흐름 화면의 설정 문구 장비 고르기가 쓰는 장비 목록 — 같은 스위치가 원문으로 이어지지 않게');
+  assert.equal(m.devices[1].hostname, 'leaf-b');
+  assert.equal(m.faults[0].deviceName, MASKED); assert.equal(m.faults[0].devName, MASKED);
+  assert.equal(m.servers[0].name, '10.99.0.51', "넓은 칸 'name' 은 손대지 않는다(서버 등록 이름 — 장비 이름 칸만)");
+  assert.equal(KM.maskDeviceKeys({ hostname: 'web-10.0.0.5' }).hostname, 'web-10.0.0.5', '주소 조각이 든 이름은 그대로');
+  // 점검 B5-1: 토폴로지 링크 끝 이름 · 베어메탈 포트 대조 장비 이름 · 전력 합계 스위치 이름
+  const t = KM.maskDeviceKeys({ links: [{ aName: SW_IP, bName: 'leaf-b' }], port: { device: SW_IP } });
+  assert.deepEqual([t.links[0].aName, t.links[0].bName, t.port.device], [MASKED, 'leaf-b', MASKED]);
+  const oc = stripComments(fs.readFileSync(new URL('../src/routes/api/overviewCards.js', import.meta.url), 'utf8'));
+  assert.match(oc, /name: km\.maskKeyString\(x\.name, 'hostname'\)/, '전력 합계 스위치 이름(name 칸)');
+  const src = stripComments(fs.readFileSync(new URL('../src/routes/api/cvp.js', import.meta.url), 'utf8'));
+  assert.match(src, /const searchNameOf = \(d, admin\) => \(admin \|\| \(!hasMac\(d\.hostname\) && !isWholeAddress\(d\.hostname\)\) \? d\.hostname : ''\);/, '가린 이름으로 찾게 두면 건수로 주소를 맞춰 본다');
+});

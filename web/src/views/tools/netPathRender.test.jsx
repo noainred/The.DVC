@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CorpCard, HopTable } from './NetPathTool.jsx';
+import { CorpCard, HopTable, PathView } from './NetPathTool.jsx';
 
 const h = React.createElement;
 const base = { corpName: 'KR 법인', cvpName: 'KR CVP', hostname: 'kr-leaf1', inDrop: 4, outDrop: 0, inErr: 0, outErr: 0, drop: 4, err: 0, days: 1 };
@@ -72,8 +72,8 @@ describe('경로 홉 표', () => {
     const html = renderToStaticMarkup(h(HopTable, { title: '경로', hops, v, gaps: [] }));
     clean(html);
     expect(html).toMatch(/└ Ethernet51/);
-    expect(html).toMatch(/링크 내려감/);
-    expect(html).toMatch(/링크가 내려간 포트 1개는 판정하지 않았습니다/);
+    expect(html).toMatch(/멤버 링크 내려감/);
+    expect(html).toMatch(/링크가 내려간 묶음 멤버 1개는 판정하지 않았습니다/);
     expect(html).toMatch(/드롭 · 오류 포트 1개/);
   });
   it('한 방향만 못 읽은 포트 — 칸 이름 값 없음 · 받음 / 보냄은 0 / —', () => {
@@ -82,5 +82,24 @@ describe('경로 홉 표', () => {
     clean(html);
     expect(html).toMatch(/보냄 드롭 값 없음/);
     expect(html).toMatch(/0 \/ —/);
+  });
+  it('반증 7회차 — 끝 위치 후보는 끝마다 한 표 · 한 판정 · 후보 줄 역할(경로 위 포트와 같음) · 경로 판정은 표지와 꼬리만', () => {
+    const okSt = { state: 'ok', samples: 12, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0 };
+    const r = { range: '1h', path: { status: 'unknown', mode: 'l2', a: { label: 'a', edge: { hostname: 'kr-leafm0', port: 'Ethernet15' } }, b: { label: 'b', edge: { hostname: 'kr-leafq1', port: 'Ethernet22' } }, paths: [], gaps: [] },
+      endHops: [{ hostname: 'kr-leafm0', role: 'edge-a', inPort: 'Ethernet15', inSt: okSt }],
+      endVerdict: { state: 'ok', issue: 0, ok: 1, novalue: 0, unread: 0, thin: 0, ports: 1, altWarn: true, altEnds: [{ end: 'a', n: 1, onPath: 0, issue: 0, down: 1, live: 0, unread: 0, thin: 0, pickDown: false, state: 'altwarn' }] },
+      altHops: [{ hostname: 'kr-leafm1', role: 'alt-a', inPort: 'Ethernet14', inSt: { state: 'unread', samples: 0, linkDown: true, oper: 'notconnect' } },
+        { hostname: 'kr-leafq9', role: 'alt-b', outPort: 'Ethernet21', onPath: true, outSt: okSt }],
+      altEnds: { a: { end: 'a', n: 1, onPath: 0, issue: 0, down: 1, live: 0, unread: 0, thin: 0, pickDown: false, state: 'altwarn' },
+        b: { end: 'b', n: 0, onPath: 1, issue: 0, down: 0, live: 0, unread: 0, thin: 0, pickDown: false, state: 'none' } } };
+    const html = renderToStaticMarkup(h(PathView, { r }));
+    clean(html);
+    expect(count(html, 'A 끝 위치 후보 — 같은 MAC 이 보이는 다른 위치')).toBe(1);
+    expect(count(html, 'B 끝 위치 후보 — 같은 MAC 이 보이는 다른 위치')).toBe(1);
+    expect(html).toMatch(/경로 위 포트 모두 0 · 끝 위치 후보 주의/);
+    expect(html).toMatch(/B 끝 후보 · 경로 위 포트와 같음/);
+    expect(html).toMatch(/>A 끝 후보</);
+    expect(html).not.toMatch(/>지남</);   // 후보 줄이 역할표에 없는 값이라 '지남' 으로 보이던 것
+    expect(count(html, '어느 쪽이 지금 위치인지 판정하지 않습니다')).toBe(2);   // 끝 판정 꼬리 한 번 + A 끝 후보 표 한 번(B 는 경로 위 포트와 같음)
   });
 });

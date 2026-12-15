@@ -128,8 +128,9 @@ export default function CvpPathView() {
           <STable className="v3-table" minWidth={720} limit={200}>
             <thead><tr><th>스위치</th><th>인터페이스 IP</th><th>경로 표</th><th>ARP</th><th>마지막</th></tr></thead>
             <tbody>
-              {(l3.rows || []).map((x) => (
-                <tr key={`${x.cvpId}|${x.hostname}`}>
+              {(l3.rows || []).map((x, i) => (
+                // 줄 번호를 key 에 — 비관리자 판본은 주소 이름 · MAC 키 장비가 같은 이름(가림 글자)으로 겹친다(점검 A5-4 · 반증 5회차 E7)
+                <tr key={`${x.cvpId}|${x.hostname}|${i}`}>
                   <td style={MONO}>{x.hostname}</td>
                   <td data-sort={x.n?.ips ?? ''}>{cellN(x, 'ips')}</td>
                   <td data-sort={x.n?.routes ?? ''}>{cellN(x, 'routes')}</td>

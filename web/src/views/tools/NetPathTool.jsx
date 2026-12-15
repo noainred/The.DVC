@@ -10,8 +10,8 @@ import { EndCard, PathChain } from './CvpPath.jsx';
 import { timeText } from './cvpCfgText.js';
 import { agoText } from './relTime.js';
 import {
-  NP_RANGES, NP_DAYS, NP_NOTE, PORT_COUNTER_NOTE, FLEET_NOTE, PATH_NOW_NOTE, typeText, portStateText, pairText, verdictText, flowNotes, guestText, codeText, bmReasonText, kindText, serversTail, pathNotes, corpSumText,
-  macStateText, otherCorpNotes, serversSortValue,
+  NP_RANGES, NP_DAYS, NP_NOTE, PORT_COUNTER_NOTE, FLEET_NOTE, PATH_NOW_NOTE, typeText, portStateText, pairText, verdictText, altVerdictText, altRoleText, flowNotes, guestText, codeText, bmReasonText, kindText, serversTail, pathNotes, corpSumText,
+  macStateText, otherCorpNotes, endNotes, serversSortValue,
 } from './netPathText.js';
 
 /**
@@ -242,7 +242,7 @@ function PartnersCard({ d, peer, onPath }) {
 }
 
 /* 경로 + 홉 포트 판정 — 경로 그림은 ⑭ 경로 추적의 부품 그대로(같은 계산 · 같은 그림) */
-function PathView({ r }) {
+export function PathView({ r }) {
   if (r.noPath === 'ipv6') return <div style={NOTE}>IPv6 상대는 경로 추적이 다루지 않습니다.</div>;
   const p = r.path || {};
   const st = pathStatusText(p.status);
@@ -265,10 +265,18 @@ function PathView({ r }) {
     ))}
     {p.bSide && <HopTable title="B 쪽 구간(끊긴 뒤 B 의 게이트웨이에서 B 까지)" chain={<PathChain hops={p.bSide} b={p.b} complete />} hops={p.bSide} v={r.bSideVerdict} gaps={[]} />}
     {(r.endHops || []).length > 0 && <HopTable title="경로 그림에 들지 않은 끝 포트(서버가 붙은 스위치 포트)" hops={r.endHops} v={r.endVerdict} gaps={[]} />}
+    {/* v3.88 재설계(반증 6회차 F1 · 7회차 재구성): 같은 MAC 이 보이는 다른 위치 — 끝마다 한 표 · 한 판정(어느 쪽이 지금 위치인지 판정하지 않는다).
+        경로 판정은 그 끝을 지날 때 꼬리 한 문장 · 주황 표지만 단다 */}
+    {['a', 'b'].map((w) => {
+      const rows = (r.altHops || []).filter((h) => h.role === `alt-${w}`);
+      if (!rows.length) return null;
+      const E = w === 'b' ? 'B' : 'A';
+      return <HopTable key={`alt-${w}`} title={`${E} 끝 위치 후보 — 같은 MAC 이 보이는 다른 위치(이중화 짝 · 옮기기 전 옛 위치 · 같은 MAC 을 쓰는 다른 서버)`} hops={rows} vt={altVerdictText(r.altEnds?.[w])} gaps={[]} />;
+    })}
     {(p.gaps || []).map((g, k) => <div key={`g${k}`} style={{ fontSize: 12.5, color: 'var(--text-dim)', overflowWrap: 'anywhere' }}><Pill color={g.kind === 'outside' ? TONE.purple : TONE.amber}>{GAP_LABEL[g.kind] || g.kind}</Pill> {g.reason || ''}</div>)}
     <div style={NOTE}><BoldText text={PORT_COUNTER_NOTE} /></div>
     <div style={NOTE}><BoldText text={PATH_NOW_NOTE} /></div>
-    {[...pathNotes(r), ...otherCorpNotes(p)].map((t) => <div key={t} style={{ fontSize: 12.5, color: TONE.amber }}>{t}</div>)}
+    {[...pathNotes(r), ...otherCorpNotes(p), ...endNotes(p)].map((t) => <div key={t} style={{ fontSize: 12.5, color: TONE.amber }}>{t}</div>)}
     {(p.notes || []).map((t, k) => <div key={`n${k}`} style={{ ...NOTE, overflowWrap: 'anywhere' }}>{t}</div>)}
     {(p.steps || []).length > 0 && (
       <details>
@@ -279,11 +287,11 @@ function PathView({ r }) {
   </>);
 }
 
-export function HopTable({ title, chain, hops, v, gaps }) {
-  const vt = verdictText(v);
+export function HopTable({ title, chain, hops, v, vt: vtIn = null, gaps }) {
+  const vt = vtIn || verdictText(v);
   const rows = [];
   hops.forEach((h, i) => {
-    const role = roleText(h.role);
+    const role = altRoleText(h) || roleText(h.role);
     // member = 홉 포트와 같은 묶음(채널이면 그 멤버 · 멤버면 그 채널과 형제) · channel = 묶음 채널 자신(장비가 채널 카운터를 따로 주기도 한다)
     const add = (side, port, stv, member = false, channel = false) => { if (port) rows.push({ k: `${i}-${side}-${port}`, i, h, role, side, port, st: stv, member, channel }); };
     add('in', h.inPort, h.inSt, false, !!h.inChannel);
@@ -378,7 +386,8 @@ export function CorpCard({ c, onPickServer }) {
           <tr key={r.rid ?? `${r.hostname}|${r.port}`}>
             <td style={{ ...MONO, overflowWrap: 'anywhere' }}>{r.hostname}{r.cvpName ? <div style={{ ...NOTE, fontFamily: 'inherit' }}>{r.cvpName}</div> : null}</td>
             <td style={MONO}>{r.port}{r.lag ? <div style={NOTE}>{r.lag}</div> : null}</td>
-            <td><Pill color={k.tone}>{k.label}</Pill></td>
+            {/* 반증 3회차 N4: LLDP 이웃이 없는데 MAC 이 모두 한 ESXi 호스트의 VM + 그 호스트 NIC 이면 가상화 호스트 포트 — 판정 근거를 밝힌다 */}
+            <td><Pill color={k.tone}>{k.label}</Pill>{r.hostByInventory ? <div style={NOTE}>{r.hostByInventory === 'lldpUnread' ? 'LLDP 못 읽음' : 'LLDP 이웃 없음'} · 인벤토리로 판정</div> : null}</td>
             <td style={{ textAlign: 'right' }} data-sort={r.drop ?? ''}>{pairText(r.inDrop, r.outDrop)}</td>
             <td style={{ textAlign: 'right' }} data-sort={r.err ?? ''}>{pairText(r.inErr, r.outErr)}</td>
             {/* 정렬 값: 서버 수를 다 아는 줄만 — 스위치 사이 · 지나는 곳 · MAC 표 못 읽음 · 일부만 · 오래된 표는 '' (방향과 상관없이 뒤로 — 점검 B U2 · web.md) */}

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as T from './netPathText.js';
+import { devPickLabel } from './cvpIntfText.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -38,9 +39,21 @@ describe('포트 판정 글자', () => {
     expect(T.missingText(null)).toBe('');
     expect(T.missingText(['nope'])).toBe('');
   });
-  it('링크 내려감(down) — 표본 없음과 가르고 판정하지 않는다(점검 A N3)', () => {
+  it('링크 내려감(down) — 표본 없음과 가르고 판정하지 않는다(점검 A N3) · 묶음 멤버가 아니면 못 읽음 + 링크 내려감(반증 3회차 N2)', () => {
     const d = T.portStateText({ state: 'down', samples: 0, oper: 'notPresent' });
-    expect(d.label).toBe('링크 내려감');
+    expect(d.label).toBe('멤버 링크 내려감');
+    const ld = T.portStateText({ state: 'unread', samples: 0, linkDown: true, oper: 'notconnect' });
+    expect(ld.label).toBe('링크 내려감');
+    expect(ld.title).toMatch(/notconnect/);
+    expect(ld.title).toMatch(/지금 통신하지 않습니다/);
+    expect(ld.tone).not.toBe(T.portStateText({ state: 'unread', samples: 0 }).tone);
+    // 반증 4회차: 지금 링크가 내려간 포트가 있으면 판정 상태 linkdown(초록 · '일부만 확인' 보다 앞선다) — 문장은 따로(점검 B4-7)
+    const ldv = T.verdictText({ state: 'linkdown', ok: 1, novalue: 0, unread: 1, issue: 0, ports: 2, linkDown: 1, down: 1 });
+    expect(ldv.label).toBe('링크 내려간 포트');
+    expect(ldv.tone).toBe(T.verdictText({ state: 'partial', ok: 1, novalue: 0, unread: 1, issue: 0, ports: 2 }).tone);
+    expect(ldv.text).toMatch(/^지금 링크가 내려간 포트 1개 — 그 포트로는 지금 통신하지 않습니다/);
+    expect(ldv.text).toMatch(/링크가 내려간 묶음 멤버 1개는 판정하지 않았습니다/);
+    expect(ldv.text).not.toMatch(/그중/);
     expect(d.title).toMatch(/notPresent/);
     expect(d.title).toMatch(/판정하지 않습니다/);
     expect(d.tone).toBe(T.portStateText({ state: 'unread', samples: 0 }).tone);
@@ -54,6 +67,23 @@ describe('포트 판정 글자', () => {
     // 표본 일부가 기간 일부보다 앞선다(더 좁은 말)
     expect(T.portStateText({ state: 'ok', samples: 10, dropN: 3, errN: 10, partial: true, sparse: true, cover: 0.5 }).label).toBe('0(표본 일부)');
     expect(T.portStateText({ state: 'issue', hasDrop: true, hasErr: false, samples: 3, sparse: true, cover: 0.3 }).title).toMatch(/약 30%/);
+    // v3.88 재설계 A: 덮음은 실제 덮은 시간 — 정확하면 '수집이 빠진 구간', 간격 기록 전 표본이 섞이면 '추정' 이라고 밝힌다
+    expect(sp.title).toMatch(/표본이 없는 구간이 있음 — 수집 실패 · 링크 내려감 등/);   // 원인을 단정하지 않는다(반증 4회차 D5)
+    expect(sp.title).not.toMatch(/수집이 빠진/);
+    // 끝 공백(lateEnd) · 표본이 있는데 지금 내려간 포트(linkDown) · 살아 있는 묶음 멤버가 지금 내려감(downNow)
+    expect(T.portStateText({ state: 'ok', samples: 10, dropN: 10, errN: 10, lateEnd: true }).label).toBe('0(기간 일부)');
+    expect(T.portStateText({ state: 'ok', samples: 10, dropN: 10, errN: 10, lateEnd: true }).title).toMatch(/기간 끝부분\(마지막 표본 뒤\)에 표본이 없습니다/);
+    const ld = T.portStateText({ state: 'ok', samples: 10, dropN: 10, errN: 10, linkDown: true, oper: 'notconnect' });
+    expect(ld.label).toBe('0(링크 내려감)');
+    expect(ld.tone).not.toBe(T.portStateText({ state: 'ok', samples: 10, dropN: 10, errN: 10 }).tone);
+    expect(ld.title).toMatch(/지금 링크가 내려가 있다고 합니다\(notconnect\) — 이 포트로는 지금 통신하지 않습니다/);
+    expect(T.portStateText({ state: 'issue', hasDrop: true, hasErr: false, samples: 3, linkDown: true }).title).toMatch(/지금 통신하지 않습니다/);
+    expect(T.portStateText({ state: 'ok', samples: 10, dropN: 10, errN: 10, downNow: true }).title).toMatch(/묶음 멤버의 링크가 지금 내려가 있습니다/);
+    expect(T.portStateText({ state: 'ok', samples: 10, dropN: 10, errN: 10, downNow: true }).label).toBe('0');
+    expect(sp.title).not.toMatch(/추정/);
+    const est = T.portStateText({ state: 'ok', samples: 10, dropN: 10, errN: 10, sparse: true, cover: 0.42, coverEstimated: true });
+    expect(est.title).toMatch(/간격을 기록하기 전 표본이 섞여 추정/);
+    expect(est.label).toBe('0(기간 일부)');
   });
   it('드롭 · 오류 — 오류가 있으면 빨강, 드롭만이면 주황', () => {
     const both = T.portStateText({ state: 'issue', hasDrop: true, hasErr: true, samples: 3 });
@@ -108,10 +138,11 @@ describe('경로 판정 글자', () => {
   it('링크가 내려간 포트는 따로 밝힌다 — 모두 내려갔으면 그 사실만(점검 A N3)', () => {
     const ok = T.verdictText({ state: 'ok', ok: 3, novalue: 0, unread: 0, issue: 0, ports: 3, down: 1 });
     expect(ok.label).toBe('경로 위 포트 모두 0');
-    expect(ok.text).toMatch(/링크가 내려간 포트 1개는 판정하지 않았습니다/);
-    expect(T.verdictText({ state: 'issue', issue: 1, ok: 0, novalue: 0, unread: 0, ports: 1, down: 2, first: { hop: 0, hostname: 'l1', port: 'Et1', drop: 1, err: 0 } }).text).toMatch(/링크가 내려간 포트 2개/);
+    expect(ok.text).toMatch(/링크가 내려간 묶음 멤버 1개는 판정하지 않았습니다/);
+    expect(T.verdictText({ state: 'issue', issue: 1, ok: 0, novalue: 0, unread: 0, ports: 1, down: 2, first: { hop: 0, hostname: 'l1', port: 'Et1', drop: 1, err: 0 } }).text).toMatch(/링크가 내려간 묶음 멤버 2개/);
+    expect(T.verdictText({ state: 'issue', issue: 1, ok: 0, novalue: 0, unread: 1, ports: 2, linkDown: 1, first: { hop: 0, hostname: 'l1', port: 'Et1', drop: 1, err: 0 } }).text).toMatch(/지금 링크가 내려간 포트 1개/);
     const all = T.verdictText({ state: 'unread', ok: 0, novalue: 0, unread: 0, issue: 0, ports: 0, down: 2 });
-    expect(all.text).toMatch(/2개는 모두 링크가 내려가 있습니다/);
+    expect(all.text).toMatch(/묶음 멤버 2개는 모두 링크가 내려가 있습니다/);
     expect(all.text).not.toMatch(/찾지 못했습니다/);
   });
   it('경로 안내 — 보관일 · 표본 상한', () => {
@@ -278,13 +309,29 @@ describe('MAC 표 상태 · 다른 법인 후보', () => {
   });
   it('끝 후보의 다른 법인 — 뺀 것과 남긴 것 · 위치와 서버를 따로 센다(반증 2회차 R2-2a · 점검 B N4) · 지금 경로 안내', () => {
     expect(T.otherCorpNotes({})).toEqual([]);
-    expect(T.otherCorpNotes({ a: { otherCorp: 2 }, b: { otherCorp: { places: 0, servers: 0, corps: [] } } })).toEqual([]);
-    const drop = T.otherCorpNotes({ b: { otherCorp: { places: 2, servers: 1, corps: ['JP'], kept: false } } });
-    expect(drop).toEqual(['B 주소로 찾은 후보 중 다른 법인(JP)의 후보(스위치 위치 2곳 · 서버 1대)를 뺐습니다 — 같은 사설 주소를 쓰는 다른 법인 서버이거나, 법인 지정이 어긋났을 수 있습니다.']);
-    const kept = T.otherCorpNotes({ b: { otherCorp: { places: 1, servers: 0, corps: ['PL'], kept: true } } });
-    expect(kept[0]).toMatch(/^B 주소는 다른 법인\(PL\) 쪽에서만 찾았습니다\(스위치 위치 1곳\)/);
-    expect(kept[0]).toMatch(/법인 사이 통신이거나/);
-    expect(T.otherCorpNotes({ a: { otherCorp: { places: 0, servers: 3, corps: [] } } })[0]).toMatch(/^A 주소로 찾은 후보 중 다른 법인의 후보\(서버 3대\)/);
+    const oc = (pk, pd, sk, sd, extra = {}) => ({ places: { kept: pk, dropped: pd }, servers: { kept: sk, dropped: sd }, corpsKept: ['PL'], corpsDropped: ['PL'], ...extra });
+    // 점검 B4-6: 남긴 · 뺀 법인 이름을 따로 — 줄마다 그 쪽 이름만
+    const split = T.otherCorpNotes({ b: { otherCorp: { places: { kept: 1, dropped: 1 }, servers: { kept: 0, dropped: 0 }, corpsKept: ['PL 법인'], corpsDropped: ['JP 법인'] } } });
+    expect(split).toHaveLength(2);
+    expect(split[0]).toMatch(/다른 법인\(PL 법인\) 스위치입니다/);
+    expect(split[0]).not.toMatch(/JP/);
+    expect(split[1]).toMatch(/다른 법인\(JP 법인\)의 후보/);
+    expect(split[1]).not.toMatch(/PL/);
+    expect(T.otherCorpNotes({ a: { otherCorp: 2 }, b: { otherCorp: oc(0, 0, 0, 0) } })).toEqual([]);
+    expect(T.otherCorpNotes({ b: { otherCorp: { places: 1, servers: 0, corps: ['PL'], kept: true } } })).toEqual([]);   // 예전 모양(수)은 읽지 않는다
+    // 뺐다
+    const drop = T.otherCorpNotes({ b: { otherCorp: oc(0, 2, 0, 1) } });
+    expect(drop).toEqual(['B 주소로 찾은 후보 중 다른 법인(PL)의 후보(스위치 위치 2곳 · 서버 1대)를 뺐습니다 — 같은 사설 주소를 쓰는 다른 법인 서버이거나, 법인 지정이 어긋났을 수 있습니다.']);
+    // 다른 법인뿐이라 남겼다
+    expect(T.otherCorpNotes({ b: { otherCorp: oc(1, 0, 1, 0, { onlyOther: true }) } })[0]).toMatch(/^B 주소는 다른 법인\(PL\) 쪽에서만 찾았습니다\(스위치 위치 1곳 · 서버 1대\)/);
+    // 이 법인 서버인데 위치가 다른 법인 스위치(옮겨진 서버) — '쪽에서만' 이라 말하지 않는다
+    const moved = T.otherCorpNotes({ b: { otherCorp: oc(1, 0, 0, 0) } });
+    expect(moved).toHaveLength(1);
+    expect(moved[0]).toMatch(/^B 서버의 스위치 위치가 다른 법인\(PL\) 스위치입니다\(1곳\)/);
+    expect(moved[0]).not.toMatch(/쪽에서만/);
+    // 섞임(점검 B3-2): 남긴 것과 뺀 것이 함께 — 두 줄
+    expect(T.otherCorpNotes({ a: { otherCorp: oc(1, 1, 0, 1) } })).toHaveLength(2);
+    expect(T.otherCorpNotes({ a: { otherCorp: { ...oc(0, 0, 0, 3), corpsKept: [], corpsDropped: [] } } })[0]).toMatch(/^A 주소로 찾은 후보 중 다른 법인의 후보\(서버 3대\)/);
     expect(T.PATH_NOW_NOTE).toMatch(/지금/);
   });
 });
@@ -308,5 +355,153 @@ describe('문구 규약', () => {
     expect(eff).toMatch(/\+\+seqP\.current; acP\.current\?\.abort\(\)/);
     expect(ui).toMatch(/useEffect\(\(\) => \(\) => \{ \+\+seqP\.current; acP\.current\?\.abort\(\); \}, \[\]\)/);
     expect(ui).toMatch(/r\.endHops/);
+  });
+});
+
+describe('v3.88 반증 3회차 · 점검 B 3회차 반영', () => {
+  const NOW = 1_800_000_000_000;
+  it('B3-1 · N5 — 엣지가 보낸 오래된 MAC 표는 "중앙이 받은 표" 로 말한다', () => {
+    const base = { macState: 'ok', kind: 'edge', servers: [{ name: 'a' }], serversTotal: 1, macStale: true, macAt: NOW - 3 * 3_600_000 };
+    expect(T.macStateText(base, NOW).text).toMatch(/MAC 표를 3시간 전 읽은 뒤로 새로 읽지 못했습니다/);
+    const edge = T.macStateText({ ...base, macViaEdge: true }, NOW).text;
+    expect(edge).toMatch(/엣지가 3시간 전 읽은 MAC 표 뒤로 중앙에 새 표가 오지 않았습니다/);   // 그 시각은 엣지가 읽은 시각(점검 B4-8)
+    expect(edge).not.toMatch(/읽지 못했습니다/);
+  });
+  it('B3-4 — 묶음이 상한을 넘었으면 묶음 이름으로 · 서버를 붙이지 않은 줄에는 "읽은 표만으로 붙였습니다" 가 없다', () => {
+    const over = T.macStateText({ macState: 'over', port: 'Ethernet7', overPort: 'Port-Channel2', overMacs: 900, macPartial: [{ port: 'Ethernet7', state: 'skipped' }] }, NOW).text;
+    expect(over).toMatch(/^묶음 Port-Channel2 에서 배운 MAC 이 900개로 상한보다 많아 수집이 그 묶음을 뺐습니다/);
+    expect(over).not.toMatch(/이 포트에서/);
+    expect(over).not.toMatch(/붙였습니다/);
+    expect(T.macStateText({ macState: 'over', port: 'Ethernet7', overPort: 'Ethernet7', overMacs: 900 }, NOW).text).toMatch(/^이 포트에서 배운 MAC 이 900개로 상한보다 많아 수집이 이 포트를 뺐습니다/);
+    expect(T.macStateText({ macState: 'ok', kind: 'transit', macs: 80, macPartial: [{ port: 'Po9', state: 'never' }] }, NOW).text).not.toMatch(/붙였습니다/);
+    expect(T.macStateText({ macState: 'ok', kind: 'edge', servers: [{ name: 'a' }], macs: 1, macPartial: [{ port: 'Po9', state: 'never' }] }, NOW).text).toMatch(/\(읽은 표만으로 붙였습니다\)/);
+  });
+  it('점검 B4-8 — 법인 현황 안내가 한 호스트 예외를 말한다', () => {
+    expect(T.FLEET_NOTE).toMatch(/한 ESXi 호스트의 VM 과 그 호스트 NIC 이면 가상화 호스트 포트/);
+  });
+  it('B3-5 — 장비 표 잘림 · 포트 MAC 상한 · 최근 수집 실패 줄은 정렬 값을 수로 주지 않는다', () => {
+    const ok = { macState: 'ok', kind: 'edge', serversTotal: 3 };
+    expect(T.serversSortValue(ok)).toBe(3);
+    for (const f of ['macsDevTruncated', 'macsTruncated', 'macsFailing']) expect(T.serversSortValue({ ...ok, [f]: true })).toBe('');
+    expect(T.serversSortValue({ ...ok, kind: 'host', hostByInventory: true })).toBe(3);
+  });
+  it('B3-3 — 스캔 주기 안이어도 마지막 스캔 뒤 구간이 길면 "그 뒤는 모릅니다" · 길이 글자', () => {
+    const g = { scanned: true, scanIfaces: 2, compared: true, lastScanTs: Date.now() - 20 * 3_600_000, scanTailMs: 20 * 3_600_000, ifaces: [] };
+    const t = T.guestText(g);
+    expect(t.tone).toBe(T.guestText({ ...g, scanTailMs: undefined }).tone);
+    expect(t.text).toMatch(/마지막 스캔\(20시간 전\)까지는 드롭 · 오류가 늘지 않았습니다/);
+    expect(t.text).toMatch(/그 뒤 20시간은 아직 스캔하지 않아 모릅니다/);
+    expect(T.guestText({ ...g, scanTailMs: undefined }).text).toMatch(/이 기간 드롭 · 오류가 늘지 않았습니다/);
+    expect([T.durText(40 * 60_000), T.durText(20 * 3_600_000), T.durText(3 * 86_400_000), T.durText(null), T.durText(-1)]).toEqual(['40분', '20시간', '3일', '—', '—']);
+    // 점검 B4-8: 일부만 비교한 분기에도 꼬리 문구
+    const part = T.guestText({ ...g, compared: false, comparedIfaces: 1, scanIfaces: 2 });
+    expect(part.text).toMatch(/2개 중 1개만 직전 스캔과 비교했습니다/);
+    expect(part.text).toMatch(/뒤 20시간은 아직 스캔하지 않아 모릅니다/);
+  });
+});
+
+describe('v3.88 반증 5회차 · 점검 B5 반영', () => {
+  it('B5-4 — linkdown 판정 문장: 읽은 포트 0개 빈 문장 없음 · 못 읽은 포트에 "링크 내려감 포함" 을 붙이지 않음 · 기간 일부 꼬리', () => {
+    const only = T.verdictText({ state: 'linkdown', ok: 0, novalue: 0, unread: 1, issue: 0, ports: 1, linkDown: 1 });
+    expect(only.text).not.toMatch(/포트 0개/);
+    expect(only.text).not.toMatch(/링크 내려감 포함/);
+    const mix = T.verdictText({ state: 'linkdown', ok: 2, thin: 1, novalue: 0, unread: 1, issue: 0, ports: 4, linkDown: 1 });
+    expect(mix.text).toMatch(/드롭 · 오류가 늘지 않은 포트 2개\(그중 1개는 기간 · 표본 일부만 봄\)/);
+    expect(mix.text).toMatch(/값을 못 읽은 포트 1개는 판정하지 않았습니다/);
+    // 값 없음 + 지금 링크 내려감 — 칸 글자에도
+    const nv = T.portStateText({ state: 'novalue', samples: 5, dropN: 0, errN: 0, missing: ['outDrop'], linkDown: true, oper: 'notconnect' });
+    expect(nv.label).toMatch(/링크 내려감/);
+    expect(nv.title).toMatch(/notconnect/);
+  });
+  it('E6 — 덮음 부족이 아니어도 추정 몫이 있으면 제목에 밝힌다', () => {
+    const t = T.portStateText({ state: 'ok', samples: 10, dropN: 10, errN: 10, coverEstimated: true });
+    expect(t.label).toBe('0');
+    expect(t.title).toMatch(/앞뒤 표본 간격으로 추정했습니다/);
+  });
+  it('B5-2 · E2 — 뺀 위치가 이 서버 자신의 것(own) · L2 확장(ext) 이면 "다른 법인 서버를 뺐다" 와 따로', () => {
+    const own = T.otherCorpNotes({ a: { otherCorp: { places: { kept: 0, dropped: 1, droppedOwn: 1 }, servers: { kept: 0, dropped: 0 }, corpsKept: [], corpsDropped: ['PL'] } } });
+    expect(own).toHaveLength(1);
+    expect(own[0]).toMatch(/^A 서버의 MAC 이 다른 법인\(PL\) 스위치에서 보였지만/);
+    expect(own[0]).not.toMatch(/같은 사설 주소를 쓰는 다른 법인 서버/);
+    const ext = T.otherCorpNotes({ b: { otherCorp: { onlyOther: true, places: { kept: 1, dropped: 1, droppedExt: 1 }, servers: { kept: 1, dropped: 0 }, corpsKept: ['PL'], corpsDropped: [], corpsExt: ['KR'] } } });
+    expect(ext).toHaveLength(2);
+    expect(ext[1]).toMatch(/이쪽 법인 스위치\(1곳 — KR\)도 배웠지만 서버가 있는 법인 스위치 위치를 썼습니다/);
+    // 반증 7회차 G6: 집이 법인 미지정 CVP 스위치면 '서버가 있는 법인 스위치' 라고 단정하지 않는다
+    const extU = T.otherCorpNotes({ b: { otherCorp: { onlyOther: true, extHomeUnknown: true, places: { kept: 1, dropped: 1, droppedExt: 1 }, servers: { kept: 1, dropped: 0 }, corpsKept: ['PL'], corpsDropped: [], corpsExt: ['KR'] } } });
+    expect(extU[1]).toMatch(/법인이 지정되지 않은 CVP 스위치 위치\(서버 법인 쪽일 수 있습니다\)를 썼습니다/);
+    expect(extU[1]).not.toMatch(/서버가 있는 법인 스위치/);
+  });
+  it('B5-5 · E7 — 가린 이름 장비 고르기 글자 · 경로 표 상태 줄 key', () => {
+    expect(devPickLabel({ hostname: '(주소 가림)', model: 'DCS-7050', serial: 'JPE1' })).toBe('(주소 가림) · DCS-7050 · JPE1');
+    expect(devPickLabel({ hostname: 'leaf-a', model: 'DCS-7050', serial: 'JPE1' })).toBe('leaf-a');
+    expect(devPickLabel({ hostname: '', key: '(이름 없는 장비)', model: 'X' })).toBe('(이름 없는 장비) · X');
+    const ui = fs.readFileSync(path.join(DIR, 'CvpPath.jsx'), 'utf8');
+    expect(ui).toMatch(/<tr key=\{`\$\{x\.cvpId\}\|\$\{x\.hostname\}\|\$\{i\}`\}>/);
+    const flow = fs.readFileSync(path.join(DIR, 'CvpFlow.jsx'), 'utf8');
+    expect(flow).toMatch(/\{devPickLabel\(d\)\}<\/option>/);
+  });
+});
+
+describe('v3.88 재설계 — 끝 위치 후보 · 끝 이름 모호 · 못 읽음 이중 셈', () => {
+  // 반증 7회차 재구성: 판정 state 는 경로 포트로만 · 후보는 altEnds(끝마다 요약) + altWarn 표지 · 자세한 것은 끝마다 한 표(altVerdictText)
+  const aw = (o = {}) => ({ end: 'a', n: 2, onPath: 0, issue: 0, down: 1, live: 1, unread: 0, thin: 0, pickDown: false, state: 'altwarn', ...o });
+  it('altWarn — 초록을 주황으로 올리고 원래 판정 문장은 그대로 둔다(G2)', () => {
+    const ok = { state: 'ok', ok: 3, novalue: 0, unread: 0, issue: 0, ports: 3 };
+    const v = T.verdictText({ ...ok, altWarn: true, altEnds: [aw()] });
+    expect(v.label).toBe('경로 위 포트 모두 0 · 끝 위치 후보 주의');
+    expect(v.tone).not.toBe(T.verdictText(ok).tone);
+    expect(v.text).toMatch(/^읽은 포트 3개에서 드롭 · 오류가 늘지 않았습니다\. A 끝과 같은 MAC 이 보이는 다른 위치 2곳 중 1곳은 지금 링크가 내려가 있습니다\(아래 'A 끝 위치 후보' 표/);
+    // 원래 판정의 꼬리 · 라벨이 사라지지 않는다(예전: '포트 값 없음' 이 '읽은 포트 0개에서는' 빈 문장 · '일부만' 라벨이 사라짐)
+    const nov = T.verdictText({ state: 'unread', ok: 0, novalue: 0, unread: 0, issue: 0, ports: 0, altWarn: true, altEnds: [aw()] });
+    expect(nov.text).toMatch(/^경로 위 포트를 찾지 못했습니다\./);
+    expect(nov.text).not.toMatch(/읽은 포트 0개/);
+    expect(nov.label).toBe('포트 값 없음 · 끝 위치 후보 주의');
+    const part = T.verdictText({ state: 'partial', ok: 1, novalue: 0, unread: 1, issue: 0, ports: 2, thin: 1, altWarn: true, altEnds: [aw()] });
+    expect(part.label).toBe('일부만 확인 · 끝 위치 후보 주의');
+    expect(part.text).toMatch(/그중 1개는 기간 · 표본 일부만 봤습니다/);
+    // 빨강은 그대로 빨강(꼬리만)
+    const iss = T.verdictText({ state: 'issue', issue: 1, ok: 0, novalue: 0, unread: 0, ports: 1, altWarn: true, altEnds: [aw({ down: 0, issue: 1 })], first: { hop: 0, hostname: 'x', port: 'E1', drop: 1, err: 0 } });
+    expect(iss.label).toBe('드롭 · 오류 포트 1개');
+    expect(iss.text).toMatch(/1곳에서 드롭 · 오류가 늘었습니다/);
+    expect(iss.text).toMatch(/^먼저 볼 곳: 홉 1 x E1\(드롭 1 · 오류 0\) · A 끝과 같은 MAC/, '빨강 문장과 후보 꼬리 사이 구분(반증 8회차 H3)');
+    // 문장이 마침표로 끝나면(묶음 멤버 꼬리 등) ' ·' 를 덧대지 않는다('…돕니다). · A 끝과' 꼴 — 화면 측정)
+    const iss2 = T.verdictText({ state: 'issue', issue: 1, ok: 0, novalue: 0, unread: 0, ports: 2, down: 1, altWarn: true, altEnds: [aw()], first: { hop: 0, hostname: 'x', port: 'E1', drop: 1, err: 0 } });
+    expect(iss2.text).toMatch(/돕니다\)\. A 끝과 같은 MAC/);
+    expect(iss2.text).not.toMatch(/\. ·/);
+  });
+  it('G1 — 기점이 내려가고 짝이 살아 있으면 판정 문장이 짝을 말한다(altlive)', () => {
+    const v = T.verdictText({ state: 'linkdown', ok: 0, novalue: 0, unread: 1, issue: 0, ports: 1, linkDown: 1, linkDownUnread: 1, altEnds: [aw({ state: 'altlive', down: 0, live: 1, pickDown: true })] });
+    expect(v.label).toBe('링크 내려간 포트');
+    expect(v.text).toMatch(/A 끝 포트는 지금 링크가 내려가 있지만 같은 MAC 이 보이는 다른 위치 1곳은 링크가 살아 있습니다 — 이중화 한쪽만 내려갔거나 서버를 옮겼을 수 있습니다/);
+    // 후보가 멀쩡하고 기점도 멀쩡하면 꼬리 없음
+    expect(T.verdictText({ state: 'ok', ok: 1, novalue: 0, unread: 0, issue: 0, ports: 1, altEnds: [aw({ state: 'ok', down: 0 })] }).text).toBe('읽은 포트 1개에서 드롭 · 오류가 늘지 않았습니다.');
+  });
+  it('후보 표 판정 글자 — 끝마다 한 번 · 경로 위 포트와 같은 후보(G5) · 못 읽음은 0 이 아니다', () => {
+    expect(T.altVerdictText(aw())).toMatchObject({ label: '끝 위치 후보 주의' });
+    expect(T.altVerdictText(aw()).text).toMatch(/^후보 2곳 중 1곳은 지금 링크가 내려가 있습니다\. 이중화\(MLAG\) 짝/);
+    const live = T.altVerdictText(aw({ state: 'altlive', down: 0, live: 1, pickDown: true }));
+    expect(live.label).toBe('기점 내려감 · 후보 살아 있음');
+    expect(live.text).toMatch(/^A 끝 포트\(경로 기점\)는 지금 링크가 내려가 있습니다 — 링크가 살아 있는 후보 1곳으로 통신하고 있을 수 있습니다\./);
+    expect(T.altVerdictText(aw({ end: 'b', state: 'none', n: 0, onPath: 1, down: 0, live: 0 }))).toMatchObject({ label: '경로 위 포트와 같음' });
+    expect(T.altVerdictText(aw({ state: 'unread', down: 0, live: 0, unread: 2 })).text).toMatch(/0 이 아닙니다/);
+    expect(T.altVerdictText(aw({ state: 'partial', down: 0, live: 1, unread: 1 })).text).toMatch(/^읽은 후보 1곳은 0 — 값을 못 읽은 후보 1곳은 판정하지 않았습니다/);
+    expect(T.altVerdictText(aw({ state: 'thin', down: 0, live: 2, thin: 1 })).label).toBe('읽은 범위에서 후보 0');
+    expect(T.altVerdictText(aw({ state: 'ok', down: 0, live: 2 })).label).toBe('후보 모두 0');
+    expect(T.altVerdictText(aw({ onPath: 1 })).text).toMatch(/경로 위 포트와 같은 후보 1곳은 경로 판정이 이미 셉니다/);
+    expect(T.altVerdictText(null)).toMatchObject({ label: '—' });
+    expect(T.altRoleText({ role: 'alt-b', onPath: true }).label).toBe('B 끝 후보 · 경로 위 포트와 같음');
+    expect(T.altRoleText({ role: 'alt-a' }).label).toBe('A 끝 후보');
+    expect(T.altRoleText({ role: 'edge-a' })).toBe(null);
+  });
+  it('반증 6회차 F8 — 내려간 채널을 못 읽은 포트로 또 세지 않는다', () => {
+    const v = T.verdictText({ state: 'linkdown', ok: 0, novalue: 0, unread: 1, issue: 0, ports: 1, linkDown: 1, linkDownUnread: 1 });
+    expect(v.text).not.toMatch(/값을 못 읽은 포트/);
+  });
+  it('반증 6회차 F2 — 끝 MAC 주인이 여럿이면 밝힌다', () => {
+    expect(T.endNotes({ b: { subjectAmbiguous: 2 } })).toEqual(['B 끝 MAC 을 쓰는 서버가 인벤토리에 2대 있습니다(복제 VM 등) — 이름은 그중 하나입니다(위치와 법인이 맞는 쪽).']);
+    expect(T.endNotes({ a: {}, b: { subjectAmbiguous: 1 } })).toEqual([]);
+    // 반증 7회차 G6: 위치와 법인이 같은 주인으로 붙였어도 다른 법인에 같은 MAC 주인이 있으면 밝힌다
+    expect(T.endNotes({ b: { subjectOthers: 1 } })).toEqual(['B 끝 MAC 을 쓰는 서버가 다른 법인 인벤토리에도 1대 있습니다(복제 VM 등) — 이름은 스위치 위치와 법인이 같은 서버입니다.']);
+    expect(T.endNotes({ b: { subjectOthers: 0 } })).toEqual([]);
   });
 });

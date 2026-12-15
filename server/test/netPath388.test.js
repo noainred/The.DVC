@@ -9,6 +9,7 @@ import './_isolateConfig.js';
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { openRawDb } from './_rawDb.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -141,21 +142,33 @@ test('① 포트 판정 — 표본 없음 · 값 없음 · 드롭 · 오류 · 0
   assert.equal(C.portState({ ...s10, oldestTs: since + 16 * 60_000, newestTs: since + 56 * 60_000, samples: 5 }, { since, span: H1 }).lateStart, true, '간격 10분 · 첫 표본 16분 뒤 — 늦다');
   assert.equal(C.portState({ ...zero, samples: 1, oldestTs: since + 9 * 60_000 }, { since, span: H1, intervalMs: 10 * 60_000 }).lateStart, undefined, '표본 하나면 설정 주기로 문턱');
   assert.equal(C.portState({ ...zero, samples: 1, oldestTs: since + 9 * 60_000 }, { since, span: H1 }).lateStart, true, '주기를 모르면 창 10% 문턱');
-  // 점검 A N5: 간격은 설정 주기 → 표본 간격 중앙값 → 평균 순. 6시간 창 · 5분 주기 · 표본 3개가 띄엄띄엄(평균 간격 2.5시간)이면 평균으로는 앞 공백 · 덮음 부족을 놓쳤다
+  // 점검 A N5 · v3.88 재설계 A(점검 A R3-1): 덮은 시간을 모르는 옛 행의 간격 = 관측 간격(중앙값 → 평균)을 [설정 주기, 주기 × 3] 로 묶은 값.
+  //   6시간 창 · 5분 주기 · 표본 3개가 띄엄띄엄(평균 간격 2시간 20분)이면 관측 간격만으로는 앞 공백 · 덮음 부족을 놓친다 — 주기 × 3(15분)으로 자른다
   const H6 = 6 * H1; const sp3 = { samples: 3, dropN: 3, errN: 3, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0, oldestTs: since + 50 * 60_000, newestTs: since + 5.5 * H1 };
-  assert.equal(C.portState(sp3, { since, span: H6 }).lateStart, undefined, '평균 간격(2.5시간)이면 문턱이 3.75시간 — 앞 50분 공백을 놓친다(옛 동작)');
+  assert.equal(C.portState(sp3, { since, span: H6 }).lateStart, undefined, '주기를 모르는 옛 행(엣지 · span 기록 전) — 평균 간격 문턱 3.5시간 · 앞 50분 공백을 놓친다(타협 — 옛 행만)');
   const cfg = C.portState(sp3, { since, span: H6, intervalMs: 5 * 60_000 });
-  assert.equal(cfg.lateStart, true, '설정 주기(5분)로 문턱 36분 — 앞 50분 공백'); assert.equal(cfg.sparse, true, '표본 3개 × 5분 = 창의 4% — 덮음 부족'); assert.equal(cfg.cover, 0.04);
+  assert.equal(cfg.lateStart, true, '간격 = min(관측, 주기 × 3) = 15분 · 문턱 36분 — 앞 50분 공백'); assert.equal(cfg.sparse, true, '옛 행 3개 × 15분 = 창의 13% — 덮음 부족');
+  assert.equal(cfg.cover, 0.13); assert.equal(cfg.coverEstimated, true, '덮은 시간을 모르는 행 — 추정이라고 밝힌다');
   assert.equal(C.portState({ ...sp3, medStep: 5 * 60_000 }, { since, span: H6 }).sparse, true, '엣지 포트 — 표본 간격 중앙값으로');
-  assert.equal(C.portState({ ...sp3, medStep: 5 * 60_000 }, { since, span: H6, intervalMs: 2 * H1 }).sparse, undefined, '설정 주기가 먼저(중앙값보다)');
+  assert.equal(C.portState({ ...sp3, medStep: 5 * 60_000 }, { since, span: H6, intervalMs: 2 * H1 }).sparse, undefined, '설정 주기는 하한(중앙값이 더 작아도 — 실제 간격 ≥ 주기)');
   const full = { samples: 72, dropN: 72, errN: 72, inDrop: 0, outDrop: 0, inErr: 0, outErr: 0, oldestTs: since + 60_000, newestTs: since + H6 - 60_000 };
   assert.equal(C.portState(full, { since, span: H6, intervalMs: 5 * 60_000 }).sparse, undefined, '창을 다 덮으면(72 × 5분 = 6시간) 표지 없음');
-  assert.equal(C.portState({ ...full, samples: 54 }, { since, span: H6, intervalMs: 5 * 60_000 }).sparse, undefined, '덮음 75% 경계는 부족이 아니다');
-  assert.equal(C.portState({ ...full, samples: 53 }, { since, span: H6, intervalMs: 5 * 60_000 }).sparse, true, '경계 아래는 부족');
+  // 경계는 덮은 시간(span_ms)으로 — 정확히 75% 는 부족이 아니고 그 아래는 부족(추정 아님)
+  //   (마지막 표본을 창 끝에 둔다 — 꼬리 유예로 분모가 줄지 않게)
+  const cov = (ms) => ({ ...full, newestTs: since + H6, covMs: { inDrop: ms, outDrop: ms, inErr: ms, outErr: ms }, estN: { inDrop: 0, outDrop: 0, inErr: 0, outErr: 0 } });
+  assert.equal(C.portState(cov(0.75 * H6), { since, span: H6, intervalMs: 5 * 60_000 }).sparse, undefined, '덮음 75% 경계는 부족이 아니다');
+  const under = C.portState(cov(0.75 * H6 - 1), { since, span: H6, intervalMs: 5 * 60_000 });
+  assert.equal(under.sparse, true, '경계 아래는 부족'); assert.equal(under.coverEstimated, undefined);
+  // 옛 행이 고르게 빠짐: 10개가 6시간에 퍼짐(관측 40분) · 주기 5분 → 15분으로 잘라 10 × 15분 = 42% — 부족(관측 간격 그대로면 '다 덮음')
+  assert.equal(C.portState({ ...full, samples: 10, dropN: 10, errN: 10 }, { since, span: H6, intervalMs: 5 * 60_000 }).sparse, true, '고르게 빠진 옛 행');
   assert.equal(C.pathVerdict([{ hostname: 'a', ports: [{ port: 'x', st: cfg }] }]).thin, 1, '덮음 부족 0 은 기간 일부(thin)');
   // 점검 A N3: 표본이 없고 포트 표가 링크 내려감이면 down(못 읽음이 아니다) — 경로 판정은 따로 센다(정상 묶음이 '일부만 확인' 이 되지 않게)
-  assert.deepEqual(C.portState(undefined, { oper: 'down' }), { state: 'down', samples: 0, oper: 'down' });
-  assert.equal(C.portState({ samples: 0 }, { oper: 'notPresent' }).state, 'down');
+  //   반증 3회차 N2 · 점검 A R3-2: down(판정 제외)은 묶음 멤버(member)만 — 본 포트 · 끝 포트가 내려가면 못 읽음 + linkDown(초록이 되지 않게)
+  assert.deepEqual(C.portState(undefined, { oper: 'down', member: true }), { state: 'down', samples: 0, oper: 'down' });
+  assert.equal(C.portState({ samples: 0 }, { oper: 'notPresent', member: true }).state, 'down');
+  assert.deepEqual(C.portState(undefined, { oper: 'down' }), { state: 'unread', samples: 0, linkDown: true, oper: 'down' }, '멤버가 아니면 못 읽음 + 링크 내려감');
+  assert.equal(C.pathVerdict([{ hostname: 'a', ports: [{ port: 'Et3', st: C.portState(undefined, { oper: 'notconnect' }) }, { port: 'Et9', st: ok }] }]).state, 'linkdown', '서버 포트가 내려가 있으면 초록(모두 0)이 아니다 — 링크 내려간 포트(반증 4회차)');
+  assert.equal(C.pathVerdict([{ hostname: 'a', ports: [{ port: 'Et3', st: C.portState(undefined, { oper: 'notconnect' }) }] }]).linkDown, 1);
   for (const o of ['up', 'unknown', '', null, 5]) assert.equal(C.portState(undefined, { oper: o }).state, 'unread', `oper ${String(o)} — 모름은 못 읽음`);
   assert.equal(C.portState(ok, { oper: 'down' }).state, 'ok', '표본이 있으면 링크 상태로 덮지 않는다');
   const dv = C.pathVerdict([{ hostname: 'a', ports: [{ port: 'x', st: ok }, { port: 'y', st: { state: 'down', samples: 0 } }] }]);
@@ -263,8 +276,8 @@ test('① 법인 묶음 — 이름 순 · 미지정은 맨 뒤 · 합은 읽은 
 
 async function seedFlow(rows) {
   await FS.earliest(3600);   // 열기(표를 만든다)
-  const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(FS.flowDbFile());
+  // 원시 연결은 대기(busy_timeout)를 먼저 건다 — WAL 워커의 쓰기 잠금과 겹치면 곧바로 'database is locked'(test/_rawDb.js · rawDbBusySweep)
+  const db = openRawDb(FS.flowDbFile());
   const ins = db.prepare('INSERT OR REPLACE INTO flow_top (agent,res,ts,exporter,dim,k,bytes,pkts) VALUES (?,?,?,?,?,?,?,?)');
   const bk = db.prepare("INSERT OR IGNORE INTO flow_bucket (agent,res,ts,exporter) VALUES (?,?,?,'')");
   for (const r of rows) { ins.run(...r); try { bk.run(r[0], r[1], r[2]); } catch { /* 표 모양이 다르면 첫 기록 시각 시험만 빠진다 */ } }
@@ -489,12 +502,15 @@ test('③ 경로 라우트 소스 — 끝 이름 덮어쓰기 · 비관리자 �
   assert.match(src, /portWindowSums\(part, \{ sinceMs, limit, span: true, now: winNow \}\)/);
   // 간격은 이 노드 포트만 설정 주기(엣지 포트는 표본 간격 중앙값) · 링크 상태를 함께(점검 A N5 · N3)
   assert.match(src, /intervalMs: dev\.split\('\\u0000'\)\[0\] === cdb\.LOCAL_AGENT \? intervalMs : null,/);
-  assert.match(src, /oper: operOf\.get\(`\$\{dev\}\\u0000\$\{normPort\(port\)\}`\) \?\? null \}\);/);
+  // 링크 상태는 창 안에 적힌 포트 행만(엣지 행은 전량 갱신 주기만큼 넓힌다 — 점검 A R3-2) · down 제외는 묶음 멤버만(반증 3회차 N2)
+  assert.match(src, /return o && o\.ts != null && o\.ts >= winNow - operFreshMs\(intervalMs, o\.edge\) \? o\.oper : null;/, "링크 상태는 '지금' 기준 신선도(반증 4회차 · 점검 A4-3)");
+  assert.match(src, /phys\.some\(\(m\) => \{ const o = operAt\(dev, m\); return o === 'up' \|\| \(o == null && hasSamples\(dev, m\)\); \}\)/, '살아 있는 묶음 = 지금 올라온 멤버(또는 링크 상태 모름 + 표본) — 반증 4회차 D3');
   assert.match(src, /endCorps: \[f\.corp \? \{ corp: f\.corp, strict: true \} : null, bCorp \? \{ corp: bCorp, strict: false \} : null\]/, '끝마다 법인 — A 엄격 · B 느슨(반증 R2-2 · 2회차 R2-2a)');
   assert.match(src, /partnersFor\(subject, range, hx, \{ withFirst: false, max: Infinity \}\)/, '경로는 상위 50 밖 상대도 · 첫 기록 시각은 읽지 않는다');
-  assert.equal((src.match(/portState\(sums\.get\(`[^`]*`\), winOf\(dev, port\)\)/g) || []).length, 1, '포트 판정은 한 곳');
+  assert.equal((src.match(/portState\(sums\.get\(`[^`]*`\), winOf\(dev, port, memberAlive\(dev, port\)\)\)/g) || []).length, 1, '포트 판정은 한 곳 · 멤버 판정은 살아 있는 묶음(반증 4회차 D3)');
   assert.match(src, /const stOf = \(dev, port\) => \(port \? one\(dev, realName\(dev, port\)\) : null\);/);
   assert.match(src, /st: one\(dev, mb\)/, '채널 멤버도 같은 판정');
+  assert.match(src, /const physRead = all\.some\(\(x\) => !x\.channel && \(numOrNull\(x\.st\?\.samples\) \?\? 0\) > 0\);/, '읽은 물리 포트 = 표본이 있는 포트(멤버 down 은 읽음이 아니다 — 반증 4회차 D3)');
   // 7일 창 · 1분 주기 → 상한이 표본 수보다 크다(합이 잘리지 않는다) · DB 상한 안
   const lim = Math.ceil((7 * 24 * H) / 60_000) + 60;
   assert.ok(lim > 7 * 24 * 60 && lim <= cdb.PORT_WINDOW_LIMIT_MAX);

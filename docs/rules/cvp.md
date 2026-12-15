@@ -476,10 +476,25 @@
     MAC 표는 포트 + 채널 항목을 **합쳐** 한 상태(`over` 하나라도 → over · `macPartial` · `macStale`) · MAC 이 많은 가장자리는 `transit` ·
     비관리자 판본은 글자 전체가 주소면 가리고 자리표 표식은 부를 때마다 새것 · 베어메탈 이름은 원천 `perfAddressMatcher` 판정기.
     화면은 서버 칸 글자를 `macStateText` 하나로 정한다(화면이 판정을 덧붙이지 않는다). 시험 `netPath388b.test.js` · `netPathRender.test.jsx`.
+  - **3회차 반영 + 덮음 재설계 A(v3.88 — 상세 `docs/design/net-path/README.md` 12.3)**: 포트 덮음은 표본 행의 **실제 덮은 시간 `port_sample.span_ms`**
+    (portDelta `spanMs` · 엣지 push 13번째 칸 · 중앙 정제 `parse.sampleSpanMs` — 새 엣지 칸은 정제 화이트리스트에 함께) — '표본 수 × 설정 주기' 로 되돌리지 말 것(실제 간격 = 주기 + 실행 시간).
+    옛 행만 [주기, 주기 × 3] 추정 + `coverEstimated`. 끝 좁히기는 `narrowEnd`(서버 먼저 · 위치는 서버 MAC 으로 묶음) · 'down' 제외는 묶음 멤버만 · oper 는 창 안 포트 행만 ·
+    MAC 표 오래됨 문턱은 엣지 행에 전량 갱신 주기를 더한다(`macStaleAfterMs`) · 한 호스트 VM 이면 지나는 곳이 아니다(`singleHostOf`). 시험 `netPathCover388` · `netPath388c`.
+  - **4회차 반영(v3.88 — 상세 README 12.4)**: 링크 상태는 '지금' 기준(`operFreshMs`) · 'down'(판정 제외)은 **살아 있는 묶음의 멤버만** · 표본이 있어도 지금 내려가면 `linkDown` ·
+    경로 판정 `linkdown` · `lateEnd` · 옛 행 추정은 이웃 간격 중앙값 × 3 · 엣지 span 은 저장 간격으로 자른다 · ARP 우회는 처음 서버와 합쳐 한 번만 좁힌다.
+    **CVP 공통 가림**: `cvp/keyMask.js maskKeyString` 이 스위치 이름 칸(hostname · deviceName · devName · device · aName · bName)의 '이름이 곧 주소' 를 가린다(공통 가림을 타는 응답 —
+    /tools/cvp 전부 · 호스트 SAN · 베어메탈 포트 대조 · 전력 합계는 name 칸을 따로) · 장비 검색 대조에서도 뺀다. VM · ESXi 이름은 인벤토리에서 조회 계정이 보는 값이라 CVP 에서는 가리지 않는다.
+    5회차(README 12.5): 다른 법인 서버뿐이면 그 서버 법인(집) 위치 · 창 밖 앞 행으로 가장 오래된 표본 간격도 자른다 · 옛 행 바닥값 없음.
+    **끝 위치는 '후보 전부 판정'(README 12.6 · 사용자 선택)**: 경로 기점은 근거 순위로만 고르고(링크 상태로 고르지 말 것 — 지금 위치를 옛 위치로 바꿔 장애를 가렸다) ·
+    같은 MAC 의 다른 위치는 `alts` 로 전부 판정한다 · 끝 이름은 법인 맞는 주인 · 여럿이면 `subjectAmbiguous` · 다른 법인에도 있으면 `subjectOthers`.
+    **7회차(README 12.7)**: 후보 판정이 경로 판정 state 를 덮어쓰지 말 것(`applyAltVerdict` 를 걷어 냈다 — 원래 판정 문장이 사라지고 두 끝 경고가 모든 판정에 반복됐다).
+    후보는 **끝마다 한 번** `altSummary`(`altlive` = 기점 내려감 + 살아 있는 후보) · 판정에는 그 판정이 센 포트에 끝 기점이 있을 때만 `altEndsFor` → `withAltEnds`(`altWarn` 표지) ·
+    경로 위 포트와 같은 후보는 `onPath`(세지 않는다) · '기점 내려감' 도 후보와 같은 포트 묶음 판정(8회차 H2) · 내려간 묶음의 멤버는 `sameLink`(링크 수 한 번 — 9회차 I1) ·
+    옛 행 추정 간격에 지금 설정 주기를 **바닥으로도 상한으로도 쓰지 말 것**(바닥 → E5 · 상한 → 8회차 H1 = D6 재발 — 고르게 빠진 옛 행은 타협 · 추정 표지).
   - **흐름 설명의 '이름이 곧 주소' 가림(같은 작업 · 갈라진 과제)**: ⑪ 비관리자 판본은 잇지 못한 주소만 가리고 이름은 그대로 실었다 — IP 로 등록한 ESXi(이름 = 관리 주소) ·
     주소로 이름 붙인 VM · 장비는 이름 칸으로 주소가 나갔다. 이제 `cvpFlow.js nameView` 가 대화 끝 이름 · 인터페이스 장비 · 수신 점검 장비 · 설정 문구(응답 이름 · 머리 줄)를 가린다(종류는 남긴다).
     판정은 `auth/addressMask.js isWholeAddress` **하나**(글자 전체가 주소일 때만 · 64자 상한 — netPath 의 사본을 걷어 공유) · 시험이 두 라우트에 `isIP(` 직접 호출이 없음을 고정.
-    남은 것: CVP 장비 목록(`cvp.js publicDevice` 의 `hostname`)과 그 목록을 쓰는 화면(설정 문구 장비 고르기 포함)은 이름이 주소여도 그대로다 — 별건(관리 주소 `mgmtIp` 는 가린다).
+    ~~남은 것: CVP 장비 목록 hostname 은 이름이 주소여도 그대로~~ → **4회차에 고쳤다**(CVP 공통 가림 — 위 줄 · 점검 B4-4: 흐름 가림이 같은 화면에서 무력했다).
     시험 `cvpFlowNameMask388.test.js`(라우트를 실제로 돈다 · 변이 11/11).
   - **SQLite LIKE 는 ASCII 대소문자를 무시한다**: 흐름 대화 키 LIKE 뒤의 끝 정확 대조 줄이 그 보정이다(대문자 IPv6). 처음 주석이 '경계를 막는다' 고 적었던 것을 정정 · 시험이 대문자 IPv6 로 고정.
   - 변이 검증: 첫 판 34건(동등 1) · '기간 일부' 11건(동등 2 — oldestTs 가 없거나 빈 글자면 0 이 되어 창 시작보다 이르므로 결과가 같다).

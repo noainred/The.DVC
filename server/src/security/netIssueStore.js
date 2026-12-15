@@ -65,7 +65,7 @@ export function getNetIssues(sinceTs = 0) { load(); return issues.filter((r) => 
  * v3.88(통신 경로 점검): 이 VM 의 게스트 NIC 를 스캔한 적이 있나 — 직전 카운터 표의 키(`vcenterId|vm|iface`)에서 인터페이스 수 · 마지막 시각 · 비교 여부.
  *   이슈가 없다는 것과 스캔을 안 했다는 것을 가르려고 쓴다(이슈 기록만으로는 둘이 같아 보인다). 못 찾으면 null.
  *   키 끝(iface)에 '|' 가 있으면 다른 VM 이름의 일부로 본다(VM 'db09|old' 의 키가 'db09' 접두에 걸렸다 — v3.88 반증 R2-3b. 이 키 모양으로는 둘을 완전히 가를 수 없어 '안 걸림' 쪽으로).
- *   compared: **모든** 인터페이스가 직전 값과 비교됐나(true · false = 첫 스캔만인 NIC 가 있다 · null = 이 판 전에 쓴 기록이라 모름).
+ *   compared: 마지막 스캔의 **모든** 인터페이스가 직전 값과 비교됐나(true · false = 첫 스캔만인 NIC 가 있다 · null = 이 판 전에 쓴 기록이 섞여 모름 · legacyIfaces).
  *     NIC 하나만 비교돼도 true 로 보면 새 NIC(첫 스캔뿐)까지 '늘지 않았다' 가 됐다(반증 2회차 R2-3) — comparedIfaces(비교된 NIC 수)를 따로 싣는다.
  *   prevTs = 비교 구간 시작(가장 늦은 pts).
  * @returns {{ ifaces:number, lastTs:number|null, compared:boolean|null, comparedIfaces:number, prevTs:number|null }|null}
@@ -73,20 +73,28 @@ export function getNetIssues(sinceTs = 0) { load(); return issues.filter((r) => 
 export function netScanSeen(vcenterId = '', vm = '') {
   load();
   const pre = `${vcenterId}|${vm}|`;
-  let ifaces = 0; let lastTs = 0; let prevTs = 0; let cmp = 0; let legacy = 0;
+  // 반증 3회차 N3: **마지막 스캔에 있던 인터페이스만** 센다 — 키는 지우지 않으므로 스캔마다 이름이 바뀌는 veth · 사라진 NIC 가 영원히 '첫 스캔뿐' 으로
+  //   남아 compared 가 끝내 true 가 되지 않았다. 한 스캔의 인터페이스는 같은 ts(recordNetScan 의 now)를 갖는다.
+  const mine = [];
+  let lastTs = 0;
   for (const [k, v] of Object.entries(last || {})) {
     if (!k.startsWith(pre) || k.slice(pre.length).includes('|')) continue;
-    ifaces++;
     const ts = Number(v?.ts);
+    mine.push([v, Number.isFinite(ts) ? ts : null]);
     if (Number.isFinite(ts) && ts > lastTs) lastTs = ts;
+  }
+  if (!mine.length) return null;
+  let ifaces = 0; let prevTs = 0; let cmp = 0; let legacy = 0;
+  for (const [v, ts] of mine) {
+    if (lastTs && ts !== lastTs) continue;   // 이전 스캔에만 있던 인터페이스(지금은 없다) — 세지 않는다
+    ifaces++;
     if (!v || !Object.hasOwn(v, 'pts')) { legacy++; continue; }
     const p = Number(v.pts);
     if (v.pts != null && Number.isFinite(p) && p > 0) { cmp++; if (p > prevTs) prevTs = p; }
   }
-  if (!ifaces) return null;
-  // 모두 비교 → true · 비교된 NIC 가 하나도 없고 옛 기록도 없음 → false · 옛 기록뿐 → null(모름) · 일부만 비교 → false(+ comparedIfaces)
-  const compared = cmp === ifaces ? true : cmp === 0 && legacy ? null : false;
-  return { ifaces, lastTs: lastTs || null, compared, comparedIfaces: cmp, prevTs: prevTs || null };
+  // 모두 비교 → true · 비교된 NIC 가 하나도 없고 옛 기록도 없음 → false · 옛 기록이 섞임(비교된 것 + 옛 기록뿐) → null(모름) · 일부만 비교 → false(+ comparedIfaces)
+  const compared = cmp === ifaces ? true : cmp + legacy === ifaces && legacy ? null : false;
+  return { ifaces, lastTs: lastTs || null, compared, comparedIfaces: cmp, prevTs: prevTs || null, ...(legacy ? { legacyIfaces: legacy } : {}) };
 }
 
 /*
