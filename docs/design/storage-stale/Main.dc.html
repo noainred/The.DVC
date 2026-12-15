@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>스토리지 현황 — 수집 끊김 표시</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.muted{color:#8b9bb4}.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 13px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.on{background:#3b82f6;border-color:#3b82f6;color:#ffffff}
+.seg{min-height:30px;padding:0 14px;border:none;border-radius:7px;background:none;color:#8b9bb4;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.seg.on{background:#3b82f6;color:#ffffff}
+.tag{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;border:none;font:inherit;font-size:11.5px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.bad{background:rgba(239,68,68,.2);color:#fca5a5}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}
+button.tag{cursor:pointer}button.tag:hover{outline:1px solid #fca5a5}
+.chip{display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:0 11px;border-radius:999px;border:1px solid #243049;background:#141b2d;font-size:12.5px;font-weight:600;white-space:nowrap}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 12px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:9px 12px;border-bottom:1px solid #1f2a40;vertical-align:middle;font-size:13px;white-space:nowrap}
+.t tbody tr:last-child td{border-bottom:none}
+.kpi{display:flex;flex-direction:column;gap:4px;padding:12px 16px}
+.kpi b{font-size:22px;font-weight:800;line-height:1.2}
+.scroll{overflow-x:auto}
+</style>
+</helmet>
+<div style="width:100%;max-width:1440px;margin:0 auto;box-sizing:border-box;padding:18px 24px 28px;display:flex;flex-direction:column;gap:12px">
+
+  <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px">
+    <div>
+      <div class="muted" style="font-size:12px">스토리지 › 스토리지 현황</div>
+      <h1 style="margin:2px 0 0;font-size:22px;font-weight:800">스토리지 현황</h1>
+    </div>
+    <div style="margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+      <span class="muted" style="font-size:12px;font-weight:600" id="modelbl">시안 비교</span>
+      <div role="group" aria-labelledby="modelbl" style="display:inline-flex;gap:3px;background:#0f1626;border:1px solid #243049;border-radius:10px;padding:3px">
+        <sc-for list="{{ modes }}" as="m" hint-placeholder-count="2">
+          <button type="button" class="{{ m.cls }}" aria-pressed="{{ m.on }}" onClick="{{ m.pick }}">{{ m.label }}</button>
+        </sc-for>
+      </div>
+    </div>
+  </div>
+
+  <div style="font-size:12.5px;line-height:1.55;color:#c7d2e3">{{ hint }}</div>
+
+  <sc-if value="{{ after }}" hint-placeholder-val="{{ true }}">
+    <div role="status" style="display:flex;flex-direction:column;gap:6px;padding:11px 14px;border-radius:10px;border:1px solid rgba(239,68,68,.55);background:rgba(239,68,68,.1)">
+      <div style="font-weight:800;color:#fecaca">새 값이 오지 않는 장비 3대 — 아래 값은 마지막으로 받은 값입니다</div>
+      <div style="line-height:1.55;color:#e6edf6">엣지 <b>edge-pl</b> 이 <b>1일 2시간째</b> 중앙에 보고하지 않습니다 — 스토리지 2대(PL-PSCALE-01 · PL-PSTORE-01).</div>
+      <div style="line-height:1.55;color:#e6edf6"><b>DE-PSCALE-01</b> 은 엣지 edge-de 가 보고 중이지만 이 장비의 수집이 <b>9시간째</b> 새로 오지 않습니다.</div>
+    </div>
+  </sc-if>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));gap:10px">
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">장비</span><b>9</b><span class="muted" style="font-size:12px">{{ kDevSub }}</span></div>
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">총 용량</span><b>{{ kTot }}</b><span class="muted" style="font-size:12px">{{ kTotSub }}</span></div>
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">사용</span><b>{{ kUsed }}</b><span class="muted" style="font-size:12px">{{ kUsedSub }}</span></div>
+    <div class="card kpi" style="{{ kFailStyle }}"><span class="muted" style="font-size:12px;font-weight:600">{{ kFailLabel }}</span><b style="color:#fca5a5">{{ kFail }}</b><span style="font-size:12px;color:#c7d2e3">{{ kFailSub }}</span></div>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+    <span class="muted" style="font-size:12px;font-weight:600">법인</span>
+    <sc-for list="{{ chips }}" as="c" hint-placeholder-count="6">
+      <span class="chip"><span aria-hidden="true" style="{{ c.dot }}"></span>{{ c.label }}<span class="muted" style="font-weight:500">{{ c.note }}</span></span>
+    </sc-for>
+  </div>
+
+  <div class="card scroll">
+    <table class="t" style="min-width:1040px">
+      <thead><tr><th scope="col" style="width:16%">장비</th><th scope="col" style="width:11%">종류</th><th scope="col" style="width:13%">법인</th><th scope="col" style="width:10%">수집 주체</th><th scope="col" style="width:11%">사용률</th><th scope="col" style="width:12%;text-align:right">전체 용량</th><th scope="col" style="width:7%;text-align:right">노드</th><th scope="col" style="width:20%">상태</th></tr></thead>
+      <tbody>
+        <sc-for list="{{ rows }}" as="r" hint-placeholder-count="9">
+          <tr style="{{ r.rowStyle }}">
+            <th scope="row" style="background:none;border-bottom:1px solid #1f2a40;padding:9px 12px;font-size:13px;font-weight:700;color:#e6edf6">{{ r.n }}</th>
+            <td><span class="tag unk">{{ r.t }}</span></td>
+            <td>{{ r.c }}</td>
+            <td class="mono" style="font-size:12px">{{ r.by }}</td>
+            <td><span class="{{ r.pctCls }}">{{ r.pct }}</span></td>
+            <td class="mono" style="{{ r.valStyle }}">{{ r.tot }}</td>
+            <td class="mono" style="{{ r.valStyle }}">{{ r.nodes }}</td>
+            <td>
+              <div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start">
+                <sc-if value="{{ r.isBtn }}" hint-placeholder-val="{{ false }}"><button type="button" class="{{ r.stCls }}" onClick="{{ r.pick }}" aria-label="{{ r.aria }}">{{ r.st }}</button></sc-if>
+                <sc-if value="{{ r.isSpan }}" hint-placeholder-val="{{ true }}"><span class="{{ r.stCls }}">{{ r.st }}</span></sc-if>
+                <span style="{{ r.subStyle }}">{{ r.sub }}</span>
+              </div>
+            </td>
+          </tr>
+        </sc-for>
+      </tbody>
+    </table>
+  </div>
+
+  <sc-if value="{{ showDetail }}" hint-placeholder-val="{{ true }}">
+    <section class="card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;border-color:rgba(239,68,68,.55)">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px">
+        <span class="tag bad">끊김</span>
+        <h2 style="margin:0;font-size:15px;font-weight:800">{{ d.n }}</h2>
+        <span class="tag warn">{{ d.kind }}</span>
+        <span class="muted" style="font-size:12px">‘끊김’ 배지를 누르면 열리는 상세 — 다른 끊긴 장비의 배지를 눌러 보세요</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:10px">
+        <div style="display:flex;flex-direction:column;gap:3px"><span class="muted" style="font-size:12px;font-weight:600">마지막 수집</span><span class="mono">{{ d.collected }}</span></div>
+        <div style="display:flex;flex-direction:column;gap:3px"><span class="muted" style="font-size:12px;font-weight:600">엣지의 마지막 보고</span><span class="mono">{{ d.reported }}</span></div>
+        <div style="display:flex;flex-direction:column;gap:3px"><span class="muted" style="font-size:12px;font-weight:600">판정 기준</span><span>수집 주기 15분 × 3 + 보고 주기 5분 = <b>50분</b> 넘게 새 값이 없음</span></div>
+      </div>
+      <div style="line-height:1.6"><b>무슨 뜻인가</b> — {{ d.meaning }}</div>
+      <div style="line-height:1.6"><b>볼 곳</b> — {{ d.todo }}</div>
+      <div class="muted" style="font-size:12px;line-height:1.6">장비 자체가 꺼졌는지는 이 값으로 알 수 없습니다 — 새 값이 오지 않는다는 사실만 말합니다. 주기와 배수는 서버가 주는 값으로 계산합니다(화면에 숫자를 박지 않음).</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn">지금 수집</button>
+        <button type="button" class="btn">통신 점검 열기</button>
+        <button type="button" class="btn">수집 작업 로그</button>
+      </div>
+    </section>
+  </sc-if>
+
+  <div class="muted" style="font-size:12px;line-height:1.6">법인 · 장비 이름과 수치는 가상입니다. 기준 시각 12-15 16:58. ‘부분’ · ‘실패’ · ‘수집 전’ 배지와 노드 ⚠ 표지, 필터 · 찾기 · 보기 전환은 지금과 같아 이 시안에서 줄였습니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1330}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { mode: 'after', sel: 'PL-PSCALE-01' }; }
+  renderVals() {
+    const S = this.state;
+    const after = S.mode === 'after';
+    // base: ok | fail | none · cut: 'edge'(엣지 보고 끊김) | 'collect'(수집 멈춤) — 마지막 스냅샷은 '성공' 이다
+    const D = [
+      { n: 'KR-PSCALE-01', t: 'PowerScale', c: '한국 본사', by: '중앙', pct: 68, tot: 1920, nodes: '24', base: 'ok', age: '3분 전' },
+      { n: 'KR-PMAX-01', t: 'PowerMax', c: '한국 본사', by: '중앙', pct: 71, tot: 640, nodes: '2', base: 'ok', age: '3분 전' },
+      { n: 'US-PSCALE-01', t: 'PowerScale', c: '미국 동부 법인', by: 'edge-us', pct: 77, tot: 1152, nodes: '16', base: 'ok', age: '6분 전' },
+      { n: 'PL-PSCALE-01', t: 'PowerScale', c: '폴란드 법인', by: 'edge-pl', pct: 71, tot: 864, nodes: '12', base: 'ok', age: '1일 2시간 전', cut: 'edge' },
+      { n: 'PL-PSTORE-01', t: 'PowerStore', c: '폴란드 법인', by: 'edge-pl', pct: 40, tot: 144, nodes: '2', base: 'ok', age: '1일 2시간 전', cut: 'edge' },
+      { n: 'DE-PSCALE-01', t: 'PowerScale', c: '독일 법인', by: 'edge-de', pct: 64, tot: 432, nodes: '8', base: 'ok', age: '9시간 전', cut: 'collect' },
+      { n: 'IN-UNITY-01', t: 'Unity', c: '인도 법인', by: 'edge-in', pct: null, tot: null, nodes: '—', base: 'fail', age: '4분 전' },
+      { n: 'BR-PSCALE-01', t: 'PowerScale', c: '브라질 법인', by: 'edge-br', pct: 65, tot: 432, nodes: '8', base: 'ok', age: '5분 전' },
+      { n: 'BR-PSTORE-01', t: 'PowerStore', c: '브라질 법인', by: 'edge-br', pct: null, tot: null, nodes: '—', base: 'none', age: '' },
+    ];
+    const f = (v) => v.toLocaleString('en-US') + ' TB';
+    const right = 'text-align:right;';
+    const rows = D.map((d) => {
+      const cut = after && !!d.cut;
+      const st = d.base === 'fail' ? '실패' : d.base === 'none' ? '수집 전' : cut ? '끊김' : '정상';
+      const stCls = d.base === 'fail' || cut ? 'tag bad' : d.base === 'none' ? 'tag unk' : 'tag ok';
+      const sub = d.base === 'none' ? '아직 수집한 적 없음' : cut ? '마지막 수집 ' + d.age + ' · ' + (d.cut === 'edge' ? '엣지 보고 끊김' : '수집 멈춤') : d.age + (d.by === '중앙' ? '' : ' · ' + d.by);
+      return {
+        n: d.n, t: d.t, c: d.c, by: d.by, nodes: d.nodes,
+        pct: d.pct == null ? '—' : d.pct + '%' + (cut ? ' · 그때 값' : ''),
+        pctCls: d.pct == null || cut ? 'tag unk' : d.pct >= 75 ? 'tag warn' : 'tag ok',
+        tot: d.tot == null ? '—' : f(d.tot),
+        valStyle: right + (cut ? 'color:#8b9bb4' : ''),
+        rowStyle: cut ? 'background:rgba(239,68,68,.09)' + (S.sel === d.n ? ';box-shadow:inset 3px 0 0 #ef4444' : '') : '',
+        st, stCls, isBtn: cut, isSpan: !cut, aria: d.n + ' 끊김 상세 열기',
+        pick: () => this.setState({ sel: d.n }),
+        sub, subStyle: 'font-size:11.5px;' + (cut ? 'color:#fca5a5;font-weight:600' : 'color:#8b9bb4'),
+      };
+    });
+    const DET = {
+      'PL-PSCALE-01': { kind: '엣지 보고 끊김', collected: '12-14 14:52 (1일 2시간 전)', reported: 'edge-pl · 12-14 14:55 (1일 2시간 전)',
+        meaning: '엣지 edge-pl 자체가 중앙에 아무것도 보내지 않고 있습니다. 이 엣지가 맡은 스토리지 2대가 함께 끊겼습니다.',
+        todo: '엣지 edge-pl 서버가 살아 있는지, 엣지와 중앙 사이 통신이 되는지(통신 점검). 엣지가 돌아오면 다음 보고에 자동으로 풀립니다.' },
+      'DE-PSCALE-01': { kind: '수집 멈춤', collected: '12-15 07:58 (9시간 전)', reported: 'edge-de · 12-15 16:54 (4분 전)',
+        meaning: '엣지 edge-de 는 4분 전에도 보고했지만, 이 장비의 수집 시각은 9시간 전에서 멈춰 있습니다. 엣지가 이 장비를 수집하지 않고 있습니다.',
+        todo: '‘지금 수집’ 을 눌러 이 장비만 다시 수집해 보고, 수집 작업 로그에서 edge-de 의 마지막 시도를 확인합니다.' },
+    };
+    DET['PL-PSTORE-01'] = DET['PL-PSCALE-01'];
+    const sel = DET[S.sel] ? S.sel : 'PL-PSCALE-01';
+    const dot = (c) => 'display:inline-block;width:9px;height:9px;border-radius:50%;background:' + c;
+    const G = '#22c55e'; const A = '#f59e0b'; const R = '#ef4444';
+    const chips = [
+      ['한국 본사 2', G, G, ''], ['미국 동부 법인 1', A, A, '사용률 77%'], ['폴란드 법인 2', G, R, after ? '끊김 2' : ''],
+      ['독일 법인 1', G, R, after ? '끊김 1' : ''], ['인도 법인 1', R, R, '실패 1'], ['브라질 법인 2', R, R, '수집 전 1'],
+    ].map((x) => ({ label: x[0], dot: dot(after ? x[2] : x[1]), note: x[3] }));
+    const mk = (id, label) => ({ label, on: S.mode === id, cls: S.mode === id ? 'seg on' : 'seg', pick: () => this.setState({ mode: id }) });
+    return {
+      after, rows, chips, modes: [mk('before', '지금 화면'), mk('after', '바꾼 뒤')],
+      showDetail: after, d: Object.assign({ n: sel }, DET[sel]),
+      hint: after
+        ? '바꾼 뒤 — 마지막 수집이 ‘성공’ 이어도 새 값이 기준보다 오래 오지 않으면 빨간 ‘끊김’ 으로 바꾸고 줄을 강조합니다. 숫자는 지우지 않고 ‘그때 값’ 으로 흐리게 둡니다.'
+        : '지금 화면 — 폴란드 · 독일 법인 장비는 하루 가까이 새 값이 없는데도 초록 ‘정상’ 입니다. 작은 글씨 ‘1일 2시간 전’ 만 다릅니다.',
+      kDevSub: after ? '지금 값을 받는 장비 4 · 끊김 3' : '용량을 읽은 장비 7',
+      kTot: after ? f(4144) : f(5584),
+      kTotSub: after ? '끊긴 3대(1,440 TB · 그때 값)는 합계에서 뺌' : '못 읽은 2대는 합계에서 빠짐',
+      kUsed: after ? f(2928) : f(3875),
+      kUsedSub: after ? '끊긴 3대는 합계에서 뺌' : '용량을 읽은 7대의 합',
+      kFailLabel: after ? '수집 실패 / 끊김 / 대기' : '수집 실패 / 대기',
+      kFail: after ? '5' : '2',
+      kFailSub: after ? '실패 1 · 끊김 3 · 수집 전 1' : '실패 1 · 수집 전 1',
+      kFailStyle: after ? 'border-color:rgba(239,68,68,.55)' : '',
+    };
+  }
+}
+</script>
+</body>
+</html>

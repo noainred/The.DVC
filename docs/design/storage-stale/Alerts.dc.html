@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>경보 · 메일 — 스토리지 보고 끊김</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.muted{color:#8b9bb4}.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.tag{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.bad{background:rgba(239,68,68,.2);color:#fca5a5}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}.tag.info{background:rgba(59,130,246,.18);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 12px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:9px 12px;border-bottom:1px solid #1f2a40;vertical-align:middle;font-size:13px}
+.t tbody tr:last-child td{border-bottom:none}
+.scroll{overflow-x:auto}
+.msg{margin:0;padding:12px 14px;border-radius:10px;background:#0f1626;border:1px solid #243049;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;line-height:1.7;white-space:pre-wrap;color:#e6edf6}
+</style>
+</helmet>
+<div style="width:100%;max-width:1100px;margin:0 auto;box-sizing:border-box;padding:18px 24px 28px;display:flex;flex-direction:column;gap:14px">
+  <div>
+    <div class="muted" style="font-size:12px">알림 › 규칙</div>
+    <h1 style="margin:2px 0 0;font-size:20px;font-weight:800">경보 · 메일 — 스토리지 보고 끊김</h1>
+  </div>
+  <div style="font-size:12.5px;line-height:1.55;color:#c7d2e3">화면을 열어 보지 않아도 알 수 있게, 스토리지 값이 끊기면 알림을 한 번 보내고 돌아오면 한 번 더 보냅니다. 지금은 이런 알림이 없습니다.</div>
+
+  <h2 style="margin:4px 0 0;font-size:14px;font-weight:800">1. 규칙 표에 한 줄 추가</h2>
+  <div class="card scroll">
+    <table class="t" style="min-width:820px">
+      <thead><tr><th scope="col" style="width:20%">규칙</th><th scope="col" style="width:9%">등급</th><th scope="col" style="width:9%">종류</th><th scope="col" style="width:9%">기본</th><th scope="col" style="width:53%">설명</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" style="background:rgba(59,130,246,.1);border-bottom:1px solid #1f2a40;padding:9px 12px;font-size:13px;font-weight:700;color:#e6edf6;white-space:normal">스토리지 보고 끊김 <span class="tag info">새 규칙</span></th><td style="background:rgba(59,130,246,.1)"><span class="tag warn">경고</span></td><td style="background:rgba(59,130,246,.1)">상태형</td><td style="background:rgba(59,130,246,.1)"><span class="tag ok">켬</span></td><td style="background:rgba(59,130,246,.1);line-height:1.6">스토리지 현황의 ‘끊김’ 과 같은 판정입니다 — 마지막 수집이 성공이어도 새 값이 수집 주기 × 3 + 엣지 보고 주기보다 오래 오지 않으면 알립니다. 처음 넘은 때 한 번, 돌아오면 한 번. 비활성 장비와 한 번도 수집한 적 없는 장비는 알리지 않습니다.</td></tr>
+        <tr><th scope="row" style="background:none;border-bottom:none;padding:9px 12px;font-size:13px;font-weight:600;color:#8b9bb4">스캔 보고 끊김 <span style="font-weight:400">(지금 있는 규칙 · 비교용)</span></th><td><span class="tag warn">경고</span></td><td class="muted">상태형</td><td><span class="tag unk">끔</span></td><td class="muted" style="line-height:1.6">IP 스캔 에이전트의 마지막 완료가 주기 × 기준보다 오래됐습니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 style="margin:4px 0 0;font-size:14px;font-weight:800">2. 언제 보내나 <span class="muted" style="font-size:12px;font-weight:500">수집 주기 15분 · 보고 주기 5분인 엣지 edge-pl 의 예</span></h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:10px">
+    <div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:5px"><span class="mono muted" style="font-size:12px">12-14 14:52</span><b>마지막 수집</b><span style="line-height:1.55;color:#c7d2e3">이 뒤로 새 값이 오지 않습니다. 화면 · 알림 모두 아직 그대로입니다.</span></div>
+    <div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:5px;border-color:rgba(239,68,68,.55)"><span class="mono muted" style="font-size:12px">12-14 15:42 · 50분 뒤</span><b style="color:#fca5a5">끊김 — 알림 1건</b><span style="line-height:1.55;color:#c7d2e3">화면이 ‘끊김’ 으로 바뀌고, 켜 둔 채널(메일 · Slack 등)로 한 번 보냅니다.</span></div>
+    <div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:5px"><span class="mono muted" style="font-size:12px">그 뒤 계속 끊김</span><b>다시 보내지 않음</b><span style="line-height:1.55;color:#c7d2e3">‘현재 발생 중’ 목록에 남습니다. 상태형 규칙이라 끊겨 있는 동안 되풀이해 보내지 않습니다.</span></div>
+    <div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:5px;border-color:rgba(34,197,94,.5)"><span class="mono muted" style="font-size:12px">새 값이 온 때</span><b style="color:#86efac">회복 — 알림 1건</b><span style="line-height:1.55;color:#c7d2e3">끊겨 있던 시간을 함께 적습니다. 화면도 ‘정상’ 으로 돌아옵니다.</span></div>
+  </div>
+
+  <h2 style="margin:4px 0 0;font-size:14px;font-weight:800">3. 보내는 글</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:10px">
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <span class="tag bad" style="align-self:flex-start">끊김 알림 — 엣지 하나에 한 건</span>
+      <pre class="msg">[경고] 스토리지 보고 끊김: 엣지 edge-pl — 2대
+
+엣지 edge-pl 이 12-14 14:55 뒤로 보고하지 않습니다.
+이 엣지가 맡은 스토리지 2대의 값이 그때 값입니다.
+
+ · PL-PSCALE-01 (PowerScale) 마지막 수집 12-14 14:52
+ · PL-PSTORE-01 (PowerStore) 마지막 수집 12-14 14:51
+
+기준: 수집 주기 15분 × 3 + 보고 주기 5분 = 50분
+볼 곳: 엣지 서버 상태 · 엣지와 중앙의 통신
+화면: 스토리지 › 스토리지 현황</pre>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <span class="tag ok" style="align-self:flex-start">회복 알림</span>
+      <pre class="msg">[회복] 스토리지 보고 끊김: 엣지 edge-pl — 2대
+
+엣지 edge-pl 이 12-15 17:20 에 다시 보고했습니다.
+끊겨 있던 시간: 1일 2시간 25분
+
+ · PL-PSCALE-01 새 수집 12-15 17:18 · 정상
+ · PL-PSTORE-01 새 수집 12-15 17:18 · 정상</pre>
+      <span class="tag warn" style="align-self:flex-start;margin-top:6px">끊김 알림 — 수집만 멈춘 장비는 장비마다</span>
+      <pre class="msg">[경고] 스토리지 수집 멈춤: DE-PSCALE-01
+
+엣지 edge-de 는 보고 중이지만(마지막 보고 16:54)
+이 장비의 수집은 12-15 07:58 에서 멈춰 있습니다.</pre>
+    </div>
+  </div>
+
+  <h2 style="margin:4px 0 0;font-size:14px;font-weight:800">4. 지키는 규칙</h2>
+  <div class="card" style="padding:12px 16px;display:flex;flex-direction:column;gap:7px;line-height:1.6">
+    <div><b>엣지가 통째로 끊기면 한 건으로 묶습니다.</b> 그 엣지의 장비 수만큼 메일이 쏟아지지 않게 합니다.</div>
+    <div><b>중앙 포탈을 재시작한 직후에는 기다립니다.</b> 엣지가 보고할 기회가 없었던 시간을 끊김으로 세지 않습니다(vCenter ‘엣지 보고 끊김’ 과 같은 방식).</div>
+    <div><b>장비 주소 · 계정은 글에 싣지 않습니다.</b> 장비 이름 · 종류 · 시각만 적습니다.</div>
+    <div><b>수집 실패(접속 거부 · 인증 실패)는 이 규칙이 아닙니다.</b> 그 장비는 화면에 이미 ‘실패’ 로 보입니다. 실패 알림을 따로 둘지는 아래 ‘정할 것’ 에 있습니다.</div>
+  </div>
+  <div class="muted" style="font-size:12px;line-height:1.6">법인 · 장비 · 엣지 이름과 시각은 가상입니다. 규칙 표의 실제 모양(스위치 · 기준 칸)은 지금 알림 설정 화면을 그대로 따릅니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1100,"height":1120}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
