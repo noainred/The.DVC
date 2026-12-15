@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>실행 화면</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #243049;border-radius:10px;background:#141b2d}
+.t th,.t td{padding:9px 12px;text-align:left;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t thead th{background:#0f1626;color:#8b9bb4;font-weight:600;font-size:12px;white-space:nowrap}
+.t tbody th{font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
+.c{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:#0f3323;color:#4ade80}.wa{background:#3a2a08;color:#fbbf24}.ba{background:#3b1414;color:#fca5a5}.of{background:#1a2236;color:#aab8cf}.in{background:#132a4d;color:#93c5fd}
+.p{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px;min-width:0}
+.b{font:inherit;font-weight:600;color:#e6edf6;background:#1a2236;border:1px solid #243049;border-radius:8px;padding:8px 14px;min-height:36px}
+.bp{background:#2563eb;border-color:#3b82f6;color:#fff}
+.d{color:#8b9bb4}.h2{margin:0 0 10px;font-size:15px;font-weight:700}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; box-sizing: border-box; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+<div style="min-width: 0">
+<div class="d" style="font-size: 12px">도구 › 운영 작업</div>
+<h1 style="margin: 2px 0 4px; font-size: 22px; font-weight: 800">관리자 비밀번호 일괄 변경</h1>
+<div class="d">회차 2026-12 긴급 · 시작 12-15 09:10 · 실행자 admin(본인 OTP 확인됨) · 시험 실행 10대 통과 뒤 전체 실행 중</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button class="b">멈춤</button><button class="b">실패한 서버만 다시</button><button class="b">결과 내려받기(비밀번호 제외)</button><button class="b bp">비밀번호 원장 열기</button>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px">
+<div class="p"><div class="d" style="font-size: 12px">대상</div><div style="font-size: 24px; font-weight: 800">8,000</div><div class="d" style="font-size: 12px">법인 28곳</div></div>
+<div class="p" style="border-color: #166534"><div class="d" style="font-size: 12px">변경 · 검증됨</div><div style="font-size: 24px; font-weight: 800; color: #4ade80">6,412</div><div class="d" style="font-size: 12px">새 비밀번호로 재로그인 확인</div></div>
+<div class="p"><div class="d" style="font-size: 12px">진행 중</div><div style="font-size: 24px; font-weight: 800; color: #93c5fd">24</div><div class="d" style="font-size: 12px">법인당 동시 4</div></div>
+<div class="p"><div class="d" style="font-size: 12px">대기</div><div style="font-size: 24px; font-weight: 800">1,424</div><div class="d" style="font-size: 12px"><br></div></div>
+<div class="p" style="border-color: #7f1d1d"><div class="d" style="font-size: 12px">변경했으나 검증 실패</div><div style="font-size: 24px; font-weight: 800; color: #fca5a5">3</div><div class="d" style="font-size: 12px">사람이 확인해야 함</div></div>
+<div class="p" style="border-color: #78350f"><div class="d" style="font-size: 12px">후보 불일치(미변경)</div><div style="font-size: 24px; font-weight: 800; color: #fbbf24">41</div><div class="d" style="font-size: 12px">시도 상한에서 멈춤</div></div>
+<div class="p"><div class="d" style="font-size: 12px">닿지 못함(미변경)</div><div style="font-size: 24px; font-weight: 800; color: #aab8cf">96</div><div class="d" style="font-size: 12px">전원 꺼짐 · 포트 닫힘 · 엣지 끊김</div></div>
+</div>
+
+<div class="p" style="display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: center; background: #111726">
+<div style="font-weight: 700">안전 장치</div>
+<div><span class="d">서버당 로그인 시도 상한</span> 3회 <span class="d">(잠금 정책보다 낮게 · 나머지 후보는 다음 회차)</span></div>
+<div><span class="d">후보 순서</span> 원장의 직전 값 → 가장 많이 맞은 후보 순</div>
+<div><span class="d">자동 멈춤</span> 법인별 실패율이 정한 값을 넘으면 그 법인만 멈춤</div>
+<div><span class="d">재시도</span> 자동 없음 — 사람이 누를 때만</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<span class="c in">전체 8,000</span><span class="c of">검증 실패 3</span><span class="c of">후보 불일치 41</span><span class="c of">닿지 못함 96</span><span class="c of">진행 중 24</span>
+<span class="d" style="margin-left: auto">법인 전체 · 종류 전체 · 서버명 · 주소 검색</span>
+</div>
+
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 1180px">
+<thead><tr>
+<th scope="col" style="width: 15%">서버</th><th scope="col" style="width: 9%">법인</th><th scope="col" style="width: 10%">종류 · 계정</th><th scope="col" style="width: 13%">변경 경로</th><th scope="col" style="width: 13%">맞은 기존 비밀번호</th><th scope="col" style="width: 9%">변경</th><th scope="col" style="width: 12%">검증(재로그인)</th><th scope="col" style="width: 7%">시각</th><th scope="col" style="width: 12%">비고</th>
+</tr></thead>
+<tbody>
+<tr><th scope="row">krsel-web-014<div class="d m">192.0.2.14</div></th><td>한국 본사</td><td>Linux VM · root</td><td>게스트 작업(VMware Tools)</td><td>후보 1 <span class="d">· 1번째 시도</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:12</td><td class="d">—</td></tr>
+<tr><th scope="row">plwaw-db-003<div class="d m">198.51.100.3</div></th><td>폴란드</td><td>Linux VM · root</td><td>게스트 작업(법인 엣지)</td><td>후보 3 <span class="d">· 2번째 시도</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:14</td><td class="d">원장에 없던 서버</td></tr>
+<tr><th scope="row">usnyc-ad-002<div class="d m">203.0.113.2</div></th><td>미국 동부</td><td>Windows VM · Administrator</td><td>게스트 작업(법인 엣지)</td><td>후보 2 <span class="d">· 1번째 시도(원장)</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:15</td><td class="d">—</td></tr>
+<tr><th scope="row">krsel-esx-021<div class="d m">192.0.2.121</div></th><td>한국 본사</td><td>ESXi · root</td><td>vCenter API</td><td><span class="d">필요 없음(vCenter 권한)</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:16</td><td class="d">—</td></tr>
+<tr><th scope="row">krsel-idrac-077<div class="d m">192.0.2.177</div></th><td>한국 본사</td><td>iDRAC · root</td><td>Redfish</td><td>후보 1 <span class="d">· 1번째 시도</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ba">실패</span></td><td class="m">09:18</td><td>새 비밀번호 로그인 거부 — 이전 값 · 새 값 둘 다 원장에 보존</td></tr>
+<tr><th scope="row">dewob-app-031<div class="d m">198.51.100.31</div></th><td>독일</td><td>Linux VM · root</td><td>SSH(법인 엣지)</td><td><span class="c wa">불일치</span> <span class="d">3회 시도 뒤 멈춤</span></td><td><span class="c of">미변경</span></td><td class="d">—</td><td class="m">09:19</td><td>남은 후보 2개 — 다음 회차에 시도</td></tr>
+<tr><th scope="row">mxmex-bak-001<div class="d m">203.0.113.71</div></th><td>멕시코</td><td>Linux 물리 · root</td><td>SSH(법인 엣지)</td><td class="d">시도 안 함</td><td><span class="c of">미변경</span></td><td class="d">—</td><td class="m">09:20</td><td>닿지 못함 — 22번 포트 응답 없음(비밀번호 문제 아님)</td></tr>
+<tr><th scope="row">krsel-was-102<div class="d m">192.0.2.202</div></th><td>한국 본사</td><td>Linux VM · root</td><td>게스트 작업(VMware Tools)</td><td>후보 1 <span class="d">· 1번째 시도</span></td><td><span class="c in">변경 중</span></td><td class="d">—</td><td class="m">09:21</td><td class="d">새 값은 변경 전에 원장에 먼저 기록됨</td></tr>
+</tbody>
+</table>
+</div>
+<div class="d" style="font-size: 12px">이 표에는 비밀번호가 실리지 않습니다. 이전 · 현재 비밀번호는 원장에서 본인 OTP 확인 뒤 한 대씩 봅니다. 표 머리를 누르면 정렬됩니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":980}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
