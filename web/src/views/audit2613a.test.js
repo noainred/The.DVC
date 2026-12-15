@@ -225,6 +225,7 @@ describe('CATALOG2613-02: 도구 키에 묶인 /tools 엔드포인트를 소유 
       'views/MetricsSettings.jsx': '설정 화면(admin) — 도구 거부 목록의 대상이 아니다',
       'views/PowerOffCheckSettings.jsx': '설정 화면(admin)',
       'views/StorageIntervals.jsx': '설정 화면(admin)',
+      'views/StorageLinkMail.jsx': '설정 화면(admin) — 스토리지 수집 주기 화면 안의 수집 실패 메일 구역(v3.90.0 · 서버 adminOnly + fullScopeOnly)',
       'views/VmSeriesSettings.jsx': '설정 화면(admin)',
       'views/SanSwitchPerf.jsx': '설정 화면(admin) — SAN 포트 사용량 수집 설정',
     };

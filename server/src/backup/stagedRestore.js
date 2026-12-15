@@ -102,6 +102,7 @@ export const RESTORE_KEEP_CURRENT = new Map([
     'san-storage-report-state.json', 'storage-usage-mail-state.json', 'veeam-license-alert-state.json', 'vm-backup-mail-state.json', 'vm-hygiene-state.json',
     'partfault-escalation-state.json',   // v3.51 부품 장애 알림 단계 올리기 — 보낸 단계 · 확인 기록
     'asset-mail-state.json',   // v3.85 인프라 자산 주간 메일 — 처리한 회차 · 발송 기록 · 지난 발송 비교 표식(되돌리면 같은 회차를 다시 보낸다)
+    'storage-collect-mail-state.json',   // v3.90.0 스토리지 수집 실패 메일 — 장비별 연속 실패 · 알린 커서(되돌리면 이미 보낸 실패 · 회복을 다시 보낸다)
   ].map((n) => [n, KEEP_LEDGER]),
   // 예약 실행 회차 · 실행 기록(작업 원장)
   ...['bareos-rehearsal-state.json', 'storage-inspect-state.json', 'xfer-speed-schedule-state.json', 'ipscan-agent-state.json', 'periodic-report-state.json',

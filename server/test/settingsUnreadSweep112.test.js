@@ -241,6 +241,8 @@ test('B FinOps 단가 · 스토리지 사용량 메일 · Bareos 번들 받는 �
 const lock = (name = 'saveLocked') => new RegExp(`disabled=\\{[^}]*\\b${name}\\b`);
 const TABLE = {
   // ── A(106회차가 남긴 것) · B(107회차 30개 모듈 중 설정 화면이 있는 것)
+  // v3.90.0 스토리지 수집 실패 메일 설정 — 설정 › 스토리지 수집 주기 안의 구역(StorageLinkMail.jsx)이 표지를 보고 저장을 잠근다.
+  'storage/collectMail.js': { cls: 'form', route: ['routes/api/storageMon.js', /const le = cm\.collectMailSettingsLoadError\(\);[\s\S]{0,1800}loadError: \{ reason: String\(le\.reason \|\| ''\)\.slice\(0, 300\), readError: le\.readError === true \}/], screen: ['views/StorageLinkMail.jsx', lock('locked')], lose: '받는 사람 · 횟수(전체 값)' },
   'storage/intervals.js': { cls: 'form', route: ['routes/api/storageMon.js', /const le = storageIntervalsLoadError\(\);[\s\S]{0,400}loadError: \{ reason: String\(le\.reason \|\| ''\)\.slice\(0, 300\), readError: le\.readError === true \}/], screen: ['views/StorageIntervals.jsx', lock()], lose: '엣지별 주기 전부(전체 교체)' },
   'rma/settings.js': { cls: 'form', route: ['routes/api/rma.js', /\.\.\.unreadMark\(rmaSettingsWriteRefusal\(\), 'settingsLoadError'\)/], screen: ['views/tools/RemoteCommand.jsx', /disabled=\{!!lockWhy\} onClick=\{saveAccess\}/], lose: '법인의 접속 허용 IP(빈 저장 = 제한 없음) · 분배 · 원격 관리' },
   'hostaccess/settings.js': { cls: 'form', route: ['routes/admin/hostAccess.js', /\.\.\.unreadMark\(hostAccessWriteRefusal\(\)\)/], screen: ['views/HostAccessSettings.jsx', /disabled=\{busy !== '' \|\| saveLocked\} onClick=\{\(\) => run\('draft'\)\}/], lose: '방화벽 초안(허용 목록 · 추가 규칙) — 적용하면 기본값이 방화벽에' },

@@ -81,6 +81,7 @@ export const READ_DENY = [
   '/api/tools/bm-usage/ssh-keys', '/api/tools/bm-usage/accounts', '/api/tools/bm-usage/onboard/edge-rows',
   '/api/settings/ssh-access',            // 설정 › 보안 › 서버 접속 — 소유자 게이트로 이미 403 이지만 '설정 화면 API 접두는 READ_DENY 에도'(demo.md)
   '/api/tools/storage-usage/mail',       // 스토리지 사용량 보고서 메일 설정 — 받는 사람 원문 · 통합 관리자 주소(반증 M-2 — /api/admin/mail 의 형제 우회로)
+  '/api/tools/storage/collect-mail',     // v3.90.0 스토리지 수집 실패 메일 설정 — 받는 사람 원문 · 관리자 받는 사람(adminTo — 5축 점검 #2 · 같은 우회로)
   // 반증 1회차 M-1(재현): 백업 실행 '설정' 탭 — B&R 서버 주소 · 담당 엣지 · vCenter 접속 주소(/api/admin/veeam 의 형제 우회로 · v2.743 CVP 선례).
   //   같은 도구의 VM 목록 · 실행 기록은 막지 않고 데모(mock-) 서버만 싣는다(routes/api/backupRun.js serversFor · runShownTo).
   '/api/tools/backup-run/settings',

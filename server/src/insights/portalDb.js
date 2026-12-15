@@ -191,6 +191,8 @@ const PURPOSES = {
   'partfault-settings.json': '물리 파트 장애 기능 스위치(중앙·엣지별) + 이력 보존일(v2.548 · v2.613)',
   'disk-bad-settings.json': '디스크 배드 섹터 이력 설정 — 6시간 자동 점검(기본 꺼짐) · 새 기록 메일 · 법인별 담당자 메일(v3.8.0)',
   'storage-intervals.json': '스토리지 수집 주기 중앙 배포값(엣지별 지정 키만, v2.409)',
+  'storage-collect-mail.json': '스토리지 수집 실패 메일 설정(켜짐 · 연속 실패 횟수 · 회복 메일 · 관리자 포함 · 추가 받는 사람, v3.90.0)',
+  'storage-collect-mail-state.json': '스토리지 수집 실패 메일 상태(장비별 마지막 결과 · 연속 실패 · 알린 커서 — 1분 틱이 바뀐 때만 쓴다, v3.90.0)',
   'storage-inspect.json': 'PowerScale 장비 점검 설정(주간 요일 · 시각 · 보고서 메일 · 받는 사람 · 판정 기준, v2.965)',
   'storage-inspect-runs.json': 'PowerScale 장비 점검 결과 이력(상태 — 장비마다 최근 12회의 읽은 값 · 오류, v2.965)',
   'storage-inspect-ring.json': 'PowerScale 장비 점검 결과 중앙 미전송분(상태 — 엣지 · 다음 storage push 에 싣는다, v2.965)',

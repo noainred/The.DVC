@@ -181,7 +181,8 @@ function runLive(script) {
     console.log('@@' + JSON.stringify(out));
   `;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', boot], {
-    env: { ...process.env, CONFIG_DIR: dir, DATA_SOURCE: 'mock', SSH_READY_TIMEOUT_MS: '2000', AUTH_ENABLED: 'false' },
+    // v3.90.0: 수집 기본 주기가 1시간 → 10분이 됐다 — 아래 DB2600-01 시드는 '1시간 주기' 현장을 재현하므로 그 주기를 env 로 고정한다(이월 시간 = 주기 × 2).
+    env: { ...process.env, CONFIG_DIR: dir, DATA_SOURCE: 'mock', SSH_READY_TIMEOUT_MS: '2000', AUTH_ENABLED: 'false', STORAGE_POLL_MS: String(60 * 60_000) },
     encoding: 'utf8', cwd: ROOT, timeout: 180_000,
   });
   assert.equal(r.status, 0, `자식 프로세스 실패: ${r.stderr?.slice(-2000)}`);
