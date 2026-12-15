@@ -59,6 +59,6 @@ test('W5-1 시작 중 — 등록부를 못 읽어 막히면 starting 을 세우�
 
 test('W5-1 라우트 가림이 starting 을 싣는다(관리자 판본은 runner 그대로 · 그 밖은 running · last 와 함께)', () => {
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/osSecurity.js', import.meta.url), 'utf8'));
-  assert.match(src, /runner: runner && \{ running: run\(runner\.running\), last: run\(runner\.last\), starting: !!runner\.starting \}/);
+  assert.match(src, /runner: runner && \{ running: run\(runner\.running\), last: run\(runner\.last\), starting: !!runner\.starting, recentRefs: recentRefsOf\(runner\.recentRefs\) \}/);
   assert.match(src, /if \(detail && !scoped\) return \{ runner, health,/, '관리자 판본은 runnerStatus() 를 그대로(starting 포함)');
 });

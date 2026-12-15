@@ -9,7 +9,8 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { stripComments } from '../../test/_stripComments.js';
 import { expiredR } from '../../test/_osSecWatchKit.js';
-import { API_401_MESSAGE } from './osSecurityText.js';
+import { API_401_MESSAGE, errorText, SESSION_CHANGED_TEXT } from './osSecurityText.js';
+import { writeFailed } from './osSecurityState.js';
 
 const SRC = stripComments(fs.readFileSync(new URL('./OsSecurityTool.jsx', import.meta.url), 'utf8'));
 /** 이름 붙은 함수 컴포넌트 본문(다음 최상위 function 까지). */
@@ -66,19 +67,29 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(WATCH).toMatch(/if \(next\.ends > prev\.ends\) onEnded\(\);\s*setS\(next\);\s*return next;/);
     // 반증 8회차: 화면이 알림을 지켜보기에 묶던 꼴(onWatch · noticeEpoch · noticeLive · lastRun)이 돌아오지 않게 — 알림은 shownMsg(msg, w.notice) 로 읽기만
     for (const old of ['onWatch', 'noticeEpoch', 'noticeLive', 'watchKey', 'lastRun?.', 'RUN_ALREADY_ENDED']) expect(SRC.includes(old), old).toBe(false);
-    expect(MAIN).toMatch(/const live = shownMsg\(msg, w\.notice\);/);
+    // (반증 13회차 W13-3: 결과 모름 알림도 상태 기계의 unk 가 수명을 갖는다 — 예전 기대값 'shownMsg(msg, w.notice)' 는 그 전 판)
+    expect(MAIN).toMatch(/const live = shownMsg\(msg, w\.notice, w\.unk\);/);
     // M15(반증 7회차 W7-6 다): 화면을 떠난 뒤에는 어떤 사건도 상태를 바꾸지 않는다 — 늦게 닿은 지금 점검 응답이 /service 를 보내지 않게(동작 시험 'M15' 가 실제로 본다)
     expect(WATCH).toMatch(/const send = useCallback\(\(ev\) => \{\s*const b = box\.current;\s*if \(!b\.alive\) return null;/);
     // 202 · 409 의 지켜보기는 reduce 가 — 화면은 보냄(post) · 응답(run)을 사건으로 보낸 뒤 알림을 그 결과의 지켜보기에 묶는다(W7-1 · W7-3)
-    expect(MAIN).toMatch(/send\(\{ type: 'post' \}\);[^\n]*\n\s*const r = await sendJsonStatus\('\/tools\/os-security\/run'/);
-    expect(MAIN).toMatch(/\n\s*const st = send\(\{ type: 'run', status: r\.status, data: r\.data \}\);/);
+    // (반증 12회차 W12-1: 본문의 '정지 대상' 선택은 post 사건이 돌려준 상태 기계의 값(post.retry)으로 만든다 — 11회차의 화면 상태 retryStopped · retryStoppedSpent 를 걷어 냄 ·
+    //  W12-2: 응답의 결과는 runOutcome(writeOutcome 한 벌)로 가르고 넘김 여부도 사건에 싣는다 — 예전 기대값 'status === 202' · 'run, status, data' 는 그 전 판)
+    // (메인 결정 2026-12-13: 선택을 실은 POST 마다 표지 clientRef — 화면이 crypto 로 만들어 post 사건에 넘기고, 상태 기계가 실을지 정한 값으로 본문을 만든다)
+    // (13회차 메인 결정 ①: 표지는 모든 POST 에 — 예전 기대값 'ref: full ? pickRef() : null')
+    expect(MAIN).toMatch(/const full = !\(Array\.isArray\(targetIds\) && targetIds\.length > 0\);\n\s*const sent = send\(\{ type: 'post', full, ref: pickRef\(\) \}\);\n\s*const body = runBody\(targetIds, sent\?\.post\?\.retry === true, sent\?\.post\?\.ref\);\n\s*const r = await sendJsonStatus\('\/tools\/os-security\/run', 'POST', body\)\.catch\(writeFailed\);\n\s*const o = runOutcome\(r\);/);
+    expect(MAIN).toMatch(/\n\s*const st = send\(\{ type: 'run', status: r\.status, data: r\.data, redirected: !!r\.redirected \}\);/);
     expect(MAIN).toMatch(/const seq = st && st\.notice \? st\.notice\.seq : null;/);
-    expect(MAIN).toMatch(/if \(r\.status === 202\) setMsg\(\{ tone: 'ok', seq, from, fromName, text: runStartedText\(r\.data, requested\) \}\);/);
-    expect(MAIN).toMatch(/setMsg\(\{ tone: 'bad', seq: busy \? seq : null, from, fromName, text \}\);/);
+    // (13회차 메인 결정 ②: 선택을 싣지 않은 POST(held)면 결과 글 끝에 그 사실 — tail)
+    expect(MAIN).toMatch(/const tail = \(t\) => \(sent\?\.post\?\.held \? heldLine\(t\) : t\);/);
+    expect(MAIN).toMatch(/if \(o === 'ok'\) setMsg\(\{ tone: 'ok', seq, from, fromName, text: tail\(runStartedText\(r\.data, requested\)\) \}\);/);
+    // (반증 13회차 W13-3: 결과 모름 알림은 상태 기계 unk 의 번호에 둔다 — 서버가 그 POST 의 표지를 가진 회차를 보이면 '확인함' 으로 바뀐다 · 예전 기대값 'seq: busy ? seq : null')
+    expect(MAIN).toMatch(/const useq = st && st\.unk \? st\.unk\.seq : null;/);
+    expect(MAIN).toMatch(/setMsg\(\{ tone: o === 'unknown' \? 'warn' : 'bad', seq: busy \? seq : o === 'unknown' \? useq : null, from, fromName, text: tail\(text\) \}\);/);
     // 처음 열 때 전체 현황 + /service(open) · 오류 상자로 바뀌면 연 탭 기억을 비운다(W3-5) · 마지막 회차 줄은 지금 회차와 같은 값(lastRunTail)
     expect(WATCH).toMatch(/b\.alive = true;\s*send\(\{ type: 'open' \}\);/);
     expect(MAIN).toMatch(/useEffect\(\(\) => \{ if \(err\) setVisited\(new Set\(\)\); \}, \[err\]\);/);
-    expect(MAIN).toMatch(/<Overview ov=\{ov\} vcName=\{vcName\} running=\{rv\?\.kind === 'run' \? rv\.run : rv \? \{ id: rv\.id \} : null\} \/>/);
+    // (사용자 결정 3 · 반증 13회차: 마지막 회차 줄의 '정지 대상도 시도' 표지 — lastRetry 는 실행기 칸에서 같은 id 로 찾은 서버 값)
+    expect(MAIN).toMatch(/<Overview ov=\{ov\} vcName=\{vcName\} running=\{rv\?\.kind === 'run' \? rv\.run : rv \? \{ id: rv\.id \} : null\} lastRetry=\{lastRetry\} \/>/);
     // 규칙을 ref 여러 개로 나눠 갖던 옛 꼴이 돌아오지 않게 — 화면 본문에 ref 없음 · 실행기는 상자 하나
     expect(MAIN).not.toMatch(/useRef\(/);
     expect(WATCH.match(/useRef\(/g)).toHaveLength(1);
@@ -169,7 +180,9 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(MAIN).toMatch(/const requested = requestedCount\(targetIds\);/);
     expect(MAIN).toMatch(/runStartedText\(r\.data, requested\)/);
     // 세우는 중의 409 busy 알림은 띠와 같은 말(W6-3) · 다시 읽기는 사건 하나(전체 현황 + /service — 덮음은 reduce)
-    expect(MAIN).toMatch(/\(r\.status === 409 \? busyText\(r\.data\) : null\)/);
+    // (반증 12회차 W12-2: 409 는 그 POST 의 답일 때만 — 앞단이 넘긴 응답이면 결과 모름. 예전 기대값 'r.status === 409 ? busyText' 는 그 전 판)
+    expect(MAIN).toMatch(/const is409 = o === 'refused' && r\.status === 409;/);
+    expect(MAIN).toMatch(/\(is409 \? busyText\(r\.data\) : null\) \|\| writeFailText\(r, o, '점검을 시작했는지'\)/);
     expect(MAIN).toMatch(/const reloadAll = useCallback\(\(\) => \{ send\(\{ type: 'reload' \}\); refreshTabs\(\); \}/);
     // W4-7 · I1: 실행기는 같은 경로에 가던 요청을 끊고 새로 보낸다 · 끊긴 응답은 버린다 · 화면을 떠나면 모두 끊는다
     expect(WATCH).toMatch(/for \(const \{ path, no \} of next\.out\) \{\s*if \(b\.live\[path\]\) b\.live\[path\]\.abort\(\);/);
@@ -214,3 +227,143 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(css).toMatch(/\.oss-pane\[hidden\] \{ display: none !important; \}/);
   });
 });
+
+/**
+ * 반증 11회차 W11-6 — 10회차에 메인이 더한 화면(정지 대상 선택 · 판정 기준 · 지난 예외 · 진단 · 설치 안내)의 배선. 반증의 화면 변이 21개가 모두 살아남았다
+ * (Text · State · Sweep 시험이 순수 함수만 봤다). 여기서는 그 배선 줄을 고정하고, 동작은 scripts/ui-fit/osSecurityBehavior.cjs 'W11-' 시험이 실제 화면에서 본다.
+ */
+describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4)', () => {
+  // 반증 12회차 W12-1(계약 C8): 선택은 상태 기계의 pick 이 갖는다 — 체크는 w.pick.on · 바꾸면 pick 사건 · 고른 동안 글은 결과를 모르는 동안(pickPending)도 밝힌다.
+  // 예전 기대값(화면 상태 retryStopped · setRetryStopped · retryStoppedSpent(body, r.status))은 202 에서만 풀던 11회차 판이다
+  it('J1 · J10 · J11 · W11-1 · W12-1 정지 대상 선택 — 쓰기 권한일 때만 · 지금 점검과 같은 잠금 · 고른 동안 글 · 선택은 상태 기계의 것', () => {
+    expect(MAIN).toMatch(/const runLock = runLocked\(\{ down, running, runBusy \}\);/);
+    expect(MAIN).toMatch(/\{canWrite && <label className="oss-check"><input type="checkbox" checked=\{w\.pick\.on\} disabled=\{runLock\} onChange=\{\(e\) => send\(\{ type: 'pick', on: e\.target\.checked \}\)\} \/>정지 대상도 다시 시도<\/label>\}/);
+    expect(MAIN).toMatch(/\{canWrite && <button type="button" className="btn primary" disabled=\{runLock\} onClick=\{\(\) => startRun\(\)\}/);
+    // (13회차 메인 결정 ②: 결과를 모르는 선택 POST 가 있는 동안(pickHeld) 글의 머리가 '싣지 않습니다' — 보냄 사건과 같은 판정)
+    expect(MAIN).toMatch(/\{canWrite && w\.pick\.on && <p className="oss-dim">\{retryStoppedText\(true, pickPending\(w\), w\.pick\.lapsed, pickHeld\(w, Date\.now\(\)\)\)\}<\/p>\}/);
+    // 잠금 조건을 화면 곳곳에 다시 쓰지 않는다(한 곳 — runLocked)
+    expect(MAIN).not.toMatch(/disabled=\{!!down \|\| running \|\| runBusy\}/);
+    // 화면은 선택을 따로 들지 않는다 — 푸는 규칙이 두 곳이면 202 를 잃은 길이 다시 생긴다(W12-1)
+    for (const old of ['retryStoppedSpent', 'setRetryStopped', 'useState(false); // 정지']) expect(SRC.includes(old), old).toBe(false);
+    expect(SRC.match(/type: 'pick'/g)).toHaveLength(1);
+  });
+  it('J2 · J3 · J13 · W12-1 지금 점검 본문 — runBody(대상, 상태 기계가 정한 선택) 하나로 · 선택을 화면 상태로 들지 않아 deps 에 없다(낡은 값이 생기지 않는다)', () => {
+    expect(MAIN).toMatch(/const body = runBody\(targetIds, sent\?\.post\?\.retry === true, sent\?\.post\?\.ref\);/);
+    // 표지는 화면만 만든다(상태 기계는 무작위를 쓰지 않는다 — 순수) · 한 곳
+    expect(SRC.match(/pickRef\(\)/g)).toHaveLength(1);
+    const WS2 = stripComments(fs.readFileSync(new URL('./osSecurityWatch.js', import.meta.url), 'utf8'));
+    expect(WS2).not.toMatch(/Math\.random|getRandomValues|pickRef\(/);
+    expect(MAIN.match(/runBody\(/g)).toHaveLength(1);
+    const at = MAIN.indexOf('const startRun = useCallback(');
+    expect(at).toBeGreaterThan(0);
+    const end = MAIN.indexOf('\n  }, [', at);
+    expect(MAIN.slice(end, MAIN.indexOf(']);', end) + 3)).toBe('\n  }, [send]);');
+  });
+  it('W12-1 자동으로 다시 보내지 않는다 — 지금 점검(POST /run)은 사람이 누른 버튼에서만(상태 기계는 POST 를 보내지 않는다 · 실행기의 경로는 두 읽기뿐)', () => {
+    expect(SRC.match(/sendJsonStatus\('\/tools\/os-security\/run'/g)).toHaveLength(1);
+    // startRun 을 부르는 곳은 머리의 '지금 점검' 버튼과 상세의 '이 대상만 다시 점검' 버튼(onRun)뿐 — effect · 응답 처리에서 부르지 않는다
+    expect(SRC.match(/startRun\(/g)).toHaveLength(1);
+    expect(MAIN).toMatch(/onClick=\{\(\) => startRun\(\)\}/);
+    expect(SRC.match(/onRun\(/g)).toHaveLength(1);
+    expect(DETAIL).toMatch(/onClick=\{\(\) => onRun\(\[id\], id, d\?\.name\)\}/);
+    expect(SRC).toMatch(/const WATCH_PATH = Object\.freeze\(\{ base: '\/tools\/os-security', svc: '\/tools\/os-security\/service' \}\);/);
+    expect(WATCH).toMatch(/readJson\(WATCH_PATH\[path\], undefined, ctl\.signal\)/);
+    const WS = stripComments(fs.readFileSync(new URL('./osSecurityWatch.js', import.meta.url), 'utf8'));
+    expect(WS).not.toMatch(/\bfetch\(|sendJson|['"`]\/tools|\/run['"`]/);
+  });
+  it('W12-4 쓰기 성공은 전체 현황만(reloadBase) — 다시 읽기(reload)로 바꾸면 저장마다 /service 를 물어 403 의 \'사람의 동작에만\' 이 깨진다(I9)', () => {
+    expect(MAIN).toMatch(/const onChanged = useCallback\(\(\) => \{ send\(\{ type: 'reloadBase' \}\); refreshTabs\(\); \}, \[send, refreshTabs\]\);/);
+    expect(MAIN.match(/type: 'reloadBase'/g)).toHaveLength(1);
+    // reload 사건을 보내는 곳은 사람의 다시 읽기 둘(머리 · 다시 읽기 실패 줄 = reloadAll, 오류 상자 = reloadFromErr)뿐
+    expect(MAIN.match(/type: 'reload' /g)).toHaveLength(2);
+    expect(MAIN).toMatch(/const reloadFromErr = useCallback\(\(\) => send\(\{ type: 'reload' \}\), \[send\]\);/);
+    // 두 쓰기(상세 · 설정)는 성공에서 onChanged 를 부른다 — 다른 사건을 직접 보내지 않는다
+    expect(DETAIL).toMatch(/setForm\(null\); onChanged\?\.\(\);/);
+    expect(SETTINGS).toMatch(/onChanged\?\.\(\);\s*return true;/);
+    expect(DETAIL + SETTINGS).not.toMatch(/send\(/);
+  });
+  it('W12-2 세 쓰기의 결과는 writeOutcome 한 벌(settingsOutcome · runOutcome) — 상태만 보고 성공으로 읽지 않는다(앞단 303 · JSON 아닌 200)', () => {
+    expect(SRC).not.toMatch(/r\.status === 200|r\.status === 202/);
+    expect(DETAIL.match(/const o = settingsOutcome\(r\);/g)).toHaveLength(1);
+    expect(SETTINGS.match(/const o = settingsOutcome\(r\);/g)).toHaveLength(1);
+    expect(MAIN.match(/const o = runOutcome\(r\);/g)).toHaveLength(1);
+    expect(DETAIL).toMatch(/if \(o === 'ok'\) \{/);
+    expect(SETTINGS).toMatch(/if \(o === 'ok'\) \{/);
+    expect(DETAIL).toMatch(/setNote\(\{ tone: o === 'unknown' \? 'warn' : 'bad', text: writeFailText\(r, o, '저장됐는지'\) \}\);/);
+    expect(SETTINGS).toMatch(/setNote\(\{ tone: o === 'unknown' \? 'warn' : 'bad', text: writeFailText\(r, o, '저장됐는지'\) \}\);/);
+    // 공용 판정을 화면 파일에 다시 쓰지 않는다(판정 코어는 하나 — 상태 기계 · 화면 판정은 osSecurityState 가 writeOutcome.js 를 부른다)
+    const ST = stripComments(fs.readFileSync(new URL('./osSecurityState.js', import.meta.url), 'utf8'));
+    expect(ST).toMatch(/import \{ writeOutcome \} from '\.\.\/\.\.\/writeOutcome\.js';/);
+    expect(SRC).not.toMatch(/redirected \?|\.redirected\)/);
+  });
+  // 반증 13회차 — 사용자 결정 3(회차 표지) · W13-4(주기 설정 '모름' 뒤 다시 읽은 값과 견줌)의 배선. 동작은 osSecurityBehavior.cjs 'W13-' 시험이 실제 화면에서 본다
+  it('결정 3 · W13-4 — 마지막 회차의 정지 대상 표지는 실행기 칸에서 같은 id 로(머리 · 전체 현황 줄 두 곳) · 주기 설정 모름은 보낸 값을 두고 다음 읽기가 견준다', () => {
+    expect(MAIN).toMatch(/const lastRetry = runRetryOf\(w, ov\?\.lastRun\);/);
+    expect(MAIN).toMatch(/\{triggerText\(last\.run\.trigger\)\}\{retryTail\(lastRetry\)\}\{last\.tail\}/);
+    const OV = fnBody('Overview');
+    expect(OV).toMatch(/function Overview\(\{ ov, vcName, running, lastRetry \}\)/);
+    expect(OV).toMatch(/\{triggerText\(ov\.lastRun\.trigger\)\}\{retryTail\(lastRetry\)\}\{lastRunTail\(ov\.lastRun, running\)\}/);
+    expect(SRC.match(/retryTail\(/g)).toHaveLength(2);   // 띠 · 지금 회차 머리는 runStateText 가(같은 말 — W6-3)
+    // 주기 설정 — 모름이면 보낸 값을 두고 · 다음 읽기(성공)가 서버 값과 견줘 표시를 바로잡는다 · 새 저장 · 되돌리기는 그 기억을 비운다
+    expect(SETTINGS).toMatch(/if \(o === 'unknown' && schedule\) unknownSched\.current = req;\n\s*setNote\(\{ tone: o === 'unknown' \? 'warn' : 'bad', text: writeFailText\(r, o, '저장됐는지'\) \}\);/);
+    expect(SETTINGS).toMatch(/const sent = unknownSched\.current; const cmp = schedCompare\(sent, r\.j\?\.config\);/);
+    expect(SETTINGS).toMatch(/if \(cmp\) \{\n\s*unknownSched\.current = null;\n\s*const later = cmp === 'same' && editedRef\.current && !schedSameAsSent\(schedNow\.current, sent\);\n\s*if \(cmp === 'same' && !later\) \{ editedRef\.current = false; setEdited\(false\); \}\n\s*setNote\(\{ tone: cmp === 'same' \? 'ok' : 'warn', text: schedSettledText\(cmp, \{ later, cfg: r\.j\.config, offsetMin: r\.j\.offsetMin \}\) \}\);\n\s*\}\n\s*if \(!editedRef\.current\) setSched\(schedOf\(r\.j\.config\)\);/);
+    expect(SETTINGS).toMatch(/busyRef\.current = true; setSaving\(true\); setNote\(null\); unknownSched\.current = null;/);
+    expect(SETTINGS).toMatch(/const revertSched = useCallback\(\(\) => \{ editedRef\.current = false; setEdited\(false\); unknownSched\.current = null;/);
+    expect(SETTINGS).toMatch(/const schedNow = useRef\(null\); schedNow\.current = sched;/);
+  });
+  it('J4 vCenter 표 겹침 열 — 머리 순서와 같은 자리에 busy(못 읽음 값이 아님 · 없으면 정렬 뒤로)', () => {
+    const OV = fnBody('Overview');
+    expect(OV).toMatch(/<th>못 읽음<\/th><th>겹침<\/th><th>판정 부족<\/th>/);
+    expect(OV).toMatch(/<td data-sort=\{v\.unread\}>\{n\(v\.unread\)\}<\/td><td data-sort=\{v\.busy \?\? ''\}>\{n\(v\.busy\)\}<\/td><td data-sort=\{v\.insufficient\}>/);
+  });
+  it('J5 · J6 · W11-3 판정 기준 시각 — 전체 현황 · 항목 상세 모두 서버의 다시 판정 주기(limits.lifeRejudgeHours)와 그 대상의 점검 시각으로', () => {
+    const OV = fnBody('Overview');
+    expect(OV).toMatch(/\{lifeBasisText\(ov\.lifecycleBasisAt, fmtTime, ov\.limits\?\.lifeRejudgeHours\)\}/);
+    expect(DETAIL.match(/itemBasisText\(it\.lifeBasisAt, d\.at, fmtTime, limits\?\.lifeRejudgeHours\)/g)).toHaveLength(2);
+    expect(SRC).not.toMatch(/하루 한 번/);
+  });
+  it('J7 · J12 지난 예외 — 저장 글에 지운 수(상세 · 설정 둘 다) · 설정 탭의 지난 예외 글', () => {
+    expect(DETAIL).toMatch(/'점검에서 뺐습니다 — 집계에서 빠지고, 기한이 지나도 저절로 다시 넣지 않습니다'\}\$\{prunedText\(r\.data\?\.prunedExceptions, limits\?\.exceptionKeepDays\)\}`/);
+    expect(SETTINGS).toMatch(/text: `\$\{okText\}\$\{prunedText\(r\.data\?\.prunedExceptions, limits\?\.exceptionKeepDays\)\}`/);
+    expect(SETTINGS).toMatch(/\{cfg\.exceptions\.some\(\(x\) => untilState\(x\.until, now\)\.expired\) && <p className="oss-dim">\{expiredKeepText\(limits\?\.exceptionKeepDays\)\}<\/p>\}/);
+  });
+  it('J8 · J9 보안 서비스 탭 — 진단 줄(경고면 경고 색) · 설치 명령 아래 공유 위 폴더 글', () => {
+    expect(SERVICE).toMatch(/const diag = svcDiagText\(h, fmtTime\);/);
+    expect(SERVICE).toMatch(/\{diag && <p className="oss-dim" style=\{\{ color: diag\.tone === 'warn' \? toneVar\('warn'\) : undefined \}\}>\{diag\.text\}<\/p>\}/);
+    expect(INSTALL).toMatch(/<pre className="oss-cmd">\{ins\.command\}<\/pre>\s*<span className="oss-dim">\{sharedParentText\(ins\.prefix\)\}<\/span>/);
+  });
+  it('W11-4 쓰기의 401 — 세 쓰기가 모두 writeFailed 로(상태를 버리지 않음) · api.js sendJsonStatus 는 401 에 status 401 을 단다 · 글은 읽기와 같은 판정', () => {
+    expect(SRC.match(/sendJsonStatus\(/g)).toHaveLength(3);
+    expect(SRC.match(/sendJsonStatus\([^\n]*\)\.catch\(writeFailed\);/g)).toHaveLength(3);
+    expect(SRC).not.toMatch(/status: 0, data:/);
+    const API = stripComments(fs.readFileSync(new URL('../../api.js', import.meta.url), 'utf8'));
+    const at = API.indexOf('export async function sendJsonStatus(');
+    expect(at).toBeGreaterThan(0);
+    const body = API.slice(at, API.indexOf('\nexport ', at + 10));
+    const lines = body.split('\n').filter((l) => /res\.status === 401/.test(l));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/throw Object\.assign\(new Error\('[^']+'\), \{ status: 401 \}\);/);
+    // 그 밖에 sendJsonStatus 가 스스로 던지는 것은 없다 — 남는 실패(연결 끊김 · 시한)는 상태가 없어 writeFailed 가 본문 없는 0 으로(브라우저 영문 글을 싣지 않음)
+    expect(body.match(/\bthrow\b/g)).toHaveLength(1);
+    expect(errorText({ ...writeFailed(new TypeError('Failed to fetch')), body: null })).not.toMatch(/Failed to fetch/);
+    // 그 꼴(api.js 가 던지는 것) → 화면의 쓰기 응답 → 글: 읽기의 401 과 같은 글
+    const msg = /new Error\('([^']+)'\)/.exec(lines[0])[1];
+    const r = writeFailed(Object.assign(new Error(msg), { status: 401 }));
+    expect(r.status).toBe(401);
+    expect(errorText({ status: r.status, body: r.data })).toBe(SESSION_CHANGED_TEXT);
+    expect(errorText(expiredR())).toBe(SESSION_CHANGED_TEXT);
+  });
+});
+
+describe('OsSecurityTool 배선(반증 11회차 S11-1 의 화면 몫)', () => {
+  it('대상 상세 — 지난 점검은 견준 판정의 시각과 함께 · 이력 줄은 끊긴 회차 · 견준 줄 표지 · 전체 현황 마지막 회차는 같은 슬롯 한 번 더', () => {
+    expect(DETAIL).toMatch(/<span className="s">\{judgedText\(d\)\}\{prevScoreText\(d\.prevScore, d\.prevAt, fmtTime\)\}<\/span>/);
+    // 반증 12회차(S12-1 을 S 가 넘김): 못 읽은 대상의 지난 판정 줄은 '견줌' 이 아니다 — 지금 결과가 판정됐는지를 넘긴다(예전 기대값 historyEntryText(h, fmtTime))
+    expect(DETAIL).toMatch(/\{d\.history\?\.length > 1 && <p className="oss-dim">점검 이력: \{d\.history\.slice\(0, 6\)\.map\(\(h\) => historyEntryText\(h, fmtTime, d\.state === 'ok'\)\)\.join\(' · '\)\}/);
+    expect(DETAIL).not.toMatch(/지난 점검 \$\{d\.prevScore\}/);
+    // 도는 중이면 '다시 도는' — 지금 회차와 같은 값을 넘긴다(반증 12회차 판독 · 예전 기대값 resumeText(ov.lastRun) 은 시제를 몰랐다)
+    expect(fnBody('Overview')).toMatch(/\{lastRunTail\(ov\.lastRun, running\)\}\{resumeText\(ov\.lastRun, running\)\}/);
+  });
+});
+

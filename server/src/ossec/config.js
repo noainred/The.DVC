@@ -259,8 +259,12 @@ function lastSlotAt(cfg, now, tzOffsetMin) {
   if (slot > now) slot -= 7 * DAY;
   return slot;
 }
-/** 끊긴 회차인가 — 끝 기록이 없거나(포탈이 끝 기록을 보내지 못함) 보안 서비스가 '끊김' 으로 끝 기록을 적은 회차(cut). */
-const isCutRun = (r) => r.finished == null || r.cut === true;
+/**
+ * 끊긴 회차인가 — 끝 기록이 없거나(포탈이 끝 기록을 보내지 못함) 보안 서비스가 '끊김' 으로 끝 기록을 적은 회차(cut).
+ * 단 **지금 이 포탈에서 도는 회차**(runningId — 실행기 runnerStatus().running.id)는 끝 기록이 아직 없을 뿐 끊긴 것이 아니다(반증 11회차 S11-4:
+ * 도는 동안 설정 화면의 '다음' 이 이미 지난 그 슬롯을 가리켰다). 끊긴 것인지는 끝난 뒤(끝 기록 · cut)에 안다.
+ */
+const isCutRun = (r, runningId = null) => !(typeof runningId === 'string' && runningId !== '' && r.id === runningId) && (r.finished == null || r.cut === true);
 /**
  * 주기 회차를 지금 시작할까. 넷 다 맞을 때만:
  *  ① 슬롯이 켠(또는 요일 · 시각을 바꾼) 시각 **뒤** ② 슬롯에서 CATCHUP_MS 안 ③ 그 슬롯에 아직 주기 회차가 없다 —
@@ -268,8 +272,9 @@ const isCutRun = (r) => r.finished == null || r.cut === true;
  * 5축 점검 1-2(재현): 예전에는 지난 주기 회차가 없으면 바로 '돌 때' 였다 — 화 02시로 켜도 목 14:00 에 켜면 5분 안에 전 대상에 스크립트가 들어갔다.
  * 반증 10회차 S10-2 · R-D3(재현): 회차 도중 포탈이 다시 시작하면(자동 업그레이드) 끝 기록 없는 회차가 그 슬롯을 '돈 것' 으로 만들어 남은 대상이 다음 주까지 남았다.
  * recentScheduled — 보안 서비스 `run` 의 last-schedule 응답 `recent`(주기 회차 최근 2개 · 새것 먼저 · { id, started, finished, cut }). 없으면(옛 서비스) 예전 판정(lastScheduledAt 만).
+ * runningId — 이 포탈에서 지금 도는 회차 id(없으면 null) · 그 회차는 끊긴 회차로 세지 않는다(isCutRun · 설정 화면의 다음 예정 — 실행기는 도는 동안 주기 확인을 하지 않는다).
  */
-export function scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin = 540, recentScheduled = null }) {
+export function scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin = 540, recentScheduled = null, runningId = null }) {
   if (!cfg.enabled) return false;
   const slot = lastSlotAt(cfg, now, tzOffsetMin);
   if (Number.isSafeInteger(cfg.scheduleSetAt) && slot <= cfg.scheduleSetAt) return false;
@@ -279,13 +284,13 @@ export function scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin = 540, rece
     // 서비스가 준 목록이 lastScheduledAt 과 어긋나면(목록이 비었는데 lastScheduledAt 은 슬롯 뒤) 덜 도는 쪽(돌지 않음)으로 — 같은 슬롯을 거듭 돌리지 않는다
     if (!inSlot.length) return !(Number.isFinite(lastScheduledAt) && lastScheduledAt >= slot);
     if (inSlot.length >= SLOT_RUNS_MAX) return false;
-    return isCutRun(inSlot[0]);
+    return isCutRun(inSlot[0], runningId);
   }
   return !(Number.isFinite(lastScheduledAt) && lastScheduledAt >= slot);
 }
 /** 다음 주기 회차 예정 시각(화면) — 꺼져 있으면 null. 지금 슬롯이 아직 돌 수 있으면(따라잡기 창 안 · 끊긴 회차의 한 번 더 포함) 그 슬롯. */
-export function nextScheduledAt(cfg, { now, lastScheduledAt, tzOffsetMin = 540, recentScheduled = null }) {
+export function nextScheduledAt(cfg, { now, lastScheduledAt, tzOffsetMin = 540, recentScheduled = null, runningId = null }) {
   if (!cfg.enabled) return null;
-  if (scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin, recentScheduled })) return lastSlotAt(cfg, now, tzOffsetMin);
+  if (scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin, recentScheduled, runningId })) return lastSlotAt(cfg, now, tzOffsetMin);
   return lastSlotAt(cfg, now, tzOffsetMin) + 7 * DAY;
 }

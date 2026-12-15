@@ -1,5 +1,5 @@
 /**
- * routes/api/isilonOnefs.js — 특수 기능 '아이실론 OneFS'(v3.88.0 · 시안 docs/design/isilon-onefs · 컨펌 2026-12-13).
+ * routes/api/isilonOnefs.js — 특수 기능 '아이실론 OneFS'(v3.89.0 · 시안 docs/design/isilon-onefs · 컨펌 2026-12-13).
  *
  * OneFS 웹 관리 화면에 들어가지 않고 같은 메뉴를 포탈 안에서 쓴다 — 메뉴 · 탭 · 동작은 onefs/menu.js 카탈로그 하나가 정한다.
  *

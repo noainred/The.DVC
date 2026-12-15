@@ -482,7 +482,7 @@ function Cell({ col, r, ctx }) {
           </button>
           {' '}<button className="logout-btn" style={{ padding: '3px 8px', fontSize: 11.5 }} onClick={() => setForm({ ...r, password: '' })}
             title="등록 정보·자격증명 수정 — 수집 중에도 열립니다">수정</button>
-          {/* v3.88.0 아이실론 OneFS 내장 메뉴로 바로 — 그 장비를 고른 채 연다 */}
+          {/* v3.89.0 아이실론 OneFS 내장 메뉴로 바로 — 그 장비를 고른 채 연다 */}
           {r.type === 'isilon' && <>{' '}<a className="logout-btn" style={{ padding: '3px 8px', fontSize: 11.5, textDecoration: 'none', display: 'inline-block' }}
             href={`#/tools/isilon-onefs/d/${encodeURIComponent(r.id)}`} title="OneFS 웹 화면에 들어가지 않고 같은 메뉴를 포탈 안에서 엽니다">OneFS 메뉴</a></>}
           {' '}<button className="logout-btn" style={{ padding: '3px 8px', fontSize: 11.5, color: 'var(--red)' }}
@@ -1645,7 +1645,7 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
         )}
         <label style={{ fontSize: 12 }}>계정<br /><input className="input" style={{ width: 110 }} value={form.username} onChange={(e) => edit({ username: e.target.value })} /></label>
         <label style={{ fontSize: 12 }}>비밀번호{form.id ? '(변경 시만)' : ''}<br /><input className="input" type="password" style={{ width: 140 }} value={form.password} onChange={(e) => edit({ password: e.target.value })} placeholder={form.hasPassword ? '•••• (유지)' : ''} /></label>
-        {/* v3.88.0 아이실론 변경용 계정(사용자 결정 '조회용 · 변경용 분리') — 아이실론 OneFS 메뉴의 만들기 · 수정 · 삭제만 이 계정을 쓴다.
+        {/* v3.89.0 아이실론 변경용 계정(사용자 결정 '조회용 · 변경용 분리') — 아이실론 OneFS 메뉴의 만들기 · 수정 · 삭제만 이 계정을 쓴다.
             비우면 그 장비는 조회 전용. 비밀번호는 빈 값 = 기존 유지(주소 · 이 계정 이름이 바뀌면 서버가 옛 비밀번호를 버린다). */}
         {form.type === 'isilon' && (
           <label style={{ fontSize: 12 }}>변경용 계정<br /><input className="input" style={{ width: 120 }} value={form.opUsername || ''} onChange={(e) => edit({ opUsername: e.target.value })} placeholder="비우면 조회 전용" /></label>

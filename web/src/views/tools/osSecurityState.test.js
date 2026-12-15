@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import * as S from './osSecurityState.js';
 import * as W from './osSecurityWatch.js';
 import { Drive, expiredR } from '../../test/_osSecWatchKit.js';
+import { errorText, NETWORK_ERROR_TEXT } from './osSecurityText.js';
 
 const TABS = [['overview', '전체 현황'], ['targets', '대상별'], ['checks', '항목별'], ['settings', '설정 · 예외'], ['service', '보안 서비스']];
 /** 띠(runView) — 없으면 null, 있으면 { kind, id, done } 만. */
@@ -416,5 +417,132 @@ describe('runBody — 지금 점검 요청 본문(반증 10회차 C4)', () => {
     expect(S.runBody(null, true)).toEqual({ retryStopped: true });
     expect(S.runBody([], true)).toEqual({ retryStopped: true });
     expect(S.runBody(null, 'true')).toEqual({});
+  });
+});
+
+describe('반증 11회차 W11-1 · W11-4 · W11-6 — 정지 대상 선택을 푸는 때 · 쓰기 오류의 꼴 · 지금 점검 잠금', () => {
+  // 반증 12회차 W12-1: 푸는 판정(retryStoppedSpent — 202 만 봄)을 지켜보기 상태 기계의 pick 으로 옮겼다(응답을 잃은 길 · 계약 C8). 같은 뜻을 사건열로 —
+  // 202 면 풂 · 시작하지 않음(409 · 503 사유 · 400)은 그대로 · 대상 하나 다시 점검은 무관 · 고르지 않았으면 싣지 않음. 연결 끊김(0)은 이제 '모름' 으로 기다린다(osSecurityWatch (c))
+  it('W11-1 선택을 실은 전체 점검이 시작됐을 때(202)만 푼다 — 겹침 · 서비스 없음 · 대상 하나 다시 점검은 그대로(상태 기계 pick 으로 옮김 — W12-1)', () => {
+    const on = (...l) => dv('open', 'base ok -', 'svc ok -', 'pick on', ...l).s.pick.on;
+    expect(on('run 202 r9')).toBe(false);
+    for (const l of ['run 409 busy x9', 'run 409 nt', 'run 503', 'run 400', 'run1 202 r9']) expect(on(l), l).toBe(true);
+    expect(on('run 0'), '연결 끊김은 결과를 몰라 남는다(서버가 그 회차를 보이면 풂)').toBe(true);
+    expect(dv('open', 'base ok -', 'svc ok -', 'run 202 r9').s.pick.on).toBe(false);
+    // 본문 — post 사건이 돌려준 값(이 POST 가 선택 · 표지를 싣나)으로 runBody 를 만든다(메인 결정 2026-12-13 — 표지 clientRef)
+    const full = dv('open', 'pick on', 'post'); expect(S.runBody(null, full.s.post.retry, full.s.post.ref)).toEqual({ retryStopped: true, clientRef: 'kitref0001' });
+    // (13회차 메인 결정 ①: 표지는 모든 POST 에 — 예전 기대값은 대상 하나 다시 점검 · 선택 없는 전체 점검에 표지가 없었다)
+    const one = dv('open', 'pick on', 'post1'); expect(S.runBody(['t1'], one.s.post.retry, one.s.post.ref)).toEqual({ targetIds: ['t1'], clientRef: 'kitref0001' }); expect([one.s.post.retry, one.s.post.ref]).toEqual([false, 'kitref0001']);
+    const none = dv('open', 'post'); expect(S.runBody(null, none.s.post.retry, none.s.post.ref)).toEqual({ clientRef: 'kitref0001' });
+  });
+  it('W12-1 표지(계약 C8 보강) — crypto 로 만든 URL 안전 22자 · 꼴 /^[A-Za-z0-9_-]{8,40}$/ · 매번 다름 · crypto 가 없어도 꼴은 같다 · 꼴이 아니면 본문에 싣지 않는다', () => {
+    const refs = new Set(Array.from({ length: 2000 }, () => S.pickRef()));
+    expect(refs.size).toBe(2000);
+    for (const r of refs) { expect(r).toMatch(S.PICK_REF_RE); expect(r).toHaveLength(22); }
+    expect(S.pickRef(null)).toMatch(S.PICK_REF_RE);
+    // 주어진 난수원이 실제로 쓰인다(바이트가 모두 0 이면 'AAA…')
+    expect(S.pickRef({ getRandomValues: (b) => b.fill(0) })).toBe('A'.repeat(22));
+    expect(S.pickRef({ getRandomValues: (b) => b.fill(255) })).toBe('_'.repeat(21) + 'w');
+    expect(S.PICK_REF_RE.source).toBe('^[A-Za-z0-9_-]{8,40}$');
+    for (const v of ['abc', 'a'.repeat(41), 'abcdefg!', 'abcdefgh ', 12345678, null, undefined]) expect(S.isPickRef(v), String(v)).toBe(false);
+    for (const v of ['abcdefgh', 'A_b-1234', 'a'.repeat(40)]) expect(S.isPickRef(v), v).toBe(true);
+    expect(S.runBody(null, true, 'bad ref')).toEqual({ retryStopped: true });
+    expect(S.runBody(null, true, 'goodref12')).toEqual({ retryStopped: true, clientRef: 'goodref12' });
+    // 13회차 메인 결정 ① — 표지는 모든 POST 에(대상 하나 다시 점검 · 선택 없는 전체 점검도) · 꼴이 아니면 어디에도 싣지 않는다
+    expect(S.runBody(['t1'], true, 'goodref12')).toEqual({ targetIds: ['t1'], clientRef: 'goodref12' });
+    expect(S.runBody(null, false, 'goodref12')).toEqual({ clientRef: 'goodref12' });
+    expect(S.runBody(['t1'], false, 'bad ref')).toEqual({ targetIds: ['t1'] });
+    expect(S.runBody(null, false, null)).toEqual({});
+  });
+  it('W12-2 쓰기 결과 — writeOutcome 한 벌: 설정 쓰기는 2xx + ok + 새 판(config.rev 정수)만 성공 · 앞단이 넘긴 응답 · JSON 아닌 2xx · 모양이 다른 2xx 는 모름', () => {
+    const cfg = { ok: true, config: { rev: 7 } };
+    expect(S.settingsOutcome({ status: 200, data: cfg })).toBe('ok');
+    expect(S.settingsOutcome({ status: 200, data: cfg, redirected: true }), '303 → 같은 주소의 GET 설정 본문').toBe('unknown');
+    for (const d of [null, {}, { ok: true }, { ok: true, config: {} }, { ok: true, config: { rev: '7' } }, { ok: true, config: { rev: 1.5 } }, []]) expect(S.settingsOutcome({ status: 200, data: d }), JSON.stringify(d)).toBe('unknown');
+    expect(S.settingsOutcome({ status: 200, data: { ok: false } })).toBe('refused');
+    for (const st of [400, 401, 403, 409, 413, 429]) expect(S.settingsOutcome({ status: st, data: { ok: false } }), String(st)).toBe('refused');
+    expect(S.settingsOutcome({ status: 404, data: { ok: false } })).toBe('gone');
+    // 5xx(보안 서비스 응답 없음 포함 — 처리 도중이면 저장 뒤일 수 있다) · 답 없음은 모름 · 설치 필요는 부르기 전의 거절(아무것도 쓰지 않음)
+    for (const r of [{ status: 503, data: { ok: false, error: 'ossec-unavailable', code: 'timeout' } }, { status: 503, data: null }, { status: 500, data: null }, { status: 502 }, { status: 0, data: null }, null, undefined]) expect(S.settingsOutcome(r), JSON.stringify(r)).toBe('unknown');
+    expect(S.settingsOutcome({ status: 503, data: { ok: false, error: 'ossec-not-installed', reason: 'no-unit' } })).toBe('refused');
+    expect(S.settingsOutcome({ status: 503, data: { ok: false, error: 'ossec-not-installed' }, redirected: true })).toBe('unknown');
+  });
+  it('W12-2 지금 점검 결과 — 202 + ok 만 시작 · 409 · 4xx · 포탈이 사유를 붙인 503 은 시작하지 않음 · 답 없음 · 5xx · 사유 없는 503 · 넘긴 응답 · 알아볼 수 없는 2xx 는 모름', () => {
+    expect(S.runOutcome({ status: 202, data: { ok: true, started: true, runId: 'r1' } })).toBe('ok');
+    expect(S.runOutcome({ status: 202, data: { ok: true }, redirected: true })).toBe('unknown');
+    for (const r of [{ status: 202, data: null }, { status: 202, data: {} }, { status: 200, data: { ok: true } }, { status: 201, data: { ok: true } }]) expect(S.runOutcome(r), JSON.stringify(r)).toBe('unknown');
+    for (const d of [{ ok: false, error: 'busy', runId: 'r1' }, { ok: false, error: 'busy', runId: null }, { ok: false, error: 'no-targets', skipped: {} }]) expect(S.runOutcome({ status: 409, data: d })).toBe('refused');
+    for (const e of ['registry-unreadable', 'guest-settings-unreadable', 'ossec-unavailable', 'ossec-not-installed']) expect(S.runOutcome({ status: 503, data: { ok: false, error: e } }), e).toBe('refused');
+    for (const st of [400, 401, 403, 404, 413, 429]) expect(S.runOutcome({ status: st, data: { ok: false } }), String(st)).toBe('refused');
+    for (const r of [{ status: 503, data: null }, { status: 503, data: { ok: false } }, { status: 503, data: { error: '' } }, { status: 503, data: { error: 'x' }, redirected: true }, { status: 500, data: { ok: false, error: 'error' } }, { status: 502 }, { status: 504, data: null }, { status: 0, data: null }, null]) {
+      expect(S.runOutcome(r), JSON.stringify(r)).toBe('unknown');
+    }
+  });
+  it('W11-4 쓰기 오류 — 401 은 상태를 싣고(글은 읽기와 같은 판정) · 상태 없는 오류(연결 끊김 · 시한)는 본문 없이 0 — 브라우저 영문 글을 싣지 않는다', () => {
+    expect(S.writeFailed(Object.assign(new Error('세션이 만료되었습니다.'), { status: 401 }))).toEqual({ status: 401, data: { message: '세션이 만료되었습니다.' } });
+    for (const e of [new TypeError('Failed to fetch'), Object.assign(new Error('signal timed out'), { name: 'TimeoutError' }), 'boom', undefined, Object.assign(new Error('x'), { status: '401' }), Object.assign(new Error('x'), { status: 0 })]) {
+      expect(S.writeFailed(e), String(e)).toEqual({ status: 0, data: null });
+    }
+    // 그 꼴의 글 — 읽기의 연결 실패와 같은 글(영문 'Failed to fetch' 가 아님)
+    const r = S.writeFailed(new TypeError('Failed to fetch'));
+    expect(errorText({ status: r.status, body: r.data })).toBe(NETWORK_ERROR_TEXT);
+  });
+  it('W11-6 지금 점검 · 정지 대상 선택의 잠금 — 서비스 없음 · 지켜보는 회차 · 보내는 중 하나만 있어도', () => {
+    expect(S.runLocked({ down: null, running: false, runBusy: false })).toBe(false);
+    expect(S.runLocked({ down: { error: 'ossec-unavailable' }, running: false, runBusy: false })).toBe(true);
+    expect(S.runLocked({ down: null, running: true, runBusy: false })).toBe(true);
+    expect(S.runLocked({ down: null, running: false, runBusy: true })).toBe(true);
+  });
+});
+
+
+describe('반증 13회차 — W13-3 모름 알림(unk) · W13-4 주기 설정 견줌', () => {
+  it('W13-3 shownMsg — 모름 알림은 상태 기계 unk 의 번호일 때만 · 서버가 그 표지의 회차를 보이면 확인 글(ok) · 푼 사건이면 그 사실 · 번호가 다르면 notice 규칙', () => {
+    const m = { tone: 'warn', seq: 7, text: '응답이 늦거나 연결이 끊겨 점검을 시작했는지 모릅니다 — 다시 읽기로 지금 값을 확인하세요.' };
+    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: null })).toBe(m);
+    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: { released: true } })).toEqual({ tone: 'ok', seq: 7, text: '응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.' });
+    expect(S.shownMsg(m, null, { seq: 7, ref: 'kitref0001', seen: { released: false } }).text).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다.');
+    expect(S.shownMsg(m, null, null)).toBeNull('새 POST 가 치운 모름 알림');
+    expect(S.shownMsg(m, null, { seq: 8, ref: null, seen: null })).toBeNull('다른 지금 점검의 모름 알림');
+    expect(S.shownMsg(m, { seq: 7, kind: 'run', endedAlready: false }, { seq: 8, ref: null, seen: null })).toBe(m, 'notice 번호가 같으면 그 규칙');
+  });
+  it('W13-3 상태 기계 — 결과 모름이면 unk(그 POST 의 표지 — 모든 POST · 메인 결정 ①) · 그 표지의 회차를 보이면 확인함(선택 해제와는 따로) · 새 POST 가 치움', () => {
+    const d = new Drive(); d.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0');
+    expect(d.s.unk).toEqual({ seq: d.s.noticeSeq, ref: 'kitref0001', seen: null });
+    d.do('svc ok r5:2!');
+    expect([d.s.unk.seen, d.s.pick.on]).toEqual([{ released: true }, false]);
+    d.do('post'); expect(d.s.unk).toBeNull();
+    // 선택 없는 전체 점검 · 대상 하나 다시 점검도 표지가 있어 그 회차(선택 없음 — '&')가 보이면 확인함 · 남의 회차 · 표지 없는 회차로는 아님
+    const n = new Drive(); n.do('open', 'base ok -', 'svc ok -', 'run 0');
+    expect(n.s.unk).toEqual({ seq: n.s.noticeSeq, ref: 'kitref0001', seen: null });
+    n.do('svc ok r5:2'); expect(n.s.unk.seen).toBeNull();
+    n.do('tick', 'svc ok r5:3%'); expect(n.s.unk.seen).toBeNull();
+    n.do('tick', 'svc ok r5:4&'); expect([n.s.unk.seen, n.s.pick.on]).toEqual([{ released: false }, false]);
+    const o = new Drive(); o.do('open', 'base ok -', 'svc ok -', 'run1 0'); expect(o.s.unk.ref).toBe('kitref0001');
+    o.do('svc ok - Lr8:1& R:r8&'); expect(o.s.unk.seen).toEqual({ released: false });
+    // 선택을 고른 채 선택 없는 회차(선택 POST 가 아닌 표지)가 보여도 선택은 풀리지 않는다(선택 해제 증거와 섞지 않음)
+    const p = new Drive(); p.do('open', 'base ok -', 'svc ok -', 'pick on', 'run1 0', 'svc ok r8:1! R:r8!');
+    expect([p.s.unk.seen, p.s.pick.on]).toEqual([{ released: false }, true]);
+    // 사람이 그 사이 선택을 바꿨으면 풀지 않고(P3) 시작한 사실만 확인
+    const t = new Drive(); t.do('open', 'base ok -', 'svc ok -', 'pick on', 'run 0', 'svc 0', 'pick off', 'pick on', 'reload', 'base ok r5:2!');
+    expect([t.s.unk.seen, t.s.pick.on]).toEqual([{ released: false }, true]);
+    // 202 · 409 는 결과를 안다 — unk 없음 · 알림 번호는 notice 와 함께 센다(겹치지 않게)
+    const k = new Drive(); k.do('open', 'base ok -', 'svc ok -', 'run 0'); const s0 = k.s.unk.seq;
+    k.do('svc ok -', 'run 409 nt'); expect(k.s.unk).toBeNull();
+    k.do('run 202 r9'); expect(k.s.notice.seq).toBeGreaterThan(s0);
+  });
+  it('W13-4 schedCompare · schedSameAsSent — 다섯 칸이 모두 같아야 같음 · 견줄 수 없으면 null · 칸 글자는 정수로 읽음', () => {
+    const sent = { op: 'schedule', enabled: true, schedule: { weekday: 2, hour: 3 }, concurrency: 4, targetTimeoutSec: 120 };
+    const cfg = { rev: 5, enabled: true, schedule: { weekday: 2, hour: 3 }, concurrency: 4, targetTimeoutSec: 120, vcenters: {} };
+    expect(S.schedCompare(sent, cfg)).toBe('same');
+    for (const [k, v] of [['enabled', false], ['concurrency', 5], ['targetTimeoutSec', 121], ['concurrency', '4']]) expect(S.schedCompare(sent, { ...cfg, [k]: v }), k).toBe('differs');
+    expect(S.schedCompare(sent, { ...cfg, schedule: { weekday: 3, hour: 3 } })).toBe('differs');
+    expect(S.schedCompare(sent, { ...cfg, schedule: { weekday: 2, hour: 4 } })).toBe('differs');
+    for (const [a, b] of [[null, cfg], [sent, null], [sent, { enabled: true }], [sent, { ...cfg, schedule: 'x' }]]) expect(S.schedCompare(a, b)).toBeNull();
+    const form = { enabled: true, weekday: 2, hour: 3, concurrency: ' 4 ', targetTimeoutSec: '120' };
+    expect(S.schedSameAsSent(form, sent)).toBe(true);
+    for (const [k, v] of [['enabled', false], ['weekday', 1], ['hour', 2], ['concurrency', '5'], ['concurrency', '4x'], ['targetTimeoutSec', '']]) expect(S.schedSameAsSent({ ...form, [k]: v }, sent), `${k}=${v}`).toBe(false);
+    expect(S.schedSameAsSent(null, sent)).toBe(false);
+    expect(S.schedSameAsSent(form, null)).toBe(false);
   });
 });

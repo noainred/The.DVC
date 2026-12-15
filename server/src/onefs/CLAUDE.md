@@ -1,6 +1,6 @@
-# 아이실론 OneFS 내장 메뉴(`server/src/onefs/`) 불변조건 (v3.88.0)
+# 아이실론 OneFS 내장 메뉴(`server/src/onefs/`) 불변조건 (v3.89.0)
 
-시안 `docs/design/isilon-onefs` · 컨펌 2026-12-13(변경 포함 · 위험 작업도 조회 + 변경 · 위치 · 조회용/변경용 계정 분리). 회귀 `test/isilonOnefs3880.test.js`.
+시안 `docs/design/isilon-onefs` · 컨펌 2026-12-13(변경 포함 · 위험 작업도 조회 + 변경 · 위치 · 조회용/변경용 계정 분리). 회귀 `test/isilonOnefs3890.test.js`.
 
 - **메뉴 · 탭 · 동작은 `menu.js` 카탈로그 하나** — 화면은 `catalogView()` 만 받는다(경로 · 고정 본문은 화면에 싣지 않는다 · 탭의 `list` 는 응답 키 글자 그대로 — 불리언이면 표가 늘 빈다).
 - **요청은 `plan.js` 가 장비에 닿기 전에 전부 판정한다**: 경로 칸은 검증 + 인코딩(`'.'`·`'..'` 거부 — fetch 가 점 조각을 정규화해 다른 엔드포인트를 부른다) ·

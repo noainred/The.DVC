@@ -47,10 +47,10 @@ test('① · ② portWindowSums · portUsage — 값이 있는 표본만 더한�
   assert.equal(row.inDrop, 0); assert.equal(row.outDrop, 5, '포트 사용량 행에 마지막 드롭 델타');
 });
 
-test('③ 데모 — 합성 포트와 백필 행(12칸)에 드롭', () => {
+test('③ 데모 — 합성 포트와 백필 행(13칸 — v3.88 덮은 시간 칸)에 드롭', () => {
   const src = fs.readFileSync(new URL('../src/mock/demo/cvp.js', import.meta.url), 'utf8');
   assert.match(src, /inDrop: ph % 29 === 0 \? 1 : 0, outDrop: hot \?/);
-  assert.match(src, /v\.inErr, v\.outErr, v\.inDrop, v\.outDrop\]/);
+  assert.match(src, /v\.inErr, v\.outErr, v\.inDrop, v\.outDrop, span\]/);
 });
 
 test('④ 호스트 업링크 라우트 — 포트별 24시간 합(day) · 드롭', () => {

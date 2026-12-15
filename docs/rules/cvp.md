@@ -24,6 +24,7 @@
 - (v3.52 · 표지 v3.47) 결정 6건 구현(MAC 포트 ID 가림 · GBIC 일 기록 120일 · 포트 처음 본 날 · 양쪽 설명 링크 · 장비 Rx 임계 먼저 · 읽기 순서) + 버그 점검 5회차
 - (v3.53) MLAG 상태로 피어 · 층 확정(D-8) · 호스트 업링크 이름 겹침 시 LLDP 근거 제외
 - (v3.62 · 실제 릴리스 v3.63.0) ⑪ 트래픽 흐름(sFlow · IPFIX 수신 · 작업 스레드 · 노드별 송신원 · 넓히는 저장 OTP) · ⑭ 경로 추적(L3 새 수집 · 종류별 전송 · 법인 · VRF 주인 고르기)
+- (v3.88) 통신 경로 점검(net-path) — 흐름 · 경로 추적 · 포트 표본을 잇는다 · 원천 기능 권한 그대로 · 포트 기간 합은 조용히 자르지 않는다
 
 ## 본문
 
@@ -454,4 +455,47 @@
     U1' IPFIX 옵션 비율을 관찰 도메인마다 하나로 둔다(Arista 가 트래커마다 도메인을 가르는지 미확인 — 섞이면 전수 샘플러 레코드가 부풀려진다) ·
     P6 경로 표가 오래됐거나 마지막 읽기가 실패해도 status 는 그대로 두고 notes · 자료 시각 표에만 밝힌다.
   - ⚠ 실장비로 확인하지 못했다: CVP 경로 표 · ARP · 인터페이스 IP 경로(후보) · IPFIX 설정 문구(EOS 판본마다 다름 — 문구 머리에 밝힘).
+- ⚠⚠ **(v3.88) 통신 경로 점검(`net-path`) — 사용자 "VM, 베어메탈 서버가 어디와 통신하고 패킷드랍이나 로스가 어느 구간에서 발생하는지"(시안 `docs/design/net-path` → "구현해줘" · 범위 '1차 + 법인 현황')**
+  (`server/src/netpath/core.js` 순수 판정 · `routes/api/netPath.js` · `web/src/views/tools/NetPathTool.jsx` · `netPathText.js` · 시험 `server/test/netPath388.test.js` · `web/.../netPathText.test.js`)
+  - **새 수집 없음**: 통신 상대 = ⑪ 흐름 대화(`fstore.rangeConvFor` — 끝이 정확히 그 주소 · 와일드카드 주입 거부) · 경로 = ⑭ 계산 **하나**(`cvpPath.js pathCompute` 로 꺼냈다 — 화면 둘이 다른 경로를 그리지 않게) ·
+    홉 포트 = `port_sample` 기간 합 · 법인 현황 = `port_daily` 드롭 포트 → `l2_fdb` MAC → vCenter VM · 호스트 NIC. 앞 구간은 게스트 NIC 스캔 기록 · `HostNicCounters`(버튼) · 베어메탈 NIC 표.
+  - **원천 기능 권한을 그대로**(가림 · 권한은 그 값이 실리는 응답 경로 전부에): 흐름 · 경로 · 포트 · 법인 현황 = `issueFor(user,'cvp')` · 베어메탈 = `'bm-usage'` · 게스트 NIC 이슈 = 관리자(원천이 adminOnly).
+    **heavyKey 에 판정 비트**(`accessBits` — `c?b?g?`) — 빠지면 같은 조회 합류로 권한이 다른 사용자가 한 결과를 나눠 받는다(v2.932 A1-01 과 같은 함정). 상대 · 베어메탈 고르기는 불투명 토큰만(원문 주소 거부).
+  - **포트 기간 합은 조용히 자르지 않는다**: `portWindowSums` 는 가장 최근 표본부터(`ORDER BY ts DESC`) 상한 + 1 행을 읽어 닿으면 `truncated` · 경로는 상한 = 창 ÷ `LIMITS.intervalMs.min` + 60(7일 · 1분 주기도 안 잘린다 — `PORT_WINDOW_LIMIT_MAX` 안) ·
+    원시 표본 보관일(`rawRetentionDays`)보다 긴 창은 `retentionClipped` · `span:true` 면 실제로 더한 표본의 `oldestTs` 를 주고 창 시작보다 창의 10% 넘게 늦으면 `lateStart`(화면 '0(기간 일부)' · 경로 판정 '읽은 범위에서 모두 0' 호박색).
+    `fdbByPorts` 의 포트 상한(`FDB_PORTS_MAX`) 밖은 map 에 넣지 않는다 → 그 포트는 `macState:'skipped'`(빈 목록 = '배운 MAC 없음' 과 섞지 않는다 · 같은 작업 점검 반영으로 `macsUnread` 를 대체).
+  - **점검 · 반증 반영(같은 작업 — 상세 `docs/design/net-path/README.md` 12.1)**: 판정 코어 하나(`netpath/core.js`) — 한 칸이라도(받음 · 보냄 × 드롭 · 오류) 기간 내내 값이 없는 포트는 `novalue` + `missing`(0 이 아니다 — 2회차에 `half` 를 대체) ·
+    MAC 표 상태 `macState`(skipped · never · over · ok — 장비마다 `l2_meta` 로) · 같은 법인 vCenter 서버만 붙이고 걸러진 MAC 은 `otherMacs` · 채널이면 멤버 · 멤버면 채널과 형제를 같이 읽는다 ·
+    경로 끝 후보는 법인으로 좁힌다(`pathCompute` `endCorps` — ⑭ 는 인자 없음 · 응답 무변경) · 게스트 NIC 은 '직전 값과 비교했나'(`compared` · 저장소 `pts`) ·
+    **비관리자 판본은 `maskNetPathBody`** — 공통 MAC 가림(`maskDeviceKeysAsync`)을 쓰되 `ref` · 토큰 모양 글자를 먼저 빼 두었다 돌려놓는다(그냥 쓰면 `masked-` 토큰의 16진 12자를 MAC 으로 보고 지운다 — 고르기가 깨진다).
+    베어메탈 고르기는 토큰만(원문 `ref` 는 있는지 없는지 오라클 — 반증 재현) · 이름이 그 서버 주소면 가린다.
+  - **2회차 구조 재설계(같은 작업 — 상세 `docs/design/net-path/README.md` 12.2)**: 부분 수정이 새 결함을 만들어 판정의 모양을 바꿨다 —
+    **법인은 3상태**(`corpRel` 같음 · 다름 · **모름** — 법인 미지정 CVP · vCenter 를 다른 법인으로 자르지 않는다 · `narrowByCorp` 는 다름만 뺀다) ·
+    경로 끝 B 는 엄격하지 않다(다른 법인뿐이면 남기고 `otherCorp.kept` — 법인 사이 통신) · `otherCorp = {places, servers, corps, kept}` ·
+    포트 못 읽음은 **칸 단위**(`missing`) · 링크가 내려간 멤버는 `down`(못 읽음이 아니다) · 표본 간격은 노드 주기 → `medStep`(중앙값) → 평균 · `sparse` ·
+    MAC 표는 포트 + 채널 항목을 **합쳐** 한 상태(`over` 하나라도 → over · `macPartial` · `macStale`) · MAC 이 많은 가장자리는 `transit` ·
+    비관리자 판본은 글자 전체가 주소면 가리고 자리표 표식은 부를 때마다 새것 · 베어메탈 이름은 원천 `perfAddressMatcher` 판정기.
+    화면은 서버 칸 글자를 `macStateText` 하나로 정한다(화면이 판정을 덧붙이지 않는다). 시험 `netPath388b.test.js` · `netPathRender.test.jsx`.
+  - **3회차 반영 + 덮음 재설계 A(v3.88 — 상세 `docs/design/net-path/README.md` 12.3)**: 포트 덮음은 표본 행의 **실제 덮은 시간 `port_sample.span_ms`**
+    (portDelta `spanMs` · 엣지 push 13번째 칸 · 중앙 정제 `parse.sampleSpanMs` — 새 엣지 칸은 정제 화이트리스트에 함께) — '표본 수 × 설정 주기' 로 되돌리지 말 것(실제 간격 = 주기 + 실행 시간).
+    옛 행만 [주기, 주기 × 3] 추정 + `coverEstimated`. 끝 좁히기는 `narrowEnd`(서버 먼저 · 위치는 서버 MAC 으로 묶음) · 'down' 제외는 묶음 멤버만 · oper 는 창 안 포트 행만 ·
+    MAC 표 오래됨 문턱은 엣지 행에 전량 갱신 주기를 더한다(`macStaleAfterMs`) · 한 호스트 VM 이면 지나는 곳이 아니다(`singleHostOf`). 시험 `netPathCover388` · `netPath388c`.
+  - **4회차 반영(v3.88 — 상세 README 12.4)**: 링크 상태는 '지금' 기준(`operFreshMs`) · 'down'(판정 제외)은 **살아 있는 묶음의 멤버만** · 표본이 있어도 지금 내려가면 `linkDown` ·
+    경로 판정 `linkdown` · `lateEnd` · 옛 행 추정은 이웃 간격 중앙값 × 3 · 엣지 span 은 저장 간격으로 자른다 · ARP 우회는 처음 서버와 합쳐 한 번만 좁힌다.
+    **CVP 공통 가림**: `cvp/keyMask.js maskKeyString` 이 스위치 이름 칸(hostname · deviceName · devName · device · aName · bName)의 '이름이 곧 주소' 를 가린다(공통 가림을 타는 응답 —
+    /tools/cvp 전부 · 호스트 SAN · 베어메탈 포트 대조 · 전력 합계는 name 칸을 따로) · 장비 검색 대조에서도 뺀다. VM · ESXi 이름은 인벤토리에서 조회 계정이 보는 값이라 CVP 에서는 가리지 않는다.
+    5회차(README 12.5): 다른 법인 서버뿐이면 그 서버 법인(집) 위치 · 창 밖 앞 행으로 가장 오래된 표본 간격도 자른다 · 옛 행 바닥값 없음.
+    **끝 위치는 '후보 전부 판정'(README 12.6 · 사용자 선택)**: 경로 기점은 근거 순위로만 고르고(링크 상태로 고르지 말 것 — 지금 위치를 옛 위치로 바꿔 장애를 가렸다) ·
+    같은 MAC 의 다른 위치는 `alts` 로 전부 판정한다 · 끝 이름은 법인 맞는 주인 · 여럿이면 `subjectAmbiguous` · 다른 법인에도 있으면 `subjectOthers`.
+    **7회차(README 12.7)**: 후보 판정이 경로 판정 state 를 덮어쓰지 말 것(`applyAltVerdict` 를 걷어 냈다 — 원래 판정 문장이 사라지고 두 끝 경고가 모든 판정에 반복됐다).
+    후보는 **끝마다 한 번** `altSummary`(`altlive` = 기점 내려감 + 살아 있는 후보) · 판정에는 그 판정이 센 포트에 끝 기점이 있을 때만 `altEndsFor` → `withAltEnds`(`altWarn` 표지) ·
+    경로 위 포트와 같은 후보는 `onPath`(세지 않는다) · '기점 내려감' 도 후보와 같은 포트 묶음 판정(8회차 H2) · 내려간 묶음의 멤버는 `sameLink`(링크 수 한 번 — 9회차 I1) ·
+    옛 행 추정 간격에 지금 설정 주기를 **바닥으로도 상한으로도 쓰지 말 것**(바닥 → E5 · 상한 → 8회차 H1 = D6 재발 — 고르게 빠진 옛 행은 타협 · 추정 표지).
+  - **흐름 설명의 '이름이 곧 주소' 가림(같은 작업 · 갈라진 과제)**: ⑪ 비관리자 판본은 잇지 못한 주소만 가리고 이름은 그대로 실었다 — IP 로 등록한 ESXi(이름 = 관리 주소) ·
+    주소로 이름 붙인 VM · 장비는 이름 칸으로 주소가 나갔다. 이제 `cvpFlow.js nameView` 가 대화 끝 이름 · 인터페이스 장비 · 수신 점검 장비 · 설정 문구(응답 이름 · 머리 줄)를 가린다(종류는 남긴다).
+    판정은 `auth/addressMask.js isWholeAddress` **하나**(글자 전체가 주소일 때만 · 64자 상한 — netPath 의 사본을 걷어 공유) · 시험이 두 라우트에 `isIP(` 직접 호출이 없음을 고정.
+    ~~남은 것: CVP 장비 목록 hostname 은 이름이 주소여도 그대로~~ → **4회차에 고쳤다**(CVP 공통 가림 — 위 줄 · 점검 B4-4: 흐름 가림이 같은 화면에서 무력했다).
+    시험 `cvpFlowNameMask388.test.js`(라우트를 실제로 돈다 · 변이 11/11).
+  - **SQLite LIKE 는 ASCII 대소문자를 무시한다**: 흐름 대화 키 LIKE 뒤의 끝 정확 대조 줄이 그 보정이다(대문자 IPv6). 처음 주석이 '경계를 막는다' 고 적었던 것을 정정 · 시험이 대문자 IPv6 로 고정.
+  - 변이 검증: 첫 판 34건(동등 1) · '기간 일부' 11건(동등 2 — oldestTs 가 없거나 빈 글자면 0 이 되어 창 시작보다 이르므로 결과가 같다).
 

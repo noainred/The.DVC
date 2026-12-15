@@ -151,7 +151,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.focusMon', label: '서버 집중 모니터링 수집 · 동기화', group: 'push', mod: '../agent/focusMonWorker.js', fn: 'focusMonWorkerStatus' }, // v2.976
   { key: 'push.veeamRun', label: 'Veeam 백업 실행 대행', group: 'push', mod: '../agent/veeamRunWorker.js', fn: 'veeamRunWorkerStatus' }, // v2.818
   { key: 'push.bareosOp', label: 'Bareos 법인 Director 대행', group: 'push', mod: '../agent/bareosOpWorker.js', fn: 'bareosOpWorkerStatus' }, // v2.824
-  { key: 'push.onefsOp', label: '아이실론 OneFS 메뉴 대행', group: 'push', mod: '../agent/onefsOpWorker.js', fn: 'onefsOpWorkerStatus' }, // v3.88.0
+  { key: 'push.onefsOp', label: '아이실론 OneFS 메뉴 대행', group: 'push', mod: '../agent/onefsOpWorker.js', fn: 'onefsOpWorkerStatus' }, // v3.89.0
   { key: 'collect.bareos', label: 'Bareos 백업 상태 조회', group: 'collect', mod: '../bareos/poller.js', fn: 'pollerStatus' }, // v2.820 — Director 미설정이면 접속하지 않고 configured:false
   { key: 'push.capture', label: '트래픽 캡처 위임', group: 'push', mod: '../agent/captureWorker.js', fn: 'captureWorkerStatus' },
   { key: 'push.bmstor', label: '베어메탈 스토리지 위임', group: 'push', mod: '../agent/bmstorWorker.js', fn: 'bmstorWorkerStatus' },

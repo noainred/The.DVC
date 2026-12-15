@@ -76,12 +76,12 @@ function onefsErrorText(text) {
 }
 
 /**
- * v3.88.0 아이실론 OneFS 내장 메뉴(onefs/exec.js)용 범용 호출 — 같은 로컬 디스패처(TLS 판정 · SSRF lookup)를 쓴다(새 Agent 금지).
+ * v3.89.0 아이실론 OneFS 내장 메뉴(onefs/exec.js)용 범용 호출 — 같은 로컬 디스패처(TLS 판정 · SSRF lookup)를 쓴다(새 Agent 금지).
  * account: 'read'(등록 계정) | 'write'(변경용 계정 device.opAccount — 없으면 던진다). 응답 본문은 maxBytes 로 자른다.
  * 오류는 'HTTP <상태> — <OneFS 오류 문구>' 로 던지고 e.status 를 싣는다(지어내지 않는다 — 장비가 준 문구 그대로).
  * @returns {Promise<{ status:number, data:any, truncated:boolean }>}
  */
-export const WRITE_TIMEOUT_MS = reqTimeoutMs(process.env.STORAGE_ONEFS_WRITE_TIMEOUT_MS, 60_000);   // v3.88.0 반증 C3 — 변경은 읽기(15초)보다 오래 걸린다(AD 가입 · 업그레이드 시작)
+export const WRITE_TIMEOUT_MS = reqTimeoutMs(process.env.STORAGE_ONEFS_WRITE_TIMEOUT_MS, 60_000);   // v3.89.0 반증 C3 — 변경은 읽기(15초)보다 오래 걸린다(AD 가입 · 업그레이드 시작)
 export async function apiRequest(device, { method = 'GET', path: apiPath, body = null, headers = null, signal, account = 'read', maxBytes = 4 * 1048576 } = {}) {
   const limitMs = account === 'write' ? WRITE_TIMEOUT_MS : TIMEOUT_MS;
   let user; let pass;

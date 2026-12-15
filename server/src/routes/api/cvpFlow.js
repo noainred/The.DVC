@@ -9,12 +9,13 @@
  *
  * 접근 규약은 CVP 네트워크 기능(cvpNet.js)과 같다: 조회 = tools + **전체 범위 계정만**(fullScopeOnly). 설정 = 관리자 + 쓰기 범위 전체.
  *   **비관리자 판본은 주소를 가린다**(isAdminReq — maskErrText 와 같은 등급): 이름(VM · 호스트 · 스위치)으로 이은 끝은 이름만, 잇지 못한 주소는 '(주소 가림)'.
- *   버린 송신원 주소 · 장비 주소는 관리자에게만.
+ *   버린 송신원 주소 · 장비 주소는 관리자에게만. **이름이 곧 주소**(IP 로 등록한 ESXi · 주소로 이름 붙인 VM · 장비)면 이름 칸도 '(주소 가림)'
+ *   (v3.88 — 판정은 auth/addressMask.js isWholeAddress 하나: 대화 끝 이름 · 인터페이스 장비 · 수신 점검 장비 · 설정 문구 장비).
  * 판정 · 합산은 cvp/flow/{agg,store}.js 하나 — 웹은 그리기만. 무거운 범위 조회는 heavyGate(동시 상한 · 같은 조회 합류).
  * 해상도: 1 · 6시간 = 5분 행 · 24시간 · 7일 = 시간 행 · 30일 넘으면 중앙은 하루 행(근사 — 시간별 상위 N 의 합) + 어제부터는 시간 행 · 엣지는 시간 행(보관 30일).
  */
 import { requireRole, requirePerm } from '../../auth/auth.js';
-import { isAdminReq } from '../../auth/addressMask.js';
+import { isAdminReq, isWholeAddress } from '../../auth/addressMask.js';
 import { logAudit } from '../../audit.js';
 import { fullScopeOnlyWith, fullReadWriteScopeOnlyWith, requireSettingsOwner } from '../admin/shared.js';
 import { ownOtpGate } from './reauth.js';
@@ -47,6 +48,8 @@ const adminView = [adminRole, toolsPerm, fullScopeOnly];
 const write = [adminRole, toolsPerm, fullWrite];
 const DB_DOWN = { ok: false, reason: '흐름 DB 를 열지 못했습니다.' };
 const MASKED = '(주소 가림)';
+/** 이름 칸의 비관리자 판본 — 글자 전체가 주소면 가린다(주소 조각이 든 이름은 그대로 · 판정 하나 — netPath 와 공유). */
+export const nameView = (v, admin) => (!admin && isWholeAddress(v) ? MASKED : v);
 const H = 3600_000; const D = 86_400_000;
 /** 범위 — 화면 칩과 같은 값. */
 export const RANGES = Object.freeze({ '1h': H, '6h': 6 * H, '24h': D, '7d': 7 * D, '30d': 30 * D, '90d': 90 * D, '400d': 400 * D });
@@ -81,7 +84,7 @@ export function planRange(rangeMs, { now = Date.now(), edge = false, edgeHourlyD
 }
 
 /** 엣지(agent) → 표시 이름(법인). '' = 이 노드가 직접 받은 것. */
-function nodeLabels(servers) {
+export function nodeLabels(servers) {
   const corpOf = corpResolver(servers, dcList());
   const by = new Map();
   for (const s of servers) {
@@ -101,7 +104,7 @@ function nodeLabels(servers) {
  * @returns {Map<string, Map<string, {name, kind}|'ambig'>>} corpId → (주소 → 이름 · 같은 법인 안에서 둘 이상이면 'ambig')
  */
 const _nameIdx = new WeakMap();
-function nameIndex(snap) {
+export function nameIndex(snap) {
   if (!snap || typeof snap !== 'object') return new Map();
   const hit = _nameIdx.get(snap);
   if (hit) return hit;
@@ -130,7 +133,7 @@ function nameIndex(snap) {
   return out;
 }
 /** 엣지(agent) → 법인 id 집합(등록부 CVP 의 datacenterId). '' = 중앙 직접. */
-function agentCorps(servers) {
+export function agentCorps(servers) {
   const m = new Map();
   for (const sv of servers) {
     const a = String(sv.agent ?? '').trim() ? String(sv.agent) : '';
@@ -139,16 +142,32 @@ function agentCorps(servers) {
   }
   return m;
 }
-/** 그 엣지 법인들 안에서 이름 찾기 — 하나면 이름 · 둘 이상(법인끼리 · 법인 안 겹침)이면 모호(이름을 붙이지 않는다). */
-function nameFor(names, corps, ip) {
-  let found = null;
+/**
+ * 법인 미지정 CVP(datacenterId 없음)도 맡는 노드들(v3.88 반증 2회차 R1 — agentCorps 는 그 CVP 를 집합에 넣지 않아 '법인 하나만 맡은 노드' 로 보였다).
+ *   ⑪ 의 이름 찾기(agentCorps)는 그대로 두고, 통신 경로 점검이 '이 노드 기록에는 법인을 모르는 대화도 섞인다' 를 밝히는 데 쓴다.
+ */
+export function agentsWithUnassigned(servers) {
+  const out = new Set();
+  for (const sv of Array.isArray(servers) ? servers : []) {
+    if (!sv || String(sv.datacenterId || '').trim()) continue;
+    out.add(String(sv.agent ?? '').trim() ? String(sv.agent) : '');
+  }
+  return out;
+}
+/**
+ * 그 엣지 법인들 안에서 이름 찾기 — 하나면 이름 · 둘 이상(법인끼리 · 법인 안 겹침)이면 모호(이름을 붙이지 않는다).
+ *   withCorp(v3.88 통신 경로 점검): 찾은 이름의 법인 id 도 싣는다(같은 이름이 법인 둘에 있으면 null) — 상대 끝을 그 법인에서 먼저 찾는다.
+ */
+export function nameFor(names, corps, ip, { withCorp = false } = {}) {
+  let found = null; let fc = null;
   for (const c of corps && corps.size ? corps : names.keys()) {
     const v = names.get(c)?.get(ip);
     if (!v) continue;
     if (v === 'ambig' || (found && found.name !== v.name)) return { ambiguous: true };
+    fc = found ? null : c;
     found = v;
   }
-  return found;
+  return found && withCorp ? { ...found, corp: fc } : found;
 }
 
 /** 행 하나 풀어 보기(이름 · 장비 · 포트 잇기 · 가림). corps = 이 행을 보낸 엣지의 법인들(모르면 전 법인 — 모호하면 이름을 붙이지 않는다). */
@@ -157,7 +176,7 @@ function explain(dim, k, { names, corps, devByExp, portsByDev, admin }) {
     const dev = devByExp.get(ip)?.asEnd || null;
     const nm = dev || nameFor(names, corps, ip);
     const named = nm && !nm.ambiguous ? nm : null;
-    return { ip: admin ? ip : (named ? null : MASKED), name: named?.name || null, kind: named?.kind || null, ...(nm?.ambiguous ? { ambiguous: true } : {}) };
+    return { ip: admin ? ip : (named ? null : MASKED), name: named?.name ? nameView(named.name, admin) : null, kind: named?.kind || null, ...(nm?.ambiguous ? { ambiguous: true } : {}) };
   };
   if (dim === 'src' || dim === 'dst') return { end: end(k) };
   if (dim === 'app') { const [p, sv] = k.split('|'); return { proto: p === '' ? null : Number(p), svc: sv === '' ? null : Number(sv) }; }
@@ -166,7 +185,7 @@ function explain(dim, k, { names, corps, devByExp, portsByDev, admin }) {
     const dev = devByExp.get(ex) || null;
     const ports = dev ? portsByDev.get(`${dev.agent}\u0000${dev.cvpId}\u0000${dev.key}`) || null : null;
     const nm = ifNameOf(Number(i), ports);
-    return { exporter: admin ? ex : (dev?.hostname ? null : MASKED), device: dev?.hostname || null, ifIndex: Number(i), port: nm.name, portBasis: nm.basis };
+    return { exporter: admin ? ex : (dev?.hostname ? null : MASKED), device: dev?.hostname ? nameView(dev.hostname, admin) : null, ifIndex: Number(i), port: nm.name, portBasis: nm.basis };
   }
   const [ends, p, sv] = k.split('|'); const [a, b] = ends.split('>');
   return { src: end(a), dst: end(b), proto: p === '' ? null : Number(p), svc: sv === '' ? null : Number(sv) };
@@ -349,7 +368,7 @@ export function registerCvpFlow(api) {
     const merged = new Map((ex.rows || []).map((r) => [`${r.agent}\u0000${r.exporter}\u0000${r.proto}`, r]));
     for (const r of localRows) merged.set(`\u0000${r.exporter}\u0000${r.proto}`, { ...r, agent: '' });
     const rows = [...merged.values()].map((r) => ({
-      ...r, exporter: admin ? r.exporter : (r.hostname ? null : MASKED), nodeLabel: labels.get(r.agent)?.label || r.agent,
+      ...r, exporter: admin ? r.exporter : (r.hostname ? null : MASKED), hostname: r.hostname ? nameView(r.hostname, admin) : r.hostname, nodeLabel: labels.get(r.agent)?.label || r.agent,
       stale: r.lastAt == null || now - r.lastAt > STALE_MS,
     }));
     const wk = flowWorkerStatus();
@@ -394,7 +413,11 @@ export function registerCvpFlow(api) {
     const portRows = pr.rows || [];
     const phys = portRows.filter((r) => SAFE_PORT.test(String(r.port || '')));
     const portsOmitted = portRows.filter((r) => /^ethernet/i.test(String(r.port || '')) && !SAFE_PORT.test(String(r.port))).length;
-    const safeName = String(dev.hostname || key).replace(/[^A-Za-z0-9._:-]/g, '?').slice(0, 64);
+    // 비관리자 판본: 이름이 곧 주소면 문구 머리 줄 · 응답 이름도 가린다(정제 뒤 자리표 — 자리표 글자는 줄바꿈이 없다)
+    const rawName = String(dev.hostname || key);
+    const hideName = !isAdminReq(req) && isWholeAddress(rawName);
+    const devName = hideName ? MASKED : rawName;
+    const safeName = hideName ? MASKED : rawName.replace(/[^A-Za-z0-9._:-]/g, '?').slice(0, 64);
     const upList = ups ? phys.filter((r) => ups.has(normPort(r.port))).map((r) => r.port) : [];
     const edgeList = ups ? phys.filter((r) => !ups.has(normPort(r.port)) && r.oper === 'up').map((r) => r.port) : [];
     const s = loadFlowSettings();
@@ -417,7 +440,7 @@ export function registerCvpFlow(api) {
       }
     }
     res.json({
-      ok: true, kind, hostname: dev.hostname || key, text: L.join('\n'), addrGiven: addr !== '<수집기 주소>', port: port || null, portOff: !port, rate,
+      ok: true, kind, hostname: devName, text: L.join('\n'), addrGiven: addr !== '<수집기 주소>', port: port || null, portOff: !port, rate,
       uplinks: upList, lldpRead: !!l.read, portsRead: portRows.length > 0, edgePorts: Math.min(256, edgeList.length), ...(edgeList.length > 256 ? { edgeTruncated: edgeList.length - 256 } : {}),
       ...(portsOmitted ? { portsOmitted } : {}),
     });

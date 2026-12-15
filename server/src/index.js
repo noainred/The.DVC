@@ -210,7 +210,7 @@ import { startVeeamPush } from './veeam/push.js';                   // 〃 엣�
 import { startVeeamConfigPull } from './agent/veeamConfigPull.js'; // 〃 중앙→엣지 서버 배정 pull(자격증명 포함)
 import { startBareosConfigPull } from './agent/bareosConfigPull.js'; // v2.824 중앙→엣지 Bareos 법인 Director 배정 pull(콘솔 비밀번호 포함)
 import { startBareosOpWorker } from './agent/bareosOpWorker.js';     // v2.824 Bareos 법인 Director 대행 워커 — 엣지 전용
-import { startOnefsOpWorker } from './agent/onefsOpWorker.js';       // v3.88.0 아이실론 OneFS 내장 메뉴 대행 워커 — 엣지 전용
+import { startOnefsOpWorker } from './agent/onefsOpWorker.js';       // v3.89.0 아이실론 OneFS 내장 메뉴 대행 워커 — 엣지 전용
 import { startVeeamSnapWarmup } from './veeam/snapWarm.js';          // 〃 스냅샷 전용 DB(v2.759) — 엣지 요약 복원 + 로그에서 백필
 import { startVeeamSnapCollector } from './veeam/snapCollector.js';  // 〃 Veeam 계정 이벤트 전용 수집(v2.765) — 로그 폴러가 밀려도 백업 시도는 최신
 import { startXferSpeedPoller } from './xferspeed/poller.js';
@@ -484,7 +484,7 @@ app.use('/api/central/isidu-data', BIG_JSON);   // v2.736 — 사용자 폴더 �
 app.use('/api/central/veeam-run-result', BIG_JSON);   // v2.818 — 세션 묶음(최대 50 × VM 작업 500)은 1mb 기본을 넘을 수 있다 — 413 은 조용한 소실
 app.use('/api/central/veeam-data', BIG_JSON);   // v2.751 — Veeam 서버별 VM 표(5,850 VM 규모면 해제 후 1MB 를 넘을 수 있다 — 413 은 조용한 소실)
 app.use('/api/central/bareos-op-result', BIG_JSON);   // v2.824 — 법인 Director 대행 회신(대조의 .jobs·최근 실행 행·작업 로그 4000줄은 1mb 기본을 넘을 수 있다 — 413 은 조용한 소실)
-app.use('/api/central/onefs-op-result', BIG_JSON);    // v3.88.0 — 아이실론 OneFS 대행 회신(목록 응답 최대 3MB — 1mb 기본을 넘는다)
+app.use('/api/central/onefs-op-result', BIG_JSON);    // v3.89.0 — 아이실론 OneFS 대행 회신(목록 응답 최대 3MB — 1mb 기본을 넘는다)
 // '현재 사용자' push(v2.520) — 레코드에 계정명 목록이 붙어 대상이 많은 법인은 1MB 기본을 넘을 수
 // 있다. express.json 의 limit 은 **gzip 해제 후 길이**라 gzip 만으로는 413 이 해결되지 않는다.
 app.use('/api/central/curuser', BIG_JSON);

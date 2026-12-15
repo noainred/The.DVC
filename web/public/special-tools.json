@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-13T07:14:59.366Z",
-  "count": 136,
+  "generatedAt": "2026-12-15T07:04:51.635Z",
+  "count": 137,
   "tools": [
     {
       "k": "service-hub",
@@ -324,6 +324,14 @@
     },
     {
       "k": "cvp",
+      "adminOnly": false,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "net-path",
       "adminOnly": false,
       "perm": null,
       "external": null,

@@ -1,5 +1,5 @@
 /**
- * onefs/exec.js — OneFS 내장 메뉴의 실행부(v3.88.0). 중앙(직접 수집 장비)과 엣지(onefsOpWorker — 자기 법인 장비)가 같은 코드를 쓴다.
+ * onefs/exec.js — OneFS 내장 메뉴의 실행부(v3.89.0). 중앙(직접 수집 장비)과 엣지(onefsOpWorker — 자기 법인 장비)가 같은 코드를 쓴다.
  *
  * 규칙(되돌리지 말 것):
  *  · 읽기는 등록 계정(조회용), 변경은 변경용 계정(device.opAccount)만 쓴다 — 변경용이 없으면 장비에 보내지 않는다(`no-write-account`).
@@ -62,7 +62,7 @@ export const NOT_SENT_NET_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUN
 
 /**
  * 변경 1건(plan.js planChange 결과). @returns {{ status, data, truncated }}
- * v3.88.0 반증 C3: 요청을 보낸 뒤 시한 · 끊김이면 '실패' 가 아니라 **결과 모름**(code 'unknown')이다 — '실패' 로 알리면 운영자가 다시 실행해
+ * v3.89.0 반증 C3: 요청을 보낸 뒤 시한 · 끊김이면 '실패' 가 아니라 **결과 모름**(code 'unknown')이다 — '실패' 로 알리면 운영자가 다시 실행해
  *   작업 시작 · 지금 실행 같은 동작이 두 번 돈다. 포탈은 다시 보내지 않는다.
  */
 export async function runChange(device, plan, { signal, request = apiRequest } = {}) {

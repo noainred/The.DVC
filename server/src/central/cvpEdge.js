@@ -18,7 +18,7 @@ import { numOrNull } from '../util/numOrNull.js';
 import { capStr } from '../util/capStr.js';
 import { setCvpCollectBaseResolver, ackCvpCollect } from '../cvp/collectRequests.js';
 import { CANDIDATES, PROBE_MAX } from '../cvp/client.js';
-import { DEVICE_MAX, PORT_MAX, PEER_MAX, PART_MAX, PART_STATES, PSU_W_MAX, FDB_MAX, LLDP_MAX } from '../cvp/parse.js';
+import { DEVICE_MAX, PORT_MAX, PEER_MAX, PART_MAX, PART_STATES, PSU_W_MAX, FDB_MAX, LLDP_MAX, sampleSpanMs } from '../cvp/parse.js';
 import { cmpVersion } from '../util/cmpVersion.js'; // v2.613 CONTRACT2613-04: 엣지 버전 게이트
 
 const FILE = path.join(config.configDir, 'central-agent-cvp.json');
@@ -359,6 +359,9 @@ export function sanitizeCvpBody(body, owned, now = Date.now()) {
     //   구 엣지 10칸 행은 10칸 그대로 둔다 — 적재가 '드롭을 보내지 않은 행' 과 '드롭을 못 읽은(null) 행' 을 구분한다(db.importSamples).
     const row = [r[0], key, port, ts, numOrNull(r[4]), numOrNull(r[5]), numOrNull(r[6]), numOrNull(r[7]), numOrNull(r[8]), numOrNull(r[9])];
     if (r.length >= 12) row.push(numOrNull(r[10]), numOrNull(r[11]));
+    // v3.88(통신 경로 점검 — 덮음 재설계 A): 13번째 칸 = 그 표본이 덮는 실제 시간(ms). 정수 1ms ~ 4일만(sampleSpanMs — 적재와 같은 판정) · 아니면 null(모름).
+    //   12칸 행(옛 엣지)은 12칸 그대로 — 적재가 span 을 null 로 둔다(읽는 쪽이 추정으로 대신하고 밝힌다).
+    if (r.length >= 13) row.push(sampleSpanMs(r[12]));
     rows.push(row);
   }
   const touch = [];

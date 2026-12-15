@@ -1056,6 +1056,17 @@ export function counterGapOk(prevAt, curAt, intervalMs, slackMs = 0) {
 }
 
 /**
+ * 표본 한 행이 덮는 시간(ms) 정제(v3.88 — 덮음 재설계 A). 정수 1ms ~ SPAN_MS_MAX 만 · 아니면 null(모름 — 0 이 아니다).
+ *   로컬 저장 · 엣지 push 정제(central/cvpEdge.js) · 적재(db.insertSample)가 같은 판정을 쓴다. 상한 4일 = 간격 한계(주기 × 3 + 실행 소요)를 주기 상한(24시간)에서도
+ *   넘는다(점검 B4-9: 하루였을 때 주기를 24시간으로 두면 새 표본도 '추정' 이 됐다). 읽는 쪽(portWindowSums)이 더 오래된 저장 행까지의 간격으로 다시 자른다.
+ */
+export const SPAN_MS_MAX = 4 * 86_400_000;
+export function sampleSpanMs(v) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 1 && n <= SPAN_MS_MAX ? Math.round(n) : null;
+}
+
+/**
  * 두 표본 사이 델타(순수 — 테스트 고정).
  *  · 첫 표본(prev 없음) → null  · 음수 델타(카운터 리셋) → null  · 간격이 0 이하거나 주기의 3배 초과 → null
  *  · 사용률은 **방향별** — in_bps / speed, out_bps / speed(rx+tx 합을 한 방향 속도로 나누지 않는다 — v2.590 F9).
@@ -1065,12 +1076,15 @@ export function counterGapOk(prevAt, curAt, intervalMs, slackMs = 0) {
  * @param {number|null} speed  bps
  * @param {number} intervalMs  설정 주기(간격 비정상 판정 기준)
  * @param {number} [slackMs]    간격 한계에 더할 직전 실행 소요(v2.611 COL2611-08 — 표본 간격 = 주기 + 실행 시간)
+ *  · spanMs(v3.88 통신 경로 점검 — 덮음 재설계): 이 차이가 덮는 실제 시간(직전 표본 → 이번 표본 ms). 간격이 쓸 만할 때만 — 첫 표본 · 공백이면 null.
+ *    표본 행에 함께 저장해 '표본이 기간을 얼마나 덮었나' 를 설정 주기로 추정하지 않고 잰다(실제 간격 = 주기 + 실행 시간 · 주기 변경 — 점검 A R3-1).
  */
 export function portDelta(prev, cur, speed, intervalMs, slackMs = 0) {
-  const out = { inBps: null, outBps: null, inUtil: null, outUtil: null, inErr: null, outErr: null, inDrop: null, outDrop: null, reason: null };
+  const out = { inBps: null, outBps: null, inUtil: null, outUtil: null, inErr: null, outErr: null, inDrop: null, outDrop: null, spanMs: null, reason: null };
   if (!prev || !prev.c) { out.reason = 'first'; return out; }
   if (!counterGapOk(prev.at, cur?.at, intervalMs, slackMs)) { out.reason = 'gap'; return out; }
   const gapMs = Number(cur.at) - Number(prev.at);
+  out.spanMs = Math.round(gapMs);
   const sec = gapMs / 1000;
   const d = (a, b) => (a == null || b == null ? null : (b - a < 0 ? null : b - a));
   const inO = d(prev.c.inOctets, cur.c.inOctets);

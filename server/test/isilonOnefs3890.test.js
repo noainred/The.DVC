@@ -1,5 +1,5 @@
 /**
- * test/isilonOnefs3880.test.js — 아이실론 OneFS 내장 메뉴(v3.88.0 · 시안 docs/design/isilon-onefs).
+ * test/isilonOnefs3890.test.js — 아이실론 OneFS 내장 메뉴(v3.89.0 · 시안 docs/design/isilon-onefs).
  *
  * 순수 헬퍼만 고정하지 않는다(v2.566 교훈) — 가짜 OneFS HTTPS 서버를 띄우고 실제 api 라우터 · 실제 centralRouter · 실제 엣지 워커
  * (runOnefsOpWorkerOnce — 같은 프로세스가 잠시 엣지가 된다)를 부른다. 고정하는 것:
@@ -21,13 +21,13 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FX = path.join(HERE, 'fixtures', 'rvI-tls');
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'onefs3880-'));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'onefs3890-'));
 process.env.CONFIG_DIR = TMP;
 process.env.DATA_SOURCE = 'live';
 process.env.AUTH_ENABLED = 'false';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 process.env.STORAGE_TLS_VERIFY = 'false';   // 가짜 장비 자체서명 — 명시적 예외(모듈 로드 때 읽는다)
-process.env.CENTRAL_TOKEN = 'shared-token-onefs-3880-abcdefghijklmnop';
+process.env.CENTRAL_TOKEN = 'shared-token-onefs-3890-abcdefghijklmnop';
 process.env.STORAGE_ONEFS_WRITE_TIMEOUT_MS = '1500';   // ⑧ 결과 모름 — 응답하지 않는 장비
 fs.writeFileSync(path.join(TMP, 'users.json'), JSON.stringify({ users: [{ username: 'sa', role: 'super_admin' }, { username: 'adm', role: 'admin' }] }));
 
@@ -118,7 +118,7 @@ test('① 카탈로그 — 6그룹 · 30메뉴 · 동작은 있는 탭만 · 키
   // 사용자 결정 ② — 위험 작업도 조회와 변경 둘 다(조회만으로 막지 않는다)
   for (const k of ['hardware.drives.smartfail', 'network.pools.create', 'upgrade.cluster.upgrade', 'authp.ads.join', 'smartlock.domains.create', 'synciq.targets.allow_write'])
     assert.ok(danger.includes(k), `${k} 는 위험 작업`);
-  // 화면이 응답에서 목록을 꺼낼 키(예: 'shares')를 싣는다 — 불리언이면 화면 표가 늘 비었다(v3.88.0 Chromium 판독에서 발견)
+  // 화면이 응답에서 목록을 꺼낼 키(예: 'shares')를 싣는다 — 불리언이면 화면 표가 늘 비었다(v3.89.0 Chromium 판독에서 발견)
   const smbTab = M.catalogView().menus.find((m) => m.key === 'smb').tabs.find((t) => t.key === 'shares');
   assert.equal(smbTab.list, 'shares');
   const view = JSON.stringify(M.catalogView());

@@ -437,7 +437,7 @@ export const isSealed = (v) => typeof v === 'string' && v.startsWith(PREFIX);
  */
 // 본문 별칭 — 본문 칸 이름이 저장 칸 이름과 다른 라우트(전수는 시험 secResidual1127G2Input 의 소스 대조가 고정 — 새 별칭은 여기와 그 시험의 검토 목록 중 하나에):
 //   rmaPassword(RMA 배포 → rma-agents.json password) · iloPassword(iDRAC 스캔 대역 PUT → idrac-scan-ranges.json ilo.password — G2 후속 반증 2회차 R-1 재현) ·
-//   opPassword(v3.88.0 스토리지 장비 저장 → storage-devices.json opAccount.password — 아이실론 변경용 계정).
+//   opPassword(v3.89.0 스토리지 장비 저장 → storage-devices.json opAccount.password — 아이실론 변경용 계정).
 const INPUT_ALIAS_FIELDS = Object.freeze(['rmaPassword', 'iloPassword', 'opPassword']);
 let _inputKeys = null;
 function inputKeySet() {

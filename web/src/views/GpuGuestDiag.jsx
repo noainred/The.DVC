@@ -7,6 +7,7 @@ import BoldText from '../components/boldText.jsx';
 import { unitText } from './unitText.js'; // v2.611 WEB2611-09: 결측이면 단위 없이 '—'('-%' 금지)
 import { authStopInfo } from './tools/storageAuthText.js'; // v2.590: 인증 실패 정지 안내(도구 공통)
 import { readFailText } from './readFailText.js'; // v2.741(LEFT-11): vCenter 목록 조회 실패를 삼키지 않는다
+import { gpuAcctLines, resultCounts, isAcctSkipped } from './gpuGuestAcctText.js'; // 13회차: 계정 판정 건너뜀은 실패가 아니다
 
 // v2.613 DEPS2613-11: 상대시각은 util/fmt.fmtAgo(relTime 코어) 하나다 — 결측 표기('없음')만 이 화면 계약.
 
@@ -51,7 +52,8 @@ function VcDiag({ d, failOnly }) {
   const stageOk = d.stage === '완료';
   const all = d.results || [];
   const [sort, setSort] = useState({ key: '', dir: 'asc' }); // 헤더 클릭 정렬(빈 key=원래 순서)
-  const failN = all.filter((r) => !r.ok).length;
+  const { fail: failN, skip: skipN } = resultCounts(all); // 13회차: 계정 판정으로 건너뛴 행은 실패 수에 넣지 않는다
+  const acctLines = gpuAcctLines(d);
   const vcStop = authStopInfo(d.authStopped, { what: '이 vCenter', manual: '설정 › vCenter 의 연결 테스트' });
   const hasOsAcct = all.some((r) => r.os || r.account); // 구버전 agent는 OS/계정이 없을 수 있음
   const sortVal = (r, key) => {
@@ -79,13 +81,17 @@ function VcDiag({ d, failOnly }) {
       <div className="flex between wrap" style={{ alignItems: 'center', gap: 8 }}>
         <div><b>{d.vcId}</b> <span className={`badge ${stageOk ? 'green' : 'amber'}`} style={{ marginLeft: 6 }}>{d.stage || '?'}</span>
           {d.collected != null && <span className="muted" style={{ marginLeft: 6, fontSize: 12 }}>수집 {d.collected}개</span>}
-          {failN > 0 && <span className="badge red" style={{ marginLeft: 6 }}>실패 {failN}</span>}</div>
+          {failN > 0 && <span className="badge red" style={{ marginLeft: 6 }}>실패 {failN}</span>}
+          {skipN > 0 && <span className="badge amber" style={{ marginLeft: 6 }} title="계정 판정으로 로그온하지 않은 VM(실패가 아닙니다)">건너뜀 {skipN}</span>}</div>
         <span className="muted" style={{ fontSize: 11 }}>{fmtAgo(d.at, { dash: '없음' })}</span>
       </div>
       <Funnel c={d.counts} />
       {/* v2.590: vCenter 계정이 인증 실패로 멈췄으면 그 사실을 먼저 말한다(오류 한 줄로 두면 '왜 매번 실패하나' 로 읽힌다). */}
       {vcStop && <div style={{ marginTop: 4, fontSize: 12, color: 'var(--red)', lineHeight: 1.6 }}><BoldText text={vcStop.text} /></div>}
       {!vcStop && d.error && <div className="badge red" style={{ marginTop: 4, whiteSpace: 'normal' }}>오류: {d.error}</div>}
+      {acctLines.map((t) => (
+        <div key={t} style={{ marginTop: 4, fontSize: 12, lineHeight: 1.6, color: 'var(--amber,#f59e0b)' }}><BoldText text={t} /></div>
+      ))}
       {d.authStoppedVms > 0 && (
         <div className="muted" style={{ marginTop: 4, fontSize: 12, lineHeight: 1.6 }}>
           <BoldText text={`**게스트 계정 인증 실패로 VM ${d.authStoppedVms}대의 주기 수집을 멈췄습니다.** 같은 계정으로 반복 로그인하면 계정이 잠기기 때문입니다. 설정 › GPU 게스트 수집에서 그 VM의 계정(비밀번호)을 고치면 자동으로 다시 시작합니다. 같은 화면의 VM별 테스트는 막지 않습니다 — 저장된 계정으로 성공하면 정지가 풀립니다.`} />
@@ -114,7 +120,9 @@ function VcDiag({ d, failOnly }) {
                   <td style={{ fontSize: 12 }}>
                     {r.ok
                       ? <span className="badge green">✓ util {r.utilNA ? 'N/A(MIG)' : r.util == null ? '—' : `${r.util}%`} · mem {unitText(r.mem, '%')} · {unitText(r.gpus, 'GPU')}</span>
-                      : <span className="badge red" style={{ whiteSpace: 'normal' }}>{r.authStopped ? '인증 실패 정지 · ' : '✗ '}{r.error}</span>}
+                      : isAcctSkipped(r)
+                        ? <span className="badge amber" style={{ whiteSpace: 'normal' }}>건너뜀(계정 판정) · {r.error}</span>
+                        : <span className="badge red" style={{ whiteSpace: 'normal' }}>{r.authStopped ? '인증 실패 정지 · ' : '✗ '}{r.error}</span>}
                   </td>
                 </tr>
               ))}

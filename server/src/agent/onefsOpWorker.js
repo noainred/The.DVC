@@ -1,5 +1,5 @@
 /**
- * 아이실론 OneFS 내장 메뉴 대행 워커(v3.88.0) — CENTRAL_URL 이 설정된 엣지에서 동작한다(선례 agent/bareosOpWorker.js).
+ * 아이실론 OneFS 내장 메뉴 대행 워커(v3.89.0) — CENTRAL_URL 이 설정된 엣지에서 동작한다(선례 agent/bareosOpWorker.js).
  *  1) 중앙에서 자기 몫 작업을 인출(`GET /api/central/onefs-ops` — 개별 토큰 전용, 5초 폴)
  *  2) **이 엣지의 스토리지 등록부 사본**(설정 pull 로 받은 것 — 담당 = 나 · 종류 isilon)으로 로컬 클러스터에 실행
  *     (onefs/exec.js — 중앙 직접 장비와 같은 코드. 요청은 이 엣지가 카탈로그로 **다시 조립한다** — 중앙이 보낸 경로를 그대로 쓰지 않는다)

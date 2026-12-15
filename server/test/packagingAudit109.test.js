@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { libSigText } from './_libSigs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -117,7 +118,7 @@ function region(from, to) {
 }
 const SWAP_REGION = region('# 2) Runtime', '# 4) Config');
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
-const SWAP_RUN = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${SWAP_REGION}`;
+const SWAP_RUN = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${libSigText(rd('packaging/offline/release-verify-lib.sh'))}${SWAP_REGION}`;   // 반증 13회차 I: 교체 구간은 lib 의 신호 표를 쓴다(_libSigs.js)
 
 /** 구간을 실제로 실행한다. failOn 이 있으면 그 글자가 든 cp 는 **반쯤 복사한 뒤 실패**한다(디스크 부족 흉내). */
 function runSwap({ withOld = true, failOn = '' } = {}) {

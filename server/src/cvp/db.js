@@ -33,7 +33,7 @@ async function inWriteTurn(conn, fn) { const done = await walWriteTurn(conn); tr
 import { dayIndex, dayStartMs, DAY_MS } from '../util/dayKey.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { capStr } from '../util/capStr.js';
-import { portsSummary } from './parse.js';
+import { portsSummary, sampleSpanMs } from './parse.js';
 
 export const LOCAL_AGENT = '';
 const lockRetry = createLockRetry();
@@ -150,6 +150,7 @@ async function openInner() {
     addDeviceInfoCols(conn);
     addPortDetailCols(conn);
     addPortDropCols(conn);   // v2.922(3a): 포트 드롭(discards — 추정 경로)
+    addPortSpanCol(conn);    // v3.88(통신 경로 점검 — 덮음 재설계 A): 표본 한 행이 덮는 실제 시간
     addNetTables(conn);      // v3.38 네트워크 기능(docs/design/cvp-network-features) — 마지막 링크일 · 플랩 · 장비 포트 수 · GBIC 일 최저 · 스냅샷
     const maxOf = (col) => `NULLIF(MAX(IFNULL(port_daily.${col},-1e308), IFNULL(excluded.${col},-1e308)), -1e308)`;
     const st = {
@@ -214,7 +215,7 @@ async function openInner() {
       //   안 그러면 오래 조용하던 장비의 첫 일부 목록에서 그 행이 유예 없이 바로 지워졌다(192 → 186행).
       stampNativeUnknown: conn.prepare("UPDATE port_latest SET rate_ts=? WHERE agent=? AND cvp_id=? AND device_key=? AND ts < ? AND oper='unknown' AND IFNULL(rate_ts, ts) <= ts"),
       selDevTs: conn.prepare('SELECT ts FROM device_latest WHERE agent=? AND cvp_id=? AND device_key=?'),
-      insSample: conn.prepare('INSERT OR IGNORE INTO port_sample (agent,cvp_id,device_key,port,ts,in_bps,out_bps,in_util,out_util,in_err,out_err,in_drop,out_drop) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)'),
+      insSample: conn.prepare('INSERT OR IGNORE INTO port_sample (agent,cvp_id,device_key,port,ts,in_bps,out_bps,in_util,out_util,in_err,out_err,in_drop,out_drop,span_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)'),
       upDaily: conn.prepare(`INSERT INTO port_daily (agent,cvp_id,device_key,port,day,samples,in_bps_sum,in_bps_n,in_bps_max,out_bps_sum,out_bps_n,out_bps_max,
           in_util_sum,in_util_n,in_util_max,out_util_sum,out_util_n,out_util_max,in_err_sum,out_err_sum,in_err_n,out_err_n,in_drop_sum,out_drop_sum,in_drop_n,out_drop_n)
         VALUES (?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -367,6 +368,17 @@ export function addPortDropCols(conn) {
   }
   return added;
 }
+/**
+ * v3.88(통신 경로 점검 — 덮음 재설계 A · 점검 A R3-1): port_sample.span_ms — 그 행의 차이가 덮는 실제 시간(직전 표본 → 이 표본 ms · portDelta spanMs).
+ *   '표본이 기간을 얼마나 덮었나' 를 설정 주기 × 표본 수로 추정하면 실제 간격(주기 + 실행 시간) · 주기 변경 때 정상 포트를 '기간 일부' 로 말했다.
+ *   옛 행 · 옛 엣지 행은 null(모름) — 읽는 쪽이 추정으로 대신하고 '추정' 이라고 밝힌다. ALTER 로 더한다(새 DB · 기존 DB 같은 경로).
+ */
+export function addPortSpanCol(conn) {
+  const have = new Set(conn.prepare('PRAGMA table_info(port_sample)').all().map((r) => r.name));
+  if (have.has('span_ms')) return 0;
+  try { conn.exec('ALTER TABLE port_sample ADD COLUMN span_ms INTEGER'); return 1; }
+  catch (e) { if (!/duplicate column name/i.test(String(e?.message || ''))) throw e; return 0; }
+}
 /** v2.649: port_latest 의 인터페이스 세부 정보 열(duplex·forwarding model·MAC·MTU·원래 상태 문자열) — 없는 열만 더한다. */
 function addPortDetailCols(conn) {
   const have = new Set(conn.prepare('PRAGMA table_info(port_latest)').all().map((r) => r.name));
@@ -487,7 +499,7 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
           np++;
         }
         if (samples && sampleWorthy(p)) {
-          const r = insertSample(st, [agent, cvpId, key, name, ts, p.inBps, p.outBps, p.inUtil, p.outUtil, p.inErr, p.outErr, p.inDrop, p.outDrop]);
+          const r = insertSample(st, [agent, cvpId, key, name, ts, p.inBps, p.outBps, p.inUtil, p.outUtil, p.inErr, p.outErr, p.inDrop, p.outDrop, p.spanMs]);
           if (r) ns++; else dup++;
         }
       }
@@ -579,10 +591,11 @@ function recordXcvrDay(st, agent, cvpId, key, at, parts) {
 }
 
 /** 원시 표본 1행 + 일 롤업(표본이 새로 들어갔을 때만 — 재전송 이중 계수 방지). 반환: 새로 넣었는가. */
-function insertSample(st, [agent, cvpId, key, port, ts, inBps, outBps, inUtil, outUtil, inErr, outErr, inDrop, outDrop]) {
+function insertSample(st, [agent, cvpId, key, port, ts, inBps, outBps, inUtil, outUtil, inErr, outErr, inDrop, outDrop, spanMs]) {
   // v2.922: 드롭 두 칸을 뒤에 붙였다(구버전 엣지 push 행은 없다 → undefined → null — 드롭 0 이 아니다).
   const v = [numOrNull(inBps), numOrNull(outBps), numOrNull(inUtil), numOrNull(outUtil), numOrNull(inErr), numOrNull(outErr), numOrNull(inDrop), numOrNull(outDrop)];
-  const r = st.insSample.run(agent, cvpId, key, port, ts, ...v);
+  // v3.88: 덮은 시간(span_ms)은 일 롤업에 넣지 않는다 — 원시 행에만(못 읽으면 null)
+  const r = st.insSample.run(agent, cvpId, key, port, ts, ...v, sampleSpanMs(spanMs));
   if (Number(r.changes) === 0) return false;
   const [ib, ob, iu, ou, ie, oe, id, od] = v;
   st.upDaily.run(agent, cvpId, key, port, dayIndex(ts),
@@ -632,7 +645,7 @@ function markLinkDay(st, agent, cvpId, key, port, day) {
 }
 
 /**
- * 중앙: 엣지 push 의 원시 표본 행 적재. rows: [[cvpId, deviceKey, port, ts, inBps, outBps, inUtil, outUtil, inErr, outErr(, inDrop, outDrop — v2.922 새 엣지 12칸)], …]
+ * 중앙: 엣지 push 의 원시 표본 행 적재. rows: [[cvpId, deviceKey, port, ts, inBps, outBps, inUtil, outUtil, inErr, outErr(, inDrop, outDrop — v2.922 새 엣지 12칸)(, spanMs — v3.88 13칸)], …]
  * ⚠ 호출자가 소유권(cvpId ∈ serversForAgent(agent))을 먼저 걸러야 한다.
  */
 export const IMPORT_TXN_ROWS = 2_000;
@@ -654,7 +667,7 @@ export async function importSamples(agent, rows = []) {
       db.conn.exec('BEGIN IMMEDIATE');
       try {
         for (const r of part) {
-          if (insertSample(db.st, [agent, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]])) {
+          if (insertSample(db.st, [agent, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12]])) {
             ins++;
             if (r.length >= 12) db.st.rateFromSample.run(...[r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]].map(numOrNull), r[3], agent, r[0], r[1], r[2], r[3]);
             else db.st.rateFromSampleNoDrop.run(...[r[4], r[5], r[6], r[7], r[8], r[9]].map(numOrNull), r[3], agent, r[0], r[1], r[2], r[3]);
@@ -1005,30 +1018,118 @@ export async function deviceDetail(agent, cvpId, key) {
  * v2.923(B-①): 포트 몇 개의 최근 창(기본 24시간) 오류·드롭 합 — 원시 표본(port_sample, 고유 인덱스 (agent,cvp,key,port,ts))을 읽어 JS 로 더한다
  *   (집계 함수 두 개를 한 문장에 쓰지 않는다 — perf-db 규약). 값이 없는 표본(첫 주기·간격 비정상·리셋·드롭 수집 전·구버전 엣지)은 더하지 않고
  *   n 에 세지 않는다 — 화면이 '표본 n/전체' 로 부분 합임을 밝힌다.
+ *   v3.88(통신 경로 점검): 포트당 표본 상한 `limit`(기본 5,000 — 예전 값) — 닿으면 **가장 최근 표본부터** 읽고 `truncated:true` 를 단다
+ *   (예전에는 아무 5,000행을 읽고 말없이 잘랐다 — 7일 창 · 1분 주기면 10,080행이라 합이 모자랐다). 큰 창은 호출자가 limit 을 창 ÷ 최소 주기로 준다.
+ *   span:true 면 읽은 표본의 oldestTs · newestTs 도 싣는다(기본은 싣지 않는다 — 기존 호출자의 모양 그대로).
  * @param {Array<{agent:string,cvpId:string,key:string,port:string}>} ports  상한 16
- * @returns {Promise<Map<string,{inErr:number|null,outErr:number|null,inDrop:number|null,outDrop:number|null,samples:number,dropN:number,errN:number}>>} 키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
+ * @returns {Promise<Map<string,{inErr:number|null,outErr:number|null,inDrop:number|null,outDrop:number|null,samples:number,dropN:number,errN:number,truncated?:true}>>} 키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
  */
-export async function portWindowSums(ports = [], { sinceMs = 24 * 3600_000, recentMs = 0, now = Date.now() } = {}) {
+export const PORT_WINDOW_LIMIT_MAX = 20_000;
+export async function portWindowSums(ports = [], { sinceMs = 24 * 3600_000, recentMs = 0, now = Date.now(), limit = 5000, span = false } = {}) {
   const out = new Map();
   const db = await open();
   if (!db) return out;
-  const q = db.conn.prepare('SELECT ts, in_err, out_err, in_drop, out_drop FROM port_sample WHERE agent=? AND cvp_id=? AND device_key=? AND port=? AND ts>=? LIMIT 5000');
+  const lim = Math.min(PORT_WINDOW_LIMIT_MAX, Math.max(1, Math.floor(Number(limit) || 5000)));
+  const q = db.conn.prepare(`SELECT ts, in_err, out_err, in_drop, out_drop${span ? ', span_ms' : ''} FROM port_sample WHERE agent=? AND cvp_id=? AND device_key=? AND port=? AND ts>=? ORDER BY ts DESC LIMIT ?`);
+  // 창 밖 바로 앞 저장 행(span:true · 상한에 닿지 않았을 때) — 창 안 가장 오래된 행의 간격도 실제 저장 간격으로 자른다(반증 5회차 E4 · 점검 B5-3: 그 행만 엣지 주장 그대로였다)
+  const qPrev = span ? db.conn.prepare('SELECT ts FROM port_sample WHERE agent=? AND cvp_id=? AND device_key=? AND port=? AND ts<? ORDER BY ts DESC LIMIT 1') : null;
   const rec = Number(recentMs) > 0 ? now - Number(recentMs) : null;
+  const since = now - sinceMs;
+  // 행 루프는 덩어리마다 시간 기준 양보(반증 4회차 P1 · 점검 A P1: 1만 행 포트 하나가 18ms 로 조각 예산을 넘었다) — DB 읽기(q.all) 자체는 한 번
+  const y = createYielder(15);
+  const CHUNK = 2_000;
   for (const p of (Array.isArray(ports) ? ports : []).slice(0, 16)) {
     const fresh = () => ({ inErr: null, outErr: null, inDrop: null, outDrop: null, samples: 0, dropN: 0, errN: 0 });
     const acc = fresh();
     const recent = rec != null ? fresh() : null;   // v2.925(B-③): 같은 행에서 최근 창(예: 1시간)도 함께 — ESXi 실시간 1시간과 나란히 놓는다
-    const addTo = (a, r) => {
-      a.samples += 1;
-      const add = (k, v) => { const n = numOrNull(v); if (n != null) a[k] = (a[k] ?? 0) + n; return n != null; };
-      const e1 = add('inErr', r.in_err); const e2 = add('outErr', r.out_err);
-      const d1 = add('inDrop', r.in_drop); const d2 = add('outDrop', r.out_drop);
-      if (e1 || e2) a.errN += 1;
-      if (d1 || d2) a.dropN += 1;
-    };
-    for (const r of q.all(String(p.agent ?? ''), String(p.cvpId), String(p.key), String(p.port), now - sinceMs)) {
-      addTo(acc, r);
-      if (recent && Number(r.ts) >= rec) addTo(recent, r);
+    const got = q.all(String(p.agent ?? ''), String(p.cvpId), String(p.key), String(p.port), since, lim + 1);
+    const n = Math.min(got.length, lim);
+    const prevTs = qPrev && got.length && got.length <= lim ? numOrNull(qPrev.get(String(p.agent ?? ''), String(p.cvpId), String(p.key), String(p.port), since)?.ts) : null;
+    if (got.length > lim) acc.truncated = true;
+    /*
+     * span(선택 · v3.88): 가장 이른 · 늦은 시각 · 간격 중앙값(medStep — 엣지 포트는 그 엣지 주기를 모른다) · **덮은 시간**(재설계 A · 점검 A R3-1) — 한 번에 돈다.
+     *   덮은 시간 = 칸마다 값이 있는 표본이 실제로 덮은 시간(span_ms — 직전 표본 → 이 표본)의 창 안 몫. 엣지가 보낸 span 은 **더 오래된 저장 행까지의 간격**을 넘을 수 없다
+     *   (그 사이 표본은 저장되지 않았을 뿐 수집은 됐다 — 반증 4회차 B4-9: 표본 둘이 '하루' 씩 주장하면 창 전체를 덮었다). span 을 모르는 옛 행은 더 오래된 저장 행까지의
+     *   간격을 상한으로 잘라 추정 몫(estMs)에 더한다(반증 4회차 D6: 옛 행을 한 간격으로 곱하면 주기를 바꾼 이력에서 크게 틀렸다). 상한 = 이웃 간격(앞 · 자기 · 뒤)의
+     *   중앙값 × 3(차이 계산 한계 '주기 × 3' 과 같은 근거 — 그때의 주기를 따라가므로 주기를 바꾼 이력에서도 맞고, 이웃보다 튀는 공백은 잘린다). 지금 설정 주기를 바닥으로
+     *   쓰지 않는다(반증 5회차 E5 · 점검 A5-1: 주기를 늘린 뒤 옛 행의 공백이 '다 덮음' 이 됐다). 지금 설정 주기를 **상한**으로도 쓰지 않는다(반증 8회차 H1: 주기 × 4 상한이
+     *   주기를 줄인 직후의 옛 행 · 실행 시간이 주기의 3배를 넘는 고지연 수집을 '기간 일부' 로 말했다 — 4회차 D6 재발). 고르게 빠진 옛 행(이웃 간격이 모두 길다 — 반증 7회차 G4)은
+     *   덮음으로 읽힌다(타협 — 옛 행만 · 추정 표지 · 그때 주기를 몰라 정상 긴 주기와 가를 수 없다). 가장 이른 행의 간격은 창 밖 바로 앞 저장 행(prevTs)까지 · 그것도 없으면 옛 행은 개수만(estN — 판정이 추정 간격으로 대신)
+     *   · 새 행은 관측 간격 중앙값 × 3 으로 자른다. newestSpan = 마지막 표본의 간격 · oldestStart = 가장 이른 표본이 덮기 시작한 때.
+     */
+    const legacy = span ? [] : null;   // [i, t, gap, di, dO, vi, vo] — 상한(이웃 간격)은 다 돈 뒤에 안다
+    const gapAt = span ? new Array(n).fill(null) : null;
+    const cov = span ? { inDrop: 0, outDrop: 0, inErr: 0, outErr: 0 } : null;
+    const estMs = span ? { inDrop: 0, outDrop: 0, inErr: 0, outErr: 0 } : null;
+    const est = span ? { inDrop: 0, outDrop: 0, inErr: 0, outErr: 0 } : null;
+    const gaps = span && n > 1 ? [] : null;
+    let oldestStart = null; let newestSpan = null;
+    for (let i = 0; i < n; i++) {
+      if (i > 0 && i % CHUNK === 0) await y();
+      const r = got[i];
+      const t = Number(r.ts);
+      const vi = numOrNull(r.in_err); const vo = numOrNull(r.out_err); const di = numOrNull(r.in_drop); const dO = numOrNull(r.out_drop);
+      acc.samples += 1;
+      if (vi != null) acc.inErr = (acc.inErr ?? 0) + vi;
+      if (vo != null) acc.outErr = (acc.outErr ?? 0) + vo;
+      if (di != null) acc.inDrop = (acc.inDrop ?? 0) + di;
+      if (dO != null) acc.outDrop = (acc.outDrop ?? 0) + dO;
+      if (vi != null || vo != null) acc.errN += 1;
+      if (di != null || dO != null) acc.dropN += 1;
+      if (recent && t >= rec) {
+        recent.samples += 1;
+        if (vi != null) recent.inErr = (recent.inErr ?? 0) + vi;
+        if (vo != null) recent.outErr = (recent.outErr ?? 0) + vo;
+        if (di != null) recent.inDrop = (recent.inDrop ?? 0) + di;
+        if (dO != null) recent.outDrop = (recent.outDrop ?? 0) + dO;
+        if (vi != null || vo != null) recent.errN += 1;
+        if (di != null || dO != null) recent.dropN += 1;
+      }
+      if (!span) continue;
+      const older = i + 1 < got.length ? Number(got[i + 1].ts) : prevTs;   // 더 오래된 저장 행(창 안 · 상한 밖 한 행 · 창 밖 바로 앞 행)
+      const gap = older != null && t > older ? t - older : null;
+      if (gaps && gap != null && i + 1 < n) gaps.push(gap);
+      gapAt[i] = gap;
+      let sp = sampleSpanMs(r.span_ms);
+      if (sp != null && gap != null && sp > gap) sp = gap;
+      if (i === 0) newestSpan = sp;
+      // 옛 행 · 더 오래된 행을 모르는 새 행(간격을 자를 수 없다) — 아래에서 상한을 정해 더한다
+      if (sp == null || gap == null) { legacy.push([i, t, gap, di, dO, vi, vo, sp]); continue; }
+      const part = Math.max(0, Math.min(t, now) - Math.max(t - sp, since));
+      if (oldestStart == null || t - sp < oldestStart) oldestStart = t - sp;
+      if (di != null) cov.inDrop += part; if (dO != null) cov.outDrop += part; if (vi != null) cov.inErr += part; if (vo != null) cov.outErr += part;
+    }
+    if (span && n > 1 && gaps.length) { gaps.sort((a, b) => a - b); acc.medStep = gaps[Math.floor(gaps.length / 2)]; }
+    if (legacy && legacy.length) {
+      // 셋의 가운데 값(없는 값은 빼고 — 둘이면 작은 값) · 배열을 만들지 않는다(옛 행 1만 개 포트 — 점검 A5-2)
+      const med3 = (a, b, c) => {
+        if (a == null) return b == null ? c : c == null ? b : Math.min(b, c);
+        if (b == null) return c == null ? a : Math.min(a, c);
+        if (c == null) return Math.min(a, b);
+        return Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
+      };
+      for (let x = 0; x < legacy.length; x++) {
+        if (x > 0 && x % CHUNK === 0) await y();   // 옛 행 루프도 양보(점검 A5-2)
+        const [i, t, gap, di, dO, vi, vo, sp] = legacy[x];
+        let len; let exact = false;
+        if (sp != null) { len = acc.medStep != null ? Math.min(sp, acc.medStep * 3) : sp; exact = true; }   // 새 행인데 더 오래된 행을 모른다 — 관측 간격 × 3 으로
+        else if (gap == null) len = acc.medStep ?? null;   // 간격을 모르는 가장 오래된 옛 행 — 관측 간격 하나(창에서 자른다 · 모르면 개수만)
+        else {
+          // 이웃 간격(앞 · 뒤)이 하나도 없으면 간격을 늘리지 않고 개수로만(반증 6회차 F6 — 창에 옛 행 하나 · 앞 행이 며칠 전이면 그 며칠을 '덮음' 으로 읽었다)
+          const nb0 = i > 0 ? gapAt[i - 1] : null; const nb1 = i + 1 < n ? gapAt[i + 1] : null;
+          if (nb0 == null && nb1 == null) len = null;
+          else { const local = med3(nb0, gap, nb1); len = local != null && local > 0 ? Math.min(gap, local * 3) : gap; }
+        }
+        const part = len == null ? null : Math.max(0, Math.min(t, now) - Math.max(t - len, since));
+        const st0 = len == null ? t : t - len;
+        if (oldestStart == null || st0 < oldestStart) oldestStart = st0;
+        const put = (k, v) => { if (v == null) return; if (part == null) est[k] += 1; else if (exact) cov[k] += part; else estMs[k] += part; };
+        put('inDrop', di); put('outDrop', dO); put('inErr', vi); put('outErr', vo);
+      }
+    }
+    if (span && n) {
+      acc.newestTs = Number(got[0].ts); acc.oldestTs = Number(got[n - 1].ts);
+      acc.covMs = cov; acc.estMs = estMs; acc.estN = est; acc.oldestStart = oldestStart; acc.newestSpan = newestSpan;
     }
     if (recent) acc.recent = recent;
     out.set(`${p.agent ?? ''}\u0000${p.cvpId}\u0000${p.key}\u0000${p.port}`, acc);
@@ -1131,11 +1232,12 @@ export async function deviceRecordsFor(agent, cvpId) {
 export async function samplesAfter(rowid = 0, limit = 20_000) {
   const db = await open();
   if (!db) return { rows: [], maxRowid: Number(rowid) || 0, unavailable: true };
-  const rows = db.conn.prepare(`SELECT rowid AS rowid, cvp_id, device_key, port, ts, in_bps, out_bps, in_util, out_util, in_err, out_err, in_drop, out_drop
+  const rows = db.conn.prepare(`SELECT rowid AS rowid, cvp_id, device_key, port, ts, in_bps, out_bps, in_util, out_util, in_err, out_err, in_drop, out_drop, span_ms
       FROM port_sample WHERE rowid > ? AND +agent = '' ORDER BY rowid LIMIT ?`)
     .all(Number(rowid) || 0, Math.max(1, Math.min(100_000, Number(limit) || 20_000)));
   return {
-    rows: rows.map((r) => [r.cvp_id, r.device_key, r.port, Number(r.ts), r.in_bps, r.out_bps, r.in_util, r.out_util, r.in_err, r.out_err, r.in_drop, r.out_drop]),
+    // v3.88: 13번째 칸 = 덮은 시간(span_ms — 옛 중앙은 12칸까지만 읽는다 · 새 중앙은 정제해 적재)
+    rows: rows.map((r) => [r.cvp_id, r.device_key, r.port, Number(r.ts), r.in_bps, r.out_bps, r.in_util, r.out_util, r.in_err, r.out_err, r.in_drop, r.out_drop, r.span_ms ?? null]),
     maxRowid: rows.length ? Number(rows[rows.length - 1].rowid) : (Number(rowid) || 0),
   };
 }
@@ -1746,6 +1848,65 @@ export async function fdbByMacs(macs = [], { limit = 2000 } = {}) {
   if (i < list.length) truncated = true;   // 상한에 닿아 묻지 못한 MAC 조각이 남았다
   return { rows, ...(truncated ? { truncated: true } : {}) };
 }
+/**
+ * v3.88(통신 경로 점검 법인 현황): 포트 몇 개에서 배운 MAC — 포트마다 한 문장(기본키 앞 (agent, cvp_id, device_key) 범위 + port 거르기).
+ *   채널에서 배운 MAC 은 채널 이름으로 저장되므로 호출자가 멤버 포트의 채널 이름도 같이 묻는다. 포트당 상한 perPort(넘으면 truncated).
+ *   **장비의 MAC 표 상태를 같이 본다**(l2_meta — v3.88 반증 R5-2 · R5-3: 빈 목록 하나로 세 가지가 섞였다):
+ *     state 'never' = 그 장비의 MAC 표를 읽은 적이 없다 · 'over' = 수집 때 MAC 이 상한을 넘어 그 포트의 행을 버렸다(스위치 사이 트렁크로 봄 — parse.js portsOverCap · overMacs 에 수)
+ *     · 'ok' = 읽은 표(빈 목록이면 정말 배운 MAC 없음). failing = 마지막 읽기가 실패해 직전 표다 · devTruncated = 장비 MAC 표가 수집 상한에서 잘렸다(일부 MAC 이 빠졌을 수 있다).
+ *   포트 이름은 대소문자만 무시하고 맞춘다(같은 장비가 쓴 표기).
+ * @param {Array<{agent:string,cvpId:string,key:string,port:string}>} list  상한 maxPorts(기본 · 최대 FDB_PORTS_MAX — 넘은 수는 skipped · 그 포트는 map 에 없다)
+ * @returns {Promise<{ map: Map<string, {state:'ok'|'never'|'over', macs:string[], truncated:boolean, overMacs?:number|null, failing?:true, devTruncated?:true, fdbAt?:number}>, skipped?:number, unavailable?:true }>}  키 `${agent}\u0000${cvpId}\u0000${key}\u0000${port}`
+ */
+export const FDB_PORTS_MAX = 800;
+export async function fdbByPorts(list = [], { perPort = 2000, stop = null, maxPorts = FDB_PORTS_MAX } = {}) {
+  const db = await open();
+  if (!db) return { map: new Map(), unavailable: true };
+  // 장비마다 표를 한 번 읽어 포트별로 나눈다(l2_fdb 에 port 색인이 없다 — 포트마다 같은 장비 표를 다시 훑지 않게 · 점검 P3). 장비 표는 수집 상한 L2_FDB_MAX 안.
+  const qd = db.conn.prepare('SELECT mac, port FROM l2_fdb WHERE agent=? AND cvp_id=? AND device_key=? LIMIT ?');
+  const qm = db.conn.prepare('SELECT fdb_at, fdb_fail_at, fdb_over_json, fdb_truncated FROM l2_meta WHERE agent=? AND cvp_id=? AND device_key=?');
+  const tables = new Map();
+  const tableOf = (a, c, k) => {
+    const dk = `${a}\u0000${c}\u0000${k}`;
+    if (tables.has(dk)) return tables.get(dk);
+    const byPort = new Map();
+    for (const r of qd.all(a, c, k, L2_FDB_MAX + 1)) { const pl = String(r.port).toLowerCase(); if (!byPort.has(pl)) byPort.set(pl, new Set()); byPort.get(pl).add(r.mac); }
+    tables.set(dk, byPort);
+    return byPort;
+  };
+  const metas = new Map();
+  const metaOf = (a, c, k) => {
+    const dk = `${a}\u0000${c}\u0000${k}`;
+    if (metas.has(dk)) return metas.get(dk);
+    const m = qm.get(a, c, k);
+    let over = new Map();
+    if (m?.fdb_over_json) { try { const arr = JSON.parse(m.fdb_over_json); if (Array.isArray(arr)) over = new Map(arr.filter((x) => x && typeof x.port === 'string').map((x) => [x.port.toLowerCase(), numOrNull(x.macs)])); } catch { over = new Map(); } }
+    const v = { read: !!m && m.fdb_at != null, failing: !!m && m.fdb_fail_at != null && (m.fdb_at == null || Number(m.fdb_fail_at) > Number(m.fdb_at)), over, devTruncated: !!m && Number(m.fdb_truncated) > 0,
+      fdbAt: m ? numOrNull(m.fdb_at) : null };
+    metas.set(dk, v);
+    return v;
+  };
+  const map = new Map();
+  const y = createYielder(15);
+  const all = Array.isArray(list) ? list : [];
+  const cap = Math.min(FDB_PORTS_MAX, Math.max(1, Math.floor(Number(maxPorts) || FDB_PORTS_MAX)));
+  // 상한을 넘은 포트는 읽지 않고 **map 에 넣지 않는다** — 호출자가 '못 읽음' 으로 가른다(빈 목록 = 배운 MAC 없음 과 섞지 않는다)
+  for (const p of all.slice(0, cap)) {
+    const a = String(p.agent ?? ''); const c = String(p.cvpId); const kk = String(p.key); const port = String(p.port);
+    const k = `${a}\u0000${c}\u0000${kk}\u0000${port}`;
+    if (map.has(k)) continue;
+    const m = metaOf(a, c, kk);
+    // fdbAt = 그 장비 MAC 표를 마지막으로 읽은 시각(표가 바뀌지 않아도 읽을 때마다 갱신 — saveL2 fdbMeta). 호출자가 '오래된 표' 를 가른다(반증 2회차 R5a)
+    const fl = { ...(m.failing ? { failing: true } : {}), ...(m.devTruncated ? { devTruncated: true } : {}), ...(m.fdbAt != null ? { fdbAt: m.fdbAt } : {}) };
+    if (!m.read) { map.set(k, { state: 'never', macs: [], truncated: false, ...fl }); continue; }
+    if (m.over.has(port.toLowerCase())) { map.set(k, { state: 'over', macs: [], truncated: false, overMacs: m.over.get(port.toLowerCase()) ?? null, ...fl }); continue; }
+    const got = [...(tableOf(a, c, kk).get(port.toLowerCase()) || [])];
+    map.set(k, { state: 'ok', macs: got.slice(0, perPort), truncated: got.length > perPort, ...fl });
+    await y();
+    stop?.();
+  }
+  return { map, ...(all.length > cap ? { skipped: all.length - cap } : {}) };
+}
 /** 장비들의 포트별 학습 MAC 수(장비마다 한 문장 · 집계 함수 하나). key: `${agent}\u0000${cvpId}\u0000${key}` → Map(port → n). */
 export async function fdbPortTotals(devices = [], { max = 64 } = {}) {
   const out = new Map();
@@ -2339,7 +2500,8 @@ export async function pruneSnaps({ now = Date.now() } = {}) {
 export async function portRowsOf(devices = [], { limit = 200_000 } = {}) {
   const db = await open();
   if (!db) return { rows: [], unread: 0, unavailable: true };
-  const q = db.conn.prepare('SELECT port, descr, speed_bps, oper, admin, lag, vlan, mtu, duplex FROM port_latest WHERE agent=? AND cvp_id=? AND device_key=?');
+  // v3.88(통신 경로 점검 — 점검 A R3-2): ts = 그 포트 행을 마지막으로 적은 때 — 링크 상태(oper)를 '지금' 으로 믿을지 읽는 쪽이 가른다
+  const q = db.conn.prepare('SELECT port, descr, speed_bps, oper, admin, lag, vlan, mtu, duplex, ts FROM port_latest WHERE agent=? AND cvp_id=? AND device_key=?');
   const y = createYielder(15);
   const rows = []; let unread = 0; let truncated = false;
   for (const d of Array.isArray(devices) ? devices : []) {
@@ -2347,7 +2509,7 @@ export async function portRowsOf(devices = [], { limit = 200_000 } = {}) {
     for (const r of q.all(String(d.agent ?? ''), String(d.cvpId), String(d.key))) {
       if (rows.length >= limit) { truncated = true; break; }
       rows.push({ agent: d.agent, cvpId: d.cvpId, key: d.key, hostname: d.hostname || d.key, port: r.port, oper: r.oper || 'unknown', admin: r.admin || 'unknown',
-        speedBps: r.speed_bps ?? null, desc: r.descr == null ? null : r.descr, lag: r.lag ?? null, vlan: r.vlan ?? null, mtu: r.mtu ?? null, duplex: r.duplex ?? null });
+        speedBps: r.speed_bps ?? null, desc: r.descr == null ? null : r.descr, lag: r.lag ?? null, vlan: r.vlan ?? null, mtu: r.mtu ?? null, duplex: r.duplex ?? null, ts: r.ts == null ? null : Number(r.ts) });
     }
     if (truncated) break;
     await y();

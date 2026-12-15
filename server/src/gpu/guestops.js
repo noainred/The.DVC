@@ -59,6 +59,17 @@ export function isVcSessionLost(e) {
   return !!e && (e.vcSessionLost === true || e.fault === 'NotAuthenticated');
 }
 /**
+ * 11회차 K1: 이 오류가 **게스트가 계정을 받아들인 뒤**에 났는가(runGuestScript 가 표지 logonAccepted 를 붙인다 — 게스트 계정을 싣는 호출 하나가 이미 통한 뒤의
+ * 거부 아닌 오류: 올리기 요청이 URL 을 돌려준 뒤의 전송 실패 · 시작 뒤의 실패 · 결과를 받지 못함 등). 계정 거부(guestAuth)면 아니다.
+ * 호출처(세 도구)는 이것을 '계정은 통함' 으로 넘긴다(다시 시도 중인 vCenter 의 한 번에 하나 · 계정 문을 연다 — 반증 11회차 재현 G: 올리기 전송 실패만 나는
+ * vCenter 가 동시 8 설정에서 끝까지 하나씩 돌았다). 올리기 요청(InitiateFileTransferToGuest)이 URL 을 돌려준 것을 계정 수락으로 보는 것은 vSphere 의 게스트
+ * 작업이 호출마다 게스트 계정을 확인한다는 이 파일의 전제(R3-1)에서 온다 — 실기 미확인.
+ */
+export function guestLogonAccepted(e) {
+  // xferFailed(올리기 단계 전송 실패 — upErr 가 붙임)는 올리기 요청이 URL 을 돌려준 뒤에만 선다(writeGuestFile transfer) — 그 자체가 수락의 증거
+  return !!e && (e.logonAccepted === true || e.xferFailed === true) && e.guestAuth !== true && e.authFailed !== true;
+}
+/**
  * 10회차 L2: 게스트 작업 오류의 갈래 — 'guest-perm'(vCenter 계정에 게스트 작업 권한 없음 · 게스트 안 권한 거부) · 'guest-xfer'(포탈 ↔ ESXi 파일 전송 실패 — 443 막힘 등) ·
  * 'vc-session'(vCenter 세션 끊김) · 'tools'(VMware Tools 응답 없음) · 'error'(그 밖). 계정 거부(guestAuth)는 여기서 가르지 않는다(호출처가 먼저 본다).
  * 판정은 출처에서 붙인 표지 · fault 타입이 먼저이고, 문구는 vSphere 의 그 문장만 좁게 본다.
@@ -167,16 +178,24 @@ export async function testVmGuest(c, vmMoref, creds, { isWindows = false, timeou
   // 1) 로그인(자격증명) 검증 — 게스트에 아무것도 실행하지 않고 인증만 확인.
   try {
     tlog(tr, `SOAP ValidateCredentialsInGuest (계정=${creds.username}${creds.password ? '' : ' · 비번없음(passwordless)'}) — 인증만 확인(명령 실행 X)`);
-    if (authManager) await validateGuestCreds(c, vmMoref, creds, { authManager });
-    out.login = true;
-    tlog(tr, `✓ 로그인 성공`);
-  } catch (e) { tlog(tr, `✗ 로그인 실패: ${cleanGuestError(e.message)}`); out.error = cleanGuestError(e.message); return out; }
+    // 14회차 R14-M3: 확인 호출이 없는 오래된 vCenter(GuestAuthManager 모름)는 '로그인 성공' 을 미리 말하지 않는다 — 읽기 단계가 계정을 받아들였을 때만 login(장부의 통함과 같은 근거)
+    if (authManager) { await validateGuestCreds(c, vmMoref, creds, { authManager }); out.login = true; tlog(tr, `✓ 로그인 성공`); }
+    else tlog(tr, 'GuestAuthManager 를 모름 — 로그인은 읽기 단계에서 확인합니다');
+  } catch (e) {
+    tlog(tr, `✗ 로그인 실패: ${cleanGuestError(e.message)}`); out.error = cleanGuestError(e.message);
+    if (isGuestLoginFault(e) || e?.authFailed === true) out.authFailed = true;   // 14회차: 계정 거부(장부의 거부) — 다른 오류(Tools · 시한)와 가른다
+    return out;
+  }
   // 2) 데이터 읽기 — nvidia-smi 실행 후 파싱. 실패 시 구체 사유(stderr/다운로드)를 그대로 표시.
   try {
     const r = await collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs, dlHosts, trace: tr });
+    out.login = true;   // 게스트가 계정을 받아들였다(결과가 왔다)
     if (r && r.utilPct != null) { out.read = true; out.sample = { gpus: r.count, utilPct: r.utilPct, utilNA: !!r.utilNA, utilPartial: r.utilPartial || 0, memUsedPct: r.memUsedPct, migEnabled: r.migEnabled || 0 }; tlog(tr, `✓ 읽기 성공 — GPU ${r.count}개, 사용률 ${r.utilNA ? 'N/A(MIG 모드)' : r.utilPct + '%'}${r.utilPartial ? ` (${r.count}개 중 ${r.count - r.utilPartial}개 기준 — MIG ${r.utilPartial}개 제외)` : ''}`); }
     else { out.error = 'nvidia-smi 출력 없음 — 게스트에 NVIDIA 드라이버/nvidia-smi 확인'; tlog(tr, `✗ ${out.error}`); }
-  } catch (e) { out.error = e.guestDiag ? e.message : cleanGuestError(e.message); tlog(tr, `✗ 읽기 실패: ${out.error}`); }
+  } catch (e) {
+    out.error = e.guestDiag ? e.message : cleanGuestError(e.message); tlog(tr, `✗ 읽기 실패: ${out.error}`);
+    if (!out.login) { if (guestLogonAccepted(e)) out.login = true; else if (isGuestLoginFault(e) || e?.authFailed === true) out.authFailed = true; }   // 확인 호출이 없던 경우만
+  }
   return out;
 }
 
@@ -299,7 +318,8 @@ async function readGuestFile(c, fileManager, vmRef, auth, guestPath, timeoutMs, 
       tries.push(`${candHost}${isOrig ? '(원본)' : ''}=${String(e.message || 'err').slice(0, 60)}`);
     }
   }
-  return { text: '', error: `파일 다운로드 실패(size=${size ?? '?'}B): ${tries.join(' | ')}`, transfer: size !== '0' };   // 10회차 L2: 크기 0 의 404 는 빈 파일일 수 있다
+  // 10회차 L2: 크기 0 의 404 는 빈 파일일 수 있다 · 11회차 R11-L7: 그때는 empty — 게스트가 크기 0 이라고 알린 파일은 받지 못한 것이 아니라 빈 파일이다(호출처가 빈 출력으로)
+  return { text: '', error: `파일 다운로드 실패(size=${size ?? '?'}B): ${tries.join(' | ')}`, transfer: size !== '0', ...(size === '0' ? { empty: true } : {}) };
 }
 
 const delFileXml = (fileManager, vmRef, auth, guestPath) => `<DeleteFileInGuest xmlns="urn:vim25"><_this type="GuestFileManager">${fileManager}</_this>${vmRef}${auth}` +
@@ -397,7 +417,28 @@ function procState(listXml, pid) {
  * stdout은 outFile, stderr는 errFile로 분리 캡처해, 결과가 비면 stderr/다운로드
  * 사유를 담아 Error를 던진다(테스트에서 정확한 원인 표시). 폴러는 .catch(()=>null).
  */
-export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 20_000, dlHosts = [], trace = null, pollMs = 1200 } = {}) {
+/**
+ * 12회차 R12-L2(10회차 L4 · 11회차 K6 의 같은 뿌리): Windows 게스트 명령은 실행 파일을 **절대 경로**로 부른다 — 작업 폴더를 주지 않는 게스트 프로그램에서 cmd 는
+ * 이름만 준 실행 파일을 작업 폴더에서 먼저 찾는다(낮은 권한 계정이 쓸 수 있는 폴더면 바꿔치기 — 실기 미확인). nvidia-smi 는 드라이버 판에 따라
+ * `%SystemRoot%\System32`(DCH 드라이버) 또는 `%ProgramFiles%\NVIDIA Corporation\NVSMI`(옛 드라이버)에 있다 — 둘을 차례로 본다(그 밖의 자리는 찾지 않는다).
+ */
+export const WIN_NVSMI_SYS = '"%SystemRoot%\\System32\\nvidia-smi.exe"';
+export const WIN_NVSMI_OLD = '"%ProgramFiles%\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe"';
+/** collectVmGpu 의 Windows cmd.exe 인자(/c …) — 출력 · 오류를 두 파일로. cmd 의 /c 따옴표 규칙: 첫 글자가 따옴표가 아니면 따옴표를 그대로 둔다. */
+export function nvsmiWinArgs(outFile, errFile) {
+  const run = (exe) => `${exe} ${NVSMI_QUERY} 1>"${outFile}" 2>"${errFile}"`;
+  return `/c if exist ${WIN_NVSMI_SYS} (${run(WIN_NVSMI_SYS)}) else (${run(WIN_NVSMI_OLD)})`;
+}
+/**
+ * 13회차(사용자 결정 1 — GPU 게스트 수집도 포탈 전체 계정 장부): 게스트가 계정을 받아들인 뒤(StartProgramInGuest 가 pid 를 돌려줌)의 오류에는 logonAccepted 표지를 단다 —
+ *   runGuestScript 와 같은 규칙(guestLogonAccepted). 폴러가 이것을 장부의 '통함' 으로 넘긴다(nvidia-smi 가 없거나 출력을 받지 못한 VM 도 계정은 통했다).
+ */
+export async function collectVmGpu(c, vmMoref, creds, opts = {}) {
+  let accepted = false;
+  try { return await collectVmGpuInner(c, vmMoref, creds, { ...opts, onAccepted: () => { accepted = true; } }); }
+  catch (e) { if (accepted && e && typeof e === 'object' && e.guestAuth !== true && e.authFailed !== true) e.logonAccepted = true; throw e; }
+}
+async function collectVmGpuInner(c, vmMoref, creds, { isWindows, timeoutMs = 20_000, dlHosts = [], trace = null, pollMs = 1200, onAccepted = () => {} } = {}) {
   const tr = trace;
   const { processManager, fileManager } = await guestManagers(c);
   const auth = authXml(creds);
@@ -408,9 +449,9 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
   const outDir = isWindows ? null : guestOutDir('nvsmi');
   const outFile = isWindows ? `C:\\Windows\\Temp\\nvsmi_${ts}.out` : outPathsOf(outDir).out;
   const errFile = isWindows ? `C:\\Windows\\Temp\\nvsmi_${ts}.err` : outPathsOf(outDir).err;
-  // 비대화형 게스트 작업 셸은 PATH가 비어있을 수 있어 /usr/bin 등을 보강(절대경로 지정 X, 이름 그대로 실행).
+  // 비대화형 게스트 작업 셸은 PATH가 비어있을 수 있어 /usr/bin 등을 보강(Linux 는 이름 그대로 실행). Windows 는 절대 경로(12회차 R12-L2 — nvsmiWinArgs).
   const prog = isWindows
-    ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/c nvidia-smi ${NVSMI_QUERY} 1>"${outFile}" 2>"${errFile}"` }
+    ? { path: 'C:\\Windows\\System32\\cmd.exe', args: nvsmiWinArgs(outFile, errFile) }
     : { path: '/bin/sh', args: `-c "${linuxRunLine({ dir: outDir, cmd: `export PATH=$PATH:/usr/bin:/usr/local/bin:/usr/local/sbin:/usr/local/nvidia/bin; nvidia-smi ${NVSMI_QUERY}` })}"` };
   // 정리 — Windows 는 두 파일, Linux 는 **우리가 만든 것이 확인된** 출력 폴더만 통째로(113 · 확인 못 함이면 남의 것일 수 있어 건드리지 않는다)
   let ownDir = false;
@@ -434,6 +475,7 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
     tlog(tr, `✗ pid 없음: ${fault}`);
     throw new Error(`StartProgramInGuest 실패(pid 없음): ${fault}`);
   }
+  onAccepted();   // 게스트가 계정을 받아들였다(이 뒤의 오류는 계정 거부가 아니면 logonAccepted)
   console.log(`[gpu-guest]     [${vmMoref}] StartProgram pid=${pid} → ${outFile}`);
   tlog(tr, `→ pid=${pid}, 출력파일=${outFile}`);
 
@@ -696,10 +738,13 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
   const cleanup = [];
   let authRejected = false;
   let ownDir = false;   // Linux 출력 폴더를 우리가 만든 것이 확인됐나(그때만 통째로 지운다 — 113 · 모름이면 남의 것일 수 있다)
+  // 11회차 K1: 게스트 계정을 싣는 호출 하나가 통했나(올리기 요청이 URL 을 돌려줌 — 그 뒤 전송만 실패해도) — 그 뒤의 거부 아닌 오류에 logonAccepted 를 붙인다
+  let accepted = false;
+  const wrote = (w) => { if (w?.ok || w?.transfer === true) accepted = true; return w; };
   try {
-    for (const f of files) { cleanup.push(f.path); const w = await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts }); if (!w.ok) throw upErr(`파일 업로드 실패(${f.path}): ${w.error}`, w); }
+    for (const f of files) { cleanup.push(f.path); const w = wrote(await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts })); if (!w.ok) throw upErr(`파일 업로드 실패(${f.path}): ${w.error}`, w); }
     cleanup.push(scriptPath);
-    const ws = await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts });
+    const ws = wrote(await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts }));
     if (!ws.ok) throw upErr(`스크립트 업로드 실패: ${ws.error}`, ws);
     // 후속 F-A: Linux 출력 폴더를 시작 **전에** 만든다 — 이 순간까지 이름은 포탈이 방금 고른 무작위 값이라 어디에도 보이지 않는다.
     //  ① 게스트 계정 거부 → 업로드와 같은 표시(호출부의 정지 · 차단기가 그대로 돈다) ② 이미 있음(FileAlreadyExists) → 스크립트를 돌리지 않고 outputBlocked
@@ -757,10 +802,12 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
     const err = await readGuestFile(c, fileManager, vmRef, auth, errFile, dl, dlHosts, `${vmMoref}.err`);
     if (err.authFailed) throw guestAuthError('오류 받기(InitiateFileTransferFromGuest) 게스트 계정 거부', err.error);
     const rawOut = (out.text || '').trim();
-    const readFailed = out.error && !rawOut ? { transfer: out.transfer === true, error: String(out.error).slice(0, 300) } : null;
+    // 11회차 R11-L7: empty — 게스트가 크기 0 이라고 알린 파일의 받기 실패(빈 출력 — 호출처는 오류 출력과 함께 분류에 맡긴다)
+    const readFailed = out.error && !rawOut ? { transfer: out.transfer === true, error: String(out.error).slice(0, 300), ...(out.empty === true ? { empty: true } : {}) } : null;
     return { ok: exitCode === 0 || (exitCode == null && ended), exitCode, ended, stdout: rawOut.slice(0, cap), stdoutTruncated: rawOut.length > cap, stderr: (err.text || '').trim().slice(0, 2000), ...fb, ...(readFailed ? { readFailed } : {}) };
   } catch (e) {
     if (e?.guestAuth || e?.authFailed) authRejected = true;
+    else if (accepted && e && typeof e === 'object') e.logonAccepted = true;   // 11회차 K1(guestLogonAccepted)
     throw e;
   } finally {
     if (!authRejected) cleanupGuest(c, [...cleanup.map((p) => delFileXml(fileManager, vmRef, auth, p)), ownDir ? delDirXml(fileManager, vmRef, auth, outDir) : null]);
@@ -768,6 +815,12 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
 }
 
 const USERRE = /^[a-z_][a-z0-9_-]{0,31}$/; // 안전한 사용자명만(셸 주입 방지)
+/** Windows 의 net.exe — 절대 경로(12회차 R12-L2 · 위 nvsmiWinArgs 머리말). */
+export const WIN_NET = '"%SystemRoot%\\System32\\net.exe"';
+/** addGuestUser 의 Windows 배치 — 계정 · 암호 검사는 호출처(addGuestUser)가 한다(따옴표 · % · 개행 거부 — 그 처리는 그대로 · 12회차는 실행 파일 경로만 바꿈). */
+export function winAddUserScript(u, p) {
+  return `@echo off\r\n${WIN_NET} user "${u}" "${p}" /add\r\n${WIN_NET} localgroup Administrators "${u}" /add\r\n${WIN_NET} user "${u}"\r\n`;
+}
 
 /** 게스트 OS에 사용자 계정 추가(+sudo). root 게스트 자격증명 필요. */
 export async function addGuestUser(c, vmMoref, creds, { username, password, sudo = true, nopasswd = false, isWindows = false, dlHosts = [], timeoutMs = 30_000 } = {}) {
@@ -783,8 +836,7 @@ export async function addGuestUser(c, vmMoref, creds, { username, password, sudo
     // 비밀번호를 조용히 변조(따옴표 제거)하면 요청과 다른 계정이 생겨 잠금된다. 배치에 안전하게
     // 넣을 수 없는 문자(따옴표/퍼센트 변수확장/개행)는 재작성하지 않고 거부한다.
     if (/["%\r\n]/.test(p)) throw new Error('Windows 비밀번호에 사용할 수 없는 문자가 있습니다("(따옴표), %(퍼센트), 개행 제외).');
-    const script = `@echo off\r\nnet user "${u}" "${p}" /add\r\nnet localgroup Administrators "${u}" /add\r\nnet user "${u}"\r\n`;
-    return runGuestScript(c, vmMoref, creds, script, { isWindows: true, dlHosts, timeoutMs });
+    return runGuestScript(c, vmMoref, creds, winAddUserScript(u, p), { isWindows: true, dlHosts, timeoutMs });
   }
   const pwPath = `/tmp/portal-pw-${ts}`;
   const lines = [

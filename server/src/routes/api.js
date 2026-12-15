@@ -55,6 +55,7 @@ import { registerCvpBulk } from './api/cvpBulk.js';       // CVP 서버 CSV·자
 import { registerCvpCfg } from './api/cvpCfg.js';         // v3.60 CVP 설정 백업(관리자 전용 — 가린 판 · 비교 · 변경 흐름 · 찾기)
 import { registerCvpFlow } from './api/cvpFlow.js';       // v3.62 ⑪ CVP 트래픽 흐름(sFlow · IPFIX 상위 N · 수신 점검 · 설정 문구)
 import { registerCvpPath } from './api/cvpPath.js';       // v3.62 ⑭ CVP 경로 추적(위치 찾기 + 토폴로지 + 경로 표)
+import { registerNetPath } from './api/netPath.js';       // v3.88 통신 경로 점검(서버 → 통신 상대 → 경로 홉 드롭 · 법인 현황)
 import { registerPartFaults } from './api/partFaults.js'; // 파트 장애(물리 부품 장애 기록·알림, v2.547)
 import { registerDiskBad } from './api/diskBad.js'; // 디스크 배드 섹터 분석(v3.8.0)
 import { registerEdgeLog } from './api/edgeLog.js'; // 엣지 로그·진행상태(중앙이 당긴다 + 폴백, v2.549)
@@ -79,7 +80,7 @@ import { registerSvcInventory } from './api/svcInventory.js'; // 서비스 인�
 import { registerBmFolders } from './api/bmFolders.js'; // 물리서버 폴더(베어메탈을 법인 › 폴더로 등록 · 찾아 일괄 등록, v2.984)
 import { registerLinkCheck } from './api/linkCheck.js'; // 통신 점검(중앙↔엣지·vCenter·엣지↔엣지, v2.552)
 import { registerXferSpeed } from './api/xferSpeed.js'; // 법인 간 전송 속도(중앙↔엣지 10MB 왕복, v2.735)
-import { registerIsilonOnefs } from './api/isilonOnefs.js'; // 아이실론 OneFS 내장 메뉴(OneFS 웹 화면과 같은 메뉴 · 조회 · 변경, v3.88.0)
+import { registerIsilonOnefs } from './api/isilonOnefs.js'; // 아이실론 OneFS 내장 메뉴(OneFS 웹 화면과 같은 메뉴 · 조회 · 변경, v3.89.0)
 import { registerFocusMon } from './api/focusMon.js'; // 집중 모니터링(v2.976) — 리눅스 서버 최대 20대 실시간 · DB 30일
 import { registerIsilonDirUsage } from './api/isilonDirUsage.js'; // 아이실론 디렉터리 사용량(사용자 폴더 du Top N·추이, v2.736)
 import { registerStorageUsage } from './api/storageUsage.js'; // 스토리지 사용량 보고서(일간·주간·월간 표·비교·예약 메일, v2.789)
@@ -215,6 +216,7 @@ registerCvpBulk(api);
 registerCvpCfg(api);
 registerCvpFlow(api);
 registerCvpPath(api);
+registerNetPath(api);
 registerPartFaults(api);
 registerDiskBad(api);
 registerEdgeLog(api);

@@ -210,7 +210,7 @@ export function registerOpsRoutes(centralRouter, deps) {
   });
 
   /**
-   * 아이실론 OneFS 내장 메뉴 엣지 대행(v3.88.0 — onefs/edgeOps.js · 선례 bareos-ops). **개별 토큰 전용**:
+   * 아이실론 OneFS 내장 메뉴 엣지 대행(v3.89.0 — onefs/edgeOps.js · 선례 bareos-ops). **개별 토큰 전용**:
    *  · GET  /onefs-ops        — 자기 몫 작업 인출(장비 계정 · 비밀번호 없음 · 변경의 비밀 칸만 1회용 secretArgs — 인출 즉시 중앙 메모리에서 지운다).
    *  · POST /onefs-op-result  — 회신(그 작업의 대상 엣지만 · 결과는 sanitizeResult). 키는 req.centralAuth.agent 만.
    */

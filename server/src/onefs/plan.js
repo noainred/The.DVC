@@ -1,10 +1,10 @@
 /**
- * onefs/plan.js — OneFS 내장 메뉴의 요청 조립 · 입력 판정(v3.88.0, 순수 — 네트워크 없음).
+ * onefs/plan.js — OneFS 내장 메뉴의 요청 조립 · 입력 판정(v3.89.0, 순수 — 네트워크 없음).
  *
  * 화면이 보낸 값으로 장비에 보낼 요청({method, path, body, headers})을 만든다. 장비에 닿기 **전에** 전부 판정한다 —
  * 라우트는 이 판정이 통과한 뒤에만 본인 OTP 를 묻는다(전제 실패가 1회용 OTP 를 태우지 않게 — bareos 복원 라우트와 같은 순서).
  *
- * 규칙(되돌리지 말 것 — test/isilonOnefs3880.test.js):
+ * 규칙(되돌리지 말 것 — test/isilonOnefs3890.test.js):
  *  · 경로 칸('{x}')은 검증한 값만 넣고 **인코딩한다** — 행 값이라도 그대로 붙이지 않는다('../' · '?' · '#' 로 다른 API 를 부르지 못하게).
  *    파일 경로 칸(t:'path' · '{path}' · '{@path}')만 '/' 를 남기고 조각마다 인코딩하며, /ifs 아래 · '..' 금지다.
  *  · 비밀 칸(t:'secret')은 secretKeys 로 따로 돌려준다 — 감사 · 로그 · 응답 · 엣지 작업 목록에 싣지 않는다(엣지에는 작업 1건에만 — edgeOps).
@@ -50,7 +50,7 @@ function identOf(v, name) {
   const s = v.trim();
   if (!s) bad(`'${name}' 값이 비었습니다.`, name);
   if (s.length > LIMITS.ident || CTRL.test(s)) bad(`'${name}' 값의 형식이 맞지 않습니다.`, name);
-  // v3.88.0 반증 C4(재현): encodeURIComponent 는 '.' 을 그대로 두고 fetch 가 점 조각을 정규화한다 —
+  // v3.89.0 반증 C4(재현): encodeURIComponent 는 '.' 을 그대로 두고 fetch 가 점 조각을 정규화한다 —
   //   '..' 이면 DELETE …/quota/quotas/.. 가 DELETE …/quota/ 로 나가 다른(상위 · 모음) 엔드포인트를 부른다. 경로 칸 하나는 '.' · '..' 일 수 없다.
   if (s === '.' || s === '..') bad(`'${name}' 에 '.' · '..' 를 쓸 수 없습니다.`, name);
   return encodeURIComponent(s);

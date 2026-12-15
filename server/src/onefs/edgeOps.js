@@ -1,11 +1,11 @@
 /**
- * onefs/edgeOps.js — 아이실론 OneFS 내장 메뉴의 **법인 엣지 대행 큐**(중앙 · 인메모리 — v3.88.0 · 선례 bareos/edgeOps.js).
+ * onefs/edgeOps.js — 아이실론 OneFS 내장 메뉴의 **법인 엣지 대행 큐**(중앙 · 인메모리 — v3.89.0 · 선례 bareos/edgeOps.js).
  *
  * 엣지가 수집하는 아이실론(storage 등록부 agent = 그 엣지)은 중앙이 직접 접속하지 않는다(법인 로컬 원칙 — 루트 CLAUDE.md '백업은 법인 로컬').
  * 중앙이 작업 1건을 두면 그 엣지의 agent/onefsOpWorker.js 가 5초마다 `GET /api/central/onefs-ops` 로 인출해 자기 장비 사본(storage 등록부 —
  * 설정 pull 로 받은 것)으로 실행하고 `POST /api/central/onefs-op-result` 로 회신한다.
  *
- * 규칙(되돌리지 말 것 — test/isilonOnefs3880.test.js):
+ * 규칙(되돌리지 말 것 — test/isilonOnefs3890.test.js):
  *  · 작업에 **장비 계정 · 비밀번호를 싣지 않는다** — 장비 id 와 메뉴 · 탭 · 동작 · 값만. 엣지는 자기 등록부 사본으로 로그인한다.
  *  · 비밀 칸(AD 가입 비밀번호 등 — plan.secretKeys)은 `secretArgs` 로 따로 두고 **엣지가 인출하면 그 즉시 지운다**(목록 · 로그 · 감사에 없음).
  *  · 인출은 자기 몫만, 회신은 그 작업의 대상 엣지만(라우트가 개별 토큰 agent 로 부른다).
@@ -56,7 +56,7 @@ function finish(op, result) {
   op.resolve(result);
 }
 function timeoutResult(op) {
-  if (op.status === 'queued') return { ok: false, code: 'not-sent', notSent: true, reason: `법인 엣지 '${op.agent}' 가 ${Math.round(PICKUP_MS / 1000)}초 안에 요청을 가져가지 않았습니다 — 엣지가 꺼졌거나, OneFS 대행 워커가 없는 판(v3.88.0 미만)이거나, 엣지별 개별 토큰이 아닙니다. 장비에 보내지 않았습니다.` };
+  if (op.status === 'queued') return { ok: false, code: 'not-sent', notSent: true, reason: `법인 엣지 '${op.agent}' 가 ${Math.round(PICKUP_MS / 1000)}초 안에 요청을 가져가지 않았습니다 — 엣지가 꺼졌거나, OneFS 대행 워커가 없는 판(v3.89.0 미만)이거나, 엣지별 개별 토큰이 아닙니다. 장비에 보내지 않았습니다.` };
   const sec = Math.round((RESULT_MS[op.kind] || 90_000) / 1000);
   return op.kind === 'change'
     ? { ok: false, code: 'unknown', unknown: true, reason: `법인 엣지 '${op.agent}' 가 요청을 가져갔지만 ${sec}초 안에 결과를 회신하지 않았습니다 — 장비에 반영됐는지 알 수 없습니다. 목록을 다시 읽어 확인하세요(포탈은 다시 보내지 않습니다).` }

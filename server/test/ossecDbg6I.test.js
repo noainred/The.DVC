@@ -20,6 +20,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { nsDevMountLines, devState } from './_nsDev.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const INSTALL = fs.readFileSync(path.join(ROOT, 'packaging/offline/install.sh'), 'utf8');
@@ -158,19 +159,23 @@ mount --make-rprivate / 2>/dev/null || true
 RT="$(mktemp -d "$W/root.XXXX")"; mount -t tmpfs tmpfs "$RT"
 mkdir -p "$RT/usr" "$RT/dev" "$RT/w" "$RT/work" "$RT/etc" "$RT/proc" "$RT/tmp"
 : > "$RT/$MARK"
-# 호스트 /usr 는 읽기 전용으로(바인드 뒤 remount,ro) · /dev 는 장치 그대로 · /w 는 이 시험의 임시 폴더
+# 호스트 /usr 는 읽기 전용으로(바인드 뒤 remount,ro) · /w 는 이 시험의 임시 폴더
 mount --bind /usr "$RT/usr"; mount -o remount,bind,ro "$RT/usr"
-mount --bind "$W" "$RT/w"; mount --rbind /dev "$RT/dev"; mount --bind /proc "$RT/proc" 2>/dev/null || true
+mount --bind "$W" "$RT/w"; mount --bind /proc "$RT/proc" 2>/dev/null || true
+# 반증 12회차 I L-4: /dev 를 통째로 묶지 않는다(예전에는 통째 rbind — 안쪽의 rm · mv · 정리 줄이 호스트 /dev 를 바꿔도 단언이 없었다) —
+#   ossecDbg10I 와 같은 공용 헬퍼(_nsDev.js): 장치 다섯을 하나씩 bind + 읽기 전용 · 아래에서 호스트 장치를 단언한다
+${nsDevMountLines()}
 for l in bin lib lib64 lib32 libx32 sbin; do
   if [[ -L /$l ]]; then ln -s "$(readlink /$l)" "$RT/$l"
   elif [[ -d /$l ]]; then mkdir -p "$RT/$l"; mount --bind "/$l" "$RT/$l"; mount -o remount,bind,ro "$RT/$l"; fi
 done
 cp /etc/passwd /etc/group "$RT/etc/"
 chroot "$RT" /bin/bash /w/inner.sh`;
-  const beforeRoot = hostRoot(); const beforeMounts = mountCount();
+  const beforeRoot = hostRoot(); const beforeMounts = mountCount(); const beforeDev = devState();
   const r = spawnSync('unshare', ['-m', '--propagation', 'private', 'bash', '-c', outer, '_', w, mark], { encoding: 'utf8' });
   assert.equal(hostRoot(), beforeRoot, '호스트 / 목록이 그대로');
   assert.equal(mountCount(), beforeMounts, '호스트 마운트 수가 그대로');
+  assert.deepEqual(devState(), beforeDev, '호스트 /dev 장치(null · zero · random · urandom · tty)가 그대로 — 같은 장치 · 권한 · 소유 · inode(12회차 L-4)');
   assert.deepEqual(mountsUnder(BASE), [], '임시 폴더 아래 마운트가 남지 않는다');
   assert.doesNotMatch(r.stdout, /NOT-IN-NS-ROOT/);
   return r;

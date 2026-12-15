@@ -3,6 +3,7 @@ import { postJson, usePolling } from '../api.js';
 import { VmLink, Loading } from '../components/ui.jsx';
 import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
+import { probeErrorView } from './deepSearchProbeText.js'; // 13회차: 계정 판정 사유 줄을 VM 오류 뒤에 가리지 않는다
 
 const GPU_MODE = [['', '전체'], ['any', 'GPU 있음'], ['passthrough', '패스쓰루'], ['vgpu', 'vGPU'], ['none', 'GPU 없음']];
 
@@ -122,7 +123,17 @@ export default function DeepSearch() {
         <div className="card" style={{ padding: 14, marginBottom: 10 }}>
           <div className="section-title" style={{ marginTop: 0, fontSize: 15 }}>게스트 탐침 결과 — 일치 {probe.matched.length} / 검사 {probe.checked} (후보 {probe.candidates})</div>
           {probe.matched.length > 0 && <VmTable list={probe.matched} evidence />}
-          {(probe.errors || []).length > 0 && <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>오류 {probe.errors.length}건: {probe.errors.slice(0, 3).map((e) => e.error).join(' · ')}…</div>}
+          {/* 13회차: 계정 판정 · 로그인 실패 · vCLS 제외 같은 사유 줄(서버가 맨 뒤에 붙임)을 VM 오류 뒤에 가리지 않는다 — 건너뛴 대상을 조용히 빼지 않게 */}
+          {(() => {
+            const ev = probeErrorView(probe.errors);
+            return (
+              <>
+                {ev.reasons.map((t, i) => <div key={i} style={{ fontSize: 12, marginTop: 6, color: 'var(--amber)', lineHeight: 1.6 }}>{t}</div>)}
+                {ev.reasonsMore > 0 && <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>사유 {ev.reasonsMore}줄 더 있음</div>}
+                {ev.vmCount > 0 && <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>VM 오류 {ev.vmCount}건: {ev.vmSample.join(' · ')}{ev.vmCount > ev.vmSample.length ? ' …' : ''}</div>}
+              </>
+            );
+          })()}
         </div>
       ))}
 

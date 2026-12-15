@@ -250,7 +250,8 @@ test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 �
   assert.equal(calls.filter((c) => c.kind === 'run').length, 0, '식힘 중');
   calls.length = 0;
   await (await RUN.startRun({ trigger: 'manual', now: () => Date.now() + 31 * 60_000, targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) })).done;
-  assert.equal(calls.filter((c) => c.kind === 'run').length, 4, '30분 뒤에는 다시 4번까지');
+  // 12회차(포탈 전체 장부): 예전 기대 '30분 뒤에는 다시 4번까지' → 1. 어디서도 안 통한 끊김(굳은 끊김)이 통함 없이 이어져, 식힘 뒤 수동은 한 번 시도하고 거부면 바로 다시 끊는다
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 1, '30분 뒤 수동은 한 번 시도 — 거부면 다시 끊김(굳은 끊김이 이어짐)');
   authFailFor = new Set();
 });
 
