@@ -657,7 +657,10 @@ test('G3b 실제 user-admin 도구 · 실제 감사 기록(반증 S-1) — root 
   const fx = wrapperFixture('audit');
   // 가짜 도구 대신 실제 서버 트리(앱 트리 server → 저장소 server). 경로는 모두 다른 계정이 읽을 수 있어야 한다(서비스 계정 nobody 로 돈다).
   fs.rmSync(path.join(fx.app, 'server'), { recursive: true, force: true });
-  fs.symlinkSync(path.join(REPO, 'server'), path.join(fx.app, 'server'));
+  // v3.87.5(반증 14회차 I L14-1 · CI 실측): 예전에는 저장소 server 를 링크했다 — 러너의 저장소 조상(/home/runner 0750)을 서비스 계정(nobody)이 지나지 못해
+  //   'Cannot find module …/user-admin.js' 로 실패했다(건너뜀이 아니라 실패). 다른 G3 처럼 /tmp 고정물에 실제 트리를 복사한다(src · package.json · node_modules).
+  const sv = path.join(fx.app, 'server'); fs.mkdirSync(sv, { recursive: true }); fs.chmodSync(sv, 0o755);
+  for (const part of ['src', 'package.json', 'node_modules']) fs.cpSync(path.join(REPO, 'server', part), path.join(sv, part), { recursive: true, dereference: true });
   const input = '2\npark\n\n3\ny\nPassw0rd-park\nPassw0rd-park\n1\ny\ny\n0\n';   // userAdmin2723 ③ 과 같은 흐름(계정 생성 하나)
   const r = spawnSync(path.join(fx.app, 'user-admin.sh'), [], { encoding: 'utf8', env: wrapperEnv(fx), cwd: '/', timeout: 90_000, input });
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
@@ -716,7 +719,7 @@ test('G3c 터미널 경로(반증 N-4 — python pty.fork) — 터미널에서 �
 const NS_OK = IS_ROOT && HAS_UNSHARE && spawnSync('unshare', ['-m', '--propagation', 'private', 'true'], { encoding: 'utf8' }).status === 0;
 const LOG_SKIP = ROOT_SKIP || (!HAS_RUNUSER ? 'runuser 가 없음(기록 감지 시험은 runuser 경로만)' : false) || (!HAS_PY || !HAS_LOGGER ? 'python3 · logger 가 있을 때만' : false) || (!NS_OK ? '마운트 이름공간(unshare -m)을 만들 수 있을 때만' : false);
 
-test('G4 가짜 /dev/log(격리 마운트 이름공간) — 래퍼 실행이 남긴 기록에 키가 없다 · 대조: sudo --preserve-env=SECRETS_KEY 는 같은 감지기에 ENV=SECRETS_KEY=<값> 으로 잡힌다', { skip: LOG_SKIP }, () => {
+test('G4 가짜 /dev/log(격리 마운트 이름공간) — 래퍼 실행이 남긴 기록에 키가 없다 · 대조: sudo --preserve-env=SECRETS_KEY 는 같은 감지기에 ENV=SECRETS_KEY=<값> 으로 잡힌다', { skip: LOG_SKIP }, (t) => {
   const fx = wrapperFixture('log');
   const w = tmpDir('/tmp'); fs.chmodSync(w, 0o755);
   const listener = path.join(w, 'listen.py'); const logFile = path.join(w, 'syslog.txt');
@@ -768,7 +771,15 @@ exit 0
   assert.match(log, /vpg2fu: probe-start/, `감지기가 동작한다(logger 줄): ${log}`);
   assert.match(log, /vpg2fu: vpg2fu-end/);
   assert.equal(log.includes(KEY_A), false, `래퍼 실행 기록에 키가 없다:\n${log}`);
-  if (HAS_SUDO) assert.ok(log.includes(`ENV=SECRETS_KEY=${KEY_CTRL}`), `대조 — sudo --preserve-env 는 기록에 키를 남긴다(이 감지기가 수정 전 래퍼를 잡는다):\n${log}`);
+  if (HAS_SUDO) {
+    // v3.87.5(CI 실측): GitHub 러너(ubuntu-26.04)의 sudo 는 --preserve-env 로 넘긴 값을 기록 줄에 싣지 않았다('root : *** ; USER=nobody ; COMMAND=/usr/bin/true') —
+    //   대조(수정 전 래퍼가 키를 기록에 남긴다)는 ENV= 를 싣는 sudo(이 컨테이너 · Rocky 9 의 sudo 1.9.15)에서만 보인다. 판 번호로 가르지 않고 **본 것으로** 가른다:
+    //   감지기가 대조 실행의 sudo 줄을 잡았는지는 늘 단언하고, 그 줄에 ENV= 가 있으면 키가 실렸음을 단언 · 없으면 진단만 남긴다.
+    const sudoLine = log.split('\n').find((l) => /sudo:[^\n]*COMMAND=\/usr\/bin\/true/.test(l));
+    assert.ok(sudoLine, `대조 실행의 sudo 줄이 감지기에 잡힌다:\n${log}`);
+    if (/\bENV=/.test(sudoLine)) assert.ok(sudoLine.includes(`ENV=SECRETS_KEY=${KEY_CTRL}`), `대조 — sudo --preserve-env 는 기록에 키를 남긴다(이 감지기가 수정 전 래퍼를 잡는다):\n${log}`);
+    else t.diagnostic('이 sudo 는 --preserve-env 값을 기록에 싣지 않아 대조(수정 전 래퍼의 키 노출)를 보일 수 없다 — ENV= 를 싣는 sudo(Rocky 9 1.9.15 등)에서 본다');
+  }
 });
 
 test('G2h 확인할 수 없는 갈래(반증 4회차 U-2 · U-8 — 격리 마운트 이름공간에서 재현) — /proc 를 가리면 vp_as_user 126(도구를 부르지 않음 — 변이 MF 생존 자리) · /dev 를 가려도 vp_env_scrub 이 정리한다(예전: /dev/fd 가 없어 아무것도 떼지 않고 0 — 5회차 V-4 정정: 실패가 아니라 정리 성공을 고정) · 세 사본', { skip: NS_OK ? false : '마운트 이름공간(unshare -m · root)을 만들 수 있을 때만' }, () => {

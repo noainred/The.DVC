@@ -264,7 +264,8 @@ test('L13-3 — 잠금 폴더를 만들지 못하면(읽기 전용 · inode 가�
     const r = spawnSync('unshare', ['-m', '--propagation', 'private', 'bash', '-c', `mount -t tmpfs -o ${opts} tmpfs "$1"${ro ? ' && mount -o remount,ro "$1"' : ''} && bash "$2"; echo "rc=$?"`, '_', m, f], { encoding: 'utf8', cwd: '/', timeout: 30000, env: { ...process.env, LC_ALL: 'C' } });
     assert.deepEqual(mountsUnder(BASE), [], '마운트가 남지 않는다');
     assert.match(r.stdout, /^rc=1$/m, `${label}: ${r.stdout}${r.stderr}`);
-    assert.match(r.stderr, /✖ 잠금 폴더\(.*\/mnt\/lk\)를 만들지 못했습니다\(mkdir: cannot create directory '.*\/mnt\/lk': [^)]+\) — 아무것도 바꾸지 않고 멈춥니다\./, label);
+    // v3.87.5(CI 실측): mkdir 의 글은 구현마다 다르다 — GNU 'mkdir: cannot create directory '<경로>': <사유>' · GitHub 러너(ubuntu-26.04)는 'mkdir: <사유>' — 사유를 그대로 싣는가만 본다
+    assert.match(r.stderr, /✖ 잠금 폴더\(.*\/mnt\/lk\)를 만들지 못했습니다\(mkdir: (?:cannot create directory '.*\/mnt\/lk': )?[^)]+\) — 아무것도 바꾸지 않고 멈춥니다\./, label);
     assert.match(r.stderr, re, `${label}: 사유 그대로 — ${r.stderr}`);
     assert.doesNotMatch(r.stderr, /링크이거나 폴더가 아닙니다|치운 뒤/, `${label}: 틀린 사유 · 안내가 없다`);
     assert.doesNotMatch(r.stdout, /BODY/, label);
@@ -385,7 +386,7 @@ test('사용자 결정 4 — secResidual1127G2Sudo G4 는 공용 헬퍼(nsDevCov
   const g4 = t.slice(t.indexOf("test('G4 가짜 /dev/log"), t.indexOf("test('G2h "));
   assert.ok(g4.indexOf('const devBefore = devState();') > 0 && g4.indexOf('const devBefore = devState();') < g4.indexOf("spawnSync('unshare'"), '실행 전에 호스트 장치를 적는다');
   assert.ok(g4.indexOf('assert.deepEqual(devState(), devBefore') > g4.indexOf("spawnSync('unshare'"), '실행 뒤 견준다');
-  for (const keep of ['assert.equal(log.includes(KEY_A), false', 'log.includes(`ENV=SECRETS_KEY=${KEY_CTRL}`)', '/rc-otp=0[^]*rc-users=0/', '[NOBODY.uid, true, fpOf(KEY_A), false]']) assert.ok(g4.includes(keep), `뜻 그대로: ${keep}`);
+  for (const keep of ['assert.equal(log.includes(KEY_A), false', 'sudoLine.includes(`ENV=SECRETS_KEY=${KEY_CTRL}`)', '/rc-otp=0[^]*rc-users=0/', '[NOBODY.uid, true, fpOf(KEY_A), false]']) assert.ok(g4.includes(keep), `뜻 그대로: ${keep}`);
   assert.match(t.slice(0, t.indexOf('*/')), /반증 13회차 I · 사용자 결정 4/, '보안 잔여 시험이라 머리말에 바꾼 까닭을 적었다');
   const lines = nsDevCoverLines('"$W/devstage"');
   assert.deepEqual(findWholeDevBinds(lines), []);

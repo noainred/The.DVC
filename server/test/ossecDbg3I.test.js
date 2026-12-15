@@ -245,12 +245,16 @@ test('위 길 판정 — install.sh 는 release-verify-lib.sh 가 없으면 아�
 });
 
 /* ── F-2 root 로만 도는 설치 시험을 CI 에서 돌린다 ─────────────────────────────────────────────────── */
-test('F-2 ci.yml — 서버 단위테스트 뒤에 설치 스크립트 시험을 root 로 돌리고 건너뛴 시험이 있으면 실패한다', () => {
+test('F-2 ci.yml — 의존성을 깐 job 안에서 설치 스크립트 시험을 root 로 돌리고 건너뛴 시험이 있으면 실패한다', () => {
   const ci = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-  const unit = ci.indexOf('- name: 서버 단위테스트 (node:test)');
+  // v3.87.5: 서버 단위테스트는 샤드 job(server-tests)으로 나갔다 — root 단계는 server-and-web job 의 '의존성 설치' 뒤에 있으면 된다(예전: 같은 job 의 서버 단위테스트 뒤)
+  const job = ci.indexOf('\n  server-and-web:');
+  const after = ci.slice(job + 1).search(/\n  [A-Za-z0-9_-]+:\n/);   // 다음 job 머리
+  const jobEnd = after < 0 ? ci.length : job + 1 + after;
+  const deps = ci.indexOf('- name: 의존성 설치', job);
   const a = ci.indexOf('- name: 설치 스크립트 시험 — root 로');
   const next = ci.indexOf('\n      - ', a + 1);
-  assert.ok(unit > 0 && a > unit, '서버 단위테스트 단계 뒤에 있다');
+  assert.ok(job > 0 && deps > job && a > deps && a < jobEnd, 'server-and-web job 의 의존성 설치 뒤에 있다');
   const step = ci.slice(a, next);
   assert.match(step, /working-directory: server/);
   assert.match(step, /set -o pipefail/, 'tee 로 받아도 시험 실패가 단계 실패가 된다');
