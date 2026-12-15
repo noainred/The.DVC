@@ -54,7 +54,7 @@ button.tag{cursor:pointer}button.tag:hover{outline:1px solid #fca5a5}
     <div role="status" style="display:flex;flex-direction:column;gap:6px;padding:11px 14px;border-radius:10px;border:1px solid rgba(239,68,68,.55);background:rgba(239,68,68,.1)">
       <div style="font-weight:800;color:#fecaca">새 값이 오지 않는 장비 3대 — 아래 값은 마지막으로 받은 값입니다</div>
       <div style="line-height:1.55;color:#e6edf6">엣지 <b>edge-pl</b> 이 <b>1일 2시간째</b> 중앙에 보고하지 않습니다 — 스토리지 2대(PL-PSCALE-01 · PL-PSTORE-01).</div>
-      <div style="line-height:1.55;color:#e6edf6"><b>DE-PSCALE-01</b> 은 엣지 edge-de 가 보고 중이지만 이 장비의 수집이 <b>9시간째</b> 새로 오지 않습니다.</div>
+      <div style="line-height:1.55;color:#e6edf6"><b>DE-PSCALE-01</b> 에 <b>9시간째</b> 접속되지 않습니다 — 엣지 edge-de 의 생존 확인이 계속 실패합니다(마지막 성공 12-15 07:58).</div>
     </div>
   </sc-if>
 
@@ -108,13 +108,14 @@ button.tag{cursor:pointer}button.tag:hover{outline:1px solid #fca5a5}
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:10px">
         <div style="display:flex;flex-direction:column;gap:3px"><span class="muted" style="font-size:12px;font-weight:600">마지막 수집</span><span class="mono">{{ d.collected }}</span></div>
-        <div style="display:flex;flex-direction:column;gap:3px"><span class="muted" style="font-size:12px;font-weight:600">엣지의 마지막 보고</span><span class="mono">{{ d.reported }}</span></div>
-        <div style="display:flex;flex-direction:column;gap:3px"><span class="muted" style="font-size:12px;font-weight:600">판정 기준</span><span>수집 주기 15분 × 3 + 보고 주기 5분 = <b>50분</b> 넘게 새 값이 없음</span></div>
+        <div style="display:flex;flex-direction:column;gap:3px"><span class="muted" style="font-size:12px;font-weight:600">{{ d.aliveLabel }}</span><span class="mono">{{ d.reported }}</span></div>
+        <div style="display:flex;flex-direction:column;gap:3px"><span class="muted" style="font-size:12px;font-weight:600">판정 기준</span><span>{{ d.rule }}</span></div>
       </div>
       <div style="line-height:1.6"><b>무슨 뜻인가</b> — {{ d.meaning }}</div>
       <div style="line-height:1.6"><b>볼 곳</b> — {{ d.todo }}</div>
-      <div class="muted" style="font-size:12px;line-height:1.6">장비 자체가 꺼졌는지는 이 값으로 알 수 없습니다 — 새 값이 오지 않는다는 사실만 말합니다. 주기와 배수는 서버가 주는 값으로 계산합니다(화면에 숫자를 박지 않음).</div>
+      <div class="muted" style="font-size:12px;line-height:1.6">생존 확인은 장비 관리 포트에 접속만 해 봅니다(로그인하지 않음). 포트가 열려 있어도 로그인 · API 가 실패하면 수집 쪽에서 ‘실패’ 로 따로 보입니다. 주기와 횟수는 설정 값입니다(화면에 숫자를 박지 않음).</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn">지금 확인</button>
         <button type="button" class="btn">지금 수집</button>
         <button type="button" class="btn">통신 점검 열기</button>
         <button type="button" class="btn">수집 작업 로그</button>
@@ -122,7 +123,7 @@ button.tag{cursor:pointer}button.tag:hover{outline:1px solid #fca5a5}
     </section>
   </sc-if>
 
-  <div class="muted" style="font-size:12px;line-height:1.6">법인 · 장비 이름과 수치는 가상입니다. 기준 시각 12-15 16:58. 판정 기준의 ‘15분’ 은 수집 주기를 15분으로 둔 예시입니다 — 기본 주기(1시간)에서는 3시간 5분이 지나야 끊김입니다. ‘부분’ · ‘실패’ · ‘수집 전’ 배지와 노드 ⚠ 표지, 필터 · 찾기 · 보기 전환은 지금과 같아 이 시안에서 줄였습니다.</div>
+  <div class="muted" style="font-size:12px;line-height:1.6">법인 · 장비 이름과 수치는 가상입니다. 기준 시각 12-15 16:58. 주기 · 횟수는 설정 값 예시입니다(수집 10분 · 생존 확인 1분 · 연속 실패 3회 — D 장). ‘부분’ · ‘실패’ · ‘수집 전’ 배지와 노드 ⚠ 표지, 필터 · 찾기 · 보기 전환은 지금과 같아 이 시안에서 줄였습니다.</div>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1330}}'>
@@ -131,14 +132,14 @@ class Component extends DCLogic {
   renderVals() {
     const S = this.state;
     const after = S.mode === 'after';
-    // base: ok | fail | none · cut: 'edge'(엣지 보고 끊김) | 'collect'(수집 멈춤) — 마지막 스냅샷은 '성공' 이다
+    // base: ok | fail | none · cut: 'edge'(엣지 보고 끊김) | 'device'(생존 확인 연속 실패) — 마지막 수집 스냅샷은 '성공' 이다
     const D = [
       { n: 'KR-PSCALE-01', t: 'PowerScale', c: '한국 본사', by: '중앙', pct: 68, tot: 1920, nodes: '24', base: 'ok', age: '3분 전' },
       { n: 'KR-PMAX-01', t: 'PowerMax', c: '한국 본사', by: '중앙', pct: 71, tot: 640, nodes: '2', base: 'ok', age: '3분 전' },
       { n: 'US-PSCALE-01', t: 'PowerScale', c: '미국 동부 법인', by: 'edge-us', pct: 77, tot: 1152, nodes: '16', base: 'ok', age: '6분 전' },
-      { n: 'PL-PSCALE-01', t: 'PowerScale', c: '폴란드 법인', by: 'edge-pl', pct: 71, tot: 864, nodes: '12', base: 'ok', age: '1일 2시간 전', cut: 'edge' },
-      { n: 'PL-PSTORE-01', t: 'PowerStore', c: '폴란드 법인', by: 'edge-pl', pct: 40, tot: 144, nodes: '2', base: 'ok', age: '1일 2시간 전', cut: 'edge' },
-      { n: 'DE-PSCALE-01', t: 'PowerScale', c: '독일 법인', by: 'edge-de', pct: 64, tot: 432, nodes: '8', base: 'ok', age: '9시간 전', cut: 'collect' },
+      { n: 'PL-PSCALE-01', t: 'PowerScale', c: '폴란드 법인', by: 'edge-pl', pct: 71, tot: 864, nodes: '12', base: 'ok', age: '1일 2시간 전', down: '1일 2시간째', cut: 'edge' },
+      { n: 'PL-PSTORE-01', t: 'PowerStore', c: '폴란드 법인', by: 'edge-pl', pct: 40, tot: 144, nodes: '2', base: 'ok', age: '1일 2시간 전', down: '1일 2시간째', cut: 'edge' },
+      { n: 'DE-PSCALE-01', t: 'PowerScale', c: '독일 법인', by: 'edge-de', pct: 64, tot: 432, nodes: '8', base: 'ok', age: '9시간 전', down: '9시간째', cut: 'device' },
       { n: 'IN-UNITY-01', t: 'Unity', c: '인도 법인', by: 'edge-in', pct: null, tot: null, nodes: '—', base: 'fail', age: '4분 전' },
       { n: 'BR-PSCALE-01', t: 'PowerScale', c: '브라질 법인', by: 'edge-br', pct: 65, tot: 432, nodes: '8', base: 'ok', age: '5분 전' },
       { n: 'BR-PSTORE-01', t: 'PowerStore', c: '브라질 법인', by: 'edge-br', pct: null, tot: null, nodes: '—', base: 'none', age: '' },
@@ -149,7 +150,7 @@ class Component extends DCLogic {
       const cut = after && !!d.cut;
       const st = d.base === 'fail' ? '실패' : d.base === 'none' ? '수집 전' : cut ? '끊김' : '정상';
       const stCls = d.base === 'fail' || cut ? 'tag bad' : d.base === 'none' ? 'tag unk' : 'tag ok';
-      const sub = d.base === 'none' ? '아직 수집한 적 없음' : cut ? '마지막 수집 ' + d.age + ' · ' + (d.cut === 'edge' ? '엣지 보고 끊김' : '수집 멈춤') : d.age + (d.by === '중앙' ? '' : ' · ' + d.by);
+      const sub = d.base === 'none' ? '아직 수집한 적 없음' : cut ? '끊김 ' + d.down + ' · ' + (d.cut === 'edge' ? '엣지 보고 끊김' : '장비 접속 안 됨') : after && d.base === 'ok' ? '수집 ' + d.age + ' · 생존 확인됨' : d.age + (d.by === '중앙' ? '' : ' · ' + d.by);
       return {
         n: d.n, t: d.t, c: d.c, by: d.by, nodes: d.nodes,
         pct: d.pct == null ? '—' : d.pct + '%' + (cut ? ' · 그때 값' : ''),
@@ -163,12 +164,14 @@ class Component extends DCLogic {
       };
     });
     const DET = {
-      'PL-PSCALE-01': { kind: '엣지 보고 끊김', collected: '12-14 14:52 (1일 2시간 전)', reported: 'edge-pl · 12-14 14:55 (1일 2시간 전)',
-        meaning: '엣지 edge-pl 자체가 중앙에 아무것도 보내지 않고 있습니다. 이 엣지가 맡은 스토리지 2대가 함께 끊겼습니다.',
+      'PL-PSCALE-01': { kind: '엣지 보고 끊김', collected: '12-14 14:52 (1일 2시간 전)', aliveLabel: '엣지의 마지막 보고', reported: 'edge-pl · 12-14 14:55 (1일 2시간 전)',
+        rule: '엣지의 생존 확인 보고가 3번 연달아 오지 않음(생존 확인 주기 1분)',
+        meaning: '엣지 edge-pl 자체가 중앙에 아무것도 보내지 않고 있습니다. 이 엣지가 맡은 스토리지 2대의 상태를 지금 알 수 없습니다.',
         todo: '엣지 edge-pl 서버가 살아 있는지, 엣지와 중앙 사이 통신이 되는지(통신 점검). 엣지가 돌아오면 다음 보고에 자동으로 풀립니다.' },
-      'DE-PSCALE-01': { kind: '수집 멈춤', collected: '12-15 07:58 (9시간 전)', reported: 'edge-de · 12-15 16:54 (4분 전)',
-        meaning: '엣지 edge-de 는 4분 전에도 보고했지만, 이 장비의 수집 시각은 9시간 전에서 멈춰 있습니다. 엣지가 이 장비를 수집하지 않고 있습니다.',
-        todo: '‘지금 수집’ 을 눌러 이 장비만 다시 수집해 보고, 수집 작업 로그에서 edge-de 의 마지막 시도를 확인합니다.' },
+      'DE-PSCALE-01': { kind: '장비 접속 안 됨', collected: '12-15 07:58 (9시간 전)', aliveLabel: '마지막 생존 확인 성공', reported: '12-15 07:58 (9시간 전) · 그 뒤 계속 실패',
+        rule: '생존 확인 3번 연달아 실패(생존 확인 주기 1분)',
+        meaning: '엣지 edge-de 는 정상 보고 중인데, 이 장비의 관리 포트에 접속되지 않습니다. 장비 · 관리 네트워크 · 방화벽 쪽 문제입니다.',
+        todo: '장비 관리 IP 가 응답하는지, 엣지 edge-de 에서 그 포트로 가는 길이 열려 있는지. ‘지금 확인’ 으로 바로 다시 확인할 수 있습니다.' },
     };
     DET['PL-PSTORE-01'] = DET['PL-PSCALE-01'];
     const sel = DET[S.sel] ? S.sel : 'PL-PSCALE-01';
@@ -183,7 +186,7 @@ class Component extends DCLogic {
       after, rows, chips, modes: [mk('before', '지금 화면'), mk('after', '바꾼 뒤')],
       showDetail: after, d: Object.assign({ n: sel }, DET[sel]),
       hint: after
-        ? '바꾼 뒤 — 마지막 수집이 ‘성공’ 이어도 새 값이 기준보다 오래 오지 않으면 빨간 ‘끊김’ 으로 바꾸고 줄을 강조합니다. 숫자는 지우지 않고 ‘그때 값’ 으로 흐리게 둡니다.'
+        ? '바꾼 뒤 — 수집(10분)과 따로 1분마다 장비가 살아 있는지 확인합니다. 3번 연달아 실패하면 빨간 ‘끊김’ 으로 바꾸고 줄을 강조하며 관리자에게 메일을 보냅니다. 숫자는 지우지 않고 ‘그때 값’ 으로 흐리게 둡니다.'
         : '지금 화면 — 폴란드 · 독일 법인 장비는 하루 가까이 새 값이 없는데도 초록 ‘정상’ 입니다. 작은 글씨 ‘1일 2시간 전’ 만 다릅니다.',
       kDevSub: after ? '지금 값을 받는 장비 4 · 끊김 3' : '용량을 읽은 장비 7',
       kTot: after ? f(4144) : f(5584),
