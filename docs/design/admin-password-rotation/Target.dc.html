@@ -45,6 +45,13 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <label style="border: 1px solid #243049; border-radius: 10px; padding: 12px; display: flex; gap: 10px; align-items: flex-start; min-height: 44px"><input type="checkbox" style="width: 18px; height: 18px; margin-top: 2px"><span><span style="font-weight: 700">물리 · Windows</span><br><span style="font-size: 20px; font-weight: 800">61</span> <span class="d" style="font-size: 12px">/ 전체 388</span><br><span class="d" style="font-size: 12px">Administrator · WinRM</span></span></label>
 <div style="border: 1px dashed #78350f; border-radius: 10px; padding: 12px"><span style="font-weight: 700; color: #fbbf24">종류 모름</span><br><span style="font-size: 20px; font-weight: 800">37</span> <span class="d" style="font-size: 12px">/ 전체 192</span><br><span class="d" style="font-size: 12px">운영체제를 읽지 못한 서버 — 자동으로 넣지 않습니다. <a href="#k">종류 지정</a></span></div>
 </div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; border-top: 1px solid #1f2a40; padding-top: 12px">
+<div style="font-weight: 700">AD 가입 여부</div>
+<label style="display: flex; gap: 8px; align-items: center; border: 2px solid #3b82f6; background: #111c33; border-radius: 8px; padding: 8px 12px; min-height: 28px"><input type="checkbox" checked>가입됨 <span class="m d">1,102</span></label>
+<label style="display: flex; gap: 8px; align-items: center; border: 2px solid #3b82f6; background: #111c33; border-radius: 8px; padding: 8px 12px; min-height: 28px"><input type="checkbox" checked>가입 안 됨 <span class="m d">713</span></label>
+<label style="display: flex; gap: 8px; align-items: center; border: 1px dashed #78350f; border-radius: 8px; padding: 8px 12px; min-height: 28px"><input type="checkbox" checked><span style="color: #fbbf24">모름</span> <span class="m d">145</span></label>
+<span class="d" style="font-size: 12px; flex: 1 1 360px; min-width: 0">출처: AD 컴퓨터 목록과 이름 대조(확정) · 지난 회차에 서버에서 직접 읽은 값(확정) · DNS 접미사(추정 — ‘추정’ 으로 표시). 바꾸는 것은 어느 쪽이든 <b>로컬 관리자 계정</b>이고, 도메인 계정은 건드리지 않습니다.</span>
+</div>
 <div class="d" style="font-size: 12px">ESXi 호스트 · iDRAC 은 서버 운영체제가 아니라서 여기서 고르지 않고, 별도 회차 종류로 둡니다.</div>
 </div>
 
@@ -76,29 +83,29 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <span style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px"><input aria-label="서버 검색" placeholder="서버명 · 주소 검색" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; width: 180px"><button class="b">CSV 로 목록 넣기</button></span>
 </div>
 <div style="overflow-x: auto">
-<table class="t" style="min-width: 820px">
-<thead><tr><th scope="col" style="width: 6%"><input type="checkbox" aria-label="보이는 서버 모두 선택" checked></th><th scope="col" style="width: 22%">서버</th><th scope="col" style="width: 13%">법인</th><th scope="col" style="width: 15%">vCenter</th><th scope="col" style="width: 14%">종류</th><th scope="col" style="width: 12%">변경 경로</th><th scope="col" style="width: 18%">상태 · 지난 변경</th></tr></thead>
+<table class="t" style="min-width: 940px">
+<thead><tr><th scope="col" style="width: 6%"><input type="checkbox" aria-label="보이는 서버 모두 선택" checked></th><th scope="col" style="width: 20%">서버</th><th scope="col" style="width: 10%">법인</th><th scope="col" style="width: 12%">vCenter</th><th scope="col" style="width: 11%">종류</th><th scope="col" style="width: 12%">AD 가입</th><th scope="col" style="width: 12%">변경 경로</th><th scope="col" style="width: 17%">상태 · 지난 변경</th></tr></thead>
 <tbody>
-<tr><td><input type="checkbox" checked aria-label="krsel-web-014 선택"></td><th scope="row">krsel-web-014<div class="d m">192.0.2.14</div></th><td>한국 본사</td><td>vc-krsel-01</td><td>VM · Linux</td><td>게스트 작업</td><td><span class="c ok">가능</span> <span class="d">09-02 변경</span></td></tr>
-<tr><td><input type="checkbox" checked aria-label="krsel-was-102 선택"></td><th scope="row">krsel-was-102<div class="d m">192.0.2.202</div></th><td>한국 본사</td><td>vc-krsel-01</td><td>VM · Linux</td><td>게스트 작업</td><td><span class="c ok">가능</span> <span class="d">09-02 변경</span></td></tr>
-<tr><td><input type="checkbox" aria-label="krsel-db-007 선택"></td><th scope="row" style="color: #8b9bb4">krsel-db-007<div class="d m">192.0.2.57</div></th><td class="d">한국 본사</td><td class="d">vc-krsel-01</td><td class="d">VM · Linux</td><td class="d">게스트 작업</td><td><span class="c of">직접 뺌</span></td></tr>
-<tr><td><input type="checkbox" checked aria-label="krsel-bm-031 선택"></td><th scope="row">krsel-bm-031<div class="d m">192.0.2.231</div></th><td>한국 본사</td><td class="d">— (물리)</td><td>물리 · Linux</td><td>SSH</td><td><span class="c ok">가능</span> <span class="d">기록 없음</span></td></tr>
-<tr><td><input type="checkbox" checked aria-label="plwaw-db-003 선택"></td><th scope="row">plwaw-db-003<div class="d m">198.51.100.3</div></th><td>폴란드</td><td>vc-plwaw-01</td><td>VM · Linux</td><td>게스트 작업(엣지)</td><td><span class="c ok">가능</span> <span class="d">09-03 변경</span></td></tr>
-<tr><td><input type="checkbox" disabled aria-label="plwaw-app-019 선택 불가"></td><th scope="row" style="color: #8b9bb4">plwaw-app-019<div class="d m">198.51.100.19</div></th><td class="d">폴란드</td><td class="d">vc-plwaw-01</td><td class="d">VM · Linux</td><td class="d">—</td><td><span class="c wa">경로 없음</span> <span class="d">Tools 꺼짐 · SSH 계정 없음</span></td></tr>
-<tr><td><input type="checkbox" checked aria-label="usnyc-etl-004 선택"></td><th scope="row">usnyc-etl-004<div class="d m">203.0.113.4</div></th><td>미국 동부</td><td>vc-usnyc-01</td><td>VM · Linux</td><td>게스트 작업(엣지)</td><td><span class="c ok">가능</span> <span class="d">09-03 변경</span></td></tr>
+<tr><td><input type="checkbox" checked aria-label="krsel-web-014 선택"></td><th scope="row">krsel-web-014<div class="d m">192.0.2.14</div></th><td>한국 본사</td><td>vc-krsel-01</td><td>VM · Linux</td><td>가입됨 <span class="d" style="font-size: 12px">AD 목록</span></td><td>게스트 작업</td><td><span class="c ok">가능</span> <span class="d">09-02 변경</span></td></tr>
+<tr><td><input type="checkbox" checked aria-label="krsel-was-102 선택"></td><th scope="row">krsel-was-102<div class="d m">192.0.2.202</div></th><td>한국 본사</td><td>vc-krsel-01</td><td>VM · Linux</td><td>가입 안 됨</td><td>게스트 작업</td><td><span class="c ok">가능</span> <span class="d">09-02 변경</span></td></tr>
+<tr><td><input type="checkbox" aria-label="krsel-db-007 선택"></td><th scope="row" style="color: #8b9bb4">krsel-db-007<div class="d m">192.0.2.57</div></th><td class="d">한국 본사</td><td class="d">vc-krsel-01</td><td class="d">VM · Linux</td><td class="d">가입됨</td><td class="d">게스트 작업</td><td><span class="c of">직접 뺌</span></td></tr>
+<tr><td><input type="checkbox" checked aria-label="krsel-bm-031 선택"></td><th scope="row">krsel-bm-031<div class="d m">192.0.2.231</div></th><td>한국 본사</td><td class="d">— (물리)</td><td>물리 · Linux</td><td>가입 안 됨</td><td>SSH</td><td><span class="c ok">가능</span> <span class="d">기록 없음</span></td></tr>
+<tr><td><input type="checkbox" checked aria-label="plwaw-db-003 선택"></td><th scope="row">plwaw-db-003<div class="d m">198.51.100.3</div></th><td>폴란드</td><td>vc-plwaw-01</td><td>VM · Linux</td><td>가입됨 <span class="c wa">추정</span></td><td>게스트 작업(엣지)</td><td><span class="c ok">가능</span> <span class="d">09-03 변경</span></td></tr>
+<tr><td><input type="checkbox" disabled aria-label="plwaw-app-019 선택 불가"></td><th scope="row" style="color: #8b9bb4">plwaw-app-019<div class="d m">198.51.100.19</div></th><td class="d">폴란드</td><td class="d">vc-plwaw-01</td><td class="d">VM · Linux</td><td class="d">모름</td><td class="d">—</td><td><span class="c wa">경로 없음</span> <span class="d">Tools 꺼짐 · SSH 계정 없음</span></td></tr>
+<tr><td><input type="checkbox" checked aria-label="usnyc-etl-004 선택"></td><th scope="row">usnyc-etl-004<div class="d m">203.0.113.4</div></th><td>미국 동부</td><td>vc-usnyc-01</td><td>VM · Linux</td><td>가입됨 <span class="d" style="font-size: 12px">AD 목록</span></td><td>게스트 작업(엣지)</td><td><span class="c ok">가능</span> <span class="d">09-03 변경</span></td></tr>
 </tbody>
 </table>
 </div>
 <div class="d" style="font-size: 12px">1,960대 중 7대 표시 · 표 머리를 누르면 정렬됩니다. ‘경로 없음’ 은 선택할 수 없고 수량에 따로 셉니다.</div>
 <div class="p" style="display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; background: #111726">
-<div style="flex: 1 1 320px; min-width: 0"><span style="font-weight: 700">이번 회차 대상 1,954대</span> <span class="d">— 법인 3곳 · VM Linux 1,806 · 물리 Linux 148. 실행 시작 때의 목록으로 고정됩니다(나중에 생긴 서버는 들어가지 않음).</span></div>
+<div style="flex: 1 1 320px; min-width: 0"><span style="font-weight: 700">이번 회차 대상 1,954대</span> <span class="d">— 법인 3곳 · VM Linux 1,806 · 물리 Linux 148 · AD 가입 1,099 · 미가입 710 · 모름 145. 실행 시작 때의 목록으로 고정됩니다(나중에 생긴 서버는 들어가지 않음).</span></div>
 <button class="b">선택 저장(묶음 이름)</button><button class="b bp">다음 — 기존 후보 · 새 규칙</button>
 </div>
 </div>
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1060}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }
