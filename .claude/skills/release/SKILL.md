@@ -47,6 +47,9 @@ scripts/release.sh <version> "<제목>" --pyportal "<pyportal 한줄 요약>"
 - 권장: main 에 `v<버전>` 태그 push → CI 가 main 기준으로 빌드·게시.
 - 태그 push 가 막히면: release.yml 을 **main 기준 workflow_dispatch** 로 실행
   (버전은 태그명이 아니라 package.json 에서 읽으므로 동일 동작).
+- 실행 모양(v3.87.5~): `release-preflight`(서명 사전 점검) → `unit-tests` 3분할(ci.yml server-tests 와 같은 명령) → `build-and-publish`.
+  12-15 실측: 시험을 한 잡에서 통째로 돌리던 예전 모양은 러너가 느려진 뒤 시험만 65분을 넘겨 잡 시한 90분 안에 빌드 · 게시가 들어가기 어려웠다(run 49444696256).
+  진행을 볼 때는 잡별로(`gh api repos/<o>/<r>/actions/runs/<id>/jobs`) — 시험 샤드가 하나라도 실패하면 게시 잡은 건너뛴다(게시 안 됨).
 
 ## 5) 확인
 `versions.json` 의 `latest` 가 새 버전으로 바뀌는지 확인:
