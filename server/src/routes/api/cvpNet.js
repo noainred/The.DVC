@@ -30,7 +30,7 @@ import { reclaimCandidatesAsync, exhaustForecast, saturationForecastAsync, IDLE_
 import { opticTrendsAsync, opticInventory, deviceRxLimits, TREND_DAYS, TREND_MIN_DAYS } from '../../cvp/opticstrend.js';
 import { HORIZON_DAYS } from '../../cvp/trend.js';
 import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';   // v3.42: 무거운 조회 동시 상한 + 같은 조회 합류(3회차 다시 설계)
-import { buildTopology, switchIndex, uplinkPortsOf, hostPortsOf, lldpPortSetsAsync, normPort, shortOf } from '../../cvp/topology.js';
+import { buildTopology, switchIndex, uplinkPortsOf, hostPortsOf, lldpPortSetsAsync, normPort, shortOf, liftChannels } from '../../cvp/topology.js';
 import { parseQuery, subjectsOf, placeRows, MANY_MACS } from '../../cvp/locate.js';
 import { snapshotBody, diffSnapshots } from '../../cvp/snapdiff.js';
 import { complianceFleet } from '../../cvp/compliance.js';     // v3.41 ③
@@ -63,7 +63,7 @@ const dcList = () => { try { return listDatacenters().map((d) => ({ id: String(d
  *  · 같은 조건의 요청이 겹치면 진행 중인 결과를 함께 쓴다(값은 요청마다 새로 읽는다 — 기억하지 않는다).
  */
 const _baseFlight = new Map();
-function baseOf(opts = {}) {
+export function baseOf(opts = {}) {
   const k = `${opts.cvpId || ''}\u0000${opts.withPorts !== false}`;
   if (_baseFlight.has(k)) return _baseFlight.get(k);
   const p = baseOfInner(opts).finally(() => _baseFlight.delete(k));
@@ -100,7 +100,7 @@ const unknownCvp = (id) => id && !listServers().some((x) => String(x.id) === id)
 const LOCATE_DEVS_MAX = 1000;
 
 /** 가상화 호스트 짧은 이름 집합(LLDP 이웃이 ESXi 인 포트 판정). */
-const hostNamesOf = (snap) => new Set((snap.hosts || []).map((h) => shortOf(h?.name || '')).filter((n) => n.length >= 3));
+export const hostNamesOf = (snap) => new Set((snap.hosts || []).map((h) => shortOf(h?.name || '')).filter((n) => n.length >= 3));
 
 /**
  * ① 위치 찾기 계산(라우트 · ⑭ 경로 추적이 같이 쓴다 — v3.62 에서 라우트 안 함수를 밖으로 옮겼다 · 동작 같음).
@@ -151,12 +151,7 @@ export async function locateCompute(q, hx) {
   if (ans.size) {
     const pr = await cdb.portRowsOf(b.devices.filter((d) => ans.has(devKey(d.agent, d.cvpId, d.key))), { limit: 400_000 });
     hx.check();
-    for (const r of pr.rows || []) {
-      if (!r.lag) continue;
-      const dk = devKey(r.agent, r.cvpId, r.key); const np = normPort(r.port); const po = normPort(r.lag);
-      if (hostPorts.get(dk)?.has(np)) hostPorts.get(dk).add(po);
-      if (ups.get(dk)?.has(np)) ups.get(dk).add(po);
-    }
+    liftChannels(pr.rows || [], [hostPorts, ups]);   // 판정 하나(topology.js — 통신 경로 점검 법인 현황도 같이 쓴다)
   }
   const placed = placeRows({ fdb: fdbRows, ep: epRows, uplinks: ups, macCount, hostPorts });
   const corp = new Map(b.devices.map((d) => [devKey(d.agent, d.cvpId, d.key), d.corpName]));

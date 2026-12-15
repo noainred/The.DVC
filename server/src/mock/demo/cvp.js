@@ -260,10 +260,16 @@ export function demoCvpEvents(srv, specs, now = Date.now()) {
  * 폴러가 mock 일 때 collectCvp 대신 부른다 — 같은 모양의 결과(`demo:true`).
  * @param {object} srv  @param {{now?:number, optics?:object}} o
  */
+/** v3.88(통신 경로 점검 덮음): 데모 수집 직전 시각(CVP 마다) — 합성 표본에도 덮은 시간(spanMs)을 단다(실수집은 portDelta 가 준다 · 데모는 applyDeltas 를 건너뛴다). */
+const _demoLastAt = new Map();
 export async function demoCvpCollect(srv, { now = Date.now(), optics = {} } = {}) {
   const P = await import('../../cvp/parse.js');
   const specs = demoSwitchSpecs(srv);
   const devices = specs.map((sw) => demoCvpDevice(sw, now, { optics, P }));
+  // 덮은 시간 = 직전 데모 수집 → 이번(첫 수집은 모름 — 실수집의 첫 표본과 같다) · 점검 A4 관찰: 데모 최근 행이 늘 '추정' 경로를 탔다
+  const prevAt = _demoLastAt.get(srv.id); _demoLastAt.set(srv.id, now);
+  const span = prevAt != null && now > prevAt ? now - prevAt : null;
+  for (const d of devices) for (const p of Array.isArray(d.ports) ? d.ports : []) if (p && p.oper === 'up') p.spanMs = span;
   await demoL2(srv, devices, now);   // v2.924(SAN·CVP 설계 B-②) — LLDP 이웃 · MAC 테이블(데모 호스트 이름 · VM MAC)
   await demoL3(srv, devices, now);   // v3.62 ⑭ — 인터페이스 IP · 경로 표 · ARP(경로 추적 데모)
   const idx = Number(String(srv?.id || '').replace(/\D+/g, '')) || 1;
@@ -482,11 +488,13 @@ async function backfillCvp(servers, now = Date.now()) {
       await yieldTurn();   // 장비마다 양보 — 백필 배열을 만드는 동안 이벤트 루프를 오래 잡지 않게
       const all = portNames(sw.layout).map((p, k) => ({ p, k }));
       const pick = [...all.filter((x) => x.p.speedBps >= 100e9).slice(0, 6), ...all.filter((x) => x.p.speedBps < 100e9).slice(0, 8)];
-      for (const t of times) {
+      for (let ti = 0; ti < times.length; ti++) {
+        const t = times[ti];
+        const span = ti > 0 ? t - times[ti - 1] : null;   // v3.88: 덮은 시간(직전 백필 시각 → 이 시각) — 첫 칸은 모름
         for (const { p, k } of pick) {
           const v = portOf(sw, p, k, t, 'now');
           if (v.oper !== 'up') continue;
-          rows.push([srv.id, sw.key, v.name, t, v.inBps, v.outBps, v.inUtil, v.outUtil, v.inErr, v.outErr, v.inDrop, v.outDrop]);
+          rows.push([srv.id, sw.key, v.name, t, v.inBps, v.outBps, v.inUtil, v.outUtil, v.inErr, v.outErr, v.inDrop, v.outDrop, span]);
         }
       }
       for (let t = now - 7 * 24 * HOUR; t < now - 20 * 60_000; t += 30 * 60_000) {

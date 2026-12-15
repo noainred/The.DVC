@@ -14,7 +14,7 @@ import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';   // v3.42: 무거
 import { createYielder } from '../../util/timeSlice.js';
 import { isDemoGuest } from '../../auth/demoGuest.js';
 import { requireRole, requirePerm } from '../../auth/auth.js';
-import { isAdminReq, maskPollerStatus, scrubHosts } from '../../auth/addressMask.js';
+import { isAdminReq, maskPollerStatus, scrubHosts, isWholeAddress } from '../../auth/addressMask.js';
 import { logAudit } from '../../audit.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
 import { knownAgentNames } from '../../central/knownAgents.js';
@@ -238,7 +238,8 @@ export { isMacString, macHex } from '../../util/macShape.js';
 // v3.65: 비관리자 검색은 MAC 모양 장비 키(시리얼 없는 장비) · MAC 모양 이름과 맞춰 보지 않는다 — 응답에서 가려도 'MAC 일부로 검색 → 그 장비가 걸림' 으로
 //   MAC 을 알아낼 수 있다(cvp/keyMask.js — 비관리자 응답의 MAC 모양 글자는 전부 가린다).
 const searchKeyOf = (d, admin) => (admin || !hasMac(d.key) ? [d.key] : []);
-const searchNameOf = (d, admin) => (admin || !hasMac(d.hostname) ? d.hostname : '');
+// v3.88 점검 B4-4: 이름이 곧 주소인 장비는 비관리자 응답에서 이름을 가리므로 그 이름으로 찾게 두면 주소 오라클이 된다(건수로 맞춰 본다) — MAC 모양과 같이 대조에서 뺀다
+const searchNameOf = (d, admin) => (admin || (!hasMac(d.hostname) && !isWholeAddress(d.hostname)) ? d.hostname : '');
 const searchSerialOf = (d, admin) => (admin || !hasMac(d.serial) ? d.serial : '');   // 반증 6차 X2 — MAC 모양 시리얼도(건수로 한 글자씩 맞춰 볼 수 있었다)
 export function maskMacText(v) {
   if (typeof v !== 'string' || !v) return v;

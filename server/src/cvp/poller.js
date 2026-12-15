@@ -117,9 +117,9 @@ export function applyDeltas(cvpId, dev, intervalMs, prevMap = _prevCounters, sla
   for (const p of dev.ports) {
     const k = `${cvpId}|${dev.key}|${p.name}`;
     const c = dev.counters instanceof Map ? dev.counters.get(p.name) : null;
-    if (!c || at == null) { Object.assign(p, { inBps: null, outBps: null, inUtil: null, outUtil: null, inErr: null, outErr: null, inDrop: null, outDrop: null }); continue; }
+    if (!c || at == null) { Object.assign(p, { inBps: null, outBps: null, inUtil: null, outUtil: null, inErr: null, outErr: null, inDrop: null, outDrop: null, spanMs: null }); continue; }
     const d = portDelta(prevMap.get(k) || null, { at, c }, p.speedBps, intervalMs, slackMs);
-    Object.assign(p, { inBps: d.inBps, outBps: d.outBps, inUtil: d.inUtil, outUtil: d.outUtil, inErr: d.inErr, outErr: d.outErr, inDrop: d.inDrop, outDrop: d.outDrop });
+    Object.assign(p, { inBps: d.inBps, outBps: d.outBps, inUtil: d.inUtil, outUtil: d.outUtil, inErr: d.inErr, outErr: d.outErr, inDrop: d.inDrop, outDrop: d.outDrop, spanMs: d.spanMs });
     prevMap.set(k, { at, c });
   }
 }
