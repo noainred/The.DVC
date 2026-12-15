@@ -178,16 +178,24 @@ export async function testVmGuest(c, vmMoref, creds, { isWindows = false, timeou
   // 1) 로그인(자격증명) 검증 — 게스트에 아무것도 실행하지 않고 인증만 확인.
   try {
     tlog(tr, `SOAP ValidateCredentialsInGuest (계정=${creds.username}${creds.password ? '' : ' · 비번없음(passwordless)'}) — 인증만 확인(명령 실행 X)`);
-    if (authManager) await validateGuestCreds(c, vmMoref, creds, { authManager });
-    out.login = true;
-    tlog(tr, `✓ 로그인 성공`);
-  } catch (e) { tlog(tr, `✗ 로그인 실패: ${cleanGuestError(e.message)}`); out.error = cleanGuestError(e.message); return out; }
+    // 14회차 R14-M3: 확인 호출이 없는 오래된 vCenter(GuestAuthManager 모름)는 '로그인 성공' 을 미리 말하지 않는다 — 읽기 단계가 계정을 받아들였을 때만 login(장부의 통함과 같은 근거)
+    if (authManager) { await validateGuestCreds(c, vmMoref, creds, { authManager }); out.login = true; tlog(tr, `✓ 로그인 성공`); }
+    else tlog(tr, 'GuestAuthManager 를 모름 — 로그인은 읽기 단계에서 확인합니다');
+  } catch (e) {
+    tlog(tr, `✗ 로그인 실패: ${cleanGuestError(e.message)}`); out.error = cleanGuestError(e.message);
+    if (isGuestLoginFault(e) || e?.authFailed === true) out.authFailed = true;   // 14회차: 계정 거부(장부의 거부) — 다른 오류(Tools · 시한)와 가른다
+    return out;
+  }
   // 2) 데이터 읽기 — nvidia-smi 실행 후 파싱. 실패 시 구체 사유(stderr/다운로드)를 그대로 표시.
   try {
     const r = await collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs, dlHosts, trace: tr });
+    out.login = true;   // 게스트가 계정을 받아들였다(결과가 왔다)
     if (r && r.utilPct != null) { out.read = true; out.sample = { gpus: r.count, utilPct: r.utilPct, utilNA: !!r.utilNA, utilPartial: r.utilPartial || 0, memUsedPct: r.memUsedPct, migEnabled: r.migEnabled || 0 }; tlog(tr, `✓ 읽기 성공 — GPU ${r.count}개, 사용률 ${r.utilNA ? 'N/A(MIG 모드)' : r.utilPct + '%'}${r.utilPartial ? ` (${r.count}개 중 ${r.count - r.utilPartial}개 기준 — MIG ${r.utilPartial}개 제외)` : ''}`); }
     else { out.error = 'nvidia-smi 출력 없음 — 게스트에 NVIDIA 드라이버/nvidia-smi 확인'; tlog(tr, `✗ ${out.error}`); }
-  } catch (e) { out.error = e.guestDiag ? e.message : cleanGuestError(e.message); tlog(tr, `✗ 읽기 실패: ${out.error}`); }
+  } catch (e) {
+    out.error = e.guestDiag ? e.message : cleanGuestError(e.message); tlog(tr, `✗ 읽기 실패: ${out.error}`);
+    if (!out.login) { if (guestLogonAccepted(e)) out.login = true; else if (isGuestLoginFault(e) || e?.authFailed === true) out.authFailed = true; }   // 확인 호출이 없던 경우만
+  }
   return out;
 }
 

@@ -22,6 +22,10 @@ describe('gpuGuestAcctText', () => {
     expect(t[0]).toMatch(/이 vCenter 의 수집을 멈췄습니다/);
     expect(t[1]).toMatch(/그 계정을 끊었습니다/);
     expect(t[1]).toMatch(/심층 검색/);
+    // 14회차: 장부를 쓰는 도구 일곱(게스트 테스트 · 게스트 계정 추가) · 장부는 그 포탈(중앙 또는 그 엣지) 안의 것
+    expect(t[1]).toMatch(/게스트 테스트 · 게스트 계정 추가/);
+    expect(t[1]).toMatch(/중앙 또는 그 엣지/);
+    expect(t[1]).not.toMatch(/포탈 전체가/);
     expect(t[2]).toMatch(/VM 7대의 수집을 건너뛰었습니다/);
     expect(t[2]).toMatch(/실패가 아닙니다/);
     expect(t[3]).toMatch(/VM 2대/);

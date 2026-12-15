@@ -3,7 +3,7 @@
 설계 `docs/design/os-security/README.md`(§5-14 · §8 결정 2~42). 재현 · 이유는 §5-14 '회차 멈춤' · '디버깅 회차'.
 1차 범위(결정 35): 높음 18항목 · 이 포탈이 직접 수집하는 vCenter 의 VM(엣지 위임 · 베어메탈 · 메일 · 엑셀 · 침해 흔적은 다음 판).
 상세 · 옮긴 원문 · 회차 반영(10회차~)은 `docs/rules/ossec.md`.
-회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378,Dbg{1~13}{S,I,R},Dbg13M}.test.js` · `web/src/views/tools/osSecurity{Text,State,ToolSweep}.test.js`.
+회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378,Dbg{1~13}{S,I,R},Dbg13M,Dbg14R}.test.js` · `web/src/views/tools/osSecurity{Text,State,ToolSweep}.test.js`.
 
 ## 두 프로세스(결정 42 '나')
 - 해석 · 판정 · 저장 · 집계는 보안 서비스(`service/`)만. 포탈은 원문을 `ingest` 로 넘길 뿐 · `ossec.db` 를 열지 않는다(client.js). 서비스는 계정 저장소를 import 하지 않는다(시험 ⑥).
@@ -41,7 +41,7 @@
   자동 재시도 예외는 그것과 세션 끊긴 vCenter 의 다시 로그인 한 번(D4)뿐 · 계정 전체 끊김은 돌 예정 vCenter 전부(D5) · 기록 id 에 비밀번호 파생 값 금지.
   12회차(결정): 계정 키마다 프로세스에 장부 하나(LEDGER — 세 도구 · 모든 실행) · 실행은 손잡이(실행 문 · 세션 공급자 · close) · vCenter 멈춤은 서로 다른 VM 수 ·
   계정 판정은 거부 로그온마다 · 거부 상한 포탈 전체 4(+ 확인 ≤ 2 · 결정 '4 유지') · 대상 준비 공용(`isSystemVm` · `guestCredsOf` · `shuffleTargets` · `vmStopOf`) — 상세 `docs/rules/ossec.md`.
-  13회차: 확인 후보는 통함 뒤 거부 없는 VM · 거부 뒤 장부 안 수 불변(cap) · 끊김 동안 장부 문 1 · 심층 검색 · GPU 게스트 수집도 같은 장부.
+  13회차: 확인 후보는 통함 뒤 거부 없는 VM · 거부 뒤 장부 안 수 불변(cap) · 끊김 동안 장부 문 1 · 도구 일곱이 한 장부(14회차 · ossec.md).
 - 회차 도중 다시 읽기: 등록부는 vCenter 시작 때 + 도는 동안 60초마다(없음 · 끔 · 위임 · 점검중이면 로그인 · 결과 없음 — `vcChanged`) · 게스트 계정 설정은 vCenter 시작 · 거부 · `GSET_REFRESH_MS` 마다(`credsNow`) ·
   못 읽으면 '계정 없음' 을 넣지 않음(`credsUnread`).
 - 주기: 켠 시각 뒤의 슬롯만 · 놓친 슬롯은 3시간(CATCHUP_MS) 안 · 슬롯은 포탈 시각(`util/dayKey.js DAY_OFFSET_MIN`) · 끊긴 회차(`runs.cut` — 재시작 · 업그레이드 · `halted`)는 같은 슬롯을 한 번 더(최대 두 번).

@@ -1138,7 +1138,8 @@ test('쓸어보기 — 다섯 도구의 통함에 VM id(후보는 사실) · 심
   const src = (rel) => stripComments(fs.readFileSync(new URL(rel, import.meta.url), 'utf8'));
   const files = { runner: src('../src/ossec/runner.js'), oss: src('../src/inventory/osScanner.js'), gs: src('../src/security/guestScanScheduler.js'), deep: src('../src/search/deepSearch.js'), gpu: src('../src/gpu/poller.js') };
   for (const [n, s] of Object.entries(files)) {
-    const calls = [...s.matchAll(/acct\.succeed\([^;]*?\{([^}]*)\}\)/g)];
+    // 14회차 R14-L2: GPU 게스트 수집은 게스트 작업으로 받아들인 VM 만 후보로(`gAcc ? { … vmId } : null` — SSH 로만 통한 VM 은 후보 없음)
+    const calls = [...s.matchAll(/acct\.succeed\([^;]*?\{([^}]*)\}(?:\)| : null\))/g)];
     assert.ok(calls.length >= 1, `${n}: acct.succeed 호출`);
     for (const m of calls) assert.match(m[1], /\bvmId:/, `${n}: 통함에 vmId — ${m[0].slice(0, 120)}`);
   }

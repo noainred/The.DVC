@@ -72,7 +72,8 @@ test('prune 스로틀은 기동 첫 틱에 참이 되지 않는다 — `% N === 
 test('GPU SSH 수집 — IP 당 예산이 세션을 실제로 끊고(withDeadline + signal) 명령은 남은 예산으로만 돈다(v2.417 규약, v2.583 수정)', async () => {
   const s = stripComments(fs.readFileSync(path.join(SRC, 'gpu/sshCollect.js'), 'utf8'));
   assert.match(s, /withDeadline\(perIpBudget, \(signal\) => withSsh\(/);
-  assert.match(s, /readyTimeout: Math\.max\(5_000, timeoutMs\), signal \}/);
+  // 14회차(R14-M2): signal 뒤에 singlePasswordAttempt 등 옵션이 붙는다 — 뜻(세션 시한 signal 을 넘김)은 같다
+  assert.match(s, /readyTimeout: Math\.max\(5_000, timeoutMs\), signal(?: \}|,)/);
   assert.match(s, /sh\.exec\(cmd, left\)/, '명령마다 기본 60초가 아니라 남은 예산');
   // 물리 GPU 탐지도 같은 규약(검증 에이전트 권고)
   const det = s.slice(s.indexOf('export async function detectPhysicalGpu'), s.indexOf('export async function testVmGuestSsh'));
