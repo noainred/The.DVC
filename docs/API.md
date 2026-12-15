@@ -22,11 +22,11 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1750개** |
+| 엔드포인트 | **1756개** |
 | 마운트 그룹 | 15개 |
-| 라우트 파일 | 176개 |
-| GET | 926개 |
-| POST | 559개 |
+| 라우트 파일 | 177개 |
+| GET | 930개 |
+| POST | 561개 |
 | PUT | 174개 |
 | PATCH | 3개 |
 | DELETE | 88개 |
@@ -37,7 +37,7 @@
 | [`/api/collector`](#apicollector) | 35 | 엣지(수집 서버)가 **자기 데이터를 내주는** 경로. 수집 토큰(`X-Collector-Token`) 게이트이고 사용자 세션을 타지 않는다. |
 | [`/api/capacity`](#apicapacity) | 3 | 리소스 적정성 진단. 라우터가 스스로 `adminOnly` 를 건다. |
 | [`/api/insights`](#apiinsights) | 19 | FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePerm('insights')`. |
-| [`/api/central`](#apicentral) | 78 | 엣지 → 중앙 **push·pull** 경로. 개별/공유 중앙 토큰 게이트이며 라우터 미들웨어가 토큰↔agent 일치를 강제한다. |
+| [`/api/central`](#apicentral) | 80 | 엣지 → 중앙 **push·pull** 경로. 개별/공유 중앙 토큰 게이트이며 라우터 미들웨어가 토큰↔agent 일치를 강제한다. |
 | [`/api/upgrade`](#apiupgrade) | 10 | 자동 업그레이드 제어(번들 수신·적용). |
 | [`/api/remote`](#apiremote) | 20 | 원격 접속(HAProxy/SSH/RDP 중계). |
 | [`/api/svcmon`](#apisvcmon) | 70 | 성능점검(서비스 모니터링). 마운트에서 `requirePerm('svcmon')` — v2.506 에 추가된 게이트다. |
@@ -46,7 +46,7 @@
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
 | [`/api/v1`](#apiv1) | 21 | **외부 포탈용 공개 조회 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증하고 조회 전용이다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
-| [`/api`](#api) | 1062 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
+| [`/api`](#api) | 1066 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
 | [`/dl`](#dl) | 2 | 중앙 업그레이드 소스(`versions.json` + 번들). **공개**다. |
 
 ---
@@ -145,7 +145,7 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 
 | 메서드 | 경로 | 게이트(공통 제외) | 소스 |
 |---|---|---|---|
-| POST | `/agent-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:239](../server/src/routes/central/opsRoutes.js#L239) |
+| POST | `/agent-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:266](../server/src/routes/central/opsRoutes.js#L266) |
 | GET | `/assignment` | `requireCentral` | [server/src/routes/central.js:500](../server/src/routes/central.js#L500) |
 | GET | `/bareos-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:180](../server/src/routes/central/opsRoutes.js#L180) |
 | POST | `/bareos-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:202](../server/src/routes/central/opsRoutes.js#L202) |
@@ -153,12 +153,12 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/bm-folders` | `requireCentral` | [server/src/routes/central/storageRoutes.js:300](../server/src/routes/central/storageRoutes.js#L300) |
 | GET | `/bm-maint` | `requireCentral` | [server/src/routes/central/storageRoutes.js:283](../server/src/routes/central/storageRoutes.js#L283) |
 | GET | `/bm-onboard` | `requireCentral` | [server/src/routes/central/storageRoutes.js:262](../server/src/routes/central/storageRoutes.js#L262) |
-| GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:351](../server/src/routes/central/opsRoutes.js#L351) |
-| POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:356](../server/src/routes/central/opsRoutes.js#L356) |
+| GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:378](../server/src/routes/central/opsRoutes.js#L378) |
+| POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:383](../server/src/routes/central/opsRoutes.js#L383) |
 | GET | `/bmusage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:237](../server/src/routes/central/storageRoutes.js#L237) |
 | POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:661](../server/src/routes/central.js#L661) |
-| GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:302](../server/src/routes/central/opsRoutes.js#L302) |
-| POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:307](../server/src/routes/central/opsRoutes.js#L307) |
+| GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:329](../server/src/routes/central/opsRoutes.js#L329) |
+| POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:334](../server/src/routes/central/opsRoutes.js#L334) |
 | POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1418](../server/src/routes/central.js#L1418) |
 | GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1516](../server/src/routes/central.js#L1516) |
 | POST | `/cvp-cfg` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:82](../server/src/routes/central/cvpIsiduRoutes.js#L82) |
@@ -175,28 +175,30 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:1828](../server/src/routes/central.js#L1828) |
 | POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1745](../server/src/routes/central.js#L1745) |
 | POST | `/guest-disk` | `requireCentral` | [server/src/routes/central.js:1160](../server/src/routes/central.js#L1160) |
-| GET | `/health-probe` | `requireCentral` | [server/src/routes/central/opsRoutes.js:474](../server/src/routes/central/opsRoutes.js#L474) |
+| GET | `/health-probe` | `requireCentral` | [server/src/routes/central/opsRoutes.js:501](../server/src/routes/central/opsRoutes.js#L501) |
 | GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1665](../server/src/routes/central.js#L1665) |
 | POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1675](../server/src/routes/central.js#L1675) |
 | POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1687](../server/src/routes/central.js#L1687) |
 | POST | `/inv-live` | `requireCentral` | [server/src/routes/central.js:1236](../server/src/routes/central.js#L1236) |
 | POST | `/inventory` | `requireCentral` | [server/src/routes/central.js:1009](../server/src/routes/central.js#L1009) |
-| GET | `/ip-scan-assignment` | `requireCentral` | [server/src/routes/central/opsRoutes.js:380](../server/src/routes/central/opsRoutes.js#L380) |
-| POST | `/ip-scan-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:399](../server/src/routes/central/opsRoutes.js#L399) |
+| GET | `/ip-scan-assignment` | `requireCentral` | [server/src/routes/central/opsRoutes.js:407](../server/src/routes/central/opsRoutes.js#L407) |
+| POST | `/ip-scan-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:426](../server/src/routes/central/opsRoutes.js#L426) |
 | GET | `/isidu-config` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:270](../server/src/routes/central/cvpIsiduRoutes.js#L270) |
 | POST | `/isidu-data` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:292](../server/src/routes/central/cvpIsiduRoutes.js#L292) |
-| POST | `/link-check` | `requireCentral` | [server/src/routes/central/opsRoutes.js:488](../server/src/routes/central/opsRoutes.js#L488) |
-| GET | `/link-check-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:519](../server/src/routes/central/opsRoutes.js#L519) |
-| GET | `/log-queries` | `requireCentral` | [server/src/routes/central/opsRoutes.js:274](../server/src/routes/central/opsRoutes.js#L274) |
-| POST | `/log-query-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:282](../server/src/routes/central/opsRoutes.js#L282) |
+| POST | `/link-check` | `requireCentral` | [server/src/routes/central/opsRoutes.js:515](../server/src/routes/central/opsRoutes.js#L515) |
+| GET | `/link-check-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:546](../server/src/routes/central/opsRoutes.js#L546) |
+| GET | `/log-queries` | `requireCentral` | [server/src/routes/central/opsRoutes.js:301](../server/src/routes/central/opsRoutes.js#L301) |
+| POST | `/log-query-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:309](../server/src/routes/central/opsRoutes.js#L309) |
+| POST | `/onefs-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:229](../server/src/routes/central/opsRoutes.js#L229) |
+| GET | `/onefs-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:221](../server/src/routes/central/opsRoutes.js#L221) |
 | POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1553](../server/src/routes/central.js#L1553) |
 | GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1542](../server/src/routes/central.js#L1542) |
 | POST | `/part-faults` | `requireCentral` | [server/src/routes/central/storageRoutes.js:121](../server/src/routes/central/storageRoutes.js#L121) |
 | GET | `/partfault-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:226](../server/src/routes/central/storageRoutes.js#L226) |
 | GET | `/pdu-config` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:39](../server/src/routes/central/pduSanRoutes.js#L39) |
 | POST | `/pdu-data` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:70](../server/src/routes/central/pduSanRoutes.js#L70) |
-| GET | `/ping-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:212](../server/src/routes/central/opsRoutes.js#L212) |
-| POST | `/ping-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:220](../server/src/routes/central/opsRoutes.js#L220) |
+| GET | `/ping-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:239](../server/src/routes/central/opsRoutes.js#L239) |
+| POST | `/ping-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:247](../server/src/routes/central/opsRoutes.js#L247) |
 | POST | `/register-collector` | `requireCentral` | [server/src/routes/central.js:513](../server/src/routes/central.js#L513) |
 | POST | `/result` | `requireCentral` | [server/src/routes/central.js:595](../server/src/routes/central.js#L595) |
 | POST | `/rma-credential` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:307](../server/src/routes/central/pduSanRoutes.js#L307) |
@@ -209,8 +211,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/sanswitch-test-result` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:200](../server/src/routes/central/pduSanRoutes.js#L200) |
 | GET | `/storage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:91](../server/src/routes/central/storageRoutes.js#L91) |
 | POST | `/storage-data` | `requireCentral` | [server/src/routes/central/storageRoutes.js:316](../server/src/routes/central/storageRoutes.js#L316) |
-| POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:583](../server/src/routes/central/opsRoutes.js#L583) |
-| GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:564](../server/src/routes/central/opsRoutes.js#L564) |
+| POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:610](../server/src/routes/central/opsRoutes.js#L610) |
+| GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:591](../server/src/routes/central/opsRoutes.js#L591) |
 | GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:704](../server/src/routes/central.js#L704) |
 | POST | `/svcmon-config-ack` | `requireCentral` | [server/src/routes/central.js:721](../server/src/routes/central.js#L721) |
 | POST | `/svcmon-report` | `requireCentral` | [server/src/routes/central.js:619](../server/src/routes/central.js#L619) |
@@ -219,8 +221,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/veeam-data` | `requireCentral` | [server/src/routes/central/opsRoutes.js:114](../server/src/routes/central/opsRoutes.js#L114) |
 | GET | `/veeam-run-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:160](../server/src/routes/central/opsRoutes.js#L160) |
 | POST | `/veeam-run-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:170](../server/src/routes/central/opsRoutes.js#L170) |
-| POST | `/vm-clone-report` | `requireCentral` | [server/src/routes/central/opsRoutes.js:338](../server/src/routes/central/opsRoutes.js#L338) |
-| GET | `/vm-clone-sync` | `requireCentral` | [server/src/routes/central/opsRoutes.js:322](../server/src/routes/central/opsRoutes.js#L322) |
+| POST | `/vm-clone-report` | `requireCentral` | [server/src/routes/central/opsRoutes.js:365](../server/src/routes/central/opsRoutes.js#L365) |
+| GET | `/vm-clone-sync` | `requireCentral` | [server/src/routes/central/opsRoutes.js:349](../server/src/routes/central/opsRoutes.js#L349) |
 | POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1358](../server/src/routes/central.js#L1358) |
 | GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1577](../server/src/routes/central.js#L1577) |
 
@@ -1476,6 +1478,10 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/isilon-dirusage/test` | 역할 `admin` · `fullScopeOnly` · `requireSuperAdmin` | [server/src/routes/api/isilonDirUsage.js:310](../server/src/routes/api/isilonDirUsage.js#L310) |
 | GET | `/tools/isilon-dirusage/trend` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonDirUsage.js:180](../server/src/routes/api/isilonDirUsage.js#L180) |
 | GET | `/tools/isilon-dirusage/users` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonDirUsage.js:169](../server/src/routes/api/isilonDirUsage.js#L169) |
+| POST | `/tools/isilon-onefs/:id/change` | 역할 `admin` · `fullScopeOnly` · `requireSuperAdmin` | [server/src/routes/api/isilonOnefs.js:93](../server/src/routes/api/isilonOnefs.js#L93) |
+| GET | `/tools/isilon-onefs/:id/read` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:81](../server/src/routes/api/isilonOnefs.js#L81) |
+| GET | `/tools/isilon-onefs/catalog` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:71](../server/src/routes/api/isilonOnefs.js#L71) |
+| GET | `/tools/isilon-onefs/devices` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:75](../server/src/routes/api/isilonOnefs.js#L75) |
 | GET | `/tools/license-expiry` | 권한 `tools` | [server/src/routes/api/toolsInfo.js:229](../server/src/routes/api/toolsInfo.js#L229) |
 | GET | `/tools/licenses` | 권한 `tools` | [server/src/routes/api/toolsInfo.js:156](../server/src/routes/api/toolsInfo.js#L156) |
 | GET | `/tools/link-check` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/linkCheck.js:55](../server/src/routes/api/linkCheck.js#L55) |
@@ -1928,11 +1934,11 @@ Prometheus/OTel 익스포터(선택 토큰).
 
 | 이름 | 붙은 라우트 | 뜻 |
 |---|---:|---|
-| `fullScopeOnly` | 400 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
+| `fullScopeOnly` | 404 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
 | `fleetOnly` | 227 | **전체 범위 계정만**(v2.607 AUTHZ2607-04·07 — 중앙 IPAM 스캔·중앙 인벤토리·감사 로그처럼 전 법인에 걸친 데이터·동작). 범위 제한 계정은 403. |
 | `textFields` | 132 | 본문 모양 검사(163회차 — `util/coercionTrap.js`): 이름을 준 칸이 객체 · 배열이면 **400**(code `not-text`) — `String()` · `Number()` · `.trim()` 이 던져 500 이던 자리. 권한 게이트가 아니다(빠진 값 · 글자 · 수 · 불리언은 그대로 통과). |
 | `requireSettingsOwner` | 97 | **설정 소유 계정**(`settings-owners.txt`·`SETTINGS_OWNERS`·중앙 배포 admin). admin 이라도 소유자가 아니면 403. 그리고 **소유자이면서 전체 범위(vCenter 제한 없음) 계정만** 통과한다 — 범위가 지정된 소유자는 403(v2.744 AUTHZ-02). 백업 아카이브·중앙 토큰 배달 등 **비밀을 다루는 경로**에 붙는다. |
-| `requireCentral` | 78 | **central 게이트**(v2.613 DEPS2613-09) — 공유 `CENTRAL_TOKEN`·엣지별 개별 토큰이 하나도 설정돼 있지 않으면 404, 토큰이 맞지 않으면 403. 51개 `/api/central/*` 라우트가 같은 미들웨어를 쓴다(예전의 인라인 2줄 게이트 쌍을 하나로). |
+| `requireCentral` | 80 | **central 게이트**(v2.613 DEPS2613-09) — 공유 `CENTRAL_TOKEN`·엣지별 개별 토큰이 하나도 설정돼 있지 않으면 404, 토큰이 맞지 않으면 403. 51개 `/api/central/*` 라우트가 같은 미들웨어를 쓴다(예전의 인라인 2줄 게이트 쌍을 하나로). |
 | `fullRwOnly` | 59 | **조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `fullReadWriteScopeOnlyWith` 의 산물 · SAN 스위치 등록 · 수집 · 설정 변경 라우트). 쓰기 범위만 줄인 관리자도 403. |
 | `reauth` | 44 | 통합 계정 관리의 재인증 — 로컬 OTP 계정은 OTP, OTP 없는 계정은 설정 소유자만. |
 | `csvPerm` | 37 | **CSV 가져오기/내보내기 권한**(`requirePerm('data.csv')` — v2.643). 관리자 이상만(super_admin 항상, admin 은 권한 설정에서 super_admin 이 끌 수 있다). operator·viewer 는 403. |
@@ -1943,7 +1949,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | `guarded` | 19 | 공개 API 전용 래퍼 — 허용 목록 검사 + 스냅샷 준비 + async throw 안전 처리. 미들웨어가 아니라 핸들러를 감싼 것이다. |
 | `fullReadWriteScopeOnlyWith` | 14 | **조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `routes/admin/shared.js` · `auth/scope.js isFullReadWriteScope`). 조회 범위 또는 쓰기 범위(writeVcenters)를 지정한 계정은 403 — 스위치 설정을 바꾸는 라우트(SAN 플로우 모니터)가 쓴다. |
 | `adminDetail` | 14 | **관리자 판본만**(v3.60 CVP 설정 백업 — `routes/api/cvpCfg.js`): `isAdminDetailUser`(역할 admin · 데모 계정 아님)가 아니면 403. 가린 설정 판이라도 규칙이 놓친 값이 있을 수 있어 관리자에게만 보인다. |
-| `requireSuperAdmin` | 13 | **super_admin 전용**(v2.726 좌측 메뉴 배포·철회 · v2.740 아이실론 디렉터리 사용량 수집 대상 설정 — 조회·저장·일괄 변경·연결 시험·메일·SSH 키). 저장 역할이 super_admin 인 계정만(`req.user.superAdmin`). 역할 admin 은 403 `super-admin-only`(`requiredRole: ['super_admin']`). |
+| `requireSuperAdmin` | 14 | **super_admin 전용**(v2.726 좌측 메뉴 배포·철회 · v2.740 아이실론 디렉터리 사용량 수집 대상 설정 — 조회·저장·일괄 변경·연결 시험·메일·SSH 키). 저장 역할이 super_admin 인 계정만(`req.user.superAdmin`). 역할 admin 은 403 `super-admin-only`(`requiredRole: ['super_admin']`). |
 | `express.json` | 12 | 본문 파서(대용량 JSON 한도). ⚠ 게이트가 아니다 — 이 자리에 있는 이유는 **인증보다 먼저 파싱하지 않기 위해** 라우트 단위로 붙였기 때문이다(`util/bigJsonGate.js` 규약). |
 | `fleetReadOnly` | 10 | **전체 범위 계정만**(v2.621 SEC-03 — 폴더 사용량 조회. 응답이 RMA 엣지 IP·호스트명·마운트 경로를 싣는다 · v2.622 SEC-03 — GPU 게스트 엣지 배포 설정·엣지 배포 사용자·수집 진단 조회). 범위 제한 계정은 403. |
 | `issueSettingsFleetOnly` | 10 | **전체 범위 계정만**(v2.871 — 이슈 설정: 자동 할당 규칙 · 알림 · 사람별 메일 주소. 전 법인 공용 설정이다). 범위 제한 계정은 403 · 핸들러가 관리자 판본(데모 제외)을 한 번 더 본다. |

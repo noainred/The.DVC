@@ -80,6 +80,7 @@ import { registerSvcInventory } from './api/svcInventory.js'; // 서비스 인�
 import { registerBmFolders } from './api/bmFolders.js'; // 물리서버 폴더(베어메탈을 법인 › 폴더로 등록 · 찾아 일괄 등록, v2.984)
 import { registerLinkCheck } from './api/linkCheck.js'; // 통신 점검(중앙↔엣지·vCenter·엣지↔엣지, v2.552)
 import { registerXferSpeed } from './api/xferSpeed.js'; // 법인 간 전송 속도(중앙↔엣지 10MB 왕복, v2.735)
+import { registerIsilonOnefs } from './api/isilonOnefs.js'; // 아이실론 OneFS 내장 메뉴(OneFS 웹 화면과 같은 메뉴 · 조회 · 변경, v3.89.0)
 import { registerFocusMon } from './api/focusMon.js'; // 집중 모니터링(v2.976) — 리눅스 서버 최대 20대 실시간 · DB 30일
 import { registerIsilonDirUsage } from './api/isilonDirUsage.js'; // 아이실론 디렉터리 사용량(사용자 폴더 du Top N·추이, v2.736)
 import { registerStorageUsage } from './api/storageUsage.js'; // 스토리지 사용량 보고서(일간·주간·월간 표·비교·예약 메일, v2.789)
@@ -242,6 +243,7 @@ registerLinkCheck(api);
 registerXferSpeed(api);
 registerFocusMon(api);
 registerIsilonDirUsage(api);
+registerIsilonOnefs(api);
 registerStorageUsage(api);
 registerAssetMail(api);
 registerOfflineExport(api);

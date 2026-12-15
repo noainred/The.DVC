@@ -1,9 +1,9 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **789개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **791개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-07)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-13)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -435,7 +435,7 @@
 | `POWER_CURRENT_STALE_MS` | `7200000` |  | collector/state.js, idrac/service.js |
 | `UPGRADE_PUSH_CONCURRENCY` | `4` |  | collector/upgradePush.js |
 
-## 스토리지 수집 (29)
+## 스토리지 수집 (30)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -460,6 +460,7 @@
 | `STORAGE_NODELOAD_KEEP_DAYS` |  |  | storage/db.js, storage/growthSettings.js |
 | `STORAGE_NODELOAD_MS` | `5 * 60_000` |  | storage/intervals.js |
 | `STORAGE_NODELOAD_TIMEOUT_MS` | `60000` |  | storage/nodeLoadPoller.js |
+| `STORAGE_ONEFS_WRITE_TIMEOUT_MS` | `60000` |  | storage/collectors/isilon.js |
 | `STORAGE_POLL_MS` | `60 * 60_000` |  | storage/intervals.js |
 | `STORAGE_POWERSTORE_LIST_LIMIT` | `2000` |  | storage/collectors/powerstore.js |
 | `STORAGE_POWERSTORE_METRICS_INTERVAL` | `'OneDay'` |  | storage/collectors/powerstore.js |
@@ -491,7 +492,7 @@
 | `UPGRADE_TLS_INSECURE` | `기본 적용('true' 로 끄기)` |  | upgrade/upgradeAgent.js |
 | `UPGRADE_VERSIONS_MAX_BYTES` | `1048576` |  | upgrade/versionsDoc.js |
 
-## 엣지 에이전트 (61)
+## 엣지 에이전트 (62)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -518,6 +519,7 @@
 | `AGENT_INVLIVE_PUSH_TIMEOUT_MS` | `180000` |  | agent/invLivePush.js |
 | `AGENT_LINKCHECK` | `''` |  | agent/linkCheckWorker.js |
 | `AGENT_LOGQ_POLL_MS` | `4000` |  | agent/logQueryWorker.js |
+| `AGENT_ONEFS_OP_POLL_MS` | `5000` |  | agent/onefsOpWorker.js |
 | `AGENT_OSSCAN_CHUNK_BYTES` | `700000` |  | agent/osScanPush.js |
 | `AGENT_OSSCAN_CONFIG_PULL_MS` | `600000` |  | agent/osScanConfigPull.js |
 | `AGENT_OSSCAN_PUSH_CHECK_MS` | `120000` |  | agent/osScanPush.js |
@@ -978,4 +980,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 789
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 791
