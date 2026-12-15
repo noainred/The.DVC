@@ -219,9 +219,10 @@ cp "$SCRIPT_DIR/vmware-portal.service" "$STAGE/"
 cp "$SCRIPT_DIR/vmware-portal-rma@.service" "$STAGE/"
 cp "$SCRIPT_DIR/vmware-portal-firewall-cmd" "$STAGE/"   # 보안 잔여 11-27 M-5: install.sh 가 root 소유로 두는 firewall-cmd 인자 검사 래퍼
 cp "$SCRIPT_DIR/vmware-portal-sec.service" "$STAGE/"   # v3.78 OS 보안 점검의 보안 서비스(격리 단위 — install.sh 6-00)
+cp "$SCRIPT_DIR/vmware-portal-collector.service" "$SCRIPT_DIR/local-collector.sh" "$STAGE/"   # 2026-12-16 로컬 수집 프로세스(설계 cpu-stability R3-B)
 cp "$SCRIPT_DIR/portal.env.example" "$STAGE/"
 cp "$SCRIPT_DIR/OFFLINE-INSTALL.md" "$STAGE/README.md"
-chmod +x "$STAGE/install.sh" "$STAGE/uninstall.sh"
+chmod +x "$STAGE/install.sh" "$STAGE/uninstall.sh" "$STAGE/local-collector.sh"
 chmod 0755 "$STAGE/vmware-portal-firewall-cmd"
 echo "${VERSION}" > "$STAGE/VERSION"
 

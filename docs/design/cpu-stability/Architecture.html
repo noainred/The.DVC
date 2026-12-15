@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>CPU 안정성 아키텍처 설계안</title>
+<meta name="claude:search" content="Node 모니터링 포탈 서버의 CPU 사용률 문제에 대한 아키텍처 설계안 문서입니다. 운영 규모 목 데이터로 잰 스레드별 CPU 측정표, 현재 구조와 제안 구조를 비교한 그림, 관측 · 과부하 보호 · 격리의 3층 제안과 릴리스 순서를 읽습니다. 한 쪽짜리 기술 설계 검토 문서입니다.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --fg:#1c1d1f; --mute:#5d6168; --line:#d9dadd; --accent:#0b6bcb; --warn:#b45309; --ok:#1a7f4b; --soft:#eef3fa; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16171a; --card:#1e2024; --fg:#e7e8ea; --mute:#a0a5ad; --line:#34373d; --accent:#6db1ff; --warn:#f0b35a; --ok:#5fd08f; --soft:#1f2a38; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.65 -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 28px 20px 64px; }
+  h1 { font-size: 26px; line-height:1.3; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 40px 0 10px; padding-top: 6px; border-top: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 0 0 6px; }
+  p { margin: 8px 0; }
+  .sub { color: var(--mute); margin: 0 0 18px; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border:1px solid var(--line); border-radius:999px; color:var(--mute); margin-right:6px; }
+  .lead { background: var(--card); border:1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 14px 16px; }
+  .lead li { margin: 4px 0; }
+  ul { padding-left: 20px; margin: 6px 0; }
+  .scroll { overflow-x: auto; }
+  .scroll table { min-width: 660px; }
+  .scroll svg { min-width: 820px; }
+  table { border-collapse: collapse; width: 100%; background: var(--card); border:1px solid var(--line); border-radius: 8px; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--mute); font-weight: 600; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td.n { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+  .grid { display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border:1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+  .card .k { font-size: 12px; color: var(--accent); font-weight: 700; letter-spacing: .02em; }
+  .card ul { font-size: 14px; }
+  .note { color: var(--mute); font-size: 13.5px; }
+  .warn { color: var(--warn); font-weight: 600; }
+  .ok { color: var(--ok); font-weight: 600; }
+  figure { margin: 14px 0 0; background: var(--card); border:1px solid var(--line); border-radius: 8px; padding: 14px; }
+  figure svg { display:block; width:100%; height:auto; color: var(--fg); }
+  figcaption { color: var(--mute); font-size: 13.5px; margin-top: 8px; }
+  code { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--card); border:1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x:auto; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 8px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>CPU 안정성 아키텍처 설계안</h1>
+  <p class="sub"><span class="tag">컨펌 전 · 구현 없음</span><span class="tag">v2.914.0 기준</span><span class="tag">2026-12-16</span> 요청 — “node 프로세스 한 개의 CPU 사용률이 많이 높아. 전체적인 아키텍처 개선을 통해 안전성을 높여줘”</p>
+
+  <div class="lead">
+    <strong>먼저 결론</strong>
+    <ul>
+      <li>운영 규모의 목 데이터로는 <strong>CPU 가 높아지지 않습니다</strong>(유휴 3.2% · 사용자 40명 폴링 9.8% — 한 코어 기준). 화면 폴링과 폴러 기본 틱은 원인 후보에서 뒤로 갑니다.</li>
+      <li>운영에서 CPU 를 쓰는 함수가 무엇인지는 <strong>이 자리에서 확정하지 못했습니다</strong>. 목 모드가 돌리지 않는 경로(실제 vCenter 수집 · 엣지 push 수신 · 실장비 폴러 · 큰 DB 의 동기 조회 · GC) 중 하나입니다.</li>
+      <li>포탈의 성능 측정 화면에는 <strong>프로세스 CPU · 스레드별 CPU · CPU 프로파일이 없습니다</strong>. 그래서 “CPU 가 높다” 가 원인으로 이어지지 않습니다.</li>
+      <li>제안은 3층입니다 — <strong>① 보이게 한다</strong> → <strong>② 과부하에도 버틴다</strong> → <strong>③ 무거운 것을 메인 스레드 밖으로</strong>. ③의 대상은 ①의 운영 자료로 정합니다(추측으로 고르지 않습니다).</li>
+    </ul>
+  </div>
+
+  <h2>1. 측정</h2>
+  <p class="note">조건 — 이 세션 컨테이너(4코어 · Node 22.23) · <code>MOCK_SCALE=3</code>(vCenter 33 · 호스트 558 · VM 6,004) · 수치는 <code>/proc/&lt;pid&gt;/task/*/stat</code> 의 CPU 시간 델타(한 코어 = 100%).</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>상황</th><th>프로세스 합</th><th>메인 스레드</th><th>비고</th></tr></thead>
+    <tbody>
+      <tr><td>유휴 — 기동 200초 뒤 · 화면 접속 없음(120초)</td><td class="n">3.2%</td><td class="n">1.5%</td><td>폴러가 전부 기동된 상태</td></tr>
+      <tr><td>사용자 10명 폴링 — 대시보드 11경로 · 15초 주기(60초)</td><td class="n">8.5%</td><td class="n">5.0%</td><td>응답 전부 200 · 평균 2~12ms</td></tr>
+      <tr><td>사용자 40명 폴링 — 같은 조건</td><td class="n">9.8%</td><td class="n">5.5%</td><td>부하 4배에 +1.3%p — 응답 캐시가 받는다</td></tr>
+      <tr><td>기동 직후 3분 — 프로파일러 켠 상태</td><td class="n">21%</td><td class="n">—</td><td>데모 백필 + 프로파일러 부하 포함 — 운영을 대표하지 않는다</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>기동 직후 구간의 메인 스레드 프로파일 상위는 전부 <strong>동기 SQLite 쓰기</strong>였습니다 — <code>metrics/db.js insertMany</code> 37.8% · <code>metrics/vmperfDb.js insertVmperf</code> 16.9% · GC 5.1% · <code>guestdisk/db.js commitCollection</code> 4.0%. 다만 이 구간의 쓰기는 대부분 목 데모 백필이 만든 것이라 운영의 양과 같지 않습니다(운영의 원인이라고 말할 근거가 아닙니다).</p>
+
+  <h2>2. 지금 구조의 약점</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>#</th><th>약점</th><th>근거</th></tr></thead>
+    <tbody>
+      <tr><td class="n">P1</td><td><strong>격리가 없다</strong> — HTTP · 인증 · 폴러 약 100개 · 엣지 수신 · 동기 SQLite 가 메인 스레드 하나를 나눠 쓴다. 한 경로가 뜨거워지면 화면 · 엣지 pull · 알림이 같이 느려진다.</td><td><code>server/src/index.js</code> 기동 목록 · <code>node:sqlite</code> 동기 API</td></tr>
+      <tr><td class="n">P2</td><td><strong>과부하 제어가 없다</strong> — 폴러는 루프가 포화여도 제 주기에 발화한다. 밀린 타이머가 줄지어 실행돼 포화가 길어진다.</td><td><code>util/adaptiveTimer.js</code>(42파일) · <code>setInterval</code> 101곳</td></tr>
+      <tr><td class="n">P3</td><td><strong>원인이 남지 않는다</strong> — CPU 가 높았던 순간의 함수 · 모듈 기록이 없다.</td><td><code>perf/monitor.js perfSnapshot</code> 필드 · 프로파일 채취 코드 0건</td></tr>
+      <tr><td class="n">P4</td><td><strong>한 코어 상한</strong> — 코어가 남아도 메인 스레드는 한 코어만 쓴다.</td><td>워커로 옮긴 것은 SOAP 파싱 · IPAM 쓰기 · 엑셀 · Veeam 백필뿐</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 430" role="img" aria-label="현재는 모든 일이 메인 스레드 하나에서 돌고, 제안 구조는 관측 워커가 메인을 샘플링하고 부하 조절기가 덜 중요한 폴러를 미루며 무거운 작업을 워커나 별도 프로세스로 옮긴다">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+        <marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#0b6bcb"/></marker>
+      </defs>
+      <!-- 현재 -->
+      <text x="20" y="24" font-size="15" font-weight="700" fill="currentColor">현재</text>
+      <rect x="20" y="40" width="440" height="370" rx="10" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <text x="36" y="64" font-size="13" font-weight="600" fill="currentColor">Node 프로세스 — 메인 스레드 1개</text>
+      <g font-size="12.5" fill="currentColor">
+        <rect x="40" y="82" width="400" height="38" rx="6" fill="none" stroke="currentColor"/><text x="54" y="106">HTTP · 인증 · 화면 응답 · WebSocket 게이트웨이</text>
+        <rect x="40" y="130" width="400" height="38" rx="6" fill="none" stroke="currentColor"/><text x="54" y="154">vCenter 수집 · 스냅샷 재구성 · 지표 표본</text>
+        <rect x="40" y="178" width="400" height="38" rx="6" fill="none" stroke="currentColor"/><text x="54" y="202">엣지 push 수신(본문 해석 · 병합) · 엣지 pull</text>
+        <rect x="40" y="226" width="400" height="38" rx="6" fill="none" stroke="currentColor"/><text x="54" y="250">장비 폴러 약 100개(스토리지 · SAN · iDRAC · 백업 …)</text>
+        <rect x="40" y="274" width="400" height="38" rx="6" fill="none" stroke="currentColor"/><text x="54" y="298">동기 SQLite 쓰기 · 집계 · 정리(DB 모듈 약 40개)</text>
+      </g>
+      <text x="40" y="340" font-size="12.5" fill="currentColor">한 줄이 뜨거워지면 다섯 줄이 같이 밀린다.</text>
+      <text x="40" y="360" font-size="12.5" fill="currentColor">포화여도 폴러는 그대로 발화한다.</text>
+      <text x="40" y="380" font-size="12.5" fill="currentColor">어느 줄이 뜨거웠는지 기록이 없다.</text>
+
+      <!-- 제안 -->
+      <text x="520" y="24" font-size="15" font-weight="700" fill="currentColor">제안</text>
+      <rect x="520" y="40" width="300" height="250" rx="10" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <text x="536" y="64" font-size="13" font-weight="600" fill="currentColor">메인 스레드</text>
+      <g font-size="12.5" fill="currentColor">
+        <rect x="540" y="78" width="260" height="34" rx="6" fill="none" stroke="currentColor"/><text x="552" y="100">HTTP · 인증 · 화면 응답</text>
+        <rect x="540" y="120" width="260" height="34" rx="6" fill="none" stroke="currentColor"/><text x="552" y="142">미루지 않는 일(수집 · 엣지 · 알람 · 백업)</text>
+        <rect x="540" y="162" width="260" height="34" rx="6" fill="none" stroke="#0b6bcb" stroke-width="1.8"/><text x="552" y="184" fill="#0b6bcb" font-weight="600">② 부하 조절기 — 과부하면 미룬다</text>
+        <rect x="540" y="232" width="260" height="34" rx="6" fill="none" stroke="currentColor" stroke-dasharray="5 4"/><text x="552" y="254">미룰 수 있는 폴러(이력 · 추이 적재)</text>
+      </g>
+      <line x1="670" y1="196" x2="670" y2="230" stroke="#0b6bcb" stroke-width="1.6" marker-end="url(#arb)"/>
+      <text x="680" y="218" font-size="11.5" fill="#0b6bcb">시한 안에서 뒤로</text>
+
+      <rect x="850" y="40" width="135" height="110" rx="10" fill="none" stroke="#0b6bcb" stroke-width="1.8"/>
+      <text x="862" y="64" font-size="12.5" font-weight="600" fill="#0b6bcb">① 관측 워커</text>
+      <text x="862" y="86" font-size="11.5" fill="currentColor">CPU 추이 ·</text>
+      <text x="862" y="103" font-size="11.5" fill="currentColor">프로파일 채취 ·</text>
+      <text x="862" y="120" font-size="11.5" fill="currentColor">모듈별 요약</text>
+      <line x1="850" y1="95" x2="822" y2="95" stroke="#0b6bcb" stroke-width="1.6" marker-end="url(#arb)"/>
+
+      <rect x="850" y="170" width="135" height="120" rx="10" fill="none" stroke="#0b6bcb" stroke-width="1.8"/>
+      <text x="862" y="194" font-size="12.5" font-weight="600" fill="#0b6bcb">③ 메인 밖</text>
+      <text x="862" y="216" font-size="11.5" fill="currentColor">쓰기 워커 /</text>
+      <text x="862" y="233" font-size="11.5" fill="currentColor">수집 프로세스 /</text>
+      <text x="862" y="250" font-size="11.5" fill="currentColor">해석 워커</text>
+      <text x="862" y="272" font-size="11.5" fill="currentColor">— ①이 고른다</text>
+      <line x1="800" y1="137" x2="848" y2="200" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+
+      <text x="520" y="320" font-size="12.5" fill="currentColor">① 높았던 순간의 함수 · 모듈이 화면과 파일에 남는다.</text>
+      <text x="520" y="342" font-size="12.5" fill="currentColor">② 포화가 ‘전부 멈춤’ 이 아니라 ‘덜 중요한 수집이 늦어짐’ 이 된다.</text>
+      <text x="520" y="364" font-size="12.5" fill="currentColor">③ 가장 무거운 일이 다른 코어에서 돈다.</text>
+      <text x="520" y="398" font-size="12" fill="currentColor" opacity=".75">파란 선 = 새로 생기는 것 · 점선 = 미루기 대상(opt-in)</text>
+    </svg>
+    </div>
+    <figcaption>왼쪽은 지금 — 다섯 종류의 일이 메인 스레드 하나를 나눠 씁니다. 오른쪽은 제안 — 관측 워커가 메인을 샘플링해 원인을 남기고, 부하 조절기가 과부하 때 미룰 수 있는 폴러만 시한 안에서 뒤로 보내며, 관측 자료가 가리킨 가장 무거운 일을 메인 밖으로 옮깁니다.</figcaption>
+  </figure>
+
+  <h2>3. 제안 — 3층</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="k">1층 · R1</div>
+      <h3>보이게 한다</h3>
+      <ul>
+        <li>30초 창마다 프로세스 CPU%(사용자 · 시스템)와 스레드별 CPU(메인 · 워커 · libuv · 그 밖)를 추이로</li>
+        <li>CPU 프로파일 — 관리자가 10~30초 직접 실행(동시 1건)</li>
+        <li>자동 채취 — ELU 85% 이상이 2분 이어지면 1회(재채취 간격 하한 30분 · 하루 상한 · 끔 가능)</li>
+        <li>워커 스레드가 채취 · 집계 — 포트를 열지 않고, 메인에서 큰 프로파일을 해석하지 않는다</li>
+        <li>요약만 저장 — 함수 상위 · 모듈별 합 · GC 몫</li>
+      </ul>
+      <p class="note"><span class="ok">위험 낮음</span> — 전부 additive, 실패하면 no-op</p>
+    </div>
+    <div class="card">
+      <div class="k">2층 · R2</div>
+      <h3>과부하에도 버틴다</h3>
+      <ul>
+        <li>부하 상태 판정 하나 — 정상 / 바쁨 / 과부하(짧은 창 ELU + 루프 지연)</li>
+        <li>opt-in 폴러만 과부하 때 이번 틱을 미룬다 — <strong>시한 필수</strong>(주기 × 2 와 10분 중 작은 값을 넘기면 실행)</li>
+        <li>미루지 않는다 — vCenter 수집 · 엣지 · 알람 · 백업 실행/예약 · 정한 시각 메일 · 설정 pull</li>
+        <li>서비스 점검 · 성능 화면에 ‘미룬 폴러 · 횟수 · 마지막 시각’</li>
+        <li>선택 — 메인 루프가 N분 넘게 멈추면 자동 재시작(<strong>기본 꺼짐</strong>)</li>
+      </ul>
+      <p class="note"><span class="warn">위험 보통</span> — 타이머 공용 유틸 변경(변이 검증 대상)</p>
+    </div>
+    <div class="card">
+      <div class="k">3층 · R3</div>
+      <h3>메인 밖으로</h3>
+      <ul>
+        <li>A. 시계열 쓰기 워커 — 상위가 동기 쓰기일 때</li>
+        <li>B. 로컬 수집 프로세스(기존 엣지 구조 재사용) — 상위가 vCenter 수집일 때</li>
+        <li>C. 수신 해석 워커 — 상위가 엣지 push 해석일 때</li>
+        <li>D. 조회 전용 워커 — 상위가 특정 화면의 집계 조회일 때</li>
+      </ul>
+      <p class="note"><span class="warn">위험 보통~높음</span> — 지금 고르면 추측입니다. R1 의 운영 요약 1~2건으로 정합니다.</p>
+    </div>
+  </div>
+
+  <h2>4. 진행 순서</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>단계</th><th>내용</th><th>예상(추정 · 벽시계)</th><th>화면 변경</th></tr></thead>
+    <tbody>
+      <tr><td class="n">R1</td><td>1층 전부</td><td>2.5~3.5시간(CI · 릴리스 대기 약 30분 포함)</td><td>성능 측정 화면에 구획 추가</td></tr>
+      <tr><td class="n">R2</td><td>2층</td><td>2.5~3.5시간</td><td>서비스 점검 행 · 성능 화면 구획</td></tr>
+      <tr><td class="n">R3</td><td>3층 — R1 자료로 고른 1~2개</td><td>대상에 따라 3~8시간</td><td>대상에 따라</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h2>5. 릴리스 없이 지금 운영에서 볼 수 있는 것</h2>
+  <pre>PID=$(systemctl show -p MainPID --value vmware-portal)
+top -H -b -n 1 -p "$PID" | head -30
+journalctl -u vmware-portal --since "-2h" | grep -E "loop-lag|stallwatch" | tail -30</pre>
+  <ul>
+    <li>tid 가 PID 와 같은 줄이 메인(JS) 스레드입니다. 이 줄이 80~100% 면 폴러 · 동기 SQLite · 해석 쪽입니다.</li>
+    <li><code>libuv-worker</code> 가 높으면 압축 · 파일 · DNS · 암호 쪽, 그 밖의 <code>node</code> 스레드 여러 줄이 높으면 GC 쪽입니다.</li>
+    <li>‘설정 › 서버 성능 측정’ 의 ELU 추이가 상시 높은지 · 주기적으로 솟는지도 범위를 좁힙니다.</li>
+  </ul>
+  <p class="note">이 출력이 있으면 R1 을 기다리지 않고 3층의 대상을 먼저 좁힐 수 있습니다. 상세 근거와 재현 방법은 저장소 <code>docs/design/cpu-stability/README.md</code>.</p>
+
+  <h2>6. 구현 결과 (v3.91.0 · 2026-12-16)</h2>
+  <div class="lead">
+    <ul>
+      <li><strong>운영 규모 갱신</strong> — VM 약 8,000 · 물리 서버 약 2,000 + 스토리지 · 네트워크 장비 · 동시 사용자 약 20명. 같은 방법으로 다시 잰 값(VM 8,366 · ESXi 744): 유휴 8.3%(메인 3.0%) · 동시 사용자 20명 9.6%(메인 5.5%) — 목으로는 여전히 재현되지 않습니다.</li>
+      <li><strong>R1 관측 · R2 과부하 보호</strong> — 제안대로 구현했습니다(설정 › 서버 성능 측정 › CPU 탭 · 서비스 점검 '과부하 보호' 행).</li>
+      <li><strong>R3 는 B(로컬 수집 프로세스)</strong> — 사용자 선택. A(시계열 쓰기 워커)는 정상 상태 적재가 한 코어의 0.06% 로 측정돼 하지 않았습니다(처음 본 37.8% 는 데모 이력 백필 — 정정).</li>
+      <li><strong>개발 중 발견한 위험</strong> — CPU 프로파일마다 워커를 만들고 끝내면 부하 시 프로세스 전체가 SIGABRT 로 죽었습니다(10회 중 4회 · Node 22 코어 경합). 워커를 상주 하나로 바꿔 동시 16회 0회.</li>
+      <li><strong>확인하지 못한 것</strong> — 실제 vCenter 데이터의 루프백 push(이 환경에 vCenter 없음) · 실제 업그레이드 뒤 수집 프로세스 재시작 · Rocky Linux 실설치.</li>
+    </ul>
+  </div>
+</main>
+</body>
+</html>

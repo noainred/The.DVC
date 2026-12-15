@@ -175,7 +175,7 @@ export function startSanSwitchPerfPoller() {
   _timer = startAdaptiveTimer(perfIntervalMs, async () => {
     if (!demoOn(loadPerfSettings().enabled)) return;   // 꺼져 있으면 틱만 돌고 아무것도 하지 않는다(v2.708: mock 은 켜진 것처럼)
     await pollPerfOnce();
-  }, { firstDelayMs: 70_000, name: 'SAN 포트 사용량 수집', subscribe: onPerfSettingsChange });
+  }, { firstDelayMs: 70_000, name: 'SAN 포트 사용량 수집', subscribe: onPerfSettingsChange, load: 'defer' });
 }
 
 export function sanSwitchPerfStatus() {

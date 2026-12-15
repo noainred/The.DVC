@@ -17,11 +17,13 @@ import express from 'express';
 import cors from 'cors';
 import fs from 'node:fs';
 import path from 'node:path';
-import { config } from './config.js';
+import { config, currentVersion, appPackageJsonPath } from './config.js';
 import { writeReleaseFile } from './util/releaseFile.js';
 import { compression } from './util/compress.js';
 import { rateLimit } from './util/rateLimit.js';
 import { startLoopLagMonitor } from './util/loopLag.js';
+import { startLoadGovernor } from './util/loadGovernor.js';
+import { startFollowAppVersion } from './upgrade/followAppVersion.js'; // 2026-12-16 로컬 수집 프로세스(R3-B) — 중앙 업그레이드를 따라 재시작 // 2026-12-16 과부하 보호(설계 docs/design/cpu-stability R2) — opt-in 폴러만 미룬다
 import { initPeerTrust } from './security/peerTrust.js'; // 2026-10-09 검토 S-01·S-02
 import { loadCaBundle } from './security/tlsTrust.js'; // 2026-10-09 검토 S-02: 사설 CA 번들 오류를 기동 로그에
 import { sealScanVerify, sealedInputGuard } from './security/sealedInput.js'; // 보안 잔여 11-27 G2 후속 S-3: 비밀 칸의 봉인 모양 입력 거절(아래 전역 파서 뒤)
@@ -673,6 +675,7 @@ runZeroCapacityPurge()
 store.start();
 try { startLogAnalysis(); } catch { /* 로그 분석 누적(v2.583) — 실패해도 서비스에 영향 없음(화면이 상태를 말한다) */ }
 startStallWatch();     // v2.617: 워커 스레드가 메인 루프 멈춤을 감시(STALL_WATCH=0 이면 끔)
+startLoadGovernor();   // 과부하 판정(1초 ELU · 5초 평균). LOAD_GOVERNOR=0 이면 끔 — 끄면 아무것도 미루지 않는다
 startLoopLagMonitor(); // 이벤트 루프 지연 계측(additive·no-op-on-fail) — docs/ARCH-HEAVY-JOB-ISOLATION.md §10-0
 try { pruneHangLog(); } catch { /* hang 로그 보존일 정리(기동 1회) — 실패 무시 */ }
 try { enableSignatureLog(); } catch (e) { console.warn(`[upgrade] 서명 검증 기록을 읽지 못했습니다(${e?.message || e})`); } // v2.736.1: 재시작을 넘어 남긴다
@@ -937,6 +940,14 @@ const gracefulExit = (signal, { beforeExit } = {}) => {
   } catch { clearTimeout(timer); clearTimeout(hard); done(0); }
 };
 setShutdownHandler(gracefulExit);
+// 2026-12-16(설계 docs/design/cpu-stability R3-B): 로컬 수집 프로세스는 스스로 업그레이드하지 않고(config.js) 앱 디렉터리의 버전이 바뀌면 끝난다 —
+//   systemd(Restart=always)가 새 코드로 다시 띄운다. 중앙 · 일반 엣지에서는 돌지 않는다.
+if (config.localCollector) {
+  try {
+    startFollowAppVersion({ running: currentVersion(), file: appPackageJsonPath(), onExit: () => gracefulExit('app-version-changed') });
+    console.log(`[local-collector] 로컬 수집 프로세스로 기동 — ${config.listenHost || '모든 인터페이스'}:${config.port} · 자동 업그레이드 끔(중앙 업그레이드를 따라 재시작) · 중앙 ${config.agent?.centralUrl || '(CENTRAL_URL 없음)'}`);
+  } catch (e) { console.warn(`[local-collector] 버전 따라가기 시작 실패: ${e?.message || e}`); }
+}
 export { gracefulExit };
 process.on('SIGTERM', () => gracefulExit('SIGTERM'));
 process.on('SIGINT', () => gracefulExit('SIGINT'));

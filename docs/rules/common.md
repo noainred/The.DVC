@@ -534,3 +534,5 @@
     제품 쪽 교훈: 셸에서 확인한 도구를 다른 프로세스(`/usr/bin/env` · `timeout` · `setsid`)가 이름으로 다시 찾게 하지 말고 **확인한 절대 경로를 넘긴다**. 그리고 그 확인에
     `type -P` · `command -v` 를 쓰지 않는다 — 빈 · 해제 PATH 와 POSIX 모드(`POSIXLY_CORRECT` · sh 이름)에서 현재 폴더의 파일을 '절대 경로' 로 돌려준다(반증 11j P1 · 11k Q1 — 재현).
     권한 도구는 `vp_abs_tool`(PATH 의 절대 항목만 훑는 판정 하나 — `packaging/offline/release-verify-lib.sh` · 래퍼 사본 둘)로 찾는다. 셸 시험은 `--posix` · `POSIXLY_CORRECT` · sh 이름도 돌린다.
+- (루트 CLAUDE.md 에서 옮김 — 2026-12-16 크기 상한, 원문 그대로)
+  - 소스 NUL 바이트 탐지는 `tr -cd '\000' < 파일 | wc -c` 로(`grep -cP '\x00'` 은 0 을 돌려주는 오탐 — v2.478 문서 오판의 원인). `file` 이 JS 를 'data' 로 분류하면 의심할 것. 분석 에이전트는 `model` 을 지정하지 말고 기본 모델로, 결과를 scratchpad 파일에도 쓰게 하면 12분 안에 돌아온다(2026-09-11 2차 감사 실측).

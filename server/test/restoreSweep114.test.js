@@ -144,7 +144,8 @@ const ASIS = {
   '작업 로그 · 이력 · 사용 집계 — 표시용(판정 · 실행에 쓰지 않는다)': [
     'bmusage-activity.json', 'curuser-activity.json', 'horizon-session-activity.json', 'sanswitch-activity.json', 'sanswitch-perf-activity.json', 'storage-activity.json', 'capture-history.json',
     'idrac-scan-log.json', 'ipam-scan-log.json', 'log-analysis-stats.json', 'tool-usage.json', 'credentials-usage.json', 'ssh-key-usage.json', 'portal-db-size-history.json', 'svcmon-batches.json',
-    'ssh-access-installed.json'],
+    'ssh-access-installed.json',
+    'perf-cpu-profiles.json'],   // 2026-12-16 CPU 프로파일 요약 기록(표시용 · 판정 · 실행에 쓰지 않는다)
   '함께 복원되는 설정과 한 벌인 상태 — 백업 판본끼리가 맞다(지금 것을 두면 짝이 깨진다)': [
     'svcmon-trial.json', 'svcmon-settings-sync.json', 'ipam-vcrange-migration.json', 'bm-onboard-applied.json', 'central-svcmon-assign.json',
     // v3.76.0 데모 샘플 기록 — 넣은 이슈 · 문서 · 글의 id(issues · wiki · board.json 과 한 벌 · 알림 억제는 id 일치(이벤트는 키 + 보고자 demo-)이고 담당이 비었거나 demo- 일 때만이라 어긋나도 사람 이슈를 가리지 않는다)

@@ -274,7 +274,7 @@ export function startVmSeriesPoller() {
     if (running) return;                         // 재진입 가드
     if (!demoOn(loadVmSeriesSettings().enabled)) return; // opt-in — 꺼져 있으면 틱만 돈다(데모는 켜진 것처럼 — v2.708)
     try { await runVmSeriesNow('auto'); } catch (e) { console.warn(`[vmseries] 폴러 틱 오류: ${e.message}`); }
-  }, { firstDelayMs: FIRST_DELAY_MS, name: 'vmseries', subscribe: onVmSeriesSettingsChange });
+  }, { firstDelayMs: FIRST_DELAY_MS, name: 'vmseries', subscribe: onVmSeriesSettingsChange, load: 'defer' });
   if (demoOn(loadVmSeriesSettings().enabled)) console.log(`[vmseries] started — 주기 ${loadVmSeriesSettings().intervalMin}분 · 동시 ${CONCURRENCY} · 첫 실행 ${Math.round(FIRST_DELAY_MS / 1000)}초 후${vmSeriesPushEnabled() ? ' · 중앙 push 켜짐' : ''}`);
 }
 

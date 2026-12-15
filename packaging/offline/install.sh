@@ -722,7 +722,7 @@ fi
 #   사유 줄이 없었다 · 첫 설치는 관련 줄이 하나도 없었다). 이제 build-package.sh 가 꾸러미에 늘 넣는 설치 파일(4) Installer assets — install.sh · uninstall.sh ·
 #   README.md · VERSION 빼고)을 **모두** 여기서 본다 — 하나라도 없으면 손상된 꾸러미다(RMA 템플릿 · 방화벽 래퍼 · portal.env.example 도 예전에는 없으면 각자 그 자리에서 빠졌다).
 #   목록 하나(VP_PKG_FILES)를 시험이 build-package.sh 의 목록 · 이 스크립트의 "$SCRIPT_DIR/<이름>" 사용처와 대조한다.
-VP_PKG_FILES=(release-verify-lib.sh vmware-portal.service vmware-portal-sec.service vmware-portal-rma@.service vmware-portal-firewall-cmd portal.env.example)
+VP_PKG_FILES=(release-verify-lib.sh vmware-portal.service vmware-portal-sec.service vmware-portal-rma@.service vmware-portal-firewall-cmd portal.env.example vmware-portal-collector.service local-collector.sh)
 for VP_E in "${VP_PKG_FILES[@]}"; do
   if [[ ! -f "$SCRIPT_DIR/$VP_E" ]]; then
     echo "패키지 구조가 올바르지 않습니다 — 이 스크립트와 같은 폴더에 $VP_E 가 없습니다(손상된 꾸러미). 아무것도 바꾸지 않고 멈춥니다 — 설치 패키지를 다시 받아 푸세요." >&2
@@ -1494,6 +1494,14 @@ if [[ $VP_E -ne 0 ]]; then
   echo "  런타임 · 앱은 이미 이 패키지로 바뀌었고 서비스 재시작은 하지 않았습니다. 원인을 고친 뒤 install.sh 를 다시 실행하세요." >&2
   exit 1
 fi
+# 6-00-c) 로컬 수집 프로세스(2026-12-16 설계 docs/design/cpu-stability R3-B) — **켜 둔 설치만** 새 템플릿으로 다시 쓰고(같은 vp_unit_render — 임시 파일 · rename ·
+#   링크면 손대지 않음) 아래 포탈 재시작 뒤에 함께 재시작한다. 처음 켜는 것은 local-collector.sh enable 이 한다(여기서는 켜지 않는다).
+VP_COLLECTOR_ON=0
+if [[ -f "$SCRIPT_DIR/vmware-portal-collector.service" ]] && systemctl is-enabled --quiet vmware-portal-collector 2>/dev/null; then
+  VP_E=0; vp_unit_render "$SCRIPT_DIR/vmware-portal-collector.service" "/etc/systemd/system/vmware-portal-collector.service" 0 || VP_E=$?
+  if [[ $VP_E -eq 0 ]]; then VP_COLLECTOR_ON=1
+  else echo "⚠ 로컬 수집 프로세스 단위를 다시 쓰지 못했습니다(${VP_E} — 2 면 그 자리가 링크) — 이전 단위로 둡니다. 포탈 설치는 계속합니다."; fi
+fi
 
 # 6-0) RMA(원격 명령 에이전트, v2.416) 템플릿 유닛 — 항상 설치하되 인스턴스는 portal.env 의
 # RMA_ENABLED=true 일 때만 기동한다(기본 off — 각 법인 담당자가 명시적으로 켠다).
@@ -1561,6 +1569,7 @@ systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
 VP_SEC_ENABLE_RC=0
 if [[ $VP_SEC_UNIT -eq 1 ]]; then systemctl enable vmware-portal-sec >/dev/null 2>&1 || VP_SEC_ENABLE_RC=$?; fi
 systemctl restart "$SERVICE_NAME"
+if [[ "${VP_COLLECTOR_ON:-0}" == 1 ]]; then systemctl restart vmware-portal-collector 2>&1 || echo "⚠ 로컬 수집 프로세스 재시작 실패 — journalctl -u vmware-portal-collector"; fi
 
 # 6-0-1) RMA 인스턴스 기동(RMA_ENABLED=true 인 경우)
 # v2.744(INJPKG-01): portal.env 가 링크 등이면(위 4 에서 알렸다) root 가 그 링크를 따라 읽지 않는다.
