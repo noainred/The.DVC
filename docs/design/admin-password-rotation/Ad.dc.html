@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>AD 컴퓨터 목록 연결</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #243049;border-radius:10px;background:#141b2d}
+.t th,.t td{padding:9px 12px;text-align:left;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t thead th{background:#0f1626;color:#8b9bb4;font-weight:600;font-size:12px;white-space:nowrap}
+.t tbody th{font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
+.c{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:#0f3323;color:#4ade80}.wa{background:#3a2a08;color:#fbbf24}.ba{background:#3b1414;color:#fca5a5}.of{background:#1a2236;color:#aab8cf}.in{background:#132a4d;color:#93c5fd}
+.p{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px;min-width:0}
+.b{font:inherit;font-weight:600;color:#e6edf6;background:#1a2236;border:1px solid #243049;border-radius:8px;padding:8px 14px;min-height:36px}
+.bp{background:#2563eb;border-color:#3b82f6;color:#fff}
+.d{color:#8b9bb4}.h2{margin:0 0 10px;font-size:15px;font-weight:700}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; box-sizing: border-box; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+<div style="min-width: 0">
+<div class="d" style="font-size: 12px">관리자 비밀번호 일괄 변경 › 설정</div>
+<h1 style="margin: 2px 0 4px; font-size: 22px; font-weight: 800">AD 컴퓨터 목록 연결</h1>
+<div class="d">AD 에 등록된 컴퓨터 목록을 읽어 서버 이름과 대조합니다. 읽기만 하고, AD 에는 아무것도 쓰지 않습니다.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><button class="b">지금 전체 다시 읽기</button><button class="b bp">도메인 추가</button></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<div style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 860px">
+<thead><tr><th scope="col" style="width: 20%">도메인</th><th scope="col" style="width: 16%">쓰는 법인</th><th scope="col" style="width: 14%">읽는 곳</th><th scope="col" style="width: 12%">연결</th><th scope="col" style="width: 12%">컴퓨터 수</th><th scope="col" style="width: 12%">서버와 대조됨</th><th scope="col" style="width: 14%">마지막 읽음</th></tr></thead>
+<tbody>
+<tr style="background: #18233b"><th scope="row" style="background: #18233b">corp.example</th><td style="background: #18233b">한국 본사 외 17곳</td><td style="background: #18233b">중앙</td><td style="background: #18233b"><span class="c ok">정상</span> <span class="d">LDAPS</span></td><td class="m" style="background: #18233b">6,214</td><td class="m" style="background: #18233b">3,902</td><td style="background: #18233b">12-16 08:30</td></tr>
+<tr><th scope="row">eu.corp.example</th><td>폴란드 · 독일 외 3곳</td><td>폴란드 엣지</td><td><span class="c ok">정상</span> <span class="d">LDAPS</span></td><td class="m">1,880</td><td class="m">1,105</td><td>12-16 08:31</td></tr>
+<tr><th scope="row">us.corp.example</th><td>미국 동부 · 멕시코</td><td>미국 동부 엣지</td><td><span class="c ba">인증 거부</span></td><td class="d">—</td><td class="d">—</td><td>12-14 02:00 <span class="c of">오래됨</span></td></tr>
+<tr><th scope="row" style="color: #8b9bb4">연결 없음</th><td>베트남 외 2곳</td><td class="d">—</td><td><span class="c of">미설정</span></td><td class="d">—</td><td class="d">—</td><td class="d">—</td></tr>
+</tbody>
+</table>
+</div>
+<div class="p" style="border-color: #78350f; background: #2a1e08">
+<div style="font-weight: 700; color: #fbbf24">목록을 못 읽은 법인은 ‘가입 안 됨’ 이 아니라 ‘모름’ 입니다</div>
+<div style="margin-top: 4px">‘가입 안 됨’ 은 그 법인의 도메인 목록을 끝까지 읽었고 거기에 이름이 없을 때만 붙입니다. 미국 동부 · 멕시코(인증 거부)와 연결이 없는 법인 3곳의 서버는 전부 ‘모름’ 으로 셉니다. 인증이 거부된 도메인은 자동으로 다시 시도하지 않습니다(읽기 계정 잠김 방지).</div>
+</div>
+
+<h2 class="h2" style="margin: 6px 0 0">대조 결과 — corp.example</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px">
+<div class="p"><div class="d" style="font-size: 12px">가입됨(확정)</div><div style="font-size: 22px; font-weight: 800; color: #4ade80">3,902</div><div class="d" style="font-size: 12px">전체 이름(FQDN) 일치</div></div>
+<div class="p"><div class="d" style="font-size: 12px">가입됨 · 오래 접속 없음</div><div style="font-size: 22px; font-weight: 800; color: #fbbf24">74</div><div class="d" style="font-size: 12px">AD 에 남은 옛 등록일 수 있음</div></div>
+<div class="p"><div class="d" style="font-size: 12px">가입 안 됨</div><div style="font-size: 22px; font-weight: 800">1,310</div><div class="d" style="font-size: 12px">목록을 끝까지 읽었고 없음</div></div>
+<div class="p"><div class="d" style="font-size: 12px">모름</div><div style="font-size: 22px; font-weight: 800; color: #aab8cf">58</div><div class="d" style="font-size: 12px">이름이 여러 개와 겹침 · 이름 못 읽음</div></div>
+<div class="p" style="border-color: #7f1d1d"><div class="d" style="font-size: 12px">LAPS 관리 중</div><div style="font-size: 22px; font-weight: 800; color: #fca5a5">212</div><div class="d" style="font-size: 12px">대상에서 자동 제외</div></div>
+</div>
+</div>
+
+<div class="p" style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 10px">
+<h2 class="h2" style="margin: 0">corp.example 연결</h2>
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">서버 주소</span><input value="ldaps://dc01.corp.example:636" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">검색 시작 위치</span><input value="DC=corp,DC=example" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">읽기 전용 계정</span><input value="svc-portal-read@corp.example" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">비밀번호</span><input type="password" value="xxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">읽는 곳</span><select style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"><option>중앙</option><option>법인 엣지</option></select></label>
+<label style="display: flex; gap: 8px; align-items: center; min-height: 28px"><input type="checkbox" checked>인증서 검증 <span class="d" style="font-size: 12px">(암호화 없는 연결로는 비밀번호를 보내지 않음)</span></label>
+<div class="d" style="font-size: 12px">로그인 설정(설정 › 인증)의 AD 주소를 가져올 수 있지만, 그쪽은 계정을 저장하지 않으므로 읽기 전용 계정은 여기서 새로 받습니다. 주소를 바꾸면 저장된 비밀번호는 버립니다.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button class="b">연결 시험(1회)</button><button class="b bp">저장(OTP)</button></div>
+<div style="border-top: 1px solid #1f2a40; padding-top: 10px">
+<div style="font-weight: 700">읽는 항목</div>
+<div class="d" style="margin-top: 4px">컴퓨터 이름 · 전체 이름 · 운영체제 이름 · 마지막 접속 시각 · 사용 중지 여부 · LAPS 만료 시각이 있는지(값 자체인 LAPS 비밀번호는 읽지 않음)</div>
+<div style="margin-top: 8px"><span class="c in">덤</span> 운영체제 이름으로 AD 에 가입된 물리 서버의 Windows · Linux 구분도 채워집니다.</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
