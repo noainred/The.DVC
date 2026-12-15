@@ -159,65 +159,234 @@ vp_prefix_parent_ok() {
   if ! c="$(vp_path_controllers "$a")"; then VP_PARENT_WHY="$(vp_path_controllers_text "$c")"; return 1; fi
   if [[ -n "$c" ]]; then VP_PARENT_WHY="그 길에 root 가 아닌 소유자가 있습니다(uid:gid $c)"; return 1; fi
   if ! m="$(LC_ALL=C stat -L -c '%a' -- "$a" 2>/dev/null)" || ! [[ "$m" =~ ^[0-7]{3,4}$ ]]; then VP_PARENT_WHY="$a 를 확인하지 못했습니다"; return 1; fi
+  # 반증 12회차 I L-7: 그 자리(링크를 푼 대상)가 폴더가 아니면(일반 파일 등) 그 사유를 그대로 — 예전에는 '있는 가장 가까운 조상' 이 일반 파일이면 'ACL 이 있어' 로,
+  #   바로 위 폴더 자리가 일반 파일이면 통과로 갔다(설치는 그 뒤 mkdir 에서 멈췄다). install.sh 는 맨 앞(vp_prefix_dir_ok)에서 먼저 거른다 — 여기는 방어.
+  if [[ ! -d "$a" ]]; then
+    VP_PARENT_WHY="$a 가 폴더가 아닙니다(링크를 푼 대상 기준) — 그 아래에 설치 폴더의 위 폴더($parent)를 둘 수 없습니다"
+    return 1
+  fi
   if (( 8#$m & 8#022 )); then
     VP_PARENT_WHY="$a 를 다른 계정도 쓸 수 있습니다(권한 $m — sticky 여도 설치 폴더는 서비스 계정 소유라 그 계정이 이름을 바꿀 수 있습니다)"
     return 1
   fi
   if [[ "$a" != "$parent" ]]; then
     # 첫 칸은 'drwxr-xr-x' 에 ACL 이면 '+' · SELinux 문맥만 있으면 '.' 가 붙는다(GNU ls) — '.' 는 ACL 이 아니다
-    acl="$(LC_ALL=C ls -ld -- "$a" 2>/dev/null)" || acl="?"
+    # 반증 11회차 I L1: 그 조상이 링크(/srv/disk → /data)면 링크를 **푼 대상**을 본다(-L) — 위 두 단계(vp_path_controllers · stat -L)도 대상을 본다.
+    #   예전 'ls -ld' 는 링크 자체('lrwxrwxrwx')를 보아 대상이 root 0755 · ACL 없음이어도 'ACL 이 있어' 로 멈췄다(사유가 사실과 다르고 안내한 고치는 법으로 풀리지 않았다).
+    #   매달린 링크는 맨 위 vp_path_controllers 가 먼저 멈춘다(stat 실패 — 판정하지 못함).
+    acl="$(LC_ALL=C ls -ldL -- "$a" 2>/dev/null)" || acl="?"
     acl="${acl%% *}"
     if [[ ! "$acl" =~ ^d[rwxsStT-]{9}\.?$ ]]; then
-      VP_PARENT_WHY="$a 에 ACL 이 있어(또는 확인하지 못해 — ls -ld 첫 칸 '$acl') 그 아래에 새로 만들 위 폴더($parent)를 누가 바꿀 수 있는지 알 수 없습니다"
+      VP_PARENT_WHY="$a 에 ACL 이 있어(또는 확인하지 못해 — ls -ldL 첫 칸 '$acl') 그 아래에 새로 만들 위 폴더($parent)를 누가 바꿀 수 있는지 알 수 없습니다"
       return 1
     fi
   fi
   return 0
 }
 
-# vp_install_lock — install.sh · uninstall.sh 를 한 번에 하나만 돌린다(dbg10 I L1: 두 설치가 겹치면 나중 쪽의 5) 소유 변경이 먼저 쪽의 root 전용 작업 폴더를
-#   서비스 계정에 넘겼다 — 교체 구조의 전제가 깨진다). root 만 쓸 수 있는 /run 의 잠금 파일을 flock -n 으로 잡고 fd 를 열어 둔다 — 프로세스가 끝나면
-#   커널이 푼다(남는 잠금이 없다 · 끊긴 실행 뒤에도 다음 실행이 막히지 않는다). 0 = 잡음 · 1 = 못 잡음(사유를 알렸다 — 부르는 쪽이 아무것도 바꾸지 않고 멈춘다).
-#   ⚠ 잠금 파일 자리의 길이 root 전용이 아니거나 그 자리가 링크 · 일반 파일이 아니면 열지 않는다(root 가 남이 둔 링크를 따라 파일을 만들지 않게).
-#   ⚠ 반증 11회차 I-M1(재현): 잠금 파일이 0644 로 생겨 권한 없는 계정이 읽기로 열고 flock 을 쥐면 root 의 설치 · 제거가 모두 멈췄다(ps 에도 안 보임).
-#     잠금 파일은 root 소유 0600 으로만 쓴다 — 새로 만들 때 umask 077 · 있는 파일이 root 0600 이 아니면(옛 판이 남긴 0644 등) 지우고 새로 만든다
-#     (옛 inode 를 연 남의 fd 는 새 파일을 잠그지 못한다 · 자리의 길은 root 전용이라 그 사이에 남이 끼어들 수 없다) · 연 뒤에도 root 0600 인지 다시 본다.
-VP_INSTALL_LOCK=/run/vmware-portal-install.lock
+# ── 끝내는 신호 표(반증 13회차 I L13-1 · L13-2 · L13-5) — 잠금을 쥔 부모 · 일하는 자식 · install.sh 교체 구간이 같은 표 하나를 쓴다 ─────────────────────
+# signal(7) 의 기본 동작이 '끝냄(Term)' · '코어(Core)' 인 신호 가운데 bash 가 처리기를 걸 수 있는 것 전부:
+#   HUP INT QUIT ILL TRAP ABRT BUS FPE USR1 SEGV USR2 PIPE ALRM TERM STKFLT XCPU XFSZ VTALRM PROF IO PWR SYS + 실시간 신호 RTMIN ~ RTMAX.
+#   빠지는 것(남긴 것): KILL · STOP(막을 수 없다) · C 라이브러리가 예약한 실시간 신호 32 · 33(bash 가 처리기를 걸지 못한다 — 실측: trap 을 걸어도 그 신호로 끝난다).
+#   기본 동작이 무시 · 계속 · 멈춤인 신호(CHLD CONT URG WINCH · TSTP TTIN TTOU)는 셸을 끝내지 않아 표에 없다(멈춘 부모는 잠금을 그대로 쥔다).
+#   예전(12회차)에는 부모가 INT · TERM · HUP · QUIT 넷만 견뎌, 그 밖의 신호(USR1 · ALRM · PIPE …) 하나면 부모만 죽고 자식이 잠금 없이 돌았다(L13-1 재현).
+#   이름은 이 셸이 아는 것만 넣는다(trap -p 로 확인 — 모르는 이름을 trap 에 넘기면 set -e 셸이 끝난다) · 번호는 kill -l 한 번(하위 셸 하나)으로 얻는다(아키텍처마다 번호가 다르다).
+#   ⚠ 동기 결함 신호(SEGV · BUS · ILL · FPE · TRAP · SYS)도 표에 있다 — 밖에서 보낸 것은 막고, bash **자신의 결함**이면 처리기가 같은 자리를 다시 돌 수 있다
+#     (bash 결함일 때만 · 잠금이 남는 쪽 — kill -KILL 로 끝낸다).
+VP_TERM_SIGNAMES=(); VP_TERM_SIGNUMS=()
+VP_CORE_SIGNAMES=' QUIT ILL TRAP ABRT BUS FPE SEGV XCPU XFSZ SYS '
+vp_term_sigs_init() {
+  local IFS=$' \t\n' s i lo hi out rt=0 names=() nums=()
+  VP_TERM_SIGNAMES=(); VP_TERM_SIGNUMS=()
+  for s in HUP INT QUIT ILL TRAP ABRT BUS FPE USR1 SEGV USR2 PIPE ALRM TERM STKFLT XCPU XFSZ VTALRM PROF IO PWR SYS; do
+    if trap -p "$s" >/dev/null 2>&1; then names+=("$s"); fi
+  done
+  if trap -p RTMIN >/dev/null 2>&1 && trap -p RTMAX >/dev/null 2>&1; then rt=1; fi
+  if (( rt )); then out="$(kill -l "${names[@]}" RTMIN RTMAX 2>/dev/null)" || out=""; else out="$(kill -l "${names[@]}" 2>/dev/null)" || out=""; fi
+  read -r -d '' -a nums <<< "$out" || :
+  # 번호를 이름마다 하나씩 얻지 못했으면(일어나지 않아야 한다) 표를 비워 둔다 — vp_install_lock 이 잠금을 두지 않고 멈춘다(닫히는 쪽 · 반쯤 찬 표로 돌지 않는다)
+  if (( ${#nums[@]} != ${#names[@]} + 2 * rt )); then return 0; fi
+  for i in "${nums[@]}"; do [[ "$i" =~ ^[0-9]+$ ]] || return 0; done
+  if (( rt )); then i=${#nums[@]}; lo="${nums[i-2]}"; hi="${nums[i-1]}"; nums=("${nums[@]:0:i-2}"); fi
+  VP_TERM_SIGNAMES=("${names[@]}"); VP_TERM_SIGNUMS=("${nums[@]}")
+  if (( rt )); then
+    for (( i = lo; i <= hi; i++ )); do if (( i == lo )); then VP_TERM_SIGNAMES+=(RTMIN); else VP_TERM_SIGNAMES+=("RTMIN+$(( i - lo ))"); fi; VP_TERM_SIGNUMS+=("$i"); done
+  fi
+  return 0
+}
+vp_term_sigs_init
+# vp_trap_term_sigs <처리> — 표의 신호 전부에 같은 처리를 건다: '-'(기본 동작으로) · ':'(아무것도 하지 않는다 — 부모가 기다리는 동안) ·
+#   함수 이름(그 함수를 '<함수> <이름> <번호>' 로 부른다 — vp_sig_stop · install.sh 의 vp_swap_trap). 내장(trap)만 쓴다 — 부모가 잠금 fd 를 쥔 채 부른다.
+vp_trap_term_sigs() {
+  local h="$1" i
+  for i in "${!VP_TERM_SIGNUMS[@]}"; do
+    case "$h" in
+      -|:) trap -- "$h" "${VP_TERM_SIGNUMS[i]}" ;;
+      *) trap -- "$h ${VP_TERM_SIGNAMES[i]} ${VP_TERM_SIGNUMS[i]}" "${VP_TERM_SIGNUMS[i]}" ;;
+    esac
+  done
+}
+# vp_sig_stop <이름> <번호> — 자식(실제 설치 · 제거)이 표의 신호를 받았을 때(vp_install_lock 이 자식에 건다 · install.sh 교체 구간 밖).
+#   bash 는 그때 돌던 **전경 명령이 끝난 뒤에** 이 처리를 부른다 — 자식에게만 온 신호여도 그 명령(chown -R · restorecon -R · 제거의 rm -rf …)이 끝날 때까지
+#   자식이 살아 있고 잠금도 그대로다(반증 13회차 I L13-2: 예전에는 자식 셸만 바로 죽고 그 명령은 잠금 없이 고아로 돌았다 — 다음 실행이 겹칠 수 있었다).
+#   알리고 128+번호로 끝난다 — 부모가 같은 신호로 끝난다(vp_exit_like). 알리는 동안 온 신호는 버린다(':' — **첫 신호의 꼴로 끝난다**: 처리를 기본으로 되돌리면
+#   표준 오류가 끊긴 채(| tee 가 죽음 등)일 때 알림을 쓰다 SIGPIPE 로 죽어, 보낸 TERM 이 PIPE 로 바뀌었다 — 시험이 고정).
+vp_sig_stop() {
+  vp_trap_term_sigs ':'
+  echo "✖ ${0##*/} 가 신호 $1 을 받아 멈췄습니다(그때 돌던 명령이 끝난 뒤 — 잠금은 그때까지 쥐었습니다). 끝까지 하지 않았습니다 — 무엇이 바뀌었는지 확인한 뒤 다시 실행하세요." >&2 || :
+  exit $(( 128 + $2 ))
+}
+# vp_exit_like <끝 코드> — 부모(잠금을 쥔 셸)가 자식의 끝 코드로 끝난다. 그 코드가 128+n 이고 n 이 코어를 남기지 않는 끝내는 신호(표 · KILL)면 표의 처리를 풀고
+#   **같은 신호로 스스로 끝난다** — 부르는 셸이 '신호로 끝남' 으로 본다(반증 13회차 I L13-5: 예전에는 부모의 trap 이 Ctrl-C 를 받아 130 으로 '정상 종료' 해,
+#   install.sh 를 차례로 부르는 스크립트가 멈추지 않고 다음 줄로 갔다 — bash 는 자식이 신호로 죽었을 때만 함께 멈춘다). 셸의 끝 코드($?)는 예전처럼 128+n 이다.
+#   코어를 남기는 신호(QUIT · SEGV · ABRT …)는 다시 보내지 않고 128+n 으로 끝난다(부모 bash 가 코어를 남긴다). 자식이 정상 종료로 128+n 을 낸 경우도 같은 꼴이다(셸로는 가를 수 없다).
+#   내장(kill · trap · exit)만 쓴다 — 부모가 잠금 fd 를 쥔 채 부른다. 그 신호를 처음부터 무시로 물려받은 셸이면 kill 이 끝내지 못해 128+n 으로 끝난다.
+vp_exit_like() {
+  local rc="$1" n i
+  if (( rc > 128 )); then
+    n=$(( rc - 128 ))
+    if (( n == 9 )); then kill -9 "$BASHPID"; fi
+    for i in "${!VP_TERM_SIGNUMS[@]}"; do
+      if [[ "${VP_TERM_SIGNUMS[i]}" == "$n" && "$VP_CORE_SIGNAMES" != *" ${VP_TERM_SIGNAMES[i]} "* ]]; then vp_trap_term_sigs -; kill -"$n" "$BASHPID"; fi
+    done
+  fi
+  exit "$rc"
+}
+
+# vp_install_lock <이 스크립트 경로> <처음 인자…> — install.sh · uninstall.sh 를 한 번에 하나만 돌린다(dbg10 I L1: 두 설치가 겹치면 나중 쪽의 5) 소유 변경이 먼저 쪽의
+#   root 전용 작업 폴더를 서비스 계정에 넘겼다 — 교체 구조의 전제가 깨진다). 0 = 잡혔다(자식) · 1 = 못 잡았다(사유를 알렸다 — 부르는 쪽이 아무것도 바꾸지 않고 멈춘다) ·
+#   잠금을 잡은 쪽(부모)은 돌아오지 않는다(자식의 끝 코드로 끝난다).
+#   반증 12회차 I — 구조를 다시 설계(사용자 결정 2 'root 전용 폴더 안으로'): 잠금은 10회차 L1 → 11회차 I-M1 → N1 → 12회차 L-1 · L-2 · L-3 으로 회차마다 고친 줄이
+#   새 결함을 만들었다(옛 0644 파일을 지우고 새로 · 쥔 root 찾기 · 경로 대조 재시도 · 잠금 fd 를 자식이 물려받음). 그 갈래를 모두 걷어 내고 이 불변식만 남긴다
+#   (반증 13회차 I — 구조는 그대로 두고 가장자리를 닫음: ① 바로 위 폴더 sticky · 잠금 파일 소유 · 실패 사유 · ④ 신호 표 · 자식의 신호 처리 · 신호로 끝난 꼴):
+#   ① 자리 — root 전용 폴더 VP_INSTALL_LOCK_DIR(/run/vmware-portal-install — root 소유 · 그룹/기타 · 특수 비트 없음) 안의 install.lock(root 소유 · 그룹/기타 권한 없음).
+#      폴더를 지나갈 수 있는 계정이 root 뿐이라 다른 계정은 파일 권한과 상관없이 그 파일을 열 수도 쥘 수도 없다(옛 I-M1 · L-1 의 길이 없다).
+#      폴더의 위 길(/run)이 root 전용이 아니면(vp_path_controllers — **바로 위 폴더는 sticky 여도 안 된다**: sticky 면 다른 계정이 그 이름을 먼저 만들 수 있다) ·
+#      폴더가 링크 · 폴더 아님 · 남의 소유 · 넓은 권한이면 · 잠금 파일이 링크 · 일반 파일 아님 · 남의 소유 · 그룹/기타 권한이면 열지 않고 멈춘다.
+#      바로잡으라 하지 않는다 — root 말고는 그렇게 만들 수 없는 상태라 관리자가 확인하고, 다른 계정이 그 안의 파일을 이미 열었을 수 있어(권한을 고쳐도 연 fd 는 남아
+#      잠금을 쥔다 — 반증 13회차 I L13-4 재현) **폴더째 치우는** 것만 안내한다. 만들지 못했으면(읽기 전용 · 가득 참 …) mkdir 이 알린 사유를 그대로 싣는다(L13-3).
+#   ② 이 스크립트들은 잠금 폴더 · 파일을 **지우지도 · 옮기지도 · 비우지도 않는다**(남은 것은 재부팅 때 /run 과 함께 사라진다). 그래서 그 자리를 여는 실행은 모두 같은 inode 를
+#      다투고 flock -n 이 하나만 통과시킨다 — 세 실행이 겹쳐도 지우기 · 바꿔 넣기 경합이 생길 자리가 없다(옛 L-2 · N1 · '경로 대조 재시도' 가 필요 없다).
+#   ③ 잠금 fd 는 **부모 하나만** 쥔다 — 잠금을 잡은 셸은 아무 일도 하지 않고, 같은 스크립트를 같은 인자로 자식으로 다시 실행해(자식에게는 잠금 fd 를 닫아 넘긴다) 끝나기를
+#      기다린 뒤 그 끝 코드로 끝난다. 설치 · 제거는 자식이 하므로 자식과 그 아래(runuser · setpriv · systemctl · node · 대역 …)는 잠금 fd 를 갖지 않는다 — 보안 서비스 계정으로
+#      내려간 프로세스가 fd 를 가져가 잠금을 붙잡거나 파일에 쓰던 길(옛 L-3)이 없고, 잠금은 정확히 부모가 끝날 때(= 자식이 끝날 때) 풀린다. 부모가 잠금을 연 뒤 부르는
+#      바깥 명령은 flock(잡기) 하나뿐이다(vp_trap_term_sigs · vp_exit_like 는 내장만 — 시험이 함수 본문을 대조한다).
+#   ④ 부모는 **끝내는 신호 표 전부**(VP_TERM_SIGNUMS — 위 표)를 받아도 자식이 끝날 때까지 기다린다(trap ':' — 처리기는 exec 에서 기본으로 돌아가 자식에게는 넘어가지 않는다) —
+#      잠금이 자식보다 먼저 풀리지 않는다. 부모에게만 보낸 신호는 부모를 끝내지 않고(버려진다) 끝은 자식을 따른다(자식이 신호로 끝났으면 같은 신호로 — vp_exit_like · L13-5).
+#      막지 못하는 것: SIGKILL · 예약 실시간 신호 32 · 33(root 만 보낼 수 있다 — 그때는 자식이 잠금 없이 끝까지 돈다 · 남긴 것).
+#      자식은 같은 표에 vp_sig_stop 을 건다 — 자식에게만 온 신호도 그때 돌던 명령이 끝난 뒤에야 자식을 끝낸다(고아 명령 없이 · 잠금은 그때까지 — L13-2).
+#   ⑤ 자식은 부모가 둔 환경 표지(부모 pid:fd)를 스크립트 맨 앞에서 읽어 지우고(VP_LOCK_HELD_BY — 자식이 부르는 프로그램에 넘기지 않는다), 그 pid 가 제 부모이고
+#      그 프로세스의 그 fd 가 잠금 파일(장치:inode)일 때만 잡힌 것으로 본다 — 아니면 멈춘다(닫히는 쪽 · 스스로 잡으러 가지 않는다).
+#   ⑥ 옛 자리(/run/vmware-portal-install.lock — v3.87.4 의 잠금)는 열지도 지우지도 않는다(그 파일을 다루던 판정이 I-M1 · L-1 · L-2 의 뿌리였다 · 운영 서버에 남은 것은 root 0600).
+#      그 판이 이 판과 같은 순간에 함께 돌면 서로 막지 않는다(남긴 것 — 두 판을 동시에 돌리는 관리자 조작이 필요하다).
+VP_INSTALL_LOCK_DIR=/run/vmware-portal-install
 vp_install_lock() {
-  local f="$VP_INSTALL_LOCK" c om um
+  local self="$1" d="$VP_INSTALL_LOCK_DIR" up f c m um mkerr rc=0 held="${VP_LOCK_HELD_BY:-}" hp hfd
+  shift
+  f="$d/install.lock"; up="$(dirname -- "$d")"
+  # ⑤ 자식 — 부모가 정말 이 잠금 파일을 열고 있는가(/proc 의 그 fd 와 장치:inode 대조 · 파일을 열지 않는다) · 맞으면 ④ 자식의 신호 처리를 걸고 돌아간다
+  if [[ -n "$held" ]]; then
+    hp="${held%%:*}"; hfd="${held#*:}"
+    if [[ "$hp" =~ ^[0-9]+$ && "$hfd" =~ ^[0-9]+$ && "$hp" == "$PPID" ]] && [[ "/proc/$hp/fd/$hfd" -ef "$f" ]]; then vp_trap_term_sigs vp_sig_stop; return 0; fi
+    echo "✖ 잠금을 쥔 부모 실행을 확인하지 못했습니다(환경 VP_INSTALL_LOCK_HELD · 부모 pid $PPID) — 아무것도 바꾸지 않고 멈춥니다." \
+         "그 값을 환경에 둔 채 실행했다면 지우고(unset VP_INSTALL_LOCK_HELD) 다시 실행하세요." >&2
+    return 1
+  fi
   if ! command -v flock >/dev/null 2>&1; then
     echo "✖ flock(util-linux)이 없어 설치 · 제거가 겹치지 않게 막을 수 없습니다 — 아무것도 바꾸지 않고 멈춥니다(dnf install util-linux)." >&2; return 1
   fi
-  if ! c="$(vp_path_controllers "$(dirname -- "$f")")" || [[ -n "$c" ]]; then
-    echo "✖ 잠금 파일 자리($(dirname -- "$f"))를 root 말고도 바꿀 수 있거나 확인하지 못해(${c:-?}) 잠금을 두지 않습니다 — 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
+  # ④ 끝내는 신호 표가 비었으면(이 셸에서 번호를 얻지 못함) 부모가 신호를 견딜 수 없다 — 잠금을 두지 않고 멈춘다(닫히는 쪽)
+  if (( ${#VP_TERM_SIGNUMS[@]} == 0 )); then
+    echo "✖ 이 셸에서 끝내는 신호 표(kill -l)를 만들지 못해 잠금을 쥔 실행이 신호를 견디게 할 수 없습니다 — 아무것도 바꾸지 않고 멈춥니다(bash 로 실행하세요)." >&2; return 1
   fi
-  if [[ -L "$f" ]] || { [[ -e "$f" ]] && [[ ! -f "$f" ]]; }; then
-    echo "✖ 잠금 파일($f)이 링크이거나 일반 파일이 아닙니다 — 확인해 치운 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2; return 1
+  # ① 자리 — 위 길(/run)은 root 전용(바로 위 폴더는 sticky 도 안 됨) · 폴더는 없으면 root 0700 으로 만들고(mkdir 은 있던 것을 바꾸지 않는다) 있던 것은 lstat 으로 본다
+  c=""
+  if ! c="$(vp_path_controllers "$up")"; then
+    echo "✖ 잠금 폴더 자리($up)를 판정하지 못해 잠금을 두지 않습니다 — $(vp_path_controllers_text "$c"). 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
   fi
-  if [[ -e "$f" ]]; then
-    om="$(LC_ALL=C stat -c '%u %a' -- "$f" 2>/dev/null)" || om=""
-    if [[ "$om" != "0 600" ]] && ! rm -f -- "$f"; then
-      echo "✖ 잠금 파일($f)의 소유 · 권한이 root 0600 이 아니고(${om:-?}) 지우지도 못했습니다 — 확인해 치운 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2; return 1
+  if [[ -n "$c" ]]; then
+    echo "✖ 잠금 폴더 자리($up)의 길에 root 가 아닌 소유자가 있어(uid:gid $c) 잠금을 두지 않습니다 — 그 계정이 잠금 자리를 바꿀 수 있습니다. 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
+  fi
+  if ! m="$(LC_ALL=C stat -L -c '%a' -- "$up" 2>/dev/null)" || ! [[ "$m" =~ ^[0-7]{3,4}$ ]] || (( 8#$m & 8#022 )); then
+    echo "✖ 잠금 폴더 자리($up)를 다른 계정도 쓸 수 있습니다(권한 ${m:-확인 못 함} — sticky 여도 다른 계정이 잠금 폴더 이름을 먼저 만들 수 있다) — 잠금을 두지 않습니다. 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
+  fi
+  if [[ ! -e "$d" && ! -L "$d" ]]; then
+    um="$(umask)"; umask 077
+    if ! mkerr="$(mkdir -m 0700 -- "$d" 2>&1)" && [[ ! -e "$d" && ! -L "$d" ]]; then
+      umask "$um"
+      mkerr="${mkerr//$'\n'/ }"
+      echo "✖ 잠금 폴더($d)를 만들지 못했습니다(${mkerr:0:300}) — 아무것도 바꾸지 않고 멈춥니다. 그 사유(mkdir 이 알린 것)를 고친 뒤 다시 실행하세요." >&2; return 1
     fi
+    umask "$um"
+  fi
+  if [[ -L "$d" || ! -d "$d" ]]; then
+    echo "✖ 잠금 폴더($d)가 링크이거나 폴더가 아닙니다 — 이 스크립트가 둔 것이 아닙니다. 확인해 치운 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2; return 1
+  fi
+  if ! m="$(LC_ALL=C stat -c '%u %a' -- "$d" 2>/dev/null)" || ! [[ "$m" =~ ^0\ [0-7]{3,4}$ ]] || (( 8#${m#* } & 8#7077 )); then
+    echo "✖ 잠금 폴더($d)가 root 소유 · 그룹/기타 권한 없음(0700)이 아닙니다(소유 uid · 권한: ${m:-확인 못 함}) — 다른 계정이 그 안의 잠금 파일을 열었을 수 있어 쓰지 않습니다." \
+         "권한을 고치지 말고(이미 연 프로세스가 잠금을 계속 쥔다) 도는 install.sh · uninstall.sh 가 없는지 확인한 뒤 폴더째 치우고(rm -rf -- $d) 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2; return 1
+  fi
+  # 그 폴더 안은 root 만 만들 수 있다 — 링크 · FIFO 등(열다가 멈출 수 있다) · 남의 소유 · 그룹/기타 권한은 이 스크립트가 둔 것이 아니라 열지 않는다
+  if [[ -L "$f" ]] || { [[ -e "$f" ]] && [[ ! -f "$f" ]]; }; then
+    echo "✖ 잠금 파일($f)이 링크이거나 일반 파일이 아닙니다 — 이 스크립트가 둔 것이 아닙니다. 확인해 치운 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2; return 1
+  fi
+  if [[ -e "$f" ]] && { ! m="$(LC_ALL=C stat -c '%u %a' -- "$f" 2>/dev/null)" || ! [[ "$m" =~ ^0\ [0-7]{3,4}$ ]] || (( 8#${m#* } & 8#7077 )); }; then
+    echo "✖ 잠금 파일($f)이 root 소유 · 그룹/기타 권한 없음이 아닙니다(소유 uid · 권한: ${m:-확인 못 함}) — 이 스크립트가 둔 것이 아닙니다(다른 계정이 열었을 수 있다)." \
+         "도는 install.sh · uninstall.sh 가 없는지 확인한 뒤 잠금 폴더째 치우고(rm -rf -- $d) 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2; return 1
   fi
   um="$(umask)"; umask 077
   if ! exec {VP_LOCK_FD}>>"$f"; then
     umask "$um"
-    echo "✖ 잠금 파일($f)을 열지 못했습니다 — 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
+    echo "✖ 잠금 파일($f)을 열지 못했습니다(사유는 바로 위 bash 오류 줄) — 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
   fi
   umask "$um"
-  om="$(LC_ALL=C stat -c '%u %a' -- "$f" 2>/dev/null)" || om=""
-  if [[ "$om" != "0 600" ]]; then
-    exec {VP_LOCK_FD}>&-
-    echo "✖ 잠금 파일($f)이 root 0600 이 아닙니다(${om:-?}) — 아무것도 바꾸지 않고 멈춥니다." >&2; return 1
-  fi
+  # ② · ③ 잠금 — 이 아래에서 잠금 fd 를 받는 바깥 명령은 flock 하나 · 자식은 fd 를 닫아 받는다
   if ! flock -n "$VP_LOCK_FD"; then
     exec {VP_LOCK_FD}>&-
     echo "✖ 다른 install.sh 또는 uninstall.sh 가 지금 돌고 있습니다(잠금 $f) — 그 실행이 끝난 뒤 다시 실행하세요. 아무것도 바꾸지 않았습니다." >&2
-    echo "  (돌고 있는 것: ps -ef | grep -E 'install\\.sh|uninstall\\.sh')" >&2
+    echo "  (돌고 있는 것: ps -ef | grep -E 'install\\.sh|uninstall\\.sh' · 잠금을 쥔 프로세스: lslocks | grep vmware-portal-install)" >&2
     return 1
   fi
+  # ④ 부모는 자식이 끝날 때까지 기다린다(표의 신호를 받아도 — trap 은 자식이 끝난 뒤 돈다) · 자식이 신호로 끝났으면 같은 신호로 끝난다
+  vp_trap_term_sigs ':'
+  VP_INSTALL_LOCK_HELD="$BASHPID:$VP_LOCK_FD" "$BASH" -- "$self" "$@" {VP_LOCK_FD}>&- || rc=$?
+  vp_exit_like "$rc"
+}
+
+# vp_unit_tmp_name <단위 파일> — install.sh 의 vp_unit_render 가 mktemp 에 넘기는 임시 파일 이름 틀: 같은 폴더 · 숨김 · **고유 표지 'vp-tmp'** + mktemp 의 6자.
+#   반증 12회차 I L-6: 11회차 판의 틀(.<단위>.XXXXXX)은 '점 + 단위 이름 + 점 + 6자' 라 관리자의 숨김 사본(.vmware-portal.service.backup · .rpmnew)과 이름으로 가를 수 없었고,
+#   정리가 그것을 지웠다. 이름 틀은 이 함수 하나 — 만드는 쪽(vp_unit_render)과 치우는 쪽(vp_unit_tmp_sweep)이 함께 쓴다.
+vp_unit_tmp_name() { printf '%s/.%s.vp-tmp.XXXXXX' "$(dirname -- "$1")" "${1##*/}"; }
+# vp_unit_tmp_sweep <단위 파일> — vp_unit_render 가 그 단위 자리 옆에 만드는 임시 파일(vp_unit_tmp_name)이 지난 실행에서 남았으면 지운다(반증 11회차 I L7).
+#   mktemp 와 mv -T 사이에 신호 · 전원이 끊기면 그 파일이 남았고 다음 실행 · 제거가 치우지 않았다(systemd 는 숨김 파일을 단위로 읽지 않아 동작 영향은 없다 — 문서 근거).
+#   반증 12회차 I L-6: 지우는 것은 **정확한 꼴**(점 + 단위 이름 + '.vp-tmp.' + mktemp 의 영숫자 6자) · 링크가 아닌 일반 파일만 · 지운 것을 알린다.
+#   지난 판(v3.87.4 · 11회차 판)의 꼴(.<단위>.XXXXXX)은 관리자 사본과 가를 수 없어 **지우지 않고 알리기만** 한다 — mktemp 의 꼴(영숫자 6자 · 대문자나 숫자가 하나라도)일 때만
+#   (.backup · .rpmnew 같은 소문자 단어는 알리지도 않는다 — 소문자 6자로만 된 mktemp 이름은 놓친다: 알림만 놓치는 쪽).
+#   install.sh(렌더 직전)와 uninstall.sh(단위를 지울 때)가 이 함수 하나를 쓴다.
+vp_unit_tmp_sweep() {
+  local u="$1" d n s b
+  d="$(dirname -- "$u")"; n="${u##*/}"
+  for s in "$d/.$n.vp-tmp."??????; do
+    b="${s##*/}"; b="${b#".$n.vp-tmp."}"
+    [[ "$b" =~ ^[A-Za-z0-9]{6}$ && -f "$s" && ! -L "$s" ]] || continue
+    if rm -f -- "$s"; then echo "==> 지난 실행이 남긴 단위 임시 파일을 지웠습니다: $s"; fi
+  done
+  for s in "$d/.$n."??????; do
+    b="${s##*/}"; b="${b#".$n."}"
+    [[ "$b" =~ ^[A-Za-z0-9]{6}$ && "$b" =~ [A-Z0-9] && -f "$s" && ! -L "$s" ]] || continue
+    echo "⚠ 지난 판이 단위를 쓰다 남겼을 수 있는 임시 파일이 있습니다: $s — 이름만으로는 관리자 사본과 가를 수 없어 지우지 않았습니다(systemd 는 숨김 파일을 단위로 읽지 않습니다). 필요 없으면 확인한 뒤 직접 지우세요."
+  done
   return 0
+}
+
+# vp_sel_spec <prefix> — semanage fcontext 에 넘기는 그 설치 폴더의 경로 규칙(정규식 — 'prefix(/.*)?').
+#   반증 11회차 I L7: 예전에는 "${PREFIX}(/.*)?" 를 그대로 넘겨 --prefix 의 '.' 이 정규식의 '아무 글자' 가 됐다(/data/my.portal 규칙이 /data/myXportal 에도 맞음 —
+#   SELinux 서버에서 이웃 경로의 기본 라벨이 usr_t 가 될 수 있었다). --prefix 에 쓸 수 있는 글자(vp_check_prefix — 영숫자 . _ - /) 가운데 정규식 뜻이 있는 것은 '.' 뿐이라
+#   '.' 만 '\.' 로 바꾼다. install.sh(등록 · 안내) · uninstall.sh(지우기)가 이 함수 하나를 쓴다.
+vp_sel_spec() {
+  local p="$1"
+  p="${p//./\\.}"
+  printf '%s(/.*)?' "$p"
 }
 
 # vp_policy_reader <후보 node>… — root 로 portal.env 를 읽을 때 실행해도 되는 node 하나(v2.744 최종 수정분 검토 VERIFY-02).

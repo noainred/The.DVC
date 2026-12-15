@@ -26,6 +26,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { libSigText } from './_libSigs.js';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rebut113-'));
 process.env.CONFIG_DIR = TMP;
@@ -184,7 +185,7 @@ function shellFn(text, name) {
   return b < 0 ? null : text.slice(a + 1, b + 2);
 }
 // dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
-const SWAP_REGION = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${region('# 2) Runtime', '# 4) Config')}`;
+const SWAP_REGION = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${libSigText(rd('packaging/offline/release-verify-lib.sh'))}${region('# 2) Runtime', '# 4) Config')}`;   // 반증 13회차 I: 교체 구간은 lib 의 신호 표를 쓴다(_libSigs.js)
 test('R3 install.sh — 지난 설치의 찌꺼기(node.new)가 있어도 그 안으로 복사해 bin/node 없는 런타임을 놓지 않는다(dbg2: 복사는 매번 새 작업 폴더 안)', () => {
   const d = fs.mkdtempSync(path.join(TMP, 'stage-'));
   const pkg = mk(path.join(d, 'pkg'), ['runtime/node/bin/node', 'app/server/src/index.js', 'app/package.json']);

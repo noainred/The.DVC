@@ -60,7 +60,10 @@ test('macOS 잡은 판정 결과에 걸려 있다 (무조건 실행으로 되돌
 });
 
 test('판정 결과가 잡 출력으로 실제로 전달된다', () => {
-  const outs = REL.match(/\n {4}outputs:\n((?: {6}.*\n)+)/)?.[1] || '';
+  // v3.87.5: release.yml 에 잡이 늘었다(release-preflight 도 outputs 가 있다) — build-and-publish 잡의 outputs 를 본다
+  const build = REL.match(/\n {2}build-and-publish:\n([\s\S]*?)(?=\n {2}[A-Za-z0-9_-]+:\n|$)/)?.[1] || '';
+  assert.ok(build, 'release.yml 에 build-and-publish 잡');
+  const outs = build.match(/\n {4}outputs:\n((?: {6}.*\n)+)/)?.[1] || '';
   assert.match(outs, /macos_build:\s*\$\{\{ steps\.macos\.outputs\.build \}\}/);
   assert.match(outs, /uagmon_hash:\s*\$\{\{ steps\.macos\.outputs\.hash \}\}/);
   assert.match(REL, /\n\s+id: macos\n/, '판정 스텝의 id 가 macos 여야 출력이 연결된다');

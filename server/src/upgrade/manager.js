@@ -34,10 +34,10 @@ import { runningBulkDeploys as bulkDeployRuns } from '../agent/bulkDeploy.js';  
 import { runnerStatus as vmcloneRunnerStatus } from '../vmclone/runner.js';  // v2.741(TIMING-01 ③): 실행 중 VM 복제 잡도 기다린다(읽기만)
 import { getJob as vmcloneJob } from '../vmclone/store.js';
 import { runningBareosFinishes } from '../vmclone/execOp.js';   // v2.874(점검 B2-02): Bareos 복원 마무리(NIC 끊기 · 검증 — vCenter 줄)도 기다린다(읽기만)
-import { runningVeeamWork } from '../veeam/run/inflight.js';
-import { runningAuditWork } from '../focusmon/audit/inflight.js';   // 전체 점검 50회차 R3: 집중 모니터링 root 작업도 기다린다(읽기만)   // 전체 점검 2회차 V-3: Veeam 관리 작업 · 보내는 중 실행 · 엣지 대행 상태 변경도 기다린다(읽기만)
-import { runningBareosWork } from '../bareos/inflight.js';
-import { runnerStatus as ossecRunnerStatus } from '../ossec/runner.js';   // 반증 10회차 S10-2(계약 C2): 도는 OS 보안 점검 회차도 기다린다(읽기만)   // v2.825.1(G15): 엣지 대행 작업·늦은 회신·자동 설정도 기다린다(재시작하면 결과를 잃는다 · 읽기만)
+import { runningVeeamWork } from '../veeam/run/inflight.js';   // 전체 점검 2회차 V-3: Veeam 관리 작업 · 보내는 중 실행 · 엣지 대행 상태 변경도 기다린다(읽기만)
+import { runningAuditWork } from '../focusmon/audit/inflight.js';   // 전체 점검 50회차 R3: 집중 모니터링 root 작업도 기다린다(읽기만)
+import { runningBareosWork } from '../bareos/inflight.js';   // v2.825.1(G15): 엣지 대행 작업·늦은 회신·자동 설정도 기다린다(재시작하면 결과를 잃는다 · 읽기만)
+import { runnerStatus as ossecRunnerStatus } from '../ossec/runner.js';   // 반증 10회차 S10-2(계약 C2): 도는 OS 보안 점검 회차도 기다린다(읽기만)
 import { poolSettled } from '../util/pool.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { localStamp } from '../util/dayKey.js';       // v2.740(B-08): 사람이 읽는 시각은 포탈 시각

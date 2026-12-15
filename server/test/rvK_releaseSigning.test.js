@@ -599,7 +599,11 @@ test('S-10 ⑨ 서명 키는 manifest·로그·서버 코드·패키지에 들�
   assert.ok(yml.indexOf('release-sign.mjs --check') < yml.indexOf('build-package.sh'), '사전 점검이 빌드보다 앞');
   assert.ok(yml.indexOf('release-sign.mjs --version') < yml.indexOf('update-versions.mjs'), 'versions.json 전에 서명');
   // v2.735.1: 서명 단계는 사전 점검이 signed=true 일 때만, REQUIRE_MANIFEST 는 signed=false 일 때만 0
-  assert.match(yml, /if: steps\.sigpre\.outputs\.signed == 'true'/);
-  assert.match(yml, /REQUIRE_MANIFEST: \$\{\{ steps\.sigpre\.outputs\.signed == 'false' && '0' \|\| '1' \}\}/);
+  // v3.87.5: 사전 점검(sigpre)은 시험 · 빌드보다 먼저 도는 release-preflight 잡 한 곳 — 결과는 job outputs 로 넘긴다
+  assert.match(yml, /\n  release-preflight:\n[\s\S]*?\n    outputs:\n      signed: \$\{\{ steps\.sigpre\.outputs\.signed \}\}\n[\s\S]*?id: sigpre\n[\s\S]*?run: node scripts\/release-sign\.mjs --check\n/);
+  assert.equal((yml.match(/release-sign\.mjs --check/g) || []).length, 1, '사전 점검은 한 곳');
+  assert.match(yml, /if: needs\.release-preflight\.outputs\.signed == 'true'/);
+  assert.match(yml, /REQUIRE_MANIFEST: \$\{\{ needs\.release-preflight\.outputs\.signed == 'false' && '0' \|\| '1' \}\}/);
+  assert.doesNotMatch(yml, /steps\.sigpre\.outputs\.signed ==/, '다른 잡에서 steps.sigpre 를 읽으면 빈 값 — 서명을 건너뛴다');
   assert.doesNotMatch(yml, /continue-on-error:\s*true[\s\S]{0,200}release-sign/);
 });

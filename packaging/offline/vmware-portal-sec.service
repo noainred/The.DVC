@@ -31,6 +31,7 @@ ExecStart=@PREFIX@/runtime/node/bin/node --experimental-sqlite --max-old-space-s
 Restart=always
 RestartSec=5
 # 끝 코드 3 = 같은 폴더에 보안 서비스가 이미 돈다(main.js EXIT_ALREADY_RUNNING) — 다시 띄우지 않고 실패로도 치지 않는다.
+# 3 은 소켓에 살아 있는 서비스가 답할 때만이다 — 시작 표지를 잡지 못한 시한 · 그 밖의 시작 실패는 1 이라 위 Restart=always 로 다시 뜬다(반증 11회차 S11-3).
 RestartPreventExitStatus=3
 SuccessExitStatus=3
 TimeoutStopSec=10

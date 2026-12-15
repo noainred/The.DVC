@@ -524,7 +524,8 @@ test('보완 F1 상태 기계 단위 — 안에 다른 대상이 있으면 정�
     assert.equal(b.blocked(g, 'B'), want, name);
     assert.deepEqual(fin.vcStop, want ? ['B'] : [], name);
     assert.equal(fin.confirm, true, `${name}: 미룬 확인이 마지막에`);
-    assert.deepEqual(b.candidates(g, 'B').map((x) => x.moref)[0], finish === 'ok' ? 'b' : 'a', '같은 vCenter 에서 통한 VM 먼저');
+    // 13회차 R13-M1: 확인 후보는 거부가 없던 vCenter(A)의 것 먼저 — 거부가 난 B 의 후보(b)는 B 가 바뀌었을 수 있어 계정 확인에 가장 약한 증거다(예전 기대 '같은 vCenter 먼저' 를 바꿈)
+    assert.deepEqual(b.candidates(g, 'B').map((x) => x.moref), finish === 'ok' ? ['a', 'b'] : ['a'], '거부가 없던 vCenter 의 후보 먼저 · 거부한 vCenter 의 후보는 뒤');
   }
   // 미루는 동안 확인이 통해도 문을 넓히지 않는다
   const g = b.of('f1u-limit');

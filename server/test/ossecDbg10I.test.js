@@ -15,6 +15,15 @@
  *  L6  (2026-12-12 사용자 결정 '만든 계정만 지움') install.sh 가 포탈 계정을 새로 만들 때 설명 칸 표지를 달고, --purge 는 표지 · 로그인 셸 없음이 맞는 계정만 지운다
  *      — 보안 서비스 계정과 같은 판정(vp_account_made_here → vp_purge_marked_user · 남은 그룹 정리 포함). 표지 없는 계정은 지우지 않고 알린다.
  *
+ *  반증 11회차 I(아래 '반증 11회차' 절):
+ *  M1 · N1  (정정 — 반증 12회차 I: 이 둘의 잠금 구조(/run 바로 아래 root 0600 파일 · 옛 0644 파일을 쥔 쪽만 지움 · 쥔 root 찾기 · 경로 대조 세 번)는
+ *      12회차 L-1 · L-2 · L-3 을 낳아 사용자 결정 2 로 걷어 냈다 — 새 구조(root 전용 폴더 안 · 잡은 셸만 fd · 자식 다시 실행)의 시험은 ossecDbg12I '잠금' · 이 파일 ⑥).
+ *  L1  첫 설치의 가장 가까운 조상이 root 링크면 링크를 푼 대상의 ACL 을 본다(ls -ldL).
+ *  L2  포탈 계정에 같은 이름의 그룹이 없으면 아무것도 바꾸기 전에 멈춘다 · 새 계정은 useradd --user-group(USERGROUPS_ENAB no 서버의 첫 설치 — 통째 실행 ① s07 이 그 서버로 돈다).
+ *  L3  --purge 의 uid 0 보호를 표지 판정보다 먼저(vp_purge_keep_uid0).   L4  꾸러미 설치 파일 전부를 맨 앞에서 확인(VP_PKG_FILES — build-package.sh 와 대조).
+ *  L5  살아남은 변이 m3 · m4 · m6 · m10 · m14 · m17 · m18 · m21 · m22 · m23(+ m24)를 잡는다 · 하네스가 결함 값을 고정하던 곳(USERGROUPS_ENAB 되돌림)을 걷었다.
+ *  L6  문서 · 주석 정정.   L7  단위 임시 파일 정리(vp_unit_tmp_sweep) · semanage 규칙의 '.'(vp_sel_spec).
+ *
  * ⚠ D2 통째 실행은 ossecDbg6I 와 같은 격리 **안에서만** 한다 — 사설 마운트 이름공간 + tmpfs 임시 루트(mode 0755) + chroot, 안쪽은 임시 루트의 표지 파일이 없으면
  *   아무것도 하지 않고 끝난다. 호스트 /usr 는 읽기 전용 바인드, /usr/local 은 tmpfs(콘솔 도구 · 래퍼 자리), node 는 이 프로세스의 node 폴더를 읽기 전용으로 바인드한다.
  *   계정 · 서비스 명령(useradd · userdel · groupadd · groupdel · systemctl · visudo · firewall-cmd · semanage · restorecon · runuser)은 임시 루트 /shim 의 대역이다 —
@@ -32,6 +41,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { nsDevMountLines, devState } from './_nsDev.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OFF = path.join(ROOT, 'packaging/offline');
@@ -69,7 +79,7 @@ const strip = (t) => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 const SECTION = (() => { const a = INSTALL.indexOf('# 6) systemd service'); const b = INSTALL.indexOf('# 6-0) RMA'); assert.ok(a > 0 && b > a); return INSTALL.slice(a, b); })();
 
 test('L6 — install.sh 가 새 계정에 다는 표지(useradd --comment)와 uninstall.sh 가 지울 때 보는 표지가 글자 그대로 같다 · purge 는 두 계정 모두 같은 판정(vp_purge_marked_user)', () => {
-  const portal = /useradd --system --no-create-home --shell \/sbin\/nologin --comment "([^"]+)" "\$SERVICE_USER"/.exec(INSTALL);
+  const portal = /useradd --system --no-create-home --shell \/sbin\/nologin --user-group --comment "([^"]+)" "\$SERVICE_USER"/.exec(INSTALL);
   const sec = /useradd --system --no-create-home --home-dir \/nonexistent --shell \/sbin\/nologin --user-group --comment "([^"]+)" "\$VP_SEC_USER"/.exec(INSTALL);
   assert.ok(portal && sec, 'install.sh 의 두 useradd');
   assert.equal(/^VP_PORTAL_MARK="([^"]+)"$/m.exec(UNINSTALL)?.[1], portal[1]);
@@ -94,9 +104,11 @@ test('D1 · L2 공용 판정 — vp_prefix_parent_ok · vp_enter_child · vp_ins
   const link = at('if [[ -L "$PREFIX" ]]; then');
   const inst = at('if vp_prefix_is_install "$PREFIX"; then');
   const gate = at('VP_E=0; vp_prefix_parent_ok "$PREFIX" || VP_E=$?');
-  const lock = at('vp_install_lock || exit 1');
+  const lock = at('vp_install_lock "$VP_SELF" "${VP_ARGV[@]}" || exit 1');
   const stop = at('systemctl disable --now "$SERVICE_NAME"');
-  assert.ok(src < link && link < inst && inst < gate && gate < lock && lock < stop, `uninstall 순서 ${src} < ${link} < ${inst} < ${gate} < ${lock} < ${stop} — 바꾸기 전에 모두 본다`);
+  // 반증 12회차 I: 잠금을 lib 를 읽자마자로 옮겼다(예전: 위 길 판정 뒤) — 잡은 셸은 자식을 다시 실행하고 기다리기만 하고, 확인(링크 · 설치본 · 위 길)은 자식이 잠금 아래에서 한 번 한다
+  //   (확인 뒤 잠금 전에 다른 실행이 끼어들 틈이 없고, 확인 경고가 두 번 나오지 않는다). 확인이 서비스 중지보다 앞인 것은 그대로.
+  assert.ok(src < lock && lock < link && link < inst && inst < gate && gate < stop, `uninstall 순서 ${src} < ${lock} < ${link} < ${inst} < ${gate} < ${stop} — 잠금 아래에서 바꾸기 전에 모두 본다`);
   assert.match(u, /--allow-shared-parent\) ALLOW_SHARED_PARENT=1; shift ;;/);
   assert.match(u, /--force\) FORCE=1; shift ;;/);
   // L2: 지우기는 자리를 고정한 뒤 그 자리에서(상대 경로) — 경로 rm -rf 없음
@@ -215,38 +227,8 @@ test('D1 판정 — 위 폴더가 아직 없으면 있는 가장 가까운 조�
 });
 
 /* ── L1 잠금 ─────────────────────────────────────────────────────────────────────────────────────────── */
-test('L1 vp_install_lock — 다른 실행이 쥐고 있으면 1(아무것도 바꾸지 않았다고 알림) · 풀리면 0 · 잠금 자리가 링크면 열지 않는다', { skip: !baseRootOnly && 'root · root 전용 임시 폴더 필요' }, () => {
-  const d = tmp('lock');
-  const f = path.join(d, 'x.lock');
-  const lockFn = (extra = '') => spawnSync('bash', ['-c', `source ${JSON.stringify(LIB)}\nVP_INSTALL_LOCK="$1"\n${extra}\nvp_install_lock; echo "rc=$?"`, '_', f], { encoding: 'utf8' });
-  assert.match(lockFn().stdout, /rc=0/);
-  const held = spawnSync('bash', ['-c', `exec 9>>"$1"; flock -n 9 || exit 3; source ${JSON.stringify(LIB)}\nVP_INSTALL_LOCK="$1"; vp_install_lock; echo "rc=$?"`, '_', f], { encoding: 'utf8' });
-  assert.match(held.stdout, /rc=1/, '같은 잠금을 다른 fd 가 쥐고 있다');
-  assert.match(held.stderr, /다른 install\.sh 또는 uninstall\.sh 가 지금 돌고 있습니다.*아무것도 바꾸지 않았습니다/);
-  fs.rmSync(f); fs.symlinkSync(path.join(d, 'elsewhere'), f);
-  const l = lockFn();
-  assert.match(l.stdout, /rc=1/); assert.match(l.stderr, /링크이거나 일반 파일이 아닙니다/);
-  assert.equal(fs.existsSync(path.join(d, 'elsewhere')), false, '링크를 따라 파일을 만들지 않는다');
-  assert.equal(LIBTXT.match(/^VP_INSTALL_LOCK=(.*)$/m)?.[1], '/run/vmware-portal-install.lock', 'root 전용 /run');
-});
-
-test('반증 11회차 I-M1 — 잠금 파일은 root 0600 · 옛 판이 남긴 0644 를 남이 연 채 쥐고 있어도 지우고 새로 만들어 잡는다 · 권한 없는 계정은 새 파일을 열지 못한다', { skip: !baseRootOnly && 'root · root 전용 임시 폴더 필요' }, () => {
-  const d = tmp('lock0600');
-  const f = path.join(d, 'x.lock');
-  const lockFn = (pre = '') => spawnSync('bash', ['-c', `${pre}\nsource ${JSON.stringify(LIB)}\nVP_INSTALL_LOCK="$1"\nvp_install_lock; echo "rc=$?"; stat -c 'mode=%a uid=%u' -- "$1"`, '_', f], { encoding: 'utf8' });
-  // ① 새로 만들면 0600 — 부르는 쪽 umask 가 넓어도(022 · 000)
-  const a = lockFn('umask 000');
-  assert.match(a.stdout, /rc=0/); assert.match(a.stdout, /mode=600 uid=0/, a.stdout + a.stderr);
-  // ② 옛 판(0644)이 남긴 파일을 다른 프로세스가 연 채 flock 을 쥐고 있다(권한 없는 계정이 읽기로 연 것과 같다) → 지우고 새로 만들어 잡는다
-  fs.rmSync(f); fs.writeFileSync(f, ''); fs.chmodSync(f, 0o644);
-  const b = lockFn('exec 9<"$1"; flock -n 9 || exit 3');
-  assert.match(b.stdout, /rc=0/, b.stdout + b.stderr); assert.match(b.stdout, /mode=600 uid=0/);
-  // ③ 권한 없는 계정은 0600 잠금 파일을 열지 못한다(쥘 수 없다)
-  if (spawnSync('setpriv', ['--help']).status === 0) {
-    const n = spawnSync('setpriv', ['--reuid=65534', '--regid=65534', '--clear-groups', 'bash', '-c', 'exec 9<"$1" && echo opened || echo denied', '_', f], { encoding: 'utf8' });
-    assert.match(n.stdout, /denied/, n.stdout + n.stderr);
-  }
-});
+// 반증 12회차 I(사용자 결정 2 — 구조를 다시 설계): 잠금 함수 단위 시험(L1 · I-M1 · m6 · N1 다섯)은 옛 구조(/run 바로 아래 파일 · 옛 0644 파일을 지우고 새로 ·
+//   쥔 root 찾기 · 경로 대조 재시도)를 고정하던 것이라 걷어 내고, 새 구조의 불변식 시험으로 바꿨다 — ossecDbg12I.test.js '잠금'. 통째 실행의 잠금은 이 파일 ④ · ⑥.
 
 /* ── L13 교체 도중 신호 ───────────────────────────────────────────────────────────────────────────────── */
 const T = 1764900000;
@@ -278,11 +260,24 @@ test('L13 — 교체 ④ 도중 TERM(셋째 rename 직전)이면 설치 폴더 �
   assert.equal(read(path.join(e.prefix, 'runtime/node/bin/node')), 'NEW-runtime/node/bin/node');
   assert.equal(read(path.join(e.prefix, 'app/package.json')), 'NEW-app/package.json');
   assert.match(r2.stdout, /지난 설치가 남긴 임시 폴더가 있습니다/);
+  // 반증 13회차 I L13-1 · L13-2: 예전 셋(INT · TERM · HUP) 밖의 끝내는 신호(USR1)도 같은 안내 · 128+10(예전: 안내 없이 끝났다)
+  const e3 = swapEnv();
+  const r3 = runSwap(e3, 'VP_N=0; mv() { VP_N=$((VP_N+1)); if (( VP_N == 3 )); then kill -USR1 $BASHPID; fi; command mv "$@"; }');
+  assert.equal(r3.status, 138, r3.stderr);
+  assert.match(r3.stderr, /런타임 · 앱을 바꾸는 도중 신호\(USR1\)로 멈췄습니다/);
+  assert.doesNotMatch(r3.stdout, /SWAP-END/);
+  // 반증 13회차 I: 안내를 쓸 표준 오류가 끊겨 있어도(읽는 쪽이 끝남) 보낸 신호의 꼴(143)로 끝난다 — 안내 처리가 뒤 신호(PIPE)를 버린다
+  const e4 = swapEnv();
+  const r4 = runSwap(e4, 'exec 2> >(exec true); sleep 0.3; VP_N=0; mv() { VP_N=$((VP_N+1)); if (( VP_N == 3 )); then kill -TERM $BASHPID; fi; command mv "$@"; }');
+  assert.deepEqual([r4.status, r4.signal], [143, null], `PIPE 로 바뀌지 않는다: ${r4.status} ${r4.signal}`);
   // 신호 안내는 교체 구간에만 — 구간 끝에서 푼다
   const swap = strip(region('# 2) Runtime', '# 4) Config'));
-  const set = swap.indexOf("trap 'vp_swap_trap INT 2' INT");
+  // 반증 13회차 I L13-2: 교체 구간도 lib 의 끝내는 신호 표 전부(예전 INT · TERM · HUP 셋) · 구간 끝에서는 자식의 처리(vp_sig_stop)로 되돌린다(예전 'trap -' 는 그 처리까지 지웠을 것)
+  const set = swap.indexOf('\nvp_trap_term_sigs vp_swap_trap\n');
   assert.ok(set > swap.indexOf('vp_stage_tree "$SCRIPT_DIR/app" ./app "앱"') && set < swap.indexOf('mv -T -- ../app "../$VP_BAK_NAME"'), '복사가 끝난 뒤 · ④ 첫 rename 앞에서 건다');
-  assert.ok(swap.indexOf('trap - INT TERM HUP   ') > swap.indexOf('VP_APP_AT=new'), '④ 뒤에 푼다');
+  assert.ok(swap.indexOf('\nvp_trap_term_sigs vp_sig_stop   ') > swap.indexOf('VP_APP_AT=new'), '④ 뒤에 자식의 처리로 되돌린다');
+  assert.doesNotMatch(swap, /\btrap (-|'vp_swap_trap)/, '신호 처리는 표 하나로만(vp_trap_term_sigs) — 낱낱의 trap 줄이 없다');
+  assert.match(shellFn(INSTALL, 'vp_swap_trap'), /^vp_swap_trap\(\) \{\n  local sig="\$1" n="\$2" here="" there=""\n  vp_trap_term_sigs ':'   #[^\n]*\n  set \+e   /, '안내 처리는 먼저 표 전부를 버림(\':\')으로 — 겹쳐 들어오지 않고 첫 신호의 꼴로 끝난다');
 });
 
 /* ── L7 · L8 단위 렌더 ───────────────────────────────────────────────────────────────────────────────── */
@@ -294,7 +289,7 @@ test('L7 · L8 vp_unit_render — 렌더는 같은 폴더의 임시 파일 + ren
   const src = path.join(d, 'src.service');
   fs.writeFileSync(src, '[Service]\nUser=@USER@\nExecStart=@PREFIX@/runtime/node/bin/node\nEnvironment=OSSEC_SERVICE=systemd\nEnvironment=OSSEC_DIR=/x\nSupplementaryGroups=@SEC_USER@\nWants=vmware-portal-sec.service\n');
   const dst = path.join(units, 'vmware-portal.service');
-  const run = (s, drop = 0) => spawnSync('bash', ['-c', `set -euo pipefail\nPREFIX=/opt/vp; SERVICE_USER=vmportal; VP_SEC_USER=vmportal-sec; CONFIG_DIR=/etc/vp\n${fn}\nvp_unit_render "$1" "$2" "$3" && echo rc=0 || echo "rc=$?"`, '_', s, dst, String(drop)], { encoding: 'utf8' });
+  const run = (s, drop = 0) => spawnSync('bash', ['-c', `set -euo pipefail\nsource ${JSON.stringify(LIB)}\nPREFIX=/opt/vp; SERVICE_USER=vmportal; VP_SEC_USER=vmportal-sec; CONFIG_DIR=/etc/vp\n${fn}\nvp_unit_render "$1" "$2" "$3" && echo rc=0 || echo "rc=$?"`, '_', s, dst, String(drop)], { encoding: 'utf8' });
   assert.match(run(src).stdout, /rc=0/);
   assert.equal(read(dst), '[Service]\nUser=vmportal\nExecStart=/opt/vp/runtime/node/bin/node\nEnvironment=OSSEC_SERVICE=systemd\nEnvironment=OSSEC_DIR=/x\nSupplementaryGroups=vmportal-sec\nWants=vmware-portal-sec.service\n');
   assert.equal((fs.statSync(dst).mode & 0o777).toString(8), '644');
@@ -324,7 +319,7 @@ test('L7 · L8 vp_unit_render — 렌더는 같은 폴더의 임시 파일 + ren
 });
 
 /** install.sh 6) 구간(계정 · 단위)을 임시 폴더에서 — 계정 · systemctl · runuser 는 흉내(ossecPackaging378 runSection 과 같은 방식 · 이 기계를 바꾸지 않는다) */
-function runSection({ oldUnit = null, withSecUnit = true, runuserFn = null } = {}) {
+function runSection({ oldUnit = null, withSecUnit = true, runuserFn = null, extra = '' } = {}) {
   const d = tmp('sec');
   const pkg = path.join(d, 'pkg'); const unitDir = path.join(d, 'units'); const cfg = path.join(d, 'etc');
   for (const x of [pkg, unitDir, cfg]) fs.mkdirSync(x);
@@ -337,12 +332,15 @@ function runSection({ oldUnit = null, withSecUnit = true, runuserFn = null } = {
   const calls = JSON.stringify(path.join(d, 'calls'));
   const script = [
     'set -euo pipefail',
+    // install.sh 는 이 구간 전에 release-verify-lib.sh 를 source 한다(vp_unit_render → vp_unit_tmp_sweep — 반증 11회차 L7)
+    `source ${JSON.stringify(LIB)}`,
     `SCRIPT_DIR=${JSON.stringify(pkg)}; PREFIX=/opt/vmware-portal; SERVICE_USER=vmportal; CONFIG_DIR=${JSON.stringify(cfg)}; SERVICE_NAME=vmware-portal`,
     `useradd() { echo "useradd $*" >> ${calls}; return 0; }`,
     'id() { if [[ "$1" == "vmportal-sec" ]]; then return 1; fi; if [[ "$1" == "-u" ]]; then return 1; fi; command id "$@"; }',
     'getent() { return 2; }',
     runuserFn || `runuser() { echo "runuser $*" >> ${calls}; return 0; }`,
     `systemctl() { echo "systemctl $*" >> ${calls}; return 0; }`,
+    extra,
     SECTION.replaceAll('/etc/systemd/system', unitDir),
   ].join('\n');
   const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, CALLS: path.join(d, 'calls') } });
@@ -361,6 +359,7 @@ test('L7 · L11 m5 — 보안 단위 자리가 링크(mask · 매달린 링크)�
       assert.doesNotMatch(s.r.stdout, /지난 설치가 깐 보안 서비스 단위를 끄고 지웠습니다/, label);
       assert.match(s.r.stdout, /보안 서비스 단위 자리\(.*\)가 링크입니다/, label);
       assert.match(s.r.stdout, /systemctl unmask vmware-portal-sec/, label);
+      assert.doesNotMatch(s.r.stdout, /보안 서비스 단위\(.*\)를 쓰지 못했습니다/, `${label} — 링크(2)는 '쓰지 못했습니다(공간 · 권한)' 가 아니다(반증 11회차 L5 m23)`);
       assert.doesNotMatch(s.portal, NO_SEC, `${label} — 포탈 단위에서 네 줄을 뺀다`);
     }
   }
@@ -417,7 +416,10 @@ test('실기 6 vp_purge_own_group — 지운 계정의 기본 그룹(이름 · g
 });
 
 test('vp_purge_user — userdel 이 실패해 계정이 남으면 조용히 넘어가지 않고 알린다(uid 0 은 예전처럼 지우지 않음)', () => {
-  const fn = shellFn(UNINSTALL, 'vp_purge_user');
+  // 반증 11회차 L3: uid 0 판정 · 문구는 vp_purge_keep_uid0 하나(vp_purge_marked_user 맨 앞 · vp_purge_user 방어가 함께 쓴다) — 떼어 돌릴 때 그 정의를 붙인다
+  const keep = shellFn(UNINSTALL, 'vp_purge_keep_uid0'); const purge = shellFn(UNINSTALL, 'vp_purge_user');
+  assert.ok(keep && purge);
+  const fn = `${keep}\n${purge}`;
   const me = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim();
   // userdel 흉내는 아무것도 지우지 않는다(이 기계의 계정을 건드리지 않는다) — 계정이 그대로 남은 경우
   const r = spawnSync('bash', ['-c', `userdel() { echo "USERDEL $*"; return 0; }\n${fn}\nvp_purge_user "$1"`, '_', me], { encoding: 'utf8' });
@@ -473,6 +475,7 @@ sed -i "/^$n:/d" /etc/group
 echo "systemctl $*" >> /work/calls
 case "$1" in
   is-active) u="\${@: -1}"; u="\${u%.service}"; grep -qx -- "$u" /work/active 2>/dev/null && exit 0; exit 3 ;;
+  enable) u="\${@: -1}"; u="\${u%.service}"; grep -qx -- "$u" /work/fail-enable 2>/dev/null && exit 1; exit 0 ;;   # 반증 11회차 L5 m14 — 실패를 흉내 낼 단위 목록
   list-units) exit 0 ;;
 esac
 exit 0
@@ -488,6 +491,17 @@ u="$2"; shift 2; [[ "$1" == -- ]] && shift
 exec setpriv --reuid "$u" --regid "$(id -g "$u")" --init-groups -- "$@"
 `,
 };
+/**
+ * 반증 12회차 I L-3: 대역마다 맨 앞에서 제 fd 표를 본다 — 설치 · 제거 잠금 파일(/run/vmware-portal-install/install.lock)을 가리키는 fd 가 있으면 /w/out/lockfd 에 적는다.
+ * 대역은 모두 install.sh · uninstall.sh 의 자식(runuser 대역은 setpriv 로 보안 서비스 계정에 내려가기 직전)이라, 잠금 fd 를 물려받은 자식이 하나라도 있으면 드러난다(nsRun 이 단언).
+ * 자식 표지(VP_INSTALL_LOCK_HELD — 잡은 셸이 자식에게 둔 값)가 대역의 환경에 남아 있어도 적는다(스크립트가 맨 앞에서 지워야 한다 — vp_install_lock ⑤).
+ * fdchecked 는 본 횟수(본 것이 있어야 '없음' 이 뜻이 있다).
+ */
+const LOCKFD_PROBE = `for _vpfd in /proc/$$/fd/*; do _vpt="$(readlink "$_vpfd" 2>/dev/null || true)"; case "$_vpt" in *vmware-portal-install*) echo "LOCKFD \${0##*/} \${_vpfd##*/} -> $_vpt" >> /w/out/lockfd ;; esac; done
+if [[ -n "\${VP_INSTALL_LOCK_HELD+x}" ]]; then echo "MARKER \${0##*/} VP_INSTALL_LOCK_HELD=\${VP_INSTALL_LOCK_HELD}" >> /w/out/lockfd; fi
+echo "\${0##*/}" >> /w/out/fdchecked
+`;
+for (const n of Object.keys(SHIMS)) SHIMS[n] = SHIMS[n].replace(/^#!\/bin\/bash\n/, () => `#!/bin/bash\n${LOCKFD_PROBE}`);   // 함수로 — 바꿀 글의 '$$' 를 특수 꼴로 읽지 않게
 const INNER_LIB = `set -uo pipefail
 for c in useradd userdel groupadd groupdel systemctl visudo firewall-cmd semanage restorecon runuser; do
   [[ "$(command -v "$c")" == "/shim/$c" ]] || { echo "SHIM-MISSING $c → $(command -v "$c")"; exit 96; }
@@ -543,7 +557,10 @@ chmod 1777 "$RT/tmp" "$RT/var/tmp"
 mount --bind /usr "$RT/usr"; mount -o remount,bind,ro "$RT/usr"
 mount -t tmpfs -o mode=0755 tmpfs "$RT/usr/local"; mkdir -p "$RT/usr/local/bin" "$RT/usr/local/libexec" "$RT/usr/local/sbin"
 mount --bind "$NODEDIR" "$RT/hostnode"; mount -o remount,bind,ro "$RT/hostnode"
-mount --bind "$W" "$RT/w"; mount --rbind /dev "$RT/dev"; mount --bind /proc "$RT/proc" 2>/dev/null || true
+mount --bind "$W" "$RT/w"; mount --bind /proc "$RT/proc" 2>/dev/null || true
+# /dev 는 통째로 묶지 않는다(반증 11회차 뒤 메인 — rbind 면 안쪽 스크립트의 rm · mv 가 호스트 /dev 를 바꾼다: 변이 실행 중 호스트 /dev/null 이
+# 보통 파일로 바뀌어 nobody 로 도는 다른 시험이 깨졌다). 쓰는 장치 다섯만 하나씩 묶고 읽기 전용으로 다시 단다(12회차 L-5 — chmod · chown 도 막는다) — 공용 헬퍼 _nsDev.js
+${nsDevMountLines()}
 for l in bin lib lib64 lib32 libx32 sbin; do
   if [[ -L /$l ]]; then ln -s "$(readlink /$l)" "$RT/$l"
   elif [[ -d /$l ]]; then mkdir -p "$RT/$l"; mount --bind "/$l" "$RT/$l"; mount -o remount,bind,ro "$RT/$l"; fi
@@ -555,23 +572,29 @@ printf 'UID_MIN 1000\\nUSERGROUPS_ENAB yes\\n' > "$RT/etc/login.defs"
 cp -a "$W/shim/." "$RT/shim/"
 # 안쪽 환경은 깨끗하게(시험 격리가 정한 TMPDIR 등 호스트 경로를 넘기지 않는다)
 env -i PATH="/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME=/root LANG=C.UTF-8 chroot "$RT" /bin/bash /w/inner.sh`;
-  const b = { root: hostRoot(), mounts: mountCount(), etc: fs.statSync('/etc').mtimeMs, passwd: fs.statSync('/etc/passwd').mtimeMs };
+  const b = { root: hostRoot(), mounts: mountCount(), etc: fs.statSync('/etc').mtimeMs, passwd: fs.statSync('/etc/passwd').mtimeMs, dev: devState() };
   const r = spawnSync('unshare', ['-m', '--propagation', 'private', 'bash', '-c', outer, '_', w, mark, NODE_DIR], { encoding: 'utf8', timeout: 300000 });
   assert.equal(hostRoot(), b.root, '호스트 / 목록이 그대로');
   assert.equal(mountCount(), b.mounts, '호스트 마운트 수가 그대로');
+  assert.deepEqual(devState(), b.dev, '호스트 /dev 장치(null · zero · random · urandom · tty)가 그대로 — 같은 장치 · 권한 · 소유(uid:gid · 12회차 L-5) · inode');
   assert.equal(fs.statSync('/etc').mtimeMs, b.etc, '호스트 /etc 가 그대로');
   assert.equal(fs.statSync('/etc/passwd').mtimeMs, b.passwd, '호스트 /etc/passwd 가 그대로');
   assert.deepEqual(mountsUnder(BASE), [], '임시 폴더 아래 마운트가 남지 않는다');
   assert.doesNotMatch(r.stdout, /NOT-IN-NS-ROOT|SHIM-MISSING/, r.stdout);
   assert.equal(r.status, 0, `격리 실행: ${r.stdout}\n${r.stderr}`);
+  // 반증 12회차 I L-3 — 설치 · 제거가 부른 프로그램(대역 전부)은 잠금 fd 를 갖지 않는다(잠금은 잡은 셸만 쥔다 — vp_install_lock ③)
+  assert.equal(read(path.join(w, 'out', 'lockfd')), null, `잠금 fd 를 물려받은 자식이 있다:\n${read(path.join(w, 'out', 'lockfd'))}`);
   const o = (n, ext) => read(path.join(w, 'out', `${n}.${ext}`));
+  o.fdchecked = () => (read(path.join(w, 'out', 'fdchecked')) || '').split('\n').filter(Boolean);
   o.rc = (n) => Number(o(n, 'rc'));
   o.all = (n) => `${o(n, 'out')}\n${o(n, 'err')}`;
   /** 앞 단계와 견줘 바뀐 것이 없다(트리 · 내용 해시 · 계정) · 대역을 하나도 부르지 않았다 */
   o.unchanged = (prev, n, label) => {
     for (const ext of ['tree', 'sums', 'passwd', 'group']) {
       const a = (o(prev, ext) || '').split('\n'); const c = (o(n, ext) || '').split('\n');
-      assert.deepEqual(c.filter((l) => !a.includes(l)), [], `${label} — ${ext} 에 새로 생긴 것 없음`);
+      // 반증 12회차 I: 잠금은 lib 를 읽자마자 잡는다(확인부터 끝까지 잠금 아래) — 첫 실행이면 그 확인에서 멈춰도 잠금 자리(root 0700 폴더 · 빈 root 0600 파일)가 생기고 남는다.
+      //   그 두 줄만, 정확히 그 꼴일 때만 '새로 생긴 것' 에서 뺀다(문서 OFFLINE-INSTALL.md '잠금 자리').
+      assert.deepEqual(c.filter((l) => !a.includes(l) && !LOCK_SPOT.includes(l)), [], `${label} — ${ext} 에 새로 생긴 것 없음`);
       assert.deepEqual(a.filter((l) => !c.includes(l)), [], `${label} — ${ext} 에서 사라진 것 없음`);
     }
     assert.equal(o(n, 'calls'), '', `${label} — 계정 · 서비스 명령을 부르지 않았다`);
@@ -579,6 +602,9 @@ env -i PATH="/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
   return o;
 }
 const has = (o, n, re) => (o(n, 'tree') || '').split('\n').some((l) => re.test(l));
+/** 잠금 자리의 정확한 꼴(snap 의 tree · sums 줄) — o.unchanged 가 이것만 '새로 생긴 것' 에서 뺀다 */
+const LOCK_SPOT = ['drwx------ root:root /run/vmware-portal-install -> ', '-rw------- root:root /run/vmware-portal-install/install.lock -> ',
+  'd41d8cd98f00b204e9800998ecf8427e  /run/vmware-portal-install/install.lock'];
 const INST = (pkg, args = '') => `bash /work/${pkg}/install.sh --skip-signature-check ${args}`;
 const UNINST = (pkg, args = '') => `bash /work/${pkg}/uninstall.sh ${args}`;
 const pw = (o, n, user) => (o(n, 'passwd') || '').split('\n').find((l) => l.startsWith(`${user}:`)) || null;
@@ -599,14 +625,14 @@ step s05 ${INST('pkg2')}
 mkdir -p /var/lib/vmware-portal-sec && echo db > /var/lib/vmware-portal-sec/ossec.db
 sed -i 's/^USERGROUPS_ENAB yes$/USERGROUPS_ENAB no/' /etc/login.defs
 step s06 ${UNINST('pkg2', '--purge')}
-sed -i 's/^USERGROUPS_ENAB no$/USERGROUPS_ENAB yes/' /etc/login.defs
+# 반증 11회차 L5 · L2: 예전 하네스는 여기서 USERGROUPS_ENAB 를 yes 로 되돌려(그 서버의 첫 설치가 5) 에서 멈추는 결함을 비켜 갔다) — 이제 no 그대로 첫 설치를 돈다
 step s07 ${INST('pkg2')}
 `);
   // s01 첫 설치
   assert.equal(o.rc('s01'), 0, o.all('s01'));
   assert.match(o('s01', 'out'), /✅ 설치 완료/);
   assert.doesNotMatch(o.all('s01'), /위 길|unbound variable|⚠ 보안 서비스\(vmware-portal-sec\)가 실행 중이 아닙니다/, '기본 /opt/vmware-portal 은 위 길 판정에 걸리지 않는다(D1 영향 없음)');
-  assert.match(o('s01', 'calls'), /^useradd --system --no-create-home --shell \/sbin\/nologin --comment VMware Portal service vmportal$/m, 'L6 — 새 포탈 계정에 표지');
+  assert.match(o('s01', 'calls'), /^useradd --system --no-create-home --shell \/sbin\/nologin --user-group --comment VMware Portal service vmportal$/m, 'L6 — 새 포탈 계정에 표지 · 반증 11회차 L2 — 같은 이름의 그룹을 함께(--user-group)');
   assert.match(pw(o, 's01', 'vmportal'), /^vmportal:x:\d+:\d+:VMware Portal service:\/home\/vmportal:\/sbin\/nologin$/);
   assert.match(o('s01', 'calls'), /^useradd --system --no-create-home --home-dir \/nonexistent --shell \/sbin\/nologin --user-group --comment VMware Portal security service vmportal-sec$/m);
   assert.match(o('s01', 'calls'), /^systemctl enable vmware-portal-sec$/m);
@@ -615,7 +641,9 @@ step s07 ${INST('pkg2')}
   assert.match(o('s01', 'vmware-portal.service'), /^SupplementaryGroups=vmportal-sec$/m);
   for (const n of ['otp', 'users', 'verify', 'keys']) assert.ok(has(o, 's01', new RegExp(`^l\\S+ root:root /usr/local/bin/vmware-portal-${n} -> /usr/local/libexec/vmware-portal/opt/vmware-portal/vmware-portal-${n}$`)), `콘솔 도구 링크 ${n}`);
   assert.ok(has(o, 's01', /^-rwxr-xr-x root:root \/usr\/local\/libexec\/vmware-portal-firewall-cmd -> $/), '방화벽 래퍼');
-  assert.ok(has(o, 's01', /^-rw------- root:root \/run\/vmware-portal-install\.lock -> $/), 'L1 잠금 파일(root 전용 /run · root 0600 — 반증 11회차 I-M1)');
+  assert.ok(has(o, 's01', /^drwx------ root:root \/run\/vmware-portal-install -> $/), '반증 12회차 I — 잠금 폴더(root 전용 /run 아래 root 0700)');
+  assert.ok(has(o, 's01', /^-rw------- root:root \/run\/vmware-portal-install\/install\.lock -> $/), 'L1 잠금 파일(그 폴더 안)');
+  assert.ok(!has(o, 's01', /\/run\/vmware-portal-install\.lock /), '옛 자리(/run/vmware-portal-install.lock)는 만들지 않는다');
   assert.ok(has(o, 's01', /^drwxr-xr-x vmportal:vmportal \/opt\/vmware-portal -> $/));
   assert.ok(!has(o, 's01', /\/opt\/vmware-portal\/\.vp-install\./), '작업 폴더를 남기지 않는다');
   assert.ok(!has(o, 's01', /\/etc\/systemd\/system\/\.vmware-portal/), '단위 임시 파일을 남기지 않는다');
@@ -659,8 +687,17 @@ step s07 ${INST('pkg2')}
   assert.match(o('s06', 'out'), /남은 그룹 제거: vmportal$/m);
   assert.doesNotMatch(o('s06', 'out'), /이 설치가 만든 계정인지 알 수 없어/);
   assert.ok(!has(o, 's06', /\/var\/lib\/vmware-portal-sec/) && !has(o, 's06', /\/etc\/vmware-portal/));
-  // s07 purge 뒤 다시 설치 — '그룹만 남음' 갈래로 빠지지 않고 보안 단위를 깐다
+  // s07 purge 뒤 다시 설치 — '그룹만 남음' 갈래로 빠지지 않고 보안 단위를 깐다 · USERGROUPS_ENAB no 서버의 첫 설치(반증 11회차 L2)
   assert.equal(o.rc('s07'), 0, o.all('s07'));
+  assert.match(o('s07', 'out'), /✅ 설치 완료/);
+  assert.doesNotMatch(o.all('s07'), /invalid group|남은 것을 확인할 수도 없습니다/, '반증 11회차 L2 — 예전에는 5) 에서 chown: invalid group 으로 멈췄다');
+  {
+    const p = pw(o, 's07', 'vmportal'); const g = gr(o, 's07', 'vmportal');
+    assert.ok(p && g, `포탈 계정과 같은 이름의 그룹이 함께 생겼다: ${p} · ${g}`);
+    assert.equal(p.split(':')[3], g.split(':')[2], '그 그룹이 기본 그룹');
+    assert.ok(has(o, 's07', /^drwxr-xr-x vmportal:vmportal \/opt\/vmware-portal -> $/));
+    assert.match(o('s07', 'vmware-portal.service'), /^Group=vmportal$/m);
+  }
   assert.doesNotMatch(o('s07', 'out'), /그룹만 남아/);
   assert.match(o('s07', 'vmware-portal-sec.service'), /^User=vmportal-sec$/m);
 });
@@ -784,7 +821,7 @@ mkpkg /work/nolib 1.0.1; rm /work/nolib/release-verify-lib.sh
 snap s34
 step s35 ${INST('nounit')}
 step s36 ${INST('nolib')}
-( exec 9>>/run/vmware-portal-install.lock; flock -n 9 || exit 1; : > /work/held; for i in $(seq 1 300); do [[ -e /work/release ]] && break; sleep 0.1; done ) &
+( umask 077; mkdir -p /run/vmware-portal-install; exec 9>>/run/vmware-portal-install/install.lock; flock -n 9 || exit 1; : > /work/held; for i in $(seq 1 300); do [[ -e /work/release ]] && break; sleep 0.1; done ) &
 HOLD=$!
 for i in $(seq 1 100); do [[ -e /work/held ]] && break; sleep 0.1; done
 snap s37
@@ -842,4 +879,418 @@ test('L11 · CI — root 단계 목록에 이 파일이 있다(건너뜀 0 요�
   const step = ci.slice(a, ci.indexOf('\n      - ', a + 1));
   assert.match(step, /test\/ossecDbg10I\.test\.js/);
   assert.match(step, /if \[ "\$skipped" != 0 \]; then/);
+});
+
+/* ── 반증 11회차 I(L1 ~ L7) ──────────────────────────────────────────────────────────────────────────── */
+test('반증 11회차 L1 — 첫 설치의 가장 가까운 조상이 root 링크면 링크를 푼 대상을 본다(root 0755 · ACL 없음이면 0) · 매달린 링크 · 대상의 그룹 쓰기 · 대상의 ACL 은 그대로 1', { skip: !baseRootOnly && 'root 이고 임시 폴더의 위 길이 root 전용이어야 한다' }, () => {
+  const d = tmp('lnkanc');
+  const real = path.join(d, 'real');
+  fs.mkdirSync(real); fs.chmodSync(real, 0o755);
+  fs.symlinkSync('real', path.join(d, 'lnk'));
+  assert.match(judge(path.join(d, 'real', 'new', 'portal')), /^rc=0/);
+  assert.match(judge(path.join(d, 'lnk', 'new', 'portal')), /^rc=0/, "조상이 root 링크(→ root 0755) — 예전: 'ACL 이 있어(… 첫 칸 lrwxrwxrwx)' 로 1");
+  assert.match(judge(path.join(d, 'lnk', 'new', 'deeper', 'portal')), /^rc=0/);
+  assert.match(judge(path.join(d, 'lnk', 'portal')), /^rc=0/, '바로 위 폴더가 있는 링크 — 예전 그대로');
+  fs.symlinkSync('gone', path.join(d, 'dangle'));
+  assert.match(judge(path.join(d, 'dangle', 'new', 'portal')), /^rc=1 why=./, '매달린 링크 — 판정 못 함(닫히는 쪽)');
+  fs.chmodSync(real, 0o775);
+  assert.match(judge(path.join(d, 'lnk', 'new', 'portal')), /^rc=1 why=.*(를 그룹·기타가 쓸 수 있습니다|를 다른 계정도 쓸 수 있습니다)/, '링크를 지나도 대상의 그룹 쓰기는 1');
+  fs.chmodSync(real, 0o755);
+  if (spawnSync('python3', ['--version']).status === 0 && setAcl(real, 'u::rwx', 'g::r-x', 'g:34:rwx', 'm::rwx', 'o::r-x').status === 0) {
+    assert.match(judge(path.join(d, 'lnk', 'new', 'portal')), /^rc=1 why=.*ACL 이 있어.*첫 칸 'drwxr-xr-x\+'/, '링크를 푼 대상의 ACL(첫 칸은 대상의 것 — 링크의 lrwxrwxrwx 가 아니다)');
+  }
+  assert.match(strip(LIBTXT), /acl="\$\(LC_ALL=C ls -ldL -- "\$a" 2>\/dev\/null\)" \|\| acl="\?"/);
+});
+
+test('반증 11회차 L2 — 포탈 계정 판정(vp_portal_account_ok): 계정이 있으면 같은 이름의 그룹 필요 · 계정이 없으면 같은 이름의 그룹도 없어야 함 · 아무것도 바꾸기 전 · 새 계정은 --user-group', () => {
+  const fn = shellFn(INSTALL, 'vp_portal_account_ok');
+  assert.ok(fn);
+  const run = (pwl, grl, user) => spawnSync('bash', ['-c', [
+    'set -euo pipefail',
+    `getent() { local l; case "$1" in passwd) for l in ${pwl.map((x) => `'${x}'`).join(' ')}; do [[ "\${l%%:*}" == "$2" ]] && { echo "$l"; return 0; }; done; return 2 ;;
+      group) for l in ${grl.map((x) => `'${x}'`).join(' ')}; do IFS=: read -r n _ g _ <<<"$l"; [[ "$n" == "$2" || "$g" == "$2" ]] && { echo "$l"; return 0; }; done; return 2 ;; esac; }`,
+    fn, `if vp_portal_account_ok "$1"; then echo rc=0; else echo "rc=1 why=$VP_ACCT_WHY fix=$VP_ACCT_FIX"; fi`,
+  ].join('\n'), '_', user], { encoding: 'utf8' });
+  assert.match(run(['vmportal:x:995:995::/:/sbin/nologin'], ['vmportal:x:995:'], 'vmportal').stdout, /^rc=0$/m, '계정 · 같은 이름의 그룹');
+  assert.match(run([], [], 'vmportal').stdout, /^rc=0$/m, '둘 다 없음 — useradd --user-group 이 함께 만든다');
+  const a = run(['ops:x:950:100:Ops:/home/ops:/sbin/nologin'], ['users:x:100:'], 'ops').stdout;
+  assert.match(a, /^rc=1 why=계정 ops 은 있는데 같은 이름의 그룹이 없습니다\(그 계정의 기본 그룹: users\(gid 100\)\) fix=같은 이름의 그룹을 만든 뒤\(groupadd ops/m, a);
+  const b = run([], ['vmx:x:951:alice'], 'vmx').stdout;
+  assert.match(b, /^rc=1 why=계정 vmx 은 없는데 같은 이름의 그룹만 있습니다\(vmx:x:951:alice\) fix=install\.sh 는 그 그룹을 쓰거나 지우지 않습니다.*groupdel vmx/m, b);
+  // 실제 계정 — root(같은 이름의 그룹 root)는 받는다(--user root 는 지원하는 설치)
+  assert.match(spawnSync('bash', ['-c', `${fn}\nvp_portal_account_ok root && echo rc=0`], { encoding: 'utf8' }).stdout, /rc=0/);
+  // 순서 — 잠금(반증 12회차 I: lib 를 읽자마자 — 이 확인도 잠금 아래) · 포탈 단위 링크 확인 뒤 · 서명 확인 · 계정 만들기 · 교체 전
+  const s = strip(INSTALL);
+  const at = (needle) => { const i = s.indexOf(needle); assert.ok(i > 0, needle); return i; };
+  const unitLink = at('if [[ -L "/etc/systemd/system/${SERVICE_NAME}.service" ]]; then');
+  const gate = at('if ! vp_portal_account_ok "$SERVICE_USER"; then');
+  const lock = at('vp_install_lock "$VP_SELF" "${VP_ARGV[@]}" || exit 1');
+  const sig = at('if ! verify_release_package "$PREFIX"');
+  const mk = at('useradd --system --no-create-home --shell /sbin/nologin --user-group --comment "VMware Portal service" "$SERVICE_USER"');
+  const swap = at('( umask 022; mkdir -p -- "$PREFIX" )');
+  assert.ok(lock < unitLink && unitLink < gate && gate < sig && sig < mk && mk < swap, `순서 ${lock} < ${unitLink} < ${gate} < ${sig} < ${mk} < ${swap}`);
+  assert.match(s, /if ! vp_portal_account_ok "\$SERVICE_USER"; then\n[^\n]*아무것도 바꾸지 않았습니다\." >&2\n[^\n]*\n {2}exit 1\nfi/);
+  assert.match(s, /if ! getent passwd "\$SERVICE_USER" >\/dev\/null 2>&1; then\n[^\n]*\n {2}useradd /, '계정 만들기 판단도 같은 getent');
+});
+
+test('반증 11회차 L2 — vp_chown_retry 가 확인하지 못한 것(계정 · 그룹 · 폴더)을 사유에 싣는다', () => {
+  const fns = ['vp_chown_install_tree', 'vp_chown_retry'].map((n) => shellFn(INSTALL, n)).join('\n');
+  const d = tmp('chg');
+  const run = (owner) => spawnSync('bash', ['-c', `${fns}\nsleep() { :; }\nvp_chown_install_tree() { return 1; }\ncd "$1" && vp_chown_retry . "$2" "" /opt/vp; echo "rc=$?"`, '_', d, owner], { encoding: 'utf8' });
+  const g = run('root:no-such-grp-11');
+  assert.match(g.stdout, /rc=1/); assert.match(g.stderr, /남은 것을 확인할 수도 없습니다\(그룹 no-such-grp-11 이 없습니다\)/);
+  const u = run('no-such-usr-11:root');
+  assert.match(u.stderr, /\(계정 no-such-usr-11 이 없습니다\)/);
+});
+
+test('반증 11회차 L3 — --purge 의 uid 0 보호가 표지 판정보다 먼저(userdel 을 부르지도 권하지도 않는다) · uid 0 을 쓰는 다른 이름도 · 표지 있는 계정은 예전처럼 지운다', () => {
+  const fns = ['vp_purge_keep_uid0', 'vp_purge_user', 'vp_account_made_here', 'vp_purge_own_group', 'vp_purge_marked_user'].map((n) => { const f = shellFn(UNINSTALL, n); assert.ok(f, n); return f; }).join('\n');
+  const marks = UNINSTALL.split('\n').filter((l) => /^VP_(PORTAL|SEC)_MARK=/.test(l)).join('\n');
+  const run = (body, shim = '') => spawnSync('bash', ['-c', `set -euo pipefail\nuserdel() { echo "CALL userdel $*"; }\ngroupdel() { echo "CALL groupdel $*"; }\n${fns}\n${marks}\n${shim}\n${body}`], { encoding: 'utf8' });
+  const r = run('vp_purge_marked_user root "$VP_PORTAL_MARK"');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^⚠ 계정 'root' 은 uid 0 이라 지우지 않습니다\(서비스를 root 로 돌린 설치 — 시스템 관리자 계정\)\.$/m);
+  assert.doesNotMatch(r.stdout, /userdel|이 설치가 만든 계정인지 알 수 없어/, "예전: '직접 userdel root' 를 권했다");
+  // uid 0 을 쓰는 다른 이름 — 표지 · 로그인 셸까지 맞아도 지우지 않는다
+  const alias = `id() { if [[ "$1" == -u && "\${2-}" == toor ]]; then echo 0; return 0; fi; command id "$@"; }
+getent() { if [[ "$1" == passwd && "\${2-}" == toor ]]; then echo 'toor:x:0:0:VMware Portal service:/root:/sbin/nologin'; return 0; fi; command getent "$@"; }`;
+  const t = run('vp_purge_marked_user toor "$VP_PORTAL_MARK"', alias);
+  assert.match(t.stdout, /⚠ 계정 'toor' 은 uid 0 이라 지우지 않습니다/); assert.doesNotMatch(t.stdout, /CALL userdel/);
+  // 표지 있는 보통 계정은 그대로 지운다(순서를 바꿔 정상 길이 막히지 않는다)
+  const ok = `id() { if [[ "$1" == -u && "\${2-}" == vp11 ]]; then [[ -e "$T" ]] && return 1; echo 995; return 0; fi; command id "$@"; }
+getent() { if [[ "$1" == passwd && "\${2-}" == vp11 ]]; then [[ -e "$T" ]] && return 2; echo 'vp11:x:995:995:VMware Portal service:/:/sbin/nologin'; return 0; fi; if [[ "$1" == group && "\${2-}" == vp11 ]]; then return 2; fi; command getent "$@"; }
+userdel() { echo "CALL userdel $*"; : > "$T"; }`;
+  const T = path.join(tmp('purge'), 'gone');
+  const m = spawnSync('bash', ['-c', `set -euo pipefail\nT=${JSON.stringify(T)}\ngroupdel() { echo "CALL groupdel $*"; }\n${fns}\n${marks}\n${ok}\nvp_purge_marked_user vp11 "$VP_PORTAL_MARK"`], { encoding: 'utf8' });
+  assert.match(m.stdout, /^CALL userdel vp11$/m, m.stdout + m.stderr);
+  assert.doesNotMatch(m.stdout, /uid 0/);
+  // 판정 · 문구는 함수 하나 — vp_purge_marked_user 의 첫 줄 · vp_purge_user(방어)
+  const u = strip(UNINSTALL);
+  assert.equal((u.match(/uid 0 이라 지우지 않습니다/g) || []).length, 1, '문구는 vp_purge_keep_uid0 한 곳');
+  assert.match(shellFn(UNINSTALL, 'vp_purge_marked_user'), /local u="\$1" mark="\$2" rc=0 gid\n {2}if vp_purge_keep_uid0 "\$u"; then return 0; fi\n {2}vp_account_made_here /, '표지 판정 앞');
+  assert.match(shellFn(UNINSTALL, 'vp_purge_user'), /if vp_purge_keep_uid0 "\$u"; then return 0; fi\n {2}userdel /);
+});
+
+test('반증 11회차 L4 — 꾸러미 확인 목록(VP_PKG_FILES)은 build-package.sh 가 넣는 설치 파일 전부 · install.sh 가 쓰는 꾸러미 파일을 모두 덮고 · 아무것도 바꾸기 전에 본다', () => {
+  const m = /^VP_PKG_FILES=\(([^)]*)\)$/m.exec(INSTALL);
+  assert.ok(m, 'VP_PKG_FILES');
+  const list = m[1].trim().split(/\s+/).sort();
+  const build = rd('packaging/offline/build-package.sh');
+  const a = build.indexOf('# 4) Installer assets'); const b = build.indexOf('# 5) Pack', a);
+  assert.ok(a > 0 && b > a);
+  const names = new Set();
+  for (const line of build.slice(a, b).split('\n')) {
+    const c = /^cp (.+) "\$STAGE\/(README\.md)?"/.exec(line.trim());
+    if (!c || c[2]) continue;
+    for (const src of c[1].match(/"\$SCRIPT_DIR\/[^"]+"/g) || []) names.add(src.slice('"$SCRIPT_DIR/'.length, -1));
+  }
+  const assets = [...names].filter((n) => n !== 'install.sh' && n !== 'uninstall.sh' && n !== 'OFFLINE-INSTALL.md').sort();
+  assert.ok(assets.includes('vmware-portal-sec.service') && assets.length >= 6, assets.join(','));
+  assert.deepEqual(list, assets, 'build-package.sh 가 늘 넣는 설치 파일 = install.sh 가 맨 앞에서 보는 목록');
+  // install.sh 가 쓰는 "$SCRIPT_DIR/<이름>" 은 모두 목록 안(런타임 · 앱 · VERSION 은 앞의 구조 확인 · 없어도 되는 값)
+  const used = new Set([...strip(INSTALL).matchAll(/"\$SCRIPT_DIR\/([A-Za-z0-9@._-]+)/g)].map((x) => x[1]).filter((n) => !['runtime', 'app', 'VERSION'].includes(n)));
+  for (const n of used) assert.ok(list.includes(n), `install.sh 가 쓰는 꾸러미 파일 ${n} 이 맨 앞 확인 목록에 있다`);
+  const s = strip(INSTALL);
+  assert.ok(s.indexOf('for VP_E in "${VP_PKG_FILES[@]}"; do') < s.indexOf('source "$SCRIPT_DIR/release-verify-lib.sh"'), 'lib 를 읽기 전 · 아무것도 바꾸기 전');
+  // 6) 의 방어 갈래 — 그 뒤 사라졌으면 사유 없이 빼지 않는다
+  const sec = runSection({ withSecUnit: false });
+  assert.match(sec.r.stdout, /⚠ 꾸러미에 보안 서비스 단위 원본\(.*vmware-portal-sec\.service\)이 없어 보안 서비스 단위를 깔지 않습니다/);
+  assert.doesNotMatch(sec.portal, NO_SEC);
+});
+
+const DAEMON_OK = IS_ROOT && spawnSync('getent', ['passwd', 'daemon']).status === 0 && spawnSync('getent', ['group', 'daemon']).status === 0;
+test('반증 11회차 L5 m3 · m4 — vp_chown_retry(설치 폴더 \'.\')는 다시 할 때도 · 남은 것을 볼 때도 작업 폴더(.vp-install.*)를 넘기지 · 세지 않는다', { skip: !DAEMON_OK && 'root · daemon 계정 · 그룹 필요' }, () => {
+  const fns = ['vp_chown_install_tree', 'vp_chown_retry'].map((n) => shellFn(INSTALL, n)).join('\n');
+  const mk = () => {
+    const d = tmp('chr');
+    fs.mkdirSync(path.join(d, 'app/server'), { recursive: true }); fs.writeFileSync(path.join(d, 'app/server/f'), 'x');
+    fs.mkdirSync(path.join(d, '.vp-install.left'), { mode: 0o700 }); fs.chmodSync(path.join(d, '.vp-install.left'), 0o700); fs.writeFileSync(path.join(d, '.vp-install.left/g'), 'y');
+    return d;
+  };
+  const run = (d, shim = '') => spawnSync('bash', ['-c', `${fns}\nsleep() { :; }\n${shim}\ncd "$1" && vp_chown_retry . daemon:daemon "" /opt/vp; echo "rc=$?"`, '_', d], { encoding: 'utf8' });
+  const uidOf = (p) => fs.lstatSync(p).uid;
+  // m4: 다시 하기가 되는 경우 — 넘기되 작업 폴더는 root 0700 그대로
+  const a = mk();
+  const ra = run(a);
+  assert.match(ra.stdout, /rc=0/, ra.stderr);
+  assert.notEqual(uidOf(path.join(a, 'app/server/f')), 0, '설치 폴더 안은 daemon 소유');
+  assert.notEqual(uidOf(a), 0);
+  assert.equal(uidOf(path.join(a, '.vp-install.left')), 0, '작업 폴더는 root 그대로(예전 변이 m4: chown -R . 이 넘겼다)');
+  assert.equal(uidOf(path.join(a, '.vp-install.left/g')), 0);
+  assert.equal((fs.statSync(path.join(a, '.vp-install.left')).mode & 0o777).toString(8), '700');
+  // m3: 다시 하기도 오류(지워진 파일 흉내)인데 나머지는 이미 daemon 소유 — 작업 폴더의 root 소유를 '남은 것' 으로 세지 않고 계속(0)
+  const b = mk();
+  spawnSync('chown', ['-h', 'daemon:daemon', b, path.join(b, 'app'), path.join(b, 'app/server'), path.join(b, 'app/server/f')]);
+  const rb = run(b, 'vp_chown_install_tree() { return 1; }');
+  assert.match(rb.stdout, /rc=0/, rb.stdout + rb.stderr);
+  assert.match(rb.stdout, /남은 파일은 모두 daemon:daemon 소유입니다 — 설치를 계속합니다/);
+  // 대조 — 작업 폴더 밖에 root 소유가 남으면 멈춘다(1)
+  const c = mk();
+  const rc = run(c, 'vp_chown_install_tree() { return 1; }');
+  assert.match(rc.stdout, /rc=1/); assert.match(rc.stderr, /소유자를 daemon:daemon 로 바꾸지 못한 것이 남았습니다\(예: \.(\/[^)]*)?\)/);
+  assert.doesNotMatch(rc.stderr, /\.vp-install\.left/, '남은 것의 예로 작업 폴더를 들지 않는다');
+});
+
+test('반증 11회차 L5 m23 · m24 — 보안 단위 렌더 실패(1)는 사유를 알리고 깔지 않는다 · 처음 막힌 곳이 / 이면 / 를 가리킨다', () => {
+  const f = runSection({ extra: 'mktemp() { if [[ "$*" == *vmware-portal-sec* ]]; then return 1; fi; command mktemp "$@"; }' });
+  assert.equal(f.r.status, 0, f.r.stderr);
+  assert.match(f.r.stdout, /⚠ 보안 서비스 단위\(.*vmware-portal-sec\.service\)를 쓰지 못했습니다\(공간 · 권한\) — 이번에는 깔지 않은 것으로 칩니다/);
+  assert.equal(fs.existsSync(f.secUnit), false);
+  assert.doesNotMatch(f.portal, NO_SEC, '포탈 단위에서 네 줄을 뺀다');
+  const root = runSection({ runuserFn: 'runuser() { echo "runuser $*" >> "$CALLS"; local p="${@: -1}"; if [[ "$p" == / ]]; then return 1; fi; [[ "$p" == /opt/vmware-portal/runtime/node/bin/node ]] && return 1; return 0; }' });
+  assert.match(root.r.stdout, /처음 막힌 곳: \/ 폴더\(/, root.r.stdout);
+});
+
+test('반증 11회차 L7 · 12회차 L-6 — 단위 임시 파일 정리(vp_unit_tmp_sweep): 우리 임시 파일의 정확한 꼴(.<단위>.vp-tmp.<영숫자 6>)인 일반 파일만 지우고 알린다 · 지난 판의 꼴은 알리기만 · 관리자 숨김 사본은 그대로 · install(렌더 직전) · uninstall(같은 세 단위)이 같은 함수', () => {
+  const d = tmp('sweep');
+  const u = path.join(d, 'vmware-portal.service');
+  fs.writeFileSync(u, 'unit');
+  // 12회차 L-6: 예전 글롭(.<단위>.?????? — 아무 6자)은 관리자의 .backup · .rpmnew 를 지웠다(재현) — 이제 그런 이름은 지우지도 알리지도 않는다
+  for (const n of ['.vmware-portal.service.vp-tmp.AbC123', '.vmware-portal.service.vp-tmp.ab-123', '.vmware-portal.service.vp-tmp.AbC1234', '.vmware-portal-sec.service.vp-tmp.AbC123',
+    '.vmware-portal.service.AbC123', '.vmware-portal.service.backup', '.vmware-portal.service.rpmnew', '.vmware-portal.service.toolong9', 'vmware-portal.service.bak', '.vmware-portal.service.Zz']) fs.writeFileSync(path.join(d, n), '');
+  fs.symlinkSync(path.join(d, 'vmware-portal.service.bak'), path.join(d, '.vmware-portal.service.vp-tmp.LnK123'));
+  fs.symlinkSync(path.join(d, 'vmware-portal.service.bak'), path.join(d, '.vmware-portal.service.LnK123'));
+  const r = spawnSync('bash', ['-c', `source ${JSON.stringify(LIB)}\nvp_unit_tmp_sweep "$1"`, '_', u], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `==> 지난 실행이 남긴 단위 임시 파일을 지웠습니다: ${path.join(d, '.vmware-portal.service.vp-tmp.AbC123')}\n`
+    + `⚠ 지난 판이 단위를 쓰다 남겼을 수 있는 임시 파일이 있습니다: ${path.join(d, '.vmware-portal.service.AbC123')} — 이름만으로는 관리자 사본과 가를 수 없어 지우지 않았습니다(systemd 는 숨김 파일을 단위로 읽지 않습니다). 필요 없으면 확인한 뒤 직접 지우세요.\n`);
+  assert.deepEqual(fs.readdirSync(d).sort(), ['.vmware-portal.service.vp-tmp.ab-123', '.vmware-portal.service.vp-tmp.AbC1234', '.vmware-portal-sec.service.vp-tmp.AbC123', '.vmware-portal.service.AbC123',
+    '.vmware-portal.service.backup', '.vmware-portal.service.rpmnew', '.vmware-portal.service.toolong9', 'vmware-portal.service.bak', '.vmware-portal.service.Zz',
+    '.vmware-portal.service.vp-tmp.LnK123', '.vmware-portal.service.LnK123', 'vmware-portal.service'].sort());
+  // install: vp_unit_render 가 mktemp 전에 · 이름 틀은 lib 의 vp_unit_tmp_name 하나(만드는 쪽 · 치우는 쪽이 같은 꼴)
+  assert.match(shellFn(INSTALL, 'vp_unit_render'), /vp_unit_tmp_sweep "\$dst"\n {2}t="\$\(mktemp -- "\$\(vp_unit_tmp_name "\$dst"\)" 2>\/dev\/null\)" \|\| return 1/);
+  assert.equal(spawnSync('bash', ['-c', `source ${JSON.stringify(LIB)}\nvp_unit_tmp_name /etc/systemd/system/vmware-portal-rma@.service`], { encoding: 'utf8' }).stdout,
+    '/etc/systemd/system/.vmware-portal-rma@.service.vp-tmp.XXXXXX');
+  const rendered = [...strip(INSTALL).matchAll(/vp_unit_render "\$SCRIPT_DIR\/[^"]+" "([^"]+)"/g)].map((x) => x[1].replace('$VP_SEC_UNIT_FILE', '/etc/systemd/system/vmware-portal-sec.service').replace('${SERVICE_NAME}', 'vmware-portal')).sort();
+  const um = /for VP_E in ([^;]+); do vp_unit_tmp_sweep "\/etc\/systemd\/system\/\$VP_E"; done/.exec(UNINSTALL);
+  assert.ok(um, 'uninstall.sh 의 정리 줄');
+  const swept = um[1].trim().split(/\s+/).map((x) => `/etc/systemd/system/${x.replace(/"/g, '').replace('${SERVICE_NAME}', 'vmware-portal')}`).sort();
+  assert.deepEqual(swept, rendered, 'install.sh 가 렌더하는 단위 = uninstall.sh 가 임시 파일을 치우는 단위');
+  assert.ok(UNINSTALL.indexOf('vp_unit_tmp_sweep') > UNINSTALL.indexOf('source "$SCRIPT_DIR/release-verify-lib.sh"'));
+});
+
+test('반증 11회차 L7 — semanage 규칙은 vp_sel_spec(\'.\' → \'\\.\') · 설치 · 안내 · 제거가 같은 글자 · 예전 판의 \'.\' 그대로 규칙은 지운다', () => {
+  const spec = (p) => spawnSync('bash', ['-c', `source ${JSON.stringify(LIB)}\nvp_sel_spec "$1"`, '_', p], { encoding: 'utf8' }).stdout;
+  assert.equal(spec('/data/my.portal'), '/data/my\\.portal(/.*)?');
+  assert.equal(spec('/data/plain'), '/data/plain(/.*)?');
+  assert.equal(spec('/a.b/c.d'), '/a\\.b/c\\.d(/.*)?');
+  // 정규식 뜻 — 이웃 경로(/data/myXportal)는 맞지 않고 그 폴더 · 그 아래는 맞는다
+  const m = (p) => spawnSync('bash', ['-c', `source ${JSON.stringify(LIB)}\ns="$(vp_sel_spec /data/my.portal)"; [[ "$1" =~ ^\${s}$ ]] && echo y || echo n`, '_', p], { encoding: 'utf8' }).stdout.trim();
+  assert.deepEqual(['/data/my.portal', '/data/my.portal/app/x', '/data/myXportal', '/data/my.portalx'].map(m), ['y', 'y', 'n', 'n']);
+  // install.sh SELinux 구간 — 흉내(getenforce · semanage · restorecon) 로 부른 인자를 본다
+  const SEL = region('# SELinux 라벨 처리', '# 6) systemd service');
+  const runSel = (prefix, withSemanage) => {
+    const d = tmp('sel'); const log = path.join(d, 'log');
+    const shim = [
+      `getenforce() { echo Enforcing; }`, `restorecon() { echo "restorecon $*" >> ${JSON.stringify(log)}; }`, `chcon() { :; }`,
+      withSemanage ? `semanage() { echo "semanage $*" >> ${JSON.stringify(log)}; return 1; }` : 'command() { if [[ "$1" == -v && "${2-}" == semanage ]]; then return 1; fi; builtin command "$@"; }',
+      'vp_cd_prefix() { cd /; }', 'stat() { if [[ "${2-}" == %C ]]; then echo "system_u:object_r:default_t:s0"; return 0; fi; command stat "$@"; }',
+    ].join('\n');
+    const r = spawnSync('bash', ['-c', `set -euo pipefail\nsource ${JSON.stringify(LIB)}\n${shim}\nPREFIX="$1"; CONFIG_DIR=/etc/vp\n${SEL}`, '_', prefix], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return { out: r.stdout, log: read(log) || '' };
+  };
+  const a = runSel('/data/my.portal', true);
+  assert.equal(a.log.split('\n').filter((l) => l.startsWith('semanage')).join('\n'),
+    'semanage fcontext -d /data/my.portal(/.*)?\nsemanage fcontext -a -t usr_t /data/my\\.portal(/.*)?\nsemanage fcontext -m -t usr_t /data/my\\.portal(/.*)?', '예전 규칙 지우기 → 새 규칙 등록(있으면 고치기)');
+  const b = runSel('/data/plain', true);
+  assert.doesNotMatch(b.log, /fcontext -d/, "'.' 이 없으면 지울 예전 규칙이 따로 없다");
+  assert.match(b.log, /^semanage fcontext -a -t usr_t \/data\/plain\(\/\.\*\)\?$/m);
+  const h = runSel('/data/my.portal', false);
+  assert.match(h.out, /semanage fcontext -a -t usr_t '\/data\/my\\\.portal\(\/\.\*\)\?' && restorecon -R '\/data\/my\.portal'/, '안내도 같은 글자');
+  // uninstall.sh 구간
+  const u0 = UNINSTALL.indexOf('# 설치가 /opt·/usr 밖 prefix 에 등록한 SELinux');
+  const u1 = UNINSTALL.indexOf('if [[ "$PURGE" -eq 1 ]]; then', u0);
+  assert.ok(u0 > 0 && u1 > u0);
+  const d = tmp('usel'); const log = path.join(d, 'log');
+  const ur = spawnSync('bash', ['-c', `set -euo pipefail\nsource ${JSON.stringify(LIB)}\nsemanage() { echo "semanage $*" >> ${JSON.stringify(log)}; return 1; }\nPREFIX="$1"\n${UNINSTALL.slice(u0, u1)}`, '_', '/data/my.portal'], { encoding: 'utf8' });
+  assert.equal(ur.status, 0, ur.stderr);
+  assert.equal(read(log), 'semanage fcontext -d /data/my\\.portal(/.*)?\nsemanage fcontext -d /data/my.portal(/.*)?\n', '새 규칙 · 예전 규칙 모두 지운다');
+});
+
+test('반증 11회차 L6 — 문서 · 주석이 동작과 같다(장치:inode 만 · 포탈 계정 그룹 정리 · 잠금 root 0600 · 단위 실패 코드는 추정) · CI 건너뜀 안내가 setpriv · flock 도 말한다', () => {
+  const doc = rd('packaging/offline/OFFLINE-INSTALL.md');
+  assert.doesNotMatch(doc, /실제 경로와 장치:inode/, '경로 글자 대조는 6회차에 없앴다(vp_cd_prefix 는 장치:inode 만)');
+  assert.match(doc, /처음 들어간 그 설치 폴더\(장치:inode — 경로 글자는 대조하지 않는다\)/);
+  assert.match(doc, /`--purge` 로 이 설치가 만든 계정\(포탈 계정 · 보안 서비스 계정\)을 지운 뒤 같은 이름의 그룹이 남으면/);
+  // 반증 12회차 I L-7: '잠금 파일은 root 소유 0600 이라 다른 계정은 열어 쥘 수 없다' 는 물려받기(L-3)를 빠뜨린 말이었다 — 새 구조의 문구는 ossecDbg12I '문서' 가 본다
+  assert.match(doc, /lslocks \| grep vmware-portal-install/);
+  assert.match(doc, /계정과 같은 이름의 그룹\*\*을 쓴다/);
+  assert.match(doc, /손상된 꾸러미로 보고 \*\*아무것도 바꾸지 않고 멈춘다\*\*/);
+  assert.doesNotMatch(INSTALL, /203\/EXEC 로 추정/, '실패 코드는 단정하지 않는다(WorkingDirectory · ReadWritePaths 가 먼저)');
+  assert.match(INSTALL, /200\/CHDIR[\s\S]{0,80}226\/NAMESPACE/);
+  assert.doesNotMatch(LIBTXT, /root 만 쓸 수 있는 \/run 의 잠금 파일을/);
+  assert.match(LIBTXT, /lslocks \| grep vmware-portal-install/, '못 잡았을 때 잠금을 쥔 프로세스를 찾는 법');
+  const ci = rd('.github/workflows/ci.yml');
+  const a = ci.indexOf('- name: 설치 스크립트 시험 — root 로');
+  const step = ci.slice(a, ci.indexOf('\n      - ', a + 1));
+  assert.match(step, /setpriv/); assert.match(step, /flock/);
+});
+
+test('D2 통째 실행 ⑤ 반증 11회차 — 포탈 계정 그룹(L2) · 손상 꾸러미(L4) · 링크 조상 첫 설치(L1) · enable 실패(m14) · 단위 임시 파일(L7) · purge --user root(L3) · 다른 설치본 링크 · 도구 폴더(m10 · m17) · 도구 자리 링크(m18) · 지울 수 없는 것(m21) · --force 위 길(m22)', { skip: !CAN_NS && 'root · unshare -m · chroot · setpriv · flock 필요' }, () => {
+  const o = nsRun(`
+mkpkg /work/pkg1 1.0.0
+echo 'ops2:x:950:100:Ops:/home/ops2:/sbin/nologin' >> /etc/passwd
+getent group 100 >/dev/null || echo 'users:x:100:' >> /etc/group
+echo 'vmx:x:951:' >> /etc/group
+snap t00
+step t01 ${INST('pkg1', '--user ops2')}
+step t02 ${INST('pkg1', '--user vmx')}
+k=0
+for vpf in vmware-portal-sec.service vmware-portal-rma@.service vmware-portal-firewall-cmd portal.env.example; do   # mkpkg 가 전역 f 를 쓴다 — 다른 이름으로
+  k=$((k + 1)); mkpkg "/work/no$k" 1.0.1; rm "/work/no$k/$vpf"; echo "$vpf" > "/w/out/t03_$k.name"
+  step "t03_$k" bash "/work/no$k/install.sh" --skip-signature-check
+done
+ln -s /data /srv/disk
+step t04 ${INST('pkg1', '--prefix /srv/disk/apps/portal')}
+echo vmware-portal-sec > /work/fail-enable
+: > /etc/systemd/system/.vmware-portal.service.vp-tmp.AbC123
+: > /etc/systemd/system/.vmware-portal.service.AbC123; echo ADMIN > /etc/systemd/system/.vmware-portal.service.backup; echo ADMIN > /etc/systemd/system/.vmware-portal.service.rpmnew
+ln -s /work/fail-enable /etc/systemd/system/.vmware-portal-sec.service.vp-tmp.LnK123
+step t05 ${INST('pkg1')}
+rm -f /work/fail-enable
+step t06 ${UNINST('pkg1', '--prefix /srv/disk/apps/portal --purge --user root')}
+mv /usr/local/libexec/vmware-portal/opt/vmware-portal /usr/local/libexec/vmware-portal/opt/vp.real
+ln -s vp.real /usr/local/libexec/vmware-portal/opt/vmware-portal
+mkdir /opt/vmware-portal/keep && mount -t tmpfs -o mode=0755 tmpfs /opt/vmware-portal/keep && echo x > /opt/vmware-portal/keep/f && echo MOUNTED > /w/out/t07.pre
+: > '/etc/systemd/system/.vmware-portal-rma@.service.vp-tmp.Zz9999'
+step t07 ${UNINST('pkg1')}
+umount /opt/vmware-portal/keep 2>/dev/null || true
+mkdir -p /data/shared && chmod 0777 /data/shared
+step t08 ${UNINST('pkg1', '--force --prefix /data/shared/none')}
+`);
+  // L2 — 아무것도 바꾸기 전에 멈춘다(예전: 런타임 · 앱을 바꾼 뒤 5) 에서 chown: invalid group)
+  assert.equal(o.rc('t01'), 1, o.all('t01'));
+  assert.match(o('t01', 'err'), /✖ 포탈 계정을 쓸 수 없어 설치를 멈춥니다 — 계정 ops2 은 있는데 같은 이름의 그룹이 없습니다\(그 계정의 기본 그룹: [^(]+\(gid 100\)\)\..*아무것도 바꾸지 않았습니다\./);
+  assert.match(o('t01', 'err'), /groupadd ops2/);
+  assert.doesNotMatch(o.all('t01'), /invalid group/);
+  o.unchanged('t00', 't01', '같은 이름의 그룹이 없는 계정');
+  assert.equal(o.rc('t02'), 1, o.all('t02'));
+  assert.match(o('t02', 'err'), /계정 vmx 은 없는데 같은 이름의 그룹만 있습니다\(vmx:x:951:\)/);
+  assert.match(o('t02', 'err'), /groupdel vmx/);
+  o.unchanged('t00', 't02', '그룹만 남은 이름');
+  // L4 — 꾸러미의 설치 파일 하나라도 없으면 아무것도 바꾸기 전에 멈춘다
+  for (let i = 1; i <= 4; i += 1) {
+    const f = o(`t03_${i}`, 'name').trim();
+    assert.equal(o.rc(`t03_${i}`), 1, `${f}: ${o.all(`t03_${i}`)}`);
+    assert.ok(o(`t03_${i}`, 'err').includes(`${f} 가 없습니다(손상된 꾸러미). 아무것도 바꾸지 않고 멈춥니다`), f);
+    o.unchanged('t00', `t03_${i}`, `꾸러미에 ${f} 없음`);
+  }
+  // L1 — 링크 조상 아래 첫 설치
+  assert.equal(o.rc('t04'), 0, o.all('t04'));
+  assert.doesNotMatch(o.all('t04'), /ACL 이 있어|위 길/);
+  assert.match(o('t04', 'out'), /✅ 설치 완료/);
+  assert.ok(has(o, 't04', /^drwxr-xr-x root:root \/data\/apps -> $/) && has(o, 't04', /^-rw-r--r-- vmportal:vmportal \/data\/apps\/portal\/app\/server\/package\.json -> $/));
+  // m14 · L7 — enable 실패 알림 · 지난 실행의 단위 임시 파일(일반 파일만) 정리
+  assert.equal(o.rc('t05'), 0, o.all('t05'));
+  assert.match(o('t05', 'out'), /⚠ 보안 서비스 단위를 부팅 때 켜도록 두지 못했습니다\(systemctl enable vmware-portal-sec 종료 코드 1\)/);
+  assert.match(o('t05', 'out'), /^==> 지난 실행이 남긴 단위 임시 파일을 지웠습니다: \/etc\/systemd\/system\/\.vmware-portal\.service\.vp-tmp\.AbC123$/m);
+  assert.ok(!has(o, 't05', /\/etc\/systemd\/system\/\.vmware-portal\.service\.vp-tmp\.AbC123 /));
+  assert.ok(has(o, 't05', /^l\S+ root:root \/etc\/systemd\/system\/\.vmware-portal-sec\.service\.vp-tmp\.LnK123 -> \/work\/fail-enable$/), '링크는 이 스크립트가 만든 임시 파일이 아니다 — 그대로');
+  assert.ok(!has(o, 't05', /\/etc\/systemd\/system\/\.vmware-portal[^ ]*\.vp-tmp\.[A-Za-z0-9]{6} -> $/), '새 임시 파일을 남기지 않는다');
+  // 12회차 L-6 — 관리자 숨김 사본(.backup · .rpmnew)은 지우지도 알리지도 않는다 · 지난 판 꼴(.AbC123)은 알리기만
+  assert.match(o('t05', 'sums'), /\/etc\/systemd\/system\/\.vmware-portal\.service\.backup/);
+  assert.match(o('t05', 'sums'), /\/etc\/systemd\/system\/\.vmware-portal\.service\.rpmnew/);
+  assert.doesNotMatch(o.all('t05'), /\.vmware-portal\.service\.(backup|rpmnew)/, '관리자 사본을 말하지 않는다');
+  assert.ok(has(o, 't05', /^-\S+ root:root \/etc\/systemd\/system\/\.vmware-portal\.service\.AbC123 -> $/), '지난 판 꼴은 지우지 않는다');
+  assert.match(o('t05', 'out'), /^⚠ 지난 판이 단위를 쓰다 남겼을 수 있는 임시 파일이 있습니다: \/etc\/systemd\/system\/\.vmware-portal\.service\.AbC123 — /m);
+  // L3 · m10 · m17 — 다른 설치본을 --purge --user root 로 지운다
+  assert.equal(o.rc('t06'), 0, o.all('t06'));
+  assert.match(o('t06', 'out'), /^⚠ 계정 'root' 은 uid 0 이라 지우지 않습니다/m);
+  assert.doesNotMatch(o.all('t06'), /userdel root|이 설치가 만든 계정인지 알 수 없어/, "예전: '직접 userdel root' 를 권했다");
+  assert.doesNotMatch(o('t06', 'calls'), /^userdel root$/m);
+  assert.ok(pw(o, 't06', 'root'));
+  assert.equal(pw(o, 't06', 'vmportal-sec'), null, '보안 서비스 계정(이 설치가 만든 것)은 지운다');
+  for (const n of ['otp', 'users', 'verify', 'keys']) {
+    assert.ok(has(o, 't06', new RegExp(`^l\\S+ root:root /usr/local/bin/vmware-portal-${n} -> /usr/local/libexec/vmware-portal/opt/vmware-portal/vmware-portal-${n}$`)), `m17 — 다른 설치본(/opt)의 도구를 가리키는 링크 ${n} 는 지우지 않는다`);
+  }
+  assert.ok(has(o, 't06', /^\S+ root:root \/usr\/local\/libexec\/vmware-portal\/opt\/vmware-portal\/vmware-portal-otp -> $/), 'm10 — 다른 설치본의 도구 폴더는 그대로(빈 위 폴더만 rmdir)');
+  assert.ok(!has(o, 't06', /\/usr\/local\/libexec\/vmware-portal\/srv/), '지운 설치본의 도구 폴더와 빈 위 폴더는 지운다');
+  assert.ok(!has(o, 't06', /\/data\/apps\/portal/), '링크 조상 아래 설치 폴더를 지운다');
+  // m18 · m21 · L7 — 기본 설치본 제거
+  assert.equal(o('t07', 'pre').trim(), 'MOUNTED', '시험 준비(설치 폴더 안 마운트)');
+  assert.equal(o.rc('t07'), 0, o.all('t07'));
+  assert.match(o('t07', 'err'), /⚠ 설치 폴더\(\/opt\/vmware-portal\) 안의 일부를 지우지 못했습니다\(위 오류\)/, 'm21 — 안을 다 지우지 못하면 12 갈래');
+  assert.doesNotMatch(o('t07', 'err'), /빈 폴더를 지우지 못했습니다/, '안을 지웠다고 말하지 않는다');
+  assert.match(o('t07', 'out'), /✅ 제거 완료\(설치 폴더는 지우지 않았습니다 — 위 안내\)/);
+  assert.ok(!has(o, 't07', /\/opt\/vmware-portal\/app/), '지울 수 있는 것은 지웠다');
+  assert.match(o('t07', 'out'), /⚠ root 소유 콘솔 도구 자리\(\/usr\/local\/libexec\/vmware-portal\/opt\/vmware-portal\)가 링크입니다\(→ vp\.real\) — 이 설치가 둔 것이 아니라 지우지 않았습니다/);
+  assert.ok(has(o, 't07', /^l\S+ root:root \/usr\/local\/libexec\/vmware-portal\/opt\/vmware-portal -> vp\.real$/), 'm18 — 도구 자리 링크는 지우지 않는다');
+  assert.ok(has(o, 't07', /^\S+ root:root \/usr\/local\/libexec\/vmware-portal\/opt\/vp\.real\/vmware-portal-otp -> $/), '링크 대상도 그대로');
+  assert.match(o('t07', 'out'), /^==> 지난 실행이 남긴 단위 임시 파일을 지웠습니다: \/etc\/systemd\/system\/\.vmware-portal-rma@\.service\.vp-tmp\.Zz9999$/m);
+  assert.ok(!has(o, 't07', /Zz9999/));
+  // m22 — --force · 설치본 없음이면 위 길 판정을 하지 않는다(지울 설치 폴더가 없다)
+  assert.equal(o.rc('t08'), 0, o.all('t08'));
+  assert.match(o('t08', 'out'), /⚠ --force: \/data\/shared\/none 에 포탈 설치본이 없어 설치 폴더는 지우지 않고 나머지만 정리합니다/);
+  assert.doesNotMatch(o.all('t08'), /위 길/);
+});
+
+/* ── 반증 12회차 I — 잠금 구조 재설계 · L-6 · L-7 의 통째 실행 ───────────────────────────────────────── */
+test('D2 통째 실행 ⑥ 반증 12회차 — 옛 잠금 자리를 남이 쥐어도 열지도 지우지도 않고 설치 · 관리자 환경에 남은 자식 표지는 멈춤 · 확인 경고는 한 번(잠금 아래 자식만) · 끝 코드는 자식의 것 · 위 경로가 일반 파일(L-7) · 대역 모두 잠금 fd 없음(L-3)', { skip: !CAN_NS && 'root · unshare -m · chroot · setpriv · flock 필요' }, () => {
+  const o = nsRun(`
+mkpkg /work/pkg1 1.0.0
+# ⑥ 옛 자리(v3.87.4 · 10회차 판 0644)의 잠금 파일을 권한 없는 계정이 쥐고 있다 — 새 판은 그 파일을 열지도 지우지도 않는다(옛 I-M1 · L-1 · L-2 의 갈래가 없다)
+: > /run/vmware-portal-install.lock; chmod 644 /run/vmware-portal-install.lock
+setpriv --reuid=65534 --regid=65534 --clear-groups -- flock -x /run/vmware-portal-install.lock sleep 120 >/dev/null 2>&1 &
+NB=$!
+for i in $(seq 1 200); do flock -n /run/vmware-portal-install.lock true 2>/dev/null || break; sleep 0.05; done
+stat -c '%i %a %u' /run/vmware-portal-install.lock > /w/out/u00.old
+step u01 ${INST('pkg1')}
+stat -c '%i %a %u' /run/vmware-portal-install.lock > /w/out/u01.old
+if flock -n /run/vmware-portal-install.lock true 2>/dev/null; then echo FREE; else echo HELD; fi > /w/out/u01.oldheld
+pkill -P $NB 2>/dev/null; kill $NB 2>/dev/null; wait $NB 2>/dev/null   # flock 이 띄운 sleep 까지
+# ⑤ 관리자 환경에 자식 표지가 남아 있으면(부모가 잠금을 쥔 자식이 아님) 아무것도 바꾸지 않고 멈춘다
+step u02 env VP_INSTALL_LOCK_HELD=1:3 bash /work/pkg1/install.sh --skip-signature-check
+step u02b env VP_INSTALL_LOCK_HELD=1:3 bash /work/pkg1/uninstall.sh
+# 확인 경고(--allow-shared-parent · --force)는 한 번 — 잡은 셸은 확인 전에 자식을 다시 실행한다
+mkdir -p /data/shared && chmod 0777 /data/shared
+step u03 ${INST('pkg1', '--prefix /data/shared/portal --allow-shared-parent')}
+step u04 ${UNINST('pkg1', '--prefix /data/shared/portal --allow-shared-parent')}
+step u05 ${UNINST('pkg1', '--force --prefix /opt/vmware-portl')}
+# 끝 코드는 자식의 것 — 잠금 아래 확인에서 멈춘 제거(틀린 --prefix)는 1
+step u06 ${INST('pkg1')}
+step u07 ${UNINST('pkg1', '--prefix /opt/vmware-portl')}
+# L-7 — 위 경로가 일반 파일이면 맨 앞에서 사유대로 멈춘다(예전: 위 길 판정이 'ACL 이 있어')
+: > /data/afile
+snap u07b
+step u08 ${INST('pkg1', '--prefix /data/afile/new/portal')}
+step u09 ${INST('pkg1', '--prefix /data/afile/portal')}
+`);
+  // ⑥ 옛 자리
+  assert.equal(o.rc('u01'), 0, o.all('u01'));
+  assert.match(o('u01', 'out'), /✅ 설치 완료/);
+  assert.equal(o('u01', 'old'), o('u00', 'old'), '옛 잠금 파일 그대로(같은 inode · 0644 · 소유)');
+  assert.match(o('u00', 'old'), / 644 0\n$/);
+  assert.equal(o('u01', 'oldheld').trim(), 'HELD', '남이 쥔 옛 잠금도 그대로(끊거나 지우지 않는다)');
+  assert.doesNotMatch(o.all('u01'), /다른 install\.sh|이 판 이전의 판/, '옛 자리를 남이 쥐었다고 멈추지 않는다(옛 L-1 · I-M1)');
+  assert.ok(has(o, 'u01', /^-rw------- root:root \/run\/vmware-portal-install\/install\.lock -> $/));
+  // ⑤ 남은 표지
+  for (const n of ['u02', 'u02b']) {
+    assert.equal(o.rc(n), 1, o.all(n));
+    assert.match(o(n, 'err'), /✖ 잠금을 쥔 부모 실행을 확인하지 못했습니다\(환경 VP_INSTALL_LOCK_HELD · 부모 pid \d+\) — 아무것도 바꾸지 않고 멈춥니다/);
+    o.unchanged('u01', n, `${n} 남은 표지`);
+  }
+  // 경고는 한 번
+  assert.equal(o.rc('u03'), 0, o.all('u03'));
+  assert.equal((o('u03', 'out').match(/^⚠ 설치 폴더의 위 길/gm) || []).length, 1, `install 경고 한 번:\n${o('u03', 'out')}`);
+  assert.equal(o.rc('u04'), 0, o.all('u04'));
+  assert.equal((o('u04', 'out').match(/^⚠ 설치 폴더의 위 길/gm) || []).length, 1, 'uninstall 경고 한 번');
+  assert.equal(o.rc('u05'), 0, o.all('u05'));
+  assert.equal((o('u05', 'out').match(/^⚠ --force:/gm) || []).length, 1, '--force 알림 한 번');
+  // 끝 코드
+  assert.equal(o.rc('u06'), 0, o.all('u06'));
+  assert.equal(o.rc('u07'), 1, o.all('u07'));
+  assert.match(o('u07', 'err'), /✖ \/opt\/vmware-portl 에 포탈 설치본.*아무것도 바꾸지 않고 멈춥니다/);
+  assert.equal((o('u07', 'err').match(/에 포탈 설치본/g) || []).length, 1, '오류도 한 번(자식만)');
+  o.unchanged('u06', 'u07', '틀린 --prefix(잠금 아래 확인)');
+  // L-7
+  for (const n of ['u08', 'u09']) {
+    assert.equal(o.rc(n), 1, o.all(n));
+    assert.match(o(n, 'err'), /의 위 경로 \/data\/afile 가 폴더가 아니어서\(일반 파일 · 매달린 링크 등\) 설치 폴더를 만들 수 없습니다 — 아무것도 바꾸지 않고 멈춥니다/);
+    assert.doesNotMatch(o.all(n), /ACL|위 길/);
+    o.unchanged('u07b', n, `${n} 위 경로가 일반 파일`);
+  }
+  // L-3 — 대역이 실제로 fd 표를 봤다(본 것이 있어야 nsRun 의 '잠금 fd 없음' 이 뜻이 있다) · 보안 서비스 계정으로 내려가는 runuser 포함
+  const seen = o.fdchecked();
+  for (const n of ['runuser', 'systemctl', 'useradd']) assert.ok(seen.includes(n), `${n} 대역이 fd 표를 봤다: ${[...new Set(seen)].join(' ')}`);
 });
