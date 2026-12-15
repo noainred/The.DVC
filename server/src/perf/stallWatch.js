@@ -129,8 +129,7 @@ export function startStallWatch({ stallMs, checkMs, beatMs, pauseWaitMs = 10_000
     const beatEvery = beatMs ?? Math.max(100, Math.min(1_000, Math.floor(stall / 4)));
     const warnPct = heapWarnPct ?? Math.min(99, Math.max(50, Number(process.env.STALL_WATCH_HEAP_WARN_PCT) || 85));
     // 멈춤 자동 재시작(선택 · 기본 꺼짐) — 분 단위, 2~120분. 0·빈 값·숫자 아님은 꺼짐(하한으로 승격하지 않는다).
-    const rMin = Number(process.env.STALL_RESTART_MIN);
-    const restartMs = Number.isFinite(rMin) && rMin > 0 ? Math.min(120, Math.max(2, rMin)) * 60_000 : 0;
+    const restartMs = Number(process.env.STALL_RESTART_MIN) > 0 ? Math.min(120, Math.max(2, Number(process.env.STALL_RESTART_MIN))) * 60_000 : 0;   // NaN · 빈 값 · 0 은 꺼짐
     const sab = new SharedArrayBuffer(8 * 3);
     const buf = new Float64Array(sab);
     const beat = () => {

@@ -9,6 +9,7 @@ import { logAudit } from '../../audit.js';
 import { store } from '../../store.js';
 import { adminOnly, fullScopeOnlyWith, requireSettingsOwner } from './shared.js';
 import { localCollectorStatus, probeLocalCollector, setLocalCollectorVcenters } from '../../localCollector/assign.js';
+import { codeOf503 } from '../../util/persistent503.js';   // 지속 503(못 읽음) 표지를 응답 칸으로 옮긴다(랙 16회차 규약)
 
 const fullScopeOnly = fullScopeOnlyWith('로컬 수집 프로세스는 전 법인 vCenter 수집 방식에 걸친 설정이라 전체 범위(vCenter 제한 없는) 계정만 쓸 수 있습니다.');
 
@@ -27,7 +28,7 @@ export function registerLocalCollector(adminRouter) {
       detail: r.ok ? `넘김 ${r.assigned.length}개(추가 ${r.added.join(',') || '-'} · 되돌림 ${r.removed.join(',') || '-'})` : String(r.reason || '').slice(0, 200),
       ip: req.ip || '',
     });
-    if (!r.ok) return res.status(r.status || 500).json({ ok: false, reason: r.reason, removed: r.removed });
+    if (!r.ok) return res.status(r.status || 500).json({ ok: false, reason: r.reason, removed: r.removed, ...codeOf503(r) });
     store.refresh().catch(() => {});
     res.json(r);
   });

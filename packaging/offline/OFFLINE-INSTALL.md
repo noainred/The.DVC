@@ -17,10 +17,25 @@ vmware-portal-offline-<버전>-el9-x64/
 ├── vmware-portal-rma@.service  # RMA(원격 명령 에이전트) 유닛 템플릿
 ├── vmware-portal-firewall-cmd  # 호스트 접근 제어 firewall-cmd 인자 검사 래퍼(install.sh 가 root 소유로 설치)
 ├── vmware-portal-sec.service   # 보안 서비스(OS 보안 점검 — 해석 · 판정 · 저장) 격리 유닛(v3.78)
+├── vmware-portal-collector.service  # 로컬 수집 프로세스 유닛 템플릿(v3.91 — 켤 때만 · local-collector.sh)
+├── local-collector.sh      # 로컬 수집 프로세스 켜기/끄기/상태(v3.91)
 ├── portal.env.example      # 환경설정 예시
 ├── VERSION
 └── README.md               # (이 문서)
 ```
+
+### 로컬 수집 프로세스(선택 · v3.91)
+
+vCenter 수집이 무거워 포탈(한 Node 프로세스)의 CPU 가 높으면, 같은 서버에 vCenter 수집 전용 두 번째 프로세스를 켤 수 있습니다.
+
+```bash
+sudo ./local-collector.sh enable      # 127.0.0.1:4100 · 설정 폴더 /etc/vmware-portal-collector (중앙 CENTRAL_TOKEN 이 없으면 만들고 포탈을 재시작)
+sudo ./local-collector.sh status
+sudo ./local-collector.sh disable     # 먼저 화면에서 넘긴 vCenter 를 모두 되돌릴 것(아니면 --force)
+```
+
+켠 뒤 포탈 화면 '설정 › 서버 성능 측정 › CPU › 로컬 수집 프로세스' 에서 넘길 vCenter 를 고릅니다(설정 소유자). 수집 프로세스는 밖에서 닿지 않고(127.0.0.1),
+스스로 업그레이드하지 않으며 포탈이 업그레이드되면 따라 재시작합니다. 포탈이 TLS 로만 열려 있으면 `TLS_HTTP_ALSO=true` 가 필요합니다(스크립트가 알려 줍니다).
 
 ## 패키지 만들기
 

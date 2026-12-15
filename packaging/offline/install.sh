@@ -722,7 +722,7 @@ fi
 #   사유 줄이 없었다 · 첫 설치는 관련 줄이 하나도 없었다). 이제 build-package.sh 가 꾸러미에 늘 넣는 설치 파일(4) Installer assets — install.sh · uninstall.sh ·
 #   README.md · VERSION 빼고)을 **모두** 여기서 본다 — 하나라도 없으면 손상된 꾸러미다(RMA 템플릿 · 방화벽 래퍼 · portal.env.example 도 예전에는 없으면 각자 그 자리에서 빠졌다).
 #   목록 하나(VP_PKG_FILES)를 시험이 build-package.sh 의 목록 · 이 스크립트의 "$SCRIPT_DIR/<이름>" 사용처와 대조한다.
-VP_PKG_FILES=(release-verify-lib.sh vmware-portal.service vmware-portal-sec.service vmware-portal-rma@.service vmware-portal-firewall-cmd portal.env.example)
+VP_PKG_FILES=(release-verify-lib.sh vmware-portal.service vmware-portal-sec.service vmware-portal-rma@.service vmware-portal-firewall-cmd portal.env.example vmware-portal-collector.service local-collector.sh)
 for VP_E in "${VP_PKG_FILES[@]}"; do
   if [[ ! -f "$SCRIPT_DIR/$VP_E" ]]; then
     echo "패키지 구조가 올바르지 않습니다 — 이 스크립트와 같은 폴더에 $VP_E 가 없습니다(손상된 꾸러미). 아무것도 바꾸지 않고 멈춥니다 — 설치 패키지를 다시 받아 푸세요." >&2
@@ -1498,7 +1498,7 @@ fi
 #   링크면 손대지 않음) 아래 포탈 재시작 뒤에 함께 재시작한다. 처음 켜는 것은 local-collector.sh enable 이 한다(여기서는 켜지 않는다).
 VP_COLLECTOR_ON=0
 if [[ -f "$SCRIPT_DIR/vmware-portal-collector.service" ]] && systemctl is-enabled --quiet vmware-portal-collector 2>/dev/null; then
-  VP_E=0; vp_unit_render "$SCRIPT_DIR/vmware-portal-collector.service" /etc/systemd/system/vmware-portal-collector.service 0 || VP_E=$?
+  VP_E=0; vp_unit_render "$SCRIPT_DIR/vmware-portal-collector.service" "/etc/systemd/system/vmware-portal-collector.service" 0 || VP_E=$?
   if [[ $VP_E -eq 0 ]]; then VP_COLLECTOR_ON=1
   else echo "⚠ 로컬 수집 프로세스 단위를 다시 쓰지 못했습니다(${VP_E} — 2 면 그 자리가 링크) — 이전 단위로 둡니다. 포탈 설치는 계속합니다."; fi
 fi

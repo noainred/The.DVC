@@ -539,7 +539,8 @@ function nsRun(inner) {
   const w = tmp('ns');
   const mark = `.dvc-ns-root-${crypto.randomBytes(8).toString('hex')}`;
   fs.mkdirSync(path.join(w, 'pkgsrc'));
-  for (const f of ['install.sh', 'uninstall.sh', 'release-verify-lib.sh', 'vmware-portal.service', 'vmware-portal-sec.service', 'vmware-portal-rma@.service', 'vmware-portal-firewall-cmd', 'portal.env.example', 'release-verify.sh']) {
+  for (const f of ['install.sh', 'uninstall.sh', 'release-verify-lib.sh', 'vmware-portal.service', 'vmware-portal-sec.service', 'vmware-portal-rma@.service', 'vmware-portal-firewall-cmd', 'portal.env.example', 'release-verify.sh',
+    'vmware-portal-collector.service', 'local-collector.sh']) {   // v3.91 로컬 수집 프로세스 — 꾸러미 확인 목록(VP_PKG_FILES)에 들었다
     fs.copyFileSync(path.join(OFF, f), path.join(w, 'pkgsrc', f));
   }
   fs.mkdirSync(path.join(w, 'shim'));

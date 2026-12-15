@@ -28,6 +28,7 @@ import { loadRegistry, updateVcenter } from '../vcenter/registry.js';
 import { sealSecretsDeep } from '../security/secretVault.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { listInventory } from '../central/inventory.js';
+import { readJsonFile } from '../util/jsonFileRead.js';   // 읽기 오류 ≠ 손상 ≠ 없음(existsSync 로 가르지 않는다 — 97 · 134회차 규약)
 
 const MARKER = /^\s*LOCAL_COLLECTOR\s*=\s*["']?(1|true)["']?\s*$/m;
 // 수집 프로세스의 portal.env 는 **읽기만** 한다(쓰는 것은 설치 스크립트 — root 소유 0640). 상수로 두는 이유: 설정 파일 문서 생성기가
@@ -38,13 +39,17 @@ const VAULT_FILES = ['secrets-key', 'secrets-policy.json', 'secrets-policy.trust
 export const collectorDir = () => process.env.LOCAL_COLLECTOR_DIR || `${String(config.configDir).replace(/\/+$/, '')}-collector`;
 
 /** 수집 프로세스 디렉터리 상태 — 설치 스크립트가 만든 곳인지. */
+// 사유 글에는 경로를 싣지 않는다(설정 폴더 경로는 서버 정보 — 화면 · 데모 응답에 내보내지 않는다 · secResidual1127 데모 카나리). 경로는 서버 로그 · 설치 스크립트가 말한다.
 export function collectorDirState(dir = collectorDir()) {
   let st;
-  try { st = fs.lstatSync(dir); } catch { return { ok: false, dir, reason: `로컬 수집 프로세스가 설치되지 않았습니다(${dir} 없음) — 서버에서 local-collector.sh enable 을 먼저 실행하세요` }; }
-  if (st.isSymbolicLink() || !st.isDirectory()) return { ok: false, dir, reason: `${dir} 가 디렉터리가 아닙니다(심볼릭 링크는 쓰지 않습니다)` };
+  try { st = fs.lstatSync(dir); } catch (e) {
+    if (e?.code === 'ENOENT') return { ok: false, dir, reason: '로컬 수집 프로세스가 설치되지 않았습니다(설정 폴더 없음) — 서버에서 local-collector.sh enable 을 먼저 실행하세요' };
+    return { ok: false, dir, reason: `로컬 수집 프로세스 설정 폴더를 확인하지 못했습니다(${String(e?.code || 'stat 오류').slice(0, 32)})` };
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) return { ok: false, dir, reason: '로컬 수집 프로세스 설정 폴더가 디렉터리가 아닙니다(심볼릭 링크는 쓰지 않습니다)' };
   let env = '';
-  try { env = fs.readFileSync(path.join(dir, ENV_NAME), 'utf8'); } catch { return { ok: false, dir, reason: `${dir}/portal.env 를 읽지 못했습니다` }; }
-  if (!MARKER.test(env)) return { ok: false, dir, reason: `${dir}/portal.env 에 LOCAL_COLLECTOR=1 표지가 없습니다 — 설치 스크립트로 만든 디렉터리만 씁니다` };
+  try { env = fs.readFileSync(path.join(dir, ENV_NAME), 'utf8'); } catch (e) { return { ok: false, dir, reason: `로컬 수집 프로세스의 portal.env 를 읽지 못했습니다(${String(e?.code || '오류').slice(0, 32)})` }; }
+  if (!MARKER.test(env)) return { ok: false, dir, reason: '로컬 수집 프로세스의 portal.env 에 LOCAL_COLLECTOR=1 표지가 없습니다 — 설치 스크립트로 만든 폴더만 씁니다' };
   const agent = (/^\s*AGENT_NAME\s*=\s*["']?([^"'\n]+)["']?\s*$/m.exec(env)?.[1] || 'local-collector').trim().slice(0, 64);
   const port = Number(/^\s*PORT\s*=\s*["']?(\d+)/m.exec(env)?.[1]) || null;
   return { ok: true, dir, agent, port };
@@ -52,22 +57,26 @@ export function collectorDirState(dir = collectorDir()) {
 
 /** 수집 프로세스 vcenters.json 의 id 목록. 파일이 없으면 []. 손상이면 던진다(덮어쓰지 않게). */
 export function collectorVcenterIds(dir) {
-  const f = path.join(dir, 'vcenters.json');
-  if (!fs.existsSync(f)) return [];
-  let p;
-  try { p = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {
-    throw new Error(`${f} 를 읽지 못했습니다(손상) — 덮어쓰지 않습니다. 파일을 확인하거나 옮긴 뒤 다시 시도하세요`);
-  }
-  return (Array.isArray(p?.vcenters) ? p.vcenters : []).map((v) => String(v?.id ?? '')).filter(Boolean);
+  const r = readJsonFile(path.join(dir, 'vcenters.json'), { preserve: false });
+  if (r.kind === 'missing') return [];
+  if (r.kind === 'read-error') throw new Error(`로컬 수집 프로세스의 vcenters.json 을 읽지 못했습니다(${String(r.error?.code || '읽기 오류').slice(0, 32)}) — 덮어쓰지 않습니다`);
+  if (r.kind === 'corrupt') throw new Error('로컬 수집 프로세스의 vcenters.json 이 손상입니다 — 덮어쓰지 않습니다. 파일을 확인하거나 옮긴 뒤 다시 시도하세요');
+  return (Array.isArray(r.value?.vcenters) ? r.value.vcenters : []).map((v) => String(v?.id ?? '')).filter(Boolean);
 }
 
-/** 봉인 키 · 정책 파일을 중앙과 같게 맞춘다(있는 것만). */
+/**
+ * 봉인 키 · 정책 파일을 중앙과 같게 맞춘다(있는 것만). '없음'(ENOENT)만 건너뛰고 **읽기 오류는 던진다** — 못 읽은 키를 '없음' 으로 보고
+ * 건너뛰면 수집 프로세스가 풀지 못하는 암호문만 받는다(인증 실패로 수집 정지). 던지면 호출부가 중앙 수집 방식을 바꾸지 않는다.
+ */
 function syncVault(dir) {
   const copied = [];
   for (const name of VAULT_FILES) {
-    const src = path.join(config.configDir, name);
-    if (!fs.existsSync(src)) continue;
-    atomicWriteFileSync(path.join(dir, name), fs.readFileSync(src), { mode: 0o600 });
+    let buf;
+    try { buf = fs.readFileSync(path.join(config.configDir, name)); } catch (e) {
+      if (e?.code === 'ENOENT') continue;
+      throw new Error(`봉인 키 · 정책 파일(${name})을 읽지 못했습니다(${String(e?.code || '읽기 오류').slice(0, 32)})`);
+    }
+    atomicWriteFileSync(path.join(dir, name), buf, { mode: 0o600 });
     copied.push(name);
   }
   return copied;
@@ -89,7 +98,8 @@ export function setLocalCollectorVcenters(ids) {
   const unknown = [...want].filter((id) => !byId.has(id));
   if (unknown.length) return { ok: false, status: 400, reason: `등록되지 않은 vCenter: ${unknown.slice(0, 5).join(', ')}` };
   let prev;
-  try { prev = new Set(collectorVcenterIds(st.dir)); } catch (e) { return { ok: false, status: 500, reason: e.message }; }
+  // 못 읽음 · 손상은 다시 시도해도 같다(사람이 파일을 고쳐야 풀린다) — 지속 503 표지(util/persistent503.js · 'Unreadable' 로 끝나는 code).
+  try { prev = new Set(collectorVcenterIds(st.dir)); } catch (e) { return { ok: false, status: 503, code: 'localCollectorUnreadable', reason: e.message }; }
   const removed = [...prev].filter((id) => !want.has(id));
   const added = [...want].filter((id) => !prev.has(id));
   // ① 되돌릴 것은 중앙을 먼저 direct 로 — 수집 공백을 줄인다(수집 프로세스가 한 번 더 보내도 중앙이 direct 라 403 으로 버린다).
@@ -115,7 +125,7 @@ export function localCollectorStatus() {
   if (st.ok) { try { assigned = new Set(collectorVcenterIds(st.dir)); } catch (e) { assignedError = e.message; } }
   const inv = new Map(listInventory().map((x) => [String(x.vcenterId), x]));
   return {
-    configured: st.ok, reason: st.ok ? null : st.reason, dir: st.dir, agent: st.agent || null, port: st.port || null, assignedError,
+    configured: st.ok, reason: st.ok ? null : st.reason, agent: st.agent || null, port: st.port || null, assignedError,
     vcenters: reg.map((v) => {
       const i = inv.get(String(v.id));
       return {

@@ -95,7 +95,7 @@ test('opt-in 폴러 목록 고정 — 이력 · 추이 적재류만(운영 판�
 
 test('멈춤 자동 재시작은 기본 꺼짐(STALL_RESTART_MIN 이 있을 때만) · 빈 값을 하한으로 승격하지 않는다', () => {
   const src = fs.readFileSync(path.join(SRC, 'perf/stallWatch.js'), 'utf8');
-  assert.match(src, /Number\.isFinite\(rMin\) && rMin > 0 \? Math\.min\(120, Math\.max\(2, rMin\)\) \* 60_000 : 0/);
+  assert.match(src, /Number\(process\.env\.STALL_RESTART_MIN\) > 0 \? Math\.min\(120, Math\.max\(2, Number\(process\.env\.STALL_RESTART_MIN\)\)\) \* 60_000 : 0/);
   assert.match(src, /restartMs > 0 && !restartIssued/);
 });
 

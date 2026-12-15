@@ -55,6 +55,7 @@ test('디렉터리 상태 — 없음 · 표지 없음 · 심볼릭 링크는 쓰
   fs.writeFileSync(path.join(real, 'portal.env'), 'LOCAL_COLLECTOR=1\n');
   fs.symlinkSync(real, COL);
   assert.match(lc.collectorDirState().reason, /심볼릭/);
+  assert.ok(!lc.collectorDirState().reason.includes(root), '사유 글에 설정 폴더 경로를 싣지 않는다');
   assert.equal(lc.setLocalCollectorVcenters(['vc-a']).status, 409);
   assert.equal(fs.existsSync(path.join(real, 'vcenters.json')), false);
   fs.unlinkSync(COL);
@@ -91,7 +92,7 @@ test('거부 — 모르는 id · 형식 · 손상 파일(덮어쓰지 않고 중
   assert.equal(lc.setLocalCollectorVcenters([{}]).status, 400);
   fs.writeFileSync(path.join(COL, 'vcenters.json'), '{broken');
   const r = lc.setLocalCollectorVcenters(['vc-a']);
-  assert.equal(r.status, 500);
+  assert.equal(r.status, 503); assert.equal(r.code, 'localCollectorUnreadable');   // 지속 503 표지(다시 시도해도 같다)
   assert.equal(fs.readFileSync(path.join(COL, 'vcenters.json'), 'utf8'), '{broken');
   assert.equal(mode('vc-a'), 'direct');
 });

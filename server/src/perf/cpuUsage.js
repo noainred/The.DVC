@@ -17,7 +17,7 @@
  */
 import fs from 'node:fs';
 
-const CLK_TCK = Math.max(1, Number(process.env.CPU_CLK_TCK) || 100);
+const CLK_TCK = Math.min(10_000, Math.max(1, Number(process.env.CPU_CLK_TCK) || 100));
 const round1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
 
 /**

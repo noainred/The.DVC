@@ -607,8 +607,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/llm-config` | 역할 `admin` | [server/src/routes/admin/deployLlm.js:623](../server/src/routes/admin/deployLlm.js#L623) |
 | PUT | `/llm-config` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/deployLlm.js:624](../server/src/routes/admin/deployLlm.js#L624) |
 | POST | `/llm-test` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/deployLlm.js:631](../server/src/routes/admin/deployLlm.js#L631) |
-| GET | `/local-collector` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/localCollector.js:16](../server/src/routes/admin/localCollector.js#L16) |
-| PUT | `/local-collector/vcenters` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/localCollector.js:22](../server/src/routes/admin/localCollector.js#L22) |
+| GET | `/local-collector` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/localCollector.js:17](../server/src/routes/admin/localCollector.js#L17) |
+| PUT | `/local-collector/vcenters` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/localCollector.js:23](../server/src/routes/admin/localCollector.js#L23) |
 | GET | `/log-analysis` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/logAnalysis.js:24](../server/src/routes/admin/logAnalysis.js#L24) |
 | POST | `/log-analysis/journal` | 역할 `admin` · `fullScopeOnly` · `textFields` | [server/src/routes/admin/logAnalysis.js:47](../server/src/routes/admin/logAnalysis.js#L47) |
 | GET | `/log-analysis/meta` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/logAnalysis.js:41](../server/src/routes/admin/logAnalysis.js#L41) |

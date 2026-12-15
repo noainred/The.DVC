@@ -10,11 +10,11 @@
  *  - 채취 · 요약은 워커(`cpuProfileWorker.js`)가 한다. 이 모듈은 요약만 받아 파일에 남긴다(최근 30건 · 원자 쓰기 · 손상 보존).
  *  - 실패는 기록하고 서비스에 영향을 주지 않는다(`lastError`).
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { config } from '../config.js';
-import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { atomicWriteFileSync, safeLoadText } from '../util/atomicWrite.js';
+import { readJsonFile } from '../util/jsonFileRead.js';   // 읽기 오류 ≠ 손상 ≠ 없음(97 · 134회차 규약 — existsSync 로 가르지 않는다)
 import { dayKey } from '../util/dayKey.js';
 import { loadPerfSettings } from './settings.js';
 
@@ -25,6 +25,7 @@ const HARD_EXTRA_MS = 30_000;   // 채취 길이 + 이만큼 지나도 워커가
 let running = null;      // { id, startedAt, seconds, reason, by }
 let lastError = null;    // { at, error }
 let cache = null;        // 보관 요약 배열(최신 먼저)
+let readBlocked = null;  // 읽기 오류(EACCES 등)면 그 코드 — 이 동안은 파일을 덮지 않는다(원본이 멀쩡할 수 있다)
 let streak = 0;          // 임계 이상 창 연속 수
 let lastAutoAt = 0;
 let autoDay = ''; let autoToday = 0;
@@ -52,19 +53,20 @@ function ensureWorker() {
 
 function load() {
   if (cache) return cache;
-  cache = [];
-  try {
-    if (fs.existsSync(FILE)) {
-      const p = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-      if (Array.isArray(p?.items)) cache = p.items.filter((x) => x && typeof x === 'object' && x.id).slice(0, KEEP);
-    }
-  } catch (e) {
-    preserveCorrupt(FILE);
-    console.warn(`[perf-cpu] 프로파일 기록 로드 실패 — 원본을 .corrupt 로 보존하고 빈 목록으로 시작합니다: ${safeLoadText(e) || '사유 미상'}`);
+  const r = readJsonFile(FILE);
+  if (r.kind === 'read-error') {
+    // 못 읽음 — 빈 목록을 보이되 기억하지 않고(다음 호출이 다시 읽는다) 저장도 막는다(멀쩡한 원본을 덮지 않게).
+    readBlocked = String(r.error?.code || 'read-error');
+    return [];
   }
+  readBlocked = null;
+  cache = [];
+  if (r.kind === 'ok' && Array.isArray(r.value?.items)) cache = r.value.items.filter((x) => x && typeof x === 'object' && x.id).slice(0, KEEP);
+  else if (r.kind === 'corrupt') console.warn(`[perf-cpu] 프로파일 기록이 손상이라 .corrupt 로 보존하고 빈 목록으로 시작합니다: ${safeLoadText(r.error) || '사유 미상'}`);
   return cache;
 }
 function save() {
+  if (!cache || readBlocked) { lastError = { at: Date.now(), error: `기록 파일을 읽지 못해(${readBlocked || '미상'}) 저장하지 않았습니다 — 원본을 덮지 않습니다` }; return; }
   try { atomicWriteFileSync(FILE, JSON.stringify({ items: cache }), { mode: 0o600 }); }
   catch (e) { lastError = { at: Date.now(), error: `기록 저장 실패: ${String(e?.message || e).slice(0, 200)}` }; }
 }
@@ -77,7 +79,7 @@ export function listCpuProfiles() {
   }));
 }
 export function getCpuProfile(id) { return load().find((x) => x.id === String(id)) || null; }
-export function clearCpuProfiles() { const n = load().length; cache = []; save(); return n; }
+export function clearCpuProfiles() { const n = load().length; if (!cache) return 0; cache = []; save(); return n; }
 
 /** 화면 · 서비스 점검용 상태. */
 export function cpuProfileStatus() {
@@ -89,7 +91,7 @@ export function cpuProfileStatus() {
       enabled: !!st.cpuAutoProfile, pct: st.cpuAutoPct, windows: st.cpuAutoWindows, cooldownMin: st.cpuAutoCooldownMin,
       perDay: st.cpuAutoPerDay, seconds: st.cpuProfileSeconds, streak, lastAutoAt: lastAutoAt || null, today: autoToday, skipped: { ...autoSkipped },
     },
-    count: load().length,
+    count: load().length, fileError: readBlocked,
   };
 }
 
@@ -119,7 +121,9 @@ export function startCpuProfile({ seconds = 20, reason = 'manual', by = '', trig
       return;
     }
     const rec = { id: r.id, at: r.startedAt, reason: r.reason, by: r.by, trigger, cpu, ...msg.summary };
-    load().unshift(rec);
+    load();
+    if (!cache) { lastError = { at: Date.now(), error: `기록 파일을 읽지 못해(${readBlocked || '미상'}) 이번 결과를 남기지 못했습니다` }; return; }
+    cache.unshift(rec);
     if (cache.length > KEEP) cache.length = KEEP;
     save();
     lastError = null;
@@ -188,7 +192,7 @@ export async function closeCpuProfiler({ waitMs = 200 } = {}) {
 
 /** 테스트용. */
 export function _resetCpuProfileForTest({ factory = null } = {}) {
-  worker = null; pending = null;
+  worker = null; pending = null; readBlocked = null;
   running = null; lastError = null; cache = []; streak = 0; lastAutoAt = 0; autoDay = ''; autoToday = 0;
   autoSkipped = { cooldown: 0, daily: 0, busy: 0 };
   if (factory) workerFactory = factory;
