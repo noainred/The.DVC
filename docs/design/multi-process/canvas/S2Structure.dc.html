@@ -28,7 +28,7 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 .bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
 </style>
 </helmet>
-<div style="position: relative; width: 1440px; height: 752px; background: #0a0e17">
+<div style="position: relative; width: 1440px; height: 720px; background: #0a0e17">
 <div style="position: absolute; left: 64px; top: 120px; width: 400px; height: 520px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
 <div style="position: absolute; left: 560px; top: 120px; width: 360px; height: 520px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
 <div style="position: absolute; left: 1040px; top: 120px; width: 336px; height: 520px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
@@ -63,11 +63,10 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <div style="position: absolute; left: 1072px; top: 596px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">작업자당 동시 접속 16(지금 기본값)</div>
 <div style="position: absolute; left: 940px; top: 248px; width: 80px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #aebbd0">수집 결과</div>
 <div style="position: absolute; left: 940px; top: 360px; width: 80px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #93c5fd">기동 · 배정</div>
-<div style="position: absolute; left: 64px; top: 660px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">iDRAC 은 포탈이 작업자에게서 당겨 오고 파트 장애는 작업자가 올립니다 — 둘 다 법인 엣지가 운영에서 쓰는 경로입니다. 수치는 예시입니다.</div>
-<div style="position: absolute; left: 64px; top: 686px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #fcd34d"><b>풀어야 할 것</b> — 리눅스 사용률은 지금 엣지 경로가 이력을 ‘수집한 쪽’ 에 쌓습니다. 작업자에 그대로 쓰면 포탈의 기존 이력 · 알림과 갈라지므로, 수집만 작업자가 하고 적재 · 판정은 포탈이 하는 새 수신 경로가 필요합니다.</div>
+<div style="position: absolute; left: 64px; top: 664px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">작업자는 수집만 합니다 — 전력 · 사용률 · 파트 장애의 이력과 판정은 포탈이 지금 쓰는 것과 같은 함수로 같은 자리에 적재합니다. 그래서 넘겨도 키와 추이가 그대로입니다. 수치는 예시입니다.</div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":752}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":720}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }

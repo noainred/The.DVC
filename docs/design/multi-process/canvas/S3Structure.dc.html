@@ -28,7 +28,7 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 .bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
 </style>
 </helmet>
-<div style="position: relative; width: 1440px; height: 700px; background: #0a0e17">
+<div style="position: relative; width: 1440px; height: 670px; background: #0a0e17">
 <div style="position: absolute; left: 64px; top: 120px; width: 400px; height: 460px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
 <div style="position: absolute; left: 560px; top: 120px; width: 360px; height: 460px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
 <div style="position: absolute; left: 1040px; top: 120px; width: 336px; height: 460px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
@@ -62,11 +62,10 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <div style="position: absolute; left: 1072px; top: 532px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">작업자 10개 · 16코어 중 약 4코어(예시)</div>
 <div style="position: absolute; left: 940px; top: 248px; width: 80px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #aebbd0">수집 결과</div>
 <div style="position: absolute; left: 940px; top: 360px; width: 80px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #93c5fd">기동 · 배정</div>
-<div style="position: absolute; left: 64px; top: 604px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">스토리지 · 아이실론은 법인 엣지가 운영에서 쓰는 경로 그대로입니다. SAN(포트 전량 전송) · Veeam(‘지금 읽기’ 전달) · 네트워크(원래 키로 적재)는 작은 보완이 필요합니다. 수치는 예시입니다.</div>
-<div style="position: absolute; left: 64px; top: 632px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #fcd34d"><b>풀어야 할 것</b> — PDU 는 지금 엣지 경로가 전력 이력과 임계 판정 · 알림을 ‘수집한 쪽’ 에 둡니다. 스토리지처럼 포탈이 받을 때 적재 · 판정하도록 바꾸고, 작업자 쪽의 적재 · 알림은 끕니다(알림이 두 번 가지 않게).</div>
+<div style="position: absolute; left: 64px; top: 612px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">여섯 영역 모두 같은 방식입니다 — 작업자는 수집만 하고, 이력 · 임계 판정 · 알림은 포탈이 지금과 같은 자리에 적재합니다. 영역마다 따로 보완할 것이 없습니다. 수치는 예시입니다.</div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":700}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":670}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }
