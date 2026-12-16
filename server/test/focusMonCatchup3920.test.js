@@ -293,8 +293,8 @@ test('반증 2회차 ⑦ — 1시간 요약 쓰기가 실패하면 할 일을 �
   rollup.markDirty(w, wMin + 3);
   const before = rollup.dirtyCount();
   // 쓰기 실패를 만든다 — 다른 연결로 fm_sum60 에 '넣으면 중단' 을 건다(가득 찬 디스크 · 잠금을 흉내)
-  const { DatabaseSync } = await import('node:sqlite');
-  const side = new DatabaseSync(db.dbPath());
+  const { openRawDb } = await import('./_rawDb.js');   // 시험이 따로 여는 연결은 대기(busy_timeout)를 먼저 건다(rawDbBusySweep)
+  const side = openRawDb(db.dbPath());
   side.exec("CREATE TRIGGER fm_test_fail BEFORE INSERT ON fm_sum60 BEGIN SELECT RAISE(ABORT, 'test'); END");
   try {
     await rollup.rollupTick(NOW, 1000, 5_000);
