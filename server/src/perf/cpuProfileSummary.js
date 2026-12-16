@@ -52,7 +52,7 @@ export function isRouterFrame(url) {
 /**
  * 남의 일을 대신 불러 주기만 하는 포탈 모듈 — '시작한 기능' 으로 치지 않는다(그 안쪽에 다른 포탈 프레임이 있으면 그것이 시작한 기능이다).
  *   · `util/asyncRoute.js` — 라우터 단위로 모든 핸들러를 감싼다. 이것을 그대로 두면 요청의 첫 await 앞(동기 구간)이 전부 이 한 줄로 뭉쳐 '어느 라우트인가' 를 다시 잃는다
- *     (v3.92.1 Chromium 실측: 목 서버 채취에서 `util/asyncRoute.js` 44ms 가 라우트 파일과 따로 한 줄).
+ *     (v3.93.1 Chromium 실측: 목 서버 채취에서 `util/asyncRoute.js` 44ms 가 라우트 파일과 따로 한 줄).
  *   · `util/timeSlice.js` — 조각 내 실행(`runSlicedTxn` 등)이 부른 쪽의 콜백을 돌린다(같은 채취: 4,226ms 가 이 줄 · 가장 안쪽 `metrics/db.js`).
  * 안쪽에 다른 포탈 프레임이 없으면(이 모듈 자신의 시간 · await 뒤에 이어진 구간) 그대로 이 모듈 이름으로 남는다 — 지어내지 않는다.
  */

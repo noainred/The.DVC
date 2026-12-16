@@ -41,7 +41,8 @@ test('규칙 조합 — 비밀 문구 조각이 없으면 거부하고, 재료�
   assert.equal(P.normalizeRule({ tokens: [{ type: 'host', n: 4 }, { type: 'ip', n: 3 }] }).ok, false);
   const rule = P.normalizeRule(RULE).rule;
   assert.deepEqual(P.composePassword(rule, { name: 'web-prod-0142.corp', ip: '10.20.30.142' }, 'Blue!river7'), { value: '0142#Blue!river7142' });
-  assert.deepEqual(P.composePassword(rule, { name: 'web', ip: '' }, 'Blue!river7'), { issue: 'no-ip' });
+  assert.deepEqual(P.composePassword(rule, { name: 'web1', ip: '' }, 'Blue!river7'), { issue: 'no-ip' });
+  assert.deepEqual(P.composePassword(rule, { name: 'web', ip: '10.20.30.142' }, 'Blue!river7'), { issue: 'host-short' }, 'v3.93: 이름이 조각보다 짧으면 짧은 값을 만들지 않는다');
   assert.equal(P.normalizeRule({ tokens: [{ type: 'secret' }, { type: 'fixed', text: 'a b' }] }).ok, false);
 });
 
@@ -141,7 +142,7 @@ test('대상 조립 · 범위 — 통로 판정, AD 모름은 어느 쪽에도 �
   });
   const by = new Map(rows.map((r) => [r.name, r]));
   assert.equal(by.get('win1').noChannel, 'powered-off'); assert.equal(by.get('tpl').noChannel, 'template');
-  assert.equal(by.get('pw1').noChannel, 'winrm-none', '물리 Windows 는 통로가 없다고 말한다');
+  assert.equal(by.get('pw1').channel, 'winrm', '물리 Windows 는 WinRM 통로(v3.93)'); assert.equal(by.get('pw1').port, 5986, '등록된 SSH 포트(22)가 아니라 WinRM 포트');
   assert.equal(by.get('lin1').ad, 'unknown');
   assert.equal(T.filterTargets(rows, { ad: 'unjoined' }).length, 0);
   assert.equal(T.filterTargets(rows, { ad: 'any' }).length, rows.length);
@@ -208,6 +209,8 @@ const fakeCh = () => ({
     async validate(t, a, pw) { const sv = servers.get(t.key); return sv && sv[a] === pw ? 'ok' : 'unknown'; },
   },
 });
+/** 단계 시작 — 2인 승인이 필요하면 다른 사람(bob)이 승인한다(v3.93: 남은 서버를 전부 넣는 시작은 시험 단계여도 승인이 필요하다). */
+async function startW(id, o) { let w = await R.startWave(id, o); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); return w; }
 function fleet(n, prefix) {
   const rows = [];
   for (let i = 0; i < n; i++) {
@@ -371,14 +374,14 @@ test('D3 — 엣지가 "시작하지 않음" · "실행 오류" 로 회신하면
     assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).ok, true);
     // ① 시작하지 않음 — 서버에 닿지 않았다: 대기로 돌아가고 원장도 '보냄' 이 아니다
     reply = 'late';
-    r = await R.startWave(op.id, { by: 'alice' }); await r.done;
+    r = await startW(op.id, { by: 'alice' }); await r.done;
     let tg = await O.listOpTargets(op.id);
     assert.deepEqual(tg.map((t) => t.state), ['pending', 'pending']);
     assert.equal((await Lg.listLedger()).filter((l) => l.planOp === op.id).every((l) => l.phase === 'planned'), true);
     assert.match((await O.opView(op.id)).note, /시작하지 않았습니다/);
     // ② 실행 오류 — 바뀌었는지 모른다: '변경 보냄'(사유 edge-unknown) + 고정 문구(엣지가 보낸 문구는 싣지 않는다)
     reply = 'boom';
-    r = await R.startWave(op.id, { by: 'alice' }); await r.done;
+    r = await startW(op.id, { by: 'alice' }); await r.done;
     tg = await O.listOpTargets(op.id);
     assert.deepEqual(tg.map((t) => [t.state, t.reason]), [['sent', 'edge-unknown'], ['sent', 'edge-unknown']]);
     const note = (await O.opView(op.id)).note;
@@ -396,7 +399,7 @@ test('D5 — 한 계정만 바뀐 서버를 다시 돌리면 끝난 계정은 �
   const op = await O.createOp({ campaign: 'D5 점검', kind: 'os', method: 'random', candidates: ['Old#Pass1'], accounts: { linuxLogin: ['root'], extra: ['app'] }, pilotCount: 1 }, { by: 'alice', _targets: { rows } });
   let r = await R.startPrecheck(op.id); await r.done;
   assert.equal((await R.makePlan(op.id, {}, { by: 'alice' })).values, 2);
-  r = await R.startWave(op.id, { by: 'alice' }); await r.done;
+  r = await startW(op.id, { by: 'alice' }); await r.done;
   assert.notEqual(sv.app, 'App#Old1', 'app 은 바뀌었다'); assert.equal(sv.root, 'Old#Pass1', 'root 는 거절됐다');
   const appNew = sv.app;
   assert.equal((await Lg.listLedger()).find((l) => l.key === 'x:pp0' && l.account === 'app').phase, 'verified');

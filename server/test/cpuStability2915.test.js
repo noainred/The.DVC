@@ -327,7 +327,7 @@ test('summarizeProfile — 요청의 시작한 기능은 라우터 뒤의 첫 �
   assert.deepEqual(old.callers.map((c) => [c.name, c.ms]), [['insert · server/src/storage/db.js:100', 8]]);
 });
 
-// v3.92.1 Chromium 실측에서 찾은 것: 라우터 단위 포장(util/asyncRoute.js) · 조각 실행(util/timeSlice.js)이 '시작한 기능' 을 가져가 실제 라우트 · 폴러가 가려졌다.
+// v3.93.1 Chromium 실측에서 찾은 것: 라우터 단위 포장(util/asyncRoute.js) · 조각 실행(util/timeSlice.js)이 '시작한 기능' 을 가져가 실제 라우트 · 폴러가 가려졌다.
 test('summarizeProfile — 대신 불러 주기만 하는 모듈(asyncRoute · timeSlice)은 건너뛰고 그 안쪽 포탈 프레임이 시작한 기능 · 안쪽이 없으면 그 모듈 그대로', async () => {
   const { PASS_THROUGH_MODULES } = await import('../src/perf/cpuProfileSummary.js');
   const P = 'file:///opt/vp/app/server';

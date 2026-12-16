@@ -76,7 +76,7 @@ export default function PwSurvey({ status, go }) {
                 <td>{r.account || '—'}</td>
                 <td>{r.family === 'windows' ? `관리자: ${yn(r.isAdmin)}${r.isDc ? ' · 도메인 컨트롤러' : ''}${r.domain ? ` · 도메인 ${r.domain}` : ''}` : (r.escalationLabel || '—')}</td>
                 <td style={{ overflowWrap: 'anywhere' }}>{(r.change || []).join(', ') || '—'}</td>
-                <td style={{ overflowWrap: 'anywhere' }}>{(r.skipped || []).map((x) => (typeof x === 'string' ? x : `${x.account}(${labels.reason[x.reason] || x.reason})`)).join(', ') || '—'}</td>
+                <td style={{ overflowWrap: 'anywhere' }}>{(r.skipped || []).map((x) => (typeof x === 'string' ? x : (x.why ? `${x.account}(${x.why})` : x.account))).join(', ') || '—'}</td>
                 <td style={{ overflowWrap: 'anywhere', maxWidth: 240 }}>{r.reasonText || '—'}</td>
                 <td data-sort={r.ts ?? ''}>{fmtTs(r.ts)}</td>
               </tr>

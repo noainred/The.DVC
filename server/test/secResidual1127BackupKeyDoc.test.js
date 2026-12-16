@@ -20,7 +20,7 @@ const { collectConfigDir, collectConfigDirAsync, REDACTED_META } = await import(
 const { mergeRedactedKeyStore } = await import('../src/bmusage/onboard/keyBundle.js');
 
 /** 마크다운에서 '### n.' 절 하나(다음 '### ' 전까지). */
-// 절은 제목으로 찾는다 — 번호는 항목이 더해지면 밀린다(v3.92.1: 12번이 더해져 '33. 자격증명 저장 방식' 이 34번이 되면서 이 시험이 절을 못 찾았다).
+// 절은 제목으로 찾는다 — 번호는 항목이 더해지면 밀린다(v3.93.1: 12번이 더해져 '33. 자격증명 저장 방식' 이 34번이 되면서 이 시험이 절을 못 찾았다).
 function section(md, title) {
   const m = new RegExp(`^### \\d+\\. ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?= |$)`, 'm').exec(md);
   assert.ok(m, `절을 찾지 못함: ${title}`);

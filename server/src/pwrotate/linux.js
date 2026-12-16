@@ -95,21 +95,36 @@ export async function trySuDropped(sh, account, password) {
 }
 
 /**
+ * root 권한으로 도는 변경 명령(순수 · 작은따옴표 없음 — `sh -c '…'` · `su -c '…'` 안에 그대로 넣는다).
+ * v3.93 점검 ②-1(재현 — `passwd -l` 한 계정이 변경 뒤 `P` 로 풀렸다): **잠긴 계정은 바꾸지 않는다**. chpasswd 는 shadow 해시 칸을 통째로 바꿔
+ * 잠금 표시(`!` · `*`)까지 지운다 — root 를 잠가 둔 서버(Ubuntu 기본 · 보안 강화 서버)에 쓸 수 있는 root 비밀번호가 생겼다.
+ * shadow 둘째 칸이 `!` · `*` 로 시작하면 `PWR locked` 를 찍고 끝낸다(표준 입력의 새 값은 읽지 않는다). shadow 를 못 읽으면(칸이 빔) 예전처럼 바꾼다.
+ * @param {string} account ACCOUNT_RE 를 지난 이름 · @param {string} [shadow] 시험용 경로
+ */
+export function rootChangeSh(account, shadow = '/etc/shadow') {
+  if (!ACCOUNT_RE.test(String(account)) || !/^[A-Za-z0-9_./-]{1,200}$/.test(shadow)) throw Object.assign(new Error('계정 이름 형식 오류'), { code: 'PW_BAD_ACCOUNT' });
+  return `PATH=/usr/sbin:/sbin:$PATH; h=$(awk -F: -v a=${account} "\\$1==a{print \\$2}" ${shadow} 2>/dev/null); case "$h" in "!"*|"*"*) echo "PWR locked"; exit 3;; esac; chpasswd`;
+}
+
+/**
  * 계정 하나의 비밀번호를 바꾼다.
  * @param {{escalation:'root'|'sudo-nopasswd'|'sudo'|'su', loginPw?:string, rootPw?:string, account:string, newValue:string}} p
- * @returns {Promise<{ok:true}|{ok:false, code:'policy-reject'|'auth-reject'|'change-error'}>}
+ * @returns {Promise<{ok:true}|{ok:false, code:'policy-reject'|'auth-reject'|'change-error'|'account-locked'}>}
  */
 export async function changeLinux(sh, { escalation, loginPw = '', rootPw = '', account, newValue }) {
   const line = `${String(account)}:${oneLine(newValue)}\n`;
   q(account);
+  const inner = rootChangeSh(account);
   let cmd; let stdin;
-  if (escalation === 'root') { cmd = `${PATHFIX} chpasswd`; stdin = line; }
-  else if (escalation === 'sudo-nopasswd') { cmd = `${PATHFIX} sudo -n sh -c 'PATH=/usr/sbin:/sbin:$PATH chpasswd'`; stdin = line; }
-  else if (escalation === 'sudo') { cmd = `${PATHFIX} sudo -S -k -p '' sh -c 'PATH=/usr/sbin:/sbin:$PATH chpasswd'`; stdin = `${oneLine(loginPw)}\n${line}`; }
-  else if (escalation === 'su') { cmd = `${PATHFIX} su root -c 'PATH=/usr/sbin:/sbin:$PATH chpasswd'`; stdin = `${oneLine(rootPw)}\n${line}`; }
+  if (escalation === 'root') { cmd = `${PATHFIX} sh -c '${inner}'`; stdin = line; }
+  else if (escalation === 'sudo-nopasswd') { cmd = `${PATHFIX} sudo -n sh -c '${inner}'`; stdin = line; }
+  else if (escalation === 'sudo') { cmd = `${PATHFIX} sudo -S -k -p '' sh -c '${inner}'`; stdin = `${oneLine(loginPw)}\n${line}`; }
+  else if (escalation === 'su') { cmd = `${PATHFIX} su root -c '${inner}'`; stdin = `${oneLine(rootPw)}\n${line}`; }
   else return { ok: false, code: 'change-error' };
   const r = await sh.exec(cmd, T, { stdin });
   if (r.code === 0) return { ok: true };
+  // 잠긴 계정 — chpasswd 를 부르지 않았다(분명히 미변경). 종료 코드가 없는 경우(게스트 진행 확인 끊김)보다 먼저 본다: 표지가 있으면 바꾸지 않은 것이다.
+  if (/^PWR locked$/m.test(String(r.stdout || '').slice(0, 400))) return { ok: false, code: 'account-locked' };
   // 종료 코드를 못 받았다(시한 · 세션 끊김 · 게스트 진행 확인 끊김) — chpasswd 가 이미 돌았을 수 있다. '바뀌지 않음' 으로 단정하지 않는다(반증 D2):
   // 엔진이 새 값으로 인증해 확정한다.
   if (r.code == null || r.timedOut || r.flipped) return { ok: false, unknown: true };

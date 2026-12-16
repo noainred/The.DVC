@@ -15,7 +15,7 @@ export const METHOD_LABEL = {
 export const SINGLE_SCOPE_LABEL = { corp: '법인마다 다른 값', kind: '서버 종류마다 다른 값', all: '전부 같은 값' };
 export const LEDGER_PHASE = { none: '기록 없음', planned: '변경 예정', sent: '보냄 · 결과 모름', check: '확인 필요', verified: '검증됨' };
 export const AD_LABEL = { joined: '가입', unjoined: '미가입', unknown: '모름' };
-export const CHANNEL_LABEL = { guest: 'VM 게스트 작업', ssh: 'SSH', esxi: 'vCenter 경유', idrac: 'Redfish' };
+export const CHANNEL_LABEL = { guest: 'VM 게스트 작업', ssh: 'SSH', winrm: 'WinRM', esxi: 'vCenter 경유', idrac: 'Redfish' };
 export const EXEC_LABEL = { local: '중앙', none: '담당 없음', conflict: '담당 충돌' };
 
 const TONE = {

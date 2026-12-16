@@ -17,7 +17,8 @@ const FILE = () => path.join(config.configDir, 'pwrotate-settings.json');
 
 export const LIMITS = Object.freeze({
   batchSize: [1, 10], perAccountTries: [1, 3], perTargetTries: [1, 5], tryWindowMin: [15, 1440], concurrency: [1, 8], revealSeconds: [10, 120],
-  pilotMax: 200, waves: 6, accounts: 6,
+  pilotMax: 200, waves: 6, accounts: 6, winrmPort: [1, 65535],
+  pilotSharePct: 10, pilotFloor: 5,   // 2인 승인이 켜진 회차의 시험 대수 상한 — 대상의 10%(적어도 5대)까지(v3.93)
 });
 export const DEFAULTS = Object.freeze({
   twoPerson: true,                    // 마지막(전체) 단계 2인 승인 — 기본 켬(2026-12-16 사용자 결정)
@@ -33,6 +34,7 @@ export const DEFAULTS = Object.freeze({
   complexity: { ...DEFAULT_COMPLEXITY },
   linuxLogin: ['root', 'admin'], winLogin: ['Administrator'],
   revealSeconds: 30,
+  winrmPort: 5986,                    // 물리 Windows 서버의 WinRM(HTTPS) 포트(v3.93)
 });
 
 const clampInt = (v, [lo, hi], d) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && typeof v !== 'boolean' && v !== '' && v != null ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -76,6 +78,7 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
     linuxLogin: linuxLogin.length ? linuxLogin : [...DEFAULTS.linuxLogin],
     winLogin: winLogin.length ? winLogin : [...DEFAULTS.winLogin],
     revealSeconds: clampInt(o.revealSeconds, LIMITS.revealSeconds, base.revealSeconds),
+    winrmPort: clampInt(o.winrmPort, LIMITS.winrmPort, base.winrmPort),
   };
 }
 
@@ -95,6 +98,8 @@ export function loadSettings() {
 }
 
 export function saveSettings(input) {
+  // 읽기 오류(권한 · I/O)로 못 읽은 원본을 기본값 위에 덮어쓰지 않는다(반증 v3.93-3 — 화면은 버튼만 잠갔다). 손상본은 이미 옆에 보존돼 새로 저장해도 된다.
+  { const r = readJsonFile(FILE()); if (r.kind !== 'ok' && r.kind !== 'missing' && r.kind !== 'corrupt') throw Object.assign(new Error('설정 파일을 읽지 못해 저장하지 않습니다 — 원본을 덮어쓰지 않도록 파일 권한 · 상태를 먼저 확인하세요'), { status: 503, code: 'settings-unreadable' }); }
   const next = normalizeSettings(input, loadSettings());
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });
   _loadError = null;

@@ -24,7 +24,7 @@ function channel(kind) {
     else if (tr.never || account !== want) return { login: 'reject' };
     const local = (a) => (a === 'root' || a === want || a === 'Administrator' || mine[a] != null ? 'local' : 'missing');
     const session = {
-      persistent: kind !== 'guest', family: t.family, viaManager: kind === 'esxi',
+      persistent: kind !== 'guest' && kind !== 'winrm', family: t.family, viaManager: kind === 'esxi',
       async probe(accounts) {
         const out = {}; for (const a of accounts) out[a] = local(a);
         if (t.family === 'windows') return { isAdmin: true, isDc: tr.dc, domain: tr.h % 2 ? 'CORP' : null, builtinAdmin: 'Administrator', accounts: out };
@@ -50,6 +50,6 @@ function channel(kind) {
 }
 
 export function createDemoChannels() {
-  return { ssh: channel('ssh'), guest: channel('guest'), idrac: channel('idrac'), esxi: channel('esxi'), async close() {} };
+  return { ssh: channel('ssh'), winrm: channel('winrm'), guest: channel('guest'), idrac: channel('idrac'), esxi: channel('esxi'), async close() {} };
 }
 export function _resetDemoPwRotateForTest() { _changed.clear(); }
