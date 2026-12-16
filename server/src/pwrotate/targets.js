@@ -48,13 +48,15 @@ export function adStateOf(name, adCorp) {
  *  행마다 등록부를 돌지 않는다 — 이름 열쇠 Map 을 한 번 만들고 행은 조회만 한다(2만 행).
  */
 const DELL_TAG = /^[a-z0-9]{7}$/;   // 서비스 태그 꼴만(공통 문구 'To Be Filled By O.E.M.' 같은 값으로 잇지 않는다)
-/** 이름 → { full, short } — short 는 FQDN 의 첫 마디(글자로 시작할 때만 · 반증 C4-b: '10.20.30.40 (R740)' 과 '10.99.1.1-db' 가 '10' 으로 이어졌다). */
+/** 이름 → { full, short, ip } — short 는 FQDN 의 첫 마디(글자가 하나는 있어야 한다 · 반증 C4-b: '10.20.30.40 (R740)' 과 '10.99.1.1-db' 가 '10' 으로 이어졌다 ·
+ *  2회차 N4: '3par-n1' 처럼 숫자로 시작하는 호스트 이름은 된다). ip = 이름이 주소 꼴(N3: 이름 없이 등록한 서버의 이름은 OS 주소다). */
 function altName(v) {
   const full = lc(v);
   if (!full) return null;
   const dot = full.indexOf('.');
   const head = dot > 0 ? full.slice(0, dot) : '';
-  return { full, short: head && /^[a-z]/.test(head) && !IPV4.test(full) ? head : '' };
+  const ip = IPV4.test(full);
+  return { full, ip, short: head && /[a-z]/.test(head) && !ip ? head : '' };
 }
 function altIdracIndex(list) {
   if (!Array.isArray(list)) return () => 'unknown';
@@ -76,9 +78,10 @@ function altIdracIndex(list) {
     const vc = s(vcenterId, 128);
     for (const raw of names) {
       const n = altName(raw); if (!n) continue;
-      if ((byFull.get(n.full) || []).some((x) => corpOk(x, vc))) return 'idrac';
+      // 주소 꼴 이름은 법인이 **양쪽에 다 있고 같을 때만** 잇는다(N3: 서버 OS 주소와 iDRAC 주소는 다른 주소다 · 법인마다 사설 대역이 겹친다)
+      if ((byFull.get(n.full) || []).some((x) => (n.ip ? !!x && x === vc : corpOk(x, vc)))) return 'idrac';
       // 짧은 이름으로는 **한쪽이 도메인 없는 이름일 때만** 잇는다(반증 C4-c: db01.corp-a 와 db01.corp-b 는 다른 서버다)
-      if ((byShort.get(n.short || n.full) || []).some((x) => corpOk(x.vc, vc) && (!x.fqdn || !n.short))) return 'idrac';
+      if (!n.ip && (byShort.get(n.short || n.full) || []).some((x) => corpOk(x.vc, vc) && (!x.fqdn || !n.short))) return 'idrac';
     }
     const tag = lc(serviceTag);
     return DELL_TAG.test(tag) && (byTag.get(tag) || []).some((x) => corpOk(x, vc)) ? 'idrac' : 'none';
