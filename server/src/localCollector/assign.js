@@ -20,6 +20,9 @@
  *    `SECRETS_KEY` env 를 쓰는 설치는 설치 스크립트가 같은 줄을 수집 프로세스 portal.env 에 넣는다.
  *  - 수집 프로세스의 `vcenters.json` 은 **이 함수가 통째로 관리**한다(목록 = 지금 넘긴 vCenter). 못 읽으면(손상) 덮어쓰지 않고 실패한다.
  *  - 쓰기 · 봉인이 실패하면 중앙 collectMode 를 바꾸지 않는다(넘기기는 '파일 먼저, 중앙 나중').
+ *  - v3.91.1: **중앙 서버 전용이다** — 위로 올리는 중앙이 있는 노드(법인 엣지 · `config.agent.centralUrl`)에서는 새로 넘기지 못한다(되돌리기만).
+ *    넘긴 vCenter 는 스냅샷에서 collectSource 'site' 가 되고(store.js), 엣지의 중앙 전송은 'site' 를 건너뛴다(agent/inventoryPush.js '위임받은 건 재전송 안 함' ·
+ *    guestDiskPush.js · invLivePush.js 도 같다) — 그 vCenter 가 중앙에서 조용히 오래됨이 된다. v3.91.0 은 이 가드가 없었다(2026-12-16 설계 조사 중 발견).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,6 +38,11 @@ const MARKER = /^\s*LOCAL_COLLECTOR\s*=\s*["']?(1|true)["']?\s*$/m;
 //   'path.join(dir, \'portal.env\')' 꼴을 이 모듈이 그 파일을 원자적으로 쓰는 것으로 읽는다(scripts/config-doc.mjs).
 const ENV_NAME = 'portal.env';
 const VAULT_FILES = ['secrets-key', 'secrets-policy.json', 'secrets-policy.trusted.json'];
+
+/** v3.91.1: 이 노드가 위로 올리는 중앙을 가졌는가(법인 엣지 · 로컬 수집 프로세스 자신도 여기 든다). 이름이 아니라 올릴 곳이 있는지로 가린다. */
+export const hasUpstreamCentral = () => String(config.agent?.centralUrl ?? '').trim() !== '';
+/** 엣지에서 넘기기를 거절하는 사유(화면이 그대로 보인다 — 서버 주소는 싣지 않는다). */
+export const EDGE_REFUSAL = '이 서버는 중앙으로 올리는 법인 엣지입니다 — 로컬 수집 프로세스에 넘긴 vCenter 는 중앙으로 가는 전송에서 빠져 중앙 화면에서 오래됨이 됩니다. 엣지에서는 새로 넘길 수 없고, 이미 넘긴 것은 되돌리기만 됩니다.';
 
 export const collectorDir = () => process.env.LOCAL_COLLECTOR_DIR || `${String(config.configDir).replace(/\/+$/, '')}-collector`;
 
@@ -90,8 +98,10 @@ export function setLocalCollectorVcenters(ids) {
   if (!Array.isArray(ids) || ids.length > 500 || ids.some((x) => typeof x !== 'string' || !x || x.length > 128)) {
     return { ok: false, status: 400, reason: 'vcenterIds 는 128자 이하 글자 배열(최대 500개)이어야 합니다' };
   }
+  const edge = hasUpstreamCentral();
   const st = collectorDirState();
-  if (!st.ok) return { ok: false, status: 409, reason: st.reason };
+  // 엣지인데 설치도 안 됐으면 '먼저 설치하세요' 가 아니라 엣지 사유를 말한다(설치하라고 안내하지 않는다).
+  if (!st.ok) return { ok: false, status: 409, reason: edge ? EDGE_REFUSAL : st.reason };
   const want = new Set(ids);
   const reg = loadRegistry();
   const byId = new Map(reg.map((v) => [v.id, v]));
@@ -102,6 +112,9 @@ export function setLocalCollectorVcenters(ids) {
   try { prev = new Set(collectorVcenterIds(st.dir)); } catch (e) { return { ok: false, status: 503, code: 'localCollectorUnreadable', reason: e.message }; }
   const removed = [...prev].filter((id) => !want.has(id));
   const added = [...want].filter((id) => !prev.has(id));
+  // v3.91.1: 엣지에서는 새로 넘기지 않는다 — **아무것도 바꾸기 전에** 거절한다(같은 요청의 되돌리기도 하지 않는다 · 부분 적용 없음).
+  //   되돌리기만 담긴 요청(added 0)은 통과한다 — v3.91.0 으로 엣지에서 이미 넘긴 것을 화면에서 풀 수 있어야 한다.
+  if (edge && added.length) return { ok: false, status: 409, reason: EDGE_REFUSAL };
   // ① 되돌릴 것은 중앙을 먼저 direct 로 — 수집 공백을 줄인다(수집 프로세스가 한 번 더 보내도 중앙이 direct 라 403 으로 버린다).
   for (const id of removed) if (byId.get(id)?.collectMode === 'site') updateVcenter(id, { collectMode: 'direct' });
   // ② 수집 프로세스 파일(봉인 키 · 정책 먼저) — 실패하면 중앙을 site 로 바꾸지 않는다.
@@ -124,7 +137,10 @@ export function localCollectorStatus() {
   let assigned = new Set(); let assignedError = null;
   if (st.ok) { try { assigned = new Set(collectorVcenterIds(st.dir)); } catch (e) { assignedError = e.message; } }
   const inv = new Map(listInventory().map((x) => [String(x.vcenterId), x]));
+  const edge = hasUpstreamCentral();
   return {
+    // v3.91.1: 엣지면 화면이 넘기기를 잠그고 사유를 보인다(이미 넘긴 것이 있으면 되돌리라고 말한다 — 개수는 vcenters 의 assigned 로 센다).
+    edge, edgeReason: edge ? EDGE_REFUSAL : null,
     configured: st.ok, reason: st.ok ? null : st.reason, agent: st.agent || null, port: st.port || null, assignedError,
     vcenters: reg.map((v) => {
       const i = inv.get(String(v.id));

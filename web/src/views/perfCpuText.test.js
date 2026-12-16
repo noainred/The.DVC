@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pctText, cpuBadge, threadLine, threadHint, reasonText, runningText, autoRuleText, profileHeadline, governorLine, collectorHeadline, assignDiff, pushText } from './perfCpuText.js';
+import { pctText, cpuBadge, threadLine, threadHint, reasonText, runningText, autoRuleText, profileHeadline, governorLine, collectorHeadline, assignDiff, pushText, edgeNotice } from './perfCpuText.js';
 
 describe('perfCpuText — CPU 탭 문구(설계 docs/design/cpu-stability R1)', () => {
   it('못 읽은 값은 — (0% 가 아니다)', () => {
@@ -54,5 +54,24 @@ describe('perfCpuText — CPU 탭 문구(설계 docs/design/cpu-stability R1)', 
     const all = [threadHint({ mainPct: 90, libuvPct: 1, otherPct: 1 }), threadHint({ mainPct: 1, libuvPct: 90, otherPct: 1 }),
       threadHint({ mainPct: 1, libuvPct: 1, otherPct: 90 }), autoRuleText({ enabled: true, pct: 85, windows: 4, seconds: 20, cooldownMin: 30, perDay: 6 })].join('');
     expect(all.includes('`')).toBe(false);
+  });
+});
+
+// v3.91.1: 로컬 수집 프로세스는 중앙 서버 전용 — 법인 엣지에서는 넘기기를 잠그고 사유를 말한다.
+describe('edgeNotice · 엣지에서의 머리말', () => {
+  it('엣지가 아니면 안내가 없다', () => {
+    expect(edgeNotice(null)).toBe('');
+    expect(edgeNotice({ edge: false, vcenters: [{ assigned: true }] })).toBe('');
+  });
+  it('엣지면 서버가 준 사유를 그대로, 이미 넘긴 것이 있으면 되돌리라고 말한다', () => {
+    expect(edgeNotice({ edge: true, edgeReason: '사유', vcenters: [] })).toBe('사유');
+    const t = edgeNotice({ edge: true, edgeReason: '사유', vcenters: [{ assigned: true }, { assigned: true }, { assigned: false }] });
+    expect(t).toMatch(/^사유 지금 넘긴 vCenter 2개는 중앙으로 올라가지 않고 있습니다/);
+    expect(t).toMatch(/되돌리세요\.$/);
+    expect(edgeNotice({ edge: true, vcenters: [] })).toMatch(/법인 엣지/);
+  });
+  it('엣지 + 설치 안 됨이면 설치 안내(머리말)를 내지 않는다 · 중앙은 예전 그대로', () => {
+    expect(collectorHeadline({ edge: true, configured: false, reason: '설치되지 않았습니다 — local-collector.sh enable' })).toBe('');
+    expect(collectorHeadline({ edge: false, configured: false, reason: '설치되지 않았습니다(x)' })).toBe('설치되지 않았습니다(x)');
   });
 });

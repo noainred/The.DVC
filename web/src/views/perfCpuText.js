@@ -76,11 +76,21 @@ export function governorLine(g) {
 /** 카드 머리 한 줄. */
 export function collectorHeadline(d) {
   if (!d) return '';
-  if (!d.configured) return d.reason || '설치되지 않았습니다.';
+  // v3.91.1: 엣지에서는 '설치하세요' 를 안내하지 않는다(중앙 서버 전용 — 사유는 edgeNotice 가 말한다).
+  if (!d.configured) return d.edge ? '' : (d.reason || '설치되지 않았습니다.');
   const n = (d.vcenters || []).filter((v) => v.assigned).length;
   const p = d.probe;
   const alive = p?.ok ? `응답함(v${p.version || '?'} · vCenter ${p.vcenters} · VM ${(p.vms || 0).toLocaleString()})` : `응답 없음(${p?.reason || '사유 미상'})`;
   return `127.0.0.1:${d.port ?? '?'} · ${d.agent || 'local-collector'} — ${alive} · 넘긴 vCenter ${n}개`;
+}
+/**
+ * v3.91.1: 법인 엣지에서의 안내. 엣지가 아니면 ''. 이미 넘긴 것이 있으면(v3.91.0 으로 엣지에서 켠 경우) 되돌리라고 말한다.
+ */
+export function edgeNotice(d) {
+  if (!d?.edge) return '';
+  const n = (d.vcenters || []).filter((v) => v.assigned).length;
+  const base = d.edgeReason || '이 서버는 법인 엣지라 로컬 수집 프로세스를 쓸 수 없습니다.';
+  return n > 0 ? `${base} 지금 넘긴 vCenter ${n}개는 중앙으로 올라가지 않고 있습니다 — 체크를 풀고 저장해 되돌리세요.` : base;
 }
 /** 저장 전 바뀐 것. */
 export function assignDiff(rows, sel) {

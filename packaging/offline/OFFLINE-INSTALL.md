@@ -29,7 +29,7 @@ vmware-portal-offline-<버전>-el9-x64/
 vCenter 수집이 무거워 포탈(한 Node 프로세스)의 CPU 가 높으면, 같은 서버에 vCenter 수집 전용 두 번째 프로세스를 켤 수 있습니다.
 
 ```bash
-sudo ./local-collector.sh enable      # 127.0.0.1:4100 · 설정 폴더 /etc/vmware-portal-collector (중앙 CENTRAL_TOKEN 이 없으면 만들고 포탈을 재시작)
+sudo ./local-collector.sh enable      # 127.0.0.1:4100 · 설정 폴더 /etc/vmware-portal-collector (중앙 CENTRAL_TOKEN 이 없으면 만들고 포탈을 재시작) · 중앙 서버 전용 — 법인 엣지(portal.env 에 CENTRAL_URL)에서는 거절된다(v3.91.1)
 sudo ./local-collector.sh status
 sudo ./local-collector.sh disable     # 먼저 화면에서 넘긴 vCenter 를 모두 되돌릴 것(아니면 --force)
 ```

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson, putJson } from '../api.js';
 import { STable } from '../components/STable.jsx';
 import { when } from './perfMonitorText.js';
-import { collectorHeadline, assignDiff, pushText } from './perfCpuText.js';
+import { collectorHeadline, assignDiff, pushText, edgeNotice } from './perfCpuText.js';
 import { requireChanged } from './changeResult.js';   // 실패 본문({ok:false})을 성공으로 읽지 않는다(v2.732 B5-03 규약)
 
 /**
@@ -43,19 +43,21 @@ export default function LocalCollectorCard() {
   const rows = d?.vcenters || [];
   const diff = d && sel ? assignDiff(rows, sel) : { added: [], removed: [] };
   const dirty = diff.added.length + diff.removed.length > 0;
+  const edgeText = edgeNotice(d);   // v3.91.1: 법인 엣지면 새로 넘기기를 잠근다(서버도 거절한다 — 되돌리기만 된다)
 
   return (
     <div className="card" style={{ padding: 14, marginBottom: 12, minWidth: 0 }}>
       <div className="flex gap wrap" style={{ alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
         <div style={{ fontWeight: 700 }}>로컬 수집 프로세스</div>
-        {d && <span className={`badge ${d.configured ? (d.probe?.ok ? 'green' : 'amber') : 'gray'}`}>{d.configured ? (d.probe?.ok ? '응답함' : '응답 없음') : '설치 안 됨'}</span>}
+        {d && <span className={`badge ${d.configured ? (d.probe?.ok ? 'green' : 'amber') : 'gray'}`}>{d.configured ? (d.probe?.ok ? '응답함' : '응답 없음') : (d.edge ? '엣지 — 쓸 수 없음' : '설치 안 됨')}</span>}
         <button className="tab" style={{ marginLeft: 'auto', padding: '5px 12px' }} disabled={busy !== ''} onClick={load}>{busy === 'load' ? '읽는 중…' : '새로 고침'}</button>
       </div>
-      <div className="muted" style={{ fontSize: 11.5, marginBottom: 8, lineHeight: 1.6 }}>
+      {edgeText && <div style={{ fontSize: 12.5, marginBottom: 8, lineHeight: 1.6, color: 'var(--amber)', overflowWrap: 'anywhere' }}>{edgeText}</div>}
+      {!d?.edge && <div className="muted" style={{ fontSize: 11.5, marginBottom: 8, lineHeight: 1.6 }}>
         고른 vCenter 의 수집(SOAP 조회 · 파싱 · 재구성)을 <b>같은 서버의 두 번째 프로세스</b>가 맡고, 이 포탈은 그 결과를 받아 병합만 합니다 —
         수집이 무거워도 화면 · API 가 같은 스레드를 다투지 않습니다. 서버에서 <b>local-collector.sh enable</b> 로 먼저 켭니다(설치 패키지 폴더).
         넘긴 vCenter 는 수집 방식이 '현장 위임' 으로 바뀌고, 되돌리면 이 포탈이 다시 직접 수집합니다.
-      </div>
+      </div>}
       {err && <div style={{ fontSize: 12.5, color: 'var(--red)', marginBottom: 6, overflowWrap: 'anywhere' }}>{err}</div>}
       {d && <div style={{ fontSize: 12.5, marginBottom: 6, overflowWrap: 'anywhere' }}>{collectorHeadline(d)}</div>}
       {d?.assignedError && <div style={{ fontSize: 12.5, color: 'var(--red)', marginBottom: 6, overflowWrap: 'anywhere' }}>{d.assignedError}</div>}
@@ -65,7 +67,7 @@ export default function LocalCollectorCard() {
           <thead><tr><th data-nosort>넘김</th><th>vCenter</th><th>지금 수집 방식</th><th>마지막으로 받은 때</th><th>호스트</th><th>VM</th></tr></thead>
           <tbody>{rows.map((v) => (
             <tr key={v.id}>
-              <td><input type="checkbox" checked={!!sel?.has(v.id)} disabled={busy !== ''}
+              <td><input type="checkbox" checked={!!sel?.has(v.id)} disabled={busy !== '' || (d.edge && !v.assigned)}
                 onChange={(e) => { const n = new Set(sel); if (e.target.checked) n.add(v.id); else n.delete(v.id); setSel(n); }} aria-label={`${v.name} 넘김`} /></td>
               <td style={{ overflowWrap: 'anywhere' }}>{v.name}{v.enabled ? null : <span className="muted"> · 꺼짐</span>}</td>
               <td>{v.collectMode === 'site' ? (v.assigned ? '로컬 수집 프로세스' : '현장 위임(다른 엣지)') : '이 포탈이 직접'}</td>
