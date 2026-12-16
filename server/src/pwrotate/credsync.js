@@ -90,7 +90,12 @@ function pick(list, row, prefix, match) {
   if (match !== 'host') return { sv: list.find((x) => `${prefix}:${x.id}` === row.key) || null };
   const want = hostKey(row.host);
   if (!want) return { sv: null };
-  const hit = list.filter((x) => hostKey(x.host) === want);
+  // SSH 통로는 **포트까지** 대조한다(반증 v3.94-4 — 재현: 같은 주소에 포트만 다른 서버(NAT · 포트 포워딩)의 저장 값을 덮었다).
+  // 포트를 모르는 SSH 대상은 고르지 않는다. WinRM 은 등록부의 port 가 SSH 포트라 견주지 않는다(주소만).
+  const ssh = row.channel === 'ssh';
+  const wantPort = Number(row.port);
+  if (ssh && !(Number.isInteger(wantPort) && wantPort > 0)) return { sv: null };
+  const hit = list.filter((x) => hostKey(x.host) === want && (!ssh || (Number(x.port) || 22) === wantPort));
   return hit.length > 1 ? { sv: null, code: 'ambiguous' } : { sv: hit[0] || null };
 }
 
@@ -164,7 +169,7 @@ export async function syncEdgeStored({ mode, targets = [], results = [], secrets
       const v = mode === 'change' ? sec?.plan?.[a.account] : (Array.isArray(sec?.verify) ? sec.verify.find((x) => x && x.account === a.account)?.value : null);
       if (!(typeof v === 'string' && v !== '')) { out.skipped += 1; why('no-value'); continue; }
       let s;
-      try { s = await _sync({ key: t.key, vcenterId: t.vcenterId, family: t.family, host: t.host }, a.account, v, { match: 'host' }); }
+      try { s = await _sync({ key: t.key, vcenterId: t.vcenterId, family: t.family, host: t.host, channel: t.channel, port: t.port }, a.account, v, { match: 'host' }); }
       catch { out.failed += 1; why('internal'); continue; }
       out.updated += s.updated.length;
       for (const k of s.skipped) { out.skipped += 1; why(k.code); }
@@ -203,7 +208,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     const db = await pwDb();
     // 이 회차가 검증했고 지금도 원장의 현재 값인 (서버, 계정) — 대상 수만큼 SQL 을 돌리지 않는다(한 문장)
     const verified = new Map();   // key → Map<계정 소문자, 원장의 계정 이름>
-    for (const r of db.all("SELECT DISTINCT h.key AS key, h.account AS account FROM ledger_hist h JOIN ledger l ON l.key = h.key AND l.account = h.account WHERE h.op_id = ? AND h.event = 'verified' AND l.phase = 'verified' AND l.plan IS NULL AND l.cur IS NOT NULL", op.id)) {
+    for (const r of db.all("SELECT DISTINCT h.key AS key, h.account AS account FROM ledger_hist h JOIN ledger l ON l.key = h.key AND l.account = h.account WHERE h.op_id = ? AND h.event = 'verified' AND l.phase = 'verified' AND l.plan IS NULL AND l.cur IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account)", op.id)) {
       if (!verified.has(r.key)) verified.set(r.key, new Map());
       verified.get(r.key).set(lc(r.account), r.account);
     }

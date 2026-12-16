@@ -55,6 +55,7 @@ export const REASONS = Object.freeze({
   'not-surveyed': '사전 점검 결과가 없음',
   'unknown-local': '로컬 계정 여부를 읽지 못함',
   'unknown-dc': '도메인 컨트롤러 여부를 읽지 못함',
+  'unknown-admin': '관리자 권한 여부를 읽지 못함',
   'auth-reject': '인증 거부',
   budget: '시도 상한에 닿아 더 넣지 않음',
   'no-candidate': '넣을 후보가 없음',

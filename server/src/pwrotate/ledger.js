@@ -154,6 +154,7 @@ export async function commitVerified(opId, campaign, key, account, { oldValue = 
     db.run("UPDATE ledger SET prev = ?, cur = ?, plan = NULL, plan_op = NULL, phase = 'verified', campaign = ?, changed_at = ?, verified_at = ?, updated_at = ? WHERE key = ? AND account = ?",
       prev, assertSealed(row.plan), t(campaign, 80), at, now(), now(), key, account);
     db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, 'verified', row.plan, '');
+    db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account);   // 새 값이 검증됐다 — 예전 값의 '재검증 거부' 표지는 끝났다
     // prevIssue: 이전 값 기록의 문제('' = 없음) · hasPrevious: 이전 값 칸에 무엇이든 남았는가(봉인에 실패해도 원장의 직전 현재 값이 있으면 그것이 이전 값이 된다)
     return { ok: true, prevIssue: issue, hasPrevious: !!prev };
   });
@@ -177,6 +178,24 @@ export async function markCheck(opId, key, account, { oldValue = null, event = '
     return { ok: true, prevIssue: issue, hasCurrent: !!(row.cur || sealedOld) };
   });
 }
+
+/**
+ * 재검증에서 원장의 현재 값이 **거부**됐다(반증 v3.94-7) — 원장 값은 그대로 두되(사람이 가린다) '끝난 서버' 판정에서 뺀다.
+ * 표지는 따로 둔 표(ledger_stale)다: 다음 회차가 이 서버를 건너뛰지 않고, 공통 계정 갱신의 '전부 검증됨' 에도 들어가지 않는다. 새 값이 검증되거나 재검증이 통과하면 지운다.
+ */
+export async function markStale(opId, key, account) {
+  const db = await pwDb();
+  return db.tx(() => {
+    if (!db.get("SELECT 1 AS x FROM ledger WHERE key = ? AND account = ? AND phase = 'verified' AND plan IS NULL", key, account)) return false;
+    const had = db.get('SELECT 1 AS x FROM ledger_stale WHERE key = ? AND account = ?', key, account);
+    db.run('INSERT OR REPLACE INTO ledger_stale (key, account, ts, op_id) VALUES (?,?,?,?)', key, account, now(), opId || null);
+    if (!had) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId || null, 'reverify-reject', '');
+    return true;
+  });
+}
+export async function clearStale(key, account) { const db = await pwDb(); return db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account).changes > 0; }
+/** 질의 조각 — '재검증 거부 표지가 없는' 원장 행(별칭 a). 끝난 서버 · 끝난 계정을 묻는 곳은 전부 이것을 붙인다. */
+export const NOT_STALE = (a = 'ledger') => `NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = ${a}.key AND st.account = ${a}.account)`;
 
 /** 바뀌지 않은 것이 확실할 때만 — 예정 값을 거둔다(미변경: 후보 불일치 · 닿지 못함 · 변경 거절 · 되돌림 성공). */
 export async function dropPlan(opId, key, account, event = 'unchanged') {
@@ -208,13 +227,13 @@ export async function currentValue(key, account) {
 const pubRow = (r) => ({
   key: r.key, account: r.account, name: r.name || '', ip: r.ip || '', corp: r.corp || '', kind: r.kind || '',
   phase: r.phase, campaign: r.campaign || '', hasCurrent: !!r.cur, hasPrevious: !!r.prev, hasPlan: !!r.plan, planOp: r.plan_op || '',
-  changedAt: r.changed_at ?? null, verifiedAt: r.verified_at ?? null, updatedAt: r.updated_at ?? null,
+  changedAt: r.changed_at ?? null, verifiedAt: r.verified_at ?? null, updatedAt: r.updated_at ?? null, stale: !!r.stale,
 });
 
 /** 목록 — **값 없음**(있다 · 없다만). */
 export async function listLedger({ limit = 20000 } = {}) {
   const db = await pwDb();
-  return db.all('SELECT key, account, name, ip, corp, kind, cur IS NOT NULL AS cur, prev IS NOT NULL AS prev, plan IS NOT NULL AS plan, plan_op, phase, campaign, changed_at, verified_at, updated_at FROM ledger ORDER BY corp, name LIMIT ?', Math.floor(limit))
+  return db.all('SELECT key, account, name, ip, corp, kind, cur IS NOT NULL AS cur, prev IS NOT NULL AS prev, plan IS NOT NULL AS plan, plan_op, phase, campaign, changed_at, verified_at, updated_at, EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = ledger.key AND st.account = ledger.account) AS stale FROM ledger ORDER BY corp, name LIMIT ?', Math.floor(limit))
     .map(pubRow);
 }
 

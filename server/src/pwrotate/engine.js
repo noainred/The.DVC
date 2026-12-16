@@ -102,6 +102,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     let exclude = '';
     if (t.family === 'windows') {
       if (survey.isDc === true) exclude = 'domain-controller'; else if (survey.isDc == null) exclude = 'unknown-dc';
+      else if (survey.isAdmin == null) exclude = 'unknown-admin';   // 판정 줄을 못 받았다 — '관리자가 아님' 으로 단정하지 않는다(반증 v3.94-8 · classify 는 같은 null 을 모름으로 본다)
       else if (survey.isAdmin !== true) exclude = 'not-admin';
     } else if (t.family === 'linux' && survey.escalation === 'none') exclude = 'no-escalation';
     if (!exclude && !accounts.length) exclude = skippedAccounts[0]?.why || 'account-missing';

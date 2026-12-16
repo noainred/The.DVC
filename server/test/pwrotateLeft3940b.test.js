@@ -352,7 +352,7 @@ test('③ Windows 점검 스크립트 — 관리자 판정은 켜진 그룹(IsIn
   let changed = 0;
   const ch = { kind: 'winrm', async open() { return { login: 'ok', session: { persistent: false, family: 'windows', probe: async () => noAdmin, change: async () => { changed += 1; return { ok: true }; }, async close() {} } }; }, async validate() { return 'ok'; } };
   const r = await runTarget(ch, { key: 'bm:w0', family: 'windows', tries: [{ account: 'ops', fp: 'fpfpfpfp1', value: 'x' }], probeAccounts: ['ops'], want: { login: true, extra: [] }, plan: { ops: 'N#1' }, opts: {} }, 'change', {});
-  assert.deepEqual([r.state, r.reason, changed], ['excluded', 'not-admin', 0]);
+  assert.deepEqual([r.state, r.reason, changed], ['excluded', 'unknown-admin', 0]);
 });
 
 /* ═══ ④ 잠긴 계정을 건너뛴 서버 ═══ */

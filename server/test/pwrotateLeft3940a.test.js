@@ -121,6 +121,23 @@ test('1 같은 작전의 다음 회차 — 일부 계정만 바뀐 서버는 건
   const op3 = await mk('부분 작전', rows, { accounts: acc });
   assert.equal((await O.listOpTargets(op3.id)).every((t) => t.state === 'skipped'), true);
   await R.closeOp(op3.id, { cancel: true });
+  // 반증 v3.94-7: 재검증에서 원장 값이 **거부**된 서버(변경 뒤 누가 값을 다시 바꿨다)는 끝난 서버가 아니다 — 다음 회차가 건너뛰지 않는다.
+  //   실제 재검증 진입 함수(startVerify re)를 돌린다: pa1 의 root 를 포탈 밖에서 바꿔 놓으면 거부된다.
+  servers.get('x:pa1').root = 'Changed#Outside9';
+  const rv = await R.startVerify(op1.id, { re: true });   // pa1 은 첫 회차(op1)가 바꿨다
+  await rv.done;
+  l = await led();
+  assert.equal(l['x:pa1/root'].stale, true, '거부된 계정에 표지'); assert.equal(l['x:pa1/root'].phase, 'verified', '원장 값 · 단계는 그대로(사람이 가린다)');
+  assert.equal(l['x:pa2/root'].stale, false);
+  const op5 = await mk('부분 작전', rows, { accounts: acc });
+  st = await stateOf(op5.id);
+  assert.equal(st['x:pa1'].state, 'pending', '재검증에서 거부된 서버는 다시 들어간다'); assert.equal(st['x:pa2'].state, 'skipped');
+  await R.closeOp(op5.id, { cancel: true });
+  // 표지는 재검증이 통과하면 지워진다(값을 원장 값으로 되돌려 놓으면 통과)
+  assert.equal(await Lg.clearStale('x:pa1', 'root'), true); assert.equal(await Lg.clearStale('x:pa1', 'root'), false);
+  const op6 = await mk('부분 작전', rows, { accounts: acc });
+  assert.equal((await O.listOpTargets(op6.id)).every((t) => t.state === 'skipped'), true);
+  await R.closeOp(op6.id, { cancel: true });
   // 다른 작전이면 건너뛰지 않는다
   const op4 = await mk('다른 작전', rows, { accounts: acc });
   assert.equal((await O.listOpTargets(op4.id)).every((t) => t.state === 'pending'), true);

@@ -160,11 +160,12 @@ export function campaignDone({ family, accounts: acc = {}, verified = new Set(),
  */
 function campaignDoneKeys(db, campaign, accounts) {
   const inC = "SELECT key FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL";
+  const stale = new Set(db.all(`SELECT st.key AS key, st.account AS account FROM ledger_stale st WHERE st.key IN (${inC})`, campaign).map((r) => `${r.key}\n${r.account}`));   // 재검증에서 거부된 계정 — 검증됨으로 세지 않는다(v3.94-7)
   const by = new Map();   // key → { verified:Set, others:[], survey }
   for (const r of db.all(`SELECT key, account, campaign, phase, plan IS NOT NULL AS hp FROM ledger WHERE key IN (${inC})`, campaign)) {
     if (!by.has(r.key)) by.set(r.key, { verified: new Set(), others: [], survey: null });
     const e = by.get(r.key);
-    if (r.campaign === campaign && r.phase === 'verified' && !r.hp) e.verified.add(r.account); else e.others.push(r.account);
+    if (r.campaign === campaign && r.phase === 'verified' && !r.hp && !stale.has(`${r.key}\n${r.account}`)) e.verified.add(r.account); else e.others.push(r.account);
   }
   for (const r of db.all(`SELECT key, account, accounts FROM survey WHERE key IN (${inC})`, campaign)) {
     const e = by.get(r.key); if (e) e.survey = { account: r.account || '', skipped: jparse(r.accounts, {})?.skipped || [] };

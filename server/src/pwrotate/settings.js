@@ -130,7 +130,41 @@ export const WEAKEN_TEXT = Object.freeze({
   'breaker-looser': '차단기 기준을 완화합니다',
   'window-off': '변경 허용 시간 창을 끕니다',
   'complexity-weaker': '새 값 기준(최소 길이 · 문자 종류)을 낮춥니다',
+  'window-moved': '변경 허용 시간 창을 넓히거나 옮깁니다(시각 · 시간대 — 전에는 막히던 시각에 변경이 나갑니다)',
+  'revert-off': '검증 실패 때 되돌리기를 끕니다',
+  'reverify-off': '변경 뒤 자동 재검증을 끕니다',
+  'win-reset': 'Windows 를 재설정 방식으로 바꿉니다(이전 값 확인 없이 덮어씁니다)',
 });
+
+/** 승인 없이 닿는 최대 누적 비율 — 마지막 단계(2인 승인) 앞의 값. 단계가 하나뿐이면 0(전부 승인 단계). */
+const unapprovedMax = (w) => (w.length >= 2 ? w[w.length - 2] : 0);
+const minOf = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+/** 창 안인 분(0~1439)인가 — inWindow 와 같은 규칙(start <= end 면 [start, end), 아니면 자정을 넘는다). */
+const minuteIn = (win, m) => { const s = minOf(win.start); const e = minOf(win.end); return s <= e ? (m >= s && m < e) : (m >= s || m < e); };
+/** 허용 창이 넓어지거나 옮겨졌는가 — 전에는 막히던 시각이 하나라도 열리면 참. 시간대(기본 · 법인별)가 달라져도 참(같은 시각 문자열이 다른 실제 시각이 된다). */
+function windowMoved(bw, nw) {
+  if (bw.tz !== nw.tz || JSON.stringify(Object.entries(bw.tzByCorp || {}).sort()) !== JSON.stringify(Object.entries(nw.tzByCorp || {}).sort())) return true;
+  if (bw.start === nw.start && bw.end === nw.end) return false;
+  for (let m = 0; m < 1440; m += 1) if (minuteIn(nw, m) && !minuteIn(bw, m)) return true;
+  return false;
+}
+
+/** 바뀌는 칸 전부(순수 — 승인자가 볼 것). 묶음은 한 단계만 편다. 값은 설정뿐이라 비밀이 없다. */
+export function settingsDiff(before, next) {
+  const out = [];
+  const show = (v) => (Array.isArray(v) ? v.join(', ') : v && typeof v === 'object' ? JSON.stringify(v) : String(v));
+  const walk = (b, n, prefix, deep) => {
+    for (const k of [...new Set([...Object.keys(b || {}), ...Object.keys(n || {})])].sort()) {
+      const bv = b?.[k]; const nv = n?.[k];
+      if (JSON.stringify(bv) === JSON.stringify(nv)) continue;
+      const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+      if (deep && isObj(bv) && isObj(nv) && k !== 'tzByCorp') { walk(bv, nv, `${prefix}${k}.`, false); continue; }
+      out.push({ key: `${prefix}${k}`, before: show(bv).slice(0, 400), after: show(nv).slice(0, 400) });
+    }
+  };
+  walk(before, next, '', true);
+  return out;
+}
 
 /**
  * 이 변경이 안전장치를 **약화**하는가(순수) — 약화 사유 코드 목록(없으면 빈 배열 = 강화이거나 무관한 변경 · 즉시 적용).
@@ -141,12 +175,18 @@ export function weakenings(before, next) {
   if (before.twoPerson !== false && next.twoPerson === false) out.push('two-person-off');
   const bw = before.waves || [100]; const nw = next.waves || [100];
   if (nw.length < bw.length) out.push('waves-fewer');
-  if (nw.some((p, i) => i < bw.length && p > bw[i])) out.push('waves-ratio-up');
+  // 같은 자리 비율뿐 아니라 **승인 없이 닿는 최대 누적 비율**(마지막 단계 앞의 값 — 마지막만 2인 승인을 탄다)도 본다.
+  // 반증 v3.94-1(재현): [5,25,100] → [5,25,99,100] 은 자리 비교로는 약화가 아니었고, 한 사람이 승인 없이 99% 를 바꿀 수 있었다.
+  if (nw.some((p, i) => i < bw.length && p > bw[i]) || unapprovedMax(nw) > unapprovedMax(bw)) out.push('waves-ratio-up');
   if (next.perAccountTries > before.perAccountTries || next.perTargetTries > before.perTargetTries) out.push('tries-up');
   if (next.tryWindowMin < before.tryWindowMin) out.push('try-window-shorter');
   const bb = before.breaker || {}; const nb = next.breaker || {};
   if (['consecutive', 'sameReason', 'minSample', 'failPct'].some((k) => nb[k] > bb[k])) out.push('breaker-looser');
   if (before.window?.enabled === true && next.window?.enabled !== true) out.push('window-off');
+  if (before.window?.enabled === true && next.window?.enabled === true && windowMoved(before.window, next.window)) out.push('window-moved');
+  if (before.revert !== false && next.revert === false) out.push('revert-off');
+  if (before.reverifyHours > 0 && !(next.reverifyHours > 0)) out.push('reverify-off');
+  if (before.winMode !== 'reset' && next.winMode === 'reset') out.push('win-reset');
   { const bc = before.complexity || {}; const nc = next.complexity || {};
     if (Number(nc.minLen) < Number(bc.minLen) || ['upper', 'lower', 'digit', 'special'].some((k) => bc[k] === true && nc[k] !== true)) out.push('complexity-weaker'); }
   return out;
@@ -167,7 +207,7 @@ export function pendingSettings(at = Date.now()) {
   if (_pending && expired(_pending, at)) _pending = null;
   if (!_pending) return null;
   const p = _pending;
-  return { digest: p.digest, requestedBy: p.requestedBy, requestedAt: p.requestedAt, expiresAt: p.requestedAt + SETTINGS_APPROVAL_TTL_MS, weak: p.weak.map((code) => ({ code, text: WEAKEN_TEXT[code] || code })), settings: structuredClone(p.next) };
+  return { digest: p.digest, requestedBy: p.requestedBy, requestedAt: p.requestedAt, expiresAt: p.requestedAt + SETTINGS_APPROVAL_TTL_MS, weak: p.weak.map((code) => ({ code, text: WEAKEN_TEXT[code] || code })), changes: settingsDiff(p.before, p.next), settings: structuredClone(p.next) };
 }
 
 /**
@@ -188,13 +228,15 @@ export function proposeSettings(input, { by = '', approvers = 0, at = Date.now()
     if (_pending) _pending = null;   // 설정이 바뀌었다 — 예전 요청은 그 기준(before)이 낡았다
     return { applied: true, settings: saved, weak, soleOwner: weak.length > 0 };
   }
+  // 다른 사람의 요청이 대기 중이면 말없이 덮어쓰지 않는다(반증 v3.94-11) — 그 요청을 승인하거나 취소한 뒤에.
+  if (_pending && !expired(_pending, at) && _pending.requestedBy !== String(by || '')) throw settingsError(409, '다른 설정 소유자의 변경 요청이 승인을 기다리고 있습니다 — 그 요청을 승인하거나 취소한 뒤 다시 저장하세요', 'approval-pending');
   _pending = { before, next, weak, requestedBy: String(by || ''), requestedAt: at, digest: settingsDigest(before, next, by) };
   return { applied: false, needApproval: true, pending: pendingSettings(at) };
 }
 
 /** 승인 — 요청자가 아닌 소유자 · 시한 안 · 본 것(digest)과 같고 · 요청 뒤 설정이 달라지지 않았을 때만 저장한다. */
 export function approveSettings({ by = '', digest = '', at = Date.now() } = {}) {
-  if (_pending && expired(_pending, at)) { _pending = null; throw settingsError(409, '승인 요청의 시한(30분)이 지났습니다 — 다시 요청하세요', 'approval-expired'); }
+  if (_pending && expired(_pending, at)) { _pending = null; throw settingsError(409, '승인 요청의 시한이 지났습니다 — 다시 요청하세요', 'approval-expired'); }
   const p = _pending;
   if (!p) throw settingsError(404, '승인을 기다리는 설정 변경이 없습니다', 'no-pending');
   if (!String(by || '') || String(by) === p.requestedBy) throw settingsError(403, '요청한 사람은 승인할 수 없습니다 — 다른 설정 소유자가 승인해야 합니다', 'same-person');

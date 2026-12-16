@@ -24,6 +24,16 @@ function C({ label, checked, onChange, hint }) {
   );
 }
 
+// 승인 상자의 칸 이름(서버 settingsDiff 의 key). 모르는 key 는 그대로 보인다(지어내지 않는다).
+const SETTING_LABEL = {
+  twoPerson: '전체 단계 2인 승인', waves: '단계별 누적 비율(%)', batchSize: '묶음 크기', concurrency: '동시 실행', perAccountTries: '계정당 시도 상한', perTargetTries: '서버당 시도 상한',
+  tryWindowMin: '시도를 세는 시간 창(분)', winMode: 'Windows 변경 방식', revert: '검증 실패 때 되돌리기', credSync: '포탈 저장 계정 갱신', reverifyHours: '재검증까지 시간',
+  'window.enabled': '허용 시간 창 사용', 'window.start': '허용 창 시작', 'window.end': '허용 창 끝', 'window.tz': '기본 시간대', 'window.tzByCorp': '법인별 시간대',
+  'breaker.consecutive': '차단기 · 연속 실패', 'breaker.sameReason': '차단기 · 같은 사유', 'breaker.minSample': '차단기 · 최소 표본', 'breaker.failPct': '차단기 · 실패율(%)',
+  'complexity.minLen': '새 값 최소 길이', 'complexity.upper': '새 값 · 대문자', 'complexity.lower': '새 값 · 소문자', 'complexity.digit': '새 값 · 숫자', 'complexity.special': '새 값 · 특수문자',
+  linuxLogin: 'Linux 로그인 계정', winLogin: 'Windows 로그인 계정', revealSeconds: '열람 표시 시간(초)', winrmPort: 'WinRM 포트',
+};
+
 export default function PwSettings({ status }) {
   const L = status.limits;
   const [s, setS] = useState(() => JSON.parse(JSON.stringify(status.settings)));
@@ -124,6 +134,14 @@ export default function PwSettings({ status }) {
           <b>승인을 기다리는 설정 변경</b>
           <div style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>요청: {pend.requestedBy || '—'} · {fmtTs(pend.expiresAt)} 까지 유효</div>
           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>{(pend.weak || []).map((w) => <li key={w.code}>{w.text}</li>)}</ul>
+          {(pend.changes || []).length ? (
+            <div style={{ fontSize: 12.5, minWidth: 0 }}>
+              <div className="muted" style={{ marginBottom: 4 }}>바뀌는 값 전부(약화가 아닌 칸도 함께 적용됩니다)</div>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {pend.changes.map((c) => <li key={c.key} style={{ overflowWrap: 'anywhere' }}><b>{SETTING_LABEL[c.key] || c.key}</b>: {c.before} → {c.after}</li>)}
+              </ul>
+            </div>
+          ) : null}
           <Note>요청한 사람이 아닌 다른 설정 소유자가 자기 OTP 로 승인해야 적용됩니다. 승인 전에 설정이 달라지면 요청은 무효가 됩니다. OTP 는 아래 칸에 넣으세요.</Note>
           <div style={rowStyle}>
             <button type="button" className="login-btn" disabled={!!act.busy || pend.requestedBy === status.me} title={pend.requestedBy === status.me ? '요청한 사람은 승인할 수 없습니다' : ''} onClick={approve} style={{ minHeight: 34, width: 'auto', padding: '0 14px' }}>승인하고 적용</button>
@@ -137,7 +155,7 @@ export default function PwSettings({ status }) {
           <button type="button" className="login-btn" disabled={!!act.busy || !!status.settingsError} title={status.settingsError ? '설정 파일을 읽지 못한 상태에서는 저장하지 않습니다' : ''} onClick={save} style={{ minHeight: 38, width: 'auto', padding: '0 18px' }}>설정 저장</button>
         </div>
         <ActMsg msg={act.msg} />
-        <Note>보호를 약하게 하는 변경(2인 승인 끄기 · 단계 줄이기 · 시도 상한 올리기 · 차단기 완화 · 허용 시간 창 끄기 · 새 값 기준 낮추기)은 다른 설정 소유자가 승인해야 적용됩니다{status.settingsApprovers === 0 ? ' — 지금은 승인할 다른 설정 소유자가 없어 바로 적용됩니다' : ''}.</Note>
+        <Note>보호를 약하게 하는 변경(2인 승인 끄기 · 단계 줄이기 · 시도 상한 올리기 · 차단기 완화 · 허용 시간 창 끄기 · 넓히기 · 옮기기 · 되돌리기 끄기 · 재검증 끄기 · Windows 재설정 방식 · 새 값 기준 낮추기)은 다른 설정 소유자가 승인해야 적용됩니다{status.settingsApprovers === 0 ? ' — 지금은 승인할 다른 설정 소유자가 없어 바로 적용됩니다' : ''}.</Note>
         <Note>범위를 벗어난 값은 서버가 허용 범위로 맞춰 저장합니다. 저장하면 무엇이 바뀌었는지(2인 승인 · 시도 상한 · 단계)가 감사 로그에 남습니다.</Note>
       </div>
     </div>

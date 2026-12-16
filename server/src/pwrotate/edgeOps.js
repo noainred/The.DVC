@@ -68,13 +68,13 @@ function finish(job, result) {
  * @param {object} secret 비밀 인자(인출 때 한 번 넘기고 지운다)
  * @returns {Promise<{ok:true, result:any}|{ok:false, notSent?:true, unknown?:true, reason:string}>}
  */
-export function enqueueEdgeJob(agent, kind, args = {}, secret = null, { concurrency = 4 } = {}) {
+export function enqueueEdgeJob(agent, kind, args = {}, secret = null, { concurrency = 4, tag = '', guard = null } = {}) {
   const a = String(agent || '').trim();
   if (!a || !EDGE_KINDS.includes(kind)) return Promise.resolve({ ok: false, notSent: true, reason: '담당 엣지가 없거나 모르는 작업입니다' });
   if ([..._jobs.values()].filter((j) => lc(j.agent) === lc(a)).length >= MAX_PER_AGENT) return Promise.resolve({ ok: false, notSent: true, reason: `법인 엣지 ‘${a}’ 의 대기 작업이 ${MAX_PER_AGENT}개를 넘었습니다 — 엣지가 가져가지 않고 있습니다` });
   return new Promise((resolve) => {
     const n = Array.isArray(args?.targets) ? args.targets.length : 1;
-    const job = { id: crypto.randomBytes(12).toString('hex'), agent: a, kind, args, secret: secret && typeof secret === 'object' ? secret : null, status: 'queued', at: Date.now(), n, concurrency, resolve, done: false, timer: null };
+    const job = { id: crypto.randomBytes(12).toString('hex'), agent: a, kind, args, secret: secret && typeof secret === 'object' ? secret : null, status: 'queued', at: Date.now(), n, concurrency, resolve, done: false, timer: null, tag: String(tag || ''), guard: typeof guard === 'function' ? guard : null };
     _jobs.set(job.id, job);
     armQueued(job);
   });
@@ -86,7 +86,15 @@ export function takeEdgeJobs(agentName) {
   if (!me) return [];
   const mine = [..._jobs.values()].filter((j) => lc(j.agent) === me);
   if (mine.some((j) => j.status === 'dispatched')) return [];
-  const job = mine.filter((j) => j.status === 'queued').sort((x, y) => x.at - y.at)[0];
+  // 인출 직전에 부른 쪽의 조건(멈춤 · 허용 시간 창)을 **다시** 본다(반증 v3.94-6) — 줄 선 묶음은 넣은 때의 판정으로 최대 HOLD_MAX_MS 뒤에 나갈 수 있었다.
+  //   조건이 깨졌거나 판정이 던지면 보내지 않고 닫는다(서버에는 아무것도 가지 않았다 — 부른 쪽이 대기로 되돌린다).
+  let job = null;
+  for (const j of mine.filter((x) => x.status === 'queued').sort((x, y) => x.at - y.at)) {
+    let why = null;
+    if (j.guard) { try { why = j.guard(); } catch { why = '보내기 전 확인에 실패했습니다'; } }
+    if (why) { finish(j, { ok: false, notSent: true, reason: `${String(why).slice(0, 200)} — 서버에는 아무것도 보내지 않았습니다.` }); continue; }
+    job = j; break;
+  }
   if (!job) return [];
   job.status = 'dispatched'; clearTimeout(job.timer);
   const ms = resultMs(job.kind, job.n, job.concurrency);
@@ -116,6 +124,15 @@ export function completeEdgeJob(id, agentName, result) {
   }
   finish(job, { ok: true, result: clean });
   return { ok: true };
+}
+
+/** 아직 인출되지 않은(줄 선) 묶음을 표지(회차 id)로 거둔다 — 사람이 회차를 멈췄을 때. 이미 가져간 묶음은 건드리지 않는다(끝까지 받는다). @returns {number} 거둔 수 */
+export function cancelQueuedEdgeJobs(tag, reason = '사람이 멈춰 보내지 않았습니다') {
+  const t = String(tag || '');
+  if (!t) return 0;
+  let n = 0;
+  for (const j of [..._jobs.values()]) if (j.tag === t && j.status === 'queued' && !j.done) { finish(j, { ok: false, notSent: true, reason: `${reason} — 서버에는 아무것도 보내지 않았습니다.` }); n += 1; }
+  return n;
 }
 
 /** 엣지별 마지막 '엣지 등록부 갱신' 요약(화면 · 상태용 — 값 없음). */

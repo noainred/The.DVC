@@ -16,7 +16,7 @@ import { opRow, setOp, openCandidates, buildTargetInput, pickWave, stageTally, n
 import { runBatch } from './exec.js';
 import { runTarget } from './engine.js';
 import { sanitizeResults, credSyncNote } from './sanitize.js';
-import { enqueueEdgeJob } from './edgeOps.js';
+import { enqueueEdgeJob, cancelQueuedEdgeJobs } from './edgeOps.js';
 import { planPasswords, ISSUE_TEXT } from './policy.js';
 import { ATTENTION, TERMINAL } from './classify.js';
 import { inWindow, tzOfCorp } from './settings.js';
@@ -65,7 +65,7 @@ function settleRunning(db, opId) {
 }
 
 export const isRunning = (opId) => _runs.has(opId);
-export function stopOp(opId) { const r = _runs.get(opId); if (r) { r.stop = true; r.note = r.note || '사람이 멈췄습니다 — 보낸 묶음은 끝까지 받습니다'; } return !!r; }
+export function stopOp(opId) { const r = _runs.get(opId); if (r) { r.stop = true; r.note = r.note || '사람이 멈췄습니다 — 보낸 묶음은 끝까지 받습니다'; cancelQueuedEdgeJobs(opId, '회차를 멈췄습니다'); } return !!r; }
 
 const lightRow = (t) => { const ref = jparse(t.ref, {}); return { key: t.key, vcenterId: ref.vcenterId, family: ref.family }; };
 
@@ -153,6 +153,12 @@ async function applyVerify(op, t, res, { re = false } = {}, input = null) {
     // 재검증(9번) — 원장의 현재 값으로 다시 들어가 본다. 거부가 분명하면 '확인 필요'(누군가 · 무언가 값을 덮어썼다). 원장은 건드리지 않는다.
     if (res.state === 'check') db.run("UPDATE op_targets SET state = 'check', reason = 'verify-reject', detail = ? WHERE op_id = ? AND key = ? AND state = 'changed'", '재검증에서 원장 값이 거부됨 — 변경 뒤 값이 다시 바뀌었을 수 있습니다', op.id, t.key);
     else if (res.state === 'changed') db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', `재검증 통과 ${new Date().toISOString().slice(0, 16)}Z`, op.id, t.key);
+    // 거부된 계정은 원장에 '재검증 거부' 표지를 남긴다 — 같은 작전의 다음 회차가 이 서버를 끝난 서버로 건너뛰지 않게(반증 v3.94-7). 통과한 계정은 표지를 지운다.
+    for (const a of Array.isArray(res.accounts) ? res.accounts : []) {
+      if (typeof a?.account !== 'string') continue;
+      if (a.state === 'check' && res.state === 'check') await L.markStale(op.id, t.key, a.account);
+      else if (a.state === 'changed') await L.clearStale(t.key, a.account);
+    }
     return;
   }
   const light = lightRow(t);
@@ -212,7 +218,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
       // 이 회차가 이미 검증까지 끝낸 계정(다시 돌리는 부분 변경 서버) — 엔진이 건너뛴다(D5)
       //   + 같은 작전의 앞 회차가 검증까지 끝낸 계정(v3.94 — 일부만 바뀐 서버가 다음 회차에 다시 들어오면 남은 계정만 바꾼다. makePlan 이 그 계정의 새 값을 만들지 않는다)
       const doneSet = new Set(db.all("SELECT DISTINCT account FROM ledger_hist WHERE key = ? AND op_id = ? AND event = 'verified'", t.key, op.id).map((r) => r.account));
-      for (const r of db.all("SELECT account FROM ledger WHERE key = ? AND campaign = ? AND phase = 'verified' AND plan IS NULL", t.key, op.campaign)) doneSet.add(r.account);
+      for (const r of db.all(`SELECT account FROM ledger WHERE key = ? AND campaign = ? AND phase = 'verified' AND plan IS NULL AND ${L.NOT_STALE()}`, t.key, op.campaign)) doneSet.add(r.account);
       input.done = [...doneSet].filter((a) => !(a in input.plan));
     }
     inputs.push({ t, input });
@@ -238,7 +244,11 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
       const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, want: input.want, opts: input.opts, budgetHit: input.budgetHit, done: input.done }));
       const secret = { targets: Object.fromEntries(send.map(({ input }) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via }])) };
       // 엣지가 자기 등록부로 수집하는 법인: 검증된 서버의 저장 값은 엣지가 그 묶음이 이미 받은 값으로 갱신한다(새 값을 따로 내려보내지 않는다 — B13)
-      const r = await enqueueEdgeJob(agent, mode, { targets: pub, credSync: set.credSync !== false }, secret, { concurrency: set.concurrency });
+      const r = await enqueueEdgeJob(agent, mode, { targets: pub, credSync: set.credSync !== false }, secret, {
+        concurrency: set.concurrency, tag: op.id,
+        // 줄 서 있다가 나가는 묶음: 인출 직전에 멈춤 · 허용 시간 창을 다시 본다(넣을 때의 판정으로 최대 15분 뒤에 나가지 않게)
+        guard: () => (run.stop ? '회차를 멈췄습니다' : (mode === 'change' && send.some((x) => !inWindow(set.window, tzOfCorp(set.window, x.t.corp)))) ? '변경 허용 시간이 지났습니다' : null),
+      });
       if (r.ok && r.result?.credsync) { const n = credSyncNote(r.result.credsync); if (n) run.edgeNotes.push(n); }
       // 엣지가 '실행하지 않았다'(시한 지남) · '실행 중 오류' 로 회신한 경우를 성공 회신과 구분한다(반증 D3 — 예전에는 전 대상이 사유 없이 '변경 보냄' 으로 남았다).
       const edgeRefused = r.ok && r.result && r.result.ok === false;
@@ -449,7 +459,7 @@ export async function makePlan(opId, secrets = {}, { by = '' } = {}) {
   }
 
   // 같은 작전에서 이미 검증된 계정에는 새 값을 만들지 않는다(v3.94 — 일부만 바뀐 서버는 남은 계정만). 대상 수만큼 조회하지 않는다 — 한 문장으로 집합을.
-  const doneInCampaign = new Set(db.all("SELECT key, account FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL", op.campaign).map((r) => `${r.key}\n${r.account}`));
+  const doneInCampaign = new Set(db.all(`SELECT key, account FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL AND ${L.NOT_STALE()}`, op.campaign).map((r) => `${r.key}\n${r.account}`));
   const items = []; const allDone = [];
   for (const t of rows) {
     const ref = jparse(t.ref, {});

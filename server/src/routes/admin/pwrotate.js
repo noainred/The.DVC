@@ -110,7 +110,7 @@ export function registerPwRotate(adminRouter) {
     const r = S.proposeSettings(req.body?.settings || {}, { by: who(req), approvers: otherApprovers(who(req)) });
     if (!r.applied) {
       audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 요청', 'pwrotate', `${r.pending.weak.map((w) => w.text).join(' · ')} · 아무것도 적용하지 않음`);
-      return res.json({ ok: true, applied: false, needApproval: true, pending: r.pending, settings: before, reason: '안전장치를 약화하는 변경이라 다른 설정 소유자의 승인이 필요합니다 — 승인 전에는 아무것도 적용되지 않습니다(30분 안에 승인).' });
+      return res.json({ ok: true, applied: false, needApproval: true, pending: r.pending, settings: before, reason: '안전장치를 약화하는 변경이라 다른 설정 소유자의 승인이 필요합니다 — 승인 전에는 아무것도 적용되지 않습니다(시한은 화면의 유효 시각).' });
     }
     const next = r.settings;
     const sole = r.soleOwner ? ` · 단독 소유자 — 승인 없이 적용(${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')})` : '';
@@ -287,7 +287,7 @@ export function registerPwRotate(adminRouter) {
   adminRouter.post('/pwrotate/ledger/rederive', ...gateOtp, pwSafe(async (req, res) => {
     const [P, O, L, D] = await Promise.all([import('../../pwrotate/policy.js'), import('../../pwrotate/ops.js'), import('../../pwrotate/ledger.js'), import('../../pwrotate/db.js')]);
     const key = String(req.body?.key || '').slice(0, 300); const account = String(req.body?.account || '').slice(0, 64);
-    const seed = typeof req.body?.seed === 'string' ? req.body.seed.slice(0, 1024) : '';
+    const seed = typeof req.body?.seed === 'string' ? req.body.seed : '';   // 자르지 않는다 — 회차는 씨앗을 자르지 않고 썼다(자르면 긴 씨앗은 늘 '불일치' · 본문 크기는 전역 파서가 막는다)
     res.set('Cache-Control', 'no-store');
     const db = await D.pwDb();
     // 회차: 본문이 주면 그것, 아니면 이 서버 · 계정의 예정 값을 만든 회차 → 마지막으로 검증한 회차
@@ -302,13 +302,18 @@ export function registerPwRotate(adminRouter) {
     if (!t) return deny(404, '그 회차의 대상이 아닌 서버입니다', '대상 아님');
     if (seed.length < 16) return deny(400, P.ISSUE_TEXT['no-seed'], '씨앗 없음');
     // 씨앗 대조 — 회차가 처음 받은 씨앗의 지문(풀 수 없다). 지문이 없는 회차(새 값을 만들기 전)는 대조할 것이 없어 거절한다
-    if (!op.cfg.secretFp || (await L.fingerprint(`${op.id}\n${seed}`)) !== op.cfg.secretFp) return deny(400, '이 회차에 넣었던 씨앗과 다릅니다 — 값을 계산하지 않았습니다', '씨앗 불일치');
+    //   지문 열쇠(meta.fpKey)는 볼트 키로 봉인돼 있다 — **키를 잃으면 대조할 수 없다**(반증 v3.94-5 재현: 이 기능이 약속한 바로 그 상황에서 던졌다).
+    //   그때는 대조 없이 계산하고 `seedChecked:false` 로 알린다: 답은 본문의 씨앗과 비밀이 아닌 재료만으로 나오므로 틀린 씨앗은 틀린 값을 낼 뿐 원장의 무엇도 새지 않는다.
+    if (!op.cfg.secretFp) return deny(400, '이 회차는 아직 새 값을 만들지 않았습니다 — 대조할 씨앗 기록이 없습니다', '씨앗 기록 없음');
+    let fpOk = true;
+    try { if ((await L.fingerprint(`${op.id}\n${seed}`)) !== op.cfg.secretFp) return deny(400, '이 회차에 넣었던 씨앗과 다릅니다 — 값을 계산하지 않았습니다', '씨앗 불일치'); }
+    catch (e) { if (e?.code !== 'PW_FPKEY_UNREADABLE') throw e; fpOk = false; }
     const material = P.deriveMaterial({ campaign: op.campaign, opId: op.id, key, account, kind: t.kind, complexity: op.cfg.settings?.complexity });
     const d = P.rederivePassword(seed, material);
     if (d.issue) return deny(400, P.ISSUE_TEXT[d.issue] || '계산하지 못했습니다', '계산 실패');
-    audit(req, '서버 비밀번호 재계산(씨앗 파생 · 한 대)', key, `계정 ${account} · 회차 ${op.id}`);
+    audit(req, '서버 비밀번호 재계산(씨앗 파생 · 한 대)', key, `계정 ${account} · 회차 ${op.id}${fpOk ? '' : ' · 대조 못 함(지문 열쇠를 열 수 없음)'}`);
     const S = await import('../../pwrotate/settings.js');
-    res.json({ ok: true, value: d.value, material, hideAfterSec: S.loadSettings().revealSeconds });
+    res.json({ ok: true, value: d.value, material, seedChecked: fpOk, hideAfterSec: S.loadSettings().revealSeconds });
   }));
   adminRouter.post('/pwrotate/ledger/offsite', ...gateOtp, pwSafe(async (req, res) => {
     const F = await import('../../pwrotate/offsite.js');

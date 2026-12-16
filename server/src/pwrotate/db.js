@@ -50,6 +50,10 @@ const SCHEMA = `
     PRIMARY KEY (key, account)
   );
   CREATE INDEX IF NOT EXISTS idx_ledger_corp ON ledger (corp);
+  CREATE TABLE IF NOT EXISTS ledger_stale (
+    key TEXT NOT NULL, account TEXT NOT NULL, ts INTEGER NOT NULL, op_id TEXT,
+    PRIMARY KEY (key, account)
+  );
   CREATE TABLE IF NOT EXISTS ledger_hist (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, key TEXT NOT NULL, account TEXT NOT NULL,
     op_id TEXT, event TEXT NOT NULL, value TEXT, by TEXT

@@ -283,6 +283,23 @@ test('A7 씨앗 파생 — 씨앗 + 재료(비밀 아님)로 한 대의 값을 �
   assert.equal(r.code, 400); assert.equal(r.body.value, undefined); assert.equal(r.headers['Cache-Control'], 'no-store');
   assert.equal((await call('post /pwrotate/ledger/rederive', { body: { key: 'x:nope', account: 'root', seed } })).code, 404);
   assert.equal((await call('post /pwrotate/ledger/rederive', { body: { key: 'x:dv1', account: 'root', seed: 'short' } })).code, 400);
+  // 반증 v3.94-5(재현): 이 길은 '키를 잃었을 때' 를 위한 것인데 씨앗 대조의 지문 열쇠가 볼트 키로 봉인돼 있어 바로 그때 던졌다.
+  //   지문 열쇠를 못 열면 대조 없이 계산하고 seedChecked:false 로 알린다(맞는 씨앗이면 같은 값 · 틀린 씨앗이면 다른 값 — 원장의 값은 읽지 않는다).
+  {
+    const { pwDb } = await import('../src/pwrotate/db.js');
+    const db = await pwDb();
+    const good = db.get("SELECT v FROM meta WHERE k = 'fpKey'").v;
+    db.run("UPDATE meta SET v = ? WHERE k = 'fpKey'", good.slice(0, -6) + (good.endsWith('AAAAAA') ? 'BBBBBB' : 'AAAAAA'));
+    Lg._resetLedgerForTest();
+    try {
+      r = await call('post /pwrotate/ledger/rederive', { body: { key: 'x:dv1', account: 'root', seed } });
+      assert.equal(r.code, 200); assert.equal(r.body.value, want); assert.equal(r.body.seedChecked, false); assert.equal(r.headers['Cache-Control'], 'no-store');
+      r = await call('post /pwrotate/ledger/rederive', { body: { key: 'x:dv1', account: 'root', seed: 'wrong-seed-wrong-seed-00' } });
+      assert.equal(r.code, 200); assert.notEqual(r.body.value, want); assert.equal(r.body.seedChecked, false);
+    } finally { db.run("UPDATE meta SET v = ? WHERE k = 'fpKey'", good); Lg._resetLedgerForTest(); }
+    r = await call('post /pwrotate/ledger/rederive', { body: { key: 'x:dv1', account: 'root', seed } });
+    assert.equal(r.body.seedChecked, true, '열쇠가 있으면 대조한다');
+  }
   await R.closeOp(op.id, { cancel: true });
   // 파생이 아닌 회차는 거절
   const op2 = await mkOp('무작위 작전', rowsOf(['x:rn0']));
