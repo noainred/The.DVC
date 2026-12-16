@@ -21,7 +21,7 @@
 - **단위 파일**: 수집 유닛은 `ReadWritePaths=@CONFIG_DIR@-collector` 하나(앱은 읽기만) · `CPUWeight=50`(다툴 때만 중앙이 먼저). 중앙 유닛은
   `-@CONFIG_DIR@-collector` 를 쓸 수 있어야 한다('-' — 없으면 무시). 두 유닛 모두 `install.sh vp_unit_render`(임시 파일 · rename · 링크 거부)로 쓴다 —
   자리표시는 렌더 함수가 채우는 것만(`@COLLECTOR_DIR@` 같은 새 자리표시를 만들지 말 것).
-- **중앙 서버 전용**(v3.91.1 — v3.91.0 결함 수정 · 회귀 `server/test/localCollectorEdge3911.test.js` · 웹 `perfCpuText.test.js` — 고른 변이 46/46 — 그중 17개는 반증 1 · 2 · 3회차가 찾은 '못 잡던 것'):
+- **중앙 서버 전용**(v3.91.1 — v3.91.0 결함 수정 · 회귀 `server/test/localCollectorEdge3911.test.js` · 웹 `perfCpuText.test.js` — 고른 변이 48/48 — 그중 17개는 반증 1 · 2 · 3회차가 찾은 '못 잡던 것'):
   위로 올리는 중앙이 있는 노드(법인 엣지 — `config.agent.centralUrl` · 스크립트는 portal.env 의 `CENTRAL_URL`)에서는 **새로 넘기지 못한다**. 넘긴 vCenter 는 스냅샷에서
   collectSource 'site' 가 되고 엣지의 중앙 전송(`agent/inventoryPush.js` · `guestDiskPush.js` · `invLivePush.js` · `fleetPush.js`)은 'site' 를 건너뛴다 — 중앙에서 그 vCenter 가
   조용히 오래됨이 된다(반증이 실제 흐름으로 재현 — POST 0건). 판정 · 거절은 `assign.js setLocalCollectorVcenters` 한 곳(아무것도 바꾸기 전에 409 · 섞인 요청도 통째로 거절).
