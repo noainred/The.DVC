@@ -112,6 +112,32 @@ function posOr(v, max, def) {
   return Math.max(1, Math.min(max, Math.round(n)));
 }
 
+/**
+ * v3.95(비밀번호 일괄 변경 — 공통 값 갱신): 작업에 **직접 저장한 게스트 계정**이 있는 작업의 목록(비밀번호 없음 · 계정 이름은 판정에만 쓴다 — 응답에 싣지 말 것).
+ * 계정이 없는 작업은 GPU 게스트 공용 계정을 쓰므로 여기 나오지 않는다.
+ * @returns {Array<{id:string, vcenterId:string, os:string, guestUser:string}>}
+ */
+export function guestScanCredJobs() {
+  return load().filter((j) => j && j.guestUser && j.guestPass && j.vcenterId).map((j) => ({ id: j.id, vcenterId: j.vcenterId, os: j.os, guestUser: j.guestUser }));
+}
+/**
+ * v3.95: 작업의 게스트 비밀번호**만** 바꾼다 — saveGuestScan 은 빈 칸을 기본값으로 되돌려(이름 · 종류 · vCenter) 부분 저장에 쓸 수 없다.
+ * 계정 이름이 지금 저장된 것과 같을 때만(그 사이에 사람이 계정을 바꿨으면 건드리지 않는다). 쓰기가 성공한 뒤에만 메모리를 바꾼다(21회차 L-3).
+ * @returns {{ok:boolean, code?:string}}
+ */
+export function setGuestScanPassword(id, guestUser, value) {
+  load();
+  assertWritable();
+  if (!(typeof value === 'string' && value !== '')) return { ok: false, code: 'no-value' };
+  const idx = cache.findIndex((x) => x.id === id);
+  if (idx < 0) return { ok: false, code: 'not-found' };
+  if (String(cache[idx].guestUser || '') !== String(guestUser || '') || !cache[idx].guestUser) return { ok: false, code: 'other-account' };
+  const next = cache.map((x, i) => (i === idx ? { ...x, guestPass: value } : x));
+  writeList(next);
+  cache = next;
+  return { ok: true };
+}
+
 export function saveGuestScan(body = {}) {
   load();
   assertWritable();   // 103회차 F7

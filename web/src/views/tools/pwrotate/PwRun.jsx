@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { METHOD_LABEL, SINGLE_SCOPE_LABEL, execLabel, fmtTs, nextHint, opSteps, waveName } from './pwText.js';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, waveName } from './pwText.js';
 import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, StateBadge, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
@@ -303,8 +303,8 @@ function OpPanel({ id, status }) {
               onToggleDc={(v) => setDcSel((p) => toggleIn(p, v))} onToggleType={(v) => setTypeSel((p) => toggleIn(p, v))}
               onClear={() => { setDcSel(new Set()); setTypeSel(new Set()); setQ(''); }} query={q} onQuery={setQ} typeLabel={(t) => labels.kind[t] || t} placeholder="서버 이름 · 주소 · 사유" />
             {running ? <Note>도는 동안 이 표는 자동으로 바뀌지 않습니다(위 숫자는 움직입니다) — ‘목록 새로고침’ 을 누르세요.</Note> : null}
-            <STable minWidth={1080} limit={SHOW_LIMIT}>
-              <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>상태</th><th>사유</th><th>로그인 · 승격</th><th>계정별 결과</th><th>단계</th><th>실행 위치</th><th>끝난 시각</th><th data-nosort="">정리</th></tr></thead>
+            <STable minWidth={1180} limit={SHOW_LIMIT}>
+              <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>상태</th><th>사유</th><th>로그인 · 승격</th><th>계정별 결과</th><th>단계</th><th title={ALT_HELP}>다른 경로</th><th>실행 위치</th><th>끝난 시각</th><th data-nosort="">정리</th></tr></thead>
               <tbody>
                 {facets.shown.map((r) => (
                   <tr key={r.key}>
@@ -318,6 +318,7 @@ function OpPanel({ id, status }) {
                     <td>{r.loginAccount ? `${r.loginAccount}${r.escalation ? ` → ${labels.escalation[r.escalation] || r.escalation}` : ''}` : '—'}</td>
                     <td style={{ overflowWrap: 'anywhere' }}>{(r.accounts || []).map((a) => (typeof a === 'string' ? a : `${a.account}: ${labels.state[a.state] || a.state || '대기'}`)).join(' · ') || '—'}</td>
                     <td data-sort={r.wave}>{waveName(r.wave, op.lastWave)}</td>
+                    <td data-sort={r.alt || ''}>{r.alt ? <Badge tone={altTone(r.alt)}>{ALT_LABEL[r.alt] || r.alt}</Badge> : '—'}</td>
                     <td>{execLabel(r.exec)}</td>
                     <td data-sort={r.doneAt ?? ''}>{fmtTs(r.doneAt)}</td>
                     <td>{idle && ['sent', 'check', 'verify-pending', 'reverted'].includes(r.rawState)

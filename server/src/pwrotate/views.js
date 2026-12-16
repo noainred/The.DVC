@@ -66,7 +66,7 @@ export async function targetsWithStatus(kind = 'os') {
     vcenters,
     rows: rows.map((r) => ({
       key: r.key, kind: r.kind, type: r.kind, family: r.family, channel: r.channel, noChannel: r.noChannel, noChannelText: reasonText(r.noChannel), name: r.name, ip: r.ip, corp: r.corp, corpName: r.corpName, vcenterId: r.vcenterId, datacenterId: r.datacenterId,
-      exec: r.exec, ad: r.ad, adDc: r.adDc, laps: r.laps, folderPath: r.folderPath, vmFolder: r.vmFolder, power: r.power, tools: r.tools, source: r.source || '',
+      exec: r.exec, ad: r.ad, adDc: r.adDc, laps: r.laps, folderPath: r.folderPath, vmFolder: r.vmFolder, power: r.power, tools: r.tools, source: r.source || '', alt: r.alt || '',
       ledger: led.get(r.key) || null, op: live.get(r.key) || null,
     })),
   };

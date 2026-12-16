@@ -41,6 +41,40 @@ export function adStateOf(name, adCorp) {
   return hit ? { ad: 'joined', dc: b(hit.dc), laps: b(hit.laps) } : { ad: 'unjoined', dc: false, laps: false };
 }
 
+/* ── 다른 접근 경로(안정성 5번 · v3.95) ────────────────────────────────────
+ * 비밀번호를 바꾸다 잠겼을 때 들어갈 **다른 길**이 포탈에 보이는가 — VM 은 vCenter 콘솔, 물리 서버 · ESXi 는 등록된 iDRAC(가상 콘솔).
+ *  값: 'vc-console' · 'idrac' · 'none'(포탈 등록부에서 찾지 못함 — '없다' 가 아니다) · 'unknown'(확인하지 못함) · ''(해당 없음 — 템플릿 · iDRAC 자신).
+ *  표시일 뿐 실행을 막지 않는다. iDRAC 은 **등록 여부만** 안다(가상 콘솔 라이선스 · 지금 붙는지는 모른다).
+ *  행마다 등록부를 돌지 않는다 — 이름 열쇠 Map 을 한 번 만들고 행은 조회만 한다(2만 행).
+ */
+const DELL_TAG = /^[a-z0-9]{7}$/;   // 서비스 태그 꼴만(공통 문구 'To Be Filled By O.E.M.' 같은 값으로 잇지 않는다)
+const altNames = (v) => { const n = lc(v); if (!n) return []; return IPV4.test(n) || !n.includes('.') ? [n] : [n, n.split('.')[0]]; };
+function altIdracIndex(list) {
+  if (!Array.isArray(list)) return () => 'unknown';
+  const byName = new Map(); const byTag = new Map();
+  const put = (m, k, vc) => { if (!k) return; if (!m.has(k)) m.set(k, new Set()); m.get(k).add(vc); };
+  for (const d of list) {
+    if (!d || d.type === 'ome') continue;   // OME 는 관리 서버다 — 그 장비의 콘솔이 아니다
+    const vc = s(d.vcenterId, 128);
+    for (const raw of [d.name, ...(Array.isArray(d.hostNames) ? d.hostNames.slice(0, 64) : [])]) for (const k of altNames(raw)) put(byName, k, vc);
+    const tag = lc(d.serviceTag); if (DELL_TAG.test(tag)) put(byTag, tag, vc);
+  }
+  // 법인(vCenter)이 양쪽에 다 있고 다르면 잇지 않는다(법인마다 이름 · 사설 대역이 겹친다). 한쪽이 비어 있으면 이름만으로 잇는다.
+  const ok = (set, vc) => !!set && (!vc || set.has(vc) || set.has(''));
+  return (vcenterId, names, serviceTag) => {
+    const vc = s(vcenterId, 128);
+    for (const raw of names) for (const k of altNames(raw)) if (ok(byName.get(k), vc)) return 'idrac';
+    const tag = lc(serviceTag);
+    return DELL_TAG.test(tag) && ok(byTag.get(tag), vc) ? 'idrac' : 'none';
+  };
+}
+/** VM 의 다른 길 = vCenter 콘솔 — 그 vCenter 가 지금 수집되고 있을 때만 말한다(닿지 않음 · 점검 중 · 오래된 스냅샷이면 확인 못 함). */
+function altOfVcenter(vcState, vcId) {
+  const st = vcState instanceof Map ? vcState.get(String(vcId)) : null;
+  if (!st) return 'unknown';
+  return st.status === 'unreachable' || st.status === 'maintenance' || st.stale === true ? 'unknown' : 'vc-console';
+}
+
 /**
  * @param {object} p
  * @param {'os'|'esxi'|'idrac'} p.kind
@@ -49,8 +83,11 @@ export function adStateOf(name, adCorp) {
  * @param {Map<string, object>} p.marks key → {kind, laps} · @param {Map<string, object>} p.ad corp → adCorp
  * @param {number} [p.winrmPort] 물리 Windows 서버의 WinRM 포트(설정값)
  * @param {(vcId:string)=>string} [p.dcOf] vCenter → 데이터센터 id(법인 선택 막대용)
+ * @param {object[]|null} [p.idracAlt] iDRAC 등록부(다른 접근 경로 판정용 — 못 읽었으면 null = 확인 못 함) · @param {Map<string, {status?:string, stale?:boolean}>|null} [p.vcState] vCenter 수집 상태
  */
-export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [], execMap = new Map(), bm = [], extra = [], idrac = [], marks = new Map(), ad = new Map(), winrmPort = 5986, dcOf = () => '', demo = false }) {
+export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [], execMap = new Map(), bm = [], extra = [], idrac = [], marks = new Map(), ad = new Map(), winrmPort = 5986, dcOf = () => '', demo = false, idracAlt = null, vcState = null }) {
+  const altIdrac = altIdracIndex(idracAlt);
+  const altVm = (vcId, template) => (template ? '' : altOfVcenter(vcState, vcId));
   const vcName = new Map(vcenters.map((v) => [String(v.id), s(v.name || v.id, 120)]));
   const agentVc = new Map();   // 엣지 이름 → 그 엣지가 맡은 vCenter(법인) — 1:1:1
   for (const [id, tg] of execMap) if (tg?.where === 'edge' && tg.agent) { const k = lc(tg.agent); agentVc.set(k, agentVc.has(k) ? '' : id); }   // 한 엣지가 vCenter 여럿이면 넘겨짚지 않는다('')
@@ -70,7 +107,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
   const base = (o) => {
     const corp = String(o.vcenterId || '');
     const mark = marks.get(o.key);
-    return { port: 0, moref: '', folderPath: null, vmFolder: '', power: '', tools: '', ...o, corp, corpName: vcName.get(corp) || (corp ? corp : '법인 미지정'), datacenterId: corp ? dcOf(corp) : '', type: o.kind, laps: mark?.laps === 1 ? true : (o.laps ?? null) };
+    return { port: 0, moref: '', folderPath: null, vmFolder: '', power: '', tools: '', alt: '', ...o, corp, corpName: vcName.get(corp) || (corp ? corp : '법인 미지정'), datacenterId: corp ? dcOf(corp) : '', type: o.kind, laps: mark?.laps === 1 ? true : (o.laps ?? null) };
   };
 
   if (kind === 'os') {
@@ -92,7 +129,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const name = s(vm.guestHostName || vm.dns?.stack?.hostName || vm.name);
       const a = fam === 'windows' || fam === 'linux' ? adStateOf(name, ad.get(String(vm.vcenterId))) : { ad: 'unknown', dc: null, laps: null };
       rows.push(base({ key, kind: k, family: fam, channel, noChannel, name: s(vm.name), hostName: name, ip: IPV4.test(s(vm.ipAddress)) ? s(vm.ipAddress) : '', vcenterId: String(vm.vcenterId), exec,
-        moref: /^vm-[0-9]{1,12}$/.test(moref) ? moref : '', esxHost: s(vm.host), folderPath: typeof vm.folderPath === 'string' ? vm.folderPath : null, vmFolder: s(vm.folder), power: s(vm.powerState, 20), tools: s(vm.toolsStatus, 20), ad: a.ad, adDc: a.dc, laps: a.laps }));
+        moref: /^vm-[0-9]{1,12}$/.test(moref) ? moref : '', esxHost: s(vm.host), folderPath: typeof vm.folderPath === 'string' ? vm.folderPath : null, vmFolder: s(vm.folder), power: s(vm.powerState, 20), tools: s(vm.toolsStatus, 20), ad: a.ad, adDc: a.dc, laps: a.laps, alt: altVm(String(vm.vcenterId), !!vm.template) }));
     }
     const phys = (key, o, src) => {
       const mark = marks.get(key);
@@ -108,7 +145,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const port = channel === 'winrm' ? winrmPort : Number(o.port) || 22;
       const dup = channel === 'none' ? null : claim(channel, exec, o.host, port, key, s(o.name || o.host));
       if (dup) { channel = 'none'; noChannel = 'duplicate-address'; }
-      rows.push(base({ key, kind: fam ? `bm-${fam}` : 'bm-unknown', family: fam, channel, noChannel, name: s(o.name || o.host), hostName: s(o.name || o.host), ip: s(o.host, 255), port, vcenterId, exec, source: src, ad: a.ad, adDc: a.dc, laps: a.laps, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
+      rows.push(base({ key, kind: fam ? `bm-${fam}` : 'bm-unknown', family: fam, channel, noChannel, name: s(o.name || o.host), hostName: s(o.name || o.host), ip: s(o.host, 255), port, vcenterId, exec, source: src, ad: a.ad, adDc: a.dc, laps: a.laps, alt: altIdrac(vcenterId, [o.name, o.host]), ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
     };
     // 서버 등록부(bm-storage.json) — v3.24 부터 Windows 서버도 들어 있다(os 칸). 법인은 그 서버의 vcenterId(병합 반증 A7: 전부 Linux · 법인 없음으로 넣어 Windows 에 Linux 스크립트가 나갈 뻔했다)
     for (const b of bm) if (b?.id) phys(`bm:${b.id}`, { ...b, kind: lc(b.os) === 'windows' ? 'bm-windows' : 'bm-linux', corp: s(b.vcenterId, 128) }, 'bmstor');
@@ -119,7 +156,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const tg = execMap.get(String(h.vcenterId)); const exec = execOf(tg);
       const moref = String(h.id).startsWith(`${h.vcenterId}:`) ? String(h.id).slice(String(h.vcenterId).length + 1) : '';
       const ok = (demo ? !!moref : /^host-[0-9]{1,12}$/.test(moref)) && exec !== 'none' && exec !== 'conflict';
-      rows.push(base({ key: `esxi:${h.id}`, kind: 'esxi', family: 'device', channel: ok ? 'esxi' : 'none', noChannel: ok ? '' : 'no-channel', name: s(h.name), hostName: s(h.name), ip: s(h.mgmtIp || h.name, 255), vcenterId: String(h.vcenterId), exec, moref, ad: 'unknown', adDc: null }));
+      rows.push(base({ key: `esxi:${h.id}`, kind: 'esxi', family: 'device', channel: ok ? 'esxi' : 'none', noChannel: ok ? '' : 'no-channel', name: s(h.name), hostName: s(h.name), ip: s(h.mgmtIp || h.name, 255), vcenterId: String(h.vcenterId), exec, moref, ad: 'unknown', adDc: null, alt: altIdrac(String(h.vcenterId), [h.name], h.serviceTag) }));
     }
   } else if (kind === 'idrac') {
     for (const d of idrac) {
@@ -183,6 +220,12 @@ export async function loadTargets(kind = 'os') {
     if (R.registryLoadError?.()) throw Object.assign(new Error('iDRAC 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
     idrac = R.loadRegistry().map(({ password: _p, ...r }) => r);
   }
-  const rows = composeTargets({ kind, vms: snap.vms || [], hosts: snap.hosts || [], vcenters, execMap, bm, extra, idrac, marks, ad, winrmPort: winrmPortOf(), demo: isMockMode(), dcOf: (id) => { try { return dc?.datacenterOfVcenter?.(id) || ''; } catch { return ''; } } });
+  // 다른 접근 경로(v3.95) — OS · ESXi 회차는 iDRAC 등록부를 읽어 '등록된 iDRAC 이 있는가' 를 본다. 못 읽어도 대상 목록은 만든다(그 칸만 '확인 못 함').
+  let idracAlt = null;
+  if (kind === 'os' || kind === 'esxi') {
+    try { const R = await import('../idrac/registry.js'); if (!R.registryLoadError?.()) idracAlt = R.loadRegistry().map((d) => ({ type: d.type, name: d.name, hostNames: d.hostNames, serviceTag: d.serviceTag, vcenterId: d.vcenterId })); } catch { idracAlt = null; }
+  }
+  const vcState = new Map((snap.vcenters || []).filter((v) => v && v.id != null).map((v) => [String(v.id), { status: v.status, stale: v.stale === true }]));
+  const rows = composeTargets({ kind, idracAlt, vcState, vms: snap.vms || [], hosts: snap.hosts || [], vcenters, execMap, bm, extra, idrac, marks, ad, winrmPort: winrmPortOf(), demo: isMockMode(), dcOf: (id) => { try { return dc?.datacenterOfVcenter?.(id) || ''; } catch { return ''; } } });
   return { rows, vcenters: vcenters.map((v) => ({ id: String(v.id), name: s(v.name || v.id, 120) })), execMap };
 }

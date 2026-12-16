@@ -12,6 +12,7 @@
  *  · 값(비밀번호)은 반환값 · 로그 · 감사에 싣지 않는다.
  */
 import { pwDb, jparse } from './db.js';
+import { noteRunStart, noteRunEnd } from './inflight.js';
 import { opRow, setOp, openCandidates, buildTargetInput, pickWave, stageTally, nextStageOf, approvalDigest, opError, APPROVAL_TTL_MS } from './ops.js';
 import { runBatch } from './exec.js';
 import { runTarget } from './engine.js';
@@ -379,6 +380,7 @@ async function execute(op, mode, rows, run, opts = {}) {
 function background(op, mode, fn) {
   const run = { stop: false, note: '', mode, edgeNotes: [], windowSkipped: 0, startedAt: now() };
   _runs.set(op.id, run);
+  noteRunStart(op.id, mode, run.startedAt);   // v3.95: 도는 동안 자동 업그레이드 · 중앙 push 가 기다린다(upgrade/manager.js restartBlockers)
   const p = (async () => {
     let note = '';
     try { await fn(run); note = run.note; }
@@ -386,7 +388,7 @@ function background(op, mode, fn) {
     finally {
       // 실행이 던졌으면 그 묶음의 대상이 '진행 중' 으로 남는다 — 재시작 복구와 같은 규칙으로 돌린다(이 시점에는 이 회차의 묶음이 하나도 돌고 있지 않다)
       if (run.failed) { try { const db = await pwDb(); db.tx(() => { settleRunning(db, op.id); }); } catch { /* 다음 재시작의 복구가 다시 본다 */ } }
-      _runs.delete(op.id);
+      _runs.delete(op.id); noteRunEnd(op.id);
       const extra = [...new Set(run.edgeNotes)].slice(0, 3).join(' / ');
       const win = run.windowSkipped ? `허용 시간 밖 ${run.windowSkipped}대는 넣지 않았습니다` : '';
       const text = [note, extra, win].filter(Boolean).join(' · ').slice(0, 600);

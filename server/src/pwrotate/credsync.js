@@ -71,7 +71,7 @@ export async function storedUses(row, account) {
     if (row.key.startsWith('vm:')) {
       const { loadGpuGuestSettings, resolveVmCreds } = await import('../gpu/settings.js');
       const c = resolveVmCreds(loadGpuGuestSettings(), row.vcenterId, row.key.slice(3), row.family === 'windows');
-      if (c && lc(c.username) === lc(account)) out.push({ where: 'gpu-guest', source: c.source });
+      if (c && !(row.family === 'windows' && c.source === 'vc') && lc(c.username) === lc(account)) out.push({ where: 'gpu-guest', source: c.source });   // v3.95: Windows VM 의 Linux 공용 계정은 쓰이지 않는 조합
     } else if (row.key.startsWith('bm:')) {
       const { listBmServersRaw, inheritActive } = await import('../bmstor/registry.js');
       const sv = listBmServersRaw().find((x) => `bm:${x.id}` === row.key);
@@ -134,8 +134,10 @@ export async function syncStored(row, account, newValue, { match = 'key' } = {})
       const { loadGpuGuestSettings, resolveVmCreds, saveGpuGuestSettings } = await import('../gpu/settings.js');
       const vmId = key.slice(3);
       const c = resolveVmCreds(loadGpuGuestSettings(), row.vcenterId, vmId, row.family === 'windows');
-      if (c && lc(c.username) === lc(account)) { saveGpuGuestSettings({ vcenters: { [row.vcenterId]: { vms: { [vmId]: { username: c.username, password: newValue } } } } }); updated.push('gpu-guest'); }
-      else if (byHost) skip('gpu-guest', c ? 'other-account' : 'not-found');
+      // v3.95: Windows VM 이 Linux 공용 계정(source 'vc')으로 풀린 것은 도구들이 쓰지 않는 조합이다(acctGate guestCredsOf) — 전용 항목을 만들면 그 계정이 그 VM 에 쓰이기 시작한다
+      const unused = c && row.family === 'windows' && c.source === 'vc';
+      if (c && !unused && lc(c.username) === lc(account)) { saveGpuGuestSettings({ vcenters: { [row.vcenterId]: { vms: { [vmId]: { username: c.username, password: newValue } } } } }); updated.push('gpu-guest'); }
+      else if (byHost) skip('gpu-guest', c && !unused ? 'other-account' : 'not-found');
     } catch (e) { fail('gpu-guest', e); }
   } else if (key.startsWith('bm:') || (byHost && key.startsWith('x:'))) {
     try {
@@ -216,7 +218,8 @@ export function sharedVerdict(userKeys, fpOf, { single = false } = {}) {
  * @returns {Promise<{ran:boolean, why?:string, accounts:{updated:number, stale:number, failed:number}, scanRanges:{updated:number, stale:number, failed:number}, errors:string[]}>}
  */
 export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
-  const out = { ran: false, accounts: { updated: 0, stale: 0, failed: 0 }, scanRanges: { updated: 0, stale: 0, failed: 0 }, errors: [] };
+  const tally = () => ({ updated: 0, stale: 0, failed: 0 });
+  const out = { ran: false, accounts: tally(), scanRanges: tally(), guestShared: tally(), guestScans: tally(), idracAccounts: tally(), errors: [] };
   try {
     const [{ opRow }, L, { pwDb }] = await Promise.all([import('./ops.js'), import('./ledger.js'), import('./db.js')]);
     const op = await opRow(opId);
@@ -240,6 +243,13 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
       return memo.get(id);
     };
     const judge = async (keys, acct) => {
+      // v3.95: 쓰는 대상이 수천(VM)일 수 있다 — 전부 검증된 것이 아니면 값을 다 풀지 않는다(하나라도 읽히면 낡음 · 판정은 sharedVerdict 와 같다)
+      const mine = keys.filter((k) => verified.get(k)?.has(lc(acct)));
+      if (!mine.length) return { verdict: 'none', value: null };
+      if (!single || mine.length < keys.length) {
+        for (const k of mine) if (await valueOf(k, acct)) return { verdict: 'stale', value: null };
+        return { verdict: 'none', value: null };
+      }
       const got = new Map();
       for (const k of keys) got.set(k, verified.has(k) ? await valueOf(k, acct) : null);
       const verdict = sharedVerdict(keys, (k) => got.get(k)?.fp || null, { single });
@@ -274,6 +284,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           if (r?.ok) out.accounts.updated += 1; else { out.accounts.failed += 1; out.accounts.stale += 1; }
         }
       }
+      await syncGuestShared({ D, out, judge });
     } else if (op.kind === 'idrac') {
       const D = _deps || {};
       const [SR, R] = await Promise.all([D.scanRanges || import('../idrac/scanRanges.js'), D.idrac || import('../idrac/registry.js')]);
@@ -295,6 +306,25 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           try { r = SR.saveScanRanges({ id: e.id, datacenterId: e.datacenterId, password: value }); } catch { r = { ok: false }; }
           if (r?.ok && !(r.droppedSecrets || []).length) out.scanRanges.updated += 1; else { out.scanRanges.failed += 1; out.scanRanges.stale += 1; }
         }
+        // v3.95: iDRAC 공통 계정(온보딩이 장비 항목에 **복사**해 쓰는 계정 — keyStore kind 'idrac'). 쓰는 대상 = 사본 기록(copies) 중 지금 등록부에 있는 Dell 장비.
+        //   사본 기록은 추가만 된다 — 지금 그 장비에 저장된 계정 이름이 다르면(사람이 바꿨다) 이 값으로 검증된 것이 아니다(검증 안 됨으로 본다).
+        const KS = D.keyStore || await import('../bmusage/onboard/keyStore.js');
+        if (KS.keyStoreLoadError?.()) out.errors.push('registry-unreadable');
+        else {
+          const byId = new Map(devices.map((s) => [String(s.id), s]));
+          for (const acc of KS.listAccountsRaw()) {
+            if (!acc || acc.kind !== 'idrac' || !acc.username || !acc.password) continue;
+            const mine = [...new Set((acc.copies || []).map(String))].map((id) => byId.get(id)).filter((s) => s && !R.isHpeEntry(s));
+            if (!mine.length) continue;
+            const keys = mine.map((s) => (lc(s.username) === lc(acc.username) ? `idrac:${s.id}` : `idrac-other:${s.id}`));
+            const { verdict, value } = await judge(keys, acc.username);
+            if (verdict === 'none') continue;
+            if (verdict === 'stale') { out.idracAccounts.stale += 1; continue; }
+            let r;
+            try { r = saveIdracCommonAccount(KS, acc, value, by); } catch { r = { ok: false }; }
+            if (r?.ok && !(r.droppedSecrets || []).length) out.idracAccounts.updated += 1; else { out.idracAccounts.failed += 1; out.idracAccounts.stale += 1; }
+          }
+        }
       }
     }
   } catch (e) {
@@ -303,12 +333,102 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
   return out;
 }
 
+/**
+ * iDRAC 공통 계정의 저장 — **iDRAC 계정만**. OS 공통 계정은 이 길로 쓰지 않는다(서버 접속 화면과 같은 길 saveAccountChecked — 먼저 로그인 · 승인 · 판 규칙).
+ * iDRAC 계정은 그 길이 받지 않고(연결 시험이 없는 복사 방식) 사본(장비 항목)은 검증될 때 이미 갱신됐다.
+ */
+function saveIdracCommonAccount(KS, acc, value, by) {
+  if (!acc || acc.kind !== 'idrac') return { ok: false, code: 'not-idrac' };
+  return KS.saveAccount({ id: acc.id, password: value }, { by });
+}
+
+/** 게스트 도구(GPU · OS 판별 · 조사 …)가 Windows 로 보는 규칙 그대로 — 그 도구들이 이 값을 쓰므로 같은 판정이어야 한다. */
+const guestIsWindows = (v) => /windows/i.test(String(v?.guestOS || '').slice(0, 200));
+
+/**
+ * v3.95 — OS 회차: 게스트 공용 계정(GPU 게스트 설정의 vCenter 공용 Linux · Windows 계정 — 중앙 자기 설정 + 엣지별 배포 사본)과
+ * 게스트 조사 작업에 직접 저장한 계정. 규칙은 다른 공통 값과 같다(쓰는 VM 이 **전부** 같은 새 값으로 검증됐을 때만).
+ *  · 쓰는 VM = 그 vCenter 의 템플릿 · 시스템 VM(vCLS)이 아닌 VM 중 그 OS 쪽 전부 — **꺼진 VM 도 센다**(켜지면 이 값으로 로그인한다. 옛 값인 채로 공용 값을 바꾸면
+ *    그 VM 의 거부가 vCenter 공용 계정 정지로 번진다). VM 별 계정이 있는 VM 은 그 계정 이름이 공용과 같을 때만 센다(자동 갱신이 만든 VM 전용 항목이 그렇다).
+ *  · 갱신한 뒤, 공용과 이름 · 값이 같아진 VM 전용 항목은 지운다(뒤에 공용 값을 고치면 그 VM 에도 닿게 — 비밀번호 없는 계정 표지가 있는 항목은 그대로).
+ *  · 엣지 위임 vCenter 의 실제 값은 엣지에 있고 원본은 중앙의 배포 사본이다 — 사본을 고치면 엣지가 끌어간다(엣지 로컬만 고치면 다음 배포가 되돌린다).
+ */
+async function syncGuestShared({ D, out, judge }) {
+  let byVc = null;
+  const vmsOf = async (vcId) => {
+    if (!byVc) {
+      byVc = new Map();
+      const snap = (D.store || (await import('../store.js')).store).get() || {};
+      const isSystemVm = D.isSystemVm || (await import('../ossec/acctGate.js')).isSystemVm;
+      for (const v of snap.vms || []) {
+        if (!v || v.template || isSystemVm(v)) continue;
+        if (!byVc.has(v.vcenterId)) byVc.set(v.vcenterId, []);
+        byVc.get(v.vcenterId).push(v);
+      }
+    }
+    return byVc.get(vcId) || [];
+  };
+  try {
+    const G = D.gpu || await import('../gpu/settings.js');
+    const AG = D.agentGpu || await import('../central/agentGpuGuestConfig.js');
+    const stores = [];
+    if (G.gpuGuestSettingsLoadError?.()) out.errors.push('registry-unreadable');
+    else stores.push({ s: G.loadGpuGuestSettings(), save: (p) => G.saveGpuGuestSettings(p) });
+    const ae = AG.gpuGuestConfigLoadError?.();
+    if (ae) out.errors.push('registry-unreadable');
+    else for (const a of AG.listAssignedGpuGuestAgents()) { const s = AG.getAssignedGpuGuest(a.agent); if (s) stores.push({ s, save: (p) => AG.setAssignedGpuGuest(a.agent, p) }); }
+    for (const st of stores) {
+      for (const [vcId, vc] of Object.entries(st.s?.vcenters || {})) {
+        if (!vc || typeof vc !== 'object') continue;
+        const all = await vmsOf(vcId);
+        for (const slot of [{ user: 'username', pw: 'password', win: false }, { user: 'winUsername', pw: 'winPassword', win: true }]) {
+          const name = String(vc[slot.user] || '');
+          if (!name || !vc[slot.pw]) continue;
+          // Windows 공용 계정이 없으면 Windows VM 은 공용 계정을 쓰지 않는다(acctGate guestCredsOf) — Linux 공용의 쓰는 대상은 언제나 Windows 가 아닌 VM 이다
+          const users = all.filter((v) => guestIsWindows(v) === slot.win).filter((v) => { const per = (vc.vms || {})[v.id]; return !per?.username || lc(per.username) === lc(name); });
+          if (!users.length) continue;
+          const { verdict, value } = await judge(users.map((v) => `vm:${v.id}`), name);
+          if (verdict === 'none') continue;
+          if (verdict === 'stale') { out.guestShared.stale += 1; continue; }
+          const drop = {};
+          for (const v of users) { const per = (vc.vms || {})[v.id]; if (per?.username && !per.passwordless && per.password === value) drop[v.id] = null; }
+          let ok = false;
+          try { st.save({ vcenters: { [vcId]: { [slot.pw]: value, ...(Object.keys(drop).length ? { vms: drop } : {}) } } }); ok = true; } catch { ok = false; }
+          if (ok) out.guestShared.updated += 1; else { out.guestShared.failed += 1; out.guestShared.stale += 1; }
+        }
+      }
+    }
+  } catch { out.errors.push('internal'); }
+  try {
+    const GS = D.guestScans || await import('../security/guestScanScheduler.js');
+    if (GS.guestScansReadError?.() || GS.guestScansUndecryptable?.()) out.errors.push('registry-unreadable');
+    else {
+      for (const j of GS.guestScanCredJobs()) {
+        let users = await vmsOf(j.vcenterId);
+        if (j.os === 'linux') users = users.filter((v) => !guestIsWindows(v));
+        else if (j.os === 'windows') users = users.filter((v) => guestIsWindows(v));
+        if (!users.length) continue;
+        const { verdict, value } = await judge(users.map((v) => `vm:${v.id}`), j.guestUser);
+        if (verdict === 'none') continue;
+        if (verdict === 'stale') { out.guestScans.stale += 1; continue; }
+        let r;
+        try { r = GS.setGuestScanPassword(j.id, j.guestUser, value); } catch { r = { ok: false }; }
+        if (r?.ok) out.guestScans.updated += 1; else { out.guestScans.failed += 1; out.guestScans.stale += 1; }
+      }
+    }
+  } catch { out.errors.push('internal'); }
+}
+
 /** 요약 → 감사 · 응답용 한 줄(값 없음). 건드린 것이 없으면 ''. */
 export function sharedSyncNote(r) {
   if (!r?.ran) return '';
   const a = r.accounts; const s = r.scanRanges; const parts = [];
   if (a.updated || a.stale || a.failed) parts.push(`공통 계정 — 갱신 ${a.updated} · 낡음 ${a.stale}${a.failed ? ` · 실패 ${a.failed}` : ''}`);
   if (s.updated || s.stale || s.failed) parts.push(`iDRAC 스캔 대역 계정 — 갱신 ${s.updated} · 낡음 ${s.stale}${s.failed ? ` · 실패 ${s.failed}` : ''}`);
+  for (const [k, label] of [['guestShared', '게스트 공용 계정'], ['guestScans', '게스트 조사 작업 계정'], ['idracAccounts', 'iDRAC 공통 계정']]) {
+    const x = r[k];
+    if (x && (x.updated || x.stale || x.failed)) parts.push(`${label} — 갱신 ${x.updated} · 낡음 ${x.stale}${x.failed ? ` · 실패 ${x.failed}` : ''}`);
+  }
   if (r.errors.length) parts.push('등록부를 읽지 못해 일부를 확인하지 못함');
   return parts.join(' · ');
 }

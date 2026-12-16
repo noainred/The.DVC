@@ -16,6 +16,7 @@
  *  · 무음 실패 금지: `_last` + 콘솔(같은 사유 10분에 1줄) + edgelog/spec.js 등재.
  */
 import { gzip } from 'node:zlib';
+import { noteEdgeJobStart, noteEdgeJobEnd } from '../pwrotate/inflight.js';
 import { promisify } from 'node:util';
 import { config, clampIntervalMs } from '../config.js';
 import { createChangeLogger } from '../util/logThrottle.js';
@@ -121,10 +122,15 @@ export async function runPwRotateWorkerOnce() {
     const job = (Array.isArray(body?.ops) ? body.ops : []).find((o) => o && typeof o.id === 'string' && typeof o.kind === 'string');
     if (!job) { _last = { at: Date.now(), ok: true, ops: 0 }; return _last; }
     const n = Array.isArray(job.args?.targets) ? job.args.targets.length : 1;
-    const res = await runPwRotateJob(job, { receivedAt });
-    job.secretArgs = null;
-    console.log(`[pwrotate-edge] ${job.kind} ${n}건 → ${res.ok ? '완료' : `실패 — ${String(res.reason || '').slice(0, 120)}`}`);
-    const postErr = await postResult(job.id, res);
+    // v3.95: 실행 ~ 회신 동안은 자동 업그레이드 · 중앙 push 가 기다린다(재시작하면 회신을 못 보내 그 묶음의 서버가 전부 '결과 모름' 이 된다). 인출을 기다리는 동안은 적지 않는다.
+    let res; let postErr;
+    noteEdgeJobStart(job.id, job.kind, n);
+    try {
+      res = await runPwRotateJob(job, { receivedAt });
+      job.secretArgs = null;
+      console.log(`[pwrotate-edge] ${job.kind} ${n}건 → ${res.ok ? '완료' : `실패 — ${String(res.reason || '').slice(0, 120)}`}`);
+      postErr = await postResult(job.id, res);
+    } finally { noteEdgeJobEnd(job.id); }
     _last = postErr ? { at: Date.now(), ok: false, ops: 1, kind: job.kind, error: postErr } : { at: Date.now(), ok: true, ops: 1, kind: job.kind, targets: n };
     if (postErr) { noteError(postErr); if (_logChange('회신', postErr)) console.warn(`[pwrotate-edge] ${postErr}`); }
     return _last;
