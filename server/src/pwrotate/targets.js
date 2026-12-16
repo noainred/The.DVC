@@ -22,6 +22,14 @@ const s = (v, n = 200) => String(v ?? '').trim().slice(0, n);
 const lc = (v) => s(v).toLowerCase();
 const shortName = (v) => lc(v).split('.')[0];
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+/** 주소 정규화(같은 서버 판정용) — 소문자 · 이름 끝의 점 하나 · IPv6 대괄호 · IPv4 칸의 앞자리 0 을 걷는다. 이름과 IP 가 같은 서버인지는 풀지 않는다(DNS 조회 없음 — 모르면 다른 서버로 둔다). */
+export function normHost(v) {
+  let h = lc(v).slice(0, 255);
+  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
+  if (h.endsWith('.')) h = h.slice(0, -1);
+  if (IPV4.test(h)) h = h.split('.').map((p) => String(Number(p))).join('.');
+  return h;
+}
 
 const execOf = (tg) => (!tg ? 'none' : tg.where === 'local' ? 'local' : tg.where === 'edge' ? `edge:${tg.agent}` : tg.where === 'conflict' ? 'conflict' : 'none');
 
@@ -47,6 +55,18 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
   const agentVc = new Map();   // 엣지 이름 → 그 엣지가 맡은 vCenter(법인) — 1:1:1
   for (const [id, tg] of execMap) if (tg?.where === 'edge' && tg.agent) { const k = lc(tg.agent); agentVc.set(k, agentVc.has(k) ? '' : id); }   // 한 엣지가 vCenter 여럿이면 넘겨짚지 않는다('')
   const rows = [];
+  // 같은 서버가 다른 key 로 두 번 등록된 경우(v3.94 — 예: 서버 등록부의 물리 서버와 사람이 넣은 추가 대상이 같은 주소): 따로 세면 한 서버에 변경이 두 번 나가고
+  //   시도 예산 · 원장이 key 마다 갈린다. **같은 통로 · 같은 실행 위치 · 같은 주소 · 같은 포트**면 먼저 나온 것만 두고 뒤의 것은 통로 없음과 같은 방식으로 제외한다.
+  //   실행 위치를 함께 보는 이유: 법인마다 사설 대역이 겹친다 — 다른 엣지가 보는 같은 IP 는 다른 서버다. 통로가 다르면(VM 게스트 통로 ↔ 물리 SSH) 같은 주소여도 제외하지 않는다.
+  const claimed = new Map();
+  const claim = (channel, exec, host, port, key, name) => {
+    const h = normHost(host); if (!h) return null;
+    const k = `${channel}\n${exec}\n${h}\n${Number(port) || 0}`;
+    const first = claimed.get(k);
+    if (first) return first;
+    claimed.set(k, { key, name });
+    return null;
+  };
   const base = (o) => {
     const corp = String(o.vcenterId || '');
     const mark = marks.get(o.key);
@@ -85,7 +105,10 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       else if (!s(o.host)) { channel = 'none'; noChannel = 'no-channel'; }
       else if (fam === 'windows') channel = 'winrm';   // v3.93 물리 Windows — WinRM(HTTPS · NTLM). 포트는 설정값(등록부의 port 는 SSH 포트라 쓰지 않는다)
       const a = fam ? adStateOf(o.name, ad.get(vcenterId)) : { ad: 'unknown', dc: null, laps: null };
-      rows.push(base({ key, kind: fam ? `bm-${fam}` : 'bm-unknown', family: fam, channel, noChannel, name: s(o.name || o.host), hostName: s(o.name || o.host), ip: s(o.host, 255), port: channel === 'winrm' ? winrmPort : Number(o.port) || 22, vcenterId, exec, source: src, ad: a.ad, adDc: a.dc, laps: a.laps }));
+      const port = channel === 'winrm' ? winrmPort : Number(o.port) || 22;
+      const dup = channel === 'none' ? null : claim(channel, exec, o.host, port, key, s(o.name || o.host));
+      if (dup) { channel = 'none'; noChannel = 'duplicate-address'; }
+      rows.push(base({ key, kind: fam ? `bm-${fam}` : 'bm-unknown', family: fam, channel, noChannel, name: s(o.name || o.host), hostName: s(o.name || o.host), ip: s(o.host, 255), port, vcenterId, exec, source: src, ad: a.ad, adDc: a.dc, laps: a.laps, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
     };
     // 서버 등록부(bm-storage.json) — v3.24 부터 Windows 서버도 들어 있다(os 칸). 법인은 그 서버의 vcenterId(병합 반증 A7: 전부 Linux · 법인 없음으로 넣어 Windows 에 Linux 스크립트가 나갈 뻔했다)
     for (const b of bm) if (b?.id) phys(`bm:${b.id}`, { ...b, kind: lc(b.os) === 'windows' ? 'bm-windows' : 'bm-linux', corp: s(b.vcenterId, 128) }, 'bmstor');
@@ -105,7 +128,9 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const tg = vcenterId ? execMap.get(vcenterId) : null;
       const exec = tg ? execOf(tg) : 'local';
       const ok = !!s(d.host) && exec !== 'none' && exec !== 'conflict';
-      rows.push(base({ key: `idrac:${d.id}`, kind: 'idrac', family: 'device', channel: ok ? 'idrac' : 'none', noChannel: ok ? '' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, account: s(d.username, 32), ad: 'unknown', adDc: null }));
+      const key = `idrac:${d.id}`;
+      const dup = ok ? claim('idrac', exec, d.host, 0, key, s(d.name || d.host)) : null;   // iDRAC 등록부에 같은 주소가 두 번 있어도 한 번만 바꾼다
+      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
     }
   }
   return rows;

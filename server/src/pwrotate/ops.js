@@ -97,21 +97,79 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
     cands.forEach((c, i) => db.run('INSERT INTO op_cands (op_id, idx, account, fp, sealed) VALUES (?,?,?,?,?)', id, i, null, c.fp, c.sealed));
     // 대상 수만큼 조회하지 않는다(2만 대 × 2문장이 이벤트 루프를 잡는다) — 두 문장으로 집합을 만들어 대조
     const busy = new Set(db.all(`SELECT DISTINCT t.key AS key FROM op_targets t JOIN ops o ON o.id = t.op_id WHERE o.status IN ${ACTIVE} AND t.state NOT IN ('excluded','skipped')`).map((r) => r.key));
-    const doneHere = new Set(db.all("SELECT DISTINCT key FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL", campaign).map((r) => r.key));
+    const doneHere = campaignDoneKeys(db, campaign, accounts);
     let seq = 0;
     for (const r of rows) {
-      let state = 'pending'; let reason = '';
-      if (r.channel === 'none') { state = 'excluded'; reason = r.noChannel || 'no-channel'; }
+      let state = 'pending'; let reason = ''; let detail = null;
+      if (r.channel === 'none') { state = 'excluded'; reason = r.noChannel || 'no-channel'; if (r.dupOf) detail = s(`같은 주소로 먼저 등록된 서버가 있습니다(${s(r.dupName, 80) || r.dupOf}) — 그 서버 쪽에서 바꿉니다`, 300); }
       else if (r.adDc === true) { state = 'excluded'; reason = 'domain-controller'; }          // AD 목록이 도메인 컨트롤러라고 한 서버
       else if (r.laps === true) { state = 'excluded'; reason = 'laps'; }
       else if (busy.has(r.key)) { state = 'excluded'; reason = 'in-other-op'; }
-      else if (doneHere.has(r.key)) { state = 'skipped'; reason = ''; }   // 같은 작전에서 이미 변경 · 검증됨
+      else if (doneHere.has(r.key) && doneHere.get(r.key)(r.family)) { state = 'skipped'; reason = ''; }   // 같은 작전에서 바꿀 계정이 **전부** 변경 · 검증됨(일부만 바뀐 서버는 남은 계정을 바꾸러 다시 들어간다)
       const ref = { host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '' };
-      db.run('INSERT INTO op_targets (op_id, key, seq, corp, exec, kind, channel, name, ip, ref, ad, state, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        id, r.key, seq++, r.corp, r.exec, r.kind, r.channel, s(r.name), s(r.ip, 64), JSON.stringify(ref), r.ad || 'unknown', state, reason);
+      db.run('INSERT INTO op_targets (op_id, key, seq, corp, exec, kind, channel, name, ip, ref, ad, state, reason, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, r.key, seq++, r.corp, r.exec, r.kind, r.channel, s(r.name), s(r.ip, 64), JSON.stringify(ref), r.ad || 'unknown', state, reason, detail);
     }
   });
   return { id, targets: rows.length, candidates: cands.length };
+}
+
+/* ── 같은 작전에서 이미 끝난 서버 ───────────────────────────────────────── */
+
+/** 사전 점검이 '바꿀 수 없다' 고 확정한 사유 — 이 사유로 빠진 계정은 '남은 계정' 이 아니다(못 읽음 unknown-local 은 넣지 않는다 — 모름은 끝난 것이 아니다). */
+const SETTLED_SKIP = new Set(['account-missing', 'directory-account', 'account-locked']);
+
+/**
+ * 같은 작전에서 이 서버의 바꿀 계정이 **전부** 검증됐는가(순수).
+ * 예전에는 계정 하나라도 검증된 서버를 통째로 건너뛰었다 — root 만 바뀌고 admin 이 남은 서버가 다음 회차에서 '건너뜀' 이 되어 남은 계정이 옛 값으로 남았다.
+ *  · 바꿀 계정 = (Linux 이고 root 를 바꾸는 회차면 root) + 추가 계정 + (로그인 계정도 바꾸면 마지막 점검의 로그인 계정) + 원장에 이 작전의 검증이 아닌 채로 남은 계정.
+ *  · 그 계정이 이 작전에서 검증됐거나, 마지막 점검이 바꿀 수 없다고 확정했으면(없음 · 디렉터리 계정 · 잠김) 끝난 것으로 본다.
+ *  · 로그인 계정을 모르면(점검 기록 없음) 끝났다고 하지 않는다 — 다시 들어가 사전 점검부터 한다(모름을 '끝남' 에 넣지 않는다).
+ * @param {object} p
+ * @param {'linux'|'windows'|'device'|string|null} p.family
+ * @param {{root?:boolean, loginSelf?:boolean, extra?:string[], linuxLogin?:string[], winLogin?:string[]}} p.accounts 회차의 계정 설정
+ * @param {Set<string>} p.verified 이 작전에서 검증된 계정
+ * @param {string[]} [p.others] 원장에 있으나 이 작전의 검증이 아닌 계정(예정 값이 남았거나 · 다른 작전 값이거나 · 값 없음)
+ * @param {{account?:string, skipped?:Array<{account:string, why:string}>}|null} [p.survey] 마지막 점검 기록
+ */
+export function campaignDone({ family, accounts: acc = {}, verified = new Set(), others = [], survey = null }) {
+  if (!verified.size) return false;
+  const settled = new Set((survey?.skipped || []).filter((x) => x && typeof x.account === 'string' && SETTLED_SKIP.has(x.why)).map((x) => x.account));
+  const done = (a) => verified.has(a) || settled.has(a);
+  const login = typeof survey?.account === 'string' ? survey.account : '';
+  if (family === 'linux' || family === 'windows') {
+    const need = new Set(); const extra = Array.isArray(acc.extra) ? acc.extra : [];
+    const loginSelf = family === 'windows' || acc.loginSelf !== false;
+    if (family === 'linux' && acc.root !== false) need.add('root');
+    for (const a of extra) need.add(a);
+    if (loginSelf) { if (!login) return false; need.add(login); }
+    // 원장에 남은 계정 가운데 이 회차가 바꿀 수 있는 것만(이 회차가 원하지 않는 계정 때문에 매 회차 다시 들어가지 않게)
+    const could = new Set([...(family === 'linux' && acc.root !== false ? ['root'] : []), ...extra, ...(loginSelf ? (family === 'windows' ? acc.winLogin : acc.linuxLogin) || [] : [])]);
+    for (const a of others) if (could.has(a)) need.add(a);
+    return [...need].every(done);
+  }
+  // 장비(iDRAC · ESXi) — 계정은 장비 계정 하나다. 원장에 남은 계정이 없어야 한다.
+  return others.every(done) && (!login || done(login));
+}
+
+/**
+ * 이 작전에서 검증된 계정이 있는 서버 → 판정 함수(family 를 받아 campaignDone). 대상 수만큼 조회하지 않는다 — 두 문장으로 집합을 만든다.
+ * @returns {Map<string, (family:string)=>boolean>}
+ */
+function campaignDoneKeys(db, campaign, accounts) {
+  const inC = "SELECT key FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL";
+  const by = new Map();   // key → { verified:Set, others:[], survey }
+  for (const r of db.all(`SELECT key, account, campaign, phase, plan IS NOT NULL AS hp FROM ledger WHERE key IN (${inC})`, campaign)) {
+    if (!by.has(r.key)) by.set(r.key, { verified: new Set(), others: [], survey: null });
+    const e = by.get(r.key);
+    if (r.campaign === campaign && r.phase === 'verified' && !r.hp) e.verified.add(r.account); else e.others.push(r.account);
+  }
+  for (const r of db.all(`SELECT key, account, accounts FROM survey WHERE key IN (${inC})`, campaign)) {
+    const e = by.get(r.key); if (e) e.survey = { account: r.account || '', skipped: jparse(r.accounts, {})?.skipped || [] };
+  }
+  const out = new Map();
+  for (const [key, e] of by) out.set(key, (family) => campaignDone({ family, accounts, ...e }));
+  return out;
 }
 
 /* ── 조회(값 없음) ───────────────────────────────────────────────────────── */
@@ -155,6 +213,7 @@ export async function opView(id) {
   }
   const planned = db.get('SELECT COUNT(*) AS n FROM ledger WHERE plan_op = ?', op.id).n;
   const waves = op.cfg.settings?.waves || [100];
+  const stage = stageView(rows, waves);
   const { settings, ...cfgRest } = op.cfg;
   return {
     id: op.id, campaign: op.campaign, kind: op.kind, scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
@@ -166,7 +225,9 @@ export async function opView(id) {
     plannedValues: planned,
     prechecked: rows.filter((r) => r.pre_at != null).length,
     summary: summarize(eff),
-    corps: [...byCorp.values()].map((c) => ({ corp: c.corp, corpName: c.corpName, summary: summarize(c.rows) })).sort((x, y) => x.corpName.localeCompare(y.corpName)),
+    // 법인별 단계(v3.94) — `wave` 는 '마지막으로 시작한 단계' 라 법인을 골라 시작하면 작아진다. 화면의 '지금 단계' 는 이 값들로 그린다.
+    stages: stage.stages,
+    corps: [...byCorp.values()].map((c) => ({ corp: c.corp, corpName: c.corpName, summary: summarize(c.rows), stage: stage.byCorp.get(c.corp) || null })).sort((x, y) => x.corpName.localeCompare(y.corpName)),
     approval: op.approvals ? { wave: op.approvals.wave, requestedBy: op.approvals.requestedBy || '', requestedAt: op.approvals.requestedAt ?? null, approvedBy: op.approvals.approvedBy || '', approvedAt: op.approvals.approvedAt ?? null } : null,
   };
 }
@@ -317,6 +378,53 @@ export function corpStage({ assigned = 0, denom = 0, waves = [100] }) {
   if (!(assigned > 0)) return 0;
   for (let w = 1; w < waves.length; w += 1) { const pct = waves[w - 1]; if (pct >= 100 || assigned < Math.ceil((denom * pct) / 100)) return w; }
   return waves.length;
+}
+
+/**
+ * 단계 계산의 재료(순수) — 법인별 분모(사전 점검 통과 · 제외 · 건너뜀 아님) · 이미 단계에 넣은 수 · 회차의 시험 대수 합계.
+ * `runner.previewWave`(다음 단계 고르기)와 `opView`(화면 표시)가 같은 셈을 쓴다 — 두 벌로 두지 말 것.
+ * @param {Array<{corp:string, wave:number, state:string, pre_state:string|null}>} rows 회차의 대상 행
+ */
+export function stageTally(rows = []) {
+  const denomByCorp = new Map(); const assignedByCorp = new Map(); let piloted = 0;
+  for (const r of rows) {
+    if (r.pre_state !== 'pending' || r.state === 'excluded' || r.state === 'skipped') continue;
+    denomByCorp.set(r.corp, (denomByCorp.get(r.corp) || 0) + 1);
+    if (r.wave >= 0) assignedByCorp.set(r.corp, (assignedByCorp.get(r.corp) || 0) + 1);
+    if (r.wave === 0) piloted += 1;
+  }
+  return { denomByCorp, assignedByCorp, piloted };
+}
+
+/** 한 법인의 다음 단계(순수) — corpStage + '시험은 회차에 한 번'(시험에 넣은 서버가 있으면 아직 0대인 법인은 첫 비율 단계부터). */
+export function nextStageOf({ assigned = 0, denom = 0, waves = [100], piloted = 0 }) {
+  const st = corpStage({ assigned, denom, waves });
+  return st === 0 && piloted > 0 ? 1 : st;
+}
+
+/**
+ * 법인별 단계 요약(순수 · 값 없음) — 화면이 '지금 단계' 를 회차 전역 번호(`wave`) 대신 이 값으로 보인다.
+ *  · 법인마다 { started, next, assigned, denom, left }: started = 그 법인이 마지막으로 넣은 단계(없으면 -1) · next = 다음에 시작하면 들어갈 단계(더 넣을 서버가 없으면 null) ·
+ *    assigned = 단계에 넣은 대수 · denom = 사전 점검을 통과한 대수 · left = 아직 단계에 넣지 않은 대수(대기 · 사전 점검 통과 — 새 값이 있는지는 보지 않는다).
+ *  · 전체 { min, max, nextMin, nextMax, mixed, piloted }: started 의 최소 · 최대(사전 점검을 통과한 서버가 있는 법인만) · next 의 최소 · 최대(더 넣을 법인만 · 없으면 null) ·
+ *    mixed = 법인마다 단계가 다르다 · piloted = 회차의 시험 대수 합계.
+ */
+export function stageView(rows = [], waves = [100]) {
+  const { denomByCorp, assignedByCorp, piloted } = stageTally(rows);
+  const started = new Map(); const left = new Map();
+  for (const r of rows) {
+    if (r.pre_state !== 'pending' || r.state === 'excluded' || r.state === 'skipped') continue;
+    if (r.wave >= 0) started.set(r.corp, Math.max(started.get(r.corp) ?? -1, r.wave));
+    else if (r.state === 'pending') left.set(r.corp, (left.get(r.corp) || 0) + 1);
+  }
+  const byCorp = new Map(); const st = []; const nx = [];
+  for (const [corp, denom] of denomByCorp) {
+    const assigned = assignedByCorp.get(corp) || 0; const l = left.get(corp) || 0;
+    const e = { started: started.get(corp) ?? -1, next: l > 0 ? nextStageOf({ assigned, denom, waves, piloted }) : null, assigned, denom, left: l };
+    byCorp.set(corp, e); st.push(e.started); if (e.next != null) nx.push(e.next);
+  }
+  const min = st.length ? Math.min(...st) : -1; const max = st.length ? Math.max(...st) : -1;
+  return { byCorp, stages: { min, max, nextMin: nx.length ? Math.min(...nx) : null, nextMax: nx.length ? Math.max(...nx) : null, mixed: min !== max, piloted } };
 }
 
 /** 시험 대수 상한(순수) — 2인 승인이 켜져 있으면 대상의 LIMITS.pilotSharePct % (적어도 LIMITS.pilotFloor 대)까지. 꺼져 있으면 설정 상한(LIMITS.pilotMax)만. */
