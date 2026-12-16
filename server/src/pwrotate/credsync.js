@@ -16,8 +16,47 @@
  *  · 정직한 한계: 포탈 **밖**에서 그 계정을 쓰는 곳(백업 · 모니터링 · 스크립트)은 찾지 못한다.
  */
 import { CREDSYNC_REASONS } from './sanitize.js';
+import { noteRunStart, noteRunEnd } from './inflight.js';
+import { createYielder } from '../util/timeSlice.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
+
+/* ── 엣지 배포 사본에 적을 VM 전용 항목 모아 쓰기(v3.95 반증 2회차 N1 — 실측) ──
+ * `setAssignedGpuGuest` 는 **모든 엣지의 사본을 한 파일로** 다시 봉인 · fsync 한다(675KB 에서 건당 23~31ms 동기). 검증 한 건마다 부르면 8,000대 회차에서
+ * 이벤트 루프가 수 분 막히고, 쓸 때마다 사본 시각이 바뀌어 엣지가 회차 내내 사본 전체를 다시 받는다. 잠깐 모아 엣지마다 한 번에 쓴다.
+ *  · 값은 그동안 메모리에만 있다(파일 · 로그 없음). 시한 안에 프로세스가 죽으면 그 항목은 사본에 없다 — 서버의 값은 원장에 있고 중앙 자기 설정은 이미 썼다.
+ *  · 회차를 닫을 때(`syncSharedForOp`)는 먼저 비운다 — 공용 값 판정이 최신 사본을 보게.
+ *  · 실패는 수만 남긴다(값 · 계정 이름 없음) — 닫기 요약의 오류 `edge-copy-failed`.
+ */
+const EDGE_FLUSH_MS = 1500;
+const EDGE_NOTE = 'edge-copy';
+const edgePending = new Map();   // agent → { AG, vcenters: { vcId: { vms: { vmId: {username, password} } } } }
+let edgeTimer = null; let edgeFlushFailed = 0;
+function queueEdgeGuestVm(AG, agent, vcId, vmId, entry) {
+  let p = edgePending.get(agent);
+  if (!p) { p = { AG, vcenters: Object.create(null) }; edgePending.set(agent, p); }
+  if (!p.vcenters[vcId]) p.vcenters[vcId] = { vms: Object.create(null) };
+  p.vcenters[vcId].vms[vmId] = entry;
+  // 3회차 S-1: 쓰기를 기다리는 동안은 업그레이드 대기 목록에 있다(자동 재시작이 그 사이에 끼어들어 항목을 잃지 않게)
+  if (!edgeTimer) { noteRunStart(EDGE_NOTE, 'copy'); edgeTimer = setTimeout(() => { flushEdgeGuestCopies(); }, EDGE_FLUSH_MS); edgeTimer.unref?.(); }
+}
+/** 모아 둔 항목을 엣지마다 한 번에 쓴다. 던지지 않는다. @returns {number} 쓴 엣지 수 */
+export function flushEdgeGuestCopies() {
+  if (edgeTimer) { clearTimeout(edgeTimer); edgeTimer = null; }
+  noteRunEnd(EDGE_NOTE);
+  let n = 0;
+  for (const [agent, p] of [...edgePending]) {
+    edgePending.delete(agent);
+    try {
+      // 모으는 사이 사본에서 그 vCenter 가 빠졌으면 적지 않는다(빈 vCenter 항목을 만들지 않는다)
+      const copy = p.AG.getAssignedGpuGuest(agent);
+      const vcenters = {};
+      for (const [vcId, v] of Object.entries(p.vcenters)) if (copy?.vcenters?.[vcId]) vcenters[vcId] = { vms: { ...v.vms } };
+      if (Object.keys(vcenters).length) { p.AG.setAssignedGpuGuest(agent, { vcenters }); n += 1; }
+    } catch { edgeFlushFailed += 1; console.warn('[pwrotate] 엣지 배포 사본의 게스트 계정 항목을 쓰지 못했습니다(값은 원장에 있습니다)'); }
+  }
+  return n;
+}
 
 const SHARED_TEXT = Object.freeze({
   'shared-cred': '공통 계정으로 접속하는 서버 — 공통 계정의 저장 값은 바꾸지 않았습니다',
@@ -71,7 +110,7 @@ export async function storedUses(row, account) {
     if (row.key.startsWith('vm:')) {
       const { loadGpuGuestSettings, resolveVmCreds } = await import('../gpu/settings.js');
       const c = resolveVmCreds(loadGpuGuestSettings(), row.vcenterId, row.key.slice(3), row.family === 'windows');
-      if (c && lc(c.username) === lc(account)) out.push({ where: 'gpu-guest', source: c.source });
+      if (c && !(row.family === 'windows' && c.source === 'vc') && lc(c.username) === lc(account)) out.push({ where: 'gpu-guest', source: c.source });   // v3.95: Windows VM 의 Linux 공용 계정은 쓰이지 않는 조합
     } else if (row.key.startsWith('bm:')) {
       const { listBmServersRaw, inheritActive } = await import('../bmstor/registry.js');
       const sv = listBmServersRaw().find((x) => `bm:${x.id}` === row.key);
@@ -134,9 +173,28 @@ export async function syncStored(row, account, newValue, { match = 'key' } = {})
       const { loadGpuGuestSettings, resolveVmCreds, saveGpuGuestSettings } = await import('../gpu/settings.js');
       const vmId = key.slice(3);
       const c = resolveVmCreds(loadGpuGuestSettings(), row.vcenterId, vmId, row.family === 'windows');
-      if (c && lc(c.username) === lc(account)) { saveGpuGuestSettings({ vcenters: { [row.vcenterId]: { vms: { [vmId]: { username: c.username, password: newValue } } } } }); updated.push('gpu-guest'); }
-      else if (byHost) skip('gpu-guest', c ? 'other-account' : 'not-found');
+      // v3.95: Windows VM 이 Linux 공용 계정(source 'vc')으로 풀린 것은 도구들이 쓰지 않는 조합이다(acctGate guestCredsOf) — 전용 항목을 만들면 그 계정이 그 VM 에 쓰이기 시작한다
+      const unused = c && row.family === 'windows' && c.source === 'vc';
+      if (c && !unused && lc(c.username) === lc(account)) { saveGpuGuestSettings({ vcenters: { [row.vcenterId]: { vms: { [vmId]: { username: c.username, password: newValue } } } } }); updated.push('gpu-guest'); }
+      else if (byHost) skip('gpu-guest', c && !unused ? 'other-account' : 'not-found');
     } catch (e) { fail('gpu-guest', e); }
+    // v3.95(반증 C1 — 재현): 엣지 위임 vCenter 의 게스트 계정 **원본은 중앙의 배포 사본**이다. 엣지 워커가 자기 로컬 설정에 만든 VM 전용 항목은 사본에 없어서,
+    //   사본이 한 칸이라도 바뀌는 순간 엣지의 pull 병합이 지운다(검증된 VM 이 옛 공용 값으로 되돌아갔다). 중앙이 같은 항목을 사본에도 적는다(pull 이 보존한다).
+    if (!byHost) {
+      try {
+        const [AG, { resolveVmCreds }] = await Promise.all([import('../central/agentGpuGuestConfig.js'), import('../gpu/settings.js')]);
+        if (!AG.gpuGuestConfigLoadError()) {
+          const vmId = key.slice(3);
+          for (const a of AG.listAssignedGpuGuestAgents()) {
+            const copy = AG.getAssignedGpuGuest(a.agent);
+            if (!copy?.vcenters?.[row.vcenterId]) continue;
+            const c = resolveVmCreds(copy, row.vcenterId, vmId, row.family === 'windows');
+            if (!c || (row.family === 'windows' && c.source === 'vc') || lc(c.username) !== lc(account)) continue;
+            queueEdgeGuestVm(AG, a.agent, row.vcenterId, vmId, { username: c.username, password: newValue }); updated.push('gpu-guest-edge');
+          }
+        }
+      } catch (e) { fail('gpu-guest-edge', e); }
+    }
   } else if (key.startsWith('bm:') || (byHost && key.startsWith('x:'))) {
     try {
       const { listBmServersRaw, saveBmServer, inheritActive, registryWriteRefusal } = await import('../bmstor/registry.js');
@@ -216,12 +274,18 @@ export function sharedVerdict(userKeys, fpOf, { single = false } = {}) {
  * @returns {Promise<{ran:boolean, why?:string, accounts:{updated:number, stale:number, failed:number}, scanRanges:{updated:number, stale:number, failed:number}, errors:string[]}>}
  */
 export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
-  const out = { ran: false, accounts: { updated: 0, stale: 0, failed: 0 }, scanRanges: { updated: 0, stale: 0, failed: 0 }, errors: [] };
+  const tally = () => ({ updated: 0, stale: 0, failed: 0 });
+  let noted = '';
+  const out = { ran: false, accounts: tally(), scanRanges: tally(), guestShared: tally(), guestScans: tally(), idracAccounts: tally(), errors: [] };
   try {
     const [{ opRow }, L, { pwDb }] = await Promise.all([import('./ops.js'), import('./ledger.js'), import('./db.js')]);
     const op = await opRow(opId);
     if (op.cfg?.settings?.credSync === false) return { ...out, why: 'disabled' };
     out.ran = true;
+    noted = `shared:${op.id}`; noteRunStart(noted, 'shared');
+    flushEdgeGuestCopies();   // N1: 모아 둔 VM 전용 항목을 먼저 쓴다(아래 판정이 최신 사본을 본다)
+    if (op.kind === 'os' && edgeFlushFailed) { edgeFlushFailed = 0;   // 3회차 L1: 게스트 계정을 다루는 OS 회차의 요약에만 싣는다
+      out.errors.push('edge-copy-failed'); }   // 반증 C6: 여러 저장소를 쓰는 동안 업그레이드 재시작이 끼어들지 않게(끝에서 반드시 지운다)
     const single = op.cfg?.method === 'single';
     const db = await pwDb();
     // 이 회차가 검증했고 지금도 원장의 현재 값인 (서버, 계정) — 대상 수만큼 SQL 을 돌리지 않는다(한 문장)
@@ -232,6 +296,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     }
     if (!verified.size) return out;
     const memo = new Map();
+    const pause = createYielder();
     const valueOf = async (key, acct) => {   // 값은 이 함수 안에서만 — 밖으로는 지문과(갱신할 때) 값 하나만 나간다
       const name = verified.get(key)?.get(lc(acct));
       if (!name) return null;
@@ -240,8 +305,15 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
       return memo.get(id);
     };
     const judge = async (keys, acct) => {
+      // v3.95: 쓰는 대상이 수천(VM)일 수 있다 — 전부 검증된 것이 아니면 값을 다 풀지 않는다(하나라도 읽히면 낡음 · 판정은 sharedVerdict 와 같다)
+      const mine = keys.filter((k) => verified.get(k)?.has(lc(acct)));
+      if (!mine.length) return { verdict: 'none', value: null };
+      if (!single || mine.length < keys.length) {
+        for (const k of mine) if (await valueOf(k, acct)) return { verdict: 'stale', value: null };
+        return { verdict: 'none', value: null };
+      }
       const got = new Map();
-      for (const k of keys) got.set(k, verified.has(k) ? await valueOf(k, acct) : null);
+      for (const k of keys) { got.set(k, verified.has(k) ? await valueOf(k, acct) : null); await pause(); }   // 반증 C7(실측 8,000대 207ms 동안 타이머가 한 번도 못 돌았다): 시간 기준 양보
       const verdict = sharedVerdict(keys, (k) => got.get(k)?.fp || null, { single });
       return { verdict, value: verdict === 'update' ? got.get(keys[0]).value : null };
     };
@@ -274,6 +346,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           if (r?.ok) out.accounts.updated += 1; else { out.accounts.failed += 1; out.accounts.stale += 1; }
         }
       }
+      await syncGuestShared({ D, out, judge, touched: await touchedVcenters(db, op.id, verified) });
     } else if (op.kind === 'idrac') {
       const D = _deps || {};
       const [SR, R] = await Promise.all([D.scanRanges || import('../idrac/scanRanges.js'), D.idrac || import('../idrac/registry.js')]);
@@ -295,12 +368,142 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           try { r = SR.saveScanRanges({ id: e.id, datacenterId: e.datacenterId, password: value }); } catch { r = { ok: false }; }
           if (r?.ok && !(r.droppedSecrets || []).length) out.scanRanges.updated += 1; else { out.scanRanges.failed += 1; out.scanRanges.stale += 1; }
         }
+        // v3.95: iDRAC 공통 계정(온보딩이 장비 항목에 **복사**해 쓰는 계정 — keyStore kind 'idrac'). 쓰는 대상 = 사본 기록(copies) 중 지금 등록부에 있는 Dell 장비.
+        //   사본 기록은 추가만 된다 — 지금 그 장비에 저장된 계정 이름이 다르면(사람이 바꿨다) 이 값으로 검증된 것이 아니다(검증 안 됨으로 본다).
+        const KS = D.keyStore || await import('../bmusage/onboard/keyStore.js');
+        if (KS.keyStoreLoadError?.()) out.errors.push('registry-unreadable');
+        else {
+          const byId = new Map(devices.map((s) => [String(s.id), s]));
+          for (const acc of KS.listAccountsRaw()) {
+            if (!acc || acc.kind !== 'idrac' || !acc.username || !acc.password) continue;
+            const mine = [...new Set((acc.copies || []).map(String))].map((id) => byId.get(id)).filter((s) => s && !R.isHpeEntry(s));
+            if (!mine.length) continue;
+            const keys = mine.map((s) => (lc(s.username) === lc(acc.username) ? `idrac:${s.id}` : `idrac-other:${s.id}`));
+            const { verdict, value } = await judge(keys, acc.username);
+            if (verdict === 'none') continue;
+            if (verdict === 'stale') { out.idracAccounts.stale += 1; continue; }
+            let r;
+            try { r = saveIdracCommonAccount(KS, acc, value, by); } catch { r = { ok: false }; }
+            if (r?.ok && !(r.droppedSecrets || []).length) out.idracAccounts.updated += 1; else { out.idracAccounts.failed += 1; out.idracAccounts.stale += 1; }
+          }
+        }
       }
     }
   } catch (e) {
     out.errors.push(String(e?.code || 'internal').slice(0, 40));
-  }
+  } finally { if (noted) noteRunEnd(noted); }
   return out;
+}
+
+/**
+ * iDRAC 공통 계정의 저장 — **iDRAC 계정만**. OS 공통 계정은 이 길로 쓰지 않는다(서버 접속 화면과 같은 길 saveAccountChecked — 먼저 로그인 · 승인 · 판 규칙).
+ * iDRAC 계정은 그 길이 받지 않고(연결 시험이 없는 복사 방식) 사본(장비 항목)은 검증될 때 이미 갱신됐다.
+ */
+function saveIdracCommonAccount(KS, acc, value, by) {
+  if (!acc || acc.kind !== 'idrac') return { ok: false, code: 'not-idrac' };
+  return KS.saveAccount({ id: acc.id, password: value }, { by });
+}
+
+/** 게스트 도구(GPU · OS 판별 · 조사 …)가 Windows 로 보는 규칙 그대로 — 그 도구들이 이 값을 쓰므로 같은 판정이어야 한다. */
+const guestIsWindows = (v) => /windows/i.test(String(v?.guestOS || '').slice(0, 200));
+
+/**
+ * v3.95 — OS 회차: 게스트 공용 계정(GPU 게스트 설정의 vCenter 공용 Linux · Windows 계정 — 중앙 자기 설정 + 엣지별 배포 사본)과
+ * 게스트 조사 작업에 직접 저장한 계정. 규칙은 다른 공통 값과 같다(쓰는 VM 이 **전부** 같은 새 값으로 검증됐을 때만).
+ *  · 쓰는 VM = 그 vCenter 의 템플릿 · 시스템 VM(vCLS)이 아닌 VM 중 그 OS 쪽 전부 — **꺼진 VM 도 센다**(켜지면 이 값으로 로그인한다. 옛 값인 채로 공용 값을 바꾸면
+ *    그 VM 의 거부가 vCenter 공용 계정 정지로 번진다). VM 별 계정이 있는 VM 은 그 계정 이름이 공용과 같을 때만 센다(자동 갱신이 만든 VM 전용 항목이 그렇다).
+ *  · 갱신한 뒤, 공용과 이름 · 값이 같아진 VM 전용 항목은 지운다(뒤에 공용 값을 고치면 그 VM 에도 닿게 — 비밀번호 없는 계정 표지가 있는 항목은 그대로).
+ *  · 엣지 위임 vCenter 의 실제 값은 엣지에 있고 원본은 중앙의 배포 사본이다 — 사본을 고치면 엣지가 끌어간다(엣지 로컬만 고치면 다음 배포가 되돌린다).
+ */
+async function syncGuestShared({ D, out, judge, touched }) {
+  let byVc = null; let vcBad = null;
+  const vmsOf = async (vcId) => {
+    if (!byVc) {
+      byVc = new Map();
+      const snap = (D.store || (await import('../store.js')).store).get() || {};
+      // 반증 C3: 닿지 않는 · 점검 중 · 오래된 스냅샷의 vCenter 는 새 VM 이 빠져 있을 수 있다 — 그 목록으로 '전부 검증됨' 을 말하지 않는다
+      vcBad = new Set((snap.vcenters || []).filter((v) => v && (v.status === 'unreachable' || v.status === 'maintenance' || v.stale === true)).map((v) => String(v.id)));
+      const isSystemVm = D.isSystemVm || (await import('../ossec/acctGate.js')).isSystemVm;
+      for (const v of snap.vms || []) {
+        if (!v || v.template || isSystemVm(v)) continue;
+        if (!byVc.has(v.vcenterId)) byVc.set(v.vcenterId, []);
+        byVc.get(v.vcenterId).push(v);
+      }
+    }
+    return byVc.get(vcId) || [];
+  };
+  // 쓰는 VM 을 믿고 셀 수 있는가 — 못 세면(스냅샷에 그 vCenter 의 VM 이 없다 · 오래됐다) 이 회차가 그 vCenter 의 VM 을 검증했을 때 '확인 못 함' 으로 남긴다(조용히 건너뛰지 않는다)
+  const unsure = new Set();
+  // 반증 2회차 N2: '그 OS 의 VM 이 원래 없다 · 전부 다른 전용 계정이다'(users 0 · all > 0)는 못 센 것이 아니다 — 표지 없이 건너뛴다
+  const countable = (vcId, users, all) => {
+    const bad = vcBad.has(String(vcId)) || !all.length;
+    if (!bad) return users.length > 0;
+    if (touched(vcId)) unsure.add(String(vcId));
+    return false;
+  };
+  try {
+    const G = D.gpu || await import('../gpu/settings.js');
+    const AG = D.agentGpu || await import('../central/agentGpuGuestConfig.js');
+    const stores = [];
+    if (G.gpuGuestSettingsLoadError?.()) out.errors.push('registry-unreadable');
+    else stores.push({ s: G.loadGpuGuestSettings(), reload: () => G.loadGpuGuestSettings(), save: (p) => G.saveGpuGuestSettings(p) });
+    const ae = AG.gpuGuestConfigLoadError?.();
+    if (ae) out.errors.push('registry-unreadable');
+    else for (const a of AG.listAssignedGpuGuestAgents()) { const s = AG.getAssignedGpuGuest(a.agent); if (s) stores.push({ s, reload: () => AG.getAssignedGpuGuest(a.agent), save: (p) => AG.setAssignedGpuGuest(a.agent, p) }); }
+    for (const st of stores) {
+      for (const [vcId, vc] of Object.entries(st.s?.vcenters || {})) {
+        if (!vc || typeof vc !== 'object') continue;
+        const all = await vmsOf(vcId);
+        for (const slot of [{ user: 'username', pw: 'password', win: false }, { user: 'winUsername', pw: 'winPassword', win: true }]) {
+          const name = String(vc[slot.user] || '');
+          if (!name || !vc[slot.pw]) continue;
+          // Windows 공용 계정이 없으면 Windows VM 은 공용 계정을 쓰지 않는다(acctGate guestCredsOf) — Linux 공용의 쓰는 대상은 언제나 Windows 가 아닌 VM 이다
+          const users = all.filter((v) => guestIsWindows(v) === slot.win).filter((v) => { const per = (vc.vms || {})[v.id]; return !per?.username || lc(per.username) === lc(name); });
+          if (!countable(vcId, users, all)) continue;
+          const { verdict, value } = await judge(users.map((v) => `vm:${v.id}`), name);
+          if (verdict === 'none') continue;
+          if (verdict === 'stale') { out.guestShared.stale += 1; continue; }
+          // 반증 2회차 S-2: 판정이 양보하는 사이 그 칸이 바뀌었으면(계정 이름 · 값) 쓰지 않는다 — 패치는 이름을 보내지 않아 새 값이 바뀐 계정에 적힌다
+          let cur = null; try { cur = (st.reload ? st.reload() : st.s)?.vcenters?.[vcId] || null; } catch { cur = null; }
+          if (!cur || cur[slot.user] !== vc[slot.user] || cur[slot.pw] !== vc[slot.pw]) { out.guestShared.stale += 1; continue; }
+          const drop = {};
+          // 반증 C2: 이 순간 쓰는 VM 은 전부 이 값으로 검증됐다 — 공용과 이름이 같은 VM 전용 항목은 **값과 무관하게** 지운다(옛 값이 남은 항목이 공용 값을 가리지 않게).
+          //   지울 목록은 방금 다시 읽은 것에서 만든다(이름 대조는 이 모듈의 다른 곳과 같이 대소문자 무시).
+          for (const v of users) { const per = (cur.vms || {})[v.id]; if (per?.username && !per.passwordless && lc(per.username) === lc(name)) drop[v.id] = null; }
+          let ok = false;
+          try { st.save({ vcenters: { [vcId]: { [slot.pw]: value, ...(Object.keys(drop).length ? { vms: drop } : {}) } } }); ok = true; } catch { ok = false; }
+          if (ok) out.guestShared.updated += 1; else { out.guestShared.failed += 1; out.guestShared.stale += 1; }
+        }
+      }
+    }
+  } catch { out.errors.push('internal'); }
+  try {
+    const GS = D.guestScans || await import('../security/guestScanScheduler.js');
+    if (GS.guestScansReadError?.() || GS.guestScansUndecryptable?.()) out.errors.push('registry-unreadable');
+    else {
+      for (const j of GS.guestScanCredJobs()) {
+        const all = await vmsOf(j.vcenterId);
+        let users = all;
+        if (j.os === 'linux') users = users.filter((v) => !guestIsWindows(v));
+        else if (j.os === 'windows') users = users.filter((v) => guestIsWindows(v));
+        if (!countable(j.vcenterId, users, all)) continue;
+        const { verdict, value } = await judge(users.map((v) => `vm:${v.id}`), j.guestUser);
+        if (verdict === 'none') continue;
+        if (verdict === 'stale') { out.guestScans.stale += 1; continue; }
+        let r;
+        try { r = GS.setGuestScanPassword(j.id, j.guestUser, value); } catch { r = { ok: false }; }
+        if (r?.ok) out.guestScans.updated += 1; else { out.guestScans.failed += 1; out.guestScans.stale += 1; }
+      }
+    }
+  } catch { out.errors.push('internal'); }
+  if (unsure.size) out.errors.push('inventory-unavailable');
+}
+
+/** 이 회차가 VM 을 검증한 vCenter — 대상 행의 vcenterId 로 센다(반증 2회차 N2-b: vCenter id 에 콜론이 있을 수 있어 키 접두로 가르면 'vc' 와 'vc:x' 가 섞인다). 한 문장. */
+async function touchedVcenters(db, opId, verified) {
+  const set = new Set();
+  for (const r of db.all("SELECT key, corp FROM op_targets WHERE op_id = ? AND key LIKE 'vm:%'", opId)) if (r.corp && verified.has(r.key)) set.add(String(r.corp));   // VM 행의 corp = vcenterId
+  return (vcId) => set.has(String(vcId));
 }
 
 /** 요약 → 감사 · 응답용 한 줄(값 없음). 건드린 것이 없으면 ''. */
@@ -309,6 +512,10 @@ export function sharedSyncNote(r) {
   const a = r.accounts; const s = r.scanRanges; const parts = [];
   if (a.updated || a.stale || a.failed) parts.push(`공통 계정 — 갱신 ${a.updated} · 낡음 ${a.stale}${a.failed ? ` · 실패 ${a.failed}` : ''}`);
   if (s.updated || s.stale || s.failed) parts.push(`iDRAC 스캔 대역 계정 — 갱신 ${s.updated} · 낡음 ${s.stale}${s.failed ? ` · 실패 ${s.failed}` : ''}`);
-  if (r.errors.length) parts.push('등록부를 읽지 못해 일부를 확인하지 못함');
+  for (const [k, label] of [['guestShared', '게스트 공용 계정'], ['guestScans', '게스트 조사 작업 계정'], ['idracAccounts', 'iDRAC 공통 계정']]) {
+    const x = r[k];
+    if (x && (x.updated || x.stale || x.failed)) parts.push(`${label} — 갱신 ${x.updated} · 낡음 ${x.stale}${x.failed ? ` · 실패 ${x.failed}` : ''}`);
+  }
+  if (r.errors.length) parts.push(r.errors.every((e) => e === 'inventory-unavailable') ? 'vCenter 인벤토리가 없거나 오래돼 게스트 계정 일부를 확인하지 못함' : r.errors.every((e) => e === 'edge-copy-failed') ? '엣지 배포 사본의 게스트 계정 항목 일부를 쓰지 못함' : '등록부 · 인벤토리를 읽지 못해 일부를 확인하지 못함');
   return parts.join(' · ');
 }

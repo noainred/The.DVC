@@ -6,7 +6,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { AD_LABEL, CHANNEL_LABEL, OP_KINDS, execLabel, fmtTs, parseExtraLines, rowStatus } from './pwText.js';
+import { AD_LABEL, ALT_HELP, ALT_LABEL, CHANNEL_LABEL, altTone, OP_KINDS, execLabel, fmtTs, parseExtraLines, rowStatus } from './pwText.js';
 import { ActMsg, Badge, Kpi, Note, OtpField, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
@@ -35,7 +35,7 @@ export default function PwTargets({ status, onNew }) {
   const act = useAct();
 
   const facets = useMemo(() => facetState({
-    rows: (data?.rows || []).filter((r) => (only === 'nochannel' ? r.channel === 'none' : only === 'ok' ? r.channel !== 'none' : only === 'joined' ? r.ad === 'joined' : only === 'unjoined' ? r.ad === 'unjoined' : true)).map((r) => ({ ...r, datacenterId: r.corpName })),
+    rows: (data?.rows || []).filter((r) => (only === 'nochannel' ? r.channel === 'none' : only === 'ok' ? r.channel !== 'none' : only === 'joined' ? r.ad === 'joined' : only === 'unjoined' ? r.ad === 'unjoined' : only === 'noalt' ? (r.channel !== 'none' && r.alt === 'none') : true)).map((r) => ({ ...r, datacenterId: r.corpName })),
     dcSel, typeSel, query: q, dcName: (x) => (x ? String(x) : '(법인 미지정)'), typeLabel: (t) => labels.kind[t] || t,
     hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], r.noChannelText, r.vmFolder, r.adDc],
   }), [data, only, dcSel, typeSel, q, labels]);
@@ -67,6 +67,7 @@ export default function PwTargets({ status, onNew }) {
         <Kpi label="통로 없음" value={n((r) => r.channel === 'none').toLocaleString()} tone="amber" onClick={() => setOnly(only === 'nochannel' ? '' : 'nochannel')} on={only === 'nochannel'} />
         {kind === 'os' ? <Kpi label="AD 가입" value={n((r) => r.ad === 'joined').toLocaleString()} onClick={() => setOnly(only === 'joined' ? '' : 'joined')} on={only === 'joined'} /> : null}
         {kind === 'os' ? <Kpi label="AD 미가입" value={n((r) => r.ad === 'unjoined').toLocaleString()} onClick={() => setOnly(only === 'unjoined' ? '' : 'unjoined')} on={only === 'unjoined'} /> : null}
+        {kind !== 'idrac' ? <Kpi label="다른 경로 못 찾음" value={n((r) => r.channel !== 'none' && r.alt === 'none').toLocaleString()} tone="amber" meta="잠기면 현장 접근이 필요할 수 있습니다" onClick={() => setOnly(only === 'noalt' ? '' : 'noalt')} on={only === 'noalt'} /> : null}
         {kind === 'os' ? <Kpi label="AD 모름" value={n((r) => r.ad === 'unknown').toLocaleString()} meta="AD 연결에서 목록을 읽으면 채워집니다" /> : null}
       </div>
       <div style={boxStyle}>
@@ -78,8 +79,8 @@ export default function PwTargets({ status, onNew }) {
           <button type="button" className="btn" disabled={!picked.size} onClick={() => setPicked(new Set())}>고르기 비우기</button>
           <ActMsg msg={act.msg} />
         </div>
-        <STable minWidth={1040} limit={SHOW_LIMIT}>
-          <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>통로</th><th>AD</th><th>실행 위치</th><th>비밀번호 상태</th><th>마지막 변경</th><th data-nosort="">종류 지정</th></tr></thead>
+        <STable minWidth={1140} limit={SHOW_LIMIT}>
+          <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>통로</th><th>AD</th><th>실행 위치</th><th>비밀번호 상태</th><th title={ALT_HELP}>다른 경로</th><th>마지막 변경</th><th data-nosort="">종류 지정</th></tr></thead>
           <tbody>
             {facets.shown.map((r) => {
               const st = rowStatus(r, labels.state);
@@ -87,10 +88,11 @@ export default function PwTargets({ status, onNew }) {
                 <tr key={r.key}>
                   <td><input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /></td>
                   <td style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}</td>
-                  <td style={{ maxWidth: 240, overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
+                  <td style={{ maxWidth: 190, overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
                   <td>{AD_LABEL[r.ad] || '모름'}{r.adDc ? ' · DC' : ''}{r.laps ? ' · LAPS' : ''}</td>
                   <td>{execLabel(r.exec)}</td>
                   <td data-sort={st.k}><Badge tone={st.tone}>{st.label}</Badge></td>
+                  <td data-sort={r.alt || ''}>{r.alt ? <Badge tone={altTone(r.alt)}>{ALT_LABEL[r.alt] || r.alt}</Badge> : '—'}</td>
                   <td data-sort={r.ledger?.changedAt ?? ''}>{fmtTs(r.ledger?.changedAt)}</td>
                   <td>{/unknown$/.test(r.kind) ? (
                     <span style={rowStyle}>

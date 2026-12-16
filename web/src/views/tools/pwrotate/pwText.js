@@ -16,6 +16,10 @@ export const SINGLE_SCOPE_LABEL = { corp: '법인마다 다른 값', kind: '서�
 export const LEDGER_PHASE = { none: '기록 없음', planned: '변경 예정', sent: '보냄 · 결과 모름', check: '확인 필요', verified: '검증됨' };
 export const AD_LABEL = { joined: '가입', unjoined: '미가입', unknown: '모름' };
 export const CHANNEL_LABEL = { guest: 'VM 게스트 작업', ssh: 'SSH', winrm: 'WinRM', esxi: 'vCenter 경유', idrac: 'Redfish' };
+/** 다른 접근 경로(잠겼을 때 들어갈 길) — 서버가 준 코드 → 글. none 은 '없다' 가 아니라 포탈 등록부에서 찾지 못했다는 뜻이다. */
+export const ALT_LABEL = { 'vc-console': 'vCenter 콘솔', idrac: '등록된 iDRAC', none: '찾지 못함', unknown: '확인 못 함' };
+export const altTone = (alt) => (alt === 'none' ? 'amber' : alt === 'vc-console' || alt === 'idrac' ? 'green' : 'gray');
+export const ALT_HELP = '비밀번호를 바꾸다 잠겼을 때 들어갈 다른 길입니다 — VM 은 vCenter 콘솔, 물리 서버 · ESXi 는 포탈에 등록된 iDRAC 입니다. ‘찾지 못함’ 은 포탈 등록부에 이름이 맞는 iDRAC 이 없다는 뜻이고(장비에 iDRAC 이 없다는 뜻이 아닙니다), iDRAC 은 등록 여부만 봅니다(가상 콘솔이 실제로 열리는지는 확인하지 않습니다). 표시일 뿐 변경을 막지 않습니다.';
 export const EXEC_LABEL = { local: '중앙', none: '담당 없음', conflict: '담당 충돌' };
 
 const TONE = {

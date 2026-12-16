@@ -582,7 +582,10 @@ test('B11 공통 계정 — 그 계정을 쓰는 서버가 전부 같은 값으�
   fs.rmSync(path.join(tmp, 'pwrotate-settings.json'), { force: true });
   // 쓰기는 서버 접속 화면과 같은 길(공통 계정 저장소를 직접 쓰지 않는다 — 승인 · 표지 · 판 규칙을 그 길이 지킨다)
   const src = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate/credsync.js'), 'utf8'));
-  assert.match(src, /saveAccountChecked/); assert.equal(/KS\.saveAccount\(|setBmServerCredRef|setBmServerInherit/.test(src), false);
+  assert.match(src, /saveAccountChecked/); assert.equal(/setBmServerCredRef|setBmServerInherit/.test(src), false);
+  // v3.95: 공통 계정 저장소 직접 쓰기는 iDRAC 계정 전용 함수 한 곳뿐이고, 그 함수는 종류를 먼저 본다(OS 계정은 거절)
+  assert.equal((src.match(/KS\.saveAccount\(/g) || []).length, 1);
+  assert.match(src, /function saveIdracCommonAccount\(KS, acc, value, by\) \{\s*if \(!acc \|\| acc\.kind !== 'idrac'\) return \{ ok: false, code: 'not-idrac' \};\s*return KS\.saveAccount\(/);
 });
 
 test('B12 iDRAC 스캔 대역 계정 — 그 대역이 등록한 장비가 전부 같은 값으로 검증됐을 때만 갱신(대역 · 계정은 그대로 — 실행 이력이 남는 저장)', async () => {

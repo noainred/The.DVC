@@ -38,6 +38,7 @@ import { runningVeeamWork } from '../veeam/run/inflight.js';   // 전체 점검 
 import { runningAuditWork } from '../focusmon/audit/inflight.js';   // 전체 점검 50회차 R3: 집중 모니터링 root 작업도 기다린다(읽기만)
 import { runningBareosWork } from '../bareos/inflight.js';   // v2.825.1(G15): 엣지 대행 작업·늦은 회신·자동 설정도 기다린다(재시작하면 결과를 잃는다 · 읽기만)
 import { runnerStatus as ossecRunnerStatus } from '../ossec/runner.js';   // 반증 10회차 S10-2(계약 C2): 도는 OS 보안 점검 회차도 기다린다(읽기만)
+import { runningPwrotateWork } from '../pwrotate/inflight.js';   // v3.95: 도는 비밀번호 변경 회차 · 엣지 대행 묶음도 기다린다(읽기만)
 import { poolSettled } from '../util/pool.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { localStamp } from '../util/dayKey.js';       // v2.740(B-08): 사람이 읽는 시각은 포탈 시각
@@ -97,6 +98,10 @@ function veeamWork() {
 function focusMonWork() {
   try { return runningAuditWork(); } catch { return []; }
 }
+/** v3.95: 도는 비밀번호 변경 회차(중앙) · 엣지 대행 묶음(pwrotate/inflight.js). 상한은 스캔과 같다 — 넘기면 적용되고 회차는 멈춤으로 남는다(runner.recover). */
+function pwrotateWork() {
+  try { return runningPwrotateWork(); } catch { return []; }
+}
 /**
  * 반증 10회차 S10-2 · R-D3(계약 C2): 도는 **OS 보안 점검 회차**(ossec/runner.js — 메모리에만 있고 이어 받는 경로가 없다). 주 1회 회차는 대상이 많으면 오래 돌고,
  *   재시작이 오면 그 자리에서 끝나 남은 대상이 다음 주까지 남았다(주기 회차는 이제 따라잡기 창 안이면 한 번 더 돌지만 — config.js scheduleDue — 끊기지 않는 것이 먼저).
@@ -124,11 +129,11 @@ const queuedLabel = (x) => `'지금 수집' 대기 ${x.label || x.key || x.kind}
  * 재시작 뒤 같은 작업에 다시 붙는 스캔(resumable)과 기록이 남은 대기 요청은 뺀다(v2.741 TIMING-03 · v2.742 RECENT-02).
  */
 export function restartBlockers({ all = runningScans(), queued = queuedScans() } = {}) {
-  return [...all.filter((x) => !x.resumable), ...queued.filter((x) => !x.resumable).map((x) => ({ ...x, label: queuedLabel(x) })), ...runningVmClones(), ...runningBulkDeploys(), ...runningOssecRuns(), ...bareosWork(), ...veeamWork(), ...focusMonWork()];
+  return [...all.filter((x) => !x.resumable), ...queued.filter((x) => !x.resumable).map((x) => ({ ...x, label: queuedLabel(x) })), ...runningVmClones(), ...runningBulkDeploys(), ...runningOssecRuns(), ...pwrotateWork(), ...bareosWork(), ...veeamWork(), ...focusMonWork()];
 }
 
 /** 상한을 넘겨 적용할 때 — 스캔은 자동 재개가 잇고(resumeOutlookText), VM 복제·대량 배포·기록 못 한 대기 요청은 잇지 않는다(조용히 '재개된다' 고 말하지 않는다). */
-const NON_SCAN_KINDS = new Set(['vm-clone', 'bulk-deploy', 'bareos', 'veeam', 'focusmon', 'ossec']);
+const NON_SCAN_KINDS = new Set(['vm-clone', 'bulk-deploy', 'bareos', 'veeam', 'focusmon', 'ossec', 'pwrotate']);
 const scansOnly = (list) => (Array.isArray(list) ? list : []).filter((x) => !NON_SCAN_KINDS.has(x.kind) && !x.queued);
 function cloneOutlookText(blocking) {
   const list = Array.isArray(blocking) ? blocking : [];
@@ -138,8 +143,10 @@ function cloneOutlookText(blocking) {
   const vm = list.filter((x) => x.kind === 'veeam').length;
   const fm = list.filter((x) => x.kind === 'focusmon').length;
   const os = list.filter((x) => x.kind === 'ossec').length;
+  const pw = list.filter((x) => x.kind === 'pwrotate').length;
   const q = queuedEntries(list).length;
   return joinOutlook(
+    pw ? `비밀번호 변경 작업 ${pw}건은 중간에 끊깁니다 — 회차는 멈춤으로 남고, 보내던 서버는 ‘결과 모름’ 이 됩니다. 비밀번호 변경 화면에서 이어 하기를 누르면 검증부터 합니다(다시 보내지 않습니다)` : '',
     os ? `OS 보안 점검 회차 ${os}건은 중간에 끊깁니다 — 주기 회차는 따라잡기 창 안이면 한 번 더 돌고, 지금 점검은 다시 누르세요` : '',
     fm ? `집중 모니터링 디스크 점검 · 자동 설치 · 접속 준비 ${fm}건은 결과를 받지 못합니다 — 그 서버의 디스크 점검 · 준비 화면에서 다시 실행하세요` : '',   // 51회차 #9
     b ? `Bareos 작업 ${b}건은 결과를 받지 못합니다 — 백업 대상·Director(자동 설정은 그 서버의 설정 파일)를 확인하세요` : '',
