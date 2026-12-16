@@ -310,3 +310,40 @@ test('대상이 한 쪽(5,000)을 넘어도 전부 본다 · 표지 표를 만�
   assert.match(d, /try \{ conn\.exec\('CREATE TABLE IF NOT EXISTS fm_meta \(k TEXT PRIMARY KEY, v TEXT NOT NULL\)'\); \} catch \{/, '표지 표는 따로 만든다 — 못 만들어도 DB 는 연다');
   assert.ok(!/CREATE INDEX IF NOT EXISTS idx_fm_event_at ON fm_event\(at\);\s*CREATE TABLE IF NOT EXISTS fm_meta/.test(d), '본 표 문장에 섞지 않는다');
 });
+
+test('요약이 하나도 없는 DB 에서 시작해도 표지는 찾기를 시작한 시간을 넘지 않는다(그 뒤 생긴 요약은 다음 기동이 찾는다)', async () => {
+  const fs2 = await import('node:fs'); const os2 = await import('node:os'); const path2 = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const dir = fs2.mkdtempSync(path2.join(os2.tmpdir(), 'fmcatch-empty-'));
+  const src = new URL('../src/focusmon/', import.meta.url).href;
+  // 별도 프로세스(빈 DB): 찾기(요약 없음 → 곧바로 끝) → 2시간 뒤 요약이 쓰이고 할 일로 적힘 → 1시간 요약을 쓰기 전에 끝남 → 다시 뜬 프로세스가 찾아 쓴다
+  const code = `
+    process.env.CONFIG_DIR = ${JSON.stringify(dir)};
+    const db = await import(${JSON.stringify(`${src}db.js`)}); const r = await import(${JSON.stringify(`${src}rollup.js`)});
+    const C = await import(${JSON.stringify(`${src}codec.js`)}); const S = await import(${JSON.stringify(`${src}summary.js`)});
+    const H = Math.floor(Date.now() / 3_600_000) * 60; const run = process.argv.at(-1);   // -e 로 돌리면 인자는 argv[1] 이다
+    const blk = (m) => { const b = C.newBlock(m); C.appendToBlock(b, m * 60_000 + 1000, new Map([['s.cpu', 5], ['c.pct', 5]]), null); return b; };
+    if (run === '1') {
+      r._resetForTest({ keepProgress: true });
+      await db.available();
+      const n0 = await r.seedDirty(H * 60_000 + 60_000, 1000);
+      const m0 = await db.getMeta('s60');
+      await db.writeBlocks([{ kind: 's1', target: 'x', minute: H + 70, data: S.encodeSum(S.summarizeBlock(blk(H + 70))) }]);
+      r.markDirty('x', H + 70); await r.flushProgress(); await r.saveProgressNow();
+      console.log(JSON.stringify({ n0, m0: Number(m0), m1: Number(await db.getMeta('s60')), H }));
+    } else {
+      r._resetForTest({ keepProgress: true });
+      const now = (H + 200) * 60_000;
+      for (let i = 0; i < 200 && !r.backfillState().seedDone; i++) await r.seedDirty(now, 1000);
+      for (let i = 0; i < 20; i++) await r.rollupTick(now, 1000, 5000);
+      console.log(JSON.stringify({ hours: (await db.readSum60('x', H / 60, H / 60 + 3, 10)).map((q) => q.hour - H / 60) }));
+    }`;
+  const runIt = (n) => { const r = spawnSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e', code, n], { encoding: 'utf8', timeout: 60_000 }); assert.equal(r.status, 0, r.stderr.slice(0, 500)); return JSON.parse(r.stdout.trim().split('\n').pop()); };
+  try {
+    const a = runIt('1');
+    assert.equal(a.n0, 0);
+    assert.equal(a.m0, a.H, '요약이 없어도 표지 = 찾기를 시작한 시간의 시작');
+    assert.equal(a.m1, a.H, '그 뒤 생긴 요약의 할 일이 있어도 표지는 그 시간을 넘지 않는다');
+    assert.deepEqual(runIt('2').hours, [1], '다음 기동이 그 시간의 1시간 요약을 만든다');
+  } finally { fs2.rmSync(dir, { recursive: true, force: true }); }
+});

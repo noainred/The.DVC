@@ -654,7 +654,7 @@ test('⑦ 재검토 N3 — 요약이 없으면 할 일 찾기를 끝낸다', asy
   assert.match(out.stdout, /\{"n":0\}/);
   // 끝났는지 — 원본 코드: null 이면 seed.done = true (소스 확인 — 같은 프로세스의 상태를 들여다볼 출입구가 없다)
   const src = fs.readFileSync(new URL('../src/focusmon/rollup.js', import.meta.url), 'utf8');
-  assert.match(src, /if \(o == null\) \{ seed\.done = true; return 0; \}/);
+  assert.match(src, /if \(o == null\) \{ seed\.cursor = cur; seed\.done = true; await saveS60\(true\); return 0; \}/);
 });
 
 test('⑦ 재검토 F8 나머지 — 긴 구간 비교 · CSV 의 시각 축은 기억한 칸의 기준', async () => {

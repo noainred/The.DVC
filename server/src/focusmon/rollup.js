@@ -163,10 +163,11 @@ export async function seedDirty(now = Date.now(), sliceMs = BACKFILL_SLICE_MS) {
     const cur = Math.floor(now / 3_600_000) * 60;
     const o = await db.oldestSumMinute();
     // 요약이 하나도 없으면 찾을 것이 없다 — 끝(반증 재검토 N3: 요약이 없는 노드에서 타이머가 영구히 500ms 로 돌았다 · 새 요약은 기록기가 할 일로 적는다)
-    if (o == null) { seed.done = true; return 0; }
+    meta.bootHour = cur;
+    // 찾을 것이 없어도 '찾기를 시작한 시간' 은 굳힌다 — 이 뒤에 생기는 요약의 할 일은 메모리에만 있으므로 표지는 여기를 넘지 않아야 한다.
+    if (o == null) { seed.cursor = cur; seed.done = true; await saveS60(true); return 0; }
     const saved = meta.ignoreSaved ? null : numOr(await db.getMeta('s60'));
     const first = Math.floor(o / 60) * 60;
-    meta.bootHour = cur;
     meta.s60Last = saved;
     seed.cursor = saved != null && saved > first && saved <= cur ? Math.floor(saved / 60) * 60 : first;
     await saveS60(true);   // 기동 직후에 적힌 할 일(늦게 온 표본)이 표지보다 앞이면 여기서 되돌린다
