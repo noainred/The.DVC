@@ -15,7 +15,7 @@ import { pwDb, jparse } from './db.js';
 import { opRow, setOp, openCandidates, buildTargetInput, pickWave, stageTally, nextStageOf, approvalDigest, opError, APPROVAL_TTL_MS } from './ops.js';
 import { runBatch } from './exec.js';
 import { runTarget } from './engine.js';
-import { sanitizeResults } from './sanitize.js';
+import { sanitizeResults, credSyncNote } from './sanitize.js';
 import { enqueueEdgeJob } from './edgeOps.js';
 import { planPasswords, ISSUE_TEXT } from './policy.js';
 import { ATTENTION, TERMINAL } from './classify.js';
@@ -230,7 +230,9 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
       if (mode === 'change') for (const x of send) { for (const a of Object.keys(x.input.plan)) await L.markSent(op.id, x.t.key, a); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, x.t.key); }
       const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, want: input.want, opts: input.opts, budgetHit: input.budgetHit, done: input.done }));
       const secret = { targets: Object.fromEntries(send.map(({ input }) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via }])) };
-      const r = await enqueueEdgeJob(agent, mode, { targets: pub }, secret, { concurrency: set.concurrency });
+      // 엣지가 자기 등록부로 수집하는 법인: 검증된 서버의 저장 값은 엣지가 그 묶음이 이미 받은 값으로 갱신한다(새 값을 따로 내려보내지 않는다 — B13)
+      const r = await enqueueEdgeJob(agent, mode, { targets: pub, credSync: set.credSync !== false }, secret, { concurrency: set.concurrency });
+      if (r.ok && r.result?.credsync) { const n = credSyncNote(r.result.credsync); if (n) run.edgeNotes.push(n); }
       // 엣지가 '실행하지 않았다'(시한 지남) · '실행 중 오류' 로 회신한 경우를 성공 회신과 구분한다(반증 D3 — 예전에는 전 대상이 사유 없이 '변경 보냄' 으로 남았다).
       const edgeRefused = r.ok && r.result && r.result.ok === false;
       const notSent = (!r.ok && r.notSent) || (edgeRefused && r.result.notStarted === true);

@@ -6,10 +6,11 @@
  *  · 여기에는 비밀번호 · 문구 · 씨앗을 두지 않는다.
  */
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { readJsonFile } from '../util/jsonFileRead.js';
-import { normalizeComplexity, DEFAULT_COMPLEXITY } from './policy.js';
+import { normalizeComplexity, DEFAULT_COMPLEXITY, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT } from './policy.js';
 import { ACCOUNT_RE } from './linux.js';
 import { WIN_ACCOUNT_RE } from './windows.js';
 
@@ -43,16 +44,23 @@ const validTz = (tz) => { if (typeof tz !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\
 export const tzOfCorp = (win, corp) => win?.tzByCorp?.[corp] || win?.tz || 'Asia/Seoul';
 const HHMM = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
-/** 입력 → 정규화(순수). 모르는 키는 버리고, 범위를 벗어나면 상한 · 하한으로. */
+/**
+ * 입력 → 정규화(순수). 모르는 키는 버리고, 범위를 벗어나면 상한 · 하한으로.
+ * **안 준 칸은 base(지금 저장된 값)를 유지한다** — 묶음(window · breaker · complexity) 안의 칸도 하나씩(v3.94: 예전에는 window 에 시작 시각만 보내면
+ * enabled 가 꺼졌고, breaker · complexity 의 안 준 칸은 지금 값이 아니라 기본값으로 돌아갔다).
+ */
 export function normalizeSettings(input = {}, base = DEFAULTS) {
   const o = input && typeof input === 'object' ? input : {};
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const waves = Array.isArray(o.waves) ? [...new Set(o.waves.map((n) => Math.floor(Number(n))).filter((n) => n >= 1 && n <= 100))].sort((a, b) => a - b).slice(0, LIMITS.waves) : [...base.waves];
   if (!waves.length || waves[waves.length - 1] !== 100) waves.push(100);
   const accts = (arr, re, d) => (Array.isArray(arr) ? [...new Set(arr.map((a) => String(a ?? '').trim()).filter((a) => re.test(a)))].slice(0, LIMITS.accounts) : [...d]);
-  const w = o.window && typeof o.window === 'object' ? o.window : base.window;
-  const b = o.breaker && typeof o.breaker === 'object' ? o.breaker : base.breaker;
+  const bw = obj(base.window) || DEFAULTS.window; const w = obj(o.window) || {};
+  const bb = obj(base.breaker) || DEFAULTS.breaker; const b = obj(o.breaker) || {};
+  const tzMap = (m) => Object.fromEntries(Object.entries(obj(m) || {}).filter(([k, v]) => k.length <= 128 && validTz(v)).slice(0, 100));
   const linuxLogin = accts(o.linuxLogin, ACCOUNT_RE, base.linuxLogin);
   const winLogin = accts(o.winLogin, WIN_ACCOUNT_RE, base.winLogin);
+  const keep = (arr, d) => (arr.length ? arr : (Array.isArray(d) && d.length ? [...d] : null));
   return {
     twoPerson: typeof o.twoPerson === 'boolean' ? o.twoPerson : base.twoPerson,
     waves,
@@ -65,18 +73,20 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
     revert: typeof o.revert === 'boolean' ? o.revert : base.revert,
     credSync: typeof o.credSync === 'boolean' ? o.credSync : base.credSync,
     window: {
-      enabled: typeof w.enabled === 'boolean' ? w.enabled : false, start: HHMM.test(w.start) ? w.start : DEFAULTS.window.start, end: HHMM.test(w.end) ? w.end : DEFAULTS.window.end,
-      tz: validTz(w.tz) ? w.tz : DEFAULTS.window.tz,
-      tzByCorp: Object.fromEntries(Object.entries(w.tzByCorp && typeof w.tzByCorp === 'object' && !Array.isArray(w.tzByCorp) ? w.tzByCorp : {}).filter(([k, v]) => k.length <= 128 && validTz(v)).slice(0, 100)),
+      enabled: typeof w.enabled === 'boolean' ? w.enabled : bw.enabled === true,
+      start: HHMM.test(w.start) ? w.start : HHMM.test(bw.start) ? bw.start : DEFAULTS.window.start,
+      end: HHMM.test(w.end) ? w.end : HHMM.test(bw.end) ? bw.end : DEFAULTS.window.end,
+      tz: validTz(w.tz) ? w.tz : validTz(bw.tz) ? bw.tz : DEFAULTS.window.tz,
+      tzByCorp: tzMap(obj(w.tzByCorp) ? w.tzByCorp : bw.tzByCorp),   // 지도는 통째로 바꾼다(법인 하나를 지우려면 지도를 다시 보낸다) — 안 주면 유지
     },
     reverifyHours: clampInt(o.reverifyHours, [0, 168], base.reverifyHours),
     breaker: {
-      consecutive: clampInt(b.consecutive, [2, 20], DEFAULTS.breaker.consecutive), sameReason: clampInt(b.sameReason, [2, 50], DEFAULTS.breaker.sameReason),
-      minSample: clampInt(b.minSample, [5, 200], DEFAULTS.breaker.minSample), failPct: clampInt(b.failPct, [5, 90], DEFAULTS.breaker.failPct),
+      consecutive: clampInt(b.consecutive, [2, 20], clampInt(bb.consecutive, [2, 20], DEFAULTS.breaker.consecutive)), sameReason: clampInt(b.sameReason, [2, 50], clampInt(bb.sameReason, [2, 50], DEFAULTS.breaker.sameReason)),
+      minSample: clampInt(b.minSample, [5, 200], clampInt(bb.minSample, [5, 200], DEFAULTS.breaker.minSample)), failPct: clampInt(b.failPct, [5, 90], clampInt(bb.failPct, [5, 90], DEFAULTS.breaker.failPct)),
     },
-    complexity: normalizeComplexity(o.complexity || base.complexity),
-    linuxLogin: linuxLogin.length ? linuxLogin : [...DEFAULTS.linuxLogin],
-    winLogin: winLogin.length ? winLogin : [...DEFAULTS.winLogin],
+    complexity: normalizeComplexity({ ...(obj(base.complexity) || {}), ...(obj(o.complexity) || {}) }),
+    linuxLogin: keep(linuxLogin, base.linuxLogin) || [...DEFAULTS.linuxLogin],
+    winLogin: keep(winLogin, base.winLogin) || [...DEFAULTS.winLogin],
     revealSeconds: clampInt(o.revealSeconds, LIMITS.revealSeconds, base.revealSeconds),
     winrmPort: clampInt(o.winrmPort, LIMITS.winrmPort, base.winrmPort),
   };
@@ -100,11 +110,104 @@ export function loadSettings() {
 export function saveSettings(input) {
   // 읽기 오류(권한 · I/O)로 못 읽은 원본을 기본값 위에 덮어쓰지 않는다(반증 v3.93-3 — 화면은 버튼만 잠갔다). 손상본은 이미 옆에 보존돼 새로 저장해도 된다.
   { const r = readJsonFile(FILE()); if (r.kind !== 'ok' && r.kind !== 'missing' && r.kind !== 'corrupt') throw Object.assign(new Error('설정 파일을 읽지 못해 저장하지 않습니다 — 원본을 덮어쓰지 않도록 파일 권한 · 상태를 먼저 확인하세요'), { status: 503, code: 'settings-unreadable' }); }
+  // 디렉터리(도메인) 계정 꼴은 말없이 걸러 기본 계정으로 바꾸지 않고 거절한다(v3.94 — 사람이 넣은 줄 알게)
+  { const bad = [...directoryAccountsIn(input?.linuxLogin), ...directoryAccountsIn(input?.winLogin)]; if (bad.length) throw Object.assign(new Error(DIRECTORY_ACCOUNT_TEXT), { status: 400, expose: true, code: 'directory-account' }); }
   const next = normalizeSettings(input, loadSettings());
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });
   _loadError = null;
   return next;
 }
+
+/* ── 약화하는 변경은 다른 소유자의 승인(v3.94 — 사용자 결정 '권장안') ─────────────────── */
+
+export const SETTINGS_APPROVAL_TTL_MS = 30 * 60_000;
+export const WEAKEN_TEXT = Object.freeze({
+  'two-person-off': '전체 단계 2인 승인을 끕니다',
+  'waves-fewer': '단계 수를 줄입니다',
+  'waves-ratio-up': '단계의 누적 비율을 올립니다(한 단계에 더 많은 서버)',
+  'tries-up': '시도 상한(계정당 · 서버당)을 올립니다',
+  'try-window-shorter': '시도를 세는 시간 창을 줄입니다(같은 시간에 더 많은 시도)',
+  'breaker-looser': '차단기 기준을 완화합니다',
+  'window-off': '변경 허용 시간 창을 끕니다',
+  'complexity-weaker': '새 값 기준(최소 길이 · 문자 종류)을 낮춥니다',
+});
+
+/**
+ * 이 변경이 안전장치를 **약화**하는가(순수) — 약화 사유 코드 목록(없으면 빈 배열 = 강화이거나 무관한 변경 · 즉시 적용).
+ * 둘 다 normalizeSettings 를 지난 값이어야 한다. 단계는 같은 자리끼리 견준다(첫 비율 포함 — 어느 자리든 비율이 오르면 약화).
+ */
+export function weakenings(before, next) {
+  const out = [];
+  if (before.twoPerson !== false && next.twoPerson === false) out.push('two-person-off');
+  const bw = before.waves || [100]; const nw = next.waves || [100];
+  if (nw.length < bw.length) out.push('waves-fewer');
+  if (nw.some((p, i) => i < bw.length && p > bw[i])) out.push('waves-ratio-up');
+  if (next.perAccountTries > before.perAccountTries || next.perTargetTries > before.perTargetTries) out.push('tries-up');
+  if (next.tryWindowMin < before.tryWindowMin) out.push('try-window-shorter');
+  const bb = before.breaker || {}; const nb = next.breaker || {};
+  if (['consecutive', 'sameReason', 'minSample', 'failPct'].some((k) => nb[k] > bb[k])) out.push('breaker-looser');
+  if (before.window?.enabled === true && next.window?.enabled !== true) out.push('window-off');
+  { const bc = before.complexity || {}; const nc = next.complexity || {};
+    if (Number(nc.minLen) < Number(bc.minLen) || ['upper', 'lower', 'digit', 'special'].some((k) => bc[k] === true && nc[k] !== true)) out.push('complexity-weaker'); }
+  return out;
+}
+
+/** 승인 표지 — 승인자가 본 것(지금 설정 · 바꿀 설정 · 요청자)에 묶는다. 그 사이 설정이 달라지면 승인이 무효다(ops.approvalDigest 와 같은 생각). */
+export function settingsDigest(before, next, requestedBy) {
+  return crypto.createHash('sha256').update(JSON.stringify([before, next, String(requestedBy || '')])).digest('hex').slice(0, 32);
+}
+
+// 대기 중인 요청은 **메모리에만** 둔다(하나) — 재시작하면 사라진다(적용되지 않은 쪽으로). 파일로 두면 복원 · 손 편집이 승인 없는 요청을 만들 수 있다.
+let _pending = null;
+const expired = (p, at) => !p || at - p.requestedAt >= SETTINGS_APPROVAL_TTL_MS;
+const settingsError = (status, reason, code) => Object.assign(new Error(reason), { status, expose: true, code });
+
+/** 대기 중인 요청(값은 설정뿐 — 비밀 없음). 시한이 지났으면 지우고 null. */
+export function pendingSettings(at = Date.now()) {
+  if (_pending && expired(_pending, at)) _pending = null;
+  if (!_pending) return null;
+  const p = _pending;
+  return { digest: p.digest, requestedBy: p.requestedBy, requestedAt: p.requestedAt, expiresAt: p.requestedAt + SETTINGS_APPROVAL_TTL_MS, weak: p.weak.map((code) => ({ code, text: WEAKEN_TEXT[code] || code })), settings: structuredClone(p.next) };
+}
+
+/**
+ * 설정 저장 요청. 약화가 없으면 즉시 저장. 약화가 있으면 — 승인할 다른 소유자가 있을 때는 **아무것도 저장하지 않고** 요청으로 남기고(강화 칸이 섞여 있어도 통째로),
+ * 없을 때(단독 소유자 설치 — 잠기지 않게)는 저장하되 soleOwner 표지를 돌려준다(라우트가 감사 · 응답에 남긴다).
+ * @param {object} input 화면이 보낸 설정(일부만 와도 된다)
+ * @param {{by:string, approvers:number}} o approvers = 요청자 말고 이 요청을 승인할 수 있는 소유자 수(라우트가 센다)
+ * @returns {{applied:true, settings:object, weak:string[], soleOwner:boolean}|{applied:false, needApproval:true, pending:object}}
+ */
+export function proposeSettings(input, { by = '', approvers = 0, at = Date.now() } = {}) {
+  const before = loadSettings();
+  { const r = readJsonFile(FILE()); if (r.kind !== 'ok' && r.kind !== 'missing' && r.kind !== 'corrupt') throw settingsError(503, '설정 파일을 읽지 못해 저장하지 않습니다 — 원본을 덮어쓰지 않도록 파일 권한 · 상태를 먼저 확인하세요', 'settings-unreadable'); }
+  { const bad = [...directoryAccountsIn(input?.linuxLogin), ...directoryAccountsIn(input?.winLogin)]; if (bad.length) throw settingsError(400, DIRECTORY_ACCOUNT_TEXT, 'directory-account'); }
+  const next = normalizeSettings(input, before);
+  const weak = weakenings(before, next);
+  if (!weak.length || !(approvers > 0)) {
+    const saved = saveSettings(input);
+    if (_pending) _pending = null;   // 설정이 바뀌었다 — 예전 요청은 그 기준(before)이 낡았다
+    return { applied: true, settings: saved, weak, soleOwner: weak.length > 0 };
+  }
+  _pending = { before, next, weak, requestedBy: String(by || ''), requestedAt: at, digest: settingsDigest(before, next, by) };
+  return { applied: false, needApproval: true, pending: pendingSettings(at) };
+}
+
+/** 승인 — 요청자가 아닌 소유자 · 시한 안 · 본 것(digest)과 같고 · 요청 뒤 설정이 달라지지 않았을 때만 저장한다. */
+export function approveSettings({ by = '', digest = '', at = Date.now() } = {}) {
+  if (_pending && expired(_pending, at)) { _pending = null; throw settingsError(409, '승인 요청의 시한(30분)이 지났습니다 — 다시 요청하세요', 'approval-expired'); }
+  const p = _pending;
+  if (!p) throw settingsError(404, '승인을 기다리는 설정 변경이 없습니다', 'no-pending');
+  if (!String(by || '') || String(by) === p.requestedBy) throw settingsError(403, '요청한 사람은 승인할 수 없습니다 — 다른 설정 소유자가 승인해야 합니다', 'same-person');
+  if (typeof digest !== 'string' || digest !== p.digest) throw settingsError(409, '화면에서 본 요청과 다릅니다 — 화면을 다시 읽고 승인하세요', 'approval-mismatch');
+  if (JSON.stringify(loadSettings()) !== JSON.stringify(p.before)) { _pending = null; throw settingsError(409, '요청 뒤에 설정이 바뀌어 이 요청은 무효입니다 — 다시 요청하세요', 'approval-stale'); }
+  const saved = saveSettings(p.next);
+  _pending = null;
+  return { settings: saved, weak: p.weak, requestedBy: p.requestedBy };
+}
+
+/** 요청 취소(누구든 소유자 — 적용되지 않는 쪽). */
+export function cancelSettingsRequest() { const had = !!_pending; _pending = null; return { cancelled: had }; }
+export function _resetSettingsPendingForTest() { _pending = null; }
 
 /** 지금이 변경 허용 시간인가(순수) — 시간대는 법인 것. 창이 꺼져 있으면 항상 참. 시각을 못 읽으면 **막는다**. */
 export function inWindow(win, tz, at = Date.now()) {

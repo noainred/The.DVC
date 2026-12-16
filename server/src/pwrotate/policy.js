@@ -85,7 +85,7 @@ export const ISSUE_TEXT = Object.freeze({
   upper: '대문자가 없습니다', lower: '소문자가 없습니다', digit: '숫자가 없습니다', special: '특수문자가 없습니다',
   'device-char': '이 장비 종류에서 쓸 수 없는 문자가 있습니다', 'same-as-old': '기존 후보와 같은 값입니다',
   'no-host': '서버 이름을 읽지 못했습니다', 'host-short': '서버 이름이 규칙의 글자 수보다 짧습니다', 'ip-short': '주소의 숫자가 규칙의 자릿수보다 적습니다', 'no-ip': '주소를 읽지 못했습니다', 'no-secret': '회차 비밀 문구가 없습니다',
-  'no-single': '이 범위에 넣은 단일 비밀번호가 없습니다', 'no-seed': '비밀 씨앗이 없습니다', 'no-key': '서버 고유 번호가 없습니다',
+  'no-single': '이 범위에 넣은 단일 비밀번호가 없습니다', 'no-seed': '비밀 씨앗이 없습니다', 'no-key': '서버 고유 번호가 없습니다', 'derive-version': '이 판이 모르는 파생 판본입니다',
 });
 
 /* ── 규칙 조합 ──────────────────────────────────────────────────────────── */
@@ -121,7 +121,12 @@ export function normalizeRule(input = {}) {
 }
 
 const shortHost = (name) => String(name || '').trim().split('.')[0].replace(/[^A-Za-z0-9-]/g, '');
-const ipDigits = (ip) => (/^\d{1,3}(\.\d{1,3}){3}$/.test(String(ip || '').trim()) ? String(ip).trim().replace(/\./g, '') : '');
+/**
+ * 주소 조각의 숫자열 — IPv4 의 옥텟을 **3자리로 채워**(zero-pad) 이은 12자리. 예전에는 점만 뺀 숫자열이라 10.0.1.23 과 10.0.12.3 의 끝 3자리가 같았다
+ * (자리 경계가 사라진다 — v3.94). 채운 숫자열은 주소마다 하나라 끝 N 자리가 같으면 실제로 그 자리의 옥텟 숫자가 같다. IPv4 가 아니면 ''(지어내지 않는다).
+ * ⚠ 화면 미리보기(web `pwrotate/pwText.js rulePreview`)가 같은 계산의 사본이다 — 함께 고칠 것.
+ */
+export const ipDigits = (ip) => (/^\d{1,3}(\.\d{1,3}){3}$/.test(String(ip || '').trim()) ? String(ip).trim().split('.').map((o) => o.padStart(3, '0')).join('') : '');
 
 /** 조합 값 하나. 재료를 못 읽었으면 { issue } — 지어내지 않는다. */
 export function composePassword(rule, target = {}, secret = '') {
@@ -180,6 +185,9 @@ export function randomPassword({ complexity = DEFAULT_COMPLEXITY, kind = 'vm-lin
   return buildFrom(next, genLen(c, d), classesOf(c), d.forbid);
 }
 
+/** 씨앗 파생의 판본 — 라벨 첫 칸. 바꾸면 예전 회차의 값을 재계산할 수 없다(새 판본을 더하고 옛 판본 계산을 남길 것). */
+export const DERIVE_VERSION = 'pwrotate-derive-v1';
+
 /**
  * 씨앗 파생 — 같은 (씨앗, 작전 이름, 서버 고유 번호, 계정, 종류, 기준)이면 같은 값.
  * 서버 이름이 아니라 **고유 번호**를 쓴다(이름은 바뀐다 — §4-1 M2).
@@ -189,7 +197,7 @@ export function derivePassword(seed, target = {}, { opName = '', complexity = DE
   if (!target.key) return { issue: 'no-key' };
   const kind = target.kind || 'vm-linux';
   const c = normalizeComplexity(complexity); const d = deviceRule(kind, deviceRules);
-  const label = JSON.stringify(['pwrotate-derive-v1', String(opName), String(target.key), String(target.account || ''), kind, genLen(c, d), c.upper, c.lower, c.digit, c.special]);
+  const label = JSON.stringify([DERIVE_VERSION, String(opName), String(target.key), String(target.account || ''), kind, genLen(c, d), c.upper, c.lower, c.digit, c.special]);
   let block = Buffer.alloc(0); let i = 0; let ctr = 0;
   const next = () => {
     if (i >= block.length) { block = crypto.createHmac('sha256', seed).update(label).update(String(ctr++)).digest(); i = 0; }
@@ -197,6 +205,44 @@ export function derivePassword(seed, target = {}, { opName = '', complexity = DE
   };
   return { value: buildFrom(next, genLen(c, d), classesOf(c), d.forbid) };
 }
+
+/**
+ * 씨앗 파생 값의 **재료**(비밀 아님) — 씨앗과 이 재료가 있으면 한 대의 값을 다시 계산할 수 있다(v3.94). 회차(ops 행 · cfg.settings.complexity)와 대상(op_targets.kind)에 남아 있다.
+ * 장비 종류별 길이 상한(DEVICE_RULES)은 코드에 있다 — 그 표를 바꾸면 판본을 올릴 것.
+ * @returns {{version:string, campaign:string, opId:string, key:string, account:string, kind:string, complexity:object}}
+ */
+export function deriveMaterial({ campaign = '', opId = '', key = '', account = '', kind = 'vm-linux', complexity = DEFAULT_COMPLEXITY } = {}) {
+  return { version: DERIVE_VERSION, campaign: String(campaign), opId: String(opId), key: String(key), account: String(account), kind: String(kind || 'vm-linux'), complexity: normalizeComplexity(complexity) };
+}
+
+/**
+ * 씨앗 + 재료 → 그 서버 · 계정의 값(순수 · 저장하지 않는다). `planPasswords` 의 derive 경로와 **같은 계산**이다(시험이 대조).
+ * 씨앗이 다르면 다른 값이 나올 뿐이다 — 맞는 씨앗인지는 부른 쪽이 회차의 지문(cfg.secretFp)으로 대조한다.
+ * @returns {{value:string}|{issue:string}}
+ */
+export function rederivePassword(seed, material = {}) {
+  const m = deriveMaterial(material);
+  if (material.version && material.version !== DERIVE_VERSION) return { issue: 'derive-version' };
+  if (!m.key || !m.account || !m.opId) return { issue: 'no-key' };
+  return derivePassword(seed, { key: `${m.key}\n${m.account}`, account: m.account, kind: m.kind }, { opName: `${m.campaign}\n${m.opId}`, complexity: m.complexity });
+}
+
+/**
+ * 디렉터리(도메인) 계정 꼴인가(순수) — `DOMAIN\\user` · `DOMAIN/user` · `user@domain`. 이런 계정을 로그인 후보 · 함께 바꿀 계정으로 넣으면 서버마다의 거부가
+ * **도메인 쪽 한 계정**에 쌓여 잠긴다(서버 로컬 시도 예산으로는 못 막는다). 받지 않는다 — 꼴이면 사유 코드, 아니면 ''.
+ */
+export function directoryAccountIssue(name) {
+  const v = String(name ?? '').trim();
+  if (!v) return '';
+  if (v.includes('\\') || v.includes('/')) return 'directory-account';
+  if (v.includes('@')) return 'directory-account';
+  return '';
+}
+/** 목록에서 디렉터리 계정 꼴을 골라낸다(순수 · 글자만). */
+export function directoryAccountsIn(list) {
+  return (Array.isArray(list) ? list : []).filter((a) => typeof a === 'string' && directoryAccountIssue(a)).map((a) => a.trim().slice(0, 64));
+}
+export const DIRECTORY_ACCOUNT_TEXT = '디렉터리(도메인) 계정은 로그인 계정 · 함께 바꿀 계정으로 받지 않습니다(DOMAIN\\user · user@domain 꼴) — 서버마다의 거부가 도메인 쪽 한 계정에 쌓여 잠깁니다. 서버 로컬 계정 이름만 넣으세요.';
 
 /* ── 전체 대상 미리 계산 ───────────────────────────────────────────────── */
 
@@ -237,7 +283,7 @@ export function planPasswords({ method, rule = null, targets = [], secrets = {},
     values.set(t.key, got.value);
   }
   if (failures.length) return { ok: false, failures };
-  // 규칙 조합은 서버 이름 끝 · 주소 끝이 같은 서버끼리 같은 값이 된다(주소는 점을 뺀 숫자의 끝자리 — 10.0.1.23 과 10.0.12.3 의 끝 3자리가 같다).
+  // 규칙 조합은 서버 이름 끝 · 주소 끝이 같은 서버끼리 같은 값이 된다(주소는 옥텟을 3자리로 채운 숫자열의 끝자리 — 끝 옥텟이 같은 서버끼리 끝 3자리가 같다).
   // 막지는 않고(규칙이 그렇게 정했다) **몇 대가 다른 서버와 같은 값인지** 알려 준다(v3.93 점검 ③-4) — 서버 key 는 '서버\n계정' 의 앞부분.
   let sameValue = 0;
   if (method === 'compose') {

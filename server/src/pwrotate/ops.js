@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { pwDb, jparse } from './db.js';
 import { sealAlways, openStrict } from './vault.js';
 import { fingerprint, attemptState, currentValue } from './ledger.js';
-import { METHODS, SINGLE_SCOPES, normalizeRule } from './policy.js';
+import { METHODS, SINGLE_SCOPES, normalizeRule, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT } from './policy.js';
 import { ACCOUNT_RE } from './linux.js';
 import { WIN_ACCOUNT_RE } from './windows.js';
 import { TERMINAL, STATES, summarize } from './classify.js';
@@ -64,6 +64,8 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
 
   const settings = loadSettings();
   const a = input.accounts && typeof input.accounts === 'object' ? input.accounts : {};
+  // 디렉터리(도메인) 계정 꼴은 받지 않는다 — 틀린 후보가 도메인 쪽에 거부로 쌓여 그 계정이 도메인 전체에서 잠긴다(B10). 예전에는 말없이 걸러 기본 계정으로 대체했다.
+  if ([a.linuxLogin, a.winLogin, a.extra].some((l) => directoryAccountsIn(l).length)) throw opError(400, DIRECTORY_ACCOUNT_TEXT);
   const list = (v, re, d) => { const r = Array.isArray(v) ? [...new Set(v.map((x) => s(x, 40)).filter((x) => re.test(x)))].slice(0, LIMITS.accounts) : []; return r.length ? r : [...d]; };
   const accounts = {
     linuxLogin: list(a.linuxLogin, ACCOUNT_RE, settings.linuxLogin), winLogin: list(a.winLogin, WIN_ACCOUNT_RE, settings.winLogin),

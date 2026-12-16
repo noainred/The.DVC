@@ -78,7 +78,7 @@ export function nextHint(op) {
 /** 규칙 미리보기 — 비밀 문구는 화면에 싣지 않고 ● 로 자리만 보인다. */
 export function rulePreview(rule, sample = { name: 'web-prod-0142', ip: '10.20.30.142' }) {
   const host = String(sample.name || '').split('.')[0].replace(/[^A-Za-z0-9-]/g, '');
-  const digits = /^\d{1,3}(\.\d{1,3}){3}$/.test(String(sample.ip || '')) ? String(sample.ip).replace(/\./g, '') : '';
+  const digits = /^\d{1,3}(\.\d{1,3}){3}$/.test(String(sample.ip || '')) ? String(sample.ip).split('.').map((o) => o.padStart(3, '0')).join('') : '';   // 서버(policy.ipDigits)와 같은 계산 — 옥텟을 3자리로 채워 1.23 과 12.3 이 같아지지 않게
   return (rule?.tokens || []).map((t) => {
     if (t.type === 'host') { let p = t.from === 'head' ? host.slice(0, t.n) : host.slice(-t.n); if (t.case === 'upper') p = p.toUpperCase(); else if (t.case === 'lower') p = p.toLowerCase(); return p || '?'; }
     if (t.type === 'ip') return digits ? digits.slice(-t.n) : '?';

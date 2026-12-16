@@ -280,7 +280,7 @@ test('③-3 · ③-4 단일 방식은 같은 범위에 다른 값을 나눠 넣�
   await R.closeOp(op.id, { cancel: true });
   const rule = { tokens: [{ type: 'host', from: 'tail', n: 4 }, { type: 'fixed', text: '#' }, { type: 'secret' }, { type: 'ip', n: 3 }] };
   const tg = (name, ip, k) => ({ key: `${k}\nroot`, name, ip, kind: 'bm-linux', account: 'root' });
-  const p = P.planPasswords({ method: 'compose', rule, secrets: { secret: 'Blue!river7' }, targets: [tg('web-0142', '10.0.1.23', 'a'), tg('app-0142', '10.0.12.3', 'b'), tg('db-0777', '10.0.5.9', 'c')] });
+  const p = P.planPasswords({ method: 'compose', rule, secrets: { secret: 'Blue!river7' }, targets: [tg('web-0142', '10.0.1.23', 'a'), tg('app-0142', '10.0.12.23', 'b'), tg('db-0777', '10.0.5.9', 'c')] });   // v3.94: 주소 조각은 옥텟을 3자리로 채운 숫자열의 끝자리 — 끝 옥텟이 같은 두 서버(예전 입력 10.0.1.23 · 10.0.12.3 은 이제 같아지지 않는다 — pwrotateLeft3940c 가 고정)
   assert.equal(p.ok, true); assert.equal(p.sameValue, 2, '이름 끝 · 주소 끝이 같은 두 서버');
   assert.equal(P.planPasswords({ method: 'compose', rule, secrets: { secret: 'Blue!river7' }, targets: [tg('db1', '10.0.5.9', 'c')] }).failures[0].issues[0], 'host-short');
 });

@@ -11,8 +11,9 @@ import { saveBlob } from '../../../util/saveBlob.js';
 import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
-const WHICH = { cur: '현재 값', prev: '이전 값', plan: '변경 예정 값' };
-const HIST_EVENT = { planned: '변경 예정 기록', sent: '서버로 보냄', 'not-sent': '보내지 않음(보냄 표시 되돌림)', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기', unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', 'viewed-cur': '현재 값 열람', 'viewed-prev': '이전 값 열람', 'viewed-plan': '변경 예정 값 열람', 'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'offsite-export': '포탈 밖 사본 만들기' };
+const WHICH = { cur: '현재 값', prev: '이전 값', plan: '변경 예정 값', dropped: '버린 예정 값' };
+const HIST_EVENT = { planned: '변경 예정 기록', sent: '서버로 보냄', 'not-sent': '보내지 않음(보냄 표시 되돌림)', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기', unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', 'viewed-cur': '현재 값 열람', 'viewed-prev': '이전 값 열람', 'viewed-plan': '변경 예정 값 열람', 'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'viewed-dropped': '버린 예정 값 열람' };
+const DROPPED = ['manual-unchanged', 'reverted', 'unchanged', 'closed'];
 
 const saveText = (name, text) => saveBlob(new Blob([text], { type: 'application/json' }), name);
 
@@ -46,7 +47,15 @@ function RevealModal({ row, status, onClose }) {
     setOtp('');
     if (r?.ok && whichRef.current === asked) { setValue(String(r.value)); setLeft(Number(r.hideAfterSec) || 30); }
   };
-  const has = { cur: row.hasCurrent, prev: row.hasPrevious, plan: row.hasPlan };
+  // 버린 예정 값(사람이 '미변경' 으로 정리했거나 회차를 닫으며 버린 것)은 이력에 그런 일이 있을 때만 — 실제로는 서버에 들어가 있었던 경우의 복구 길
+  const has = { cur: row.hasCurrent, prev: row.hasPrevious, plan: row.hasPlan, dropped: Array.isArray(hist) && hist.some((h) => DROPPED.includes(h.event)) };
+  const [seed, setSeed] = useState('');
+  const rederive = async () => {
+    setValue(null);
+    const r = await act.run('rederive', () => postJson('/admin/pwrotate/ledger/rederive', { otp, key: row.key, account: row.account, seed }), '씨앗으로 다시 계산했습니다 — 감사 로그에 남습니다(씨앗은 남지 않습니다).');
+    setOtp(''); setSeed('');
+    if (r?.ok) { setValue(String(r.value)); setLeft(Number(r.hideAfterSec) || 30); }
+  };
   return (
     <Modal title={`${row.name || row.key} · ${row.account}`} onClose={onClose} width={560}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -55,6 +64,14 @@ function RevealModal({ row, status, onClose }) {
           <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} />
           <button type="button" className="login-btn" disabled={!!act.busy || !has[which]} onClick={reveal} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>{WHICH[which]} 열기</button>
         </div>
+        <details>
+          <summary className="muted" style={{ fontSize: 12.5, cursor: 'pointer' }}>씨앗으로 다시 계산(씨앗 파생 방식 회차 · 원장을 열 수 없을 때)</summary>
+          <div style={{ ...rowStyle, alignItems: 'flex-end', marginTop: 8 }}>
+            <label className="muted" style={{ ...fieldStyle, flex: '1 1 220px' }}>그 회차에 넣었던 씨앗<SecretInput value={seed} onChange={setSeed} /></label>
+            <button type="button" className="btn" disabled={!!act.busy || !seed} onClick={rederive}>다시 계산</button>
+          </div>
+          <Note>씨앗이 그 회차에 넣은 것과 다르면 값을 내지 않습니다. OTP 는 위 칸에 넣으세요. 씨앗은 저장하지 않습니다.</Note>
+        </details>
         <ActMsg msg={act.msg} />
         {value != null ? (
           <div style={{ ...boxStyle, borderColor: 'var(--accent)' }}>

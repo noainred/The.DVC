@@ -11,6 +11,14 @@ import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, StateBadge, boxStyle, 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
 const SHOW_LIMIT = 100;
 
+/** 지금 단계 — 단계는 법인마다 따로 나아가므로 법인들의 '마지막으로 넣은 단계' 범위로 보인다(마지막에 시작한 단계 번호 하나로 보이면 법인을 골라 시작할 때 거꾸로 간다). */
+function stageText(op) {
+  const st = op.stages;
+  if (!st || st.max == null) return waveName(op.wave, op.lastWave, op.settings.waves);
+  const name = (w) => waveName(w, op.lastWave, op.settings.waves);
+  return st.mixed && st.min !== st.max ? `${name(st.min)} ~ ${name(st.max)}(법인마다 다름)` : name(st.max);
+}
+
 export default function PwRun({ status, go, openOp, onOpened }) {
   const ops = status.ops || [];
   const [sel, setSel] = useState('');
@@ -126,7 +134,7 @@ function OpPanel({ id, status }) {
   const doPlan = async () => {
     setPlanFail(null);
     const sec = op.cfg.method === 'compose' ? { secret } : op.cfg.method === 'derive' ? { seed: secret } : op.cfg.method === 'single' ? { single: { values: singles } } : {};
-    const r = await act.run('plan', () => postJson(`/admin/pwrotate/ops/${id}/plan`, body(sec)), (x) => `서버 ${x.servers}대 · 값 ${x.values}개를 원장에 기록했습니다(길이 ${x.lengths.min}~${x.lengths.max}자).${x.sameValue ? ` 규칙 조합의 재료(이름 끝 · 주소 끝)가 같아 다른 서버와 같은 값이 된 서버가 ${x.sameValue}대 있습니다.` : ''}`);
+    const r = await act.run('plan', () => postJson(`/admin/pwrotate/ops/${id}/plan`, body(sec)), (x) => `서버 ${x.servers}대 · 값 ${x.values}개를 원장에 기록했습니다(길이 ${x.lengths.min}~${x.lengths.max}자).${x.skipped ? ` 같은 작전에서 이미 다 바뀐 ${x.skipped}대는 건너뜁니다.` : ''}${x.sameValue ? ` 규칙 조합의 재료(이름 끝 · 주소 끝)가 같아 다른 서버와 같은 값이 된 서버가 ${x.sameValue}대 있습니다.` : ''}`);
     if (r && r.ok === false && r.failures) setPlanFail(r);
     if (r?.ok) { setSecret(''); setSingles({}); }
     after();
@@ -156,7 +164,7 @@ function OpPanel({ id, status }) {
             </span>
           ))}
         </div>
-        <Note>{nextHint(op)} 지금 단계: <b>{waveName(op.wave, op.lastWave, op.settings.waves)}</b></Note>
+        <Note>{nextHint(op)} 지금 단계: <b>{stageText(op)}</b></Note>
         {op.note ? <Note tone="amber">{op.note}</Note> : null}
       </div>
 
@@ -249,7 +257,7 @@ function OpPanel({ id, status }) {
                   <button type="button" className="btn" disabled={!!act.busy || !pickedKeys.length} title="닿지 못함 · 변경 거절 · 후보 불일치 서버를 표에서 고른 뒤" onClick={() => post('retry', 'retry', { keys: pickedKeys }, (x) => `${x.reset}대를 다시 대기로 돌렸습니다.`).then(() => setPicked(new Set()))}>고른 {pickedKeys.length}대 다시 대기로</button>
                 </div>
                 <div style={rowStyle}>
-                  <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('close', 'close', {}, (x) => `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.`)}>회차 닫기</button>
+                  <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('close', 'close', {}, (x) => `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`)}>회차 닫기</button>
                   {op.wave < 0 ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('close', 'close', { cancel: true }, '회차를 취소했습니다.')}>회차 취소</button> : null}
                 </div>
               </div>
