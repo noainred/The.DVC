@@ -40,6 +40,7 @@ function fail(res, e) {
     const { needAck, attention, errors, code } = e;
     return res.status(status).json({ ok: false, reason: e.message, ...(needAck ? { needAck, attention } : {}), ...(errors ? { errors } : {}), ...(code ? { code } : {}) });
   }
+  if (e?.code === 'PW_VAULT') { const needEnc = e.vaultCode === 'passwords-need-encryption'; return res.status(needEnc ? 409 : 503).json({ ok: false, reason: e.message, code: needEnc ? 'passwords-need-encryption' : 'vault' }); }   // 저장 방식 · 키 판정(ledger.vaultOk) — 고정 문구라 그대로 싣는다
   if (e?.code === 'PW_PLAN_BLOCKED') return res.status(409).json({ ok: false, reason: e.message });
   if (e?.name === 'VaultError' || String(e?.code || '').startsWith('PW_')) return res.status(503).json({ ok: false, reason: '비밀 저장소(암호화 키)를 쓸 수 없어 중단했습니다 — 설정 › 비밀 저장 상태를 확인하세요.', code: 'vault' });
   if (e?.code === 'registryUnreadable') return res.status(503).json({ ok: false, reason: e.message, registryUnreadable: true, code: 'registryUnreadable' });
@@ -50,18 +51,8 @@ const pwSafe = (fn) => async (req, res) => { try { await fn(req, res); } catch (
 const idOf = (req) => String(req.params.id || '').slice(0, 64);
 const strs = (v, max = 20_000) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, max) : null);
 
-/**
- * 값을 기록해도 되는가 — 저장 방식이 암호화인가 · 키가 남는가(vault.keyReady) + 원장을 만들 때의 키와 같은가(ledger.keyCheck).
- * write=false(조회)는 아무것도 만들지 않는다. 원장 DB 가 아직 없으면 키 확인은 건너뛴다(조회가 DB 파일을 만들지 않게는 하지 않는다 — status 가 이미 회차 목록을 읽는다).
- */
-async function vaultState(write) {
-  const { keyReady } = await import('../../pwrotate/vault.js');
-  const k = keyReady();
-  if (!k.ok) return k;
-  try { const { keyCheck } = await import('../../pwrotate/ledger.js'); const c = await keyCheck({ write }); if (!c.ok) return c; }
-  catch { return { ok: false, code: 'key-check', reason: '원장의 키 확인 값을 읽지 못했습니다 — 새 값을 기록하지 않습니다' }; }
-  return k;
-}
+/** 값을 기록해도 되는가 — 판정은 `ledger.vaultOk` 하나(러너도 같은 함수). */
+async function vaultState(write) { const { vaultOk } = await import('../../pwrotate/ledger.js'); return vaultOk(write); }
 
 export function registerPwRotate(adminRouter) {
   /* ── 상태 · 설정 ── */

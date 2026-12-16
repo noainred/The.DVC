@@ -10,7 +10,7 @@
  */
 import crypto from 'node:crypto';
 import { pwDb } from './db.js';
-import { sealAlways, openStrict, assertSealed } from './vault.js';
+import { sealAlways, openStrict, assertSealed, keyReady } from './vault.js';
 
 const now = () => Date.now();
 const t = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -30,12 +30,30 @@ export async function keyCheck({ write = false } = {}) {
   if (row?.v) {
     const o = openStrict(row.v);
     if (o.ok && o.value === KEY_CHECK_TEXT) return { ok: true };
-    return { ok: false, code: 'key-changed', reason: '암호화 키가 원장을 만들 때의 키와 다릅니다 — 지금 키로는 기록해 둔 비밀번호를 열 수 없습니다. 새 값을 기록하지 않습니다. 원래 키 파일(secrets-key) 또는 SECRETS_KEY 를 되돌리거나, 포탈 밖 사본으로 값을 확인하세요.' };
+    return { ok: false, code: 'key-changed', reason: '암호화 키가 원장을 만들 때의 키와 다릅니다 — 지금 키로는 기록해 둔 비밀번호를 열 수 없습니다. 새 값을 기록하지 않습니다. 원래 키 파일(secrets-key) 또는 SECRETS_KEY 를 되돌리거나, 포탈 밖 사본으로 값을 확인하세요. 키를 되돌릴 수 없으면 포탈을 멈추고 설정 폴더의 pwrotate.db(와 -wal · -shm)를 다른 이름으로 보관한 뒤 다시 시작하면 새 원장으로 시작합니다(옛 원장의 값은 포탈 밖 사본으로만 볼 수 있습니다).' };
   }
   if (write) db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', 'keyCheck', sealAlways(KEY_CHECK_TEXT));
   return { ok: true };
 }
 const KEY_CHECK_TEXT = 'pwrotate-key-check-v1';
+
+/**
+ * 값을 기록해도 되는가 — 저장 방식이 암호화인가 · 키가 남는가(vault.keyReady) + 원장을 만들 때의 키와 같은가(keyCheck). 판정은 이 함수 하나
+ * (회차 만들기 · 새 값 만들기 · 단계 시작 · 변경 묶음마다 · 상태 조회). write=false 는 확인 값을 만들지 않는다.
+ * @returns {Promise<{ok:true, source?:string}|{ok:false, code:string, reason:string}>}
+ */
+export async function vaultOk(write = false) {
+  const k = keyReady();
+  if (!k.ok) return k;
+  try { const c = await keyCheck({ write }); if (!c.ok) return c; }
+  catch { return { ok: false, code: 'key-check', reason: '원장의 키 확인 값을 읽지 못했습니다 — 새 값을 기록하지 않습니다' }; }
+  return k;
+}
+/** 이전 값(로그인에 쓴 값)의 봉인 — 실패해도 본 반영(새 값 승격 · 단계 기록)을 막지 않는다(반증 3회차: 서버는 이미 바뀌었다 — 이전 값 하나 때문에 결과를 잃지 않는다). */
+function sealOldSoft(oldValue) {
+  if (!(typeof oldValue === 'string' && oldValue)) return null;
+  try { return sealAlways(oldValue); } catch { return null; }
+}
 
 async function fpKey() {
   if (_fpKey) return _fpKey;
@@ -61,6 +79,9 @@ export function _resetLedgerForTest() { _fpKey = null; }
  */
 export async function planValues(opId, campaign, items, { by = '' } = {}) {
   const db = await pwDb();
+  // 반증 3회차: 새 값을 쓰는 길은 여기 하나 — 키 확인을 라우트에만 두면 키가 바뀌기 전에 만든 회차가 새 키로 봉인해 두 키가 섞인다
+  const vs = await vaultOk(true);
+  if (!vs.ok) throw Object.assign(new Error(vs.reason), { code: 'PW_VAULT', status: vs.code === 'passwords-need-encryption' ? 409 : 503, vaultCode: vs.code });
   const sealed = items.map((it) => ({ ...it, sealed: sealAlways(it.value) }));   // 트랜잭션 밖에서 먼저 봉인(실패하면 아무것도 쓰지 않는다)
   const blocked = [];
   db.tx(() => {
@@ -107,7 +128,7 @@ export async function plannedAccounts(opId, key) {
  */
 export async function commitVerified(opId, campaign, key, account, { oldValue = null, at = now() } = {}) {
   const db = await pwDb();
-  const sealedOld = typeof oldValue === 'string' && oldValue ? sealAlways(oldValue) : null;
+  const sealedOld = sealOldSoft(oldValue);
   return db.tx(() => {
     const row = db.get('SELECT cur, plan, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
     if (!row?.plan || row.plan_op !== opId) return { ok: false, reason: 'plan-missing' };
@@ -122,7 +143,7 @@ export async function commitVerified(opId, campaign, key, account, { oldValue = 
 /** 확인 필요 · 검증 대기 — 이전 · 새 값 둘 다 보존한다(예정 값을 지우지 않는다). */
 export async function markCheck(opId, key, account, { oldValue = null, event = 'check' } = {}) {
   const db = await pwDb();
-  const sealedOld = typeof oldValue === 'string' && oldValue ? sealAlways(oldValue) : null;
+  const sealedOld = sealOldSoft(oldValue);
   return db.tx(() => {
     const row = db.get('SELECT cur, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
     if (!row || row.plan_op !== opId) return false;

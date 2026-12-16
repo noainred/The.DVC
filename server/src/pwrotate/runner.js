@@ -239,6 +239,11 @@ async function execute(op, mode, rows, run, opts = {}) {
         }
       }
       if (!chunk.length) continue;
+      if (mode === 'change') {
+        // 반증 3회차(재현): 도는 중에 저장 방식이 평문으로 바뀌거나 키가 바뀌면 변경은 나가는데 원장 반영이 실패했다 — 묶음을 보내기 전에 멈춘다
+        const vs = await L.vaultOk(false);
+        if (!vs.ok) { run.stop = true; run.note = '비밀 저장소를 쓸 수 없어 멈췄습니다 — 자격증명 저장 방식과 암호화 키를 확인하세요(보내지 않은 서버는 대기로 남습니다)'; break; }
+      }
       const ok = await runChunk(op, mode, exec, chunk, cands, run, opts);
       if (!ok) break;                                                 // 이 법인 엣지가 가져가지 않는다 — 이 법인은 여기서 멈춘다
       if (mode === 'change') {
@@ -306,6 +311,7 @@ export async function makePlan(opId, secrets = {}, { by = '' } = {}) {
   const op = await opRow(opId);
   await ensureIdle(op);
   if (op.phase === 'created') throw opError(409, '사전 점검을 먼저 하세요');
+  { const vs = await L.vaultOk(true); if (!vs.ok) throw Object.assign(new Error(vs.reason), { code: 'PW_VAULT', status: vs.code === 'passwords-need-encryption' ? 409 : 503, vaultCode: vs.code }); }   // 반증 3회차: 회차를 만든 뒤 저장 방식 · 키가 바뀌었으면 시작하지 않는다
   const db = await pwDb();
   const have = new Set(db.all('SELECT DISTINCT key FROM ledger WHERE plan_op = ?', op.id).map((r) => r.key));
   let rows = db.all("SELECT * FROM op_targets WHERE op_id = ? AND state = 'pending' AND pre_state = 'pending' ORDER BY seq", op.id).filter((t) => !have.has(t.key));
@@ -380,6 +386,7 @@ export async function startWave(opId, { by = '', corps = null, keys = null, ackA
   const { op, wave, rows, isLast } = pv;
   await ensureIdle(op);
   if (op.phase === 'created' || op.phase === 'prechecked') throw opError(409, '새 값을 먼저 만드세요(계획)');
+  { const vs = await L.vaultOk(true); if (!vs.ok) throw Object.assign(new Error(vs.reason), { code: 'PW_VAULT', status: vs.code === 'passwords-need-encryption' ? 409 : 503, vaultCode: vs.code }); }   // 반증 3회차: 회차를 만든 뒤 저장 방식 · 키가 바뀌었으면 시작하지 않는다
   if (!rows.length) throw opError(400, '이 단계에 넣을 서버가 없습니다(사전 점검 통과 · 새 값 있음 · 대기 상태인 서버가 없습니다)');
   const db = await pwDb();
   if (!pv.resume && op.wave >= 0) {

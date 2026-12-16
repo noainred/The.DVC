@@ -630,3 +630,57 @@ test('사본 복원 시험의 큰 본문 — 관리자 · 전체 범위 세션�
   assert.equal(sessionBigBodyAllowed({ role: 'admin' }, '/api/admin/pwrotate/ledger/offsite', { scoped: () => false }), false, '다른 경로는 열지 않는다');
   assert.match(stripComments(fs.readFileSync(path.join(SRC, 'index.js'), 'utf8')), /app\.use\('\/api\/admin\/pwrotate\/ledger\/offsite-test', BIG_JSON\)/);
 });
+
+/* ── 병합 수정분 반증(3회차) ────────────────────────────────────────────── */
+test('3회차 ① — 사본 복원 시험의 큰 본문이 실제 express 에서 들어간다(분류 · 끝 "/" · 2MB)', async () => {
+  const express = (await import('express')).default;
+  const { bigJsonGate, sessionBigBodyAllowed } = await import('../src/util/bigJsonGate.js');
+  const users = { tadm: { username: 'admin', role: 'admin' }, top: { username: 'op', role: 'operator' } };
+  const app = express();
+  const gate = bigJsonGate(express.json({ limit: '16mb' }), {
+    session: (req) => users[(req.get('Authorization') || '').replace(/^Bearer\s+/i, '')] || false,
+    sessionAllowed: (_req, u, full) => sessionBigBodyAllowed(u, full, { scoped: () => false }),
+  });
+  app.use('/api/admin/pwrotate/ledger/offsite-test', gate);
+  app.use(express.json({ limit: '1mb' }));
+  app.post('/api/admin/pwrotate/ledger/offsite-test', (req, res) => res.json({ n: String(req.body?.text || '').length }));
+  app.use((err, _req, res, _next) => res.status(err.status || 500).json({ ok: false }));
+  const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  try {
+    const body = JSON.stringify({ text: 'x'.repeat(2_000_000) });
+    const post = (tok) => fetch(`http://127.0.0.1:${srv.address().port}/api/admin/pwrotate/ledger/offsite-test`, { method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'content-type': 'application/json' }, body });
+    const a = await post('tadm'); assert.equal(a.status, 200); assert.equal((await a.json()).n, 2_000_000);
+    assert.equal((await post('top')).status, 413, '운영자는 큰 파서를 타지 못한다(전역 1MB)');
+  } finally { srv.close(); }
+});
+
+test('3회차 ② — 도는 중에 저장 방식이 평문으로 바뀌면: 이전 값 봉인 실패가 본 반영을 막지 않고, 새 값 기록 · 단계 시작은 거절한다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pwrotate-flip-'));
+  const pol = (mode) => { for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(dir, f), JSON.stringify({ mode, level: 1 })); };
+  const KA = Buffer.alloc(32, 5).toString('base64');
+  pol('encrypted');
+  const r1 = childRun(dir, `
+    const L = await import('./src/pwrotate/ledger.js');
+    await L.planValues('op-f', '작전', [{ key: 'x:f1', account: 'root', value: 'New-Value-123!x', name: 'f1', ip: '10.0.0.1', corp: 'c', kind: 'bm-linux' }], { by: 'a' });
+    await L.markSent('op-f', 'x:f1', 'root');
+    console.log(JSON.stringify({ ok: (await L.vaultOk(false)).ok }));
+  `, { SECRETS_KEY: KA });
+  assert.equal(r1.ok, true);
+  pol('plain');
+  const r2 = childRun(dir, `
+    const L = await import('./src/pwrotate/ledger.js');
+    const v = await L.vaultOk(false);
+    const c = await L.commitVerified('op-f', '작전', 'x:f1', 'root', { oldValue: 'Old-Value-1!' });
+    const row = (await L.listLedger()).find((r) => r.key === 'x:f1');
+    let plan = '';
+    try { await L.planValues('op-g', '작전', [{ key: 'x:f2', account: 'root', value: 'New-Value-456!x', name: 'f2', ip: '10.0.0.2', corp: 'c', kind: 'bm-linux' }], { by: 'a' }); plan = 'written'; } catch (e) { plan = e.code + ':' + e.status; }
+    console.log(JSON.stringify({ v: v.code, c: c.ok, phase: row.phase, hasCurrent: row.hasCurrent, plan }));
+  `, { SECRETS_KEY: KA });
+  assert.equal(r2.v, 'passwords-need-encryption');
+  assert.equal(r2.c, true, '서버는 이미 바뀌었다 — 새 값은 현재 값으로 올라간다(이전 값만 남기지 못한다)');
+  assert.equal(r2.phase, 'verified'); assert.equal(r2.hasCurrent, true);
+  assert.equal(r2.plan, 'PW_VAULT:409', '새 값은 기록하지 않는다');
+  const rn = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate/runner.js'), 'utf8'));
+  assert.equal((rn.match(/await L\.vaultOk\(true\)/g) || []).length, 2, '새 값 만들기 · 단계 시작');
+  assert.match(rn, /if \(mode === 'change'\) \{\s*const vs = await L\.vaultOk\(false\);\s*if \(!vs\.ok\) \{ run\.stop = true;/, '변경 묶음마다');
+});

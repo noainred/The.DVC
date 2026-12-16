@@ -302,7 +302,9 @@ test('G8 소스 대조 — sealSecretsDeep · openSecretsDeep 가 넘기는 추�
       if (d.db) {   // DB 칸 봉인 — 판정 칸 대신 그 DB 의 키 확인이 있어야 한다
         const led = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate/ledger.js'), 'utf8'));
         const rt = stripComments(fs.readFileSync(path.join(SRC, 'routes/admin/pwrotate.js'), 'utf8'));
-        if (!/export async function keyCheck\b/.test(led) || !/keyCheck\(\{\s*write\s*\}\)/.test(rt)) bad.push(`${rel}: ${d.db} 의 키 확인(ledger.keyCheck)이 없거나 라우트에 배선되지 않았다`);
+        // 판정은 ledger.vaultOk 하나 — 새 값을 쓰는 길(planValues)이 그것을 부르고, 라우트(회차 만들기 · 상태)도 같은 함수를 쓴다
+        if (!/export async function keyCheck\b/.test(led) || !/export async function vaultOk\b[\s\S]{0,300}keyCheck\(\{\s*write\s*\}\)/.test(led)
+          || !/export async function planValues\b[\s\S]{0,400}await vaultOk\(true\)/.test(led) || !/vaultOk\(write\)/.test(rt)) bad.push(`${rel}: ${d.db} 의 키 확인(ledger.keyCheck → vaultOk)이 없거나 새 값 기록 경로 · 라우트에 배선되지 않았다`);
         if (!/loadSecretsPolicy\(\)/.test(src) || !/mode\s*!==\s*'encrypted'/.test(src)) bad.push(`${rel}: 암호화 정책 확인 없이 직접 봉인한다(평문 설치에 키 파일을 만든다)`);
         continue;
       }
