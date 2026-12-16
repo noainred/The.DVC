@@ -30,60 +30,64 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <div>
 <div class="d" style="font-size: 12px">관리자 비밀번호 일괄 변경 › 회차 준비</div>
 <h1 style="margin: 2px 0 4px; font-size: 22px; font-weight: 800">대상 선택</h1>
-<div class="d">범위(법인 또는 vCenter)와 종류로 좁힌 뒤, 목록에서 한 대씩 넣거나 뺍니다. 세 가지는 함께 쓸 수 있습니다.</div>
+<div class="d">왼쪽 범위에서 법인 · vCenter · 서버 종류 · AD 가입 여부를 고르고, 오른쪽 목록에서 한 대씩 넣거나 뺍니다.</div>
 </div>
-
-<div class="p" style="display: flex; flex-direction: column; gap: 10px">
-<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between">
-<h2 class="h2" style="margin: 0">1. 어떤 종류의 서버를 바꿀까요</h2>
-<span class="d" style="font-size: 12px">여러 개 선택 · 수량은 지금 고른 범위 기준</span>
-</div>
-<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px">
-<label style="border: 2px solid #3b82f6; background: #111c33; border-radius: 10px; padding: 12px; display: flex; gap: 10px; align-items: flex-start; min-height: 44px"><input type="checkbox" checked style="width: 18px; height: 18px; margin-top: 2px"><span><span style="font-weight: 700">VM · Linux</span><br><span style="font-size: 20px; font-weight: 800">1,812</span> <span class="d" style="font-size: 12px">/ 전체 4,105</span><br><span class="d" style="font-size: 12px">root · 게스트 작업</span></span></label>
-<label style="border: 1px solid #243049; border-radius: 10px; padding: 12px; display: flex; gap: 10px; align-items: flex-start; min-height: 44px"><input type="checkbox" style="width: 18px; height: 18px; margin-top: 2px"><span><span style="font-weight: 700">VM · Windows</span><br><span style="font-size: 20px; font-weight: 800">702</span> <span class="d" style="font-size: 12px">/ 전체 1,745</span><br><span class="d" style="font-size: 12px">Administrator · 게스트 작업</span></span></label>
-<label style="border: 2px solid #3b82f6; background: #111c33; border-radius: 10px; padding: 12px; display: flex; gap: 10px; align-items: flex-start; min-height: 44px"><input type="checkbox" checked style="width: 18px; height: 18px; margin-top: 2px"><span><span style="font-weight: 700">물리 · Linux</span><br><span style="font-size: 20px; font-weight: 800">148</span> <span class="d" style="font-size: 12px">/ 전체 912</span><br><span class="d" style="font-size: 12px">root · SSH</span></span></label>
-<label style="border: 1px solid #243049; border-radius: 10px; padding: 12px; display: flex; gap: 10px; align-items: flex-start; min-height: 44px"><input type="checkbox" style="width: 18px; height: 18px; margin-top: 2px"><span><span style="font-weight: 700">물리 · Windows</span><br><span style="font-size: 20px; font-weight: 800">61</span> <span class="d" style="font-size: 12px">/ 전체 388</span><br><span class="d" style="font-size: 12px">Administrator · WinRM</span></span></label>
-<div style="border: 1px dashed #78350f; border-radius: 10px; padding: 12px"><span style="font-weight: 700; color: #fbbf24">종류 모름</span><br><span style="font-size: 20px; font-weight: 800">37</span> <span class="d" style="font-size: 12px">/ 전체 192</span><br><span class="d" style="font-size: 12px">운영체제를 읽지 못한 서버 — 자동으로 넣지 않습니다. <a href="#k">종류 지정</a></span></div>
-</div>
-<div style="display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; border-top: 1px solid #1f2a40; padding-top: 12px">
-<div style="font-weight: 700">AD 가입 여부</div>
-<label style="display: flex; gap: 8px; align-items: center; border: 2px solid #3b82f6; background: #111c33; border-radius: 8px; padding: 8px 12px; min-height: 28px"><input type="checkbox" checked>가입됨 <span class="m d">1,102</span></label>
-<label style="display: flex; gap: 8px; align-items: center; border: 2px solid #3b82f6; background: #111c33; border-radius: 8px; padding: 8px 12px; min-height: 28px"><input type="checkbox" checked>가입 안 됨 <span class="m d">713</span></label>
-<label style="display: flex; gap: 8px; align-items: center; border: 1px dashed #78350f; border-radius: 8px; padding: 8px 12px; min-height: 28px"><input type="checkbox" checked><span style="color: #fbbf24">모름</span> <span class="m d">145</span></label>
-<span class="d" style="font-size: 12px; flex: 1 1 360px; min-width: 0">출처: AD 컴퓨터 목록(LDAP 조회)과 이름 대조. 목록을 못 읽은 법인의 서버는 ‘모름’ 입니다. <a href="Ad.dc.html">AD 연결 설정</a> · 바꾸는 것은 어느 쪽이든 <b>로컬 관리자 계정</b>이고, 도메인 계정은 건드리지 않습니다.</span>
-</div>
-<div class="d" style="font-size: 12px">ESXi 호스트 · iDRAC 은 서버 운영체제가 아니라서 여기서 고르지 않고, 별도 회차 종류로 둡니다.</div>
-</div>
-
 <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
-<div class="p" style="flex: 1 1 300px; display: flex; flex-direction: column; gap: 10px">
-<h2 class="h2" style="margin: 0">2. 범위</h2>
+
+<div class="p" style="flex: 1 1 400px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px"><h2 class="h2" style="margin: 0">범위</h2><button class="b" style="min-height: 32px; padding: 4px 10px">조건 모두 지우기</button></div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 700; margin: 0">1. 법인 · vCenter</div>
 <div style="display: flex; border: 1px solid #243049; border-radius: 8px; overflow: hidden">
 <button style="flex: 1; font: inherit; font-weight: 700; color: #fff; background: #2563eb; border: 0; padding: 8px; min-height: 40px">법인별</button>
 <button style="flex: 1; font: inherit; color: #aab8cf; background: #0f1626; border: 0; border-left: 1px solid #243049; padding: 8px; min-height: 40px">vCenter별</button>
-<button style="flex: 1; font: inherit; color: #aab8cf; background: #0f1626; border: 0; border-left: 1px solid #243049; padding: 8px; min-height: 40px">전체 목록</button>
+<button style="flex: 1; font: inherit; color: #aab8cf; background: #0f1626; border: 0; border-left: 1px solid #243049; padding: 8px; min-height: 40px">전체</button>
 </div>
-<input aria-label="법인 검색" placeholder="법인 검색" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px">
+<input aria-label="법인 · vCenter · 도메인 검색" placeholder="법인 · vCenter · 도메인 검색" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px">
 <div style="display: flex; flex-direction: column; gap: 2px">
-<label style="display: flex; gap: 8px; align-items: center; padding: 7px 6px; border-radius: 6px; background: #18233b"><input type="checkbox" checked><span style="flex: 1">한국 본사</span><span class="d m">1,204</span></label>
-<label style="display: flex; gap: 8px; align-items: center; padding: 7px 6px; border-radius: 6px; background: #18233b"><input type="checkbox" checked><span style="flex: 1">폴란드</span><span class="d m">512</span></label>
-<label style="display: flex; gap: 8px; align-items: center; padding: 7px 6px; border-radius: 6px; background: #18233b"><input type="checkbox" checked><span style="flex: 1">미국 동부</span><span class="d m">244</span></label>
-<label style="display: flex; gap: 8px; align-items: center; padding: 7px 6px"><input type="checkbox"><span style="flex: 1">독일</span><span class="d m">388</span></label>
-<label style="display: flex; gap: 8px; align-items: center; padding: 7px 6px"><input type="checkbox"><span style="flex: 1">멕시코</span><span class="d m">176</span></label>
-<label style="display: flex; gap: 8px; align-items: center; padding: 7px 6px"><input type="checkbox"><span style="flex: 1">베트남</span><span class="d m">301</span></label>
-<div class="d" style="padding: 6px">… 법인 22곳 더</div>
+<label style="display: flex; gap: 8px; align-items: flex-start; padding: 7px 6px; border-radius: 6px; background: #18233b;"><input type="checkbox" checked style="margin-top: 3px"><span style="flex: 1; min-width: 0; white-space: nowrap">한국 본사<br><span class="d m" style="font-size: 11px">vc-krsel-01 · kr.corp.example</span></span><span class="d m">1,204</span></label>
+<label style="display: flex; gap: 8px; align-items: flex-start; padding: 7px 6px; border-radius: 6px; background: #18233b;"><input type="checkbox" checked style="margin-top: 3px"><span style="flex: 1; min-width: 0; white-space: nowrap">폴란드<br><span class="d m" style="font-size: 11px">vc-plwaw-01 · pl.corp.example</span></span><span class="d m">512</span></label>
+<label style="display: flex; gap: 8px; align-items: flex-start; padding: 7px 6px; border-radius: 6px; background: #18233b;"><input type="checkbox" checked style="margin-top: 3px"><span style="flex: 1; min-width: 0; white-space: nowrap">미국 동부<br><span class="d m" style="font-size: 11px">vc-usnyc-01 · us.corp.example</span></span><span class="d m">244</span></label>
+<label style="display: flex; gap: 8px; align-items: flex-start; padding: 7px 6px; border-radius: 6px;"><input type="checkbox" style="margin-top: 3px"><span style="flex: 1; min-width: 0; white-space: nowrap">독일<br><span class="d m" style="font-size: 11px">vc-dewob-01 · de.corp.example</span></span><span class="d m">388</span></label>
+<label style="display: flex; gap: 8px; align-items: flex-start; padding: 7px 6px; border-radius: 6px;"><input type="checkbox" style="margin-top: 3px"><span style="flex: 1; min-width: 0; white-space: nowrap">멕시코<br><span class="d m" style="font-size: 11px">vc-mxmex-01 · mx.corp.example</span></span><span class="d m">176</span></label>
+<div class="d" style="padding: 6px">… 법인 23곳 더 · 3 / 28 선택</div>
 </div>
-<div class="d" style="font-size: 12px">법인 옆 숫자는 위에서 고른 종류에 해당하는 서버 수입니다. vCenter별로 바꾸면 물리 서버는 vCenter 가 없어 ‘물리(법인 소속)’ 묶음으로 따로 나옵니다.</div>
+<div class="d" style="font-size: 12px">법인 하나에 vCenter 하나 · AD 도메인 하나입니다. ‘vCenter별’ 은 같은 목록을 vCenter 이름 순으로, ‘전체’ 는 법인을 가리지 않고 28곳 모두를 봅니다. 물리 서버는 vCenter 밖이지만 그 법인에 묶입니다.</div>
+</div>
+
+<div style="border-top: 1px solid #1f2a40; padding-top: 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 700; margin: 0">2. 서버 종류</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<label style="border: 2px solid #3b82f6; background: #111c33; border-radius: 8px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; min-height: 28px"><input type="checkbox" checked><span style="flex: 1; min-width: 0; white-space: nowrap">VM · Linux</span><span class="m d">1,812</span></label><label style="border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; min-height: 28px"><input type="checkbox"><span style="flex: 1; min-width: 0; white-space: nowrap">VM · Windows</span><span class="m d">702</span></label><label style="border: 2px solid #3b82f6; background: #111c33; border-radius: 8px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; min-height: 28px"><input type="checkbox" checked><span style="flex: 1; min-width: 0; white-space: nowrap">물리 · Linux</span><span class="m d">148</span></label><label style="border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; min-height: 28px"><input type="checkbox"><span style="flex: 1; min-width: 0; white-space: nowrap">물리 · Windows</span><span class="m d">61</span></label>
+</div>
+<div style="border: 1px dashed #78350f; border-radius: 8px; padding: 8px 10px"><span style="color: #fbbf24; font-weight: 700">종류 모름 37</span> <span class="d" style="font-size: 12px">— 운영체제를 읽지 못한 서버. 자동으로 넣지 않습니다. <a href="#k">종류 지정</a></span></div>
+</div>
+
+<div style="border-top: 1px solid #1f2a40; padding-top: 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 700; margin: 0">3. AD 가입 여부</div>
+<div style="display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 6px">
+<label style="border: 2px solid #3b82f6; background: #111c33; border-radius: 8px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; min-height: 28px"><input type="checkbox" checked><span style="flex: 1; min-width: 0; white-space: nowrap">가입됨</span><span class="m d">1,102</span></label><label style="border: 2px solid #3b82f6; background: #111c33; border-radius: 8px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; min-height: 28px"><input type="checkbox" checked><span style="flex: 1; min-width: 0; white-space: nowrap">가입 안 됨</span><span class="m d">713</span></label><label style="border: 2px solid #3b82f6; background: #111c33; border-radius: 8px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; min-height: 28px"><input type="checkbox" checked><span style="flex: 1; min-width: 0; white-space: nowrap">모름</span><span class="m d">145</span></label>
+</div>
+<div class="d" style="font-size: 12px">그 법인 도메인의 AD 컴퓨터 목록과 이름을 대조합니다. <a href="Ad.dc.html">AD 연결 설정</a></div>
+</div>
+
+<div style="border-top: 1px solid #1f2a40; padding-top: 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 700; margin: 0">4. 고르는 방식</div>
+<label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="m" checked style="margin-top: 3px"><span>조건에 맞는 서버 전부 <span class="d">— 목록에서 뺄 서버만 해제</span></span></label>
+<label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="m" style="margin-top: 3px"><span>내가 고른 서버만 <span class="d">— 처음엔 아무것도 선택되지 않고, 목록에서 체크한 서버만 교체</span></span></label>
+</div>
 </div>
 
 <div style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
 <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
-<h2 class="h2" style="margin: 0">3. 서버 목록 — 한 대씩 넣고 빼기</h2>
+<h2 class="h2" style="margin: 0">서버 목록</h2>
 <span class="c in">선택 1,954</span><span class="c of">조건에 맞음 1,960</span><span class="c of">직접 뺌 6</span><span class="c of">직접 넣음 0</span>
 <span style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px"><input aria-label="서버 검색" placeholder="서버명 · 주소 검색" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; width: 180px"><button class="b">CSV 로 목록 넣기</button></span>
 </div>
+<div class="d" style="font-size: 12px">적용 중인 조건: 법인 3곳(한국 본사 · 폴란드 · 미국 동부) · VM Linux · 물리 Linux · AD 가입 여부 전체</div>
 <div style="overflow-x: auto">
-<table class="t" style="min-width: 940px">
+<table class="t" style="min-width: 840px">
 <thead><tr><th scope="col" style="width: 6%"><input type="checkbox" aria-label="보이는 서버 모두 선택" checked></th><th scope="col" style="width: 20%">서버</th><th scope="col" style="width: 10%">법인</th><th scope="col" style="width: 12%">vCenter</th><th scope="col" style="width: 11%">종류</th><th scope="col" style="width: 12%">AD 가입</th><th scope="col" style="width: 12%">변경 경로</th><th scope="col" style="width: 17%">상태 · 지난 변경</th></tr></thead>
 <tbody>
 <tr><td><input type="checkbox" checked aria-label="krsel-web-014 선택"></td><th scope="row">krsel-web-014<div class="d m">192.0.2.14</div></th><td>한국 본사</td><td>vc-krsel-01</td><td>VM · Linux</td><td>가입됨 <span class="d" style="font-size: 12px">AD 목록</span></td><td>게스트 작업</td><td><span class="c ok">가능</span> <span class="d">09-02 변경</span></td></tr>
@@ -105,7 +109,7 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1060}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1330}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }
