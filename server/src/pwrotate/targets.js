@@ -3,11 +3,15 @@
  *
  *  · VM 은 vCenter 인벤토리(store)에서, 물리 Linux 는 베어메탈 스토리지 등록부(bmstor) + 사람이 넣은 추가 대상에서, iDRAC 은 iDRAC 등록부에서, ESXi 는 호스트 인벤토리에서.
  *  · **모르는 것은 모른다고 둔다**: 게스트 OS 를 못 읽은 VM 은 '종류 모름'(통로 없음) — Linux 로 넘겨짚지 않는다. 사람이 종류를 지정(marks)하면 그 값을 쓴다.
- *  · 물리 Windows 는 통로(WinRM)가 없다 — 목록에는 보이되 '통로 없음' 이다(v3.92 범위 밖).
+ *  · 물리 Windows 는 WinRM 통로다(v3.93 — HTTPS · NTLM. 포트는 설정값). 주소가 없으면 '통로 없음'.
  *  · AD 가입 여부는 그 법인의 AD 목록을 **끝까지 읽었을 때만** 가입 · 미가입을 말한다. 못 읽었거나 덜 읽었으면 '모름'.
  *  · 실행 위치(local | edge:<이름>)는 그 법인 vCenter 의 담당(vmclone/dispatch.js execTargets)과 같다 — 법인 서버는 법인 엣지가 바꾼다.
  */
 import { osFamilyOf } from './classify.js';
+import { loadSettings } from './settings.js';
+
+/** 물리 Windows 서버의 WinRM 포트(설정값 — 못 읽으면 기본 5986). */
+const winrmPortOf = () => { try { return Number(loadSettings().winrmPort) || 5986; } catch { return 5986; } };
 
 export const OS_KINDS = Object.freeze(['vm-linux', 'vm-windows', 'bm-linux', 'bm-windows']);
 export const KIND_LABEL = Object.freeze({
@@ -35,9 +39,10 @@ export function adStateOf(name, adCorp) {
  * @param {object[]} p.vms · p.hosts 인벤토리 · @param {object[]} p.vcenters 등록부(id · name)
  * @param {Map<string, object>} p.execMap vcenterId → 실행 위치 · @param {object[]} p.bm bmstor 서버 · p.extra 추가 대상 · p.idrac iDRAC 등록부
  * @param {Map<string, object>} p.marks key → {kind, laps} · @param {Map<string, object>} p.ad corp → adCorp
+ * @param {number} [p.winrmPort] 물리 Windows 서버의 WinRM 포트(설정값)
  * @param {(vcId:string)=>string} [p.dcOf] vCenter → 데이터센터 id(법인 선택 막대용)
  */
-export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [], execMap = new Map(), bm = [], extra = [], idrac = [], marks = new Map(), ad = new Map(), dcOf = () => '', demo = false }) {
+export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [], execMap = new Map(), bm = [], extra = [], idrac = [], marks = new Map(), ad = new Map(), winrmPort = 5986, dcOf = () => '', demo = false }) {
   const vcName = new Map(vcenters.map((v) => [String(v.id), s(v.name || v.id, 120)]));
   const agentVc = new Map();   // 엣지 이름 → 그 엣지가 맡은 vCenter(법인) — 1:1:1
   for (const [id, tg] of execMap) if (tg?.where === 'edge' && tg.agent) { const k = lc(tg.agent); agentVc.set(k, agentVc.has(k) ? '' : id); }   // 한 엣지가 vCenter 여럿이면 넘겨짚지 않는다('')
@@ -77,10 +82,10 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const exec = agent ? `edge:${agent}` : 'local';
       let channel = 'ssh'; let noChannel = '';
       if (!fam) { channel = 'none'; noChannel = 'kind-unknown'; }
-      else if (fam === 'windows') { channel = 'none'; noChannel = 'winrm-none'; }
       else if (!s(o.host)) { channel = 'none'; noChannel = 'no-channel'; }
+      else if (fam === 'windows') channel = 'winrm';   // v3.93 물리 Windows — WinRM(HTTPS · NTLM). 포트는 설정값(등록부의 port 는 SSH 포트라 쓰지 않는다)
       const a = fam ? adStateOf(o.name, ad.get(vcenterId)) : { ad: 'unknown', dc: null, laps: null };
-      rows.push(base({ key, kind: fam ? `bm-${fam}` : 'bm-unknown', family: fam, channel, noChannel, name: s(o.name || o.host), hostName: s(o.name || o.host), ip: s(o.host, 255), port: Number(o.port) || 22, vcenterId, exec, source: src, ad: a.ad, adDc: a.dc, laps: a.laps }));
+      rows.push(base({ key, kind: fam ? `bm-${fam}` : 'bm-unknown', family: fam, channel, noChannel, name: s(o.name || o.host), hostName: s(o.name || o.host), ip: s(o.host, 255), port: channel === 'winrm' ? winrmPort : Number(o.port) || 22, vcenterId, exec, source: src, ad: a.ad, adDc: a.dc, laps: a.laps }));
     };
     // 서버 등록부(bm-storage.json) — v3.24 부터 Windows 서버도 들어 있다(os 칸). 법인은 그 서버의 vcenterId(병합 반증 A7: 전부 Linux · 법인 없음으로 넣어 Windows 에 Linux 스크립트가 나갈 뻔했다)
     for (const b of bm) if (b?.id) phys(`bm:${b.id}`, { ...b, kind: lc(b.os) === 'windows' ? 'bm-windows' : 'bm-linux', corp: s(b.vcenterId, 128) }, 'bmstor');
@@ -153,6 +158,6 @@ export async function loadTargets(kind = 'os') {
     if (R.registryLoadError?.()) throw Object.assign(new Error('iDRAC 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
     idrac = R.loadRegistry().map(({ password: _p, ...r }) => r);
   }
-  const rows = composeTargets({ kind, vms: snap.vms || [], hosts: snap.hosts || [], vcenters, execMap, bm, extra, idrac, marks, ad, demo: isMockMode(), dcOf: (id) => { try { return dc?.datacenterOfVcenter?.(id) || ''; } catch { return ''; } } });
+  const rows = composeTargets({ kind, vms: snap.vms || [], hosts: snap.hosts || [], vcenters, execMap, bm, extra, idrac, marks, ad, winrmPort: winrmPortOf(), demo: isMockMode(), dcOf: (id) => { try { return dc?.datacenterOfVcenter?.(id) || ''; } catch { return ''; } } });
   return { rows, vcenters: vcenters.map((v) => ({ id: String(v.id), name: s(v.name || v.id, 120) })), execMap };
 }

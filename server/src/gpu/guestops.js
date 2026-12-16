@@ -870,10 +870,10 @@ export async function startGuestScript(c, vmMoref, creds, scriptText, { isWindow
   const errFile = `${dir}portal-pwr-${ts}.err`;
   const uploaded = [];
   const fail = (msg, w) => { const e = new Error(msg); if (w?.authFailed) { e.authFailed = true; e.guestAuth = true; } e.uploaded = uploaded; return e; };
-  for (const f of files) { uploaded.push(f.path); const w = await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts }); if (!w.ok) throw fail(`파일 업로드 실패: ${w.error}`, w); }
+  for (const f of files) { uploaded.push(f.path); const w = await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts }); if (!w.ok) throw Object.assign(fail(`파일 업로드 실패: ${w.error}`, w), { notStarted: true }); }
   uploaded.push(scriptPath);
   const ws = await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts });
-  if (!ws.ok) throw fail(`스크립트 업로드 실패: ${ws.error}`, ws);
+  if (!ws.ok) throw Object.assign(fail(`스크립트 업로드 실패: ${ws.error}`, ws), { notStarted: true });   // notStarted: 프로그램을 시작하기 전(호출부가 '보내지 않음' 으로 다룬다)
   const prog = isWindows
     ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/c "${scriptPath}" 1>"${outFile}" 2>"${errFile}"` }
     : { path: '/bin/sh', args: `-c "sh ${scriptPath} 1>${outFile} 2>${errFile}"` };

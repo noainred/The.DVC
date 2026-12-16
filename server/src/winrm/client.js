@@ -17,6 +17,7 @@ import { deviceTlsConnect, unwrapTlsPeer } from '../security/tlsTrust.js';
 import { withSsrfLookup } from '../util/ssrfLookup.js';   // DNS 리바인딩 차단(다른 장비 클라이언트와 같은 연결 옵션)
 
 export const WINRM_PORT = 5986;
+const MAX_STDIN = 64 * 1024;
 // 응답 하나의 상한 — 청한 MaxEnvelopeSize(512KB · wsman.envelope)보다 조금 크게(v3.25 3단계 반증 F5: 4MB 응답 하나를 읽는 데 0.2~0.5초 — 이벤트 루프)
 const MAX_RESPONSE = 640 * 1024;
 /** Receive 시한 Fault(아직 출력 없음)를 다시 받는 횟수 상한 · Receive 전체 횟수 상한 — 넘치면 실패(성공으로 돌려주지 않는다 · F5 · F6). */
@@ -76,9 +77,12 @@ const negotiateOf = (headers) => {
 /** WinRM(WS-Man) 응답 봉투 표지 — SOAP 1.2 이름공간 또는 WSManFault(앞 4KB 만 본다 — 선형). */
 const SOAP12_RE = /http:\/\/www\.w3\.org\/2003\/05\/soap-envelope|WSManFault/;
 
-export async function winrmRun({ host, port = WINRM_PORT, username, domain = '', password, command, args = [], timeoutMs = 60_000, signal, maxBytes = 1024 * 1024, stderrMax = 4000 } = {}) {
+export async function winrmRun({ host, port = WINRM_PORT, username, domain = '', password, command, args = [], timeoutMs = 60_000, signal, maxBytes = 1024 * 1024, stderrMax = 4000, stdin = null } = {}) {
   if (!host || !username || typeof password !== 'string' || !password) throw new WinrmError('no-secret', 'WinRM 접속에는 계정과 비밀번호가 필요합니다(키 로그인은 SSH 방식에서만 됩니다).');
   if (!HOST_RE.test(String(host)) || String(host).length > 253) throw new WinrmError('bad-host', 'WinRM 접속처 글자가 올바르지 않습니다.');
+  // v3.93 표준 입력(선택): 명령줄에 실으면 안 되는 값(비밀번호)을 넘기는 길 — 문자열 · Buffer 만, 64KB 까지. 주지 않으면 예전과 같은 요청을 보낸다.
+  const stdinBuf = stdin == null ? null : Buffer.isBuffer(stdin) ? stdin : typeof stdin === 'string' ? Buffer.from(stdin, 'utf8') : undefined;
+  if (stdinBuf === undefined || (stdinBuf && stdinBuf.length > MAX_STDIN)) throw new WinrmError('bad-stdin', 'WinRM 표준 입력은 64KB 까지의 글자여야 합니다.');
   const t0 = Date.now();
   // 연결 하나만(NTLM 연결 단위 인증) · 판정을 통과한 소켓의 인증서를 채널 바인딩에 쓴다.
   //   v3.25 3단계 반증 F1(재현): undici `connections: 1` 은 끊긴 뒤 **다시 연결하는 것**을 막지 않는다 — 인증 뒤 끊기면 다음 요청이 인증 없이 새 연결로 가 401 을 받아
@@ -158,8 +162,10 @@ export async function winrmRun({ host, port = WINRM_PORT, username, domain = '',
     loggedIn = true;   // 3회차 W3-2: ShellId 를 받은 뒤에만(SOAP 아닌 200 — 앞단 장비 — 은 로그인 성공이 아니다)
     let commandId = '';
     try {
-      const cmd = await call(WS.ACTION.command, WS.commandBody(command, args), { selector: shellId, options: WS.COMMAND_OPTIONS });
+      const cmd = await call(WS.ACTION.command, WS.commandBody(command, args), { selector: shellId, options: stdinBuf ? WS.COMMAND_OPTIONS_PIPE : WS.COMMAND_OPTIONS });
       commandId = WS.parseCommandId(cmd.text);
+      // 표준 입력은 한 번에 보내고 닫는다 — 실패하면 명령이 값을 받았는지 모른다(호출부가 '결과 모름' 으로 다룬다). 다시 보내지 않는다.
+      if (stdinBuf) await call(WS.ACTION.send, WS.sendBody(commandId, stdinBuf), { selector: shellId });
       const out = { stdout: [], stderr: [], n: 0 };
       let exitCode = null; let done = false; let waits = 0;
       for (let i = 0; i < MAX_RECEIVES && !done; i += 1) {

@@ -74,12 +74,14 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
   const rawCands = (Array.isArray(input.candidates) ? input.candidates : []).filter((c) => typeof c === 'string' && c.length > 0 && c.length <= 256 && !/[\r\n\0]/.test(c));
   if (Array.isArray(input.candidates) && input.candidates.length > MAX_CANDS) throw opError(400, `기존 비밀번호 후보는 ${MAX_CANDS}개까지입니다`);
   const scope = normalizeScope(input.scope || {}, kind);
-  const pilotCount = Math.min(LIMITS.pilotMax, Math.max(1, Math.floor(Number(input.pilotCount)) || 5));
+  let pilotCount = Math.min(LIMITS.pilotMax, Math.max(1, Math.floor(Number(input.pilotCount)) || 5));
 
   const loaded = _targets || await loadTargets(kind);
   const rows = filterTargets(loaded.rows, scope);
   if (!rows.length) throw opError(400, '고른 범위에 대상이 없습니다');
   if (rows.length > MAX_TARGETS) throw opError(400, `대상이 ${MAX_TARGETS.toLocaleString()}대를 넘습니다 — 법인을 나눠 회차를 만드세요`);
+  // 2인 승인이 켜진 회차의 시험 대수 상한(v3.93 점검 ④-1 재현: 시험 200대로 잡으면 승인 없이 200대를 바꿨다) — 대상의 일부만 시험이 되게 한다.
+  pilotCount = Math.min(pilotCount, pilotCap(rows.length, settings.twoPerson !== false));
 
   // 봉인은 트랜잭션 밖에서 먼저(실패하면 아무것도 쓰지 않는다)
   const cands = [];
@@ -157,7 +159,7 @@ export async function opView(id) {
   return {
     id: op.id, campaign: op.campaign, kind: op.kind, scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
     createdBy: op.created_by || '', createdAt: op.created_at, updatedAt: op.updated_at, finishedAt: op.finished_at ?? null,
-    cfg: { ...cfgRest, secretFp: undefined, hasSecretFp: !!op.cfg.secretFp },
+    cfg: { ...cfgRest, secretFp: undefined, singleFps: undefined, hasSecretFp: !!op.cfg.secretFp },
     settings: { twoPerson: settings?.twoPerson !== false, waves, batchSize: settings?.batchSize, perAccountTries: settings?.perAccountTries, perTargetTries: settings?.perTargetTries, tryWindowMin: settings?.tryWindowMin, winMode: settings?.winMode, window: settings?.window, revert: settings?.revert !== false },
     waveCount: waves.length + 1, lastWave: waves.length,
     candidates: db.get('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id).n,
@@ -256,7 +258,17 @@ export async function buildTargetInput(op, t, cands) {
   for (const a of new Set([...accounts, 'root'])) { const cur = await currentValue(t.key, a); if (cur.ok) values.push({ account: a, fp: await fingerprint(cur.value), value: cur.value }); }   // 원장에 있는 현재 값이 첫 후보
   for (const c of cands) values.push({ account: null, fp: c.fp, value: c.value });
   const st = await attemptState(t.key, { windowMs: set.tryWindowMin * 60_000 });
-  const combo = jparse(t.combo, null);
+  let combo = jparse(t.combo, null);
+  // 사전 점검에서 맞은 조합은 **그 뒤 이 회차가 바꾼 계정**에는 낡았다 — 그 계정은 원장의 현재 값(방금 검증한 새 값)으로 바꿔 넣는다.
+  //   (v3.93: 일부만 바뀐 서버를 다시 돌리면 su 에 옛 root 값을 넣어 거부 1회 + '승격 불가' 로 제외됐다.) 다른 계정 · 이전 작전의 원장 값은 건드리지 않는다.
+  if (combo) {
+    const db = await pwDb();
+    const mine = new Set(db.all("SELECT DISTINCT account FROM ledger_hist WHERE key = ? AND op_id = ? AND event = 'verified'", t.key, op.id).map((r) => r.account));
+    const curFp = (a) => values.find((v) => v.account === a)?.fp;
+    combo = { ...combo };
+    if (combo.a && mine.has(combo.a) && curFp(combo.a)) combo.fp = curFp(combo.a);
+    if (combo.rfp && mine.has('root') && curFp('root')) combo.rfp = curFp('root');
+  }
   const picked = pickTries({ accounts, values, st, limit: { perAccount: set.perAccountTries, perTarget: set.perTargetTries }, combo, wantSu: ref.family === 'linux' });
   const extra = (acc.extra || []).filter((a) => (ref.family === 'windows' ? WIN_ACCOUNT_RE : ACCOUNT_RE).test(a));
   return {
@@ -295,6 +307,22 @@ export function pickWave(eligible, { wave, waves = [100], pilotCount = 5, denomB
     if (n < want) { out.push(t); taken.set(t.corp, n + 1); }
   }
   return out;
+}
+
+/**
+ * 한 법인의 다음 단계(순수) — 그 법인이 지금까지 단계에 넣은 대수에서 유도한다. 한 대도 넣지 않았으면 시험(0), 아니면 누적 비율을 아직 못 채운 첫 단계.
+ * 비율이 작아 이미 채운 단계는 저절로 건너뛴다(대상이 적은 법인). 마지막 단계는 건너뛰지 않는다.
+ */
+export function corpStage({ assigned = 0, denom = 0, waves = [100] }) {
+  if (!(assigned > 0)) return 0;
+  for (let w = 1; w < waves.length; w += 1) { const pct = waves[w - 1]; if (pct >= 100 || assigned < Math.ceil((denom * pct) / 100)) return w; }
+  return waves.length;
+}
+
+/** 시험 대수 상한(순수) — 2인 승인이 켜져 있으면 대상의 LIMITS.pilotSharePct % (적어도 LIMITS.pilotFloor 대)까지. 꺼져 있으면 설정 상한(LIMITS.pilotMax)만. */
+export function pilotCap(total, twoPerson) {
+  if (!twoPerson) return LIMITS.pilotMax;
+  return Math.min(LIMITS.pilotMax, Math.max(LIMITS.pilotFloor, Math.ceil((Math.max(0, Number(total) || 0) * LIMITS.pilotSharePct) / 100)));
 }
 
 /** 승인 표지 — 승인자가 본 것(회차 · 단계 · 그때 바꿀 서버 수 · 방식)에 묶는다. 그 사이 대상이 달라지면 승인이 무효다. */

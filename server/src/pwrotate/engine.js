@@ -105,7 +105,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     if (!todo.length) return out('failed', 'plan-missing', { survey });
     const order = [...todo.filter((a) => a !== login.account), ...todo.filter((a) => a === login.account)];
     for (const a of order) if (typeof t.plan?.[a] !== 'string' || !t.plan[a]) return out('failed', 'plan-missing', { survey });
-    const results = [];
+    const results = []; const locked = new Set();
     for (const a of order) {
       const self = a === login.account;
       const newValue = t.plan[a];
@@ -114,7 +114,11 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       await hooks.onSent?.(a);
       let ch1;
       try { ch1 = await session.change({ escalation: survey.escalation, loginPw, rootPw, account: a, newValue, oldValue, self, winMode: t.opts?.winMode || 'change' }); }
-      catch { ch1 = { ok: false, unknown: true }; }
+      // 보내기 전에 실패한 것이 분명하면(값 형식 · 게스트에 파일을 올리지 못함 · 프로그램을 시작하지 못함) '결과 모름' 이 아니다 —
+      //   모름으로 두면 새 값 로그인 검증이 거부 1회를 더 만들고 '확인 필요' 가 됐다(v3.93 점검 ②-3).
+      catch (e) { ch1 = e?.notStarted === true || e?.code === 'PW_BAD_VALUE' || e?.code === 'PW_BAD_ACCOUNT' ? { ok: false, code: 'change-error' } : { ok: false, unknown: true }; }
+      // 잠긴 계정은 건너뛴다(서버는 손대지 않았다) — 잠금을 풀지 않는다. 다른 계정은 계속 한다.
+      if (!ch1.ok && ch1.code === 'account-locked') { locked.add(a); skippedAccounts.push({ account: a, why: 'account-locked' }); continue; }
       if (!ch1.ok && !ch1.unknown) { results.push({ account: a, state: 'failed', reason: ch1.code || 'change-error', oldFp }); break; }   // 바뀌지 않음이 분명 — 뒤 계정은 손대지 않는다
 
       // 5) 검증(로그인 경로에 맞춰 — H5)
@@ -143,7 +147,9 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       if (state !== 'changed') break;                    // 문제가 난 서버에서 다음 계정으로 넘어가지 않는다
     }
     const done = new Set(results.map((r) => r.account));
-    for (const a of order) if (!done.has(a)) results.push({ account: a, state: 'pending', reason: '', oldFp: null });   // 손대지 않은 계정
+    for (const a of order) if (!done.has(a) && !locked.has(a)) results.push({ account: a, state: 'pending', reason: '', oldFp: null });   // 손대지 않은 계정
+    if (locked.size) survey.accounts = accounts.filter((a) => !locked.has(a));
+    if (!results.length && locked.size) return out('excluded', 'account-locked', { survey });   // 바꿀 계정이 전부 잠겨 있다
     const touched = results.filter((r) => r.state !== 'pending');
     const state = worst(touched.map((r) => r.state));
     const partial = results.some((r) => r.state === 'pending') || touched.some((r) => r.state !== 'changed');

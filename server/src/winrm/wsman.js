@@ -26,6 +26,7 @@ export const ACTION = Object.freeze({
   command: 'http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Command',
   receive: 'http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Receive',
   signal: 'http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Signal',
+  send: 'http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Send',
 });
 const TERMINATE = 'http://schemas.microsoft.com/wbem/wsman/1/windows/shell/signal/terminate';
 /** XML 글자 이스케이프(요소 · 속성 공용). */
@@ -62,6 +63,12 @@ export function commandBody(command, args = []) {
   return `<rsp:CommandLine><rsp:Command>${esc(command)}</rsp:Command>${args.map((a) => `<rsp:Arguments>${esc(a)}</rsp:Arguments>`).join('')}</rsp:CommandLine>`;
 }
 export const COMMAND_OPTIONS = '<w:OptionSet><w:Option Name="WINRS_CONSOLEMODE_STDIN">TRUE</w:Option><w:Option Name="WINRS_SKIP_CMD_SHELL">TRUE</w:Option></w:OptionSet>';
+/** 표준 입력을 파이프로 받는 명령 옵션(v3.93 — MS-WSMV: WINRS_CONSOLEMODE_STDIN FALSE = 파이프). 표준 입력을 쓰는 호출에만 쓴다. */
+export const COMMAND_OPTIONS_PIPE = '<w:OptionSet><w:Option Name="WINRS_CONSOLEMODE_STDIN">FALSE</w:Option><w:Option Name="WINRS_SKIP_CMD_SHELL">TRUE</w:Option></w:OptionSet>';
+/** 표준 입력 한 덩이(v3.93) — 한 번에 다 보내고 닫는다(End). 내용은 base64 라 봉투 글자와 섞이지 않는다. */
+export function sendBody(commandId, buf) {
+  return `<rsp:Send><rsp:Stream Name="stdin" CommandId="${esc(commandId)}" End="true">${Buffer.from(buf).toString('base64')}</rsp:Stream></rsp:Send>`;
+}
 export function receiveBody(commandId) {
   return `<rsp:Receive><rsp:DesiredStream CommandId="${esc(commandId)}">stdout stderr</rsp:DesiredStream></rsp:Receive>`;
 }

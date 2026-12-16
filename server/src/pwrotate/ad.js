@@ -10,6 +10,7 @@
  *  · 법인 엣지가 맡은 법인은 엣지가 읽어 요약만 올린다(edgeOps 'ad').
  * ⚠ 정직한 한계: 실제 AD 에 붙여 보지 못했다(이 환경에 AD 가 없다). LAPS 속성을 읽기 계정으로 볼 수 있는지는 현장 권한에 따라 다르다 — 못 읽으면 laps=모름(null).
  */
+import { ssrfBlockReason } from '../util/ssrfBlock.js';
 import { pwDb, jparse } from './db.js';
 import { sealAlways, openStrict } from './vault.js';
 
@@ -27,6 +28,7 @@ export function normalizeLink(input = {}) {
   if (!DN_RE.test(bindDn)) return { ok: false, reason: '읽기 전용 계정(DN 또는 계정@도메인)을 넣으세요' };
   const caPem = typeof input.caPem === 'string' ? input.caPem.slice(0, 64_000) : '';
   if (caPem && !/-----BEGIN CERTIFICATE-----/.test(caPem)) return { ok: false, reason: '사설 CA 는 PEM 형식이어야 합니다' };
+  { const why = ssrfBlockReason(url.replace(/^ldaps:/, 'https:')); if (why) return { ok: false, reason: `AD 주소를 쓸 수 없습니다 — ${why}` }; }   // v3.93 점검 ④-5: 루프백 · 링크 로컬 · 메타데이터 주소로 읽기 계정 비밀번호를 보내지 않는다
   return { ok: true, cfg: { url: url.replace(/\/$/, ''), baseDn, bindDn, caPem, domain: s(input.domain, 120).replace(/[^\w.-]/g, '') } };
 }
 
@@ -152,7 +154,8 @@ export async function syncCorp(corp, { _fetch = null, _exec = null } = {}) {
   else {
     const { enqueueEdgeJob } = await import('./edgeOps.js');
     const e = await enqueueEdgeJob(exec.slice(5), 'ad', { cfg }, { password: pw.value });
-    r = e.ok ? (e.result && typeof e.result === 'object' ? e.result : { ok: false, reason: '엣지 응답을 읽지 못했습니다' }) : { ok: false, reason: e.reason };
+    // 엣지가 보낸 사유 문구는 싣지 않는다(정제 밖 — 회차 메모와 같은 규칙 · v3.93 점검 ④-6). 실패는 고정 문구로만 남긴다.
+    r = e.ok ? (e.result && typeof e.result === 'object' ? (e.result.ok === false ? { ok: false, reason: '법인 엣지가 AD 조회에 실패했습니다 — 그 엣지의 포탈 로그를 확인하세요' } : e.result) : { ok: false, reason: '엣지 응답을 읽지 못했습니다' }) : { ok: false, reason: e.reason };
   }
   const ts = Date.now();
   if (!r.ok) {

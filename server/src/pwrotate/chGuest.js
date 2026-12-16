@@ -33,7 +33,13 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
   async function gexec(t, creds, scriptText, { files = [], isWindows = false } = {}) {
     const { c, dlHostsOf } = await clientFor(t.vcenterId);
     const dlHosts = dlHostsOf(t);
-    const st = await api.startGuestScript(c, t.moref, creds, scriptText, { isWindows, dlHosts, files });
+    let st;
+    try { st = await api.startGuestScript(c, t.moref, creds, scriptText, { isWindows, dlHosts, files }); }
+    catch (e) {
+      // v3.93 점검 ②-2(재현): 올린 뒤 시작에 실패하면 비밀번호 임시 파일(.in)이 게스트에 남았다 — 올린 것을 지우고 던진다
+      if (Array.isArray(e?.uploaded) && e.uploaded.length) await api.deleteGuestFiles(c, t.moref, creds, e.uploaded).catch(() => {});
+      throw e;
+    }
     let live = creds; let flipped = false; let ended = null;
     const until = Date.now() + runMs;
     while (Date.now() < until) {

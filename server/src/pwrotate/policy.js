@@ -84,7 +84,7 @@ export const ISSUE_TEXT = Object.freeze({
   empty: '값이 없습니다', charset: '허용하지 않는 문자가 있습니다', short: '최소 길이보다 짧습니다', long: '이 장비 종류의 길이 상한을 넘습니다',
   upper: '대문자가 없습니다', lower: '소문자가 없습니다', digit: '숫자가 없습니다', special: '특수문자가 없습니다',
   'device-char': '이 장비 종류에서 쓸 수 없는 문자가 있습니다', 'same-as-old': '기존 후보와 같은 값입니다',
-  'no-host': '서버 이름을 읽지 못했습니다', 'no-ip': '주소를 읽지 못했습니다', 'no-secret': '회차 비밀 문구가 없습니다',
+  'no-host': '서버 이름을 읽지 못했습니다', 'host-short': '서버 이름이 규칙의 글자 수보다 짧습니다', 'ip-short': '주소의 숫자가 규칙의 자릿수보다 적습니다', 'no-ip': '주소를 읽지 못했습니다', 'no-secret': '회차 비밀 문구가 없습니다',
   'no-single': '이 범위에 넣은 단일 비밀번호가 없습니다', 'no-seed': '비밀 씨앗이 없습니다', 'no-key': '서버 고유 번호가 없습니다',
 });
 
@@ -130,12 +130,14 @@ export function composePassword(rule, target = {}, secret = '') {
     if (t.type === 'host') {
       const h = shortHost(target.name);
       if (!h) return { issue: 'no-host' };
+      if (h.length < t.n) return { issue: 'host-short' };   // v3.93 점검 ③-4: 이름이 조각 길이보다 짧으면 말없이 짧은 값을 만들지 않는다
       let part = t.from === 'head' ? h.slice(0, t.n) : h.slice(-t.n);
       if (t.case === 'upper') part = part.toUpperCase(); else if (t.case === 'lower') part = part.toLowerCase();
       out += part;
     } else if (t.type === 'ip') {
       const d = ipDigits(target.ip);
       if (!d) return { issue: 'no-ip' };
+      if (d.length < t.n) return { issue: 'ip-short' };
       out += d.slice(-t.n);
     } else if (t.type === 'fixed') out += t.text;
     else { if (!secret) return { issue: 'no-secret' }; out += secret; }
@@ -235,7 +237,15 @@ export function planPasswords({ method, rule = null, targets = [], secrets = {},
     values.set(t.key, got.value);
   }
   if (failures.length) return { ok: false, failures };
-  return { ok: true, values };
+  // 규칙 조합은 서버 이름 끝 · 주소 끝이 같은 서버끼리 같은 값이 된다(주소는 점을 뺀 숫자의 끝자리 — 10.0.1.23 과 10.0.12.3 의 끝 3자리가 같다).
+  // 막지는 않고(규칙이 그렇게 정했다) **몇 대가 다른 서버와 같은 값인지** 알려 준다(v3.93 점검 ③-4) — 서버 key 는 '서버\n계정' 의 앞부분.
+  let sameValue = 0;
+  if (method === 'compose') {
+    const by = new Map();
+    for (const [k, v] of values) { const srv = String(k).split('\n')[0]; if (!by.has(v)) by.set(v, new Set()); by.get(v).add(srv); }
+    for (const set of by.values()) if (set.size > 1) sameValue += set.size;
+  }
+  return { ok: true, values, sameValue };
 }
 
 /** 화면 미리보기용 — 값은 싣지 않고 길이와 문자 종류만. */

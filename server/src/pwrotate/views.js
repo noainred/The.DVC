@@ -2,6 +2,7 @@
  * pwrotate/views.js — 화면용 조회(값 없음): 로그인 정보 종합 · 대상 목록에 원장 · 회차 상태 붙이기 · 추가 대상(사람이 넣은 물리 서버) · 사람이 지정한 종류.
  * 응답에 비밀번호 · 지문을 싣지 않는다.
  */
+import { ssrfBlockReason } from '../util/ssrfBlock.js';
 import crypto from 'node:crypto';
 import { pwDb, jparse } from './db.js';
 import { SURVEY_LABEL, ESCALATION_LABEL, reasonText } from './classify.js';
@@ -84,6 +85,7 @@ export async function addExtra(list = []) {
     const host = s(x?.host, 255); const name = s(x?.name || x?.host, 120); const kind = x?.kind === 'bm-windows' ? 'bm-windows' : x?.kind === 'bm-linux' ? 'bm-linux' : null;
     const port = x?.port == null || x.port === '' ? 22 : Math.floor(Number(x.port));
     if (!HOST_RE.test(host)) { errors.push(`${i + 1}번째 줄: 주소 형식이 아닙니다`); return; }
+    { const why = ssrfBlockReason(`https://${host.includes(':') ? `[${host}]` : host}`); if (why) { errors.push(`${i + 1}번째 줄: 쓸 수 없는 주소입니다 — ${why}`); return; } }   // v3.93 점검 ④-5: 후보 비밀번호를 루프백 · 링크 로컬 · 메타데이터 주소로 보내지 않는다
     if (!kind) { errors.push(`${i + 1}번째 줄: 종류는 bm-linux 또는 bm-windows 입니다`); return; }
     if (!(port >= 1 && port <= 65535)) { errors.push(`${i + 1}번째 줄: 포트가 범위 밖입니다`); return; }
     clean.push({ id: crypto.randomBytes(8).toString('hex'), corp: s(x?.corp, 128), kind, name, host, port, agent: s(x?.agent, 64), note: s(x?.note, 200) });

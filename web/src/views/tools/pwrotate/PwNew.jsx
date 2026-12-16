@@ -49,9 +49,9 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
   const base = useMemo(() => {
     let rows = data?.rows || [];
     if (folder) rows = rows.filter((r) => r.corp === folder.vcenterId && typeof r.folderPath === 'string' && (r.folderPath === folder.path || r.folderPath.startsWith(`${folder.path}/`)));
-    if (ad !== 'any') rows = rows.filter((r) => r.ad === ad);
+    if (ad !== 'any' && kind === 'os') rows = rows.filter((r) => r.ad === ad);   // AD 가입 여부는 서버(OS)에만 뜻이 있다 — ESXi · iDRAC 에서는 선택 칸도 숨는다(v3.93 점검 ⑤-4 재현: 숨은 필터가 범위를 0대로 만들었다)
     return rows.map((r) => ({ ...r, datacenterId: r.corpName }));
-  }, [data, folder, ad]);
+  }, [data, folder, ad, kind]);
   const facets = useMemo(() => facetState({
     rows: base, dcSel, typeSel, query: q, dcName: (x) => (x ? String(x) : '(법인 미지정)'), typeLabel: (t) => labels.kind[t] || t,
     hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], r.vmFolder],
@@ -66,7 +66,7 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
   const usable = inScope.filter((r) => r.channel !== 'none').length;
   const corpIdsOf = (names) => [...new Set(base.filter((r) => names.has(r.datacenterId)).map((r) => r.corp))];
   const scope = byKeys ? { keys: inScope.map((r) => r.key) }
-    : { vcenterIds: dcSel.size ? corpIdsOf(dcSel) : [], kinds: kind === 'os' ? [...typeSel] : [], ad, ...(folder ? { folder } : {}) };
+    : { vcenterIds: dcSel.size ? corpIdsOf(dcSel) : [], kinds: kind === 'os' ? [...typeSel] : [], ad: kind === 'os' ? ad : 'any', ...(folder ? { folder } : {}) };
   const filledCands = cands.filter((c) => c.length > 0);
   const problems = [];
   if (campaign.trim().length < 2) problems.push('작전 이름을 2자 이상 넣으세요');
@@ -151,7 +151,7 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
               </tbody>
             </STable>
             {facets.shown.length > SHOW_LIMIT ? <Note>{facets.shown.length.toLocaleString()}대 가운데 앞 {SHOW_LIMIT}대만 보입니다 — 범위에는 전부 들어갑니다.</Note> : null}
-            <Note>통로가 없는 서버(전원 꺼짐 · 템플릿 · Tools 없음 · 물리 Windows 등)는 회차에 ‘제외’ 로 들어가 사유와 함께 남습니다 — 건드리지 않습니다.</Note>
+            <Note>통로가 없는 서버(전원 꺼짐 · 템플릿 · Tools 없음 · 주소 없음 등)는 회차에 ‘제외’ 로 들어가 사유와 함께 남습니다 — 건드리지 않습니다.</Note>
           </>
         )}
       </div>
@@ -234,6 +234,7 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
 
       <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <b>⑥ 시험 변경 대수 · 만들기</b>
+        {status.settings.twoPerson !== false ? <Note>2인 승인이 켜져 있어 시험은 대상의 {status.limits.pilotSharePct}%(적어도 {status.limits.pilotFloor}대)까지만 들어갑니다 — 더 크게 넣어도 그만큼으로 줄입니다. 남은 서버를 전부 넣는 시작은 단계 이름과 무관하게 다른 설정 소유자의 승인이 필요합니다.</Note> : null}
         <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
           <label className="muted" style={fieldStyle}>시험 변경 대수(1~{status.limits.pilotMax})
             <input className="input" type="number" min={1} max={status.limits.pilotMax} value={pilotCount} onChange={(e) => setPilotCount(e.target.value)} style={{ width: 100 }} /></label>
