@@ -45,7 +45,7 @@ export default function PwTargets({ status, onNew }) {
   const all = data.rows || [];
   const n = (f) => all.filter(f).length;
   const reload = () => setTick((x) => x + 1);
-  const mark = (key, k) => act.run('mark', () => postJson('/admin/pwrotate/marks', { otp, key, kind: k }), '종류를 지정했습니다.').then(reload);
+  const mark = (key, k) => act.run('mark', () => postJson('/admin/pwrotate/marks', { otp, key, kind: k }), '종류를 지정했습니다.').then(() => { setOtp(''); reload(); });
   const addExtra = async () => {
     const servers = parseExtraLines(lines, corp);
     const r = await act.run('extra', () => postJson('/admin/pwrotate/extra-targets', { otp, servers }), (x) => `${x.added}대를 넣었습니다.`);
@@ -125,7 +125,7 @@ export default function PwTargets({ status, onNew }) {
               <thead><tr><th>이름</th><th>주소</th><th>종류</th><th>법인</th><th data-nosort="">삭제</th></tr></thead>
               <tbody>{extra.map((x) => (
                 <tr key={x.id}><td>{x.name}</td><td>{x.host}{x.port ? `:${x.port}` : ''}</td><td>{labels.kind[x.kind] || x.kind}</td><td>{(data.vcenters || []).find((v) => v.id === x.corp)?.name || x.corp || '—'}</td>
-                  <td><button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => act.run('del', () => sendJson(`/admin/pwrotate/extra-targets/${x.id}`, 'DELETE', { otp }), '삭제했습니다.').then(reload)}>삭제</button></td></tr>
+                  <td><button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => act.run('del', () => sendJson(`/admin/pwrotate/extra-targets/${x.id}`, 'DELETE', { otp }), '삭제했습니다.').then(() => { setOtp(''); reload(); })}>삭제</button></td></tr>
               ))}</tbody>
             </STable>
           ) : null}

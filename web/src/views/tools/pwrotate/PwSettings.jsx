@@ -1,7 +1,8 @@
 /** 설정 — 2인 승인 · 단계 비율 · 시도 상한(잠금 방지) · 허용 시간 창 · 차단기 · 복잡도 · 기본 계정(v3.92). 저장은 본인 OTP. */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Select from '../../../components/Select.jsx';
-import { putJson } from '../../../api.js';
+import { postJson, putJson } from '../../../api.js';
+import { fmtTs } from './pwText.js';
 import { ActMsg, Note, OtpField, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const numField = { width: 90 };
@@ -23,6 +24,16 @@ function C({ label, checked, onChange, hint }) {
   );
 }
 
+// 승인 상자의 칸 이름(서버 settingsDiff 의 key). 모르는 key 는 그대로 보인다(지어내지 않는다).
+const SETTING_LABEL = {
+  twoPerson: '전체 단계 2인 승인', waves: '단계별 누적 비율(%)', batchSize: '묶음 크기', concurrency: '동시 실행', perAccountTries: '계정당 시도 상한', perTargetTries: '서버당 시도 상한',
+  tryWindowMin: '시도를 세는 시간 창(분)', winMode: 'Windows 변경 방식', revert: '검증 실패 때 되돌리기', credSync: '포탈 저장 계정 갱신', reverifyHours: '재검증까지 시간',
+  'window.enabled': '허용 시간 창 사용', 'window.start': '허용 창 시작', 'window.end': '허용 창 끝', 'window.tz': '기본 시간대', 'window.tzByCorp': '법인별 시간대',
+  'breaker.consecutive': '차단기 · 연속 실패', 'breaker.sameReason': '차단기 · 같은 사유', 'breaker.minSample': '차단기 · 최소 표본', 'breaker.failPct': '차단기 · 실패율(%)',
+  'complexity.minLen': '새 값 최소 길이', 'complexity.upper': '새 값 · 대문자', 'complexity.lower': '새 값 · 소문자', 'complexity.digit': '새 값 · 숫자', 'complexity.special': '새 값 · 특수문자',
+  linuxLogin: 'Linux 로그인 계정', winLogin: 'Windows 로그인 계정', revealSeconds: '열람 표시 시간(초)', winrmPort: 'WinRM 포트',
+};
+
 export default function PwSettings({ status }) {
   const L = status.limits;
   const [s, setS] = useState(() => JSON.parse(JSON.stringify(status.settings)));
@@ -31,13 +42,27 @@ export default function PwSettings({ status }) {
   const [winLogin, setWinLogin] = useState((status.settings.winLogin || []).join(', '));
   const [otp, setOtp] = useState('');
   const act = useAct();
+  // 약화하는 변경은 다른 설정 소유자가 승인해야 적용된다 — 대기 중인 요청(상태 응답 · 방금 한 저장의 응답 가운데 최신)
+  const [pending, setPending] = useState(undefined);
+  const pend = pending !== undefined ? pending : status.settingsPending || null;
+  useEffect(() => { setPending(undefined); }, [status.settingsPending?.digest]);
+  const approve = async () => {
+    const r = await act.run('approve', () => postJson('/admin/pwrotate/settings/approve', { otp, digest: pend.digest }), '승인했습니다 — 설정을 적용했습니다.');
+    setOtp('');
+    if (r?.ok) { setPending(null); if (r.settings) { setS(JSON.parse(JSON.stringify(r.settings))); setWaves(r.settings.waves.join(', ')); setLinuxLogin(r.settings.linuxLogin.join(', ')); setWinLogin(r.settings.winLogin.join(', ')); } }
+  };
+  const cancelPending = async () => { const r = await act.run('cancel', () => postJson('/admin/pwrotate/settings/approval-cancel', { otp }), '요청을 취소했습니다.'); setOtp(''); if (r?.ok) setPending(null); };
   const set = (patch) => setS((p) => ({ ...p, ...patch }));
   const sub = (k, patch) => setS((p) => ({ ...p, [k]: { ...p[k], ...patch } }));
   const names = (t) => String(t || '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
   const save = async () => {
     const settings = { ...s, waves: String(waves).split(/[\s,]+/).map(Number).filter((n) => Number.isFinite(n)), linuxLogin: names(linuxLogin), winLogin: names(winLogin) };
-    const r = await act.run('save', () => putJson('/admin/pwrotate/settings', { otp, settings }), '저장했습니다 — 이미 만든 회차는 만들 때의 설정으로 계속 돕니다.');
+    const r = await act.run('save', () => putJson('/admin/pwrotate/settings', { otp, settings }), (x) => (x.applied === false
+      ? '보호를 약하게 하는 변경이라 저장하지 않았습니다 — 다른 설정 소유자의 승인을 기다립니다(아래 요청).'
+      : x.soleOwner ? '저장했습니다 — 승인할 다른 설정 소유자가 없어 승인 없이 적용했습니다(감사 로그에 남습니다).'
+        : '저장했습니다 — 이미 만든 회차는 만들 때의 설정으로 계속 돕니다.'));
     setOtp('');
+    if (r?.ok) setPending(r.applied === false ? r.pending || null : null);
     if (r?.ok && r.settings) { setS(JSON.parse(JSON.stringify(r.settings))); setWaves(r.settings.waves.join(', ')); setLinuxLogin(r.settings.linuxLogin.join(', ')); setWinLogin(r.settings.winLogin.join(', ')); }
   };
   return (
@@ -104,12 +129,33 @@ export default function PwSettings({ status }) {
           <label className="muted" style={fieldStyle}>Windows<input className="input" value={winLogin} onChange={(e) => setWinLogin(e.target.value)} style={{ minWidth: 0 }} /></label>
         </div>
       </div>
+      {pend ? (
+        <div style={{ ...boxStyle, borderColor: 'var(--amber)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <b>승인을 기다리는 설정 변경</b>
+          <div style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>요청: {pend.requestedBy || '—'} · {fmtTs(pend.expiresAt)} 까지 유효</div>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>{(pend.weak || []).map((w) => <li key={w.code}>{w.text}</li>)}</ul>
+          {(pend.changes || []).length ? (
+            <div style={{ fontSize: 12.5, minWidth: 0 }}>
+              <div className="muted" style={{ marginBottom: 4 }}>바뀌는 값 전부(약화가 아닌 칸도 함께 적용됩니다)</div>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {pend.changes.map((c) => <li key={c.key} style={{ overflowWrap: 'anywhere' }}><b>{SETTING_LABEL[c.key] || (c.key.startsWith('window.tzByCorp.') ? `법인 시간대 · ${c.key.slice(16)}` : c.key)}</b>: {c.before} → {c.after}</li>)}
+              </ul>
+            </div>
+          ) : null}
+          <Note>요청한 사람이 아닌 다른 설정 소유자가 자기 OTP 로 승인해야 적용됩니다. 승인 전에 설정이 달라지면 요청은 무효가 됩니다. OTP 는 아래 칸에 넣으세요.</Note>
+          <div style={rowStyle}>
+            <button type="button" className="login-btn" disabled={!!act.busy || pend.requestedBy === status.me} title={pend.requestedBy === status.me ? '요청한 사람은 승인할 수 없습니다' : ''} onClick={approve} style={{ minHeight: 34, width: 'auto', padding: '0 14px' }}>승인하고 적용</button>
+            <button type="button" className="btn" disabled={!!act.busy} onClick={cancelPending}>요청 취소</button>
+          </div>
+        </div>
+      ) : null}
       <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
           <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} />
           <button type="button" className="login-btn" disabled={!!act.busy || !!status.settingsError} title={status.settingsError ? '설정 파일을 읽지 못한 상태에서는 저장하지 않습니다' : ''} onClick={save} style={{ minHeight: 38, width: 'auto', padding: '0 18px' }}>설정 저장</button>
         </div>
         <ActMsg msg={act.msg} />
+        <Note>보호를 약하게 하는 변경(2인 승인 끄기 · 단계 줄이기 · 시도 상한 올리기 · 차단기 완화 · 허용 시간 창 끄기 · 넓히기 · 옮기기 · 되돌리기 끄기 · 재검증 끄기 · Windows 재설정 방식 · 새 값 기준 낮추기)은 다른 설정 소유자가 승인해야 적용됩니다{status.settingsApprovers === 0 ? ' — 지금은 승인할 다른 설정 소유자가 없어 바로 적용됩니다' : ''}.</Note>
         <Note>범위를 벗어난 값은 서버가 허용 범위로 맞춰 저장합니다. 저장하면 무엇이 바뀌었는지(2인 승인 · 시도 상한 · 단계)가 감사 로그에 남습니다.</Note>
       </div>
     </div>

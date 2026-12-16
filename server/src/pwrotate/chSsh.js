@@ -4,7 +4,7 @@
  */
 import { withSsh, isSshAuthError, isSshHostKeyError } from '../proxy/sshExec.js';
 import { classifyLoginError } from './classify.js';
-import { probeLinux, trySudo, trySu, trySuDropped, changeLinux, ACCOUNT_RE } from './linux.js';
+import { probeLinux, trySudo, trySu, trySuDropped, changeLinux, verifyHash, ACCOUNT_RE } from './linux.js';
 
 const READY_MS = 15_000;
 export const sshErrorKinds = Object.freeze({ isAuth: isSshAuthError, isHostKey: isSshHostKeyError });
@@ -34,6 +34,7 @@ export function createSshChannel({ _withSsh = withSsh } = {}) {
         trySudo: (pw) => trySudo(sh, pw),
         trySu: (a, pw) => trySu(sh, a, pw),
         trySuDropped: (a, pw) => trySuDropped(sh, a, pw),
+        verifyHash: (p) => verifyHash(sh, p),   // 로그인할 수 없는 계정(nologin 셸)의 값 확인 — shadow 해시 대조(v3.94)
         change: (p) => changeLinux(sh, p),
         rekey() { /* 접속이 이미 열려 있다 */ },
         close: () => held.close(),

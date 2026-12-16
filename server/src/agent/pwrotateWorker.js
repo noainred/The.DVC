@@ -9,14 +9,21 @@
  *  · 시한은 중앙이 준 남은 시간(ttlMs)을 받은 시각에 더한다(엣지 시계와 무관). 지났으면 시작하지 않는다.
  *  · **묶음을 다시 실행하지 않는다**(이중 변경 금지). 회신만 한 번 더 시도한다. 회신이 끝내 실패하면 중앙은 '변경 보냄 · 결과 모름' 으로 남기고 검증이 확정한다.
  *  · 한 번에 한 묶음만(계정 잠금 · 부하). 인출 재진입 가드.
+ *  · **자기 등록부의 저장 계정 갱신**(v3.94): 검증된(changed) 계정에 한해, 이 묶음에서 이미 받은 새 값으로 이 엣지 등록부의 같은 주소 항목을 갱신한다
+ *    (pwrotate/credsync.js syncEdgeStored — 중앙과 같은 판정 함수 · 그 등록부의 기존 저장 함수로만). 중앙이 `args.credSync === true` 로 알린 묶음만 한다.
+ *    중앙에는 수 · 사유 코드만 올린다(값 · 서버 이름 없음). 갱신이 던져도 실행 결과 회신은 그대로 간다.
+ *  · 회신은 gzip(AD 목록 2만 대는 수 MB) — 중앙은 BIG_JSON 등록(index.js) · 413 은 상태 · 콘솔에 남긴다.
  *  · 무음 실패 금지: `_last` + 콘솔(같은 사유 10분에 1줄) + edgelog/spec.js 등재.
  */
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { config, clampIntervalMs } from '../config.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { readJsonCapped } from '../util/readCapped.js';
 import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
 
+const gzipAsync = promisify(gzip);
 const POLL_MS = clampIntervalMs(Number(process.env.AGENT_PWROTATE_POLL_MS) || 10_000, 10_000, 2_000);
 let timer = null;
 let busy = false;
@@ -37,7 +44,7 @@ function headers() {
 }
 
 /** 묶음 하나 실행 → 회신 본문. 던지지 않는다. */
-export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch = null, _fetchComputers = null } = {}) {
+export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch = null, _fetchComputers = null, _syncEdge = null } = {}) {
   const ttl = Math.max(0, Number(job.ttlMs) || 0);
   const deadlineAt = receivedAt + ttl;
   if (!ttl || Date.now() >= deadlineAt) return { ok: false, notStarted: true, reason: '요청 시한이 지나 시작하지 않았습니다' };
@@ -48,7 +55,8 @@ export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch =
     if (job.kind === 'ad') {
       const fetchComputers = _fetchComputers || (await import('../pwrotate/ad.js')).fetchComputers;
       const c = args.cfg && typeof args.cfg === 'object' ? args.cfg : {};
-      return await fetchComputers({ url: String(c.url || ''), baseDn: String(c.baseDn || ''), bindDn: String(c.bindDn || ''), caPem: typeof c.caPem === 'string' ? c.caPem : '' }, String(secret.password || ''));
+      // 시한(v3.94): 예전에는 AD 조회에 signal 을 넘기지 않아 중앙이 준 시한이 지나도 읽기가 끝나지 않았다(그동안 이 엣지는 다른 묶음을 받지 못한다)
+      return await fetchComputers({ url: String(c.url || ''), baseDn: String(c.baseDn || ''), bindDn: String(c.bindDn || ''), caPem: typeof c.caPem === 'string' ? c.caPem : '' }, String(secret.password || ''), { signal, deadlineMs: Math.max(1_000, deadlineAt - Date.now()) });
     }
     if (!['precheck', 'change', 'verify'].includes(job.kind)) return { ok: false, reason: '모르는 작업입니다' };
     const sec = secret.targets && typeof secret.targets === 'object' ? secret.targets : {};
@@ -58,19 +66,32 @@ export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch =
     });
     const runBatch = _runBatch || (await import('../pwrotate/exec.js')).runBatch;
     const results = await runBatch({ mode: job.kind, targets }, { signal, concurrency: Number(job.concurrency) || 4 });
-    return { ok: true, results };
+    // 이 엣지 등록부의 저장 계정 갱신 — 검증된 계정만 · 이 묶음의 새 값으로(메모리) · 중앙이 켜 둔 회차만. 실패해도 결과 회신은 간다.
+    let credsync = null;
+    if (args.credSync === true && job.kind !== 'precheck') {
+      try { const syncEdge = _syncEdge || (await import('../pwrotate/credsync.js')).syncEdgeStored; credsync = await syncEdge({ mode: job.kind, targets, results, secrets: sec, enabled: true }); }
+      catch { credsync = { updated: 0, skipped: 0, failed: 1, reasons: { internal: 1 } }; }
+    }
+    return { ok: true, results, ...(credsync ? { credsync } : {}) };
   } catch (e) {
     return { ok: false, reason: `엣지 실행 오류(${String(e?.code || e?.name || 'error').slice(0, 40)})` };   // 오류 문구에는 원격 출력이 섞일 수 있어 싣지 않는다
   }
 }
 
+/** 회신 본문 — gzip(중앙 express.json 이 Content-Encoding 을 풀어 준다 · 상한은 풀린 뒤 길이라 BIG_JSON 등록이 1차 방어). 압축이 실패하면 원문으로 보낸다. */
+export async function encodeResultBody(id, result) {
+  const json = JSON.stringify({ id, result });
+  try { return { body: await gzipAsync(Buffer.from(json)), headers: { ...headers(), 'Content-Encoding': 'gzip' }, bytes: json.length }; }
+  catch { return { body: json, headers: headers(), bytes: json.length }; }
+}
+
 async function postResult(id, result) {
-  const body = JSON.stringify({ id, result });
+  const { body, headers: hdrs, bytes } = await encodeResultBody(id, result);
   for (let i = 0; i < 2; i++) {
     try {
-      const r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/pwrotate-result`, config.agent.name), { method: 'POST', headers: headers(), body, timeoutMs: 20_000, retries: 0 });
+      const r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/pwrotate-result`, config.agent.name), { method: 'POST', headers: hdrs, body, timeoutMs: 20_000, retries: 0 });
       if (r.ok) return null;
-      if (r.status === 413) return '회신 HTTP 413 — 결과가 중앙 본문 상한을 넘었습니다';
+      if (r.status === 413) return `회신 HTTP 413 — 결과(${Math.round(bytes / 1024)}KB)가 중앙 본문 상한을 넘었습니다. 중앙의 BIG_JSON 등록을 확인하세요`;
       if (i === 1) return `회신 HTTP ${r.status}`;
     } catch (e) { if (i === 1) return `회신 실패 — ${String(e?.message || e).slice(0, 160)}`; }
   }

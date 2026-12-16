@@ -117,7 +117,7 @@ export default function PwAd({ status }) {
                       <button type="button" className="btn" style={{ fontSize: 11 }} onClick={() => setEdit(vc)}>{l ? '수정' : '연결'}</button>
                       {l ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy || !l.hasPassword} onClick={() => sync(vc)}>{act.busy === `sync:${vc.id}` ? '읽는 중…' : '목록 읽기'}</button> : null}
                       {l?.count ? <button type="button" className="btn" style={{ fontSize: 11 }} onClick={() => setList(vc)}>목록 보기</button> : null}
-                      {l ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => act.run('del', () => sendJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}`, 'DELETE', { otp }), '연결을 지웠습니다(읽어 둔 목록도 함께).').then(reload)}>삭제</button> : null}
+                      {l ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => act.run('del', () => sendJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}`, 'DELETE', { otp }), '연결을 지웠습니다(읽어 둔 목록도 함께).').then(() => { setOtp(''); reload(); })}>삭제</button> : null}
                     </span>
                   </td>
                 </tr>

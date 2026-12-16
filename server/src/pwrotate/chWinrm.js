@@ -67,6 +67,11 @@ export function createWinrmChannel({ _run = winrmRun } = {}) {
   return {
     kind: 'winrm', errorKinds: winrmErrorKinds, open,
     /**
+     * 로그인 계정이 아닌 계정의 확인은 **열린 로그인 안에서** 해야 한다(v3.94) — 검증 단계(engine.verifyTarget)가 이 표지를 보고 경유 계정으로 먼저 연다.
+     * 예전에는 검증 단계에 열린 로그인이 없어 그 계정으로 직접 WinRM 로그인을 했고, WinRM 권한이 없는 로컬 계정은 맞는 값이어도 영원히 '검증 대기' 였다.
+     */
+    validateNeedsLogin: true,
+    /**
      * 값 확인. 이 대상에 열린 로그인이 있으면 그 안에서(인증 1회 · 맞음만 단정), 없으면 그 계정으로 직접 로그인해 본다.
      * 직접 로그인의 거부는 '값이 틀림' 일 수도 '그 계정에 WinRM 권한이 없음' 일 수도 있어 모름으로 돌려준다(SSH 통로와 같다).
      */

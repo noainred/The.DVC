@@ -2,7 +2,7 @@
  * pwrotate/ad.js — 법인별 AD 컴퓨터 목록 연결(가입 여부 판정용). 법인 : vCenter : 도메인 = 1:1:1(2026-12-16 사용자 확인).
  *
  *  · 읽기 전용 계정의 비밀번호는 **항상 봉인**해 `pwrotate.db ad_links.password` 에 둔다. 응답에는 있다 · 없다만 싣는다.
- *    주소(URL) · 계정이 바뀌면 저장 비밀번호를 승계하지 않는다(옛 비밀번호가 새 서버로 가지 않게).
+ *    주소(URL) · 계정 · **신뢰 재료(사설 CA)**가 바뀌면 저장 비밀번호를 승계하지 않는다(옛 비밀번호가 새 서버 · 다른 인증서를 내미는 서버로 가지 않게 — v3.94).
  *  · 전송은 **ldaps:// 만** 받는다(인증서 검증 켬 · 사설 CA 는 PEM 으로). 평문 · 검증 끔 선택지는 만들지 않았다.
  *  · 읽는 것: 컴퓨터 이름 · 전체 이름 · 운영체제 · 마지막 접속 · 사용 중지 · 도메인 컨트롤러 여부 · LAPS 만료 시각 속성의 **유무**. LAPS 비밀번호 속성은 요청하지 않는다.
  *  · 목록을 **끝까지 읽었을 때만** complete=1 이다. 덜 읽었거나 실패하면 이전 목록을 지우지 않고 '끝까지 못 읽음' 으로 남긴다 — 그 법인 서버는 가입 여부 '모름' 이 된다.
@@ -16,6 +16,8 @@ import { sealAlways, openStrict } from './vault.js';
 
 export const AD_MAX = 20_000;
 const T_MS = 30_000;
+/** 목록 읽기 전체 시한(연결 · 로그인 · 페이지 전부) — 엣지 위임의 실행 시한(edgeOps AD 회신 시한 − 여유)과 같은 값. 넘으면 끊고 '끝까지 못 읽음' 으로 남긴다(v3.94: 예전에는 전체 시한이 없었다). */
+export const AD_FETCH_MS = 180_000;
 const DN_RE = /^[^\r\n\0]{3,400}$/;
 const s = (v, n = 400) => String(v ?? '').trim().slice(0, n);
 const opError = (status, reason) => Object.assign(new Error(reason), { status, expose: true });
@@ -48,10 +50,13 @@ export async function saveLink(corp, input = {}) {
   const db = await pwDb();
   const prev = db.get('SELECT cfg, password FROM ad_links WHERE corp = ?', id);
   const pc = jparse(prev?.cfg, {});
-  const moved = !!prev && (pc.url !== n.cfg.url || String(pc.bindDn || '').toLowerCase() !== n.cfg.bindDn.toLowerCase());
+  if (!n.cfg.caPem && !('caPem' in input) && pc.caPem) n.cfg.caPem = pc.caPem;   // CA 칸을 보내지 않았으면 유지(비교보다 먼저 — 유지한 것을 '바뀜' 으로 보지 않게)
+  // 접속처 = 주소 · 계정 · 신뢰 재료(CA). CA 만 바꿔도(넣기 · 빼기 · 다른 CA) 저장 비밀번호를 승계하지 않는다(util/secretCarry.js 규칙 — v3.94:
+  //   예전에는 CA 를 자기 것으로 바꾼 저장이 옛 비밀번호를 물려받아, 그 CA 로 서명한 인증서를 내미는 서버가 읽기 계정 비밀번호를 받았다).
+  const pem = (v) => String(v || '').replace(/\s/g, '');
+  const moved = !!prev && (pc.url !== n.cfg.url || String(pc.bindDn || '').toLowerCase() !== n.cfg.bindDn.toLowerCase() || pem(pc.caPem) !== pem(n.cfg.caPem));
   const given = typeof input.password === 'string' && input.password !== '';
   const sealed = given ? sealAlways(input.password) : (moved ? null : (prev?.password || null));
-  if (!n.cfg.caPem && !('caPem' in input) && pc.caPem) n.cfg.caPem = pc.caPem;
   db.run(`INSERT INTO ad_links (corp, cfg, password, updated_at) VALUES (?,?,?,?)
           ON CONFLICT(corp) DO UPDATE SET cfg = excluded.cfg, password = excluded.password, updated_at = excluded.updated_at`, id, JSON.stringify(n.cfg), sealed, Date.now());
   return { ok: true, droppedPassword: moved && !given && !!prev?.password };
@@ -68,7 +73,7 @@ export async function removeLink(corp) {
 const ATTRS = ['name', 'dNSHostName', 'operatingSystem', 'lastLogonTimestamp', 'userAccountControl', 'ms-Mcs-AdmPwdExpirationTime', 'msLAPS-PasswordExpirationTime'];
 const fileTimeMs = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n / 10_000 - 11_644_473_600_000) : null; };
 
-/** LDAP 항목 → 요약(순수). */
+/** LDAP 항목 → 요약(순수). 이름을 못 읽으면 null — 부른 쪽이 **센다**(버리고 잊으면 그 이름의 서버가 '미가입' 이 된다). 글자 칸은 중앙 정제(sanitizeComputers)와 같은 글자만 남긴다(회신 크기 산수). */
 export function computerOf(attrs = {}) {
   const one = (k) => { const v = attrs[k]; return Array.isArray(v) ? v[0] : v; };
   const name = s(one('name'), 64).toLowerCase();
@@ -76,31 +81,41 @@ export function computerOf(attrs = {}) {
   const uac = Number(one('userAccountControl'));
   const has = (k) => one(k) != null && String(one(k)) !== '';
   return {
-    name, dns: s(one('dNSHostName'), 255).toLowerCase(), os: s(one('operatingSystem'), 80), lastLogon: fileTimeMs(one('lastLogonTimestamp')),
+    name, dns: s(one('dNSHostName'), 255).toLowerCase().replace(/[^a-z0-9.-]/g, ''), os: s(one('operatingSystem'), 80).replace(/[^\w .()-]/g, ''), lastLogon: fileTimeMs(one('lastLogonTimestamp')),
     disabled: Number.isFinite(uac) ? (uac & 0x2) !== 0 : null, dc: Number.isFinite(uac) ? (uac & 0x2000) !== 0 : null,
     laps: has('ms-Mcs-AdmPwdExpirationTime') || has('msLAPS-PasswordExpirationTime'),
   };
 }
 
 /**
- * 컴퓨터 목록을 페이지 단위로 읽는다. 반환 { ok, complete, computers } | { ok:false, reason, auth? }.
+ * 컴퓨터 목록을 페이지 단위로 읽는다. 반환 { ok, complete, computers, unreadable } | { ok:false, reason, auth? }.
+ *  · 이름을 못 읽은 항목이 하나라도 있으면 complete=false 다(unreadable 에 개수) — 그 컴퓨터가 어느 서버인지 모르므로 이 법인의 '미가입' 을 단정할 수 없다(v3.94).
+ *  · 전체 시한(deadlineMs) · 밖에서 준 signal 이 닿으면 접속을 끊고 실패로 돌려준다(읽다 만 목록을 '끝까지 읽음' 으로 쓰지 않는다).
  * @param {{url:string, baseDn:string, bindDn:string, caPem?:string}} cfg · @param {string} password
  */
-export async function fetchComputers(cfg, password, { _ldap = null } = {}) {
+export async function fetchComputers(cfg, password, { _ldap = null, signal = null, deadlineMs = AD_FETCH_MS } = {}) {
   const ldap = _ldap || (await import('ldapjs')).default;
   const { parseCaBundle } = await import('../auth/ad.js');
   const tlsOptions = { rejectUnauthorized: true };
   if (cfg.caPem) { const ca = parseCaBundle(cfg.caPem); if (ca.error) return { ok: false, reason: '사설 CA 를 읽지 못했습니다' }; if (ca.certs?.length) tlsOptions.ca = ca.certs; }
   const client = ldap.createClient({ url: cfg.url, timeout: T_MS, connectTimeout: 15_000, tlsOptions, reconnect: false });
-  const computers = []; let complete = false;
+  const computers = []; let complete = false; let unreadable = 0;
+  // 전체 시한 — 연결 · 로그인 · 검색 단계마다 '끊김' 과 경주시킨다(ldapjs 의 timeout 은 요청 하나의 시한이라 페이지가 이어지는 동안은 끝이 없다)
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), Math.max(1_000, Number(deadlineMs) || AD_FETCH_MS)); timer.unref?.();
+  const onOuter = () => ac.abort();
+  if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener('abort', onOuter, { once: true }); }
+  const cut = new Promise((_, reject) => { const f = () => { try { client.destroy(); } catch { /* 이미 닫힘 */ } reject(Object.assign(new Error('deadline'), { stage: 'deadline' })); }; if (ac.signal.aborted) f(); else ac.signal.addEventListener('abort', f, { once: true }); });
+  cut.catch(() => {});
+  const within = (p) => Promise.race([p, cut]);
   try {
-    await new Promise((resolve, reject) => {
+    await within(new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(Object.assign(new Error('connect timeout'), { stage: 'connect' })), 15_000);
       for (const ev of ['error', 'connectError', 'connectTimeout', 'connectRefused', 'setupError']) client.on(ev, (e) => { clearTimeout(t); reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'connect' })); });
       client.on('connect', () => { clearTimeout(t); resolve(); });
-    });
-    await new Promise((resolve, reject) => client.bind(cfg.bindDn, password, (err) => (err ? reject(Object.assign(err, { stage: 'bind' })) : resolve())));
-    await new Promise((resolve, reject) => {
+    }));
+    await within(new Promise((resolve, reject) => client.bind(cfg.bindDn, password, (err) => (err ? reject(Object.assign(err, { stage: 'bind' })) : resolve()))));
+    await within(new Promise((resolve, reject) => {
       client.search(cfg.baseDn, { filter: '(objectCategory=computer)', scope: 'sub', attributes: ATTRS, paged: { pageSize: 500 }, sizeLimit: 0, timeLimit: 120 }, (err, res) => {
         if (err) return reject(Object.assign(err, { stage: 'search' }));
         res.on('searchEntry', (entry) => {
@@ -108,32 +123,37 @@ export async function fetchComputers(cfg, password, { _ldap = null } = {}) {
           const attrs = {};
           for (const a of entry.pojo?.attributes || entry.attributes || []) attrs[a.type] = a.values || a.vals;
           const c = computerOf(attrs);
-          if (c) computers.push(c);
+          if (c) computers.push(c); else unreadable += 1;
         });
         res.on('error', (e) => reject(Object.assign(e, { stage: 'search' })));
         res.on('end', (r) => { complete = (r?.status ?? 0) === 0 && computers.length < AD_MAX; resolve(); });
       });
-    });
-    return { ok: true, complete, computers };
+    }));
+    return { ok: true, complete: complete && unreadable === 0, computers, unreadable };
   } catch (e) {
     const auth = e?.stage === 'bind' && (/InvalidCredentials/i.test(String(e?.name || '')) || Number(e?.code) === 49);
-    const reason = auth ? '읽기 전용 계정 인증이 거부되었습니다(다시 시도하지 않습니다 — 계정 · 비밀번호를 확인하세요)' : e?.stage === 'connect' ? 'AD 서버에 연결하지 못했습니다(주소 · 인증서 · 방화벽)' : e?.stage === 'bind' ? 'AD 로그인 단계에서 실패했습니다' : '컴퓨터 목록을 읽는 중 끊겼습니다';
+    const reason = auth ? '읽기 전용 계정 인증이 거부되었습니다(다시 시도하지 않습니다 — 계정 · 비밀번호를 확인하세요)' : e?.stage === 'deadline' ? '시한 안에 목록을 다 읽지 못해 끊었습니다(이전 목록은 그대로 둡니다)' : e?.stage === 'connect' ? 'AD 서버에 연결하지 못했습니다(주소 · 인증서 · 방화벽)' : e?.stage === 'bind' ? 'AD 로그인 단계에서 실패했습니다' : '컴퓨터 목록을 읽는 중 끊겼습니다';
     return { ok: false, reason, auth, partial: computers.length };
-  } finally { try { client.unbind(() => {}); } catch { /* 이미 닫힘 */ } try { client.destroy(); } catch { /* */ } }
+  } finally { clearTimeout(timer); signal?.removeEventListener?.('abort', onOuter); try { client.unbind(() => {}); } catch { /* 이미 닫힘 */ } try { client.destroy(); } catch { /* */ } }
 }
 
 /** 받은 목록의 정제(엣지가 보낸 것 포함) — 아는 필드만 · 상한. */
-export function sanitizeComputers(list) {
-  const out = []; const seen = new Set();
-  for (const c of Array.isArray(list) ? list.slice(0, AD_MAX) : []) {
-    if (!c || typeof c !== 'object') continue;
+export function sanitizeComputers(list) { return sanitizeComputersCounted(list).list; }
+/** 정제 + **버린 수**(이름을 못 읽은 항목 · 상한 밖 — 같은 이름의 중복은 세지 않는다). 버린 것이 있으면 부른 쪽이 '끝까지 읽음' 으로 두지 않는다. */
+export function sanitizeComputersCounted(list) {
+  const out = []; const seen = new Set(); let dropped = 0;
+  const arr = Array.isArray(list) ? list : [];
+  if (arr.length > AD_MAX) dropped += arr.length - AD_MAX;
+  for (const c of arr.slice(0, AD_MAX)) {
+    if (!c || typeof c !== 'object') { dropped += 1; continue; }
     const name = typeof c.name === 'string' ? c.name.toLowerCase() : '';
-    if (!/^[a-z0-9_-]{1,63}$/.test(name) || seen.has(name)) continue;
+    if (!/^[a-z0-9_-]{1,63}$/.test(name)) { dropped += 1; continue; }
+    if (seen.has(name)) continue;
     seen.add(name);
     const b = (v) => (v === true ? 1 : v === false ? 0 : null);
     out.push({ name, dns: typeof c.dns === 'string' ? c.dns.slice(0, 255).replace(/[^a-z0-9.-]/g, '') : '', os: typeof c.os === 'string' ? c.os.slice(0, 80).replace(/[^\w .()-]/g, '') : '', lastLogon: Number.isFinite(c.lastLogon) && c.lastLogon > 0 ? Math.round(c.lastLogon) : null, disabled: b(c.disabled), dc: b(c.dc), laps: b(c.laps) });
   }
-  return out;
+  return { list: out, dropped };
 }
 
 /** 지금 읽기 — 그 법인의 담당(중앙 | 법인 엣지)이 읽는다. */
@@ -162,14 +182,17 @@ export async function syncCorp(corp, { _fetch = null, _exec = null } = {}) {
     db.run('UPDATE ad_links SET last_at = ?, last_ok = 0, last_reason = ?, complete = 0 WHERE corp = ?', ts, String(r.reason || '실패').slice(0, 200), id);   // 이전 목록은 지우지 않는다 — 다만 '끝까지 읽음' 이 아니다
     return { ok: false, reason: String(r.reason || '실패').slice(0, 200) };
   }
-  const list = sanitizeComputers(r.computers);
-  const complete = r.complete === true;
+  const { list, dropped } = sanitizeComputersCounted(r.computers);
+  // 이름을 못 읽은 항목(읽은 쪽이 센 것 + 정제가 버린 것)이 있으면 '끝까지 읽음' 이 아니다 — 그 컴퓨터가 어느 서버인지 몰라 '미가입' 을 단정할 수 없다(v3.94)
+  const unreadable = (Number.isInteger(r.unreadable) && r.unreadable > 0 ? Math.min(r.unreadable, 1_000_000) : 0) + dropped;
+  const complete = r.complete === true && unreadable === 0;
+  const why = complete ? '' : unreadable ? `이름을 읽지 못한 항목이 ${unreadable}개 있습니다 — 가입 여부는 모름으로 둡니다` : '목록을 끝까지 읽지 못했습니다 — 가입 여부는 모름으로 둡니다';
   db.tx(() => {
     db.run('DELETE FROM ad_computers WHERE corp = ?', id);
     for (const c of list) db.run('INSERT INTO ad_computers (corp, name, dns, os, last_logon, disabled, dc, laps) VALUES (?,?,?,?,?,?,?,?)', id, c.name, c.dns, c.os, c.lastLogon, c.disabled, c.dc, c.laps);
-    db.run('UPDATE ad_links SET last_at = ?, last_ok = 1, last_reason = ?, complete = ?, count = ? WHERE corp = ?', ts, complete ? '' : '목록을 끝까지 읽지 못했습니다 — 가입 여부는 모름으로 둡니다', complete ? 1 : 0, list.length, id);
+    db.run('UPDATE ad_links SET last_at = ?, last_ok = 1, last_reason = ?, complete = ?, count = ? WHERE corp = ?', ts, why, complete ? 1 : 0, list.length, id);
   });
-  return { ok: true, complete, count: list.length };
+  return { ok: true, complete, count: list.length, unreadable };
 }
 
 export async function listComputers(corp, { limit = AD_MAX } = {}) {

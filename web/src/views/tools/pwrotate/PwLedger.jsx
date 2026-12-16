@@ -11,8 +11,9 @@ import { saveBlob } from '../../../util/saveBlob.js';
 import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
-const WHICH = { cur: '현재 값', prev: '이전 값', plan: '변경 예정 값' };
-const HIST_EVENT = { planned: '변경 예정 기록', sent: '서버로 보냄', 'not-sent': '보내지 않음(보냄 표시 되돌림)', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기', unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', 'viewed-cur': '현재 값 열람', 'viewed-prev': '이전 값 열람', 'viewed-plan': '변경 예정 값 열람', 'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'offsite-export': '포탈 밖 사본 만들기' };
+const WHICH = { cur: '현재 값', prev: '이전 값', plan: '변경 예정 값', dropped: '버린 예정 값' };
+const HIST_EVENT = { planned: '변경 예정 기록', sent: '서버로 보냄', 'not-sent': '보내지 않음(보냄 표시 되돌림)', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기', unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', 'viewed-cur': '현재 값 열람', 'viewed-prev': '이전 값 열람', 'viewed-plan': '변경 예정 값 열람', 'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'viewed-dropped': '버린 예정 값 열람', 'reverify-reject': '재검증에서 현재 값이 거부됨' };
+const DROPPED = ['manual-unchanged', 'reverted', 'unchanged', 'closed'];
 
 const saveText = (name, text) => saveBlob(new Blob([text], { type: 'application/json' }), name);
 
@@ -27,7 +28,7 @@ function RevealModal({ row, status, onClose }) {
   const timer = useRef(null);
   useEffect(() => {
     let live = true;
-    fetchJson('/admin/pwrotate/ledger/history', { key: row.key, account: row.account }).then((r) => { if (live) setHist(r.rows || []); }).catch(() => { if (live) setHist([]); });
+    fetchJson('/admin/pwrotate/ledger/history', { key: row.key, account: row.account }).then((r) => { if (live) setHist(r.rows || []); }).catch((e) => { if (live) setHist({ error: e.message || '이력을 읽지 못했습니다' }); });
     return () => { live = false; clearTimeout(timer.current); };
   }, [row.key, row.account]);
   // 열어 둔 값은 정해진 시간 뒤 화면에서 지운다(자리 비움 · 어깨 너머 보기 대비). 1초마다 남은 시간을 줄인다.
@@ -44,9 +45,18 @@ function RevealModal({ row, status, onClose }) {
     const asked = which;
     const r = await act.run('reveal', () => postJson('/admin/pwrotate/ledger/reveal', { otp, key: row.key, account: row.account, which: asked }), '열었습니다 — 열람은 감사 로그에 남습니다.');
     setOtp('');
-    if (r?.ok && whichRef.current === asked) { setValue(String(r.value)); setLeft(Number(r.hideAfterSec) || 30); }
+    if (r?.ok && whichRef.current === asked) { setWhat(WHICH[asked] || ''); setValue(String(r.value)); setLeft(Number(r.hideAfterSec) || 30); }
   };
-  const has = { cur: row.hasCurrent, prev: row.hasPrevious, plan: row.hasPlan };
+  // 버린 예정 값(사람이 '미변경' 으로 정리했거나 회차를 닫으며 버린 것)은 이력에 그런 일이 있을 때만 — 실제로는 서버에 들어가 있었던 경우의 복구 길
+  const has = { cur: row.hasCurrent, prev: row.hasPrevious, plan: row.hasPlan, dropped: Array.isArray(hist) && hist.some((h) => DROPPED.includes(h.event)) };
+  const [seed, setSeed] = useState('');
+  const [what, setWhat] = useState('');   // 지금 보이는 값이 무엇인가(칸 이름 · 재계산 여부)
+  const rederive = async () => {
+    setValue(null);
+    const r = await act.run('rederive', () => postJson('/admin/pwrotate/ledger/rederive', { otp, key: row.key, account: row.account, seed }), '씨앗으로 다시 계산했습니다 — 감사 로그에 남습니다(씨앗은 남지 않습니다).');
+    setOtp(''); setSeed('');
+    if (r?.ok) { setWhat(r.seedChecked === false ? '씨앗으로 다시 계산한 값 — 씨앗이 맞는지는 대조하지 못했습니다(지문 열쇠를 열 수 없음). 씨앗이 다르면 이 값은 틀립니다' : '씨앗으로 다시 계산한 값'); setValue(String(r.value)); setLeft(Number(r.hideAfterSec) || 30); }
+  };
   return (
     <Modal title={`${row.name || row.key} · ${row.account}`} onClose={onClose} width={560}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -55,16 +65,25 @@ function RevealModal({ row, status, onClose }) {
           <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} />
           <button type="button" className="login-btn" disabled={!!act.busy || !has[which]} onClick={reveal} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>{WHICH[which]} 열기</button>
         </div>
+        <details>
+          <summary className="muted" style={{ fontSize: 12.5, cursor: 'pointer' }}>씨앗으로 다시 계산(씨앗 파생 방식 회차 · 원장을 열 수 없을 때)</summary>
+          <div style={{ ...rowStyle, alignItems: 'flex-end', marginTop: 8 }}>
+            <label className="muted" style={{ ...fieldStyle, flex: '1 1 220px' }}>그 회차에 넣었던 씨앗<SecretInput value={seed} onChange={setSeed} /></label>
+            <button type="button" className="btn" disabled={!!act.busy || !seed} onClick={rederive}>다시 계산</button>
+          </div>
+          <Note>씨앗이 그 회차에 넣은 것과 다르면 값을 내지 않습니다. OTP 는 위 칸에 넣으세요. 씨앗은 저장하지 않습니다.</Note>
+        </details>
         <ActMsg msg={act.msg} />
         {value != null ? (
           <div style={{ ...boxStyle, borderColor: 'var(--accent)' }}>
+            {what ? <div className="muted" style={{ fontSize: 12, marginBottom: 4, overflowWrap: 'anywhere' }}>{row.name || row.key} · {row.account} — {what}</div> : null}
             <div style={{ fontFamily: 'monospace', fontSize: 16, overflowWrap: 'anywhere', userSelect: 'all' }}>{value}</div>
             <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{left}초 뒤 가립니다. <button type="button" className="btn" style={{ fontSize: 11 }} onClick={() => setValue(null)}>지금 가리기</button></div>
           </div>
         ) : null}
         <div>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>이력(값 없음)</div>
-          {hist == null ? <div className="muted">읽는 중…</div> : !hist.length ? <div className="muted">이력이 없습니다.</div> : (
+          {hist == null ? <div className="muted">읽는 중…</div> : hist.error ? <div className="error-box">{hist.error}</div> : !hist.length ? <div className="muted">이력이 없습니다.</div> : (
             <STable minWidth={420} limit={100}>
               <thead><tr><th>시각</th><th>일</th><th>누가</th><th>회차</th></tr></thead>
               <tbody>{hist.map((h) => <tr key={h.id}><td data-sort={h.ts}>{fmtTs(h.ts)}</td><td>{HIST_EVENT[h.event] || h.event}</td><td>{h.by || '—'}</td><td style={{ overflowWrap: 'anywhere' }}>{h.opId || '—'}</td></tr>)}</tbody>
@@ -144,7 +163,7 @@ export default function PwLedger({ status }) {
             {facets.shown.map((r) => (
               <tr key={`${r.key}|${r.account}`}>
                 <td style={{ overflowWrap: 'anywhere' }}>{r.name || r.key}</td><td>{r.ip || '—'}</td><td>{r.corpName || r.corp || '—'}</td><td>{labels.kind[r.kind] || r.kind || '—'}</td><td>{r.account}</td>
-                <td><Badge tone={ledgerTone(r.phase)}>{LEDGER_PHASE[r.phase] || r.phase}</Badge></td>
+                <td><Badge tone={ledgerTone(r.phase)}>{LEDGER_PHASE[r.phase] || r.phase}</Badge>{r.stale ? <span title="재검증에서 원장의 현재 값이 거부됐습니다 — 변경 뒤 값이 다시 바뀌었을 수 있습니다. 다음 회차는 이 서버를 건너뛰지 않습니다."> <Badge tone="red">재검증 거부</Badge></span> : null}</td>
                 <td>{r.hasCurrent ? '있음' : '—'}</td><td>{r.hasPrevious ? '있음' : '—'}</td><td>{r.hasPlan ? `있음${names.get(r.planOp) ? ` · ${names.get(r.planOp)}` : ''}` : '—'}</td>
                 <td style={{ overflowWrap: 'anywhere' }}>{r.campaign || '—'}</td>
                 <td data-sort={r.changedAt ?? ''}>{fmtTs(r.changedAt)}</td><td data-sort={r.verifiedAt ?? ''}>{fmtTs(r.verifiedAt)}</td>

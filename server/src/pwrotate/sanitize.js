@@ -65,3 +65,48 @@ export function sanitizeResults(mode, results, keys) {
   }
   return out;
 }
+
+/* ── 엣지 등록부 갱신 요약(v3.94) ───────────────────────────────────────── */
+
+/** 엣지가 자기 등록부의 저장 계정을 갱신한 결과의 사유 코드(중앙 · 엣지 공용 — credsync.js 가 같은 목록을 쓴다). 문구는 중앙이 붙인다(엣지 문구를 싣지 않는다). */
+export const CREDSYNC_REASONS = Object.freeze({
+  'not-found': '엣지 등록부에 그 서버가 없음',
+  ambiguous: '엣지 등록부에 같은 주소의 서버가 여럿',
+  'other-account': '저장된 계정 이름이 다름',
+  'shared-cred': '공통 계정으로 접속하는 서버',
+  'ssh-key': 'SSH 키로 접속하는 서버',
+  inherit: '계층 지정 계정을 물려받는 서버',
+  'addr-only': '주소만 등록한 서버',
+  'no-password': '저장 비밀번호가 없는 서버',
+  'no-value': '새 값을 갖고 있지 않음',
+  'registry-unreadable': '등록부를 읽지 못함',
+  'write-failed': '등록부에 쓰지 못함',
+  disabled: '저장 계정 자동 갱신이 꺼져 있음',
+  internal: '내부 오류',
+});
+const CS_MAX = 100_000;
+const count = (v) => (Number.isInteger(v) && v >= 0 ? Math.min(v, CS_MAX) : 0);
+
+/**
+ * 엣지가 보낸 갱신 요약의 정제(순수) — 객체만 · 아는 칸만 · 수는 정수(상한) · 사유는 아는 코드만(모르는 코드는 internal 로 모은다). 값 · 지문 · 서버 이름 · 문구가 들어올 자리가 없다.
+ * @returns {{updated:number, skipped:number, failed:number, reasons:Record<string, number>}|null} 요약이 없거나 모양이 아니면 null
+ */
+export function sanitizeEdgeCredSync(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const reasons = {};
+  if (v.reasons && typeof v.reasons === 'object' && !Array.isArray(v.reasons)) {
+    for (const [k, n] of Object.entries(v.reasons).slice(0, 32)) {
+      const code = typeof k === 'string' && Object.prototype.hasOwnProperty.call(CREDSYNC_REASONS, k) ? k : 'internal';
+      const c = count(n);
+      if (c) reasons[code] = Math.min(CS_MAX, (reasons[code] || 0) + c);
+    }
+  }
+  return { updated: count(v.updated), skipped: count(v.skipped), failed: count(v.failed), reasons };
+}
+
+/** 정제된 요약 → 회차 메모 한 줄(고정 문구 · 값 없음). 요약이 없으면 ''. */
+export function credSyncNote(cs) {
+  if (!cs) return '';
+  const why = Object.entries(cs.reasons || {}).map(([k, n]) => `${CREDSYNC_REASONS[k] || k} ${n}`).join(' · ');
+  return `엣지 등록부 저장 계정 — 갱신 ${cs.updated} · 건너뜀 ${cs.skipped} · 실패 ${cs.failed}${why ? `(${why})` : ''}`;
+}

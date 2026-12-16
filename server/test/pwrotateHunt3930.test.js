@@ -280,7 +280,7 @@ test('③-3 · ③-4 단일 방식은 같은 범위에 다른 값을 나눠 넣�
   await R.closeOp(op.id, { cancel: true });
   const rule = { tokens: [{ type: 'host', from: 'tail', n: 4 }, { type: 'fixed', text: '#' }, { type: 'secret' }, { type: 'ip', n: 3 }] };
   const tg = (name, ip, k) => ({ key: `${k}\nroot`, name, ip, kind: 'bm-linux', account: 'root' });
-  const p = P.planPasswords({ method: 'compose', rule, secrets: { secret: 'Blue!river7' }, targets: [tg('web-0142', '10.0.1.23', 'a'), tg('app-0142', '10.0.12.3', 'b'), tg('db-0777', '10.0.5.9', 'c')] });
+  const p = P.planPasswords({ method: 'compose', rule, secrets: { secret: 'Blue!river7' }, targets: [tg('web-0142', '10.0.1.23', 'a'), tg('app-0142', '10.0.12.23', 'b'), tg('db-0777', '10.0.5.9', 'c')] });   // v3.94: 주소 조각은 옥텟을 3자리로 채운 숫자열의 끝자리 — 끝 옥텟이 같은 두 서버(예전 입력 10.0.1.23 · 10.0.12.3 은 이제 같아지지 않는다 — pwrotateLeft3940c 가 고정)
   assert.equal(p.ok, true); assert.equal(p.sameValue, 2, '이름 끝 · 주소 끝이 같은 두 서버');
   assert.equal(P.planPasswords({ method: 'compose', rule, secrets: { secret: 'Blue!river7' }, targets: [tg('db1', '10.0.5.9', 'c')] }).failures[0].issues[0], 'host-short');
 });
@@ -371,4 +371,93 @@ test('반증 v3.93 — 설정 파일을 읽기 오류로 못 읽은 상태에서
   finally { fs.rmdirSync(real); fs.writeFileSync(real, keep); }
   assert.equal(St.saveSettings(St.loadSettings()).winrmPort, St.loadSettings().winrmPort);
   void f;
+});
+
+test('v3.94 — 잠긴 계정을 건너뛴 서버는 메모를 남기고, 보내지 않은 예정 값을 원장에 남기지 않는다', async () => {
+  reset(); setSettings({ twoPerson: false, waves: [100] });
+  const rows = fleet(1, 'lk');
+  const sv = servers.get('x:lk0'); delete sv.root; Object.assign(sv, { admin: 'Adm#Old1', root: 'Root#Old1', _locked: new Set(['root']) });
+  const op = await O.createOp({ campaign: '잠긴 계정 메모', kind: 'os', method: 'random', candidates: ['Adm#Old1', 'Root#Old1'], accounts: { linuxLogin: ['admin'] }, pilotCount: 200 }, { by: 'alice', _targets: { rows } });
+  await ready(op); await startW(op.id);
+  const t = (await O.listOpTargets(op.id))[0];
+  assert.deepEqual([t.state, t.reason], ['changed', 'account-locked'], JSON.stringify(t));
+  assert.match(t.detail || '', /잠긴 계정은 바꾸지 않음\(root\)/);
+  assert.equal(sv.root, 'Root#Old1'); assert.notEqual(sv.admin, 'Adm#Old1');
+  const led = (await Lg.listLedger()).filter((l) => l.key === 'x:lk0');
+  assert.equal(led.find((l) => l.account === 'admin')?.phase, 'verified');
+  const root = led.find((l) => l.account === 'root');
+  assert.ok(!root || (root.phase !== 'planned' && !root.hasPlan), `root 의 예정 값이 남지 않는다: ${JSON.stringify(root)}`);
+  await R.closeOp(op.id);
+});
+
+/* ── v3.94 반증 재확인(B) — 새 배선을 문구가 아니라 실제 경로로 지킨다 ── */
+const busyEdge = async (agent) => { const p = E.enqueueEdgeJob(agent, 'precheck', { targets: [{ key: 'x:dummy' }] }, null); const g = E.takeEdgeJobs(agent); return { p, id: g[0].id }; };
+const ledOf = async (prefix) => (await Lg.listLedger()).filter((l) => l.key.startsWith(`x:${prefix}`));
+const pumpEdge = (agent) => { let stop = false; const done = (async () => { while (!stop) { for (const job of E.takeEdgeJobs(agent)) E.completeEdgeJob(job.id, agent, await W.runPwRotateJob(job, { _runBatch: (b, o) => X.runBatch(b, { ...o, _channels: fakeCh() }) })); await new Promise((r) => setTimeout(r, 5)); } })(); return async () => { stop = true; await done; }; };
+
+test('v3.94 반증 6 — 멈추면 줄 선 엣지 변경 묶음을 거두고 원장의 보냄 표시를 되돌린다(서버에는 아무것도 가지 않는다)', async () => {
+  reset(); setSettings({ twoPerson: false, waves: [100], batchSize: 5, concurrency: 2 });
+  const edge = fleet(5, 'qa', { exec: 'edge:e7' });
+  const op = await mk('멈춤', edge, { pilotCount: 200 });
+  const stopPump = pumpEdge('e7'); await ready(op); await stopPump();
+  const before = [...'01234'].map((i) => servers.get(`x:qa${i}`).root);
+  const b = await busyEdge('e7');   // 엣지가 앞 묶음을 실행 중 — 변경 묶음은 줄을 선다
+  const w = await R.startWave(op.id, { by: 'alice', ackAttention: true });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(E._peekForTest().some((j) => j.kind === 'change' && j.status === 'queued'), true, '변경 묶음이 줄 서 있다');
+  assert.equal(R.stopOp(op.id), true);
+  await w.done;
+  assert.equal(E._peekForTest().some((j) => j.kind === 'change'), false, '줄 선 묶음을 거뒀다');
+  assert.deepEqual((await ledOf('qa')).map((l) => `${l.phase}${l.hasPlan ? '+plan' : ''}`), Array(5).fill('planned+plan'), '보냄 표시를 되돌렸다(예정 값은 남는다)');
+  E.completeEdgeJob(b.id, 'e7', { ok: true, results: [] });
+  assert.equal(E.takeEdgeJobs('e7').length, 0, '엣지가 한가해져도 나갈 묶음이 없다');
+  assert.deepEqual([...'01234'].map((i) => servers.get(`x:qa${i}`).root), before, '서버 값은 그대로');
+  assert.equal((await O.listOpTargets(op.id)).every((t) => t.state === 'pending'), true);
+  await R.closeOp(op.id, { cancel: true }); E._resetForTest();
+});
+
+test('v3.94 반증 6 — 줄 서 있는 동안 허용 시간이 지나면 인출 때 보내지 않는다', async () => {
+  reset();
+  const nowH = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
+  const pad = (n) => String((n + 24) % 24).padStart(2, '0');
+  setSettings({ twoPerson: false, waves: [100], batchSize: 5, concurrency: 2, window: { enabled: true, start: `${pad(nowH - 1)}:00`, end: `${pad(nowH + 2)}:00`, tz: 'UTC', tzByCorp: {} } });
+  const edge = fleet(5, 'qb', { exec: 'edge:e8' });
+  const op = await mk('허용 창', edge, { pilotCount: 200 });
+  const stopPump = pumpEdge('e8'); await ready(op); await stopPump();
+  const before = [...'01234'].map((i) => servers.get(`x:qb${i}`).root);
+  const b = await busyEdge('e8');
+  const w = await R.startWave(op.id, { by: 'alice', ackAttention: true });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(E._peekForTest().some((j) => j.kind === 'change' && j.status === 'queued'), true);
+  const real = Date.now; Date.now = () => real() + 6 * 3600_000;   // 6시간 뒤 — 창 밖
+  let got;
+  try { E.completeEdgeJob(b.id, 'e8', { ok: true, results: [] }); got = E.takeEdgeJobs('e8'); } finally { Date.now = real; }
+  assert.equal(got.length, 0, '창 밖에서는 내주지 않는다');
+  await w.done;
+  assert.deepEqual((await ledOf('qb')).map((l) => `${l.phase}${l.hasPlan ? '+plan' : ''}`), Array(5).fill('planned+plan'));
+  assert.deepEqual([...'01234'].map((i) => servers.get(`x:qb${i}`).root), before);
+  await R.closeOp(op.id, { cancel: true }); E._resetForTest();
+  setSettings({ window: { enabled: false, start: '22:00', end: '06:00', tz: 'Asia/Seoul', tzByCorp: {} } });
+});
+
+test('v3.94 반증 7 — 재검증에서 거부된 서버는 같은 작전의 다음 회차가 실제로 다시 바꾸고, 새 값이 검증되면 표지가 지워진다', async () => {
+  reset(); setSettings({ twoPerson: false, waves: [100], batchSize: 5, concurrency: 2 });
+  const rows = fleet(3, 'sa');
+  const op1 = await mk('표지 작전', rows, { pilotCount: 200 }); await ready(op1); await startW(op1.id);
+  servers.get('x:sa1').root = 'Changed#Outside9';   // 포탈 밖에서 누가 다시 바꿨다
+  await (await R.startVerify(op1.id, { re: true })).done;
+  const led = async () => Object.fromEntries((await ledOf('sa')).map((l) => [l.key, `${l.phase}${l.stale ? '+stale' : ''}${l.hasPlan ? '+plan' : ''}`]));
+  assert.deepEqual(await led(), { 'x:sa0': 'verified', 'x:sa1': 'verified+stale', 'x:sa2': 'verified' });
+  await R.closeOp(op1.id);
+  const op2 = await mk('표지 작전', rows, { pilotCount: 200, candidates: ['Changed#Outside9'] });
+  await (await R.startPrecheck(op2.id)).done;
+  const p = await R.makePlan(op2.id, {}, { by: 'alice' });
+  assert.equal(p.ok, true);
+  assert.deepEqual(Object.fromEntries((await O.listOpTargets(op2.id)).map((t) => [t.key, t.state])), { 'x:sa0': 'skipped', 'x:sa1': 'pending', 'x:sa2': 'skipped' });
+  assert.equal((await led())['x:sa1'], 'planned+stale+plan', '표지 계정에도 새 값을 만든다(끝난 계정이 아니다)');
+  assert.equal(await Lg.markStale(op2.id, 'x:sa1', 'root'), false, '예정 값이 있는 행은 표지 대상이 아니다');
+  await startW(op2.id);
+  assert.equal((await led())['x:sa1'], 'verified', '새 값이 검증되면 표지가 지워진다');
+  assert.notEqual(servers.get('x:sa1').root, 'Changed#Outside9');
+  await R.closeOp(op2.id);
 });
