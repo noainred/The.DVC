@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cwtls-'));
 process.env.CONFIG_DIR = DIR;
+process.env.COLLECT_WORKERS_PREVIEW = '1';   // 이 판에서 수집 작업자는 잠겨 있다(collectWorker/settings.js) — 시험은 잠금을 풀고 본다(잠금 자체는 collectWorkerRoute 가 본다)
 process.env.DATA_SOURCE = 'live';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 process.env.AUTH_ENABLED = 'false';

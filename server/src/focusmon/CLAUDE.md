@@ -43,7 +43,7 @@
 - **더할 지표(v3.12.0 ⑬)** — 원문은 `docs/rules/focusmon.md`(v3.13.0 에 상한 때문에 줄임). 요지: 원격은 상수 · 새 구획은 기본 묶음 · df 는 `-l` + `timeout -s KILL` · 카운터 감소 null ·
   파일시스템 · D 는 마지막 값을 표본마다(age) · 묶음 메타 fs 는 `codec.mergeMeta` · 엣지 `cleanSample` 화이트리스트 · 가득 찰 때까지는 계속 수집만(추정). 회귀 `focusMonMetrics3120`.
 - **긴 구간 · 사건 · 가장 변했나(v3.13.0 ⑭)** — 상세 `docs/rules/focusmon.md` · 회귀 `focusMonHistory3130` · web `focusMonHistory`. 요약 코어 `summary.js` 하나(못 읽음은 표본 수에 없음) ·
-  `fm_sum60` 은 **끝난 시간만** · 백필은 조각 + 쉼 · 열린 분 제외 · 빈 칸 null · 데모 요약은 본 한 번. 사건: 안정 상태가 바뀐 순간만 · 재부팅은 가동 시간이 **줄었을 때만**(공백 판정 금지) ·
+  `fm_sum60` 은 **끝난 시간만** · 백필은 대상별 + `fm_meta` · 열린 분 제외 · 빈 칸 null · 데모 요약은 본 한 번. 사건: 안정 상태가 바뀐 순간만 · 재부팅은 가동 시간이 **줄었을 때만**(공백 판정 금지) ·
   데모 계정에 이름 · 직접 글 없음 · 가장 변했나는 두 구간 **같은 출처** · 링크는 해시 끝 ‘@’ 칸(물음표 금지).
 - **앱 단위 묶음(v3.15.0 ⑮)** — 상세 `docs/rules/focusmon.md` · 회귀 `focusMonApps3140`. 원격 명령 추가 없음 · 코어 `rates.appGroups` · 열쇠 `appServiceKey`/`appNameOf` 하나(펼침도) ·
   서비스 지도가 없으면 서비스 기준 null · 지도 뒤 시작한 프로세스에 옛 서비스 금지 · 못 읽은 디스크 null · DB 는 분마다 마지막 표본만 · 엣지 `cleanApps` · 계정 이름은 관리자 판본만.

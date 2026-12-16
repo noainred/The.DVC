@@ -20,6 +20,7 @@ import os from 'node:os';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cwroute-'));
 process.env.CONFIG_DIR = DIR;
+process.env.COLLECT_WORKERS_PREVIEW = '1';   // 이 판에서 수집 작업자는 잠겨 있다(collectWorker/settings.js) — 시험은 잠금을 풀고 본다(잠금 자체는 collectWorkerRoute 가 본다)
 process.env.DATA_SOURCE = 'mock';
 process.env.AUTH_ENABLED = 'true';
 process.env.AUTH_SECRET = 'test-secret-for-collect-worker-route-0123456789';
@@ -272,4 +273,44 @@ test('넘기기는 확인한 뒤에 굳힌다 — 첫 수집 실패는 포탈이
     // 끄면 확인 기록도 지운다(다시 켜면 처음부터 확인)
     disp._setVcenterDispatchDepsForTest({ sup: fsup, settings: () => ({ vcenter: { enabled: false, count: 0, pins: {} } }), cores: () => 16, now: () => t, direct: async (v) => okData(v.id) });
   } finally { useDeps(); }
+});
+
+test('이 판에서는 잠겨 있다 — 설정 파일을 켜 두어도 띄우지 않고 · 켜기는 거절 · 메뉴는 숨김 · 데모 계정은 조회도 못 한다', async () => {
+  const { demoGuestDenial } = await import('../src/auth/demoGuest.js');
+  for (const p of ['/api/admin/collect-workers', '/api/admin/collect-workers/vcenter', '/api/admin/local-collector']) assert.ok(demoGuestDenial('GET', p), `데모 계정 조회 거절: ${p}`);
+  const before = process.env.COLLECT_WORKERS_PREVIEW;
+  delete process.env.COLLECT_WORKERS_PREVIEW;
+  cores = 16; useDeps({ unlocked: settings.collectWorkersUnlocked });
+  try {
+    assert.equal(settings.collectWorkersUnlocked(), false);
+    const g = await call('GET', '/collect-workers', 'admin');
+    assert.deepEqual({ locked: g.j.vcenter.locked, code: g.j.vcenter.cannot?.code, plan: g.j.vcenter.plan }, { locked: true, code: 'locked', plan: null });
+    assert.equal(g.j.vcenter.cannot.reason, settings.COLLECT_WORKERS_LOCKED_REASON);
+    const r = await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: true });
+    assert.deepEqual({ s: r.status, code: r.j.code }, { s: 409, code: 'cannot-locked' });
+    assert.notEqual(fs.existsSync(FILE) && saved().vcenter.enabled, true, '거절된 켜기는 저장하지 않는다');
+    // 파일을 손으로 켜 두어도 작업자를 띄우지 않는다
+    fs.writeFileSync(FILE, JSON.stringify({ vcenter: { enabled: true, count: 2, pins: {} } })); settings._resetCollectWorkerSettingsCache();
+    sup = mkSup(); useDeps({ unlocked: settings.collectWorkersUnlocked });
+    const s = await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }, { id: 'vc-b', host: 'h' }]);
+    assert.deepEqual({ enabled: s.enabled, reason: s.reason }, { enabled: false, reason: settings.COLLECT_WORKERS_LOCKED_REASON });
+    assert.equal(sup.state.size, 0, '작업자를 띄우지 않았다');
+    let direct = 0;
+    disp._setVcenterDispatchDepsForTest({ sup, settings: settings.loadCollectWorkerSettings, cores: () => 16, unlocked: settings.collectWorkersUnlocked, direct: async (vc) => { direct += 1; return { vcenter: { id: vc.id } }; } });
+    await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }]);
+    await disp.collectVcenter({ id: 'vc-a', host: 'h' }, {});
+    assert.equal(direct, 1, '포탈이 직접 수집한다');
+    // 풀면(개발 · 시험) 같은 파일로 켜진다
+    process.env.COLLECT_WORKERS_PREVIEW = '1';
+    sup = mkSup(); useDeps({ unlocked: settings.collectWorkersUnlocked });
+    assert.equal((await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }, { id: 'vc-b', host: 'h' }])).enabled, true);
+    for (const v of ['true', 'yes', '0', '']) { process.env.COLLECT_WORKERS_PREVIEW = v; assert.equal(settings.collectWorkersUnlocked(), false, `'${v}' 로는 풀리지 않는다('1' 만)`); }
+  } finally {
+    if (before === undefined) delete process.env.COLLECT_WORKERS_PREVIEW; else process.env.COLLECT_WORKERS_PREVIEW = before;
+    fs.rmSync(FILE, { force: true }); settings._resetCollectWorkerSettingsCache(); sup = mkSup(); useDeps();
+  }
+  // 메뉴는 숨긴다(주소로 직접 들어오면 화면이 사유를 말한다)
+  const { stripComments } = await import('./_stripComments.js');
+  const web = stripComments(fs.readFileSync(new URL('../../web/src/views/Settings.jsx', import.meta.url), 'utf8'));
+  assert.match(web, /\{ k: 'collect-workers',[^\n]*\n\s*show: \(\) => false \},/, '설정 메뉴에서 숨김');
 });

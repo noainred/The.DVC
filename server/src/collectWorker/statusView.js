@@ -65,7 +65,8 @@ export function buildVcenterWorkerView({ status, registry = [], snapshot = null,
   const heapBytes = (env.heapMb ?? 1024) * 1048576;
   // 켤 수 없는 사유(화면의 '켤 수 없음' — 서버가 같은 판정으로 저장도 거절한다).
   let cannot = null;
-  if (env.registryUnread) cannot = { code: 'registry', reason: 'vCenter 등록부를 읽지 못했습니다 — 등록된 vCenter 가 없는 것이 아니라 목록을 모르는 상태입니다(파일 권한 · 디스크 확인).' };
+  if (st.locked) cannot = { code: 'locked', reason: env.lockedReason || '수집 작업자는 이 판에서 아직 열리지 않았습니다.' };
+  else if (env.registryUnread) cannot = { code: 'registry', reason: 'vCenter 등록부를 읽지 못했습니다 — 등록된 vCenter 가 없는 것이 아니라 목록을 모르는 상태입니다(파일 권한 · 디스크 확인).' };
   else if (cores != null && cores < minCores) cannot = { code: 'cores', reason: `이 서버는 코어가 ${cores}개입니다. 작업자를 띄우면 포탈과 코어를 다투게 되어 켤 수 없습니다(코어 ${minCores}개부터).` };
   else if (!eligible.length) cannot = { code: 'no-targets', reason: '이 포탈이 직접 수집하는 vCenter 가 없습니다(전부 법인 엣지 위임 · 점검 중 · 사용 안 함).' };
   else if (env.memAvailable != null && env.memAvailable < heapBytes) cannot = { code: 'memory', reason: `쓸 수 있는 메모리가 작업자 1개분(약 ${Math.round(heapBytes / 1073741824 * 10) / 10} GB)보다 적어 켤 수 없습니다.` };
@@ -117,7 +118,7 @@ export function buildVcenterWorkerView({ status, registry = [], snapshot = null,
   return {
     configured: { enabled: st.configured?.enabled === true, count: num(st.configured?.count) ?? 0, pins: Object.keys(st.configured?.pins || {}).length },
     enabled: st.enabled === true, reason: st.reason || null, changedAt: num(st.changedAt),
-    cores, minCores, autoCount, countMax: env.countMax ?? 16, cannot, registryUnread: env.registryUnread === true,
+    cores, minCores, autoCount, countMax: env.countMax ?? 16, cannot, locked: st.locked === true, registryUnread: env.registryUnread === true,
     intervalMs: num(env.intervalMs), probationMs: num(env.probationMs), heapMb: env.heapMb ?? 1024,
     workers, targets, plan,
     summary: {

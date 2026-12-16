@@ -34,4 +34,17 @@
   - 등록부는 정제한다(아는 kind 만 — `Object.hasOwn` · 아는 칸 · 글자 상한 · 지문 재정규화) · 물음 · 알림은 작업자마다 10초에 5,000건 상한(넘으면 버리고 센다 — 물음은 거절로 답한다).
 - 오류의 cause 사슬은 5겹까지 통로를 탄다(`CAUSE_DEPTH`) — 받는 쪽 판정(`describeError` · `tlsPeerErrorOf`)이 사슬 안의 코드를 읽는다(fetch failed → … → TlsPeerError).
 - 포탈 종료(`index.js gracefulExit`)는 `supervisor.shutdown()` 으로 작업자가 끝난 것을 확인하고 나간다.
-- 남은 것(1단계에서 닫는다): 관리 API · 화면(붙일 때 `settingsUnreadSweep112` 의 `collectWorker/settings.js` 를 left → form 으로).
+- **이 판에서는 잠겨 있다**(2026-12-16 사용자 결정 '집중 모니터링 먼저' — `settings.js collectWorkersUnlocked` · 회귀 `collectWorkerRoute` 마지막 시험): 설정 파일을 켜 두어도 띄우지 않고 ·
+  켜기 요청은 409 `cannot-locked` · 설정 메뉴는 숨김(`Settings.jsx show: () => false`). 개발 · 시험만 `COLLECT_WORKERS_PREVIEW=1`. **아래 '여는 조건' 을 닫기 전에 풀지 말 것.**
+- **여는 조건(1단계 점검 4축에서 확정한 것 — 재현 스크립트는 점검 보고에 있었다 · 요지만)**:
+  - 동등성(켜면 빠지는 것): ① `routes/admin/opsSettings.js` 가 `vmcfg/cache.js statusOf(vc.id)` 를 직접 읽어 작업자 수집 vCenter 의 실제 OS 수집 상태가 null ② 작업자 콘솔 줄이 포탈 `logbuffer` 에 안 들어온다(stdio inherit —
+    실시간 로그 · 로그 분석 · 엣지 로그에서 사라짐) ③ GPU 강제 수집 표지가 작업자 프로세스 전역이라 빠른 vCenter 의 `finally` 가 끈다 ④ `known` 이 수집 대상만이라 점검중 · 비활성 vCenter 의 작업자 캐시가 버려진다
+    ⑤ `putLocalFromWorker` 가 종류 단위로 덮어 작업자 재기동 뒤 조회 실패 한 번에 포탈의 정상 vcinfo 가 0 ⑥ 작업자 장애(WORKER_GONE · not-ready)가 'vCenter 수집 실패' 위험 알림 후보 · unreachable 로 셈
+    ⑦ `VC_WAIT_UPDATES=true` 일 때 포탈 증분 세션이 남고 작업자 종료 때 로그아웃 없음 ⑧ 파생 알람 발생 시각(`_alarmFirstSeen`)이 넘기기 · 재기동마다 초기화.
+  - 동시성: ① 죽은 작업자에 `child.send` → 'error' 이벤트가 uncaughtException 으로 샌다(Node 22 는 던지지 않는다 — `once('error')` 하나뿐 · try/catch 로 안 잡힘) ② 결과가 복제 불가면 `child.js send()` 가 삼키고 `leave(0)`
+    ③ '확인 중 되받기' 때 작업자 안 요청이 아직 열려 있다(REST `Promise.all`) → 일 끝낼 때 abort ④ 진행 중 stop/shutdown 의 '작업자 종료' 가 일의 오류로 와 직접 수집이 겹친다 ⑤ 판정 답을 기다리는 동안 닫힌 소켓이 undici 로 넘어간다
+    ⑥ `run()` 이 준비 대기 중의 중단을 놓친다 ⑦ halted 가 stop+ensure 로 resume 없이 풀린다 ⑧ 시험 타이밍(시한 400ms · after 가 kick 의 refresh 를 안 기다림 · try/finally 없음).
+  - 보안: ① `tls-judge` 물음을 작업자 담당 범위(known 주소 · subsystem)에 묶기 · host 정제 ② `audit` 알림의 user 고정 · 표지를 잘리지 않는 자리에 · 줄 예산 ③ 결과 정제(own 필터 · vcenter.id 강제) ④ `UPGRADE_EDGES` 를 env 가림에
+    ⑤ 통로 본문 크기 · 상한 초과 작업자는 끝내기 ⑥ 종료 대기에 시한 ⑦ mock 전환 때 작업자 내리기. (환경 가림은 위생이지 격리가 아니다 — 같은 계정이라 `/proc/<부모>/environ` 이 읽힌다.)
+  - 화면: vCenter 별 수집 주기로 '오래됨' 판정(서버 한 곳) · 한 번도 연결 못 한 vCenter 의 VM 0 → null · 조회 실패 때 상대 시각 멈춤 · 처음 띄우는 작업자를 '다시 띄우는 중' 이라 말함 · 1280px 에서 마지막 열 가림(설정 본문 폭 691px) · 단정 문구 · 조사 병기.
+  - 반증 · 장애/운영 점검은 중단돼 **돌리지 않았다** — 위를 고친 뒤 고친 코드로 돌린다(사용자 결정).

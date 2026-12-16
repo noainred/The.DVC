@@ -21,7 +21,7 @@ import os from 'node:os';
 import { supervisor } from './supervisor.js';
 import { putWorkerRows } from './sideRows.js';
 import { autoVcWorkerCount, workerNames, planAssignment } from './assign.js';
-import { loadCollectWorkerSettings } from './settings.js';
+import { loadCollectWorkerSettings, collectWorkersUnlocked, COLLECT_WORKERS_LOCKED_REASON } from './settings.js';
 import { collectFromVCenter, isVcAuthError } from '../vcenter/restClient.js';
 import { isTlsPeerError } from '../security/tlsTrust.js';
 import { putLocalFromWorker } from '../vcinfo/collect.js';
@@ -32,10 +32,10 @@ const PREFIX = 'vc';
 export const PROBATION_MS = 3 * 60_000;
 const fresh = () => ({ enabled: false, reason: '', workers: [], assign: new Map(), known: new Map(), perVc: new Map(), rebalance: false, changedAt: null });
 let st = fresh();
-let deps = { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS };
+let deps = { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked };
 /** 시험용 — 감독 · 직접 수집 함수 · 설정 · 코어 수를 바꾼다. null 이면 원래대로(상태도 비운다). */
 export function _setVcenterDispatchDepsForTest(over = null) {
-  deps = over ? { ...deps, ...over } : { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS };
+  deps = over ? { ...deps, ...over } : { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked };
   st = fresh();
 }
 const eligible = (vc) => vc && typeof vc.id === 'string' && vc.id && vc.enabled !== false && !vc.maintenance && vc.collectMode !== 'site';
@@ -56,7 +56,8 @@ export async function syncVcenterWorkers(vcenters, { weightOf = () => 1 } = {}) 
   const targets = (Array.isArray(vcenters) ? vcenters : []).filter(eligible);
   let reason = '';
   let count = 0;
-  if (!cfg.enabled) reason = deps.settings()?.readError ? '수집 작업자 설정을 읽지 못해 꺼진 것으로 봅니다(포탈이 직접 수집)' : '꺼짐';
+  if (cfg.enabled && !deps.unlocked()) reason = COLLECT_WORKERS_LOCKED_REASON;   // 잠긴 판 — 파일을 손으로 켜 두어도 띄우지 않는다
+  else if (!cfg.enabled) reason = deps.settings()?.readError ? '수집 작업자 설정을 읽지 못해 꺼진 것으로 봅니다(포탈이 직접 수집)' : '꺼짐';
   else {
     const auto = autoVcWorkerCount(deps.cores(), targets.length);
     // 코어가 모자라면(4개 미만 — 자동 계산이 0) 개수를 손으로 정했어도 띄우지 않는다: 작업자가 포탈과 코어를 다툰다(화면의 '켤 수 없음' 과 같은 판정).
@@ -153,7 +154,7 @@ export function vcenterWorkerStatus() {
   for (const n of st.assign.values()) counts.set(n, (counts.get(n) || 0) + 1);
   return {
     configured: { enabled: cfg.enabled === true, count: cfg.count || 0, pins: { ...(cfg.pins || {}) } },
-    enabled: st.enabled, reason: st.reason || null, cores: deps.cores(), changedAt: st.changedAt,
+    enabled: st.enabled, reason: st.reason || null, cores: deps.cores(), changedAt: st.changedAt, locked: !deps.unlocked(),
     workers: rows.map((w) => ({ ...w, assigned: counts.get(w.name) || 0 })),
     assign: [...st.assign].map(([id, worker]) => ({ id, worker, pinned: cfg.pins?.[id] === worker, ...(st.perVc.get(id) || {}) })),
   };

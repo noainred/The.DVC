@@ -14,7 +14,7 @@ import { adminOnly, fullScopeOnlyWith, requireSettingsOwner } from './shared.js'
 import { unreadMark } from '../settingsUnreadMark.js';
 import { vcenterWorkerStatus, requestVcenterRebalance, resumeVcenterWorker, PROBATION_MS } from '../../collectWorker/vcenterDispatch.js';
 import { WORKER_HEAP_MB } from '../../collectWorker/supervisor.js';
-import { collectWorkerSettingsWriteRefusal, saveCollectWorkerSettings, loadCollectWorkerSettings, COUNT_MAX } from '../../collectWorker/settings.js';
+import { collectWorkerSettingsWriteRefusal, saveCollectWorkerSettings, loadCollectWorkerSettings, COUNT_MAX, COLLECT_WORKERS_LOCKED_REASON } from '../../collectWorker/settings.js';
 import { buildVcenterWorkerView } from '../../collectWorker/statusView.js';
 import { lastLoopWindowOf } from '../../perf/monitor.js';
 import { pickCpu } from '../../perf/cpuProfile.js';
@@ -43,7 +43,7 @@ function view() {
   const reg = registryList();
   return buildVcenterWorkerView({
     status: vcenterWorkerStatus(), registry: reg.list, snapshot,
-    env: { registryUnread: reg.unread, intervalMs: config.pollIntervalMs, probationMs: PROBATION_MS, heapMb: WORKER_HEAP_MB, memAvailable: memAvailableBytes(), memTotal: os.totalmem(),
+    env: { registryUnread: reg.unread, lockedReason: COLLECT_WORKERS_LOCKED_REASON, intervalMs: config.pollIntervalMs, probationMs: PROBATION_MS, heapMb: WORKER_HEAP_MB, memAvailable: memAvailableBytes(), memTotal: os.totalmem(),
       portalRss: process.memoryUsage.rss(), portalCpu: pickCpu(lastLoopWindowOf()), countMax: COUNT_MAX },
   });
 }
