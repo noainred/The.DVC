@@ -260,6 +260,9 @@ function extraFileOf(arg, src) {
 const DIRECT_SEAL = {
   'idrac/eventSub.js': { file: 'bm-events.json', fields: ['secret', 'ctxKey', 'prevCtxKey'], calls: 3 },
   'cvp/cfgbak/key.js': { file: 'cvp-cfgbak-key.json', fields: ['key'], calls: 1 },
+  // v3.92 서버 관리자 비밀번호 일괄 변경 — JSON 파일이 아니라 pwrotate.db 의 칸에 봉인한다(SECRET_FILES · 판정 칸 대상이 아니다). 키 분실 · 교체는 그 DB 의
+  //   확인 값(`ledger.keyCheck` — meta.keyCheck)이 잡는다: 아래 G8 이 그 함수와 라우트 배선을 소스로 대조한다. 암호화 정책이 아니면 쓰지 않는다(`vault.keyReady`).
+  'pwrotate/vault.js': { file: null, fields: [], calls: 1, db: 'pwrotate.db' },
   'bareos/settings.js': { file: null, fields: [], calls: 1, probe: true },   // 정책 잠금 확인용 — 결과를 버린다(파일에 쓰지 않음)
 };
 // 봉인 함수를 값으로 꺼내 쓰는 곳(반증 N-6) — 모듈 → 건수. config.js: 동적 import 로 openSecretsDeep 를 꺼내 vcenters 배열 하나만 연다(추가 칸 없음).
@@ -296,6 +299,15 @@ test('G8 소스 대조 — sealSecretsDeep · openSecretsDeep 가 넘기는 추�
       const d = DIRECT_SEAL[rel];
       if (!d) { bad.push(`${rel}: sealSecret 직접 호출 ${direct.length}건 — DIRECT_SEAL 에 파일 · 칸을 등록하고 판정 칸(sealedFieldsOf)에 넣을 것`); continue; }
       if (direct.length !== d.calls) bad.push(`${rel}: sealSecret 호출 ${direct.length}건(등록 ${d.calls}건) — 새 호출의 칸을 확인할 것`);
+      if (d.db) {   // DB 칸 봉인 — 판정 칸 대신 그 DB 의 키 확인이 있어야 한다
+        const led = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate/ledger.js'), 'utf8'));
+        const rt = stripComments(fs.readFileSync(path.join(SRC, 'routes/admin/pwrotate.js'), 'utf8'));
+        // 판정은 ledger.vaultOk 하나 — 새 값을 쓰는 길(planValues)이 그것을 부르고, 라우트(회차 만들기 · 상태)도 같은 함수를 쓴다
+        if (!/export async function keyCheck\b/.test(led) || !/export async function vaultOk\b[\s\S]{0,300}keyCheck\(\{\s*write\s*\}\)/.test(led)
+          || !/export async function planValues\b[\s\S]{0,400}await vaultOk\(true\)/.test(led) || !/vaultOk\(write\)/.test(rt)) bad.push(`${rel}: ${d.db} 의 키 확인(ledger.keyCheck → vaultOk)이 없거나 새 값 기록 경로 · 라우트에 배선되지 않았다`);
+        if (!/loadSecretsPolicy\(\)/.test(src) || !/mode\s*!==\s*'encrypted'/.test(src)) bad.push(`${rel}: 암호화 정책 확인 없이 직접 봉인한다(평문 설치에 키 파일을 만든다)`);
+        continue;
+      }
       if (d.probe) { if (!direct.every((c) => c.stmt)) bad.push(`${rel}: 확인용 sealSecret 의 결과를 쓰고 있다(파일에 들어가면 칸을 등록할 것)`); continue; }
       const fields = V.sealedFieldsOf(d.file).fields;
       for (const k of d.fields) if (!fields.has(k)) bad.push(`${rel}: ${d.file}.${k} 를 봉인하는데 판정 칸에 없다(키 분실을 못 잡는다)`);

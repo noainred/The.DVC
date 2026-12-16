@@ -214,6 +214,8 @@ import { startVeeamPush } from './veeam/push.js';                   // 〃 엣�
 import { startVeeamConfigPull } from './agent/veeamConfigPull.js'; // 〃 중앙→엣지 서버 배정 pull(자격증명 포함)
 import { startBareosConfigPull } from './agent/bareosConfigPull.js'; // v2.824 중앙→엣지 Bareos 법인 Director 배정 pull(콘솔 비밀번호 포함)
 import { startBareosOpWorker } from './agent/bareosOpWorker.js';     // v2.824 Bareos 법인 Director 대행 워커 — 엣지 전용
+import { startPwRotateWorker } from './agent/pwrotateWorker.js';     // v3.92 관리자 비밀번호 일괄 변경 — 법인 엣지 워커(엣지 전용)
+import { startPwRotateTick } from './pwrotate/tick.js';            // v3.92 변경 뒤 재검증 시각 확인(중앙 · 10분 틱 · DB 가 없으면 아무것도 하지 않는다)
 import { startOnefsOpWorker } from './agent/onefsOpWorker.js';       // v3.89.0 아이실론 OneFS 내장 메뉴 대행 워커 — 엣지 전용
 import { startVeeamSnapWarmup } from './veeam/snapWarm.js';          // 〃 스냅샷 전용 DB(v2.759) — 엣지 요약 복원 + 로그에서 백필
 import { startVeeamSnapCollector } from './veeam/snapCollector.js';  // 〃 Veeam 계정 이벤트 전용 수집(v2.765) — 로그 폴러가 밀려도 백업 시도는 최신
@@ -488,6 +490,7 @@ app.use('/api/central/isidu-data', BIG_JSON);   // v2.736 — 사용자 폴더 �
 app.use('/api/central/veeam-run-result', BIG_JSON);   // v2.818 — 세션 묶음(최대 50 × VM 작업 500)은 1mb 기본을 넘을 수 있다 — 413 은 조용한 소실
 app.use('/api/central/veeam-data', BIG_JSON);   // v2.751 — Veeam 서버별 VM 표(5,850 VM 규모면 해제 후 1MB 를 넘을 수 있다 — 413 은 조용한 소실)
 app.use('/api/central/bareos-op-result', BIG_JSON);   // v2.824 — 법인 Director 대행 회신(대조의 .jobs·최근 실행 행·작업 로그 4000줄은 1mb 기본을 넘을 수 있다 — 413 은 조용한 소실)
+app.use('/api/central/pwrotate-result', BIG_JSON);   // v3.92 — AD 컴퓨터 목록(법인당 최대 2만 대 요약)은 1mb 기본을 넘는다 — 413 은 조용한 소실
 app.use('/api/central/onefs-op-result', BIG_JSON);    // v3.89.0 — 아이실론 OneFS 대행 회신(목록 응답 최대 3MB — 1mb 기본을 넘는다)
 // '현재 사용자' push(v2.520) — 레코드에 계정명 목록이 붙어 대상이 많은 법인은 1MB 기본을 넘을 수
 // 있다. express.json 의 limit 은 **gzip 해제 후 길이**라 gzip 만으로는 413 이 해결되지 않는다.
@@ -517,6 +520,7 @@ app.use('/api/central/focus-mon/sync', BIG_JSON); // v2.976 집중 모니터링 
 // 대상 가져오기는 XLSX 를 base64 로 실을 수 있어(2,000행 규모 ~1MB 초과 가능) 큰 한도를 준다.
 // 로그 분석 붙여넣기(v2.583) — 폐쇄망 현장이 다른 서버의 journalctl 출력을 붙여넣는다(라우트가 8MB 상한을 다시 건다).
 app.use('/api/admin/log-analysis/paste', BIG_JSON);
+app.use('/api/admin/pwrotate/ledger/offsite-test', BIG_JSON);   // v3.92 — 포탈 밖 사본(봉인 JSON) 복원 시험: 8,000대 규모는 1MB 를 넘는다(라우트가 16MB 에서 다시 자른다 · 세션 풀 · 관리자만)
 // 7b: 서버 등록 CSV/Excel(파일 4MB → base64 약 5.4MB — 전역 1MB 파서면 413). 세션 풀 · 관리자만(sessionBigBodyAllowed) · 본문 상한은 라우트가 다시 본다.
 app.use('/api/tools/bm-usage/onboard/analyze', BIG_JSON);
 app.use('/api/tools/bm-usage/onboard/apply', BIG_JSON);
@@ -769,6 +773,7 @@ const stagger = [
   startIsiduPoller, startIsiduPush, startIsiduConfigPull, startIsiduDigest, startIsiduTargetMail, startIpamReport, startPeriodicReport, // 아이실론 디렉터리 사용량(v2.736) — 대상이 없으면 틱만 돈다 · push/pull 은 CENTRAL_URL 미설정이면 자기기동 안 함
   startGuestPartMail, // 게스트 파티션 사용률 메일(v2.749) — 엣지는 기동하지 않는다 · 메일 설정이 꺼져 있으면 틱만 돈다
   startVeeamPoller, startVeeamPush, startVeeamConfigPull, startVeeamSnapWarmup, startVeeamSnapCollector, startEmPoller, startLicenseWatch, // Veeam 백업 상태(v2.751) — 서버 0대면 틱만 돈다 · push/pull 은 CENTRAL_URL 미설정이면 자기기동 안 함 · 전용 수집기(v2.765)는 로그 수집 주기로 Veeam 계정 이벤트만
+  startPwRotateWorker, startPwRotateTick, // 관리자 비밀번호 일괄 변경(v3.92) — 워커는 CENTRAL_URL 미설정이면 자기기동 안 함 · 틱은 엣지에서 돌지 않는다
   startBareosConfigPull, startBareosOpWorker, startOnefsOpWorker, // Bareos 법인 Director 엣지 대행(v2.824) — CENTRAL_URL 미설정이면 자기기동 안 함
   startVeeamRunTracker, startVeeamRunWorker, // Backup 백업 실행(v2.818) — 중앙: 세션 추적(20초 · 재진입 가드) · 엣지: 대행 워커(CENTRAL_URL 미설정이면 자기기동 안 함)
   startFocusMon, startFocusMonWorker, // 집중 모니터링(v2.976) — 수집이 없으면 틱만 돈다(SSH 0) · 엣지 워커는 30초마다 목록만 묻는다

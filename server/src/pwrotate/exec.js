@@ -1,0 +1,94 @@
+/**
+ * pwrotate/exec.js — 묶음(≤10대) 하나를 **이 노드에서** 돈다. 중앙(직접 수집 법인)과 법인 엣지(agent/pwrotateWorker.js)가 같은 함수를 쓴다.
+ *
+ *  · 입력의 비밀(기존 후보 값 · 새 값)은 이 호출의 메모리에서만 쓴다 — 저장 · 로그 · 반환값에 싣지 않는다.
+ *  · 대상마다 시한이 있다. 변경을 보낸 뒤 시한에 걸리면 '변경 보냄 · 결과 모름' 이다(미변경이라고 하지 않는다).
+ *  · vCenter 접속은 묶음 안에서 vCenter 마다 하나를 돌려 쓰고 끝나면 로그아웃한다. 관리자가 끈 · 인증이 멈춘 vCenter 에는 로그인하지 않는다.
+ *  · 데모(mock)에서는 실제 접속을 하지 않는다(mock/demo/pwrotate.js 의 가짜 통로).
+ */
+import { runTarget, verifyTarget } from './engine.js';
+import { withDeadline } from '../util/deadline.js';
+import { poolRun } from '../util/pool.js';
+
+export const TARGET_MS = Object.freeze({ precheck: 90_000, change: 180_000, verify: 60_000 });
+export const BATCH_MAX = 10;
+/** 묶음 전체 시한(대상 수 · 동시 실행 수로 계산) — 엣지 위임 회신 시한이 이 값을 쓴다. */
+export function batchBudgetMs(mode, n, concurrency = 4) {
+  const per = TARGET_MS[mode] || TARGET_MS.change;
+  return Math.ceil(Math.max(1, n) / Math.max(1, concurrency)) * per + 20_000;
+}
+
+/** 입력 순서대로 결과를 담는다 — 풀 스캐폴드는 util/pool.js 하나(v2.575). fn 은 스스로 catch 한다. */
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  await poolRun(items, n, async (it, k) => { out[k] = await fn(it, k); });
+  return out;
+}
+
+let _testChannels = null;
+/** 테스트 전용 — 통로 묶음을 만드는 함수를 바꿔 끼운다(null 이면 원래대로). */
+export function _setChannelsForTest(fn) { _testChannels = fn; }
+
+/** 이 노드의 통로 묶음. */
+async function localChannels(signal) {
+  if (_testChannels) return _testChannels();
+  const { isMockMode } = await import('../mock/demo/flags.js');
+  if (isMockMode()) { const { createDemoChannels } = await import('../mock/demo/pwrotate.js'); return createDemoChannels(); }
+  const clients = new Map();   // vcenterId → Promise<{c, dlHostsOf}>
+  const clientFor = (vcenterId) => {
+    const id = String(vcenterId || '');
+    if (!clients.has(id)) clients.set(id, (async () => {
+      const [{ loadVcenterConfig }, { VimSoapClient }, G, { store }] = await Promise.all([import('../config.js'), import('../vcenter/soapClient.js'), import('../vcenter/dsBrowse.js'), import('../store.js')]);
+      const vc = (loadVcenterConfig().vcenters || []).find((v) => String(v.id) === id);
+      if (!vc) throw new Error('이 노드에 그 vCenter 등록이 없습니다');
+      const block = G.onDemandVcBlock(vc);
+      if (block) throw G.onDemandBlockError(block);
+      const c = new VimSoapClient(vc, { signal });
+      try { await c.login(); } catch (e) { throw G.onDemandLoginError(vc, e); }
+      const hosts = new Map(((store.get() || {}).hosts || []).filter((h) => String(h.vcenterId) === id).map((h) => [h.name, h]));
+      return { c, dlHostsOf: (t) => { const h = hosts.get(t.esxHost); return h ? [h.mgmtIp, h.name].filter(Boolean) : []; } };
+    })());
+    return clients.get(id);
+  };
+  const [{ createSshChannel }, { createGuestChannel }, { createIdracChannel }, { createEsxiChannel }] = await Promise.all([import('./chSsh.js'), import('./chGuest.js'), import('./chIdrac.js'), import('./chEsxi.js')]);
+  const directLogin = async (t, account, password, sig) => {
+    const { VimSoapClient } = await import('../vcenter/soapClient.js');
+    const c = new VimSoapClient({ id: `esxi-direct:${t.key}`, host: `https://${t.host}`, username: account, password, timeoutMs: 20_000 }, { signal: sig });
+    await c.login();
+    await c.logout({ timeoutMs: 5_000 }).catch(() => {});
+  };
+  return {
+    ssh: createSshChannel(), guest: createGuestChannel({ clientFor }), idrac: createIdracChannel(), esxi: createEsxiChannel({ clientFor, directLogin }),
+    async close() { for (const p of clients.values()) { try { const { c } = await p; await c.logout({ timeoutMs: 5_000 }); } catch { /* 로그인에 실패한 접속 */ } } clients.clear(); },
+  };
+}
+
+/**
+ * @param {{mode:'precheck'|'change'|'verify', targets:object[]}} batch
+ * @param {{signal?:AbortSignal, onSent?:(key:string, account:string)=>any, concurrency?:number, _channels?:object}} [o]
+ * @returns {Promise<object[]>} 대상별 결과(값 없음)
+ */
+export async function runBatch(batch, o = {}) {
+  const mode = ['precheck', 'change', 'verify'].includes(batch?.mode) ? batch.mode : null;
+  const targets = Array.isArray(batch?.targets) ? batch.targets.slice(0, BATCH_MAX) : [];
+  if (!mode) return targets.map((t) => ({ key: t.key, state: 'failed', reason: 'internal' }));
+  const chs = o._channels || await localChannels(o.signal);
+  try {
+    return await pool(targets, Math.max(1, Math.min(8, Number(o.concurrency) || 4)), async (t) => {
+      const ch = chs[t.channel];
+      if (!ch) return { key: t.key, state: mode === 'verify' ? 'verify-pending' : 'excluded', reason: 'no-channel' };
+      const sent = []; const attempts = [];
+      try {
+        return await withDeadline(TARGET_MS[mode], async (signal) => {
+          const sig = o.signal ? AbortSignal.any([signal, o.signal]) : signal;
+          if (mode === 'verify') return verifyTarget(ch, t, { signal: sig });
+          return runTarget(ch, t, mode, { signal: sig, attempts, onSent: async (account) => { sent.push(account); await o.onSent?.(t.key, account); } });
+        }, '대상 시한');
+      } catch {
+        // 시한 · 예기치 못한 오류 — 변경을 보낸 뒤면 '결과 모름', 그 전이면 닿지 못함(미변경)
+        if (mode === 'verify') return { key: t.key, state: 'verify-pending', accounts: [] };
+        return sent.length ? { key: t.key, state: 'sent', reason: 'timeout', sentAccounts: sent, attempts } : { key: t.key, state: 'unreachable', reason: 'timeout', attempts };
+      }
+    });
+  } finally { try { await chs.close?.(); } catch { /* 정리 실패는 결과에 영향 없음 */ } }
+}

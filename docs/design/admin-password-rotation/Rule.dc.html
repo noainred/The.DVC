@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>새 비밀번호 규칙</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #243049;border-radius:10px;background:#141b2d}
+.t th,.t td{padding:9px 12px;text-align:left;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t thead th{background:#0f1626;color:#8b9bb4;font-weight:600;font-size:12px;white-space:nowrap}
+.t tbody th{font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
+.c{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:#0f3323;color:#4ade80}.wa{background:#3a2a08;color:#fbbf24}.ba{background:#3b1414;color:#fca5a5}.of{background:#1a2236;color:#aab8cf}.in{background:#132a4d;color:#93c5fd}
+.p{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px;min-width:0}
+.b{font:inherit;font-weight:600;color:#e6edf6;background:#1a2236;border:1px solid #243049;border-radius:8px;padding:8px 14px;min-height:36px}
+.bp{background:#2563eb;border-color:#3b82f6;color:#fff}
+.d{color:#8b9bb4}.h2{margin:0 0 10px;font-size:15px;font-weight:700}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; box-sizing: border-box; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 16px">
+<div>
+<div class="d" style="font-size: 12px">관리자 비밀번호 일괄 변경 › 회차 준비</div>
+<h1 style="margin: 2px 0 4px; font-size: 22px; font-weight: 800">기존 비밀번호 후보 · 새 비밀번호 규칙</h1>
+<div class="d">두 가지 모두 본인 OTP 확인 뒤에만 저장됩니다. 저장된 값은 화면 · 로그 · 내보내기에 실리지 않습니다.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+
+<div class="p" style="flex: 1 1 400px; display: flex; flex-direction: column; gap: 12px">
+<h2 class="h2" style="margin: 0">1. 기존 비밀번호 후보 (최대 5개)</h2>
+<div class="d">원장에 직전 값이 있는 서버는 그 값을 먼저 씁니다. 없거나 틀리면 아래 순서로 시도합니다.</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; gap: 8px; align-items: center"><span class="c of">후보 1</span><input aria-label="후보 1" type="password" value="xxxxxxxxxxxx" style="flex: 1; min-width: 0; font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px; white-space: nowrap">지난 회차 5,902대</span></div>
+<div style="display: flex; gap: 8px; align-items: center"><span class="c of">후보 2</span><input aria-label="후보 2" type="password" value="xxxxxxxxxxxx" style="flex: 1; min-width: 0; font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px; white-space: nowrap">지난 회차 1,311대</span></div>
+<div style="display: flex; gap: 8px; align-items: center"><span class="c of">후보 3</span><input aria-label="후보 3" type="password" value="xxxxxxxxxxxx" style="flex: 1; min-width: 0; font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px; white-space: nowrap">지난 회차 402대</span></div>
+<div style="display: flex; gap: 8px; align-items: center"><span class="c of">후보 4</span><input aria-label="후보 4" type="password" value="xxxxxxxxxx" style="flex: 1; min-width: 0; font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px; white-space: nowrap">기록 없음</span></div>
+<div style="display: flex; gap: 8px; align-items: center"><span class="c of">후보 5</span><input aria-label="후보 5" type="password" value="" placeholder="비워 둠" style="flex: 1; min-width: 0; font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px; white-space: nowrap">—</span></div>
+</div>
+<div style="border: 1px solid #78350f; background: #2a1e08; border-radius: 10px; padding: 12px">
+<div style="font-weight: 700; color: #fbbf24">잠금 주의 — 5개를 한 번에 다 넣지 않습니다</div>
+<div style="margin-top: 4px">틀린 비밀번호를 연달아 넣으면 계정이나 접속 주소가 잠기는 장비가 있습니다(운영체제 잠금 정책 · iDRAC 접속 차단). 그래서 서버당 시도 횟수에 상한을 두고, 남은 후보는 기다린 뒤 다음 회차에 이어서 시도합니다.</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">한 회차의 서버당 시도 상한</span><input value="3" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">남은 후보를 다시 시도하기까지 기다림</span><input value="30분" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px"></label>
+</div>
+</div>
+
+<div class="p" style="flex: 2 1 620px; display: flex; flex-direction: column; gap: 12px">
+<h2 class="h2" style="margin: 0">2. 새 비밀번호 만드는 방식</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px">
+<div style="border: 2px solid #3b82f6; border-radius: 10px; padding: 12px; background: #111c33"><div style="font-weight: 700">규칙 조합 <span class="c in">선택됨</span></div><div class="d" style="margin-top: 4px">서버 이름 · 주소 조각을 고정 문구와 섞어 서버마다 다른 복잡한 값을 만듭니다. 규칙을 알면 계산할 수 있습니다.</div></div>
+<div style="border: 1px solid #243049; border-radius: 10px; padding: 12px"><div style="font-weight: 700">단일 비밀번호</div><div class="d" style="margin-top: 4px">고른 서버 전부를 같은 값 하나로 바꿉니다. 가장 단순하지만 한 대에서 새면 전부 열립니다.</div></div>
+<div style="border: 1px solid #243049; border-radius: 10px; padding: 12px"><div style="font-weight: 700">비밀 씨앗 파생 <span class="c ok">권장</span></div><div class="d" style="margin-top: 4px">회차 씨앗 + 서버 이름으로 계산한 값. 서버마다 전혀 다르고, 씨앗 하나만 있으면 다시 계산됩니다.</div></div>
+<div style="border: 1px solid #243049; border-radius: 10px; padding: 12px"><div style="font-weight: 700">서버별 무작위</div><div class="d" style="margin-top: 4px">가장 안전합니다. 다시 계산할 수 없어 원장이 유일한 사본입니다.</div></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; border: 1px solid #243049; border-radius: 10px; padding: 10px 12px; background: #0f1626">
+<div style="font-weight: 700">복잡도 기준 <span class="d" style="font-weight: 400">(모든 방식 공통)</span></div>
+<label style="display: flex; gap: 6px; align-items: center">길이 <input aria-label="최소 길이" value="14" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; width: 52px; padding: 4px 8px">자 이상</label>
+<label style="display: flex; gap: 6px; align-items: center; min-height: 28px"><input type="checkbox" checked>대문자</label>
+<label style="display: flex; gap: 6px; align-items: center; min-height: 28px"><input type="checkbox" checked>소문자</label>
+<label style="display: flex; gap: 6px; align-items: center; min-height: 28px"><input type="checkbox" checked>숫자</label>
+<label style="display: flex; gap: 6px; align-items: center; min-height: 28px"><input type="checkbox" checked>특수문자</label>
+<label style="display: flex; gap: 6px; align-items: center; min-height: 28px"><input type="checkbox" checked>기존 후보 5개와 같은 값 금지</label>
+<span class="d" style="font-size: 12px">기준에 못 미치는 값이 한 대라도 나오면 저장되지 않습니다.</span>
+</div>
+
+<div>
+<div class="d" style="font-size: 12px; margin-bottom: 6px">규칙 조각(끌어서 순서 바꿈)</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<span style="border: 1px solid #243049; background: #1a2236; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px">고정 문구</span><br><span class="m">Dv!</span></span>
+<span style="border: 1px solid #1d4ed8; background: #132a4d; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px">서버 이름 뒤 4자</span><br><span class="m">-014</span></span>
+<span style="border: 1px solid #243049; background: #1a2236; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px">회차 비밀 문구</span><br><span class="m">••••••••</span></span>
+<span style="border: 1px solid #1d4ed8; background: #132a4d; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px">주소 끝 3자리</span><br><span class="m">014</span></span>
+<span style="border: 1px solid #243049; background: #1a2236; border-radius: 8px; padding: 8px 10px"><span class="d" style="font-size: 12px">고정 문구</span><br><span class="m">#</span></span>
+<button class="b">+ 조각 추가</button>
+</div>
+<div class="d" style="font-size: 12px; margin-top: 8px">쓸 수 있는 조각: 서버 이름 앞 · 뒤 N자 · 주소 끝 N자리(마지막 옥텟 또는 숫자만) · 법인 코드 · 고정 문구 · 회차 비밀 문구 · 연월 · 대소문자 바꿈</div>
+</div>
+
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 560px">
+<thead><tr><th scope="col" style="width: 26%">미리보기 서버</th><th scope="col" style="width: 20%">주소</th><th scope="col" style="width: 30%">만들어지는 값</th><th scope="col" style="width: 24%">장비 규칙 검사</th></tr></thead>
+<tbody>
+<tr><th scope="row">krsel-web-014</th><td class="m">192.0.2.14</td><td class="m">Dv!-014••••••••014#</td><td><span class="c ok">통과</span></td></tr>
+<tr><th scope="row">plwaw-db-003</th><td class="m">198.51.100.3</td><td class="m">Dv!-003••••••••003#</td><td><span class="c ok">통과</span></td></tr>
+<tr><th scope="row">krsel-idrac-077</th><td class="m">192.0.2.177</td><td class="m">Dv!-077••••••••177#</td><td><span class="c ok">통과</span> <span class="d">iDRAC 길이 상한 안</span></td></tr>
+<tr><th scope="row">usnyc-app-002</th><td class="m">203.0.113.2</td><td class="m">Dv!-002••••••••002#</td><td><span class="c ok">통과</span></td></tr>
+</tbody>
+</table>
+</div>
+
+<div style="border: 1px solid #7f1d1d; background: #2a0f12; border-radius: 10px; padding: 12px">
+<div style="font-weight: 700; color: #fca5a5">규칙 조합의 약점 — 숨기지 않고 적습니다</div>
+<div style="margin-top: 4px">서버 이름과 주소는 비밀이 아닙니다. 회차 비밀 문구를 빼면 한 대의 비밀번호만 새도 8,000대 전부를 계산할 수 있습니다. 그래서 조합 규칙은 <b>회차 비밀 문구 조각이 없으면 저장되지 않습니다</b>. 비밀 문구가 있어도 한 대에서 비밀번호가 새면 문구가 드러나므로, 침해 직후 회차는 ‘비밀 씨앗 파생’을 권합니다.</div>
+</div>
+<div style="border: 1px dashed #3b82f6; border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-weight: 700">‘단일 비밀번호’ 를 고르면 — 위 규칙 조각 대신 이 칸이 나옵니다</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div class="d" style="font-size: 12px">같은 값을 쓰는 범위</div>
+<label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="sc" checked style="margin-top: 3px"><span>법인마다 다른 값 <span class="c in">기본</span> <span class="d">— 한 법인에서 새도 다른 법인은 열리지 않음</span></span></label>
+<label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="sc" style="margin-top: 3px"><span>서버 종류마다 다른 값 <span class="d">— VM Linux · 물리 Linux 에 값 2개</span></span></label>
+<label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="sc" style="margin-top: 3px"><span>고른 서버 전부 같은 값 <span class="d">— 이번 대상 1,954대가 값 하나. 고르면 한 번 더 확인을 받습니다</span></span></label>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #1f2a40; padding-top: 10px">
+<div class="d" style="font-size: 12px">법인별 새 비밀번호 — 이번 대상의 법인 3곳 · 2 / 3 입력됨</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<div style="flex: 0 0 130px; font-weight: 600">Seoul 법인<div class="d m" style="font-weight: 400">1,201대</div></div>
+<input type="password" aria-label="Seoul 법인 새 비밀번호" placeholder="새 비밀번호" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<input type="password" aria-label="Seoul 법인 한 번 더 입력" placeholder="한 번 더 입력" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<div style="flex: 1 1 220px; display: flex; flex-wrap: wrap; gap: 6px"><span class="c ok">16자</span><span class="c ok">문자 4종</span><span class="c ok">일치</span><span class="c ok">다른 법인과 다름</span></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<div style="flex: 0 0 130px; font-weight: 600">Warsaw 법인<div class="d m" style="font-weight: 400">510대</div></div>
+<input type="password" aria-label="Warsaw 법인 새 비밀번호" placeholder="새 비밀번호" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<input type="password" aria-label="Warsaw 법인 한 번 더 입력" placeholder="한 번 더 입력" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<div style="flex: 1 1 220px; display: flex; flex-wrap: wrap; gap: 6px"><span class="c ok">16자</span><span class="c ok">문자 4종</span><span class="c ok">일치</span><span class="c ok">다른 법인과 다름</span></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<div style="flex: 0 0 130px; font-weight: 600">Ashburn 법인<div class="d m" style="font-weight: 400">243대</div></div>
+<input type="password" aria-label="Ashburn 법인 새 비밀번호" placeholder="새 비밀번호" value="" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<input type="password" aria-label="Ashburn 법인 한 번 더 입력" placeholder="한 번 더 입력" value="" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<div style="flex: 1 1 220px; display: flex; flex-wrap: wrap; gap: 6px"><span class="c wa">아직 입력 안 함</span></div>
+</div>
+<div class="d" style="font-size: 12px">법인끼리 같은 값을 넣으면 저장되지 않습니다. 법인이 많으면 ‘법인 · 새 비밀번호’ 두 열짜리 CSV 로 한꺼번에 넣을 수 있습니다(파일은 읽은 뒤 서버에 남기지 않음).</div>
+</div>
+<div style="border: 1px solid #7f1d1d; background: #2a0f12; border-radius: 10px; padding: 12px">
+<div style="font-weight: 700; color: #fca5a5">단일 비밀번호의 약점</div>
+<div style="margin-top: 4px">같은 값을 쓰는 서버는 한 대에서 비밀번호(또는 그 해시)가 새면 그 범위 전부가 열립니다. 법인마다 다른 값이면 피해가 그 법인 안에 머뭅니다. 침해 대응 회차에서는 임시 값으로만 쓰고, 곧이어 서버마다 다른 값으로 한 번 더 바꾸기를 권합니다. 원장에는 서버마다 한 줄씩 그대로 기록되어 이전 값 · 변경 여부 · 검증 결과를 똑같이 볼 수 있습니다.</div>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button class="b">전체 8,000대 미리 검사(중복 · 장비 규칙)</button><button class="b bp">규칙 저장(OTP)</button></div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

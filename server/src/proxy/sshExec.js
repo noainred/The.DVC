@@ -307,6 +307,9 @@ function exec(conn, command, rawTimeoutMs = SSH_EXEC_TIMEOUT_MS, opts = {}) {
       stream.on('error', (e) => finish(reject, e));          // 채널/연결 오류로도 반드시 결말 짓는다
       stream.stderr.on('error', () => { /* stderr 스트림 오류는 비치명 — 무시 */ });
       stream.on('close', (code) => { if (!done) { stdout += dec.out.end(); stderr += dec.err.end(); } finish(resolve, { command, code, stdout, stderr }); });
+      // v3.92: 표준 입력(선택) — 비밀을 명령줄 · 원격 파일에 두지 않고 넘긴다(pwrotate 의 chpasswd). 주지 않으면 예전과 같다.
+      //   ⚠ 값은 반환 객체 · 로그 어디에도 싣지 않는다(command 에 넣지 말 것).
+      if (typeof opts.stdin === 'string') { try { stream.end(opts.stdin); } catch { /* 채널이 이미 닫힘 — close 가 결말을 낸다 */ } }
     });
   });
 }

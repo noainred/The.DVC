@@ -358,8 +358,20 @@ function masterKey() {
     // 이 상태로 '암호화' 모드를 켜면 위험하므로 경고를 명확히 남긴다.
     console.warn(`[secrets] ⚠ 키 파일 쓰기 실패(${e.message}) — 임시 메모리 키 사용. 이 상태로 암호화 저장 시 재시작 후 복호가 불가능합니다. CONFIG_DIR 권한 또는 SECRETS_KEY env 를 확인하세요.`);
     _key = crypto.randomBytes(32);
+    _keyEphemeral = true;
   }
   return _key;
+}
+let _keyEphemeral = false;   // 키 파일을 쓰지 못해 메모리 키로 도는 중(재시작하면 이 키로 봉인한 값을 열 수 없다)
+/**
+ * 지금 쓰는 마스터 키가 **재시작 뒤에도 남는가**(없으면 준비한다 — 준비할 수 없으면 masterKey 처럼 던진다). `ephemeral` 이면 메모리 키다.
+ * 잃으면 안 되는 값(관리자 비밀번호 원장 — pwrotate/vault.js · v3.92)은 저장 전에 이것을 본다.
+ */
+export function secretsKeyStatus() {
+  masterKey();
+  const env = process.env.SECRETS_KEY;
+  const source = _keyEphemeral ? 'ephemeral' : (env && env.length >= 16 ? 'env' : 'file');
+  return { source, durable: !_keyEphemeral };
 }
 
 /* ── 봉인/복호(단일 값) ───────────────────────────────────────────────────── */
