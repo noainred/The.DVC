@@ -188,7 +188,7 @@ test('반증 E — 찾기가 조각 도중 시간 경계를 넘어도 먼저 본
       await db.writeBlocks(rows);
       await r.seedDirty(H + 59 * 60_000 + 58_000, 0);
       for (let i = 0; i < 50; i++) await r.seedDirty(H + HMS + 3000, 0);
-      await r.rollupTick(H + HMS + 60_000, 1000, 1e9);
+      await r.rollupTick(H + HMS + 10 * 60_000, 1000, 1e9);   // 쓰기 전 여유(ROLLUP_GRACE_MIN)가 지난 뒤
       const have = {}; for (const t of T) have[t] = (await db.readSum60(t, hH - 3, hH + 1)).map((q) => q.hour - hH);
       console.log(JSON.stringify(have));
     } else {
@@ -226,7 +226,7 @@ test('반증 B — 할 일이 상한이면 찾기는 버리지 않고 기다린�
   assert.equal(rollup.dirtyCount(), 50_000);
   assert.equal(rollup.seedPending(), true);
   // 자리가 나면(그 시간이 끝나 할 일이 비워진다) 멈춘 대상부터 잇는다 — 재시작 없이
-  const nextHour = (CUR + 60) * 60_000 + 60_000;
+  const nextHour = (CUR + 60) * 60_000 + 10 * 60_000;           // 그 시간이 끝나고 쓰기 전 여유도 지난 뒤
   for (let i = 0; i < 400 && rollup.dirtyCount() > 1000; i++) await rollup.rollupTick(nextHour, 60_000, 60_000);
   await seedAll();
   assert.equal(rollup.backfillState().seedDone, true);
@@ -237,14 +237,17 @@ test('반증 B — 할 일이 상한이면 찾기는 버리지 않고 기다린�
   const drop = 't-b-drop'; const dMin = CUR - 9 * 60;
   const drop2 = 't-b-drop2'; const d2Min = CUR + 60;             // 이 프로세스가 찾기를 시작한 시간 **뒤**의 시간 — 다시 찾기는 끝도 지금으로 늘려야 한다
   assert.ok((await db.writeBlocks([sRow(drop, dMin + 2, 7), sRow(drop2, d2Min + 5, 8)])).ok);
+  rollup.markDirty('t-b-live', CUR + 125);                        // 뒤에서 볼 시각(later)의 '지금 시간' 할 일 — 상한이 차기 전에 적어 둔다
   for (let i = 0; i < 50_000; i++) rollup.markDirty(`bulk-${i}`, cur * 60 + 60);
   assert.equal(rollup.dirtyCount(), 50_000);
   rollup.markDirty(drop, dMin + 2); rollup.markDirty(drop2, d2Min + 5);
   assert.equal(rollup.dirtyCount(), 50_000, '상한 — 적지 못했다');
   assert.equal(rollup.seedPending(), true, '적지 못한 할 일이 있다는 것을 기억한다(타이머가 찾기를 다시 부른다)');
   assert.equal(await rollup.seedDirty(nextHour, 1000), 0, '아직 자리가 없으면 기다린다');
-  const later = (CUR + 120) * 60_000 + 60_000;
+  const later = (CUR + 120) * 60_000 + 10 * 60_000;
+  // 수집 중인 대상의 '지금 시간' 할 일은 늘 남아 있다 — 다시 찾기는 할 일이 0 이 되기를 기다리지 않는다(반쯤 비면 시작 · 반증 3회차 X2: 0 을 기다리면 그 시간이 끝날 때까지 안 써졌다)
   for (let i = 0; i < 400 && rollup.dirtyCount() > 1000; i++) await rollup.rollupTick(later, 60_000, 60_000);
+  assert.ok(rollup.dirtyCount() >= 1, '지금 시간의 할 일이 남아 있는 채로');
   for (let i = 0; i < 200 && rollup.seedPending(); i++) await rollup.seedDirty(later, 1000);
   assert.equal(rollup.seedPending(), false);
   for (let i = 0; i < 100 && (await hoursOf(drop, dMin / 60, dMin / 60)).length === 0; i++) await rollup.rollupTick(later, 1000, 5_000);
@@ -300,6 +303,35 @@ test('반증 2회차 ⑦ — 1시간 요약 쓰기가 실패하면 할 일을 �
   } finally { side.exec('DROP TRIGGER fm_test_fail'); side.close(); }
   await rollup.rollupTick(NOW, 1000, 5_000);
   assert.deepEqual(await hoursOf(w, wMin / 60, wMin / 60), [wMin / 60], '다음 틱이 쓴다');
+  rollup._resetForTest();
+});
+
+test('반증 3회차 S — 끝난 시간은 여유를 두고 쓴다: 정시 직후에 쓰지 않고 · 그 사이 재시작해도 마지막 분까지 든 1시간 요약이 생긴다', async () => {
+  rollup._resetForTest();
+  const H = CUR - 2 * 60;                                          // 두 시간 전(끝난 시간)
+  const t = 't-s-stale'; const hourEnd = (H + 60) * 60_000;
+  const cnt = async () => { const r = (await db.readSum60(t, H / 60, H / 60, 1))[0]; if (!r) return null; const sm = SUM.decodeSum(r.data); return sm.n[sm.keys.indexOf('c.pct')]; };
+  // 그 시간의 0분 · 30분 요약이 쓰였고(표본 2개씩) 정시가 막 지났다 — 59분 묶음은 아직 닫히지 않았다
+  assert.ok((await db.writeBlocks([sRow(t, H, 1), sRow(t, H + 30, 2)])).ok);
+  rollup.markDirty(t, H);
+  await rollup.rollupTick(hourEnd + 5_000, 1000, 5_000);
+  assert.equal(await cnt(), null, '정시 5초 뒤 — 아직 쓰지 않는다(마지막 분이 빠진 채 굳지 않게)');
+  await rollup.rollupTick(hourEnd + (rollup.ROLLUP_GRACE_MIN * 60_000) - 1_000, 1000, 5_000);
+  assert.equal(await cnt(), null, '여유가 끝나기 직전까지');
+  // 59분 묶음이 닫혀 쓰이고, 늦게 온 표본(45분)도 쓰였다 → 그 직후 재시작(할 일은 메모리와 함께 사라진다)
+  assert.ok((await db.writeBlocks([sRow(t, H + 59, 3), sRow(t, H + 45, 4)])).ok);
+  rollup._resetForTest();
+  await seedAll(hourEnd + 90_000);                                 // 1시간 요약이 아직 없으므로 찾기가 찾는다
+  await rollup.rollupTick(hourEnd + rollup.ROLLUP_GRACE_MIN * 60_000 + 1_000, 1000, 5_000);
+  assert.equal(await cnt(), 8, '네 분의 표본 8개가 모두 들었다(0 · 30 · 45 · 59분 — 마지막 분 · 늦은 표본 포함)');
+  // 여유의 산수: 늦은 표본 한도 + 기록기의 1분 틱 + 묶음을 닫는 여유(+15초)보다 길다
+  const store = await import('../src/focusmon/store.js');
+  assert.ok(rollup.ROLLUP_GRACE_MIN * 60_000 >= store.LATE_MAX_MS + 60_000 + 15_000 + 10_000, '여유 ≥ 늦은 표본 한도 + 1분 틱 + 닫는 여유 + 기록기 틱');
+  const r = stripComments(fs.readFileSync(new URL('../src/focusmon/rollup.js', import.meta.url), 'utf8'));
+  assert.match(r, /function pendingDone\(now = Date\.now\(\)\) \{ const cur = doneHourBefore\(now\);/, "'요약 만드는 중' 판정도 같은 경계(여유 안의 시간을 밀린 일로 세지 않는다 — 31대 넘으면 매 시간 7분씩 켜진다)");
+  // 평소(할 일 30개 이하)에 1시간 요약을 쓰는 길은 기록기의 1분 틱 하나다(반증 3회차 X19 — 지워도 시험이 전부 통과했다)
+  const rec = stripComments(fs.readFileSync(new URL('../src/focusmon/recorder.js', import.meta.url), 'utf8'));
+  assert.match(rec, /if \(tick % 6 === 0 && !st\.paused\) await rollupTick\(now\);/, '기록기: 1분마다 끝난 시간의 1시간 요약');
   rollup._resetForTest();
 });
 

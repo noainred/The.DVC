@@ -20,6 +20,15 @@ export const SCAN_SLICE_MIN = 360;
 /** 1시간 요약 한 번에 쓰는 시간(틱마다 일하는 시간) — 따라잡는 동안은 백필 타이머에서도 부른다(반증 F4: 1분에 30개면 14,400시간에 8시간). */
 export const ROLLUP_SLICE_MS = 60;
 const DIRTY_MAX = 50_000;
+/**
+ * 끝난 시간의 1시간 요약을 쓰기 전에 기다리는 여유(분). 정시가 지나자마자 쓰면 그 시간의 **마지막 분**(묶음은 다음 표본이 오거나 +15초 뒤에 닫혀 쓰인다)과
+ * 늦게 온 표본(store.LATE_MAX_MS = 5분)이 빠진 채 쓰인다. 빠진 분이 뒤에 쓰이면 할 일로 다시 적히지만 메모리뿐이라, 그 전에 재시작하면 다음 기동의 찾기는
+ * '1시간 요약이 **없는** 시간' 만 보므로 그 요약은 빠진 채 굳었다(반증 3회차 S — 옛 판부터 · 재현: 1,800 표본 중 1,770). 여유 안에 재시작하면 요약이 아직 없으므로 찾기가 찾는다.
+ * 그동안 그 시간은 긴 구간 조회가 1분 요약으로 메운다(longq PARTIAL_HOURS). 산수는 시험이 고정한다(여유 ≥ 늦은 표본 한도 + 1분 틱 + 닫는 여유).
+ */
+export const ROLLUP_GRACE_MIN = 7;
+/** 이 시간(시) **앞**이 '써도 되는 끝난 시간' 이다. */
+const doneHourBefore = (now) => Math.floor((now - ROLLUP_GRACE_MIN * 60_000) / 3_600_000);
 
 const dirty = new Map(); // `${target}|${hour}` → { target, hour }
 const bf = { started: false, done: false, cursor: null, targets: null, ti: 0, sliceEnd: null, processed: 0, empty: 0, errors: 0, lastAt: 0, timer: null };
@@ -39,7 +48,7 @@ export function dirtyCount() { return dirty.size; }
 
 /** 끝난 시간들의 1시간 요약을 쓴다(한 번에 maxHours 까지 · sliceMs 남짓 일하고 멈춘다). 쓴 시간 수. */
 export async function rollupTick(now = Date.now(), maxHours = 200, sliceMs = ROLLUP_SLICE_MS) {
-  const curHour = Math.floor(now / 3_600_000);
+  const curHour = doneHourBefore(now);
   const todo = [...dirty.values()].filter((x) => x.hour < curHour).sort((a, b) => a.hour - b.hour).slice(0, maxHours);
   const rows = [];
   const t0 = Date.now();
@@ -224,7 +233,7 @@ export function stopRollup() { clearTimeout(bf.timer); bf.started = false; }
 
 /** 화면용 상태 — 긴 구간 응답이 '요약 만드는 중' 을 밝힌다. */
 /** 끝난 시간의 할 일 수 — 지금 시간 항목(수집 서버마다 늘 하나)은 세지 않는다(반증 재검토 N2: 31대 넘게 수집하면 '요약 만드는 중' 이 꺼지지 않았다). */
-function pendingDone(now = Date.now()) { const cur = Math.floor(now / 3_600_000); let n = 0; for (const x of dirty.values()) if (x.hour < cur) n += 1; return n; }
+function pendingDone(now = Date.now()) { const cur = doneHourBefore(now); let n = 0; for (const x of dirty.values()) if (x.hour < cur) n += 1; return n; }
 export function backfillState() { return { building: !bf.done || pendingDone() > 30, processed: bf.processed, empty: bf.empty, errors: bf.errors, cursorMinute: bf.cursor ?? null, seedCursorMinute: seed.cursor ?? null, seedDone: seed.done, hoursPending: dirty.size }; }
 /** 시험용 — 메모리 상태를 비운다(= 새 프로세스 — 디스크에 남기는 진행 상태가 없으므로 이것이 곧 재시작이다). */
 export function _resetForTest() { dirty.clear(); Object.assign(bf, { started: false, done: false, cursor: null, targets: null, ti: 0, sliceEnd: null, processed: 0, empty: 0, errors: 0, lastAt: 0 }); Object.assign(seed, { cursor: null, done: false, found: 0, targets: null, ti: 0, to: null, end: null }); Object.assign(meta, { dropped: null, warned: false }); clearTimeout(bf.timer); bf.timer = null; }
