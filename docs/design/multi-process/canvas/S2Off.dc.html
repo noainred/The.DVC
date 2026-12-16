@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>2단계 — 물리 서버 넘기기 전 미리보기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 28px 36px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div class="muted" style="font-size: 12px">설정 › 수집 주기 · 임계 › <b style="color: #e6edf6">수집 작업자</b></div>
+  <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+    <div style="min-width: 0; flex: 1 1 520px">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 800">수집 작업자</h1>
+      <div class="muted" style="margin-top: 4px">vCenter · VM 은 작업자가 수집하고 있습니다. 물리 서버는 아직 이 포탈 프로세스가 직접 수집합니다.</div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <span class="tag" style="background: rgba(139,155,180,.14); color: #aebbd0">물리 서버 · 꺼짐</span>
+      <button class="btn primary">물리 서버 넘기기</button>
+    </div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #243049; padding-bottom: 0">
+    <div style="padding: 8px 14px; color: #8b9bb4; font-weight: 600">vCenter · VM <span class="mono">4</span></div>
+    <div style="padding: 8px 14px; color: #e6edf6; font-weight: 700; border-bottom: 2px solid #3b82f6; margin-bottom: -1px">물리 서버 <span class="mono">4</span></div>
+    <div style="padding: 8px 14px; color: #5b6b85; font-weight: 600">장비 · 다음 단계</div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 10px">
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">포탈 프로세스 · 메인 스레드</div><div class="v" style="color: #fcd34d">23%</div><div class="muted" style="font-size: 11.5px">최근 1시간 평균 · 한 코어 = 100%</div><div class="bar"><div style="width: 23%; height: 100%; background: #f59e0b"></div></div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">이 포탈이 직접 수집하는 물리 서버</div><div class="v">1,883</div><div class="muted" style="font-size: 11.5px">iDRAC 1,883 · 리눅스(SSH) 1,204 · 법인 엣지 163 은 그대로</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">지금 iDRAC 한 주기</div><div class="v" style="color: #fca5a5">2분 41초 <span class="muted" style="font-size: 13px; font-weight: 600">/ 60초</span></div><div class="muted" style="font-size: 11.5px">주기를 넘김 — 값이 그만큼 늦게 바뀝니다</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">이 서버</div><div class="v">16코어 · 64 GB</div><div class="muted" style="font-size: 11.5px">쓰는 코어 약 2.6 · 남는 메모리 49 GB</div></div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch">
+    <div class="card" style="padding: 14px; flex: 1 1 560px; min-width: 0">
+      <div style="font-weight: 700; font-size: 14px">켜면 이렇게 나눕니다</div>
+      <div class="muted" style="font-size: 12px; margin: 2px 0 8px">서버 수가 고르게, 같은 법인 · 데이터센터는 같은 작업자로. 켠 뒤에도 바꿀 수 있습니다.</div>
+      <div style="overflow-x: auto"><table class="t" style="min-width: 560px"><thead><tr><th scope="col" style="width: 14%">작업자</th><th scope="col" style="width: 12%">묶음</th><th scope="col" style="width: 14%">서버</th><th scope="col" style="width: 38%">가장 큰 묶음</th><th scope="col" style="width: 22%">예상 iDRAC 주기</th></tr></thead><tbody><tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">bmc-1</th><td class="mono">2</td><td class="mono">486</td><td>한국 본사 · 서울 A동 312</td><td class="mono">약 38초</td></tr><tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">bmc-2</th><td class="mono">9</td><td class="mono">471</td><td>중국 난징 221</td><td class="mono">약 41초</td></tr><tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">bmc-3</th><td class="mono">7</td><td class="mono">458</td><td>폴란드 196</td><td class="mono">약 47초</td></tr><tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">bmc-4</th><td class="mono">10</td><td class="mono">468</td><td>베트남 118</td><td class="mono">약 36초</td></tr></tbody></table></div>
+      <div class="muted" style="font-size: 12px; margin-top: 8px">예상 주기는 최근 서버별 응답 시간으로 계산한 값입니다. 예상 메모리 — 작업자 4개 합 약 2 GB.</div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+      <div style="font-weight: 700; font-size: 14px">넘기는 순서와 되돌리기</div>
+      <div><b>1.</b> 묶음(법인 · 데이터센터)을 하나씩 넘깁니다.</div>
+      <div><b>2.</b> 포탈이 그 묶음의 수집을 <b>멈춘 것을 확인한 뒤에</b> 작업자가 시작합니다. 한 서버에 둘이 동시에 접속하지 않습니다 — 그 사이 약 한 주기는 마지막 값이 보입니다.</div>
+      <div><b>3.</b> 인증 실패로 멈춘 서버는 <b>멈춘 채로</b> 넘어갑니다. 넘겼다고 다시 시도하지 않습니다(계정 잠금 방지).</div>
+      <div><b>4.</b> 전력 · 온도 · 사용률 추이는 끊기지 않습니다 — 이력은 포탈이 계속 적재하고, 넘긴 뒤 묶음마다 ‘추이 이어짐’ 을 확인해 표시합니다.</div>
+      <div style="margin-top: 4px"><b>되돌리기</b> — ‘끄기’ 를 누르면 작업자가 멈춘 것을 확인한 뒤 이 포탈이 다시 직접 수집합니다.</div>
+      <div class="muted" style="font-size: 12px">바뀌지 않는 것 — 수집 주기 · 임계 · 알림 · 법인 엣지 위임 · 화면. ‘지금 수집’ 버튼은 그 서버를 맡은 작업자에게 전달됩니다.</div>
+    </div>
+  </div>
+  <div class="muted" style="font-size: 11.5px">설정 소유자만 켜고 끌 수 있습니다 · 시안의 이름 · 수치는 전부 가짜입니다(‘2분 41초’ 포함 — 운영 값은 아직 재지 않았습니다).</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":640}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

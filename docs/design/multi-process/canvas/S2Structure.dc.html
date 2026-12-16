@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>2단계 — 물리 서버 수집 분리 구조</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 752px; background: #0a0e17">
+<div style="position: absolute; left: 64px; top: 120px; width: 400px; height: 520px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<div style="position: absolute; left: 560px; top: 120px; width: 360px; height: 520px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<div style="position: absolute; left: 1040px; top: 120px; width: 336px; height: 520px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<svg role="img" aria-label="물리 서버 작업자 bmc-1 에서 포탈의 받아서 합치기로, 수집 결과" width="183" height="8" viewBox="0 0 183 8" preserveAspectRatio="none" style="position: absolute; left: 889px; top: 272px; width: 183px; height: 8px; overflow: visible; fill: none; stroke: #aebbd0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="s2-arrow-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#aebbd0" stroke="none" style="stroke: none; fill: #aebbd0; fill: context-stroke"/></marker></defs><path d="M 183 4 L 4 4" marker-end="url(#s2-arrow-1)"></path></svg>
+<svg role="img" aria-label="포탈의 감독에서 물리 서버 작업자 bmc-2 로, 기동과 배정" width="183" height="8" viewBox="0 0 183 8" preserveAspectRatio="none" style="position: absolute; left: 888px; top: 344px; width: 183px; height: 8px; overflow: visible; fill: none; stroke: #3b82f6; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="s2-arrow-2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#3b82f6" stroke="none" style="stroke: none; fill: #3b82f6; fill: context-stroke"/></marker></defs><path d="M 0 4 L 179 4" marker-end="url(#s2-arrow-2)"></path></svg>
+<div style="position: absolute; left: 96px; top: 176px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>화면 · API · 알람 · 메일</span></div>
+<div style="position: absolute; left: 96px; top: 248px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>받아서 합치기 · 감독(1단계)</span></div>
+<div style="position: absolute; left: 96px; top: 320px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(245,158,11,.12); border: 1px solid #f59e0b; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>물리 서버 약 2,000대 수집</b><br>iDRAC · 리눅스(SSH) · 디스크 · 파트</span></div>
+<div style="position: absolute; left: 96px; top: 392px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>장비 수집(스토리지 · SAN · 네트워크 …)</span></div>
+<div style="position: absolute; left: 592px; top: 176px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>화면 · API · 알람 · 메일</span></div>
+<div style="position: absolute; left: 592px; top: 248px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>받아서 합치기</b><br>vCenter 조각 + 물리 서버 결과</span></div>
+<div style="position: absolute; left: 592px; top: 320px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>감독</b><br>작업자 기동 · 감시 · 묶음 배정</span></div>
+<div style="position: absolute; left: 592px; top: 392px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #101726; border: 1px solid #1f2a40; color: #8b9bb4; border-radius: 10px; font-size: 13.5px"><span>장비 수집(3단계에서 분리)</span></div>
+<div style="position: absolute; left: 1072px; top: 176px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #101726; border: 1px solid #1f2a40; color: #8b9bb4; border-radius: 10px; font-size: 13.5px"><span>vCenter 작업자 × 4(1단계)</span></div>
+<div style="position: absolute; left: 1072px; top: 248px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>bmc-1</b> · 묶음 2 · 서버 486</span></div>
+<div style="position: absolute; left: 1072px; top: 320px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>bmc-2</b> · 묶음 9 · 서버 471</span></div>
+<div style="position: absolute; left: 1072px; top: 392px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>bmc-3</b> · 묶음 7 · 서버 458</span></div>
+<div style="position: absolute; left: 1072px; top: 464px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>bmc-4</b> · 묶음 10 · 서버 468</span></div>
+<div style="position: absolute; left: 64px; top: 48px; font-size: 24px; line-height: 33.6px; font-weight: 800; color: #e6edf6">물리 서버 수집 분리 — 2단계 구조</div>
+<div style="position: absolute; left: 64px; top: 84px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #8b9bb4">물리 서버 한 대의 iDRAC · 리눅스 · 디스크 · 파트 수집은 같은 작업자가, 포탈은 결과를 받아 판정하고 보여 주는 일만</div>
+<div style="position: absolute; left: 84px; top: 134px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #fcd34d">1단계까지 — 포탈 프로세스가 아직 하는 일</div>
+<div style="position: absolute; left: 580px; top: 134px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #93c5fd">2단계 뒤 — 포탈 프로세스</div>
+<div style="position: absolute; left: 1060px; top: 134px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #93c5fd">수집 작업자 프로세스</div>
+<div style="position: absolute; left: 96px; top: 468px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">서버 2,000대에 주기마다 접속한다 — 접속 · 응답 해석 ·</div>
+<div style="position: absolute; left: 96px; top: 492px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">이력 쓰기가 화면과 같은 스레드에서 돈다</div>
+<div style="position: absolute; left: 96px; top: 540px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">전력 · 온도 · 사용률 이력은 이 프로세스가 쓴다</div>
+<div style="position: absolute; left: 592px; top: 468px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">서버에 주기 접속을 하지 않는다 — 사람이 누른 조회만</div>
+<div style="position: absolute; left: 592px; top: 492px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">알람 · 임계 판정과 이력 쓰기는 포탈에 그대로</div>
+<div style="position: absolute; left: 592px; top: 540px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #86efac">이력 키는 원래 그대로 — 넘겨도 추이가 끊기지 않는다</div>
+<div style="position: absolute; left: 1072px; top: 548px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">한 서버 = 한 작업자(이중 접속 없음)</div>
+<div style="position: absolute; left: 1072px; top: 572px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">같은 법인 · 데이터센터는 같은 작업자</div>
+<div style="position: absolute; left: 1072px; top: 596px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">작업자당 동시 접속 16(지금 기본값)</div>
+<div style="position: absolute; left: 940px; top: 248px; width: 80px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #aebbd0">수집 결과</div>
+<div style="position: absolute; left: 940px; top: 360px; width: 80px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #93c5fd">기동 · 배정</div>
+<div style="position: absolute; left: 64px; top: 660px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">iDRAC 은 포탈이 작업자에게서 당겨 오고 파트 장애는 작업자가 올립니다 — 둘 다 법인 엣지가 운영에서 쓰는 경로입니다. 수치는 예시입니다.</div>
+<div style="position: absolute; left: 64px; top: 686px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #fcd34d"><b>풀어야 할 것</b> — 리눅스 사용률은 지금 엣지 경로가 이력을 ‘수집한 쪽’ 에 쌓습니다. 작업자에 그대로 쓰면 포탈의 기존 이력 · 알림과 갈라지므로, 수집만 작업자가 하고 적재 · 판정은 포탈이 하는 새 수신 경로가 필요합니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":752}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
