@@ -186,3 +186,29 @@ test('상한으로 적지 못한 할 일이 있으면 표지는 그 시간을 �
   const rec = stripComments(fs.readFileSync(new URL('../src/focusmon/recorder.js', import.meta.url), 'utf8'));
   assert.match(rec, /if \(r\.ok\) \{ for \(const x of rows\) if \(x\.kind === 's1'\) markDirty\(x\.target, x\.minute\); \}[^\n]*\n\s*if \(r\.ok\) await flushProgress\(now\);/, '기록기: 할 일을 적은 직후 표지 되돌리기');
 });
+
+test('종료 직전에 쓴 줄 — 표지를 그 시간으로 되돌린다(앞으로만 · 뒤로는 당기지 않는다) → 다음 기동이 그 시간의 1시간 요약을 만든다', async () => {
+  rollup._resetForTest({ keepProgress: true });
+  assert.equal(await rollup.seedDirty(NOW, 1000), 0);
+  for (let i = 0; i < 20 && rollup.dirtyCount() > 0; i++) await rollup.rollupTick(NOW, 1000, 5_000);
+  const cur = Math.floor(NOW / 3_600_000) * 60;
+  await db.setMeta('s60', cur);
+  // 종료 직전: 7시간 전의 표본(늦게 온 것)과 지금 분의 표본을 동기로 쓴다 — markDirty 를 부를 틈이 없다
+  const late = MIN(NOW) - 7 * 60 + 2;
+  const rows = [sRow('t-exit', late, 33), sRow('t-exit', MIN(NOW) - 1, 44), mRow('t-exit', MIN(NOW) - 1, 44)];
+  assert.equal(db.writeBlocksSync(rows), 3);
+  assert.equal(rollup.noteExitRows(rows), true);
+  assert.equal(Number(await db.getMeta('s60')), Math.floor(late / 60) * 60, '표지가 가장 이른 줄의 시간으로 되돌아갔다');
+  // 더 늦은 값으로는 당기지 않는다(앞으로만)
+  assert.equal(db.lowerMetaSync('s60', cur), true);
+  assert.equal(Number(await db.getMeta('s60')), Math.floor(late / 60) * 60);
+  assert.equal(db.lowerMetaSync('s60', 'x'), false);
+  assert.equal(rollup.noteExitRows([{ kind: 'm', target: 'q', minute: 5 }]), false, '1분 요약 줄이 없고 남은 할 일도 없으면 하는 일이 없다');
+  // 재시작 — 그 시간을 다시 찾아 1시간 요약을 만든다
+  rollup._resetForTest({ keepProgress: true });
+  for (let i = 0; i < 2000; i++) { await rollup.seedDirty(NOW, 1000); if (rollup.backfillState().hoursPending > 0 || Number(await db.getMeta('s60')) >= cur) break; }
+  for (let i = 0; i < 50 && rollup.dirtyCount() > 0; i++) await rollup.rollupTick(NOW, 1000, 5_000);
+  assert.equal((await db.readSum60('t-exit', Math.floor(late / 60), Math.floor(late / 60))).length, 1, '종료 직전에 쓴 늦은 표본의 시간에 1시간 요약이 생겼다');
+  const rec = stripComments(fs.readFileSync(new URL('../src/focusmon/recorder.js', import.meta.url), 'utf8'));
+  assert.match(rec, /const n = db\.writeBlocksSync\(rows\); try \{ noteExitRows\(rows\); \}/, '종료 flush 가 표지를 되돌린다');
+});

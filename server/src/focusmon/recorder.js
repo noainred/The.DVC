@@ -13,7 +13,7 @@ import path from 'node:path';
 import * as store from './store.js';
 import * as db from './db.js';
 import { getSettings, registryLoadError } from './registry.js';
-import { markDirty, rollupTick, flushProgress } from './rollup.js'; // v3.13.0 ⑭ 요약 표
+import { markDirty, rollupTick, flushProgress, noteExitRows } from './rollup.js'; // v3.13.0 ⑭ 요약 표
 import { forgetCached } from './query.js'; // v3.57.0 반증 SD-4 — 합쳐 쓴 분의 조회 기억
 import { yieldTurn } from '../util/timeSlice.js';
 
@@ -93,7 +93,8 @@ export function recorderStatus() { return { ...st, queue: store.pendingWrites(),
 
 /** 종료 직전(동기). */
 export function flushOnExit() {
-  try { store.closeAll(); return db.writeBlocksSync(store.drainWrites(100_000)); } catch { return 0; }
+  // 쓴 줄의 1시간 요약 할 일은 메모리에 적을 틈이 없다 — '여기까지 끝' 표지를 그 시간으로 되돌려 다음 기동이 다시 찾게 한다(rollup.noteExitRows · 동기).
+  try { store.closeAll(); const rows = store.drainWrites(100_000); const n = db.writeBlocksSync(rows); try { noteExitRows(rows); } catch { /* 표지를 못 적어도 기록은 썼다 */ } return n; } catch { return 0; }
 }
 
 export function _resetForTest() { tick = 0; busy = false; Object.assign(st, { lastWriteAt: 0, lastWriteRows: 0, lastWriteMs: null, maxWriteMs: 0, writes: 0, errors: 0, lastError: '', paused: false, pauseReason: '', pruned: 0, capped: 0, bytesWritten: 0 }); }

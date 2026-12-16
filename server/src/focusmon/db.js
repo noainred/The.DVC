@@ -352,6 +352,18 @@ export async function setMeta(k, v) {
   try { db.prepare('INSERT OR REPLACE INTO fm_meta (k, v) VALUES (?, ?)').run(String(k), String(v)); return true; } catch { return false; }
 }
 
+/** 종료 직전(동기 — 이미 열린 DB 일 때만). 진행 표지를 **앞으로만** 당긴다(더 이른 값일 때만 쓴다) — recorder.flushOnExit 가 쓴 줄이 '끝' 표지보다 앞이면 되돌린다. */
+export function lowerMetaSync(k, v) {
+  if (!_db) return false;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return false;
+  try {
+    const cur = _db.prepare('SELECT v FROM fm_meta WHERE k = ?').get(String(k))?.v;
+    if (cur == null || !(Number(cur) <= n)) _db.prepare('INSERT OR REPLACE INTO fm_meta (k, v) VALUES (?, ?)').run(String(k), String(n));
+    return true;
+  } catch { return false; }
+}
+
 /**
  * (시험 · 진단용 — 운영의 백필은 위 `minutesWithoutSum`(대상별 · 색인 전용)을 쓴다: 이 문장은 대상 수에 비례해 느려진다 — 400대 6시간에 369ms.)
  * 요약이 아직 없는 원본 분(백필 — 컨펌 ③ '한 번 조각으로 · 쉬어 가며'). (afterMinute, beforeMinute) 를 minute 순으로 limit 줄.

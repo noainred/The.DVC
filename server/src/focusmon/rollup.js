@@ -100,6 +100,18 @@ async function saveS60(force = false, now = Date.now()) {
   if (m === meta.s60Last) return;
   if (await db.setMeta('s60', m)) meta.s60Last = m;
 }
+/**
+ * 종료 직전(동기)에 쓴 줄 — 그 1분 요약의 시간은 할 일로 적히지 못한 채 프로세스가 끝난다(메모리의 할 일은 사라진다). '여기까지 끝' 표지를 그 가장 이른 시간으로
+ * 되돌려 적어 다음 기동이 그 시간부터 다시 찾게 한다. 메모리에 남아 있던 할 일의 가장 이른 시간도 함께(30초 묶음 저장이 아직 안 적었을 수 있다).
+ */
+export function noteExitRows(rows = []) {
+  let m = null;
+  for (const r of rows) if (r && r.kind === 's1' && Number.isFinite(r.minute)) { const h = Math.floor(r.minute / 60) * 60; if (m == null || h < m) m = h; }
+  for (const x of dirty.values()) if (m == null || x.hour * 60 < m) m = x.hour * 60;
+  if (meta.dropped != null && (m == null || meta.dropped < m)) m = meta.dropped;
+  if (m == null) return false;
+  return db.lowerMetaSync('s60', m);
+}
 /** 기록기가 대기열을 쓴 직후 부른다 — 늦게 온 표본이 '끝' 표지보다 앞의 시간을 할 일로 만들었으면 표지를 바로 되돌려 적는다(그 사이 재시작해도 그 시간을 다시 찾게). */
 export async function flushProgress(now = Date.now()) { if (meta.regress) await saveS60(true, now); }
 
