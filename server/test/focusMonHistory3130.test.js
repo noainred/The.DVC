@@ -624,10 +624,16 @@ test('⑦ F2 · F13 — 사건이 200건 넘으면 최근 쪽을 남긴다(DB ·
 
 test('⑦ 재검토 N2 · N4 · N5 — 지금 시간 할 일은 세지 않음 · 넘겨받으면 끝 사건 · 합성은 종류별로', async () => {
   // N2 — 지금 시간 항목만 많으면 '만드는 중' 이 아니다
+  // 기준 시각은 정시에서 떨어뜨려 고정한다(반증 4회차 C: Date.now() 를 그대로 쓰면 정시 뒤 여유 안에서는 변이와 원판의 판정이 같아 시험이 눈을 감았다)
   rollup._resetForTest();
-  for (let k = 0; k < 35; k++) rollup.markDirty(`fm-cur-${k}`, MIN(Date.now()));
-  await rollup.backfillSlice(Date.now(), 1000); for (let i = 0; i < 200 && rollup.backfillState().building; i++) await rollup.backfillSlice(Date.now(), 1000);
-  assert.equal(rollup.backfillState().building, false, '지금 시간 할 일 35개 — 만드는 중 아님');
+  const hour0 = Math.floor(Date.now() / 3_600_000) * 3_600_000; const mid = hour0 + 30 * 60_000;
+  for (let k = 0; k < 35; k++) rollup.markDirty(`fm-cur-${k}`, MIN(mid));
+  await rollup.backfillSlice(mid, 1000); for (let i = 0; i < 200 && rollup.backfillState(mid).building; i++) await rollup.backfillSlice(mid, 1000);
+  assert.equal(rollup.backfillState(mid).building, false, '지금 시간 할 일 35개 — 만드는 중 아님');
+  // 끝난 시간이어도 쓰기 전 여유 안이면 밀린 일로 세지 않는다(31대 넘는 현장에서 매 시간 여유만큼 '만드는 중' 이 켜진다) · 여유가 지나면 센다
+  const next = hour0 + 3_600_000;
+  assert.equal(rollup.backfillState(next + 3 * 60_000).building, false, '정시+3분 — 여유 안');
+  assert.equal(rollup.backfillState(next + (rollup.ROLLUP_GRACE_MIN + 1) * 60_000).building, true, '여유가 지나면 밀린 일');
   rollup._resetForTest();
   // N4 — 잠깐 보기 서버를 계속 수집이 넘겨받으면 잠깐 보기 쪽 끝 사건
   store._resetForTest();
