@@ -102,6 +102,8 @@ export function _peekGpuUtilCache() { return _gpuUtilCache; }
 let _gpuForce = false; // 수동 '지금 수집' 시 다음 수집을 강제(주기 무시)
 export function forceGpuUtilCollect() { _gpuForce = true; }
 export function clearGpuUtilForce() { _gpuForce = false; }
+/** 지금 강제 수집 표지가 켜져 있는가 — 수집 작업자에게 그 표지를 전달할 때 본다(collectWorker/vcenterDispatch.js). */
+export function gpuUtilForced() { return _gpuForce; }
 
 /** SHA-1 thumbprint of a host's TLS cert (needed by the HTML5 web console). */
 function getThumbprint(host, port = 443) {

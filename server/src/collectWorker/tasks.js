@@ -6,7 +6,7 @@
  * 일은 **디스크에 쓰지 않는다**(설계 원칙 3 — 상태마다 쓰는 프로세스는 포탈 하나). 적재는 결과를 받은 포탈이 한다.
  */
 const LOADERS = {
-  // (1단계에서 'vcenter.collect' 가 여기 들어온다 — 수집/적재 경계 실사 뒤)
+  'vcenter.collect': async () => (await import('./tasks/vcenterCollect.js')).default,
 };
 // 시험 전용 일(에코 · 잠 · 죽음 · 걸림) — 환경 표지가 있을 때만 싣는다(운영 작업자에는 없다).
 if (process.env.COLLECT_WORKER_TEST_TASKS === '1') {

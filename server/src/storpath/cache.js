@@ -2,6 +2,7 @@
 // 재시작하면 비고 다음 주기(기본 1시간)에 다시 찬다 — 그동안 host.spath 가 없으면 귀속 엔진은 IPF · 타깃 포트 비율로 간다(0 으로 채우지 않는다).
 // 모양은 contention/cache.js 와 같다(호스트 한 종류만).
 
+import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 const _byVc = new Map();   // vcId -> Map(ref -> spath)
 const _status = new Map(); // vcId -> { at, error, fetched, cut, missingCounters, backoffUntil, ... }
 
@@ -40,6 +41,7 @@ export function storPathStatus() {
   const vcenters = [];
   for (const [vcId, m] of _byVc) vcenters.push({ vcenterId: vcId, hosts: m.size, ...(_status.get(vcId) || {}) });
   for (const [vcId, st] of _status) if (!_byVc.has(vcId)) vcenters.push({ vcenterId: vcId, hosts: 0, ...st });
+  mergeWorkerRows('storpath', vcenters);
   return { vcenters: vcenters.slice(0, 64), omitted: Math.max(0, vcenters.length - 64) };
 }
 /** 그 vCenter 의 캐시를 통째로 버린다 — 삭제됐거나 접속처가 바뀌었다(hostcfg/cache.js CACHE_DROPPERS). */

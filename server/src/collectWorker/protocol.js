@@ -13,7 +13,9 @@
 export const PROTOCOL_V = 1;
 
 /** 오류에서 통로로 보내는 칸 — 원시값만(글자는 길이 상한). 그 밖의 칸은 버린다. */
-export const ERROR_FIELDS = Object.freeze(['name', 'message', 'code', 'status', 'statusCode', 'errno', 'syscall', 'fault', 'faultString', 'faultCode', 'hint', 'kind', 'phase', 'authFailure', 'transient']);
+export const ERROR_FIELDS = Object.freeze(['name', 'message', 'code', 'status', 'statusCode', 'errno', 'syscall', 'fault', 'faultString', 'faultCode', 'hint', 'kind', 'phase', 'transient',
+  // vCenter 수집의 판정이 읽는 칸: isVcAuthError(authFailed · guestAuth — vcenter/restClient.js)
+  'authFailed', 'guestAuth']);
 const STR_MAX = 2_000;
 const prim = (v) => {
   if (typeof v === 'string') return v.length > STR_MAX ? v.slice(0, STR_MAX) : v;
@@ -47,7 +49,8 @@ export function reviveError(o) {
 
 /** 작업자가 없거나(멈춤 · 시작 못 함) 일을 맡길 수 없다 — 부른 쪽이 포탈 안 수집으로 되돌아가는 신호. */
 export class WorkerUnavailableError extends Error {
-  constructor(message, worker) { super(message); this.name = 'WorkerUnavailableError'; this.code = 'WORKER_UNAVAILABLE'; this.worker = worker; }
+  /** @param {'halted'|'stopped'|'missing'|'not-ready'} state 멈춤 · 꺼짐 · 없음은 **끝난 것이 확정**이라 포탈이 직접 수집해도 겹치지 않는다. not-ready(다시 뜨는 중)는 그렇지 않다. */
+  constructor(message, worker, state = 'not-ready') { super(message); this.name = 'WorkerUnavailableError'; this.code = 'WORKER_UNAVAILABLE'; this.worker = worker; this.state = state; }
 }
 /** 맡긴 일이 끝나기 전에 작업자가 끝났다(죽음 · 걸림 · 다시 띄움) — 그 일은 실패다(값은 '오래됨' 으로 남는다). */
 export class WorkerGoneError extends Error {
