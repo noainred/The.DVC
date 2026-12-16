@@ -314,7 +314,7 @@ export async function makePlan(opId, secrets = {}, { by = '' } = {}) {
   const items = [];
   for (const t of rows) {
     const ref = jparse(t.ref, {});
-    for (const a of jparse(t.accounts, [])) items.push({ key: `${t.key}\n${a}`, tkey: t.key, account: a, name: ref.hostName || t.name, ip: t.ip, corp: t.corp, kind: t.kind });
+    for (const a of jparse(t.accounts, [])) items.push({ key: `${t.key}\n${a}`, tkey: t.key, account: a, name: ref.hostName || t.name, label: t.name || ref.hostName || '', ip: t.ip, corp: t.corp, kind: t.kind });
   }
   if (!items.length) throw opError(400, '바꿀 계정이 없습니다');
   const cands = await openCandidates(op.id);
@@ -323,7 +323,7 @@ export async function makePlan(opId, secrets = {}, { by = '' } = {}) {
     const byKey = new Map(items.map((i) => [i.key, i]));
     return { ok: false, errors: r.errors || [], failures: (r.failures || []).slice(0, 200).map((f) => ({ key: byKey.get(f.key)?.tkey || '', name: byKey.get(f.key)?.name || '', account: byKey.get(f.key)?.account || '', corp: byKey.get(f.key)?.corp || '', issues: f.issues.map((c) => ISSUE_TEXT[c] || c) })), failureCount: (r.failures || []).length };
   }
-  await L.planValues(op.id, op.campaign, items.map((i) => ({ key: i.tkey, account: i.account, value: r.values.get(i.key), name: i.name, ip: i.ip, corp: i.corp, kind: i.kind })), { by });
+  await L.planValues(op.id, op.campaign, items.map((i) => ({ key: i.tkey, account: i.account, value: r.values.get(i.key), name: i.label, ip: i.ip, corp: i.corp, kind: i.kind })), { by });
   let min = Infinity; let max = 0;
   for (const v of r.values.values()) { min = Math.min(min, v.length); max = Math.max(max, v.length); }
   await setOp(op.id, { phase: op.phase === 'prechecked' ? 'planned' : op.phase, cfg: { ...op.cfg, secretFp: op.cfg.secretFp || secretFp, plannedAt: now() } });

@@ -81,6 +81,7 @@ const StoragePathsTool = React.lazy(() => import('./tools/StoragePathsTool.jsx')
 const VmDnsTool = React.lazy(() => import('./tools/VmDnsTool.jsx'));     // VM DNS 설정 확인(v2.696)
 const PduTool = React.lazy(() => import('./tools/PduTool.jsx'));
 const RemoteCommand = React.lazy(() => import('./tools/RemoteCommand.jsx'));
+const PwRotateTool = React.lazy(() => import('./tools/PwRotateTool.jsx'));   // v2.915 서버 관리자 비밀번호 일괄 변경
 const CredentialManager = React.lazy(() => import('./tools/CredentialManager.jsx'));
 const RelayCheckTool = React.lazy(() => import('./tools/RelayCheckTool.jsx'));
 const RelayTopoTool = React.lazy(() => import('./tools/RelayTopoTool.jsx'));
@@ -645,6 +646,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'pdu' && <PduTool />}
       {tool === 'rma' && <RemoteCommand />}
       {tool === 'credentials' && <CredentialManager />}
+      {tool === 'pwrotate' && <PwRotateTool />}
       {tool === 'relaycheck' && <RelayCheckTool />}
       {tool === 'relaytopo' && <RelayTopoTool />}
       {tool === 'serial-lookup' && <SerialLookup />}

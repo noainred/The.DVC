@@ -37,7 +37,7 @@ export function adStateOf(name, adCorp) {
  * @param {Map<string, object>} p.marks key → {kind, laps} · @param {Map<string, object>} p.ad corp → adCorp
  * @param {(vcId:string)=>string} [p.dcOf] vCenter → 데이터센터 id(법인 선택 막대용)
  */
-export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [], execMap = new Map(), bm = [], extra = [], idrac = [], marks = new Map(), ad = new Map(), dcOf = () => '' }) {
+export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [], execMap = new Map(), bm = [], extra = [], idrac = [], marks = new Map(), ad = new Map(), dcOf = () => '', demo = false }) {
   const vcName = new Map(vcenters.map((v) => [String(v.id), s(v.name || v.id, 120)]));
   const agentVc = new Map();   // 엣지 이름 → 그 엣지가 맡은 vCenter(법인) — 1:1:1
   for (const [id, tg] of execMap) if (tg?.where === 'edge' && tg.agent) { const k = lc(tg.agent); agentVc.set(k, agentVc.has(k) ? '' : id); }   // 한 엣지가 vCenter 여럿이면 넘겨짚지 않는다('')
@@ -89,7 +89,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       if (!h?.id || h.vcenterId == null) continue;
       const tg = execMap.get(String(h.vcenterId)); const exec = execOf(tg);
       const moref = String(h.id).startsWith(`${h.vcenterId}:`) ? String(h.id).slice(String(h.vcenterId).length + 1) : '';
-      const ok = /^host-[0-9]{1,12}$/.test(moref) && exec !== 'none' && exec !== 'conflict';
+      const ok = (demo ? !!moref : /^host-[0-9]{1,12}$/.test(moref)) && exec !== 'none' && exec !== 'conflict';
       rows.push(base({ key: `esxi:${h.id}`, kind: 'esxi', family: 'device', channel: ok ? 'esxi' : 'none', noChannel: ok ? '' : 'no-channel', name: s(h.name), hostName: s(h.name), ip: s(h.mgmtIp || h.name, 255), vcenterId: String(h.vcenterId), exec, moref, ad: 'unknown', adDc: null }));
     }
   } else if (kind === 'idrac') {
@@ -131,8 +131,11 @@ export async function loadTargets(kind = 'os') {
   const fs = await import('node:fs'); const path = await import('node:path');
   const cfg = loadVcenterConfig();
   if (!cfg.file && fs.existsSync(path.join(config.configDir, 'vcenters.json'))) throw Object.assign(new Error('vCenter 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
-  const vcenters = cfg.vcenters || [];
-  const execMap = execTargets(vcenters, listInventory(), { mock: isMockMode() });
+  // 데모(mock)는 등록부 파일이 비어 있다 — 복제 작업과 같은 조립(targetsNow)으로 수집 스냅샷의 vCenter 를 채운다.
+  const { targetsNow } = await import('../vmclone/opDispatch.js');
+  const now = targetsNow();
+  const vcenters = isMockMode() ? now.vcenters : (cfg.vcenters || []);
+  const execMap = isMockMode() ? now.targets : execTargets(vcenters, listInventory(), { mock: false });
   const snap = store.get() || {};
   const db = await pwDb();
   const marks = new Map(db.all('SELECT key, kind, laps FROM marks').map((m) => [m.key, m]));
@@ -149,6 +152,6 @@ export async function loadTargets(kind = 'os') {
     if (R.registryLoadError?.()) throw Object.assign(new Error('iDRAC 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
     idrac = R.loadRegistry().map(({ password: _p, ...r }) => r);
   }
-  const rows = composeTargets({ kind, vms: snap.vms || [], hosts: snap.hosts || [], vcenters, execMap, bm, extra, idrac, marks, ad, dcOf: (id) => { try { return dc?.datacenterOfVcenter?.(id) || ''; } catch { return ''; } } });
+  const rows = composeTargets({ kind, vms: snap.vms || [], hosts: snap.hosts || [], vcenters, execMap, bm, extra, idrac, marks, ad, demo: isMockMode(), dcOf: (id) => { try { return dc?.datacenterOfVcenter?.(id) || ''; } catch { return ''; } } });
   return { rows, vcenters: vcenters.map((v) => ({ id: String(v.id), name: s(v.name || v.id, 120) })), execMap };
 }
