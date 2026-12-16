@@ -130,6 +130,13 @@ async function applyChange(op, t, input, res, { edge }) {
     const keep = res.state === 'sent' ? (res.sentAccounts.length ? new Set(res.sentAccounts) : (edge ? null : new Set())) : new Set();
     for (const a of planned) if (!seen.has(a) && keep && !keep.has(a)) await L.unmarkSent(op.id, t.key, a);
   }
+  // 잠겨 있어 건너뛴 계정(v3.94): 보내지 않은 예정 값을 원장에 남기지 않고(회차를 닫을 때까지 '변경 예정' 으로 보였다), 사람이 볼 메모를 남긴다(계정 이름 · 사유 — 값 없음).
+  //   건너뜀은 엔진이 '잠겨 있음' 을 확인한 경우뿐이다(그 계정에는 변경 명령을 부르지 않았다) — 결과를 모르는 계정은 여기 오지 않는다.
+  if (!untouched) {
+    const lockedSkip = (res.survey?.skippedAccounts || []).filter((x) => x?.why === 'account-locked' && typeof x.account === 'string').map((x) => x.account).filter((a) => planned.includes(a) && !res.accounts.some((r) => r.account === a));
+    for (const a of lockedSkip) { await L.unmarkSent(op.id, t.key, a); await L.dropPlan(op.id, t.key, a, 'unchanged'); }
+    if (lockedSkip.length) notes.push(`잠긴 계정은 바꾸지 않음(${lockedSkip.slice(0, 5).join(', ')})`);
+  }
   db.run('UPDATE op_targets SET state = ?, reason = ?, detail = ?, accounts = ?, done_at = ?, ms = ? WHERE op_id = ? AND key = ?',
     res.state, res.reason || '', notes.join(' · ').slice(0, 300), JSON.stringify(res.accounts.length ? res.accounts.map((a) => ({ account: a.account, state: a.state, reason: a.reason })) : jparse(t.accounts, [])), now(), res.ms, op.id, t.key);
   if (res.survey) await saveSurvey(db, op, t, res.survey, res.state, res.reason);

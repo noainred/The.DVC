@@ -372,3 +372,20 @@ test('반증 v3.93 — 설정 파일을 읽기 오류로 못 읽은 상태에서
   assert.equal(St.saveSettings(St.loadSettings()).winrmPort, St.loadSettings().winrmPort);
   void f;
 });
+
+test('v3.94 — 잠긴 계정을 건너뛴 서버는 메모를 남기고, 보내지 않은 예정 값을 원장에 남기지 않는다', async () => {
+  reset(); setSettings({ twoPerson: false, waves: [100] });
+  const rows = fleet(1, 'lk');
+  const sv = servers.get('x:lk0'); delete sv.root; Object.assign(sv, { admin: 'Adm#Old1', root: 'Root#Old1', _locked: new Set(['root']) });
+  const op = await O.createOp({ campaign: '잠긴 계정 메모', kind: 'os', method: 'random', candidates: ['Adm#Old1', 'Root#Old1'], accounts: { linuxLogin: ['admin'] }, pilotCount: 200 }, { by: 'alice', _targets: { rows } });
+  await ready(op); await startW(op.id);
+  const t = (await O.listOpTargets(op.id))[0];
+  assert.deepEqual([t.state, t.reason], ['changed', 'account-locked'], JSON.stringify(t));
+  assert.match(t.detail || '', /잠긴 계정은 바꾸지 않음\(root\)/);
+  assert.equal(sv.root, 'Root#Old1'); assert.notEqual(sv.admin, 'Adm#Old1');
+  const led = (await Lg.listLedger()).filter((l) => l.key === 'x:lk0');
+  assert.equal(led.find((l) => l.account === 'admin')?.phase, 'verified');
+  const root = led.find((l) => l.account === 'root');
+  assert.ok(!root || (root.phase !== 'planned' && !root.hasPlan), `root 의 예정 값이 남지 않는다: ${JSON.stringify(root)}`);
+  await R.closeOp(op.id);
+});

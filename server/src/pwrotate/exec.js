@@ -4,6 +4,8 @@
  *  · 입력의 비밀(기존 후보 값 · 새 값)은 이 호출의 메모리에서만 쓴다 — 저장 · 로그 · 반환값에 싣지 않는다.
  *  · 대상마다 시한이 있다. 변경을 보낸 뒤 시한에 걸리면 '변경 보냄 · 결과 모름' 이다(미변경이라고 하지 않는다).
  *  · vCenter 접속은 묶음 안에서 vCenter 마다 하나를 돌려 쓰고 끝나면 로그아웃한다. 관리자가 끈 · 인증이 멈춘 vCenter 에는 로그인하지 않는다.
+ *  · **대상 시한은 게스트 · ESXi 호출도 실제로 끊는다**(v3.94 — `sessionView`): 세션(쿠키)은 묶음이 하나를 돌려 쓰되, 대상마다 그 대상의 시한 신호에 묶인
+ *    클라이언트를 내준다. 예전에는 묶음의 클라이언트가 대상 시한을 몰라, 시한이 지나도 남은 호출(건당 최대 30초)을 계속 보냈다(협조식).
  *  · 데모(mock)에서는 실제 접속을 하지 않는다(mock/demo/pwrotate.js 의 가짜 통로).
  */
 import { runTarget, verifyTarget } from './engine.js';
@@ -25,6 +27,21 @@ async function pool(items, n, fn) {
   return out;
 }
 
+/**
+ * 로그인된 클라이언트의 **세션을 함께 쓰는** 클라이언트 — 호출은 `signal`(대상 시한)에 묶인다. 새로 로그인하지 않는다(쿠키 · 서비스 참조를 원본에서 읽고 쓴다).
+ * 정리 호출의 '로그아웃 전에 끝내기'(holdLogout)는 원본에 맡긴다 — 로그아웃은 원본이 한다. 이 클라이언트로 logout 을 부르지 말 것(묶음의 세션이 끊긴다).
+ * @param {object} base 로그인된 VimSoapClient @param {AbortSignal} [signal] @param {Function} Client VimSoapClient
+ */
+export function sessionView(base, signal, Client) {
+  if (!signal) return base;
+  const v = new Client(base.vc, { signal });
+  Object.defineProperty(v, 'cookie', { get: () => base.cookie, set: (x) => { base.cookie = x; }, enumerable: true, configurable: true });
+  Object.defineProperty(v, 'sc', { get: () => base.sc, set: (x) => { base.sc = x; }, enumerable: true, configurable: true });
+  v.holdLogout = (p) => base.holdLogout(p);
+  v.logout = async () => {};
+  return v;
+}
+
 let _testChannels = null;
 /** 테스트 전용 — 통로 묶음을 만드는 함수를 바꿔 끼운다(null 이면 원래대로). */
 export function _setChannelsForTest(fn) { _testChannels = fn; }
@@ -35,7 +52,12 @@ async function localChannels(signal) {
   const { isMockMode } = await import('../mock/demo/flags.js');
   if (isMockMode()) { const { createDemoChannels } = await import('../mock/demo/pwrotate.js'); return createDemoChannels(); }
   const clients = new Map();   // vcenterId → Promise<{c, dlHostsOf}>
-  const clientFor = (vcenterId) => {
+  const clientFor = async (vcenterId, targetSignal = null) => {
+    const { VimSoapClient } = await import('../vcenter/soapClient.js');
+    const got = await baseFor(vcenterId);
+    return { ...got, c: sessionView(got.c, targetSignal, VimSoapClient) };
+  };
+  const baseFor = (vcenterId) => {
     const id = String(vcenterId || '');
     if (!clients.has(id)) clients.set(id, (async () => {
       const [{ loadVcenterConfig }, { VimSoapClient }, G, { store }] = await Promise.all([import('../config.js'), import('../vcenter/soapClient.js'), import('../vcenter/dsBrowse.js'), import('../store.js')]);

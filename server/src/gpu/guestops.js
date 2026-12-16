@@ -858,36 +858,57 @@ export async function addGuestUser(c, vmMoref, creds, { username, password, sudo
  *   인증할지 고르게 한다. 게스트 계정 거부는 전부 `guestAuth` 표지가 붙은 오류다(isGuestLoginFault).
  */
 /* 인증만 확인하는 것은 위 validateGuestCreds(4회차 R3-B) 하나를 쓴다 — 사본을 두지 않는다. */
-/** 파일(들)과 스크립트를 올리고 시작만 한다. 반환 { pid, scriptPath, outFile, errFile, uploaded[] } — 회수 · 삭제는 호출부가 한다. */
-export async function startGuestScript(c, vmMoref, creds, scriptText, { isWindows = false, dlHosts = [], files = [] } = {}) {
-  const { processManager, fileManager } = await guestManagers(c);
+/**
+ * 파일(들)과 스크립트를 올리고 시작만 한다. 반환 { pid, scriptPath, outFile, errFile, uploaded[], outDir, made } — 회수 · 삭제는 호출부가 한다.
+ * v3.94: Linux 출력은 /tmp 에 직접 두지 않고 v3.78 의 **전용 폴더 규약**을 따른다(`guestOutDir` · MakeDirectoryInGuest 로 먼저 만들고 실행 줄은 확인만 —
+ *   `linuxRunLine`. 못 만들면 실행 줄의 mkdir 로 내려간다). 출력 이름은 시작 뒤 명령줄로 보이므로, 예전의 `/tmp/portal-pwr-<ts>.out` 은 다른 계정이 그 자리에
+ *   FIFO · 링크를 먼저 놓아 점검 출력을 읽거나 위조할 수 있었다. 끝 코드가 OUT_BLOCKED_EXIT 이면 스크립트는 돌지 않았다(호출부가 출력을 읽지 않는다).
+ *   올리는 파일(스크립트 · 0600 값 파일)은 시작 전까지 이름이 어디에도 보이지 않는 무작위 이름 · 0600 그대로 /tmp 에 둔다(sticky — 남이 바꿔치지 못한다). Windows 는 그대로.
+ *   시작 요청을 보내기 **전에** 실패한 것은 전부 `notStarted`(호출부가 '보내지 않음' 으로 다룬다) — 바깥 시한(c.signal)이 이미 지났으면 시작을 보내지 않는다.
+ * @param {{isWindows?:boolean, dlHosts?:string[], files?:object[], managers?:object|null}} [o] managers — 미리 얻은 관리자 참조(guestManagerRefs · 꼴이 맞을 때만)
+ */
+export async function startGuestScript(c, vmMoref, creds, scriptText, { isWindows = false, dlHosts = [], files = [], managers = null } = {}) {
+  const { processManager, fileManager } = validManagers(managers) ? managers : await guestManagers(c).catch((e) => { throw Object.assign(e, { notStarted: true }); });
   const auth = authXml(creds);
   const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`;
   const ts = tmpId();
   const dir = isWindows ? 'C:\\Windows\\Temp\\' : '/tmp/';
   const scriptPath = `${dir}portal-pwr-${ts}${isWindows ? '.bat' : '.sh'}`;
-  const outFile = `${dir}portal-pwr-${ts}.out`;
-  const errFile = `${dir}portal-pwr-${ts}.err`;
+  const outDir = isWindows ? null : guestOutDir('portal-pwr');
+  const outFile = isWindows ? `${dir}portal-pwr-${ts}.out` : outPathsOf(outDir).out;
+  const errFile = isWindows ? `${dir}portal-pwr-${ts}.err` : outPathsOf(outDir).err;
   const uploaded = [];
-  const fail = (msg, w) => { const e = new Error(msg); if (w?.authFailed) { e.authFailed = true; e.guestAuth = true; } e.uploaded = uploaded; return e; };
+  let made = false;
+  const fail = (msg, w) => { const e = new Error(msg); if (w?.authFailed) { e.authFailed = true; e.guestAuth = true; } e.uploaded = uploaded; e.outDir = made ? outDir : null; return e; };
+  const cutNow = () => c?.signal?.aborted === true;
   for (const f of files) { uploaded.push(f.path); const w = await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts }); if (!w.ok) throw Object.assign(fail(`파일 업로드 실패: ${w.error}`, w), { notStarted: true }); }
   uploaded.push(scriptPath);
   const ws = await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts });
   if (!ws.ok) throw Object.assign(fail(`스크립트 업로드 실패: ${ws.error}`, ws), { notStarted: true });   // notStarted: 프로그램을 시작하기 전(호출부가 '보내지 않음' 으로 다룬다)
+  if (!isWindows) {
+    try { await makeGuestDir(c, fileManager, vmRef, auth, outDir); made = true; }
+    catch (e) {
+      if (isGuestLoginFault(e)) throw Object.assign(fail(`출력 폴더 만들기 실패: ${cleanGuestError(e.message)}`, { authFailed: true }), { notStarted: true });
+      if (isVcSessionLost(e) || cutNow()) throw Object.assign(fail(`출력 폴더 만들기 실패: ${cleanGuestError(e?.message || e)}`), { notStarted: true });
+      if (/FileAlreadyExists/.test(`${e?.fault || ''} ${e?.message || ''}`)) throw Object.assign(fail('게스트 출력 폴더 자리를 다른 계정이 먼저 차지했습니다'), { notStarted: true, outputBlocked: true });
+      // 그 밖(도구가 호출을 모름 · 알 수 없는 오류) — 실행 줄의 mkdir 로 내려간다(runGuestScript 와 같은 길)
+    }
+  }
+  if (cutNow()) throw Object.assign(fail('시한이 지나 시작하지 않았습니다'), { notStarted: true });
   const prog = isWindows
     ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/c "${scriptPath}" 1>"${outFile}" 2>"${errFile}"` }
-    : { path: '/bin/sh', args: `-c "sh ${scriptPath} 1>${outFile} 2>${errFile}"` };
-  uploaded.push(outFile, errFile);
+    : { path: '/bin/sh', args: `-c "${linuxRunLine({ dir: outDir, cmd: `sh ${scriptPath}`, made })}"` };
+  if (isWindows) uploaded.push(outFile, errFile);   // Linux 출력은 폴더째 지운다(outDir — 우리 것이 확인됐을 때만 · 호출부)
   const startXml = await c.callRaw(`<StartProgramInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}` +
     `<spec xsi:type="GuestProgramSpec"><programPath>${esc(prog.path)}</programPath><arguments>${esc(prog.args)}</arguments></spec></StartProgramInGuest>`)
-    .catch((e) => { const t = tagGuestAuth(e, e); t.uploaded = uploaded; throw t; });
+    .catch((e) => { const t = tagGuestAuth(e, e); t.uploaded = uploaded; t.outDir = made ? outDir : null; throw t; });
   const pid = /<returnval>(\d+)<\/returnval>/.exec(startXml)?.[1];
   if (!pid) throw fail(`StartProgramInGuest 실패: ${cleanGuestError(/<faultstring>([^<]*)<\/faultstring>/.exec(startXml)?.[1] || startXml.slice(0, 160))}`);
-  return { pid, scriptPath, outFile, errFile, uploaded };
+  return { pid, scriptPath, outFile, errFile, uploaded, outDir, made };
 }
 /** 시작한 프로세스가 끝났는가. { ended, exitCode } — 게스트 계정 거부는 guestAuth 오류(호출부가 '비밀번호가 바뀌었다' 는 신호로 쓴다). */
-export async function guestProcessState(c, vmMoref, creds, pid) {
-  const { processManager } = await guestManagers(c);
+export async function guestProcessState(c, vmMoref, creds, pid, { managers = null } = {}) {
+  const { processManager } = validManagers(managers) ? managers : await guestManagers(c);
   const xml = await c.callRaw(`<ListProcessesInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this><vm type="VirtualMachine">${vmMoref}</vm>${authXml(creds)}<pids>${Number(pid)}</pids></ListProcessesInGuest>`)
     .catch((e) => { throw tagGuestAuth(e, e); });
   if (!/<endTime>/.test(xml)) return { ended: false, exitCode: null };
@@ -895,16 +916,19 @@ export async function guestProcessState(c, vmMoref, creds, pid) {
   return { ended: true, exitCode: ec ? Number(ec[1]) : null };
 }
 /** 게스트 파일 하나를 글로 읽는다. { text, error }. */
-export async function readGuestText(c, vmMoref, creds, guestPath, { dlHosts = [], timeoutMs = 8000 } = {}) {
-  const { fileManager } = await guestManagers(c);
+export async function readGuestText(c, vmMoref, creds, guestPath, { dlHosts = [], timeoutMs = 8000, managers = null } = {}) {
+  const { fileManager } = validManagers(managers) ? managers : await guestManagers(c);
   return readGuestFile(c, fileManager, `<vm type="VirtualMachine">${vmMoref}</vm>`, authXml(creds), guestPath, timeoutMs, dlHosts, `${vmMoref}.pwr`);
 }
-/** 게스트 파일들을 지운다(실패는 삼킨다 — 없는 파일 · 이미 지운 파일). */
-export async function deleteGuestFiles(c, vmMoref, creds, paths = []) {
-  const { fileManager } = await guestManagers(c);
+/**
+ * 게스트 파일들을 지운다(실패는 삼킨다 — 없는 파일 · 이미 지운 파일). dirs — 우리 것이 확인된 출력 폴더(guestOutDir 꼴만 · 안의 파일째).
+ * managers 를 주면 관리자 조회를 하지 않는다 — 바깥 시한이 지난 뒤에도 정리가 나간다(조회는 바깥 신호에 끊기지만 지우기 호출은 ignoreExternal 이다).
+ */
+export async function deleteGuestFiles(c, vmMoref, creds, paths = [], { dirs = [], managers = null } = {}) {
+  const { fileManager } = validManagers(managers) ? managers : await guestManagers(c);
   const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`; const auth = authXml(creds);
   // 정리는 공용 cleanupGuest 로(차례로 · 계정 거부면 나머지를 보내지 않는다 · 세션이 로그아웃 전에 끝낸다 — 3회차 R3-1 · 4회차 R3-A)
-  await cleanupGuest(c, paths.map((p) => delFileXml(fileManager, vmRef, auth, p)));
+  await cleanupGuest(c, [...paths.map((p) => delFileXml(fileManager, vmRef, auth, p)), ...dirs.filter((d) => OUT_DIR_RE.test(String(d))).map((d) => delDirXml(fileManager, vmRef, auth, d))]);
 }
 
 export { VimSoapClient };

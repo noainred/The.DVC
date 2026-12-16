@@ -7,7 +7,7 @@
  * 규칙
  *  · 비밀번호는 스크립트 본문 · 명령줄에 넣지 않는다 — 0600 임시 파일 한 개로 넘기고, 스크립트가 **읽자마자 지운다**(설계 §4-1 M9).
  *  · 계정 이름은 `WIN_ACCOUNT_RE` 를 지난 값만 넣는다.
- *  · 점검 스크립트는 바꾸지 않는 조회만 한다(그룹 SID · 레지스트리 읽기 · 계정 조회).
+ *  · 점검 스크립트는 바꾸지 않는 조회만 한다(토큰의 관리자 그룹 · 레지스트리 읽기 · 계정 조회).
  *  · 변경은 기본 '변경'(이전 값 + 새 값, `ChangePassword`) — 관리자 재설정(`SetPassword`)은 그 계정의 암호화된 데이터를 잃게 할 수 있다고
  *    알려져 있어(미확인 — §4-1 M8) 회차 설정으로 고를 때만 쓴다. 이전 값을 모르는 계정은 재설정뿐이다.
  */
@@ -23,8 +23,18 @@ export function winProbeScript(accounts = []) {
     '"PWR user=$env:USERNAME"',
     '$local = ($env:USERDOMAIN -eq $env:COMPUTERNAME)',
     '"PWR session=" + $(if ($local) { \'local\' } else { \'domain\' })',
-    "$g = (whoami /groups /fo csv /nh) -join \"`n\"",
-    "\"PWR admin=\" + $(if ($g -match 'S-1-5-32-544') { '1' } else { '0' })",
+    // v3.94: 관리자 판정은 **지금 토큰에서 Administrators(S-1-5-32-544)가 켜져 있는가**(WindowsPrincipal.IsInRole)로 본다. 예전의 `whoami /groups` 문구 대조는
+    //   UAC 로 걸러진 토큰(그룹이 'deny only' 로만 실린다)에서도 SID 가 보여 관리자라고 답했다 — 그런 세션은 계정을 바꿀 권한이 없다.
+    //   판정을 못 하면(예외) 줄을 내지 않는다 — 모름(관리자라고도 아니라고도 하지 않는다). 읽기만 한다.
+    //   이 구간만 오류를 예외로 바꾼다(Stop) — SilentlyContinue 로 두면 만들지 못한 객체($null)가 조용히 '관리자 아님' 이 된다.
+    'try {',
+    "  $ErrorActionPreference = 'Stop'",
+    '  $wi = [Security.Principal.WindowsIdentity]::GetCurrent()',
+    '  $wp = New-Object Security.Principal.WindowsPrincipal($wi)',
+    "  $as = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')",
+    '  $ia = $wp.IsInRole($as)',
+    '  if ($ia -eq $true) { "PWR admin=1" } elseif ($ia -eq $false) { "PWR admin=0" }',
+    "} catch { } finally { $ErrorActionPreference = 'SilentlyContinue' }",
     "$pt = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\ProductOptions' -Name ProductType).ProductType",
     '"PWR ptype=$pt"',
     '$cs = Get-CimInstance Win32_ComputerSystem',
