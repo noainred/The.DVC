@@ -40,6 +40,16 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <div><span class="d">보기</span> 한 대씩 · 본인 OTP · 60초 뒤 다시 가림 · 본 사람과 시각이 감사 로그에 남음</div>
 <div><span class="d">보관</span> 이전 값은 직전 2회차까지</div>
 </div>
+<div class="p" style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; background: #111726; padding: 10px 12px">
+<span style="font-weight: 700">보기</span>
+<div style="display: flex; border: 1px solid #243049; border-radius: 8px; overflow: hidden">
+<button style="font: inherit; color: #aab8cf; background: #0f1626; border: 0; padding: 6px 14px; min-height: 36px">전체</button>
+<button style="font: inherit; font-weight: 700; color: #fff; background: #2563eb; border: 0; border-left: 1px solid #243049; padding: 6px 14px; min-height: 36px">법인별</button>
+<button style="font: inherit; color: #aab8cf; background: #0f1626; border: 0; border-left: 1px solid #243049; padding: 6px 14px; min-height: 36px">vCenter별</button>
+</div>
+<span class="c in">전체 28곳</span><span class="c of">한국 본사 1,204</span><span class="c of">폴란드 512</span><span class="c of">미국 동부 244</span><span class="c of">독일 388</span><span class="c of">… 24곳 더</span>
+<span class="d" style="font-size: 12px; flex: 1 1 260px; min-width: 0">묶음을 누르면 아래 숫자와 표가 그 법인 것만 남습니다. ‘vCenter별’ 은 같은 묶음을 vCenter 이름으로 보여 주고, 물리 서버는 ‘물리(vCenter 없음)’ 으로 따로 묶습니다.</span>
+</div>
 <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
 <div style="flex: 999 1 640px; min-width: 0; overflow-x: auto">
 <table class="t" style="min-width: 860px">
@@ -78,7 +88,7 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":680}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":760}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }
