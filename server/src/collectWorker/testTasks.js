@@ -42,8 +42,8 @@ export const TEST_TASKS = {
   'test.audit': async (args) => { const a = await import('../audit.js'); a.logAudit({ user: 'system', action: args?.action, target: 't', detail: 'd' }); a.logAuditMany([{ action: `${args?.action}-2` }, { action: `${args?.action}-3` }]); return true; },
   // 장비 TLS 연결 함수로 한 번 요청한다(작업자의 인증서 판정 경로 — 포탈에 묻는다). 돌려주는 것: 상태 코드 또는 오류의 아는 칸.
   'test.tlsFetch': async (args) => {
-    const { Agent } = await import('undici'); const T = await import('../security/tlsTrust.js');
-    const agent = new Agent({ connect: T.deviceTlsConnect({ subsystem: args?.subsystem || 'storage', mode: args?.mode || 'verify' }) });
+    const { Agent } = await import('undici'); const T = await import('../security/tlsTrust.js'); const { withSsrfLookup } = await import('../util/ssrfLookup.js');
+    const agent = new Agent({ connect: T.deviceTlsConnect({ subsystem: args?.subsystem || 'storage', mode: args?.mode || 'verify', tls: withSsrfLookup({}) }) });   // 운영 수집기와 같은 꼴(lookup: ssrfLookup — 시험은 SSRF_ALLOW_LOOPBACK 으로 루프백을 연다)
     try {
       const r = await fetch(args.url, { dispatcher: agent, method: 'POST', headers: { authorization: 'Basic c2VjcmV0' }, body: 'x', signal: AbortSignal.timeout(Number(args?.timeoutMs) || 15_000) });
       await r.arrayBuffer();
