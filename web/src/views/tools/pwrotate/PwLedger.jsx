@@ -11,7 +11,7 @@ import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, boxStyle, fieldStyle, 
 
 const SHOW_LIMIT = 100;
 const WHICH = { cur: '현재 값', prev: '이전 값', plan: '변경 예정 값' };
-const HIST_EVENT = { planned: '변경 예정 기록', sent: '서버로 보냄', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기', dropped: '예정 값 버림', reveal: '값 열람', 'manual-unchanged': '사람이 미변경으로 정리', reverted: '되돌림' };
+const HIST_EVENT = { planned: '변경 예정 기록', sent: '서버로 보냄', 'not-sent': '보내지 않음(보냄 표시 되돌림)', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기', unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', 'viewed-cur': '현재 값 열람', 'viewed-prev': '이전 값 열람', 'viewed-plan': '변경 예정 값 열람', 'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'offsite-export': '포탈 밖 사본 만들기' };
 
 function saveText(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));

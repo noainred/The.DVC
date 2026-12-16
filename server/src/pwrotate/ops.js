@@ -173,7 +173,7 @@ export async function listOps({ limit = 200 } = {}) {
   const db = await pwDb();
   const ops = db.all('SELECT id, campaign, kind, scope, title, status, phase, wave, created_by, created_at, updated_at, finished_at, note FROM ops ORDER BY created_at DESC LIMIT ?', Math.floor(limit));
   return ops.map((o) => {
-    const rows = db.all('SELECT state, pre_state FROM op_targets WHERE op_id = ?', o.id).map((r) => ({ state: effState(r) }));
+    const rows = db.all('SELECT state, pre_state, COUNT(*) AS n FROM op_targets WHERE op_id = ? GROUP BY state, pre_state', o.id).map((r) => ({ state: effState(r), n: r.n }));
     return { id: o.id, campaign: o.campaign, kind: o.kind, scope: o.scope, title: o.title || '', status: o.status, phase: o.phase, wave: o.wave, createdBy: o.created_by || '', createdAt: o.created_at, updatedAt: o.updated_at, finishedAt: o.finished_at ?? null, note: o.note || '', summary: summarize(rows) };
   });
 }
@@ -276,7 +276,8 @@ export async function buildTargetInput(op, t, cands) {
  */
 export function pickWave(eligible, { wave, waves = [100], pilotCount = 5, denomByCorp = new Map(), assignedByCorp = new Map(), corps = null, keys = null }) {
   let pool = corps ? eligible.filter((t) => corps.has(t.corp)) : eligible;
-  if (keys) return pool.filter((t) => keys.has(t.key));                       // 사람이 고른 서버(시험 단계)
+  // 사람이 고른 서버 — 시험 단계에서만, 그리고 시험 대수를 넘지 않는다(v2.915 반증 D1: 키 목록으로 시험 상한 · 2인 승인을 건너뛸 수 있었다)
+  if (keys && wave === 0) return pool.filter((t) => keys.has(t.key)).slice(0, Math.max(0, pilotCount));
   if (wave === 0) {
     // 시험: 법인 · 종류를 돌아가며 한 대씩(한 묶음에 치우치지 않게)
     const groups = new Map();

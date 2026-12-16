@@ -197,6 +197,12 @@ const DETAILS = {
     retention: '기본 90일(IDRAC_RETENTION_DAYS). 10틱마다 prune',
     note: '최신값은 인메모리 캐시(withLatestCache)로 O(1) 조회한다 — getDb() 래퍼를 우회한 직접 쓰기는 캐시를 낡게 만든다.',
   },
+  'pwrotate.db': {
+    keeps: '서버 관리자 비밀번호 일괄 변경(v2.915) — 회차 · 대상별 진행 상태 · 원장(현재/이전/예정 값은 칸마다 암호문) · 변경 이력 · 로그인 시도 기록 · 로그인 정보 조사 결과 · AD 컴퓨터 목록.',
+    writer: '운영 작업 › 서버 관리자 비밀번호 일괄 변경(사람이 시작한 회차 · 검증 · 재검증)',
+    retention: '원장 성격 — 시간 기반 prune 없음. 회차를 닫으면 그 회차의 기존 비밀번호 후보를 지운다.',
+    note: '⚠ 지우면 바꾼 비밀번호의 기록이 사라진다(서버에 들어갈 값을 잃는다). 값은 설치본 키로 암호화돼 있어 키 파일 없이는 읽을 수 없다 — 포탈 밖 사본(원장 탭)을 따로 둘 것.',
+  },
   'ipam.db': {
     keeps: 'IPAM IP 관리대장 — 센터/vCenter별 IP 인벤토리(IP·호스트명·소유·상태·관측 시각). 포탈 스냅샷에서 파생한 원장을 그대로 반영(syncLedger).',
     writer: 'store.refresh 후 IPAM 동기화(쓰기는 워커 스레드 ipam/writeWorker.js)',

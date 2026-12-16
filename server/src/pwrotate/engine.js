@@ -99,7 +99,11 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     if (exclude || !surveyChangeable(survey.cls)) return out('excluded', exclude || 'no-escalation', { survey });
 
     // 4) 변경 — 로그인 계정은 마지막
-    const order = [...accounts.filter((a) => a !== login.account), ...accounts.filter((a) => a === login.account)];
+    // 이미 끝난 계정(t.done — 이 회차에서 검증까지 마쳐 원장에 새 값이 없는 계정)은 다시 건드리지 않는다(반증 D5: 부분 변경 서버를 다시 돌리면 'plan-missing' 만 반복했다).
+    const already = new Set(Array.isArray(t.done) ? t.done : []);
+    const todo = accounts.filter((a) => !already.has(a));
+    if (!todo.length) return out('failed', 'plan-missing', { survey });
+    const order = [...todo.filter((a) => a !== login.account), ...todo.filter((a) => a === login.account)];
     for (const a of order) if (typeof t.plan?.[a] !== 'string' || !t.plan[a]) return out('failed', 'plan-missing', { survey });
     const results = [];
     for (const a of order) {

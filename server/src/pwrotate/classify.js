@@ -150,8 +150,9 @@ export const surveyChangeable = (cls) => cls === 'root-direct' || cls === 'admin
 /** 상태별 대수 — 모르는 상태 값은 버리지 않고 'other' 에 센다(조용히 사라지지 않게). */
 export function summarize(rows = []) {
   const by = {}; for (const s of STATES) by[s] = 0; by.other = 0;
-  for (const r of rows) { const s = r?.state; if (Object.prototype.hasOwnProperty.call(by, s) && s !== 'other') by[s] += 1; else by.other += 1; }
-  const total = rows.length;
+  // 행마다 n(묶음 수)을 줄 수 있다 — 회차 목록은 SQL 로 묶어 센 결과를 넘긴다(대상 전량을 읽지 않는다).
+  let total = 0;
+  for (const r of rows) { const s = r?.state; const w = Number.isInteger(r?.n) && r.n >= 0 ? r.n : 1; total += w; if (Object.prototype.hasOwnProperty.call(by, s) && s !== 'other') by[s] += w; else by.other += w; }
   const done = by.changed + by.skipped;
   const attention = ATTENTION.reduce((n, s) => n + by[s], 0);
   const untouched = by.pending + by.unreachable + by.excluded;

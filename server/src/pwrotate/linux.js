@@ -110,6 +110,9 @@ export async function changeLinux(sh, { escalation, loginPw = '', rootPw = '', a
   else return { ok: false, code: 'change-error' };
   const r = await sh.exec(cmd, T, { stdin });
   if (r.code === 0) return { ok: true };
+  // 종료 코드를 못 받았다(시한 · 세션 끊김 · 게스트 진행 확인 끊김) — chpasswd 가 이미 돌았을 수 있다. '바뀌지 않음' 으로 단정하지 않는다(반증 D2):
+  // 엔진이 새 값으로 인증해 확정한다.
+  if (r.code == null || r.timedOut || r.flipped) return { ok: false, unknown: true };
   const out = text(r);
   if ((escalation === 'sudo' || escalation === 'su') && AUTH_FAIL.test(out) && !/pam_chauthtok|chpasswd:/i.test(out)) return { ok: false, code: 'auth-reject' };
   if (/BAD PASSWORD|pam_chauthtok|password (is|has|fails|does not)|too (short|simple|similar)|dictionary|palindrome|reuse|already used|history/i.test(out)) return { ok: false, code: 'policy-reject' };

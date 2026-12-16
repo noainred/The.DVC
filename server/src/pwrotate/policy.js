@@ -14,6 +14,7 @@
  *  · 이 파일의 어떤 반환값 · 오류 문구에도 비밀번호 원문을 싣지 않는다(실패 사유는 코드로만).
  */
 import crypto from 'node:crypto';
+import { pushAll } from '../util/pushAll.js';
 
 export const METHODS = Object.freeze(['compose', 'single', 'derive', 'random']);
 export const SINGLE_SCOPES = Object.freeze(['corp', 'kind', 'all']);
@@ -209,7 +210,7 @@ export function planPasswords({ method, rule = null, targets = [], secrets = {},
   if (!METHODS.includes(method)) return { ok: false, failures: [], errors: ['모르는 방식입니다'] };
   const errors = [];
   let r = null;
-  if (method === 'compose') { const n = normalizeRule(rule || {}); if (!n.ok) errors.push(...n.errors); else r = n.rule; if (!secrets.secret) errors.push(ISSUE_TEXT['no-secret']); else if (!ALLOWED_RE.test(secrets.secret) || secrets.secret.length < 6) errors.push('회차 비밀 문구는 6자 이상, 허용 문자만 쓸 수 있습니다'); }
+  if (method === 'compose') { const n = normalizeRule(rule || {}); if (!n.ok) pushAll(errors, n.errors); else r = n.rule; if (!secrets.secret) errors.push(ISSUE_TEXT['no-secret']); else if (!ALLOWED_RE.test(secrets.secret) || secrets.secret.length < 6) errors.push('회차 비밀 문구는 6자 이상, 허용 문자만 쓸 수 있습니다'); }
   let single = null;
   if (method === 'single') {
     single = secrets.single || {};

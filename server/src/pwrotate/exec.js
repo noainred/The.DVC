@@ -8,6 +8,7 @@
  */
 import { runTarget, verifyTarget } from './engine.js';
 import { withDeadline } from '../util/deadline.js';
+import { poolRun } from '../util/pool.js';
 
 export const TARGET_MS = Object.freeze({ precheck: 90_000, change: 180_000, verify: 60_000 });
 export const BATCH_MAX = 10;
@@ -17,10 +18,10 @@ export function batchBudgetMs(mode, n, concurrency = 4) {
   return Math.ceil(Math.max(1, n) / Math.max(1, concurrency)) * per + 20_000;
 }
 
+/** 입력 순서대로 결과를 담는다 — 풀 스캐폴드는 util/pool.js 하나(v2.575). fn 은 스스로 catch 한다. */
 async function pool(items, n, fn) {
-  const out = new Array(items.length); let i = 0;
-  const worker = async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } };
-  await Promise.all(Array.from({ length: Math.min(n, items.length) || 1 }, worker));
+  const out = new Array(items.length);
+  await poolRun(items, n, async (it, k) => { out[k] = await fn(it, k); });
   return out;
 }
 

@@ -8,6 +8,7 @@
  *   (저장 방식 '평문' 전환이 원장을 풀어 쓰지 않게 — 설계 §4-2 E3).
  * 성능 규약(docs/rules/perf-db.md): WAL · 대량 쓰기는 `tx()` 한 트랜잭션 · 진행 중인 open 공유 · 집계 함수는 한 문장에 하나.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen.js';
@@ -41,6 +42,7 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS idx_opt_corp ON op_targets (op_id, corp, wave, state);
   CREATE INDEX IF NOT EXISTS idx_opt_key ON op_targets (key);
+  CREATE INDEX IF NOT EXISTS idx_opt_done ON op_targets (op_id, wave, done_at);
   CREATE TABLE IF NOT EXISTS ledger (
     key TEXT NOT NULL, account TEXT NOT NULL, name TEXT, ip TEXT, corp TEXT, kind TEXT,
     cur TEXT, prev TEXT, plan TEXT, plan_op TEXT, phase TEXT NOT NULL, campaign TEXT,
@@ -54,6 +56,7 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS idx_hist_key ON ledger_hist (key, account, ts);
   CREATE INDEX IF NOT EXISTS idx_hist_ts ON ledger_hist (ts);
+  CREATE INDEX IF NOT EXISTS idx_hist_op ON ledger_hist (op_id, key);
   CREATE TABLE IF NOT EXISTS attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, key TEXT NOT NULL, account TEXT NOT NULL, fp TEXT NOT NULL, result TEXT NOT NULL, op_id TEXT
   );
@@ -111,6 +114,7 @@ async function openInner() {
   try {
     return await withOpenCleanup(async () => {
       const conn = openSqlite(new DatabaseSync(FILE()));   // 0600 + busy_timeout + WAL
+      try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort */ }
       conn.exec(SCHEMA);
       _db = wrap(conn);
       _lock.ok();

@@ -2,15 +2,19 @@
  * 서버 관리자 비밀번호 일괄 변경 API(v2.915 — pwrotate/). 침해 대응용: 서버 수천 대의 관리자 계정 비밀번호를 법인별 · 단계별로 바꾼다.
  *
  * 권한(전 라우트): admin + **전체 범위**(전 법인 동작) + **설정 소유자 등급**. 상태를 바꾸는 동작과 값 열람은 여기에 **본인 OTP**(1회용 · 잠금)를 더한다 —
- *   세션 탈취만으로는 비밀번호를 바꾸거나 볼 수 없게. '멈춤' 만 OTP 없이 받는다(급할 때 막히지 않게 — 멈춤은 아무것도 바꾸지 않는다).
+ *   세션 탈취만으로는 비밀번호를 바꾸거나 볼 수 없게. OTP 없이 받는 쓰기는 셋뿐이다 — '멈춤' · '승인 요청 취소'(둘 다 멈추는 방향 — 급할 때 막히지 않게) · '사본 복원 시험'(값을 돌려주지 않는 확인).
  * 응답 규약: **비밀번호를 싣는 응답은 `/ledger/reveal`(한 대 · 한 칸) 과 `/ledger/offsite`(사람이 넣은 문구로 봉인된 사본) 둘뿐**이고 둘 다 no-store · 감사 기록.
  *   목록 · 상태 · 내보내기(CSV)에는 값도 지문도 없다. 감사 로그에 값을 적지 않는다.
  * 요청 본문에는 비밀(기존 후보 · 회차 문구 · 단일 비밀번호 · 사본 문구)이 온다 — 이 파일은 본문을 로그 · 오류 문구에 싣지 않는다.
  */
 import { config } from '../../config.js';
 import { logAudit } from '../../audit.js';
-import { verifyUserOtp, getUser } from '../../auth/auth.js';
+import { verifyUserOtp, getUser, requirePerm as requireCsvPerm } from '../../auth/auth.js';
+import { todayStamp } from '../../util/dayKey.js';
 import { adminOnly, requireSettingsOwner, fullScopeOnlyWith } from './shared.js';
+
+// CSV 내보내기는 관리자 이상 + 'data.csv' 권한(v2.643 규약).
+const csvPerm = requireCsvPerm('data.csv');
 
 const fleetOnly = fullScopeOnlyWith('서버 관리자 비밀번호 일괄 변경은 전 법인 동작이라 전체 범위(vCenter 제한 없는) 계정만 쓸 수 있습니다.');
 const gate = [adminOnly, fleetOnly, requireSettingsOwner];
@@ -81,13 +85,13 @@ export function registerPwRotate(adminRouter) {
     audit(req, '비밀번호 변경 대상(물리 서버) 추가', 'pwrotate', `${r.added}대`);
     res.json({ ok: true, ...r });
   }));
-  adminRouter.delete('/pwrotate/extra-targets/:id', ...gate, h(async (req, res) => {
+  adminRouter.delete('/pwrotate/extra-targets/:id', ...gateOtp, h(async (req, res) => {
     const V = await import('../../pwrotate/views.js');
     const r = await V.removeExtra(idOf(req));
     audit(req, '비밀번호 변경 대상(물리 서버) 삭제', idOf(req));
     res.json({ ok: true, ...r });
   }));
-  adminRouter.post('/pwrotate/marks', ...gate, h(async (req, res) => {
+  adminRouter.post('/pwrotate/marks', ...gateOtp, h(async (req, res) => {
     const V = await import('../../pwrotate/views.js');
     const r = await V.setMark(req.body?.key, { kind: req.body?.kind, laps: req.body?.laps, by: who(req) });
     audit(req, '비밀번호 변경 대상 종류 지정', String(req.body?.key || '').slice(0, 120), `종류 ${String(req.body?.kind || '-').slice(0, 10)}`);
@@ -209,7 +213,7 @@ export function registerPwRotate(adminRouter) {
     const r = await F.exportLedger(req.body?.passphrase, { by: who(req) });
     audit(req, '비밀번호 원장 포탈 밖 사본 만들기(문구 봉인)', 'pwrotate', `${r.count}줄 · 못 연 값 ${r.unreadable}개`);
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, count: r.count, unreadable: r.unreadable, fileName: `pwrotate-ledger-${new Date().toISOString().slice(0, 10)}.sealed.json`, text: r.text });
+    res.json({ ok: true, count: r.count, unreadable: r.unreadable, fileName: `pwrotate-ledger-${todayStamp()}.sealed.json`, text: r.text });
   }));
   adminRouter.post('/pwrotate/ledger/offsite-test', ...gate, h(async (req, res) => {
     const F = await import('../../pwrotate/offsite.js');
@@ -222,12 +226,12 @@ export function registerPwRotate(adminRouter) {
 
   /* ── 로그인 정보 종합 ── */
   adminRouter.get('/pwrotate/survey', ...gate, h(async (req, res) => { const V = await import('../../pwrotate/views.js'); res.json({ ok: true, rows: await V.surveyRows() }); }));
-  adminRouter.get('/pwrotate/survey/export', ...gate, h(async (req, res) => {
+  adminRouter.get('/pwrotate/survey/export', ...gate, csvPerm, h(async (req, res) => {
     const V = await import('../../pwrotate/views.js');
     const rows = await V.surveyRows();
     audit(req, '로그인 정보 종합 내보내기(CSV · 비밀 없음)', 'pwrotate', `${rows.length}대`);
     res.set('Content-Type', 'text/csv; charset=utf-8');
-    res.set('Content-Disposition', `attachment; filename="login-survey-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.set('Content-Disposition', `attachment; filename="login-survey-${todayStamp()}.csv"`);
     res.set('Cache-Control', 'no-store');
     res.send(V.surveyCsv(rows));
   }));
@@ -241,7 +245,7 @@ export function registerPwRotate(adminRouter) {
     audit(req, 'AD 컴퓨터 목록 연결 저장', idOf(req), `${String(b.url || '').slice(0, 120)}${r.droppedPassword ? ' · 주소 · 계정이 바뀌어 저장 비밀번호를 버림' : ''}`);
     res.json(r);
   }));
-  adminRouter.delete('/pwrotate/ad/:id', ...gate, h(async (req, res) => {
+  adminRouter.delete('/pwrotate/ad/:id', ...gateOtp, h(async (req, res) => {
     const A = await import('../../pwrotate/ad.js');
     await A.removeLink(idOf(req));
     audit(req, 'AD 컴퓨터 목록 연결 삭제', idOf(req));

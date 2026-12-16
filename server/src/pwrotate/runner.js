@@ -22,6 +22,8 @@ import { breakerVerdict, ATTENTION, TERMINAL } from './classify.js';
 import { inWindow, tzOfCorp } from './settings.js';
 import { syncStored } from './credsync.js';
 import * as L from './ledger.js';
+import { poolRun } from '../util/pool.js';
+import { pushAll } from '../util/pushAll.js';
 
 const now = () => Date.now();
 const _runs = new Map();   // opId → { stop, note, mode }
@@ -34,7 +36,9 @@ export function recover() {
     const db = await pwDb();
     db.tx(() => {
       for (const t of db.all("SELECT op_id, key FROM op_targets WHERE state = 'running'")) {
-        const sent = db.get("SELECT 1 AS x FROM ledger WHERE key = ? AND plan_op = ? AND phase = 'sent' LIMIT 1", t.key, t.op_id);
+        // 원장이 '보냄' 이거나, 이 회차가 이 서버에 값을 보낸 이력이 있으면(검증까지 끝나 원장은 이미 승격됐는데 대상 행만 못 고친 채 죽은 경우 — 반증 D6) '변경 보냄'.
+        const sent = db.get("SELECT 1 AS x FROM ledger WHERE key = ? AND plan_op = ? AND phase = 'sent' LIMIT 1", t.key, t.op_id)
+          || db.get("SELECT 1 AS x FROM ledger_hist WHERE key = ? AND op_id = ? AND event = 'sent' LIMIT 1", t.key, t.op_id);
         db.run('UPDATE op_targets SET state = ?, reason = ?, done_at = ? WHERE op_id = ? AND key = ?', sent ? 'sent' : 'pending', sent ? 'internal' : '', sent ? now() : null, t.op_id, t.key);
       }
       db.run("UPDATE ops SET status = 'paused', note = ?, updated_at = ? WHERE status = 'running'", '포탈이 다시 시작되어 멈췄습니다 — 이어 하기를 누르면 보낸 서버는 검증부터 합니다', now());
@@ -46,7 +50,6 @@ export function recover() {
 export const isRunning = (opId) => _runs.has(opId);
 export function stopOp(opId) { const r = _runs.get(opId); if (r) { r.stop = true; r.note = r.note || '사람이 멈췄습니다 — 보낸 묶음은 끝까지 받습니다'; } return !!r; }
 
-async function pool(items, n, fn) { let i = 0; const w = async () => { while (i < items.length) { const k = i++; await fn(items[k]); } }; await Promise.all(Array.from({ length: Math.min(n, items.length) || 1 }, w)); }
 const lightRow = (t) => { const ref = jparse(t.ref, {}); return { key: t.key, vcenterId: ref.vcenterId, family: ref.family }; };
 
 /* ── 결과 반영 ──────────────────────────────────────────────────────────── */
@@ -156,6 +159,8 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
     if (mode === 'change') {
       input.plan = {};
       for (const r of await L.plannedAccounts(op.id, t.key)) { const p = await L.plannedValue(op.id, t.key, r.account); if (p.ok) input.plan[r.account] = p.value; }
+      // 이 회차가 이미 검증까지 끝낸 계정(다시 돌리는 부분 변경 서버) — 엔진이 건너뛴다(D5)
+      input.done = db.all("SELECT DISTINCT account FROM ledger_hist WHERE key = ? AND op_id = ? AND event = 'verified'", t.key, op.id).map((r) => r.account).filter((a) => !(a in input.plan));
     }
     inputs.push({ t, input });
   }
@@ -170,23 +175,29 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   if (send.length) {
     if (exec === 'local') {
       const r = await runBatch({ mode, targets: send.map((x) => x.input) }, { concurrency: set.concurrency, onSent: async (key, account) => { await L.markSent(op.id, key, account); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, key); } });
-      results.push(...r);
+      pushAll(results, r);
     } else {
       const agent = exec.slice(5);
       if (mode === 'change') for (const x of send) { for (const a of Object.keys(x.input.plan)) await L.markSent(op.id, x.t.key, a); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, x.t.key); }
-      const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, want: input.want, opts: input.opts, budgetHit: input.budgetHit }));
+      const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, want: input.want, opts: input.opts, budgetHit: input.budgetHit, done: input.done }));
       const secret = { targets: Object.fromEntries(send.map(({ input }) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via }])) };
       const r = await enqueueEdgeJob(agent, mode, { targets: pub }, secret, { concurrency: set.concurrency });
-      if (r.ok) results.push(...(Array.isArray(r.result?.results) ? r.result.results : []));
-      else if (r.notSent) {
+      // 엣지가 '실행하지 않았다'(시한 지남) · '실행 중 오류' 로 회신한 경우를 성공 회신과 구분한다(반증 D3 — 예전에는 전 대상이 사유 없이 '변경 보냄' 으로 남았다).
+      const edgeRefused = r.ok && r.result && r.result.ok === false;
+      const notSent = (!r.ok && r.notSent) || (edgeRefused && r.result.notStarted === true);
+      if (r.ok && !edgeRefused) pushAll(results, Array.isArray(r.result?.results) ? r.result.results : []);
+      else if (notSent) {
         ok = false;
         if (mode === 'change') {
           for (const x of send) for (const a of Object.keys(x.input.plan)) await L.unmarkSent(op.id, x.t.key, a);
           db.tx(() => { for (const x of send) db.run("UPDATE op_targets SET state = 'pending', sent_at = NULL, started_at = NULL WHERE op_id = ? AND key = ?", op.id, x.t.key); });
         }
-        run.edgeNotes.push(r.reason);
-      } else edgeUnknown = true;
-      if (!r.ok && !r.notSent && mode !== 'change') run.edgeNotes.push(r.reason);
+        run.edgeNotes.push(edgeRefused ? '엣지가 요청 시한이 지나 시작하지 않았습니다' : r.reason);
+      } else {
+        edgeUnknown = true;
+        // 엣지가 보낸 사유 문구는 싣지 않는다(정제 밖 — 고정 문구만)
+        run.edgeNotes.push(edgeRefused ? '엣지가 실행 오류로 회신했습니다 — 바뀌었는지는 검증으로 확인하세요' : r.reason);
+      }
     }
   }
   const clean = sanitizeResults(mode, results, inputs.map((x) => x.t.key));
@@ -215,7 +226,7 @@ async function execute(op, mode, rows, run, opts = {}) {
   const cands = mode === 'verify' ? [] : await openCandidates(op.id);
   const groups = new Map();
   for (const t of rows) { if (!groups.has(t.exec)) groups.set(t.exec, []); groups.get(t.exec).push(t); }
-  await pool([...groups.entries()], GROUP_PARALLEL, async ([exec, list]) => {
+  await poolRun([...groups.entries()], GROUP_PARALLEL, async ([exec, list]) => {
     for (let i = 0; i < list.length; i += set.batchSize) {
       if (run.stop) break;
       let chunk = list.slice(i, i + set.batchSize);
@@ -352,6 +363,7 @@ export async function previewWave(opId, { corps = null, keys = null } = {}) {
     denomByCorp.set(r.corp, (denomByCorp.get(r.corp) || 0) + 1);
     if (r.wave >= 0) assignedByCorp.set(r.corp, (assignedByCorp.get(r.corp) || 0) + 1);
   }
+  if (wave === 0 && keys?.length > op.cfg.pilotCount) throw opError(400, `시험 단계는 ${op.cfg.pilotCount}대까지입니다 — 고른 서버가 ${keys.length}대입니다. 줄이거나 시험 뒤 다음 단계에서 바꾸세요`);
   const pick = (w) => pickWave(eligible, { wave: w, waves: op.cfg.settings.waves, pilotCount: op.cfg.pilotCount, denomByCorp, assignedByCorp, corps: corps?.length ? new Set(corps.map(String)) : null, keys: w === 0 && keys?.length ? new Set(keys.map(String)) : null });
   let rows = pick(wave);
   // 비율이 작아 넣을 서버가 0대인 단계는 건너뛴다(대상이 적은 회차 — 시험에서 이미 그 비율을 넘겼다). 마지막 단계는 건너뛰지 않는다.

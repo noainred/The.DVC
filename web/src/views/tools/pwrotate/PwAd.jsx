@@ -1,6 +1,6 @@
 /** AD 연결 — 법인(vCenter)마다 도메인 하나. 읽기 전용 계정으로 컴퓨터 목록을 읽어 'AD 가입 여부' 를 채운다(v2.915). */
 import React, { useEffect, useRef, useState } from 'react';
-import { delJson, fetchJson, postJson, putJson } from '../../../api.js';
+import { fetchJson, postJson, putJson, sendJson } from '../../../api.js';
 import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import { Modal } from '../../../components/Modal.jsx';
@@ -95,7 +95,7 @@ export default function PwAd({ status }) {
       <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <Note>법인마다 도메인이 다릅니다(vCenter 하나에 도메인 하나). 법인의 AD 에서 컴퓨터 목록을 읽어 서버 이름과 맞춰 ‘AD 가입 / 미가입’ 을 정합니다. 목록을 끝까지 읽지 못한 법인은 미가입이라고 단정하지 않고 ‘모름’ 으로 둡니다. 엣지가 맡은 법인은 그 법인 엣지가 로컬 AD 에 붙어 읽습니다.</Note>
         <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
-          <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(목록 읽기 · 동작마다 새 코드)" />
+          <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(목록 읽기 · 연결 삭제 · 동작마다 새 코드)" />
           <button type="button" className="btn" onClick={reload}>새로고침</button>
         </div>
         <ActMsg msg={act.msg} />
@@ -117,7 +117,7 @@ export default function PwAd({ status }) {
                       <button type="button" className="btn" style={{ fontSize: 11 }} onClick={() => setEdit(vc)}>{l ? '수정' : '연결'}</button>
                       {l ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy || !l.hasPassword} onClick={() => sync(vc)}>{act.busy === `sync:${vc.id}` ? '읽는 중…' : '목록 읽기'}</button> : null}
                       {l?.count ? <button type="button" className="btn" style={{ fontSize: 11 }} onClick={() => setList(vc)}>목록 보기</button> : null}
-                      {l ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => act.run('del', () => delJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}`), '연결을 지웠습니다(읽어 둔 목록도 함께).').then(reload)}>삭제</button> : null}
+                      {l ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => act.run('del', () => sendJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}`, 'DELETE', { otp }), '연결을 지웠습니다(읽어 둔 목록도 함께).').then(reload)}>삭제</button> : null}
                     </span>
                   </td>
                 </tr>
