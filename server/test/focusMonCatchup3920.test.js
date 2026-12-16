@@ -154,10 +154,17 @@ test('1시간 요약 할 일 찾기 — 대상별로 끊기고 · 끝낸 뒤 재
   assert.equal(rollup.dirtyCount(), 0);
   assert.equal(Number(await db.getMeta('s60')), curHourMin, '끝난 시간을 다 썼으면 표지 = 지금 시간의 시작');
   assert.equal((await db.readSum60('t-05', Math.floor(START / 60), Math.floor(END / 60), 100)).length >= 19, true);
-  // 재시작(표지 유지) — 다시 찾지 않는다
+  // 재시작(표지 유지) — 다시 찾지 않는다: 찾기가 표지에서 시작한다(처음부터가 아니다)
+  rollup._resetForTest({ keepProgress: true });
+  assert.equal(await rollup.seedDirty(NOW, 0), 0);
+  assert.equal(rollup.backfillState().seedCursorMinute, curHourMin, '찾기 커서 = 저장해 둔 표지(지금 시간의 시작)');
+  assert.equal(rollup.dirtyCount(), 0);
+  // 표지를 무시하면(예전 동작) 가장 오래된 요약부터 다시 훑는다 — 대조
+  rollup._resetForTest();
+  await rollup.seedDirty(NOW, 0);
+  assert.ok(rollup.backfillState().seedCursorMinute < curHourMin - 600, '표지 없이는 처음부터');
   rollup._resetForTest({ keepProgress: true });
   assert.equal(await rollup.seedDirty(NOW, 1000), 0);
-  assert.equal(rollup.dirtyCount(), 0);
   // 늦게 온 표본: 끝 표지보다 앞의 시간에 할 일이 생기면(기록기가 markDirty) 표지를 곧바로 되돌려 적는다
   const lateMin = MIN(NOW) - 6 * 60 + 3;
   assert.ok((await db.writeBlocks([sRow('t-01', lateMin, 55)])).ok);

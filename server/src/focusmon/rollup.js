@@ -226,6 +226,6 @@ export function stopRollup() { clearTimeout(bf.timer); bf.started = false; }
 /** 화면용 상태 — 긴 구간 응답이 '요약 만드는 중' 을 밝힌다. */
 /** 끝난 시간의 할 일 수 — 지금 시간 항목(수집 서버마다 늘 하나)은 세지 않는다(반증 재검토 N2: 31대 넘게 수집하면 '요약 만드는 중' 이 꺼지지 않았다). */
 function pendingDone(now = Date.now()) { const cur = Math.floor(now / 3_600_000); let n = 0; for (const x of dirty.values()) if (x.hour < cur) n += 1; return n; }
-export function backfillState() { return { building: !bf.done || pendingDone() > 30, processed: bf.processed, empty: bf.empty, errors: bf.errors, cursorMinute: bf.cursor ?? null, hoursPending: dirty.size }; }
+export function backfillState() { return { building: !bf.done || pendingDone() > 30, processed: bf.processed, empty: bf.empty, errors: bf.errors, cursorMinute: bf.cursor ?? null, seedCursorMinute: seed.cursor ?? null, hoursPending: dirty.size }; }
 /** 시험용 — 메모리 상태를 비운다. DB 에 남긴 진행 표지는 기본으로 **무시**한다(처음부터 찾는다 — 예전 시험들의 전제). 표지를 따르게 하려면 keepProgress. */
 export function _resetForTest({ keepProgress = false } = {}) { dirty.clear(); Object.assign(bf, { started: false, done: false, cursor: null, targets: null, ti: 0, processed: 0, empty: 0, errors: 0, lastAt: 0 }); Object.assign(seed, { cursor: null, done: false, found: 0, targets: null, ti: 0 }); Object.assign(meta, { bfAt: 0, s60At: 0, s60Last: null, dropped: null, regress: false, ignoreSaved: !keepProgress }); clearTimeout(bf.timer); bf.timer = null; }
