@@ -2,6 +2,8 @@
 # local-collector.sh — 로컬 수집 프로세스 켜기/끄기/상태(설계 docs/design/cpu-stability R3-B, 2026-12-16)
 #
 # 중앙 포탈과 같은 서버에 vCenter 수집 전용 두 번째 프로세스를 띄운다(기존 위임 수집 — EDGE_MODE=all — 을 루프백으로 쓴다).
+# ⚠ **중앙 서버 전용**(v3.91.1): 법인 엣지(portal.env 에 CENTRAL_URL 이 있는 서버)에서는 enable 이 거절된다 — 엣지에서 넘긴 vCenter 는
+#   중앙으로 가는 전송에서 빠지고, 이 스크립트가 넣는 CENTRAL_TOKEN 이 엣지의 보내는 토큰(EDGE_TOKEN)을 가릴 수 있다. status · disable 은 엣지에서도 된다.
 #   sudo ./local-collector.sh enable  [--config-dir /etc/vmware-portal] [--prefix /opt/vmware-portal] [--user vmportal] [--port 4100] [--token <개별 토큰>]
 #   sudo ./local-collector.sh status
 #   sudo ./local-collector.sh disable [--force]
@@ -46,15 +48,39 @@ CENV="$CONFIG_DIR/portal.env"
 UNIT_FILE="/etc/systemd/system/${UNIT}.service"
 
 # portal.env 에서 KEY 값 읽기(따옴표 제거 · 마지막 줄 우선 — systemd EnvironmentFile 과 같은 해석)
-envget() { [[ -f "$2" ]] || return 0; grep -E "^[[:space:]]*$1=" "$2" | tail -1 | sed -E "s/^[[:space:]]*$1=//; s/^[\"']//; s/[\"'][[:space:]]*$//" ; }
+# ⚠ 키 줄이 없으면 **빈 값을 돌려주고 성공**해야 한다(v3.91.1) — grep 은 못 찾으면 1 이고, set -euo pipefail 아래 `X="$(envget …)"` 대입이 그 1 로
+#   스크립트를 메시지 없이 끝냈다(v3.91.0: portal.env 에 PORT · CENTRAL_TOKEN · SECRETS_KEY · WAN_TLS_CA_FILE 줄이 모두 있지 않으면 enable 이 조용히 exit 1).
+#   등호 앞뒤 공백도 받는다(`KEY = 값`) — systemd 가 그 꼴을 받아들이는지는 여기서 확인하지 못했지만, 받아들인다면 엣지(CENTRAL_URL)를 중앙으로 보게 된다. 넓게 읽는 쪽이 안전하다.
+envget() { [[ -f "$2" ]] || return 0; { grep -E "^[[:space:]]*$1[[:space:]]*=" "$2" || true; } | tail -1 | sed -E "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//; s/^[\"']//; s/[\"'][[:space:]]*$//" ; }
+
+# v3.91.1: 법인 엣지 안내 — v3.91.0 스크립트를 엣지에서 이미 돌린 서버가 되돌릴 길을 알 수 있게(status · disable 이 부른다).
+is_edge() { [[ -n "$(envget CENTRAL_URL "$CENV")" ]]; }
+edge_note() {
+  is_edge || return 0
+  echo "⚠ 이 서버는 법인 엣지입니다(portal.env 에 CENTRAL_URL) — 로컬 수집 프로세스는 중앙 서버 전용입니다."
+  echo "  넘긴 vCenter 가 있으면 중앙 화면에서 오래됨으로 보입니다: 이 엣지 화면(설정 › 서버 성능 측정 › CPU › 로컬 수집 프로세스)에서 모두 되돌린 뒤 disable 하세요."
+  if grep -q 'local-collector.sh: 로컬 수집 프로세스 push 인증' "$CENV" 2>/dev/null; then
+    echo "⚠ 이 스크립트가 예전에 portal.env 에 넣은 CENTRAL_TOKEN 이 남아 있습니다('local-collector.sh: 로컬 수집 프로세스 push 인증' 주석 줄과 그 아랫줄)."
+    echo "  AGENT_CENTRAL_TOKEN 이 없는 엣지에서는 이 값이 중앙으로 보내는 토큰(EDGE_TOKEN)을 가립니다 — disable 뒤 그 두 줄을 지우고 'systemctl restart vmware-portal' 하세요."
+  fi
+}
 
 status() {
   echo "== 유닛"; systemctl is-enabled "$UNIT" 2>/dev/null || true; systemctl is-active "$UNIT" 2>/dev/null || true
   local p; p="$(envget PORT "$COL_DIR/portal.env")"; p="${p:-$PORT}"
-  echo "== 응답(127.0.0.1:$p/api/health)"
-  if command -v curl >/dev/null; then curl -s -m 3 "http://127.0.0.1:$p/api/health" | head -c 400; echo; else echo "(curl 없음)"; fi
+  # v3.91.1(반증 2회차): /api/health 는 로그인 뒤 경로라 살아 있어도 401 이었다 — 로그인 화면이 쓰는 인증 전 경로로 본다.
+  #   판정은 중앙 화면(assign.js probeLocalCollector)과 같다(반증 3회차): 200 이고 포탈의 응답 모양("authEnabled")일 때만 응답함 — 그 포트의 다른 프로그램이 준 200 을 응답으로 치지 않는다.
+  #   응답을 파이프로 자르지 않는다 — curl 실패(7 · 28)나 SIGPIPE(141)가 pipefail 로 스크립트를 끝내, 아래 '넘긴 vCenter' 와 엣지 안내가 안 나오던 자리다.
+  echo "== 응답(127.0.0.1:$p)"
+  if command -v curl >/dev/null; then
+    local out code; out="$(curl -s -m 3 -w '\n%{http_code}' "http://127.0.0.1:$p/api/auth/config" 2>/dev/null || true)"; code="${out##*$'\n'}"
+    if [[ "$code" == 200 && "$out" == *'"authEnabled":'* ]]; then echo "응답함"
+    elif [[ "$code" == 200 ]]; then echo "응답 없음(포탈의 응답이 아닙니다)"
+    else echo "응답 없음(HTTP ${code:-000})"; fi
+  else echo "(curl 없음)"; fi
   echo "== 넘긴 vCenter"
   if [[ -f "$COL_DIR/vcenters.json" ]]; then grep -o '"id": *"[^"]*"' "$COL_DIR/vcenters.json" | sed 's/"id": *//' || true; else echo "(없음)"; fi
+  edge_note
 }
 
 if [[ "$cmd" == status ]]; then status; exit 0; fi
@@ -62,15 +88,19 @@ if [[ "$cmd" == status ]]; then status; exit 0; fi
 if [[ "$cmd" == disable ]]; then
   n=0; [[ -f "$COL_DIR/vcenters.json" ]] && n="$(grep -c '"id"' "$COL_DIR/vcenters.json" || true)"
   if [[ "$n" -gt 0 && $FORCE -ne 1 ]]; then
-    die "넘긴 vCenter 가 ${n}개 있습니다 — 먼저 중앙 화면(설정 › 서버 성능 측정 › CPU › 로컬 수집 프로세스)에서 모두 되돌리세요. 그래도 끄려면 --force(그 vCenter 는 중앙에서 다시 직접 수집으로 바꿀 때까지 멈춥니다)."
+    edge_note
+    die "넘긴 vCenter 가 ${n}개 있습니다 — 먼저 이 서버의 포탈 화면(설정 › 서버 성능 측정 › CPU › 로컬 수집 프로세스)에서 모두 되돌리세요. 그래도 끄려면 --force(그 vCenter 는 중앙에서 다시 직접 수집으로 바꿀 때까지 멈춥니다)."
   fi
   systemctl disable --now "$UNIT" 2>/dev/null || true
   echo "✓ $UNIT 를 껐습니다. 설정 디렉터리 $COL_DIR 는 지우지 않았습니다(다시 켤 때 그대로 씁니다 — 지우려면 직접 rm -rf)."
+  edge_note
   exit 0
 fi
 
 # ── enable ──────────────────────────────────────────────────────────────
 [[ -f "$CENV" ]] || die "$CENV 가 없습니다 — 중앙 포탈을 먼저 설치하세요(install.sh)"
+# v3.91.1: 법인 엣지에서는 켜지 않는다 — 아무것도 만들거나 바꾸기 전에(아래의 CENTRAL_TOKEN 생성 · 포탈 재시작보다 먼저) 거절한다.
+is_edge && die "이 서버는 법인 엣지입니다(portal.env 에 CENTRAL_URL) — 로컬 수집 프로세스는 중앙 서버 전용입니다. 엣지에서 넘긴 vCenter 는 중앙으로 가는 전송에서 빠집니다."
 [[ -x "$PREFIX/runtime/node/bin/node" && -f "$PREFIX/app/server/src/index.js" ]] || die "$PREFIX 에 포탈이 설치돼 있지 않습니다(--prefix 확인)"
 [[ -f "$SCRIPT_DIR/${UNIT}.service" ]] || die "유닛 템플릿 ${UNIT}.service 가 이 스크립트 옆에 없습니다(설치 패키지 폴더에서 실행하세요)"
 id "$SERVICE_USER" >/dev/null 2>&1 || die "서비스 계정 $SERVICE_USER 가 없습니다(--user 확인)"

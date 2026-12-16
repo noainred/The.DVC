@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>4단계 — 엣지에서 본 수집 작업자</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 28px 36px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag blue">법인 엣지 · 폴란드</span><span class="muted" style="font-size: 12px">설정 › 수집 주기 · 임계 › <b style="color: #e6edf6">수집 작업자</b></span></div>
+  <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+    <div style="min-width: 0; flex: 1 1 520px">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 800">수집 작업자</h1>
+      <div class="muted" style="margin-top: 4px">이 법인의 vCenter · 물리 서버 · 장비 수집을 별도 프로세스가 맡습니다. 이 엣지 포탈은 결과를 적재하고, 화면을 보여 주고, 중앙으로 올립니다.</div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <span class="tag ok">켜짐 · 작업자 3개 정상</span><span class="muted" style="font-size: 12px">중앙이 켰습니다 · 어제 14:20</span>
+      <button class="btn">끄기</button>
+    </div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 10px">
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">엣지 포탈 프로세스 · 메인 스레드</div><div class="v" style="color: #86efac">13%</div><div class="muted" style="font-size: 11.5px">수집 분리 전 같은 시각대 평균 74%</div><div class="bar"><div style="width: 13%; height: 100%; background: #22c55e"></div></div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">이 법인의 수집 대상</div><div class="v">VM 612 · 서버 196</div><div class="muted" style="font-size: 11.5px">vCenter 1 · 장비 38</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">중앙으로 가는 길</div><div class="v" style="color: #86efac">정상</div><div class="muted" style="font-size: 11.5px">마지막 12초 전 · 왕복 820ms</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">이 서버</div><div class="v">8코어 · 32 GB</div><div class="muted" style="font-size: 11.5px">작업자 3개 · 약 0.8코어 · 0.8 GB</div></div>
+  </div>
+  <div class="card" style="padding: 14px; min-width: 0">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px">
+      <div style="font-weight: 700; font-size: 14px">작업자</div>
+      <div class="muted" style="font-size: 12px">엣지는 대상이 적어 종류마다 하나씩이 기본입니다. 코어가 4개면 하나로 합칩니다.</div>
+    </div>
+    <div style="overflow-x: auto">
+    <table class="t" style="min-width: 1020px">
+      <thead><tr><th scope="col" style="width: 9%">작업자</th><th scope="col" style="width: 9%">상태</th><th scope="col" style="width: 12%">CPU</th><th scope="col" style="width: 9%">메모리</th><th scope="col" style="width: 37%">맡은 것</th><th scope="col" style="width: 11%">마지막 수집</th><th scope="col" style="width: 13%">다시 띄운 횟수</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">vc-1</th><td><span class="tag ok">수집 중</span></td><td><span class="mono">38%</span><div class="bar"><div style="width: 38%; height: 100%; background: #3b82f6"></div></div></td><td class="mono">318 MB</td><td>vCenter 1 · VM 612 · 호스트 58</td><td>8초 전</td><td class="mono">0</td></tr>
+        <tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">bmc-1</th><td><span class="tag ok">수집 중</span></td><td><span class="mono">27%</span><div class="bar"><div style="width: 27%; height: 100%; background: #3b82f6"></div></div></td><td class="mono">241 MB</td><td>서버 196(묶음 1) · iDRAC 한 주기 49초 / 60초</td><td>31초 전</td><td class="mono">0</td></tr>
+        <tr><th scope="row" style="background: transparent; color: #e6edf6" class="mono">dev-1</th><td><span class="tag ok">수집 중</span></td><td><span class="mono">19%</span><div class="bar"><div style="width: 19%; height: 100%; background: #3b82f6"></div></div></td><td class="mono">226 MB</td><td>스토리지 · SAN · 네트워크 · PDU · Veeam · 장비 38</td><td>2분 전</td><td class="mono">1 · 오늘 09:14</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+  <div class="card" style="padding: 14px; min-width: 0">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px">
+      <div style="font-weight: 700; font-size: 14px">중앙으로 가는 길</div>
+      <div class="muted" style="font-size: 12px">작업자를 켜도 이 표는 바뀌지 않습니다 — 작업자의 결과는 이 포탈이 직접 수집한 것과 같은 자리에 쌓이고, 거기서 지금처럼 나갑니다.</div>
+    </div>
+    <div style="overflow-x: auto"><table class="t" style="min-width: 760px"><thead><tr><th scope="col" style="width: 32%">무엇</th><th scope="col" style="width: 30%">방식</th><th scope="col" style="width: 18%">마지막</th><th scope="col" style="width: 20%">상태</th></tr></thead><tbody><tr><td><b>vCenter 인벤토리 · 지표</b></td><td>엣지가 올림</td><td>12초 전</td><td><span class="tag ok">정상</span></td></tr><tr><td><b>iDRAC 전력 · 서버 정보</b></td><td>중앙이 당겨 감</td><td>41초 전</td><td><span class="tag ok">정상</span></td></tr><tr><td><b>파트 장애</b></td><td>엣지가 올림</td><td>3분 전</td><td><span class="tag ok">정상</span></td></tr><tr><td><b>스토리지 · SAN · 네트워크 · PDU</b></td><td>엣지가 올림</td><td>2분 전</td><td><span class="tag ok">정상</span></td></tr><tr><td><b>베어메탈 사용률</b></td><td>중앙 화면이 볼 때 당겨 감</td><td>—</td><td><span class="muted">요청 없음</span></td></tr><tr><td><b>백업(Veeam · Bareos)</b></td><td>이 법인에서 실행 · 결과만 올림</td><td>7분 전</td><td><span class="tag ok">정상</span></td></tr></tbody></table></div>
+  </div>
+  <div class="muted" style="font-size: 11.5px">시안의 이름 · 시각 · 수치는 전부 가짜입니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

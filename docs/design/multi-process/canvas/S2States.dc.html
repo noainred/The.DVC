@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>2단계 — 물리 서버 작업자 상태</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 28px 36px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div>
+    <h1 style="margin: 0; font-size: 20px; font-weight: 800">물리 서버 작업자 — 상태 네 가지</h1>
+    <div class="muted" style="margin-top: 4px">vCenter 와 다른 점 — 주기가 밀릴 수 있고, 인증 실패는 다시 시도하면 계정이 잠기고, 전력 합계는 일부가 빠지면 합계가 아닙니다.</div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch">
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag warn">작업자 1개 다시 띄우는 중</span><div style="font-weight: 700; font-size: 14px">작업자 하나가 죽었을 때</div></div>
+      <div>bmc-3 이 09:41:07 에 끝났습니다. 포탈이 20초 뒤 다시 띄웁니다. 묶음 7개 · 서버 458대의 값이 ‘오래됨’ 입니다.</div>
+      <div style="overflow-x: auto"><table class="t" style="min-width: 440px"><thead><tr><th scope="col" style="width: 30%">화면</th><th scope="col" style="width: 70%">그동안 보이는 것</th></tr></thead><tbody>
+        <tr><td>서버 목록 · 온도</td><td>458대는 마지막 값 + <b>오래됨</b>(정상 · 장애 수에 넣지 않음)</td></tr>
+        <tr><td>법인 전력 합계</td><td>빠진 법인은 <b>부분 합</b>으로 표시 · 추이에 적재하지 않음</td></tr>
+        <tr><td>파트 장애 알림</td><td>새 판정 보류 — 값이 없다고 ‘복구’ 로 보내지 않음</td></tr>
+      </tbody></table></div>
+      <div class="muted" style="font-size: 12px">나머지 1,425대와 화면 응답은 영향이 없습니다.</div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag warn">주기 밀림 · bmc-3</span><div style="font-weight: 700; font-size: 14px">한 주기 안에 못 끝낼 때</div></div>
+      <div>bmc-3 의 iDRAC 한 주기가 <span class="mono">74초 / 60초</span> 입니다(3회 연속). 왕복이 긴 법인 2곳이 한 작업자에 몰려 있습니다.</div>
+      <div class="bar"><div style="width: 100%; height: 100%; background: #f59e0b"></div></div>
+      <div class="muted" style="font-size: 12px">밀리면 값이 늦게 바뀔 뿐 빠지지는 않습니다. 다음 주기는 앞 주기가 끝난 뒤에 시작합니다(겹쳐 돌지 않음). 자동이면 포탈이 아래 중 하나를 스스로 고르고 여기에 남깁니다.</div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap"><button class="btn primary">묶음 2개를 bmc-4 로 옮기기</button><button class="btn">작업자 하나 더(5개)</button></div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag warn">인증 멈춤 12</span><div style="font-weight: 700; font-size: 14px">인증 실패로 멈춘 서버</div></div>
+      <div>미국 동부 · 애틀랜타 9대, 한국 본사 · 서울 B동 3대 — 비밀번호가 거부되어 수집을 멈췄습니다.</div>
+      <div class="muted" style="font-size: 12px">넘기기 · 다시 배정 · 작업자 재시작으로는 <b style="color: #e6edf6">다시 시도하지 않습니다</b>. 멈춤 기록이 서버를 따라 작업자로 넘어갑니다. 자격증명을 고치면 그 서버만 재개합니다.</div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap"><button class="btn">멈춘 서버 12대 보기</button><button class="btn">자격증명 고치기</button></div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag blue">넘기는 중 17 / 28</span><div style="font-weight: 700; font-size: 14px">켜는 순간 · 다시 배정할 때</div></div>
+      <div class="bar" style="height: 8px"><div style="width: 61%; height: 100%; background: #3b82f6"></div></div>
+      <div>지금 <b>폴란드 · 브로츠와프</b>(196대) → bmc-3</div>
+      <div style="overflow-x: auto"><table class="t" style="min-width: 440px"><thead><tr><th scope="col" style="width: 46%">단계</th><th scope="col" style="width: 54%">상태</th></tr></thead><tbody>
+        <tr><td>포탈이 이 묶음 수집을 멈춤</td><td><span class="tag ok">확인됨</span> 09:52:14</td></tr>
+        <tr><td>작업자 첫 주기</td><td><span class="tag blue">진행 중</span> <span class="mono">131 / 196</span></td></tr>
+        <tr><td>추이 이어짐</td><td class="muted">첫 주기 뒤 확인 · 앞선 16개 묶음은 16 / 16</td></tr>
+      </tbody></table></div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap"><button class="btn">멈춤</button><button class="btn">전부 되돌리기</button></div>
+    </div>
+  </div>
+  <div class="muted" style="font-size: 11.5px">시안의 이름 · 시각 · 수치는 전부 가짜입니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

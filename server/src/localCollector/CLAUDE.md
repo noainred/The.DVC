@@ -21,3 +21,25 @@
 - **단위 파일**: 수집 유닛은 `ReadWritePaths=@CONFIG_DIR@-collector` 하나(앱은 읽기만) · `CPUWeight=50`(다툴 때만 중앙이 먼저). 중앙 유닛은
   `-@CONFIG_DIR@-collector` 를 쓸 수 있어야 한다('-' — 없으면 무시). 두 유닛 모두 `install.sh vp_unit_render`(임시 파일 · rename · 링크 거부)로 쓴다 —
   자리표시는 렌더 함수가 채우는 것만(`@COLLECTOR_DIR@` 같은 새 자리표시를 만들지 말 것).
+- **중앙 서버 전용**(v3.91.1 — v3.91.0 결함 수정 · 회귀 `server/test/localCollectorEdge3911.test.js` · 웹 `perfCpuText.test.js` — 고른 변이 48/48 — 그중 17개는 반증 1 · 2 · 3회차가 찾은 '못 잡던 것'):
+  위로 올리는 중앙이 있는 노드(법인 엣지 — `config.agent.centralUrl` · 스크립트는 portal.env 의 `CENTRAL_URL`)에서는 **새로 넘기지 못한다**. 넘긴 vCenter 는 스냅샷에서
+  collectSource 'site' 가 되고 엣지의 중앙 전송(`agent/inventoryPush.js` · `guestDiskPush.js` · `invLivePush.js` · `fleetPush.js`)은 'site' 를 건너뛴다 — 중앙에서 그 vCenter 가
+  조용히 오래됨이 된다(반증이 실제 흐름으로 재현 — POST 0건). 판정 · 거절은 `assign.js setLocalCollectorVcenters` 한 곳(아무것도 바꾸기 전에 409 · 섞인 요청도 통째로 거절).
+  **되돌리기만 담긴 요청은 통과**시킨다(부분 되돌리기 포함) — v3.91.0 으로 엣지에서 이미 넘긴 것을 화면에서 풀 수 있어야 한다. 설정 폴더가 없으면 무엇을 넘겼는지 모르므로
+  '되돌리기만 됩니다' 라고 하지 않고 `EDGE_REVERT_NO_DIR`(vCenter 등록·관리에서 수집 방식을 바꾸라)로 답한다. 화면의 체크 잠금은 `perfCpuText.js canToggleAssign` 하나(카드에 다시 쓰지 말 것).
+  사유 글 · 상태 응답에 중앙 주소를 싣지 않는다. 스크립트가 못 보는 것: systemd drop-in `Environment=` 로 준 CENTRAL_URL(서버 가드는 본다) · 옛 꾸러미(v3.91.0)의 스크립트.
+- **설치 스크립트는 `set -euo pipefail` 이다 — 값 읽기가 스크립트를 끝내지 않게**(v3.91.1 · 반증 1회차 재현): `envget` 은 키 줄이 없으면 빈 값으로 **성공**해야 한다.
+  v3.91.0 은 `X="$(envget KEY 파일)"` 의 grep 1 이 대입을 실패시켜, portal.env 에 PORT · CENTRAL_TOKEN · SECRETS_KEY · WAN_TLS_CA_FILE 줄이 모두 있지 않으면 `enable` 이
+  **메시지 없이 exit 1** 이었다(대부분의 설치에서 켜지지 않았다 — v3.91 때 스크립트를 실제로 돌려 보지 않았다). `status` 의 curl 실패(7 · 28)도 같은 꼴로 '넘긴 vCenter' 전에 끝났다.
+  스크립트의 함수는 시험이 떼어 같은 옵션으로 실제로 돌리고(root · systemd 없이), **`enable` 본문은 통째로 실행**한다(systemd 경로만 임시 폴더로 · systemctl 스텁 — root 일 때만 돌고
+  CI 는 건너뛴다. 릴리스 전 검증은 root 로 돈다). `envget` 은 줄 머리 · 등호 앞뒤 공백도 읽는다(`CENTRAL_URL = …` 꼴의 엣지를 중앙으로 보지 않게 — 넓게 읽는 쪽이 안전하다). `enable` 의 엣지 거절은 CENTRAL_TOKEN 생성 · 폴더 생성 ·
+  포탈 재시작보다 **먼저**다(엣지 portal.env 의 CENTRAL_TOKEN 은 보내는 토큰 순서 `AGENT_CENTRAL_TOKEN || CENTRAL_TOKEN || EDGE_TOKEN` 에서 EDGE_TOKEN 을 가린다 — 반증이 실제 config 로 확인).
+  `status` · `disable` 은 엣지에서도 되고 `edge_note` 가 되돌리는 길을 말한다(disable 이 거절할 때도 안내가 먼저).
+- **생존 확인은 인증 전 경로로**(v3.91.1 · 반증 2회차 재현): `probeLocalCollector` 와 스크립트 `status` 는 `/api/auth/config`(로그인 화면이 쓰는 경로)를 부른다. v3.91.0 은 `/api/health` 였는데
+  그 경로는 로그인 뒤 라우트라(index.js `app.use('/api', authMiddleware, …)`) 인증이 켜진 설치에서는 살아 있는 수집 프로세스가 늘 401 → 화면 '응답 없음' 이었다
+  (v3.91 확인을 인증을 끈 구성에서만 했다). 200 이고 포탈의 응답 모양(`authEnabled` 불리언)일 때만 응답함 — 버전 · 수집 수는 그 응답에 없으니 **지어내지 않는다**
+  (머리 줄 '응답함' 만 · 수집 수는 이 포탈이 받은 것). 시험은 실제 로그인 전 라우터에 대고 본다. 인증 전 경로를 고르는 이유로 `/api/health` 를 인증 없이 여는 쪽으로 바꾸지 말 것.
+- **남은 것(정직 기록 — 이 기능은 다음 단계의 내장 수집 작업자로 대체한다 · `docs/design/multi-process/`)**: 실제 중앙 ↔ 수집 프로세스 사이의 인벤토리 push 수락을 운영 구성(인증 켜짐 ·
+  실제 vCenter)에서 끝까지 확인하지 못했다 · 수집 프로세스는 포탈 전체를 한 벌 더 띄우는 것이라 자기 설정 폴더에 `initial-admin-password.txt` 를 만들고 127.0.0.1 에 전체 포탈을 연다(보안 검토 안 함) ·
+  실 systemd 의 EnvironmentFile 해석(`KEY = 값` · CRLF)은 추정이다 · 생존 확인은 '포탈의 응답 모양' 만 본다(수집 portal.env 의 PORT 를 손으로 중앙 포트로 바꾸면 거짓 '응답함' ·
+  요청 제한 429 · 그 경로의 500 은 '응답 없음') · 수집 파일이 손상일 때 엣지 안내는 '넘긴 목록에 없는' 이라고 말한다(바로 아래에 손상 사유가 따로 보인다) · 엣지 판정 함수가 이 저장소에 12벌이다(`isEdgeNode` 류 — 하나로 모으는 것은 별건).
