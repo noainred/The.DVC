@@ -41,7 +41,7 @@ export default function PwRun({ status, go, openOp, onOpened }) {
                 <td style={{ overflowWrap: 'anywhere' }}><b>{o.campaign}</b>{o.title ? ` · ${o.title}` : ''}{o.scope === 'folder' ? <span className="muted"> · 폴더</span> : null}</td>
                 <td>{status.labels.kind[o.kind] || (o.kind === 'os' ? '서버 OS' : o.kind)}</td>
                 <td><Badge tone={OP_STATUS[o.running ? 'running' : o.status]?.[1]}>{OP_STATUS[o.running ? 'running' : o.status]?.[0] || o.status}</Badge></td>
-                <td>{waveName(o.wave, 99)}</td>
+                <td>{waveName(o.wave, o.lastWave ?? 99)}</td>
                 <td data-sort={o.summary.by.changed}>{o.summary.by.changed} / {o.summary.total}</td>
                 <td data-sort={o.summary.attention} style={{ color: o.summary.attention ? 'var(--red)' : undefined }}>{o.summary.attention}</td>
                 <td data-sort={o.summary.by.pending}>{o.summary.by.pending}</td>
@@ -97,7 +97,7 @@ function OpPanel({ id, status }) {
   useEffect(() => {
     if (!canWave) { setPreview(null); return undefined; }
     let live = true;
-    fetchJson(`/admin/pwrotate/ops/${id}/wave-preview`, corpsKey ? { corps: corpsKey } : {}).then((r) => { if (live) setPreview(r); }).catch(() => { if (live) setPreview(null); });
+    fetchJson(`/admin/pwrotate/ops/${id}/wave-preview`, corpsKey ? { corps: corpsKey } : {}).then((r) => { if (live) setPreview(r); }).catch((e) => { if (live) setPreview({ error: e.message || '다음 단계를 계산하지 못했습니다' }); });
     return () => { live = false; };
   }, [id, canWave, corpsKey, op?.updatedAt]);
 
@@ -210,7 +210,7 @@ function OpPanel({ id, status }) {
 
               <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <b>{op.wave < 0 ? '④ 시험 변경' : '⑤ 다음 단계'}</b>
-                {!canWave ? <Note>새 값을 만든 뒤에 시작할 수 있습니다.</Note> : !preview ? <Note>다음 단계를 계산하는 중…</Note> : (
+                {!canWave ? <Note>새 값을 만든 뒤에 시작할 수 있습니다.</Note> : !preview ? <Note>다음 단계를 계산하는 중…</Note> : preview.error ? <div className="error-box">{preview.error}</div> : (
                   <>
                     <Note>
                       다음: <b>{waveName(preview.wave, preview.lastWave, op.settings.waves)}</b> — <b>{preview.count}대</b>{preview.resume ? '(멈췄던 단계 이어서)' : ''}.

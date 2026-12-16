@@ -27,7 +27,7 @@ function RevealModal({ row, status, onClose }) {
   const timer = useRef(null);
   useEffect(() => {
     let live = true;
-    fetchJson('/admin/pwrotate/ledger/history', { key: row.key, account: row.account }).then((r) => { if (live) setHist(r.rows || []); }).catch(() => { if (live) setHist([]); });
+    fetchJson('/admin/pwrotate/ledger/history', { key: row.key, account: row.account }).then((r) => { if (live) setHist(r.rows || []); }).catch((e) => { if (live) setHist({ error: e.message || '이력을 읽지 못했습니다' }); });
     return () => { live = false; clearTimeout(timer.current); };
   }, [row.key, row.account]);
   // 열어 둔 값은 정해진 시간 뒤 화면에서 지운다(자리 비움 · 어깨 너머 보기 대비). 1초마다 남은 시간을 줄인다.
@@ -64,7 +64,7 @@ function RevealModal({ row, status, onClose }) {
         ) : null}
         <div>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>이력(값 없음)</div>
-          {hist == null ? <div className="muted">읽는 중…</div> : !hist.length ? <div className="muted">이력이 없습니다.</div> : (
+          {hist == null ? <div className="muted">읽는 중…</div> : hist.error ? <div className="error-box">{hist.error}</div> : !hist.length ? <div className="muted">이력이 없습니다.</div> : (
             <STable minWidth={420} limit={100}>
               <thead><tr><th>시각</th><th>일</th><th>누가</th><th>회차</th></tr></thead>
               <tbody>{hist.map((h) => <tr key={h.id}><td data-sort={h.ts}>{fmtTs(h.ts)}</td><td>{HIST_EVENT[h.event] || h.event}</td><td>{h.by || '—'}</td><td style={{ overflowWrap: 'anywhere' }}>{h.opId || '—'}</td></tr>)}</tbody>
