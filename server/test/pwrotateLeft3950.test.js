@@ -63,7 +63,7 @@ test('게스트 공용 계정 — 그 vCenter 에서 그 계정을 쓰는 VM 이
   const NEW = 'New#Guest-Value1';
   const vms = [vm('vcA', 1), vm('vcA', 2), vm('vcA', 3, { powerState: 'POWERED_OFF' }), vm('vcA', 4, { guestOS: 'Microsoft Windows Server 2022' }),
     vm('vcA', 5, { template: true }), vm('vcA', 6, { name: 'vCLS-11' }), vm('vcA', 7),                // 7 은 VM 별 다른 계정
-    vm('vcB', 1), vm('vcB', 2), vm('vcC', 1)];
+    vm('vcB', 1), vm('vcB', 2), vm('vcC', 1), vm('vcE', 1)];
   const central = { vcenters: {
     vcA: { username: 'Root', password: 'old', winUsername: 'Administrator', winPassword: 'old',
       vms: { 'vcA:vm-1': { username: 'root', password: NEW }, 'vcA:vm-2': { username: 'root', password: '', passwordless: true }, 'vcA:vm-7': { username: 'svc', password: 'x' } } },
@@ -81,7 +81,8 @@ test('게스트 공용 계정 — 그 vCenter 에서 그 계정을 쓰는 VM 이
   const keys = vms.map((v) => `vm:${v.id}`);
   const op = await mkOp('게스트 단일', rowsOf(keys));
   // vcA Linux: vm-1 · vm-2 만 검증(꺼진 vm-3 은 아님) → 낡음 · vcA Windows: vm-4 검증 → 갱신 · vcB: 한 대만 → 낡음 · vcC(엣지 배포 사본): 전부 → 갱신
-  for (const k of ['vm:vcA:vm-1', 'vm:vcA:vm-2', 'vm:vcB:vm-1', 'vm:vcC:vm-1']) await verifyInLedger(op, '게스트 단일', k, 'root', NEW);
+  // vcE: 계정 이름만 있고 저장 비밀번호가 없다 — 전부 검증됐어도 없던 저장 값을 만들지 않는다
+  for (const k of ['vm:vcA:vm-1', 'vm:vcA:vm-2', 'vm:vcB:vm-1', 'vm:vcC:vm-1', 'vm:vcE:vm-1']) await verifyInLedger(op, '게스트 단일', k, 'root', NEW);
   await verifyInLedger(op, '게스트 단일', 'vm:vcA:vm-4', 'Administrator', NEW);
   let r = await C.syncSharedForOp(op.id, { by: 'alice', _deps: deps() });
   assert.deepEqual(r.guestShared, { updated: 2, stale: 2, failed: 0 });

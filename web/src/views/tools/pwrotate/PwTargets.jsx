@@ -80,7 +80,7 @@ export default function PwTargets({ status, onNew }) {
           <ActMsg msg={act.msg} />
         </div>
         <STable minWidth={1140} limit={SHOW_LIMIT}>
-          <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>통로</th><th>AD</th><th title={ALT_HELP}>다른 경로</th><th>실행 위치</th><th>비밀번호 상태</th><th>마지막 변경</th><th data-nosort="">종류 지정</th></tr></thead>
+          <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>통로</th><th>AD</th><th>실행 위치</th><th>비밀번호 상태</th><th title={ALT_HELP}>다른 경로</th><th>마지막 변경</th><th data-nosort="">종류 지정</th></tr></thead>
           <tbody>
             {facets.shown.map((r) => {
               const st = rowStatus(r, labels.state);
@@ -88,11 +88,11 @@ export default function PwTargets({ status, onNew }) {
                 <tr key={r.key}>
                   <td><input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /></td>
                   <td style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}</td>
-                  <td style={{ maxWidth: 240, overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
+                  <td style={{ maxWidth: 190, overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
                   <td>{AD_LABEL[r.ad] || '모름'}{r.adDc ? ' · DC' : ''}{r.laps ? ' · LAPS' : ''}</td>
-                  <td data-sort={r.alt || ''}>{r.alt ? <Badge tone={altTone(r.alt)}>{ALT_LABEL[r.alt] || r.alt}</Badge> : '—'}</td>
                   <td>{execLabel(r.exec)}</td>
                   <td data-sort={st.k}><Badge tone={st.tone}>{st.label}</Badge></td>
+                  <td data-sort={r.alt || ''}>{r.alt ? <Badge tone={altTone(r.alt)}>{ALT_LABEL[r.alt] || r.alt}</Badge> : '—'}</td>
                   <td data-sort={r.ledger?.changedAt ?? ''}>{fmtTs(r.ledger?.changedAt)}</td>
                   <td>{/unknown$/.test(r.kind) ? (
                     <span style={rowStyle}>
