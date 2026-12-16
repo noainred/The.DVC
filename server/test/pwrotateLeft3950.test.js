@@ -413,7 +413,7 @@ test('반증 C7 — 전부 검증된 큰 vCenter 의 판정이 타이머를 굶�
     gpu: { gpuGuestSettingsLoadError: () => null, loadGpuGuestSettings: () => ({ vcenters: { vcBig: { username: 'root', password: 'old' } } }), saveGpuGuestSettings: (p) => { saved.push(p); } } } });
   const ms = Date.now() - t0; clearInterval(iv);
   assert.equal(r.guestShared.updated, 1); assert.equal(saved.length, 1);
-  assert.ok(ms < 40 || ticks >= 1, `판정 ${ms}ms 동안 타이머 ${ticks}회`);
+  assert.ok(ticks >= Math.floor(ms / 100), `판정 ${ms}ms 동안 타이머 ${ticks}회 — 걸린 시간에 견줘 타이머가 돌아야 한다(비율)`);
   await R.closeOp(op.id, { cancel: true });
 });
 
