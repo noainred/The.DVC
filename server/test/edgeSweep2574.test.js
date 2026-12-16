@@ -182,6 +182,7 @@ describe('IMP-06 — push/pull 진입 함수를 실제로 호출한다(v2.566 TD
     'agent/veeamConfigPull.js::pullVeeamConfigNow', 'veeam/push.js::pushVeeamNow', // v2.751 — 호출 테스트는 veeam2751.test.js(실제 centralRouter)
     'agent/invLivePush.js::pushInvLiveNow', // v3.86 인벤토리 보관 실시간 칸 — 호출 테스트는 invArchive.test.js ⑩(실제 centralRouter · 가짜 중앙 주소)
     'agent/osScanConfigPull.js::pullOsScanConfigNow', 'agent/osScanPush.js::pushOsScanNow', // v3.73 실제 OS 5단계 — 호출 테스트는 realOs373edge.test.js(실제 centralRouter · 가짜 중앙)
+    'agent/pwrotateWorker.js::runPwRotateWorkerOnce', // v3.92 — 호출 테스트는 pwrotate3920.test.js(실제 centralRouter 계약 · 워커 직접 호출)
     'cvp/push.js::pushCvpNow', 'isidu/push.js::pushIsiduNow', 'pdu/push.js::pushPduNow', 'sanswitch/perfPush.js::pushPerfNow', 'sanswitch/push.js::pushSanSwitchNow', 'storage/push.js::pushStorageNow',
   ];
   test('★ 진입 함수 목록은 열거된 기대 목록과 같다(새 push/pull 을 만들면 여기에 더하고 호출 테스트를 함께 쓴다)', () => {

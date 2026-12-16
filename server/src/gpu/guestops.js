@@ -851,4 +851,60 @@ export async function addGuestUser(c, vmMoref, creds, { username, password, sudo
   return runGuestScript(c, vmMoref, creds, lines.join('\n') + '\n', { isWindows: false, dlHosts, timeoutMs, files: [{ path: pwPath, content: `${u}:${password}\n`, perm: 0o600 }] });
 }
 
+/*
+ * v3.92 — 관리자 비밀번호 일괄 변경(pwrotate/chGuest.js)이 쓰는 저수준 조각. runGuestScript 를 그대로 쓸 수 없는 이유:
+ *   스크립트가 **로그인 계정 자신의 비밀번호**를 바꾸면, 그 뒤의 진행 확인 · 출력 회수 · 파일 삭제가 옛 계정으로 나가 전부 거부된다
+ *   (게스트 작업은 호출마다 계정 · 비밀번호로 인증한다). 그래서 시작 · 진행 확인 · 회수 · 삭제를 나눠, 호출부가 단계마다 어느 값으로
+ *   인증할지 고르게 한다. 게스트 계정 거부는 전부 `guestAuth` 표지가 붙은 오류다(isGuestLoginFault).
+ */
+/* 인증만 확인하는 것은 위 validateGuestCreds(4회차 R3-B) 하나를 쓴다 — 사본을 두지 않는다. */
+/** 파일(들)과 스크립트를 올리고 시작만 한다. 반환 { pid, scriptPath, outFile, errFile, uploaded[] } — 회수 · 삭제는 호출부가 한다. */
+export async function startGuestScript(c, vmMoref, creds, scriptText, { isWindows = false, dlHosts = [], files = [] } = {}) {
+  const { processManager, fileManager } = await guestManagers(c);
+  const auth = authXml(creds);
+  const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`;
+  const ts = tmpId();
+  const dir = isWindows ? 'C:\\Windows\\Temp\\' : '/tmp/';
+  const scriptPath = `${dir}portal-pwr-${ts}${isWindows ? '.bat' : '.sh'}`;
+  const outFile = `${dir}portal-pwr-${ts}.out`;
+  const errFile = `${dir}portal-pwr-${ts}.err`;
+  const uploaded = [];
+  const fail = (msg, w) => { const e = new Error(msg); if (w?.authFailed) { e.authFailed = true; e.guestAuth = true; } e.uploaded = uploaded; return e; };
+  for (const f of files) { uploaded.push(f.path); const w = await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts }); if (!w.ok) throw fail(`파일 업로드 실패: ${w.error}`, w); }
+  uploaded.push(scriptPath);
+  const ws = await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts });
+  if (!ws.ok) throw fail(`스크립트 업로드 실패: ${ws.error}`, ws);
+  const prog = isWindows
+    ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/c "${scriptPath}" 1>"${outFile}" 2>"${errFile}"` }
+    : { path: '/bin/sh', args: `-c "sh ${scriptPath} 1>${outFile} 2>${errFile}"` };
+  uploaded.push(outFile, errFile);
+  const startXml = await c.callRaw(`<StartProgramInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}` +
+    `<spec xsi:type="GuestProgramSpec"><programPath>${esc(prog.path)}</programPath><arguments>${esc(prog.args)}</arguments></spec></StartProgramInGuest>`)
+    .catch((e) => { const t = tagGuestAuth(e, e); t.uploaded = uploaded; throw t; });
+  const pid = /<returnval>(\d+)<\/returnval>/.exec(startXml)?.[1];
+  if (!pid) throw fail(`StartProgramInGuest 실패: ${cleanGuestError(/<faultstring>([^<]*)<\/faultstring>/.exec(startXml)?.[1] || startXml.slice(0, 160))}`);
+  return { pid, scriptPath, outFile, errFile, uploaded };
+}
+/** 시작한 프로세스가 끝났는가. { ended, exitCode } — 게스트 계정 거부는 guestAuth 오류(호출부가 '비밀번호가 바뀌었다' 는 신호로 쓴다). */
+export async function guestProcessState(c, vmMoref, creds, pid) {
+  const { processManager } = await guestManagers(c);
+  const xml = await c.callRaw(`<ListProcessesInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this><vm type="VirtualMachine">${vmMoref}</vm>${authXml(creds)}<pids>${Number(pid)}</pids></ListProcessesInGuest>`)
+    .catch((e) => { throw tagGuestAuth(e, e); });
+  if (!/<endTime>/.test(xml)) return { ended: false, exitCode: null };
+  const ec = /<exitCode>(-?\d+)<\/exitCode>/.exec(xml);
+  return { ended: true, exitCode: ec ? Number(ec[1]) : null };
+}
+/** 게스트 파일 하나를 글로 읽는다. { text, error }. */
+export async function readGuestText(c, vmMoref, creds, guestPath, { dlHosts = [], timeoutMs = 8000 } = {}) {
+  const { fileManager } = await guestManagers(c);
+  return readGuestFile(c, fileManager, `<vm type="VirtualMachine">${vmMoref}</vm>`, authXml(creds), guestPath, timeoutMs, dlHosts, `${vmMoref}.pwr`);
+}
+/** 게스트 파일들을 지운다(실패는 삼킨다 — 없는 파일 · 이미 지운 파일). */
+export async function deleteGuestFiles(c, vmMoref, creds, paths = []) {
+  const { fileManager } = await guestManagers(c);
+  const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`; const auth = authXml(creds);
+  // 정리는 공용 cleanupGuest 로(차례로 · 계정 거부면 나머지를 보내지 않는다 · 세션이 로그아웃 전에 끝낸다 — 3회차 R3-1 · 4회차 R3-A)
+  await cleanupGuest(c, paths.map((p) => delFileXml(fileManager, vmRef, auth, p)));
+}
+
 export { VimSoapClient };

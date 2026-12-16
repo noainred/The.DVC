@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-15T07:04:51.635Z",
-  "count": 137,
+  "generatedAt": "2026-12-16T02:51:44.493Z",
+  "count": 138,
   "tools": [
     {
       "k": "service-hub",
@@ -356,6 +356,14 @@
     },
     {
       "k": "credentials",
+      "adminOnly": true,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "pwrotate",
       "adminOnly": true,
       "perm": null,
       "external": null,

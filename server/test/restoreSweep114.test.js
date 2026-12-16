@@ -104,6 +104,7 @@ const MERGE = {
 /** ⓑ 제외 — 복원하지 않는다(RESTORE_EXCLUDE) · 백업에 담지도 않는다(DATA_FILE_NAMES). */
 const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareos-dr-runs.json', 'ssh-access-state.json', 'emergency-stop.json', 'security-session.trusted.json',
   'scan-journal.json',   // 114회차 F2
+  'pwrotate-settings.json',   // v3.92 — 2인 승인 · 시도 예산(본인 OTP 로만 바꾸는 값)
   'central-inventory.json', 'central-agent-config.json', 'ipam-scan-history.json', 'ipam-scan-results.json'];
 /** ⓒ 그대로 — 백업 판본을 그대로 써도 지금보다 약해지지 않고 실행이 꼬이지 않는다(까닭마다 묶음). */
 const ASIS = {

@@ -1,0 +1,504 @@
+/**
+ * pwrotate/runner.js — 회차 실행기(중앙). 사전 점검 → 새 값 계획(원장 선기록) → 시험 → 단계 확대 → 검증 · 재검증.
+ *
+ * 되돌리면 안 되는 규칙(설계 §4-1 · 안정성 장치)
+ *  · **원장 먼저**: 새 값은 계획 때 원장에 '변경 예정' 으로 봉인해 두고, 변경을 보내기 직전에 '보냄' 으로 표시한다. 결과를 못 받은 서버는 '변경 보냄 · 결과 모름' 으로
+ *    남고, 이어 하기는 **다시 보내지 않고 검증부터** 한다(이중 변경 금지 — 10번).
+ *  · **자동 재시도 없음**. 실패한 서버를 다시 넣는 것은 사람이 고른다(retryTargets). 시도 예산은 ops.pickTries 가 적용한다(12번).
+ *  · 단계 확대는 앞 단계가 **전부 끝 상태**일 때만. 확인이 필요한 서버가 남아 있으면 사람이 확인했다고 밝혀야 넘어간다(2번).
+ *  · 마지막(전체) 단계는 회차를 만들 때의 설정대로 **다른 사람의 승인**이 있어야 한다(7번 — 요청자 ≠ 승인자 · 승인은 그때 본 대상 목록에 묶인다).
+ *  · 차단기가 서면 새 묶음을 보내지 않는다(11번). 이미 보낸 묶음은 끝까지 받는다.
+ *  · 법인 엣지가 묶음을 가져가지 않으면 그 법인은 거기서 멈춘다(보내지 않았으므로 미변경) — 다른 법인은 계속한다.
+ *  · 값(비밀번호)은 반환값 · 로그 · 감사에 싣지 않는다.
+ */
+import { pwDb, jparse } from './db.js';
+import { opRow, setOp, openCandidates, buildTargetInput, pickWave, approvalDigest, opError, APPROVAL_TTL_MS } from './ops.js';
+import { runBatch } from './exec.js';
+import { runTarget } from './engine.js';
+import { sanitizeResults } from './sanitize.js';
+import { enqueueEdgeJob } from './edgeOps.js';
+import { planPasswords, ISSUE_TEXT } from './policy.js';
+import { breakerVerdict, ATTENTION, TERMINAL } from './classify.js';
+import { inWindow, tzOfCorp } from './settings.js';
+import { syncStored } from './credsync.js';
+import * as L from './ledger.js';
+import { poolRun } from '../util/pool.js';
+import { pushAll } from '../util/pushAll.js';
+
+const now = () => Date.now();
+const _runs = new Map();   // opId → { stop, note, mode }
+let _recovered = null;
+const GROUP_PARALLEL = 6;
+
+/** 재시작 뒤 정리(한 번) — '진행 중' 으로 남은 것을 사실에 맞게 돌린다. 변경을 보냈던 서버는 '변경 보냄', 아니면 '대기'. */
+export function recover() {
+  if (!_recovered) _recovered = (async () => {
+    const db = await pwDb();
+    db.tx(() => {
+      for (const t of db.all("SELECT op_id, key FROM op_targets WHERE state = 'running'")) {
+        // 원장이 '보냄' 이거나, 이 회차가 이 서버에 값을 보낸 이력이 있으면(검증까지 끝나 원장은 이미 승격됐는데 대상 행만 못 고친 채 죽은 경우 — 반증 D6) '변경 보냄'.
+        const sent = db.get("SELECT 1 AS x FROM ledger WHERE key = ? AND plan_op = ? AND phase = 'sent' LIMIT 1", t.key, t.op_id)
+          || db.get("SELECT 1 AS x FROM ledger_hist WHERE key = ? AND op_id = ? AND event = 'sent' LIMIT 1", t.key, t.op_id);
+        db.run('UPDATE op_targets SET state = ?, reason = ?, done_at = ? WHERE op_id = ? AND key = ?', sent ? 'sent' : 'pending', sent ? 'internal' : '', sent ? now() : null, t.op_id, t.key);
+      }
+      db.run("UPDATE ops SET status = 'paused', note = ?, updated_at = ? WHERE status = 'running'", '포탈이 다시 시작되어 멈췄습니다 — 이어 하기를 누르면 보낸 서버는 검증부터 합니다', now());
+    });
+  })().catch((e) => { _recovered = null; throw e; });
+  return _recovered;
+}
+
+export const isRunning = (opId) => _runs.has(opId);
+export function stopOp(opId) { const r = _runs.get(opId); if (r) { r.stop = true; r.note = r.note || '사람이 멈췄습니다 — 보낸 묶음은 끝까지 받습니다'; } return !!r; }
+
+const lightRow = (t) => { const ref = jparse(t.ref, {}); return { key: t.key, vcenterId: ref.vcenterId, family: ref.family }; };
+
+/* ── 결과 반영 ──────────────────────────────────────────────────────────── */
+
+async function saveSurvey(db, op, t, sv, state, reason) {
+  if (!sv) return;
+  const ref = jparse(t.ref, {});
+  const allLocal = sv.accounts.length ? 1 : (sv.skippedAccounts.length ? 0 : null);
+  db.run(`INSERT INTO survey (key, ts, corp, kind, name, ip, family, login, account, escalation, cls, is_local, is_dc, is_admin, builtin_admin, accounts, reason, op_id, combo)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(key) DO UPDATE SET ts=excluded.ts, corp=excluded.corp, kind=excluded.kind, name=excluded.name, ip=excluded.ip, family=excluded.family, login=excluded.login, account=excluded.account,
+            escalation=excluded.escalation, cls=excluded.cls, is_local=excluded.is_local, is_dc=excluded.is_dc, is_admin=excluded.is_admin, builtin_admin=excluded.builtin_admin, accounts=excluded.accounts, reason=excluded.reason, op_id=excluded.op_id, combo=excluded.combo`,
+    t.key, now(), t.corp, t.kind, t.name, t.ip, sv.family || ref.family || null, sv.login, sv.account || null, sv.escalation, state === 'mismatch' ? 'no-login' : sv.cls,
+    allLocal, sv.isDc == null ? null : (sv.isDc ? 1 : 0), sv.isAdmin == null ? null : (sv.isAdmin ? 1 : 0), sv.builtinAdmin || null,
+    JSON.stringify({ isLocal: sv.isLocal, change: sv.accounts, skipped: sv.skippedAccounts, uses: sv.uses, domain: sv.domain }), reason || '', op.id, null);
+}
+
+async function applyPrecheck(op, t, res) {
+  const db = await pwDb();
+  if (res.attempts.length) await L.recordAttempts(op.id, res.attempts.map((a) => ({ key: t.key, ...a })));
+  const sv = res.survey;
+  const combo = sv?.login === 'ok' && sv.account && sv.fp ? { a: sv.account, fp: sv.fp, ...(sv.rootFp ? { rfp: sv.rootFp } : {}) } : (op.kind === 'esxi' && res.state === 'pending' ? { a: op.cfg.accounts.device, fp: '' } : null);
+  db.tx(() => {
+    db.run('UPDATE op_targets SET pre_state = ?, pre_reason = ?, pre_at = ?, login_account = ?, escalation = ?, accounts = ?, combo = ?, ms = ? WHERE op_id = ? AND key = ?',
+      res.state, res.reason || '', now(), sv?.account || (op.kind === 'esxi' ? op.cfg.accounts.device : null), sv?.escalation || null,
+      JSON.stringify(sv?.accounts || []), combo ? JSON.stringify(combo) : null, res.ms, op.id, t.key);
+  });
+  await saveSurvey(db, op, t, sv || (res.state !== 'pending' ? { login: res.state === 'mismatch' ? 'reject' : 'unknown', family: null, account: '', escalation: null, cls: 'unknown', isAdmin: null, isDc: null, builtinAdmin: '', isLocal: {}, uses: {}, accounts: [], skippedAccounts: [], domain: null } : null), res.state, res.reason);
+}
+
+async function applyChange(op, t, input, res, { edge }) {
+  const db = await pwDb();
+  if (res.attempts.length) await L.recordAttempts(op.id, res.attempts.map((a) => ({ key: t.key, ...a })));
+  const planned = (await L.plannedAccounts(op.id, t.key)).map((r) => r.account);
+  const fpValue = input._fpValue || new Map();
+  const notes = [];
+  const light = lightRow(t);
+  const untouched = ['unreachable', 'mismatch', 'excluded'].includes(res.state) || (res.state === 'failed' && !res.accounts.length);
+  if (untouched) {
+    for (const a of planned) await L.unmarkSent(op.id, t.key, a);
+  } else {
+    const seen = new Set();
+    for (const a of res.accounts) {
+      seen.add(a.account);
+      const oldValue = a.oldFp ? (fpValue.get(a.oldFp) ?? null) : null;
+      if (a.state === 'changed') {
+        const c = await L.commitVerified(op.id, op.campaign, t.key, a.account, { oldValue });
+        if (!c.ok) { notes.push(`${a.account}: 원장 반영 실패`); continue; }
+        if (op.cfg.settings.credSync !== false) {
+          const nv = await L.currentValue(t.key, a.account);
+          if (nv.ok) { const s = await syncStored(light, a.account, nv.value); for (const f of s.failed) notes.push(`저장 계정 갱신 실패(${f.where})`); for (const u of s.updated) notes.push(`저장 계정 갱신(${u})`); for (const k of s.skipped || []) notes.push(`저장 계정 갱신 안 함(${k.where} — ${k.reason})`); }
+        }
+      } else if (a.state === 'check') await L.markCheck(op.id, t.key, a.account, { oldValue });
+      else if (a.state === 'verify-pending') await L.markCheck(op.id, t.key, a.account, { oldValue, event: 'verify-pending' });
+      else if (a.state === 'reverted') { await L.unmarkSent(op.id, t.key, a.account); await L.dropPlan(op.id, t.key, a.account, 'reverted'); }
+      else await L.unmarkSent(op.id, t.key, a.account);                         // failed · pending — 바뀌지 않음
+    }
+    const keep = res.state === 'sent' ? (res.sentAccounts.length ? new Set(res.sentAccounts) : (edge ? null : new Set())) : new Set();
+    for (const a of planned) if (!seen.has(a) && keep && !keep.has(a)) await L.unmarkSent(op.id, t.key, a);
+  }
+  db.run('UPDATE op_targets SET state = ?, reason = ?, detail = ?, accounts = ?, done_at = ?, ms = ? WHERE op_id = ? AND key = ?',
+    res.state, res.reason || '', notes.join(' · ').slice(0, 300), JSON.stringify(res.accounts.length ? res.accounts.map((a) => ({ account: a.account, state: a.state, reason: a.reason })) : jparse(t.accounts, [])), now(), res.ms, op.id, t.key);
+  if (res.survey) await saveSurvey(db, op, t, res.survey, res.state, res.reason);
+}
+
+async function applyVerify(op, t, res, { re = false } = {}) {
+  const db = await pwDb();
+  if (re) {
+    // 재검증(9번) — 원장의 현재 값으로 다시 들어가 본다. 거부가 분명하면 '확인 필요'(누군가 · 무언가 값을 덮어썼다). 원장은 건드리지 않는다.
+    if (res.state === 'check') db.run("UPDATE op_targets SET state = 'check', reason = 'verify-reject', detail = ? WHERE op_id = ? AND key = ? AND state = 'changed'", '재검증에서 원장 값이 거부됨 — 변경 뒤 값이 다시 바뀌었을 수 있습니다', op.id, t.key);
+    else if (res.state === 'changed') db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', `재검증 통과 ${new Date().toISOString().slice(0, 16)}Z`, op.id, t.key);
+    return;
+  }
+  const light = lightRow(t);
+  for (const a of res.accounts) {
+    if (a.state === 'changed') {
+      const c = await L.commitVerified(op.id, op.campaign, t.key, a.account, {});
+      if (c.ok && op.cfg.settings.credSync !== false) { const nv = await L.currentValue(t.key, a.account); if (nv.ok) await syncStored(light, a.account, nv.value); }
+    } else if (a.state === 'check') await L.markCheck(op.id, t.key, a.account, {});
+  }
+  const left = await L.plannedAccounts(op.id, t.key);
+  const state = !left.length ? 'changed' : left.some((r) => r.phase === 'check') && res.accounts.some((a) => a.state === 'check') ? 'check' : null;
+  if (state) db.run('UPDATE op_targets SET state = ?, reason = ?, done_at = ? WHERE op_id = ? AND key = ?', state, state === 'check' ? 'verify-reject' : '', now(), op.id, t.key);
+}
+
+/* ── 묶음 실행 ──────────────────────────────────────────────────────────── */
+
+async function verifyInput(op, t, { re = false } = {}) {
+  const ref = jparse(t.ref, {});
+  const base = { key: t.key, channel: t.channel, family: ref.family, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, moref: ref.moref, esxHost: ref.esxHost };
+  const login = t.login_account || '';
+  const verify = [];
+  const valueOf = async (a) => { const p = re ? { ok: false } : await L.plannedValue(op.id, t.key, a); if (p.ok) return p.value; const c = await L.currentValue(t.key, a); return c.ok ? c.value : null; };
+  const accounts = re ? jparse(t.accounts, []).map((a) => a.account || a).filter(Boolean) : (await L.plannedAccounts(op.id, t.key)).map((r) => r.account);
+  for (const a of accounts) { const v = await valueOf(a); if (v) verify.push({ account: a, value: v, direct: a === login || ref.family === 'device' && op.kind === 'idrac' }); }
+  const viaValue = login ? await valueOf(login) : null;
+  return { ...base, verify, via: login && viaValue ? { account: login, value: viaValue } : null };
+}
+
+async function runChunk(op, mode, exec, chunk, cands, run, opts) {
+  const db = await pwDb();
+  const set = op.cfg.settings;
+  const inputs = [];
+  for (const t of chunk) {
+    if (mode === 'verify') { inputs.push({ t, input: await verifyInput(op, t, opts) }); continue; }
+    const input = await buildTargetInput(op, t, cands);
+    if (mode === 'change') {
+      input.plan = {};
+      for (const r of await L.plannedAccounts(op.id, t.key)) { const p = await L.plannedValue(op.id, t.key, r.account); if (p.ok) input.plan[r.account] = p.value; }
+      // 이 회차가 이미 검증까지 끝낸 계정(다시 돌리는 부분 변경 서버) — 엔진이 건너뛴다(D5)
+      input.done = db.all("SELECT DISTINCT account FROM ledger_hist WHERE key = ? AND op_id = ? AND event = 'verified'", t.key, op.id).map((r) => r.account).filter((a) => !(a in input.plan));
+    }
+    inputs.push({ t, input });
+  }
+  // 넣을 조합이 없는 서버(후보 소진 · 시도 상한)는 접속하지 않고 그 자리에서 판정한다
+  const direct = inputs.filter((x) => mode !== 'verify' && !x.input.tries?.length);
+  const send = inputs.filter((x) => !direct.includes(x) && (mode !== 'verify' || x.input.verify.length));
+  const results = [];
+  for (const x of direct) results.push(await runTarget({}, x.input, mode));
+  if (mode === 'change' && send.length) db.tx(() => { for (const x of send) db.run("UPDATE op_targets SET state = 'running', started_at = ? WHERE op_id = ? AND key = ?", now(), op.id, x.t.key); });
+
+  let edgeUnknown = false; let ok = true;
+  if (send.length) {
+    if (exec === 'local') {
+      const r = await runBatch({ mode, targets: send.map((x) => x.input) }, { concurrency: set.concurrency, onSent: async (key, account) => { await L.markSent(op.id, key, account); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, key); } });
+      pushAll(results, r);
+    } else {
+      const agent = exec.slice(5);
+      if (mode === 'change') for (const x of send) { for (const a of Object.keys(x.input.plan)) await L.markSent(op.id, x.t.key, a); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, x.t.key); }
+      const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, want: input.want, opts: input.opts, budgetHit: input.budgetHit, done: input.done }));
+      const secret = { targets: Object.fromEntries(send.map(({ input }) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via }])) };
+      const r = await enqueueEdgeJob(agent, mode, { targets: pub }, secret, { concurrency: set.concurrency });
+      // 엣지가 '실행하지 않았다'(시한 지남) · '실행 중 오류' 로 회신한 경우를 성공 회신과 구분한다(반증 D3 — 예전에는 전 대상이 사유 없이 '변경 보냄' 으로 남았다).
+      const edgeRefused = r.ok && r.result && r.result.ok === false;
+      const notSent = (!r.ok && r.notSent) || (edgeRefused && r.result.notStarted === true);
+      if (r.ok && !edgeRefused) pushAll(results, Array.isArray(r.result?.results) ? r.result.results : []);
+      else if (notSent) {
+        ok = false;
+        if (mode === 'change') {
+          for (const x of send) for (const a of Object.keys(x.input.plan)) await L.unmarkSent(op.id, x.t.key, a);
+          db.tx(() => { for (const x of send) db.run("UPDATE op_targets SET state = 'pending', sent_at = NULL, started_at = NULL WHERE op_id = ? AND key = ?", op.id, x.t.key); });
+        }
+        run.edgeNotes.push(edgeRefused ? '엣지가 요청 시한이 지나 시작하지 않았습니다' : r.reason);
+      } else {
+        edgeUnknown = true;
+        // 엣지가 보낸 사유 문구는 싣지 않는다(정제 밖 — 고정 문구만)
+        run.edgeNotes.push(edgeRefused ? '엣지가 실행 오류로 회신했습니다 — 바뀌었는지는 검증으로 확인하세요' : r.reason);
+      }
+    }
+  }
+  const clean = sanitizeResults(mode, results, inputs.map((x) => x.t.key));
+  for (const x of inputs) {
+    let res = clean.get(x.t.key);
+    if (!res) {
+      if (!send.includes(x) || !ok) continue;                         // 보내지 않았다
+      if (mode !== 'change') continue;                                // 점검 · 검증은 결과가 없으면 그대로 둔다(지어내지 않는다)
+      res = { key: x.t.key, state: 'sent', reason: edgeUnknown ? 'edge-unknown' : 'internal', attempts: [], ms: null, survey: null, accounts: [], sentAccounts: [] };
+    }
+    try {
+      if (mode === 'precheck') await applyPrecheck(op, x.t, res);
+      else if (mode === 'change') await applyChange(op, x.t, x.input, res, { edge: exec !== 'local' });
+      else await applyVerify(op, x.t, res, opts);
+    } catch (e) {
+      console.warn(`[pwrotate] 결과 반영 실패(${mode}): ${String(e?.code || e?.message || e).slice(0, 120)}`);
+      if (mode === 'change') db.run("UPDATE op_targets SET state = 'sent', reason = 'internal', done_at = ? WHERE op_id = ? AND key = ? AND state = 'running'", now(), op.id, x.t.key);
+    }
+  }
+  return ok;
+}
+
+async function execute(op, mode, rows, run, opts = {}) {
+  const db = await pwDb();
+  const set = op.cfg.settings;
+  const cands = mode === 'verify' ? [] : await openCandidates(op.id);
+  const groups = new Map();
+  for (const t of rows) { if (!groups.has(t.exec)) groups.set(t.exec, []); groups.get(t.exec).push(t); }
+  await poolRun([...groups.entries()], GROUP_PARALLEL, async ([exec, list]) => {
+    for (let i = 0; i < list.length; i += set.batchSize) {
+      if (run.stop) break;
+      let chunk = list.slice(i, i + set.batchSize);
+      if (mode === 'change' && set.window?.enabled) {
+        const out = chunk.filter((t) => !inWindow(set.window, tzOfCorp(set.window, t.corp)));
+        if (out.length) {
+          db.tx(() => { for (const t of out) db.run('UPDATE op_targets SET wave = -1, pilot = 0 WHERE op_id = ? AND key = ?', op.id, t.key); });   // 허용 시간 밖 — 이 단계에서 뺀다(다음 단계가 다시 고른다)
+          run.windowSkipped += out.length;
+          chunk = chunk.filter((t) => !out.includes(t));
+        }
+      }
+      if (!chunk.length) continue;
+      if (mode === 'change') {
+        // 반증 3회차(재현): 도는 중에 저장 방식이 평문으로 바뀌거나 키가 바뀌면 변경은 나가는데 원장 반영이 실패했다 — 묶음을 보내기 전에 멈춘다
+        const vs = await L.vaultOk(false);
+        if (!vs.ok) { run.stop = true; run.note = '비밀 저장소를 쓸 수 없어 멈췄습니다 — 자격증명 저장 방식과 암호화 키를 확인하세요(보내지 않은 서버는 대기로 남습니다)'; break; }
+      }
+      const ok = await runChunk(op, mode, exec, chunk, cands, run, opts);
+      if (!ok) break;                                                 // 이 법인 엣지가 가져가지 않는다 — 이 법인은 여기서 멈춘다
+      if (mode === 'change') {
+        const recent = db.all('SELECT state, reason FROM op_targets WHERE op_id = ? AND wave = ? AND done_at IS NOT NULL ORDER BY done_at', op.id, op.wave);
+        const v = breakerVerdict(recent, set.breaker);
+        if (v.trip) {
+          run.stop = true;
+          run.note = v.why === 'consecutive' ? `차단기: 연속 ${v.n}대 실패 — 멈췄습니다` : v.why === 'same-reason' ? `차단기: 같은 원인(${v.reason}) ${v.n}대 — 멈췄습니다` : v.why === 'rate' ? `차단기: 실패 ${v.n}/${v.of}대 — 멈췄습니다` : `차단기: 닿지 못함 ${v.n}/${v.of}대 — 통로 · 망을 확인하세요`;
+        }
+      }
+    }
+  });
+}
+
+function background(op, mode, fn) {
+  const run = { stop: false, note: '', mode, edgeNotes: [], windowSkipped: 0 };
+  _runs.set(op.id, run);
+  const p = (async () => {
+    let note = '';
+    try { await fn(run); note = run.note; }
+    catch (e) { note = `실행 중 오류로 멈췄습니다 — ${String(e?.expose ? e.message : (e?.code || '내부 오류')).slice(0, 160)}`; console.warn(`[pwrotate] ${mode} 실행 오류: ${String(e?.code || e?.message || e).slice(0, 160)}`); run.failed = true; }
+    finally {
+      _runs.delete(op.id);
+      const extra = [...new Set(run.edgeNotes)].slice(0, 3).join(' / ');
+      const win = run.windowSkipped ? `허용 시간 밖 ${run.windowSkipped}대는 넣지 않았습니다` : '';
+      const text = [note, extra, win].filter(Boolean).join(' · ').slice(0, 600);
+      await setOp(op.id, { status: (run.stop && note) || run.failed ? 'paused' : 'idle', note: text }).catch(() => {});
+    }
+  })();
+  p.catch(() => {});
+  return p;
+}
+
+async function ensureIdle(op) {
+  await recover();
+  if (_runs.has(op.id) || op.status === 'running') throw opError(409, '이 회차가 이미 돌고 있습니다');
+  if (op.status === 'done' || op.status === 'cancelled') throw opError(409, '닫힌 회차입니다');
+}
+
+/* ── 사전 점검 ──────────────────────────────────────────────────────────── */
+
+/** 사전 점검 시작(읽기 전용 — 서버의 아무것도 바꾸지 않는다). 기본은 아직 통과하지 못한 서버만. */
+export async function startPrecheck(opId, { keys = null, all = false } = {}) {
+  const op = await opRow(opId);
+  await ensureIdle(op);
+  const db = await pwDb();
+  let rows = db.all("SELECT * FROM op_targets WHERE op_id = ? AND state = 'pending' ORDER BY seq", op.id).filter((t) => all || t.pre_at == null || t.pre_state !== 'pending');
+  if (keys) { const k = new Set(keys.map(String)); rows = rows.filter((t) => k.has(t.key)); }
+  if (!rows.length) throw opError(400, '점검할 서버가 없습니다');
+  await setOp(op.id, { status: 'running', note: '' });
+  const done = background(op, 'precheck', async (run) => {
+    await execute(op, 'precheck', rows, run);
+    if (op.phase === 'created') await setOp(op.id, { phase: 'prechecked' });
+  });
+  return { started: rows.length, done };
+}
+
+/* ── 새 값 계획 ─────────────────────────────────────────────────────────── */
+
+/**
+ * 새 값을 만들어 원장에 '변경 예정' 으로 봉인해 둔다(전부 아니면 전무). 사전 점검을 통과한 서버만.
+ * @param {{secret?:string, seed?:string, single?:{values:Record<string,string>}}} secrets 요청에서만 오고 저장하지 않는다
+ */
+export async function makePlan(opId, secrets = {}, { by = '' } = {}) {
+  const op = await opRow(opId);
+  await ensureIdle(op);
+  if (op.phase === 'created') throw opError(409, '사전 점검을 먼저 하세요');
+  { const vs = await L.vaultOk(true); if (!vs.ok) throw Object.assign(new Error(vs.reason), { code: 'PW_VAULT', status: vs.code === 'passwords-need-encryption' ? 409 : 503, vaultCode: vs.code }); }   // 반증 3회차: 회차를 만든 뒤 저장 방식 · 키가 바뀌었으면 시작하지 않는다
+  const db = await pwDb();
+  const have = new Set(db.all('SELECT DISTINCT key FROM ledger WHERE plan_op = ?', op.id).map((r) => r.key));
+  let rows = db.all("SELECT * FROM op_targets WHERE op_id = ? AND state = 'pending' AND pre_state = 'pending' ORDER BY seq", op.id).filter((t) => !have.has(t.key));
+  if (!rows.length) throw opError(400, '새 값을 만들 서버가 없습니다(사전 점검을 통과한 서버가 없거나 이미 만들었습니다)');
+  // 다른 회차가 바꾸는 중이거나 확인이 필요한 채로 남긴 서버는 뺀다(그 값이 살아 있다 — 덮어쓰지 않는다)
+  const blocked = new Set(db.all("SELECT DISTINCT key FROM ledger WHERE plan IS NOT NULL AND plan_op != ? AND phase IN ('sent','check')", op.id).map((r) => r.key));
+  const hit = rows.filter((t) => blocked.has(t.key));
+  if (hit.length) { db.tx(() => { for (const t of hit) db.run("UPDATE op_targets SET state = 'excluded', reason = 'in-other-op' WHERE op_id = ? AND key = ?", op.id, t.key); }); rows = rows.filter((t) => !blocked.has(t.key)); }
+
+  const sec = { secret: typeof secrets.secret === 'string' ? secrets.secret : '', seed: typeof secrets.seed === 'string' ? secrets.seed : '' };
+  if (op.cfg.method === 'single') sec.single = { scope: op.cfg.singleScope, values: secrets.single?.values && typeof secrets.single.values === 'object' ? secrets.single.values : {} };
+  // 같은 회차에서 나눠 만들 때 처음 넣은 값과 같아야 한다(다르면 서버마다 규칙이 갈린다) — 풀 수 없는 지문으로만 대조
+  const material = op.cfg.method === 'compose' ? sec.secret : op.cfg.method === 'derive' ? sec.seed : op.cfg.method === 'single' ? JSON.stringify(Object.entries(sec.single.values).sort()) : '';
+  const secretFp = material ? await L.fingerprint(`${op.id}\n${material}`) : null;
+  if (op.cfg.secretFp && secretFp && op.cfg.method !== 'single' && op.cfg.secretFp !== secretFp) throw opError(400, '이 회차에서 처음 넣은 값과 다릅니다 — 같은 값을 넣어야 서버마다 같은 규칙이 됩니다');
+
+  const items = [];
+  for (const t of rows) {
+    const ref = jparse(t.ref, {});
+    for (const a of jparse(t.accounts, [])) items.push({ key: `${t.key}\n${a}`, tkey: t.key, account: a, name: ref.hostName || t.name, label: t.name || ref.hostName || '', ip: t.ip, corp: t.corp, kind: t.kind });
+  }
+  if (!items.length) throw opError(400, '바꿀 계정이 없습니다');
+  const cands = await openCandidates(op.id);
+  const r = planPasswords({ method: op.cfg.method, rule: op.cfg.rule, targets: items, secrets: sec, complexity: op.cfg.settings.complexity, candidates: cands.map((c) => c.value), opName: `${op.campaign}\n${op.id}` });
+  if (!r.ok) {
+    const byKey = new Map(items.map((i) => [i.key, i]));
+    return { ok: false, errors: r.errors || [], failures: (r.failures || []).slice(0, 200).map((f) => ({ key: byKey.get(f.key)?.tkey || '', name: byKey.get(f.key)?.name || '', account: byKey.get(f.key)?.account || '', corp: byKey.get(f.key)?.corp || '', issues: f.issues.map((c) => ISSUE_TEXT[c] || c) })), failureCount: (r.failures || []).length };
+  }
+  await L.planValues(op.id, op.campaign, items.map((i) => ({ key: i.tkey, account: i.account, value: r.values.get(i.key), name: i.label, ip: i.ip, corp: i.corp, kind: i.kind })), { by });
+  let min = Infinity; let max = 0;
+  for (const v of r.values.values()) { min = Math.min(min, v.length); max = Math.max(max, v.length); }
+  await setOp(op.id, { phase: op.phase === 'prechecked' ? 'planned' : op.phase, cfg: { ...op.cfg, secretFp: op.cfg.secretFp || secretFp, plannedAt: now() } });
+  return { ok: true, servers: rows.length, values: items.length, lengths: { min, max }, excluded: hit.length };
+}
+
+/* ── 단계 실행 ──────────────────────────────────────────────────────────── */
+
+async function eligibleRows(op) {
+  const db = await pwDb();
+  return db.all(`SELECT t.* FROM op_targets t WHERE t.op_id = ? AND t.state = 'pending' AND t.pre_state = 'pending' AND t.wave < 0
+                 AND EXISTS (SELECT 1 FROM ledger l WHERE l.key = t.key AND l.plan_op = t.op_id AND l.plan IS NOT NULL) ORDER BY t.seq`, op.id);
+}
+
+/** 다음 단계에 무엇이 들어가는지(실행하지 않는다) — 화면의 확인 · 승인 요청이 이 값을 보여 준다. */
+export async function previewWave(opId, { corps = null, keys = null } = {}) {
+  const op = await opRow(opId);
+  const db = await pwDb();
+  const lastWave = op.cfg.settings.waves.length;
+  const resume = db.all("SELECT * FROM op_targets WHERE op_id = ? AND wave >= 0 AND state = 'pending' ORDER BY seq", op.id);
+  if (resume.length) return { op, wave: op.wave, resume: true, rows: resume, lastWave, isLast: op.wave >= lastWave };
+  let wave = Math.min(op.wave + 1, lastWave);
+  const eligible = await eligibleRows(op);
+  const denomByCorp = new Map(); const assignedByCorp = new Map();
+  for (const r of db.all("SELECT corp, wave FROM op_targets WHERE op_id = ? AND pre_state = 'pending' AND state NOT IN ('excluded','skipped')", op.id)) {
+    denomByCorp.set(r.corp, (denomByCorp.get(r.corp) || 0) + 1);
+    if (r.wave >= 0) assignedByCorp.set(r.corp, (assignedByCorp.get(r.corp) || 0) + 1);
+  }
+  if (wave === 0 && keys?.length > op.cfg.pilotCount) throw opError(400, `시험 단계는 ${op.cfg.pilotCount}대까지입니다 — 고른 서버가 ${keys.length}대입니다. 줄이거나 시험 뒤 다음 단계에서 바꾸세요`);
+  const pick = (w) => pickWave(eligible, { wave: w, waves: op.cfg.settings.waves, pilotCount: op.cfg.pilotCount, denomByCorp, assignedByCorp, corps: corps?.length ? new Set(corps.map(String)) : null, keys: w === 0 && keys?.length ? new Set(keys.map(String)) : null });
+  let rows = pick(wave);
+  // 비율이 작아 넣을 서버가 0대인 단계는 건너뛴다(대상이 적은 회차 — 시험에서 이미 그 비율을 넘겼다). 마지막 단계는 건너뛰지 않는다.
+  while (!rows.length && wave > 0 && wave < lastWave) { wave += 1; rows = pick(wave); }
+  return { op, wave, resume: false, rows, lastWave, isLast: wave >= lastWave };
+}
+
+/**
+ * 단계 시작. 마지막(전체) 단계이고 2인 승인이 켜진 회차면 승인 요청만 남기고 돌아온다(needApproval).
+ * @param {{by:string, corps?:string[], keys?:string[], ackAttention?:boolean, _approved?:boolean}} o
+ */
+export async function startWave(opId, { by = '', corps = null, keys = null, ackAttention = false, _approved = false } = {}) {
+  const pv = await previewWave(opId, { corps, keys });
+  const { op, wave, rows, isLast } = pv;
+  await ensureIdle(op);
+  if (op.phase === 'created' || op.phase === 'prechecked') throw opError(409, '새 값을 먼저 만드세요(계획)');
+  { const vs = await L.vaultOk(true); if (!vs.ok) throw Object.assign(new Error(vs.reason), { code: 'PW_VAULT', status: vs.code === 'passwords-need-encryption' ? 409 : 503, vaultCode: vs.code }); }   // 반증 3회차: 회차를 만든 뒤 저장 방식 · 키가 바뀌었으면 시작하지 않는다
+  if (!rows.length) throw opError(400, '이 단계에 넣을 서버가 없습니다(사전 점검 통과 · 새 값 있음 · 대기 상태인 서버가 없습니다)');
+  const db = await pwDb();
+  if (!pv.resume && op.wave >= 0) {
+    const prev = db.all('SELECT state, pre_state FROM op_targets WHERE op_id = ? AND wave = ?', op.id, op.wave);
+    if (prev.some((r) => !TERMINAL.has(r.state))) throw opError(409, '앞 단계가 아직 끝나지 않았습니다');
+    const att = prev.filter((r) => ATTENTION.includes(r.state)).length;
+    if (att && !ackAttention) throw opError(409, `앞 단계에 확인이 필요한 서버가 ${att}대 있습니다 — 확인한 뒤 넘어가세요`, { needAck: true, attention: att });
+  }
+  if (isLast && !pv.resume && op.cfg.settings.twoPerson !== false && !_approved) {
+    const digest = approvalDigest(op, wave, rows.map((r) => r.key));
+    await setOp(op.id, { approvals: { wave, requestedBy: by, requestedAt: now(), digest, corps: corps || null, count: rows.length, ackAttention: !!ackAttention } });
+    return { needApproval: true, wave, count: rows.length };
+  }
+  db.tx(() => { for (const t of rows) db.run('UPDATE op_targets SET wave = ?, pilot = ? WHERE op_id = ? AND key = ?', wave, wave === 0 ? 1 : 0, op.id, t.key); });
+  await setOp(op.id, { status: 'running', phase: 'wave', wave, note: '', ...(isLast ? { approvals: op.approvals?.approvedBy ? op.approvals : null } : {}) });
+  const live = { ...op, wave, phase: 'wave' };
+  const set = op.cfg.settings;
+  const done = background(live, 'change', async (run) => {
+    await execute(live, 'change', rows, run);
+    if (set.reverifyHours > 0) { const cur = await opRow(op.id); await setOp(op.id, { cfg: { ...cur.cfg, reverifyAt: now() + set.reverifyHours * 3_600_000, reverifiedAt: null } }); }
+  });
+  return { started: rows.length, wave, done };
+}
+
+/** 마지막 단계 승인 — 요청자와 다른 사람이어야 하고, 승인자가 본 대상 목록이 그대로여야 한다. */
+export async function approveWave(opId, { by = '' } = {}) {
+  const op = await opRow(opId);
+  const ap = op.approvals;
+  if (!ap || ap.approvedBy) throw opError(409, '승인을 기다리는 요청이 없습니다');
+  if (now() - ap.requestedAt > APPROVAL_TTL_MS) { await setOp(op.id, { approvals: null }); throw opError(409, '승인 요청이 오래되어 지웠습니다 — 다시 요청하세요'); }
+  if (!by || String(by).toLowerCase() === String(ap.requestedBy).toLowerCase()) throw opError(403, '요청한 사람은 승인할 수 없습니다 — 다른 설정 소유자가 승인해야 합니다');
+  const pv = await previewWave(opId, { corps: ap.corps });
+  if (approvalDigest(op, pv.wave, pv.rows.map((r) => r.key)) !== ap.digest) { await setOp(op.id, { approvals: null }); throw opError(409, '요청 뒤 대상이 달라졌습니다 — 다시 요청하세요'); }
+  await setOp(op.id, { approvals: { ...ap, approvedBy: by, approvedAt: now() } });
+  return startWave(opId, { by: ap.requestedBy, corps: ap.corps, ackAttention: ap.ackAttention, _approved: true });
+}
+
+export async function cancelApproval(opId) { const op = await opRow(opId); if (op.approvals && !op.approvals.approvedBy) await setOp(op.id, { approvals: null }); return { ok: true }; }
+
+/* ── 검증 · 재검증 · 정리 ───────────────────────────────────────────────── */
+
+/** '변경 보냄 · 결과 모름' · '검증 대기' 서버를 새 값으로 확인한다(다시 보내지 않는다). */
+export async function startVerify(opId, { re = false, keys = null } = {}) {
+  const op = await opRow(opId);
+  await recover();
+  if (_runs.has(op.id) || op.status === 'running') throw opError(409, '이 회차가 이미 돌고 있습니다');
+  const db = await pwDb();
+  let rows = db.all(`SELECT * FROM op_targets WHERE op_id = ? AND state IN (${re ? "'changed'" : "'sent','verify-pending'"}) ORDER BY seq`, op.id);
+  if (keys) { const k = new Set(keys.map(String)); rows = rows.filter((t) => k.has(t.key)); }
+  if (!rows.length) throw opError(400, re ? '재검증할 서버가 없습니다' : '검증할 서버가 없습니다');
+  const closed = op.status === 'done' || op.status === 'cancelled';
+  if (!closed) await setOp(op.id, { status: 'running', note: '' });
+  const done = background(op, 'verify', async (run) => {
+    await execute(op, 'verify', rows, run, { re });
+    if (re) { const cur = await opRow(op.id); await setOp(op.id, { cfg: { ...cur.cfg, reverifiedAt: now() } }); }
+  }).then(async () => { if (closed) await setOp(op.id, { status: op.status }); });
+  return { started: rows.length, done };
+}
+
+/** 미변경으로 끝난 서버를 다시 대기로(사람이 고른다 — 자동 재시도는 없다). 불일치였던 서버는 사전 점검부터 다시. */
+export async function retryTargets(opId, keys = []) {
+  const op = await opRow(opId);
+  await ensureIdle(op);
+  const db = await pwDb();
+  const k = new Set(keys.map(String)); let n = 0;
+  db.tx(() => {
+    for (const t of db.all("SELECT key, state FROM op_targets WHERE op_id = ? AND state IN ('unreachable','failed','mismatch')", op.id)) {
+      if (!k.has(t.key)) continue;
+      if (t.state === 'mismatch') db.run("UPDATE op_targets SET state = 'pending', reason = '', wave = -1, pilot = 0, pre_state = NULL, pre_reason = NULL, pre_at = NULL, combo = NULL, done_at = NULL WHERE op_id = ? AND key = ?", op.id, t.key);
+      else db.run("UPDATE op_targets SET state = 'pending', reason = '', wave = -1, pilot = 0, done_at = NULL WHERE op_id = ? AND key = ?", op.id, t.key);
+      n += 1;
+    }
+  });
+  return { reset: n };
+}
+
+/** 사람이 서버에서 직접 확인하고 '바뀌지 않았다' 고 정리한다 — 예정 값을 거둔다(이력에는 남는다). */
+export async function resolveUnchanged(opId, key) {
+  const op = await opRow(opId);
+  if (_runs.has(op.id)) throw opError(409, '이 회차가 돌고 있습니다');
+  const db = await pwDb();
+  const t = db.get("SELECT key, state FROM op_targets WHERE op_id = ? AND key = ? AND state IN ('sent','check','verify-pending','reverted')", op.id, String(key));
+  if (!t) throw opError(404, '정리할 수 있는 상태의 서버가 아닙니다');
+  for (const r of await L.plannedAccounts(op.id, t.key)) await L.dropPlan(op.id, t.key, r.account, 'manual-unchanged');
+  db.run("UPDATE op_targets SET state = 'failed', reason = 'manual', done_at = ? WHERE op_id = ? AND key = ?", now(), op.id, t.key);
+  return { ok: true };
+}
+
+/** 회차 닫기 — 쓰지 않은 예정 값을 거두고(이력에는 남는다) 후보 값을 지운다. '변경 보냄' · '확인 필요' 로 남은 서버의 값은 원장에 그대로 둔다. */
+export async function closeOp(opId, { cancel = false } = {}) {
+  const op = await opRow(opId);
+  await recover();
+  if (_runs.has(op.id) || op.status === 'running') throw opError(409, '돌고 있는 회차는 닫을 수 없습니다 — 먼저 멈추세요');
+  if (op.status === 'done' || op.status === 'cancelled') return { ok: true };
+  const db = await pwDb();
+  for (const r of db.all("SELECT key, account FROM ledger WHERE plan_op = ? AND phase = 'planned'", op.id)) await L.dropPlan(op.id, r.key, r.account, 'closed');
+  db.run('DELETE FROM op_cands WHERE op_id = ?', op.id);
+  await setOp(op.id, { status: cancel ? 'cancelled' : 'done', finished_at: now(), approvals: null });
+  const left = db.get("SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND state IN ('sent','check','verify-pending','reverted')", op.id).n;
+  return { ok: true, attentionLeft: left };
+}
+
+/** 주기 확인(index.js 가 건다) — 재검증 시각이 된 회차를 한 번 재검증한다. 돌고 있는 회차는 건드리지 않는다. */
+export async function tick() {
+  await recover();
+  const db = await pwDb();
+  for (const o of db.all("SELECT id, cfg FROM ops WHERE status IN ('idle','done') ORDER BY created_at DESC LIMIT 50")) {
+    const cfg = jparse(o.cfg, {});
+    if (!cfg.reverifyAt || cfg.reverifiedAt || cfg.reverifyAt > now() || _runs.has(o.id)) continue;
+    try { await startVerify(o.id, { re: true }); } catch (e) { if (e?.status === 400) await setOp(o.id, { cfg: { ...cfg, reverifiedAt: now() } }); }
+    return;   // 한 번에 한 회차만
+  }
+}
+
+export function _resetRunnerForTest() { _runs.clear(); _recovered = null; }

@@ -1,0 +1,192 @@
+/**
+ * pwrotate/engine.js — **서버 한 대**의 절차(통로와 무관 · 중앙과 법인 엣지가 같은 코드를 돈다).
+ *
+ *   닿는지 · 기존 값 찾기 → 점검(읽기 전용) → [변경 보냄 표시 → 변경 → 검증 → (되돌릴 수 있으면) 되돌리기]
+ *
+ * 되돌리면 안 되는 규칙(설계 §4-1)
+ *  · **자동 재시도 없음.** 넣을 조합(`tries`)은 부르는 쪽이 시도 예산을 적용해 미리 정한다 — 여기서는 그 목록을 한 번씩만 넣는다(H4).
+ *  · 인증 거부가 아닌 실패(닿지 못함 · 시한 · 호스트 키 · 잠금 표지)를 만나면 **거기서 멈춘다** — 다음 후보를 넣지 않는다.
+ *  · 변경을 보내기 **직전에** `hooks.onSent` 를 부른다(원장 '보냄' 표시) — 이후 어디서 끊겨도 재개는 검증부터 한다.
+ *  · 검증 실패는 **인증 거부가 분명할 때만**(H3). 그 밖은 '검증 대기' — 되돌리지 않는다.
+ *  · 되돌리기는 접속이 유지되는 통로이거나 로그인 계정 ≠ 바꾼 계정일 때, 그리고 이전 값을 알 때만(H2).
+ *  · 로그인 계정 자신은 **마지막에** 바꾼다(앞의 계정을 바꾸는 동안 접속 · 승격이 유지되게).
+ *  · 반환값에 비밀번호를 싣지 않는다 — 어느 후보였는지는 지문(fp)으로만.
+ */
+import { classifyLoginError, verifyState, discoveryState, surveyClass, surveyChangeable } from './classify.js';
+
+const STOP = new Set(['unreachable', 'timeout', 'hostkey', 'lockout', 'error']);
+const STOP_REASON = { unreachable: 'network', timeout: 'timeout', hostkey: 'hostkey', lockout: 'lockout', error: 'network' };
+const RANK = ['reverted', 'check', 'sent', 'verify-pending', 'failed', 'changed'];
+const worst = (states) => RANK.find((s) => states.includes(s)) || 'changed';
+
+/**
+ * @param {object} ch 통로 — { open(t, account, password, {signal}) → {login, session?}, validate(t, account, password, {signal}) → login|'unknown' }
+ * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value}],
+ *                           probeAccounts:[], want:{root, login, extra:[]}, plan:{[account]:newValue}, opts:{winMode, revert} }
+ * @param {'precheck'|'change'} mode
+ * @param {{onSent?:(account:string)=>Promise<void>|void, signal?:AbortSignal}} [hooks]
+ */
+export async function runTarget(ch, t, mode, hooks = {}) {
+  const t0 = Date.now();
+  const attempts = Array.isArray(hooks.attempts) ? hooks.attempts : [];   // 부르는 쪽이 배열을 주면 시한으로 끊겨도 그때까지의 시도가 남는다(시도 예산)
+  const out = (state, reason = '', extra = {}) => ({ key: t.key, state, reason, attempts, ms: Date.now() - t0, ...extra });
+  const signal = hooks.signal;
+
+  // 1) 기존 값 찾기
+  let session = null; let login = null; let rejects = 0; let last = t.tries?.length ? '' : 'no-candidate';
+  for (const tr of t.tries || []) {
+    let r;
+    try { r = await ch.open(t, tr.account, tr.value, { signal }); }
+    catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
+    last = r.login;
+    if (r.login === 'ok') { if (tr.fp) attempts.push({ account: tr.account, fp: tr.fp, result: 'ok' }); session = r.session; login = tr; break; }
+    if (r.login === 'reject') { attempts.push({ account: tr.account, fp: tr.fp, result: 'reject' }); rejects += 1; continue; }
+    if (STOP.has(r.login)) return out('unreachable', STOP_REASON[r.login] || 'network', { survey: { login: r.login } });
+  }
+  if (!session) return out(discoveryState({ rejects, last }), t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (t.tries?.length ? 'network' : 'no-candidate'), { survey: { login: rejects ? 'reject' : 'unknown' } });
+
+  try {
+    // 2) 점검(읽기 전용)
+    const probeAccounts = [...new Set([...(t.family === 'linux' ? ['root'] : []), login.account, ...(t.probeAccounts || []), ...(t.want?.extra || [])])];
+    const probe = await session.probe(probeAccounts).catch(() => null);
+    const survey = { login: 'ok', family: t.family, account: login.account, fp: login.fp, escalation: null, isAdmin: null, isDc: null, isLocal: {}, builtinAdmin: '', domain: null };
+    let loginPw = login.value; let rootPw = ''; let rootFp = '';
+    if (!probe) { survey.cls = 'unknown'; return out(mode === 'precheck' ? 'pending' : 'excluded', 'internal', { survey }); }
+    if (t.family === 'linux') {
+      survey.isLocal = probe.accounts || {}; survey.uses = probe.uses || {};
+      let esc = probe.escalation === 'root' ? 'root' : probe.escalation === 'sudo-nopasswd' ? 'sudo-nopasswd' : 'none';
+      if (esc === 'none') {
+        const s = await session.trySudo(loginPw).catch(() => 'error');   // 방금 로그인에 쓴 값이라 거부가 나올 값이 아니다
+        if (s === 'ok') esc = 'sudo';
+      }
+      if (esc === 'none') {
+        for (const rt of t.rootTries || []) {           // root 후보 — 이것도 시도 예산 안의 목록이다
+          const s = await session.trySu('root', rt.value).catch(() => 'error');
+          // su 로 넣은 root 값은 'su:root' 로 따로 적는다 — SSH 의 root 로그인 거부(PermitRootLogin no)는 값이 틀렸다는 뜻이 아니어서 섞으면 안 된다
+          if (s === 'ok') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'ok' }); esc = 'su'; rootPw = rt.value; rootFp = rt.fp; break; }
+          if (s === 'reject') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'reject' }); continue; }
+          break;                                         // 판정 못 함 — 더 넣지 않는다
+        }
+      }
+      survey.escalation = esc;
+    } else if (t.family === 'windows') {
+      survey.isAdmin = probe.isAdmin ?? null; survey.isDc = probe.isDc ?? null; survey.builtinAdmin = probe.builtinAdmin || ''; survey.domain = probe.domain ?? null;
+      survey.isLocal = probe.accounts || {};
+    } else { survey.escalation = 'root'; survey.isLocal = probe.accounts || {}; survey.deviceAccounts = probe.deviceAccounts || null; }
+    survey.cls = t.family === 'device' ? 'root-direct' : surveyClass(survey);
+    if (rootFp) survey.rootFp = rootFp;
+
+    // 3) 바꿀 계정 정하기(로컬 계정만 — H1)
+    const wantSet = [];
+    if (t.family === 'linux') { if (t.want?.root) wantSet.push('root'); if (t.want?.login !== false) wantSet.push(login.account); }
+    else wantSet.push(login.account);
+    for (const a of t.want?.extra || []) wantSet.push(a);
+    const accounts = []; const skippedAccounts = [];
+    for (const a of [...new Set(wantSet)]) {
+      const st = t.family === 'device' ? 'local' : (survey.isLocal[a] || 'unknown');
+      if (st === 'local') accounts.push(a); else skippedAccounts.push({ account: a, why: st === 'directory' ? 'directory-account' : st === 'missing' ? 'account-missing' : 'unknown-local' });
+    }
+    survey.accounts = accounts; survey.skippedAccounts = skippedAccounts;
+
+    let exclude = '';
+    if (t.family === 'windows') {
+      if (survey.isDc === true) exclude = 'domain-controller'; else if (survey.isDc == null) exclude = 'unknown-dc';
+      else if (survey.isAdmin !== true) exclude = 'not-admin';
+    } else if (t.family === 'linux' && survey.escalation === 'none') exclude = 'no-escalation';
+    if (!exclude && !accounts.length) exclude = skippedAccounts[0]?.why || 'account-missing';
+
+    if (mode === 'precheck') return out(exclude ? 'excluded' : 'pending', exclude, { survey });
+    if (exclude || !surveyChangeable(survey.cls)) return out('excluded', exclude || 'no-escalation', { survey });
+
+    // 4) 변경 — 로그인 계정은 마지막
+    // 이미 끝난 계정(t.done — 이 회차에서 검증까지 마쳐 원장에 새 값이 없는 계정)은 다시 건드리지 않는다(반증 D5: 부분 변경 서버를 다시 돌리면 'plan-missing' 만 반복했다).
+    const already = new Set(Array.isArray(t.done) ? t.done : []);
+    const todo = accounts.filter((a) => !already.has(a));
+    if (!todo.length) return out('failed', 'plan-missing', { survey });
+    const order = [...todo.filter((a) => a !== login.account), ...todo.filter((a) => a === login.account)];
+    for (const a of order) if (typeof t.plan?.[a] !== 'string' || !t.plan[a]) return out('failed', 'plan-missing', { survey });
+    const results = [];
+    for (const a of order) {
+      const self = a === login.account;
+      const newValue = t.plan[a];
+      const oldValue = session.viaManager ? null : self ? loginPw : (a === 'root' && rootPw ? rootPw : null);
+      const oldFp = self ? login.fp : (a === 'root' && rootFp ? rootFp : null);
+      await hooks.onSent?.(a);
+      let ch1;
+      try { ch1 = await session.change({ escalation: survey.escalation, loginPw, rootPw, account: a, newValue, oldValue, self, winMode: t.opts?.winMode || 'change' }); }
+      catch { ch1 = { ok: false, unknown: true }; }
+      if (!ch1.ok && !ch1.unknown) { results.push({ account: a, state: 'failed', reason: ch1.code || 'change-error', oldFp }); break; }   // 바뀌지 않음이 분명 — 뒤 계정은 손대지 않는다
+
+      // 5) 검증(로그인 경로에 맞춰 — H5)
+      let v;
+      try {
+        if (session.viaManager) v = await ch.validate(t, a, newValue, { signal });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
+        else if (self) { const r = await ch.open(t, a, newValue, { signal }); v = r.login; if (r.session) { await r.session.close?.().catch?.(() => {}); } }
+        else if (t.family === 'linux' && probe.uid !== 0) v = await session.trySu(a, newValue);
+        else if (t.family === 'linux' && session.trySuDropped) v = await session.trySuDropped(a, newValue);   // root 세션 — 권한을 내려서 확인
+        else v = await ch.validate(t, a, newValue, { signal });
+      } catch (e) { v = classifyLoginError(e, ch.errorKinds || {}); }
+      let state = verifyState(v === 'unknown' ? 'error' : v);
+      let reason = state === 'check' ? 'verify-reject' : state === 'verify-pending' ? (STOP_REASON[v] || 'network') : '';
+      if (state === 'changed') { if (self) { loginPw = newValue; session.rekey?.(newValue); } if (a === 'root' && rootPw) rootPw = newValue; }
+
+      // 6) 되돌리기 — 인증 거부가 분명하고(H3), 되돌릴 수 있는 경우에만(H2)
+      if (state === 'check' && t.opts?.revert !== false) {
+        if (!(session.persistent || !self)) reason = 'verify-reject';
+        else if (typeof oldValue !== 'string' || !oldValue) reason = 'old-unknown';
+        else {
+          const back = await session.change({ escalation: survey.escalation, loginPw, rootPw, account: a, newValue: oldValue, oldValue: newValue, self, winMode: 'reset' }).catch(() => ({ ok: false }));
+          if (back.ok) { state = 'reverted'; reason = 'verify-reject'; }
+        }
+      }
+      results.push({ account: a, state, reason, oldFp });
+      if (state !== 'changed') break;                    // 문제가 난 서버에서 다음 계정으로 넘어가지 않는다
+    }
+    const done = new Set(results.map((r) => r.account));
+    for (const a of order) if (!done.has(a)) results.push({ account: a, state: 'pending', reason: '', oldFp: null });   // 손대지 않은 계정
+    const touched = results.filter((r) => r.state !== 'pending');
+    const state = worst(touched.map((r) => r.state));
+    const partial = results.some((r) => r.state === 'pending') || touched.some((r) => r.state !== 'changed');
+    return out(state === 'changed' && partial ? 'check' : state, touched.find((r) => r.state === state)?.reason || '', { survey, accounts: results });
+  } finally {
+    try { await session.close?.(); } catch { /* 이미 닫힘 */ }
+  }
+}
+
+/**
+ * 검증만 한다(재개 · 변경 뒤 재검증) — 새 값으로 한 번씩 로그인해 본다. 바꾸지 않는다.
+ * @param {object} t { key, verify:[{account, value, direct:boolean}] }
+ */
+export async function verifyTarget(ch, t, hooks = {}) {
+  const t0 = Date.now();
+  const signal = hooks.signal;
+  const accounts = [];
+  let via = null;   // 직접 로그인이 안 되는 계정(예: SSH 로 못 들어가는 root)은 로그인 계정으로 들어가 su 로 확인한다
+  const viaSession = async () => {
+    if (via) return via;
+    const r = t.via ? await ch.open(t, t.via.account, t.via.value, { signal }) : { login: 'error' };
+    via = r; return r;
+  };
+  try {
+    for (const v of t.verify || []) {
+      let login;
+      try {
+        if (v.direct || t.family !== 'linux' || !t.via) {
+          const r = v.direct ? await ch.open(t, v.account, v.value, { signal }) : { login: await ch.validate(t, v.account, v.value, { signal }) };
+          if (r.session) await r.session.close?.();
+          login = r.login;
+        } else {
+          const s = await viaSession();
+          if (s.login !== 'ok') login = s.login === 'reject' ? 'error' : s.login;        // 경유 계정이 안 맞는 것은 이 계정의 거부가 아니다
+          else login = t.via.account === 'root' ? await s.session.trySuDropped(v.account, v.value) : await s.session.trySu(v.account, v.value);
+        }
+      } catch (e) { login = classifyLoginError(e, ch.errorKinds || {}); }
+      if (login === 'unknown' || !['ok', 'reject', 'unreachable', 'timeout', 'hostkey', 'lockout', 'error'].includes(login)) login = 'error';
+      accounts.push({ account: v.account, login, state: verifyState(login) });
+      if (STOP.has(login) && login !== 'error') break;   // 닿지 못하면 나머지 계정도 넣지 않는다
+    }
+  } finally { try { await via?.session?.close?.(); } catch { /* 이미 닫힘 */ } }
+  const states = accounts.map((a) => a.state);
+  const state = states.includes('check') ? 'check' : states.includes('verify-pending') || accounts.length < (t.verify || []).length ? 'verify-pending' : 'changed';
+  return { key: t.key, state, accounts, ms: Date.now() - t0 };
+}

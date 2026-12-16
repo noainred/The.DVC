@@ -1,0 +1,245 @@
+/**
+ * pwrotate/policy.js — 새 비밀번호 만들기와 검사(순수 · 비밀을 저장하지 않는다).
+ *
+ * 방식 4가지(설계 `docs/design/admin-password-rotation/README.md` §4):
+ *   compose  규칙 조합 — 서버 이름 · 주소 조각 + 고정 문구 + **회차 비밀 문구(필수)**
+ *   single   단일 비밀번호 — 범위(법인마다 · 서버 종류마다 · 전부)별로 사람이 넣은 값
+ *   derive   비밀 씨앗 파생 — HMAC(씨앗, 서버 고유 번호) → 서버마다 다른 값, 씨앗으로 재계산
+ *   random   서버별 무작위
+ *
+ * ⚠ 지킬 것
+ *  · 값은 **대상 고정 시점에 중앙에서 한 번** 만든다(§4-1 M1) — 실행 때 다시 계산하지 않는다(주소가 바뀌면 검사한 값과 달라진다).
+ *  · 재료(이름 · 주소)를 못 읽었으면 지어내지 않는다 — 그 서버는 실패 목록으로 돌려준다.
+ *  · 기준에 못 미치는 값이 한 대라도 있으면 `planPasswords` 는 ok:false 다(일부만 만든 계획을 쓰지 않는다).
+ *  · 이 파일의 어떤 반환값 · 오류 문구에도 비밀번호 원문을 싣지 않는다(실패 사유는 코드로만).
+ */
+import crypto from 'node:crypto';
+import { pushAll } from '../util/pushAll.js';
+
+export const METHODS = Object.freeze(['compose', 'single', 'derive', 'random']);
+export const SINGLE_SCOPES = Object.freeze(['corp', 'kind', 'all']);
+/** 서버 종류 — 운영체제 네 종류 + 별도 회차 종류(ESXi · iDRAC). */
+export const KINDS = Object.freeze(['vm-linux', 'vm-windows', 'bm-linux', 'bm-windows', 'esxi', 'idrac']);
+
+const UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';       // 헷갈리는 I · O 제외(사람이 원장을 보고 손으로 넣을 때)
+const LOWER = 'abcdefghijkmnopqrstuvwxyz';      // l 제외
+const DIGIT = '23456789';                        // 0 · 1 제외
+// 통로(표준 입력 · 파일 · JSON)에서 안전하다고 본 특수문자만 만든다. 따옴표 · 역슬래시 · 공백 · % · & · | · < > 는 만들지 않는다(§4-1 M9).
+const SPECIAL = '!@#$^*_-+=.,?~';
+/** 사람이 넣은 값(단일 · 고정 문구 · 회차 문구)에 허용하는 문자 — 이 밖의 문자가 있으면 거부한다. */
+const ALLOWED_RE = /^[A-Za-z0-9!@#$^*_\-+=.,?~:;()[\]{}]+$/;
+
+/** 장비 종류별 규칙. 길이 상한은 장비 문서 기준의 보수적인 기본값이고 실기에서 확인하지 않았다 — 설정으로 바꿀 수 있다. */
+export const DEVICE_RULES = Object.freeze({
+  'vm-linux': { maxLen: 64, forbid: '' },
+  'bm-linux': { maxLen: 64, forbid: '' },
+  'vm-windows': { maxLen: 64, forbid: '' },
+  'bm-windows': { maxLen: 64, forbid: '' },
+  esxi: { maxLen: 39, forbid: '' },
+  idrac: { maxLen: 20, forbid: ':;()[]{}' },
+});
+
+export const DEFAULT_COMPLEXITY = Object.freeze({ minLen: 14, upper: true, lower: true, digit: true, special: true });
+const MIN_LEN_FLOOR = 8;
+const MAX_LEN_CEIL = 64;
+
+export function normalizeComplexity(c = {}) {
+  const n = Math.floor(Number(c.minLen));
+  return {
+    minLen: Number.isFinite(n) ? Math.min(MAX_LEN_CEIL, Math.max(MIN_LEN_FLOOR, n)) : DEFAULT_COMPLEXITY.minLen,
+    upper: c.upper !== false, lower: c.lower !== false, digit: c.digit !== false, special: c.special !== false,
+  };
+}
+
+const deviceRule = (kind, overrides) => {
+  const base = DEVICE_RULES[kind] || DEVICE_RULES['vm-linux'];
+  const o = overrides?.[kind];
+  const m = Math.floor(Number(o?.maxLen));
+  return { maxLen: Number.isFinite(m) && m >= MIN_LEN_FLOOR ? Math.min(127, m) : base.maxLen, forbid: base.forbid };
+};
+
+/**
+ * 값 하나를 검사한다. 반환 issues 는 **코드**다(원문을 싣지 않는다).
+ * @param {string} pw
+ * @param {{complexity?:object, kind?:string, candidates?:string[], deviceRules?:object}} [o]
+ */
+export function checkPassword(pw, { complexity = DEFAULT_COMPLEXITY, kind = 'vm-linux', candidates = [], deviceRules = null } = {}) {
+  const issues = [];
+  if (typeof pw !== 'string' || pw === '') return { ok: false, issues: ['empty'] };
+  const c = normalizeComplexity(complexity);
+  const d = deviceRule(kind, deviceRules);
+  if (!ALLOWED_RE.test(pw)) issues.push('charset');
+  if (pw.length < c.minLen) issues.push('short');
+  if (pw.length > d.maxLen) issues.push('long');
+  if (c.upper && !/[A-Z]/.test(pw)) issues.push('upper');
+  if (c.lower && !/[a-z]/.test(pw)) issues.push('lower');
+  if (c.digit && !/[0-9]/.test(pw)) issues.push('digit');
+  if (c.special && !/[^A-Za-z0-9]/.test(pw)) issues.push('special');
+  for (const ch of d.forbid) if (pw.includes(ch)) { issues.push('device-char'); break; }
+  if ((candidates || []).some((x) => typeof x === 'string' && x !== '' && x === pw)) issues.push('same-as-old');
+  return { ok: issues.length === 0, issues };
+}
+
+export const ISSUE_TEXT = Object.freeze({
+  empty: '값이 없습니다', charset: '허용하지 않는 문자가 있습니다', short: '최소 길이보다 짧습니다', long: '이 장비 종류의 길이 상한을 넘습니다',
+  upper: '대문자가 없습니다', lower: '소문자가 없습니다', digit: '숫자가 없습니다', special: '특수문자가 없습니다',
+  'device-char': '이 장비 종류에서 쓸 수 없는 문자가 있습니다', 'same-as-old': '기존 후보와 같은 값입니다',
+  'no-host': '서버 이름을 읽지 못했습니다', 'no-ip': '주소를 읽지 못했습니다', 'no-secret': '회차 비밀 문구가 없습니다',
+  'no-single': '이 범위에 넣은 단일 비밀번호가 없습니다', 'no-seed': '비밀 씨앗이 없습니다', 'no-key': '서버 고유 번호가 없습니다',
+});
+
+/* ── 규칙 조합 ──────────────────────────────────────────────────────────── */
+
+const TOKEN_TYPES = ['host', 'ip', 'fixed', 'secret'];
+const MAX_TOKENS = 8;
+
+/** 사용자가 만든 조합 규칙을 정규화한다. 회차 비밀 문구 조각이 없으면 거부(이름 · 주소만으로 만든 값은 계산된다 — §5-2). */
+export function normalizeRule(input = {}) {
+  const errors = [];
+  const src = Array.isArray(input.tokens) ? input.tokens.slice(0, MAX_TOKENS) : [];
+  const tokens = [];
+  for (const t of src) {
+    if (!t || typeof t !== 'object' || !TOKEN_TYPES.includes(t.type)) { errors.push('모르는 조각 종류가 있습니다'); continue; }
+    if (t.type === 'host') {
+      const n = Math.floor(Number(t.n));
+      if (!(n >= 1 && n <= 16)) { errors.push('서버 이름 조각의 글자 수는 1~16 입니다'); continue; }
+      tokens.push({ type: 'host', from: t.from === 'head' ? 'head' : 'tail', n, case: ['upper', 'lower'].includes(t.case) ? t.case : 'keep' });
+    } else if (t.type === 'ip') {
+      const n = Math.floor(Number(t.n));
+      if (!(n >= 1 && n <= 6)) { errors.push('주소 조각의 자릿수는 1~6 입니다'); continue; }
+      tokens.push({ type: 'ip', n });
+    } else if (t.type === 'fixed') {
+      const text = String(t.text ?? '');
+      if (!text || text.length > 24 || !ALLOWED_RE.test(text)) { errors.push('고정 문구는 1~24자, 허용 문자만 쓸 수 있습니다'); continue; }
+      tokens.push({ type: 'fixed', text });
+    } else tokens.push({ type: 'secret' });
+  }
+  if (Array.isArray(input.tokens) && input.tokens.length > MAX_TOKENS) errors.push(`조각은 ${MAX_TOKENS}개까지입니다`);
+  if (!tokens.length) errors.push('조각이 없습니다');
+  if (!tokens.some((t) => t.type === 'secret')) errors.push('회차 비밀 문구 조각이 꼭 하나 있어야 합니다(서버 이름 · 주소는 비밀이 아닙니다)');
+  return errors.length ? { ok: false, errors } : { ok: true, rule: { tokens } };
+}
+
+const shortHost = (name) => String(name || '').trim().split('.')[0].replace(/[^A-Za-z0-9-]/g, '');
+const ipDigits = (ip) => (/^\d{1,3}(\.\d{1,3}){3}$/.test(String(ip || '').trim()) ? String(ip).trim().replace(/\./g, '') : '');
+
+/** 조합 값 하나. 재료를 못 읽었으면 { issue } — 지어내지 않는다. */
+export function composePassword(rule, target = {}, secret = '') {
+  let out = '';
+  for (const t of rule?.tokens || []) {
+    if (t.type === 'host') {
+      const h = shortHost(target.name);
+      if (!h) return { issue: 'no-host' };
+      let part = t.from === 'head' ? h.slice(0, t.n) : h.slice(-t.n);
+      if (t.case === 'upper') part = part.toUpperCase(); else if (t.case === 'lower') part = part.toLowerCase();
+      out += part;
+    } else if (t.type === 'ip') {
+      const d = ipDigits(target.ip);
+      if (!d) return { issue: 'no-ip' };
+      out += d.slice(-t.n);
+    } else if (t.type === 'fixed') out += t.text;
+    else { if (!secret) return { issue: 'no-secret' }; out += secret; }
+  }
+  return { value: out };
+}
+
+/* ── 파생 · 무작위 ─────────────────────────────────────────────────────── */
+
+function classesOf(c) {
+  const sets = [];
+  if (c.upper) sets.push(UPPER); if (c.lower) sets.push(LOWER); if (c.digit) sets.push(DIGIT); if (c.special) sets.push(SPECIAL);
+  return sets.length ? sets : [UPPER, LOWER, DIGIT];
+}
+
+/** 바이트 흐름에서 치우침 없이 0..n-1 을 뽑는다(거부 표본). next() 는 0..255. */
+function pick(n, next) {
+  const lim = 256 - (256 % n);
+  for (;;) { const b = next(); if (b < lim) return b % n; }
+}
+
+function buildFrom(next, len, sets, forbid) {
+  const ok = (s) => [...s].filter((ch) => !forbid.includes(ch)).join('');
+  const use = sets.map(ok).filter(Boolean);
+  const all = use.join('');
+  const chars = [];
+  for (const s of use) chars.push(s[pick(s.length, next)]);           // 종류마다 하나는 반드시
+  while (chars.length < len) chars.push(all[pick(all.length, next)]);
+  for (let i = chars.length - 1; i > 0; i--) { const j = pick(i + 1, next); [chars[i], chars[j]] = [chars[j], chars[i]]; }   // 자리 섞기
+  return chars.join('');
+}
+
+const genLen = (c, d) => Math.min(d.maxLen, Math.max(c.minLen, Math.min(20, d.maxLen)));
+
+/** 서버별 무작위. */
+export function randomPassword({ complexity = DEFAULT_COMPLEXITY, kind = 'vm-linux', deviceRules = null } = {}) {
+  const c = normalizeComplexity(complexity); const d = deviceRule(kind, deviceRules);
+  let buf = crypto.randomBytes(256); let i = 0;
+  const next = () => { if (i >= buf.length) { buf = crypto.randomBytes(256); i = 0; } return buf[i++]; };
+  return buildFrom(next, genLen(c, d), classesOf(c), d.forbid);
+}
+
+/**
+ * 씨앗 파생 — 같은 (씨앗, 작전 이름, 서버 고유 번호, 계정, 종류, 기준)이면 같은 값.
+ * 서버 이름이 아니라 **고유 번호**를 쓴다(이름은 바뀐다 — §4-1 M2).
+ */
+export function derivePassword(seed, target = {}, { opName = '', complexity = DEFAULT_COMPLEXITY, deviceRules = null } = {}) {
+  if (typeof seed !== 'string' || seed.length < 16) return { issue: 'no-seed' };
+  if (!target.key) return { issue: 'no-key' };
+  const kind = target.kind || 'vm-linux';
+  const c = normalizeComplexity(complexity); const d = deviceRule(kind, deviceRules);
+  const label = JSON.stringify(['pwrotate-derive-v1', String(opName), String(target.key), String(target.account || ''), kind, genLen(c, d), c.upper, c.lower, c.digit, c.special]);
+  let block = Buffer.alloc(0); let i = 0; let ctr = 0;
+  const next = () => {
+    if (i >= block.length) { block = crypto.createHmac('sha256', seed).update(label).update(String(ctr++)).digest(); i = 0; }
+    return block[i++];
+  };
+  return { value: buildFrom(next, genLen(c, d), classesOf(c), d.forbid) };
+}
+
+/* ── 전체 대상 미리 계산 ───────────────────────────────────────────────── */
+
+/**
+ * 대상 전부의 새 값을 만든다. 하나라도 기준에 못 미치면 ok:false — values 를 돌려주지 않는다.
+ * @param {object} p
+ * @param {'compose'|'single'|'derive'|'random'} p.method
+ * @param {Array<{key:string,name?:string,ip?:string,corp?:string,kind:string,account?:string}>} p.targets
+ * @param {{secret?:string, seed?:string, single?:{scope:string, values:Record<string,string>}}} [p.secrets]
+ * @returns {{ok:true, values:Map<string,string>}|{ok:false, failures:Array<{key:string,issues:string[]}>, errors?:string[]}}
+ */
+export function planPasswords({ method, rule = null, targets = [], secrets = {}, complexity = DEFAULT_COMPLEXITY, candidates = [], opName = '', deviceRules = null }) {
+  if (!METHODS.includes(method)) return { ok: false, failures: [], errors: ['모르는 방식입니다'] };
+  const errors = [];
+  let r = null;
+  if (method === 'compose') { const n = normalizeRule(rule || {}); if (!n.ok) pushAll(errors, n.errors); else r = n.rule; if (!secrets.secret) errors.push(ISSUE_TEXT['no-secret']); else if (!ALLOWED_RE.test(secrets.secret) || secrets.secret.length < 6) errors.push('회차 비밀 문구는 6자 이상, 허용 문자만 쓸 수 있습니다'); }
+  let single = null;
+  if (method === 'single') {
+    single = secrets.single || {};
+    if (!SINGLE_SCOPES.includes(single.scope)) errors.push('단일 비밀번호의 범위를 고르지 않았습니다');
+    const vals = Object.values(single.values || {}).filter((v) => typeof v === 'string' && v);
+    // 범위끼리 같은 값이면 '범위마다 다른 값' 이 아니다 — 거부(§4 단일 비밀번호).
+    if (single.scope !== 'all' && new Set(vals).size !== vals.length) errors.push('범위끼리 같은 값을 넣었습니다 — 서로 다른 값이어야 합니다');
+  }
+  if (method === 'derive' && !(typeof secrets.seed === 'string' && secrets.seed.length >= 16)) errors.push('비밀 씨앗은 16자 이상이어야 합니다');
+  if (errors.length) return { ok: false, failures: [], errors };
+
+  const values = new Map(); const failures = [];
+  for (const t of targets) {
+    let got;
+    if (method === 'compose') got = composePassword(r, t, secrets.secret);
+    else if (method === 'single') { const k = single.scope === 'all' ? '*' : single.scope === 'corp' ? String(t.corp || '') : String(t.kind || ''); const v = single.values?.[k]; got = v ? { value: v } : { issue: 'no-single' }; }
+    else if (method === 'derive') got = derivePassword(secrets.seed, t, { opName, complexity, deviceRules });
+    else got = { value: randomPassword({ complexity, kind: t.kind, deviceRules }) };
+    if (got.issue) { failures.push({ key: t.key, issues: [got.issue] }); continue; }
+    const chk = checkPassword(got.value, { complexity, kind: t.kind, candidates, deviceRules });
+    if (!chk.ok) { failures.push({ key: t.key, issues: chk.issues }); continue; }
+    values.set(t.key, got.value);
+  }
+  if (failures.length) return { ok: false, failures };
+  return { ok: true, values };
+}
+
+/** 화면 미리보기용 — 값은 싣지 않고 길이와 문자 종류만. */
+export function shapeOf(pw) {
+  if (typeof pw !== 'string' || !pw) return null;
+  return { length: pw.length, upper: /[A-Z]/.test(pw), lower: /[a-z]/.test(pw), digit: /[0-9]/.test(pw), special: /[^A-Za-z0-9]/.test(pw) };
+}
