@@ -28,7 +28,7 @@ function TopTable({ title, rows, note }) {
           <thead><tr><th>이름</th><th>시간</th><th>바쁨 대비</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.name}>
-              <td style={{ overflowWrap: 'anywhere' }}>{r.name}{r.leaf && r.leaf !== r.name ? <div className="muted" style={{ fontSize: 11 }}>가장 안쪽 {r.leaf}</div> : null}</td>
+              <td style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>{r.name}{r.leaf && r.leaf !== r.name ? <div className="muted" style={{ fontSize: 11 }}>가장 안쪽 {r.leaf}</div> : null}</td>
               <td data-sort={r.ms} style={{ whiteSpace: 'nowrap' }}>{r.ms.toLocaleString()}ms</td>
               <td data-sort={r.pct ?? ''}>{pctText(r.pct)}</td>
             </tr>
