@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>4단계 — 법인 엣지 구조</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 720px; background: #0a0e17">
+<div style="position: absolute; left: 44px; top: 104px; width: 896px; height: 484px; box-sizing: border-box; border: 1px solid #33415c; border-radius: 18px"></div>
+<div style="position: absolute; left: 64px; top: 140px; width: 360px; height: 440px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<div style="position: absolute; left: 560px; top: 140px; width: 360px; height: 440px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<div style="position: absolute; left: 1040px; top: 140px; width: 336px; height: 440px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<svg role="img" aria-label="엣지의 수집 작업자에서 엣지 포탈의 받아서 적재로, 수집 결과" width="200" height="8" viewBox="0 0 200 8" preserveAspectRatio="none" style="position: absolute; left: 392px; top: 292px; width: 200px; height: 8px; overflow: visible; fill: none; stroke: #aebbd0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="s4-arrow-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#aebbd0" stroke="none" style="stroke: none; fill: #aebbd0; fill: context-stroke"/></marker></defs><path d="M 0 4 L 196 4" marker-end="url(#s4-arrow-1)"></path></svg>
+<svg role="img" aria-label="엣지 포탈에서 중앙 포탈로, 지금과 같은 길" width="184" height="8" viewBox="0 0 184 8" preserveAspectRatio="none" style="position: absolute; left: 888px; top: 436px; width: 184px; height: 8px; overflow: visible; fill: none; stroke: #86efac; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="s4-arrow-2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#86efac" stroke="none" style="stroke: none; fill: #86efac; fill: context-stroke"/></marker></defs><path d="M 0 4 L 180 4" marker-end="url(#s4-arrow-2)"></path></svg>
+<div style="position: absolute; left: 96px; top: 196px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>vc-1</b> · 이 법인 vCenter · VM</span></div>
+<div style="position: absolute; left: 96px; top: 268px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>bmc-1</b> · 이 법인 물리 서버</span></div>
+<div style="position: absolute; left: 96px; top: 340px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>dev-1</b> · 이 법인 장비</span></div>
+<div style="position: absolute; left: 96px; top: 412px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #101726; border: 1px solid #1f2a40; color: #8b9bb4; border-radius: 10px; font-size: 13.5px"><span>코어가 적으면 하나로 합침</span></div>
+<div style="position: absolute; left: 592px; top: 196px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>화면 · API(법인 사용자) · 백업 실행</span></div>
+<div style="position: absolute; left: 592px; top: 268px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>받아서 적재</b><br>직접 수집한 것과 같은 자리에</span></div>
+<div style="position: absolute; left: 592px; top: 340px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>감독</b><br>작업자 기동 · 감시 · 배정</span></div>
+<div style="position: absolute; left: 592px; top: 412px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>중앙으로 가는 길</b><br>올리기 · 당겨 가는 문 — 그대로</span></div>
+<div style="position: absolute; left: 1072px; top: 196px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>엣지 수신 · 당김 — 바뀌지 않음</span></div>
+<div style="position: absolute; left: 1072px; top: 268px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>법인 엣지 현황</b><br>작업자 상태가 함께 보임</span></div>
+<div style="position: absolute; left: 1072px; top: 340px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>켜기 요청 — 한 번에 한 엣지</span></div>
+<div style="position: absolute; left: 1072px; top: 412px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #101726; border: 1px solid #1f2a40; color: #8b9bb4; border-radius: 10px; font-size: 13.5px"><span>중앙 자신의 작업자(1~3단계)</span></div>
+<div style="position: absolute; left: 64px; top: 40px; font-size: 24px; line-height: 33.6px; font-weight: 800; color: #e6edf6">법인 엣지에도 같은 구조 — 4단계</div>
+<div style="position: absolute; left: 64px; top: 76px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #8b9bb4">엣지 서버 안에서 수집을 작업자로 꺼낸다 — 엣지와 중앙 사이의 길은 손대지 않는다</div>
+<div style="position: absolute; left: 64px; top: 112px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #aebbd0">법인 엣지 서버 한 대</div>
+<div style="position: absolute; left: 84px; top: 154px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #93c5fd">수집 작업자 프로세스</div>
+<div style="position: absolute; left: 580px; top: 154px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #93c5fd">엣지 포탈 프로세스</div>
+<div style="position: absolute; left: 1060px; top: 154px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #86efac">중앙 포탈(한국 · WAN 너머)</div>
+<div style="position: absolute; left: 96px; top: 488px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">수집만 한다 — 접속 · 응답 해석</div>
+<div style="position: absolute; left: 96px; top: 512px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">파일도 포트도 갖지 않는다</div>
+<div style="position: absolute; left: 96px; top: 536px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">엣지 포탈이 끝나면 함께 끝난다</div>
+<div style="position: absolute; left: 592px; top: 488px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">이력 · 알림 · 법인 화면은 지금 그대로</div>
+<div style="position: absolute; left: 592px; top: 512px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">중앙과 끊겨도 수집과 법인 화면은 계속</div>
+<div style="position: absolute; left: 592px; top: 536px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">업그레이드로 재시작하면 작업자도 새로 뜬다</div>
+<div style="position: absolute; left: 1072px; top: 488px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">받는 내용 · 주기 · 인증이 그대로</div>
+<div style="position: absolute; left: 1072px; top: 512px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">구버전 엣지와 섞여 있어도 된다</div>
+<div style="position: absolute; left: 1072px; top: 536px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">엣지마다 켜고 끌 수 있다</div>
+<div style="position: absolute; left: 412px; top: 264px; width: 160px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #aebbd0">수집 결과</div>
+<div style="position: absolute; left: 900px; top: 400px; width: 160px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #86efac">지금과 같은 길</div>
+<div style="position: absolute; left: 64px; top: 612px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #fcd34d"><b>조사로 바뀐 것</b> — 엣지는 ‘다른 프로세스에게서 받은 것’ 을 중앙에 다시 올리지 않습니다(11개 영역 중 9개 · 나머지 2개도 조건부). 그래서 작업자의 결과를 ‘받은 것’ 이 아니라 ‘이 포탈이 직접 수집한 것’ 과 같은 자리에 적재합니다. 그러면 중앙으로 가는 길 · 이력 · 알림이 전부 지금 그대로이고, 1~3단계에서 영역마다 달라졌던 보완(사용률 · PDU · 네트워크 키)도 같은 원칙 하나로 풀립니다.</div>
+<div style="position: absolute; left: 64px; top: 676px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">수치 · 작업자 수는 예시입니다. 엣지 서버의 최소 사양은 저장소 문서에 없어 실제 코어 수는 확인이 필요합니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":720}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
