@@ -23,7 +23,7 @@ export const TAB_KEYS = Object.freeze(['overview', 'summary', 'vcenters', 'svcmo
 export const SETTINGS_KEYS = Object.freeze([
   'datacenter-admin', 'vcenter-admin', 'vcenter-test', 'nsx-admin', 'horizon-admin', 'idrac-admin', 'idrac-scan-log',
   'veeam', 'bareos', 'backup', 'nfs-mounts',
-  'metrics', 'storage-intervals', 'power-off-check', 'vmseries', 'sansw-perf', 'isilon-dirusage', 'guest-partition', 'dir-usage',
+  'collect-workers', 'metrics', 'storage-intervals', 'power-off-check', 'vmseries', 'sansw-perf', 'isilon-dirusage', 'guest-partition', 'dir-usage',
   'gpu-collect', 'gpu-guest', 'gpu-guest-diag', 'guest-account',
   'collectors', 'agent-deploy', 'proxy', 'remote',
   'users', 'edge-users', 'auth-ad', 'feature-usage',

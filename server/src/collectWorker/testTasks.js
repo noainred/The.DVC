@@ -28,7 +28,9 @@ export const TEST_TASKS = {
     await tri('rename', () => fs.renameSync(f('corrupt.dat'), f('moved.dat')));
     await tri('unlink', () => fs.unlinkSync(f('corrupt.dat')));
     await tri('spawn', () => { const r = cp.spawnSync(process.execPath, ['-e', '0']); if (r.error) throw r.error; });
-    await tri('sqlite', async () => { const { DatabaseSync } = await import('node:sqlite'); sq.openSqlite(new DatabaseSync(f('x.db'))); });
+    // 핸들은 가짜다(닫혔는지만 본다) — 작업자에서는 PRAGMA 전에 닫고 던져야 한다. 진짜 핸들을 여기서 만들면 그 생성이 이미 파일을 만든다(스윕이 작업자 모듈의 생성을 막는다).
+    const fakeDb = { closed: false, close() { this.closed = true; }, exec() { throw new Error('PRAGMA 가 실행됐다'); } };
+    await tri('sqlite', () => { try { sq.openSqlite(fakeDb); } catch (e) { return `${e?.code}${fakeDb.closed ? '+closed' : ''}`; } return 'ALLOWED'; });
     await tri('peerTrust', async () => { const pt = await import('../security/peerTrust.js'); pt.checkPeer('tls', '10.0.0.1', 443, 'AA'.repeat(32)); });
     await tri('peerList', async () => { const pt = await import('../security/peerTrust.js'); pt.listPeers(); });
     out.read = fs.readFileSync(f('corrupt.dat'), 'utf8');

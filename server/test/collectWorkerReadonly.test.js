@@ -8,7 +8,7 @@
  *      권한 모델이 막지 않는 것(node:sqlite — Node 22 실측)과 권한 모델이 없는 Node 판을 덮는다.
  *
  * 고정하는 것(실제 작업자 프로세스에서):
- *  - 쓰기 경로 13가지가 모두 거절되고 폴더에 아무것도 생기지 않는다(node:sqlite 가 만든 빈 파일 하나는 예외 — 아래 스윕이 그 경로를 막는다) · 읽기는 된다.
+ *  - 쓰기 경로 13가지가 모두 거절되고 폴더에 아무것도 생기지 않는다 · 읽기는 된다(DB 핸들 생성 자체는 권한 모델 밖이라 아래 스윕이 작업자 모듈의 `new DatabaseSync` 를 막는다).
  *  - 장비 신뢰 저장소는 작업자에서 열리지 않는다(읽기도 — 판정은 포탈에 묻는다: collectWorkerTls 시험).
  *  - 작업자 안의 감사 줄은 포탈이 남긴다(작업자 이름과 함께) — 사라지지 않고, 작업자가 직접 쓰지도 않는다.
  *  - 작업자 표지는 child.js 가 스스로 켠다 — **포탈의 환경에 COLLECT_WORKER=1 이 들어가도 포탈은 쓴다**(안 그러면 전 기능이 멈춘다).
@@ -54,7 +54,7 @@ test('작업자 프로세스 안의 쓰기는 모두 거절된다 — 폴더에 
   assert.equal(r.atomicAsync, 'COLLECT_WORKER_READONLY');
   assert.equal(r.preserve, 'null', '손상본을 옮기지 않는다(포탈이 보존한다)');
   assert.equal(r.sweep, '0', '남은 임시 파일을 치우지 않는다');
-  assert.equal(r.sqlite, 'COLLECT_WORKER_READONLY', 'DB 를 열지 않는다(권한 모델은 node:sqlite 를 막지 않는다)');
+  assert.equal(r.sqlite, 'COLLECT_WORKER_READONLY+closed', 'DB 를 열지 않는다 — PRAGMA 전에 핸들을 닫고 던진다(권한 모델은 node:sqlite 를 막지 않는다 — Node 22.23.5 실측)');
   assert.equal(r.peerTrust, 'COLLECT_WORKER_READONLY', '장비 신뢰 저장소로 스스로 판정하지 않는다');
   assert.equal(r.peerList, 'COLLECT_WORKER_READONLY', '읽기도 하지 않는다(낡은 사본을 쓰지 않게)');
   // ① 프로세스 수준(이 Node 가 권한 모델을 줄 때)
@@ -66,9 +66,7 @@ test('작업자 프로세스 안의 쓰기는 모두 거절된다 — 폴더에 
   }
   assert.equal(r.read, '{oops', '읽기는 된다');
   const left = fs.readdirSync(W).sort();
-  // node:sqlite 는 권한 모델 밖이라 `new DatabaseSync` 가 빈 파일을 만든다(openSqlite 는 그 뒤에 닫고 던진다) — 그래서 아래 스윕이 작업자 모듈의 DatabaseSync 를 막는다.
-  assert.deepEqual(left.filter((n) => n !== 'x.db'), ['.swept.dat.atmp-1-1-t0-1', 'corrupt.dat'], `작업자가 남긴 것이 없다(실제: ${left.join(', ')})`);
-  if (left.includes('x.db')) assert.equal(fs.statSync(path.join(W, 'x.db')).size, 0, 'DB 에 쓴 것은 없다(PRAGMA 전에 닫았다)');
+  assert.deepEqual(left, ['.swept.dat.atmp-1-1-t0-1', 'corrupt.dat'], `작업자가 남긴 것이 없다(실제: ${left.join(', ')})`);
   assert.equal(fs.readFileSync(path.join(W, 'corrupt.dat'), 'utf8'), '{oops', '손상본은 그 자리에 그대로');
 });
 
