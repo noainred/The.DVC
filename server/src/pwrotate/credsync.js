@@ -29,6 +29,7 @@ const lc = (v) => String(v ?? '').trim().toLowerCase();
  *  · 실패는 수만 남긴다(값 · 계정 이름 없음) — 닫기 요약의 오류 `edge-copy-failed`.
  */
 const EDGE_FLUSH_MS = 1500;
+const EDGE_NOTE = 'edge-copy';
 const edgePending = new Map();   // agent → { AG, vcenters: { vcId: { vms: { vmId: {username, password} } } } }
 let edgeTimer = null; let edgeFlushFailed = 0;
 function queueEdgeGuestVm(AG, agent, vcId, vmId, entry) {
@@ -36,11 +37,13 @@ function queueEdgeGuestVm(AG, agent, vcId, vmId, entry) {
   if (!p) { p = { AG, vcenters: Object.create(null) }; edgePending.set(agent, p); }
   if (!p.vcenters[vcId]) p.vcenters[vcId] = { vms: Object.create(null) };
   p.vcenters[vcId].vms[vmId] = entry;
-  if (!edgeTimer) { edgeTimer = setTimeout(() => { flushEdgeGuestCopies(); }, EDGE_FLUSH_MS); edgeTimer.unref?.(); }
+  // 3회차 S-1: 쓰기를 기다리는 동안은 업그레이드 대기 목록에 있다(자동 재시작이 그 사이에 끼어들어 항목을 잃지 않게)
+  if (!edgeTimer) { noteRunStart(EDGE_NOTE, 'copy'); edgeTimer = setTimeout(() => { flushEdgeGuestCopies(); }, EDGE_FLUSH_MS); edgeTimer.unref?.(); }
 }
 /** 모아 둔 항목을 엣지마다 한 번에 쓴다. 던지지 않는다. @returns {number} 쓴 엣지 수 */
 export function flushEdgeGuestCopies() {
   if (edgeTimer) { clearTimeout(edgeTimer); edgeTimer = null; }
+  noteRunEnd(EDGE_NOTE);
   let n = 0;
   for (const [agent, p] of [...edgePending]) {
     edgePending.delete(agent);
@@ -281,7 +284,8 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     out.ran = true;
     noted = `shared:${op.id}`; noteRunStart(noted, 'shared');
     flushEdgeGuestCopies();   // N1: 모아 둔 VM 전용 항목을 먼저 쓴다(아래 판정이 최신 사본을 본다)
-    if (edgeFlushFailed) { edgeFlushFailed = 0; out.errors.push('edge-copy-failed'); }   // 반증 C6: 여러 저장소를 쓰는 동안 업그레이드 재시작이 끼어들지 않게(끝에서 반드시 지운다)
+    if (op.kind === 'os' && edgeFlushFailed) { edgeFlushFailed = 0;   // 3회차 L1: 게스트 계정을 다루는 OS 회차의 요약에만 싣는다
+      out.errors.push('edge-copy-failed'); }   // 반증 C6: 여러 저장소를 쓰는 동안 업그레이드 재시작이 끼어들지 않게(끝에서 반드시 지운다)
     const single = op.cfg?.method === 'single';
     const db = await pwDb();
     // 이 회차가 검증했고 지금도 원장의 현재 값인 (서버, 계정) — 대상 수만큼 SQL 을 돌리지 않는다(한 문장)

@@ -119,7 +119,7 @@ async function applyChange(op, t, input, res, { edge }) {
         if (c.prevIssue) notes.push(`${a.account}: ${L.OLD_ISSUE_TEXT[c.prevIssue]}${c.prevIssue === 'seal-failed' && c.hasPrevious ? ' — 원장의 직전 현재 값이 이전 값으로 남았습니다' : ''}`);
         if (op.cfg.settings.credSync !== false) {
           const nv = await L.currentValue(t.key, a.account);
-          if (nv.ok) { const s = await syncStored(light, a.account, nv.value); for (const f of s.failed) notes.push(`저장 계정 갱신 실패(${f.where})`); for (const u of s.updated) notes.push(`저장 계정 갱신(${u})`); for (const k of s.skipped || []) notes.push(`저장 계정 갱신 안 함(${k.where} — ${k.reason})`); }
+          if (nv.ok) { const s = await syncStored(light, a.account, nv.value); for (const f of s.failed) notes.push(`저장 계정 갱신 실패(${f.where})`); for (const u of s.updated) notes.push(u === 'gpu-guest-edge' ? '엣지 배포 사본 갱신 예약(gpu-guest-edge)' : `저장 계정 갱신(${u})`); for (const k of s.skipped || []) notes.push(`저장 계정 갱신 안 함(${k.where} — ${k.reason})`); }
         }
       } else if (a.state === 'check' || a.state === 'verify-pending') {
         const m = await L.markCheck(op.id, t.key, a.account, a.state === 'check' ? { oldValue } : { oldValue, event: 'verify-pending' });

@@ -325,7 +325,8 @@ test('반증 C1 · C2 — 엣지 위임 vCenter: 검증된 VM 의 전용 항목�
   assert.ok(r.updated.includes('gpu-guest-edge'), JSON.stringify(r));
   // 반증 2회차 N1: 사본은 건마다 쓰지 않고 모아 쓴다 — 비우기 전에는 사본에 없다
   assert.equal(AG.getAssignedGpuGuest('edge-r').vcenters.vcR.vms['vcR:vm-1'], undefined);
-  assert.equal(C.flushEdgeGuestCopies(), 1); assert.equal(C.flushEdgeGuestCopies(), 0, '비운 뒤에는 쓸 것이 없다');
+  assert.deepEqual(pw().map((x) => x.key), ['pwrotate:run:edge-copy'], '쓰기를 기다리는 동안 업그레이드가 기다린다(3회차 S-1)');
+  assert.equal(C.flushEdgeGuestCopies(), 1); assert.equal(C.flushEdgeGuestCopies(), 0, '비운 뒤에는 쓸 것이 없다'); assert.deepEqual(pw(), []);
   assert.equal(AG.getAssignedGpuGuest('edge-r').vcenters.vcR.vms['vcR:vm-1'].password, NEW);
   assert.equal(fs.readFileSync(path.join(tmp, 'central-agent-gpu-guest.json'), 'utf8').includes(NEW), false, '봉인해서 쓴다');
   // 다른 계정 · Windows VM 의 Linux 공용 계정 조합 · 사본에 없는 vCenter 는 건드리지 않는다
