@@ -65,6 +65,7 @@ async function openDb() {
       CREATE TABLE IF NOT EXISTS fm_event (id TEXT NOT NULL, target TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, by TEXT, scope TEXT, PRIMARY KEY (id, target));
       CREATE INDEX IF NOT EXISTS idx_fm_event_target_at ON fm_event(target, at);
       CREATE INDEX IF NOT EXISTS idx_fm_event_at ON fm_event(at);
+      CREATE TABLE IF NOT EXISTS fm_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
     _db = conn; _err = '';
     lockRetry.ok();
@@ -302,7 +303,57 @@ export async function readSum60(target, fromHour, toHour, limit = 1000) {
   if (!db) return null;
   return db.prepare('SELECT hour, data FROM fm_sum60 WHERE target = ? AND hour >= ? AND hour <= ? ORDER BY hour LIMIT ?').all(String(target), fromHour, toHour, limit);
 }
+/* ── 요약 따라잡기의 조각 질의(2026-12-16 — 운영 CPU 프로파일에서 이 모듈이 메인 스레드의 78%) ───────────────
+ *
+ * 예전 한 문장(metricsWithoutSum · hoursWithoutSum60)은 minute 색인으로 **전 대상**의 줄을 훑으며 줄마다 target 을 읽으러 표를 찾아갔다.
+ * 그래서 한 번의 동기 SQL 이 대상 수에 비례해 길어졌다 — 6시간 조각 실측: 100대 60ms · 400대 369ms(메인 스레드가 그동안 선다). '한 번에 60ms 만 일한다' 는
+ * rollup 의 조각 약속이 SQL 한 번에서 깨졌고, 포탈이 재시작할 때마다(자동 업그레이드) 보관 기간 전체를 다시 훑었다.
+ * 이제 **대상 하나씩**, 기본 키 색인(target, minute)만으로 묻는다 — 줄을 읽지 않는다(색인 전용 · 실행 계획 시험이 고정). 한 번의 SQL 은 대상 수와 무관하고,
+ * 부르는 쪽(rollup)이 대상 사이에서 시간을 보고 양보한다. 진행 위치는 fm_meta 에 남겨 재시작 때 이어서 한다(rollup).
+ */
+
+/** 표에 줄이 있는 대상들 — 기본 키 색인을 대상 단위로 건너뛴다(재귀 CTE · 대상 수만큼만 탐색 — 전체 색인을 훑지 않는다). table: 'fm_metric' | 'fm_sum1'. */
+export async function targetsIn(table, limit = 5000) {
+  if (table !== 'fm_metric' && table !== 'fm_sum1') throw new TypeError('targetsIn: 모르는 표');
+  const db = await getDb();
+  if (!db) return null;
+  return db.prepare(`WITH RECURSIVE t(x) AS (SELECT MIN(target) FROM ${table} UNION ALL SELECT (SELECT MIN(target) FROM ${table} WHERE target > t.x) FROM t WHERE t.x IS NOT NULL) SELECT x FROM t WHERE x IS NOT NULL LIMIT ?`)
+    .all(Math.max(1, Math.min(20_000, limit | 0))).map((r) => String(r.x));
+}
+/** 대상 하나의 (afterMinute, beforeMinute) 에서 1분 요약이 없는 분들(minute 순 · 색인 전용 — 원본 줄을 읽지 않는다). */
+export async function minutesWithoutSum(target, afterMinute, beforeMinute, limit = 50) {
+  const db = await getDb();
+  if (!db) return null;
+  return db.prepare('SELECT m.minute AS minute FROM fm_metric m WHERE m.target = ? AND m.minute > ? AND m.minute < ? AND NOT EXISTS (SELECT 1 FROM fm_sum1 s WHERE s.target = m.target AND s.minute = m.minute) ORDER BY m.minute LIMIT ?')
+    .all(String(target), afterMinute, beforeMinute, limit).map((r) => Number(r.minute));
+}
+/** 대상 하나의 원본 묶음 하나(백필이 요약을 만들 때만 읽는다). 없으면 null. */
+export async function readMetricAt(target, minute) {
+  const db = await getDb();
+  if (!db) return null;
+  return db.prepare('SELECT data FROM fm_metric WHERE target = ? AND minute = ?').get(String(target), minute)?.data ?? null;
+}
+/** 대상 하나의 [fromMinute, toMinute) 에서 1시간 요약이 없는 시간들(색인 전용). */
+export async function hoursWithoutSum60For(target, fromMinute, toMinute, limit = 2000) {
+  const db = await getDb();
+  if (!db) return null;
+  return db.prepare('SELECT DISTINCT s.minute / 60 AS hour FROM fm_sum1 s WHERE s.target = ? AND s.minute >= ? AND s.minute < ? AND NOT EXISTS (SELECT 1 FROM fm_sum60 h WHERE h.target = s.target AND h.hour = s.minute / 60) LIMIT ?')
+    .all(String(target), fromMinute, toMinute, limit).map((r) => Number(r.hour));
+}
+/** 진행 표지(요약 따라잡기의 커서 — 재시작 때 이어서 한다). 못 읽으면 null. */
+export async function getMeta(k) {
+  const db = await getDb();
+  if (!db) return null;
+  try { return db.prepare('SELECT v FROM fm_meta WHERE k = ?').get(String(k))?.v ?? null; } catch { return null; }
+}
+export async function setMeta(k, v) {
+  const db = await getDb();
+  if (!db) return false;
+  try { db.prepare('INSERT OR REPLACE INTO fm_meta (k, v) VALUES (?, ?)').run(String(k), String(v)); return true; } catch { return false; }
+}
+
 /**
+ * (시험 · 진단용 — 운영의 백필은 위 `minutesWithoutSum`(대상별 · 색인 전용)을 쓴다: 이 문장은 대상 수에 비례해 느려진다 — 400대 6시간에 369ms.)
  * 요약이 아직 없는 원본 분(백필 — 컨펌 ③ '한 번 조각으로 · 쉬어 가며'). (afterMinute, beforeMinute) 를 minute 순으로 limit 줄.
  * minute 인덱스 범위 + 기본 키 존재 확인(NOT EXISTS). 부르는 쪽(rollup.backfillSlice)이 범위를 6시간씩 잘라 부른다 —
  * 범위를 열어 두면 다 만든 뒤에도 기동마다 원본 표 전체를 한 번에 훑었다(반증 F13 — 30일 × 20대 약 0.7초 추정).
@@ -314,6 +365,7 @@ export async function metricsWithoutSum(afterMinute, beforeMinute, limit = 50) {
     .all(afterMinute, beforeMinute, limit);
 }
 /**
+ * (시험 · 진단용 — 운영은 `hoursWithoutSum60For`.)
  * 1시간 요약이 없는 끝난 시간들 — [fromMinute, toMinute) 의 1분 요약 (대상, 시간) 가운데(조각으로 부른다 — rollup.seedDirty 가 보관 기간을 6시간씩 훑는다 · 반증 F4).
  * minute 인덱스 범위 + 1시간 요약 기본 키 존재 확인(NOT EXISTS). 정수 나눗셈으로 시간.
  */

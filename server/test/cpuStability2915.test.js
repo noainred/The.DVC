@@ -264,3 +264,61 @@ test('상주 워커 소스 고정 — 채취마다 만들고 끝내지 않는다
 
 import { Worker } from 'node:worker_threads';
 function require_worker() { return Worker; }
+
+// 2026-12-16 운영 프로파일(‘시작한 기능’ 1위가 focusmon/db.js 78% · security/sealedInput.js 28.7%)에서 찾은 요약의 두 결함:
+//   ① 모든 /api 요청 맨 앞의 미들웨어가 그 뒤 요청 처리 전체의 '시작한 기능' 으로 잡혔다(next() 는 다음 처리를 자기 스택 안에서 부른다)
+//   ② SQL · 압축처럼 Node 내부에서 끝나는 시간은 함수 표에 'all' 로만 보여 어느 포탈 함수가 불렀는지 알 수 없었다
+test('summarizeProfile — 요청의 시작한 기능은 라우터 뒤의 첫 포탈 프레임(앞선 미들웨어가 아니다) · 포탈 함수(가장 안쪽) 표가 Node 내부 시간을 부른 함수로 돌린다', async () => {
+  const { isRouterFrame } = await import('../src/perf/cpuProfileSummary.js');
+  const P = 'file:///opt/vp/app/server';
+  const nodes = [
+    { id: 1, callFrame: { functionName: '(root)', url: '' }, children: [2, 20, 30] },
+    // 요청: 미들웨어(sealedInput) → next → 라우터 → 라우트 핸들러 → db 함수 → node:sqlite all
+    { id: 2, callFrame: { functionName: 'sealedInputGuard', url: `${P}/src/security/sealedInput.js`, lineNumber: 80 }, children: [3, 9] },
+    { id: 3, callFrame: { functionName: 'next', url: `${P}/node_modules/express/lib/router/index.js`, lineNumber: 280 }, children: [4, 8] },
+    { id: 4, callFrame: { functionName: 'handle', url: `${P}/node_modules/express/lib/router/layer.js`, lineNumber: 95 }, children: [5] },
+    { id: 5, callFrame: { functionName: 'getData', url: `${P}/src/routes/api/focusMon.js`, lineNumber: 400 }, children: [6, 10] },
+    { id: 6, callFrame: { functionName: 'readMetric', url: `${P}/src/focusmon/db.js`, lineNumber: 192 }, children: [7] },
+    { id: 7, callFrame: { functionName: 'all', url: '' } },
+    { id: 8, callFrame: { functionName: 'match', url: `${P}/node_modules/express/lib/router/layer.js`, lineNumber: 110 } },   // 틀 자체의 시간(라우터 안쪽에 포탈 프레임 없음)
+    { id: 9, callFrame: { functionName: 'sealedInputPath', url: `${P}/src/security/secretVault.js`, lineNumber: 900 } },          // 미들웨어가 스스로 쓴 시간
+    { id: 10, callFrame: { functionName: 'json', url: `${P}/node_modules/express/lib/response.js`, lineNumber: 250 }, children: [11] },
+    { id: 11, callFrame: { functionName: 'stringify', url: '' } },   // 응답 직렬화 — 라우터 프레임이 아니므로 라우트의 것
+    // 타이머에서 시작한 폴러(요청 아님): 예전과 같다
+    { id: 20, callFrame: { functionName: 'backfillSlice', url: `${P}/src/focusmon/rollup.js`, lineNumber: 131 }, children: [21] },
+    { id: 21, callFrame: { functionName: 'minutesWithoutSum', url: `${P}/src/focusmon/db.js`, lineNumber: 320 }, children: [22] },
+    { id: 22, callFrame: { functionName: 'all', url: '' } },
+    { id: 30, callFrame: { functionName: '(idle)', url: '' } },
+  ];
+  const samples = []; const timeDeltas = [];
+  const add = (id, n) => { for (let i = 0; i < n; i++) { samples.push(id); timeDeltas.push(1000); } };
+  add(7, 40); add(8, 5); add(9, 3); add(11, 10); add(22, 30); add(5, 2); add(30, 10);   // 바쁨 90ms
+  const s = summarizeProfile({ nodes, samples, timeDeltas, startTime: 0, endTime: 100_000 });
+  const own = Object.fromEntries(s.owners.map((o) => [o.name, o.ms]));
+  assert.deepEqual(own, {
+    'server/src/routes/api': 52,                 // 핸들러 2 + SQL 40 + 응답 직렬화 10 — 미들웨어가 아니라 그 라우트
+    'server/src/focusmon/rollup.js': 30,         // 타이머에서 시작한 일은 가장 바깥 포탈 프레임 그대로
+    '(요청 처리 틀 · express)': 5,                // 라우터 안쪽에 포탈 프레임이 없는 시간
+    'server/src/security/sealedInput.js': 3,     // 미들웨어가 스스로 쓴 시간만
+  });
+  assert.equal(s.owners[0].leaf, 'server/src/focusmon/db.js', '가장 안쪽 포탈 모듈은 예전처럼 함께 적는다');
+  const call = Object.fromEntries(s.callers.map((o) => [o.name, o.ms]));
+  assert.deepEqual(call, {
+    'readMetric · server/src/focusmon/db.js:193': 40,          // 함수 표에는 'all · (native)' 70ms 한 줄뿐 — 여기서 둘로 갈린다
+    'minutesWithoutSum · server/src/focusmon/db.js:321': 30,
+    'getData · server/src/routes/api/focusMon.js:401': 12,      // 자기 시간 2 + 응답 직렬화 10
+    'sealedInputPath · server/src/security/secretVault.js:901': 3,
+  });
+  assert.equal(s.functions[0].name, 'all · (native)');
+  assert.equal(s.functions[0].ms, 70);
+  assert.equal(s.callers[0].pct, 44.4);
+  // 라우터 프레임 판정 — 다음 처리로 넘기는 것만(응답 도우미 · 다른 패키지는 아니다)
+  assert.equal(isRouterFrame('file:///x/node_modules/express/lib/router/route.js'), true);
+  assert.equal(isRouterFrame('file:///x/node_modules/router/lib/layer.js'), true);
+  assert.equal(isRouterFrame('file:///x/node_modules/express/lib/response.js'), false);
+  assert.equal(isRouterFrame('file:///x/server/src/routes/api/router/x.js'), false);
+  assert.equal(isRouterFrame(''), false);
+  // 예전 가짜 프로파일(요청 아님)의 결과는 그대로 + callers
+  const old = summarizeProfile(fakeProfile());
+  assert.deepEqual(old.callers.map((c) => [c.name, c.ms]), [['insert · server/src/storage/db.js:100', 8]]);
+});
