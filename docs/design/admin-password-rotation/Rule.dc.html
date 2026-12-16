@@ -105,20 +105,37 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 </div>
 <div style="border: 1px dashed #3b82f6; border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
 <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-weight: 700">‘단일 비밀번호’ 를 고르면 — 위 규칙 조각 대신 이 칸이 나옵니다</span></div>
-<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px">
-<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">새 비밀번호</span><input type="password" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
-<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">한 번 더 입력</span><input type="password" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
-<div style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">복잡도 · 장비 규칙</span><div style="min-height: 36px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center"><span class="c ok">16자</span><span class="c ok">문자 4종</span><span class="c ok">두 입력 일치</span><span class="c ok">장비 4종 통과</span></div></div>
-</div>
 <div style="display: flex; flex-direction: column; gap: 6px">
 <div class="d" style="font-size: 12px">같은 값을 쓰는 범위</div>
-<label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="sc" checked style="margin-top: 3px"><span>고른 서버 전부 같은 값 <span class="d">— 이번 대상 1,954대</span></span></label>
-<label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="sc" style="margin-top: 3px"><span>법인마다 다른 값 <span class="d">— 법인 3곳에 값 3개를 각각 입력. 한 법인에서 새도 다른 법인은 열리지 않음</span></span></label>
+<label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="sc" checked style="margin-top: 3px"><span>법인마다 다른 값 <span class="c in">기본</span> <span class="d">— 한 법인에서 새도 다른 법인은 열리지 않음</span></span></label>
 <label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="sc" style="margin-top: 3px"><span>서버 종류마다 다른 값 <span class="d">— VM Linux · 물리 Linux 에 값 2개</span></span></label>
+<label style="display: flex; gap: 8px; align-items: flex-start; min-height: 28px"><input type="radio" name="sc" style="margin-top: 3px"><span>고른 서버 전부 같은 값 <span class="d">— 이번 대상 1,954대가 값 하나. 고르면 한 번 더 확인을 받습니다</span></span></label>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #1f2a40; padding-top: 10px">
+<div class="d" style="font-size: 12px">법인별 새 비밀번호 — 이번 대상의 법인 3곳 · 2 / 3 입력됨</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<div style="flex: 0 0 130px; font-weight: 600">한국 본사<div class="d m" style="font-weight: 400">1,201대</div></div>
+<input type="password" aria-label="한국 본사 새 비밀번호" placeholder="새 비밀번호" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<input type="password" aria-label="한국 본사 한 번 더 입력" placeholder="한 번 더 입력" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<div style="flex: 1 1 220px; display: flex; flex-wrap: wrap; gap: 6px"><span class="c ok">16자</span><span class="c ok">문자 4종</span><span class="c ok">일치</span><span class="c ok">다른 법인과 다름</span></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<div style="flex: 0 0 130px; font-weight: 600">폴란드<div class="d m" style="font-weight: 400">510대</div></div>
+<input type="password" aria-label="폴란드 새 비밀번호" placeholder="새 비밀번호" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<input type="password" aria-label="폴란드 한 번 더 입력" placeholder="한 번 더 입력" value="xxxxxxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<div style="flex: 1 1 220px; display: flex; flex-wrap: wrap; gap: 6px"><span class="c ok">16자</span><span class="c ok">문자 4종</span><span class="c ok">일치</span><span class="c ok">다른 법인과 다름</span></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<div style="flex: 0 0 130px; font-weight: 600">미국 동부<div class="d m" style="font-weight: 400">243대</div></div>
+<input type="password" aria-label="미국 동부 새 비밀번호" placeholder="새 비밀번호" value="" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<input type="password" aria-label="미국 동부 한 번 더 입력" placeholder="한 번 더 입력" value="" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0; flex: 1 1 150px">
+<div style="flex: 1 1 220px; display: flex; flex-wrap: wrap; gap: 6px"><span class="c wa">아직 입력 안 함</span></div>
+</div>
+<div class="d" style="font-size: 12px">법인끼리 같은 값을 넣으면 저장되지 않습니다. 법인이 많으면 ‘법인 · 새 비밀번호’ 두 열짜리 CSV 로 한꺼번에 넣을 수 있습니다(파일은 읽은 뒤 서버에 남기지 않음).</div>
 </div>
 <div style="border: 1px solid #7f1d1d; background: #2a0f12; border-radius: 10px; padding: 12px">
 <div style="font-weight: 700; color: #fca5a5">단일 비밀번호의 약점</div>
-<div style="margin-top: 4px">같은 값을 쓰는 서버는 한 대에서 비밀번호(또는 그 해시)가 새면 전부 열립니다. 침해 대응 회차에서는 임시 값으로만 쓰고, 곧이어 서버마다 다른 값으로 한 번 더 바꾸기를 권합니다. 원장에는 서버마다 한 줄씩 그대로 기록되어 이전 값 · 변경 여부 · 검증 결과를 똑같이 볼 수 있습니다.</div>
+<div style="margin-top: 4px">같은 값을 쓰는 서버는 한 대에서 비밀번호(또는 그 해시)가 새면 그 범위 전부가 열립니다. 법인마다 다른 값이면 피해가 그 법인 안에 머뭅니다. 침해 대응 회차에서는 임시 값으로만 쓰고, 곧이어 서버마다 다른 값으로 한 번 더 바꾸기를 권합니다. 원장에는 서버마다 한 줄씩 그대로 기록되어 이전 값 · 변경 여부 · 검증 결과를 똑같이 볼 수 있습니다.</div>
 </div>
 </div>
 <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button class="b">전체 8,000대 미리 검사(중복 · 장비 규칙)</button><button class="b bp">규칙 저장(OTP)</button></div>
@@ -126,7 +143,7 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1400}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1500}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }
