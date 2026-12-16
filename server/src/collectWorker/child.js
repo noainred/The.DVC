@@ -5,8 +5,13 @@
  * 끝나는 때: 통로가 끊기면(부모가 사라짐 — 고아 작업자가 수집을 계속하지 않게) · shutdown 을 받으면 · 잡지 못한 오류가 나면(포탈이 다시 띄운다).
  */
 import { performance } from 'node:perf_hooks';
+import { enterCollectWorker, deliverWorkerAnswer, failWorkerAsks } from '../util/workerMode.js';
 import { PROTOCOL_V, serializeError, isParentMessage } from './protocol.js';
 import { resolveTask, taskNames } from './tasks.js';
+
+// 수집 작업자 표지를 가장 먼저 켠다 — 일(수집 모듈)은 그 뒤에야 실린다(tasks.js 가 처음 맡을 때 import). 이 표지가 쓰기 진입점의 거절과
+//   인증서 판정의 '포탈에 묻기' 를 켠다(util/workerMode.js).
+enterCollectWorker();
 
 const NAME = String(process.env.COLLECT_WORKER_NAME || 'worker').slice(0, 32);
 const running = new Map();   // id → AbortController
@@ -19,6 +24,7 @@ function send(msg) {
 function leave(code) {
   if (leaving) return;
   leaving = true;
+  failWorkerAsks('작업자 종료');
   for (const ac of running.values()) { try { ac.abort(new Error('작업자 종료')); } catch { /* */ } }
   // 진행 중인 요청이 abort 를 처리할 틈을 한 번 준 뒤 끝낸다(붙잡고 기다리지 않는다 — 포탈이 이미 결과를 버렸다).
   setTimeout(() => process.exit(code), 50).unref();
@@ -53,6 +59,7 @@ if (typeof process.send !== 'function') {
   process.on('message', (m) => {
     if (leaving || !isParentMessage(m)) return;
     if (m.t === 'run') { run(m); return; }
+    if (m.t === 'answer') { deliverWorkerAnswer(m); return; }
     if (m.t === 'cancel') { const ac = running.get(m.id); if (ac) { try { ac.abort(Object.assign(new Error('중단됨'), { name: 'AbortError' })); } catch { /* */ } } return; }
     if (m.t === 'ping') {
       const mem = process.memoryUsage();

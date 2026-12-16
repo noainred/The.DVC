@@ -1,0 +1,202 @@
+/**
+ * 수집 작업자의 장비 인증서 판정 — **판정과 기록은 포탈 하나**(server/src/security/tlsTrust.js '수집 작업자' · collectWorker/notes.js).
+ *
+ * 왜(2026-12-16 — 쓰기 금지 장치를 넣다가 찾은 결함): 작업자는 포탈과 같은 연결 함수로 vCenter 에 붙는다. 처음 구현은 작업자가 장비 신뢰 저장소
+ *   (peer-trust.json — 승인 · 회수 지문)를 **자기 메모리에 따로** 읽어 판정했다. 그러면 ① 포탈에서 회수한 지문을 작업자가 계속 받아들이고(다시 뜰 때까지)
+ *   ② 작업자가 본 '처음 보는 장비' · '바뀐 지문' 이 승인 화면 · 감사 로그에 나타나지 않고 ③ 작업자가 낡은 사본으로 파일을 덮어쓴다(포탈의 승인이 사라진다).
+ *   지금은 작업자가 핸드셰이크 재료만 보내 포탈이 판정 · 기록하고 답한다. 답이 없으면 끊는다.
+ *
+ * 고정하는 것(실제 수집 함수 · 실제 작업자 프로세스 · HTTPS 가짜 vCenter — 자체서명 인증서):
+ *  - 승인되지 않은 인증서: 작업자가 끊는다 — **요청 · 자격증명이 나가지 않는다** · 포탈의 승인 화면에 대기 지문으로 나타난다 · 거부 집계가 포탈에 쌓인다 ·
+ *    오류는 통로를 건너도 '장비 신원 거부' 로 읽힌다(인증 실패가 아니다 — 주기 수집을 멈추지 않는다).
+ *  - 포탈에서 승인하면 **작업자를 다시 띄우지 않고** 다음 수집이 된다 · 회수하면 다음 연결이 곧바로 끊긴다.
+ *  - 인증서가 바뀌면 끊고, 감사 로그에 한 줄(포탈이 남긴다) · 관찰 모드의 첫 관찰도 포탈의 저장소에 기록된다.
+ *  - 포탈이 답하지 못하면(거절 · 시한) 연결을 끊는다(닫힌 쪽) — 요청이 나가지 않는다.
+ *  - 판정 없이 지나가는 연결(예외 모드)의 횟수도 포탈의 같은 칸에 쌓인다.
+ */
+import './_isolateConfig.js';
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cwtls-'));
+process.env.CONFIG_DIR = DIR;
+process.env.DATA_SOURCE = 'live';
+process.env.SSRF_ALLOW_LOOPBACK = 'true';
+process.env.AUTH_ENABLED = 'false';
+delete process.env.TLS_PEER_POLICY;
+delete process.env.VC_TLS_REJECT_UNAUTHORIZED;
+
+const FX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'rvI-tls');
+const certOf = (n) => ({ key: fs.readFileSync(path.join(FX, `${n}.key`)), cert: fs.readFileSync(path.join(FX, `${n}.crt`)) });
+const A = certOf('self-a'); const B = certOf('self-b');
+
+const { startFakeVcenter, vcOf } = await import('./_fakeVcenter.js');
+const PT = await import('../src/security/peerTrust.js');
+const T = await import('../src/security/tlsTrust.js');
+const { isVcAuthError, collectFromVCenter } = await import('../src/vcenter/restClient.js');
+const { describeError } = await import('../src/util/errors.js');
+const { createSupervisor } = await import('../src/collectWorker/supervisor.js');
+const disp = await import('../src/collectWorker/vcenterDispatch.js');
+const fpOf = (c) => PT.normalizeFingerprint('tls', new crypto.X509Certificate(c.cert).fingerprint256);
+
+const keepAlive = setInterval(() => {}, 1_000);
+const quiet = { warn() {}, error() {}, log() {} };
+const fakes = []; const sups = [];
+const fake = async (o) => { const f = await startFakeVcenter(o); fakes.push(f); return f; };
+after(async () => {
+  clearInterval(keepAlive);
+  for (const s of sups) { try { await s.shutdown(); } catch { /* */ } }
+  disp._setVcenterDispatchDepsForTest(null);
+  for (const f of fakes) await f.close();
+  fs.rmSync(DIR, { recursive: true, force: true });
+});
+const until = async (fn, ms = 8_000) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, 25)); } };
+const peer = (port) => PT.listPeers({ kind: 'tls' }).find((e) => e.host === '127.0.0.1' && e.port === port) || null;
+const vcCounts = () => T.tlsTrustStatus().subsystems.find((s) => s.subsystem === 'vcenter')?.counts || {};
+
+// 실제 감독 + 실제 등록부(notes.js). 작업자 하나에 전부 맡긴다.
+const sup = createSupervisor({ log: quiet, backoffMinMs: 40, pingMs: 200 });
+sups.push(sup);
+disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: { enabled: true, count: 1, pins: {} } }), cores: () => 16, gpuForced: () => false });
+const collect = async (vcs, vc) => { await disp.syncVcenterWorkers(vcs); return disp.collectVcenter(vc, {}); };
+
+test('승인되지 않은 인증서 — 작업자가 끊고(요청 · 자격증명 미전송) 포탈의 승인 화면 · 거부 집계에 나타난다 → 승인하면 작업자를 다시 띄우지 않고 수집된다 → 회수하면 곧바로 끊긴다', async () => {
+  assert.equal(PT.getPeerPolicy('tls').mode, 'enforce', '새 설치의 기본은 승인 지문만 허용');
+  const f = await fake({ tag: 'tls', tls: A });
+  const vc = vcOf(f, 'vc-tls');
+  const before = vcCounts().rejected || 0;
+  const e1 = await collect([vc], vc).catch((e) => e);
+  assert.ok(e1 instanceof Error, '수집은 실패한다');
+  assert.ok(T.isTlsPeerError(e1), `통로를 건너도 장비 신원 거부로 읽힌다(코드가 cause 사슬에 산다): ${e1.message}`);
+  assert.equal(isVcAuthError(e1), false, '인증 실패가 아니다 — 주기 수집을 멈추지 않는다');
+  const d1 = describeError(e1);
+  assert.ok(d1.message.includes('장비 인증서를 신뢰할 수 없어 연결을 끊었습니다') && d1.message.includes(fpOf(A)), `문구에 지문 · 조치가 있다: ${d1.message}`);
+  assert.ok(d1.message.includes('승인된 지문이 없습니다'));
+  assert.deepEqual({ soap: f.st.soap, rest: f.st.rest, logins: f.st.logins }, { soap: 0, rest: 0, logins: 0 }, '요청이 하나도 나가지 않았다(자격증명 미전송)');
+  // 포탈의 저장소 · 집계에 기록됐다(작업자가 본 것이 승인 화면에 나타난다)
+  const p1 = peer(f.port);
+  assert.ok(p1, '포탈의 장비 신뢰 목록에 항목이 생겼다');
+  assert.deepEqual({ state: p1.state, fp: p1.pending?.fp, reason: p1.pending?.reason }, { state: 'pending', fp: fpOf(A), reason: 'unknown' });
+  assert.ok((vcCounts().rejected || 0) > before, '거부 집계가 포탈에 쌓인다');
+  const rj = T.tlsTrustStatus().recentRejects.find((r) => r.port === f.port);
+  assert.deepEqual({ sub: rj?.subsystem, reason: rj?.reason, fp: rj?.fingerprint }, { sub: 'vcenter', reason: 'unknown', fp: fpOf(A) });
+  const w = sup.status().find((x) => x.state === 'ready');
+  assert.ok(w && w.asks >= 1, '작업자가 포탈에 물었다');
+  const pid = w.pid;
+
+  // 승인 → 다음 수집이 된다(같은 작업자 — 다시 띄우지 않았다)
+  assert.equal(PT.approvePeer('tls', '127.0.0.1', f.port, fpOf(A), { by: 'tester' }).ok, true);
+  const pinBefore = vcCounts().pin || 0;
+  const d = await collect([vc], vc);
+  assert.equal(d.vcenter.status, 'connected');
+  assert.deepEqual(d.vms.map((v) => v.name), ['vm-tls-1', 'vm-tls-2']);
+  assert.equal(sup.get(w.name).pid, pid, '작업자는 그대로다');
+  assert.ok((vcCounts().pin || 0) > pinBefore, '승인 지문 통과가 포탈에 세어진다');
+  assert.equal(peer(f.port).state, 'approved');
+  assert.ok(f.st.logins >= 1);
+
+  // 회수 → 새 연결은 곧바로 끊긴다(작업자가 승인 목록을 따로 들고 있지 않다)
+  assert.equal(PT.rejectPeer('tls', '127.0.0.1', f.port, fpOf(A), { by: 'tester' }).ok, true);
+  f.drop();   // 열려 있던 연결을 끊는다 — keep-alive 연결은 포탈 안 수집에서도 판정을 다시 받지 않는다(새 핸드셰이크부터 적용)
+  const soapBefore = f.st.soap;
+  const e2 = await collect([vc], vc).catch((e) => e);
+  assert.ok(T.isTlsPeerError(e2), `회수한 지문은 끊긴다: ${e2?.message}`);
+  assert.ok(describeError(e2).message.includes('관리자가 거부한 지문입니다'), describeError(e2).message);
+  assert.equal(f.st.soap, soapBefore, '회수 뒤에는 요청이 나가지 않는다');
+  assert.equal(sup.get(w.name).pid, pid);
+});
+
+test('인증서가 바뀌면 끊고 감사 로그에 남는다(포탈이 남긴다) · 관찰 모드의 첫 관찰도 포탈의 저장소에 기록된다', async () => {
+  const f = await fake({ tag: 'chg', tls: A });
+  const vc = vcOf(f, 'vc-chg');
+  PT.approvePeer('tls', '127.0.0.1', f.port, fpOf(A), { by: 'tester' });
+  assert.equal((await collect([vc], vc)).vcenter.status, 'connected');
+  f.swap(B); f.drop();   // 같은 주소 · 다른 인증서(교체 · 가로채기)
+  const soapBefore = f.st.soap;
+  const e = await collect([vc], vc).catch((x) => x);
+  assert.ok(T.isTlsPeerError(e), e?.message);
+  assert.ok(describeError(e).message.includes('이전에 기록된 인증서와 지문이 다릅니다'), describeError(e).message);
+  assert.equal(f.st.soap, soapBefore, '바뀐 인증서에는 요청이 나가지 않는다');
+  const p = peer(f.port);
+  assert.deepEqual({ state: p.state, fp: p.pending?.fp, reason: p.pending?.reason, trusted: p.trustedList.map((t) => t.fp) }, { state: 'pending', fp: fpOf(B), reason: 'changed', trusted: [fpOf(A)] });
+  const audit = fs.readFileSync(path.join(DIR, 'audit.ndjson'), 'utf8').split('\n').filter((l) => l.includes('장비 키 변경 감지') && l.includes(`127.0.0.1:${f.port}`));
+  assert.equal(audit.length, 1, '감사 로그에 한 줄(대기 지문마다 1회)');
+  await collect([vc], vc).catch(() => {});
+  assert.equal(fs.readFileSync(path.join(DIR, 'audit.ndjson'), 'utf8').split('\n').filter((l) => l.includes(`127.0.0.1:${f.port}`)).length, 1, '같은 지문으로 다시 와도 감사 줄이 늘지 않는다');
+
+  // 관찰 모드 — 처음 보는 장비는 통과하고 포탈의 저장소에 '관찰' 로 남는다
+  assert.equal(PT.setPeerPolicy('tls', 'observe', { by: 'tester' }).ok, true);
+  try {
+    const g = await fake({ tag: 'obs', tls: B });
+    const vg = vcOf(g, 'vc-obs');
+    const obsBefore = vcCounts().observed || 0;
+    assert.equal((await collect([vc, vg], vg)).vcenter.status, 'connected');
+    assert.deepEqual({ state: peer(g.port)?.state, fp: peer(g.port)?.trustedList?.[0]?.fp }, { state: 'observed', fp: fpOf(B) });
+    assert.ok((vcCounts().observed || 0) > obsBefore);
+    PT.flushPeerTrust();
+    const saved = JSON.parse(fs.readFileSync(path.join(DIR, 'peer-trust.json'), 'utf8'));
+    assert.ok(saved.entries.some((x) => x.port === g.port && x.trusted?.state === 'observed'), '파일에는 포탈이 쓴다');
+    assert.deepEqual(fs.readdirSync(DIR).filter((n) => n.includes('.tmp-') || n.includes('.atmp-')), [], '남은 임시 파일이 없다');
+  } finally { PT.setPeerPolicy('tls', 'enforce', { by: 'tester' }); }
+});
+
+test('포탈 안 수집과 같은 판정 — 같은 vCenter 를 포탈이 직접 수집해도 같은 저장소로 같은 결과', async () => {
+  const f = await fake({ tag: 'same', tls: A });
+  const vc = vcOf(f, 'vc-same');
+  const viaWorker = await collect([vc], vc).catch((e) => e);
+  const direct = await collectFromVCenter(vc, {}).catch((e) => e);
+  assert.ok(T.isTlsPeerError(viaWorker) && T.isTlsPeerError(direct));
+  assert.equal(describeError(viaWorker).message, describeError(direct).message, '문구가 같다(같은 함수가 만든다)');
+  PT.approvePeer('tls', '127.0.0.1', f.port, fpOf(A), { by: 'tester' });
+  const a = await collect([vc], vc); const b = await collectFromVCenter(vc, {});
+  assert.deepEqual(a.vms.map((v) => v.name), b.vms.map((v) => v.name));
+});
+
+test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 모두 요청이 나가지 않는다 · 예외 모드의 횟수는 포탈에 쌓인다', async () => {
+  const f = await fake({ tag: 'ask', tls: A });
+  const url = `${f.host}/any`;
+  // ① 포탈의 처리부가 던진다(등록부 오류 · 모양 불일치)
+  const s1 = createSupervisor({ testTasks: true, log: quiet, onAsk: async () => { throw new Error('판정 모듈 오류'); } }); sups.push(s1);
+  s1.ensure('a');
+  const t1 = Date.now();
+  const r1 = await s1.run('a', 'test.tlsFetch', { url });
+  assert.deepEqual({ ok: r1.ok, code: r1.code, reason: r1.reason }, { ok: false, code: 'ERR_TLS_PEER_UNTRUSTED', reason: 'verdict-unavailable' });
+  assert.ok(Date.now() - t1 < 5_000 && r1.message.includes('판정 모듈 오류'), `처리 오류는 곧바로 거절로 답한다(시한까지 붙잡지 않는다): ${Date.now() - t1}ms · ${r1.message}`);
+  assert.ok(r1.message.includes('인증서 판정을 받지 못해 연결을 끊었습니다') && r1.message.includes('자격증명은 보내지 않았습니다'), r1.message);
+  // ② 포탈이 답하지 않는다(시한) — workerAsk 의 시한
+  let asked = 0;
+  const s2 = createSupervisor({ testTasks: true, log: quiet, onAsk: () => { asked += 1; return new Promise(() => {}); } }); sups.push(s2);
+  s2.ensure('b');
+  const t0 = Date.now();
+  const r2 = await s2.run('b', 'test.ask', { kind: 'tls-judge', payload: {}, timeoutMs: 300 });
+  assert.deepEqual({ ok: r2.ok, code: r2.code }, { ok: false, code: 'WORKER_ASK_FAILED' });
+  assert.ok(Date.now() - t0 >= 250 && asked === 1, '시한까지 기다린 뒤 거절');
+  // ③ 포탈이 모양이 틀린 답을 준다(통과로 읽지 않는다)
+  const s3 = createSupervisor({ testTasks: true, log: quiet, onAsk: async () => ({ ok: true }) }); sups.push(s3);
+  s3.ensure('c');
+  const r3 = await s3.run('c', 'test.tlsFetch', { url });
+  assert.equal(r3.ok, false, 'via 가 없는 답은 통과가 아니다');
+  assert.equal(f.st.rest + f.st.soap, 0, '세 경우 모두 요청이 나가지 않았다');
+  // ④ 실제 등록부 — 승인된 지문이면 통과 · 예외 모드는 묻지 않고 지나가되 횟수가 포탈에 쌓인다
+  const s4 = createSupervisor({ testTasks: true, log: quiet }); sups.push(s4);
+  s4.ensure('d');
+  const r4 = await s4.run('d', 'test.tlsFetch', { url, subsystem: 'storage' });
+  assert.deepEqual({ ok: r4.ok, reason: r4.reason }, { ok: false, reason: 'unknown' });
+  PT.approvePeer('tls', '127.0.0.1', f.port, fpOf(A), { by: 'tester' });
+  assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: 'storage' }), { ok: true, status: 200 });
+  // 포탈은 작업자가 보낸 지문을 다시 정규화한다(표기가 달라도 같은 지문 — 답에는 정규형이 실린다)
+  const { answerWorkerAsk } = await import('../src/collectWorker/notes.js');
+  const loose = fpOf(A).toLowerCase();
+  assert.notEqual(loose, fpOf(A));
+  const ans = answerWorkerAsk('tls-judge', { subsystem: 'storage', mode: 'verify', host: '127.0.0.1', port: f.port, facts: { resumed: false, fingerprint: loose, meta: { subject: 'x'.repeat(500), evil: 'y' }, chainError: 'DEPTH_ZERO_SELF_SIGNED_CERT' } });
+  assert.deepEqual({ ok: ans.ok, via: ans.via, fp: ans.fingerprint, subj: ans.meta.subject.length, keys: Object.keys(ans.meta) }, { ok: true, via: 'pin', fp: fpOf(A), subj: 200, keys: ['subject'] });
+  const cnt = () => T.tlsTrustStatus().subsystems.find((s) => s.subsystem === 'cwtest')?.counts?.insecure || 0;
+  assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: 'cwtest', mode: 'insecure' }), { ok: true, status: 200 });
+  await until(() => cnt() === 1);
+  assert.equal(s4.get('d').asks, 2, '예외 모드는 묻지 않는다(판정이 없다)');
+});

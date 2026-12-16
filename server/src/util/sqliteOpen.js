@@ -24,6 +24,7 @@
 import fs from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { offloadWal } from './walCheckpointer.js';
+import { inCollectWorker, WORKER_READONLY_CODE } from './workerMode.js';
 
 const attempt = new AsyncLocalStorage();
 
@@ -128,6 +129,13 @@ export function chmodDbFiles(file) {
  * 파일 권한 0600·open 공유 검사 — 이 그대로 그 모듈을 본다.)
  */
 export function openSqlite(db, opts = {}) {
+  // 수집 작업자는 DB 를 열지 않는다(이력 · 판정 적재는 포탈 — collectWorker/CLAUDE.md). Node 권한 모델은 node:sqlite 를 막지 않는다(Node 22 실측) —
+  //   그래서 여기서 닫고 던진다. PRAGMA(첫 쓰기) · WAL 전환 전이다. 작업자가 싣는 모듈에 `new DatabaseSync` 가 없다는 것은 소스 스윕이 따로 고정한다
+  //   (핸들 생성은 호출부에 있어 여기서는 파일이 이미 만들어진 뒤다 — collectWorkerReadonly 시험).
+  if (inCollectWorker()) {
+    try { db.close(); } catch { /* */ }
+    throw Object.assign(new Error('수집 작업자는 DB 를 열지 않습니다 — 적재는 포탈이 합니다'), { code: WORKER_READONLY_CODE });
+  }
   attempt.getStore()?.push(db);
   // 파일 권한은 PRAGMA(첫 쓰기) 전에(DB2611-01). ⚠ wal:false(ipam.db — 외부 프로그램이 직접 읽는 공유 파일)는 건드리지 않는다 —
   //   그 파일의 권한은 외부 리더 계약이다(ipam/db.js 가 스스로 정한다).

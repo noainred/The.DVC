@@ -24,6 +24,7 @@ import { registerDirUsage } from './admin/dirUsage.js'; // 폴더 사용량 Top-
 import { registerHostAccess } from './admin/hostAccess.js'; // 호스트 접근 제어(SSH/웹/OS 방화벽, v2.485)
 import { registerPerfMonitor } from './admin/perfMonitor.js'; // v2.498: 설정 › 서버 성능 측정
 import { registerLocalCollector } from './admin/localCollector.js'; // 2026-12-16 로컬 수집 프로세스(설계 cpu-stability R3-B)
+import { registerCollectWorkers } from './admin/collectWorkers.js'; // 2026-12-16 수집 작업자(설계 multi-process 1단계)
 import { registerSecurityCheck } from './admin/securityCheck.js'; // v2.500: 설정 › 보안 자가진단
 import { registerLogAnalysis } from './admin/logAnalysis.js'; // v2.583: 설정 › 로그 › 로그 분석(개선점 도출)
 import { registerPeerTrust } from './admin/peerTrust.js'; // 2026-10-09 S-01·S-02: 설정 › 장비 신뢰(SSH 호스트키·TLS 인증서)
@@ -65,6 +66,7 @@ registerDirUsage(adminRouter);
 registerHostAccess(adminRouter);
 registerPerfMonitor(adminRouter);   // v2.498: 요청 지연·이벤트 루프 정체·hang 로그
 registerLocalCollector(adminRouter); // 2026-12-16: vCenter 수집을 같은 서버의 두 번째 프로세스로(R3-B)
+registerCollectWorkers(adminRouter); // 2026-12-16: vCenter · VM 수집을 포탈이 띄우는 작업자 프로세스로(multi-process 1단계)
 registerSecurityCheck(adminRouter); // v2.500: 지금 이 서버의 보안 상태(과거 스냅샷이 아닌 실측)
 registerLogAnalysis(adminRouter);   // v2.583: 로그 → 개선점(누적·버퍼·저널·붙여넣기·엣지)
 registerPeerTrust(adminRouter);     // 2026-10-09 S-01·S-02: 장비 신뢰 지문 승인·거부·정책

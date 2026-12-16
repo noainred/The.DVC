@@ -1,5 +1,5 @@
 /**
- * test/_fakeVcenter.js — 시험용 가짜 vCenter(SOAP + REST · HTTP 평문 · 127.0.0.1). 실제 수집 함수(collectFromVCenter)가 끝까지 돌 만큼만 답한다.
+ * test/_fakeVcenter.js — 시험용 가짜 vCenter(SOAP + REST · 127.0.0.1 · 기본은 HTTP 평문, `tls:{key,cert}` 를 주면 HTTPS). 실제 수집 함수(collectFromVCenter)가 끝까지 돌 만큼만 답한다.
  *
  * 쓰는 쪽은 `SSRF_ALLOW_LOOPBACK=true` 여야 한다(수집기가 루프백 주소를 거절하지 않게). 수집 작업자 프로세스도 이 서버에 붙는다(같은 서버 · 다른 프로세스).
  * 인벤토리: 호스트 hosts 개 · VM vms 개(이름에 tag 가 들어간다 — vCenter 마다 다른 값이 돌아오는지 본다).
@@ -7,6 +7,7 @@
  * 세는 것: st.soap · st.rest · st.logins · st.inventory(인벤토리 조회 수 — 수집 1회에 1번) · st.aborted(답하기 전에 끊긴 요청).
  */
 import http from 'node:http';
+import https from 'node:https';
 
 export const env = (x) => `<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>${x}</soapenv:Body></soapenv:Envelope>`;
 export const fault = (str, type) => env(`<soapenv:Fault><faultcode>ServerFaultCode</faultcode><faultstring>${str}</faultstring><detail><${type}Fault xmlns="urn:vim25" xsi:type="${type}"></${type}Fault></detail></soapenv:Fault>`);
@@ -26,10 +27,11 @@ export function inventoryXml({ tag = 'x', hosts = 1, vms = 2 } = {}) {
 
 /** @returns {Promise<{host:string, port:number, st:object, opts:object, close:()=>Promise<void>}>} opts 는 살아 있는 동안 바꿀 수 있다(slowMs · hang · login). */
 export async function startFakeVcenter(initial = {}) {
-  const opts = { tag: 'x', hosts: 1, vms: 2, slowMs: 0, hang: false, login: null, ...initial };
+  const { tls = null, ...rest } = initial;
+  const opts = { tag: 'x', hosts: 1, vms: 2, slowMs: 0, hang: false, login: null, ...rest };
   const st = { soap: 0, rest: 0, logins: 0, inventory: 0, aborted: 0 };
   const sockets = new Set();
-  const srv = http.createServer((req, res) => {
+  const handler = (req, res) => {
     let b = '';
     let answered = false;
     res.on('close', () => { if (!answered) st.aborted += 1; });
@@ -63,10 +65,14 @@ export async function startFakeVcenter(initial = {}) {
       if (req.url === '/api/session') { res.writeHead(204); return res.end(); }
       return J([]);
     });
-  });
+  };
+  const srv = tls ? https.createServer({ key: tls.key, cert: tls.cert }, handler) : http.createServer(handler);
   srv.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
   const port = await new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve(srv.address().port)));
   const close = () => new Promise((r) => { for (const s of sockets) s.destroy(); srv.close(() => r()); });
-  return { host: `http://127.0.0.1:${port}`, port, st, opts, close };
+  // HTTPS 일 때: swap = 인증서 바꾸기(장비 인증서 교체 · 가로채기 흉내) · drop = 열린 연결 끊기(다음 요청이 새 핸드셰이크를 하게 — keep-alive 연결은 판정을 다시 받지 않는다).
+  const swap = (t) => srv.setSecureContext({ key: t.key, cert: t.cert });
+  const drop = () => { for (const s of sockets) s.destroy(); };
+  return { host: `${tls ? 'https' : 'http'}://127.0.0.1:${port}`, port, st, opts, close, swap, drop };
 }
 export const vcOf = (fake, id) => ({ id, name: id.toUpperCase(), host: fake.host, username: 'svc', password: `pw-${id}`, timeoutMs: 5_000 });

@@ -6,6 +6,12 @@
  *
  * 포탈 → 작업자: { t:'run', id, task, args } · { t:'cancel', id } · { t:'ping', id } · { t:'shutdown' }
  * 작업자 → 포탈: { t:'ready', v, pid, name, tasks } · { t:'result', id, ok, value | error } · { t:'pong', id, … }
+ *                 { t:'ask', id, kind, payload }(포탈의 판정을 묻는다 — 답을 기다린다) · { t:'note', kind, payload }(포탈이 남길 사실 — 답 없음)
+ * 포탈 → 작업자(물음의 답): { t:'answer', id, ok, value | error }
+ *
+ * 물음 · 알림(ask · note): 작업자는 수집만 한다 — **판정과 기록은 포탈 하나**다. 판정에 포탈의 상태가 필요한 것(장비 인증서 지문 — 승인 · 회수 목록)은
+ * 작업자가 재료만 보내 포탈이 지금과 같은 함수로 판정 · 기록하고 답한다(작업자가 저장소 사본으로 스스로 판정하면 승인 · 회수가 늦게 닿는다).
+ * kind 는 포탈 쪽 등록부(collectWorker/notes.js)가 아는 이름만 처리한다.
  *
  * 오류는 **아는 칸만** 실어 보낸다(serializeError) — 오류 객체에 붙은 요청 · 응답 · 자격증명이 통로를 타지 않게, 그리고 받는 쪽이
  * 오류 종류(인증 실패 · 시한 · 중단)를 같은 판정 함수로 읽을 수 있게(name · code · status 가 살아야 한다).
@@ -23,19 +29,21 @@ const prim = (v) => {
   return undefined;
 };
 
-/** 오류 → 통로에 실을 평범한 객체. cause 는 한 겹만(끝없이 따라가지 않는다). */
+/** cause 사슬을 따라가는 깊이 — 받는 쪽 판정(util/errors.js describeError · tlsTrust.tlsPeerErrorOf)이 6겹까지 본다(fetch failed → … → TlsPeerError). */
+export const CAUSE_DEPTH = 5;
+/** 오류 → 통로에 실을 평범한 객체. cause 는 CAUSE_DEPTH 겹까지(끝없이 따라가지 않는다 — 순환 사슬도 여기서 끊긴다). */
 export function serializeError(e, depth = 0) {
   if (e == null || typeof e !== 'object') return { name: 'Error', message: String(e).slice(0, STR_MAX) };
   const out = {};
   for (const k of ERROR_FIELDS) { const v = prim(e[k]); if (v !== undefined) out[k] = v; }
   if (typeof out.name !== 'string' || !out.name) out.name = 'Error';
   if (typeof out.message !== 'string') out.message = '';
-  if (depth === 0 && e.cause != null && typeof e.cause === 'object') out.cause = serializeError(e.cause, 1);
+  if (depth < CAUSE_DEPTH && e.cause != null && typeof e.cause === 'object') out.cause = serializeError(e.cause, depth + 1);
   return out;
 }
 
 /** 통로로 받은 객체 → Error(같은 칸). 모르는 칸은 붙이지 않는다. */
-export function reviveError(o) {
+export function reviveError(o, depth = 0) {
   const src = o && typeof o === 'object' ? o : { message: String(o) };
   const err = new Error(typeof src.message === 'string' ? src.message : '');
   for (const k of ERROR_FIELDS) {
@@ -43,7 +51,7 @@ export function reviveError(o) {
     const v = prim(src[k]);
     if (v !== undefined) { try { Object.defineProperty(err, k, { value: v, writable: true, configurable: true, enumerable: k !== 'name' }); } catch { /* 고정된 칸 */ } }
   }
-  if (src.cause && typeof src.cause === 'object') err.cause = reviveError({ ...src.cause, cause: undefined });
+  if (depth < CAUSE_DEPTH && src.cause && typeof src.cause === 'object') err.cause = reviveError(src.cause, depth + 1);
   return err;
 }
 
@@ -59,12 +67,15 @@ export class WorkerGoneError extends Error {
 export const isWorkerInfraError = (e) => e?.code === 'WORKER_UNAVAILABLE' || e?.code === 'WORKER_GONE';
 
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
+const isKind = (v) => typeof v === 'string' && v.length > 0 && v.length <= 32;
 /** 포탈이 받은 말이 작업자가 보낼 수 있는 모양인가(모르는 말은 버린다 — 던지지 않는다). */
 export function isChildMessage(m) {
   if (!m || typeof m !== 'object') return false;
   if (m.t === 'ready') return m.v === PROTOCOL_V && Number.isSafeInteger(m.pid);
   if (m.t === 'result') return isId(m.id) && typeof m.ok === 'boolean';
   if (m.t === 'pong') return isId(m.id);
+  if (m.t === 'ask') return isId(m.id) && isKind(m.kind);
+  if (m.t === 'note') return isKind(m.kind);
   return false;
 }
 /** 작업자가 받은 말이 포탈이 보낼 수 있는 모양인가. */
@@ -72,5 +83,6 @@ export function isParentMessage(m) {
   if (!m || typeof m !== 'object') return false;
   if (m.t === 'run') return isId(m.id) && typeof m.task === 'string' && m.task.length > 0 && m.task.length <= 64;
   if (m.t === 'cancel' || m.t === 'ping') return isId(m.id);
+  if (m.t === 'answer') return isId(m.id) && typeof m.ok === 'boolean';
   return m.t === 'shutdown';
 }

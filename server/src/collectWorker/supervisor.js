@@ -16,7 +16,7 @@
  */
 import { fork as nodeFork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PROTOCOL_V, isChildMessage, reviveError, WorkerUnavailableError, WorkerGoneError } from './protocol.js';
+import { PROTOCOL_V, isChildMessage, reviveError, serializeError, WorkerUnavailableError, WorkerGoneError } from './protocol.js';
 import { envPositive } from '../util/envNumber.js';
 
 export const CHILD_PATH = fileURLToPath(new URL('./child.js', import.meta.url));
@@ -29,8 +29,11 @@ const READY_TIMEOUT_MS = 15_000;             // 띄운 뒤 'ready' 를 이만큼
 const PING_MS = 10_000;
 const PING_MISSES = 3;
 const STOP_KILL_MS = 1_500;                  // 끝낼 때 SIGTERM 뒤 SIGKILL 까지
+// 작업자 하나가 보내는 물음 · 알림의 상한(창마다). 정상 양은 TLS 연결 수 정도다(주기당 수십) — 넘는 것은 결함이므로 버리고(물음은 거절 = 닫힘) 센다.
+export const TALK_WINDOW_MS = 10_000;
+export const TALK_MAX = 5_000;
 // 작업자 한 개의 힙 상한(MB). 넘으면 그 작업자만 끝나고 다시 뜬다(포탈은 영향 없음).
-const HEAP_MB = Math.min(8_192, Math.max(256, envPositive(process.env.COLLECT_WORKER_HEAP_MB, 1_024, { max: 8_192 })));
+export const WORKER_HEAP_MB = Math.min(8_192, Math.max(256, envPositive(process.env.COLLECT_WORKER_HEAP_MB, 1_024, { max: 8_192 })));
 
 /** 환경에서 빼는 이름(비밀 꼴). 값이 아니라 이름으로 가린다 — 목록에 없는 새 비밀도 꼴이 같으면 빠진다. */
 const SECRET_NAME = /(^|_)(SECRET|SECRETS|TOKEN|TOKENS|PASSWORD|PASSWD|PASS|PASSPHRASE|CREDENTIAL|CREDENTIALS)(_|$)|(^|_)KEY$|^SECRETS_KEY$/i;
@@ -50,9 +53,22 @@ export function childEnv(env = process.env, { name = 'worker', testTasks = false
   return out;
 }
 /** 작업자의 node 인자 — 부모의 실험 기능 표지만 물려주고(--experimental-sqlite 등) 진단 포트(--inspect*)는 물려주지 않는다. 힙 상한을 건다. */
-export function childExecArgv(parentArgv = process.execArgv, heapMb = HEAP_MB) {
-  const keep = parentArgv.filter((a) => /^--(experimental-|no-warnings|disable-warning)/.test(a));
-  return [...keep, `--max-old-space-size=${heapMb}`];
+export function childExecArgv(parentArgv = process.execArgv, heapMb = WORKER_HEAP_MB, allowed = process.allowedNodeEnvironmentFlags) {
+  const keep = parentArgv.filter((a) => /^--(experimental-|no-warnings|disable-warning)/.test(a) && !/^--experimental-permission\b/.test(a));
+  return [...keep, ...permissionArgv(allowed), `--max-old-space-size=${heapMb}`];
+}
+/**
+ * 작업자의 **프로세스 수준 쓰기 금지**(Node 권한 모델). 읽기는 전부 허용(코드 · 설정 · CA 묶음), 쓰기 허용은 주지 않는다 — 작업자 안의 어떤 코드가
+ * fs 로 쓰려 해도(직접 `fs.writeFileSync` · append · mkdir · rename · unlink) `ERR_ACCESS_DENIED` 다. 자식 프로세스 실행도 막힌다(허용하지 않음).
+ * 스레드는 허용한다(`--allow-worker` — SOAP 해석 풀 util/soapParsePool.js 가 쓴다 · 스레드도 같은 금지를 물려받는다).
+ * 실측(Node 22.23.5): 네트워크는 그대로 · `node:sqlite` 는 **막지 않는다** — 그래서 안쪽 방어선(util/workerMode.js refuseWorkerWrite · util/sqliteOpen.js)이 따로 있다.
+ * 표지가 없는 Node(22.13 미만은 `--experimental-permission`, 그것도 없으면 없음)에서는 있는 것만 쓴다 — 모르는 표지를 주면 작업자가 뜨지 못한다.
+ */
+export function permissionArgv(allowed = process.allowedNodeEnvironmentFlags) {
+  const has = (f) => { try { return allowed.has(f); } catch { return false; } };
+  const flag = has('--permission') ? '--permission' : has('--experimental-permission') ? '--experimental-permission' : null;
+  if (!flag || !has('--allow-fs-read') || !has('--allow-worker')) return [];
+  return [flag, '--allow-fs-read=*', '--allow-worker'];
 }
 export function nextBackoff(prev) { return Math.min(BACKOFF_MAX_MS, Math.max(BACKOFF_MIN_MS, prev ? prev * 2 : BACKOFF_MIN_MS)); }
 
@@ -60,7 +76,13 @@ const REAL_DEPS = () => ({
   fork: nodeFork, now: () => Date.now(), setTimeout, clearTimeout, setInterval, clearInterval, log: console, env: process.env, execArgv: process.execArgv,
   childPath: CHILD_PATH, readyTimeoutMs: READY_TIMEOUT_MS, pingMs: PING_MS, pingMisses: PING_MISSES, stopKillMs: STOP_KILL_MS,
   backoffMinMs: BACKOFF_MIN_MS, haltAfter: HALT_AFTER, haltWindowMs: HALT_WINDOW_MS, stableMs: STABLE_MS, testTasks: false,
+  // 작업자의 물음 · 알림을 처리하는 곳(포탈 쪽 등록부). 처음 올 때 싣는다 — 이 '틀' 이 판정 모듈(장비 신뢰 · 감사 로그)을 미리 끌어오지 않게.
+  onAsk: async (kind, payload, ctx) => (await notesModule()).answerWorkerAsk(kind, payload, ctx),
+  onNote: async (kind, payload, ctx) => (await notesModule()).handleWorkerNote(kind, payload, ctx),
+  talkWindowMs: TALK_WINDOW_MS, talkMax: TALK_MAX,
 });
+let _notesModule = null;
+const notesModule = () => (_notesModule ||= import('./notes.js'));
 
 /**
  * 감독 하나를 만든다(포탈에는 하나 — 아래 `supervisor`). 시험은 deps 로 시계 · 간격 · fork 를 바꾼다.
@@ -76,6 +98,7 @@ export function createSupervisor(over = {}) {
     name, state: 'stopped', want: false, child: null, pid: null, starts: 0, restarts: 0, exits: [], lastExit: null, lastStartAt: null, readyAt: null,
     backoff: 0, timer: null, readyTimer: null, pingTimer: null, pingId: 0, misses: 0, lastPongAt: null, stats: null, prevCpu: null, cpuPct: null,
     inflight: new Map(), waiters: [], haltedAt: null, haltReason: '', tasks: [],
+    asks: 0, notes: 0, talkDropped: 0, talkAt: 0, talkN: 0, talkWarned: false, noteTail: Promise.resolve(),
   });
   const clearT = (w, k) => { if (w[k]) { (k === 'pingTimer' ? deps.clearInterval : deps.clearTimeout)(w[k]); w[k] = null; } };
   const unref = (t) => { t?.unref?.(); return t; };
@@ -138,12 +161,45 @@ export function createSupervisor(over = {}) {
       w.stats = { rss: Number(m.rss) || null, heapUsed: Number(m.heapUsed) || null, elu: typeof m.elu === 'number' ? m.elu : null, running: Number(m.running) || 0, uptimeS: Number(m.uptimeS) || 0 };
       return;
     }
+    if (m.t === 'ask' || m.t === 'note') { onTalk(w, child, m); return; }
     // result
     const p = w.inflight.get(m.id);
     if (!p) return;   // 늦게 온 답(이미 시한 · 중단으로 버린 일) — 버린다
     w.inflight.delete(m.id);
     p.cleanup();
     if (m.ok) p.resolve(m.value); else p.reject(reviveError(m.error));
+  }
+
+  /**
+   * 작업자의 물음(ask — 답을 돌려준다) · 알림(note — 답 없음). 판정 · 기록은 포탈 쪽 등록부(deps.onAsk · onNote)가 한다.
+   * 물음에 답하지 못하면(모르는 kind · 처리 오류 · 상한 초과) **거절**로 답한다 — 작업자는 그것을 '닫힘' 으로 다룬다(답 없이 두면 시한까지 붙잡는다).
+   * 알림은 온 순서대로 처리한다(같은 대상의 사실이 뒤바뀌지 않게).
+   */
+  function onTalk(w, child, m) {
+    const now = deps.now();
+    if (now - w.talkAt >= deps.talkWindowMs || now < w.talkAt) { w.talkAt = now; w.talkN = 0; w.talkWarned = false; }
+    w.talkN += 1;
+    const over = w.talkN > deps.talkMax;
+    if (over) {
+      w.talkDropped += 1;
+      if (!w.talkWarned) { w.talkWarned = true; deps.log.warn?.(`[collect-worker] ${w.name} 의 물음 · 알림이 ${Math.round(deps.talkWindowMs / 1000)}초에 ${deps.talkMax}건을 넘어 버립니다(물음은 거절로 답합니다)`); }
+    }
+    const answer = (msg) => { if (w.child !== child) return; try { child.send({ t: 'answer', id: m.id, ...msg }); } catch { /* 끝나는 중 */ } };
+    const ctx = { worker: w.name };
+    if (m.t === 'ask') {
+      w.asks += 1;
+      if (over) { answer({ ok: false, error: { name: 'Error', message: '물음이 너무 많아 거절했습니다' } }); return; }
+      Promise.resolve().then(() => deps.onAsk(m.kind, m.payload, ctx)).then(
+        (value) => answer({ ok: true, value }),
+        (e) => answer({ ok: false, error: serializeError(e) }),
+      );
+      return;
+    }
+    w.notes += 1;
+    if (over) return;
+    w.noteTail = w.noteTail.then(() => deps.onNote(m.kind, m.payload, ctx)).catch((e) => {
+      deps.log.warn?.(`[collect-worker] ${w.name} 의 알림(${String(m.kind).slice(0, 32)})을 처리하지 못했습니다: ${String(e?.message || e).slice(0, 200)}`);
+    });
   }
 
   function armPing(w, child) {
@@ -278,6 +334,7 @@ export function createSupervisor(over = {}) {
         lastExit: w.lastExit ? { ...w.lastExit } : null, haltedAt: w.haltedAt, haltReason: w.haltReason || null, inflight: w.inflight.size,
         cpuPct: w.cpuPct, rss: w.stats?.rss ?? null, heapUsed: w.stats?.heapUsed ?? null, elu: w.stats?.elu ?? null,
         lastPongAt: w.lastPongAt, pongAgeMs: w.lastPongAt ? now - w.lastPongAt : null, tasks: [...w.tasks],
+        asks: w.asks, notes: w.notes, talkDropped: w.talkDropped,
       }));
     },
     get(name) { return this.status().find((x) => x.name === name) || null; },

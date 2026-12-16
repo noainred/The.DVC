@@ -4,7 +4,7 @@
  *
  * 고정하는 것:
  *  - 일의 결과가 그대로 돌아온다(Map · Date 포함 — 구조화 복제) · 동시에 맡긴 일이 섞이지 않는다.
- *  - 일의 오류는 **아는 칸만** 돌아온다(name · message · code · status · cause 한 겹) — 모르는 칸(비밀일 수 있다)은 통로를 타지 않는다.
+ *  - 일의 오류는 **아는 칸만** 돌아온다(name · message · code · status · cause 사슬 5겹까지) — 모르는 칸(비밀일 수 있다)은 통로를 타지 않는다.
  *  - 작업자가 죽으면: 맡긴 일은 WorkerGoneError, 작업자는 다시 뜨고 다음 일은 된다(포탈 프로세스는 영향 없음).
  *  - 작업자가 걸리면(메인 스레드 붙잡힘): 감시가 끝내고 다시 띄운다.
  *  - 계속 죽으면 멈춘다(halted) — 일은 WorkerUnavailableError(부른 쪽이 포탈 안 수집으로 되돌아가는 신호) · resume 으로만 풀린다.
@@ -16,7 +16,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { createSupervisor, childEnv, childExecArgv, nextBackoff, CHILD_PATH, HALT_AFTER } from '../src/collectWorker/supervisor.js';
-import { serializeError, reviveError, isChildMessage, isParentMessage, isWorkerInfraError, PROTOCOL_V, ERROR_FIELDS } from '../src/collectWorker/protocol.js';
+import { serializeError, reviveError, isChildMessage, isParentMessage, isWorkerInfraError, PROTOCOL_V, ERROR_FIELDS, CAUSE_DEPTH } from '../src/collectWorker/protocol.js';
 
 // 감독의 타이머(다시 띄우기 · 감시)는 포탈을 붙잡지 않게 unref 돼 있다 — 운영에서는 HTTP 서버가 루프를 살리지만 시험에는 그런 것이 없어,
 //   작업자가 끝난 직후 '할 일이 없다' 로 읽힌다. 시험이 도는 동안만 루프를 살려 둔다.
@@ -27,11 +27,20 @@ const mkSup = (over = {}) => createSupervisor({ testTasks: true, log: quiet, bac
 const until = async (fn, ms = 8_000, step = 25) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, step)); } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-test('말 모양 — 오류는 아는 칸만 · cause 는 한 겹 · 모르는 말은 버린다', () => {
+test('말 모양 — 오류는 아는 칸만 · cause 사슬은 5겹까지 · 모르는 말은 버린다', () => {
   const e = Object.assign(new Error('거부'), { code: 'EAUTH', status: 401, password: 'p@ss', request: { headers: { authorization: 'x' } }, cause: Object.assign(new Error('안쪽'), { code: 'ECONNRESET', cause: new Error('더 안쪽') }) });
   const s = serializeError(e);
   assert.deepEqual(Object.keys(s).sort(), ['cause', 'code', 'message', 'name', 'status']);
-  assert.deepEqual(Object.keys(s.cause).sort(), ['code', 'message', 'name'], 'cause 의 cause 는 싣지 않는다');
+  assert.deepEqual(Object.keys(s.cause).sort(), ['cause', 'code', 'message', 'name'], 'cause 사슬을 따라간다(받는 쪽 판정이 사슬 안의 코드를 읽는다 — fetch failed → … → TlsPeerError)');
+  assert.deepEqual(Object.keys(s.cause.cause).sort(), ['message', 'name']);
+  // 깊이 상한(CAUSE_DEPTH 5) — 끝없는 사슬 · 순환 사슬도 여기서 끊긴다
+  const loop = new Error('돈다'); loop.cause = loop;
+  let depth = 0; for (let x = serializeError(loop); x; x = x.cause) depth += 1;
+  assert.equal(depth, CAUSE_DEPTH + 1);
+  const deep = Object.assign(new Error('fetch failed'), { cause: Object.assign(new TypeError('안'), { cause: Object.assign(new Error('신원 거부'), { code: 'ERR_TLS_PEER_UNTRUSTED', tlsPeer: { fingerprint: 'x' } }) }) });
+  const rd = reviveError(serializeError(deep));
+  assert.equal(rd.cause.cause.code, 'ERR_TLS_PEER_UNTRUSTED', '세 겹 안의 코드가 통로를 건넌다');
+  assert.ok(!('tlsPeer' in rd.cause.cause), '모르는 칸은 깊은 곳에서도 싣지 않는다');
   assert.ok(!JSON.stringify(s).includes('p@ss') && !JSON.stringify(s).includes('authorization'));
   const r = reviveError(s);
   assert.ok(r instanceof Error);
@@ -48,6 +57,15 @@ test('말 모양 — 오류는 아는 칸만 · cause 는 한 겹 · 모르는 �
   assert.equal(isParentMessage({ t: 'run', id: 1, task: 'a' }), true);
   assert.equal(isParentMessage({ t: 'run', id: 1, task: '' }), false);
   assert.equal(isParentMessage({ t: 'eval', code: '1' }), false);
+  // 물음 · 알림 · 답
+  assert.equal(isChildMessage({ t: 'ask', id: 1, kind: 'tls-judge', payload: {} }), true);
+  assert.equal(isChildMessage({ t: 'ask', id: 1, kind: '' }), false);
+  assert.equal(isChildMessage({ t: 'ask', kind: 'x' }), false, '물음에는 번호가 있어야 한다(답을 돌려준다)');
+  assert.equal(isChildMessage({ t: 'note', kind: 'audit' }), true);
+  assert.equal(isChildMessage({ t: 'note', kind: 'x'.repeat(33) }), false);
+  assert.equal(isChildMessage({ t: 'answer', id: 1, ok: true }), false, '답은 포탈만 보낸다');
+  assert.equal(isParentMessage({ t: 'answer', id: 1, ok: false }), true);
+  assert.equal(isParentMessage({ t: 'ask', id: 1, kind: 'x' }), false, '포탈은 작업자에게 묻지 않는다');
 });
 
 test('환경 · 인자 — 비밀 꼴 이름을 빼고 수집 설정은 남긴다 · 진단 포트는 물려주지 않는다', () => {
@@ -57,7 +75,7 @@ test('환경 · 인자 — 비밀 꼴 이름을 빼고 수집 설정은 남긴�
   for (const k of ['PATH', 'CONFIG_DIR', 'TLS_KEY_FILE', 'WAN_TLS_CA_FILE', 'VC_REQUEST_TIMEOUT_MS', 'COLLECT_CONCURRENCY', 'TOKENIZER', 'PASSWORDLESS']) assert.ok(k in env, `${k} 는 남는다`);
   assert.deepEqual({ w: env.COLLECT_WORKER, n: env.COLLECT_WORKER_NAME }, { w: '1', n: 'vc-1' });
   assert.equal(childEnv({}, { testTasks: true }).COLLECT_WORKER_TEST_TASKS, '1');
-  assert.deepEqual(childExecArgv(['--inspect=0.0.0.0:9229', '--inspect-brk', '--experimental-sqlite', '--no-warnings', '--max-old-space-size=99', '--import', './x.js'], 512), ['--experimental-sqlite', '--no-warnings', '--max-old-space-size=512']);
+  assert.deepEqual(childExecArgv(['--inspect=0.0.0.0:9229', '--inspect-brk', '--experimental-sqlite', '--no-warnings', '--max-old-space-size=99', '--import', './x.js'], 512, new Set()), ['--experimental-sqlite', '--no-warnings', '--max-old-space-size=512']);   // 권한 모델 인자는 collectWorkerReadonly 시험이 본다
   assert.deepEqual([nextBackoff(0), nextBackoff(2000), nextBackoff(40_000)], [2000, 4000, 60_000]);
 });
 
@@ -215,4 +233,13 @@ test('통로가 끊기면 작업자가 스스로 끝난다(부모가 사라져�
   const direct = spawnSync(process.execPath, [CHILD_PATH], { encoding: 'utf8', timeout: 5_000 });
   assert.equal(direct.status, 2);
   assert.match(direct.stderr, /포탈이 띄우는 프로세스/);
+});
+
+test('포탈 종료 처리에 감독의 shutdown 이 연결돼 있다 — 작업자가 끝난 것을 확인하고 나간다(옛 코드의 작업자가 새 포탈과 겹치지 않게)', async () => {
+  const fs = await import('node:fs');
+  const { stripComments } = await import('./_stripComments.js');
+  const src = stripComments(fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8'));
+  assert.match(src, /import \{ supervisor as collectSupervisor \} from '\.\/collectWorker\/supervisor\.js';/);
+  // 종료 경로의 '함께 기다리는 것' 묶음 안에 있다(CSV 로그 비우기 · 보안 서비스 정지와 같은 자리 — 그 뒤에 exit).
+  assert.match(src, /Promise\.all\(\[closeCsvLogAsync\(2000\)\.catch\(\(\) => \{\}\), stopOssecService\(\{ waitMs: 1500 \}\)\.catch\(\(\) => \{\}\), collectSupervisor\.shutdown\(\)\.catch\(\(\) => \{\}\)\]\)\.finally\(/);
 });

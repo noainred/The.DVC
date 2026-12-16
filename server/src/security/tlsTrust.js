@@ -32,6 +32,7 @@ import { config } from '../config.js';
 import { checkPeer, getPeerPolicy, normalizeFingerprint, peerApproveWhere } from './peerTrust.js';
 import { tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
 import { inRetryWindow } from '../util/jsonFileRead.js';
+import { inCollectWorker, workerAsk, workerNote } from '../util/workerMode.js'; // 수집 작업자는 판정하지 않는다 — 포탈에 묻는다(아래 '수집 작업자')
 
 export { tlsModeFromEnv, tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
 
@@ -297,28 +298,21 @@ function buildMessage({ sub, host, port, mode, chainError, reason, fingerprint }
  * @returns {{ok:boolean, via?:string, reason?:string, fingerprint?:string, meta?:object, error?:TlsPeerError}}
  */
 export function judgeTlsSocket(socket, { subsystem = 'other', mode = 'verify', host, port, idName, cached = null } = {}) {
-  const sub = _subsystems.get(subsystem) || registerSubsystem(subsystem, { mode });
-  const p = Number(port) || 443;
-  const reject = (reason, extra = {}) => {
-    const info = { host, port: p, mode, reason, ...extra };
-    info.message = buildMessage({ sub, ...info });
-    noteReject(sub, info);
-    return { ok: false, reason, fingerprint: extra.fingerprint || null, error: new TlsPeerError(info.message, { subsystem, ...info }) };
-  };
+  return judgeTlsFacts(tlsFactsOf(socket, { host, idName, cached }), { subsystem, mode, host, port });
+}
+
+/**
+ * 소켓에서 **판정 재료**만 뽑는다(읽기뿐 — 집계 · 저장소 · 콘솔을 건드리지 않는다). 재료는 평범한 값이라 프로세스 사이 통로를 탄다
+ * (수집 작업자가 이것을 포탈에 보내 판정을 받는다 — 아래 '수집 작업자').
+ * @returns {{resumed:true, cached:({via:string, fingerprint:string, meta:object|null}|null)} | {resumed:false, fingerprint:string, hadRaw?:boolean, meta?:object, chainError?:(string|null)}}
+ */
+export function tlsFactsOf(socket, { host, idName, cached = null } = {}) {
   if (typeof socket.isSessionReused === 'function' && socket.isSessionReused()) {
-    // 재개된 세션은 인증서를 다시 보내지 않는다(getPeerCertificate 가 빈 객체 — Node 22 실측). 판정을 통과한 세션만 기억하므로
-    // 재개 = 처음 판정한 서버와 같은 마스터 비밀. 지문 경로로 통과했던 세션은 그 사이의 거부·삭제를 반영하려 다시 묻는다.
-    if (!cached) return reject('resumed-unknown');
-    if (cached.via === 'pin' && mode !== 'strict') {
-      const r = checkPeer('tls', host, p, cached.fingerprint, cached.meta || {});
-      if (!r.ok) return reject(r.reason, { fingerprint: cached.fingerprint });
-    }
-    sub.counts.resumed++;
-    return { ok: true, via: cached.via, fingerprint: cached.fingerprint, meta: cached.meta };
+    return { resumed: true, cached: cached ? { via: cached.via, fingerprint: cached.fingerprint, meta: cached.meta || null } : null };
   }
   const cert = (typeof socket.getPeerCertificate === 'function' && socket.getPeerCertificate(false)) || {};
   const fingerprint = normalizeFingerprint('tls', cert.fingerprint256 || '');
-  if (!fingerprint) return reject(cert.fingerprint256 ? 'bad-fingerprint' : 'no-cert');
+  if (!fingerprint) return { resumed: false, fingerprint: '', hadRaw: !!cert.fingerprint256 };
   const meta = { subject: cnOf(cert.subject), issuer: cnOf(cert.issuer), validTo: cert.valid_to || '' };
   // 체인·이름: Node 가 rejectUnauthorized:false 여도 판정은 해 둔다(authorized/authorizationError). 이름은 직접 다시 본다.
   let chainError = null;
@@ -328,6 +322,39 @@ export function judgeTlsSocket(socket, { subsystem = 'other', mode = 'verify', h
     try { nameErr = tls.checkServerIdentity(idName || host, cert); } catch (e) { nameErr = e; }
     if (nameErr) chainError = 'ERR_TLS_CERT_ALTNAME_INVALID';
   }
+  return { resumed: false, fingerprint, meta, chainError };
+}
+
+/**
+ * 재료로 판정하고 **기록한다**(하위 시스템 집계 · 최근 거부 · 콘솔 · 장비 신뢰 저장소 checkPeer — 관찰 · 승인 대기 · 감사 로그).
+ * 판정은 이 함수 하나다: 포탈 안 수집은 judgeTlsSocket 이, 수집 작업자의 연결은 포탈이 통로로 받은 재료로(answerWorkerTlsJudge) 부른다.
+ * ⚠ 수집 작업자 안에서 부르지 말 것 — 작업자에는 승인 목록이 없다(peerTrust 가 거절한다).
+ */
+export function judgeTlsFacts(facts, { subsystem = 'other', mode = 'verify', host, port } = {}) {
+  const sub = _subsystems.get(subsystem) || registerSubsystem(subsystem, { mode });
+  const p = Number(port) || 443;
+  const reject = (reason, extra = {}) => {
+    const info = { host, port: p, mode, reason, ...extra };
+    info.message = buildMessage({ sub, ...info });
+    noteReject(sub, info);
+    return { ok: false, reason, fingerprint: extra.fingerprint || null, error: new TlsPeerError(info.message, { subsystem, ...info }) };
+  };
+  if (facts?.resumed) {
+    // 재개된 세션은 인증서를 다시 보내지 않는다(getPeerCertificate 가 빈 객체 — Node 22 실측). 판정을 통과한 세션만 기억하므로
+    // 재개 = 처음 판정한 서버와 같은 마스터 비밀. 지문 경로로 통과했던 세션은 그 사이의 거부·삭제를 반영하려 다시 묻는다.
+    const cached = facts.cached;
+    if (!cached) return reject('resumed-unknown');
+    if (cached.via === 'pin' && mode !== 'strict') {
+      const r = checkPeer('tls', host, p, cached.fingerprint, cached.meta || {});
+      if (!r.ok) return reject(r.reason, { fingerprint: cached.fingerprint });
+    }
+    sub.counts.resumed++;
+    return { ok: true, via: cached.via, fingerprint: cached.fingerprint, meta: cached.meta };
+  }
+  const fingerprint = facts?.fingerprint || '';
+  if (!fingerprint) return reject(facts?.hadRaw ? 'bad-fingerprint' : 'no-cert');
+  const meta = facts.meta || {};
+  const chainError = facts.chainError || null;
   if (!chainError) { sub.counts.chain++; return { ok: true, via: 'chain', fingerprint, meta }; }
   if (mode === 'strict') return reject('chain', { chainError, fingerprint });
   const r = checkPeer('tls', host, p, fingerprint, meta);
@@ -336,6 +363,86 @@ export function judgeTlsSocket(socket, { subsystem = 'other', mode = 'verify', h
     return { ok: true, via: 'pin', reason: r.reason, fingerprint, meta };
   }
   return reject(r.reason, { chainError, fingerprint });
+}
+
+/* ── 수집 작업자(collectWorker/) — 판정은 포탈이 한다 ──────────────────────────────
+ *
+ * 수집 작업자 프로세스도 이 모듈로 장비에 붙는다(같은 연결 함수). 그런데 판정에 필요한 승인 · 회수 목록(peer-trust.json)과 기록
+ * (관찰 · 승인 대기 · 감사 로그 · 화면의 거부 집계)은 포탈의 것이다. 작업자가 저장소를 따로 읽어 스스로 판정하면 ① 포탈에서 방금
+ * 회수한 지문을 작업자가 한동안 계속 받아들이고 ② 작업자가 본 '처음 보는 장비' · '바뀐 지문' 이 승인 화면에 나타나지 않고 ③ 두 프로세스가
+ * 같은 파일을 각자의 사본으로 덮어쓴다. 그래서 작업자는 핸드셰이크가 끝난 소켓에서 **재료만**(tlsFactsOf) 뽑아 포탈에 묻고(workerAsk
+ * 'tls-judge'), 포탈이 judgeTlsFacts 로 판정 · 기록해 답한다. 답을 받지 못하면(시한 · 통로 끊김 · 포탈 거절) **연결을 끊는다**(닫힌 쪽).
+ * 요청 · 자격증명은 판정 뒤에만 나간다(연결 함수가 판정 전에는 소켓을 넘기지 않는다 — 포탈 안 수집과 같다).
+ */
+
+const KNOWN_VIA = new Set(['chain', 'pin']);
+const strOf = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+function metaOf(m) {
+  if (!m || typeof m !== 'object') return {};
+  const o = {};
+  for (const k of ['subject', 'issuer', 'validTo']) { const v = strOf(m[k], 200); if (v) o[k] = v; }
+  return o;
+}
+
+/**
+ * 포탈 쪽: 작업자가 보낸 재료를 정제해 판정하고, 통로로 돌려줄 평범한 답을 만든다(collectWorker/notes.js 가 부른다).
+ * 모양이 맞지 않으면 던진다(작업자는 거절로 받아 연결을 끊는다). 아는 칸만 · 글자 상한 · 지문은 다시 정규화한다.
+ */
+export function answerWorkerTlsJudge(payload) {
+  const bad = (why) => Object.assign(new Error(`tls-judge: ${why}`), { code: 'BAD_WORKER_ASK' });
+  if (inCollectWorker()) throw bad('포탈에서만 판정합니다');
+  const o = payload && typeof payload === 'object' ? payload : null;
+  if (!o) throw bad('본문 없음');
+  const subsystem = strOf(o.subsystem, 32);
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(subsystem)) throw bad('하위 시스템 이름');
+  if (!TLS_VERIFY_MODES.includes(o.mode) || o.mode === 'insecure') throw bad('모드');   // insecure 는 판정하지 않는 경로다(물어 올 일이 없다)
+  const host = strOf(o.host, 255);
+  const port = Number(o.port);
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) throw bad('주소');
+  const f = o.facts && typeof o.facts === 'object' ? o.facts : null;
+  if (!f) throw bad('재료 없음');
+  let facts;
+  if (f.resumed === true) {
+    const c = f.cached && typeof f.cached === 'object' ? f.cached : null;
+    const cfp = c ? normalizeFingerprint('tls', strOf(c.fingerprint, 200)) : '';
+    facts = { resumed: true, cached: c && KNOWN_VIA.has(c.via) && cfp ? { via: c.via, fingerprint: cfp, meta: metaOf(c.meta) } : null };
+  } else {
+    const fingerprint = normalizeFingerprint('tls', strOf(f.fingerprint, 200)) || '';
+    facts = fingerprint
+      ? { resumed: false, fingerprint, meta: metaOf(f.meta), chainError: strOf(f.chainError, 64) || null }
+      : { resumed: false, fingerprint: '', hadRaw: f.hadRaw === true };
+  }
+  const v = judgeTlsFacts(facts, { subsystem, mode: o.mode, host, port });
+  if (v.ok) return { ok: true, via: v.via, reason: v.reason || null, fingerprint: v.fingerprint, meta: v.meta || null };
+  const info = v.error?.tlsPeer || {};
+  return { ok: false, reason: v.reason, fingerprint: v.fingerprint || null, message: String(v.error?.message || '').slice(0, 2_000),
+    info: { subsystem, host, port, mode: o.mode, reason: v.reason, chainError: info.chainError || null, fingerprint: v.fingerprint || null } };
+}
+
+/** 포탈 쪽: 작업자의 '판정 없는 연결' 집계(예외 모드 · 평문)를 같은 칸에 더한다(collectWorker/notes.js). */
+export function noteWorkerTlsCount(payload) {
+  const subsystem = strOf(payload?.subsystem, 32);
+  const key = payload?.key;
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(subsystem) || (key !== 'insecure' && key !== 'plain')) return false;
+  const sub = _subsystems.get(subsystem) || registerSubsystem(subsystem, { mode: key === 'insecure' ? 'insecure' : 'verify' });
+  sub.counts[key]++;
+  return true;
+}
+
+/** 작업자 쪽: 포탈에 판정을 묻는다 → judgeTlsSocket 과 같은 모양의 결과(거부는 같은 TlsPeerError). 답을 못 받으면 거부. */
+async function askPortalVerdict(socket, { sub, subsystem, mode, host, port, idName, cached }) {
+  let ans;
+  try {
+    ans = await workerAsk('tls-judge', { subsystem, mode, host, port, facts: tlsFactsOf(socket, { host, idName, cached }) });
+  } catch (e) {
+    const info = { subsystem, host, port, mode, reason: 'verdict-unavailable' };
+    return { ok: false, reason: info.reason, fingerprint: null,
+      error: new TlsPeerError(`${sub.label} ${host}:${port} 인증서 판정을 받지 못해 연결을 끊었습니다(요청·자격증명은 보내지 않았습니다) — 수집 작업자가 포탈에 물었지만 답을 받지 못했습니다(${String(e?.message || e).slice(0, 120)}) — 다음 주기에 다시 시도합니다`, info) };
+  }
+  if (ans?.ok === true && KNOWN_VIA.has(ans.via)) return { ok: true, via: ans.via, reason: ans.reason || undefined, fingerprint: ans.fingerprint, meta: ans.meta || undefined };
+  const info = { ...(ans?.info && typeof ans.info === 'object' ? ans.info : {}), subsystem, host, port, mode, reason: strOf(ans?.reason, 40) || 'rejected' };
+  return { ok: false, reason: info.reason, fingerprint: ans?.fingerprint || null,
+    error: new TlsPeerError(strOf(ans?.message, 2_000) || `${sub.label} ${host}:${port} 인증서 판정을 받지 못해 연결을 끊었습니다(요청·자격증명은 보내지 않았습니다) — 포탈의 답을 읽지 못했습니다`, info) };
 }
 
 /* ── undici connect 함수 ───────────────────────────────────────────────────── */
@@ -352,6 +459,12 @@ const CTX_OR_VERIFY_KEYS = new Set([...CTX_KEYS, 'ca', 'rejectUnauthorized', 'ti
  * @param {object} [o.tls]       tls.connect 옵션(lookup·minVersion·ciphers·secureOptions·timeout …). rejectUnauthorized·ca 는 무시한다.
  * @param {string} [o.strictHint] 엄격 모드 거부 문구의 조치(env 가 아닌 화면 설정으로 엄격을 켜는 수집기 — CVP)
  */
+/** 판정 없이 지나가는 연결(예외 모드 · 평문)의 집계 — 작업자에서는 포탈의 같은 칸에 더해지게 알린다(화면의 '예외 사용 중' 횟수가 멈추지 않게). */
+function bumpUnjudged(sub, key) {
+  if (inCollectWorker()) { workerNote('tls-count', { subsystem: sub.name, key }); return; }
+  sub.counts[key]++;
+}
+
 export function deviceTlsConnect({ subsystem, envKey = '', envRaw, mode, tls: tlsOpts = {}, label, strictHint, resume = true } = {}) {
   // v3.25(3단계): resume:false — TLS 세션을 이어 쓰지 않는다(매번 전체 핸드셰이크). WinRM NTLM 채널 바인딩은 연결마다 서버 인증서가 필요한데 이어 쓴 세션은 인증서를 주지 않는다(실측).
   const info = tlsModeInfo(envRaw);
@@ -367,7 +480,7 @@ export function deviceTlsConnect({ subsystem, envKey = '', envRaw, mode, tls: tl
     console.warn(`[tlsTrust] ⚠ ${sub.label}: ${envKey || '설정'} 으로 인증서 검증 예외를 쓰고 있습니다 — 이 경로의 자격증명은 상대 확인 없이 전송됩니다.`);
     const raw = buildConnector({ ...tlsOpts, rejectUnauthorized: false, ...(resume ? {} : { maxCachedSessions: 0 }), ...(timeout ? { timeout } : {}) });
     return function connect(opts, cb) {
-      if (opts?.protocol === 'https:') sub.counts.insecure++; else sub.counts.plain++;
+      bumpUnjudged(sub, opts?.protocol === 'https:' ? 'insecure' : 'plain');
       return raw(opts, cb);
     };
   }
@@ -382,7 +495,7 @@ export function deviceTlsConnect({ subsystem, envKey = '', envRaw, mode, tls: tl
   };
 
   return function connect(opts, callback) {
-    if (opts?.protocol !== 'https:') { sub.counts.plain++; return plain(opts, callback); }
+    if (opts?.protocol !== 'https:') { bumpUnjudged(sub, 'plain'); return plain(opts, callback); }
     const hostname = String(opts.hostname || '');
     const port = Number(opts.port) || 443;
     const sni = opts.servername || base.servername || (net.isIP(hostname) ? '' : hostname);
@@ -403,20 +516,29 @@ export function deviceTlsConnect({ subsystem, envKey = '', envRaw, mode, tls: tl
     let lastSession = null;
     const sock = connector(opts, (err, socket) => {
       if (err) return callback(err);
+      const internal = (e) => ({ ok: false, error: new TlsPeerError(`${sub.label} ${hostname}:${port} 인증서 판정 중 오류 — 연결을 끊었습니다(${String(e?.message || e).slice(0, 120)})`, { subsystem, host: hostname, port, reason: 'internal' }) });
+      const settle = (v) => {
+        if (!v.ok) {
+          sessions.delete(key);
+          try { socket.destroy(v.error); } catch { /* 이미 닫힘 */ }
+          return callback(v.error);
+        }
+        verdict = v;
+        if (lastSession) remember(key, lastSession, v, bundle.key);
+        return callback(null, socket);
+      };
+      if (inCollectWorker()) {
+        // 수집 작업자 — 포탈에 묻는다(위 '수집 작업자'). 답이 오기 전에는 소켓을 넘기지 않는다(요청 · 자격증명이 나가지 않는다).
+        askPortalVerdict(socket, { sub, subsystem, mode: m, host: hostname, port, idName, cached }).then(settle, (e) => settle(internal(e)));
+        return undefined;
+      }
       let v;
       try {
         v = judgeTlsSocket(socket, { subsystem, mode: m, host: hostname, port, idName, cached });
       } catch (e) {
-        v = { ok: false, error: new TlsPeerError(`${sub.label} ${hostname}:${port} 인증서 판정 중 오류 — 연결을 끊었습니다(${String(e?.message || e).slice(0, 120)})`, { subsystem, host: hostname, port, reason: 'internal' }) };
+        v = internal(e);
       }
-      if (!v.ok) {
-        sessions.delete(key);
-        try { socket.destroy(v.error); } catch { /* 이미 닫힘 */ }
-        return callback(v.error);
-      }
-      verdict = v;
-      if (lastSession) remember(key, lastSession, v, bundle.key);
-      return callback(null, socket);
+      return settle(v);
     });
     // TLS 1.2 는 핸드셰이크 중, 1.3 은 그 뒤(티켓)에 온다 — 판정을 통과한 소켓의 것만 기억한다.
     sock.on('session', (s) => { lastSession = s; if (verdict) remember(key, s, verdict, bundle.key); });

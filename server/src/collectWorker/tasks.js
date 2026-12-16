@@ -8,9 +8,9 @@
 const LOADERS = {
   'vcenter.collect': async () => (await import('./tasks/vcenterCollect.js')).default,
 };
-// 시험 전용 일(에코 · 잠 · 죽음 · 걸림) — 환경 표지가 있을 때만 싣는다(운영 작업자에는 없다).
+// 시험 전용 일(에코 · 잠 · 죽음 · 걸림 · 쓰기 시도 · TLS 요청) — 환경 표지가 있을 때만 싣는다(운영 작업자에는 없다).
 if (process.env.COLLECT_WORKER_TEST_TASKS === '1') {
-  for (const n of ['test.echo', 'test.sleep', 'test.fail', 'test.crash', 'test.hang', 'test.stats', 'test.env', 'test.burn']) {
+  for (const n of ['test.echo', 'test.sleep', 'test.fail', 'test.crash', 'test.hang', 'test.stats', 'test.env', 'test.burn', 'test.write', 'test.audit', 'test.tlsFetch', 'test.ask']) {
     LOADERS[n] = async () => (await import('./testTasks.js')).TEST_TASKS[n];
   }
 }

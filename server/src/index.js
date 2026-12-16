@@ -121,6 +121,7 @@ import { startLoginMonitor } from './security/loginMonitor.js';
 import { startGuestScanScheduler } from './security/guestScanScheduler.js';
 import { startOssecScheduler } from './ossec/runner.js';   // v3.78 OS 보안 점검 주기(기본 꺼짐 — 보안 서비스의 설정을 5분마다 본다)
 import { startOssecService, stopOssecService } from './ossec/supervisor.js';   // v3.78 보안 서비스 — 운영은 install.sh 의 격리 단위 하나 · 데모(mock)만 포탈의 자식 · 그 밖은 설치 필요(ossec/mode.js)
+import { supervisor as collectSupervisor } from './collectWorker/supervisor.js'; // 수집 작업자 감독 — 포탈 종료 때 작업자를 끝낸다
 import { startSecfeed } from './secfeed/service.js';   // v3.79 보안 자료 꾸러미 — 중앙만 · 신뢰 키가 없으면 네트워크로 나가지 않는다 · 5분 뒤 첫 확인
 import { startOsScanner } from './inventory/osScanner.js';
 import { startDbSizeSampler } from './insights/portalDb.js';
@@ -904,7 +905,9 @@ const gracefulExit = (signal, { beforeExit } = {}) => {
     if (exiting) return;
     exiting = true;
     // v3.78: 데모용 보안 서비스 자식(있으면)도 함께 끝낸다 — SIGTERM 후 1.5초(DB 를 닫고 소켓을 치운다), 넘으면 SIGKILL. systemd 단위면 할 일 없음.
-    Promise.all([closeCsvLogAsync(2000).catch(() => {}), stopOssecService({ waitMs: 1500 }).catch(() => {})]).finally(() => {
+    // 수집 작업자(collectWorker/)도 함께 끝낸다 — shutdown 말 + SIGTERM, 1.5초 넘으면 SIGKILL(감독 stop). 다시 띄우지 않는다.
+    //   통로가 끊기면 작업자가 스스로 끝나지만(child.js), 끝난 것을 확인하고 나가야 옛 코드의 작업자가 새 포탈과 겹쳐 돌지 않는다.
+    Promise.all([closeCsvLogAsync(2000).catch(() => {}), stopOssecService({ waitMs: 1500 }).catch(() => {}), collectSupervisor.shutdown().catch(() => {})]).finally(() => {
       svcmonShutdown();
       // v2.964: Ping 연속 측정 — 진행 중이던 요약 창을 버리지 않고 쓴다(DB 가 열려 있으면 동기 쓰기).
       try { stopPingMonitor(); } catch (e) { console.warn(`[shutdown] Ping 모니터 정지 실패: ${e?.message || e}`); }
