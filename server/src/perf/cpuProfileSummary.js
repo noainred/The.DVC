@@ -49,6 +49,15 @@ export function isRouterFrame(url) {
   return u.includes('/node_modules/express/lib/router/') || u.includes('/node_modules/router/');
 }
 
+/**
+ * 남의 일을 대신 불러 주기만 하는 포탈 모듈 — '시작한 기능' 으로 치지 않는다(그 안쪽에 다른 포탈 프레임이 있으면 그것이 시작한 기능이다).
+ *   · `util/asyncRoute.js` — 라우터 단위로 모든 핸들러를 감싼다. 이것을 그대로 두면 요청의 첫 await 앞(동기 구간)이 전부 이 한 줄로 뭉쳐 '어느 라우트인가' 를 다시 잃는다
+ *     (v3.92.1 Chromium 실측: 목 서버 채취에서 `util/asyncRoute.js` 44ms 가 라우트 파일과 따로 한 줄).
+ *   · `util/timeSlice.js` — 조각 내 실행(`runSlicedTxn` 등)이 부른 쪽의 콜백을 돌린다(같은 채취: 4,226ms 가 이 줄 · 가장 안쪽 `metrics/db.js`).
+ * 안쪽에 다른 포탈 프레임이 없으면(이 모듈 자신의 시간 · await 뒤에 이어진 구간) 그대로 이 모듈 이름으로 남는다 — 지어내지 않는다.
+ */
+export const PASS_THROUGH_MODULES = new Set(['server/src/util/asyncRoute.js', 'server/src/util/timeSlice.js']);
+
 /** 모듈 이름 → '소유' 단위(폴더 — 폴러 · 라우트 묶음). server/src 밖이면 null. */
 export function ownerOf(mod) {
   const m = String(mod || '');
@@ -87,16 +96,18 @@ export function summarizeProfile(profile, { topN = TOP_N } = {}) {
     const mod = moduleOf(cf.url, cf.functionName);
     // 잎 → 뿌리로 올라간다. outer = 가장 바깥 포탈 프레임 — 단 라우터 프레임(요청을 다음 처리로 넘기는 express 의 router · layer · route)을 만나면
     //   그 바깥의 포탈 프레임(앞선 미들웨어)은 '시작한 기능' 이 아니므로 거기서 멈춘다(머리말 ⚠). 라우터 프레임 안쪽에 포탈 프레임이 없으면 틀 자체의 시간이다.
-    let outer = null; let inner = null; let innerFn = null; let viaRouter = false;
+    let outer = null; let outerAny = null; let inner = null; let innerFn = null; let viaRouter = false;
     for (let cur = id, guard = 0; cur != null && guard < 4096; cur = parent.get(cur), guard++) {
       const c = byId.get(cur)?.callFrame;
       if (c && isRouterFrame(c.url)) { viaRouter = true; break; }
       const m = c ? moduleOf(c.url, c.functionName) : '';
       if (m.startsWith('server/src/')) {
         if (!inner) { inner = m; const ln = Number(c.lineNumber); innerFn = `${c.functionName || '(익명)'} · ${m}${Number.isFinite(ln) && ln >= 0 ? `:${ln + 1}` : ''}`; }
-        outer = m;
+        outerAny = m;
+        if (!PASS_THROUGH_MODULES.has(m)) outer = m;   // 대신 불러 주는 모듈은 건너뛴다(위 ⚠)
       }
     }
+    if (!outer) outer = outerAny;
     const line = Number(cf.lineNumber);
     const info = {
       special: fn === '(idle)' ? 'idle' : fn === '(garbage collector)' ? 'gc' : fn === '(program)' ? 'program' : null,

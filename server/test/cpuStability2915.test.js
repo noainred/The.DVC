@@ -326,3 +326,43 @@ test('summarizeProfile — 요청의 시작한 기능은 라우터 뒤의 첫 �
   const old = summarizeProfile(fakeProfile());
   assert.deepEqual(old.callers.map((c) => [c.name, c.ms]), [['insert · server/src/storage/db.js:100', 8]]);
 });
+
+// v3.92.1 Chromium 실측에서 찾은 것: 라우터 단위 포장(util/asyncRoute.js) · 조각 실행(util/timeSlice.js)이 '시작한 기능' 을 가져가 실제 라우트 · 폴러가 가려졌다.
+test('summarizeProfile — 대신 불러 주기만 하는 모듈(asyncRoute · timeSlice)은 건너뛰고 그 안쪽 포탈 프레임이 시작한 기능 · 안쪽이 없으면 그 모듈 그대로', async () => {
+  const { PASS_THROUGH_MODULES } = await import('../src/perf/cpuProfileSummary.js');
+  const P = 'file:///opt/vp/app/server';
+  const nodes = [
+    { id: 1, callFrame: { functionName: '(root)', url: '' }, children: [2, 10, 20, 30] },
+    // 요청: 라우터 → asyncRoute 포장 → 핸들러 → SQL
+    { id: 2, callFrame: { functionName: 'handle', url: `${P}/node_modules/express/lib/router/layer.js`, lineNumber: 95 }, children: [3] },
+    { id: 3, callFrame: { functionName: 'wrapped', url: `${P}/src/util/asyncRoute.js`, lineNumber: 60 }, children: [4, 6] },
+    { id: 4, callFrame: { functionName: 'getEvents', url: `${P}/src/routes/api/focusMon.js`, lineNumber: 779 }, children: [5] },
+    { id: 5, callFrame: { functionName: 'all', url: '' } },
+    { id: 6, callFrame: { functionName: 'then', url: '' } },   // 포장 자신의 시간(안쪽 포탈 프레임 없음)
+    // 조각 실행: timeSlice 의 runSlicedTxn → 부른 쪽 콜백(metrics/db.js)
+    { id: 10, callFrame: { functionName: 'runSlicedTxn', url: `${P}/src/util/timeSlice.js`, lineNumber: 127 }, children: [11, 13] },
+    { id: 11, callFrame: { functionName: 'sliceMs', url: `${P}/src/metrics/db.js`, lineNumber: 242 }, children: [12] },
+    { id: 12, callFrame: { functionName: 'run', url: '' } },
+    { id: 13, callFrame: { functionName: 'now', url: '' } },   // 조각 틀 자신의 시간
+    // 포장 둘이 겹쳐도 안쪽의 진짜 기능
+    { id: 20, callFrame: { functionName: 'wrapped', url: `${P}/src/util/asyncRoute.js`, lineNumber: 60 }, children: [21] },
+    { id: 21, callFrame: { functionName: 'runSlicedTxn', url: `${P}/src/util/timeSlice.js`, lineNumber: 127 }, children: [22] },
+    { id: 22, callFrame: { functionName: 'exportAll', url: `${P}/src/routes/api/export.js`, lineNumber: 10 } },
+    { id: 30, callFrame: { functionName: '(idle)', url: '' } },
+  ];
+  const samples = []; const timeDeltas = [];
+  const add = (id, n) => { for (let i = 0; i < n; i++) { samples.push(id); timeDeltas.push(1000); } };
+  add(5, 20); add(6, 2); add(12, 30); add(13, 4); add(22, 7); add(30, 10);
+  const s = summarizeProfile({ nodes, samples, timeDeltas, startTime: 0, endTime: 73_000 });
+  assert.deepEqual(Object.fromEntries(s.owners.map((o) => [o.name, o.ms])), {
+    'server/src/metrics/db.js': 30,              // 조각 틀이 아니라 그 일을 맡긴 모듈
+    'server/src/routes/api/focusMon.js': 20,     // 포장이 아니라 그 라우트 파일
+    'server/src/routes/api/export.js': 7,
+    'server/src/util/timeSlice.js': 4,           // 안쪽에 포탈 프레임이 없는 시간은 지어내지 않고 그 모듈 이름 그대로
+    'server/src/util/asyncRoute.js': 2,
+  });
+  assert.deepEqual([...PASS_THROUGH_MODULES].sort(), ['server/src/util/asyncRoute.js', 'server/src/util/timeSlice.js']);
+  // 목록의 파일이 실제로 있다(이름이 바뀌면 조용히 무력해진다)
+  const fsm = await import('node:fs');
+  for (const m of PASS_THROUGH_MODULES) assert.ok(fsm.statSync(new URL(`../../${m}`, import.meta.url)).isFile(), m);
+});

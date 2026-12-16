@@ -20,10 +20,12 @@ const { collectConfigDir, collectConfigDirAsync, REDACTED_META } = await import(
 const { mergeRedactedKeyStore } = await import('../src/bmusage/onboard/keyBundle.js');
 
 /** 마크다운에서 '### n.' 절 하나(다음 '### ' 전까지). */
-function section(md, head) {
-  const i = md.indexOf(head);
-  assert.ok(i >= 0, `절을 찾지 못함: ${head}`);
-  const j = md.indexOf('\n### ', i + head.length);
+// 절은 제목으로 찾는다 — 번호는 항목이 더해지면 밀린다(v3.92.1: 12번이 더해져 '33. 자격증명 저장 방식' 이 34번이 되면서 이 시험이 절을 못 찾았다).
+function section(md, title) {
+  const m = new RegExp(`^### \\d+\\. ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?= |$)`, 'm').exec(md);
+  assert.ok(m, `절을 찾지 못함: ${title}`);
+  const i = m.index;
+  const j = md.indexOf('\n### ', i + m[0].length);
   return md.slice(i, j < 0 ? undefined : j);
 }
 
@@ -44,7 +46,7 @@ test('① 코드 — 백업 수집 함수(collectConfigDirAsync)는 secrets-key 
 });
 
 test('② SETTINGS §10 포탈 백업 — 키가 들어 있다고 말하지 않고, 따로 보관 · 없다고 말한다', () => {
-  const s = section(read('docs/SETTINGS.md'), '### 10. 포탈 백업');
+  const s = section(read('docs/SETTINGS.md'), '포탈 백업');
   assert.doesNotMatch(s, /백업 파일에는[^\n]*`(secrets-key|auth-secret)`[^\n]*들어 있다/);
   assert.doesNotMatch(s, /CONFIG_DIR` 전체/);
   assert.match(s, /비밀 키는 백업에 없다/);
@@ -53,7 +55,7 @@ test('② SETTINGS §10 포탈 백업 — 키가 들어 있다고 말하지 않�
 });
 
 test('③ SETTINGS §33 자격증명 저장 방식 — "백업에 반드시 포함" 이 아니라 따로 보관 + 복구 절차(INSTALL.md 와 같은 말)', () => {
-  const s = section(read('docs/SETTINGS.md'), '### 33. 자격증명 저장 방식');
+  const s = section(read('docs/SETTINGS.md'), '자격증명 저장 방식');
   assert.doesNotMatch(s, /백업에 반드시 포함/);
   assert.match(s, /포탈 백업에는 키가 들어가지 않으므로/);
   assert.match(s, /SECRETS_KEY_LOST=true/);
@@ -118,7 +120,7 @@ test('⑥ 코드 — SSH 키 저장소의 개인키 · passphrase · 공통 계�
 
 test('⑦ 문서 · 화면 기준 — §10 · §33 · CONFIG-FILES 가 SSH 키 저장소는 키를 옮겨도 다시 등록해야 한다고 말한다', () => {
   const md = read('docs/SETTINGS.md');
-  const s10 = section(md, '### 10. 포탈 백업');
+  const s10 = section(md, '포탈 백업');
   assert.match(s10, /ssh-keys\.json/);
   assert.match(s10, /개인키 · passphrase · 법인 공통 계정 비밀번호/);
   assert.match(s10, /키를 함께 옮겨도/);
@@ -130,7 +132,7 @@ test('⑦ 문서 · 화면 기준 — §10 · §33 · CONFIG-FILES 가 SSH 키 �
   assert.doesNotMatch(s10, /push 에서만 뺀다/, '반증 5회차 nit N1: 복원은 일부를 건너뛰거나 지금 값을 둔다 — "만" 이 아니다');
   assert.match(s10, /CENTRAL_TOKEN/, '토큰 값은 새 호스트 값 — 엣지가 쓰던 중앙 토큰');
   assert.match(s10, /키를 새 호스트에 먼저 두고 복원하면/);
-  const s33 = section(md, '### 33. 자격증명 저장 방식');
+  const s33 = section(md, '자격증명 저장 방식');
   assert.match(s33, /SSH 키 저장소/);
   assert.match(s33, /키를 옮겨도/);
   const cf = read('docs/CONFIG-FILES.md');
@@ -162,7 +164,7 @@ test('반증 5회차 should(S1) — 문서가 말하는 \'빠지는 큰 수집 �
   const { DATA_FILE_NAMES } = await import('../src/backup/stagedRestore.js');
   const { RUNTIME_STATE_NAMES } = await import('../src/backup/service.js');
   const md = read('docs/SETTINGS.md');
-  const what = section(md, '### 10. 포탈 백업').split('\n').find((l) => l.startsWith('- **무엇**')) || '';
+  const what = section(md, '포탈 백업').split('\n').find((l) => l.startsWith('- **무엇**')) || '';
   assert.equal(DATA_FILE_NAMES.size, 4, '문서 · 화면이 \'4개\' 라고 말한다 — 바뀌면 함께 고칠 것');
   for (const n of DATA_FILE_NAMES) assert.ok(what.includes('`' + n + '`'), `§10 '무엇' 에 ${n} 이 없다`);
   for (const n of ['central-fleet.json', 'central-agent-storage.json', 'central-agent-cvp.json']) {

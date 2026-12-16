@@ -178,6 +178,6 @@ export function writeLock(user, { unreadLocked = false } = {}) {
 /** 켜기 전 확인 문구. */
 export function enableConfirm(v) {
   const n = v?.configured?.count > 0 ? v.configured.count : v?.autoCount;
-  return `vCenter · VM 수집을 작업자 프로세스 ${n ?? '—'}개로 넘길까요?\n\n· vCenter 마다 작업자의 첫 수집이 성공한 것을 확인한 뒤에 넘깁니다(그 전에는 이 포탈이 수집합니다).\n· ‘끄기’ 를 누르면 이 포탈이 다시 직접 수집합니다.`;
+  return `vCenter · VM 수집을 ${n == null ? '작업자 프로세스' : `작업자 프로세스 ${n}개`}로 넘길까요?\n\n· vCenter 마다 작업자의 첫 수집이 성공한 것을 확인한 뒤에 넘깁니다(그 전에는 이 포탈이 수집합니다).\n· ‘끄기’ 를 누르면 이 포탈이 다시 직접 수집합니다.`;
 }
 export const DISABLE_CONFIRM = '수집 작업자를 끌까요?\n\n작업자가 끝난 것을 확인한 뒤에 이 포탈이 다시 직접 수집합니다.';

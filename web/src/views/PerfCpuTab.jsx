@@ -24,7 +24,7 @@ function TopTable({ title, rows, note }) {
       <div style={{ fontWeight: 700, margin: '10px 0 4px' }}>{title}</div>
       {note && <div className="muted" style={{ fontSize: 11.5, marginBottom: 4 }}>{note}</div>}
       {rows?.length ? (
-        <STable className="table" minWidth={340}>
+        <STable className="table" minWidth={280}>
           <thead><tr><th>이름</th><th>시간</th><th>바쁨 대비</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.name}>
