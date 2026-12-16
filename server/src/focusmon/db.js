@@ -66,9 +66,6 @@ async function openDb() {
       CREATE INDEX IF NOT EXISTS idx_fm_event_target_at ON fm_event(target, at);
       CREATE INDEX IF NOT EXISTS idx_fm_event_at ON fm_event(at);
     `);
-    // 진행 표지 표(v3.92.1)는 **따로** 만든다 — 못 만들어도(읽기 전용 파일 · 가득 찬 디스크) DB 는 연다. 예전부터 있는 표는 위 문장이 쓰기 없이 지나가지만
-    //   새 표는 쓰기가 필요해, 한 문장에 넣으면 그런 DB 가 통째로 열리지 않았다(반증 재현 — 읽기 전용 파일: 옛 판은 열고 읽었다). 표가 없으면 표지 없이 돈다(처음부터 찾는다).
-    try { conn.exec('CREATE TABLE IF NOT EXISTS fm_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)'); } catch { /* 표지 없이 */ }
     _db = conn; _err = '';
     lockRetry.ok();
   } catch (e) {
@@ -311,7 +308,7 @@ export async function readSum60(target, fromHour, toHour, limit = 1000) {
  * 그래서 한 번의 동기 SQL 이 대상 수에 비례해 길어졌다 — 6시간 조각 실측: 100대 60ms · 400대 369ms(메인 스레드가 그동안 선다). '한 번에 60ms 만 일한다' 는
  * rollup 의 조각 약속이 SQL 한 번에서 깨졌고, 포탈이 재시작할 때마다(자동 업그레이드) 보관 기간 전체를 다시 훑었다.
  * 이제 **대상 하나씩**, 기본 키 색인(target, minute)만으로 묻는다 — 줄을 읽지 않는다(색인 전용 · 실행 계획 시험이 고정). 한 번의 SQL 은 대상 수와 무관하고,
- * 부르는 쪽(rollup)이 대상 사이에서 시간을 보고 양보한다. 진행 위치는 fm_meta 에 남겨 재시작 때 이어서 한다(rollup).
+ * 부르는 쪽(rollup)이 대상 사이에서 시간을 보고 양보한다. 진행 위치는 디스크에 남기지 않는다(기동 때마다 처음부터 — rollup.js 머리말).
  */
 
 /** 표에 줄이 있는 대상들 — 기본 키 색인을 대상 단위로 건너뛴다(재귀 CTE · 대상 수만큼만 탐색 — 전체 색인을 훑지 않는다). table: 'fm_metric' | 'fm_sum1'. */
@@ -347,35 +344,6 @@ export async function hoursWithoutSum60For(target, fromMinute, toMinute, limit =
   return db.prepare('SELECT DISTINCT s.minute / 60 AS hour FROM fm_sum1 s WHERE s.target = ? AND s.minute >= ? AND s.minute < ? AND NOT EXISTS (SELECT 1 FROM fm_sum60 h WHERE h.target = s.target AND h.hour = s.minute / 60) LIMIT ?')
     .all(String(target), fromMinute, toMinute, limit).map((r) => Number(r.hour));
 }
-/** 진행 표지(요약 따라잡기의 커서 — 재시작 때 이어서 한다). 못 읽으면 null. */
-export async function getMeta(k) {
-  const db = await getDb();
-  if (!db) return null;
-  try { return db.prepare('SELECT v FROM fm_meta WHERE k = ?').get(String(k))?.v ?? null; } catch { return null; }
-}
-export async function setMeta(k, v) {
-  const db = await getDb();
-  if (!db) return false;
-  try { db.prepare('INSERT OR REPLACE INTO fm_meta (k, v) VALUES (?, ?)').run(String(k), String(v)); return true; } catch { return false; }
-}
-
-/** 진행 표지를 **앞으로만** 당긴다(더 이른 값일 때만 쓴다 — 표지가 없으면 쓴다). 쓰지 못하면 false. */
-export async function lowerMeta(k, v) {
-  const db = await getDb();
-  if (!db) return false;
-  return lowerMetaWith(db, k, v);
-}
-function lowerMetaWith(db, k, v) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return false;
-  try {
-    const cur = db.prepare('SELECT v FROM fm_meta WHERE k = ?').get(String(k))?.v;
-    if (cur == null || !(Number(cur) <= n)) db.prepare('INSERT OR REPLACE INTO fm_meta (k, v) VALUES (?, ?)').run(String(k), String(n));
-    return true;
-  } catch { return false; }
-}
-/** 종료 직전(동기 — 이미 열린 DB 일 때만). 진행 표지를 **앞으로만** 당긴다(더 이른 값일 때만 쓴다) — recorder.flushOnExit 가 쓴 줄이 '끝' 표지보다 앞이면 되돌린다. */
-export function lowerMetaSync(k, v) { return _db ? lowerMetaWith(_db, k, v) : false; }
 
 /**
  * (시험 · 진단용 — 운영의 백필은 위 `minutesWithoutSum`(대상별 · 색인 전용)을 쓴다: 이 문장은 대상 수에 비례해 느려진다 — 400대 6시간에 369ms.)

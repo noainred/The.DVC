@@ -9,11 +9,10 @@
  *  - 조각 질의는 **색인만** 읽는다(기본 키 색인 — 원본 줄을 읽지 않는다 · 실행 계획) · 대상 목록은 색인을 대상 단위로 건너뛴다(전체 훑기 없음).
  *  - 새 질의의 결과 = 예전 한 문장 질의의 결과(같은 구멍을 찾는다).
  *  - 시간 기준으로 **대상 사이에서** 멈추고 다음 호출이 그 대상부터 잇는다(대상이 많아도 한 호출이 조각 시한을 크게 넘지 않는다) · 빠뜨리는 대상이 없다.
- *  - 진행 위치를 DB 에 남기고 재시작(메모리 초기화)은 거기서 잇는다 — 보관 기간 전체를 다시 훑지 않는다.
- *  - 1시간 요약의 '여기까지 끝' 은 보수적이다(같은 날 반증이 처음 규칙이 깨지는 순서 다섯을 재현 — 아래 시험들이 그 순서다):
- *    **이 프로세스가 찾기를 시작한 시간의 시작을 넘지 않는다**(그 뒤의 할 일은 메모리에만 있다) · 남은 할 일 · 상한으로 적지 못한 할 일(찾기가 버린 것도)의 가장 이른 시간까지만 ·
- *    표지보다 앞의 할 일이 생기면 그 자리에서 되돌린다(기록기 · 백필 · 종료 직전) · 찾기는 지금 시간도 본다 · 조각의 끝은 조각을 시작할 때 굳힌다.
- *  - 표지가 이상하면(글자 · 미래 · 가장 오래된 줄보다 앞) 무시하고 처음부터 · 표지 표를 만들 수 없어도 DB 는 열린다(느릴 뿐 틀리지 않는다).
+ *  - **디스크에 남기는 진행 상태가 없다**(세 번째 설계 — rollup.js 머리말): 진행 표지를 두 번 만들었고 두 번 다 반증이 깼다('여기까지 끝' 과 메모리의 할 일이 어긋나는 순서).
+ *    질의가 싸졌으므로 기동 때마다 처음부터 찾는다 — 아래 '반증 A · B · C · E · 2회차 Q' 시험은 그 순서들이 이제 재시작 한 번으로(또는 같은 프로세스에서) 낫는다는 것을 고정한다.
+ *  - 찾기는 지금 시간도 본다 · 조각의 끝은 조각을 시작할 때 굳힌다 · 할 일이 상한이면 버리지 않고 기다린다 · 기록기가 적지 못한 할 일은 자리가 나면 다시 찾는다 ·
+ *    1시간 요약 쓰기가 실패하면 할 일을 되돌린다 · DB 를 못 연 기동은 '끝' 이라 하지 않는다.
  */
 import './_isolateConfig.js';
 import { test, after } from 'node:test';
@@ -91,7 +90,7 @@ test('새 질의는 예전 한 문장 질의와 같은 구멍을 찾는다', asy
   assert.equal(await db.readMetricAt('t-00', START + 1), null);
 });
 
-test('백필 — 대상 사이에서 시간 기준으로 멈추고 다음 호출이 잇는다 · 빠뜨리는 대상이 없다 · 끝난 뒤 재시작은 훑지 않는다', async () => {
+test('백필 — 대상 사이에서 시간 기준으로 멈추고 다음 호출이 잇는다 · 빠뜨리는 대상이 없다 · 재시작은 처음부터 다시 본다(진행 표지 없음)', async () => {
   rollup._resetForTest();
   // 시한 0 — 한 호출은 '적어도 한 걸음(대상 하나)' 만 하고 멈춘다
   await rollup.backfillSlice(NOW, 0);
@@ -101,7 +100,8 @@ test('백필 — 대상 사이에서 시간 기준으로 멈추고 다음 호출
   while (rollup.backfillState().cursorMinute === c0 && calls < 100) { await rollup.backfillSlice(NOW, 0); calls += 1; }
   assert.ok(calls >= T.length && calls <= T.length + 12, `한 조각을 대상 수만큼의 호출로 지난다(${calls}회 — 구멍이 있는 대상은 꽉 찬 묶음 뒤 한 번 더)`);
   assert.ok(rollup.backfillState().cursorMinute <= c0 + rollup.SCAN_SLICE_MIN);
-  for (let i = 0; i < 2000 && rollup.backfillState().processed < 1e9; i++) { await rollup.backfillSlice(NOW, 1000); if ((await db.getMeta('bf')) != null && rollup.backfillState().cursorMinute >= MIN(NOW) - 3) break; }
+  const bfAll = async () => { for (let i = 0; i < 2000; i++) { await rollup.backfillSlice(NOW, 1000); if (rollup.backfillState().cursorMinute >= MIN(NOW) - 3) break; } };
+  await bfAll();
   const left = [];
   for (const t of T) for (const m of await db.minutesWithoutSum(t, START - 1, END + 1, 1000)) left.push(`${t}|${m}`);
   assert.deepEqual(left, [], '모든 대상의 구멍에 요약이 생겼다(t-03 · t-07)');
@@ -109,194 +109,201 @@ test('백필 — 대상 사이에서 시간 기준으로 멈추고 다음 호출
   const st = rollup.backfillState();
   assert.equal(st.processed, Math.ceil((END - START) / 10) + 6);
   assert.equal(st.errors, 0);
-  // 진행 위치가 DB 에 있다 → 재시작(메모리만 비움)은 거기서 잇는다: 첫 호출에 끝
-  const saved = Number(await db.getMeta('bf'));
-  assert.ok(saved >= MIN(NOW) - 4 && saved <= MIN(NOW), `백필 표지 ${saved - MIN(NOW)}`);
-  rollup._resetForTest({ keepProgress: true });
-  // 표지보다 앞에 구멍을 하나 만든다(직접 쓴 줄 — 기록기는 요약을 함께 쓴다). 표지를 따르면 다시 보지 않는다.
-  assert.ok((await db.writeBlocks([mRow('t-00', START + 5)])).ok);
+  // 끝난 뒤에는 하는 일이 없다(같은 프로세스)
   assert.equal(await rollup.backfillSlice(NOW, 1000), 0);
-  assert.equal(rollup.backfillState().cursorMinute >= saved, true, '표지에서 시작했다');
-  assert.deepEqual(await db.minutesWithoutSum('t-00', START - 1, END + 1), [START + 5], '표지 앞은 다시 훑지 않는다');
-  // 표지를 무시하면(예전 동작 — 처음부터) 그 구멍도 메운다
+  // 재시작(= 메모리 비움 — 디스크에 남긴 진행 상태가 없다): 앞쪽에 구멍이 생겨 있으면 그것도 메운다(표지가 있으면 다시 보지 않았다)
+  assert.ok((await db.writeBlocks([mRow('t-00', START + 5)])).ok);
   rollup._resetForTest();
-  for (let i = 0; i < 500; i++) { await rollup.backfillSlice(NOW, 1000); if (rollup.backfillState().cursorMinute >= MIN(NOW) - 3) break; }
+  await rollup.backfillSlice(NOW, 0);
+  assert.equal(rollup.backfillState().cursorMinute, START - 1, '재시작은 가장 오래된 원본부터');
+  await bfAll();
   assert.deepEqual(await db.minutesWithoutSum('t-00', START - 1, END + 1), []);
 });
 
-test('표지가 이상하면 무시하고 처음부터 — 글자 · 미래 · 가장 오래된 줄보다 앞', async () => {
-  for (const bad of ['abc', '', String(MIN(NOW) + 10_000), String(START - 99_999), 'NaN', '1e999']) {
-    await db.setMeta('bf', bad);
-    rollup._resetForTest({ keepProgress: true });
-    await rollup.backfillSlice(NOW, 0);
-    assert.equal(rollup.backfillState().cursorMinute, START - 1, `백필 표지 ${JSON.stringify(bad)} 는 무시`);
-  }
-  await db.setMeta('bf', String(START + 600));
-  rollup._resetForTest({ keepProgress: true });
-  await rollup.backfillSlice(NOW, 0);
-  assert.equal(rollup.backfillState().cursorMinute, START + 600, '올바른 표지는 따른다');
-});
-
 const CUR = Math.floor(NOW / 3_600_000) * 60;          // 지금 시간의 시작(분)
-const s60 = async () => { const v = await db.getMeta('s60'); return v == null ? null : Number(v); };
 const hoursOf = async (t, fromH, toH) => (await db.readSum60(t, fromH, toH, 1000)).map((r) => r.hour);
 const seedAll = async (now = NOW) => { for (let i = 0; i < 5000 && !rollup.backfillState().seedDone; i++) await rollup.seedDirty(now, 1000); };
-const rollAll = async (now) => { for (let i = 0; i < 500; i++) { await rollup.rollupTick(now, 1000, 5_000); if (rollup.dirtyCount() === 0) break; if (![...Array(1)].length) break; } };
+const rollAll = async (now) => { for (let i = 0; i < 500; i++) { await rollup.rollupTick(now, 1000, 5_000); if (rollup.dirtyCount() === 0) break; } };
 
-test('1시간 요약 할 일 찾기 — 대상별로 끊기고 · 지금 시간도 본다 · 표지는 찾기를 시작한 시간을 넘지 않는다 · 재시작은 거기서 잇는다', async () => {
+test('1시간 요약 할 일 찾기 — 대상별로 끊기고 · 지금 시간도 본다 · 재시작은 가장 오래된 요약부터 다시 본다', async () => {
   rollup._resetForTest();
   // 시한 0 — 한 호출에 대상 하나
   const first = await rollup.seedDirty(NOW, 0);
   assert.ok(first > 0 && first <= 7, `첫 호출은 대상 하나의 6시간 조각만(${first}시간)`);
+  assert.ok(rollup.backfillState().seedCursorMinute < CUR - 600, '가장 오래된 요약에서 시작');
   await seedAll();
   assert.ok(rollup.dirtyCount() >= 12 * 19, `끝난 시간 전부가 할 일(${rollup.dirtyCount()})`);
-  // 찾은 직후의 표지는 가장 이른 할 일(= 처음)보다 앞서지 않는다
-  assert.ok((await s60()) <= Math.floor(START / 60) * 60 + 60, '할 일이 남아 있는 동안 표지는 처음에 머문다');
-  // 끝난 시간을 다 쓴다 → 표지는 **찾기를 시작한 시간의 시작**까지만 간다(그 뒤의 할 일은 메모리에만 있으므로 끝이라 말하지 않는다)
-  for (let i = 0; i < 300; i++) { await rollup.rollupTick(NOW, 1000, 5_000); if (rollup.backfillState().hoursPending <= 12) break; }
-  await rollup.rollupTick(NOW + 31_000, 1000, 5_000);
+  assert.equal(rollup.backfillState().seedCursorMinute, CUR + 60, '찾기의 끝 = 찾기를 시작한 시간의 끝(지금 시간 포함)');
+  assert.equal(rollup.seedPending(), false);
+  for (let i = 0; i < 300; i++) { await rollup.rollupTick(NOW, 1000, 5_000); if (rollup.backfillState().hoursPending <= 13) break; }
   assert.ok((await hoursOf('t-05', Math.floor(START / 60), Math.floor(END / 60))).length >= 19);
-  // 지금 시간의 요약도 할 일에 들어 있다(그 시간이 끝나면 쓴다) — 그래서 표지는 지금 시간의 시작
-  assert.ok(rollup.dirtyCount() >= 1, '지금 시간의 (대상, 시간)이 할 일에 남아 있다');
-  await rollup.saveProgressNow();
-  // 재시작(표지 유지) — 찾기가 표지에서 시작한다(처음부터가 아니다)
-  const saved = await s60();
-  assert.equal(saved, CUR, `끝난 시간을 다 쓴 뒤의 표지 = 찾기를 시작한 시간의 시작(${saved - CUR}분) — 그 뒤로는 가지 않는다`);
-  // 시간이 흘러 다음 시간의 요약까지 다 써도 표지는 이 프로세스가 뜬 시간에 머문다
-  rollup.markDirty('t-00', CUR + 61); await rollup.rollupTick((CUR + 180) * 60_000, 1000, 5_000); await rollup.saveProgressNow();
-  assert.equal(await s60(), CUR, '다음 시간으로 넘어가지 않는다(그 시간의 할 일은 메모리에만 있었다)');
-  rollup._resetForTest({ keepProgress: true });
-  await rollup.seedDirty(NOW, 0);
-  assert.equal(rollup.backfillState().seedCursorMinute >= saved, true, '찾기 커서가 저장해 둔 표지에서 시작');
-  // 표지를 무시하면(예전 동작) 가장 오래된 요약부터 다시 훑는다 — 대조
+  // 지금 시간의 요약도 할 일에 들어 있다(그 시간이 끝나면 쓴다)
+  assert.ok(rollup.dirtyCount() >= 12, `지금 시간의 (대상, 시간)이 할 일에 남아 있다(${rollup.dirtyCount()})`);
+  // 재시작 — 처음부터 다시 찾는다. 이미 1시간 요약이 있는 시간은 다시 넣지 않는다(지금 시간만)
   rollup._resetForTest();
   await rollup.seedDirty(NOW, 0);
-  assert.ok(rollup.backfillState().seedCursorMinute < CUR - 600, '표지 없이는 처음부터');
-  // 미래 표지 · 가장 오래된 요약보다 앞 · 글자 — 무시
-  for (const bad of [String(CUR + 600), 'abc', '']) {
-    await db.setMeta('s60', bad);
-    rollup._resetForTest({ keepProgress: true });
-    await rollup.seedDirty(NOW, 0);
-    assert.ok(rollup.backfillState().seedCursorMinute < CUR - 600, `1시간 요약 표지 ${JSON.stringify(bad)} 는 무시(처음부터)`);
-  }
-  await db.setMeta('s60', String(Math.floor(START / 60) * 60));
+  assert.ok(rollup.backfillState().seedCursorMinute < CUR - 600, '재시작은 처음부터');
+  await seedAll();
+  assert.ok(rollup.dirtyCount() >= 12 && rollup.dirtyCount() <= 13, `다시 찾은 할 일은 지금 시간뿐(${rollup.dirtyCount()})`);
+  // 디스크에 남기는 진행 상태가 없다 — DB 구조가 예전과 같다(소스)
+  const r = stripComments(fs.readFileSync(new URL('../src/focusmon/rollup.js', import.meta.url), 'utf8'));
+  const d = stripComments(fs.readFileSync(new URL('../src/focusmon/db.js', import.meta.url), 'utf8'));
+  assert.ok(!/setMeta|getMeta|lowerMeta|fm_meta/.test(r) && !/fm_meta/.test(d), '진행 표지를 다시 들이지 말 것(rollup.js 머리말 — 두 번 만들었고 두 번 다 반증이 깼다)');
 });
 
 test('반증 A — 시간 중간에 재시작해도 그 시간의 1시간 요약이 생긴다(재시작 뒤 그 대상이 다시 쓰이지 않아도)', async () => {
   // 1차 실행: 다 따라잡은 상태에서 지금 시간(CUR)에 대상 a 의 1분 요약이 쓰인다(기록기가 할 일로 적는다) → 재시작(할 일은 메모리와 함께 사라진다)
-  rollup._resetForTest({ keepProgress: true });
+  rollup._resetForTest();
   await seedAll(); await rollAll(NOW);
   const a = 't-a-midhour';
   assert.ok((await db.writeBlocks([sRow(a, CUR + 5, 21), sRow(a, CUR + 20, 22)])).ok);
-  rollup.markDirty(a, CUR + 5); await rollup.flushProgress();
-  await rollup.rollupTick(NOW + 61_000, 1000, 5_000); await rollup.saveProgressNow();
-  assert.ok((await s60()) <= CUR, '지금 시간에 쓴 요약이 있는 동안 표지는 지금 시간의 시작을 넘지 않는다');
+  rollup.markDirty(a, CUR + 5);
   // 2차 실행: 같은 시간 안에서 다시 뜬다. a 는 더 쓰이지 않는다. 시간이 끝난 뒤(CUR+60 이후) 1시간 요약이 있어야 한다.
-  rollup._resetForTest({ keepProgress: true });
+  rollup._resetForTest();
   const later = NOW + 20 * 60_000;                               // 같은 시간 안(CUR+50분)
   await seedAll(later);
   assert.ok(rollup.dirtyCount() >= 1, '찾기가 지금 시간의 (a, 시간)을 할 일에 넣었다');
   const nextHour = (CUR + 60) * 60_000 + 5 * 60_000;             // 그 시간이 끝난 뒤
   for (let i = 0; i < 50; i++) await rollup.rollupTick(nextHour + i * 61_000, 1000, 5_000);
   assert.deepEqual(await hoursOf(a, CUR / 60, CUR / 60), [CUR / 60], '재시작 전에 쓴 지금 시간의 1시간 요약이 생겼다');
-  // 3차 실행: 2차가 찾기를 시작한 시간(CUR)부터 다시 본다 — 표지가 그 뒤로 가 있지 않다
-  assert.ok((await s60()) <= CUR, `2차 실행의 표지(${(await s60()) - CUR}분)는 그 실행이 뜬 시간을 넘지 않는다`);
 });
 
 test('반증 E — 찾기가 조각 도중 시간 경계를 넘어도 먼저 본 대상과 나중 본 대상의 범위가 같다(조각의 끝을 굳힌다)', async () => {
-  rollup._resetForTest();
-  const ts = ['e-0', 'e-1', 'e-2'];
-  const base = CUR - 60;                                          // 앞 시간(끝난 시간)
-  const rows = []; for (const t of ts) rows.push(sRow(t, base + 10, 5), sRow(t, CUR + 10, 6));
-  assert.ok((await db.writeBlocks(rows)).ok);
-  await db.setMeta('s60', String(base));                          // 찾기는 앞 시간부터
-  rollup._resetForTest({ keepProgress: true });
-  await rollup.seedDirty(NOW, 0);                                 // 1차 호출 — 대상 하나만
-  const afterBoundary = (CUR + 60) * 60_000 + 3_000;              // 2차부터는 다음 시간으로 넘어간 뒤
-  for (let i = 0; i < 2000 && !rollup.backfillState().seedDone; i++) await rollup.seedDirty(afterBoundary, 0);
-  for (let i = 0; i < 100; i++) await rollup.rollupTick(afterBoundary + i * 61_000, 1000, 5_000);
-  for (const t of ts) assert.deepEqual(await hoursOf(t, base / 60, CUR / 60), [base / 60, CUR / 60], `${t} — 두 시간 모두(먼저 본 대상이 지금 시간을 건너뛰지 않는다)`);
+  // 따로 띄운 프로세스 · 빈 DB — 찾기 1차 호출은 H시 59분 58초(대상 하나만), 2차부터는 다음 시간. 백필 쪽은 호출 사이에 분이 넘어간다.
+  const { spawnSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmcatch-e-'));
+  const src = new URL('../src/focusmon/', import.meta.url).href;
+  const code = `
+    process.env.CONFIG_DIR = ${JSON.stringify(dir)};
+    const db = await import(${JSON.stringify(`${src}db.js`)}); const r = await import(${JSON.stringify(`${src}rollup.js`)});
+    const C = await import(${JSON.stringify(`${src}codec.js`)}); const S = await import(${JSON.stringify(`${src}summary.js`)});
+    const HMS = 3_600_000; const H = (Math.floor(Date.now() / HMS) - 3) * HMS; const hH = H / HMS;
+    const blk = (m) => { const b = C.newBlock(m); for (const s of [1000, 3000]) C.appendToBlock(b, m * 60_000 + s, new Map([['c.pct', 10]]), null); return b; };
+    const sRow = (t, m) => ({ kind: 's1', target: t, minute: m, data: S.encodeSum(S.summarizeBlock(blk(m))) });
+    const mRow = (t, m) => ({ kind: 'm', target: t, minute: m, n: 2, data: C.encodeBlock(blk(m)) });
+    const T = Array.from({ length: 6 }, (_, i) => 't' + i);
+    const mode = process.argv.at(-1);
+    if (mode === 'seed') {
+      const rows = []; for (const t of T) { rows.push(sRow(t, (hH - 2) * 60 + 5)); for (let m = 0; m < 20; m++) rows.push(sRow(t, hH * 60 + m)); }
+      await db.writeBlocks(rows);
+      await r.seedDirty(H + 59 * 60_000 + 58_000, 0);
+      for (let i = 0; i < 50; i++) await r.seedDirty(H + HMS + 3000, 0);
+      await r.rollupTick(H + HMS + 60_000, 1000, 1e9);
+      const have = {}; for (const t of T) have[t] = (await db.readSum60(t, hH - 3, hH + 1)).map((q) => q.hour - hH);
+      console.log(JSON.stringify(have));
+    } else {
+      const now1 = H + 30 * 60_000 + 59_000; const B = Math.floor(now1 / 60_000) - 2;
+      const rows = []; for (const t of T) { rows.push(mRow(t, B - 50)); rows.push(mRow(t, B)); }
+      await db.writeBlocks(rows);
+      await r.backfillSlice(now1, 0);
+      for (let i = 0; i < 50; i++) await r.backfillSlice(now1 + 2000, 0);
+      const left = []; for (const t of T) for (const m of await db.minutesWithoutSum(t, 0, B + 1, 100)) left.push(t + '@B' + (m - B));
+      console.log(JSON.stringify({ left, done: !r.backfillState().building }));
+    }`;
+  const runIt = (mode) => { const r = spawnSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e', code, mode], { encoding: 'utf8', timeout: 60_000 }); assert.equal(r.status, 0, r.stderr.slice(0, 500)); return JSON.parse(r.stdout.trim().split('\n').pop()); };
+  try {
+    const have = runIt('seed');
+    for (const t of Object.keys(have)) assert.deepEqual(have[t], [-2, 0], `${t} — 두 시간 모두(먼저 본 대상이 그 시간을 건너뛰지 않는다)`);
+    assert.equal(Object.keys(have).length, 6);
+    fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+    const bf = runIt('backfill');
+    // 호출 사이에 넘어간 분(B)은 이 조각의 범위 밖이라 **모든** 대상에 똑같이 남는다 — 먼저 본 대상만 빠뜨리지 않는다(다음 조각 · 다음 기동이 본다)
+    assert.ok(bf.left.length === 0 || bf.left.length === 6, `대상마다 범위가 같다(${JSON.stringify(bf.left)})`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('반증 B — 찾기가 상한으로 적지 못한 할 일이 있으면 표지가 그 시간을 넘지 않는다(다음 기동이 다시 찾는다)', async () => {
+test('반증 B — 할 일이 상한이면 찾기는 버리지 않고 기다린다 · 기록기가 적지 못한 할 일은 자리가 나면 이 프로세스 안에서 다시 찾는다', async () => {
   rollup._resetForTest();
+  await seedAll(); await rollAll(NOW);
   const cur = Math.floor(NOW / 3_600_000);
-  for (let i = 0; i < 50_000; i++) rollup.markDirty(`bulk-${i}`, cur * 60);   // 지금 시간 항목으로 상한을 채운다
-  assert.equal(rollup.dirtyCount(), 50_000);
   const hole = 't-b-hole'; const hMin = CUR - 5 * 60;
-  assert.ok((await db.writeBlocks([sRow(hole, hMin + 1, 9)])).ok);            // 1시간 요약 없는 끝난 시간 — 찾기가 발견하지만 넣을 자리가 없다
-  await db.setMeta('s60', String(hMin - 60));
-  rollup._resetForTest({ keepProgress: true });
-  for (let i = 0; i < 50_000; i++) rollup.markDirty(`bulk-${i}`, cur * 60);
+  assert.ok((await db.writeBlocks([sRow(hole, hMin + 1, 9)])).ok);            // 1시간 요약 없는 끝난 시간
+  rollup._resetForTest();
+  for (let i = 0; i < 50_000; i++) rollup.markDirty(`bulk-${i}`, cur * 60);   // 지금 시간 항목으로 상한을 채운다(DB 에는 없는 대상 — 시간이 끝나면 쓸 것 없이 지워진다)
+  assert.equal(rollup.dirtyCount(), 50_000);
+  for (let i = 0; i < 200; i++) await rollup.seedDirty(NOW, 1000);
+  assert.equal(rollup.backfillState().seedDone, false, '상한이면 찾기는 끝내지 않는다(넣지 못한 시간을 건너뛰지 않는다)');
+  assert.equal(rollup.dirtyCount(), 50_000);
+  assert.equal(rollup.seedPending(), true);
+  // 자리가 나면(그 시간이 끝나 할 일이 비워진다) 멈춘 대상부터 잇는다 — 재시작 없이
+  const nextHour = (CUR + 60) * 60_000 + 60_000;
+  for (let i = 0; i < 400 && rollup.dirtyCount() > 1000; i++) await rollup.rollupTick(nextHour, 60_000, 60_000);
   await seedAll();
-  assert.equal(rollup.dirtyCount(), 50_000, '상한 — 찾은 시간을 넣지 못했다');
-  assert.ok((await s60()) <= hMin, `표지(${(await s60()) - hMin}분)가 적지 못한 시간을 넘지 않는다`);
-  // 다음 기동(상한이 풀린 뒤) — 그 시간을 다시 찾아 쓴다
-  rollup._resetForTest({ keepProgress: true });
-  await seedAll(); for (let i = 0; i < 100 && (await hoursOf(hole, hMin / 60, hMin / 60)).length === 0; i++) await rollup.rollupTick(NOW, 1000, 5_000);
-  assert.deepEqual(await hoursOf(hole, hMin / 60, hMin / 60), [hMin / 60]);
-  // markDirty 가 상한으로 버린 것도 같다(기록기 경로)
-  rollup._resetForTest({ keepProgress: true });
-  await seedAll();
-  for (let i = 0; i < 50_000; i++) rollup.markDirty(`bulk-${i}`, cur * 60);
-  rollup.markDirty('t-02', (cur - 9) * 60);
-  await rollup.flushProgress();
-  assert.ok((await s60()) <= (cur - 9) * 60, '기록기가 적지 못한 시간도 표지에 반영된다');
+  assert.equal(rollup.backfillState().seedDone, true);
+  for (let i = 0; i < 100 && (await hoursOf(hole, hMin / 60, hMin / 60)).length === 0; i++) await rollup.rollupTick(nextHour, 1000, 5_000);
+  assert.deepEqual(await hoursOf(hole, hMin / 60, hMin / 60), [hMin / 60], '상한 때문에 기다린 시간의 1시간 요약이 같은 프로세스에서 생겼다');
+  // 기록기 경로: 찾기가 끝난 뒤 markDirty 가 상한으로 적지 못한 시간 — 자리가 나면 그 시간부터 다시 찾는다
+  await rollAll(nextHour);
+  const drop = 't-b-drop'; const dMin = CUR - 9 * 60;
+  const drop2 = 't-b-drop2'; const d2Min = CUR + 60;             // 이 프로세스가 찾기를 시작한 시간 **뒤**의 시간 — 다시 찾기는 끝도 지금으로 늘려야 한다
+  assert.ok((await db.writeBlocks([sRow(drop, dMin + 2, 7), sRow(drop2, d2Min + 5, 8)])).ok);
+  for (let i = 0; i < 50_000; i++) rollup.markDirty(`bulk-${i}`, cur * 60 + 60);
+  assert.equal(rollup.dirtyCount(), 50_000);
+  rollup.markDirty(drop, dMin + 2); rollup.markDirty(drop2, d2Min + 5);
+  assert.equal(rollup.dirtyCount(), 50_000, '상한 — 적지 못했다');
+  assert.equal(rollup.seedPending(), true, '적지 못한 할 일이 있다는 것을 기억한다(타이머가 찾기를 다시 부른다)');
+  assert.equal(await rollup.seedDirty(nextHour, 1000), 0, '아직 자리가 없으면 기다린다');
+  const later = (CUR + 120) * 60_000 + 60_000;
+  for (let i = 0; i < 400 && rollup.dirtyCount() > 1000; i++) await rollup.rollupTick(later, 60_000, 60_000);
+  for (let i = 0; i < 200 && rollup.seedPending(); i++) await rollup.seedDirty(later, 1000);
+  assert.equal(rollup.seedPending(), false);
+  for (let i = 0; i < 100 && (await hoursOf(drop, dMin / 60, dMin / 60)).length === 0; i++) await rollup.rollupTick(later, 1000, 5_000);
+  assert.deepEqual(await hoursOf(drop, dMin / 60, dMin / 60), [dMin / 60], '기록기가 적지 못한 시간의 1시간 요약도 같은 프로세스에서 생겼다');
+  for (let i = 0; i < 100 && (await hoursOf(drop2, d2Min / 60, d2Min / 60)).length === 0; i++) await rollup.rollupTick(later, 1000, 5_000);
+  assert.deepEqual(await hoursOf(drop2, d2Min / 60, d2Min / 60), [d2Min / 60], '찾기를 시작한 시간 뒤의 시간도(다시 찾기의 끝 = 그때의 지금 시간)');
   rollup._resetForTest();
 });
 
-test('반증 C — 백필이 만든 1분 요약의 시간이 표지보다 앞이면 그 자리에서 되돌린다(1시간 요약을 쓰기 전에 재시작해도 다시 찾는다)', async () => {
-  // 다 따라잡은 DB(표지 = 지금 시간)에 요약 없는 원본 3시간(1대)을 둔다 → 한 틱(찾기 끝 → 백필) 직후 재시작
-  rollup._resetForTest({ keepProgress: true });
+test('반증 C · 2회차 Q — 1시간 요약을 쓰기 전에 끝난 일은 다음 기동이 찾는다(백필 직후 재시작 · 종료 직전 쓰기 · 찾기 전의 기록)', async () => {
+  // C: 요약 없는 원본 3시간(1대) → 백필이 1분 요약을 만든 직후 재시작
+  rollup._resetForTest();
   await seedAll(); await rollAll(NOW);
   const c = 't-c-raw'; const from = CUR - 4 * 60;
   const rows = []; for (let m = from; m < from + 180; m += 10) rows.push(mRow(c, m, 30));
   assert.ok((await db.writeBlocks(rows)).ok);
-  await db.setMeta('s60', String(CUR)); await db.setMeta('bf', String(from - 1));
-  rollup._resetForTest({ keepProgress: true });
-  await seedAll();                                                // 찾을 것 없음(1분 요약이 아직 없다)
-  for (let i = 0; i < 50 && (await db.minutesWithoutSum(c, from - 1, CUR, 500)).length; i++) await rollup.backfillSlice(NOW, 1000);
+  rollup._resetForTest();
+  for (let i = 0; i < 500 && (await db.minutesWithoutSum(c, from - 1, CUR, 500)).length; i++) await rollup.backfillSlice(NOW, 1000);
   assert.equal((await db.readSum1(c, from, CUR, 500)).length, 18, '백필이 1분 요약을 만들었다');
-  assert.ok((await s60()) <= from, `백필 직후 표지(${(await s60()) - from}분)가 그 시간으로 되돌아갔다(30초 묶음을 기다리지 않는다)`);
-  // 1시간 요약을 쓰기 전에 재시작 — 다음 기동이 그 시간들을 찾아 쓴다
-  rollup._resetForTest({ keepProgress: true });
+  rollup._resetForTest();                                         // 1시간 요약을 쓰기 전에 재시작
   await seedAll(); for (let i = 0; i < 100; i++) await rollup.rollupTick(NOW, 1000, 5_000);
   assert.deepEqual(await hoursOf(c, from / 60, CUR / 60 - 1), [from / 60, from / 60 + 1, from / 60 + 2]);
-});
-
-test('종료 직전에 쓴 줄 · 기동 직후(찾기 전)에 온 늦은 표본 — 표지를 그 시간으로 되돌린다(앞으로만)', async () => {
-  rollup._resetForTest({ keepProgress: true });
-  await seedAll(); await rollAll(NOW);
-  await db.setMeta('s60', String(CUR));
-  // 종료 직전: 7시간 전의 표본(늦게 온 것)과 지금 분의 표본을 동기로 쓴다 — markDirty 를 부를 틈이 없다
-  const late = MIN(NOW) - 7 * 60 + 2;
-  const rows = [sRow('t-exit', late, 33), sRow('t-exit', MIN(NOW) - 1, 44), mRow('t-exit', MIN(NOW) - 1, 44)];
-  assert.equal(db.writeBlocksSync(rows), 3);
-  rollup._resetForTest({ keepProgress: true });                   // 남은 할 일 없음(메모리 비움)
-  assert.equal(rollup.noteExitRows(rows), true);
-  assert.equal(await s60(), Math.floor(late / 60) * 60, '표지가 가장 이른 줄의 시간으로 되돌아갔다');
-  assert.equal(db.lowerMetaSync('s60', CUR), true);               // 더 늦은 값으로는 당기지 않는다(앞으로만)
-  assert.equal(await s60(), Math.floor(late / 60) * 60);
-  assert.equal(db.lowerMetaSync('s60', 'x'), false);
-  assert.equal(rollup.noteExitRows([{ kind: 'm', target: 'q', minute: 5 }]), false, '1분 요약 줄이 없고 남은 할 일도 없으면 하는 일이 없다');
-  rollup._resetForTest({ keepProgress: true });
+  // Q: 기동 직후 — 찾기를 시작하기 전에 — 늦게 온 표본을 쓰고(종료 직전의 동기 쓰기 포함) 프로세스가 끝난다. 다음 기동이 그 시간도 · 그 앞의 밀린 시간도 찾는다.
+  const late = MIN(NOW) - 7 * 60 + 2; const old = MIN(NOW) - 11 * 60 + 3;
+  assert.ok((await db.writeBlocks([sRow('t-q-old', old, 5)])).ok);            // 지난 실행이 남긴 밀린 시간
+  rollup._resetForTest();
+  assert.equal(db.writeBlocksSync([sRow('t-q-exit', late, 33), sRow('t-q-exit', MIN(NOW) - 1, 44)]), 2);   // 종료 직전(할 일로 적을 틈이 없다)
+  rollup.markDirty('t-q-exit', MIN(NOW) - 1);                    // 찾기 전에 기록기가 적은 할 일(메모리 — 곧 사라진다)
+  rollup._resetForTest();
   await seedAll(); for (let i = 0; i < 50; i++) await rollup.rollupTick(NOW, 1000, 5_000);
-  assert.deepEqual(await hoursOf('t-exit', Math.floor(late / 60), Math.floor(late / 60)), [Math.floor(late / 60)], '종료 직전에 쓴 늦은 표본의 시간에 1시간 요약이 생겼다');
-  // 기동 직후(찾기를 시작하기 전)에 기록기가 늦은 표본을 쓴 경우 — 무엇이 적혀 있는지 모르므로 되돌리기만 한다
-  await db.setMeta('s60', String(CUR));
-  rollup._resetForTest({ keepProgress: true });
-  rollup.markDirty('t-early', CUR - 9 * 60 + 1);
-  await rollup.flushProgress();
-  assert.equal(await s60(), CUR - 9 * 60, '찾기 전이어도 표지를 되돌린다');
-  rollup.markDirty('t-early', CUR + 3); await rollup.flushProgress();
-  assert.equal(await s60(), CUR - 9 * 60, '앞으로는 당기지 않는다');
+  assert.deepEqual(await hoursOf('t-q-exit', Math.floor(late / 60), Math.floor(late / 60)), [Math.floor(late / 60)], '종료 직전에 쓴 늦은 표본의 시간');
+  assert.deepEqual(await hoursOf('t-q-old', Math.floor(old / 60), Math.floor(old / 60)), [Math.floor(old / 60)], '그 앞의 밀린 시간(표지가 있었다면 건너뛰었다)');
   const rec = stripComments(fs.readFileSync(new URL('../src/focusmon/recorder.js', import.meta.url), 'utf8'));
-  assert.match(rec, /const n = db\.writeBlocksSync\(rows\); try \{ noteExitRows\(rows\); \}/, '종료 flush 가 표지를 되돌린다');
-  assert.match(rec, /if \(r\.ok\) \{ for \(const x of rows\) if \(x\.kind === 's1'\) markDirty\(x\.target, x\.minute\); \}[^\n]*\n\s*if \(r\.ok\) await flushProgress\(\);/, '기록기: 할 일을 적은 직후 표지 되돌리기');
+  assert.match(rec, /if \(r\.ok\) \{ for \(const x of rows\) if \(x\.kind === 's1'\) markDirty\(x\.target, x\.minute\); \}/, '기록기: 쓴 1분 요약의 시간을 할 일로');
   rollup._resetForTest();
 });
 
-test('대상이 한 쪽(5,000)을 넘어도 전부 본다 · 표지 표를 만들 수 없는 DB 도 열린다(소스)', async () => {
+test('반증 2회차 ⑦ — 1시간 요약 쓰기가 실패하면 할 일을 되돌린다(같은 프로세스가 다시 쓴다)', async () => {
+  rollup._resetForTest();
+  await seedAll(); await rollAll((CUR + 60) * 60_000 + 60_000);
+  const w = 't-w-fail'; const wMin = CUR - 6 * 60;
+  assert.ok((await db.writeBlocks([sRow(w, wMin + 3, 12)])).ok);
+  rollup.markDirty(w, wMin + 3);
+  const before = rollup.dirtyCount();
+  // 쓰기 실패를 만든다 — 다른 연결로 fm_sum60 에 '넣으면 중단' 을 건다(가득 찬 디스크 · 잠금을 흉내)
+  const { DatabaseSync } = await import('node:sqlite');
+  const side = new DatabaseSync(db.dbPath());
+  side.exec("CREATE TRIGGER fm_test_fail BEFORE INSERT ON fm_sum60 BEGIN SELECT RAISE(ABORT, 'test'); END");
+  try {
+    await rollup.rollupTick(NOW, 1000, 5_000);
+    assert.equal(rollup.dirtyCount(), before, '쓰지 못한 시간은 할 일에 남는다');
+    assert.deepEqual(await hoursOf(w, wMin / 60, wMin / 60), []);
+  } finally { side.exec('DROP TRIGGER fm_test_fail'); side.close(); }
+  await rollup.rollupTick(NOW, 1000, 5_000);
+  assert.deepEqual(await hoursOf(w, wMin / 60, wMin / 60), [wMin / 60], '다음 틱이 쓴다');
+  rollup._resetForTest();
+});
+
+test('대상이 한 쪽(5,000)을 넘어도 전부 본다(쪽 나눠 읽기)', async () => {
   assert.deepEqual(await db.targetsIn('fm_metric', 3, 't-01'), ['t-02', 't-03', 't-04'], '그 뒤 대상부터(쪽 나눠 읽기)');
   assert.deepEqual(await db.targetsIn('fm_metric', 5000, 'zzzz'), []);
   const all = await db.targetsIn('fm_metric', 20_000);
@@ -305,45 +312,46 @@ test('대상이 한 쪽(5,000)을 넘어도 전부 본다 · 표지 표를 만�
   assert.deepEqual(paged, all, '쪽으로 읽어도 빠지거나 겹치는 대상이 없다');
   const r = stripComments(fs.readFileSync(new URL('../src/focusmon/rollup.js', import.meta.url), 'utf8'));
   assert.match(r, /const list = await db\.targetsIn\(table, TARGET_PAGE, after\);[\s\S]{0,200}if \(list\.length < TARGET_PAGE\) return out;\s*after = list\[list\.length - 1\];/, '대상 목록은 쪽으로 끝까지 읽는다');
-  assert.match(r, /meta\.truncated = true;/); assert.match(r, /async function saveS60\(force = false\) \{\s*if \(meta\.truncated\) return;/, '다 보지 못했으면 표지를 적지 않는다');
-  const d = stripComments(fs.readFileSync(new URL('../src/focusmon/db.js', import.meta.url), 'utf8'));
-  assert.match(d, /try \{ conn\.exec\('CREATE TABLE IF NOT EXISTS fm_meta \(k TEXT PRIMARY KEY, v TEXT NOT NULL\)'\); \} catch \{/, '표지 표는 따로 만든다 — 못 만들어도 DB 는 연다');
-  assert.ok(!/CREATE INDEX IF NOT EXISTS idx_fm_event_at ON fm_event\(at\);\s*CREATE TABLE IF NOT EXISTS fm_meta/.test(d), '본 표 문장에 섞지 않는다');
 });
 
-test('요약이 하나도 없는 DB 에서 시작해도 표지는 찾기를 시작한 시간을 넘지 않는다(그 뒤 생긴 요약은 다음 기동이 찾는다)', async () => {
-  const fs2 = await import('node:fs'); const os2 = await import('node:os'); const path2 = await import('node:path');
+test('빈 DB 에서 시작 · DB 를 못 연 기동 — 요약이 없으면 찾기를 끝내되, 못 열었으면 끝내지 않는다(다음에 다시)', async () => {
   const { spawnSync } = await import('node:child_process');
-  const dir = fs2.mkdtempSync(path2.join(os2.tmpdir(), 'fmcatch-empty-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmcatch-empty-'));
   const src = new URL('../src/focusmon/', import.meta.url).href;
-  // 별도 프로세스(빈 DB): 찾기(요약 없음 → 곧바로 끝) → 2시간 뒤 요약이 쓰이고 할 일로 적힘 → 1시간 요약을 쓰기 전에 끝남 → 다시 뜬 프로세스가 찾아 쓴다
+  // 따로 띄운 프로세스(빈 DB): 찾기(요약 없음 → 곧바로 끝) → 2시간 뒤 요약이 쓰이고 할 일로 적힘 → 1시간 요약을 쓰기 전에 끝남 → 다시 뜬 프로세스가 찾아 쓴다
   const code = `
-    process.env.CONFIG_DIR = ${JSON.stringify(dir)};
+    process.env.CONFIG_DIR = process.argv.at(-2);
     const db = await import(${JSON.stringify(`${src}db.js`)}); const r = await import(${JSON.stringify(`${src}rollup.js`)});
     const C = await import(${JSON.stringify(`${src}codec.js`)}); const S = await import(${JSON.stringify(`${src}summary.js`)});
-    const H = Math.floor(Date.now() / 3_600_000) * 60; const run = process.argv.at(-1);   // -e 로 돌리면 인자는 argv[1] 이다
+    const H = Math.floor(Date.now() / 3_600_000) * 60; const run = process.argv.at(-1);   // -e 로 돌리면 인자는 argv[1] 부터다
     const blk = (m) => { const b = C.newBlock(m); C.appendToBlock(b, m * 60_000 + 1000, new Map([['s.cpu', 5], ['c.pct', 5]]), null); return b; };
     if (run === '1') {
-      r._resetForTest({ keepProgress: true });
       await db.available();
       const n0 = await r.seedDirty(H * 60_000 + 60_000, 1000);
-      const m0 = await db.getMeta('s60');
+      const done0 = r.backfillState().seedDone;
       await db.writeBlocks([{ kind: 's1', target: 'x', minute: H + 70, data: S.encodeSum(S.summarizeBlock(blk(H + 70))) }]);
-      r.markDirty('x', H + 70); await r.flushProgress(); await r.saveProgressNow();
-      console.log(JSON.stringify({ n0, m0: Number(m0), m1: Number(await db.getMeta('s60')), H }));
-    } else {
-      r._resetForTest({ keepProgress: true });
+      r.markDirty('x', H + 70);
+      console.log(JSON.stringify({ n0, done0 }));
+    } else if (run === '2') {
       const now = (H + 200) * 60_000;
       for (let i = 0; i < 200 && !r.backfillState().seedDone; i++) await r.seedDirty(now, 1000);
       for (let i = 0; i < 20; i++) await r.rollupTick(now, 1000, 5000);
       console.log(JSON.stringify({ hours: (await db.readSum60('x', H / 60, H / 60 + 3, 10)).map((q) => q.hour - H / 60) }));
+    } else {
+      const avail = await db.available();
+      const n = await r.seedDirty(Date.now(), 1000); const b = await r.backfillSlice(Date.now(), 1000);
+      console.log(JSON.stringify({ avail, n, b, seedDone: r.backfillState().seedDone, pending: r.seedPending() }));
     }`;
-  const runIt = (n) => { const r = spawnSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e', code, n], { encoding: 'utf8', timeout: 60_000 }); assert.equal(r.status, 0, r.stderr.slice(0, 500)); return JSON.parse(r.stdout.trim().split('\n').pop()); };
+  const runIt = (cfg, n) => { const r = spawnSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e', code, cfg, n], { encoding: 'utf8', timeout: 60_000 }); assert.equal(r.status, 0, r.stderr.slice(0, 500)); return JSON.parse(r.stdout.trim().split('\n').pop()); };
   try {
-    const a = runIt('1');
-    assert.equal(a.n0, 0);
-    assert.equal(a.m0, a.H, '요약이 없어도 표지 = 찾기를 시작한 시간의 시작');
-    assert.equal(a.m1, a.H, '그 뒤 생긴 요약의 할 일이 있어도 표지는 그 시간을 넘지 않는다');
-    assert.deepEqual(runIt('2').hours, [1], '다음 기동이 그 시간의 1시간 요약을 만든다');
-  } finally { fs2.rmSync(dir, { recursive: true, force: true }); }
+    assert.deepEqual(runIt(dir, '1'), { n0: 0, done0: true }, '요약이 없으면 찾기는 곧바로 끝(타이머가 500ms 로 돌지 않는다)');
+    assert.deepEqual(runIt(dir, '2').hours, [1], '다음 기동이 그 시간의 1시간 요약을 만든다');
+    // DB 를 못 여는 설정 폴더(파일을 폴더 자리에) — 끝이라 하지 않고 null(타이머는 바쁘다고 치지 않는다 — 다음 주기에 다시)
+    const notDir = path.join(dir, 'not-a-dir'); fs.writeFileSync(notDir, 'x');
+    const u = runIt(notDir, '3');
+    assert.equal(u.avail, false, 'DB 를 못 열었다(시험 전제)');
+    assert.deepEqual({ n: u.n, b: u.b, seedDone: u.seedDone, pending: u.pending }, { n: null, b: null, seedDone: false, pending: true });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const r = stripComments(fs.readFileSync(new URL('../src/focusmon/rollup.js', import.meta.url), 'utf8'));
+  assert.match(r, /if \(seedPending\(\)\) \{ if \(\(await seedDirty\(\)\) != null\) busy = true; \}\s*if \(!bf\.done\) \{ if \(\(await backfillSlice\(\)\) != null\) busy = true; \}/, '타이머: 못 열었으면 바쁘다고 치지 않는다');
 });

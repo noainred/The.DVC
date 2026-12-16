@@ -13,7 +13,7 @@ import path from 'node:path';
 import * as store from './store.js';
 import * as db from './db.js';
 import { getSettings, registryLoadError } from './registry.js';
-import { markDirty, rollupTick, flushProgress, noteExitRows } from './rollup.js'; // v3.13.0 ⑭ 요약 표
+import { markDirty, rollupTick } from './rollup.js'; // v3.13.0 ⑭ 요약 표
 import { forgetCached } from './query.js'; // v3.57.0 반증 SD-4 — 합쳐 쓴 분의 조회 기억
 import { yieldTurn } from '../util/timeSlice.js';
 
@@ -57,7 +57,6 @@ export async function recordTick(now = Date.now()) {
       if (rows.length) {
         const r = await db.writeBlocks(rows);
         if (r.ok) { for (const x of rows) if (x.kind === 's1') markDirty(x.target, x.minute); } // v3.13.0 ⑭ 1시간 요약 할 일
-        if (r.ok) await flushProgress(); // 늦게 온 표본이 '끝' 표지 앞의 시간을 할 일로 만들었으면 표지를 되돌려 적는다(드물다 — 평소에는 하는 일이 없다)
         // v3.57.0 반증 SD-4: 합쳐 쓴 분 — 메모리 묶음을 합친 것으로 · 조회 기억을 버린다(화면이 DB 와 같은 값을 본다)
         if (r.ok) for (const x of r.merged || []) { try { store.adoptMerged(x.target, x.minute, x.block); forgetCached(x.target, x.minute); } catch { /* 화면 보조 */ } }
         if (r.ok) { st.bytesWritten += rows.reduce((a, x) => a + rowBytes(x), 0); st.lastWriteAt = now; st.lastWriteRows = rows.length; st.lastWriteMs = Math.round(r.ms * 100) / 100; st.maxWriteMs = Math.max(st.maxWriteMs, r.ms); st.writes += 1; st.lastError = ''; }
@@ -93,8 +92,8 @@ export function recorderStatus() { return { ...st, queue: store.pendingWrites(),
 
 /** 종료 직전(동기). */
 export function flushOnExit() {
-  // 쓴 줄의 1시간 요약 할 일은 메모리에 적을 틈이 없다 — '여기까지 끝' 표지를 그 시간으로 되돌려 다음 기동이 다시 찾게 한다(rollup.noteExitRows · 동기).
-  try { store.closeAll(); const rows = store.drainWrites(100_000); const n = db.writeBlocksSync(rows); try { noteExitRows(rows); } catch { /* 표지를 못 적어도 기록은 썼다 */ } return n; } catch { return 0; }
+  // 여기서 쓴 1분 요약의 시간은 할 일로 적히지 못한 채 끝난다 — 다음 기동의 찾기(rollup.seedDirty — 지금 시간까지 처음부터)가 찾는다.
+  try { store.closeAll(); return db.writeBlocksSync(store.drainWrites(100_000)); } catch { return 0; }
 }
 
 export function _resetForTest() { tick = 0; busy = false; Object.assign(st, { lastWriteAt: 0, lastWriteRows: 0, lastWriteMs: null, maxWriteMs: 0, writes: 0, errors: 0, lastError: '', paused: false, pauseReason: '', pruned: 0, capped: 0, bytesWritten: 0 }); }

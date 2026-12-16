@@ -23,20 +23,17 @@ const DIRTY_MAX = 50_000;
 
 const dirty = new Map(); // `${target}|${hour}` → { target, hour }
 const bf = { started: false, done: false, cursor: null, targets: null, ti: 0, sliceEnd: null, processed: 0, empty: 0, errors: 0, lastAt: 0, timer: null };
-const seed = { cursor: null, done: false, found: 0, targets: null, ti: 0, to: null };
+const seed = { cursor: null, done: false, found: 0, targets: null, ti: 0, to: null, end: null };
 
 /** 1분 요약이 쓰인 (대상, 분) → 그 시간을 할 일로. */
 export function markDirty(target, minute) {
   const hour = Math.floor(minute / 60);
-  // 적지 못한 할 일(상한)의 가장 이른 시간을 기억한다 — '여기까지 끝' 표지가 그 시간을 넘어가지 않게(아래 saveS60).
+  // 상한 — 적지 못한 할 일의 가장 이른 시간을 기억한다. 자리가 나면 찾기가 그 시간부터 **이 프로세스 안에서** 다시 본다(seedDirty — 재시작을 기다리지 않는다).
   if (dirty.size >= DIRTY_MAX && !dirty.has(`${target}|${hour}`)) {
     if (meta.dropped == null || hour * 60 < meta.dropped) meta.dropped = hour * 60;
-    if (meta.s60Last == null || hour * 60 < meta.s60Last) meta.regress = true;   // 적어 둔 '끝' 보다 앞(또는 무엇이 적혀 있는지 아직 모름) — 표지를 곧 되돌린다
     return;
   }
   dirty.set(`${target}|${hour}`, { target: String(target), hour });
-  // 이미 '끝' 으로 적어 둔 시간보다 앞의 할 일(늦게 온 표본) — 표지를 곧 되돌려 적는다(flushProgress — 기록기가 쓴 직후 부른다).
-  if (meta.s60Last == null || hour * 60 < meta.s60Last) meta.regress = true;
 }
 export function dirtyCount() { return dirty.size; }
 
@@ -57,35 +54,27 @@ export async function rollupTick(now = Date.now(), maxHours = 200, sliceMs = ROL
     await yieldTurn();
   }
   if (rows.length) { const w = await db.writeBlocks(rows); if (!w.ok) for (const r of rows) dirty.set(`${r.target}|${r.hour}`, { target: r.target, hour: r.hour }); }
-  // 남은 할 일에 맞춰 '여기까지 끝' 을 다시 적는다(찾기가 끝난 뒤에만 — 찾는 중에는 seedDirty 가 적는다 · 30초에 한 번).
-  if (seed.done) await saveS60(false);
   return rows.length;
 }
 
-/* ── 진행 위치를 DB 에 남긴다(2026-12-16 · 같은 날 반증 뒤 다시 설계) ───────────────────────
- * 예전에는 포탈이 뜰 때마다(자동 업그레이드로 잦다) 보관 기간 전체를 처음부터 다시 훑었다. 이제 '여기까지는 다 봤다' 를 fm_meta 에 적고 다음 기동은 거기서 잇는다.
- * 표지는 **보수적**이어야 한다(실제로 끝나지 않은 곳을 '끝' 이라 적으면 그 시간의 1시간 요약이 영영 생기지 않는다 — 다음 기동이 다시 찾지 않으니까).
- * 처음 구현은 '찾기가 끝나고 할 일을 다 비우면 지금 시간까지 끝' 으로 적었고, 반증이 그 규칙이 깨지는 순서 다섯 가지를 재현했다(시간 중간의 재시작 등).
- * 그래서 규칙을 하나로 줄였다:
+/* ── 진행 위치(2026-12-16 · 반증 2회 뒤 세 번째 설계) ───────────────────────────────────
+ * 예전에는 포탈이 뜰 때마다 보관 기간 전체를 **전 대상을 훑는 질의**로 다시 봤다(그것이 메인 스레드를 막았다). 질의를 대상 하나씩 · 색인 전용으로 바꾼 뒤에는
+ * 전체를 다시 보는 값이 싸다(반증 2회차 실측: 400대 × 7일의 찾기 CPU 합 1.35초 · 60ms 조각).
  *
- *   **s60 = 이 프로세스가 찾기를 시작한 시간(bootHour)의 시작을 넘지 않는다.**
- *
- *   그 시간부터의 1분 요약은 기록기가 메모리에 할 일로 적는데(markDirty), 메모리는 재시작하면 사라진다 — 그러니 '이 프로세스가 본 뒤' 는 끝이라 말하지 않고
- *   다음 기동이 그 시간부터 다시 찾는다(다시 훑는 범위 = 지난 실행이 떠 있던 시간 · 보관 기간 전체가 아니다). 그 안에서 더 당기는 것은:
- *   찾는 중이면 찾기 커서 · 메모리에 남은 할 일의 가장 이른 시간 · 상한(DIRTY_MAX)으로 적지 못한 할 일의 가장 이른 시간(찾기가 버린 것도).
- *   표지보다 앞의 할 일이 생기면(늦게 온 표본 · 백필이 만든 요약) **그 자리에서** 되돌려 적는다(flushProgress — 30초 묶음을 기다리지 않는다).
- *   찾기는 **지금 시간도** 본다(끝난 시간만 보면 재시작 전에 쓴 지금 시간의 요약이 할 일에서 빠진다 — 그 대상이 그 시간에 다시 쓰이지 않으면 영영).
- *   조각의 끝은 조각을 시작할 때 굳힌다(대상을 하나씩 보는 도중에 시각이 시간 경계를 넘어도 먼저 본 대상과 나중 본 대상의 범위가 같다).
- *   · bf — 이 분까지의 원본에는 1분 요약이 있다(백필 커서 — 조각 하나를 전 대상에 대해 끝낸 뒤에만 나아간다).
- * 표지를 못 읽거나 · 못 쓰거나(fm_meta 를 만들 수 없는 읽기 전용 DB) · 값이 이상하면 처음부터(예전 동작) — 느릴 뿐 틀리지 않는다.
+ *  · **1시간 요약 찾기에는 진행 표지를 두지 않는다.** 두 번 만들었고 두 번 다 반증이 깼다 — '여기까지 끝' 을 디스크에 적으면 그 앞은 다시 보지 않는데,
+ *    할 일은 메모리에만 있어서 둘이 어긋나는 순서가 계속 나왔다(시간 중간의 재시작 · 상한으로 버린 할 일 · 백필이 만든 요약 · 조각 도중의 시간 경계 ·
+ *    표지가 없는 첫 기동의 종료 직전 쓰기 · 쓰기 실패와 겹친 틱). 진실은 DB 하나다 — '1분 요약은 있는데 1시간 요약이 없는 시간' 을 기동 때마다 처음부터 찾는다.
+ *    찾기는 **지금 시간도** 본다(끝난 시간만 보면 재시작 전에 쓴 지금 시간의 요약이 할 일에서 빠진다 — 그 대상이 그 시간에 다시 쓰이지 않으면 다음 재시작까지).
+ *    조각의 끝은 조각을 시작할 때 굳힌다. 할 일이 상한이면 **버리지 않고 기다린다**(1시간 요약이 쓰여 자리가 나면 그 대상부터 잇는다).
+ *    기록기 · 백필이 상한으로 적지 못한 할 일은 가장 이른 시간을 기억했다가 자리가 나면 그 시간부터 이 프로세스 안에서 다시 찾는다.
+ *  · 백필(원본 → 1분 요약)도 같다 — 기동 때마다 가장 오래된 원본부터 다시 본다. 표지('여기까지는 요약이 있다')를 두면 그 앞에 생긴 구멍을 다시 보지 않게 되고,
+ *    아끼는 것은 조각으로 나뉜 색인 읽기 몇 초뿐이다(같은 실측: 400대 × 7일 백필 CPU 합 1.71초). **디스크에 남기는 파생 상태가 없다 — DB 구조도 예전과 같다.**
  */
-const META_EVERY_MS = 30_000;
 const TARGET_PAGE = 5_000;
-const TARGET_PAGES_MAX = 20;   // 대상 10만 — 넘으면 다 보지 못한 것이므로 표지를 적지 않는다(끝이라 말하지 않는다)
-const meta = { bfAt: 0, s60At: 0, s60Last: null, dropped: null, regress: false, ignoreSaved: false, bootHour: null, truncated: false, warned: false };
-const numOr = (v) => { const n = Number(v); return v != null && v !== '' && Number.isFinite(n) ? n : null; };
+const TARGET_PAGES_MAX = 20;   // 대상 10만 — 넘으면 그 뒤 대상은 보지 못한다(경고 한 번)
+const meta = { dropped: null, warned: false };
 
-/** 표에 줄이 있는 대상 전부(쪽으로 나눠 읽는다). 못 읽으면 null. 상한(10만)에 닿으면 표지를 적지 않게 표시한다. */
+/** 표에 줄이 있는 대상 전부(쪽으로 나눠 읽는다). 못 읽으면 null. 상한(10만)에 닿으면 경고를 한 번 남긴다. */
 async function allTargets(table) {
   const out = []; let after = null;
   for (let page = 0; page < TARGET_PAGES_MAX; page++) {
@@ -96,107 +85,59 @@ async function allTargets(table) {
     after = list[list.length - 1];
     await yieldTurn();
   }
-  meta.truncated = true;
-  if (!meta.warned) { meta.warned = true; console.warn(`[focusmon] 기록에 든 대상이 ${out.length}개를 넘어 요약 따라잡기가 그 뒤 대상을 보지 못합니다 — 진행 위치를 저장하지 않습니다(다음 기동에 다시 봅니다).`); }
+  if (!meta.warned) { meta.warned = true; console.warn(`[focusmon] 기록에 든 대상이 ${out.length}개를 넘어 요약 따라잡기가 그 뒤 대상을 보지 못합니다.`); }
   return out;
 }
 
-async function saveBf(force = false) {
-  if (bf.cursor == null || meta.truncated) return;
-  const now = Date.now();
-  if (!force && now - meta.bfAt < META_EVERY_MS) return;
-  meta.bfAt = now;
-  await db.setMeta('bf', bf.cursor);
-}
-/** 메모리에 남은 할 일 · 적지 못한 할 일의 가장 이른 시간(분). 없으면 null. */
-function pendingLow() {
-  let m = meta.dropped;
-  for (const x of dirty.values()) if (m == null || x.hour * 60 < m) m = x.hour * 60;
-  return m;
-}
-/** 1시간 요약의 '여기까지 끝'(분) — 머리말의 규칙. 찾기를 아직 시작하지 않았으면 null(그때는 되돌리기만 한다). */
-function s60Frontier() {
-  if (seed.cursor == null || meta.bootHour == null) return null;
-  let m = seed.done ? meta.bootHour : Math.min(seed.cursor, meta.bootHour);
-  const low = pendingLow();
-  if (low != null && low < m) m = low;
-  return m;
-}
-async function saveS60(force = false) {
-  if (meta.truncated) return;
-  const t = Date.now();
-  if (!force && !meta.regress && t - meta.s60At < META_EVERY_MS) return;
-  meta.s60At = t; meta.regress = false;
-  const m = s60Frontier();
-  if (m == null) {
-    // 찾기 전(기동 직후) — 무엇이 적혀 있는지 모른다. 남은 할 일보다 뒤를 가리키고 있으면 되돌리기만 한다(앞으로 당기지 않는다).
-    const low = pendingLow();
-    if (low != null) await db.lowerMeta('s60', low);
-    return;
-  }
-  if (m === meta.s60Last) return;
-  if (await db.setMeta('s60', m)) meta.s60Last = m;
-}
-/**
- * 종료 직전(동기)에 쓴 줄 — 그 1분 요약의 시간은 할 일로 적히지 못한 채 프로세스가 끝난다(메모리의 할 일은 사라진다). '여기까지 끝' 표지를 그 가장 이른 시간으로
- * 되돌려 적어 다음 기동이 그 시간부터 다시 찾게 한다. 메모리에 남아 있던 할 일의 가장 이른 시간도 함께(30초 묶음 저장이 아직 안 적었을 수 있다).
- */
-export function noteExitRows(rows = []) {
-  let m = pendingLow();
-  for (const r of rows) if (r && r.kind === 's1' && Number.isFinite(r.minute)) { const h = Math.floor(r.minute / 60) * 60; if (m == null || h < m) m = h; }
-  if (m == null) return false;
-  return db.lowerMetaSync('s60', m);
-}
-/** 진행 위치를 지금 적는다(30초 묶음을 기다리지 않는다 — 시험 · 진단). 규칙은 같다(보수적). */
-export async function saveProgressNow() { await saveBf(true); await saveS60(true); }
-/** 할 일을 적은 직후 부른다(기록기 · 백필) — 표지보다 앞의 시간이 할 일이 됐으면 표지를 그 자리에서 되돌려 적는다(그 사이 재시작해도 그 시간을 다시 찾는다). */
-export async function flushProgress() { if (meta.regress) await saveS60(true); }
+/** 찾기가 할 일이 남았는가 — 아직 안 끝났거나 · 상한으로 적지 못한 할 일을 다시 찾아야 한다(타이머가 본다). */
+export function seedPending() { return !seed.done || meta.dropped != null; }
 
 /**
  * 기동 때 — 1시간 요약이 없는 시간을 할 일에(반증 F4: 예전에는 48시간만 봐서, 따라잡는 도중에 재시작하면 그 앞 시간이 영영 비었다).
  * 한 번에 SCAN_SLICE_MIN 분 범위를 **대상 하나씩**(색인 전용 질의 — 한 번의 SQL 이 대상 수와 무관하다) · 대상 사이에서 시간을 보고 멈춘다(다음 호출이 이어 간다).
- * 시작 위치는 지난 실행이 남긴 표지(없으면 가장 오래된 요약) · 끝은 **찾기를 시작한 시간의 끝**(지금 시간 포함 — 그 시간의 요약은 시간이 끝난 뒤 rollupTick 이 쓴다).
+ * 시작은 늘 가장 오래된 요약(진행 표지 없음 — 위 머리말) · 끝은 **찾기를 시작한 시간의 끝**(지금 시간 포함 — 그 뒤의 요약은 기록기가 할 일로 적는다).
+ * @returns 이번에 넣은 할 일 수 · DB 를 못 열었으면 null(끝내지 않는다 — 다음에 다시)
  */
 export async function seedDirty(now = Date.now(), sliceMs = BACKFILL_SLICE_MS) {
-  if (seed.done) return 0;
+  if (seed.done) {
+    // 기록기 · 백필이 상한으로 적지 못한 할 일 — 자리가 났으면 그 시간부터 다시 찾는다(메모리의 기억뿐이라 재시작하면 처음부터 찾으므로 잃지 않는다)
+    if (meta.dropped == null || dirty.size >= DIRTY_MAX / 2) return 0;
+    seed.cursor = Math.floor(meta.dropped / 60) * 60; seed.end = Math.floor(now / 3_600_000) * 60 + 60;
+    meta.dropped = null; seed.done = false; seed.targets = null; seed.ti = 0;
+  }
   if (seed.cursor == null) {
-    const cur = Math.floor(now / 3_600_000) * 60;
+    // DB 를 못 연 것과 '요약이 없다' 를 가른다 — 못 열었는데 끝이라 하면 이 프로세스는 밀린 시간을 찾지 않는다(반증 2회차 추정 1)
+    if (!(await db.available())) return null;
     const o = await db.oldestSumMinute();
     // 요약이 하나도 없으면 찾을 것이 없다 — 끝(반증 재검토 N3: 요약이 없는 노드에서 타이머가 영구히 500ms 로 돌았다 · 새 요약은 기록기가 할 일로 적는다)
-    meta.bootHour = cur;
-    // 찾을 것이 없어도 '찾기를 시작한 시간' 은 굳힌다 — 이 뒤에 생기는 요약의 할 일은 메모리에만 있으므로 표지는 여기를 넘지 않아야 한다.
-    if (o == null) { seed.cursor = cur; seed.done = true; await saveS60(true); return 0; }
-    const saved = meta.ignoreSaved ? null : numOr(await db.getMeta('s60'));
-    const first = Math.floor(o / 60) * 60;
-    meta.s60Last = saved;
-    seed.cursor = saved != null && saved > first && saved <= cur ? Math.floor(saved / 60) * 60 : first;
-    await saveS60(true);   // 기동 직후에 적힌 할 일(늦게 온 표본)이 표지보다 앞이면 여기서 되돌린다
+    if (o == null) { seed.done = true; return 0; }
+    seed.cursor = Math.floor(o / 60) * 60;
+    seed.end = Math.floor(now / 3_600_000) * 60 + 60;   // 찾기를 시작한 시간의 끝(굳힌다)
   }
-  const end = meta.bootHour + 60;   // 찾기를 시작한 시간의 끝 — 그 뒤는 기록기가 할 일로 적는다
   const t0 = Date.now(); let n = 0;
   for (let first = true; ; first = false) {
-    if (seed.cursor >= end) { seed.done = true; await saveS60(true); break; }
+    if (seed.cursor >= seed.end) { seed.done = true; break; }
     if (!seed.targets) {
       const ts = await allTargets('fm_sum1');
       if (ts == null) return n;
-      seed.targets = ts; seed.ti = 0; seed.to = Math.min(end, seed.cursor + SCAN_SLICE_MIN);   // 조각의 끝을 굳힌다
+      seed.targets = ts; seed.ti = 0; seed.to = Math.min(seed.end, seed.cursor + SCAN_SLICE_MIN);   // 조각의 끝을 굳힌다
     }
     let stop = false;
     while (seed.ti < seed.targets.length) {
+      // 상한 — 버리지 않고 기다린다(1시간 요약이 쓰여 자리가 나면 이 대상부터 잇는다). 한 대상이 한 조각에서 넣는 시간은 SCAN_SLICE_MIN/60 개라 넘쳐도 그만큼이다.
+      if (dirty.size >= DIRTY_MAX) { stop = true; break; }
       const target = seed.targets[seed.ti];
       const hours = await db.hoursWithoutSum60For(target, seed.cursor, seed.to);
       if (hours == null) return n;
       for (const hour of hours) {
         const k = `${target}|${hour}`;
         if (dirty.has(k)) continue;
-        // 상한 — 적지 못한 시간을 기억해 표지가 그 시간을 넘지 않게 한다(조용히 버리면 커서가 끝까지 가서 '끝' 으로 적힌다)
-        if (dirty.size >= DIRTY_MAX) { if (meta.dropped == null || hour * 60 < meta.dropped) meta.dropped = hour * 60; continue; }
         dirty.set(k, { target, hour }); n += 1;
       }
       seed.ti += 1;
       if (Date.now() - t0 >= sliceMs) { stop = true; break; } // 적어도 한 대상은 했다
     }
-    if (seed.ti >= seed.targets.length) { seed.cursor = seed.to; seed.targets = null; seed.ti = 0; await saveS60(); }
+    if (seed.ti >= seed.targets.length) { seed.cursor = seed.to; seed.targets = null; seed.ti = 0; }
     if (stop || (!first && Date.now() - t0 >= sliceMs)) break;
     await yieldTurn();
   }
@@ -214,21 +155,21 @@ export async function backfillSlice(now = Date.now(), sliceMs = BACKFILL_SLICE_M
   const t0 = Date.now();
   const before = Math.floor(now / 60_000) - 2; // 아직 열린 분 · 막 닫힌 분은 기록기 몫
   if (bf.cursor == null) {
+    if (!(await db.available())) return null;   // 못 열었다 — 끝내지 않는다(찾기와 같다)
     const o = await db.oldestMinute();
     if (o == null) { bf.done = true; return 0; }
-    const saved = meta.ignoreSaved ? null : numOr(await db.getMeta('bf'));
-    bf.cursor = saved != null && saved > o - 1 && saved < before ? Math.floor(saved) : o - 1;
+    bf.cursor = o - 1;
   }
   let n = 0;
   for (let first = true; ; first = false) {
     // 조각 도중에는 끝 판정을 하지 않는다(굳혀 둔 조각을 끝까지 본 뒤에)
     if (!bf.targets) {
-      if (bf.cursor >= before - 1) { bf.done = true; await saveBf(true); break; }
+      if (bf.cursor >= before - 1) { bf.done = true; break; }
       const ts = await allTargets('fm_metric');
       if (ts == null) return n;
       bf.targets = ts; bf.ti = 0; bf.sliceEnd = Math.min(before, bf.cursor + 1 + SCAN_SLICE_MIN);   // 조각의 끝을 굳힌다
     }
-    let stop = false; let wrote = false;
+    let stop = false;
     while (bf.ti < bf.targets.length) {
       const target = bf.targets[bf.ti];
       const mins = await db.minutesWithoutSum(target, bf.cursor, bf.sliceEnd, BACKFILL_BATCH);
@@ -244,16 +185,13 @@ export async function backfillSlice(now = Date.now(), sliceMs = BACKFILL_SLICE_M
         const w = await db.writeBlocks(out);
         if (!w.ok) { bf.errors += 1; return n; }
         for (const r of out) markDirty(r.target, r.minute);
-        wrote = true;
         n += out.length; bf.processed += out.length;
       }
       // 꽉 찬 묶음이면 같은 대상에 더 있을 수 있다 — 다시 묻는다(방금 쓴 분은 NOT EXISTS 가 거른다)
       if (mins.length < BACKFILL_BATCH) bf.ti += 1;
       if (Date.now() - t0 >= sliceMs) { stop = true; break; } // 적어도 한 걸음은 했다
     }
-    // 방금 만든 1분 요약의 시간이 '여기까지 끝' 표지보다 앞이면 그 자리에서 되돌린다(1시간 요약을 쓰기 전에 재시작해도 다시 찾게)
-    if (wrote) await flushProgress();
-    if (bf.ti >= bf.targets.length) { bf.cursor = bf.sliceEnd - 1; bf.targets = null; bf.ti = 0; await saveBf(); }
+    if (bf.ti >= bf.targets.length) { bf.cursor = bf.sliceEnd - 1; bf.targets = null; bf.ti = 0; }
     if (stop || (!first && Date.now() - t0 >= sliceMs)) break;
     await yieldTurn();
   }
@@ -271,8 +209,9 @@ export function startRollup({ paused = () => false } = {}) {
     let busy = false;
     try {
       if (!paused()) {
-        if (!seed.done) { await seedDirty(); busy = true; }
-        if (!bf.done) { await backfillSlice(); busy = true; }
+        // null = DB 를 못 열었다 — 바쁘다고 치지 않는다(500ms 로 계속 두드리지 않고 다음 주기에 다시)
+        if (seedPending()) { if ((await seedDirty()) != null) busy = true; }
+        if (!bf.done) { if ((await backfillSlice()) != null) busy = true; }
         // 따라잡는 동안(할 일이 많을 때)은 여기서도 1시간 요약을 쓴다 — 기록기 틱(1분)만으로는 몇 시간 걸린다(반증 F4)
         if (pendingDone() > 30) { await rollupTick(); busy = true; }
       }
@@ -287,5 +226,5 @@ export function stopRollup() { clearTimeout(bf.timer); bf.started = false; }
 /** 끝난 시간의 할 일 수 — 지금 시간 항목(수집 서버마다 늘 하나)은 세지 않는다(반증 재검토 N2: 31대 넘게 수집하면 '요약 만드는 중' 이 꺼지지 않았다). */
 function pendingDone(now = Date.now()) { const cur = Math.floor(now / 3_600_000); let n = 0; for (const x of dirty.values()) if (x.hour < cur) n += 1; return n; }
 export function backfillState() { return { building: !bf.done || pendingDone() > 30, processed: bf.processed, empty: bf.empty, errors: bf.errors, cursorMinute: bf.cursor ?? null, seedCursorMinute: seed.cursor ?? null, seedDone: seed.done, hoursPending: dirty.size }; }
-/** 시험용 — 메모리 상태를 비운다. DB 에 남긴 진행 표지는 기본으로 **무시**한다(처음부터 찾는다 — 예전 시험들의 전제). 표지를 따르게 하려면 keepProgress. */
-export function _resetForTest({ keepProgress = false } = {}) { dirty.clear(); Object.assign(bf, { started: false, done: false, cursor: null, targets: null, ti: 0, sliceEnd: null, processed: 0, empty: 0, errors: 0, lastAt: 0 }); Object.assign(seed, { cursor: null, done: false, found: 0, targets: null, ti: 0, to: null }); Object.assign(meta, { bfAt: 0, s60At: 0, s60Last: null, dropped: null, regress: false, ignoreSaved: !keepProgress, bootHour: null, truncated: false, warned: false }); clearTimeout(bf.timer); bf.timer = null; }
+/** 시험용 — 메모리 상태를 비운다(= 새 프로세스 — 디스크에 남기는 진행 상태가 없으므로 이것이 곧 재시작이다). */
+export function _resetForTest() { dirty.clear(); Object.assign(bf, { started: false, done: false, cursor: null, targets: null, ti: 0, sliceEnd: null, processed: 0, empty: 0, errors: 0, lastAt: 0 }); Object.assign(seed, { cursor: null, done: false, found: 0, targets: null, ti: 0, to: null, end: null }); Object.assign(meta, { dropped: null, warned: false }); clearTimeout(bf.timer); bf.timer = null; }
