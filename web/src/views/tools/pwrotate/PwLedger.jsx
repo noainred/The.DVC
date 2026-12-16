@@ -1,4 +1,4 @@
-/** 비밀번호 원장 — 서버 · 계정별 현재 값 · 이전 값이 있는지와 단계. 값은 한 대씩 · OTP 로만 열고 잠시 뒤 가린다(v2.915). */
+/** 비밀번호 원장 — 서버 · 계정별 현재 값 · 이전 값이 있는지와 단계. 값은 한 대씩 · OTP 로만 열고 잠시 뒤 가린다(v3.92). */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchJson, postJson } from '../../../api.js';
 import { ErrorBox } from '../../../components/ui.jsx';
@@ -7,17 +7,14 @@ import { Modal } from '../../../components/Modal.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { LEDGER_PHASE, fmtTs, ledgerTone } from './pwText.js';
+import { saveBlob } from '../../../util/saveBlob.js';
 import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
 const WHICH = { cur: '현재 값', prev: '이전 값', plan: '변경 예정 값' };
 const HIST_EVENT = { planned: '변경 예정 기록', sent: '서버로 보냄', 'not-sent': '보내지 않음(보냄 표시 되돌림)', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기', unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', 'viewed-cur': '현재 값 열람', 'viewed-prev': '이전 값 열람', 'viewed-plan': '변경 예정 값 열람', 'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'offsite-export': '포탈 밖 사본 만들기' };
 
-function saveText(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
+const saveText = (name, text) => saveBlob(new Blob([text], { type: 'application/json' }), name);
 
 function RevealModal({ row, status, onClose }) {
   const [otp, setOtp] = useState('');
@@ -100,9 +97,9 @@ export default function PwLedger({ status }) {
   const names = useMemo(() => new Map((status.ops || []).map((o) => [o.id, o.campaign])), [status.ops]);
 
   const facets = useMemo(() => facetState({
-    rows: (rows || []).filter((r) => !phase || r.phase === phase).map((r) => ({ ...r, datacenterId: r.corp })), dcSel, typeSel, query: q,
+    rows: (rows || []).filter((r) => !phase || r.phase === phase).map((r) => ({ ...r, datacenterId: r.corpName || r.corp })), dcSel, typeSel, query: q,
     dcName: (x) => (x ? String(x) : '(법인 미지정)'), typeLabel: (t) => labels.kind[t] || t,
-    hay: (r) => [r.name, r.ip, r.corp, r.account, r.campaign, labels.kind[r.kind], LEDGER_PHASE[r.phase]],
+    hay: (r) => [r.name, r.ip, r.corpName, r.corp, r.account, r.campaign, labels.kind[r.kind], LEDGER_PHASE[r.phase]],
   }), [rows, phase, dcSel, typeSel, q, labels]);
 
   if (err && !rows) return <ErrorBox message={err} />;
@@ -131,7 +128,7 @@ export default function PwLedger({ status }) {
       </div>
       <div style={boxStyle}>
         <div style={{ ...rowStyle, justifyContent: 'space-between', marginBottom: 8 }}>
-          <Note>값은 이 표에 없습니다 — ‘열기’ 로 한 대 · 한 칸씩, 본인 OTP 로만 봅니다. 모든 값은 포탈의 전역 저장 정책과 관계없이 항상 암호화해 저장합니다.</Note>
+          <Note>값은 이 표에 없습니다 — ‘열기’ 로 한 대 · 한 칸씩, 본인 OTP 로만 봅니다. 모든 값은 항상 암호화해 저장합니다(자격증명 저장 방식이 ‘암호화’ 인 포탈에서만 이 기능이 동작합니다).</Note>
           <button type="button" className="btn" onClick={() => setTick((x) => x + 1)}>새로고침</button>
         </div>
         <DeviceFacetBar dcChips={facets.dcChips} typeChips={facets.typeChips} dcSel={dcSel} typeSel={typeSel}
@@ -142,7 +139,7 @@ export default function PwLedger({ status }) {
           <tbody>
             {facets.shown.map((r) => (
               <tr key={`${r.key}|${r.account}`}>
-                <td style={{ overflowWrap: 'anywhere' }}>{r.name || r.key}</td><td>{r.ip || '—'}</td><td>{r.corp || '—'}</td><td>{labels.kind[r.kind] || r.kind || '—'}</td><td>{r.account}</td>
+                <td style={{ overflowWrap: 'anywhere' }}>{r.name || r.key}</td><td>{r.ip || '—'}</td><td>{r.corpName || r.corp || '—'}</td><td>{labels.kind[r.kind] || r.kind || '—'}</td><td>{r.account}</td>
                 <td><Badge tone={ledgerTone(r.phase)}>{LEDGER_PHASE[r.phase] || r.phase}</Badge></td>
                 <td>{r.hasCurrent ? '있음' : '—'}</td><td>{r.hasPrevious ? '있음' : '—'}</td><td>{r.hasPlan ? `있음${names.get(r.planOp) ? ` · ${names.get(r.planOp)}` : ''}` : '—'}</td>
                 <td style={{ overflowWrap: 'anywhere' }}>{r.campaign || '—'}</td>

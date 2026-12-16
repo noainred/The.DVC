@@ -4,6 +4,7 @@ import { verifyUserOtp, getUser } from '../../auth/auth.js';
 import { getEmergencyStatus, setEmergencyStop, approverRoleIssue } from '../../security/emergencyStop.js';
 import { store } from '../../store.js';
 import { getLogs } from '../../logbuffer.js';
+import { redactLogEntries } from '../../edgelog/redactEntries.js';   // 보안 잔여 11-27 L8: 형제 출구(엣지 로그 · 로그 분석 표본)와 같은 줄 가림
 import { logAudit } from '../../audit.js';
 import { loadVcenterConfig } from '../../config.js';
 import { probeRelayPath } from '../../vcenter/relayProbe.js';
@@ -16,8 +17,9 @@ import { getCodexCheckReport, renderCodexCheckMarkdown, writeCodexCheckReport } 
 import { getMetricsDb } from '../../metrics/db.js';
 import { memtrackReport } from '../../system/memtrack.js';
 import { adminOnly, fullScopeOnlyWith } from './shared.js';
-import { scopedVcenterIds } from '../../auth/scope.js';
+import { scopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
 import { authzRole } from '../../auth/roles.js';
+import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 // v2.611 AUTHZ2611: 전 법인 등록부·동작은 전체 범위 계정만(v2.607 fleetWideOnly 의 형제 등록부).
 const fleetOnly = fullScopeOnlyWith('서버 로그·포탈 DB 경로·보안 점검 기록은 전 법인에 걸친 서버 자기진단이라 전체 범위(vCenter 제한 없는) 계정만 쓸 수 있습니다.');
 
@@ -73,7 +75,8 @@ adminRouter.post('/emergency-stop', adminOnly, fleetOnly, (req, res) => {
     //   '관리자가 아닙니다' 로 거부했다(요청 문맥은 admin 으로 접히지만 getUser 는 저장값을 준다 — server/CLAUDE.md v2.643).
     if (approverRoleIssue(u)) return res.status(403).json({ ok: false, reason: `'${name}'는 관리자(admin)가 아닙니다.` });
     // v2.612 AUTHZ2612-08: 긴급중단은 전 수집을 멈춘다 — 승인자도 전체 범위 admin 이어야 한다(요청자는 fleetOnly 가 막는다).
-    if (scopedVcenterIds({ username: u.username, role: authzRole(u.role), scope: u.scope }, store.get())) return res.status(403).json({ ok: false, error: 'forbidden', reason: `'${name}'는 범위가 제한된 계정이라 긴급중단을 승인할 수 없습니다(전체 범위 관리자만).` });
+    // 전체 점검 7회차 반증 R-5: 승인자도 조회 ∧ 쓰기 전체(쓰기 범위를 줄인 관리자 OTP 로 2인 승인이 통과했다)
+    if (!isFullReadWriteScope({ username: u.username, role: authzRole(u.role), scope: u.scope }, store.get())) return res.status(403).json({ ok: false, error: 'forbidden', reason: `'${name}'는 범위가 제한된 계정이라 긴급중단을 승인할 수 없습니다(전체 범위 관리자만).` });
     const v = verifyUserOtp(name, a?.code);
     if (!v.ok) return res.status(403).json({ ok: false, reason: `'${name}' OTP 인증 실패 — ${v.reason}`, needEnroll: v.needEnroll });
   }
@@ -83,8 +86,15 @@ adminRouter.post('/emergency-stop', adminOnly, fleetOnly, (req, res) => {
 });
 
 // Server operational logs (ring buffer). ?since=<id>&level=info|warn|error
+// 보안 잔여 11-27 L8: 예전에는 링버퍼 원문을 그대로 내보냈다 — 같은 버퍼가 엣지 → 중앙(collectEdgeLog) · 중앙 자신의 엣지 로그 화면 · 로그 분석 표본에서는
+//   redactLogLine 을 거쳤다(형제 불일치). 이제 같은 가림(redactLogEntries — 판정 코어 redactLogLine 하나)을 거친다.
+//   · 로컬 뷰어는 줄 길이를 자르지 않는다(링버퍼 MSG_MAX 8,192자 — 예전과 같은 길이). 가린 줄은 items[].masked, 이 응답의 가린 줄 수는 maskedLines,
+//     가렸다는 사실은 redacted:true(옛 서버에는 없다 — 화면이 이 값을 보고 안내를 띄운다). lastId · count · items 의 의미는 그대로(증분 폴링 무변경).
+//   · ⚠ 꼴 기반이라 완전하지 않다 — 화면이 그 사실을 말한다. 호스트 저널(stdout)에는 원문이 남는다(이 응답만 가린다). level 필터는 가림 전에 건다.
 adminRouter.get('/logs', adminOnly, fleetOnly, (req, res) => {
-  res.json(getLogs({ since: req.query.since, level: req.query.level }));
+  const raw = getLogs({ since: req.query.since, level: req.query.level });
+  const { items, masked } = redactLogEntries(raw.items);
+  res.json({ lastId: raw.lastId, count: items.length, items, maskedLines: masked, redacted: true });
 });
 
 // Data-source + per-vCenter collection errors (why a vCenter won't connect).
@@ -159,7 +169,7 @@ adminRouter.get('/portal-db/location', adminOnly, fleetOnly, (_req, res) => {
 });
 
 /** 사전 점검 — 실제로 디렉터리를 만들고 쓰기/여유공간을 실측한다(복사는 하지 않음). */
-adminRouter.post('/portal-db/location/preflight', adminOnly, fleetOnly, (req, res) => {
+adminRouter.post('/portal-db/location/preflight', adminOnly, fleetOnly, textFields('targetDir'), (req, res) => {
   try { res.json({ ok: true, ...preflight(String(req.body?.targetDir || '')) }); }
   catch (e) { res.status(500).json({ ok: false, reason: e.message }); }
 });
@@ -169,7 +179,7 @@ adminRouter.post('/portal-db/location/preflight', adminOnly, fleetOnly, (req, re
  * 서비스 정지·복사·검증·경로기록을 담은 bash 스크립트와 설명(README)을 만들고 경로를 알려준다.
  * 실제 실행은 관리자가 root 로 수행한다(서비스 정지·기동은 systemd 관할).
  */
-adminRouter.post('/portal-db/location/script', adminOnly, fleetOnly, (req, res) => {
+adminRouter.post('/portal-db/location/script', adminOnly, fleetOnly, textFields('targetDir'), (req, res) => {
   try {
     const targetDir = String(req.body?.targetDir || '').trim();
     const pf = preflight(targetDir);

@@ -11,11 +11,17 @@ const s = (v, n = 200) => String(v ?? '').trim().slice(0, n);
 const opError = (status, reason) => Object.assign(new Error(reason), { status, expose: true });
 const HOST_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$/;
 
+/** 법인(vCenter) id → 표시 이름. 등록부를 못 읽어도 표는 보여 준다(이름만 id 로 남는다). */
+export async function corpNames() {
+  const names = new Map();
+  try { const { vcenters } = await loadTargets('esxi'); for (const v of vcenters) names.set(v.id, v.name); } catch { /* 이름 없이 id 로 */ }
+  return names;
+}
+
 /** 로그인 정보 종합 — 서버마다 마지막 사전 점검 결과. */
 export async function surveyRows() {
   const db = await pwDb();
-  const names = new Map();
-  try { const { vcenters } = await loadTargets('esxi'); for (const v of vcenters) names.set(v.id, v.name); } catch { /* 등록부를 못 읽어도 표는 보여 준다(법인 이름만 id 로) */ }
+  const names = await corpNames();
   return db.all('SELECT * FROM survey ORDER BY corp, name').map((r) => {
     const a = jparse(r.accounts, {});
     return {

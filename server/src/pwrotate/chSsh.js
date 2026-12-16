@@ -23,7 +23,7 @@ export function createSshChannel({ _withSsh = withSsh } = {}) {
   const open = async (t, account, password, { signal } = {}) => {
     if (!ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error' };
     let held;
-    try { held = await holdSsh({ host: t.host, port: Number(t.port) || 22, username: account, password, readyTimeout: READY_MS, signal }, _withSsh); }
+    try { held = await holdSsh({ host: t.host, port: Number(t.port) || 22, username: account, password, readyTimeout: READY_MS, signal, singlePasswordAttempt: true }, _withSsh); }
     catch (e) { return { login: classifyLoginError(e, sshErrorKinds) }; }
     const { sh } = held;
     return {

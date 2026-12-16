@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>3단계 — 장비 작업자 · 좁은 화면(400)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="max-width: 400px; margin: 0 auto; padding: 14px 12px 28px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box">
+  <div class="muted" style="font-size: 12px">설정 › 수집 주기 · 임계 › <b style="color: #e6edf6">수집 작업자</b></div>
+  <div>
+    <h1 style="margin: 0; font-size: 18px; font-weight: 800">수집 작업자</h1>
+    <div class="muted" style="margin-top: 4px">장비 수집을 별도 프로세스가 맡습니다.</div>
+  </div>
+  <div style="display: flex; gap: 4px; border-bottom: 1px solid #243049; overflow-x: auto">
+    <div style="padding: 10px 10px; color: #8b9bb4; font-weight: 600; white-space: nowrap">vCenter · VM</div>
+    <div style="padding: 10px 10px; color: #8b9bb4; font-weight: 600; white-space: nowrap">물리 서버</div>
+    <div style="padding: 10px 10px; color: #e6edf6; font-weight: 700; border-bottom: 2px solid #3b82f6; white-space: nowrap">장비</div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+    <span class="tag ok">켜짐 · 작업자 2개 정상</span>
+    <button class="btn" style="height: 44px">작업자 수 · 자동(2)</button>
+    <button class="btn" style="height: 44px">다시 배정</button>
+    <button class="btn" style="height: 44px">끄기</button>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+    <div class="card" style="padding: 10px 12px"><div class="muted" style="font-size: 11.5px">포탈 메인 스레드</div><div style="font-size: 20px; font-weight: 800; color: #86efac">3%</div><div class="muted" style="font-size: 11.5px">분리 전 9%</div></div>
+    <div class="card" style="padding: 10px 12px"><div class="muted" style="font-size: 11.5px">포탈의 주기 접속</div><div style="font-size: 20px; font-weight: 800; color: #86efac">0</div><div class="muted" style="font-size: 11.5px">모두 작업자가</div></div>
+    <div class="card" style="padding: 10px 12px"><div class="muted" style="font-size: 11.5px">장비</div><div style="font-size: 16px; font-weight: 800">445 · 영역 6</div><div class="muted" style="font-size: 11.5px">엣지 38대는 그대로</div></div>
+    <div class="card" style="padding: 10px 12px"><div class="muted" style="font-size: 11.5px">주기를 넘긴 영역</div><div style="font-size: 16px; font-weight: 800">0</div><div class="muted" style="font-size: 11.5px">네트워크 71%</div></div>
+  </div>
+  <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
+    <div style="font-weight: 700; font-size: 14px">작업자</div>
+      <div style="border-top: 1px solid #1f2a40; padding-top: 10px; display: flex; flex-direction: column; gap: 4px">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap"><b class="mono">dev-1</b><span class="tag ok">수집 중</span><span class="tag warn">인증 멈춤 1</span><span class="muted" style="margin-left: auto; font-size: 12px">장비 <span class="mono" style="color: #e6edf6">114</span></span></div>
+        <div style="font-size: 12.5px">스토리지 · SAN 스위치 · 아이실론</div>
+        <div class="bar"><div style="width: 21%; height: 100%; background: #3b82f6"></div></div>
+        <div class="muted" style="font-size: 12px">CPU <span class="mono" style="color: #e6edf6">21%</span> · 메모리 <span class="mono" style="color: #e6edf6">356 MB</span></div>
+      </div>
+      <div style="border-top: 1px solid #1f2a40; padding-top: 10px; display: flex; flex-direction: column; gap: 4px">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap"><b class="mono">dev-2</b><span class="tag ok">수집 중</span><span class="muted" style="margin-left: auto; font-size: 12px">장비 <span class="mono" style="color: #e6edf6">331</span></span></div>
+        <div style="font-size: 12.5px">네트워크(CVP) · PDU · Veeam</div>
+        <div class="bar"><div style="width: 31%; height: 100%; background: #3b82f6"></div></div>
+        <div class="muted" style="font-size: 12px">CPU <span class="mono" style="color: #e6edf6">31%</span> · 메모리 <span class="mono" style="color: #e6edf6">388 MB</span></div>
+      </div>
+  </div>
+  <div class="card" style="padding: 12px; min-width: 0">
+    <div style="font-weight: 700; font-size: 14px; margin-bottom: 8px">영역 배정</div>
+    <div style="overflow-x: auto">
+    <table class="t" style="min-width: 520px">
+      <thead><tr><th scope="col" style="width: 30%">영역</th><th scope="col" style="width: 14%">장비</th><th scope="col" style="width: 20%">작업자</th><th scope="col" style="width: 36%">한 주기 / 주기</th></tr></thead>
+      <tbody>
+        <tr><td>스토리지</td><td class="mono">46</td><td class="mono">dev-1</td><td class="mono">3분 10초 / 10분</td></tr>
+        <tr><td>SAN 스위치</td><td class="mono">62</td><td class="mono">dev-1</td><td class="mono">1분 48초 / 5분</td></tr>
+        <tr><td>아이실론</td><td class="mono">6</td><td class="mono">dev-1</td><td class="mono">하루 1회</td></tr>
+        <tr><td>네트워크(CVP)</td><td class="mono">4</td><td class="mono">dev-2</td><td class="mono">3분 33초 / 5분</td></tr>
+        <tr><td>PDU</td><td class="mono">318</td><td class="mono">dev-2</td><td class="mono">1분 12초 / 5분</td></tr>
+        <tr><td>Veeam</td><td class="mono">9</td><td class="mono">dev-2</td><td class="mono">2분 05초 / 10분</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="muted" style="font-size: 12px; margin-top: 8px">표는 칸 안에서 옆으로 밀어 봅니다</div>
+  </div>
+  <div class="muted" style="font-size: 11.5px">시안의 이름 · 수치는 전부 가짜입니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":1130}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

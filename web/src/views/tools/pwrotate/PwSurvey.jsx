@@ -1,4 +1,4 @@
-/** 로그인 정보 종합 — 서버마다 어느 계정으로 로그인되고 root(관리자)가 될 수 있는지. 사전 점검(읽기 전용)의 마지막 결과다(v2.915). */
+/** 로그인 정보 종합 — 서버마다 어느 계정으로 로그인되고 root(관리자)가 될 수 있는지. 사전 점검(읽기 전용)의 마지막 결과다(v3.92). */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { downloadFile, fetchJson } from '../../../api.js';
 import { ErrorBox } from '../../../components/ui.jsx';

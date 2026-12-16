@@ -11,7 +11,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'veeamEmLinks2817-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const DIR = tmpDir('veeamEmLinks2817-');
 process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'live';
 delete process.env.CENTRAL_URL;
@@ -119,7 +126,12 @@ test('E 라우트 — EM 2대가 모두 응답에 · 서버별 roots 가 포탈 
   assert.deepEqual(by['EM-B'].data.backupServers[0].roots.map((x) => [x.vcenterId, x.vcName]), [['us:vc2', 'NewYork']]);
   assert.equal(by['EM-A'].data.backupServers[0].vcCheck, 'unmapped');
   assert.deepEqual([by['EM-C'].status.ok, by['EM-C'].data], [false, null]);
-  assert.match(by['EM-C'].status.error, /시한/);
+  // 보안 잔여 11-27 G7: 비관리자(operator · 데모 계정) 판본의 수집 실패 사유는 고정 문구 — 같은 칸에 접속 오류 원문('10.66.40.40:9398 연결이 거부되었습니다')이 실린다.
+  //   원문은 관리자 판본에만(아래 대조). G7 후속(반증 N-2): 화면이 '마지막 수집 실패 — ' 뒤에 붙이므로 '읽지 못했습니다' 를 되풀이하지 않는 짧은 문구(EM_SECTION_FAIL_TEXT).
+  assert.equal(by['EM-C'].status.error, (await import('../src/veeam/em/view.js')).EM_SECTION_FAIL_TEXT);
+  user = { username: 'a', role: 'admin' };
+  r = await get('/tools/backup-em');
+  assert.match(r.body.ems.find((e) => e.name === 'EM-C').status.error, /시한/, '관리자 판본은 원문 그대로');
   assert.ok(!JSON.stringify(r.body).includes('PW-'), '비밀을 싣지 않는다');
   user = { username: 's', role: 'operator', scope: { vcenters: ['kr:vc1'] } };
   r = await get('/tools/backup-em');

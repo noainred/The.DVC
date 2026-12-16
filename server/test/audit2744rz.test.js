@@ -395,7 +395,7 @@ for (const m of MODES) {
     const prefix = path.join(env.d, 'prefix');
     fs.mkdirSync(prefix, { recursive: true });
     const swap = 'eval "orig_$(declare -f vp_chown_tree_except)"\nvp_chown_tree_except() { orig_vp_chown_tree_except "$@"; command rm -f -- "$CONFIG_DIR/release-signing-keys.conf"; cp -a -- "$BIG" "$CONFIG_DIR/release-signing-keys.conf"; chown -R "$SERVICE_USER:$SERVICE_USER" "$CONFIG_DIR/release-signing-keys.conf"; }';
-    const script = `CONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"; BIG="$4"\n${swap}\n${PERM_REGION}`;
+    const script = `CONFIG_DIR="$1"; SERVICE_USER="$2"; PREFIX="$3"; BIG="$4"\nVP_PREFIX_REAL="$(cd -P -- "$PREFIX" && pwd -P)"; VP_PREFIX_ID="$(stat -c %d:%i -- "$VP_PREFIX_REAL")"   # install.sh 2) 가 고정하는 설치 폴더(dbg4 vp_cd_prefix)\n${swap}\n${PERM_REGION}`;
     const rmlog = path.join(env.d, 'rm.log');
     const r = bash(script, [env.cfg, SVC, prefix, big], { ...m.env, RMLOG: rmlog });
     assert.equal(r.status, 0, r.stderr);

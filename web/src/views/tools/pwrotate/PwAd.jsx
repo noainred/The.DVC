@@ -1,4 +1,4 @@
-/** AD 연결 — 법인(vCenter)마다 도메인 하나. 읽기 전용 계정으로 컴퓨터 목록을 읽어 'AD 가입 여부' 를 채운다(v2.915). */
+/** AD 연결 — 법인(vCenter)마다 도메인 하나. 읽기 전용 계정으로 컴퓨터 목록을 읽어 'AD 가입 여부' 를 채운다(v3.92). */
 import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson, putJson, sendJson } from '../../../api.js';
 import { ErrorBox } from '../../../components/ui.jsx';

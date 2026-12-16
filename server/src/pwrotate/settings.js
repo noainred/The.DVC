@@ -5,10 +5,10 @@
  *  · 회차는 시작할 때 이 값을 **사본으로 고정**한다(진행 중인 회차의 2인 승인을 설정 변경으로 끌 수 없다 — 설계 §4-1).
  *  · 여기에는 비밀번호 · 문구 · 씨앗을 두지 않는다.
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { readJsonFile } from '../util/jsonFileRead.js';
 import { normalizeComplexity, DEFAULT_COMPLEXITY } from './policy.js';
 import { ACCOUNT_RE } from './linux.js';
 import { WIN_ACCOUNT_RE } from './windows.js';
@@ -84,13 +84,14 @@ export const settingsLoadError = () => _loadError;
 
 export function loadSettings() {
   const f = FILE();
-  if (!fs.existsSync(f)) { _loadError = null; return normalizeSettings({}); }
-  try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); _loadError = null; return normalizeSettings(j); }
-  catch (e) {
-    preserveCorrupt(f, e?.message);
-    _loadError = { at: Date.now(), reason: '설정 파일을 읽지 못해 엄격한 기본값으로 동작합니다(손상본은 옆에 보존했습니다)' };
-    return normalizeSettings({});
-  }
+  // 읽기 단계는 공용 판정(util/jsonFileRead.js)으로 가른다 — 없음(ENOENT) · 읽기 오류(권한 · I/O — 원본 그대로) · 손상(옆에 보존)
+  const r = readJsonFile(f);
+  if (r.kind === 'ok') { _loadError = null; return normalizeSettings(r.value); }
+  if (r.kind === 'missing') { _loadError = null; return normalizeSettings({}); }
+  _loadError = r.kind === 'corrupt'
+    ? { at: Date.now(), reason: '설정 파일을 읽지 못해 엄격한 기본값으로 동작합니다(손상본은 옆에 보존했습니다)' }
+    : { at: Date.now(), reason: `설정 파일을 읽지 못해 엄격한 기본값으로 동작합니다(${String(r.error?.code || '읽기 오류').slice(0, 32)}) — 원본은 그대로 둡니다` };
+  return normalizeSettings({});
 }
 
 export function saveSettings(input) {

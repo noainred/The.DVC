@@ -10,9 +10,10 @@ import path from 'node:path';
 import { config } from './config.js';
 import { atomicWriteFileSync } from './util/atomicWrite.js';
 import { clientIp } from './util/rateLimit.js'; // v2.479(감사 코어 B-4): XFF 는 TRUST_PROXY 일 때만
+import { envPositive } from './util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 
 const FILE = path.join(config.configDir, 'audit.ndjson');
-const MAX = Number(process.env.AUDIT_MAX) || 20000;
+const MAX = envPositive(process.env.AUDIT_MAX, 20000);
 
 // Human labels for the auto-logged admin/remote write routes (method + path).
 function describe(method, urlPath) {
@@ -108,24 +109,43 @@ export function logAudit(opts = {}, ...rest) {
       ip: opts.ip || '',
     };
   }
+  try { appendLines(auditLine(opts, new Date().toISOString()), 1); } catch { /* best effort */ }
+}
+
+/** 감사 한 줄(정제 · 칸 상한 — logAudit · logAuditMany 공용). */
+function auditLine(opts, at) {
   const { user = 'unknown', action, target = '', detail = '', ip = '', xff = '' } = opts || {};
-  try {
-    // `xff`(선택): 로그인 경로가 남기는 X-Forwarded-For 원문(판정에 쓰지 않는 참고값). 비어 있으면 키를 싣지 않는다.
-    const xffStr = auditIpClip(auditStr(xff));
-    const line = JSON.stringify({
-      at: new Date().toISOString(),
-      user: auditStr(user) || 'unknown',
-      action: auditStr(action),
-      target: auditClip(auditStr(target)),
-      detail: auditClip(auditStr(detail)),
-      ip: auditIpClip(auditStr(ip)),
-      ...(xffStr ? { xff: xffStr } : {}),
-    }) + '\n';
-    fs.mkdirSync(path.dirname(FILE), { recursive: true });
-    fs.appendFileSync(FILE, line, { mode: 0o600 });
-    ensurePerms();
-    maybeTrim();
-  } catch { /* best effort */ }
+  // `xff`(선택): 로그인 경로가 남기는 X-Forwarded-For 원문(판정에 쓰지 않는 참고값). 비어 있으면 키를 싣지 않는다.
+  const xffStr = auditIpClip(auditStr(xff));
+  return JSON.stringify({
+    at,
+    user: auditStr(user) || 'unknown',
+    action: auditStr(action),
+    target: auditClip(auditStr(target)),
+    detail: auditClip(auditStr(detail)),
+    ip: auditIpClip(auditStr(ip)),
+    ...(xffStr ? { xff: xffStr } : {}),
+  }) + '\n';
+}
+function appendLines(text, n) {
+  fs.mkdirSync(path.dirname(FILE), { recursive: true });
+  fs.appendFileSync(FILE, text, { mode: 0o600 });
+  ensurePerms();
+  maybeTrim(n);
+}
+
+/**
+ * v3.77.0(스냅샷 보류 결정 2 — 사용자 '결정 1 2 3 권장안대로 구현해줘'): 한 요청이 여러 건을 바꿀 때 **건마다 한 줄**을 남긴다 —
+ *   줄마다 logAudit 을 부르면 줄마다 동기 append(+ 500줄마다 파일 전체를 읽는 정리)라 2,000건이면 이벤트 루프를 막는다.
+ *   여기서는 줄을 모아 **한 번에** 쓰고 정리 셈은 줄 수만큼 올린다(정리는 많아야 한 번). 같은 시각(at)을 찍어 한 요청의 줄임을 밝힌다.
+ *   오용 감지(req 를 넘김)는 logAudit 하나에만 있다 — 여기는 옵션 객체 배열만 받는다(아니면 그 줄을 건너뛴다).
+ * @param {object[]} list logAudit 과 같은 옵션 객체들
+ */
+export function logAuditMany(list) {
+  const xs = Array.isArray(list) ? list.filter((o) => o && typeof o === 'object' && !(o.headers && o.method)) : [];
+  if (!xs.length) return;
+  const at = new Date().toISOString();
+  try { appendLines(xs.map((o) => auditLine(o, at)).join(''), xs.length); } catch { /* best effort */ }
 }
 
 // mode 옵션은 신규 생성 시에만 적용되므로, 프로세스당 1회 0600을 보장한다(append 핫패스 보호).
@@ -139,8 +159,9 @@ function ensurePerms() {
 // 카운터는 프로세스 메모리라, 자동 업그레이드로 재시작이 잦은 환경에서 재시작 사이 500건 미만이면
 // 트림이 영영 안 돌아 파일이 MAX를 넘어 계속 자란다 — 첫 append 시 1회는 무조건 트림을 시도한다.
 let appendsSinceTrim = 499;
-function maybeTrim() {
-  if (++appendsSinceTrim < 500) return;
+function maybeTrim(n = 1) {
+  appendsSinceTrim += n;
+  if (appendsSinceTrim < 500) return;
   appendsSinceTrim = 0;
   try {
     const lines = fs.readFileSync(FILE, 'utf8').split('\n').filter(Boolean);
@@ -162,16 +183,19 @@ const AUDIT_SKIP = new Set([
   'POST /vms/usage',                // VM 사용률 조회(본문 = VM 목록)
   'POST /perf/client-stall',        // 브라우저 지연 보고(텔레메트리, 자체 스로틀)
   'POST /provision/preview',        // VM 생성 미리보기(실행 아님)
+  'POST /tools/asset-mail/plan',    // v3.85 인프라 자산 메일 — 받는 사람 수 세기(저장 · 발송 없음 · 수만) — 칸을 고칠 때마다 부른다(반증 4회차 E3)
   'POST /search/nl',                // 자연어 검색
   'POST /tools/esxi-temp/spark',    // 스파크라인 조회
   'POST /tools/waste/spark',        // 스파크라인 조회
   'POST /tools/vm-finder',          // VM 찾기 조회
   'POST /tools/deep-search',        // 심층 검색(스냅샷 조회)
   'POST /tools/cvp/parse-preview',  // 파서 시험 — 왕복 0·저장 0
+  'POST /tools/san-flow/preview',   // v2.935 SAN 플로우 만들기 미리보기(명령 글자만 — 스위치 · 저장 0 · 체크박스마다 부른다)
   'POST /tools/rma/tests/validate', // 테스트 정의 검증(저장 아님)
   'POST /tools/credentials/inspect-key', // 개인키 사전 검증(저장하지 않고 지문만)
   'POST /svcmon/targets/hostmap/parse',  // 호스트맵 텍스트 파싱(저장 아님)
   'POST /tools/vm-export/preview',  // VM 전체 정보 미리보기(대상 첫 3대 — 저장 아님, v2.799)
+  'POST /tools/guest-os/nature/preview',   // v3.80 VM 성격 지정 미리 보기(지정 전후 Summary 수 계산만 — 저장 0 · 성격 라디오마다 부른다 · 5축 2회차 N1)
   'POST /tools/vm-export.csv',      // VM 전체 정보 내려받기 — 라우트가 조건·행 수를 담은 감사 줄을 직접 남긴다(두 줄 방지, v2.799)
   'POST /tools/vm-export.xlsx',     // 〃 엑셀
   'POST /tools/host-export.xlsx',   // 호스트 · 클러스터 엑셀 — 라우트가 대상·묶음을 담은 감사 줄을 직접 남긴다(두 줄 방지, v2.802)
@@ -224,6 +248,30 @@ export function listAudit({ limit = 100, offset = 0, user = '', q = '' } = {}) {
   const lim = Math.max(1, Math.min(1000, Number(limit) || 100));
   const off = Math.max(0, Number(offset) || 0);
   return { total, items: items.slice(off, off + lim), users: [...new Set(items.map((e) => e.user))].sort() };
+}
+
+/**
+ * v3.9.0(SSH 공용 접속 › 키 보안 ‘키 변경 기록’): `action` 이 주어진 접두 중 하나로 시작하는 줄(최신 먼저 · 읽기 소독 후 · 상한 limit).
+ * 비동기 읽기 — 요청 경로에서 큰 감사 파일을 동기로 읽어 이벤트 루프를 막지 않는다.
+ */
+export async function listAuditByActionPrefix(prefixes = [], { limit = 200 } = {}) {
+  const pre = (Array.isArray(prefixes) ? prefixes : []).map((x) => String(x || '')).filter(Boolean);
+  if (!pre.length) return [];
+  let text = '';
+  try { text = await fs.promises.readFile(FILE, 'utf8'); } catch { return []; }
+  const lines = text.split('\n');
+  const lim = Math.max(1, Math.min(1000, Number(limit) || 200));
+  const out = [];
+  for (let i = lines.length - 1; i >= 0 && out.length < lim; i -= 1) {
+    const l = lines[i];
+    if (!l || !pre.some((p) => l.includes(`"${p}`))) continue;   // 싼 거르기 — 정확한 판정은 아래
+    let e = null;
+    try { e = JSON.parse(l); } catch { continue; }
+    const action = e && typeof e === 'object' ? auditStr(e.action) : '';
+    if (!pre.some((p) => action.startsWith(p))) continue;
+    out.push({ at: auditStr(e.at), user: auditStr(e.user) || 'unknown', action, target: auditStr(e.target), detail: auditStr(e.detail), ip: auditStr(e.ip) });
+  }
+  return out;
 }
 
 /**

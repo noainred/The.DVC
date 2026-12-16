@@ -11,6 +11,7 @@ import { registerOpsSettings } from './admin/opsSettings.js';
 import { registerNsxImport } from './admin/nsxImport.js';
 import { registerIdracCore } from './admin/idracCore.js';
 import { registerIdracTrend } from './admin/idracTrend.js'; // v2.660: 특수 기능 › iDRAC 통합 추이
+import { registerBmAssets } from './admin/bmAssets.js'; // v3.45: 물리서버 자산 원장 · 펌웨어 기준
 import { registerIdracScan } from './admin/idracScan.js';
 import { registerCollectorsDc } from './admin/collectorsDc.js';
 import { registerHorizonAssign } from './admin/horizonAssign.js';
@@ -21,14 +22,17 @@ import { registerMail } from './admin/mail.js';         // 공용 메일 발송 
 import { registerToolCategories } from './admin/toolCategories.js'; // 특수 기능 카테고리(v2.455)
 import { registerDirUsage } from './admin/dirUsage.js'; // 폴더 사용량 Top-N 리포트(v2.454)
 import { registerHostAccess } from './admin/hostAccess.js'; // 호스트 접근 제어(SSH/웹/OS 방화벽, v2.485)
-import { registerPwRotate } from './admin/pwrotate.js'; // 서버 관리자 비밀번호 일괄 변경(v2.915)
+import { registerPwRotate } from './admin/pwrotate.js'; // 서버 관리자 비밀번호 일괄 변경(v3.92)
 import { registerPerfMonitor } from './admin/perfMonitor.js'; // v2.498: 설정 › 서버 성능 측정
+import { registerLocalCollector } from './admin/localCollector.js'; // 2026-12-16 로컬 수집 프로세스(설계 cpu-stability R3-B)
 import { registerSecurityCheck } from './admin/securityCheck.js'; // v2.500: 설정 › 보안 자가진단
 import { registerLogAnalysis } from './admin/logAnalysis.js'; // v2.583: 설정 › 로그 › 로그 분석(개선점 도출)
 import { registerPeerTrust } from './admin/peerTrust.js'; // 2026-10-09 S-01·S-02: 설정 › 장비 신뢰(SSH 호스트키·TLS 인증서)
 import { registerVeeam } from './admin/veeam.js'; // v2.751: 설정 › 백업 › Veeam 백업 서버
 import { registerVeeamEm } from './admin/veeamEm.js'; // v2.788: 설정 › Veeam 백업 서버 › Enterprise Manager
 import { registerUsageAdmin } from './admin/usage.js'; // v2.913: 설정 › 사용자 › 기능 사용 현황
+import { registerSettingsStatus } from './admin/settingsStatus.js'; // v2.916: 설정 메뉴 상태 배지(미설정 · 꺼짐 · 주의 · 새 버전)
+import { registerSecfeed } from './admin/secfeed.js'; // v3.79: 보안 자료 꾸러미(받기 · 가져오기 · 앞 판으로 — 관리자 + 전체 범위)
 
 // 관리자 API 집계 라우터 — v2.285.0 대형 파일 분할.
 // 도메인 구현은 ./admin/*.js 로 이동. ⚠️ register 호출 순서 = 라우트 등록 순서(Express 매칭 순서).
@@ -62,9 +66,13 @@ registerDirUsage(adminRouter);
 registerHostAccess(adminRouter);
 registerPwRotate(adminRouter);
 registerPerfMonitor(adminRouter);   // v2.498: 요청 지연·이벤트 루프 정체·hang 로그
+registerLocalCollector(adminRouter); // 2026-12-16: vCenter 수집을 같은 서버의 두 번째 프로세스로(R3-B)
 registerSecurityCheck(adminRouter); // v2.500: 지금 이 서버의 보안 상태(과거 스냅샷이 아닌 실측)
 registerLogAnalysis(adminRouter);   // v2.583: 로그 → 개선점(누적·버퍼·저널·붙여넣기·엣지)
 registerPeerTrust(adminRouter);     // 2026-10-09 S-01·S-02: 장비 신뢰 지문 승인·거부·정책
 registerVeeam(adminRouter);         // v2.751: Veeam 백업 서버 등록·연결 시험·지금 읽기
 registerVeeamEm(adminRouter);       // v2.788: Veeam Enterprise Manager 등록·연결 시험·지금 수집
 registerUsageAdmin(adminRouter);   // v2.913: 기능 사용 현황(조회 · 설정 · 지우기 — 설정 소유자)
+registerSettingsStatus(adminRouter); // v2.916: 설정 메뉴 상태 배지(설정 소유자 · 파일·메모리 값만)
+registerBmAssets(adminRouter);     // v3.45: 물리서버 자산 원장(보증 · 계약) CSV · 펌웨어 기준 지정(관리자 · 전체 범위)
+registerSecfeed(adminRouter);      // v3.79: 보안 자료 꾸러미(설계 docs/design/secfeed-bundle)

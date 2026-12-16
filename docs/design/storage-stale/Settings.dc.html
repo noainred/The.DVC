@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>설정 — 스토리지 수집 · 생존 확인 · 끊김 메일</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.muted{color:#8b9bb4}.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.tag{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.bad{background:rgba(239,68,68,.2);color:#fca5a5}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}.tag.info{background:rgba(59,130,246,.18);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 12px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:9px 12px;border-bottom:1px solid #1f2a40;vertical-align:middle;font-size:13px}
+.t tbody tr:last-child td{border-bottom:none}
+.scroll{overflow-x:auto}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 13px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.on{background:#3b82f6;border-color:#3b82f6;color:#ffffff}
+.in{min-height:34px;padding:0 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;font:inherit;font-size:12.5px;box-sizing:border-box}
+.msg{margin:0;padding:12px 14px;border-radius:10px;background:#0f1626;border:1px solid #243049;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;line-height:1.7;white-space:pre-wrap;color:#e6edf6}
+</style>
+</helmet>
+<div style="width:100%;max-width:1100px;margin:0 auto;box-sizing:border-box;padding:18px 24px 28px;display:flex;flex-direction:column;gap:14px">
+  <div>
+    <div class="muted" style="font-size:12px">설정 › 스토리지 수집 주기</div>
+    <h1 style="margin:2px 0 0;font-size:20px;font-weight:800">스토리지 수집 · 생존 확인 · 끊김 메일</h1>
+  </div>
+  <div style="font-size:12.5px;line-height:1.55;color:#c7d2e3">지금 있는 ‘스토리지 수집 주기’ 설정 화면에 항목을 더합니다. 전역 기본값을 정하고, 엣지마다 다르게 둘 수 있는 것도 지금과 같습니다.</div>
+
+  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px">
+    <label for="tgt" class="muted" style="font-size:12px;font-weight:600">적용 대상</label>
+    <select id="tgt" class="in"><option>전역 기본</option><option>중앙 직접 수집</option><option>엣지 edge-pl</option><option>엣지 edge-de</option></select>
+    <span class="muted" style="font-size:12px">엣지를 고르면 그 엣지만 다른 값으로 둘 수 있습니다(비워 두면 전역 기본을 따름).</span>
+  </div>
+
+  <h2 style="margin:4px 0 0;font-size:14px;font-weight:800">1. 주기</h2>
+  <div class="card scroll">
+    <table class="t" style="min-width:860px">
+      <thead><tr><th scope="col" style="width:24%">항목</th><th scope="col" style="width:14%">값</th><th scope="col" style="width:14%">범위</th><th scope="col" style="width:48%">설명</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" style="background:none;border-bottom:1px solid #1f2a40;padding:10px 12px;font-size:13px;font-weight:700;color:#e6edf6;white-space:normal;">장비 수집 주기</th><td style=""><select class="in" aria-label="장비 수집 주기"><option>10분</option><option>1분</option><option>5분</option><option>30분</option><option>1시간</option><option>6시간</option><option>24시간</option></select></td><td class="muted" style="font-size:12px;white-space:nowrap">1분 ~ 24시간</td><td style="line-height:1.6;color:#c7d2e3">장비에 로그인해 용량 · 노드 상태를 읽는 간격입니다. <b>기본값을 1시간에서 10분으로 바꿉니다.</b> 이미 값을 정해 둔 곳은 그 값이 그대로입니다.</td></tr>
+        <tr><th scope="row" style="background:none;border-bottom:1px solid #1f2a40;padding:10px 12px;font-size:13px;font-weight:700;color:#e6edf6;white-space:normal;">생존 확인 주기 <span class="tag info">새 항목</span></th><td style=""><select class="in" aria-label="생존 확인 주기"><option>1분</option><option>2분</option><option>5분</option><option>10분</option><option>끔</option></select></td><td class="muted" style="font-size:12px;white-space:nowrap">1분 ~ 60분 · 끔</td><td style="line-height:1.6;color:#c7d2e3">장비가 살아 있는지 보는 간격입니다. 장비 관리 포트에 <b>접속만</b> 해 봅니다(로그인하지 않음). 수집과 따로 돕니다.</td></tr>
+        <tr><th scope="row" style="background:none;border-bottom:1px solid #1f2a40;padding:10px 12px;font-size:13px;font-weight:700;color:#e6edf6;white-space:normal;">끊김으로 보는 연속 실패 <span class="tag info">새 항목</span></th><td style=""><select class="in" aria-label="연속 실패 횟수"><option>3회</option><option>1회</option><option>2회</option><option>5회</option><option>10회</option></select></td><td class="muted" style="font-size:12px;white-space:nowrap">1 ~ 10회</td><td style="line-height:1.6;color:#c7d2e3">생존 확인이 이 횟수만큼 연달아 실패하면 ‘끊김’ 입니다. 한두 번의 순간 끊김으로 알리지 않게 합니다. 회복은 2번 연달아 성공했을 때입니다.</td></tr>
+        <tr><th scope="row" style="background:none;border-bottom:1px solid #1f2a40;padding:10px 12px;font-size:13px;font-weight:700;color:#e6edf6;white-space:normal;border-bottom:none;">중앙 전송(push) 주기</th><td style="border-bottom:none;"><select class="in" aria-label="중앙 전송 주기"><option>5분</option><option>1분</option><option>10분</option><option>30분</option></select></td><td class="muted" style="border-bottom:none;font-size:12px;white-space:nowrap">1분 ~ 24시간</td><td style="border-bottom:none;line-height:1.6;color:#c7d2e3">엣지가 수집 결과를 중앙으로 올리는 간격입니다(지금 있는 항목). 생존 확인 결과는 이 주기와 따로, 확인할 때마다 올립니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card" style="padding:11px 14px;line-height:1.6;border-color:rgba(59,130,246,.5)"><b>지금 값이면</b> — 장비가 끊긴 뒤 <b>약 3분</b>에 화면이 ‘끊김’ 으로 바뀌고 메일이 나갑니다(1분 × 3회). 엣지가 맡은 장비는 중앙에 닿기까지 조금 더 걸립니다.</div>
+
+  <h2 style="margin:4px 0 0;font-size:14px;font-weight:800">2. 끊김 메일 <span class="tag info">새 항목</span></h2>
+  <div class="card" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+    <label style="display:flex;align-items:center;gap:8px;font-weight:700"><input type="checkbox" checked style="width:18px;height:18px"> 연결이 끊기면 메일 보내기</label>
+    <div style="display:flex;flex-wrap:wrap;gap:10px 22px">
+      <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" checked style="width:18px;height:18px"> 관리자에게 보냄</label>
+      <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" checked style="width:18px;height:18px"> 회복되면 한 번 더 보냄</label>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:5px">
+      <label for="to" class="muted" style="font-size:12px;font-weight:600">추가 받는 사람 (쉼표로 구분)</label>
+      <input id="to" class="in" type="text" value="storage-oncall@example.com" style="width:100%;max-width:520px">
+    </div>
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px">
+      <span class="tag ok">메일 서버 설정됨</span>
+      <button type="button" class="btn">시험 메일 보내기</button>
+      <span class="muted" style="font-size:12px">메일 서버(SMTP)가 없으면 이 자리에 경고를 띄우고, 화면의 ‘끊김’ 표시는 그대로 동작합니다.</span>
+    </div>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn on">저장</button><button type="button" class="btn">되돌리기</button></div>
+
+  <h2 style="margin:4px 0 0;font-size:14px;font-weight:800">3. 알고 정할 것</h2>
+  <div class="card" style="padding:12px 16px;display:flex;flex-direction:column;gap:7px;line-height:1.6">
+    <div><b>수집 10분은 장비 부담이 늡니다.</b> 기본값을 1시간으로 둔 까닭은 Unity 처럼 한 번에 SSH 명령 수십 개를 도는 수집기(장비당 최대 150초) 때문이었습니다. 부담이 큰 법인은 엣지별 값으로 늘릴 수 있습니다.</div>
+    <div><b>생존 확인은 로그인하지 않습니다.</b> 1분마다 로그인하면 장비 감사 로그가 쌓이고 계정 잠금 위험이 생깁니다. 포트 접속만으로는 ‘포트는 열렸지만 API 가 죽은’ 경우를 못 잡습니다 — 그 경우는 10분 수집이 ‘실패’ 로 잡습니다.</div>
+    <div><b>확인은 그 장비를 맡은 쪽에서 합니다.</b> 엣지가 맡은 장비는 엣지가 법인 안에서 확인하고 결과만 올립니다(중앙이 해외 장비에 1분마다 직접 붙지 않음).</div>
+    <div><b>인증 실패로 수집이 멈춘 장비</b>도 생존 확인은 계속합니다(로그인하지 않으므로 계정을 잠그지 않음).</div>
+  </div>
+  <div class="muted" style="font-size:12px;line-height:1.6">엣지 이름 · 메일 주소는 가상입니다. 선택지의 실제 목록은 서버가 주는 값으로 그립니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1100,"height":1180}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

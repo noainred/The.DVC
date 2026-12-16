@@ -62,7 +62,7 @@ test('S1 rangeStore — 쓰기 실패는 던지고 캐시·디스크는 마지�
 });
 
 /* ── S2 ─────────────────────────────────────────────────────────────────────── */
-test('S2 scanLog — 손상 파일은 .corrupt 로 보존하고 빈 버퍼로 시작한다(조용한 [] 금지)', () => {
+test('S2 scanLog — 손상 파일은 .corrupt 로 보존하고 빈 버퍼로 시작한다(조용한 [] 금지)', async () => {
   const FILE = path.join(tmp, sl.SCAN_LOG_FILE_NAME);
   sl._resetScanLogForTest();
   fs.writeFileSync(FILE, '[{"at":1,"event":"start"'); // 절단본
@@ -74,6 +74,7 @@ test('S2 scanLog — 손상 파일은 .corrupt 로 보존하고 빈 버퍼로 �
   assert.equal(fs.readFileSync(path.join(tmp, kept[0]), 'utf8'), '[{"at":1,"event":"start"', '보존본은 원문 그대로');
   // 다음 기록이 보존본을 덮지 않는다(새 파일로 시작)
   sl.recordScanLog({ event: 'start', ranges: 1 });
+  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.80 3차: 기록 쓰기는 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
   assert.equal(JSON.parse(fs.readFileSync(FILE, 'utf8')).length, 1);
   assert.equal(fs.readdirSync(tmp).filter((n) => n.startsWith(`${sl.SCAN_LOG_FILE_NAME}.corrupt.`)).length, 1, '보존본은 그대로');
   // 배열이 아닌 JSON 도 손상이다
@@ -184,7 +185,7 @@ test('S6 ledger — _ipamKey 는 ipamRevKey() 를 재사용한다(리비전 조�
   assert.ok(keyLine, '_ipamKey 선언');
   assert.match(keyLine, /\|\$\{ipamRevKey\(\)\}\$\{_dcKey\(/, '리비전 조각은 ipamRevKey() 하나');
   assert.ok(!/settingsRev\(\)|scanRev\(\)/.test(keyLine), '_ipamKey 줄에 인라인 리비전이 없다');
-  assert.match(src, /export function ipamRevKey\(\) \{ return `s\$\{settingsRev\(\)\}\|a\$\{annotationsRev\(\)\}\|n\$\{scanRev\(\)\}\|o\$\{overridesRev\(\)\}\|p\$\{policiesRev\(\)\}`; \}/, 'ipamRevKey 값 형식은 그대로(라우트 memo 키가 본다)');
+  assert.match(src, /export function ipamRevKey\(\) \{ return `s\$\{settingsRev\(\)\}\|a\$\{annotationsRev\(\)\}\|n\$\{scanRev\(\)\}\|o\$\{overridesRev\(\)\}\|p\$\{policiesRev\(\)\}\|c\$\{conflictRev\(\)\}`; \}/, 'ipamRevKey 값 형식(라우트 memo 키가 본다 — v3.1.0: 끝에 |c 충돌 의심 리비전)');
 });
 
 /* ── I3 ─────────────────────────────────────────────────────────────────────── */

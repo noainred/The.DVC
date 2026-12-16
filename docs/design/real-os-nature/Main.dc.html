@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>VM 목록에서 성격 지정</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.dim{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.sel,.inp{height:32px;padding:0 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;font:inherit;font-size:12.5px;box-sizing:border-box}
+.btn{height:32px;padding:0 13px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.pri{background:#2563eb;border-color:#3b82f6;color:#fff}
+.chip{display:inline-flex;align-items:center;height:28px;padding:0 11px;border-radius:999px;border:1px solid #243049;background:#0f1626;color:#aebbd0;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.chip.on{border-color:#3b82f6;background:rgba(59,130,246,.18);color:#e6edf6}
+.tw{overflow-x:auto;border:1px solid #243049;border-radius:10px}
+table{border-collapse:collapse;width:100%;min-width:1180px}
+th{font-size:11.5px;font-weight:600;color:#8b9bb4;text-align:left;padding:10px 12px;background:#1a2236;border-bottom:1px solid #243049;white-space:nowrap}
+td{padding:9px 12px;border-bottom:1px solid #1f2a40;vertical-align:top}
+tr:last-child td{border-bottom:0}
+tr.pick td{background:rgba(59,130,246,.09)}
+.b{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:5px;font-size:10.5px;font-weight:700;white-space:nowrap}
+.s-warn{background:rgba(245,158,11,.18);color:#fcd34d}.s-eol{background:rgba(239,68,68,.2);color:#fecaca}
+.s-ven{background:rgba(139,155,180,.16);color:#c3cee0;border:1px solid #243049}
+.s-ap{background:rgba(168,85,247,.2);color:#d8b4fe}.s-man{background:rgba(59,130,246,.2);color:#bfdbfe;border:1px solid rgba(59,130,246,.55)}
+.t2{color:#8b9bb4;font-size:11.5px}
+.pw{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:8px}
+input[type=checkbox],input[type=radio]{width:15px;height:15px;accent-color:#3b82f6;margin:0}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 28px 24px 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px">
+<h1 style="margin: 0; font-size: 16px; font-weight: 700">게스트 OS — 실제 설치 OS</h1>
+<span class="dim" style="font-size: 12.5px">전체 법인 · 지원 종료 431 VM · 관리자 화면</span>
+</div>
+<div class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+<button type="button" class="chip">전체 6,004</button>
+<button type="button" class="chip on">지원 종료 431</button>
+<button type="button" class="chip">표준 지원 종료 287</button>
+<button type="button" class="chip">최신 마이너 아님 955</button>
+<button type="button" class="chip">설정값과 다름 982</button>
+<button type="button" class="chip">확인 안 됨 2,986</button>
+<button type="button" class="chip" style="border-color: rgba(59,130,246,.55); color: #bfdbfe">수동 지정 17</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+<select class="sel" aria-label="실제 OS 종류"><option>종류 전체</option></select>
+<select class="sel" aria-label="성격"><option>성격 전체</option><option>일반 VM 만</option><option>어플라이언스 · 시스템 VM 만</option><option>수동 지정만</option></select>
+<input class="inp" aria-label="VM 이름" placeholder="VM 이름" style="width: 200px">
+<span class="dim" style="font-size: 12px">431 VM · 지원 기준 표 2026-11-30</span>
+<span style="margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px">
+<b style="font-size: 12.5px">3대 선택</b>
+<button type="button" class="btn">선택 풀기</button>
+<button type="button" class="btn pri">선택한 VM 성격 지정</button>
+</span>
+</div>
+
+<div style="border: 1px solid rgba(59,130,246,.55); background: #101a30; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px">
+<b style="font-size: 14px">선택한 VM 3대의 성격 지정</b>
+<span class="dim" style="font-size: 12px">sec-proxy-01 · sec-proxy-02 (AZ) · nac-mgr-01 (OC2) — 지금 판정: 일반 VM(제품 정보 없음)</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+<label style="display: flex; gap: 10px; padding: 12px; border: 1px solid #3b82f6; background: rgba(59,130,246,.12); border-radius: 8px; cursor: pointer">
+<input type="radio" name="nature" checked>
+<span style="display: flex; flex-direction: column; gap: 4px"><b>어플라이언스</b><span class="t2" style="line-height: 1.55">제조사가 제품 업데이트로 OS 를 올리는 VM. 지원 상태 경고에서 빠지고 ‘제조사 관리’ 로 표시합니다.</span></span>
+</label>
+<label style="display: flex; gap: 10px; padding: 12px; border: 1px solid #243049; background: #0f1626; border-radius: 8px; cursor: pointer">
+<input type="radio" name="nature">
+<span style="display: flex; flex-direction: column; gap: 4px"><b>일반 VM</b><span class="t2" style="line-height: 1.55">제품 정보 때문에 어플라이언스로 판정됐지만 운영자가 OS 를 직접 올리는 VM. 지원 상태 경고에 다시 넣습니다.</span></span>
+</label>
+<label style="display: flex; gap: 10px; padding: 12px; border: 1px solid #243049; background: #0f1626; border-radius: 8px; cursor: pointer">
+<input type="radio" name="nature">
+<span style="display: flex; flex-direction: column; gap: 4px"><b>자동 판정으로 되돌리기</b><span class="t2" style="line-height: 1.55">수동 지정을 지우고 vCenter 제품 정보에 따른 판정으로 돌아갑니다.</span></span>
+</label>
+</div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px">
+<label style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 600">제품 이름 <span class="dim" style="font-weight: 400">(선택)</span></span>
+<input class="inp" value="[제품 이름]" aria-label="제품 이름" style="width: 100%"></label>
+<label style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 600">사유 <span style="color: #fcd34d; font-weight: 400">(필수 — 감사 기록에 남습니다)</span></span>
+<input class="inp" value="ISO 로 설치한 보안 장비 — vCenter 제품 정보 없음. OS 는 제조사 패치로만 올림" aria-label="사유" style="width: 100%"></label>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px">
+<span style="font-size: 12.5px; line-height: 1.6">지정하면 <b>지원 상태 경고에서 3대가 빠집니다</b> — 지원 종료 2 · 최신 마이너 아님 1. Summary 의 어플라이언스 수는 436 → 439 가 됩니다.</span>
+<span style="margin-left: auto; display: inline-flex; gap: 8px">
+<button type="button" class="btn">취소</button>
+<button type="button" class="btn pri">3대를 어플라이언스로 지정</button>
+</span>
+</div>
+</div>
+
+<div class="tw">
+<table>
+<thead>
+<tr><th style="width: 34px"><input type="checkbox" aria-label="보이는 VM 모두 선택"></th><th>VM</th><th>vCenter</th><th>실제 OS · 버전</th><th>커널 / 빌드</th><th>지원 상태</th><th>vCenter 설정값</th><th>성격 · 제품</th></tr>
+</thead>
+<tbody>
+<tr class="pick"><td><input type="checkbox" checked aria-label="sec-proxy-01 선택"></td><td><i class="pw" style="background: #34e0b4" role="img" aria-label="켜짐"></i><b>sec-proxy-01</b></td><td>AZ</td><td>CentOS <span class="mono">7</span></td><td class="mono dim">3.10.0-1160.el7</td><td><span class="b s-eol">지원 종료</span> <span class="t2">2024-06</span></td><td>CentOS 7 (64-bit)</td><td class="dim">일반 VM</td></tr>
+<tr class="pick"><td><input type="checkbox" checked aria-label="sec-proxy-02 선택"></td><td><i class="pw" style="background: #34e0b4" role="img" aria-label="켜짐"></i><b>sec-proxy-02</b></td><td>AZ</td><td>CentOS <span class="mono">7</span></td><td class="mono dim">3.10.0-1160.el7</td><td><span class="b s-eol">지원 종료</span> <span class="t2">2024-06</span></td><td>CentOS 7 (64-bit)</td><td class="dim">일반 VM</td></tr>
+<tr class="pick"><td><input type="checkbox" checked aria-label="nac-mgr-01 선택"></td><td><i class="pw" style="background: #34e0b4" role="img" aria-label="켜짐"></i><b>nac-mgr-01</b></td><td>OC2</td><td>Rocky Linux <span class="mono">8.5</span></td><td class="mono dim">4.18.0-348.el8</td><td><span class="b s-warn">최신 마이너 아님</span></td><td style="color: #fcd34d; font-weight: 600">Other 4.x or later Linux (64-bit)</td><td class="dim">일반 VM</td></tr>
+<tr><td><input type="checkbox" aria-label="log-gw-03 선택"></td><td><i class="pw" style="background: #34e0b4" role="img" aria-label="켜짐"></i><b>log-gw-03</b></td><td>OC2</td><td>CentOS <span class="mono">7</span></td><td class="mono dim">3.10.0-1160.el7</td><td><span class="b s-ven">제조사 관리</span></td><td>CentOS 7 (64-bit)</td><td><span class="b s-ap">어플라이언스</span> <span class="b s-man">수동 지정</span><div class="t2" style="margin-top: 4px">[제품 이름] · 김운영 · 2026-12-04</div></td></tr>
+<tr><td><input type="checkbox" aria-label="web-ubuntu-031 선택"></td><td><i class="pw" style="background: #34e0b4" role="img" aria-label="켜짐"></i><b>web-ubuntu-031</b></td><td>AZ-IRS</td><td>Ubuntu <span class="mono">20.04</span></td><td class="mono dim">5.4.0-216-generic</td><td><span class="b s-warn">표준 지원 종료</span> <span class="t2">2025-05</span></td><td>Ubuntu Linux (64-bit)</td><td>일반 VM <span class="b s-man">수동 지정</span><div class="t2" style="margin-top: 4px">자동 판정은 어플라이언스([제품 이름]) · 김운영 · 2026-12-04</div></td></tr>
+<tr><td><input type="checkbox" aria-label="vcsa-oc2 선택"></td><td><i class="pw" style="background: #34e0b4" role="img" aria-label="켜짐"></i><b>vcsa-oc2</b></td><td>OC2</td><td>VMware Photon OS <span class="mono">4.0</span></td><td class="mono dim">5.10.252-4.ph4</td><td><span class="b s-ven">제조사 관리</span></td><td style="color: #fcd34d; font-weight: 600">Other 3.x or later Linux (64-bit)</td><td><span class="b s-ap">어플라이언스</span><div class="t2" style="margin-top: 4px">VMware vCenter Server Appliance 8.0.3</div></td></tr>
+<tr><td><input type="checkbox" disabled aria-label="erp-batch-11 — 쓰기 범위 밖"></td><td><i class="pw" style="background: #34e0b4" role="img" aria-label="켜짐"></i><b>erp-batch-11</b></td><td>PL1 <span class="t2">· 쓰기 범위 밖</span></td><td>CentOS <span class="mono">7</span></td><td class="mono dim">3.10.0-1160.el7</td><td><span class="b s-eol">지원 종료</span> <span class="t2">2024-06</span></td><td>CentOS 7 (64-bit)</td><td class="dim">일반 VM</td></tr>
+<tr><td><input type="checkbox" disabled aria-label="old-mon-003 — VM 고유 ID 를 읽지 못함"></td><td><i class="pw" style="background: #475569" role="img" aria-label="꺼짐"></i><b>old-mon-003</b></td><td>KR2</td><td>CentOS <span class="mono">7</span><div class="t2">게스트 조회 2026-11-28</div></td><td class="mono dim">3.10.0-957.el7</td><td><span class="b s-eol">지원 종료</span> <span class="t2">2024-06</span></td><td>CentOS 7 (64-bit)</td><td class="dim">일반 VM<div class="t2" style="margin-top: 4px">VM 고유 ID 를 읽지 못해 지정할 수 없음</div></td></tr>
+</tbody>
+</table>
+</div>
+<div class="dim" style="font-size: 12px; line-height: 1.7">어플라이언스는 vCenter 의 제품 정보로 자동 판정합니다. 제품 정보가 없는 어플라이언스, 또는 제품 정보는 있지만 운영자가 OS 를 직접 올리는 VM 은 관리자가 성격을 지정합니다 — 수동 지정은 파란 ‘수동 지정’ 으로 따로 표시하고 누가 · 언제 · 왜 지정했는지 남깁니다. 쓰기 범위 밖 vCenter 의 VM 과 VM 고유 ID 를 읽지 못한 VM 은 고를 수 없습니다. 지정은 저장하는 즉시 이 목록 · Summary · 점검 카드에 반영됩니다.</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>4단계 — 중앙에서 본 법인 엣지 작업자</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 28px 36px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div class="muted" style="font-size: 12px">설정 › 수집 주기 · 임계 › <b style="color: #e6edf6">수집 작업자</b></div>
+  <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+    <div style="min-width: 0; flex: 1 1 520px">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 800">수집 작업자</h1>
+      <div class="muted" style="margin-top: 4px">법인 엣지 서버에도 같은 구조를 켤 수 있습니다. 엣지가 중앙으로 올리는 길 · 중앙이 당겨 가는 길은 바뀌지 않습니다.</div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <span class="tag ok">켜짐 9</span><span class="tag blue">넘기는 중 1</span>
+      <button class="btn">선택한 엣지에 켜기 요청</button>
+    </div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #243049; padding-bottom: 0">
+    <div style="padding: 8px 14px; color: #8b9bb4; font-weight: 600">vCenter · VM <span class="mono">4</span></div>
+    <div style="padding: 8px 14px; color: #8b9bb4; font-weight: 600">물리 서버 <span class="mono">4</span></div>
+    <div style="padding: 8px 14px; color: #8b9bb4; font-weight: 600">장비 <span class="mono">2</span></div>
+    <div style="padding: 8px 14px; color: #e6edf6; font-weight: 700; border-bottom: 2px solid #3b82f6; margin-bottom: -1px">법인 엣지 <span class="mono">28</span></div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 10px">
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">법인 엣지</div><div class="v">28</div><div class="muted" style="font-size: 11.5px">켜짐 9 · 넘기는 중 1 · 꺼짐 13 · 켤 수 없음 5</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">켤 수 없는 엣지</div><div class="v">5</div><div class="muted" style="font-size: 11.5px">코어 부족 3 · 구버전 2</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">가장 바쁜 엣지</div><div class="v" style="color: #fca5a5">미국 동부 · 83%</div><div class="muted" style="font-size: 11.5px">엣지 포탈 프로세스 CPU · 수집 분리 꺼짐</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">작업자 문제</div><div class="v" style="color: #fcd34d">1</div><div class="muted" style="font-size: 11.5px">폴란드 · 다시 띄우는 중</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">중앙이 받는 양</div><div class="v">지금과 같음</div><div class="muted" style="font-size: 11.5px">엣지가 올리는 내용 · 주기는 그대로</div></div>
+  </div>
+
+  <div class="card" style="padding: 14px; min-width: 0">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px">
+      <div style="font-weight: 700; font-size: 14px">법인 엣지</div>
+      <div class="muted" style="font-size: 12px">엣지가 1분마다 보내는 자원 보고에 작업자 상태가 함께 옵니다. 켜기 요청은 엣지가 설정을 받아 갈 때 적용됩니다.</div>
+    </div>
+    <div style="overflow-x: auto">
+    <table class="t" style="min-width: 1280px">
+      <thead><tr>
+        <th scope="col" style="width: 10%">법인 엣지</th><th scope="col" style="width: 6%">버전</th><th scope="col" style="width: 8%">코어 · 메모리</th><th scope="col" style="width: 8%">수집 분리</th><th scope="col" style="width: 6%">작업자</th><th scope="col" style="width: 8%">포탈 CPU</th><th scope="col" style="width: 9%">루프 지연 p99</th><th scope="col" style="width: 19%">수집 대상</th><th scope="col" style="width: 8%">중앙 도착</th><th scope="col" style="width: 18%">상태</th>
+      </tr></thead>
+      <tbody>
+        <tr><td><b>한국 오창</b></td><td class="mono">3.94.0</td><td class="mono">16 · 64 GB</td><td><span class="tag ok">켜짐</span></td><td class="mono">3</td><td class="mono">11%</td><td class="mono">18ms</td><td>vCenter 2 · 서버 212 · 장비 44</td><td>8초 전</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td><b>중국 난징</b></td><td class="mono">3.94.0</td><td class="mono">16 · 64 GB</td><td><span class="tag ok">켜짐</span></td><td class="mono">3</td><td class="mono">9%</td><td class="mono">14ms</td><td>vCenter 2 · 서버 221 · 장비 51</td><td>11초 전</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td><b>폴란드</b></td><td class="mono">3.94.0</td><td class="mono">8 · 32 GB</td><td><span class="tag ok">켜짐</span></td><td class="mono">3</td><td class="mono">13%</td><td class="mono">22ms</td><td>vCenter 1 · 서버 196 · 장비 38</td><td>31초 전</td><td><span class="tag warn">작업자 1개 다시 띄우는 중</span></td></tr>
+        <tr><td><b>미국 동부</b></td><td class="mono">3.94.0</td><td class="mono">8 · 32 GB</td><td><span class="tag" style="background: rgba(139,155,180,.14); color: #aebbd0">꺼짐</span></td><td class="mono">—</td><td class="mono">83%</td><td class="mono">410ms</td><td>vCenter 1 · 서버 143 · 장비 29</td><td>29초 전</td><td><span class="tag ok">정상</span> <span class="muted">켜면 나아질 후보</span></td></tr>
+        <tr><td><b>베트남</b></td><td class="mono">3.94.0</td><td class="mono">8 · 32 GB</td><td><span class="tag blue">넘기는 중</span></td><td class="mono">2</td><td class="mono">37%</td><td class="mono">61ms</td><td>vCenter 1 · 서버 118 · 장비 22</td><td>14초 전</td><td><span class="tag blue">물리 서버 2 / 3 묶음</span></td></tr>
+        <tr><td><b>인도네시아</b></td><td class="mono">3.94.0</td><td class="mono">4 · 16 GB</td><td><span class="tag ok">켜짐</span></td><td class="mono">1</td><td class="mono">21%</td><td class="mono">35ms</td><td>vCenter 1 · 서버 97 · 장비 17</td><td>9초 전</td><td><span class="tag ok">정상</span> <span class="muted">작업자 하나로 합침</span></td></tr>
+        <tr><td><b>미국 애리조나</b></td><td class="mono">3.94.0</td><td class="mono">2 · 8 GB</td><td><span class="tag" style="background: rgba(139,155,180,.14); color: #aebbd0">켤 수 없음</span></td><td class="mono">—</td><td class="mono">46%</td><td class="mono">88ms</td><td>vCenter 1 · 서버 104 · 장비 12</td><td>52초 전</td><td><span class="muted">코어 2개 — 4개부터</span></td></tr>
+        <tr><td><b>멕시코</b></td><td class="mono">3.90.2</td><td class="mono">8 · 32 GB</td><td><span class="tag" style="background: rgba(139,155,180,.14); color: #aebbd0">켤 수 없음</span></td><td class="mono">—</td><td class="mono">—</td><td class="mono">—</td><td>vCenter 1 · 서버 61 · 장비 9</td><td>40초 전</td><td><span class="muted">구버전 — 업그레이드 뒤 가능</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="muted" style="font-size: 12px; margin-top: 8px">28곳 중 8곳 표시 · 한 번에 한 엣지씩 켭니다(여러 곳을 고르면 차례로 — 앞 엣지가 ‘정상’ 이 된 뒤 다음 엣지).</div>
+  </div>
+
+  <div class="muted" style="font-size: 11.5px">시안의 이름 · 버전 · 수치는 전부 가짜입니다. 포탈 CPU · 루프 지연은 엣지가 지금도 1분마다 중앙에 보내는 값입니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":730}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

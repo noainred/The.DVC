@@ -12,7 +12,7 @@ import { fetchJson, downloadFile, canCsv, putJson, hasRole, toolAllowed } from '
 import { saveHandoff } from './backupRunText.js';   // v2.818 고른 VM 을 '백업 실행' 탭으로 넘긴다
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import Select from '../../components/Select.jsx';
-import { fmtNum, pctOf, veeamStateOf, filterCounts, buildTree, flattenTree, initialOpen, veeamCell, shortTs, vmClass, loadOpts, saveOpts, scopeQuery, scopeNote, runningCell, CRIT, critOf, MEMO_MAX, marksLine, marksNotice, filterCountText, detailLoadKey, toggleAllVisible, invertVisible, visibleVmIds, folderVmIdMap, folderCheckState, filterLabel, methodOf, bareosCell, methodKeyOf, METHOD_KEYS_MAP, fmtGb, NOT_VEEAM_GAP,
+import { fmtNum, pctOf, veeamStateOf, absentUnknownText, filterCounts, buildTree, flattenTree, initialOpen, veeamCell, shortTs, vmClass, loadOpts, saveOpts, scopeQuery, scopeNote, runningCell, CRIT, critOf, MEMO_MAX, marksLine, marksNotice, filterCountText, filterUnknownCounts, filterUnknownTitle, detailLoadKey, toggleAllVisible, invertVisible, visibleVmIds, folderVmIdMap, folderCheckState, filterLabel, methodOf, bareosCell, methodKeyOf, METHOD_KEYS_MAP, fmtGb, NOT_VEEAM_GAP,
   POLICIES, CHIP_GROUPS, rpoCell, mismatchCell, lastOkText, nextText, nextOf, errText, policyGbTotals, folderRpoPct, saveBareosGroupHandoff } from './backupViewText.js';
 import StaleFinder from './BackupStaleFinder.jsx';   // v2.835 백업 안 된 VM 찾기
 import { CritIcon, NeedIcon, NEED_COLOR, MethodBadge } from './BackupMarkIcons.jsx';
@@ -158,6 +158,7 @@ export default function BackupDetailTool({ scope }) {
   const now = data?.at || 0;
   const vopts = useMemo(() => ({ rpoDays: opts.rpoDays, now: now || Date.now() }), [opts.rpoDays, now]);
   const counts = useMemo(() => filterCounts(vms, vopts), [vms, vopts]);
+  const unkCounts = useMemo(() => filterUnknownCounts(vms, vopts), [vms, vopts]);   // 결과를 모르는 VM(정책≠실제 · RPO 미달 칩은 하한)
   const tree = useMemo(() => buildTree(vms, { filter, q, ...vopts }), [vms, filter, q, vopts]);
   const openSet = useMemo(() => open || initialOpen(buildTree(vms)), [open, vms]);
   const forceOpen = filter !== 'all' || !!q.trim();
@@ -169,7 +170,8 @@ export default function BackupDetailTool({ scope }) {
   const gbTot = useMemo(() => policyGbTotals(vms, { marksUnreadable: marksUnknown }), [vms, marksUnknown]);   // v2.814 · v2.835 백업 정책별 용량 합
   const bareosUnknown = !!data?.bareosUnreadable;
   const veeamUnknown = !!data && data.row?.veeam == null && data.row?.veeamState !== 'unlinked';   // Veeam 을 읽지 못함 — 실제 Veeam 수는 '—'
-  const cnt = (k) => filterCountText(k, counts, marksUnknown, bareosUnknown, veeamUnknown);
+  const cnt = (k) => filterCountText(k, counts, marksUnknown, bareosUnknown, veeamUnknown, unkCounts);
+  const cntText = (k) => { const v = cnt(k); return typeof v === 'number' ? fmtNum(v) : v; };   // 하한 '≥N' 글자는 fmtNum 이 '—' 로 바꾸지 않게
   const visibleIds = useMemo(() => visibleVmIds(vms, { filter, q, ...vopts }), [vms, filter, q, vopts]);
   useEffect(() => { setMemo(selVm?.m?.memo || ''); setSaveErr(null); }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveMarks = useCallback(async (ids, patch) => {
@@ -206,7 +208,7 @@ export default function BackupDetailTool({ scope }) {
   //   예전에는 조회가 실패하면 선택 상자까지 사라져(그 vCenter id 는 저장돼 다시 들어와도 같은 곳) 다른 vCenter 로 옮길 수 없었다.
 
   const r = data?.row || {};
-  const vs = veeamStateOf(r.veeamState);
+  const vs = veeamStateOf(r.veeamState, r.veeamTruncated);
 
   return (
     <div data-backup-detail="" style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0, '--bk-head': `${headH}px`, '--bk-bulk': `${bulkH ? bulkH + 8 : 0}px` }}>
@@ -240,18 +242,18 @@ export default function BackupDetailTool({ scope }) {
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 18, fontWeight: 800 }}>{data.vcenter?.name}</div>
             <div className="muted" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>
-              Veeam {vs.text}{(data.servers || []).length ? ` · 서버 ${(data.servers || []).map((x) => x.name).join(', ')}` : ''} · Bareos 원장 {bareosUnknown ? '못 읽음' : '읽음'} · 기준 {shortTs(data.at)}{error ? ' · 최근 새로고침 실패 — 이전 값' : ''}
+              Veeam {vs.text}{(data.servers || []).length ? ` · 서버 ${(data.servers || []).map((x) => x.name).join(', ')}` : ''} · Bareos 원장 {bareosUnknown ? (data.bareosSetUnread ? '결과 모름(설정 파일 못 읽음)' : data.bareosDirFail ? '결과 모름(Director 조회 실패)' : '못 읽음') : '읽음'} · 기준 {shortTs(data.at)}{error ? ' · 최근 새로고침 실패 — 이전 값' : ''}
             </div>
           </div>
           <div className="flex wrap" style={{ gap: '10px 24px', marginLeft: 'auto' }}>
             <Kpi label="VM" value={fmtNum(r.vm)} />
-            <Kpi label="실제 Veeam" color="#86efac" value={fmtNum(cnt('act-veeam'))} onClick={() => setFilter(filter === 'act-veeam' ? 'all' : 'act-veeam')} on={filter === 'act-veeam'} />
-            <Kpi label="실제 Bareos" color="#fdba74" value={fmtNum(cnt('act-bareos'))} onClick={() => setFilter(filter === 'act-bareos' ? 'all' : 'act-bareos')} on={filter === 'act-bareos'} />
-            <Kpi label="실제 백업 없음" value={fmtNum(cnt('act-none'))} onClick={() => setFilter(filter === 'act-none' ? 'all' : 'act-none')} on={filter === 'act-none'} />
-            <Kpi label="정책≠실제" color="#fca5a5" value={fmtNum(cnt('mismatch'))} onClick={() => setFilter(filter === 'mismatch' ? 'all' : 'mismatch')} on={filter === 'mismatch'} />
+            <Kpi label="실제 Veeam" color="#86efac" value={cntText('act-veeam')} onClick={() => setFilter(filter === 'act-veeam' ? 'all' : 'act-veeam')} on={filter === 'act-veeam'} />
+            <Kpi label="실제 Bareos" color="#fdba74" value={cntText('act-bareos')} onClick={() => setFilter(filter === 'act-bareos' ? 'all' : 'act-bareos')} on={filter === 'act-bareos'} />
+            <Kpi label="실제 백업 없음" value={cntText('act-none')} onClick={() => setFilter(filter === 'act-none' ? 'all' : 'act-none')} on={filter === 'act-none'} />
+            <Kpi label="정책≠실제" color="#fca5a5" value={cntText('mismatch')} title={filterUnknownTitle('mismatch', unkCounts)} onClick={() => setFilter(filter === 'mismatch' ? 'all' : 'mismatch')} on={filter === 'mismatch'} />
             {/* v2.781(점검 G3 B-B1): 마지막 읽기가 실패·오래된 서버가 있으면(runningStale) 수는 하한 — 0 은 '—', 그 밖은 '≥N'(서머리 표와 같은 runningCell). */}
             <div title={runningCell(r).title}><div style={{ fontSize: 12, color: '#fcd34d' }}>지금 백업 중</div><div style={{ fontSize: 22, fontWeight: 800, color: '#fbbf24' }}>{runningCell(r).text}<span style={{ fontSize: 13, marginLeft: 6 }}>대기 {runningCell({ running: r.pending, runningStale: r.runningStale }).text}</span></div></div>
-            <Kpi label={`RPO 미달(${opts.rpoDays}일)`} color="#fdba74" value={fmtNum(cnt('rpo-miss'))} onClick={() => setFilter(filter === 'rpo-miss' ? 'all' : 'rpo-miss')} on={filter === 'rpo-miss'} />
+            <Kpi label={`RPO 미달(${opts.rpoDays}일)`} color="#fdba74" value={cntText('rpo-miss')} title={filterUnknownTitle('rpo-miss', unkCounts)} onClick={() => setFilter(filter === 'rpo-miss' ? 'all' : 'rpo-miss')} on={filter === 'rpo-miss'} />
             <div><div style={{ fontSize: 12, color: '#fca5a5' }}>실패·경고(Veeam)</div><div style={{ fontSize: 22, fontWeight: 800, color: r.results ? '#f87171' : 'var(--text-dim)' }}>{r.results ? `${r.results.failed} · ${r.results.warning}` : '—'}</div></div>
           </div>
           {/* v2.784: 사람이 정한 표시의 수(같은 범위) — 누르면 그 보기 · v2.785(GR R-B2): 표시 파일을 못 읽었으면 수는 '—' */}
@@ -280,9 +282,10 @@ export default function BackupDetailTool({ scope }) {
           )}
           {marksNotice(data) && <div style={{ flexBasis: '100%', fontSize: 12, color: marksNotice(data).tone === 'bad' ? '#fca5a5' : '#fcd34d' }}>{marksNotice(data).text}</div>}
           {/* v2.782(점검 K4 B-B3): 이 vCenter 의 Veeam 서버 중 첫 수집 전·한 번도 읽지 못한 서버가 있으면 맞지 않은 VM 은 '없음' 이 아니라 '모름' — 이유를 밝힌다. */}
-          {r.veeam != null && r.veeamAbsentUnknown && <div style={{ flexBasis: '100%', fontSize: 12, color: '#fcd34d' }}>이 vCenter 를 맡은 Veeam 서버 중 아직 첫 수집 전이거나 한 번도 읽지 못한 서버가 있어, 백업 목록에 없는 VM 의 Veeam 칸은 ‘없음’ 이 아니라 ‘모름’ 입니다 — 그 서버를 읽으면 바로잡힙니다.</div>}
+          {/* 결정(2026-11-20) A9: 수집 목록 잘림도 같은 '모름' — 사유 문구는 absentUnknownText 하나(시험) */}
+          {absentUnknownText(r) && <div style={{ flexBasis: '100%', fontSize: 12, color: '#fcd34d' }}>{absentUnknownText(r)}</div>}
           {veeamUnknown && <div style={{ flexBasis: '100%', fontSize: 12, color: '#fcd34d' }}>Veeam 쪽을 읽지 못해({vs.text}) 실제 백업의 Veeam 칸·정책≠실제·RPO 는 ‘모름’ 입니다 — 설정 › Veeam 백업 서버에서 상태를 확인하세요.</div>}
-          {bareosUnknown && <div style={{ flexBasis: '100%', fontSize: 12, color: '#fcd34d' }}>Bareos 원장을 읽지 못해 실제 백업의 Bareos 칸·정책≠실제·RPO 는 ‘모름’ 입니다(0 이 아님) — Bareos › 설정에서 원장 상태를 확인하세요.</div>}
+          {bareosUnknown && <div style={{ flexBasis: '100%', fontSize: 12, color: '#fcd34d' }}>{data.bareosSetUnread ? 'Bareos 설정 파일을 읽지 못해 Director · 매핑을 모릅니다 — 원장의 결과가 옛 값일 수 있어 실제 백업의 Bareos 칸·정책≠실제·RPO 는 ‘모름’ 입니다(0 이 아님). 그룹 예약도 보류 중이라 다음 예정의 그룹 회차는 고쳐질 때까지 돌지 않습니다. Bareos 백업 › 설정에서 원인을 확인하세요.' : data.bareosDirFail ? 'Bareos Director 조회가 실패(또는 인증 정지)해 원장의 결과가 옛 값일 수 있습니다 — 실제 백업의 Bareos 칸·정책≠실제·RPO 는 ‘모름’ 입니다(0 이 아님). Bareos › 진행 · 이력에서 Director 상태를 확인하세요.' : 'Bareos 원장을 읽지 못해 실제 백업의 Bareos 칸·정책≠실제·RPO 는 ‘모름’ 입니다(0 이 아님). 그룹 예약도 보류 중이라 다음 예정의 그룹 회차는 고쳐질 때까지 돌지 않습니다. Bareos › 설정에서 원장 상태를 확인하세요.'}</div>}
           {Array.isArray(data.aliasHosts) && data.aliasHosts.length > 0 && <div className="muted" style={{ flexBasis: '100%', fontSize: 12 }}>Veeam 이 이 vCenter 를 {data.aliasHosts.map((h) => `‘${h}’`).join(', ')} 로 적었습니다 — VM 의 moref·이름이 맞아 같은 vCenter 로 맞췄습니다.</div>}
         </div>
       )}
@@ -334,7 +337,7 @@ export default function BackupDetailTool({ scope }) {
             <span key={label} className="flex wrap" style={{ gap: 6, alignItems: 'center', minWidth: 0 }}>
               {gi > 0 && <span style={{ width: 1, height: 18, background: 'var(--border)' }} aria-hidden="true" />}
               {gi > 0 && <span className="muted" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>{label}</span>}
-              {keys.map((k) => <button key={k} type="button" className={`tab${filter === k ? ' active' : ''}`} aria-pressed={filter === k} onClick={() => setFilter(filter === k && k !== 'all' ? 'all' : k)} style={{ padding: '4px 11px', fontSize: 12 }}>{filterLabel(k)}{k === 'rpo-miss' ? `(${opts.rpoDays}일)` : ''} {cnt(k)}</button>)}
+              {keys.map((k) => <button key={k} type="button" className={`tab${filter === k ? ' active' : ''}`} aria-pressed={filter === k} onClick={() => setFilter(filter === k && k !== 'all' ? 'all' : k)} title={filterUnknownTitle(k, unkCounts) || undefined} style={{ padding: '4px 11px', fontSize: 12 }}>{filterLabel(k)}{k === 'rpo-miss' ? `(${opts.rpoDays}일)` : ''} {cnt(k)}</button>)}
             </span>
           ))}
           {(filter.startsWith('crit-') || filter.startsWith('policy-')) && filter !== 'policy-check' && <button type="button" className="tab active" aria-pressed="true" onClick={() => setFilter('all')} title="중요도·백업 정책 보기 끄기" style={{ padding: '4px 11px', fontSize: 12 }}>{filterLabel(filter)} {cnt(filter)} ✕</button>}
@@ -578,8 +581,8 @@ export default function BackupDetailTool({ scope }) {
 }
 
 /** 위 숫자 줄 한 칸 — 누르면 그 보기(같은 칩을 다시 누르면 전체). */
-function Kpi({ label, value, color, onClick, on = false }) {
+function Kpi({ label, value, color, onClick, on = false, title }) {
   const body = (<><div style={{ fontSize: 12, color: color || 'var(--text-dim)' }}>{label}</div><div style={{ fontSize: 22, fontWeight: 800, color: value === '—' ? 'var(--text-dim)' : color ? undefined : 'var(--text)' }}>{value}</div></>);
-  if (!onClick) return <div>{body}</div>;
-  return <button type="button" onClick={onClick} aria-pressed={on} style={{ background: on ? 'rgba(59,130,246,.14)' : 'none', border: 0, borderRadius: 8, padding: '2px 6px', margin: '-2px -6px', textAlign: 'left', color: 'inherit', font: 'inherit', cursor: 'pointer' }}>{body}</button>;
+  if (!onClick) return <div title={title || undefined}>{body}</div>;
+  return <button type="button" onClick={onClick} aria-pressed={on} title={title || undefined} style={{ background: on ? 'rgba(59,130,246,.14)' : 'none', border: 0, borderRadius: 8, padding: '2px 6px', margin: '-2px -6px', textAlign: 'left', color: 'inherit', font: 'inherit', cursor: 'pointer' }}>{body}</button>;
 }

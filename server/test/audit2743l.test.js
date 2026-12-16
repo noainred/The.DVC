@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
+import { openRawDb } from './_rawDb.js';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2743l-'));
 process.env.CONFIG_DIR = TMP;
@@ -246,10 +247,9 @@ const OLD_SQL = `SELECT CAST(CAST(ts/? AS INTEGER)*? AS INTEGER) AS ts, device_i
 let raw = null;
 async function seedCapacity() {
   assert.ok(await sdb.dbAvailable(), 'node:sqlite 필요');
-  raw = new DatabaseSync(path.join(config.dbDir || config.configDir, 'storage-history.db'));
-  raw.exec('PRAGMA busy_timeout=3000');
+  raw = openRawDb(path.join(config.dbDir || config.configDir, 'storage-history.db'));   // 모듈(storage · WAL 워커)이 연 파일 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   const ins = raw.prepare('INSERT INTO capacity_history (device_id, ts, total_bytes, used_bytes, hdd_total, hdd_used, ssd_total, ssd_used) VALUES (?,?,?,?,?,?,?,?)');
-  raw.exec('BEGIN');
+  raw.exec('BEGIN IMMEDIATE');
   // 장비 6대 · 20일 · 장비마다 다른 간격(7·23·37·61·90분 · 엣지 시계가 앞선 장비) — 같은 버킷에 표본이 여럿인 장비도 있다(AVG 가 정수가 아니다).
   const devs = [['d-a', 7], ['d-b', 23], ['d-c', 37], ['d-d', 61], ['d-e', 90], ['d-f', 41]];
   let k = 0;

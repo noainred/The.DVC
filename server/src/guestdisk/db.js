@@ -18,6 +18,7 @@ import { config } from '../config.js';
 import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { createYielder } from '../util/timeSlice.js';
+import { walWriteTurn, withWalTurn } from '../util/walCheckpointer.js';   // v3.82: 체크포인트 · WAL 다시 시작은 워커 — 주 쓰기는 차례를 기다린다
 import { load as loadGuestDiskSettings } from './settings.js';
 // v2.599 DB2599-02: 첫 open 잠금은 래치하지 않고 잠시 뒤 다시 연다.
 const lockRetry = createLockRetry();
@@ -33,7 +34,7 @@ function initSqlite() {
   // eslint-disable-next-line import/no-unresolved
   return withOpenCleanup(() => import('node:sqlite').then(({ DatabaseSync }) => {
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-    const db = openSqlite(new DatabaseSync(DB_PATH));   // busy_timeout 먼저 · 잠금이면 닫고 던진다
+    const db = openSqlite(new DatabaseSync(DB_PATH), { walWorker: true });   // busy_timeout 먼저 · 잠금이면 닫고 던진다 · v3.82 체크포인트는 워커
     // v2.503: DB 파일 권한 0600 — v2.447 감사로 12개 DB 모듈에 일괄 적용된 규약인데
     // 이 파일(v2.459 신규)만 빠져 있었다. 게스트 디스크 사용량은 VM 이름·마운트 경로를 담는다.
     try { fs.chmodSync(DB_PATH, 0o600); } catch { /* */ }
@@ -162,9 +163,13 @@ function numHold(v) {
  * 한 vCenter 의 수집 결과를 커밋한다(단일 트랜잭션).
  * vms: [{ vmId, vmName, allocGB, usedGB, partCount, parts:[{path,capGB,usedGB}] }]
  */
-export async function commitCollection(vcenterId, vcenterName, vms, { ts = Date.now(), changeThresholdGB = 1, holdMaxMs = null } = {}) {
+export async function commitCollection(vcenterId, vcenterName, vms, opts = {}) {
   const db = await getDb();
   if (!db) return { ok: false, reason: 'DB 사용 불가' };
+  // v3.82: 쓰기 차례를 먼저 잡고 아래(직전 최신값 읽기 → BEGIN … COMMIT)를 한 동기 구간으로 돈다 — 차례도 그 구간이 끝나면 놓는다.
+  return withWalTurn(db, () => commitCollectionSync(db, vcenterId, vcenterName, vms, opts));
+}
+function commitCollectionSync(db, vcenterId, vcenterName, vms, { ts = Date.now(), changeThresholdGB = 1, holdMaxMs = null } = {}) {
   // 빈 수집 방어: vms 가 비면 DELETE(=이 vCenter latest 전체 삭제)를 건너뛰고 이전 값을 유지한다.
   // 엣지 콜드스타트(morefs 0)·VMware Tools 일시 미보고 주기엔 정상 수집도 빈 배열이 되는데,
   // 그때마다 vm_latest 를 지우면 며칠치 데이터가 blip 1회로 사라져 리포트가 '데이터 없음'으로
@@ -225,7 +230,7 @@ export async function commitCollection(vcenterId, vcenterName, vms, { ts = Date.
   const holdMs = numHold(holdMaxMs) ?? latestHoldMs();
 
   let vmSeriesRows = 0; let partSeriesRows = 0;
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     // vm_latest 는 이 vCenter 분을 통째로 교체(변화 없는 VM 도 최신값 유지 + 사라진 VM 제거).
     db.prepare('DELETE FROM vm_latest WHERE vcenter_id=?').run(vcenterId);
@@ -428,14 +433,14 @@ export async function prune(retentionDays = 180) {
   //   청크마다 다시 계산해도 결과가 한 방 DELETE 와 같다 — 지우는 행의 ts 는 그 키의 MAX 보다 작아 MAX 를 바꾸지 않는다.
   const stmts = pruneStmts(db);
   return pruneFlight.run(cut, async () => {
-    const a = await chunkedDelete(stmts.vm, [cut, cut], { label: 'guestdisk.vm_series' });
-    const b = await chunkedDelete(stmts.part, [cut, cut], { label: 'guestdisk.part_series' });
+    const a = await chunkedDelete(stmts.vm, [cut, cut], { label: 'guestdisk.vm_series', turn: () => walWriteTurn(db) });
+    const b = await chunkedDelete(stmts.part, [cut, cut], { label: 'guestdisk.part_series', turn: () => walWriteTurn(db) });
     // ⚠ v2.590 P3: 행을 다 지운 키의 diff 기준(vm_last·part_last)도 지운다. 남겨 두면 값이 안 바뀌는 VM 은 기준선이
     //   '이미 기록됨' 이라 다음 수집에서도 행을 쓰지 않아 **영원히 추이·파티션이 비었다**(목록은 파티션 N개라 말한다).
     //   기준을 지우면 다음 수집이 첫 관측으로 다시 기록한다. 기준 행 수 = VM·파티션 수라 EXISTS(인덱스)로 가볍다.
     let vmLastCleared = 0; let partLastCleared = 0;
-    if (a.deleted > 0) vmLastCleared = db.prepare('DELETE FROM vm_last WHERE NOT EXISTS (SELECT 1 FROM vm_series s WHERE s.vm_id = vm_last.vm_id)').run().changes || 0;
-    if (b.deleted > 0) partLastCleared = db.prepare('DELETE FROM part_last WHERE NOT EXISTS (SELECT 1 FROM part_series s WHERE s.vm_id = part_last.vm_id AND s.path = part_last.path)').run().changes || 0;
+    if (a.deleted > 0) vmLastCleared = (await withWalTurn(db, () => db.prepare('DELETE FROM vm_last WHERE NOT EXISTS (SELECT 1 FROM vm_series s WHERE s.vm_id = vm_last.vm_id)').run())).changes || 0;
+    if (b.deleted > 0) partLastCleared = (await withWalTurn(db, () => db.prepare('DELETE FROM part_last WHERE NOT EXISTS (SELECT 1 FROM part_series s WHERE s.vm_id = part_last.vm_id AND s.path = part_last.path)').run())).changes || 0;
     return { ok: true, vmSeriesDeleted: a.deleted, partSeriesDeleted: b.deleted, vmLastCleared, partLastCleared, done: a.done && b.done };
   });
 }
@@ -447,17 +452,27 @@ export async function prune(retentionDays = 180) {
  *   남긴다 — 비활성·점검중·수집 정지 vCenter 의 오래된 관측은 의도로 남기는 값이다(commitCollection '빈 수집 방어' 와 같은 판단).
  *   vm_last·part_last 도 지운다 — part_last 가 남으면 prune 의 '현재 파티션' 보존 규칙이 그 vCenter 의 마지막 추이 행을 영원히 남긴다.
  *   추이(vm_series·part_series)는 지우지 않는다 — 보존 기간 prune 이 정리한다(최신 행이 없으면 '키의 마지막 행' 보존 대상이 아니다).
- * @param {Set<string>|null} knownIds 알려진 vCenter id. null·빈 집합 = 판정할 수 없다(등록부를 못 읽음·첫 병합 전) — **아무것도 지우지 않는다**.
+ * @param {Set<string>|null|(() => Set<string>|null)} knownIds 알려진 vCenter id(또는 그것을 돌려주는 함수). null·빈 집합 = 판정할 수 없다(등록부를 못 읽음·첫 병합 전) — **아무것도 지우지 않는다**.
+ *   v3.82 반증 N5: 함수로 주면 **차례를 얻은 뒤에** 다시 계산한다 — 차례를 기다리는 사이 새로 등록 · 수집된 vCenter 의 최신 행을 낡은 목록으로 지우지 않게
+ *   (차례 대기는 양보 지점 — 그 앞에서 계산한 값을 뒤 트랜잭션에 쓰지 않는다 · docs/rules/perf-db.md v3.82).
  * @returns {Promise<{ok:boolean, skipped?:string, vcenters?:string[], removedRows?:number}>}
  */
 export async function pruneOrphanVcenters(knownIds) {
   const db = await getDb();
   if (!db) return { ok: false, skipped: 'db-unavailable' };
-  if (!(knownIds instanceof Set) || knownIds.size === 0) return { ok: false, skipped: 'known-unknown' };
+  const read = typeof knownIds === 'function' ? knownIds : () => knownIds;
+  const usable = (k) => k instanceof Set && k.size > 0;
+  if (!usable(read())) return { ok: false, skipped: 'known-unknown' };   // 판정할 수 없으면 차례를 기다리지도 않는다
+  return withWalTurn(db, () => {   // v3.82: 차례를 먼저 잡고 읽기 → BEGIN … COMMIT 을 한 동기 구간으로
+    const k = read();
+    return usable(k) ? pruneOrphanSync(db, k) : { ok: false, skipped: 'known-unknown' };
+  });
+}
+function pruneOrphanSync(db, knownIds) {
   const orphan = db.prepare('SELECT DISTINCT vcenter_id AS id FROM vm_latest').all().map((r) => r.id).filter((id) => !knownIds.has(String(id)));
   if (!orphan.length) return { ok: true, vcenters: [], removedRows: 0 };
   let removedRows = 0;
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const delLatest = db.prepare('DELETE FROM vm_latest WHERE vcenter_id=?');
     const delVmLast = db.prepare('DELETE FROM vm_last WHERE vcenter_id=?');

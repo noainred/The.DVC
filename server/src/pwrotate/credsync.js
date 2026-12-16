@@ -10,6 +10,20 @@
  */
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
+/**
+ * 서버 등록부 항목이 '이 서버만의 저장 비밀번호' 로 접속하지 않는 이유(있으면 갱신하지 않는다). 없으면 ''.
+ * 순수 — inheritActive 는 등록부의 판정을 그대로 받는다(사본을 만들지 않는다).
+ */
+export function bmSharedReason(sv, inheritActive) {
+  if (!sv) return '';
+  if (String(sv.credRef || '').trim()) return '공통 계정으로 접속하는 서버 — 공통 계정의 저장 값은 바꾸지 않았습니다';
+  if (String(sv.keyRef || '').trim()) return 'SSH 키로 접속하는 서버 — 저장 비밀번호가 없습니다';
+  if (inheritActive(sv)) return '계층 지정 계정을 물려받는 서버 — 물려받는 계정의 저장 값은 바꾸지 않았습니다';
+  if (sv.addrOnly === true) return '주소만 등록한 서버 — 저장 비밀번호가 없습니다';
+  if (!(typeof sv.password === 'string' && sv.password !== '')) return '저장 비밀번호가 없는 서버';
+  return '';
+}
+
 /** 이 서버 · 계정을 포탈 어디가 저장해 쓰는가(값 없음). @returns {Promise<Array<{where:string, source:string}>>} */
 export async function storedUses(row, account) {
   const out = [];
@@ -19,9 +33,9 @@ export async function storedUses(row, account) {
       const c = resolveVmCreds(loadGpuGuestSettings(), row.vcenterId, row.key.slice(3), row.family === 'windows');
       if (c && lc(c.username) === lc(account)) out.push({ where: 'gpu-guest', source: c.source });
     } else if (row.key.startsWith('bm:')) {
-      const { listBmServersRaw } = await import('../bmstor/registry.js');
+      const { listBmServersRaw, inheritActive } = await import('../bmstor/registry.js');
       const sv = listBmServersRaw().find((x) => `bm:${x.id}` === row.key);
-      if (sv && lc(sv.username || 'root') === lc(account)) out.push({ where: 'bmstor', source: 'server' });
+      if (sv && lc(sv.username || 'root') === lc(account)) out.push({ where: 'bmstor', source: bmSharedReason(sv, inheritActive) ? 'shared' : 'server' });
     } else if (row.key.startsWith('idrac:')) {
       const { loadRegistry } = await import('../idrac/registry.js');
       const sv = loadRegistry().find((x) => `idrac:${x.id}` === row.key);
@@ -33,10 +47,10 @@ export async function storedUses(row, account) {
 
 /**
  * 검증된 새 값을 포탈 저장 계정에 반영한다.
- * @returns {Promise<{updated:string[], failed:Array<{where:string, reason:string}>}>}
+ * @returns {Promise<{updated:string[], failed:Array<{where:string, reason:string}>, skipped:Array<{where:string, reason:string}>}>}
  */
 export async function syncStored(row, account, newValue) {
-  const updated = []; const failed = [];
+  const updated = []; const failed = []; const skipped = [];
   const fail = (where, e) => failed.push({ where, reason: String(e?.reason || e?.message || e || '').slice(0, 120) });
   if (row.key.startsWith('vm:')) {
     try {
@@ -47,9 +61,17 @@ export async function syncStored(row, account, newValue) {
     } catch (e) { fail('gpu-guest', e); }
   } else if (row.key.startsWith('bm:')) {
     try {
-      const { listBmServersRaw, saveBmServer } = await import('../bmstor/registry.js');
+      const { listBmServersRaw, saveBmServer, inheritActive, registryWriteRefusal } = await import('../bmstor/registry.js');
+      const refusal = registryWriteRefusal();   // 등록부를 못 읽은 상태 — '저장한 곳 없음' 이 아니라 실패로 남긴다
+      if (refusal) { fail('bmstor', { reason: '서버 등록부를 읽지 못해 갱신하지 않았습니다' }); return { updated, failed, skipped }; }
       const sv = listBmServersRaw().find((x) => `bm:${x.id}` === row.key);
-      if (sv && lc(sv.username || 'root') === lc(account)) { const r = saveBmServer({ ...sv, password: newValue }); if (r?.ok === false) fail('bmstor', r); else updated.push('bmstor'); }
+      if (sv && lc(sv.username || 'root') === lc(account)) {
+        const why = bmSharedReason(sv, inheritActive);
+        // 병합 반증 A6: 공통 계정 · SSH 키 · 계층 지정 · 주소만 등록한 서버는 **이 서버만의 저장 비밀번호가 아니다** — 건드리면 다른 서버가 쓰는 값이 바뀌거나
+        //   (공통 계정) 승인 · 주소만 표지가 지워진다. 건너뛰고 사유를 남긴다(사람이 공통 계정을 직접 정리).
+        if (why) skipped.push({ where: 'bmstor', reason: why });
+        else { const r = saveBmServer({ ...sv, password: newValue }); if (r?.ok === false) fail('bmstor', r); else updated.push('bmstor'); }
+      }
     } catch (e) { fail('bmstor', e); }
   } else if (row.key.startsWith('idrac:')) {
     try {
@@ -58,5 +80,5 @@ export async function syncStored(row, account, newValue) {
       if (sv && lc(sv.username) === lc(account)) { const r = updateServer(sv.id, { password: newValue }); if (r?.ok === false) fail('idrac', r); else updated.push('idrac'); }
     } catch (e) { fail('idrac', e); }
   }
-  return { updated, failed };
+  return { updated, failed, skipped };
 }

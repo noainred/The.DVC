@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>확인 안 된 VM — 사유와 원인 미상 분해</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.dim{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.r{display:grid;grid-template-columns:150px 64px minmax(0,1fr);align-items:center;gap:4px 12px;padding:11px 0;border-bottom:1px solid #1f2a40}
+.r:last-child{border-bottom:0}
+.r .n{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.r .h{grid-column:1 / -1;color:#8b9bb4;font-size:12px;line-height:1.55}
+.tr{height:8px;border-radius:4px;background:#0f1626;overflow:hidden}
+.tr i{display:block;height:100%;border-radius:4px}
+.mt{border:1px solid #243049;border-radius:10px;background:#0f1626;padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.mt b{font-size:12.5px}
+.row{display:flex;align-items:baseline;gap:8px;font-size:12.5px;padding:4px 0;border-top:1px solid #1f2a40}
+.row .v{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}
+.row .p{color:#8b9bb4;font-size:11.5px}
+.ph{color:#8b9bb4;font-weight:500}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 28px 24px 36px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px">
+<b style="font-size: 16px">확인 안 된 VM</b>
+<span class="dim" style="font-size: 12.5px">전체 6,004 가운데 <b class="mono" style="color: #fcd34d">2,986</b> — 게스트 안의 OS 를 아직 확인하지 못한 VM</span>
+<a href="Main.dc.html" style="margin-left: auto; font-size: 12px; font-weight: 600">합계표로 돌아가기</a>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+
+<div class="card" style="flex: 1 1 520px; min-width: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px">
+<b style="font-size: 14px">사유별 — 무엇을 하면 확인되는가</b>
+<div class="r"><b>Tools 11.2 미만</b><span class="n">1,182</span><div class="tr"><i style="width: 100%; background: #fbbf24"></i></div><div class="h">Tools 가 OS 상세를 보고하지 않는 판입니다. Tools 를 올리면 다음 수집에서 확인됩니다. 올릴 수 없는 VM 은 게스트 조회(계정 사용)로 확인합니다.</div></div>
+<div class="r"><b>전원 꺼짐</b><span class="n">1,075</span><div class="tr"><i style="width: 91%; background: #b45309"></i></div><div class="h">꺼지기 전에 남긴 보고가 없습니다. 한 번 켜지면 보고가 남고, 다시 꺼져도 마지막 값이 유지됩니다(꺼진 VM 가운데 181대는 이렇게 확인됨).</div></div>
+<div class="r"><b>원인 미상</b><span class="n" style="color: #fecaca">418</span><div class="tr"><i style="width: 35.4%; background: #f87171"></i></div><div class="h">켜져 있고 Tools 11.2 이상이 실행 중인데 보고가 없습니다. 오른쪽 분해로 원인을 좁힙니다.</div></div>
+<div class="r"><b>템플릿</b><span class="n">296</span><div class="tr"><i style="width: 25%; background: #64748b"></i></div><div class="h">템플릿은 실행되지 않습니다. 템플릿으로 바꾸기 전에 켜졌던 것은 마지막 보고가 남습니다(316개 가운데 20개는 이렇게 확인됨).</div></div>
+<div class="r"><b>Tools 미실행</b><span class="n">9</span><div class="tr"><i style="width: 0.8%; background: #64748b"></i></div><div class="h">켜져 있지만 Tools 가 돌고 있지 않습니다.</div></div>
+<div class="r"><b>Tools 판 모름</b><span class="n">6</span><div class="tr"><i style="width: 0.5%; background: #64748b"></i></div><div class="h">Tools 판을 읽지 못해 사유를 가를 수 없습니다.</div></div>
+</div>
+
+<div class="card" style="flex: 1 1 520px; min-width: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px">
+<b style="font-size: 14px">원인 미상 418대 분해</b>
+<span class="dim" style="font-size: 12px">어느 쪽에 몰려 있는지로 원인을 좁힙니다</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+<div class="mt">
+<b>vCenter 별</b>
+<div class="row"><span>AZ</span><span class="p">켜진 152대 중</span><span class="v" style="color: #fecaca">137</span></div>
+<div class="row"><span>AZ-IRS</span><span class="p">켜진 38대 중</span><span class="v">4</span></div>
+<div class="row"><span>그 밖 26개 vCenter</span><span class="v">277</span></div>
+</div>
+<div class="mt">
+<b>ESXi 호스트 판 별</b>
+<div class="row"><span>8.0 U3</span><span class="v ph">[집계 전]</span></div>
+<div class="row"><span>8.0 U2</span><span class="v ph">[집계 전]</span></div>
+<div class="row"><span>7.0 U3</span><span class="v ph">[집계 전]</span></div>
+</div>
+<div class="mt">
+<b>Tools 판 별</b>
+<div class="row"><span>12.4 이상</span><span class="v ph">[집계 전]</span></div>
+<div class="row"><span>12.0 ~ 12.3</span><span class="v ph">[집계 전]</span></div>
+<div class="row"><span>11.2 ~ 11.3</span><span class="v ph">[집계 전]</span></div>
+</div>
+<div class="mt">
+<b>설정된 OS 계열 별</b>
+<div class="row"><span>Windows</span><span class="v ph">[집계 전]</span></div>
+<div class="row"><span>Linux</span><span class="v ph">[집계 전]</span></div>
+<div class="row"><span>그 밖</span><span class="v ph">[집계 전]</span></div>
+</div>
+</div>
+<div class="dim" style="font-size: 12px; line-height: 1.7">한 칸에 몰려 있으면 그것이 원인 후보입니다 — 예를 들어 특정 ESXi 판에만 몰리면 호스트 쪽, 특정 Tools 판에만 몰리면 게스트 쪽입니다. 칸을 누르면 그 VM 목록이 열립니다.</div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":720}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

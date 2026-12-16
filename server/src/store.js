@@ -2,10 +2,11 @@ import crypto from 'node:crypto';
 import { snapCacheSweep } from './util/snapCache.js'; // v2.617
 import { config, loadVcenterConfig , secretsReady, clampIntervalMs } from './config.js';
 import { withJob } from './perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
-import { generateSnapshot } from './mock/generator.js';
+import { generateSnapshot, generateSnapshotAsync } from './mock/generator.js';
 import { collectFromVCenter, vcAuthGuard, isVcAuthError } from './vcenter/restClient.js';
 import { describeError } from './util/errors.js';
 import { latestPowerByHostName, latestPowerByServiceTag, allMeasuredPower, vcPowerKey, vcPowerSkipReason, vcPowerSkippedOf } from './idrac/service.js';
+import { capturePowerEvidence, settlePowerEvidence } from './health/powerEvidence.js'; // v3.74.1: 서비스 점검 '전력 수집' 행의 판정 증거(값보다 먼저 찍는다)
 import { unreadVcenterReasons } from './metrics/unreadVcenters.js'; // v2.733(C2-02): 지표 샘플러와 같은 판정(순수 leaf — sampler 는 store 를 import 해 여기서 쓸 수 없다)
 import { filterMeasuredByMapping, loadPowerSettings } from './idrac/powerSettings.js';
 import { applyFleetAssign } from './insights/fleetAssign.js';
@@ -16,7 +17,7 @@ import { applyMutes } from './alarm-mutes.js';
 import { getDataSource } from './runtime-settings.js';
 import { buildIpamRows, buildIpamRowsAsync, ipamRevKey } from './ipam/ledger.js';
 import { scanResultCount } from './ipam/scanStore.js'; // v2.731 A6-02: 원장 규모(동기/양보 경로 선택)
-import { createYielder } from './util/timeSlice.js';
+import { createYielder, nextLoopTurn } from './util/timeSlice.js';
 import { syncLedger } from './ipam/db.js';
 import { getInventory, pruneInventory } from './central/inventory.js';
 import { isStopped } from './security/emergencyStop.js';
@@ -29,7 +30,7 @@ import { poolSettled } from './util/pool.js'; // v2.575 IMP-08 — 동시성 풀
  *   그 주석이 직접 "store.js 와 같은 env·같은 기본값" 이라 적고 있었다. 두 벌이면 한쪽만
  *   바꿨을 때 **인벤토리 점검 화면이 store 와 다른 기준으로 '낡음' 을 세면서도 오류가 없다**.
  */
-export const SITE_STALE_MS = Number(process.env.SITE_INVENTORY_STALE_MS) || 300_000;
+export const SITE_STALE_MS = envPositive(process.env.SITE_INVENTORY_STALE_MS, 300_000);
 import { pushAll } from './util/pushAll.js';
 import { msOrNull } from './publicapi/time.js'; // v2.771(R6-F3-5): 엣지 staleSince 를 시각으로 좁힌다(순수 leaf)
 import { createChangeLogger } from './util/logThrottle.js';
@@ -38,15 +39,18 @@ import { hostCfgStatus, syncVcConfigCaches } from './hostcfg/cache.js'; // v2.69
 import { contentionStatus } from './contention/cache.js'; // v2.706(C2·C3)
 import { dsCfgStatus } from './dscfg/collect.js'; // v2.700
 import { clusterCfgStatus } from './clustercfg/collect.js'; // v2.701
+import { envPositive } from './util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 const ledgerWarnLog = createChangeLogger({ windowMs: 3_600_000, maxKeys: 4 }); // v2.603: 같은 동기화 실패 사유는 1시간에 1줄
 // 수집 실패 시 마지막 정상 수집(lastGood)을 이월해 서빙하는 최대 시간(v2.279). 이 창 안에서는
 // 일시 실패(고RTT 타임아웃 등)로 vCenter 인벤토리가 스냅샷에서 사라지지 않는다(호스트/VM 소실·
 // ipam.db 대량 재기록·알람 전원 해소→재발송 방지). 이 창을 넘겨 계속 실패하면 진짜 장기 장애로
 // 보고 unreachable 엔트리로 떨어뜨린다(낡은 데이터를 영원히 정상처럼 보여주지 않기 위함).
-const LASTGOOD_HOLD_MS = Number(process.env.LASTGOOD_HOLD_MS) || 6 * 3_600_000; // 기본 6시간
+const LASTGOOD_HOLD_MS = envPositive(process.env.LASTGOOD_HOLD_MS, 21_600_000); // 기본 6시간 · 54회차: 식 기본값도 envPositive
 
 // 매 폴링 주기의 동시 vCenter 수집 개수 상한(고RTT·다수 vCenter에서 CPU 스파이크 완화).
-const COLLECT_CONCURRENCY = Math.max(1, Number(process.env.COLLECT_CONCURRENCY) || 8);
+// 102회차 F6(재현): 예전 `Math.max(1, Number(env) || 8)` 은 Infinity 를 통과시켰고, util/pool.js workerCount 는 유한하지 않은 limit 을 1 로 읽어
+//   COLLECT_CONCURRENCY=Infinity 면 vCenter 28곳을 **하나씩 차례로** 수집했다(동시성 최고 1 — 고RTT 법인이 주기를 그만큼 늘린다). 유한 양수만.
+const COLLECT_CONCURRENCY = envPositive(process.env.COLLECT_CONCURRENCY, 8);
 
 /**
  * Promise.allSettled과 같은 결과 배열([{status,value|reason}])을 돌려주되, 동시 실행을
@@ -184,7 +188,8 @@ async function persistVcenterPower(snap, skip = {}) {
     }
     if (!samples.length) return;
     const db = await getPowerDb();
-    if (db.insertMany) db.insertMany(samples);
+    // v3.80 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync — 워커가 WAL 을 다시 시작하는 동안 주 스레드가 fsync 를 치르지 않게).
+    if (db.insertManyAsync) await db.insertManyAsync(samples); else if (db.insertMany) db.insertMany(samples);
     // 보존기간 prune은 매 폴이 아니라 가끔(약 10주기)만 — DELETE 스캔 비용 절감.
     if (config.idrac.retentionDays > 0 && (++_vcPersistTicks % 10 === 0)) {
       // v2.453: db.prune 은 청크 삭제라 **비동기**다 — await 를 빼면 부동 프로미스가 되어
@@ -223,22 +228,33 @@ export async function overlayIdracPower(snap) {
     // 우선순위: 서버에 명시 지정된 vcenterId → 호스트명 → 서비스태그 → (미매핑).
     // 설정 시 vCenter 미매핑(귀속 안 됨) 측정 전력을 총합/보고/롤업에서 제외.
     // vcenterFirst: 매칭된 Dell 호스트는 vCenter 추정 전력으로, iDRAC은 베어메탈만 — 호스트 전력에 iDRAC을 섞지 않는다.
-    const measured = filterMeasuredByMapping(applyFleetAssign(await allMeasuredPower({ hosts: snap.hosts, vcenterFirst: true, ...vcSkip })), snap);
+    // v3.74.1: physical = 물리 출처(iDRAC · OME · 원격)끼리만 중복 제거한 현재 전력 대수 { idrac, ome, remote } — 서비스 점검 '전력 수집' 행의 판정 근거.
+    //   아래 servers(관제 콘솔 '전력 보고 N대')는 vCenter 추정 호스트를 먼저 넣어 물리 대수를 가리므로 그 행이 쓰면 iDRAC/OME 가 0대여도 '정상' 이 된다(반증 2회차 F1).
+    //   매핑 필터(filterMeasuredByMapping) 밖의 수다 — '값이 들어오는가' 를 보는 것이지 귀속이 아니다.
+    //   v3.74.1(반증 4회차 재설계): 판정 증거(기대 출처 — 폴러 · 수집기가 이 기동에서 시도한 대상 · 전력을 보내던 수집기)는 **값을 읽기 전에** 찍는다
+    //   (health/powerEvidence.js — 같은 시점 규칙). 증거 수집이 던져도 전력 집계는 계속한다(evidence 만 null → 그 행은 '모름').
+    let evidence = null;
+    try { evidence = capturePowerEvidence(); } catch (e) { console.warn(`[store] 전력 판정 증거 수집 실패: ${e?.message || e}`); }
+    const physOut = {};
+    const measured = filterMeasuredByMapping(applyFleetAssign(await allMeasuredPower({ hosts: snap.hosts, vcenterFirst: true, ...vcSkip, physicalOut: physOut })), snap);
+    const physical = { idrac: physOut.idrac, ome: physOut.ome, remote: physOut.remote };   // 수집기별 수(remoteFresh)는 스냅샷에 싣지 않는다(id 가 들어 있다)
+    try { evidence = evidence ? settlePowerEvidence(evidence, physOut.remoteFresh) : null; } catch (e) { evidence = null; console.warn(`[store] 전력 판정 증거 셈 실패: ${e?.message || e}`); }
     const idx = buildHostIndex(snap.hosts);
     const validVcIds = new Set(snap.vcenters.map((v) => v.id));
     const byVc = new Map();
     const countByVc = new Map(); // v2.583: 범위 계정 KPI 용(vCenter 별 보고 서버 수 — scopedRollups)
-    let totalW = 0, count = 0;
+    let totalW = 0, count = 0, vcEst = 0;
     for (const mm of measured) {
       const w = Number(mm.watts);
       if (!Number.isFinite(w)) continue;
       count++; totalW += w;
+      if (mm.source === 'vcenter') vcEst++;
       const hit = resolveServerVcenter(mm, idx, validVcIds);
       const vcId = hit ? hit.vcenterId : '(미매핑)';
       byVc.set(vcId, (byVc.get(vcId) || 0) + w);
       countByVc.set(vcId, (countByVc.get(vcId) || 0) + 1);
     }
-    snap.measuredPower = { totalWatts: Math.round(totalW), servers: count, byVc: Object.fromEntries(byVc), countByVc: Object.fromEntries(countByVc),
+    snap.measuredPower = { totalWatts: Math.round(totalW), servers: count, byVc: Object.fromEntries(byVc), countByVc: Object.fromEntries(countByVc), physical, evidence, vcenterEstimated: vcEst,
       vcPowerSkipped: loadPowerSettings().includeVcenterPower === false ? null : vcPowerSkippedOf(snap.hosts, vcSkip) }; // v2.733(C2-02): 합산에서 뺀 vCenter 추정 전력(대수·사유)
   } catch { /* power overlay is best-effort */ }
   return snap;
@@ -265,10 +281,17 @@ export function withRegistryRegion(loc, vc) {
   if (!loc || typeof loc !== 'object' || Array.isArray(loc) || regRegion == null || regRegion === '') return loc;
   return loc.region === regRegion ? loc : { ...loc, region: regRegion };
 }
+/** 89회차 F1: 캐시된 vCenter 항목(직접 수집 정상 · lastGood)에 등록부 region 을 입힌다 — 같으면 그 객체 그대로(캐시 객체는 바꾸지 않는다). */
+export function withRegistryVcenter(cachedVc, vc) {
+  if (!cachedVc || typeof cachedVc !== 'object') return cachedVc;
+  const loc = withRegistryRegion(cachedVc.location ?? vc?.location, vc);
+  return loc === cachedVc.location ? cachedVc : { ...cachedVc, location: loc };
+}
 
 class Store {
   constructor() {
     this.snapshot = emptySnapshot();
+    this._bootSnapshot = this.snapshot;   // v3.42.0: 기동 때의 빈 스냅샷(병합 · 골격이 바꾸기 전) — beforeFirstCollection 이 정체성으로 본다
     this.lastError = null;
     this.timer = null;
     this.vcCache = new Map(); // vcId -> { ok, data } | { ok:false, vc, err, at }
@@ -313,13 +336,32 @@ class Store {
       if (isStopped()) return;
       const dataSource = getDataSource();
       if (dataSource === 'mock') {
-        this.snapshot = withRollups(applyAlarmMutes(await overlayIdracPower(generateSnapshot())));
+        // v3.80(2026-12-04 프로파일 — 데모 갱신이 다른 동기 작업과 이어져 201ms 멈춤): 합성(generateSnapshot — VM 5,991대 87~160ms 실측) ·
+        //   전력 덧씌우기 · 롤업은 각각 동기 덩어리다 — 사이에 루프 한 바퀴를 넘긴다(데모 전용 경로 · 결과는 같다).
+        // v3.80: 합성 자체도 vCenter 사이에서 양보한다(generateSnapshotAsync — 같은 코어 · 단독 실측 100~190ms).
+        const gen = await generateSnapshotAsync();
+        await nextLoopTurn();
+        const withPower = await overlayIdracPower(gen);
+        await nextLoopTurn();
+        this.snapshot = withRollups(applyAlarmMutes(withPower));
         this._merged = true;
         this.syncLedger();
         return;
       }
 
-      const { vcenters } = loadVcenterConfig();
+      const vcCfg = loadVcenterConfig();
+      // 118회차: 등록부를 **못 읽었고 마지막으로 읽은 목록도 없으면**(기동 때부터 읽기 오류 — EACCES · EIO) 'vCenter 0개' 가 아니라 모른다 — 이 주기를 건너뛴다.
+      //   빈 목록으로 돌면 아래가 구성 캐시 · 수집 캐시(lastGood) · 위임 인벤토리(디스크 — pruneInventory)를 지우고 빈 스냅샷으로 원장 · 알림을 다시 쓴다.
+      //   읽히면 다음 주기부터 그대로 이어 간다. 마지막으로 읽은 목록이 있으면 loadVcenterConfig 가 그 목록을 준다(이 분기로 오지 않는다).
+      if (vcCfg.readError && !vcCfg.file) {
+        if (!this._vcRegUnreadWarned) { this._vcRegUnreadWarned = true; console.warn(`[collect] vCenter 등록부(vcenters.json)를 읽지 못해(${vcCfg.readError}) 수집 주기를 건너뜁니다 — 등록 0개로 보지 않습니다(캐시 · 위임 인벤토리를 지우지 않음). 파일 권한 · 소유자 · 디스크를 확인하세요`); }
+        // 121회차(118회차 반증 R6 — 재현): 건너뛴 사실이 콘솔 한 줄뿐이었다 — 기동 때부터 못 읽으면 스냅샷이 비어 있어 storeStatus(중앙의 '빈 인벤토리' 진단)가
+        //   `registered: 0 · lastError: null` 로 '이 엣지에 등록된 vCenter 가 없습니다'(등록하라는 틀린 조치)라고만 말했다. 사유를 lastError 에 남긴다(다음 병합이 지운다).
+        this.lastError = `vCenter 등록부(vcenters.json)를 읽지 못해(읽기 오류 ${vcCfg.readError}) 수집 주기를 건너뛰고 있습니다 — 등록된 vCenter 가 없는 것이 아닙니다(파일 권한 · 소유자 · 디스크 확인)`;
+        return;
+      }
+      this._vcRegUnreadWarned = false;
+      const { vcenters } = vcCfg;
       // v2.721(감사 S1-01·R1-04): 구성 캐시 6종 정리는 수집 '전' 에 한다. 수집 뒤에 하면 접속처(host)를 바꾼 첫 주기에
       //   soapClient 가 아직 남은 옛 vCenter 의 같은 moref 구성·태그·경합 값을 새 스냅샷에 싣고, 그 값이 다음 수집까지(실패면
       //   lastGood 으로 더 오래) 지금 값처럼 서빙된다(오류 없이 틀린 값). 삭제된 vCenter 의 항목 정리도 여기서 함께 한다.
@@ -407,7 +449,11 @@ class Store {
         }
         // 점검중: 수집 중단. 직전 수집 데이터가 있으면 유지(숫자 사라지지 않게)하되 상태는 '점검중'.
         if (vc.maintenance) {
-          const c = this.vcCache.get(vc.id);
+          // 실제 OS 점검 33 · 35회차(재현): 위임(site) vCenter 의 vcCache 는 갱신되지 않는다(직접 수집 대상에서 빠진다) — 직접 수집하던 때 남은 몇 주 전 캐시를
+          //   stale 표지 없이 '지금 값' 으로 싣지 않는다. 위임 vCenter 는 캐시가 없는 것과 같은 최소 항목이 된다(이 분기의 예전 모양 — 공용 소비처가 '점검중 = 수집 중단' 으로 읽는 모양).
+          //   ⚠ 33회차에 최소 항목에 collectSource:'site' 를 붙였다가(정기 보고 신선도 · 파트 장애 귀속), 34회차에 엣지 인벤토리를 싣고 status 만 덧씌웠다가(공개 API · 내보내기 ·
+          //   정기 보고가 방금 받은 값을 '수집 중단 · 시각 모름' 으로 말함) 둘 다 되돌렸다(35회차). 공용 스냅샷의 모양을 한 화면 때문에 바꾸지 말 것.
+          const c = vc.collectMode === 'site' ? null : this.vcCache.get(vc.id);
           // v2.771(점검 R6-F3-4): 수집 실패로 lastGood 을 이월하던 vCenter(장애라서 점검중으로 돌리는 흔한 순서)도 그 값을 유지한다.
           //   예전에는 c.ok 일 때만 실어 점검 전환 순간 호스트·VM 이 스냅샷에서 사라졌다(v2.279 가 막은 소실 플랩 — ipam.db 재기록·합계 하락).
           //   lastGood 은 실패 분기와 같은 보존 창(LASTGOOD_HOLD_MS)을 따르고 stale·staleSince 를 함께 싣는다(낡은 값임을 숨기지 않는다).
@@ -472,7 +518,9 @@ class Store {
         const authStop = c?.ok ? null : authStopView(vcAuthGuard.authStopFor(vc));
         if (c?.ok) {
           const s = c.data;
-          merged.vcenters.push(s.vcenter);
+          // 89회차 F1: 정상 분기 · lastGood 분기도 등록부 region 이 이긴다(v2.611 AUTHZ2611-05 — 점검중 · 위임 분기만 고쳤다). 캐시의 location 은
+          //   수집 시각의 등록부 값이라, 관리자가 region 을 바꾸면 다음 수집까지(실패 중 lastGood 이면 보존 창 6시간까지) 지역 범위 판정이 옛 region 을 봤다.
+          merged.vcenters.push(withRegistryVcenter(s.vcenter, vc));
           pushAll(merged.hosts, s.hosts);
           pushAll(merged.vms, s.vms);
           pushAll(merged.datastores, s.datastores);
@@ -484,13 +532,16 @@ class Store {
             // 마지막 정상 수집을 이월(보존 창 안) — 상태는 unreachable + stale 로 표시해 낡은
             // 데이터임을 알리되, 인벤토리·알람은 유지해 소실 플랩·ipam.db 재기록·알람 재발송을 막는다.
             const s = c.lastGood;
-            merged.vcenters.push({ ...s.vcenter, status: 'unreachable', stale: true, staleSince: c.lastGoodAt, error: c.err.message, hint: c.err.hint, code: c.err.code, ...(authStop ? { authStopped: authStop } : {}) });
+            merged.vcenters.push({ ...withRegistryVcenter(s.vcenter, vc), status: 'unreachable', stale: true, staleSince: c.lastGoodAt, error: c.err.message, hint: c.err.hint, code: c.err.code, ...(authStop ? { authStopped: authStop } : {}) });
             pushAll(merged.hosts, s.hosts);
             pushAll(merged.vms, s.vms);
             pushAll(merged.datastores, s.datastores);
             pushAll(merged.networks, s.networks);
             pushAll(merged.alarms, s.alarms);
           } else if (isAuto && pushSite(merged, getMock(), vc.id, { mock: true })) {
+            // 91회차(89 F1 반증 — 형제 분기): 목으로 채운 항목도 등록부 region 이 이긴다(목 데이터의 지역으로 지역 범위 판정이 갈렸다).
+            const li = merged.vcenters.length - 1;
+            if (merged.vcenters[li]?.id === vc.id) merged.vcenters[li] = withRegistryVcenter(merged.vcenters[li], vc);
             // auto 폴백: 목 데이터에 이 vc.id가 있으면 그걸로 채운다.
             // v2.443: 채운 vCenter 에 mock 표시를 남긴다 — 이 데이터는 가짜라서 중앙에 push 하면
             // 안 되는데, DATA_SOURCE 는 'auto' 라 기존 차단(source==='mock')을 그냥 통과했다.
@@ -614,6 +665,13 @@ class Store {
    * 자격증명 거부로 멈춘 vCenter 는 병합과 같이 unreachable + authStopped 다('기다리면 된다' 는 거짓 — v2.590).
    * @returns {boolean} 게시했으면 true
    */
+  /**
+   * v3.42.0(공개 API 반증 재확인 R-2): 지금 스냅샷이 첫 수집 전 것인가 — 기동 때의 빈 스냅샷(골격 게시 전 · 기동 때부터 등록부 읽기 오류) 또는 골격(initial).
+   *   생성자의 빈 스냅샷에는 initial 표지가 없고(emptySnapshot 은 병합의 바탕이라 건드리지 않는다) 내부 소비처 40여 곳의 initial 판정도 바꾸지 않으려고
+   *   **정체성**으로 본다 — 병합 · 목 데이터 · 테스트의 직접 대입은 새 객체라 자연히 false 가 된다.
+   */
+  beforeFirstCollection() { return this.snapshot === this._bootSnapshot || this.snapshot?.initial === true; }
+
   publishSkeleton(vcenters, dataSource) {
     if (this._merged) return false;
     const skel = emptySnapshot();
@@ -759,7 +817,8 @@ export const usageReadable = (h) => h.connectionState !== 'DISCONNECTED' && h.co
  * v2.733(점검 3회차 C2-06): 호스트 용량(코어·CPU 총량·메모리 총량)을 읽었는가. REST 폴백 vCenter(vcenter/restClient.js — 목록 API 에
  *   하드웨어 요약이 없다)의 호스트는 세 필드가 **없다**. 예전에는 `|| 0` 으로 더해져 그 법인 코어 0 · vCPU:코어 0 · 오버커밋 0% 라는
  *   거짓이 됐다. 용량 합계·과할당 비율은 이것이 참인 호스트만 쓰고, 거짓인 호스트는 개수로 밝힌다(hostsCapacityUnknown·capacityUnknown).
- *   SOAP 경로는 세 필드를 항상 수로 싣는다(soapClient num() — 0 일 수는 있다) — 동작 변화는 '못 읽은' 호스트에만 있다.
+ *   54회차 F5(정정): 예전 이 자리의 'SOAP 경로는 세 필드를 항상 수로 싣는다(0 일 수는 있다)' 가 결함이었다 — 못 읽은 용량이 0 으로 실려 이 판정을 통과했다.
+ *   이제 SOAP 도 못 읽음 · 0 이하를 null 로 싣는다(soapClient hostCapacityOf). 웹 판정은 `web/src/hostCapacity.js` — 같은 입력에 같은 답(test/leftoverC56 대조).
  */
 /**
  * v2.771(점검 R6-F3-3): VM GPU 장치 조회가 실패한 스냅샷(`vcenter.vmGpuUnknown` — soapClient)에 직전 스냅샷의 vm.gpu 를 이월한다.
@@ -784,7 +843,8 @@ export function carryVmGpu(snap, prevSnap) {
   snap.vcenter.vmGpuCarried = n;
   return n;
 }
-export const hostCapacityKnown = (h) => !!h && [h.cpuCores, h.cpuTotalMhz, h.memTotalMB].every((v) => typeof v === 'number' && Number.isFinite(v));
+// 반증 K1(54회차 F5): 0 이하도 못 읽음 — 예전 판 엣지는 못 읽은 용량을 0 으로 올리고 중앙 정제(INV_NUM_KEYS)를 그대로 지난다(0 코어 · 0 MHz · 0 MB 호스트는 실재하지 않는다)
+export const hostCapacityKnown = (h) => !!h && [h.cpuCores, h.cpuTotalMhz, h.memTotalMB].every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
 
 /**
  * v2.599 RECENT2599-03: 데이터스토어 사용량을 읽었는가 — usedGB·freeGB 가 둘 다 null 이면 못 읽은 것이다
@@ -984,7 +1044,15 @@ function rollupsOf(snap, { scoped = false } = {}) {
   // 한 번만 계산해 Map으로 조회한다.
   const vcRollup = byKey('vcenter');
   const vcMetrics = new Map(vcRollup.map((x) => [x.key, x]));
-  const sites = snap.vcenters.map((vc) => ({ ...vc, metrics: vcMetrics.get(vc.id) }));
+  // 서비스 인벤토리 8차 보강 후속: 태그 인벤토리(tagInv)는 통째로 sites 에 싣지 않는다 — 상시 폴링 응답(/vcenters App 60초 · vCenter 화면 15초 ·
+  //   /overview 15초)이 이 sites 를 그대로 내보낸다. 목 20 vCenter · 5,991 VM 실측 /vcenters 476,434B 중 tagInv 396,888B(83%).
+  //   sites 의 tagInv 를 읽는 곳은 0건(웹 · 공개 API 투사 · /platform/summary · 엣지 · pyportal 전수 확인). 판정은 전부 원본 snap.vcenters[].tagInv 에서
+  //   읽는다(태그 점검 · 서비스 인벤토리 · 검색 색인 · VM 내보내기 · 비용 · Veeam · 현장 점검) — 원본은 건드리지 않는다(v3.70.0 의 tagVms 만 빼기를 넓혔다).
+  const sites = snap.vcenters.map((vc) => {
+    const { tagInv: _drop, ...rest } = vc;
+    rest.metrics = vcMetrics.get(vc.id);
+    return rest;
+  });
 
   return { global, byRegion: byKey('region'), sites };
 }

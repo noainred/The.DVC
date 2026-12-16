@@ -34,6 +34,7 @@ function dbFilesInCode() {
 const INTENTIONALLY_EXCLUDED = new Set([
   'ipam.db',          // 외부 프로그램이 경로를 고정해 읽는 공유 파일 — 옮기면 연동이 조용히 끊긴다
   'vcenter-logs.db',  // 설정 › vCenter 로그 보관에 자체 경로(storagePath)가 있다 — 이중 제어 금지
+  'ossec.db',         // v3.78 OS 보안 점검 — 보안 서비스 프로세스만 연다(CONFIG_DIR/ossec/). 격리 단위가 그 폴더만 보이게 묶으므로 dbDir 로 옮기면 서비스가 못 연다
 ]);
 
 test('코드가 만드는 모든 DB 가 마이그레이션 대상이거나 명시적으로 제외돼 있다(누락 자동 검출)', () => {

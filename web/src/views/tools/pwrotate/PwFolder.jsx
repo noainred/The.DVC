@@ -1,4 +1,4 @@
-/** VM 폴더 — vCenter 처럼 폴더 나무로 VM 을 보고, VM 별 비밀번호 상태를 확인하고, 폴더 단위로 회차(사전 점검 · 시험 포함)를 만든다(v2.915). */
+/** VM 폴더 — vCenter 처럼 폴더 나무로 VM 을 보고, VM 별 비밀번호 상태를 확인하고, 폴더 단위로 회차(사전 점검 · 시험 포함)를 만든다(v3.92). */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Select from '../../../components/Select.jsx';
 import { fetchJson } from '../../../api.js';

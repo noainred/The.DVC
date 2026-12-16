@@ -1,4 +1,4 @@
-/** 설정 — 2인 승인 · 단계 비율 · 시도 상한(잠금 방지) · 허용 시간 창 · 차단기 · 복잡도 · 기본 계정(v2.915). 저장은 본인 OTP. */
+/** 설정 — 2인 승인 · 단계 비율 · 시도 상한(잠금 방지) · 허용 시간 창 · 차단기 · 복잡도 · 기본 계정(v3.92). 저장은 본인 OTP. */
 import React, { useState } from 'react';
 import Select from '../../../components/Select.jsx';
 import { putJson } from '../../../api.js';

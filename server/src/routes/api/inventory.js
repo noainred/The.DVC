@@ -2,21 +2,34 @@
 import { requirePerm, requireRole } from '../../auth/auth.js';
 import { userHasPermission } from '../../auth/permissions.js'; // v2.583: /top 의 inv.* 집행
 import { scopedVcenterIds, inUserScope, writeScopedVcenterIds } from '../../auth/scope.js';
-import { store, usageReadable, dsUsageReadable, dsUsedOf, dsUsageUnknownOf, hostCapacityKnown } from '../../store.js'; // v2.771(R6-F3-2) 용량 판정도 store 하나
+import { store, usageReadable, dsUsageReadable, dsUsedOf, dsUsageUnknownOf, hostCapacityKnown, siteInventoryStale } from '../../store.js'; // v2.771(R6-F3-2) 용량 판정도 store 하나 · v2.915 낡은 값 판정
+import { platformSummaryOf } from '../../inventory/platformSummary.js'; // v2.915 가상화 플랫폼 허브
 import { numOrNull } from '../../util/numOrNull.js';
+import { vmSumsOf, vmAllocOf, newVmSum, vmSumAdd } from '../../vcenter/vmSums.js'; // v3.19.0 /hosts 요약 VM 할당 합 — 점검 표 · 법인별 · 호스트 엑셀과 같은 판정 코어(v3.19.1 '전부 못 읽음' 도 그 모듈이 · v3.19.2 /summary 합도)
 import { clusterCountOf } from '../../clustercfg/analyze.js'; // v2.743 LEFT-07 — 클러스터 개수(묶음 키)
 const pctOrNullR = (u, t) => (t > 0 ? Math.round((u / t) * 100) : null);
 import { browseDatastore, onDemandErrorFields } from '../../vcenter/dsBrowse.js';
 import { listMutes, addMute, removeMute, muteCreateIssue, muteDeleteIssue, visibleMutes } from '../../alarm-mutes.js';
 import { auditMiddleware } from '../../audit.js'; // v2.478(감사 S15): 알람 음소거는 무기록이었다
 import { recordToolUse, getTopTools } from '../../tool-usage.js';
-import { memoJson, applyFilters, sortBy, scopeKey, osFamily } from './shared.js';
+import { memoJson, applyFilters, sortBy, scopeKey, osFamily, vcenterPickOf, vcenterPickKey } from './shared.js';
 import { isPagedRequest, prepareVmPage, buildVmPage } from '../../inventory/vmPaging.js'; // v2.730(I-02)
 import { parseVmFacets, passGpu, filterVmsByFacets, vmDistribution, VM_FACET_KEYS } from '../../inventory/vmDist.js'; // v2.746(VM 상세 C안)
 import { parseSignalQuery, filterVmsBySignal, signalCounts, signalContext, vmSignalsOf } from '../../inventory/vmSignals.js'; // v2.909 가상화 서버 허브
 import { vmTotals } from '../../inventory/vmTotals.js';
+import { buildOsActual, pickMemoFor } from '../../inventory/osActual.js';   // v3.71 실제 OS 4단계 — Summary 실제 설치 OS 합계
+import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 살아 있는 보고가 없거나 확실하지 않을 때 저장소 기준점(osRowKeyOf 규칙)
+import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
+import { natureState, natureFlagsOf, natureGenKey } from '../../inventory/natureManual.js';
+import { natureBaseOf } from '../../inventory/vmNature.js';
+import { NATURE_REVIEW_AFTER_MS } from '../../inventory/natureView.js';   // v3.80 VM 성격 수동 지정
 import { vmByVcenter } from '../../inventory/vmByVcenter.js';
-import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
+import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
+import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
+import { createYielder } from '../../util/timeSlice.js';
+import { codeOf503 } from '../../util/persistent503.js';
+import { isAdminReq } from '../../auth/addressMask.js';   // v3.65 NIC MAC 가림 판본
+import { maskHostNicMacs, maskVmNicMacs } from '../../inventory/nicMacMask.js';
 
 /**
  * 인벤토리 조회 권한 게이트(v2.536 — 인증·인가 전수 감사).
@@ -147,10 +160,11 @@ function matchVmsFacet(snap, q, user, sel, { sort = null, signal = null, ctx = n
   return { pre: pre.vms, gpuCounts: pre.gpuCounts, kpiVms, items: filterVmsBySignal(filterVmsByFacets(kpiVms, sel), signal, ctx) };
 }
 
-/** v2.909: 신호 판정 문맥 — 'VM 구성 점검' 설정(스냅샷 기준 일수·예외). 캐시 키에는 설정 개정(rev)을 넣는다(설정을 바꾸면 다음 요청부터 새 판정). */
+/** v2.909: 신호 판정 문맥 — 'VM 구성 점검' 설정(스냅샷 기준 일수·예외 · 보류). 캐시 키에는 판정 개정(설정 rev + 보류 세대)을 넣는다(설정 · 보류를 바꾸면 다음 요청부터 새 판정 —
+ *   재반증 r3770q: rev 만이면 보류를 바꾼 뒤 TTL 동안 ‘오래된 스냅샷’ 신호가 옛 판정). */
 function vmSignalCtx() {
   const s = loadVmHygieneSettings();
-  return { ctx: signalContext(s, Date.now()), rev: s?.rev ?? '-' };
+  return { ctx: signalContext(s, Date.now()), rev: vmHygieneJudgeRev(s) };
 }
 
 export function registerInventory(api) {
@@ -193,8 +207,10 @@ api.get('/summary', (req, res) => memoJson(req, res, 'summary', (snap) => {
   const dsUsageUnknownCount = datastores.filter(dsUsageUnknownOf).length;
 
   // VM allocation totals (what is provisioned, regardless of host capacity)
-  const vmVcpu = sum(vms, (v) => v.cpuCount);
-  const vmRamMB = sum(vms, (v) => v.memMB);
+  // v3.19.2: 합은 판정 코어(vcenter/vmSums.js) — 못 읽은 cpuCount · memMB(null · '')는 0 으로 더하지 않고 따로 센다(vcpuUnknown · ramUnknown).
+  //   VM 이 있는데 하나도 못 읽었으면 합은 0 이 아니라 null(vmAllocOf). 이 합은 **템플릿 포함**이다(전 VM 인벤토리 — 공개 API vmVcpu · vmRamMB 와 같은 값).
+  const vmAllSum = vmSumsOf(vms, { includeTemplates: true });
+  const { vcpu: vmVcpu, memMB: vmRamMB } = vmAllocOf(vmAllSum);
   // v2.771(점검 R6-F3-2): 용량(코어·CPU·메모리 총량)을 못 읽은 호스트(REST 폴백 — store.hostCapacityKnown)가 있으면 분모는 읽은 호스트만,
   //   분자는 전 VM 이라 vCPU:코어·RAM 오버커밋이 부푼다(실측 2:1·50% → 4·100%). 형제 /tools/capacity·compareMatrix(C2-06)와 같은 규칙 —
   //   비율은 null('—')이고 뺀 호스트 수를 hostsCapacityUnknown 으로 싣는다. 합계(cpuCores·memTotalGB)는 공개 API 대조 계약이라 그대로 둔다.
@@ -218,10 +234,9 @@ api.get('/summary', (req, res) => memoJson(req, res, 'summary', (snap) => {
   for (const v of osVms) {
     const f = osFamily(v.guestOS);
     osDist[f] = (osDist[f] || 0) + 1;
-    const a = osAlloc[f] || (osAlloc[f] = { name: f, vms: 0, vcpu: 0, ramMB: 0, diskGB: 0, storageUnknown: 0 });
+    const a = osAlloc[f] || (osAlloc[f] = { name: f, vms: 0, sum: newVmSum(), diskGB: 0, storageUnknown: 0 });
     a.vms += 1;
-    a.vcpu += v.cpuCount || 0;
-    a.ramMB += v.memMB || 0;
+    vmSumAdd(a.sum, v);                                // v3.19.2: 못 읽은 cpuCount · memMB 는 합에서 빼고 센다(템플릿은 위 kind 필터가 정한다)
     const sg = numOrNull(v.storageGB);                 // v2.727(C-01): null 은 합에서 빼고 센다
     if (sg == null) a.storageUnknown += 1; else a.diskGB += sg;
   }
@@ -232,15 +247,18 @@ api.get('/summary', (req, res) => memoJson(req, res, 'summary', (snap) => {
   // vCenter마다 hosts/vms/datastores 전체를 재필터하면 O(vCenter×N)이라 28×5,800으로 커진다.
   // 호스트/VM/DS를 vcenterId 기준으로 '1회' 그룹핑(O(N))한 뒤 누적한다(롤업 규칙).
   const acc = new Map(); // vcId -> { hosts, vms, vmsOn, cpuCores, memMB, dsCapGB, dsUnknown, vcpu, ramMB, provGB, powerW }
-  const bucket = (id) => { let b = acc.get(id); if (!b) { b = { hosts: 0, vms: 0, vmsOn: 0, cpuCores: 0, memMB: 0, dsCapGB: 0, dsCapAllGB: 0, dsUnknown: 0, vcpu: 0, ramMB: 0, provGB: 0, storageUnknown: 0, powerW: 0, powerN: 0 }; acc.set(id, b); } return b; };
-  for (const h of hosts) { const b = bucket(h.vcenterId); b.hosts++; b.cpuCores += h.cpuCores || 0; b.memMB += h.memTotalMB || 0; if (h.powerWatts > 0) { b.powerW += h.powerWatts; b.powerN++; } }
-  // v2.727(C-01): provGB 는 읽은 VM 만, 못 읽은 수는 storageUnknown.
-  for (const v of vms) { const b = bucket(v.vcenterId); b.vms++; if (v.powerState === 'POWERED_ON') b.vmsOn++; b.vcpu += v.cpuCount || 0; b.ramMB += v.memMB || 0; const sg = numOrNull(v.storageGB); if (sg == null) b.storageUnknown++; else b.provGB += sg; }
+  const bucket = (id) => { let b = acc.get(id); if (!b) { b = { hosts: 0, vms: 0, vmsOn: 0, cpuCores: 0, memMB: 0, dsCapGB: 0, dsCapAllGB: 0, dsUnknown: 0, vm: newVmSum(), provGB: 0, storageUnknown: 0, powerW: 0, powerN: 0, capUnknown: 0 }; acc.set(id, b); } return b; };
+  // 2차 공통 기능 점검 10회차: vCenter 별로도 전체 합계(v2.771 R6-F3-2 hostsCapacityUnknown)와 같은 판정으로 '용량을 못 읽은 호스트' 를 센다.
+  //   예전엔 그 수를 싣지 않아 Summary 의 vCenter 별 가상화율(할당 ÷ 물리)이 분모만 빠진 부분 합으로 부풀었다. 합(cpuCores · memTotalGB)은 예전 그대로(공개 API 대조 계약).
+  for (const h of hosts) { const b = bucket(h.vcenterId); b.hosts++; b.cpuCores += h.cpuCores || 0; b.memMB += h.memTotalMB || 0; if (!hostCapacityKnown(h)) b.capUnknown++; if (h.powerWatts > 0) { b.powerW += h.powerWatts; b.powerN++; } }
+  // v2.727(C-01): provGB 는 읽은 VM 만, 못 읽은 수는 storageUnknown. v3.19.2: vCPU · 메모리도 같은 규칙 — 코어 vmSumAdd(못 읽은 수는 b.vm.vcpuUnknown · memUnknown).
+  for (const v of vms) { const b = bucket(v.vcenterId); b.vms++; if (v.powerState === 'POWERED_ON') b.vmsOn++; vmSumAdd(b.vm, v); const sg = numOrNull(v.storageGB); if (sg == null) b.storageUnknown++; else b.provGB += sg; }
   // v2.631(AX2-01): vCenter 카드(롤업 storageTotalTB)와 같은 기준 — 사용량 미상 DS 는 용량에서 빼고 개수를 싣는다.
   //   v2.632(AX1-2632-04·WEB2632-01): 설치 용량 전체(미상 DS 포함)는 storageTotalTBAll 로 따로 싣는다 — 프로비저닝 비교는 그 값을 쓴다.
   for (const d of datastores) { const b = bucket(d.vcenterId); b.dsCapAllGB += d.capacityGB || 0; if (dsUsageReadable(d)) b.dsCapGB += d.capacityGB || 0; else if (dsUsageUnknownOf(d)) b.dsUnknown++; }
   const byVcenter = vcenters.map((vc) => {
     const b = acc.get(vc.id) || bucket(vc.id);
+    const vmAl = vmAllocOf(b.vm);                         // v3.19.2: VM 이 있는데 하나도 못 읽었으면 null(0 이 아니다)
     return {
       id: vc.id, name: vc.name, region: vc.location?.region, status: vc.status,
       hosts: b.hosts,
@@ -248,11 +266,14 @@ api.get('/summary', (req, res) => memoJson(req, res, 'summary', (snap) => {
       vmsPoweredOn: b.vmsOn,
       cpuCores: b.cpuCores,
       memTotalGB: round(b.memMB / 1024),
+      hostsCapacityUnknown: b.capUnknown,                 // 2차 공통 기능 점검 10회차: 용량을 못 읽어 cpuCores · memTotalGB 에서 뺀 호스트 수
       storageTotalTB: round(b.dsCapGB / 1024, 1),
       storageTotalTBAll: round(b.dsCapAllGB / 1024, 1),   // 미상 DS 포함 설치 용량(프로비저닝 비교용)
       datastoresUsageUnknown: b.dsUnknown,
-      vcpuAllocated: b.vcpu,
-      ramAllocatedGB: round(b.ramMB / 1024),
+      vcpuAllocated: vmAl.vcpu,                           // 읽은 VM 만의 합(vcpuUnknown > 0 이면 부분 합 — 최소값) · 전부 못 읽으면 null
+      ramAllocatedGB: vmAl.memMB == null ? null : round(vmAl.memMB / 1024),
+      vcpuUnknown: b.vm.vcpuUnknown,                      // v3.19.2: vCPU 를 못 읽어 vcpuAllocated 에서 뺀 VM 수(템플릿 포함)
+      ramUnknown: b.vm.memUnknown,                        // v3.19.2: 메모리를 못 읽어 ramAllocatedGB 에서 뺀 VM 수
       provisionedTB: round(b.provGB / 1024, 1),
       vmStorageUnknown: b.storageUnknown,                 // v2.727(C-01): 용량을 못 읽어 provisionedTB 에서 뺀 VM 수
       // v2.720(감사 B1-04): 전력을 보고한 호스트가 0대면 0 kW 가 아니라 null(측정 없음) — store.powerOf 와 같은 규칙.
@@ -315,31 +336,73 @@ api.get('/summary', (req, res) => memoJson(req, res, 'summary', (snap) => {
       annualMwh: round((powerWatts * 24 * 365) / 1e9, 1),
     },
     allocation: {
-      vcpuAllocated: vmVcpu,
-      ramAllocatedGB: round(vmRamMB / 1024),
+      vcpuAllocated: vmVcpu,                              // v3.19.2: 읽은 VM 만의 합 · VM 이 있는데 하나도 못 읽었으면 null
+      ramAllocatedGB: vmRamMB == null ? null : round(vmRamMB / 1024),
+      vcpuUnknown: vmAllSum.vcpuUnknown,                  // v3.19.2: vCPU 를 못 읽어 합에서 뺀 VM 수(공개 API vmVcpuUnknown 과 같은 수)
+      ramUnknown: vmAllSum.memUnknown,                    // v3.19.2: 메모리를 못 읽어 합에서 뺀 VM 수(공개 API vmRamUnknown)
       provisionedStorageTB: round(vmProvGB / 1024, 1),
       vmStorageUnknown,                                   // v2.727(C-01): 용량을 못 읽어 provisionedStorageTB 에서 뺀 VM 수
       // Overcommit: allocated vCPU / physical cores, allocated RAM / physical RAM
-      vcpuPerCore: hostsCapacityUnknown > 0 ? null : cpuCores > 0 ? round(vmVcpu / cpuCores, 2) : 0,
-      ramOvercommitPct: hostsCapacityUnknown > 0 ? null : memTotalMB > 0 ? Math.round((vmRamMB / memTotalMB) * 100) : 0,
+      //   v3.19.2: 분자(할당 합)를 하나도 못 읽었으면 비율도 null. 일부만 못 읽었으면 읽은 값으로 낸 최소값이다(화면이 vcpuUnknown · ramUnknown 으로 '≥' 를 붙인다).
+      vcpuPerCore: hostsCapacityUnknown > 0 || vmVcpu == null ? null : cpuCores > 0 ? round(vmVcpu / cpuCores, 2) : 0,
+      ramOvercommitPct: hostsCapacityUnknown > 0 || vmRamMB == null ? null : memTotalMB > 0 ? Math.round((vmRamMB / memTotalMB) * 100) : 0,
       hostsCapacityUnknown,                               // v2.771(R6-F3-2): 용량을 못 읽은 호스트 수(있으면 위 두 비율은 null)
       avgVmPerHost: hosts.length > 0 ? round(vms.length / hosts.length, 1) : 0,
     },
     osDistribution: Object.entries(osDist).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
-    osAllocation: Object.values(osAlloc).map((a) => ({
+    osAllocation: Object.values(osAlloc).map((a) => { const al = vmAllocOf(a.sum); return {
       name: a.name,
       vms: a.vms,
-      vcpu: a.vcpu,
-      ramGB: round(a.ramMB / 1024),
+      vcpu: al.vcpu,                                    // v3.19.2: 읽은 VM 만의 합 · 그 OS 의 VM 을 하나도 못 읽었으면 null
+      ramGB: al.memMB == null ? null : round(al.memMB / 1024),
+      vcpuUnknown: a.sum.vcpuUnknown,                   // v3.19.2: vCPU 를 못 읽어 vcpu 에서 뺀 VM 수
+      ramUnknown: a.sum.memUnknown,                     // v3.19.2: 메모리를 못 읽어 ramGB 에서 뺀 VM 수
       diskGB: a.diskGB,
       diskTB: round(a.diskGB / 1024, 1),
       storageUnknown: a.storageUnknown,                 // v2.727(C-01)
-    })).sort((a, b) => b.vcpu - a.vcpu),
+    }; }).sort((a, b) => (b.vcpu ?? -1) - (a.vcpu ?? -1)),   // 못 읽은 행(null)은 뒤로
     byVcenter,
   };
   // 본문은 applyFilters(req.user)로 스코프되지만 memoJson 캐시 키에 scope 서명이 없으면 무제한
   // 계정의 전체 요약이 범위 제한 계정에 캐시로 새어 나간다(상시 폴링 경로 — 실제 유출). extraKey 필수.
 }, { extraKey: scopeKey(req.user, store.get()) }));
+
+// v3.71(실제 OS 4단계 — 시안 docs/design/real-os/Main.dc.html · 컨펌 2026-12-01): Summary 'OS 종류 · 버전별 vCPU · 메모리 · 디스크 합계' 의 **실제 설치 OS** 기준.
+//   범위는 /summary 와 같은 applyFilters(사용자 scope 를 요청 필터보다 먼저) · 응답 캐시는 범위 서명 열쇠(extraKey — 범위 계정에 전 법인 합계가 새지 않게).
+//   판정은 한 벌(inventory/osActual.js 머리 주석 — 판정 코어 · 지원 상태 · 보고 없음 사유는 점검 카드와 같은 함수). 쿼리 power(all/on/off) · kind(all/vm/template) · nature(all/general/special).
+api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actual', (snap) => {
+  const vcenters = applyFilters(snap.vcenters.map((v) => ({ ...v, vcenterId: v.id })), req.query, snap, ['name'], req.user);
+  const vcIds = new Set(vcenters.map((v) => v.id));
+  const vms = snap.vms.filter((v) => vcIds.has(v.vcenterId));
+  // 함대 최신 마이너는 사용자 범위 전체로(요청 필터 전 — VM 목록 /tools/guest-os/actual-vms 와 같은 집합 · v3.71 반증 B)
+  const allowed = scopedVcenterIds(req.user, snap);
+  const fleetVcenters = allowed ? snap.vcenters.filter((v) => allowed.has(v.id)) : snap.vcenters;
+  const fleetVms = allowed ? snap.vms.filter((v) => allowed.has(v.vcenterId)) : snap.vms;
+  const latestOf = osLatestBatch();
+  const nl = natureState();   // 목록 · 표지를 같은 읽기에서(반증 E 3회차 R-2)
+  const out = buildOsActual(vms, vcenters, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters,
+    natures: nl.map });   // v3.80 VM 성격 수동 지정(VM 목록 · 점검 카드와 같은 판정)
+  // 지정 파일을 못 읽음 · 손상 — 수에 지정이 빠졌을 수 있다(조용히 세지 않는다 — 5축 M1 · 반증 E A3 · C2). 열쇠에 상태가 들어가 캐시에 남지 않는다(natureGenKey)
+  Object.assign(out, natureFlagsOf(nl));
+  // 기동 뒤 한 번도 못 읽음 — 지정 수는 모른다(0 이 아니다 · 3회차 화면 확인): 수동 지정 수 · 다시 확인 수를 싣지 않는다
+  if (nl.neverRead) { if (out.support) out.support.manual = null; } else {
+    // 5축 2회차(결정 ③ 의 통제가 첫 화면에도): 이 범위의 지정 수 · 지정(확인)한 지 기한을 넘긴 수 — 메모리의 지정 시각만 센다(DB 조회 없음 · O(지정 수)). 'OS 가 바뀜' 은 지정 목록에만.
+    //   세는 집합은 VM 목록 칩(natureTotal)과 같다(반증 E 3회차 R-4: 스냅샷의 vCenter 만 세면 등록에서 빠진 vCenter 의 지정이 빠져 링크를 따라간 목록과 수가 달랐다) —
+    //   범위 안 전부 · 요청이 고른 vCenter(vcenterId · vcenterIds)면 그 id 만(빠진 vCenter 를 고른 것도) · 지역 · 이름 필터면 그 조건에 맞는 지금 있는 vCenter 만
+    //   (빠진 vCenter 는 지역 · 이름을 모른다). 좁혔는지는 **요청 쿼리로** 본다(4회차 S-1: vCenter 수 비교는 '지금 있는 vCenter 전부' 를 고른 요청을 좁히지 않은 것으로 봤다).
+    const pick = vcenterPickOf(req.query, snap);
+    const byPresent = !!(req.query.region || req.query.q);
+    const now = Date.now(); let total = 0; let old = 0;
+    for (const e of nl.map.values()) {
+      if ((allowed && !allowed.has(e.vcenterId)) || (pick && !pick.has(e.vcenterId)) || (byPresent && !vcIds.has(e.vcenterId))) continue;
+      total += 1; if (now - natureBaseOf(e) > NATURE_REVIEW_AFTER_MS) old += 1;
+    }
+    out.natureReview = { total, old, afterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000) };
+  }
+  // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
+  //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
+  return latestOf ? out : { ...out, storeUnavailable: true, __noStore: true };
+}, { extraKey: scopeKey(req.user, store.get()), genKey: natureGenKey() }));   // 지정 세대(+ 못 읽음 · 손상) — 저장 즉시 반영
 
 // 인벤토리 목록 5종(/hosts /vms /datastores /networks /alarms)은 상시 폴링 경로라 memoJson 으로
 // 감싼다(v2.342 성능 1차): ① 같은 스냅샷+같은 쿼리는 계산 1회(single-flight — N명이 같은 화면을
@@ -359,12 +422,17 @@ api.get('/hosts', invHosts, (req, res) => memoJson(req, res, 'inv:hosts', (snap)
   // in-scope 호스트에 올라간 VM 만 한 번에 골라 vCPU·메모리 할당을 합산한다((vcenterId, host) 키 —
   // 동명 호스트가 여러 사이트에 있어도 섞이지 않게).
   const hostVms = snap.vms.filter((v) => hostKeys.has(`${v.vcenterId}\t${v.host}`));
-  const vcoreAllocated = hostVms.reduce((a, v) => a + (v.cpuCount || 0), 0);
-  const vmemAllocatedMB = hostVms.reduce((a, v) => a + (v.memMB || 0), 0);
+  // v3.19.0: 합은 점검 표 · 법인별 보기와 같은 판정 코어(vcenter/hostChecks.js vmSumsOf) — 템플릿은 세지 않고, 못 읽은
+  //   cpuCount · memMB 는 0 으로 더하지 않고 따로 센다(예전 `v.cpuCount || 0` 은 템플릿까지 더해 같은 범위의 vCore 비율이 화면마다 달랐다).
+  const vmSum = vmSumsOf(hostVms);
+  //   VM 이 있는데 하나도 못 읽었으면 0 이 아니라 모름(null) — 판정은 vmAllocOf 하나(v3.19.1 — 법인별 · 호스트 엑셀과 같은 함수).
+  const { vcpu: vcoreAllocated, memMB: vmemAllocatedMB } = vmAllocOf(vmSum);
   const verMap = {};
   for (const h of hosts) { const v = h.version || 'unknown'; verMap[v] = (verMap[v] || 0) + 1; }
   const physicalCores = sm((h) => h.cpuCores);
   const physicalMemMB = sm((h) => h.memTotalMB);
+  // 54회차(다른 세션 9 · 10회차 반증 — 재현): 용량을 못 읽은 호스트가 있으면 비율의 분모가 부분 합이다 — 알림 · Summary 와 같은 판정(hostCapacityKnown)으로 비율을 내지 않는다
+  const hostsCapacityUnknown = hosts.filter((h) => !hostCapacityKnown(h)).length;
   const summary = {
     total: hosts.length,
     connected: hosts.filter((h) => h.connectionState === 'CONNECTED').length,
@@ -375,17 +443,23 @@ api.get('/hosts', invHosts, (req, res) => memoJson(req, res, 'inv:hosts', (snap)
     poweredOff: hosts.filter((h) => h.powerState && h.powerState !== 'POWERED_ON').length,
     physicalCores,
     logicalCores: sm((h) => h.cpuThreads || h.cpuCores),
-    vcoreAllocated,
-    vcorePerCore: physicalCores > 0 ? Math.round((vcoreAllocated / physicalCores) * 100) / 100 : 0,
+    vcoreAllocated,                                     // 읽은 VM 만의 합(vcpuUnknown > 0 이면 부분 합 — 최소값)
+    vcpuUnknown: vmSum.vcpuUnknown,                      // v3.19.0: vCPU 를 못 읽어 vcoreAllocated 에서 뺀 VM 수(템플릿 제외)
+    vcorePerCore: hostsCapacityUnknown ? null : vcoreAllocated == null ? null : physicalCores > 0 ? Math.round((vcoreAllocated / physicalCores) * 100) / 100 : 0,
+    hostsCapacityUnknown,
     memTotalGB: Math.round(physicalMemMB / 1024),
     // 메모리 가상화율(오버커밋) = 할당된 VM 메모리 합 / 물리 호스트 메모리 합. 1.0 초과면 오버커밋.
-    vmemAllocatedGB: Math.round(vmemAllocatedMB / 1024),
-    memOvercommit: physicalMemMB > 0 ? Math.round((vmemAllocatedMB / physicalMemMB) * 100) / 100 : 0,
+    vmemAllocatedGB: vmemAllocatedMB == null ? null : Math.round(vmemAllocatedMB / 1024),
+    vmemUnknown: vmSum.memUnknown,                       // v3.19.0: 메모리를 못 읽어 vmemAllocatedGB · memOvercommit 에서 뺀 VM 수(호스트 메모리가 아니다)
+    memOvercommit: hostsCapacityUnknown ? null : vmemAllocatedMB == null ? null : physicalMemMB > 0 ? Math.round((vmemAllocatedMB / physicalMemMB) * 100) / 100 : 0,
     powerKw: Math.round(sm((h) => h.powerWatts) / 100) / 10,
     esxiVersions: Object.entries(verMap).map(([version, count]) => ({ version, count })).sort((a, b) => b.count - a.count),
   };
-  return { total: hosts.length, items: hosts, summary };
-}, { extraKey: scopeKey(req.user, store.get()) }));
+  // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자 판본은 물리 NIC MAC 을 싣지 않는다(판정 inventory/nicMacMask.js 하나 — 캐시 열쇠에 판본)
+  const macAdmin = isAdminReq(req);
+  return { total: hosts.length, items: macAdmin ? hosts : hosts.map(maskHostNicMacs), summary, ...(macAdmin ? {} : { macHidden: true }) };
+  // v3.20.0: 고른 법인 목록(정규화)도 키에 — URL 이 이미 다르지만 '범위 · 고른 법인' 을 키에서 바로 읽게 한다.
+}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|mac${isAdminReq(req) ? 'a' : 'h'}` }));
 
 /** 요청의 원문 쿼리 문자열('?' 뒤) — 없으면 ''. 정규화기를 거치기 전 모양을 보기 위한 것이다. */
 function rawQueryOf(req) {
@@ -412,6 +486,10 @@ api.get('/vms', invVms, (req, res) => {
   if (!sp.ok) return res.status(400).json({ ok: false, error: 'bad-facet', reason: 'bad-facet', field: sp.field });
   const useSig = !!(sp.signal || sp.want);
   const sig = useSig ? vmSignalCtx() : { ctx: null, rev: '' };
+  // 재반증 r3770s G1 · r3770t E1: 판정 개정은 세대 조각(genKey)에 — 신호를 쓰는 요청만 판정에 기대므로 캐시 이름을 나눈다('inv:vms-sig').
+  //   한 이름에 두면 조각이 다른 두 꼴이 서로의 칸을 세대 축출로 지우고(r3770s), 같은 조각을 주면 판정과 무관한 신호 없는 요청이
+  //   보류를 쓸 때마다 다시 계산하며 보류 파일 stat · 설정 로드에 묶인다(r3770t — VM 5,850대 11~16ms). 이름이 다르면 칸 묶음도 따로다(snapCache).
+  const memoName = useSig ? 'inv:vms-sig' : 'inv:vms';
   const paged = isPagedRequest(req.query);
   if (paged) {
     const snapNow = store.get();
@@ -420,7 +498,7 @@ api.get('/vms', invVms, (req, res) => {
     if (!chk.ok) return res.status(chk.status).json({ ok: false, error: chk.code, reason: chk.code, ...(chk.why ? { why: chk.why } : {}) });
   }
   const wantDist = req.query.dist === '1' || req.query.dist === 'true';
-  return memoJson(req, res, 'inv:vms', (snap) => {
+  return memoJson(req, res, memoName, (snap) => {
   const q = req.query;
   // 페이지 순회는 vmPaging 이 전순서(정렬 값 → VM id)로 정렬한다 — 예전 정렬(동률은 스냅샷 순서)은 경계에서 누락·중복이 난다.
   const matched = matchVmsFacet(snap, q, req.user, sel, { sort: q.sortBy && !paged ? (arr) => sortBy(arr, q.sortBy, q.order) : null, signal: sp.signal, ctx: sig.ctx });
@@ -432,7 +510,10 @@ api.get('/vms', invVms, (req, res) => {
   if (sp.want) extra.signalCounts = { ...signalCounts(vms, sig.ctx), snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null };
   if (sp.signal) extra.signal = sp.signal;
   // 항목별 신호는 signals=1 일 때만(페이지 항목만 — 많아야 limit 개). 원본 스냅샷 객체는 바꾸지 않는다.
-  const withSig = (arr) => (sp.want ? arr.map((v) => ({ ...v, signals: vmSignalsOf(v, sig.ctx) })) : arr);
+  // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자 판본은 vNIC · 게스트 NIC MAC 을 싣지 않는다(판정 inventory/nicMacMask.js 하나 — 캐시 열쇠에 판본)
+  const macAdmin = isAdminReq(req);
+  const withSig = (arr) => { const a = macAdmin ? arr : arr.map(maskVmNicMacs); return sp.want ? a.map((v) => ({ ...v, signals: vmSignalsOf(v, sig.ctx) })) : a; };
+  if (!macAdmin) extra.macHidden = true;
   const limit = Math.max(1, Math.min(Number(q.limit) || 500, 5000)); // Math.max(1,…): 음수 limit 이 slice(0,-n)로 뒤에서 잘리는 것 방지
 
   // Aggregate over ALL matched VMs (not just the page) so the UI can show the
@@ -449,7 +530,7 @@ api.get('/vms', invVms, (req, res) => {
   const items = list.slice(0, limit);
   // 예전 응답에는 이어 받는 방법이 없다(nextCursor:null) — 나머지는 paged=1 로 다시 요청한다.
   return { total: list.length, items: withSig(items), totals, returned: items.length, hasMore: list.length > items.length, nextCursor: null, snapshotAt, ...extra };
-}, { extraKey: `${scopeKey(req.user, store.get())}${useSig ? `|h${sig.rev}` : ''}` });
+}, { genKey: useSig ? `h${sig.rev}` : '', extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|mac${isAdminReq(req) ? 'a' : 'h'}` });
 });
 
 // v2.909(가상화 서버 허브 · 시안 ③): 법인(vCenter)별 VM 집계. /vms 와 같은 범위·필터(matchVms — 패널·GPU·신호 선택은 빼고).
@@ -462,16 +543,36 @@ api.get('/vms/by-vcenter', invVms, (req, res) => {
     const q0 = { ...req.query };
     for (const k of [...FACET_STRIP_KEYS, 'signal', 'signals']) delete q0[k];
     const { vms } = matchVms(snap, q0, req.user);
-    const vcId = typeof req.query.vcenterId === 'string' && req.query.vcenterId ? req.query.vcenterId : null;
+    // v3.20.0: 고른 법인(vcenterId 하나 또는 vcenterIds 목록 — shared.js vcenterPickOf). 범위가 먼저 · 범위 밖만 고르면 0곳.
+    const pick = vcenterPickOf(req.query, snap);
     const region = typeof req.query.region === 'string' && req.query.region ? req.query.region : null;
     const vcenters = (snap.vcenters || [])
       .filter((v) => !allowed || allowed.has(v.id))
-      .filter((v) => !vcId || v.id === vcId)
+      .filter((v) => !pick || pick.has(v.id))
       .filter((v) => !region || v.location?.region === region);
     const narrowed = !!(req.query.q || req.query.powerState || req.query.os || req.query.host || req.query.toolsStatus);
     const r = vmByVcenter({ vcenters, vms, ctx: sig.ctx, dropEmpty: narrowed });
     return { ok: true, ...r, snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null, snapshotAt: snap.generatedAt ?? null, initial: snap.initial === true };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|h${sig.rev}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}` });
+});
+
+// v3.21.0 VM 탭 '분석' 보기(설계 docs/design/vm-insight · 집계 inventory/vmInsight.js) — 법인(vCenter)마다 한 줄 + 법인마다 상위 N.
+//   화면이 바로가기에서 고른 법인의 줄을 더한다(선택을 바꿀 때 서버 왕복이 없다) — 그래서 vcenterId · vcenterIds 는 **받지 않는다**(법인별 줄을 다 준다).
+//   범위(scope)가 먼저 · region 쿼리는 그 안에서 리전만 남긴다. 판정은 새로 하지 않는다(신호 · 스냅샷 기준은 VM 구성 점검 설정 — 캐시 키에 개정).
+//   상시 폴링 경로: memoJson + 범위 키(응답에 역할 · 권한에 따라 다른 칸이 없어 역할은 키에 넣지 않는다 — /vms/by-vcenter 와 같은 꼴) · VM 사이 시간 기준 양보.
+api.get('/vms/insight', invVms, (req, res) => {
+  const sig = vmSignalCtx();
+  return memoJson(req, res, 'inv:vms-insight', async (snap) => {
+    const allowed = scopedVcenterIds(req.user, snap);
+    const region = typeof req.query.region === 'string' && req.query.region ? req.query.region : null;
+    const vcenters = (snap.vcenters || [])
+      .filter((v) => v && (!allowed || allowed.has(v.id)))
+      .filter((v) => !region || v.location?.region === region);
+    const regionIds = region ? new Set(vcenters.map((v) => v.id)) : null;
+    const vms = (snap.vms || []).filter((v) => v && (!allowed || allowed.has(v.vcenterId)) && (!regionIds || regionIds.has(v.vcenterId)));
+    const r = await vmInsightOf({ vcenters, vms, ctx: sig.ctx, unlisted: !region, yielder: createYielder(15) });
+    return { ok: true, generatedAt: snap.generatedAt ?? null, initial: snap.initial === true, region, ...r };
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: scopeKey(req.user, store.get()) });
 });
 
 // VM 단건 조회 — 이름/IP/호스트명으로 스냅샷에서 찾아 상세 팝업에 쓴다(모든 화면 공용).
@@ -502,7 +603,39 @@ api.get('/vms/lookup', invVms, (req, res) => {
     const n = String(name).toLowerCase();
     vm = vms.find((v) => (v.name || '').toLowerCase() === n) || vms.find((v) => (v.name || '').toLowerCase().includes(n));
   }
+  // v2.963: signals=1 — VM 상세 드로어가 목록 없이 열렸을 때(알람 · 탐색 · VmLink · 호스트 전체 페이지 …) 신호를 한 번에 받는다.
+  //   판정은 /vms 와 같은 vmSignalsOf + 같은 문맥(vm-hygiene 설정) — 새 기준 없음. 원본 스냅샷 객체는 바꾸지 않는다(사본에 싣는다).
+  if (vm && (req.query.signals === '1' || req.query.signals === 'true')) {
+    const sig = vmSignalCtx();
+    return res.json({ vm: { ...vm, signals: vmSignalsOf(vm, sig.ctx) }, snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null });
+  }
   res.json({ vm: vm || null });
+});
+
+// v2.915 '서버 › 가상화 플랫폼' 허브(설계 docs/design/virt-platform-menu) — 엔티티 탭 배지 · 바로가기 칩 숫자를 한 응답으로(inventory/platformSummary.js).
+//   범위(scope)가 먼저이고 요청 region · vcenterId 는 그 안에서 좁힐 뿐이다. 호스트 · VM 칸은 그 권한(inv.hosts · inv.vms)이 있을 때만 싣는다(없으면 null — 화면은 '—').
+//   캐시 키에 범위 · 두 권한 · VM 구성 점검 설정 개정(신호 판정)을 넣는다. 30초 — 탭 배지를 위해 무거운 집계를 15초마다 다시 돌리지 않는다.
+api.get('/platform/summary', (req, res) => {
+  const sig = vmSignalCtx();
+  const canHosts = userHasPermission(req.user, 'inv.hosts');
+  const canVms = userHasPermission(req.user, 'inv.vms');
+  return memoJson(req, res, 'platform:summary', (snap) => {
+    const allowed = scopedVcenterIds(req.user, snap);
+    // v3.20.0(허브 복수 법인): 칩 숫자를 위해 byVc 는 고른 법인과 무관하게 (범위 ∩ 리전) 의 전체 줄이고, totals 는 고른 법인
+    //   (vcenterId 하나 또는 vcenterIds 목록 — shared.js vcenterPickOf)의 합이다. 예전에는 하나를 고르면 byVc 도 그 줄만 남아 다른 칩 숫자가 사라졌다.
+    //   범위가 먼저다 — byVc 에 범위 밖 법인은 이름도 없고, 범위 밖 id 만 고르면 totals 는 0건(전체가 아니다).
+    const pick = vcenterPickOf(req.query, snap);
+    const region = typeof req.query.region === 'string' && req.query.region ? req.query.region : null;
+    // 법인 줄은 /vcenters 와 같은 롤업 사이트(metrics — 알람 수 · 상태 · 낡은 값)에서 — 없으면(첫 병합 전) 등록 목록
+    const vcenters = (Array.isArray(snap.rollups?.sites) && snap.rollups.sites.length ? snap.rollups.sites : (snap.vcenters || []))
+      .filter((v) => !allowed || allowed.has(v.id))
+      .filter((v) => !region || v.location?.region === region);
+    const ids = new Set(vcenters.map((v) => v.id));
+    const hosts = canHosts ? (snap.hosts || []).filter((h) => ids.has(h.vcenterId)) : null;
+    const vms = canVms ? (snap.vms || []).filter((v) => ids.has(v.vcenterId)) : null;
+    const r = platformSummaryOf({ vcenters, hosts, vms, ctx: sig.ctx, readable: usageReadable, staleOf: siteInventoryStale, pick });
+    return { ok: true, ...r, generatedAt: snap.generatedAt ?? null, initial: snap.initial === true, snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null };
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|p${canHosts ? 1 : 0}${canVms ? 1 : 0}` });
 });
 
 api.get('/datastores', invDs, (req, res) => memoJson(req, res, 'inv:datastores', (snap) => {
@@ -524,7 +657,7 @@ api.get('/datastores/:id/browse', invDs, async (req, res) => {
   } catch (e) {
     // v2.742(감사 VC-03): 비활성·점검중·엣지 위임·인증 정지로 로그인하지 않았으면 409 + 사유(502 는 웹이 재시도한다).
     if (e.status === 409) return res.status(409).json({ error: e.message, ...onDemandErrorFields(e) });
-    res.status(e.status === 404 ? 404 : 502).json({ error: e.message });
+    res.status(e.status === 404 ? 404 : e.status === 503 ? 503 : 502).json({ error: e.message, ...codeOf503(e) });   // 503(못 읽음 등)은 503 그대로 — 표지(code)가 지속 머리를 단다(랙 17회차 F3 · 지금 생산자는 503 을 던지지 않는다)
   }
 });
 
@@ -620,7 +753,7 @@ api.post('/alarm-mutes', requireRole('admin', 'operator'), requirePerm('inv.alar
   if (issue) return res.status(403).json({ error: 'forbidden', reason: issue });
   const result = addMute(body);
   if (result.ok) store.refresh().catch(() => {}); // re-apply immediately
-  return res.status(result.ok ? 200 : 400).json(result);
+  return res.status(result.ok ? 200 : result.status === 409 ? 409 : 400).json(result);   // 103회차 F13: 읽기 오류 중 409
 });
 api.delete('/alarm-mutes/:id', requireRole('admin', 'operator'), requirePerm('inv.alarms'), auditMiddleware, (req, res) => {
   // req.params.id는 Express가 이미 1회 URL 디코드한 값 — 추가 decodeURIComponent는 이중
@@ -630,7 +763,7 @@ api.delete('/alarm-mutes/:id', requireRole('admin', 'operator'), requirePerm('in
   if (issue) return res.status(403).json({ error: 'forbidden', reason: issue });
   const result = removeMute(req.params.id);
   if (result.ok) store.refresh().catch(() => {});
-  return res.status(result.ok ? 200 : 404).json(result);
+  return res.status(result.ok ? 200 : result.status === 409 ? 409 : 404).json(result);
 });
 
 // 특수 기능 사용 빈도 — 자주 쓰는 메뉴 자동 추천. 모든 로그인 사용자 합산 집계.

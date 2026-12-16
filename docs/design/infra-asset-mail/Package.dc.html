@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>최종 구성 — 압축 파일과 엑셀 목록</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#a9ccff}
+button{font-family:inherit}
+.th{position:sticky;top:0;background:#0f1626;color:#9fb0c9;font-weight:600;font-size:12px;padding:9px 10px;border-bottom:1px solid #243049}
+.td{padding:8px 10px;border-bottom:1px solid #1f2a40;font-size:12.5px;min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.m{font-family:'JetBrains Mono',monospace;font-size:12px}
+</style>
+</helmet>
+<div style="width: 1640px; height: 1080px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 24px 28px; display: flex; flex-direction: column; gap: 12px;">
+  <div>
+    <h1 style="margin: 0; font-size: 20px; font-weight: 700;">최종 구성 — 법인마다 압축 파일 1개, 그 안에 엑셀 13개</h1>
+    <div style="font-size: 12.5px; color: #9fb0c9; margin-top: 4px; line-height: 1.6;">왼쪽에서 파일을 고르면 그 엑셀의 시트 전체가 보입니다. 메일 한 통에 법인 압축 파일 1개가 첨부됩니다. <b style="color: #f5b84a;">관리자 판본만</b> 표시는 iDRAC 하드웨어 정보로, 받는 사람이 관리자로 등록된 경우에만 들어갑니다.</div>
+  </div>
+  <div style="flex: 1; min-height: 0; display: flex; gap: 14px;">
+    <div style="flex: none; width: 500px; display: flex; flex-direction: column; background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden;">
+      <div style="padding: 12px 14px; border-bottom: 1px solid #243049;">
+        <div class="m" style="color: #e6edf6; font-weight: 500;">infra-assets_poland_20261207.zip</div>
+        <div style="font-size: 12px; color: #9fb0c9; margin-top: 3px;">엑셀 13개 · 시트 {{ totalSheets }} · 압축 뒤 약 6 MB(가상) · 관리자 판본</div>
+      </div>
+      <div style="flex: 1; min-height: 0; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px;">
+        <sc-for list="{{ files }}" as="f" hint-placeholder-count="13">
+          <button onClick="{{ f.pick }}" style="{{ f.s }}"><span class="m" style="flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ f.name }}</span><span style="font-size: 11.5px; opacity: .9; white-space: nowrap;">{{ f.meta }}</span></button>
+        </sc-for>
+      </div>
+      <div style="padding: 12px 14px; border-top: 1px solid #243049; font-size: 12px; color: #9fb0c9; line-height: 1.65;">
+        <b style="color: #e6edf6;">받는 사람별로 가는 것</b><br>
+        · 법인 담당자 — 자기 법인 압축 파일 1개<br>
+        · 전체 법인 담당자 — 전 법인 요약 본문 + 법인별 압축 파일(크기 상한에 맞춰 여러 통)<br>
+        · 일반 판본은 관리자 전용 시트 · 열을 빼고, 뺀 사실을 00 파일에 적습니다
+      </div>
+    </div>
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden;">
+      <div style="padding: 12px 16px; border-bottom: 1px solid #243049; line-height: 1.6;">
+        <b class="m" style="font-size: 14px;">{{ cur.name }}</b> <span style="color: #9fb0c9;">· {{ cur.meta }}</span>
+        <div style="color: #c8d6e8; font-size: 12.5px; margin-top: 2px;">{{ cur.note }}</div>
+        <div style="font-size: 12.5px; margin-top: 2px; color: {{ cur.srcColor }};">{{ cur.src }}</div>
+      </div>
+      <div style="flex: 1; min-height: 0; overflow: auto;">
+        <div style="display: grid; grid-template-columns: 1.3fr 0.9fr 2.6fr 1.5fr 0.8fr;">
+          <div class="th">시트</div><div class="th">한 줄</div><div class="th">담는 내용</div><div class="th">출처(포탈 메뉴)</div><div class="th">판본</div>
+          <sc-for list="{{ cur.cells }}" as="c" hint-placeholder-count="30"><div class="td" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1640,"height":1080}}'>
+class Component extends DCLogic {
+renderVals() {
+  const A = '전체', AD = '관리자 판본만', HAS = '지금 있는 내보내기를 그대로 씁니다', NEW = '지금은 이 내보내기가 없어 화면 값으로 새로 만듭니다', MIX = '일부는 지금 있는 내보내기, 일부는 새로 만듭니다';
+  const F = [
+    { name: '00_README_요약.xlsx', src: NEW, note: '이 압축 파일에 무엇이 들어 있고, 무엇을 못 읽었는지. 가장 먼저 여는 파일.', sheets: [
+      ['목차', '파일 · 시트 1개', '파일 이름 · 시트 이름 · 줄 수 · 지난주 줄 수 · 값을 읽은 시각 · 상태(정상 · 일부 못 읽음 · 못 읽음)', '—', A],
+      ['지난주와 달라진 것', '변동 1건', '새 VM · 없어진 VM · 새 호스트 · 대장에 없는 IP · 미분류 서버 · 만료 임박 항목 수', '—', A],
+      ['못 읽은 자료', '자료 1개', '못 읽은 파일 · 시트와 사유(엣지 응답 없음 · 수집 꺼짐 등). 0 으로 채우지 않는다', '—', A],
+      ['판본 안내', '—', '이 파일이 관리자 판본인지 일반 판본인지, 일반 판본에서 뺀 시트 · 열 목록', '—', A],
+      ['읽는 법', '—', '‘수집 안 됨’ · ‘—’ · ‘≥’(부분 합) 읽는 법, 시각은 한국 시각', '—', A]] },
+    { name: '01_VM.xlsx', src: HAS + ' (엑셀)', note: 'VM 전체. 목업 ⑤.', sheets: [
+      ['VM 요약', '—', '지표 7칸 · 클러스터별 · Guest OS 상위 · 확인할 것 6항목', 'VM 전체 정보 내보내기', A],
+      ['VM 폴더 트리', '폴더 / VM', '폴더 단계별 접기 · 폴더 줄에 하위 VM 합계', 'VM 전체 정보 내보내기', A],
+      ['VM 데이터', 'VM 1대', '85항목 약 120열 — 기본 · OS/Tools · 식별 · CPU/메모리/GPU · 네트워크 · 디스크 1~7 슬롯 · 게스트 파티션 · 스냅샷 · 장치 · 태그 · Veeam', 'VM 전체 정보 내보내기', A],
+      ['읽는 법', '—', '묶음별로 값을 읽는 곳', 'VM 전체 정보 내보내기', A]] },
+    { name: '02_가상화호스트.xlsx', src: HAS + ' (엑셀)', note: 'ESXi 호스트와 클러스터. 목업 ⑥. 호스트별 시트 포함(결정 4).', sheets: [
+      ['요약', '—', '호스트 · VM · 코어 · 메모리 합계와 클러스터별 표', '호스트 · 클러스터 엑셀', A],
+      ['클러스터', '클러스터 1개', '20열 — 호스트 수 · 사용률 · 가상화 비율 · HA · DRS · EVC · 규칙 준수', '호스트 · 클러스터 엑셀', A],
+      ['호스트 목록', '호스트 1대', '20열 6묶음 — 모델 · 서비스 태그 · ESXi 빌드 · CPU/메모리 · VM · 가동 · 온도 · 전력 · 점검 경고', '호스트 · 클러스터 엑셀', A],
+      ['(호스트 이름) × 호스트 수', '호스트 1대 = 시트 1장', '지표 8칸 · 기본 · 클러스터 · 구성/보안 점검 · 네트워크 · 스토리지 · 최근 재부팅 · VM 목록', '호스트 · 클러스터 엑셀', A],
+      ['  └ 하드웨어(iDRAC) 묶음', '호스트 시트 안', '전원 · 팬 · 디스크 · 메모리 · CPU · 컨트롤러 · GPU 부품 상태', '호스트 · 클러스터 엑셀', AD],
+      ['읽는 법', '—', '묶음별 출처', '호스트 · 클러스터 엑셀', A]] },
+    { name: '03_물리서버.xlsx', src: NEW + ' (분류는 통합 서버 인벤토리, 사양은 서버 분석)', note: '가상화하지 않은 서버와, iDRAC 로 본 전체 서버. 목업 ⑧.', sheets: [
+      ['베어메탈', '서버 1대', '서버 · 모델 · 서비스태그 · 법인 · 법인 출처 · 수집원 · 전력 W · 분류 방식 · 수집 엣지', '통합 서버 인벤토리', A],
+      ['  └ 하드웨어 15열', '같은 시트의 뒤쪽 열', 'BIOS · iDRAC 펌웨어 · CPU · 메모리 · NIC · GPU · 디스크 · 전원 · 상태 · iDRAC 주소', '서버 분석', AD],
+      ['물리 서버 전체', '서버 1대', '구분(가상화 호스트 · 베어메탈 · 미분류) + 하드웨어 상세 21열', '서버 분석', AD],
+      ['읽는 법', '—', '분류 기준 · 미분류의 뜻', '—', A]] },
+    { name: '04_GPU.xlsx', src: HAS + ' (엑셀 · CSV)', note: 'GPU 가 어느 호스트에 있고 어느 VM 에 얼마나 할당됐는지. 목업 ⑦. GPU 호스트가 없는 법인은 이 파일을 넣지 않고 00 에 적는다.', sheets: [
+      ['GPU 계층 표', '법인 › … › 호스트 › GPU › VM', '윗줄이 아랫줄의 합 · 단계별 접기 · 할당률 막대', 'GPU 할당율', A],
+      ['GPU 평면 표', 'GPU 한 장에 붙은 VM 1대', '25열 — 호스트 · GPU 모델 · 방식 · 용량/할당/예비 · 슬롯 · VM · 프로파일 · 호스트/VM 사용률', 'GPU 할당율', A],
+      ['GPU 인벤토리', 'GPU 1장', '호스트별 GPU 모델 · 장수 · 메모리', 'GPU 인벤토리', A],
+      ['안내', '—', '방식(vGPU · 패스스루) · 슬롯 읽는 법', 'GPU 할당율', A]] },
+    { name: '05_스토리지.xlsx', src: MIX, note: '데이터스토어와 스토리지 장비.', sheets: [
+      ['데이터스토어', '데이터스토어 1개', '이름 · 종류 · 용량 · 사용 · 여유 · 사용률 · VM 수 · 연결 호스트 수', 'vCenter별 스토리지', A],
+      ['데이터스토어 경로 점검', '점검 1건', '경로 끊김 · 단일 경로 등 점검 결과', '데이터스토어·경로 점검', A],
+      ['스토리지 장비', '장비 1대', '종류 · 모델 · 버전 · 전체/사용 용량 · 사용률 · 노드', '스토리지 모니터링', A],
+      ['스토리지 주간 사용량', '주 × 장비', '누적된 주차별 Total Usable · Used · Percent', '스토리지 사용량 보고서', A],
+      ['스토리지 증가량', '장비 1대', '1일 · 1주 · 1개월 · 3개월 증가량과 소진 예상', '스토리지 증가량', A]] },
+    { name: '06_네트워크_전원장비.xlsx', src: MIX, note: '네트워크 장비와 PDU.', sheets: [
+      ['Arista 장비', '장비 1대', '호스트명 · 모델 · 버전 · 시리얼 · 상태', 'Arista CloudVision (CVP)', A],
+      ['SAN 스위치', '스위치 1대', '이름 · 모델 · 펌웨어 · 포트 수 · 사용 포트', 'SAN 스위치 모니터링', A],
+      ['SAN 포트 사용', '포트 1개', '포트 · 상태 · 속도 · 연결 장치', 'SAN 스위치 모니터링', A],
+      ['PDU', 'PDU 1대', '이름 · 모델 · 부하 · 상태', 'PDU 정보', A]] },
+    { name: '07_IP대장.xlsx', src: HAS + ' (엑셀)', note: '지금 IP관리 엑셀 그대로 — 대역마다 시트 1장(결정 3). 목업 ⑨ 의 색과 열.', sheets: [
+      ['(대역) × 대역 수', '/24 대역 1개 = 시트 1장 · IP 1개 = 한 줄', '9열 — IP · Purpose · Hostname · 서버종류 · OS · 메모 · 전원 · 분류 · 상태. 사용 연두 · 멀티홈 연파랑 · 중복 연빨강', 'IP관리', A],
+      ['대역 목록', '대역 1개', '대역 · 사용 수/255 · 시트로 가는 링크(새로 붙임)', 'IP관리', A]] },
+    { name: '08_IP스캔.xlsx', src: '스캔 보고 CSV 가 있고, 대역별 시트 나누기와 ‘대장’ 대조 열은 새로 만듭니다', note: '스캔한 엣지가 속한 법인의 결과만, 스캔 대역마다 시트 1장(결정 2).', sheets: [
+      ['(스캔 대역) × 대역 수', '스캔 대역 1개 = 시트 1장 · IP 1개 = 한 줄', '9열 — IP · 호스트명 · 상태(up · down) · 열린 포트 · 서비스 · 처음/마지막 관측 · 수집 엣지 · 대장(있음 · 없음)', 'IP관리 › 스캔', A],
+      ['대역 목록', '스캔 대역 1개', '대역 · 엣지 · 응답 수 · 대장에 없는 IP 수 · 마지막 스캔 시각', 'IP관리 › 스캔', A]] },
+    { name: '09_백업.xlsx', src: HAS + ' (엑셀 · CSV)', note: 'VM 이 백업되고 있는지.', sheets: [
+      ['VM 백업 상태', 'VM 1대', '백업 판정 · 최근 백업 시각 · 방식 · 중요도 · 백업 메모', 'Backup 현황 › Detail', A],
+      ['백업 안 된 VM', 'VM 1대', '정한 조건으로 찾은 백업 공백 VM', 'Backup 현황 › Summary', A],
+      ['Bareos 실행', '대상 1개', '최근 실행 결과 · 크기 · 소요 시간', 'Backup 현황 › Bareos 법인별', A]] },
+    { name: '10_만료_점검.xlsx', src: MIX, note: '담당자가 조치해야 하는 항목.', sheets: [
+      ['라이선스 만료', '라이선스 1개', '제품 · 만료일 · 남은 일수', '라이선스 만료일 확인', A],
+      ['인증서 만료', '인증서 1개', '대상 · 만료일 · 남은 일수', '인증서 만료 감시', A],
+      ['스냅샷', 'VM 1대', '스냅샷 수 · 크기 · 가장 오래된 경과 일수', '스냅샷 나이 감시', A],
+      ['VM 구성 점검', 'VM 1대', '가장 높은 심각도 · 판정 코드 · 예외', 'VM 구성 점검', A],
+      ['호스트 구성 점검', '호스트 1대', '구성 · 보안 점검 결과', 'ESXi 호스트 구성 점검', A],
+      ['버전 · EOL', 'VM / 호스트', 'EOL OS · VMware Tools 구버전 · ESXi 버전', '버전/패치 준수', A],
+      ['중복 IP', 'IP 1개', '같은 IP 를 쓰는 VM 들', '중복 IP 찾기', A]] },
+    { name: '11_주간변경.xlsx', src: HAS + ' (CSV)', note: '지난 발송 이후 달라진 것.', sheets: [
+      ['VM 생성 · 삭제', '이벤트 1건', '시각 · VM · 생성/삭제 · 수행한 사용자', 'VM 생성·삭제 이력', A],
+      ['VM 이동 · 구성 변경', '이벤트 1건', '시각 · VM · 변경 내용(호스트 이동 · 사양 변경)', 'VM 이동·구성 변경 이력', A]] },
+    { name: '12_전력.xlsx', src: NEW, note: '장비별 소비 전력.', sheets: [
+      ['전력 합계', '구분 1개', '서버 · 네트워크 · 스토리지 합계, 못 읽은 장비 수', '전체 소비 전력', A],
+      ['장비별 전력', '장비 1대', '장비 · 구분 · 소비 전력 W · 읽은 경로', '전체 소비 전력', A]] },
+  ];
+  const i = this.state?.i ?? 0;
+  const cnt = (f) => f.sheets.filter((s) => s[0].indexOf('└') < 0).length;
+  const adm = (f) => f.sheets.some((s) => s[4] === AD);
+  const meta = (f) => '시트 ' + cnt(f) + (f.sheets.some((s) => s[0].indexOf('×') > 0) ? '+' : '') + (adm(f) ? ' · 관리자 전용 포함' : '');
+  const f = F[i];
+  const cells = [];
+  f.sheets.forEach((r) => r.forEach((v, k) => cells.push({ v, s: k === 0 ? 'font-weight:600;color:#e6edf6;' : k === 4 ? (v === AD ? 'color:#f5b84a;font-weight:600;' : 'color:#9fb0c9;') : k === 3 ? 'color:#9fb0c9;' : 'color:#c8d6e8;' })));
+  const cur = { name: f.name, meta: meta(f), note: f.note, src: f.src, srcColor: f.src.indexOf('없어') > 0 || f.src.indexOf('새로') > 0 ? '#f5b84a' : '#6ee7a0', cells };
+  const files = F.map((x, k) => ({ name: x.name, meta: meta(x), pick: () => this.setState({ i: k }),
+    s: 'min-height:44px;padding:0 12px;display:flex;align-items:center;gap:10px;border-radius:8px;border:1px solid ' + (k === i ? '#3b82f6;background:#1d4ed8;color:#fff;' : '#243049;background:#0f1626;color:#e6edf6;') }));
+  return { files, cur, totalSheets: F.reduce((a, x) => a + cnt(x), 0) + '장 + 호스트 · 대역 수' };
+}
+}
+</script>
+</body>
+</html>

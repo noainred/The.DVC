@@ -100,7 +100,7 @@ async function applyChange(op, t, input, res, { edge }) {
         if (!c.ok) { notes.push(`${a.account}: 원장 반영 실패`); continue; }
         if (op.cfg.settings.credSync !== false) {
           const nv = await L.currentValue(t.key, a.account);
-          if (nv.ok) { const s = await syncStored(light, a.account, nv.value); for (const f of s.failed) notes.push(`저장 계정 갱신 실패(${f.where})`); for (const u of s.updated) notes.push(`저장 계정 갱신(${u})`); }
+          if (nv.ok) { const s = await syncStored(light, a.account, nv.value); for (const f of s.failed) notes.push(`저장 계정 갱신 실패(${f.where})`); for (const u of s.updated) notes.push(`저장 계정 갱신(${u})`); for (const k of s.skipped || []) notes.push(`저장 계정 갱신 안 함(${k.where} — ${k.reason})`); }
         }
       } else if (a.state === 'check') await L.markCheck(op.id, t.key, a.account, { oldValue });
       else if (a.state === 'verify-pending') await L.markCheck(op.id, t.key, a.account, { oldValue, event: 'verify-pending' });

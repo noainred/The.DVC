@@ -1,4 +1,4 @@
-/** 대상 — 무엇을 어느 통로로 바꿀 수 있는지(법인 · 종류 · AD · 통로 · 실행 위치) + 종류 지정 + 추가 물리 서버(v2.915). */
+/** 대상 — 무엇을 어느 통로로 바꿀 수 있는지(법인 · 종류 · AD · 통로 · 실행 위치) + 종류 지정 + 추가 물리 서버(v3.92). */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Select from '../../../components/Select.jsx';
 import { fetchJson, postJson, sendJson } from '../../../api.js';

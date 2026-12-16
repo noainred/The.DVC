@@ -9,10 +9,11 @@
  */
 export function downloadFailText(e) {
   const status = Number(e?.status) || 0;
-  const reason = String(e?.serverReason || e?.message || '').trim();
+  // 18회차 U18-1: 서버 사유가 마침표로 끝나면 떼고 붙인다(예전: '…다시 시도하세요.. 파일은 저장하지 않았습니다.')
+  const reason = String(e?.serverReason || e?.message || '').trim().replace(/[.。]+$/, '');
   const tail = ' 파일은 저장하지 않았습니다.';
   if (status === 409) {
-    return `내려받지 못했습니다 — ${reason || '다른 내보내기가 진행 중입니다. 끝난 뒤 다시 시도하세요.'}${tail}`;
+    return `내려받지 못했습니다 — ${reason ? `${reason}.` : '다른 내보내기가 진행 중입니다. 끝난 뒤 다시 시도하세요.'}${tail}`;
   }
   if (status === 403) {
     const role = Array.isArray(e?.requiredRole) && e.requiredRole.length ? ` (필요 역할: ${e.requiredRole.join('/')})` : '';

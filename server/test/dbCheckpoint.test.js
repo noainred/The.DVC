@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const { checkpointConfigDbs } = await import('../src/upgrade/dbCheckpoint.js');
 
@@ -13,7 +14,7 @@ test('checkpointConfigDbs: WAL DB를 체크포인트해 -wal을 비우고 데이
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ckpt-'));
   const dbPath = path.join(dir, 'idrac-power.db');
-  const db = new DatabaseSync(dbPath);
+  const db = openRawDb(dbPath);
   db.exec('PRAGMA journal_mode=WAL;');
   db.exec('CREATE TABLE t (v INTEGER);');
   for (let i = 0; i < 200; i++) db.exec(`INSERT INTO t (v) VALUES (${i});`);

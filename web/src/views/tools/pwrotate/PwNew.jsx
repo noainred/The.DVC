@@ -1,4 +1,4 @@
-/** 새 회차 — 종류 · 범위(법인 · 종류 · AD · 고른 서버 · 폴더) · 계정 · 기존 값 후보 · 새 값 방식 · 시험 대수(v2.915). */
+/** 새 회차 — 종류 · 범위(법인 · 종류 · AD · 고른 서버 · 폴더) · 계정 · 기존 값 후보 · 새 값 방식 · 시험 대수(v3.92). */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Select from '../../../components/Select.jsx';
 import { fetchJson, postJson } from '../../../api.js';
@@ -74,7 +74,7 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
   if (!filledCands.length) problems.push('기존 비밀번호 후보를 하나 이상 넣으세요');
   if (method === 'compose' && !rule.tokens.some((t) => t.type === 'secret')) problems.push('규칙에 회차 비밀 문구 조각이 꼭 하나 있어야 합니다');
   if (byKeys && inScope.length > 10000) problems.push('직접 고르기 · 검색으로는 10,000대까지 한 회차에 넣을 수 있습니다 — 법인 · 종류 선택으로 범위를 정하세요');
-  if (status.key && !status.key.ok) problems.push('암호화 키가 준비되지 않았습니다');
+  if (status.key && !status.key.ok) problems.push(status.key.reason || '암호화 키가 준비되지 않았습니다');
 
   const create = async () => {
     const r = await act.run('create', () => postJson('/admin/pwrotate/ops', {

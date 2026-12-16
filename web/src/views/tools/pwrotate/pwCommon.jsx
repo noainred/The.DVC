@@ -1,4 +1,4 @@
-/** 서버 관리자 비밀번호 일괄 변경 — 탭들이 함께 쓰는 작은 조각(v2.915). */
+/** 서버 관리자 비밀번호 일괄 변경 — 탭들이 함께 쓰는 작은 조각(v3.92). */
 import React, { useCallback, useRef, useState } from 'react';
 import { stateTone } from './pwText.js';
 

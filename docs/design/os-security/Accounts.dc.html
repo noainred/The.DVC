@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>OS 보안 점검 — 계정 · 키 · 원격 접속 도구(제안)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.sm{font-size:11.5px;color:#8b9bb4}
+.tab{min-height:44px;display:inline-flex;align-items:center;padding:0 11px;text-decoration:none;color:#8b9bb4;font-weight:600;font-size:13.5px;white-space:nowrap;border-bottom:3px solid transparent}
+.tab.on{color:#e6edf6;font-weight:800;border-bottom-color:#3b82f6}
+.tab .n{margin-left:6px;font-size:11px;padding:1px 7px;border-radius:999px;background:#1f2a40;color:#aebbd0}
+.tab .n.hot{background:rgba(239,68,68,.22);color:#fca5a5}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 13px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;text-decoration:none}
+.btn.pri{background:#3b82f6;border-color:#3b82f6;color:#ffffff}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#aebbd0;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.chip.on{background:#e6edf6;border-color:#e6edf6;color:#0a0e17}
+.tag{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.bad{background:rgba(239,68,68,.16);color:#fca5a5}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}.tag.info{background:rgba(59,130,246,.16);color:#93c5fd}
+table{border-collapse:collapse;width:100%}
+th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 10px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+td{padding:10px 10px;border-bottom:1px solid #1f2a40;vertical-align:top;font-size:12.5px}
+td.nw{white-space:nowrap}
+th.num,td.num{text-align:right;white-space:nowrap}
+tr.hot td{background:rgba(239,68,68,.05)}
+.sect{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 16px;border-bottom:1px solid #243049}
+.sect h2{margin:0;font-size:15px;font-weight:800}
+.kpi{padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.kpi .lbl{font-size:12px;color:#8b9bb4}
+.kpi .big{font-size:28px;font-weight:800;line-height:1.1}
+.kpi .sub{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:#8b9bb4}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px 12px;font-size:12.5px;padding:12px 16px}
+.kv dt{color:#aebbd0;font-weight:600;margin:0}.kv dd{margin:0;white-space:normal;min-width:0}
+.tab .n.hot{background:rgba(239,68,68,.22);color:#fca5a5}
+.tabsep{align-self:center;width:1px;height:18px;background:#243049;margin:0 6px}
+.xev table{border-collapse:collapse;width:100%}
+.xev th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 10px;background:#0c1220;border-bottom:1px solid #243049;white-space:nowrap}
+.xev td{padding:10px 10px;border-bottom:1px solid #1f2a40;vertical-align:top;font-size:12px}
+.xev td.nw{white-space:nowrap}
+.xline{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px;line-height:1.6;background:#0c1220;border:1px solid #243049;border-radius:8px;padding:10px 12px;white-space:pre-wrap;word-break:break-all;color:#c9d5e6}
+.xhl{background:rgba(245,158,11,.28);color:#fde68a;border-radius:3px;padding:0 2px}
+.xmut{color:#8b9bb4}
+.xgrid{display:grid;gap:3px;align-items:center;font-size:11.5px}
+.xc{height:22px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800}
+.xc.same{background:#1a2a3f;color:#5d7396}.xc.diff{background:rgba(239,68,68,.30);color:#fecaca}.xc.expl{background:rgba(59,130,246,.22);color:#bfdbfe}.xc.unk{background:repeating-linear-gradient(45deg,#1a2236,#1a2236 4px,#222c44 4px,#222c44 8px);color:#8b9bb4}
+.xbars{display:flex;align-items:flex-end;gap:3px;height:70px}
+.xbars i{flex:1;min-width:0;background:#3b82f6;border-radius:2px 2px 0 0;display:block}
+.xbars i.hi{background:#f87171}
+.xfld{display:flex;flex-direction:column;gap:4px;min-width:0}
+.xfld label{font-size:11.5px;color:#aebbd0;font-weight:600}
+.xin{min-height:34px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid #2f3d5c;background:#0c1220;color:#e6edf6;font-size:12.5px;display:flex;align-items:center;min-width:0}
+.xm{text-align:center;white-space:nowrap}
+th.xm{text-align:center}
+.pv{display:inline-block;padding:2px 7px;border-radius:5px;font-size:11px;font-weight:700;white-space:nowrap}
+.pv.s{background:rgba(34,197,94,.14);color:#86efac}
+.pv.m{background:rgba(139,155,180,.16);color:#aebbd0}
+</style>
+</helmet>
+<div style="min-height:100vh;box-sizing:border-box;padding:20px 24px 32px">
+<div style="max-width:1400px;margin:0 auto;display:flex;flex-direction:column;gap:14px">
+
+  <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px">
+    <div style="display:flex;flex-direction:column;gap:4px;flex:1 1 420px;min-width:0">
+      <span class="sm">특수 도구 › 보안 · 계정</span>
+      <h1 style="margin:0;font-size:22px;font-weight:800">OS 보안 점검</h1>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <span class="sm">모은 시각 12-04 09:01</span>
+      <button class="btn" type="button">Excel</button>
+    </div>
+  </div>
+
+  <nav style="display:flex;flex-wrap:wrap;border-bottom:1px solid #243049" aria-label="OS 보안 점검 탭">
+    <a class="tab" href="Summary.dc.html">종합 분석<span class="n hot">12</span></a>
+    <span class="tabsep" aria-hidden="true"></span>
+    <a class="tab" href="Main.dc.html">전체 현황</a>
+    <a class="tab" href="Hosts.dc.html">대상별<span class="n">6,062</span></a>
+    <a class="tab" href="Checks.dc.html">항목별<span class="n">54</span></a>
+    <span class="tabsep" aria-hidden="true"></span>
+    <a class="tab" href="Intrusion.dc.html">침해 흔적<span class="n hot">3</span></a>
+    <a class="tab" href="Logins.dc.html">로그인 감시<span class="n hot">4</span></a>
+    <a class="tab" href="Files.dc.html">위변조 파일<span class="n hot">7</span></a>
+    <a class="tab" href="LogAnalysis.dc.html">로그 분석<span class="n">17</span></a>
+    <a class="tab" href="Cross.dc.html">교차 분석<span class="n">23</span></a>
+    <span class="tabsep" aria-hidden="true"></span>
+    <a class="tab" href="Patterns.dc.html">탐지 패턴<span class="n">46</span></a>
+    <a class="tab" href="Advisories.dc.html">보안 권고<span class="n hot">5</span></a>
+    <a class="tab" href="Settings.dc.html">설정 · 예외<span class="n">12</span></a>
+  </nav>
+  <div class="card" style="padding:9px 16px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;border-color:rgba(59,130,246,.6);background:rgba(59,130,246,.07)">
+    <span class="tag info">제안 ⑳</span>
+    <span class="sm" style="white-space:normal;flex:1 1 420px;min-width:0;color:#c7d3e6">계정 · SSH 키 · 원격 접속 도구 목록 + 미끼 계정 — 아직 넣기로 정하지 않은 기능입니다 — 고르시면 탭으로 넣습니다.</span>
+    <a href="Proposals.dc.html" class="btn">제안 목록</a>
+  </div>
+  <div class="card" style="padding:12px 16px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;border-color:#3b4a6b">
+    <span style="font-weight:700">침해의 흔적이 아니라, 공격자가 들어왔을 때 쓰기 좋은 것의 목록입니다.</span>
+    <span class="sm" style="white-space:normal;flex:1 1 420px;min-width:0">설정 점검이 서버마다 읽는 계정 · 키 · 서비스 값을 전 서버에 걸쳐 한 표로 모았습니다. 암호 · 암호 해시 · 개인 키는 읽지 않습니다 — 키는 공개 지문만 봅니다.</span>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">
+    <div class="card kpi"><span class="lbl">관리자 권한이 있는 계정</span><span class="big">1,842<span style="font-size:14px;font-weight:600;color:#8b9bb4"> 개</span></span><span class="sub"><span>대상 5,096대 · 그중 90일 넘게 안 쓴 것 311</span></span></div>
+    <div class="card kpi"><span class="lbl">여러 서버에 있는 같은 SSH 키</span><span class="big" style="color:#fcd34d">37<span style="font-size:14px;font-weight:600;color:#8b9bb4"> 개</span></span><span class="sub"><span>가장 넓은 키는 412대 · 주인을 모르는 키 4</span></span></div>
+    <div class="card kpi" style="border-color:rgba(239,68,68,.55)"><span class="lbl">허용 목록에 없는 원격 접속 도구</span><span class="big" style="color:#fca5a5">9<span style="font-size:14px;font-weight:600;color:#8b9bb4"> 대</span></span><span class="sub"><span>설치 없이 실행 파일만 있는 것 1</span></span></div>
+    <div class="card kpi"><span class="lbl">미끼 계정 로그인 시도</span><span class="big" style="color:#86efac">0<span style="font-size:14px;font-weight:600;color:#8b9bb4"> 건</span></span><span class="sub"><span>미끼 6개 중 5개 감시 중 · 지난 30일</span></span></div>
+  </div>
+  <div class="card">
+    <div class="sect"><h2>계정</h2><span class="sm">볼 이유가 있는 것만 · 1,842개 중 327개</span><span style="flex:1"></span>
+      <button class="chip on" type="button">전부 327</button><button class="chip" type="button">새로 생김 6</button><button class="chip" type="button">오래 안 씀 311</button><button class="chip" type="button">서비스 계정의 사람 로그인 3</button><button class="chip" type="button">암호 만료 없음 7</button></div>
+    <div style="overflow-x:auto">
+    <table style="min-width:1080px">
+      <thead><tr><th>계정</th><th>종류</th><th>어디에</th><th>마지막 로그인</th><th>왜 보나</th><th>상태</th></tr></thead>
+      <tbody>
+        <tr class="hot"><td><b class="mono">svc_backup</b></td><td>서비스 계정</td><td style="white-space:normal">폴란드 38대 · 로컬 관리자</td><td class="nw">12-01 03:36<div class="sm">pl-ad-01 · 203.0.113.77</div></td><td style="white-space:normal">서비스 계정인데 사람이 하는 방식으로 로그인 · 낯선 주소</td><td><span class="tag bad">침해 의심에 이어짐</span></td></tr>
+        <tr class="hot"><td><b class="mono">support$</b></td><td>로컬</td><td>pl-file-01 한 대</td><td class="nw">기록 없음</td><td style="white-space:normal">11-30 새로 생김 · 관리자 그룹 · 이름 끝이 숨김 모양</td><td><span class="tag bad">침해 의심에 이어짐</span></td></tr>
+        <tr><td><b class="mono">admin_old</b></td><td>로컬 관리자</td><td>한국 본사 212대</td><td class="nw">418일 전</td><td style="white-space:normal">오래 안 씀 · 212대에 같은 이름</td><td><span class="tag warn">확인 필요</span></td></tr>
+        <tr><td><b class="mono">oracle</b></td><td>로컬</td><td>64대</td><td class="nw">12-04 08:12</td><td style="white-space:normal">암호 만료 없음 · 관리 명령 전부 허용</td><td><span class="tag warn">확인 필요</span></td></tr>
+        <tr><td><b class="mono">deploy</b></td><td>로컬</td><td>412대<div class="sm">미국 동부 96 포함</div></td><td class="nw">12-04 06:30</td><td style="white-space:normal">412대에 같은 키 하나로 들어감</td><td><span class="tag info">등록됨 — 배포 자동화</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="sm" style="padding:10px 16px;white-space:normal">327개 중 5개 표시. ‘마지막 로그인’ 은 로그인 감시가 가져온 기록 기준이라, 기록을 못 가져오는 대상의 계정은 ‘기록 없음’ 이 아니라 ‘못 읽음’ 으로 보입니다. ‘등록됨’ 은 관리자가 용도를 적어 둔 것입니다(사유 · 다시 확인할 날).</div>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start">
+    <div class="card" style="flex:1.15 1 520px">
+      <div class="sect"><h2>SSH 키</h2><span class="sm">공개 지문으로 묶음 · 여러 서버에 있거나 주인을 모르는 것</span></div>
+      <div style="overflow-x:auto">
+      <table style="min-width:520px">
+        <thead><tr><th>지문 · 주석</th><th>어디에</th><th>처음 본 날</th><th>상태</th></tr></thead>
+        <tbody>
+          <tr class="hot"><td><span class="mono">SHA256:Zt81…0a</span><div class="sm">주석 없음</div></td><td style="white-space:normal">kr-hpc-bm-07 · root</td><td class="nw">11-29</td><td><span class="tag bad">주인 모름 · 새로 생김</span></td></tr>
+          <tr><td><span class="mono">SHA256:c4Pp…x2</span><div class="sm">주석 ops-laptop</div></td><td style="white-space:normal">23대 · root</td><td class="nw">기준선부터</td><td><span class="tag warn">주인 등록 안 됨</span></td></tr>
+          <tr><td><span class="mono">SHA256:9fK2…Qm</span><div class="sm">주석 deploy@ci</div></td><td style="white-space:normal">412대 · deploy</td><td class="nw">기준선부터</td><td><span class="tag info">등록됨</span></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <div class="sm" style="padding:10px 16px;white-space:normal">37개 중 3개 표시. 같은 키가 넓게 퍼져 있으면, 그 개인 키 하나가 새는 것으로 그 서버 전부에 들어갈 수 있습니다. 개인 키는 읽지 않으므로 ‘암호가 걸린 키인지’ 는 알 수 없습니다.</div>
+    </div>
+
+    <div class="card" style="flex:1 1 440px">
+      <div class="sect"><h2>원격 접속 도구</h2><span class="sm">허용 목록과 견줌</span><span style="flex:1"></span><button class="btn" type="button">허용 목록</button></div>
+      <table>
+        <thead><tr><th>도구</th><th>어디에</th><th>어떻게 있나</th><th>상태</th></tr></thead>
+        <tbody>
+          <tr class="hot"><td><b>AnyDesk</b></td><td style="white-space:normal">pl-file-01</td><td style="white-space:normal">설치 없이 실행 파일만<div class="sm mono">C:\Users\Public\ad.exe</div></td><td><span class="tag bad">허용 안 됨</span></td></tr>
+          <tr><td><b>TeamViewer</b></td><td style="white-space:normal">멕시코 3대</td><td>설치됨 · 서비스 실행 중</td><td><span class="tag warn">허용 안 됨</span></td></tr>
+          <tr><td><b>ScreenConnect</b></td><td style="white-space:normal">태그 vendor-managed 22대</td><td>설치됨</td><td><span class="tag ok">허용 — 업체 지원</span></td></tr>
+        </tbody>
+      </table>
+      <div class="sm" style="padding:10px 16px;white-space:normal">허용 안 된 9대 중 4대 표시. 정상 프로그램이라 백신이 잡지 않습니다. 허용 목록은 도구 이름 + 어느 법인 · 태그에서 허용하는지입니다. 도구 이름 목록은 탐지 패턴(⑭)으로 중앙에서 내려보냅니다.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sect"><h2>미끼 계정</h2><span class="sm">아무도 쓰지 않는 계정 — 로그인이 시도되면 그것만으로 높음</span><span style="flex:1"></span><button class="btn pri" type="button">미끼 계정 등록</button></div>
+    <div style="overflow-x:auto">
+    <table style="min-width:900px">
+      <thead><tr><th>계정 이름</th><th>어디에 만들어 두었나</th><th>등록</th><th>지난 30일 로그인 시도</th><th>감시</th></tr></thead>
+      <tbody>
+        <tr><td><b class="mono">adm_backup2</b></td><td>폴란드 · 도메인 계정</td><td class="nw">[담당자] · 11-12</td><td class="nw">0건</td><td><span class="tag ok">감시 중</span></td></tr>
+        <tr><td><b class="mono">sqladmin_svc</b></td><td>한국 본사 · DB 서버 6대의 로컬 계정</td><td class="nw">[담당자] · 11-12</td><td class="nw">0건</td><td><span class="tag ok">감시 중</span></td></tr>
+        <tr><td><b class="mono">root2</b></td><td>미국 동부 · 베어메탈 4대</td><td class="nw">[담당자] · 11-20</td><td class="nw">—</td><td><span class="tag unk">로그인 기록을 못 가져옴</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="sm" style="padding:10px 16px;white-space:normal">6개 중 3개 표시. <b style="color:#e6edf6">포탈은 계정을 만들지 않습니다</b> — 관리자가 만들어 둔 계정의 이름만 등록합니다. 올리는 것은 로그인 성공 · 실패 시도뿐이고, 계정 목록을 훑는 조회는 올리지 않습니다(자산 조사 도구가 계정을 훑어 오탐이 난 사례가 있습니다). 로그인 기록을 못 가져오는 곳에 둔 미끼는 감시되지 않는다고 그대로 보입니다. 미끼 이름은 관리자만 봅니다.</div>
+  </div>
+
+  <div class="card xev">
+    <div class="sect"><h2>근거 자료</h2><span class="sm">이 목록을 만든 값 — 어디서 읽었나</span><span style="flex:1"></span><button class="btn" type="button">근거 Excel</button></div>
+    <div style="overflow-x:auto">
+      <table style="min-width:900px">
+        <thead><tr><th>근거</th><th>어디서 · 어떻게 읽었나</th><th>읽은 시각</th><th>범위 · 건수</th><th>상태</th></tr></thead>
+        <tbody>
+          <tr><td style="font-weight:700">계정 · 그룹</td><td style="white-space:normal">설정 점검이 읽은 계정 목록 · 관리자 그룹 · 관리 명령 허용 설정</td><td class="nw">12-04 02:10 ~ 05:48</td><td style="white-space:normal">5,096대 · 계정 41,200개 · 못 읽음 966대</td><td class="nw"><span class="tag warn">966대 못 읽음</span></td></tr>
+          <tr><td style="font-weight:700">마지막 로그인</td><td style="white-space:normal">로그인 감시가 가져온 성공 기록</td><td class="nw">12-04 09:01</td><td style="white-space:normal">4,882대 · 못 가져옴 1,180대</td><td class="nw"><span class="tag warn">1,180대 못 가져옴</span></td></tr>
+          <tr><td style="font-weight:700">SSH 키</td><td style="white-space:normal">계정마다 허용된 키의 공개 지문(개인 키는 읽지 않음)</td><td class="nw">12-04 02:10 ~ 05:48</td><td style="white-space:normal">Linux 2,940대 · 키 8,310줄 · 지문 1,126가지</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">원격 접속 도구</td><td style="white-space:normal">설치 목록 · 실행 중 프로세스 · 정한 폴더의 실행 파일 이름 — 패턴 판 2026.12.04-3 의 도구 이름 18가지</td><td class="nw">12-04 02:10 ~ 05:48</td><td style="white-space:normal">5,096대</td><td class="nw"><span class="tag warn">점검 순간에 돌던 것만</span></td></tr>
+          <tr><td style="font-weight:700">미끼 계정</td><td style="white-space:normal">등록된 이름 6개를 로그인 기록에서 찾음</td><td class="nw">12-04 09:01</td><td style="white-space:normal">시도 0건 · 감시 안 되는 미끼 1개</td><td class="nw"><span class="tag warn">1개 감시 안 됨</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="sm" style="padding:10px 16px;white-space:normal">근거를 읽지 못한 대상은 판정에 넣지 않았습니다. 값의 원본(로그 줄 · 파일)은 대상 안에 그대로 있고, 포탈이 가진 것은 위 표의 요약과 걸린 줄의 발췌입니다 — ‘원본 열기’ 는 그 법인 엣지에 물어 보여 줍니다(관리자만).</div>
+  </div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

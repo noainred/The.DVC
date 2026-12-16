@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Summary 와 점검 카드에 보이는 수동 지정</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.dim{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.cell{padding:14px;border:1px solid #243049;border-radius:10px;background:#0f1626;display:flex;flex-direction:column;gap:5px;min-width:0}
+.cell b.n{font-size:22px;font-weight:800}
+.t2{color:#8b9bb4;font-size:11.5px;line-height:1.55}
+.b{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:5px;font-size:10.5px;font-weight:700;white-space:nowrap}
+.s-warn{background:rgba(245,158,11,.18);color:#fcd34d}.s-eol{background:rgba(239,68,68,.2);color:#fecaca}
+.s-ven{background:rgba(139,155,180,.16);color:#c3cee0;border:1px solid #243049}
+.s-man{background:rgba(59,130,246,.2);color:#bfdbfe;border:1px solid rgba(59,130,246,.55)}
+.tw{overflow-x:auto;border:1px solid #243049;border-radius:10px}
+table{border-collapse:collapse;width:100%;min-width:900px}
+th{font-size:11.5px;font-weight:600;color:#8b9bb4;text-align:left;padding:10px 12px;background:#1a2236;border-bottom:1px solid #243049;white-space:nowrap}
+td{padding:9px 12px;border-bottom:1px solid #1f2a40}
+tr:last-child td{border-bottom:0}
+.r{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 28px 24px 32px; box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+
+<div class="card" style="flex: 999 1 720px; min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px">
+<h1 style="margin: 0; font-size: 15px; font-weight: 700">Summary — OS 종류 · 버전별 합계</h1>
+<span class="dim" style="font-size: 12px">실제 설치 OS 기준 · 지원 상태 부분만</span>
+</div>
+<div style="font-size: 12.5px"><b>지원 상태</b> <span class="dim">확인된 VM 가운데 어플라이언스를 뺀 VM 기준 · 수동 지정을 반영한 수</span></div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px">
+<div class="cell"><span class="t2">지원 종료</span><b class="n" style="color: #fecaca">431</b><span class="t2">CentOS 7 391 · 그 밖 40</span></div>
+<div class="cell"><span class="t2">표준 지원 종료</span><b class="n" style="color: #fcd34d">287</b><span class="t2">Ubuntu 20.04 114 · 그 밖 173</span></div>
+<div class="cell"><span class="t2">최신 마이너 아님</span><b class="n" style="color: #fcd34d">955</b><span class="t2">Rocky Linux 9.4 809 · 그 밖 146</span></div>
+<div class="cell" style="border-color: rgba(59,130,246,.55)"><span class="t2">어플라이언스 — 제조사 관리</span><b class="n">436</b><span class="t2">자동 판정 424 · <a href="Manage.dc.html">수동 지정 12</a></span></div>
+</div>
+<div style="font-size: 12px; line-height: 1.7; padding: 10px 12px; border: 1px solid rgba(59,130,246,.55); border-radius: 8px; background: #101a30">
+<span class="b s-man">수동 지정 17</span> 어플라이언스로 지정 12대는 위 경고 수에서 뺐고, 일반 VM 으로 지정 5대는 경고 수에 넣었습니다. <span class="b s-warn">다시 확인 2</span> <a href="Manage.dc.html">지정 목록 보기</a>
+</div>
+<div class="tw">
+<table>
+<thead><tr><th>종류 · 버전</th><th class="r">VM</th><th>지원 상태(일반 VM)</th><th class="r">어플라이언스</th></tr></thead>
+<tbody>
+<tr><td><b>CentOS</b> <span class="mono">7</span></td><td class="r">394</td><td><span class="b s-eol">지원 종료 391</span></td><td class="r">3 <span class="t2">· 수동 2</span></td></tr>
+<tr><td><b>Ubuntu</b> <span class="mono">20.04</span></td><td class="r">287</td><td><span class="b s-warn">표준 지원 종료 114</span></td><td class="r">173 <span class="t2">· 일반 VM 으로 지정 5 는 왼쪽에</span></td></tr>
+<tr><td><b>Rocky Linux</b> <span class="mono">8.5</span></td><td class="r">50</td><td><span class="b s-warn">최신 마이너 아님 49</span></td><td class="r">1 <span class="t2">· 수동 1</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+
+<div class="card" style="flex: 1 1 380px; min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px">
+<b style="font-size: 15px">실제 OS 확인 — 점검 카드</b>
+<span class="dim" style="font-size: 12px">분류 요약 부분만</span>
+</div>
+<div class="cell" style="border-color: rgba(59,130,246,.55)"><span class="t2">어플라이언스 — 제조사 관리</span><b class="n">436</b><span class="t2">지원 상태 수에서 따로 셈 · 제품 정보로 판정 424 · 수동 지정 12</span></div>
+<div class="cell"><span class="t2">일반 VM 으로 수동 지정</span><b class="n">5</b><span class="t2">제품 정보가 있지만 지원 상태 수에 넣음</span></div>
+<div class="t2">점검 JSON 에는 수동 지정 수(어플라이언스로 · 일반 VM 으로)와 판 번호만 싣습니다 — VM 이름 · 사유 · 지정자는 싣지 않습니다.</div>
+<div style="height: 1px; background: #243049"></div>
+<div class="t2" style="color: #c3cee0">Summary · VM 목록 · 점검 카드는 같은 판정 함수 하나를 씁니다 — 세 화면의 어플라이언스 수가 서로 어긋나지 않습니다. 저장하면 다음 폴링을 기다리지 않고 바로 바뀝니다.</div>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":500}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

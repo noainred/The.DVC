@@ -46,7 +46,7 @@ export function enqueueEdgeJob(agent, kind, args = {}, secret = null, { concurre
     const n = Array.isArray(args?.targets) ? args.targets.length : 1;
     const job = { id: crypto.randomBytes(12).toString('hex'), agent: a, kind, args, secret: secret && typeof secret === 'object' ? secret : null, status: 'queued', at: Date.now(), n, concurrency, resolve, done: false, timer: null };
     _jobs.set(job.id, job);
-    job.timer = setTimeout(() => finish(job, { ok: false, notSent: true, reason: `법인 엣지 ‘${a}’ 가 ${Math.round(Math.min(PICKUP_MS, SECRET_TTL_MS) / 1000)}초 안에 요청을 가져가지 않았습니다 — 엣지가 꺼졌거나, 비밀번호 변경 워커가 없는 판(엣지 v2.915 미만)이거나, 엣지별 개별 토큰이 없습니다. 서버에는 아무것도 보내지 않았습니다.` }), Math.min(PICKUP_MS, SECRET_TTL_MS));
+    job.timer = setTimeout(() => finish(job, { ok: false, notSent: true, reason: `법인 엣지 ‘${a}’ 가 ${Math.round(Math.min(PICKUP_MS, SECRET_TTL_MS) / 1000)}초 안에 요청을 가져가지 않았습니다 — 엣지가 꺼졌거나, 비밀번호 변경 워커가 없는 판(엣지 v3.92 미만)이거나, 엣지별 개별 토큰이 없습니다. 서버에는 아무것도 보내지 않았습니다.` }), Math.min(PICKUP_MS, SECRET_TTL_MS));
     job.timer.unref?.();
   });
 }

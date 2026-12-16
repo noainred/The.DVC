@@ -1,5 +1,5 @@
 /**
- * 관리자 비밀번호 일괄 변경 — 법인 엣지 워커(v2.915). CENTRAL_URL 이 설정된 엣지에서 돈다(선례 agent/bareosOpWorker.js).
+ * 관리자 비밀번호 일괄 변경 — 법인 엣지 워커(v3.92). CENTRAL_URL 이 설정된 엣지에서 돈다(선례 agent/bareosOpWorker.js).
  *  1) 중앙에서 자기 몫 묶음을 인출(`GET /api/central/pwrotate-ops` — 개별 토큰 전용 · 한 번에 하나)
  *  2) **이 법인 안에서** 서버에 접속해 점검 · 변경 · 검증(pwrotate/exec.js — 중앙 직접 실행과 같은 코드) 또는 AD 컴퓨터 목록 읽기
  *  3) 결과를 회신(`POST /api/central/pwrotate-result`) — 값 없이 상태 · 지문만
@@ -88,8 +88,8 @@ export async function runPwRotateWorkerOnce() {
     catch (e) { const msg = `인출 실패 — ${String(e?.message || e).slice(0, 200)}`; _last = { at: Date.now(), ok: false, error: msg }; noteError(msg); if (_logChange('인출', msg)) console.warn(`[pwrotate-edge] ${msg}`); return null; }
     const receivedAt = Date.now();
     if (!r.ok) {
-      // 404 = 중앙이 v2.915 미만(이 기능이 없다) — 오류로 쌓지 않고 상태에만 남긴다
-      const msg = r.status === 404 ? '중앙에 이 기능이 없습니다(중앙 v2.915 미만)' : `인출 HTTP ${r.status}`;
+      // 404 = 중앙이 v3.92 미만(이 기능이 없다) — 오류로 쌓지 않고 상태에만 남긴다
+      const msg = r.status === 404 ? '중앙에 이 기능이 없습니다(중앙 v3.92 미만)' : `인출 HTTP ${r.status}`;
       _last = { at: Date.now(), ok: r.status === 404, error: msg, status: r.status };
       if (r.status !== 404) { noteError(msg); if (_logChange('인출', msg)) console.warn(`[pwrotate-edge] ${msg}`); }
       return null;

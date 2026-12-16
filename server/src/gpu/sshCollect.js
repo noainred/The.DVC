@@ -10,7 +10,7 @@
 
 import { withSsh, withDeadline, isSshAuthError } from '../proxy/sshExec.js';
 import { parseNvidiaSmiCsv, gpuLostError, NVSMI_QUERY } from './guestops.js';
-import { createAuthGuard } from '../util/authGuard.js';
+import { createAuthGuard, authStopView } from '../util/authGuard.js';
 import { strictIpv4Num } from '../util/ipv4.js';
 import { ipBlockReason } from '../util/ssrfBlock.js';
 
@@ -18,7 +18,7 @@ import { ipBlockReason } from '../util/ssrfBlock.js';
  * GPU 게스트·물리 서버 주기 수집의 **인증 실패 정지**(v2.590 — 감사 F2, server/CLAUDE.md v2.541 '아직 가드가
  * 없는 주기 SSH 수집기' 의 `gpu/sshCollect.js`). 게스트 폴러(`poller.js`, 기본 60초)와 물리 폴러
  * (`physicalPoller.js`)가 함께 쓴다 — 두 폴러가 import 하는 공통 모듈이라 여기 둔다(새 모듈을 만들지 않는다).
- * id 이름공간을 나눈다: 게스트 `vm|<vcId>|<vmId>` · 물리 `phys|<serverId>` — 섞으면 엉뚱한 대상이 멈춘다.
+ * id 이름공간을 나눈다: 게스트 `vm|<vcId>|<vmId>` · 물리 `phys|<serverId>` · 계정 `acct|…` · SSH 폴백 `ssh|<vcId>|<vmId>`(14회차) — 섞으면 엉뚱한 대상이 멈춘다.
  *
  * ⚠ 게스트 VM 은 **VM 단위**로 멈춘다. 법인 공용 계정(`resolveVmCreds` 의 vc/vc-win)이라도 게스트마다 로컬
  *   계정이 따로일 수 있어(한 VM 만 비밀번호가 다른 경우) 계정 단위로 멈추면 멀쩡한 VM 까지 죽는다. 대가로
@@ -31,12 +31,19 @@ export const gpuAuthGuard = createAuthGuard({ file: 'gpu-auth-stops.json' });
  * 한 실행에서 같은 계정의 연속 거부로 회로 차단기를 끊으면 이 기록을 남긴다. VM 단위(`vm|…`)만 두면 다음 주기가
  * **아직 멈추지 않은 다른 VM 3대**로 다시 시도해 주기마다 3회씩 실패 로그온이 쌓인다(5분 주기면 30분에 18회 —
  * AD 잠금 임계를 넘는다). 계정·비밀번호를 고치면 credHash 가 달라져 자동 재개하고, 그 계정으로 한 번 통하면 푼다.
- * ⚠ GPU 폴러는 이 기록을 보지 않는다(VM 마다 로컬 계정일 수 있어 VM 단위 — 위 머리말). 차단기가 끊은 계정만 대상이다.
+ * (13회차부터 GPU 게스트 수집 · 심층 검색도 같은 포탈 전체 장부로 이 기록을 쓰고 본다 · 14회차부터 게스트 테스트 · 게스트 계정 추가도 — acctGate.js 머리말 '일곱 도구'.)
  */
 export const guestAccountStopDev = (vcId, creds) => ({ id: `acct|${vcId}|${String(creds?.username || '')}`, username: creds?.username, password: creds?.password });
+/**
+ * 14회차 R14-M1 ②: **SSH 폴백 전용** 정지 id(`ssh|<vcId>|<vmId>` — GPU 게스트 수집 · 게스트 테스트만 본다 · 다른 도구는 읽지 않는다).
+ * 같은 대상에서 게스트 작업(VMware Tools)이 계정을 받아들였는데 SSH 만 그 계정을 거부했을 때(sshd 의 AllowUsers · PAM 설정 등) 남긴다 —
+ * 공용 VM 단위 기록(`vm|…`)을 남기면 OS 보안 점검 · OS 판별 · 게스트 조사의 주기가 맞는 계정의 VM 을 건너뛰고(반증 §B), 아무것도 남기지 않으면
+ * 폴마다(1분) 그 VM 에 SSH 실패 로그온이 하나씩 쌓인다. 이 기록이 있는 동안 auto 수집은 그 VM 에서 SSH 로 넘어가지 않는다(계정 · 비밀번호를 고치면 지문이 바뀌어 풀림).
+ */
+export const gpuSshStopDev = (vcId, vmId, creds) => ({ id: `ssh|${vcId}|${vmId}`, username: creds?.username, password: creds?.password });
 
 /** 정지 기록 → 화면·API 용(해시 제외). */
-export const gpuStopView = (rec) => (rec ? { since: rec.since, at: rec.at, attempts: rec.attempts, reason: rec.reason } : null);
+export const gpuStopView = authStopView;   // 127회차: 사본 대신 공용(못 읽음 표지 unread 를 떨구지 않는다)
 /** 게스트 작업(VMware Tools) 또는 SSH 의 **자격증명 거부**인가. */
 export function isGpuAuthError(err) {
   if (!err) return false;
@@ -139,6 +146,12 @@ export function guestIps(vm, preferIp = '') {
   return [...new Set([...(vm.ipAddresses || []), vm.ipAddress].filter(Boolean))].filter(usableIp);
 }
 
+/**
+ * 14회차 R14-M1: sshd 가 비밀번호 로그인을 받지 않아(서버가 내민 방식에 password · keyboard-interactive 가 없음) 비밀번호를 보내지 않은 실패의 글 —
+ * 계정 거부가 아니다(isGpuAuthError 의 낱말 · '인증 실패' 를 쓰지 않는다 — 글로 다시 읽혀 거부로 세지 않게).
+ */
+export const SSH_PW_REFUSED_TEXT = 'SSH 비밀번호 로그인을 받지 않음(서버가 비밀번호 · keyboard-interactive 방식을 내밀지 않아 비밀번호를 보내지 않았습니다 — 계정 거부가 아닙니다)';
+
 function cleanSshErr(m) {
   m = String(m || '');
   if (/authentication methods failed|auth.*fail|password|publickey|permission denied/i.test(m)) return 'SSH 인증 실패(계정/비번 또는 비밀번호 로그인 비활성)';
@@ -163,10 +176,15 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
   let connected = false;
   for (const ip of ips) {
     tlog(trace, `SSH ${creds.username}@${ip}:${port} → nvidia-smi`);
+    // 14회차 R14-M1: 서버가 받는 방식으로 비밀번호를 실제로 보냈나(sshExec 한 번만 모드 — 먼저 방식을 묻고 그 목록에 있을 때만 보낸다)
+    let pwSent = false;
     try {
       const until = Date.now() + perIpBudget;
+      // 14회차 R14-M2(반증 — 재현): 비밀번호는 로그인 한 번에 **한 번만**(password 거부 뒤 같은 비밀번호로 keyboard-interactive 를 다시 보내지 않는다 —
+      //   SSSD/AD sshd 에서 장부가 센 거부 1 이 실패 로그온 2 였다 · v3.25 F1 규칙). 계정 장부를 쓰는 SSH 호출은 모두 켠다(시험 ossecDbg14R 스윕).
       const r = await withDeadline(perIpBudget, (signal) => withSsh(
-        { host: ip, port, username: creds.username, password: creds.password || '', privateKey: creds.privateKey || undefined, readyTimeout: Math.max(5_000, timeoutMs), signal },
+        { host: ip, port, username: creds.username, password: creds.password || '', privateKey: creds.privateKey || undefined, readyTimeout: Math.max(5_000, timeoutMs), signal,
+          singlePasswordAttempt: true, onPasswordSent: () => { pwSent = true; } },
         async (sh) => runNvsmi(sh, NVSMI, () => Math.min(timeoutMs, until - Date.now())),
       ), 'SSH 수집 시간 초과');
       connected = true;
@@ -188,9 +206,14 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
       tlog(trace, `✗ ${ip}: ${lastErr}`);
       // v2.590(감사 F2): 자격증명 거부면 **다른 IP 를 더 시도하지 않는다** — 같은 게스트의 같은 계정이라 결과가
       // 같고, IP 수만큼 실패 로그인이 곱해진다(계정 잠금 경로). 호출자가 `authFailed` 로 주기 수집을 멈춘다.
+      // 14회차 R14-M1(반증 — 재현): `authFailed`(계정 거부 — 장부의 거부 · VM 단위 정지)는 **서버가 받는 방식으로 비밀번호를 보내 거부됐을 때만**(개인키면 그 키가 거부됨).
+      //   sshd 가 비밀번호 로그인을 받지 않으면(PasswordAuthentication no · publickey 만) 비밀번호는 서버에 가지 않았고 계정이 틀렸다는 근거도 없다 —
+      //   그 VM 의 SSH 수집 실패(`sshPwRefused`)로만 말한다(예전: 계정 거부로 세어 게스트 작업으로는 통하는 계정을 포탈 전체에서 끊었다). 같은 게스트의 같은 sshd 라 다른 IP 도 보지 않는다.
       if (isSshAuthError(e)) {
-        const err = new Error(`SSH 수집 실패: ${lastErr}`);
-        err.guestDiag = true; err.sshConnected = false; err.authFailed = true;
+        const judged = pwSent || !!creds.privateKey;
+        const err = new Error(judged ? `SSH 수집 실패: ${lastErr}` : `SSH 수집 실패: ${SSH_PW_REFUSED_TEXT}`);
+        err.guestDiag = true; err.sshConnected = false;
+        if (judged) err.authFailed = true; else err.sshPwRefused = true;
         throw err;
       }
     }
@@ -241,8 +264,9 @@ export async function detectPhysicalGpu(host, creds, { timeoutMs = 20_000, port 
     const budget = Math.max(10_000, timeoutMs * 2);
     const until = Date.now() + budget;
     const left = () => Math.min(timeoutMs, until - Date.now());
+    // 14회차(R14-M2 스윕): 장부는 쓰지 않지만(물리 서버 — 서버 단위 정지 `phys|`) 같은 계정을 IP 대역 전체에 보내는 탐지라 비밀번호는 로그인 한 번에 한 번만(v3.25 F1 규칙)
     const r = await withDeadline(budget, (signal) => withSsh(
-      { host, port, username: creds.username, password: creds.password || '', privateKey: creds.privateKey || undefined, readyTimeout: Math.max(5_000, timeoutMs), signal },
+      { host, port, username: creds.username, password: creds.password || '', privateKey: creds.privateKey || undefined, readyTimeout: Math.max(5_000, timeoutMs), signal, singlePasswordAttempt: true },
       async (sh) => {
         // v2.601(감사 COL-2601-01): uuid 를 함께 받아 'GPU-…' uuid 가 있는 줄만 GPU 로 센다 — 예전에는 stdout 첫 줄이면
         //   무엇이든 모델명이 되어 'No devices were found'(exit 6)가 GPU 모델로 등록됐다(GPU 없는 호스트 자동 등록).
@@ -277,6 +301,9 @@ export async function testVmGuestSsh(vm, creds, { timeoutMs = 20_000, port = 22,
   } catch (e) {
     out.error = e.message;
     out.login = !!e.sshConnected; // 접속은 됐으나 nvidia-smi 문제면 login=true로 구분
+    // 14회차 R14-M3: 게스트 테스트도 계정 장부를 쓴다 — 계정 거부(비밀번호를 보내 거부됨)와 '비밀번호 로그인을 받지 않음'(보내지 않음)을 가른다
+    if (e?.authFailed === true) out.authFailed = true;
+    if (e?.sshPwRefused === true) out.sshPwRefused = true;
   }
   return out;
 }

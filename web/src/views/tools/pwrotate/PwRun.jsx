@@ -1,4 +1,4 @@
-/** 진행 — 회차 목록 · 단계 진행(사전 점검 → 새 값 → 시험 변경 → 단계 확대 → 검증 · 닫기) · 서버별 상태(v2.915). */
+/** 진행 — 회차 목록 · 단계 진행(사전 점검 → 새 값 → 시험 변경 → 단계 확대 → 검증 · 닫기) · 서버별 상태(v3.92). */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchJson, postJson, usePolling } from '../../../api.js';
 import { ErrorBox } from '../../../components/ui.jsx';

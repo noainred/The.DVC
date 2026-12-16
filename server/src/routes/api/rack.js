@@ -1,0 +1,1066 @@
+/**
+ * routes/api/rack.js — 특수 기능 '랙 실장도'(도구 키 `rack` · 설계 docs/design/rack-elevation/README.md · 1차 = 원장 + 조회 + 편집 + 엑셀 내보내기).
+ *
+ * ── 권한 ───────────────────────────────────────────────────────────────────
+ *  · 조회: `tools` + 도구 접근(`rack` — toolGate) + **법인 범위**. 법인(DataCenter)은 그 법인에 할당된 vCenter 중 하나라도 조회 범위에 있으면 보인다
+ *    (`collectorsDc.js scopedDatacenterView` 와 같은 판정). 할당 vCenter 가 없는 법인은 범위 계정에 보이지 않는다('귀속 없는 데이터 미노출').
+ *    범위 밖 전산실 · 법인은 **404**(존재 은닉).
+ *  · 편집: **관리자만**(2026-11-20 사용자 결정 '관리자만 편집') — `requireRole('admin')` + 데모 계정 아님(`isAdminDetailUser`) +
+ *    그 법인의 할당 vCenter 가 **모두** 쓰기 범위 안(조회 밖 404 → 쓰기 밖 403). 할당 vCenter 가 없는 법인은 전체 범위(조회 ∧ 쓰기) 관리자만.
+ *  · 랙 종류(전 법인 공용 목록): 조회 ∧ 쓰기 전체 범위 관리자만(`isFullReadWriteScope`).
+ *  · 연결 정보(iDRAC): 서버만 서비스 태그로 잇는다(2026-11-19 사용자 결정). 서버 목록은 범위로 먼저 자른다(`scopeIdracServers`).
+ *    관리 주소 · 등록부 서버 이름 · OS 호스트 이름 · 미배치 서버 목록은 관리자 판본에만(2026-11-27 — 조회 계정 응답은 칸 목록 투영 `rack/project.js` · `linkView`).
+ *    시리얼(서비스 태그)은 관리자 또는 전체(조회) 범위 계정에게만(2026-11-20 사용자 결정 — rack/CLAUDE.md) — 범위 비관리자에게는 싣지 않고
+ *    원장의 글(표시 이름 · 모델 · 랙/전산실/데이터센터/랙 종류 이름 · 이력 · 판)에 든 태그도 걷어 낸다(`textMaskOf`). ⚠ 물리서버 폴더는 범위 관리자에게도 태그를 숨긴다 — 랙은 관리자가 원장을 편집하므로
+ *    관리자에게는 보인다(점검 C26: 예전 주석의 '폴더와 같은 기준' 은 틀린 말이었다).
+ *  · 엑셀 내보내기: `data.csv` 권한 + 조회와 같은 범위.
+ * ── 동시 편집 ──────────────────────────────────────────────────────────────
+ *  · 전산실 단위 쓰기(랙 · 장비)는 본문 `rev` 가 지금 판과 같을 때만 반영한다 — 아니면 409 `revConflict` + 지금 rev(조용히 덮어쓰지 않는다).
+ * ⚠ 폴링하지 않는다 — 화면은 열 때 1회 + 새로 고침 + 쓰기 뒤 재조회. 응답 캐시는 두지 않는다(원장이 쓰기마다 바뀌고 조회가 가볍다).
+ */
+import ExcelJS from 'exceljs';
+import { requirePerm, requireRole } from '../../auth/auth.js';
+import { isAdminDetailUser } from '../../auth/demoGuest.js';
+import { scopedVcenterIds, writeScopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
+import { listDatacenters, getDatacenterAssign } from '../../datacenter/store.js';
+import { store } from '../../store.js';
+import { logAudit } from '../../audit.js';
+import { clientIp } from '../../util/rateLimit.js';
+import { invForServer } from '../../insights/analysisServers.js';
+import { scopeIdracServers } from '../admin/idracCore.js';
+import { loadRegistry as loadIdracRegistry } from '../../idrac/registry.js';
+import { hwSummaryOf, mgmtHostOf } from '../../idrac/hwSummary.js';
+import { partHealthRollup } from '../../idrac/invView.js';
+import { cleanText, cleanPlaceInput, cleanRackInput, intIn, rackTotals, serialKeyOf, dropInvisible, foldWidth, serialAddressLike, serverCorpOf, LIMITS, KIND_LABEL } from '../../rack/layout.js';
+import { projectSite, projectRoom, projectType, projectRack, projectPlace, projectLink, projectDiff } from '../../rack/project.js';
+import * as R from '../../rack/db.js';
+import { VERSION_KEEP } from '../../rack/versions.js';
+import { acquireExport } from '../../util/exportBusy.js';
+import { createYielder, yieldTurn } from '../../util/timeSlice.js';
+import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
+import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
+import { cleanTag, realTags, usableTag, fleetServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, corpTagIndexOfAsync, corpSerialIndex, scopedSerialHostHit, materialSources } from '../../rack/material.js';
+import { todayStamp } from '../../util/dayKey.js';
+import { isIPv6 } from 'node:net';
+import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
+import { isMockMode } from '../../mock/demo/flags.js';
+
+const toolsPerm = requirePerm('tools');
+const csvPerm = requirePerm('data.csv');
+const adminRole = requireRole('admin');
+const userOf = (req) => req.user?.username || 'anonymous';
+const audit = (req, action, target, detail = '') => logAudit({ user: userOf(req), action, target, detail, ip: clientIp(req) });
+const ID_RE = /^[a-f0-9]{16}$/;
+const isId = (v) => typeof v === 'string' && ID_RE.test(v);
+
+// ───────────────────────── 범위(법인) ─────────────────────────
+
+/** 법인 → 할당 vCenter 목록. */
+function corpVcenters() {
+  const out = new Map();
+  for (const [vc, dc] of Object.entries(getDatacenterAssign() || {})) {
+    const d = String(dc || ''); if (!d) continue;
+    if (!out.has(d)) out.set(d, []);
+    out.get(d).push(String(vc));
+  }
+  return out;
+}
+
+/**
+ * 이 사용자가 보는 · 고칠 수 있는 법인(순수에 가깝게 — 입력은 스냅샷 · 할당표).
+ * @returns {{ read: Set<string>|null, write: Set<string>|null, isAdmin: boolean }}  null = 전부
+ */
+export function corpAccessOf(user, snap, vcOfCorp = corpVcenters()) {
+  const rset = scopedVcenterIds(user, snap);
+  const wset = writeScopedVcenterIds(user, snap);
+  const isAdmin = isAdminDetailUser(user);
+  let read = null;
+  if (rset) {
+    read = new Set();
+    for (const [corp, vcs] of vcOfCorp) if (vcs.some((v) => rset.has(v))) read.add(corp);
+  }
+  let write = null;
+  if (!isAdmin) write = new Set();
+  else if (wset) {
+    write = new Set();
+    for (const [corp, vcs] of vcOfCorp) if (vcs.length && vcs.every((v) => wset.has(v)) && (!read || read.has(corp))) write.add(corp);
+  }
+  return { read, write, isAdmin };
+}
+const canRead = (acc, corp) => !acc.read || acc.read.has(corp);
+const canWrite = (acc, corp) => acc.isAdmin && (!acc.write || acc.write.has(corp));
+const accessOf = (req) => corpAccessOf(req.user, store.get());
+/** 시리얼을 보여 줄 수 있는가 — 전체(조회) 범위 계정 또는 관리자. */
+const serialsVisible = (req) => isAdminDetailUser(req.user) || !scopedVcenterIds(req.user, store.get());
+
+function sendErr(res, e) {
+  if (e instanceof R.RackError) return res.status(e.status).json({ ok: false, reason: e.reason, ...e.extra });
+  console.error('[rack] 처리 실패:', e?.message);
+  return res.status(500).json({ ok: false, reason: '처리하지 못했습니다(서버 오류).' });
+}
+
+// ───────────────────────── 연결(서버 — 서비스 태그) ─────────────────────────
+
+// 자리표시 태그 판정 · 태그 정리 · 재료 모으기는 `rack/material.js` 로 옮겼다(2026-11-27 — 재료 하위 체계: 세대별 색인 · 흡수 · 주기 흡수).
+export { usableTag };
+/** 테스트 전용 — 가림 함수(시리얼 칸 검사의 세대 색인 판정과 범위 판정을 대조한다). */
+export { textMaskOf as _textMaskOfForTest };
+export { _resetAbsorbForTest } from '../../rack/material.js';
+
+export const UNPLACED_MAX = 2000;   // 미배치 서버 목록에 싣는 최대 대수(법인 하나) — 넘으면 unplacedTotal 이 더 크고 화면이 밝힌다
+const HEALTH = { ok: 'ok', warning: 'warn', critical: 'crit' };
+const healthOf = (v) => HEALTH[String(v || '').toLowerCase()] || (v ? 'unknown' : '');
+
+/** 그 법인의 서버(범위로 먼저 자름) — 서비스 태그 키 → 서버. `all` = 요청당 한 번 읽은 등록부(`viewerOf`). */
+function corpServers(req, corpId, all) {
+  const assign = getDatacenterAssign() || {};
+  const { servers } = scopeIdracServers(req, all);
+  const byKey = new Map();
+  const list = [];
+  for (const s of servers) {
+    if (serverCorpOf(s, assign) !== corpId) continue;   // 법인 판정은 하나(`rack/layout.js serverCorpOf` — 데모 원장 넣기와 같은 함수)
+    let inv = null; try { inv = invForServer(s); } catch { inv = null; }
+    // 등록부 칸이 자리표시 값('None' 등)이면 인벤토리의 진짜 태그로 넘어간다(5회차 점검 정확성 관찰 4 — 진짜 태그가 있는데도 잇지 못하는 서버가 됐다).
+    //   태그는 보이지 않는 글자를 지우고 다듬은 값으로 본다(연결 키 · 화면에 싣는 태그 · 가림 재료가 같은 값 — 등록부는 trim 만 한다 · 5회차 점검 보안 1 의 남은 쪽).
+    const regTag = cleanTag(String(s.serviceTag || '')); const invTag = cleanTag(String(inv?.system?.serviceTag || ''));
+    const tag = usableTag(regTag) ? regTag : usableTag(invTag) ? invTag : (regTag || invTag);
+    // 자리표시 태그('To Be Filled By O.E.M.' 같은 화이트박스 기본값 · 'None' · '0000000')는 **연결 키가 아니다**(4회차 점검 정확성 4 — 재현): 서로 다른 서버 여러 대가 같은 값이라,
+    //   키로 쓰면 원장의 장비가 그중 먼저 온 서버에 이어져 남의 상태를 보이고, 한 대를 놓는 순간 나머지가 미배치 목록에서 사라졌다. 태그를 못 읽은 서버와 함께 센다(serversNoTag).
+    //   ⚠ 진짜 태그가 둘인 것(중앙 등록 + 엣지가 올린 같은 서버)은 그대로 먼저 온 서버에 잇는다 — 같은 장비다.
+    const key = usableTag(tag) ? serialKeyOf(tag) : '';
+    const row = { s, inv, tag, key };
+    list.push(row);
+    if (key && !byKey.has(key)) byKey.set(key, row);
+  }
+  return { byKey, list };
+}
+
+/**
+ * 비관리자 판본의 글자 가림(요청당 하나 — 1회차 점검 S1 · S2 · 2회차 점검 1~6). **가림은 이 함수 하나가 정한다**(순서 · 재료 · 판정):
+ *  ① 주소 먼저: 낱말 단위로 IP 리터럴(IPv4 가 든 낱말 · **엄격한** IPv6 리터럴 · 대괄호 + 포트)과 등록 주소와 같은 낱말 → 토큰,
+ *     그다음 가림 재료(등록부 **전체** + 한 번이라도 본 값의 기록 — `rack/material.js` 세대별 색인)의 관리 주소(대소문자 무시) → '(주소 가림)' — FQDN · IP 는 글 속 어디든, 점 없는 짧은 이름은 호스트 이름 낱말 통째일 때만
+ *     (`rack/textMask.js` 경계 규칙). ⚠ IPv6 는 다른 iDRAC 화면의 `addressMatcher`(콜론 2개 + 16진이면 주소 — 식별자 칸용)보다 **엄격하다**:
+ *     글에는 시각 '12:30:45' · 포트 '1:2:3' · 이력의 '이름: 랙' 이 흔하다(2회차 반증 C3 가) — 16진 · 콜론 구간의 마디 묶음이 유효한 IPv6('::' 또는 8마디) · MAC 일 때만(`hasIpv6`).
+ *  · 판정 앞에서 글과 **재료 양쪽**의 보이지 않는 글자를 지운다(`layout.js dropInvisible` — 한쪽만 지우면 어긋난다).
+ *  · 태그 재료에서 자리표시 값(`bmusage/commonTag.js isPlaceholderTag` — 'None' · 'Default string' · '0000000')은 뺀다(2회차 반증 C2 — 'phone-01 none' 이 지워졌다).
+ *  ② 태그 나중: 시리얼을 가리는 판본(범위 비관리자)만 — 등록부 서비스 태그 + 그 법인 원장의 시리얼 + (그 행 · 그 장비의 시리얼)을 비교 키로 걷어 낸다.
+ *     순서가 반대면 'idrac-<태그>.<도메인>' 에서 태그가 먼저 '•••' 가 되어 주소가 등록 주소와 맞지 않는다(2회차 점검 3).
+ *  · `name(s, tags?)` = 이름 하나(표시 이름 · 랙/전산실/데이터센터/랙 종류 이름 · 판 차이의 항목 이름) — 통째로 주소면 '이름 가림', 아니면 ① ②.
+ *    (등록부 서버 이름은 2026-11-27 부터 조회 계정에 싣지 않는다 — 가리지 않고 뺀다.)
+ *  · `text(s, tags?)` = 글 한 줄 — ① ②.
+ *  · `row(detail, tags, action)` = 이력 · 판 행(db 층이 그 행의 tags 를 넘겨준다) — tags 를 모르는(null) 옛 장비 글은 시리얼을 가리는 판본에 통째로 가린다.
+ * ⚠ 원장 표시 이름(label)은 관리자가 공개한 이름으로 본다 — 주소와 (가림 판본의) 태그만 가리고, 호스트 이름처럼 보이는 이름은 그대로 둔다(랙 그림의 장비 이름이 비면 조회 계정에게 쓸모가 없다).
+ */
+const HIDDEN_ADDR = '(주소 가림)';
+const PLAIN_MASK = Object.freeze({ admin: true, showSerial: true, name: (s) => s, text: (s) => s, row: (s) => s, serial: (s) => s, match: () => false });
+const OPEN_P = new Set(['(', '[', '{', '<', '"', "'", '‘', '“']);
+const CLOSE_P = new Set([')', ']', '}', '>', '"', "'", '’', '”', ',', ';', '.', ':']);   // ':' = 이력 글의 '이름: 랙'
+/**
+ * 낱말의 앞뒤 문장 부호를 뗀 알맹이의 구간 [a, b)(정규식의 `+$` 를 쓰지 않는다 — 긴 입력에서 O(n²)). 대괄호 IPv6(+ 포트)는 대괄호 안.
+ * `plain` = 뗀 것이 문장 부호뿐인가(대괄호 지름길이 아니다 — 그때는 앞뒤 조각을 그대로 붙여도 된다).
+ */
+function coreSpan(w) {
+  let a = 0; let b = w.length;
+  if (w[a] === '[') { const k = w.indexOf(']'); if (k > 1) return { a: 1, b: k, plain: false }; }
+  while (a < b && OPEN_P.has(w[a])) a += 1;
+  while (b > a && CLOSE_P.has(w[b - 1])) b -= 1;
+  return { a, b, plain: true };
+}
+const wordCore = (w) => { const { a, b } = coreSpan(w); return w.slice(a, b); };
+// 낱말 안에서 16진 구간의 이웃이 '이어지는 글자' 인가 — 라틴 글자 · 숫자만(한글 조사 'fe80::1에' · 문장 부호는 경계 — textMask.js 의 글자 갈래와 같은 기준).
+const isLatinLD = (ch) => charKind(ch) === 1;
+/** 가린 낱말의 토큰 — 공용 함수는 'masked-' 로 시작하는 값을 이미 토큰으로 보고 그대로 돌려준다. 글에서는 그런 낱말도 원문이므로 한 번 감싼다(4회차 점검 보안 5). */
+const textToken = (v) => maskedIdToken(v.startsWith(MASK_TOKEN_PREFIX) ? `text:${v}` : v);
+/** 낱말 안에 IPv4 꼴(점으로 나뉜 1~3자리 숫자 묶음이 4개 이상 이어짐)이 있는가 — 'node.10.20.30.97' · '[BMC]10.20.31.11' · '10.20.30.99.' · 'Unity 5.3.0.0' 의 낱말. */
+function hasIpv4(w) {
+  for (const m of w.matchAll(/[0-9.]+/g)) {
+    if (m[0].length < 7) continue;
+    let n = 0;
+    for (const part of m[0].split('.')) { n = part.length >= 1 && part.length <= 3 ? n + 1 : 0; if (n >= 4) return true; }
+  }
+  return false;
+}
+const MAC_RE = /^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$/;
+const IPV6_RUN_MAX = 80;      // 이보다 긴 16진 · 콜론 구간은 주소가 아니다(IPv6 는 39자 · 뒤에 포트 · 이름표가 붙어도 이 안)
+/**
+ * 낱말 안에 IPv6 리터럴 · MAC 이 있는가(엄격). 16진 · 콜론이 이어진 구간을 콜론으로 나눈 **마디의 연속 묶음** 가운데 하나라도
+ *   ① 통째로 유효한 IPv6 이고(`net.isIPv6`) '::' 가 있거나 8마디이거나 ② MAC(두 자리 × 6)이면 주소다.
+ * 묶음이 구간의 처음(끝)에서 시작하면(끝나면) 그 앞(뒤) 글자가 라틴 글자 · 숫자가 아니어야 한다('std::string' 의 'd::' · 'xfe80::1' 제외) —
+ *   구간 안쪽의 묶음은 콜론이 경계다. 그래서 이름표나 포트가 콜론으로 붙은 꼴도 잡는다: 'ip:2001:db8::a1' · 'MAC:0a:1b:2c:3d:4e:5f' · 'fe80::77:end' ·
+ *   '1:2:3:4:5:6:7:8:8443' · 이력의 '이름: 랙'(4회차 점검 보안 2 · 정확성 1 — 예전엔 앞뒤 글자 검사가 콜론을 떼는 것보다 먼저라 주석과 달랐다).
+ * 'https://[2001:db8::a]/ui' · 'net 2001:db8::a/64' · 'ip=fe80::1%eth0' 는 주소, '12:30:45' · '1:2:3' · 'AB:CD:' 는 아니다.
+ */
+function hasIpv6(w) {
+  for (const m of w.matchAll(/[0-9a-fA-F:]+/g)) {
+    const run = m[0];
+    if (run.length < 3 || run.length > IPV6_RUN_MAX || !run.includes(':')) continue;
+    if (!/[0-9a-fA-F]/.test(run)) continue;   // 콜론뿐인 구간은 묶음을 만들어 보지 않는다(':' × 80 에 89µs 였다 — 5회차 점검 성능 관찰)
+    const parts = run.split(':');
+    const n = parts.length;
+    const leftOpen = !isLatinLD(w[m.index - 1]); const rightOpen = !isLatinLD(w[m.index + run.length]);
+    for (let i = 0; i < n; i += 1) {
+      if (i === 0 && !leftOpen) continue;
+      // IPv6 는 많아야 8마디 + '::' 의 빈 마디 — 묶음 길이는 9 까지만 본다(구간이 길어도 일은 '마디 수 × 9').
+      for (let j = Math.min(n - 1, i + 8); j > i; j -= 1) {
+        if (j === n - 1 && !rightOpen) continue;
+        const cand = parts.slice(i, j + 1).join(':');
+        if (cand.length === 17 && MAC_RE.test(cand)) return true;
+        if ((j - i === 7 || cand.includes('::')) && /[0-9a-fA-F]/.test(cand) && isIPv6(cand)) return true;
+      }
+    }
+  }
+  return false;
+}
+/**
+ * 가림 함수 하나 — `ix` = 세대별 색인(`rack/material.js materialIndex` — 주소 변형 집합 · 글 속 주소 색인 · 함대 태그 색인),
+ * `corpIdx` = 그 법인(들) 원장 시리얼의 색인(`rack/material.js corpSerialIndex` — 하나 또는 법인마다의 배열). 시리얼을 보는 판본은 태그를 가리지 않는다.
+ */
+function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
+  if (admin) return PLAIN_MASK;
+  const { addrSet, hostIdx } = ix;
+  const hostEq = (v) => !!v && addrSet.has(v.trim().toLowerCase());
+  const match = (v) => typeof v === 'string' && !!v.trim() && (hostEq(v) || hasIpv4(v.trim()) || hasIpv6(v.trim()));
+  // corpIdx = 법인 하나의 색인 또는 여러 법인의 색인 배열(13회차 L13-1 — 법인마다 캐시한 색인을 그대로 · `stripTags` 는 색인 여럿을 한 번에 훑는다)
+  const tagIdxs = showSerial ? [] : [ix.fleetTagIdx, ...(Array.isArray(corpIdx) ? corpIdx : [corpIdx])].filter(Boolean);
+  /**
+   * 낱말 하나가 IP 리터럴(또는 등록 주소 그대로)을 품었는가.
+   *  · 문장 부호를 뗀 알맹이 · 낱말 통째가 등록 주소와 같은가(대소문자 무시).
+   *  · 낱말 안의 IPv4 꼴 · 엄격한 IPv6 리터럴 — 문장 부호 · 다른 글자와 붙은 주소('[BMC]10.20.31.11' · 'https://[2001:db8::a]/ui' ·
+   *    'net 2001:db8::a/64' · 'ip=fe80::1%eth0' · 'node.10.20.30.97')도 잡는다(3회차 점검 1 · 4).
+   */
+  const ipWord = (w) => {
+    const core = wordCore(w);
+    if (hostEq(core) || hostEq(w)) return true;
+    return hasIpv4(w) || hasIpv6(w);
+  };
+  /**
+   * IP 낱말 하나를 토큰으로. 알맹이가 주소이고 뗀 것이 문장 부호뿐이면 부호는 남긴다('(10.9.8.201):' → '(masked-…):' — 같은 주소는 어느 글에서나 같은 토큰).
+   * 그 밖에는(주소가 알맹이 밖에 걸친 '[BMC]10.20.31.11' · 대괄호 + 포트) 낱말 통째를 토큰 하나로 — 주소 조각을 남기지 않는다.
+   */
+  const maskWord = (w) => {
+    const { a, b, plain } = coreSpan(w);
+    const core = w.slice(a, b);
+    if (plain && core && (hostEq(core) || hasIpv4(core) || hasIpv6(core))) return w.slice(0, a) + textToken(core) + w.slice(b);
+    return textToken(w);
+  };
+  // 순서: ① IP 리터럴 낱말을 **원문 낱말에서 먼저** 토큰으로 ② 그다음 등록 주소를 글 속에서 치환.
+  //   반대면 등록 IP '10.20.30.4' 가 다른 IP '10.20.30.45' 의 앞부분만 가려 '(주소 가림)5' 가 남는다(3회차 점검 2).
+  const addr = (s) => {
+    if (!/[\d:]/.test(s)) return replaceNeedles(s, hostIdx, HIDDEN_ADDR);   // 숫자 · 콜론이 없으면 IP 리터럴도 없다
+    // 낱말마다: IP 리터럴이면 토큰, 아니면 그 낱말 안의 등록 주소를 치환(토큰으로 바꾼 낱말은 다시 훑지 않는다 — 토큰의 16진 글자를 짧은 등록 주소가 건드리지 않게).
+    return s.split(/(\s+)/).map((w) => {
+      if (!w || /^\s/.test(w)) return w;
+      if (!/[\d:]/.test(w)) return replaceNeedles(w, hostIdx, HIDDEN_ADDR);
+      if (w.length > 300) return textToken(w.slice(0, 300));   // 이렇게 긴 낱말은 살피지 않고 통째로(숫자 · 콜론이 든 것만)
+      return ipWord(w) ? maskWord(w) : replaceNeedles(w, hostIdx, HIDDEN_ADDR);
+    }).join('');
+  };
+  // 그 행 · 그 장비의 시리얼(own)과 함대 · 법인 색인을 **한 번에** 훑는다(따로 훑으면 짧은 own 이 다른 장비의 긴 시리얼을 깨뜨려 꼬리가 남는다 — 3회차 점검 정확성 1).
+  const tagsOut = (t, own) => (showSerial ? t : stripTags(t, own && own.length ? tagIndexOf(realTags(own)) : null, ...tagIdxs));
+  // 판정 앞에서 보이지 않는 글자를 지운다(4회차 점검 보안 4 — '10.20<U+FE0F>.31.5' 는 화면에 주소로 보이는데 판정은 비켜 갔다. 새 입력은 cleanText 가 이미 지운다).
+  const text = (s0, own) => { const s = foldWidth(dropInvisible(s0)); return typeof s !== 'string' || !s ? s : tagsOut(addr(s), own); };
+  return {
+    admin: false, showSerial: !!showSerial, match, text,
+    // 이름이 **낱말 하나**이고 그것이 주소면 통째로 '이름 가림'. 여러 낱말이면 주소인 낱말만 가린다('Unity 5.3.0.0 array' 를 통째로 지우지 않는다 — 1회차 반증 판단 2).
+    name: (s0, own) => {
+      const s = foldWidth(dropInvisible(s0));
+      if (typeof s !== 'string' || !s) return s;
+      const one = s.trim();
+      return !/\s/.test(one) && one.length <= 300 && ipWord(one) ? `${textToken(one)} (이름 가림)` : text(s, own);
+    },
+    row: (detail, own, action) => (!showSerial && own == null && /^place\./.test(String(action || '')) ? R.LEGACY_DETAIL_HIDDEN : text(detail, own || [])),
+    // 시리얼 칸의 값(시리얼을 보는 판본) — 주소 꼴(IP · MAC · 등록 주소)이 들어 있으면 비운다(2026-11-27 반증 P3: 시리얼 칸에 적힌 관리 주소가 원문으로 나갔다).
+    //   새 입력은 `layout.js cleanPlaceInput` 이 저장 때 거절한다 — 여기는 그 전에 저장된 값 · 되돌린 판의 값.
+    //   입력 거절과 같은 판정(`layout.js serialAddressLike` — IP · URL) + 글 속 IP 꼴(MAC 포함) + 등록 주소. 6회차 보안 4: 출력이 URL 을 보지 않았다.
+    serial: (s0) => {
+      const s = foldWidth(dropInvisible(s0));
+      if (typeof s !== 'string' || !s) return '';
+      if (serialAddressLike(s)) return '';
+      if (s.split(/\s+/).some((w) => w && (w.length > 300 || ipWord(w)))) return '';
+      return needleHit(s, hostIdx) ? '' : s;   // 맞은 구간이 있는가로(10회차 P10-5 — 치환 결과 비교는 원문이 '(주소 가림)' 이면 '없음' 이 됐다)
+    },
+    /** 글 속에 등록 주소가 있는가(입력 검사용 — 시리얼 칸에 적힌 등록 주소를 저장 때 거절한다). */
+    hasHost: (s0) => { const s = foldWidth(dropInvisible(String(s0 ?? ''))); return !!s && (hostEq(s) || needleHit(s, hostIdx)); },
+  };
+}
+/**
+ * 요청 하나의 '보는 눈'(판본) — 관리자 여부 · 시리얼 판본 · 가림 함수.
+ *  · **재료 흡수는 누가 보든**(관리자 포함): 등록부의 지금 재료를 원장 옆 기록에 더한다(`rack/material.js absorbFleet` — 새 값만 · 인벤토리 태그는 간격).
+ *    관리자 요청이 60초에 한 번만 기록해 그 사이 등록됐다 사라진 · 엣지 목록이 비워진 서버의 이름이 원문으로 나갔다(6회차 정확성 D3 · 보안 1 · 반증 R2).
+ *  · 비관리자는 세대별 색인(`materialIndex`)으로 가린다 — 기록을 못 읽으면 **503**(6회차 보안 2 — 닫힌 쪽으로 실패).
+ *  · `forCorp(법인)` = 그 법인 원장의 글에 쓰는 가림 · `forCorps(법인들)` = 여러 법인에 걸친 글(랙 종류 이름 — 전 법인 원장의 시리얼).
+ */
+const MASK_UNAVAILABLE_REASON = '가림 재료 기록을 읽지 못해 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 잠시 뒤 다시 시도하세요(계속되면 관리자에게 알리세요).';
+const MASK_SATURATED_REASON = '가림 재료가 상한을 넘어 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 관리자에게 알리세요(관리자는 랙 실장도의 가림 집계 화면에서 재료를 보내는 곳(수집 서버 · 중앙 등록부)을 확인해 고치거나 끄고, 지금 등록부에 없는 기록을 정리합니다).';
+let _absorbWarn = '';
+async function viewerOf(req) {
+  const admin = isAdminDetailUser(req.user);
+  // 흡수는 재료 차례 안에서(11회차 구조 재설계 — `rack/material.js absorbFleet`): 등록부는 차례가 온 뒤에 읽고(같은 차례를 기다리는 요청끼리 함께 탄다) ·
+  //   읽기 → 모으기 → 대조 사이는 양보하되(9회차 S9-3) 다른 흡수 · 기록 지우기는 끼지 않는다. 이 요청은 그 흡수가 읽은 등록부(`out.all`)를 쓴다.
+  const out = { short: 0, shortBy: { h: 0, t: 0 }, all: null };
+  if (admin) {
+    // 관리자는 가리지 않는다 — 흡수 실패는 경고만(주기 흡수 · 다음 요청이 다시 한다)
+    try { await absorbFleet(null, { out }); _absorbWarn = ''; } catch (e) {
+      const why = String(e?.message || e).slice(0, 200);
+      if (why !== _absorbWarn) { _absorbWarn = why; console.warn('[rack] 가림 재료를 흡수하지 못했습니다(관리자 요청 — 응답은 그대로):', why); }
+    }
+    return { admin: true, showSerial: true, all: out.all ?? fleetServers(req.user), ledger: out.ledger ?? null, forCorp: async () => PLAIN_MASK, forCorps: async () => PLAIN_MASK, keepAll: () => {} };
+  }
+  const showSerial = serialsVisible(req);
+  let ix;
+  // 시리얼을 가리는 판본(범위 계정)은 인벤토리에서만 읽힌 태그도 **매번** 흡수한다(2회차 반증 B-1 — 그 태그는 이 판본에서만 가린다. 간격을 두면 새로 읽힌 태그가 그 사이 보인다).
+  try {
+    //   가림 색인은 그 흡수의 **차례 안에서** 베낀 값으로(`index` — 차례가 끝난 뒤에 부르면 기록 지우기 차례가 먼저 돌아 이 요청이 읽은 지금 값이 빠졌다 · 11회차 S11-2)
+    await absorbFleet(null, { forceInv: !showSerial, out, index: showSerial ? 'h' : 'ht' });
+    // 지금 재료를 다 담지 못했다(기록 상한 + 메모리 몫을 넘은 고장 — `rack/db.js` ⓓ) — 그 값이 든 이름이 원문으로 나가므로 닫힌 쪽으로(7회차 P7-1 · C4 대책의 끝).
+    //   **색인을 만들기 전에** 판정한다(8회차 N8-1: 503 을 내기 전에 기록 전체로 색인을 다시 만들어 요청마다 CPU 2.5초+) · 태그는 이 판본이 태그를 가릴 때만 센다(N8-4: 시리얼을 보는 판본까지 503).
+    if (out.shortBy.h || (!showSerial && out.shortBy.t)) throw new R.RackError(503, MASK_SATURATED_REASON, { code: 'maskUnavailable' });
+    if (!out.ix) throw new R.MaskUnavailable('가림 색인을 받지 못했습니다.');   // 위 판정을 지났으면 늘 있다(없으면 닫힌 쪽으로)
+    ix = await out.ix;
+  } catch (e) {
+    if (e instanceof R.MaskUnavailable) throw new R.RackError(503, MASK_UNAVAILABLE_REASON, { code: 'maskUnavailable' });
+    throw e;
+  }
+  const mark = out.ledger || null;   // 그 흡수가 등록부를 읽기 바로 앞에 잡은 원장 표식(`stableRead` 가 비교한다 · 13회차 L13-1)
+  const cache = new Map();
+  const pause = createYielder(15);
+  const keep = new Set();   // 이 요청이 읽은 · 읽는 법인 전부(캐시 상한에서 버리지 않는다 — 14회차 R14L-2)
+  const reqIdx = new Map();  // 법인 → 이 요청의 색인(법인마다 한 번 — 캐시 상한에 걸려 담지 못한 법인도 같은 요청 안에서는 다시 만들지 않는다)
+  const idxOf = (id) => {
+    let p = reqIdx.get(id);
+    if (!p) { p = corpSerialIndex(id, { label: mark ? R.ledgerCorpLabel(id, mark) : null, pause, keep }); reqIdx.set(id, p); }
+    return p;
+  };
+  const forCorps = async (corpIds) => {
+    // 시리얼을 보는 판본은 태그를 가리지 않는다 — 법인과 무관하게 가림 하나.
+    const ids = showSerial ? [] : [...new Set((corpIds || []).map((c) => String(c || '')))].sort();
+    const key = ids.join('\u0000');
+    if (!cache.has(key)) {
+      let corpIdx = null;
+      // 법인 원장 시리얼 색인은 법인마다 원장 표로 캐시한다(`rack/material.js corpSerialIndex` — 13회차 L13-1: 요청 · 다시 읽기마다 법인 시리얼 전부로 다시 만들었다).
+      //   읽기 · 만들기는 전산실마다 · 조각으로(8회차 N8-5). 표는 이 요청 흡수의 표식에서 — 캐시의 표와 같을 때만 꺼낸다.
+      //   이 요청이 읽는 법인(`keep` — 요청 안의 모든 forCorps 호출을 모은다)은 캐시 상한에서 버리지 않는다(14회차 R14L-2 — 목록이 같은 요청에서 만든 법인을 스스로 밀어내
+      //   목록마다 다시 만들었다 · 한 요청이 법인 묶음과 법인 하나를 따로 부르므로 호출마다의 집합이면 다음 호출이 앞 호출의 법인을 밀어낸다).
+      if (!showSerial) {
+        corpIdx = [];
+        for (const id of ids) keep.add(id);
+        for (const id of ids) corpIdx.push(await idxOf(id));
+      }
+      cache.set(key, textMaskOf({ admin: false, showSerial, ix, corpIdx }));
+    }
+    return cache.get(key);
+  };
+  // keepAll(법인들) — 이 요청이 곧 읽을 법인을 **첫 만들기 앞에** 캐시 상한에서 지킨다(15회차 X15-2: 목록이 법인 하나씩 forCorp 를 부르면 keep 에 '이미 만진 법인' 만 있어,
+  //   다른 요청이 담긴 법인 하나를 밀어낸 뒤에는 다음 forCorp 가 곧 읽을 범위 법인을 버리는 연쇄가 났다 — 목록은 원장 법인 전부를 먼저 알린다).
+  const keepAll = (corpIds) => { if (!showSerial) for (const c of corpIds || []) keep.add(String(c || '')); };
+  return { admin: false, showSerial, all: out.all, ix, ledger: mark, forCorp: (corpId) => forCorps([corpId]), forCorps, keepAll };
+}
+
+/**
+ * 조회 계정 판본의 읽기를 원장 쓰기와 맞춘다(12회차 X12-2 — 재현 · 그 전부터): 가림 색인은 그 요청의 흡수 차례에서 베끼고 원장은 그 뒤에 읽는다 —
+ *   그 사이에 끝난 관리자 쓰기가 막 등록된 서버의 FQDN 을 이름에 넣으면, 이 요청은 그 서버가 없는 색인으로 새 이름을 실어 그 응답 한 번에 원문이 나갔다
+ *   (쓰기의 흡수가 기록은 맞추지만 이미 베낀 색인은 맞추지 못한다 · 쓰기의 흡수 실패는 쓰기를 막지 않는다).
+ *   흡수 차례가 등록부를 읽기 **바로 앞**에서 원장 표식(`R.ledgerMark`)을 잡고(13회차 L13-1 — 12회차 판은 차례를 기다리기 전), 원장을 다 읽은 뒤 **읽은 법인**
+ *   (`corpIds` — 전산실 · 판은 그 법인 하나, 목록은 null = 모든 법인 · 랙 종류 — 랙 종류 이름은 전 법인 시리얼로 가린다)의 번호가 그대로면 읽은 글은 모두 그 등록부 읽기 전에
+ *   쓰인 것이다 — 그때 등록돼 있던 주소는 색인에 있다. 바뀌었으면 흡수부터 다시(많아야 `STABLE_TRIES` 번 — 넘으면 503 · 일시 오류). 다시 읽어도 법인 시리얼 색인은
+ *   바뀌지 않은 법인의 것을 그대로 쓴다(`corpSerialIndex`). 13회차 L13-1(재현): 번호가 원장 전체에 하나라 다른 법인의 사람 속도 쓰기에도 다시 읽었다.
+ *   **관리자 판본도 같은 판정**(16회차 K16-1 — 재현 · 그 전부터): 관리자는 가리지 않지만 응답 하나가 여러 번 읽는다(getRoom · placedSerialIndex · placeWhere —
+ *   각각 await). 같은 흡수 차례를 기다린 쓰기 요청은 그 사이(마이크로태스크)에 끼어 커밋한다 — 15회차 X15-1 의 '양보 앞 = 같은 동기 덩어리' 전제는 이 길에서 거짓이었고
+ *   (위치 글 4,000곳이 응답에 없는 랙 · 전산실 이름 · 뺀 장비가 목록에 남고 겹침에서는 빠짐), 관리자 판본은 다시 읽지 않았다. 관리자의 표식은 흡수 뒤 · 읽기 **바로 앞**에서
+ *   잡는다(가림 색인을 쓰지 않으므로 등록부 읽기 시점과 맞출 까닭이 없다 — 흡수를 기다리는 동안의 쓰기로 헛 다시 읽지 않게). 넘으면 조회 계정과 같은 503(일시 · 웹이 다시 보낸다).
+ *   `read(v)` 는 응답 자료만 돌려준다(보내지 않는다 · 다시 불려도 해가 없어야 한다).
+ */
+export const STABLE_TRIES = 3;
+const LEDGER_BUSY_REASON = '랙 원장이 바뀌는 중이라 한 시점의 화면을 맞추지 못했습니다 — 잠시 뒤 다시 시도하세요.';   // 관리자도 받는다(16회차 K16-1)
+let _afterViewerForTest = null;
+let _beforeDupTotalsForTest = null;
+let _dupIdsSpanForTest = null;
+/** 시험 전용 — 관리자 전산실 조회의 상대 id 고르기 구간 앞뒤에 **동기로** 부를 일(`fn('start')` · `fn('end')` — 그 구간 안의 최대 정지를 잰다 · 17회차 T17-1). 없으면 null. */
+export function _setDupIdsSpanForTest(fn = null) { _dupIdsSpanForTest = fn; }
+/** 시험 전용 — 관리자 전산실 조회가 상대 수를 세기(양보) 바로 앞에 끼울 일(그 틈의 원장 쓰기가 응답을 어긋나게 하지 않는지 — 15회차 X15-1). 없으면 null. */
+export function _setBeforeDupTotalsForTest(fn = null) { _beforeDupTotalsForTest = fn; }
+/** 시험 전용 — 흡수(가림 색인)와 원장 읽기 사이에 끼울 일(끼어드는 쓰기의 순서를 고정한다). 없으면 null. */
+export function _setAfterViewerForTest(fn = null) { _afterViewerForTest = fn; }
+/**
+ * 받는 쪽이 이미 끊은 요청인가(17회차 K17-1 — 재현: 화면은 쓰기 뒤 다시 불러오기마다 새 GET 을 보내고 앞 응답은 버리는데, 서버는 그 앞 GET 도 끝까지 다시 읽어
+ *   병적 원장의 이어 끌어 놓기에서 읽기가 2.1~2.4배 · 마지막 화면이 약 4배 늦었다). 끊긴 요청은 다시 읽지 않는다 — 실측: 클라이언트가 끊으면 `res.destroyed` ·
+ *   `req.socket.destroyed` 가 참(keep-alive 의 다음 요청은 거짓). 판정이 틀려도 해는 '다시 읽지 않고 503(일시)' 뿐이다 — 섞인 응답을 보내지 않는다.
+ */
+const requestGone = (req) => req?.res?.destroyed === true || req?.socket?.destroyed === true;
+async function stableRead(req, read, corpIds = null) {
+  for (let i = 0; i < STABLE_TRIES; i += 1) {
+    if (i > 0 && requestGone(req)) break;   // 받을 쪽이 없다 — 다시 읽지 않는다(17회차 K17-1)
+    const pre = R.ledgerMark();   // 흡수가 표식을 돌려주지 않은 때(없어야 한다)의 닫힌 쪽 — 차례를 기다리기 전
+    const v = await viewerOf(req);
+    if (_afterViewerForTest) await _afterViewerForTest(i, v);
+    const mark = v.admin ? R.ledgerMark() : (v.ledger || pre);
+    const out = await read(v);
+    if (!R.ledgerChanged(mark, corpIds)) return out;
+  }
+  throw new R.RackError(503, LEDGER_BUSY_REASON, { code: 'ledgerBusy' });
+}
+
+/**
+ * 연결된 서버(iDRAC 등록 서버 — 서비스 태그로 이은 것)의 정보.
+ *  · 관리자: 등록부 이름 · OS 호스트 이름 · 관리 주소까지.
+ *  · 비관리자: **등록부 서버 이름 · OS 호스트 이름 · 관리 주소는 싣지 않는다**(2026-11-27 사용자 결정 — 설계 docs/design/rack-mask-redesign 결정 6).
+ *    IP 로 등록한 서버는 이름이 곧 관리 주소이고, 등록부 이름은 원장의 글이 아니라 사람이 공개 여부를 정한 적이 없다 — 조회 계정은 원장의 표시 이름을 본다.
+ *    id 는 항상 토큰(id 가 주소 · 서비스 태그인 등록부가 있다 — 화면은 키로만 쓴다). 모델 · 하드웨어 요약은 칸 목록으로(`project.js projectHw`).
+ */
+function linkView(row, v) {
+  const { s, inv } = row;
+  const sys = inv?.system || {};
+  const parts = inv ? { psu: partHealthRollup(inv.psus), disk: partHealthRollup(inv.disks), mem: partHealthRollup(inv.memoryDimms), fan: partHealthRollup(inv.fans) } : null;
+  const ps = String(sys.powerState || inv?.powerState || '');
+  const model = String(sys.model || s.model || '');
+  if (v.admin) {
+    const rollup = (r) => (r.state ? { state: r.state, ...r.counts } : null);
+    return {
+      serverId: String(s.id), name: s.name || sys.hostName || '', hostname: sys.hostName || '', model,
+      powerState: ps, health: healthOf(sys.health), remote: !!s.remote, collectedAt: Number(inv?.collectedAt) || null,
+      parts: parts ? { psu: rollup(parts.psu), disk: rollup(parts.disk), mem: rollup(parts.mem), fan: rollup(parts.fan) } : null,
+      hw: hwSummaryOf(inv), mgmtHost: mgmtHostOf(s.host),
+    };
+  }
+  // 비관리자는 칸 목록 투영으로만(`rack/project.js projectLink` — 전원 상태 열거값 · 부품 개수 · 하드웨어 요약 · 가린 모델. 7회차 반증 R7-2)
+  return projectLink({
+    serverToken: maskedIdToken(String(s.id ?? '')), model, powerState: ps, health: healthOf(sys.health), remote: s.remote,
+    collectedAt: inv?.collectedAt, parts, hw: hwSummaryOf(inv),
+  }, v);
+}
+
+// ───────────────────────── 조회 ─────────────────────────
+
+async function treeView(req, v) {
+  const acc = accessOf(req);
+  const corps = listDatacenters().filter((d) => canRead(acc, String(d.id)))
+    .map((d) => ({ id: String(d.id), name: d.name || String(d.id), writable: canWrite(acc, String(d.id)) }));
+  const ids = new Set(corps.map((c) => c.id));
+  let tree = await R.listTree(ids);
+  // 범위 밖 법인의 원장(법인 목록에서 지워진 법인 포함)은 범위 계정에 주지 않는다 — 전체 범위면 '법인 목록에 없음' 으로 밝힌다.
+  if (!acc.read) {
+    const known = new Set(listDatacenters().map((d) => String(d.id)));
+    tree = await R.listTree(null);
+    for (const s of tree.sites) if (!known.has(s.corpId) && !corps.some((c) => c.id === s.corpId)) corps.push({ id: s.corpId, name: `${s.corpId}(법인 목록에 없음)`, writable: canWrite(acc, s.corpId), orphan: true });
+  }
+  // 이름은 그 법인의 가림을 거쳐 칸 목록으로(전산실은 소속 데이터센터의 법인) — 예전엔 원장 행을 그대로 실어 데이터센터 · 전산실 이름이 원문으로 나갔다.
+  const corpOfSite = new Map(tree.sites.map((s) => [s.id, s.corpId]));
+  const sites = []; for (const s of tree.sites) sites.push(projectSite(s, await v.forCorp(s.corpId)));
+  const rooms = []; for (const r of tree.rooms) rooms.push(projectRoom(r, await v.forCorp(corpOfSite.get(r.siteId) || '')));
+  return { corps, sites, rooms, ledgerCorps: [...new Set(tree.sites.map((s) => s.corpId))] };
+}
+
+/** 겹친 시리얼의 상대 위치를 장비마다 몇 곳까지 싣는가(나머지는 수만 — `serialDupMore`). */
+export const SERIAL_DUP_SHOW = 20;
+// 위치 글 정렬(숫자 자연 순 — U2 가 U10 앞에) · 콜레이터는 하나를 다시 쓴다(12회차 P12-1 · LW12-1 — 재현: 비교마다 `localeCompare` 가 콜레이터를 새로 만들어
+//   큰 겹침 무리에서 전산실 조회가 동기로 0.6~2초 · docs/rules/perf-db.md 의 '정렬 비교기는 Intl.Collator 하나' 규약).
+const DUP_ORDER = new Intl.Collator('ko', { numeric: true });
+const KEY_ORDER = new Intl.Collator();   // `a.localeCompare(b)`(인자 없음)와 같은 순서
+/** 가장 작은 n 개(`rack/db.js smallestN` — 13회차에 상대 무리와 함께 옮겼다 · 시험이 이 이름으로 부른다). */
+export const smallestN = R.smallestN;
+/** 그 전산실의 법인(조회 범위 밖 · 없으면 '' — 존재를 흘리지 않는다). */
+//   있는 전산실 · 없는 전산실이 같은 일을 하게 권한은 늘 먼저 셈하고 늘 견준다(14회차 M14-4 — 법인을 찾았을 때만 셈하던 단락 평가가 범위 밖 · 없음의 시간 차를 넓혔다 · 관찰).
+async function readableRoomCorp(req, roomId, acc = accessOf(req)) {
+  const corpId = await R.corpOf('room', roomId).then((x) => x?.corpId || '');
+  const readable = canRead(acc, corpId);
+  return corpId && readable ? corpId : '';
+}
+async function roomView(req, roomId) {
+  const acc = accessOf(req);
+  const corpId = await readableRoomCorp(req, roomId, acc);
+  if (!corpId) return null;
+  return stableRead(req, (v) => roomViewOf(req, roomId, corpId, acc, v), [corpId]);
+}
+async function roomViewOf(req, roomId, corpId, acc, v) {
+  const { admin, showSerial } = v;
+  // 1회차 점검 S1: 표시 이름(label)과 그 이름으로 만든 이력 글에도 주소 · 태그 가림.
+  // 2026-11-27: 응답은 칸 목록으로(`rack/project.js`) — 메모는 관리자만, 나머지 자유 글(모델 · 랙의 이름 · 줄 · 용도 · 전산실 · 데이터센터 이름)은 전부 가림을 거친다.
+  const mask = await v.forCorp(corpId);
+  const { byKey, list } = corpServers(req, corpId, v.all);
+  const data = await R.getRoom(roomId, { maskRow: admin ? null : mask.row });   // 이력 글은 db 층이 그 행의 tags 와 함께 가림 함수에 넘긴다(tags 는 돌려주지 않는다)
+  if (!data || data.site.corpId !== corpId) return null;
+  // 상대 무리는 관리자만 만든다(13회차 L13-2 — 조회 계정은 상대 위치를 쓰지 않는데 무리 판정 비용을 치렀다)
+  const { keys: placedKeys, serverDups, shared } = await R.placedSerialIndex(corpId, { partners: admin });
+  // 겹친 시리얼의 상대 위치(관리자만 — 위치 글은 관리자가 이미 보는 원장 이름) · 장비마다 앞 SERIAL_DUP_SHOW 곳(id 순)과 남은 수(11회차 S11-5 — 묶음 상한에 걸린 장비가 소리 없이 빈 목록을 받았다)
+  //   상대 고르기는 무리마다 한 번(`rack/db.js sharedGroups` — 13회차 L13-2) · 여러 큰 무리가 겹친 꼴은 합집합 셈이 무리 크기의 곱이라 조각으로 양보한다(14회차 R14L-5).
+  //   한 응답이 한 시점인 것은 **원장 표식**이 지킨다(`stableRead` — 관리자 판본도 · 16회차 K16-1): 읽는 도중 그 법인에 커밋된 쓰기가 있으면 통째로 다시 읽는다.
+  //   그래서 상대 id 고르기(무리 여럿 꼴은 장비 4천에 0.2초 — 16회차 K16-2: 15회차 판은 '싸다' 며 getRoom · placedSerialIndex 와 한 동기 덩어리로 묶어 최대 정지가
+  //   두 배가 됐다)도 상대 수와 함께 양보하며 돈다 — 메모리 무리(placedSerialIndex 의 시점)만 읽으므로 양보해도 답이 바뀌지 않는다.
+  let dupIds = null; let dupWhere = null;
+  if (admin) {
+    dupIds = new Map();
+    const dp = createYielder(15);
+    if (_dupIdsSpanForTest) _dupIdsSpanForTest('start');
+    for (const p of data.places) if (shared.has(p.id)) { dupIds.set(p.id, { ids: shared.idsOf(p.id, SERIAL_DUP_SHOW), total: 0 }); await dp(); }
+    if (_dupIdsSpanForTest) _dupIdsSpanForTest('end');
+    dupWhere = await R.placeWhere([...dupIds.values()].flatMap((x) => x.ids));
+    if (_beforeDupTotalsForTest) await _beforeDupTotalsForTest();
+    for (const [id, d] of dupIds) { d.total = await shared.totalAsync(id, dp); await dp(); }
+  }
+  const places = data.places.map((p) => {
+    // 9회차 R9C-3 · 10회차 R10L-1: 서버 장비 둘 이상의 주 시리얼이 같으면 어느 쪽도 잇지 않고 '중복'(dup — 둘 다 같은 등록 서버에 이어져 어느 쪽이 맞는지 알 수 없다 · 반증 F7).
+    //   상대가 추가 시리얼 · 서버 아닌 장비뿐이면 잇되(예전처럼) 관리자 판본에 겹침과 상대 위치를 싣는다(`serialDupWith` — 겹친 장비 **양쪽** 모두). 새 쓰기는 `serialClash` 가 막는다.
+    const dup = p.kind === 'server' && !!p.serialKey && serverDups.has(p.serialKey);
+    const row = p.kind === 'server' && p.serialKey && !dup ? byKey.get(p.serialKey) : null;
+    const out = { ...projectPlace(p, mask), link: row ? linkView(row, mask) : null, linkState: p.kind !== 'server' ? 'n/a' : !p.serialKey ? 'no-serial' : dup ? 'dup' : row ? 'linked' : 'not-found' };
+    if (dupIds?.has(p.id)) {
+      const { ids, total } = dupIds.get(p.id);
+      out.serialDupWith = ids.map((id) => dupWhere.get(id)).filter(Boolean).sort(DUP_ORDER.compare);   // U2 가 U10 앞에
+      if (total > SERIAL_DUP_SHOW) out.serialDupMore = total - SERIAL_DUP_SHOW;
+    }
+    return out;
+  });
+  const placesByRack = new Map();
+  for (const p of places) { if (!placesByRack.has(p.rackId)) placesByRack.set(p.rackId, []); placesByRack.get(p.rackId).push(p); }
+  // 점검 C3(재현): 예전엔 후면 전용 장비를 걸러 전력 · 무게 · 대수 합에서 통째로 빠졌다(부분 합이 '몇 대 중 몇 대' 없이 전체처럼 보였다).
+  //   rackTotals 가 앞 · 뒤가 같은 U 면 한 번만 세므로 그대로 넘긴다.
+  const racks = data.racks.map((r) => ({ ...projectRack(r, mask), totals: rackTotals(r, placesByRack.get(r.id) || []) }));
+  // 미배치 = 이 법인 서버 중 원장 어디에도(이 법인 전 데이터센터) 서비스 태그가 없는 것.
+  const unplacedAll = list.filter((x) => x.key && !placedKeys.has(x.key));
+  // 목록(등록부 서버 이름 · 호스트 이름 · 태그)은 **관리자에게만** 싣는다 — 놓을 수 있는 계정만 쓰는 목록이고 등록부 이름은 조회 계정에 싣지 않는다(결정 6). 그 밖에는 대수만.
+  //   개선 3(2026-11-26): 화면이 검색어로 걸러 끌어 놓으므로 앞 300대로 자르지 않는다(법인 하나의 서버 수 — 상한은 응답 크기 보호용).
+  const unplaced = admin ? unplacedAll.slice(0, UNPLACED_MAX).map((x) => ({
+    serverId: String(x.s.id), name: x.s.name || x.inv?.system?.hostName || '', model: x.inv?.system?.model || x.s.model || '',
+    hostname: x.inv?.system?.hostName || '', serviceTag: x.tag,
+  })) : [];
+  const noTag = list.filter((x) => !x.key).length;   // 태그를 못 읽었거나 자리표시 값인 서버
+  const corp = listDatacenters().find((d) => String(d.id) === corpId);
+  return {
+    ok: true,
+    corp: { id: corpId, name: corp?.name || corpId },
+    site: projectSite(data.site, mask), room: projectRoom(data.room, mask), rev: data.room.rev,
+    racks, places,
+    unplaced, unplacedListed: admin, unplacedTotal: unplacedAll.length, serversNoTag: noTag,
+    logs: data.logs.map((l) => ({ ts: l.ts, action: l.action, detail: l.detail, user: admin ? l.user : '' })),   // detail 은 getRoom 이 이미 가렸다(maskRow)
+    canEdit: canWrite(acc, corpId),
+    serialsHidden: !showSerial,
+    limits: LIMITS,
+  };
+}
+
+// ───────────────────────── 엑셀 내보내기(사용자 엑셀 실장도와 같은 꼴) ─────────────────────────
+
+/**
+ * 엑셀 시트 이름 — 금지 글자(\\ / ? * [ ] :) · 앞뒤 작은따옴표 · 예약어 'History' 를 피하고 31자로 자른다(반증 F2 — 그런 전산실 이름이면 내보내기가 500 이었다).
+ */
+export function sheetNameOf(name) {
+  let s = String(name || '').replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31);
+  while (s.startsWith("'")) s = s.slice(1);
+  while (s.endsWith("'")) s = s.slice(0, -1);
+  s = s.trim();
+  if (!s) s = '전산실';
+  if (s.toLowerCase() === 'history') s = `전산실 ${s}`;
+  return s.slice(0, 31);
+}
+
+const fmtU = (p) => `U${p.uStart}${p.uSize > 1 ? `–${p.uStart + p.uSize - 1}` : ''}`;
+/** 엑셀 장비 칸의 식별 줄(모델 / 시리얼 / 추가 시리얼 / 호스트 이름) — 전면 칸과 후면 줄이 같은 함수를 쓴다(1회차 점검 정확성 3: 후면 줄에 추가 시리얼이 빠졌다). */
+const placeIdLine = (p) => [p.model, p.serial, ...(p.extraSerials || []), p.link?.hostname || ''].filter(Boolean).join(' / ');
+
+/**
+ * 시트 하나에 그리는 랙 수(점검 C4 — 측정): ExcelJS 의 mergeCells 는 병합마다 그 시트의 기존 병합 전부와 겹침을 검사해 비용이 병합 수의 제곱이다.
+ * 랙 300개를 한 시트에 그리면 중앙 이벤트 루프가 약 21초 멈췄다(랙당 병합 약 55회). 시트를 RACKS_PER_SHEET 대씩 나누고 랙마다 양보한다.
+ */
+export const RACKS_PER_SHEET = 12;
+/** 나눈 시트 이름 — 전산실 이름 뒤에 랙 번호 범위(31자 · 금지 글자 규칙은 sheetNameOf). 시트가 하나면 예전처럼 전산실 이름만. */
+export function sheetNamesOf(roomName, rackCount, per = RACKS_PER_SHEET) {
+  const n = Math.max(1, Math.ceil(rackCount / per));
+  if (n === 1) return [sheetNameOf(roomName)];
+  const out = [];
+  for (let k = 0; k < n; k += 1) {
+    const tail = ` ${k * per + 1}-${Math.min(rackCount, (k + 1) * per)}`;
+    out.push(sheetNameOf(`${sheetNameOf(roomName).slice(0, 31 - tail.length).trim()}${tail}`));
+  }
+  return out;
+}
+
+export async function buildRoomXlsx(view) {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'THE DAVINCI';
+  const names = sheetNamesOf(view.room.name, view.racks.length);
+  const thin = { style: 'thin', color: { argb: 'FF808080' } };
+  const box = { top: thin, left: thin, bottom: thin, right: thin };
+  const COLS = 5; const GAP = 1;
+  let ws = null;
+  for (const [idx, rack] of view.racks.entries()) {
+    const i = idx % RACKS_PER_SHEET;
+    if (i === 0 || !ws) {
+      ws = wb.addWorksheet(names[Math.floor(idx / RACKS_PER_SHEET)]);
+      ws.getCell(1, 1).value = `${view.corp.name} › ${view.site.name} › ${view.room.name} — 랙 실장도(포탈 원장 · ${todayStamp()})`;
+      ws.getCell(1, 1).font = { bold: true, size: 12 };
+    }
+    if (idx) await yieldTurn();   // 랙마다 양보 — 큰 전산실 내보내기가 다른 요청을 붙잡지 않게
+    const c0 = 1 + i * (COLS + GAP);
+    const H = rack.heightU;
+    ws.getColumn(c0).width = 5; ws.getColumn(c0 + 1).width = 40; ws.getColumn(c0 + 2).width = 8; ws.getColumn(c0 + 3).width = 10; ws.getColumn(c0 + 4).width = 10;
+    ws.getColumn(c0 + COLS).width = 3;
+    ws.mergeCells(3, c0, 3, c0 + COLS - 1);
+    const title = ws.getCell(3, c0);
+    title.value = `${rack.name}${rack.role ? ` ${rack.role}` : ''}${rack.row ? ` · ${rack.row} 줄` : ''}`;
+    title.font = { bold: true, size: 12 }; title.alignment = { horizontal: 'center' }; title.border = box;
+    ['U', '장비', '무게(kg)', '운전전력(W)', '정격전력(W)'].forEach((h, k) => {
+      const c = ws.getCell(4, c0 + k); c.value = h; c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF000000' } }; c.alignment = { horizontal: 'center' }; c.border = box;
+    });
+    const rowOfU = (u) => 5 + (H - u);
+    for (let u = H; u >= 1; u -= 1) {
+      const r = rowOfU(u);
+      ws.getCell(r, c0).value = u; ws.getCell(r, c0).alignment = { horizontal: 'center' };
+      for (let k = 0; k < COLS; k += 1) ws.getCell(r, c0 + k).border = box;
+    }
+    const mine = view.places.filter((p) => p.rackId === rack.id);
+    const front = mine.filter((p) => p.face !== 'rear');
+    for (const p of front) {
+      const top = rowOfU(p.uStart + p.uSize - 1); const bot = rowOfU(p.uStart);
+      const cells = [c0 + 1, c0 + 2, c0 + 3, c0 + 4];
+      if (bot > top) for (const c of cells) ws.mergeCells(top, c, bot, c);
+      const lines = [p.label || '', placeIdLine(p)].filter(Boolean);
+      const cell = ws.getCell(top, c0 + 1);
+      cell.value = `${lines.join('\n')}${p.face === 'front' ? ' (앞 반깊이)' : ''}`;
+      cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
+      cell.font = { bold: true };
+      [p.weightKg, p.opW, p.ratedW].forEach((v, k) => { const x = ws.getCell(top, c0 + 2 + k); x.value = v ?? null; x.alignment = { vertical: 'middle', horizontal: 'right' }; });
+    }
+    let r = rowOfU(1) + 1;
+    const t = rack.totals;
+    const part = (n, read) => (read < n ? ` (${n}대 중 ${read}대)` : '');
+    const sumRow = (label, value) => {
+      ws.mergeCells(r, c0, r, c0 + 2);
+      const a = ws.getCell(r, c0); a.value = label; a.alignment = { horizontal: 'center' }; a.border = box;
+      ws.mergeCells(r, c0 + 3, r, c0 + 4);
+      const b = ws.getCell(r, c0 + 3); b.value = value; b.alignment = { horizontal: 'right' }; b.border = box;
+      r += 1;
+    };
+    sumRow(`실장율(N/${H})`, t.usePct == null ? '—' : `${t.usePct}% (${t.usedU}U)`);
+    sumRow('전력량 합계(운전)', t.opW == null ? '—' : `${t.opW} W${part(t.devices, t.opRead)}`);
+    sumRow('전력량 합계(정격)', t.ratedW == null ? '—' : `${t.ratedW} W${part(t.devices, t.ratedRead)}`);
+    sumRow('장비 무게 합계', t.weightKg == null ? '—' : `${t.weightKg} kg${part(t.devices, t.weightRead)}`);
+    sumRow('세로 PDU(A · B 계통)', `A ${rack.pduA} · B ${rack.pduB}`);
+    const rear = mine.filter((p) => p.face === 'rear');
+    for (const p of rear) {
+      const vals = [p.weightKg != null ? `${p.weightKg} kg` : '', p.opW != null ? `운전 ${p.opW} W` : '', p.ratedW != null ? `정격 ${p.ratedW} W` : ''].filter(Boolean).join(' · ');
+      sumRow(`후면 ${fmtU(p)}`, [[p.label, placeIdLine(p)].filter(Boolean).join(' / '), vals].filter(Boolean).join(' — '));
+    }
+  }
+  if (!ws) {   // 랙이 없는 전산실도 제목 시트 하나는 남긴다(예전 동작)
+    ws = wb.addWorksheet(names[0]);
+    ws.getCell(1, 1).value = `${view.corp.name} › ${view.site.name} › ${view.room.name} — 랙 실장도(포탈 원장 · ${todayStamp()})`;
+    ws.getCell(1, 1).font = { bold: true, size: 12 };
+  }
+  return wb.xlsx.writeBuffer();
+}
+
+// ───────────────────────── 쓰기 ─────────────────────────
+
+const intRev = (v) => (Number.isInteger(v) ? v : (typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : null));
+
+/** 쓰기 대상의 법인을 찾아 '조회 밖 404 → 쓰기 밖 403'. 통과하면 { corpId, roomId }. */
+async function gate(req, res, kind, id) {
+  if (!isId(id)) { res.status(400).json({ ok: false, reason: '대상 id 가 올바르지 않습니다.' }); return null; }
+  const found = await R.corpOf(kind, id);
+  const acc = accessOf(req);
+  if (!found || !canRead(acc, found.corpId)) { res.status(404).json({ ok: false, reason: '대상을 찾지 못했습니다.' }); return null; }
+  if (!canWrite(acc, found.corpId)) { res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인의 랙 실장도를 고칠 권한이 없습니다(관리자 · 그 법인 쓰기 범위만).' }); return null; }
+  return found;
+}
+
+/** 본문 { op, ... } 하나로 받는 쓰기 연산. */
+const MASK_FORGET_MAX = 1000;
+async function runOp(req, res) {
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const op = cleanText(b.op, 32);
+  const user = userOf(req);
+  const rev = intRev(b.rev);
+  const name = cleanText(b.name, LIMITS.name);
+  try {
+    // 쓰기도 재료를 흡수한다 — 미배치 서버를 놓으면 이름이 그 서버의 등록부 이름(관리 주소일 수 있다)으로 채워진다. 그 서버가 기록되기 전에 등록부에서 사라지면
+    //   그 이름이 조회 계정에 원문으로 나갔다(6회차 보안 1 재현). 실패는 쓰기를 막지 않는다(주기 흡수 · 다음 조회가 다시 한다).
+    //   등록부 읽기는 쓰기 하나에 한 번(9회차 P9-1 — 시리얼 칸 검사가 동기로 한 번 더 읽었다): 흡수가 차례 안에서 읽은 목록을 쓰고 · 흡수가 실패했을 때만 직접 읽는다.
+    const ap = createYielder(15);
+    const head = { all: null, mat: null, ix: null };
+    // 범위 관리자의 시리얼 칸 검사는 **볼 수 있는 서버**(합친 목록을 범위로 자른 것 — 서버 분석 목록과 같다).
+    //   13회차 M13-1(재현 · 12회차 수정이 만든 것): 12회차 판은 재료 목록(합치기로 빠진 원격 서버까지)을 범위로 잘라 판정했는데, 빠진 서버의 vCenter 귀속은 같은 id 의 중앙 서버 ·
+    //   같은 자리표시 태그의 ESXi 에서 빌려 와 다른 법인 서버가 범위 안으로 들어왔다 — S7-1 오라클(400 · 409 차이)이 다시 열렸다. 출력은 이 검사와 무관하게 닫혀 있다
+    //   (`textMaskOf.serial` 이 함대 색인 — 재료 전부 — 으로 비운다) · 재료 목록은 가림 재료에만 쓴다.
+    const fleetNow = () => (head.all ??= fleetServers(req.user));
+    // 전체 범위 관리자의 시리얼 칸 검사는 세대 색인으로 — 그 흡수의 차례 안에서 베낀 값(11회차 S11-2 와 같은 까닭)
+    const pl = b.place && typeof b.place === 'object' ? b.place : null;
+    const wantIx = (op === 'place.add' || op === 'place.update') && !!pl && (!!pl.serial || (Array.isArray(pl.extraSerials) && pl.extraSerials.length > 0))
+      && isFullReadWriteScope(req.user, store.get());
+    if (op !== 'mask.forget') { try { await absorbFleet(null, { out: head, index: wantIx ? 'any' : null }); } catch { /* 위 주석 */ } }
+    switch (op) {
+      case 'mask.forget': {
+        // 가림 재료 기록에서 지운다(6회차 반증 R1 · 보안 3: 잘못 들어간 값 — 등록부 host 칸의 오타 · HPE SKU 를 태그로 적은 것 — 이 이름을 영구히 가렸다).
+        //   전 법인 재료라 **조회 ∧ 쓰기 전체 범위 관리자만** · 지금 등록부에 있는 값은 지우지 않는다(바로 다시 흡수된다 — 지운 척하지 않게) · 감사.
+        if (!isAdminDetailUser(req.user) || !isFullReadWriteScope(req.user, store.get())) {
+          return res.status(403).json({ ok: false, error: 'forbidden', reason: '가림 재료 기록은 조회 · 쓰기 모두 전체 범위인 관리자만 지울 수 있습니다.' });
+        }
+        const raw = Array.isArray(b.items) ? b.items.slice(0, MASK_FORGET_MAX + 1) : [];
+        if (!raw.length || raw.length > MASK_FORGET_MAX) return res.status(400).json({ ok: false, reason: `지울 값을 1~${MASK_FORGET_MAX}개 고르세요.` });
+        const items = raw.filter((x) => x && (x.kind === 'h' || x.kind === 't') && typeof x.key === 'string' && x.key && x.key.length <= 255);
+        if (items.length !== raw.length) return res.status(400).json({ ok: false, reason: '지울 값의 꼴이 올바르지 않습니다.' });
+        //   '지금 값인가' 판정과 지우기는 재료 차례 안에서 함께(11회차 S11-2 — 진행 중인 흡수와 겹치면 지운 값이 되살아나거나 돌아온 지금 값이 빠졌다).
+        let done;
+        try { done = await forgetMaterial(items); } catch (e) {
+          // 기록을 못 읽음 · 차례 시한(시작 전에 그만 기다리면 지우지 않는다) — 서버 오류(500)가 아니라 사유와 함께
+          if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: `${e.message} 기록은 지우지 않았습니다.`, code: 'maskUnavailable' });
+          throw e;
+        }
+        const { removed, forget, skippedCurrent } = done;
+        audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${forget.filter((x) => x.kind === 'h').length} · 태그 ${forget.filter((x) => x.kind === 't').length}) · 지금 등록부에 있어 건너뜀 ${skippedCurrent}`);
+        return res.json({ ok: true, removed, skippedCurrent });
+      }
+      case 'site.add': {
+        const corpId = cleanText(b.corpId, 64);
+        const acc = accessOf(req);
+        // 점검 C16: 법인 목록에서 지워진 법인(원장은 남음 — 전체 범위 계정에만 보인다)은 다른 쓰기(전산실 · 랙)와 같게 다룬다(예전엔 site.add 만 404).
+        const known = listDatacenters().some((d) => String(d.id) === corpId) || (!acc.read && corpId && (await R.listTree(new Set([corpId]))).sites.length > 0);
+        if (!corpId || !canRead(acc, corpId) || !known) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
+        if (!canWrite(acc, corpId)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인의 랙 실장도를 고칠 권한이 없습니다(관리자 · 그 법인 쓰기 범위만).' });
+        if (!name) return res.status(400).json({ ok: false, reason: '데이터센터 이름이 비어 있습니다.' });
+        const r = await R.addSite({ corpId, name, user });
+        audit(req, 'rack.site.add', corpId, name);
+        return res.json({ ok: true, ...r });
+      }
+      case 'site.rename': case 'site.remove': {
+        const g = await gate(req, res, 'site', b.id); if (!g) return undefined;
+        if (op === 'site.rename' && !name) return res.status(400).json({ ok: false, reason: '이름이 비어 있습니다.' });
+        const r = op === 'site.rename' ? await R.renameSite({ id: b.id, name, user }) : await R.removeSite({ id: b.id, user });
+        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, name || b.id);   // 바뀐 것이 없는 저장은 감사에도 남기지 않는다
+        return res.json({ ok: true, ...r });
+      }
+      case 'room.add': {
+        const g = await gate(req, res, 'site', b.siteId); if (!g) return undefined;
+        if (!name) return res.status(400).json({ ok: false, reason: '전산실 이름이 비어 있습니다.' });
+        const r = await R.addRoom({ siteId: b.siteId, name, user });
+        audit(req, 'rack.room.add', g.corpId, name);
+        return res.json({ ok: true, ...r });
+      }
+      case 'room.rename': case 'room.remove': {
+        const g = await gate(req, res, 'room', b.id); if (!g) return undefined;
+        if (op === 'room.rename' && !name) return res.status(400).json({ ok: false, reason: '이름이 비어 있습니다.' });
+        const r = op === 'room.rename' ? await R.renameRoom({ id: b.id, name, user }) : await R.removeRoom({ id: b.id, user });
+        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, name || b.id);   // 바뀐 것이 없는 저장은 감사에도 남기지 않는다
+        return res.json({ ok: true, ...r });
+      }
+      case 'version.restore': {
+        const corpId = cleanText(b.corpId, 64);
+        const acc = accessOf(req);
+        if (!corpId || !canRead(acc, corpId)) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
+        if (!canWrite(acc, corpId)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인의 랙 실장도를 고칠 권한이 없습니다(관리자 · 그 법인 쓰기 범위만).' });
+        const versionId = intRev(b.versionId); const expectLatestId = intRev(b.expectLatestId);
+        if (versionId == null) return res.status(400).json({ ok: false, reason: '판 번호가 올바르지 않습니다.' });
+        const r = await R.restoreVersion({ corpId, versionId, expectLatestId, user });
+        audit(req, 'rack.version.restore', corpId, `판 #${versionId} → 새 판 #${r.latestId}`);
+        return res.json({ ok: true, ...r });
+      }
+      case 'type.add': case 'type.remove': {
+        if (!isAdminDetailUser(req.user) || !isFullReadWriteScope(req.user, store.get())) {
+          return res.status(403).json({ ok: false, error: 'forbidden', reason: '랙 종류는 전 법인 공용 목록이라 조회 · 쓰기 모두 전체 범위인 관리자만 바꿀 수 있습니다.' });
+        }
+        if (op === 'type.remove') {
+          if (!isId(b.id)) return res.status(400).json({ ok: false, reason: '대상 id 가 올바르지 않습니다.' });
+          const r = await R.removeType({ id: b.id });
+          audit(req, 'rack.type.remove', b.id);
+          return res.json({ ok: true, ...r });
+        }
+        const heightU = intIn(b.heightU, LIMITS.minHeightU, LIMITS.maxHeightU);
+        if (!name || heightU == null) return res.status(400).json({ ok: false, reason: `이름과 높이(${LIMITS.minHeightU}~${LIMITS.maxHeightU}U)를 넣으세요.` });
+        const mm = (v) => (v === '' || v == null ? null : intIn(v, 100, 3000));
+        // 점검 C18: 넣었는데 범위 밖이면 조용히 null 로 저장하지 않는다
+        for (const k of ['widthMm', 'depthMm']) if (b[k] !== '' && b[k] != null && mm(b[k]) == null) return res.status(400).json({ ok: false, reason: '너비 · 깊이는 100~3000mm 정수로 넣으세요(모르면 비워 두세요).' });
+        const r = await R.addType({ name, heightU, widthMm: mm(b.widthMm), depthMm: mm(b.depthMm) });
+        audit(req, 'rack.type.add', name, `${heightU}U`);
+        return res.json({ ok: true, ...r });
+      }
+      case 'rack.add': case 'rack.update': case 'rack.remove': {
+        const g = await gate(req, res, op === 'rack.add' ? 'room' : 'rack', op === 'rack.add' ? b.roomId : b.id); if (!g) return undefined;
+        let r;
+        if (op === 'rack.remove') r = await R.removeRack({ roomId: g.roomId, rev, user, id: b.id });
+        else {
+          const c = cleanRackInput(b.rack, { partial: op === 'rack.update' });
+          if (c.error) return res.status(400).json({ ok: false, reason: c.error });
+          if (c.value.typeId && !isId(c.value.typeId)) return res.status(400).json({ ok: false, reason: '랙 종류 id 가 올바르지 않습니다.' });
+          r = op === 'rack.add' ? await R.addRack({ roomId: g.roomId, rev, user, input: c.value }) : await R.updateRack({ roomId: g.roomId, rev, user, id: b.id, input: c.value });
+        }
+        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, String(op === 'rack.add' ? (r?.id || '') : b.id));
+        return res.json({ ok: true, ...r });
+      }
+      case 'place.add': case 'place.update': case 'place.remove': {
+        const g = await gate(req, res, op === 'place.add' ? 'rack' : 'place', op === 'place.add' ? b.rackId : b.id); if (!g) return undefined;
+        let r;
+        if (op === 'place.remove') r = await R.removePlace({ roomId: g.roomId, rev, user, id: b.id });
+        else {
+          const c = cleanPlaceInput(b.place, { partial: op === 'place.update' });
+          if (c.error) return res.status(400).json({ ok: false, reason: c.error });
+          // 시리얼 칸에 등록된 관리 주소(FQDN)를 적은 것도 거절한다 — IP · URL 은 `cleanPlaceInput` 이 거절하고, 등록 주소는 재료를 아는 여기서(입력 · 출력 판정을 맞춘다 — 6회차 보안 4).
+          //   판정 재료는 **쓰는 사람이 볼 수 있는 서버만**(7회차 S7-1 — 재현): 함대 색인(전 법인 등록부 · 엣지 목록 · 지운 서버 기록)으로 거절하면 범위 관리자가 후보 이름을 넣어
+          //   400 · 200(낡은 rev 면 400 · 409 — 저장 · 감사 없이) 차이로 다른 법인 서버가 등록돼 있는지 알아냈다. 조회 ∧ 쓰기 전체 범위 관리자만 함대 색인(기록 포함)으로 본다.
+          //   범위 밖 주소가 저장되더라도 출력은 닫혀 있다 — 시리얼을 보는 조회 계정에는 `textMaskOf.serial` 이 함대 색인으로 비우고, 범위 계정에는 시리얼이 나가지 않는다.
+          //   재료 기록을 못 읽으면(전체 범위 관리자) 이 검사만 건너뛴다(쓰기를 막지 않는다 — 출력은 조회 계정에 503 으로 닫힌다).
+          //   범위 관리자는 색인을 만들지 않는다(9회차 P9-1 · S9-1 — 쓰기마다 범위 서버 전부로 색인을 만들어 홍수에서 쓰기 한 건 2.5초 · 동시 쓰기로 힙 고갈):
+          //   시리얼 글보다 짧은 범위 주소만 집합에 담아 같은 판정(`rack/material.js scopedSerialHostHit`).
+          const sers = [c.value.serial, ...(c.value.extraSerials || [])].filter(Boolean);
+          if (sers.length) {
+            let hit = false;
+            if (isFullReadWriteScope(req.user, store.get())) {
+              let hostIx = null; try { hostIx = await (head.ix ?? materialIndex()); } catch { hostIx = null; }
+              hit = !!hostIx && sers.some((x) => textMaskOf({ admin: false, showSerial: true, ix: hostIx }).hasHost(x));
+            } else {
+              // 14회차 M14-3: 그 관리자가 서버 목록(/idrac)에서 보는 OME 연결 주소도 — 서버 분석 목록(fleetNow)은 OME 를 빼므로 등록부에서 더하고 같은 범위 절단을 건다
+              //   (입력 판정 = 쓰는 사람이 볼 수 있는 서버 · 13회차 M13-3 이 OME 를 출력 재료에 넣어 입력 쪽과 어긋났다).
+              const omes = loadIdracRegistry().filter((s) => s?.type === 'ome');
+              hit = await scopedSerialHostHit(sers, scopeIdracServers(req, omes.length ? fleetNow().concat(omes) : fleetNow()).servers, ap);
+            }
+            if (hit) {
+              return res.status(400).json({ ok: false, reason: '시리얼 칸에 등록된 관리 주소가 있습니다 — 주소는 메모에 적으세요(메모는 관리자에게만 보입니다).' });
+            }
+          }
+          if (op === 'place.add') r = await R.addPlace({ roomId: g.roomId, rev, user, rackId: b.rackId, input: c.value });
+          else {
+            if (b.rackId != null && b.rackId !== '' && !isId(b.rackId)) return res.status(400).json({ ok: false, reason: '옮길 랙 id 가 올바르지 않습니다.' });
+            r = await R.updatePlace({ roomId: g.roomId, rev, user, id: b.id, rackId: b.rackId || '', input: c.value });
+          }
+        }
+        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, String(op === 'place.add' ? (r?.id || '') : b.id));
+        return res.json({ ok: true, ...r });
+      }
+      default:
+        return res.status(400).json({ ok: false, reason: '알 수 없는 연산입니다.' });
+    }
+  } catch (e) { return sendErr(res, e); }
+}
+
+// ───────────────────────── 가림 집계(관리자 · 읽기 전용) ─────────────────────────
+
+/** 구분자를 바꿔 적은 IPv4('ip-10-20-30-4' · '10 20 30 4' · '10,20,30,4') — 지금 가림은 잡지 않는다(집계의 '폭을 넓히면' 칸에만 쓴다). */
+const ALT_IP = /(?<![0-9])(?:\d{1,3}[-_ ,]){3}\d{1,3}(?![0-9])/;
+export const CENSUS_SAMPLE_MAX = 300;
+const CENSUS_FIELDS = Object.freeze(['label', 'model', 'rackName', 'rackRow', 'rackRole', 'roomName', 'siteName']);
+/**
+ * 조회 계정에 가려져 보이는 글이 원장에 얼마나 있는가(읽기만) — 설계 docs/design/rack-mask-redesign ⑤ · 결정 4.
+ * 운영 원장의 분포(주소 · 태그가 든 글 수, 검사의 폭을 넓히면 더 걸릴 글 수)를 모르는 채로 다음 단계(통째 판정)의 폭을 정하지 않으려고 둔다.
+ *  · 대상: 법인 원장의 자유 글(표시 이름 · 모델 · 랙의 이름 · 줄 · 용도 · 전산실 · 데이터센터 이름) — **(법인, 칸, 글) 이 서로 다른 것**을 센다. 메모는 건수만(조회 계정에 싣지 않는다).
+ *  · addr = 지금 가림이 주소로 고쳐 보이는 글 · tag = 주소는 아니고 범위 계정 판본에서만 고쳐 보이는 글(태그 · 시리얼)
+ *  · 폭을 넓히면: firstLabel = 등록 주소(FQDN)의 첫 마디가 낱말로 든 글 · altIp = 구분자를 바꿔 적은 IPv4 — 지금은 둘 다 그대로 보인다
+ * 가림 재료(등록 주소 · 태그)의 **값은 싣지 않는다** — 개수만. 표본에는 원장의 글(관리자가 이미 보는 값)과 걸린 종류만.
+ */
+async function maskCensus(req, corpIds) {
+  // 집계 앞에서 지금 재료를 기록에 흡수한다(인벤토리 태그까지) — 집계는 **원장을 바꾸지 않지만** 이 흡수로 가림 재료 기록(rack_mask_seen)에는 쓸 수 있다.
+  const got = {};
+  await absorbFleet(null, { forceInv: true, out: got, index: 'any' });
+  const mat = got.mat;   // 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)
+  const ix = await got.ix;
+  const st = await R.maskState();
+  const addrMask = textMaskOf({ admin: false, showSerial: true, ix });
+  const pause = createYielder();
+  // 포화 원인 — 기록 파일에 들지 못한 지금 값을 보내는 쪽(8회차 S8-2) · 하나만 고쳐도 풀리는 곳은 순위와 무관하게(13회차 W13-4 — 판정에 쓴 담지 못한 수를 `sourcesFor` 로 함께)
+  //   담지 못한 수는 출처를 고르는 **같은 흡수**(got — forceInv 라 두 종류 모두 그 흡수의 값)에서 — 14회차 M14-1(재현): 13회차 판은 그 뒤 따로 읽은 전역 '마지막 흡수' 값이라
+  //   경합 때 다른 등록부의 수가 짝지어져 화면이 '한 곳만 꺼서는 풀리지 않습니다' 를 틀리게 단정했다. 응답 short 와 다르면 화면이 스스로 유보한다.
+  const sourcesFor = { h: Number(got.shortBy?.h) || 0, t: Number(got.shortBy?.t) || 0 };
+  const sources = await materialSources(mat, st, pause, sourcesFor);
+  const firstLabels = new Set();
+  let n = 0;
+  for (const h of [...st.hosts, ...st.overHosts]) {
+    for (const v of hostVariants(h)) {
+      if (v.includes('/') || v.includes(':')) continue;
+      const i = v.indexOf('.');
+      if (i >= 4 && !/^[0-9.]+$/.test(v)) firstLabels.add(v.slice(0, i).toLowerCase());
+    }
+    if ((++n & 1023) === 0) await pause();
+  }
+  const labelIdx = await needleIndexOfAsync([...firstLabels], { min: 4 }, pause);
+  const blank = () => ({ total: 0, addr: 0, tag: 0, firstLabel: 0, altIp: 0 });
+  const fields = Object.fromEntries(CENSUS_FIELDS.map((f) => [f, blank()]));
+  const samples = []; let sampleOmitted = 0; let notes = 0; let places = 0; let racks = 0;
+  for (const corpId of corpIds) {
+    // 법인 원장 시리얼도 전산실마다 읽고 색인도 조각으로(7회차 P7-5 — 장비 5만 대 법인에서 한 번에 읽고 만들면 최대 정지 0.28~0.50초)
+    const tagMask = textMaskOf({ admin: false, showSerial: false, ix, corpIdx: await corpTagIndexOfAsync(await R.corpSerials(corpId, { pause }), pause) });
+    const t = await R.corpTexts(corpId, { pause });
+    notes += t.notes; places += t.places; racks += t.racks;
+    const seen = new Set();
+    for (const x of t.texts) {
+      await pause();
+      const c = foldWidth(dropInvisible(x.text));
+      const key = `${x.field}\u0000${c}`;
+      if (seen.has(key) || !fields[x.field]) continue;
+      seen.add(key);
+      const f = fields[x.field]; f.total += 1;
+      const a = addrMask.name(c);
+      const hits = [];
+      if (a !== c) { f.addr += 1; hits.push('addr'); }
+      else {
+        if (tagMask.name(c, x.own) !== c) { f.tag += 1; hits.push('tag'); }
+        if (replaceNeedles(c, labelIdx, '\u0000') !== c) { f.firstLabel += 1; hits.push('firstLabel'); }
+        if (c.length <= 300 && ALT_IP.test(c)) { f.altIp += 1; hits.push('altIp'); }
+      }
+      if (hits.length) { if (samples.length < CENSUS_SAMPLE_MAX) samples.push({ corpId, field: x.field, where: x.where, text: x.text, hits }); else sampleOmitted += 1; }
+    }
+  }
+  const sum = blank();
+  for (const f of CENSUS_FIELDS) for (const k of Object.keys(sum)) sum[k] += fields[f][k];
+  const counts = await R.maskSeenCounts();
+  return { fields, sum, notes, places, racks, samples, sampleOmitted, material: { hosts: counts.hosts, tags: counts.tags, firstLabels: firstLabels.size, pending: counts.pending, overflow: counts.overflow, overflowBy: counts.overflowBy, max: counts.max, overMax: counts.overMax, short: counts.short, sources, sourcesFor } };
+}
+
+/**
+ * 실서비스에서 데모(mock) 때 넣은 장비가 아직 남은 법인(보이는 법인만 · 대수만 — 이름 · 시리얼은 싣지 않는다). 반증 D5: 실서비스 정리는 사람 손이 닿은 법인을
+ * 통째로 남기므로(사람 자료를 지우지 않는다) 그 법인에 데모 자료가 섞여 있음을 화면이 밝힌다. mock 이면 빈 목록(원장 전부가 데모다). 못 읽으면 빈 목록(목록 조회를 막지 않는다).
+ */
+async function demoLeftOf(corps) {
+  if (isMockMode()) return [];
+  try {
+    const left = await R.demoLeftByCorp();
+    return (corps || []).filter((c) => left.get(String(c.id)) > 0).map((c) => ({ corpId: c.id, places: left.get(String(c.id)) }));
+  } catch (e) { console.warn(`[rack] 남은 데모 장비를 세지 못했습니다: ${e?.message || e}`); return []; }
+}
+
+/**
+ * 실서비스 전산실 응답의 장비에 데모(mock) 표시(demo: true)를 단다 — 반증 2차 N1: 안내가 대수만 알려 어느 장비가 데모인지 알 수 없었다.
+ * 응답 객체를 바꾸지 않고 새로 만든다(조회 캐시를 더럽히지 않게). mock 이면 그대로(전부 데모) · 못 읽으면 그대로(조회를 막지 않는다).
+ */
+async function withDemoMarks(v) {
+  if (isMockMode()) return v;
+  let ids;
+  try { ids = await R.demoPlaceIdsInRoom(v.room?.id); } catch (e) { console.warn(`[rack] 데모 장비 표시를 읽지 못했습니다: ${e?.message || e}`); return v; }
+  if (!ids.size) return v;
+  return { ...v, places: (v.places || []).map((p) => (ids.has(p.id) ? { ...p, demo: true } : p)) };
+}
+
+export function registerRack(api) {
+  api.get('/tools/rack', toolsPerm, async (req, res) => {
+    // 데모(mock) 원장 — mock 모드 · 원장을 한 번도 쓰지 않았을 때만 한 번 넣는다(준비 전이면 아무것도 하지 않음) · 실서비스면 손대지 않은 데모 원장을 걷어 낸다(`mock/demo/rack.js`).
+    await ensureRackDemo();
+    try { await purgeRackDemoIfLive(); } catch (e) { console.warn(`[rack] 데모 원장 정리 실패: ${e?.message || e}`); }
+    try {
+      const acc = accessOf(req);
+      const { t, types } = await stableRead(req, async (v) => {
+        const ledgerCorps = await R.ledgerCorpIds();
+        v.keepAll(ledgerCorps);   // 15회차 X15-2 — 읽을 법인 전부를 첫 색인 만들기 앞에
+        const t = await treeView(req, v);
+        // 랙 종류는 전 법인 공용 목록 — 이름은 **전 법인** 원장의 시리얼까지 재료로 가린다(2026-11-27 반증 P1: 원문으로 나갔다 ·
+        //   6회차 보안 5 · 테스트 F1: 보이는 법인의 시리얼만 쓰면 다른 법인 원장에만 있는 시리얼이 범위 계정에게 보였다).
+        const typeMask = await v.forCorps(ledgerCorps);
+        return { t, types: (await R.listTypes()).map((x) => projectType(x, typeMask)) };
+      });
+      res.json({
+        ok: true, corps: t.corps, sites: t.sites, rooms: t.rooms, types, demoLeft: await demoLeftOf(t.corps),
+        canEditTypes: isAdminDetailUser(req.user) && isFullReadWriteScope(req.user, store.get()),
+        isAdmin: acc.isAdmin, kinds: KIND_LABEL, limits: LIMITS,
+      });
+    } catch (e) { sendErr(res, e); }
+  });
+  // 가림 집계(관리자 · 읽기 전용) — 전 법인 등록부의 주소 · 태그를 재료로 '이 글이 걸리는가' 를 답하므로 **조회 ∧ 쓰기 전체 범위 관리자만**
+  //   (범위 관리자에게 열면 이름 칸에 후보 글자를 적어 다른 법인 서버가 등록돼 있는지 알아내는 길이 된다 — 설계 반증 2-2). 무거운 집계라 동시 1건.
+  api.get('/tools/rack/mask-census', toolsPerm, async (req, res) => {
+    if (!isAdminDetailUser(req.user) || !isFullReadWriteScope(req.user, store.get())) {
+      return res.status(403).json({ ok: false, error: 'forbidden', reason: '가림 집계는 조회 · 쓰기 모두 전체 범위인 관리자만 볼 수 있습니다.' });
+    }
+    try {
+      const names = new Map(listDatacenters().map((d) => [String(d.id), d.name || String(d.id)]));
+      const ledger = [...new Set((await R.listTree(null)).sites.map((x) => x.corpId))].sort();
+      const want = cleanText(req.query?.corp, 64);
+      if (want && !ledger.includes(want)) return res.status(404).json({ ok: false, reason: '그 법인의 원장이 없습니다.' });
+      const lock = acquireExport('rack-census', req);
+      // 공용 잠금의 문구는 '내보내기' 다 — 이 화면의 동작(다시 세기)에 맞게 바꾼다(6회차 화면 D6). 경과 시간은 그대로(계정명은 원래 싣지 않는다).
+      if (!lock.ok) return res.status(lock.status).json({ ...lock.body, reason: String(lock.body?.reason || '').replace('다른 내보내기가 진행 중입니다', '다른 가림 집계가 진행 중입니다') });
+      let out;
+      try { out = await maskCensus(req, want ? [want] : ledger); } finally { lock.release(); }
+      return res.json({ ok: true, at: Date.now(), corps: (want ? [want] : ledger).map((id) => ({ id, name: names.get(id) || `${id}(법인 목록에 없음)` })), ...out });
+    } catch (e) {
+      if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: MASK_UNAVAILABLE_REASON, code: 'maskUnavailable' });
+      return sendErr(res, e);
+    }
+  });
+  // 가림 재료 기록 관리(전체 범위 관리자) — 기록 수 · 지금 등록부에 없는 기록(지울 후보). 값은 등록 주소 · 태그 원문이므로 이 계정 등급에만.
+  api.get('/tools/rack/mask-seen', toolsPerm, async (req, res) => {
+    if (!isAdminDetailUser(req.user) || !isFullReadWriteScope(req.user, store.get())) {
+      return res.status(403).json({ ok: false, error: 'forbidden', reason: '가림 재료 기록은 조회 · 쓰기 모두 전체 범위인 관리자만 볼 수 있습니다.' });
+    }
+    try {
+      const got = {};
+      await absorbFleet(null, { forceInv: true, out: got });
+      const cur = currentMaterialSets(got.mat);   // 지금 값 = 그 흡수가 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)
+      const rows = await R.maskSeenRows();
+      const stale = rows.filter((r) => !cur[r.kind]?.has(r.key));
+      stale.sort((a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || KEY_ORDER.compare(a.key, b.key));   // 콜레이터 하나(흡수 한 번에 든 값은 firstSeen 이 같다 — 비교마다 localeCompare 면 수만 건에 초 단위)
+      return res.json({ ok: true, counts: await R.maskSeenCounts(), total: rows.length, staleTotal: stale.length, stale: stale.slice(0, MASK_FORGET_MAX), limit: MASK_FORGET_MAX });
+    } catch (e) {
+      if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: MASK_UNAVAILABLE_REASON, code: 'maskUnavailable' });
+      return sendErr(res, e);
+    }
+  });
+  // 법인별 판(최근 30개) — 조회는 그 법인 조회 범위 · 작업자 계정명은 관리자 판본만(변경 이력과 같은 기준).
+  api.get('/tools/rack/versions', toolsPerm, async (req, res) => {
+    try {
+      const corpId = cleanText(req.query?.corp, 64);
+      const acc = accessOf(req);
+      if (!corpId || !canRead(acc, corpId)) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
+      const versions = await stableRead(req, async (viewer) => {
+        const admin = viewer.admin;
+        const mask = await viewer.forCorp(corpId);
+        return (await R.listVersions(corpId, { maskRow: admin ? null : mask.row }))
+          .map((v) => ({ id: v.id, ts: v.ts, action: v.action, detail: v.detail, counts: v.counts, user: admin ? v.user : '' }));
+      }, [corpId]);
+      return res.json({ ok: true, corpId, versions, latestId: versions[0]?.id ?? null, keep: VERSION_KEEP, canRestore: canWrite(acc, corpId) });
+    } catch (e) { return sendErr(res, e); }
+  });
+  api.get('/tools/rack/versions/:vid', toolsPerm, async (req, res) => {
+    try {
+      const corpId = cleanText(req.query?.corp, 64);
+      const acc = accessOf(req);
+      if (!corpId || !canRead(acc, corpId) || !/^\d{1,12}$/.test(String(req.params.vid))) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
+      const { mask, d } = await stableRead(req, async (v) => {
+        const mask = await v.forCorp(corpId);
+        return { mask, d: await R.versionDetail(corpId, Number(req.params.vid), mask.admin ? {} : { maskRow: mask.row, maskItem: mask.name }) };
+      }, [corpId]);
+      if (!d) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
+      if (mask.admin) return res.json({ ok: true, ...d });
+      // 비관리자: 칸 목록으로 — 차이 항목의 위치 글(랙 이름)은 가림을 거치고, 관리자 전용 칸의 이름(메모)은 빼고,
+      //   '되돌리면 바뀌는 것'(restore)은 **관리자 판본에만** 싣는다(2026-11-27 반증 P2 · 2-3 — 응답 표면을 줄인다. 되돌리기 자체는 관리자 ∧ 법인 쓰기 범위).
+      return res.json({
+        ok: true,
+        version: { id: d.version.id, ts: d.version.ts, action: d.version.action, detail: d.version.detail, user: '' },
+        readable: d.readable,
+        ...(d.counts !== undefined ? { counts: d.counts } : {}),
+        ...(d.changes !== undefined ? { changes: projectDiff(d.changes, mask) } : {}),
+        ...(d.prevUnreadable !== undefined ? { prevUnreadable: d.prevUnreadable } : {}),
+        restore: null,
+      });
+    } catch (e) { return sendErr(res, e); }
+  });
+  api.get('/tools/rack/room/:id', toolsPerm, async (req, res) => {
+    if (!isId(req.params.id)) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
+    try {
+      const v = await roomView(req, req.params.id);
+      if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
+      return res.json(await withDemoMarks(v));
+    } catch (e) { return sendErr(res, e); }
+  });
+  api.get('/tools/rack/room/:id/xlsx', toolsPerm, csvPerm, async (req, res) => {
+    if (!isId(req.params.id)) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
+    try {
+      // 반증 F6: 무거운 내보내기는 동시 1건(util/exportBusy.js — 루트 CLAUDE.md 성능 규약). 전산실 읽기(가림 · 겹친 시리얼 상대 위치)도 잠금 안에서(12회차 P12-1 보탬 —
+      //   잠금 앞에서 읽어 동시 내보내기가 그 일을 겹쳐 돌렸다). 없는 · 범위 밖 전산실은 잠금 **앞**에서 404(13회차 — 잠금을 쥔 동안 409 '진행 중' 이 404 를 가렸다 · 가벼운 점 질의 하나).
+      if (!(await readableRoomCorp(req, req.params.id))) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
+      const lock = acquireExport('rack-xlsx', req);
+      if (!lock.ok) return res.status(lock.status).json(lock.body);
+      let v; let buf;
+      try {
+        v = await roomView(req, req.params.id);
+        if (v) buf = await buildRoomXlsx(v);
+      } finally { lock.release(); }
+      if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
+      const fname = `rack-${v.site.name}-${v.room.name}.xlsx`.replace(/[^\w.\-가-힣]/g, '_');
+      audit(req, 'rack.export', v.corp.id, `${v.site.name} › ${v.room.name}`);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="rack.xlsx"; filename*=UTF-8''${encodeURIComponent(fname)}`);
+      return res.end(Buffer.from(buf));
+    } catch (e) { return sendErr(res, e); }
+  });
+  api.post('/tools/rack/op', adminRole, toolsPerm, (req, res) => {
+    if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '랙 실장도는 관리자만 고칠 수 있습니다.' });
+    return runOp(req, res);
+  });
+}

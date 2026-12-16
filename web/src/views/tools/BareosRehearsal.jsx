@@ -5,12 +5,14 @@
  *   무거운 조회가 아니어도 폴링하지 않는다(처음 한 번 + 다시 읽기 단추) — 운영 › 복원 화면의 목록 폴링이 진행 상태를 따로 바꾼다.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { unitText } from '../unitText.js';
 import { fetchJson, postJson, putJson } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { Note, ReadGuide } from './BareosBits.jsx';
+import { demoOmitNote } from '../demoOmitText.js';   // 보안 잔여 11-27 G7: 데모 계정 판본에서 뺀 회차 안내
 import { requireChanged } from '../changeResult.js';   // putJson 은 400 · 409 를 던지지 않고 본문을 돌려준다 — 실패를 '저장됨' 으로 보이지 않게
 import { whenText } from './bareosText.js';
 import { WEEKDAYS, rehearsalPolicyText, rehearsalDsOptions, toolsText, verifyText, verifyTone, digestStatusText, rehearsalLastRuns, rehearsalRunText, rehearsalRunTone, cleanupText } from './bareosRestoreText.js';
@@ -81,7 +83,8 @@ export default function BareosRehearsal({ directors = [] }) {
         <button type="button" className="tab" style={{ padding: '3px 10px', fontSize: 12, marginLeft: 'auto' }} onClick={load}>다시 읽기</button>
         {d.fullScope && !edit && <button type="button" className="tab" style={{ padding: '3px 10px', fontSize: 12 }} onClick={() => { setEdit({ enabled: !!p.enabled, weekday: p.weekday ?? 6, time: p.time || '03:17', perCorp: p.perCorp ?? 3, deleteOnOk: p.deleteOnOk !== false, datastores: { ...(p.datastores || {}) } }); /* vCenter 별 데이터스토어 — 아래 칸에 없는 vCenter 의 값도 저장이 지우지 않게(반증 F5) */ setMsg(null); }}>정책 바꾸기</button>}
       </div>
-      {d.loadError && <Note tone="bad">복원 검증 정책 파일을 읽지 못했습니다(손상본 보존) — 검증을 돌리지 않고 저장을 막았습니다.</Note>}
+      {d.loadError && <Note tone="bad">복원 검증 정책 파일을 읽지 못했습니다({keptNote(null, d.loadReadError)}) — 검증을 돌리지 않고 저장을 막았습니다.</Note>}
+      {demoOmitNote(d, 'runs') && <div className="muted" data-demo-omit="" style={{ fontSize: 12 }}>{demoOmitNote(d, 'runs')}</div>}
       {!p.enabled && <Note tone="info">꺼져 있습니다 — 검증은 VM 을 새로 만들고 데이터스토어를 씁니다. 전체 범위 관리자가 정책을 켜야 정한 요일 · 시각에 돕니다.</Note>}
       {msg && <Note tone={msg.ok ? 'ok' : 'bad'}>{msg.text}</Note>}
       {edit && (
@@ -213,7 +216,7 @@ export function BareosDigestSettings() {
   return (
     <div data-bareos-digest="" style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
       <div className="muted" style={{ fontSize: 12 }}>법인마다 최근 24시간의 백업 결과(성공 · 경고 · 실패 · 실행 없음) · 복원 · 복원 검증과 실패한 VM 목록을 하루 한 번 보냅니다. Director 조회가 실패 중인 법인은 수 대신 ‘모름’ 으로 적습니다. 받는 사람은 설정 › 메일 발송의 ‘Bareos 일일 요약’ 종류입니다.</div>
-      {d.loadError && <Note tone="bad">설정 파일을 읽지 못했습니다(손상본 보존) — 보내지 않고 저장을 막았습니다.</Note>}
+      {d.loadError && <Note tone="bad">설정 파일을 읽지 못했습니다({keptNote(null, d.loadReadError)}) — 보내지 않고 저장을 막았습니다.</Note>}
       <div style={ROW}>
         <label className="muted" style={{ ...ROW, gap: 6, fontSize: 12 }}><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />보내기</label>
         <label className="muted" style={{ ...ROW, gap: 6, fontSize: 12 }}>시각(포탈 시각)<input className="input" style={{ width: 90 }} value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} /></label>

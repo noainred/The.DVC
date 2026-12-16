@@ -18,6 +18,25 @@ const t = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 /* ── 후보 지문 ─────────────────────────────────────────────────────────── */
 // 같은 (계정, 후보)를 다시 넣지 않으려면 '어느 값이었는지' 를 값 없이 가리켜야 한다 — 설치마다 다른 열쇠로 만든 HMAC 지문.
 let _fpKey = null;
+/**
+ * 키 확인(v3.92 병합 반증 A2): pwrotate.db 는 SECRET_FILES 가 아니라 포탈의 '키 분실' 판정 밖이다 — 키 파일을 잃고 새 키가 생기면 옛 원장은 못 열고 새 값만 새 키로 쌓여
+ * **원장이 두 키로 섞인다**. 처음 쓸 때 봉인한 확인 값을 meta 에 두고, 쓰기를 시작하기 전마다 그것이 열리는지 본다.
+ * @param {{write?:boolean}} o write=false 면 확인 값을 만들지 않는다(조회 경로)
+ * @returns {Promise<{ok:true}|{ok:false, code:string, reason:string}>}
+ */
+export async function keyCheck({ write = false } = {}) {
+  const db = await pwDb();
+  const row = db.get('SELECT v FROM meta WHERE k = ?', 'keyCheck');
+  if (row?.v) {
+    const o = openStrict(row.v);
+    if (o.ok && o.value === KEY_CHECK_TEXT) return { ok: true };
+    return { ok: false, code: 'key-changed', reason: '암호화 키가 원장을 만들 때의 키와 다릅니다 — 지금 키로는 기록해 둔 비밀번호를 열 수 없습니다. 새 값을 기록하지 않습니다. 원래 키 파일(secrets-key) 또는 SECRETS_KEY 를 되돌리거나, 포탈 밖 사본으로 값을 확인하세요.' };
+  }
+  if (write) db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', 'keyCheck', sealAlways(KEY_CHECK_TEXT));
+  return { ok: true };
+}
+const KEY_CHECK_TEXT = 'pwrotate-key-check-v1';
+
 async function fpKey() {
   if (_fpKey) return _fpKey;
   const db = await pwDb();
