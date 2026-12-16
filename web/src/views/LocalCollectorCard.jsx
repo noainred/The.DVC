@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson, putJson } from '../api.js';
 import { STable } from '../components/STable.jsx';
 import { when } from './perfMonitorText.js';
-import { collectorHeadline, assignDiff, pushText, edgeNotice } from './perfCpuText.js';
+import { collectorHeadline, assignDiff, pushText, edgeNotice, canToggleAssign } from './perfCpuText.js';
 import { requireChanged } from './changeResult.js';   // 실패 본문({ok:false})을 성공으로 읽지 않는다(v2.732 B5-03 규약)
 
 /**
@@ -67,7 +67,7 @@ export default function LocalCollectorCard() {
           <thead><tr><th data-nosort>넘김</th><th>vCenter</th><th>지금 수집 방식</th><th>마지막으로 받은 때</th><th>호스트</th><th>VM</th></tr></thead>
           <tbody>{rows.map((v) => (
             <tr key={v.id}>
-              <td><input type="checkbox" checked={!!sel?.has(v.id)} disabled={busy !== '' || (d.edge && !v.assigned)}
+              <td><input type="checkbox" checked={!!sel?.has(v.id)} disabled={busy !== '' || !canToggleAssign(d, v)}
                 onChange={(e) => { const n = new Set(sel); if (e.target.checked) n.add(v.id); else n.delete(v.id); setSel(n); }} aria-label={`${v.name} 넘김`} /></td>
               <td style={{ overflowWrap: 'anywhere' }}>{v.name}{v.enabled ? null : <span className="muted"> · 꺼짐</span>}</td>
               <td>{v.collectMode === 'site' ? (v.assigned ? '로컬 수집 프로세스' : '현장 위임(다른 엣지)') : '이 포탈이 직접'}</td>

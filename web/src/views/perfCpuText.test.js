@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pctText, cpuBadge, threadLine, threadHint, reasonText, runningText, autoRuleText, profileHeadline, governorLine, collectorHeadline, assignDiff, pushText, edgeNotice } from './perfCpuText.js';
+import { pctText, cpuBadge, threadLine, threadHint, reasonText, runningText, autoRuleText, profileHeadline, governorLine, collectorHeadline, assignDiff, pushText, edgeNotice, canToggleAssign } from './perfCpuText.js';
 
 describe('perfCpuText — CPU 탭 문구(설계 docs/design/cpu-stability R1)', () => {
   it('못 읽은 값은 — (0% 가 아니다)', () => {
@@ -63,12 +63,39 @@ describe('edgeNotice · 엣지에서의 머리말', () => {
     expect(edgeNotice(null)).toBe('');
     expect(edgeNotice({ edge: false, vcenters: [{ assigned: true }] })).toBe('');
   });
-  it('엣지면 서버가 준 사유를 그대로, 이미 넘긴 것이 있으면 되돌리라고 말한다', () => {
-    expect(edgeNotice({ edge: true, edgeReason: '사유', vcenters: [] })).toBe('사유');
-    const t = edgeNotice({ edge: true, edgeReason: '사유', vcenters: [{ assigned: true }, { assigned: true }, { assigned: false }] });
+  it('엣지면 서버가 준 사유를 그대로, 넘긴 채인 것이 있으면 되돌리라고 말한다', () => {
+    expect(edgeNotice({ edge: true, configured: true, edgeReason: '사유', vcenters: [] })).toBe('사유');
+    const t = edgeNotice({ edge: true, configured: true, edgeReason: '사유', vcenters: [{ assigned: true, collectMode: 'site' }, { assigned: true, collectMode: 'site' }, { assigned: false, collectMode: 'direct' }] });
     expect(t).toMatch(/^사유 지금 넘긴 vCenter 2개는 중앙으로 올라가지 않고 있습니다/);
     expect(t).toMatch(/되돌리세요\.$/);
-    expect(edgeNotice({ edge: true, vcenters: [] })).toMatch(/법인 엣지/);
+    expect(edgeNotice({ edge: true, configured: true, vcenters: [] })).toMatch(/법인 엣지/);
+  });
+  it('목록에만 남고 수집 방식은 이미 직접인 것은 안 올라간다고 단정하지 않는다(정리만 권한다)', () => {
+    const t = edgeNotice({ edge: true, configured: true, edgeReason: '사유', vcenters: [{ assigned: true, collectMode: 'direct' }] });
+    expect(t).not.toMatch(/올라가지 않고/);
+    expect(t).toMatch(/넘긴 목록에 남은 vCenter 1개는 체크를 풀고 저장해 정리하세요\.$/);
+  });
+  it('설정 폴더가 없는데 위임인 vCenter 가 있으면 이름과 함께 vCenter 설정에서 풀라고 말한다(표가 안 보이는 상태)', () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ id: `vc-${i}`, name: `VC${i}`, collectMode: 'site' }));
+    const t = edgeNotice({ edge: true, configured: false, edgeReason: '사유', vcenters: [...many, { id: 'd', name: 'D', collectMode: 'direct' }] });
+    expect(t).toMatch(/사이트 위임인 vCenter 7개\(VC0, VC1, VC2, VC3, VC4 …\)/);
+    expect(t).toMatch(/vCenter 등록·관리/);
+    expect(t).toMatch(/여기서는 되돌릴 수 없습니다/);
+    expect(t).not.toContain('`');
+    expect(edgeNotice({ edge: true, configured: false, edgeReason: '사유', vcenters: [{ id: 'd', collectMode: 'direct' }] })).toBe('사유');
+  });
+  it('체크 잠금 — 엣지에서는 이미 넘긴 행만 바꿀 수 있다(되돌리기) · 중앙은 전부', () => {
+    expect(canToggleAssign({ edge: true }, { assigned: true })).toBe(true);
+    expect(canToggleAssign({ edge: true }, { assigned: false })).toBe(false);
+    expect(canToggleAssign({ edge: false }, { assigned: false })).toBe(true);
+    expect(canToggleAssign({}, { assigned: false })).toBe(true);
+    expect(canToggleAssign(null, null)).toBe(true);
+  });
+  it('카드가 그 판정으로 체크박스를 잠근다(판정을 화면에 다시 쓰지 않는다)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('./LocalCollectorCard.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/disabled=\{busy !== '' \|\| !canToggleAssign\(d, v\)\}/);
+    expect(src).not.toMatch(/d\.edge && !?v\.assigned/);
   });
   it('엣지 + 설치 안 됨이면 설치 안내(머리말)를 내지 않는다 · 중앙은 예전 그대로', () => {
     expect(collectorHeadline({ edge: true, configured: false, reason: '설치되지 않았습니다 — local-collector.sh enable' })).toBe('');

@@ -12,6 +12,9 @@
  *  - 상태 응답의 edge · edgeReason · 라우트가 409 와 사유를 그대로 내보낸다(실제 핸들러 호출).
  *  - 전제가 살아 있는가: 엣지 전송이 'site' 를 건너뛴다(이 줄이 사라지면 가드의 근거가 바뀐 것 — 가드를 다시 볼 것).
  *  - 설치 스크립트: enable 은 엣지 판정을 CENTRAL_TOKEN 생성 · 폴더 생성 · 포탈 재시작보다 먼저 하고, 판정 함수는 주석 · 빈 값 · 따옴표를 바르게 읽는다.
+ *  - (반증 1회차 — 재현) 스크립트는 portal.env 에 키 줄이 없어도 죽지 않는다(v3.91.0 은 메시지 없이 exit 1) · status 는 수집 프로세스가 응답하지 않아도
+ *    끝까지 간다 · 엣지 안내(edge_note)는 엣지에서만, 스크립트가 넣었던 CENTRAL_TOKEN 표지가 있으면 지우는 길을 말한다 · disable 거절도 안내부터.
+ *  - (반증 1회차) 엣지의 부분 되돌리기 통과 · 설정 폴더가 없으면 '되돌리기만 됩니다' 가 아니라 못 되돌리는 이유와 다른 길.
  */
 import './_isolateConfig.js';
 import { test } from 'node:test';
@@ -108,11 +111,28 @@ test('엣지 — 되돌리기만 담긴 요청은 통과한다(이미 넘긴 것
   assert.equal(mode('vc-a'), 'direct');
 });
 
+test('엣지 — 부분 되돌리기도 통과한다(둘 중 하나만 풀기)', () => {
+  asCentral();
+  assert.equal(lc.setLocalCollectorVcenters(['vc-a', 'vc-b']).ok, true);
+  asEdge();
+  const r = lc.setLocalCollectorVcenters(['vc-a']);            // vc-b 만 되돌림 — 새로 넘기는 것 없음
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.removed, ['vc-b']);
+  assert.deepEqual({ a: mode('vc-a'), b: mode('vc-b') }, { a: 'site', b: 'direct' });
+  assert.deepEqual(colIds(), ['vc-a']);
+  assert.equal(lc.setLocalCollectorVcenters([]).ok, true);
+});
+
 test('엣지 + 설치 안 됨 — 설치하라고 안내하지 않고 엣지 사유를 말한다', () => {
   asEdge();
   fs.rmSync(COL, { recursive: true, force: true });
   const r = lc.setLocalCollectorVcenters(['vc-a']);
   assert.deepEqual({ status: r.status, reason: r.reason }, { status: 409, reason: lc.EDGE_REFUSAL });
+  // 되돌리기만 담긴 요청(빈 목록): 폴더가 없으면 무엇을 넘겼는지 모른다 — '되돌리기만 됩니다' 라고 하지 않고 못 되돌리는 이유와 다른 길을 말한다.
+  const back = lc.setLocalCollectorVcenters([]);
+  assert.deepEqual({ ok: back.ok, status: back.status, reason: back.reason }, { ok: false, status: 409, reason: lc.EDGE_REVERT_NO_DIR });
+  assert.match(lc.EDGE_REVERT_NO_DIR, /vCenter 등록·관리/);
+  assert.ok(!lc.EDGE_REVERT_NO_DIR.includes('`'));
   const s = lc.localCollectorStatus();
   assert.deepEqual({ edge: s.edge, configured: s.configured }, { edge: true, configured: false });
   asCentral();
@@ -148,15 +168,66 @@ test('전제 — 엣지의 중앙 전송은 위임(site) vCenter 를 건너뛴�
 test('설치 스크립트 — enable 은 엣지 판정을 토큰 생성 · 폴더 생성 · 재시작보다 먼저 한다', () => {
   const sh = fs.readFileSync(path.join(REPO, 'packaging/offline/local-collector.sh'), 'utf8');
   assert.equal(spawnSync('bash', ['-n', path.join(REPO, 'packaging/offline/local-collector.sh')]).status, 0);
-  const guard = sh.indexOf('is_edge && die ');
-  assert.ok(guard > 0, 'enable 에 엣지 거절이 있어야 한다');
+  const gm = /^is_edge && die /m.exec(sh);                    // 줄 머리 — 주석 처리된 줄(#is_edge …)은 거절이 아니다
+  assert.ok(gm, 'enable 에 엣지 거절이 있어야 한다(주석이 아닌 줄)');
+  const guard = gm.index;
   for (const later of ["CENTRAL_TOKEN=%s", 'install -d -m 0750', '-eq 1 ]] && systemctl restart vmware-portal', 'systemctl daemon-reload']) {
     const at = sh.indexOf(later);
     assert.ok(at > guard, `엣지 거절은 '${later}' 보다 먼저여야 한다`);
   }
   // status · disable 분기는 거절보다 앞에서 끝난다(엣지에서도 상태를 보고 끌 수 있어야 한다) — 그리고 되돌리는 길을 안내한다.
   assert.ok(sh.indexOf('if [[ "$cmd" == status ]]') < guard && sh.indexOf('if [[ "$cmd" == disable ]]') < guard);
-  assert.equal(sh.split('\n').filter((l) => /^\s*edge_note\s*$/.test(l)).length, 2, 'status 와 disable 이 엣지 안내를 부른다');
+  assert.equal(sh.split('\n').filter((l) => /^\s*edge_note\s*$/.test(l)).length, 3, 'status · disable(거절할 때 · 끈 뒤)이 엣지 안내를 부른다');
+  // disable 이 넘긴 것 때문에 거절할 때도 엣지 안내가 die 보다 먼저 나온다.
+  const dis = sh.slice(sh.indexOf('if [[ "$cmd" == disable ]]'), guard);
+  assert.ok(dis.indexOf('edge_note') > 0 && dis.indexOf('edge_note') < dis.indexOf('die "넘긴 vCenter'), 'disable 거절 전에 엣지 안내');
+});
+
+// 스크립트에서 함수 정의를 떼어 같은 옵션(set -euo pipefail)으로 돌린다 — root · systemd 없이 동작을 본다.
+const SH = fs.readFileSync(path.join(REPO, 'packaging/offline/local-collector.sh'), 'utf8');
+const oneLine = (name) => { const l = SH.split('\n').find((x) => x.startsWith(`${name}() {`)); assert.ok(l, `${name} 정의`); return l; };
+const block = (name) => { const a = SH.indexOf(`\n${name}() {\n`); assert.ok(a >= 0, `${name} 정의`); const b = SH.indexOf('\n}\n', a); return SH.slice(a + 1, b + 2); };
+const runSh = (body, args = []) => spawnSync('bash', ['-c', `set -euo pipefail\n${body}`, 'x', ...args], { encoding: 'utf8' });
+const envFile = (text) => { const f = path.join(root, `penv-${Math.random().toString(36).slice(2)}`); fs.writeFileSync(f, text); return f; };
+
+test('설치 스크립트 — portal.env 에 키 줄이 없어도 대입이 스크립트를 끝내지 않는다(v3.91.0: 메시지 없이 exit 1)', () => {
+  const f = envFile('PORT=4000\n');
+  const r = runSh(`${oneLine('envget')}\nA="$(envget CENTRAL_TOKEN "$1")"\nB="$(envget SECRETS_KEY "$1")"\nC="$(envget PORT "$1")"\nD="$(envget PORT /nonexistent/x)"\necho "A=[$A] B=[$B] C=[$C] D=[$D]"`, [f]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'A=[] B=[] C=[4000] D=[]');
+  // 스크립트 안의 모든 `$(envget …)` 대입이 이 함수에 기댄다 — 다른 grep 파이프로 값을 읽는 대입을 새로 만들지 않았는지.
+  const risky = SH.split('\n').filter((l) => /="\$\(grep /.test(l) && !/\|\| true\)"/.test(l));
+  assert.deepEqual(risky, [], 'set -euo pipefail 아래 grep 대입은 || true 로 받는다');
+});
+
+test('설치 스크립트 — status 는 수집 프로세스가 응답하지 않아도 끝까지 가고 엣지 안내를 낸다', () => {
+  const pre = `CENV="$1"; COL_DIR="$2"; PORT=4100; UNIT=vmware-portal-collector\nsystemctl() { return 3; }\ncurl() { return 7; }\n${oneLine('envget')}\n${oneLine('is_edge')}\n${block('edge_note')}\n${block('status')}\nstatus`;
+  const col = path.join(root, 'nocol');
+  const edge = runSh(pre, [envFile('CENTRAL_URL=http://central:4000\n'), col]);
+  assert.equal(edge.status, 0, edge.stderr);
+  assert.match(edge.stdout, /\(응답 없음\)/);
+  assert.match(edge.stdout, /== 넘긴 vCenter/);
+  assert.match(edge.stdout, /이 서버는 법인 엣지입니다/);
+  const cen = runSh(pre, [envFile('PORT=4000\n'), col]);
+  assert.equal(cen.status, 0, cen.stderr);
+  assert.match(cen.stdout, /== 넘긴 vCenter/);
+  assert.ok(!cen.stdout.includes('법인 엣지'), '중앙에서는 엣지 안내가 없다');
+});
+
+test('설치 스크립트 — 엣지 안내는 스크립트가 넣었던 CENTRAL_TOKEN 표지가 있으면 지우는 길을 말한다', () => {
+  // 표지 글자는 스크립트가 실제로 써 넣는 줄에서 가져온다(안내의 grep 문구와 어긋나면 이 시험이 잡는다).
+  const wrote = /printf '\\n(# [^\\]*local-collector\.sh: [^\\]*)\\nCENTRAL_TOKEN=%s\\n'/.exec(SH);
+  assert.ok(wrote, '스크립트가 CENTRAL_TOKEN 을 넣을 때 쓰는 주석 줄');
+  const pre = `CENV="$1"\n${oneLine('envget')}\n${oneLine('is_edge')}\n${block('edge_note')}\nedge_note`;
+  const withMark = runSh(pre, [envFile(`CENTRAL_URL=http://central:4000\nEDGE_TOKEN=e\n\n${wrote[1]}\nCENTRAL_TOKEN=abc\n`)]);
+  assert.equal(withMark.status, 0, withMark.stderr);
+  assert.match(withMark.stdout, /CENTRAL_TOKEN 이 남아 있습니다/);
+  const noMark = runSh(pre, [envFile('CENTRAL_URL=http://central:4000\nEDGE_TOKEN=e\n')]);
+  assert.match(noMark.stdout, /이 서버는 법인 엣지입니다/);
+  assert.ok(!noMark.stdout.includes('CENTRAL_TOKEN 이 남아'));
+  const central = runSh(pre, [envFile(`PORT=4000\n\n${wrote[1]}\nCENTRAL_TOKEN=abc\n`)]);
+  assert.equal(central.status, 0);
+  assert.equal(central.stdout, '', '중앙에서는 아무 안내도 없다(표지가 있어도 — 중앙의 CENTRAL_TOKEN 은 정상이다)');
 });
 
 test('설치 스크립트 — 엣지 판정 함수가 portal.env 를 바르게 읽는다(주석 · 빈 값 · 따옴표 · 마지막 줄 우선)', () => {

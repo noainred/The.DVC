@@ -200,6 +200,11 @@
 | 작업자 메모리 | 216MB × 개수 | 미실측 | 216MB 는 포탈 전체를 한 벌 더 띄운 값이었다 |
 
 ### v3.91.0 의 결함 → v3.91.1
-로컬 수집 프로세스(스크립트 · 넘기기 API · 화면 카드)에 **엣지 가드가 없었다**. 엣지에서 켜면 ① 넘긴 vCenter 가 위임 표지를 받아 그 엣지의 중앙 전송에서 빠지고(`agent/inventoryPush.js:147`)
-② 스크립트가 넣은 `CENTRAL_TOKEN` 이 보내는 토큰 순서에서 `EDGE_TOKEN` 을 가린다(`config.js` — `AGENT_CENTRAL_TOKEN` 이 없는 엣지). v3.91.1 이 엣지에서 새로 넘기기 · `enable` 을 거절하고
-되돌리기만 열어 둔다(`server/src/localCollector/CLAUDE.md` · 회귀 `server/test/localCollectorEdge3911.test.js`).
+1. **설치 스크립트가 조용히 끝났다**(반증 1회차가 재현 · 메인이 다시 재현): `local-collector.sh enable` 은 portal.env 에 PORT · CENTRAL_TOKEN · SECRETS_KEY · WAN_TLS_CA_FILE 줄이
+   모두 있지 않으면 메시지 없이 exit 1 이었다(`set -euo pipefail` 아래 값 읽기의 grep 1). 기본 설치는 그 줄이 다 있지 않다 — **v3.91.0 의 로컬 수집 프로세스는 대부분의 서버에서 켜지지 않았다.**
+   v3.91 때 두 프로세스를 손으로 띄워 확인했을 뿐 스크립트를 실제로 돌려 보지 않았다.
+2. **엣지 가드가 없었다**: 엣지에서 켜면 넘긴 vCenter 가 위임 표지를 받아 그 엣지의 중앙 전송에서 빠진다(`agent/inventoryPush.js:147` — 반증이 실제 흐름으로 재현). 스크립트가 넣는
+   `CENTRAL_TOKEN` 은 보내는 토큰 순서에서 `EDGE_TOKEN` 을 가린다. 다만 1번 때문에 v3.91.0 에서 이 길에 닿는 조건은 좁았다(네 줄이 다 있는 엣지 · 토큰은 빈 `CENTRAL_TOKEN=` 줄이 있을 때만).
+   1번을 고치면 엣지에서도 켜지게 되므로 가드가 함께 나가야 한다.
+v3.91.1: 값 읽기 수정 · 엣지에서 `enable` 과 새로 넘기기 거절(되돌리기만) · 되돌리는 길 안내(`server/src/localCollector/CLAUDE.md` · 회귀 `server/test/localCollectorEdge3911.test.js`).
+같은 날 앞서 보고한 '엣지에서 켜면 생기는 피해' 는 실제로 닿을 조건을 넓게 말했다 — 위가 정정이다.

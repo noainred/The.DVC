@@ -22,7 +22,7 @@
  *  - 쓰기 · 봉인이 실패하면 중앙 collectMode 를 바꾸지 않는다(넘기기는 '파일 먼저, 중앙 나중').
  *  - v3.91.1: **중앙 서버 전용이다** — 위로 올리는 중앙이 있는 노드(법인 엣지 · `config.agent.centralUrl`)에서는 새로 넘기지 못한다(되돌리기만).
  *    넘긴 vCenter 는 스냅샷에서 collectSource 'site' 가 되고(store.js), 엣지의 중앙 전송은 'site' 를 건너뛴다(agent/inventoryPush.js '위임받은 건 재전송 안 함' ·
- *    guestDiskPush.js · invLivePush.js 도 같다) — 그 vCenter 가 중앙에서 조용히 오래됨이 된다. v3.91.0 은 이 가드가 없었다(2026-12-16 설계 조사 중 발견).
+ *    guestDiskPush.js · invLivePush.js · fleetPush.js 도 같다) — 그 vCenter 가 중앙에서 조용히 오래됨이 된다. v3.91.0 은 이 가드가 없었다(2026-12-16 설계 조사 중 발견).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,6 +43,9 @@ const VAULT_FILES = ['secrets-key', 'secrets-policy.json', 'secrets-policy.trust
 export const hasUpstreamCentral = () => String(config.agent?.centralUrl ?? '').trim() !== '';
 /** 엣지에서 넘기기를 거절하는 사유(화면이 그대로 보인다 — 서버 주소는 싣지 않는다). */
 export const EDGE_REFUSAL = '이 서버는 중앙으로 올리는 법인 엣지입니다 — 로컬 수집 프로세스에 넘긴 vCenter 는 중앙으로 가는 전송에서 빠져 중앙 화면에서 오래됨이 됩니다. 엣지에서는 새로 넘길 수 없고, 이미 넘긴 것은 되돌리기만 됩니다.';
+
+/** 엣지에서 설정 폴더가 없을 때의 되돌리기 요청 — '되돌리기만 됩니다' 라고 말하고 실제로는 못 되돌리던 것(반증 3)을 사실대로 말한다. */
+export const EDGE_REVERT_NO_DIR = '로컬 수집 프로세스의 설정 폴더가 없어 여기서는 되돌릴 수 없습니다 — 넘겼던 vCenter 가 있으면 설정 › vCenter 등록·관리 에서 그 vCenter 의 수집 방식을 ‘중앙 직접 수집’ 으로 바꾸세요.';
 
 export const collectorDir = () => process.env.LOCAL_COLLECTOR_DIR || `${String(config.configDir).replace(/\/+$/, '')}-collector`;
 
@@ -101,7 +104,8 @@ export function setLocalCollectorVcenters(ids) {
   const edge = hasUpstreamCentral();
   const st = collectorDirState();
   // 엣지인데 설치도 안 됐으면 '먼저 설치하세요' 가 아니라 엣지 사유를 말한다(설치하라고 안내하지 않는다).
-  if (!st.ok) return { ok: false, status: 409, reason: edge ? EDGE_REFUSAL : st.reason };
+  //   되돌리기만 담긴 요청(빈 목록)이면 '되돌리기만 됩니다' 가 아니라 여기서 못 되돌리는 이유와 다른 길을 말한다(무엇을 넘겼는지는 그 폴더의 파일만 안다).
+  if (!st.ok) return { ok: false, status: 409, reason: edge ? (ids.length === 0 ? EDGE_REVERT_NO_DIR : EDGE_REFUSAL) : st.reason };
   const want = new Set(ids);
   const reg = loadRegistry();
   const byId = new Map(reg.map((v) => [v.id, v]));

@@ -48,7 +48,9 @@ CENV="$CONFIG_DIR/portal.env"
 UNIT_FILE="/etc/systemd/system/${UNIT}.service"
 
 # portal.env 에서 KEY 값 읽기(따옴표 제거 · 마지막 줄 우선 — systemd EnvironmentFile 과 같은 해석)
-envget() { [[ -f "$2" ]] || return 0; grep -E "^[[:space:]]*$1=" "$2" | tail -1 | sed -E "s/^[[:space:]]*$1=//; s/^[\"']//; s/[\"'][[:space:]]*$//" ; }
+# ⚠ 키 줄이 없으면 **빈 값을 돌려주고 성공**해야 한다(v3.91.1) — grep 은 못 찾으면 1 이고, set -euo pipefail 아래 `X="$(envget …)"` 대입이 그 1 로
+#   스크립트를 메시지 없이 끝냈다(v3.91.0: portal.env 에 PORT · CENTRAL_TOKEN · SECRETS_KEY · WAN_TLS_CA_FILE 줄이 모두 있지 않으면 enable 이 조용히 exit 1).
+envget() { [[ -f "$2" ]] || return 0; { grep -E "^[[:space:]]*$1=" "$2" || true; } | tail -1 | sed -E "s/^[[:space:]]*$1=//; s/^[\"']//; s/[\"'][[:space:]]*$//" ; }
 
 # v3.91.1: 법인 엣지 안내 — v3.91.0 스크립트를 엣지에서 이미 돌린 서버가 되돌릴 길을 알 수 있게(status · disable 이 부른다).
 is_edge() { [[ -n "$(envget CENTRAL_URL "$CENV")" ]]; }
@@ -66,7 +68,8 @@ status() {
   echo "== 유닛"; systemctl is-enabled "$UNIT" 2>/dev/null || true; systemctl is-active "$UNIT" 2>/dev/null || true
   local p; p="$(envget PORT "$COL_DIR/portal.env")"; p="${p:-$PORT}"
   echo "== 응답(127.0.0.1:$p/api/health)"
-  if command -v curl >/dev/null; then curl -s -m 3 "http://127.0.0.1:$p/api/health" | head -c 400; echo; else echo "(curl 없음)"; fi
+  # curl 실패(연결 거부 7 · 시한 28)가 pipefail 로 스크립트를 끝내지 않게 — 아래 '넘긴 vCenter' 와 엣지 안내까지 가야 한다(v3.91.1).
+  if command -v curl >/dev/null; then { curl -s -m 3 "http://127.0.0.1:$p/api/health" || echo "(응답 없음)"; } | head -c 400; echo; else echo "(curl 없음)"; fi
   echo "== 넘긴 vCenter"
   if [[ -f "$COL_DIR/vcenters.json" ]]; then grep -o '"id": *"[^"]*"' "$COL_DIR/vcenters.json" | sed 's/"id": *//' || true; else echo "(없음)"; fi
   edge_note
@@ -77,7 +80,8 @@ if [[ "$cmd" == status ]]; then status; exit 0; fi
 if [[ "$cmd" == disable ]]; then
   n=0; [[ -f "$COL_DIR/vcenters.json" ]] && n="$(grep -c '"id"' "$COL_DIR/vcenters.json" || true)"
   if [[ "$n" -gt 0 && $FORCE -ne 1 ]]; then
-    die "넘긴 vCenter 가 ${n}개 있습니다 — 먼저 중앙 화면(설정 › 서버 성능 측정 › CPU › 로컬 수집 프로세스)에서 모두 되돌리세요. 그래도 끄려면 --force(그 vCenter 는 중앙에서 다시 직접 수집으로 바꿀 때까지 멈춥니다)."
+    edge_note
+    die "넘긴 vCenter 가 ${n}개 있습니다 — 먼저 이 서버의 포탈 화면(설정 › 서버 성능 측정 › CPU › 로컬 수집 프로세스)에서 모두 되돌리세요. 그래도 끄려면 --force(그 vCenter 는 중앙에서 다시 직접 수집으로 바꿀 때까지 멈춥니다)."
   fi
   systemctl disable --now "$UNIT" 2>/dev/null || true
   echo "✓ $UNIT 를 껐습니다. 설정 디렉터리 $COL_DIR 는 지우지 않았습니다(다시 켤 때 그대로 씁니다 — 지우려면 직접 rm -rf)."

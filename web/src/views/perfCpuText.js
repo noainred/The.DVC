@@ -84,13 +84,30 @@ export function collectorHeadline(d) {
   return `127.0.0.1:${d.port ?? '?'} · ${d.agent || 'local-collector'} — ${alive} · 넘긴 vCenter ${n}개`;
 }
 /**
- * v3.91.1: 법인 엣지에서의 안내. 엣지가 아니면 ''. 이미 넘긴 것이 있으면(v3.91.0 으로 엣지에서 켠 경우) 되돌리라고 말한다.
+ * v3.91.1: 법인 엣지에서의 안내. 엣지가 아니면 ''.
+ *  - 넘긴 채(목록에 있고 수집 방식도 위임)인 것: 중앙으로 올라가지 않고 있다 — 되돌리라고 말한다.
+ *  - 목록에만 남은 것(수집 방식은 이미 직접): 올라가고 있으므로 '안 올라간다' 고 단정하지 않는다 — 정리만 권한다.
+ *  - 설정 폴더가 없는데(표가 안 보인다) 위임인 vCenter 가 있으면: 여기서 못 되돌리니 vCenter 설정에서 풀라고 이름과 함께 말한다.
  */
 export function edgeNotice(d) {
   if (!d?.edge) return '';
-  const n = (d.vcenters || []).filter((v) => v.assigned).length;
+  const rows = d.vcenters || [];
   const base = d.edgeReason || '이 서버는 법인 엣지라 로컬 수집 프로세스를 쓸 수 없습니다.';
-  return n > 0 ? `${base} 지금 넘긴 vCenter ${n}개는 중앙으로 올라가지 않고 있습니다 — 체크를 풀고 저장해 되돌리세요.` : base;
+  if (!d.configured) {
+    const site = rows.filter((v) => v.collectMode === 'site');
+    if (!site.length) return base;
+    const names = site.slice(0, 5).map((v) => v.name || v.id).join(', ');
+    return `${base} 수집 방식이 사이트 위임인 vCenter ${site.length}개(${names}${site.length > 5 ? ' …' : ''})가 있습니다 — 로컬 수집 프로세스에 넘겼던 것이면 설정 › vCenter 등록·관리 에서 수집 방식을 ‘중앙 직접 수집’ 으로 바꾸세요(설정 폴더가 없어 여기서는 되돌릴 수 없습니다).`;
+  }
+  const stuck = rows.filter((v) => v.assigned && v.collectMode === 'site').length;
+  const stale = rows.filter((v) => v.assigned && v.collectMode !== 'site').length;
+  if (stuck > 0) return `${base} 지금 넘긴 vCenter ${stuck}개는 중앙으로 올라가지 않고 있습니다 — 체크를 풀고 저장해 되돌리세요.`;
+  if (stale > 0) return `${base} 넘긴 목록에 남은 vCenter ${stale}개는 체크를 풀고 저장해 정리하세요.`;
+  return base;
+}
+/** v3.91.1: 이 행의 '넘김' 체크를 바꿀 수 있는가 — 엣지에서는 이미 넘긴 것만(되돌리기). 서버도 같은 판정으로 거절한다(assign.js). */
+export function canToggleAssign(d, v) {
+  return !(d?.edge && !v?.assigned);
 }
 /** 저장 전 바뀐 것. */
 export function assignDiff(rows, sel) {

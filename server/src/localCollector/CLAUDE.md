@@ -21,10 +21,16 @@
 - **단위 파일**: 수집 유닛은 `ReadWritePaths=@CONFIG_DIR@-collector` 하나(앱은 읽기만) · `CPUWeight=50`(다툴 때만 중앙이 먼저). 중앙 유닛은
   `-@CONFIG_DIR@-collector` 를 쓸 수 있어야 한다('-' — 없으면 무시). 두 유닛 모두 `install.sh vp_unit_render`(임시 파일 · rename · 링크 거부)로 쓴다 —
   자리표시는 렌더 함수가 채우는 것만(`@COLLECTOR_DIR@` 같은 새 자리표시를 만들지 말 것).
-- **중앙 서버 전용**(v3.91.1 — v3.91.0 결함 수정 · 회귀 `server/test/localCollectorEdge3911.test.js` 변이 13/13): 위로 올리는 중앙이 있는 노드(법인 엣지 —
-  `config.agent.centralUrl` · 스크립트는 portal.env 의 `CENTRAL_URL`)에서는 **새로 넘기지 못한다**. 넘긴 vCenter 는 스냅샷에서 collectSource 'site' 가 되고
-  엣지의 중앙 전송(`agent/inventoryPush.js` · `guestDiskPush.js` · `invLivePush.js`)은 'site' 를 건너뛴다 — 중앙에서 그 vCenter 가 조용히 오래됨이 된다.
-  판정 · 거절은 `assign.js setLocalCollectorVcenters` 한 곳(아무것도 바꾸기 전에 409 · 섞인 요청도 통째로 거절). **되돌리기만 담긴 요청은 통과**시킨다 —
-  v3.91.0 으로 엣지에서 이미 넘긴 것을 화면에서 풀 수 있어야 한다(이 예외를 지우면 그 엣지는 되돌릴 길이 없다). 스크립트 `enable` 은 CENTRAL_TOKEN 생성 · 폴더 생성 ·
-  포탈 재시작보다 **먼저** 거절한다(엣지 portal.env 의 CENTRAL_TOKEN 은 보내는 토큰 순서에서 EDGE_TOKEN 을 가린다 — `config.js` `AGENT_CENTRAL_TOKEN || CENTRAL_TOKEN || EDGE_TOKEN`).
-  `status` · `disable` 은 엣지에서도 되고 되돌리는 길을 안내한다. 사유 글 · 상태 응답에 중앙 주소를 싣지 않는다.
+- **중앙 서버 전용**(v3.91.1 — v3.91.0 결함 수정 · 회귀 `server/test/localCollectorEdge3911.test.js` · 웹 `perfCpuText.test.js` — 변이 28/28, 그중 6개는 반증 1회차가 찾은 '못 잡던 것'):
+  위로 올리는 중앙이 있는 노드(법인 엣지 — `config.agent.centralUrl` · 스크립트는 portal.env 의 `CENTRAL_URL`)에서는 **새로 넘기지 못한다**. 넘긴 vCenter 는 스냅샷에서
+  collectSource 'site' 가 되고 엣지의 중앙 전송(`agent/inventoryPush.js` · `guestDiskPush.js` · `invLivePush.js` · `fleetPush.js`)은 'site' 를 건너뛴다 — 중앙에서 그 vCenter 가
+  조용히 오래됨이 된다(반증이 실제 흐름으로 재현 — POST 0건). 판정 · 거절은 `assign.js setLocalCollectorVcenters` 한 곳(아무것도 바꾸기 전에 409 · 섞인 요청도 통째로 거절).
+  **되돌리기만 담긴 요청은 통과**시킨다(부분 되돌리기 포함) — v3.91.0 으로 엣지에서 이미 넘긴 것을 화면에서 풀 수 있어야 한다. 설정 폴더가 없으면 무엇을 넘겼는지 모르므로
+  '되돌리기만 됩니다' 라고 하지 않고 `EDGE_REVERT_NO_DIR`(vCenter 등록·관리에서 수집 방식을 바꾸라)로 답한다. 화면의 체크 잠금은 `perfCpuText.js canToggleAssign` 하나(카드에 다시 쓰지 말 것).
+  사유 글 · 상태 응답에 중앙 주소를 싣지 않는다. 스크립트가 못 보는 것: systemd drop-in `Environment=` 로 준 CENTRAL_URL(서버 가드는 본다) · 옛 꾸러미(v3.91.0)의 스크립트.
+- **설치 스크립트는 `set -euo pipefail` 이다 — 값 읽기가 스크립트를 끝내지 않게**(v3.91.1 · 반증 1회차 재현): `envget` 은 키 줄이 없으면 빈 값으로 **성공**해야 한다.
+  v3.91.0 은 `X="$(envget KEY 파일)"` 의 grep 1 이 대입을 실패시켜, portal.env 에 PORT · CENTRAL_TOKEN · SECRETS_KEY · WAN_TLS_CA_FILE 줄이 모두 있지 않으면 `enable` 이
+  **메시지 없이 exit 1** 이었다(대부분의 설치에서 켜지지 않았다 — v3.91 때 스크립트를 실제로 돌려 보지 않았다). `status` 의 curl 실패(7 · 28)도 같은 꼴로 '넘긴 vCenter' 전에 끝났다.
+  스크립트의 함수는 시험이 떼어 같은 옵션으로 실제로 돌린다(root · systemd 없이) — 새 `$(grep …)` 대입은 `|| true` 로 받는다. `enable` 의 엣지 거절은 CENTRAL_TOKEN 생성 · 폴더 생성 ·
+  포탈 재시작보다 **먼저**다(엣지 portal.env 의 CENTRAL_TOKEN 은 보내는 토큰 순서 `AGENT_CENTRAL_TOKEN || CENTRAL_TOKEN || EDGE_TOKEN` 에서 EDGE_TOKEN 을 가린다 — 반증이 실제 config 로 확인).
+  `status` · `disable` 은 엣지에서도 되고 `edge_note` 가 되돌리는 길을 말한다(disable 이 거절할 때도 안내가 먼저).
