@@ -15,6 +15,8 @@
  *  - (반증 1회차 — 재현) 스크립트는 portal.env 에 키 줄이 없어도 죽지 않는다(v3.91.0 은 메시지 없이 exit 1) · status 는 수집 프로세스가 응답하지 않아도
  *    끝까지 간다 · 엣지 안내(edge_note)는 엣지에서만, 스크립트가 넣었던 CENTRAL_TOKEN 표지가 있으면 지우는 길을 말한다 · disable 거절도 안내부터.
  *  - (반증 1회차) 엣지의 부분 되돌리기 통과 · 설정 폴더가 없으면 '되돌리기만 됩니다' 가 아니라 못 되돌리는 이유와 다른 길.
+ *  - (반증 2회차 — 재현) 생존 확인은 **인증 전** 경로로(예전 /api/health 는 로그인 뒤 경로라 살아 있어도 401 → 화면이 늘 '응답 없음') — 실제 로그인 전 라우터에 대고 확인한다.
+ *  - (반증 2회차) enable 본문을 **통째로 실행**한다(root 일 때 — systemd 경로만 임시 폴더로 · systemctl 스텁): 중앙은 끝까지 가서 무엇을 만드는지, 엣지는 아무것도 만들지 않는지.
  */
 import './_isolateConfig.js';
 import { test } from 'node:test';
@@ -23,6 +25,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
+import http from 'node:http';
+import express from 'express';
 import { fileURLToPath } from 'node:url';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc3911-'));
@@ -133,10 +137,17 @@ test('엣지 + 설치 안 됨 — 설치하라고 안내하지 않고 엣지 사
   assert.deepEqual({ ok: back.ok, status: back.status, reason: back.reason }, { ok: false, status: 409, reason: lc.EDGE_REVERT_NO_DIR });
   assert.match(lc.EDGE_REVERT_NO_DIR, /vCenter 등록·관리/);
   assert.ok(!lc.EDGE_REVERT_NO_DIR.includes('`'));
+  // 폴더는 있는데 표지가 없거나 비어 있을 때도 같은 답이다 — '폴더가 없어' 라고 단정하지 않는다(반증 2회차).
+  fs.mkdirSync(COL); fs.writeFileSync(path.join(COL, 'portal.env'), '# 표지 없음\n');
+  assert.equal(lc.setLocalCollectorVcenters([]).reason, lc.EDGE_REVERT_NO_DIR);
+  assert.match(lc.EDGE_REVERT_NO_DIR, /쓸 수 없어/);
+  assert.ok(!/폴더가 없어/.test(lc.EDGE_REVERT_NO_DIR));
+  fs.rmSync(COL, { recursive: true, force: true });
   const s = lc.localCollectorStatus();
   assert.deepEqual({ edge: s.edge, configured: s.configured }, { edge: true, configured: false });
   asCentral();
   assert.match(lc.setLocalCollectorVcenters(['vc-a']).reason, /local-collector\.sh enable/, '중앙에서는 예전 안내 그대로');
+  assert.match(lc.setLocalCollectorVcenters([]).reason, /local-collector\.sh enable/, '중앙의 빈 목록 요청에도 엣지용 사유를 내지 않는다');
 });
 
 test('라우트 — 실제 PUT 핸들러가 엣지에서 409 와 사유를 내보내고, GET 이 edge 를 싣는다', async () => {
@@ -158,6 +169,39 @@ test('라우트 — 실제 PUT 핸들러가 엣지에서 409 와 사유를 내�
   assert.equal(get.body.edge, true);
   assert.equal(get.body.edgeReason, lc.EDGE_REFUSAL);
   asCentral();
+});
+
+test('생존 확인 — 인증 전 경로를 부르고, 포탈의 응답 모양일 때만 응답함(401 은 응답 없음)', async () => {
+  assert.equal(lc.PROBE_PATH, '/api/auth/config');
+  const seen = [];
+  const fake = (status, body) => async (url) => { seen.push(url); return { ok: status >= 200 && status < 300, status, json: async () => { if (body === undefined) throw new Error('not json'); return body; } }; };
+  assert.deepEqual(await lc.probeLocalCollector(4100, { fetchImpl: fake(200, { authEnabled: true }) }), { ok: true });
+  assert.deepEqual(seen, ['http://127.0.0.1:4100/api/auth/config']);
+  assert.deepEqual(await lc.probeLocalCollector(4100, { fetchImpl: fake(401, { error: 'unauthorized' }) }), { ok: false, reason: 'HTTP 401' });
+  assert.deepEqual(await lc.probeLocalCollector(4100, { fetchImpl: fake(200, {}) }), { ok: false, reason: '포탈의 응답이 아닙니다' });
+  assert.deepEqual(await lc.probeLocalCollector(4100, { fetchImpl: fake(200, undefined) }), { ok: false, reason: '포탈의 응답이 아닙니다' });
+  assert.equal((await lc.probeLocalCollector(0)).ok, false);
+});
+
+test('생존 확인 — 실제 로그인 전 라우터에 대고: 인증 전 경로는 200, 예전 경로(/api/health)는 인증 뒤에 있다', async () => {
+  const { authRouter } = await import('../src/routes/auth.js');
+  const { authMiddleware } = await import('../src/auth/auth.js');
+  const app = express();
+  app.use('/api/auth', authRouter);                                   // index.js 와 같은 순서 — 로그인 전 라우터가 먼저
+  app.use('/api', authMiddleware, (_req, res) => res.json({ ok: true }));
+  const srv = http.createServer(app);
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  try {
+    const was = config.auth.enabled; config.auth.enabled = true;       // 운영 기본(인증 켜짐)에서 본다
+    try {
+      assert.deepEqual(await lc.probeLocalCollector(port), { ok: true });
+      const old = await fetch(`http://127.0.0.1:${port}/api/health`);
+      assert.equal(old.status, 401, '예전 경로는 로그인 없이는 401 — 그래서 화면이 늘 응답 없음이었다');
+    } finally { config.auth.enabled = was; }
+  } finally { await new Promise((r) => srv.close(r)); }
+  const idx = fs.readFileSync(path.resolve(HERE, '../src/index.js'), 'utf8');
+  assert.match(idx, /^app\.use\('\/api\/auth', authRouter\);/m, '로그인 전 라우터는 인증 미들웨어 없이 걸린다');
 });
 
 test('전제 — 엣지의 중앙 전송은 위임(site) vCenter 를 건너뛴다(이 줄이 바뀌면 가드의 근거를 다시 볼 것)', () => {
@@ -200,18 +244,23 @@ test('설치 스크립트 — portal.env 에 키 줄이 없어도 대입이 스�
   assert.deepEqual(risky, [], 'set -euo pipefail 아래 grep 대입은 || true 로 받는다');
 });
 
-test('설치 스크립트 — status 는 수집 프로세스가 응답하지 않아도 끝까지 가고 엣지 안내를 낸다', () => {
-  const pre = `CENV="$1"; COL_DIR="$2"; PORT=4100; UNIT=vmware-portal-collector\nsystemctl() { return 3; }\ncurl() { return 7; }\n${oneLine('envget')}\n${oneLine('is_edge')}\n${block('edge_note')}\n${block('status')}\nstatus`;
+test('설치 스크립트 — status 는 인증 전 경로의 상태 코드로 말하고, 응답이 없어도 끝까지 가서 엣지 안내를 낸다', () => {
+  const pre = (curlBody) => `CENV="$1"; COL_DIR="$2"; PORT=4100; UNIT=vmware-portal-collector\nsystemctl() { return 3; }\ncurl() { ${curlBody} }\n${oneLine('envget')}\n${oneLine('is_edge')}\n${block('edge_note')}\n${block('status')}\nstatus`;
   const col = path.join(root, 'nocol');
-  const edge = runSh(pre, [envFile('CENTRAL_URL=http://central:4000\n'), col]);
+  const edge = runSh(pre('return 7;'), [envFile('CENTRAL_URL=http://central:4000\n'), col]);          // 연결 거부
   assert.equal(edge.status, 0, edge.stderr);
-  assert.match(edge.stdout, /\(응답 없음\)/);
+  assert.match(edge.stdout, /응답 없음\(HTTP 000\)/);
   assert.match(edge.stdout, /== 넘긴 vCenter/);
   assert.match(edge.stdout, /이 서버는 법인 엣지입니다/);
-  const cen = runSh(pre, [envFile('PORT=4000\n'), col]);
+  const cen = runSh(pre('printf 200;'), [envFile('PORT=4000\n'), col]);
   assert.equal(cen.status, 0, cen.stderr);
+  assert.match(cen.stdout, /\n응답함\n/);
   assert.match(cen.stdout, /== 넘긴 vCenter/);
   assert.ok(!cen.stdout.includes('법인 엣지'), '중앙에서는 엣지 안내가 없다');
+  const unauth = runSh(pre('printf 401;'), [envFile('PORT=4000\n'), col]);
+  assert.match(unauth.stdout, /응답 없음\(HTTP 401\)/, '401 을 응답으로 찍지 않는다');
+  assert.match(block('status'), /\/api\/auth\/config/, '중앙 화면의 판정과 같은 인증 전 경로');
+  assert.ok(!/\| head/.test(block('status')), '응답을 파이프로 자르지 않는다(SIGPIPE · pipefail)');
 });
 
 test('설치 스크립트 — 엣지 안내는 스크립트가 넣었던 CENTRAL_TOKEN 표지가 있으면 지우는 길을 말한다', () => {
@@ -249,6 +298,72 @@ test('설치 스크립트 — 엣지 판정 함수가 portal.env 를 바르게 �
   assert.equal(judge('CENTRAL_URL=\n'), 'central', '빈 값은 없음');
   assert.equal(judge('CENTRAL_URL=http://old\nCENTRAL_URL=\n'), 'central', '마지막 줄 우선(systemd EnvironmentFile 과 같은 해석)');
   assert.equal(judge(''), 'central');
+  assert.equal(judge('CENTRAL_URL = http://central:4000\n'), 'edge', '등호 앞뒤 공백 — 넓게 읽는다(엣지를 중앙으로 보지 않게)');
+  assert.equal(judge('   CENTRAL_URL=http://central:4000\n'), 'edge', '줄 머리 공백');
+  const val = spawnSync('bash', ['-c', `set -euo pipefail\n${envget}\nprintf '[%s]' "$(envget K "$1")"`, 'x', (() => { const f = path.join(root, 'kv'); fs.writeFileSync(f, '  K = "v 1"  \n'); return f; })()], { encoding: 'utf8' });
+  assert.equal(val.stdout, '[v 1]', '값의 앞 공백과 따옴표를 뗀다');
+});
+
+// ── enable 본문을 통째로 실행(root 일 때만 — 스크립트가 root 를 요구하고 install -o 로 소유자를 정한다) ──
+const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
+const fullRun = (envText, extra = []) => {
+  const box = fs.mkdtempSync(path.join(root, 'full-'));
+  const sysd = path.join(box, 'systemd'); const bin = path.join(box, 'bin'); const prefix = path.join(box, 'opt'); const cfg = path.join(box, 'etc');
+  for (const d of [sysd, bin, cfg, path.join(prefix, 'runtime/node/bin'), path.join(prefix, 'app/server/src')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(prefix, 'runtime/node/bin/node'), '#!/bin/sh\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(prefix, 'app/server/src/index.js'), '');
+  fs.writeFileSync(path.join(cfg, 'portal.env'), envText);
+  fs.writeFileSync(path.join(sysd, 'vmware-portal.service'), `ReadWritePaths=${prefix} ${cfg} -${cfg}-collector\n`);
+  const log = path.join(box, 'systemctl.log');
+  fs.writeFileSync(path.join(bin, 'systemctl'), `#!/bin/sh\necho "$*" >> '${log}'\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const pk = path.join(box, 'pkg'); fs.mkdirSync(pk);
+  fs.writeFileSync(path.join(pk, 'local-collector.sh'), SH.replaceAll('/etc/systemd/system', sysd), { mode: 0o755 });
+  fs.copyFileSync(path.join(REPO, 'packaging/offline/vmware-portal-collector.service'), path.join(pk, 'vmware-portal-collector.service'));
+  const r = spawnSync('bash', [path.join(pk, 'local-collector.sh'), 'enable', '--config-dir', cfg, '--prefix', prefix, '--user', 'root', ...extra],
+    { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+  return { r, central: read(path.join(cfg, 'portal.env')), col: read(path.join(`${cfg}-collector`, 'portal.env')), colDir: fs.existsSync(`${cfg}-collector`),
+    unit: read(path.join(sysd, 'vmware-portal-collector.service')), calls: (read(log) || '').trim().split('\n').filter(Boolean) };
+};
+const ROOT_ONLY = { skip: IS_ROOT ? false : 'root 가 아니면 건너뛴다(스크립트가 root 를 요구한다 — CI 는 건너뛰고, 릴리스 전 검증은 root 로 돈다)' };
+
+test('enable 통째 실행 — 중앙: portal.env 에 PORT 뿐이어도 끝까지 간다(v3.91.0 은 조용히 exit 1)', ROOT_ONLY, () => {
+  for (const envText of ['PORT=4000\n', '']) {
+    const x = fullRun(envText);
+    assert.equal(x.r.status, 0, x.r.stdout + x.r.stderr);
+    const tok = /\nCENTRAL_TOKEN=([0-9a-f]{64})\n/.exec(x.central)?.[1];
+    assert.ok(tok, '중앙 portal.env 에 CENTRAL_TOKEN 을 만들어 덧붙인다');
+    assert.ok(x.central.startsWith(envText), '기존 줄은 그대로');
+    assert.ok(x.calls.includes('restart vmware-portal'), '토큰을 만들었으면 중앙을 재시작한다(새 토큰을 읽어야 push 를 받는다)');
+    assert.ok(x.calls.includes('restart vmware-portal-collector'));
+    for (const line of ['LOCAL_COLLECTOR=1', 'EDGE_MODE=all', 'AGENT_NAME=local-collector', 'PORT=4100', 'CENTRAL_URL=http://127.0.0.1:4000', `EDGE_TOKEN=${tok}`, 'DATA_SOURCE=live']) {
+      assert.ok(x.col.split('\n').includes(line), `수집 프로세스 portal.env 에 ${line.replace(tok, '<토큰>')}`);
+    }
+    assert.ok(x.unit && !x.unit.includes('@'), '단위 파일의 자리표시가 모두 채워진다');
+  }
+});
+
+test('enable 통째 실행 — 중앙에 CENTRAL_TOKEN 이 이미 있으면 그 값을 쓰고 중앙은 건드리지 않는다', ROOT_ONLY, () => {
+  const envText = 'PORT=4321\nCENTRAL_TOKEN=already-there-token-0123456789\n';
+  const x = fullRun(envText);
+  assert.equal(x.r.status, 0, x.r.stdout + x.r.stderr);
+  assert.equal(x.central, envText);
+  assert.ok(!x.calls.includes('restart vmware-portal'), '중앙을 재시작하지 않는다');
+  assert.ok(x.col.split('\n').includes('EDGE_TOKEN=already-there-token-0123456789'));
+  assert.ok(x.col.split('\n').includes('CENTRAL_URL=http://127.0.0.1:4321'));
+});
+
+test('enable 통째 실행 — 엣지: 여러 꼴의 CENTRAL_URL 모두 거절하고 아무것도 만들지 않는다', ROOT_ONLY, () => {
+  for (const envText of ['PORT=4000\nCENTRAL_URL=http://central:4000\nEDGE_TOKEN=e\n', 'CENTRAL_URL="https://central.corp"\n', '  CENTRAL_URL=http://c\n', 'CENTRAL_URL = http://c\n', 'CENTRAL_URL=http://c\r\n', 'EDGE_MODE=all\nCENTRAL_URL=http://c']) {
+    const x = fullRun(envText);
+    assert.equal(x.r.status, 1, JSON.stringify(envText));
+    assert.match(x.r.stderr, /법인 엣지/);
+    assert.equal(x.central, envText, 'portal.env 는 그대로(CENTRAL_TOKEN 을 넣지 않는다)');
+    assert.equal(x.colDir, false, '수집 폴더를 만들지 않는다');
+    assert.equal(x.unit, null, '단위 파일을 만들지 않는다');
+    assert.deepEqual(x.calls, [], 'systemctl 을 부르지 않는다(재시작 없음)');
+  }
 });
 
 test('정리', () => { fs.rmSync(root, { recursive: true, force: true }); });

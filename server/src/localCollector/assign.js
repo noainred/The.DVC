@@ -45,7 +45,7 @@ export const hasUpstreamCentral = () => String(config.agent?.centralUrl ?? '').t
 export const EDGE_REFUSAL = '이 서버는 중앙으로 올리는 법인 엣지입니다 — 로컬 수집 프로세스에 넘긴 vCenter 는 중앙으로 가는 전송에서 빠져 중앙 화면에서 오래됨이 됩니다. 엣지에서는 새로 넘길 수 없고, 이미 넘긴 것은 되돌리기만 됩니다.';
 
 /** 엣지에서 설정 폴더가 없을 때의 되돌리기 요청 — '되돌리기만 됩니다' 라고 말하고 실제로는 못 되돌리던 것(반증 3)을 사실대로 말한다. */
-export const EDGE_REVERT_NO_DIR = '로컬 수집 프로세스의 설정 폴더가 없어 여기서는 되돌릴 수 없습니다 — 넘겼던 vCenter 가 있으면 설정 › vCenter 등록·관리 에서 그 vCenter 의 수집 방식을 ‘중앙 직접 수집’ 으로 바꾸세요.';
+export const EDGE_REVERT_NO_DIR = '로컬 수집 프로세스의 설정 폴더를 쓸 수 없어(없음 · 표지 없음 등) 여기서는 되돌릴 수 없습니다 — 넘겼던 vCenter 가 있으면 설정 › vCenter 등록·관리 에서 그 vCenter 의 수집 방식을 ‘중앙 직접 수집’ 으로 바꾸세요.';
 
 export const collectorDir = () => process.env.LOCAL_COLLECTOR_DIR || `${String(config.configDir).replace(/\/+$/, '')}-collector`;
 
@@ -157,13 +157,22 @@ export function localCollectorStatus() {
   };
 }
 
-/** 수집 프로세스가 응답하는지(루프백 /api/health · 2초). */
+/**
+ * 수집 프로세스가 응답하는지(루프백 · 2초).
+ * v3.91.1(반증 2회차 — 재현): 예전에는 `/api/health` 를 불렀는데 그 경로는 **로그인 뒤** 라우트다(index.js `app.use('/api', authMiddleware, …)`) —
+ *   인증이 켜진 설치(운영 기본)에서는 살아 있는 수집 프로세스가 늘 401 이라 화면이 '응답 없음' 이었다(v3.91 확인은 인증을 끈 구성에서만 했다).
+ *   로그인 화면이 쓰는 **인증 전** 경로 `/api/auth/config` 로 본다 — 200 이고 포탈의 응답 모양(authEnabled 불리언)일 때만 '응답함'.
+ *   그 응답에는 버전 · 수집 수가 없다(인증 전 응답 — 싣지 않는 것이 맞다). 수집 수는 이 포탈이 받은 것(상태의 vcenters[].hosts/vms)이 말한다.
+ */
+export const PROBE_PATH = '/api/auth/config';
 export async function probeLocalCollector(port, { fetchImpl = globalThis.fetch } = {}) {
   if (!port) return { ok: false, reason: '포트를 모릅니다' };
   try {
-    const r = await fetchImpl(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2_000) });
+    const r = await fetchImpl(`http://127.0.0.1:${port}${PROBE_PATH}`, { signal: AbortSignal.timeout(2_000) });
     if (!r.ok) return { ok: false, reason: `HTTP ${r.status}` };
-    const j = await r.json().catch(() => ({}));
-    return { ok: true, version: typeof j?.version === 'string' ? j.version.slice(0, 40) : null, vcenters: Number(j?.vcenters) || 0, vms: Number(j?.vms) || 0 };
+    const j = await r.json().catch(() => null);
+    // 같은 포트에 다른 프로그램이 떠 있어도 200 을 줄 수 있다 — 포탈의 응답 모양일 때만 살아 있다고 본다.
+    if (!j || typeof j !== 'object' || typeof j.authEnabled !== 'boolean') return { ok: false, reason: '포탈의 응답이 아닙니다' };
+    return { ok: true };
   } catch (e) { return { ok: false, reason: String(e?.name === 'TimeoutError' ? '2초 안에 응답 없음' : e?.message || e).slice(0, 120) }; }
 }

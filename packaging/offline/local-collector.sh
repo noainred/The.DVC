@@ -50,7 +50,8 @@ UNIT_FILE="/etc/systemd/system/${UNIT}.service"
 # portal.env 에서 KEY 값 읽기(따옴표 제거 · 마지막 줄 우선 — systemd EnvironmentFile 과 같은 해석)
 # ⚠ 키 줄이 없으면 **빈 값을 돌려주고 성공**해야 한다(v3.91.1) — grep 은 못 찾으면 1 이고, set -euo pipefail 아래 `X="$(envget …)"` 대입이 그 1 로
 #   스크립트를 메시지 없이 끝냈다(v3.91.0: portal.env 에 PORT · CENTRAL_TOKEN · SECRETS_KEY · WAN_TLS_CA_FILE 줄이 모두 있지 않으면 enable 이 조용히 exit 1).
-envget() { [[ -f "$2" ]] || return 0; { grep -E "^[[:space:]]*$1=" "$2" || true; } | tail -1 | sed -E "s/^[[:space:]]*$1=//; s/^[\"']//; s/[\"'][[:space:]]*$//" ; }
+#   등호 앞뒤 공백도 받는다(`KEY = 값`) — systemd 가 그 꼴을 받아들이는지는 여기서 확인하지 못했지만, 받아들인다면 엣지(CENTRAL_URL)를 중앙으로 보게 된다. 넓게 읽는 쪽이 안전하다.
+envget() { [[ -f "$2" ]] || return 0; { grep -E "^[[:space:]]*$1[[:space:]]*=" "$2" || true; } | tail -1 | sed -E "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//; s/^[\"']//; s/[\"'][[:space:]]*$//" ; }
 
 # v3.91.1: 법인 엣지 안내 — v3.91.0 스크립트를 엣지에서 이미 돌린 서버가 되돌릴 길을 알 수 있게(status · disable 이 부른다).
 is_edge() { [[ -n "$(envget CENTRAL_URL "$CENV")" ]]; }
@@ -67,9 +68,13 @@ edge_note() {
 status() {
   echo "== 유닛"; systemctl is-enabled "$UNIT" 2>/dev/null || true; systemctl is-active "$UNIT" 2>/dev/null || true
   local p; p="$(envget PORT "$COL_DIR/portal.env")"; p="${p:-$PORT}"
-  echo "== 응답(127.0.0.1:$p/api/health)"
-  # curl 실패(연결 거부 7 · 시한 28)가 pipefail 로 스크립트를 끝내지 않게 — 아래 '넘긴 vCenter' 와 엣지 안내까지 가야 한다(v3.91.1).
-  if command -v curl >/dev/null; then { curl -s -m 3 "http://127.0.0.1:$p/api/health" || echo "(응답 없음)"; } | head -c 400; echo; else echo "(curl 없음)"; fi
+  # v3.91.1(반증 2회차): /api/health 는 로그인 뒤 경로라 살아 있어도 401 이었다 — 로그인 화면이 쓰는 인증 전 경로의 HTTP 상태만 본다(중앙 화면의 판정과 같은 경로).
+  #   응답 본문을 파이프로 자르지 않는다 — curl 실패(7 · 28)나 SIGPIPE(141)가 pipefail 로 스크립트를 끝내, 아래 '넘긴 vCenter' 와 엣지 안내가 안 나오던 자리다.
+  echo "== 응답(127.0.0.1:$p)"
+  if command -v curl >/dev/null; then
+    local code; code="$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$p/api/auth/config" 2>/dev/null || true)"
+    if [[ "$code" == 200 ]]; then echo "응답함"; else echo "응답 없음(HTTP ${code:-000})"; fi
+  else echo "(curl 없음)"; fi
   echo "== 넘긴 vCenter"
   if [[ -f "$COL_DIR/vcenters.json" ]]; then grep -o '"id": *"[^"]*"' "$COL_DIR/vcenters.json" | sed 's/"id": *//' || true; else echo "(없음)"; fi
   edge_note

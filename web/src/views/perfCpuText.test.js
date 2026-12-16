@@ -42,8 +42,9 @@ describe('perfCpuText — CPU 탭 문구(설계 docs/design/cpu-stability R1)', 
   });
   it('로컬 수집 프로세스 — 머리 줄 · 바뀐 것 · 받은 때', () => {
     expect(collectorHeadline({ configured: false, reason: '설치되지 않았습니다(x 없음)' })).toBe('설치되지 않았습니다(x 없음)');
-    expect(collectorHeadline({ configured: true, port: 4100, agent: 'local-collector', probe: { ok: true, version: '2.915.0', vcenters: 2, vms: 1200 }, vcenters: [{ assigned: true }, { assigned: false }] }))
-      .toBe('127.0.0.1:4100 · local-collector — 응답함(v2.915.0 · vCenter 2 · VM 1,200) · 넘긴 vCenter 1개');
+    // v3.91.1: 생존 확인은 인증 전 경로라 버전 · 수집 수가 없다 — 지어내지 않는다('v?' · 'vCenter undefined' 금지).
+    expect(collectorHeadline({ configured: true, port: 4100, agent: 'local-collector', probe: { ok: true }, vcenters: [{ assigned: true }, { assigned: false }] }))
+      .toBe('127.0.0.1:4100 · local-collector — 응답함 · 넘긴 vCenter 1개');
     expect(collectorHeadline({ configured: true, port: 4100, probe: { ok: false, reason: '2초 안에 응답 없음' }, vcenters: [] })).toMatch(/응답 없음\(2초 안에 응답 없음\)/);
     expect(assignDiff([{ id: 'a', assigned: true }, { id: 'b', assigned: false }], new Set(['b']))).toEqual({ added: ['b'], removed: ['a'] });
     expect(pushText({ collectMode: 'direct' })).toBe('—');
@@ -75,14 +76,20 @@ describe('edgeNotice · 엣지에서의 머리말', () => {
     expect(t).not.toMatch(/올라가지 않고/);
     expect(t).toMatch(/넘긴 목록에 남은 vCenter 1개는 체크를 풀고 저장해 정리하세요\.$/);
   });
-  it('설정 폴더가 없는데 위임인 vCenter 가 있으면 이름과 함께 vCenter 설정에서 풀라고 말한다(표가 안 보이는 상태)', () => {
+  it('위임인데 넘긴 목록에 없는 vCenter 는 이름과 함께 vCenter 설정에서 풀라고 말한다(폴더 없음 · 목록 파일 없음 · 손상 모두 이 꼴)', () => {
     const many = Array.from({ length: 7 }, (_, i) => ({ id: `vc-${i}`, name: `VC${i}`, collectMode: 'site' }));
-    const t = edgeNotice({ edge: true, configured: false, edgeReason: '사유', vcenters: [...many, { id: 'd', name: 'D', collectMode: 'direct' }] });
-    expect(t).toMatch(/사이트 위임인 vCenter 7개\(VC0, VC1, VC2, VC3, VC4 …\)/);
-    expect(t).toMatch(/vCenter 등록·관리/);
-    expect(t).toMatch(/여기서는 되돌릴 수 없습니다/);
-    expect(t).not.toContain('`');
+    for (const configured of [false, true]) {
+      const t = edgeNotice({ edge: true, configured, edgeReason: '사유', vcenters: [...many, { id: 'd', name: 'D', collectMode: 'direct' }] });
+      expect(t).toMatch(/^사유 수집 방식이 사이트 위임인데 넘긴 목록에 없는 vCenter 7개\(VC0, VC1, VC2, VC3, VC4 …\)/);
+      expect(t).toMatch(/vCenter 등록·관리/);
+      expect(t).toMatch(/여기서는 되돌릴 수 없습니다\)\.$/);
+      expect(t).not.toContain('`');
+    }
     expect(edgeNotice({ edge: true, configured: false, edgeReason: '사유', vcenters: [{ id: 'd', collectMode: 'direct' }] })).toBe('사유');
+    // 넘긴 채인 것과 목록에 없는 위임이 함께 있으면 둘 다 말한다.
+    const both = edgeNotice({ edge: true, configured: true, edgeReason: '사유', vcenters: [{ id: 'a', name: 'A', assigned: true, collectMode: 'site' }, { id: 'b', name: 'B', assigned: false, collectMode: 'site' }] });
+    expect(both).toMatch(/지금 넘긴 vCenter 1개는 중앙으로 올라가지 않고 있습니다/);
+    expect(both).toMatch(/넘긴 목록에 없는 vCenter 1개\(B\)/);
   });
   it('체크 잠금 — 엣지에서는 이미 넘긴 행만 바꿀 수 있다(되돌리기) · 중앙은 전부', () => {
     expect(canToggleAssign({ edge: true }, { assigned: true })).toBe(true);
@@ -96,6 +103,9 @@ describe('edgeNotice · 엣지에서의 머리말', () => {
     const src = readFileSync(new URL('./LocalCollectorCard.jsx', import.meta.url), 'utf8');
     expect(src).toMatch(/disabled=\{busy !== '' \|\| !canToggleAssign\(d, v\)\}/);
     expect(src).not.toMatch(/d\.edge && !?v\.assigned/);
+    expect(src).toMatch(/const edgeText = edgeNotice\(d\);/);
+    expect(src).toMatch(/\{edgeText && <div[^>]*>\{edgeText\}<\/div>\}/);        // 안내를 실제로 그린다
+    expect(src).not.toMatch(/probe\??\.(version|vcenters|vms)/);                    // 생존 확인에 없는 값을 그리지 않는다
   });
   it('엣지 + 설치 안 됨이면 설치 안내(머리말)를 내지 않는다 · 중앙은 예전 그대로', () => {
     expect(collectorHeadline({ edge: true, configured: false, reason: '설치되지 않았습니다 — local-collector.sh enable' })).toBe('');
