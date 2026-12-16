@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import { atomicWriteFileSync } from './util/atomicWrite.js';
+import { refuseWorkerWrite, inCollectWorker, workerNote } from './util/workerMode.js'; // 수집 작업자는 감사 로그를 직접 쓰지 않는다(포탈이 남긴다)
 import { clientIp } from './util/rateLimit.js'; // v2.479(감사 코어 B-4): XFF 는 TRUST_PROXY 일 때만
 import { envPositive } from './util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 
@@ -109,7 +110,17 @@ export function logAudit(opts = {}, ...rest) {
       ip: opts.ip || '',
     };
   }
+  if (inCollectWorker()) { relayFromWorker([opts]); return; }
   try { appendLines(auditLine(opts, new Date().toISOString()), 1); } catch { /* best effort */ }
+}
+
+/**
+ * 수집 작업자 안의 감사 줄은 통로로 포탈에 보낸다(포탈이 logAuditMany 로 남긴다 — collectWorker/notes.js). 작업자가 직접 붙이면 두 프로세스가 같은 파일을
+ * 붙이고 줄여 줄이 섞이거나 사라지고, 조용히 버리면 감사 기록이 무음으로 빠진다. 글자 칸만 보낸다(ip · xff 는 요청이 없는 작업자에 해당 없음).
+ */
+function relayFromWorker(list) {
+  const pick = (o) => ({ user: auditStr(o?.user) || 'system', action: auditStr(o?.action), target: auditClip(auditStr(o?.target)), detail: auditClip(auditStr(o?.detail)) });
+  workerNote('audit', list.slice(0, 200).map(pick));
 }
 
 /** 감사 한 줄(정제 · 칸 상한 — logAudit · logAuditMany 공용). */
@@ -128,6 +139,7 @@ function auditLine(opts, at) {
   }) + '\n';
 }
 function appendLines(text, n) {
+  refuseWorkerWrite(FILE);   // 두 프로세스가 같은 파일을 붙이고 · 줄이면 줄이 섞이거나 사라진다 — 작업자의 사실은 통로로 포탈에 간다
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
   fs.appendFileSync(FILE, text, { mode: 0o600 });
   ensurePerms();
@@ -144,6 +156,7 @@ function appendLines(text, n) {
 export function logAuditMany(list) {
   const xs = Array.isArray(list) ? list.filter((o) => o && typeof o === 'object' && !(o.headers && o.method)) : [];
   if (!xs.length) return;
+  if (inCollectWorker()) { relayFromWorker(xs); return; }
   const at = new Date().toISOString();
   try { appendLines(xs.map((o) => auditLine(o, at)).join(''), xs.length); } catch { /* best effort */ }
 }

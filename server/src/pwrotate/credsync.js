@@ -86,10 +86,28 @@ export async function storedUses(row, account) {
 }
 
 /** 목록에서 이 대상의 항목 찾기 — 중앙은 등록부 id(key), 엣지는 **주소**(등록부가 달라 id 가 다르다 · 같은 주소가 여럿이면 고르지 않는다). */
+/** 주소 문자열에 실린 포트(iDRAC 등록부는 포트 칸이 없어 host 에 싣는다) — 없으면 https 기본 443. 못 읽으면 0. */
+function hostPort(v) {
+  let h = String(v ?? '').trim().toLowerCase().slice(0, 300);
+  if (h.startsWith('https://')) h = h.slice(8); else if (h.startsWith('http://')) h = h.slice(7);
+  const sl = h.indexOf('/'); if (sl >= 0) h = h.slice(0, sl);
+  const c = h.lastIndexOf(':');
+  if (c < 0 || c !== h.indexOf(':')) return 443;   // 포트 없음(또는 IPv6 꼴 — 포트를 가르지 않는다)
+  const n = Number(h.slice(c + 1));
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : 0;
+}
+
 function pick(list, row, prefix, match) {
   if (match !== 'host') return { sv: list.find((x) => `${prefix}:${x.id}` === row.key) || null };
   const want = hostKey(row.host);
   if (!want) return { sv: null };
+  // 재확인 A: iDRAC 은 host 문자열의 포트까지(NAT 로 포트만 다른 iDRAC) · WinRM 대상은 등록부의 Windows 항목만(같은 주소의 Linux 항목 — SSH 포트 포워딩 — 을 덮지 않는다).
+  if (prefix === 'idrac') {
+    const p = hostPort(row.host); if (!p) return { sv: null };
+    const hit = list.filter((x) => hostKey(x.host) === want && hostPort(x.host) === p);
+    return hit.length > 1 ? { sv: null, code: 'ambiguous' } : { sv: hit[0] || null };
+  }
+  if (row.channel === 'winrm') list = list.filter((x) => String(x?.os || '').toLowerCase() === 'windows');
   // SSH 통로는 **포트까지** 대조한다(반증 v3.94-4 — 재현: 같은 주소에 포트만 다른 서버(NAT · 포트 포워딩)의 저장 값을 덮었다).
   // 포트를 모르는 SSH 대상은 고르지 않는다. WinRM 은 등록부의 port 가 SSH 포트라 견주지 않는다(주소만).
   const ssh = row.channel === 'ssh';

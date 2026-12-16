@@ -195,7 +195,9 @@ test('ARCH-4 스윕 — setTimeout 디바운스로 파일을 쓰는 모듈은 re
   for (const f of walk(SRC)) {
     const rel = path.relative(SRC, f);
     // ossec/service/main.js — v3.78 보안 서비스 **별도 프로세스** 진입점(rma/agent 와 같은 성격 — 포탈의 종료 레지스트리 밖에서 자기 소켓 · DB 를 닫는다)
-    if (rel === 'index.js' || rel === 'util/exitFlush.js' || rel.startsWith('rma/') || rel.startsWith('ipam/scanWorker') || rel.startsWith('svcmon/worker') || rel === 'ossec/service/main.js') continue;
+    if (rel === 'index.js' || rel === 'util/exitFlush.js' || rel.startsWith('rma/') || rel.startsWith('ipam/scanWorker') || rel.startsWith('svcmon/worker') || rel === 'ossec/service/main.js'
+      // collectWorker/child.js — 수집 작업자 **별도 프로세스** 진입점(포탈이 fork 로 띄운다 — 통로가 끊기거나 SIGTERM 이면 스스로 끝난다. 파일을 쓰지 않아 flush 할 것이 없다)
+      || rel === 'collectWorker/child.js') continue;
     const s = code(rel);
     assert.ok(!/process\.(once|on)\('(exit|SIGTERM|SIGINT|beforeExit)'/.test(s), `${rel}: 자체 종료 훅 대신 registerExitFlush 를 쓸 것`);
   }

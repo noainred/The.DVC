@@ -80,7 +80,7 @@
 - **같은 작전의 다음 회차**는 바꿀 계정이 전부 검증된 서버만 건너뛴다(`campaignDone`) · 같은 통로 · 실행 위치 · 주소 · 포트의 중복 등록은 뒤의 것을 제외(`duplicate-address`) · 차단기는 집계로 읽는다(`breakerInput` — `classify.breakerVerdict` 와 대조 시험).
 - **디렉터리 계정 꼴(`DOMAIN\user` · `user@domain`)은 거절**(회차 만들기 · 설정 — 말없이 거르지 않는다).
 - **저장 계정 갱신**: 서버만의 값은 검증 뒤(중앙 `credsync` · 엣지는 자기 등록부를 그 묶음이 받은 값으로) · 공통 계정 · iDRAC 스캔 대역은 **단일 비밀번호 회차에서 그 계정을 쓰는 서버가 전부 같은 새 값으로 검증됐을 때만**(회차를 닫을 때 `syncSharedForOp`).
-- **재검증에서 거부된 계정**은 `ledger_stale` 표지(`markStale`) — '끝난 서버 · 끝난 계정' 을 묻는 질의는 전부 `NOT_STALE` 을 붙인다(새 값 검증 · 재검증 통과가 지운다).
+- **재검증에서 거부된 계정**은 `ledger_stale` 표지(`markStale`) — '끝난 서버 · 끝난 계정' 을 묻는 질의는 전부 `NOT_STALE` 을 붙인다(지우는 길은 새 값 검증 하나 — 거부된 서버는 '확인 필요' 가 되어 다시 재검증되지 않는다).
 - 엣지 등록부 갱신은 SSH 면 **포트까지** 대조 · 줄 선 엣지 묶음은 인출 직전에 멈춤 · 허용 시간을 다시 보고(`guard`) 멈추면 거둔다(`cancelQueuedEdgeJobs`).
 - 엣지: 인출은 재시도 없음 · 앞 묶음 실행 중에는 인출 대기 시한이 멈춘다(상한 `HOLD_MAX_MS`) · AD 조회는 시한 + gzip 회신 · 정제 형식 검사는 글자일 때만 · 사유 문구는 고정.
 - 인증이 꺼진 포탈은 409 `auth-required` · 설정 파일 읽기 오류 중 저장은 503 `settings-unreadable` · 추가 대상 · AD 주소는 `ssrfBlockReason` · iDRAC 연속 401 뒤의 401 은 `lockout`(거부로 세지 않는다).

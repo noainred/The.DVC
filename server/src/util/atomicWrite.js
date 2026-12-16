@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { threadId } from 'node:worker_threads';
+import { refuseWorkerWrite, inCollectWorker } from './workerMode.js'; // 수집 작업자는 디스크에 쓰지 않는다(collectWorker/CLAUDE.md)
 
 /**
  * 원자적 파일 쓰기 — 임시파일에 기록 후 rename으로 교체한다. writeFileSync는 기록 도중
@@ -30,6 +31,7 @@ let _tmpSeq = 0;
 const ASYNC_TMP_TAG = '.atmp-';   // 비동기판 임시 파일 표지(동기판 '.tmp-' 와 겹치지 않게 — sweepStaleAsyncTmp 가 이것만 치운다)
 
 export function atomicWriteFileSync(file, data, { mode = 0o600 } = {}) {
+  refuseWorkerWrite(file);   // 수집 작업자 — 임시 파일 · 폴더도 만들지 않는다
   // 125회차 F1: 본문은 문자열 · Buffer(TypedArray · DataView)만 받는다. v3.10.3 이 '그 밖의 값' 을 String(data ?? '') 로 바꿔 쓰게 하면서
   //   `JSON.stringify(undefined)`(= undefined) · null 이 **0바이트 파일로 원본을 대신**했고 객체는 '[object Object]' 가 됐다(재현 — 그 전에는
   //   fs.writeSync 가 ERR_INVALID_ARG_TYPE 로 던져 원본이 남았다). 임시 파일을 만들기 전에 던진다 — 원본도 폴더도 건드리지 않는다.
@@ -74,6 +76,7 @@ export function atomicWriteFileSync(file, data, { mode = 0o600 } = {}) {
  * @returns {Promise<boolean>} 썼으면 true, stillWanted 가 거절해 그만뒀으면 false(오류는 던진다)
  */
 export async function atomicWriteFileAsync(file, data, { mode = 0o600, stillWanted = () => true, onTmp = null } = {}) {
+  refuseWorkerWrite(file);
   const okPart = (x) => typeof x === 'string' || ArrayBuffer.isView(x);
   if (!okPart(data) && !(Array.isArray(data) && data.every(okPart))) {
     const got = data === null ? 'null' : Array.isArray(data) ? 'array(문자열 · Buffer 가 아닌 조각)' : typeof data;
@@ -113,6 +116,7 @@ export async function atomicWriteFileAsync(file, data, { mode = 0o600, stillWant
  * @param {string} file  본 파일 경로(같은 디렉터리의 `.<이름>.atmp-<pid>-…` 를 본다)
  */
 export function sweepStaleAsyncTmp(file) {
+  if (inCollectWorker()) return 0;   // 남은 임시 파일은 포탈이 치운다(작업자는 지우지도 않는다)
   const dir = path.dirname(file);
   const pre = `.${path.basename(file)}${ASYNC_TMP_TAG}`;
   let n = 0;
@@ -242,6 +246,9 @@ export function corruptBackupPath(file, now = Date.now()) {
 
 const _preserveFailLogged = new Set();   // 옮기기 실패를 이미 콘솔에 남긴 파일(125회차 F5 — 파일마다 한 번)
 export function preserveCorrupt(file, reason = '') {
+  // 수집 작업자는 손상본을 옮기지 않는다(null = '옮기지 못함' — 원본은 그 자리에 남는다). 같은 파일을 포탈이 읽을 때 포탈이 보존한다.
+  //   작업자가 먼저 옮기면 포탈은 '파일 없음' 으로 읽어 빈 값으로 시작한다(보존 사실을 화면 · 콘솔이 말하지 못한다).
+  if (inCollectWorker()) return null;
   try {
     if (!fs.existsSync(file)) return null;
     const bak = corruptBackupPath(file);

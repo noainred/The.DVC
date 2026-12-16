@@ -310,6 +310,7 @@ test('A7 씨앗 파생 — 씨앗 + 재료(비밀 아님)로 한 대의 값을 �
   // 게이트 · 씨앗을 감사 · 로그에 싣지 않는다(소스)
   const src = stripComments(fs.readFileSync(path.join(SRC, 'routes/admin/pwrotate.js'), 'utf8'));
   assert.match(src, /adminRouter\.post\('\/pwrotate\/ledger\/rederive', \.\.\.gateOtp,/);
+  assert.match(src, /catch \(e\) \{ if \(e\?\.code !== 'PW_FPKEY_UNREADABLE'\) throw e;/, '대조 생략은 지문 열쇠를 못 열 때만');
   const seg = src.slice(src.indexOf("'/pwrotate/ledger/rederive'"), src.indexOf("'/pwrotate/ledger/offsite'"));
   assert.equal(/audit\([^;]*seed/.test(seg), false); assert.equal(/console\./.test(seg), false); assert.match(seg, /no-store/);
 });

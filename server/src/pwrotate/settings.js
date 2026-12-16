@@ -158,8 +158,9 @@ export function settingsDiff(before, next) {
       const bv = b?.[k]; const nv = n?.[k];
       if (JSON.stringify(bv) === JSON.stringify(nv)) continue;
       const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
-      if (deep && isObj(bv) && isObj(nv) && k !== 'tzByCorp') { walk(bv, nv, `${prefix}${k}.`, false); continue; }
-      out.push({ key: `${prefix}${k}`, before: show(bv).slice(0, 400), after: show(nv).slice(0, 400) });
+      // 법인별 시간대 지도는 **바뀐 법인만** 편다(재확인 C — 통째로 적으면 400자 절단으로 전 → 후가 같게 보였다)
+      if (deep && isObj(bv) && isObj(nv)) { walk(bv, nv, `${prefix}${k}.`, k === 'window'); continue; }   // window 안의 tzByCorp 만 한 단계 더 편다
+      out.push({ key: `${prefix}${k}`, before: bv === undefined ? '(없음)' : show(bv).slice(0, 400), after: nv === undefined ? '(없음)' : show(nv).slice(0, 400) });
     }
   };
   walk(before, next, '', true);

@@ -138,7 +138,7 @@ export default function PwSettings({ status }) {
             <div style={{ fontSize: 12.5, minWidth: 0 }}>
               <div className="muted" style={{ marginBottom: 4 }}>바뀌는 값 전부(약화가 아닌 칸도 함께 적용됩니다)</div>
               <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {pend.changes.map((c) => <li key={c.key} style={{ overflowWrap: 'anywhere' }}><b>{SETTING_LABEL[c.key] || c.key}</b>: {c.before} → {c.after}</li>)}
+                {pend.changes.map((c) => <li key={c.key} style={{ overflowWrap: 'anywhere' }}><b>{SETTING_LABEL[c.key] || (c.key.startsWith('window.tzByCorp.') ? `법인 시간대 · ${c.key.slice(16)}` : c.key)}</b>: {c.before} → {c.after}</li>)}
               </ul>
             </div>
           ) : null}

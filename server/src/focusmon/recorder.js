@@ -92,6 +92,7 @@ export function recorderStatus() { return { ...st, queue: store.pendingWrites(),
 
 /** 종료 직전(동기). */
 export function flushOnExit() {
+  // 여기서 쓴 1분 요약의 시간은 할 일로 적히지 못한 채 끝난다 — 다음 기동의 찾기(rollup.seedDirty — 지금 시간까지 처음부터)가 찾는다.
   try { store.closeAll(); return db.writeBlocksSync(store.drainWrites(100_000)); } catch { return 0; }
 }
 

@@ -133,7 +133,7 @@ test('1 같은 작전의 다음 회차 — 일부 계정만 바뀐 서버는 건
   st = await stateOf(op5.id);
   assert.equal(st['x:pa1'].state, 'pending', '재검증에서 거부된 서버는 다시 들어간다'); assert.equal(st['x:pa2'].state, 'skipped');
   await R.closeOp(op5.id, { cancel: true });
-  // 표지는 재검증이 통과하면 지워진다(값을 원장 값으로 되돌려 놓으면 통과)
+  // clearStale 단위 확인 — 실제 경로에서 표지를 지우는 것은 새 값 검증이다(pwrotateHunt3930 RV7). 옛 주석: (값을 원장 값으로 되돌려 놓으면 통과)
   assert.equal(await Lg.clearStale('x:pa1', 'root'), true); assert.equal(await Lg.clearStale('x:pa1', 'root'), false);
   const op6 = await mk('부분 작전', rows, { accounts: acc });
   assert.equal((await O.listOpTargets(op6.id)).every((t) => t.state === 'skipped'), true);

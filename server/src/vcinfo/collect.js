@@ -54,6 +54,20 @@ export function putFromEdge(vcId, info, agent) {
   }
   _byVc.set(vcId, { ...clamped, source: 'edge', agent: String(agent || '').slice(0, 64) || null, pushAt: now });
 }
+/**
+ * 수집 작업자가 읽은 값 — **이 포탈이 직접 읽은 것**(source 'local')으로 넣는다(collectWorker/vcenterDispatch.js). putFromEdge 를 쓰면 'edge' 표지가 붙어
+ * 화면이 엣지 push 신선도로 만료시킨다(routes/api/vcInfo.js). 작업자가 아직 아무 종류도 읽지 않았으면(null) 있던 값을 그대로 둔다(지우지 않는다 —
+ * 작업자가 다시 뜬 직후의 빈 캐시가 방금 본 알람 · 권한 목록을 지우지 않게. 접속처가 바뀌면 syncVcConfigCaches 가 지운다).
+ */
+export function putLocalFromWorker(vcId, info) {
+  if (!info || typeof info !== 'object' || Array.isArray(info)) return false;
+  const kinds = {};
+  for (const k of VCINFO_KIND_LIST) if (info[k] && typeof info[k] === 'object') kinds[k] = info[k];
+  if (!Object.keys(kinds).length) return false;
+  const prev = _byVc.get(vcId);
+  _byVc.set(vcId, { ...(prev && prev.source === 'local' ? prev : {}), ...kinds, source: 'local' });
+  return true;
+}
 /** 캐시에 있는 vCenter id(hostcfg/cache.js syncVcConfigCaches 가 등록부에 없는 것을 지운다). */
 export function vcInfoIds() { return [..._byVc.keys()]; }
 export function vcInfoStatus() {

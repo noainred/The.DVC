@@ -110,6 +110,7 @@ const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareo
 const ASIS = {
   '설정 — 사람이 고치는 값(되돌리는 것이 복원의 목적 · 본인 OTP 로만 바꾸는 값이 아니다)': [
     'secfeed-settings.json',   // v3.79 보안 자료 꾸러미 받기 설정(주기 · 주소 — 비밀 없음)
+    'collect-workers.json',   // 수집 작업자 설정(켜짐 · 작업자 수 · 고정 — 비밀 없음. 코어가 모자란 서버로 복원돼도 자동 수가 0 이면 띄우지 않고, 없는 vCenter 의 고정은 무시된다)
     'vm-nature-manual.json',   // v3.80 VM 성격 수동 지정(관리자가 정한 성격 · 사유 — 비밀 없음 · 되돌리는 것이 복원의 목적 · 결정 ④)
     'agent-assignments.json', 'alarm-mutes.json', 'alerts.json', 'attach-settings.json', 'backup-stale-alert.json', 'backup.json', 'bareos-bundle-source.json', 'bareos-digest.json',
     'bareos-health.json', 'bm-advisories.json', 'bm-assets.json', 'bm-capacity.json', 'bm-cases.json', 'bm-folders.json', 'bm-fw-baseline.json', 'bm-idle.json', 'bm-key-decisions.json', 'bm-perf-compare-sets.json', 'bm-perf-rules.json', 'bm-perf-slo.json',

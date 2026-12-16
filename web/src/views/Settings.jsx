@@ -29,6 +29,7 @@ const MetricsSettings = lazy(() => import('./MetricsSettings.jsx'));
 import StorageIntervals from './StorageIntervals.jsx'; // 스토리지 수집 주기(중앙→엣지 배포, v2.409)
 import PowerOffCheckSettings from './PowerOffCheckSettings.jsx'; // 전원 꺼짐 점검 주기(v2.484)
 const VmSeriesSettings = lazy(() => import('./VmSeriesSettings.jsx')); // VM 실시간 스파이크 수집(20초 표본 · vCenter별 DB, v2.510)
+const CollectWorkers = lazy(() => import('./CollectWorkers.jsx')); // 수집 작업자(설계 multi-process 1단계 — vCenter · VM 수집을 별도 프로세스로)
 const PerfMonitor = lazy(() => import('./PerfMonitor.jsx')); // 서버 성능 측정(요청 지연·루프 정체·hang 로그, v2.498)
 const LogAnalysis = lazy(() => import('./LogAnalysis.jsx')); // 로그 분석 — 로그에서 개선점 도출(v2.583)
 import HostAccessSettings from './HostAccessSettings.jsx'; // 호스트 접근 제어(SSH/웹/OS 방화벽, v2.485)
@@ -84,6 +85,10 @@ const SUB = [
   { k: 'backup', label: '포탈 백업', C: PortalBackup, group: 'backups', desc: '포탈 설정 파일(.json · .env — 키 · 토큰 값은 가림)을 묶어 백업합니다(수집 데이터 · DB · 비밀 키 파일은 제외) — 스케줄 · 보존 개수 · 저장 위치 · 복원.' },
   { k: 'nfs-mounts', label: 'NFS 마운트(백업 대상)', C: NfsMounts, group: 'backups', desc: '백업을 저장할 NFS 마운트를 등록하고 확인합니다.' },
   // --- 수집 주기·임계: 얼마나 자주 · 무엇을 · 어느 값부터 ---
+  // 2026-12-16(설계 docs/design/multi-process 1단계): vCenter · VM 수집을 포탈이 띄우는 작업자 프로세스로 넘긴다. 조회는 관리자 ∧ 전체 범위 · 변경은 설정 소유자(서버가 집행).
+  { k: 'collect-workers', label: '수집 작업자', C: CollectWorkers, group: 'collect', desc: 'vCenter · VM 수집을 별도 프로세스(작업자)로 넘겨 이 포탈은 받아서 보여 주는 일만 하게 합니다 — 켜고 끄기 · 작업자별 CPU · 메모리 · 담당 vCenter.',
+    // 이 판에서는 메뉴를 숨긴다(2026-12-16 사용자 결정 — 1단계 점검에서 찾은 결함을 고친 뒤 다음 판에서 연다 · 서버도 켜기를 거절한다: collectWorker/settings.js).
+    hidden: true, show: () => false },
   { k: 'metrics', label: '지표 수집', C: MetricsSettings, group: 'collect', desc: '성능 지표 샘플 주기와 보존 기간, VM 성능 추적 대상 vCenter 를 정하고 vCenter 별 DB 사용량을 봅니다.' },
   { k: 'storage-intervals', label: '스토리지 수집 주기', C: StorageIntervals, group: 'collect', desc: '스토리지 장비 수집 · 보내기 · 설정 받기 주기와 PowerScale SSH 명령 대기 시간(timeout)을 중앙에서 정해 엣지에 내려보냅니다.' },
   { k: 'power-off-check', label: '전원 꺼짐 점검', C: PowerOffCheckSettings, group: 'collect', desc: '몇 시간마다 전원 꺼진 VM 을 기록할지 정합니다 — Optimization › 전원 꺼짐 표의 꺼진 지 N일 이 이 기록을 씁니다.' },
@@ -162,7 +167,7 @@ const GROUPS = {
 };
 /** v2.913 기능 사용 현황이 설정 하위 키의 이름 · 메뉴 경로를 쓰도록 넘기는 목록(FeatureUsage 가 Settings 를 import 하면 순환이 된다). */
 function FeatureUsageEntry() { return <FeatureUsage settingsMeta={settingsMeta()} />; }
-function settingsMeta() { return SUB.map((s) => ({ k: s.k, label: s.label, groupLabel: GROUPS[s.group]?.label || '', superOnly: !!s.superOnly })); }
+function settingsMeta() { return SUB.filter((s) => !s.hidden).map((s) => ({ k: s.k, label: s.label, groupLabel: GROUPS[s.group]?.label || '', superOnly: !!s.superOnly })); }
 /** 이 사용자에게 보이는 하위 항목(v2.740 — superOnly 는 슈퍼 관리자에게만). 주소로 직접 들어오면 그 화면이 권한 안내를 그린다. */
 const visibleSubs = () => SUB.filter((s) => (!s.superOnly || isSuperAdminUser()) && (!s.show || s.show()));
 

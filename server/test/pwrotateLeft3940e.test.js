@@ -55,6 +55,11 @@ test('반증 3 · 11 — 승인 요청은 바뀌는 칸을 전부(전 → 후) �
   assert.deepEqual([ch.twoPerson.before, ch.twoPerson.after], ['true', 'false']);
   assert.deepEqual([ch.batchSize.before, ch.batchSize.after], [String(base.batchSize), '3']);
   assert.deepEqual(St.pendingSettings().changes, r.pending.changes);
+  // 재확인 C — 법인별 시간대는 바뀐 법인만 편다(법인 60곳 가운데 끝쪽 하나만 바꿔도 전 → 후가 다르게 보인다)
+  { const many = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`vc-corp-${String(i).padStart(2, '0')}`, 'Asia/Seoul']));
+    const b0 = St.normalizeSettings({ window: { enabled: true, tzByCorp: many } });
+    const d = St.settingsDiff(b0, St.normalizeSettings({ window: { tzByCorp: { ...many, 'vc-corp-59': 'Europe/Warsaw', 'vc-new': 'UTC' } } }, b0));
+    assert.deepEqual(d, [{ key: 'window.tzByCorp.vc-corp-59', before: 'Asia/Seoul', after: 'Europe/Warsaw' }, { key: 'window.tzByCorp.vc-new', before: '(없음)', after: 'UTC' }]); }
   // 다른 사람의 새 요청 — 거절(대기 요청은 그대로)
   assert.throws(() => St.proposeSettings({ revert: false }, { by: 'carol', approvers: 1 }), (e) => e.status === 409 && e.code === 'approval-pending');
   assert.equal(St.pendingSettings().digest, r.pending.digest);
@@ -80,6 +85,29 @@ test('반증 4 — 엣지 등록부 갱신은 SSH 포트까지 대조한다(같�
   assert.equal(out.updated, 0, '포트를 모르는 SSH 대상은 고르지 않는다'); assert.equal(pwOf(), before);
   out = await run(2202);
   assert.equal(out.updated, 1, '같은 주소 · 같은 포트면 갱신'); assert.notEqual(pwOf(), before);
+  // 재확인 A — WinRM 대상은 등록부의 Windows 항목만 고른다(같은 주소의 Linux 항목을 덮지 않는다)
+  const mid = pwOf();
+  out = await C.syncEdgeStored({ mode: 'change', enabled: true,
+    targets: [{ key: 'bm:central-W', host: '10.0.0.1', port: 5986, family: 'windows', vcenterId: 'vc1', channel: 'winrm' }],
+    results: [{ key: 'bm:central-W', state: 'changed', accounts: [{ account: 'root', state: 'changed' }] }],
+    secrets: { 'bm:central-W': { plan: { root: 'W-new-password' } } } });
+  assert.equal(out.updated, 0); assert.equal(pwOf(), mid);
+});
+
+test('재확인 A — 엣지 iDRAC 등록부는 주소에 실린 포트까지 대조한다(NAT 로 포트만 다른 iDRAC)', async () => {
+  const I = await import('../src/idrac/registry.js');
+  const add = I.addServer({ id: 'idrac-b', name: 'idrac-B', host: 'https://10.0.9.1:8444', username: 'root', password: 'B-idrac-own', hosts: [] });
+  const id = I.loadRegistry().find((x) => x.id === 'idrac-b')?.id;
+  assert.ok(id, `시험 등록부에 넣었다: ${JSON.stringify(add).slice(0, 200)}`);
+  assert.match(String(I.loadRegistry().find((x) => x.id === id).host), /8444/, '포트가 host 에 실려 저장된다');
+  const pw = () => I.loadRegistry().find((x) => x.id === id).password;
+  const before = pw();
+  let r = await C.syncStored({ key: 'idrac:central-9', host: 'https://10.0.9.1:8443' }, 'root', 'A-idrac-new', { match: 'host' });
+  assert.deepEqual(r.updated, []); assert.equal(pw(), before, '포트가 다른 iDRAC 은 건드리지 않는다');
+  r = await C.syncStored({ key: 'idrac:central-9', host: '10.0.9.1' }, 'root', 'A-idrac-new', { match: 'host' });
+  assert.deepEqual(r.updated, []); assert.equal(pw(), before, '포트 없음(443) ≠ 8444');
+  r = await C.syncStored({ key: 'idrac:central-9', host: '10.0.9.1:8444' }, 'root', 'A-idrac-new', { match: 'host' });
+  assert.deepEqual(r.updated, ['idrac']); assert.notEqual(pw(), before);
 });
 
 test('반증 6 — 줄 선 엣지 묶음: 멈추면 거두고(가져간 묶음은 그대로), 인출 직전에 조건을 다시 본다', async () => {
