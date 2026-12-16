@@ -24,6 +24,12 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 .b{font:inherit;font-weight:600;color:#e6edf6;background:#1a2236;border:1px solid #243049;border-radius:8px;padding:8px 14px;min-height:36px}
 .bp{background:#2563eb;border-color:#3b82f6;color:#fff}
 .d{color:#8b9bb4}.h2{margin:0 0 10px;font-size:15px;font-weight:700}
+.vq{display:flex;flex-direction:column;gap:6px;background:linear-gradient(180deg,rgba(59,130,246,.06),rgba(59,130,246,0));border:1px solid #243049;border-radius:12px;padding:10px 12px;min-width:0}
+.vq .r{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.ql{color:#8b9bb4;font-size:12px;white-space:nowrap;min-width:74px}
+.q{display:inline-flex;align-items:center;gap:6px;font:inherit;background:rgba(148,163,184,.08);border:1px solid #243049;color:#e6edf6;border-radius:999px;padding:6px 13px;font-size:13px;font-weight:600;white-space:nowrap}
+.q.on{background:rgba(59,130,246,.28);border-color:#3b82f6}.q.dn{opacity:.6}
+.q i{width:8px;height:8px;border-radius:50%;flex:none}.q b{font-weight:400;font-size:11px;color:#8b9bb4}
 </style>
 </helmet>
 <div style="max-width: 1440px; margin: 0 auto; box-sizing: border-box; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 16px">
@@ -56,19 +62,51 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <div><span class="d">재시도</span> 자동 없음 — 사람이 누를 때만</div>
 </div>
 
-<div class="p" style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; background: #111726; padding: 10px 12px">
-<span style="font-weight: 700">보기</span>
-<div style="display: flex; border: 1px solid #243049; border-radius: 8px; overflow: hidden">
-<button style="font: inherit; color: #aab8cf; background: #0f1626; border: 0; padding: 6px 14px; min-height: 36px">전체</button>
-<button style="font: inherit; font-weight: 700; color: #fff; background: #2563eb; border: 0; border-left: 1px solid #243049; padding: 6px 14px; min-height: 36px">법인별</button>
-<button style="font: inherit; color: #aab8cf; background: #0f1626; border: 0; border-left: 1px solid #243049; padding: 6px 14px; min-height: 36px">vCenter별</button>
+<div class="vq">
+<div class="r">
+<span class="ql">🏢 법인</span>
+<button class="q dn"><i style="background: #ef4444"></i>Ashburn 법인 <b>244</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Atlanta 법인 <b>120</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Bangkok 법인 <b>216</b></button>
+<button class="q"><i style="background: #22c55e"></i>Beijing 법인 <b>325</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Budapest 법인 <b>135</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Busan 법인 <b>243</b></button>
+<button class="q"><i style="background: #22c55e"></i>Chennai 법인 <b>352</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Chongqing 법인 <b>162</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Daejeon 법인 <b>271</b></button>
+<button class="q"><i style="background: #22c55e"></i>Dallas 법인 <b>379</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Dublin 법인 <b>189</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Frankfurt 법인 <b>388</b></button>
+<button class="q"><i style="background: #22c55e"></i>Gumi 법인 <b>298</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Hanoi 법인 <b>108</b></button>
+<button class="q"><i style="background: #f59e0b"></i>London 법인 <b>216</b></button>
+<button class="q"><i style="background: #22c55e"></i>Monterrey 법인 <b>176</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Mumbai 법인 <b>325</b></button>
+<button class="q"><i style="background: #f59e0b"></i>San Jose 법인 <b>135</b></button>
+<button class="q"><i style="background: #22c55e"></i>São Paulo 법인 <b>243</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Seoul 법인 <b>1,204</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Shanghai 법인 <b>352</b></button>
+<button class="q"><i style="background: #22c55e"></i>Shenzhen 법인 <b>162</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Singapore 법인 <b>271</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Sydney 법인 <b>379</b></button>
+<button class="q"><i style="background: #22c55e"></i>Tokyo 법인 <b>189</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Toronto 법인 <b>298</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Ulsan 법인 <b>108</b></button>
+<button class="q"><i style="background: #22c55e"></i>Warsaw 법인 <b>512</b></button>
 </div>
-<span class="c in">전체 28곳</span><span class="c of">한국 본사 1,204 · 98%</span><span class="c of">폴란드 512 · 91%</span><span class="c of">미국 동부 244 · 멈춤</span><span class="c of">독일 388 · 74%</span><span class="c of">… 24곳 더</span>
-<span class="d" style="font-size: 12px; flex: 1 1 260px; min-width: 0">묶음을 누르면 아래 숫자와 표가 그 법인 것만 남습니다. ‘vCenter별’ 은 같은 묶음을 vCenter 이름으로 보여 주고, 물리 서버는 ‘물리(vCenter 없음)’ 으로 따로 묶습니다.</span>
+<div class="r">
+<span class="ql">🖥 서버 종류</span>
+<button class="q">VM Linux <b>3,410</b></button>
+<button class="q">VM Windows <b>2,440</b></button>
+<button class="q">물리 Linux <b>1,180</b></button>
+<button class="q">물리 Windows <b>870</b></button>
+<button class="q">종류 모름 <b>100</b></button>
+<span style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto"><span class="ql" style="min-width: 0">칩 이름</span><span style="display: flex; border: 1px solid #243049; border-radius: 8px; overflow: hidden"><button style="font: inherit; font-weight: 700; color: #fff; background: #2563eb; border: 0; padding: 5px 11px">법인</button><button style="font: inherit; color: #aab8cf; background: #0f1626; border: 0; border-left: 1px solid #243049; padding: 5px 11px">vCenter</button></span><input aria-label="목록 필터" placeholder="법인 · 서버 찾기 (목록 필터)" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; width: 200px"></span>
+</div>
+<div class="d" style="font-size: 12px">기존 화면(스토리지 모니터링 · 베어메탈 사용률 등)과 같은 법인 선택 막대입니다 — 칩을 누르면 그 법인만 남고 여러 개를 함께 고를 수 있습니다. ‘칩 이름’ 을 vCenter 로 바꾸면 같은 칩이 vCenter 이름으로 나옵니다(법인 하나 = vCenter 하나). 점 색: 초록 = 끝남 · 주황 = 진행 중 · 빨강 = 멈춤.</div>
 </div>
 <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
 <span class="c in">전체 8,000</span><span class="c of">검증 실패 3</span><span class="c of">후보 불일치 41</span><span class="c of">닿지 못함 96</span><span class="c of">진행 중 24</span>
-<span class="d" style="margin-left: auto">종류 전체 · 서버명 · 주소 검색</span>
 </div>
 
 <div style="overflow-x: auto">
@@ -77,14 +115,14 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <th scope="col" style="width: 15%">서버</th><th scope="col" style="width: 9%">법인 · vCenter</th><th scope="col" style="width: 10%">종류 · 계정</th><th scope="col" style="width: 13%">변경 경로</th><th scope="col" style="width: 13%">맞은 기존 비밀번호</th><th scope="col" style="width: 9%">변경</th><th scope="col" style="width: 12%">검증(재로그인)</th><th scope="col" style="width: 7%">시각</th><th scope="col" style="width: 12%">비고</th>
 </tr></thead>
 <tbody>
-<tr><th scope="row">krsel-web-014<div class="d m">192.0.2.14</div></th><td>한국 본사</td><td>Linux VM · root</td><td>게스트 작업(VMware Tools)</td><td>후보 1 <span class="d">· 1번째 시도</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:12</td><td class="d">—</td></tr>
-<tr><th scope="row">plwaw-db-003<div class="d m">198.51.100.3</div></th><td>폴란드</td><td>Linux VM · root</td><td>게스트 작업(법인 엣지)</td><td>후보 3 <span class="d">· 2번째 시도</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:14</td><td class="d">원장에 없던 서버</td></tr>
-<tr><th scope="row">usnyc-ad-002<div class="d m">203.0.113.2</div></th><td>미국 동부</td><td>Windows VM · Administrator</td><td>게스트 작업(법인 엣지)</td><td>후보 2 <span class="d">· 1번째 시도(원장)</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:15</td><td class="d">—</td></tr>
-<tr><th scope="row">krsel-esx-021<div class="d m">192.0.2.121</div></th><td>한국 본사</td><td>ESXi · root</td><td>vCenter API</td><td><span class="d">필요 없음(vCenter 권한)</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:16</td><td class="d">—</td></tr>
-<tr><th scope="row">krsel-idrac-077<div class="d m">192.0.2.177</div></th><td>한국 본사</td><td>iDRAC · root</td><td>Redfish</td><td>후보 1 <span class="d">· 1번째 시도</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ba">실패</span></td><td class="m">09:18</td><td>새 비밀번호 로그인 거부 — 이전 값 · 새 값 둘 다 원장에 보존</td></tr>
-<tr><th scope="row">dewob-app-031<div class="d m">198.51.100.31</div></th><td>독일</td><td>Linux VM · root</td><td>SSH(법인 엣지)</td><td><span class="c wa">불일치</span> <span class="d">3회 시도 뒤 멈춤</span></td><td><span class="c of">미변경</span></td><td class="d">—</td><td class="m">09:19</td><td>남은 후보 2개 — 다음 회차에 시도</td></tr>
-<tr><th scope="row">mxmex-bak-001<div class="d m">203.0.113.71</div></th><td>멕시코</td><td>Linux 물리 · root</td><td>SSH(법인 엣지)</td><td class="d">시도 안 함</td><td><span class="c of">미변경</span></td><td class="d">—</td><td class="m">09:20</td><td>닿지 못함 — 22번 포트 응답 없음(비밀번호 문제 아님)</td></tr>
-<tr><th scope="row">krsel-was-102<div class="d m">192.0.2.202</div></th><td>한국 본사</td><td>Linux VM · root</td><td>게스트 작업(VMware Tools)</td><td>후보 1 <span class="d">· 1번째 시도</span></td><td><span class="c in">변경 중</span></td><td class="d">—</td><td class="m">09:21</td><td class="d">새 값은 변경 전에 원장에 먼저 기록됨</td></tr>
+<tr><th scope="row">krsel-web-014<div class="d m">192.0.2.14</div></th><td>Seoul</td><td>Linux VM · root</td><td>게스트 작업(VMware Tools)</td><td>후보 1 <span class="d">· 1번째 시도</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:12</td><td class="d">—</td></tr>
+<tr><th scope="row">plwaw-db-003<div class="d m">198.51.100.3</div></th><td>Warsaw</td><td>Linux VM · root</td><td>게스트 작업(법인 엣지)</td><td>후보 3 <span class="d">· 2번째 시도</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:14</td><td class="d">원장에 없던 서버</td></tr>
+<tr><th scope="row">usnyc-ad-002<div class="d m">203.0.113.2</div></th><td>Ashburn</td><td>Windows VM · Administrator</td><td>게스트 작업(법인 엣지)</td><td>후보 2 <span class="d">· 1번째 시도(원장)</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:15</td><td class="d">—</td></tr>
+<tr><th scope="row">krsel-esx-021<div class="d m">192.0.2.121</div></th><td>Seoul</td><td>ESXi · root</td><td>vCenter API</td><td><span class="d">필요 없음(vCenter 권한)</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ok">확인됨</span></td><td class="m">09:16</td><td class="d">—</td></tr>
+<tr><th scope="row">krsel-idrac-077<div class="d m">192.0.2.177</div></th><td>Seoul</td><td>iDRAC · root</td><td>Redfish</td><td>후보 1 <span class="d">· 1번째 시도</span></td><td><span class="c ok">변경됨</span></td><td><span class="c ba">실패</span></td><td class="m">09:18</td><td>새 비밀번호 로그인 거부 — 이전 값 · 새 값 둘 다 원장에 보존</td></tr>
+<tr><th scope="row">dewob-app-031<div class="d m">198.51.100.31</div></th><td>Frankfurt</td><td>Linux VM · root</td><td>SSH(법인 엣지)</td><td><span class="c wa">불일치</span> <span class="d">3회 시도 뒤 멈춤</span></td><td><span class="c of">미변경</span></td><td class="d">—</td><td class="m">09:19</td><td>남은 후보 2개 — 다음 회차에 시도</td></tr>
+<tr><th scope="row">mxmex-bak-001<div class="d m">203.0.113.71</div></th><td>Monterrey</td><td>Linux 물리 · root</td><td>SSH(법인 엣지)</td><td class="d">시도 안 함</td><td><span class="c of">미변경</span></td><td class="d">—</td><td class="m">09:20</td><td>닿지 못함 — 22번 포트 응답 없음(비밀번호 문제 아님)</td></tr>
+<tr><th scope="row">krsel-was-102<div class="d m">192.0.2.202</div></th><td>Seoul</td><td>Linux VM · root</td><td>게스트 작업(VMware Tools)</td><td>후보 1 <span class="d">· 1번째 시도</span></td><td><span class="c in">변경 중</span></td><td class="d">—</td><td class="m">09:21</td><td class="d">새 값은 변경 전에 원장에 먼저 기록됨</td></tr>
 </tbody>
 </table>
 </div>

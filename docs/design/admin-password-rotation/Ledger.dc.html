@@ -24,6 +24,12 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 .b{font:inherit;font-weight:600;color:#e6edf6;background:#1a2236;border:1px solid #243049;border-radius:8px;padding:8px 14px;min-height:36px}
 .bp{background:#2563eb;border-color:#3b82f6;color:#fff}
 .d{color:#8b9bb4}.h2{margin:0 0 10px;font-size:15px;font-weight:700}
+.vq{display:flex;flex-direction:column;gap:6px;background:linear-gradient(180deg,rgba(59,130,246,.06),rgba(59,130,246,0));border:1px solid #243049;border-radius:12px;padding:10px 12px;min-width:0}
+.vq .r{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.ql{color:#8b9bb4;font-size:12px;white-space:nowrap;min-width:74px}
+.q{display:inline-flex;align-items:center;gap:6px;font:inherit;background:rgba(148,163,184,.08);border:1px solid #243049;color:#e6edf6;border-radius:999px;padding:6px 13px;font-size:13px;font-weight:600;white-space:nowrap}
+.q.on{background:rgba(59,130,246,.28);border-color:#3b82f6}.q.dn{opacity:.6}
+.q i{width:8px;height:8px;border-radius:50%;flex:none}.q b{font-weight:400;font-size:11px;color:#8b9bb4}
 </style>
 </helmet>
 <div style="max-width: 1440px; margin: 0 auto; box-sizing: border-box; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 16px">
@@ -40,33 +46,66 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <div><span class="d">보기</span> 한 대씩 · 본인 OTP · 60초 뒤 다시 가림 · 본 사람과 시각이 감사 로그에 남음</div>
 <div><span class="d">보관</span> 이전 값은 직전 2회차까지</div>
 </div>
-<div class="p" style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; background: #111726; padding: 10px 12px">
-<span style="font-weight: 700">보기</span>
-<div style="display: flex; border: 1px solid #243049; border-radius: 8px; overflow: hidden">
-<button style="font: inherit; color: #aab8cf; background: #0f1626; border: 0; padding: 6px 14px; min-height: 36px">전체</button>
-<button style="font: inherit; font-weight: 700; color: #fff; background: #2563eb; border: 0; border-left: 1px solid #243049; padding: 6px 14px; min-height: 36px">법인별</button>
-<button style="font: inherit; color: #aab8cf; background: #0f1626; border: 0; border-left: 1px solid #243049; padding: 6px 14px; min-height: 36px">vCenter별</button>
+<div class="vq">
+<div class="r">
+<span class="ql">🏢 법인</span>
+<button class="q"><i style="background: #22c55e"></i>Ashburn 법인 <b>244</b></button>
+<button class="q"><i style="background: #22c55e"></i>Atlanta 법인 <b>120</b></button>
+<button class="q"><i style="background: #22c55e"></i>Bangkok 법인 <b>216</b></button>
+<button class="q"><i style="background: #22c55e"></i>Beijing 법인 <b>325</b></button>
+<button class="q"><i style="background: #22c55e"></i>Budapest 법인 <b>135</b></button>
+<button class="q"><i style="background: #22c55e"></i>Busan 법인 <b>243</b></button>
+<button class="q"><i style="background: #22c55e"></i>Chennai 법인 <b>352</b></button>
+<button class="q"><i style="background: #22c55e"></i>Chongqing 법인 <b>162</b></button>
+<button class="q"><i style="background: #22c55e"></i>Daejeon 법인 <b>271</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Dallas 법인 <b>379</b></button>
+<button class="q"><i style="background: #22c55e"></i>Dublin 법인 <b>189</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Frankfurt 법인 <b>388</b></button>
+<button class="q"><i style="background: #22c55e"></i>Gumi 법인 <b>298</b></button>
+<button class="q"><i style="background: #22c55e"></i>Hanoi 법인 <b>108</b></button>
+<button class="q"><i style="background: #22c55e"></i>London 법인 <b>216</b></button>
+<button class="q"><i style="background: #22c55e"></i>Monterrey 법인 <b>176</b></button>
+<button class="q"><i style="background: #22c55e"></i>Mumbai 법인 <b>325</b></button>
+<button class="q"><i style="background: #22c55e"></i>San Jose 법인 <b>135</b></button>
+<button class="q"><i style="background: #22c55e"></i>São Paulo 법인 <b>243</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Seoul 법인 <b>1,204</b></button>
+<button class="q"><i style="background: #22c55e"></i>Shanghai 법인 <b>352</b></button>
+<button class="q"><i style="background: #22c55e"></i>Shenzhen 법인 <b>162</b></button>
+<button class="q"><i style="background: #22c55e"></i>Singapore 법인 <b>271</b></button>
+<button class="q"><i style="background: #22c55e"></i>Sydney 법인 <b>379</b></button>
+<button class="q"><i style="background: #22c55e"></i>Tokyo 법인 <b>189</b></button>
+<button class="q"><i style="background: #22c55e"></i>Toronto 법인 <b>298</b></button>
+<button class="q"><i style="background: #22c55e"></i>Ulsan 법인 <b>108</b></button>
+<button class="q"><i style="background: #22c55e"></i>Warsaw 법인 <b>512</b></button>
 </div>
-<span class="c in">전체 28곳</span><span class="c of">한국 본사 1,204</span><span class="c of">폴란드 512</span><span class="c of">미국 동부 244</span><span class="c of">독일 388</span><span class="c of">… 24곳 더</span>
-<span class="d" style="font-size: 12px; flex: 1 1 260px; min-width: 0">묶음을 누르면 아래 숫자와 표가 그 법인 것만 남습니다. ‘vCenter별’ 은 같은 묶음을 vCenter 이름으로 보여 주고, 물리 서버는 ‘물리(vCenter 없음)’ 으로 따로 묶습니다.</span>
+<div class="r">
+<span class="ql">🖥 서버 종류</span>
+<button class="q">VM Linux <b>3,410</b></button>
+<button class="q">VM Windows <b>2,440</b></button>
+<button class="q">물리 Linux <b>1,180</b></button>
+<button class="q">물리 Windows <b>870</b></button>
+<button class="q">종류 모름 <b>100</b></button>
+<span style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto"><span class="ql" style="min-width: 0">칩 이름</span><span style="display: flex; border: 1px solid #243049; border-radius: 8px; overflow: hidden"><button style="font: inherit; font-weight: 700; color: #fff; background: #2563eb; border: 0; padding: 5px 11px">법인</button><button style="font: inherit; color: #aab8cf; background: #0f1626; border: 0; border-left: 1px solid #243049; padding: 5px 11px">vCenter</button></span><input aria-label="목록 필터" placeholder="법인 · 서버 찾기 (목록 필터)" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; width: 200px"></span>
+</div>
+<div class="d" style="font-size: 12px">기존 화면(스토리지 모니터링 · 베어메탈 사용률 등)과 같은 법인 선택 막대입니다 — 칩을 누르면 그 법인만 남고 여러 개를 함께 고를 수 있습니다. ‘칩 이름’ 을 vCenter 로 바꾸면 같은 칩이 vCenter 이름으로 나옵니다(법인 하나 = vCenter 하나). 점 색: 주황 = ‘확인 필요’ 가 남은 법인.</div>
 </div>
 <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
 <div style="flex: 999 1 640px; min-width: 0; overflow-x: auto">
 <table class="t" style="min-width: 860px">
 <thead><tr><th scope="col" style="width: 20%">서버 · 계정</th><th scope="col" style="width: 11%">법인</th><th scope="col" style="width: 15%">이전 비밀번호</th><th scope="col" style="width: 15%">현재 비밀번호</th><th scope="col" style="width: 12%">변경 여부</th><th scope="col" style="width: 15%">마지막 검증</th><th scope="col" style="width: 12%">회차</th></tr></thead>
 <tbody>
-<tr><th scope="row">krsel-web-014 <span class="d">root</span></th><td>한국 본사</td><td class="m">•••••••• <a href="#v">보기</a></td><td class="m">•••••••• <a href="#v">보기</a></td><td><span class="c ok">변경됨</span></td><td>12-15 09:12 <span class="c ok">확인</span></td><td>2026-12 긴급</td></tr>
-<tr style="background: #18233b"><th scope="row" style="background: #18233b">plwaw-db-003 <span class="d">root</span></th><td style="background: #18233b">폴란드</td><td class="m" style="background: #18233b">•••••••• <a href="#v">보기</a></td><td class="m" style="background: #18233b">•••••••• <a href="#v">보기</a></td><td style="background: #18233b"><span class="c ok">변경됨</span></td><td style="background: #18233b">12-15 09:14 <span class="c ok">확인</span></td><td style="background: #18233b">2026-12 긴급</td></tr>
-<tr><th scope="row">krsel-idrac-077 <span class="d">root</span></th><td>한국 본사</td><td class="m">•••••••• <a href="#v">보기</a></td><td class="m">•••••••• <a href="#v">보기</a></td><td><span class="c ba">확인 필요</span></td><td>12-15 09:18 <span class="c ba">거부</span></td><td>2026-12 긴급</td></tr>
-<tr><th scope="row">dewob-app-031 <span class="d">root</span></th><td>독일</td><td class="d">—</td><td class="d">모름 <span style="font-size: 12px">(후보 불일치)</span></td><td><span class="c wa">미변경</span></td><td class="d">—</td><td>2026-12 긴급</td></tr>
-<tr><th scope="row">mxmex-bak-001 <span class="d">root</span></th><td>멕시코</td><td class="d">—</td><td class="m">•••••••• <a href="#v">보기</a></td><td><span class="c of">미변경</span></td><td>09-02 14:40 <span class="c of">오래됨</span></td><td>2026-09 정기</td></tr>
-<tr><th scope="row">usnyc-ad-002 <span class="d">Administrator</span></th><td>미국 동부</td><td class="m">•••••••• <a href="#v">보기</a></td><td class="m">•••••••• <a href="#v">보기</a></td><td><span class="c ok">변경됨</span></td><td>12-15 09:15 <span class="c ok">확인</span></td><td>2026-12 긴급</td></tr>
+<tr><th scope="row">krsel-web-014 <span class="d">root</span></th><td>Seoul</td><td class="m">•••••••• <a href="#v">보기</a></td><td class="m">•••••••• <a href="#v">보기</a></td><td><span class="c ok">변경됨</span></td><td>12-15 09:12 <span class="c ok">확인</span></td><td>2026-12 긴급</td></tr>
+<tr style="background: #18233b"><th scope="row" style="background: #18233b">plwaw-db-003 <span class="d">root</span></th><td style="background: #18233b">Warsaw</td><td class="m" style="background: #18233b">•••••••• <a href="#v">보기</a></td><td class="m" style="background: #18233b">•••••••• <a href="#v">보기</a></td><td style="background: #18233b"><span class="c ok">변경됨</span></td><td style="background: #18233b">12-15 09:14 <span class="c ok">확인</span></td><td style="background: #18233b">2026-12 긴급</td></tr>
+<tr><th scope="row">krsel-idrac-077 <span class="d">root</span></th><td>Seoul</td><td class="m">•••••••• <a href="#v">보기</a></td><td class="m">•••••••• <a href="#v">보기</a></td><td><span class="c ba">확인 필요</span></td><td>12-15 09:18 <span class="c ba">거부</span></td><td>2026-12 긴급</td></tr>
+<tr><th scope="row">dewob-app-031 <span class="d">root</span></th><td>Frankfurt</td><td class="d">—</td><td class="d">모름 <span style="font-size: 12px">(후보 불일치)</span></td><td><span class="c wa">미변경</span></td><td class="d">—</td><td>2026-12 긴급</td></tr>
+<tr><th scope="row">mxmex-bak-001 <span class="d">root</span></th><td>Monterrey</td><td class="d">—</td><td class="m">•••••••• <a href="#v">보기</a></td><td><span class="c of">미변경</span></td><td>09-02 14:40 <span class="c of">오래됨</span></td><td>2026-09 정기</td></tr>
+<tr><th scope="row">usnyc-ad-002 <span class="d">Administrator</span></th><td>Ashburn</td><td class="m">•••••••• <a href="#v">보기</a></td><td class="m">•••••••• <a href="#v">보기</a></td><td><span class="c ok">변경됨</span></td><td>12-15 09:15 <span class="c ok">확인</span></td><td>2026-12 긴급</td></tr>
 </tbody>
 </table>
 </div>
 <div class="p" style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 10px">
 <h2 class="h2" style="margin: 0">plwaw-db-003 · root</h2>
-<div class="d">폴란드 · Linux VM · 198.51.100.3</div>
+<div class="d">Warsaw 법인 · Linux VM · 198.51.100.3</div>
 <div style="border: 1px solid #243049; border-radius: 10px; padding: 12px; background: #0f1626">
 <div class="d" style="font-size: 12px">현재 비밀번호 — OTP 확인됨 · 52초 뒤 가림</div>
 <div class="m" style="font-size: 16px; margin-top: 4px; word-break: break-all">[현재 값이 여기에 보임]</div>
@@ -80,7 +119,7 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <div style="display: flex; flex-direction: column; gap: 6px">
 <div><span class="m d">12-15 09:20</span> admin 이 현재 값을 봄</div>
 <div><span class="m d">12-15 09:14</span> 새 비밀번호로 재로그인 확인</div>
-<div><span class="m d">12-15 09:14</span> 변경 명령 성공(게스트 작업 · 폴란드 엣지)</div>
+<div><span class="m d">12-15 09:14</span> 변경 명령 성공(게스트 작업 · Warsaw 법인 엣지)</div>
 <div><span class="m d">12-15 09:13</span> 후보 3 으로 로그인됨(2번째 시도)</div>
 <div><span class="m d">12-15 09:13</span> 새 값 원장에 먼저 기록(변경 예정)</div>
 </div>

@@ -42,21 +42,21 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 <table class="t" style="min-width: 860px">
 <thead><tr><th scope="col" style="width: 20%">법인 · vCenter</th><th scope="col" style="width: 18%">AD 도메인</th><th scope="col" style="width: 14%">읽는 곳</th><th scope="col" style="width: 13%">연결</th><th scope="col" style="width: 10%">컴퓨터 수</th><th scope="col" style="width: 11%">서버와 대조됨</th><th scope="col" style="width: 14%">마지막 읽음</th></tr></thead>
 <tbody>
-<tr><th scope="row" style="background: #18233b">한국 본사<div class="d m" style="font-weight: 400">vc-krsel-01</div></th><td style="background: #18233b" class="m">kr.corp.example</td><td style="background: #18233b">한국 본사 엣지</td><td style="background: #18233b"><span class="c ok">정상</span> <span class="d">LDAPS</span></td><td style="background: #18233b" class="m">1,988</td><td style="background: #18233b" class="m">1,402</td><td style="background: #18233b">12-16 08:30</td></tr>
-<tr><th scope="row">폴란드<div class="d m" style="font-weight: 400">vc-plwaw-01</div></th><td class="m">pl.corp.example</td><td>폴란드 엣지</td><td><span class="c ok">정상</span> <span class="d">LDAPS</span></td><td class="m">640</td><td class="m">455</td><td>12-16 08:31</td></tr>
-<tr><th scope="row">미국 동부<div class="d m" style="font-weight: 400">vc-usnyc-01</div></th><td class="m">us.corp.example</td><td>미국 동부 엣지</td><td><span class="c ba">인증 거부</span></td><td class="m">—</td><td class="m">—</td><td>12-14 02:00 <span class="c of">오래됨</span></td></tr>
-<tr><th scope="row">독일<div class="d m" style="font-weight: 400">vc-dewob-01</div></th><td class="m">de.corp.example</td><td>독일 엣지</td><td><span class="c ok">정상</span> <span class="d">LDAPS</span></td><td class="m">512</td><td class="m">331</td><td>12-16 08:31</td></tr>
-<tr><th scope="row">멕시코<div class="d m" style="font-weight: 400">vc-mxmex-01</div></th><td class="m">—</td><td>—</td><td><span class="c of">미설정</span></td><td class="m">—</td><td class="m">—</td><td>—</td></tr>
+<tr><th scope="row" style="background: #18233b">Seoul 법인<div class="d m" style="font-weight: 400">vc-krsel-01</div></th><td style="background: #18233b" class="m">kr.corp.example</td><td style="background: #18233b">Seoul 법인 엣지</td><td style="background: #18233b"><span class="c ok">정상</span> <span class="d">LDAPS</span></td><td style="background: #18233b" class="m">1,988</td><td style="background: #18233b" class="m">1,402</td><td style="background: #18233b">12-16 08:30</td></tr>
+<tr><th scope="row">Warsaw 법인<div class="d m" style="font-weight: 400">vc-plwaw-01</div></th><td class="m">pl.corp.example</td><td>Warsaw 법인 엣지</td><td><span class="c ok">정상</span> <span class="d">LDAPS</span></td><td class="m">640</td><td class="m">455</td><td>12-16 08:31</td></tr>
+<tr><th scope="row">Ashburn 법인<div class="d m" style="font-weight: 400">vc-usnyc-01</div></th><td class="m">us.corp.example</td><td>Ashburn 법인 엣지</td><td><span class="c ba">인증 거부</span></td><td class="m">—</td><td class="m">—</td><td>12-14 02:00 <span class="c of">오래됨</span></td></tr>
+<tr><th scope="row">Frankfurt 법인<div class="d m" style="font-weight: 400">vc-dewob-01</div></th><td class="m">de.corp.example</td><td>Frankfurt 법인 엣지</td><td><span class="c ok">정상</span> <span class="d">LDAPS</span></td><td class="m">512</td><td class="m">331</td><td>12-16 08:31</td></tr>
+<tr><th scope="row">Monterrey 법인<div class="d m" style="font-weight: 400">vc-mxmex-01</div></th><td class="m">—</td><td>—</td><td><span class="c of">미설정</span></td><td class="m">—</td><td class="m">—</td><td>—</td></tr>
 </tbody>
 </table>
 </div>
 <div class="d" style="font-size: 12px">28곳 중 5곳 표시 · 연결됨 24 · 인증 거부 1 · 미설정 3. 법인마다 도메인이 다르므로 연결도 법인마다 하나씩입니다.</div>
 <div class="p" style="border-color: #78350f; background: #2a1e08">
 <div style="font-weight: 700; color: #fbbf24">목록을 못 읽은 법인은 ‘가입 안 됨’ 이 아니라 ‘모름’ 입니다</div>
-<div style="margin-top: 4px">‘가입 안 됨’ 은 그 법인의 도메인 목록을 끝까지 읽었고 거기에 이름이 없을 때만 붙입니다. 미국 동부(인증 거부)와 연결이 없는 법인 3곳의 서버는 전부 ‘모름’ 으로 셉니다. 인증이 거부된 도메인은 자동으로 다시 시도하지 않습니다(읽기 계정 잠김 방지).</div>
+<div style="margin-top: 4px">‘가입 안 됨’ 은 그 법인의 도메인 목록을 끝까지 읽었고 거기에 이름이 없을 때만 붙입니다. Ashburn 법인(인증 거부)와 연결이 없는 법인 3곳의 서버는 전부 ‘모름’ 으로 셉니다. 인증이 거부된 도메인은 자동으로 다시 시도하지 않습니다(읽기 계정 잠김 방지).</div>
 </div>
 
-<h2 class="h2" style="margin: 6px 0 0">대조 결과 — 한국 본사(kr.corp.example)</h2>
+<h2 class="h2" style="margin: 6px 0 0">대조 결과 — Seoul 법인(kr.corp.example)</h2>
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px">
 <div class="p"><div class="d" style="font-size: 12px">가입됨(확정)</div><div style="font-size: 22px; font-weight: 800; color: #4ade80">1,402</div><div class="d" style="font-size: 12px">전체 이름(FQDN) 일치</div></div>
 <div class="p"><div class="d" style="font-size: 12px">가입됨 · 오래 접속 없음</div><div style="font-size: 22px; font-weight: 800; color: #fbbf24">31</div><div class="d" style="font-size: 12px">AD 에 남은 옛 등록일 수 있음</div></div>
@@ -67,12 +67,12 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 </div>
 
 <div class="p" style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 10px">
-<h2 class="h2" style="margin: 0">한국 본사 · kr.corp.example 연결</h2>
+<h2 class="h2" style="margin: 0">Seoul 법인 · kr.corp.example 연결</h2>
 <label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">서버 주소</span><input value="ldaps://dc01.kr.corp.example:636" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
 <label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">검색 시작 위치</span><input value="DC=kr,DC=corp,DC=example" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
 <label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">읽기 전용 계정</span><input value="svc-portal-read@kr.corp.example" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
 <label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">비밀번호</span><input type="password" value="xxxxxxxxxxxx" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"></label>
-<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">읽는 곳</span><select aria-label="읽는 곳" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"><option>한국 본사 엣지</option><option>중앙(엣지 없는 법인만)</option></select></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="d" style="font-size: 12px">읽는 곳</span><select aria-label="읽는 곳" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; min-width: 0"><option>Seoul 법인 엣지</option><option>중앙(엣지 없는 법인만)</option></select></label>
 <label style="display: flex; gap: 8px; align-items: center; min-height: 28px"><input type="checkbox" checked>인증서 검증 <span class="d" style="font-size: 12px">(암호화 없는 연결로는 비밀번호를 보내지 않음)</span></label>
 <div class="d" style="font-size: 12px">로그인 설정(설정 › 인증)의 AD 주소를 가져올 수 있지만, 그쪽은 계정을 저장하지 않으므로 읽기 전용 계정은 여기서 새로 받습니다. 주소를 바꾸면 저장된 비밀번호는 버립니다.</div>
 <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button class="b">연결 시험(1회)</button><button class="b bp">저장(OTP)</button></div>
