@@ -68,12 +68,15 @@ edge_note() {
 status() {
   echo "== 유닛"; systemctl is-enabled "$UNIT" 2>/dev/null || true; systemctl is-active "$UNIT" 2>/dev/null || true
   local p; p="$(envget PORT "$COL_DIR/portal.env")"; p="${p:-$PORT}"
-  # v3.91.1(반증 2회차): /api/health 는 로그인 뒤 경로라 살아 있어도 401 이었다 — 로그인 화면이 쓰는 인증 전 경로의 HTTP 상태만 본다(중앙 화면의 판정과 같은 경로).
-  #   응답 본문을 파이프로 자르지 않는다 — curl 실패(7 · 28)나 SIGPIPE(141)가 pipefail 로 스크립트를 끝내, 아래 '넘긴 vCenter' 와 엣지 안내가 안 나오던 자리다.
+  # v3.91.1(반증 2회차): /api/health 는 로그인 뒤 경로라 살아 있어도 401 이었다 — 로그인 화면이 쓰는 인증 전 경로로 본다.
+  #   판정은 중앙 화면(assign.js probeLocalCollector)과 같다(반증 3회차): 200 이고 포탈의 응답 모양("authEnabled")일 때만 응답함 — 그 포트의 다른 프로그램이 준 200 을 응답으로 치지 않는다.
+  #   응답을 파이프로 자르지 않는다 — curl 실패(7 · 28)나 SIGPIPE(141)가 pipefail 로 스크립트를 끝내, 아래 '넘긴 vCenter' 와 엣지 안내가 안 나오던 자리다.
   echo "== 응답(127.0.0.1:$p)"
   if command -v curl >/dev/null; then
-    local code; code="$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$p/api/auth/config" 2>/dev/null || true)"
-    if [[ "$code" == 200 ]]; then echo "응답함"; else echo "응답 없음(HTTP ${code:-000})"; fi
+    local out code; out="$(curl -s -m 3 -w '\n%{http_code}' "http://127.0.0.1:$p/api/auth/config" 2>/dev/null || true)"; code="${out##*$'\n'}"
+    if [[ "$code" == 200 && "$out" == *'"authEnabled":'* ]]; then echo "응답함"
+    elif [[ "$code" == 200 ]]; then echo "응답 없음(포탈의 응답이 아닙니다)"
+    else echo "응답 없음(HTTP ${code:-000})"; fi
   else echo "(curl 없음)"; fi
   echo "== 넘긴 vCenter"
   if [[ -f "$COL_DIR/vcenters.json" ]]; then grep -o '"id": *"[^"]*"' "$COL_DIR/vcenters.json" | sed 's/"id": *//' || true; else echo "(없음)"; fi

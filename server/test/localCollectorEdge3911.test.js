@@ -174,9 +174,11 @@ test('라우트 — 실제 PUT 핸들러가 엣지에서 409 와 사유를 내�
 test('생존 확인 — 인증 전 경로를 부르고, 포탈의 응답 모양일 때만 응답함(401 은 응답 없음)', async () => {
   assert.equal(lc.PROBE_PATH, '/api/auth/config');
   const seen = [];
-  const fake = (status, body) => async (url) => { seen.push(url); return { ok: status >= 200 && status < 300, status, json: async () => { if (body === undefined) throw new Error('not json'); return body; } }; };
+  const opts = [];
+  const fake = (status, body) => async (url, o) => { seen.push(url); opts.push(o); return { ok: status >= 200 && status < 300, status, json: async () => { if (body === undefined) throw new Error('not json'); return body; } }; };
   assert.deepEqual(await lc.probeLocalCollector(4100, { fetchImpl: fake(200, { authEnabled: true }) }), { ok: true });
   assert.deepEqual(seen, ['http://127.0.0.1:4100/api/auth/config']);
+  assert.ok(opts[0]?.signal instanceof AbortSignal, '시한(2초)을 건다 — 응답하지 않는 포트가 화면 조회를 붙잡지 않게');
   assert.deepEqual(await lc.probeLocalCollector(4100, { fetchImpl: fake(401, { error: 'unauthorized' }) }), { ok: false, reason: 'HTTP 401' });
   assert.deepEqual(await lc.probeLocalCollector(4100, { fetchImpl: fake(200, {}) }), { ok: false, reason: '포탈의 응답이 아닙니다' });
   assert.deepEqual(await lc.probeLocalCollector(4100, { fetchImpl: fake(200, undefined) }), { ok: false, reason: '포탈의 응답이 아닙니다' });
@@ -252,13 +254,17 @@ test('설치 스크립트 — status 는 인증 전 경로의 상태 코드로 �
   assert.match(edge.stdout, /응답 없음\(HTTP 000\)/);
   assert.match(edge.stdout, /== 넘긴 vCenter/);
   assert.match(edge.stdout, /이 서버는 법인 엣지입니다/);
-  const cen = runSh(pre('printf 200;'), [envFile('PORT=4000\n'), col]);
+  const cen = runSh(pre(`printf '{"authEnabled":true,"x":1}\\n200';`), [envFile('PORT=4000\n'), col]);
   assert.equal(cen.status, 0, cen.stderr);
   assert.match(cen.stdout, /\n응답함\n/);
   assert.match(cen.stdout, /== 넘긴 vCenter/);
   assert.ok(!cen.stdout.includes('법인 엣지'), '중앙에서는 엣지 안내가 없다');
-  const unauth = runSh(pre('printf 401;'), [envFile('PORT=4000\n'), col]);
+  const unauth = runSh(pre(`printf '{"error":"unauthorized"}\\n401';`), [envFile('PORT=4000\n'), col]);
   assert.match(unauth.stdout, /응답 없음\(HTTP 401\)/, '401 을 응답으로 찍지 않는다');
+  // 그 포트의 다른 프로그램이 준 200 은 응답이 아니다 — 중앙 화면(probeLocalCollector)과 같은 판정(반증 3회차).
+  const other = runSh(pre(`printf '<html>hi</html>\\n200';`), [envFile('PORT=4000\n'), col]);
+  assert.match(other.stdout, /응답 없음\(포탈의 응답이 아닙니다\)/);
+  assert.ok(!/\n응답함\n/.test(other.stdout));
   assert.match(block('status'), /\/api\/auth\/config/, '중앙 화면의 판정과 같은 인증 전 경로');
   assert.ok(!/\| head/.test(block('status')), '응답을 파이프로 자르지 않는다(SIGPIPE · pipefail)');
 });
@@ -318,13 +324,14 @@ const fullRun = (envText, extra = []) => {
   fs.writeFileSync(path.join(bin, 'systemctl'), `#!/bin/sh\necho "$*" >> '${log}'\nexit 0\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   const pk = path.join(box, 'pkg'); fs.mkdirSync(pk);
+  const tmpd = path.join(box, 'tmp'); fs.mkdirSync(tmpd);            // 스크립트의 mktemp 가 여기에 만든다 — 끝난 뒤 남은 것을 본다
   fs.writeFileSync(path.join(pk, 'local-collector.sh'), SH.replaceAll('/etc/systemd/system', sysd), { mode: 0o755 });
   fs.copyFileSync(path.join(REPO, 'packaging/offline/vmware-portal-collector.service'), path.join(pk, 'vmware-portal-collector.service'));
   const r = spawnSync('bash', [path.join(pk, 'local-collector.sh'), 'enable', '--config-dir', cfg, '--prefix', prefix, '--user', 'root', ...extra],
-    { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: tmpd } });
   const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
   return { r, central: read(path.join(cfg, 'portal.env')), col: read(path.join(`${cfg}-collector`, 'portal.env')), colDir: fs.existsSync(`${cfg}-collector`),
-    unit: read(path.join(sysd, 'vmware-portal-collector.service')), calls: (read(log) || '').trim().split('\n').filter(Boolean) };
+    unit: read(path.join(sysd, 'vmware-portal-collector.service')), tmpLeft: fs.readdirSync(tmpd), calls: (read(log) || '').trim().split('\n').filter(Boolean) };
 };
 const ROOT_ONLY = { skip: IS_ROOT ? false : 'root 가 아니면 건너뛴다(스크립트가 root 를 요구한다 — CI 는 건너뛰고, 릴리스 전 검증은 root 로 돈다)' };
 
@@ -332,6 +339,7 @@ test('enable 통째 실행 — 중앙: portal.env 에 PORT 뿐이어도 끝까�
   for (const envText of ['PORT=4000\n', '']) {
     const x = fullRun(envText);
     assert.equal(x.r.status, 0, x.r.stdout + x.r.stderr);
+    assert.deepEqual(x.tmpLeft, [], '토큰이 든 임시 파일을 남기지 않는다');
     const tok = /\nCENTRAL_TOKEN=([0-9a-f]{64})\n/.exec(x.central)?.[1];
     assert.ok(tok, '중앙 portal.env 에 CENTRAL_TOKEN 을 만들어 덧붙인다');
     assert.ok(x.central.startsWith(envText), '기존 줄은 그대로');
@@ -352,6 +360,22 @@ test('enable 통째 실행 — 중앙에 CENTRAL_TOKEN 이 이미 있으면 그 
   assert.ok(!x.calls.includes('restart vmware-portal'), '중앙을 재시작하지 않는다');
   assert.ok(x.col.split('\n').includes('EDGE_TOKEN=already-there-token-0123456789'));
   assert.ok(x.col.split('\n').includes('CENTRAL_URL=http://127.0.0.1:4321'));
+});
+
+test('enable 통째 실행 — 봉인 키 · 사설 CA 설정을 수집 프로세스로 옮기고, 중앙이 TLS 전용이면 메시지와 함께 거절한다', ROOT_ONLY, () => {
+  const x = fullRun('PORT=4000\nCENTRAL_TOKEN=tok-0123456789abcdef\nSECRETS_KEY=k-secret-123\nWAN_TLS_CA_FILE=/etc/pki/ca.pem\n');
+  assert.equal(x.r.status, 0, x.r.stdout + x.r.stderr);
+  // 봉인된 vCenter 자격증명을 수집 프로세스가 풀려면 같은 키가 있어야 한다(없으면 인증 실패로 수집이 멈춘다).
+  assert.ok(x.col.split('\n').includes('SECRETS_KEY=k-secret-123'));
+  assert.ok(x.col.split('\n').includes('WAN_TLS_CA_FILE=/etc/pki/ca.pem'));
+  assert.deepEqual(x.tmpLeft, []);
+  assert.ok(!(x.r.stdout + x.r.stderr).includes('k-secret-123'), '키를 화면에 찍지 않는다');
+  const tls = fullRun('PORT=4000\nTLS_CERT_FILE=/etc/pki/portal.crt\n');
+  assert.equal(tls.r.status, 1);
+  assert.match(tls.r.stderr, /TLS_HTTP_ALSO=true/);
+  assert.equal(tls.colDir, false);
+  assert.deepEqual(tls.calls, []);
+  assert.equal(fullRun('PORT=4000\nTLS_CERT_FILE=/etc/pki/portal.crt\nTLS_HTTP_ALSO=true\n').r.status, 0);
 });
 
 test('enable 통째 실행 — 엣지: 여러 꼴의 CENTRAL_URL 모두 거절하고 아무것도 만들지 않는다', ROOT_ONLY, () => {

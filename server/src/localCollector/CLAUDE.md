@@ -21,7 +21,7 @@
 - **단위 파일**: 수집 유닛은 `ReadWritePaths=@CONFIG_DIR@-collector` 하나(앱은 읽기만) · `CPUWeight=50`(다툴 때만 중앙이 먼저). 중앙 유닛은
   `-@CONFIG_DIR@-collector` 를 쓸 수 있어야 한다('-' — 없으면 무시). 두 유닛 모두 `install.sh vp_unit_render`(임시 파일 · rename · 링크 거부)로 쓴다 —
   자리표시는 렌더 함수가 채우는 것만(`@COLLECTOR_DIR@` 같은 새 자리표시를 만들지 말 것).
-- **중앙 서버 전용**(v3.91.1 — v3.91.0 결함 수정 · 회귀 `server/test/localCollectorEdge3911.test.js` · 웹 `perfCpuText.test.js` — 고른 변이 42/42 — 그중 13개는 반증 1 · 2회차가 찾은 '못 잡던 것'):
+- **중앙 서버 전용**(v3.91.1 — v3.91.0 결함 수정 · 회귀 `server/test/localCollectorEdge3911.test.js` · 웹 `perfCpuText.test.js` — 고른 변이 46/46 — 그중 17개는 반증 1 · 2 · 3회차가 찾은 '못 잡던 것'):
   위로 올리는 중앙이 있는 노드(법인 엣지 — `config.agent.centralUrl` · 스크립트는 portal.env 의 `CENTRAL_URL`)에서는 **새로 넘기지 못한다**. 넘긴 vCenter 는 스냅샷에서
   collectSource 'site' 가 되고 엣지의 중앙 전송(`agent/inventoryPush.js` · `guestDiskPush.js` · `invLivePush.js` · `fleetPush.js`)은 'site' 를 건너뛴다 — 중앙에서 그 vCenter 가
   조용히 오래됨이 된다(반증이 실제 흐름으로 재현 — POST 0건). 판정 · 거절은 `assign.js setLocalCollectorVcenters` 한 곳(아무것도 바꾸기 전에 409 · 섞인 요청도 통째로 거절).
@@ -41,4 +41,5 @@
   (머리 줄 '응답함' 만 · 수집 수는 이 포탈이 받은 것). 시험은 실제 로그인 전 라우터에 대고 본다. 인증 전 경로를 고르는 이유로 `/api/health` 를 인증 없이 여는 쪽으로 바꾸지 말 것.
 - **남은 것(정직 기록 — 이 기능은 다음 단계의 내장 수집 작업자로 대체한다 · `docs/design/multi-process/`)**: 실제 중앙 ↔ 수집 프로세스 사이의 인벤토리 push 수락을 운영 구성(인증 켜짐 ·
   실제 vCenter)에서 끝까지 확인하지 못했다 · 수집 프로세스는 포탈 전체를 한 벌 더 띄우는 것이라 자기 설정 폴더에 `initial-admin-password.txt` 를 만들고 127.0.0.1 에 전체 포탈을 연다(보안 검토 안 함) ·
-  실 systemd 의 EnvironmentFile 해석(`KEY = 값` · CRLF)은 추정이다 · 엣지 판정 함수가 이 저장소에 12벌이다(`isEdgeNode` 류 — 하나로 모으는 것은 별건).
+  실 systemd 의 EnvironmentFile 해석(`KEY = 값` · CRLF)은 추정이다 · 생존 확인은 '포탈의 응답 모양' 만 본다(수집 portal.env 의 PORT 를 손으로 중앙 포트로 바꾸면 거짓 '응답함' ·
+  요청 제한 429 · 그 경로의 500 은 '응답 없음') · 수집 파일이 손상일 때 엣지 안내는 '넘긴 목록에 없는' 이라고 말한다(바로 아래에 손상 사유가 따로 보인다) · 엣지 판정 함수가 이 저장소에 12벌이다(`isEdgeNode` 류 — 하나로 모으는 것은 별건).
