@@ -80,7 +80,8 @@ export default function LocalCollectorCard() {
         <div className="flex gap wrap" style={{ alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
           <button className="login-btn" disabled={busy !== '' || !dirty} onClick={save}>{busy === 'save' ? '저장 중…' : '저장'}</button>
           {dirty && <span className="muted" style={{ fontSize: 12 }}>넘길 것 {diff.added.length}개 · 되돌릴 것 {diff.removed.length}개 — 저장 전</span>}
-          {rows.some((v) => v.collectMode === 'site' && !v.assigned) && <span className="muted" style={{ fontSize: 12 }}>다른 엣지가 맡은 vCenter 를 고르면 그 엣지 대신 이 서버가 수집합니다(그 엣지에서 등록을 지우세요 — 두 곳이 같은 vCenter 를 보내면 공유 토큰이면 서로 덮어쓰고, 개별 토큰이면 나중 쪽이 거부됩니다).</span>}
+          {/* v3.91.1: 엣지에서는 새로 고를 수 없으므로(잠김) 이 안내를 내지 않는다 — 그 vCenter 는 위 주황 안내가 이름과 함께 말한다 */}
+          {!d.edge && rows.some((v) => v.collectMode === 'site' && !v.assigned) && <span className="muted" style={{ fontSize: 12 }}>다른 엣지가 맡은 vCenter 를 고르면 그 엣지 대신 이 서버가 수집합니다(그 엣지에서 등록을 지우세요 — 두 곳이 같은 vCenter 를 보내면 공유 토큰이면 서로 덮어쓰고, 개별 토큰이면 나중 쪽이 거부됩니다).</span>}
         </div>
       </>)}
     </div>

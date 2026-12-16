@@ -105,7 +105,8 @@ describe('edgeNotice · 엣지에서의 머리말', () => {
     expect(src).not.toMatch(/d\.edge && !?v\.assigned/);
     expect(src).toMatch(/const edgeText = edgeNotice\(d\);/);
     expect(src).toMatch(/\{edgeText && <div[^>]*>\{edgeText\}<\/div>\}/);        // 안내를 실제로 그린다
-    expect(src).not.toMatch(/probe\??\.(version|vcenters|vms)/);                    // 생존 확인에 없는 값을 그리지 않는다
+    expect(src).not.toMatch(/probe\??\.(version|vcenters|vms)/);
+    expect(src).toMatch(/\{!d\.edge && rows\.some\(\(v\) => v\.collectMode === 'site' && !v\.assigned\)/);   // 엣지에서는 '고르면 이 서버가 수집' 안내를 내지 않는다(고를 수 없다)                    // 생존 확인에 없는 값을 그리지 않는다
   });
   it('엣지 + 설치 안 됨이면 설치 안내(머리말)를 내지 않는다 · 중앙은 예전 그대로', () => {
     expect(collectorHeadline({ edge: true, configured: false, reason: '설치되지 않았습니다 — local-collector.sh enable' })).toBe('');
