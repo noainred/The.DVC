@@ -1,6 +1,7 @@
 // CPU 경합·디스크 지연 캐시(v2.706 C2·C3) — vCenter 별 · moref 별 최근 5분 창 요약. 인메모리다.
 // 재시작하면 비고 몇 주기에 걸쳐 다시 찬다 — 그동안 vm.perfc 가 없으면 화면은 '아직 측정하지 않았습니다' 라고 말한다(0 으로 채우지 않는다).
 
+import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 const _byVc = new Map();   // vcId -> Map(`${kind}:${ref}` -> perfc)
 const _status = new Map(); // vcId -> { at, error, vmFetched, hostFetched, cut, missingCounters, backoffUntil }
 
@@ -50,6 +51,7 @@ export function contentionStatus() {
     vcenters.push({ vcenterId: vcId, vms, hosts, ...(_status.get(vcId) || {}) });
   }
   for (const [vcId, st] of _status) if (!_byVc.has(vcId)) vcenters.push({ vcenterId: vcId, vms: 0, hosts: 0, ...st });
+  mergeWorkerRows('contention', vcenters);
   return { vcenters: vcenters.slice(0, 64), omitted: Math.max(0, vcenters.length - 64) };
 }
 

@@ -1,5 +1,6 @@
 // 데이터스토어 운영 속성 갱신(v2.700 — A17). 인벤토리 수집 한 주기 안에서 오래된 DS 부터 상한만큼.
 // 캐시는 vmcfg 처럼 인메모리이고 DS 전용이다(다른 캐시의 prune 이 지우지 않게). 실패는 격리한다.
+import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 import { config } from '../config.js';
 import { DS_CFG_PATHS, parseDsCfgProps } from './parse.js';
 
@@ -56,6 +57,7 @@ export function getDsCfg(vcId, ref) { return _byVc.get(vcId)?.get(ref) || null; 
 export function dsCfgStatus() {
   const out = [];
   for (const [vcId, m] of _byVc) out.push({ vcenterId: vcId, datastores: m.size, ...(_status.get(vcId) || {}), ..._retry.summary(vcId) });
+  mergeWorkerRows('dscfg', out);
   return { vcenters: out.slice(0, 64), omitted: Math.max(0, out.length - 64) };
 }
 /** v2.720(감사 S1-01): 그 vCenter 의 캐시를 통째로 버린다 — 삭제됐거나 접속처가 바뀌었다(hostcfg/cache.js syncVcConfigCaches). */

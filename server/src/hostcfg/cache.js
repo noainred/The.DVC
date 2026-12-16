@@ -1,6 +1,7 @@
 // 호스트 구성 캐시(v2.699) — vCenter 별 · 호스트 moref 별. 인메모리(재시작하면 비고 몇 주기에 걸쳐 다시 찬다 —
 // 그동안 host.hcfg 가 없으면 화면은 '아직 읽지 않음' 이라 말한다). VM 캐시(vmcfg/cache.js)와 나눈 이유:
 // 그 캐시의 prune 은 VM ref 집합 기준이라 같은 저장소에 두면 호스트 항목이 매 주기 지워진다.
+import { mergeWorkerRows, dropWorkerRows, workerRowIds } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 import { dropVcCache as dropVmCfg } from '../vmcfg/cache.js';
 import { dropVcCache as dropContention } from '../contention/cache.js';
 import { dropVcCache as dropDsCfg } from '../dscfg/collect.js';
@@ -77,6 +78,7 @@ export function hostCfgStatus() {
   // v2.720(R1-02): 시한으로 쉬는 호스트 수·다음 시도 시각을 함께 싣는다(조용히 쉬지 않는다).
   for (const [vcId, m] of _byVc) vcenters.push({ vcenterId: vcId, hosts: m.size, ...(_status.get(vcId) || {}), ...backoffOf(vcId) });
   for (const [vcId, st] of _status) if (!_byVc.has(vcId)) vcenters.push({ vcenterId: vcId, hosts: 0, ...st, ...backoffOf(vcId) });
+  mergeWorkerRows('hostcfg', vcenters);
   return { vcenters: vcenters.slice(0, 64), omitted: Math.max(0, vcenters.length - 64) };
 }
 /** v2.720(감사 S1-01): 이 캐시의 그 vCenter 항목을 통째로 버린다 — 6종을 함께 버리는 것은 아래 syncVcConfigCaches. */
@@ -94,15 +96,21 @@ const CACHE_DROPPERS = [
   dropVmCfgRetry, dropContentionRetry, // v2.727(F-04)
   dropStorPath, dropStorPathRetry, // v2.935(C-①) ESXi 경로 카운터
   dropVcInfo, // v2.898 vCenter 알람·작업·권한
+  dropWorkerRows, // 수집 작업자가 보낸 상태 줄(collectWorker/sideRows.js)
 ];
 export function dropVcConfigCaches(vcId) { for (const d of CACHE_DROPPERS) d(vcId); }
+/**
+ * 수집 작업자가 맡은 vCenter 의 **포탈 쪽** 구성 캐시를 비운다(collectWorker/vcenterDispatch.js) — vCenter 정보(알람 · 권한 목록)와 작업자 상태 줄은 남긴다.
+ * 포탈이 예전에 직접 수집하며 쌓은 낡은 캐시 · 상태 줄이 작업자의 줄을 가리지 않게 하고, 쓰지 않는 메모리를 놓는다.
+ */
+export function dropVcCollectCaches(vcId) { for (const d of CACHE_DROPPERS) if (d !== dropVcInfo && d !== dropWorkerRows) d(vcId); }
 /** @param {Array<{id:string, host?:string}>} vcenters 등록부 전체 @returns {{dropped:string[]}} */
 export function syncVcConfigCaches(vcenters) {
   const list = Array.isArray(vcenters) ? vcenters : [];
   const live = new Map();
   for (const vc of list) if (vc && vc.id != null) live.set(String(vc.id), accessKeyOf(vc));
   const dropped = [];
-  const known = new Set([..._accessByVc.keys(), ..._byVc.keys(), ..._status.keys(), ...vcInfoIds()]);   // v2.898: vcinfo 캐시도(엣지 push 로만 생긴 항목)
+  const known = new Set([..._accessByVc.keys(), ..._byVc.keys(), ..._status.keys(), ...vcInfoIds(), ...workerRowIds()]);   // v2.898: vcinfo 캐시도(엣지 push 로만 생긴 항목)
   for (const id of known) if (!live.has(id)) { dropVcConfigCaches(id); _accessByVc.delete(id); dropped.push(id); }
   for (const [id, key] of live) {
     const prev = _accessByVc.get(id);

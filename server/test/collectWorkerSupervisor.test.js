@@ -1,0 +1,245 @@
+/**
+ * 수집 작업자 틀(설계 docs/design/multi-process §4 — 2026-12-16) 회귀: 통로의 말 모양 · 작업자 프로세스 · 감독.
+ * 실제로 작업자 프로세스를 띄워 본다(가짜 fork 가 아니다) — 시험 전용 일(testTasks.js)로 죽음 · 걸림 · 중단을 만든다.
+ *
+ * 고정하는 것:
+ *  - 일의 결과가 그대로 돌아온다(Map · Date 포함 — 구조화 복제) · 동시에 맡긴 일이 섞이지 않는다.
+ *  - 일의 오류는 **아는 칸만** 돌아온다(name · message · code · status · cause 사슬 5겹까지) — 모르는 칸(비밀일 수 있다)은 통로를 타지 않는다.
+ *  - 작업자가 죽으면: 맡긴 일은 WorkerGoneError, 작업자는 다시 뜨고 다음 일은 된다(포탈 프로세스는 영향 없음).
+ *  - 작업자가 걸리면(메인 스레드 붙잡힘): 감시가 끝내고 다시 띄운다.
+ *  - 계속 죽으면 멈춘다(halted) — 일은 WorkerUnavailableError(부른 쪽이 포탈 안 수집으로 되돌아가는 신호) · resume 으로만 풀린다.
+ *  - 중단(signal) · 시한은 작업자에게 전달되고(일이 abort 를 본다) 늦게 온 답은 버린다.
+ *  - 통로가 끊기면 작업자가 스스로 끝난다(고아 작업자 없음) · stop 은 끝난 것을 확인한 뒤 풀린다 · shutdown 뒤에는 다시 띄우지 않는다.
+ *  - 작업자 환경에 비밀 꼴 이름이 없다(실제 작업자 프로세스에서 확인) · 진단 포트 인자를 물려주지 않는다.
+ */
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { createSupervisor, childEnv, childExecArgv, nextBackoff, CHILD_PATH, HALT_AFTER } from '../src/collectWorker/supervisor.js';
+import { serializeError, reviveError, isChildMessage, isParentMessage, isWorkerInfraError, PROTOCOL_V, ERROR_FIELDS, CAUSE_DEPTH } from '../src/collectWorker/protocol.js';
+
+// 감독의 타이머(다시 띄우기 · 감시)는 포탈을 붙잡지 않게 unref 돼 있다 — 운영에서는 HTTP 서버가 루프를 살리지만 시험에는 그런 것이 없어,
+//   작업자가 끝난 직후 '할 일이 없다' 로 읽힌다. 시험이 도는 동안만 루프를 살려 둔다.
+const keepAlive = setInterval(() => {}, 1_000);
+after(() => clearInterval(keepAlive));
+const quiet = { warn() {}, error() {}, log() {} };
+const mkSup = (over = {}) => createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, pingMs: 150, pingMisses: 3, readyTimeoutMs: 8_000, stopKillMs: 800, ...over });
+const until = async (fn, ms = 8_000, step = 25) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, step)); } };
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test('말 모양 — 오류는 아는 칸만 · cause 사슬은 5겹까지 · 모르는 말은 버린다', () => {
+  const e = Object.assign(new Error('거부'), { code: 'EAUTH', status: 401, password: 'p@ss', request: { headers: { authorization: 'x' } }, cause: Object.assign(new Error('안쪽'), { code: 'ECONNRESET', cause: new Error('더 안쪽') }) });
+  const s = serializeError(e);
+  assert.deepEqual(Object.keys(s).sort(), ['cause', 'code', 'message', 'name', 'status']);
+  assert.deepEqual(Object.keys(s.cause).sort(), ['cause', 'code', 'message', 'name'], 'cause 사슬을 따라간다(받는 쪽 판정이 사슬 안의 코드를 읽는다 — fetch failed → … → TlsPeerError)');
+  assert.deepEqual(Object.keys(s.cause.cause).sort(), ['message', 'name']);
+  // 깊이 상한(CAUSE_DEPTH 5) — 끝없는 사슬 · 순환 사슬도 여기서 끊긴다
+  const loop = new Error('돈다'); loop.cause = loop;
+  let depth = 0; for (let x = serializeError(loop); x; x = x.cause) depth += 1;
+  assert.equal(depth, CAUSE_DEPTH + 1);
+  const deep = Object.assign(new Error('fetch failed'), { cause: Object.assign(new TypeError('안'), { cause: Object.assign(new Error('신원 거부'), { code: 'ERR_TLS_PEER_UNTRUSTED', tlsPeer: { fingerprint: 'x' } }) }) });
+  const rd = reviveError(serializeError(deep));
+  assert.equal(rd.cause.cause.code, 'ERR_TLS_PEER_UNTRUSTED', '세 겹 안의 코드가 통로를 건넌다');
+  assert.ok(!('tlsPeer' in rd.cause.cause), '모르는 칸은 깊은 곳에서도 싣지 않는다');
+  assert.ok(!JSON.stringify(s).includes('p@ss') && !JSON.stringify(s).includes('authorization'));
+  const r = reviveError(s);
+  assert.ok(r instanceof Error);
+  assert.deepEqual({ name: r.name, message: r.message, code: r.code, status: r.status, cc: r.cause.code }, { name: 'Error', message: '거부', code: 'EAUTH', status: 401, cc: 'ECONNRESET' });
+  assert.equal(serializeError('문자열').message, '문자열');
+  assert.equal(serializeError(Object.assign(new Error('x'.repeat(5000)), {})).message.length, 2000);
+  const named = reviveError(serializeError(Object.assign(new Error('중단'), { name: 'AbortError' })));
+  assert.equal(named.name, 'AbortError');
+  assert.ok(ERROR_FIELDS.includes('code') && !ERROR_FIELDS.includes('stack'), '스택(경로)은 통로를 타지 않는다');
+  assert.equal(isChildMessage({ t: 'ready', v: PROTOCOL_V, pid: 1 }), true);
+  assert.equal(isChildMessage({ t: 'ready', v: PROTOCOL_V + 1, pid: 1 }), false, '다른 판의 작업자는 받지 않는다');
+  assert.equal(isChildMessage({ t: 'result', id: 0, ok: true }), false);
+  assert.equal(isChildMessage('x'), false);
+  assert.equal(isParentMessage({ t: 'run', id: 1, task: 'a' }), true);
+  assert.equal(isParentMessage({ t: 'run', id: 1, task: '' }), false);
+  assert.equal(isParentMessage({ t: 'eval', code: '1' }), false);
+  // 물음 · 알림 · 답
+  assert.equal(isChildMessage({ t: 'ask', id: 1, kind: 'tls-judge', payload: {} }), true);
+  assert.equal(isChildMessage({ t: 'ask', id: 1, kind: '' }), false);
+  assert.equal(isChildMessage({ t: 'ask', kind: 'x' }), false, '물음에는 번호가 있어야 한다(답을 돌려준다)');
+  assert.equal(isChildMessage({ t: 'note', kind: 'audit' }), true);
+  assert.equal(isChildMessage({ t: 'note', kind: 'x'.repeat(33) }), false);
+  assert.equal(isChildMessage({ t: 'answer', id: 1, ok: true }), false, '답은 포탈만 보낸다');
+  assert.equal(isParentMessage({ t: 'answer', id: 1, ok: false }), true);
+  assert.equal(isParentMessage({ t: 'ask', id: 1, kind: 'x' }), false, '포탈은 작업자에게 묻지 않는다');
+});
+
+test('환경 · 인자 — 비밀 꼴 이름을 빼고 수집 설정은 남긴다 · 진단 포트는 물려주지 않는다', () => {
+  const env = childEnv({ PATH: '/bin', CONFIG_DIR: '/etc/x', AUTH_SECRET: 's', CENTRAL_TOKEN: 't', EDGE_TOKEN: 't', AGENT_CENTRAL_TOKEN: 't', SECRETS_KEY: 'k', SMTP_PASSWORD: 'p', DB_PASS: 'p', API_KEY: 'k', SSH_PASSPHRASE: 'p',
+    TLS_KEY_FILE: '/etc/tls.key', WAN_TLS_CA_FILE: '/ca.pem', VC_REQUEST_TIMEOUT_MS: '30000', COLLECT_CONCURRENCY: '8', NODE_OPTIONS: '--inspect', TOKENIZER: 'x', PASSWORDLESS: '1', COLLECT_WORKER_TEST_TASKS: '1', N: 5 }, { name: 'vc-1' });
+  for (const k of ['AUTH_SECRET', 'CENTRAL_TOKEN', 'EDGE_TOKEN', 'AGENT_CENTRAL_TOKEN', 'SECRETS_KEY', 'SMTP_PASSWORD', 'DB_PASS', 'API_KEY', 'SSH_PASSPHRASE', 'NODE_OPTIONS', 'N', 'COLLECT_WORKER_TEST_TASKS']) assert.ok(!(k in env), `${k} 는 넘기지 않는다`);
+  for (const k of ['PATH', 'CONFIG_DIR', 'TLS_KEY_FILE', 'WAN_TLS_CA_FILE', 'VC_REQUEST_TIMEOUT_MS', 'COLLECT_CONCURRENCY', 'TOKENIZER', 'PASSWORDLESS']) assert.ok(k in env, `${k} 는 남는다`);
+  assert.deepEqual({ w: env.COLLECT_WORKER, n: env.COLLECT_WORKER_NAME }, { w: '1', n: 'vc-1' });
+  assert.equal(childEnv({}, { testTasks: true }).COLLECT_WORKER_TEST_TASKS, '1');
+  assert.deepEqual(childExecArgv(['--inspect=0.0.0.0:9229', '--inspect-brk', '--experimental-sqlite', '--no-warnings', '--max-old-space-size=99', '--import', './x.js'], 512, new Set()), ['--experimental-sqlite', '--no-warnings', '--max-old-space-size=512']);   // 권한 모델 인자는 collectWorkerReadonly 시험이 본다
+  assert.deepEqual([nextBackoff(0), nextBackoff(2000), nextBackoff(40_000)], [2000, 4000, 60_000]);
+});
+
+test('일 맡기기 — 결과가 그대로 돌아오고(Map · Date) 동시에 맡긴 일이 섞이지 않는다 · 모르는 일은 오류', async () => {
+  const sup = mkSup();
+  try {
+    sup.ensure('w');
+    const v = await sup.run('w', 'test.echo', { n: 1, m: new Map([['a', 1]]), d: new Date(5), s: 'é한' });
+    assert.equal(v.n, 1); assert.ok(v.m instanceof Map && v.m.get('a') === 1); assert.ok(v.d instanceof Date && v.d.getTime() === 5); assert.equal(v.s, 'é한');
+    const many = await Promise.all(Array.from({ length: 20 }, (_, i) => sup.run('w', 'test.sleep', { ms: 30 - i, tag: i })));
+    assert.deepEqual(many.map((x) => x.tag), Array.from({ length: 20 }, (_, i) => i));
+    await assert.rejects(sup.run('w', 'nope.task', {}), (e) => e.code === 'WORKER_UNKNOWN_TASK');
+    await assert.rejects(sup.run('none', 'test.echo', {}), (e) => e.code === 'WORKER_UNAVAILABLE' && isWorkerInfraError(e));
+    const st = sup.get('w');
+    assert.deepEqual({ state: st.state, restarts: st.restarts, inflight: st.inflight }, { state: 'ready', restarts: 0, inflight: 0 });
+    assert.ok(st.tasks.includes('test.echo'));
+  } finally { await sup.shutdown(); }
+});
+
+test('일의 오류 — 같은 name · code · status 로 돌아오고 모르는 칸은 오지 않는다 · 작업자는 그대로 산다', async () => {
+  const sup = mkSup();
+  try {
+    sup.ensure('w');
+    const pid = (await until(() => sup.get('w').state === 'ready' && sup.get('w'))).pid;
+    const err = await sup.run('w', 'test.fail', { message: '로그인 거부', code: 'InvalidLogin', status: 401, cause: true }).then(() => null, (e) => e);
+    assert.deepEqual({ m: err.message, c: err.code, s: err.status, cc: err.cause?.code, secret: err.secret }, { m: '로그인 거부', c: 'InvalidLogin', s: 401, cc: 'ECONNRESET', secret: undefined });
+    assert.equal(isWorkerInfraError(err), false, '일의 오류는 작업자 고장이 아니다');
+    assert.equal(sup.get('w').pid, pid);
+    // 넘길 수 없는 결과(함수)는 조용히 사라지지 않고 오류로 온다.
+    await assert.rejects(sup.run('w', 'test.echo', { f() {} }), /could not be cloned|DataCloneError|복제/i);
+    assert.equal((await sup.run('w', 'test.echo', 1)), 1);
+  } finally { await sup.shutdown(); }
+});
+
+test('작업자가 죽으면 — 맡긴 일은 WorkerGoneError · 다시 뜨고 다음 일은 된다(포탈은 산다)', async () => {
+  const sup = mkSup();
+  try {
+    sup.ensure('w');
+    const pid1 = (await sup.run('w', 'test.stats', {})).pid;
+    const [crash, sleeping] = await Promise.allSettled([sup.run('w', 'test.crash', { code: 9 }), sup.run('w', 'test.sleep', { ms: 5_000 })]);
+    assert.equal(crash.reason?.code, 'WORKER_GONE');
+    assert.equal(sleeping.reason?.code, 'WORKER_GONE', '같이 맡겨져 있던 다른 일도 실패로 끝난다(값은 오래됨으로 남는다)');
+    assert.match(crash.reason.message, /종료 코드 9/);
+    const pid2 = (await sup.run('w', 'test.stats', {})).pid;                       // 다시 뜰 때까지 기다렸다가 맡긴다
+    assert.notEqual(pid2, pid1);
+    const st = sup.get('w');
+    assert.deepEqual({ state: st.state, restarts: st.restarts, code: st.lastExit.code }, { state: 'ready', restarts: 1, code: 9 });
+    // abort(네이티브 죽음 — SIGABRT)도 같다.
+    await assert.rejects(sup.run('w', 'test.crash', { how: 'abort' }), (e) => e.code === 'WORKER_GONE');
+    assert.equal((await sup.run('w', 'test.echo', 'ok')), 'ok');
+    assert.equal(sup.get('w').lastExit.signal, 'SIGABRT');
+  } finally { await sup.shutdown(); }
+});
+
+test('작업자가 걸리면 — 감시가 끝내고 다시 띄운다', async () => {
+  const sup = mkSup({ pingMs: 100, pingMisses: 2 });
+  try {
+    sup.ensure('w');
+    const pid1 = (await sup.run('w', 'test.stats', {})).pid;
+    const hung = sup.run('w', 'test.hang', {});
+    await assert.rejects(hung, (e) => e.code === 'WORKER_GONE');
+    assert.equal(sup.get('w').lastExit.signal, 'SIGKILL');
+    assert.equal(alive(pid1), false);
+    assert.notEqual((await sup.run('w', 'test.stats', {})).pid, pid1);
+  } finally { await sup.shutdown(); }
+});
+
+test('계속 죽으면 멈춘다 — 일은 WorkerUnavailableError · resume 으로만 풀린다', async () => {
+  const sup = mkSup({ backoffMinMs: 20, haltAfter: 3, haltWindowMs: 60_000 });
+  try {
+    sup.ensure('w');
+    for (let i = 0; i < 3; i += 1) await sup.run('w', 'test.crash', { code: 5 }).catch(() => {});
+    await until(() => sup.get('w').state === 'halted');
+    const st = sup.get('w');
+    assert.match(st.haltReason, /3번 끝났습니다/);
+    assert.equal(st.pid, null);
+    await assert.rejects(sup.run('w', 'test.echo', 1), (e) => e.code === 'WORKER_UNAVAILABLE' && /멈춰 있습니다/.test(e.message));
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(sup.get('w').state, 'halted', '스스로 다시 뜨지 않는다');
+    sup.ensure('w');
+    assert.equal(sup.get('w').state, 'halted', 'ensure 로는 풀리지 않는다(사람의 다시 시도만)');
+    assert.equal(sup.resume('w'), true);
+    assert.equal(await sup.run('w', 'test.echo', 2), 2);
+    assert.equal(sup.get('w').haltReason, null);
+  } finally { await sup.shutdown(); }
+  assert.equal(HALT_AFTER, 5);
+});
+
+test('중단 · 시한 — 작업자에게 전달되고 늦게 온 답은 버린다', async () => {
+  const sup = mkSup();
+  try {
+    sup.ensure('w');
+    await sup.run('w', 'test.echo', 0);
+    const ac = new AbortController();
+    const p = sup.run('w', 'test.sleep', { ms: 5_000 }, { signal: ac.signal });
+    setTimeout(() => ac.abort(new Error('데드라인')), 30);
+    await assert.rejects(p, /데드라인/);
+    assert.equal((await sup.run('w', 'test.stats', {})).cancelled, 1, '작업자의 일이 abort 를 봤다(요청을 실제로 끊는다)');
+    await assert.rejects(sup.run('w', 'test.sleep', { ms: 5_000 }, { timeoutMs: 40 }), (e) => e.code === 'WORKER_TASK_TIMEOUT' && e.name === 'TimeoutError');
+    assert.equal((await sup.run('w', 'test.stats', {})).cancelled, 2);
+    const pre = new AbortController(); pre.abort();
+    await assert.rejects(sup.run('w', 'test.echo', 1, { signal: pre.signal }), (e) => e.name === 'AbortError');
+    assert.equal(sup.get('w').inflight, 0);
+    assert.equal(sup.get('w').restarts, 0, '중단 · 시한은 작업자를 죽이지 않는다');
+  } finally { await sup.shutdown(); }
+});
+
+test('상태 — 감시 응답으로 CPU · 메모리가 채워진다', async () => {
+  const sup = mkSup({ pingMs: 60 });
+  try {
+    sup.ensure('w');
+    await sup.run('w', 'test.burn', { ms: 120 });
+    const st = await until(() => { const s = sup.get('w'); return s.rss && s.cpuPct != null && s; });
+    assert.ok(st.rss > 10_000_000 && st.heapUsed > 0);
+    assert.ok(typeof st.cpuPct === 'number' && st.cpuPct >= 0);
+    assert.ok(st.pongAgeMs != null && st.pongAgeMs < 5_000);
+  } finally { await sup.shutdown(); }
+});
+
+test('작업자 프로세스의 실제 환경에 비밀이 없다 · 작업자 표지가 있다', async () => {
+  const sup = mkSup({ env: { ...process.env, AUTH_SECRET: 'never', CENTRAL_TOKEN: 'never', SECRETS_KEY: 'never', MY_TUNABLE: 'kept' } });
+  try {
+    sup.ensure('vc-9');
+    const e = await sup.run('vc-9', 'test.env', { keys: ['AUTH_SECRET', 'CENTRAL_TOKEN', 'SECRETS_KEY', 'MY_TUNABLE', 'COLLECT_WORKER', 'COLLECT_WORKER_NAME'] });
+    assert.deepEqual(e, { AUTH_SECRET: null, CENTRAL_TOKEN: null, SECRETS_KEY: null, MY_TUNABLE: 'kept', COLLECT_WORKER: '1', COLLECT_WORKER_NAME: 'vc-9' });
+  } finally { await sup.shutdown(); }
+});
+
+test('끄기 · 끝내기 — stop 은 끝난 것을 확인한 뒤 풀리고, shutdown 뒤에는 다시 띄우지 않는다', async () => {
+  const sup = mkSup();
+  sup.ensure('a'); sup.ensure('b');
+  const pa = (await sup.run('a', 'test.stats', {})).pid; const pb = (await sup.run('b', 'test.stats', {})).pid;
+  const pending = sup.run('a', 'test.sleep', { ms: 5_000 });
+  pending.catch(() => {});
+  assert.equal(await sup.stop('a'), true);
+  assert.equal(alive(pa), false, 'stop 이 풀렸을 때는 이미 끝나 있다');
+  await assert.rejects(pending, (e) => e.code === 'WORKER_GONE');
+  assert.equal(sup.get('a').state, 'stopped');
+  await assert.rejects(sup.run('a', 'test.echo', 1), (e) => e.code === 'WORKER_UNAVAILABLE');
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(sup.get('a').pid, null, '끈 작업자는 다시 뜨지 않는다');
+  await sup.shutdown();
+  assert.equal(alive(pb), false);
+  sup.ensure('c');
+  assert.equal(sup.get('c'), null, 'shutdown 뒤에는 새로 띄우지 않는다');
+});
+
+test('통로가 끊기면 작업자가 스스로 끝난다(부모가 사라져도 고아로 남지 않는다) · 직접 실행은 거절', async () => {
+  const child = fork(CHILD_PATH, [], { env: childEnv(process.env, { testTasks: true }), serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  await new Promise((resolve, reject) => { child.once('message', (m) => (m?.t === 'ready' ? resolve() : reject(new Error('ready 가 아니다')))); child.once('error', reject); });
+  const exited = new Promise((r) => child.once('exit', (code) => r(code)));
+  child.disconnect();
+  assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 4_000))]), 0);
+  const { spawnSync } = await import('node:child_process');
+  const direct = spawnSync(process.execPath, [CHILD_PATH], { encoding: 'utf8', timeout: 5_000 });
+  assert.equal(direct.status, 2);
+  assert.match(direct.stderr, /포탈이 띄우는 프로세스/);
+});
+
+test('포탈 종료 처리에 감독의 shutdown 이 연결돼 있다 — 작업자가 끝난 것을 확인하고 나간다(옛 코드의 작업자가 새 포탈과 겹치지 않게)', async () => {
+  const fs = await import('node:fs');
+  const { stripComments } = await import('./_stripComments.js');
+  const src = stripComments(fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8'));
+  assert.match(src, /import \{ supervisor as collectSupervisor \} from '\.\/collectWorker\/supervisor\.js';/);
+  // 종료 경로의 '함께 기다리는 것' 묶음 안에 있다(CSV 로그 비우기 · 보안 서비스 정지와 같은 자리 — 그 뒤에 exit).
+  assert.match(src, /Promise\.all\(\[closeCsvLogAsync\(2000\)\.catch\(\(\) => \{\}\), stopOssecService\(\{ waitMs: 1500 \}\)\.catch\(\(\) => \{\}\), collectSupervisor\.shutdown\(\)\.catch\(\(\) => \{\}\)\]\)\.finally\(/);
+});
