@@ -25,7 +25,8 @@ const execOf = (tg) => (!tg ? 'none' : tg.where === 'local' ? 'local' : tg.where
 export function adStateOf(name, adCorp) {
   if (!adCorp || !adCorp.complete) return { ad: 'unknown', dc: null, laps: null };
   const hit = adCorp.names.get(shortName(name));
-  return hit ? { ad: 'joined', dc: !!hit.dc, laps: !!hit.laps } : { ad: 'unjoined', dc: false, laps: false };
+  const b = (v) => (v == null ? null : !!v);   // 못 읽은 표지는 '아님' 이 아니라 모름
+  return hit ? { ad: 'joined', dc: b(hit.dc), laps: b(hit.laps) } : { ad: 'unjoined', dc: false, laps: false };
 }
 
 /**

@@ -1,0 +1,121 @@
+/**
+ * 관리자 비밀번호 일괄 변경 — 법인 엣지 워커(v2.915). CENTRAL_URL 이 설정된 엣지에서 돈다(선례 agent/bareosOpWorker.js).
+ *  1) 중앙에서 자기 몫 묶음을 인출(`GET /api/central/pwrotate-ops` — 개별 토큰 전용 · 한 번에 하나)
+ *  2) **이 법인 안에서** 서버에 접속해 점검 · 변경 · 검증(pwrotate/exec.js — 중앙 직접 실행과 같은 코드) 또는 AD 컴퓨터 목록 읽기
+ *  3) 결과를 회신(`POST /api/central/pwrotate-result`) — 값 없이 상태 · 지문만
+ *
+ * 규약(되돌리지 말 것 — server/src/pwrotate/CLAUDE.md)
+ *  · 묶음의 비밀(기존 후보 값 · 새 값 · AD 읽기 계정 비밀번호)은 **이 실행의 메모리에서만** 쓴다. 파일 · 로그 · 상태 · 회신에 싣지 않는다.
+ *  · 시한은 중앙이 준 남은 시간(ttlMs)을 받은 시각에 더한다(엣지 시계와 무관). 지났으면 시작하지 않는다.
+ *  · **묶음을 다시 실행하지 않는다**(이중 변경 금지). 회신만 한 번 더 시도한다. 회신이 끝내 실패하면 중앙은 '변경 보냄 · 결과 모름' 으로 남기고 검증이 확정한다.
+ *  · 한 번에 한 묶음만(계정 잠금 · 부하). 인출 재진입 가드.
+ *  · 무음 실패 금지: `_last` + 콘솔(같은 사유 10분에 1줄) + edgelog/spec.js 등재.
+ */
+import { config, clampIntervalMs } from '../config.js';
+import { createChangeLogger } from '../util/logThrottle.js';
+import { resilientFetch } from '../util/resilientFetch.js';
+import { readJsonCapped } from '../util/readCapped.js';
+import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
+
+const POLL_MS = clampIntervalMs(Number(process.env.AGENT_PWROTATE_POLL_MS) || 10_000, 10_000, 2_000);
+let timer = null;
+let busy = false;
+let _last = null;
+let _lastError = null;
+const ERROR_KEEP_MS = 10 * 60_000;
+const noteError = (msg) => { _lastError = { at: Date.now(), error: msg }; };
+const _logChange = createChangeLogger({ windowMs: 10 * 60_000 });
+
+/** 마지막 실행 결과 — edgelog/spec.js 가 화면에 싣는다. 비밀은 담지 않는다. */
+export function pwrotateWorkerStatus() {
+  const recentError = _lastError && Date.now() - _lastError.at < ERROR_KEEP_MS ? { lastError: _lastError } : {};
+  return { pollMs: POLL_MS, ..._last, busy, ...recentError };
+}
+
+function headers() {
+  return { 'Content-Type': 'application/json', ...agentHeaders(config.agent.name), ...(config.agent.centralToken ? { 'X-Central-Token': config.agent.centralToken } : {}) };
+}
+
+/** 묶음 하나 실행 → 회신 본문. 던지지 않는다. */
+export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch = null, _fetchComputers = null } = {}) {
+  const ttl = Math.max(0, Number(job.ttlMs) || 0);
+  const deadlineAt = receivedAt + ttl;
+  if (!ttl || Date.now() >= deadlineAt) return { ok: false, notStarted: true, reason: '요청 시한이 지나 시작하지 않았습니다' };
+  const signal = AbortSignal.timeout(Math.max(1_000, deadlineAt - Date.now()));
+  const args = job.args && typeof job.args === 'object' ? job.args : {};
+  const secret = job.secretArgs && typeof job.secretArgs === 'object' ? job.secretArgs : {};
+  try {
+    if (job.kind === 'ad') {
+      const fetchComputers = _fetchComputers || (await import('../pwrotate/ad.js')).fetchComputers;
+      const c = args.cfg && typeof args.cfg === 'object' ? args.cfg : {};
+      return await fetchComputers({ url: String(c.url || ''), baseDn: String(c.baseDn || ''), bindDn: String(c.bindDn || ''), caPem: typeof c.caPem === 'string' ? c.caPem : '' }, String(secret.password || ''));
+    }
+    if (!['precheck', 'change', 'verify'].includes(job.kind)) return { ok: false, reason: '모르는 작업입니다' };
+    const sec = secret.targets && typeof secret.targets === 'object' ? secret.targets : {};
+    const targets = (Array.isArray(args.targets) ? args.targets : []).filter((t) => t && typeof t.key === 'string').slice(0, 10).map((t) => {
+      const sv = sec[t.key] && typeof sec[t.key] === 'object' ? sec[t.key] : {};
+      return { ...t, tries: Array.isArray(sv.tries) ? sv.tries : [], rootTries: Array.isArray(sv.rootTries) ? sv.rootTries : [], plan: sv.plan && typeof sv.plan === 'object' ? sv.plan : {}, verify: Array.isArray(sv.verify) ? sv.verify : [], via: sv.via && typeof sv.via === 'object' ? sv.via : null };
+    });
+    const runBatch = _runBatch || (await import('../pwrotate/exec.js')).runBatch;
+    const results = await runBatch({ mode: job.kind, targets }, { signal, concurrency: Number(job.concurrency) || 4 });
+    return { ok: true, results };
+  } catch (e) {
+    return { ok: false, reason: `엣지 실행 오류(${String(e?.code || e?.name || 'error').slice(0, 40)})` };   // 오류 문구에는 원격 출력이 섞일 수 있어 싣지 않는다
+  }
+}
+
+async function postResult(id, result) {
+  const body = JSON.stringify({ id, result });
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/pwrotate-result`, config.agent.name), { method: 'POST', headers: headers(), body, timeoutMs: 20_000, retries: 0 });
+      if (r.ok) return null;
+      if (r.status === 413) return '회신 HTTP 413 — 결과가 중앙 본문 상한을 넘었습니다';
+      if (i === 1) return `회신 HTTP ${r.status}`;
+    } catch (e) { if (i === 1) return `회신 실패 — ${String(e?.message || e).slice(0, 160)}`; }
+  }
+  return '회신 실패';
+}
+
+/** 한 번 인출 → 실행 → 회신. */
+export async function runPwRotateWorkerOnce() {
+  if (!config.agent.centralUrl) return null;
+  if (busy) return null;
+  busy = true;
+  try {
+    let r;
+    try { r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/pwrotate-ops`, config.agent.name), { headers: headers(), timeoutMs: 15_000, retries: 1 }); }
+    catch (e) { const msg = `인출 실패 — ${String(e?.message || e).slice(0, 200)}`; _last = { at: Date.now(), ok: false, error: msg }; noteError(msg); if (_logChange('인출', msg)) console.warn(`[pwrotate-edge] ${msg}`); return null; }
+    const receivedAt = Date.now();
+    if (!r.ok) {
+      // 404 = 중앙이 v2.915 미만(이 기능이 없다) — 오류로 쌓지 않고 상태에만 남긴다
+      const msg = r.status === 404 ? '중앙에 이 기능이 없습니다(중앙 v2.915 미만)' : `인출 HTTP ${r.status}`;
+      _last = { at: Date.now(), ok: r.status === 404, error: msg, status: r.status };
+      if (r.status !== 404) { noteError(msg); if (_logChange('인출', msg)) console.warn(`[pwrotate-edge] ${msg}`); }
+      return null;
+    }
+    let body;
+    try { body = await readJsonCapped(r, 1_048_576, '인출 응답'); }
+    catch (e) { const msg = `인출 응답 형식 오류 — ${String(e?.message || e).slice(0, 120)}`; _last = { at: Date.now(), ok: false, error: msg }; noteError(msg); if (_logChange('인출', msg)) console.warn(`[pwrotate-edge] ${msg}`); return null; }
+    const job = (Array.isArray(body?.ops) ? body.ops : []).find((o) => o && typeof o.id === 'string' && typeof o.kind === 'string');
+    if (!job) { _last = { at: Date.now(), ok: true, ops: 0 }; return _last; }
+    const n = Array.isArray(job.args?.targets) ? job.args.targets.length : 1;
+    const res = await runPwRotateJob(job, { receivedAt });
+    job.secretArgs = null;
+    console.log(`[pwrotate-edge] ${job.kind} ${n}건 → ${res.ok ? '완료' : `실패 — ${String(res.reason || '').slice(0, 120)}`}`);
+    const postErr = await postResult(job.id, res);
+    _last = postErr ? { at: Date.now(), ok: false, ops: 1, kind: job.kind, error: postErr } : { at: Date.now(), ok: true, ops: 1, kind: job.kind, targets: n };
+    if (postErr) { noteError(postErr); if (_logChange('회신', postErr)) console.warn(`[pwrotate-edge] ${postErr}`); }
+    return _last;
+  } finally { busy = false; }
+}
+
+export function startPwRotateWorker() {
+  if (!config.agent.centralUrl) return;   // 중앙 미설정 → 엣지가 아니다
+  if (timer) return;
+  timer = setInterval(() => runPwRotateWorkerOnce().catch(() => {}), POLL_MS);
+  timer.unref?.();
+  console.log(`[pwrotate-edge] 워커 시작(central=${config.agent.centralUrl}, poll=${POLL_MS}ms)`);
+}
+
+export function _resetPwRotateWorkerForTest() { _last = null; _lastError = null; busy = false; }

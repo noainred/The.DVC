@@ -35,6 +35,7 @@ export const READ_DENY = [
   '/api/admin/portal-db', '/api/admin/status', '/api/admin/emergency-stop', '/api/admin/net', '/api/admin/dir-usage',
   '/api/admin/os-scan', '/api/admin/idrac/scan-ranges', '/api/admin/veeam', '/api/admin/report', '/api/admin/logs',
   '/api/auth/ad-config', '/api/upgrade', '/api/tools/credentials', '/api/remote',
+  '/api/admin/pwrotate',   // v2.915 서버 관리자 비밀번호 일괄 변경(원장 · 로그인 정보 종합 — 조회도 막는다)
   // v2.719(감사 R1-08): /api/tools 아래 보안 화면 — 설정 파일 평문 비밀 개수·탐지 위치(secret-scan)와
   //   전 엣지 주소·토큰 지문·길이(portal-check/tokens). 접두가 /api/admin/security 뿐이라 빠져 있었다.
   '/api/tools/secret-scan', '/api/tools/portal-check/tokens',

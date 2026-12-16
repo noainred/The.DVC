@@ -21,6 +21,7 @@ import { registerMail } from './admin/mail.js';         // 공용 메일 발송 
 import { registerToolCategories } from './admin/toolCategories.js'; // 특수 기능 카테고리(v2.455)
 import { registerDirUsage } from './admin/dirUsage.js'; // 폴더 사용량 Top-N 리포트(v2.454)
 import { registerHostAccess } from './admin/hostAccess.js'; // 호스트 접근 제어(SSH/웹/OS 방화벽, v2.485)
+import { registerPwRotate } from './admin/pwrotate.js'; // 서버 관리자 비밀번호 일괄 변경(v2.915)
 import { registerPerfMonitor } from './admin/perfMonitor.js'; // v2.498: 설정 › 서버 성능 측정
 import { registerSecurityCheck } from './admin/securityCheck.js'; // v2.500: 설정 › 보안 자가진단
 import { registerLogAnalysis } from './admin/logAnalysis.js'; // v2.583: 설정 › 로그 › 로그 분석(개선점 도출)
@@ -59,6 +60,7 @@ registerMail(adminRouter);
 registerToolCategories(adminRouter);
 registerDirUsage(adminRouter);
 registerHostAccess(adminRouter);
+registerPwRotate(adminRouter);
 registerPerfMonitor(adminRouter);   // v2.498: 요청 지연·이벤트 루프 정체·hang 로그
 registerSecurityCheck(adminRouter); // v2.500: 지금 이 서버의 보안 상태(과거 스냅샷이 아닌 실측)
 registerLogAnalysis(adminRouter);   // v2.583: 로그 → 개선점(누적·버퍼·저널·붙여넣기·엣지)

@@ -2513,6 +2513,35 @@ centralRouter.post('/bareos-op-result', requireCentral({ notFound: { ok: false }
   res.json(r);
 });
 
+/**
+ * 관리자 비밀번호 일괄 변경 — 법인 엣지 위임(v2.915 · pwrotate/edgeOps.js · 틀은 위 bareos-ops 와 같다). **개별 토큰 전용**:
+ *  · GET  /pwrotate-ops    — 자기 몫 묶음 인출(한 번에 하나). 기존 후보 값 · 새 값은 **이 응답 한 번에만** 싣고 중앙 메모리에서 지운다(no-store).
+ *  · POST /pwrotate-result — 회신(그 묶음의 대상 엣지만). 내용은 부른 쪽(pwrotate/runner.js)이 sanitize.js 로 정제한다 — 값이 들어올 자리가 없다.
+ * 키는 req.centralAuth.agent 만(요청의 agent 값으로 고르지 않는다).
+ */
+const PWROTATE_AGENT_TOKEN_ONLY = '관리자 비밀번호 변경의 법인 실행은 엣지별(개별) 토큰으로만 받습니다 — 공유 CENTRAL_TOKEN 으로는 엣지를 가릴 수 없습니다. 중앙 설정 › 엣지·원격 › 수집 서버(원격)에서 이 엣지의 개별 토큰을 발급해 엣지 CENTRAL_TOKEN 에 넣으세요.';
+const pwrotateAgentTokenOnly = (res) => {
+  res.locals.ingestReject = { kind: REJECT_KIND.AUTH, reason: '개별 토큰 필요 — 공유 토큰으로는 비밀번호 변경 묶음을 주지 않습니다(토큰 자체는 맞습니다)' };
+  return res.status(403).json({ ok: false, reason: PWROTATE_AGENT_TOKEN_ONLY, agentTokenRequired: true });
+};
+centralRouter.get('/pwrotate-ops', requireCentral(), async (req, res) => {
+  if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
+  const { takeEdgeJobs } = await import('../pwrotate/edgeOps.js');
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent) });
+});
+// Body: { id, result }
+centralRouter.post('/pwrotate-result', requireCentral({ notFound: { ok: false } }), async (req, res) => {
+  if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
+  const id = typeof req.body?.id === 'string' ? req.body.id.slice(0, 64) : '';
+  if (!id) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다(글자).' });
+  const { completeEdgeJob } = await import('../pwrotate/edgeOps.js');
+  const result = req.body?.result && typeof req.body.result === 'object' && !Array.isArray(req.body.result) ? req.body.result : null;
+  const r = completeEdgeJob(id, req.centralAuth.agent, result);
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason });
+  res.json(r);
+});
+
 centralRouter.get('/ping-jobs', requireCentral(), (req, res) => {
   let vcs = String(req.query.vcenters || '').split(',').map((s) => s.trim()).filter(Boolean);
   // 개별 토큰은 자기가 소유한 vCenter 의 대기 ping 작업만 인출(남의 사이트 대상 IP 목록 가로채기 차단).
