@@ -8,7 +8,7 @@
 const _runs = new Map();   // 회차 id → { mode, since }
 const _jobs = new Map();   // 엣지 묶음 id → { kind, n, since }
 
-const MODE_TEXT = Object.freeze({ precheck: '사전 점검', change: '변경', verify: '검증' });
+const MODE_TEXT = Object.freeze({ precheck: '사전 점검', change: '변경', verify: '검증', shared: '닫기 뒤 저장 계정 갱신' });
 const KIND_TEXT = Object.freeze({ precheck: '사전 점검', change: '변경', verify: '검증', ad: 'AD 목록 조회' });
 const txt = (map, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : '작업');
 const id64 = (v) => String(v ?? '').slice(0, 64);

@@ -304,7 +304,7 @@ function OpPanel({ id, status }) {
               onClear={() => { setDcSel(new Set()); setTypeSel(new Set()); setQ(''); }} query={q} onQuery={setQ} typeLabel={(t) => labels.kind[t] || t} placeholder="서버 이름 · 주소 · 사유" />
             {running ? <Note>도는 동안 이 표는 자동으로 바뀌지 않습니다(위 숫자는 움직입니다) — ‘목록 새로고침’ 을 누르세요.</Note> : null}
             <STable minWidth={1180} limit={SHOW_LIMIT}>
-              <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>상태</th><th>사유</th><th>로그인 · 승격</th><th>계정별 결과</th><th>단계</th><th title={ALT_HELP}>다른 경로</th><th>실행 위치</th><th>끝난 시각</th><th data-nosort="">정리</th></tr></thead>
+              <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>상태</th><th>사유</th><th>로그인 · 승격</th><th>계정별 결과</th><th>단계</th><th title={`${ALT_HELP} 이 표의 값은 회차를 만든 때의 것입니다.`}>다른 경로</th><th>실행 위치</th><th>끝난 시각</th><th data-nosort="">정리</th></tr></thead>
               <tbody>
                 {facets.shown.map((r) => (
                   <tr key={r.key}>

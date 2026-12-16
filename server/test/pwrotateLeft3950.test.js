@@ -29,6 +29,7 @@ const IF = await import('../src/pwrotate/inflight.js');
 const W = await import('../src/agent/pwrotateWorker.js');
 const UPG = await import('../src/upgrade/manager.js');
 const G = await import('../src/gpu/settings.js');
+const AG = await import('../src/central/agentGpuGuestConfig.js');
 const GS = await import('../src/security/guestScanScheduler.js');
 const { config } = await import('../src/config.js');
 
@@ -86,6 +87,7 @@ test('게스트 공용 계정 — 그 vCenter 에서 그 계정을 쓰는 VM 이
   await verifyInLedger(op, '게스트 단일', 'vm:vcA:vm-4', 'Administrator', NEW);
   let r = await C.syncSharedForOp(op.id, { by: 'alice', _deps: deps() });
   assert.deepEqual(r.guestShared, { updated: 2, stale: 2, failed: 0 });
+  assert.deepEqual(r.errors, [], '이 회차가 건드리지 않은 vCenter(vcD — 스냅샷에 VM 없음)는 확인 못 함으로 세지 않는다');
   assert.deepEqual(saved, [['central', { vcenters: { vcA: { winPassword: NEW } } }], ['edge-c', { vcenters: { vcC: { password: NEW } } }]], '계정 이름은 보내지 않는다(바뀌면 저장소가 비밀번호를 버린다) · 엣지 위임 vCenter 는 배포 사본에');
   assert.match(C.sharedSyncNote(r), /게스트 공용 계정 — 갱신 2 · 낡음 2/);
   assert.equal(JSON.stringify(r).includes(NEW), false, '요약에 값이 없다');
@@ -266,7 +268,7 @@ test('업그레이드 대기 — 도는 회차 단계는 자동 적용 · 중앙
   assert.equal(b.length, 1, JSON.stringify(b));
   assert.equal(b[0].key, `pwrotate:run:${op.id}`); assert.equal(b[0].resumable, false); assert.equal(b[0].label, '비밀번호 변경 회차(사전 점검 단계)'); assert.ok(Number.isSafeInteger(b[0].since));
   open(); await run.done;
-  assert.deepEqual(pw(), [], '끝나면(오류로 끝나도 — finally) 목록에서 빠진다');
+  assert.deepEqual(pw(), [], '끝나면 목록에서 빠진다');
   await R.closeOp(op.id, { cancel: true });
   const src = stripComments(fs.readFileSync(path.join(SRC, 'upgrade', 'manager.js'), 'utf8'));
   assert.match(src, /return \[[^\n]*\.\.\.pwrotateWork\(\)[,\]]/, '자동 적용 · 중앙 push 보류가 같은 목록(restartBlockers)');
@@ -311,4 +313,98 @@ test('업그레이드 대기 — 기록 모듈은 의존이 없고(러너 · 워
   assert.deepEqual(IF.runningPwrotateWork(), []);
   const src = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate/inflight.js'), 'utf8'));
   assert.equal(/\bimport\b/.test(src), false);
+});
+
+/* ── 반증 1회차 반영(C1 ~ C7) ── */
+test('반증 C1 · C2 — 엣지 위임 vCenter: 검증된 VM 의 전용 항목을 중앙 배포 사본에도 적어 엣지의 pull 병합이 지우지 않는다 · 공용 값을 갱신할 때 이름이 같은 전용 항목은 값과 무관하게 지운다(실제 저장소)', async () => {
+  resetRun();
+  const NEW = 'New#Edge-Value1';
+  AG.setAssignedGpuGuest('edge-r', { vcenters: { vcR: { enabled: true, username: 'root', password: 'Old#Shared1', winUsername: 'Administrator', winPassword: 'Old#Win1', vms: { 'vcR:vm-9': { username: 'svc', password: 'Svc#1' } } } } });
+  // ① 검증 직후(중앙 러너가 부르는 길): 사본에 VM 전용 항목이 생긴다
+  let r = await C.syncStored({ key: 'vm:vcR:vm-1', vcenterId: 'vcR', family: 'linux' }, 'root', NEW);
+  assert.ok(r.updated.includes('gpu-guest-edge'), JSON.stringify(r));
+  assert.equal(AG.getAssignedGpuGuest('edge-r').vcenters.vcR.vms['vcR:vm-1'].password, NEW);
+  assert.equal(fs.readFileSync(path.join(tmp, 'central-agent-gpu-guest.json'), 'utf8').includes(NEW), false, '봉인해서 쓴다');
+  // 다른 계정 · Windows VM 의 Linux 공용 계정 조합 · 사본에 없는 vCenter 는 건드리지 않는다
+  assert.equal((await C.syncStored({ key: 'vm:vcR:vm-2', vcenterId: 'vcR', family: 'linux' }, 'admin', NEW)).updated.includes('gpu-guest-edge'), false);
+  assert.equal((await C.syncStored({ key: 'vm:vcZ:vm-1', vcenterId: 'vcZ', family: 'linux' }, 'root', NEW)).updated.includes('gpu-guest-edge'), false);
+  assert.equal(AG.getAssignedGpuGuest('edge-r').vcenters.vcR.vms['vcR:vm-2'], undefined);
+  // ② 엣지의 pull 병합(실제 함수): 엣지 워커가 로컬에 만든 같은 항목이 살아남는다 — 사본에 없던 예전에는 지워져 옛 공용 값으로 되돌아갔다
+  const edgeLocal = { vcenters: { vcR: { enabled: true, username: 'root', password: 'Old#Shared1', vms: { 'vcR:vm-1': { username: 'root', password: NEW } } } } };
+  const pulled = G.mergePulledGpuGuestSettings(structuredClone(edgeLocal), structuredClone(AG.getAssignedGpuGuest('edge-r')));
+  assert.equal(pulled.next.vcenters.vcR.vms['vcR:vm-1'].password, NEW); assert.equal(G.resolveVmCreds(pulled.next, 'vcR', 'vcR:vm-1', false).source, 'vm');
+  // ③ 닫기: Linux VM 둘이 전부 검증됨 → 사본의 공용 값 갱신 + 이름이 같은 전용 항목은 값이 옛 것이어도 지운다(다른 계정 항목 · Windows 칸은 그대로)
+  AG.setAssignedGpuGuest('edge-r', { vcenters: { vcR: { vms: { 'vcR:vm-2': { username: 'root', password: 'Stale#Old1' } } } } });
+  const vms = [vm('vcR', 1), vm('vcR', 2), vm('vcR', 9)];
+  const op = await mkOp('엣지 단일', rowsOf(vms.map((v) => `vm:${v.id}`), { corp: 'vcR' }));
+  for (const k of ['vm:vcR:vm-1', 'vm:vcR:vm-2']) await verifyInLedger(op, '엣지 단일', k, 'root', NEW);
+  const deps = { ...OS_BASE, guestScans: NO_SCANS, gpu: NO_GPU.gpu, store: { get: () => ({ vms, vcenters: [{ id: 'vcR', status: 'ok' }] }) } };   // agentGpu 는 실제 저장소
+  let during = null;
+  r = await C.syncSharedForOp(op.id, { _deps: { ...deps, saveAccountChecked: async () => { during = pw().map((x) => x.key); return { ok: true }; }, bmstor: { registryLoadError: () => { during = pw().map((x) => x.key); return null; }, listBmServersRaw: () => [] } } });
+  assert.deepEqual(r.guestShared, { updated: 1, stale: 0, failed: 0 });
+  const after = AG.getAssignedGpuGuest('edge-r').vcenters.vcR;
+  assert.equal(after.password, NEW); assert.equal(after.winPassword, 'Old#Win1'); assert.equal(after.username, 'root'); assert.equal(after.enabled, true);
+  assert.deepEqual(Object.keys(after.vms), ['vcR:vm-9'], '옛 값이 남은 같은 이름 항목도 지운다 — 남으면 pull 이 엣지의 맞는 값을 옛 값으로 덮는다');
+  // C6: 저장소를 쓰는 동안은 업그레이드 대기 목록에 있고, 끝나면 없다
+  assert.deepEqual(during, [`pwrotate:run:shared:${op.id}`]); assert.deepEqual(pw(), []);
+  assert.equal(UPG.restartBlockers({ all: [], queued: [] }).length, 0);
+  await R.closeOp(op.id, { cancel: true });
+});
+
+test('반증 C3 — 스냅샷에 그 vCenter 의 VM 이 없거나 오래됐으면 조용히 건너뛰지 않는다(이 회차가 그 vCenter 의 VM 을 검증했을 때 확인 못 함) · 오래된 목록으로 전부 검증됨을 말하지 않는다', async () => {
+  resetRun();
+  const NEW = 'New#Snap-Value1';
+  const saved = [];
+  const gpu = { gpuGuestSettingsLoadError: () => null, loadGpuGuestSettings: () => ({ vcenters: { vcM: { username: 'root', password: 'old' }, vcU: { username: 'root', password: 'old' }, vcQ: { username: 'root', password: 'old' } } }), saveGpuGuestSettings: (p) => { saved.push(p); } };
+  const jobs = [{ id: 'jm', vcenterId: 'vcM', os: 'all', guestUser: 'root' }];
+  const scans = { ...NO_SCANS, guestScanCredJobs: () => jobs, setGuestScanPassword: (...a) => { saved.push(a); return { ok: true }; } };
+  const op = await mkOp('스냅샷', rowsOf(['vm:vcM:vm-1', 'vm:vcU:vm-1']));
+  for (const k of ['vm:vcM:vm-1', 'vm:vcU:vm-1']) await verifyInLedger(op, '스냅샷', k, 'root', NEW);
+  // vcM: 스냅샷에 VM 없음(재시작 직후 · 마지막 수집본 없음) · vcU: 닿지 않는 vCenter 의 옛 목록(전부 검증된 것처럼 보인다) · vcQ: 이 회차가 건드리지 않았다
+  const store = { get: () => ({ vms: [vm('vcU', 1)], vcenters: [{ id: 'vcU', status: 'unreachable', stale: true }] }) };
+  let r = await C.syncSharedForOp(op.id, { _deps: { ...OS_BASE, ...NO_GPU, gpu, guestScans: scans, store } });
+  assert.deepEqual(r.guestShared, { updated: 0, stale: 0, failed: 0 }); assert.deepEqual(r.guestScans, { updated: 0, stale: 0, failed: 0 });
+  assert.equal(saved.length, 0); assert.deepEqual(r.errors, ['inventory-unavailable']);
+  assert.match(C.sharedSyncNote(r), /vCenter 인벤토리가 없거나 오래돼 게스트 계정 일부를 확인하지 못함/);
+  for (const st of ['maintenance']) {
+    r = await C.syncSharedForOp(op.id, { _deps: { ...OS_BASE, ...NO_GPU, gpu, guestScans: NO_SCANS, store: { get: () => ({ vms: [vm('vcU', 1), vm('vcM', 1)], vcenters: [{ id: 'vcU', status: st }, { id: 'vcM', status: 'ok' }] }) } } });
+    assert.equal(r.guestShared.updated, 1, '정상 vCenter(vcM)는 갱신'); assert.deepEqual(r.errors, ['inventory-unavailable']);
+  }
+  await R.closeOp(op.id, { cancel: true });
+});
+
+test('반증 C4 · C5 — 다른 접근 경로의 거짓 양성(서버 OS 주소 ↔ iDRAC IP 이름 · 숫자 첫 마디 · 도메인이 다른 같은 짧은 이름)과 엣지 대상의 찾지 못함', () => {
+  const vcenters = [{ id: 'vc1', name: 'A' }, { id: 'vc2', name: 'B' }];
+  const execMap = new Map([['vc1', { where: 'local' }], ['vc2', { where: 'edge', agent: 'edge-2' }]]);
+  const idracAlt = [{ name: '10.5.0.1', hostNames: ['10.5.0.1'] },                       // 대역 스캔이 만든 항목 — 이름이 iDRAC IP · 법인 없음
+    { name: '10.20.30.40 (R740)', hostNames: [] }, { name: 'db01.corp-a.example', hostNames: [] }, { name: 'app07', hostNames: [] }];
+  const bm = [{ id: 'b1', name: 'srv-x', host: '10.5.0.1', os: 'linux', vcenterId: 'vc1' },      // OS 주소가 남의 iDRAC IP 와 같다(사설 대역 겹침)
+    { id: 'b2', name: '10.99.1.1-db', host: '10.5.0.2', os: 'linux', vcenterId: 'vc1' },
+    { id: 'b3', name: 'db01.corp-b.example', host: '10.5.0.3', os: 'linux', vcenterId: 'vc1' },
+    { id: 'b4', name: 'db01', host: '10.5.0.4', os: 'linux', vcenterId: 'vc1' },                 // 한쪽이 도메인 없는 이름이면 잇는다
+    { id: 'b5', name: 'app07.corp-b.example', host: '10.5.0.5', os: 'linux', vcenterId: 'vc1' },
+    { id: 'b6', name: 'nowhere', host: '10.5.0.6', os: 'linux', agent: 'edge-2' }];              // 엣지가 맡은 서버 — iDRAC 이 엣지 등록부에 있을 수 있다
+  const rows = T.composeTargets({ kind: 'os', vcenters, execMap, bm, idracAlt, vcState: new Map() });
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.key, r.alt])), { 'bm:b1': 'none', 'bm:b2': 'none', 'bm:b3': 'none', 'bm:b4': 'idrac', 'bm:b5': 'idrac', 'bm:b6': 'unknown' });
+  const hosts = [{ id: 'vc2:host-1', vcenterId: 'vc2', name: 'esx-far.example' }, { id: 'vc1:host-1', vcenterId: 'vc1', name: 'esx-near.example' }];
+  const er = T.composeTargets({ kind: 'esxi', hosts, vcenters, execMap, idracAlt, vcState: new Map() });
+  assert.deepEqual(Object.fromEntries(er.map((r) => [r.key, r.alt])), { 'esxi:vc2:host-1': 'unknown', 'esxi:vc1:host-1': 'none' });
+});
+
+test('반증 C7 — 전부 검증된 큰 vCenter 의 판정이 타이머를 굶기지 않는다(시간 기준 양보)', async () => {
+  resetRun();
+  const NEW = 'New#Big-Value1'; const N = 3000;
+  const vms = Array.from({ length: N }, (_, i) => vm('vcBig', i));
+  const op = await mkOp('큰 단일', rowsOf(vms.map((v) => `vm:${v.id}`), { corp: 'vcBig' }));
+  await Lg.planValues(op.id, '큰 단일', vms.map((v) => ({ key: `vm:${v.id}`, account: 'root', value: NEW, name: v.name, ip: '', corp: 'vcBig', kind: 'vm-linux' })), { by: 'alice' });
+  for (const v of vms) { await Lg.markSent(op.id, `vm:${v.id}`, 'root'); await Lg.commitVerified(op.id, '큰 단일', `vm:${v.id}`, 'root', {}); }
+  const saved = [];
+  let ticks = 0; const iv = setInterval(() => { ticks += 1; }, 5);
+  const t0 = Date.now();
+  const r = await C.syncSharedForOp(op.id, { _deps: { ...OS_BASE, ...NO_GPU, guestScans: NO_SCANS, store: { get: () => ({ vms }) },
+    gpu: { gpuGuestSettingsLoadError: () => null, loadGpuGuestSettings: () => ({ vcenters: { vcBig: { username: 'root', password: 'old' } } }), saveGpuGuestSettings: (p) => { saved.push(p); } } } });
+  const ms = Date.now() - t0; clearInterval(iv);
+  assert.equal(r.guestShared.updated, 1); assert.equal(saved.length, 1);
+  assert.ok(ms < 40 || ticks >= 1, `판정 ${ms}ms 동안 타이머 ${ticks}회`);
+  await R.closeOp(op.id, { cancel: true });
 });
