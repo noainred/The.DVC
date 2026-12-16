@@ -12,6 +12,7 @@ import { logAudit } from '../../audit.js';
 import { verifyUserOtp, getUser, requirePerm as requireCsvPerm } from '../../auth/auth.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { adminOnly, requireSettingsOwner, fullScopeOnlyWith } from './shared.js';
+import { isMockMode } from '../../mock/demo/flags.js';
 
 // CSV 내보내기는 관리자 이상 + 'data.csv' 권한(v2.643 규약).
 const csvPerm = requireCsvPerm('data.csv');
@@ -20,7 +21,12 @@ const fleetOnly = fullScopeOnlyWith('서버 관리자 비밀번호 일괄 변경
 const gate = [adminOnly, fleetOnly, requireSettingsOwner];
 
 function requireOwnOtp(req, res, next) {
-  if (!config.auth.enabled) return next();
+  // v3.93 점검 ④-2(재현): 인증을 끈 포탈(AUTH_ENABLED=false)에서는 누구인지 모르는 요청이 원장 값을 열고 사본을 받고 변경을 시작했다(2인 승인도 요청자 = 승인자 = 이름 없음이라 성립하지 않는다).
+  //   본인 OTP 가 필요한 동작은 인증이 켜진 포탈에서만 한다. 데모(mock)는 실제 서버 · 실제 값이 없어 그대로 둔다.
+  if (!config.auth.enabled) {
+    if (isMockMode()) return next();
+    return res.status(409).json({ ok: false, code: 'auth-required', reason: '로그인 인증이 꺼진 포탈에서는 서버 비밀번호를 바꾸거나 열람할 수 없습니다 — 인증을 켜고(AUTH_ENABLED) OTP 를 등록한 계정으로 하세요.' });
+  }
   const name = req.user?.username || '';
   const u = getUser(name);
   if (!u?.totpEnabled) return res.status(403).json({ ok: false, reason: '이 작업은 OTP 가 등록된 계정만 할 수 있습니다(서버 비밀번호 변경 · 열람). 사용자 관리에서 OTP 를 등록하세요.', needEnroll: true });

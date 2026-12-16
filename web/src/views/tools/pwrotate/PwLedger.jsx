@@ -19,6 +19,7 @@ const saveText = (name, text) => saveBlob(new Blob([text], { type: 'application/
 function RevealModal({ row, status, onClose }) {
   const [otp, setOtp] = useState('');
   const [which, setWhich] = useState('cur');
+  const whichRef = useRef('cur');
   const [value, setValue] = useState(null);
   const [left, setLeft] = useState(0);
   const [hist, setHist] = useState(null);
@@ -36,11 +37,14 @@ function RevealModal({ row, status, onClose }) {
     timer.current = setTimeout(() => setLeft((n) => n - 1), 1000);
     return () => clearTimeout(timer.current);
   }, [value, left]);
+  // 요청한 칸과 지금 보고 있는 칸이 같을 때만 값을 그린다(v3.93 점검 ⑤-2 재현): 응답을 기다리는 사이 탭을 바꾸면 '이전 값' 탭 아래 현재 값이 떴다 — 잘못 옮겨 적을 수 있다.
+  whichRef.current = which;
   const reveal = async () => {
     setValue(null);
-    const r = await act.run('reveal', () => postJson('/admin/pwrotate/ledger/reveal', { otp, key: row.key, account: row.account, which }), '열었습니다 — 열람은 감사 로그에 남습니다.');
+    const asked = which;
+    const r = await act.run('reveal', () => postJson('/admin/pwrotate/ledger/reveal', { otp, key: row.key, account: row.account, which: asked }), '열었습니다 — 열람은 감사 로그에 남습니다.');
     setOtp('');
-    if (r?.ok) { setValue(String(r.value)); setLeft(Number(r.hideAfterSec) || 30); }
+    if (r?.ok && whichRef.current === asked) { setValue(String(r.value)); setLeft(Number(r.hideAfterSec) || 30); }
   };
   const has = { cur: row.hasCurrent, prev: row.hasPrevious, plan: row.hasPlan };
   return (

@@ -67,12 +67,15 @@ function OpPanel({ id, status }) {
   const [tick, setTick] = useState(0);
   const reqSeq = useRef(0);
   const running = !!op?.running;
+  // 쉬는 동안의 상태 요약 — 4초 폴링이 '도는 중' 을 한 번도 못 본 채 끝난 실행(몇 대짜리 시험) · 다시 대기로 · 정리 뒤에도 목록을 다시 읽게 한다(v3.93 점검 ⑤-3 재현: 표가 '진행 중' 으로 남았다).
+  //   도는 동안은 빈 글자로 고정한다(2만 줄 목록을 4초마다 읽지 않는다).
+  const doneSig = running ? '' : JSON.stringify(op?.summary?.by || {});
   // 서버별 목록은 무겁다(최대 2만 줄) — 회차를 열 때 · 실행이 끝났을 때 · 동작 뒤 · 버튼으로만 읽는다. 도는 동안은 요약(위 4초 폴링)만 움직인다.
   useEffect(() => {
     const my = ++reqSeq.current;
     fetchJson(`/admin/pwrotate/ops/${id}/targets`).then((r) => { if (my === reqSeq.current) { setRows(r.rows || []); setRowsErr(''); } })
       .catch((e) => { if (my === reqSeq.current) setRowsErr(e.message || '목록을 읽지 못했습니다'); });
-  }, [id, running, tick]);
+  }, [id, running, tick, doneSig]);
 
   const [otp, setOtp] = useState('');
   const act = useAct();
@@ -123,7 +126,7 @@ function OpPanel({ id, status }) {
   const doPlan = async () => {
     setPlanFail(null);
     const sec = op.cfg.method === 'compose' ? { secret } : op.cfg.method === 'derive' ? { seed: secret } : op.cfg.method === 'single' ? { single: { values: singles } } : {};
-    const r = await act.run('plan', () => postJson(`/admin/pwrotate/ops/${id}/plan`, body(sec)), (x) => `서버 ${x.servers}대 · 값 ${x.values}개를 원장에 기록했습니다(길이 ${x.lengths.min}~${x.lengths.max}자).`);
+    const r = await act.run('plan', () => postJson(`/admin/pwrotate/ops/${id}/plan`, body(sec)), (x) => `서버 ${x.servers}대 · 값 ${x.values}개를 원장에 기록했습니다(길이 ${x.lengths.min}~${x.lengths.max}자).${x.sameValue ? ` 규칙 조합의 재료(이름 끝 · 주소 끝)가 같아 다른 서버와 같은 값이 된 서버가 ${x.sameValue}대 있습니다.` : ''}`);
     if (r && r.ok === false && r.failures) setPlanFail(r);
     if (r?.ok) { setSecret(''); setSingles({}); }
     after();

@@ -90,11 +90,81 @@ export function winChangeScript({ account, pwFile, mode = 'change' }) {
   ].join('\r\n') + '\r\n';
 }
 
+/* ── WinRM 통로(v3.93 물리 Windows) — 값은 **표준 입력**으로만 받는다(명령줄 · 파일 없음) ───────────────────────── */
+/** 표준 입력 한 줄(base64 로 싼 UTF-8)을 푸는 식. 줄이 없거나 비면 빈 글자가 아니라 **예외**다(빈 비밀번호로 바꾸지 않게). */
+const PS_READ = [
+  "function Read-Pw { $x = [Console]::In.ReadLine(); if ([string]::IsNullOrEmpty($x)) { throw 'no-input' }; [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($x)) }",
+];
+const b64 = (v) => Buffer.from(String(v), 'utf8').toString('base64');
+/** PowerShell 을 스크립트 본문과 함께 부르는 인자(-EncodedCommand = UTF-16LE base64 — 따옴표 · 줄바꿈 문제가 없다). 본문에는 비밀을 넣지 않는다. */
+export function psEncodedArgs(script) {
+  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(String(script), 'utf16le').toString('base64')];
+}
+/**
+ * 변경 스크립트(표준 입력 판) — change 는 두 줄(이전 값 · 새 값), reset 은 한 줄(새 값). 값을 읽지 못하면 계정에 손대기 **전에** 실패한다(PWR input=missing).
+ * @returns {{script:string, stdin:(oldValue:string|null, newValue:string)=>string}}
+ */
+export function winChangeStdin({ account, mode = 'change' }) {
+  const a = okAcct(account);
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    ...PS_READ,
+    '$got = $false',
+    'try {',
+    ...(mode === 'reset' ? ['  $n = Read-Pw'] : ['  $o = Read-Pw', '  $n = Read-Pw']),
+    '  $got = $true',
+    `  $u = [ADSI]'WinNT://./${a},user'`,
+    mode === 'reset' ? '  $u.SetPassword($n)' : '  $u.ChangePassword($o, $n)',
+    '  "PWR change=ok"',
+    '} catch {',
+    '  $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }',
+    '  "PWR change=fail"',
+    '  if (-not $got) { "PWR input=missing" }',
+    '  "PWR hresult=" + (\'{0:X8}\' -f $e.HResult)',
+    '} finally {',
+    '  "PWR end"',
+    '}',
+  ].join('\r\n') + '\r\n';
+  return { script, stdin: (oldValue, newValue) => (mode === 'reset' ? `${b64(newValue)}\r\n` : `${b64(oldValue)}\r\n${b64(newValue)}\r\n`) };
+}
+/**
+ * 로컬 계정의 값이 맞는지 **그 서버 안에서** 확인(계정에 손대지 않는다 — 인증 1회). WinRM 로그인 권한이 없는 계정도 판정할 수 있다.
+ * 출력: PWR valid=1|0 · PWR end. 값은 표준 입력 한 줄.
+ */
+export function winValidateStdin({ account }) {
+  const a = okAcct(account);
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    ...PS_READ,
+    'try {',
+    '  $p = Read-Pw',
+    '  Add-Type -AssemblyName System.DirectoryServices.AccountManagement',
+    "  $c = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)",
+    `  "PWR valid=" + $(if ($c.ValidateCredentials('${a}', $p)) { '1' } else { '0' })`,
+    '} catch {',
+    '  "PWR valid=error"',
+    '} finally {',
+    '  "PWR end"',
+    '}',
+  ].join('\r\n') + '\r\n';
+  return { script, stdin: (value) => `${b64(value)}\r\n` };
+}
+/** 확인 출력 → 'ok' | 'no' | 'unknown'(순수). 끝 표지가 없으면 모름. */
+export function parseWinValidate(stdout) {
+  const s = String(stdout || '').slice(0, 2000).replace(/\r/g, '');
+  if (!/^PWR end$/m.test(s)) return 'unknown';
+  const v = /^PWR valid=(1|0|error)$/m.exec(s)?.[1];
+  return v === '1' ? 'ok' : v === '0' ? 'no' : 'unknown';
+}
+
 /** 변경 출력 → 결과(순수). */
 export function parseWinChange(stdout) {
   const s = String(stdout || '').slice(0, 4000).replace(/\r/g, '');
   if (/^PWR change=ok$/m.test(s)) return { ok: true };
   if (!/^PWR change=fail$/m.test(s)) return { ok: false, unknown: true };          // 결과 줄이 없다 — 바뀌었는지 모른다
+  if (/^PWR input=missing$/m.test(s)) return { ok: false, code: 'input-missing' };  // v3.93 WinRM: 값을 받지 못해 계정에 손대지 않았다
   const hr = (/^PWR hresult=([0-9A-F]{8})$/m.exec(s)?.[1] || '').toUpperCase();
   // 0x800708C5 정책 위반(길이 · 복잡도 · 이력) · 0x8007052D 암호 제한(최소 사용 기간 포함) · 0x80070056 이전 값 틀림 · 0x80070005 권한 없음
   if (hr === '800708C5' || hr === '8007052D') return { ok: false, code: 'policy-reject' };

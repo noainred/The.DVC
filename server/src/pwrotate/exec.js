@@ -50,7 +50,7 @@ async function localChannels(signal) {
     })());
     return clients.get(id);
   };
-  const [{ createSshChannel }, { createGuestChannel }, { createIdracChannel }, { createEsxiChannel }] = await Promise.all([import('./chSsh.js'), import('./chGuest.js'), import('./chIdrac.js'), import('./chEsxi.js')]);
+  const [{ createSshChannel }, { createGuestChannel }, { createIdracChannel }, { createEsxiChannel }, { createWinrmChannel }] = await Promise.all([import('./chSsh.js'), import('./chGuest.js'), import('./chIdrac.js'), import('./chEsxi.js'), import('./chWinrm.js')]);
   const directLogin = async (t, account, password, sig) => {
     const { VimSoapClient } = await import('../vcenter/soapClient.js');
     const c = new VimSoapClient({ id: `esxi-direct:${t.key}`, host: `https://${t.host}`, username: account, password, timeoutMs: 20_000 }, { signal: sig });
@@ -58,7 +58,7 @@ async function localChannels(signal) {
     await c.logout({ timeoutMs: 5_000 }).catch(() => {});
   };
   return {
-    ssh: createSshChannel(), guest: createGuestChannel({ clientFor }), idrac: createIdracChannel(), esxi: createEsxiChannel({ clientFor, directLogin }),
+    ssh: createSshChannel(), winrm: createWinrmChannel(), guest: createGuestChannel({ clientFor }), idrac: createIdracChannel(), esxi: createEsxiChannel({ clientFor, directLogin }),
     async close() { for (const p of clients.values()) { try { const { c } = await p; await c.logout({ timeoutMs: 5_000 }); } catch { /* 로그인에 실패한 접속 */ } } clients.clear(); },
   };
 }

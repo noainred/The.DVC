@@ -6,6 +6,23 @@ import { ActMsg, Note, OtpField, boxStyle, fieldStyle, rowStyle, useAct } from '
 
 const numField = { width: 90 };
 
+// 입력 칸 컴포넌트는 **모듈 최상위**에 둔다(v3.93 점검 ⑤-1 재현): 화면 함수 안에서 선언하면 렌더마다 새 컴포넌트가 되어 다시 마운트된다 —
+//   숫자 칸에 한 글자를 치면 포커스를 잃어 두 자리 이상을 이어 칠 수 없었다.
+const num = (v) => (v === '' ? '' : Number(v));
+function N({ label, value, onChange, range, unit }) {
+  return (
+    <label className="muted" style={fieldStyle}>{label}{range ? ` (${range[0]}~${range[1]})` : ''}
+      <span style={rowStyle}><input className="input" type="number" min={range?.[0]} max={range?.[1]} value={value ?? ''} onChange={(e) => onChange(num(e.target.value))} style={numField} />{unit ? <span style={{ fontSize: 12 }}>{unit}</span> : null}</span>
+    </label>
+  );
+}
+function C({ label, checked, onChange, hint }) {
+  return (
+    <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>{label}{hint ? <span className="muted" style={{ display: 'block', fontSize: 12 }}>{hint}</span> : null}</span></label>
+  );
+}
+
 export default function PwSettings({ status }) {
   const L = status.limits;
   const [s, setS] = useState(() => JSON.parse(JSON.stringify(status.settings)));
@@ -16,7 +33,6 @@ export default function PwSettings({ status }) {
   const act = useAct();
   const set = (patch) => setS((p) => ({ ...p, ...patch }));
   const sub = (k, patch) => setS((p) => ({ ...p, [k]: { ...p[k], ...patch } }));
-  const num = (v) => (v === '' ? '' : Number(v));
   const names = (t) => String(t || '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
   const save = async () => {
     const settings = { ...s, waves: String(waves).split(/[\s,]+/).map(Number).filter((n) => Number.isFinite(n)), linuxLogin: names(linuxLogin), winLogin: names(winLogin) };
@@ -24,15 +40,6 @@ export default function PwSettings({ status }) {
     setOtp('');
     if (r?.ok && r.settings) { setS(JSON.parse(JSON.stringify(r.settings))); setWaves(r.settings.waves.join(', ')); setLinuxLogin(r.settings.linuxLogin.join(', ')); setWinLogin(r.settings.winLogin.join(', ')); }
   };
-  const N = ({ label, value, onChange, range, unit }) => (
-    <label className="muted" style={fieldStyle}>{label}{range ? ` (${range[0]}~${range[1]})` : ''}
-      <span style={rowStyle}><input className="input" type="number" min={range?.[0]} max={range?.[1]} value={value ?? ''} onChange={(e) => onChange(num(e.target.value))} style={numField} />{unit ? <span style={{ fontSize: 12 }}>{unit}</span> : null}</span>
-    </label>
-  );
-  const C = ({ label, checked, onChange, hint }) => (
-    <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
-      <span>{label}{hint ? <span className="muted" style={{ display: 'block', fontSize: 12 }}>{hint}</span> : null}</span></label>
-  );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
@@ -74,6 +81,7 @@ export default function PwSettings({ status }) {
               <option value="change">변경(이전 값을 넣어 바꿈 — 암호화 파일 · 저장 자격증명 보존)</option>
               <option value="reset">재설정(관리자 권한으로 덮어씀 — 그 계정의 암호화 파일을 잃을 수 있음)</option>
             </Select></label>
+          <N label="물리 Windows 서버 WinRM 포트" value={s.winrmPort} onChange={(v) => set({ winrmPort: v })} range={L.winrmPort} unit="HTTPS · NTLM" />
           <N label="자동 재검증(바꾼 뒤)" value={s.reverifyHours} onChange={(v) => set({ reverifyHours: v })} range={[0, 168]} unit="시간 뒤(0 = 안 함)" />
           <N label="열람한 값 가리기" value={s.revealSeconds} onChange={(v) => set({ revealSeconds: v })} range={L.revealSeconds} unit="초 뒤" />
         </div>

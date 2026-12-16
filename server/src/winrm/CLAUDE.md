@@ -27,3 +27,9 @@
 - 3회차: 비401 4xx · 5xx 는 **WS-Man SOAP Fault 일 때만** 로그인 성공(앞단 장비의 맨 5xx 는 아님 — 빠른 길이 열렸다) · ShellId 를 받은 뒤에만 `loggedIn` · `connection-split`(0바이트)은 `passwordSent` 아님.
 - 4회차: 로그인 성공 판정의 Fault 는 **SOAP 1.2(WinRM) 봉투 · WSManFault** 일 때만(앞단의 SOAP 1.1 은 아님) · 인증 뒤 200 SOAP 1.2 는 ShellId 를 못 읽어도 로그인 성공 ·
   AUTHENTICATE 전 설정 실패(인증서 · 채널 바인딩 · NTLM 꺼짐 Fault)는 `preAuthConfig` → 탐침 판정 밖(skip).
+
+## v3.93 — 표준 입력(`winrmRun({ stdin })` · 회귀 `pwrotateWinrm3930.test.js`)
+- 선택 옵션이다 — 주지 않으면 요청 순서 · 명령 옵션이 예전과 같다(Create → Command → Receive → Signal → Delete · `WINRS_CONSOLEMODE_STDIN TRUE`).
+- 주면 Command 를 **파이프 모드**(`COMMAND_OPTIONS_PIPE` — `WINRS_CONSOLEMODE_STDIN FALSE`)로 보내고 Send 한 번에 다 보내며 닫는다(`End="true"`). 다시 보내지 않는다. 글자 · Buffer 만, 64KB 까지(`bad-stdin`).
+- 명령줄에 실으면 안 되는 값(비밀번호)을 넘기는 길이다 — 호출부는 값을 `args` 에 넣지 말 것(명령줄은 프로세스 목록 · 프로세스 생성 감사에 남는다).
+- **실제 Windows 로 확인하지 못했다**(파이프 모드에서 PowerShell `[Console]::In.ReadLine()` 이 Send 한 줄을 받는지 — MS-WSMV 문서 기준의 구현). 가짜 서버는 `test/_fakeWinrm.js`.

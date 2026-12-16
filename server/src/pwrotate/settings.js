@@ -17,7 +17,8 @@ const FILE = () => path.join(config.configDir, 'pwrotate-settings.json');
 
 export const LIMITS = Object.freeze({
   batchSize: [1, 10], perAccountTries: [1, 3], perTargetTries: [1, 5], tryWindowMin: [15, 1440], concurrency: [1, 8], revealSeconds: [10, 120],
-  pilotMax: 200, waves: 6, accounts: 6,
+  pilotMax: 200, waves: 6, accounts: 6, winrmPort: [1, 65535],
+  pilotSharePct: 10, pilotFloor: 5,   // 2인 승인이 켜진 회차의 시험 대수 상한 — 대상의 10%(적어도 5대)까지(v3.93)
 });
 export const DEFAULTS = Object.freeze({
   twoPerson: true,                    // 마지막(전체) 단계 2인 승인 — 기본 켬(2026-12-16 사용자 결정)
@@ -33,6 +34,7 @@ export const DEFAULTS = Object.freeze({
   complexity: { ...DEFAULT_COMPLEXITY },
   linuxLogin: ['root', 'admin'], winLogin: ['Administrator'],
   revealSeconds: 30,
+  winrmPort: 5986,                    // 물리 Windows 서버의 WinRM(HTTPS) 포트(v3.93)
 });
 
 const clampInt = (v, [lo, hi], d) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && typeof v !== 'boolean' && v !== '' && v != null ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -76,6 +78,7 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
     linuxLogin: linuxLogin.length ? linuxLogin : [...DEFAULTS.linuxLogin],
     winLogin: winLogin.length ? winLogin : [...DEFAULTS.winLogin],
     revealSeconds: clampInt(o.revealSeconds, LIMITS.revealSeconds, base.revealSeconds),
+    winrmPort: clampInt(o.winrmPort, LIMITS.winrmPort, base.winrmPort),
   };
 }
 

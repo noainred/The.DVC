@@ -105,7 +105,7 @@ export default function PwTargets({ status, onNew }) {
         </STable>
         {facets.shown.length > SHOW_LIMIT ? <Note>{facets.shown.length.toLocaleString()}대 가운데 앞 {SHOW_LIMIT}대만 보입니다 — 법인 · 종류 · 검색으로 좁히세요.</Note> : null}
         {!facets.shown.length ? <Note>조건에 맞는 서버가 없습니다.</Note> : null}
-        <Note>VM 은 vCenter 의 게스트 작업(VMware Tools)으로, 물리 Linux 는 SSH 로, ESXi 는 vCenter 를 거쳐, iDRAC 은 Redfish 로 바꿉니다. 물리 Windows 는 접속 모듈(WinRM)이 아직 없어 ‘통로 없음’ 으로 남습니다.</Note>
+        <Note>VM 은 vCenter 의 게스트 작업(VMware Tools)으로, 물리 Linux 는 SSH 로, ESXi 는 vCenter 를 거쳐, iDRAC 은 Redfish 로 바꿉니다. 물리 Windows 는 WinRM(HTTPS · NTLM — 포트는 설정 탭)으로 바꿉니다. 서버의 WinRM 인증서를 먼저 승인해야 하고, HTTPS 리스너가 없거나 NTLM 을 막은 서버는 접속되지 않습니다.</Note>
       </div>
 
       {kind === 'os' ? (

@@ -84,7 +84,7 @@ export async function runPwRotateWorkerOnce() {
   busy = true;
   try {
     let r;
-    try { r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/pwrotate-ops`, config.agent.name), { headers: headers(), timeoutMs: 15_000, retries: 1 }); }
+    try { r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/pwrotate-ops`, config.agent.name), { headers: headers(), timeoutMs: 15_000, retries: 0 }); }   // 재시도 없음(v3.93 점검 ④-3): 인출은 읽으면 지워진다 — 첫 응답이 유실된 뒤의 재시도는 빈 목록을 받고, 그 묶음은 실행되지 않은 채 '결과 모름' 이 됐다
     catch (e) { const msg = `인출 실패 — ${String(e?.message || e).slice(0, 200)}`; _last = { at: Date.now(), ok: false, error: msg }; noteError(msg); if (_logChange('인출', msg)) console.warn(`[pwrotate-edge] ${msg}`); return null; }
     const receivedAt = Date.now();
     if (!r.ok) {
