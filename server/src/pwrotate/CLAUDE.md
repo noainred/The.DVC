@@ -13,7 +13,7 @@
   원장을 만들 때의 키와 지금 키가 같은지는 `ledger.keyCheck`(meta.keyCheck)가 본다 — 다르면 새 값을 기록하지 않는다(A2 · `secResidual1127G2Evidence` DIRECT_SEAL 의 db 항목).
   봉인에 실패하면 던진다(평문으로 내려가지 않는다). 읽기는 `openStrict` — 못 읽은 값을 빈 문자열로 바꾸지 않는다.
   `pwrotate.db` 는 `SECRET_FILES` 에 넣지 않는다(JSON 봉인 대상이 아니다 — 칸 단위로 이미 봉인).
-- **값을 싣는 응답은 둘뿐**: `/ledger/reveal`(한 대 · 한 칸 · 본인 OTP · no-store · 감사 · 이력) 과 `/ledger/offsite`(사람이 넣은 문구로 봉인한 사본).
+- **값을 싣는 응답은 셋뿐**(아래 v3.94 요약): `/ledger/reveal`(한 대 · 한 칸 · 본인 OTP · no-store · 감사 · 이력) 과 `/ledger/offsite`(사람이 넣은 문구로 봉인한 사본).
   목록 · 상태 · CSV · 감사 로그 · 오류 문구 · 콘솔에는 값도 지문도 없다. '전체 보기' · 평문 내보내기를 만들지 말 것.
 - 지문(`ledger.fingerprint`)은 설치본마다 다른 키의 HMAC(base64url 22자)이다 — 같은 값인지 대조하는 데만 쓴다. `sanitize.js` 의 지문 정규식을
   16진 전용으로 되돌리면 시도 기록 · 이전 값이 전부 버려진다(실제 있었던 결함 — 테스트가 고정).
@@ -66,26 +66,20 @@
 - 정직한 한계: 물리 Windows(WinRM 통로 — v3.93)의 표준 입력 · 스크립트는 **실제 Windows 로 확인하지 못했다**(가짜 WinRM 서버뿐) · iDRAC · ESXi · Windows 게스트 · AD(LDAP)는 실기 없이 가짜 통로 테스트만 했다(v3.92 시점) ·
   SSH 대상은 호스트 키를 한 번 승인해야 한다(`peerTrust`) · 키 파일이 같은 호스트에 있어 at-rest 보호이며 호스트 완전 장악은 못 막는다(포탈 밖 사본을 둘 것).
 
-## v3.93 — 물리 Windows(WinRM) · 5축 점검(회귀 `pwrotateWinrm3930.test.js` · `pwrotateHunt3930.test.js`)
+## v3.93 · v3.94 — 요약(풀이 · 근거는 `docs/design/admin-password-rotation/README.md` '규칙 기록 v3.93' · '규칙 기록 v3.94')
 
-- **WinRM 통로(`chWinrm.js`)**: 물리 Windows 서버는 `channel:'winrm'`(주소가 없으면 통로 없음). HTTPS + NTLMv2 만(`winrm/CLAUDE.md`), 포트는 설정 `winrmPort`(등록부의 port 는 SSH 포트라 쓰지 않는다 —
-  대상의 `ref.port` 에 WinRM 포트를 실어 엣지까지 같은 입력으로 간다). 장비 인증서 미승인 · 채널 바인딩 불가는 `hostkey` 로 분류한다(비밀번호를 보내기 전에 멈춘다).
-  **값은 표준 입력(WS-Man Send)으로만** — 스크립트 본문(-EncodedCommand)에는 계정 이름뿐이다. 값을 못 받은 스크립트는 계정에 손대기 전에 실패한다(`input-missing` — 빈 비밀번호로 바꾸지 않는다).
-  WinRM 은 호출마다 인증한다(`persistent:false` — 로그인 확인 · 점검 · 변경 · 검증). 로그인 계정이 아닌 계정의 검증은 열린 관리자 로그인 안에서 하고(`live` 맵 · 맞음만 단정), 직접 로그인의 거부는 '모름' 이다.
-- **단계는 법인마다 유도한다**(`ops.corpStage` — 그 법인이 넣은 대수 기준. 회차 전역 번호 + 1 이 아니다): 한 법인만 골라 시작하거나 허용 시간 밖이라 한 대도 못 넣어도 다른 법인의 단계가 올라가지 않는다.
-  **시험은 회차에 한 번**(시험 대수는 회차 합계 — 시험에 넣은 서버가 있으면 아직 0대인 법인은 첫 비율 단계부터. 법인마다 시험을 요구하면 법인 28곳에서 시험만 여섯 번 돈다 — 반증).
-  이번 시작 = 고른 법인 가운데 가장 뒤처진 단계, 그 단계의 법인만. `ops.wave` 는 '마지막으로 시작한 단계' 표시일 뿐이다 — 다음 단계를 여기서 계산하지 말 것.
-- **남은 서버를 전부 넣는 시작은 전체 단계**(2인 승인 대상 · `previewWave.isLast`) · 2인 승인이 켜진 회차의 시험 대수는 `ops.pilotCap`(대상의 `LIMITS.pilotSharePct`% · 적어도 `pilotFloor`대)까지.
-  승인 뒤 시작이 던지면 승인 표지를 되돌린다.
-- **검증은 보낸 계정만 · 보낸 값으로만**(`runner.verifyInput` — 원장 단계 sent · check): 보내지 않은 계정의 예정 값으로 접속하지 않고, 예정 값을 못 열면 옛 값으로 대신 확인하지 않는다.
-  경유(로그인) 계정 값 = 보냈으면 예정 값 · 아니면 원장 현재 값 · 없으면 사전 점검에서 맞은 후보. 검증의 인증 결과도 시도 기록에 남긴다. 보낸 계정이 다 확인됐는데 보내지 않은 계정이 남으면 `failed/partial-left`.
-  이 회차가 이미 바꾼 계정에는 사전 점검 조합(combo)이 낡았다 — `buildTargetInput` 이 원장 현재 값의 지문으로 바꿔 넣는다(이 회차의 verified 이력이 있는 계정만).
-- **잠긴 Linux 계정은 바꾸지 않는다**(`linux.rootChangeSh` — shadow 둘째 칸이 `!` · `*` 로 시작하면 chpasswd 를 부르지 않는다. chpasswd 는 잠금 표시까지 지운다): 그 계정만 건너뛰고(`account-locked`) 다른 계정은 계속한다.
-- 실행 그룹 하나가 던지면 전체를 멈추고 **모든 그룹이 끝난 뒤** 닫는다(`execute` — 닫힌 뒤에도 다른 그룹이 변경을 보내지 않게) · 남은 '진행 중' 행은 `settleRunning`(재시작 복구와 같은 규칙 —
-  계정별 **마지막** 이력이 보냄 계열일 때만 '변경 보냄') · 차단기는 **이번 실행에서 끝난 서버만** 센다.
-- 검증할 '보낸 계정' 이 없는 '변경 보냄' 서버는 검증이 접속 없이 원장으로 판정한다(`runChunk` — 남겨 두지 않는다) · 설정 파일 읽기 오류 중에는 저장을 503 `settings-unreadable` 로 거절한다.
-- 게스트 통로: 시작에 실패하면 올린 파일(비밀번호 임시 파일 포함)을 지운다 · 시작 전 실패(`notStarted` · 값 형식)는 '결과 모름' 이 아니라 미변경이다(새 값 로그인을 시도하지 않는다).
-- 인증이 꺼진 포탈(`AUTH_ENABLED=false`)에서는 OTP 가 필요한 동작(변경 · 열람 · 사본 · 설정)을 409 `auth-required` 로 거절한다(데모는 예외 — 실제 값이 없다).
-- 엣지: 인출은 **재시도 없음**(읽으면 지워진다) · 정제의 형식 검사는 글자일 때만(`isAcct` · `isFp` — 배열이 정규식을 통과한다) · AD 실패 사유도 고정 문구.
-- 추가 대상 · AD 주소는 `ssrfBlockReason`(루프백 · 링크 로컬 · 메타데이터 거절 — 이름이 그 대역으로 해석되는 경우는 막지 못한다).
+회귀 `pwrotateWinrm3930` · `pwrotateHunt3930` · `pwrotateLeft3940{a,b,c,d}`.
+- **WinRM 통로(`chWinrm.js`)**: 물리 Windows · HTTPS + NTLMv2 · 포트는 설정 `winrmPort` · 값은 표준 입력(Send)으로만 · 인증서 미승인은 `hostkey` · 로그인 계정이 아닌 계정의 확인은 열린 로그인 안에서(`validateNeedsLogin` — 그 계정으로 직접 로그인하지 않는다).
+- **단계는 법인마다 유도**(`ops.stageTally` · `corpStage`) · 시험은 회차에 한 번 · 남은 서버 전부는 전체 단계(2인 승인) · 시험 대수 상한(`pilotCap`). `ops.wave` 로 다음 단계를 계산하지 말 것(화면은 `opView.stages`).
+- **검증은 보낸 계정만 · 보낸 값으로만**(`verifyInput`) · 보낸 계정이 없는 '변경 보냄' 은 원장으로 판정 · 잠긴 Linux 계정은 바꾸지 않고(`rootChangeSh`) 예정 값을 버리며 메모를 남긴다.
+- **시한은 호출을 실제로 끊는다**(`exec.sessionView` — 게스트 · ESXi): 보내기 전에 끊기면 미변경(`unreachable/timeout`), 보낸 뒤면 결과 모름(`sent`). 시한 뒤에는 검증 · 되돌리기 · 다음 계정을 시작하지 않는다.
+- **nologin 셸 계정**은 su 로 확인할 수 없다 — root 권한에서 shadow 해시 대조(`linux.hashCheckSh` · 값은 표준 입력)로 확인하고 사유(`nologin-hash` · `nologin-changed`)를 남긴다. root 의 `su` 는 검증이 아니다(비밀번호를 묻지 않는다).
+- **약화하는 설정 변경은 다른 설정 소유자의 승인**(`settings.weakenings` · `proposeSettings` — 2인 승인 끔 · 단계 줄임 · 비율 올림 · 시도 상한 올림 · 차단기 완화 · 허용 창 끔 · 새 값 기준 낮춤). 대기는 메모리 전용 · 30분 · 요청자 ≠ 승인자 · 승인자가 없으면 즉시 적용 + 감사. 약화 칸을 더하면 `WEAKEN_TEXT` 와 시험에 함께.
+- **값을 싣는 응답은 셋**: `/ledger/reveal`(`dropped` = 버린 예정 값 포함) · `/ledger/offsite` · `/ledger/rederive`(씨앗을 본문으로 다시 받아 한 대 재계산 — 씨앗은 저장 · 감사 · 로그에 없다).
+- **이력 정리(`prune.js`)**: 진행 중 회차의 이력 · 시도 기록과 계정별 가장 최근 값 행은 지우지 않는다 · `ledger` 표는 지우지 않는다 · 6시간 스로틀(기동 첫 틱 금지).
+- **같은 작전의 다음 회차**는 바꿀 계정이 전부 검증된 서버만 건너뛴다(`campaignDone`) · 같은 통로 · 실행 위치 · 주소 · 포트의 중복 등록은 뒤의 것을 제외(`duplicate-address`) · 차단기는 집계로 읽는다(`breakerInput` — `classify.breakerVerdict` 와 대조 시험).
+- **디렉터리 계정 꼴(`DOMAIN\user` · `user@domain`)은 거절**(회차 만들기 · 설정 — 말없이 거르지 않는다).
+- **저장 계정 갱신**: 서버만의 값은 검증 뒤(중앙 `credsync` · 엣지는 자기 등록부를 그 묶음이 받은 값으로) · 공통 계정 · iDRAC 스캔 대역은 **단일 비밀번호 회차에서 그 계정을 쓰는 서버가 전부 같은 새 값으로 검증됐을 때만**(회차를 닫을 때 `syncSharedForOp`).
+- 엣지: 인출은 재시도 없음 · 앞 묶음 실행 중에는 인출 대기 시한이 멈춘다(상한 `HOLD_MAX_MS`) · AD 조회는 시한 + gzip 회신 · 정제 형식 검사는 글자일 때만 · 사유 문구는 고정.
+- 인증이 꺼진 포탈은 409 `auth-required` · 설정 파일 읽기 오류 중 저장은 503 `settings-unreadable` · 추가 대상 · AD 주소는 `ssrfBlockReason` · iDRAC 연속 401 뒤의 401 은 `lockout`(거부로 세지 않는다).
 - **알고 남긴 것 · 병합 뒤 남긴 것 · v3.93 미확정**은 `docs/design/admin-password-rotation/README.md` '알고 남긴 것' 절로 옮겼다(크기 상한) — 다음 점검의 첫 후보다.

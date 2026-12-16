@@ -234,12 +234,17 @@ export async function opView(id) {
   };
 }
 
+/** 목록용 — 회차 cfg 의 단계 수(못 읽으면 null: 화면은 이름을 지어내지 않는다). */
+function lastWaveOf(cfgText) {
+  try { const w = JSON.parse(cfgText || 'null')?.settings?.waves; return Array.isArray(w) ? w.length : null; } catch { return null; }
+}
+
 export async function listOps({ limit = 200 } = {}) {
   const db = await pwDb();
-  const ops = db.all('SELECT id, campaign, kind, scope, title, status, phase, wave, created_by, created_at, updated_at, finished_at, note FROM ops ORDER BY created_at DESC LIMIT ?', Math.floor(limit));
+  const ops = db.all('SELECT id, campaign, kind, scope, title, status, phase, wave, created_by, created_at, updated_at, finished_at, note, cfg FROM ops ORDER BY created_at DESC LIMIT ?', Math.floor(limit));
   return ops.map((o) => {
     const rows = db.all('SELECT state, pre_state, COUNT(*) AS n FROM op_targets WHERE op_id = ? GROUP BY state, pre_state', o.id).map((r) => ({ state: effState(r), n: r.n }));
-    return { id: o.id, campaign: o.campaign, kind: o.kind, scope: o.scope, title: o.title || '', status: o.status, phase: o.phase, wave: o.wave, createdBy: o.created_by || '', createdAt: o.created_at, updatedAt: o.updated_at, finishedAt: o.finished_at ?? null, note: o.note || '', summary: summarize(rows) };
+    return { id: o.id, campaign: o.campaign, kind: o.kind, scope: o.scope, title: o.title || '', status: o.status, phase: o.phase, wave: o.wave, createdBy: o.created_by || '', createdAt: o.created_at, updatedAt: o.updated_at, finishedAt: o.finished_at ?? null, note: o.note || '', lastWave: lastWaveOf(o.cfg), summary: summarize(rows) };
   });
 }
 
