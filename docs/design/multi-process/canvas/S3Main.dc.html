@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>3단계 — 장비 작업자 · 켜짐 · 정상</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 28px 36px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div class="muted" style="font-size: 12px">설정 › 수집 주기 · 임계 › <b style="color: #e6edf6">수집 작업자</b></div>
+  <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+    <div style="min-width: 0; flex: 1 1 520px">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 800">수집 작업자</h1>
+      <div class="muted" style="margin-top: 4px">스토리지 · SAN 스위치 · 네트워크(CVP) · PDU · 아이실론 · Veeam 수집을 별도 프로세스가 맡습니다. 이 포탈은 이제 어떤 장비에도 주기 접속을 하지 않습니다.</div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <span class="tag ok">켜짐 · 작업자 2개 정상</span>
+      <button class="btn">작업자 수 · 자동(2)</button>
+      <button class="btn">다시 배정</button>
+      <button class="btn">끄기</button>
+    </div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #243049; padding-bottom: 0">
+    <div style="padding: 8px 14px; color: #8b9bb4; font-weight: 600">vCenter · VM <span class="mono">4</span></div>
+    <div style="padding: 8px 14px; color: #8b9bb4; font-weight: 600">물리 서버 <span class="mono">4</span></div>
+    <div style="padding: 8px 14px; color: #e6edf6; font-weight: 700; border-bottom: 2px solid #3b82f6; margin-bottom: -1px">장비 <span class="mono">2</span></div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 10px">
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">포탈 프로세스 · 메인 스레드</div><div class="v" style="color: #86efac">3%</div><div class="muted" style="font-size: 11.5px">장비 분리 전 같은 시각대 평균 9%</div><div class="bar"><div style="width: 3%; height: 100%; background: #22c55e"></div></div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">포탈의 주기 접속</div><div class="v" style="color: #86efac">0</div><div class="muted" style="font-size: 11.5px">vCenter · 물리 서버 · 장비 모두 작업자가</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">장비</div><div class="v">445</div><div class="muted" style="font-size: 11.5px">영역 6 · 법인 엣지가 수집하는 38대는 그대로</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">주기를 넘긴 영역</div><div class="v">0</div><div class="muted" style="font-size: 11.5px">가장 빠듯한 영역 — 네트워크(CVP) · 주기의 71%</div></div>
+    <div class="card kpi"><div class="muted" style="font-size: 11.5px">작업자 전체</div><div class="v">10개 · 약 3.9코어</div><div class="muted" style="font-size: 11.5px">vCenter 4 · 물리 서버 4 · 장비 2 · 메모리 5.6 GB</div></div>
+
+  </div>
+
+  <div class="card" style="padding: 14px; min-width: 0">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px">
+      <div style="font-weight: 700; font-size: 14px">작업자</div>
+      <div class="muted" style="font-size: 12px">한 영역은 한 작업자가 통째로 맡습니다. 무거운 영역이 같은 작업자의 다른 영역 주기를 밀면 여기서 먼저 보입니다.</div>
+    </div>
+    <div style="overflow-x: auto">
+    <table class="t" style="min-width: 1020px">
+      <thead><tr>
+        <th scope="col" style="width: 9%">작업자</th><th scope="col" style="width: 9%">상태</th><th scope="col" style="width: 12%">CPU</th><th scope="col" style="width: 9%">메모리</th><th scope="col" style="width: 31%">맡은 영역</th><th scope="col" style="width: 8%">장비</th><th scope="col" style="width: 9%">인증 멈춤</th><th scope="col" style="width: 13%">다시 띄운 횟수</th>
+      </tr></thead>
+      <tbody>
+        <tr><th scope="row" style="background: transparent; color: #e6edf6; border-bottom: 1px solid #1f2a40" class="mono">dev-1</th><td><span class="tag ok">수집 중</span></td><td><span class="mono">21%</span><div class="bar"><div style="width: 21%; height: 100%; background: #3b82f6"></div></div></td><td class="mono">356 MB</td><td>스토리지 · SAN 스위치 · 아이실론</td><td class="mono">114</td><td><span class="tag warn">1</span></td><td class="mono">0</td></tr>
+        <tr><th scope="row" style="background: transparent; color: #e6edf6" class="mono">dev-2</th><td><span class="tag ok">수집 중</span></td><td><span class="mono">31%</span><div class="bar"><div style="width: 31%; height: 100%; background: #3b82f6"></div></div></td><td class="mono">388 MB</td><td>네트워크(CVP) · PDU · Veeam</td><td class="mono">331</td><td><span class="mono">0</span></td><td class="mono">0</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <div class="card" style="padding: 14px; min-width: 0">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 8px">
+      <div style="font-weight: 700; font-size: 14px">영역 배정</div>
+      <div class="muted" style="font-size: 12px">영역마다 수집 주기 · 동시 수집 수가 따로 있어 영역 단위로 나눕니다. 한 줄을 눌러 작업자를 고정할 수 있습니다.</div>
+      <div style="margin-left: auto; display: flex; gap: 8px"><span class="tag blue">자동 5</span><span class="tag warn">수동 고정 1</span></div>
+    </div>
+    <div style="overflow-x: auto">
+    <table class="t" style="min-width: 1020px">
+      <thead><tr>
+        <th scope="col" style="width: 15%">영역</th><th scope="col" style="width: 9%">장비</th><th scope="col" style="width: 17%">한 주기 / 주기</th><th scope="col" style="width: 14%">담당 작업자</th><th scope="col" style="width: 24%">이력 · 판정</th><th scope="col" style="width: 21%">상태</th>
+      </tr></thead>
+      <tbody>
+        <tr><td><b>스토리지</b></td><td class="mono">46</td><td><span class="mono">3분 10초 / 10분</span><div class="bar"><div style="width: 32%; height: 100%; background: #3b82f6"></div></div></td><td><span class="mono">dev-1</span></td><td>포탈 · 지금과 같은 표 · 같은 키</td><td><span class="tag ok">정상</span> <span class="tag warn">인증 멈춤 1</span></td></tr>
+        <tr><td><b>SAN 스위치</b></td><td class="mono">62</td><td><span class="mono">1분 48초 / 5분</span><div class="bar"><div style="width: 36%; height: 100%; background: #3b82f6"></div></div></td><td><span class="mono">dev-1</span></td><td>포탈 · 지금과 같은 표 · 같은 키</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td><b>아이실론 디렉터리</b></td><td class="mono">6</td><td><span class="mono">하루 1회 · 지난 회 41분</span></td><td><span class="mono">dev-1</span></td><td>포탈 · 지금과 같은 표 · 같은 키</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td><b>네트워크(CVP)</b></td><td class="mono">4 · 관리 장비 412</td><td><span class="mono">3분 33초 / 5분</span><div class="bar"><div style="width: 71%; height: 100%; background: #3b82f6"></div></div></td><td><span class="mono">dev-2</span> <span class="tag warn">고정</span></td><td>포탈 · 원래 키로 적재</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td><b>PDU</b></td><td class="mono">318</td><td><span class="mono">1분 12초 / 5분</span><div class="bar"><div style="width: 24%; height: 100%; background: #3b82f6"></div></div></td><td><span class="mono">dev-2</span></td><td>포탈 · 받을 때 적재 · 판정</td><td><span class="tag ok">정상</span></td></tr>
+        <tr><td><b>Veeam</b></td><td class="mono">9</td><td><span class="mono">2분 05초 / 10분</span><div class="bar"><div style="width: 21%; height: 100%; background: #3b82f6"></div></div></td><td><span class="mono">dev-2</span></td><td>포탈 · 지금과 같은 표 · 같은 키</td><td><span class="tag ok">정상</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="muted" style="font-size: 12px; margin-top: 8px">법인 엣지가 수집하는 장비는 그대로 두고 각 영역 화면에 함께 보입니다 · 사람이 누른 조작(지금 수집 · 연결 테스트 · 점검 · 백업 실행)은 그 장비를 맡은 작업자가 실행합니다.</div>
+  </div>
+
+  <div class="muted" style="font-size: 11.5px">시안의 이름 · 수치는 전부 가짜입니다. 주기(스토리지 10분 · SAN · 네트워크 · PDU 5분 · Veeam 10분 · 아이실론 하루)만 지금 코드의 기본값이고, 화면에는 설정값을 그대로 보여 줍니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":984}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

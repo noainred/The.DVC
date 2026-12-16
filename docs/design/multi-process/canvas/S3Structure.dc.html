@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>3단계 — 장비 수집 분리 구조</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 700px; background: #0a0e17">
+<div style="position: absolute; left: 64px; top: 120px; width: 400px; height: 460px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<div style="position: absolute; left: 560px; top: 120px; width: 360px; height: 460px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<div style="position: absolute; left: 1040px; top: 120px; width: 336px; height: 460px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<svg role="img" aria-label="장비 작업자 dev-1 에서 포탈의 받아서 합치기로, 수집 결과" width="183" height="8" viewBox="0 0 183 8" preserveAspectRatio="none" style="position: absolute; left: 889px; top: 272px; width: 183px; height: 8px; overflow: visible; fill: none; stroke: #aebbd0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="s3-arrow-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#aebbd0" stroke="none" style="stroke: none; fill: #aebbd0; fill: context-stroke"/></marker></defs><path d="M 183 4 L 4 4" marker-end="url(#s3-arrow-1)"></path></svg>
+<svg role="img" aria-label="포탈의 감독에서 장비 작업자 dev-2 로, 기동과 배정" width="183" height="8" viewBox="0 0 183 8" preserveAspectRatio="none" style="position: absolute; left: 888px; top: 344px; width: 183px; height: 8px; overflow: visible; fill: none; stroke: #3b82f6; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="s3-arrow-2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#3b82f6" stroke="none" style="stroke: none; fill: #3b82f6; fill: context-stroke"/></marker></defs><path d="M 0 4 L 179 4" marker-end="url(#s3-arrow-2)"></path></svg>
+<div style="position: absolute; left: 96px; top: 176px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>화면 · API · 알람 · 메일</span></div>
+<div style="position: absolute; left: 96px; top: 248px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>받아서 합치기 · 감독(1 · 2단계)</span></div>
+<div style="position: absolute; left: 96px; top: 320px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(245,158,11,.12); border: 1px solid #f59e0b; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>장비 수집 — 영역 6개</b><br>스토리지 · SAN · 네트워크 · PDU · 백업 등</span></div>
+<div style="position: absolute; left: 96px; top: 392px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>사람이 누른 조작 · 라이브 조회</span></div>
+<div style="position: absolute; left: 592px; top: 176px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span>화면 · API · 알람 · 메일</span></div>
+<div style="position: absolute; left: 592px; top: 248px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>받아서 합치기</b><br>이력 적재 · 임계 판정 · 알림</span></div>
+<div style="position: absolute; left: 592px; top: 320px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>감독</b><br>작업자 10개 기동 · 감시 · 배정</span></div>
+<div style="position: absolute; left: 592px; top: 392px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>조작 전달</b><br>누른 즉시 맡은 작업자에게</span></div>
+<div style="position: absolute; left: 1072px; top: 176px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #101726; border: 1px solid #1f2a40; color: #8b9bb4; border-radius: 10px; font-size: 13.5px"><span>vCenter 작업자 × 4(1단계)</span></div>
+<div style="position: absolute; left: 1072px; top: 248px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>dev-1</b> · 스토리지 · SAN · 아이실론</span></div>
+<div style="position: absolute; left: 1072px; top: 320px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; color: #e6edf6; border-radius: 10px; font-size: 13.5px"><span><b>dev-2</b> · 네트워크 · PDU · Veeam</span></div>
+<div style="position: absolute; left: 1072px; top: 392px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #101726; border: 1px solid #1f2a40; color: #8b9bb4; border-radius: 10px; font-size: 13.5px"><span>물리 서버 작업자 × 4(2단계)</span></div>
+<div style="position: absolute; left: 64px; top: 48px; font-size: 24px; line-height: 33.6px; font-weight: 800; color: #e6edf6">장비 수집 분리 — 3단계 구조 · 세 단계 뒤 전체 그림</div>
+<div style="position: absolute; left: 64px; top: 84px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #8b9bb4">스토리지 · SAN · 네트워크 · PDU · 아이실론 · Veeam 수집도 작업자가 — 포탈은 어떤 장비에도 주기 접속을 하지 않는다</div>
+<div style="position: absolute; left: 84px; top: 134px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #fcd34d">2단계까지 — 포탈 프로세스가 아직 하는 일</div>
+<div style="position: absolute; left: 580px; top: 134px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #93c5fd">3단계 뒤 — 포탈 프로세스</div>
+<div style="position: absolute; left: 1060px; top: 134px; font-size: 13px; line-height: 18.2px; font-weight: 600; color: #93c5fd">수집 작업자 프로세스 × 10</div>
+<div style="position: absolute; left: 96px; top: 468px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">영역 폴러 6개가 화면과 같은 스레드에서 돈다 —</div>
+<div style="position: absolute; left: 96px; top: 492px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">큰 응답 해석 · 압축 · DB 쓰기 동안 화면이 멈춘다</div>
+<div style="position: absolute; left: 96px; top: 532px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">평균은 낮아도 순간 멈춤이 생기는 자리</div>
+<div style="position: absolute; left: 592px; top: 468px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">어떤 장비에도 주기 접속을 하지 않는다</div>
+<div style="position: absolute; left: 592px; top: 492px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">이력 · 판정 · 알림은 지금과 같은 DB · 같은 키</div>
+<div style="position: absolute; left: 592px; top: 532px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #86efac">세 단계 뒤 포탈에 남는 것 — 화면 · 판정 · 감독</div>
+<div style="position: absolute; left: 1072px; top: 468px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">한 영역 = 한 작업자(영역별 주기 · 동시 수 그대로)</div>
+<div style="position: absolute; left: 1072px; top: 492px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">한 장비에는 한 프로세스만 접속</div>
+<div style="position: absolute; left: 1072px; top: 532px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">작업자 10개 · 16코어 중 약 4코어(예시)</div>
+<div style="position: absolute; left: 940px; top: 248px; width: 80px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #aebbd0">수집 결과</div>
+<div style="position: absolute; left: 940px; top: 360px; width: 80px; text-align: center; font-size: 13px; line-height: 18.2px; font-weight: 500; color: #93c5fd">기동 · 배정</div>
+<div style="position: absolute; left: 64px; top: 604px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">스토리지 · 아이실론은 법인 엣지가 운영에서 쓰는 경로 그대로입니다. SAN(포트 전량 전송) · Veeam(‘지금 읽기’ 전달) · 네트워크(원래 키로 적재)는 작은 보완이 필요합니다. 수치는 예시입니다.</div>
+<div style="position: absolute; left: 64px; top: 632px; width: 1312px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #fcd34d"><b>풀어야 할 것</b> — PDU 는 지금 엣지 경로가 전력 이력과 임계 판정 · 알림을 ‘수집한 쪽’ 에 둡니다. 스토리지처럼 포탈이 받을 때 적재 · 판정하도록 바꾸고, 작업자 쪽의 적재 · 알림은 끕니다(알림이 두 번 가지 않게).</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":700}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
