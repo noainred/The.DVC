@@ -1,0 +1,309 @@
+/**
+ * pwrotate/ops.js — 회차(op)의 저장 · 조회 · 순수 판정(시도 예산 · 단계 대상 고르기 · 승인 표지).
+ * 실행(접속)은 runner.js 가 한다 — 이 파일은 DB 와 계산만.
+ *
+ * 되돌리면 안 되는 규칙(설계 §4-1)
+ *  · 회차는 만들 때 설정을 **사본으로 고정**한다(cfg.settings) — 진행 중인 회차의 2인 승인 · 시도 상한을 설정 변경으로 바꿀 수 없다.
+ *  · 기존 후보 값은 `op_cands` 에 **항상 봉인**해 둔다(전역 저장 정책과 무관 — vault.sealAlways). 회차를 닫으면 지운다.
+ *  · 회차 비밀 문구 · 씨앗 · 단일 비밀번호는 저장하지 않는다(같은 값을 다시 넣었는지 대조할 지문만 — 풀 수 없다).
+ *  · 넣을 조합은 **시도 예산** 안에서만 고른다. 한 번 거부된 (계정, 값)은 다시 넣지 않는다. 자동 재시도 없음.
+ *  · 응답에 값(비밀번호)을 싣지 않는다 — 지문도 응답에는 싣지 않는다(내부 대조용).
+ */
+import crypto from 'node:crypto';
+import { pwDb, jparse } from './db.js';
+import { sealAlways, openStrict } from './vault.js';
+import { fingerprint, attemptState, currentValue } from './ledger.js';
+import { METHODS, SINGLE_SCOPES, normalizeRule } from './policy.js';
+import { ACCOUNT_RE } from './linux.js';
+import { WIN_ACCOUNT_RE } from './windows.js';
+import { TERMINAL, STATES, summarize } from './classify.js';
+import { loadSettings, LIMITS } from './settings.js';
+import { loadTargets, filterTargets, OS_KINDS } from './targets.js';
+
+export const OP_KINDS = Object.freeze(['os', 'esxi', 'idrac']);
+export const MAX_CANDS = 5;
+export const MAX_TARGETS = 20_000;
+export const APPROVAL_TTL_MS = 30 * 60_000;
+const ACTIVE = "('idle','running','paused')";
+const now = () => Date.now();
+const s = (v, n = 200) => String(v ?? '').trim().slice(0, n);
+const opError = (status, reason, extra = {}) => Object.assign(new Error(reason), { status, expose: true, ...extra });
+export { opError };
+
+/* ── 만들기 ─────────────────────────────────────────────────────────────── */
+
+function normalizeScope(input = {}, kind) {
+  const arr = (v, max, re) => (Array.isArray(v) ? [...new Set(v.map((x) => s(x, 300)).filter((x) => x && (!re || re.test(x))))].slice(0, max) : []);
+  const scope = {
+    vcenterIds: arr(input.vcenterIds, 200),
+    kinds: kind === 'os' ? arr(input.kinds, 4).filter((k) => OS_KINDS.includes(k)) : [],
+    keys: arr(input.keys, MAX_TARGETS, /^[A-Za-z]{1,8}:[^\s]{1,280}$/),
+    ad: input.ad === 'joined' || input.ad === 'unjoined' ? input.ad : 'any',
+    folder: null,
+  };
+  if (input.folder && typeof input.folder === 'object' && typeof input.folder.path === 'string' && input.folder.vcenterId) {
+    scope.folder = { vcenterId: s(input.folder.vcenterId, 128), path: String(input.folder.path).slice(0, 1024) };
+  }
+  return scope;
+}
+
+/**
+ * 회차 만들기. 대상 목록을 지금의 인벤토리로 굳히고(이후 인벤토리가 바뀌어도 이 회차의 대상은 그대로), 후보 값을 봉인해 둔다.
+ * @param {object} input { campaign, kind, title, scope, method, rule, singleScope, accounts:{linuxLogin, winLogin, root, loginSelf, extra}, candidates:[string], pilotCount }
+ */
+export async function createOp(input = {}, { by = '', _targets = null } = {}) {
+  const kind = OP_KINDS.includes(input.kind) ? input.kind : null;
+  if (!kind) throw opError(400, '회차 종류(os · esxi · idrac)를 고르지 않았습니다');
+  const campaign = s(input.campaign, 80);
+  if (!/^[^\s][^\r\n\t]{1,79}$/.test(campaign)) throw opError(400, '작전 이름은 2~80자여야 합니다');
+  const method = METHODS.includes(input.method) ? input.method : null;
+  if (!method) throw opError(400, '새 비밀번호 방식을 고르지 않았습니다');
+  let rule = null;
+  if (method === 'compose') { const n = normalizeRule(input.rule || {}); if (!n.ok) throw opError(400, n.errors[0], { errors: n.errors }); rule = n.rule; }
+  const singleScope = method === 'single' ? (SINGLE_SCOPES.includes(input.singleScope) ? input.singleScope : 'corp') : null;
+
+  const settings = loadSettings();
+  const a = input.accounts && typeof input.accounts === 'object' ? input.accounts : {};
+  const list = (v, re, d) => { const r = Array.isArray(v) ? [...new Set(v.map((x) => s(x, 40)).filter((x) => re.test(x)))].slice(0, LIMITS.accounts) : []; return r.length ? r : [...d]; };
+  const accounts = {
+    linuxLogin: list(a.linuxLogin, ACCOUNT_RE, settings.linuxLogin), winLogin: list(a.winLogin, WIN_ACCOUNT_RE, settings.winLogin),
+    root: a.root !== false, loginSelf: a.loginSelf !== false,
+    extra: Array.isArray(a.extra) ? [...new Set(a.extra.map((x) => s(x, 40)).filter((x) => ACCOUNT_RE.test(x) || WIN_ACCOUNT_RE.test(x)))].slice(0, LIMITS.accounts) : [],
+    device: ACCOUNT_RE.test(s(a.device, 40)) ? s(a.device, 40) : 'root',
+  };
+  const rawCands = (Array.isArray(input.candidates) ? input.candidates : []).filter((c) => typeof c === 'string' && c.length > 0 && c.length <= 256 && !/[\r\n\0]/.test(c));
+  if (Array.isArray(input.candidates) && input.candidates.length > MAX_CANDS) throw opError(400, `기존 비밀번호 후보는 ${MAX_CANDS}개까지입니다`);
+  const scope = normalizeScope(input.scope || {}, kind);
+  const pilotCount = Math.min(LIMITS.pilotMax, Math.max(1, Math.floor(Number(input.pilotCount)) || 5));
+
+  const loaded = _targets || await loadTargets(kind);
+  const rows = filterTargets(loaded.rows, scope);
+  if (!rows.length) throw opError(400, '고른 범위에 대상이 없습니다');
+  if (rows.length > MAX_TARGETS) throw opError(400, `대상이 ${MAX_TARGETS.toLocaleString()}대를 넘습니다 — 법인을 나눠 회차를 만드세요`);
+
+  // 봉인은 트랜잭션 밖에서 먼저(실패하면 아무것도 쓰지 않는다)
+  const cands = [];
+  for (const v of rawCands) { const fp = await fingerprint(v); if (!cands.some((c) => c.fp === fp)) cands.push({ fp, sealed: sealAlways(v) }); }
+
+  const db = await pwDb();
+  const id = `op-${crypto.randomBytes(8).toString('hex')}`;
+  const ts = now();
+  const cfg = { scope, method, rule, singleScope, accounts, pilotCount, settings, secretFp: null, plannedAt: null, reverifyAt: null, reverifiedAt: null };
+  db.tx(() => {
+    db.run('INSERT INTO ops (id, campaign, kind, scope, title, status, phase, wave, cfg, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, campaign, kind, scope.folder ? 'folder' : 'fleet', s(input.title, 120), 'idle', 'created', -1, JSON.stringify(cfg), s(by, 64), ts, ts);
+    cands.forEach((c, i) => db.run('INSERT INTO op_cands (op_id, idx, account, fp, sealed) VALUES (?,?,?,?,?)', id, i, null, c.fp, c.sealed));
+    // 대상 수만큼 조회하지 않는다(2만 대 × 2문장이 이벤트 루프를 잡는다) — 두 문장으로 집합을 만들어 대조
+    const busy = new Set(db.all(`SELECT DISTINCT t.key AS key FROM op_targets t JOIN ops o ON o.id = t.op_id WHERE o.status IN ${ACTIVE} AND t.state NOT IN ('excluded','skipped')`).map((r) => r.key));
+    const doneHere = new Set(db.all("SELECT DISTINCT key FROM ledger WHERE campaign = ? AND phase = 'verified' AND plan IS NULL", campaign).map((r) => r.key));
+    let seq = 0;
+    for (const r of rows) {
+      let state = 'pending'; let reason = '';
+      if (r.channel === 'none') { state = 'excluded'; reason = r.noChannel || 'no-channel'; }
+      else if (r.adDc === true) { state = 'excluded'; reason = 'domain-controller'; }          // AD 목록이 도메인 컨트롤러라고 한 서버
+      else if (r.laps === true) { state = 'excluded'; reason = 'laps'; }
+      else if (busy.has(r.key)) { state = 'excluded'; reason = 'in-other-op'; }
+      else if (doneHere.has(r.key)) { state = 'skipped'; reason = ''; }   // 같은 작전에서 이미 변경 · 검증됨
+      const ref = { host: r.ip, port: r.port || 0, vcenterId: r.vcenterId, moref: r.moref || '', esxHost: r.esxHost || '', family: r.family, hostName: r.hostName || r.name, account: r.account || '', folderPath: r.folderPath ?? null, corpName: r.corpName, alt: r.alt || '' };
+      db.run('INSERT INTO op_targets (op_id, key, seq, corp, exec, kind, channel, name, ip, ref, ad, state, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, r.key, seq++, r.corp, r.exec, r.kind, r.channel, s(r.name), s(r.ip, 64), JSON.stringify(ref), r.ad || 'unknown', state, reason);
+    }
+  });
+  return { id, targets: rows.length, candidates: cands.length };
+}
+
+/* ── 조회(값 없음) ───────────────────────────────────────────────────────── */
+
+export async function opRow(id) {
+  const db = await pwDb();
+  const r = db.get('SELECT * FROM ops WHERE id = ?', String(id || ''));
+  if (!r) throw opError(404, '없는 회차입니다');
+  return { ...r, cfg: jparse(r.cfg, {}), approvals: jparse(r.approvals, null) };
+}
+
+/** 화면에 보이는 상태 — 사전 점검에서 걸린 서버(불일치 · 닿지 못함 · 제외)는 '대기' 가 아니라 그 상태로 보인다(시도 전과 시도 후를 섞지 않는다). */
+export const effState = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? t.pre_state : t.state);
+const effReason = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? (t.pre_reason || '') : (t.reason || ''));
+
+export function publicTarget(t) {
+  const ref = jparse(t.ref, {});
+  return {
+    key: t.key, seq: t.seq, corp: t.corp, corpName: ref.corpName || t.corp, exec: t.exec, kind: t.kind, type: t.kind, channel: t.channel, name: t.name || '', ip: t.ip || '',
+    ad: t.ad || 'unknown', wave: t.wave, pilot: t.pilot === 1, state: effState(t), rawState: t.state, reason: effReason(t), detail: t.detail || '',
+    prechecked: t.pre_at != null, preState: t.pre_state || '', loginAccount: t.login_account || '', escalation: t.escalation || '', accounts: jparse(t.accounts, []),
+    folderPath: ref.folderPath ?? null, vcenterId: ref.vcenterId || '', alt: ref.alt || '',
+    startedAt: t.started_at ?? null, sentAt: t.sent_at ?? null, doneAt: t.done_at ?? null, ms: t.ms ?? null,
+  };
+}
+
+export async function listOpTargets(id, { limit = MAX_TARGETS } = {}) {
+  const db = await pwDb();
+  return db.all('SELECT * FROM op_targets WHERE op_id = ? ORDER BY seq LIMIT ?', String(id), Math.floor(limit)).map(publicTarget);
+}
+
+export async function opView(id) {
+  const op = await opRow(id);
+  const db = await pwDb();
+  const rows = db.all('SELECT corp, state, reason, pre_state, pre_reason, pre_at, wave, ref FROM op_targets WHERE op_id = ?', op.id);
+  const eff = rows.map((r) => ({ ...r, state: effState(r) }));
+  const byCorp = new Map();
+  for (const r of eff) {
+    if (!byCorp.has(r.corp)) byCorp.set(r.corp, { corp: r.corp, corpName: jparse(r.ref, {}).corpName || r.corp || '법인 미지정', rows: [] });
+    byCorp.get(r.corp).rows.push(r);
+  }
+  const planned = db.get('SELECT COUNT(*) AS n FROM ledger WHERE plan_op = ?', op.id).n;
+  const waves = op.cfg.settings?.waves || [100];
+  const { settings, ...cfgRest } = op.cfg;
+  return {
+    id: op.id, campaign: op.campaign, kind: op.kind, scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
+    createdBy: op.created_by || '', createdAt: op.created_at, updatedAt: op.updated_at, finishedAt: op.finished_at ?? null,
+    cfg: { ...cfgRest, secretFp: undefined, hasSecretFp: !!op.cfg.secretFp },
+    settings: { twoPerson: settings?.twoPerson !== false, waves, batchSize: settings?.batchSize, perAccountTries: settings?.perAccountTries, perTargetTries: settings?.perTargetTries, tryWindowMin: settings?.tryWindowMin, winMode: settings?.winMode, window: settings?.window, revert: settings?.revert !== false },
+    waveCount: waves.length + 1, lastWave: waves.length,
+    candidates: db.get('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id).n,
+    plannedValues: planned,
+    prechecked: rows.filter((r) => r.pre_at != null).length,
+    summary: summarize(eff),
+    corps: [...byCorp.values()].map((c) => ({ corp: c.corp, corpName: c.corpName, summary: summarize(c.rows) })).sort((x, y) => x.corpName.localeCompare(y.corpName)),
+    approval: op.approvals ? { wave: op.approvals.wave, requestedBy: op.approvals.requestedBy || '', requestedAt: op.approvals.requestedAt ?? null, approvedBy: op.approvals.approvedBy || '', approvedAt: op.approvals.approvedAt ?? null } : null,
+  };
+}
+
+export async function listOps({ limit = 200 } = {}) {
+  const db = await pwDb();
+  const ops = db.all('SELECT id, campaign, kind, scope, title, status, phase, wave, created_by, created_at, updated_at, finished_at, note FROM ops ORDER BY created_at DESC LIMIT ?', Math.floor(limit));
+  return ops.map((o) => {
+    const rows = db.all('SELECT state, pre_state FROM op_targets WHERE op_id = ?', o.id).map((r) => ({ state: effState(r) }));
+    return { id: o.id, campaign: o.campaign, kind: o.kind, scope: o.scope, title: o.title || '', status: o.status, phase: o.phase, wave: o.wave, createdBy: o.created_by || '', createdAt: o.created_at, updatedAt: o.updated_at, finishedAt: o.finished_at ?? null, note: o.note || '', summary: summarize(rows) };
+  });
+}
+
+export async function setOp(id, patch) {
+  const db = await pwDb();
+  const keys = Object.keys(patch).filter((k) => ['status', 'phase', 'wave', 'note', 'finished_at', 'approvals', 'cfg'].includes(k));
+  if (!keys.length) return;
+  const vals = keys.map((k) => (k === 'cfg' || k === 'approvals' ? (patch[k] == null ? null : JSON.stringify(patch[k])) : patch[k]));
+  db.run(`UPDATE ops SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, ...vals, now(), id);
+}
+
+/* ── 후보 · 시도 예산 ───────────────────────────────────────────────────── */
+
+/** 이 회차의 후보 값을 연다(메모리에서만 쓴다). 하나라도 못 열면 던진다 — 일부만으로 돌면 '후보 불일치' 를 지어낸다. */
+export async function openCandidates(opId) {
+  const db = await pwDb();
+  const out = [];
+  for (const c of db.all('SELECT idx, fp, sealed FROM op_cands WHERE op_id = ? ORDER BY idx', opId)) {
+    const o = openStrict(c.sealed);
+    if (!o.ok) throw opError(503, '저장된 후보 값을 열지 못했습니다(암호화 키를 확인하세요) — 실행하지 않습니다', { code: 'PW_VAULT' });
+    out.push({ fp: c.fp, value: o.value });
+  }
+  return out;
+}
+
+/**
+ * 넣을 조합 고르기(순수) — 시도 예산 안에서만.
+ * @param {object} p
+ * @param {string[]} p.accounts 로그인해 볼 계정(순서대로)
+ * @param {Array<{account:string|null, fp:string, value:string}>} p.values 값 후보(원장 현재 값이 앞 · account 가 있으면 그 계정에만)
+ * @param {{rejectsByAccount:Map, rejectsTotal:number, rejected:Set}} p.st 지금까지의 시도 기록(창 안)
+ * @param {{perAccount:number, perTarget:number}} p.limit
+ * @param {{a:string, fp:string, rfp?:string}|null} p.combo 사전 점검에서 맞은 조합(있으면 그것만)
+ * @param {boolean} p.wantSu root 가 아닌 계정으로 들어가 su 로 올라갈 수 있게 root 값도 준비할지(Linux)
+ */
+export function pickTries({ accounts = [], values = [], st, limit, combo = null, wantSu = false }) {
+  const forAcct = (a) => { const seen = new Set(); return values.filter((v) => (v.account == null || v.account === a) && !seen.has(v.fp) && seen.add(v.fp)); };
+  const rej = (a, fp) => st.rejected.has(`${a}\n${fp}`);
+  const rejBy = (a) => st.rejectsByAccount.get(a) || 0;
+  let tries = []; let budgetHit = false; let total = st.rejectsTotal;
+  if (combo?.a && combo.fp) {
+    const hit = forAcct(combo.a).find((v) => v.fp === combo.fp);
+    if (hit && !rej(combo.a, combo.fp)) tries = [{ account: combo.a, fp: hit.fp, value: hit.value }];
+  }
+  if (!tries.length) {
+    for (const a of accounts) {
+      let used = rejBy(a);
+      for (const v of forAcct(a)) {
+        if (rej(a, v.fp)) continue;                                     // 한 번 거부된 조합은 다시 넣지 않는다
+        if (used >= limit.perAccount || total >= limit.perTarget) { budgetHit = true; break; }
+        tries.push({ account: a, fp: v.fp, value: v.value }); used += 1; total += 1;   // 전부 거부되는 최악을 가정해 센다
+      }
+    }
+  }
+  const rootTries = [];
+  if (wantSu) {
+    const su = 'su:root';
+    if (combo?.rfp) { const hit = forAcct('root').find((v) => v.fp === combo.rfp); if (hit && !rej(su, hit.fp)) rootTries.push({ fp: hit.fp, value: hit.value }); }
+    if (!rootTries.length) {
+      let used = rejBy(su);
+      for (const v of forAcct('root')) {
+        if (rej(su, v.fp)) continue;
+        if (used >= limit.perAccount) { budgetHit = true; break; }
+        rootTries.push({ fp: v.fp, value: v.value }); used += 1;
+      }
+    }
+  }
+  return { tries, rootTries, budgetHit };
+}
+
+/** 한 대의 실행 입력 만들기(값 포함 — 메모리에서만). */
+export async function buildTargetInput(op, t, cands) {
+  const ref = jparse(t.ref, {});
+  const set = op.cfg.settings; const acc = op.cfg.accounts;
+  const base = { key: t.key, channel: t.channel, family: ref.family, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, moref: ref.moref, esxHost: ref.esxHost };
+  if (op.kind === 'esxi') return { ...base, tries: [{ account: acc.device, fp: '', value: '' }], want: { extra: [] }, opts: { revert: false } };
+  const accounts = op.kind === 'idrac' ? [ref.account || acc.device] : ref.family === 'windows' ? acc.winLogin : acc.linuxLogin;
+  const values = [];
+  for (const a of new Set([...accounts, 'root'])) { const cur = await currentValue(t.key, a); if (cur.ok) values.push({ account: a, fp: await fingerprint(cur.value), value: cur.value }); }   // 원장에 있는 현재 값이 첫 후보
+  for (const c of cands) values.push({ account: null, fp: c.fp, value: c.value });
+  const st = await attemptState(t.key, { windowMs: set.tryWindowMin * 60_000 });
+  const combo = jparse(t.combo, null);
+  const picked = pickTries({ accounts, values, st, limit: { perAccount: set.perAccountTries, perTarget: set.perTargetTries }, combo, wantSu: ref.family === 'linux' });
+  const extra = (acc.extra || []).filter((a) => (ref.family === 'windows' ? WIN_ACCOUNT_RE : ACCOUNT_RE).test(a));
+  return {
+    ...base, tries: picked.tries, rootTries: picked.rootTries, budgetHit: picked.budgetHit,
+    want: op.kind === 'idrac' ? { extra: [] } : { root: acc.root, login: acc.loginSelf, extra },
+    opts: { winMode: set.winMode, revert: set.revert !== false },
+    _fpValue: new Map(values.map((v) => [v.fp, v.value])),   // 결과의 지문 → 이전 값(원장에 남길 때만 쓴다 · 밖으로 내보내지 않는다)
+  };
+}
+
+/* ── 단계 대상 고르기 ───────────────────────────────────────────────────── */
+
+/**
+ * 단계에 넣을 서버 고르기(순수).
+ * @param {object[]} eligible 지금 바꿀 수 있는 서버(사전 점검 통과 · 새 값 있음 · 대기) — seq 순
+ * @param {object} p { wave, waves:[비율], pilotCount, denomByCorp:Map<corp, 사전 점검 통과 전체 수>, assignedByCorp:Map<corp, 이미 단계에 넣은 수>, corps?:Set, keys?:Set }
+ */
+export function pickWave(eligible, { wave, waves = [100], pilotCount = 5, denomByCorp = new Map(), assignedByCorp = new Map(), corps = null, keys = null }) {
+  let pool = corps ? eligible.filter((t) => corps.has(t.corp)) : eligible;
+  if (keys) return pool.filter((t) => keys.has(t.key));                       // 사람이 고른 서버(시험 단계)
+  if (wave === 0) {
+    // 시험: 법인 · 종류를 돌아가며 한 대씩(한 묶음에 치우치지 않게)
+    const groups = new Map();
+    for (const t of pool) { const g = `${t.corp}\n${t.kind}`; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(t); }
+    const out = []; const lists = [...groups.values()];
+    for (let i = 0; out.length < pilotCount && lists.some((l) => l.length > i); i++) for (const l of lists) { if (l[i] && out.length < pilotCount) out.push(l[i]); }
+    return out;
+  }
+  const pct = waves[Math.min(waves.length, wave) - 1] ?? 100;
+  if (pct >= 100) return pool;
+  const out = []; const taken = new Map();
+  for (const t of pool) {
+    const want = Math.ceil(((denomByCorp.get(t.corp) || 0) * pct) / 100) - (assignedByCorp.get(t.corp) || 0);
+    const n = taken.get(t.corp) || 0;
+    if (n < want) { out.push(t); taken.set(t.corp, n + 1); }
+  }
+  return out;
+}
+
+/** 승인 표지 — 승인자가 본 것(회차 · 단계 · 그때 바꿀 서버 수 · 방식)에 묶는다. 그 사이 대상이 달라지면 승인이 무효다. */
+export function approvalDigest(op, wave, keys) {
+  const h = crypto.createHash('sha256');
+  h.update(JSON.stringify([op.id, op.campaign, wave, op.cfg.method, [...keys].sort()]));
+  return h.digest('hex').slice(0, 32);
+}
+
+/* ── 사람이 정리하는 동작 ───────────────────────────────────────────────── */
+
+export const isTerminal = (state) => TERMINAL.has(state);
+export const knownState = (state) => STATES.includes(state);

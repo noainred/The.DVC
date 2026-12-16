@@ -1,0 +1,203 @@
+/**
+ * pwrotate/ledger.js — 원장: 서버 · 계정마다 이전 값 · 현재 값 · 변경 예정 값(전부 암호문)과 이력, 그리고 시도 기록(예산).
+ *
+ * 되돌리면 안 되는 규칙
+ *  · **새 값을 먼저 기록한다**(`planValue`) — 변경 명령은 성공했는데 포탈이 직후에 죽어도 새 값이 남는다(설계 §4 절차).
+ *  · 값이 바뀌었을 수 있는 동안(sent · 검증 대기 · 확인 필요)에는 변경 예정 값을 **지우지 않는다**. 이전 · 새 값 둘 다 보존.
+ *  · 열쇠는 고유 번호 + 계정이다(이름 · 주소는 표시용 사본 — §4-1 M2).
+ *  · 못 읽은 암호문은 그대로 둔다 — 빈 값으로 덮어쓰지 않는다(§4-2 E4).
+ *  · 목록 응답에는 값이 없다. 값은 `revealValue` 한 대씩만(라우트가 OTP · 감사를 건다).
+ */
+import crypto from 'node:crypto';
+import { pwDb } from './db.js';
+import { sealAlways, openStrict, assertSealed } from './vault.js';
+
+const now = () => Date.now();
+const t = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
+
+/* ── 후보 지문 ─────────────────────────────────────────────────────────── */
+// 같은 (계정, 후보)를 다시 넣지 않으려면 '어느 값이었는지' 를 값 없이 가리켜야 한다 — 설치마다 다른 열쇠로 만든 HMAC 지문.
+let _fpKey = null;
+async function fpKey() {
+  if (_fpKey) return _fpKey;
+  const db = await pwDb();
+  const row = db.get('SELECT v FROM meta WHERE k = ?', 'fpKey');
+  if (row?.v) { const o = openStrict(row.v); if (!o.ok) throw Object.assign(new Error('지문 열쇠를 읽지 못했습니다(암호화 키가 바뀌었는지 확인하세요)'), { code: 'PW_FPKEY_UNREADABLE' }); _fpKey = o.value; return _fpKey; }
+  const gen = crypto.randomBytes(32).toString('base64url');
+  db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', 'fpKey', sealAlways(gen));
+  _fpKey = gen;
+  return _fpKey;
+}
+/** 값의 지문(값을 되돌릴 수 없다 — 같은 값인지 견주는 용도). */
+export async function fingerprint(value) {
+  return crypto.createHmac('sha256', await fpKey()).update(String(value)).digest('base64url').slice(0, 22);
+}
+export function _resetLedgerForTest() { _fpKey = null; }
+
+/* ── 원장 ──────────────────────────────────────────────────────────────── */
+
+/**
+ * 변경 예정 값을 한꺼번에 기록한다(한 트랜잭션). 이미 다른 회차의 예정 값이 '바뀌었을 수 있는' 채로 남아 있으면 덮어쓰지 않고 거절한다.
+ * @param {Array<{key:string, account:string, value:string, name?:string, ip?:string, corp?:string, kind?:string}>} items
+ */
+export async function planValues(opId, campaign, items, { by = '' } = {}) {
+  const db = await pwDb();
+  const sealed = items.map((it) => ({ ...it, sealed: sealAlways(it.value) }));   // 트랜잭션 밖에서 먼저 봉인(실패하면 아무것도 쓰지 않는다)
+  const blocked = [];
+  db.tx(() => {
+    const ts = now();
+    for (const it of sealed) {
+      const cur = db.get('SELECT plan, plan_op, phase FROM ledger WHERE key = ? AND account = ?', it.key, it.account);
+      if (cur?.plan && cur.plan_op !== opId && (cur.phase === 'sent' || cur.phase === 'check')) { blocked.push({ key: it.key, account: it.account }); continue; }
+      if (cur) db.run('UPDATE ledger SET plan = ?, plan_op = ?, phase = ?, name = ?, ip = ?, corp = ?, kind = ?, updated_at = ? WHERE key = ? AND account = ?',
+        assertSealed(it.sealed), opId, 'planned', t(it.name), t(it.ip, 64), t(it.corp, 128), t(it.kind, 24), ts, it.key, it.account);
+      else db.run('INSERT INTO ledger (key, account, name, ip, corp, kind, plan, plan_op, phase, campaign, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        it.key, it.account, t(it.name), t(it.ip, 64), t(it.corp, 128), t(it.kind, 24), assertSealed(it.sealed), opId, 'planned', null, ts);
+      db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', ts, it.key, it.account, opId, 'planned', null, t(by, 64));
+    }
+    if (blocked.length) throw Object.assign(new Error('다른 회차가 바꾸는 중이거나 확인이 필요한 서버가 있어 기록하지 않았습니다'), { code: 'PW_PLAN_BLOCKED', blocked });
+  });
+  return { ok: true, count: sealed.length };
+}
+
+/** 변경 명령을 보내기 직전 — '보냄' 으로 표시한다(이후 결과를 못 받으면 재개 때 검증부터). */
+export async function markSent(opId, key, account) {
+  const db = await pwDb();
+  const ts = now();
+  const r = db.run("UPDATE ledger SET phase = 'sent', updated_at = ? WHERE key = ? AND account = ? AND plan_op = ? AND plan IS NOT NULL", ts, key, account, opId);
+  if (r.changes) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', ts, key, account, opId, 'sent', '');
+  return r.changes > 0;
+}
+
+/** 보내지 않은 것이 확실할 때(엣지가 가져가지 않음 · 변경 명령이 거절됨) — '보냄' 표시를 거두고 예정 값은 그대로 둔다(다음 시도에 같은 값을 쓴다). */
+export async function unmarkSent(opId, key, account) {
+  const db = await pwDb();
+  const r = db.run("UPDATE ledger SET phase = 'planned', updated_at = ? WHERE key = ? AND account = ? AND plan_op = ? AND phase = 'sent'", now(), key, account, opId);
+  if (r.changes) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, 'not-sent', '');
+  return r.changes > 0;
+}
+/** 이 회차가 이 서버에 잡아 둔 예정 값의 계정 · 단계 목록(값 없음). */
+export async function plannedAccounts(opId, key) {
+  const db = await pwDb();
+  return db.all('SELECT account, phase FROM ledger WHERE key = ? AND plan_op = ? AND plan IS NOT NULL', key, opId);
+}
+
+/**
+ * 검증됨 — 예정 값을 현재 값으로 올리고 직전 현재 값을 이전 값으로 내린다.
+ * @param {{oldValue?:string|null}} [o] 이번에 로그인에 쓴 이전 값(원장에 현재 값이 없던 서버의 '이전 값' 으로 남긴다). 몰랐으면 null.
+ */
+export async function commitVerified(opId, campaign, key, account, { oldValue = null, at = now() } = {}) {
+  const db = await pwDb();
+  const sealedOld = typeof oldValue === 'string' && oldValue ? sealAlways(oldValue) : null;
+  return db.tx(() => {
+    const row = db.get('SELECT cur, plan, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
+    if (!row?.plan || row.plan_op !== opId) return { ok: false, reason: 'plan-missing' };
+    const prev = sealedOld || row.cur || null;
+    db.run("UPDATE ledger SET prev = ?, cur = ?, plan = NULL, plan_op = NULL, phase = 'verified', campaign = ?, changed_at = ?, verified_at = ?, updated_at = ? WHERE key = ? AND account = ?",
+      prev, assertSealed(row.plan), t(campaign, 80), at, now(), now(), key, account);
+    db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, 'verified', row.plan, '');
+    return { ok: true };
+  });
+}
+
+/** 확인 필요 · 검증 대기 — 이전 · 새 값 둘 다 보존한다(예정 값을 지우지 않는다). */
+export async function markCheck(opId, key, account, { oldValue = null, event = 'check' } = {}) {
+  const db = await pwDb();
+  const sealedOld = typeof oldValue === 'string' && oldValue ? sealAlways(oldValue) : null;
+  return db.tx(() => {
+    const row = db.get('SELECT cur, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
+    if (!row || row.plan_op !== opId) return false;
+    // 원장에 현재 값이 없던 서버면 이번에 로그인에 쓴 값을 현재 값 자리에 남긴다(둘 중 무엇이 맞는지 사람이 가릴 수 있게).
+    if (!row.cur && sealedOld) db.run('UPDATE ledger SET cur = ? WHERE key = ? AND account = ?', sealedOld, key, account);
+    db.run("UPDATE ledger SET phase = 'check', updated_at = ? WHERE key = ? AND account = ?", now(), key, account);
+    db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, t(event, 24), '');
+    return true;
+  });
+}
+
+/** 바뀌지 않은 것이 확실할 때만 — 예정 값을 거둔다(미변경: 후보 불일치 · 닿지 못함 · 변경 거절 · 되돌림 성공). */
+export async function dropPlan(opId, key, account, event = 'unchanged') {
+  const db = await pwDb();
+  return db.tx(() => {
+    const row = db.get('SELECT plan, plan_op, cur FROM ledger WHERE key = ? AND account = ?', key, account);
+    if (!row || row.plan_op !== opId) return false;
+    if (row.plan) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, t(event, 24), row.plan, '');   // 쓰지 않은 값도 이력에는 남긴다
+    db.run("UPDATE ledger SET plan = NULL, plan_op = NULL, phase = ?, updated_at = ? WHERE key = ? AND account = ?", row.cur ? 'verified' : 'none', now(), key, account);
+    return true;
+  });
+}
+
+/** 예정 값 꺼내기(실행 직전 · 메모리에서만 쓴다). */
+export async function plannedValue(opId, key, account) {
+  const db = await pwDb();
+  const row = db.get('SELECT plan, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
+  if (!row?.plan || row.plan_op !== opId) return { ok: false, reason: 'plan-missing' };
+  return openStrict(row.plan);
+}
+/** 현재 값 꺼내기(다음 회차의 첫 후보 · 재검증). */
+export async function currentValue(key, account) {
+  const db = await pwDb();
+  const row = db.get('SELECT cur FROM ledger WHERE key = ? AND account = ?', key, account);
+  if (!row?.cur) return { ok: false, reason: 'empty' };
+  return openStrict(row.cur);
+}
+
+const pubRow = (r) => ({
+  key: r.key, account: r.account, name: r.name || '', ip: r.ip || '', corp: r.corp || '', kind: r.kind || '',
+  phase: r.phase, campaign: r.campaign || '', hasCurrent: !!r.cur, hasPrevious: !!r.prev, hasPlan: !!r.plan, planOp: r.plan_op || '',
+  changedAt: r.changed_at ?? null, verifiedAt: r.verified_at ?? null, updatedAt: r.updated_at ?? null,
+});
+
+/** 목록 — **값 없음**(있다 · 없다만). */
+export async function listLedger({ limit = 20000 } = {}) {
+  const db = await pwDb();
+  return db.all('SELECT key, account, name, ip, corp, kind, cur IS NOT NULL AS cur, prev IS NOT NULL AS prev, plan IS NOT NULL AS plan, plan_op, phase, campaign, changed_at, verified_at, updated_at FROM ledger ORDER BY corp, name LIMIT ?', Math.floor(limit))
+    .map(pubRow);
+}
+
+/** 한 대의 이력(값 없음). */
+export async function ledgerHistory(key, account, { limit = 100 } = {}) {
+  const db = await pwDb();
+  return db.all('SELECT id, ts, op_id, event, value IS NOT NULL AS has_value, by FROM ledger_hist WHERE key = ? AND account = ? ORDER BY ts DESC, id DESC LIMIT ?', key, account, Math.floor(limit))
+    .map((r) => ({ id: r.id, ts: r.ts, opId: r.op_id || '', event: r.event, hasValue: !!r.has_value, by: r.by || '' }));
+}
+
+/**
+ * 값 열람 — 한 대 · 한 칸. 라우트가 본인 OTP 를 확인한 뒤에만 부른다. 열람 사실은 이력에 남는다(값 없이).
+ * @param {'cur'|'prev'|'plan'} which
+ */
+export async function revealValue(key, account, which, { by = '' } = {}) {
+  if (!['cur', 'prev', 'plan'].includes(which)) return { ok: false, reason: 'bad-field' };
+  const db = await pwDb();
+  const row = db.get('SELECT cur, prev, plan FROM ledger WHERE key = ? AND account = ?', key, account);
+  if (!row) return { ok: false, reason: 'not-found' };
+  const o = openStrict(row[which]);
+  db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, null, `viewed-${which}${o.ok ? '' : '-failed'}`, t(by, 64));
+  return o.ok ? { ok: true, value: o.value } : { ok: false, reason: o.reason };
+}
+
+/* ── 시도 기록(예산 — 설계 §4-1 H4) ────────────────────────────────────── */
+
+/** 로그인 시도 결과를 남긴다. result: 'ok' | 'reject'. */
+export async function recordAttempts(opId, rows) {
+  if (!rows?.length) return 0;
+  const db = await pwDb();
+  db.tx(() => { for (const r of rows) db.run('INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,?,?)', Number(r.ts) || now(), r.key, t(r.account, 64), t(r.fp, 40), r.result === 'ok' ? 'ok' : 'reject', opId); });
+  return rows.length;
+}
+
+/**
+ * 한 서버의 시도 기록 요약 — 창 안의 거부 수(계정별 · 서버 합)와 지금까지 거부된 (계정, 지문) 집합.
+ * @returns {Promise<{rejectsByAccount:Map<string,number>, rejectsTotal:number, rejected:Set<string>}>}
+ */
+export async function attemptState(key, { windowMs = 3_600_000, at = now() } = {}) {
+  const db = await pwDb();
+  const rows = db.all('SELECT ts, account, fp, result FROM attempts WHERE key = ? ORDER BY ts', key);
+  const rejectsByAccount = new Map(); let rejectsTotal = 0; const rejected = new Set();
+  for (const r of rows) {
+    if (r.result !== 'reject') { rejected.delete(`${r.account}\n${r.fp}`); continue; }   // 나중에 그 조합이 맞았으면 '거부됨' 에서 뺀다(비밀번호가 그 값으로 바뀐 경우)
+    rejected.add(`${r.account}\n${r.fp}`);
+    if (r.ts >= at - windowMs) { rejectsByAccount.set(r.account, (rejectsByAccount.get(r.account) || 0) + 1); rejectsTotal += 1; }
+  }
+  return { rejectsByAccount, rejectsTotal, rejected };
+}

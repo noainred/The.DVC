@@ -96,6 +96,7 @@ const PURPOSES = {
   //    넣으면 여기에도 적어야 한다(한 줄 설명은 dbLocation 의 label 과 같은 뜻으로).
   'sanswitch-perf.db': 'SAN 스위치 포트 처리량 표본(포트별 초당 바이트 — 화면은 bps)·포트 연결 정보(v2.410)',
   'rma-history.db': '원격 명령(RMA) 실행 이력(v2.416)',
+  'pwrotate.db': '서버 관리자 비밀번호 일괄 변경 — 회차 · 원장(값은 암호문) · 시도 기록(v2.915)',
   'rma-tests.db': '원격 명령(RMA) 점검 결과(v2.418)',
   'dirusage.db': '폴더 사용량 리포트 이력(엣지 공유 폴더 Top-N)',
   'pdu.db': 'PDU 전력·온습도 이력(v2.424)',

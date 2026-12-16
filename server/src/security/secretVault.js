@@ -267,25 +267,31 @@ export function saveSecretsPolicy(partial = {}) {
 /* ── 마스터 키 ────────────────────────────────────────────────────────────── */
 
 let _key = null;
+let _keySource = null;   // 'env' | 'file' | 'ephemeral' — pwrotate 가 '재시작 뒤에도 열 수 있는 키인가' 를 본다(secretsKeyStatus)
 function masterKey() {
   if (_key) return _key;
   const env = process.env.SECRETS_KEY;
-  if (env && env.length >= 16) { _key = Buffer.from(env, 'utf8'); return _key; }
+  if (env && env.length >= 16) { _key = Buffer.from(env, 'utf8'); _keySource = 'env'; return _key; }
   try {
     const cur = fs.existsSync(keyFile()) ? fs.readFileSync(keyFile(), 'utf8').trim() : '';
-    if (cur.length >= 32) { _key = Buffer.from(cur, 'utf8'); return _key; }
+    if (cur.length >= 32) { _key = Buffer.from(cur, 'utf8'); _keySource = 'file'; return _key; }
     const gen = crypto.randomBytes(32).toString('base64url');
     atomicWriteFileSync(keyFile(), gen, { mode: 0o600 });
     console.log(`[secrets] 암호화 키가 없어 ${keyFile()} 에 생성·영속했습니다(0600). 멀티노드/외부 비밀관리가 필요하면 SECRETS_KEY env 를 설정하세요.`);
-    _key = Buffer.from(gen, 'utf8');
+    _key = Buffer.from(gen, 'utf8'); _keySource = 'file';
   } catch (e) {
     // 키 파일 쓰기 실패 — 프로세스 메모리 키로 폴백(재시작 시 기존 암호문 복호 불가).
     // 이 상태로 '암호화' 모드를 켜면 위험하므로 경고를 명확히 남긴다.
     console.warn(`[secrets] ⚠ 키 파일 쓰기 실패(${e.message}) — 임시 메모리 키 사용. 이 상태로 암호화 저장 시 재시작 후 복호가 불가능합니다. CONFIG_DIR 권한 또는 SECRETS_KEY env 를 확인하세요.`);
-    _key = crypto.randomBytes(32);
+    _key = crypto.randomBytes(32); _keySource = 'ephemeral';
   }
   return _key;
 }
+/**
+ * 지금 쓰는 마스터 키가 **재시작 뒤에도 남는가**(없으면 준비한다). `ephemeral` 이면 키 파일을 쓰지 못해 메모리 키로 도는 중이다 —
+ * 이 상태에서 봉인한 값은 재시작하면 열 수 없다. 잃으면 안 되는 값(관리자 비밀번호 원장 — pwrotate/vault.js)은 저장 전에 이것을 본다.
+ */
+export function secretsKeyStatus() { masterKey(); return { source: _keySource, durable: _keySource === 'env' || _keySource === 'file' }; }
 
 /* ── 봉인/복호(단일 값) ───────────────────────────────────────────────────── */
 
