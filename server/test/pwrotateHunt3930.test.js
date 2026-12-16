@@ -52,6 +52,7 @@ const fakeCh = () => ({
           sv._changes = (sv._changes || 0) + 1;
           if (sv._locked?.has(p.account)) return { ok: false, code: 'account-locked' };
           if (sv._policy) return { ok: false, code: 'policy-reject' };
+          if (sv._policyOnce === p.account) { sv._policyOnce = null; return { ok: false, code: 'policy-reject' }; }
           (sv._old ||= {})[p.account] = sv[p.account];
           sv[p.account] = p.newValue;
           return sv._unknownOn === p.account ? { ok: false, unknown: true } : { ok: true };
@@ -77,7 +78,7 @@ const changedBy = async (id) => { const by = {}; for (const t of await O.listOpT
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
 const reset = () => { X._setChannelsForTest(fakeCh); E._resetForTest(); R._resetRunnerForTest(); };
 
-test('①-1 법인을 골라 시작해도 다른 법인이 앞 단계를 건너뛰지 않는다 — 단계는 법인마다 그 법인이 넣은 대수에서 유도한다', async () => {
+test('①-1 법인을 골라 시작해도 다른 법인이 비율 단계를 건너뛰지 않는다 — 단계는 법인마다 넣은 대수에서 유도하고, 시험은 회차에 한 번이다', async () => {
   reset(); setSettings({ twoPerson: false, waves: [5, 25, 100] });
   const rows = fleet(120, 'aa', { corps: 3 });
   const op = await mk('법인별 단계', rows); await ready(op);
@@ -85,18 +86,18 @@ test('①-1 법인을 골라 시작해도 다른 법인이 앞 단계를 건너�
   let pv = await R.previewWave(op.id, { corps: ['aa-vc0'] });
   assert.equal(pv.wave, 0); assert.equal(pv.rows.length, 5); assert.ok(pv.rows.every((r) => r.corp === 'aa-vc0'));
   await startW(op.id, { corps: ['aa-vc0'] });
-  // vc1 을 고르면 — 예전에는 1단계(5%)였다. 이제 vc1 의 첫 변경은 시험이다
+  // vc1 을 고르면 — 시험은 회차에 한 번(시험 대수는 회차 합계)이라 vc1 의 첫 변경은 첫 비율 단계(5% = 2대)다. 시험 없이 25% · 전체로 가지 않는다
   pv = await R.previewWave(op.id, { corps: ['aa-vc1'] });
-  assert.equal(pv.wave, 0, 'vc1 은 아직 한 대도 넣지 않았다 — 시험부터');
+  assert.equal(pv.wave, 1, 'vc1 은 아직 한 대도 넣지 않았다 — 5% 부터'); assert.equal(pv.rows.length, 2); assert.ok(pv.rows.every((r) => r.corp === 'aa-vc1'));
   await startW(op.id, { corps: ['aa-vc1'] });
-  // 전체로 시작 — 가장 뒤처진 vc2 의 시험만 들어간다(예전에는 vc2 가 시험 없이 25% 였다)
+  // 전체로 시작 — 가장 뒤처진 vc2 의 5% 만 들어간다(예전에는 vc2 가 5% 없이 25% 였다). 앞선 법인 2곳은 다음 시작에서
   pv = await R.previewWave(op.id, {});
-  assert.equal(pv.wave, 0); assert.ok(pv.rows.length > 0 && pv.rows.every((r) => r.corp === 'aa-vc2')); assert.equal(pv.isLast, false);
+  assert.equal(pv.wave, 1); assert.equal(pv.rows.length, 2); assert.ok(pv.rows.every((r) => r.corp === 'aa-vc2')); assert.equal(pv.isLast, false); assert.equal(pv.behind, 2);
   await startW(op.id);
-  assert.deepEqual(await changedBy(op.id), { 'aa-vc0': 5, 'aa-vc1': 5, 'aa-vc2': 5 });
-  // 이제 모두 같은 단계 — 시험 5대가 5%(2대)를 이미 넘겨 25%(10대) 단계로
+  assert.deepEqual(await changedBy(op.id), { 'aa-vc0': 5, 'aa-vc1': 2, 'aa-vc2': 2 });
+  // 이제 모두 25%(법인당 10대) 단계 — 이미 넣은 만큼 빼고
   pv = await R.previewWave(op.id, {});
-  assert.equal(pv.wave, 2); assert.equal(pv.rows.length, 15); assert.equal(pv.isLast, false);
+  assert.equal(pv.wave, 2); assert.equal(pv.rows.length, 5 + 8 + 8); assert.equal(pv.isLast, false); assert.equal(pv.behind, 0);
   assert.equal(O.corpStage({ assigned: 0, denom: 40, waves: [5, 25, 100] }), 0);
   assert.equal(O.corpStage({ assigned: 1, denom: 40, waves: [5, 25, 100] }), 1);
   assert.equal(O.corpStage({ assigned: 2, denom: 40, waves: [5, 25, 100] }), 2);
@@ -251,6 +252,12 @@ test('③-1 검증은 이 회차가 보낸 계정만, 보낸 값으로만 — �
   t = (await O.listOpTargets(op.id))[0];
   assert.deepEqual([t.state, t.reason], ['failed', 'partial-left'], '일부만 바뀜 — 다시 대기로 돌려 남은 계정을 바꾼다');
   assert.ok(db.get("SELECT COUNT(*) AS n FROM attempts WHERE key = 'x:ff0'").n > att0, '검증의 인증 결과도 시도 기록에 남는다');
+  // 반증 v3.93: 보낸 계정이 없는데 '변경 보냄' 으로 남은 서버(다시 돌리다 보내기 전에 죽음)는 검증이 접속 없이 원장으로 판정한다 — 그대로 남지 않는다
+  db.run("UPDATE op_targets SET state = 'sent', reason = 'internal' WHERE op_id = ? AND key = 'x:ff0'", op.id);
+  sv._logins = [];
+  { const v2 = await R.startVerify(op.id); await v2.done; }
+  t = (await O.listOpTargets(op.id))[0];
+  assert.deepEqual([t.state, t.reason, sv._logins.length], ['failed', 'partial-left', 0]);
   // 다시 대기로 → 남은 계정(ubuntu)만 바꾼다
   await R.retryTargets(op.id, ['x:ff0']); sv._unknownOn = null;
   const rootNow = sv.root;
@@ -323,4 +330,45 @@ test('④ 정제 · 주소 · 재시도 · 인증 꺼짐 — 배열은 계정 �
   assert.equal(/if \(!config\.auth\.enabled\) return next\(\)/.test(otp), false);
   const ad = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'ad.js'), 'utf8'));
   assert.equal(/reason: e\.result\.reason|\? e\.result :/.test(ad), false, '엣지가 보낸 실패 문구를 그대로 쓰지 않는다');
+});
+
+test('반증 v3.93 — 앞에 넣은 서버가 끝나지 않았으면 다음 시작을 받지 않는다 · 다른 회차가 바꾸는 중인 서버는 재검증하지 않는다 · 이미 바꾼 로그인 계정은 새 값으로 들어간다', async () => {
+  reset(); setSettings({ twoPerson: false, waves: [50, 100] });
+  const op = await mk('앞 단계', fleet(6, 'hh'), { pilotCount: 1 }); await ready(op);
+  await startW(op.id);
+  const db = await pwDb();
+  const first = (await O.listOpTargets(op.id)).find((t) => t.state === 'changed');
+  db.run("UPDATE op_targets SET state = 'sent' WHERE op_id = ? AND key = ?", op.id, first.key);
+  await assert.rejects(R.startWave(op.id, { by: 'alice', ackAttention: true }), /앞 단계가 아직 끝나지 않았습니다/);
+  db.run("UPDATE op_targets SET state = 'changed' WHERE op_id = ? AND key = ?", op.id, first.key);
+  // 재검증: 다른 회차가 그 서버에 예정 값을 보낸 상태면 건너뛴다(원장의 현재 값이 이미 옛 값일 수 있다)
+  db.run("UPDATE ledger SET plan = cur, plan_op = 'other-op', phase = 'sent' WHERE key = ?", first.key);
+  servers.get(first.key)._logins = [];
+  await assert.rejects(R.startVerify(op.id, { re: true }), /재검증할 서버가 없습니다/);
+  assert.equal(servers.get(first.key)._logins.length, 0);
+  await R.closeOp(op.id, { cancel: true }).catch(() => {});
+
+  // 로그인 계정(root)을 이 회차가 이미 바꾼 서버가 다시 대기로 돌아오면(대상 행만 못 고친 경우) — 사전 점검 조합의 옛 값이 아니라 원장의 현재 값으로 들어간다(거부 0회)
+  reset(); setSettings({ twoPerson: false, waves: [100] });
+  const rows = fleet(1, 'ii'); const sv = servers.get('x:ii0');
+  const op2 = await mk('조합 보정', rows, { pilotCount: 200 });
+  await ready(op2); await startW(op2.id);
+  assert.equal((await O.listOpTargets(op2.id))[0].state, 'changed'); assert.notEqual(sv.root, 'Old#Pass1');
+  db.run("UPDATE op_targets SET state = 'pending', done_at = NULL WHERE op_id = ? AND key = 'x:ii0'", op2.id);
+  sv._logins = [];
+  const inp = await O.buildTargetInput(await O.opRow(op2.id), db.get("SELECT * FROM op_targets WHERE op_id = ? AND key = 'x:ii0'", op2.id), [{ fp: await Lg.fingerprint('Old#Pass1'), value: 'Old#Pass1' }]);
+  assert.deepEqual(inp.tries.map((x) => [x.account, x.value === sv.root]), [['root', true]], '옛 값을 다시 넣지 않는다');
+  await R.closeOp(op2.id).catch(() => {});
+});
+
+test('반증 v3.93 — 설정 파일을 읽기 오류로 못 읽은 상태에서는 저장을 거절한다(원본을 기본값으로 덮어쓰지 않는다)', () => {
+  const f = path.join(tmp, 'pwrotate-settings.json');
+  const files = fs.readdirSync(tmp).filter((n) => /pwrotate.*settings.*\.json$/.test(n) && !n.includes('corrupt'));
+  assert.equal(files.length, 1, files.join());
+  const real = path.join(tmp, files[0]); const keep = fs.readFileSync(real);
+  fs.rmSync(real); fs.mkdirSync(real);   // 읽으면 EISDIR — 권한 · I/O 오류와 같은 갈래
+  try { assert.throws(() => St.saveSettings({ ...St.DEFAULTS }), (e) => e.status === 503 && e.code === 'settings-unreadable'); }
+  finally { fs.rmdirSync(real); fs.writeFileSync(real, keep); }
+  assert.equal(St.saveSettings(St.loadSettings()).winrmPort, St.loadSettings().winrmPort);
+  void f;
 });

@@ -98,6 +98,8 @@ export function loadSettings() {
 }
 
 export function saveSettings(input) {
+  // 읽기 오류(권한 · I/O)로 못 읽은 원본을 기본값 위에 덮어쓰지 않는다(반증 v3.93-3 — 화면은 버튼만 잠갔다). 손상본은 이미 옆에 보존돼 새로 저장해도 된다.
+  { const r = readJsonFile(FILE()); if (r.kind !== 'ok' && r.kind !== 'missing' && r.kind !== 'corrupt') throw Object.assign(new Error('설정 파일을 읽지 못해 저장하지 않습니다 — 원본을 덮어쓰지 않도록 파일 권한 · 상태를 먼저 확인하세요'), { status: 503, code: 'settings-unreadable' }); }
   const next = normalizeSettings(input, loadSettings());
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });
   _loadError = null;

@@ -226,6 +226,7 @@ function OpPanel({ id, status }) {
                         ))}
                       </div>
                     ) : null}
+                    {preview.behind > 0 ? <Note>단계는 법인마다 따로 나아갑니다 — 이번에는 가장 뒤처진 단계의 법인만 넣고, 더 앞선 법인 {preview.behind}곳은 다음 시작에서 이어 갑니다.</Note> : null}
                     {preview.needApproval ? <Note tone="amber">전체 단계는 2인 승인이 필요합니다 — 시작을 누르면 승인 요청이 만들어지고, 다른 설정 소유자가 승인해야 돕니다.</Note> : null}
                     {needAck ? (
                       <label style={{ fontSize: 12.5, color: 'var(--amber)', display: 'flex', gap: 6, alignItems: 'flex-start' }}>

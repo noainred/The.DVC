@@ -219,3 +219,17 @@ test('WinRM 통로 — 로그인 계정 값이 바뀐 뒤의 호출은 새 값�
   await ch.validate(tg, 'opsadmin', OPS_OLD);
   assert.equal(W.st.commands.slice(n).every((c) => c.user === 'opsadmin'), true);
 });
+
+test('WinRM 통로 — 변경 호출이 인증 전 · 인증 거부로 끝났으면 미변경(change-error), 로그인 뒤의 실패는 결과 모름', async () => {
+  let mode = 'ok';
+  const ch = createWinrmChannel({ _run: async (o) => {
+    if (!o.stdin) return { stdout: 'PWR hello\r\n' };
+    if (mode === 'reject') throw Object.assign(new Error('x'), { kind: 'auth-rejected' });
+    throw Object.assign(new Error('x'), { kind: 'session-lost', afterLogin: true });
+  } });
+  const s = (await ch.open({ key: 'k', host: '10.0.0.9', port: 5986 }, 'Administrator', OLD)).session;
+  mode = 'reject';
+  assert.deepEqual(await s.change({ account: 'Administrator', oldValue: OLD, newValue: NEW, winMode: 'change' }), { ok: false, code: 'change-error' });
+  mode = 'lost';
+  assert.deepEqual(await s.change({ account: 'Administrator', oldValue: OLD, newValue: NEW, winMode: 'change' }), { ok: false, unknown: true });
+});

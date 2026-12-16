@@ -36,7 +36,7 @@ export default function PwRotateTool() {
       {status.demo ? <div className="card muted" style={{ fontSize: 12.5 }}>데모(mock) 모드입니다 — 서버에 접속하지 않고 가짜 통로로 흐름만 보여 줍니다. 여기서 바꾼 값은 실제 서버와 관계없습니다.</div> : null}
       {status.key && !status.key.ok ? <div className="error-box">{status.key.reason || '암호화 키가 준비되지 않았습니다 — 설정 › 비밀 저장 상태를 확인하세요.'} 새 값을 안전하게 기록할 수 없어 회차를 만들 수 없습니다.</div> : null}
       {!status.authEnabled && !status.demo ? <div className="error-box">로그인 인증이 꺼진 포탈입니다 — 누가 요청했는지 알 수 없어 서버 비밀번호를 바꾸거나 원장 값을 열 수 없습니다. 인증을 켜고 OTP 를 등록한 계정으로 하세요.</div> : null}
-      {status.settingsError ? <div className="error-box">설정 파일을 읽지 못했습니다 — 기본값으로 동작합니다. 이 상태에서는 설정을 저장하지 않습니다(파일을 확인한 뒤 다시 여세요).</div> : null}
+      {status.settingsError ? <div className="error-box">설정 파일을 읽지 못했습니다 — 기본값으로 동작합니다. 읽기 오류(권한 등)가 풀릴 때까지 서버가 저장을 거절합니다(원본을 덮어쓰지 않게) — 파일을 확인한 뒤 다시 여세요.</div> : null}
       <div role="tablist" aria-label="비밀번호 일괄 변경 보기"
         style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: 3, background: 'var(--panel-deep)', border: '1px solid var(--border)', borderRadius: 10, maxWidth: '100%', minWidth: 0, alignSelf: 'flex-start' }}>
         {PW_TABS.map(([k, label]) => {

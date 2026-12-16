@@ -63,7 +63,7 @@ async function vaultState(write) { const { vaultOk } = await import('../../pwrot
 export function registerPwRotate(adminRouter) {
   /* ── 상태 · 설정 ── */
   adminRouter.get('/pwrotate/status', ...gate, pwSafe(async (req, res) => {
-    const [S, O, C, T, P, { isMockMode }, R] = await Promise.all([import('../../pwrotate/settings.js'), import('../../pwrotate/ops.js'), import('../../pwrotate/classify.js'), import('../../pwrotate/targets.js'), import('../../pwrotate/policy.js'), import('../../mock/demo/flags.js'), import('../../pwrotate/runner.js')]);
+    const [S, O, C, T, P, R] = await Promise.all([import('../../pwrotate/settings.js'), import('../../pwrotate/ops.js'), import('../../pwrotate/classify.js'), import('../../pwrotate/targets.js'), import('../../pwrotate/policy.js'), import('../../pwrotate/runner.js')]);
     await R.recover();
     const ops = await O.listOps();
     res.set('Cache-Control', 'no-store');
@@ -148,7 +148,7 @@ export function registerPwRotate(adminRouter) {
     const pv = await R.previewWave(idOf(req), { corps: strs(req.query.corps ? String(req.query.corps).split(',') : null, 200) });
     const byCorp = {};
     for (const t of pv.rows) byCorp[t.corp] = (byCorp[t.corp] || 0) + 1;
-    res.json({ ok: true, wave: pv.wave, resume: pv.resume, isLast: pv.isLast, lastWave: pv.lastWave, count: pv.rows.length, byCorp, keys: pv.rows.slice(0, 500).map((t) => t.key), needApproval: pv.isLast && !pv.resume && pv.op.cfg.settings.twoPerson !== false });
+    res.json({ ok: true, wave: pv.wave, resume: pv.resume, isLast: pv.isLast, lastWave: pv.lastWave, count: pv.rows.length, behind: pv.behind || 0, byCorp, keys: pv.rows.slice(0, 500).map((t) => t.key), needApproval: pv.isLast && !pv.resume && pv.op.cfg.settings.twoPerson !== false });
   }));
   adminRouter.post('/pwrotate/ops/:id/wave', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');

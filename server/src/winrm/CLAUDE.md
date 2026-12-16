@@ -33,3 +33,4 @@
 - 주면 Command 를 **파이프 모드**(`COMMAND_OPTIONS_PIPE` — `WINRS_CONSOLEMODE_STDIN FALSE`)로 보내고 Send 한 번에 다 보내며 닫는다(`End="true"`). 다시 보내지 않는다. 글자 · Buffer 만, 64KB 까지(`bad-stdin`).
 - 명령줄에 실으면 안 되는 값(비밀번호)을 넘기는 길이다 — 호출부는 값을 `args` 에 넣지 말 것(명령줄은 프로세스 목록 · 프로세스 생성 감사에 남는다).
 - **실제 Windows 로 확인하지 못했다**(파이프 모드에서 PowerShell `[Console]::In.ReadLine()` 이 Send 한 줄을 받는지 — MS-WSMV 문서 기준의 구현). 가짜 서버는 `test/_fakeWinrm.js`.
+- 비밀번호 일괄 변경(`pwrotate/chWinrm.js`)은 이 폴더의 '단계 지정' 과 무관하게 **등록부의 os 가 windows 인 물리 서버**에 `winrmRun` 을 직접 쓴다(계정 · 값은 회차가 준다 — 저장된 WinRM 계정을 쓰지 않는다). 인증서 승인(peerTrust) · HTTPS · NTLMv2 규칙은 같다.

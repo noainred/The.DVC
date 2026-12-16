@@ -208,6 +208,9 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   const send = inputs.filter((x) => !direct.includes(x) && (mode !== 'verify' || x.input.verify.length));
   const results = [];
   for (const x of direct) results.push(await runTarget({}, x.input, mode));
+  // 검증할 '보낸 계정' 이 없는 서버(부분 변경 서버를 다시 돌리다 남은 계정을 보내기 전에 죽은 경우 등 — 반증 v3.93): 접속하지 않고 원장으로 판정한다.
+  //   예전에는 건너뛰기만 해 '변경 보냄' 으로 사람이 정리할 때까지 남았다. 예정이 없으면 변경됨, 보내지 않은 예정만 남았으면 일부만 바뀜(partial-left).
+  if (mode === 'verify' && !opts?.re) for (const x of inputs) if (!x.input.verify.length) await applyVerify(op, x.t, { accounts: [] }, opts, x.input);
   if (mode === 'change' && send.length) db.tx(() => { for (const x of send) db.run("UPDATE op_targets SET state = 'running', started_at = ? WHERE op_id = ? AND key = ?", now(), op.id, x.t.key); });
 
   let edgeUnknown = false; let ok = true;
@@ -422,10 +425,11 @@ export async function previewWave(opId, { corps = null, keys = null } = {}) {
   const resume = db.all("SELECT * FROM op_targets WHERE op_id = ? AND wave >= 0 AND state = 'pending' ORDER BY seq", op.id);
   if (resume.length) return { op, wave: op.wave, resume: true, rows: resume, lastWave, isLast: op.wave >= lastWave };
   const eligible = await eligibleRows(op);
-  const denomByCorp = new Map(); const assignedByCorp = new Map();
+  const denomByCorp = new Map(); const assignedByCorp = new Map(); let piloted = 0;
   for (const r of db.all("SELECT corp, wave FROM op_targets WHERE op_id = ? AND pre_state = 'pending' AND state NOT IN ('excluded','skipped')", op.id)) {
     denomByCorp.set(r.corp, (denomByCorp.get(r.corp) || 0) + 1);
     if (r.wave >= 0) assignedByCorp.set(r.corp, (assignedByCorp.get(r.corp) || 0) + 1);
+    if (r.wave === 0) piloted += 1;
   }
   // v3.93 점검 ①-1 · ①-2(재현): 단계는 **법인마다** 그 법인이 실제로 넣은 대수에서 유도한다(회차 전역 번호 + 1 이 아니다).
   //   예전에는 한 법인만 골라 시작해도 · 허용 시간 밖이라 한 대도 못 넣어도 전역 단계 번호가 올라가, 다른 법인이 시험 · 5% 없이 25% · 전체가 첫 변경이 됐다.
@@ -435,7 +439,12 @@ export async function previewWave(opId, { corps = null, keys = null } = {}) {
   const inScope = eligible.filter((t) => (!corpSet || corpSet.has(t.corp)));
   const keyRows = keySet ? inScope.filter((t) => keySet.has(t.key)) : null;
   const stageCorps = new Map();   // 법인 → 다음 단계
-  for (const t of (keyRows?.length ? keyRows : inScope)) if (!stageCorps.has(t.corp)) stageCorps.set(t.corp, corpStage({ assigned: assignedByCorp.get(t.corp) || 0, denom: denomByCorp.get(t.corp) || 0, waves: op.cfg.settings.waves }));
+  for (const t of (keyRows?.length ? keyRows : inScope)) if (!stageCorps.has(t.corp)) {
+    const st = corpStage({ assigned: assignedByCorp.get(t.corp) || 0, denom: denomByCorp.get(t.corp) || 0, waves: op.cfg.settings.waves });
+    // 시험은 **회차에 한 번**이다(시험 대수는 회차 전체 합계 — 법인마다가 아니다. 반증 v3.93-1: 법인마다 시험을 요구하면 법인 28곳 · 시험 5대에서 시험만 여섯 번 돈다).
+    //   시험에 실제로 넣은 서버가 있으면, 아직 한 대도 넣지 않은 법인은 첫 비율 단계부터다(시험 없이 25% · 전체로 건너뛰지는 않는다).
+    stageCorps.set(t.corp, st === 0 && piloted > 0 ? 1 : st);
+  }
   const wave = stageCorps.size ? Math.min(...stageCorps.values()) : Math.min(Math.max(op.wave, 0), lastWave);
   if (wave === 0 && keySet && keySet.size > op.cfg.pilotCount) throw opError(400, `시험 단계는 ${op.cfg.pilotCount}대까지입니다 — 고른 서버가 ${keySet.size}대입니다. 줄이거나 시험 뒤 다음 단계에서 바꾸세요`);
   const at = new Set([...stageCorps].filter(([, w]) => w === wave).map(([c]) => c));
