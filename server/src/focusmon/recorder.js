@@ -57,7 +57,7 @@ export async function recordTick(now = Date.now()) {
       if (rows.length) {
         const r = await db.writeBlocks(rows);
         if (r.ok) { for (const x of rows) if (x.kind === 's1') markDirty(x.target, x.minute); } // v3.13.0 ⑭ 1시간 요약 할 일
-        if (r.ok) await flushProgress(now); // 늦게 온 표본이 '끝' 표지 앞의 시간을 할 일로 만들었으면 표지를 되돌려 적는다(드물다 — 평소에는 하는 일이 없다)
+        if (r.ok) await flushProgress(); // 늦게 온 표본이 '끝' 표지 앞의 시간을 할 일로 만들었으면 표지를 되돌려 적는다(드물다 — 평소에는 하는 일이 없다)
         // v3.57.0 반증 SD-4: 합쳐 쓴 분 — 메모리 묶음을 합친 것으로 · 조회 기억을 버린다(화면이 DB 와 같은 값을 본다)
         if (r.ok) for (const x of r.merged || []) { try { store.adoptMerged(x.target, x.minute, x.block); forgetCached(x.target, x.minute); } catch { /* 화면 보조 */ } }
         if (r.ok) { st.bytesWritten += rows.reduce((a, x) => a + rowBytes(x), 0); st.lastWriteAt = now; st.lastWriteRows = rows.length; st.lastWriteMs = Math.round(r.ms * 100) / 100; st.maxWriteMs = Math.max(st.maxWriteMs, r.ms); st.writes += 1; st.lastError = ''; }

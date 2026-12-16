@@ -177,7 +177,7 @@ export default function PerfCpuTab({ d, reload }) {
           <div style={{ fontWeight: 700 }}>{when(sel.at)} · {reasonText(sel.reason)} {sel.seconds}초 — {profileHeadline(sel)}</div>
           <div className="muted" style={{ fontSize: 11.5 }}>그때 프로세스 합 {pctText(sel.cpu?.cpuPct)}(메인 {pctText(sel.cpu?.mainPct)} · libuv {pctText(sel.cpu?.libuvPct)} · 그 밖 {pctText(sel.cpu?.otherPct)}) · 표본 {unitText(sel.samples, '개', { fmt: (n) => Number(n).toLocaleString() })} · 벽시계 {unitText(sel.wallMs, 'ms', { fmt: (n) => Number(n).toLocaleString() })} · 바쁜 시간 {unitText(sel.busyMs, 'ms', { fmt: (n) => Number(n).toLocaleString() })} · (program) {pctText(sel.programPct)}</div>
           <TopTable title="시작한 기능(가장 바깥 포탈 코드 — 요청은 그 라우트)" rows={sel.owners} note="이 기능이 시작한 작업이 쓴 시간의 합입니다(그 아래 라이브러리 · Node 내부 포함)." />
-          {Array.isArray(sel.callers) && <TopTable title="포탈 함수(가장 안쪽 — 그 아래 포함)" rows={sel.callers} note="그 순간 돌던 일을 부른 가장 가까운 포탈 함수입니다(이름 · 파일 · 줄). SQL · 압축 · JSON 해석처럼 Node 내부에서 쓴 시간이 여기서는 그것을 부른 함수로 잡힙니다." />}
+          {Array.isArray(sel.callers) && <TopTable title="포탈 함수(가장 안쪽 — 그 아래 포함)" rows={sel.callers} note="그 순간 돌던 일을 부른 가장 가까운 포탈 함수입니다(이름 · 파일 · 그 함수가 시작하는 줄). SQL · 압축 · JSON 해석처럼 Node 내부에서 쓴 시간이 여기서는 그것을 부른 함수로 잡힙니다." />}
           <TopTable title="모듈(자기 시간)" rows={sel.modules} />
           <TopTable title="함수(자기 시간)" rows={sel.functions} />
         </div>

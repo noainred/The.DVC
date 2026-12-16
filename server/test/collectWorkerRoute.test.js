@@ -312,5 +312,6 @@ test('이 판에서는 잠겨 있다 — 설정 파일을 켜 두어도 띄우�
   // 메뉴는 숨긴다(주소로 직접 들어오면 화면이 사유를 말한다)
   const { stripComments } = await import('./_stripComments.js');
   const web = stripComments(fs.readFileSync(new URL('../../web/src/views/Settings.jsx', import.meta.url), 'utf8'));
-  assert.match(web, /\{ k: 'collect-workers',[^\n]*\n\s*show: \(\) => false \},/, '설정 메뉴에서 숨김');
+  assert.match(web, /\{ k: 'collect-workers',[^\n]*\n\s*hidden: true, show: \(\) => false \},/, '설정 메뉴에서 숨김');
+  assert.match(web, /function settingsMeta\(\) \{ return SUB\.filter\(\(s\) => !s\.hidden\)\.map\(/, '기능 사용 현황의 메뉴 목록에도 내지 않는다');
 });

@@ -65,8 +65,10 @@ async function openDb() {
       CREATE TABLE IF NOT EXISTS fm_event (id TEXT NOT NULL, target TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, by TEXT, scope TEXT, PRIMARY KEY (id, target));
       CREATE INDEX IF NOT EXISTS idx_fm_event_target_at ON fm_event(target, at);
       CREATE INDEX IF NOT EXISTS idx_fm_event_at ON fm_event(at);
-      CREATE TABLE IF NOT EXISTS fm_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
+    // 진행 표지 표(v3.92.1)는 **따로** 만든다 — 못 만들어도(읽기 전용 파일 · 가득 찬 디스크) DB 는 연다. 예전부터 있는 표는 위 문장이 쓰기 없이 지나가지만
+    //   새 표는 쓰기가 필요해, 한 문장에 넣으면 그런 DB 가 통째로 열리지 않았다(반증 재현 — 읽기 전용 파일: 옛 판은 열고 읽었다). 표가 없으면 표지 없이 돈다(처음부터 찾는다).
+    try { conn.exec('CREATE TABLE IF NOT EXISTS fm_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)'); } catch { /* 표지 없이 */ }
     _db = conn; _err = '';
     lockRetry.ok();
   } catch (e) {
@@ -313,12 +315,17 @@ export async function readSum60(target, fromHour, toHour, limit = 1000) {
  */
 
 /** 표에 줄이 있는 대상들 — 기본 키 색인을 대상 단위로 건너뛴다(재귀 CTE · 대상 수만큼만 탐색 — 전체 색인을 훑지 않는다). table: 'fm_metric' | 'fm_sum1'. */
-export async function targetsIn(table, limit = 5000) {
+export async function targetsIn(table, limit = 5000, after = null) {
   if (table !== 'fm_metric' && table !== 'fm_sum1') throw new TypeError('targetsIn: 모르는 표');
   const db = await getDb();
   if (!db) return null;
-  return db.prepare(`WITH RECURSIVE t(x) AS (SELECT MIN(target) FROM ${table} UNION ALL SELECT (SELECT MIN(target) FROM ${table} WHERE target > t.x) FROM t WHERE t.x IS NOT NULL) SELECT x FROM t WHERE x IS NOT NULL LIMIT ?`)
-    .all(Math.max(1, Math.min(20_000, limit | 0))).map((r) => String(r.x));
+  const n = Math.max(1, Math.min(20_000, limit | 0));
+  const step = `SELECT (SELECT MIN(target) FROM ${table} WHERE target > t.x) FROM t WHERE t.x IS NOT NULL`;
+  // after 가 있으면 그 뒤 대상부터(쪽 나눠 읽기 — rollup.allTargets)
+  const rows = after == null
+    ? db.prepare(`WITH RECURSIVE t(x) AS (SELECT MIN(target) FROM ${table} UNION ALL ${step}) SELECT x FROM t WHERE x IS NOT NULL LIMIT ?`).all(n)
+    : db.prepare(`WITH RECURSIVE t(x) AS (SELECT MIN(target) FROM ${table} WHERE target > ? UNION ALL ${step}) SELECT x FROM t WHERE x IS NOT NULL LIMIT ?`).all(String(after), n);
+  return rows.map((r) => String(r.x));
 }
 /** 대상 하나의 (afterMinute, beforeMinute) 에서 1분 요약이 없는 분들(minute 순 · 색인 전용 — 원본 줄을 읽지 않는다). */
 export async function minutesWithoutSum(target, afterMinute, beforeMinute, limit = 50) {
@@ -352,17 +359,23 @@ export async function setMeta(k, v) {
   try { db.prepare('INSERT OR REPLACE INTO fm_meta (k, v) VALUES (?, ?)').run(String(k), String(v)); return true; } catch { return false; }
 }
 
-/** 종료 직전(동기 — 이미 열린 DB 일 때만). 진행 표지를 **앞으로만** 당긴다(더 이른 값일 때만 쓴다) — recorder.flushOnExit 가 쓴 줄이 '끝' 표지보다 앞이면 되돌린다. */
-export function lowerMetaSync(k, v) {
-  if (!_db) return false;
+/** 진행 표지를 **앞으로만** 당긴다(더 이른 값일 때만 쓴다 — 표지가 없으면 쓴다). 쓰지 못하면 false. */
+export async function lowerMeta(k, v) {
+  const db = await getDb();
+  if (!db) return false;
+  return lowerMetaWith(db, k, v);
+}
+function lowerMetaWith(db, k, v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return false;
   try {
-    const cur = _db.prepare('SELECT v FROM fm_meta WHERE k = ?').get(String(k))?.v;
-    if (cur == null || !(Number(cur) <= n)) _db.prepare('INSERT OR REPLACE INTO fm_meta (k, v) VALUES (?, ?)').run(String(k), String(n));
+    const cur = db.prepare('SELECT v FROM fm_meta WHERE k = ?').get(String(k))?.v;
+    if (cur == null || !(Number(cur) <= n)) db.prepare('INSERT OR REPLACE INTO fm_meta (k, v) VALUES (?, ?)').run(String(k), String(n));
     return true;
   } catch { return false; }
 }
+/** 종료 직전(동기 — 이미 열린 DB 일 때만). 진행 표지를 **앞으로만** 당긴다(더 이른 값일 때만 쓴다) — recorder.flushOnExit 가 쓴 줄이 '끝' 표지보다 앞이면 되돌린다. */
+export function lowerMetaSync(k, v) { return _db ? lowerMetaWith(_db, k, v) : false; }
 
 /**
  * (시험 · 진단용 — 운영의 백필은 위 `minutesWithoutSum`(대상별 · 색인 전용)을 쓴다: 이 문장은 대상 수에 비례해 느려진다 — 400대 6시간에 369ms.)

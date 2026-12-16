@@ -54,6 +54,8 @@ export function ownerOf(mod) {
   const m = String(mod || '');
   if (!m.startsWith('server/src/')) return null;
   const parts = m.slice('server/src/'.length).split('/');
+  // 라우트는 파일까지(반증 ②-1 — 두 단계로 자르면 routes/api 의 132개 파일이 한 줄로 뭉쳐 '어느 화면의 요청인가' 를 말하지 못했다). 그 밖은 폴더/파일 두 단계.
+  if (parts[0] === 'routes') return m;
   return parts.length > 1 ? `server/src/${parts[0]}/${parts[1]}` : `server/src/${parts[0]}`;
 }
 

@@ -296,7 +296,7 @@ test('summarizeProfile — 요청의 시작한 기능은 라우터 뒤의 첫 �
   const s = summarizeProfile({ nodes, samples, timeDeltas, startTime: 0, endTime: 100_000 });
   const own = Object.fromEntries(s.owners.map((o) => [o.name, o.ms]));
   assert.deepEqual(own, {
-    'server/src/routes/api': 52,                 // 핸들러 2 + SQL 40 + 응답 직렬화 10 — 미들웨어가 아니라 그 라우트
+    'server/src/routes/api/focusMon.js': 52,     // 핸들러 2 + SQL 40 + 응답 직렬화 10 — 미들웨어가 아니라 그 라우트 **파일**(폴더로 뭉치지 않는다)
     'server/src/focusmon/rollup.js': 30,         // 타이머에서 시작한 일은 가장 바깥 포탈 프레임 그대로
     '(요청 처리 틀 · express)': 5,                // 라우터 안쪽에 포탈 프레임이 없는 시간
     'server/src/security/sealedInput.js': 3,     // 미들웨어가 스스로 쓴 시간만
@@ -318,6 +318,10 @@ test('summarizeProfile — 요청의 시작한 기능은 라우터 뒤의 첫 �
   assert.equal(isRouterFrame('file:///x/node_modules/express/lib/response.js'), false);
   assert.equal(isRouterFrame('file:///x/server/src/routes/api/router/x.js'), false);
   assert.equal(isRouterFrame(''), false);
+  assert.equal(ownerOf('server/src/routes/api/focusMon.js'), 'server/src/routes/api/focusMon.js');
+  assert.equal(ownerOf('server/src/routes/admin.js'), 'server/src/routes/admin.js');
+  assert.equal(ownerOf('server/src/focusmon/db.js'), 'server/src/focusmon/db.js');
+  assert.equal(ownerOf('server/src/storage/collectors/isilon.js'), 'server/src/storage/collectors', '라우트가 아닌 것은 예전처럼 두 단계');
   // 예전 가짜 프로파일(요청 아님)의 결과는 그대로 + callers
   const old = summarizeProfile(fakeProfile());
   assert.deepEqual(old.callers.map((c) => [c.name, c.ms]), [['insert · server/src/storage/db.js:100', 8]]);
