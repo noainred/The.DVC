@@ -35,7 +35,7 @@ import { unitsForArray } from '../../sanswitch/arraySide.js';
 import { nodeLoadQuery, nodeUnitsOf } from '../../storage/db.js';
 import { datacenterOfBmServer, parseDcQuery, NONE_DC } from '../../bmstor/corp.js';
 import { parseTypes, latestSnapshotMap, sanArrayRows, attachThroughput, compareSummary, datacenterChips, stripHost, norm as normSerial, BLOCK_ARRAY_TYPES } from '../../bmstor/compare.js';
-import { RANGES, rangeKeyOf, bucketsOf, sourceFor, seriesFromRaw, seriesFromRollup, sumSeries, summarize, parseSeriesIds, metricOf } from '../../bmstor/ioSeries.js';
+import { RANGES, rangeKeyOf, bucketsOf, sourceFor, seriesFromRaw, seriesFromRollup, sumSeries, summarize, parseSeriesIds, metricOf, sanAllPeakRaw } from '../../bmstor/ioSeries.js';
 import { ioRawRows, ioRollupRows, ioMeasuredServerIds, ioRank, bmIoDbStatus, ioRetention } from '../../bmstor/ioDb.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
@@ -322,14 +322,8 @@ export function registerBmStorage(api) {
         if (!agg) { series.push({ id: 'san:all', kind: 'san', name: 'SAN 전체', avg: new Array(n).fill(null), peak: new Array(n).fill(null), reason: !perfEnabled ? 'perf-disabled' : !switches.length ? 'no-switches' : 'perf-unavailable', sampleMs: sanInterval, basis: sanBasis, ...summarize(null) }); continue; }
         const t = sumArrayTraffic(agg, { isArray: (s) => endpointKind(s.key, { matched: false }) === 'array', carryMs: agg.carryMs });
         const avg = regrid(agg.buckets, t.total, buckets, bucketMs, 'avg');
-        // 피크 합 — 평균 합이 있는 버킷에서 어레이 피크를 더한다(동시 피크의 상한).
-        const peakRaw = new Array(agg.buckets.length).fill(null);
-        for (let i = 0; i < agg.buckets.length; i++) {
-          if (t.total[i] == null) continue;
-          let p = 0; for (const s of agg.series) if (endpointKind(s.key, { matched: false }) === 'array' && s.peak?.[i] != null) p += s.peak[i];
-          // v2.971(반증 F8): 평균 합에는 이월 값이 들어가는데 피크 합은 피크가 있는 어레이만 더한다(부분 합) — 최소한 평균 합 위로.
-          peakRaw[i] = Math.max(p, t.total[i]);
-        }
+        // 피크 합 — 평균 합이 있는 칸에서 어레이 피크를 더하고 평균 합 아래로 내리지 않는다(v2.971 반증 F8 · 순수 함수 ioSeries.sanAllPeakRaw — 시험 sanAllPeak1217).
+        const peakRaw = sanAllPeakRaw(agg, t.total, (s) => endpointKind(s.key, { matched: false }) === 'array');
         const peak = regrid(agg.buckets, peakRaw, buckets, bucketMs, 'max');
         series.push({ id: 'san:all', kind: 'san', name: 'SAN 전체', avg, peak, arrays: t.arrays, partialBuckets: t.partialBuckets, sampleMs: sanInterval, basis: sanBasis, ...summarize({ avg, peak }) });
       } else if (kind === 'san') {

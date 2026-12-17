@@ -11,7 +11,7 @@ import { sanitizeMaintEnvelope, sanitizeCapacityEnvelope } from './bmMaintCapSan
 import { sanitizeIdleEnvelope } from './bmIdleSanitize.js'; // 8b단계
 import { sanitizePowerCaps } from './bmPowerCapSanitize.js';   // 다음 점검 ③ 서버별 PowerCap
 import { strOf } from '../util/coercionTrap.js';
-import { numOrNull } from '../util/numOrNull.js';
+import { decNumOrNull } from '../util/decNumOrNull.js';
 import { PERF_COL_NAMES } from '../bmusage/perfCols.js';
 import { PERF_DEFAULTS } from '../bmusage/settings.js';
 import { SYSCTL_PATHS } from '../bmusage/parse/linuxProc.js';
@@ -24,7 +24,7 @@ import { sanitizeLogSummary } from './bmLogsPull.js'; // 7a단계 로그 분석 
 export const PERF_LIST_MAX = 2_000;
 const DEV_MAX = 32;
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const num = numOrNull;
+const num = decNumOrNull;   // 2026-12-17(11-20 의심): 엣지 봉투 수치는 십진 표기만('0x10' → null)
 const str = (v, max) => strOf(v, max);
 const bool = (v) => v === true;
 const oneOf = (v, list, def) => (typeof v === 'string' && list.includes(v) ? v : def);
@@ -96,7 +96,7 @@ export function healthOf(h, rcv, { full = true } = {}) {
   for (const k of HEALTH_CELLS) {
     const c = h.cells[k];
     if (!isObj(c)) continue;
-    const since = isObj(h.since) ? clampEdgeTs(h.since[k], rcv) : clampEdgeTs(c.since, rcv);
+    const since = isObj(h.since) ? clampEdgeTs(num(h.since[k]), rcv) : clampEdgeTs(num(c.since), rcv);
     if (!full) { cells[k] = { code: oneOf(c.code, HEALTH_CODES, 'missing'), ...(since != null ? { since } : {}) }; continue; }
     const out = { code: oneOf(c.code, HEALTH_CODES, 'missing') };
     for (const f of HEALTH_NUM) if (Object.hasOwn(c, f)) out[f] = num(c[f]);
@@ -105,8 +105,8 @@ export function healthOf(h, rcv, { full = true } = {}) {
     cells[k] = out;
   }
   const since = {};
-  if (full && isObj(h.since)) for (const k of HEALTH_CELLS) { const v = clampEdgeTs(h.since[k], rcv); if (v != null) since[k] = v; }
-  return { ...(full ? { v: num(h.v), counts: isObj(h.counts) ? numKeys(h.counts, HEALTH_CODES) : null, since } : {}), cells, attention: num(h.attention) ?? 0, at: clampEdgeTs(h.at, rcv) };
+  if (full && isObj(h.since)) for (const k of HEALTH_CELLS) { const v = clampEdgeTs(num(h.since[k]), rcv); if (v != null) since[k] = v; }
+  return { ...(full ? { v: num(h.v), counts: isObj(h.counts) ? numKeys(h.counts, HEALTH_CODES) : null, since } : {}), cells, attention: num(h.attention) ?? 0, at: clampEdgeTs(num(h.at), rcv) };
 }
 function detailOf(d, rcv) {
   if (!isObj(d)) return null;
@@ -116,7 +116,7 @@ function detailOf(d, rcv) {
     io: numKeys(d.psi.io, ['some10', 'full10', 'full60', 'full300']),
   } : null;
   return {
-    v: num(d.v), at: clampEdgeTs(d.at, rcv), osKind: oneOf(d.osKind, ['linux', 'windows'], null), firstSample: bool(d.firstSample),
+    v: num(d.v), at: clampEdgeTs(num(d.at), rcv), osKind: oneOf(d.osKind, ['linux', 'windows'], null), firstSample: bool(d.firstSample),
     cores: num(d.cores), coresTruncated: bool(d.coresTruncated), procsRunning: num(d.procsRunning), threads: num(d.threads),
     psi,
     disks: list(d.disks, DEV_MAX, (x) => ({ name: str(x.name, 64), busyPct: num(x.busyPct), iops: num(x.iops), awaitMs: num(x.awaitMs), aqu: num(x.aqu), inFlight: num(x.inFlight) })),
@@ -141,7 +141,7 @@ function tuningOf(tu, rcv) {
   let sysctl = null;
   if (isObj(tu.sysctl)) { sysctl = {}; for (const k of SYSCTL_KEYS) if (Object.hasOwn(tu.sysctl, k)) sysctl[k] = tu.sysctl[k] == null ? null : str(tu.sysctl[k], 128); }
   return {
-    v: num(tu.v), at: clampEdgeTs(tu.at, rcv),
+    v: num(tu.v), at: clampEdgeTs(num(tu.at), rcv),
     sysctl,
     hugepages: numKeys(tu.hugepages, ['total', 'free', 'sizeKb']),
     blkq: Array.isArray(tu.blkq) ? list(tu.blkq, DEV_MAX, (x) => ({
@@ -184,8 +184,8 @@ function hwOf(h, rcv) {
   return {
     read: bool(h.read),
     // 점검 반복 2회차 E3: capState(상한 상태 — set · unset · unread) — 아는 값만(구버전 엣지는 없음 → null).
-    power: isObj(h.power) ? { ...numKeys(h.power, ['watts', 'capWatts', 'capPct']), at: clampEdgeTs(h.power.at, rcv), capState: oneOf(h.power.capState, ['set', 'unset', 'unread'], null) } : null,
-    inletC: num(h.inletC), sensorAt: clampEdgeTs(h.sensorAt, rcv), cpuPct: num(h.cpuPct), inventoryAt: clampEdgeTs(h.inventoryAt, rcv), inventoryStale: bool(h.inventoryStale),
+    power: isObj(h.power) ? { ...numKeys(h.power, ['watts', 'capWatts', 'capPct']), at: clampEdgeTs(num(h.power.at), rcv), capState: oneOf(h.power.capState, ['set', 'unset', 'unread'], null) } : null,
+    inletC: num(h.inletC), sensorAt: clampEdgeTs(num(h.sensorAt), rcv), cpuPct: num(h.cpuPct), inventoryAt: clampEdgeTs(num(h.inventoryAt), rcv), inventoryStale: bool(h.inventoryStale),
     dimmBad: strList(h.dimmBad, 16, 64), dimmWarn: strList(h.dimmWarn, 16, 64), diskPredicted: strList(h.diskPredicted, 16, 64),
     selCritical: num(h.selCritical), faultCount: num(h.faultCount),
     faults: faultList(h.faults), cpuFaults: faultList(h.cpuFaults), dimmFaults: faultList(h.dimmFaults), diskFaults: faultList(h.diskFaults), nicFaults: faultList(h.nicFaults),
@@ -205,8 +205,8 @@ export function sanitizePerfEntry(e, rcv = Date.now()) {
   const mm = isObj(e.mismatch) && isObj(e.mismatch.cpu)
     ? { cpu: { os: num(e.mismatch.cpu.os), idrac: num(e.mismatch.cpu.idrac), diffPp: num(e.mismatch.cpu.diffPp), flag: bool(e.mismatch.cpu.flag) } } : null;
   const out = {
-    key, ts: clampEdgeTs(e.ts, rcv),
-    coverage: oneOf(e.coverage, COVERAGE, 'none'), osAt: clampEdgeTs(e.osAt, rcv), idracAt: clampEdgeTs(e.idracAt, rcv),
+    key, ts: clampEdgeTs(num(e.ts), rcv),
+    coverage: oneOf(e.coverage, COVERAGE, 'none'), osAt: clampEdgeTs(num(e.osAt), rcv), idracAt: clampEdgeTs(num(e.idracAt), rcv),
     verdict: oneOf(e.verdict, VERDICTS, 'unknown'), focus: oneOf(e.focus, RES, null), line: str(e.line, 300), bottleneckCount: num(e.bottleneckCount),
     read: isObj(e.read) ? numKeys(e.read, ['judged', 'applicable']) : null, rowStale: bool(e.rowStale),
     counts: Object.fromEntries(CODES.map((k) => [k, num(e.counts?.[k]) ?? 0])),

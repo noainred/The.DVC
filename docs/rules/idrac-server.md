@@ -2073,7 +2073,7 @@
     모두 403 — UI 목록이 그런 계정뿐이면 '소유자는 있는데 아무도 설정을 못 연다' 가 경고 없이 성립). `isFullReadWriteScope` 하나로 판정 · 사유 `SETTINGS_OWNER_WRITE_SCOPE_REASON` · 던지면 경고.
     회귀 `bmUsageDecideGa` ①(경고 ⟺ 소유자 GET 403 대조) · 변이 잡힘.
   - **재확인 S3(시험 빈 곳)**: `at` 키가 **없는**(undefined) 창이 지난 구간에서 사라지지 않음을 고정(예전 시험은 at: null 만 — `Number(null)=0` 이 같은 답이라 `Number(w.at)` 변이가 살았다).
-  - **의심(세지 않음 — 다음 점검 후보)**: at 이 미래 시각이면(엣지 · 중앙 시계 차) 진행 중 발생의 앞부분이 지난 구간에서 빠진다(억제는 그대로 · NTP 정상이면 오차 크기뿐) ·
+  - **의심(세지 않음 — 다음 점검 후보)**: ~~at 이 미래 시각이면(엣지 · 중앙 시계 차) 진행 중 발생의 앞부분이 지난 구간에서 빠진다~~ → **2026-12-17 고침**(아래 '11-20 남은 의심 정리' 절 ②) ·
     업그레이드하면 기존 창의 지난 구간도 소급해 줄어든다(SLO · 용량 · 저활용 수치 · 베이스라인 — 의도된 결과) · 중앙 v3.29.1 과 새 엣지 공존 동안 두 쪽 지난 구간이 다를 수 있다.
 
 - ⚠⚠ **다음 작업(2026-11-19) — 데모 표시 경로 · 엣지 봉투 정제 · 스냅샷 표지**(그룹 B · 기준판 266a350dc — 사용자가 고른 다음 작업 ④⑤⑥ · 회귀 `server/test/bmUsageNextGb.test.js` · 웹 `bmNextGb.test.jsx`).
@@ -2435,3 +2435,21 @@ v3.54.0 으로, 그 뒤 또 다른 세션이 **v3.54.0(실제 설치 OS)** 을 �
   정기 보고 detail 은 주의 · 실패 행만 싣는다 — 이유는 이 행의 본문에만 있다(별건 — 모든 행에 걸친 표시 규약).
   회귀 `test/healthPowerRow3741.test.js`(판정 · 증거 셈 · 기록 파일 · 스윕) + `test/healthPowerWiring3741.test.js`(실제 진입 함수) — 변이 69/69
   (소스 스윕으로만 잡히는 것: 증거 찍는 순서 · try · 즉시 당김의 기록 · 정리 위치 · 건너뜀 조건).
+
+### 11-20 남은 의심 정리(2026-12-17 · 사용자 선택 '전부' · 회귀 `server/test/bmPending1217.test.js` · 웹 `bmPending1217.test.js`)
+
+- 출처: PR #1142 '의심(세지 않음)' 4건 + sanitizeUnknown 화면 · PR #1141 정비 창 시계 차 · storage.md v2.971 ⑧ 전용 시험 없음.
+- **① 엣지 봉투 정제**(`central/bmUsageEdgePull.js` · `bmusage/publicFields.js`): (a) 대상 안의 엣지 시각 `license.at` · `hbaBasis.at` 은 꼴 'at' — 수신 시각으로 자르고 원본은 **그 객체의** `atRaw`(엣지가 보낸 atRaw 는 표에 없어 버린다)
+  (b) 엣지 봉투 수치는 **십진 표기만** — `util/decNumOrNull.js`(`Number('0x10')===16` · '0b11' · '0o7' 을 못 읽음으로 · 64자 선검사 · 앵커 정규식). 공용 numOrNull 은 그대로 두고 수신 경계에서만:
+  bmUsageEdgePull 전체 · bmPerfSanitize(시각 인자 포함) · bmMaintCapSanitize · bmPowerCapSanitize · bmIdleSanitize · bmLogsPull · bmCollectHealthSanitize. 지수 표기('1e3')는 받는다(설정 범위 판정 peakWindowSOf 와 정의가 다르다 — 그쪽은 설정 칸 규칙)
+  (c) 글자 목록 원소 상한 64 → 256(license.names 가 엣지 위임에서만 64자로 끊겼다 — 원소 수 32 그대로)
+  (d) 중앙이 버린 수를 `/tools/bm-usage/edges` row.`sanitized { unknown, dropped }`(전체 범위만 — truncated 와 같은 판단)로 내리고 엣지 표 대상 수 칸 아래 한 줄(`bmUsageText.edgeSanitizedText`).
+  ⚠ 'dropped' 는 객체 아닌 원소와 상한(SNAP_LIST_MAX 등)을 넘어 뺀 원소를 함께 센다 — 문구 '형식 밖 항목' 은 그 둘을 묶은 말이다.
+- **② 정비 창 시계 차**: 중앙 `/api/central/bm-maint` 응답에 `serverNow` · 엣지 워커(`agent/bmMaintPull.js`)가 요청 전후 가운데와 견줘 `store.centralSkewMs`(왕복 절반 + 2초 이하 0 · 왕복 60초 초과 · 차 24시간 초과 · 구버전 중앙은 null — 옮기지 않음) →
+  `saveDeployed(..., { skewMs })` 가 지금 창 · history 모두 `shiftCentralStamps`(at · confirmedAt · endedAt · deleted.at 을 엣지 시계로 · 만든 시각은 엣지 지금보다 미래로 두지 않음). 일정 · endedOccStart · edits[].at 은 옮기지 않는다.
+  매 인출마다 **중앙 원문에서** 옮긴다(누적 없음 — 시험이 두 번 인출로 고정). 배포 파일 · 워커 상태에 `skewMs` · 콘솔 경고(NTP 확인 권장). 결과: 같은 창의 숫자가 중앙 · 엣지에서 시계 차만큼 다르다(같은 실제 순간).
+  **남은 것**: 시계 차를 못 잰 경우(구버전 중앙 등)에 중앙이 크게 앞서면 미래 at 자르기로 born 이 인출마다 그 시각으로 밀린다(예전에는 지난 구간이 아예 없었다 — 회귀 아님 · 추론).
+- **③ SAN 전체 피크 합**: 라우트 반복문을 `bmstor/ioSeries.js sanAllPeakRaw` 로 옮기고 전용 시험(평균 합 바닥 · null 칸 · 어레이 아닌 끝점 · 모두 0).
+- **④ 디스크 시간 32비트 넘침 근거**(storage.md v2.971 ④): 커널 `block/genhd.c diskstats_show` — v3.10 은 `%u` + `jiffies_to_msecs`(unsigned int 반환), 최신 master 는 `(unsigned int)div_u64(nsecs, NSEC_PER_MSEC)` · `jiffies_to_msecs(io_ticks)` — 2^32 ms ≈ 49.7일. RHEL 백포트 커널 실물은 미확인.
+- 검증: 변이 15건 모두 잡힘(바닥 · 십진 검사 · at 자름 · 64자 · 저장 이동 · 워커 측정 · 지운 시각 · 미래 at · perf 판정 · perf 시각 · history 이동 · 하위 정제 2 등) · 반증 1인 — 확정 중간 1(워커 시험이 미래 at 자르기에 가려 공허) · 낮음 4(하위 정제기 · perf 시각 시험 · 생성 문서 · JSDoc) 모두 반영.
+- **아직 자르지 않는 엣지 시각(기존 잔여 · 이번 범위 밖)**: authStops[].since · 스냅샷 at · 추이 points.t · 장치 firstTs/lastTs · nics at.
