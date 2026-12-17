@@ -8,47 +8,82 @@ import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
 import { requireChanged } from './changeResult.js';   // 실패 본문({ok:false})을 성공으로 읽지 않는다
 import {
   intText, pctText, memText, durText, agoText, workerState, phaseText, targetStatus, headBadge, headDesc, summaryCards, notices, countChoices, restartText,
-  writeLock, enableConfirm, DISABLE_CONFIRM,
+  writeLock, enableConfirm, DISABLE_CONFIRM, limitNote, staleReadText, targetsDesc, OK_MSG_MS,
 } from './collectWorkerText.js';
 
 /**
  * 설정 › 수집 주기·임계 › 수집 작업자(설계 docs/design/multi-process 1단계 · 시안 ① 켜짐 ② 꺼짐 ③ 상태 ④ 400px).
  * vCenter · VM 수집을 포탈이 띄우는 작업자 프로세스로 넘긴다. 조회는 가볍다(메모리 상태 + 스냅샷 세기) — 켜져 있을 때만 15초마다 다시 읽는다.
  * 쓰기(켜고 끄기 · 작업자 수 · 고정 · 다시 배정 · 다시 시도)는 설정 소유자 등급만 — 서버가 판정하고, 여기서는 버튼을 미리 잠근다.
+ *
+ * 화면 점검(2026-12-16)에서 고친 것 — 되돌리지 말 것:
+ *  · 상대 시각(‘12초 전’ · ‘14초째’)은 **조회와 따로 흐른다**(1초 틱) — 예전에는 조회가 성공할 때만 지금 시각을 갱신해, 조회가 실패하면 시각이 멈춘 채
+ *    ‘12초 전’ 이 계속 보였다. 서버 시각과의 차이(skew)를 조회 때마다 재어 서버가 준 시각과 같은 시계로 뺀다.
+ *  · 다시 읽기에 실패한 동안에는 **켜기 · 작업자 수 · 고정 · 다시 배정 · 다시 시도를 잠근다**(낡은 값을 보고 바꾸지 않게). ‘끄기’ 는 열어 둔다 —
+ *    이 포탈의 직접 수집으로 돌아가는 안전한 쪽이고, 조회가 안 될 때 끌 수 없으면 되돌릴 길이 없다(서버가 다시 판정한다).
+ *  · 표는 열을 합쳐 좁혔다(설정 본문 폭은 1280px 화면에서 691px — 아홉 열 표는 마지막 열이 가려졌다). 표의 칸은 전역 규칙이 줄바꿈을 막으므로
+ *    두 줄로 쓰는 칸은 줄바꿈을 스스로 푼다.
+ *  · vCenter 표는 정렬한 뒤 TARGET_LIMIT 곳만 그린다 — 잘렸으면 그 사실을 말한다.
  */
 const TONE = { red: 'var(--red)', amber: 'var(--amber)', gray: 'var(--text-dim, #8a94a6)' };
+/** vCenter 표에 한 번에 그리는 줄 수(정렬한 뒤 자른다 — STable limit). 넘으면 안내 줄이 뜬다. */
+export const TARGET_LIMIT = 200;
+const TWO_LINE = { whiteSpace: 'normal', lineHeight: 1.45 };
+const SUB = { fontSize: 11, whiteSpace: 'nowrap' };
+/** 긴 사유(오류 원문)는 세 줄에서 자른다 — 좁은 칸에서 한 줄을 화면 높이만큼 키우지 않게. 전체는 title 로 본다. */
+/** 수와 단위 사이에서 줄이 끊기지 않게(‘1.4’ / ‘GB’) 묶는다 — 좁은 카드의 아래 줄. */
+const tie = (s) => String(s ?? '').replace(/(\d) (GB|MB|ms)/g, '$1\u00a0$2');
+const CLAMP = { fontSize: 11, marginTop: 2, overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' };
 
-export default function CollectWorkers() {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
+export default function CollectWorkers({ initialData = null, initialError = null }) {
+  const [data, setData] = useState(initialData);
+  const [error, setError] = useState(initialError);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState(null);
-  const [now, setNow] = useState(Date.now());
+  const [tick, setTick] = useState(Date.now());
+  const [readAt, setReadAt] = useState(initialData ? Date.now() : null);
   const seq = useRef(0);
+  const skew = useRef(0);   // 서버 시각 − 이 브라우저 시각(조회 때마다 잰다) — 서버가 준 시각(lastOkAt 등)과 같은 시계로 빼기 위해
 
+  const took = (vc) => { const at = Number(vc?.at); skew.current = Number.isFinite(at) && at > 0 ? at - Date.now() : 0; setReadAt(Date.now()); setTick(Date.now()); };
   const load = async () => {
     const my = ++seq.current;
     try {
       const d = await fetchJson('/admin/collect-workers');
       if (my !== seq.current) return;            // 늦게 온 이전 응답은 버린다
-      setData(d); setError(null); setNow(Date.now());
+      setData(d); setError(null); took(d?.vcenter);
     } catch (e) { if (my === seq.current) setError(e.message || String(e)); }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { if (!initialData) load(); }, []);
   const live = !!(data?.vcenter?.enabled || data?.vcenter?.configured?.enabled);
   useEffect(() => {
     if (!live) return undefined;
     const t = setInterval(() => { if (!document.hidden) load(); }, 15_000);
     return () => clearInterval(t);
   }, [live]);
+  // 시각은 조회와 따로 흐른다(조회가 실패해도 ‘몇 초 전’ 이 멈추지 않는다).
+  useEffect(() => {
+    const t = setInterval(() => { if (!document.hidden) setTick(Date.now()); }, 1_000);
+    return () => clearInterval(t);
+  }, []);
+  // 성공 안내는 잠시 뒤 지운다(실패 안내는 남긴다).
+  useEffect(() => {
+    if (!msg?.ok) return undefined;
+    const t = setTimeout(() => setMsg((m) => (m === msg ? null : m)), OK_MSG_MS);
+    return () => clearTimeout(t);
+  }, [msg]);
 
   if (error && !data) return <ErrorBox error={error} />;
   if (!data) return <Loading />;
 
   const v = data.vcenter || {};
+  const now = tick + skew.current;
   const unread = unreadMarkOf(data);
   const lock = writeLock(getCurrentUser(), { unreadLocked: saveLockedByUnread(unread) });
-  const locked = lock !== '' || busy !== '';
+  const lockedOff = lock !== '' || busy !== '';          // ‘끄기’ — 다시 읽기에 실패한 동안에도 열어 둔다(머리말)
+  const locked = lockedOff || !!error;                    // 그 밖의 쓰기 — 낡은 값을 보고 바꾸지 않는다
+  const total = (v.targets || []).length;
+  const cut = limitNote(total, TARGET_LIMIT);
   const badge = headBadge(v);
   const cards = summaryCards(v, now);
   const notes = notices(v, now);
@@ -59,7 +94,7 @@ export default function CollectWorkers() {
     setBusy(key); setMsg(null);
     try {
       const r = requireChanged(await fn());
-      if (r?.vcenter) { seq.current += 1; setData((d) => ({ ...d, vcenter: r.vcenter })); setNow(Date.now()); }
+      if (r?.vcenter) { seq.current += 1; setData((d) => ({ ...d, vcenter: r.vcenter })); setError(null); took(r.vcenter); }   // seq 를 올려, 먼저 떠난 조회의 늦은 응답이 방금 바꾼 값을 덮지 않게 한다
       setMsg({ ok: true, text: okText });
     } catch (e) { setMsg({ ok: false, text: e.message || String(e) }); await load(); } finally { setBusy(''); }
   };
@@ -67,12 +102,12 @@ export default function CollectWorkers() {
   const turnOff = () => { if (window.confirm(DISABLE_CONFIRM)) act('toggle', () => putJson('/admin/collect-workers/vcenter', { enabled: false }), '껐습니다 — 작업자가 끝난 뒤 이 포탈이 직접 수집합니다.'); };
   const setCount = (n) => act('count', () => putJson('/admin/collect-workers/vcenter', { count: n }), n === 0 ? '작업자 수를 자동으로 두었습니다 — 다음 주기에 맞춥니다.' : `작업자 수를 ${n}개로 정했습니다 — 다음 주기에 맞춥니다.`);
   const rebalance = () => act('rebalance', () => postJson('/admin/collect-workers/vcenter/rebalance', {}), '다음 주기에 배정을 처음부터 다시 계산합니다(고정은 지킵니다).');
-  const resume = (name) => act(`resume:${name}`, () => postJson('/admin/collect-workers/vcenter/resume', { worker: name }), `${name} 을(를) 다시 띄웁니다.`);
+  const resume = (name) => act(`resume:${name}`, () => postJson('/admin/collect-workers/vcenter/resume', { worker: name }), `작업자 ${name} 다시 띄우기를 요청했습니다.`);
   const pin = (id, worker) => act(`pin:${id}`, () => postJson('/admin/collect-workers/vcenter/pin', { id, worker }), worker ? `${worker} 에 고정했습니다 — 다음 주기에 옮깁니다.` : '고정을 풀었습니다.');
 
   return (
     <div style={{ minWidth: 0 }}>
-      <SettingsUnreadBanner le={unread} what="수집 작업자 설정" save="변경" onRecheck={load} busy={busy !== ''} />
+      <SettingsUnreadBanner le={unread} what="수집 작업자 설정" save="켜고 끄기 · 작업자 수 · 고정" onRecheck={load} busy={busy !== ''} />
       <div className="card" style={{ padding: 14, marginBottom: 12, minWidth: 0 }}>
         <div className="flex gap wrap" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div style={{ fontWeight: 700, fontSize: 15 }}>수집 작업자</div>
@@ -87,7 +122,7 @@ export default function CollectWorkers() {
             )}
             {v.enabled && <button type="button" className="tab" style={{ padding: '5px 12px' }} disabled={locked} onClick={rebalance}>{busy === 'rebalance' ? '요청 중…' : '다시 배정'}</button>}
             {(v.enabled || v.configured?.enabled)
-              ? <button type="button" className="tab" style={{ padding: '5px 12px' }} disabled={locked} onClick={turnOff}>{busy === 'toggle' ? '끄는 중…' : '끄기'}</button>
+              ? <button type="button" className="tab" style={{ padding: '5px 12px' }} disabled={lockedOff} onClick={turnOff}>{busy === 'toggle' ? '끄는 중…' : '끄기'}</button>
               : <button type="button" className="login-btn" disabled={locked || !!v.cannot} onClick={turnOn}>{busy === 'toggle' ? '켜는 중…' : '수집 분리 켜기'}</button>}
             <button type="button" className="tab" style={{ padding: '5px 12px' }} disabled={busy !== ''} onClick={load}>새로 고침</button>
           </div>
@@ -95,15 +130,19 @@ export default function CollectWorkers() {
         <div className="muted" style={{ fontSize: 12.5, marginTop: 6, lineHeight: 1.6 }}>{headDesc(v)}</div>
         {lock && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{lock}</div>}
         {msg && <div style={{ fontSize: 12.5, marginTop: 6, color: msg.ok ? 'var(--green)' : 'var(--red)', overflowWrap: 'anywhere' }}>{msg.text}</div>}
-        {error && <div style={{ fontSize: 12.5, marginTop: 6, color: 'var(--red)', overflowWrap: 'anywhere' }}>다시 읽지 못했습니다 — 아래는 마지막으로 읽은 값입니다: {error}</div>}
+        {error && <div data-cw-stale="1" style={{ fontSize: 12.5, marginTop: 6, color: 'var(--red)', overflowWrap: 'anywhere' }}>{staleReadText(error, readAt, tick)}{lock === '' ? ' 다시 읽힐 때까지 ‘끄기’ 말고는 바꿀 수 없습니다.' : ''}</div>}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 12 }}>
         {cards.map((c) => (
           <div key={c.k} className="card" data-cw-card={c.k} style={{ padding: 12, minWidth: 0 }}>
             <div className="muted" style={{ fontSize: 11.5 }}>{c.label}</div>
-            <div style={{ fontSize: c.value.length > 12 ? 15.5 : 19, fontWeight: 700, margin: '4px 0', overflowWrap: 'anywhere', lineHeight: 1.3 }}>{c.value}</div>
-            <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{c.sub}</div>
+            <div style={{ fontSize: c.value.length > 12 ? 15.5 : 19, fontWeight: 700, margin: '4px 0', overflowWrap: 'anywhere', lineHeight: 1.3 }}>
+              {Array.isArray(c.parts)
+                ? c.parts.map((x, i) => <span key={i} style={{ whiteSpace: 'nowrap', display: 'inline-block', marginRight: i < c.parts.length - 1 ? 8 : 0 }}>{x}{i < c.parts.length - 1 ? ' ·' : ''}</span>)
+                : c.value}
+            </div>
+            <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{tie(c.sub)}</div>
           </div>
         ))}
       </div>
@@ -122,21 +161,21 @@ export default function CollectWorkers() {
       {v.enabled && (v.workers || []).length > 0 && (
         <div className="card" style={{ padding: 14, marginBottom: 12, minWidth: 0 }}>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>작업자</div>
-          <div className="muted" style={{ fontSize: 11.5, marginBottom: 8, lineHeight: 1.6 }}>포탈이 띄우고 감시합니다. 죽으면 다시 띄우고, 그동안 그 작업자의 vCenter 는 ‘오래됨’ 으로 보입니다. CPU 는 한 코어 = 100% 기준 · ‘가장 긴 주기’ 는 담당 vCenter 가운데 한 번 수집에 가장 오래 걸린 것입니다.</div>
-          <STable className="table" minWidth={720}>
-            <thead><tr><th>작업자</th><th>상태</th><th>CPU</th><th>메모리</th><th>vCenter</th><th>VM</th><th>마지막 수집</th><th>가장 긴 주기</th><th>다시 띄움</th></tr></thead>
+          <div className="muted" style={{ fontSize: 11.5, marginBottom: 8, lineHeight: 1.6 }}>포탈이 띄우고 감시합니다. 죽으면 다시 띄우고, 그동안 그 작업자의 vCenter 는 ‘오래됨’ 으로 보입니다. CPU 는 한 코어 = 100% 기준 · ‘가장 긴 소요’ 는 담당 vCenter 가운데 한 번 수집에 가장 오래 걸린 시간입니다.</div>
+          <STable className="table" minWidth={540} data-cw-table="workers">
+            <thead><tr><th>작업자</th><th>상태</th><th>CPU · 메모리</th><th>담당</th><th>마지막 수집</th><th>다시 띄움</th></tr></thead>
             <tbody>{v.workers.map((w) => {
               const st = workerState(w);
               return (
                 <tr key={w.name}>
                   <td style={{ fontWeight: 600 }}>{w.name}{w.pid != null ? <div className="muted" style={{ fontWeight: 400, fontSize: 11 }}>pid {w.pid}</div> : null}</td>
-                  <td data-sort={st.label}><span className={`badge ${st.color}`}>{st.label}</span></td>
-                  <td data-sort={w.cpuPct ?? ''}>{pctText(w.cpuPct)}</td>
-                  <td data-sort={w.rss ?? ''}>{memText(w.rss)}</td>
-                  <td data-sort={w.vcenters ?? ''}>{intText(w.vcenters)}{w.kept > 0 ? <span className="muted"> · 포탈에 둠 {w.kept}</span> : null}</td>
-                  <td data-sort={w.vms ?? ''}>{intText(w.vms)}{w.vmsPartial ? <span className="muted"> 이상</span> : null}</td>
-                  <td data-sort={w.lastOkAt ?? ''}>{agoText(w.lastOkAt, now)}</td>
-                  <td data-sort={w.maxMs ?? ''}>{durText(w.maxMs)}</td>
+                  <td data-sort={st.label}><span className={`badge ${st.color}`} style={{ whiteSpace: 'nowrap' }}>{st.label}</span></td>
+                  <td data-sort={w.cpuPct ?? ''} style={TWO_LINE}>{pctText(w.cpuPct)}<div className="muted" style={SUB}>{memText(w.rss)}</div></td>
+                  <td data-sort={w.vms ?? ''} style={TWO_LINE}>
+                    <span style={{ whiteSpace: 'nowrap' }}>vCenter {intText(w.vcenters)}</span>
+                    <div className="muted" style={SUB}>VM {intText(w.vms)}{w.vmsPartial ? ' 이상' : ''}{w.kept > 0 ? ` · 포탈에 둠 ${w.kept}` : ''}</div>
+                  </td>
+                  <td data-sort={w.lastOkAt ?? ''} style={TWO_LINE}>{agoText(w.lastOkAt, now)}{w.maxMs != null ? <div className="muted" style={SUB}>가장 긴 소요 {durText(w.maxMs)}</div> : null}</td>
                   <td data-sort={w.restarts ?? ''}>{restartText(w, now)}</td>
                 </tr>
               );
@@ -180,20 +219,22 @@ export default function CollectWorkers() {
       {(v.targets || []).length > 0 && (
         <div className="card" style={{ padding: 14, minWidth: 0 }}>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>vCenter 배정</div>
-          <div className="muted" style={{ fontSize: 11.5, marginBottom: 8, lineHeight: 1.6 }}>
-            {v.enabled ? 'VM 수가 고르게 나뉘도록 자동으로 배정합니다. 담당 작업자를 골라 고정할 수 있습니다(다음 주기에 그 vCenter 만 옮깁니다).' : '켜면 아래 vCenter 가 작업자에게 넘어갑니다. 법인 엣지가 수집하는 vCenter 는 그대로 둡니다.'}
-          </div>
-          <STable className="table" minWidth={760} limit={200}>
-            <thead><tr><th>vCenter</th><th>상태</th><th>담당</th><th>VM</th><th>호스트</th><th>마지막으로 받은 때</th></tr></thead>
+          <div className="muted" style={{ fontSize: 11.5, marginBottom: 8, lineHeight: 1.6 }}>{targetsDesc(v)}</div>
+          {cut && <div className="muted" data-cw-cut="1" style={{ fontSize: 11.5, marginBottom: 6, lineHeight: 1.6, color: 'var(--amber)' }}>{cut}</div>}
+          <STable className="table" minWidth={560} limit={TARGET_LIMIT} data-cw-table="targets">
+            <thead><tr><th>vCenter</th><th>상태</th><th>담당</th><th>VM · 호스트</th><th>마지막 수집</th></tr></thead>
             <tbody>{v.targets.map((t) => {
-              const st = targetStatus(t, { now, intervalMs: v.intervalMs });
+              const st = targetStatus(t, { now });
               const movable = v.enabled && ['worker', 'probation', 'kept', 'fallback'].includes(t.phase);
               return (
                 <tr key={t.id}>
-                  <td data-sort={t.name} style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 200 }}>{t.name}{t.place ? <div className="muted" style={{ fontSize: 11 }}>{t.place}</div> : null}</td>
-                  <td data-sort={st.label} style={{ whiteSpace: 'normal', minWidth: 150 }}>
+                  <td data-sort={t.name} style={{ whiteSpace: 'normal', minWidth: 140 }}>
+                    <div title={t.name} style={{ ...CLAMP, fontSize: 'inherit', marginTop: 0 }}>{t.name}</div>
+                    {t.place ? <div className="muted" style={{ fontSize: 11 }}>{t.place}</div> : null}
+                  </td>
+                  <td data-sort={st.label} style={{ whiteSpace: 'normal', minWidth: 110 }}>
                     <span className={`badge ${st.color}`} style={{ whiteSpace: 'nowrap' }}>{st.label}</span>
-                    {st.note ? <div className="muted" style={{ fontSize: 11, marginTop: 2, overflowWrap: 'anywhere', maxWidth: 280 }}>{st.note}</div> : null}
+                    {st.note ? <div className="muted" title={st.note} style={{ ...CLAMP, maxWidth: 260 }}>{st.note}</div> : null}
                   </td>
                   <td data-sort={phaseText(t)} style={{ whiteSpace: 'normal' }}>
                     {movable ? (
@@ -207,9 +248,10 @@ export default function CollectWorkers() {
                       </>
                     ) : phaseText(t)}
                   </td>
-                  <td data-sort={t.vms ?? ''}>{intText(t.vms)}</td>
-                  <td data-sort={t.hosts ?? ''}>{intText(t.hosts)}</td>
-                  <td data-sort={t.lastOkAt ?? ''}>{agoText(t.lastOkAt, now)}{t.lastMs != null ? <div className="muted" style={{ fontSize: 11 }}>한 번에 {durText(t.lastMs)}</div> : null}</td>
+                  <td data-sort={t.vms ?? ''} style={TWO_LINE}>
+                    {t.vms == null && t.hosts == null ? '—' : <><span style={{ whiteSpace: 'nowrap' }}>VM {intText(t.vms)}</span><div className="muted" style={SUB}>호스트 {intText(t.hosts)}</div></>}
+                  </td>
+                  <td data-sort={t.lastOkAt ?? ''} style={TWO_LINE}>{agoText(t.lastOkAt, now)}{t.lastMs != null ? <div className="muted" style={SUB}>한 번에 {durText(t.lastMs)}</div> : null}</td>
                 </tr>
               );
             })}</tbody>

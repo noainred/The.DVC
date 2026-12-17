@@ -26,7 +26,7 @@ process.env.AUTH_ENABLED = 'true';
 process.env.AUTH_SECRET = 'test-secret-for-collect-worker-route-0123456789';
 fs.writeFileSync(path.join(DIR, 'vcenters.json'), JSON.stringify({ vcenters: [
   { id: 'vc-a', name: 'A 법인 vCenter', host: 'https://addr-a.corp.invalid', username: 'svc-account-a', password: 'pw-secret-a', location: { city: 'Seoul', country: 'KR' } },
-  { id: 'vc-b', name: 'B 법인 vCenter', host: 'https://addr-b.corp.invalid', username: 'svc-account-b', password: 'pw-secret-b' },
+  { id: 'vc-b', name: 'B 법인 vCenter', host: 'https://addr-b.corp.invalid', username: 'svc-account-b', password: 'pw-secret-b', pollIntervalSec: 300 },
   { id: 'vc-site', name: '엣지 위임', host: 'https://addr-s.corp.invalid', username: 'svc-account-s', password: 'pw-secret-s', collectMode: 'site' },
 ] }));
 
@@ -34,7 +34,8 @@ const express = (await import('express')).default;
 const disp = await import('../src/collectWorker/vcenterDispatch.js');
 const settings = await import('../src/collectWorker/settings.js');
 const { registerCollectWorkers } = await import('../src/routes/admin/collectWorkers.js');
-const { buildVcenterWorkerView, phaseOf } = await import('../src/collectWorker/statusView.js');
+const { buildVcenterWorkerView, phaseOf, LATE_FACTOR, MIN_CORES } = await import('../src/collectWorker/statusView.js');
+const { autoVcWorkerCount } = await import('../src/collectWorker/assign.js');
 const { parseMemAvailable } = await import('../src/util/memAvailable.js');
 const { planAssignment } = await import('../src/collectWorker/assign.js');
 
@@ -93,7 +94,10 @@ test('조회 — 관리자 ∧ 전체 범위만 · 주소 · 계정 · 경로가
   assert.deepEqual(v.targets.map((t) => [t.id, t.phase, t.vms, t.place]), [['vc-a', 'portal', null, 'Seoul · KR'], ['vc-b', 'portal', null, null], ['vc-site', 'site', null, null]], '수집된 적 없는 vCenter 의 VM 수는 모름(null)');
   assert.deepEqual(v.summary.vms, null);
   assert.deepEqual(v.plan.map((p) => [p.worker, p.vcenters, p.vms]), [['vc-1', 1, null], ['vc-2', 1, null]], '켜면 이렇게 나눕니다 — 엣지 위임은 빼고');
-  assert.ok(v.intervalMs > 0 && v.probationMs > 0 && v.countMax === 16 && v.minCores === 4, '주기 · 상한 숫자는 응답에 실린다(화면에 박지 않는다)');
+  assert.ok(v.intervalMs > 0 && v.probationMs > 0 && v.countMax === settings.COUNT_MAX && v.minCores === MIN_CORES && v.heapMb > 0, '주기 · 상한 숫자는 응답에 실린다(화면에 박지 않는다)');
+  // vCenter 별 수집 주기(등록부 pollIntervalSec)가 줄에 실린다 — '오래됨' 판정의 기준(전역 주기가 아니다). 정하지 않은 vCenter 는 전역 주기.
+  assert.deepEqual(v.targets.map((t) => t.intervalMs), [v.intervalMs, 300_000, v.intervalMs]);
+  assert.ok('cpuWindowMs' in v.portal, '포탈 CPU 의 측정 창도 응답에 실린다(화면에 30초를 박지 않는다)');
   assert.equal(r.j.loadError, undefined);
 });
 
@@ -195,7 +199,7 @@ test('조회 본문(순수) — 단계 · 수량 · 작업자 줄 · 요약 · �
       { id: 'n', worker: 'vc-2', firstTryAt: now - 1000, tries: 1 },
     ],
   };
-  const v = buildVcenterWorkerView({ status, registry, snapshot, env: { now, intervalMs: 30_000, probationMs: 180_000, memAvailable: 8e9, memTotal: 16e9, portalRss: 5e8 } });
+  const v = buildVcenterWorkerView({ status, registry, snapshot, env: { now, intervalMs: 30_000, probationMs: 180_000, heapMb: 1024, memAvailable: 8e9, memTotal: 16e9, portalRss: 5e8 } });
   assert.deepEqual(v.targets.map((t) => [t.id, t.phase, t.vms]), [['a', 'worker', 5], ['b', 'worker', 3], ['c', 'fallback', 1], ['d', 'kept', 0], ['s', 'site', 1], ['m', 'maintenance', null], ['x', 'disabled', null], ['n', 'probation', null]]);
   assert.equal(v.targets[1].stale, true, '오래됨 표지는 스냅샷의 것을 그대로');
   assert.deepEqual({ a: v.summary.assigned, h: v.summary.handed, p: v.summary.probation, k: v.summary.kept, f: v.summary.fallback, site: v.summary.site, e: v.summary.eligible }, { a: 5, h: 2, p: 1, k: 1, f: 1, site: 1, e: 5 });
@@ -213,10 +217,75 @@ test('조회 본문(순수) — 단계 · 수량 · 작업자 줄 · 요약 · �
   assert.deepEqual(off.plan.map((p) => [p.worker, p.vcenters]), ['vc-1', 'vc-2'].map((n) => [n, [...real.values()].filter((x) => x === n).length]));
   assert.equal(off.plan.find((p) => p.worker === 'vc-1').biggest, 'A');
   // 켤 수 없음: 메모리 · 대상 없음
-  assert.equal(buildVcenterWorkerView({ status: { ...status, enabled: false }, registry, snapshot, env: { memAvailable: 500 * 1048576 } }).cannot.code, 'memory');
-  assert.equal(buildVcenterWorkerView({ status: { ...status, enabled: false }, registry, snapshot, env: { memAvailable: null } }).cannot, null, '메모리를 못 읽으면 그것으로 막지 않는다(모름 ≠ 부족)');
+  assert.equal(buildVcenterWorkerView({ status: { ...status, enabled: false }, registry, snapshot, env: { memAvailable: 500 * 1048576, heapMb: 1024 } }).cannot.code, 'memory');
+  assert.equal(buildVcenterWorkerView({ status: { ...status, enabled: false }, registry, snapshot, env: { memAvailable: null, heapMb: 1024 } }).cannot, null, '메모리를 못 읽으면 그것으로 막지 않는다(모름 ≠ 부족)');
+  assert.equal(buildVcenterWorkerView({ status: { ...status, enabled: false }, registry, snapshot, env: { memAvailable: 500 * 1048576 } }).cannot, null, '힙 상한을 넘겨받지 못했으면 그것으로 막지 않는다(기본값을 지어내지 않는다)');
   assert.equal(buildVcenterWorkerView({ status: { ...status, enabled: false }, registry: [{ id: 's', collectMode: 'site' }], snapshot, env: {} }).cannot.code, 'no-targets');
   assert.equal(phaseOf({ id: 'q' }, null), 'portal');
+});
+
+test('조회 본문(순수) — 화면 점검에서 고친 것: vCenter 별 주기 · 연결한 적 없는 vCenter · 작업자 상태 셋 · 상한 숫자 한 벌 · 단정하지 않는 사유', () => {
+  const now = 2_000_000_000;
+  const mk = (over = {}) => ({ configured: { enabled: true, count: 0, pins: {} }, enabled: true, reason: '', cores: 8, workers: [], assign: [], ...over });
+  // W-M1 — '오래됨' 은 그 vCenter 의 수집 주기 기준(전역 주기 30초 · 고지연 vCenter 는 300초)
+  const registry = [{ id: 'fast', name: 'F' }, { id: 'slow', name: 'S', pollIntervalSec: 300 }, { id: 'slow2', name: 'S2', pollIntervalSec: 300 }, { id: 'zero', name: 'Z', pollIntervalSec: 0 }];
+  const snapshot = { vcenters: registry.map((r) => ({ id: r.id, status: 'connected' })), vms: [], hosts: [] };
+  const assign = [
+    { id: 'fast', worker: 'vc-1', confirmedAt: 1, lastOkAt: now - 100_000, via: 'worker' },      // 30초 × 3 을 넘김 — 늦음
+    { id: 'slow', worker: 'vc-1', confirmedAt: 1, lastOkAt: now - 400_000, via: 'worker' },      // 300초 × 3 안 — 늦지 않음(전역 주기로 보면 늦음이었다)
+    { id: 'slow2', worker: 'vc-1', confirmedAt: 1, lastOkAt: now - 900_001, via: 'worker' },     // 300초 × 3 을 넘김
+    { id: 'zero', worker: 'vc-1', confirmedAt: 1, lastOkAt: now - 90_000, via: 'worker' },       // 0 = 전역 주기 · 딱 3배는 늦음이 아니다(넘어야 한다)
+  ];
+  const v = buildVcenterWorkerView({ status: mk({ assign }), registry, snapshot, env: { now, intervalMs: 30_000 } });
+  assert.equal(LATE_FACTOR, 3);
+  assert.deepEqual(v.targets.map((t) => [t.id, t.intervalMs, t.late]), [['fast', 30_000, true], ['slow', 300_000, false], ['slow2', 300_000, true], ['zero', 30_000, false]]);
+  assert.equal(v.summary.late, 2);
+  // 주기를 모르면 판정하지 않는다(null — 늦음 0 이 아니다) · 작업자가 맡지 않은 줄 · 한 번도 못 받은 줄도 판정하지 않는다
+  const unk = buildVcenterWorkerView({ status: mk({ assign: [assign[0], { id: 'zero', worker: 'vc-1', confirmedAt: 1, via: 'worker' }] }), registry: [registry[0], registry[3]], snapshot, env: { now } });
+  assert.deepEqual(unk.targets.map((t) => t.late), [null, null]); assert.equal(unk.summary.late, null);
+  assert.equal(buildVcenterWorkerView({ status: mk({ enabled: false }), registry, snapshot, env: { now, intervalMs: 30_000 } }).summary.late, null, '꺼져 있으면 늦음을 세지 않는다');
+  // 작업자가 맡지 않은 줄(포탈에 둠 · 되가져옴 · 넘기는 중)은 작업자의 마지막 수집 시각으로 늦음을 판정하지 않는다 — 그 줄의 '오래됨' 은 스냅샷(stale)이 말한다
+  const notMine = buildVcenterWorkerView({ status: mk({ assign: [
+    { id: 'fast', worker: 'vc-1', kept: true, keptReason: 'x', via: 'portal', lastOkAt: now - 900_000 },
+    { id: 'slow', worker: 'vc-1', confirmedAt: 1, via: 'portal', fallbackAt: now - 5000, lastOkAt: now - 9_000_000 },
+    { id: 'zero', worker: 'vc-1', firstTryAt: now - 1000, lastOkAt: now - 900_000 },
+  ] }), registry: [registry[0], registry[1], registry[3]], snapshot, env: { now, intervalMs: 30_000 } });
+  assert.deepEqual(notMine.targets.map((t) => [t.phase, t.late]), [['kept', null], ['fallback', null], ['probation', null]]);
+  assert.equal(notMine.summary.late, null);
+
+  // W-M2 — 한 번도 연결하지 못한 vCenter 의 수량은 모름(0 이 아니다) · 까닭(스냅샷의 error · hint)을 싣는다. 마지막 정상값을 이월 중이면 그 수량.
+  const reg2 = [{ id: 'never', name: 'N' }, { id: 'held', name: 'H' }, { id: 'ok0', name: 'O' }, { id: 'mnt', name: 'M', maintenance: true }];
+  const snap2 = { vcenters: [{ id: 'never', status: 'unreachable', error: 'connect ECONNREFUSED', hint: '방화벽 · 주소를 확인하세요' }, { id: 'held', status: 'unreachable', stale: true, error: 'ETIMEDOUT' }, { id: 'ok0', status: 'connected' }, { id: 'mnt', status: 'maintenance', maintenance: true }],
+    vms: [{ vcenterId: 'held' }, { vcenterId: 'held' }], hosts: [{ vcenterId: 'held' }] };
+  const v2 = buildVcenterWorkerView({ status: mk({ enabled: false }), registry: reg2, snapshot: snap2, env: { now } });
+  assert.deepEqual(v2.targets.map((t) => [t.id, t.vms, t.hosts]), [['never', null, null], ['held', 2, 1], ['ok0', 0, 0], ['mnt', null, null]], '연결됨의 0 은 0 · 연결한 적 없음 · 값 없이 점검 중은 모름');
+  assert.deepEqual([v2.targets[0].error, v2.targets[0].hint, v2.targets[0].stale], ['connect ECONNREFUSED', '방화벽 · 주소를 확인하세요', false]);
+  assert.equal(v2.targets[2].error, undefined, '연결된 줄에는 오류 칸이 없다');
+  assert.deepEqual({ vms: v2.summary.vms, partial: v2.summary.vmsPartial }, { vms: 2, partial: true });
+
+  // W-M4 — 처음 띄우는 중 · 다시 띄우는 중 · 꺼짐을 가른다(꺼진 것을 '다시 띄우는 중' 에 넣지 않는다)
+  const ws = [{ name: 'vc-1', state: 'starting', restarts: 0 }, { name: 'vc-2', state: 'starting', restarts: 2 }, { name: 'vc-3', state: 'backoff', restarts: 1, nextStartAt: now + 4000 }, { name: 'vc-4', state: 'stopped', restarts: 0 }, { name: 'vc-5', state: 'ready' }, { name: 'vc-6', state: 'halted' }];
+  const v3 = buildVcenterWorkerView({ status: mk({ workers: ws }), registry, snapshot, env: { now } });
+  assert.deepEqual({ r: v3.summary.workersReady, h: v3.summary.workersHalted, d: v3.summary.workersDown, s: v3.summary.workersStarting, x: v3.summary.workersStopped }, { r: 1, h: 1, d: 2, s: 1, x: 1 });
+  assert.deepEqual(v3.workers.map((w) => w.nextStartAt), [null, null, now + 4000, null, null, null], '다음 시도 시각은 감독이 알려 줄 때만');
+
+  // W-L4 — 상한 숫자는 한 벌: 코어 문턱은 배정 계산에서 · 작업자 수 상한과 힙은 넘겨받은 것(기본값을 지어내지 않는다)
+  assert.equal(autoVcWorkerCount(MIN_CORES, 1), 1); assert.equal(autoVcWorkerCount(MIN_CORES - 1, 1), 0);
+  assert.deepEqual({ min: v.minCores, max: v.countMax, heap: v.heapMb, win: v.portal.cpuWindowMs }, { min: MIN_CORES, max: null, heap: null, win: null });
+  const full = buildVcenterWorkerView({ status: mk(), registry, snapshot, env: { now, countMax: 12, heapMb: 2048, portalCpuWindowMs: 20_000 } });
+  assert.deepEqual({ max: full.countMax, heap: full.heapMb, win: full.portal.cpuWindowMs }, { max: 12, heap: 2048, win: 20_000 });
+  const few = buildVcenterWorkerView({ status: mk({ enabled: false, cores: MIN_CORES - 1 }), registry, snapshot, env: { now } });
+  assert.equal(few.cannot.code, 'cores'); assert.ok(few.cannot.reason.includes(`코어 ${MIN_CORES}개부터`));
+  // W-L11 — 코어 수를 모르면 자동 개수도 모른다(0 이 아니다)
+  assert.equal(buildVcenterWorkerView({ status: mk({ enabled: false, cores: null }), registry, snapshot, env: { now } }).autoCount, null);
+  assert.equal(v.autoCount, 2);
+
+  // W-L5 — 대상이 없는 까닭을 단정하지 않는다: 등록이 없는 것과 직접 수집하지 않는 것을 가르고, 까닭은 센 수로
+  const none = buildVcenterWorkerView({ status: mk({ enabled: false }), registry: [], snapshot: null, env: { now } });
+  assert.deepEqual(none.cannot, { code: 'no-targets', reason: '등록된 vCenter 가 없습니다.' });
+  const noDirect = buildVcenterWorkerView({ status: mk({ enabled: false }), registry: [{ id: 's1', collectMode: 'site' }, { id: 's2', collectMode: 'site' }, { id: 'm', maintenance: true }], snapshot: null, env: { now } });
+  assert.equal(noDirect.cannot.reason, '이 포탈이 직접 수집하는 vCenter 가 없습니다(등록 3곳 — 법인 엣지 위임 2 · 점검 중 1).');
+  assert.ok(!/이\(가\)|을\(를\)|`/.test(JSON.stringify([none, noDirect, few].map((x) => x.cannot))), '사유 문구에 조사 병기 · 백틱이 없다');
 });
 
 test('넘기기는 확인한 뒤에 굳힌다 — 첫 수집 실패는 포탈이 되받고 · 시한을 넘기면 포탈에 둔다 · 인증 실패 · 신원 거부 · 중단은 되받지 않는다', async () => {

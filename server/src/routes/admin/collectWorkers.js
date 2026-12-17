@@ -25,14 +25,16 @@ const WORKER_NAME = /^vc-(?:[1-9]|1[0-6])$/;
 
 /**
  * vCenter 등록부에서 화면에 쓸 칸만 꺼낸다(자격증명 · 주소는 이 함수 밖으로 나가지 않는다). 못 읽었으면 `unread` — 빈 목록을 '등록 없음' 으로 말하지 않게.
- * @returns {{list:Array<{id:string,name:string,location:object|null,collectMode:string|undefined,enabled:boolean|undefined,maintenance:boolean}>, unread:boolean}}
+ * @returns {{list:Array<{id:string,name:string,location:object|null,collectMode:string|undefined,enabled:boolean|undefined,maintenance:boolean,pollIntervalSec:number|null}>, unread:boolean}}
  */
 function registryList() {
   try {
     const r = loadVcenterConfig();
     const list = (Array.isArray(r?.vcenters) ? r.vcenters : []).filter((vc) => vc && typeof vc.id === 'string' && vc.id)
       .map((vc) => ({ id: vc.id, name: vc.name, location: vc.location && typeof vc.location === 'object' ? { city: vc.location.city, country: vc.location.country } : null,
-        collectMode: vc.collectMode, enabled: vc.enabled, maintenance: !!vc.maintenance }));
+        collectMode: vc.collectMode, enabled: vc.enabled, maintenance: !!vc.maintenance,
+        // vCenter 별 수집 주기(고지연 vCenter 는 길게 잡는다) — '오래됨' 판정이 이 주기로 한다(전역 주기로 보면 정상인 vCenter 가 늦은 것으로 보인다).
+        pollIntervalSec: Number.isFinite(Number(vc.pollIntervalSec)) && Number(vc.pollIntervalSec) > 0 ? Number(vc.pollIntervalSec) : null }));
     return { list, unread: !!r?.readError };
   } catch { return { list: [], unread: true }; }
 }
@@ -41,10 +43,11 @@ function view() {
   let snapshot = null;
   try { snapshot = store.get(); } catch { snapshot = null; }
   const reg = registryList();
+  const win = lastLoopWindowOf();
   return buildVcenterWorkerView({
     status: vcenterWorkerStatus(), registry: reg.list, snapshot,
     env: { registryUnread: reg.unread, lockedReason: COLLECT_WORKERS_LOCKED_REASON, intervalMs: config.pollIntervalMs, probationMs: PROBATION_MS, heapMb: WORKER_HEAP_MB, memAvailable: memAvailableBytes(), memTotal: os.totalmem(),
-      portalRss: process.memoryUsage.rss(), portalCpu: pickCpu(lastLoopWindowOf()), countMax: COUNT_MAX },
+      portalRss: process.memoryUsage.rss(), portalCpu: pickCpu(win), portalCpuWindowMs: Number.isFinite(win?.windowMs) ? win.windowMs : null, countMax: COUNT_MAX },
   });
 }
 const refused = (res, r) => res.status(r.status || 409).json({ ok: false, code: r.code, reason: r.reason, ...(r.readError ? { readError: true } : {}) });

@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import {
   intText, pctText, memText, durText, agoText, workerState, phaseText, targetStatus, headBadge, headDesc, summaryCards, notices, countChoices, restartText, writeLock, enableConfirm, DISABLE_CONFIRM,
+  limitNote, staleReadText, targetsDesc, OK_MSG_MS, whenText,
 } from './collectWorkerText.js';
 
 const NOW = 1_800_000_000_000;
@@ -13,8 +14,8 @@ const base = (over = {}) => ({
   enabled: true, configured: { enabled: true, count: 0, pins: 1 }, reason: null, cores: 16, autoCount: 4, countMax: 16, minCores: 4, intervalMs: 30_000, probationMs: 180_000, heapMb: 1024, cannot: null,
   workers: [{ name: 'vc-1', state: 'ready', inflight: 1, cpuPct: 58.2, rss: 742 * 1048576, vcenters: 8, vms: 2061, restarts: 0 }, { name: 'vc-2', state: 'ready', inflight: 0, cpuPct: 54, rss: 731 * 1048576, vcenters: 7, vms: 2048, restarts: 1, lastExit: { at: NOW - 3_600_000, signal: 'SIGKILL' } }],
   targets: [], plan: null,
-  summary: { targets: 30, eligible: 29, site: 1, assigned: 29, handed: 29, probation: 0, kept: 0, fallback: 0, vms: 8019, vmsPartial: false, hosts: 742, oldestOkAt: NOW - 41_000, neverOk: 0, late: 0, workerCpuPct: 212, workerRss: 2.9 * 1073741824, workersReady: 2, workersHalted: 0, workersDown: 0 },
-  portal: { cpu: { mainPct: 6, eluPct: 5 }, rss: 1.4 * 1073741824, memTotal: 64 * 1073741824, memAvailable: 40 * 1073741824 },
+  summary: { targets: 30, eligible: 29, site: 1, assigned: 29, handed: 29, probation: 0, kept: 0, fallback: 0, vms: 8019, vmsPartial: false, hosts: 742, oldestOkAt: NOW - 41_000, neverOk: 0, late: 0, workerCpuPct: 212, workerRss: 2.9 * 1073741824, workersReady: 2, workersHalted: 0, workersDown: 0, workersStarting: 0, workersStopped: 0 },
+  portal: { cpu: { mainPct: 6, eluPct: 5 }, cpuWindowMs: 30_000, rss: 1.4 * 1073741824, memTotal: 64 * 1073741824, memAvailable: 40 * 1073741824 },
   ...over,
 });
 
@@ -43,6 +44,17 @@ describe('머리 배지 — 가장 무거운 상태 하나', () => {
     expect(headBadge(base({ summary: { ...s, probation: 7, handed: 22 } }))).toEqual({ label: '넘기는 중 22 / 29', color: 'amber' });
     expect(headBadge(base({ summary: { ...s, kept: 2 } }))).toEqual({ label: '켜짐 · 2곳은 포탈에 둠', color: 'amber' });
   });
+  it('넘기는 중과 포탈에 둔 것이 함께면 둘 다 말한다 · 처음 띄우는 중은 ‘다시’ 가 아니다 · 준비된 작업자가 없으면 ‘0개 정상’ 이 아니다 · 잠긴 판', () => {
+    const s = base().summary;
+    expect(headBadge(base({ summary: { ...s, probation: 7, handed: 20, kept: 2 } }))).toEqual({ label: '넘기는 중 20 / 29 · 2곳은 포탈에 둠', color: 'amber' });
+    expect(headBadge(base({ summary: { ...s, workersReady: 1, workersStarting: 1 } }))).toEqual({ label: '작업자 1개 띄우는 중', color: 'amber' });
+    expect(headBadge(base({ summary: { ...s, workersDown: 1, workersStarting: 2 } })).label).toBe('작업자 1개 다시 띄우는 중');
+    expect(headBadge(base({ summary: { ...s, workersReady: 0 } }))).toEqual({ label: '켜짐 · 준비된 작업자 없음', color: 'amber' });
+    expect(headBadge(base({ summary: { ...s, workersReady: null } })).color).toBe('amber');
+    // 꺼진 작업자(stopped)는 어느 셈에도 들지 않는다 — 서버가 따로 센다(workersStopped)
+    expect(headBadge(base({ summary: { ...s, workersStopped: 3 } })).label).toBe('켜짐 · 작업자 2개 정상');
+    expect(headBadge(base({ enabled: false, configured: { enabled: true }, reason: '잠김', cannot: { code: 'locked', reason: 'x' } }))).toEqual({ label: '이 판에서는 잠김', color: 'gray' });
+  });
   it('설명 한 줄', () => {
     expect(headDesc(base())).toContain('별도 프로세스가 맡습니다');
     expect(headDesc(base({ enabled: false }))).toContain('포탈 프로세스 하나가');
@@ -56,19 +68,39 @@ describe('요약 카드', () => {
     expect(c[0]).toMatchObject({ value: '6%' }); expect(c[0].sub).toContain('메인 스레드');
     expect(c[1]).toMatchObject({ value: '212%' }); expect(c[1].sub).toBe('16코어 중 약 2.12코어 · 한 코어 = 100%');
     expect(c[2].value).toBe('vCenter 29 · VM 8,019'); expect(c[2].sub).toBe('호스트 742 · 작업자가 맡은 것 29 / 29 · 법인 엣지가 수집 1곳은 그대로');
-    expect(c[3]).toMatchObject({ value: '41초 전', sub: '수집 주기 30초 · 늦은 vCenter 0' });
+    expect(c[3]).toMatchObject({ value: '41초 전', sub: '기본 수집 주기 30초 · 늦은 vCenter 0' });
+    expect(c[2].parts).toEqual(['vCenter 29', 'VM 8,019']);
+    expect(c[0].sub).toBe('메인 스레드 · 최근 30초 · 한 코어 = 100%');
     expect(c[4].value).toBe('2.9 GB'); expect(c[4].sub).toBe('서버 64.0 GB 중 · 포탈 1.4 GB');
   });
   it('못 읽은 값 — ‘—’ · 부분 합은 ‘이상’ · 한 번도 못 받은 것은 따로', () => {
     const s = base().summary;
     const c = summaryCards(base({ portal: { cpu: null }, summary: { ...s, vms: 120, vmsPartial: true, hosts: null, workerCpuPct: null, workerRss: null, oldestOkAt: null, neverOk: 3, late: null } }), NOW);
-    expect(c[0].value).toBe('—'); expect(c[0].sub).toContain('측정 전');
-    expect(c[1].value).toBe('—'); expect(c[1].sub).toBe('작업자가 아직 값을 보내지 않았습니다');
-    expect(c[2].value).toBe('vCenter 29 · VM 120 이상');
-    expect(c[3]).toMatchObject({ value: '—', sub: '수집 주기 30초 · 아직 못 받은 3' });
+    expect(c[0].value).toBe('—'); expect(c[0].sub).toBe('포탈의 CPU 값을 아직 받지 못했습니다');
+    expect(c[1].value).toBe('—'); expect(c[1].sub).toBe('작업자의 CPU 값을 아직 받지 못했습니다');
+    expect(c[2].value).toBe('vCenter 29 · VM 120 이상'); expect(c[2].parts).toEqual(['vCenter 29', 'VM 120 이상']);
+    expect(c[3]).toMatchObject({ value: '—', sub: '기본 수집 주기 30초 · 아직 못 받은 3' });
     expect(c[4].value).toBe('—');
     const eluOnly = summaryCards(base({ portal: { cpu: { mainPct: null, eluPct: 81 } } }), NOW)[0];
     expect(eluOnly.value).toBe('81%'); expect(eluOnly.sub).toContain('이벤트 루프 이용률');
+  });
+  it('주기 · 측정 창은 응답의 값 — 30초 · 3분이 아니어도 그 값을 말한다(화면에 박지 않는다)', () => {
+    const s = base().summary;
+    const c = summaryCards(base({ intervalMs: 300_000, portal: { cpu: { mainPct: 6 }, cpuWindowMs: 20_000 } }), NOW);
+    expect(c[0].sub).toBe('메인 스레드 · 최근 20초 · 한 코어 = 100%');
+    expect(c[3].sub).toBe('기본 수집 주기 5분 · 늦은 vCenter 0');
+    expect(summaryCards(base({ intervalMs: 45_000 }), NOW)[3].sub).toContain('기본 수집 주기 45초');
+    // 창을 모르면 그 말을 하지 않는다 · 주기를 모르면 주기를 말하지 않는다
+    expect(summaryCards(base({ portal: { cpu: { mainPct: 6 } } }), NOW)[0].sub).toBe('메인 스레드 · 한 코어 = 100%');
+    expect(summaryCards(base({ intervalMs: null }), NOW)[3].sub).toBe('늦은 vCenter 0');
+    // 모든 vCenter 의 VM 수를 모르는 카드 — ‘—’ 이고 ‘이상’ 을 붙이지 않는다
+    const none = summaryCards(base({ summary: { ...s, vms: null, vmsPartial: false, hosts: null } }), NOW)[2];
+    expect(none.value).toBe('vCenter 29 · VM —'); expect(none.parts).toEqual(['vCenter 29', 'VM —']); expect(none.sub).not.toContain('호스트');
+    // 코어 수를 모르면 ‘몇 코어 중’ 을 말하지 않는다
+    expect(summaryCards(base({ cores: null }), NOW)[1].sub).toBe('한 코어 = 100%');
+    const text = notices(base({ probationMs: 420_000, summary: { ...s, probation: 2, handed: 27 } }), NOW)[0].text;
+    expect(text).toContain('7분 안에 성공하지 못하면 포탈에 둡니다'); expect(text).not.toContain('3분');
+    expect(notices(base({ probationMs: null, summary: { ...s, probation: 2, handed: 27 } }), NOW)[0].text).not.toContain('분 안에');
   });
   it('꺼짐 — 세 개(작업자 카드 대신 이 서버)', () => {
     const c = summaryCards(base({ enabled: false, workers: [] }), NOW);
@@ -87,11 +119,28 @@ describe('안내 — 정상이 아닐 때 무엇을 말하는가', () => {
     });
     const ns = notices(v, NOW);
     expect(ns.map((n) => [n.tone, n.worker || ''])).toEqual([['red', 'vc-1'], ['amber', 'vc-2'], ['amber', 'vc-3'], ['amber', ''], ['amber', '']]);
-    expect(ns[0].text).toContain('계속 죽어 멈췄습니다 — 10분 안에 5번 끝났습니다'); expect(ns[0].text).toContain('7곳은 이 포탈이 직접 수집');
-    expect(ns[1].text).toContain('20초 전에 끝났습니다(종료 신호 SIGKILL)'); expect(ns[1].text).toContain('마지막 값(오래됨)');
+    expect(ns[0].text).toContain('작업자 vc-1: 계속 죽어 멈췄습니다 — 10분 안에 5번 끝났습니다'); expect(ns[0].text).toContain('7곳은 이 포탈이 직접 수집');
+    expect(ns[0].text).toContain('포탈 로그에 ‘[collect-worker] vc-1’ 으로 시작하는 줄이 남습니다');
+    expect(ns[1].text).toContain('작업자 vc-2: 다시 띄우는 중입니다 — 20초 전에 끝났습니다(종료 신호 SIGKILL)'); expect(ns[1].text).toContain('마지막 값(오래됨)');
+    expect(ns[2].text).toContain('판정 요청 · 기록 12건이 한도를 넘어 처리되지 않았습니다'); expect(ns[2].text).toContain('거절로 답해');
+    for (const n of ns) expect(n.text).not.toMatch(/이\(가\)|을\(를\)|`/);
     expect(ns[3].text).toContain('(22 / 29)'); expect(ns[3].text).toContain('3분 안에 성공하지 못하면 포탈에 둡니다');
     expect(ns[4].text).toContain('‘다시 배정’');
     expect(notices(base(), NOW)).toEqual([]);
+  });
+  it('처음 띄우는 중은 ‘다시’ 가 아니다 · 다시 띄우는 중에는 횟수와 다음 시도를 말한다(받았을 때만)', () => {
+    const first = notices(base({ workers: [{ name: 'vc-1', state: 'starting', restarts: 0, vcenters: 4 }] }), NOW);
+    expect(first).toEqual([{ tone: 'gray', worker: 'vc-1', text: '작업자 vc-1: 띄우는 중입니다. 준비될 때까지 담당 vCenter 4곳은 새 값을 받지 못해 마지막 값으로 보입니다.' }]);
+    expect(notices(base({ workers: [{ name: 'vc-1', state: 'starting' }] }), NOW)[0].text).toBe('작업자 vc-1: 띄우는 중입니다.');
+    const again = notices(base({ workers: [{ name: 'vc-2', state: 'backoff', restarts: 3, vcenters: 8, nextStartAt: NOW + 7_400, lastExit: { at: NOW - 12_000, code: 1 } }] }), NOW)[0];
+    expect(again.tone).toBe('amber');
+    expect(again.text).toBe('작업자 vc-2: 다시 띄우는 중입니다 — 지금까지 다시 띄운 횟수 3 · 12초 전에 끝났습니다(종료 코드 1) · 다음 시도 7초 뒤. 그동안 담당 vCenter 8곳의 값은 마지막 값(오래됨)으로 보입니다.');
+    // 다음 시도 시각을 받지 못했으면 그 말을 하지 않는다 · 다시 뜨는 중(starting ∧ 다시 띄운 적 있음)에는 ‘다음 시도’ 가 없다
+    expect(notices(base({ workers: [{ name: 'vc-2', state: 'backoff', restarts: 1 }] }), NOW)[0].text).toBe('작업자 vc-2: 다시 띄우는 중입니다 — 지금까지 다시 띄운 횟수 1.');
+    const re = notices(base({ workers: [{ name: 'vc-3', state: 'starting', restarts: 2, nextStartAt: NOW + 5000 }] }), NOW)[0];
+    expect(re.tone).toBe('amber'); expect(re.text).not.toContain('다음 시도');
+    expect(notices(base({ workers: [{ name: 'vc-4', state: 'stopped' }] }), NOW)).toEqual([]);
+    expect(notices(base({ workers: [{ name: 'vc-1', state: 'halted', vcenters: 0 }] }), NOW)[0].text).toBe('작업자 vc-1: 계속 죽어 멈췄습니다. 포탈 로그에 ‘[collect-worker] vc-1’ 으로 시작하는 줄이 남습니다.');
   });
   it('꺼짐 — 켤 수 없는 사유 · 켜 두었지만 돌지 않는 사유 · 등록부를 못 읽음', () => {
     expect(notices(base({ enabled: false, configured: { enabled: false }, cannot: { reason: '코어가 2개입니다' } }), NOW)).toEqual([{ tone: 'gray', text: '코어가 2개입니다' }]);
@@ -106,6 +155,10 @@ describe('표의 칸', () => {
     expect(workerState({ state: 'ready', inflight: 2 })).toEqual({ label: '수집 중', color: 'green' });
     expect(workerState({ state: 'ready', inflight: 0 }).label).toBe('대기');
     expect(workerState({ state: 'backoff' })).toEqual({ label: '다시 띄우는 중', color: 'amber' });
+    expect(workerState({ state: 'starting', restarts: 0 })).toEqual({ label: '띄우는 중', color: 'amber' });
+    expect(workerState({ state: 'starting' }).label).toBe('띄우는 중');
+    expect(workerState({ state: 'starting', restarts: 2 }).label).toBe('다시 띄우는 중');
+    expect(workerState({ state: 'stopped' })).toEqual({ label: '꺼짐', color: 'gray' });
     expect(workerState({ state: 'halted' }).color).toBe('red');
     expect(workerState({}).label).toBe('—');
   });
@@ -113,11 +166,18 @@ describe('표의 칸', () => {
     expect([{ phase: 'worker', worker: 'vc-1' }, { phase: 'probation', worker: 'vc-2' }, { phase: 'kept', worker: 'vc-1' }, { phase: 'fallback', worker: 'vc-3' }, { phase: 'site' }, { phase: 'portal' }, { phase: 'maintenance' }, { phase: 'disabled' }].map(phaseText))
       .toEqual(['vc-1', 'vc-2 · 넘기는 중', '이 포탈(넘기지 않음)', '이 포탈(vc-3 멈춤)', '법인 엣지(위임)', '이 포탈', '점검 중', '사용 안 함']);
   });
-  it('상태 칸 — 늦으면 오래됨 · 인증 멈춤이 먼저 · 넘기는 중의 마지막 오류', () => {
-    const o = { now: NOW, intervalMs: 30_000 };
-    expect(targetStatus({ phase: 'worker', status: 'connected', lastOkAt: NOW - 12_000 }, o)).toEqual({ label: '정상', color: 'green', note: '' });
-    expect(targetStatus({ phase: 'worker', status: 'connected', lastOkAt: NOW - 120_000 }, o).label).toBe('오래됨');
+  it('상태 칸 — 늦음은 서버의 판정(줄의 late) · 인증 멈춤이 먼저 · 넘기는 중의 마지막 오류', () => {
+    const o = { now: NOW };
+    expect(targetStatus({ phase: 'worker', status: 'connected', lastOkAt: NOW - 12_000, late: false }, o)).toEqual({ label: '수집 정상', color: 'green', note: '' });
+    // 웹은 주기 × 몇 배를 다시 계산하지 않는다 — 오래 전에 받았어도 서버가 늦지 않다고 했으면(주기가 긴 vCenter) 늦음이 아니다
+    expect(targetStatus({ phase: 'worker', status: 'connected', lastOkAt: NOW - 400_000, late: false, intervalMs: 300_000 }, o).label).toBe('수집 정상');
+    expect(targetStatus({ phase: 'worker', status: 'connected', lastOkAt: NOW - 120_000, late: true, intervalMs: 30_000 }, o)).toEqual({ label: '오래됨', color: 'amber', note: '수집 주기(30초)보다 오래 새 값을 받지 못했습니다' });
+    expect(targetStatus({ phase: 'worker', status: 'connected', late: true, intervalMs: 300_000 }, o).note).toBe('수집 주기(5분)보다 오래 새 값을 받지 못했습니다');
+    expect(targetStatus({ phase: 'worker', status: 'connected', late: true, lastError: '시한 초과' }, o).note).toBe('시한 초과');
+    expect(targetStatus({ phase: 'worker', status: 'connected', late: true }, o).note).toBe('');
+    expect(targetStatus({ phase: 'worker', status: 'connected', lastOkAt: NOW - 120_000, late: null }, o).label).toBe('수집 정상');
     expect(targetStatus({ phase: 'worker', status: 'unreachable', stale: true, lastError: 'ECONNRESET' }, o)).toEqual({ label: '오래됨', color: 'amber', note: 'ECONNRESET' });
+    expect(targetStatus({ phase: 'worker', status: 'unreachable', stale: true, error: '연결이 끊겼습니다', lastError: 'ECONNRESET' }, o).note).toBe('연결이 끊겼습니다');
     expect(targetStatus({ phase: 'worker', status: 'connected', lastOkAt: NOW - 40_000, lastErrorAt: NOW - 5_000, lastError: '시한 초과' }, o)).toEqual({ label: '수집 실패', color: 'amber', note: '시한 초과' });
     expect(targetStatus({ phase: 'worker', status: 'connected', authStopped: true }, o).label).toBe('인증 실패로 멈춤');
     const p = targetStatus({ phase: 'probation', firstTryAt: NOW - 14_000, lastError: 'SOAP 500' }, o);
@@ -128,23 +188,65 @@ describe('표의 칸', () => {
     expect(targetStatus({ phase: 'portal', status: null }, o).label).toBe('첫 수집 전');
     expect(targetStatus(null).label).toBe('—');
   });
-  it('작업자 수 선택지 — 상한은 응답의 값과 대상 수 · 0 은 자동', () => {
-    expect(countChoices(base()).map((c) => c.label).slice(0, 3)).toEqual(['자동(4)', '1개', '2개']);
+  it('한 번도 연결하지 못한 vCenter 는 ‘오래됨’ 이 아니라 ‘연결 실패’ — 받은 오류와 확인 항목을 보인다', () => {
+    const o = { now: NOW };
+    expect(targetStatus({ phase: 'portal', status: 'unreachable', stale: false, error: 'connect ECONNREFUSED', hint: '주소 · 방화벽을 확인하세요' }, o))
+      .toEqual({ label: '연결 실패', color: 'red', note: 'connect ECONNREFUSED — 주소 · 방화벽을 확인하세요' });
+    expect(targetStatus({ phase: 'worker', status: 'unreachable', lastError: '작업자 오류' }, o)).toEqual({ label: '연결 실패', color: 'red', note: '작업자 오류' });
+    expect(targetStatus({ phase: 'portal', status: 'unreachable' }, o).note).toBe('');
+    // 이월한 값이 있으면(stale) 오래됨이 먼저다
+    expect(targetStatus({ phase: 'portal', status: 'unreachable', stale: true, error: 'x' }, o).label).toBe('오래됨');
+  });
+  it('겹칠 때의 순서 — 인증 멈춤이 포탈에 둠 · 되가져옴 · 넘기는 중 · 연결 실패보다 먼저 · 꺼진 화면의 ‘정상’ 은 수집을 가리킨다', () => {
+    const o = { now: NOW };
+    for (const t of [{ phase: 'kept', keptReason: '사유' }, { phase: 'fallback' }, { phase: 'probation' }, { phase: 'worker', status: 'unreachable' }, { phase: 'worker', late: true }]) {
+      expect(targetStatus({ ...t, authStopped: true }, o).label).toBe('인증 실패로 멈춤');
+    }
+    // 수집 대상이 아닌 줄은 인증 멈춤보다 먼저(그 줄은 이 포탈이 수집하지 않는다)
+    expect(targetStatus({ phase: 'site', authStopped: true }, o).label).toBe('엣지가 수집');
+    expect(targetStatus({ phase: 'portal', status: 'connected' }, o).label).toBe('수집 정상');
+  });
+  it('작업자 수 선택지 — 상한은 응답의 값과 대상 수 · 0 은 자동 · 상한을 모르면 지어내지 않는다', () => {
+    expect(countChoices(base()).map((c) => c.label).slice(0, 3)).toEqual(['자동(4개)', '1개', '2개']);
     expect(countChoices(base()).length).toBe(17);
+    expect(countChoices(base({ countMax: 6 })).length).toBe(7);
     expect(countChoices(base({ summary: { eligible: 3 } })).map((c) => c.value)).toEqual([0, 1, 2, 3]);
-    expect(countChoices(base({ autoCount: 0 }))[0].label).toBe('자동(—)');
-    expect(countChoices(null).map((c) => c.value)).toEqual([0, 1]);
+    expect(countChoices(base({ autoCount: 0 }))[0].label).toBe('자동');
+    expect(countChoices(base({ autoCount: null }))[0].label).toBe('자동');
+    expect(countChoices(base({ countMax: null })).map((c) => c.value)).toEqual([0]);
+    expect(countChoices(null).map((c) => c.value)).toEqual([0]);
+    // 저장된 값이 선택지 밖이면 그 값도 보인다
+    expect(countChoices(base({ summary: { eligible: 3 }, configured: { count: 8 } })).map((c) => c.label)).toEqual(['자동(4개)', '1개', '2개', '3개', '8개(저장된 값)']);
   });
   it('다시 띄운 횟수 · 잠금 · 확인 문구', () => {
     expect(restartText({ restarts: 0 })).toBe('0'); expect(restartText({})).toBe('—');
     expect(restartText({ restarts: 2, lastExit: { at: NOW - 3_600_000 } }, NOW)).toBe('2 · 1시간 전');
     expect(writeLock({ settingsOwnerTier: true })).toBe('');
     expect(writeLock({ name: 'Anonymous' })).toBe('');
-    expect(writeLock({ role: 'admin' })).toBe('설정 소유자만 켜고 끌 수 있습니다.');
+    expect(writeLock({ role: 'admin' })).toBe('설정 소유자만 바꿀 수 있습니다(켜고 끄기 · 작업자 수 · 고정 · 다시 배정 · 다시 시도).');
     expect(writeLock({ settingsOwnerTier: true }, { unreadLocked: true })).toContain('읽지 못해');
     expect(enableConfirm(base())).toContain('작업자 프로세스 4개');
     expect(enableConfirm(base({ configured: { count: 3 } }))).toContain('3개');
+    // 코어 수를 못 읽어 자동 개수를 모르면 수를 말하지 않는다(‘0개로’ · ‘—개로’ 가 아니다)
+    for (const v of [base({ autoCount: null }), base({ autoCount: 0 }), base({ autoCount: undefined }), null]) {
+      const t = enableConfirm(v);
+      expect(t).toContain('수집을 작업자 프로세스로 넘길까요?'); expect(t).not.toMatch(/0개|—개|null|undefined/);
+    }
     expect(DISABLE_CONFIRM).toContain('끝난 것을 확인한 뒤');
+  });
+  it('표 상한 안내 · 다시 읽기 실패 줄 · 표 설명 · 성공 안내를 지우는 시간', () => {
+    expect(limitNote(200, 200)).toBe(''); expect(limitNote(3, 200)).toBe(''); expect(limitNote(null, 200)).toBe(''); expect(limitNote(500, 0)).toBe('');
+    expect(limitNote(1234, 200)).toBe('vCenter 1,234곳 가운데 200곳만 보입니다 — 표 제목을 눌러 정렬하면 그 순서의 앞 200곳이 보입니다.');
+    expect(staleReadText('HTTP 503', NOW - 42_000, NOW)).toBe('다시 읽지 못했습니다 — 아래는 42초 전에 마지막으로 읽은 값입니다(그 뒤의 변화는 보이지 않습니다): HTTP 503');
+    expect(staleReadText('x', null, NOW)).toBe('다시 읽지 못했습니다 — 아래는 마지막으로 읽은 값입니다(그 뒤의 변화는 보이지 않습니다): x');
+    expect(targetsDesc(base())).toContain('고정할 수 있습니다');
+    expect(targetsDesc(base({ enabled: false }))).toContain('켜면 아래 vCenter 가 작업자에게 넘어갑니다');
+    expect(targetsDesc(base({ enabled: false, cannot: { code: 'locked', reason: 'x' } }))).toBe('지금은 아래 vCenter 를 이 포탈이 직접 수집합니다(법인 엣지가 수집하는 vCenter 는 엣지가 수집합니다).');
+    expect(OK_MSG_MS).toBeGreaterThanOrEqual(3_000);
+    // 문장 안의 때 — ‘방금에’ 가 되지 않는다 · 모르면 빈 글
+    expect([whenText(NOW - 42_000, NOW), whenText(NOW - 600, NOW), whenText(null, NOW), whenText(0, NOW)]).toEqual(['42초 전에', '방금', '', '']);
+    expect(staleReadText('x', NOW - 600, NOW)).toContain('아래는 방금 마지막으로 읽은 값입니다');
+    expect(notices(base({ workers: [{ name: 'vc-2', state: 'backoff', lastExit: { at: NOW - 600, signal: 'SIGKILL' } }] }), NOW)[0].text).toContain('— 방금 끝났습니다(종료 신호 SIGKILL).');
   });
 });
 
@@ -160,7 +262,26 @@ describe('소스 규약', () => {
   it('15초 다시 읽기는 켜져 있을 때만 · 늦게 온 이전 응답은 버린다 · 쓰기는 잠금 사유를 본다', () => {
     expect(jsx).toMatch(/if \(!live\) return undefined;/);
     expect(jsx).toMatch(/if \(my !== seq\.current\) return;/);
-    expect(jsx).toMatch(/const locked = lock !== '' \|\| busy !== '';/);
-    expect((jsx.match(/disabled=\{locked/g) || []).length).toBeGreaterThanOrEqual(6);
+    // 쓰기 응답을 반영할 때 세대를 올린다 — 먼저 떠난 조회의 늦은 응답이 방금 바꾼 값을 덮지 않게
+    expect(jsx).toMatch(/if \(r\?\.vcenter\) \{ seq\.current \+= 1; setData\(/);
+    // 다시 읽기에 실패한 동안에는 ‘끄기’ 말고는 잠근다(낡은 값을 보고 바꾸지 않는다)
+    expect(jsx).toMatch(/const lockedOff = lock !== '' \|\| busy !== '';/);
+    expect(jsx).toMatch(/const locked = lockedOff \|\| !!error;/);
+    expect((jsx.match(/disabled=\{locked[ }|]/g) || []).length).toBeGreaterThanOrEqual(5);
+    expect((jsx.match(/disabled=\{lockedOff\}/g) || []).length).toBe(1);
+    expect(jsx).toMatch(/disabled=\{lockedOff\} onClick=\{turnOff\}/);
+  });
+  it('시각은 조회와 따로 흐른다 · 상한은 정렬 뒤에 자른다 · 판정의 사본이 없다', () => {
+    expect(jsx).toMatch(/setInterval\(\(\) => \{ if \(!document\.hidden\) setTick\(Date\.now\(\)\); \}, 1_000\)/);
+    expect(jsx).toMatch(/const now = tick \+ skew\.current;/);
+    // 줄을 미리 자르지 않는다(정렬 전 slice 금지 — 공용 표가 정렬한 뒤 자른다)
+    expect(jsx).not.toMatch(/targets\)?\.slice\(|\.slice\(0,/);
+    expect(jsx).toMatch(/limit=\{TARGET_LIMIT\}/);
+    // ‘오래됨’ 의 곱(주기 × 3)을 웹이 따로 갖지 않는다 · 상한 숫자를 박지 않는다
+    expect(text).not.toMatch(/intervalMs \* \d/); expect(jsx).not.toMatch(/intervalMs \* \d/);
+    expect(text).not.toMatch(/\?\? 16\b|\?\? 1024\b|\?\? 4\b/);
+    expect(text).not.toMatch(/최근 30초|기동 뒤 30초/);
+    // 조사 병기 · 백틱이 화면 문구에 없다
+    for (const src of [text, jsx]) expect(src).not.toMatch(/이\(가\)|을\(를\)/);
   });
 });
