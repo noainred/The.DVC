@@ -42,6 +42,18 @@ export function workerNote(kind, payload) {
   try { process.send({ t: 'note', kind: String(kind).slice(0, 32), payload }); return true; } catch { return false; }
 }
 
+/* ── 끝날 때 하는 정리(작업자) ─────────────────────────────────────────────────── */
+const _leaveHooks = new Set();
+/** 작업자가 끝날 때 한 번 부를 정리(예: vCenter 증분 세션 로그아웃 — 일의 모듈이 실릴 때 등록한다). 던져도 다른 정리를 막지 않는다. */
+export function onWorkerLeave(fn) { if (typeof fn === 'function') _leaveHooks.add(fn); }
+/** 등록된 정리를 모두 부르고 끝나기를 기다린다 — **시한 안에서만**(끝내기를 붙잡지 않는다). 등록된 것이 없으면 바로 풀린다. */
+export function runWorkerLeaveHooks(timeoutMs = 800) {
+  const list = [..._leaveHooks]; _leaveHooks.clear();
+  if (!list.length) return Promise.resolve(0);
+  const all = Promise.allSettled(list.map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } })).then(() => list.length);
+  return Promise.race([all, new Promise((r) => { const t = setTimeout(() => r(list.length), timeoutMs); t.unref?.(); })]);
+}
+
 /* ── 물음(작업자 → 포탈 → 작업자) ─────────────────────────────────────────────── */
 
 export const WORKER_ASK_TIMEOUT_MS = 10_000;

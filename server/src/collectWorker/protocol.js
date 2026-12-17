@@ -5,7 +5,9 @@
  * 통로는 부모 · 자식 프로세스 사이의 IPC 하나뿐이다(포트 · 파일 · 토큰 없음). 직렬화는 구조화 복제('advanced' — Map · Date · typed array 가 그대로 간다).
  *
  * 포탈 → 작업자: { t:'run', id, task, args } · { t:'cancel', id } · { t:'ping', id } · { t:'shutdown' }
- * 작업자 → 포탈: { t:'ready', v, pid, name, tasks } · { t:'result', id, ok, value | error } · { t:'pong', id, … }
+ * 작업자 → 포탈: { t:'ready', v, pid, name, tasks } · { t:'result', id, ok, bin | error } · { t:'pong', id, … }
+ *   결과 값은 **직렬화한 바이트(bin)** 로 싣는다(packResult · unpackResult): 포탈이 풀기 전에 크기를 본다 — 값 그대로 실으면 통로가 받는 순간 객체로 풀려
+ *   상한을 걸 자리가 없다(점검 S-L1: 300MB 결과 넷이 포탈 RSS 를 1GB 넘게 올렸다 · 객체로 풀리면 바이트의 몇 배다). 작업자도 보내기 전에 같은 상한을 본다.
  *                 { t:'ask', id, kind, payload }(포탈의 판정을 묻는다 — 답을 기다린다) · { t:'note', kind, payload }(포탈이 남길 사실 — 답 없음)
  * 포탈 → 작업자(물음의 답): { t:'answer', id, ok, value | error }
  *
@@ -16,7 +18,24 @@
  * 오류는 **아는 칸만** 실어 보낸다(serializeError) — 오류 객체에 붙은 요청 · 응답 · 자격증명이 통로를 타지 않게, 그리고 받는 쪽이
  * 오류 종류(인증 실패 · 시한 · 중단)를 같은 판정 함수로 읽을 수 있게(name · code · status 가 살아야 한다).
  */
-export const PROTOCOL_V = 1;
+import v8 from 'node:v8';
+
+export const PROTOCOL_V = 2;   // 2: 결과를 바이트(bin)로
+
+/** 결과 하나의 바이트 상한 — 넘으면 그 일은 오류(WORKER_RESULT_TOO_LARGE)다. VM 수천 대 vCenter 의 스냅샷이 수 ~ 십수 MB 다(실측 1MB ≈ 메인 10ms). */
+export const RESULT_MAX_BYTES = 128 * 1024 * 1024;
+/** 결과 값 → 바이트(작업자). 복제할 수 없는 값(함수 등)이면 던진다 — 부른 쪽이 오류 결과로 돌려준다. */
+export function packResult(value, { max = RESULT_MAX_BYTES } = {}) {
+  const bin = v8.serialize(value);
+  if (bin.length > max) throw Object.assign(new Error(`일의 결과가 너무 큽니다(${Math.round(bin.length / 1048576)}MB — 상한 ${Math.round(max / 1048576)}MB)`), { code: 'WORKER_RESULT_TOO_LARGE' });
+  return bin;
+}
+/** 바이트 → 결과 값(포탈). 크기를 먼저 본다 · 바이트가 아니거나 풀 수 없으면 던진다(WORKER_BAD_RESULT). */
+export function unpackResult(bin, { max = RESULT_MAX_BYTES } = {}) {
+  if (!(bin instanceof Uint8Array)) throw Object.assign(new Error('작업자의 결과가 바이트가 아닙니다'), { code: 'WORKER_BAD_RESULT' });
+  if (bin.length > max) throw Object.assign(new Error(`작업자의 결과가 너무 큽니다(${Math.round(bin.length / 1048576)}MB — 상한 ${Math.round(max / 1048576)}MB)`), { code: 'WORKER_RESULT_TOO_LARGE' });
+  try { return v8.deserialize(bin); } catch (e) { throw Object.assign(new Error(`작업자의 결과를 풀지 못했습니다: ${String(e?.message || e).slice(0, 120)}`), { code: 'WORKER_BAD_RESULT' }); }
+}
 
 /** 오류에서 통로로 보내는 칸 — 원시값만(글자는 길이 상한). 그 밖의 칸은 버린다. */
 export const ERROR_FIELDS = Object.freeze(['name', 'message', 'code', 'status', 'statusCode', 'errno', 'syscall', 'fault', 'faultString', 'faultCode', 'hint', 'kind', 'phase', 'transient',
@@ -72,7 +91,7 @@ const isKind = (v) => typeof v === 'string' && v.length > 0 && v.length <= 32;
 export function isChildMessage(m) {
   if (!m || typeof m !== 'object') return false;
   if (m.t === 'ready') return m.v === PROTOCOL_V && Number.isSafeInteger(m.pid);
-  if (m.t === 'result') return isId(m.id) && typeof m.ok === 'boolean';
+  if (m.t === 'result') return isId(m.id) && typeof m.ok === 'boolean';   // ok 면 bin(바이트) · 아니면 error — 내용은 받는 쪽이 본다
   if (m.t === 'pong') return isId(m.id);
   if (m.t === 'ask') return isId(m.id) && isKind(m.kind);
   if (m.t === 'note') return isKind(m.kind);

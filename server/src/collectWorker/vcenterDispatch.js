@@ -26,24 +26,62 @@ import { collectFromVCenter, isVcAuthError } from '../vcenter/restClient.js';
 import { isTlsPeerError } from '../security/tlsTrust.js';
 import { putLocalFromWorker } from '../vcinfo/collect.js';
 import { dropVcCollectCaches } from '../hostcfg/cache.js';
+import { restampWorkerAlarms } from '../vcenter/soapClient.js';
+import { closeUpdateSession } from '../vcenter/updateSession.js';
+import { config } from '../config.js';
 
 const PREFIX = 'vc';
 /** 넘기는 중(확인 중)에 작업자의 첫 수집 성공을 기다리는 시간 — 넘으면 그 vCenter 는 포탈에 둔다. */
 export const PROBATION_MS = 3 * 60_000;
-const fresh = () => ({ enabled: false, reason: '', workers: [], assign: new Map(), known: new Map(), perVc: new Map(), rebalance: false, changedAt: null });
+/**
+ * 작업자 장애(다시 뜨는 중 · 일 도중 죽음)로 수집하지 못한 주기를 'vCenter 연결 실패' 로 치지 않고 직전 값으로 버티는 시간(점검 P-D1). vCenter 가 아니라 **우리 작업자**의
+ * 문제라 '수집 실패(위험)' 알림 · 연결 불가 집계에 넣으면 틀린 말이다 — 작업자는 몇 초 안에 다시 뜨고, 계속 죽으면 멈춰서(10분 안 5번) 포탈이 직접 수집한다.
+ * 다만 2분 넘는 간격으로 죽는 작업자는 멈추지 않으므로 끝없이 버티지는 않는다: 이 시간을 넘기면 그 주기부터는 실패로 올린다(값이 오래됐다는 것을 숨기지 않는다).
+ */
+export const WORKER_FAULT_GRACE_MS = 5 * 60_000;
+const fresh = () => ({ enabled: false, reason: '', workers: [], assign: new Map(), known: new Map(), perVc: new Map(), owner: new Map(), rebalance: false, changedAt: null });
 let st = fresh();
-let deps = { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked };
+let deps = { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked, faultGraceMs: WORKER_FAULT_GRACE_MS, closeSession: closeUpdateSession, waitUpdates: () => config.vcWaitUpdates === true };
 /** 시험용 — 감독 · 직접 수집 함수 · 설정 · 코어 수를 바꾼다. null 이면 원래대로(상태도 비운다). */
 export function _setVcenterDispatchDepsForTest(over = null) {
-  deps = over ? { ...deps, ...over } : { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked };
+  deps = over ? { ...deps, ...over } : { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked, faultGraceMs: WORKER_FAULT_GRACE_MS, closeSession: closeUpdateSession, waitUpdates: () => config.vcWaitUpdates === true };
   st = fresh();
 }
 const eligible = (vc) => vc && typeof vc.id === 'string' && vc.id && vc.enabled !== false && !vc.maintenance && vc.collectMode !== 'site';
-const isDataShape = (d) => !!d && typeof d === 'object' && !!d.vcenter && typeof d.vcenter === 'object' && ['hosts', 'vms', 'datastores', 'networks', 'alarms'].every((k) => Array.isArray(d[k]));
+const LISTS = ['hosts', 'vms', 'datastores', 'networks', 'alarms'];
+const isDataShape = (d) => !!d && typeof d === 'object' && !!d.vcenter && typeof d.vcenter === 'object' && !Array.isArray(d.vcenter) && LISTS.every((k) => Array.isArray(d[k]));
+/** 등록부에 살아 있는가(삭제되지 않았고 이 포탈이 수집하는 방식) — 점검중 · 비활성도 살아 있다(구성 캐시를 지킬 대상). */
+const alive = (vc) => vc && typeof vc.id === 'string' && vc.id && vc.collectMode !== 'site';
+/**
+ * 작업자가 돌려준 스냅샷을 정제한다(점검 S-L2 — 작업자도 신뢰 경계다: 장비 응답을 해석하는 프로세스다). 엣지 push 를 병합할 때와 같은 규칙(store.js 위임 분기):
+ * 목록에는 **객체만** · **이 vCenter 의 것만**(vcenterId 가 있으면 같아야 한다) 남기고, vcenter.id 는 맡긴 id 로 굳힌다. null 한 칸이 롤업에서 던져 전 함대 스냅샷을
+ * 멈추거나, 다른 vCenter 의 id 를 단 원소가 그 vCenter 의 것으로 실리지 않게.
+ */
+export function sanitizeWorkerData(data, vcId) {
+  const own = (a) => a.filter((x) => x && typeof x === 'object' && !Array.isArray(x) && (x.vcenterId == null || String(x.vcenterId) === vcId));
+  const out = { ...data, vcenter: { ...data.vcenter, id: vcId } };
+  for (const k of LISTS) out[k] = own(data[k]);
+  return out;
+}
+
+/** 지금 이 작업자가 맡은 접속처(인증서 판정 물음을 담당 범위에 묶는다 — collectWorker/notes.js · 점검 S-M3). [{ host, port }] — 이름은 소문자. */
+export function workerTlsScope(name) {
+  const out = [];
+  for (const k of st.known.get(name) || []) {
+    const t = endpointOf(k.host);
+    if (t) out.push(t);
+  }
+  return out;
+}
+function endpointOf(host) {
+  const h = String(host ?? '').trim();
+  if (!h || h.length > 300) return null;
+  try { const u = new URL(/^[a-z]+:\/\//i.test(h) ? h : `https://${h}`); return { host: u.hostname.replace(/^\[|\]$/g, '').toLowerCase(), port: Number(u.port) || 443 }; } catch { return null; }
+}
 
 async function stopAll() {
   const names = st.workers;
-  st.enabled = false; st.workers = []; st.assign = new Map(); st.known = new Map(); st.perVc = new Map();   // 끄면 '확인됨' 도 지운다 — 다시 켜면 처음부터 확인한다
+  st.enabled = false; st.workers = []; st.assign = new Map(); st.known = new Map(); st.perVc = new Map(); st.owner = new Map();   // 끄면 '확인됨' 도 지운다 — 다시 켜면 처음부터 확인한다
   await Promise.all(names.map((n) => deps.sup.stop(n)));   // 끝난 것을 확인한 뒤에 풀린다 — 이 뒤로는 포탈이 직접 수집해도 겹치지 않는다
 }
 
@@ -80,14 +118,33 @@ export async function syncVcenterWorkers(vcenters, { weightOf = () => 1 } = {}) 
     for (const [id, r] of st.perVc) if (r.kept) st.perVc.set(id, { worker: r.worker });
   }
   st.rebalance = false;
+  // 작업자마다 '지킬 구성 캐시' 목록(known): 지금 맡은 vCenter + **점검중 · 비활성으로 잠시 빠진** vCenter(마지막으로 맡았던 작업자에 둔다 — 점검 P-M4:
+  //   수집 대상만 넘기면 점검중으로 돌린 순간 그 vCenter 의 캐시가 버려져, 풀자마자 구성 값이 6/6 → 2/6 으로 떨어졌다. 포탈은 등록부 전체로 맞춘다 — store.js).
+  //   삭제됐거나 접속처가 바뀐 것은 작업자의 syncVcConfigCaches 가 버린다(목록에서 빠지거나 host 가 달라진다).
+  const owner = new Map();
+  for (const vc of (Array.isArray(vcenters) ? vcenters : []).filter(alive)) {
+    const now = assign.get(vc.id);
+    const was = st.owner.get(vc.id);
+    const n = now || (was && names.includes(was) ? was : null);
+    if (n) owner.set(vc.id, n);
+  }
+  const hostOf = new Map((Array.isArray(vcenters) ? vcenters : []).filter(alive).map((vc) => [vc.id, vc.host]));
   const known = new Map(names.map((n) => [n, []]));
-  for (const vc of targets) known.get(assign.get(vc.id)).push({ id: vc.id, host: vc.host });
+  for (const [id, n] of owner) known.get(n).push({ id, host: hostOf.get(id) });
+  st.owner = owner;
   if (!st.enabled || names.length !== st.workers.length) st.changedAt = deps.now();
   st.enabled = true; st.reason = ''; st.workers = names; st.assign = assign; st.known = known;
   for (const id of [...st.perVc.keys()]) if (!assign.has(id)) st.perVc.delete(id);
   return { enabled: true, reason: '' };
 }
 
+/** 수집 작업자를 모두 내린다(끝난 것을 확인한 뒤 풀린다) — 포탈이 vCenter 를 수집하지 않는 모드로 바뀌었을 때(목 데이터 — 점검 S-I6: 그 분기가 맞추기보다 앞이라 작업자가 남았다). */
+export async function stopVcenterWorkers(reason = '') {
+  if (!st.enabled && !st.workers.length) return false;
+  await stopAll();
+  st.reason = String(reason || '').slice(0, 200); st.changedAt = deps.now();
+  return true;
+}
 /** 다음 맞추기에서 배정을 처음부터 다시 계산한다(화면의 '다시 배정'). */
 export function requestVcenterRebalance() { st.rebalance = true; }
 /** 멈춘(halted) vCenter 작업자를 다시 띄운다(화면의 '다시 시도') — 지금 쓰는 작업자 이름일 때만. */
@@ -113,12 +170,16 @@ export async function collectVcenter(vc, { signal = null } = {}) {
     const gpuForce = deps.gpuForced ? deps.gpuForced() === true : (await import('../vcenter/soapClient.js')).gpuUtilForced() === true;
     const out = await deps.sup.run(name, 'vcenter.collect', { vc, known: st.known.get(name) || [], gpuForce }, { signal });
     if (!isDataShape(out?.data)) throw Object.assign(new Error(`수집 작업자 ${name} 가 돌려준 결과의 모양이 다릅니다`), { code: 'WORKER_BAD_RESULT' });
+    const data = sanitizeWorkerData(out.data, vc.id);
     // 적재(포탈): vCenter 정보는 직접 읽은 것으로, 상태 줄은 보관소에. 이 vCenter 의 포탈 쪽 구성 캐시는 비운다(낡은 줄이 작업자의 줄을 가리지 않게).
     dropVcCollectCaches(vc.id);
     putLocalFromWorker(vc.id, out.side?.vcInfo);
     putWorkerRows(vc.id, out.side?.rows, name);
+    restampWorkerAlarms(vc.id, data.alarms, deps.now());   // 파생 알람의 '발생 시각' 은 포탈이 이어 간다(P-D3)
+    // 처음 넘긴 순간 — 포탈이 이 vCenter 에 열어 둔 증분 세션(VC_WAIT_UPDATES)을 닫는다(P-D2: 넘긴 뒤에는 쓰지 않는데 vCenter 유휴 만료까지 남았다). 수집을 붙잡지 않는다.
+    if (!confirmed && deps.waitUpdates()) Promise.resolve().then(() => deps.closeSession(vc.id)).catch(() => {});
     st.perVc.set(vc.id, { worker: name, confirmedAt: rec.confirmedAt ?? deps.now(), firstTryAt, tries: (rec.tries || 0) + (confirmed ? 0 : 1), lastOkAt: deps.now(), lastMs: deps.now() - t0, lastError: null, via: 'worker', fallbackAt: rec.fallbackAt ?? null });
-    return out.data;
+    return data;
   } catch (e) {
     // 작업자가 끝난 것이 확정(멈춤 · 꺼짐 · 없음)이면 포탈이 직접 수집한다 — 안전 복귀. 그 밖(다시 뜨는 중 · 일 도중 죽음 · 일의 오류)은 이 주기의 실패다.
     if (e?.code === 'WORKER_UNAVAILABLE' && (e.state === 'halted' || e.state === 'stopped' || e.state === 'missing')) {
@@ -141,10 +202,19 @@ export async function collectVcenter(vc, { signal = null } = {}) {
       st.perVc.set(vc.id, { ...base, lastOkAt: deps.now(), lastMs: deps.now() - t0, via: 'portal' });
       return data;
     }
-    st.perVc.set(vc.id, { ...rec, worker: name, firstTryAt, tries: confirmed ? rec.tries : (rec.tries || 0) + 1, lastError: why, lastErrorAt: deps.now(), via: 'worker' });
+    // 작업자 장애(우리 쪽 문제)가 얼마나 이어졌는가 — 처음 난 때부터 faultGraceMs 안이면 부른 쪽(store)이 직전 값으로 버틴다(isWorkerFaultWithinGrace). 넘기면 실패로 올린다.
+    const faultSince = infra ? (rec.faultSince ?? deps.now()) : null;
+    st.perVc.set(vc.id, { ...rec, worker: name, firstTryAt, tries: confirmed ? rec.tries : (rec.tries || 0) + 1, lastError: why, lastErrorAt: deps.now(), via: 'worker', faultSince });
+    if (infra) { try { e.workerFaultSince = faultSince; e.workerFaultGrace = deps.now() - faultSince < deps.faultGraceMs; } catch { /* 고정된 오류 객체 */ } }
     throw e;
   }
 }
+
+/**
+ * 이 수집 오류가 '작업자 장애이고 아직 버틸 시간 안' 인가 — store 가 이 주기를 vCenter 연결 실패로 치지 않고 직전 값을 그대로 둔다(P-D1).
+ * 작업자 장애가 아니거나 · 버틸 시간을 넘겼으면 false(예전처럼 실패로 처리한다 — 오래됨 · 알림).
+ */
+export const isWorkerFaultWithinGrace = (e) => (e?.code === 'WORKER_UNAVAILABLE' || e?.code === 'WORKER_GONE') && e?.workerFaultGrace === true;
 
 /** 화면 · 상태용(비밀 없음 — vCenter 의 이름 · 주소는 싣지 않고 id 만. 이름은 화면이 등록부에서 붙인다). */
 export function vcenterWorkerStatus() {

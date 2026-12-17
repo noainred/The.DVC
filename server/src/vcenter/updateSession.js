@@ -242,7 +242,18 @@ export function updateSessionStatus() {
   return { enabled: !!config.vcWaitUpdates, sessions: out };
 }
 
-/** 테스트·종료용. */
+/**
+ * 한 vCenter 의 증분 세션을 닫는다(수집 작업자 1단계 점검 P-D2 — 그 vCenter 의 수집을 작업자에 넘긴 뒤 포탈의 세션이 남지 않게). 쓰는 중(busy)이면 두고 false —
+ * 넘긴 뒤에는 포탈이 그 세션을 쓰지 않으므로 다음 확인 때 닫힌다.
+ */
+export async function closeUpdateSession(vcId) {
+  const st = sessions.get(vcId);
+  if (!st || st.busy) return false;
+  sessions.delete(vcId);
+  if (st.client) await destroy(st);
+  return true;
+}
+/** 테스트·종료용(수집 작업자는 끝날 때 부른다 — collectWorker/tasks/vcenterCollect.js). */
 export async function closeAllUpdateSessions() {
   const all = [...sessions.values()]; sessions.clear();
   for (const st of all) if (st.client) await destroy(st);

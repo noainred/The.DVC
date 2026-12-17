@@ -13,19 +13,63 @@
  */
 import { answerWorkerTlsJudge, noteWorkerTlsCount } from '../security/tlsTrust.js';
 import { logAuditMany } from '../audit.js';
+import { workerTlsScope } from './vcenterDispatch.js';
+
+const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+/** 작업자가 쓰는 장비 신뢰 하위 시스템 — 1단계는 vCenter 수집뿐이다(2 · 3단계에서 종류가 늘면 여기에 더한다). */
+export const WORKER_TLS_SUBSYSTEMS = Object.freeze(['vcenter']);
+/** 감사 알림의 줄 예산(작업자마다 · 창마다) — 정상은 인증서 교체 · 거부 때의 몇 줄이다. 넘으면 버리고 센다(감사 로그는 2만 줄에서 줄여 쓴다 — 작업자 하나가 밀어내지 못하게). */
+export const AUDIT_WINDOW_MS = 60_000;
+export const AUDIT_MAX_LINES = 60;
+const _auditBudget = new Map();   // worker → { at, n }
+let _auditDropped = 0;
+let _scopeRejected = 0;
+let deps = { scope: workerTlsScope, judge: answerWorkerTlsJudge, audit: logAuditMany, now: () => Date.now() };
+/** 시험용 — 담당 범위 · 판정 · 감사 기록 · 시계를 바꾼다. null 이면 원래대로. */
+export function _setWorkerNotesDepsForTest(over = null) {
+  deps = over ? { ...deps, ...over } : { scope: workerTlsScope, judge: answerWorkerTlsJudge, audit: logAuditMany, now: () => Date.now() };
+  _auditBudget.clear();
+}
 
 const ASKS = {
-  'tls-judge': (payload) => answerWorkerTlsJudge(payload),
+  /**
+   * 인증서 판정은 **그 작업자가 맡은 접속처만** 묻게 한다(점검 S-M3): 묶지 않으면 작업자(장비 응답을 해석하는 프로세스 — 신뢰 경계)가 임의의 주소 · 하위 시스템 이름으로
+   * 물어 포탈의 장비 신뢰 저장소에 관찰 · 승인 대기 항목을 만들고(다른 장비의 자리를 선점 · 상한에서 진짜 항목을 밀어냄) 하위 시스템을 수천 개 등록할 수 있었다.
+   * 범위 밖이면 거절한다(작업자는 닫힌 쪽 — 연결을 끊는다).
+   */
+  'tls-judge': (payload, ctx) => {
+    const bad = (why) => { _scopeRejected += 1; return Object.assign(new Error(`tls-judge: ${why}`), { code: 'BAD_WORKER_ASK' }); };
+    const o = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null;
+    if (!o) throw bad('본문 없음');
+    if (!WORKER_TLS_SUBSYSTEMS.includes(o.subsystem)) throw bad('이 작업자가 쓰지 않는 하위 시스템');
+    const host = typeof o.host === 'string' ? o.host.trim().toLowerCase() : '';
+    const port = typeof o.port === 'number' ? o.port : NaN;   // 수만(글자 '443' 을 수로 읽어 주지 않는다 — 통로는 형을 그대로 나른다)
+    // 주소는 호스트 이름 · IP 글자만(줄바꿈 · 공백 · 제어 문자가 감사 줄 · 화면에 실리지 않게) — 그리고 맡은 접속처여야 한다.
+    if (!host || host.length > 255 || !/^[a-z0-9._:-]+$/.test(host) || !Number.isInteger(port)) throw bad('주소');
+    const scope = deps.scope(String(ctx?.worker ?? ''));
+    if (!scope.some((t) => t.host === host && t.port === port)) throw bad('이 작업자가 맡지 않은 접속처');
+    return deps.judge({ ...o, host, port });
+  },
 };
-const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const NOTES = {
   audit: (payload, ctx) => {
     const list = (Array.isArray(payload) ? payload : []).slice(0, 200).filter((o) => o && typeof o === 'object' && str(o.action, 200));
     if (!list.length) return;
-    // 누가 남겼는지 밝힌다 — 작업자가 준 user 는 글자만 받고, 세부에 작업자 이름을 붙인다(포탈이 직접 남긴 줄과 구분).
-    logAuditMany(list.map((o) => ({ user: str(o.user, 64) || 'system', action: str(o.action, 200), target: str(o.target, 1_100), detail: `${str(o.detail, 1_000)}${ctx?.worker ? ` · 수집 작업자 ${str(ctx.worker, 32)}` : ''}` })));
+    const who = str(String(ctx?.worker ?? ''), 32) || '?';
+    const now = deps.now();
+    let b = _auditBudget.get(who);
+    if (!b || now - b.at >= AUDIT_WINDOW_MS || now < b.at) { b = { at: now, n: 0 }; _auditBudget.set(who, b); }
+    const room = Math.max(0, AUDIT_MAX_LINES - b.n);
+    if (list.length > room) _auditDropped += list.length - room;
+    const take = list.slice(0, room);
+    b.n += take.length;
+    if (!take.length) return;
+    // 점검 S-M2: ① 누가 했는지는 작업자가 정하지 못한다 — 작업자 안의 줄은 사람의 조작이 아니라 수집 중에 생긴 것이므로 user 는 늘 'system'
+    //   (작업자가 준 이름을 그대로 받으면 관리자 계정 이름으로 감사 줄을 만들 수 있었다). ② '수집 작업자 <이름>' 표지는 세부의 **앞**에 둔다 — 뒤에 붙이면
+    //   감사 로그의 세부 길이 상한에서 잘려 포탈이 직접 남긴 줄과 구분되지 않았다.
+    deps.audit(take.map((o) => ({ user: 'system', action: str(o.action, 200), target: str(o.target, 1_100), detail: `[수집 작업자 ${who}] ${str(o.detail, 900)}` })));
   },
-  'tls-count': (payload) => { noteWorkerTlsCount(payload); },
+  'tls-count': (payload) => { if (WORKER_TLS_SUBSYSTEMS.includes(payload?.subsystem)) noteWorkerTlsCount(payload); },
 };
 
 let _unknown = 0;
@@ -42,4 +86,4 @@ export function handleWorkerNote(kind, payload, ctx = {}) {
   fn(payload, ctx);
   return true;
 }
-export const workerNoteKinds = () => ({ asks: Object.keys(ASKS), notes: Object.keys(NOTES), unknown: _unknown });
+export const workerNoteKinds = () => ({ asks: Object.keys(ASKS), notes: Object.keys(NOTES), unknown: _unknown, auditDropped: _auditDropped, scopeRejected: _scopeRejected });

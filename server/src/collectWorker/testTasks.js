@@ -1,5 +1,6 @@
 /** collectWorker/testTasks.js — 시험 전용 일(COLLECT_WORKER_TEST_TASKS=1 일 때만 tasks.js 가 싣는다). 운영 경로에서 불리지 않는다. */
 let cancelled = 0;
+let abortSeen = false;
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const t = setTimeout(resolve, ms);
   signal?.addEventListener('abort', () => { clearTimeout(t); cancelled += 1; reject(Object.assign(new Error('중단됨'), { name: 'AbortError' })); }, { once: true });
@@ -55,5 +56,16 @@ export const TEST_TASKS = {
   },
   // 포탈에 묻는다(시한 · 거절 시험).
   'test.ask': async (args) => { const wm = await import('../util/workerMode.js'); try { return { ok: true, value: await wm.workerAsk(args?.kind, args?.payload, { timeoutMs: Number(args?.timeoutMs) || 10_000 }) }; } catch (e) { return { ok: false, code: e?.code || null, message: String(e?.message || e).slice(0, 200) }; } },
+  // 1단계 점검 수정의 시험용: 복제할 수 없는 결과 · 일이 끝난 뒤 신호가 끊겼는가 · 콘솔 줄 · 알림 쏟아내기
+  'test.badResult': async () => ({ fn() { return 1; } }),
+  'test.abortSeen': async (args, { signal }) => {
+    if (args?.mode === 'read') return { seen: abortSeen };
+    abortSeen = false;
+    signal.addEventListener('abort', () => { abortSeen = true; }, { once: true });
+    if (args?.mode === 'fail') throw Object.assign(new Error('일부러 실패'), { code: 'ETEST' });
+    return { armed: true };
+  },
+  'test.log': async (args) => { console.log(args?.out || 'out-line'); console.warn(args?.warn || '[collect] 경고 줄'); console.error(args?.err || '[collect] vc-x 연결 실패: 시험'); if (args?.long) console.log('L'.repeat(Number(args.long))); return true; },
+  'test.spam': async (args) => { const wm = await import('../util/workerMode.js'); let n = 0; for (let i = 0; i < (Number(args?.n) || 0); i++) if (wm.workerNote('tls-count', { subsystem: 'zz', key: 'plain' })) n += 1; return { n }; },
   'test.burn': async (args) => { const until = Date.now() + (Number(args?.ms) || 50); let n = 0; while (Date.now() < until) n += 1; return { n }; },
 };

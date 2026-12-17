@@ -16,7 +16,7 @@
  */
 import { fork as nodeFork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PROTOCOL_V, isChildMessage, reviveError, serializeError, WorkerUnavailableError, WorkerGoneError } from './protocol.js';
+import { PROTOCOL_V, isChildMessage, reviveError, serializeError, unpackResult, RESULT_MAX_BYTES, WorkerUnavailableError, WorkerGoneError } from './protocol.js';
 import { envPositive } from '../util/envNumber.js';
 
 export const CHILD_PATH = fileURLToPath(new URL('./child.js', import.meta.url));
@@ -32,21 +32,35 @@ const STOP_KILL_MS = 1_500;                  // 끝낼 때 SIGTERM 뒤 SIGKILL �
 // 작업자 하나가 보내는 물음 · 알림의 상한(창마다). 정상 양은 TLS 연결 수 정도다(주기당 수십) — 넘는 것은 결함이므로 버리고(물음은 거절 = 닫힘) 센다.
 export const TALK_WINDOW_MS = 10_000;
 export const TALK_MAX = 5_000;
+// 상한을 넘긴 창이 이만큼 **연달아** 이어지면 그 작업자를 끝낸다(다시 뜬다 · 계속되면 멈춘다 — 점검 S-M3: 버리기만 하면 고장 난 작업자가 통로를 계속 채운다).
+export const TALK_KILL_WINDOWS = 3;
+// 작업자의 콘솔 줄(stdout · stderr)을 포탈의 로그에 싣는 상한 — 줄 길이 · 창마다 줄 수. 넘는 줄은 세고 버린다(포탈의 표준 출력에는 그대로 흘린다).
+const NODE_FLAG_NOISE = /^\(node:\d+\) SecurityWarning: The flag --allow-worker must be used|^\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)$/;
+export const LOG_LINE_MAX = 8_192;
+export const LOG_WINDOW_MS = 10_000;
+export const LOG_MAX_LINES = 400;
 // 작업자 한 개의 힙 상한(MB). 넘으면 그 작업자만 끝나고 다시 뜬다(포탈은 영향 없음).
 export const WORKER_HEAP_MB = Math.min(8_192, Math.max(256, envPositive(process.env.COLLECT_WORKER_HEAP_MB, 1_024, { max: 8_192 })));
 
 /** 환경에서 빼는 이름(비밀 꼴). 값이 아니라 이름으로 가린다 — 목록에 없는 새 비밀도 꼴이 같으면 빠진다. */
 const SECRET_NAME = /(^|_)(SECRET|SECRETS|TOKEN|TOKENS|PASSWORD|PASSWD|PASS|PASSPHRASE|CREDENTIAL|CREDENTIALS)(_|$)|(^|_)KEY$|^SECRETS_KEY$/i;
+/** 이름은 비밀 꼴이 아니지만 **값 안에** 비밀이 든 것(점검 S-L3): UPGRADE_EDGES 는 JSON 목록에 엣지 관리자 토큰이 들어 있다. */
+const SECRET_VALUE_NAMES = new Set(['UPGRADE_EDGES']);
+/** 작업자 한 개의 SOAP 해석 스레드 수(포탈 기본은 코어에서 최대 4 — 작업자마다 그만큼이면 16코어 · 작업자 4개에 스레드 16개가 된다: 점검 P-D5). 운영자가 정했으면 그 값. */
+export const WORKER_SOAP_PARSE_WORKERS = '2';
 /**
  * 작업자에 넘길 환경. 수집 설정(시한 · 동시 수 · TLS 신뢰 · 프록시 등)은 포탈과 같아야 결과가 같으므로 물려주되, **비밀 꼴 이름은 뺀다**
  * (AUTH_SECRET · *_TOKEN · *_PASSWORD · SECRETS_KEY · *_KEY — 파일 경로를 가리키는 *_KEY_FILE 은 남는다). 진단 포트를 여는 NODE_OPTIONS 도 넘기지 않는다.
+ * ⚠ 이것은 **위생이지 격리가 아니다** — 작업자는 포탈과 같은 계정으로 돌아 `/proc/<부모 pid>/environ` 과 설정 폴더를 읽을 수 있다. 막는 것은
+ *   '작업자 안의 코드가 무심코 환경을 로그 · 오류에 싣는' 경로다. 작업자를 신뢰 경계 밖으로 보려면 다른 계정 · 네임스페이스가 필요하다(이 단계의 범위 밖).
  */
 export function childEnv(env = process.env, { name = 'worker', testTasks = false } = {}) {
   const out = {};
   for (const [k, v] of Object.entries(env)) {
-    if (typeof v !== 'string' || SECRET_NAME.test(k) || k === 'NODE_OPTIONS' || k === 'NODE_CHANNEL_FD' || k === 'NODE_CHANNEL_SERIALIZATION_MODE') continue;
+    if (typeof v !== 'string' || SECRET_NAME.test(k) || SECRET_VALUE_NAMES.has(k.toUpperCase()) || k === 'NODE_OPTIONS' || k === 'NODE_CHANNEL_FD' || k === 'NODE_CHANNEL_SERIALIZATION_MODE') continue;
     out[k] = v;
   }
+  if (out.SOAP_PARSE_WORKERS == null) out.SOAP_PARSE_WORKERS = WORKER_SOAP_PARSE_WORKERS;
   out.COLLECT_WORKER = '1';                  // 이 프로세스가 수집 작업자라는 표지(쓰기 금지 판정 · 로그)
   out.COLLECT_WORKER_NAME = String(name).slice(0, 32);
   if (testTasks) out.COLLECT_WORKER_TEST_TASKS = '1'; else delete out.COLLECT_WORKER_TEST_TASKS;
@@ -79,8 +93,14 @@ const REAL_DEPS = () => ({
   // 작업자의 물음 · 알림을 처리하는 곳(포탈 쪽 등록부). 처음 올 때 싣는다 — 이 '틀' 이 판정 모듈(장비 신뢰 · 감사 로그)을 미리 끌어오지 않게.
   onAsk: async (kind, payload, ctx) => (await notesModule()).answerWorkerAsk(kind, payload, ctx),
   onNote: async (kind, payload, ctx) => (await notesModule()).handleWorkerNote(kind, payload, ctx),
-  talkWindowMs: TALK_WINDOW_MS, talkMax: TALK_MAX,
+  talkWindowMs: TALK_WINDOW_MS, talkMax: TALK_MAX, talkKillWindows: TALK_KILL_WINDOWS, resultMaxBytes: RESULT_MAX_BYTES,
+  // 작업자의 콘솔 줄 → 포탈의 로그 버퍼(실시간 로그 · 로그 분석 · 엣지 로그가 읽는 곳 — 점검 P-M2: stdio 를 그대로 물려주면 표준 출력에만 가고 버퍼에는 없었다).
+  onLog: (level, line) => { logModule().then((m) => m.pushLog(level, line), () => {}); },
+  echo: (stream, text) => { try { (stream === 'stderr' ? process.stderr : process.stdout).write(text); } catch { /* 닫힌 출력 */ } },
+  logWindowMs: LOG_WINDOW_MS, logMaxLines: LOG_MAX_LINES, allowedFlags: undefined,
 });
+let _logModule = null;
+const logModule = () => (_logModule ||= import('../logbuffer.js'));
 let _notesModule = null;
 const notesModule = () => (_notesModule ||= import('./notes.js'));
 
@@ -93,13 +113,22 @@ export function createSupervisor(over = {}) {
   const workers = new Map();   // name → w
   let seq = 0;
   let shuttingDown = false;
+  let permWarned = false;
 
   const mk = (name) => ({
     name, state: 'stopped', want: false, child: null, pid: null, starts: 0, restarts: 0, exits: [], lastExit: null, lastStartAt: null, readyAt: null,
     backoff: 0, timer: null, readyTimer: null, pingTimer: null, pingId: 0, misses: 0, lastPongAt: null, stats: null, prevCpu: null, cpuPct: null,
     inflight: new Map(), waiters: [], haltedAt: null, haltReason: '', tasks: [],
-    asks: 0, notes: 0, talkDropped: 0, talkAt: 0, talkN: 0, talkWarned: false, noteTail: Promise.resolve(),
+    asks: 0, notes: 0, talkDropped: 0, talkAt: 0, talkN: 0, talkWarned: false, talkOverRun: 0, noteTail: Promise.resolve(),
+    stopping: null, logAt: 0, logN: 0, logDropped: 0, permission: null,
   });
+  /**
+   * 통로로 보낸다 — **콜백을 준다**(점검 C1): 콜백 없이 보내다 실패하면(통로가 닫힘 — 작업자가 방금 죽음) Node 는 던지지 않고 ChildProcess 에 'error' 이벤트를 낸다.
+   * 듣는 곳이 없으면 그 이벤트가 포탈의 uncaughtException 이 된다(try/catch 로는 잡히지 않는다). 실패는 onErr 로 돌려준다.
+   */
+  const sendTo = (child, msg, onErr = null) => {
+    try { child.send(msg, (e) => { if (e) onErr?.(e); }); return true; } catch (e) { onErr?.(e); return false; }
+  };
   const clearT = (w, k) => { if (w[k]) { (k === 'pingTimer' ? deps.clearInterval : deps.clearTimeout)(w[k]); w[k] = null; } };
   const unref = (t) => { t?.unref?.(); return t; };
 
@@ -117,9 +146,13 @@ export function createSupervisor(over = {}) {
     clearT(w, 'timer');
     let child;
     try {
+      const argv = childExecArgv(deps.execArgv, WORKER_HEAP_MB, deps.allowedFlags ?? process.allowedNodeEnvironmentFlags);
+      // 바깥 겹(프로세스 수준 쓰기 금지)이 실제로 걸렸는가 — 표지가 없는 Node 면 조용히 빠지므로 상태 · 로그에 밝힌다(점검 S-I2). 안쪽 겹(쓰기 진입점 거절)은 늘 있다.
+      w.permission = argv.some((a) => a === '--permission' || a === '--experimental-permission');
+      if (!w.permission && !permWarned) { permWarned = true; deps.log.warn?.('[collect-worker] 이 Node 에는 권한 모델 표지가 없어 작업자의 프로세스 수준 쓰기 금지가 걸리지 않습니다 — 쓰기 진입점의 거절만 동작합니다'); }
       child = deps.fork(deps.childPath, [], {
-        env: childEnv(deps.env, { name: w.name, testTasks: deps.testTasks }), execArgv: childExecArgv(deps.execArgv),
-        serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true,
+        env: childEnv(deps.env, { name: w.name, testTasks: deps.testTasks }), execArgv: argv,
+        serialization: 'advanced', stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true,
       });
     } catch (e) {
       onEnd(w, null, null, null, String(e?.message || e).slice(0, 200));
@@ -130,7 +163,9 @@ export function createSupervisor(over = {}) {
     // 끝남은 한 번만 처리한다 — 실행 자체가 실패하면(ENOENT · EAGAIN) 'exit' 없이 'error' · 'close' 만 온다.
     let ended = false;
     const end = (code, signal, error) => { if (ended) return; ended = true; onEnd(w, child, code, signal, error); };
-    child.once('error', (e) => { if (child.pid == null) end(null, null, String(e?.message || e).slice(0, 200)); });
+    // 'error' 는 **계속** 듣는다(once 가 아니다 — 점검 C1): 실행 실패 말고도 통로 오류가 이 이벤트로 온다. 듣는 곳이 없으면 포탈이 죽는다.
+    child.on('error', (e) => { if (child.pid == null) end(null, null, String(e?.message || e).slice(0, 200)); });
+    pipeLog(w, child.stdout, 'stdout'); pipeLog(w, child.stderr, 'stderr');
     child.once('exit', (code, signal) => end(code, signal));
     child.once('close', (code, signal) => end(code, signal));
     child.on('message', (m) => onMessage(w, child, m));
@@ -142,6 +177,40 @@ export function createSupervisor(over = {}) {
   }
 
   function kill(child, sig) { try { child.kill(sig); } catch { /* 이미 끝남 */ } }
+
+  /**
+   * 작업자의 콘솔 줄을 받는다 — 포탈의 표준 출력에 **그대로** 흘리고(journal 은 예전과 같다) 줄마다 포탈의 로그 버퍼에 넣는다(P-M2).
+   * 줄은 고치지 않는다(로그 분석 · 엣지 로그의 무늬가 포탈이 직접 수집할 때와 같은 줄을 본다). 수준: stdout → info · stderr → warn, 줄에 '실패 · 오류 · error' 가 있으면 error
+   * (작업자의 console.warn 과 console.error 는 같은 stderr 로 온다 — 포탈이 직접 찍을 때의 수준과 완전히 같지는 않다). 줄 길이 · 창마다 줄 수에 상한.
+   */
+  function pipeLog(w, stream, which) {
+    if (!stream || typeof stream.on !== 'function') return;
+    try { stream.setEncoding?.('utf8'); } catch { /* */ }
+    let buf = '';
+    const emit = (line) => {
+      if (!line) return;
+      // 우리가 일부러 준 표지(--allow-worker — SOAP 해석 스레드)에 Node 가 작업자를 띄울 때마다 찍는 경고 두 줄은 포탈 로그에 싣지 않는다(표준 출력에는 그대로 흐른다):
+      //   운영자가 할 일이 없는 줄이 작업자가 뜰 때마다 경고로 쌓이고 로그 분석의 경고 수를 올린다.
+      if (NODE_FLAG_NOISE.test(line)) return;
+      const now = deps.now();
+      if (now - w.logAt >= deps.logWindowMs || now < w.logAt) { w.logAt = now; w.logN = 0; }
+      w.logN += 1;
+      if (w.logN > deps.logMaxLines) { w.logDropped += 1; return; }
+      const text = line.length > LOG_LINE_MAX ? `${line.slice(0, LOG_LINE_MAX)}…` : line;
+      const level = which === 'stdout' ? 'info' : /실패|오류|error|fatal|exception/i.test(text.slice(0, 400)) ? 'error' : 'warn';
+      try { deps.onLog(level, text, w.name); } catch { /* 로그가 수집을 막지 않는다 */ }
+    };
+    stream.on('data', (chunk) => {
+      const text = String(chunk);
+      deps.echo(which, text);
+      buf += text;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { emit(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1); }
+      if (buf.length > LOG_LINE_MAX * 2) { emit(buf); buf = ''; }   // 줄바꿈 없이 길게 오는 출력 — 붙잡지 않는다
+    });
+    stream.on('end', () => { if (buf) { emit(buf); buf = ''; } });
+    stream.on('error', () => { /* 끝나는 중 */ });
+  }
 
   function onMessage(w, child, m) {
     if (w.child !== child || !isChildMessage(m)) return;
@@ -167,7 +236,17 @@ export function createSupervisor(over = {}) {
     if (!p) return;   // 늦게 온 답(이미 시한 · 중단으로 버린 일) — 버린다
     w.inflight.delete(m.id);
     p.cleanup();
-    if (m.ok) p.resolve(m.value); else p.reject(reviveError(m.error));
+    if (!m.ok) { p.reject(reviveError(m.error)); return; }
+    // 결과는 바이트로 온다 — 풀기 전에 크기를 본다(S-L1). 상한을 넘겼거나 풀 수 없으면 그 일은 오류이고, 그런 것을 보낸 작업자는 끝낸다(다시 뜬다 — 작업자도 보내기 전에
+    //   같은 상한을 보므로 여기 걸리는 것은 고장이다).
+    let value;
+    try { value = unpackResult(m.bin, { max: deps.resultMaxBytes }); } catch (e) {
+      p.reject(e);
+      deps.log.warn?.(`[collect-worker] ${w.name} 의 결과를 받지 못해 끝내고 다시 띄웁니다: ${String(e?.message || e).slice(0, 200)}`);
+      kill(child, 'SIGKILL');
+      return;
+    }
+    p.resolve(value);
   }
 
   /**
@@ -177,14 +256,25 @@ export function createSupervisor(over = {}) {
    */
   function onTalk(w, child, m) {
     const now = deps.now();
-    if (now - w.talkAt >= deps.talkWindowMs || now < w.talkAt) { w.talkAt = now; w.talkN = 0; w.talkWarned = false; }
+    if (now - w.talkAt >= deps.talkWindowMs || now < w.talkAt) {
+      w.talkOverRun = w.talkWarned ? w.talkOverRun + 1 : 0;   // 방금 끝난 창이 상한을 넘겼는가 — 연달아 넘기는 창을 센다
+      w.talkAt = now; w.talkN = 0; w.talkWarned = false;
+    }
     w.talkN += 1;
     const over = w.talkN > deps.talkMax;
     if (over) {
       w.talkDropped += 1;
-      if (!w.talkWarned) { w.talkWarned = true; deps.log.warn?.(`[collect-worker] ${w.name} 의 물음 · 알림이 ${Math.round(deps.talkWindowMs / 1000)}초에 ${deps.talkMax}건을 넘어 버립니다(물음은 거절로 답합니다)`); }
+      if (!w.talkWarned) {
+        w.talkWarned = true;
+        if (w.talkOverRun + 1 >= deps.talkKillWindows) {
+          deps.log.warn?.(`[collect-worker] ${w.name} 의 물음 · 알림이 ${deps.talkKillWindows}번 연달아 상한(${Math.round(deps.talkWindowMs / 1000)}초에 ${deps.talkMax}건)을 넘어 끝내고 다시 띄웁니다`);
+          kill(child, 'SIGKILL');
+          return;
+        }
+        deps.log.warn?.(`[collect-worker] ${w.name} 의 물음 · 알림이 ${Math.round(deps.talkWindowMs / 1000)}초에 ${deps.talkMax}건을 넘어 버립니다(물음은 거절로 답합니다)`);
+      }
     }
-    const answer = (msg) => { if (w.child !== child) return; try { child.send({ t: 'answer', id: m.id, ...msg }); } catch { /* 끝나는 중 */ } };
+    const answer = (msg) => { if (w.child !== child) return; sendTo(child, { t: 'answer', id: m.id, ...msg }); };
     const ctx = { worker: w.name };
     if (m.t === 'ask') {
       w.asks += 1;
@@ -217,7 +307,7 @@ export function createSupervisor(over = {}) {
         }
       }
       w.pingAnswered = false; w.pingId = ++seq;
-      try { child.send({ t: 'ping', id: w.pingId }); } catch { /* 끝나는 중 — exit 가 처리한다 */ }
+      sendTo(child, { t: 'ping', id: w.pingId });   // 실패 = 끝나는 중 — exit 가 처리한다
     }, deps.pingMs));
   }
 
@@ -229,7 +319,18 @@ export function createSupervisor(over = {}) {
     w.child = null; w.pid = null;
     w.lastExit = { at: now, code: code ?? null, signal: signal ?? null, ...(error ? { error } : {}), ranMs };
     failInflight(w, () => new WorkerGoneError(`수집 작업자 ${w.name} 이(가) 일을 끝내기 전에 끝났습니다${signal ? `(${signal})` : code != null ? `(종료 코드 ${code})` : ''}`, w.name));
-    if (shuttingDown || !w.want) { w.state = 'stopped'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 꺼져 있습니다`, w.name, 'stopped')); return; }
+    const asked = !!child && w.stopping === child;   // 내가 끈 것(stop) — 죽음으로 세지 않는다
+    if (asked) w.stopping = null;
+    if (shuttingDown || !w.want) {
+      // 멈춘(halted) 작업자를 껐다가 다시 켜도 멈춤은 풀리지 않는다(아래 ensure — 사람의 '다시 시도' 만 푼다). 여기서는 상태만 '꺼짐'.
+      w.state = 'stopped'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 꺼져 있습니다`, w.name, 'stopped')); return;
+    }
+    if (asked) {
+      // 끄는 도중에 다시 켜졌다(대상 수가 줄었다 늘어난 경우) — 이 끝남은 요청한 것이다. 죽음으로 세지 않고 곧바로 다시 띄운다(점검 C8).
+      if (w.haltedAt) { w.state = 'halted'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 멈춰 있습니다 — ${w.haltReason}`, w.name, 'halted')); return; }
+      w.state = 'backoff'; spawn(w);
+      return;
+    }
     w.restarts += 1;
     // 오래 돌다 끝난 것은 '계속 죽음' 으로 세지 않는다(처음부터).
     if (ranMs >= deps.stableMs) { w.exits = []; w.backoff = 0; }
@@ -249,6 +350,8 @@ export function createSupervisor(over = {}) {
 
   /** 작업자가 일을 받을 때까지 기다린다(띄우는 중 · 다시 띄우기 대기일 때만 — 멈춤 · 꺼짐은 바로 거절). */
   function whenReady(w, waitMs) {
+    // 끄는 중(끝난 것을 아직 못 봤다)은 '꺼짐' 이 아니다 — 그 작업자가 앞 주기의 일을 아직 하고 있을 수 있다. '꺼짐' 으로 답하면 부른 쪽이 직접 수집을 시작해 겹친다(점검 C8).
+    if (w.child && (w.stopping === w.child || !w.want)) return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name} 을 끄는 중입니다`, w.name, 'not-ready'));
     if (w.state === 'ready') return Promise.resolve();
     if (w.state === 'halted') return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 멈춰 있습니다 — ${w.haltReason}`, w.name, 'halted'));
     if (w.state === 'stopped' || !w.want) return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 꺼져 있습니다`, w.name, 'stopped'));
@@ -270,8 +373,9 @@ export function createSupervisor(over = {}) {
       if (!w) { w = mk(name); workers.set(name, w); }
       if (w.want && (w.child || w.timer || w.state === 'halted')) return;
       w.want = true;
-      if (w.state === 'halted') return;
-      spawn(w);
+      // 멈춤은 껐다 켜도 남는다(haltedAt — 점검 C8: stop 이 상태를 '꺼짐' 으로 바꿔 다음 ensure 가 '다시 시도' 없이 띄웠다). 사람의 resume 만 푼다.
+      if (w.state === 'halted' || w.haltedAt) { if (!w.child) w.state = 'halted'; return; }
+      spawn(w);   // 끄는 중이면(w.child 가 남아 있다) 띄우지 않는다 — 그 끝남을 본 onEnd 가 곧바로 띄운다
     },
     /** 멈춘(halted) 작업자를 사람이 다시 시도한다 — 죽은 기록을 비우고 띄운다. */
     resume(name) {
@@ -288,10 +392,11 @@ export function createSupervisor(over = {}) {
       w.want = false; clearT(w, 'timer');
       const child = w.child;
       if (!child) { w.state = 'stopped'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 꺼져 있습니다`, w.name, 'stopped')); return Promise.resolve(true); }
+      w.stopping = child;
       return new Promise((resolve) => {
         const t = unref(deps.setTimeout(() => kill(child, 'SIGKILL'), deps.stopKillMs));
         child.once('close', () => { deps.clearTimeout(t); resolve(true); });
-        try { child.send({ t: 'shutdown' }); } catch { /* 통로가 이미 닫힘 */ }
+        sendTo(child, { t: 'shutdown' });   // 실패 = 통로가 이미 닫힘
         kill(child, 'SIGTERM');
       });
     },
@@ -304,6 +409,8 @@ export function createSupervisor(over = {}) {
       if (!w) throw new WorkerUnavailableError(`수집 작업자 ${name} 이(가) 없습니다`, name, 'missing');
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('중단됨'), { name: 'AbortError' });
       await whenReady(w, readyWaitMs);
+      // 준비를 기다리는 동안 온 중단을 놓치지 않는다(점검 C7 — 시한을 이미 넘긴 일을 그제야 보내면 작업자가 헛수집한다).
+      if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('중단됨'), { name: 'AbortError' });
       const child = w.child;
       if (!child || w.state !== 'ready') throw new WorkerUnavailableError(`수집 작업자 ${name} 이(가) 준비되지 않았습니다`, name);
       const id = ++seq;
@@ -313,17 +420,19 @@ export function createSupervisor(over = {}) {
         const drop = (err) => {
           if (!w.inflight.has(id)) return;
           w.inflight.delete(id); cleanup();
-          try { child.send({ t: 'cancel', id }); } catch { /* 끝나는 중 */ }
+          sendTo(child, { t: 'cancel', id });   // 실패 = 끝나는 중
           reject(err);
         };
         w.inflight.set(id, { resolve, reject, cleanup, task, at: deps.now() });
         if (signal) { onAbort = () => drop(signal.reason instanceof Error ? signal.reason : Object.assign(new Error('중단됨'), { name: 'AbortError' })); signal.addEventListener('abort', onAbort, { once: true }); }
         if (timeoutMs > 0) timer = unref(deps.setTimeout(() => drop(Object.assign(new Error(`수집 작업자 ${name} 의 일(${task})이 ${Math.round(timeoutMs / 1000)}초 안에 끝나지 않았습니다`), { name: 'TimeoutError', code: 'WORKER_TASK_TIMEOUT' })), timeoutMs));
-        try { child.send({ t: 'run', id, task, args }); } catch (e) {
-          // 통로가 닫혔거나(끝나는 중) 인자를 직렬화하지 못했다 — 앞은 exit 가 곧 온다, 뒤는 부른 쪽 결함이다. 어느 쪽이든 이 일은 실패.
+        // 보내지 못했다: 인자를 직렬화하지 못했거나(동기로 던진다 — 부른 쪽 결함) 통로가 닫혔다(콜백으로 온다 — 작업자가 방금 죽었다 · exit 가 곧 온다). 어느 쪽이든 이 일은 실패.
+        sendTo(child, { t: 'run', id, task, args }, (e) => {
+          if (!w.inflight.has(id)) return;
           w.inflight.delete(id); cleanup();
-          reject(e?.code === 'ERR_IPC_CHANNEL_CLOSED' ? new WorkerGoneError(`수집 작업자 ${name} 의 통로가 닫혔습니다`, name) : e);
-        }
+          const closed = e?.code === 'ERR_IPC_CHANNEL_CLOSED' || e?.code === 'EPIPE' || e?.code === 'ERR_IPC_DISCONNECTED' || child.connected === false;
+          reject(closed ? new WorkerGoneError(`수집 작업자 ${name} 의 통로가 닫혔습니다`, name) : e);
+        });
       });
     },
     /** 화면 · 상태용(비밀 없음). */
@@ -334,15 +443,19 @@ export function createSupervisor(over = {}) {
         lastExit: w.lastExit ? { ...w.lastExit } : null, haltedAt: w.haltedAt, haltReason: w.haltReason || null, inflight: w.inflight.size,
         cpuPct: w.cpuPct, rss: w.stats?.rss ?? null, heapUsed: w.stats?.heapUsed ?? null, elu: w.stats?.elu ?? null,
         lastPongAt: w.lastPongAt, pongAgeMs: w.lastPongAt ? now - w.lastPongAt : null, tasks: [...w.tasks],
-        asks: w.asks, notes: w.notes, talkDropped: w.talkDropped,
+        asks: w.asks, notes: w.notes, talkDropped: w.talkDropped, logDropped: w.logDropped,
+        // 프로세스 수준 쓰기 금지(Node 권한 모델)가 걸렸는가 — false 면 안쪽 겹(쓰기 진입점 거절)만 동작한다. 아직 띄운 적이 없으면 null.
+        permission: w.permission,
       }));
     },
     get(name) { return this.status().find((x) => x.name === name) || null; },
     /** 포탈이 끝날 때 — 다시 띄우지 않고 모두 끝낸다. */
     async shutdown() {
       shuttingDown = true;
-      await Promise.all([...workers.keys()].map((n) => this.stop(n)));
-      return true;
+      // 끝난 것을 확인하되 **붙잡히지 않는다**(점검 S-I4): SIGKILL 뒤에도 close 가 오지 않는 경우(좀비 · 닫히지 않는 출력)에 포탈 종료가 매달리지 않게 상한을 둔다.
+      const cap = new Promise((r) => { unref(deps.setTimeout(() => r(false), deps.stopKillMs + 1_500)); });
+      const done = Promise.all([...workers.keys()].map((n) => this.stop(n))).then(() => true);
+      return Promise.race([done, cap]);
     },
     _protocol: PROTOCOL_V,
   };

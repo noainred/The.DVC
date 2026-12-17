@@ -523,6 +523,12 @@ export function deviceTlsConnect({ subsystem, envKey = '', envRaw, mode, tls: tl
           try { socket.destroy(v.error); } catch { /* 이미 닫힘 */ }
           return callback(v.error);
         }
+        // 판정을 기다리는 동안(수집 작업자는 포탈에 묻는다 — 최대 10초) 장비가 소켓을 닫았으면 통과 답이 와도 넘기지 않는다(점검 C5: 닫힌 소켓이 넘어가
+        //   요청이 건별 시한까지 붙잡혔다). 연결 오류로 돌려주면 부른 쪽이 여느 연결 실패처럼 다룬다.
+        if (socket.destroyed) {
+          sessions.delete(key);
+          return callback(Object.assign(new Error(`${hostname}:${port} 연결이 인증서 판정 중에 닫혔습니다`), { code: 'ECONNRESET' }));
+        }
         verdict = v;
         if (lastSession) remember(key, lastSession, v, bundle.key);
         return callback(null, socket);

@@ -23,7 +23,7 @@ import { getInventory, pruneInventory } from './central/inventory.js';
 import { isStopped } from './security/emergencyStop.js';
 import { effectiveRequestTimeoutMs } from './vcenter/soapParse.js'; // v2.598 T2598-03 — 옛 저장값의 시한 상한
 import { poolSettled } from './util/pool.js'; // v2.575 IMP-08 — 동시성 풀 단일 소스
-import { collectVcenter, syncVcenterWorkers } from './collectWorker/vcenterDispatch.js'; // 수집 작업자(설계 multi-process 1단계) — 꺼져 있으면 예전 함수를 그대로 부른다
+import { collectVcenter, syncVcenterWorkers, stopVcenterWorkers, isWorkerFaultWithinGrace } from './collectWorker/vcenterDispatch.js'; // 수집 작업자(설계 multi-process 1단계) — 꺼져 있으면 예전 함수를 그대로 부른다
 
 /**
  * 사이트 위임 vCenter가 이 시간 이상 push가 없으면 'stale'로 표시(데이터는 계속 서빙).
@@ -337,6 +337,8 @@ class Store {
       if (isStopped()) return;
       const dataSource = getDataSource();
       if (dataSource === 'mock') {
+        // 목 데이터 모드에서는 vCenter 를 수집하지 않는다 — 떠 있던 수집 작업자를 내린다(점검 S-I6: 이 분기가 작업자 맞추기보다 앞이라 운영 중에 목으로 바꾸면 작업자가 남았다).
+        await stopVcenterWorkers('목 데이터 모드 — vCenter 를 수집하지 않습니다').catch(() => {});
         // v3.80(2026-12-04 프로파일 — 데모 갱신이 다른 동기 작업과 이어져 201ms 멈춤): 합성(generateSnapshot — VM 5,991대 87~160ms 실측) ·
         //   전력 덧씌우기 · 롤업은 각각 동기 덩어리다 — 사이에 루프 한 바퀴를 넘긴다(데모 전용 경로 · 결과는 같다).
         // v3.80: 합성 자체도 vCenter 사이에서 양보한다(generateSnapshotAsync — 같은 코어 · 단독 실측 100~190ms).
@@ -412,6 +414,11 @@ class Store {
           carryVmGpu(r.value, prevC?.ok ? prevC.data : prevC?.lastGood);
           this.vcCache.set(vc.id, { ok: true, data: r.value, at: Date.now() });
           vcAuthGuard.clearAuthStop(vc.id); // 다시 로그인됐다 — 정지 기록 해제(수동 실행으로 확인한 경우 포함)
+        } else if (isWorkerFaultWithinGrace(r.reason)) {
+          // 수집 작업자 장애(다시 뜨는 중 · 일 도중 끝남)로 이 주기를 수집하지 못했다 — **vCenter 의 장애가 아니다**(점검 P-D1). '연결 실패' 로 적으면 연결 불가 집계와
+          //   'vCenter 수집 실패(위험)' 알림에 들어가 틀린 말이 된다. 캐시를 건드리지 않는다(직전 값이 그대로 — 몇 주기 오래된 값). 유예(collectWorker WORKER_FAULT_GRACE_MS)를
+          //   넘기면 이 분기로 오지 않고 아래 실패 처리로 간다(오래됨 · 알림 — 값이 낡았다는 것을 끝없이 숨기지 않는다).
+          console.warn(`[collect] ${vc.id} (${vc.name}) 수집 작업자 장애로 이번 주기를 수집하지 못했습니다(직전 값을 유지합니다 — vCenter 연결 실패가 아닙니다): ${String(r.reason?.message || r.reason).slice(0, 200)}`);
         } else {
           const d = describeError(r.reason);
           console.error(`[collect] ${vc.id} (${vc.name}) 연결 실패: ${d.message}${d.hint ? ` — ${d.hint}` : ''}`);

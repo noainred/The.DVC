@@ -183,21 +183,53 @@ test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 �
   const r3 = await s3.run('c', 'test.tlsFetch', { url });
   assert.equal(r3.ok, false, 'via 가 없는 답은 통과가 아니다');
   assert.equal(f.st.rest + f.st.soap, 0, '세 경우 모두 요청이 나가지 않았다');
-  // ④ 실제 등록부 — 승인된 지문이면 통과 · 예외 모드는 묻지 않고 지나가되 횟수가 포탈에 쌓인다
+  // ④ 실제 등록부 — 그 작업자가 **맡은 접속처 · 하위 시스템** 의 물음만 판정한다(점검 S-M3). 승인된 지문이면 통과 · 예외 모드는 묻지 않고 지나가되 횟수가 포탈에 쌓인다
+  const notes = await import('../src/collectWorker/notes.js');
+  notes._setWorkerNotesDepsForTest({ scope: (name) => (name === 'd' ? [{ host: '127.0.0.1', port: f.port }] : []) });
   const s4 = createSupervisor({ testTasks: true, log: quiet }); sups.push(s4);
   s4.ensure('d');
-  const r4 = await s4.run('d', 'test.tlsFetch', { url, subsystem: 'storage' });
+  const sub = 'vcenter';
+  const r4 = await s4.run('d', 'test.tlsFetch', { url, subsystem: sub });
   assert.deepEqual({ ok: r4.ok, reason: r4.reason }, { ok: false, reason: 'unknown' });
   PT.approvePeer('tls', '127.0.0.1', f.port, fpOf(A), { by: 'tester' });
-  assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: 'storage' }), { ok: true, status: 200 });
+  assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: sub }), { ok: true, status: 200 });
+  // 범위 밖의 물음은 판정하지 않는다(거절 = 작업자는 끊는다) — 포탈의 장비 신뢰 목록 · 하위 시스템 등록부에 아무것도 생기지 않는다
+  const g = await fake({ tag: 'other', tls: B });
+  const peersBefore = PT.listPeers({ kind: 'tls' }).length; const subsBefore = T.tlsTrustStatus().subsystems.length;
+  const rOther = await s4.run('d', 'test.tlsFetch', { url: `${g.host}/any`, subsystem: sub });
+  assert.deepEqual({ ok: rOther.ok, reason: rOther.reason }, { ok: false, reason: 'verdict-unavailable' }, '맡지 않은 접속처(다른 포트)');
+  const rSub = await s4.run('d', 'test.tlsFetch', { url, subsystem: 'storage' });
+  assert.deepEqual({ ok: rSub.ok, reason: rSub.reason }, { ok: false, reason: 'verdict-unavailable' }, '이 작업자가 쓰지 않는 하위 시스템(승인된 접속처여도)');
+  assert.equal(g.st.rest + g.st.soap, 0, '범위 밖 접속처에는 요청이 나가지 않았다');
+  assert.equal(peer(g.port), null, '범위 밖 접속처는 장비 신뢰 목록에 생기지 않는다(선점 · 밀어내기 방지)');
+  assert.equal(PT.listPeers({ kind: 'tls' }).length, peersBefore);
+  const facts = { resumed: false, fingerprint: fpOf(A), chainError: 'DEPTH_ZERO_SELF_SIGNED_CERT' };
+  const ask = (payload, worker = 'd') => { try { return notes.answerWorkerAsk('tls-judge', payload, { worker }); } catch (e) { return { threw: e.code }; } };
+  for (const [why, payload, worker] of [
+    ['다른 작업자의 접속처', { subsystem: sub, mode: 'verify', host: '127.0.0.1', port: f.port, facts }, 'other'],
+    ['작업자 이름 없음', { subsystem: sub, mode: 'verify', host: '127.0.0.1', port: f.port, facts }, undefined],
+    ['줄바꿈이 든 주소', { subsystem: sub, mode: 'verify', host: '127.0.0.1\n[감사] 위조', port: f.port, facts }, 'd'],
+    ['모르는 하위 시스템 이름(등록부를 불리지 못한다)', { subsystem: 'zz-new-sub', mode: 'verify', host: '127.0.0.1', port: f.port, facts }, 'd'],
+    ['포트가 수가 아님', { subsystem: sub, mode: 'verify', host: '127.0.0.1', port: `${f.port}`, facts }, 'd'],
+    ['본문이 배열', [1], 'd'],
+  ]) assert.deepEqual(ask(payload, worker === undefined ? '' : worker), { threw: 'BAD_WORKER_ASK' }, why);
+  assert.equal(T.tlsTrustStatus().subsystems.length, subsBefore, '하위 시스템 등록부가 늘지 않았다');
+  assert.ok(notes.workerNoteKinds().scopeRejected >= 7, '범위 밖 물음을 센다');
+  // 대소문자 · 앞뒤 공백이 다른 주소는 같은 접속처다(정규화해 판정에 넘긴다)
   // 포탈은 작업자가 보낸 지문을 다시 정규화한다(표기가 달라도 같은 지문 — 답에는 정규형이 실린다)
-  const { answerWorkerAsk } = await import('../src/collectWorker/notes.js');
   const loose = fpOf(A).toLowerCase();
   assert.notEqual(loose, fpOf(A));
-  const ans = answerWorkerAsk('tls-judge', { subsystem: 'storage', mode: 'verify', host: '127.0.0.1', port: f.port, facts: { resumed: false, fingerprint: loose, meta: { subject: 'x'.repeat(500), evil: 'y' }, chainError: 'DEPTH_ZERO_SELF_SIGNED_CERT' } });
+  const ans = notes.answerWorkerAsk('tls-judge', { subsystem: sub, mode: 'verify', host: ' 127.0.0.1 ', port: f.port, facts: { resumed: false, fingerprint: loose, meta: { subject: 'x'.repeat(500), evil: 'y' }, chainError: 'DEPTH_ZERO_SELF_SIGNED_CERT' } }, { worker: 'd' });
   assert.deepEqual({ ok: ans.ok, via: ans.via, fp: ans.fingerprint, subj: ans.meta.subject.length, keys: Object.keys(ans.meta) }, { ok: true, via: 'pin', fp: fpOf(A), subj: 200, keys: ['subject'] });
-  const cnt = () => T.tlsTrustStatus().subsystems.find((s) => s.subsystem === 'cwtest')?.counts?.insecure || 0;
+  // 예외 모드의 횟수: 작업자가 쓰는 하위 시스템의 것만 쌓인다(모르는 이름으로 등록부를 불리지 못한다)
+  const cnt = (name) => T.tlsTrustStatus().subsystems.find((x) => x.subsystem === name)?.counts?.insecure || 0;
+  const c0 = cnt(sub);
+  const asks0 = s4.get('d').asks;
+  assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: sub, mode: 'insecure' }), { ok: true, status: 200 });
+  await until(() => cnt(sub) === c0 + 1);
+  assert.equal(s4.get('d').asks, asks0, '예외 모드는 묻지 않는다(판정이 없다)');
   assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: 'cwtest', mode: 'insecure' }), { ok: true, status: 200 });
-  await until(() => cnt() === 1);
-  assert.equal(s4.get('d').asks, 2, '예외 모드는 묻지 않는다(판정이 없다)');
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(T.tlsTrustStatus().subsystems.some((x) => x.subsystem === 'cwtest'), false, '모르는 하위 시스템의 횟수 알림은 버린다');
+  notes._setWorkerNotesDepsForTest(null);
 });
