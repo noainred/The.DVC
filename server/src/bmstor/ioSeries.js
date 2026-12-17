@@ -110,6 +110,23 @@ export function sumSeries(list, n) {
   return { avg, peak, measured: measured.length, total: (list || []).length, partial };
 }
 
+/**
+ * SAN 전체(san:all) 피크 합 — 칸마다(순수 · 2026-12-17 전용 시험 sanAllPeak1217 — 예전에는 라우트 안 반복문이라 시험이 닿지 않았다).
+ *   평균 합(total — sumArrayTraffic · 이월 값 포함)이 있는 칸에서만, 어레이 피크를 더하고 **평균 합 아래로 내려가지 않게** 한다(v2.971 반증 F8 — 피크가 있는 어레이만 더한 부분 합이
+ *   평균 합보다 작아지던 것). 평균 합이 null 인 칸은 null(못 읽음 — 0 이 아니다).
+ * @param {{series:Array<{key:string, peak?:Array<number|null>}>, buckets:Array}} agg  @param {Array<number|null>} total  @param {(s)=>boolean} isArray
+ */
+export function sanAllPeakRaw(agg, total, isArray) {
+  const n = Array.isArray(agg?.buckets) ? agg.buckets.length : 0;
+  const out = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    if (total?.[i] == null) continue;
+    let p = 0;
+    for (const s of agg.series || []) if (isArray(s) && s.peak?.[i] != null) p += s.peak[i];
+    out[i] = Math.max(p, total[i]);
+  }
+  return out;
+}
 /** 계열 요약 — avgTotal(평균의 평균) · peakTotal(피크의 최댓값) · maxAvg · points(값 있는 칸). 값이 없으면 null. */
 export function summarize(series) {
   const av = (series?.avg || []).filter((v) => v != null);

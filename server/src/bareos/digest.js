@@ -44,7 +44,7 @@ const isEdge = () => isEdgeNode();   // v2.874 B4-11 판정은 service.js 하나
 export const FIRST_POLL_WAIT_MS = 15 * 60_000;
 const _bootAt = Date.now();
 
-let _cfg = null; const _loadErr = makeLoadError();
+let _cfg = null; const _loadErr = makeLoadError({ label: 'Bareos 일일 요약 메일 설정', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 let _state = null; let _busy = false; let _timer = null; let _poller = null;
 
 export function normDigest(body = {}) {

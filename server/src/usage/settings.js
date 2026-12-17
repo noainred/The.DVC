@@ -102,7 +102,7 @@ export function normalizeUsageSettings(raw, { strict = true, fromFile = false } 
 }
 
 let cache = null;
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: '기능 사용 추적 설정', file: fileOf });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 
 /** 설정 읽기(캐시). 손상이면 보존하고 **꺼짐**으로 돌려준다(`loadError` 가 선다). */
 export function loadUsageSettings() {

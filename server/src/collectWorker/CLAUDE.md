@@ -32,7 +32,7 @@
   - 등록부는 정제한다(아는 kind 만 — `Object.hasOwn` · 아는 칸 · 글자 상한 · 지문 재정규화) · 물음 · 알림은 작업자마다 10초에 1,000건 상한(넘으면 버리고 센다 — 물음은 거절로 답한다).
 - 오류의 cause 사슬은 5겹까지 통로를 탄다(`CAUSE_DEPTH`) — 받는 쪽 판정(`describeError` · `tlsPeerErrorOf`)이 사슬 안의 코드를 읽는다(fetch failed → … → TlsPeerError).
 - 포탈 종료(`index.js gracefulExit`)는 `supervisor.shutdown()` 으로 작업자가 끝난 것을 확인하고 나간다.
-- **v3.96.0 에서 열었다**. 비상용 끄기 `COLLECT_WORKERS_DISABLE=1`(켜기 409 `cannot-locked` · 띄우지 않음).
+- **v3.98.0 에서 열었다**. 비상용 끄기 `COLLECT_WORKERS_DISABLE=1`(켜기 409 `cannot-locked` · 띄우지 않음).
   **켜짐에는 판(`rev` — `settings.js ENABLE_REV`)이 있다**: 화면에서 켤 때만 적히고, 판이 낮은 켜짐(잠긴 판에서 손으로 적은 것)은 꺼진 것으로 읽는다 — 판을 올리는 순간 저절로 뜨지 않게.
 - **1단계 점검에서 고친 것 — 되돌리지 말 것**(회귀 `collectWorkerStage1Fix` · `collectWorkerTls` · `collectWorkerRoute` · 웹 `collectWorkerText` · `CollectWorkers.test`):
   - 통로: 보내기는 **`sendTo`(콜백) 하나**('error' 는 `on` 으로 계속 듣는다 — 듣는 곳이 없으면 포탈이 죽는다) ·

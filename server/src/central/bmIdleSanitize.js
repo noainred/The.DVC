@@ -1,17 +1,17 @@
 /**
  * central/bmIdleSanitize.js — 리눅스 성능 8b단계 **저활용 결과(봉투 idle)** 중앙 정제(순수).
  *
- * 규약(edge.md ‘엣지가 보낸 것은 정제한다’): 아는 필드만 · 객체만 · 상한(행 20,000 · 이력 62일) · 문자열 수치는 수로(numOrNull — 못 읽으면 null, 0 으로 두지 않는다) ·
+ * 규약(edge.md ‘엣지가 보낸 것은 정제한다’): 아는 필드만 · 객체만 · 상한(행 20,000 · 이력 62일) · 문자열 수치는 수로(decNumOrNull — 십진 표기만 · 못 읽으면 null, 0 으로 두지 않는다) ·
  *   상태 · 제외 사유 · 뺀 지표는 열거 밖이면 버린다(상태가 이상한 행은 통째로) · 점수는 0~100 정수 · 등급은 0 · 0.5 · 1 · null ·
  *   서버 키는 **같은 봉투의 대상 목록 안**만(남의 서버 행을 끼워 넣지 못한다) · 이름 · 법인은 행이 아니라 대상 목록에서 붙인다(라우트) · 엣지 시각은 수신 시각으로 자른다.
  */
-import { numOrNull } from '../util/numOrNull.js';
+import { decNumOrNull } from '../util/decNumOrNull.js'; // 2026-12-17(11-20 의심): 엣지 봉투 수치는 십진 표기만('0x10' → null)
 import { capStr } from '../util/capStr.js';
 import { clampEdgeTs } from '../util/clampEdgeTs.js';
 import { IDLE_STATUS, IDLE_EXCLUDE, IDLE_METRICS } from '../bmusage/idleConst.js';
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const N = numOrNull;
+const N = decNumOrNull;
 const STATUS = new Set(IDLE_STATUS);
 const EXCL = new Set(IDLE_EXCLUDE);
 const MET = new Set(IDLE_METRICS);

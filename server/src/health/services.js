@@ -35,7 +35,7 @@ import { isStopped } from '../security/emergencyStop.js';   // v3.74.1 반증 5�
  *     드러나며 `test/audit2613g.test.js` 가 spec ⊆ MODS 를 고정한다(조용히 빠지지 않는다).
  */
 import * as m_store from '../store.js';
-import * as m_collectWorkers from '../collectWorker/vcenterDispatch.js';   // v3.96.0 수집 작업자(collect.workers)
+import * as m_collectWorkers from '../collectWorker/vcenterDispatch.js';   // v3.98.0 수집 작업자(collect.workers)
 import * as m_storagePoller from '../storage/poller.js';
 import * as m_nodeLoadPoller from '../storage/nodeLoadPoller.js'; // v2.932 아이실론 노드 부하 표본
 import * as m_inspectRunner from '../storage/inspect/runner.js'; // v2.965 PowerScale 장비 점검 실행기
@@ -94,7 +94,7 @@ import { loadGovernorStatus } from '../util/loadGovernor.js';   // 2026-12-16 �
 import { scanJournalStatus } from '../util/scanJournal.js';   // v2.737: 재시작으로 중단된 스캔 기록·재개
 import { bigJsonStats } from '../util/bigJsonGate.js';
 import { listSettingsLoadErrors, recheckSettingsFiles } from '../util/settingsLoadError.js';
-import { listRegistryLoadErrors, registryStatusCount } from '../util/registryCore.js';   // 결정(76~105 남긴 것 · 2026-11-20) A1: 장비 등록부 파일 행(표시 전용)
+import { listRegistryLoadErrors, registryStatusCount, withDirListingMemo } from '../util/registryCore.js';   // 결정(76~105 남긴 것 · 2026-11-20) A1: 장비 등록부 파일 행(표시 전용)
 import { READ_RETRY_MS } from '../util/jsonFileRead.js';
 import { bulletinHealth } from '../bulletin/store.js'; // 2026-10-09 검토 I-05
 import { runtimeServiceRow } from '../util/runtimeCheck.js'; // 2026-10-09 검토 I-06
@@ -204,15 +204,16 @@ const finite = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v 
  */
 export function registryFilesRow(errs = [], total = 0, now = Date.now()) {
   const list = Array.isArray(errs) ? errs : [];
-  if (!list.length) return { status: 'ok', detail: `장비 등록부 파일 읽기 정상(${total}개 확인)`, at: now };
+  if (!list.length) return { status: 'ok', detail: `등록부 · 도구 설정 파일 읽기 정상(${total}개 확인)`, at: now };
   const names = list.slice(0, 6).map((e) => `${e.label}(${e.file}${e.reason ? ` · ${e.reason}` : ''})`).join(', ');   // 사유는 요약(관리자가 아니면 분류 문구만)
   const secs = Math.round(READ_RETRY_MS / 1000);
   const ats = list.map((e) => e.at).filter((v) => typeof v === 'number' && Number.isFinite(v));
   return {
     status: 'warn',
-    detail: `읽지 못한 장비 등록부 ${list.length}개(${names}${list.length > 6 ? ` 외 ${list.length - 6}개` : ''}) — 그 도구의 수집 · 엣지 배포가 멈추거나 저장이 거절됩니다. `
+    detail: `읽지 못한 등록부 · 도구 설정 파일 ${list.length}개(${names}${list.length > 6 ? ` 외 ${list.length - 6}개` : ''}) — 그 도구의 수집 · 알림 · 엣지 배포가 멈추거나 저장이 거절될 수 있습니다. `
       + `읽기 오류는 원본을 그대로 두고 그 등록부를 쓸 때 ${secs}초 간격으로 다시 읽습니다(파일 권한 · 소유자 · 디스크 확인 — 읽히면 재시작 없이 풀립니다). `
-      + '손상은 원본을 보존본(.corrupt.*)으로 옮겼습니다 — 보존본을 되돌리거나 그 등록 화면에서 장비를 다시 등록해 저장하세요(빈 등록부를 저장하면 보존본에만 남은 장비 · 자격증명은 따라오지 않습니다). 이 행은 표시 전용입니다.',
+      + '형식 · 값 오류는 파일은 읽혔지만 내용이 기대한 모양이 아닌 것입니다(대개 원본을 보존본으로 옮겼습니다). '
+      + '손상은 원본을 보존본(.corrupt.*)으로 옮겼습니다 — 보존본을 되돌리거나 그 도구 화면에서 다시 등록 · 저장하세요(빈 값을 저장하면 보존본에만 남은 장비 · 자격증명 · 설정은 따라오지 않습니다). 이 행은 표시 전용입니다.',
     at: ats.length ? Math.min(...ats) : now,
     files: list,
   };
@@ -535,20 +536,23 @@ export function getServiceCheck(opts = {}) {
 
   // v2.632(감사 AX1-2632-02): 엣지에 배포되는 중앙 설정 파일을 못 읽으면 설정 pull 이 503 으로 답한다(엣지는 직전 설정 유지).
   //   예전에는 그 사실이 화면·로그 어디에도 없어 '엣지가 조용히 멈췄다' 로만 보였다. 파일 이름과 사유를 싣는다(값은 싣지 않는다).
-  checks.push(wrap('settings-files', '중앙 설정 파일', () => {
-    // 결정(반증 G2 · G3 남긴 것): 조회 때 다시 판정하는 로더들의 재판정을 한 번(30초 간격 · 오류가 선 것만) — 보존본을 되돌린 줄이 그 모듈이 불릴 때까지 남지 않게.
-    recheckSettingsFiles();
-    const errs = listSettingsLoadErrors();
-    if (!errs.length) return { status: 'ok', detail: '엣지 배포 설정 파일 읽기 정상', at: Date.now() };
-    const names = errs.slice(0, 6).map((e) => (e.label ? `${e.label}(${e.file})` : e.file)).join(', ');
-    return { status: 'warn',
-      detail: `읽지 못한 설정 파일 ${errs.length}개(${names}${errs.length > 6 ? ` 외 ${errs.length - 6}개` : ''}) — 해당 설정 pull 은 503 으로 답하고 엣지는 직전 설정을 유지합니다. 손상 보존본을 복구하거나, 그 설정 화면에서 다시 저장하거나, 관리자가 이 행의 [기본값으로 확정] 으로 지금 기본값을 저장하세요(그 기본값이 전 엣지에 배포됩니다).`,
-      at: Math.min(...errs.map((e) => e.at || Date.now())), files: errs };
-  }));
+  // 결정 D1(2026-12-17): 아래 두 행(settings-files · registry-files)은 파일 없는 항목마다 설정 폴더의 손상 보존본을 찾는다 — 한 호출 안에서 폴더 목록을 한 번만 읽는다(withDirListingMemo).
+  withDirListingMemo(() => {
+    checks.push(wrap('settings-files', '중앙 설정 파일', () => {
+      // 결정(반증 G2 · G3 남긴 것): 조회 때 다시 판정하는 로더들의 재판정을 한 번(30초 간격 · 오류가 선 것만) — 보존본을 되돌린 줄이 그 모듈이 불릴 때까지 남지 않게.
+      recheckSettingsFiles();
+      const errs = listSettingsLoadErrors();
+      if (!errs.length) return { status: 'ok', detail: '엣지 배포 설정 파일 읽기 정상', at: Date.now() };
+      const names = errs.slice(0, 6).map((e) => (e.label ? `${e.label}(${e.file})` : e.file)).join(', ');
+      return { status: 'warn',
+        detail: `읽지 못한 설정 파일 ${errs.length}개(${names}${errs.length > 6 ? ` 외 ${errs.length - 6}개` : ''}) — 해당 설정 pull 은 503 으로 답하고 엣지는 직전 설정을 유지합니다. 손상 보존본을 복구하거나, 그 설정 화면에서 다시 저장하거나, 관리자가 이 행의 [기본값으로 확정] 으로 지금 기본값을 저장하세요(그 기본값이 전 엣지에 배포됩니다).`,
+        at: Math.min(...errs.map((e) => e.at || Date.now())), files: errs };
+    }));
 
-  // 결정(76~105 남긴 것 · 2026-11-20) A1(권장안): 장비 등록부(PDU · 스토리지 · SAN · CVP · iDRAC · vCenter · NSX · Veeam · Bareos 원장 · 수집 서버 · 엣지 개별 토큰 · 원격 접속 설정 등)의
-  //   읽기 오류 · 손상 · 보존본만 남음 — 예전에는 그 도구 화면의 배너뿐이었다. 'settings-files' 와 다른 행이다(표시 전용 — 위 registryFilesRow 머리말).
-  checks.push(wrap('registry-files', '장비 등록부 파일', () => registryFilesRow(listRegistryLoadErrors({ admin: !!opts.isAdmin }), registryStatusCount())));
+    // 결정(76~105 남긴 것 · 2026-11-20) A1(권장안): 장비 등록부(PDU · 스토리지 · SAN · CVP · iDRAC · vCenter · NSX · Veeam · Bareos 원장 · 수집 서버 · 엣지 개별 토큰 · 원격 접속 설정 등)의
+    //   읽기 오류 · 손상 · 보존본만 남음 — 예전에는 그 도구 화면의 배너뿐이었다. 'settings-files' 와 다른 행이다(표시 전용 — 위 registryFilesRow 머리말).
+    checks.push(wrap('registry-files', '등록부 · 설정 파일', () => registryFilesRow(listRegistryLoadErrors({ admin: !!opts.isAdmin }), registryStatusCount())));
+  });
 
   // 127회차(124회차 결정 D-A · 남긴 것): 인증 정지 기록 파일(<도구>-auth-stops.json)을 못 읽는 도구 — 예전에는 콘솔 한 줄뿐이었다(unreadable() 소비처 0곳).
   //   그동안은 자격 지문마다 한 대상으로 먼저 확인하며 수집한다(util/authGuard.js 머리말). 가드마다 한 줄이 아니라 한 행 — 파일 이름은 기본 이름만.

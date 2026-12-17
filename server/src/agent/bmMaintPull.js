@@ -41,6 +41,7 @@ export async function pullBmMaintNow({ fetchImpl = resilientFetch, now = Date.no
     const ST = await import('../bmusage/maint/store.js');
     const dep = ST.loadDeployed();
     const q = new URLSearchParams({ agent: config.agent.name, applied: dep && !dep.unreadable ? dep.sig || '' : '' });
+    const t0 = now();   // 2026-12-17: 시계 차 — 요청 전후 시각의 가운데를 중앙 serverNow 와 견준다(store.centralSkewMs)
     const res = await fetchImpl(`${config.agent.centralUrl}/api/central/bm-maint?${q}`, {
       method: 'GET', timeoutMs: 30_000, retries: 1,
       headers: { ...agentHeaders(config.agent.name), 'X-Central-Token': config.agent.centralToken, 'X-Agent-Version': currentVersion() },
@@ -59,8 +60,11 @@ export async function pullBmMaintNow({ fetchImpl = resilientFetch, now = Date.no
       if (_logOnce('nodist', last.reason)) console.log(`[bm-maint-pull] 배포 없음(${last.reason || '-'}) — 지난 배포본 유지(24시간 시한)`);
       return last;
     }
-    const r = ST.saveDeployed(body.windows, { sig: body.sig, now: now(), history: Array.isArray(body.history) ? body.history : undefined });
-    last = { at: now(), ok: true, windows: body.windows.length, kept: r.n, dropped: r.dropped, sig: body.sig, history: r.history, ...(r.historyDropped ? { historyDropped: r.historyDropped } : {}) };
+    const t1 = now();
+    const skewMs = ST.centralSkewMs(body.serverNow, t0, t1);
+    const r = ST.saveDeployed(body.windows, { sig: body.sig, now: t1, history: Array.isArray(body.history) ? body.history : undefined, skewMs });
+    last = { at: now(), ok: true, windows: body.windows.length, kept: r.n, dropped: r.dropped, sig: body.sig, history: r.history, ...(r.historyDropped ? { historyDropped: r.historyDropped } : {}), ...(r.skewMs ? { skewMs: r.skewMs } : {}) };
+    if (r.skewMs && _logOnce('skew', String(Math.round(r.skewMs / 60_000)))) console.warn(`[bm-maint-pull] 중앙과 시계 차 약 ${Math.round(r.skewMs / 1000)}초(중앙 − 이 엣지) — 정비 창의 중앙 사건 시각을 이 엣지 시계로 옮겼습니다(NTP 확인 권장)`);
     if (r.dropped || r.historyDropped || _logOnce('ok', `${r.n}|${r.history}`)) {
       console.log(`[bm-maint-pull] 정비 창 ${r.n}개 받음 · 지난 구간용 ${r.history}개${r.dropped ? ` · 형식 밖 ${r.dropped}개 버림` : ''}${r.historyDropped ? ` · 지난 구간용 ${r.historyDropped}개 버림(형식 밖 · 상한)` : ''}`);
     }

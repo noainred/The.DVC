@@ -1,18 +1,18 @@
 /**
  * central/bmMaintCapSanitize.js — 8a단계 **엣지 봉투의 정비 창 상태 · 용량 예측 행 정제**(중앙 수신 — edge.md ‘엣지가 보낸 것은 정제한다’).
  *
- *   · 아는 필드만 · 객체만 · 상한(창 500 · 자원 행 20,000) · 문자열 수치는 수로(numOrNull — 못 읽으면 null, 0 으로 두지 않는다) ·
+ *   · 아는 필드만 · 객체만 · 상한(창 500 · 자원 행 20,000) · 문자열 수치는 수로(decNumOrNull — 십진 표기만 · 못 읽으면 null, 0 으로 두지 않는다) ·
  *     열거(종류 · 상태 · 신뢰 · 사유)는 밖이면 버린다(행) 또는 null(칸) · 날짜는 'YYYY-MM-DD' 꼴만 · 창 id 는 mw- 꼴만 · 서명은 16진 32자만 ·
  *     엣지 시각은 수신 시각으로 자른다(clampEdgeTs) · **서버 키는 그 엣지가 같은 봉투로 보고한 대상 목록에 있는 것만**(남의 서버 행을 끼워 넣지 못한다).
  *   · 이 값은 표시 · 합산(억제 계수)용이다 — 중앙은 엣지 계수로 억제를 판정하지 않는다(판정은 각 노드의 maint/judge.js).
  */
-import { numOrNull } from '../util/numOrNull.js';
+import { decNumOrNull } from '../util/decNumOrNull.js'; // 2026-12-17(11-20 의심): 엣지 봉투 수치는 십진 표기만('0x10' → null)
 import { capStr } from '../util/capStr.js';
 import { clampEdgeTs } from '../util/clampEdgeTs.js';
 import { CAP_KINDS, CAP_STATUS, CAP_REASONS } from '../bmusage/capacity.js';
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const N = numOrNull;
+const N = decNumOrNull;
 const ID_RE = /^mw-[a-z0-9]{6,32}$/;
 const SIG_RE = /^[0-9a-f]{32}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;

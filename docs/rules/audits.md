@@ -4941,8 +4941,26 @@ high 0 · 반증 1(A3-01 — 경로 오독, 데모 계정은 READ_DENY 하위라
 - A4(79 남긴 것 · 78 F2) 중계 점검 수동 호스트 IPv6 ULA → **현행 유지**(함대 SSRF 판정 하나 · ULA 현장이 확인되면 전역 옵트인 재검토) — `docs/rules/edge.md` ⑦.
 - A8(95 ⑥ · 36 정책 ㉡) 물리 GPU 호스트명 등록 → **현행 유지**(IPv4 만 — 등록 · 수집 같은 판정) — `docs/rules/gpu.md`.
 - A10(102 남김) pyportal `_env_float` 비유한 → **다음으로 미룸**(사용자 선택 — 닫힌 범위라 위험 낮음 · pyportal 변경이 생길 때 함께).
-- 남긴 것: 설정형 makeLoadError 사용처 약 20곳(issues · usage · vcenter/order · bareos 설정 7 · idrac/scanRanges · focusmon · sshaccess · veeam/run · staleAlert · bmusage/onboard)은 서비스 점검 어느 행에도 없다(label 한 줄이면 실림 — 범위 결정) ·
+- 남긴 것: ~~설정형 makeLoadError 사용처 약 20곳(…)은 서비스 점검 어느 행에도 없다~~ → **2026-12-17 결정 D1 로 처리**(아래 '결정 D1' — 20곳 · 행 '등록부 · 설정 파일') ·
   서비스 점검이 요청마다 등록부 · 설정 파일 없음 판정에 설정 폴더를 동기 readdir(파일 1,000개 6.4ms · 5,000개 33ms 실측 — 한 호출에 한 번 읽기 제안) · VM 화면 배지(/veeam/badges)는 잘림 '모름' 개념 없음(예전부터) · MIG 이름 규칙은 공식 문서 미확인(추정).
+
+### 결정 D1 — 설정형 파일 20곳을 서비스 점검에(2026-12-17 · 사용자 선택 '표시만 추가 (label 한 줄씩)' — 현행 유지 · makeSettingsLoadError 이관 안 대신 고름)
+
+- 결정: 2026-11-20 '남은 결정' 이 남긴 설정형 `makeLoadError()` 20곳(issues 3 · usage/settings · vcenter/order · bareos 설정 7(digest · edgeStore · settings · policy · rehearsal · health · groups) ·
+  idrac/scanRanges · focusmon 2(alerts · audit/settings) · sshaccess/state · veeam/run/settings · veeam/staleAlert · bmusage/onboard 2(keyStore · edgeDeploy))에 `{ label, file }` 한 줄씩 —
+  A1 과 같은 **표시 전용** 행('registry-files' — 이름만 '장비 등록부 파일' → **'등록부 · 설정 파일'**). 'settings-files'([기본값으로 확정])로 옮기지 않은 이유: 비밀이 든 파일(keyStore · bareos/settings ·
+  edgeStore · scanRanges)을 '지금 기본값으로 확정' 하면 보존본에만 남은 키 · 자격증명이 사라진다 — 모듈마다 확정 의미를 따로 검토해야 한다(사용자가 고르지 않음).
+  ⚠ 정정: 결정 요청 때 '21곳' 이라고 보고했으나 다시 세어 **20곳**이다(11-20 '약 20곳' 목록의 bmusage/onboard 2 에 keyStore 가 이미 들어 있었다).
+- 함께: 76~105 반증 A1 성능 관찰(요청마다 파일 없는 항목마다 설정 폴더 동기 readdir) → `util/registryCore.js withDirListingMemo(fn)` — 그 동기 호출 안에서 `corruptOnlyReason` 의 폴더 목록을
+  폴더당 한 번(실패도 메모 · 끝나면 버림 · 중첩은 바깥 메모) · `health/services.js` 가 'settings-files' · 'registry-files' 두 행을 한 메모 안에서 계산.
+- 반증 1인 F1(확정 · 낮음~보통 — 재현): `summarizeRegistryError` 는 JSON 문법 오류가 아닌 사유를 전부 'read-error' 로 보고 사유의 대문자 토큰을 sysCode 로 뽑는다 — 새로 실린 모듈의
+  형식 · 값 오류(sshaccess ShapeError `stops.<키>` · bareos '형식 오류' · focusmon 감사 설정 invalid)가 '읽기 오류 — 원본 그대로 · 권한 확인' 으로 안내되고 파일 안 키 이름(`ESECRETTOKEN`)이
+  비관리자 응답의 `files[].sysCode` 로 실렸다. → 이 행(로컬 상태)에만 `summarizeLocalLoadError`: 읽기 오류는 readError 표지 또는 **알려진 시스템 오류 코드**(`LOCAL_SYS_CODES`)일 때만 ·
+  sysCode 는 그 목록만 · 나머지는 'invalid'('형식 · 값 오류' — 고정 문구). 엣지가 보낸 글자를 요약하는 33곳의 `summarizeRegistryError` 분류는 바꾸지 않았다(받은 글자 계약).
+- 반증 관찰(고치지 않음): vcenter/order · idrac/scanRanges 는 `checkCorruptOnly` 를 부르지 않아 손상 뒤 재시작하면 기본값으로 돌고 저장도 받는데, 이 행은 '보존본만 남음' 을 저장할 때까지 띄운다
+  (문구를 '멈추거나 저장이 거절될 수 있습니다' 로 낮췄다 — 데이터가 보존본에만 있다는 사실은 알릴 가치가 있다고 판단) · 정상 문구 'N개 확인' 은 그 프로세스가 import 한 모듈 수(노드마다 다를 수 있음).
+- 별건(남김): sshaccess/state · bmusage/onboard/{keyStore,edgeDeploy} · focusmon/{alerts,audit/settings} 5곳은 `loadErr.read` 를 쓰지 않는다(읽기 오류와 손상을 가르는 공용 판정 밖 — 결정 78 ① 범위 밖으로 남은 것).
+- 시험 `server/test/decideD1SettingsFiles.test.js` ①~⑤(소스 스윕 · 실제 모듈 이슈 설정 보존본만 · iDRAC 스캔 대역 손상 비밀 조각 없음 · 메모 readdir 횟수 · F1) · decide3G1 행 이름 갱신 · 변이 6/6.
 
 ### 남은 결정 G1(A1 · A6) — 기록 초안(2026-11-20)
 
@@ -4953,7 +4971,7 @@ high 0 · 반증 1(A3-01 — 경로 오독, 데모 계정은 READ_DENY 하위라
   `health/services.js` 새 행 'registry-files' '장비 등록부 파일'(`registryFilesRow` — warn · 이름 · 파일 · 요약 사유 · '표시 전용' · 확정 안내 없음). 'settings-files' 와 섞지 않았다(확정 함수 없음 · `confirmSettingsDefault` 는 unknown-file 404).
   범위 계정 응답은 기존 라우트 가림(130회차 D-c — `files` 제거 · 문구 교체)이 그대로 덮는다. 설정형 makeLoadError(issues · usage · bareos 설정 등)는 settings-files 에 **없었다**(makeSettingsLoadError 미사용 — 확인) — 이번 행에도 넣지 않았다(장비 등록부 범위).
   웹은 바꾸지 않았다(기존 카드 렌더러가 label · 상태 · detail 을 그린다 — 파일 목록 UI(SettingsFiles)는 'settings-files' 만). 테스트 `server/test/decide3G1.test.js` A1 ①~④ · 변이 8/8(격리 사본).
-  남은 것: 설정형 makeLoadError 사용처 약 20곳(issues/settings · issues/autoCreate · issues/alertIssues · usage/settings · vcenter/order · bareos 설정 7 · idrac/scanRanges · focusmon/audit/settings · focusmon/alerts ·
+  남은 것(→ 2026-12-17 결정 D1 로 처리 · 정확한 수는 20곳): 설정형 makeLoadError 사용처 약 20곳(issues/settings · issues/autoCreate · issues/alertIssues · usage/settings · vcenter/order · bareos 설정 7 · idrac/scanRanges · focusmon/audit/settings · focusmon/alerts ·
   sshaccess/state · veeam/run/settings · veeam/staleAlert · bmusage/onboard 2)는 여전히 서비스 점검 어느 행에도 없다(같은 방식으로 label 한 줄이면 실린다 — 범위 결정 필요).
 - **A6 위임 인벤토리 · 함대 읽기 오류 창의 TOFU → 권장안 ① 구현(동작 현행 유지 + 기록)**: `central/inventory.js setInventory(…, { verified, ip })` — 창(readBlocked) 동안 소유가 빈 vCenter 를 push 가 잡으면
   감사 로그 `central-inventory.owner-claim-unread`(주체 = 개별 토큰으로 인증된 이름 `edge:<이름>` · 공유 토큰은 `edge:(공유 토큰)` + 이름 주장은 detail · 창마다 건별 상한 64) · 콘솔 창마다 첫 건 한 줄 ·
@@ -4993,7 +5011,7 @@ high 0 · 반증 1(A3-01 — 경로 오독, 데모 계정은 READ_DENY 하위라
   합친 결과 문구에 보존본 기본 이름. 함대(`central/fleet.js`)는 고치지 않음 — 기동 때 손상도 보존하지 않는 설계(순수 캐시 · TTL 30분)라 두 경로가 이미 같다(소스 시험이 둘을 고정).
 - A1(registry-files): 가림 — 응답 경로는 `/tools/service-check` 하나(범위 계정 files 제거 · 문구 교체 — 130 D-c) · 사유는 요약 · 파일은 기본 이름 — 결함 없음.
   성능(관찰 · 낮음): `listRegistryLoadErrors` 는 요청마다 등록부 16개에 stat 1회 + 파일 없는 등록부마다 설정 폴더 readdir 1회(동기). 실측 호출당 0.5ms(폴더 100개) · 6.4ms(1,000개) · 33ms(5,000개).
-  기존 'settings-files' 행도 같은 꼴(existsSync + 보존본 readdir — 등록 수가 더 많다). 화면 15초 폴링 · 뷰어 수만큼. 제안: 두 행이 한 호출 안에서 폴더 목록을 한 번만 읽게(후속 — 메인 판단).
+  기존 'settings-files' 행도 같은 꼴(existsSync + 보존본 readdir — 등록 수가 더 많다). 화면 15초 폴링 · 뷰어 수만큼. 제안: 두 행이 한 호출 안에서 폴더 목록을 한 번만 읽게(후속 — 메인 판단). → 2026-12-17 결정 D1 로 처리(`withDirListingMemo`).
 - A6: 감사 로그 상한(창마다 64) · 창은 프로세스당 한 번(기동 때만 막힘) · 공유 토큰 주체 'edge:(공유 토큰)' · logAudit 는 안에서 삼킴 + try — push 를 깨지 않음 — 결함 없음.
 - A3: 옛 중앙 ↔ 새 엣지(결과 수 빠짐 → null '—') · 새 중앙 ↔ 옛 엣지(칸 없음 = 거짓) · 공유 토큰은 기록 자체 없음 · 인출마다 통째로 바꿔 표지가 남지 않음(인출이 멈춘 엣지는 마지막 기록 + 시각) · 읽기 오류 때 서명 '' 는 sigOf(32자) 와 맞지 않아 제거 대기를 풀지 않음 — 결함 없음.
 - A9: 모름을 받는 함수(vmBackupView · markCounts · priorityCandidates)의 라우트 호출부 6곳 전부 행 표지에서 absentKnown — 표시 집계 · 우선순위 · VM 칸 · CSV/엑셀 문구 · 합계 · 서머리 집계(addSiteVm 은 vmBackupView 행) 모두 모름 — 결함 없음.

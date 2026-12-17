@@ -50,7 +50,7 @@ registerStateFile('bareos-health-state.json');
 const FILE = () => path.join(config.configDir, 'bareos-health.json');   // ⚠ 리터럴 형태 유지 — scripts/config-doc.mjs 가 이 모양으로 파일을 찾는다
 const STATE_FILE = () => path.join(config.configDir, 'bareos-health-state.json');
 
-let _cfg = null; const _loadErr = makeLoadError();
+let _cfg = null; const _loadErr = makeLoadError({ label: 'Bareos 사전 점검 설정', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 let _state = null; let _running = null; let _timer = null; let _mailBusy = false;
 const _inflight = new Set();
 

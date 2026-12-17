@@ -456,7 +456,7 @@ test('비상용 끄기 · 켜짐의 판 — 환경 변수로 끄면 띄우지 �
     if (before === undefined) delete process.env.COLLECT_WORKERS_DISABLE; else process.env.COLLECT_WORKERS_DISABLE = before;
     fs.rmSync(FILE, { force: true }); settings._resetCollectWorkerSettingsCache(); sup = mkSup(); useDeps();
   }
-  // 메뉴가 보인다(v3.96.0 — 잠금을 풀었다). 검색 목록에도 나온다.
+  // 메뉴가 보인다(v3.98.0 — 잠금을 풀었다). 검색 목록에도 나온다.
   const ui = fs.readFileSync(new URL('../../web/src/views/Settings.jsx', import.meta.url), 'utf8');
   const row = ui.slice(ui.indexOf("{ k: 'collect-workers'"), ui.indexOf("{ k: 'metrics'"));
   assert.ok(row.includes("group: 'collect'") && !/hidden: true|show: \(\) => false/.test(row), '수집 작업자 메뉴를 숨기지 않는다');

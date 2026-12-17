@@ -16,7 +16,7 @@ import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from './util/atomi
 import { writeFileQueued, writeFileNowSync } from './util/queuedWrite.js';   // v3.80 3차: 경보 상태(비밀 없음)의 3초 디바운스 쓰기는 대기열(스레드 풀) — 설정(alerts.json · 봉인 비밀)은 동기 그대로
 import { makeJsonFileReader, readJsonFile } from './util/jsonFileRead.js';   // 103회차 F12: 읽기 오류 ≠ 손상
 import { store, SITE_STALE_MS, hostCapacityKnown } from './store.js';
-import { collectWorkersHealthStatus } from './collectWorker/vcenterDispatch.js';   // v3.96.0: 멈춘 수집 작업자 알림(스냅샷에 없는 상태 — 평가에 따로 넘긴다)
+import { collectWorkersHealthStatus } from './collectWorker/vcenterDispatch.js';   // v3.98.0: 멈춘 수집 작업자 알림(스냅샷에 없는 상태 — 평가에 따로 넘긴다)
 import { logAudit } from './audit.js';
 import { resilientFetch } from './util/resilientFetch.js';
 import { ssrfBlockReasonResolved } from './collector/registry.js';

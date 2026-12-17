@@ -19,7 +19,7 @@ const FILE = path.join(config.configDir, 'vcenter-order.json');
  *   이제 읽기 오류는 원본을 두고 · 캐시하지 않고(30초 간격으로 다시 읽는다 — 그동안은 마지막으로 읽은 순서, 없으면 등록 순서) · 저장을 거절한다.
  *   손상(JSON 형식)은 예전과 같다(보존본으로 옮기고 빈 순서 — 저장이 새 파일을 만든다).
  */
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: 'vCenter 표시 순서', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 const WHAT = 'vCenter 표시 순서(vcenter-order.json)';
 const parseOrder = (text) => { const j = JSON.parse(text); return Array.isArray(j?.order) ? j.order.map(String) : []; };
 

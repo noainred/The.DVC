@@ -134,7 +134,8 @@ export async function deployFor(agent, { verified = false, now = Date.now() } = 
   const list = windowsForEdge({ live, corps, edgeTargets, tagsOf, targetsKnown });
   // 3회차 D2: 지난 구간용 — 같은 법인 · 같은 태그 펼침(windowsForEdge 하나) · 최근 것부터 상한(개수 · 크기 — 지금 억제 창의 본문 자리를 빼앗지 않게)
   const h = capHistory(windowsForEdge({ live: past, corps, edgeTargets, tagsOf, targetsKnown }).sort((a, b) => historyRecency(b) - historyRecency(a)));
-  return { distribute: true, sig: sigOf(list), windows: list, historyVer: HISTORY_VER, history: h.list, ...(h.dropped ? { historyDropped: h.dropped } : {}), ...(blind ? { targetsUnknown: true } : {}) };
+  // 2026-12-17(11-20 의심 — 정비 창 시계 차): serverNow = 이 중앙의 지금 — 엣지가 시계 차를 재 중앙 사건 시각(at · endedAt · deleted.at)을 자기 시계로 옮긴다(store.centralSkewMs).
+  return { distribute: true, serverNow: Date.now(), sig: sigOf(list), windows: list, historyVer: HISTORY_VER, history: h.list, ...(h.dropped ? { historyDropped: h.dropped } : {}), ...(blind ? { targetsUnknown: true } : {}) };
 }
 
 /**

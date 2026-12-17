@@ -77,7 +77,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 
 let _cache = null;
 let _rev = 0;
-const _loadErr = makeLoadError();
+const _loadErr = makeLoadError({ label: 'Bareos 설정', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 const _listeners = new Set();
 
 function emptySettings() {
