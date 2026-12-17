@@ -69,8 +69,12 @@ describe('표의 열 — 좁은 본문(1280px 화면에서 691px)에 들어가�
     expect(st('C 법인')).toBe('연결 실패 connect ECONNREFUSED — 주소 · 방화벽을 확인하세요');
     expect(st('B 법인')).toBe('오래됨 수집 주기(30초)보다 오래 새 값을 받지 못했습니다');
     expect(st('A 법인')).toBe('수집 정상');
-    // 긴 사유는 줄 수를 자르고 전체는 title 로
-    expect(cellsOf(rows.find((r) => r.includes('C 법인')))[1]).toMatch(/title="connect ECONNREFUSED — 주소 · 방화벽을 확인하세요"[^>]*-webkit-line-clamp:3/);
+    // 긴 사유는 줄 수를 자르고, 누르면(키보드로도) 다 보인다 — title 만으로는 터치 화면 · 키보드에서 전체를 볼 수 없었다
+    const note = cellsOf(rows.find((r) => r.includes('C 법인')))[1].match(/<div[^>]*data-cw-note-row="clamp"[^>]*>/)?.[0] || '';
+    expect(note).toMatch(/role="button"/); expect(note).toMatch(/tabindex="0"/); expect(note).toMatch(/aria-expanded="false"/);
+    expect(note).toMatch(/title="눌러서 전체 보기"/); expect(note).toMatch(/-webkit-line-clamp:3/);
+    // 장소 글은 좁은 폭에서 줄을 바꾼다 · 담당 칸의 단계 글은 가운데서 끊기지 않는다
+    expect(html).not.toMatch(/data-cw-note-row="open"/);
   });
   it('요약 카드의 값은 묶음 단위로 그린다(낱말 가운데서 줄이 끊기지 않게)', () => {
     const card = html.match(/data-cw-card="targets"[\s\S]*?<\/div><\/div>/)?.[0] || '';
@@ -106,7 +110,13 @@ describe('다시 읽기에 실패한 동안 — ‘끄기’ 말고는 잠근다
     expect(btn(html, '다시 배정')).toContain('disabled');
     const selects = html.match(SELECT_TAG) || [];
     expect(selects.length).toBeGreaterThanOrEqual(4); for (const s of selects) expect(s).toContain('disabled');
-    expect(textOf(html.match(/<div data-cw-stale="1"[\s\S]*?<\/div>/)[0])).toMatch(/^다시 읽지 못했습니다 — 아래는 .*마지막으로 읽은 값입니다\(그 뒤의 변화는 보이지 않습니다\): HTTP 503 다시 읽힐 때까지 ‘끄기’ 말고는 바꿀 수 없습니다\.$/);
+    expect(textOf(html.match(/<div data-cw-stale="1"[\s\S]*?<\/div>/)[0])).toMatch(/^다시 읽지 못했습니다\(HTTP 503\) — 아래는 .*마지막으로 읽은 값입니다\. 그 뒤의 변화는 보이지 않습니다\. 다시 읽힐 때까지 ‘끄기’ 말고는 바꿀 수 없습니다\.$/);
+    // 통신 계층의 원문은 풀어 쓴다 · 권한이 없다는 답(403)이면 주기 조회를 멈췄다고 말한다
+    const gone = render(view(), { initialError: Object.assign(new Error('/admin/collect-workers -> 502'), { status: 502 }) });
+    expect(textOf(gone.match(/<div data-cw-stale="1"[\s\S]*?<\/div>/)[0])).toContain('다시 읽지 못했습니다(서버 응답 502)');
+    expect(gone).not.toContain('-&gt; 502'); expect(gone).not.toContain('다시 읽기를 멈췄습니다');
+    const denied = render(view(), { initialError: Object.assign(new Error('forbidden'), { status: 403 }) });
+    expect(textOf(denied.match(/<div data-cw-stale="1"[\s\S]*?<\/div>/)[0])).toMatch(/^다시 읽지 못했습니다\(권한이 없습니다\) — .*권한이 없다는 답이라 다시 읽기를 멈췄습니다\(‘새로 고침’ 으로 다시 읽습니다\)\.$/);
   });
   it('꺼진 화면에서 조회 실패 — 켜기도 잠긴다', () => {
     const off = view({ enabled: false, configured: { enabled: false, count: 0, pins: 0 }, workers: [] });

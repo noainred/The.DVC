@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import {
   intText, pctText, memText, durText, agoText, workerState, phaseText, targetStatus, headBadge, headDesc, summaryCards, notices, countChoices, restartText, writeLock, enableConfirm, DISABLE_CONFIRM,
-  limitNote, staleReadText, targetsDesc, OK_MSG_MS, whenText,
+  limitNote, staleReadText, targetsDesc, OK_MSG_MS, whenText, readFailText, pollMs, POLL_MS, RECHECK_MS, problemCount,
 } from './collectWorkerText.js';
 
 const NOW = 1_800_000_000_000;
@@ -137,7 +137,7 @@ describe('안내 — 정상이 아닐 때 무엇을 말하는가', () => {
   });
   it('처음 띄우는 중은 ‘다시’ 가 아니다 · 다시 띄우는 중에는 횟수와 다음 시도를 말한다(받았을 때만)', () => {
     const first = notices(base({ workers: [{ name: 'vc-1', state: 'starting', restarts: 0, vcenters: 4 }] }), NOW);
-    expect(first).toEqual([{ tone: 'gray', worker: 'vc-1', text: '작업자 vc-1: 띄우는 중입니다. 준비될 때까지 담당 vCenter 4곳은 새 값을 받지 못해 마지막 값으로 보입니다.' }]);
+    expect(first).toEqual([{ tone: 'gray', worker: 'vc-1', text: '작업자 vc-1: 띄우는 중입니다. 준비되면 담당 vCenter 4곳을 맡습니다.' }]);   // 처음 띄우는 동안은 포탈이 계속 수집한다 — ‘마지막 값으로 보입니다’ 라 하지 않는다
     expect(notices(base({ workers: [{ name: 'vc-1', state: 'starting' }] }), NOW)[0].text).toBe('작업자 vc-1: 띄우는 중입니다.');
     const again = notices(base({ workers: [{ name: 'vc-2', state: 'backoff', restarts: 3, vcenters: 8, nextStartAt: NOW + 7_400, lastExit: { at: NOW - 12_000, code: 1 } }] }), NOW)[0];
     expect(again.tone).toBe('amber');
@@ -230,7 +230,9 @@ describe('표의 칸', () => {
     expect(restartText({ restarts: 2, lastExit: { at: NOW - 3_600_000 } }, NOW)).toBe('2 · 1시간 전');
     expect(writeLock({ settingsOwnerTier: true })).toBe('');
     expect(writeLock({ name: 'Anonymous' })).toBe('');
-    expect(writeLock({ role: 'admin' })).toBe('설정 소유자만 바꿀 수 있습니다(켜고 끄기 · 작업자 수 · 고정 · 다시 배정 · 다시 시도).');
+    expect(writeLock({ role: 'admin' })).toBe('설정 소유자 등급(전체 범위) 계정만 바꿀 수 있습니다 — 이 계정은 조회만 됩니다(켜고 끄기 · 작업자 수 · 고정 · 다시 배정 · 다시 시도).');
+    // 운영자가 끈 것(요청한 끝남)은 ‘끝난 때’ 로 보이지 않는다 — 횟수만
+    expect(restartText({ restarts: 2, lastExit: { at: NOW - 3_600_000, requested: true } }, NOW)).toBe('2');
     expect(writeLock({ settingsOwnerTier: true }, { unreadLocked: true })).toContain('읽지 못해');
     expect(enableConfirm(base())).toContain('작업자 프로세스 4개');
     expect(enableConfirm(base({ configured: { count: 3 } }))).toContain('3개');
@@ -244,8 +246,20 @@ describe('표의 칸', () => {
   it('표 상한 안내 · 다시 읽기 실패 줄 · 표 설명 · 성공 안내를 지우는 시간', () => {
     expect(limitNote(200, 200)).toBe(''); expect(limitNote(3, 200)).toBe(''); expect(limitNote(null, 200)).toBe(''); expect(limitNote(500, 0)).toBe('');
     expect(limitNote(1234, 200)).toBe('vCenter 1,234곳 가운데 200곳만 보입니다 — 표 제목을 눌러 정렬하면 그 순서의 앞 200곳이 보입니다.');
-    expect(staleReadText('HTTP 503', NOW - 42_000, NOW)).toBe('다시 읽지 못했습니다 — 아래는 42초 전에 마지막으로 읽은 값입니다(그 뒤의 변화는 보이지 않습니다): HTTP 503');
-    expect(staleReadText('x', null, NOW)).toBe('다시 읽지 못했습니다 — 아래는 마지막으로 읽은 값입니다(그 뒤의 변화는 보이지 않습니다): x');
+    expect(staleReadText('HTTP 503', NOW - 42_000, NOW)).toBe('다시 읽지 못했습니다(HTTP 503) — 아래는 42초 전에 마지막으로 읽은 값입니다. 그 뒤의 변화는 보이지 않습니다.');
+    expect(staleReadText('x', null, NOW)).toBe('다시 읽지 못했습니다(x) — 아래는 마지막으로 읽은 값입니다. 그 뒤의 변화는 보이지 않습니다.');
+    // 조회 실패의 까닭 — 브라우저 · 통신 계층의 원문은 풀어 쓴다(‘Failed to fetch’ · ‘/admin/collect-workers -> 502’ 가 화면에 나오지 않는다) · 서버가 준 사유는 그대로(300자)
+    const E = (m, status) => Object.assign(new Error(m), status ? { status } : {});
+    expect(readFailText(E('Failed to fetch'))).toBe('서버에 닿지 못했습니다');
+    expect(readFailText(E('TypeError: NetworkError when attempting to fetch resource.'))).toBe('서버에 닿지 못했습니다');
+    expect(readFailText(E('Load failed'))).toBe('서버에 닿지 못했습니다');
+    expect(readFailText(null)).toBe('서버에 닿지 못했습니다'); expect(readFailText(E(''))).toBe('서버에 닿지 못했습니다');
+    expect(readFailText(E('/admin/collect-workers -> 502', 502))).toBe('서버 응답 502');
+    expect(readFailText(E('/admin/collect-workers -> 403', 403))).toBe('권한이 없습니다');
+    expect(readFailText(E('forbidden', 403))).toBe('권한이 없습니다');
+    expect(readFailText(E('설정 파일을 읽지 못했습니다', 503))).toBe('설정 파일을 읽지 못했습니다');
+    expect(readFailText(E('가'.repeat(400), 500))).toHaveLength(300);
+    expect(staleReadText(E('/admin/collect-workers -> 502', 502), NOW - 42_000, NOW)).toBe('다시 읽지 못했습니다(서버 응답 502) — 아래는 42초 전에 마지막으로 읽은 값입니다. 그 뒤의 변화는 보이지 않습니다.');
     expect(targetsDesc(base())).toContain('고정할 수 있습니다');
     expect(targetsDesc(base({ enabled: false }))).toContain('켜면 아래 vCenter 가 작업자에게 넘어갑니다');
     expect(targetsDesc(base({ enabled: false, cannot: { code: 'locked', reason: 'x' } }))).toBe('지금은 아래 vCenter 를 이 포탈이 직접 수집합니다(법인 엣지가 수집하는 vCenter 는 엣지가 수집합니다).');
@@ -254,6 +268,48 @@ describe('표의 칸', () => {
     expect([whenText(NOW - 42_000, NOW), whenText(NOW - 600, NOW), whenText(null, NOW), whenText(0, NOW)]).toEqual(['42초 전에', '방금', '', '']);
     expect(staleReadText('x', NOW - 600, NOW)).toContain('아래는 방금 마지막으로 읽은 값입니다');
     expect(notices(base({ workers: [{ name: 'vc-2', state: 'backoff', lastExit: { at: NOW - 600, signal: 'SIGKILL' } }] }), NOW)[0].text).toContain('— 방금 끝났습니다(종료 신호 SIGKILL).');
+  });
+});
+
+describe('주기 조회 · 켜는 중 · 확인할 vCenter', () => {
+  it('주기 조회는 켜져 있거나 켜 두었거나 적용 중일 때만 · 권한이 없다는 답(403)을 받으면 멈춘다', () => {
+    expect(POLL_MS).toBeGreaterThanOrEqual(5_000);
+    expect(pollMs(base(), null)).toBe(POLL_MS);
+    expect(pollMs(base({ enabled: false, configured: { enabled: true } }), null)).toBe(POLL_MS);
+    expect(pollMs(base({ enabled: false, configured: { enabled: false }, applying: 'off' }), null)).toBe(POLL_MS);
+    expect(pollMs(base({ enabled: false, configured: { enabled: false } }), null)).toBe(0);
+    expect(pollMs(null, null)).toBe(0);
+    // 일시 실패(503 · 통신)는 계속 읽는다 — 403 만 멈춘다
+    expect(pollMs(base(), Object.assign(new Error('x'), { status: 503 }))).toBe(POLL_MS);
+    expect(pollMs(base(), new Error('Failed to fetch'))).toBe(POLL_MS);
+    expect(pollMs(base(), 'HTTP 503')).toBe(POLL_MS);
+    expect(pollMs(base(), Object.assign(new Error('forbidden'), { status: 403 }))).toBe(0);
+    expect(RECHECK_MS).toBeGreaterThan(0); expect(RECHECK_MS).toBeLessThan(POLL_MS);
+  });
+  it('저장은 됐고 다음 수집 주기가 맞추기 전 — ‘켜는 중’ · ‘끄는 중’(꺼짐 · 정상이라 말하지 않는다)', () => {
+    // 켠 직후: 서버 상태는 아직 꺼짐(enabled false · reason 있음)이어도 ‘켜 두었지만 돌지 않음’ 이 아니다
+    const on = base({ enabled: false, reason: '아직 돌지 않습니다', configured: { enabled: true, count: 2 }, workers: [], applying: 'on' });
+    expect(headBadge(on)).toEqual({ label: '켜는 중', color: 'amber' });
+    expect(notices(on, NOW)).toEqual([{ tone: 'amber', text: '켜는 중입니다 — 지금 도는 수집 주기가 끝나면 작업자를 띄우고 vCenter 를 하나씩 넘깁니다.' }]);
+    // 끈 직후: 서버 상태는 아직 켜짐(작업자 준비됨)이어도 초록 ‘정상’ 이 아니다
+    const off = base({ configured: { enabled: false }, applying: 'off' });
+    expect(headBadge(off)).toEqual({ label: '끄는 중', color: 'amber' });
+    expect(notices(off, NOW)[0]).toEqual({ tone: 'amber', text: '끄는 중입니다 — 지금 도는 수집 주기가 끝나면 작업자를 끝내고, 끝난 것을 확인한 뒤 이 포탈이 직접 수집합니다.' });
+    // 표지가 없으면 앞의 판정 그대로
+    expect(headBadge(base({ enabled: false, reason: 'x', configured: { enabled: true } })).label).toBe('켜 두었지만 돌지 않음');
+  });
+  it('작업자는 멀쩡해도 vCenter 줄에 볼 것이 있으면 초록 ‘정상’ 이 아니다 — 확인할 vCenter 수', () => {
+    const t = (o) => ({ phase: 'worker', status: 'connected', stale: false, lastOkAt: NOW - 1_000, late: false, ...o });
+    expect(problemCount(base({ targets: [t()] }))).toBe(0);
+    expect(problemCount(base({ targets: [t(), t({ late: true }), t({ authStopped: true }), t({ stale: true }), t({ status: 'unreachable' }), t({ lastOkAt: null })] }))).toBe(5);
+    // 포탈이 수집하는 줄(넘기지 않은 것)은 세지 않는다
+    expect(problemCount(base({ targets: [t({ phase: 'portal', status: 'unreachable' }), t({ phase: 'edge', late: true })] }))).toBe(0);
+    // 줄이 없으면(표를 못 받음) 요약의 수로
+    expect(problemCount(base({ targets: undefined, summary: { late: 2, neverOk: 1 } }))).toBe(3);
+    expect(problemCount(null)).toBe(0);
+    const v = base({ targets: [t(), t({ late: true }), t({ status: 'unreachable' })] });
+    expect(headBadge(v)).toEqual({ label: '켜짐 · 확인할 vCenter 2곳', color: 'amber' });
+    expect(headBadge(base({ targets: [t()] })).color).toBe('green');
   });
 });
 
@@ -267,7 +323,14 @@ describe('소스 규약', () => {
     expect(jsx).not.toMatch(/textTransform:\s*'uppercase'/);
   });
   it('15초 다시 읽기는 켜져 있을 때만 · 늦게 온 이전 응답은 버린다 · 쓰기는 잠금 사유를 본다', () => {
-    expect(jsx).toMatch(/if \(!live\) return undefined;/);
+    expect(jsx).toMatch(/const every = pollMs\(data\?\.vcenter, error\);/);
+    expect(jsx).toMatch(/if \(!every\) return undefined;/);
+    expect(jsx).not.toMatch(/setInterval\([^;]*\d{2}_?\d{3}\)/);   // 주기 숫자를 화면에 박지 않는다(pollMs 가 준다)
+    // 쓰기 뒤에는 한 번 더 읽는다(저장 응답은 다음 수집 주기가 맞추기 전의 모습이다)
+    expect(jsx).toMatch(/setMsg\(\{ ok: true, text: okText \}\); setRecheck\(/);
+    expect(jsx).toMatch(/setTimeout\(\(\) => \{ if \(!document\.hidden\) load\(\); \}, RECHECK_MS\)/);
+    // 오류는 객체로 둔다(상태 코드 403 을 본다 — 글자로 바꾸면 주기 조회를 멈출 근거가 사라진다)
+    expect(jsx).toMatch(/setError\(e instanceof Error \? e : new Error\(String\(e\)\)\)/);
     expect(jsx).toMatch(/if \(my !== seq\.current\) return;/);
     // 쓰기 응답을 반영할 때 세대를 올린다 — 먼저 떠난 조회의 늦은 응답이 방금 바꾼 값을 덮지 않게
     expect(jsx).toMatch(/if \(r\?\.vcenter\) \{ seq\.current \+= 1; setData\(/);

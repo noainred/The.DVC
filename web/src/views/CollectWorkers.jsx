@@ -8,7 +8,7 @@ import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
 import { requireChanged } from './changeResult.js';   // 실패 본문({ok:false})을 성공으로 읽지 않는다
 import {
   intText, pctText, memText, durText, agoText, workerState, phaseText, targetStatus, headBadge, headDesc, summaryCards, notices, countChoices, restartText,
-  writeLock, enableConfirm, DISABLE_CONFIRM, limitNote, staleReadText, targetsDesc, OK_MSG_MS,
+  writeLock, enableConfirm, DISABLE_CONFIRM, limitNote, staleReadText, targetsDesc, OK_MSG_MS, pollMs, RECHECK_MS,
 } from './collectWorkerText.js';
 
 /**
@@ -52,15 +52,26 @@ export default function CollectWorkers({ initialData = null, initialError = null
       const d = await fetchJson('/admin/collect-workers');
       if (my !== seq.current) return;            // 늦게 온 이전 응답은 버린다
       setData(d); setError(null); took(d?.vcenter);
-    } catch (e) { if (my === seq.current) setError(e.message || String(e)); }
+    } catch (e) { if (my === seq.current) setError(e instanceof Error ? e : new Error(String(e))); }   // 상태 코드(403)를 본다 — 글자로 바꾸지 않는다
   };
   useEffect(() => { if (!initialData) load(); }, []);
-  const live = !!(data?.vcenter?.enabled || data?.vcenter?.configured?.enabled);
+  // 주기 조회: 켜져 있거나 켜 두었을 때만 · 권한이 없다는 답(403)을 받았으면 멈춘다(collectWorkerText pollMs).
+  const every = pollMs(data?.vcenter, error);
   useEffect(() => {
-    if (!live) return undefined;
-    const t = setInterval(() => { if (!document.hidden) load(); }, 15_000);
+    if (!every) return undefined;
+    const t = setInterval(() => { if (!document.hidden) load(); }, every);
     return () => clearInterval(t);
-  }, [live]);
+  }, [every]);
+  // 쓰기 뒤 한 번 더 읽는다 — 저장 응답은 다음 수집 주기가 맞추기 전의 모습이라(켜는 중 · 띄우는 중) 주기 조회를 기다리면 그 모습이 15초 남는다.
+  const [recheck, setRecheck] = useState(0);
+  useEffect(() => {
+    if (!recheck) return undefined;
+    const t = setTimeout(() => { if (!document.hidden) load(); }, RECHECK_MS);
+    return () => clearTimeout(t);
+  }, [recheck]);
+  // 긴 사유 · 오류 글을 펼친 줄(세 줄에서 자르면 조치 안내가 잘린다 — 누르면 다 보인다 · 키보드로도)
+  const [open, setOpen] = useState(() => new Set());
+  const toggle = (id) => setOpen((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   // 시각은 조회와 따로 흐른다(조회가 실패해도 ‘몇 초 전’ 이 멈추지 않는다).
   useEffect(() => {
     const t = setInterval(() => { if (!document.hidden) setTick(Date.now()); }, 1_000);
@@ -95,7 +106,7 @@ export default function CollectWorkers({ initialData = null, initialError = null
     try {
       const r = requireChanged(await fn());
       if (r?.vcenter) { seq.current += 1; setData((d) => ({ ...d, vcenter: r.vcenter })); setError(null); took(r.vcenter); }   // seq 를 올려, 먼저 떠난 조회의 늦은 응답이 방금 바꾼 값을 덮지 않게 한다
-      setMsg({ ok: true, text: okText });
+      setMsg({ ok: true, text: okText }); setRecheck((n) => n + 1);
     } catch (e) { setMsg({ ok: false, text: e.message || String(e) }); await load(); } finally { setBusy(''); }
   };
   const turnOn = () => { if (window.confirm(enableConfirm(v))) act('toggle', () => putJson('/admin/collect-workers/vcenter', { enabled: true }), '켰습니다 — 다음 수집 주기부터 vCenter 를 하나씩 넘깁니다.'); };
@@ -130,7 +141,7 @@ export default function CollectWorkers({ initialData = null, initialError = null
         <div className="muted" style={{ fontSize: 12.5, marginTop: 6, lineHeight: 1.6 }}>{headDesc(v)}</div>
         {lock && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{lock}</div>}
         {msg && <div style={{ fontSize: 12.5, marginTop: 6, color: msg.ok ? 'var(--green)' : 'var(--red)', overflowWrap: 'anywhere' }}>{msg.text}</div>}
-        {error && <div data-cw-stale="1" style={{ fontSize: 12.5, marginTop: 6, color: 'var(--red)', overflowWrap: 'anywhere' }}>{staleReadText(error, readAt, tick)}{lock === '' ? ' 다시 읽힐 때까지 ‘끄기’ 말고는 바꿀 수 없습니다.' : ''}</div>}
+        {error && <div data-cw-stale="1" style={{ fontSize: 12.5, marginTop: 6, color: 'var(--red)', overflowWrap: 'anywhere' }}>{staleReadText(error, readAt, tick)}{lock === '' ? ' 다시 읽힐 때까지 ‘끄기’ 말고는 바꿀 수 없습니다.' : ''}{every === 0 && error?.status === 403 ? ' 권한이 없다는 답이라 다시 읽기를 멈췄습니다(‘새로 고침’ 으로 다시 읽습니다).' : ''}</div>}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 12 }}>
@@ -173,7 +184,8 @@ export default function CollectWorkers({ initialData = null, initialError = null
                   <td data-sort={w.cpuPct ?? ''} style={TWO_LINE}>{pctText(w.cpuPct)}<div className="muted" style={SUB}>{memText(w.rss)}</div></td>
                   <td data-sort={w.vms ?? ''} style={TWO_LINE}>
                     <span style={{ whiteSpace: 'nowrap' }}>vCenter {intText(w.vcenters)}</span>
-                    <div className="muted" style={SUB}>VM {intText(w.vms)}{w.vmsPartial ? ' 이상' : ''}{w.kept > 0 ? ` · 포탈에 둠 ${w.kept}` : ''}</div>
+                    <div className="muted" style={SUB}>VM {intText(w.vms)}{w.vmsPartial ? ' 이상' : ''}</div>
+                    {w.kept > 0 ? <div className="muted" style={SUB}>포탈에 둠 {intText(w.kept)}</div> : null}
                   </td>
                   <td data-sort={w.lastOkAt ?? ''} style={TWO_LINE}>{agoText(w.lastOkAt, now)}{w.maxMs != null ? <div className="muted" style={SUB}>가장 긴 소요 {durText(w.maxMs)}</div> : null}</td>
                   <td data-sort={w.restarts ?? ''}>{restartText(w, now)}</td>
@@ -230,11 +242,15 @@ export default function CollectWorkers({ initialData = null, initialError = null
                 <tr key={t.id}>
                   <td data-sort={t.name} style={{ whiteSpace: 'normal', minWidth: 140 }}>
                     <div title={t.name} style={{ ...CLAMP, fontSize: 'inherit', marginTop: 0 }}>{t.name}</div>
-                    {t.place ? <div className="muted" style={{ fontSize: 11 }}>{t.place}</div> : null}
+                    {t.place ? <div className="muted" style={{ fontSize: 11, overflowWrap: 'anywhere' }}>{t.place}</div> : null}
                   </td>
                   <td data-sort={st.label} style={{ whiteSpace: 'normal', minWidth: 110 }}>
                     <span className={`badge ${st.color}`} style={{ whiteSpace: 'nowrap' }}>{st.label}</span>
-                    {st.note ? <div className="muted" title={st.note} style={{ ...CLAMP, maxWidth: 260 }}>{st.note}</div> : null}
+                    {st.note ? (
+                      <div className="muted" role="button" tabIndex={0} aria-expanded={open.has(t.id)} data-cw-note-row={open.has(t.id) ? 'open' : 'clamp'} title={open.has(t.id) ? undefined : '눌러서 전체 보기'}
+                        onClick={() => toggle(t.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(t.id); } }}
+                        style={open.has(t.id) ? { fontSize: 11, marginTop: 2, overflowWrap: 'anywhere', maxWidth: 260, cursor: 'pointer' } : { ...CLAMP, maxWidth: 260, cursor: 'pointer' }}>{st.note}</div>
+                    ) : null}
                   </td>
                   <td data-sort={phaseText(t)} style={{ whiteSpace: 'normal' }}>
                     {movable ? (
@@ -246,7 +262,7 @@ export default function CollectWorkers({ initialData = null, initialError = null
                         </Select>
                         {t.phase !== 'worker' && <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>{phaseText(t)}</div>}
                       </>
-                    ) : phaseText(t)}
+                    ) : <span style={{ whiteSpace: 'nowrap' }}>{phaseText(t)}</span>}
                   </td>
                   <td data-sort={t.vms ?? ''} style={TWO_LINE}>
                     {t.vms == null && t.hosts == null ? '—' : <><span style={{ whiteSpace: 'nowrap' }}>VM {intText(t.vms)}</span><div className="muted" style={SUB}>호스트 {intText(t.hosts)}</div></>}
