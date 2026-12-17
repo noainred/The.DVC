@@ -71,7 +71,9 @@ const base = `http://127.0.0.1:${srv.address().port}/api/admin`;
 after(async () => {
   disp._setVcenterDispatchDepsForTest(null);
   await new Promise((r) => srv.close(() => r()));
-  fs.rmSync(DIR, { recursive: true, force: true });
+  // 라우트가 뒤에서 걸어 둔 갱신(kick)이 설정 폴더에 쓰는 중일 수 있다 — 한 박자 기다리고 지우기를 다시 시도한다(점검 C10: 50번에 한 번 ENOTEMPTY).
+  await new Promise((r) => setTimeout(r, 100));
+  fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
 });
 const call = async (method, p, u, body) => {
   const r = await fetch(base + p, { method, headers: { 'x-u': u, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
@@ -118,18 +120,18 @@ test('쓰기 — 설정 소유자 등급만 · 입력 검증 · 보낸 칸만 �
   assert.equal((await call('POST', '/collect-workers/vcenter/pin', 'owner', { id: 'vc-a', worker: 'vc-99' })).status, 400);
   assert.equal((await call('POST', '/collect-workers/vcenter/pin', 'owner', { id: 'vc-a', worker: '../x' })).status, 400);
   assert.equal((await call('POST', '/collect-workers/vcenter/pin', 'owner', { id: 'vc-a', worker: 'vc-2' })).status, 200);
-  assert.deepEqual(saved().vcenter, { enabled: false, count: 0, pins: { 'vc-a': 'vc-2' } });
+  assert.deepEqual(saved().vcenter, { enabled: false, count: 0, pins: { 'vc-a': 'vc-2' }, rev: 0 });
   assert.equal((await call('POST', '/collect-workers/vcenter/rebalance', 'owner', {})).status, 409, '꺼져 있으면 다시 배정할 것이 없다');
   const on = await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: true });
   assert.equal(on.status, 200);
-  assert.deepEqual(saved().vcenter, { enabled: true, count: 0, pins: { 'vc-a': 'vc-2' } });
+  assert.deepEqual(saved().vcenter, { enabled: true, count: 0, pins: { 'vc-a': 'vc-2' }, rev: settings.ENABLE_REV }, '화면에서 켜면 판이 함께 적힌다');
   assert.equal(on.j.vcenter.configured.enabled, true);
   assert.equal((await call('PUT', '/collect-workers/vcenter', 'owner', { count: 3 })).status, 200);
-  assert.deepEqual(saved().vcenter, { enabled: true, count: 3, pins: { 'vc-a': 'vc-2' } }, '작업자 수만 바뀐다');
+  assert.deepEqual(saved().vcenter, { enabled: true, count: 3, pins: { 'vc-a': 'vc-2' }, rev: settings.ENABLE_REV }, '작업자 수만 바뀐다');
   assert.equal((await call('POST', '/collect-workers/vcenter/pin', 'owner', { id: 'vc-a', worker: null })).status, 200);
   assert.deepEqual(saved().vcenter.pins, {});
   assert.equal((await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: false, count: 0 })).status, 200);
-  assert.deepEqual(saved().vcenter, { enabled: false, count: 0, pins: {} });
+  assert.deepEqual(saved().vcenter, { enabled: false, count: 0, pins: {}, rev: settings.ENABLE_REV }, '끄면 판은 그대로 둔다(다시 켤 때 다시 적는다)');
   const acts = auditLines().filter((l) => l.target === '수집 작업자(vCenter)').map((l) => l.action);
   assert.deepEqual(acts, ['수집 작업자 고정', '수집 작업자 켜기', '수집 작업자 설정 변경', '수집 작업자 고정 풀기', '수집 작업자 끄기']);
   assert.ok(auditLines().every((l) => l.user === 'noainred' || l.target !== '수집 작업자(vCenter)'));
@@ -146,7 +148,7 @@ test('켤 수 없으면 저장하지 않는다(코어 4개 미만) — 끄기는
   assert.ok(auditLines().some((l) => l.action === '수집 작업자 켜기 거절'));
   assert.equal((await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: false })).status, 200, '끄기는 된다');
   // 손으로 파일을 켜 놓아도 코어가 모자라면 띄우지 않는다(개수를 정했어도) — 화면과 같은 판정
-  fs.writeFileSync(FILE, JSON.stringify({ vcenter: { enabled: true, count: 3, pins: {} } })); settings._resetCollectWorkerSettingsCache();
+  fs.writeFileSync(FILE, JSON.stringify({ vcenter: { enabled: true, count: 3, pins: {}, rev: settings.ENABLE_REV } })); settings._resetCollectWorkerSettingsCache();
   const s = await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }]);
   assert.equal(s.enabled, false); assert.ok(s.reason.includes('코어(2개)'));
   cores = 16; useDeps();
@@ -344,22 +346,28 @@ test('넘기기는 확인한 뒤에 굳힌다 — 첫 수집 실패는 포탈이
   } finally { useDeps(); }
 });
 
-test('이 판에서는 잠겨 있다 — 설정 파일을 켜 두어도 띄우지 않고 · 켜기는 거절 · 메뉴는 숨김 · 데모 계정은 조회도 못 한다', async () => {
+test('비상용 끄기 · 켜짐의 판 — 환경 변수로 끄면 띄우지 않고 켜기를 거절한다 · 화면에서 켠 기록이 없는 켜짐은 꺼진 것으로 읽는다 · 메뉴가 보인다 · 데모 계정은 조회도 못 한다', async () => {
   const { demoGuestDenial } = await import('../src/auth/demoGuest.js');
   for (const p of ['/api/admin/collect-workers', '/api/admin/collect-workers/vcenter', '/api/admin/local-collector']) assert.ok(demoGuestDenial('GET', p), `데모 계정 조회 거절: ${p}`);
-  const before = process.env.COLLECT_WORKERS_PREVIEW;
-  delete process.env.COLLECT_WORKERS_PREVIEW;
-  cores = 16; useDeps({ unlocked: settings.collectWorkersUnlocked });
+  const before = process.env.COLLECT_WORKERS_DISABLE;
+  cores = 16;
   try {
+    // ① 기본은 열려 있다 · '1' 일 때만 끈다
+    delete process.env.COLLECT_WORKERS_DISABLE;
+    assert.equal(settings.collectWorkersUnlocked(), true);
+    for (const v of ['true', 'yes', '0', '']) { process.env.COLLECT_WORKERS_DISABLE = v; assert.equal(settings.collectWorkersUnlocked(), true, `'${v}' 로는 꺼지지 않는다('1' 만)`); }
+    process.env.COLLECT_WORKERS_DISABLE = '1';
+    useDeps({ unlocked: settings.collectWorkersUnlocked });
     assert.equal(settings.collectWorkersUnlocked(), false);
     const g = await call('GET', '/collect-workers', 'admin');
     assert.deepEqual({ locked: g.j.vcenter.locked, code: g.j.vcenter.cannot?.code, plan: g.j.vcenter.plan }, { locked: true, code: 'locked', plan: null });
     assert.equal(g.j.vcenter.cannot.reason, settings.COLLECT_WORKERS_LOCKED_REASON);
+    assert.ok(g.j.vcenter.cannot.reason.includes('COLLECT_WORKERS_DISABLE=1'), '무엇으로 꺼 두었는지 · 어떻게 푸는지 말한다');
     const r = await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: true });
     assert.deepEqual({ s: r.status, code: r.j.code }, { s: 409, code: 'cannot-locked' });
     assert.notEqual(fs.existsSync(FILE) && saved().vcenter.enabled, true, '거절된 켜기는 저장하지 않는다');
-    // 파일을 손으로 켜 두어도 작업자를 띄우지 않는다
-    fs.writeFileSync(FILE, JSON.stringify({ vcenter: { enabled: true, count: 2, pins: {} } })); settings._resetCollectWorkerSettingsCache();
+    // 화면에서 켜 둔 설정이어도(판이 맞아도) 띄우지 않는다
+    fs.writeFileSync(FILE, JSON.stringify({ vcenter: { enabled: true, count: 2, pins: {}, rev: settings.ENABLE_REV } })); settings._resetCollectWorkerSettingsCache();
     sup = mkSup(); useDeps({ unlocked: settings.collectWorkersUnlocked });
     const s = await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }, { id: 'vc-b', host: 'h' }]);
     assert.deepEqual({ enabled: s.enabled, reason: s.reason }, { enabled: false, reason: settings.COLLECT_WORKERS_LOCKED_REASON });
@@ -369,18 +377,36 @@ test('이 판에서는 잠겨 있다 — 설정 파일을 켜 두어도 띄우�
     await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }]);
     await disp.collectVcenter({ id: 'vc-a', host: 'h' }, {});
     assert.equal(direct, 1, '포탈이 직접 수집한다');
-    // 풀면(개발 · 시험) 같은 파일로 켜진다
-    process.env.COLLECT_WORKERS_PREVIEW = '1';
+    // 변수를 지우면 같은 파일로 켜진다
+    delete process.env.COLLECT_WORKERS_DISABLE;
     sup = mkSup(); useDeps({ unlocked: settings.collectWorkersUnlocked });
     assert.equal((await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }, { id: 'vc-b', host: 'h' }])).enabled, true);
-    for (const v of ['true', 'yes', '0', '']) { process.env.COLLECT_WORKERS_PREVIEW = v; assert.equal(settings.collectWorkersUnlocked(), false, `'${v}' 로는 풀리지 않는다('1' 만)`); }
+    // ② 켜짐의 판: 잠겨 있던 판에서 손으로 적어 둔 켜짐(rev 없음 · 낮음)은 꺼진 것으로 읽는다 — 판을 올리는 순간 누구도 누르지 않았는데 작업자가 뜨지 않는다
+    for (const stale of [{ enabled: true, count: 2, pins: {} }, { enabled: true, rev: 1 }, { enabled: true, rev: '2' }, { enabled: true, rev: -1 }]) {
+      fs.writeFileSync(FILE, JSON.stringify({ vcenter: stale })); settings._resetCollectWorkerSettingsCache();
+      assert.equal(settings.loadCollectWorkerSettings().vcenter.enabled, false, JSON.stringify(stale));
+      sup = mkSup(); useDeps({ unlocked: settings.collectWorkersUnlocked });
+      const s2 = await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }]);
+      assert.equal(s2.enabled, false);
+      assert.equal(sup.state.size, 0, '띄우지 않았다');
+    }
+    assert.equal(JSON.parse(fs.readFileSync(FILE, 'utf8')).vcenter.enabled, true, '읽기만으로 파일을 고치지 않는다');
+    // 화면(라우트)에서 켜면 판이 함께 적히고, 그 파일은 다음 기동에도 켜짐이다. 본문이 rev 를 보내도 받지 않는다.
+    fs.rmSync(FILE, { force: true }); settings._resetCollectWorkerSettingsCache(); sup = mkSup(); useDeps();
+    const on = await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: true, rev: 99 });
+    assert.equal(on.status, 200, JSON.stringify(on.j).slice(0, 200));
+    assert.deepEqual({ enabled: saved().vcenter.enabled, rev: saved().vcenter.rev }, { enabled: true, rev: settings.ENABLE_REV });
+    settings._resetCollectWorkerSettingsCache();
+    assert.equal(settings.loadCollectWorkerSettings().vcenter.enabled, true, '다시 읽어도 켜짐');
+    const off = await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: false });
+    assert.equal(off.status, 200);
+    assert.equal(saved().vcenter.enabled, false);
   } finally {
-    if (before === undefined) delete process.env.COLLECT_WORKERS_PREVIEW; else process.env.COLLECT_WORKERS_PREVIEW = before;
+    if (before === undefined) delete process.env.COLLECT_WORKERS_DISABLE; else process.env.COLLECT_WORKERS_DISABLE = before;
     fs.rmSync(FILE, { force: true }); settings._resetCollectWorkerSettingsCache(); sup = mkSup(); useDeps();
   }
-  // 메뉴는 숨긴다(주소로 직접 들어오면 화면이 사유를 말한다)
-  const { stripComments } = await import('./_stripComments.js');
-  const web = stripComments(fs.readFileSync(new URL('../../web/src/views/Settings.jsx', import.meta.url), 'utf8'));
-  assert.match(web, /\{ k: 'collect-workers',[^\n]*\n\s*hidden: true, show: \(\) => false \},/, '설정 메뉴에서 숨김');
-  assert.match(web, /function settingsMeta\(\) \{ return SUB\.filter\(\(s\) => !s\.hidden\)\.map\(/, '기능 사용 현황의 메뉴 목록에도 내지 않는다');
+  // 메뉴가 보인다(v3.96.0 — 잠금을 풀었다). 검색 목록에도 나온다.
+  const ui = fs.readFileSync(new URL('../../web/src/views/Settings.jsx', import.meta.url), 'utf8');
+  const row = ui.slice(ui.indexOf("{ k: 'collect-workers'"), ui.indexOf("{ k: 'metrics'"));
+  assert.ok(row.includes("group: 'collect'") && !/hidden: true|show: \(\) => false/.test(row), '수집 작업자 메뉴를 숨기지 않는다');
 });

@@ -120,7 +120,7 @@ export function createSupervisor(over = {}) {
     backoff: 0, timer: null, readyTimer: null, pingTimer: null, pingId: 0, misses: 0, lastPongAt: null, stats: null, prevCpu: null, cpuPct: null,
     inflight: new Map(), waiters: [], haltedAt: null, haltReason: '', tasks: [],
     asks: 0, notes: 0, talkDropped: 0, talkAt: 0, talkN: 0, talkWarned: false, talkOverRun: 0, noteTail: Promise.resolve(),
-    stopping: null, logAt: 0, logN: 0, logDropped: 0, permission: null,
+    stopping: null, logAt: 0, logN: 0, logDropped: 0, permission: null, nextStartAt: null,
   });
   /**
    * 통로로 보낸다 — **콜백을 준다**(점검 C1): 콜백 없이 보내다 실패하면(통로가 닫힘 — 작업자가 방금 죽음) Node 는 던지지 않고 ChildProcess 에 'error' 이벤트를 낸다.
@@ -171,7 +171,7 @@ export function createSupervisor(over = {}) {
     child.on('message', (m) => onMessage(w, child, m));
     w.readyTimer = unref(deps.setTimeout(() => {
       if (w.child !== child || w.state !== 'starting') return;
-      deps.log.warn?.(`[collect-worker] ${w.name} 이(가) ${Math.round(deps.readyTimeoutMs / 1000)}초 안에 준비되지 않아 끝내고 다시 띄웁니다`);
+      deps.log.warn?.(`[collect-worker] ${w.name}: ${Math.round(deps.readyTimeoutMs / 1000)}초 안에 준비되지 않아 끝내고 다시 띄웁니다`);
       kill(child, 'SIGKILL');
     }, deps.readyTimeoutMs));
   }
@@ -300,7 +300,7 @@ export function createSupervisor(over = {}) {
       if (!w.pingAnswered) {
         w.misses += 1;
         if (w.misses >= deps.pingMisses) {
-          deps.log.warn?.(`[collect-worker] ${w.name} (pid ${w.pid}) 이(가) ${w.misses}번 연속 응답하지 않아 끝내고 다시 띄웁니다`);
+          deps.log.warn?.(`[collect-worker] ${w.name} (pid ${w.pid}): ${w.misses}번 연속 응답하지 않아 끝내고 다시 띄웁니다`);
           clearT(w, 'pingTimer');
           kill(child, 'SIGKILL');
           return;
@@ -318,16 +318,16 @@ export function createSupervisor(over = {}) {
     const ranMs = w.lastStartAt ? now - w.lastStartAt : 0;
     w.child = null; w.pid = null;
     w.lastExit = { at: now, code: code ?? null, signal: signal ?? null, ...(error ? { error } : {}), ranMs };
-    failInflight(w, () => new WorkerGoneError(`수집 작업자 ${w.name} 이(가) 일을 끝내기 전에 끝났습니다${signal ? `(${signal})` : code != null ? `(종료 코드 ${code})` : ''}`, w.name));
+    failInflight(w, () => new WorkerGoneError(`수집 작업자 ${w.name}: 일을 끝내기 전에 끝났습니다${signal ? `(${signal})` : code != null ? `(종료 코드 ${code})` : ''}`, w.name));
     const asked = !!child && w.stopping === child;   // 내가 끈 것(stop) — 죽음으로 세지 않는다
     if (asked) w.stopping = null;
     if (shuttingDown || !w.want) {
       // 멈춘(halted) 작업자를 껐다가 다시 켜도 멈춤은 풀리지 않는다(아래 ensure — 사람의 '다시 시도' 만 푼다). 여기서는 상태만 '꺼짐'.
-      w.state = 'stopped'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 꺼져 있습니다`, w.name, 'stopped')); return;
+      w.state = 'stopped'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name}: 꺼져 있습니다`, w.name, 'stopped')); return;
     }
     if (asked) {
       // 끄는 도중에 다시 켜졌다(대상 수가 줄었다 늘어난 경우) — 이 끝남은 요청한 것이다. 죽음으로 세지 않고 곧바로 다시 띄운다(점검 C8).
-      if (w.haltedAt) { w.state = 'halted'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 멈춰 있습니다 — ${w.haltReason}`, w.name, 'halted')); return; }
+      if (w.haltedAt) { w.state = 'halted'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name}: 멈춰 있습니다 — ${w.haltReason}`, w.name, 'halted')); return; }
       w.state = 'backoff'; spawn(w);
       return;
     }
@@ -338,14 +338,15 @@ export function createSupervisor(over = {}) {
     if (w.exits.length >= deps.haltAfter) {
       w.state = 'halted'; w.haltedAt = now;
       w.haltReason = `${Math.round(deps.haltWindowMs / 60_000)}분 안에 ${w.exits.length}번 끝났습니다(마지막: ${signal || (code != null ? `종료 코드 ${code}` : error || '알 수 없음')})`;
-      deps.log.error?.(`[collect-worker] ${w.name} 을(를) 멈춥니다 — ${w.haltReason}. 이 작업자의 대상은 포탈이 직접 수집합니다(화면에서 다시 시도할 수 있습니다)`);
-      flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 멈춰 있습니다 — ${w.haltReason}`, w.name, 'halted'));
+      deps.log.error?.(`[collect-worker] ${w.name}: 멈춥니다 — ${w.haltReason}. 이 작업자의 대상은 포탈이 직접 수집합니다(화면에서 다시 시도할 수 있습니다)`);
+      flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name}: 멈춰 있습니다 — ${w.haltReason}`, w.name, 'halted'));
       return;
     }
     w.backoff = Math.max(deps.backoffMinMs, w.backoff ? Math.min(BACKOFF_MAX_MS, w.backoff * 2) : deps.backoffMinMs);
     w.state = 'backoff';
-    deps.log.warn?.(`[collect-worker] ${w.name} 이(가) 끝났습니다(${signal || (code != null ? `종료 코드 ${code}` : error || '알 수 없음')}) — ${Math.round(w.backoff / 100) / 10}초 뒤 다시 띄웁니다`);
-    w.timer = unref(deps.setTimeout(() => { w.timer = null; spawn(w); }, w.backoff));
+    deps.log.warn?.(`[collect-worker] ${w.name}: 끝났습니다(${signal || (code != null ? `종료 코드 ${code}` : error || '알 수 없음')}) — ${Math.round(w.backoff / 100) / 10}초 뒤 다시 띄웁니다`);
+    w.nextStartAt = now + w.backoff;   // 화면의 '다음 시도 N초 뒤'
+    w.timer = unref(deps.setTimeout(() => { w.timer = null; w.nextStartAt = null; spawn(w); }, w.backoff));
   }
 
   /** 작업자가 일을 받을 때까지 기다린다(띄우는 중 · 다시 띄우기 대기일 때만 — 멈춤 · 꺼짐은 바로 거절). */
@@ -353,13 +354,13 @@ export function createSupervisor(over = {}) {
     // 끄는 중(끝난 것을 아직 못 봤다)은 '꺼짐' 이 아니다 — 그 작업자가 앞 주기의 일을 아직 하고 있을 수 있다. '꺼짐' 으로 답하면 부른 쪽이 직접 수집을 시작해 겹친다(점검 C8).
     if (w.child && (w.stopping === w.child || !w.want)) return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name} 을 끄는 중입니다`, w.name, 'not-ready'));
     if (w.state === 'ready') return Promise.resolve();
-    if (w.state === 'halted') return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 멈춰 있습니다 — ${w.haltReason}`, w.name, 'halted'));
-    if (w.state === 'stopped' || !w.want) return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 꺼져 있습니다`, w.name, 'stopped'));
+    if (w.state === 'halted') return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name}: 멈춰 있습니다 — ${w.haltReason}`, w.name, 'halted'));
+    if (w.state === 'stopped' || !w.want) return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name}: 꺼져 있습니다`, w.name, 'stopped'));
     return new Promise((resolve, reject) => {
       const x = { resolve, reject, timer: null };
       x.timer = unref(deps.setTimeout(() => {
         w.waiters = w.waiters.filter((y) => y !== x);
-        reject(new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) ${Math.round(waitMs / 1000)}초 안에 준비되지 않았습니다`, w.name));
+        reject(new WorkerUnavailableError(`수집 작업자 ${w.name}: ${Math.round(waitMs / 1000)}초 안에 준비되지 않았습니다`, w.name));
       }, waitMs));
       w.waiters.push(x);
     });
@@ -391,7 +392,7 @@ export function createSupervisor(over = {}) {
       if (!w) return Promise.resolve(true);
       w.want = false; clearT(w, 'timer');
       const child = w.child;
-      if (!child) { w.state = 'stopped'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name} 이(가) 꺼져 있습니다`, w.name, 'stopped')); return Promise.resolve(true); }
+      if (!child) { w.state = 'stopped'; flushWaiters(w, new WorkerUnavailableError(`수집 작업자 ${w.name}: 꺼져 있습니다`, w.name, 'stopped')); return Promise.resolve(true); }
       w.stopping = child;
       return new Promise((resolve) => {
         const t = unref(deps.setTimeout(() => kill(child, 'SIGKILL'), deps.stopKillMs));
@@ -406,13 +407,13 @@ export function createSupervisor(over = {}) {
      */
     async run(name, task, args, { signal = null, timeoutMs = 0, readyWaitMs = 10_000 } = {}) {
       const w = workers.get(name);
-      if (!w) throw new WorkerUnavailableError(`수집 작업자 ${name} 이(가) 없습니다`, name, 'missing');
+      if (!w) throw new WorkerUnavailableError(`수집 작업자 ${name}: 없습니다`, name, 'missing');
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('중단됨'), { name: 'AbortError' });
       await whenReady(w, readyWaitMs);
       // 준비를 기다리는 동안 온 중단을 놓치지 않는다(점검 C7 — 시한을 이미 넘긴 일을 그제야 보내면 작업자가 헛수집한다).
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('중단됨'), { name: 'AbortError' });
       const child = w.child;
-      if (!child || w.state !== 'ready') throw new WorkerUnavailableError(`수집 작업자 ${name} 이(가) 준비되지 않았습니다`, name);
+      if (!child || w.state !== 'ready') throw new WorkerUnavailableError(`수집 작업자 ${name}: 준비되지 않았습니다`, name);
       const id = ++seq;
       return new Promise((resolve, reject) => {
         let timer = null; let onAbort = null;
@@ -444,6 +445,7 @@ export function createSupervisor(over = {}) {
         cpuPct: w.cpuPct, rss: w.stats?.rss ?? null, heapUsed: w.stats?.heapUsed ?? null, elu: w.stats?.elu ?? null,
         lastPongAt: w.lastPongAt, pongAgeMs: w.lastPongAt ? now - w.lastPongAt : null, tasks: [...w.tasks],
         asks: w.asks, notes: w.notes, talkDropped: w.talkDropped, logDropped: w.logDropped,
+        nextStartAt: w.state === 'backoff' ? w.nextStartAt : null,
         // 프로세스 수준 쓰기 금지(Node 권한 모델)가 걸렸는가 — false 면 안쪽 겹(쓰기 진입점 거절)만 동작한다. 아직 띄운 적이 없으면 null.
         permission: w.permission,
       }));

@@ -3,7 +3,7 @@
 `server/src` 가 실제로 읽는 환경변수 **803개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-16)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-17)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -123,7 +123,7 @@
 | `COLLECT_WORKER_HEAP_MB` | `1024` |  | collectWorker/supervisor.js |
 | `COLLECT_WORKER_NAME` | `'worker'` |  | collectWorker/child.js |
 | `COLLECT_WORKER_TEST_TASKS` | `기본 아님('1' 일 때만 적용)` |  | collectWorker/tasks.js |
-| `COLLECT_WORKERS_PREVIEW` | `기본 아님('1' 일 때만 적용)` |  | collectWorker/settings.js |
+| `COLLECT_WORKERS_DISABLE` | `기본 적용('1' 로 끄기)` |  | collectWorker/settings.js |
 | `COLLECTOR_PULL_CONCURRENCY` | `4` |  | config.js |
 | `COLLECTOR_PULL_INTERVAL_MS` | `60000` | ✅ | config.js |
 | `COLLECTOR_TIMEOUT_MS` | `20000` |  | config.js |

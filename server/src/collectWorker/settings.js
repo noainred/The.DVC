@@ -13,14 +13,17 @@ import { makeJsonFileReader } from '../util/jsonFileRead.js';
 const FILE = path.join(config.configDir, 'collect-workers.json');
 export const COUNT_MAX = 16;
 /**
- * 이 판에서는 **잠겨 있다**(2026-12-16 사용자 결정 '집중 모니터링 먼저' — 1단계 점검(보안 · 화면 · 동등성 · 동시성)에서 고칠 것이 약 40건 나왔다:
- *   켜면 실제 OS 수집 점검 화면의 상태 · 수집 경고 로그 · GPU 강제 수집이 빠지고, 작업자 장애가 'vCenter 수집 실패' 알림 후보가 된다).
- *   고친 뒤 다음 판에서 연다. 그때까지는 설정 파일을 손으로 켜 두어도 작업자를 띄우지 않고(포탈이 직접 수집), 화면 메뉴는 숨기고, 켜기 요청은 거절한다.
- *   개발 · 시험은 환경 변수 `COLLECT_WORKERS_PREVIEW=1` 로 연다(운영에서 쓰지 말 것 — 위 결함이 그대로다).
+ * 비상용 끄기(환경 변수 `COLLECT_WORKERS_DISABLE=1`): 설정이 켜져 있어도 작업자를 띄우지 않고 포탈이 직접 수집한다 — 화면에서 끌 수 없는 상황(포탈이 뜨자마자 문제가 날 때)의 탈출구.
+ * 화면은 '켤 수 없음' 과 사유를 보이고 켜기 요청은 거절한다. (v3.93.1 ~ v3.95 는 이 자리에 '이 판에서는 잠김' 이 있었다 — 1단계 점검의 수정이 끝나 v3.96.0 에서 열었다.)
  */
-export const collectWorkersUnlocked = () => process.env.COLLECT_WORKERS_PREVIEW === '1';
-export const COLLECT_WORKERS_LOCKED_REASON = '수집 작업자는 이 판에서 아직 열리지 않았습니다 — 점검에서 찾은 결함을 고친 뒤 다음 판에서 열립니다(그때까지 이 포탈이 직접 수집합니다).';
-export const DEFAULTS = Object.freeze({ vcenter: Object.freeze({ enabled: false, count: 0, pins: Object.freeze({}) }) });
+export const collectWorkersUnlocked = () => process.env.COLLECT_WORKERS_DISABLE !== '1';
+export const COLLECT_WORKERS_LOCKED_REASON = '환경 변수 COLLECT_WORKERS_DISABLE=1 로 수집 작업자를 꺼 두었습니다 — 이 포탈이 직접 수집합니다(풀려면 그 변수를 지우고 포탈을 다시 시작하세요).';
+/**
+ * '켜짐' 의 판(rev). 화면에서 켤 때 이 값을 함께 적는다. 파일에 enabled:true 가 있어도 rev 가 이보다 낮으면(잠겨 있던 판에서 손으로 적어 둔 것 · 다른 도구가 쓴 것)
+ * **꺼진 것으로 읽는다** — 잠금이 풀리는 판으로 올리는 순간 누구도 누르지 않았는데 작업자가 뜨지 않게(2026-12-17 결정: 안전한 쪽 · 관리자가 화면에서 직접 켠다).
+ */
+export const ENABLE_REV = 2;
+export const DEFAULTS = Object.freeze({ vcenter: Object.freeze({ enabled: false, count: 0, pins: Object.freeze({}), rev: 0 }) });
 const PIN_NAME = /^vc-(?:[1-9]|1[0-6])$/;
 
 const _reader = makeJsonFileReader(() => FILE, { tag: 'collect-workers' });
@@ -29,9 +32,10 @@ let _readError = false;
 
 /** 한 영역(vcenter)의 설정을 좁힌다 — 아는 칸 · 범위만. */
 export function normalizeVcenter(p, base = DEFAULTS.vcenter) {
-  const out = { enabled: base.enabled, count: base.count, pins: { ...base.pins } };
+  const out = { enabled: base.enabled, count: base.count, pins: { ...base.pins }, rev: Number.isInteger(base.rev) ? base.rev : 0 };
   if (!p || typeof p !== 'object' || Array.isArray(p)) return out;
   if (typeof p.enabled === 'boolean') out.enabled = p.enabled;
+  if (Number.isInteger(p.rev) && p.rev >= 0 && p.rev <= 99) out.rev = p.rev;
   if (p.count != null && String(p.count).trim() !== '') {
     const n = Number(p.count);
     if (Number.isInteger(n) && n >= 0 && n <= COUNT_MAX) out.count = n;
@@ -54,6 +58,11 @@ export function loadCollectWorkerSettings() {
   let vcenter = normalizeVcenter(null);
   if (r.kind === 'corrupt') console.warn(`[collect-worker] 설정 로드 실패 — 원본을 .corrupt 로 보존하고 꺼진 상태로 시작합니다: ${safeLoadText(r.error) || '사유 미상'}`);
   else if (r.kind === 'ok') vcenter = normalizeVcenter(r.value?.vcenter);
+  // 이 판의 화면에서 켠 것이 아니면 꺼진 것으로 읽는다(ENABLE_REV 머리말). 파일은 고치지 않는다 — 화면에서 켜면 그때 rev 와 함께 다시 쓴다.
+  if (vcenter.enabled && !(vcenter.rev >= ENABLE_REV)) {
+    vcenter = { ...vcenter, enabled: false };
+    console.warn('[collect-worker] 설정 파일에 켜짐으로 적혀 있지만 이 판의 화면에서 켠 기록이 없어 꺼진 상태로 시작합니다 — 설정 › 수집 작업자에서 켜세요(그때까지 이 포탈이 직접 수집합니다)');
+  }
   cache = { vcenter };
   return cache;
 }
@@ -68,6 +77,8 @@ export function saveCollectWorkerSettings(body = {}) {
   if (no) throw Object.assign(new Error(no.reason), { status: 409, code: no.code });
   const cur = loadCollectWorkerSettings();
   const next = { vcenter: normalizeVcenter(body?.vcenter, cur.vcenter) };
+  // 켜는 저장에는 판을 적는다(이 함수는 관리 라우트만 부른다 — 사람이 화면에서 켠 것). 본문이 rev 를 보내도 받지 않는다.
+  next.vcenter.rev = next.vcenter.enabled ? ENABLE_REV : (Number.isInteger(cur.vcenter.rev) ? cur.vcenter.rev : 0);
   atomicWriteFileSync(FILE, JSON.stringify(next, null, 2), { mode: 0o600 });
   cache = next;
   return next;

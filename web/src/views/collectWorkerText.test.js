@@ -53,7 +53,7 @@ describe('머리 배지 — 가장 무거운 상태 하나', () => {
     expect(headBadge(base({ summary: { ...s, workersReady: null } })).color).toBe('amber');
     // 꺼진 작업자(stopped)는 어느 셈에도 들지 않는다 — 서버가 따로 센다(workersStopped)
     expect(headBadge(base({ summary: { ...s, workersStopped: 3 } })).label).toBe('켜짐 · 작업자 2개 정상');
-    expect(headBadge(base({ enabled: false, configured: { enabled: true }, reason: '잠김', cannot: { code: 'locked', reason: 'x' } }))).toEqual({ label: '이 판에서는 잠김', color: 'gray' });
+    expect(headBadge(base({ enabled: false, configured: { enabled: true }, reason: '잠김', cannot: { code: 'locked', reason: 'x' } }))).toEqual({ label: '환경 변수로 꺼 둠', color: 'gray' });
   });
   it('설명 한 줄', () => {
     expect(headDesc(base())).toContain('별도 프로세스가 맡습니다');
@@ -127,6 +127,13 @@ describe('안내 — 정상이 아닐 때 무엇을 말하는가', () => {
     expect(ns[3].text).toContain('(22 / 29)'); expect(ns[3].text).toContain('3분 안에 성공하지 못하면 포탈에 둡니다');
     expect(ns[4].text).toContain('‘다시 배정’');
     expect(notices(base(), NOW)).toEqual([]);
+    // 프로세스 수준 쓰기 금지가 빠진 작업자가 있으면 말한다(조용히 넘어가지 않는다 — 안쪽 방어선은 동작한다는 것도 함께)
+    const np = notices(base({ summary: { ...base().summary, workersNoPermission: 2 } }), NOW);
+    expect(np).toHaveLength(1);
+    expect(np[0]).toMatchObject({ tone: 'amber' });
+    expect(np[0].text).toContain('작업자 2개에 프로세스 수준의 쓰기 금지가 걸리지 않았습니다');
+    expect(np[0].text).toContain('쓰기 진입점의 거절은 동작합니다');
+    expect(notices(base({ summary: { ...base().summary, workersNoPermission: 0 } }), NOW)).toEqual([]);
   });
   it('처음 띄우는 중은 ‘다시’ 가 아니다 · 다시 띄우는 중에는 횟수와 다음 시도를 말한다(받았을 때만)', () => {
     const first = notices(base({ workers: [{ name: 'vc-1', state: 'starting', restarts: 0, vcenters: 4 }] }), NOW);

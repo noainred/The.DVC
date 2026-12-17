@@ -3,6 +3,8 @@
  *
  * 원칙(화면 규약): 못 읽은 값은 null(0 이 아니다) · 늦은 값은 '오래됨' 으로(정상에 넣지 않는다) · 주기 · 상한 숫자는 여기서 실어 보낸다(화면에 박지 않는다).
  * 싣지 않는 것: vCenter 주소 · 계정 · 설정 폴더 경로. 이름과 id 는 싣는다(이 조회는 관리자 · 전체 범위 전용 — 라우트가 막는다).
+ * ⚠ 정정(점검 S-I3): '주소를 싣지 않는다' 는 **칸으로** 싣지 않는다는 뜻이다 — 오류 글(lastError · keptReason · fallbackReason · error · hint)에는 접속처(host:port)와
+ *   인증서 지문이 들어 있을 수 있다(연결 실패 · 장비 신원 거부의 안내문 그대로). 그래서 이 조회는 관리자 · 전체 범위에만 열려 있고 데모 계정에는 막혀 있다(auth/demoGuest.js).
  */
 import { autoVcWorkerCount, workerNames, planAssignment } from './assign.js';
 
@@ -117,7 +119,9 @@ export function buildVcenterWorkerView({ status, registry = [], snapshot = null,
       // 다시 띄우기를 기다리는 중이면 다음 시도 시각(감독이 알려 줄 때만 — 없으면 null 이고 화면은 그 말을 하지 않는다).
       nextStartAt: num(w.nextStartAt),
       haltedAt: num(w.haltedAt), haltReason: w.haltReason || null, inflight: num(w.inflight), pongAgeMs: num(w.pongAgeMs),
-      asks: num(w.asks), talkDropped: num(w.talkDropped),
+      asks: num(w.asks), talkDropped: num(w.talkDropped), logDropped: num(w.logDropped),
+      // 프로세스 수준 쓰기 금지(Node 권한 모델)가 걸렸는가 — false 면 쓰기 진입점의 거절만 동작한다(점검 S-I2: 조용히 빠지지 않게 화면이 말한다). 띄운 적이 없으면 null.
+      permission: typeof w.permission === 'boolean' ? w.permission : null,
       vcenters: g.vcenters, confirmed: g.confirmed, kept: g.kept,
       vms: g.vmsUnknown === g.vcenters && g.vcenters > 0 ? null : g.vms, vmsPartial: g.vmsUnknown > 0 && g.vmsUnknown < g.vcenters,
       lastOkAt: g.lastOkAt, maxMs: g.maxMs,
@@ -166,6 +170,8 @@ export function buildVcenterWorkerView({ status, registry = [], snapshot = null,
       workersDown: workers.filter(again).length,
       workersStarting: workers.filter((w) => w.state === 'starting' && !again(w)).length,
       workersStopped: workers.filter((w) => w.state === 'stopped').length,
+      // 프로세스 수준 쓰기 금지가 빠진 작업자 수(0 이 정상 · 띄운 적이 없으면 세지 않는다)
+      workersNoPermission: workers.filter((w) => w.permission === false).length,
     },
     // cpuWindowMs — 포탈 CPU 값이 몇 초 동안의 평균인가(측정 창 — perf/monitor 가 정한다 · 화면에 '30초' 를 박지 않는다).
     portal: { cpu: env.portalCpu || null, cpuWindowMs: num(env.portalCpuWindowMs), rss: num(env.portalRss), memTotal: num(env.memTotal), memAvailable: num(env.memAvailable) },

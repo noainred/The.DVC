@@ -402,7 +402,7 @@ class Store {
       // 수집 작업자(설계 docs/design/multi-process 1단계 — 기본 꺼짐): 켜져 있으면 vCenter 하나를 수집하는 함수만 '작업자에게 맡기기' 로 바뀐다.
       //   주기 판정 · 시한 · 인증 멈춤 · 마지막 정상값 유지 · 아래 합치기는 그대로 이 프로세스가 한다. 꺼졌으면 작업자가 끝난 것을 기다린 뒤 직접 수집한다(겹치지 않게).
       await syncVcenterWorkers(vcenters, { weightOf: (id) => { const c = this.vcCache.get(id); return (c?.ok ? c.data : c?.lastGood)?.vms?.length || 1; } })
-        .catch((e) => console.warn(`[collect] 수집 작업자 맞추기 실패 — 이번 주기는 직접 수집합니다: ${String(e?.message || e).slice(0, 200)}`));
+        .catch((e) => console.warn(`[collect] 수집 작업자 맞추기 실패 — 이번 주기는 직전 배정 그대로 수집합니다: ${String(e?.message || e).slice(0, 200)}`));
       const withDeadline = (vc) => collectWithDeadline(vc, vcDeadlineMs(vc), collectVcenter);
       const results = await collectPool(due, COLLECT_CONCURRENCY, (vc) => withDeadline(vc));
       results.forEach((r, i) => {

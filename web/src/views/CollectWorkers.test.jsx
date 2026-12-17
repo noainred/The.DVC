@@ -116,9 +116,10 @@ describe('다시 읽기에 실패한 동안 — ‘끄기’ 말고는 잠근다
 });
 
 describe('꺼짐 · 잠긴 판', () => {
-  it('잠긴 판에서는 ‘켜면 넘어갑니다’ 라 말하지 않는다 · 배지는 잠김', () => {
-    const html = render(view({ enabled: false, configured: { enabled: false, count: 0, pins: 0 }, workers: [], locked: true, cannot: { code: 'locked', reason: '이 판에서는 열리지 않았습니다.' } }));
-    expect(html).toContain('이 판에서는 잠김');
+  it('환경 변수로 꺼 둔 포탈에서는 ‘켜면 넘어갑니다’ 라 말하지 않는다 · 배지와 사유', () => {
+    const html = render(view({ enabled: false, configured: { enabled: false, count: 0, pins: 0 }, workers: [], locked: true, cannot: { code: 'locked', reason: '환경 변수 COLLECT_WORKERS_DISABLE=1 로 수집 작업자를 꺼 두었습니다.' } }));
+    expect(html).toContain('환경 변수로 꺼 둠');
+    expect(html).toContain('COLLECT_WORKERS_DISABLE=1');
     expect(html).toContain('지금은 아래 vCenter 를 이 포탈이 직접 수집합니다');
     expect(html).not.toContain('켜면 아래 vCenter 가 작업자에게 넘어갑니다');
   });

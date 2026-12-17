@@ -201,7 +201,8 @@ test('C8 · S-I4 — 멈춤은 껐다 켜도 남는다 · 끄는 중은 꺼짐�
   s3.ensure('z'); f3.last().ready();
   const t0 = Date.now();
   assert.equal(await s3.shutdown(), false);
-  assert.ok(Date.now() - t0 < 60 + 1_500 + 800, `붙잡히지 않는다(${Date.now() - t0}ms)`);
+  const CAP_MS = 2_400;   // stopKillMs + 감독의 종료 상한(1.5초) + 여유 — 끝없이 기다리는 회귀(수십 초 이상)와 확실히 갈린다
+  assert.ok(Date.now() - t0 < CAP_MS, `붙잡히지 않는다(${Date.now() - t0}ms)`);
   assert.deepEqual(f3.last().killed, ['SIGTERM', 'SIGKILL']);
 });
 
@@ -264,6 +265,17 @@ test('S-M3 · S-I2 · S-L3 · P-D5 — 상한을 연달아 넘기는 작업자�
   const s4 = mkSup({ fork: f4.fork, allowedFlags: new Set(['--permission', '--allow-fs-read', '--allow-worker']) });
   assert.equal(s4.get('q') ?? null, null); s4.ensure('q');
   assert.equal(s4.get('q').permission, true);
+  // 화면 재료: 다시 띄우기를 기다리는 동안의 다음 시도 시각 · 권한 모델 빠짐 · 버린 로그 줄 수(statusView 가 그대로 싣는다)
+  let tn = 9_000_000;
+  const f5 = fakeFork();
+  const s5 = mkSup({ fork: f5.fork, now: () => tn, backoffMinMs: 4_000, allowedFlags: new Set() });
+  s5.ensure('r'); f5.last().ready(); f5.last().end(1);
+  assert.deepEqual({ state: s5.get('r').state, next: s5.get('r').nextStartAt }, { state: 'backoff', next: tn + 4_000 });
+  const { buildVcenterWorkerView } = await import('../src/collectWorker/statusView.js');
+  const view = buildVcenterWorkerView({ status: { enabled: true, workers: s5.status(), assign: [], cores: 16, configured: { enabled: true, count: 1, pins: {} } }, registry: [], env: { now: tn } });
+  assert.deepEqual({ next: view.workers[0].nextStartAt, perm: view.workers[0].permission, noPerm: view.summary.workersNoPermission, logDropped: view.workers[0].logDropped }, { next: tn + 4_000, perm: false, noPerm: 1, logDropped: 0 });
+  // 화면에 그대로 실리는 서버 문구(되받은 사유 · 마지막 오류)에 조사 병기가 없다
+  for (const rel of ['collectWorker/supervisor.js', 'collectWorker/vcenterDispatch.js', 'collectWorker/notes.js', 'collectWorker/settings.js']) assert.ok(!/이\(가\)|을\(를\)|은\(는\)/.test(src(rel)), `${rel} 의 문구에 조사 병기`);
   // S-L3 · P-D5: 환경
   const env = childEnv({ PATH: '/bin', UPGRADE_EDGES: '[{"url":"https://e","token":"t0ken"}]', upgrade_edges: 'x', VC_TIMEOUT_MS: '9', SOAP_PARSE_MIN_CHARS: '1' });
   assert.ok(!('UPGRADE_EDGES' in env) && !('upgrade_edges' in env), '값 안에 엣지 관리자 토큰이 든 변수는 넘기지 않는다');
@@ -390,7 +402,7 @@ test('S-L2 · P-D3 · P-D2 — 작업자 결과를 정제한다 · 파생 알람
 test('P-D1 · S-I6 — 작업자 장애는 유예 안에서 vCenter 실패가 아니다(넘기면 실패) · 목 데이터 모드에서 작업자를 내린다', async () => {
   let now = 50_000_000;
   let mode = 'ok';
-  const gone = () => Object.assign(new Error('수집 작업자 vc-1 이(가) 일을 끝내기 전에 끝났습니다'), { name: 'WorkerGoneError', code: 'WORKER_GONE' });
+  const gone = () => Object.assign(new Error('수집 작업자 vc-1: 일을 끝내기 전에 끝났습니다'), { name: 'WorkerGoneError', code: 'WORKER_GONE' });
   const sup = fakeSup(async (n, a) => {
     if (mode === 'gone') throw gone();
     if (mode === 'notready') throw Object.assign(new Error('준비되지 않았습니다'), { code: 'WORKER_UNAVAILABLE', state: 'not-ready' });

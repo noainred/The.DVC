@@ -99,7 +99,7 @@ export function targetStatus(t, { now = Date.now() } = {}) {
 export function headBadge(v) {
   if (!v) return { label: '읽는 중', color: 'gray' };
   if (!v.enabled) {
-    if (v.cannot?.code === 'locked') return { label: '이 판에서는 잠김', color: 'gray' };
+    if (v.cannot?.code === 'locked') return { label: '환경 변수로 꺼 둠', color: 'gray' };
     if (v.configured?.enabled && v.reason) return { label: '켜 두었지만 돌지 않음', color: 'amber' };
     if (v.cannot) return { label: '켤 수 없음', color: 'gray' };
     return { label: '꺼짐', color: 'gray' };
@@ -182,6 +182,8 @@ export function notices(v, now = Date.now()) {
     if (n0(w.talkDropped) > 0) out.push({ tone: 'amber', worker: w.name, text: `작업자 ${w.name}: 포탈에 보낸 판정 요청 · 기록 ${intText(w.talkDropped)}건이 한도를 넘어 처리되지 않았습니다(판정 요청은 거절로 답해 그 연결은 맺지 않았습니다). 정상에서는 생기지 않습니다 — 포탈 로그의 ‘[collect-worker] ${w.name}’ 줄을 확인하세요.` });
   }
   const s = v.summary || {};
+  // 프로세스 수준 쓰기 금지(Node 권한 모델)가 이 서버의 Node 에 없어 빠졌다 — 조용히 넘어가지 않는다(안쪽 방어선은 그대로 동작한다는 것도 함께 말한다).
+  if (n0(s.workersNoPermission) > 0) out.push({ tone: 'amber', text: `이 서버의 Node 에는 권한 모델이 없어 작업자 ${intText(s.workersNoPermission)}개에 프로세스 수준의 쓰기 금지가 걸리지 않았습니다 — 쓰기 진입점의 거절은 동작합니다. Node 를 올리면 두 겹이 됩니다.` });
   if (s.probation > 0) out.push({ tone: 'amber', text: `vCenter 를 넘기는 중입니다(${intText(s.handed)} / ${intText(s.assigned)}) — 작업자의 첫 수집이 성공한 것을 확인한 뒤에 넘김으로 굳힙니다. 그 전에 실패한 주기는 이 포탈이 수집합니다${n0(v.probationMs) != null ? `(${Math.round(v.probationMs / 60_000)}분 안에 성공하지 못하면 포탈에 둡니다)` : ''}.` });
   if (s.kept > 0) out.push({ tone: 'amber', text: `${s.kept}곳은 작업자의 첫 수집이 성공하지 못해 이 포탈에 두었습니다(아래 표의 사유). ‘다시 배정’ 을 누르면 다시 시도합니다.` });
   return out;
@@ -236,7 +238,7 @@ export function staleReadText(error, readAt, now = Date.now()) {
   return `다시 읽지 못했습니다 — 아래는 ${when}마지막으로 읽은 값입니다(그 뒤의 변화는 보이지 않습니다): ${String(error || '').slice(0, 300)}`;
 }
 
-/** vCenter 배정 표의 설명 한 줄 — 켜짐 · 꺼짐 · 잠김(잠긴 판에서 ‘켜면 넘어갑니다’ 라 말하지 않는다). */
+/** vCenter 배정 표의 설명 한 줄 — 켜짐 · 꺼짐 · 켤 수 없음(켤 수 없을 때 ‘켜면 넘어갑니다’ 라 말하지 않는다). */
 export function targetsDesc(v) {
   if (v?.enabled) return 'VM 수가 고르게 나뉘도록 자동으로 배정합니다. 담당 작업자를 골라 고정할 수 있습니다(다음 주기에 그 vCenter 만 옮깁니다).';
   if (v?.cannot) return '지금은 아래 vCenter 를 이 포탈이 직접 수집합니다(법인 엣지가 수집하는 vCenter 는 엣지가 수집합니다).';

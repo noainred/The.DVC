@@ -26,7 +26,8 @@ import { collectFromVCenter, isVcAuthError } from '../vcenter/restClient.js';
 import { isTlsPeerError } from '../security/tlsTrust.js';
 import { putLocalFromWorker } from '../vcinfo/collect.js';
 import { dropVcCollectCaches } from '../hostcfg/cache.js';
-import { restampWorkerAlarms } from '../vcenter/soapClient.js';
+import { restampWorkerAlarms, gpuUtilForced } from '../vcenter/soapClient.js';
+import { setWorkerScopes, workerTlsScope } from './scope.js';
 import { closeUpdateSession } from '../vcenter/updateSession.js';
 import { config } from '../config.js';
 
@@ -46,6 +47,7 @@ let deps = { sup: supervisor, direct: collectFromVCenter, settings: loadCollectW
 export function _setVcenterDispatchDepsForTest(over = null) {
   deps = over ? { ...deps, ...over } : { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked, faultGraceMs: WORKER_FAULT_GRACE_MS, closeSession: closeUpdateSession, waitUpdates: () => config.vcWaitUpdates === true };
   st = fresh();
+  setWorkerScopes(null);
 }
 const eligible = (vc) => vc && typeof vc.id === 'string' && vc.id && vc.enabled !== false && !vc.maintenance && vc.collectMode !== 'site';
 const LISTS = ['hosts', 'vms', 'datastores', 'networks', 'alarms'];
@@ -64,24 +66,10 @@ export function sanitizeWorkerData(data, vcId) {
   return out;
 }
 
-/** 지금 이 작업자가 맡은 접속처(인증서 판정 물음을 담당 범위에 묶는다 — collectWorker/notes.js · 점검 S-M3). [{ host, port }] — 이름은 소문자. */
-export function workerTlsScope(name) {
-  const out = [];
-  for (const k of st.known.get(name) || []) {
-    const t = endpointOf(k.host);
-    if (t) out.push(t);
-  }
-  return out;
-}
-function endpointOf(host) {
-  const h = String(host ?? '').trim();
-  if (!h || h.length > 300) return null;
-  try { const u = new URL(/^[a-z]+:\/\//i.test(h) ? h : `https://${h}`); return { host: u.hostname.replace(/^\[|\]$/g, '').toLowerCase(), port: Number(u.port) || 443 }; } catch { return null; }
-}
-
 async function stopAll() {
   const names = st.workers;
   st.enabled = false; st.workers = []; st.assign = new Map(); st.known = new Map(); st.perVc = new Map(); st.owner = new Map();   // 끄면 '확인됨' 도 지운다 — 다시 켜면 처음부터 확인한다
+  setWorkerScopes(null);   // 맡은 접속처도 비운다(끝나는 작업자의 물음은 범위 밖 — 거절)
   await Promise.all(names.map((n) => deps.sup.stop(n)));   // 끝난 것을 확인한 뒤에 풀린다 — 이 뒤로는 포탈이 직접 수집해도 겹치지 않는다
 }
 
@@ -132,6 +120,8 @@ export async function syncVcenterWorkers(vcenters, { weightOf = () => 1 } = {}) 
   const known = new Map(names.map((n) => [n, []]));
   for (const [id, n] of owner) known.get(n).push({ id, host: hostOf.get(id) });
   st.owner = owner;
+  // 작업자마다 맡은 접속처(인증서 판정 물음의 범위 — scope.js · notes.js): **지금 수집하는** vCenter 만(점검중 · 비활성은 접속하지 않는다).
+  setWorkerScopes(names.map((n) => [n, targets.filter((vc) => assign.get(vc.id) === n).map((vc) => vc.host)]));
   if (!st.enabled || names.length !== st.workers.length) st.changedAt = deps.now();
   st.enabled = true; st.reason = ''; st.workers = names; st.assign = assign; st.known = known;
   for (const id of [...st.perVc.keys()]) if (!assign.has(id)) st.perVc.delete(id);
@@ -167,7 +157,7 @@ export async function collectVcenter(vc, { signal = null } = {}) {
   const confirmed = !!rec.confirmedAt;
   const firstTryAt = rec.firstTryAt ?? t0;
   try {
-    const gpuForce = deps.gpuForced ? deps.gpuForced() === true : (await import('../vcenter/soapClient.js')).gpuUtilForced() === true;
+    const gpuForce = (deps.gpuForced ? deps.gpuForced() : gpuUtilForced()) === true;
     const out = await deps.sup.run(name, 'vcenter.collect', { vc, known: st.known.get(name) || [], gpuForce }, { signal });
     if (!isDataShape(out?.data)) throw Object.assign(new Error(`수집 작업자 ${name} 가 돌려준 결과의 모양이 다릅니다`), { code: 'WORKER_BAD_RESULT' });
     const data = sanitizeWorkerData(out.data, vc.id);
@@ -229,3 +219,6 @@ export function vcenterWorkerStatus() {
     assign: [...st.assign].map(([id, worker]) => ({ id, worker, pinned: cfg.pins?.[id] === worker, ...(st.perVc.get(id) || {}) })),
   };
 }
+
+/** 그 작업자가 맡은 접속처(화면 · 시험용 — 판정은 notes.js 가 scope.js 에서 읽는다). */
+export { workerTlsScope };

@@ -34,17 +34,24 @@
   - 등록부는 정제한다(아는 kind 만 — `Object.hasOwn` · 아는 칸 · 글자 상한 · 지문 재정규화) · 물음 · 알림은 작업자마다 10초에 5,000건 상한(넘으면 버리고 센다 — 물음은 거절로 답한다).
 - 오류의 cause 사슬은 5겹까지 통로를 탄다(`CAUSE_DEPTH`) — 받는 쪽 판정(`describeError` · `tlsPeerErrorOf`)이 사슬 안의 코드를 읽는다(fetch failed → … → TlsPeerError).
 - 포탈 종료(`index.js gracefulExit`)는 `supervisor.shutdown()` 으로 작업자가 끝난 것을 확인하고 나간다.
-- **이 판에서는 잠겨 있다**(2026-12-16 사용자 결정 '집중 모니터링 먼저' — `settings.js collectWorkersUnlocked` · 회귀 `collectWorkerRoute` 마지막 시험): 설정 파일을 켜 두어도 띄우지 않고 ·
-  켜기 요청은 409 `cannot-locked` · 설정 메뉴는 숨김(`Settings.jsx show: () => false`). 개발 · 시험만 `COLLECT_WORKERS_PREVIEW=1`. **아래 '여는 조건' 을 닫기 전에 풀지 말 것.**
-- **여는 조건(1단계 점검 4축에서 확정한 것 — 재현 스크립트는 점검 보고에 있었다 · 요지만)**:
-  - 동등성(켜면 빠지는 것): ① `routes/admin/opsSettings.js` 가 `vmcfg/cache.js statusOf(vc.id)` 를 직접 읽어 작업자 수집 vCenter 의 실제 OS 수집 상태가 null ② 작업자 콘솔 줄이 포탈 `logbuffer` 에 안 들어온다(stdio inherit —
-    실시간 로그 · 로그 분석 · 엣지 로그에서 사라짐) ③ GPU 강제 수집 표지가 작업자 프로세스 전역이라 빠른 vCenter 의 `finally` 가 끈다 ④ `known` 이 수집 대상만이라 점검중 · 비활성 vCenter 의 작업자 캐시가 버려진다
-    ⑤ `putLocalFromWorker` 가 종류 단위로 덮어 작업자 재기동 뒤 조회 실패 한 번에 포탈의 정상 vcinfo 가 0 ⑥ 작업자 장애(WORKER_GONE · not-ready)가 'vCenter 수집 실패' 위험 알림 후보 · unreachable 로 셈
-    ⑦ `VC_WAIT_UPDATES=true` 일 때 포탈 증분 세션이 남고 작업자 종료 때 로그아웃 없음 ⑧ 파생 알람 발생 시각(`_alarmFirstSeen`)이 넘기기 · 재기동마다 초기화.
-  - 동시성: ① 죽은 작업자에 `child.send` → 'error' 이벤트가 uncaughtException 으로 샌다(Node 22 는 던지지 않는다 — `once('error')` 하나뿐 · try/catch 로 안 잡힘) ② 결과가 복제 불가면 `child.js send()` 가 삼키고 `leave(0)`
-    ③ '확인 중 되받기' 때 작업자 안 요청이 아직 열려 있다(REST `Promise.all`) → 일 끝낼 때 abort ④ 진행 중 stop/shutdown 의 '작업자 종료' 가 일의 오류로 와 직접 수집이 겹친다 ⑤ 판정 답을 기다리는 동안 닫힌 소켓이 undici 로 넘어간다
-    ⑥ `run()` 이 준비 대기 중의 중단을 놓친다 ⑦ halted 가 stop+ensure 로 resume 없이 풀린다 ⑧ 시험 타이밍(시한 400ms · after 가 kick 의 refresh 를 안 기다림 · try/finally 없음).
-  - 보안: ① `tls-judge` 물음을 작업자 담당 범위(known 주소 · subsystem)에 묶기 · host 정제 ② `audit` 알림의 user 고정 · 표지를 잘리지 않는 자리에 · 줄 예산 ③ 결과 정제(own 필터 · vcenter.id 강제) ④ `UPGRADE_EDGES` 를 env 가림에
-    ⑤ 통로 본문 크기 · 상한 초과 작업자는 끝내기 ⑥ 종료 대기에 시한 ⑦ mock 전환 때 작업자 내리기. (환경 가림은 위생이지 격리가 아니다 — 같은 계정이라 `/proc/<부모>/environ` 이 읽힌다.)
-  - 화면: vCenter 별 수집 주기로 '오래됨' 판정(서버 한 곳) · 한 번도 연결 못 한 vCenter 의 VM 0 → null · 조회 실패 때 상대 시각 멈춤 · 처음 띄우는 작업자를 '다시 띄우는 중' 이라 말함 · 1280px 에서 마지막 열 가림(설정 본문 폭 691px) · 단정 문구 · 조사 병기.
-  - 반증 · 장애/운영 점검은 중단돼 **돌리지 않았다** — 위를 고친 뒤 고친 코드로 돌린다(사용자 결정).
+- **v3.96.0 에서 열었다**(v3.93.1 ~ v3.95 는 잠겨 있었다 — 1단계 점검 4축의 확정분 약 45건을 고친 뒤). 비상용 끄기 `COLLECT_WORKERS_DISABLE=1`(켜기 409 `cannot-locked` · 띄우지 않음).
+  **켜짐에는 판(`rev` — `settings.js ENABLE_REV`)이 있다**: 화면에서 켤 때만 적히고, 판이 낮은 켜짐(잠긴 판에서 손으로 적은 것)은 꺼진 것으로 읽는다 — 판을 올리는 순간 저절로 뜨지 않게.
+- **1단계 점검에서 고친 것 — 되돌리지 말 것**(회귀 `collectWorkerStage1Fix` · `collectWorkerTls` · `collectWorkerRoute` · 웹 `collectWorkerText` · `CollectWorkers.test`):
+  - 통로: 보내기는 **`sendTo`(콜백) 하나**(콜백 없는 `child.send` 가 실패하면 Node 는 'error' 이벤트를 내고 듣는 곳이 없으면 포탈이 죽는다 · 'error' 는 `on` 으로 계속 듣는다) ·
+    결과는 **바이트(`packResult` · `unpackResult`)** 로 — 풀기 전에 크기를 본다(128MB · 넘긴 작업자는 끝낸다) · 복제할 수 없는 결과는 오류 결과로(작업자가 조용히 끝나지 않는다).
+  - 일: 끝나면(성공 · 실패) 그 일의 신호를 끊는다(열어 둔 요청이 남아 포탈의 직접 수집과 겹쳤다) · **끝나는 중에는 결과를 보내지 않는다**('작업자 종료' 가 일의 오류로 가면 포탈이 곧바로 직접 수집한다) ·
+    준비를 기다린 뒤 중단을 다시 본다.
+  - 상태: **끄는 중은 '꺼짐' 이 아니다**(`whenReady` 가 '준비됨' 보다 먼저 본다 — not-ready) · 멈춤(halted)은 stop + ensure 로 풀리지 않는다(`haltedAt` — resume 만) · 요청한 끝남(`stopping`)은 죽음으로 세지 않는다 ·
+    shutdown 은 상한 안에 풀린다(close 가 안 와도).
+  - 작업자 장애 ≠ vCenter 장애: 배분이 오류에 유예 표지를 달고(`WORKER_FAULT_GRACE_MS` 5분 — 처음 난 때부터) store 는 그 안에서 **캐시를 건드리지 않는다**('연결 실패' 로 적지 않는다 — 알림 · 연결 불가 집계). 넘기면 실패로.
+  - 적재(포탈): 결과 정제(`sanitizeWorkerData` — 객체만 · 이 vCenter 것만 · id 강제) · 파생 알람의 발생 시각은 포탈이 다시 찍는다(`restampWorkerAlarms`) · 한 번도 읽지 못한 vcinfo 종류가 포탈의 값을 지우지 않는다 ·
+    한 vCenter 의 상태를 직접 읽는 화면은 `statusViewOf`(작업자 줄 포함) · 처음 넘긴 순간 포탈의 증분 세션을 닫는다.
+  - 작업자 쪽: GPU 강제 표지는 **참조 수**(동시에 여러 vCenter) · 지킬 캐시 목록(known)은 점검중 · 비활성 vCenter 도(마지막 작업자) · 끝날 때 증분 세션 로그아웃(`onWorkerLeave` — 시한 안) ·
+    SOAP 해석 스레드는 작업자마다 2(`SOAP_PARSE_WORKERS` 를 운영자가 정했으면 그 값) · 환경에서 `UPGRADE_EDGES`(값 안에 토큰)도 뺀다. **환경 가림은 위생이지 격리가 아니다**(같은 계정 — `/proc/<부모>/environ`).
+  - 포탈 로그: 작업자의 stdout · stderr 는 **pipe** 로 받아 줄 그대로 `logbuffer.pushLog`(실시간 로그 · 로그 분석 · 엣지 로그) + 포탈 표준 출력에 그대로. Node 의 `--allow-worker` 경고 두 줄만 거른다. 줄 길이 · 창마다 줄 수 상한.
+  - 물음 · 알림: `tls-judge` 는 **그 작업자가 맡은 접속처(host · port) · 하위 시스템('vcenter')** 만(`notes.js` — 범위 밖은 거절 = 닫힘 · 포트는 수 형만) · 감사 알림의 user 는 늘 system · 표지는 세부의 **앞** · 작업자마다 줄 예산 ·
+    상한을 연달아(`TALK_KILL_WINDOWS`) 넘기면 그 작업자를 끝낸다 · 판정을 기다리는 동안 닫힌 소켓은 넘기지 않는다(`tlsTrust` settle).
+  - 화면: '오래됨' 은 서버가 vCenter 별 주기로 줄마다 판정(`statusView LATE_FACTOR`) · 연결한 적 없는 vCenter 의 수는 null · 권한 모델이 빠진 작업자는 상태(`permission:false`)와 안내로 밝힌다 · 문구에 조사 병기 없음(서버 문구도 — 화면에 그대로 실린다).
+- **남긴 것**(1단계 — 다음 점검의 첫 후보): 작업자가 다시 뜨면 구성 캐시가 비고 몇 주기에 걸쳐 다시 찬다(포탈 재시작과 같다) · 성능 카운터 카탈로그 캐시는 프로세스마다 · 일의 시한(`deadlineAt`)은 일을 받은 때부터 다시 잡는다(준비 대기만큼 늦다) ·
+  작업자는 처리하지 않은 거부(unhandledRejection)에 끝난다(포탈은 계속 돈다 — 다시 뜨고 계속되면 멈춘다) · 걸린 작업자는 포탈이 SIGKILL 로 죽으면 통로 끊김을 못 봐 남는다(단위 파일 `KillMode=mixed` 가 함께 끝낸다 — systemd 밖에서는 남는다) ·
+  통로가 받는 순간의 크기는 막지 못한다(결과는 바이트라 풀기 전에 버리지만, 물음 · 알림 본문은 상한 수와 '연달아 넘기면 끝냄' 뿐).

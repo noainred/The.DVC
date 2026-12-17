@@ -13,7 +13,7 @@
  */
 import { answerWorkerTlsJudge, noteWorkerTlsCount } from '../security/tlsTrust.js';
 import { logAuditMany } from '../audit.js';
-import { workerTlsScope } from './vcenterDispatch.js';
+import { workerTlsScope } from './scope.js';
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 /** 작업자가 쓰는 장비 신뢰 하위 시스템 — 1단계는 vCenter 수집뿐이다(2 · 3단계에서 종류가 늘면 여기에 더한다). */
