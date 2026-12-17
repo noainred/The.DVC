@@ -334,13 +334,18 @@ export function evaluate(snap, cfg = loadAlertConfig()) {
   }
   if (R.vcenterDown?.enabled) {
     for (const v of (snap.vcenters || []).filter((x) => x.status === 'unreachable')) {
-      out.push({ key: `vc:${v.id}`, vcenterId: v.id, severity: 'critical', title: `vCenter 수집 실패: ${v.name || v.id}`, detail: v.error || '연결 불가' });
+      // 수집 작업자 장애가 유예를 넘겨 이어진 경우(code WORKER_*) — vCenter 에 닿지 못한 것이 아니다. 제목이 그것을 말한다(키는 같다 — 해소 · 쿨다운 기억이 이어진다).
+      const byWorker = typeof v.code === 'string' && v.code.startsWith('WORKER_');
+      out.push({ key: `vc:${v.id}`, vcenterId: v.id, severity: 'critical', title: byWorker ? `수집 작업자 장애로 수집 못 함: ${v.name || v.id}` : `vCenter 수집 실패: ${v.name || v.id}`, detail: v.error || '연결 불가' });
     }
     // v2.768(점검 R3-C5-03): 위임 엣지의 보고 끊김은 '수집 실패(위험)' 가 아니라 '확인 불가' 다(healthReport 와 같은 판단) —
     //   별도 키(vcstale:)·warning 으로 알린다. vc: 키를 쓰면 엣지가 다시 unreachable 을 보낼 때 같은 키가 위험으로 바뀌며
     //   쿨다운·해소 기억이 섞인다. 판정은 공용 unreadVcenterReasons 의 'stale'(점검중·연결 불가가 우선) 한 벌.
     for (const v of snap.vcenters || []) {
       if (!v || v.id == null || !staleVc.has(String(v.id))) continue;
+      // 수집 작업자 장애로 잠깐 오래된 직접 수집 vCenter(store 가 staleBy 를 싣는다) — '엣지 보고 끊김' 이 아니다. 유예(몇 분) 안에 회복하거나 수집 실패로 올라가므로 여기서는
+      //   알리지 않고 보류한다(해소로 기록하지도 않는다 — 경보 · 호스트 · DS 알림은 위 fresh() 가 이미 보류한다).
+      if (v.staleBy === 'collect-worker') { held.add(`vcstale:${v.id}`); continue; }
       // v2.769(점검 R4-D1-5): 중앙 재기동 직후 일괄 경고 방지(위 vcStaleAlertDue). 기동 전부터 발생 중이던 것은 해소로 기록하지 않고 보류한다.
       if (!vcStaleAlertDue(v.receivedAt)) { held.add(`vcstale:${v.id}`); continue; }
       const at = numOrNull(v.receivedAt);

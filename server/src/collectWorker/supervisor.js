@@ -16,7 +16,7 @@
  */
 import { fork as nodeFork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PROTOCOL_V, isChildMessage, reviveError, serializeError, unpackResult, RESULT_MAX_BYTES, WorkerUnavailableError, WorkerGoneError } from './protocol.js';
+import { PROTOCOL_V, isChildMessage, reviveError, serializeError, jsonIssue, WorkerUnavailableError, WorkerGoneError } from './protocol.js';
 import { envPositive } from '../util/envNumber.js';
 
 export const CHILD_PATH = fileURLToPath(new URL('./child.js', import.meta.url));
@@ -31,12 +31,14 @@ const PING_MISSES = 3;
 const STOP_KILL_MS = 1_500;                  // 끝낼 때 SIGTERM 뒤 SIGKILL 까지
 // 작업자 하나가 보내는 물음 · 알림의 상한(창마다). 정상 양은 TLS 연결 수 정도다(주기당 수십) — 넘는 것은 결함이므로 버리고(물음은 거절 = 닫힘) 센다.
 export const TALK_WINDOW_MS = 10_000;
-export const TALK_MAX = 5_000;
+export const TALK_MAX = 1_000;   // 재점검 보안 축: 5,000 은 정상 양(연결 수 — 주기당 수십 ~ 수백)에 비해 너무 넉넉해, 상한 바로 아래로 물어 포탈을 15초 멈출 수 있었다
 // 상한을 넘긴 창이 이만큼 **연달아** 이어지면 그 작업자를 끝낸다(다시 뜬다 · 계속되면 멈춘다 — 점검 S-M3: 버리기만 하면 고장 난 작업자가 통로를 계속 채운다).
 export const TALK_KILL_WINDOWS = 3;
 // 작업자의 콘솔 줄(stdout · stderr)을 포탈의 로그에 싣는 상한 — 줄 길이 · 창마다 줄 수. 넘는 줄은 세고 버린다(포탈의 표준 출력에는 그대로 흘린다).
 const NODE_FLAG_NOISE = /^\(node:\d+\) SecurityWarning: The flag --allow-worker must be used|^\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)$/;
 export const LOG_LINE_MAX = 8_192;
+/** 틀 하나(콘솔 한 번의 출력)를 기다리는 상한 — 넘으면 끝 표지를 기다리지 않고 내보낸다(끝 표지가 오지 않는 출력이 메모리를 붙잡지 않게). */
+const LOG_FRAME_MAX = 65_536;
 export const LOG_WINDOW_MS = 10_000;
 export const LOG_MAX_LINES = 400;
 // 작업자 한 개의 힙 상한(MB). 넘으면 그 작업자만 끝나고 다시 뜬다(포탈은 영향 없음).
@@ -68,7 +70,9 @@ export function childEnv(env = process.env, { name = 'worker', testTasks = false
 }
 /** 작업자의 node 인자 — 부모의 실험 기능 표지만 물려주고(--experimental-sqlite 등) 진단 포트(--inspect*)는 물려주지 않는다. 힙 상한을 건다. */
 export function childExecArgv(parentArgv = process.execArgv, heapMb = WORKER_HEAP_MB, allowed = process.allowedNodeEnvironmentFlags) {
-  const keep = parentArgv.filter((a) => /^--(experimental-|no-warnings|disable-warning)/.test(a) && !/^--experimental-permission\b/.test(a));
+  // 물려주는 것: 값 없는 실험 기능 표지(--experimental-sqlite 등) · 경고 끄기. **코드를 싣는 표지는 물려주지 않는다**(--experimental-loader · --import · --require 류 — 포탈에 붙인
+  //   계측 · 로더가 작업자 안에서 돌면 쓰기 금지 · 통로 규약 밖의 코드가 실린다 — 재점검 보안 축). 값을 받는 실험 표지(=)도 뺀다.
+  const keep = parentArgv.filter((a) => (/^--experimental-[a-z0-9-]+$/.test(a) && !/loader|import|require|permission/.test(a)) || /^--no-warnings$/.test(a) || /^--disable-warning=[A-Za-z0-9_-]+$/.test(a));
   return [...keep, ...permissionArgv(allowed), `--max-old-space-size=${heapMb}`];
 }
 /**
@@ -93,10 +97,16 @@ const REAL_DEPS = () => ({
   // 작업자의 물음 · 알림을 처리하는 곳(포탈 쪽 등록부). 처음 올 때 싣는다 — 이 '틀' 이 판정 모듈(장비 신뢰 · 감사 로그)을 미리 끌어오지 않게.
   onAsk: async (kind, payload, ctx) => (await notesModule()).answerWorkerAsk(kind, payload, ctx),
   onNote: async (kind, payload, ctx) => (await notesModule()).handleWorkerNote(kind, payload, ctx),
-  talkWindowMs: TALK_WINDOW_MS, talkMax: TALK_MAX, talkKillWindows: TALK_KILL_WINDOWS, resultMaxBytes: RESULT_MAX_BYTES,
+  talkWindowMs: TALK_WINDOW_MS, talkMax: TALK_MAX, talkKillWindows: TALK_KILL_WINDOWS,
   // 작업자의 콘솔 줄 → 포탈의 로그 버퍼(실시간 로그 · 로그 분석 · 엣지 로그가 읽는 곳 — 점검 P-M2: stdio 를 그대로 물려주면 표준 출력에만 가고 버퍼에는 없었다).
   onLog: (level, line) => { logModule().then((m) => m.pushLog(level, line), () => {}); },
-  echo: (stream, text) => { try { (stream === 'stderr' ? process.stderr : process.stdout).write(text); } catch { /* 닫힌 출력 */ } },
+  // 포탈의 표준 출력으로 그대로 흘린다. 출력이 밀리면(느린 소비자) 작업자 쪽 읽기를 멈췄다가 비워지면 잇는다 — 멈추지 않으면 밀린 글이 포탈 메모리에 쌓인다(재점검: 100MB 에 RSS +143MB).
+  echo: (which, text, src) => {
+    const out = which === 'stderr' ? process.stderr : process.stdout;
+    let ok = true;
+    try { ok = out.write(text); } catch { return; }
+    if (ok === false && typeof src?.pause === 'function') { src.pause(); out.once('drain', () => { try { src.resume(); } catch { /* 끝남 */ } }); }
+  },
   logWindowMs: LOG_WINDOW_MS, logMaxLines: LOG_MAX_LINES, allowedFlags: undefined,
 });
 let _logModule = null;
@@ -152,7 +162,7 @@ export function createSupervisor(over = {}) {
       if (!w.permission && !permWarned) { permWarned = true; deps.log.warn?.('[collect-worker] 이 Node 에는 권한 모델 표지가 없어 작업자의 프로세스 수준 쓰기 금지가 걸리지 않습니다 — 쓰기 진입점의 거절만 동작합니다'); }
       child = deps.fork(deps.childPath, [], {
         env: childEnv(deps.env, { name: w.name, testTasks: deps.testTasks }), execArgv: argv,
-        serialization: 'advanced', stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true,
+        serialization: 'json', stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true,   // JSON — 'advanced'(v8 역직렬화)로 되돌리지 말 것: protocol.js 머리말 ⚠
       });
     } catch (e) {
       onEnd(w, null, null, null, String(e?.message || e).slice(0, 200));
@@ -179,36 +189,61 @@ export function createSupervisor(over = {}) {
   function kill(child, sig) { try { child.kill(sig); } catch { /* 이미 끝남 */ } }
 
   /**
-   * 작업자의 콘솔 줄을 받는다 — 포탈의 표준 출력에 **그대로** 흘리고(journal 은 예전과 같다) 줄마다 포탈의 로그 버퍼에 넣는다(P-M2).
-   * 줄은 고치지 않는다(로그 분석 · 엣지 로그의 무늬가 포탈이 직접 수집할 때와 같은 줄을 본다). 수준: stdout → info · stderr → warn, 줄에 '실패 · 오류 · error' 가 있으면 error
-   * (작업자의 console.warn 과 console.error 는 같은 stderr 로 온다 — 포탈이 직접 찍을 때의 수준과 완전히 같지는 않다). 줄 길이 · 창마다 줄 수에 상한.
+   * 작업자의 콘솔 출력을 받는다 — 포탈의 표준 출력에 흘리고(journal 은 예전과 같다) 포탈의 로그 버퍼에 넣는다(P-M2 · 재점검 N1).
+   * 작업자는 콘솔 한 번의 출력을 틀로 감싼다(child.js — \x1e 수준 \x1f 본문 \x1d): **수준이 그대로 오고**(warn 과 error 는 같은 stderr 라 틀 없이는 가르지 못한다)
+   * 여러 줄짜리 출력이 **한 항목**이 된다(포탈이 직접 찍을 때와 같다). 틀 없는 출력(Node 자체의 치명 오류 · 가로채지 않은 쓰기)은 줄 단위로: stdout → info · stderr → error.
+   * 본문은 고치지 않되 제어 문자는 바꾼다(ESC · CR · NUL 등 — 장비가 준 글이 그대로 실려 터미널 · 로그 화면을 흐트러뜨리지 않게). 한 항목의 길이 · 창마다 항목 수에 상한.
    */
   function pipeLog(w, stream, which) {
     if (!stream || typeof stream.on !== 'function') return;
     try { stream.setEncoding?.('utf8'); } catch { /* */ }
     let buf = '';
-    const emit = (line) => {
-      if (!line) return;
-      // 우리가 일부러 준 표지(--allow-worker — SOAP 해석 스레드)에 Node 가 작업자를 띄울 때마다 찍는 경고 두 줄은 포탈 로그에 싣지 않는다(표준 출력에는 그대로 흐른다):
+    const LEVEL = { i: 'info', w: 'warn', e: 'error' };
+    const emit = (text0, level) => {
+      // eslint-disable-next-line no-control-regex
+      const text1 = text0.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ');
+      if (!text1.trim()) return;
+      deps.echo(which, `${text1}\n`, stream);
+      // 우리가 일부러 준 표지(--allow-worker — SOAP 해석 스레드)에 Node 가 작업자를 띄울 때마다 찍는 경고 두 줄은 포탈 로그에 싣지 않는다(표준 출력에는 흐른다):
       //   운영자가 할 일이 없는 줄이 작업자가 뜰 때마다 경고로 쌓이고 로그 분석의 경고 수를 올린다.
-      if (NODE_FLAG_NOISE.test(line)) return;
+      if (NODE_FLAG_NOISE.test(text1)) return;
       const now = deps.now();
       if (now - w.logAt >= deps.logWindowMs || now < w.logAt) { w.logAt = now; w.logN = 0; }
       w.logN += 1;
       if (w.logN > deps.logMaxLines) { w.logDropped += 1; return; }
-      const text = line.length > LOG_LINE_MAX ? `${line.slice(0, LOG_LINE_MAX)}…` : line;
-      const level = which === 'stdout' ? 'info' : /실패|오류|error|fatal|exception/i.test(text.slice(0, 400)) ? 'error' : 'warn';
+      const text = text1.length > LOG_LINE_MAX ? `${text1.slice(0, LOG_LINE_MAX)}…` : text1;
       try { deps.onLog(level, text, w.name); } catch { /* 로그가 수집을 막지 않는다 */ }
     };
-    stream.on('data', (chunk) => {
-      const text = String(chunk);
-      deps.echo(which, text);
-      buf += text;
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) { emit(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1); }
-      if (buf.length > LOG_LINE_MAX * 2) { emit(buf); buf = ''; }   // 줄바꿈 없이 길게 오는 출력 — 붙잡지 않는다
-    });
-    stream.on('end', () => { if (buf) { emit(buf); buf = ''; } });
+    const untagged = which === 'stdout' ? 'info' : 'error';
+    const drain = (final) => {
+      for (;;) {
+        if (!buf) return;
+        if (buf.charCodeAt(0) === 0x1e) {
+          // 틀: \x1e L \x1f 본문 \x1d [\n]
+          const end = buf.indexOf('\x1d');
+          if (end < 0) {
+            if (buf.length > LOG_FRAME_MAX || final) { emit(buf.slice(buf.charCodeAt(2) === 0x1f ? 3 : 1), LEVEL[buf[1]] || untagged); buf = ''; }
+            return;   // 본문이 아직 다 오지 않았다
+          }
+          const tagged = buf.charCodeAt(2) === 0x1f;
+          emit(buf.slice(tagged ? 3 : 1, end), (tagged && LEVEL[buf[1]]) || untagged);
+          buf = buf.slice(end + 1);
+          if (buf.charCodeAt(0) === 0x0a) buf = buf.slice(1);
+          continue;
+        }
+        // 틀 없는 출력 — 줄바꿈 또는 다음 틀의 시작까지
+        const nl = buf.indexOf('\n'); const fr = buf.indexOf('\x1e');
+        const cut = nl >= 0 && (fr < 0 || nl < fr) ? nl : fr;
+        if (cut < 0) {
+          if (buf.length > LOG_LINE_MAX * 2 || final) { emit(buf, untagged); buf = ''; }   // 줄바꿈 없이 길게 오는 출력 — 붙잡지 않는다
+          return;
+        }
+        emit(buf.slice(0, cut), untagged);
+        buf = buf.slice(cut === nl ? cut + 1 : cut);
+      }
+    };
+    stream.on('data', (chunk) => { buf += String(chunk); drain(false); });
+    stream.on('end', () => drain(true));
     stream.on('error', () => { /* 끝나는 중 */ });
   }
 
@@ -216,7 +251,7 @@ export function createSupervisor(over = {}) {
     if (w.child !== child || !isChildMessage(m)) return;
     if (m.t === 'ready') {
       clearT(w, 'readyTimer');
-      w.state = 'ready'; w.readyAt = deps.now(); w.tasks = Array.isArray(m.tasks) ? m.tasks.filter((x) => typeof x === 'string').slice(0, 64) : [];
+      w.state = 'ready'; w.readyAt = deps.now(); w.tasks = Array.isArray(m.tasks) ? m.tasks.slice(0, 64).filter((x) => typeof x === 'string').map((x) => x.slice(0, 64)) : [];   // 자른 뒤에 거른다
       armPing(w, child);
       flushWaiters(w, null);
       return;
@@ -236,17 +271,7 @@ export function createSupervisor(over = {}) {
     if (!p) return;   // 늦게 온 답(이미 시한 · 중단으로 버린 일) — 버린다
     w.inflight.delete(m.id);
     p.cleanup();
-    if (!m.ok) { p.reject(reviveError(m.error)); return; }
-    // 결과는 바이트로 온다 — 풀기 전에 크기를 본다(S-L1). 상한을 넘겼거나 풀 수 없으면 그 일은 오류이고, 그런 것을 보낸 작업자는 끝낸다(다시 뜬다 — 작업자도 보내기 전에
-    //   같은 상한을 보므로 여기 걸리는 것은 고장이다).
-    let value;
-    try { value = unpackResult(m.bin, { max: deps.resultMaxBytes }); } catch (e) {
-      p.reject(e);
-      deps.log.warn?.(`[collect-worker] ${w.name} 의 결과를 받지 못해 끝내고 다시 띄웁니다: ${String(e?.message || e).slice(0, 200)}`);
-      kill(child, 'SIGKILL');
-      return;
-    }
-    p.resolve(value);
+    if (m.ok) p.resolve(m.value); else p.reject(reviveError(m.error));
   }
 
   /**
@@ -350,12 +375,16 @@ export function createSupervisor(over = {}) {
   }
 
   /** 작업자가 일을 받을 때까지 기다린다(띄우는 중 · 다시 띄우기 대기일 때만 — 멈춤 · 꺼짐은 바로 거절). */
-  function whenReady(w, waitMs) {
+  function whenReady(w, waitMs, failFastOnBackoff = false) {
     // 끄는 중(끝난 것을 아직 못 봤다)은 '꺼짐' 이 아니다 — 그 작업자가 앞 주기의 일을 아직 하고 있을 수 있다. '꺼짐' 으로 답하면 부른 쪽이 직접 수집을 시작해 겹친다(점검 C8).
     if (w.child && (w.stopping === w.child || !w.want)) return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name} 을 끄는 중입니다`, w.name, 'not-ready'));
     if (w.state === 'ready') return Promise.resolve();
     if (w.state === 'halted') return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name}: 멈춰 있습니다 — ${w.haltReason}`, w.name, 'halted'));
     if (w.state === 'stopped' || !w.want) return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name}: 꺼져 있습니다`, w.name, 'stopped'));
+    // 끝난 뒤 다시 띄우기를 기다리는 중 — 기다려 봐야 그 시간 안에 뜨지 않는다(2초부터 두 배). 곧바로 돌려보낸다: 기다리면 수집 주기 전체가 그만큼 늦어지고
+    //   다른 작업자 · 위임 vCenter 의 스냅샷 게시까지 함께 늦는다(재점검 동등성 N6 — 한 주기에 최대 10초). 띄우는 중(starting)은 곧 준비되므로 기다린다.
+    //   부른 쪽이 고른다(`failFastOnBackoff` — vCenter 배분은 켠다: 그 주기는 '작업자 장애' 로 넘기고 다음 주기에 다시 한다).
+    if (failFastOnBackoff && w.state === 'backoff') return Promise.reject(new WorkerUnavailableError(`수집 작업자 ${w.name}: 다시 띄우기를 기다리는 중입니다`, w.name));
     return new Promise((resolve, reject) => {
       const x = { resolve, reject, timer: null };
       x.timer = unref(deps.setTimeout(() => {
@@ -405,11 +434,14 @@ export function createSupervisor(over = {}) {
      * 작업자에게 일을 맡긴다. 결과로 풀리거나, 일의 오류(같은 name · code · status) · WorkerGoneError(끝남) · WorkerUnavailableError(멈춤 · 꺼짐) · AbortError(signal)로 거절된다.
      * @param {{signal?:AbortSignal, timeoutMs?:number, readyWaitMs?:number}} [opts]
      */
-    async run(name, task, args, { signal = null, timeoutMs = 0, readyWaitMs = 10_000 } = {}) {
+    async run(name, task, args, { signal = null, timeoutMs = 0, readyWaitMs = 10_000, failFastOnBackoff = false } = {}) {
       const w = workers.get(name);
       if (!w) throw new WorkerUnavailableError(`수집 작업자 ${name}: 없습니다`, name, 'missing');
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('중단됨'), { name: 'AbortError' });
-      await whenReady(w, readyWaitMs);
+      // 통로는 JSON 이다 — 인자에 옮길 수 없는 값(함수 · Map · Date …)이 있으면 조용히 빠지거나 바뀐다. 보내기 전에 부른 쪽 결함으로 돌려준다.
+      const badArg = jsonIssue(args);
+      if (badArg) throw Object.assign(new Error(`수집 작업자에 맡기는 일의 인자에 통로(JSON)로 옮길 수 없는 값이 있습니다 — ${badArg.replace(/^결과/, '인자')}`), { code: 'WORKER_BAD_ARGS' });
+      await whenReady(w, readyWaitMs, failFastOnBackoff);
       // 준비를 기다리는 동안 온 중단을 놓치지 않는다(점검 C7 — 시한을 이미 넘긴 일을 그제야 보내면 작업자가 헛수집한다).
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('중단됨'), { name: 'AbortError' });
       const child = w.child;

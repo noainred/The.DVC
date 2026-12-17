@@ -23,7 +23,8 @@ import { getInventory, pruneInventory } from './central/inventory.js';
 import { isStopped } from './security/emergencyStop.js';
 import { effectiveRequestTimeoutMs } from './vcenter/soapParse.js'; // v2.598 T2598-03 — 옛 저장값의 시한 상한
 import { poolSettled } from './util/pool.js'; // v2.575 IMP-08 — 동시성 풀 단일 소스
-import { collectVcenter, syncVcenterWorkers, stopVcenterWorkers, isWorkerFaultWithinGrace } from './collectWorker/vcenterDispatch.js'; // 수집 작업자(설계 multi-process 1단계) — 꺼져 있으면 예전 함수를 그대로 부른다
+import { collectVcenter, syncVcenterWorkers, stopVcenterWorkers, isWorkerFaultWithinGrace } from './collectWorker/vcenterDispatch.js';
+import { isWorkerInfraError } from './collectWorker/protocol.js'; // 수집 작업자(설계 multi-process 1단계) — 꺼져 있으면 예전 함수를 그대로 부른다
 
 /**
  * 사이트 위임 vCenter가 이 시간 이상 push가 없으면 'stale'로 표시(데이터는 계속 서빙).
@@ -416,12 +417,19 @@ class Store {
           vcAuthGuard.clearAuthStop(vc.id); // 다시 로그인됐다 — 정지 기록 해제(수동 실행으로 확인한 경우 포함)
         } else if (isWorkerFaultWithinGrace(r.reason)) {
           // 수집 작업자 장애(다시 뜨는 중 · 일 도중 끝남)로 이 주기를 수집하지 못했다 — **vCenter 의 장애가 아니다**(점검 P-D1). '연결 실패' 로 적으면 연결 불가 집계와
-          //   'vCenter 수집 실패(위험)' 알림에 들어가 틀린 말이 된다. 캐시를 건드리지 않는다(직전 값이 그대로 — 몇 주기 오래된 값). 유예(collectWorker WORKER_FAULT_GRACE_MS)를
-          //   넘기면 이 분기로 오지 않고 아래 실패 처리로 간다(오래됨 · 알림 — 값이 낡았다는 것을 끝없이 숨기지 않는다).
-          console.warn(`[collect] ${vc.id} (${vc.name}) 수집 작업자 장애로 이번 주기를 수집하지 못했습니다(직전 값을 유지합니다 — vCenter 연결 실패가 아닙니다): ${String(r.reason?.message || r.reason).slice(0, 200)}`);
+          //   'vCenter 수집 실패(위험)' 알림에 들어가 틀린 말이 된다. 직전 값을 두되 **'오래됨' 으로 표시한다**(workerFaultAt — 아래 병합이 stale · staleBy 를 싣는다):
+          //   표지 없이 두면 지난 값이 '지금 값' 으로 서빙되고 샘플러가 지금 시각으로 다시 적재했다(재점검 동등성 N3 — '오래됨은 정상에 넣지 않는다' 규약과 반대).
+          //   다음 시도를 그 vCenter 의 주기만큼 미루지 않는다(vcLast 를 되돌린다 — 작업자는 몇 초 안에 다시 뜬다 · 고지연 vCenter 의 긴 주기 × 2 까지 낡지 않게).
+          //   유예(collectWorker WORKER_FAULT_GRACE_MS)를 넘기면 이 분기로 오지 않고 아래 실패 처리로 간다(연결 불가 · 알림 — 그때의 문구는 작업자 장애임을 말한다).
+          console.warn(`[collect] ${vc.id} (${vc.name}) 수집 작업자 장애로 이번 주기를 수집하지 못했습니다(직전 값을 '오래됨' 으로 유지합니다 — vCenter 연결 실패가 아닙니다): ${String(r.reason?.message || r.reason).slice(0, 200)}`);
+          const prevF = this.vcCache.get(vc.id);
+          if (prevF?.ok && !prevF.workerFaultAt) this.vcCache.set(vc.id, { ...prevF, workerFaultAt: Date.now() });
+          this.vcLast.delete(vc.id);
         } else {
           const d = describeError(r.reason);
-          console.error(`[collect] ${vc.id} (${vc.name}) 연결 실패: ${d.message}${d.hint ? ` — ${d.hint}` : ''}`);
+          // 유예를 넘긴 수집 작업자 장애 — vCenter 에 닿지 못한 것이 아니므로 '연결 실패' 라 적지 않는다(로그 분석이 그 줄을 'vCenter 연결 테스트로 재현' 으로 안내한다 — 재점검 N4).
+          if (isWorkerInfraError(r.reason)) console.error(`[collect] ${vc.id} (${vc.name}) 수집 작업자 장애가 이어져 수집하지 못하고 있습니다: ${d.message} — 설정 › 수집 작업자에서 작업자 상태를 확인하세요`);
+          else console.error(`[collect] ${vc.id} (${vc.name}) 연결 실패: ${d.message}${d.hint ? ` — ${d.hint}` : ''}`);
           // v2.590(감사 F1): 자격증명 거부면 주기 수집을 멈춘다(재시도해도 결과가 같고 계정만 잠근다).
           // 조용히 멈추지 않는다 — 아래 병합 단계가 `authStopped` 를 vCenter 항목에 실어 화면이 말한다.
           if (isVcAuthError(r.reason)) {
@@ -532,7 +540,9 @@ class Store {
           const s = c.data;
           // 89회차 F1: 정상 분기 · lastGood 분기도 등록부 region 이 이긴다(v2.611 AUTHZ2611-05 — 점검중 · 위임 분기만 고쳤다). 캐시의 location 은
           //   수집 시각의 등록부 값이라, 관리자가 region 을 바꾸면 다음 수집까지(실패 중 lastGood 이면 보존 창 6시간까지) 지역 범위 판정이 옛 region 을 봤다.
-          merged.vcenters.push(withRegistryVcenter(s.vcenter, vc));
+          // 수집 작업자 장애로 새 값을 받지 못하는 중(유예 안) — 연결 상태는 그대로 두고 '오래됨' 을 싣는다(staleBy 로 엣지 보고 끊김과 가른다 — alerts.js 는 이 줄에
+          //   '엣지 보고 끊김' 알림을 내지 않는다). 공용 판정(metrics/unreadVcenters.js)이 '지금 값 아님' 으로 읽어 샘플러 · 집계가 이 vCenter 를 따로 센다.
+          merged.vcenters.push(c.workerFaultAt ? { ...withRegistryVcenter(s.vcenter, vc), stale: true, staleSince: c.at, staleBy: 'collect-worker' } : withRegistryVcenter(s.vcenter, vc));
           pushAll(merged.hosts, s.hosts);
           pushAll(merged.vms, s.vms);
           pushAll(merged.datastores, s.datastores);

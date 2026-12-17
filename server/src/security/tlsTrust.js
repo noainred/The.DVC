@@ -409,7 +409,8 @@ export function answerWorkerTlsJudge(payload) {
   } else {
     const fingerprint = normalizeFingerprint('tls', strOf(f.fingerprint, 200)) || '';
     facts = fingerprint
-      ? { resumed: false, fingerprint, meta: metaOf(f.meta), chainError: strOf(f.chainError, 64) || null }
+      // chainError 는 Node 의 오류 코드 꼴만(대문자 · 숫자 · 밑줄) — 자유 글로 받으면 작업자가 줄바꿈을 넣어 포탈 콘솔 · 감사 줄에 가짜 줄을 만든다(재점검 보안 축 — 재현)
+      ? { resumed: false, fingerprint, meta: metaOf(f.meta), chainError: /^[A-Z0-9_]{1,64}$/.test(String(f.chainError ?? '')) ? String(f.chainError) : (f.chainError ? 'UNKNOWN' : null) }
       : { resumed: false, fingerprint: '', hadRaw: f.hadRaw === true };
   }
   const v = judgeTlsFacts(facts, { subsystem, mode: o.mode, host, port });

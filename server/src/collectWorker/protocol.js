@@ -2,12 +2,16 @@
  * collectWorker/protocol.js — 포탈 ↔ 수집 작업자 사이 통로(IPC)의 말 모양(순수 — 설계 docs/design/multi-process §4 · 2026-12-16).
  *
  * 수집 작업자는 **이 포탈의 폴러를 프로세스 밖으로 꺼낸 것**이다: 접속 · 응답 해석만 하고, 결과는 포탈이 지금 폴러가 쓰는 것과 같은 함수로 적재한다.
- * 통로는 부모 · 자식 프로세스 사이의 IPC 하나뿐이다(포트 · 파일 · 토큰 없음). 직렬화는 구조화 복제('advanced' — Map · Date · typed array 가 그대로 간다).
+ * 통로는 부모 · 자식 프로세스 사이의 IPC 하나뿐이다(포트 · 파일 · 토큰 없음). 직렬화는 **JSON**(fork `serialization: 'json'`) — 아래 ⚠.
  *
  * 포탈 → 작업자: { t:'run', id, task, args } · { t:'cancel', id } · { t:'ping', id } · { t:'shutdown' }
- * 작업자 → 포탈: { t:'ready', v, pid, name, tasks } · { t:'result', id, ok, bin | error } · { t:'pong', id, … }
- *   결과 값은 **직렬화한 바이트(bin)** 로 싣는다(packResult · unpackResult): 포탈이 풀기 전에 크기를 본다 — 값 그대로 실으면 통로가 받는 순간 객체로 풀려
- *   상한을 걸 자리가 없다(점검 S-L1: 300MB 결과 넷이 포탈 RSS 를 1GB 넘게 올렸다 · 객체로 풀리면 바이트의 몇 배다). 작업자도 보내기 전에 같은 상한을 본다.
+ * 작업자 → 포탈: { t:'ready', v, pid, name, tasks } · { t:'result', id, ok, value | error } · { t:'pong', id, … }
+ *   ⚠ **통로는 JSON 이다 — 구조화 복제('advanced')로 되돌리지 말 것**(재점검 보안 축 — 재현): 구조화 복제는 받는 쪽이 v8 역직렬화를 부른다. 작업자는 장비 응답을 해석하는
+ *   프로세스라 신뢰 경계인데, 오염된 작업자가 보낸 0.9MB(크기 조절형 ArrayBuffer 수만 개)로 **포탈 프로세스가 V8 치명 오류로 죽었다**(try/catch · uncaughtException 을 지나친다 —
+ *   '작업자가 죽어도 포탈은 산다' 가 깨진다). 결과를 바이트로 실어 포탈이 `v8.deserialize` 하던 판(v3.96 개발 중)도 같았고, 길이 2^32-1 인 희소 배열로 포탈이 91초 멈췄다.
+ *   JSON 은 조밀한 배열 · 평범한 객체 · 원시값뿐이라 그 길이 없다. 대가: Map · Set · Date · typed array · BigInt 는 나르지 못한다 — 일의 결과에 그런 값이 있으면 **조용히 바뀌지 않게**
+ *   작업자가 보내기 전에 찾아 오류로 돌려준다(`jsonIssue`). undefined 칸은 빠지고 NaN · Infinity 는 null 이 된다(이 저장소의 '못 읽은 값은 null' 규약과 같은 방향).
+ *   결과의 크기는 작업자가 보내기 전에 본다(`RESULT_MAX_CHARS`). 통로가 **받는 순간**의 크기는 포탈이 막지 못한다(Node 가 줄 단위로 모아 해석한다 — CLAUDE.md '남긴 것').
  *                 { t:'ask', id, kind, payload }(포탈의 판정을 묻는다 — 답을 기다린다) · { t:'note', kind, payload }(포탈이 남길 사실 — 답 없음)
  * 포탈 → 작업자(물음의 답): { t:'answer', id, ok, value | error }
  *
@@ -18,23 +22,45 @@
  * 오류는 **아는 칸만** 실어 보낸다(serializeError) — 오류 객체에 붙은 요청 · 응답 · 자격증명이 통로를 타지 않게, 그리고 받는 쪽이
  * 오류 종류(인증 실패 · 시한 · 중단)를 같은 판정 함수로 읽을 수 있게(name · code · status 가 살아야 한다).
  */
-import v8 from 'node:v8';
+export const PROTOCOL_V = 3;   // 3: 통로를 JSON 으로(2 는 결과를 바이트로 — 쓰지 않는다)
 
-export const PROTOCOL_V = 2;   // 2: 결과를 바이트(bin)로
-
-/** 결과 하나의 바이트 상한 — 넘으면 그 일은 오류(WORKER_RESULT_TOO_LARGE)다. VM 수천 대 vCenter 의 스냅샷이 수 ~ 십수 MB 다(실측 1MB ≈ 메인 10ms). */
-export const RESULT_MAX_BYTES = 128 * 1024 * 1024;
-/** 결과 값 → 바이트(작업자). 복제할 수 없는 값(함수 등)이면 던진다 — 부른 쪽이 오류 결과로 돌려준다. */
-export function packResult(value, { max = RESULT_MAX_BYTES } = {}) {
-  const bin = v8.serialize(value);
-  if (bin.length > max) throw Object.assign(new Error(`일의 결과가 너무 큽니다(${Math.round(bin.length / 1048576)}MB — 상한 ${Math.round(max / 1048576)}MB)`), { code: 'WORKER_RESULT_TOO_LARGE' });
-  return bin;
+/** 결과 하나의 글자 수 상한(JSON) — 넘으면 그 일은 오류(WORKER_RESULT_TOO_LARGE)다. VM 수천 대 vCenter 의 스냅샷이 수 ~ 십수 MB 다. 작업자가 보내기 전에 본다. */
+export const RESULT_MAX_CHARS = 128 * 1024 * 1024;
+/**
+ * JSON 으로 옮기면 **조용히 다른 값이 되는** 것을 찾는다 — 첫 번째 자리의 경로(글자) 또는 null. Map · Set 은 {} 가 되고 Date 는 글자가 되고 typed array 는 색인 객체가 된다:
+ * 받는 쪽은 그것을 모른 채 쓴다. BigInt · 함수 · 순환은 stringify 가 던지거나 빠뜨린다. undefined · NaN 은 찾지 않는다(빠짐 · null — 머리말).
+ */
+export function jsonIssue(value, { maxDepth = 64 } = {}) {
+  const seen = new Set();
+  const walk = (v, path, depth) => {
+    if (v === null || v === undefined) return null;
+    const t = typeof v;
+    if (t === 'string' || t === 'number' || t === 'boolean') return null;
+    if (t !== 'object') return `${path}: ${t}`;
+    if (depth > maxDepth) return `${path}: 너무 깊음`;
+    if (seen.has(v)) return `${path}: 순환`;
+    const proto = Object.getPrototypeOf(v);
+    if (Array.isArray(v)) {
+      seen.add(v);
+      for (let i = 0; i < v.length; i++) { const r = walk(v[i], `${path}[${i}]`, depth + 1); if (r) return r; }
+      seen.delete(v);
+      return null;
+    }
+    if (proto !== Object.prototype && proto !== null) return `${path}: ${String(v?.constructor?.name || '객체').slice(0, 40)}`;
+    seen.add(v);
+    for (const k of Object.keys(v)) { const r = walk(v[k], `${path}.${k.slice(0, 60)}`, depth + 1); if (r) return r; }
+    seen.delete(v);
+    return null;
+  };
+  return walk(value, '결과', 0);
 }
-/** 바이트 → 결과 값(포탈). 크기를 먼저 본다 · 바이트가 아니거나 풀 수 없으면 던진다(WORKER_BAD_RESULT). */
-export function unpackResult(bin, { max = RESULT_MAX_BYTES } = {}) {
-  if (!(bin instanceof Uint8Array)) throw Object.assign(new Error('작업자의 결과가 바이트가 아닙니다'), { code: 'WORKER_BAD_RESULT' });
-  if (bin.length > max) throw Object.assign(new Error(`작업자의 결과가 너무 큽니다(${Math.round(bin.length / 1048576)}MB — 상한 ${Math.round(max / 1048576)}MB)`), { code: 'WORKER_RESULT_TOO_LARGE' });
-  try { return v8.deserialize(bin); } catch (e) { throw Object.assign(new Error(`작업자의 결과를 풀지 못했습니다: ${String(e?.message || e).slice(0, 120)}`), { code: 'WORKER_BAD_RESULT' }); }
+/** 작업자: 결과를 보내도 되는가 — JSON 으로 옮길 수 없는 값 · 너무 큰 결과면 던진다(부른 쪽이 오류 결과로 돌려준다). */
+export function checkResult(value, { max = RESULT_MAX_CHARS } = {}) {
+  const bad = jsonIssue(value);
+  if (bad) throw Object.assign(new Error(`일의 결과에 통로(JSON)로 옮길 수 없는 값이 있습니다 — ${bad}`), { code: 'WORKER_BAD_RESULT' });
+  const n = (JSON.stringify(value) ?? '').length;
+  if (n > max) throw Object.assign(new Error(`일의 결과가 너무 큽니다(${Math.round(n / 1048576)}MB — 상한 ${Math.round(max / 1048576)}MB)`), { code: 'WORKER_RESULT_TOO_LARGE' });
+  return n;
 }
 
 /** 오류에서 통로로 보내는 칸 — 원시값만(글자는 길이 상한). 그 밖의 칸은 버린다. */
@@ -64,7 +90,7 @@ export function serializeError(e, depth = 0) {
 /** 통로로 받은 객체 → Error(같은 칸). 모르는 칸은 붙이지 않는다. */
 export function reviveError(o, depth = 0) {
   const src = o && typeof o === 'object' ? o : { message: String(o) };
-  const err = new Error(typeof src.message === 'string' ? src.message : '');
+  const err = new Error(typeof src.message === 'string' ? src.message.slice(0, STR_MAX) : '');   // 받는 쪽도 자른다(작업자의 상한만 믿지 않는다)
   for (const k of ERROR_FIELDS) {
     if (k === 'message') continue;
     const v = prim(src[k]);
@@ -91,7 +117,7 @@ const isKind = (v) => typeof v === 'string' && v.length > 0 && v.length <= 32;
 export function isChildMessage(m) {
   if (!m || typeof m !== 'object') return false;
   if (m.t === 'ready') return m.v === PROTOCOL_V && Number.isSafeInteger(m.pid);
-  if (m.t === 'result') return isId(m.id) && typeof m.ok === 'boolean';   // ok 면 bin(바이트) · 아니면 error — 내용은 받는 쪽이 본다
+  if (m.t === 'result') return isId(m.id) && typeof m.ok === 'boolean';
   if (m.t === 'pong') return isId(m.id);
   if (m.t === 'ask') return isId(m.id) && isKind(m.kind);
   if (m.t === 'note') return isKind(m.kind);

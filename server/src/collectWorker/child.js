@@ -6,7 +6,9 @@
  */
 import { performance } from 'node:perf_hooks';
 import { enterCollectWorker, deliverWorkerAnswer, failWorkerAsks, runWorkerLeaveHooks } from '../util/workerMode.js';
-import { PROTOCOL_V, serializeError, isParentMessage, packResult } from './protocol.js';
+import util from 'node:util';
+import { PROTOCOL_V, serializeError, isParentMessage, checkResult, RESULT_MAX_CHARS } from './protocol.js';
+import { envPositive } from '../util/envNumber.js';
 import { resolveTask, taskNames } from './tasks.js';
 
 // 수집 작업자 표지를 가장 먼저 켠다 — 일(수집 모듈)은 그 뒤에야 실린다(tasks.js 가 처음 맡을 때 import). 이 표지가 쓰기 진입점의 거절과
@@ -14,6 +16,19 @@ import { resolveTask, taskNames } from './tasks.js';
 enterCollectWorker();
 
 const NAME = String(process.env.COLLECT_WORKER_NAME || 'worker').slice(0, 32);
+// 결과 하나의 상한(MB — 기본 128). 넘으면 그 일은 오류다(포탈이 받기 전에 여기서 본다).
+const RESULT_MAX = Math.min(RESULT_MAX_CHARS, Math.max(1, envPositive(process.env.COLLECT_WORKER_RESULT_MAX_MB, RESULT_MAX_CHARS / 1048576, { max: 1024 })) * 1048576);
+
+/*
+ * 콘솔 줄에 수준 · 경계를 붙인다(포탈의 감독이 읽어 로그 버퍼에 **같은 수준 · 한 항목으로** 넣는다 — supervisor.js pipeLog).
+ * 붙이지 않으면: console.warn 과 console.error 가 같은 stderr 로 가서 포탈이 수준을 가르지 못하고(재점검 동등성 N1 — 경고 57줄이 전부 '오류' 가 됐다),
+ * 여러 줄짜리 한 번의 출력(스택 · 장비가 준 글)이 줄마다 별개 항목이 된다. 틀: \x1e + 수준(i · w · e) + \x1f + 본문 + \x1d + 줄바꿈.
+ * 본문에서는 세 표지 글자를 뺀다(장비가 준 글에 들어 있어도 틀이 깨지지 않게). 가로채지 않은 출력(Node 자체의 치명 오류 등)은 표지 없이 간다 — 감독이 줄 단위로 받는다.
+ */
+const FRAME = /[\x1d\x1e\x1f]/g;
+for (const [method, lvl, out] of [['log', 'i', process.stdout], ['info', 'i', process.stdout], ['debug', 'i', process.stdout], ['warn', 'w', process.stderr], ['error', 'e', process.stderr]]) {
+  console[method] = (...args) => { try { out.write(`\x1e${lvl}\x1f${util.format(...args).replace(FRAME, ' ')}\x1d\n`); } catch { /* 닫힌 출력 */ } };
+}
 const running = new Map();   // id → AbortController
 let leaving = false;
 
@@ -43,8 +58,9 @@ async function run(m) {
     const fn = await resolveTask(m.task);
     if (!fn) throw Object.assign(new Error(`작업자가 모르는 일입니다: ${m.task}`), { code: 'WORKER_UNKNOWN_TASK' });
     const value = await fn(m.args, { signal: ac.signal, worker: NAME });
-    // 결과는 바이트로 싣는다(크기 상한 · 복제할 수 없는 값은 여기서 던진다 → 아래 오류 결과 — 조용히 사라지지 않는다).
-    msg = { t: 'result', id: m.id, ok: true, bin: packResult(value) };
+    // 통로는 JSON 이다 — 옮기면 조용히 달라지는 값(Map · Date · typed array …)과 너무 큰 결과는 여기서 던진다 → 아래 오류 결과(조용히 사라지거나 바뀌지 않는다).
+    checkResult(value, { max: RESULT_MAX });
+    msg = { t: 'result', id: m.id, ok: true, value };
   } catch (e) {
     msg = { t: 'result', id: m.id, ok: false, error: serializeError(e) };
   } finally {

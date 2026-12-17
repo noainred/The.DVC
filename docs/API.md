@@ -443,11 +443,11 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/codex-check` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/statusTools.js:32](../server/src/routes/admin/statusTools.js#L32) |
 | GET | `/codex-check/file` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/statusTools.js:35](../server/src/routes/admin/statusTools.js#L35) |
 | POST | `/codex-check/write` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/statusTools.js:38](../server/src/routes/admin/statusTools.js#L38) |
-| GET | `/collect-workers` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/collectWorkers.js:58](../server/src/routes/admin/collectWorkers.js#L58) |
-| PUT | `/collect-workers/vcenter` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/collectWorkers.js:63](../server/src/routes/admin/collectWorkers.js#L63) |
-| POST | `/collect-workers/vcenter/pin` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/collectWorkers.js:95](../server/src/routes/admin/collectWorkers.js#L95) |
-| POST | `/collect-workers/vcenter/rebalance` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/collectWorkers.js:120](../server/src/routes/admin/collectWorkers.js#L120) |
-| POST | `/collect-workers/vcenter/resume` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/collectWorkers.js:130](../server/src/routes/admin/collectWorkers.js#L130) |
+| GET | `/collect-workers` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/admin/collectWorkers.js:61](../server/src/routes/admin/collectWorkers.js#L61) |
+| PUT | `/collect-workers/vcenter` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/collectWorkers.js:66](../server/src/routes/admin/collectWorkers.js#L66) |
+| POST | `/collect-workers/vcenter/pin` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/collectWorkers.js:98](../server/src/routes/admin/collectWorkers.js#L98) |
+| POST | `/collect-workers/vcenter/rebalance` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/collectWorkers.js:123](../server/src/routes/admin/collectWorkers.js#L123) |
+| POST | `/collect-workers/vcenter/resume` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/admin/collectWorkers.js:133](../server/src/routes/admin/collectWorkers.js#L133) |
 | GET | `/collectors` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:213](../server/src/routes/admin/collectorsDc.js#L213) |
 | POST | `/collectors` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:233](../server/src/routes/admin/collectorsDc.js#L233) |
 | DELETE | `/collectors/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:278](../server/src/routes/admin/collectorsDc.js#L278) |

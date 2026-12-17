@@ -33,7 +33,10 @@ fs.writeFileSync(path.join(DIR, 'vcenters.json'), JSON.stringify({ vcenters: [
 const express = (await import('express')).default;
 const disp = await import('../src/collectWorker/vcenterDispatch.js');
 const settings = await import('../src/collectWorker/settings.js');
-const { registerCollectWorkers } = await import('../src/routes/admin/collectWorkers.js');
+const { registerCollectWorkers, _setCollectWorkersKickForTest } = await import('../src/routes/admin/collectWorkers.js');
+// 라우트가 뒤에서 걸어 두는 갱신(실제 store.refresh)은 시험의 배분 상태와 겹쳐 돈다 — 세기만 한다(점검 C10 — 흔들림의 원인이었다).
+let kicks = 0;
+_setCollectWorkersKickForTest(() => { kicks += 1; });
 const { buildVcenterWorkerView, phaseOf, LATE_FACTOR, MIN_CORES } = await import('../src/collectWorker/statusView.js');
 const { autoVcWorkerCount } = await import('../src/collectWorker/assign.js');
 const { parseMemAvailable } = await import('../src/util/memAvailable.js');
@@ -70,6 +73,7 @@ const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () =
 const base = `http://127.0.0.1:${srv.address().port}/api/admin`;
 after(async () => {
   disp._setVcenterDispatchDepsForTest(null);
+  _setCollectWorkersKickForTest(null);
   await new Promise((r) => srv.close(() => r()));
   // 라우트가 뒤에서 걸어 둔 갱신(kick)이 설정 폴더에 쓰는 중일 수 있다 — 한 박자 기다리고 지우기를 다시 시도한다(점검 C10: 50번에 한 번 ENOTEMPTY).
   await new Promise((r) => setTimeout(r, 100));
@@ -160,6 +164,7 @@ test('켤 수 없으면 저장하지 않는다(코어 4개 미만) — 끄기는
   const rr = await call('POST', '/collect-workers/vcenter/resume', 'owner', { worker: 'vc-1' });
   assert.equal(rr.status, 200);
   assert.deepEqual(sup.calls, [['resume', 'vc-1']]);
+  assert.ok(kicks >= 1, '바꾼 뒤에는 다음 주기를 기다리지 않고 한 번 맞춘다(뒤 갱신을 건다)');
   assert.equal((await call('POST', '/collect-workers/vcenter/rebalance', 'owner', {})).status, 200);
   fs.writeFileSync(FILE, JSON.stringify({ vcenter: { enabled: false, count: 0, pins: {} } })); settings._resetCollectWorkerSettingsCache();
   await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }]);
@@ -355,7 +360,9 @@ test('비상용 끄기 · 켜짐의 판 — 환경 변수로 끄면 띄우지 �
     // ① 기본은 열려 있다 · '1' 일 때만 끈다
     delete process.env.COLLECT_WORKERS_DISABLE;
     assert.equal(settings.collectWorkersUnlocked(), true);
-    for (const v of ['true', 'yes', '0', '']) { process.env.COLLECT_WORKERS_DISABLE = v; assert.equal(settings.collectWorkersUnlocked(), true, `'${v}' 로는 꺼지지 않는다('1' 만)`); }
+    // 비상용 스위치라 넉넉히 듣는다(재점검: 'true' · 'yes' 로 적으면 듣지 않아 끈 줄 알았는데 작업자가 떴다) — 켬으로 읽는 값 · 아닌 값
+    for (const v of ['1', 'true', 'TRUE', ' yes ', 'On']) { process.env.COLLECT_WORKERS_DISABLE = v; assert.equal(settings.collectWorkersUnlocked(), false, `'${v}' 는 끈다`); }
+    for (const v of ['0', 'false', 'no', 'off', '', '2', 'x']) { process.env.COLLECT_WORKERS_DISABLE = v; assert.equal(settings.collectWorkersUnlocked(), true, `'${v}' 로는 꺼지지 않는다`); }
     process.env.COLLECT_WORKERS_DISABLE = '1';
     useDeps({ unlocked: settings.collectWorkersUnlocked });
     assert.equal(settings.collectWorkersUnlocked(), false);

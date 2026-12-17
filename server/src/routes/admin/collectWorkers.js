@@ -52,7 +52,10 @@ function view() {
 }
 const refused = (res, r) => res.status(r.status || 409).json({ ok: false, code: r.code, reason: r.reason, ...(r.readError ? { readError: true } : {}) });
 const audit = (req, action, detail) => logAudit({ user: req.user?.username, action, target: '수집 작업자(vCenter)', detail: String(detail || '').slice(0, 300), ip: req.ip || '' });
-const kick = () => { store.refresh().catch(() => {}); };   // 다음 주기를 기다리지 않고 한 번 맞춘다(진행 중이면 그 주기가 끝난 뒤의 주기에 반영된다)
+let _kick = () => { store.refresh().catch(() => {}); };   // 다음 주기를 기다리지 않고 한 번 맞춘다(진행 중이면 그 주기가 끝난 뒤의 주기에 반영된다)
+const kick = () => _kick();
+/** 시험용 — 뒤에서 걸어 두는 갱신을 바꾼다(실제 store.refresh 가 시험의 배분 상태와 겹쳐 돌지 않게 — 점검 C10: 그 갱신이 등록부 0곳으로 맞추며 작업자 목록을 비워 시험이 흔들렸다). null 이면 원래대로. */
+export function _setCollectWorkersKickForTest(fn = null) { _kick = typeof fn === 'function' ? fn : () => { store.refresh().catch(() => {}); }; }
 
 export function registerCollectWorkers(adminRouter) {
   adminRouter.get('/collect-workers', adminOnly, fullScopeOnly, (_req, res) => {

@@ -113,7 +113,7 @@ test('작업자 안의 감사 줄은 포탈이 남긴다(작업자 이름과 함
   const file = path.join(DIR, 'audit.ndjson');
   const lines = await until(() => { try { const xs = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.includes(tag)); return xs.length >= 3 ? xs : null; } catch { return null; } });
   const rows = lines.map((l) => JSON.parse(l));
-  assert.deepEqual(rows.map((x) => x.action), [tag, `${tag}-2`, `${tag}-3`], '온 순서대로');
+  assert.deepEqual(rows.map((x) => x.action), [`수집 작업자: ${tag}`, `수집 작업자: ${tag}-2`, `수집 작업자: ${tag}-3`], '온 순서대로 · 동작 이름에도 표지(작업자가 고른 이름이 포탈이 남긴 동작의 줄로 읽히지 않게)');
   for (const x of rows) assert.ok(x.detail.startsWith('[수집 작업자 aud] '), `누가 남겼는지 밝힌다 — 세부의 앞에(길이 상한에서 잘리지 않는 자리): ${x.detail}`);
   for (const x of rows) assert.equal(x.user, 'system', '작업자 안의 줄은 늘 system — 작업자가 사람 이름을 정하지 못한다');
   const st = sup.get('aud');

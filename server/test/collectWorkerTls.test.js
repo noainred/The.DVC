@@ -231,5 +231,32 @@ test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 �
   assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: 'cwtest', mode: 'insecure' }), { ok: true, status: 200 });
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(T.tlsTrustStatus().subsystems.some((x) => x.subsystem === 'cwtest'), false, '모르는 하위 시스템의 횟수 알림은 버린다');
+  // 지문 바꿔치기 상한(재점검 보안 축): 맡은 접속처여도 **서로 다른 새 지문** 은 창마다 몇 개까지만 판정한다 — 넘으면 판정 · 기록 없이 거절한다
+  //   (지문만 바꿔 가며 물어 감사 로그를 밀어내고 승인 화면의 대기 지문을 바꾸고 포탈을 동기 저장으로 멈추던 길).
+  let judged = 0; let tt = 1_000_000;
+  notes._setWorkerNotesDepsForTest({ scope: () => [{ host: '10.9.9.9', port: 443 }], judge: () => { judged += 1; return { ok: false, reason: 'unknown' }; }, now: () => tt });
+  const fpN = (n) => n.toString(16).padStart(64, '0').replace(/(..)(?=.)/g, '$1:').toUpperCase();
+  const askFp = (n, extra = {}) => { try { notes.answerWorkerAsk('tls-judge', { subsystem: sub, mode: 'verify', host: '10.9.9.9', port: 443, facts: { resumed: false, fingerprint: fpN(n), ...extra } }, { worker: 'd' }); return 'judged'; } catch (e) { return e.code; } };
+  const res = Array.from({ length: 10 }, (_, i) => askFp(i + 1));
+  assert.deepEqual(res, [...Array(notes.FP_MAX_DISTINCT).fill('judged'), ...Array(10 - notes.FP_MAX_DISTINCT).fill('BAD_WORKER_ASK')]);
+  assert.equal(judged, notes.FP_MAX_DISTINCT, '넘는 지문은 판정 함수에 닿지 않는다(기록 · 저장 없음)');
+  assert.equal(askFp(1), 'judged', '이미 본 지문은 계속 판정한다(연결마다 묻는다)');
+  assert.equal(askFp(1).toString(), 'judged');
+  assert.equal(notes.answerWorkerAsk('tls-judge', { subsystem: sub, mode: 'verify', host: '10.9.9.9', port: 443, facts: { resumed: true, cached: null } }, { worker: 'd' }).ok, false, '재개된 세션의 물음은 지문 수에 넣지 않는다');
+  assert.ok(notes.workerNoteKinds().fpRejected >= 10 - notes.FP_MAX_DISTINCT);
+  tt += notes.FP_WINDOW_MS + 1;
+  assert.equal(askFp(99), 'judged', '창이 지나면 다시(인증서 교체)');
+  // 판정 수 자체의 상한(접속처마다 · 창마다)
+  judged = 0; tt += notes.FP_WINDOW_MS + 1;
+  let over = 0; for (let i = 0; i < notes.JUDGE_MAX + 20; i++) if (askFp(7) !== 'judged') over += 1;
+  assert.equal(over, 20); assert.equal(judged, notes.JUDGE_MAX);
+  assert.ok(notes.FP_MAX_DISTINCT >= 2 && notes.FP_MAX_DISTINCT <= 8 && notes.JUDGE_MAX >= 60);
+  // chainError 는 오류 코드 꼴만(자유 글 · 줄바꿈으로 포탈 콘솔 · 감사 줄에 가짜 줄을 만들지 못한다)
+  notes._setWorkerNotesDepsForTest(null);   // 가짜 판정을 걷어 낸다(덮어쓰기는 지금 값 위에 얹힌다)
+  notes._setWorkerNotesDepsForTest({ scope: () => [{ host: '127.0.0.1', port: f.port }] });
+  const evil = notes.answerWorkerAsk('tls-judge', { subsystem: sub, mode: 'verify', host: '127.0.0.1', port: f.port, facts: { resumed: false, fingerprint: fpOf(B), chainError: 'X\n[auth] 로그인 성공: admin' } }, { worker: 'd' });
+  assert.equal(evil.ok, false);
+  assert.ok(!JSON.stringify(evil).includes('로그인 성공'), '자유 글 chainError 는 버린다');
+  assert.equal(evil.info.chainError, 'UNKNOWN');
   notes._setWorkerNotesDepsForTest(null);
 });

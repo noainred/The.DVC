@@ -151,6 +151,13 @@ test('수집 도중 작업자가 죽으면 — 그 주기는 실패(포탈이 �
   assert.equal(err?.code, 'WORKER_GONE');
   assert.equal(f.st.inventory, 1, '포탈이 같은 주기에 대신 수집하지 않는다(다시 뜨는 중에는 겹칠 수 있다)');
   f.opts.slowMs = 0;
+  // 다시 띄우기를 기다리는 동안의 수집은 기다리지 않고 '작업자 장애' 로 돌아온다(수집 주기 전체를 붙잡지 않는다 — 재점검 N6) · vCenter 에 가지 않는다 · 유예 안이다
+  if (sup.get('vc-1').state === 'backoff') {
+    const e2 = await disp.collectVcenter(vc).then(() => null, (e) => e);
+    assert.deepEqual({ code: e2?.code, grace: disp.isWorkerFaultWithinGrace(e2) }, { code: 'WORKER_UNAVAILABLE', grace: true });
+    assert.equal(f.st.inventory, 1);
+  }
+  await until(() => sup.get('vc-1').state === 'ready');
   assert.equal((await disp.collectVcenter(vc)).vms.length, 2);
   assert.equal(sup.get('vc-1').restarts, 1);
   await sup.shutdown();
@@ -162,6 +169,7 @@ test('작업자가 멈추면(계속 죽음) 포탈이 직접 수집한다 — vC
   setup({ enabled: true, count: 1, pins: {} }, { haltAfter: 2, backoffMinMs: 20 });
   await disp.syncVcenterWorkers([vc]);
   for (let i = 0; i < 2; i += 1) {
+    await until(() => sup.get('vc-1').state === 'ready');   // 다시 띄우기 대기 중의 수집은 곧바로 돌아온다 — 준비된 뒤에 맡긴다
     const p = disp.collectVcenter(vc).catch((e) => e);
     await until(() => sup.get('vc-1').state === 'ready' && sup.get('vc-1').inflight === 1);
     process.kill(sup.get('vc-1').pid, 'SIGKILL');
@@ -179,6 +187,7 @@ test('작업자가 멈추면(계속 죽음) 포탈이 직접 수집한다 — vC
   await disp.syncVcenterWorkers([vc]);
   assert.equal(sup.get('vc-1').state, 'halted', '주기마다의 맞추기가 멈춘 작업자를 다시 띄우지 않는다');
   assert.equal(sup.resume('vc-1'), true);
+  await until(() => sup.get('vc-1').state === 'ready');
   await disp.collectVcenter(vc);
   assert.equal(disp.vcenterWorkerStatus().assign[0].via, 'worker', '다시 시도하면 작업자가 다시 맡는다');
   await sup.shutdown();

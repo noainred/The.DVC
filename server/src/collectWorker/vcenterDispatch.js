@@ -40,12 +40,19 @@ export const PROBATION_MS = 3 * 60_000;
  * 다만 2분 넘는 간격으로 죽는 작업자는 멈추지 않으므로 끝없이 버티지는 않는다: 이 시간을 넘기면 그 주기부터는 실패로 올린다(값이 오래됐다는 것을 숨기지 않는다).
  */
 export const WORKER_FAULT_GRACE_MS = 5 * 60_000;
+/**
+ * 확인에 실패해 포탈에 둔 vCenter 를 **다시 시도하기까지**(재점검 동등성 N5). 확인 상태는 메모리라 포탈이 재시작 · 업그레이드될 때마다 처음부터 확인하는데, 그 3분 동안 불통이던
+ * vCenter 는 조용히 포탈에 남았고 사람이 '다시 배정' 을 누르기 전에는 돌아오지 않았다(설정 화면에만 보인다). 이 시간이 지나면 한 번 더 확인한다(실패하면 다시 포탈에 둔다).
+ */
+export const KEPT_RETRY_MS = 30 * 60_000;
+/** 띄우는 중인 작업자를 기다리는 시간(한 vCenter 의 수집이 이만큼 늦을 수 있다 — 수집 주기 전체를 오래 붙잡지 않게 짧게). 다시 띄우기 대기 중이면 기다리지 않는다(감독). */
+export const READY_WAIT_MS = 5_000;
 const fresh = () => ({ enabled: false, reason: '', workers: [], assign: new Map(), known: new Map(), perVc: new Map(), owner: new Map(), rebalance: false, changedAt: null });
 let st = fresh();
-let deps = { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked, faultGraceMs: WORKER_FAULT_GRACE_MS, closeSession: closeUpdateSession, waitUpdates: () => config.vcWaitUpdates === true };
+let deps = { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked, faultGraceMs: WORKER_FAULT_GRACE_MS, keptRetryMs: KEPT_RETRY_MS, readyWaitMs: READY_WAIT_MS, closeSession: closeUpdateSession, waitUpdates: () => config.vcWaitUpdates === true };
 /** 시험용 — 감독 · 직접 수집 함수 · 설정 · 코어 수를 바꾼다. null 이면 원래대로(상태도 비운다). */
 export function _setVcenterDispatchDepsForTest(over = null) {
-  deps = over ? { ...deps, ...over } : { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked, faultGraceMs: WORKER_FAULT_GRACE_MS, closeSession: closeUpdateSession, waitUpdates: () => config.vcWaitUpdates === true };
+  deps = over ? { ...deps, ...over } : { sup: supervisor, direct: collectFromVCenter, settings: loadCollectWorkerSettings, cores: () => os.availableParallelism?.() ?? os.cpus().length, gpuForced: null, now: () => Date.now(), probationMs: PROBATION_MS, unlocked: collectWorkersUnlocked, faultGraceMs: WORKER_FAULT_GRACE_MS, keptRetryMs: KEPT_RETRY_MS, readyWaitMs: READY_WAIT_MS, closeSession: closeUpdateSession, waitUpdates: () => config.vcWaitUpdates === true };
   st = fresh();
   setWorkerScopes(null);
 }
@@ -60,7 +67,19 @@ const alive = (vc) => vc && typeof vc.id === 'string' && vc.id && vc.collectMode
  * 멈추거나, 다른 vCenter 의 id 를 단 원소가 그 vCenter 의 것으로 실리지 않게.
  */
 export function sanitizeWorkerData(data, vcId) {
-  const own = (a) => a.filter((x) => x && typeof x === 'object' && !Array.isArray(x) && (x.vcenterId == null || String(x.vcenterId) === vcId));
+  // 원소의 id 도 본다(재점검 보안 축): 이 포탈의 수집기는 모든 원소의 id 를 `<vCenter id>:…` 로 만든다 — vcenterId 는 자기 것으로 적고 id 는 다른 vCenter 의 것을 달면
+  //   같은 id 가 스냅샷에 둘이 된다. id 가 글자인데 접두가 다르면 버리고, vcenterId 가 비어 있으면 맡긴 id 로 채운다.
+  const pre = `${vcId}:`;
+  const own = (a) => {
+    const out = [];
+    for (const x of a) {
+      if (!x || typeof x !== 'object' || Array.isArray(x)) continue;
+      if (x.vcenterId != null && String(x.vcenterId) !== vcId) continue;
+      if (typeof x.id === 'string' && !x.id.startsWith(pre)) continue;
+      out.push(x.vcenterId == null ? { ...x, vcenterId: vcId } : x);
+    }
+    return out;
+  };
   const out = { ...data, vcenter: { ...data.vcenter, id: vcId } };
   for (const k of LISTS) out[k] = own(data[k]);
   return out;
@@ -148,7 +167,12 @@ export async function collectVcenter(vc, { signal = null } = {}) {
   if (!name) return deps.direct(vc, { signal });
   const t0 = deps.now();
   const rec = st.perVc.get(vc.id) || {};
-  // 확인에 실패해 포탈에 둔 vCenter — 작업자에 맡기지 않는다('다시 배정' 이 풀 때까지).
+  // 확인에 실패해 포탈에 둔 vCenter — 작업자에 맡기지 않는다('다시 배정' 이 풀거나 KEPT_RETRY_MS 가 지날 때까지).
+  if (rec.kept && deps.now() - (rec.keptAt ?? 0) >= deps.keptRetryMs) {
+    // 다시 확인한다 — 기록은 처음부터(직전 사유는 화면에 남기지 않는다: 새 확인의 결과가 곧 적힌다)
+    st.perVc.set(vc.id, { worker: name });
+    return collectVcenter(vc, { signal });
+  }
   if (rec.kept) {
     const data = await deps.direct(vc, { signal });
     st.perVc.set(vc.id, { ...rec, worker: name, lastOkAt: deps.now(), lastMs: deps.now() - t0, lastError: null, via: 'portal' });
@@ -158,7 +182,7 @@ export async function collectVcenter(vc, { signal = null } = {}) {
   const firstTryAt = rec.firstTryAt ?? t0;
   try {
     const gpuForce = (deps.gpuForced ? deps.gpuForced() : gpuUtilForced()) === true;
-    const out = await deps.sup.run(name, 'vcenter.collect', { vc, known: st.known.get(name) || [], gpuForce }, { signal });
+    const out = await deps.sup.run(name, 'vcenter.collect', { vc, known: st.known.get(name) || [], gpuForce }, { signal, readyWaitMs: deps.readyWaitMs, failFastOnBackoff: true });
     if (!isDataShape(out?.data)) throw Object.assign(new Error(`수집 작업자 ${name} 가 돌려준 결과의 모양이 다릅니다`), { code: 'WORKER_BAD_RESULT' });
     const data = sanitizeWorkerData(out.data, vc.id);
     // 적재(포탈): vCenter 정보는 직접 읽은 것으로, 상태 줄은 보관소에. 이 vCenter 의 포탈 쪽 구성 캐시는 비운다(낡은 줄이 작업자의 줄을 가리지 않게).

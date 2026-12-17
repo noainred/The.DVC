@@ -24,11 +24,22 @@ export const AUDIT_MAX_LINES = 60;
 const _auditBudget = new Map();   // worker → { at, n }
 let _auditDropped = 0;
 let _scopeRejected = 0;
+/**
+ * 접속처 하나에서 창마다 받아 주는 **서로 다른 새 지문** 수 · 판정 수. 판정은 새 지문마다 포탈의 장비 신뢰 저장소에 대기 항목을 쓰고(동기 파일 저장) 감사 줄 · 경고를 남긴다 —
+ * 작업자가 맡은 접속처에 지문만 바꿔 가며 물으면(재점검 보안 축 — 재현: 4,998건에 포탈 15.3초 멈춤 · 감사 로그의 진짜 줄이 밀려남 · 승인 화면의 대기 지문이 작업자가 고른 값으로)
+ * 감사 알림의 줄 예산을 돌아간다. 정상은 접속처마다 지문 1개(인증서 교체 때 2개) · 연결 수만큼의 판정이다. 넘으면 판정하지 않고 거절한다(작업자는 닫힌 쪽).
+ */
+export const FP_WINDOW_MS = 10 * 60_000;
+export const FP_MAX_DISTINCT = 3;
+export const JUDGE_WINDOW_MS = 60_000;
+export const JUDGE_MAX = 240;
+const _fp = new Map();      // `${host}:${port}` → { at, set:Set<fp>, jAt, jN }
+let _fpRejected = 0;
 let deps = { scope: workerTlsScope, judge: answerWorkerTlsJudge, audit: logAuditMany, now: () => Date.now() };
 /** 시험용 — 담당 범위 · 판정 · 감사 기록 · 시계를 바꾼다. null 이면 원래대로. */
 export function _setWorkerNotesDepsForTest(over = null) {
   deps = over ? { ...deps, ...over } : { scope: workerTlsScope, judge: answerWorkerTlsJudge, audit: logAuditMany, now: () => Date.now() };
-  _auditBudget.clear();
+  _auditBudget.clear(); _fp.clear();
 }
 
 const ASKS = {
@@ -48,6 +59,19 @@ const ASKS = {
     if (!host || host.length > 255 || !/^[a-z0-9._:-]+$/.test(host) || !Number.isInteger(port)) throw bad('주소');
     const scope = deps.scope(String(ctx?.worker ?? ''));
     if (!scope.some((t) => t.host === host && t.port === port)) throw bad('이 작업자가 맡지 않은 접속처');
+    // 접속처마다의 상한(위 FP_MAX_DISTINCT · JUDGE_MAX) — 넘으면 판정 · 기록 없이 거절한다.
+    const now = deps.now(); const key = `${host}:${port}`;
+    let e = _fp.get(key);
+    if (!e) { e = { at: now, set: new Set(), jAt: now, jN: 0 }; _fp.set(key, e); if (_fp.size > 2_000) _fp.delete(_fp.keys().next().value); }
+    if (now - e.at >= FP_WINDOW_MS || now < e.at) { e.at = now; e.set.clear(); }
+    if (now - e.jAt >= JUDGE_WINDOW_MS || now < e.jAt) { e.jAt = now; e.jN = 0; }
+    e.jN += 1;
+    if (e.jN > JUDGE_MAX) { _fpRejected += 1; throw bad('이 접속처의 판정 요청이 너무 많습니다'); }
+    const fp = o.facts && typeof o.facts === 'object' && o.facts.resumed !== true && typeof o.facts.fingerprint === 'string' ? o.facts.fingerprint.replace(/[^0-9a-f]/gi, '').toLowerCase().slice(0, 128) : '';
+    if (fp && !e.set.has(fp)) {
+      if (e.set.size >= FP_MAX_DISTINCT) { _fpRejected += 1; throw bad('이 접속처에서 본 지문이 너무 자주 바뀝니다'); }
+      e.set.add(fp);
+    }
     return deps.judge({ ...o, host, port });
   },
 };
@@ -67,7 +91,10 @@ const NOTES = {
     // 점검 S-M2: ① 누가 했는지는 작업자가 정하지 못한다 — 작업자 안의 줄은 사람의 조작이 아니라 수집 중에 생긴 것이므로 user 는 늘 'system'
     //   (작업자가 준 이름을 그대로 받으면 관리자 계정 이름으로 감사 줄을 만들 수 있었다). ② '수집 작업자 <이름>' 표지는 세부의 **앞**에 둔다 — 뒤에 붙이면
     //   감사 로그의 세부 길이 상한에서 잘려 포탈이 직접 남긴 줄과 구분되지 않았다.
-    deps.audit(take.map((o) => ({ user: 'system', action: str(o.action, 200), target: str(o.target, 1_100), detail: `[수집 작업자 ${who}] ${str(o.detail, 900)}` })));
+    //   ③ 동작 이름(action)에도 표지를 붙인다 — 작업자가 '사용자 추가' 같은 이름을 골라도 포탈이 남긴 그 동작의 줄로 읽히지 않게. 줄바꿈 · 제어 문자는 뺀다.
+    // eslint-disable-next-line no-control-regex
+    const flat = (v, max) => str(v, max).replace(/[\x00-\x1f\x7f]/g, ' ');
+    deps.audit(take.map((o) => ({ user: 'system', action: `수집 작업자: ${flat(o.action, 180)}`, target: flat(o.target, 1_100), detail: `[수집 작업자 ${who}] ${flat(o.detail, 900)}` })));
   },
   'tls-count': (payload) => { if (WORKER_TLS_SUBSYSTEMS.includes(payload?.subsystem)) noteWorkerTlsCount(payload); },
 };
@@ -86,4 +113,4 @@ export function handleWorkerNote(kind, payload, ctx = {}) {
   fn(payload, ctx);
   return true;
 }
-export const workerNoteKinds = () => ({ asks: Object.keys(ASKS), notes: Object.keys(NOTES), unknown: _unknown, auditDropped: _auditDropped, scopeRejected: _scopeRejected });
+export const workerNoteKinds = () => ({ asks: Object.keys(ASKS), notes: Object.keys(NOTES), unknown: _unknown, auditDropped: _auditDropped, scopeRejected: _scopeRejected, fpRejected: _fpRejected });

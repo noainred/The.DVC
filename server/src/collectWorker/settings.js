@@ -13,10 +13,13 @@ import { makeJsonFileReader } from '../util/jsonFileRead.js';
 const FILE = path.join(config.configDir, 'collect-workers.json');
 export const COUNT_MAX = 16;
 /**
- * 비상용 끄기(환경 변수 `COLLECT_WORKERS_DISABLE=1`): 설정이 켜져 있어도 작업자를 띄우지 않고 포탈이 직접 수집한다 — 화면에서 끌 수 없는 상황(포탈이 뜨자마자 문제가 날 때)의 탈출구.
+ * 비상용 끄기(환경 변수 `COLLECT_WORKERS_DISABLE=1` — `true` · `yes` · `on` 도 듣는다): 설정이 켜져 있어도 작업자를 띄우지 않고 포탈이 직접 수집한다 — 화면에서 끌 수 없는 상황(포탈이 뜨자마자 문제가 날 때)의 탈출구.
  * 화면은 '켤 수 없음' 과 사유를 보이고 켜기 요청은 거절한다. (v3.93.1 ~ v3.95 는 이 자리에 '이 판에서는 잠김' 이 있었다 — 1단계 점검의 수정이 끝나 v3.96.0 에서 열었다.)
  */
-export const collectWorkersUnlocked = () => process.env.COLLECT_WORKERS_DISABLE !== '1';
+/** 켬으로 읽는 값(비상용 스위치라 넉넉히 받는다 — 재점검 보안 축: 'true' · 'yes' 로 적으면 듣지 않아 끈 줄 알았는데 작업자가 떴다). 앞뒤 공백 · 대소문자 무시. */
+const ON = new Set(['1', 'true', 'yes', 'on']);
+export const collectWorkersDisabledByEnv = (env = process.env) => ON.has(String(env.COLLECT_WORKERS_DISABLE ?? '').trim().toLowerCase());
+export const collectWorkersUnlocked = () => !collectWorkersDisabledByEnv();
 export const COLLECT_WORKERS_LOCKED_REASON = '환경 변수 COLLECT_WORKERS_DISABLE=1 로 수집 작업자를 꺼 두었습니다 — 이 포탈이 직접 수집합니다(풀려면 그 변수를 지우고 포탈을 다시 시작하세요).';
 /**
  * '켜짐' 의 판(rev). 화면에서 켤 때 이 값을 함께 적는다. 파일에 enabled:true 가 있어도 rev 가 이보다 낮으면(잠겨 있던 판에서 손으로 적어 둔 것 · 다른 도구가 쓴 것)

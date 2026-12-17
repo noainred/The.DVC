@@ -58,6 +58,7 @@ export const TEST_TASKS = {
   'test.ask': async (args) => { const wm = await import('../util/workerMode.js'); try { return { ok: true, value: await wm.workerAsk(args?.kind, args?.payload, { timeoutMs: Number(args?.timeoutMs) || 10_000 }) }; } catch (e) { return { ok: false, code: e?.code || null, message: String(e?.message || e).slice(0, 200) }; } },
   // 1단계 점검 수정의 시험용: 복제할 수 없는 결과 · 일이 끝난 뒤 신호가 끊겼는가 · 콘솔 줄 · 알림 쏟아내기
   'test.badResult': async () => ({ fn() { return 1; } }),
+  'test.jsonOdd': async () => ({ nan: NaN, inf: Infinity, list: [1, undefined, 3], gone: undefined, keep: 0 }),
   'test.abortSeen': async (args, { signal }) => {
     if (args?.mode === 'read') return { seen: abortSeen };
     abortSeen = false;
