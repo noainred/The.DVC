@@ -1,9 +1,9 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **803개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **805개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-16)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-17)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -60,7 +60,7 @@
 | `WAN_TLS_CA_FILE` | `''` | ✅ | util/resilientFetch.js |
 | `WAN_TLS_INSECURE` | `기본 적용('true' 로 끄기)` | ✅ | util/resilientFetch.js |
 
-## 공통 (263)
+## 공통 (264)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -120,10 +120,11 @@
 | `CLUSTER_CFG_REFRESH_MS` | `1800000` |  | config.js |
 | `CLUSTER_CFG_SCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `COLLECT_CONCURRENCY` | `8` |  | store.js |
-| `COLLECT_WORKER_HEAP_MB` | `1024` |  | collectWorker/supervisor.js |
+| `COLLECT_WORKER_HEAP_MB` | `1024` | ✅ | collectWorker/supervisor.js |
 | `COLLECT_WORKER_NAME` | `'worker'` |  | collectWorker/child.js |
+| `COLLECT_WORKER_RESULT_MAX_MB` |  |  | collectWorker/child.js |
 | `COLLECT_WORKER_TEST_TASKS` | `기본 아님('1' 일 때만 적용)` |  | collectWorker/tasks.js |
-| `COLLECT_WORKERS_PREVIEW` | `기본 아님('1' 일 때만 적용)` |  | collectWorker/settings.js |
+| `COLLECT_WORKERS_DISABLE` | `''` | ✅ | collectWorker/settings.js |
 | `COLLECTOR_PULL_CONCURRENCY` | `4` |  | config.js |
 | `COLLECTOR_PULL_INTERVAL_MS` | `60000` | ✅ | config.js |
 | `COLLECTOR_TIMEOUT_MS` | `20000` |  | config.js |
@@ -380,10 +381,11 @@
 | `BMSTOR_SSH_TIMEOUT_MS` | `15000` |  | bmstor/collect.js |
 | `SSH_EXEC_TIMEOUT_MS` | `60000` |  | bmstor/collect.js, proxy/sshExec.js |
 
-## 보안 (17)
+## 보안 (18)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
+| `COLLECT_WORKER_ASK_TIMEOUT_MS` |  | ✅ | security/tlsTrust.js |
 | `LOGIN_FAIL_WINDOW_MS` | `900000` |  | security/loginRateLimit.js |
 | `LOGIN_GLOBAL_FACTOR` | `10` |  | security/loginRateLimit.js |
 | `LOGIN_IP_FACTOR` | `6` |  | security/loginRateLimit.js |
@@ -992,4 +994,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 803
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 88 / 805

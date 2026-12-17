@@ -42,8 +42,21 @@ export function workerNote(kind, payload) {
   try { process.send({ t: 'note', kind: String(kind).slice(0, 32), payload }); return true; } catch { return false; }
 }
 
+/* ── 끝날 때 하는 정리(작업자) ─────────────────────────────────────────────────── */
+const _leaveHooks = new Set();
+/** 작업자가 끝날 때 한 번 부를 정리(예: vCenter 증분 세션 로그아웃 — 일의 모듈이 실릴 때 등록한다). 던져도 다른 정리를 막지 않는다. */
+export function onWorkerLeave(fn) { if (typeof fn === 'function') _leaveHooks.add(fn); }
+/** 등록된 정리를 모두 부르고 끝나기를 기다린다 — **시한 안에서만**(끝내기를 붙잡지 않는다). 등록된 것이 없으면 바로 풀린다. */
+export function runWorkerLeaveHooks(timeoutMs = 800) {
+  const list = [..._leaveHooks]; _leaveHooks.clear();
+  if (!list.length) return Promise.resolve(0);
+  const all = Promise.allSettled(list.map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } })).then(() => list.length);
+  return Promise.race([all, new Promise((r) => { const t = setTimeout(() => r(list.length), timeoutMs); t.unref?.(); })]);
+}
+
 /* ── 물음(작업자 → 포탈 → 작업자) ─────────────────────────────────────────────── */
 
+/** 물음의 기본 시한. 환경 변수로 바꾸는 것은 부르는 쪽이 한다(security/tlsTrust.js — 이 모듈은 아무것도 import 하지 않는 leaf 다: 기동의 둘째 import 가 싣는다 · audit2768a). */
 export const WORKER_ASK_TIMEOUT_MS = 10_000;
 const _asks = new Map();   // id → { resolve, reject, timer }
 let _askSeq = 0;
@@ -53,7 +66,8 @@ let _askSeq = 0;
  * 부른 쪽은 이것을 '판정 못 받음 = 닫힘' 으로 다룬다(열지 말 것).
  */
 export function workerAsk(kind, payload, { timeoutMs = WORKER_ASK_TIMEOUT_MS } = {}) {
-  const fail = (why) => Object.assign(new Error(`포탈의 판정을 받지 못했습니다(${why})`), { code: 'WORKER_ASK_FAILED' });
+  // askFail — 왜 못 받았는가: 'unanswered'(시한 · 통로 — 포탈이 답하지 못했다) / 'refused'(포탈이 거절로 답했다 — 아래 deliverWorkerAnswer). 부른 쪽이 둘을 가른다.
+  const fail = (why) => Object.assign(new Error(`포탈의 판정을 받지 못했습니다(${why})`), { code: 'WORKER_ASK_FAILED', askFail: 'unanswered' });
   if (!_worker || typeof process.send !== 'function' || !process.connected) return Promise.reject(fail('통로 없음'));
   return new Promise((resolve, reject) => {
     const id = ++_askSeq;
@@ -71,10 +85,10 @@ export function deliverWorkerAnswer(m) {
   if (!p) return false;
   _asks.delete(m.id); clearTimeout(p.timer);
   if (m.ok) p.resolve(m.value);
-  else p.reject(Object.assign(new Error(String(m.error?.message || '포탈이 판정을 거절했습니다').slice(0, 500)), { code: 'WORKER_ASK_FAILED' }));
+  else p.reject(Object.assign(new Error(String(m.error?.message || '포탈이 판정을 거절했습니다').slice(0, 500)), { code: 'WORKER_ASK_FAILED', askFail: 'refused' }));
   return true;
 }
 /** 통로가 끊겼다 — 기다리던 물음을 모두 거절한다(작업자가 끝나는 중). */
 export function failWorkerAsks(why = '통로 끊김') {
-  for (const [id, p] of _asks) { _asks.delete(id); clearTimeout(p.timer); p.reject(Object.assign(new Error(`포탈의 판정을 받지 못했습니다(${why})`), { code: 'WORKER_ASK_FAILED' })); }
+  for (const [id, p] of _asks) { _asks.delete(id); clearTimeout(p.timer); p.reject(Object.assign(new Error(`포탈의 판정을 받지 못했습니다(${why})`), { code: 'WORKER_ASK_FAILED', askFail: 'unanswered' })); }
 }

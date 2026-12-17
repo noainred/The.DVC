@@ -135,6 +135,8 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'collect.guestDisk', label: '게스트 디스크 수집', group: 'collect', mod: '../guestdisk/poller.js', fn: 'guestDiskPollerStatus' },
   { key: 'collect.bmstor', label: '베어메탈 스토리지', group: 'collect', mod: '../bmstor/poller.js', fn: 'bmPollerStatus' },
   { key: 'collect.bmstorHistory', label: '베어메탈 스토리지 12시간 이력', group: 'collect', mod: '../bmstor/historySampler.js', fn: 'bmHistoryStatus' },
+  // v3.98.0: 수집 작업자(vCenter 수집을 맡는 프로세스 — 설정 › 수집 작업자). 꺼져 있으면 '비활성'. 멈춘 작업자 · 포탈에 둔 vCenter 가 있으면 주의(warnText) — 중앙의 엣지 상태에도 실린다.
+  { key: 'collect.workers', label: '수집 작업자(vCenter)', group: 'collect', mod: '../collectWorker/vcenterDispatch.js', fn: 'collectWorkersHealthStatus' },
   { key: 'collect.metrics', label: '성능 샘플러', group: 'collect', mod: '../metrics/sampler.js', fn: 'metricsSamplerStatus' },
   { key: 'collect.ipamScan', label: 'IPAM 스캔', group: 'collect', mod: '../ipam/scanPoller.js', fn: 'scanStatus' },
   { key: 'collect.osScan', label: '게스트 OS 스캔', group: 'collect', mod: '../inventory/osScanner.js', fn: 'osScanStatus' },
