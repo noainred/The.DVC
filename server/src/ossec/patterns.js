@@ -12,6 +12,7 @@
  *  - 판 해시(sha256)는 전송 중 바뀐 것만 잡는다 — 만든 사람을 증명하지 않는다(§10 D-02 정정). 기본 제공 판은 저장소 · 릴리스 서명이 지킨다.
  */
 import crypto from 'node:crypto';
+import { SEVERITIES } from './catalog.js';
 
 export const PATTERN_FORMAT = 'portal-os-security-patterns';
 export const LIMITS = Object.freeze({ patterns: 500, conditions: 6, values: 40, valueLength: 200, samples: 20, sampleValueLength: 1000, textLength: 300, nameLength: 120 });
@@ -19,7 +20,8 @@ export const OPS = Object.freeze(['eq', 'contains', 'startsWith', 'endsWith', 'i
 const STRING_OPS = new Set(['contains', 'startsWith', 'endsWith']);
 export const KINDS = Object.freeze(['log', 'event', 'process', 'file', 'account', 'key', 'autostart']);
 export const OSES = Object.freeze(['linux', 'windows', 'any']);
-export const SEVERITIES = Object.freeze(['high', 'medium', 'low']);
+// 심각도는 항목 목록(catalog.js)과 같은 한 벌(반증 10회차 S10-11 — 두 파일에 같은 목록이 따로 있었고 catalog 쪽은 아무도 쓰지 않았다)
+export { SEVERITIES };
 export const GROUP_BY = Object.freeze(['source', 'account', 'target']);
 /** 패턴이 견줄 수 있는 칸 — 수집기가 읽어 두는 값의 이름. 여기에 없는 칸을 쓰는 패턴은 판째 거부한다. */
 export const FIELDS = Object.freeze([

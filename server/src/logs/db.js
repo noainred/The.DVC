@@ -17,7 +17,7 @@ import { loadLogSettings, logSettingsUnknown } from './settings.js';
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js';
 import { chunkedDelete, nextAdaptiveChunk, PRUNE_CHUNK_ROWS } from '../util/chunkedPrune.js';
 import { TRACKED_TYPES, TRACKED_SQL, OPS_TYPES, OPS_SQL } from '../vmchanges/eventDetail.js'; // v2.702(A7·A8): 이동·구성 변경·권한 이벤트 상세
-import { createYielder } from '../util/timeSlice.js';
+import { createYielder, runSlicedTxn } from '../util/timeSlice.js';
 import { numOrNull } from '../util/numOrNull.js';   // v2.744(회귀 검토 GE-R1): 마지막 시각을 못 읽으면 null(0 = 1970 이 아니다)
 import { LOGIN_FAIL_SQL, isLoginFailRow } from './loginFailPattern.js'; // v2.673: 로그인 실패 후보 조건(정규식과 같은 뜻 — 단일 소스)   // v2.599 DB2599-02: 첫 open 잠금 → 기다렸다 재시도(NDJSON 폴백 래치 금지)
 
@@ -96,6 +96,8 @@ export const COUNT_CAP = 10_000;
 const capOf = (cap) => { const n = Math.trunc(Number(cap)); return Number.isFinite(n) && n >= 1 ? Math.min(n, 1_000_000) : COUNT_CAP; };
 /** v2.607 DB2607-03: LIKE 패턴 이스케이프(\ % _) — ESCAPE '\' 와 짝이다. */
 export const likeEscape = (q) => String(q).replace(/[\\%_]/g, (c) => `\\${c}`);
+/** v3.80: insertManyAsync 의 안전 지점 간격(행) — 트랜잭션 크기는 시간(yieldMs)이 정하고 이것은 자를 수 있는 자리의 촘촘함이다. */
+export const SAFE_PART_ROWS = 100;
 /**
  * v2.732(점검 2회차 B6-01): 적재를 조각 트랜잭션으로 나눌 때의 **안전한 자르기 지점**(순수 — 테스트가 성질을 고정한다).
  *
@@ -299,14 +301,19 @@ function initSqlite() {
       if (typeof f.entity === 'string' && f.entity) { w.push('entity=?'); p.push(f.entity); }
       return { w, p };
     }
-    // 행 [a, b) 를 한 트랜잭션으로(동기) — insertMany(한 번에 전부)와 insertManyAsync(조각)가 같은 본문을 쓴다.
+    // 행 [a, b) 를 지금 열린 트랜잭션에 넣는다 — insertMany(insertRange 한 트랜잭션)와 insertManyAsync(조각 트랜잭션)가 같은 본문을 쓴다.
     // v2.766(점검 R1-A2-02): 실제로 들어간 행 수(changes 합)를 돌려준다 — INSERT OR IGNORE 가 버린 중복은 세지 않는다.
     //   폴러가 건넨 행 수로 '저장' 을 세서 새 이벤트 0 인 주기도 'N건 장기 보관' 이라 말했고, 중복만 읽은 상한 주기가 stalled 로 잡히지 않았다.
+    const insertRows = (rows, a, b) => {
+      let inserted = 0;
+      for (let i = a; i < b; i++) { const r = rows[i]; inserted += Number(ins.run(r.vcenterId, r.key || `${r.ts}:${(r.message || '').slice(0, 40)}`, r.ts, r.severity, r.type, r.user, r.entity, r.message, typeof r.detail === 'string' ? r.detail : null)?.changes || 0); }
+      return inserted;
+    };
     const insertRange = (rows, a, b) => {
       let inserted = 0;
       db.exec('BEGIN');
       try {
-        for (let i = a; i < b; i++) { const r = rows[i]; inserted += Number(ins.run(r.vcenterId, r.key || `${r.ts}:${(r.message || '').slice(0, 40)}`, r.ts, r.severity, r.type, r.user, r.entity, r.message, typeof r.detail === 'string' ? r.detail : null)?.changes || 0); }
+        inserted = insertRows(rows, a, b);
         db.exec('COMMIT');
       } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
       return inserted;
@@ -323,18 +330,24 @@ function initSqlite() {
        * 연 채 양보하면 같은 연결의 다른 BEGIN 이 실패한다). 조각 하나가 실패하면 그 조각만 되돌리고 던진다 — 앞 조각은 이미 들어가
        * 있고, 안전 지점이라 다음 수집이 나머지를 다시 읽는다.
        * v2.766(R1-A2-02): inserted = 실제로 들어간 행 수(중복 제외 — insertRange 합).
+       * v3.80(2026-12-05 7분 측정 p1 — 기동 41초 162~200ms 멈춤 귀속): 조각이 **행 수(1,000)** 기준이라 큰 DB(데모 91일)에서는 조각 하나가
+       *   약 80ms(색인 B-tree 가 깊다 — 빈 DB 는 20ms 실측)였고, 첫 조각 앞에는 양보가 없어 앞 단계(전용 DB 적재 · 합성)와 한 덩어리였다.
+       *   이제 안전 지점은 SAFE_PART_ROWS 행 단위로 잘게 잡고, 그 조각들을 **시간 기준**(yieldMs — runSlicedTxn)으로 한 트랜잭션에 모은다 —
+       *   트랜잭션 하나는 yieldMs 또는 chunkRows 행(먼저 닿는 쪽)에서 끝나고 COMMIT 뒤에만 양보한다. 실패하면 그 트랜잭션만 되돌리고 던진다(예전과 같다).
+       *   chunks = 트랜잭션 수. 개수는 COMMIT 된 트랜잭션만 센다(onCommit).
        * @returns {Promise<{chunks:number, inserted:number}>}
        */
       insertManyAsync: async (rows, { chunkRows = 1000, yieldMs = 15 } = {}) => {
         const list = Array.isArray(rows) ? rows : [];
-        const parts = tsSafeChunks(list, chunkRows);
-        const maybeYield = createYielder(yieldMs);
-        let inserted = 0;
-        for (let k = 0; k < parts.length; k++) {
-          if (k) await maybeYield();
-          inserted += insertRange(list, parts[k][0], parts[k][1]);
-        }
-        return { chunks: parts.length, inserted };
+        const lim = Math.trunc(Number(chunkRows));
+        const per = Number.isFinite(lim) && lim >= 1 ? lim : 1000;
+        const partRows = Math.min(per, SAFE_PART_ROWS);
+        const parts = tsSafeChunks(list, partRows);
+        let inserted = 0; let pend = 0;
+        const r = await runSlicedTxn(db, parts, (p) => { pend += insertRows(list, p[0], p[1]); },
+          { sliceMs: yieldMs, maxItems: Math.max(1, Math.floor(per / partRows)), onCommit: () => { inserted += pend; pend = 0; } });
+        if (!r.ok) throw r.error;
+        return { chunks: r.chunks, inserted };
       },
       // v2.782(F-I1): opts.maxTs(유한한 수)를 주면 그 시각 이하의 MAX. 없거나 수가 아니면 예전 그대로(원본 MAX — 화면·다른 호출부).
       lastTs: (vc, opts) => {

@@ -34,8 +34,10 @@ export const MAX_ENTRIES = 50_000;
 let cache = null;
 let rev = 0;
 let unreadable = false;
-/** 표시 변경 리비전 — 백업 화면 응답 캐시 키(저장 즉시 수가 바뀌게). */
-export function marksRev() { return rev; }
+/** 표시 변경 리비전 — 백업 화면 응답 캐시 키(저장 즉시 수가 바뀌게).
+ *  화면 반증 11회차 N11-1: 먼저 읽는다 — 읽기 오류가 풀린 것을 load 가 봐야 rev 가 오르는데, 키를 만드는 쪽이 load 보다 먼저 rev 를 읽으면
+ *  읽기 오류 동안의 응답(표시 0 · 모름)이 회복 뒤에도 캐시로 남았다. */
+export function marksRev() { load(); return rev; }
 export function marksUnreadable() { load(); return unreadable; }
 /** v2.785(GR R-B2): 예전에 손상돼 옆에 보존된 표시 파일이 있는가 — snapEvents.js corruptKept 와 같은 판정(사본이 있는 동안 참). */
 export function marksCorruptKept() {

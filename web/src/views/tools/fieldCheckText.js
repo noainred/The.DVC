@@ -33,12 +33,14 @@ export function kpiOf(data) {
   return { total: Number(data?.total) || 0, confirmed: n('confirmed'), failed: n('failed'), pending: n('pending'), na: n('na'), unknown: n('unknown') };
 }
 
-/** 항목별 요약 — '확인됨 3 / 대상 5(해당 없음 제외)'. */
+/** 항목별 요약 — '확인됨 3 / 대상 5(해당 없음 제외)'.
+ *  화면 반증 4회차 N4-2: 판정 불가(unknown — 예: Bareos 설정을 읽지 못해 매핑 여부를 모름)는 '대상' 에 들지만 따로 밝힌다 — 밝히지 않으면 '확인됨 0 / 대상 20' 이
+ *  20곳 모두 그 항목의 대상인 것처럼 읽힌다. */
 export function checkSummary(data, key) {
   const b = data?.byCheck?.[key] || {};
   const n = (k) => Number(b[k]) || 0;
   const applicable = n('confirmed') + n('failed') + n('pending') + n('unknown');
-  return `확인됨 ${n('confirmed')} / 대상 ${applicable}${n('failed') ? ` · 실패 ${n('failed')}` : ''}${n('na') ? ` · 해당 없음 ${n('na')}` : ''}`;
+  return `확인됨 ${n('confirmed')} / 대상 ${applicable}${n('failed') ? ` · 실패 ${n('failed')}` : ''}${n('unknown') ? ` · 판정 불가 ${n('unknown')}` : ''}${n('na') ? ` · 해당 없음 ${n('na')}` : ''}`;
 }
 
 /** 칸 정렬 키 — 실패가 먼저, 그다음 근거 없음 · 판정 불가 · 확인됨 · 해당 없음. */

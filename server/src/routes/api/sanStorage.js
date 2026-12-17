@@ -15,6 +15,7 @@
 import { requireRole, requirePerm } from '../../auth/auth.js';
 import { fullScopeOnlyWith, fullReadWriteScopeOnlyWith } from '../admin/shared.js';
 import { isAdminReq, maskDeviceAddress } from '../../auth/addressMask.js';
+import { demoMailTextView } from '../../auth/demoGuest.js';   // 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
 import { logAudit } from '../../audit.js';
 import { storageSeriesMulti, endpointKind, perfQueryTtlMs, arraySerialOf, storageKey, metaFor } from '../../sanswitch/perfDb.js';
 import { loadPerfSettings } from '../../sanswitch/perfSettings.js';
@@ -248,7 +249,7 @@ export function registerSanStorage(api) {
   /* ── v2.950(§12.2-6) 알림 — 설정(켬 · 최소 수준 · 회복 · 항목) + 상태(마지막 틱 · 기준 어레이 수 · 발송 기록). 발송은 상태가 바뀐 순간만 · 법인 단위 · 중앙만. ── */
   api.get('/tools/san-storage/notify', toolsPerm, fullScopeOnly, async (req, res) => {
     const admin = isAdminReq(req);
-    res.json({ ok: true, settings: settingsView(loadNotifySettings(), admin), loadError: notifyLoadError(), status: notifyStatusView(storagePerfNotifyStatus(), admin), minLevels: MIN_LEVELS, items: CHECK_ITEMS, arraysTracked: Object.keys(loadNotifyState().last || {}).length });
+    res.json({ ok: true, settings: settingsView(loadNotifySettings(), admin), loadError: notifyLoadError(), status: demoMailTextView(req.user, notifyStatusView(storagePerfNotifyStatus(), admin), ['result', 'error']), minLevels: MIN_LEVELS, items: CHECK_ITEMS, arraysTracked: Object.keys(loadNotifyState().last || {}).length });
   });
   api.put('/tools/san-storage/notify-settings', adminOnly, fullRwOnly, (req, res) => {
     const r = saveNotifySettings(req.body || {}, { by: req.user?.username || '' });
@@ -265,7 +266,8 @@ export function registerSanStorage(api) {
 
   /* ── v2.950(§12.2-8) 월간 보고서 — 설정 · 상태 · 미리보기(HTML) · 지금 보내기. 보고서는 자급형 HTML(브라우저에서 PDF 저장) — PDF 직접 생성은 한글 글꼴 동봉이 필요해 이번 판은 아니다. ── */
   api.get('/tools/san-storage/report', toolsPerm, fullScopeOnly, async (req, res) => {
-    res.json({ ok: true, ...reportStatusView(storagePerfReportStatus(), isAdminReq(req)) });
+    // 4회차 후속(재현): 발송 기록 사유는 메일 서버 응답 원문 — 데모 판본은 고정 문구로(알림 상태 /notify 는 채널 결과 result · 오류 error 칸)
+    res.json({ ok: true, ...demoMailTextView(req.user, reportStatusView(storagePerfReportStatus(), isAdminReq(req))) });
   });
   api.put('/tools/san-storage/report-settings', adminOnly, fullRwOnly, async (req, res) => {
     const r = saveReportSettings(req.body || {}, { by: req.user?.username || '' });

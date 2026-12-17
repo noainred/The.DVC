@@ -14,8 +14,8 @@ describe('guestOsActualText', () => {
     expect(statusBadge({ os: null, reason: 'toolsOld' })).toMatchObject({ badge: false, text: '판정 안 함', sub: REASON_TEXT.toolsOld });
   });
   it('성격 · OS · 커널 · 마지막 확인', () => {
-    expect(natureText({ nature: 'appliance', product: { vendor: 'VMware', name: 'vCenter', version: '8.0' } })).toEqual({ badge: '어플라이언스', text: 'VMware vCenter 8.0' });
-    expect(natureText({ nature: 'general' })).toEqual({ badge: null, text: '일반 VM' });
+    expect(natureText({ nature: 'appliance', product: { vendor: 'VMware', name: 'vCenter', version: '8.0' } })).toEqual({ badge: '어플라이언스', text: 'VMware vCenter 8.0', manual: false, sub: null });
+    expect(natureText({ nature: 'general' })).toEqual({ badge: null, text: '일반 VM', manual: false, sub: null });   // v3.80: 수동 지정 표지 · 아래 줄
     expect(osCellText({ os: 'Rocky Linux', version: '9.4' })).toBe('Rocky Linux 9.4');
     expect(osCellText({ os: null })).toBe('');
     expect(kernelText({ os: 'Windows Server', build: 17763, point: '17763.2931' })).toBe('빌드 17763.2931');

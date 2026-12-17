@@ -1,9 +1,9 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **783개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **805개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-08)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-17)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -12,7 +12,7 @@
 > (`docs/rules/storage.md` '스토리지 폴러 주기는 중앙 배포값' 참조).
 
 
-## 공용 유틸 (38)
+## 공용 유틸 (43)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -31,6 +31,10 @@
 | `EXPORT_LOCK_MAX_MS` | `1800000(30분 — 1분~6시간)` |  | util/exportBusy.js |
 | `GZIP_MIN_BYTES` | `1024` |  | util/compress.js |
 | `LINKCHECK_TZ_OFFSET_MIN` |  |  | util/dayKey.js |
+| `LISTEN_HOST` |  |  | config.js, util/httpsServer.js |
+| `LOAD_GOVERNOR` | `기본 아님('0' 일 때만 적용)` |  | util/loadGovernor.js |
+| `LOAD_GOVERNOR_OVERLOAD_PCT` | `90` |  | util/loadGovernor.js |
+| `LOCAL_COLLECTOR` | `''` |  | config.js, util/httpsServer.js |
 | `LOOP_LAG_INTERVAL_MS` | `30000` |  | util/loopLag.js |
 | `LOOP_LAG_MONITOR` | `기본 적용('0' 로 끄기)` |  | perf/monitor.js, util/loopLag.js |
 | `LOOP_LAG_WARN_MS` | `500` |  | util/loopLag.js |
@@ -42,6 +46,7 @@
 | `SNAP_CACHE_PER_NAME` | `32` |  | util/snapCache.js |
 | `SOAP_PARSE_MIN_CHARS` | `262144` |  | util/soapParsePool.js |
 | `SOAP_PARSE_WORKERS` |  |  | util/soapParsePool.js |
+| `SQLITE_WAL_WORKER` | `기본 적용('0' 로 끄기)` |  | util/walCheckpointer.js |
 | `SSRF_ALLOW_LOOPBACK` | `''` | ✅ | util/ssrfBlock.js |
 | `STORAGE_GROWTH_TZ_OFFSET_MIN` |  |  | util/dayKey.js |
 | `TLS_CA_FILE` |  | ✅ | util/httpsServer.js |
@@ -55,19 +60,23 @@
 | `WAN_TLS_CA_FILE` | `''` | ✅ | util/resilientFetch.js |
 | `WAN_TLS_INSECURE` | `기본 적용('true' 로 끄기)` | ✅ | util/resilientFetch.js |
 
-## 공통 (252)
+## 공통 (265)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
 | `AGENT_AUTO_REGISTER` | `기본 적용('false' 로 끄기)` | ✅ | config.js |
 | `AGENT_GUESTDISK_INTERVAL_MS` | `43200000` |  | config.js |
 | `AGENT_INVENTORY_INTERVAL_MS` | `60000` |  | config.js |
+| `AGENT_INVLIVE_INTERVAL_MS` | `86400000` |  | config.js |
 | `AGENT_PUSH_CURUSER` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_GUESTDISK` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_INVENTORY` | `기본 적용('false' 로 끄기)` |  | config.js |
+| `AGENT_PUSH_INVLIVE` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_OSSCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_VMSERIES` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_SCAN_INTERVAL_MS` | `3600000` | ✅ | config.js |
+| `ASSET_MAIL_XLSX_TIMEOUT_MS` | `300000` |  | assetmail/tableXlsx.js |
+| `ASSET_MAIL_XLSX_WORKER` | `'1'` |  | assetmail/tableXlsx.js |
 | `AUDIT_MAX` | `20000` |  | audit.js |
 | `AUTH_ENABLED` | `기본 적용('false' 로 끄기)` | ✅ | config.js |
 | `AUTH_SECRET` | `''` | ✅ | config.js |
@@ -111,6 +120,10 @@
 | `CLUSTER_CFG_REFRESH_MS` | `1800000` |  | config.js |
 | `CLUSTER_CFG_SCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `COLLECT_CONCURRENCY` | `8` |  | store.js |
+| `COLLECT_WORKER_HEAP_MB` | `1024` |  | collectWorker/supervisor.js |
+| `COLLECT_WORKER_NAME` | `'worker'` |  | collectWorker/child.js |
+| `COLLECT_WORKER_TEST_TASKS` | `기본 아님('1' 일 때만 적용)` |  | collectWorker/tasks.js |
+| `COLLECT_WORKERS_PREVIEW` | `기본 아님('1' 일 때만 적용)` |  | collectWorker/settings.js |
 | `COLLECTOR_PULL_CONCURRENCY` | `4` |  | config.js |
 | `COLLECTOR_PULL_INTERVAL_MS` | `60000` | ✅ | config.js |
 | `COLLECTOR_TIMEOUT_MS` | `20000` |  | config.js |
@@ -120,6 +133,7 @@
 | `CONTENTION_SAMPLES` | `15` |  | config.js |
 | `CONTENTION_SCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `CORS_ORIGINS` | `''` |  | index.js |
+| `CPU_CLK_TCK` | `100` |  | perf/cpuUsage.js |
 | `CSP` | `기본 아님('off' 일 때만 적용)` |  | index.js |
 | `CURUSER_ACTIVITY_MAX` | `500` |  | curuser/activityLog.js |
 | `CURUSER_COUNT_CACHE_MS` | `60000` |  | curuser/db.js |
@@ -184,6 +198,7 @@
 | `LINKCHECK_COUNT_CACHE_MS` | `60000` |  | linkcheck/db.js |
 | `LINKCHECK_DETAIL_MAX` | `8000` |  | linkcheck/db.js |
 | `LINKCHECK_ENABLED` | `''` |  | linkcheck/settings.js |
+| `LOCAL_COLLECTOR_DIR` |  |  | localCollector/assign.js |
 | `LOGANALYSIS_LIVE` | `'1'` |  | loganalysis/live.js |
 | `MOCK_SCALE` | `1` |  | mock/generator.js |
 | `OME_POWER_DURATION` | `0` | ✅ | config.js |
@@ -224,6 +239,7 @@
 | `RACK_SELF_CHECK` | `기본 아님('1' 일 때만 적용)` |  | rack/db.js, rack/material.js |
 | `RACK_XLSX_TIMEOUT_MS` | `300000` |  | rack/roomXlsx.js |
 | `RACK_XLSX_WORKER` | `'1'` |  | rack/roomXlsx.js |
+| `SECFEED_BASE_URL` |  |  | secfeed/settings.js |
 | `SERVER_HEADERS_TIMEOUT_MS` | `90000` |  | index.js |
 | `SERVER_KEEPALIVE_MS` | `75000` |  | index.js |
 | `SERVER_REQUEST_TIMEOUT_MS` | `600000` |  | index.js |
@@ -235,6 +251,7 @@
 | `SNAPHIST_DB_PATH` |  |  | snaphist/db.js |
 | `SNAPHIST_HOUR` | `3` |  | snaphist/poller.js |
 | `SNAPHIST_RETENTION_DAYS` |  |  | snaphist/db.js |
+| `STALL_RESTART_MIN` |  |  | perf/stallWatch.js |
 | `STALL_WATCH` | `기본 아님('0' 일 때만 적용)` |  | perf/stallWatch.js |
 | `STALL_WATCH_HEAP_WARN_PCT` | `85` |  | perf/stallWatch.js |
 | `STALL_WATCH_MS` | `10000` |  | perf/stallWatch.js |
@@ -306,6 +323,7 @@
 | `VMSERIES_MIN_FREE_GB` | `5` |  | vmseries/poller.js |
 | `VMSERIES_READY_PCT` |  |  | vmseries/settings.js |
 | `VMSERIES_RETENTION_DAYS` |  |  | vmseries/settings.js |
+| `VP_LAUNCHER` | `기본 적용('1' 로 끄기)` |  | sshaccess/inboxImportCli.js |
 | `WIKI_MAX_BYTES` |  |  | wiki/store.js |
 | `WINRM_TLS_VERIFY` |  |  | winrm/client.js |
 | `XFER_SPEED_ENABLED` | `''` |  | xferspeed/settings.js |
@@ -430,7 +448,7 @@
 | `POWER_CURRENT_STALE_MS` | `7200000` |  | collector/state.js, idrac/service.js |
 | `UPGRADE_PUSH_CONCURRENCY` | `4` |  | collector/upgradePush.js |
 
-## 스토리지 수집 (29)
+## 스토리지 수집 (30)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -455,7 +473,8 @@
 | `STORAGE_NODELOAD_KEEP_DAYS` |  |  | storage/db.js, storage/growthSettings.js |
 | `STORAGE_NODELOAD_MS` | `5 * 60_000` |  | storage/intervals.js |
 | `STORAGE_NODELOAD_TIMEOUT_MS` | `60000` |  | storage/nodeLoadPoller.js |
-| `STORAGE_POLL_MS` | `60 * 60_000` |  | storage/intervals.js |
+| `STORAGE_ONEFS_WRITE_TIMEOUT_MS` | `60000` |  | storage/collectors/isilon.js |
+| `STORAGE_POLL_MS` | `10 * 60_000` |  | storage/intervals.js |
 | `STORAGE_POWERSTORE_LIST_LIMIT` | `2000` |  | storage/collectors/powerstore.js |
 | `STORAGE_POWERSTORE_METRICS_INTERVAL` | `'OneDay'` |  | storage/collectors/powerstore.js |
 | `STORAGE_PUSH_GZIP` | `기본 적용('false' 로 끄기)` |  | storage/push.js |
@@ -486,7 +505,7 @@
 | `UPGRADE_TLS_INSECURE` | `기본 적용('true' 로 끄기)` |  | upgrade/upgradeAgent.js |
 | `UPGRADE_VERSIONS_MAX_BYTES` | `1048576` |  | upgrade/versionsDoc.js |
 
-## 엣지 에이전트 (60)
+## 엣지 에이전트 (63)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -510,8 +529,10 @@
 | `AGENT_GPU_GUEST_WITHHOLD_MAX_MS` | `900000` |  | agent/gpuGuestPush.js |
 | `AGENT_GUESTDISK_PUSH_TIMEOUT_MS` | `120000` |  | agent/guestDiskPush.js |
 | `AGENT_IDRAC_SCAN_POLL_MS` | `5000` |  | agent/idracScanWorker.js |
+| `AGENT_INVLIVE_PUSH_TIMEOUT_MS` | `180000` |  | agent/invLivePush.js |
 | `AGENT_LINKCHECK` | `''` |  | agent/linkCheckWorker.js |
 | `AGENT_LOGQ_POLL_MS` | `4000` |  | agent/logQueryWorker.js |
+| `AGENT_ONEFS_OP_POLL_MS` | `5000` |  | agent/onefsOpWorker.js |
 | `AGENT_OSSCAN_CHUNK_BYTES` | `700000` |  | agent/osScanPush.js |
 | `AGENT_OSSCAN_CONFIG_PULL_MS` | `600000` |  | agent/osScanConfigPull.js |
 | `AGENT_OSSCAN_PUSH_CHECK_MS` | `120000` |  | agent/osScanPush.js |
@@ -520,8 +541,9 @@
 | `AGENT_PARTFAULT_CONFIG_PULL_MS` | `600000` |  | agent/partFaultConfigPull.js |
 | `AGENT_PING_POLL_MS` | `4000` |  | agent/pingWorker.js |
 | `AGENT_PUSH_FLEET` | `기본 적용('false' 로 끄기)` |  | agent/fleetPush.js |
-| `AGENT_PUSH_GZIP` | `기본 적용('false' 로 끄기)` |  | agent/curUserPush.js, agent/fleetPush.js 외 5 |
+| `AGENT_PUSH_GZIP` | `기본 적용('false' 로 끄기)` |  | agent/curUserPush.js, agent/fleetPush.js 외 6 |
 | `AGENT_PUSH_TIMEOUT_MS` | `60000` |  | agent/fleetPush.js, agent/inventoryPush.js |
+| `AGENT_PWROTATE_POLL_MS` | `10000` |  | agent/pwrotateWorker.js |
 | `AGENT_SVC_STATUS` | `''` |  | agent/svcStatusWorker.js |
 | `AGENT_VEEAM_RUN_POLL_MS` | `5000` |  | agent/veeamRunWorker.js |
 | `AGENT_VMSERIES_CHUNK_BYTES` | `700000` |  | agent/vmSeriesPush.js |
@@ -607,12 +629,12 @@
 | `PROXY_HAPROXY_CFG` | `'/etc/haproxy/haproxy.cfg'` |  | proxy/registry.js |
 | `PROXY_PUBLIC_HOST` | `''` |  | proxy/registry.js |
 | `PROXY_PUBLIC_PORT_BASE` | `20000` |  | proxy/registry.js |
-| `PROXY_RELOAD_CMD` | `'systemctl reload haproxy'` |  | proxy/registry.js |
+| `PROXY_RELOAD_CMD` | `'systemctl reload haproxy'(운영자 값 — 문법 검사 없이 그대로 실행 · 호출 시각에 읽음 · 화면 값만 문법 제한)` |  | proxy/registry.js |
 | `PROXY_SSH_HOST` | `''` |  | proxy/registry.js |
 | `PROXY_SSH_PASS` | `''` |  | proxy/registry.js |
 | `PROXY_SSH_PORT` | `22` |  | proxy/registry.js |
 | `PROXY_SSH_USER` | `''` |  | proxy/registry.js |
-| `PROXY_VALIDATE_CMD` | `'haproxy -c -f {file}'` |  | proxy/registry.js |
+| `PROXY_VALIDATE_CMD` | `'haproxy -c -f {file}'(운영자 값 — 문법 검사 없이 그대로 실행 · 호출 시각에 읽음 · 화면 값만 문법 제한)` |  | proxy/registry.js |
 | `REMOTE_IDLE_TIMEOUT_MS` |  |  | proxy/sshGateway.js |
 | `REMOTE_MAPPING_TTL_MS` | `86400000` |  | proxy/expiry.js |
 | `REMOTE_MAX_SESSIONS` | `80` |  | proxy/sshGateway.js |
@@ -791,7 +813,7 @@
 | `RIGHTSIZE_READY_WARN_PCT` |  |  | routes/api/toolsCapacity.js |
 | `RMA_CRED_RATE_PER_MIN` | `120` |  | routes/central/pduSanRoutes.js |
 | `SANSW_PROBLEM_PORT_MAX` | `40` |  | routes/api/sanSwitch.js |
-| `SECRETS_KEY` |  |  | routes/admin/opsSettings.js, security/secretVault.js |
+| `SECRETS_KEY` |  |  | routes/admin/opsSettings.js, security/secretVault.js 외 1 |
 | `SVCMON_XLSX_MAX_BYTES` | `8000000` |  | routes/svcmon/shared.js |
 | `TREND_CLUSTER_MAX_HOSTS` | `40` |  | routes/api/toolsCapacity.js |
 | `UPGRADE_INSTALL_DIR` | `''` | ✅ | config.js, routes/upgrade.js |
@@ -972,4 +994,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 783
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 805

@@ -19,6 +19,7 @@ import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForS
 import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
 import { hostVariants, trimTrailingDots, urlHostStem } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
 import { isPullTarget } from '../collector/pullTarget.js';
@@ -400,7 +401,7 @@ async function runAbsorb(job, alive) {
   const { all, mat } = fm;
   // 그 읽기의 '다 읽지 못한 재료'(20회차 R20S-1) — 같은 동기 덩어리에서(읽은 뒤 다시 부르면 그 사이 다시 읽기로 풀려 표지 없이 '찾지 못함' 이 났다) · 그 읽기의 합친 원격 서버로(23회차 R23L-1). 넘겨받은 배열은 모른다(null).
   const gaps = job.shared ? fleetSourceGaps(fm) : null;
-  const inv = job.forceInv || Date.now() - _invAt >= INV_EVERY_MS;
+  const inv = job.forceInv || !inRetryWindow(Date.now(), _invAt + INV_EVERY_MS, INV_EVERY_MS);   // 반증 11f: 시계가 뒤로 가면 곧바로 인벤토리까지 모은다(새 태그가 가림 재료에 늦게 들지 않게)
   // 등록부 읽기(동기 — 6만 대 수십~백 ms) 바로 뒤에는 루프 한 바퀴를 넘긴다(10회차 P10-4: setImmediate 한 번은 I/O 처리기에서 같은 바퀴에 이어져 쪼개지 못했다)
   if (pause) await nextLoopTurn();
   const m = pause ? await fleetMaterialAsync(mat, { invTags: inv }, pause) : fleetMaterial(mat, { invTags: inv });

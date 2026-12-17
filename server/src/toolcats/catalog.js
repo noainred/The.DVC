@@ -51,12 +51,12 @@ export const PRESET = Object.freeze([
   {
     id: 'network', label: '네트워크', icon: '🌐',
     tools: ['net-check', 'net-traffic', 'net-issues', 'nsx', 'ipam', 'vm-dns', 'dupip', 'relaytopo',
-      'relaycheck', 'link-check', 'svc-status', 'comm-map', 'xfer-speed', 'data-flow', 'device-flow', 'san-switch', 'cvp', 'hba', 'nic-speed', 'nic-models', 'topo3d'],
+      'relaycheck', 'link-check', 'svc-status', 'comm-map', 'xfer-speed', 'data-flow', 'device-flow', 'san-switch', 'cvp', 'net-path', 'hba', 'nic-speed', 'nic-models', 'topo3d'],
   },
   {
     id: 'storage', label: '스토리지', icon: '💾',
     tools: ['storage-mon', 'ps-inspect', 'storage-growth', 'storage-usage', 'storage-track', 'bm-storage', 'san-switch', 'san-storage', 'dsusage', 'thinvms',
-      'dir-usage', 'isilon-dirusage', 'portaldb', 'snapshots', 'snapshot-age', 'vm-hygiene', 'storage-paths', 'orphanvmdk', 'guest-disk', 'guest-partition'],
+      'dir-usage', 'isilon-onefs', 'isilon-dirusage', 'portaldb', 'snapshots', 'snapshot-age', 'vm-hygiene', 'storage-paths', 'orphanvmdk', 'guest-disk', 'guest-partition'],
   },
   {
     id: 'virtualization', label: '가상화', icon: '🧊',
@@ -76,7 +76,7 @@ export const PRESET = Object.freeze([
   {
     id: 'report', label: '리포트·점검', icon: '📋',
     tools: ['periodic-report', 'daily-health', 'insights', 'insights-hub', 'svc-inventory', 'compliance-report', 'change-history', 'unprotected-vms',
-      'alert-channels', 'davinci-svc', 'svcmon-config', 'vmware-backup', 'backup-summary', 'backup-detail', 'backup-em', 'bareos-summary', 'bareos-detail', 'dir-usage', 'capacity',
+      'alert-channels', 'davinci-svc', 'svcmon-config', 'vmware-backup', 'asset-mail', 'offline-export', 'backup-summary', 'backup-detail', 'backup-em', 'bareos-summary', 'bareos-detail', 'dir-usage', 'capacity',
       'portal-check'],
   },
   {
@@ -85,8 +85,8 @@ export const PRESET = Object.freeze([
   },
   {
     id: 'ops', label: '운영 작업', icon: '🛠️',
-    tools: ['rma', 'vmprovision', 'vm-clone', 'backup-run', 'bareos-backup', 'agent-scans', 'shutdown', 'credentials',
-      'diskadd', 'backup', 'massdeploy', 'service-hub', 'mail-diag', 'edge-log', 'edge-tokens', 'san-flow'],
+    tools: ['rma', 'vmprovision', 'vm-clone', 'backup-run', 'bareos-backup', 'agent-scans', 'shutdown', 'credentials', 'pwrotate',
+      'diskadd', 'backup', 'massdeploy', 'service-hub', 'mail-diag', 'edge-log', 'edge-tokens', 'san-flow', 'asset-mail'],
   },
 ]);
 

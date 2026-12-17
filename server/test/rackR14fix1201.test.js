@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr14fix-'));
@@ -87,7 +88,7 @@ test('R14L-1: 열 때 시리얼 기록 채우기에 실패한 원장 — 원인�
       assert.equal(await view(), false, '전제: 정상 원장에서는 가린다');
       // 시리얼 기록을 비우고(업그레이드 직후처럼 판 표지도 지운다) 채우기를 트리거로 막은 채 다시 연다
       restart();
-      ext = new DatabaseSync(process.env.RACK_DB);
+      ext = openRawDb(process.env.RACK_DB);
       ext.exec("DELETE FROM rack_serial_seen; DELETE FROM rack_meta WHERE k = 'seenKeys'; CREATE TRIGGER blk14 BEFORE INSERT ON rack_serial_seen BEGIN SELECT RAISE(ABORT, 'blocked-for-test'); END;");
       const warns = []; const cw = console.warn; console.warn = (...a) => warns.push(a.join(' '));
       try {

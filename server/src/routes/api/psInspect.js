@@ -12,7 +12,7 @@ import { requireRole, requirePerm } from '../../auth/auth.js';
 import { fullScopeOnlyWith, fullReadWriteScopeOnlyWith } from '../admin/shared.js';
 import { logAudit } from '../../audit.js';
 import { isAdminReq } from '../../auth/addressMask.js';
-import { isDemoGuest } from '../../auth/demoGuest.js';
+import { isDemoGuest, demoMailTextView } from '../../auth/demoGuest.js';   // demoMailTextView: 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
 import { isDemoId } from '../../mock/demo/storage.js';
 import { ITEMS, GROUPS, STATUS_KO, REFS, REF_LEVEL_KO, REVIEW_ITEMS, ACTIONS, SOURCES_NOTE, THRESHOLD_DEFAULTS } from '../../storage/inspect/catalog.js';
 import { SSH_CMDS, REST_PATHS, INSPECT_TIMEOUT_MS, SSH_BUDGET_MS, inspectRunnerStatus } from '../../storage/inspect/runner.js';
@@ -58,7 +58,8 @@ export function registerPsInspect(api) {
     const admin = isAdminReq(req);
     const cfg = loadSettings();
     const model = await buildInspectModel({ admin, thresholds: cfg.thresholds, filter: filterOf(req) });
-    res.json({ ok: true, ...model, schedule: scheduleView(inspectScheduleStatus(), admin), runner: inspectRunnerStatus(), store: inspectStoreStatus(),
+    // 4회차 후속: 메일 기록(history[].reason · results[].reason — 'SMTP 접속 실패(host:port)…')은 operator 판본도 주소 꼴만 가린다 — 데모 판본은 고정 문구로(operator 판본 무변경)
+    res.json({ ok: true, ...model, schedule: demoMailTextView(req.user, scheduleView(inspectScheduleStatus(), admin)), runner: inspectRunnerStatus(), store: inspectStoreStatus(),
       drops: recentInspectDrops(), settingsUnreadable: !!settingsLoadError() });
   });
 

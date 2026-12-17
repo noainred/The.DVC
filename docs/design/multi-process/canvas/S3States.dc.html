@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>3단계 — 장비 작업자 상태</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 28px 36px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div>
+    <h1 style="margin: 0; font-size: 20px; font-weight: 800">장비 작업자 — 상태 네 가지</h1>
+    <div class="muted" style="margin-top: 4px">물리 서버와 다른 점 — 영역이 여섯 가지라 한 작업자 안에서 서로 밀 수 있고, 사람이 누르는 조작(점검 · 백업 실행)이 많습니다.</div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch">
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag warn">작업자 1개 다시 띄우는 중</span><div style="font-weight: 700; font-size: 14px">작업자 하나가 죽었을 때</div></div>
+      <div>dev-2 가 11:07:32 에 끝났습니다. 포탈이 20초 뒤 다시 띄웁니다. 네트워크 · PDU · Veeam 장비 331대의 값이 ‘오래됨’ 입니다.</div>
+      <div style="overflow-x: auto"><table class="t" style="min-width: 440px"><thead><tr><th scope="col" style="width: 30%">화면</th><th scope="col" style="width: 70%">그동안 보이는 것</th></tr></thead><tbody>
+        <tr><td>네트워크 장비 · 포트</td><td>마지막 값 + <b>오래됨</b>(정상 · 장애 수에 넣지 않음)</td></tr>
+        <tr><td>PDU 전력 합계</td><td><b>부분 합</b>으로 표시 · 추이에 적재하지 않음</td></tr>
+        <tr><td>임계 알림</td><td>새 판정 보류 — 값이 없다고 ‘정상 복귀’ 로 보내지 않음</td></tr>
+        <tr><td>백업 실행 등 조작</td><td>거절하고 사유 표시 — 쌓아 뒀다가 나중에 몰아서 실행하지 않음</td></tr>
+      </tbody></table></div>
+      <div class="muted" style="font-size: 12px">dev-1 의 스토리지 · SAN · 아이실론과 화면 응답은 영향이 없습니다.</div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag warn">영역이 서로 밀림 · dev-2</span><div style="font-weight: 700; font-size: 14px">한 영역이 다른 영역을 늦출 때</div></div>
+      <div>네트워크(CVP) 한 주기가 <span class="mono">4분 51초 / 5분</span> 입니다. 같은 작업자의 PDU 수집이 3회 연속 늦게 시작했습니다.</div>
+      <div class="bar"><div style="width: 97%; height: 100%; background: #f59e0b"></div></div>
+      <div class="muted" style="font-size: 12px">늦으면 값이 늦게 바뀔 뿐 빠지지는 않습니다. 자동이면 포탈이 아래 중 하나를 스스로 고르고 여기에 남깁니다.</div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap"><button class="btn primary">네트워크를 전용 작업자로(3개)</button><button class="btn">PDU 를 dev-1 로 옮기기</button></div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag blue">조작 3건</span><div style="font-weight: 700; font-size: 14px">사람이 누른 조작</div></div>
+      <div>지금 수집 · 연결 테스트 · 점검 · 백업 실행은 그 장비를 맡은 작업자가 실행합니다. 누른 즉시 작업자를 깨웁니다.</div>
+      <div style="overflow-x: auto"><table class="t" style="min-width: 440px"><thead><tr><th scope="col" style="width: 50%">조작</th><th scope="col" style="width: 50%">상태</th></tr></thead><tbody>
+        <tr><td>지금 수집 · <span class="mono">unity-kr-03</span></td><td><span class="tag blue">dev-1 실행 중</span> 12초째</td></tr>
+        <tr><td>연결 테스트 · <span class="mono">san-sw-pl-02</span></td><td><span class="tag ok">완료</span> 응답 1.4초</td></tr>
+        <tr><td>백업 실행 · <span class="mono">veeam-us-01</span></td><td><span class="tag crit">거절됨</span> dev-2 다시 띄우는 중</td></tr>
+      </tbody></table></div>
+      <div class="muted" style="font-size: 12px">포탈이 장비에 직접 붙지 않으므로 수집과 조작이 한 장비에서 겹치지 않습니다.</div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag blue">넘기는 중 4 / 6</span><div style="font-weight: 700; font-size: 14px">켜는 순간 · 다시 배정할 때</div></div>
+      <div class="bar" style="height: 8px"><div style="width: 58%; height: 100%; background: #3b82f6"></div></div>
+      <div>지금 <b>SAN 스위치</b>(62대) → dev-1</div>
+      <div style="overflow-x: auto"><table class="t" style="min-width: 440px"><thead><tr><th scope="col" style="width: 46%">단계</th><th scope="col" style="width: 54%">상태</th></tr></thead><tbody>
+        <tr><td>포탈이 이 영역 수집을 멈춤</td><td><span class="tag ok">확인됨</span> 11:31:05</td></tr>
+        <tr><td>작업자 첫 주기</td><td><span class="tag blue">진행 중</span> <span class="mono">41 / 62</span></td></tr>
+        <tr><td>추이 이어짐 · 알림 한 곳</td><td class="muted">첫 주기 뒤 확인 · 앞선 3개 영역은 3 / 3</td></tr>
+      </tbody></table></div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap"><button class="btn">멈춤</button><button class="btn">전부 되돌리기</button></div>
+    </div>
+  </div>
+  <div class="muted" style="font-size: 11.5px">시안의 이름 · 시각 · 수치는 전부 가짜입니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":780}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

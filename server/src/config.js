@@ -59,6 +59,11 @@ export const offOrIntervalMs = (n, min = 1_000) => {
 };
 
 const EDGE_ALL = (process.env.EDGE_MODE || '').trim().toLowerCase() === 'all';
+// 2026-12-16 로컬 수집 프로세스(설계 docs/design/cpu-stability R3-B): 중앙과 **같은 서버**에서 vCenter 수집만 맡는 두 번째 인스턴스.
+//   packaging/offline/local-collector.sh 가 portal.env 에 LOCAL_COLLECTOR=1 을 넣는다. 켜지면 ① 127.0.0.1 에만 연다
+//   ② 자동 업그레이드를 끈다(앱 디렉터리를 중앙과 같이 쓴다 — 업그레이드는 중앙 몫) ③ 중앙 '수집 서버' 자기등록을 하지 않는다
+//   ④ 앱 디렉터리의 버전이 바뀌면(중앙이 업그레이드) 스스로 끝나 서비스 관리자가 새 코드로 다시 띄운다(upgrade/followAppVersion.js).
+const LOCAL_COLLECTOR = ['1', 'true'].includes(String(process.env.LOCAL_COLLECTOR || '').trim().toLowerCase());
 const EDGE_TOKEN = process.env.EDGE_TOKEN || process.env.CENTRAL_TOKEN || '';
 const EDGE_CENTRAL_URL = (process.env.CENTRAL_URL || '').replace(/\/+$/, '');
 
@@ -92,6 +97,9 @@ const dbFile = (name) => path.join(DB_DIR || resolveConfigDir(), name);
 
 export const config = {
   port: Number(process.env.PORT) || 4000,
+  localCollector: LOCAL_COLLECTOR,
+  // 리슨 주소 — 비우면 예전처럼 모든 인터페이스. 로컬 수집 프로세스는 127.0.0.1(밖에서 닿지 않게).
+  listenHost: (process.env.LISTEN_HOST || (LOCAL_COLLECTOR ? '127.0.0.1' : '')).trim(),
   dataSource: (process.env.DATA_SOURCE || (EDGE_ALL ? 'live' : 'mock')).toLowerCase(),
   // 통합 엣지 모드 여부(로깅/자기등록 판단용).
   edgeAll: EDGE_ALL,
@@ -361,6 +369,12 @@ export const config = {
       ? process.env.AGENT_PUSH_GUESTDISK !== 'false'
       : (EDGE_ALL && process.env.AGENT_PUSH_INVENTORY !== 'false'),
     guestDiskIntervalMs: clampIntervalMs(Number(process.env.AGENT_GUESTDISK_INTERVAL_MS) || 43_200_000, 43_200_000, 60_000), // 12h
+    // v3.86 오프라인 포함 전체 내보내기(결정 D2): 엣지가 자기 vCenter 의 실시간 전용 칸(NIC MAC · UUID · 생성일 · 디스크 파일)을 하루 한 번 떠서
+    //   중앙 인벤토리 보관(invarchive)에 올린다 — 중앙은 site vCenter 에 로그인하지 않는다. 게스트 디스크와 같은 기본 규칙(명시 env 최우선).
+    pushInvLive: process.env.AGENT_PUSH_INVLIVE != null
+      ? process.env.AGENT_PUSH_INVLIVE !== 'false'
+      : (EDGE_ALL && process.env.AGENT_PUSH_INVENTORY !== 'false'),
+    invLiveIntervalMs: clampIntervalMs(Number(process.env.AGENT_INVLIVE_INTERVAL_MS) || 86_400_000, 86_400_000, 3_600_000), // 24h(최소 1h)
     // 실시간 스파이크 수집(v2.510): site 위임 vCenter 의 20초 표본은 엣지만 받을 수 있으므로 엣지의
     // vmseries 폴러가 저장한 같은 주기 결과를 중앙에 push 한다. 게스트 디스크와 같은 기본 규칙
     // (명시 env 최우선, 미지정이면 EDGE_ALL + 인벤토리 push 켜짐일 때만 on). 주기는 vmseries 설정을 따른다.
@@ -398,8 +412,8 @@ export const config = {
   upgrade: {
     // Opt-in: the whole feature is OFF unless explicitly enabled.
     // EDGE_MODE=all + CENTRAL_URL 이면 중앙발 자동 업그레이드 기본 on(UPGRADE_ENABLED=false로 off).
-    enabled: process.env.UPGRADE_ENABLED === 'true'
-      || (EDGE_ALL && !!EDGE_CENTRAL_URL && process.env.UPGRADE_ENABLED !== 'false'),
+    enabled: !LOCAL_COLLECTOR && (process.env.UPGRADE_ENABLED === 'true'
+      || (EDGE_ALL && !!EDGE_CENTRAL_URL && process.env.UPGRADE_ENABLED !== 'false')),
     // Local folder watched for vmware-portal-<ver>.tar.gz/.zip bundles.
     watchDir: process.env.UPGRADE_WATCH_DIR || '',
     // Directory that gets replaced on upgrade (the running install). Required to apply.
@@ -449,10 +463,13 @@ function parseEdges(raw) {
  * 프로세스를 재시작한다(`upgrade/manager.js`). 읽기 실패('0.0.0')는 메모하지 않는다(다음 호출이 다시 시도).
  */
 let _versionMemo = null;
+/** 앱 버전이 적힌 package.json(저장소 루트) — currentVersion 과 로컬 수집 프로세스의 버전 따라가기가 같은 파일을 본다. */
+export const appPackageJsonPath = () => path.resolve(ROOT, '..', 'package.json');
+
 export function currentVersion() {
   if (_versionMemo) return _versionMemo;
   try {
-    const pkg = JSON.parse(fs.readFileSync(path.resolve(ROOT, '..', 'package.json'), 'utf8'));
+    const pkg = JSON.parse(fs.readFileSync(appPackageJsonPath(), 'utf8'));
     const v = pkg.version || '0.0.0';
     if (v !== '0.0.0') _versionMemo = v;
     return v;

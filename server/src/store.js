@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { snapCacheSweep } from './util/snapCache.js'; // v2.617
 import { config, loadVcenterConfig , secretsReady, clampIntervalMs } from './config.js';
 import { withJob } from './perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
-import { generateSnapshot } from './mock/generator.js';
+import { generateSnapshot, generateSnapshotAsync } from './mock/generator.js';
 import { collectFromVCenter, vcAuthGuard, isVcAuthError } from './vcenter/restClient.js';
 import { describeError } from './util/errors.js';
 import { latestPowerByHostName, latestPowerByServiceTag, allMeasuredPower, vcPowerKey, vcPowerSkipReason, vcPowerSkippedOf } from './idrac/service.js';
@@ -17,12 +17,13 @@ import { applyMutes } from './alarm-mutes.js';
 import { getDataSource } from './runtime-settings.js';
 import { buildIpamRows, buildIpamRowsAsync, ipamRevKey } from './ipam/ledger.js';
 import { scanResultCount } from './ipam/scanStore.js'; // v2.731 A6-02: 원장 규모(동기/양보 경로 선택)
-import { createYielder } from './util/timeSlice.js';
+import { createYielder, nextLoopTurn } from './util/timeSlice.js';
 import { syncLedger } from './ipam/db.js';
 import { getInventory, pruneInventory } from './central/inventory.js';
 import { isStopped } from './security/emergencyStop.js';
 import { effectiveRequestTimeoutMs } from './vcenter/soapParse.js'; // v2.598 T2598-03 — 옛 저장값의 시한 상한
 import { poolSettled } from './util/pool.js'; // v2.575 IMP-08 — 동시성 풀 단일 소스
+import { collectVcenter, syncVcenterWorkers } from './collectWorker/vcenterDispatch.js'; // 수집 작업자(설계 multi-process 1단계) — 꺼져 있으면 예전 함수를 그대로 부른다
 
 /**
  * 사이트 위임 vCenter가 이 시간 이상 push가 없으면 'stale'로 표시(데이터는 계속 서빙).
@@ -188,7 +189,8 @@ async function persistVcenterPower(snap, skip = {}) {
     }
     if (!samples.length) return;
     const db = await getPowerDb();
-    if (db.insertMany) db.insertMany(samples);
+    // v3.80 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync — 워커가 WAL 을 다시 시작하는 동안 주 스레드가 fsync 를 치르지 않게).
+    if (db.insertManyAsync) await db.insertManyAsync(samples); else if (db.insertMany) db.insertMany(samples);
     // 보존기간 prune은 매 폴이 아니라 가끔(약 10주기)만 — DELETE 스캔 비용 절감.
     if (config.idrac.retentionDays > 0 && (++_vcPersistTicks % 10 === 0)) {
       // v2.453: db.prune 은 청크 삭제라 **비동기**다 — await 를 빼면 부동 프로미스가 되어
@@ -335,7 +337,14 @@ class Store {
       if (isStopped()) return;
       const dataSource = getDataSource();
       if (dataSource === 'mock') {
-        this.snapshot = withRollups(applyAlarmMutes(await overlayIdracPower(generateSnapshot())));
+        // v3.80(2026-12-04 프로파일 — 데모 갱신이 다른 동기 작업과 이어져 201ms 멈춤): 합성(generateSnapshot — VM 5,991대 87~160ms 실측) ·
+        //   전력 덧씌우기 · 롤업은 각각 동기 덩어리다 — 사이에 루프 한 바퀴를 넘긴다(데모 전용 경로 · 결과는 같다).
+        // v3.80: 합성 자체도 vCenter 사이에서 양보한다(generateSnapshotAsync — 같은 코어 · 단독 실측 100~190ms).
+        const gen = await generateSnapshotAsync();
+        await nextLoopTurn();
+        const withPower = await overlayIdracPower(gen);
+        await nextLoopTurn();
+        this.snapshot = withRollups(applyAlarmMutes(withPower));
         this._merged = true;
         this.syncLedger();
         return;
@@ -388,7 +397,11 @@ class Store {
       // 느린 1곳이 이미 끝난 27곳의 신규 데이터 게시까지 막고 재진입 가드로 폴 주기가 늘어졌다.
       // vCenter 하나를 max(건별타임아웃×3, 90초)로 감싸 초과 시 실패로 떨어뜨린다(#2 lastGood 이월로
       // 인벤토리는 유지). '느린 1개가 전체 폴링을 막지 않게' 라는 CLAUDE.md 불변조건을 합산 경로에 적용.
-      const withDeadline = (vc) => collectWithDeadline(vc, vcDeadlineMs(vc));
+      // 수집 작업자(설계 docs/design/multi-process 1단계 — 기본 꺼짐): 켜져 있으면 vCenter 하나를 수집하는 함수만 '작업자에게 맡기기' 로 바뀐다.
+      //   주기 판정 · 시한 · 인증 멈춤 · 마지막 정상값 유지 · 아래 합치기는 그대로 이 프로세스가 한다. 꺼졌으면 작업자가 끝난 것을 기다린 뒤 직접 수집한다(겹치지 않게).
+      await syncVcenterWorkers(vcenters, { weightOf: (id) => { const c = this.vcCache.get(id); return (c?.ok ? c.data : c?.lastGood)?.vms?.length || 1; } })
+        .catch((e) => console.warn(`[collect] 수집 작업자 맞추기 실패 — 이번 주기는 직접 수집합니다: ${String(e?.message || e).slice(0, 200)}`));
+      const withDeadline = (vc) => collectWithDeadline(vc, vcDeadlineMs(vc), collectVcenter);
       const results = await collectPool(due, COLLECT_CONCURRENCY, (vc) => withDeadline(vc));
       results.forEach((r, i) => {
         const vc = due[i];

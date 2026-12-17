@@ -6,6 +6,15 @@
  *  · ⚠ Duplex·Forwarding Model·MAC·MTU·트랜시버 종류 필드 이름은 실장비 미확인 추정이다(docs/CVP.md §16) — 값이 없으면 '—'.
  */
 
+/** 장비 고르기 글자 — 비관리자 판본에서 가린 이름('(주소 가림)' · '(이름 없는 장비)')이 여럿이면 고를 수 없으므로 모델 · 시리얼을 덧붙인다(v3.88 점검 B5-5). */
+export const MASKED_DEV_NAMES = Object.freeze(['(주소 가림)', '(이름 없는 장비)']);
+export function devPickLabel(d) {
+  const name = d?.hostname || d?.key || '';
+  if (!MASKED_DEV_NAMES.includes(name)) return name;
+  const extra = [d?.model, d?.serial].filter((x) => typeof x === 'string' && x).join(' · ');
+  return extra ? `${name} · ${extra}` : name;
+}
+
 export const STATUS_DEFS = Object.freeze([
   { key: 'connected', label: '연결됨', color: '#22a447' },
   { key: 'down', label: '다운', color: '#e5322d' },
@@ -161,6 +170,6 @@ export function descCell(desc) {
 export function deviceOptions(devices) {
   const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   return (Array.isArray(devices) ? devices : []).filter((d) => d && d.key && d.cvpId != null)
-    .map((d) => ({ id: `${d.cvpId}|${d.key}`, cvpId: String(d.cvpId), key: String(d.key), label: d.hostname || d.key, model: d.model || '', corp: d.corpName || '' }))
+    .map((d) => ({ id: `${d.cvpId}|${d.key}`, cvpId: String(d.cvpId), key: String(d.key), label: devPickLabel(d), model: d.model || '', corp: d.corpName || '' }))
     .sort((a, b) => coll.compare(a.label, b.label));
 }

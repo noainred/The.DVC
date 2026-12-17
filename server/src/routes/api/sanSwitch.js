@@ -26,7 +26,7 @@ import { edgeSanSwitchSnapshots, edgeSanSwitchSnapshotFor, ORPHAN_TTL_MS } from 
 import { listActivity as listSwActivity } from '../../sanswitch/activityLog.js';
 // v2.511: 조닝 그림 — 순수 분석(스위치 왕복 없음).
 import { zonesFromCompact, buildZoneGraph, buildZoneMatrix, zoneFindings, zoneSummary, portZoneDetail, classifyEndpoints } from '../../sanswitch/zoning.js';
-import { listDatacenters } from '../../datacenter/store.js';
+import { listDatacenters, datacenterChoices } from '../../datacenter/store.js';
 import { knownAgentNames } from '../../central/knownAgents.js';
 import { requestCollect, hasPendingRequest, requestPerfCollect, hasPendingPerfRequest, recentCollectDrops } from '../../sanswitch/collectRequests.js';
 import { loadPerfSettings, savePerfSettings, perfSettingsLoadError, LIMITS as PERF_LIMITS } from '../../sanswitch/perfSettings.js';
@@ -206,7 +206,7 @@ api.get('/tools/sanswitch', toolsPerm, fullScopeOnly, async (req, res) => {
   const admin = isAdminReq(req);
   const pollerSt = sanSwitchPollerStatus();
   const drops = recentCollectDrops();
-  const datacenters = (() => { try { return listDatacenters(); } catch { return []; } })();
+  const datacenters = datacenterChoices();   // G7 반증 6회차 정정: id · 이름만(메모 없음 — datacenter/store.js · 응답 기억 키도 이것)
   const agents = knownAgentNames();
   const demo = isMockMode() ? sanDemoStatus() : undefined;
   // v2.731(A6-05): 같은 내용이면 같은 응답 객체를 돌려준다(직렬화·gzip·ETag 를 다시 하지 않는다 — util/compress.js 정체성 기억).
@@ -399,6 +399,9 @@ api.post('/tools/sanswitch/test', adminOnly, fullScopeOnly, fullRwOnly, textFiel
 
 /** 연결 테스트 진행/결과 조회 — 추적 로그(단계별)·결과. 비밀번호는 없다. */
 api.get('/tools/sanswitch/test/:runId', adminOnly, fullScopeOnly, (req, res) => {
+  // 반증 5회차 nit N-2: 데모 계정은 연결 테스트를 시작할 수 없다(POST 는 데모 쓰기 허용 목록 밖) — 있는 실행은 모두 사람 관리자의 것이라
+  //   대상 주소(host) · 추적 로그(실제 접속 단계)를 싣지 않는다. adminOnly 라 operator 판본이 없다 — 없는 실행과 같은 404.
+  if (isDemoGuest(req.user)) return res.status(404).json({ ok: false, reason: '테스트를 찾을 수 없습니다(만료 30분).' });
   const r = getTestRun(req.params.runId);
   if (!r) return res.status(404).json({ ok: false, reason: '테스트를 찾을 수 없습니다(만료 30분).' });
   res.set('Cache-Control', 'no-store');

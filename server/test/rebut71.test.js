@@ -153,7 +153,9 @@ test('R3 — 호스트 재부팅 분류의 수집 범위는 미래 행 경계 �
   const kindWith = (lastTs) => analyzeReboots(hosts, [], { now: NOW, days: 30, coverageOf: () => ({ firstTs: db.firstTs('vc-a') || null, lastTs, why: null }) }).rows[0].kind;
   assert.equal(kindWith(db.lastTs('vc-a') || null), 'unknown', "전제(수정 전 경로): 미래 행 MAX 로는 '이벤트를 받았는데 원인 모름' 으로 분류됐다");
   assert.equal(kindWith(eventLastTsOf(db, 'vc-a', NOW)), 'no-events', "그 시간대 이벤트를 받지 못했다 — '이벤트 없음'");
-  for (const f of ['routes/api/hostChecks.js', 'routes/api/hostHygiene.js', 'routes/api/hostExport.js']) {
+  assert.doesNotMatch(read('routes/api/hostExport.js'), /db\.lastTs\(/, 'routes/api/hostExport.js: 경계 없는 db.lastTs 가 남지 않았다');
+  // 2026-12-07: 호스트 엑셀의 재부팅 입력(rebootsOf)은 vcenter/hostExportInputs.js 로 옮겼다(라우트 · 인프라 자산 메일이 같은 함수)
+  for (const f of ['routes/api/hostChecks.js', 'routes/api/hostHygiene.js', 'vcenter/hostExportInputs.js']) {
     const s = read(f);
     assert.doesNotMatch(s, /db\.lastTs\(/, `${f}: 경계 없는 db.lastTs 가 남았다`);
     assert.match(s, /lastTs: eventLastTsOf\(db, /, `${f}: eventLastTsOf 를 쓴다`);

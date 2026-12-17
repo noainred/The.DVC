@@ -14,6 +14,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { openRawDb } from './_rawDb.js';
 
 const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'upg86-'));
 const PKG = path.join(CFG, 'packages');
@@ -166,12 +167,11 @@ test('F2: 적용 기록의 수집 서버 push — 이미 최신 · 설치 대기
 });
 
 test('F3: 옛 방식 엣지 push 수신(/api/upgrade/bundle) — 설치 전에 설정 디렉터리의 WAL SQLite 를 체크포인트한다', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
   const express = (await import('express')).default;
   const { upgradeRouter } = await import('../src/routes/upgrade.js');
   const { upgradeManager } = await import('../src/upgrade/manager.js');
   const dbFile = path.join(CFG, 'f3-series.db');
-  const db = new DatabaseSync(dbFile);
+  const db = openRawDb(dbFile);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(a INTEGER, b TEXT);');
   const ins = db.prepare('INSERT INTO t VALUES (?, ?)');
   for (let i = 0; i < 200; i++) ins.run(i, 'x'.repeat(200));

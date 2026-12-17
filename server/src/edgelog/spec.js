@@ -45,6 +45,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.capacity', label: '리소스 적정성', group: 'push', mod: '../agent/capacityPush.js', fn: 'capacityPushStatus' },
   { key: 'push.fleet', label: '베어메탈 함대', group: 'push', mod: '../agent/fleetPush.js', fn: 'fleetPushStatus' },
   { key: 'push.guestDisk', label: '게스트 디스크', group: 'push', mod: '../agent/guestDiskPush.js', fn: 'guestDiskPushStatus' },
+  { key: 'push.invLive', label: '인벤토리 보관 실시간 칸(v3.86)', group: 'push', mod: '../agent/invLivePush.js', fn: 'invLivePushStatus' },
   { key: 'push.vmseries', label: '실시간 스파이크', group: 'push', mod: '../agent/vmSeriesPush.js', fn: 'vmSeriesPushStatus' },
   { key: 'push.curUser', label: '현재 사용자', group: 'push', mod: '../agent/curUserPush.js', fn: 'curUserPushStatus' },
   { key: 'push.osScan', label: '실제 OS 게스트 조회', group: 'push', mod: '../agent/osScanPush.js', fn: 'osScanPushStatus' }, // v3.73 — 0건이어도 상태를 올린다(바뀐 것이 있거나 한 시간마다)
@@ -150,6 +151,8 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.focusMon', label: '서버 집중 모니터링 수집 · 동기화', group: 'push', mod: '../agent/focusMonWorker.js', fn: 'focusMonWorkerStatus' }, // v2.976
   { key: 'push.veeamRun', label: 'Veeam 백업 실행 대행', group: 'push', mod: '../agent/veeamRunWorker.js', fn: 'veeamRunWorkerStatus' }, // v2.818
   { key: 'push.bareosOp', label: 'Bareos 법인 Director 대행', group: 'push', mod: '../agent/bareosOpWorker.js', fn: 'bareosOpWorkerStatus' }, // v2.824
+  { key: 'push.onefsOp', label: '아이실론 OneFS 메뉴 대행', group: 'push', mod: '../agent/onefsOpWorker.js', fn: 'onefsOpWorkerStatus' }, // v3.89.0
+  { key: 'push.pwrotate', label: '관리자 비밀번호 변경(법인 실행)', group: 'push', mod: '../agent/pwrotateWorker.js', fn: 'pwrotateWorkerStatus' }, // v3.92
   { key: 'collect.bareos', label: 'Bareos 백업 상태 조회', group: 'collect', mod: '../bareos/poller.js', fn: 'pollerStatus' }, // v2.820 — Director 미설정이면 접속하지 않고 configured:false
   { key: 'push.capture', label: '트래픽 캡처 위임', group: 'push', mod: '../agent/captureWorker.js', fn: 'captureWorkerStatus' },
   { key: 'push.bmstor', label: '베어메탈 스토리지 위임', group: 'push', mod: '../agent/bmstorWorker.js', fn: 'bmstorWorkerStatus' },

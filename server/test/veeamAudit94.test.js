@@ -97,15 +97,18 @@ test('94 F2 backupMarks — 읽기 오류는 원본을 옮기지 않고 저장 �
   BM._resetMarksForTest(); fs.writeFileSync(file('backup-marks.json'), body);
   makeUnreadable('backup-marks.json');
   await quiet(() => {
+    // 화면 반증 11회차 N11-1: marksRev() 가 적재를 먼저 한다 — 첫 호출이 이미 '못 읽음' 세대다(예전에는 적재 전 세대를 돌려줘 다음 호출과 달랐다).
+    //   대조는 '오류 동안 그대로 → 읽히면 바뀐다' 로 옮겼다(아래 tick 뒤).
     const rev0 = BM.marksRev();
     assert.equal(BM.marksUnreadable(), true, '읽기 오류 동안은 모름(수는 null)');
-    assert.ok(BM.marksRev() > rev0, '상태가 바뀌면 응답 캐시 키가 바뀐다');
+    assert.equal(BM.marksRev(), rev0, '오류 동안 세대는 그대로');
     const w = BM.setMarks([{ id: 'vc1:vm-2', name: 'b', vcenterId: 'vc1' }], { crit: 'low' }, { username: 'op' });
     assert.equal(w.ok, false); assert.equal(w.status, 503); assert.equal(w.readError, true);
     intact('backup-marks.json');
     restore('backup-marks.json', body);
     assert.equal(BM.marksUnreadable(), true, '간격(30초) 안에는 디스크를 다시 보지 않는다');
     tick();
+    assert.ok(BM.marksRev() > rev0, '상태가 바뀌면 응답 캐시 키가 바뀐다(세대 함수 하나만으로 회복을 본다)');
     assert.equal(BM.marksUnreadable(), false, '읽히면 재시작 없이 풀린다');
     assert.equal(BM.getMarks()['vc1:vm-1'].memo, 'm', '원본 그대로');
     // 손상은 예전과 같다

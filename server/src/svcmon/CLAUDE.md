@@ -53,5 +53,5 @@
   비-HTTP 접속은 `lookup: ssrfLookup`, **dgram 은 `dgramLookup`**(bind 주소 0.0.0.0 도 lookup 으로 풀린다 — ssrfLookup 그대로면 UDP · NTP 전부 실패) · 엣지 caps · poller · log 는 아는 필드만(`cleanEdge*`) ·
   로그 보관 · 알림 설정 손상은 서비스 점검 등재, 손상 중 로그 정리는 설정 상한(파일 3650개)으로만 · **CSV 기록은 멈춤**(위치 · 총량을 모른다 — 28회차 N-3) · 저장 409 · 확정은 보관 최대 + 총량 무제한(N-1).
   점검 lookup 은 `checkLookup(점검 시한)`(공용 3초 시한은 느린 DNS 를 포트 장애로 오진 — N-5) · `[ssrf]` 경고는 이름마다 10분에 한 줄(N-6).
-- **154회차(XLSX 사전 점검 · `full154`)**: 점검은 JSZip 이 읽는 항목 집합 그대로(`formats.js zipCentral` — 선언 개수 불일치 · 밀린 offset 은 거부) · 병합 표기는 XML 문법대로 읽고 못 읽으면 거부 · 유효성 검사는 `ignoreNodes` 로 읽지 않는다(exceljs 가 병합 · 유효성 범위를 칸마다 전개 — 6KB 파일로 OOM 재현).
-  159회차(`full159`): 시트 이름은 **로컬 머리말 · Unicode Path** 로도 본다(JSZip 의 이름) · 로드는 `loadXlsxValues` 하나(이름 정의 · `cols` 안 읽음 · 행 번호 확인).
+- **XLSX 사전 점검(154 · 159회차)**: `docs/rules/security-api.md` 'XLSX 사전 점검'(압축 해제 규칙 — 2026-12-04 이동).
+- **설정 연동 1회차(v3.78.1 · README §13 · `svcmonSyncRound1`·`…1N`)**: 사람 수정은 `noteHumanEdit(전, 후)` 하나(키 변경=멈추고 중지 · 이름만=잇기) · 사람 사용/중지는 대상 `humanToggleAt`(메모리에 미루지 않음) · 엣지 판정은 최근 스냅샷만 · 읽기 오류 ≠ 손상(409) · 저장 실패 500 · 담당 미상은 판정 안 함 · 옛 점검은 템플릿 그대로만 지움.

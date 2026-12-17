@@ -8,7 +8,7 @@ import React, { useState } from 'react';
 import { STable } from '../../../components/STable.jsx';
 import { StatusChip } from './parts.jsx';
 import {
-  BK_PRODUCT_LABEL, BK_ITEM_KEY, BK_STRIP, BK_STRIP_LABEL, numText, kstText, pctText, bkNum, bkAtLeast, deltaText, coverageText, backupCorpStatus, prevComparable, prevMode,
+  BK_PRODUCT_LABEL, BK_ITEM_KEY, BK_STRIP, BK_STRIP_LABEL, numText, kstText, pctText, bkNum, bkAtLeast, bkAtLeastSort, deltaText, coverageText, backupCorpStatus, prevComparable, prevMode, prevNoneCause, failNowSub,
 } from './periodicReportText.js';
 
 const FAIL_ROWS = 30;
@@ -93,11 +93,12 @@ export default function BackupSection({ bk, items, corpName, no, scoped = false 
     : `${s.days[0]?.label || ''} 하루 동안 끝난 백업 · VM 단위(하루에 여러 번 돌았으면 그 VM 의 마지막 결과) · 저장된 결과만 읽습니다`;
   const prevSub = !mode || mode === 'all' ? '' : mode === 'some'
     ? `두 기간을 다 안 ${numText(s.cmp.pairs)} / ${numText(s.cmp.of)} 법인 · 백업만 견주면 ${numText(s.cmp.cur.f)} · 앞 기간 ${numText(s.cmp.prev.f)}(${deltaText(s.cmp.cur.f, s.cmp.prev.f)})`
-    : s.prev.sealed ? '두 기간 모든 날을 안 법인 · 백업이 없어 견주지 않음' : '앞 기간 적재 없음(적재 전이거나 보관 기간 밖)';
+    : `앞 기간과 견주지 않음 — ${prevNoneCause(s)}`;   // 메일 · HTML 과 같은 원인 글(4회차 N4)
   return (
     <>
       {head(periodSub)}
       {bk.scoped && <div className="prr-muted">내 범위(법인) 분량만 담았습니다.</div>}
+      {bk.legacy && <div className="prr-banner">주의 — {bk.legacy}</div>}
       {cov.sealed < cov.days && (
         <div className="prr-banner">
           {coverageText(cov)} — 나머지 {numText(cov.days - cov.sealed)}일은 적재를 시작하기 전이거나 아직 확정하지 않은 날이라 성공으로도 실패로도 세지 않았습니다
@@ -115,7 +116,7 @@ export default function BackupSection({ bk, items, corpName, no, scoped = false 
           ? <div className="prr-tile"><span className="prr-lab">실패한 VM</span><b>{known ? numText(s.fails) : '—'}</b><span className="prr-muted">{known ? `2일 이상 되풀이 ${numText(s.repeatVms)}대` : '확정된 결과 없음'}</span></div>
           : (
             <div className="prr-tile"><span className="prr-lab">지금 실패 상태</span><b>{s.failNow == null ? '—' : numText(s.failNow)}</b>
-              <span className="prr-muted">{s.failNow == null ? '지금 결과를 읽지 못했습니다' : s.nowPartial ? `법인 ${numText(s.nowPartial)}곳은 지금 결과를 못 읽어 뺐습니다` : '보고서를 만든 시각의 마지막 결과'}</span></div>
+              <span className="prr-muted">{failNowSub(s)}</span></div>
           )}
         <div className="prr-tile"><span className="prr-lab">확인 불가</span><b>{numText(t.ud)}</b>
           <span className="prr-muted">법인 · 백업 · 날 수{s.corpsWithUnknown ? ` — ${unknownNames.join(' · ')}${s.corpsWithUnknown > unknownNames.length ? ` 외 ${numText(s.corpsWithUnknown - unknownNames.length)}곳` : ''} · 성공에도 실패에도 넣지 않음` : known ? ' — 없음' : ' — 적재 전'}</span></div>
@@ -162,7 +163,7 @@ export default function BackupSection({ bk, items, corpName, no, scoped = false 
                   <td className="prr-num" data-sort={k ? c.e : null}>{bkNum(c, c.e)}</td><td className="prr-num" data-sort={k ? c.ok : null}>{bkNum(c, c.ok)}</td>
                   <td className="prr-num" data-sort={k ? c.w : null}>{bkNum(c, c.w)}</td><td className="prr-num" data-sort={k ? c.f : null}>{bkNum(c, c.f)}</td>
                   <td className="prr-num" data-sort={c.rate}>{pctText(c.rate)}</td><td className="prr-num" data-sort={pf}>{pf == null ? '—' : numText(pf)}</td>
-                  <td className="prr-num" data-sort={k ? c.n : null}>{bkAtLeast(c, c.n)}</td><td className="prr-num">{numText(c.unknownDays)}</td>
+                  <td className="prr-num" data-sort={bkAtLeastSort(c, c.n)}>{bkAtLeast(c, c.n)}</td><td className="prr-num">{numText(c.unknownDays)}</td>
                   {multi && <td className="prr-num" title={k && c.repeatVms ? `2일 이상 되풀이 ${numText(c.repeatVms)}대` : undefined}>{k ? numText(c.failDays) : '—'}</td>}
                   <td className="prr-num" data-sort={c.failNow}>{c.failNow == null ? '—' : numText(c.failNow)}</td>
                   <td data-sort={st ? STATUS_ORDER.indexOf(st) : null}>{st ? <StatusChip s={st} /> : '—'}</td>

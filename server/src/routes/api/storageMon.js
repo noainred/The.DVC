@@ -10,7 +10,7 @@ import { listDevices, listDevicesWithSecrets, saveDevice, deleteDevice, deviceIn
 import { requireSettingsOwner } from '../admin/shared.js';
 import { localSnapshots, dropSnapshot } from '../../storage/store.js';
 import { collectDeviceNow, storagePollerStatus, pollStorageOnce, testDeviceConnection } from '../../storage/poller.js';
-import { edgeStorageSnapshots, edgeStorageReports } from '../../central/storageEdge.js';
+import { edgeStorageSnapshots, edgeStorageReports, edgeStoragePollMsOf } from '../../central/storageEdge.js';
 import { listActivity } from '../../storage/activityLog.js';
 import { areaSummary, areaJson, capacityHistory, capacityHistoryAll, dbAvailable,
   dailySeries, dailySpans, dayIndex, dayLabel, dayStartMs, pruneNow, effectiveKeepDays, DAY_OFFSET_MIN, capacityResets,
@@ -22,7 +22,7 @@ import { buildClientNameIndex, nameClientRows, nameStats } from '../../storage/c
 import { growthMatrix, normalizePeriods, DEFAULT_PERIODS } from '../../storage/growth.js';
 import { GROWTH_SPEC, loadGrowthSettings, saveGrowthSettings } from '../../storage/growthSettings.js';
 import { AREA_LABEL } from '../../storage/onefsCatalog.js';
-import { listDatacenters } from '../../datacenter/store.js';
+import { listDatacenters, datacenterChoices } from '../../datacenter/store.js';
 import { knownAgentNames } from '../../central/knownAgents.js';
 import { devicesToCsv, sampleCsv, parseDevicesCsv, analyzeImport, methodChangeHints,
   devicesToText, sampleText, parseDevicesText, TEXT_FIELDS } from '../../storage/csv.js';
@@ -40,6 +40,7 @@ import { deviceIfaces, unitIdByPort, rangeKey as ifaceRangeKey, IFACE_CELLS } fr
 import { isIfaceType, portMatchKey, IFACE_DEFAULTS } from '../../storage/ifaces.js';
 import { loadAlertConfig } from '../../alerts.js';
 import { numOrNull } from '../../util/numOrNull.js';
+import { config } from '../../config.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
 const csvPerm = requirePerm('data.csv');
@@ -66,6 +67,12 @@ const fullScopeOnly = fullScopeOnlyWith('스토리지 모니터링은 전체 범
  * v2.600 DB2600-01(통합 추이의 이어 쓰기 한계)과 v2.615 SF-R1-01(장애 장비 KPI 의 '낡은 보고' 판정)이 같은 값을 쓴다 —
  * 두 곳이 따로 계산하면 추이는 이어 쓰는데 KPI 는 낡았다고 말하는 모순이 생긴다.
  */
+/**
+ * v3.90.0(5축 점검 #1): 실효 주기를 알려 주지 않는 엣지(이 판 이전 · 업그레이드 전)의 **기본 가정** — 그 엣지의 코드 기본값이던 1시간.
+ *   중앙 기본값(이 판부터 10분)을 대신 쓰면 1시간 주기로 도는 옛 엣지 장비가 수집 사이마다 '수집 멈춤 · 끊김' 이 된다.
+ *   중앙이 그 엣지(또는 전역)에 값을 지정했으면 옛 엣지도 그 값을 적용하므로 그 값을 쓴다.
+ */
+export const LEGACY_EDGE_POLL_MS = 60 * 60_000;
 export function devicePollMsByAgent(devices = listDevices()) {
   const envPoll = Number(envIntervals()?.pollMs) || 3_600_000;
   const pollOf = new Map();
@@ -73,10 +80,18 @@ export function devicePollMsByAgent(devices = listDevices()) {
     const agent = d?.agent || '';
     if (pollOf.has(agent)) continue;
     let v = null;
-    try { v = Number(intervalsForAgent(agent)?.pollMs); } catch { v = null; }
-    pollOf.set(agent, Number.isFinite(v) && v > 0 ? v : envPoll);
+    // v3.90.0: 엣지가 알려 준 실효 주기가 먼저다(중앙 지정 + 엣지 portal.env 를 반영한 값). 없으면 중앙 지정 → (엣지) 옛 기본 1시간 · (중앙 직접) 중앙 env/기본.
+    if (agent) { try { v = edgeStoragePollMsOf(agent); } catch { v = null; } }
+    if (!(Number.isFinite(v) && v > 0)) { try { v = Number(intervalsForAgent(agent)?.pollMs); } catch { v = null; } }
+    pollOf.set(agent, Number.isFinite(v) && v > 0 ? v : (agent ? LEGACY_EDGE_POLL_MS : envPoll));
   }
   return { envPoll, pollOf };
+}
+
+/** v3.90.0: 연결 판정(svcstatus) — 중앙에서만 · 던지지 않는다. */
+async function storageLinkFor() {
+  if (config.agent?.centralUrl) return null;
+  try { return await (await import('../../svcstatus/service.js')).storageLinkStates(); } catch { return null; }
 }
 
 export function registerStorageMon(api) {
@@ -86,10 +101,13 @@ export function registerStorageMon(api) {
  * 같은 deviceId 가 양쪽에 있으면 최신 collectedAt 우선. 법인/타입별 뷰는 프론트가 이 평탄
  * 목록을 그룹핑한다(뷰 추가가 서버 변경 없이 가능 — 확장 요구 반영).
  */
-api.get('/tools/storage', toolsPerm, fullScopeOnly, (req, res) => {
+api.get('/tools/storage', toolsPerm, fullScopeOnly, async (req, res) => {
   // v2.599(EDGE2599-02): 장비마다 최신 collectedAt 하나 — 공개 API 와 같은 판정 하나(storage/latestSnapshots.js).
   const byId = latestMapByDevice([localSnapshots(), edgeStorageSnapshots()]);
-  const devices = listDevices().map((d) => ({ ...d, snap: byId.get(d.id) || null }));
+  // v3.90.0: 연결 판정(생존 확인)은 포탈 서비스 상태 모니터링(svcstatus)의 행을 그대로 장비 id 로 꿴다 — 판정 복제 금지(svcstatus/CLAUDE.md '판정 코어는 judge.js 하나').
+  //   그 기능은 중앙 전용이라 엣지 노드에서는 싣지 않는다(엣지 화면은 수집 시각으로만 본다). 못 읽으면 null — 화면이 '연결 판정 없음' 으로 수집 시각만 쓴다.
+  const link = await storageLinkFor();
+  const devices = listDevices().map((d) => ({ ...d, snap: byId.get(d.id) || null, link: link?.byDevice?.get(String(d.id)) || null }));
   // 등록부에 없는데 스냅샷만 있는 항목(엣지 잔존 push 등)도 정직하게 노출(orphan 표기).
   const known = new Set(devices.map((d) => d.id));
   const orphans = [...byId.values()].filter((s) => !known.has(s.deviceId));
@@ -103,7 +121,7 @@ api.get('/tools/storage', toolsPerm, fullScopeOnly, (req, res) => {
     // 타입 카탈로그에 '수집 방식 목록'을 붙여 내려준다(v2.405) — 등록 폼이 타입별 메뉴를
     // 그 목록으로 그린다. 규칙이 프론트에 복사되지 않게 서버가 단일 소스다.
     types: STORAGE_TYPES.map((t) => ({ ...t, methods: collectMethodsFor(t.type) })),
-    datacenters: (() => { try { return listDatacenters(); } catch { return []; } })(),
+    datacenters: datacenterChoices(),   // G7 반증 6회차 정정: id · 이름만(메모 없음 — datacenter/store.js)
     // 엣지 목록: per-agent 토큰뿐 아니라 중앙과 통신 중인 모든 알려진 엣지를 병합(v2.312 —
     // iDRAC 위임과 동일 소스). 토큰 미발급(공유 CENTRAL_TOKEN) 환경에서도 엣지를 고를 수 있다.
     agents: knownAgentNames(),
@@ -115,6 +133,9 @@ api.get('/tools/storage', toolsPerm, fullScopeOnly, (req, res) => {
     // v2.581(BUG-D): 엣지별 보고 요약 — 장비 보고 시각·대수 + 상태 전용 보고(0대). 화면이 '엣지가 0대라고
     // 보고했다' 와 '엣지가 아무것도 안 보냈다' 를 구분해 말한다.
     edgeReports: edgeStorageReports(),
+    // v3.90.0: 연결 판정의 규칙(주기 · 연속 실패 · 측정 켜짐 · 스토리지 종류 켜짐) — 화면이 '1분마다 · 3회' 를 숫자로 박지 않게 서버 값을 싣는다. null = 판정 없음(엣지 노드 · 못 읽음).
+    linkRules: link ? { measuring: link.measuring, kindOn: link.kindOn, dbOk: link.dbOk, intervalMs: link.intervalMs, failThreshold: link.failThreshold, staleMs: link.staleMs,
+      unknownMin: link.unknownMin, alertsDown: link.alertsDown } : null,
     // v2.615(SF-R1-01): 담당 노드별 수집 주기 — 화면의 '장애 장비' KPI 가 **낡은 보고**를 '정상' 으로 세지 않게
     //   경계(주기 × N)를 계산한다. 숫자를 화면에 박지 않기 위해 서버 값을 싣는다. 중앙 직접('')은 실제 폴러 주기.
     pollMsByAgent: (() => {
@@ -343,6 +364,54 @@ api.put('/tools/storage/intervals', adminOnly, fullScopeOnly, (req, res) => {
       // 정직 표기: 엣지 반영은 즉시가 아니다 — 그 엣지의 '설정 pull 주기'만큼 걸릴 수 있다.
       note: '엣지에는 다음 설정 pull 때 적용됩니다(엣지별 pull 주기만큼 지연될 수 있음).' });
   } catch (e) { res.status(400).json({ ok: false, reason: e.message }); }
+});
+
+/*
+ * v3.90.0 — 끊김 · 수집 실패 알림 설정(사용자 요청 2026-12-15 "수집/살아있는지 여부는 설정에서 지정 · 연결 끊기면 관리자에게 메일").
+ *   · 생존 확인(1분 TCP · 연속 3회 · 끊김 메일)은 **포탈 서비스 상태 모니터링 설정**이 진실이다 — 여기서는 그 값을 읽어 보이기만 한다(두 곳에서 고치게 두지 않는다).
+ *   · 수집 실패가 이어질 때 메일(storage/collectMail.js)의 설정은 여기서 읽고 쓴다. 게이트는 주기 설정과 같다(관리자 ∧ 전체 범위).
+ */
+async function collectMailPayload() {
+  const cm = await import('../../storage/collectMail.js');
+  const le = cm.collectMailSettingsLoadError();
+  let svc = null;
+  try {
+    const ss = (await import('../../svcstatus/settings.js')).loadSvcStatusSettings();
+    svc = { enabled: ss.enabled !== false, storageOn: ss.kinds?.storage !== false, intervalMs: ss.intervalMs, failThreshold: ss.failThreshold,
+      alertsDown: ss.alerts?.down !== false, unknownMin: ss.alerts?.unknownMin ?? null, extraTo: (ss.alerts?.to || []).length };
+  } catch { svc = null; }
+  let adminTo = []; let mail = null;
+  try {
+    const { load: loadMail } = await import('../../mail/settings.js');
+    const { resolveRecipients } = await import('../../mail/kinds.js');
+    const cfg = loadMail();
+    const r = resolveRecipients(cfg, cm.MAIL_KIND, null);
+    adminTo = r.ok ? r.to : [];
+    mail = { enabled: !!cfg.enabled, smtp: !!String(cfg.smtp?.host || '').trim(), kindOff: (cfg.kinds || {})[cm.MAIL_KIND]?.enabled === false, reason: r.ok ? '' : String(r.reason || '') };
+  } catch { /* 메일 설정을 못 읽음 — mail 은 null */ }
+  return {
+    ok: true, settings: cm.loadCollectMailSettings(), defaults: cm.DEFAULTS, limits: cm.LIMITS, toMax: cm.TO_MAX,
+    adminTo, mail, info: cm.collectMailInfo(), svcStatus: svc,
+    ...(le ? { loadError: { reason: String(le.reason || '').slice(0, 300), readError: le.readError === true } } : {}),
+  };
+}
+api.get('/tools/storage/collect-mail', adminOnly, fullScopeOnly, async (_req, res) => {
+  try { res.json(await collectMailPayload()); } catch (e) { res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 200) }); }
+});
+api.put('/tools/storage/collect-mail', adminOnly, fullScopeOnly, async (req, res) => {
+  const cm = await import('../../storage/collectMail.js');
+  { const ref = cm.collectMailWriteRefusal(); if (ref) return res.status(409).json(ref); }
+  try {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const s = cm.saveCollectMailSettings(body);
+    logAudit({ user: req.user?.username, action: '스토리지 수집 실패 메일 설정 변경',
+      target: `${s.enabled ? '켜짐' : '꺼짐'} · 연속 ${s.after}회 · 회복 ${s.recovery ? '보냄' : '안 보냄'} · 관리자 ${s.includeAdmin ? '포함' : '제외'} · 추가 ${s.to.length}명` });
+    res.json(await collectMailPayload());
+  } catch (e) {
+    // 저장 거절(읽기 오류 409 — code settings-unreadable) · 입력 오류(400) 둘뿐이다 — 503 을 내지 않는다(지속 503 표지 규칙 · rackR14fix1201).
+    const status = e?.status === 409 ? 409 : 400;
+    res.status(status).json({ ok: false, reason: String(e?.message || e).slice(0, 300), ...(e?.code ? { code: String(e.code) } : {}), ...(e?.field ? { field: e.field } : {}) });
+  }
 });
 
 /* ── CSV 일괄 관리(v2.313, 사용자 요구) — 내보내기·샘플·가져오기. 전부 adminOnly(장비 구성). ── */
@@ -581,13 +650,22 @@ api.get('/tools/storage/devices/import/test/:id', csvPerm, adminOnly, fullScopeO
   res.json({ ok: true, ...run });
 });
 
+/**
+ * 데모 계정 판본 — 장비 하나를 보는 조회는 데모(mock-) 장비만(사람 장비는 404 — 있다는 사실도 알리지 않는다). 판정 코어는 auth/demoGuest.isDemoGuest + mock/demo/storage.isDemoId.
+ * 반증 5회차 M-2(재현): 영역 현황(/areas) · 원문(/areas/json)만 이 가드가 없어 adminOnly 라 operator 판본이 없는데 데모 계정(role admin)이
+ *   사람 장비의 수집 원문(관리 IP · 계정 이름이 실린 API 응답)을 받았다 — 같은 장비 조회(node-load 등)와 같은 가드를 단다.
+ */
+const demoGuard = (req, res, id) => { if (isDemoGuest(req.user) && !isDemoId(id)) { res.status(404).json({ ok: false, error: 'not-found' }); return true; } return false; };
+
 /** 영역별 수집 현황 + 원문(이 노드 DB — 중앙 수집 장비 전용. 엣지 장비 원문은 엣지 DB 에 있음). */
 api.get('/tools/storage/devices/:id/areas', adminOnly, fullScopeOnly, async (req, res) => {
+  if (demoGuard(req, res, String(req.params.id || ''))) return;
   res.json({ db: await dbAvailable(), labels: AREA_LABEL, rows: await areaSummary(req.params.id) });
 });
 
 /** 영역 원문 JSON 1건 — ?endpoint= (DB api_latest 최신본, 512KB 절단 표기). */
 api.get('/tools/storage/devices/:id/areas/json', adminOnly, fullScopeOnly, async (req, res) => {
+  if (demoGuard(req, res, String(req.params.id || ''))) return;
   const row = await areaJson(req.params.id, String(req.query.endpoint || ''));
   if (!row) return res.status(404).json({ ok: false, reason: '해당 엔드포인트의 저장된 원문이 없습니다(엣지 수집 장비면 원문은 엣지 DB 에 있습니다).' });
   res.json({ ok: true, ...row });
@@ -654,7 +732,6 @@ function sampleIntervalOf(dev, devs) {
 }
 /** 원시 보존 밖의 '원시' 창은 시간 요약 1시간 칸으로(원시 폴백이 아니라 요약으로 내려간다 — historyRollup 규약). */
 const kindOutsideRaw = (start, kind, bucketMs, rawCut) => (kind === 'raw' && start < rawCut ? { kind: 'bucket', bucketMs: NL_HOUR_MS } : { kind, bucketMs });
-const demoGuard = (req, res, id) => { if (isDemoGuest(req.user) && !isDemoId(id)) { res.status(404).json({ ok: false, error: 'not-found' }); return true; } return false; };
 
 api.get('/tools/storage/devices/:id/node-load', toolsPerm, fullScopeOnly, async (req, res) => {
   const id = String(req.params.id || '');
@@ -950,7 +1027,7 @@ api.get('/tools/storage-growth', toolsPerm, fullScopeOnly, async (req, res) => {
     // 법인·장비 종류 필터용 라벨 원천(v2.532) — 스토리지 모니터링 화면과 **같은 출처**를 쓴다.
     // 화면이 id 를 그대로 보여주면 'dc-wa' 같은 원시 값이 칩에 뜬다.
     types: STORAGE_TYPES.map((t) => ({ type: t.type, label: t.label })),
-    datacenters: (() => { try { return listDatacenters(); } catch { return []; } })(),
+    datacenters: datacenterChoices(),   // G7 반증 6회차 정정: id · 이름만(메모 없음 — datacenter/store.js)
     // 등록돼 있는데 이력이 한 줄도 없는 장비 — 화면이 '빠진 장비' 로 밝힌다(조용히 빼지 않는다).
     noHistory: regDevices.filter((d) => !m.devices.some((x) => x.deviceId === d.id)).map((d) => ({ id: d.id, name: d.name, host: d.host, type: d.type, enabled: d.enabled !== false })),
     ...(admin ? {} : { addressHidden: true }),

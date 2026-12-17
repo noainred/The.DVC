@@ -207,6 +207,9 @@ export function sortValue(key, row, labels = {}) {
     case 'version': return String(s?.version || '');
     // 상태 — 실패(0) < 수집 전(1) < 부분(2) < 정상(3). 오름차순에서 문제 장비가 먼저 온다.
     case 'status': {
+      // v3.90.0(5축 점검 #7): 끊김 · 수집 멈춤(연결 판정 _lv)은 '실패' 와 같은 쪽으로 — '정상' 사이에 섞이지 않게.
+      if (row?._lv?.kind === 'cut') return '0';
+      if (row?._lv?.kind === 'stalled') return '0.5';
       if (!s) return '1';
       if (!s.ok) return '0';
       const partial = Object.values(s.sections || {}).some((v) => /오류/.test(String(v)));

@@ -294,7 +294,9 @@ export function assignReadiness(agent) {
   const a = load().agents[name];
   if (!a) return null;
   const c = _confirmed.get(name);
-  return { sig: String(a.sig || ''), ackAt: Number(a.ack?.at) || 0, confirmAt: c && c.sig === a.sig ? c.at : 0 };
+  // ackOk: 지금 ack 가 오류 없이 적용된 것인가(1회차 E3 — 시험 판정의 '이미 이 정의로 재는 중' 은 오류 ack 로 단정하지 않는다).
+  const ackOk = !!a.ack && !(Array.isArray(a.ack.errors) && a.ack.errors.length) && !a.ack.errorsInvalid;
+  return { sig: String(a.sig || ''), ackAt: Number(a.ack?.at) || 0, ackOk, confirmAt: c && c.sig === a.sig ? c.at : 0 };
 }
 
 export function ackAssignment(agent, { sig, applied = {}, removed = 0, errors = [] } = {}) {
@@ -318,6 +320,13 @@ export function ackAssignment(agent, { sig, applied = {}, removed = 0, errors = 
   const exact = added === want.targets && tests === want.tests;
   a.ack = { at: Date.now(), added, tests, removed: cnt(removed), errors: errs, ...(errorsInvalid ? { errorsInvalid: true } : {}), exact };
   if (!errs.length && !errorsInvalid) a.okSigs = okSigsWith(a.okSigs, sig, a.ack.at);
+  else {
+    // 설정 연동 1회차 E3(재현): 예전에 오류 없이 적용됐던 sig 가 이번에는 거부되면(엣지 검증 규칙이 바뀐 뒤 같은 정의로 되돌아옴) 그 이력을 지운다 —
+    //   엣지는 거부된 sig 로도 백오프 동안 묻는데(agent/svcmonConfigPull failedSig) 남은 이력 때문에 그 '변경 없음' 을 적용 확인으로 셌다.
+    if (a.okSigs && typeof a.okSigs === 'object' && Object.prototype.hasOwnProperty.call(a.okSigs, sig)) { const n = { ...a.okSigs }; delete n[sig]; a.okSigs = n; }
+    const c = _confirmed.get(name);
+    if (c && c.sig === sig) _confirmed.delete(name);
+  }
   a.state = errs.length ? 'error' : (errorsInvalid ? 'mismatch' : (exact ? 'active' : 'mismatch'));
   save();
   logAudit({

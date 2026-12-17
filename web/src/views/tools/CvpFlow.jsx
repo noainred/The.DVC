@@ -13,6 +13,7 @@ import {
 import { timeText } from './cvpCfgText.js';
 import { agoText } from './relTime.js';
 import { numOrNull } from '../../numOrNull.js';
+import { devPickLabel } from './cvpIntfText.js';
 
 /**
  * CVP › 흐름 분석(⑪ v3.62) — 누가 대역폭을 쓰나(sFlow · IPFIX 표본 추정). 판정 · 합산은 서버(cvp/flow) 하나.
@@ -314,7 +315,7 @@ function Snippet({ devices, value, onChange }) {
       <div style={ROW}>
         <Select className="input" value={value} onChange={(e) => onChange(e.target.value)} aria-label="장비" style={{ maxWidth: 320 }}>
           <option value="">장비 고르기</option>
-          {devices.map((d) => <option key={`${d.cvpId}|${d.key}`} value={`${d.cvpId}\u0000${d.key}`}>{d.hostname || d.key}</option>)}
+          {devices.map((d) => <option key={`${d.cvpId}|${d.key}`} value={`${d.cvpId}\u0000${d.key}`}>{devPickLabel(d)}</option>)}
         </Select>
         <Seg items={[['sflow', 'sFlow'], ['ipfix', 'IPFIX']]} value={kind} onChange={setKind} label="방식" />
         <input className="input" value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="수집기 주소(엣지 IP)" aria-label="수집기 주소" style={{ flex: '1 1 160px', minWidth: 0, maxWidth: 220 }} />

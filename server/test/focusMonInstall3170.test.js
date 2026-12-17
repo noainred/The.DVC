@@ -232,6 +232,42 @@ test('⑤ 설치 실행 — sudo 비밀번호 · tty · root · 표지 · 판본
 });
 
 /* ── ⑥ ── */
+test('⑤-t 묶음 C 통합 반증 2차 · 3차 — 설치가 놓았을 수 있나(touched): 표지로 files · dir · no · 돌리기 시작한 뒤 끊김은 cut · 단계 번호로 추측하지 않는다', async () => {
+  I._resetInstallForTest();
+  const run = async (o) => (await I.installOnce(T, { keys: KEYS, connect: o.connect, credOf: credOk, expect: { dir: '/opt/dvc/disk-audit' } })).install;
+  // 출력 표지로 — 파일 단계에 들어섰으면 files · 디렉터리를 만들기 시작했으면 dir · 그 앞에서 멈췄으면 no
+  for (const [out, code, want] of [
+    ['##DI step dir\n##DI fail dir-netfs\n##DI rc 73', 'script', 'no'],
+    ['##DI step dir\n##DI mkdir\n##DI fail dir-owner\n##DI rc 73', 'script', 'dir'],
+    ['##DI step dir\n##DI mkdir\n##DI fail install\n##DI rc 73', 'script', 'dir'],
+    ['##DI step dir\n##DI step files\n##DI rc 1', 'script-other', 'files'],
+    ['##DI step dir\n##DI rc 137', 'timeout', 'no'],
+    ['##DI step dir\n##DI mkdir\n##DI rc 137', 'timeout', 'dir'],   // 통합 반증 3차 new 10: install -d 와 시한 kill 사이 — 표지가 만들기 앞이라 놓치지 않는다
+    ['##DI step dir\n##DI step files\n##DI step sudoers\n##DI rc 124', 'timeout', 'files'],
+    ['', 'script-other', 'no'],
+  ]) {
+    const ins = await run(fakeConnect({ priv: 'sudo', dir: '/opt/dvc/disk-audit', out }));
+    assert.equal(ins.code, code, out); assert.equal(ins.touched, want, `${JSON.stringify(out)} → ${ins.touched}`);
+  }
+  assert.equal(I.parseInstallOut('##DI mkdir\n').mkDir, true); assert.equal(I.parseInstallOut('##DI mkdir x\n').mkDir, false, '뒤에 낱말이 붙으면 표지가 아니다');
+  assert.equal(I.parseInstallOut('##DI made-dir\n').mkDir, false, '옛 표지 낱말은 아니다(설치 파일과 읽는 쪽이 같은 판 — 엣지가 둘 다 만든다)');
+  assert.equal(I.touchedOf(null), 'no'); assert.equal(I.touchedOf({ ok: true, steps: [] }), 'files');
+  assert.equal((await run(fakeConnect({ priv: 'sudo', dir: '/opt/dvc/disk-audit' }))).touched, 'files', '성공');
+  assert.equal((await run(fakeConnect({ priv: 'no' }))).touched, 'no', '권한 확인에서 멈춤');
+  // 올리기 실패 — 설치 파일을 돌리지 않았다
+  const upFail = { connect: async (_o, fn) => fn({ exec: async (cmd) => (cmd === I.PRIV_COMMAND ? { stdout: '##DI priv sudo\n', code: 0 } : { stdout: '', code: 0 }), writeFile: async () => { throw new Error('SFTP 끊김'); } }) };
+  const u = await run(upFail); assert.equal(u.code, 'upload'); assert.equal(u.touched, 'no');
+  // 설치 파일을 돌리기 시작한 뒤 세션이 끊김 · 시한 — 원격이 파일을 놓았을 수 있다(수정 전: step 3 으로 남아 위치를 기억하지 않았다)
+  for (const [msg, code] of [['read ECONNRESET', 'unreachable'], ['설치 타임아웃(90s)', 'timeout']]) {
+    const cut = { connect: async (_o, fn) => fn({ exec: async (cmd) => { if (cmd === I.PRIV_COMMAND) return { stdout: '##DI priv sudo\n', code: 0 }; if (cmd.includes('/bin/sh "$HOME/')) throw new Error(msg); return { stdout: '', code: 0 }; }, writeFile: async () => {} }) };
+    const c = await run(cut); assert.equal(c.code, code, msg); assert.equal(c.touched, 'cut', msg); assert.equal(c.step, 3, '단계 번호는 3 이어도');
+  }
+  // 접속 자체가 끊김(돌리기 전) — no
+  const pre = { connect: async () => { throw new Error('connect ECONNREFUSED'); } };
+  assert.equal((await run(pre)).touched, 'no');
+  assert.deepEqual([...I.INSTALL_TOUCHED], ['files', 'dir', 'cut', 'no']);
+});
+
 test('⑥ 중앙 — 접수 · 엣지 배달 · 결과 정제 · 설치 위치 기억 · 후보 밖 위치 거부 · 준비 확인 후보', async () => {
   A._resetForTest(); SET._resetForTest();
   assert.equal(SET.saveInstallDir('/opt/dvc/disk-audit', { by: 'own' }).ok, true);
@@ -440,7 +476,11 @@ test('⑩-5 D1 · D2 · 통과 권한 · D6 — 설치 파일 반증 반영', ()
   const a = B.installScript({ dir: '/usr/local/libexec/dvc', oldDirs: [''] });
   assert.equal(a.includes('old_rm /usr/local/libexec/dvc/rhel_disk_audit.py'), false, '새 프로그램 경로는 지우지 않는다');
   assert.ok(a.includes(`old_rm /usr/local/sbin/dvc-disk-audit ${B.wrapperSha('')}`), '옛 실행 파일은 정리');
-  assert.equal(a.includes('rmdir'), false, '기본 경로(옛 위치 \'\')의 폴더는 지우지 않는다');
+  // 묶음 C 반증 3차 uninstall3-6: 옛 위치가 기본 경로('')면 포탈 폴더도 제거와 같은 규칙(da_rmdir_own — **비었을 때만** rmdir). 여기처럼 새 프로그램이 그 폴더에 있으면
+  //   notempty 로 남는다(방금 놓은 파일 · 폴더를 지우지 않는다 — 사본으로 실제로 돌리는 시험은 focusMonUninstall3590 ②-3). 예전 단언('rmdir 없음')은 빈 폴더를 영구히 남기는 동작을 고정했다.
+  assert.ok(a.includes('\nda_rmdir_own /usr/local/libexec/dvc >/dev/null || true\n'), '기본 경로(옛 위치 \'\')의 폴더는 비었을 때만 지운다');
+  assert.ok(a.indexOf('da_rmdir_own /usr/local/libexec/dvc >') > a.indexOf('install -o root -g root -m 0644 "$T/rhel_disk_audit.py"'), '새 파일을 놓은 뒤에 정리한다(그래서 겹치면 notempty)');
+  assert.equal(/\nrmdir /.test(a), false, '맨 rmdir 은 없다');
   const b = B.installScript({ dir: '', oldDirs: ['/usr/local/libexec/dvc'] });
   assert.equal(b.includes('old_rm /usr/local/libexec/dvc/rhel_disk_audit.py'), false, '반대 방향도 새 프로그램 경로는 두기');
   assert.ok(b.includes(`old_rm /usr/local/libexec/dvc/dvc-disk-audit ${B.wrapperSha('/usr/local/libexec/dvc')}`));
@@ -457,8 +497,8 @@ test('⑩-5 D1 · D2 · 통과 권한 · D6 — 설치 파일 반증 반영', ()
     for (const m of ['755', '751', '711', '1755']) assert.match(run(m).stdout, /PASS/, m);
   }
   // D6: 이미 있는 디렉터리는 install -d 로 소유자 · 권한을 바꾸지 않는다(없을 때만 만든다)
-  assert.match(B.installScript({ dir: '' }), /\[ -d \/usr\/local\/libexec\/dvc \] \|\| install -d -o root -g root -m 0755 \/usr\/local\/libexec\/dvc/);
-  assert.match(B.installScript({ dir: '/opt/dvc/disk-audit' }), /\[ -d \/opt\/dvc\/disk-audit \] \|\| install -d -o root -g root -m 0755 \/opt\/dvc\/disk-audit/);
+  assert.match(B.installScript({ dir: '' }), /\[ -d \/usr\/local\/libexec\/dvc \] \|\| \{ echo '##DI mkdir'; install -d -o root -g root -m 0755 \/usr\/local\/libexec\/dvc; \}/, '통합 반증 3차 new 10 — 기본 경로도 만들기 앞 표지');
+  assert.match(B.installScript({ dir: '/opt/dvc/disk-audit' }), /if \[ ! -d \/opt\/dvc\/disk-audit \]; then\nA=\/opt\/dvc\/disk-audit; while [^\n]+\n[\s\S]{0,1600}\necho '##DI mkdir'\ninstall -d -o root -g root -m 0755 \/opt\/dvc\/disk-audit \|\| [^\n]+\nprintf [^\n]+\.dvc-made[^\n]*\nfi\n/, 'v3.83.0: 없을 때만 만들고 그때만 표지(묶음 C 반증 uninstall-2) · 만들기 전 위쪽 폴더 검사(통합 반증 2차) · 만들기 앞 표지(통합 반증 3차 new 10)');
 });
 
 test('⑩-6 S2 — 엣지 설치는 중앙이 보낸 corpVcs 가 아니라 엣지 스냅샷의 vCenter 로 계정을 고른다', async () => {

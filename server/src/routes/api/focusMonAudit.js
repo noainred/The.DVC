@@ -18,7 +18,7 @@ import { promisify } from 'node:util';
 import { requireRole, requirePerm } from '../../auth/auth.js';
 import { logAudit } from '../../audit.js';
 import { fullScopeOnlyWith, fullReadWriteScopeOnlyWith } from '../admin/shared.js';
-import { isDemoGuest } from '../../auth/demoGuest.js';
+import { isDemoGuest, demoAccountView } from '../../auth/demoGuest.js';
 import { summarizeRegistryError, unreadableNote } from '../../util/registryCore.js';
 import * as registry from '../../focusmon/registry.js';
 import { allTargets, isMockMode, focusKeys } from '../../focusmon/service.js';
@@ -29,17 +29,19 @@ import { corpResolver } from '../../focusmon/audit/corp.js';
 import { groupRows, byDiskModel, crossCorpModel, auditKpis, NO_CORP, NO_MODEL, NO_GROUP, RATE_MIN_DISKS } from '../../focusmon/audit/aggregate.js';
 import { splitRun, parseReport, parseDisks, evidenceKey, ERROR_KINDS, SHAPE_TEXT } from '../../focusmon/audit/parse.js';
 import { installScript, programSha, wrapperSha, PROGRAM_PATH, WRAPPER_PATH, SUDOERS_PATH, pathsFor, DIR_ISSUE_TEXT, DIR_DENY, DIR_MAX, DIR_DEPTH_MIN, DIR_DEPTH_MAX, runCommandFor, sudoersLine } from '../../focusmon/audit/bundle.js';
-import { installSettingsView, installSettingsError, installDir, saveInstallDir } from '../../focusmon/audit/settings.js'; // v3.17.0 설치 디렉터리
+import { installSettingsView, installSettingsError, installSettingsNote, installSettingsHead, installDir, saveInstallDir } from '../../focusmon/audit/settings.js'; // v3.17.0 설치 디렉터리
 import { INSTALL_CODES, INSTALL_STEPS } from '../../focusmon/audit/install.js';
+import { UNINSTALL_CODES } from '../../focusmon/audit/uninstall.js'; // v3.83.0 ⑨ 제거
+import { UNPREP_CODES, UNPREP_KEEPS } from '../../focusmon/audit/unprep.js'; // v3.83.0 ⑨ 되돌리기
+import { ACCT_MARK } from '../../focusmon/audit/prep.js';
 import { CRED_STATES, PREP_FEATURE, credSnapshot } from '../../focusmon/audit/installCred.js';
 import { PREP_CODES, PREP_STEPS, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from '../../focusmon/audit/prep.js'; // v3.18.0 접속 자동 준비
 import * as fstore from '../../focusmon/store.js';
-import { store } from '../../store.js';
-import { machineIndex } from '../../focusmon/audit/sameMachine.js'; // v3.54.0 ⑤ 같은 서버(주소 · 인벤토리 같은 VM · 호스트 이름)
 import { requireSettingsOwner } from '../admin/shared.js';
 import { reauth } from './reauth.js';
 import { getDatacenterAssign } from '../../datacenter/store.js';
 import crypto from 'node:crypto';
+import { aclGate, machineFor } from './focusMonAcl.js'; // v3.83.0 묶음 C ⑨ 그룹별 쓰기 권한 · 같은 서버 색인(한 벌)
 
 const gunzipAsync = promisify(zlib.gunzip);
 const adminOnly = requireRole('admin');
@@ -63,7 +65,7 @@ const installGate = [adminOnly, requireSettingsOwner, fullRwOnly, demoBlockWrite
 function installSettingsUnreadable(res) {
   const e = installSettingsError();
   if (!e) return false;
-  res.status(503).json({ ok: false, reason: 'installSettingsUnreadable', detail: `설치 디렉터리 설정(focusmon-audit-settings.json)을 읽지 못했습니다 — ${unreadableNote(e, { file: 'focusmon-audit-settings.json' })}.` });
+  res.status(503).json({ ok: false, reason: 'installSettingsUnreadable', detail: `${installSettingsHead(e)}(focusmon-audit-settings.json) — ${installSettingsNote(e)}.` });   // 앞머리도 까닭별로(통합 반증 2차 new 7)
   return true;
 }
 /** 대상의 법인(DataCenter) → 그 법인의 vCenter 들(공통 계정 법인과 맞춘다 — v3.16.0 maintMatch 와 같은 풀이). */
@@ -85,7 +87,7 @@ function installView(targets, cr, demo = false) {
     settings: st, defaultPaths: { program: PROGRAM_PATH, wrapper: WRAPPER_PATH }, sudoers: SUDOERS_PATH,
     paths: P ? { program: P.program, wrapper: P.wrapper, run: runCommandFor(P), sudoersLine: sudoersLine('<수집 계정>', P) } : null,
     rules: { max: DIR_MAX, depthMin: DIR_DEPTH_MIN, depthMax: DIR_DEPTH_MAX, deny: DIR_DENY, text: DIR_ISSUE_TEXT },
-    codes: INSTALL_CODES, steps: INSTALL_STEPS, credStates: CRED_STATES, cred,
+    codes: INSTALL_CODES, steps: INSTALL_STEPS, credStates: CRED_STATES, cred, uninstallCodes: UNINSTALL_CODES, // v3.83.0 ⑨
   };
 }
 
@@ -102,13 +104,22 @@ const sameEndpoint = (row, t) => (row && row.summary && row.summary.ep && row.su
 
 /** 서버 행(묶어 보기 · 표의 한 줄) — 판정 코어는 audit/service · aggregate 에 있고 여기는 모으기만 한다. */
 function rowsOf(targets, latest, cr, demo = false) {
+  const sd = installDir();   // 묶음 C 반증 3차 uninstall3-3: 제거가 겨눌 곳(unTarget)은 접수와 같은 함수(A.uninstallTargetOf) — 화면은 이 값을 그대로 보인다
   return targets.map((t) => {
     const ready = A.readinessOf(t.id);
+    const plan = A.cleanPlanOf(ready, sd);   // 9차: 정리 계획 하나(화면을 여는 옛 위치 · 정리할 곳 · 기다리는 표지 곳과 까닭 — 접수와 같은 함수)
     return {
       id: t.id, name: t.name, host: t.host, username: t.username || '', agent: t.demo ? (t.agent || '') : (t.agent || ''), group: t.group || '', demo: !!t.demo,
       corp: cr.of(t), smodel: ready?.dmi?.product || null, svendor: ready?.dmi?.vendor || null,
-      ready: ready ? { state: ready.state || null, reason: ready.reason || '', at: ready.at || null, py: ready.py || null, node: ready.node ?? null, lastExecAt: ready.lastExecAt || null, dir: typeof ready.dir === 'string' ? ready.dir : null } : null,
+      ready: ready ? { state: ready.state || null, reason: ready.reason || '', at: ready.at || null, py: ready.py || null, node: ready.node ?? null, lastExecAt: ready.lastExecAt || null, dir: typeof ready.dir === 'string' ? ready.dir : null,
+        dirBy: typeof ready.dir === 'string' && (ready.dirBy === 'ready' || ready.dirBy === 'install') ? ready.dirBy : null } : null,   // 반증 4차 uninstall4-1: 위치의 근거(화면이 state 와 묶어 말할지)
       lastInstall: ready?.lastInstall ? (demo ? { ...ready.lastInstall, by: '' } : ready.lastInstall) : null,
+      lastUninstall: ready?.lastUninstall ? (demo ? { ...ready.lastUninstall, by: '' } : ready.lastUninstall) : null,   // v3.83.0 ⑨ 제거(데모 계정에는 실행자 이름 없음)
+      unTarget: A.uninstallTargetOf(ready, sd),
+      oldDirs: plan.old,   // 통합 반증 3차 new 8: 화면을 여는 옛 위치(남김 표지 곳 빼고 — '옛 위치 정리(다시 설치)' · '옛 파일은 포탈 판본과 같을 때만 지웁니다' 표시)
+      cleanDirs: plan.dirs,   // 6차 new6-2: 다시 설치가 실제로 정리할 곳(표지 곳은 표지 없는 옛 위치가 없을 때만 · 7차 · 9차)
+      keptWait: plan.wait,   // 9차 new9-2: 이번에 닿지 않는 표지 곳과 까닭 [{dir, why: 'old-first'|'cap'}] — 화면은 이 값만 말한다
+      keptDirs: A.keptDirsOf(ready),   // 6차: 남김 표지 곳 [{dir, kept: true|'maybe'}] — '남김 곳 다시 보기' · 위치 글 · 확인 창
       lastError: ready?.lastError || null, job: A.jobOf(t.id), last: lastView(sameEndpoint(latest.get(t.id), t)),
     };
   });
@@ -128,10 +139,11 @@ api.get('/tools/focus-mon/audit', adminOnly, fullScopeOnly, async (req, res) => 
   const corpKey = (r) => (r.corp ? r.corp.id : '');
   const corpName = (r) => (r.corp ? r.corp.name : NO_CORP);
   const corpOrder = cr.list.map((d) => d.id);
-  res.json({
+  // 보안 잔여 11-27 L7(반증 1회차 S-2): 회차 · 작업 · 설치의 by(실행한 포탈 계정)는 데모 계정에 싣지 않는다 — 이 응답의 'by' 는 모두 계정 이름이다
+  res.json(demoAccountView(req.user, {
     ok: true, now: Date.now(), mock: isMockMode(), dbAvailable: await db.available(),
     limits: { ...A.LIMITS, rateMinDisks: RATE_MIN_DISKS },
-    // v3.17.0: 손으로 설치하는 안내 · 설치 파일도 지금 설치 디렉터리 기준(설정을 못 읽으면 기본 경로 — 설치 파일 받기 · 자동 설치는 503 으로 막힌다)
+    // v3.17.0: 손으로 설치하는 안내 · 설치 파일도 지금 설치 디렉터리 기준(설정을 못 읽으면 이 안내의 경로만 기본 경로로 보인다 — 설치 파일 받기 · 자동 설치는 503 · 거절로 막히고, 제거는 그 서버의 위치를 알 때만 한다)
     ...(() => { const P = pathsFor(installDir() ?? '') || pathsFor(''); return { version: { program: programSha()?.slice(0, 12) || null, wrapper: wrapperSha(P.dir).slice(0, 12) },
       paths: { program: P.program, wrapper: P.wrapper, sudoers: SUDOERS_PATH, run: runCommandFor(P), dir: P.dir } }; })(),
     labels: { noCorp: NO_CORP, noModel: NO_MODEL, noGroup: NO_GROUP },
@@ -149,7 +161,7 @@ api.get('/tools/focus-mon/audit', adminOnly, fullScopeOnly, async (req, res) => 
     corps: demo ? [] : cr.list,
     stateError: A.auditStateError() || null,
     install: installView(targets, cr, demo),
-  });
+  }, ['by']));
 });
 
 /** v3.17.0 설치 디렉터리 저장 — 본문 {dir: '' | 절대 경로, otp}. '' = 기본 경로. 이미 설치된 서버는 그대로 동작한다(‘옛 디렉터리’ 로 표시 · 다시 설치하면 옮긴다). */
@@ -157,7 +169,7 @@ api.put('/tools/focus-mon/audit/install-dir', ...installGate, (req, res) => {
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   const r = saveInstallDir(typeof b.dir === 'string' ? b.dir : null, { by: req.user?.username || '' });
   if (!r.ok) return res.status(r.code === 'settings-unreadable' ? 503 : 400).json({ ok: false, code: r.code, reason: r.reason || DIR_ISSUE_TEXT[r.code] || '디렉터리가 규칙에 맞지 않습니다.' });
-  logAudit({ user: req.user?.username, action: 'focus-mon.audit.install-dir', target: r.dir || '(기본 경로)', detail: `이전 ${r.prev || '(기본 경로)'}`, ip: req.ip });
+  logAudit({ user: req.user?.username, action: 'focus-mon.audit.install-dir', target: r.dir || '(기본 경로)', detail: `이전 ${r.prev === null ? '(규칙 밖 값 — 고침)' : r.prev || '(기본 경로)'}`, ip: req.ip });
   res.json({ ok: true, dir: r.dir });
 });
 
@@ -193,20 +205,37 @@ api.post('/tools/focus-mon/audit/install', ...installGate, (req, res) => {
 });
 
 /**
- * v3.54.0 ⑤: 같은 서버 색인(요청마다 한 번) — 등록부 전부 · 중앙 스냅샷 VM(그 VM 의 IP 목록) · 그 서버가 알려 준 호스트 이름(수집 hello · 연결 시험 hello).
- *   스냅샷을 못 읽으면 인벤토리 근거 없이(주소 · 호스트 이름만) — 좁아질 뿐 넓어지지 않는다.
+ * v3.83.0 묶음 C ⑨ 자동 제거 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, otp}. 설치와 같은 문(설정 소유자 등급 + OTP · 데모 차단)과 같은 계정 판정.
+ * 대상은 등록부에서만 · 범위 밖 · 없는 대상은 404 · 지우는 것은 포탈 판본과 같은 파일 · 포탈이 쓴 꼴의 sudoers 뿐(손댄 것은 두고 알린다 — 노드가 판단).
  */
-function machineFor(everyone, cr = corpResolver()) {
-  let vms = []; let vcs = [];
-  try { const s = store.get(); vms = s?.vms || []; vcs = Array.isArray(s?.vcenters) ? s.vcenters : []; } catch { vms = []; vcs = []; }
-  const helloOf = (id) => fstore.helloOf(id) || fstore.testOf(id)?.result?.hello || null;
-  // 반증 F1(same-machine): VM 은 그 VM 을 수집한 노드(사이트 vCenter 의 collectedBy 엣지 · 중앙 직접 '')의 대상하고만 — 스냅샷에 없는 vCenter 의 VM 은 근거로 쓰지 않는다
-  const vcNode = new Map(vcs.filter((v) => v && v.id != null).map((v) => [String(v.id), String(v.collectedBy || '').toLowerCase()]));
-  const vmNodeOf = (vm) => (vcNode.has(String(vm?.vcenterId)) ? vcNode.get(String(vm.vcenterId)) : null);
-  // 반증 F2(same-machine): 중앙 직접 대상('' 노드)은 여러 법인이다 — 이름 근거는 법인으로 더 나눈다(법인을 모르면 null — 어느 법인과도 견준다: 넓게 잡는 쪽)
-  const groupOf = (t) => (t.agent ? null : (cr.of(t)?.id || null));
-  return machineIndex(everyone, { vms, helloOf, vmNodeOf, groupOf });
-}
+api.post('/tools/focus-mon/audit/uninstall', ...installGate, (req, res) => {
+  if (registryUnreadable(res)) return;
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const ids = (Array.isArray(b.ids) ? b.ids : []).map((x) => String(x)).filter((x) => /^fm-[a-z0-9-]{4,40}$/.test(x)).slice(0, 100);
+  if (!ids.length) return res.status(400).json({ ok: false, code: 'no-ids', reason: '고른 서버가 없습니다.' });
+  const picks = b.accounts && typeof b.accounts === 'object' && !Array.isArray(b.accounts) ? b.accounts : {};
+  const expect = b.expect && typeof b.expect === 'object' && !Array.isArray(b.expect) ? b.expect : {};   // 확인 창이 본 지울 곳(서버 id → 디렉터리 · '' 는 기본 경로)
+  const vis = new Map(visibleTargets(req).map((t) => [t.id, t]));
+  const cr = corpResolver();
+  let assign = {}; try { assign = getDatacenterAssign(); } catch { assign = {}; }
+  const results = []; const wake = new Set(); const started = [];
+  const everyone = allTargets();
+  const machine = machineFor(everyone, cr);
+  for (const id of [...new Set(ids)]) {
+    const t = vis.get(id);
+    if (!t) { results.push({ id, ok: false, code: 'not-found', reason: '없는 대상입니다.' }); continue; }
+    const pick = Object.hasOwn(picks, id) && typeof picks[id] === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(picks[id]) ? picks[id] : null;
+    const expectDir = Object.hasOwn(expect, id) && typeof expect[id] === 'string' && expect[id].length <= 4096 ? expect[id] : undefined;
+    const r = A.requestUninstall(t, { by: req.user?.username || '', pick, corpVcs: t.agent ? [] : corpVcsOf(t, cr, assign), keys: focusKeys, peers: everyone, machine, expectDir });
+    results.push({ id, name: t.name, ...r });
+    if (r.ok) { started.push(`${t.name}(${r.dir || '기본 경로'})`); if (r.via === 'edge' && t.agent) wake.add(t.agent); }
+  }
+  for (const a of wake) wakeEdge(a).catch(() => {});
+  if (started.length) logAudit({ user: req.user?.username, action: 'focus-mon.audit.uninstall', target: started.slice(0, 20).join(', '), detail: `${started.length}대${started.length > 20 ? ' (앞 20대만 적음)' : ''}`, ip: req.ip });
+  res.json({ ok: true, results, started: started.length });
+});
+
+// v3.54.0 ⑤ 같은 서버 색인 machineFor 는 focusMonAcl.js 로 옮겼다(v3.83.0 — 그룹 쓰기 권한과 같은 코어 하나)
 
 /* ── v3.18.0 접속 자동 준비(수집 계정 · 공개키) — 대상 · 키 탭 ─────────────────────────────── */
 /** 그 서버의 키 로그인(지금) — 수집 상태가 있으면 그것, 없으면 마지막 연결 시험(엣지 서버도 시험 결과로 안다). */
@@ -245,12 +274,13 @@ api.get('/tools/focus-mon/prep', adminOnly, fullScopeOnly, (req, res) => {
       cred: A.credOfTarget(t, { corpVcs, feature: PREP_FEATURE, snap }), credInstall: A.credOfTarget(t, { corpVcs, snap }),
       hostShared: other.length > 0, hostSharedWith: other,
       lastPrep: lp ? (demo ? { ...lp, by: '' } : lp) : null, job: A.jobOf(t.id),
+      lastUnprep: (() => { const u = A.readinessOf(t.id)?.lastUnprep || null; return u ? (demo ? { ...u, by: '' } : u) : null; })(),   // v3.83.0 ⑨ 되돌리기
     };
   });
   const st = installSettingsView();
   res.json({ ok: true, now: Date.now(), mock: isMockMode(), rows,
     limits: { concurrency: A.LIMITS.installConcurrency, timeoutSec: PREP_TIMEOUT_MS / 1000 },
-    codes: PREP_CODES, fails: PREP_FAILS, steps: PREP_STEPS, skips: AUDIT_SKIPS, credStates: CRED_STATES,
+    codes: PREP_CODES, fails: PREP_FAILS, steps: PREP_STEPS, skips: AUDIT_SKIPS, credStates: CRED_STATES, unprepCodes: UNPREP_CODES, unprepKeeps: UNPREP_KEEPS, accountMark: ACCT_MARK,
     auditDir: st.dir, auditDirError: st.error || null });
 });
 
@@ -258,6 +288,35 @@ api.get('/tools/focus-mon/prep', adminOnly, fullScopeOnly, (req, res) => {
  * v3.18.0 접속 자동 준비 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, withAudit, from, age, otp}. 서버마다 시작 · 거절 까닭을 돌려준다.
  * 문은 설치와 같다(installGate — 관리자 · 소유자 등급 · 전체 쓰기 범위 · 데모 차단 · OTP 마지막). 대상은 등록부에서만 · 주소 · 계정 · 키를 본문으로 받지 않는다.
  */
+/**
+ * v3.83.0 묶음 C ⑨ 접속 준비 되돌리기 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, removeAccount?:boolean, otp}. 준비와 같은 문 · 같은 계정 판정.
+ * 키는 이 노드 키 줄만 거두고, 계정 지우기를 골랐으면 노드가 그 서버에서 조건(포탈 표지 · 남은 키 · 프로세스 · 디스크 점검 sudoers · 홈)을 다시 본다.
+ */
+api.post('/tools/focus-mon/prep/undo', ...installGate, (req, res) => {
+  if (registryUnreadable(res)) return;
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const removeAccount = b.removeAccount === true;
+  const ids = (Array.isArray(b.ids) ? b.ids : []).map((x) => String(x)).filter((x) => /^fm-[a-z0-9-]{4,40}$/.test(x)).slice(0, 100);
+  if (!ids.length) return res.status(400).json({ ok: false, code: 'no-ids', reason: '고른 서버가 없습니다.' });
+  const picks = b.accounts && typeof b.accounts === 'object' && !Array.isArray(b.accounts) ? b.accounts : {};
+  const vis = new Map(visibleTargets(req).map((t) => [t.id, t]));
+  const everyone = allTargets();
+  const cr = corpResolver();
+  const machine = machineFor(everyone, cr);
+  let assign = {}; try { assign = getDatacenterAssign(); } catch { assign = {}; }
+  const results = []; const wake = new Set(); const started = [];
+  for (const id of [...new Set(ids)]) {
+    const t = vis.get(id);
+    if (!t) { results.push({ id, ok: false, code: 'not-found', reason: '없는 대상입니다.' }); continue; }
+    const pick = Object.hasOwn(picks, id) && typeof picks[id] === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(picks[id]) ? picks[id] : null;
+    const r = A.requestUnprep(t, { by: req.user?.username || '', pick, corpVcs: t.agent ? [] : corpVcsOf(t, cr, assign), keys: focusKeys, peers: everyone, machine, removeAccount });
+    results.push({ id, name: t.name, ...r });
+    if (r.ok) { started.push(t.name); if (r.via === 'edge' && t.agent) wake.add(t.agent); }
+  }
+  for (const a of wake) wakeEdge(a).catch(() => {});
+  if (started.length) logAudit({ user: req.user?.username, action: 'focus-mon.prep.undo', target: started.slice(0, 20).join(', '), detail: `${started.length}대${started.length > 20 ? ' (앞 20대만 적음)' : ''} · 키 거두기 · 계정 지우기 ${removeAccount ? '고름(포탈이 만든 계정 · 쓰이지 않을 때만)' : '안 함'}`, ip: req.ip });
+  res.json({ ok: true, results, started: started.length });
+});
 api.post('/tools/focus-mon/prep', ...installGate, (req, res) => {
   if (registryUnreadable(res)) return;
   const b = req.body && typeof req.body === 'object' ? req.body : {};
@@ -292,7 +351,7 @@ api.get('/tools/focus-mon/audit/jobs', adminOnly, fullScopeOnly, (req, res) => {
   const vis = new Set(visibleTargets(req).map((t) => t.id));
   const jobs = [];
   for (const t of visibleTargets(req)) { const j = A.jobOf(t.id); if (j && vis.has(t.id)) jobs.push({ id: t.id, ...j }); }
-  res.json({ ok: true, now: Date.now(), jobs });
+  res.json({ ok: true, now: Date.now(), jobs: demoAccountView(req.user, jobs, ['by']) });
 });
 
 /** 한 서버의 회차 목록(최근부터 · 원문 없이). */
@@ -303,7 +362,7 @@ api.get('/tools/focus-mon/audit/:id/runs', adminOnly, fullScopeOnly, async (req,
   const runs = await db.listAudits(t.id);
   if (runs == null) return res.status(503).json({ ok: false, code: 'db', reason: '기록 DB 를 열지 못했습니다.' });
   // 예전 접속처(주소 · 포트 · 계정 · 담당 노드)로 돈 회차는 표시만 남긴다(oldEndpoint)
-  res.json({ ok: true, runs: runs.map((r) => ({ ...lastView(r), oldEndpoint: !sameEndpoint(r, t) })) });
+  res.json({ ok: true, runs: demoAccountView(req.user, runs.map((r) => ({ ...lastView(r), oldEndpoint: !sameEndpoint(r, t) })), ['by']) });
 });
 
 /** 회차 하나의 자세한 결과 — 보고서 원문을 다시 해석한다(판정 줄 · 읽은 자료 · 근거 · 해석 범위 · 디스크). 지난 회차에 없던 근거에 new. */
@@ -322,7 +381,7 @@ api.get('/tools/focus-mon/audit/run/:runId', adminOnly, fullScopeOnly, async (re
   const evidence = rep.evidence.map((e) => ({ ...e, isNew: prevKeys ? !prevKeys.has(hash12(evidenceKey(e))) : null }));
   const modelOf = (ids) => { const d = disks.find((x) => (ids.sn && x.sn === ids.sn) || (ids.wwn && x.wwn === ids.wwn)); return d ? d.model : ''; };
   res.json({
-    ok: true, run: { ...lastView(row), oldEndpoint: !sameEndpoint(row, visibleTargets(req).find((x) => x.id === row.target)) }, reportLines: lines.length,
+    ok: true, run: demoAccountView(req.user, { ...lastView(row), oldEndpoint: !sameEndpoint(row, visibleTargets(req).find((x) => x.id === row.target)) }, ['by']), reportLines: lines.length,
     shape: rep.shape.map((k) => SHAPE_TEXT[k] || k),
     verdicts: rep.verdicts, sources: rep.sources, missing: rep.missing, partial: rep.partial, scope: rep.scope, gaps: rep.gaps,
     inventory: rep.inventory.map((d) => ({ ...d, model: modelOf(d.ids) })), evidence, evidenceTotal: rep.evidenceTotal, errorKinds: ERROR_KINDS,
@@ -366,9 +425,12 @@ api.post('/tools/focus-mon/audit/run', adminOnly, fullRwOnly, demoBlockWrite, (r
   if (!ids.length) return res.status(400).json({ ok: false, code: 'no-ids', reason: '고른 서버가 없습니다.' });
   const vis = new Map(visibleTargets(req).map((t) => [t.id, t]));
   const results = []; const wake = new Set(); const started = [];
+  const gate = aclGate(req);   // v3.83.0 그룹별 쓰기 권한 — 막힌 서버는 그 서버의 결과로(다른 서버는 그대로)
   for (const id of [...new Set(ids)]) {
     const t = vis.get(id);
     if (!t) { results.push({ id, ok: false, code: 'not-found', reason: '없는 대상입니다.' }); continue; }
+    const deny = gate({ targets: [t] });
+    if (deny) { results.push({ id, name: t.name, ok: false, code: deny.code, reason: deny.reason }); continue; }
     const r = A.requestAudit(t, { mode, by: req.user?.username || '', keys: focusKeys });
     results.push({ id, name: t.name, ...r });
     if (r.ok) { started.push(t.name); if (r.via === 'edge' && t.agent) wake.add(t.agent); }

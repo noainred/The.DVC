@@ -46,6 +46,7 @@ import { NO_REDIRECT, refuseRedirect } from '../util/noRedirect.js';
 /** v3.54: 호출별 SOAP API 판의 형식(예 '8.0.2.0') — 이 꼴이 아니면 기본 판으로 보낸다(헤더에 아무 글자나 싣지 않는다). */
 const SOAP_VERSION_RE = /^\d{1,2}\.\d{1,2}\.\d{1,2}\.\d{1,2}$/;
 import { vmPlacement } from './vmPlacement.js';   // v2.820: Bareos 연동 — VM 의 정확한 데이터센터·폴더 경로
+import { yieldTurn } from '../util/timeSlice.js';
 
 // 호스트 GPU 사용률 캐시(주기 throttle용). vcId → Map<hostRef, { pct, memPct, memUsedKB, tempC, at }>.
 // v2.689(C-05): vCenter 별로 나눠 두고 수집마다 live ref 로 정리한다(예전 `${vcId}:${ref}` 평면 키는 지우는 곳이 없었다).
@@ -101,6 +102,8 @@ export function _peekGpuUtilCache() { return _gpuUtilCache; }
 let _gpuForce = false; // 수동 '지금 수집' 시 다음 수집을 강제(주기 무시)
 export function forceGpuUtilCollect() { _gpuForce = true; }
 export function clearGpuUtilForce() { _gpuForce = false; }
+/** 지금 강제 수집 표지가 켜져 있는가 — 수집 작업자에게 그 표지를 전달할 때 본다(collectWorker/vcenterDispatch.js). */
+export function gpuUtilForced() { return _gpuForce; }
 
 /** SHA-1 thumbprint of a host's TLS cert (needed by the HTML5 web console). */
 function getThumbprint(host, port = 443) {
@@ -182,7 +185,15 @@ const PERF_RETENTION_CACHE = new Map();
 export const PERF_RETENTION_DEFAULT = Object.freeze({ realtime: 3600, day: 86400, week: 604800, month: 2592000, year: 31536000 });
 const PERF_COUNTER_TTL_MS = Math.max(60_000, envPositive(process.env.PERF_COUNTER_TTL_MS, 6 * 3_600_000));
 
+/**
+ * 4회차 R3-A: 로그아웃이 기다리는 뒷일(holdLogout)의 상한 — 뒷일이 걸려도 로그아웃(세션 정리)이 무한정 밀리지 않게.
+ * 뒷일은 게스트 정리(지우기 사슬 — 호출 한두 번) 같은 짧은 것이다. 800ms 법인에서 지우기 셋이 약 2.4초 · 건별 시한은 호출하는 쪽이 정한다.
+ */
+export const LOGOUT_HOLD_MAX_MS = 15_000;
+
 export class VimSoapClient {
+  /** 로그아웃 전에 끝내야 하는 뒷일(프라미스) — 끝난 것은 스스로 빠진다(세션을 오래 쥐어도 쌓이지 않는다). */
+  #held = new Set();
   /**
    * @param {object} vc
    * @param {{signal?: AbortSignal}} [opts] signal — 호출자의 데드라인(v2.590 — 감사 F7). 만료되면 **진행 중인
@@ -283,7 +294,37 @@ export class VimSoapClient {
     );
   }
 
-  async logout({ timeoutMs = null } = {}) {
+  /**
+   * 4회차 R3-A: 이 세션으로 보내는 **뒷일**을 맡긴다 — `logout()` 은 Logout 을 보내기 전에 맡은 뒷일이 끝나기를 기다린다(LOGOUT_HOLD_MAX_MS 까지 ·
+   * 기다리는 사이 새로 맡은 것도 포함). 기다리지 않는 정리 호출(게스트 지우기 사슬)이 로그아웃 뒤에 도착해 조용히 실패하고 게스트에 파일이 남던 것
+   * (OS 보안 점검 Linux 63대 중 22대 · GPU 수집 주기마다 .err) — 호출처마다 기다리게 하지 않고 세션이 자기 뒷일을 끝내고 닫는다.
+   * 맡긴 프라미스의 결과 · 오류는 바꾸지 않는다(그대로 돌려준다 · 이쪽에서는 삼킨다).
+   * @template T @param {Promise<T>} p @returns {Promise<T>}
+   */
+  holdLogout(p) {
+    if (!p || typeof p.then !== 'function') return p;
+    const h = Promise.resolve(p).then(() => {}, () => {});
+    this.#held.add(h);
+    h.then(() => this.#held.delete(h));
+    return p;
+  }
+  /** 맡은 뒷일 수(시험 · 진단). */
+  heldCount() { return this.#held.size; }
+  async #drainHeld(maxMs) {
+    const until = Date.now() + Math.max(0, maxMs);
+    while (this.#held.size) {
+      const left = until - Date.now();
+      if (left <= 0) return false;
+      let t = null;
+      const timer = new Promise((r) => { t = setTimeout(r, left); });
+      try { await Promise.race([Promise.allSettled([...this.#held]), timer]); } finally { clearTimeout(t); }
+    }
+    return true;
+  }
+
+  async logout({ timeoutMs = null, holdMaxMs = LOGOUT_HOLD_MAX_MS } = {}) {
+    // 맡은 뒷일이 먼저(R3-A) — 세션이 없어도(로그인 실패) 기다릴 것은 없다: 뒷일은 세션이 있을 때만 생긴다
+    if (this.#held.size) await this.#drainHeld(holdMaxMs);
     if (!this.sc?.sessionManager) return;
     try {
       // 데드라인으로 끊긴 뒤에도 세션은 정리한다(외부 신호 무시 · 건별 시한만, v2.590) — 남기면 세션 수를 먹는다.
@@ -1607,7 +1648,7 @@ export async function fetchVmsRightsizeBatch(vc, morefs, interval, { start, end,
         const need = rtFallbackNeeded(wanted, empty, noData);
         if (need.length && interval !== 'realtime') rtNeedByRef.set(ref, need);
       }
-      if (i + size < refs.length) await new Promise((r) => setImmediate(r));
+      if (i + size < refs.length) await yieldTurn();
     }
     // 실시간 폴백 배치 — 필요한 VM 만, 필요한 카운터의 합집합으로 조회(VM 별로는 자기 필요분만 요약).
     if (rtNeedByRef.size) {
@@ -1621,7 +1662,7 @@ export async function fetchVmsRightsizeBatch(vc, morefs, interval, { start, end,
           const rtByRef = await c.queryEntitiesPerfBatch('VirtualMachine', rtIds, chunk, PERF_INTERVALS.realtime, { startTime: rtStart, endTime: rtEnd });
           for (const ref of chunk) { const e = out.get(ref); if (e) e.realtime = summarizeRealtime(rtNeedByRef.get(ref), rtByRef.get(ref)); }
         } catch { /* 실시간 폴백 실패는 조용히 — 이력 '표본 없음' 안내는 유지(단건과 같은 규약) */ }
-        if (i + 25 < rtRefs.length) await new Promise((r) => setImmediate(r));
+        if (i + 25 < rtRefs.length) await yieldTurn();
       }
     }
     return out;
@@ -1662,7 +1703,7 @@ export async function fetchVmsUsageBatch(vc, morefs, interval, { start, end, chu
       const byRef = await c.queryVmsPerfBatch(ids, chunk, intervalId, { startTime, endTime });
       for (const ref of chunk) out.set(ref, summarizeVmUsage(byRef.get(ref), { cpuId, memId }));
       // 청크 사이에 이벤트 루프를 양보한다 — 대량 export 패턴(routes/api gpuSeriesExport)과 같은 이유.
-      if (i + size < refs.length) await new Promise((r) => setImmediate(r));
+      if (i + size < refs.length) await yieldTurn();
     }
     return { usage: out, counters: [cpuId ? 'cpu.usage.average' : null, memId ? 'mem.usage.average' : null].filter(Boolean), intervalSec: intervalId };
   } finally {
@@ -1706,7 +1747,7 @@ export async function fetchHostsPerfSeries(vc, morefs, interval, { start, end, c
         startTime, endTime, maxSample: rt ? 180 : 0,
       });
       for (const [ref, v] of byRef) merged.set(ref, v);
-      if (i + size < refs.length) await new Promise((r) => setImmediate(r));
+      if (i + size < refs.length) await yieldTurn();
     }
     return { series: merged, cpuId, memId, intervalSec: intervalId };
   } finally {
@@ -1775,7 +1816,7 @@ export async function fetchVmsPerfSeries(vc, morefs, type, interval, { start, en
           }
         }
       }
-      if (i + size < refs.length) await new Promise((r) => setImmediate(r));
+      if (i + size < refs.length) await yieldTurn();
     }
     return base;
   } finally {

@@ -12,6 +12,7 @@ import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { Note, ReadGuide } from './BareosBits.jsx';
+import { demoOmitNote } from '../demoOmitText.js';   // 보안 잔여 11-27 G7: 데모 계정 판본에서 뺀 회차 안내
 import { requireChanged } from '../changeResult.js';   // putJson 은 400 · 409 를 던지지 않고 본문을 돌려준다 — 실패를 '저장됨' 으로 보이지 않게
 import { whenText } from './bareosText.js';
 import { WEEKDAYS, rehearsalPolicyText, rehearsalDsOptions, toolsText, verifyText, verifyTone, digestStatusText, rehearsalLastRuns, rehearsalRunText, rehearsalRunTone, cleanupText } from './bareosRestoreText.js';
@@ -83,6 +84,7 @@ export default function BareosRehearsal({ directors = [] }) {
         {d.fullScope && !edit && <button type="button" className="tab" style={{ padding: '3px 10px', fontSize: 12 }} onClick={() => { setEdit({ enabled: !!p.enabled, weekday: p.weekday ?? 6, time: p.time || '03:17', perCorp: p.perCorp ?? 3, deleteOnOk: p.deleteOnOk !== false, datastores: { ...(p.datastores || {}) } }); /* vCenter 별 데이터스토어 — 아래 칸에 없는 vCenter 의 값도 저장이 지우지 않게(반증 F5) */ setMsg(null); }}>정책 바꾸기</button>}
       </div>
       {d.loadError && <Note tone="bad">복원 검증 정책 파일을 읽지 못했습니다({keptNote(null, d.loadReadError)}) — 검증을 돌리지 않고 저장을 막았습니다.</Note>}
+      {demoOmitNote(d, 'runs') && <div className="muted" data-demo-omit="" style={{ fontSize: 12 }}>{demoOmitNote(d, 'runs')}</div>}
       {!p.enabled && <Note tone="info">꺼져 있습니다 — 검증은 VM 을 새로 만들고 데이터스토어를 씁니다. 전체 범위 관리자가 정책을 켜야 정한 요일 · 시각에 돕니다.</Note>}
       {msg && <Note tone={msg.ok ? 'ok' : 'bad'}>{msg.text}</Note>}
       {edit && (

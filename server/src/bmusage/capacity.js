@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { writeFileDurable, writeFileNowSync } from '../util/queuedWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileLoad.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { dayKey, DAY_MS, DAY_OFFSET_MIN } from '../util/dayKey.js';
@@ -282,7 +282,11 @@ export async function computeServer({ agent = '', target, now = Date.now(), cfg 
 }
 
 /** 저장(원자 쓰기) · 읽기(손상 보존 — 못 읽으면 null + unreadable). */
-export function saveCapacity(obj) { atomicWriteFileSync(FILE(), JSON.stringify(obj), { mode: 0o600 }); _cache = null; _reader.reset(); }
+export function saveCapacity(obj) { writeFileNowSync(FILE(), JSON.stringify(obj)); _cache = null; _reader.reset(); }
+/** 다시 계산 경로(v3.80 3차) — 대기열 원자 쓰기(스레드 풀)로 쓰고 디스크에 닿을 때까지 이 계산만 기다린다(주 스레드는 fsync 를 기다리지 않는다). 읽는 쪽은 파일 stat 캐시라
+ *   닿은 뒤에 캐시를 비운다(그 전에는 지난 결과 — 예전 동기 쓰기 직전과 같다). 실패는 던진다(계산 실패 — 지난 결과 유지 · 예전과 같다).
+ *   반증 F5: keepOnFail:false — 실패한 본문을 대기열이 들고 있다가 종료 flush · 다음 쓰기가 쓰면 파일은 새 결과인데 전이 이벤트(opsDb)는 없다. 버리고 다음 계산이 다시 만든다. */
+async function saveCapacityDurable(obj) { await writeFileDurable(FILE(), JSON.stringify(obj), { tag: 'bmusage-capacity', keepOnFail: false }); _cache = null; _reader.reset(); }
 let _cache = null;
 const parseCapacity = (text) => {
   const o = JSON.parse(text);
@@ -367,7 +371,7 @@ export async function recomputeCapacity({ targets = null, now = Date.now(), forc
         await y();
       }
       const out = { v: 1, at: Date.now(), day: dayKey(now), cfg, rows: rows.slice(0, ROWS_MAX), truncated: cap.skippedServers > 0 || cap.trimmedServers > 0, cap, ms: Date.now() - t0 };
-      saveCapacity(out);
+      await saveCapacityDurable(out);
       console.log(`[bmusage] 용량 소진 예측 다시 계산 — 서버 ${list.length}대 · 자원 ${out.rows.length}행 · ${out.ms}ms${out.truncated ? ` · 상한: 계산 안 한 서버 ${cap.skippedServers}대 · 마운트 일부만 ${cap.trimmedServers}대(${cap.trimmedMounts}개 뺌)` : ''}`);
       return { ok: true, rows: out.rows.length, ms: out.ms };
     } catch (e) {

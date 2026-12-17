@@ -51,6 +51,9 @@ const NOT_CSV = {
   '/targets/csv-schema': '성능점검 템플릿 편집 폼의 필드 목록 — 파일 입출력이 아니다(v2.643 에이전트 보고)',
   '/tools/vm-export': 'VM 내보내기 **미리보기**(100행 JSON) — CSV 다운로드는 .csv 경로가 게이트된다',
   '/ipam/scan/import': '스캔 대역 /24 가져오기 제안(iDRAC 서비스·VM 주소 → JSON 목록, v2.691) — 파일 입출력이 아니다',
+  '/tools/offline-export': '오프라인 포함 전체 내보내기 **화면 목록**(vCenter · 보관 세대 · 상태 JSON) — 압축 파일은 /zip 경로가 data.csv 로 게이트된다(v3.86)',
+  '/tools/offline-export/settings': '인벤토리 보관 설정 저장(설정 소유자 · 전체 범위) — 파일 입출력이 아니다(v3.86)',
+  '/tools/offline-export/gen': '보관 세대 삭제(설정 소유자 · 전체 범위) — 파일 입출력이 아니다(v3.86)',
 };
 
 const ENUM = `

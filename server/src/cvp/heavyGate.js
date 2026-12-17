@@ -24,6 +24,7 @@
  *    공용 fetchJson 기본값은 429 도 두 번 더 보내므로(api.js isTransientFront) 다른 호출자는 재시도를 꺼야 한다.
  */
 import crypto from 'node:crypto';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const HEAVY_MAX = 2;
 export const LIGHT_MAX = 2;
@@ -65,7 +66,7 @@ function pump(L) {
       check() { if (ctx.stop()) throw new HeavyAbandoned(); },
     };
     // 다음 매크로태스크에서 시작한다 — 시작 전에 이미 떠났으면 돌리지 않고 시작 횟수를 돌려준다.
-    new Promise((r) => setImmediate(r)).then(() => { if (ctx.stop()) { refundStart(f.owner); throw new HeavyAbandoned(); } return f.compute(ctx); }).then(f.resolve, f.reject).finally(() => {
+    yieldTurn().then(() => { if (ctx.stop()) { refundStart(f.owner); throw new HeavyAbandoned(); } return f.compute(ctx); }).then(f.resolve, f.reject).finally(() => {
       f.state = 'done'; L.running = Math.max(0, L.running - 1); active.delete(f); drop();
       pump(L);
     });

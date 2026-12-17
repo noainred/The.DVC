@@ -150,7 +150,7 @@ test('④ 엣지 push — 바뀐 장비만 · 전량 갱신 · 구버전 중앙 
   assert.equal(l2AckOf({ ok: true, noDelegation: true }), 'unknown');
   assert.equal(l2AckOf(null), 'unknown');
   const src = fs.readFileSync(new URL('../src/cvp/push.js', import.meta.url), 'utf8');
-  assert.match(src, /await new Promise\(\(r\) => setImmediate\(r\)\);\s+\/\/ 반증 L-1/, '장비마다 양보(반증 L-1)');
+  assert.match(src, /await yieldTurn\(\);\s+\/\/ 반증 L-1/, '장비마다 양보(반증 L-1)');
 });
 
 test('⑤ 중앙 정제 · 중앙 답', async () => {

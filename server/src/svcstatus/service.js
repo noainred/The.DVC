@@ -6,6 +6,7 @@
  * ⚠ 엣지 보고는 인증된 agent 의 **자기 몫**만 받는다 — 대상 id · 주소 · 포트가 중앙이 그 엣지에 준 것과 같을 때만(위조 · 오배정 거부, 센다).
  *   엣지 시각은 받지 않는다 — 행마다 '측정 뒤 지난 ms'(a)를 받아 수신 시각에서 뺀다(svcmon v2.x 와 같은 꼴 · 미래 시각이 생기지 않는다).
  */
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11h: 기억 캐시 시한(시계 역행)
 import { currentVersion } from '../config.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { loadSvcStatusSettings, svcStatusSettingsLoadError, svcStatusUsingLastGood } from './settings.js';
@@ -33,7 +34,7 @@ const _issued = new Map();    // agent 소문자 → { intervalMs, at } — 그 
 
 /** 등록부를 읽어 대상을 계산한다(15초 안 재사용 · 진행 중 계산 공유). `force` 는 폴러 주기. */
 export async function getPlan({ force = false, deps = {} } = {}) {
-  if (!force && _plan && Date.now() - _plan.at < PLAN_TTL_MS) return _plan;
+  if (!force && _plan && inRetryWindow(Date.now(), _plan.at + PLAN_TTL_MS, PLAN_TTL_MS)) return _plan;   // 반증 11h 참고 4: 역행해도 곧바로 다시 계산(등록부 값)
   if (_planning) return _planning;
   _planning = computePlan(deps).finally(() => { _planning = null; });
   return _planning;
@@ -105,14 +106,15 @@ async function edgeVersions(agents) {
 }
 
 /** 화면 행(서버 전용 칸 포함) — 메인 · 알림 · 상세 공용. */
-export async function currentRows({ plan, maskAddress = false, now = Date.now() } = {}) {
+export async function currentRows({ plan, maskAddress = false, now = Date.now(), buckets: withBuckets = true } = {}) {
   const p = plan || await getPlan();
   const settings = p.settings || loadSvcStatusSettings();
   const staleMs = staleLimitMs(settings.intervalMs);
   const latest = await db.latestRows();
   const latestByKey = new Map();
   for (const r of latest || []) latestByKey.set(unitKey(r.id, r.host, r.port), r);
-  const buckets = await db.bucketsSince(now - 25 * 3_600_000);
+  // v3.90.0: 스토리지 현황 연결(storageLinkStates)은 지금 판정만 쓴다 — 30초 폴링 응답 경로에서 25시간 칸을 읽지 않는다(띠 · 가용률은 빈 값).
+  const buckets = withBuckets ? await db.bucketsSince(now - 25 * 3_600_000) : [];
   const byTid = new Map();
   for (const b of buckets || []) { if (!byTid.has(b.tid)) byTid.set(b.tid, []); byTid.get(b.tid).push(b); }
   const agents = [...new Set(p.rows.filter((r) => r.plan === 'edge').map((r) => r.by))];
@@ -124,6 +126,49 @@ export async function currentRows({ plan, maskAddress = false, now = Date.now() 
     edge: { reports: new Map(_reports), versions, minEdgeVersion: svcStatusMinEdgeVersion(), startedAt: STARTED_AT, intervalMs: settings.intervalMs },
   });
   return { rows, dbOk: latest != null, settings, staleMs, agents, versions, edgeStaleMs };
+}
+
+/** 스토리지 대상 id(`set:storage-api|<장비 id>` · `set:storage-ssh|<장비 id>` — linkcheck targetIdOf) → 장비 id. 스토리지가 아니면 null. */
+export function storageDeviceIdOf(row) {
+  if (row?.kind !== 'storage') return null;
+  const id = t(row.id);
+  const i = id.indexOf('|');
+  const ref = i >= 0 ? id.slice(i + 1) : '';
+  return ref && ref !== '-' ? ref : null;
+}
+
+/**
+ * v3.90.0 — 스토리지 현황(storage-mon)이 함께 보이는 **연결 판정**(사용자 요청 2026-12-15 "살아있는지 여부는 1분마다 체크 · 연결 끊기면 메일").
+ * 생존 확인은 이 모듈(등록된 주소:포트 TCP · 연속 failThreshold 회 끊김 · 메일 종류 svc-status)이 이미 한다 — 판정을 복제하지 않고 **이 행을 그대로** 장비 id 로 꿰어 준다.
+ *   · 지금 판정만(칸 없음) · 10초 메모(30초 폴링 화면 · 여러 사람) · 진행 중 계산 공유. 던지지 않는다 — 못 읽으면 null(화면은 수집 시각으로만 본다).
+ *   · 주소 · 포트는 싣지 않는다(스토리지 현황은 비관리자도 본다 — 주소는 그 화면의 가림 규칙이 따로 다룬다).
+ * @returns {Promise<null|{ at:number, measuring:boolean, kindOn:boolean, intervalMs:number, failThreshold:number, staleMs:number, unknownMin:number, alertsDown:boolean, byDevice:Map }>}
+ */
+let _linkMemo = null; let _linkRun = null;
+export const STORAGE_LINK_MEMO_MS = 10_000;
+export async function storageLinkStates({ now = Date.now(), force = false, rowsFn = null } = {}) {
+  if (!force && _linkMemo && inRetryWindow(now, _linkMemo.at + STORAGE_LINK_MEMO_MS, STORAGE_LINK_MEMO_MS)) return _linkMemo;
+  if (_linkRun) return _linkRun;
+  _linkRun = (async () => {
+    try {
+      const { rows, settings, staleMs, dbOk } = await (rowsFn ? rowsFn() : currentRows({ now, buckets: false }));   // rowsFn — 시험 주입
+      const byDevice = new Map();
+      for (const r of rows) {
+        const id = storageDeviceIdOf(r);
+        if (!id || byDevice.has(id)) continue;
+        byDevice.set(id, { state: r.state, reason: r.reason || null, since: n(r.since), lastTs: n(r.lastTs), failStreak: n(r.failStreak) ?? 0,
+          by: r.by || '', byEdge: !!r.byEdge, failKind: r.failKind || null });
+      }
+      _linkMemo = { at: now, measuring: settings.enabled !== false, kindOn: settings.kinds?.storage !== false, dbOk: !!dbOk,
+        intervalMs: settings.intervalMs, failThreshold: settings.failThreshold, staleMs, unknownMin: settings.alerts?.unknownMin ?? null,
+        alertsDown: settings.alerts?.down !== false, byDevice };
+      return _linkMemo;
+    } catch (e) {
+      console.warn(`[svc-status] 스토리지 현황 연결 판정을 만들지 못했습니다: ${String(e?.message || e).slice(0, 160)}`);
+      return null;
+    } finally { _linkRun = null; }
+  })();
+  return _linkRun;
 }
 
 /** 메인 응답 본문(관리자 판본 — 가림은 라우트가 캐시 밖에서). */
@@ -284,4 +329,4 @@ export async function putEdgeReport(agent, body, { now = Date.now() } = {}) {
 }
 export function edgeReports() { return [..._reports.values()].map((r) => ({ ...r })); }
 
-export function _resetSvcStatusServiceForTest() { _previous = new Map(); _plan = null; _planning = null; _reports.clear(); _issued.clear(); }
+export function _resetSvcStatusServiceForTest() { _previous = new Map(); _plan = null; _planning = null; _reports.clear(); _issued.clear(); _linkMemo = null; _linkRun = null; }

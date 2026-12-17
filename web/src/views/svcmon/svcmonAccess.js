@@ -8,10 +8,31 @@
  *   · 데모 계정(mock): 요청 문맥 역할은 admin 이지만 조회·저장이 막힌다(auth/demoGuest.js READ_DENY · SAFE_ACTIONS 밖) — 버튼을 열지 않는다.
  * 화면 판정은 UX 게이팅일 뿐이다 — 진실은 서버 게이트다.
  */
-export function isFullScopeAdmin(me) {
+/**
+ * 설정 연동 1회차 P1(재현): 서버 쓰기 게이트는 조회 **와 쓰기** 범위가 모두 전체일 때만 통과한다(auth/scope.js isFullReadWriteScope —
+ *   fullScopeOnlyWith 의 쓰기 판정). 예전 화면 판정은 조회 범위만 봐 쓰기 범위(writeVcenters)가 일부인 관리자에게 버튼 · 스위치를 열었다(누르면 403).
+ *   writeVcenters 가 비었으면 쓰기 범위 = 조회 범위(서버 writeScopedVcenterIds 와 같은 뜻)다.
+ */
+export function isFullReadWriteScopeOf(me) {
+  const sc = me?.scope || {};
+  const has = (v) => Array.isArray(v) && v.length > 0;
+  return !has(sc.vcenters) && !has(sc.regions) && !has(sc.writeVcenters);
+}
+
+/**
+ * 설정 연동 1회차 P1 후속(자체 점검): **조회만** 전체 범위인 관리자 — 서버 GET 게이트(fullScopeOnly 는 GET 에 쓰기 범위를 보지 않는다)와
+ *   `/state` 의 settingsDrift(fullAddr = 관리자 판본 + 조회 범위 전체)와 같은 기준. 읽기 정보(배너)는 이것으로, 그 안의 쓰기 버튼은 isFullScopeAdmin 으로 연다.
+ */
+export function isFullReadScopeAdmin(me) {
   if (!me || me.role !== 'admin' || me.demoGuest === true) return false;
   const sc = me.scope || {};
-  return !(Array.isArray(sc.vcenters) && sc.vcenters.length) && !(Array.isArray(sc.regions) && sc.regions.length);
+  const has = (v) => Array.isArray(v) && v.length > 0;
+  return !has(sc.vcenters) && !has(sc.regions);
+}
+
+export function isFullScopeAdmin(me) {
+  if (!me || me.role !== 'admin' || me.demoGuest === true) return false;
+  return isFullReadWriteScopeOf(me);
 }
 
 /**
@@ -20,6 +41,5 @@ export function isFullScopeAdmin(me) {
  */
 export function isFullScopeEditor(me) {
   if (!me || !(me.role === 'admin' || me.role === 'operator') || me.demoGuest === true) return false;
-  const sc = me.scope || {};
-  return !(Array.isArray(sc.vcenters) && sc.vcenters.length) && !(Array.isArray(sc.regions) && sc.regions.length);
+  return isFullReadWriteScopeOf(me);
 }

@@ -39,7 +39,7 @@ export const RECENT_MAX = 40;
 
 /** 데이터 종류 — 순서가 화면 순서다. `test` 는 `side:path` 에 대한 정규식이고 **처음 맞는 것** 하나를 쓴다. */
 export const CATS = Object.freeze([
-  { id: 'inv', label: '인벤토리(vCenter)', test: /^central:\/(inventory|fleet|capacity-report|guest-disk|vmseries(-config)?|os-scan(-config)?)$|^collector:\/export$/ },   // v3.73 os-scan(-config) — 엣지 로컬 게스트 조회(실제 OS 5단계)
+  { id: 'inv', label: '인벤토리(vCenter)', test: /^central:\/(inventory|fleet|capacity-report|guest-disk|inv-live|vmseries(-config)?|os-scan(-config)?)$|^collector:\/export$/ },   // v3.86 inv-live — 엣지 실시간 칸(인벤토리 보관)   // v3.73 os-scan(-config) — 엣지 로컬 게스트 조회(실제 OS 5단계)
   // v2.763(V2-3): Veeam 백업 상태는 인벤토리 칸에서 뺐다 — 공유 토큰 엣지의 veeam 403 이 'vCenter 인벤토리' 를 빨갛게 칠했다(인벤토리는 정상).
   { id: 'backup', label: 'Veeam 백업', test: /^central:\/veeam-(data|config)$/ },
   // v2.824: Bareos 법인 Director 대행 — 배정 pull 은 백업 칸 옆이 아니라 운영 작업 칸(작업·회신과 함께 본다)
@@ -54,7 +54,7 @@ export const CATS = Object.freeze([
   { id: 'watch', label: '장애·감시', test: /^central:\/(part-faults|partfault-config|disk-bad|disk-bad-job|svcmon-(config|config-ack|report)|link-check(-config)?|svc-status(-config)?|ping-(jobs|result))$|^collector:\/(ping|xfer-test)$/ },
   { id: 'users', label: '사용자·세션', test: /^central:\/(curuser(-config)?|users-config)$/ },
   // v2.793: VM 백업 법인 위임(엣지가 담당 vCenter 의 잡 정의·작업을 당기고 상태를 올린다)도 운영 작업 칸이다.
-  { id: 'ops', label: '운영 작업', test: /^central:\/(capture-(jobs|result)|rma-(poll|result|credential)|log-quer(ies|y-result)|edge-log-(jobs|result)|result|vm-clone-(sync|report)|veeam-run-(ops|result)|bareos-(config|ops|op-result))$|^collector:\/edge-log$/ },
+  { id: 'ops', label: '운영 작업', test: /^central:\/(capture-(jobs|result)|rma-(poll|result|credential)|log-quer(ies|y-result)|edge-log-(jobs|result)|result|vm-clone-(sync|report)|veeam-run-(ops|result)|bareos-(config|ops|op-result)|onefs-(ops|op-result)|pwrotate-(ops|result))$|^collector:\/edge-log$/ },
   { id: 'reg', label: '등록·설정', test: /^central:\/(register-collector|agent-config|health-probe)$|^collector:\/(token-check|upgrade|set-password|central-token)$/ },
 ]);
 
@@ -65,7 +65,7 @@ export const CATS = Object.freeze([
  *  cpull 중앙이 엣지에서 가져옴           cpush 중앙이 엣지에 보냄(명령·번들)
  */
 export const KINDS = Object.freeze(['push', 'reply', 'pull', 'job', 'cpull', 'cpush']);
-const JOB_PATHS = /^\/(.*-jobs|assignment|ip-scan-assignment|log-queries|rma-poll|rma-credential|veeam-run-ops|bareos-ops)$/;
+const JOB_PATHS = /^\/(.*-jobs|assignment|ip-scan-assignment|log-queries|rma-poll|rma-credential|veeam-run-ops|bareos-ops|onefs-ops|pwrotate-ops)$/;
 const REPLY_PATHS = /^\/(.*-result|.*-progress|svcmon-config-ack|result)$/;
 
 export function kindOf(side, method, path) {

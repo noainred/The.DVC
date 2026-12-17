@@ -51,6 +51,7 @@ import * as m_hzPoller from '../horizon/sessionPoller.js';
 import * as m_vmSeriesPoller from '../vmseries/poller.js';
 import * as m_vmtrackPoller from '../vmtrack/poller.js';
 import * as m_snapHistPoller from '../snaphist/poller.js'; // v3.26.0 VM 별 스냅샷 이력
+import * as m_invArchive from '../invarchive/service.js'; // v3.86 인벤토리 보관(오프라인 포함 전체 내보내기 — 중앙만)
 import * as m_vmHygieneNotifier from '../vmhygiene/notifier.js'; // v2.698: VM 스냅샷 정책 알림
 import * as m_vmDnsPoller from '../vmdns/poller.js'; // v2.696: VM DNS 변경 이력
 import * as m_guestDiskPoller from '../guestdisk/poller.js';
@@ -67,6 +68,7 @@ import * as m_linkCheckPoller from '../linkcheck/poller.js';
 import * as m_xferSpeedPoller from '../xferspeed/poller.js';
 import * as m_svcStatusPoller from '../svcstatus/poller.js';   // v3.54 포탈 서비스 상태 모니터링(중앙 전용)
 import * as m_osRecorder from '../inventory/osRecorder.js';   // v3.69 실제 OS 기록(중앙 전용 — Tools 보고 최신값 · 변경 이력)
+import * as m_secfeed from '../secfeed/service.js';   // v3.79 보안 자료 꾸러미 받기(중앙 전용 — secfeedStatus 짧은 상태)
 import * as m_isiduPoller from '../isidu/poller.js';   // v2.736 아이실론 디렉터리 사용량
 import * as m_focusMonService from '../focusmon/service.js'; // v2.976 집중 모니터링(사람이 시작한 SSH 수집 — 1초 틱)
 import * as m_pingMonitor from '../ping/monitor.js';   // v2.964 Ping 연속 측정
@@ -87,6 +89,7 @@ import * as m_certMonitor from '../security/certMonitor.js';
 import * as m_relayCheckPoller from '../relaycheck/poller.js';
 import * as m_partFaultPoller from '../partfault/poller.js';
 import { stallWatchStatus } from '../perf/stallWatch.js';
+import { loadGovernorStatus } from '../util/loadGovernor.js';   // 2026-12-16 과부하 보호(설계 cpu-stability R2)
 import { scanJournalStatus } from '../util/scanJournal.js';   // v2.737: 재시작으로 중단된 스캔 기록·재개
 import { bigJsonStats } from '../util/bigJsonGate.js';
 import { listSettingsLoadErrors, recheckSettingsFiles } from '../util/settingsLoadError.js';
@@ -133,6 +136,7 @@ const MODS = Object.freeze({
   '../xferspeed/poller.js': m_xferSpeedPoller,
   '../svcstatus/poller.js': m_svcStatusPoller,
   '../inventory/osRecorder.js': m_osRecorder,
+  '../secfeed/service.js': m_secfeed,
   '../isidu/poller.js': m_isiduPoller,
   '../focusmon/service.js': m_focusMonService,
   '../ping/monitor.js': m_pingMonitor,
@@ -152,6 +156,7 @@ const MODS = Object.freeze({
   '../security/certMonitor.js': m_certMonitor,
   '../relaycheck/poller.js': m_relayCheckPoller,
   '../partfault/poller.js': m_partFaultPoller,
+  '../invarchive/service.js': m_invArchive,
 });
 
 /**
@@ -170,6 +175,10 @@ export const CENTRAL_ONLY_SPEC = Object.freeze([
   { key: 'collect.svcStatus', label: '포탈 서비스 상태 측정', group: 'collect', mod: '../svcstatus/poller.js', fn: 'svcStatusPollerStatus', centralOnly: true },
   // v3.69: 실제 OS 기록 — 중앙 스냅샷(엣지가 올린 vm.gos 포함)의 Tools 보고를 os-inventory.db 에 남긴다(엣지는 기동하지 않는다).
   { key: 'collect.osRecord', label: '실제 OS 기록(Tools 보고)', group: 'collect', mod: '../inventory/osRecorder.js', fn: 'osRecorderStatus', centralOnly: true },
+  // v3.79: 보안 자료 꾸러미 — 중앙만 릴리스에서 받는다(엣지는 받지 않는다). 신뢰 키가 없거나 주기 확인을 껐으면 꺼짐 · 오래됨 · 멈춤 · 실패는 warnText.
+  { key: 'collect.secfeed', label: '보안 자료 꾸러미 받기', group: 'collect', mod: '../secfeed/service.js', fn: 'secfeedStatus', centralOnly: true },
+  // v3.86: 인벤토리 보관(오프라인 포함 전체 내보내기) — 중앙만 보관한다(엣지는 실시간 칸만 push.invLive). 상한 넘음 · 색인 못 읽음 · 마지막 오류는 warnText, 긴급중단은 의도한 정지.
+  { key: 'collect.invArchive', label: '인벤토리 보관(오프라인 포함 전체 내보내기)', group: 'collect', mod: '../invarchive/service.js', fn: 'invArchiveStatus', centralOnly: true },
 ]);
 
 /** 고정 항목이 이미 다루는 spec 키 — 같은 폴러를 두 줄로 그리지 않는다(고정 항목 쪽에 `specKey` 를 단다). */
@@ -470,13 +479,25 @@ export function getServiceCheck(opts = {}) {
 
   // v2.617: 메인 이벤트 루프 멈춤 감시(perf/stallWatch.js). 이 행은 루프가 **풀린 뒤에** 읽히므로 '지금 멈춤' 이 아니라
   //   '최근에 멈춘 적이 있다' 를 말한다. 멈춘 동안의 기록(스택 포함)은 journal 의 [stallwatch] 줄에 있다.
+  // 2026-12-16(설계 docs/design/cpu-stability R2): 과부하 보호 — 지금 상태와 미룬 폴러(이력 · 추이 적재류만 opt-in).
+  checks.push(wrap('load-governor', '과부하 보호', () => {
+    const g = loadGovernorStatus();
+    if (!g.enabled) return { status: 'off', detail: '꺼짐(LOAD_GOVERNOR=0) — 과부하여도 폴러를 미루지 않습니다', at: Date.now() };
+    if (!g.started) return { status: 'off', detail: '시작 전', at: Date.now() };
+    const deferred = g.pollers.filter((p) => p.deferred > 0);
+    const tail = deferred.length ? ` · 미룬 폴러 ${deferred.length}개(${deferred.slice(0, 3).map((p) => `${p.name} ${p.deferred}회`).join(', ')}${deferred.length > 3 ? ' …' : ''})` : ' · 미룬 폴러 없음';
+    const st = g.state === 'overload' ? 'warn' : 'ok';
+    const label = g.state === 'overload' ? '과부하' : g.state === 'busy' ? '바쁨' : '정상';
+    return { status: st, detail: `${label} — 메인 스레드 이용률 최근 5초 평균 ${g.avgPct ?? '—'}%(과부하 기준 ${g.overloadPct}%) · 과부하 ${g.overloadEpisodes}회${tail}`, at: g.since };
+  }));
   checks.push(wrap('stallwatch', '이벤트 루프 멈춤 감시', () => {
     const w = stallWatchStatus();
     if (!w.enabled) return { status: 'off', detail: w.error ? `꺼짐 — ${w.error}` : '꺼짐(STALL_WATCH=0)', at: Date.now() };
     const l = w.last;
     const recent = l && Date.now() - l.at < 24 * 60 * MIN;
     const heap = w.heapWarns ? ` · 힙 한계 근접 경고 ${w.heapWarns}회` : '';
-    if (!l) return { status: w.heapWarns ? 'warn' : 'ok', detail: `기동 후 멈춤 없음(경계 ${Math.round(w.stallMs / 1000)}초)${heap}`, at: Date.now() };
+    const rs = w.restartMs ? ` · 멈춤 ${Math.round(w.restartMs / MIN)}분이면 자동 재시작` : '';
+    if (!l) return { status: w.heapWarns ? 'warn' : 'ok', detail: `기동 후 멈춤 없음(경계 ${Math.round(w.stallMs / 1000)}초)${heap}${rs}`, at: Date.now() };
     const dur = l.durMs == null ? '지속 시간 미상' : `${Math.round(l.durMs / 1000)}초`;
     // v2.617(SEC-2): 스택 프레임에는 설치 절대 경로·소스 줄이 들어 있다 — 관리자에게만 싣는다(operator 는 tools 를 기본 보유).
     const where = Array.isArray(l.frames) && l.frames.length

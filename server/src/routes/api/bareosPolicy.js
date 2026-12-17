@@ -20,6 +20,7 @@ import { logAudit } from '../../audit.js';
 import { jobDigests, registryLoadError, registryRev } from '../../bareos/registry.js';
 import { listGroups, groupsLoadError, groupsRev } from '../../bareos/groups.js';
 import { settingsRev } from '../../bareos/settings.js';
+import { setUnreadBit } from './bareosViews.js';   // 화면 반증 6회차 N6-1(b): 캐시 키에 설정 못 읽음 표지
 import { effectiveSettings, isDemoActive, onDirector } from '../../bareos/service.js';
 import { isResourceName } from '../../bareos/names.js';
 import { sendBareosErr } from './bareosBackup.js';
@@ -45,7 +46,7 @@ export function registerBareosPolicy(api) {
     const snap = store.get();
     const admin = isAdminDetailUser(req.user);
     const collecting = policyCollecting();
-    const key = `${scopeKey(req.user, snap)}|${admin ? 'a' : 'u'}|p${policyRev()}|r${registryRev()}|m${marksRev()}|s${settingsRev()}|g${groupsRev()}|c${[...collecting].sort().join(',')}|b${policyBusy() ? 1 : 0}`;
+    const key = `${scopeKey(req.user, snap)}|${admin ? 'a' : 'u'}|p${policyRev()}|r${registryRev()}|m${marksRev()}|s${settingsRev()}|u${setUnreadBit()}|g${groupsRev()}|c${[...collecting].sort().join(',')}|b${policyBusy() ? 1 : 0}`;
     return memoJson(req, res, 'bareos-policy', async () => {
       const allowed = scopedVcenterIds(req.user, snap);
       const settings = effectiveSettings();
@@ -70,7 +71,7 @@ export function registerBareosPolicy(api) {
   api.get('/tools/bareos-summary/pools', toolsPerm, (req, res) => {
     const snap = store.get();
     const admin = isAdminDetailUser(req.user);
-    const key = `${scopeKey(req.user, snap)}|${admin ? 'a' : 'u'}|p${policyRev()}|r${registryRev()}|s${settingsRev()}|g${groupsRev()}`;
+    const key = `${scopeKey(req.user, snap)}|${admin ? 'a' : 'u'}|p${policyRev()}|r${registryRev()}|s${settingsRev()}|u${setUnreadBit()}|g${groupsRev()}`;
     return memoJson(req, res, 'bareos-pools', async () => {
       const allowed = scopedVcenterIds(req.user, snap);
       const settings = effectiveSettings();

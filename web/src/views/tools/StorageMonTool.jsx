@@ -14,6 +14,8 @@ import { agoText } from './relTime.js';
 import { edgeClockAheadMark, edgeClockFootnote } from './edgeLateText.js'; // v2.631 A6-2631-04: 엣지 시계 빠름 표지
 import { hostText, addressHiddenNote } from './addressHiddenText.js'; // v2.599 AUTHZ-2599-03
 import { STable } from '../../components/STable.jsx';
+import { linkViewOf, linkSubText, linkTitle, linkSummary, namesText } from './storageLinkText.js';
+import { intervalText, reasonShort, spanText, stateInfo } from './svcStatusText.js';   // v3.90.0 연결 판정(포탈 서비스 상태)
 import { collectMethodView } from './storageMethodText.js';
 import BulkDeviceIo from './BulkDeviceIo.jsx';
 // v2.532: 법인·장비 종류 필터의 **판정과 마크업을 증가량 화면과 공유**한다(CLAUDE.md '코어는
@@ -266,7 +268,7 @@ function TypedTable({ list, type, caption, ctx, typeLabel, empty, onClear }) {
               </td></tr>
             )}
             {list.map((r) => (
-              <tr key={r.id} style={{ opacity: r.enabled === false ? 0.5 : 1 }}>
+              <tr key={r.id} style={{ opacity: r.enabled === false ? 0.5 : 1, ...(r._lv?.kind === 'cut' ? { background: 'rgba(239,68,68,.09)' } : r._lv?.kind === 'stalled' ? { background: 'rgba(245,158,11,.08)' } : {}) }}>
                 {/* data-sort(v2.425): 셀이 컴포넌트라 STable 이 텍스트를 못 읽는다 — 정렬 값은 storageColumns.cellValue 로 준다. */}
                 {cols.map((c) => <Cell key={c.key} col={c} r={r} ctx={ctx} data-sort={sortValue(c.key, r, ctx)} />)}
               </tr>
@@ -446,7 +448,13 @@ function Cell({ col, r, ctx }) {
           )}
           {/* 부분 실패(v2.422): 접속·구성은 됐지만 용량 등 일부 섹션이 실패한 장비 — 예전에는 '정상 + 0.0 TB' 로
               보여 수집이 되는 줄 알았다(PowerStore 실측). 사유는 실패 배지와 같은 경로(툴팁/상세 창)로. */}
-          {!s ? <span className="badge gray">수집 전</span> : s.ok ? (
+          {/* v3.90.0 — 끊김 · 수집 멈춤이 먼저다(마지막 '성공' 이 남아 '정상' 으로 보이던 것 — 사용자 신고). 누르면 상세 창(연결 구역). */}
+          {s && (r._lv?.kind === 'cut' || r._lv?.kind === 'stalled') ? (
+            <button type="button" className={`badge ${r._lv.kind === 'cut' ? 'red' : 'amber'} fail-badge`} onClick={() => setDetail(r.id)}
+              title={`${linkTitle(r._lv, ctx.linkRules, r)}\n\n(클릭하면 상세 창에서 봅니다)`}>
+              {r._lv.kind === 'cut' ? '끊김' : '수집 멈춤'} <span aria-hidden="true">ⓘ</span>
+            </button>
+          ) : !s ? <span className="badge gray">수집 전</span> : s.ok ? (
             partialReason(s)
               ? <button type="button" className="badge amber fail-badge" onClick={() => setDetail(r.id)}
                   title={`부분 실패 — 접속은 됐지만 일부 섹션을 수집하지 못했습니다:\n${partialReason(s)}\n\n(클릭하면 상세 창에서 전체 내용을 봅니다)`}>
@@ -461,13 +469,17 @@ function Cell({ col, r, ctx }) {
               실패 <span aria-hidden="true">ⓘ</span>
             </button>
           )}
+          {(r._lv?.kind === 'cut' || r._lv?.kind === 'stalled') && <div style={{ fontSize: 10.5, fontWeight: 600, color: r._lv.kind === 'cut' ? 'var(--red)' : 'var(--amber)' }}>{linkSubText(r._lv)}</div>}
           <div className="muted" style={{ fontSize: 10.5 }}>{agoText(s?.collectedAt)}{s?.agent ? ` · ${s.agent}` : ''}
+            {r._lv?.kind === 'up' && <span style={{ color: 'var(--green)', marginLeft: 4 }} title={linkTitle(r._lv, ctx.linkRules, r)}>· 연결 ✓</span>}
             {(() => { const m = edgeClockAheadMark(s); return m ? <span className="badge amber" style={{ marginLeft: 4, whiteSpace: 'nowrap', fontSize: 10 }} title={m.title}>{m.label}</span> : null; })()}</div>
         </td>
       );
     case 'actions':
       return (
-        <td className="right" style={{ whiteSpace: 'nowrap' }}>
+        /* v3.90.0(Chromium 판독): 아이실론 행은 단추가 넷(OneFS 메뉴 — v3.89.0)이라 고정 폭 180px(styles.css sm-pin-right)을 넘어 왼쪽 '상태' 열을 덮었다 —
+           '정상' · '끊김' 배지가 단추 밑에 가려졌다(v3.89.0 부터 · A/B 확인). 그 행만 단추가 두 줄로 접히게 한다(다른 종류는 셋이라 한 줄 그대로). */
+        <td className="right" style={r.type === 'isilon' ? { whiteSpace: 'normal', lineHeight: 2 } : { whiteSpace: 'nowrap' }}>
           {/* ⚠ v2.529(사용자 신고 "이 상태에서 수정 버튼 누르면 수정 창이 안떠"): 예전에는 세 버튼이
               전부 **전역** `busy` 로 잠겼다. 한 장비를 수집하는 동안 **다른 장비의 수정·삭제까지**
               죽었고, Unity 수집이 최대 2분 넘게 걸리게 되면서(v2.526 명령 24개 + v2.528 예산 150초)
@@ -482,6 +494,9 @@ function Cell({ col, r, ctx }) {
           </button>
           {' '}<button className="logout-btn" style={{ padding: '3px 8px', fontSize: 11.5 }} onClick={() => setForm({ ...r, password: '' })}
             title="등록 정보·자격증명 수정 — 수집 중에도 열립니다">수정</button>
+          {/* v3.89.0 아이실론 OneFS 내장 메뉴로 바로 — 그 장비를 고른 채 연다 */}
+          {r.type === 'isilon' && <>{' '}<a className="logout-btn" style={{ padding: '3px 8px', fontSize: 11.5, textDecoration: 'none', display: 'inline-block' }}
+            href={`#/tools/isilon-onefs/d/${encodeURIComponent(r.id)}`} title="OneFS 웹 화면에 들어가지 않고 같은 메뉴를 포탈 안에서 엽니다">OneFS 메뉴</a></>}
           {' '}<button className="logout-btn" style={{ padding: '3px 8px', fontSize: 11.5, color: 'var(--red)' }}
             disabled={busy || busyId === r.id} onClick={() => remove(r)}
             title={busyId === r.id ? '이 장비를 수집하는 중입니다 — 끝난 뒤 삭제하세요' : '장비 삭제'}>삭제</button>
@@ -616,18 +631,27 @@ export default function StorageMonTool() {
   if (err && !d) return <ErrorBox message={err} />;
   if (!d) return <Loading />;
 
-  const rows = d.devices || [];
+  // v3.90.0: 연결 판정(_lv)은 행마다 한 번 — 표 · 안내 · KPI · 법인 칩이 같은 값을 쓴다(storageLinkText.linkViewOf 하나). 낡음 경계는 서버 주기 값(faultJudgeOpts).
+  const fjo = faultJudgeOpts(d, Date.now());
+  const rows = (d.devices || []).map((r) => ({ ...r, _lv: linkViewOf(r, fjo) }));
+  const isOld = (r) => r._lv?.kind === 'cut' || r._lv?.kind === 'stalled';   // 끊김 · 수집 멈춤 — 값이 '그때 값' 이다(합계에 넣지 않는다)
+  const ls = linkSummary(rows, fjo);
   const dcName = (id) => ((d.datacenters || []).find((x) => x.id === id)?.name || id || '미지정');
   const typeLabel = (t) => ((d.types || []).find((x) => x.type === t)?.label || t);
   const withSnap = rows.filter((r) => r.snap);
   // v2.594(감사 R2594-02): 사용률은 사용량을 읽은 장비끼리만 — 결측을 0 으로 더하면 사용률이 과소로 보인다.
-  const capAll = capacityTotals(withSnap, (r) => r.snap.capacity);
+  // v3.90.0: 끊김 · 수집 멈춤 장비의 용량은 '그때 값' 이라 합계에서 뺀다(Overview storageCapacityTotals 의 stale 과 같은 판단) — 뺀 대수는 KPI 가 밝힌다.
+  const capAll = capacityTotals(withSnap.filter((r) => !isOld(r)), (r) => r.snap.capacity);
+  const oldN = withSnap.filter(isOld).length;
   const totals = {
     total: capAll.total,
     used: capAll.used,
     usedPct: capAll.pct,
     unknownUsed: capAll.unknownUsed,
-    fail: rows.filter((r) => r.snap && !r.snap.ok).length + rows.filter((r) => !r.snap).length,
+    // v3.90.0: 끊김 · 수집 멈춤도 센다(예전에는 마지막 '성공' 이 남은 장비가 이 수에서 빠져 초록이었다 — 사용자 신고). 한 장비는 한 번만.
+    fail: rows.filter((r) => !r.snap || !r.snap.ok || isOld(r)).length,
+    failOnly: rows.filter((r) => r.snap && !r.snap.ok && !isOld(r)).length,
+    waiting: rows.filter((r) => !r.snap).length,
   };
   /*
    * v2.615(사용자 요청 "'미해결 정보' 를 '장애 장비' 로 변경 … 장애 숫자를 클릭하면 장애 발생한 장비들만"):
@@ -635,8 +659,7 @@ export default function StorageMonTool() {
    * ⚠ 판정은 노드 ⚠ 표지와 같은 조건 하나뿐이다(헬스 문자열·경보 개수 금지 — v2.567 이 27대 오보로 철회됐다).
    * 전체 장비 기준(다른 KPI 와 같다). 화면의 필터·찾기는 목록에만 적용하고, 가려진 개수는 머리말이 밝힌다.
    */
-  // v2.615 검토(SF-R1-01): 비활성·낡은 보고는 '정상' 으로 세지 않는다 — 낡음 경계는 서버가 주는 수집 주기로 계산한다.
-  const fjo = faultJudgeOpts(d, Date.now());
+  // v2.615 검토(SF-R1-01): 비활성·낡은 보고는 '정상' 으로 세지 않는다 — 낡음 경계는 서버가 주는 수집 주기로 계산한다(fjo — 위에서 한 번).
   const fk = faultKpi(rows, fjo);
   /**
    * 빠른 찾기 판정(사용자 요구 2026-09-02) — 검색은 **칩 이름이 아니라 하단 스토리지 목록**을
@@ -670,8 +693,8 @@ export default function StorageMonTool() {
    * 사용률은 '수집된 장비'만으로 계산한다 — 실패 장비를 0 으로 섞으면 사용률이 낮게 위장된다.
    */
   const dcSummary = (list) => {
-    const ok = list.filter((r) => r.snap && r.snap.ok);
-    const fail = list.filter((r) => !r.snap || !r.snap.ok).length;
+    const ok = list.filter((r) => r.snap && r.snap.ok && !isOld(r));   // v3.90.0: 끊김 · 수집 멈춤은 정상 수집으로 세지 않는다
+    const fail = list.filter((r) => !r.snap || !r.snap.ok || isOld(r)).length;
     const cap = capacityTotals(ok, (r) => r.snap.capacity);
     const total = cap.total;
     const used = cap.used;
@@ -714,7 +737,7 @@ export default function StorageMonTool() {
   };
 
   // 셀 렌더 컨텍스트 — Cell 은 최상위 컴포넌트(아래 참조)라 매 렌더 재마운트되지 않는다(v2.417).
-  const cellCtx = { setDetail, setNodeFault, typeLabel, dcName, busy, busyId, collectNow, setForm, remove };
+  const cellCtx = { setDetail, setNodeFault, typeLabel, dcName, busy, busyId, collectNow, setForm, remove, linkRules: d.linkRules || null };
 
   return (
     <div>
@@ -760,13 +783,31 @@ export default function StorageMonTool() {
       {/* 요약 KPI — 전 법인 합산 */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 14 }}>
         <Kpi label="장비" value={rows.length} meta={`수집됨 ${withSnap.length}`} />
-        <Kpi label="총 용량" value={tbFmt(totals.total)} />
+        <Kpi label="총 용량" value={tbFmt(totals.total)} meta={oldN ? `끊김 · 수집 멈춤 ${oldN}대(그때 값)는 뺌` : undefined} />
         <Kpi label="사용" value={tbFmt(totals.used)} pct={totals.usedPct ?? undefined}
           meta={totals.unknownUsed ? `사용량 미확인 ${totals.unknownUsed}대 제외` : undefined} />
-        <Kpi label="수집 실패/대기" value={totals.fail} accent={totals.fail ? 'var(--red)' : 'var(--green)'} />
+        <Kpi label="수집 실패 / 끊김 / 대기" value={totals.fail} accent={totals.fail ? 'var(--red)' : 'var(--green)'}
+          meta={totals.fail ? [totals.failOnly ? `실패 ${totals.failOnly}` : '', ls.cut ? `끊김 ${ls.cut}` : '', ls.stalled ? `수집 멈춤 ${ls.stalled}` : '', totals.waiting ? `수집 전 ${totals.waiting}` : ''].filter(Boolean).join(' · ') : undefined} />
         <Kpi label="장애 장비" value={fk.fault} accent={faultKpiAccent(fk)} meta={faultKpiMeta(fk)}
           onClick={() => setView('faults')} title={faultKpiTitle(fk)} />
       </div>
+
+      {/* v3.90.0 — 새 값이 오지 않는 장비 안내(사용자 신고 '1일 전에 끊겨도 정상'). 엣지가 통째로 조용하면 엣지 하나로 묶는다. 판정 · 수는 linkSummary 하나. */}
+      {(ls.cut > 0 || ls.stalled > 0) && (
+        <div role="status" className="card" style={{ padding: '10px 14px', marginBottom: 12, borderColor: 'var(--red)', background: 'rgba(239,68,68,.08)', fontSize: 12.5, lineHeight: 1.6 }}>
+          <div style={{ fontWeight: 700, color: 'var(--red)' }}>새 값이 오지 않는 장비 {ls.cut + ls.stalled}대 — 표의 값은 마지막으로 받은 값입니다</div>
+          {[...ls.byEdge].map(([agent, names]) => <div key={`e-${agent}`}>엣지 <b>{agent}</b> 의 보고가 끊겼습니다 — 스토리지 {names.length}대({namesText(names)})</div>)}
+          {ls.device.length > 0 && <div>장비 포트에 접속되지 않습니다 — {namesText(ls.device)}</div>}
+          {ls.stale.length > 0 && <div>수집 결과가 오래 오지 않습니다(생존 확인 결과 없음) — {namesText(ls.stale)}</div>}
+          {ls.stalledNames.length > 0 && <div>포트는 응답하지만 수집이 멈췄습니다 — {namesText(ls.stalledNames)}</div>}
+          <div className="muted" style={{ fontSize: 11.5 }}>
+            {d.linkRules
+              ? `생존 확인: 포탈 서비스 상태 모니터링(${d.linkRules.measuring === false ? '측정 꺼짐' : d.linkRules.kindOn === false ? '스토리지 측정 꺼짐' : `${intervalText(d.linkRules.intervalMs)}마다 · ${d.linkRules.failThreshold}회 연속 실패면 끊김`}) · 끊김 메일 ${d.linkRules.alertsDown === false ? '꺼짐' : '켜짐'}(그 기능의 설정).`
+              : '생존 확인 결과가 없어 수집 시각으로만 판정했습니다.'}
+            {' '}상태 배지를 누르면 자세히 봅니다.
+          </div>
+        </div>
+      )}
 
       {/* 법인 바로가기(사용자 요구 2026-09-02) — Platform 화면의 vCenter 바로가기와 동일한 UX/스타일.
           어느 뷰에서 눌러도 '법인별' 로 전환해 그 법인 블록으로 스크롤한다(칩 자체가 '법인별로
@@ -785,7 +826,7 @@ export default function StorageMonTool() {
               dot: g.dot,
               bad: !!g.fail,
               title: `${list.length}대 · ${tbFmt(g.used)} / ${tbFmt(g.total)}${g.pctKnown != null ? ` (${g.pctKnown}%)` : ''}${g.unknownUsed ? ` · 사용량 미확인 ${g.unknownUsed}대` : ''}`
-                + `${g.fail ? ` · 수집 실패/대기 ${g.fail}` : ''}${g.alerts ? ` · 미해결 경보 ${g.alerts}` : ''}${g.alertsUnknown ? ` · 경보 미확인 ${g.alertsUnknown}대` : ''}`,
+                + `${g.fail ? ` · 수집 실패/끊김/대기 ${g.fail}` : ''}${g.alerts ? ` · 미해결 경보 ${g.alerts}` : ''}${g.alertsUnknown ? ` · 경보 미확인 ${g.alertsUnknown}대` : ''}`,
             };
           }} />
       )}
@@ -832,7 +873,7 @@ export default function StorageMonTool() {
       {/* v3.35.0 — Unity SAN · NAS 인터페이스(시안 docs/design/unity-iface). 자체 조회(폴링 없음) — 위 장비 목록 폴링과 독립. */}
       {view === 'ifaces' && <StorageIfacesView dcName={dcName} />}
       {view === 'dc' && dcGroups.map(([dc, list]) => {
-        const cg = capacityTotals(list.filter((r) => r.snap), (r) => r.snap.capacity);
+        const cg = capacityTotals(list.filter((r) => r.snap && !isOld(r)), (r) => r.snap.capacity);   // v3.90.0: 끊김 · 수집 멈춤(그때 값)은 합계에서 뺀다
         const t = cg.total; const u = cg.used;
         return (
           <div key={dc} style={{ marginBottom: 14 }}>
@@ -932,7 +973,7 @@ export default function StorageMonTool() {
       {detail && (() => {
         const row = rows.find((x) => x.id === detail);
         if (!row) return null; // 새로고침 사이에 삭제된 장비 — 모달 조용히 닫힘 방지 위해 null
-        return <DeviceDetail r={row} typeLabel={typeLabel} dcName={dcName} onClose={() => setDetail(null)}
+        return <DeviceDetail r={row} typeLabel={typeLabel} dcName={dcName} onClose={() => setDetail(null)} linkRules={d.linkRules || null} canSvc={!d.addressHidden}
           onRefresh={async () => { const res = await postJson(`/tools/storage/devices/${encodeURIComponent(row.id)}/collect`, {}); await load(); return res; }} />;
       })()}
       {/* 노드 장애 팝업(v2.523) — 표지를 눌렀을 때 '어느 노드가 왜' 를 보여 준다. */}
@@ -984,7 +1025,43 @@ function HealthBadge({ raw }) {
   return <span className={`badge ${b.tone}`} title={b.title}>{b.text}</span>;
 }
 
-function DeviceDetail({ r, typeLabel, dcName, onClose, onRefresh }) {
+/**
+ * v3.90.0 — 상세 창 맨 위의 '연결' 구역: 끊김 · 수집 멈춤이면 근거(판정 · 주기 · 횟수 · 마지막 수집)와 볼 곳, 정상이면 한 줄.
+ *   생존 확인은 포탈 서비스 상태 모니터링이 한다 — 그 화면은 관리자 전용이라 링크는 관리자 판본에서만 보인다.
+ */
+function LinkPanel({ r, rules, canSvc }) {
+  const lv = r._lv;
+  if (!lv) return null;
+  const L = lv.link || {};
+  const svcLink = canSvc ? <a href="#/tools/svc-status" style={{ marginLeft: 6, color: 'var(--accent)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>포탈 서비스 상태에서 보기 →</a> : null;
+  if (lv.kind === 'cut' || lv.kind === 'stalled') {
+    const red = lv.kind === 'cut';
+    return (
+      <div role="status" style={{ padding: '9px 12px', marginBottom: 10, borderRadius: 8, border: `1px solid ${red ? 'var(--red)' : 'var(--amber)'}`, background: red ? 'rgba(239,68,68,.08)' : 'rgba(245,158,11,.08)', fontSize: 12.5, lineHeight: 1.6 }}>
+        <div style={{ fontWeight: 700, color: red ? 'var(--red)' : 'var(--amber)' }}>{linkSubText(lv)}</div>
+        <div style={{ whiteSpace: 'pre-line' }}>{linkTitle(lv, rules, r)}</div>
+        <div className="muted" style={{ fontSize: 11.5 }}>
+          {lv.why === 'device' ? '볼 곳: 장비 관리 IP 가 응답하는지 · 확인하는 곳(중앙 또는 엣지)에서 그 포트로 가는 길이 열려 있는지.'
+            : lv.why === 'edge' ? '볼 곳: 그 엣지 서버가 살아 있는지 · 엣지와 중앙 사이 통신(통신 점검). 엣지가 돌아오면 다음 보고에 자동으로 풀립니다.'
+              : lv.kind === 'stalled' ? '볼 곳: 수집을 맡은 쪽의 스토리지 수집 · 전송 상태(수집 작업 로그). ‘새로고침(지금 수집)’ 으로 이 장비만 다시 수집할 수 있습니다.'
+                : '볼 곳: 이 장비를 수집하는 쪽(중앙 또는 엣지)의 상태 · 수집 작업 로그.'}
+          {svcLink}
+        </div>
+      </div>
+    );
+  }
+  if (lv.kind === 'up') {
+    const last = L.lastTs != null && Date.now() >= L.lastTs ? ` · 마지막 확인 ${spanText(Date.now() - L.lastTs)} 전` : '';
+    return <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}><span style={{ color: 'var(--green)' }}>● 연결 정상</span> — 포탈 서비스 상태 모니터링이 {rules?.intervalMs ? `${intervalText(rules.intervalMs)}마다` : '주기마다'} 확인합니다{last}.{svcLink}</div>;
+  }
+  if (L.state) {
+    // 5축 점검 #8: 상태 코드를 그대로 보이지 않는다 — 서비스 상태 화면과 같은 낱말(stateInfo · reasonShort).
+    return <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>연결 판정(포탈 서비스 상태): {stateInfo(L.state).label}{L.reason ? ` — ${reasonShort(L.reason)}` : ''}.{svcLink}</div>;
+  }
+  return null;
+}
+
+function DeviceDetail({ r, typeLabel, dcName, onClose, onRefresh, linkRules = null, canSvc = false }) {
   // v2.540: 용량 산정이 쓰는 추이 점 — `CapacityTrend` 가 이미 불러온 것을 올려받는다(새 API 왕복 0).
   // ⚠ 훅은 조기 return 위에 둔다(React #310 — v2.202 실제 사고).
   const [trendPoints, setTrendPoints] = useState(null);
@@ -1051,6 +1128,7 @@ function DeviceDetail({ r, typeLabel, dcName, onClose, onRefresh }) {
         </button>
         {msg && <span className="muted" style={{ fontSize: 12 }}>{msg}</span>}
       </div>
+      <LinkPanel r={r} rules={linkRules} canSvc={canSvc} />
       {!s ? <div className="muted" style={{ padding: 8 }}>아직 수집된 스냅샷이 없습니다(첫 수집 주기 대기).</div> : (
         <>
           {/* 헤더 — 수집 방식/타입이 제공하는 항목만(v2.325). 빈 값은 '—' 대신 칩 자체를 숨긴다
@@ -1642,6 +1720,14 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
         )}
         <label style={{ fontSize: 12 }}>계정<br /><input className="input" style={{ width: 110 }} value={form.username} onChange={(e) => edit({ username: e.target.value })} /></label>
         <label style={{ fontSize: 12 }}>비밀번호{form.id ? '(변경 시만)' : ''}<br /><input className="input" type="password" style={{ width: 140 }} value={form.password} onChange={(e) => edit({ password: e.target.value })} placeholder={form.hasPassword ? '•••• (유지)' : ''} /></label>
+        {/* v3.89.0 아이실론 변경용 계정(사용자 결정 '조회용 · 변경용 분리') — 아이실론 OneFS 메뉴의 만들기 · 수정 · 삭제만 이 계정을 쓴다.
+            비우면 그 장비는 조회 전용. 비밀번호는 빈 값 = 기존 유지(주소 · 이 계정 이름이 바뀌면 서버가 옛 비밀번호를 버린다). */}
+        {form.type === 'isilon' && (
+          <label style={{ fontSize: 12 }}>변경용 계정<br /><input className="input" style={{ width: 120 }} value={form.opUsername || ''} onChange={(e) => edit({ opUsername: e.target.value })} placeholder="비우면 조회 전용" /></label>
+        )}
+        {form.type === 'isilon' && (
+          <label style={{ fontSize: 12 }}>변경용 비밀번호{form.hasOpPassword ? '(변경 시만)' : ''}<br /><input className="input" type="password" autoComplete="new-password" style={{ width: 140 }} value={form.opPassword || ''} onChange={(e) => edit({ opPassword: e.target.value })} placeholder={form.hasOpPassword ? '•••• (유지)' : ''} /></label>
+        )}
         <label style={{ fontSize: 12 }}>법인(DataCenter)<br />
           <Select className="select" value={form.datacenterId || ''} onChange={(e) => setForm({ ...form, datacenterId: e.target.value })}>
             <option value="">(미지정)</option>

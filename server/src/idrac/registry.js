@@ -113,7 +113,19 @@ export function isIdracPollTarget(s) {
 // 결정(78 남긴 것 ①): parse 실패(형식 · 복호 포함 — 예전 try 블록과 같은 범위)만 손상이다.
 const parseServers = (text) => { const parsed = JSON.parse(text); return openSecretsDeep(Array.isArray(parsed?.servers) ? parsed.servers : []); }; // 캐시는 평문 보관(v2.296) — 소비 코드 무변경
 const WHAT = 'iDRAC 등록부(idrac.json)';
-export function loadRegistry() {
+/** 캐시는 깊게 얼린다(v3.80) — 읽기 전용 공유본(loadRegistryShared)을 받은 쪽이 고치면 조용히 캐시를 더럽히지 않고 그 자리에서 던진다. */
+function deepFreeze(v) {
+  if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
+  return v;
+}
+/**
+ * 읽기 전용 공유본(v3.80 — 2026-12-04 멈춤 프로파일 기동 94~96초: bmusage 주기 시작 · 전력 합계가 부를 때마다 등록부 전체를 structuredClone 했다 —
+ *   데모 등록부 한 번 약 20~35ms · 한 주기에 여러 번). **고치지 않는 호출부만** 쓴다(깊게 얼린 캐시 그대로 — 고치면 TypeError). 고칠 호출부는 loadRegistry(복사본).
+ *   못 읽음 · 파일 없음 판정은 loadRegistry 와 같다(같은 코어).
+ */
+export function loadRegistryShared() { return _loadFrozen(); }
+export function loadRegistry() { return structuredClone(_loadFrozen()); }   // 얼린 캐시의 복사본 — structuredClone 은 얼림을 옮기지 않는다
+function _loadFrozen() {
   // ⚠ 파일이 없을 때의 corruptOnlyReason 판정(설정 폴더 목록)은 여기서 하지 않는다 — loadRegistry 는 요청·폴러마다 불리고,
   //   iDRAC 등록이 없는 엣지는 파일이 없는 것이 정상이다. 판정은 registryLoadError() 가 한다(export 라우트가 부른다).
   let st = null;
@@ -121,14 +133,15 @@ export function loadRegistry() {
     if (e?.code === 'ENOENT') { _regCache = null; return []; }
     // 그 밖의 stat 실패(상위 폴더 권한 등)는 아래 읽기가 읽기 오류로 판정한다
   }
-  if (st && _regCache && !loadErr.readPending() && _regCache.mtimeMs === st.mtimeMs && _regCache.size === st.size) return structuredClone(_regCache.servers);
+  if (st && _regCache && !loadErr.readPending() && _regCache.mtimeMs === st.mtimeMs && _regCache.size === st.size) return _regCache.servers;
   // v2.322: 파싱 실패 시 손상본 보존(빈 목록 반환이 다음 저장으로 전 자격증명 소거 방지 — loadErr.read 가 preserveCorrupt) · v2.743(EDGE-01): 조용한 빈 목록 금지(export 503).
   // 결정(78 남긴 것 ①): 읽기 오류(EACCES · EIO · EISDIR)는 손상이 아니다 — 원본을 그대로 두고 · 캐시하지 않고(30초마다 다시 읽음) · 저장을 거절한다(saveRegistry).
   const r = loadErr.read(FILE, parseServers);
   if (r.kind === 'ok') {
-    _regCache = st ? { mtimeMs: st.mtimeMs, size: st.size, servers: r.value } : null;
+    const servers = deepFreeze(r.value);
+    _regCache = st ? { mtimeMs: st.mtimeMs, size: st.size, servers } : null;
     loadErr.clear(); // v2.743(EDGE-01): 파일을 정상으로 읽었다(보존본을 되돌린 경우 포함)
-    return structuredClone(r.value);
+    return servers;
   }
   _regCache = null;
   return [];
@@ -143,7 +156,7 @@ function saveRegistry(list) {
   // 방금 쓴 내용으로 캐시 즉시 동기화(다음 읽기의 재파싱 회피). 실패 시 캐시 무효화가 안전.
   try {
     const st = fs.statSync(FILE);
-    _regCache = { mtimeMs: st.mtimeMs, size: st.size, servers: structuredClone(list) };
+    _regCache = { mtimeMs: st.mtimeMs, size: st.size, servers: deepFreeze(structuredClone(list)) };
   } catch { _regCache = null; }
   // 레지스트리(서버 vcenterId·멤버십) 변경은 통합 인벤토리/전력 집계에 영향 → 플릿 캐시 무효화.
   bumpFleetRev();

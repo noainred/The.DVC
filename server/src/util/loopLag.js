@@ -12,6 +12,9 @@
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 // v2.498: 창 요약을 성능 측정기에 넘겨 24시간 추이·hang 이벤트(로그 파일)로 남긴다. 여기 로직은 그대로.
 import { recordLoopWindow } from '../perf/monitor.js';
+// 2026-12-16(설계 docs/design/cpu-stability R1): 같은 30초 창에 프로세스 · 스레드별 CPU 를 함께 남기고, 높은 창이 이어지면 CPU 프로파일을 자동 채취한다.
+import { createCpuSampler } from '../perf/cpuUsage.js';
+import { onCpuWindow } from '../perf/cpuProfile.js';
 import { clampIntervalMs } from '../config.js';
 import { envPositive } from './envNumber.js';
 
@@ -29,6 +32,8 @@ export function startLoopLagMonitor() {
     h.enable();
     // 이벤트 루프 이용률(ELU) 델타의 기준점 — 루프가 '막혔는지' 와 '바쁜지' 는 다르다.
     let prevElu = typeof performance.eventLoopUtilization === 'function' ? performance.eventLoopUtilization() : null;
+    const cpu = createCpuSampler();
+    cpu.sample();   // 기준점(첫 창부터 값이 나오게)
     const timer = setInterval(() => {
       try {
         const maxMs = h.max / 1e6;               // ns → ms
@@ -46,10 +51,14 @@ export function startLoopLagMonitor() {
           const elu = typeof performance.eventLoopUtilization === 'function'
             ? performance.eventLoopUtilization(prevElu) : null;
           if (elu) prevElu = performance.eventLoopUtilization();
-          recordLoopWindow({
+          let c = null;
+          try { c = cpu.sample(); } catch { /* CPU 표본 실패는 창 기록을 막지 않는다 */ }
+          const w = recordLoopWindow({
             maxMs, p99Ms, meanMs, windowMs: everyMs,
             eluPct: elu && Number.isFinite(elu.utilization) ? Math.round(elu.utilization * 1000) / 10 : null,
+            cpu: c,
           });
+          try { onCpuWindow(w); } catch { /* 자동 채취 판정 실패는 무시 */ }
         } catch { /* 계측 실패는 서비스에 영향 없음 */ }
         h.reset();
       } catch { /* 계측 실패는 무시 — 서비스 영향 없음 */ }

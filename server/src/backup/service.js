@@ -23,6 +23,8 @@ import { issuesMaxBytes } from '../issues/store.js';   // v2.901(점검 P1) 사�
 import { boardMaxBytes } from '../bulletin/store.js';
 import { wikiMaxBytes } from '../wiki/store.js';
 import { casesMaxBytes, ledgerMaxBytes } from '../bmcheck/store.js';   // v3.52 디버깅 1회차 성능 P8 — 물리서버 제조사 케이스 기록도 그 저장소 상한까지 담는다
+import { countUnopenableSealed, USER_SECRET_FIELDS, KEY_LOST_GUIDE } from '../security/secretVault.js';   // 보안 잔여 11-27 M3: 번들 OTP 키를 이 호스트 키로 열 수 있는가
+import { isAdminTier } from '../auth/roles.js';
 
 /** 백업 아카이브(gzip JSON) 해제 출력 상한 — 설정 디렉터리 전체가 들어가도 수 MB 다(실측 2KB). */
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
@@ -64,6 +66,8 @@ export function fileCapFor(name) {
  * 백업 **내용**은 바꾸지 않는다(복원 의미 유지) — 트리거와 중복 판정에서만 뺀다.
  */
 export const RUNTIME_STATE_NAMES = new Set([
+  'storage-collect-mail-state.json', // v3.90.0 스토리지 수집 실패 메일 — 장비별 연속 실패 · 알린 커서(registerStateFile 과 이중 안전망)
+  'secfeed-state.json', // v3.79 보안 자료 꾸러미 — 지금 · 앞 판 · 보류 목록 · 마지막 확인(registerStateFile 과 이중 안전망)
   'diskbad-cursors.json', 'diskbad-auth-stops.json', // v3.8.0 디스크 배드 섹터 — 서버별 마지막 읽은 로그 항목 · 인증 실패 정지(registerStateFile 과 이중 안전망)
   'focusmon-sessions.json', 'focusmon-keys.json', 'focusmon-auth-stops.json', 'focusmon-audit.json', 'focusmon-alert-state.json', // v2.976 집중 모니터링 계속 수집 정의 · 엣지 공개키 기록 · 인증 정지 · v3.11.0 디스크 점검 작업 · 준비 상태(registerStateFile 과 이중 안전망)
   'storage-inspect-runs.json', 'storage-inspect-ring.json', 'storage-inspect-state.json', // v2.965 PowerScale 점검 이력 · 엣지 미전송 고리 · 회차 기록(registerStateFile 과 이중 안전망)
@@ -551,6 +555,20 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
     if (pv.revived.length) warnings.push({ file: 'central-agent-tokens.json', reason: `재시작 때 백업에만 있는 엣지 토큰 ${pv.revived.length}개(${pv.revived.slice(0, 10).join(', ')}${pv.revived.length > 10 ? ' …' : ''})가 되살아납니다 — 같은 엣지의 현재 토큰은 유지됩니다. 백업 이후 폐기한 토큰이면 재시작 뒤 다시 폐기하세요.` });
   }
   if (toStage['users.json'] != null) warnings.push({ file: 'users.json', reason: '재시작 때 모든 계정의 세션 버전을 올립니다 — 백업 이후 폐기한 세션이 되살아나지 않게 모든 사용자가 다시 로그인해야 합니다.' });
+  // 보안 잔여 11-27 M3(반증 S-5): 봉인된 OTP 키는 그 키(secrets-key · SECRETS_KEY — 번들 밖)로만 열린다. 다른 호스트 · 다른 키로 복원하면 재시작 뒤 그 계정은
+  //   OTP 로 로그인하지 못한다(관리자 전원이면 웹 관리자 접근 불가 — 콘솔 도구로만 복구). 막지 않고 지금 알린다(판정은 부작용 없음 — 키를 만들지 않는다).
+  if (toStage['users.json'] != null) {
+    let un = null;
+    try { un = countUnopenableSealed(toStage['users.json'], USER_SECRET_FIELDS); } catch { un = null; }
+    if (un?.unopenable) {
+      const admins = un.records.filter((r) => r.role && (isAdminTier(r.role) || r.role === 'operator')).length;
+      // 반증 1회차 M-3: 이 호스트에 키가 **없으면** 콘솔 도구도 같은 사유로 거절한다(도구는 키를 만들지 않는다) — 그때의 탈출구(KEY_LOST_GUIDE)를 정확히 싣는다.
+      const next = un.keyUsable
+        ? '원래 키(secrets-key · SECRETS_KEY)를 함께 옮기거나, 재시작 뒤 콘솔 도구(sudo vmware-portal-otp <계정>)로 이 포탈의 키로 다시 등록하세요.'
+        : `이 포탈에는 자격증명 암호화 키가 없어 재시작 뒤 콘솔 도구로도 다시 등록할 수 없습니다 — 원래 키(secrets-key · SECRETS_KEY)를 함께 옮기세요. ${KEY_LOST_GUIDE}`;
+      warnings.push({ file: 'users.json', reason: `번들의 OTP 키 ${un.unopenable}개(고권한 계정 ${admins}개)를 이 포탈의 암호화 키로 열 수 없습니다 — 재시작 뒤 그 계정은 OTP 로 로그인하지 못합니다. ${next}` });
+    }
+  }
   for (const w of warnings) console.warn(`[backup] 복원 경고 — ${w.file}: ${w.reason}`);
   // 원자적 쓰기 — 복원 도중 정전/디스크풀이면 핵심 설정이 부분기록으로 손상된 채 남는다. tmp+rename으로 온전본만 남긴다.
   for (const [base, content] of envWrites) {

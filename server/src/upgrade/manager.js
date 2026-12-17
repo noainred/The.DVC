@@ -28,15 +28,17 @@ import { upgradeStatusFile, readUpgradeStatus, writeUpgradeStatus } from './stat
 // v2.859(사용자 요청 — 중앙이 업그레이드되면 엣지도 모두 자동 업그레이드): 적용한 번들을 패키지 폴더에 보관하고(fleetBundle), 뒤처진 엣지에
 //   주기적으로 다시 민다(edgeSync). 둘 다 설정 edgeAutoUpgrade(기본 켬)를 따른다.
 import { keepBundle } from './fleetBundle.js';
-import { EdgeSyncRunner } from './edgeSync.js';
+import { EdgeSyncRunner, legacyEdgesOf } from './edgeSync.js';   // 보안 잔여 11-27 L2: 적용 직후 push 도 동기화와 같은 목록 판정
 import { runningScans, resumeOutlookText, queuedScans } from '../util/scanJournal.js'; // v2.737: 실행 중 스캔이 끝날 때까지 자동 적용을 미룬다 · v2.742: 대기 요청
 import { runningBulkDeploys as bulkDeployRuns } from '../agent/bulkDeploy.js';             // v2.742(TIMING-04): 진행 중인 에이전트 대량 배포도 기다린다(읽기만)
 import { runnerStatus as vmcloneRunnerStatus } from '../vmclone/runner.js';  // v2.741(TIMING-01 ③): 실행 중 VM 복제 잡도 기다린다(읽기만)
 import { getJob as vmcloneJob } from '../vmclone/store.js';
 import { runningBareosFinishes } from '../vmclone/execOp.js';   // v2.874(점검 B2-02): Bareos 복원 마무리(NIC 끊기 · 검증 — vCenter 줄)도 기다린다(읽기만)
-import { runningVeeamWork } from '../veeam/run/inflight.js';
-import { runningAuditWork } from '../focusmon/audit/inflight.js';   // 전체 점검 50회차 R3: 집중 모니터링 root 작업도 기다린다(읽기만)   // 전체 점검 2회차 V-3: Veeam 관리 작업 · 보내는 중 실행 · 엣지 대행 상태 변경도 기다린다(읽기만)
+import { runningVeeamWork } from '../veeam/run/inflight.js';   // 전체 점검 2회차 V-3: Veeam 관리 작업 · 보내는 중 실행 · 엣지 대행 상태 변경도 기다린다(읽기만)
+import { runningAuditWork } from '../focusmon/audit/inflight.js';   // 전체 점검 50회차 R3: 집중 모니터링 root 작업도 기다린다(읽기만)
 import { runningBareosWork } from '../bareos/inflight.js';   // v2.825.1(G15): 엣지 대행 작업·늦은 회신·자동 설정도 기다린다(재시작하면 결과를 잃는다 · 읽기만)
+import { runnerStatus as ossecRunnerStatus } from '../ossec/runner.js';   // 반증 10회차 S10-2(계약 C2): 도는 OS 보안 점검 회차도 기다린다(읽기만)
+import { runningPwrotateWork } from '../pwrotate/inflight.js';   // v3.95: 도는 비밀번호 변경 회차 · 엣지 대행 묶음도 기다린다(읽기만)
 import { poolSettled } from '../util/pool.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { localStamp } from '../util/dayKey.js';       // v2.740(B-08): 사람이 읽는 시각은 포탈 시각
@@ -96,6 +98,24 @@ function veeamWork() {
 function focusMonWork() {
   try { return runningAuditWork(); } catch { return []; }
 }
+/** v3.95: 도는 비밀번호 변경 회차(중앙) · 엣지 대행 묶음(pwrotate/inflight.js). 상한은 스캔과 같다 — 넘기면 적용되고 회차는 멈춤으로 남는다(runner.recover). */
+function pwrotateWork() {
+  try { return runningPwrotateWork(); } catch { return []; }
+}
+/**
+ * 반증 10회차 S10-2 · R-D3(계약 C2): 도는 **OS 보안 점검 회차**(ossec/runner.js — 메모리에만 있고 이어 받는 경로가 없다). 주 1회 회차는 대상이 많으면 오래 돌고,
+ *   재시작이 오면 그 자리에서 끝나 남은 대상이 다음 주까지 남았다(주기 회차는 이제 따라잡기 창 안이면 한 번 더 돌지만 — config.js scheduleDue — 끊기지 않는 것이 먼저).
+ *   상한은 다른 긴 작업과 같은 UPGRADE_SCAN_DEFER_MAX_MS. 회차를 세우는 중(starting)은 짧아 기다리지 않는다.
+ */
+export function runningOssecRuns() {
+  let st = null;
+  try { st = ossecRunnerStatus(); } catch { return []; }
+  const r = st?.running;
+  if (!r || !r.id) return [];
+  const kind = r.trigger === 'schedule' ? '주기' : '지금 점검';
+  const prog = Number.isSafeInteger(r.done) && Number.isSafeInteger(r.planned) ? ` ${r.done}/${r.planned}대` : '';
+  return [{ kind: 'ossec', key: `ossec:${String(r.id).slice(0, 60)}`, label: `OS 보안 점검 회차(${kind})${prog}`.slice(0, 120), since: numOrNull(r.started), resumable: false }];
+}
 /**
  * v2.742(감사 RECENT-02): 자동 적용이 기다리는 **시작하지 못한 '지금 수집' 대기 요청**(util/scanJournal queuedScans).
  *   기록이 파일에 남은(resumable) 대기 요청은 재시작 뒤 그 기능의 대기열로 돌아오므로 기다리지 않는다(분리 실행 du 와 같은 판단 — TIMING-03).
@@ -109,11 +129,11 @@ const queuedLabel = (x) => `'지금 수집' 대기 ${x.label || x.key || x.kind}
  * 재시작 뒤 같은 작업에 다시 붙는 스캔(resumable)과 기록이 남은 대기 요청은 뺀다(v2.741 TIMING-03 · v2.742 RECENT-02).
  */
 export function restartBlockers({ all = runningScans(), queued = queuedScans() } = {}) {
-  return [...all.filter((x) => !x.resumable), ...queued.filter((x) => !x.resumable).map((x) => ({ ...x, label: queuedLabel(x) })), ...runningVmClones(), ...runningBulkDeploys(), ...bareosWork(), ...veeamWork(), ...focusMonWork()];
+  return [...all.filter((x) => !x.resumable), ...queued.filter((x) => !x.resumable).map((x) => ({ ...x, label: queuedLabel(x) })), ...runningVmClones(), ...runningBulkDeploys(), ...runningOssecRuns(), ...pwrotateWork(), ...bareosWork(), ...veeamWork(), ...focusMonWork()];
 }
 
 /** 상한을 넘겨 적용할 때 — 스캔은 자동 재개가 잇고(resumeOutlookText), VM 복제·대량 배포·기록 못 한 대기 요청은 잇지 않는다(조용히 '재개된다' 고 말하지 않는다). */
-const NON_SCAN_KINDS = new Set(['vm-clone', 'bulk-deploy', 'bareos', 'veeam', 'focusmon']);
+const NON_SCAN_KINDS = new Set(['vm-clone', 'bulk-deploy', 'bareos', 'veeam', 'focusmon', 'ossec', 'pwrotate']);
 const scansOnly = (list) => (Array.isArray(list) ? list : []).filter((x) => !NON_SCAN_KINDS.has(x.kind) && !x.queued);
 function cloneOutlookText(blocking) {
   const list = Array.isArray(blocking) ? blocking : [];
@@ -122,8 +142,12 @@ function cloneOutlookText(blocking) {
   const b = list.filter((x) => x.kind === 'bareos').length;
   const vm = list.filter((x) => x.kind === 'veeam').length;
   const fm = list.filter((x) => x.kind === 'focusmon').length;
+  const os = list.filter((x) => x.kind === 'ossec').length;
+  const pw = list.filter((x) => x.kind === 'pwrotate').length;
   const q = queuedEntries(list).length;
   return joinOutlook(
+    pw ? `비밀번호 변경 작업 ${pw}건은 중간에 끊깁니다 — 회차는 멈춤으로 남고, 보내던 서버는 ‘결과 모름’ 이 됩니다. 비밀번호 변경 화면에서 이어 하기를 누르면 검증부터 합니다(다시 보내지 않습니다)` : '',
+    os ? `OS 보안 점검 회차 ${os}건은 중간에 끊깁니다 — 주기 회차는 따라잡기 창 안이면 한 번 더 돌고, 지금 점검은 다시 누르세요` : '',
     fm ? `집중 모니터링 디스크 점검 · 자동 설치 · 접속 준비 ${fm}건은 결과를 받지 못합니다 — 그 서버의 디스크 점검 · 준비 화면에서 다시 실행하세요` : '',   // 51회차 #9
     b ? `Bareos 작업 ${b}건은 결과를 받지 못합니다 — 백업 대상·Director(자동 설정은 그 서버의 설정 파일)를 확인하세요` : '',
     vm ? `Veeam 작업 ${vm}건은 결과를 받지 못합니다 — Veeam 콘솔에서 실행 · 삭제 여부를 확인하세요` : '',
@@ -487,15 +511,24 @@ export class UpgradeManager {
   async pushToEdges(archivePath) {
     const s = this.settings;
     if (!s.edges?.length) return [];
+    // 보안 잔여 11-27 L2: 예전에는 s.edges 를 그대로 push 했다 — 평문 HTTP·SSRF 차단 대역·중복 판정이 하나도 없어 원격 http:// 엣지에
+    //   관리자 토큰(Bearer)과 번들이 평문으로 나갔다(동기화 경로만 legacyEdgesOf 를 탔다). 이제 같은 판정 하나를 탄다.
+    //   뺀 엣지는 '보내지 않음 — 사유' 결과로 남긴다(lastResult.edgePush.failed · 콘솔) — 번들이 없어도.
+    const { edges, dropped, duplicates } = legacyEdgesOf(s);
+    const refused = dropped.map((d) => ({ edge: d.url, ok: false, status: null, ...(d.code ? { code: d.code } : {}), reason: `보내지 않음 — ${d.reason}` }));
+    for (const d of duplicates) console.warn(`[upgrade] 엣지 업그레이드 푸시: 엣지 목록에 같은 주소(${d})가 또 있어 한 번만 보냅니다`);
     let bundle = archivePath;
     if (!bundle && s.watchDir) bundle = findNewerArchive(s.watchDir, '0.0.0')?.path;
-    if (!bundle) return [];
+    if (!bundle) {
+      for (const f of refused) console.warn(`[upgrade] 엣지 업그레이드 푸시 실패 ${f.edge}: ${f.reason}`);
+      return refused;
+    }
     // v2.741(감사 TIMING-07): 동시 개수 상한(UPGRADE_PUSH_CONCURRENCY, 기본 4) — 예전 Promise.all 은 모든 엣지에 번들(수십 MB)을 한꺼번에
     //   올려 업링크를 나눠 쓰다 개별 업로드가 시한(EDGE_PUSH_TIMEOUT_MS)을 넘길 수 있었고, 엣지마다 번들을 따로 읽어 메모리에 동시에 올렸다.
     //   결과 배열 모양·순서는 예전 그대로이고, 던진 항목(번들 파일 읽기 실패 등)은 그 엣지만 실패로 남긴다(예전에는 전체가 거부됐다).
-    const settled = await poolSettled(s.edges, pushConcurrencyOf(), (e) => pushBundleToEdge(e, bundle));
-    const results = settled.map((r, i) => (r.status === 'fulfilled' ? r.value
-      : { edge: s.edges[i]?.url, ok: false, status: null, reason: String(r.reason?.message || r.reason || '푸시 실패').slice(0, 300) }));
+    const settled = await poolSettled(edges, pushConcurrencyOf(), (e) => pushBundleToEdge({ url: e.url, token: e.token }, bundle));
+    const results = [...settled.map((r, i) => (r.status === 'fulfilled' ? r.value
+      : { edge: edges[i]?.url, ok: false, status: null, reason: String(r.reason?.message || r.reason || '푸시 실패').slice(0, 300) })), ...refused];
     const sum = summarizeEdgePush(results);
     if (results.length) console.log(`[upgrade] 엣지 업그레이드 푸시: ${sum.ok}/${sum.total} 성공`);
     for (const f of sum.failed) console.warn(`[upgrade] 엣지 업그레이드 푸시 실패 ${f.edge}: ${f.reason}`);

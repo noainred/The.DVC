@@ -92,7 +92,9 @@ async function pushStorageOnce() {
     const nodeLoadSamples = pendingNodeLoadSamples();
     // v2.965: 미전송 점검 결과(장비당 ≤ 2) — 같은 본문 · 같은 소유권 필터. v2.962 이하 중앙은 키를 모르고 버린다(응답에 inspectRuns 확인이 없다 — 상태에 남긴다).
     const inspectRuns = pendingInspectRuns();
-    const json = JSON.stringify({ agent: config.agent.name, devices, ...(nodeLoadSamples.length ? { nodeLoadSamples } : {}), ...(inspectRuns.length ? { inspectRuns } : {}) });
+    // v3.90.0: 이 엣지가 실제로 쓰는 수집 주기 — 중앙이 낡음(끊김 · 수집 멈춤)을 이 값으로 잰다(엣지 portal.env 현장 값을 중앙은 모른다).
+    const pollMs = runtimeIntervals().pollMs;
+    const json = JSON.stringify({ agent: config.agent.name, devices, pollMs, ...(nodeLoadSamples.length ? { nodeLoadSamples } : {}), ...(inspectRuns.length ? { inspectRuns } : {}) });
     const hdrs = { 'Content-Type': 'application/json', ...agentNameHeader(config.agent.name), ...(config.agent.centralToken ? { 'X-Central-Token': config.agent.centralToken } : {}) };
     let body = json;
     if (PUSH_GZIP) { try { body = await gzipAsync(json); hdrs['Content-Encoding'] = 'gzip'; } catch { body = json; } }

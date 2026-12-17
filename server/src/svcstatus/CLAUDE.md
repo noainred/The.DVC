@@ -33,3 +33,4 @@
 - **게이트**: `/api/tools/svc-status*` 전부 관리자 ∧ 전체 범위(전 법인 주소:포트 · 담당 엣지) · 비관리자 판본은 주소 가림(`addressHidden`) ·
   데모 계정은 데모 항목만(가림은 memo **밖에서**) · 설정 API 는 `READ_DENY` · 지금 측정 · 제외는 데모 계정 403(실제 주소에 연결한다).
 - **TCP 연결만 본다** — 로그인 · 서비스 응답 · 장비 건강은 보지 않는다(화면 첫 문단 · 메일 꼬리가 밝힌다). DNS 는 시한 있는 lookup + 차단 대역 거름 + 해석한 주소로 핀(`linkcheck/checks.js stepDns → stepTcp`).
+- **소비처 — 스토리지 현황(v3.90.0)**: `service.js storageLinkStates()` 가 스토리지 대상 행을 장비 id 로 꿰어 `/tools/storage` 의 `link` 로 싣는다(칸 없이 · 10초 메모 · 주소 없음) — 판정(state · reason)을 바꾸면 웹 `views/tools/storageLinkText.js` 의 `EDGE_QUIET_REASONS` · 시험 `storageLink3900` 을 함께 본다. 이 모듈의 설정이 스토리지 생존 확인 · 끊김 메일의 진실이다(설정 › 스토리지 수집 주기는 읽어 보이기만).

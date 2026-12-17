@@ -22,6 +22,8 @@ export const DOMAIN_LABEL = { COMPUTE: '컴퓨트', STORAGE: '스토리지', NET
 import { numOrNull as num } from '../numOrNull.js'; // v2.618(ARCH-6): 사본 대신 웹 코어
 // v2.744(감사 후속 FA-①): /tools/capacity 행의 key·이름 — 같은 이름 다른 데이터센터 클러스터를 한 판정으로 가른다(사본 금지).
 import { clusterRowKey, clusterNameLabel } from '../views/clustercfg/clusterCfgText.js';
+import { linkViewOf } from '../views/tools/storageLinkText.js';          // v3.90.0 연결 판정(스토리지 현황과 같은 함수)
+import { faultJudgeOpts } from '../views/tools/storageFaultText.js';
 
 /** 사용률(%) → 0 정상 / 1 주의 / 2 위험. 값이 없으면 null(판정 불가). */
 export function levelOf(pct) {
@@ -307,8 +309,13 @@ export function hostFacilityRows(hosts, sites) {
 }
 
 /** /tools/storage.devices → 어레이 표 행(용량은 snap.capacity, 없으면 null). */
-export function storageRows(devices, types) {
+/**
+ * v3.90.0: 세 번째 인자 `resp`(= 스토리지 현황 조회 응답 전체)가 있으면 연결 판정(storageLinkText.linkViewOf — 스토리지 현황과 같은 함수)을 싣는다:
+ *   `link` = 'cut'(끊김) · 'stalled'(수집 멈춤) · 'up' · 'none'. 끊김 · 수집 멈춤인 장비의 용량 · 노드는 '그때 값' 이라 그대로 두되 화면이 표지를 붙인다.
+ */
+export function storageRows(devices, types, resp = null) {
   const label = new Map((types || []).map((t) => [t.type, t.label]));
+  const fjo = resp ? faultJudgeOpts(resp, Date.now()) : null;
   return (devices || []).map((d) => {
     // v2.591 P2: 수집 실패 스냅샷의 용량·노드는 emptySnapshot 초기값(0)이다 — 그대로 실으면 '0.0 TB · 노드 0' 이라는
     //   거짓이 된다(v2.516 '실패 스냅샷의 수치는 null' 규약). 전체 용량이 양수가 아니면 용량을 읽은 것이 아니다
@@ -322,6 +329,7 @@ export function storageRows(devices, types) {
       nodes: d.snap && !failed ? (d.snap.nodes?.count ?? null) : null, collectedAt: d.snap?.collectedAt || null,
       ok: d.snap ? d.snap.ok !== false && !d.snap.error : null, error: d.snap?.error || '',
       enabled: d.enabled !== false, version: d.snap?.version || '',
+      link: fjo ? linkViewOf(d, fjo).kind : 'none',
     };
   }).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || a.name.localeCompare(b.name));
 }

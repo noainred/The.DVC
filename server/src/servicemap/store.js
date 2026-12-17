@@ -27,6 +27,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { nowMs, READ_RETRY_MS, inRetryWindow } from '../util/jsonFileRead.js';
 
 const MAP_FILE = () => path.join(config.configDir, 'service-map.json');
 const PIN_FILE = () => path.join(config.configDir, 'service-map-pins.json');
@@ -160,13 +161,13 @@ export function normalizePins(raw) {
 export function tierOf(v) { const n = Number(v); return n === 1 || n === 2 || n === 3 ? n : 2; }
 
 // ───────── 메모리 상태 ─────────
-const S = { map: null, pins: null, mapErr: null, pinErr: null, timer: null, dirtyMap: false, dirtyPins: false, mapMtime: null, pinMtime: null, saveErr: null, retryMs: 0 };
+const S = { map: null, pins: null, mapErr: null, pinErr: null, timer: null, dirtyMap: false, dirtyPins: false, mapMtime: null, pinMtime: null, saveErr: null, retryMs: 0, mapRead: false, pinRead: false, mapReadAt: 0, pinReadAt: 0, recov: 0 };
 
 function readJson(file) {
   let txt;
   try { txt = fs.readFileSync(file, 'utf8'); } catch (e) {
     if (e?.code === 'ENOENT') return { missing: true };
-    return { error: `읽기 실패(${String(e?.code || e?.message || e).slice(0, 60)})` };
+    return { error: `읽기 실패(${String(e?.code || e?.message || e).slice(0, 60)})`, readError: true };
   }
   try { return { value: JSON.parse(txt) }; } catch (e) { return { error: `형식 오류(${safeLoadText(e, 120)})` }; }
 }
@@ -181,19 +182,31 @@ function deepFreeze(o) {
   return o;
 }
 
+/*
+ * 화면 반증 11c S11c-2(재현 — EACCES 흉내): 예전에는 첫 적재의 **읽기 오류**(권한 · EIO · EMFILE — 파일은 온전)도 손상과 같은 상태로 굳어, 다시 읽는 조건이
+ *   mtime 변경 하나뿐이었다 — 권한을 고쳐도 재시작 · touch 전까지 503 이었고, 그동안 화면이 권한 초기화가 **읽히는 원본**을 .corrupt 로 치웠다.
+ *   이제 읽기 오류는 표지(mapRead · pinRead)를 두고 READ_RETRY_MS(30초)마다 다시 읽는다(공용 읽기 결정 62 · 103회차 F19 와 같은 간격). 초기화는 읽기 오류에 거절한다.
+ *   오류에서 회복하면(읽기 오류 · 손상 모두) 회복 세대(recov)를 올려 storeRev 가 바뀐다 — 파일 rev 가 오류 동안의 빈 값(0)과 같아도 캐시 열쇠가 옛 판을 쥐지 않게.
+ */
+// 11d S11d-1: 간격 판정은 공용 inRetryWindow 하나(한쪽 비교 `now - at >= …` 는 시계가 뒤로 가면 그 차만큼 다시 읽지 않는다 — 125회차 F2 와 같은 함정).
+const retryDue = (isRead, at) => isRead && !inRetryWindow(nowMs(), at + READ_RETRY_MS, READ_RETRY_MS);
 function ensureLoaded() {
-  // 손상 상태에서는 파일이 바뀌었으면(사람이 고쳤거나 복원) 다시 읽어 본다 — 그 밖에는 메모리가 진실이다.
-  if (S.map && !(S.mapErr && mtimeOf(MAP_FILE()) !== S.mapMtime)) { /* keep */ } else {
+  // 손상 상태에서는 파일이 바뀌었으면(사람이 고쳤거나 복원) 다시 읽어 본다 · 읽기 오류면 30초마다 — 그 밖에는 메모리가 진실이다.
+  if (S.map && !(S.mapErr && (mtimeOf(MAP_FILE()) !== S.mapMtime || retryDue(S.mapRead, S.mapReadAt)))) { /* keep */ } else {
     const r = readJson(MAP_FILE());
     S.mapMtime = mtimeOf(MAP_FILE());
-    if (r.error) { S.mapErr = r.error; S.map = deepFreeze(emptyMap()); console.error(`[servicemap] service-map.json 을 읽지 못했습니다 — ${r.error}. 빈 트리로 시작하지 않고 쓰기를 막습니다(복원하거나 관리자 '초기화').`); }
-    else { S.mapErr = null; S.map = deepFreeze(normalizeMap(r.missing ? null : r.value)); }
+    if (r.error) {
+      if (S.mapErr !== r.error) console.error(`[servicemap] service-map.json 을 읽지 못했습니다 — ${r.error}. 빈 트리로 시작하지 않고 쓰기를 막습니다(${r.readError ? '읽기 오류 — 원본은 그대로 두고 30초마다 다시 읽습니다' : '복원하거나 관리자가 초기화'}).`);
+      S.mapErr = r.error; S.mapRead = !!r.readError; S.mapReadAt = nowMs(); S.map = deepFreeze(emptyMap());
+    } else { if (S.mapErr) S.recov += 1; S.mapErr = null; S.mapRead = false; S.map = deepFreeze(normalizeMap(r.missing ? null : r.value)); }
   }
-  if (S.pins && !(S.pinErr && mtimeOf(PIN_FILE()) !== S.pinMtime)) { /* keep */ } else {
+  if (S.pins && !(S.pinErr && (mtimeOf(PIN_FILE()) !== S.pinMtime || retryDue(S.pinRead, S.pinReadAt)))) { /* keep */ } else {
     const r = readJson(PIN_FILE());
     S.pinMtime = mtimeOf(PIN_FILE());
-    if (r.error) { S.pinErr = r.error; S.pins = deepFreeze(emptyPins()); console.error(`[servicemap] service-map-pins.json 을 읽지 못했습니다 — ${r.error}. 고정 쓰기를 막습니다.`); }
-    else { S.pinErr = null; S.pins = deepFreeze(normalizePins(r.missing ? null : r.value)); }
+    if (r.error) {
+      if (S.pinErr !== r.error) console.error(`[servicemap] service-map-pins.json 을 읽지 못했습니다 — ${r.error}. 고정 쓰기를 막습니다${r.readError ? '(읽기 오류 — 원본은 그대로 두고 30초마다 다시 읽습니다)' : ''}.`);
+      S.pinErr = r.error; S.pinRead = !!r.readError; S.pinReadAt = nowMs(); S.pins = deepFreeze(emptyPins());
+    } else { if (S.pinErr) S.recov += 1; S.pinErr = null; S.pinRead = false; S.pins = deepFreeze(normalizePins(r.missing ? null : r.value)); }
   }
 }
 
@@ -201,7 +214,12 @@ function ensureLoaded() {
 export function storeLoadError() {
   ensureLoaded();
   if (!S.mapErr && !S.pinErr) return null;
-  return { map: S.mapErr, pins: S.pinErr };
+  // 화면 반증 11d S11d-4: 파일마다 종류를 싣는다 — 하나는 읽기 오류 · 하나는 손상(mixed)이면 '손상이 아니다' 라고 말하지 않게(문구는 util/storeUnreadReason.js · 웹 storeUnreadNote).
+  //   readError = 읽기 오류가 하나라도(초기화 거절 · canReset false 의 기준 — 그대로) · corruptFiles 는 섞였을 때만.
+  const readFiles = []; const corruptFiles = [];
+  if (S.mapErr) (S.mapRead ? readFiles : corruptFiles).push('service-map.json');
+  if (S.pinErr) (S.pinRead ? readFiles : corruptFiles).push('service-map-pins.json');
+  return { map: S.mapErr, pins: S.pinErr, ...(readFiles.length ? { readError: true, readFiles } : {}), ...(readFiles.length && corruptFiles.length ? { mixed: true, corruptFiles } : {}) };
 }
 
 /**
@@ -242,7 +260,8 @@ function schedule() {
 /** 읽기 사본(깊은 복사 — 호출부가 고쳐도 상태가 바뀌지 않는다). */
 export function getMap() { ensureLoaded(); return JSON.parse(JSON.stringify(S.map)); }
 export function getPins() { ensureLoaded(); return JSON.parse(JSON.stringify(S.pins)); }
-export function storeRev() { ensureLoaded(); return `${S.map.rev}.${S.pins.rev}`; }
+// 화면 반증 11c S11c-2: 오류에서 회복할 때마다 꼬리(r<n>)가 바뀐다 — 회복이 없으면 예전 모양 그대로.
+export function storeRev() { ensureLoaded(); return `${S.map.rev}.${S.pins.rev}${S.recov ? `r${S.recov}` : ''}`; }
 /** 읽기 전용 참조(동결 — 복사 없음). 판정·집계처럼 읽기만 하는 경로 전용. 고치려면 getMap/getPins 사본이나 mutate* 를 쓴다. */
 export function peekMap() { ensureLoaded(); return S.map; }
 export function peekPins() { ensureLoaded(); return S.pins.pins; }
@@ -301,6 +320,8 @@ export function resetCorrupt() {
   const moved = []; const notMoved = [];
   // 반증 N3: 손상본을 옮기지 못했는데(파일은 있는데 rename 실패) 오류 상태를 지우면 다음 저장(8차 보강 A7 재저장 타이머 포함)이 원본을 빈 저장소로 덮었다 —
   //   옮기지 못한 파일은 손상 상태 그대로 두고(쓰기 차단 유지) 알린다. 파일이 아예 없으면 보존할 것이 없으니 비운다.
+  // 화면 반증 11c S11c-2: 읽기 오류(파일은 온전 — 권한 · 디스크)는 치우지 않는다 — 고치면 30초 안에 다시 읽는다. 라우트도 409 로 먼저 거절한다.
+  if (S.mapRead || S.pinRead) return { ok: false, moved, readError: true };
   const reset = (file, err, apply) => {
     if (!err) return;
     const b = preserveCorrupt(file(), err);
@@ -324,4 +345,4 @@ export function corpOf(draft, vc) {
 export const unsafeCorpId = (vc) => typeof vc === 'string' && vc in Object.prototype;
 export const sameName = (a, b) => lc(a).trim() === lc(b).trim();
 
-export function _resetForTest() { if (S.timer) clearTimeout(S.timer); Object.assign(S, { map: null, pins: null, mapErr: null, pinErr: null, timer: null, dirtyMap: false, dirtyPins: false, mapMtime: null, pinMtime: null, saveErr: null, retryMs: 0 }); }
+export function _resetForTest() { if (S.timer) clearTimeout(S.timer); Object.assign(S, { mapRead: false, pinRead: false, mapReadAt: 0, pinReadAt: 0, recov: 0 }); Object.assign(S, { map: null, pins: null, mapErr: null, pinErr: null, timer: null, dirtyMap: false, dirtyPins: false, mapMtime: null, pinMtime: null, saveErr: null, retryMs: 0 }); }

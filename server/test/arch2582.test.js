@@ -118,13 +118,14 @@ test('ARCH-1 스윕 — configDir JSON 을 읽고 원자 쓰기로 저장하는 
     'util/activityLog.js', 'tool-usage.js',                  // 링버퍼·사용 횟수 — v2.516 이 'preserveCorrupt 대상이 아니다' 로 못 박은 캐시
     // 'ipam/scanLog.js' — v2.639 S2 에 preserveCorrupt 를 받았다(과거 스캔 사건은 재생성되지 않는다). 예외 목록에서 뺐다 — 스윕 대상.
     'loganalysis/live.js',                                   // v2.583 로그 분석 누적 통계 — 재생성 가능한 집계(손상 시 새로 시작하고 상태에 밝힌다)
+    'localCollector/assign.js',                              // 2026-12-16 R3-B — 수집 프로세스 vcenters.json 이 손상이면 **쓰지 않고 실패**한다(빈 값으로 시작하지 않으니 덮어쓸 일이 없다 · localCollector2915 가 고정)
   ]);
   const missing = [];
   for (const f of walk(SRC)) {
     const rel = path.relative(SRC, f);
     const s = code(rel);
     if (!/JSON\.parse\(fs\.readFileSync/.test(s)) continue;
-    if (!/atomicWriteFileSync\(/.test(s)) continue; // 저장하지 않는 읽기 전용은 왕복 손상이 없다
+    if (!/atomicWriteFileSync\(|writeFileQueued\(|writeFileNowSync\(/.test(s)) continue; // 저장하지 않는 읽기 전용은 왕복 손상이 없다(v3.80 3차: 대기열 원자 쓰기(util/queuedWrite.js)도 저장이다)
     if (CACHE_OK.has(rel)) continue;
     if (!/preserveCorrupt\(|backupCorrupt\(/.test(s)) missing.push(rel); // backupCorrupt: guestScanScheduler·loginMonitor 의 동등한 자체 보존
   }
@@ -155,7 +156,7 @@ test('ARCH-3 — 디바운스 상태 파일 6곳은 fs.writeFileSync 직접 쓰�
   for (const rel of ['security/loginStore.js', 'idrac/invCache.js', 'central/fleet.js', 'net/captureHistory.js', 'inventory/osStore.js', 'security/netIssueStore.js']) {
     const s = code(rel);
     assert.ok(!/fs\.writeFileSync\(/.test(s), `${rel}: atomicWriteFileSync 를 쓸 것`);
-    assert.ok(/atomicWriteFileSync\(/.test(s), `${rel}: atomicWriteFileSync 호출이 있어야 한다`);
+    assert.ok(/atomicWriteFileSync\(|writeFileQueued\(|writeFileNowSync\(/.test(s), `${rel}: atomicWriteFileSync(또는 그것을 쓰는 대기열 원자 쓰기 — v3.80 3차) 호출이 있어야 한다`);
   }
 });
 
@@ -194,7 +195,9 @@ test('ARCH-4 스윕 — setTimeout 디바운스로 파일을 쓰는 모듈은 re
   for (const f of walk(SRC)) {
     const rel = path.relative(SRC, f);
     // ossec/service/main.js — v3.78 보안 서비스 **별도 프로세스** 진입점(rma/agent 와 같은 성격 — 포탈의 종료 레지스트리 밖에서 자기 소켓 · DB 를 닫는다)
-    if (rel === 'index.js' || rel === 'util/exitFlush.js' || rel.startsWith('rma/') || rel.startsWith('ipam/scanWorker') || rel.startsWith('svcmon/worker') || rel === 'ossec/service/main.js') continue;
+    if (rel === 'index.js' || rel === 'util/exitFlush.js' || rel.startsWith('rma/') || rel.startsWith('ipam/scanWorker') || rel.startsWith('svcmon/worker') || rel === 'ossec/service/main.js'
+      // collectWorker/child.js — 수집 작업자 **별도 프로세스** 진입점(포탈이 fork 로 띄운다 — 통로가 끊기거나 SIGTERM 이면 스스로 끝난다. 파일을 쓰지 않아 flush 할 것이 없다)
+      || rel === 'collectWorker/child.js') continue;
     const s = code(rel);
     assert.ok(!/process\.(once|on)\('(exit|SIGTERM|SIGINT|beforeExit)'/.test(s), `${rel}: 자체 종료 훅 대신 registerExitFlush 를 쓸 것`);
   }

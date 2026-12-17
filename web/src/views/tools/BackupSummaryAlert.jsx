@@ -8,6 +8,7 @@ import React, { useState } from 'react';
 import { unreadFixText } from '../loadErrorText.js';
 import { putJson, postJson } from '../../api.js';
 import { alertQueryOf, alertCondText, sameAlertQuery, alertStatusText } from './backupSummaryPlan.js';
+import { staleCountPhrase } from './backupViewText.js';
 
 const TONE = { ok: '#86efac', bad: '#fca5a5', warn: '#fcd34d' };
 
@@ -34,7 +35,7 @@ export default function BackupSummaryAlert({ alert, finder, vcName, onChanged, r
     setBusy(true); setMsg(null);
     try {
       const r = await postJson('/tools/backup-summary/alert/send', {});
-      setMsg(r?.ok ? { tone: 'ok', text: `보냈습니다 — ${r.n}대(저장된 조건 기준).` } : { tone: 'bad', text: `보내지 못했습니다 — ${r?.reason || '사유 모름'}${Number.isFinite(r?.n) ? ` · 계산은 ${r.n}대` : ''}` });
+      setMsg(r?.ok ? { tone: 'ok', text: `보냈습니다(저장된 조건 기준) — VM ${staleCountPhrase(r)}.` } : { tone: 'bad', text: `보내지 못했습니다 — ${r?.reason || '사유 모름'}${Number.isFinite(r?.n) ? ` · 계산은 VM ${staleCountPhrase(r)}` : ''}` });   // 화면 반증 10회차 S10-2: 모름이 있으면 하한(초록 '0대' 처럼 읽히지 않게)
     } catch (e) { setMsg({ tone: 'bad', text: String(e?.message || e).slice(0, 200) }); }
     finally { setBusy(false); onChanged?.(); }
   };

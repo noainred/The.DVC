@@ -3,6 +3,7 @@ import { pageArgs } from '../../util/pageArgs.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { scopedVcenterIds } from '../../auth/scope.js';
 import { requirePerm } from '../../auth/auth.js'; // v2.479(감사 S-4): /tools 조회 tools 권한
+import { demoMailTextView } from '../../auth/demoGuest.js';   // 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
 import { store } from '../../store.js';
 import { config } from '../../config.js';
 import { getLogsDb } from '../../logs/db.js';
@@ -234,7 +235,8 @@ api.get('/tools/report/alerts', requirePerm('tools'), (req, res) => {
   res.json({
     channels: { slack: chan(ch.slack), webhook: chan(ch.webhook), teams: chan(ch.teams) },
     cooldownMin: st.config?.cooldownMin, suppressWindowMin: st.config?.suppressWindowMin,
-    engineOn: st.engineOn, firing: slice(st.firing), recent: slice(st.recent),
+    // 4회차 후속(재현): 최근 알림의 채널 결과(channels — 'email:err SMTP 접속 실패(host:port)…' · 웹훅 오류 원문)는 데모 판본에서 고정 문구로. 알림 내용(detail)은 그대로
+    engineOn: st.engineOn, firing: slice(st.firing), recent: demoMailTextView(req.user, slice(st.recent), ['channels']),
     daily: (() => { const d = dailyReportStatus(); return { enabled: d.enabled, hour: d.hour, minute: d.minute, lastRunTs: d.lastRunTs }; })(),
   });
 });

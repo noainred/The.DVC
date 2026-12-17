@@ -15,6 +15,7 @@
 import { isMockMode, demoHash, demoRand, demoIp } from './flags.js';
 import { demoCorps } from './pdu.js';
 import { dayIndex } from '../../util/dayKey.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 const HOUR = 3_600_000;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -259,10 +260,16 @@ export function demoCvpEvents(srv, specs, now = Date.now()) {
  * 폴러가 mock 일 때 collectCvp 대신 부른다 — 같은 모양의 결과(`demo:true`).
  * @param {object} srv  @param {{now?:number, optics?:object}} o
  */
+/** v3.88(통신 경로 점검 덮음): 데모 수집 직전 시각(CVP 마다) — 합성 표본에도 덮은 시간(spanMs)을 단다(실수집은 portDelta 가 준다 · 데모는 applyDeltas 를 건너뛴다). */
+const _demoLastAt = new Map();
 export async function demoCvpCollect(srv, { now = Date.now(), optics = {} } = {}) {
   const P = await import('../../cvp/parse.js');
   const specs = demoSwitchSpecs(srv);
   const devices = specs.map((sw) => demoCvpDevice(sw, now, { optics, P }));
+  // 덮은 시간 = 직전 데모 수집 → 이번(첫 수집은 모름 — 실수집의 첫 표본과 같다) · 점검 A4 관찰: 데모 최근 행이 늘 '추정' 경로를 탔다
+  const prevAt = _demoLastAt.get(srv.id); _demoLastAt.set(srv.id, now);
+  const span = prevAt != null && now > prevAt ? now - prevAt : null;
+  for (const d of devices) for (const p of Array.isArray(d.ports) ? d.ports : []) if (p && p.oper === 'up') p.spanMs = span;
   await demoL2(srv, devices, now);   // v2.924(SAN·CVP 설계 B-②) — LLDP 이웃 · MAC 테이블(데모 호스트 이름 · VM MAC)
   await demoL3(srv, devices, now);   // v3.62 ⑭ — 인터페이스 IP · 경로 표 · ARP(경로 추적 데모)
   const idx = Number(String(srv?.id || '').replace(/\D+/g, '')) || 1;
@@ -324,7 +331,13 @@ async function demoL2(srv, devices, now) {
   for (const d of leaves) for (const p of d.ports || []) if (p.oper === 'up' && !/\/1$/.test(p.name)) slots.push({ d, p });
   if (slots.length < 2) return;
   const devId = (d) => String(d.serial || d.key || '');
+  // v3.80(2026-12-04 프로파일 — CVP 데모 합성 한 번 323ms 멈춤): 호스트마다 VM 전량(약 6,000대)을 두 번씩 훑었다(호스트 64 × VM × 2 · CVP 법인마다).
+  //   (vCenter, 호스트) → 그 호스트 VM(원래 순서) 지도를 한 번 만든다 — 결과(순서 · 개수)는 같다.
+  const vmsOfHost = new Map();
+  const want = new Set(hosts.map((h) => `${h.vcenterId}\u0001${h.name}`));
+  for (const v of vms) { const k = `${v.vcenterId}\u0001${v.host}`; if (!want.has(k)) continue; if (!vmsOfHost.has(k)) vmsOfHost.set(k, []); vmsOfHost.get(k).push(v); }
   hosts.forEach((h, i) => {
+    const hostVms = vmsOfHost.get(`${h.vcenterId}\u0001${h.name}`) || [];
     const a = slots[(2 * i) % slots.length]; const b = slots[(2 * i + 1) % slots.length];
     // v2.935(C-③) 데모 EndpointLocation — 호스트 NIC MAC 은 LLDP 와 같은 포트 · VM MAC 은 vmnic0 포트(일곱 번째마다 다음 호스트 포트 = vMotion 직후 옛 위치처럼).
     const nics = Array.isArray(h.nics) ? h.nics : [];
@@ -337,8 +350,7 @@ async function demoL2(srv, devices, now) {
       _demoEp.set(mac, { device: devId(slot.d), port: slot.p.name, vlan: null });
     });
     let vi = 0;
-    for (const v of vms) {
-      if (v.vcenterId !== h.vcenterId || v.host !== h.name) continue;
+    for (const v of hostVms) {
       for (const nic of v.dev?.nics || []) {
         const mac = String(nic?.mac || '').toLowerCase().replace(/[^0-9a-f]/g, '');
         if (mac.length !== 12) continue;
@@ -352,8 +364,7 @@ async function demoL2(srv, devices, now) {
     //   그다음은 옛 설명을 남긴다(불일치 — 설명이 낡은 포트). 이름 · 수치는 가상값이다.
     if (i % 6 === 4) { a.p.desc = ''; b.p.desc = ''; } else if (i % 6 !== 5) { a.p.desc = `${h.name} vmnic0`; b.p.desc = `${h.name} vmnic1`; }
     let n = 0;
-    for (const v of vms) {
-      if (v.vcenterId !== h.vcenterId || v.host !== h.name) continue;
+    for (const v of hostVms) {
       for (const nic of v.dev?.nics || []) {
         const mac = String(nic?.mac || '').toLowerCase().replace(/[^0-9a-f]/g, '');
         if (mac.length === 12 && n < 16) { a.d.fdb.push({ mac, vlan: 100, port: a.p.name }); n++; }
@@ -474,14 +485,16 @@ async function backfillCvp(servers, now = Date.now()) {
     const specs = demoSwitchSpecs(srv).filter((s) => s.streaming);
     const rows = []; const sysRows = [];
     for (const sw of specs) {
-      await new Promise((r) => setImmediate(r));   // 장비마다 양보 — 백필 배열을 만드는 동안 이벤트 루프를 오래 잡지 않게
+      await yieldTurn();   // 장비마다 양보 — 백필 배열을 만드는 동안 이벤트 루프를 오래 잡지 않게
       const all = portNames(sw.layout).map((p, k) => ({ p, k }));
       const pick = [...all.filter((x) => x.p.speedBps >= 100e9).slice(0, 6), ...all.filter((x) => x.p.speedBps < 100e9).slice(0, 8)];
-      for (const t of times) {
+      for (let ti = 0; ti < times.length; ti++) {
+        const t = times[ti];
+        const span = ti > 0 ? t - times[ti - 1] : null;   // v3.88: 덮은 시간(직전 백필 시각 → 이 시각) — 첫 칸은 모름
         for (const { p, k } of pick) {
           const v = portOf(sw, p, k, t, 'now');
           if (v.oper !== 'up') continue;
-          rows.push([srv.id, sw.key, v.name, t, v.inBps, v.outBps, v.inUtil, v.outUtil, v.inErr, v.outErr, v.inDrop, v.outDrop]);
+          rows.push([srv.id, sw.key, v.name, t, v.inBps, v.outBps, v.inUtil, v.outUtil, v.inErr, v.outErr, v.inDrop, v.outDrop, span]);
         }
       }
       for (let t = now - 7 * 24 * HOUR; t < now - 20 * 60_000; t += 30 * 60_000) {
@@ -521,7 +534,7 @@ async function demoNetHistory(servers, db, P, optics, now) {
   const devPort = []; const xcvr = []; const flap = []; const lastLink = []; const firstDay = []; const util = []; const portFirst = [];
   for (const srv of servers) {
     for (const sw of demoSwitchSpecs(srv)) {
-      await new Promise((r) => setImmediate(r));
+      await yieldTurn();
       const d = demoCvpDevice(sw, now, { optics, P });
       const ports = d.ports || [];
       const total = ports.length;

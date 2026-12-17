@@ -9,6 +9,7 @@
  *    할당량은 사용량보다 천천히 바뀐다(계단). 실제로 접속하지 않는다.
  */
 import { isMockMode, demoHash } from './flags.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -58,7 +59,7 @@ async function backfillPending(pending, ts, days) {
     for (let t = Math.floor((ts - days * DAY) / HOUR) * HOUR; t <= stop; t += HOUR) {
       const past = rows.map((r) => ({ metric: r.metric, k: r.k, v: Math.round(r.v * demoVmperfFactor(r.metric, r.k, t, ts) * 10) / 10 }));
       try { filled += await insertVmperf(vcId, past, t); } catch (e) { console.warn(`[mock] vmperf 데모 백필 실패(${vcId || '전체'}) — 다음 샘플에 다시 시도: ${e.message}`); failed = true; break; }
-      if ((t / HOUR) % 240 === 0) await new Promise((r) => setImmediate(r));   // 긴 루프 — 이벤트 루프에 양보
+      if ((t / HOUR) % 240 === 0) await yieldTurn();   // 긴 루프 — 이벤트 루프에 양보
     }
     if (!failed) _doneVc.add(vcId);
   }

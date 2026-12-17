@@ -48,6 +48,18 @@ export function isVmCloneDemoJob(job) {
   return Array.isArray(job.clones) && job.clones.some((c) => String(c?.ref || '').startsWith('mock-demo-'));
 }
 
+/** 데모(mock) 모드 모의 실행의 결과 줄 — vmclone/runner.js 의 시뮬레이션 분기가 적는 글의 머리(표지 전 기록 판정용 · 바꾸면 이 판정도). */
+export const VMCLONE_SIM_DETAIL = 'mock 복제 완료';
+/**
+ * 이 실행 기록(lastRun · history 한 줄)이 모의 실행인가 — **모드와 무관**(반증 6회차 R6-1: 데모 모드에서는 데모 표지가 없는 실제 잡도 vCenter 에 붙지 않고
+ * 성공을 시뮬레이션한다 — 그 기록을 만든 곳은 모의 실행기라 출처는 데모다). 표지 demo:true(runner 가 적는다), 또는 표지가 생기기 전 기록은 결과 줄 머리로 알아본다.
+ */
+export function isVmCloneSimRun(run) {
+  if (!run || typeof run !== 'object') return false;
+  if (run.demo === true) return true;
+  return String(run.detail || '').startsWith(VMCLONE_SIM_DETAIL);
+}
+
 /** 잡이 비어 있으면 데모 잡과 과거 사본·실행 기록을 1회 만든다. */
 export async function ensureVmCloneDemo({ now = Date.now() } = {}) {
   if (_tried || !isMockMode()) return { skipped: true };

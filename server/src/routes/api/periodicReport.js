@@ -14,6 +14,7 @@ import { requireRole, requirePerm } from '../../auth/auth.js';
 import { scopedVcenterIds } from '../../auth/scope.js';
 import { fullScopeOnlyWith, fullReadWriteScopeOnlyWith } from '../admin/shared.js';
 import { isAdminReq } from '../../auth/addressMask.js';
+import { demoMailTextView } from '../../auth/demoGuest.js';   // 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
 import { logAudit } from '../../audit.js';
 import { store } from '../../store.js';
 import { acquireExport } from '../../util/exportBusy.js';
@@ -22,7 +23,7 @@ import { AXES } from '../../periodic/catalog.js';
 import { renderReportHtml, corpNamer, corpMatrix, stamp, attachmentName } from '../../periodic/render.js';
 import * as svc from '../../periodic/service.js';
 import * as pdb from '../../periodic/db.js';
-import { backupSummary, backupCorpRow, publicBackup, backupFromMatrix, PRODUCT_LABEL } from '../../periodic/backupLedger.js';
+import { backupSummary, backupCorpRow, publicBackup, backupFromMatrix, lowerBound, PRODUCT_LABEL } from '../../periodic/backupLedger.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 const toolsPerm = requirePerm('tools');
@@ -114,7 +115,7 @@ export function registerPeriodicReport(api) {
     if (allowedOf(req) && !doc.items.length) return res.status(404).json({ ok: false, reason: '회차를 찾지 못했습니다' });
     const admin = isAdminReq(req);
     const deliveries = allowedOf(req) ? [] : ((await pdb.deliveriesOfRun(id)) || []).map((d) => (admin ? d : { ...d, reason: scrubMail(d.reason), target: d.channel === 'mail' && d.target !== 'overall' ? '(법인판)' : d.target }));
-    res.json({ ok: true, run: doc, deliveries });
+    res.json({ ok: true, run: doc, deliveries: demoMailTextView(req.user, deliveries) });   // 4회차 후속(재현): 전달 실패 사유 = 메일 서버 응답 원문 — 데모 판본은 고정 문구로
   });
 
   /** 자급형 HTML 보고서(내려받기 — 브라우저에서 인쇄 › PDF). 범위 계정은 자기 법인판. */
@@ -164,9 +165,11 @@ export function registerPeriodicReport(api) {
       if (bk && !bk.off && !bk.error) {
         const nOr = (v) => (v == null ? '' : v);
         const kq = (c, v) => (Number(c?.kd) > 0 ? v : '');   // 확정된 날이 없는 법인의 수는 빈칸(0 을 지어내지 않는다)
+        // 대상 · 실행 없음 — 대상 목록을 모르는 날이 있으면 '≥ n'(HTML · 화면과 같은 판정 lowerBound — 반증 4회차 N3: 예전엔 하한을 빈칸(모름)으로 냈다) · 모두 모르면 빈칸
+        const kb = (c, v) => { const x = lowerBound(c, v); return x ? (x.atLeast ? `≥ ${x.v}` : x.v) : ''; };
         add('백업 법인별', [['법인', 20], ['대상', 10], ['끝난 백업', 12], ['성공', 10], ['경고', 10], ['실패', 10], ['성공률(%)', 10], ['실행 없음', 10], ['확인 불가(백업 · 날)', 14], ['실패한 날', 10], ['되풀이 VM', 10], ['지금 실패', 10], ['앞 기간 실패', 12]],
-          (bk.corpRows || []).map((c) => [name(c.vc), c.tu > 0 ? '' : kq(c, c.t), kq(c, c.e), kq(c, c.ok), kq(c, c.w), kq(c, c.f), nOr(c.rate), c.tu > 0 ? '' : kq(c, c.n), c.unknownDays, c.failDays, c.repeatVms, nOr(c.failNow),
-            c.prev?.cmp ? c.prev.f : '']));   // 앞 기간은 그 법인의 모든 (법인, 백업) 쌍을 견줄 수 있을 때만(화면 · HTML 과 같은 판정 — 반증 R2)
+          (bk.corpRows || []).map((c) => [name(c.vc), kb(c, c.t), kq(c, c.e), kq(c, c.ok), kq(c, c.w), kq(c, c.f), nOr(c.rate), kb(c, c.n), c.unknownDays, kq(c, c.failDays), kq(c, c.repeatVms), nOr(c.failNow),
+            c.prev?.cmp ? c.prev.f : '']).concat(bk.legacy ? [[`주의 — ${bk.legacy}`]] : []));   // 앞 기간은 그 법인의 모든 (법인, 백업) 쌍을 견줄 수 있을 때만(화면 · HTML 과 같은 판정 — 반증 R2) · 끝 줄 = 옛 기록 가르기 전 회차 안내(반증 6회차 R6-3)
         add('백업 실패', [['법인', 18], ['백업', 14], ['VM', 30], ['실패한 날', 10], ['마지막 실패', 18], ['연속 실패(회)', 12], ['마지막 성공', 18], ['사유', 80]],
           [...(bk.fails || []).map((x) => [name(x.vc), PRODUCT_LABEL[x.product] || x.product, x.name || x.vm, x.failDays, stamp(x.endedAt), nOr(x.streak), stamp(x.lastOkAt), x.reason || '']),
             // 문서 상한으로 잘렸으면 그 사실을 마지막 줄로 말한다(조용한 상한 금지)

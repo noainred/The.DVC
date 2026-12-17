@@ -6,6 +6,7 @@
 // 매 주기 수십 MB 다(28 vCenter · RTT 800ms 회선). 구성은 거의 바뀌지 않으므로 **오래된 것부터 주기당 상한만큼**
 // 다시 읽는다 — 정상 상태 비용은 (VM 수 ÷ 갱신 주기 ÷ 폴 주기) ≈ 5,850 / 60 ≈ 100 VM/주기.
 
+import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 const _byVc = new Map(); // vcId -> Map(ref -> { cfg, dev })
 const _status = new Map(); // vcId -> { cfgAt, devAt, cfgError, devError, cfgFetched, devFetched, backoffUntil }
 
@@ -87,6 +88,7 @@ export function vmCfgStatus() {
     for (const e of m.values()) { if (e.cfg) cfg += 1; if (e.dev) dev += 1; if (e.os) os += 1; }
     vcenters.push({ vcenterId: vcId, vms: m.size, cfg, dev, os, ...(_status.get(vcId) || {}) });
   }
+  mergeWorkerRows('vmcfg', vcenters);
   return { vcenters: vcenters.slice(0, 64), omitted: Math.max(0, vcenters.length - 64) };
 }
 

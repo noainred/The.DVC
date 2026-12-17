@@ -21,6 +21,7 @@ import { numOrNull } from '../util/numOrNull.js';
 import { deadlineMs } from '../util/deadline.js';
 import { buildInsights, firstIndexOf, unitNum } from './usageInsights.js';
 import { labelOfDay } from './usageReport.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const SHEETS = Object.freeze(['요약', '주간 사용량', '법인별 · 종류별', '데이터 (행 단위)', '읽는 법']);
@@ -35,7 +36,7 @@ const NUM_FMT = '#,##0.0';
 const PCT_FMT = '0.0%';
 const thin = { style: 'thin', color: { argb: C.border } };
 const BORDER = { top: thin, left: thin, bottom: thin, right: thin };
-const yieldLoop = () => new Promise((r) => setImmediate(r));
+const yieldLoop = () => yieldTurn();
 
 /** 첨부 파일 이름 — 'storage-usage-weekly-2026-W44.xlsx'(SMTP 첨부 이름 화이트리스트: 영문·숫자·._- 만). */
 export function xlsxFileName(ins) {

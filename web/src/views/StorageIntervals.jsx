@@ -7,6 +7,7 @@ import Select from '../components/Select.jsx';
 import { requireChanged } from './changeResult.js'; // v2.732 B5-03: 400 본문을 '저장되었습니다' 로 읽지 않는다
 import { unreadMarkOf, saveLockedByUnread } from './settingsUnread.js';   // 112회차: 못 읽은 동안의 조회(빈 폼)로 저장하지 않는다
 import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
+import StorageLinkMail from './StorageLinkMail.jsx';   // v3.90.0 생존 확인(포탈 서비스 상태) · 수집 실패 메일
 
 /**
  * 스토리지 수집 주기(중앙 → 엣지 배포, v2.409 — 사용자 요구
@@ -265,6 +266,7 @@ export default function StorageIntervals() {
           특수기능 › 스토리지 모니터링의 장비별 <b>수집 시각</b> 간격으로 확인하세요.
         </div>
       </div>
+      <StorageLinkMail />
     </>
   );
 }

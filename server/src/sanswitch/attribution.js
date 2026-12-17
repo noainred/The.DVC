@@ -65,6 +65,26 @@ export function fabricVisionOf(snap) {
   return { state: 'unknown', reason: typeof sec === 'string' && sec !== 'skip' ? sec.slice(0, 120) : null };
 }
 
+/** 스냅샷의 zone 목록(조닝을 못 읽었으면 빈 목록). buildFabrics · aliasOfSnap 이 같은 해석을 쓴다. */
+function zonesOfSnap(snap) {
+  const z = snap?.zoning && typeof snap.zoning === 'object' ? snap.zoning : null;
+  return z?.available && Array.isArray(z.zones) ? zonesFromCompact(z) : [];
+}
+/** zone 멤버 별칭(WWN → 별칭 — 먼저 나온 것). */
+function aliasOfZones(zones) {
+  const aliasOf = new Map();
+  for (const zn of zones) for (const m of zn.members || []) if (m?.wwn && m.alias && !aliasOf.has(m.wwn)) aliasOf.set(m.wwn, m.alias);
+  return aliasOf;
+}
+/**
+ * v3.80: 스냅샷 하나의 zone 별칭만(buildFabrics(…)[0].aliasOf 와 같다). 별칭만 필요한 곳(storagePerfCore.aliasLookupFor)이 역할 분류(classifyEndpoints —
+ *   두 색칠 · 스위치 86대 · zone 1만 5천 개에서 동기 수십 ms)까지 돌리던 것을 덜어낸다(2026-12-04 프로파일 — 목록 조립 한 번 359ms 멈춤의 주성분).
+ */
+export function aliasOfSnap(snap) {
+  if (!snap || typeof snap !== 'object') return new Map();
+  return aliasOfZones(zonesOfSnap(snap));
+}
+
 /**
  * 스냅샷 → 패브릭 문맥(스위치 1대 = 문맥 1개). 호스트마다 다시 만들지 않도록 한 번 만들어 공유한다(함대 658대 × 스위치 수십 대).
  * @param {Array<object>} snapshots sanswitch 스냅샷(types.js) — ports.list[].attached · zoning · nsRoles
@@ -87,13 +107,10 @@ export function buildFabrics(snapshots = []) {
     }
     const nsRoles = {};
     for (const [w, r] of Object.entries(snap.nsRoles && typeof snap.nsRoles === 'object' ? snap.nsRoles : {})) nsRoles[lc(w)] = r;
-    const z = snap.zoning && typeof snap.zoning === 'object' ? snap.zoning : null;
-    const zones = z?.available && Array.isArray(z.zones) ? zonesFromCompact(z) : [];
-    const zonesOf = new Map(); const aliasOf = new Map();
-    for (const zn of zones) {
-      for (const w of zn.wwns || []) { if (!zonesOf.has(w)) zonesOf.set(w, []); zonesOf.get(w).push(zn); }
-      for (const m of zn.members || []) if (m?.wwn && m.alias && !aliasOf.has(m.wwn)) aliasOf.set(m.wwn, m.alias);
-    }
+    const zones = zonesOfSnap(snap);
+    const zonesOf = new Map();
+    for (const zn of zones) for (const w of zn.wwns || []) { if (!zonesOf.has(w)) zonesOf.set(w, []); zonesOf.get(w).push(zn); }
+    const aliasOf = aliasOfZones(zones);
     const roles = zones.length ? classifyEndpoints(zones, { nsRoles, portByWwn: Object.fromEntries(portByWwn) }) : new Map();
     out.push({
       deviceId: String(snap.deviceId || ''), name: String(snap.name || snap.deviceId || ''), datacenterId: String(snap.datacenterId || ''),

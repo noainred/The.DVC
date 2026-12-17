@@ -256,7 +256,12 @@ export function registerOverviewCards(api) {
         // v3.65: 스위치 항목의 MAC 모양 장비 키(시리얼 없는 장비 — id 'cvpId/key' · 이름) — CVP 화면과 같은 가림(cvp/keyMask.js)
         //   id 는 'cvpId/key' — 키 부분을 키 칸 규칙(토큰)으로(합성 '/' 는 공통 규칙이 MAC 만 가려 이름 없는 장비 둘이 같은 id 가 된다 · 반증 5차 V1 뒤)
         const km = await import('../../cvp/keyMask.js');
-        const items = (out.network?.items || []).map((x) => { const id = String(x?.id ?? ''); const i = id.indexOf('/'); return i < 0 ? x : { ...x, id: `${id.slice(0, i)}/${km.maskKeyString(id.slice(i + 1), 'key')}` }; });
+        //   v3.88 점검 B5-1: 스위치 이름(name — 'name' 은 공통 가림이 넓은 칸이라 보지 않는다)도 이름이 곧 주소면 가린다(장비 목록 hostname 과 같은 등급)
+        const items = (out.network?.items || []).map((x) => {
+          const id = String(x?.id ?? ''); const i = id.indexOf('/');
+          const y = typeof x?.name === 'string' ? { ...x, name: km.maskKeyString(x.name, 'hostname') } : x;
+          return i < 0 ? y : { ...y, id: `${id.slice(0, i)}/${km.maskKeyString(id.slice(i + 1), 'key')}` };
+        });
         out = { ...out, network: km.maskDeviceKeys({ ...out.network, items }) };
         out.storage = { ...out.storage, issues: out.storage.issues.map(({ detail, ...x }) => ({ ...x, detailHidden: !!detail })) };
         out.addressHidden = true;

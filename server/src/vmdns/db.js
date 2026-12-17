@@ -19,6 +19,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const DB_PATH = () => path.join(config.dbDir || config.configDir, 'vm-dns.db');
 const WRITE_CHUNK = 2_000;   // 한 트랜잭션의 행 수 — 커밋한 뒤에만 양보한다(트랜잭션을 연 채 양보하지 않는다)
@@ -149,7 +150,7 @@ export async function applyObservations({ now, firsts = [], changes = [], touche
       return { ok: false, reason: String(e?.message || e).slice(0, 200), done };
     }
     done += Math.min(WRITE_CHUNK, ops.length - i);
-    if (i + WRITE_CHUNK < ops.length) await new Promise((r) => setImmediate(r));
+    if (i + WRITE_CHUNK < ops.length) await yieldTurn();
   }
   if (changes.length) _rev += 1;
   return { ok: true, firsts: firsts.length, changes: changes.length, touches: touches.length };

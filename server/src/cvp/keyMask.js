@@ -17,13 +17,21 @@
  *   요청 쪽(requestKeyValue): 키 칸의 토큰 → 되돌림 표의 원래 키(모르면 그대로 — 없는 장비) · MAC 이 든 원문 → 모르는 토큰(원문으로 '이 MAC 이 장비 키인가' 를 맞춰 보지 못하게).
  */
 import { MAC_MASK_TOKEN, looksMacMask, hasMac, isMacString, macHex, MAC_HIDDEN } from '../util/macShape.js';
-import { maskedIdToken, MASK_TOKEN_PREFIX } from '../auth/addressMask.js';
+import { maskedIdToken, MASK_TOKEN_PREFIX, isWholeAddress } from '../auth/addressMask.js';
 import { createYielder } from '../util/timeSlice.js';
 
 export const NAMELESS = '(이름 없는 장비)';
 export { MAC_HIDDEN };
 export const KEY_PROPS = new Set(['key', 'deviceKey', 'device_key', 'devKey', 'dev_key']);
 const NAME_PROPS = ['hostname', 'name', 'deviceName', 'devName'];
+/**
+ * 장비 이름 칸 중 '이름이 곧 주소' 를 가리는 칸(v3.88 점검 B4-4 — 비관리자에게 관리 주소(mgmtIp)는 가리면서 주소로 이름 붙인 스위치의 hostname 은 원문이었다.
+ *   흐름 화면이 같은 장비를 '(주소 가림)' 으로 보여도 장비 목록이 원문을 줘 키로 바로 이어졌다). 'name' 은 넓은 칸이라(서버 · 포트 묶음 등) 넣지 않는다 — 장비 이름 칸만.
+ *   판정은 auth/addressMask.js isWholeAddress 하나(글자 전체가 주소일 때만). 점검 B5-1: 토폴로지 링크 끝 이름(aName · bName) · 베어메탈 포트 대조의 장비 이름(device)도 같은 스위치 이름이다.
+ *   VM · ESXi 이름(경로 추적 앞 구간 · 위치 찾기 서버)은 인벤토리 화면에서 모든 조회 계정이 보는 값이라 여기서 가리지 않는다(통신 경로 점검은 응답 전체의 주소 글자를 따로 가린다).
+ */
+const ADDR_NAME_PROPS = new Set(['hostname', 'deviceName', 'devName', 'device', 'aName', 'bName']);
+export const ADDR_HIDDEN = '(주소 가림)';
 
 /* 토큰 → 원래 키 되돌림 표(프로세스 메모리 · 상한 — 넘치면 오래된 것부터. 재시작 뒤 옛 토큰은 '없는 장비' — 토큰 자체가 프로세스마다 다르다). */
 const TOKEN_CAP = 100_000;
@@ -71,6 +79,7 @@ const replaceMacs = (s) => s.replace(MAC_MASK_TOKEN, (m) => (looksMacMask(m) ? M
  *   - 그 밖: MAC 부분만 '(MAC 가림)'
  */
 export function maskKeyString(s, prop) {
+  if (typeof s === 'string' && ADDR_NAME_PROPS.has(prop) && isWholeAddress(s)) return ADDR_HIDDEN;   // 이름이 곧 주소인 장비 이름(점검 B4-4)
   if (typeof s !== 'string' || !hasMac(s)) return s;   // MAC 이 없는 글자(대부분)는 한 번 훑고 그대로
   if (KEY_PROPS.has(prop)) return tokenOf(s);
   // 합성 키 마디 토큰은 **'\0' 로 이은 서버 내부 식별자에만**(devKey 'agent\0cvpId\0key' — 토폴로지 노드 · 링크가 이것으로 잇는다). 반증 5차 V1(재현):

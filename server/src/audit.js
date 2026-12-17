@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import { atomicWriteFileSync } from './util/atomicWrite.js';
+import { refuseWorkerWrite, inCollectWorker, workerNote } from './util/workerMode.js'; // 수집 작업자는 감사 로그를 직접 쓰지 않는다(포탈이 남긴다)
 import { clientIp } from './util/rateLimit.js'; // v2.479(감사 코어 B-4): XFF 는 TRUST_PROXY 일 때만
 import { envPositive } from './util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 
@@ -109,7 +110,17 @@ export function logAudit(opts = {}, ...rest) {
       ip: opts.ip || '',
     };
   }
+  if (inCollectWorker()) { relayFromWorker([opts]); return; }
   try { appendLines(auditLine(opts, new Date().toISOString()), 1); } catch { /* best effort */ }
+}
+
+/**
+ * 수집 작업자 안의 감사 줄은 통로로 포탈에 보낸다(포탈이 logAuditMany 로 남긴다 — collectWorker/notes.js). 작업자가 직접 붙이면 두 프로세스가 같은 파일을
+ * 붙이고 줄여 줄이 섞이거나 사라지고, 조용히 버리면 감사 기록이 무음으로 빠진다. 글자 칸만 보낸다(ip · xff 는 요청이 없는 작업자에 해당 없음).
+ */
+function relayFromWorker(list) {
+  const pick = (o) => ({ user: auditStr(o?.user) || 'system', action: auditStr(o?.action), target: auditClip(auditStr(o?.target)), detail: auditClip(auditStr(o?.detail)) });
+  workerNote('audit', list.slice(0, 200).map(pick));
 }
 
 /** 감사 한 줄(정제 · 칸 상한 — logAudit · logAuditMany 공용). */
@@ -128,6 +139,7 @@ function auditLine(opts, at) {
   }) + '\n';
 }
 function appendLines(text, n) {
+  refuseWorkerWrite(FILE);   // 두 프로세스가 같은 파일을 붙이고 · 줄이면 줄이 섞이거나 사라진다 — 작업자의 사실은 통로로 포탈에 간다
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
   fs.appendFileSync(FILE, text, { mode: 0o600 });
   ensurePerms();
@@ -144,6 +156,7 @@ function appendLines(text, n) {
 export function logAuditMany(list) {
   const xs = Array.isArray(list) ? list.filter((o) => o && typeof o === 'object' && !(o.headers && o.method)) : [];
   if (!xs.length) return;
+  if (inCollectWorker()) { relayFromWorker(xs); return; }
   const at = new Date().toISOString();
   try { appendLines(xs.map((o) => auditLine(o, at)).join(''), xs.length); } catch { /* best effort */ }
 }
@@ -183,6 +196,7 @@ const AUDIT_SKIP = new Set([
   'POST /vms/usage',                // VM 사용률 조회(본문 = VM 목록)
   'POST /perf/client-stall',        // 브라우저 지연 보고(텔레메트리, 자체 스로틀)
   'POST /provision/preview',        // VM 생성 미리보기(실행 아님)
+  'POST /tools/asset-mail/plan',    // v3.85 인프라 자산 메일 — 받는 사람 수 세기(저장 · 발송 없음 · 수만) — 칸을 고칠 때마다 부른다(반증 4회차 E3)
   'POST /search/nl',                // 자연어 검색
   'POST /tools/esxi-temp/spark',    // 스파크라인 조회
   'POST /tools/waste/spark',        // 스파크라인 조회
@@ -194,6 +208,7 @@ const AUDIT_SKIP = new Set([
   'POST /tools/credentials/inspect-key', // 개인키 사전 검증(저장하지 않고 지문만)
   'POST /svcmon/targets/hostmap/parse',  // 호스트맵 텍스트 파싱(저장 아님)
   'POST /tools/vm-export/preview',  // VM 전체 정보 미리보기(대상 첫 3대 — 저장 아님, v2.799)
+  'POST /tools/guest-os/nature/preview',   // v3.80 VM 성격 지정 미리 보기(지정 전후 Summary 수 계산만 — 저장 0 · 성격 라디오마다 부른다 · 5축 2회차 N1)
   'POST /tools/vm-export.csv',      // VM 전체 정보 내려받기 — 라우트가 조건·행 수를 담은 감사 줄을 직접 남긴다(두 줄 방지, v2.799)
   'POST /tools/vm-export.xlsx',     // 〃 엑셀
   'POST /tools/host-export.xlsx',   // 호스트 · 클러스터 엑셀 — 라우트가 대상·묶음을 담은 감사 줄을 직접 남긴다(두 줄 방지, v2.802)

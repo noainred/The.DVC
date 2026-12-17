@@ -14,6 +14,7 @@ import { osDb, osDbError, FILE as DB_FILE, _resetOsDb } from '../src/inventory/o
 import { _resetOsRecorder } from '../src/inventory/osRecorder.js';
 import { runExitFlush } from '../src/util/exitFlush.js';
 import * as osStore from '../src/inventory/osStore.js';
+import { openRawDb } from './_rawDb.js';
 
 const JSON_FILE = () => path.join(config.configDir, 'os-inventory.json');
 /**
@@ -169,10 +170,8 @@ test('④ 옛 형식 JSON(표지 없음)은 예전 규칙 그대로 — 시도 �
 
 test('⑤ 옛 판이 만든 DB(wt · sq 칸 없음)를 열면 칸을 더하고 그대로 쓴다', () => {
   fresh();
-  const require = createRequire(import.meta.url);
-  const { DatabaseSync } = require('node:sqlite');
   fs.mkdirSync(path.dirname(DB_FILE()), { recursive: true });
-  const db = new DatabaseSync(DB_FILE());
+  const db = openRawDb(DB_FILE());
   db.exec(`CREATE TABLE vm_os_guest (vm_id TEXT PRIMARY KEY, vc TEXT, vkey TEXT, vm_name TEXT, host TEXT, cluster TEXT, esxi_guest_os TEXT,
     os TEXT, os_id TEXT, os_version TEXT, family TEXT, kernel TEXT, mismatch INTEGER NOT NULL DEFAULT 0, error TEXT, at INTEGER, ok_at INTEGER, error_at INTEGER)`);
   const T = realNow() - 3_600_000;
@@ -460,7 +459,7 @@ test('⑯ 디스크 가득 · 입출력 오류 — 옛 판 DB 는 표지 없이 
     // (가) 옛 판 파일(표지 칸 · 삭제 표지 표 없음) + ALTER 가 디스크 가득 — main 처럼 연다(표지 없이 · 예전 규칙)
     fresh();
     fs.mkdirSync(path.dirname(DB_FILE()), { recursive: true });
-    const db = new DatabaseSync(DB_FILE());
+    const db = openRawDb(DB_FILE());
     db.exec(`CREATE TABLE vm_os_guest (vm_id TEXT PRIMARY KEY, vc TEXT, vkey TEXT, vm_name TEXT, host TEXT, cluster TEXT, esxi_guest_os TEXT,
       os TEXT, os_id TEXT, os_version TEXT, family TEXT, kernel TEXT, mismatch INTEGER NOT NULL DEFAULT 0, error TEXT, at INTEGER, ok_at INTEGER, error_at INTEGER)`);
     db.close();
@@ -520,9 +519,9 @@ test('⑯ 디스크 가득 · 입출력 오류 — 옛 판 DB 는 표지 없이 
 // ── 반증 3회차(v3.76.1) — H1 · H2 · H3 와 '들여오기를 미룬 동안의 삭제' 회귀 시험 ──
 
 /** 옛 판 파일(표지 칸 · 삭제 표지 표 없음)을 만든다. */
-function legacyDbFile(DatabaseSync) {
+function legacyDbFile() {
   fs.mkdirSync(path.dirname(DB_FILE()), { recursive: true });
-  const db = new DatabaseSync(DB_FILE());
+  const db = openRawDb(DB_FILE());
   db.exec(`CREATE TABLE vm_os_guest (vm_id TEXT PRIMARY KEY, vc TEXT, vkey TEXT, vm_name TEXT, host TEXT, cluster TEXT, esxi_guest_os TEXT,
     os TEXT, os_id TEXT, os_version TEXT, family TEXT, kernel TEXT, mismatch INTEGER NOT NULL DEFAULT 0, error TEXT, at INTEGER, ok_at INTEGER, error_at INTEGER)`);
   db.close();
@@ -566,7 +565,7 @@ test('⑱ 표지 칸 없이 연 옛 파일(칸 더하기가 디스크 가득)에
   try {
     for (const upAtReboot of [false, true]) {
       fresh(); failAlter = true;
-      legacyDbFile(DatabaseSync);
+      legacyDbFile();
       _resetOsDb(); osStore._resetOsStore();
       osStore.getOsResults();
       assert.equal(osDb().stamped, false, '시험 전제 — 표지 칸 없이 열려야 한다');
@@ -1169,6 +1168,79 @@ test('㉝ JSON 모드에서 읽지 못한 원본(시계가 뒤로 간 뒤 복사
   } finally { undoRead?.(); clock.reset(); console.warn = warn0; endTimers(); }
 });
 
+test('㉝b JSON 모드에서 읽지 못한 원본을 다시 읽어 합치면 레코드 세대(osStoreGen)가 오른다 — 엣지 push 가 회복분을 한 시간 전체 전송까지 미루지 않는다(화면 반증 11c)', () => {
+  const warn0 = console.warn; console.warn = () => {};
+  let undoRead = null;
+  try {
+    fresh();
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    osStore._flushOsStore();                          // 파일에 k1
+    loseDb(); undoRead = jsonReadFails(); osStore.getOsResults();
+    assert.equal(osStore.osStoreStatus().importPending, true, '시험 전제 — 읽지 못해야 한다');
+    const g0 = osStore.osStoreGen();
+    osStore.getOsResults();
+    assert.equal(osStore.osStoreGen(), g0, '아직 못 읽는 동안은 그대로(헛 전체 전송 없음)');
+    undoRead(); undoRead = null;
+    const g1 = osStore.osStoreGen();                  // 세대 함수 하나만 — 엣지 push 틱(osScanPushTick)이 이것만 보고 건너뛸지 정한다
+    assert.notEqual(g1, g0, '회복했는데 세대 그대로 — 엣지 push 가 바뀐 것이 없다고 보고 회복분을 한 시간 전체 전송까지 보내지 않는다');
+    assert.equal(osStore.osStoreStatus().importPending, false, '세대 함수가 다시 읽어 합쳤다');
+    const mem = osStore.getOsResults().find((r) => r.vmId === 'vc-a:k1');
+    assert.equal(mem?.os, RHEL94.os, '회복분이 메모리에 있다');
+    assert.equal(osStore.osStoreGen(), g1, '한 번만');
+  } finally { undoRead?.(); console.warn = warn0; endTimers(); }
+});
+
+test('㉝c DB 모드에서 읽지 못해 미룬 들여오기가 회복돼 행을 들여오면 레코드 세대(osStoreGen)가 오른다 — 엣지 push 가 회복분을 한 시간 전체 전송까지 미루지 않는다(화면 반증 11d S11d-3)', () => {
+  const warn0 = console.warn; console.warn = () => {};
+  const log0 = console.log; console.log = () => {};
+  let undoRead = null;
+  try {
+    fresh();
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    osStore._flushOsStore();                          // DB · 파일에 k1
+    loseDb();                                         // 다시 기동 — DB 를 못 열어 JSON 모드
+    osStore.upsertOs(gvm('vc-a', 'k2'), ROCKY9);
+    osStore._flushOsStore();                          // 파일에 k2(DB 에는 없음)
+    osStore._resetOsStore();                          // 다시 기동 — 이번엔 DB 가 열린다 · 파일은 읽지 못한다
+    const real = DB_FILE();
+    fs.rmSync(real, { recursive: true, force: true }); fs.renameSync(real + '.moved', real); fs.rmSync(real + '.blocker', { recursive: true, force: true });
+    _resetOsDb();
+    undoRead = jsonReadFails();
+    osStore.getOsResults();
+    assert.equal(osStore.osStoreMode(), 'db', '시험 전제 — DB 모드');
+    assert.equal(osStore.osStoreStatus().importPending, true, '시험 전제 — 들여오기를 미뤄야 한다');
+    assert.equal(osStore.getOsResults().find((r) => r.vmId === 'vc-a:k2'), undefined, '시험 전제 — k2 는 아직 없다');
+    const g0 = osStore.osStoreGen();
+    undoRead(); undoRead = null;
+    osStore._flushOsStore();                          // 내보내기가 미룬 들여오기를 먼저 한다(DB 에 k2)
+    assert.equal(osStore.osStoreStatus().importPending, false);
+    assert.equal(osStore.getOsResults().find((r) => r.vmId === 'vc-a:k2')?.os, ROCKY9.os, '회복분이 DB · 메모리에 있다');
+    assert.notEqual(osStore.osStoreGen(), g0, '들여왔는데 세대 그대로 — 엣지 push 가 바뀐 것이 없다고 보고 회복분을 한 시간 전체 전송까지 보내지 않는다');
+  } finally { undoRead?.(); console.warn = warn0; console.log = log0; endTimers(); }
+});
+
+test('㉝d JSON 모드에서 DB 로 옮기면 레코드 세대(osStoreGen)가 오른다 — 내보내기 전에 DB 에만 들어간 행(파일에 없음)이 맵에 다시 들어온다(화면 반증 11d R3)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; console.warn = () => {};
+  try {
+    fresh();
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    osStore._flushOsStore();                          // DB · 파일에 k1
+    osStore.upsertOs(gvm('vc-a', 'k2'), ROCKY9);
+    mock.timers.tick(2_000);                          // DB 저장만(내보내기 전) — 파일에는 k2 가 없다
+    assert.ok(rowOf('vc-a:k2'), '시험 전제 — k2 는 DB 에 있다');
+    loseDb();                                         // 다시 기동 — DB 를 못 열어 그 파일(k1 만)로 돈다
+    assert.equal(osStore.getOsResults().find((r) => r.vmId === 'vc-a:k2'), undefined, '시험 전제 — JSON 모드 맵에는 k2 가 없다');
+    const g0 = osStore.osStoreGen();
+    restoreDb();                                      // DB 로 옮긴다 — 맵을 DB 행으로 다시 만든다
+    assert.equal(osStore.getOsResults().find((r) => r.vmId === 'vc-a:k2')?.os, ROCKY9.os, '옮긴 뒤 맵에 k2');
+    assert.notEqual(osStore.osStoreGen(), g0, '맵이 바뀌었는데 세대 그대로 — 엣지 push 가 바뀐 것이 없다고 본다');
+  } finally { console.warn = warn0; endTimers(); }
+});
+
 test('㉞ JSON 모드에서 받은 엣지 결과가 OS 를 새로 정했으면 — DB 로 옮길 때 DB 의 앞선 OS 를 이긴다(OS 칸 표지를 그 받기가 정한다)', () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const warn0 = console.warn; console.warn = () => {};
@@ -1234,11 +1306,9 @@ test('㊱ 옛 판 DB 의 행(표지 칸 없음 — 시도 시각만)이 지금�
   const warn0 = console.warn; console.warn = () => {};
   try {
     fresh();
-    const require = createRequire(import.meta.url);
-    const { DatabaseSync } = require('node:sqlite');
-    legacyDbFile(DatabaseSync);
+    legacyDbFile();
     const T = realNow() + 100_000;                            // 옛 판이 시계가 앞선 채 쓴 행
-    const db = new DatabaseSync(DB_FILE());
+    const db = openRawDb(DB_FILE());
     db.prepare('INSERT INTO vm_os_guest (vm_id, vc, vkey, vm_name, os, os_id, os_version, family, at, ok_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run('vc-a:x', 'vc-a', 'vm:vc-a:x', 'x', RHEL94.os, 'rhel', '9.4', 'RHEL', T, T);
     db.close();

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackprobe-'));
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
@@ -96,8 +97,7 @@ test('탐침 D14: 핸들을 다시 연 직후의 읽기도 앞 핸들의 조각�
   await add(c1.a, c1.ra, P(25, 'will-vanish'));   // 마지막 트랜잭션이 전산실 A 조각을 새로 읽는다
   const victim = db.prepare("SELECT id FROM rack_place WHERE label = 'will-vanish'").get().id;
   R._closeForTest();
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(process.env.RACK_DB);
+  const raw = openRawDb(process.env.RACK_DB);
   raw.prepare('DELETE FROM rack_place WHERE id = ?').run(victim); raw.close();   // 닫힌 사이 밖에서 바뀐 원장(rev 그대로)
   db = await R.openRackDb();
   const l = await R.listVersions('c1');

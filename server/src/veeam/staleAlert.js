@@ -96,7 +96,7 @@ function saveState() {
   try { atomicWriteFileSync(STATE_FILE(), JSON.stringify(_state), { mode: 0o600 }); } catch (e) { console.warn(`[backup] 백업 안 된 VM 메일 상태를 저장하지 못했습니다(${e?.message || e})`); }
 }
 /** 화면용 — 마지막 발송 결과. */
-export function alertStatus() { const s = state(); return { day: s.day || '', at: s.at ?? null, ok: s.ok ?? null, n: s.n ?? null, total: s.total ?? null, reason: s.reason || '', tries: s.tries || 0 }; }
+export function alertStatus() { const s = state(); return { day: s.day || '', at: s.at ?? null, ok: s.ok ?? null, n: s.n ?? null, unknown: s.unknown ?? null, total: s.total ?? null, reason: s.reason || '', tries: s.tries || 0 }; }
 
 /**
  * 지금 보낼 차례인가(순수) — 포탈 시각으로 오늘 그 시각이 지났고, 오늘 성공한 적이 없고, 재시도 시한이 지났고, 오늘 시도가 상한 안.
@@ -120,13 +120,26 @@ const UNIT = { h: '시간', d: '일', w: '주' };
 const KIND = { never: '한 번도 없음', old: '기준 넘음', unknown: '모름' };
 const POL = { veeam: 'Veeam', bareos: 'Bareos', ssh: 'SSH', none: '백업 안함', check: '확인 필요' };
 /**
+ * 머리 수 글 — 모르는 VM(결과를 못 읽음)은 n 에 들지 않는다(staleData — 웹 findStale 과 같은 규칙). 모름이 있으면 n 은 하한이고, 아는 것이 0 이면 수를 모른다.
+ *   화면 반증 10회차 S10-2(재현 — 원장 읽기 오류): 메일 제목 · 머리가 'VM 0대'(모름 1,427대는 둘째 줄에만) — 전체 점검 9회차 V-21('0대' 메일이 이상 없음처럼)과 같은 부류.
+ *   웹 backupViewText.staleCountPhrase 와 한 쌍(시험이 같은 입력으로 대조 — 머리 수의 하한 규칙은 웹 staleCountView 와 같다).
+ */
+export function staleCountPhrase(d) {
+  const n = typeof d?.n === 'number' && Number.isFinite(d.n) ? d.n : 0;
+  const u = typeof d?.unknown === 'number' && Number.isFinite(d.unknown) ? d.unknown : 0;
+  const f = (x) => x.toLocaleString('en-US');
+  if (u > 0) return n === 0 ? `수 모름(아는 것 0 · 결과를 못 읽은 ${f(u)}대)` : `≥${f(n)}대(결과를 못 읽은 ${f(u)}대 제외)`;
+  return `${f(n)}대`;
+}
+
+/**
  * 메일 본문(순수) — 값은 전부 esc · 인라인 스타일 · 포탈 링크 없음(메뉴 경로를 글로 적는다 — bareos/notify 와 같은 규칙).
  * @param {object} d staleData 결과(rows · n · never · old · unknown · failing · excluded · total · sites · q)
  */
 export function renderStaleMail(d, { vcLabel = '' } = {}) {
   const q = d?.q || {};
   const unit = UNIT[q.unit] || '일';
-  const head = `최근 ${q.n}${unit} 동안 성공한 백업이 없는 VM ${d.n}대`;
+  const head = `최근 ${q.n}${unit} 동안 성공한 백업이 없는 VM ${staleCountPhrase(d)}`;   // S10-2: 모름이 있으면 하한 · 아는 것 0 이면 수 모름
   const subject = `[Backup] ${head}${vcLabel ? ` — ${vcLabel}` : ''}`;
   const sub = `한 번도 없음 ${d.never} · 기준 넘음 ${d.old} · 실패만 반복 ${d.failing ?? 0} · 법인 ${d.sites}곳${q.excludeNone ? ` · 백업 안함 정책 ${d.excluded?.none ?? 0}대 제외` : ''}${q.onlyOn ? ` · 꺼진 VM ${d.excluded?.off ?? 0}대 제외` : ''}${d.unknown ? ` · 결과를 못 읽은 ${d.unknown}대는 모름으로 따로` : ''}`;
   const rows = (d.rows || []).filter((x) => x.kind !== 'unknown').slice(0, MAIL_ROWS_MAX);
@@ -166,7 +179,7 @@ async function computeAndSend(cfg, { by = 'system' } = {}) {
   const vcLabel = cfg.q.vc ? (d.rows?.[0]?.vcName || cfg.q.vc) : '';
   const m = renderStaleMail(d, { vcLabel });
   const r = await sendPortalMail({ kind: MAIL_KIND, subject: m.subject, html: m.html, text: m.text, by });
-  return { ok: !!r?.ok, n: d.n, total: d.total, reason: r?.ok ? '' : String(r?.reason || '발송 실패').slice(0, 200) };
+  return { ok: !!r?.ok, n: d.n, unknown: d.unknown, total: d.total, reason: r?.ok ? '' : String(r?.reason || '발송 실패').slice(0, 200) };
 }
 
 /** 틱 — 차례면 한 번 보낸다(재진입 가드 · 데모 · 엣지 제외). */
@@ -185,7 +198,7 @@ export async function tick(now = Date.now()) {
     let r;
     try { r = await computeAndSend(cfg); } catch (e) { r = { ok: false, reason: String(e?.message || e).slice(0, 200) }; }
     if (r?.notReady) return r;   // 차례를 쓰지 않는다(시도 횟수 · 재시도 간격도 그대로) — 다음 틱에 다시 본다(V-21)
-    _state = { day, at: now, ok: r.ok, n: r.n ?? null, total: r.total ?? null, reason: r.reason || '', tries, nextTry: r.ok ? null : now + RETRY_MS };
+    _state = { day, at: now, ok: r.ok, n: r.n ?? null, unknown: r.unknown ?? null, total: r.total ?? null, reason: r.reason || '', tries, nextTry: r.ok ? null : now + RETRY_MS };
     saveState();
     return r;
   } finally { _busy = false; }

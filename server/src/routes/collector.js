@@ -3,9 +3,9 @@
  * guarded by a shared token (COLLECTOR_TOKEN) so datacenter agents can be pulled
  * by the central portal without user accounts. Disabled when no token is set.
  */
-
 import { Router } from 'express';
 import express from 'express';
+import { sealScanVerify, rejectSealedInput } from '../security/sealedInput.js'; // 보안 잔여 11-27 G2 후속 S-3: 이 라우터는 전역 파서 앞이라 비밀을 쓰는 곳에 직접
 import os from 'node:os';
 import { config, currentVersion } from '../config.js';
 import { buildExport } from '../collector/agent.js';
@@ -588,9 +588,9 @@ collectorRouter.post('/central-token', tokenFirst('central-token'), express.json
 // COLLECTOR_TOKEN으로 직접 스캔을 시키고 결과를 동기로 받는다(엣지 CENTRAL_URL 미설정에도 동작).
 // 엣지가 현지에서 Redfish 스캔 → (noRegister 아니면) 현지 등록 → 요약 반환.
 // v2.741(EDGE-02): 한도는 **1mb** 다 — 예전 선언(256kb)은 적용된 적이 없고 실제로는 전역 1mb 였다. ips 는 사람이 붙여넣은 IP
-//   목록(관리 화면 /idrac/scan)일 수 있어 256kb 로 줄이면 지금 동작하는 요청이 413 이 된다(줄이지 않았다).
-collectorRouter.post('/idrac-scan', tokenFirst('idrac-scan'), express.json({ limit: '1mb' }), async (req, res) => {
-  const b = req.body || {};
+//   목록(관리 화면 /idrac/scan)일 수 있어 256kb 로 줄이면 지금 동작하는 요청이 413 이 된다(줄이지 않았다). G2 후속 S-3: 받은 iDRAC · iLO 계정을 현지 등록부(idrac.json)에 쓴다 — 봉인 모양 비밀번호는 400(전역 미들웨어는 이 라우터 뒤라 여기서 직접).
+collectorRouter.post('/idrac-scan', tokenFirst('idrac-scan'), express.json({ limit: '1mb', verify: sealScanVerify }), async (req, res) => {
+  if (rejectSealedInput(req, res)) return; const b = req.body || {};
   const ips = b.ips; const username = String(b.username || '').trim(); const password = b.password;
   // v2.610: HPE iLO 계정(선택) — 아는 두 필드만 받는다. iLO 계정만 있는 대역(Dell 계정 없음)도 허용한다.
   const ilo = (b.ilo && typeof b.ilo === 'object' && String(b.ilo.username || '').trim() && typeof b.ilo.password === 'string' && b.ilo.password)

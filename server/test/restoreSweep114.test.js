@@ -67,6 +67,8 @@ const NOT_CONFIG = {
   'manifest.json': 'NFS 백업 폴더 안의 완료 표지',
   'package.json': '설치본의 package.json',
   'release-signing-keys.json': '저장소에 든 서명 공개키 파일(server/src/upgrade/)',
+  'secfeed-signing-keys.json': '저장소에 든 보안 자료 꾸러미 서명 공개키 파일(server/src/secfeed/ — v3.79)',
+  'guard.json': '보안 자료 꾸러미 보관 기준(<패키지 폴더>/secfeed/guard.json — CONFIG_DIR 밖 · 설정 백업 · 복원 대상이 아니다. 복원이 상태 파일을 옛 판으로 되돌려도 기준 판 · 보류를 지키려고 일부러 밖에 둔다 — v3.79 반증 F5)',
   'special-tools.json': 'web/dist 의 특수 기능 카탈로그',
   'vcenters.example.json': '번들 예제 템플릿',
   'versions.json': '원격 버전 목록',
@@ -102,10 +104,14 @@ const MERGE = {
 /** ⓑ 제외 — 복원하지 않는다(RESTORE_EXCLUDE) · 백업에 담지도 않는다(DATA_FILE_NAMES). */
 const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareos-dr-runs.json', 'ssh-access-state.json', 'emergency-stop.json', 'security-session.trusted.json',
   'scan-journal.json',   // 114회차 F2
+  'pwrotate-settings.json',   // v3.92 — 2인 승인 · 시도 예산(본인 OTP 로만 바꾸는 값)
   'central-inventory.json', 'central-agent-config.json', 'ipam-scan-history.json', 'ipam-scan-results.json'];
 /** ⓒ 그대로 — 백업 판본을 그대로 써도 지금보다 약해지지 않고 실행이 꼬이지 않는다(까닭마다 묶음). */
 const ASIS = {
   '설정 — 사람이 고치는 값(되돌리는 것이 복원의 목적 · 본인 OTP 로만 바꾸는 값이 아니다)': [
+    'secfeed-settings.json',   // v3.79 보안 자료 꾸러미 받기 설정(주기 · 주소 — 비밀 없음)
+    'collect-workers.json',   // 수집 작업자 설정(켜짐 · 작업자 수 · 고정 — 비밀 없음. 코어가 모자란 서버로 복원돼도 자동 수가 0 이면 띄우지 않고, 없는 vCenter 의 고정은 무시된다)
+    'vm-nature-manual.json',   // v3.80 VM 성격 수동 지정(관리자가 정한 성격 · 사유 — 비밀 없음 · 되돌리는 것이 복원의 목적 · 결정 ④)
     'agent-assignments.json', 'alarm-mutes.json', 'alerts.json', 'attach-settings.json', 'backup-stale-alert.json', 'backup.json', 'bareos-bundle-source.json', 'bareos-digest.json',
     'bareos-health.json', 'bm-advisories.json', 'bm-assets.json', 'bm-capacity.json', 'bm-cases.json', 'bm-folders.json', 'bm-fw-baseline.json', 'bm-idle.json', 'bm-key-decisions.json', 'bm-perf-compare-sets.json', 'bm-perf-rules.json', 'bm-perf-slo.json',
     'bmusage-distribute.json', 'bmusage-portmap.json', 'bmusage-settings.json', 'bmusage-tuning.json', 'cost-rates.json', 'curuser-settings.json', 'cvp-settings.json', 'datacenters.json',
@@ -119,7 +125,10 @@ const ASIS = {
     'svcmon-templates.json', 'svcmon.json', 'tag-policy.json', 'tool-categories.json', 'ui.json', 'upgrade.json', 'usage-settings.json', 'user-menus.json', 'vcenter-logs.json',
     'vcenter-order.json', 'veeam-em-map.json', 'vm-clone-corp.json', 'vm-clone-nfsds.json', 'vm-dns-policy.json', 'vm-export-prefs.json', 'vm-hygiene.json', 'vm-snapshot-holds.json', 'vm-list-prefs.json', 'vmperf.json',
     'vmseries.json', 'wiki-templates.json', 'xfer-speed-settings.json', 'focusmon-sessions.json', 'svc-status-settings.json',
-    'periodic-report.json'],   // v3.32 정기 점검 보고 설정(실행 회차는 periodic-report-state.json — 지금 것 유지)
+    'periodic-report.json',   // v3.32 정기 점검 보고 설정(실행 회차는 periodic-report-state.json — 지금 것 유지)
+    'inv-archive.json',   // v3.86 인벤토리 보관 설정(간격 · 보존 · 상한 — 비밀 없음 · 보관본 자체는 inv-archive/ 폴더 — 백업에 들지 않는다)
+    'storage-collect-mail.json',   // v3.90.0 스토리지 수집 실패 메일 설정(켬 · 횟수 · 받는 사람 — 비밀 없음 · 상태는 storage-collect-mail-state.json — 지금 것 유지)
+    'asset-mail.json'],   // v3.85 인프라 자산 주간 메일 설정(일정 · 담당자 주소 · 판본 — 비밀 없음 · 회차 기록은 asset-mail-state.json — 지금 것 유지)
   '등록부 · 자격증명 — 접속처와 비밀이 같은 판본으로 함께 돌아온다(복원의 목적 · 등록 · 수정이 본인 OTP 가 아니다)': [
     'vcenters.json', 'nsx.json', 'collectors.json', 'agent-deploy-targets.json', 'horizon.json', 'idrac.json', 'gpu-guest.json', 'gpu-physical.json', 'cvp-servers.json', 'pdu-devices.json',
     'sanswitch-devices.json', 'storage-devices.json', 'veeam-servers.json', 'veeam-em.json', 'relay-topology.json', 'remote-access.json', 'mail.json', 'llm.json', 'bareos.json', 'nfs-mounts.json',
@@ -137,7 +146,8 @@ const ASIS = {
   '작업 로그 · 이력 · 사용 집계 — 표시용(판정 · 실행에 쓰지 않는다)': [
     'bmusage-activity.json', 'curuser-activity.json', 'horizon-session-activity.json', 'sanswitch-activity.json', 'sanswitch-perf-activity.json', 'storage-activity.json', 'capture-history.json',
     'idrac-scan-log.json', 'ipam-scan-log.json', 'log-analysis-stats.json', 'tool-usage.json', 'credentials-usage.json', 'ssh-key-usage.json', 'portal-db-size-history.json', 'svcmon-batches.json',
-    'ssh-access-installed.json'],
+    'ssh-access-installed.json',
+    'perf-cpu-profiles.json'],   // 2026-12-16 CPU 프로파일 요약 기록(표시용 · 판정 · 실행에 쓰지 않는다)
   '함께 복원되는 설정과 한 벌인 상태 — 백업 판본끼리가 맞다(지금 것을 두면 짝이 깨진다)': [
     'svcmon-trial.json', 'svcmon-settings-sync.json', 'ipam-vcrange-migration.json', 'bm-onboard-applied.json', 'central-svcmon-assign.json',
     // v3.76.0 데모 샘플 기록 — 넣은 이슈 · 문서 · 글의 id(issues · wiki · board.json 과 한 벌 · 알림 억제는 id 일치(이벤트는 키 + 보고자 demo-)이고 담당이 비었거나 demo- 일 때만이라 어긋나도 사람 이슈를 가리지 않는다)

@@ -52,6 +52,14 @@ const GB = 1024 ** 3;
 /** 바이트 → '1.2 TB' · '512 GB'(fmtGb 와 같은 단위 — 1024). 모르면 '—'. */
 export const bytesText = (b) => (fin(b) && b >= 0 ? fmtGb(b / GB) : '—');
 
+/** 법인 줄의 Veeam 결과를 일부만(또는 못) 읽었나 — 연동 없음(unlinked)은 '없음' 으로 확정이라 아니다. */
+export const siteVeeamPartial = (r) => !!r?.veeamState && r.veeamState !== 'ok' && r.veeamState !== 'unlinked';
+/**
+ * 법인 줄의 크기 · 결과 합이 부분 합인가(화면 반증 7회차 — 판정 하나): Bareos 를 모르거나(설정 · 원장을 못 읽음 · Director 조회 실패 — 서버 bareosUnknown)
+ *   Veeam 결과를 일부만 읽은 법인. 법인별 용량 막대의 '*' 와 숫자 줄 '≥' · '*' 가 이 판정을 같이 쓴다.
+ */
+export const siteBytesPartial = (r) => !!r?.bareosUnknown || siteVeeamPartial(r);
+
 /**
  * 숫자 줄(시안 ① 6칸 — v2.837) — 합계(totals.pa)와 법인 줄(rows)로. 정책을 모르는 법인이 있으면 정책 수에 '*'(부분 합).
  *   ① 보호 대상 VM ② RPO 충족 ③ 보호 안 됨 · 확인 안 됨 ④ 지금 실행 중 ⑤ 최근 24시간 백업(성공/경고/실패) ⑥ 백업된 용량
@@ -74,9 +82,21 @@ export function summaryPolicyKpis(t, { rpoDays = 1, rows = [], em = null } = {})
   const r24n = pa.r24 ? pa.r24.ok + pa.r24.warn + pa.r24.fail : 0;
   const bytesKnown = (pa.vbytesN || 0) + (pa.bbytesN || 0) > 0;
   const tr = em?.trend30;
+  // 화면 반증 7회차: Bareos 를 모르는 법인(서버 bareosUnknownSites — 설정 · 원장을 못 읽음 · Director 조회 실패)의 실행 중 · 크기 · 24시간 결과는 0 이 아니다.
+  //   일부만 모르면 하한('≥' — 실행 · 크기)이나 부분 합('*' — 24시간 세 수) · 모든 법인을 모르면 Bareos 몫은 '—'. Veeam 결과를 일부만 읽은 법인도 크기 · 24시간에서 같은 취급(siteBytesPartial 하나).
+  const bUnk = fin(t?.bareosUnknownSites) && t.bareosUnknownSites > 0 ? t.bareosUnknownSites : 0;
+  const bAll = bUnk > 0 && fin(t?.vcenters) && bUnk >= t.vcenters;
+  const bLow = bUnk ? '≥' : '';
+  const bNote = bUnk ? ` · Bareos 모름 ${fmtNum(bUnk)}곳` : '';
+  const bWhy = bUnk ? `Bareos 모름 = Bareos 설정 · 원장을 못 읽었거나 Director 조회가 실패한 법인 — 그 법인의 Bareos 몫은 0 이 아니라 모름(${bAll ? '모든 법인이라 —' : '나머지 법인만 센 하한'})` : '';
+  const vPart = (Array.isArray(rows) ? rows : []).filter(siteVeeamPartial).length;
+  const vLow = (t.runningUnknown || 0) > 0 ? '≥' : '';
+  const bPart = (n, text) => (bAll ? '—' : `${bLow}${text(n)}`);
   return {
     prot: { value: fmtNum(pa.n), sub: `법인 ${fmtNum(t.vcenters)}곳 · 켜짐 ${fmtNum(pa.on)}` },
-    rpo: { value: r?.pct == null ? '—' : `${r.pct}%`, sub: r ? `${fmtNum(r.ok)}대 — ${label} 안에 성공한 백업 있음${r.unk ? ` · 모름 ${fmtNum(r.unk)}` : ''} · 백업 안함 제외` : '' },
+    // 화면 반증 7회차(Chromium 8회차 판독): 결과를 모르는 VM 을 빼고 낸 비율은 부분 값 — 모름이 많아도 큰 초록 '100%' 로만 보였다 → '*' + 제목
+    rpo: { value: r?.pct == null ? '—' : `${r.pct}%${r.unk ? '*' : ''}`, sub: r ? `${fmtNum(r.ok)}대 — ${label} 안에 성공한 백업 있음${r.unk ? ` · 모름 ${fmtNum(r.unk)}` : ''} · 백업 안함 제외` : '',
+      title: `기준 안에 성공한 백업(Veeam · Bareos)이 있는 VM 비율 — 백업 안함 정책 제외 · 결과를 모르는 VM 은 따로${r?.unk ? ` · * = 결과를 모르는 VM ${fmtNum(r.unk)}대를 빼고 낸 비율(분모 = 충족 + 미달)` : ''}` },
     unprot: {
       value: b ? `${fmtNum(pa.unprot + b.check)}${star} · ${fmtNum(pa.unver)}` : `— · ${fmtNum(pa.unver)}`,
       sub: b ? `BackedUp ${fmtNum(b.backed)}(Veeam ${fmtNum(b.parts.veeam)} · Bareos ${fmtNum(b.parts.bareos)} · SSH ${fmtNum(b.parts.ssh)}) · 백업 안함 ${fmtNum(b.none)} · 확인 필요 ${fmtNum(b.check)} — 합 ${fmtNum(b.backed + b.none + b.check + b.unk)} · 보호 안 됨 = BackedUp 인데 백업 결과 없음 ${fmtNum(pa.unprot)} + 확인 필요 ${fmtNum(b.check)}${star ? ` · 표시 파일을 못 읽은 법인 ${pa.polUnkSites}곳 제외` : ''}` : '정책을 모름(표시 파일)',
@@ -84,19 +104,19 @@ export function summaryPolicyKpis(t, { rpoDays = 1, rows = [], em = null } = {})
     },
     // v2.781(점검 G3 B-B1) 규칙 그대로: 마지막 읽기가 실패·오래된 Veeam 서버가 있으면 Veeam 실행 수는 하한('≥N') — 그 서버의 실행 중은 모른다
     run: {
-      value: `${(t.runningUnknown || 0) > 0 ? '≥' : ''}${fmtNum((pa.run || 0) + (pa.brun || 0))}`,
-      sub: `Veeam ${(t.runningUnknown || 0) > 0 ? '≥' : ''}${fmtNum(pa.run)} · Bareos ${fmtNum(pa.brun)}${pa.bwait ? ` · 대기 ${fmtNum(pa.bwait)}` : ''}${t.stuck == null ? '' : ` · 멈춤 의심 ${fmtNum(t.stuck)}`}${(t.runningUnknown || 0) > 0 ? ` · Veeam 모름 ${t.runningUnknown}곳(마지막 읽기 실패·오래됨)` : ''}`,
-      title: t.stuck == null ? '멈춤 의심은 Bareos › 진행 현황 화면이 열려 최근 조회한 값이 있을 때만 셉니다' : undefined,
+      value: `${vLow || bLow}${fmtNum((pa.run || 0) + (pa.brun || 0))}`,
+      sub: `Veeam ${vLow}${fmtNum(pa.run)} · Bareos ${bPart(pa.brun, fmtNum)}${pa.bwait ? ` · 대기 ${bLow}${fmtNum(pa.bwait)}` : ''}${t.stuck == null ? '' : ` · 멈춤 의심 ${fmtNum(t.stuck)}`}${(t.runningUnknown || 0) > 0 ? ` · Veeam 모름 ${t.runningUnknown}곳(마지막 읽기 실패·오래됨)` : ''}${bNote}`,
+      title: [t.stuck == null ? '멈춤 의심은 Bareos › 진행 현황 화면이 열려 최근 조회한 값이 있을 때만 셉니다' : '', bWhy].filter(Boolean).join(' · ') || undefined,
     },
     r24: {
-      value: r24n ? `${fmtNum(pa.r24.ok)} / ${fmtNum(pa.r24.warn)} / ${fmtNum(pa.r24.fail)}` : '0 / 0 / 0',
-      sub: [fin(pa.win?.start) && fin(pa.win?.end) ? `백업 기간 ${hhmm(pa.win.start)}~${hhmm(pa.win.end)}` : '', longest ? `가장 오래 걸림 ${longest.name}` : ''].filter(Boolean).join(' · ') || 'VM 마지막 결과 기준',
-      title: 'VM 마다 마지막 결과(Veeam · Bareos 따로)가 최근 24시간 안에 끝난 것 — 성공 / 경고 / 실패(취소 포함)',
+      value: `${r24n ? `${fmtNum(pa.r24.ok)} / ${fmtNum(pa.r24.warn)} / ${fmtNum(pa.r24.fail)}` : '0 / 0 / 0'}${bUnk || vPart ? '*' : ''}`,
+      sub: [fin(pa.win?.start) && fin(pa.win?.end) ? `백업 기간 ${hhmm(pa.win.start)}~${hhmm(pa.win.end)}` : '', longest ? `가장 오래 걸림 ${longest.name}` : '', bUnk ? `Bareos 모름 ${fmtNum(bUnk)}곳` : '', vPart ? `Veeam 일부 못 읽음 ${fmtNum(vPart)}곳` : ''].filter(Boolean).join(' · ') || 'VM 마지막 결과 기준',
+      title: `VM 마다 마지막 결과(Veeam · Bareos 따로)가 최근 24시간 안에 끝난 것 — 성공 / 경고 / 실패(취소 포함)${bUnk || vPart ? ' · * = 결과를 모르는 법인 몫이 빠진 부분 합' : ''}${bWhy ? ` · ${bWhy}` : ''}`,
     },
     bytes: {
-      value: bytesKnown ? bytesText((pa.vbytes || 0) + (pa.bbytes || 0)) : '—',
-      sub: bytesKnown ? `Veeam ${bytesText(pa.vbytes)} · Bareos ${bytesText(pa.bbytes)}${tr ? ` · 저장소 30일 ${tr.pct > 0 ? '+' : ''}${tr.pct}%` : ''}` : '크기를 읽은 VM 이 없습니다',
-      title: 'Veeam = 복원 지점 크기 합(B&R 결과) · Bareos = VM 마다 마지막 실행 크기 합(카탈로그 전체가 아니다) · 30일 추이 = Veeam 저장소 사용(EM 이력)',
+      value: bytesKnown ? `${bUnk || vPart ? '≥' : ''}${bytesText((pa.vbytes || 0) + (pa.bbytes || 0))}` : '—',
+      sub: `${bytesKnown ? `Veeam ${(pa.vbytesN || 0) > 0 ? `${vPart ? '≥' : ''}${bytesText(pa.vbytes)}` : '—'} · Bareos ${(pa.bbytesN || 0) > 0 ? bPart(pa.bbytes, bytesText) : '—'}${tr ? ` · 저장소 30일 ${tr.pct > 0 ? '+' : ''}${tr.pct}%` : ''}` : '크기를 읽은 VM 이 없습니다'}${bNote}${vPart ? ` · Veeam 일부 못 읽음 ${fmtNum(vPart)}곳` : ''}`,
+      title: `Veeam = 복원 지점 크기 합(B&R 결과) · Bareos = VM 마다 마지막 실행 크기 합(카탈로그 전체가 아니다) · 30일 추이 = Veeam 저장소 사용(EM 이력)${bWhy ? ` · ${bWhy}` : ''}`,
     },
   };
 }
@@ -157,7 +177,8 @@ export function siteNote(r) {
   const out = [];
   if (r?.veeamState === 'unlinked') out.push('Veeam 연동 없음');
   else if (r?.veeamState && r.veeamState !== 'ok') out.push('Veeam 일부·모름');
-  if (r?.bareosDirFail) out.push('Bareos Director 조회 실패 — 결과 모름');   // 53회차 S1: 원장은 읽었지만 Director 조회가 인증 정지 · 실패(결과가 옛 값)
+  if (r?.bareosSetUnread) out.push('Bareos 설정 파일 못 읽음 — 매핑 · 결과 모름');   // 화면 반증 6회차 S6-1: 'Veeam 만' · '원장 못 읽음' 으로 말하지 않는다
+  else if (r?.bareosDirFail) out.push('Bareos Director 조회 실패 — 결과 모름');   // 53회차 S1: 원장은 읽었지만 Director 조회가 인증 정지 · 실패(결과가 옛 값)
   else if (r?.bareosUnknown) out.push('Bareos 원장 못 읽음');
   if (r?.pa && !r.pa.pol) out.push('정책 모름');
   return out.join(' · ');
@@ -185,4 +206,46 @@ export function staleQueryMatches(data, o) {
   if (!q) return false;
   return Number(q.n) === Number(o?.n) && q.unit === o?.unit && q.src === (o?.src || 'all') && q.excludeNone === (o?.excludeNone !== false)
     && q.onlyOn === (o?.onlyOn !== false) && q.includeNever === (o?.includeNever !== false) && (q.vc || '') === (o?.vc || '');
+}
+
+const HOLD_FILE = Object.freeze({ groups: '그룹', registry: '원장', settings: '설정' });
+/**
+ * Summary Bareos 카드 '다음 회차'(보안 잔여 11-27 화면 반증 9회차 N9-2 — v2.837 부터): 그룹 예약의 다음 회차와 Director 스케줄의 다음 실행 중 이른 것.
+ *   예전에는 ① 예약 보류 중(설정 · 원장 · 그룹 파일 못 읽음 — 서버 bareosGroupsHeld, 틱과 같은 판정)에도 그룹 회차를 '다음 회차' 로 보였고(고쳐질 때까지 돌지 않는다)
+ *   ② 원장을 못 읽은 범위 보기의 Director 스케줄 수가 0 이었으며(서버가 이제 null — '—') ③ 그룹 파일을 못 읽어 그룹 수가 없을 때도 덧글이 '그룹 0' 이었다.
+ *   이제 보류 중이면 그룹 회차를 '다음' 에 넣지 않고 덧글 '그룹 보류 중' · 설명에 까닭, 모르는 수는 '—'(0 이 아님).
+ * @returns {{ value:string, extra:string, title:string }}
+ */
+export function bareosNextStat(data, now = Date.now()) {
+  const g = data?.bareosGroups || null;
+  const bp = data?.bareosPolicy || null;
+  const h = data?.bareosGroupsHeld;
+  // 화면 반증 10회차 N10-2(재현): 예약 켜진 그룹이 0개(아는 0)면 보류가 돌릴 회차를 막지 않는다 — '그룹 보류 중' 덧글 · 설명을 내지 않는다.
+  //   그룹 수를 모르면(그룹 파일 못 읽음 — g null · sched 가 수 아님) 보류를 그대로 말한다(모름은 0 이 아니다).
+  const held = h && !(g && g.sched === 0) ? (HOLD_FILE[h] || '그룹') : '';
+  // Chromium 11회차 판독: 설정 · 원장을 둘 다 못 읽어도 설명이 보류 사유(틱 순서의 첫 파일) 하나만 말했다 — 응답의 못 읽음 표지로 모두 적는다(틱 순서: 그룹 → 원장 → 설정)
+  const files = held ? [...new Set([held, data?.bareosRegistryUnreadable ? '원장' : '', data?.bareosSettingsUnreadable ? '설정' : ''].filter(Boolean))] : [];
+  const next = [held ? null : g?.next, bp?.next].filter(fin).reduce((a, b) => (a == null || b < a ? b : a), null);
+  const groupPart = held ? '그룹 보류 중' : g == null ? '그룹 —' : `그룹 ${fin(g.next) ? fmtNum(g.nextN) : 0}`;
+  // 화면 반증 11회차 N11-2(재현): N10-2 가 보류 덧글을 지우며 '스케줄 —'(Director 스케줄 모름 — 원장 못 읽은 범위 보기) 표지까지 지웠다 — 아는 0(덧글 없음)과 같은 모양이었다.
+  //   스케줄 수를 모르면 덧글을 낸다('그룹 0 · 스케줄 —'). 정책 응답이 아예 없으면(bp null — Bareos 없음) 예전 그대로 없다.
+  const schedUnknown = bp != null && bp.schedules == null;
+  const extra = next != null || held || schedUnknown ? `${groupPart} · 스케줄 ${bp?.schedules == null ? '—' : fmtNum(bp.schedules)}` : '';
+  const title = '포탈 그룹 예약의 다음 회차와 Director 스케줄(정책 수집본)의 다음 실행 중 이른 것 · 그룹 수(1시간 안) · Director 스케줄 수'
+    + (held ? ` · 지금 그룹 예약은 보류 중입니다(Bareos ${files.join(' · ')} 파일을 읽지 못함 — 고쳐질 때까지 그룹 회차는 돌지 않습니다)` : '');
+  return { value: nextWhen(next, now), extra, title };
+}
+
+/**
+ * 다음 실행 시각 글 — 오늘이면 'HH:MM', 내일이면 '내일 HH:MM', 그 밖은 'M/D HH:MM'(보는 사람의 현지 날짜 기준).
+ *   Chromium 11회차 판독: Director 다음 실행이 내일 21:00 인데 '21:00' 만 보여 오늘로 읽혔다(예약 보류로 그룹 회차를 빼면 더 자주 생긴다). 모르면 '—'.
+ */
+export function nextWhen(ms, now = Date.now()) {
+  if (!fin(ms) || ms <= 0) return '—';
+  const d = new Date(ms); const n = new Date(fin(now) ? now : Date.now());
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(n)) / 86_400_000);   // 반올림 — 일광 절약 시간의 23 · 25시간 날
+  if (diff === 0) return hhmm(ms);
+  if (diff === 1) return `내일 ${hhmm(ms)}`;
+  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ms)}`;
 }

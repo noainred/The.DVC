@@ -10,7 +10,7 @@ import { STable } from '../../../components/STable.jsx';
 import Select from '../../../components/Select.jsx';
 import DataList from '../../../components/DataList.jsx';
 import { SrcBadge, StatusDot } from './parts.jsx';
-import { SRC_LABEL, parseQuery, highlight, previewAssign, pathText, opErrorText, trimPath } from '../bmFoldersText.js';
+import { SRC_LABEL, parseQuery, highlight, previewAssign, pathText, opErrorText, trimPath, assignNote, ruleSaveIssue } from '../bmFoldersText.js';
 import { pickAll, pickNotInFolder, pickNote } from './whyText.js'; // v2.994: 고르기 버튼
 
 const btn = { padding: '6px 12px', flex: 'none' };
@@ -71,17 +71,27 @@ export default function BulkAdd({ init, d, corpName, op, busy, onClose }) {
     return [...set].sort((a, b) => a.localeCompare(b, 'ko'));
   }, [d, scope, corp]);
   const inOther = rows.filter((x) => x.place === 'manual').length;
-  const canRule = tokens.include.length > 0 && (scope === 'corp' ? !!(d.corps || []).find((c) => c.vcenterId === corp)?.writable : !!d.canFleet);
+  // 규칙으로 담을 수 없는 조건(제외 글자 · 이름 밖 찾기)이면 저장을 막고 이유를 보인다 — 조용히 줄여 저장하면 뺀 서버를 규칙이 나중에 넣는다
+  const ruleIssue = ruleSaveIssue(tokens, fields);
+  const canRuleScope = scope === 'corp' ? !!(d.corps || []).find((c) => c.vcenterId === corp)?.writable : !!d.canFleet;
+  const canRule = !ruleIssue && canRuleScope;
 
   const toggleOff = (k, v) => setOff((o) => { const n = { ...o, [k]: new Set(o[k]) }; if (n[k].has(v)) n[k].delete(v); else n[k].add(v); return n; });
   const submit = async () => {
     const keys = pickedRows.filter((x) => moveExisting || x.place !== 'manual').map((x) => x.key);
-    const r = await op({ op: 'assign', path: target, keys, moveExisting, createMissing: true }, `${pv.total}대를 각 법인의 ‘${pathText(target)}’ 에 등록했습니다${pv.newFolders ? ` · 새 폴더 ${pv.newFolders}개` : ''}.`);
+    // 알림은 응답 값으로(서버가 실제로 넣은 수 · 만든 폴더 수 · 건너뛴 사유) — 미리본 수가 아니다
+    const r = await op({ op: 'assign', path: target, keys, moveExisting, createMissing: true }, (x) => assignNote(target, x));
     if (!r) return;
     if (saveRule && canRule) {
+      // 규칙 알림이 등록 결과(넣은 수 · 건너뜀)를 덮지 않게 앞에 이어 붙인다
+      const first = assignNote(target, r.result || {});
+      const saved = [];
       for (const v of tokens.include) {
         // 규칙 하나 실패가 등록을 되돌리지는 않는다 — 결과 알림으로 밝힌다(op 가 알림을 띄운다)
-        await op({ op: 'rule.add', corp: scope === 'corp' ? corp : '*', value: v, path: target }, `등록했고 규칙 ‘${v} → ${pathText(target)}’ 도 저장했습니다${d.settings?.autoRules ? '' : '(자동 규칙이 꺼져 있어 켜야 적용됩니다)'}.`);
+        const rr = await op({ op: 'rule.add', corp: scope === 'corp' ? corp : '*', value: v, path: target },
+          () => ({ ...first, text: `${first.text} 규칙 ${[...saved, v].map((x) => `‘${x} → ${pathText(target)}’`).join(' · ')} 도 저장했습니다${d.settings?.autoRules ? '' : '(자동 규칙이 꺼져 있어 켜야 적용됩니다)'}.` }));
+        if (!rr) break;
+        saved.push(v);
       }
     }
     onClose();
@@ -197,10 +207,11 @@ export default function BulkAdd({ init, d, corpName, op, busy, onClose }) {
         <div className="flex wrap gap" style={{ alignItems: 'center' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 380px', minWidth: 0, fontSize: 13 }}>
             <label className="bmf-lbl"><input type="checkbox" checked={moveExisting} onChange={(e) => { setMoveExisting(e.target.checked); if (e.target.checked && res) setChecked((s) => new Set([...s, ...rows.filter((x) => x.place === 'manual').map((x) => x.key)])); }} />이미 다른 폴더에 있는 서버도 이 폴더로 옮기기<span className="muted">(끄면 그대로 둡니다)</span></label>
-            <label className="bmf-lbl" style={canRule ? undefined : { opacity: 0.55 }} title={canRule ? undefined : (scope === 'all' ? '전 법인 규칙은 전체 범위 관리자만 저장합니다' : '이 법인에 쓸 수 없습니다')}>
+            <label className="bmf-lbl" style={canRule ? undefined : { opacity: 0.55 }} title={canRule ? undefined : (!canRuleScope ? (scope === 'all' ? '전 법인 규칙은 전체 범위 관리자만 저장합니다' : '이 법인에 쓸 수 없습니다') : ruleIssue)}>
               <input type="checkbox" disabled={!canRule} checked={saveRule && canRule} onChange={(e) => setSaveRule(e.target.checked)} />
               이 조건을 자동 규칙으로 저장<span className="muted">— 새로 인식되는 서버도 이름에 ‘{tokens.include.join('’ · ‘') || '…'}’ 가 있으면 {scope === 'corp' ? '이 법인' : '각 법인'}의 이 폴더로{d.settings?.autoRules ? '' : '(자동 규칙이 꺼져 있어 켜야 적용)'}</span>
             </label>
+            {ruleIssue && tokens.include.length && canRuleScope ? <span style={{ fontSize: 12, color: 'var(--amber)', paddingLeft: 22 }}>{ruleIssue}</span> : null}
           </div>
           <button type="button" className="logout-btn" style={btn} onClick={onClose}>취소</button>
           <button type="button" className="login-btn" style={{ ...btn, padding: '8px 16px' }} disabled={busy || !target || !pv.total} onClick={submit}>{pv.total ? `${pv.total}대 등록` : '등록'}</button>

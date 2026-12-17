@@ -9,7 +9,7 @@
 import { DAY_OFFSET_MIN } from '../util/dayKey.js';
 import { STATUS_LABEL, KIND_LABEL, actionsOf, unknownsOf, worstOf } from './rules.js';
 import { AXES } from './catalog.js';
-import { backupSummary, backupCorpRow, prevComparable, prevMode, PRODUCT_LABEL } from './backupLedger.js';
+import { backupSummary, backupCorpRow, prevComparable, prevMode, prevNoneCause, lowerBound, PRODUCT_LABEL } from './backupLedger.js';
 
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const GLYPH = { ok: '✓', warn: '!', crit: '×', unknown: '?', info: 'i' };
@@ -78,8 +78,8 @@ function itemsTable(items, name) {
 const pct = (v) => (v == null || !Number.isFinite(Number(v)) ? '—' : `${Number(v).toFixed(2)}%`);
 /** 알았음 줄(kd)이 없는 묶음의 수는 '—'(못 읽은 값을 0 으로 적지 않는다). */
 const kn = (x, v) => (x && Number(x.kd) > 0 ? num(v) : '—');
-/** 대상 · 실행 없음 — 대상 목록을 모르는 날(tu)이 있으면 아는 날의 합이라 '≥ n'(적어도). */
-const kt = (x, v) => (x && Number(x.kd) > 0 && Number(x.tu || 0) < Number(x.kd) ? `${Number(x.tu) > 0 ? '≥ ' : ''}${num(v)}` : '—');   // 모든 알았음 줄이 대상을 모르면 모름(≥ 0 이 아니다 — 반증 3회차 N3)
+/** 대상 · 실행 없음 — 대상 목록을 모르는 날(tu)이 있으면 '≥ n'(적어도) · 모든 알았음 줄이 대상을 모르면 '—'. 판정은 backupLedger.lowerBound 하나(XLSX · 웹과 같다 — 반증 4회차 N3). */
+const kt = (x, v) => { const b = lowerBound(x, v); return b ? `${b.atLeast ? '≥ ' : ''}${num(b.v)}` : '—'; };
 const STRIP = { ok: ['✓', '#15803d'], warn: ['✓', '#b45309'], fail: ['×', '#b91c1c'], none: ['–', '#64748b'], unknown: ['?', '#475569'], pre: ['·', '#94a3b8'] };
 /** 3절 합계 · 법인 줄(라우트가 붙였으면 그것 — 아니면 여기서 같은 함수로). */
 export function backupParts(bk) {
@@ -92,27 +92,34 @@ function prevText(s, key = 'f') {
   if (!mode) return '';
   if (mode === 'all') return `(앞 기간 ${num(s.prev[key])})`;
   if (mode === 'some') return `(두 기간을 다 안 ${num(s.cmp.pairs)} / ${num(s.cmp.of)} 법인 · 백업만 견주면 이번 ${num(s.cmp.cur[key])} · 앞 기간 ${num(s.cmp.prev[key])})`;
-  return s.prev.sealed ? '(앞 기간과 견줄 법인 · 백업이 없음 — 두 기간 모든 날을 안 곳이 없다)' : '(앞 기간 적재 없음 — 적재 전이거나 보관 기간 밖)';   // 원인을 가른다(반증 3회차 N4)
+  return `(앞 기간과 견주지 않음 — ${prevNoneCause(s)})`;   // 원인을 가른다(반증 3회차 N4) — HTML · 화면과 같은 글(prevNoneCause · 4회차 N4)
 }
-const failNowText = (s) => (s.failNow == null ? ' · 지금 실패 상태 모름(결과를 읽지 못함)' : `${s.failNow ? ` · 지금 실패 상태 ${num(s.failNow)}대` : ''}${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳은 지금 결과를 못 읽어 뺌)` : ''}`);
+// 반증 10회차: 0 이어도 뺀 법인이 있으면 머리말과 함께 쓴다(머리말 없이 괄호만 남으면 앞 항목 '성공률' 에 붙어 '성공률에서 뺐다' 로 읽혔다 — HTML · 화면과 같은 뜻)
+//   반증 11회차: 모든 법인을 뺐으면 합은 모름(backupSummary 가 null) — 그 까닭을 밝힌다. 반증 12회차: '다 읽지 못함'(그 법인의 일부 결과는 읽었을 수 있다 — '모두 못 읽음' 은 틀린 말).
+const failNowText = (s) => (s.failNow == null ? ` · 지금 실패 상태 모름(${s.nowPartial ? `법인 ${num(s.nowPartial)}곳은 지금 결과를 다 읽지 못함` : '결과를 읽지 못함'})`
+  : s.failNow || s.nowPartial ? ` · 지금 실패 상태 ${num(s.failNow)}대${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳은 지금 결과를 다 읽지 못해 뺌)` : ''}` : '');
 /** 3절 한 줄 요약(메일). 실을 것이 없으면 ''. */
 export function backupLine(bk, name = (vc) => vc) {
   const p = backupParts(bk);
   if (!p) return bk?.off ? `백업 성공 · 실패 — ${bk.reason || '하루 치 적재가 꺼져 있습니다'}` : bk?.error ? `백업 성공 · 실패 — ${bk.reason || '읽지 못했습니다'}` : '';
   const s = p.summary; const t = s.total; const cov = s.coverage;
-  if (!(t.kd > 0)) return `백업 — 확정된 결과가 아직 없습니다(적재 ${num(cov.sealed)} / ${num(cov.days)}일${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''})`;
+  // 반증 8회차 R8-2: 확정 결과가 없는 회차도 '주의' 를(채널 · HTML 과 같다 — 확인 불가 법인이 아직 가르지 못한 데모 법인일 수 있다)
+  if (!(t.kd > 0)) return `백업 — 확정된 결과가 아직 없습니다(적재 ${num(cov.sealed)} / ${num(cov.days)}일${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''})${bk.legacy ? `\n주의 — ${bk.legacy}` : ''}`;
   const worst = [...p.corpRows].filter((c) => c.kd > 0 && c.f > 0).sort((a, b) => b.f - a.f).slice(0, 7).map((c) => `${name(c.vc)} ${num(c.f)}`).join(' · ');
   return `백업 — 끝난 백업 ${num(t.e)} · 성공 ${num(t.ok)} · 경고 ${num(t.w)} · 실패 ${num(t.f)}${prevText(s)} · 성공률 ${pct(t.rate)}`
     + `${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''}${cov.sealed < cov.days ? ` · 적재 ${num(cov.sealed)} / ${num(cov.days)}일` : ''}`
-    + `${failNowText(s)}${worst ? `\n실패 — ${worst}` : ''}`;
+    + `${failNowText(s)}${worst ? `\n실패 — ${worst}` : ''}${bk.legacy ? `\n주의 — ${bk.legacy}` : ''}`;
 }
 /** 채널 한 줄 — '백업 실패 12(앞 기간 9) · 성공률 99.75% · 확인 불가 법인 1곳'(합계만 — 법인별 수는 메일 본문 · 보고서에 · 법인 이름이 실리는 것은 아래 조치 목록 줄). */
 export function backupChat(bk) {
   const p = backupParts(bk);
   if (!p) return '';
   const s = p.summary; const t = s.total;
-  if (!(t.kd > 0)) return `백업 — 확정된 결과 없음(적재 ${num(s.coverage.sealed)} / ${num(s.coverage.days)}일)`;
-  return `백업 실패 ${num(t.f)}${prevText(s)} · 성공률 ${pct(t.rate)}${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''}${s.failNow ? ` · 지금 실패 상태 ${num(s.failNow)}대` : ''}`;
+  // 반증 7회차 R7-2: 옛 기록 가르기 전 회차의 '주의' 는 채널 독자에게도(메일 · HTML · XLSX · 화면과 같은 글)
+  const note = bk.legacy ? `\n주의 — ${bk.legacy}` : '';
+  if (!(t.kd > 0)) return `백업 — 확정된 결과 없음(적재 ${num(s.coverage.sealed)} / ${num(s.coverage.days)}일)${note}`;
+  // 반증 9회차: 지금 실패는 메일과 같은 글(failNowText — 결과를 못 읽어 뺀 법인 · 모름을 밝힌다 · 부분 합을 전체처럼 쓰지 않는다)
+  return `백업 실패 ${num(t.f)}${prevText(s)} · 성공률 ${pct(t.rate)}${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''}${failNowText(s)}${note}`;
 }
 /** HTML 보고서의 3절. */
 function backupHtml(bk, name, no) {
@@ -122,12 +129,14 @@ function backupHtml(bk, name, no) {
   const t = s.total;
   const cov = s.coverage;
   const cmp = prevComparable(s);
+  const legacy = bk.legacy ? `<div class="note">주의 — ${esc(bk.legacy)}</div>` : '';   // 옛 기록 가르기 전에 만든 회차(반증 6회차 R6-3)
   const mode = prevMode(s);
   const tiles = `<p><span class="cnt">끝난 백업 <b>${kn(t, t.e)}</b></span><span class="cnt">성공 <b>${kn(t, t.ok)}</b> · 성공률 <b>${pct(t.rate)}</b>${cmp ? ` (앞 기간 ${pct(s.prev.rate)})` : ''}</span>`
     + `<span class="cnt">경고 <b>${kn(t, t.w)}</b></span><span class="cnt">실패 <b>${kn(t, t.f)}</b>${mode && mode !== 'none' ? ` ${prevText(s)}` : ''}</span><span class="cnt">실행 없음 <b>${kt(t, t.n)}</b></span>`
-    + `<span class="cnt">지금 실패 상태 <b>${s.failNow == null ? '—' : num(s.failNow)}</b>대${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳 뺌)` : ''}</span><span class="cnt">확인 불가 <b>${num(t.ud)}</b>(법인 · 백업 · 날)</span></p>`
+    + `<span class="cnt">지금 실패 상태 ${s.failNow == null ? '<b>—</b>' : `<b>${num(s.failNow)}</b>대`}${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳 ${s.failNow == null ? '다 읽지 못함' : '다 읽지 못해 뺌'})` : ''}</span>`   // 값이 없으면 단위를 붙이지 않는다(반증 11회차)
+    + `<span class="cnt">확인 불가 <b>${num(t.ud)}</b>(법인 · 백업 · 날)</span></p>`
     + `<div class="note">적재 ${num(cov.sealed)} / ${num(cov.days)}일${cov.sealed < cov.days ? ' — 적재 전 · 아직 확정하지 않은 날은 성공으로도 실패로도 세지 않았습니다' : ''}${s.pending ? ` · 확정 대기 ${num(s.pending)}(그 법인을 날 끝 뒤 아직 보지 못함 — 확인 불가에 넣음)` : ''}.`
-    + `${mode === 'none' ? ' 두 기간 모든 날을 안 법인 · 백업이 없어 앞 기간과 수를 견주지 않았습니다.' : ''}${t.tu > 0 ? ` 대상 · 실행 없음의 ‘≥’ 는 대상 목록을 모르는 날 ${num(t.tu)}(법인 · 백업 · 날)을 빼고 센 수입니다.` : ''} ‘실행 없음’ 은 그날 대상인데 끝난 실행이 없는 VM 입니다(주 1회 잡이면 정상 — RPO 가 판정합니다).</div>`;
+    + `${mode === 'none' ? ` 앞 기간과 수를 견주지 않았습니다 — ${prevNoneCause(s)}.` : ''}${t.tu > 0 ? ` ‘≥’ 는 적어도 그만큼이라는 뜻입니다 — 대상 목록을 모르는 날 ${num(t.tu)}(법인 · 백업 · 날)은 대상에 그날 끝난 수만 더했고 실행 없음에서는 뺐습니다.` : ''} ‘실행 없음’ 은 그날 대상인데 끝난 실행이 없는 VM 입니다(주 1회 잡이면 정상 — RPO 가 판정합니다).</div>`;   // 4회차 N3 · N4: 대상은 하한(끝난 수를 더함)이라 '빼고 센 수' 가 아니다 · 'none' 의 원인을 메일과 같게
   const prod = `<table><thead><tr><th>백업</th><th>대상</th><th>끝난 백업</th><th>성공</th><th>경고</th><th>실패</th><th>성공률</th><th>실행 없음</th><th>확인 불가(법인 · 백업 · 날)</th></tr></thead><tbody>${(bk.products || []).map((p) => {
     const x = s.products[p] || {};
     return `<tr><td>${esc(PRODUCT_LABEL[p] || p)}</td><td class="n">${kt(x, x.t)}</td><td class="n">${kn(x, x.e)}</td><td class="n">${kn(x, x.ok)}</td><td class="n">${p === 'clone' ? '—' : kn(x, x.w)}</td><td class="n">${kn(x, x.f)}</td><td class="n">${pct(x.rate)}</td><td class="n">${kt(x, x.n)}</td><td class="n">${num(x.ud)}</td></tr>`;
@@ -141,7 +150,7 @@ function backupHtml(bk, name, no) {
   };
   const daysT = s.days.length > 1 ? `<table><thead><tr><th>날</th><th>끝난 백업</th><th>실패</th><th></th><th>확인 불가(법인 · 백업)</th></tr></thead><tbody>${s.days.map(dayRow).join('')}</tbody></table>` : '';
   const multi = s.days.length > 1;
-  const corps = `<table><thead><tr><th>법인</th><th>끝난 백업</th><th>성공</th><th>경고</th><th>실패</th><th>성공률</th><th>실행 없음</th><th>확인 불가(백업 · 날)</th>${multi ? '<th>실패한 날</th><th>되풀이 VM</th>' : ''}<th>지금 실패</th></tr></thead><tbody>${[...corpRows].sort((a, b) => ((b.kd > 0 ? b.f : -1) - (a.kd > 0 ? a.f : -1)) || (b.unknownDays - a.unknownDays)).map((c) => `<tr><td>${esc(name(c.vc))}</td><td class="n">${kn(c, c.e)}</td><td class="n">${kn(c, c.ok)}</td><td class="n">${kn(c, c.w)}</td><td class="n">${kn(c, c.f)}</td><td class="n">${pct(c.rate)}</td><td class="n">${kt(c, c.n)}</td><td class="n">${num(c.unknownDays)}</td>${multi ? `<td class="n">${num(c.failDays)}</td><td class="n">${num(c.repeatVms)}</td>` : ''}<td class="n">${c.failNow == null ? '—' : num(c.failNow)}</td></tr>`).join('') || `<tr><td colspan="${multi ? 11 : 9}">적재된 법인이 없습니다.</td></tr>`}</tbody></table>`;
+  const corps = `<table><thead><tr><th>법인</th><th>끝난 백업</th><th>성공</th><th>경고</th><th>실패</th><th>성공률</th><th>실행 없음</th><th>확인 불가(백업 · 날)</th>${multi ? '<th>실패한 날</th><th>되풀이 VM</th>' : ''}<th>지금 실패</th></tr></thead><tbody>${[...corpRows].sort((a, b) => ((b.kd > 0 ? b.f : -1) - (a.kd > 0 ? a.f : -1)) || (b.unknownDays - a.unknownDays)).map((c) => `<tr><td>${esc(name(c.vc))}</td><td class="n">${kn(c, c.e)}</td><td class="n">${kn(c, c.ok)}</td><td class="n">${kn(c, c.w)}</td><td class="n">${kn(c, c.f)}</td><td class="n">${pct(c.rate)}</td><td class="n">${kt(c, c.n)}</td><td class="n">${num(c.unknownDays)}</td>${multi ? `<td class="n">${kn(c, c.failDays)}</td><td class="n">${kn(c, c.repeatVms)}</td>` : ''}<td class="n">${c.failNow == null ? '—' : num(c.failNow)}</td></tr>`).join('') || `<tr><td colspan="${multi ? 11 : 9}">적재된 법인이 없습니다.</td></tr>`}</tbody></table>`;
   const failsTotal = bk.failsTotal ?? bk.fails.length;
   const fails = (bk.fails || []).length ? `<h3 style="font-size:13px;margin:12px 0 4px">실패한 백업 ${num(failsTotal)}${multi ? '대(백업 · VM 하나에 한 줄)' : '건'}${failsTotal > bk.fails.length ? ` — 상위 ${num(bk.fails.length)}` : ''}</h3>`
     + `<table><thead><tr><th>법인</th><th>백업</th><th>VM</th>${multi ? '<th>실패한 날</th>' : ''}<th>마지막 실패</th><th>연속 실패</th><th>마지막 성공</th><th>사유</th></tr></thead><tbody>${bk.fails.map((x) => `<tr><td>${esc(name(x.vc))}</td><td>${esc(PRODUCT_LABEL[x.product] || x.product)}</td><td>${esc(x.name || x.vm)}</td>${multi ? `<td class="n">${num(x.failDays)}</td>` : ''}<td>${esc(stamp(x.endedAt))}</td><td class="n">${x.streak == null ? '—' : `${num(x.streak)}회`}</td><td>${esc(stamp(x.lastOkAt))}</td><td>${esc(x.reason || '—')}</td></tr>`).join('')}</tbody></table>`
@@ -151,7 +160,7 @@ function backupHtml(bk, name, no) {
     + `<table><thead><tr><th>VM</th><th>법인</th><th>백업</th><th>실패한 날</th>${bk.repeat[0]?.strip ? `<th>${s.days.map((d) => esc(d.label.slice(-2, -1) || d.label)).join(' ')}</th>` : ''}<th>마지막 성공</th><th>사유</th></tr></thead><tbody>${bk.repeat.map((x) => `<tr><td>${esc(x.name || x.vm)}</td><td>${esc(name(x.vc))}</td><td>${esc(PRODUCT_LABEL[x.product] || x.product)}</td><td class="n">${num(x.failDays)} / ${num(s.days.length)}</td>`
       + `${x.strip ? `<td style="font-family:Consolas,monospace;white-space:nowrap">${x.strip.map((k) => `<span style="color:${(STRIP[k] || STRIP.unknown)[1]}">${(STRIP[k] || STRIP.unknown)[0]}</span>`).join(' ')}</td>` : ''}<td>${esc(stamp(x.lastOkAt))}</td><td>${esc(x.reason || '—')}</td></tr>`).join('')}</tbody></table>`
       + (bk.repeat[0]?.strip ? '<div class="note">✓ 성공(경고 포함) · × 실패 · – 실행 없음 · ? 확인 불가 · · 적재 전</div>' : '') : '';
-  return `${head}${tiles}${prod}${daysT}<h3 style="font-size:13px;margin:12px 0 4px">법인별</h3>${corps}${fails}${rep}`;
+  return `${head}${legacy}${tiles}${prod}${daysT}<h3 style="font-size:13px;margin:12px 0 4px">법인별</h3>${corps}${fails}${rep}`;
 }
 
 /**

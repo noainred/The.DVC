@@ -44,6 +44,7 @@
 - (v2.971) 베어메탈 I/O 구간 평균은 디스크별 카운터로 · 바쁨 평균 = 가장 바쁜 디스크 · 피크 ≥ 구간 평균 · 묶음 피크 부분 합 금지 · 위임 결과 BIG_JSON + gzip
 - v2.926 — 아이실론 노드 부하 시계열(네트워크·디스크·CPU). 규칙은 `storage/nodeLoad.js`(순수), 적재·조회는 `db.js`, 수집 키는 `collectors/isilonNodeLoad.js`
 - (v2.965) PowerScale 장비 점검(독립 도구 ps-inspect) — 주간 20항목 · 사실 저장 · 읽을 때 판정 · 엣지 로컬 실행 · 주간 보고서 · Top 10 노드 편중
+- (v3.90.0) 스토리지 연결 끊김 표시 — 생존 확인은 포탈 서비스 상태(svcstatus) 재사용 · 판정 linkViewOf 하나 · 수집 기본 10분 · 수집 실패 메일
 
 ## 본문
 38. **v2.965 — PowerScale 장비 점검(독립 도구 `ps-inspect` · 메뉴 '스토리지 › PowerScale 장비 점검' · 사용자 범위 '1차 + 2차')**(설계 `docs/design/powerscale-inspection/README.md` · 코드 `server/src/storage/inspect/*` · 회귀 `server/test/psInspect2965.test.js` · `web/src/views/tools/psInspect/psInspectText.test.jsx`):
@@ -964,3 +965,30 @@
   SSH 수집까지 멈추는 것을 막는다 · level 은 그대로 옮긴다). 변이 5건(줄이기 제거 · level 누락 · REST 인증 거절 재던짐 · 인증 멈춤에 시한 · 지문 무시)을 `unityMetricsSsh3460` 이 잡는다.
   ⑤ 진단(`sampleDiag`)에 via(rest|ssh) · restSkip(auth|other) · restError — 화면 사유 카드 · 장비 화면이 보인다(비-admin 은 restError 가림). 이유 판정의 'ssh' 사유는 없어졌다(옛 엣지는 no-samples).
   ⚠ uemcli 지표 명령의 옵션 · 출력 모양은 **실장비 미확인**(레코드 · 표 두 모양을 받는다 · 못 읽으면 표본 없음 + 원문 앞부분이 probe.errors). SSH 표본은 5분마다 장비 로그인 1~2회.
+- **v3.90.0 — 스토리지 연결 끊김 표시 · 수집 기본 10분 · 수집 실패 메일**(사용자 신고 2026-12-15 "‘스토리지 현황’ 메뉴에서는 아이실론이 1일전에 끊겨도 ‘정상’" ·
+  요청 "수집은 10분마다 · 살아있는지 여부는 1분마다 · 설정에서 지정 · 연결 끊기면 관리자에게 메일" · 시안 `docs/design/storage-stale/` · 전체 검증). 회귀 `server/test/storageLink3900.test.js` ·
+  web `views/tools/storageLinkText.test.js` · `views/storageLinkMailText.test.js`.
+  ① **생존 확인은 새로 만들지 않았다 — 포탈 서비스 상태 모니터링(svcstatus)이 이미 한다**(등록된 주소:포트 TCP · 기본 60초 · 연속 3회 끊김 · 엣지 몫은 엣지가 잰다 · 메일 종류 `svc-status`).
+  시안(2차)은 새 폴러 · 엣지 보고 경로를 그렸지만 구현 직전 이 모듈을 찾아 재사용으로 바꿨다(판정 코어 하나 — svcstatus/CLAUDE.md). 주기 · 횟수 · 끊김 메일은 **그 설정이 진실**이고
+  설정 › 스토리지 수집 주기는 그 값을 읽어 보이며 그 화면으로 보낸다(두 곳에서 고치게 두지 않는다).
+  ② 서버: `svcstatus/service.js storageLinkStates()` 가 스토리지 대상 행(`set:storage-api|<id>` · `set:storage-ssh|<id>` — 첫 `|` 뒤 전부가 장비 id)을 장비 id 로 꿴다 —
+  **칸(25시간)을 읽지 않는다**(`currentRows({ buckets:false })` — 30초 폴링 응답 경로) · 10초 메모 · 진행 중 계산 공유 · 던지지 않는다(null). `/tools/storage` 가 장비마다 `link`
+  (state · reason · since · lastTs · failStreak · by · byEdge · failKind — **주소 · 포트 없음**) · 응답 `linkRules`(주기 · 횟수 · 켜짐)를 싣는다. 엣지 노드에서는 싣지 않는다(svcstatus 는 중앙 전용).
+  ③ 웹 판정은 `views/tools/storageLinkText.js linkViewOf` **하나**(표 · 안내 · KPI · 법인 칩 · 관제 콘솔 `consoleData.storageRows(…, resp)`): `cut` = 서비스 상태 끊김(장비) ·
+  엣지가 재는 장비의 '못 잼'(엣지 사유 — `EDGE_QUIET_REASONS`) **이면서** 수집 낡음(엣지) · 연결 판정이 없는데 수집 낡음(새 값 없음) / `stalled` = 포트는 응답하는데 수집 낡음(끊김이라 부르지 않는다) /
+  `up` / `none`. 낡음은 `storageFaultText.isStaleSnap`(경계 = 서버 주기 × 3 + push — 지어내지 않는다 · 주기를 모르면 판정하지 않는다). **'못 잼' 만으로는 끊김이 아니다**(옛 엣지 · DB 못 읽음일 수 있다).
+  끊김 · 수집 멈춤의 용량은 '그때 값' 이라 **합계에서 뺀다**(Overview `storageCapacityTotals` 의 stale 과 같은 판단 · 뺀 대수를 KPI 가 밝힌다).
+  ④ 수집 실패 메일(`storage/collectMail.js` · 종류 `storage-collect` · 중앙 전용 1분 틱): 포트는 열렸는데 로그인 · API 가 실패하는 장비 — 연속 `after`(기본 2)회 · 인증 정지 즉시 · 회복 한 통 ·
+  **처음 본 장비는 기준점만**(기준점이 실패면 한 번 회복된 뒤부터 센다) · 새 결과만 센다(식별 = `edgeCollectedAt` → `collectedAt`) · 서비스 상태 끊김인 장비는 보내지 않는다(같은 사건 두 통 금지) ·
+  정책상 못 보냄은 커서 이동 · 발송 실패는 커서 유지 + 10분 뒤 · 글의 장비 주소는 '(장비 주소)'(대소문자 무시 · 길이 먼저 자름) · 상태 파일은 바뀐 때만 쓰고 `RUNTIME_STATE_NAMES` + `registerStateFile`.
+  설정 `storage-collect-mail.json`(공용 로더 — 읽기 오류 중 저장 409 · 빈 칸 유지 · 받는 사람 형식 · 상한 400) · 라우트 `/tools/storage/collect-mail` 관리자 ∧ 전체 범위 · 감사 로그.
+  ⑤ 수집 기본 주기 1시간 → **10분**(`intervals.js` — v2.531 의 1시간은 Unity SSH 수집기 부담 때문이었다 · 부담이 큰 법인은 엣지별 값으로 늘린다). 이미 값을 정해 둔 곳(중앙 · env)은 그대로.
+  ⑥ **5축 점검 · 반증에서 고친 것**(회귀가 각각 고정): 엣지 실효 주기는 엣지가 push 본문 `pollMs` 로 알려 주고(`central/storageEdge.js cleanEdgePollMs` 정제 · `edgeStoragePollMsOf`),
+  알려 주지 않는 옛 엣지는 **옛 기본 1시간**(`storageMon.js LEGACY_EDGE_POLL_MS`) — 중앙 기본 10분으로 재면 1시간 주기 엣지가 매시간 약 25분 '수집 멈춤' 이었다 ·
+  수집 실패 중(`snap.ok` false — 인증 정지 등)인 장비는 낡아도 '수집 멈춤' 이 아니다(상태 열 '실패' 가 맞는 안내) · 끊김 판정 **뒤에** 수집이 성공했으면 끊김이 아니다(재는 포트 ≠ 수집 포트 — 엣지 env 포트) ·
+  `EDGE_QUIET_REASONS` 는 `edge-silent` 하나(edge-missing · waiting · old-version 은 엣지가 끊긴 것이 아니다 — 서버 사유 표와 시험이 대조) · 상태 열 정렬에 `_lv` ·
+  화면에 상태 · 정책 코드 원문 대신 낱말 · 수집 실패 메일은 svcstatus 끊김 메일이 **실제로 나가는 설정일 때만** 뺀다(측정 · 스토리지 · 끊김 알림 · 메일 종류) ·
+  연결이 끊긴 동안의 실패는 세지 않는다(복구 직후 사후 '실패' + '회복' 두 통) · 정책상 못 보낸 실패는 커서 `skipped`(회복 메일 없음) · 재시도한 회복 메일에 실패 시작 시각 ·
+  글의 주소는 공용 `addressMask.makeScrubber` + 글자 속 IPv4(호스트명 등록 장비의 해석된 IP · IPv6 리터럴은 가리지 않는다) · 데모 계정 `READ_DENY` 에 `/api/tools/storage/collect-mail`.
+  **남긴 것**: 엣지가 통째로 끊긴 경우의 메일은 svcstatus '못 잼' 메일(기본 30분 뒤 — `alerts.unknownMin`)이고, 엣지 포탈 자체의 TCP 끊김은 svcstatus `collector` 대상이 3분 안에 알린다 ·
+  기준점이 실패인 장비(업그레이드 전부터 실패)는 수집 실패 메일을 받지 않는다(화면 '실패' 는 그대로) · 관제 콘솔 표의 상태 열은 1440px 에서 가로 스크롤 뒤에 있다(예전과 같다).

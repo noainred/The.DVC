@@ -25,6 +25,8 @@ const DAY = 24 * H;
 const T0 = Math.floor(Date.now() / H) * H;   // 정시 경계로 고정(규칙 — 순수 판정용)
 const CURSOR = path.join(TMP, 'vcenter-logs-cursor.json');
 const P = await import('../src/logs/poller.js');
+// v3.80 3차: 커서 파일은 대기열 원자 쓰기(스레드 풀) — 파일을 읽거나 손대기 전에 줄이 빌 때까지 기다린다(디스크에 실제로 닿은 본문을 본다).
+const { queuedIdle } = await import('../src/util/queuedWrite.js');
 const D = await import('../src/logs/db.js');
 const { saveLogSettings } = await import('../src/logs/settings.js');
 
@@ -33,7 +35,7 @@ function fakeVcenter() {
   const state = { events: [], view: [], served: 0, begins: [], snaps: [] };
   const srv = http.createServer((req, res) => {
     let b = ''; req.on('data', (d) => { b += d; });
-    req.on('end', () => {
+    req.on('end', async () => {
       const op = (/<(\w+) xmlns="urn:vim25"/.exec(b) || [])[1] || '?';
       const send = (x) => { res.setHeader('Content-Type', 'text/xml'); res.end(`<soapenv:Envelope><soapenv:Body>${x}</soapenv:Body></soapenv:Envelope>`); };
       if (op === 'RetrieveServiceContent') return send('<RetrieveServiceContentResponse><returnval><propertyCollector>pc</propertyCollector><rootFolder>rf</rootFolder><viewManager>vm</viewManager><sessionManager>sm</sessionManager><eventManager>em</eventManager><about><version>8.0</version></about></returnval></RetrieveServiceContentResponse>');
@@ -47,6 +49,7 @@ function fakeVcenter() {
       }
       if (op === 'ReadNextEvents') {
         let snap = null;
+        await queuedIdle();   // 직전 묶음 뒤 넘긴 중간 저장이 디스크에 닿은 뒤의 파일
         try { snap = JSON.parse(fs.readFileSync(CURSOR, 'utf8')); } catch { /* 아직 없다 */ }
         state.snaps.push(snap);
         const n = Number((/<maxCount>(\d+)<\/maxCount>/.exec(b) || [])[1] || 0);
@@ -70,6 +73,7 @@ const freshDb = async (name) => {
   const dir = path.join(TMP, name); fs.mkdirSync(dir, { recursive: true });
   saveLogSettings({ enabled: true, minSeverity: 'info', pollIntervalMin: 10, storagePath: dir });
   D.resetLogsDb();
+  await queuedIdle();   // 앞 시험의 대기 본문이 지운 파일을 되살리지 않게
   try { fs.rmSync(CURSOR, { force: true }); } catch { /* */ }
   P._resetCursorsForTest();
   return D.getLogsDb();
@@ -198,6 +202,7 @@ test('D-I2 — 따라잡는 도중 묶음 적재 뒤 커서를 중간 저장한�
       assert.equal(state.snaps[k].db?.path, db.path, '중간 저장도 이번 주기 DB 키를 싣는다');
       assert.ok(state.snaps[k].vcenters.gone, '중간 저장은 등록부 정리를 하지 않는다');
     }
+    await queuedIdle();
     const end = JSON.parse(fs.readFileSync(CURSOR, 'utf8'));
     assert.equal(end.vcenters.oc2.readTs, base + 349_000);
     assert.equal(end.vcenters.gone, undefined, '주기 끝 저장은 등록부에 없는 vCenter 를 지운다');
@@ -210,6 +215,7 @@ test('D-I2 — 따라잡는 도중 묶음 적재 뒤 커서를 중간 저장한�
     assert.equal(readTsAt(1), base + 99_000, '첫 묶음 뒤 저장(마지막 저장이 60초보다 오래전)');
     assert.equal(readTsAt(2), base + 99_000, '60초 안에는 다시 쓰지 않는다');
     assert.equal(readTsAt(3), base + 99_000);
+    await queuedIdle();
     assert.equal(JSON.parse(fs.readFileSync(CURSOR, 'utf8')).vcenters.oc2.readTs, base + 349_000, '주기 끝 저장은 스로틀과 무관');
   } finally { w.mock.restore(); l.mock.restore(); await closeSrv(srv); P._resetCursorsForTest(); }
 });

@@ -16,6 +16,7 @@
  *   LRU 로 들고 있어 사용자·필터 조합이 그 안이면 설계 의도(스냅샷당 1회 계산)대로 동작한다.
  *   엔트리 수는 (엔드포인트 42개 × MAX_PER_NAME) 로 유계이고, 값은 스냅샷이 넘어가면 교체된다.
  */
+import { inRetryWindow } from './jsonFileRead.js';
 import { withJob } from '../perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
 
 // v2.503(성능 감사 P3): 기본값 12 는 **운영 vCenter 수(28, 30+ 확장 예정)보다 작다**.
@@ -77,7 +78,8 @@ export async function snapMemo(name, key, ttlMs, compute, { dropSuperseded = fal
   if (cur) {
     // v2.447(감사 B14): 'has' 플래그로 값 유무를 판정한다 — undefined 를 '값 없음'과 '계산 중'의
     // 겸용 센티널로 쓰면 compute() 가 정상적으로 undefined 를 돌려주는 순간 영구 캐시 미스가 된다.
-    if (cur.has && (now - cur.at) < ttlMs) { touch(b, key, cur); return cur.value; }
+    // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 설정 상태 memo 가 역행 뒤 1시간이 지나도 '설정 파일을 읽지 못함' — memoJson 의 모든 라우트 캐시가 이 판정을 탄다)
+    if (cur.has && inRetryWindow(now, cur.at + ttlMs, ttlMs)) { touch(b, key, cur); return cur.value; }
     if (cur.promise) return cur.promise;                                     // 진행 중 계산에 합류
   }
   const promise = (async () => {

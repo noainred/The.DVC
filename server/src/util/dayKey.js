@@ -17,6 +17,8 @@
  * 빈 문자열·비수치는 무시하고 **0 은 유효한 값(UTC)** 이다.
  */
 export const DEFAULT_DAY_OFFSET_MIN = 540;
+/** 받는 오프셋의 상한(분 · ±) — 이보다 큰 값은 버리고 기본값을 쓴다. 어느 설정으로 센 날이든 그 날의 시각 범위가 이 안에서 정해진다(정기 보고 원장의 옛 줄 찾기가 기댄다). */
+export const DAY_OFFSET_MAX_MIN = 14 * 60;
 export const DAY_MS = 86_400_000;
 
 /** env 에서 오프셋(분)을 고른다. 순수 — 테스트가 우선순위·0 허용을 고정한다. (키를 풀어 쓴 이유: scripts/env-doc.mjs 가 `env.X` 를 읽는다) */
@@ -25,7 +27,7 @@ export function resolveDayOffsetMin(env = process.env) {
   for (const v of candidates) {
     if (v == null || String(v).trim() === '') continue;
     const n = Number(v);
-    if (Number.isFinite(n) && Math.abs(n) <= 14 * 60) return n;
+    if (Number.isFinite(n) && Math.abs(n) <= DAY_OFFSET_MAX_MIN) return n;
   }
   return DEFAULT_DAY_OFFSET_MIN;
 }

@@ -5,10 +5,13 @@ import { loadMetricsSettings, saveMetricsSettings, METRICS_LIMITS, metricsSettin
 import { forceGpuUtilCollect, clearGpuUtilForce } from '../../vcenter/soapClient.js';
 import { metricsSamplerStatus, rescheduleMetricsSampler } from '../../metrics/sampler.js';
 import { loadGpuGuestSettings, saveGpuGuestSettings, redactGpuGuestSettings, resolveVmCreds, resolveCollectMethod, gpuGuestSettingsLoadError } from '../../gpu/settings.js';
-import { gpuGuestStatus, rescheduleGpuGuestPoller, gpuHostIds, vmUsesGpu, getGpuGuestDiag } from '../../gpu/poller.js';
-import { testVmGuest, VimSoapClient } from '../../gpu/guestops.js';
+import { gpuGuestStatus, rescheduleGpuGuestPoller, gpuHostIds, vmUsesGpu, getGpuGuestDiag, SSH_HELD_TEXT } from '../../gpu/poller.js';
+import { testVmGuest, VimSoapClient, guestManagerRefs } from '../../gpu/guestops.js';
 import { onDemandLogin, onDemandErrorFields } from '../../vcenter/dsBrowse.js'; // v2.743(감사 VC-03): 주문형 vCenter 로그인 문
-import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps } from '../../gpu/sshCollect.js';
+import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps, gpuSshStopDev } from '../../gpu/sshCollect.js';
+// 14회차(반증 R14-M3 · 사용자 결정): 게스트 테스트도 포탈 전체 계정 장부 — 대상 준비 · 수동 실행 손잡이 · 건너뜀 글은 게스트 계정 추가와 같은 한 벌
+import { isSystemVm, guestCredsOf, vmStopOf, ACCT_THRESHOLD, COOL_MIN } from '../../ossec/acctGate.js';
+import { createManualAcctRun, cfgOrInput, sharedCredsOf, shuffleManual, manualBlockedText, NO_LINUX_ON_WINDOWS, SYSTEM_VM_TEXT } from '../../guest/acctManual.js';
 import { listPhysical, addPhysical, updatePhysical, removePhysical, getPhysicalRaw, findPhysicalByHost, physicalHostIssue, physicalRegistryLoadErrorSummary, physicalWriteRefusal } from '../../gpu/physicalRegistry.js';
 import { getAllPhysicalGpu } from '../../gpu/physicalStore.js';
 import { physicalPollerStatus, pollPhysicalOnce, reschedulePhysicalPoller } from '../../gpu/physicalPoller.js';
@@ -465,6 +468,16 @@ adminRouter.post('/gpu-physical/test', adminOnly, fleetOnly, textFields('host', 
 
 //   { vcenterId, items: [{ vmId, username, password, useShared }] }
 // useShared=true 면 법인 공용 계정으로, 아니면 입력한(없으면 저장된 VM별) 계정으로 테스트.
+/*
+ * 14회차(반증 R14-M3 · 사용자 결정 '두 길도 장부에'): 이 테스트도 포탈 전체 계정 장부에 붙는다(guest/acctManual.js — 심층 검색과 같은 꼴).
+ *   · 누름 한 번(요청 하나)이 수동 실행 하나 · 끊긴 계정은 식힘 안 0 · 그 뒤 누를 때마다 1 · 건너뛴 VM 은 결과 행에 사유(acctSkipped — 실패가 아니다).
+ *   · 대상 준비 공용: vCLS 는 빼고 · Windows VM 에 Linux 공용 계정을 쓰지 않는다 · 손으로 넣은 계정은 |input 자리.
+ *   · 게스트가 계정을 받아들이면(로그인 ✓ — 확인 호출 · SSH 로그인 · 결과가 옴) 장부의 '통함'(다른 도구와 같은 근거 — 계정 · vCenter 기록이 풀린다:
+ *     GPU 화면만 쓰는 운영자도 계정을 고친 뒤 여기서 다시 여는 길) · 계정 거부면 장부의 거부.
+ *   · VM 단위 기록(vm|)은 그 VM 의 주기 도구가 쓰는 계정일 때만 쓰고 지운다. 이 테스트는 그 기록이 있는 VM 도 시도한다(멈춘 VM 을 다시 확인하는 길 — 장부가 계정 단위로 막는다).
+ *   · auto: 게스트 작업이 **계정을 거부**하면 SSH 로 다시 보내지 않는다(폴러 규칙 v2.590 F2 — 예전에는 VM 하나에 틀린 비밀번호 3번).
+ *     게스트 작업이 받아들였는데 읽지 못했거나 Tools 문제면 SSH 로 넘어간다(그 VM 에 SSH 폴백 전용 기록 ssh| 이 있으면 넘어가지 않는다 — 폴러와 같다).
+ */
 adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
   const { vcenterId, items } = req.body || {};
   const revealCreds = !!req.body?.revealCreds; // 관리자 디버그: 실행 로그에 실제 id/pw 평문 표시(응답에만, 디스크/중앙 미기록)
@@ -492,7 +505,12 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
   if (!vc) return res.status(404).json({ error: '등록된 vCenter 아님' });
   const limit = Math.min(Math.max(1, s.concurrency || 4), 8);
   const results = new Array(items.length);
+  const reqMethod = ['guestops', 'ssh', 'auto'].includes(req.body?.method) ? req.body.method : (s.collectMethod || 'guestops');
+  // 건너뜀 · 거부 · 끊김의 수(심층 검색 응답 auth 와 같은 뜻 — 화면은 행마다의 사유를 보인다)
+  const auth = { acctSkipped: 0, vmAuthFailed: 0, systemSkipped: 0, noCreds: 0, cut: [], vcStopped: [], threshold: ACCT_THRESHOLD, coolMin: COOL_MIN };
+  const skipRow = (it, error, msg, extra = {}) => ({ vmId: it.vmId, login: false, read: false, error, trace: [{ t: Date.now(), msg: `✗ 건너뜀 — ${msg || error}` }], ...extra });
   let c;
+  let acct = null;
   try {
     c = new VimSoapClient(vc);
     // v2.743(감사 VC-03): 관리자가 누른 테스트 — 주문형 로그인 문을 지난다. 비활성·점검중·엣지 위임(site) vCenter 는 이 포탈이
@@ -509,85 +527,130 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
         results: items.map((it) => ({ vmId: it?.vmId, login: false, read: false, error: e.message, trace: [{ t, msg: `✗ vCenter 로그인 안 함 — ${e.message}` }] })),
       });
     }
-    const q = items.map((it, i) => ({ it, i }));
-    const workers = Array.from({ length: Math.min(limit, q.length) }, async () => {
-      while (q.length) {
-        const { it, i } = q.shift();
-        const v = vmById.get(it.vmId);
-        if (!v) { results[i] = { vmId: it.vmId, login: false, read: false, error: 'VM을 찾을 수 없음', trace: [{ t: Date.now(), msg: '✗ 건너뜀 — VM을 스냅샷에서 찾을 수 없음' }] }; continue; }
-        if (v.toolsStatus !== 'RUNNING') { results[i] = { vmId: it.vmId, login: false, read: false, error: 'VMware Tools 미실행', trace: [{ t: Date.now(), msg: `✗ 건너뜀 — VMware Tools 미실행(status=${v.toolsStatus || '?'}) · 게스트 작업 불가` }] }; continue; }
-        if (v.powerState !== 'POWERED_ON') { results[i] = { vmId: it.vmId, login: false, read: false, error: 'VM 전원 꺼짐', trace: [{ t: Date.now(), msg: '✗ 건너뜀 — VM 전원 꺼짐' }] }; continue; }
-        const isWindows = /windows/i.test(v.guestOS || '');
-        // 자격증명 결정: useShared면 법인 공용(OS별), 아니면 입력값(빈 비번은 저장값) → 없으면 해석값.
-        const vcShared = s.vcenters[vcenterId] || {};
-        const sharedForOs = (isWindows && vcShared.winUsername)
-          ? { username: vcShared.winUsername, password: vcShared.winPassword || '' }
-          : (vcShared.username ? { username: vcShared.username, password: vcShared.password || '' } : null);
-        let creds;
-        if (it.useShared) creds = sharedForOs;
-        // passwordless = 비번 없는 계정 → 빈 비번으로 인증(저장값으로 폴백하지 않음).
-        else if (it.username) {
-          // 98회차(재현): 저장 경로(gpu/settings.js carriedPw — v2.611 계정명이 바뀌면 저장 비밀번호를 승계하지 않는다)와 같은 판정. 예전에는 입력한 계정명이
-          //   저장된 VM 별 계정과 달라도 그 VM 의 저장 비밀번호를 새 계정명으로 보냈다(틀린 조합의 로그인 — 계정 잠금 위험 · 다른 계정에 저장 비밀번호 노출).
-          const storedVm = vcShared.vms?.[it.vmId];
-          if (!it.passwordless && !it.password && storedVm?.password && accessMoved(storedVm, { username: it.username }, ['username'])) {
-            results[i] = { vmId: it.vmId, login: false, read: false, error: '계정명이 저장값과 달라 저장된 비밀번호를 쓰지 않습니다 — 비밀번호를 입력해 주세요.', trace: [{ t: Date.now(), msg: '✗ 건너뜀 — 입력한 계정명이 저장된 VM 계정과 달라 저장 비밀번호를 보내지 않음' }] };
-            continue;
-          }
-          creds = { username: it.username, password: it.passwordless ? '' : (it.password || (storedVm?.password || '')), passwordless: !!it.passwordless };
+    // 1) 대상 준비 — 계정 · 건너뜀 사유를 정한다(로그온 없음)
+    const plan = [];
+    items.forEach((it, i) => {
+      const v = vmById.get(it.vmId);
+      if (!v) { results[i] = skipRow(it, 'VM을 찾을 수 없음', 'VM을 스냅샷에서 찾을 수 없음'); return; }
+      if (v.toolsStatus !== 'RUNNING') { results[i] = skipRow(it, 'VMware Tools 미실행', `VMware Tools 미실행(status=${v.toolsStatus || '?'}) · 게스트 작업 불가`); return; }
+      if (v.powerState !== 'POWERED_ON') { results[i] = skipRow(it, 'VM 전원 꺼짐'); return; }
+      if (isSystemVm(v)) { auth.systemSkipped += 1; results[i] = skipRow(it, SYSTEM_VM_TEXT, '', { acctSkipped: true }); return; }
+      const isWindows = /windows/i.test(v.guestOS || '');
+      const vcShared = s.vcenters[vcenterId] || {};
+      // 그 VM 의 주기 도구가 쓰는 계정(Windows VM 에 Linux 공용 계정 금지 — guestCredsOf)
+      const cfg = guestCredsOf(resolveVmCreds(s, vcenterId, it.vmId, isWindows), isWindows);
+      // 자격증명 결정: useShared면 법인 공용(OS별), 아니면 입력값(빈 비번은 저장값) → 없으면 해석값.
+      let picked = null; let typed = false; let noWhy = '';
+      if (it.useShared) { const sh = sharedCredsOf(vcShared, isWindows); picked = sh.creds; noWhy = sh.why; }
+      // passwordless = 비번 없는 계정 → 빈 비번으로 인증(저장값으로 폴백하지 않음).
+      else if (it.username) {
+        // 98회차(재현): 저장 경로(gpu/settings.js carriedPw — v2.611 계정명이 바뀌면 저장 비밀번호를 승계하지 않는다)와 같은 판정. 예전에는 입력한 계정명이
+        //   저장된 VM 별 계정과 달라도 그 VM 의 저장 비밀번호를 새 계정명으로 보냈다(틀린 조합의 로그인 — 계정 잠금 위험 · 다른 계정에 저장 비밀번호 노출).
+        const storedVm = vcShared.vms?.[it.vmId];
+        if (!it.passwordless && !it.password && storedVm?.password && accessMoved(storedVm, { username: it.username }, ['username'])) {
+          results[i] = skipRow(it, '계정명이 저장값과 달라 저장된 비밀번호를 쓰지 않습니다 — 비밀번호를 입력해 주세요.', '입력한 계정명이 저장된 VM 계정과 달라 저장 비밀번호를 보내지 않음');
+          return;
         }
-        else creds = resolveVmCreds(s, vcenterId, it.vmId, isWindows);
-        if (!creds || !creds.username) { results[i] = { vmId: it.vmId, login: false, read: false, error: '계정 없음', trace: [{ t: Date.now(), msg: '✗ 건너뜀 — 사용할 계정 없음(공용/별도 계정 미설정)' }] }; continue; }
+        // 저장된 VM 별 비밀번호를 물려받은 경우(같은 계정명 · 비밀번호 칸 비움)만 설정 계정(VM 별 — source 'vm') · 그 밖은 손으로 넣은 계정(input)
+        const inherited = !it.passwordless && !it.password && !!storedVm?.password;
+        typed = !inherited;
+        picked = { username: it.username, password: it.passwordless ? '' : (it.password || (storedVm?.password || '')), passwordless: !!it.passwordless, ...(inherited ? { source: 'vm' } : {}) };
+      } else { picked = cfg; if (!cfg) noWhy = resolveVmCreds(s, vcenterId, it.vmId, isWindows)?.username ? NO_LINUX_ON_WINDOWS : ''; }
+      if (!picked || !picked.username) {
+        auth.noCreds += 1;
+        results[i] = skipRow(it, noWhy || '계정 없음', noWhy || '사용할 계정 없음(공용/별도 계정 미설정)');
+        return;
+      }
+      const { creds, isCfg } = cfgOrInput(cfg, picked, { typed });
+      // SSH 접속 고정 IP: 요청에 실린 선택값(it.ip, 저장 전 실시간 테스트) 우선, 없으면 저장된 vmIps.
+      const preferIp = it.ip !== undefined ? String(it.ip || '').trim() : ((s.vcenters[vcenterId]?.vmIps || {})[it.vmId] || '');
+      // v2.480(3차 감사 S5): 요청에 비밀번호를 직접 싣지 않은(공용/저장 자격증명) 테스트는 SSH 대상 IP 를 그 VM 의 알려진 IP 로만 —
+      // {vmId, useShared:true, ip:'공격자'} 로 법인 공용 비밀번호를 외부 sshd 에 보내던 경로 차단.
+      // 전체 점검 36회차 F1(재현 — 높음): 판정은 '요청에 글자가 있나' 가 아니라 **이번에 쓸 비밀번호가 요청 본문에서 왔나** 다 — 예전에는
+      //   useShared:true 에 아무 username/password 를 덧붙이면 이 검사를 건너뛰고 실제로는 저장된 법인 공용 비밀번호를 임의 IP 의 sshd 로 보냈다.
+      //   useShared 는 본문 계정을 무시하므로 언제나 핀 검사 · 별도 계정도 비밀번호를 저장값에서 물려받으면 핀 검사.
+      const ownSecret = !it.useShared && !!it.username && (!!it.password || !!it.passwordless);
+      if (preferIp && !ownSecret) {
+        // v2.606(LEFT2606-01): 폴러와 같은 판정 헬퍼(gpu/sshCollect.js pinnedIpCheck)를 쓴다.
+        const pin = pinnedIpCheck(v, preferIp);
+        if (!pin.ok) { results[i] = { vmId: it.vmId, login: false, read: false, error: '요청 IP 가 이 VM 의 알려진 IP 가 아님', trace: [{ t: Date.now(), msg: `✗ 거부 — ${preferIp} 는 VM 의 알려진 IP(${pin.known.join(', ') || '없음'})가 아닙니다(저장 자격증명 보호)` }] }; return; }
+      }
+      plan.push({ it, i, v, isWindows, creds, isCfg, preferIp });
+    });
+    // 2) 장부(수동 실행 하나) — 대상 차례는 섞는다(다른 도구와 같은 대상 준비)
+    const managers = plan.length ? await guestManagerRefs(c) : null;
+    const made = createManualAcctRun({ vcId: vcenterId, session: c, managers, concurrency: limit, targets: plan });
+    acct = made.run;
+    await poolRun(shuffleManual(plan), limit, async ({ it, i, v, isWindows, creds, isCfg, preferIp }) => {
+      const g = acct.gateOf(creds);
+      acct.manualProbation(vcenterId, creds);   // 멈춰 있던 vCenter(soft 기록 · 30분 지남)는 첫 통함까지 하나씩 — 다른 도구와 같은 규칙
+      const release = await acct.acquire(g, vcenterId);
+      try {
+        const bw = acct.blockedWhy(g, vcenterId, creds);
+        if (bw) { auth.acctSkipped += 1; results[i] = skipRow(it, manualBlockedText(bw), '', { acctSkipped: true }); return; }
         const moref = morefOf(v.id, v.vcenterId || vcenterId);
         const dlHosts = dlByHost.get(v.host) || [];
-        // SSH 접속 고정 IP: 요청에 실린 선택값(it.ip, 저장 전 실시간 테스트) 우선, 없으면 저장된 vmIps.
-        const preferIp = it.ip !== undefined ? String(it.ip || '').trim() : ((s.vcenters[vcenterId]?.vmIps || {})[it.vmId] || '');
-        // v2.480(3차 감사 S5): 요청에 비밀번호를 직접 싣지 않은(공용/저장 자격증명) 테스트는 SSH 대상 IP 를 그 VM 의 알려진 IP 로만 —
-        // {vmId, useShared:true, ip:'공격자'} 로 법인 공용 비밀번호를 외부 sshd 에 보내던 경로 차단.
-        // 전체 점검 36회차 F1(재현 — 높음): 판정은 '요청에 글자가 있나' 가 아니라 **이번에 쓸 비밀번호가 요청 본문에서 왔나** 다 — 예전에는
-        //   useShared:true 에 아무 username/password 를 덧붙이면 이 검사를 건너뛰고 실제로는 저장된 법인 공용 비밀번호를 임의 IP 의 sshd 로 보냈다.
-        //   useShared 는 본문 계정을 무시하므로 언제나 핀 검사 · 별도 계정도 비밀번호를 저장값에서 물려받으면 핀 검사.
-        const ownSecret = !it.useShared && !!it.username && (!!it.password || !!it.passwordless);
-        if (preferIp && !ownSecret) {
-          // v2.606(LEFT2606-01): 폴러와 같은 판정 헬퍼(gpu/sshCollect.js pinnedIpCheck)를 쓴다.
-          const pin = pinnedIpCheck(v, preferIp);
-          if (!pin.ok) { results[i] = { vmId: it.vmId, login: false, read: false, error: '요청 IP 가 이 VM 의 알려진 IP 가 아님', trace: [{ t: Date.now(), msg: `✗ 거부 — ${preferIp} 는 VM 의 알려진 IP(${pin.known.join(', ') || '없음'})가 아닙니다(저장 자격증명 보호)` }] }; continue; }
-        }
-        const reqMethod = ['guestops', 'ssh', 'auto'].includes(req.body?.method) ? req.body.method : (s.collectMethod || 'guestops');
         // Windows는 기본적으로 sshd가 없어 SSH 단독이면 실패 → VMware Tools 게스트작업 우선(auto)으로 조정.
         const method = resolveCollectMethod(reqMethod, isWindows);
         const winMethodAdjusted = method !== reqMethod;
         // 디버그(revealCreds): 실제 전송되는 id/pw를 평문으로 trace에 기록(이 응답에만, 디스크/중앙 미기록).
         const seed = revealCreds ? [{ t: Date.now(), msg: `🔓 자격증명: id=${creds.username} · pw=${maskPw(creds.password)} · 방식=${method} · 출처=${it.useShared ? '공용' : (it.passwordless ? '별도(비번없음)' : '별도입력')}` }] : [];
         if (winMethodAdjusted) seed.push({ t: Date.now(), msg: 'ℹ Windows VM — SSH 대신 VMware Tools 게스트작업 우선(auto)으로 수집' });
-        let r;
-        if (method === 'ssh') {
-          r = await testVmGuestSsh(v, creds, { timeoutMs: s.timeoutMs, port: s.sshPort, trace: seed, preferIp }).catch((e) => ({ login: false, read: false, error: e.message, trace: seed.concat({ t: Date.now(), msg: `✗ 예외: ${e.message}` }) }));
-        } else if (method === 'auto') {
-          // 수집과 동일: VMware Tools 게스트작업 먼저 → 실패 시 SSH 폴백.
-          r = await testVmGuest(c, moref, creds, { isWindows, timeoutMs: s.timeoutMs, dlHosts, trace: seed }).catch(() => null);
-          if (!r || !r.read) {
-            const seed2 = (r?.trace || seed).concat({ t: Date.now(), msg: '게스트작업 미수집 → SSH로 폴백' });
-            r = await testVmGuestSsh(v, creds, { timeoutMs: s.timeoutMs, port: s.sshPort, trace: seed2, preferIp }).catch((e) => ({ login: false, read: false, error: e.message, trace: seed2 }));
+        const vmDev = { id: `vm|${vcenterId}|${it.vmId}`, username: creds.username, password: creds.password };
+        const sshDev = gpuSshStopDev(vcenterId, it.vmId, creds);
+        const gen0 = acct.begin(g, vcenterId, creds);
+        let gAcc = false; let sAcc = false; let authFail = null; let sshAuthFail = false;
+        const ssh = (trace) => testVmGuestSsh(v, creds, { timeoutMs: s.timeoutMs, port: s.sshPort, trace, preferIp }).catch((e) => ({ login: false, read: false, error: e.message, trace: trace.concat({ t: Date.now(), msg: `✗ 예외: ${e.message}` }) }));
+        const guest = (trace) => testVmGuest(c, moref, creds, { isWindows, timeoutMs: s.timeoutMs, dlHosts, trace }).catch((e) => ({ login: false, read: false, error: e.message, trace: trace.concat({ t: Date.now(), msg: `✗ 예외: ${e.message}` }) }));
+        try {
+          let r;
+          if (method === 'ssh') {
+            r = await ssh(seed);
+            if (r.login) sAcc = true; else if (r.authFailed) { authFail = r.error; sshAuthFail = true; }
+          } else if (method === 'auto') {
+            // 수집과 동일: VMware Tools 게스트작업 먼저 → 읽지 못하면 SSH 폴백. 단 계정 거부면 폴백하지 않는다(14회차 — 폴러 v2.590 F2).
+            r = await guest(seed);
+            if (r.login) gAcc = true; else if (r.authFailed) authFail = r.error;
+            if (!r.read && !authFail) {
+              // SSH 폴백 전용 기록(ssh| — 게스트 작업은 받아들였는데 SSH 만 거부)이 있으면 넘어가지 않는다 — 그 거부는 장부가 세지 않아(계정은 통함) 누를 때마다 쌓인다.
+              //   SSH 로만 다시 확인하려면 방식 'ssh' 로 테스트한다(그때는 SSH 거부가 장부의 거부로 셈).
+              const sshHeld = isCfg && !!vmStopOf(gpuAuthGuard, sshDev, { grant: false });
+              if (sshHeld) r = { ...r, trace: (r.trace || seed).concat({ t: Date.now(), msg: `✗ SSH 로 넘어가지 않음 — ${SSH_HELD_TEXT}` }), error: `${r.error || '게스트작업 미수집'} / SSH: ${SSH_HELD_TEXT}` };
+              else {
+                const g1 = r;
+                const r2 = await ssh((g1?.trace || seed).concat({ t: Date.now(), msg: '게스트작업 미수집 → SSH로 폴백' }));
+                if (r2.login) sAcc = true; else if (r2.authFailed) { authFail = r2.error; sshAuthFail = true; }
+                // 게스트 작업이 계정을 받아들였으면 그 사실을 지운 채 보이지 않는다(로그인 ✓ 는 어느 방식이든 받아들였을 때)
+                r = { ...r2, login: !!(r2.login || g1.login), ...(g1.login && !r2.read ? { error: `게스트작업: ${g1.error || '읽기 실패'} / SSH: ${r2.error || '읽기 실패'}` } : {}) };
+              }
+            } else if (authFail) r = { ...r, trace: (r.trace || seed).concat({ t: Date.now(), msg: '✗ 게스트 계정 거부 — SSH 로 다시 보내지 않음(같은 계정 · 실패 로그온만 늘어난다)' }) };
+          } else {
+            r = await guest(seed);
+            if (r.login) gAcc = true; else if (r.authFailed) authFail = r.error;
           }
-        } else {
-          r = await testVmGuest(c, moref, creds, { isWindows, timeoutMs: s.timeoutMs, dlHosts, trace: seed }).catch((e) => ({ login: false, read: false, error: e.message, trace: seed.concat({ t: Date.now(), msg: `✗ 예외: ${e.message}` }) }));
+          const logonOk = gAcc || sAcc;
+          // 장부 — 받아들였으면 통함(확인 후보는 게스트 작업으로 받아들인 VM 만 — 폴러 R14-L2 와 같다) · 아니고 계정 거부면 거부
+          if (logonOk) acct.succeed(g, vcenterId, gen0, creds, gAcc ? { vcId: vcenterId, moref, creds, vmId: it.vmId } : null);
+          else if (authFail) { auth.vmAuthFailed += 1; await acct.reject(g, vcenterId, String(authFail || '게스트 계정 거부'), it.vmId); }
+          // VM 단위 기록 — 그 VM 의 주기 도구가 쓰는 계정일 때만(손으로 넣은 다른 계정이 설정 계정의 기록을 덮지 않게)
+          if (isCfg) {
+            if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id)) r.authStopCleared = true; }
+            else if (authFail) gpuAuthGuard.markAuthStopped(vmDev.id, vmDev, String(authFail));
+            if (authFail && logonOk && sshAuthFail) gpuAuthGuard.markAuthStopped(sshDev.id, sshDev, String(authFail));
+            if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id);
+          }
+          if (r.authFailed !== undefined) delete r.authFailed;
+          results[i] = { vmId: it.vmId, ...r, ...(authFail && !logonOk ? { authFailed: true } : {}) };
+        } finally {
+          try { await acct.end(g, vcenterId); } catch (e2) { console.warn('[gpu-guest/test] 계정 상태 끝 처리 실패:', e2?.message || e2); }
         }
-        // v2.590(감사 F2): 이 수동 테스트가 **주기 수집이 쓰는 바로 그 계정**으로 성공했으면 그 VM 의 인증 실패
-        //   정지를 푼다 — 게스트 쪽에서 잠금을 풀었거나 같은 비밀번호로 되돌린 경우 credHash 가 그대로라 자동
-        //   재개되지 않는다. 입력한 다른 계정으로 성공한 것은 저장 계정이 맞다는 근거가 아니므로 풀지 않는다.
-        const pollerCreds = resolveVmCreds(s, vcenterId, it.vmId, isWindows);
-        if (r && r.read && pollerCreds && pollerCreds.username === creds.username && (pollerCreds.password || '') === (creds.password || '')) {
-          if (gpuAuthGuard.clearAuthStop(`vm|${vcenterId}|${it.vmId}`)) r.authStopCleared = true;
-        }
-        results[i] = { vmId: it.vmId, ...r };
-      }
+      } finally { release(); }
     });
-    await Promise.all(workers);
+    auth.cut = made.out.cut; auth.vcStopped = made.out.vcStopped;
   } catch (e) {
     return res.status(500).json({ error: `vCenter 로그인 실패: ${e.message}` });
-  } finally { try { await c?.logout(); } catch { /* */ } }
-  res.json({ results });
+  } finally { try { acct?.close(); } catch { /* */ } try { await c?.logout(); } catch { /* */ } }
+  res.json({ results, auth });
 });
 
 // 빠른 단일 테스트(SSH) — VM 목록 로딩/ vCenter 없이 IP+계정만으로 nvidia-smi 1대 테스트.

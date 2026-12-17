@@ -121,7 +121,9 @@ export function getCommonCatalog(file = COMMON_CATALOG_FILE) {
   try { const st = fs.statSync(file); key = `${file}|${st.size}|${st.mtimeMs}`; } catch { /* 없음 — readCommonCatalog 가 상태로 말한다 */ }
   if (_cache && _cache.key === key) return _cache.value;
   const value = readCommonCatalog(file);
-  _cache = { key, value };
+  // 화면 반증 11d R1: 정상 판만 캐시한다 — 못 읽음(권한 · I/O)을 stat 열쇠로 캐시하면 권한만 고친 회복(파일 그대로)을 놓쳐 재시작 전까지 '못 읽음' 이었다.
+  //   못 읽음 · 없음은 다시 본다(이 화면은 관리자가 열 때만 부른다 — 상시 경로가 아니다).
+  _cache = value.status === COMMON_STATUS.OK ? { key, value } : null;
   return value;
 }
 

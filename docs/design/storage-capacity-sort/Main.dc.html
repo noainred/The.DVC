@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>스토리지 현황 — 총 용량 정렬</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.muted{color:#8b9bb4}.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 13px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.on{background:#3b82f6;border-color:#3b82f6;color:#ffffff}
+.seg{min-height:30px;padding:0 12px;border:none;border-radius:7px;background:none;color:#8b9bb4;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.seg.on{background:#3b82f6;color:#ffffff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.bad{background:rgba(239,68,68,.16);color:#fca5a5}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}.tag.info{background:rgba(59,130,246,.18);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 12px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:9px 12px;border-bottom:1px solid #1f2a40;vertical-align:middle;font-size:13px;white-space:nowrap}
+.t tbody tr:last-child td{border-bottom:none}
+.bar{display:block;height:6px;border-radius:3px;background:#1a2236;overflow:hidden;min-width:60px}
+.bar i{display:block;height:100%;border-radius:3px}
+.kpi{display:flex;flex-direction:column;gap:4px;padding:12px 16px}
+.kpi b{font-size:22px;font-weight:800;line-height:1.2}
+.scroll{overflow-x:auto}
+</style>
+</helmet>
+<div style="width:100%;max-width:1440px;margin:0 auto;box-sizing:border-box;padding:18px 24px 28px;display:flex;flex-direction:column;gap:12px">
+
+  <div>
+    <div class="muted" style="font-size:12px">스토리지 › 스토리지 현황</div>
+    <h1 style="margin:2px 0 0;font-size:22px;font-weight:800">스토리지 현황</h1>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+    <sc-for list="{{ views }}" as="v" hint-placeholder-count="3">
+      <button type="button" class="{{ v.cls }}" onClick="{{ v.pick }}">{{ v.label }}</button>
+    </sc-for>
+    <button type="button" class="btn">장애 장비 1</button>
+    <button type="button" class="btn">추이</button>
+    <div style="margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px">
+      <span class="muted" style="font-size:12px;font-weight:600" id="sortlbl">정렬</span>
+      <div role="group" aria-labelledby="sortlbl" style="display:inline-flex;flex-wrap:wrap;gap:3px;background:#0f1626;border:1px solid #243049;border-radius:10px;padding:3px">
+        <sc-for list="{{ sorts }}" as="s" hint-placeholder-count="3">
+          <button type="button" class="{{ s.cls }}" aria-pressed="{{ s.on }}" onClick="{{ s.pick }}">{{ s.label }}</button>
+        </sc-for>
+      </div>
+      <label class="muted" style="display:flex;align-items:center;gap:6px;font-size:12px">단위
+        <select class="btn" aria-label="용량 단위"><option>TB</option><option>자동</option><option>GB</option></select></label>
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:10px">
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">장비</span><b>{{ kDev }}</b><span class="muted" style="font-size:12px">용량을 읽은 장비 {{ kRead }}</span></div>
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">총 용량</span><b>{{ kTot }}</b><span class="muted" style="font-size:12px">못 읽은 {{ kUnread }}대는 합계에서 빠짐</span></div>
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">사용</span><b>{{ kUsed }}</b><span class="muted" style="font-size:12px">사용량 미확인 1대 제외</span></div>
+    <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">수집 실패 / 대기</span><b style="color:#fca5a5">1</b><span class="muted" style="font-size:12px">인도 법인 1대</span></div>
+  </div>
+
+  <div style="font-size:12.5px;line-height:1.5;color:#c7d2e3">{{ hint }}</div>
+
+  <sc-for list="{{ sections }}" as="g" hint-placeholder-count="2">
+    <section style="display:flex;flex-direction:column;gap:6px">
+      <sc-if value="{{ g.hasTitle }}" hint-placeholder-val="{{ true }}">
+        <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px">
+          <sc-if value="{{ g.hasRank }}" hint-placeholder-val="{{ false }}"><span class="tag info">{{ g.rank }}</span></sc-if>
+          <h2 style="margin:0;font-size:14px;font-weight:800">{{ g.title }}</h2>
+          <span class="muted" style="font-size:12px">{{ g.meta }}</span>
+        </div>
+      </sc-if>
+      <div class="card scroll">
+        <table class="t" style="min-width:980px">
+          <thead><tr><th scope="col" style="width:6%">순위</th><th scope="col" style="width:17%">장비</th><th scope="col" style="width:11%">종류</th><th scope="col" style="width:13%">법인</th><th scope="col" style="width:21%;color:#e6edf6">전체 용량 {{ arrow }}</th><th scope="col" style="width:10%;text-align:right">사용 용량</th><th scope="col" style="width:10%;text-align:right">가용 용량</th><th scope="col" style="width:12%">사용률</th></tr></thead>
+          <tbody>
+            <sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="5">
+              <tr>
+                <td class="mono muted">{{ r.rank }}</td>
+                <td style="font-weight:700">{{ r.n }}</td>
+                <td><span class="tag unk">{{ r.t }}</span></td>
+                <td>{{ r.c }}</td>
+                <td><div style="display:flex;align-items:center;gap:10px"><span class="mono" style="flex:0 0 84px;text-align:right;font-weight:700">{{ r.tot }}</span><span class="bar" style="flex:1"><i style="{{ r.bar }}"></i></span><span class="mono muted" style="flex:0 0 38px;text-align:right;font-size:12px">{{ r.share }}</span></div></td>
+                <td class="mono" style="text-align:right">{{ r.used }}</td>
+                <td class="mono" style="text-align:right">{{ r.free }}</td>
+                <td><span class="{{ r.pctCls }}">{{ r.pct }}</span></td>
+              </tr>
+            </sc-for>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </sc-for>
+
+  <div class="muted" style="font-size:12px;line-height:1.6">전체 용량 칸의 막대와 퍼센트는 ‘전체 총 용량에서 이 장비가 차지하는 몫’ 입니다. 표 머리글을 눌러 다른 열로 정렬하는 기능은 그대로 둡니다 — 머리글 정렬은 그 표 안에서만, 위 ‘정렬’ 은 화면 전체의 순서를 정합니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1180}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: 'devices', sort: 'desc' }; }
+  renderVals() {
+    const S = this.state;
+    const D = [
+      ['KR-PSCALE-01', 'PowerScale', '한국 본사', 1920, 1306], ['KR-PMAX-01', 'PowerMax', '한국 본사', 640, 452],
+      ['KR-PSTORE-02', 'PowerStore', '한국 본사', 288, 121], ['KR-VPLEX-01', 'VPLEX', '한국 본사', null, null, '자체 용량 없음'],
+      ['US-PSCALE-01', 'PowerScale', '미국 동부 법인', 1152, 887], ['US-UNITY-01', 'Unity', '미국 동부 법인', 196, 150],
+      ['PL-PSCALE-01', 'PowerScale', '폴란드 법인', 864, 612], ['PL-PSTORE-01', 'PowerStore', '폴란드 법인', 144, 58],
+      ['DE-XIO-01', 'XtremIO', '독일 법인', 72, 49], ['DE-UNITY-02', 'Unity', '독일 법인', 120, null],
+      ['IN-PSTORE-01', 'PowerStore', '인도 법인', 96, 71], ['IN-UNITY-01', 'Unity', '인도 법인', null, null, '수집 실패'],
+      ['BR-PSCALE-01', 'PowerScale', '브라질 법인', 432, 280], ['BR-PSTORE-01', 'PowerStore', '브라질 법인', 48, 19],
+    ].map((x) => ({ n: x[0], t: x[1], c: x[2], tot: x[3], used: x[4], why: x[5] }));
+    const f = (v) => v.toLocaleString('en-US') + ' TB';
+    const sum = (xs, k) => xs.reduce((a, d) => a + (d[k] == null ? 0 : d[k]), 0);
+    const read = D.filter((d) => d.tot != null);
+    const total = sum(read, 'tot');
+    const cap = S.sort !== 'name';
+    const dir = S.sort === 'asc' ? 1 : -1;
+    const byName = (a, b) => a.n.localeCompare(b.n);
+    // 용량을 못 읽은 장비(null)는 방향과 무관하게 항상 뒤
+    const byCap = (a, b) => (a.tot == null) - (b.tot == null) || (a.tot == null ? byName(a, b) : dir * (a.tot - b.tot) || byName(a, b));
+    // 순위는 보는 방향과 무관하게 '용량이 큰 쪽이 1위' 다(작은 순으로 봐도 숫자가 뒤집히지 않게)
+    const rankMap = (list) => { const m = {}; list.filter((d) => d.tot != null).sort((a, b) => b.tot - a.tot || byName(a, b)).forEach((d, i) => { m[d.n] = i + 1; }); return m; };
+    const row = (d, ranks) => {
+      const has = d.tot != null;
+      const pct = has && d.used != null ? Math.round((d.used / d.tot) * 100) : null;
+      return { n: d.n, t: d.t, c: d.c, rank: ranks && has ? String(ranks[d.n]) : '—',
+        tot: has ? f(d.tot) : '—', share: has ? Math.round((d.tot / total) * 100) + '%' : '',
+        bar: 'width:' + (has ? Math.max(1, Math.round((d.tot / read.reduce((m, x) => Math.max(m, x.tot), 0)) * 100)) : 0) + '%;background:#60a5fa',
+        used: has ? (d.used != null ? f(d.used) : '—') : '—', free: has && d.used != null ? f(d.tot - d.used) : '—',
+        pct: pct != null ? pct + '%' : (has ? '사용량 미확인' : d.why), pctCls: pct == null ? 'tag unk' : pct >= 75 ? 'tag warn' : 'tag ok' };
+    };
+    const groupOf = (key) => {
+      const m = {};
+      D.forEach((d) => { (m[d[key]] = m[d[key]] || []).push(d); });
+      let gs = Object.keys(m).map((k) => ({ k, list: m[k], tot: sum(m[k], 'tot'), read: m[k].filter((d) => d.tot != null).length }));
+      gs.sort(cap ? (a, b) => (a.read === 0) - (b.read === 0) || dir * (a.tot - b.tot) || a.k.localeCompare(b.k) : (a, b) => a.k.localeCompare(b.k));
+      const gRank = {};
+      gs.filter((g) => g.read > 0).sort((a, b) => b.tot - a.tot || a.k.localeCompare(b.k)).forEach((g, i) => { gRank[g.k] = i + 1; });
+      return gs.map((g) => {
+        const unread = g.list.length - g.read;
+        const ranks = cap ? rankMap(g.list) : null;
+        return { hasTitle: true, hasRank: cap && g.read > 0, rank: gRank[g.k] + '위', title: g.k,
+          meta: '장비 ' + g.list.length + ' · ' + (g.read ? f(g.tot) + ' · 전체의 ' + Math.round((g.tot / total) * 100) + '%' : '용량 없음') + (unread ? ' · 못 읽은 ' + unread + '대 제외' : ''),
+          rows: g.list.slice().sort(cap ? byCap : byName).map((d) => row(d, ranks)) };
+      });
+    };
+    let sections;
+    if (S.view === 'devices' && cap) {
+      const un = D.filter((d) => d.tot == null).sort(byName);
+      sections = [{ hasTitle: false, rows: read.slice().sort(byCap).map((d) => row(d, rankMap(read))) },
+        { hasTitle: true, hasRank: false, title: '용량을 읽지 못한 장비 ' + un.length + '대', meta: '순위에 넣지 않습니다 — 0 으로 세지 않음', rows: un.map((d) => row(d, null)) }];
+    } else sections = groupOf(S.view === 'dc' ? 'c' : 't');
+    const HINT = {
+      devices: cap ? '종류가 달라도 한 표로 모아 총 용량 순위를 매깁니다. 용량을 읽지 못한 장비는 순위에서 빼고 맨 아래에 따로 둡니다.' : '지금 화면과 같습니다 — 종류마다 표를 나누고 이름순으로 둡니다.',
+      dc: cap ? '법인을 총 용량 순으로 놓고, 법인 안의 장비도 같은 순서로 둡니다.' : '지금 화면과 같습니다 — 법인 이름순, 그 안은 장비 이름순입니다.',
+      type: cap ? '종류를 총 용량 순으로 놓고, 종류 안의 장비도 같은 순서로 둡니다.' : '지금 화면과 같습니다 — 종류 이름순, 그 안은 장비 이름순입니다.',
+    };
+    const mk = (list, cur, key, on, off) => list.map((x) => ({ label: x[1], on: x[0] === cur, cls: x[0] === cur ? on : off, pick: () => this.setState({ [key]: x[0] }) }));
+    return {
+      sections, hint: HINT[S.view], arrow: S.sort === 'desc' ? '▼' : S.sort === 'asc' ? '▲' : '',
+      views: mk([['devices', '장비별'], ['dc', '법인별'], ['type', '타입별']], S.view, 'view', 'btn on', 'btn'),
+      sorts: mk([['name', '기본(이름순)'], ['desc', '총 용량 큰 순'], ['asc', '총 용량 작은 순']], S.sort, 'sort', 'seg on', 'seg'),
+      kDev: D.length, kRead: read.length, kUnread: D.length - read.length, kTot: f(total), kUsed: f(sum(read, 'used')),
+    };
+  }
+}
+</script>
+</body>
+</html>

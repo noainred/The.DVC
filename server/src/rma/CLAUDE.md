@@ -28,3 +28,5 @@
 
 - **명령 출력은 StringDecoder 로 잇는다**(152회차 — `exec.js runCommand` · `proxy/sshExec.js exec`): 청크마다 `toString()` 하면 여러 바이트 글자(한글 폴더 이름)가 청크 경계에서 깨진다
   (재현: du-top 2만 줄 중 9줄 — 폴더 사용량이 없는 이름을 기록). 상한 절단에는 끊긴 조각을 붙이지 않는다. 회귀 `test/full152.test.js` A2 · A5.
+- **진입 판정은 공용 `util/isMainModule.js`**(`isMainModule(import.meta)`): 경로 문자열 비교는 설치 폴더(@PREFIX@ 또는 그 위)나 파일이 링크면 main 을 부르지 않고 **출력 없이 끝 코드 0** 으로 끝나
+  단위(Restart=always)가 3초마다 되살렸다(링크 경로로 띄워 재현). 회귀 `test/isMainModule.test.js`(③ 링크 경로 실제 프로세스 · ④ 소스 스윕).

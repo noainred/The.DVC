@@ -49,6 +49,7 @@ export const MENU_GROUPS = Object.freeze([
   { id: 'storage', label: '스토리지', children: [
     { id: 'mon', label: '스토리지 현황', tool: 'storage-mon' },
     { id: 'ps-inspect', label: 'PowerScale 장비 점검', tool: 'ps-inspect' }, // v2.965 법인별 주간 점검 · 보고서 · Top 10 노드 편중
+    { id: 'onefs', label: '아이실론 OneFS', tool: 'isilon-onefs' },
     { id: 'ds', label: '데이터스토어', tab: 'datastores' },
     { id: 'growth', label: '스토리지 증가량 보고서', tool: 'storage-growth' },
     { id: 'usage', label: '스토리지 사용량 보고서', tool: 'storage-usage' },
@@ -61,6 +62,7 @@ export const MENU_GROUPS = Object.freeze([
   ] },
   { id: 'network', label: '네트워크', children: [
     { id: 'cvp', label: '전체 네트워크 장비', tool: 'cvp' },
+    { id: 'netpath', label: '통신 경로 점검', tool: 'net-path' },
     { id: 'pg', label: '가상화 네트워크', tab: 'networks' },
     { id: 'comm', label: '통신 지도', tool: 'comm-map' },
     { id: 'netcheck', label: '글로벌 네트워크 점검', tool: 'net-check' },

@@ -10,6 +10,7 @@ import Select from '../../components/Select.jsx';
 import { deviceRows, flowRows, flowKpis, jobTitle, jobTone, traceLines, isJobActive, hbaOptions, targetOptions, timeText, existingPairs, cycleText, deadlineText, CONFIRM } from './sanFlowText.js';
 import { unreadMarkOf, registryEmptyText } from '../settingsUnread.js';   // 133회차: 등록부를 못 읽은 동안의 빈 목록을 ‘등록 없음’ 으로 말하지 않는다
 import useSearchHandoff from '../../hooks/useSearchHandoff.js';   // v2.955 어레이 포트 WWN 인계(SAN 스토리지 성능 상세 → 타깃 미리 고르기)
+import { demoOmitNote } from '../demoOmitText.js';   // 보안 잔여 11-27 G7 반증 6회차: 데모 계정 판본에서 뺀 사람 스위치의 것 안내
 
 const OTP_IN = { width: 120 };
 const WRAP = { whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: '100%' };   // 긴 작업 제목 · 버튼이 좁은 화면에서 넘치지 않게(400px 가로 넘침 31px — 화면 판독)
@@ -197,6 +198,7 @@ export default function SanFlowTool() {
         <BoldText text={'이 화면은 **스위치 설정을 바꿉니다**(flow --create · flow --delete). 엣지에 위임한 스위치는 그 법인의 엣지가 현지에서 실행하고 결과만 올립니다(SAN 연결 테스트 대행과 같은 큐 → 가져감 → 회신). 포탈은 ‘dvc_’ 로 시작하는 자기 플로우만 지웁니다 — 사람이 만든 플로우는 보여 주기만 합니다. 수집 계정이 제한된 셸(rbash)이면 flow 명령이 막혀 있을 수 있으니 **계정 권한 점검**(flow --show — 읽기만)을 먼저 통과해야 만들 수 있습니다. 문법 · 출력 형식 · 상한(스위치 128 · 디렉터 512 · 포트당 모니터 64)은 FOS 8.0.1 명령 참조 기준이고 실장비로 확인하지 못했습니다.'} />
       </div>
       {st.error ? <div style={{ marginBottom: 8 }}><ErrorBox error={st.error} /></div> : null}
+      {demoOmitNote(d, 'sanFlow') ? <div className="muted" data-demo-omit="" style={{ fontSize: 12, marginBottom: 8 }}>{demoOmitNote(d, 'sanFlow')}</div> : null}
       <div className="hd-kpis" style={{ marginBottom: 12 }}>
         {flowKpis(d).map((k) => <div key={k.label} className="ht-kpi"><span className="ht-kpi-l">{k.label}</span><span className="ht-kpi-v" style={{ fontSize: 16 }}>{k.value}</span><span className="ht-kpi-s" title={k.meta}>{k.meta}</span></div>)}
       </div>

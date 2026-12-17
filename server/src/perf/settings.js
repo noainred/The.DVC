@@ -17,6 +17,12 @@ export const LIMITS = Object.freeze({
   clientDetailMs: { min: 1_000, max: 60_000 }, // 화면이 이 이상 기다리면 '무슨 작업을 기다리는지' 표시(v2.501)
   keep: { min: 50, max: 5_000 },               // 느린 요청·hang 링 보관 건수
   retentionDays: { min: 1, max: 90 },          // hang 로그 파일 보존일
+  // CPU 프로파일 자동 채취(설계 docs/design/cpu-stability R1 — 사용자 신고 'node 한 프로세스 CPU 가 높다', 2026-12-16)
+  cpuAutoPct: { min: 50, max: 100 },           // 메인 스레드가 이 % 이상(한 코어 기준) 바쁜 30초 창이
+  cpuAutoWindows: { min: 2, max: 20 },         //   이만큼 이어지면 1회 채취
+  cpuAutoCooldownMin: { min: 5, max: 1_440 },  // 자동 채취 사이 최소 간격(분)
+  cpuAutoPerDay: { min: 1, max: 48 },          // 하루(포탈 날짜) 자동 채취 상한
+  cpuProfileSeconds: { min: 5, max: 60 },      // 자동 채취 길이(초) — 직접 실행은 화면에서 고른다
 });
 
 export const DEFAULTS = Object.freeze({
@@ -29,7 +35,15 @@ export const DEFAULTS = Object.freeze({
   keepSlow: 500,
   keepHangs: 500,
   retentionDays: 14,
+  cpuAutoProfile: true,
+  cpuAutoPct: 85,
+  cpuAutoWindows: 4,          // 30초 창 4개 = 2분 연속
+  cpuAutoCooldownMin: 30,
+  cpuAutoPerDay: 6,
+  cpuProfileSeconds: 20,
 });
+
+const CPU_NUMERIC = ['cpuAutoPct', 'cpuAutoWindows', 'cpuAutoCooldownMin', 'cpuAutoPerDay', 'cpuProfileSeconds'];
 
 const clamp = (v, lim, dflt) => {
   const n = Number(v);
@@ -78,6 +92,8 @@ export function loadPerfSettings() {
       if (given(p.keepSlow)) out.keepSlow = clamp(p.keepSlow, LIMITS.keep, DEFAULTS.keepSlow);
       if (given(p.keepHangs)) out.keepHangs = clamp(p.keepHangs, LIMITS.keep, DEFAULTS.keepHangs);
       if (given(p.retentionDays)) out.retentionDays = clamp(p.retentionDays, LIMITS.retentionDays, DEFAULTS.retentionDays);
+      if (typeof p.cpuAutoProfile === 'boolean') out.cpuAutoProfile = p.cpuAutoProfile;
+      for (const k of CPU_NUMERIC) if (given(p[k])) out[k] = clamp(p[k], LIMITS[k], DEFAULTS[k]);
     }
   } catch (e) {
     // 손상 보존(preserveCorrupt)은 공용 판정이 이미 했다 — 경고만(예전 문구 그대로).
@@ -99,6 +115,8 @@ export function savePerfSettings(body = {}) {
   if (given(body.keepSlow)) next.keepSlow = clamp(body.keepSlow, LIMITS.keep, next.keepSlow);
   if (given(body.keepHangs)) next.keepHangs = clamp(body.keepHangs, LIMITS.keep, next.keepHangs);
   if (given(body.retentionDays)) next.retentionDays = clamp(body.retentionDays, LIMITS.retentionDays, next.retentionDays);
+  if (typeof body.cpuAutoProfile === 'boolean') next.cpuAutoProfile = body.cpuAutoProfile;
+  for (const k of CPU_NUMERIC) if (given(body[k])) next[k] = clamp(body[k], LIMITS[k], next[k]);
   atomicWriteFileSync(FILE, JSON.stringify(next, null, 2), { mode: 0o600 });
   cache = next;
   return next;

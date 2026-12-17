@@ -11,6 +11,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
 import { registerExitFlush } from '../util/exitFlush.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 11d: 재읽기 간격 판정은 공용 하나(시계 역행 — 125회차 F2)
 
 export const SERVER_INFO_FILE = 'server-info.json';
 const FILE = () => path.join(config.configDir, 'server-info.json');   // 이름은 글자로(설정 파일 문서 생성기 · 복원 분류표가 소스에서 찾는다) — SERVER_INFO_FILE 과 같다
@@ -24,7 +25,7 @@ let retryAt = 0;
 export const READ_RETRY_MS = 30_000;
 
 function load() {
-  if (map && loadError && loadError !== 'corrupt' && Date.now() >= retryAt) {
+  if (map && loadError && loadError !== 'corrupt' && !inRetryWindow(Date.now(), retryAt, READ_RETRY_MS)) {
     const pending = map; map = null; loadError = '';
     const m = load();
     if (!loadError) { for (const [k, v] of pending) m.set(k, v); if (pending.size) persistSoon(); }

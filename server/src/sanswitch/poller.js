@@ -10,7 +10,7 @@
  */
 import { config, clampIntervalMs } from '../config.js';
 import { devicesForThisNode, getDeviceWithSecret, registryLoadError, listDevices, seedDemoDevices } from './registry.js';
-import { putSnapshot, getSnapshot, flushSnapshotsNow, snapshotStoreStatus } from './store.js';
+import { putSnapshot, getSnapshot, flushSnapshotsAsync, snapshotStoreStatus, preloadSnapshots } from './store.js';
 import { recordActivity } from './activityLog.js';
 import { emptySnapshot } from './types.js';
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
@@ -23,8 +23,9 @@ import { classifyFailure, makeTracer } from './testDiag.js';
 import { precheckTarget } from './precheck.js';
 import { isMockMode } from '../mock/demo/flags.js';   // v2.708 데모(mock) — live 동작은 바꾸지 않는다
 import { DEMO_ONLY_REASON } from '../auth/demoGuest.js'; // v2.720(감사 B2-01)
-import { isSanDemoId, sanDemoLayoutFor, buildSanDemoSnapshot, ensureSanDemo, sanDemoDone } from '../mock/demo/sanswitch.js';
+import { isSanDemoId, sanDemoLayoutFor, sanDemoLayoutsAsync, buildSanDemoSnapshot, ensureSanDemo, sanDemoDone } from '../mock/demo/sanswitch.js';
 import { setRateCadence, lastRateResult } from './rates.js';   // v2.742 DEV-06: 처리량 간격 상한을 주기에 맞춘다
+import { nextLoopTurn } from '../util/timeSlice.js';
 import { poolRun as pool } from '../util/pool.js'; // v2.579(ARCH-01): 동시성 풀 단일 소스 — 손으로 쓴 사본 제거(첫 rejection 전파 = 예전과 같은 의미)
 
 const CONCURRENCY = Math.max(1, Math.min(16, Number(process.env.SANSW_CONCURRENCY) || 4));
@@ -113,6 +114,16 @@ export function attachRateReason(snap, deviceId, startedAt) {
  */
 export const IN_FLIGHT_BUSY = Symbol('sanswitch-in-flight');
 
+/** v3.80: 데모 스냅샷 조립을 한 줄로 — 한 대 조립마다 이벤트 루프 한 바퀴(nextLoopTurn)를 넘긴다(위 collectOne 주석). */
+let _demoTurn = Promise.resolve();
+function demoBuildInTurn(fn) {
+  const run = _demoTurn.then(async () => { await nextLoopTurn(); return fn(); });
+  _demoTurn = run.catch(() => {});
+  return run;
+}
+/** 시험 전용 — 데모 조립 줄(위). */
+export const _demoBuildInTurnForTest = (fn) => demoBuildInTurn(fn);
+
 async function collectOne(dev, { periodic = false } = {}) {
   // v2.590: **주기 수집만** 인증 실패 정지 장비를 건너뛴다(null = 정지 — 실패로 세지 않는다). 작업 로그에도
   // 남기지 않는다 — 정지 중에는 이벤트가 아니다(상한을 비이벤트로 소진한다 — Horizon v2.535 와 같은 판단).
@@ -143,8 +154,10 @@ async function collectOne(dev, { periodic = false } = {}) {
       // v2.731(A6-07): 장비마다 매크로태스크 양보 — 데모 분기에는 I/O 가 없어 pool 전체가 마이크로태스크로만 이어져 86대(1,189ms)·260대
       //   (3,412ms)를 한 덩어리로 조립했다(stallwatch '약 5초' 포착). 장비 하나 조립은 6~29ms 라 그 사이마다 다른 요청이 돈다.
       //   live 경로는 SSH I/O 가 이미 양보하므로 해당 없다.
-      await new Promise((r) => { setImmediate(r); });
-      snap = buildSanDemoSnapshot(full, sanDemoLayoutFor(full, store.get()), fosSsh.buildSnapshot, Date.now());
+      // v3.80(2026-12-04 프로파일 — 데모 50.8초 224ms): setImmediate 양보는 풀 일꾼(CONCURRENCY=4)마다 따로라 네 일꾼이 **같은 check 단계에서**
+      //   잇달아 깨어나 네 대를 한 덩어리로 조립했다(그 사이 타이머 · I/O 차례가 없다). 조립을 한 줄로 세우고 한 대마다 루프 한 바퀴를 넘긴다.
+      await sanDemoLayoutsAsync(store.get());   // v3.80: 배치 캐시가 비었거나 스냅샷이 바뀌었으면 양보하며 채운다(아래 동기 조회가 한 덩어리로 만들지 않게)
+      snap = await demoBuildInTurn(() => buildSanDemoSnapshot(full, sanDemoLayoutFor(full, store.get()), fosSsh.buildSnapshot, Date.now()));
     } else {
       try {
         // 장비당 타임아웃 — 느린 1대가 전체 주기를 막지 않게(고RTT 법인 대비).
@@ -227,7 +240,8 @@ export async function pollSanSwitchOnce({ manual = false, demoOnly = false } = {
     return { ok: true, ..._last };
   } finally {
     // v2.732(감사 B6-02): 장비마다 파일 전체를 다시 쓰지 않고 **주기 끝에 한 번** 쓴다(store.js 머리말). 실패는 store 가 콘솔·상태에 남긴다.
-    flushSnapshotsNow();
+    // v3.80: 비동기 판(장비 단위 직렬화 + 비동기 원자 쓰기) — 동기 판은 데모 13.7MB 에서 주 스레드를 멈췄다. 던지지 않는다.
+    try { await flushSnapshotsAsync(); } catch { /* store 가 남긴다 */ }
     _busy = false;
   }
 }
@@ -247,7 +261,7 @@ export async function collectDeviceNow(id, { demoOnly = false, flush = true } = 
   if (_inFlight.has(dev.id)) return false;
   // v2.732(B6-02): 단건은 끝나면 바로 쓴다(주기 끝 flush 를 기다리지 않게). v2.733(C4-02): 여러 대를 차례로 수집하는 엣지 재수집
   //   묶음(agent/sanSwitchConfigPull.js)은 `flush:false` 로 부르고 묶음 끝에 한 번 쓴다 — 예전에는 이 인자가 없어 넘겨도 무시됐다.
-  try { await collectOne(dev); } finally { if (flush) flushSnapshotsNow(); }
+  try { await collectOne(dev); } finally { if (flush) { try { await flushSnapshotsAsync(); } catch { /* store 가 남긴다 */ } } }
   return true;
 }
 
@@ -347,6 +361,8 @@ export async function ensureSanSwitchDemo() {
 
 export function startSanSwitchPoller() {
   if (_timer) return;
+  // v3.80: 스냅샷 파일을 비동기로 미리 읽는다 — 첫 조회 · 파트 장애 첫 점검이 동기로 읽지 않게(store.js preloadSnapshots).
+  preloadSnapshots().catch(() => {});
   // 기동 25초 후 첫 수집(스토리지 폴러 15초와 겹치지 않게 어긋냄), 이후 현재 주기로 재무장.
   _timer = startAdaptiveTimer(pollMs, () => pollSanSwitchOnce(), { firstDelayMs: 25_000, name: 'SAN 스위치 수집' });
 }

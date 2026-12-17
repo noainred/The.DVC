@@ -306,7 +306,9 @@ test('① GPU 게스트 시험 — 입력 계정명이 저장 VM 계정과 다�
   const body = src('routes/admin/gpuGuest.js');
   const blk = body.slice(body.indexOf("adminRouter.post('/gpu-guest/test'"), body.indexOf("adminRouter.post('/gpu-guest/test-ssh'"));
   assert.match(blk, /else if \(it\.username\) \{[\s\S]{0,200}const storedVm = vcShared\.vms\?\.\[it\.vmId\];[\s\S]{0,120}!it\.passwordless && !it\.password && storedVm\?\.password && accessMoved\(storedVm, \{ username: it\.username \}, \['username'\]\)/);
-  assert.match(blk, /accessMoved\([\s\S]{0,80}\)\) \{\s*results\[i\] = \{[^}]*login: false[\s\S]{0,400}continue;/);
+  // 14회차(R14-M3): 대상 준비가 로그온 전 단계(forEach — return)로 옮겨 결과 행은 skipRow(login: false) — 뜻은 같다(그 VM 은 시도하지 않음)
+  assert.match(blk, /accessMoved\([\s\S]{0,80}\)\) \{\s*results\[i\] = (?:\{[^}]*login: false|skipRow\()[\s\S]{0,400}(?:continue|return);/);
+  assert.match(blk, /const skipRow = \(it, error, msg, extra = \{\}\) => \(\{ vmId: it\.vmId, login: false, read: false, error,/);
   assert.equal(accessMoved({ username: 'root', password: 'x' }, { username: 'admin' }, ['username']), true);
   assert.equal(accessMoved({ username: 'root', password: 'x' }, { username: ' ROOT ' }, ['username']), false);
 });

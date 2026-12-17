@@ -23,6 +23,10 @@ import http from 'node:http';
 import url from 'node:url';
 import express from 'express';
 
+// v3.90.0: 수집 기본 주기가 1시간 → 10분이 됐다 — 이 시험의 ⑦ 은 '1시간마다 수집한 장비' 의 24h 창이 원시(raw)로 나오는지를 본다(10분이면 15분 칸 — RAW_BUCKET_FLOOR_MS).
+//   그 현장을 그대로 재현하려고 이 프로세스의 수집 주기를 1시간으로 고정한다(sampleIntervalOf 가 매번 env 를 읽는다).
+process.env.STORAGE_POLL_MS = String(60 * 60_000);
+
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'nodeload2926-'));
 Object.assign(process.env, { CONFIG_DIR: TMP, DATA_SOURCE: 'live', AUTH_ENABLED: 'false' });
 delete process.env.CENTRAL_URL;

@@ -9,9 +9,12 @@
  * 응답은 res.json 그대로 → util/compress.js 의 ETag/304·gzip 을 그대로 탄다.
  */
 import { logAudit } from '../../audit.js';
-import { perfSnapshot, measureNow, pruneHangLog } from '../../perf/monitor.js';
+import { perfSnapshot, measureNow, pruneHangLog, lastLoopWindowOf } from '../../perf/monitor.js';
 import { loadPerfSettings, savePerfSettings, perfSettingsWriteRefusal, LIMITS as PERF_LIMITS, DEFAULTS as PERF_DEFAULTS } from '../../perf/settings.js';
 import { readHangs, clearHangs, hangLogStatus } from '../../perf/hangLog.js';
+// 2026-12-16(설계 docs/design/cpu-stability R1): 프로세스 · 스레드 CPU 추이 + 메인 스레드 CPU 프로파일(직접 · 자동).
+import { loadGovernorStatus } from '../../util/loadGovernor.js';   // R2 과부하 보호 상태
+import { cpuProfileStatus, listCpuProfiles, getCpuProfile, clearCpuProfiles, startCpuProfile, pickCpu } from '../../perf/cpuProfile.js';
 import { adminOnly, fullScopeOnlyWith } from './shared.js';
 import { unreadMark } from '../settingsUnreadMark.js';   // 128회차: 조회 응답의 읽기 오류 표지(112회차 규약)
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
@@ -25,6 +28,8 @@ export function registerPerfMonitor(adminRouter) {
     const lim = (k, d, max) => Math.max(1, Math.min(max, Number(req.query[k]) || d));
     res.json({
       ...perfSnapshot({ routeLimit: lim('routes', 60, 400), slowLimit: lim('slow', 100, 500), hangLimit: lim('hangs', 100, 500) }),
+      cpuProfile: { ...cpuProfileStatus(), items: listCpuProfiles() },
+      loadGovernor: loadGovernorStatus(),
       limits: PERF_LIMITS, defaults: PERF_DEFAULTS,
       ...unreadMark(perfSettingsWriteRefusal()),   // 128회차: 못 읽은 동안의 settings 는 기본값(보존일은 최장)이다 — 화면이 저장을 잠그고 폼을 다시 채운다
     });
@@ -37,7 +42,8 @@ export function registerPerfMonitor(adminRouter) {
     const next = savePerfSettings(req.body || {});
     logAudit({
       user: req.user?.username, action: '서버 성능 측정 설정 변경',
-      detail: `enabled=${before.enabled}→${next.enabled} slow=${before.slowRequestMs}→${next.slowRequestMs}ms hang=${before.hangLagMs}→${next.hangLagMs}ms client=${before.clientStuckMs}→${next.clientStuckMs}ms keep=${next.keepSlow}/${next.keepHangs} 보존=${next.retentionDays}일`,
+      detail: `enabled=${before.enabled}→${next.enabled} slow=${before.slowRequestMs}→${next.slowRequestMs}ms hang=${before.hangLagMs}→${next.hangLagMs}ms client=${before.clientStuckMs}→${next.clientStuckMs}ms keep=${next.keepSlow}/${next.keepHangs} 보존=${next.retentionDays}일`
+        + ` CPU자동=${before.cpuAutoProfile}→${next.cpuAutoProfile} ${next.cpuAutoPct}%×${next.cpuAutoWindows}창 간격${next.cpuAutoCooldownMin}분 하루${next.cpuAutoPerDay}회 ${next.cpuProfileSeconds}초`,
       ip: req.ip || '',
     });
     const pruned = pruneHangLog();
@@ -52,6 +58,32 @@ export function registerPerfMonitor(adminRouter) {
     const r = await measureNow({ samples: Number(req.body?.samples) || 60 });
     if (r.busy) return res.status(409).json(r);
     res.json(r);
+  });
+
+  /**
+   * CPU 프로파일 직접 채취(5~60초). 비동기로 시작만 하고 바로 답한다(202) — 끝나면 GET /perf 의 cpuProfile.items 에 들어간다.
+   * 동시 1건(진행 중이면 409). 채취 · 요약은 워커가 하고 포트를 열지 않는다(perf/cpuProfileWorker.js).
+   */
+  adminRouter.post('/perf/cpu/profile', adminOnly, fullScopeOnly, (req, res) => {
+    const r = startCpuProfile({ seconds: Number(req.body?.seconds) || 20, reason: 'manual', by: req.user?.username || '', cpu: pickCpu(lastLoopWindowOf()) });
+    if (r.busy) return res.status(409).json({ ok: false, error: '다른 CPU 프로파일 채취가 진행 중입니다', running: r.running });
+    if (!r.ok) return res.status(500).json(r);
+    logAudit({ user: req.user?.username, action: 'CPU 프로파일 채취', detail: `${r.seconds}초`, ip: req.ip || '' });
+    res.status(202).json(r);
+  });
+
+  /** CPU 프로파일 요약 1건(함수 · 모듈 · 시작한 기능별 상위). */
+  adminRouter.get('/perf/cpu/profiles/:id', adminOnly, fullScopeOnly, (req, res) => {
+    const x = getCpuProfile(String(req.params.id || '').slice(0, 40));
+    if (!x) return res.status(404).json({ ok: false, error: '없는 기록입니다' });
+    res.json({ ok: true, item: x });
+  });
+
+  /** CPU 프로파일 기록 비우기(감사). */
+  adminRouter.delete('/perf/cpu/profiles', adminOnly, fullScopeOnly, (req, res) => {
+    const n = clearCpuProfiles();
+    logAudit({ user: req.user?.username, action: 'CPU 프로파일 기록 삭제', detail: `${n}건`, ip: req.ip || '' });
+    res.json({ ok: true, removed: n });
   });
 
   /** hang 로그 파일(재시작 후에도 남는 기록) — 최근 limit 건, kind=loop|client 필터. */

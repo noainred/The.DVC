@@ -18,9 +18,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { libSigText } from './_libSigs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// dbg10 I: vp_enter_child · vp_prefix_parent_ok 는 release-verify-lib.sh 로 옮겼다(uninstall.sh 와 같은 함수 하나) — 구간만 떼어 돌릴 때 그 정의를 붙인다
+const LIB_ENTER = (() => { const t = rd('packaging/offline/release-verify-lib.sh'); const a = t.indexOf('\nvp_enter_child() {'); return t.slice(a + 1, t.indexOf('\n}\n', a + 1) + 2); })();
 const cleanup = [];
 after(() => { for (const d of cleanup) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } } });
 
@@ -34,9 +37,11 @@ function shellFn(text, name) {
   return b < 0 ? null : text.slice(a + 1, b + 2);
 }
 
-/** uninstall.sh 의 '앱/런타임 제거' 블록(if vp_prefix_is_install … fi)을 그대로 꺼낸다. */
+/** uninstall.sh 의 '앱/런타임 제거' 블록을 그대로 꺼낸다.
+ *  dbg10 I L2 · L4: 설치본 확인은 맨 앞(VP_HAVE_INSTALL — 아니면 아무것도 바꾸지 않고 멈춘다)으로 옮겼고, 지우기는 자리를 고정한 뒤 그 자리에서 다시 확인한다
+ *  (VP_RM_RC=0 · if [[ $VP_HAVE_INSTALL -eq 1 ]] … fi). 맨 앞 확인은 그 줄 그대로 붙여 돌린다. */
 function removeBlock(text) {
-  const a = text.indexOf('\nif vp_prefix_is_install "$PREFIX"; then\n');
+  const a = text.indexOf('\nVP_RM_RC=0\nif [[ $VP_HAVE_INSTALL -eq 1 ]]; then\n');
   assert.ok(a >= 0, "uninstall.sh 에서 제거 블록을 찾지 못했다");
   const b = text.indexOf('\nfi\n', a);
   assert.ok(b > a);
@@ -46,7 +51,7 @@ function removeBlock(text) {
 function runRemove(prefix) {
   const un = rd('packaging/offline/uninstall.sh');
   const fns = ['vp_prefix_is_install', 'vp_note_sibling_backups'].map((n) => shellFn(un, n)).filter(Boolean).join('\n');
-  const script = `set -euo pipefail\n${fns}\nPREFIX="$1"\n${removeBlock(un)}`;
+  const script = `set -euo pipefail\n${fns}\n${LIB_ENTER}\nPREFIX="$1"\nVP_HAVE_INSTALL=0; if vp_prefix_is_install "$PREFIX"; then VP_HAVE_INSTALL=1; fi\n${removeBlock(un)}`;
   return spawnSync('bash', ['-c', script, '_', prefix], { encoding: 'utf8' });
 }
 
@@ -112,6 +117,8 @@ function region(from, to) {
   return INSTALL.slice(a + 1, b + 1);
 }
 const SWAP_REGION = region('# 2) Runtime', '# 4) Config');
+// dbg4: 구간이 부르는 위쪽 함수(들어간 설치 폴더 다시 보기 · 위 길 판정)를 앞에 붙여 실행한다 — 구간 텍스트 자체는 그대로(정적 검사용)
+const SWAP_RUN = `${shellFn(INSTALL, 'vp_prefix_dir_ok')}\n${LIB_ENTER}\n${libSigText(rd('packaging/offline/release-verify-lib.sh'))}${SWAP_REGION}`;   // 반증 13회차 I: 교체 구간은 lib 의 신호 표를 쓴다(_libSigs.js)
 
 /** 구간을 실제로 실행한다. failOn 이 있으면 그 글자가 든 cp 는 **반쯤 복사한 뒤 실패**한다(디스크 부족 흉내). */
 function runSwap({ withOld = true, failOn = '' } = {}) {
@@ -128,7 +135,7 @@ function runSwap({ withOld = true, failOn = '' } = {}) {
     fs.writeFileSync(path.join(prefix, 'app/package.json'), 'OLD-APP');
   }
   const shim = `cp() { if [[ -n "\${FAIL_ON:-}" && "$*" == *"$FAIL_ON"* ]]; then command cp "$@" 2>/dev/null || true; local dst="\${@: -1}"; rm -rf -- "$dst/server" "$dst/bin"; echo "cp: 쓰기 오류: 장치에 남은 공간이 없음" >&2; return 1; fi; command cp "$@"; }`;
-  const script = `set -euo pipefail\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"\n${SWAP_REGION}\necho "BAK=$BAK"`;
+  const script = `set -euo pipefail\n${shim}\nSCRIPT_DIR="$1"; PREFIX="$2"\n${SWAP_RUN}\necho "BAK=$BAK"`;
   const r = spawnSync('bash', ['-c', script, '_', pkg, prefix], { encoding: 'utf8', env: { ...process.env, FAIL_ON: failOn } });
   const read = (rel) => { try { return fs.readFileSync(path.join(prefix, rel), 'utf8'); } catch { return null; } };
   const ls = (rel) => { try { return fs.readdirSync(path.join(prefix, rel)).sort(); } catch { return []; } };
@@ -174,23 +181,27 @@ for (const [what, failOn] of [['앱', '/app'], ['런타임', '/runtime/node']]) 
   });
 }
 
-test('A-2 install: 지난 실행이 남긴 임시 폴더(node.new · app.new.install)는 다음 실행이 치운다', () => {
+test('A-2 install: 지난 실행이 남긴 임시 폴더(node.new · app.new.install)는 다음 실행이 치운다 · 두 복사가 끝난 뒤에만 기존 것을 건드린다', () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pkg109-swap-'));
   cleanup.push(d);
-  const fn = shellFn(INSTALL, 'vp_stage_tree');
-  assert.ok(fn, 'install.sh vp_stage_tree');
-  const src = mk(path.join(d, 'src'), ['a.txt']);
-  const dst = mk(path.join(d, 'dst.new'), ['stale/old.txt']);
-  const r = spawnSync('bash', ['-c', `set -euo pipefail\nPREFIX="$3"\n${fn}\nvp_stage_tree "$1" "$2" 테스트`, '_', src, dst, d], { encoding: 'utf8' });
+  const pkg = mk(path.join(d, 'pkg'), ['runtime/node/bin/node', 'app/package.json']);
+  const prefix = mk(path.join(d, 'prefix'), ['runtime/node/bin/node', 'runtime/node.new/stale/old.txt', 'app/package.json', 'app.new.install/stale/old.txt']);
+  const r = spawnSync('bash', ['-c', `set -euo pipefail\nSCRIPT_DIR="$1"; PREFIX="$2"\n${SWAP_RUN}`, '_', pkg, prefix], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(fs.readdirSync(dst), ['a.txt'], '찌꺼기 위에 겹쳐 복사하지 않는다(원본 폴더가 그 안에 들어가지 않는다)');
-  // 구간의 순서 — 두 복사가 모두 끝난 뒤에야 기존 것을 치운다
+  assert.deepEqual(fs.readdirSync(path.join(prefix, 'runtime')), ['node'], '런타임 찌꺼기(node.new)를 남기지 않는다');
+  assert.deepEqual(fs.readdirSync(path.join(prefix, 'runtime/node')).sort(), ['bin'], '찌꺼기 위에 겹쳐 복사하지 않는다(원본 폴더가 그 안에 들어가지 않는다)');
+  assert.equal(fs.existsSync(path.join(prefix, 'app.new.install')), false, '앱 찌꺼기(app.new.install)를 치운다');
+  // 구간의 순서 — 두 복사가 모두 끝난 뒤에야 기존 것을 옮긴다(dbg2: 복사는 root 전용 작업 폴더 안 · 교체는 rename 만)
   const code = SWAP_REGION.replace(/^\s*#.*$/gm, '');
-  const iStageApp = code.indexOf('vp_stage_tree "$SCRIPT_DIR/app"');
-  assert.ok(iStageApp > 0 && code.indexOf('vp_stage_tree "$SCRIPT_DIR/runtime/node"') < iStageApp);
-  assert.ok(iStageApp < code.indexOf('rm -rf "$PREFIX/runtime/node"'), '런타임을 지우는 것은 두 복사 뒤');
-  assert.ok(iStageApp < code.indexOf('mv "$APP_DST" "$BAK"'), '앱을 백업으로 옮기는 것은 두 복사 뒤');
-  assert.doesNotMatch(code, /cp -a "\$SCRIPT_DIR\/(app|runtime\/node)" "\$(APP_DST|PREFIX\/runtime\/node)"/, '제자리에 직접 복사하지 않는다');
+  const iStageRt = code.indexOf('vp_stage_tree "$SCRIPT_DIR/runtime/node" ./runtime/node');
+  const iStageApp = code.indexOf('vp_stage_tree "$SCRIPT_DIR/app" ./app');
+  assert.ok(iStageRt > 0 && iStageRt < iStageApp, '런타임 → 앱 순서로 복사');
+  const iBak = code.indexOf('mv -T -- ../app "../$VP_BAK_NAME"');
+  const iOldRt = code.indexOf('mv -T -- ../runtime ./runtime.old');
+  assert.ok(iBak > 0 && iStageApp < iBak, '앱을 백업으로 옮기는 것은 두 복사 뒤');
+  assert.ok(iOldRt > 0 && iBak < iOldRt, '백업 옮기기가 실패하면 런타임도 그대로 — 옛 런타임을 옮기는 것은 그 뒤');
+  assert.doesNotMatch(code, /rm -rf "\$PREFIX\/runtime\/node"/, '옛 런타임을 경로로 지우지 않는다(작업 폴더 안에서 지운다)');
+  assert.doesNotMatch(code, /cp -a[^\n]*"\$(APP_DST|PREFIX\/runtime)/, '제자리(설치 폴더 경로)로 직접 복사하지 않는다');
 });
 
 /* ── A-3 설치 문서 ↔ 스크립트 ───────────────────────────────────────────────────────────────────────── */

@@ -262,7 +262,7 @@ test('⑤ SSH_EXEC_TIMEOUT_MS 가 3분보다 길면 로컬 값으로 쓴다(올�
     assert.equal(iv.runtimeIntervals().isiCmdTimeoutMs, 60_000, '중앙 지정이 우선');
     assert.equal(from(), 'central');
     // 다른 항목은 옛 env 의 영향을 받지 않는다
-    assert.equal(iv.envIntervals().pollMs, 3_600_000);
+    assert.equal(iv.envIntervals().pollMs, 10 * 60_000, '수집 주기 기본값(v3.90.0 — 10분)');
   } finally {
     delete process.env.STORAGE_ISI_CMD_TIMEOUT_MS;
     if (keep === undefined) delete process.env.SSH_EXEC_TIMEOUT_MS; else process.env.SSH_EXEC_TIMEOUT_MS = keep;

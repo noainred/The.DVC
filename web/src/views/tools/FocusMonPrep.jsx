@@ -13,11 +13,12 @@ import Select from '../../components/Select.jsx';
 import { Seg } from './FocusMonBulk.jsx';
 import { usePoll } from './focusMonPoll.js';
 import { nodeText, whenText } from './focusMonAuditText.js';
-import { DASH, prepCredText, loginText, prepRowState, prepResultText, keyLinePreview } from './focusMonPrepText.js';
+import { DASH, prepCredText, loginText, prepRowState, prepResultText, keyLinePreview, unprepResultText, unprepRowState, unprepKeepConditions } from './focusMonPrepText.js';
 
 const errText = (e) => e?.body?.reason || e?.body?.detail || e?.message || '요청 실패';
 const corpLabel = (r) => (r.demo ? '데모' : r.corp?.name || '법인 없음');
-const jobText = (j) => (j.state === 'running' ? `준비 중${j.phase ? ` — ${j.phase}` : ''}` : j.node ? (j.delivered ? `엣지 ${j.node} 에 보냄` : `엣지 ${j.node} 가 받아 가기를 기다림`) : '차례를 기다림');
+// 묶음 C 반증 unprep-7: 되돌리기 작업은 '되돌리는 중'(예전엔 '준비 중' 으로 보였다)
+const jobText = (j) => (j.state === 'running' ? `${j.mode === 'unprep' ? '되돌리는 중' : '준비 중'}${j.phase ? ` — ${j.phase}` : ''}` : j.node ? (j.delivered ? `엣지 ${j.node} 에 보냄` : `엣지 ${j.node} 가 받아 가기를 기다림`) : '차례를 기다림');
 
 export function PrepPanel({ setMsg, onDone }) {
   const q = usePoll('/tools/focus-mon/prep', null, 0);
@@ -33,6 +34,9 @@ export function PrepPanel({ setMsg, onDone }) {
   const [age, setAge] = useState('never');
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
+  const [undo, setUndo] = useState(null);         // v3.83.0 ⑨ 되돌리기 확인 창(서버 하나)
+  const [undoAcct, setUndoAcct] = useState(false);
+  const [undoOtp, setUndoOtp] = useState('');
   // 작업 수가 줄면(끝난 작업이 있으면) 다시 읽고, 대상 표(키 로그인 칸)도 새로 읽는다
   const prevJobs = useRef(null);
   useEffect(() => {
@@ -68,6 +72,20 @@ export function PrepPanel({ setMsg, onDone }) {
       q.reload();
     } catch (e) { setMsg?.({ tone: 'bad', text: errText(e) }); } finally { setBusy(false); }
   };
+  const uRow = undo ? rows.find((r) => r.id === undo) || null : null;
+  const uNeedPick = uRow?.cred?.state === 'ambig' && !(picks[uRow.id] && uRow.cred.choices?.some((c) => c.id === picks[uRow.id]));
+  const startUndo = async () => {
+    if (!uRow) return;
+    setBusy(true);
+    try {
+      const r = await postJson('/tools/focus-mon/prep/undo', { ids: [uRow.id], accounts: picks[uRow.id] ? { [uRow.id]: picks[uRow.id] } : {}, removeAccount: undoAcct, otp: undoOtp });
+      const bad = (r?.results || []).filter((x) => !x.ok);
+      if (!r || r.ok !== true) setMsg?.({ tone: 'bad', text: r?.reason || '되돌리기를 시작하지 못했습니다.' });
+      else setMsg?.({ tone: bad.length ? 'bad' : 'ok', text: bad.length ? `되돌리기를 시작하지 않았습니다 — ${bad[0].reason || bad[0].code}` : `${uRow.name}: 되돌리기를 시작했습니다 — 결과는 ‘자동 준비’ 칸에 보입니다.` });
+      setUndoOtp(''); setUndo(null); setUndoAcct(false);
+      q.reload();
+    } catch (e) { setMsg?.({ tone: 'bad', text: errText(e) }); } finally { setBusy(false); }
+  };
   return (
     <div className="fm-card fm-col fm-prep">
       <div className="fm-row fm-between fm-pad-x fm-pad-t">
@@ -89,7 +107,10 @@ export function PrepPanel({ setMsg, onDone }) {
           <STable className="fm-table fm-itable" minWidth={1060}>
             <thead><tr><th data-nosort /><th>서버 · 수집 계정</th><th>법인 · 담당 노드</th><th>키 로그인(지금)</th><th>준비에 쓸 계정(root)</th><th>자동 준비</th><th>디스크 점검 함께</th><th data-nosort /></tr></thead>
             <tbody>{rows.map((r) => {
-              const s = info.get(r.id); const c = r.cred || { state: 'error' }; const ct = prepCredText(c); const lt = loginText(r.login); const lr = prepResultText(r.lastPrep);
+              const s = info.get(r.id); const c = r.cred || { state: 'error' }; const ct = prepCredText(c); const lt = loginText(r.login);
+              // 더 최근 결과(준비 · 되돌리기) — v3.83.0 ⑨
+              const undoNewer = r.lastUnprep && (!r.lastPrep || (r.lastUnprep.at || 0) > (r.lastPrep.at || 0));
+              const lr = undoNewer ? (() => { const t = unprepResultText(r.lastUnprep); return { ...t, label: `되돌리기 — ${t.label}`, sub: t.sub }; })() : prepResultText(r.lastPrep); const lrAt = undoNewer ? r.lastUnprep.at : r.lastPrep?.at; const un = unprepRowState(r);
               return (
                 <tr key={r.id} className={picked.includes(r.id) ? 'fm-sel' : ''}>
                   <td data-nosort><input type="checkbox" checked={picked.includes(r.id)} disabled={s.settled} aria-label={`${r.name} 고르기`} onChange={() => toggle(r.id)} /></td>
@@ -108,11 +129,14 @@ export function PrepPanel({ setMsg, onDone }) {
                     <span className="fm-st">
                       {r.job ? <span className="fm-badge live">{jobText(r.job)}</span>
                         : <span className={`fm-badge ${s.settled ? '' : s.can ? 'ok' : 'warn'}`}>{s.settled ? '할 일 없음' : s.can ? '할 수 있음' : `못 함 — ${s.why}`}</span>}
-                      <small>{lr ? `${lr.label} · ${whenText(r.lastPrep.at, now)}` : s.can ? (r.login?.kind ? '공개키를 넣습니다(계정이 없으면 만듭니다)' : '계정이 없으면 만들고 공개키를 넣습니다') : ''}</small>
+                      <small>{lr ? `${lr.label} · ${whenText(lrAt, now)}` : s.can ? (r.login?.kind ? '공개키를 넣습니다(계정이 없으면 만듭니다)' : '계정이 없으면 만들고 공개키를 넣습니다') : ''}</small>
                     </span>
                   </td>
                   <td data-sort={s.audit.can ? '0' : '1'} className="fm-stcol"><span className="fm-st">{!s.can ? <span className="fm-dim">{DASH}</span> : s.audit.can ? <span className="fm-badge live">{s.audit.maybe ? '함께 설치 — 고른 계정 기준' : '함께 설치할 수 있음'}</span> : <span className="fm-badge">접속 준비만</span>}<small>{s.can && (!s.audit.can || s.audit.maybe) ? s.audit.why : ''}</small></span></td>
-                  <td data-nosort className="fm-r"><button type="button" className={`fm-btn sm ${s.can ? 'pri' : ''}`} disabled={!s.can || busy} onClick={() => { setPicked([r.id]); setConfirm(true); }}>{s.settled ? '준비됨' : '준비'}</button></td>
+                  <td data-nosort className="fm-r"><span className="fm-row" style={{ gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                    <button type="button" className={`fm-btn sm ${s.can ? 'pri' : ''}`} disabled={!s.can || busy} onClick={() => { setPicked([r.id]); setConfirm(true); setUndo(null); }}>{s.settled ? '준비됨' : '준비'}</button>
+                    <button type="button" className="fm-btn sm" disabled={!un.can || busy} onClick={() => { setUndo(r.id); setUndoAcct(false); setConfirm(false); }}>되돌리기</button>
+                  </span></td>
                 </tr>
               );
             })}</tbody>
@@ -120,6 +144,34 @@ export function PrepPanel({ setMsg, onDone }) {
           <div className="fm-dim fm-pad-x">‘수집 계정’ 은 평소 집중 모니터링이 접속하는 일반 계정(등록할 때 적은 이름)이고, ‘준비에 쓸 계정’ 은 이번 한 번 root 로 계정 · 공개키를 넣는 데 쓰는 계정입니다.
             sshd 설정이 막고 있으면(AllowUsers · DenyUsers · 공개키 로그인 꺼짐 등) 아무것도 바꾸지 않고 멈춥니다. 실패한 서버는 자동으로 다시 시도하지 않습니다.</div>
         </>
+      ) : null}
+      {uRow ? (
+        <div className="fm-pad fm-col fm-confirm">
+          <div className="fm-row"><h3 className="fm-h3">되돌리기 확인 — {uRow.name}</h3><span className="fm-badge warn">되돌리기 1대</span></div>
+          <dl className="fm-kv">
+            <dt>거두는 것</dt><dd>수집 계정 <span className="fm-mono">{uRow.username}</span> 의 authorized_keys 에서 <b>이 노드 키 줄만</b>(지문 <span className="fm-mono">{uRow.keyFp || '모름'}</span>) — 다른 키 · 주석은 그대로입니다(바꾼 파일의 줄 수가 맞지 않으면 원본을 그대로 둡니다). 그 계정 권한으로 고칩니다.</dd>
+            <dt>계정도 지우기</dt><dd><label className="fm-row"><input type="checkbox" checked={undoAcct} onChange={(e) => setUndoAcct(e.target.checked)} /><span>포탈이 만든 계정이면 지우기(userdel -r)</span></label>
+              {/* 조건 목록은 고를 때만 편다(전량 검증 화면 확인 — 400px 에서 창이 약 2000px 였다 · 키만 거두는 기본 선택에는 쓰이지 않는 글) */}
+              {undoAcct ? (<>
+              <span className="fm-dim">서버에서 다시 봅니다 — 포탈 표지(‘{d.accountMark || 'dvc-focusmon'}’ · v3.83.0 부터 만든 계정)가 있는 계정만 지웁니다. 다음 가운데 하나라도 해당하거나 모르면 계정은 두고 까닭을 알립니다(키는 그대로 거둡니다).</span>
+              {/* 반증 3차 unprep3-8: 목록은 서버 까닭 이름과 1:1 인 UNPREP_KEEP_TEXT 에서 만든다(손으로 적은 목록이 2차에 더한 조건을 싣지 않았다) */}
+              <ul className="fm-list fm-dim">{unprepKeepConditions().map((x) => <li key={x.key}>{x.text}</li>)}</ul>
+              <span className="fm-dim">수집 중인 서버는 수집기가 그 계정으로 세션을 열어 두어 ‘프로세스가 돌고 있음’ 으로 계정을 둡니다 — 수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요.</span>
+              </>) : <span className="fm-dim">고르지 않으면 계정은 그대로 두고 키 줄만 거둡니다 — 고르면 계정을 두는 경우({unprepKeepConditions().length}가지)를 여기 보입니다.</span>}</dd>
+            <dt>되돌리기에 쓸 계정</dt><dd>{uRow.cred?.state === 'ambig' ? (
+              <Select sort={false} className="fm-input fm-sel-sm" aria-label={`${uRow.name} 되돌리기 계정 고르기`} value={picks[uRow.id] || ''} onChange={(e) => setPicks({ ...picks, [uRow.id]: e.target.value })}>
+                <option value="">계정 고르기</option>
+                {(uRow.cred.choices || []).map((x) => <option key={x.id} value={x.id}>{x.name} — {x.acct} · 키 {x.key}</option>)}
+              </Select>) : uRow.cred?.acct ? `${uRow.cred.acct}${uRow.cred.key ? ` · 키 ${uRow.cred.key}` : ''}` : uRow.agent ? '엣지가 고름' : DASH}</dd>
+            <dt>그 뒤</dt><dd>이 노드는 그 서버에 키로 들어가지 못합니다 — 수집 중이면 ‘키 로그인 거부’ 로 멈춥니다(자동으로 다시 시도하지 않음). 지난 기록은 포탈에 남습니다.</dd>
+          </dl>
+          <div className="fm-row">
+            <label className="fm-row"><span className="fm-lbl">본인 OTP</span><input className="fm-input fm-mono" style={{ width: 110 }} inputMode="numeric" maxLength={8} autoComplete="one-time-code" value={undoOtp} onChange={(e) => setUndoOtp(e.target.value)} /></label>
+            <button type="button" className="fm-btn pri" disabled={busy || uNeedPick} onClick={startUndo}>되돌리기 시작</button>
+            <button type="button" className="fm-btn" onClick={() => { setUndo(null); setUndoOtp(''); }}>취소</button>
+            <span className="fm-dim">접속 준비와 같은 계정 · 같은 절차입니다. 감사 기록에 남고, 실패해도 자동으로 다시 하지 않습니다.</span>
+          </div>
+        </div>
       ) : null}
       {confirm ? (
         <div className="fm-pad fm-col fm-confirm">

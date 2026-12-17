@@ -20,27 +20,38 @@ export default function TrialModal({ job: initial, onClose }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
-  const [miss, setMiss] = useState(0);   // 읽기 실패 횟수 — 실패해도 다음 주기에 다시 읽는다(반증 L5: 한 번 실패하면 멈췄다)
+  // 읽기 **연속** 실패 횟수 — 실패해도 다음 주기에 다시 읽는다(반증 L5: 한 번 실패하면 멈췄다).
+  //   1회차 W10(재현): 성공해도 0 으로 돌아가지 않아 띄엄띄엄 실패가 쌓여 20회에서 읽기를 멈췄고(문구는 '다시 시도합니다'), 다시 시험으로 받은 새 작업도 읽지 않았다.
+  const [miss, setMiss] = useState(0);
+  // 1회차 W4(재현): '그래도 사용' 표지를 작업 행에만 달면 다음 진행 읽기(setJob)가 덮어 버튼이 다시 생겼다 — 따로 든다.
+  const [forcedIds, setForcedIds] = useState(() => new Set());
   const state = job?.state;
+  const MISS_MAX = 20;
   useEffect(() => {
-    if (!job?.id || state === 'done' || miss >= 20) return undefined;
+    if (!job?.id || state === 'done' || miss >= MISS_MAX) return undefined;
     const id = setTimeout(async () => {
       const my = ++seq.current;
-      try { const r = await fetchJson(`/svcmon/trial/${encodeURIComponent(job.id)}`); if (my === seq.current && r?.job) { setJob(r.job); setErr(''); } }
-      catch (e) { if (my === seq.current) { setErr(`진행을 읽지 못했습니다 — 다시 시도합니다(${e.message || String(e)})`); setMiss((n) => n + 1); } }
+      try { const r = await fetchJson(`/svcmon/trial/${encodeURIComponent(job.id)}`); if (my === seq.current && r?.job) { setJob(r.job); setErr(''); setMiss(0); } }
+      catch (e) {
+        if (my !== seq.current) return;
+        const n = miss + 1;
+        setMiss(n);
+        setErr(n >= MISS_MAX ? `진행을 ${MISS_MAX}번 연달아 읽지 못해 자동으로 읽기를 멈췄습니다 — '다시 읽기' 를 누르세요(판정은 서버가 계속합니다 · ${e.message || String(e)})`
+          : `진행을 읽지 못했습니다 — 다음 주기에 다시 읽습니다(${e.message || String(e)})`);
+      }
     }, state === 'running' ? 3000 : 10_000);
     return () => clearTimeout(id);
   }, [job, state, miss]);
 
   if (!job) return null;
-  const items = [...(job.items || [])].sort((a, b) => ['fail', 'wait', 'running', 'skip', 'pass'].indexOf(a.state) - ['fail', 'wait', 'running', 'skip', 'pass'].indexOf(b.state));
+  const items = [...(job.items || [])].map((x) => (forcedIds.has(x.targetId) ? { ...x, forced: true } : x)).sort((a, b) => ['fail', 'wait', 'running', 'skip', 'pass'].indexOf(a.state) - ['fail', 'wait', 'running', 'skip', 'pass'].indexOf(b.state));
   const failed = items.filter((x) => x.state === 'fail' && !x.forced).map((x) => x.targetId);
   const where = { local: 0, edge: 0 };
   for (const x of items) if (where[x.where] !== undefined) where[x.where] += 1;
 
   const retry = async () => {
     setBusy(true); setErr('');
-    try { const r = requireChanged(await postJson('/svcmon/trial', { ids: failed })); setJob(r.job); }
+    try { const r = requireChanged(await postJson('/svcmon/trial', { ids: failed })); seq.current += 1; setMiss(0); setJob(r.job); }
     catch (e) { setErr(e.message || String(e)); } finally { setBusy(false); }
   };
   const forceOn = async (id) => {
@@ -48,7 +59,7 @@ export default function TrialModal({ job: initial, onClose }) {
     setBusy(true); setErr('');
     try {
       requireChanged(await postJson('/svcmon/targets/enabled', { targets: [id], enabled: true }));
-      setJob((j) => ({ ...j, items: j.items.map((x) => (x.targetId === id ? { ...x, forced: true } : x)) }));
+      setForcedIds((s) => new Set(s).add(id));
     } catch (e) { setErr(e.message || String(e)); } finally { setBusy(false); }
   };
 
@@ -99,6 +110,7 @@ export default function TrialModal({ job: initial, onClose }) {
           {err && <div className="pc-err">{err}</div>}
           <div className="pc-modal-actions" style={{ flexWrap: 'wrap' }}>
             <span style={{ fontSize: 12, color: 'var(--text-dim)', marginRight: 'auto' }}>결과는 트리의 대상 표지(시험 실패 · 시험 중)와 감사 로그에도 남습니다.</span>
+            {miss >= MISS_MAX && state !== 'done' && <button type="button" className="pc-btn" onClick={() => { setMiss(0); setErr(''); }}>다시 읽기</button>}
             {failed.length > 0 && state === 'done' && <button type="button" className="pc-btn" disabled={busy} onClick={retry}>{`실패 ${failed.length}건 다시 시험`}</button>}
             <button type="button" className="pc-btn accent" onClick={onClose}>{state === 'waiting' ? '닫기 — 대기 건은 뒤에서 계속 판정' : '닫기'}</button>
           </div>

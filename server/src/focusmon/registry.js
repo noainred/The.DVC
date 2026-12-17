@@ -23,6 +23,7 @@ import { ipBlockReason } from '../util/ssrfBlock.js';
 import { parseCsvRows, unguardCell } from '../util/csv.js';
 import { normProcEvery } from './script.js';
 import { resolvePickedDc, matchDatacenterId } from '../collector/datacenterMatch.js'; // v3.11.0 법인(DataCenter) 고르기 규칙 하나(순수)
+import { normAcl, WRITERS_MAX, USERNAME_RE } from './groupAcl.js'; // v3.83.0 그룹별 쓰기 권한(판정 코어 하나)
 
 const FILE = () => path.join(config.configDir, 'focusmon-targets.json');
 export const MAX_TARGETS = 500;
@@ -79,7 +80,12 @@ function normSettings(x = {}) {
 const parseDb = (text) => {
   const j = JSON.parse(text);
   const list = filterObjectElements(Array.isArray(j?.targets) ? j.targets : []).list.map(normTarget).filter(Boolean);
-  return { targets: list, settings: normSettings(j?.settings), groups: withUsedGroups(Array.isArray(j?.groups) ? j.groups : [], list) };
+  const groups = withUsedGroups(Array.isArray(j?.groups) ? j.groups : [], list);
+  // 묶음 C 반증 acl2-3(재현 — v2.982~v3.58 CSV 가 남긴 것): 대소문자만 다른 그룹 칸('Web' 목록 · 'WEB' 서버)은 목록의 표기로 맞춘다 —
+  //   예전엔 'WEB' 서버가 목록 밖 그룹으로 남아 'Web' 의 쓰기 제한을 피했고 소유자도 'WEB' 을 제한할 수 없었다(다음 저장 때 파일도 맞춰진다).
+  const canon = new Map(groups.map((g) => [g.toLowerCase(), g]));
+  for (const t of list) if (t.group && canon.has(t.group.toLowerCase())) t.group = canon.get(t.group.toLowerCase());
+  return { targets: list, settings: normSettings(j?.settings), groups, acl: normAcl(j?.acl, groups) };   // v3.83.0 묶음 C ⑨ 그룹별 쓰기 권한
 };
 function load() {
   if (cache && !loadErr.readPending()) return cache;
@@ -87,7 +93,7 @@ function load() {
   //   이 빈 값을 캐시로 믿지 않고(30초마다 다시 읽음 — 읽히면 저절로 풀린다) · 쓰기는 아래 writeRefusal 이 예전처럼 거절한다.
   const r = loadErr.read(FILE(), parseDb);
   cache = r.kind === 'ok' ? r.value : null;
-  if (!cache) { loadErr.checkCorruptOnly(FILE()); cache = { targets: [], settings: normSettings(), groups: [] }; }
+  if (!cache) { loadErr.checkCorruptOnly(FILE()); cache = { targets: [], settings: normSettings(), groups: [], acl: Object.create(null) }; }
   return cache;
 }
 
@@ -102,6 +108,7 @@ function withUsedGroups(list, targets) {
 function persist(next) {
   loadErr.assertWritable('집중 모니터링 등록부(focusmon-targets.json)'); // 결정(78 남긴 것 ①): 마지막 방어선 — 읽기 오류 중에 원본을 덮지 않는다(던진다)
   next = { ...next, groups: withUsedGroups(next.groups || [], next.targets || []) };
+  next.acl = normAcl(next.acl, next.groups);   // 없어진 그룹의 권한은 함께 사라진다(이름이 같은 새 그룹이 옛 제한을 물려받지 않게)
   fs.mkdirSync(path.dirname(FILE()), { recursive: true });
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });
   cache = next;
@@ -186,7 +193,7 @@ export function createGroup(name) {
   return { ok: true, group: g };
 }
 /** 이름 바꾸기 — 그 그룹의 서버도 함께. 다른 그룹과 같은 이름이면 거절(합치기는 '옮기기' 로). */
-export function renameGroup(from, to) {
+export function renameGroup(from, to, { gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
   const old = (cur.groups || []).find((x) => x === s(from, 64));
@@ -194,31 +201,62 @@ export function renameGroup(from, to) {
   const g = s(to, 64);
   if (!GROUP_RE.test(g)) return { ok: false, code: 'bad-group', reason: '그룹 이름은 글자 · 숫자 · 공백 · . _ - 로 1~32자입니다.' };
   if (g === old) return { ok: true, group: g, moved: 0 };
+  // 반증 3차 acl3-6(재현 — 수정 전부터): 가짜 항목(그룹 이름 하나)만 넘기면 그 그룹에 든 서버(제한 그룹 서버의 별칭)를 보지 않아 목록 밖 계정이
+  //   이름 바꾸기로 별칭의 그룹 칸을 바꿨다 — 그 그룹 서버마다 전 → 후를 함께 한 번의 문에 넘긴다(제한은 이름을 따라간다 — rename 으로 알린다).
+  { const deny = gated(gate, { changes: [{ before: { id: '', host: '', group: old }, after: { id: '', host: '', group: old } }, ...cur.targets.filter((t) => t.group === old).map((t) => ({ before: t, after: { ...t, group: g } }))], rename: { from: old, to: g } }); if (deny) return deny; }
   if ((cur.groups || []).some((x) => x !== old && x.toLowerCase() === g.toLowerCase())) return { ok: false, code: 'duplicate', reason: '같은 이름의 그룹이 이미 있습니다 — 서버를 그 그룹으로 옮기려면 ‘옮기기’ 를 쓰세요.' };
   let moved = 0;
   const targets = cur.targets.map((t) => { if (t.group !== old) return t; moved += 1; return { ...t, group: g }; });
-  persist({ ...cur, targets, groups: (cur.groups || []).map((x) => (x === old ? g : x)) });
+  // v3.83.0 그룹별 쓰기 권한은 이름을 따라간다(같은 쓰기 — 이름만 바꿔 제한을 푸는 길이 없게)
+  const acl = Object.assign(Object.create(null), cur.acl || {}); if (Object.hasOwn(acl, old)) { acl[g] = acl[old]; delete acl[old]; }
+  persist({ ...cur, targets, groups: (cur.groups || []).map((x) => (x === old ? g : x)), acl });
   return { ok: true, group: g, moved };
 }
 /** 지우기 — 그 그룹의 서버는 '그룹 없음' 으로(서버 · 기록은 그대로). */
-export function deleteGroup(name) {
+export function deleteGroup(name, { gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
   const old = (cur.groups || []).find((x) => x === s(name, 64));
   if (!old) return { ok: false, code: 'not-found', reason: '없는 그룹입니다.' };
+  // 반증 3차 acl3-6: 지우기도 그 그룹 서버마다 전 → 후(그룹 없음)를 함께 — 별칭의 그룹 칸을 그룹 지우기로 바꾸지 못하게(제한 그룹 자체는 removeGroup 이 소유자만)
+  { const deny = gated(gate, { changes: [{ before: { id: '', host: '', group: old }, after: { id: '', host: '', group: old } }, ...cur.targets.filter((t) => t.group === old).map((t) => ({ before: t, after: { ...t, group: '' } }))], removeGroup: old }); if (deny) return deny; }
   let freed = 0;
   const targets = cur.targets.map((t) => { if (t.group !== old) return t; freed += 1; return { ...t, group: '' }; });
   persist({ ...cur, targets, groups: (cur.groups || []).filter((x) => x !== old) });
   return { ok: true, freed };
 }
 /** 서버 옮기기 — ids(등록부에 있는 것만)를 group 으로('' = 그룹 없음). 그룹은 있어야 한다(새 그룹은 먼저 만든다). 접속처는 바뀌지 않는다. */
-export function setTargetsGroup(ids = [], group = '') {
+/**
+ * v3.83.0 그룹별 쓰기 권한 — 쓰기 함수들은 `gate({ changes:[{before, after}], removeGroup?, rename? })` 를 받아 **실제로 바뀌는 대상을 정한 뒤 · 쓰기 전에** 묻는다
+ * (라우트가 고르는 규칙을 두 벌 두지 않게 — 노드 옮기기 · CSV 의 대상 고르기는 여기에만 있다). 막으면 그 사유를 그대로 돌려준다(아무것도 쓰지 않음).
+ */
+const gated = (gate, q) => (typeof gate === 'function' ? gate(q) || null : null);
+// 반증 2차 다시 설계: 등록부는 **무엇이 바뀌는지(전 → 후)** 만 넘긴다 — 같은 서버(별칭) 판정 · 빼는 쓰기 판정은 문(gate — 라우트의 같은 서버 색인)이 한다.
+/** v3.83.0 그룹별 쓰기 권한(사본) — { 그룹 이름: [계정] }. 판정은 groupAcl.js. */
+export function groupAcl() { return Object.assign(Object.create(null), load().acl || {}); }
+/** 그룹의 쓰는 계정 목록 바꾸기([] = 제한 없음). 계정 존재 · 역할 확인은 라우트가(계정 저장소). */
+export function setGroupWriters(name, writers = []) {
+  const w = writeRefusal(); if (w) return w;
+  const cur = load();
+  const g = (cur.groups || []).find((x) => x === s(name, 64));
+  if (!g) return { ok: false, code: 'not-found', reason: '없는 그룹입니다.' };
+  const list = Array.isArray(writers) ? writers.map((x) => (typeof x === 'string' ? x : '')) : null;
+  if (!list || list.length > WRITERS_MAX) return { ok: false, code: 'bad-writers', reason: `쓸 수 있는 계정은 ${WRITERS_MAX}개까지입니다.` };
+  const bad = list.filter((x) => !USERNAME_RE.test(x));
+  if (bad.length) return { ok: false, code: 'bad-writers', reason: '계정 이름 형식이 아닙니다.' };
+  const before = (cur.acl && Object.hasOwn(cur.acl, g)) ? cur.acl[g] : [];
+  const acl = Object.assign(Object.create(null), cur.acl || {}); acl[g] = [...new Set(list)];
+  persist({ ...cur, acl });
+  return { ok: true, group: g, writers: cache.acl[g] || [], before };
+}
+export function setTargetsGroup(ids = [], group = '', { gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
   const g = s(group, 64);
   const name = g ? (cur.groups || []).find((x) => x === g) : '';
   if (g && !name) return { ok: false, code: 'not-found', reason: '없는 그룹입니다 — 먼저 만드세요.' };
   const want = new Set((Array.isArray(ids) ? ids : []).map(String).slice(0, MAX_TARGETS));
+  const deny = gated(gate, { changes: cur.targets.filter((t) => want.has(t.id) && t.group !== name).map((t) => ({ before: t, after: { ...t, group: name } })) }); if (deny) return deny;
   let moved = 0; let same = 0;
   const targets = cur.targets.map((t) => { if (!want.has(t.id)) return t; if (t.group === name) { same += 1; return t; } moved += 1; return { ...t, group: name }; });
   const missing = want.size - moved - same;
@@ -226,7 +264,7 @@ export function setTargetsGroup(ids = [], group = '') {
   return { ok: true, moved, same, missing, group: name };
 }
 
-export function addTarget(body, { agents = [], by = '', corps = [] } = {}) {
+export function addTarget(body, { agents = [], by = '', corps = [], gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const c = checkTargetInput(body, { agents, corps });
   if (!c.ok) return c;
@@ -235,6 +273,8 @@ export function addTarget(body, { agents = [], by = '', corps = [] } = {}) {
   if (cur.targets.some((t) => sameEndpoint(t, c.value))) return { ok: false, code: 'duplicate', reason: '같은 노드 · 주소 · 포트 · 계정의 대상이 이미 있습니다.' };
   const gr = groupRefusal(cur, [c.value.group]); if (gr) return gr;
   const t = { id: `fm-${crypto.randomBytes(5).toString('hex')}`, ...c.value, group: canonGroup(cur, c.value.group), createdAt: Date.now(), createdBy: s(by, 64) };
+  // 반증 acl-2: 그룹 없이 넣어도 같은 서버가 제한 그룹에 있으면 그 제한을 받는다(별칭 등록으로 피하지 못한다 — 문이 판정)
+  const deny = gated(gate, { changes: [{ before: null, after: t }] }); if (deny) return deny;
   persist({ ...cur, targets: [...cur.targets, t] });
   return { ok: true, target: { ...t } };
 }
@@ -260,7 +300,7 @@ export function targetChanges(before = {}, after = {}) {
  * moved = 접속처(주소 · 포트 · 계정 · 담당 노드)가 바뀜 → 라우트가 예전 접속처의 상태 · 시험 결과를 지우고 다시 맞춘다(service.targetEndpointChanged).
  * 인증 정지는 지우지 않는다 — 정지 기록이 접속처 + 키 지문 해시라 접속처가 바뀌면 저절로 맞지 않는다(v2.978 ④ 와 같은 규칙).
  */
-export function updateTarget(id, body, { agents = [], corps = [] } = {}) {
+export function updateTarget(id, body, { agents = [], corps = [], gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
   const i = cur.targets.findIndex((t) => t.id === String(id));
@@ -273,15 +313,19 @@ export function updateTarget(id, body, { agents = [], corps = [] } = {}) {
   const next = { ...before, ...c.value, group: canonGroup(cur, c.value.group) };
   const changes = targetChanges(before, next);
   if (!changes.length && next.enabled === before.enabled) return { ok: true, target: { ...before }, moved: false, changes: [] };
+  // 반증 acl-1: 제한 그룹 항목의 기계(주소 · 담당 노드)를 바꾸는 것은 제한을 그 기계에서 떼는 것 — 문이 판정(지금 그룹 기준 · 새 기계의 별칭도)
+  const deny = gated(gate, { changes: [{ before, after: next }] }); if (deny) return deny;
   const targets = cur.targets.slice(); targets[i] = next;
   persist({ ...cur, targets });
   return { ok: true, target: { ...next }, before: { ...before }, moved: !sameEndpoint(before, next), changes };
 }
 
-export function removeTarget(id) {
+export function removeTarget(id, { gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
-  if (!cur.targets.some((t) => t.id === String(id))) return { ok: false, code: 'not-found', reason: '없는 대상입니다.' };
+  const t0 = cur.targets.find((t) => t.id === String(id));
+  if (!t0) return { ok: false, code: 'not-found', reason: '없는 대상입니다.' };
+  const deny = gated(gate, { changes: [{ before: t0, after: null }] }); if (deny) return deny;   // 반증 acl-1: 지우기 = 제한 그룹에서 빼기
   persist({ ...cur, targets: cur.targets.filter((t) => t.id !== String(id)) });
   return { ok: true };
 }
@@ -355,6 +399,7 @@ export function planCsv(text, { agents = [], corps = [] } = {}) {
   const byKey = new Map();
   for (const t of cur.targets) { const k = keyOf(t.host, t.port); byKey.set(k, [...(byKey.get(k) || []), t]); }
   const seen = new Set();
+  const fileGroups = new Map();
   const rows = [];
   body.forEach(({ r, line }) => {
     const cell = (k) => (col[k] == null ? '' : unguardCell(String(r[col[k]] ?? '')).trim());
@@ -368,7 +413,10 @@ export function planCsv(text, { agents = [], corps = [] } = {}) {
     const c = checkTargetInput(input, { agents, corps });
     const shown = { name: input.name.slice(0, 64), host: input.host.slice(0, 64), port: String(input.port).slice(0, 8), username: input.username.slice(0, 32), agent: String(input.agent).slice(0, 128), group: String(input.group).slice(0, 64), corp: corpCell.slice(0, 64) };
     if (!c.ok) { rows.push({ line, action: 'error', code: c.code, field: c.field || null, reason: c.reason, input: shown }); return; }
-    const v = { ...c.value, group: canonGroup(cur, c.value.group) };
+    // 묶음 C 반증 acl-3(v2.982 부터의 결함): 한 파일 안의 새 그룹 이름도 처음 나온 표기로 맞춘다 — 'Web' · 'WEB' 가 두 그룹(하나는 목록 밖)이 되지 않게
+    const g0 = canonGroup(cur, c.value.group); const gk = g0.toLowerCase();
+    const gname = g0 && !(cur.groups || []).some((x) => x.toLowerCase() === gk) ? (fileGroups.has(gk) ? fileGroups.get(gk) : (fileGroups.set(gk, g0), g0)) : g0;
+    const v = { ...c.value, group: gname };
     const k = keyOf(v.host, v.port);
     if (seen.has(k)) { rows.push({ line, action: 'error', code: 'dup-in-file', reason: '같은 파일에 같은 IP · 포트가 앞에 있습니다.', input: shown }); return; }
     seen.add(k);
@@ -399,7 +447,7 @@ export function planCsv(text, { agents = [], corps = [] } = {}) {
  * @param {{mode?:'valid'|'all', update?:boolean}} o  update=false 면 갱신 줄은 건너뛴다(추가만).
  * @returns {{ok:true, added:number, updated:number, skipped:number, errors:number, ids:string[], moved:string[]} | {ok:false,...}}
  */
-export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = true, corps = [] } = {}) {
+export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = true, corps = [], gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const plan = planCsv(text, { agents, corps });
   if (!plan.ok) return plan;
@@ -410,6 +458,26 @@ export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = 
   if (plan.overCap) return { ok: false, code: 'too-many', reason: `등록은 ${MAX_TARGETS}대까지입니다(지금 ${plan.registered}대 + 새로 ${plan.counts.add}대).`, counts: plan.counts };
   if (plan.groupsOver) return { ok: false, code: 'too-many-groups', reason: `그룹은 ${MAX_GROUPS}개까지입니다(새 그룹 ${plan.newGroups.length}개).`, counts: plan.counts };
   const cur = load();
+  // v3.83.0 그룹별 쓰기 권한 — 넣거나 바꿀 줄 하나라도 막히면 아무것도 넣지 않는다(어느 그룹 때문인지 함께).
+  //   반증 3차 acl3-3: 줄마다 같은 문을 부른다 — 문의 주소 표는 처음 물을 때 한 번만 만든다(줄 수와 무관 · 줄마다 O(1) 찾기 — 줄 번호 대응은 그대로).
+  if (typeof gate === 'function') {
+    const byId = new Map(cur.targets.map((t) => [t.id, t]));
+    const denies = [];
+    for (const r of plan.rows) {
+      const add = r.action === 'add' ? { id: '', ...r.value } : null;
+      const b0 = r.action === 'update' && update && byId.has(r.id) ? byId.get(r.id) : null;
+      const n0 = b0 ? { ...b0, name: r.value.name, username: r.value.username, agent: r.value.agent, group: r.value.group || '', corp: r.value.corp || '' } : null;
+      const d = add ? gate({ changes: [{ before: null, after: add }] }) : b0 ? gate({ changes: [{ before: b0, after: n0 }] }) : null;
+      if (d) denies.push({ ...d, line: r.line });
+    }
+    if (denies.length) {
+      const owner = denies.some((d) => d.code === 'group-acl-owner');
+      const groups = [...new Set(denies.flatMap((d) => d.groups || []))].slice(0, 10);
+      const via = [...new Map(denies.flatMap((d) => (Array.isArray(d.via) ? d.via : [])).map((v) => [v.id, v])).values()].slice(0, 5);   // 반증 3차: 까닭이 된 별칭 등록
+      return { ok: false, code: owner ? 'group-acl-owner' : 'group-acl', status: 403, groups, via, lines: denies.slice(0, 50).map((d) => d.line), counts: plan.counts,
+        reason: `쓰기 제한 그룹(${groups.map((g) => `‘${g}’`).join(', ')})에 닿는 줄이 ${denies.length}개 있어 아무것도 넣지 않았습니다 — ${denies[0].reason}` };
+    }
+  }
   const targets = cur.targets.slice();
   const ids = []; const moved = []; let added = 0; let updated = 0;
   for (const r of plan.rows) {
@@ -452,7 +520,7 @@ export function csvTemplateRows() {
  * 노드 일괄 이동 — from 노드(빈 문자열 = 중앙)의 대상 전부(또는 ids 중 from 에 속한 것)를 to 노드로. 접속처(노드)가 바뀌므로 키도 바뀐다.
  * 같은 접속처의 대상이 to 에 이미 있으면 그 대상은 건너뛴다(겹침 금지).
  */
-export function moveTargets({ from = '', to = '', ids = null } = {}, { agents = [] } = {}) {
+export function moveTargets({ from = '', to = '', ids = null } = {}, { agents = [], gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const canon = (a) => (a ? agents.find((x) => String(x).toLowerCase() === String(a).toLowerCase()) : '');
   const f = String(from || '').slice(0, 128); const tt = String(to || '');
@@ -470,6 +538,12 @@ export function moveTargets({ from = '', to = '', ids = null } = {}, { agents = 
     const next = { ...t, agent: canon(tt) || '' };
     if (targets.some((x, j) => j !== i && sameEndpoint(x, next))) { skipped += 1; continue; }
     targets[i] = next; moved.push(t.id);
+  }
+  if (moved.length) {
+    // 반증 acl-1: 담당 노드를 바꾸면 기계가 바뀐다(빼는 쓰기) · 새 노드 쪽 별칭도 — 문이 판정
+    const after = new Map(targets.filter((t) => moved.includes(t.id)).map((t) => [t.id, t]));
+    const deny = gated(gate, { changes: cur.targets.filter((t) => moved.includes(t.id)).map((t) => ({ before: t, after: after.get(t.id) })) });
+    if (deny) return deny;
   }
   if (moved.length) persist({ ...cur, targets });
   return { ok: true, moved, skipped };

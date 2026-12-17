@@ -357,8 +357,10 @@ test('D1-08 화면 문구용 값 — 알림 묶음 창·요약 기준(+1 은 서
   const c = await call('GET', '/settings-sync/catalog', ADMIN);
   assert.deepEqual(c.json.detect, { intervalMs: SYNC.DETECT_INTERVAL_MS, firstDelayMs: SYNC.FIRST_DELAY_MS });
   SYNC.noteDetection({ rows: [] }, { at: NOW });
-  const st = await call('GET', '/state', VIEWER);
+  const st = await call('GET', '/state', ADMIN);
   assert.equal(st.json.settingsDrift.intervalMs, SYNC.DETECT_INTERVAL_MS);
+  // 설정 연동 1회차 P2: 감지 요약(설정 대상 이름 · 건수)은 관리자 판본(전체 범위)에게만 — viewer 는 null
+  assert.equal((await call('GET', '/state', VIEWER)).json.settingsDrift, null);
   const ov = await call('GET', '/overview', VIEWER);
   assert.deepEqual(ov.json.limits, { hours: TR.HOURS_KEEP, transitions: 60 });
   // 화면 파일에 서버 상수 문구가 남지 않는다

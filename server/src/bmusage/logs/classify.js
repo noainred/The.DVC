@@ -193,12 +193,12 @@ const hourOf = (ts) => Math.floor(ts / HOUR) * HOUR;
 /**
  * 한 서버 · 한 주기의 줄 묶음을 분류 · 집계한다.
  * @param {Array<{src,unit,ts,msg}>} items  파서 결과
- * @param {{now?:number, burst?:{count,windowMin}, carry?:object, sliceMs?:number}} o
+ * @param {{now?:number, burst?:{count,windowMin}, carry?:object, sliceMs?:number, yielder?:() => Promise<boolean>}} o  yielder = 부른 쪽의 양보기(주기 전체가 나눠 쓴다 — run.js)
  * @returns {Promise<{patterns:Map, hours:Map, sec:Map, counts:object, carry:object, bursts:Array}>}
  */
-export async function classifyItems(items = [], { now = Date.now(), burst = BURST_DEFAULTS, carry = null, sliceMs = 15, authSrc = undefined, freshMs = FRESH_MS } = {}) {
+export async function classifyItems(items = [], { now = Date.now(), burst = BURST_DEFAULTS, carry = null, sliceMs = 15, authSrc = undefined, freshMs = FRESH_MS, yielder = null } = {}) {
   const idx = ruleIndex();
-  const maybeYield = createYielder(sliceMs);
+  const maybeYield = typeof yielder === 'function' ? yielder : createYielder(sliceMs);
   const patterns = new Map(); const hours = new Map(); const sec = new Map();
   const counts = { fault: 0, perf: 0, sec: 0, issue: 0, none: 0, secHigh: 0, faultLines: 0, lines: 0, undated: 0, kindDup: 0 };
   const failEv = [];   // { i, ip, ts }

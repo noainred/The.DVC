@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openRawDb } from './_rawDb.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvpbug342-'));
 process.env.CONFIG_DIR = tmp;
@@ -344,7 +345,10 @@ test('⑨ 2회차 — 가림 · 무거운 조회 동시 상한', async (t) => {
   const mk = (user = 'u1') => { const res = new EventEmitter(); res.writableEnded = false; res.statusCode = 200; res.headers = {};
     res.set = (k, v) => { res.headers[k] = v; }; res.status = (c) => { res.statusCode = c; return res; }; res.json = (b) => { res.body = b; res.writableEnded = true; };
     return { req: { user: { username: user } }, res }; };
-  const tick = () => new Promise((r) => setImmediate(r));
+  // 정정(v3.80): 계산 시작은 공용 차례 줄(yieldTurn — 한 바퀴에 하나)을 지난다 — setImmediate 한 번으로는 줄에 선 시작이 다 깨어나지 않는다.
+  //   줄 맨 뒤에 서서 깨어나면(먼저 선 것은 모두 깨어났다 — 선 순서) 기다린 셈이다.
+  const { yieldTurn } = await import('../src/util/timeSlice.js');
+  const tick = async () => { await new Promise((r) => setImmediate(r)); await yieldTurn(); };
   const gates = new Map(); let runs = 0;
   const comp = (k) => () => { runs++; return new Promise((resolve) => gates.set(k, resolve)); };
   const call = (k, user) => { const x = mk(user); x.p = G.heavyJson(x.req, x.res, k, comp(k)); return x; };
@@ -438,8 +442,9 @@ test('⑨ 2회차 — 가림 · 무거운 조회 동시 상한', async (t) => {
   // 4회차 A4-F1: 양보 없이 끝나는 짧은 계산도 한 덩어리로 이어 붙지 않는다 — 한 틱에는 동시 상한만큼만
   G._resetHeavyGate(); let quickRuns = 0;
   const qs = Array.from({ length: 6 }, (_, i) => { const x = mk(`qq${i}`); x.p = G.heavyJson(x.req, x.res, `QK${i}`, () => { quickRuns++; return { body: {} }; }); return x; });
-  await tick();
-  assert.equal(quickRuns, G.HEAVY_MAX, '다음 계산은 다음 매크로태스크에서 시작한다');
+  await new Promise((r) => setImmediate(r));   // 매크로태스크 한 번(차례 줄을 다 비우는 tick 이 아니다)
+  // 정정(v3.80): 시작이 공용 차례 줄을 지나 한 바퀴에 하나씩 깨어난다 — 보장은 '한 매크로태스크에 동시 상한 이하' 다(예전 단언은 꼭 상한만큼).
+  assert.ok(quickRuns >= 1 && quickRuns <= G.HEAVY_MAX, `다음 계산은 다음 매크로태스크에서 시작한다 — 한 번에 동시 상한 이하(${quickRuns})`);
   await Promise.all(qs.map((x) => x.p)); assert.equal(quickRuns, 6);
   // 4회차 A3-F3: 긴 값은 자르지 않고 통째로 해시 — 앞 200자가 같은 서로 다른 요청이 같은 계산을 받지 않는다
   const long = 'x'.repeat(200);
@@ -624,8 +629,7 @@ test('⑮ 3회차 DB — 저장할 때 표시(엣지 → 중앙) · 일 기록 �
   // 중앙: 같은 장비를 엣지 이름으로 받는다 — 온전한 판 뒤 일부 판(정제 통과)
   await cdb.saveDevices({ agent: 'edge-c', cvpId: 'de', devices: [{ key: 'E', ts: t0, hostname: 'e', ports: [port('Ethernet1', 'up', { inBps: 5 }), port('Ethernet2', 'up', { inBps: 7 })] }] });
   await cdb.saveDevices({ agent: 'edge-c', cvpId: 'de', devices: [E.cleanDevice(rec, Date.now())] });
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(path.join(tmp, 'cvp.db'));
+  const raw = openRawDb(path.join(tmp, 'cvp.db'));   // 모듈(CVP · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   const c2 = raw.prepare("SELECT oper, in_bps, ts FROM port_latest WHERE agent='edge-c' AND cvp_id='de' AND port='Ethernet2'").get();
   assert.deepEqual([c2.oper, c2.in_bps, Number(c2.ts)], ['unknown', null, t0], '중앙도 스스로 모름으로 적고(처리량 비움) 시각은 마지막으로 본 때 그대로');
   // 다음 온전한 목록이면 표지가 풀리고 사라진 포트는 지워진다

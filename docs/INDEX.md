@@ -246,6 +246,7 @@
 | [VEEAM-BACKUP-RUN.md](VEEAM-BACKUP-RUN.md) | Backup 현황 › 백업 실행 (v2.818) |
 | [WORKLOG-2026-07-31.md](WORKLOG-2026-07-31.md) | 작업 기록 — VMware Global Monitoring Portal (The.DVC) |
 | [WORKLOG-2026-08-01.md](WORKLOG-2026-08-01.md) | 작업 기록 — 권한 세분화 · 로그인 테마 · 계정 정책 · 보안 감사 (2026-08-01) |
+| [focusmon-rhel-check.md](focusmon-rhel-check.md) | 서버 집중 모니터링 — 실서버 확인 도구(RHEL 7) |
 
-`docs/*.md` 105개(이름순). 위 분류 절에 없는 문서도 여기에는 반드시 있다 — 분류 절은 손으로 쓰고 이 절은 생성한다.
+`docs/*.md` 106개(이름순). 위 분류 절에 없는 문서도 여기에는 반드시 있다 — 분류 절은 손으로 쓰고 이 절은 생성한다.
 <!-- arch-doc:docs:end -->

@@ -301,12 +301,35 @@ const MARK_FILTER_KEYS = new Set(['need', 'needgap', 'bareos-missing', 'crit-hig
 /** v2.835 Bareos 원장·Veeam 대조를 모르면 그쪽 실제 백업 칩은 모름 — 0 이 아니다. */
 const BAREOS_FILTER_KEYS = new Set(['bareos', 'bareos-missing', 'act-bareos', 'act-none']);
 const VEEAM_FILTER_KEYS = new Set(['act-veeam', 'act-none']);
-export function filterCountText(k, counts, marksUnknown, bareosUnknown = false, veeamUnknown = false) {
+export function filterCountText(k, counts, marksUnknown, bareosUnknown = false, veeamUnknown = false, unknown = null) {
   if (marksUnknown && MARK_FILTER_KEYS.has(k)) return '—';
   if (bareosUnknown && BAREOS_FILTER_KEYS.has(k)) return '—';   // 버그 점검 W2: Bareos 원장을 못 읽으면 잡 기준 칩은 모름(0 이 아니다)
   if (veeamUnknown && VEEAM_FILTER_KEYS.has(k)) return '—';
-  return counts?.[k];
+  const n = counts?.[k];
+  // 보안 잔여 11-27 Chromium 9회차: 결과를 모르는 VM 을 빼고 센 칩(정책≠실제 · RPO 미달)은 하한 — 아는 것 0 이면 '—'(모름) · 그 밖은 '≥N'
+  const u = unknown?.[k];
+  if (typeof u === 'number' && u > 0 && typeof n === 'number') return n === 0 ? '—' : `≥${fmtNum(n)}`;
+  return n;
 }
+/**
+ * 보안 잔여 11-27 Chromium 9회차(판독 — main 부터): 정책≠실제 · RPO 미달 칩은 결과를 모르는 VM(정책이 있는데 정책≠실제 판정 null ·
+ *   RPO 판정 unknown)을 빼고 셌다 — 'Bareos 결과 모름' 배너가 '정책≠실제·RPO 는 모름' 이라 하는 옆에 큰 '0' 이 보였다. 이 수를 filterCountText 에 넘기면 하한으로 보인다.
+ *   판정은 vmMatches 와 같은 입력(staleOf · onlyOn:false · 기준 일수)을 쓴다.
+ */
+export function filterUnknownCounts(vms, opts) {
+  const out = { mismatch: 0, 'rpo-miss': 0 };
+  const windowMs = (RPO_DAYS.includes(Number(opts?.rpoDays)) ? Number(opts.rpoDays) : 1) * DAY_MS;
+  const now = opts?.now ?? Date.now();
+  for (const vm of Array.isArray(vms) ? vms : []) {
+    if (vm?.p && vm.mm == null) out.mismatch++;
+    if (staleOf(vm, { windowMs, now, onlyOn: false })?.kind === 'unknown') out['rpo-miss']++;
+  }
+  return out;
+}
+/** 하한의 설명(title) — 모르는 VM 수 u 가 0 · 수 아님이면 ''. 칩(filterUnknownTitle) · 찾기 카드(staleCountView)가 같은 글을 쓴다. */
+export const lowerBoundTitle = (u) => (typeof u === 'number' && u > 0 ? `결과를 모르는 VM ${fmtNum(u)}대는 빼고 셌습니다 — 이 수는 하한입니다(‘—’ = 아는 것 0 · 나머지는 모름)` : '');
+/** 하한 칩의 설명(title) — 모르는 VM 이 없으면 ''. */
+export const filterUnknownTitle = (k, unknown) => lowerBoundTitle(unknown?.[k]);
 /** v2.785(GR R-B3): 세부내용 조회 조건 키(vCenter · 전원 · 제외 — 서버가 세는 조건). 저장 직후 재조회가 지금 고른 조건과 같은지 본다. */
 export const detailLoadKey = (vcId, opts) => `${vcId || ''}|${opts?.power || ''}|${opts?.excl ? 1 : 0}`;
 /** 일괄 선택 — 보이는 VM 전부를 더하거나(전부 골라져 있으면) 뺀다. */
@@ -739,6 +762,27 @@ export function findStale(vms, o = {}) {
   const rank = { never: 0, old: 1, unknown: 2 };
   out.rows.sort((a, b) => rank[a.kind] - rank[b.kind] || (a.last ?? 0) - (b.last ?? 0) || nat.compare(String(a.vm?.name || ''), String(b.vm?.name || '')));
   return out;
+}
+/**
+ * 찾기 카드 머리의 수(보안 잔여 11-27 Chromium 10회차 판독 — main 부터): 결과를 모르는 VM 이 있으면 res.n 은 그 VM 을 뺀 하한이다.
+ *   예전에는 'Bareos 결과 모름' 상태에서 '성공한 백업이 없는 VM 0대' 를 초록으로 보였다(옆에 '모름 144(따로 셉니다)'). 세부 칩(filterCountText)과 같은 규약 —
+ *   모름이 있으면 아는 것 0 은 '—'(단위 없음 · 초록 아님), 그 밖은 '≥N대' · 설명(title)에 뺀 수. sep = 뒤 설명 앞 구분(‘—’ 뒤에 ‘ — ’ 가 겹치지 않게).
+ */
+export function staleCountView(res) {
+  const n = typeof res?.n === 'number' && Number.isFinite(res.n) ? res.n : 0;
+  const u = typeof res?.unknown === 'number' && Number.isFinite(res.unknown) ? res.unknown : 0;
+  if (u > 0) return n === 0 ? { text: '—', color: 'var(--text-dim)', sep: ' · ', title: lowerBoundTitle(u) } : { text: `≥${fmtNum(n)}대`, color: '#fca5a5', sep: ' — ', title: lowerBoundTitle(u) };
+  return { text: `${fmtNum(n)}대`, color: n ? '#fca5a5' : '#86efac', sep: ' — ', title: '' };
+}
+/**
+ * 문장 안의 머리 수 글(메일 발송 결과 · 발송 상태) — staleCountView 와 같은 하한 규칙을 말로: 모름이 있으면 '≥N대(… 제외)', 아는 것 0 이면 '수 모름(…)'.
+ *   화면 반증 10회차 S10-2: 서버 staleAlert.staleCountPhrase(메일 제목 · 머리)와 한 쌍 — 서버 시험이 같은 입력으로 대조한다.
+ */
+export function staleCountPhrase(res) {
+  const n = typeof res?.n === 'number' && Number.isFinite(res.n) ? res.n : 0;
+  const u = typeof res?.unknown === 'number' && Number.isFinite(res.unknown) ? res.unknown : 0;
+  if (u > 0) return n === 0 ? `수 모름(아는 것 0 · 결과를 못 읽은 ${fmtNum(u)}대)` : `≥${fmtNum(n)}대(결과를 못 읽은 ${fmtNum(u)}대 제외)`;
+  return `${fmtNum(n)}대`;
 }
 /** 찾기 행의 이유 한 줄(사람이 읽는 말) — 정책 · 실제 · 마지막 결과로. */
 export function staleReason(row, now = Date.now()) {

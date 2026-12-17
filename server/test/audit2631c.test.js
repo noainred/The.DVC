@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
 // v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
 //   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
@@ -25,7 +26,7 @@ const SKIP = !sqlite ? 'node:sqlite 미지원 런타임' : false;
 
 // 구버전 DB(vm_latest 에 partial 열 없음)를 먼저 만들어 둔다 — open 이 열을 더하고 옛 행은 온전한 행으로 읽혀야 한다.
 if (sqlite) {
-  const old = new sqlite.DatabaseSync(DB);
+  const old = openRawDb(DB);
   old.exec(`CREATE TABLE vm_latest (vm_id TEXT PRIMARY KEY, vcenter_id TEXT NOT NULL, vcenter_name TEXT NOT NULL DEFAULT '',
     vm_name TEXT NOT NULL DEFAULT '', alloc_gb REAL NOT NULL DEFAULT 0, used_gb REAL NOT NULL DEFAULT 0,
     part_count INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL)`);

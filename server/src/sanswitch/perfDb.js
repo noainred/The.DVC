@@ -29,6 +29,7 @@ import { storageKey, arraySerialOf, endpointKind } from './endpointKey.js';   //
 export { storageKey, arraySerialOf, endpointKind };
 import { createYielder } from '../util/timeSlice.js';   // v2.621(감사 DATA-03): 이월 한계 = 수집 주기 × 2
 import { G15, G1H, alignDown, alignUp, snapBucketMs, rollupGranularity, planSegments, rollupChunkBuckets } from './perfRollup.js';   // v2.728 SAN 2차
+import { yieldTurn } from '../util/timeSlice.js';
 const lockRetry = createLockRetry();
 const DAY = 86_400_000;
 // v2.728(SAN 2차): 15분 집계 표 보관 일수 — 24시간·3일 같은 짧은 구간만 이 표를 쓴다(그보다 길면 1시간 표). 빈 값·범위 밖은 31일.
@@ -812,7 +813,7 @@ export async function storageSeriesMulti(deviceIds = [], opt = {}) {
       const { since, until, bucketMs } = rangeOf({ hours, from, to, points });
       const yielder = createYielder(15);
       return demoStorageMultiAsync(await demoMeta(deviceIds), { since, until, bucketMs, groupOf, storageKey, carryMs: carryMs ?? defaultCarryMs(), withPorts: !!withPorts },
-        async () => { checkCancel(ctx); await yielder(); });
+        async () => { checkCancel(ctx); await yielder(); checkCancel(ctx); });   // 반증 R3 L-3: 줄에서 기다리는 동안 온 취소도 본다
     }, { lane: 'multi', signal });
   }
   const key = qkey('multi', keyOpts);
@@ -1107,7 +1108,7 @@ export async function runRollupBackfill({ workMs = 40, restMs = 80, maxMs = Infi
           if (lo15 < hi) { s15.run(dev, id, lo15, hi); _bf.statements++; }
           if (Date.now() - sliceT >= workMs) {
             if (restMs > 0) await new Promise((r) => setTimeout(r, restMs).unref?.());
-            else await new Promise((r) => setImmediate(r));
+            else await yieldTurn();
             sliceT = Date.now();
           }
         }

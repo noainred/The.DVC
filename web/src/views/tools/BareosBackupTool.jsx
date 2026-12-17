@@ -25,12 +25,13 @@ import {
 } from './bareosLiveText.js';
 import {
   stateBadge, levelLabel, bytesText, whenText, runCell, directorLine, directorStatus, directorChipTitle, outcomeUnknown, unknownOutcomeText, withRelayWait,
-  targetLocks, restoreLine, candidateSummary, driftText, folderOptions, inFolder, pickCap, bulkSummary, OS_FILTERS, osKey, osLabel, osBadgeCls, osMatches,
+  targetLocks, restoreLine, candidateSummary, candidateDirectorNote, driftText, folderOptions, inFolder, pickCap, bulkSummary, OS_FILTERS, osKey, osLabel, osBadgeCls, osMatches,
   osCounts, gpuChip, parseJobReport, parseJobDetail, jobTimeline, HIST_LEVEL_OPTS, HIST_RESULT_OPTS, filterHistory, histResultKey,
 } from './bareosText.js';
 import { LogModal } from './BareosJobLog.jsx';   // v2.872 작업 로그 창 — 통합 에러 로그 서랍과 같은 본문
 import { takeBareosHandoff, OPS_SEGMENTS, opsTopOf, opsTabOf, LEGACY_OPS_TAB, takeTargetFocus, legacyOpsHash, runsBoardOpen, settingsHomeOk, legacySettingsHash, BAREOS_SETTINGS_HASH } from './bareosViewText.js';
 import { targetPolicyText, targetPolicyShort, VERDICT } from './bareosPolicyText.js';   // v2.840 '적용 정책' 한 줄
+import { demoOmitNote } from '../demoOmitText.js';   // 보안 잔여 11-27 L7(반증 2회차): 데모 계정 판본에서 뺀 대상 안내
 
 /**
  * 특수 기능 › Bareos VM 백업(v2.820, 도구 키 bareos-backup — admin 전용 · v2.823 법인별 Director).
@@ -109,7 +110,8 @@ export default function BareosBackupTool() {
   );
   if (error && !data) return <div style={WRAP}>{head}<ErrorBox error={error} /></div>;
   if (!data) return <div style={WRAP}>{head}<Loading /></div>;
-  const dirTone = data.demo ? 'warn' : data.configured && data.poller?.ok !== false && !(data.directors || []).some((x) => x.authStopped) ? 'ok' : 'bad';
+  // G7: 데모 계정 판본에서 사람 Director 를 모두 뺐으면(보이는 Director 0개) 머리 줄은 그 사실(노랑) — '설정 안 됨'(빨강)이 아니다
+  const dirTone = data.demo || (demoOmitNote(data, 'directors') && !(data.directors || []).length) ? 'warn' : data.configured && data.poller?.ok !== false && !(data.directors || []).some((x) => x.authStopped) ? 'ok' : 'bad';
 
   return (
     <div style={WRAP}>
@@ -122,6 +124,7 @@ export default function BareosBackupTool() {
       </div>}
       {data.settingsLoadError && <Note tone="bad">설정 파일을 읽지 못했습니다({keptNote(data.settingsLoadError)}) — {data.settingsLoadError.reason}</Note>}
       {data.registryLoadError && <Note tone="bad">백업 대상 원장을 읽지 못했습니다({keptNote(data.registryLoadError)} — 새 대상 추가를 막았습니다) — {data.registryLoadError.reason}</Note>}
+      {tab !== 'settings' && demoOmitNote(data, 'jobs') && <Note>{demoOmitNote(data, 'jobs')}</Note>}
       <div>
       {tab === 'targets' && <TargetsTab d={data} reload={reload} handoff={handoff} focus={focus} goRuns={() => setTab('runs')} goRestore={(id) => { setRestorePre(id); setTab('restore'); }} />}
       {tab === 'restore' && <BareosRestore d={data} reload={reload} preselect={restorePre} onPreselectUsed={() => setRestorePre('')} />}
@@ -522,7 +525,7 @@ function AddForm({ d, initial = null, onInitialUsed, onClose, onChanged }) {
       {vc && !cand && !candErr && <Loading />}
       {cand && (
         <>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>{candidateSummary(cand)}{cand.director ? ` · 잡을 만들 법인 Director ‘${cand.director.name}’` : ' · 이 vCenter 는 어느 법인 Director 에도 묶여 있지 않습니다(설정 › 백업 › Bareos 백업 서버 › Director)'}{cand.director && cand.mappingMissing?.length ? ` · 매핑이 덜 됐습니다(${cand.mappingMissing.join('·')})` : ''}{!cand.writable ? ' · 조회 전용 범위라 등록할 수 없습니다' : ''}</div>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>{candidateSummary(cand)}{candidateDirectorNote(cand)}</div>
           {dirNotReady && <div className="banner warn" style={{ marginBottom: 8, fontSize: 12 }}>법인 Director ‘{cand.director.name}’ 의 콘솔 접속값이 덜 됐습니다({(cand.director.missing || []).join('·') || '접속값'}) — 등록할 수 없습니다. 설정 › 백업 › Bareos 백업 서버 › Director 에서 채우세요(주소·포트·콘솔 이름을 바꾸면 저장 비밀번호가 지워집니다).</div>}
           <div style={{ ...ROW, marginBottom: 6 }}>
             <button type="button" className="logout-btn" style={BTN} disabled={!visiblePickable.length || sel.size >= cap} onClick={pickVisible}>보이는 등록 가능 VM 전체 선택({visiblePickable.length}대)</button>

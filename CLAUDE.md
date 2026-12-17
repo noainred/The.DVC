@@ -11,7 +11,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
   - 단위 테스트는 `server/test/*.test.js`(node:test). 핵심 로직 변경 시 테스트를 추가/갱신하고 커밋 전 `npm test` 통과 확인.
 - 오프라인 패키지: `packaging/offline/build-package.sh` (Rocky Linux 9)
 - 의존성: CI(`ci.yml`)의 `npm audit` 는 **critical 만 차단**(v2.478)이고 **`--omit=dev` 기준**이다. 잔여 수용 항목(웹 high `d3-color` · 서버 moderate `exceljs→uuid` · dev 전용 `vitest`)과 근거는 `docs/rules/security-api.md` '의존성 잔여 수용'. 새 critical 이 뜨면 PR 이 막히니 `npm audit --omit=dev` 로 먼저 확인.
-- 소스 NUL 바이트 탐지는 `tr -cd '\000' < 파일 | wc -c` 로(`grep -cP '\x00'` 은 0 을 돌려주는 오탐 — v2.478 문서 오판의 원인). `file` 이 JS 를 'data' 로 분류하면 의심할 것. 분석 에이전트는 `model` 을 지정하지 말고 기본 모델로, 결과를 scratchpad 파일에도 쓰게 하면 12분 안에 돌아온다(2026-09-11 2차 감사 실측).
+- 소스 NUL 바이트 탐지 · 분석 에이전트 실측은 `docs/rules/common.md`(2026-12-16 크기 상한으로 옮김).
 - **이 파일은 짧게 유지한다**(2026-10-20 사용자 요청 — 이 파일이 6,209줄·902KB(약 44만 토큰)까지 자라 매 턴·매 하위 에이전트에
   실려 컨텍스트가 자주 찼다). 영역별 규칙·버전별 기록은 아래 **영역별 규칙 문서**(`docs/rules/`)와 디렉터리 CLAUDE.md 에 있다.
   새 교훈은 **테스트 → 디렉터리 CLAUDE.md → `docs/rules/<영역>.md`** 순으로 남기고, 이 파일에는 **버전별 단락을 쌓지 않는다**.
@@ -19,7 +19,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 
 ## 운영 환경 (성능 설계 시 반드시 고려)
 
-- vCenter: **현재 28개 vCenter(~658 호스트·~5,850 VM), 향후 30+까지 확장 예정**. 글로벌 분산.
+- 규모(2026-12-16 갱신): **VM ~8,000 · 물리 서버 ~2,000 + 스토리지·네트워크 장비 · 동시 사용자 ~20** · vCenter 28(30+) · 글로벌 분산.
 - **법인 1 : 데이터센터 N · 데이터센터 1 : 서비스 N · 서비스 1 = vCenter 1 + Bareos 1**(2026-11-13 정정 '기억해' + 2026-11-20 '규칙을 변경해줘' — 10-30 의 '1:1:1' 을 대체):
   법인에 데이터센터가 2곳 이상, 데이터센터에 서비스가 여럿 → **데이터센터 하나에 vCenter · 백업이 여럿**. A 서비스의 Bareos 는 A 서비스의 vCenter 만 백업한다(다른 서비스 · 법인 Bareos 로 섞지 않는다).
   코드 · 주석의 '1:1:1' · '법인 = vCenter' 는 옛 가정이다 — 코드의 `DataCenter`(`datacenter/store.js`)는 **법인 묶음**이고 물리 데이터센터는 랙 실장도 원장(`server/src/rack/`)이 따로 갖는다.
@@ -67,27 +67,27 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 ## 영역별 규칙 문서 — 그 영역을 고치기 전에 해당 파일을 읽을 것
 
 목록·목차는 `docs/rules/README.md`. 서버 모듈별 불변조건은 그 폴더의 CLAUDE.md 에도 있다(자동 로드):
-`server/src/{relaytopo,agent,rma,security,sanswitch,hostaccess,veeam/run,bareos,bareos/install,bareos/manage,servicemap,svcmon,ping,focusmon,bmfolders,bmcheck,sshaccess,serverinfo,winrm,servercmd,rack,svcstatus,ossec}/CLAUDE.md`.
+`server/src/{relaytopo,agent,rma,security,sanswitch,hostaccess,veeam/run,bareos,bareos/install,bareos/manage,servicemap,svcmon,ping,focusmon,bmfolders,bmcheck,sshaccess,serverinfo,winrm,servercmd,rack,svcstatus,ossec,secfeed,pwrotate}/CLAUDE.md`.
 
 | 파일 | 다루는 것 · 언제 읽나 |
 |---|---|
-| `docs/rules/perf-db.md` (27항목) | 성능·DB·폴러 규약 — 폴러·DB 모듈·캐시·대량 쓰기·응답 캐시를 새로 만들거나 고칠 때 |
-| `docs/rules/common.md` (14항목) | 공통 코드·테스트·문서 규약(numOrNull·주석 제거·TDZ·생성기·의존 방향·릴리스 워크플로) — 테스트·스윕·문서 생성기·릴리스 워크플로를 만질 때 |
-| `docs/rules/security-api.md` (25항목) | 보안·라우트·외부 API·감사 로그·라이선스 — server/src/routes/ · publicapi · auth · 압축 해제 · CSP |
+| `docs/rules/perf-db.md` (29항목) | 성능·DB·폴러 규약 — 폴러·DB 모듈·캐시·대량 쓰기·응답 캐시를 새로 만들거나 고칠 때 |
+| `docs/rules/common.md` (18항목) | 공통 코드·테스트·문서 규약(numOrNull·주석 제거·TDZ·생성기·의존 방향·릴리스 워크플로) — 테스트·스윕·문서 생성기·릴리스 워크플로를 만질 때 |
+| `docs/rules/security-api.md` (26항목) | 보안·라우트·외부 API·감사 로그·라이선스 — server/src/routes/ · publicapi · auth · 압축 해제 · CSP |
 | `docs/rules/web.md` (53항목) | 웹 화면·메뉴·표·문구 규약 — web/src/ 전반(메뉴·사이드바·표·문구·드롭다운·게시판) |
 | `docs/rules/edge.md` (19항목) | 중앙↔엣지 통신·엣지 로그·통신 점검·토큰 점검·지도·전송 속도·스캔 재개·VM 백업 법인 위임 — server/src/{agent,central,collector,linkcheck,edgelog,portalcheck,commmap,dataflow,devflow,xferspeed,vmclone}/ |
-| `docs/rules/storage.md` (39항목) | 스토리지 모니터링·증가량·Unity/PowerMax·전력·시리얼 — server/src/storage/ · web/src/views/tools/Storage* · bmstor |
+| `docs/rules/storage.md` (40항목) | 스토리지 모니터링·증가량·Unity/PowerMax·전력·시리얼 — server/src/storage/ · web/src/views/tools/Storage* · bmstor |
 | `docs/rules/sanswitch.md` (22항목) | SAN 스위치(수집·조닝·사용량·월간 점검) — server/src/sanswitch/ · web/src/views/tools/SanSwitch*·san* |
 | `docs/rules/idrac-server.md` (29항목) | iDRAC·베어메탈 사용률·파트 장애·서버 온도·전력·Overview 서버 수량 — server/src/{idrac,bmusage,partfault,corpusage,power}/ · Overview |
 | `docs/rules/vcenter.md` (33항목) | vCenter 점검 기능(VM 구성·호스트·DS·클러스터·라이선스·태그·이벤트·증분 수집·스파이크) — server/src/{vcenter,vcinfo,vmcfg,vmhygiene,hostcfg,dscfg,clustercfg,corelicense,tags,vmchanges,vmlife,contention,availability,cost,migration,vmseries,vmtrack}/ |
 | `docs/rules/gpu.md` (8항목) | GPU 모니터링(할당·메모리·온도·수집 점검) — server/src/gpu/ · web/src/views/tools/Gpu* |
-| `docs/rules/cvp.md` (26항목) | Arista CVP 수집·장애·GBIC·Overview — server/src/cvp/ · web/src/views/tools/Cvp*·cvp* |
+| `docs/rules/cvp.md` (27항목) | Arista CVP 수집·장애·GBIC·Overview — server/src/cvp/ · web/src/views/tools/Cvp*·cvp* |
 | `docs/rules/isilon.md` (7항목) | 아이실론 디렉터리 사용량·메일 — server/src/isidu/ · web/src/views/tools/Isidu*·isidu* |
 | `docs/rules/ipam.md` (20항목) | IP 관리(IPMS·대역·스캔·원장·VM DNS) — server/src/{ipam,vmdns}/ · web/src/views/tools/Ipam*·Ipms*·IpScan*·VmDns* |
 | `docs/rules/horizon-curuser.md` (6항목) | Horizon 세션·앱 사용·현재 사용자(Windows) — server/src/{horizon,curuser}/ · web/src/views/tools/Horizon*·CurrentUsers* |
-| `docs/rules/demo.md` (10항목) | 데모(mock) 모드·데모 계정 — server/src/mock/ · auth/demoGuest.js |
-| `docs/rules/audits.md` (83항목) | 회차별 점검(감사) 기록 v2.583~v3.34.2(전체 점검 1~135회차 · 새 코드 점검 136~145회차 · 결정 반영 146~151회차 · 전체 소스 점검(Fable) 152~162회차 · 결정 구현 163~165회차 포함 — 1MB · 통째로 읽지 말고 `grep -n` 으로 해당 절만) — 같은 영역을 다시 점검할 때 — 확정분·남긴 것·작업 방식 교훈 |
-| `docs/rules/focusmon.md` (15항목) | 서버 집중 모니터링 상세 기록(v2.976 반증 · v2.978 CSV · 일괄 시험 · 다시 연결 · v2.979 구간 평균 · v2.981 프로세스 세부 · v2.982 서버 그룹 · v2.983 수집 부하 · v2.992 카드 아래 줄 · v3.11.0 디스크 점검(배드 섹터 프로그램 · sudo 예외 · 묶어 보기) · v3.12.0 더할 지표 …) — server/src/focusmon/ · central/focusMonEdge.js · agent/focusMonWorker.js |
+| `docs/rules/demo.md` (12항목) | 데모(mock) 모드·데모 계정 — server/src/mock/ · auth/demoGuest.js |
+| `docs/rules/audits.md` (87항목) | 회차별 점검 기록 v2.583~v3.87.3(전체 점검 1~135 · 새 코드 136~145 · 결정 반영 146~151 · 전체 소스(Fable) 152~162 · 결정 구현 163~165회차 · 보안 잔여 11-27 · 디버깅 v3.52 · v3.78 · v3.87 — 1.2MB · 통째로 읽지 말고 `grep -n` 으로 해당 절만) — 같은 영역을 다시 점검할 때 — 확정분·남긴 것·작업 방식 교훈 |
+| `docs/rules/focusmon.md` (16항목) | 서버 집중 모니터링 상세 기록(v2.976 반증 · v2.978 CSV · 일괄 시험 · 다시 연결 · v2.979 구간 평균 · v2.981 프로세스 세부 · v2.982 서버 그룹 · v2.983 수집 부하 · v2.992 카드 아래 줄 · v3.11.0 디스크 점검(배드 섹터 프로그램 · sudo 예외 · 묶어 보기) · v3.12.0 더할 지표 …) — server/src/focusmon/ · central/focusMonEdge.js · agent/focusMonWorker.js |
 | `docs/rules/rack.md` (39항목) | 랙 실장도 점검 기록(1~39회차 — 비관리자 가림 · 재료 기록 · 한 시점 · 지속 503 · 못 읽음 · 데모 표시) — server/src/rack/ · routes/api/rack.js · RackTool.jsx·rackView.js |
 | `docs/rules/server-security-history.md` | 서버 보안 감사 조치 기록(2026-09-12 ~ 10-16 — SSRF lookup·큰 본문 게이트·비밀 가림·인증 정지·암호문 재사용·세션·장비 신뢰·관리자 판본) |
 

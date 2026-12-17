@@ -12,7 +12,7 @@
  *   lastFire: { key, at, trigger, by, level, total, started, skipped, failed, unknown, halted?, canceled?, items[] } | null,
  *     v2.867 canceled = { at, by, phase:'queued'|'sending'|'running', scope:'fire'|'all', canceled, finished, cleared, failed, unknown, busy, halted, extra, startUnknown? } — 회차 중단
  *     items[].state 에 'canceled'(취소를 보냄) · 'halted'(중단으로 보내지 않음)
- *   missed: { key, at, reason } | null,     // 돌리지 않은 회차 — reason 'down'(포탈이 꺼져 있어 따라잡는 범위를 넘김) · 'edited'(돌 차례에 스케줄을 고침) · 'skipped'(v2.867 중단 때 건너뛰기로 고름)
+ *   missed: { key, at, reason } | null,     // 돌리지 않은 회차 — reason 'down'(포탈이 꺼져 있어 따라잡는 범위를 넘김) · 'held'(7회차 N7-3 — 파일을 못 읽어 예약을 보류하던 중 범위를 넘김) · 'edited'(돌 차례에 스케줄을 고침) · 'skipped'(v2.867 중단 때 건너뛰기로 고름)
  *   skipKey: string,                        // v2.867 회차 중단 때 고른 '다음 회차 1회 건너뛰기' — 그 회차 열쇠(돌 차례에 'skipped' 로 남기고 지운다)
  *   sending: { key, at, trigger } | null,   // 보내는 중 표지(차지할 때 함께 쓴다) — 실행 기록(lastFire)이 쓰이면 지운다. 남아 있으면 보내는 도중 재시작한 것
  *   keep: number|null,                      // v2.831 보관 개수 — VM 마다 최근 N개의 성공 백업을 남기고 오래된 실행을 카탈로그에서 지운다(groupRetention). null = 제한 없음(v2.830 그룹)
@@ -27,7 +27,8 @@ import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
 import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { isResourceName } from './names.js';
-import { normSchedule, decideFire } from './groupSchedule.js';
+import { normSchedule, decideFire, CATCHUP_MS } from './groupSchedule.js';
+import { heldFromNow, missReasonOf } from './groupHold.js';   // 9회차 N9-3: 보류 중 놓친 회차는 'held'(틱과 같은 판정)
 import { normKeep } from './groupRetention.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 
@@ -44,6 +45,10 @@ export const FIRES_KEEP = 30;
 let _db = null;
 const _loadErr = makeLoadError();
 let _rev = 0;
+// 화면 반증 10회차 N10-1(재현): 읽기 오류 동안은 _db 를 만들지 않아(30초 간격 재읽기) 회복해 처음 적재해도 세대가 0 그대로였다 — 세대를 열쇠로 쓰는
+//   응답 캐시(Summary 일정 · Detail · 정책 · 보존 · 진행 현황 등)가 회복 뒤에도 '그룹 못 읽음' 판을 TTL 동안 내보냈다. 읽기 오류를 본 뒤 적재가 끝나면 세대를 올린다.
+let _readErrSeen = false;
+const settled = () => { if (_readErrSeen) { _readErrSeen = false; _rev += 1; } };
 
 const fail = (code, msg) => Object.assign(new Error(msg), { code });
 
@@ -52,13 +57,14 @@ function load() {
   // 97회차 F4: 읽기 단계는 등록부 공용 읽기(util/registryCore.js read)다 — 읽기 오류(EACCES · EIO · EISDIR)는 손상이 아니라 원본을 옮기지 않고 ·
   //   캐시하지 않고(30초 간격 재읽기) · 오류(readError)를 세워 쓰기를 거절한다(persist 의 assertWritable). parse · 형식 실패만 아래 catch(예전과 같다 — 보존본).
   const rr = _loadErr.read(FILE(), (t) => t);
-  if (rr.kind === 'read-error') return { groups: [] };
+  if (rr.kind === 'read-error') { _readErrSeen = true; return { groups: [] }; }
   try {
     if (rr.kind === 'ok') {
       const p = JSON.parse(rr.value);
       if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('형식 오류');
       _db = { groups: (Array.isArray(p.groups) ? p.groups : []).filter((g) => g && typeof g === 'object' && typeof g.id === 'string' && Array.isArray(g.vmIds)) };
       _loadErr.clear();
+      settled();
       return _db;
     }
   } catch (e) {
@@ -68,11 +74,13 @@ function load() {
   }
   _db = { groups: [] };
   _loadErr.checkCorruptOnly(FILE());
+  settled();
   return _db;
 }
 
 export function groupsLoadError() { load(); return _loadErr.get(); }
-export function groupsRev() { return _rev; }
+/** 세대 — 캐시 열쇠가 부른다. 적재를 먼저 해 읽기 오류에서 회복한 것을 열쇠가 바로 본다(N10-1 — 적재돼 있으면 바로 돌아오고, 읽기 오류 중엔 30초 간격으로만 디스크를 본다). */
+export function groupsRev() { load(); return _rev; }
 
 let _writes = 0;
 /** 테스트 — 원장 파일 쓰기 횟수(한 틱의 회차 차지가 쓰기 한 번인지 — 검토 M1). */
@@ -181,8 +189,10 @@ export function updateGroup(id, input, { by = '', now = Date.now(), expectUpdate
     if (schedChanged) {
       g.skipKey = '';   // v2.867 건너뛰기는 옛 스케줄의 회차였다 — 새 스케줄에 옮기지 않는다
       // v2.830 검토 M4: 옛 스케줄로 지금 돌 차례였던 회차(틱이 아직 처리하지 않음)를 조용히 버리지 않는다 — 돌리지 않았다고 남긴다
-      const d = decideFire(g, now);
-      if (d.action === 'fire' || d.action === 'miss') { g.lastKey = d.slot.key; g.missed = { key: d.slot.key, at: d.slot.at, reason: d.action === 'fire' ? 'edited' : 'down' }; }
+      //   화면 반증 9회차 N9-3(재현): 놓침 사유를 늘 'down'(포탈이 꺼져 있었음)으로 적어, 예약 보류(설정 · 원장 · 그룹 파일 못 읽음) 중 범위를 넘긴 회차도 'down' 이었다 —
+      //   틱과 같은 판정(groupHold.missReasonOf · 지금 보류의 시작)으로 적는다.
+      const d = decideFire(g, now, CATCHUP_MS);
+      if (d.action === 'fire' || d.action === 'miss') { g.lastKey = d.slot.key; g.missed = { key: d.slot.key, at: d.slot.at, reason: d.action === 'fire' ? 'edited' : missReasonOf(d.reason, d.slot.at, heldFromNow(), CATCHUP_MS) }; }
       else g.missed = null;
       g.anchorAt = now;
       // v2.901: 기준 시계가 바뀌면 회차 열쇠의 뜻이 바뀐다 — 옛 시계 열쇠와 글자로 비교하면 하루를 건너뛰거나(시계가 뒤로) 놓친다. 지우고 anchorAt 으로만 막는다.
@@ -332,4 +342,4 @@ export function _flushGroupsForTest() { if (_fireTimer) { clearTimeout(_fireTime
 // 버그 점검 S5: 지연 쓰기는 종료 flush 에 등록한다(util/exitFlush.js 규약 — 실행이 끝나고 1초 안에 재시작하면 기록을 잃고 '재시작' 경고가 남았다)
 registerExitFlush('bareos-groups', () => { if (_fireTimer) { clearTimeout(_fireTimer); flushFires(); } });
 
-export function _resetGroupsForTest() { if (_fireTimer) { clearTimeout(_fireTimer); _fireTimer = null; } _db = null; _loadErr.clear(); _rev = 0; }
+export function _resetGroupsForTest() { if (_fireTimer) { clearTimeout(_fireTimer); _fireTimer = null; } _db = null; _loadErr.clear(); _rev = 0; _readErrSeen = false; }

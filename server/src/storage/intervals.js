@@ -39,7 +39,10 @@ export const INTERVAL_SPEC = [
   // 늘어 장비·회선 점유가 커졌다. 증가량 분석은 **일 단위 롤업**(db.js capacity_daily)이 맡는다.
   // ⚠ 이것은 **기본값**이다 — 이미 중앙 설정이나 portal.env 로 값을 잡아 둔 곳은 그 값이 그대로다
   //   (`runtimeIntervalSource` 가 'central'/'env'/'default' 중 무엇인지 화면에 밝힌다).
-  { key: 'pollMs', env: 'STORAGE_POLL_MS', def: 60 * 60_000, min: 60_000,
+  // v3.90.0(사용자 요청 2026-12-15 "수집은 10분마다") **1시간 → 10분**. 장비가 살아 있는지는 이 주기가 아니라 포탈 서비스 상태 모니터링(svcstatus — 기본 1분 TCP ·
+  //   연속 3회 끊김 · 메일)이 본다 — 스토리지 현황이 그 판정을 함께 보인다(routes/api/storageMon.js `link`). ⚠ Unity SSH 처럼 한 번에 명령 수십 개를 도는 수집기는
+  //   점유가 6배가 된다(v2.531 이 1시간으로 올린 이유) — 부담이 큰 법인은 엣지별 값으로 늘린다(설정 › 스토리지 수집 주기). 중앙 · env 로 값을 정해 둔 곳은 그대로다.
+  { key: 'pollMs', env: 'STORAGE_POLL_MS', def: 10 * 60_000, min: 60_000,
     label: '장비 수집 주기', hint: '스토리지 장비에 접속해 용량·노드 상태를 읽는 간격. 짧을수록 화면이 최신이지만 장비/회선 부하가 는다.' },
   { key: 'pushMs', env: 'STORAGE_PUSH_MS', def: 5 * 60_000, min: 60_000,
     label: '중앙 전송(push) 주기', hint: '엣지가 수집한 결과를 중앙으로 올리는 간격. 중앙 화면 반영 지연 = 수집 주기 + 이 값.' },

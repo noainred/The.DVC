@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>인벤토리 보관 규칙과 세대</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#a9ccff}
+button,input,select{font-family:inherit}
+.c{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:18px 20px;min-width:0}
+.h{margin:0 0 10px;font-size:15px;font-weight:700;color:#e6edf6}
+.d{color:#9fb0c9;font-size:12.5px;line-height:1.6}
+.th{background:#0f1626;color:#9fb0c9;font-weight:600;font-size:12px;padding:9px 10px;border-bottom:1px solid #243049}
+.td{padding:9px 10px;border-bottom:1px solid #1f2a40;font-size:12.5px;overflow-wrap:anywhere;min-width:0}
+.b{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font-size:13px;font-weight:600}
+.i{width:72px;min-height:44px;box-sizing:border-box;background:#0f1626;color:#e6edf6;border:1px solid #243049;border-radius:8px;padding:0 10px;font-size:13px}
+.m{font-family:'JetBrains Mono',monospace;font-size:12px}
+.st{flex:1 1 200px;background:#0f1626;border:1px solid #243049;border-radius:10px;padding:12px 14px;min-width:0}
+.g{min-height:26px;padding:3px 2px;box-sizing:border-box;border-radius:5px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:11px;font-weight:600;color:#0a0e17}
+</style>
+</helmet>
+<div style="box-sizing: border-box; min-height: 100vh; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 28px 32px; display: flex; flex-direction: column; gap: 16px; max-width: 1440px; margin: 0 auto;">
+
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between;">
+  <div style="min-width: 0; flex: 1 1 560px;">
+    <div class="d"><a href="Main.dc.html">오프라인 포함 전체 내보내기</a> › 보관 규칙</div>
+    <h1 style="margin: 4px 0 6px; font-size: 22px; font-weight: 700;">인벤토리 보관 — 언제, 무엇을 디스크에 굳히나</h1>
+    <div class="d">지금 포탈은 vCenter 자료를 메모리에 6시간만 들고 있고 재시작하면 사라집니다. 그래서 정상 수집 값을 vCenter 마다 디스크에 세대로 보관합니다. 끊긴 뒤에도, 재시작한 뒤에도, 등록을 해제한 뒤에도 내보낼 수 있습니다.</div>
+  </div>
+  <button class="b" style="background: #1d4ed8; border-color: #3b82f6;">저장</button>
+</div>
+
+<section class="c">
+  <h2 class="h">굳히는 때 — 세대 네 종류</h2>
+  <div style="display: flex; flex-wrap: wrap; gap: 12px;">
+    <div class="st"><div style="font-weight: 700; color: #6ee7b7;">최근본</div><div class="d" style="margin-top: 4px;">정상 수집이면 정한 간격마다 덮어씁니다. 재시작 뒤에도 가장 새 값이 남습니다.</div></div>
+    <div class="st"><div style="font-weight: 700; color: #7fb2ff;">일 세대</div><div class="d" style="margin-top: 4px;">하루 한 번 굳힙니다. 이때 vCenter 에 한 번 조회해 실시간 전용 칸(NIC MAC · UUID · 생성일 · 디스크 파일)도 함께 보관합니다.</div></div>
+    <div class="st"><div style="font-weight: 700; color: #fca5a5;">장애 직전</div><div class="d" style="margin-top: 4px;">수집이 실패로 바뀌는 순간, 메모리의 마지막 정상 값을 따로 굳힙니다. vCenter 가 돌아와도 지우지 않습니다.</div></div>
+    <div class="st"><div style="font-weight: 700; color: #fbbf24;">급변 직전</div><div class="d" style="margin-top: 4px;">접속은 되는데 VM · 호스트 수가 직전 보관본보다 크게 줄면, 덮어쓰기 전에 직전 값을 굳힙니다(삭제 · 암호화 사고 대비).</div></div>
+  </div>
+</section>
+
+<section class="c">
+  <h2 class="h">세대 예시 — vc-warsaw-01 (가상)</h2>
+  <div style="overflow-x: auto;">
+  <div style="min-width: 900px; display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 6px; align-items: end;">
+    <div class="d" style="text-align: center;">11-24</div><div class="d" style="text-align: center;">11-25</div><div class="d" style="text-align: center;">11-26</div><div class="d" style="text-align: center;">11-27</div><div class="d" style="text-align: center;">11-28</div><div class="d" style="text-align: center;">11-29</div><div class="d" style="text-align: center;">11-30</div><div class="d" style="text-align: center;">12-01</div><div class="d" style="text-align: center;">12-02</div><div class="d" style="text-align: center;">12-03</div><div class="d" style="text-align: center;">12-04</div><div class="d" style="text-align: center;">12-05</div><div class="d" style="text-align: center;">12-06</div><div class="d" style="text-align: center;">12-07</div>
+    <div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #7fb2ff;">일</div><div class="g" style="background: #fca5a5;">장애 직전</div><div class="g" style="background: #1f2a40; color: #9fb0c9;">끊김</div><div class="g" style="background: #1f2a40; color: #9fb0c9;">끊김</div><div class="g" style="background: #1f2a40; color: #9fb0c9;">끊김</div>
+  </div>
+  </div>
+  <div class="d" style="margin-top: 10px;">끊긴 동안에는 새 세대를 만들지 않고, 있던 세대의 보존 기간도 줄이지 않습니다(끊긴 vCenter 의 마지막 세대는 보존 기간이 지나도 한 벌은 남깁니다). 세대마다 수집 시각 · VM · 호스트 수 · 실시간 전용 칸 보관 여부 · 파일 지문(sha256)을 색인에 적습니다.</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+  <section class="c" style="flex: 1 1 420px;">
+    <h2 class="h">보관 설정</h2>
+    <label style="display: flex; gap: 8px; align-items: center; min-height: 44px;"><input type="checkbox" checked> <span>인벤토리 보관 켜기</span></label>
+    <div style="display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; margin-top: 4px;">
+      <label for="a1">최근본을 덮어쓰는 간격(시간)</label><input id="a1" class="i" type="text" value="1">
+      <label for="a2">일 세대를 굳히는 시각(포탈 시각)</label><input id="a2" class="i" type="text" value="00:10">
+      <label for="a3">일 세대 보존(일)</label><input id="a3" class="i" type="text" value="14">
+      <label for="a4">장애 직전 · 급변 직전 보존(일)</label><input id="a4" class="i" type="text" value="90">
+      <label for="a5">급변으로 보는 감소 비율(%)</label><input id="a5" class="i" type="text" value="30">
+    </div>
+    <label style="display: flex; gap: 8px; align-items: center; min-height: 44px; margin-top: 4px;"><input type="checkbox" checked> <span>일 세대에 실시간 전용 칸도 보관(vCenter 마다 하루 한 번 조회)</span></label>
+    <div class="d">숫자는 제안 기본값입니다. 범위 · 기본값은 서버가 정하고 화면은 그 값을 받아 그립니다.</div>
+  </section>
+
+  <section class="c" style="flex: 1 1 420px;">
+    <h2 class="h">지키는 것</h2>
+    <div class="d">
+      <b style="color: #e6edf6;">수집을 느리게 하지 않습니다</b> — 직렬화 · 압축 · 쓰기는 별도 스레드에서 vCenter 하나씩, 임시 파일에 쓰고 이름을 바꿉니다(도중에 꺼져도 앞 세대가 남습니다).<br>
+      <b style="color: #e6edf6;">vCenter 가 보관본을 지울 수 없습니다</b> — 빈 목록 · 급감한 목록은 앞 세대를 덮지 않습니다. 삭제는 설정 소유자가 화면에서만 합니다.<br>
+      <b style="color: #e6edf6;">등록을 해제해도 남습니다</b> — 사고 대응으로 vCenter 를 등록부에서 빼도 보존 기간까지 내보낼 수 있습니다(전체 범위 관리자만).<br>
+      <b style="color: #e6edf6;">보관 파일은 서버 안에만</b> — 권한 0600 · 설정 백업에는 넣지 않습니다(크기). 이름 · IP · MAC 이 들어 있어 내보내기와 같은 권한 · 가림 규칙을 탑니다.<br>
+      <b style="color: #e6edf6;">엣지가 수집하는 vCenter</b> — 중앙이 받은 값을 같은 규칙으로 보관합니다. 실시간 전용 칸은 엣지가 하루 한 번 떠서 올립니다.
+    </div>
+  </section>
+
+  <section class="c" style="flex: 1 1 320px;">
+    <h2 class="h">디스크 사용</h2>
+    <div style="font-size: 20px; font-weight: 700;">[측정값] <span class="d">/ 상한 [설정값]</span></div>
+    <div class="d" style="margin-top: 6px;">크기는 구현 뒤 실제 스냅샷으로 재서 적습니다. 상한을 넘으면 오래된 일 세대부터 지우고, 장애 직전 · 급변 직전 세대와 vCenter 마다 마지막 한 벌은 지우지 않습니다. 그래도 넘으면 보관을 멈추지 않고 서비스 점검에 알립니다.</div>
+    <div class="d" style="margin-top: 10px;">세대 1,204개 · vCenter 28곳 · 가장 오래된 세대 11-20 (예시)</div>
+  </section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1180}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -100,7 +100,7 @@ export default function OverviewDash({ onPickTarget = null }) {
         ))}
       </div>
 
-      {Object.prototype.hasOwnProperty.call(d, 'coverage') && <CoverageCard cov={d.coverage} onChanged={load} />}
+      {Object.prototype.hasOwnProperty.call(d, 'coverage') && <CoverageCard cov={d.coverage} writable={d.coverageWritable !== false} onChanged={load} />}
 
       <div className="tv-row3">
         <div className="tv-w">

@@ -44,6 +44,8 @@ const BareosDetailTool = React.lazy(() => import('./tools/BareosDetailTool.jsx')
 const StorageMonTool = React.lazy(() => import('./tools/StorageMonTool.jsx'));
 const StorageGrowthTool = React.lazy(() => import('./tools/StorageGrowthTool.jsx'));
 const StorageUsageTool = React.lazy(() => import('./tools/StorageUsageTool.jsx')); // v2.789 스토리지 사용량 보고서
+const AssetMailTool = React.lazy(() => import('./tools/AssetMailTool.jsx')); // 인프라 자산 주간 메일(법인별 압축 파일)
+const OfflineExportTool = React.lazy(() => import('./tools/OfflineExportTool.jsx')); // 오프라인 포함 전체 내보내기(인벤토리 보관본 · v3.86)
 const PartFaults = React.lazy(() => import('./tools/PartFaults.jsx'));   // 파트 장애(v2.547)
 const DiskBadTool = React.lazy(() => import('./tools/DiskBadTool.jsx'));   // 디스크 배드 섹터 분석(v3.8.0)
 const EdgeLog = React.lazy(() => import('./tools/EdgeLog.jsx'));         // 엣지 로그·진행상태(v2.549)
@@ -60,6 +62,7 @@ const PortalCheck = React.lazy(() => import('./tools/PortalCheck.jsx')); // 포�
 const EdgeTokenSync = React.lazy(() => import('./EdgeTokenSync.jsx'));   // 엣지 토큰 맞추기(v2.827 — 설정 하위 탭에서 독립 도구로)
 const CommMap = React.lazy(() => import('./tools/CommMap.jsx'));
 const XferSpeedTool = React.lazy(() => import('./tools/XferSpeedTool.jsx'));   // 법인 간 전송 속도(v2.735)         // 통신 지도(중앙↔엣지 라디얼, v2.584)
+const IsilonOnefsTool = React.lazy(() => import('./tools/IsilonOnefsTool.jsx'));   // 아이실론 OneFS 내장 메뉴(v3.89.0)
 const SvcStatusTool = React.lazy(() => import('./tools/SvcStatusTool.jsx'));   // 포탈 서비스 상태 모니터링(등록부 대상 TCP 포트 감시)
 const IsilonDirUsageTool = React.lazy(() => import('./tools/IsilonDirUsageTool.jsx'));   // 아이실론 디렉터리 사용량(v2.736)
 const DataFlow = React.lazy(() => import('./tools/DataFlow.jsx'));       // 데이터 흐름 지도(포탈 사이 전 경로, v2.587)
@@ -74,6 +77,7 @@ const SanStorageTool = React.lazy(() => import('./tools/SanStorageTool.jsx'));  
 const PsInspectTool = React.lazy(() => import('./tools/PsInspectTool.jsx'));     // v2.965 PowerScale 장비 점검(독립 도구)
 const PeriodicReport = React.lazy(() => import('./tools/PeriodicReport.jsx'));   // v3.32 정기 점검 보고(일일 · 주간 · 월간 · 분기)
 const CvpTool = React.lazy(() => import('./tools/CvpTool.jsx'));         // Arista CloudVision(v2.608)
+const NetPathTool = React.lazy(() => import('./tools/NetPathTool.jsx')); // 통신 경로 점검(v3.88)
 const VmHygieneTool = React.lazy(() => import('./tools/VmHygieneTool.jsx')); // VM 구성 점검(v2.698)
 const HostHygieneTool = React.lazy(() => import('./tools/HostHygieneTool.jsx')); // ESXi 호스트 구성 점검(v2.699)
 const ClusterCheckTool = React.lazy(() => import('./tools/ClusterCheckTool.jsx')); // 클러스터 HA·DRS 점검(v2.701)
@@ -93,6 +97,7 @@ const StoragePathsTool = React.lazy(() => import('./tools/StoragePathsTool.jsx')
 const VmDnsTool = React.lazy(() => import('./tools/VmDnsTool.jsx'));     // VM DNS 설정 확인(v2.696)
 const PduTool = React.lazy(() => import('./tools/PduTool.jsx'));
 const RemoteCommand = React.lazy(() => import('./tools/RemoteCommand.jsx'));
+const PwRotateTool = React.lazy(() => import('./tools/PwRotateTool.jsx'));   // v3.92 서버 관리자 비밀번호 일괄 변경
 const CredentialManager = React.lazy(() => import('./tools/CredentialManager.jsx'));
 const RelayCheckTool = React.lazy(() => import('./tools/RelayCheckTool.jsx'));
 const RelayTopoTool = React.lazy(() => import('./tools/RelayTopoTool.jsx'));
@@ -638,6 +643,8 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'storage-mon' && <StorageMonTool />}
       {tool === 'storage-growth' && <StorageGrowthTool />}
       {tool === 'storage-usage' && <StorageUsageTool isAdmin={isAdmin} />}
+      {tool === 'asset-mail' && <AssetMailTool />}
+      {tool === 'offline-export' && <OfflineExportTool />}
       {tool === 'part-faults' && <PartFaults />}
       {tool === 'disk-bad' && <DiskBadTool />}
       {tool === 'edge-log' && <EdgeLog />}
@@ -654,6 +661,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'edge-tokens' && <EdgeTokenSync />}
       {tool === 'comm-map' && <CommMap />}
       {tool === 'xfer-speed' && <XferSpeedTool />}
+      {tool === 'isilon-onefs' && <IsilonOnefsTool />}
       {tool === 'svc-status' && <SvcStatusTool />}
       {tool === 'isilon-dirusage' && <IsilonDirUsageTool />}
       {tool === 'data-flow' && <DataFlow />}
@@ -668,9 +676,11 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'ps-inspect' && <PsInspectTool />}
       {tool === 'periodic-report' && <PeriodicReport />}
       {tool === 'cvp' && <CvpTool />}
+      {tool === 'net-path' && <NetPathTool />}
       {tool === 'pdu' && <PduTool />}
       {tool === 'rma' && <RemoteCommand />}
       {tool === 'credentials' && <CredentialManager />}
+      {tool === 'pwrotate' && <PwRotateTool />}
       {tool === 'relaycheck' && <RelayCheckTool />}
       {tool === 'relaytopo' && <RelayTopoTool />}
       {tool === 'serial-lookup' && <SerialLookup />}
