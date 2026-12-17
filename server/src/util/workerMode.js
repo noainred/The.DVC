@@ -15,7 +15,6 @@
  * 표지는 **child.js 가 스스로 켠다**(`enterCollectWorker`). 환경 변수(`COLLECT_WORKER=1`)만으로는 켜지지 않는다 — 포탈의 환경에 그 값이
  * 잘못 들어가도 포탈이 쓰기를 거절하지 않게(포탈이 쓰지 못하면 전 기능이 멈춘다).
  */
-import { envPositive } from './envNumber.js';
 let _worker = false;
 
 /** 수집 작업자 시작점만 부른다(collectWorker/child.js — 다른 곳에서 부르지 말 것). */
@@ -57,11 +56,8 @@ export function runWorkerLeaveHooks(timeoutMs = 800) {
 
 /* ── 물음(작업자 → 포탈 → 작업자) ─────────────────────────────────────────────── */
 
-/**
- * 물음의 시한(기본 10초 · 환경 변수 `COLLECT_WORKER_ASK_TIMEOUT_MS` 1 ~ 60초). 포탈이 이 시간 안에 답하지 못하면 그 연결은 닫힌다(그 주기는 작업자 장애로 — '오래됨').
- * 포탈이 자주 바빠 답이 늦는 현장에서 늘릴 수 있다(늘린 만큼 연결 하나가 그 시간 동안 판정을 기다린다).
- */
-export const WORKER_ASK_TIMEOUT_MS = Math.max(1_000, envPositive(process.env.COLLECT_WORKER_ASK_TIMEOUT_MS, 10_000, { max: 60_000 }));
+/** 물음의 기본 시한. 환경 변수로 바꾸는 것은 부르는 쪽이 한다(security/tlsTrust.js — 이 모듈은 아무것도 import 하지 않는 leaf 다: 기동의 둘째 import 가 싣는다 · audit2768a). */
+export const WORKER_ASK_TIMEOUT_MS = 10_000;
 const _asks = new Map();   // id → { resolve, reject, timer }
 let _askSeq = 0;
 

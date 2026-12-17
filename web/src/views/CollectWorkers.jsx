@@ -115,7 +115,7 @@ export default function CollectWorkers({ initialData = null, initialError = null
   const turnOff = () => { if (window.confirm(DISABLE_CONFIRM)) act('toggle', () => putJson('/admin/collect-workers/vcenter', { enabled: false }), '껐습니다 — 작업자가 끝난 뒤 이 포탈이 직접 수집합니다.'); };
   // 끈 상태를 다시 저장한다(끄기는 됐지만 파일에 쓰지 못했을 때 — 확인 창 없이: 이미 꺼져 있다)
   const saveOff = () => act('toggle', () => putJson('/admin/collect-workers/vcenter', { enabled: false }), '끈 상태를 저장했습니다.');
-  const setCount = (n) => act('count', () => putJson('/admin/collect-workers/vcenter', { count: n }), n === 0 ? `작업자 수를 자동으로 두었습니다 — 다음 주기에 맞춥니다(${MOVE_NOTE}).` : `작업자 수를 ${n}개로 정했습니다 — 다음 주기에 맞춥니다(${MOVE_NOTE}).`);
+  const setCount = (n) => act('count', () => putJson('/admin/collect-workers/vcenter', { count: n }), n === 0 ? '작업자 수를 자동으로 두었습니다 — 다음 주기에 맞춥니다. 이미 맡은 vCenter 는 옮기지 않습니다(고르게 나누려면 ‘다시 배정’).' : `작업자 수를 ${n}개로 정했습니다 — 다음 주기에 맞춥니다. 이미 맡은 vCenter 는 옮기지 않습니다(고르게 나누려면 ‘다시 배정’).`);
   const rebalance = () => act('rebalance', () => postJson('/admin/collect-workers/vcenter/rebalance', {}), `다음 주기에 배정을 처음부터 다시 계산합니다(고정은 지킵니다 · ${MOVE_NOTE}).`);
   const resume = (name) => act(`resume:${name}`, () => postJson('/admin/collect-workers/vcenter/resume', { worker: name }), `작업자 ${name} 다시 띄우기를 요청했습니다.`);
   const pin = (id, worker) => act(`pin:${id}`, () => postJson('/admin/collect-workers/vcenter/pin', { id, worker }), worker ? `${worker} 에 고정했습니다 — 다음 주기에 옮깁니다.` : '고정을 풀었습니다.');

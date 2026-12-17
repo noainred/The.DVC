@@ -12,7 +12,7 @@
 > (`docs/rules/storage.md` '스토리지 폴러 주기는 중앙 배포값' 참조).
 
 
-## 공용 유틸 (44)
+## 공용 유틸 (43)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -26,7 +26,6 @@
 | `BIG_JSON_SESSION_MAX_CONCURRENT` | `2` |  | util/bigJsonGate.js |
 | `BIG_JSON_SESSION_READ_DEADLINE_MS` | `120000` |  | util/bigJsonGate.js |
 | `BMUSAGE_TZ_OFFSET_MIN` |  |  | util/dayKey.js |
-| `COLLECT_WORKER_ASK_TIMEOUT_MS` | `10000` | ✅ | util/workerMode.js |
 | `EDGE_EXPORT_MAX_BYTES` | `67108864` |  | util/readCapped.js |
 | `EDGE_RESPONSE_MAX_BYTES` | `16777216` |  | util/readCapped.js |
 | `EXPORT_LOCK_MAX_MS` | `1800000(30분 — 1분~6시간)` |  | util/exportBusy.js |
@@ -382,10 +381,11 @@
 | `BMSTOR_SSH_TIMEOUT_MS` | `15000` |  | bmstor/collect.js |
 | `SSH_EXEC_TIMEOUT_MS` | `60000` |  | bmstor/collect.js, proxy/sshExec.js |
 
-## 보안 (17)
+## 보안 (18)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
+| `COLLECT_WORKER_ASK_TIMEOUT_MS` |  | ✅ | security/tlsTrust.js |
 | `LOGIN_FAIL_WINDOW_MS` | `900000` |  | security/loginRateLimit.js |
 | `LOGIN_GLOBAL_FACTOR` | `10` |  | security/loginRateLimit.js |
 | `LOGIN_IP_FACTOR` | `6` |  | security/loginRateLimit.js |

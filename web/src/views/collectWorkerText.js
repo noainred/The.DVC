@@ -42,7 +42,8 @@ export function workerState(w) {
     // 처음 띄우는 것과 끝난 뒤 다시 띄우는 것을 가른다(처음 켠 작업자를 ‘다시 띄우는 중’ 이라 말하지 않는다).
     case 'starting': return { label: n0(w.restarts) > 0 ? '다시 띄우는 중' : '띄우는 중', color: 'amber' };
     case 'backoff': return { label: '다시 띄우는 중', color: 'amber' };
-    case 'halted': return { label: '멈춤', color: 'red' };
+    // 판이 달라 멈춘 것(업그레이드 적용 뒤 재시작 대기)은 고장이 아니다 — 안내 줄과 같은 색 · 같은 말로(마지막 재확인 화면: 줄은 주황인데 배지는 빨강 '멈춤' 이었다)
+    case 'halted': return w.haltKind === 'version' ? { label: '재시작 대기', color: 'amber' } : { label: '멈춤', color: 'red' };
     case 'stopped': return { label: '꺼짐', color: 'gray' };
     default: return { label: String(w?.state || '—'), color: 'gray' };
   }
@@ -130,7 +131,12 @@ export function headBadge(v) {
     return { label: '꺼짐', color: 'gray' };
   }
   const s = v.summary || {};
-  if (s.workersHalted > 0) return { label: `작업자 ${s.workersHalted}개 멈춤 · 포탈이 되가져옴`, color: 'red' };
+  if (s.workersHalted > 0) {
+    // 멈춘 작업자가 모두 '재시작 대기'(판이 다름)면 장애로 읽히지 않게 — 하나라도 계속 죽어 멈춘 것이 있으면 빨강
+    const halted = (v.workers || []).filter((w) => w?.state === 'halted');
+    if (halted.length > 0 && halted.every((w) => w.haltKind === 'version')) return { label: `작업자 ${intText(halted.length)}개 재시작 대기 · 포탈이 수집`, color: 'amber' };
+    return { label: `작업자 ${s.workersHalted}개 멈춤 · 포탈이 되가져옴`, color: 'red' };
+  }
   if (s.workersDown > 0) return { label: `작업자 ${s.workersDown}개 다시 띄우는 중`, color: 'amber' };
   if (s.workersStarting > 0) return { label: `작업자 ${s.workersStarting}개 띄우는 중`, color: 'amber' };
   // 넘기는 중과 포탈에 둔 것이 함께 있으면 둘 다 말한다(앞의 것만 말하면 포탈에 둔 vCenter 가 머리에서 사라진다).
@@ -226,6 +232,11 @@ export function notices(v, now = Date.now()) {
     // 작업자가 포탈에 보내는 말(장비 인증서 판정 요청 · 감사 기록)이 한도를 넘었다 — 무엇이 어떻게 됐는지 말한다(‘물음 · 알림을 버렸다’ 는 뜻이 전해지지 않았다).
     if (n0(w.talkDropped) > 0) out.push({ tone: 'amber', worker: w.name, text: `작업자 ${w.name}: 포탈에 보낸 판정 요청 · 기록 ${intText(w.talkDropped)}건이 한도를 넘어 처리되지 않았습니다(판정 요청은 거절로 답해 그 연결은 맺지 않았습니다). 정상에서는 생기지 않습니다 — 포탈 로그의 ‘[collect-worker] ${w.name}’ 줄을 확인하세요.` });
   }
+  // 맡은 vCenter 가 없는 작업자(작업자 수를 늘린 뒤 · 멈췄다 돌아온 뒤): 이미 맡은 vCenter 는 스스로 옮기지 않는다 — 나누는 길(다시 배정)과 그 대가를 말한다.
+  const idle = (v.workers || []).filter((w) => w?.state === 'ready' && n0(w.vcenters) === 0).map((w) => w.name);
+  if (idle.length && (v.workers || []).some((w) => n0(w.vcenters) > 1)) {
+    out.push({ tone: 'gray', text: `작업자 ${idle.join(' · ')}: 맡은 vCenter 가 없습니다 — 이미 맡은 vCenter 는 스스로 옮기지 않습니다(그 작업자가 쌓아 둔 구성 값을 지키려고). 고르게 나누려면 ‘다시 배정’ 을 누르세요(${MOVE_NOTE}).` });
+  }
   const s = v.summary || {};
   // 프로세스 수준 쓰기 금지(Node 권한 모델)가 이 서버의 Node 에 없어 빠졌다 — 조용히 넘어가지 않는다(안쪽 방어선은 그대로 동작한다는 것도 함께 말한다).
   if (n0(s.workersNoPermission) > 0) out.push({ tone: 'amber', text: `이 서버의 Node 에는 권한 모델이 없어 작업자 ${intText(s.workersNoPermission)}개에 프로세스 수준의 쓰기 금지가 걸리지 않았습니다 — 쓰기 진입점의 거절은 동작합니다. Node 를 올리면 두 겹이 됩니다.` });
@@ -316,7 +327,7 @@ export const RECHECK_MS = 2_500;
 export function targetsDesc(v) {
   // 켜는 중(저장은 됐고 다음 주기 전)에는 '켜면 …' 이라 하지 않는다
   if (!v?.enabled && v?.applying === 'on') return '다음 수집 주기부터 아래 vCenter 를 작업자에게 넘깁니다. 법인 엣지가 수집하는 vCenter 는 그대로 둡니다.';
-  if (v?.enabled) return 'VM 수가 고르게 나뉘도록 자동으로 배정합니다. 담당 작업자를 골라 고정할 수 있습니다(다음 주기에 그 vCenter 만 옮깁니다).';
+  if (v?.enabled) return '새 vCenter 는 가장 가벼운 작업자에 붙이고, 이미 맡은 vCenter 는 옮기지 않습니다(고르게 다시 나누려면 ‘다시 배정’). 담당 작업자를 골라 고정할 수 있습니다(다음 주기에 그 vCenter 만 옮깁니다).';
   // 직접 수집하는 vCenter 가 하나도 없어 켤 수 없는 경우에 '이 포탈이 직접 수집합니다' 라 하지 않는다(위 줄과 반대로 읽혔다).
   if (v?.cannot?.code === 'no-targets') return '아래 vCenter 가운데 이 포탈이 직접 수집하는 것이 없습니다(법인 엣지 위임 · 점검 중 · 사용 안 함) — 작업자에 넘길 대상이 없습니다.';
   if (v?.cannot) return '지금은 아래 vCenter 를 이 포탈이 직접 수집합니다(법인 엣지가 수집하는 vCenter 는 엣지가 수집합니다).';

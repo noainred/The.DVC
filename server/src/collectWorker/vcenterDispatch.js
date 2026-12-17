@@ -137,14 +137,10 @@ export async function syncVcenterWorkers(vcenters, { weightOf = () => 1 } = {}) 
   const gone = st.workers.filter((n) => !names.includes(n));
   if (gone.length) await Promise.all(gone.map((n) => deps.sup.stop(n)));
   for (const n of names) deps.sup.ensure(n);
-  // 작업자가 늘었으면 빈 작업자가 채워질 만큼만 옮긴다(assign.js level — 재점검 화면 4: 수를 늘려도 새 작업자가 vCenter 0곳으로 남았다).
-  //   멈춘 작업자가 있는 동안에는 옮기지 않는다(재확인 운영: 판이 바뀌어 새 작업자가 뜨지 못하는데, 잘 돌던 작업자의 vCenter 절반을 그쪽으로 옮겨 포탈 직접 수집이 됐다) —
-  //   미뤄 두었다가(levelPending) 멈춘 작업자가 없어진 맞추기에서 옮긴다.
-  if (st.enabled && st.workers.length > 0 && names.length > st.workers.length) st.levelPending = true;
-  const anyHalted = deps.sup.status().some((w) => names.includes(w.name) && w.state === 'halted');
-  const level = st.levelPending === true && !anyHalted;
-  if (level || st.rebalance) st.levelPending = false;
-  const assign = planAssignment({ ids: targets.map((v) => v.id), weightOf, workers: names, pins: cfg.pins, prev: st.assign, fresh: st.rebalance, level });
+  // 새 vCenter · '다시 배정' 의 대상은 멈춘 작업자에 붙이지 않는다(붙이면 그 vCenter 는 포탈 직접 수집이 된다 — 재확인 반증 L-2). 작업자가 늘어도 이미 맡은 vCenter 는 옮기지 않는다
+  //   (머리말 '배정은 되도록 그대로 둔다' — 고르게 다시 나누는 것은 사람의 '다시 배정'. 화면이 맡은 것이 없는 작업자를 알린다).
+  const avoid = deps.sup.status().filter((w) => names.includes(w.name) && w.state === 'halted').map((w) => w.name);
+  const assign = planAssignment({ ids: targets.map((v) => v.id), weightOf, workers: names, pins: cfg.pins, prev: st.assign, fresh: st.rebalance, avoid });
   if (st.rebalance) {
     // '다시 배정' — 포탈에 둔 vCenter(확인 실패)도 다시 시도한다. 이미 확인된 것은 그대로(작업자 프로세스는 서로 같다 — 경로는 이미 확인됐다).
     for (const [id, r] of st.perVc) if (r.kept) st.perVc.set(id, { worker: r.worker });

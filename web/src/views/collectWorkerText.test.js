@@ -331,6 +331,12 @@ describe('재점검 2차 — 멈춘 까닭 · 오류 출력 · 저장 못 한 �
     // 판이 달라 멈춘 작업자는 포탈 재시작으로만 풀린다 — '다시 시도' 가 듣지 않는다는 표지(화면이 단추를 달지 않는다) · 고장이 아니라 재시작 대기(주황)
     const ver = notices(base({ workers: [{ name: 'vc-1', state: 'halted', haltKind: 'version', haltReason: '포탈 코드가 디스크에서 바뀌었습니다(…)' }] }), NOW)[0];
     expect([ver.tone, ver.resume]).toEqual(['amber', false]);
+    // 머리 배지 · 줄의 상태 배지도 같은 색 · 같은 말(재시작 대기)이다 — 하나라도 계속 죽어 멈춘 것이 섞이면 빨강
+    const hs = (workers) => headBadge(base({ workers, summary: { ...base().summary, workersHalted: workers.filter((w) => w.state === 'halted').length } }));
+    expect(hs([{ name: 'vc-1', state: 'halted', haltKind: 'version' }, { name: 'vc-2', state: 'halted', haltKind: 'version' }, { name: 'vc-3', state: 'ready' }])).toEqual({ label: '작업자 2개 재시작 대기 · 포탈이 수집', color: 'amber' });
+    expect(hs([{ name: 'vc-1', state: 'halted', haltKind: 'version' }, { name: 'vc-2', state: 'halted', haltKind: 'deaths' }])).toEqual({ label: '작업자 2개 멈춤 · 포탈이 되가져옴', color: 'red' });
+    expect(hs([{ name: 'vc-1', state: 'halted' }]).color).toBe('red');
+    expect([workerState({ state: 'halted', haltKind: 'version' }), workerState({ state: 'halted', haltKind: 'deaths' }), workerState({ state: 'halted' })]).toEqual([{ label: '재시작 대기', color: 'amber' }, { label: '멈춤', color: 'red' }, { label: '멈춤', color: 'red' }]);
     expect([drift.tone, drift.resume, oom.resume]).toEqual(['red', true, true]);
   });
   it('끈 상태를 파일에 저장하지 못했으면 저장이 될 때까지 말한다(재시작하면 다시 켜진다) · 넘기는 중 안내는 작업자 프로세스가 죽는 경우를 따로 말한다', () => {
@@ -350,7 +356,14 @@ describe('재점검 2차 — 멈춘 까닭 · 오류 출력 · 저장 못 한 �
     expect(pinMoveText({ worker: 'vc-1', pin: 'vc-2' })).toBe('다음 주기에 옮깁니다: vc-1 → vc-2');
     // 옮기는 조작(작업자 수 · 다시 배정)의 안내는 구성 값이 잠시 빌 수 있다는 것을 말한다(동등성 N2 — 숨기지 않는다)
     expect(MOVE_NOTE).toBe('옮겨지는 vCenter 의 구성 값 · 태그는 새 작업자가 다시 읽을 때까지 잠시 빌 수 있습니다');
-    expect((jsx2.match(/\$\{MOVE_NOTE\}/g) || []).length).toBe(3);
+    expect((jsx2.match(/\$\{MOVE_NOTE\}/g) || []).length).toBe(1);   // 화면에서는 '다시 배정' 안내 하나(작업자 수 변경은 옮기지 않는다)
+    // 작업자 수를 늘려도 이미 맡은 vCenter 는 옮기지 않는다 — 맡은 것이 없는 작업자가 있으면 나누는 길과 그 대가를 말한다(다른 작업자가 둘 이상 맡고 있을 때만)
+    const idle = notices(base({ workers: [{ name: 'vc-1', state: 'ready', vcenters: 4 }, { name: 'vc-2', state: 'ready', vcenters: 0 }] }), NOW);
+    expect(idle).toEqual([{ tone: 'gray', text: `작업자 vc-2: 맡은 vCenter 가 없습니다 — 이미 맡은 vCenter 는 스스로 옮기지 않습니다(그 작업자가 쌓아 둔 구성 값을 지키려고). 고르게 나누려면 ‘다시 배정’ 을 누르세요(${MOVE_NOTE}).` }]);
+    expect(notices(base({ workers: [{ name: 'vc-1', state: 'ready', vcenters: 1 }, { name: 'vc-2', state: 'ready', vcenters: 0 }] }), NOW)).toEqual([]);
+    expect(notices(base({ workers: [{ name: 'vc-1', state: 'ready', vcenters: 4 }, { name: 'vc-2', state: 'starting', vcenters: 0 }] }), NOW).some((n) => n.text.includes('맡은 vCenter 가 없습니다'))).toBe(false);
+    expect(targetsDesc(base())).toContain('이미 맡은 vCenter 는 옮기지 않습니다(고르게 다시 나누려면 ‘다시 배정’)');
+    expect(jsx2).toContain('이미 맡은 vCenter 는 옮기지 않습니다(고르게 나누려면 ‘다시 배정’)');
     expect([pinMoveText({ worker: 'vc-2', pin: 'vc-2' }), pinMoveText({ worker: 'vc-1', pin: null }), pinMoveText({ worker: null, pin: 'vc-2' }), pinMoveText({ worker: 'vc-1' }), pinMoveText(null)]).toEqual(['', '', '', '', '']);
     expect([pinValue({ worker: 'vc-1', pin: 'vc-2', pinned: false }), pinValue({ worker: 'vc-1', pin: null, pinned: false }), pinValue({ worker: 'vc-3', pinned: true }), pinValue({ worker: 'vc-3', pinned: false }), pinValue(null)]).toEqual(['vc-2', '', 'vc-3', '', '']);
   });
@@ -423,6 +436,9 @@ describe('소스 규약', () => {
     expect(jsx).toMatch(/setMsg\(typeof r\?\.warning === 'string' && r\.warning \? \(r\.vcenter\?\.unsaved \? null : \{ ok: false, text: r\.warning \}\)/);
     // 사유 줄은 마우스로도 키보드로도 펼친다(정적 렌더 시험은 처리기를 보지 못한다 — 소스로 고정)
     expect(jsx).toMatch(/onClick=\{\(\) => toggle\(t\.id\)\} onKeyDown=\{\(e\) => \{ if \(e\.key === 'Enter' \|\| e\.key === ' '\)/);
+    // 고정 옮김 줄은 줄바꿈을 허용한다(nowrap 이면 1024px 에서 마지막 열이 가려진다) · 꼬리 상자는 키보드로 닿는다(안쪽 스크롤)
+    expect(jsx).toMatch(/data-cw-pinmove="1" style=\{\{ fontSize: 11, marginTop: 2, overflowWrap: 'anywhere' \}\}/);
+    expect(jsx).toMatch(/<pre data-cw-tail=\{n\.worker\} tabIndex=\{0\}/);
     // 켜는 중 · 끄는 중에는 끄기 말고 잠근다 · 재시작 대기로 멈춘 작업자에는 '다시 시도' 단추를 달지 않는다
     expect(jsx).toMatch(/const locked = lockedOff \|\| !!error \|\| !!v\.applying;/);
     expect(jsx).toMatch(/n\.tone === 'red' && n\.worker && n\.resume !== false && <button/);

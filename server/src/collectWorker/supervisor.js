@@ -160,6 +160,8 @@ function holdUntilDrain(out, src) {
   }
   if (!set.has(src)) { set.add(src); src.pause(); }
 }
+/** 시험용 — 출력 역압의 묶음 대기(시험이 가짜 출력 · 가짜 스트림으로 부른다). */
+export const _holdUntilDrainForTest = holdUntilDrain;
 let _logModule = null;
 const logModule = () => (_logModule ||= import('../logbuffer.js'));
 let _notesModule = null;

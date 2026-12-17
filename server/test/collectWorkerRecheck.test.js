@@ -3,7 +3,7 @@
  * 가짜 작업자(시계 · 끝남을 손으로 만든다)와 가짜 감독으로 본다 — 실제 프로세스가 필요한 것은 맨 아래 한 건.
  *
  * 고정하는 것:
- *  배정   - 작업자가 늘면 빈 작업자가 채워질 만큼만 옮긴다(전부 다시 나누지 않는다 · 고정은 그대로) · 손으로 정하는 수의 상한은 코어의 절반.
+ *  배정   - 작업자가 늘어도 이미 맡은 vCenter 는 옮기지 않는다(나누는 것은 '다시 배정') · 새 대상은 멈춘 작업자에 붙이지 않는다 · 손으로 정하는 수의 상한은 코어의 절반.
  *  감독   - 긴 창의 둘째 멈춤 기준(몇 분마다 죽는 작업자) · 오래 돌다 끝난 것은 짧은 창에서만 처음부터 · 끄기는 exit **또는** close 로 풀린다(출력이 밀려 close 가 안 와도) ·
  *           끄기의 상한(끝남을 못 보면 떼어 내고 false) · 요청한 끝남의 표지와 횟수 초기화 · 포탈이 끝나는 중에는 '꺼짐' 으로 답하지 않는다 · 끝난 뒤 다시 띄우지 않는다 ·
  *           준비 시한 · 규약 판이 다른 작업자 · 디스크의 판이 바뀌면 띄우지 않는다 · stderr 꼬리와 힙 부족 안내 · 띄움/준비/끔 로그 · NODE_OPTIONS 의 안전한 표지.
@@ -90,31 +90,30 @@ const mk = (over = {}) => {
   return { sup, clock, f, log };
 };
 
-test('배정 — 작업자가 늘면 빈 작업자가 채워질 만큼만 옮긴다(고정은 그대로) · 손으로 정하는 수의 상한은 코어의 절반', () => {
+test('배정 — 작업자가 늘어도 이미 맡은 vCenter 는 옮기지 않는다 · 새 대상 · 다시 배정은 멈춘 작업자에 붙이지 않는다 · 손으로 정하는 수의 상한은 코어의 절반', () => {
   const ids = ['a', 'b', 'c', 'd', 'e', 'f']; const wt = { a: 3000, b: 2000, c: 1500, d: 800, e: 500, f: 200 };
   const prev = new Map(ids.map((i) => [i, 'vc-1']));
-  const sum = (m, n) => [...m].filter(([, w]) => w === n).reduce((s, [id]) => s + wt[id], 0);
-  // 늘리지 않으면(level 없음) 직전 배정 그대로 — 새 작업자는 0곳(재점검 화면 4 가 본 것)
-  const stay = planAssignment({ ids, weightOf: (i) => wt[i], workers: ['vc-1', 'vc-2'], prev });
-  assert.equal([...stay.values()].filter((n) => n === 'vc-2').length, 0);
-  // level: 둘의 무게가 고르게(8000 → 4000 / 4000) · 옮기지 않은 것은 제자리
-  const two = planAssignment({ ids, weightOf: (i) => wt[i], workers: ['vc-1', 'vc-2'], prev, level: true });
-  assert.deepEqual([sum(two, 'vc-1'), sum(two, 'vc-2')], [4000, 4000]);
-  assert.ok([...two].some(([, n]) => n === 'vc-1') && two.size === 6);
-  // 3개로: 어느 작업자도 비지 않고, 가장 무거운 것과 가벼운 것의 차이가 가장 큰 vCenter 하나의 무게를 넘지 않는다
-  const three = planAssignment({ ids, weightOf: (i) => wt[i], workers: ['vc-1', 'vc-2', 'vc-3'], prev, level: true });
-  const s3 = ['vc-1', 'vc-2', 'vc-3'].map((n) => sum(three, n));
-  assert.ok(s3.every((x) => x > 0) && Math.max(...s3) - Math.min(...s3) <= 3000, `고르게: ${s3}`);
-  // 고정한 것은 옮기지 않는다 · 하나뿐인 vCenter 는 옮기지 않는다(빈 작업자를 만들 뿐이다)
-  const pinned = planAssignment({ ids, weightOf: (i) => wt[i], workers: ['vc-1', 'vc-2'], prev, level: true, pins: { a: 'vc-1', b: 'vc-1' } });
-  assert.deepEqual([pinned.get('a'), pinned.get('b')], ['vc-1', 'vc-1']);
-  assert.deepEqual([...planAssignment({ ids: ['a'], weightOf: (i) => wt[i], workers: ['vc-1', 'vc-2'], prev, level: true })], [['a', 'vc-1']]);
-  // 이미 고르면 아무것도 옮기지 않는다(같은 입력 → 같은 배정)
-  assert.deepEqual([...planAssignment({ ids, weightOf: (i) => wt[i], workers: ['vc-1', 'vc-2'], prev: two, level: true })], [...two]);
-  // E03: 옮기면 차이가 **줄어드는 것만** 옮긴다(무게 < 차이) — a(10) 는 차이(6)보다 무거워 옮기면 더 벌어진다. b(1)만 옮긴다
-  const w2 = { a: 10, b: 1, c: 5 };
-  const lv = planAssignment({ ids: ['a', 'b', 'c'], weightOf: (i) => w2[i], workers: ['vc-1', 'vc-2'], prev: new Map([['a', 'vc-1'], ['b', 'vc-1'], ['c', 'vc-2']]), level: true });
-  assert.deepEqual([...lv].sort(), [['a', 'vc-1'], ['b', 'vc-2'], ['c', 'vc-2']]);
+  const on = (m, n) => [...m].filter(([, w]) => w === n).map(([id]) => id).sort();
+  // 작업자가 늘어도 직전 배정 그대로다(규칙 ② — 옮기면 그 vCenter 의 구성 값 · 태그가 빈다). 고르게 다시 나누는 것은 사람의 '다시 배정'(fresh).
+  //   자동으로 옮기는 판(level)은 재점검 중에 넣었다가 뺐다 — 회차마다 새 결함이 났다(미뤄 둔 옮기기가 엉뚱한 때 돎 · 기존 작업자끼리 자리 바꿈).
+  const stay = planAssignment({ ids, weightOf: (i) => wt[i], workers: ['vc-1', 'vc-2', 'vc-3'], prev });
+  assert.deepEqual([on(stay, 'vc-1'), on(stay, 'vc-2'), on(stay, 'vc-3')], [ids, [], []]);
+  assert.ok(!/\blevel\b/.test(src('collectWorker/assign.js')) && !/levelPending|\bgrew\b/.test(src('collectWorker/vcenterDispatch.js')), '자동으로 옮기는 판을 되살리지 않는다');
+  // 새 vCenter 는 가장 가벼운 작업자에(이미 맡은 것은 그대로)
+  const added = planAssignment({ ids: [...ids, 'g'], weightOf: (i) => wt[i] ?? 100, workers: ['vc-1', 'vc-2'], prev });
+  assert.equal(added.get('g'), 'vc-2'); assert.deepEqual(on(added, 'vc-1'), ids);
+  // 다시 배정(fresh): 고르게 — 고정은 지킨다
+  const re = planAssignment({ ids, weightOf: (i) => wt[i], workers: ['vc-1', 'vc-2'], prev, fresh: true, pins: { f: 'vc-1' } });
+  const sum = (m, n) => on(m, n).reduce((a, id) => a + wt[id], 0);
+  assert.ok(Math.abs(sum(re, 'vc-1') - sum(re, 'vc-2')) <= 1000, `고르게: ${sum(re, 'vc-1')} / ${sum(re, 'vc-2')}`); assert.equal(re.get('f'), 'vc-1');
+  // avoid — 멈춘 작업자에는 새 대상 · 다시 배정의 대상을 붙이지 않는다(붙이면 그 vCenter 는 포탈 직접 수집이 된다 — 재확인 반증 L-2). 이미 맡은 것 · 고정은 그대로.
+  const av = planAssignment({ ids: [...ids, 'g'], weightOf: (i) => wt[i] ?? 100, workers: ['vc-1', 'vc-2', 'vc-3'], prev: new Map([['a', 'vc-3']]), avoid: ['vc-3'], pins: { b: 'vc-3' } });
+  assert.deepEqual(on(av, 'vc-3'), ['a', 'b'], '이미 맡은 것 · 고정한 것만 남는다');
+  const avFresh = planAssignment({ ids, weightOf: (i) => wt[i], workers: ['vc-1', 'vc-2', 'vc-3'], prev, fresh: true, avoid: ['vc-3'] });
+  assert.deepEqual(on(avFresh, 'vc-3'), [], '다시 배정도 멈춘 작업자에는 나누지 않는다');
+  assert.equal(avFresh.size, 6);
+  // 전부 멈춰 있으면 가릴 것이 없다(어디에 붙이든 포탈이 직접 수집한다) — 배정은 한다
+  assert.equal(planAssignment({ ids, workers: ['vc-1', 'vc-2'], fresh: true, avoid: ['vc-1', 'vc-2'] }).size, 6);
   // 수의 상한: 코어의 절반 · MIN_CORES 미만은 0 · 자동 계산은 늘 그 안
   assert.deepEqual([2, 3, 4, 6, 8, 16, 32, null, NaN].map(maxVcWorkerCount), [0, 0, 2, 3, 4, 8, 16, 0, 0]);
   for (const c of [4, 8, 12, 16, 64]) assert.ok(autoVcWorkerCount(c, 99) <= maxVcWorkerCount(c));
@@ -347,10 +346,22 @@ test('감독 — stderr 꼬리가 멈춘 사유에 실린다(힙 부족이면 �
   fp.sup.ensure('w'); fp.f.last().ready();
   fp.f.last().stderr.emit('data', OOM); fp.f.last().end(null, 'SIGABRT');          // 앞 실행은 힙 부족이었다
   await fp.clock.advance(2_100); fp.f.last().ready();
-  fp.f.last().stderr.emit('data', '\x1ew\x1f[storage] 장비 응답: Allocation failed on device\x1d\n');   // 이번 실행: 콘솔 경고(장비가 준 글)뿐
+  // 다시 띄우는 중(대기가 끝나 새 프로세스가 뜬 뒤 · 준비 전)에도 보이는 꼬리는 **끝난 실행**의 것이다(죽은 까닭 — 새 실행의 꼬리는 아직 비어 있다)
+  assert.equal(fp.sup.get('w').state, 'ready');
+  //   이번 실행: 콘솔 경고(틀 — 장비가 준 글에 힙 부족 문장이 그대로 들어 있다)뿐. 틀 있는 줄은 힙 부족 표지를 세우지 않는다
+  fp.f.last().stderr.emit('data', '\x1ew\x1f[storage] 장비 응답: FATAL ERROR: Allocation failed - JavaScript heap out of memory\x1d\n');
   fp.f.last().end(null, 'SIGKILL');
   assert.equal(fp.sup.get('w').haltReason, '10분 안에 2번 끝났습니다(마지막: SIGKILL)', '이번 실행은 힙 부족으로 끝난 것이 아니다');
-  assert.deepEqual(fp.sup.get('w').haltTail, ['[storage] 장비 응답: Allocation failed on device']);
+  assert.deepEqual(fp.sup.get('w').haltTail, ['[storage] 장비 응답: FATAL ERROR: Allocation failed - JavaScript heap out of memory']);
+  const ex = mk();
+  ex.sup.ensure('w'); ex.f.last().ready();
+  ex.f.last().stderr.emit('data', 'Error: 죽은 까닭\n'); ex.f.last().end(1, null);
+  await ex.clock.advance(2_100);                    // 새 프로세스가 떴다(준비 전)
+  assert.deepEqual({ st: ex.sup.get('w').state, tail: ex.sup.get('w').tail }, { st: 'starting', tail: ['Error: 죽은 까닭'] });
+  ex.f.last().stderr.emit('data', '새 실행의 경고\n');
+  assert.deepEqual(ex.sup.get('w').tail, ['Error: 죽은 까닭'], '준비 전에는 끝난 실행의 꼬리');
+  ex.f.last().ready();
+  assert.deepEqual(ex.sup.get('w').tail, ['새 실행의 경고'], '준비된 뒤에는 이번 실행의 것');
   // 꼬리는 줄 수 · 줄 길이에 상한
   const b = mk();
   b.sup.ensure('w');
@@ -401,7 +412,7 @@ function mkDisp({ cfg = { enabled: true, count: 2, pins: {} }, cores = 16, over 
   return { sup, st };
 }
 
-test('배분 — 켜는 중 · 끄는 중 표지(저장은 됐고 다음 맞추기 전) · 줄의 담당은 지금의 배정 + 설정의 고정 · 작업자가 늘면 새 작업자가 몫을 받는다 · 수의 상한', async () => {
+test('배분 — 켜는 중 · 끄는 중 표지(저장은 됐고 다음 맞추기 전) · 줄의 담당은 지금의 배정 + 설정의 고정 · 작업자가 늘어도 옮기지 않는다(다시 배정으로) · 수의 상한', async () => {
   const { sup, st } = mkDisp({ cfg: { enabled: false, count: 0, pins: {} } });
   const reg = REG(['a', 'b', 'c', 'd']);
   await disp.syncVcenterWorkers(reg);
@@ -414,10 +425,13 @@ test('배분 — 켜는 중 · 끄는 중 표지(저장은 됐고 다음 맞추�
   // 켤 수 없는 사유로 돌지 않는 것은 '켜는 중' 이 아니다(맞추기가 그 설정을 봤다)
   for (const vc of reg) await disp.collectVcenter(vc);
   assert.deepEqual(disp.vcenterWorkerStatus().assign.map((x) => x.worker), ['vc-1', 'vc-1', 'vc-1', 'vc-1']);
-  // 작업자 수 1 → 2: 새 작업자가 몫을 받는다(재점검 화면 4 · 운영 2 — 0곳으로 남았다)
+  // 작업자 수 1 → 2: 이미 맡은 vCenter 는 옮기지 않는다(구성 캐시를 지킨다 — 화면이 맡은 것이 없는 작업자를 알리고 '다시 배정' 을 권한다). '다시 배정' 을 누르면 고르게 나뉜다.
   st.cfg = { enabled: true, count: 2, pins: {} };
   await disp.syncVcenterWorkers(reg);
   const by = (n) => disp.vcenterWorkerStatus().assign.filter((x) => x.worker === n).length;
+  assert.deepEqual([by('vc-1'), by('vc-2')], [4, 0]);
+  disp.requestVcenterRebalance();
+  await disp.syncVcenterWorkers(reg);
   assert.deepEqual([by('vc-1'), by('vc-2')], [2, 2]);
   // 고정 직후: 줄의 담당은 **지금의 배정**이다 — 수집 기록(마지막으로 수집한 작업자)이 덮지 않는다(재점검 화면 3: vc-2 에 고정했는데 vc-1 고정으로 보였다)
   const moved = disp.vcenterWorkerStatus().assign.find((x) => x.worker === 'vc-1').id;
@@ -681,20 +695,21 @@ test('재확인 — 작업자 이름은 인자로(프로세스 제목을 덮지 
   assert.deepEqual(childExecArgv(['--experimental-sqlite', '--experimental-vm-modules'], 512, new Set()), ['--experimental-sqlite', '--experimental-vm-modules', '--max-old-space-size=512']);
 });
 
-test('재확인 — 멈춘 작업자가 있으면 옮기지 않고 미뤄 둔다 · 서비스 점검 문구는 멈춘 까닭에 맞게(다시 시도 / 재시작) · 자주 다시 뜨는 작업자 · 작업자 쪽 장애로 오래된 vCenter · 결과 정제는 글자 id 만', async () => {
+test('재확인 — 멈춘 작업자에는 새 대상 · 다시 배정을 붙이지 않고, 스스로 옮기지 않는다 · 서비스 점검 문구는 멈춘 까닭에 맞게(다시 시도 / 재시작) · 자주 다시 뜨는 작업자 · 작업자 쪽 장애로 오래된 vCenter · 결과 정제는 글자 id 만', async () => {
   const { sup, st } = mkDisp({ cfg: { enabled: true, count: 1, pins: {} } });
   const reg = REG(['a', 'b', 'c', 'd']);
   await disp.syncVcenterWorkers(reg);
   for (const vc of reg) await disp.collectVcenter(vc);
-  // 작업자 수 1 → 2 인데 새 작업자가 뜨지 못한다(판이 바뀜 — 멈춤): 잘 돌던 작업자의 vCenter 를 그쪽으로 옮기지 않는다(운영: 옮겨서 포탈 직접 수집이 됐다)
+  // 새 작업자가 뜨지 못한다(판이 바뀜 — 멈춤): 그 작업자에는 새 vCenter 도 · '다시 배정' 의 대상도 붙이지 않는다(붙이면 포탈 직접 수집이 된다 — 재확인 반증 L-2 · 운영)
   const ensure0 = sup.ensure.bind(sup);
   sup.ensure = (n) => { ensure0(n); if (n === 'vc-2' && !sup.fixed) Object.assign(sup.states.get(n), { state: 'halted', haltKind: 'version', haltReason: '포탈 코드가 디스크에서 바뀌었습니다(v1 → v2) — 포탈이 재시작하면 작업자가 다시 뜹니다', haltedAt: 1 }); };
   st.cfg = { enabled: true, count: 2, pins: {} };
   await disp.syncVcenterWorkers(reg);
   const by = (n) => disp.vcenterWorkerStatus().assign.filter((x) => x.worker === n).length;
   assert.deepEqual([by('vc-1'), by('vc-2')], [4, 0]);
-  await disp.syncVcenterWorkers(reg);
-  assert.deepEqual([by('vc-1'), by('vc-2')], [4, 0], '멈춰 있는 동안에는 계속 미룬다');
+  disp.requestVcenterRebalance();
+  await disp.syncVcenterWorkers([...reg, ...REG(['e'])]);
+  assert.deepEqual([by('vc-1'), by('vc-2')], [5, 0], '다시 배정 · 새 vCenter 모두 멈춘 작업자를 피한다');
   // 서비스 점검 문구: 재시작 대기는 '다시 시도' 를 권하지 않는다
   let h = disp.collectWorkersHealthStatus();
   assert.deepEqual(h.halted.map((x) => [x.name, x.kind]), [['vc-2', 'version']]);
@@ -702,18 +717,16 @@ test('재확인 — 멈춘 작업자가 있으면 옮기지 않고 미뤄 둔다
   assert.ok(!h.warnText.includes('다시 시도'));
   assert.equal(disp.versionHaltReason('vc-2').startsWith('포탈 코드가 디스크에서 바뀌었습니다'), true);
   assert.equal(disp.versionHaltReason('vc-1'), null);
-  // 멈춤이 풀리면(재시작 뒤 · 여기서는 상태를 되돌림) 미뤄 둔 옮기기를 한다
+  // 멈춤이 풀려도(여기서는 상태를 되돌림) 스스로 옮기지 않는다 — 사람이 '다시 배정' 을 눌러야 나뉜다(옮기기를 미뤄 두었다가 엉뚱한 때 도는 일이 없다 — 재확인 반증 L-1)
   sup.fixed = true; Object.assign(sup.states.get('vc-2'), { state: 'ready', haltKind: null, haltReason: '', haltedAt: null });
   await disp.syncVcenterWorkers(reg);
+  await disp.syncVcenterWorkers(reg, { weightOf: (id) => (id === 'a' ? 9_000 : 1) });
+  assert.deepEqual([by('vc-1'), by('vc-2')], [4, 0]);
+  st.cfg = { enabled: true, count: 1, pins: {} }; await disp.syncVcenterWorkers(reg);
+  st.cfg = { enabled: true, count: 2, pins: {} }; await disp.syncVcenterWorkers(reg);
+  assert.deepEqual([by('vc-1'), by('vc-2')], [4, 0], '수를 줄였다 늘려도 옮기지 않는다');
+  disp.requestVcenterRebalance(); await disp.syncVcenterWorkers(reg);
   assert.deepEqual([by('vc-1'), by('vc-2')], [2, 2]);
-  await disp.syncVcenterWorkers(reg);
-  assert.deepEqual([by('vc-1'), by('vc-2')], [2, 2], '한 번만 옮긴다');
-  // E04: 옮기는 것은 **작업자가 늘었을 때 한 번**이다 — 그 뒤 VM 수가 달라져 무게가 기울어도 매 주기 옮기지 않는다(옮길 때마다 그 vCenter 의 구성 캐시가 버려진다)
-  const before = disp.vcenterWorkerStatus().assign.map((x) => [x.id, x.worker]);
-  const heavy = before.find(([, w]) => w === 'vc-1')[0];
-  await disp.syncVcenterWorkers(reg, { weightOf: (id) => (id === heavy ? 9_000 : 1) });
-  await disp.syncVcenterWorkers(reg, { weightOf: (id) => (id === heavy ? 9_000 : 1) });
-  assert.deepEqual(disp.vcenterWorkerStatus().assign.map((x) => [x.id, x.worker]), before, '늘지 않았으면 직전 배정 그대로');
   // 계속 죽어 멈춘 것은 '다시 시도' · 자주 다시 뜨는 작업자(긴 창 안 3번 이상 — 멈춤 기준에는 못 미친다) · 작업자 쪽 장애로 오래된 vCenter
   Object.assign(sup.states.get('vc-1'), { recentExits: disp.FLAPPY_EXITS });
   Object.assign(sup.states.get('vc-2'), { recentExits: disp.FLAPPY_EXITS - 1 });
@@ -750,4 +763,21 @@ test('재확인 — 화면 본문: 꼬리는 로그 조회와 같은 가림을 �
   const got = alerts.evaluate(snap, cfg, { workers: { enabled: true, halted: [{ name: 'vc-1', kind: 'version', reason: '판이 다릅니다', vcenters: 3 }, { name: 'vc-2', kind: 'deaths', reason: '10분 안에 5번', vcenters: 2 }] } }).filter((x) => x.key.startsWith('cworker:'));
   assert.ok(got[0].detail.endsWith('(포탈을 재시작하면 작업자가 다시 뜹니다)') && !got[0].detail.includes('다시 시도'));
   assert.ok(got[1].detail.endsWith('(설정 › 수집 작업자에서 원인을 확인하고 ‘다시 시도’)'));
+});
+
+test('재확인 — 포탈 출력이 밀리면 작업자 쪽 읽기를 멈췄다가 비워지면 잇는다: 출력마다 대기 하나 · 끊겨도 푼다(공용 waitDrain)', async () => {
+  const mkOut = () => Object.assign(new EventEmitter(), { writableNeedDrain: true, destroyed: false, closed: false });
+  const mkSrc = () => ({ paused: 0, resumed: 0, pause() { this.paused += 1; }, resume() { this.resumed += 1; } });
+  const out = mkOut(); const a = mkSrc(); const b = mkSrc();
+  sv._holdUntilDrainForTest(out, a); sv._holdUntilDrainForTest(out, a); sv._holdUntilDrainForTest(out, b);
+  assert.deepEqual([a.paused, b.paused, a.resumed], [1, 1, 0], '스트림마다 한 번만 멈춘다(틀마다가 아니다)');
+  assert.equal(out.listenerCount('drain'), 1, '출력마다 대기 하나 — 스트림 수만큼 리스너를 달지 않는다');
+  out.emit('drain'); await tick(); await tick();
+  assert.deepEqual([a.resumed, b.resumed], [1, 1], '비워지면 함께 푼다');
+  assert.equal(out.listenerCount('drain') + out.listenerCount('close') + out.listenerCount('error'), 0, '건 리스너를 모두 뗀다');
+  // 다시 밀리면 새 묶음으로 같은 스트림을 또 멈춘다 · 출력이 끊겨도(close) 풀린다(멈춘 채 남지 않는다)
+  sv._holdUntilDrainForTest(out, a);
+  assert.equal(a.paused, 2);
+  out.emit('close'); await tick(); await tick();
+  assert.equal(a.resumed, 2);
 });

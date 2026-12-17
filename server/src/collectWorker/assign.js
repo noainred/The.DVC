@@ -23,12 +23,12 @@ export function maxVcWorkerCount(cores) {
 export const workerNames = (prefix, n) => Array.from({ length: Math.max(0, n) }, (_, i) => `${prefix}-${i + 1}`);
 
 /**
- * @param {{ids:string[], weightOf?:(id:string)=>number, workers:string[], pins?:Record<string,string>, prev?:Map<string,string>, fresh?:boolean, level?:boolean}} a
- *   level — 작업자가 **늘었을 때**: 직전 배정을 두되 빈(가벼운) 작업자가 채워질 만큼만 옮긴다(재점검 화면 4: 수를 늘려도 새 작업자가 0곳으로 남았다 — '다시 배정' 처럼
- *   전부 다시 나누면 옮기지 않아도 될 vCenter 의 구성 캐시까지 버린다). 고정한 것은 옮기지 않는다.
- * @returns {Map<string,string>} 대상 id → 작업자 이름(작업자가 없으면 빈 Map)
+ * @param {{ids:string[], weightOf?:(id:string)=>number, workers:string[], pins?:Record<string,string>, prev?:Map<string,string>, fresh?:boolean, avoid?:Iterable<string>}} a
+ *   avoid — 새로 붙이는 대상(새 vCenter · '다시 배정')을 **주지 않을** 작업자(멈춘 작업자 — 주면 그 vCenter 는 포탈 직접 수집이 된다). 고정 · 이미 맡은 것은 그대로. 전부 avoid 면 무시한다.
+ *   ⚠ 작업자가 **늘어도 이미 맡은 vCenter 는 옮기지 않는다**(규칙 ②) — 고르게 다시 나누는 것은 사람의 '다시 배정' 이다. 자동으로 옮기는 판(level)을 재점검 중에 넣었다가 뺐다:
+ *   옮길 때마다 그 vCenter 의 구성 값 · 태그가 비고, 미뤄 둔 옮기기가 엉뚱한 때 돌고, 기존 작업자끼리 자리를 바꾸는 등 회차마다 새 결함이 났다(재확인 반증 L-1 ~ L-3).
  */
-export function planAssignment({ ids, weightOf = () => 1, workers, pins = {}, prev = new Map(), fresh = false, level = false }) {
+export function planAssignment({ ids, weightOf = () => 1, workers, pins = {}, prev = new Map(), fresh = false, avoid = null }) {
   const out = new Map();
   if (!Array.isArray(workers) || !workers.length) return out;
   const ok = new Set(workers);
@@ -44,42 +44,16 @@ export function planAssignment({ ids, weightOf = () => 1, workers, pins = {}, pr
     pending.push(id);
   }
   pending.sort((a, b) => w(b) - w(a) || String(a).localeCompare(String(b)));
+  const skip = new Set(avoid || []);
+  const pool = workers.filter((n) => !skip.has(n));
+  const cand = pool.length ? pool : workers;   // 전부 멈춰 있으면 가릴 것이 없다(어디에 붙이든 포탈이 직접 수집한다)
   for (const id of pending) {
-    let best = workers[0];
-    for (const n of workers) {
+    let best = cand[0];
+    for (const n of cand) {
       const a = load.get(n); const b = load.get(best);
       if (a.sum < b.sum || (a.sum === b.sum && a.count < b.count)) best = n;
     }
     put(id, best);
-  }
-  if (level && !fresh && workers.length > 1) {
-    // 가장 무거운 작업자에서 가장 가벼운 작업자로, **둘의 차이를 줄이는 것만** 하나씩 옮긴다(옮길 것이 없으면 멈춘다 · 횟수 상한 = 대상 수).
-    const pinned = new Set(ids.filter((id) => pins && typeof pins[id] === 'string' && ok.has(pins[id])));
-    for (let n = 0; n < ids.length; n += 1) {
-      let hi = workers[0]; let lo = workers[0];
-      for (const x of workers) {
-        const a = load.get(x);
-        if (a.sum > load.get(hi).sum || (a.sum === load.get(hi).sum && a.count > load.get(hi).count)) hi = x;
-        if (a.sum < load.get(lo).sum || (a.sum === load.get(lo).sum && a.count < load.get(lo).count)) lo = x;
-      }
-      const diff = load.get(hi).sum - load.get(lo).sum;
-      if (hi === lo || diff <= 0) break;
-      // 옮기면 차이가 줄어드는 것(무게 < 차이) 가운데 차이의 절반에 가장 가까운 것. 하나뿐인 vCenter 는 옮기지 않는다(빈 작업자를 만들 뿐이다).
-      let pick = null; let score = Infinity;
-      if (load.get(hi).count > 1) {
-        for (const [id, name] of out) {
-          if (name !== hi || pinned.has(id)) continue;
-          const wt = w(id);
-          if (wt >= diff) continue;
-          const s = Math.abs(diff / 2 - wt);
-          if (s < score || (s === score && String(id).localeCompare(String(pick)) < 0)) { pick = id; score = s; }
-        }
-      }
-      if (pick == null) break;
-      const wt = w(pick);
-      out.set(pick, lo);
-      load.get(hi).sum -= wt; load.get(hi).count -= 1; load.get(lo).sum += wt; load.get(lo).count += 1;
-    }
   }
   return out;
 }

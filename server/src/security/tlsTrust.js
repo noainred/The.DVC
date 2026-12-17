@@ -32,7 +32,8 @@ import { config } from '../config.js';
 import { checkPeer, getPeerPolicy, normalizeFingerprint, peerApproveWhere } from './peerTrust.js';
 import { tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
 import { inRetryWindow } from '../util/jsonFileRead.js';
-import { inCollectWorker, workerAsk, workerNote } from '../util/workerMode.js'; // 수집 작업자는 판정하지 않는다 — 포탈에 묻는다(아래 '수집 작업자')
+import { inCollectWorker, workerAsk, workerNote, WORKER_ASK_TIMEOUT_MS } from '../util/workerMode.js'; // 수집 작업자는 판정하지 않는다 — 포탈에 묻는다(아래 '수집 작업자')
+import { envPositive } from '../util/envNumber.js';
 
 export { tlsModeFromEnv, tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
 
@@ -430,11 +431,16 @@ export function noteWorkerTlsCount(payload) {
   return true;
 }
 
+/**
+ * 작업자가 포탈의 판정을 기다리는 시한(기본 10초 · 환경 변수 `COLLECT_WORKER_ASK_TIMEOUT_MS` 1 ~ 60초). 포탈이 이 시간 안에 답하지 못하면 그 연결은 닫힌다(그 주기는 작업자 장애로 — '오래됨').
+ * 포탈이 자주 바빠 답이 늦는 현장에서 늘릴 수 있다(늘린 만큼 연결 하나가 그 시간 동안 판정을 기다린다).
+ */
+const VERDICT_TIMEOUT_MS = Math.max(1_000, envPositive(process.env.COLLECT_WORKER_ASK_TIMEOUT_MS, WORKER_ASK_TIMEOUT_MS, { max: 60_000 }));
 /** 작업자 쪽: 포탈에 판정을 묻는다 → judgeTlsSocket 과 같은 모양의 결과(거부는 같은 TlsPeerError). 답을 못 받으면 거부. */
 async function askPortalVerdict(socket, { sub, subsystem, mode, host, port, idName, cached }) {
   let ans;
   try {
-    ans = await workerAsk('tls-judge', { subsystem, mode, host, port, facts: tlsFactsOf(socket, { host, idName, cached }) });
+    ans = await workerAsk('tls-judge', { subsystem, mode, host, port, facts: tlsFactsOf(socket, { host, idName, cached }) }, { timeoutMs: VERDICT_TIMEOUT_MS });
   } catch (e) {
     const info = { subsystem, host, port, mode, reason: 'verdict-unavailable' };
     // 포탈이 **답하지 못한** 것(시한 · 통로)과 **거절로 답한** 것을 가른다(util/workerMode.js askFail): 앞의 것은 vCenter 의 문제가 아니라 우리 쪽 장애다 —
