@@ -56,7 +56,7 @@ const fail = (code, msg) => Object.assign(new Error(msg), { code });
 const isEdge = () => isEdgeNode();   // v2.874 B4-11 판정은 service.js 하나
 const DS_RE = /^[^"\\:;@\r\n\0]{1,80}$/;
 
-let _cfg = null; const _loadErr = makeLoadError();
+let _cfg = null; const _loadErr = makeLoadError({ label: 'Bareos 복원 검증 설정', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 let _state = null; let _busy = false; let _timer = null; let _stateBad = '';
 
 /** 정책 정규화 — 틀린 값은 거부(조용히 기본값으로 바꾸지 않는다). */

@@ -22,6 +22,25 @@ import { classifyLoadReason, loadReasonWhere } from './atomicWrite.js';
 import { makeJsonFileReader, READ_RETRY_MS } from './jsonFileRead.js';
 import { fileMissing } from './fileMissing.js';   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검의 '보존본만 남음' 표시 판정(ENOENT 만 없음 — existsSync 금지 · 134회차)
 
+/*
+ * 결정 D1(2026-12-17 · 76~105 반증 1인 A1 성능 관찰): 서비스 점검 한 번에 'settings-files' · 'registry-files' 두 행이 파일 없는 항목마다
+ *   설정 폴더를 동기 readdir 했다(실측 1,000개 폴더 6.4ms · 5,000개 33ms — 항목 수만큼 반복). withDirListingMemo(fn) 안에서는 같은 폴더를
+ *   **한 번만** 읽고 그 목록을 다시 쓴다. 메모는 fn 이 끝나면 버린다(동기 호출 안에서만 — 요청 사이에 낡은 목록이 남지 않는다).
+ *   readdir 실패도 메모한다(같은 호출 안에서 같은 오류를 다시 던진다 — 호출부 판정은 예전과 같다).
+ */
+let _dirMemo = null;
+function listDirMemo(dir) {
+  if (!_dirMemo) return fs.readdirSync(dir);
+  if (_dirMemo.has(dir)) { const v = _dirMemo.get(dir); if (v instanceof Error) throw v; return v; }
+  try { const v = fs.readdirSync(dir); _dirMemo.set(dir, v); return v; } catch (e) { _dirMemo.set(dir, e); throw e; }
+}
+/** 결정 D1: fn(동기)을 부르는 동안 corruptOnlyReason 의 폴더 목록을 폴더당 한 번만 읽는다. 중첩 호출은 바깥 메모를 그대로 쓴다. */
+export function withDirListingMemo(fn) {
+  if (_dirMemo) return fn();
+  _dirMemo = new Map();
+  try { return fn(); } finally { _dirMemo = null; }
+}
+
 /**
  * v2.612 LEFT2612-01: 파일이 없는데 손상 보존본(<파일>.corrupt.<시각>)만 있으면 재시작 뒤에도 '못 읽음' 이다 — 빈 목록으로
  *   출발하면 재시작 한 번으로 엣지 목록 삭제가 되살아난다. 관리자가 한 번 저장하면(파일이 생기면) 풀린다.
@@ -30,7 +49,7 @@ import { fileMissing } from './fileMissing.js';   // 결정(76~105 남긴 것 ·
 export function corruptOnlyReason(file) {
   try {
     const dir = path.dirname(file); const base = path.basename(file) + '.corrupt.';
-    const hit = fs.readdirSync(dir).filter((n) => n.startsWith(base)).sort().pop();
+    const hit = listDirMemo(dir).filter((n) => n.startsWith(base)).sort().pop();
     return hit ? `등록부 파일이 없고 손상 보존본(${hit})만 있습니다` : null;
   } catch { return null; }
 }
@@ -168,13 +187,36 @@ export function listRegistryLoadErrors({ admin = false } = {}) {
       try { if (fileMissing(full)) { const why = corruptOnlyReason(full); if (why) e = { at: null, reason: why }; } } catch { /* 판정 실패는 싣지 않는다 */ }
     }
     if (!e || typeof e !== 'object') continue;
-    const sum = summarizeRegistryError(e) || summarizeRegistryError({ reason: '' });
+    const sum = summarizeLocalLoadError(e);
     out.push({
       file: full ? path.basename(full) : '(경로 미상)', label: ent.label, at: Number.isFinite(e.at) ? e.at : null,
       code: sum.code, reason: admin ? sum.text : sum.label, ...(sum.sysCode ? { sysCode: sum.sysCode } : {}),
     });
   }
   return out;
+}
+/*
+ * 결정 D1 반증 F1(2026-12-17 — 재현): summarizeRegistryError 는 JSON 문법 오류가 아닌 사유를 전부 'read-error' 로 보고 사유 글자에서 대문자 토큰(E…)을
+ *   sysCode 로 뽑는다. 설정형 모듈 20곳은 형식 · 값 오류(sshaccess ShapeError 'stops.<키>' · bareos '형식 오류' · focusmon 감사 설정 invalid)도
+ *   loadErr.set 으로 세워서, 서비스 점검이 손상을 '읽기 오류 — 원본 그대로 · 권한 확인' 으로 안내했고 파일 안의 키 이름(예 ESECRETTOKEN)이
+ *   sysCode 로 비관리자 응답에까지 실렸다. 이 행(로컬 상태 — 엣지가 보낸 글자가 아니다)에서만 다음으로 고친다(엣지 경로 33곳의 분류는 그대로):
+ *   · 읽기 오류는 표지(readError)가 있거나 사유에서 뽑은 코드가 **알려진 시스템 오류 코드**일 때만(sshaccess 는 표지 없이 '읽기 실패(EACCES)' 를 세운다).
+ *   · sysCode 는 알려진 코드만 싣는다 — 그 밖의 대문자 토큰은 파일 내용일 수 있다.
+ *   · 나머지(문법은 맞는데 모양 · 값이 틀림)는 'invalid' — 고정 문구만.
+ */
+export const LOCAL_SYS_CODES = Object.freeze(new Set(['EACCES', 'EPERM', 'EIO', 'EISDIR', 'ENOTDIR', 'EMFILE', 'ENFILE', 'EBUSY', 'ELOOP',
+  'ENAMETOOLONG', 'EROFS', 'ENOSPC', 'EAGAIN', 'ETIMEDOUT', 'ENXIO', 'ESTALE', 'EINVAL', 'EFBIG', 'EOVERFLOW', 'EINTR', 'ENODEV', 'EBADF']));
+export const LOCAL_INVALID_LABEL = '형식 · 값 오류';
+export function summarizeLocalLoadError(e) {
+  const sum = summarizeRegistryError(e) || summarizeRegistryError({ reason: '' });
+  if (sum.code !== 'read-error') return sum;
+  const own = e && typeof e.code === 'string' && LOCAL_SYS_CODES.has(e.code) ? e.code : null;
+  const sys = own || (sum.sysCode && LOCAL_SYS_CODES.has(sum.sysCode) ? sum.sysCode : null);
+  if (e?.readError === true || sys) {
+    const label = REGISTRY_ERROR_LABEL['read-error'];
+    return { ...sum, sysCode: sys, text: `${label}${sys ? `(${sys})` : ''}`, label };
+  }
+  return { code: 'invalid', line: null, column: null, position: null, sysCode: null, text: LOCAL_INVALID_LABEL, label: LOCAL_INVALID_LABEL };
 }
 /** 결정 A1: 등록한 장비 등록부 수(서비스 점검 '정상' 문구 · 테스트). */
 export function registryStatusCount() { return _registryFiles.length; }

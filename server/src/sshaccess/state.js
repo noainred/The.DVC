@@ -52,7 +52,7 @@ const strList = (v, max) => (Array.isArray(v) ? [...new Set(v.map((x) => t(x, 30
 let cache = null;
 let readFailAt = 0;
 let readFailed = false;   // 100회차: 지금 세워 둔 오류가 '읽기 실패'(손상 아님)에서 온 것인가 — 다음 읽기가 되면(파일 없음 포함) 그 오류를 거둔다
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: 'SSH 공용 접속 상태', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 
 class ShapeError extends Error {}
 /** 모양 검사 — 틀리면 던진다(손상으로 보고 잠근다). */

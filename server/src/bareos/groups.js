@@ -43,7 +43,7 @@ export const FIRE_ITEMS_KEEP = 200;
 export const FIRES_KEEP = 30;
 
 let _db = null;
-const _loadErr = makeLoadError();
+const _loadErr = makeLoadError({ label: 'Bareos 백업 그룹', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 let _rev = 0;
 // 화면 반증 10회차 N10-1(재현): 읽기 오류 동안은 _db 를 만들지 않아(30초 간격 재읽기) 회복해 처음 적재해도 세대가 0 그대로였다 — 세대를 열쇠로 쓰는
 //   응답 캐시(Summary 일정 · Detail · 정책 · 보존 · 진행 현황 등)가 회복 뒤에도 '그룹 못 읽음' 판을 TTL 동안 내보냈다. 읽기 오류를 본 뒤 적재가 끝나면 세대를 올린다.

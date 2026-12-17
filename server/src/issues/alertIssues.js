@@ -93,7 +93,7 @@ export function normalizeAlertAuto(raw, { strict = true } = {}) {
 /* ───── 저장소 ───── */
 const fileOf = () => path.join(config.configDir, 'issue-alert-auto.json');
 let cache = null;
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: '알람 이슈 자동 등록 설정', file: fileOf });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 export function loadAlertAuto() {
   if (cache) return cache;
   const f = fileOf();

@@ -44,7 +44,7 @@ const EST_MS = HOUR;   // 미리보기 회차의 길이를 모른다 — 60분�
 const isEdge = () => !!config.agent?.centralUrl;
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
-let _db = null; const _loadErr = makeLoadError(); let _rev = 0;
+let _db = null; const _loadErr = makeLoadError({ label: 'Bareos Director 정책 수집본', file: FILE }); let _rev = 0;   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 // 화면 반증 11회차 N11-1: 읽기 오류(빈 수집본 · 캐시 안 함) 뒤 처음 읽히면 세대를 올린다 — 응답 캐시 키(policyRev)가 그대로면 읽기 오류 동안의 빈 응답이
 //   회복 뒤에도 남았다(groups.js 와 같은 규칙 · policyRev 는 먼저 읽는다).
 let _readErrSeen = false;

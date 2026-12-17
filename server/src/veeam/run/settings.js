@@ -23,7 +23,7 @@ const RE_ID = /^[^\x00-\x1f]{1,128}$/; // eslint-disable-line no-control-regex
 const SAFE_KEY = (k) => k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
 
 let _db = null;
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: 'Veeam 백업 실행 설정', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 export function settingsLoadError() { load(); return loadErr.get(); }
 
 /** 정규화(순수) — 모르는 키·형식 오류는 버린다. */

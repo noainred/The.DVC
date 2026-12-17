@@ -25,7 +25,7 @@ export const MAX_EDGES = 128;
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
 let cache = null;
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: '베어메탈 엣지 배포 목록', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 export function edgeDeployLoadError() { load(); return loadErr.get(); }
 
 /** 파일 글 → { agents }(형식 검사 포함 — 던지면 손상: jsonFileLoad 가 보존본으로 옮긴다). */
