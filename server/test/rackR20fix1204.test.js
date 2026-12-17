@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { openRawDb } from './_rawDb.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr20fix-'));
@@ -274,7 +274,7 @@ test('R20L-1: 합친 색인 캐시 열쇠는 법인 목록까지(표가 같아�
 // ── R20L-2 ──
 test('R20L-2: 다른 연결이 쓰기 잠금을 쥔 동안에도 원장이 열린다(판 번호 채우기는 채울 것이 있을 때만 쓴다)', async () => {
   R._closeForTest();
-  const hold = new DatabaseSync(process.env.RACK_DB);
+  const hold = openRawDb(process.env.RACK_DB);
   hold.exec('BEGIN IMMEDIATE');
   try {
     const t0 = Date.now();
@@ -285,7 +285,7 @@ test('R20L-2: 다른 연결이 쓰기 잠금을 쥔 동안에도 원장이 열�
   } finally { hold.exec('ROLLBACK'); hold.close(); }
   R._closeForTest();
   // 채울 것이 있으면 채운다(업그레이드 길은 그대로)
-  const raw = new DatabaseSync(process.env.RACK_DB);
+  const raw = openRawDb(process.env.RACK_DB);
   raw.exec("UPDATE rack_version SET seq = NULL WHERE corp_id = 'us'");
   raw.close();
   const db = await R.openRackDb();
