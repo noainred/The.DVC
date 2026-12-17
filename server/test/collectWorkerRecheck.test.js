@@ -733,6 +733,13 @@ test('재확인 — 멈춘 작업자에는 새 대상 · 다시 배정을 붙이
   assert.deepEqual([by('vc-1'), by('vc-2')], [4, 0], '수를 줄였다 늘려도 옮기지 않는다');
   disp.requestVcenterRebalance(); await disp.syncVcenterWorkers(reg);
   assert.deepEqual([by('vc-1'), by('vc-2')], [2, 2]);
+  // 가리는 것은 **멈춘** 작업자뿐이다 — 다시 띄우는 중(backoff · starting)인 작업자는 곧 돌아오므로 새 vCenter 를 받는다(가리면 한쪽으로 쏠린다)
+  const onVc1 = disp.vcenterWorkerStatus().assign.find((x) => x.worker === 'vc-1').id;
+  Object.assign(sup.states.get('vc-2'), { state: 'backoff' });
+  await disp.syncVcenterWorkers([...reg, ...REG(['z'])], { weightOf: (id) => (id === onVc1 ? 9_000 : 1) });
+  assert.equal(disp.vcenterWorkerStatus().assign.find((x) => x.id === 'z').worker, 'vc-2');
+  Object.assign(sup.states.get('vc-2'), { state: 'ready' });
+  await disp.syncVcenterWorkers(reg);
   // 계속 죽어 멈춘 것은 '다시 시도' · 자주 다시 뜨는 작업자(긴 창 안 3번 이상 — 멈춤 기준에는 못 미친다) · 작업자 쪽 장애로 오래된 vCenter
   Object.assign(sup.states.get('vc-1'), { recentExits: disp.FLAPPY_EXITS });
   Object.assign(sup.states.get('vc-2'), { recentExits: disp.FLAPPY_EXITS - 1 });
