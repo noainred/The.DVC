@@ -34,6 +34,7 @@ const sup = { ensure() {}, stop: async () => true, resume: () => true, status: (
   run: async (name, task, args) => {
     runs += 1;
     if (mode === 'gone') throw Object.assign(new Error('수집 작업자 vc-1: 일을 끝내기 전에 끝났습니다(SIGKILL)'), { name: 'WorkerGoneError', code: 'WORKER_GONE' });
+    if (mode === 'verdict') throw Object.assign(new Error('fetch failed'), { cause: Object.assign(new Error('vCenter vc-a.example:443 인증서 판정을 받지 못해 연결을 끊었습니다 — 수집 작업자가 포탈에 물었지만 답을 받지 못했습니다(10초 동안 답 없음)'), { name: 'TlsPeerError', code: 'ERR_TLS_PEER_UNTRUSTED', workerFault: 'verdict-unavailable' }) });
     if (mode === 'backoff') throw Object.assign(new Error('수집 작업자 vc-1: 다시 띄우기를 기다리는 중입니다'), { name: 'WorkerUnavailableError', code: 'WORKER_UNAVAILABLE', state: 'not-ready' });
     return { data: DATA(args.vc.id), side: {} };
   } };
@@ -95,5 +96,35 @@ test('작업자 장애 — 유예 안은 연결 그대로 + 오래됨 · 다음 
     await store.refresh({ force: true, collectAll: true });
     assert.equal(vcOf().status, 'connected');
     assert.equal(vcOf().staleBy, 'collect-worker');
+    // ④ 포탈이 작업자의 인증서 물음에 답하지 못한 주기(재점검 반증 C-5 — 포탈이 10초 멈추면 멀쩡한 vCenter 가 '연결 실패' 로 적혔다): 같은 '작업자 쪽 장애' 다
+    mode = 'ok'; await store.refresh({ force: true, collectAll: true });
+    mode = 'verdict'; now += 1_000; logs.length = 0;
+    await store.refresh({ force: true, collectAll: true });
+    assert.deepEqual({ status: vcOf().status, stale: vcOf().stale, by: vcOf().staleBy }, { status: 'connected', stale: true, by: 'collect-worker' });
+    assert.equal(logs.some(([, m]) => m.includes(') 연결 실패:')), false);
+    now += 300_001; logs.length = 0;
+    await store.refresh({ force: true, collectAll: true });
+    assert.deepEqual({ status: vcOf().status, code: vcOf().code }, { status: 'unreachable', code: 'WORKER_VERDICT_UNANSWERED' }, '유예를 넘기면 실패로 — 코드는 작업자 쪽 장애임을 말한다(장비 신원 거부가 아니다)');
+    assert.ok(keysOf(alertsOf()).some((k) => k === 'vc:vc-a|수집 작업자 장애로 수집 못 함: A 법인'));
+    assert.ok(logs.some(([lv, m]) => lv === 'error' && m.includes('수집 작업자 장애가 이어져 수집하지 못하고 있습니다')));
+    mode = 'ok'; await store.refresh({ force: true, collectAll: true });
+    assert.equal(vcOf().status, 'connected');
   } finally { release(); }
+});
+
+test('목 데이터 모드로 바꾸면 떠 있던 수집 작업자를 내린다(그 분기는 작업자 맞추기보다 앞이다) — 실제 수집 주기로', async () => {
+  // 재점검 반증 M31: 소스 정규식으로만 고정돼 있었다
+  const { setDataSource } = await import('../src/runtime-settings.js');
+  const stopped = [];
+  const prevStop = sup.stop; sup.stop = async (n) => { stopped.push(n); return true; };
+  try {
+    mode = 'ok'; await store.refresh({ force: true, collectAll: true });
+    assert.equal(disp.vcenterWorkerStatus().enabled, true);
+    assert.equal(setDataSource('mock').ok, true);
+    await store.refresh({ force: true, collectAll: true });
+    assert.deepEqual(stopped, ['vc-1'], '작업자를 내렸다');
+    const s = disp.vcenterWorkerStatus();
+    assert.deepEqual({ enabled: s.enabled, reason: s.reason, applying: s.applying }, { enabled: false, reason: '목 데이터 모드 — vCenter 를 수집하지 않습니다', applying: null });
+    assert.equal(disp.collectWorkersHealthStatus().enabled, false);
+  } finally { sup.stop = prevStop; setDataSource('live'); }
 });

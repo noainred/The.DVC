@@ -30,7 +30,9 @@ let _scopeRejected = 0;
  * 감사 알림의 줄 예산을 돌아간다. 정상은 접속처마다 지문 1개(인증서 교체 때 2개) · 연결 수만큼의 판정이다. 넘으면 판정하지 않고 거절한다(작업자는 닫힌 쪽).
  */
 export const FP_WINDOW_MS = 10 * 60_000;
-export const FP_MAX_DISTINCT = 3;
+// 10 — 장비 신뢰 저장소가 접속처마다 허용하는 신뢰 지문 수(peerTrust TRUSTED_MAX 8 — 인증서가 서로 다른 서버 여럿이 한 주소 뒤에 있는 접속처)보다 작으면 **승인된 지문**도 4번째부터
+//   거절돼 작업자 방식에서만 간헐 실패한다(재확인 보안 N6). 시험이 FP_MAX_DISTINCT ≥ TRUSTED_MAX 를 고정한다.
+export const FP_MAX_DISTINCT = 10;
 export const JUDGE_WINDOW_MS = 60_000;
 export const JUDGE_MAX = 240;
 const _fp = new Map();      // `${host}:${port}` → { at, set:Set<fp>, jAt, jN }
@@ -67,7 +69,10 @@ const ASKS = {
     if (now - e.jAt >= JUDGE_WINDOW_MS || now < e.jAt) { e.jAt = now; e.jN = 0; }
     e.jN += 1;
     if (e.jN > JUDGE_MAX) { _fpRejected += 1; throw bad('이 접속처의 판정 요청이 너무 많습니다'); }
-    const fp = o.facts && typeof o.facts === 'object' && o.facts.resumed !== true && typeof o.facts.fingerprint === 'string' ? o.facts.fingerprint.replace(/[^0-9a-f]/gi, '').toLowerCase().slice(0, 128) : '';
+    // 재개(resumed) 꼴이면 판정이 쓰는 지문은 `cached.fingerprint` 다 — 그것도 같은 집합에 센다(재확인 보안 N2: 재개 꼴로 물으면 이 상한을 돌아 새 지문 230개가 219건 판정됐다).
+    const f = o.facts && typeof o.facts === 'object' ? o.facts : null;
+    const rawFp = f ? (f.resumed === true ? f.cached?.fingerprint : f.fingerprint) : null;
+    const fp = typeof rawFp === 'string' ? rawFp.replace(/[^0-9a-f]/gi, '').toLowerCase().slice(0, 128) : '';
     if (fp && !e.set.has(fp)) {
       if (e.set.size >= FP_MAX_DISTINCT) { _fpRejected += 1; throw bad('이 접속처에서 본 지문이 너무 자주 바뀝니다'); }
       e.set.add(fp);

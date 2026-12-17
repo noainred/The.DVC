@@ -6,7 +6,9 @@
  * ⚠ 정정(점검 S-I3): '주소를 싣지 않는다' 는 **칸으로** 싣지 않는다는 뜻이다 — 오류 글(lastError · keptReason · fallbackReason · error · hint)에는 접속처(host:port)와
  *   인증서 지문이 들어 있을 수 있다(연결 실패 · 장비 신원 거부의 안내문 그대로). 그래서 이 조회는 관리자 · 전체 범위에만 열려 있고 데모 계정에는 막혀 있다(auth/demoGuest.js).
  */
-import { autoVcWorkerCount, workerNames, planAssignment } from './assign.js';
+import { autoVcWorkerCount, maxVcWorkerCount, workerNames, planAssignment, MIN_CORES } from './assign.js';
+import { redactLogLine } from '../edgelog/redact.js';   // 꼬리(작업자의 stderr 줄)는 로그 조회와 같은 가림을 거친다(재확인 보안 N1 — 같은 줄이 /admin/logs 에서는 가려지는데 여기서는 원문이었다)
+export { MIN_CORES };
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 /**
@@ -14,8 +16,6 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
  * 화면이 같은 곱을 따로 갖지 않는다: 예전에는 웹이 전역 주기 × 3 으로 따로 계산해, 주기를 길게 잡은 고지연 vCenter 가 정상인데 '오래됨' 으로 보였다).
  */
 export const LATE_FACTOR = 3;
-/** 자동 계산이 작업자를 1개 이상 내는 가장 작은 코어 수 — assign.js 의 계산에서 구한다(숫자를 두 곳에 적지 않는다). */
-export const MIN_CORES = (() => { for (let c = 1; c <= 256; c += 1) if (autoVcWorkerCount(c, 1) >= 1) return c; return null; })();
 const text = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
 const isEligible = (vc) => vc.enabled !== false && !vc.maintenance && vc.collectMode !== 'site';
 
@@ -68,6 +68,8 @@ export function buildVcenterWorkerView({ status, registry = [], snapshot = null,
       vms: known ? vmsBy.get(vc.id) || 0 : null,
       hosts: known ? hostsBy.get(vc.id) || 0 : null,
       phase, worker: a?.worker || null, pinned: a?.pinned === true,
+      // 설정에 적힌 고정(다음 맞추기 전에는 지금의 담당과 다를 수 있다 — 화면이 '다음 주기에 옮깁니다' 로 말한다). 꺼져 있으면 싣지 않는다.
+      pin: typeof a?.pin === 'string' ? a.pin : null,
       lastOkAt, lastMs: num(a?.lastMs), lastError: a?.lastError || null, lastErrorAt: num(a?.lastErrorAt),
       // 늦었는가(작업자가 맡은 줄만) — 주기를 모르면 판정하지 않는다(null — 정상으로도 늦음으로도 넣지 않는다).
       intervalMs, late: phase === 'worker' && lastOkAt != null && intervalMs != null ? now - lastOkAt > intervalMs * LATE_FACTOR : null,
@@ -115,10 +117,17 @@ export function buildVcenterWorkerView({ status, registry = [], snapshot = null,
     return {
       name: w.name, state: w.state, pid: w.pid ?? null, cpuPct: num(w.cpuPct), rss: num(w.rss), heapUsed: num(w.heapUsed),
       starts: num(w.starts), restarts: num(w.restarts), lastStartAt: num(w.lastStartAt), readyAt: num(w.readyAt),
-      lastExit: w.lastExit ? { at: num(w.lastExit.at), code: w.lastExit.code ?? null, signal: w.lastExit.signal ?? null, ranMs: num(w.lastExit.ranMs) } : null,
+      // requested — 운영자의 끄기 · 포탈이 요청한 끝남(죽음이 아니다 — 화면이 '끝났습니다(종료 코드 0)' 로 말하지 않는다). error — 띄우기 자체가 실패한 까닭(spawn EAGAIN 등).
+      lastExit: w.lastExit ? { at: num(w.lastExit.at), code: w.lastExit.code ?? null, signal: w.lastExit.signal ?? null, ranMs: num(w.lastExit.ranMs),
+        ...(w.lastExit.requested === true ? { requested: true } : {}), ...(typeof w.lastExit.error === 'string' && w.lastExit.error ? { error: w.lastExit.error.slice(0, 200) } : {}) } : null,
+      // 죽은 까닭의 실마리 — 멈췄을 때의 stderr 꼬리(멈춘 작업자만) · 지금 다시 띄우는 중이면 지금까지의 꼬리. 그 밖(정상)에는 싣지 않는다.
+      tail: (w.state === 'halted' ? w.haltTail : w.state === 'backoff' || (w.state === 'starting' && (w.restarts ?? 0) > 0) ? w.tail : null)?.filter((l) => typeof l === 'string').slice(-20).map((l) => { try { return String(redactLogLine(l.slice(0, 300))); } catch { return '[가림 실패 — 줄을 싣지 않습니다]'; } }) || null,
+      // 응답을 연달아 놓치는 중(걸린 작업자 — 감독이 끝내기 전): 화면이 '수집 중' 이라고만 하지 않게
+      misses: num(w.misses),
       // 다시 띄우기를 기다리는 중이면 다음 시도 시각(감독이 알려 줄 때만 — 없으면 null 이고 화면은 그 말을 하지 않는다).
       nextStartAt: num(w.nextStartAt),
-      haltedAt: num(w.haltedAt), haltReason: w.haltReason || null, inflight: num(w.inflight), pongAgeMs: num(w.pongAgeMs),
+      // haltKind — 'version' 이면 포탈 재시작으로만 풀린다(화면이 '다시 시도' 단추를 달지 않는다)
+      haltedAt: num(w.haltedAt), haltReason: w.haltReason || null, haltKind: w.state === 'halted' ? (w.haltKind === 'version' ? 'version' : 'deaths') : null, recentExits: num(w.recentExits), inflight: num(w.inflight), pongAgeMs: num(w.pongAgeMs),
       asks: num(w.asks), talkDropped: num(w.talkDropped), logDropped: num(w.logDropped),
       // 프로세스 수준 쓰기 금지(Node 권한 모델)가 걸렸는가 — false 면 쓰기 진입점의 거절만 동작한다(점검 S-I2: 조용히 빠지지 않게 화면이 말한다). 띄운 적이 없으면 null.
       permission: typeof w.permission === 'boolean' ? w.permission : null,
@@ -131,7 +140,7 @@ export function buildVcenterWorkerView({ status, registry = [], snapshot = null,
   // 꺼져 있을 때의 '켜면 이렇게 나눕니다'(자동 계산 미리 보기 — 켠 뒤의 실제 배정과 같은 함수).
   let plan = null;
   if (!st.enabled && !cannot && autoCount > 0) {
-    const cfgCount = st.configured?.count > 0 ? Math.min(st.configured.count, eligible.length) : autoCount;
+    const cfgCount = st.configured?.count > 0 ? Math.min(st.configured.count, eligible.length, Math.max(1, maxVcWorkerCount(cores))) : autoCount;
     const names = workerNames('vc', cfgCount);
     const weight = new Map(eligible.map((t) => [t.id, t.vms ?? 1]));
     const m = planAssignment({ ids: eligible.map((t) => t.id), weightOf: (id) => weight.get(id) || 1, workers: names, pins: st.configured?.pins || {} });
@@ -153,11 +162,17 @@ export function buildVcenterWorkerView({ status, registry = [], snapshot = null,
   return {
     configured: { enabled: st.configured?.enabled === true, count: num(st.configured?.count) ?? 0, pins: Object.keys(st.configured?.pins || {}).length },
     enabled: st.enabled === true, reason: st.reason || null, changedAt: num(st.changedAt),
-    cores, minCores, autoCount, countMax: num(env.countMax), cannot, locked: st.locked === true, registryUnread: env.registryUnread === true,
+    // 저장은 됐고 다음 수집 주기가 아직 맞추지 않았다('on' · 'off') — 화면이 그동안 '켜는 중' · '끄는 중' 으로 말한다
+    applying: st.applying === 'on' || st.applying === 'off' ? st.applying : null,
+    // 끈 상태가 파일에 저장되지 않았다(재시작하면 다시 켜진다 — settings.js)
+    unsaved: env.unsaved === true,
+    // countMax — 손으로 정할 수 있는 작업자 수의 상한: 설정의 상한(env.countMax)과 코어에서 정한 상한(코어의 절반) 가운데 작은 쪽. 코어를 모르면 설정의 상한 그대로.
+    cores, minCores, autoCount, countMax: num(env.countMax) == null ? null : (cores != null && maxVcWorkerCount(cores) > 0 ? Math.min(env.countMax, maxVcWorkerCount(cores)) : env.countMax), cannot, locked: st.locked === true, registryUnread: env.registryUnread === true,
     intervalMs: num(env.intervalMs), probationMs: num(env.probationMs), heapMb,
     workers, targets, plan,
     summary: {
-      targets: targets.length, eligible: eligible.length, site: targets.filter((t) => t.phase === 'site').length,
+      // 등록부를 못 읽었으면 수를 모른다(0 이 아니다 — 재점검 화면 6: 카드가 'vCenter 0' 이라 말했다)
+      targets: env.registryUnread ? null : targets.length, eligible: env.registryUnread ? null : eligible.length, site: env.registryUnread ? null : targets.filter((t) => t.phase === 'site').length,
       assigned, handed, probation: targets.filter((t) => t.phase === 'probation').length, kept: targets.filter((t) => t.phase === 'kept').length,
       fallback: targets.filter((t) => t.phase === 'fallback').length,
       vms: sumOrNull(eligible.map((t) => t.vms)), vmsPartial: eligible.some((t) => t.vms == null) && eligible.some((t) => t.vms != null),

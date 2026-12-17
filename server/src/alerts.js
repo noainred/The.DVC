@@ -16,6 +16,7 @@ import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from './util/atomi
 import { writeFileQueued, writeFileNowSync } from './util/queuedWrite.js';   // v3.80 3차: 경보 상태(비밀 없음)의 3초 디바운스 쓰기는 대기열(스레드 풀) — 설정(alerts.json · 봉인 비밀)은 동기 그대로
 import { makeJsonFileReader, readJsonFile } from './util/jsonFileRead.js';   // 103회차 F12: 읽기 오류 ≠ 손상
 import { store, SITE_STALE_MS, hostCapacityKnown } from './store.js';
+import { collectWorkersHealthStatus } from './collectWorker/vcenterDispatch.js';   // v3.96.0: 멈춘 수집 작업자 알림(스냅샷에 없는 상태 — 평가에 따로 넘긴다)
 import { logAudit } from './audit.js';
 import { resilientFetch } from './util/resilientFetch.js';
 import { ssrfBlockReasonResolved } from './collector/registry.js';
@@ -292,7 +293,7 @@ function partialNote(unknown, what) {
 }
 
 /** Evaluate rules against a snapshot → array of { key, severity, title, detail }. */
-export function evaluate(snap, cfg = loadAlertConfig()) {
+export function evaluate(snap, cfg = loadAlertConfig(), extra = null) {
   const out = [];
   // 판정 보류 키(값을 못 읽음) — 발생 중이면 해소하지 않는다. 배열 원소가 아니라 숨은 속성이다(기존 소비처·비교 무변경).
   const held = new Set();
@@ -337,6 +338,17 @@ export function evaluate(snap, cfg = loadAlertConfig()) {
       // 수집 작업자 장애가 유예를 넘겨 이어진 경우(code WORKER_*) — vCenter 에 닿지 못한 것이 아니다. 제목이 그것을 말한다(키는 같다 — 해소 · 쿨다운 기억이 이어진다).
       const byWorker = typeof v.code === 'string' && v.code.startsWith('WORKER_');
       out.push({ key: `vc:${v.id}`, vcenterId: v.id, severity: 'critical', title: byWorker ? `수집 작업자 장애로 수집 못 함: ${v.name || v.id}` : `vCenter 수집 실패: ${v.name || v.id}`, detail: v.error || '연결 불가' });
+    }
+    // 멈춘 수집 작업자(계속 죽어 포탈이 그 vCenter 를 되가져왔다) — 수집은 이어지지만 사람이 봐야 한다(재점검 운영 4 · 반증 E-6: 설정 화면을 열어야만 보였다).
+    //   상태는 스냅샷에 없어 호출부가 넘긴다(extra.workers — collectWorkersHealthStatus). 안 넘기면 판정하지 않는다(해소로 치지 않게 접두를 보류).
+    //   extra 자체를 안 넘긴 호출(이 평가만 보는 시험 · 다른 호출부)은 이 종류를 다루지 않는다 — 보류도 알림도 없다. 알림 엔진은 늘 넘긴다(못 읽으면 workers:null → 보류).
+    if (extra && !extra.workers) heldPrefixes.add('cworker:');
+    else if (extra?.workers?.enabled) {
+      for (const h of (Array.isArray(extra.workers.halted) ? extra.workers.halted : []).slice(0, 16)) {
+        if (!h || typeof h.name !== 'string') continue;
+        out.push({ key: `cworker:${h.name}`, vcenterId: '', severity: 'warning', title: `수집 작업자 멈춤: ${h.name}`,
+          detail: `${String(h.reason || '사유 미상').slice(0, 300)} — 담당 vCenter ${Number.isFinite(h.vcenters) ? h.vcenters : '?'}곳은 이 포탈이 직접 수집 중입니다(${h.kind === 'version' ? '포탈을 재시작하면 작업자가 다시 뜹니다' : '설정 › 수집 작업자에서 원인을 확인하고 ‘다시 시도’'})` });
+      }
     }
     // v2.768(점검 R3-C5-03): 위임 엣지의 보고 끊김은 '수집 실패(위험)' 가 아니라 '확인 불가' 다(healthReport 와 같은 판단) —
     //   별도 키(vcstale:)·warning 으로 알린다. vc: 키를 쓰면 엣지가 다시 unreachable 을 보낼 때 같은 키가 위험으로 바뀌며
@@ -1020,7 +1032,9 @@ async function addIfaceAlerts(active, cfg) {
 async function refreshState(cfg, sendEnabled) {
   let active = [];
   const snap = store.get();
-  try { active = evaluate(snap, cfg); } catch { active = []; }
+  let workers = null;
+  try { workers = collectWorkersHealthStatus(); } catch { workers = null; }
+  try { active = evaluate(snap, cfg, { workers }); } catch { active = []; }
   // v3.35.0: Unity 인터페이스(링크 다운 · 속도 저하 · 사용률) — DB 를 읽어야 해서 비동기 평가 밖에서 붙인다. 보류 키 · 접두는 아래에서 숨은 속성을 읽기 전에 넣는다.
   try { await addIfaceAlerts(active, cfg); } catch (e) { ifaceAlertErrLog(e); }
   // 판정 보류 키는 아래 concat(새 배열) 전에 잡아 둔다 — 숨은 속성은 concat 으로 옮겨지지 않는다.

@@ -12,10 +12,11 @@ import { store } from '../../store.js';
 import { config, loadVcenterConfig } from '../../config.js';
 import { adminOnly, fullScopeOnlyWith, requireSettingsOwner } from './shared.js';
 import { unreadMark } from '../settingsUnreadMark.js';
-import { vcenterWorkerStatus, requestVcenterRebalance, resumeVcenterWorker, PROBATION_MS } from '../../collectWorker/vcenterDispatch.js';
+import { vcenterWorkerStatus, requestVcenterRebalance, resumeVcenterWorker, versionHaltReason, PROBATION_MS } from '../../collectWorker/vcenterDispatch.js';
 import { WORKER_HEAP_MB } from '../../collectWorker/supervisor.js';
 import { collectWorkerSettingsWriteRefusal, saveCollectWorkerSettings, loadCollectWorkerSettings, COUNT_MAX, COLLECT_WORKERS_LOCKED_REASON } from '../../collectWorker/settings.js';
 import { buildVcenterWorkerView } from '../../collectWorker/statusView.js';
+import { maxVcWorkerCount } from '../../collectWorker/assign.js';
 import { lastLoopWindowOf } from '../../perf/monitor.js';
 import { pickCpu } from '../../perf/cpuProfile.js';
 import { memAvailableBytes } from '../../util/memAvailable.js';
@@ -47,9 +48,13 @@ function view() {
   return buildVcenterWorkerView({
     status: vcenterWorkerStatus(), registry: reg.list, snapshot,
     env: { registryUnread: reg.unread, lockedReason: COLLECT_WORKERS_LOCKED_REASON, intervalMs: config.pollIntervalMs, probationMs: PROBATION_MS, heapMb: WORKER_HEAP_MB, memAvailable: memAvailableBytes(), memTotal: os.totalmem(),
-      portalRss: process.memoryUsage.rss(), portalCpu: pickCpu(win), portalCpuWindowMs: Number.isFinite(win?.windowMs) ? win.windowMs : null, countMax: COUNT_MAX },
+      portalRss: process.memoryUsage.rss(), portalCpu: pickCpu(win), portalCpuWindowMs: Number.isFinite(win?.windowMs) ? win.windowMs : null, countMax: COUNT_MAX,
+      // 끈 상태가 파일에 저장되지 않았다(설정 폴더에 쓸 수 없음) — 재시작하면 다시 켜진다(settings.js). 화면이 그동안 계속 말한다.
+      unsaved: loadCollectWorkerSettings().unsaved === true },
   });
 }
+/** 끄기는 됐지만 파일에 저장하지 못했을 때의 안내(응답 · 감사). */
+const UNSAVED_WARNING = '껐습니다 — 다만 설정 파일에 저장하지 못했습니다(설정 폴더의 권한 · 디스크 확인). 포탈이 재시작하면 다시 켜집니다. 저장이 될 때까지 꺼 두려면 환경 변수 COLLECT_WORKERS_DISABLE=1 을 넣고 재시작하세요.';
 const refused = (res, r) => res.status(r.status || 409).json({ ok: false, code: r.code, reason: r.reason, ...(r.readError ? { readError: true } : {}) });
 const audit = (req, action, detail) => logAudit({ user: req.user?.username, action, target: '수집 작업자(vCenter)', detail: String(detail || '').slice(0, 300), ip: req.ip || '' });
 let _kick = () => { store.refresh().catch(() => {}); };   // 다음 주기를 기다리지 않고 한 번 맞춘다(진행 중이면 그 주기가 끝난 뒤의 주기에 반영된다)
@@ -75,6 +80,10 @@ export function registerCollectWorkers(adminRouter) {
     if (b.count !== undefined) {
       const n = typeof b.count === 'number' ? b.count : NaN;   // 글자 · 빈 값은 받지 않는다(Number('') === 0 이 '자동' 으로 저장되지 않게)
       if (!Number.isInteger(n) || n < 0 || n > COUNT_MAX) return res.status(400).json({ ok: false, reason: `작업자 수는 0(자동)에서 ${COUNT_MAX} 사이의 정수여야 합니다.` });
+      // 코어에서 정한 상한(코어의 절반 — assign.js maxVcWorkerCount): 작업자가 포탈 · 서로와 코어를 다투지 않게. 코어가 모자라 켤 수 없는 서버(상한 0)는 켜기에서 막는다.
+      const cores = vcenterWorkerStatus().cores;
+      const cap = maxVcWorkerCount(cores);
+      if (cap > 0 && n > cap) return res.status(400).json({ ok: false, code: 'count-over-cores', reason: `이 서버의 코어(${cores}개)에서는 작업자를 ${cap}개까지 둘 수 있습니다(코어의 절반).` });
       patch.count = n;
     }
     if (!Object.keys(patch).length) return res.status(400).json({ ok: false, reason: '바꿀 값이 없습니다.' });
@@ -85,13 +94,14 @@ export function registerCollectWorkers(adminRouter) {
       if (v.cannot) { audit(req, '수집 작업자 켜기 거절', v.cannot.reason); return res.status(409).json({ ok: false, code: `cannot-${v.cannot.code}`, reason: v.cannot.reason }); }
     }
     let next;
-    try { next = saveCollectWorkerSettings({ vcenter: patch }).vcenter; } catch (e) {
-      return res.status(e?.status || 500).json({ ok: false, code: e?.code, reason: e?.status === 409 ? String(e.message) : '수집 작업자 설정을 저장하지 못했습니다(서버 로그 확인).' });
+    let unsaved = false;
+    try { const saved = saveCollectWorkerSettings({ vcenter: patch }); next = saved.vcenter; unsaved = saved.unsaved === true; } catch (e) {
+      return res.status(e?.status || 500).json({ ok: false, code: e?.code, reason: e?.status === 409 ? String(e.message) : '수집 작업자 설정을 저장하지 못했습니다 — 설정 폴더의 권한 · 디스크를 확인하세요(서버 로그에 사유가 남습니다).' });
     }
     audit(req, next.enabled ? (before.enabled ? '수집 작업자 설정 변경' : '수집 작업자 켜기') : (before.enabled ? '수집 작업자 끄기' : '수집 작업자 설정 변경'),
-      `켜짐 ${before.enabled}→${next.enabled} · 작업자 수 ${before.count || '자동'}→${next.count || '자동'}`);
+      `켜짐 ${before.enabled}→${next.enabled} · 작업자 수 ${before.count || '자동'}→${next.count || '자동'}${unsaved ? ' · 파일에 저장하지 못함(재시작하면 다시 켜짐)' : ''}`);
     kick();
-    res.json({ ok: true, vcenter: view() });
+    res.json({ ok: true, vcenter: view(), ...(unsaved ? { unsaved: true, warning: UNSAVED_WARNING } : {}) });
   });
 
   /** vCenter 하나를 작업자에 고정 · 고정 풀기(worker: null). 고정은 다음 주기에 적용된다(그 vCenter 만 옮긴다). */
@@ -112,7 +122,7 @@ export function registerCollectWorkers(adminRouter) {
     for (const k of Object.keys(pins)) if (!registry.some((vc) => vc.id === k)) delete pins[k];
     if (worker === null) delete pins[id]; else pins[id] = worker;
     try { saveCollectWorkerSettings({ vcenter: { pins } }); } catch (e) {
-      return res.status(e?.status || 500).json({ ok: false, code: e?.code, reason: e?.status === 409 ? String(e.message) : '수집 작업자 설정을 저장하지 못했습니다(서버 로그 확인).' });
+      return res.status(e?.status || 500).json({ ok: false, code: e?.code, reason: e?.status === 409 ? String(e.message) : '수집 작업자 설정을 저장하지 못했습니다 — 설정 폴더의 권한 · 디스크를 확인하세요(서버 로그에 사유가 남습니다).' });
     }
     audit(req, worker === null ? '수집 작업자 고정 풀기' : '수집 작업자 고정', `${id} → ${worker ?? '자동'}`);
     kick();
@@ -137,6 +147,9 @@ export function registerCollectWorkers(adminRouter) {
     if (!w) return res.status(404).json({ ok: false, reason: '그 작업자가 없습니다.' });
     if (w.state !== 'halted') return res.status(409).json({ ok: false, reason: '멈춘 작업자만 다시 시도할 수 있습니다(다른 상태는 포탈이 스스로 다시 띄웁니다).' });
     if (!resumeVcenterWorker(name)) return res.status(409).json({ ok: false, reason: '작업자를 다시 띄우지 못했습니다(포탈이 종료 중이거나 작업자 구성이 바뀌었습니다).' });
+    // 판이 달라 멈춘 작업자는 다시 시도해도 곧바로 다시 멈춘다(포탈 재시작으로만 풀린다) — '요청했습니다' 로 답하지 않는다(재확인 운영: 200 ok 만 돌려주고 다시 멈췄다).
+    const still = versionHaltReason(name);
+    if (still != null) return res.status(409).json({ ok: false, code: 'needs-restart', reason: `다시 띄우지 못했습니다 — ${still.slice(0, 300)}` });
     audit(req, '수집 작업자 다시 시도', `${name} — 멈춘 사유: ${String(w.haltReason || '').slice(0, 200)}`);
     res.json({ ok: true, vcenter: view() });
   });

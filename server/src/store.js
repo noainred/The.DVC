@@ -23,8 +23,7 @@ import { getInventory, pruneInventory } from './central/inventory.js';
 import { isStopped } from './security/emergencyStop.js';
 import { effectiveRequestTimeoutMs } from './vcenter/soapParse.js'; // v2.598 T2598-03 — 옛 저장값의 시한 상한
 import { poolSettled } from './util/pool.js'; // v2.575 IMP-08 — 동시성 풀 단일 소스
-import { collectVcenter, syncVcenterWorkers, stopVcenterWorkers, isWorkerFaultWithinGrace } from './collectWorker/vcenterDispatch.js';
-import { isWorkerInfraError } from './collectWorker/protocol.js'; // 수집 작업자(설계 multi-process 1단계) — 꺼져 있으면 예전 함수를 그대로 부른다
+import { collectVcenter, syncVcenterWorkers, stopVcenterWorkers, isWorkerFaultWithinGrace, isWorkerFault } from './collectWorker/vcenterDispatch.js'; // 수집 작업자(설계 multi-process 1단계) — 꺼져 있으면 예전 함수를 그대로 부른다
 
 /**
  * 사이트 위임 vCenter가 이 시간 이상 push가 없으면 'stale'로 표시(데이터는 계속 서빙).
@@ -426,9 +425,12 @@ class Store {
           if (prevF?.ok && !prevF.workerFaultAt) this.vcCache.set(vc.id, { ...prevF, workerFaultAt: Date.now() });
           this.vcLast.delete(vc.id);
         } else {
-          const d = describeError(r.reason);
+          const d0 = describeError(r.reason);
+          // 작업자 쪽 장애(다시 뜨는 중 · 일 도중 끝남 · 포탈이 인증서 물음에 답하지 못함)면 code 를 WORKER_* 로 — 알림 제목 · 화면이 'vCenter 에 닿지 못했다' 로 읽지 않게.
+          const byWorker = isWorkerFault(r.reason);
+          const d = byWorker && !String(d0.code || '').startsWith('WORKER_') ? { ...d0, code: 'WORKER_VERDICT_UNANSWERED' } : d0;
           // 유예를 넘긴 수집 작업자 장애 — vCenter 에 닿지 못한 것이 아니므로 '연결 실패' 라 적지 않는다(로그 분석이 그 줄을 'vCenter 연결 테스트로 재현' 으로 안내한다 — 재점검 N4).
-          if (isWorkerInfraError(r.reason)) console.error(`[collect] ${vc.id} (${vc.name}) 수집 작업자 장애가 이어져 수집하지 못하고 있습니다: ${d.message} — 설정 › 수집 작업자에서 작업자 상태를 확인하세요`);
+          if (byWorker) console.error(`[collect] ${vc.id} (${vc.name}) 수집 작업자 장애가 이어져 수집하지 못하고 있습니다: ${d.message} — 설정 › 수집 작업자에서 작업자 상태를 확인하세요`);
           else console.error(`[collect] ${vc.id} (${vc.name}) 연결 실패: ${d.message}${d.hint ? ` — ${d.hint}` : ''}`);
           // v2.590(감사 F1): 자격증명 거부면 주기 수집을 멈춘다(재시도해도 결과가 같고 계정만 잠근다).
           // 조용히 멈추지 않는다 — 아래 병합 단계가 `authStopped` 를 vCenter 항목에 실어 화면이 말한다.

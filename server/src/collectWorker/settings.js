@@ -20,7 +20,7 @@ export const COUNT_MAX = 16;
 const ON = new Set(['1', 'true', 'yes', 'on']);
 export const collectWorkersDisabledByEnv = (env = process.env) => ON.has(String(env.COLLECT_WORKERS_DISABLE ?? '').trim().toLowerCase());
 export const collectWorkersUnlocked = () => !collectWorkersDisabledByEnv();
-export const COLLECT_WORKERS_LOCKED_REASON = '환경 변수 COLLECT_WORKERS_DISABLE=1 로 수집 작업자를 꺼 두었습니다 — 이 포탈이 직접 수집합니다(풀려면 그 변수를 지우고 포탈을 다시 시작하세요).';
+export const COLLECT_WORKERS_LOCKED_REASON = '환경 변수 COLLECT_WORKERS_DISABLE 로 수집 작업자를 꺼 두었습니다 — 이 포탈이 직접 수집합니다(풀려면 그 변수를 지우고 포탈을 다시 시작하세요).';
 /**
  * '켜짐' 의 판(rev). 화면에서 켤 때 이 값을 함께 적는다. 파일에 enabled:true 가 있어도 rev 가 이보다 낮으면(잠겨 있던 판에서 손으로 적어 둔 것 · 다른 도구가 쓴 것)
  * **꺼진 것으로 읽는다** — 잠금이 풀리는 판으로 올리는 순간 누구도 누르지 않았는데 작업자가 뜨지 않게(2026-12-17 결정: 안전한 쪽 · 관리자가 화면에서 직접 켠다).
@@ -82,7 +82,19 @@ export function saveCollectWorkerSettings(body = {}) {
   const next = { vcenter: normalizeVcenter(body?.vcenter, cur.vcenter) };
   // 켜는 저장에는 판을 적는다(이 함수는 관리 라우트만 부른다 — 사람이 화면에서 켠 것). 본문이 rev 를 보내도 받지 않는다.
   next.vcenter.rev = next.vcenter.enabled ? ENABLE_REV : (Number.isInteger(cur.vcenter.rev) ? cur.vcenter.rev : 0);
-  atomicWriteFileSync(FILE, JSON.stringify(next, null, 2), { mode: 0o600 });
+  try { atomicWriteFileSync(FILE, JSON.stringify(next, null, 2), { mode: 0o600 }); } catch (e) {
+    // 조용히 실패하지 않는다(재점검 운영 3: 응답은 '서버 로그 확인' 인데 로그가 0줄이었다). 오류 원문 대신 코드만(경로 · 파일 조각을 싣지 않는다).
+    const code = String(e?.code || '사유 미상').slice(0, 40);
+    console.error(`[collect-worker] 설정을 저장하지 못했습니다(${path.basename(FILE)} — ${code}) — 설정 폴더의 권한 · 디스크를 확인하세요`);
+    // **끄기는 저장에 실패해도 적용한다**(메모리): 끄기는 비상 수단이다 — 설정 폴더에 쓸 수 없다는 까닭으로 작업자를 끌 수 없으면 안 된다. 파일은 켜짐으로 남으므로
+    //   포탈이 재시작하면 다시 켜진다 — 그 사실을 표지(unsaved)로 돌려주고 화면 · 응답이 말한다. 그 밖의 저장(켜기 · 수 · 고정)은 실패 그대로 던진다.
+    if (cur.vcenter.enabled === true && next.vcenter.enabled === false) {
+      cache = { vcenter: next.vcenter, unsaved: true, unsavedCode: code };
+      return cache;
+    }
+    // 오류 원문 대신 고정 코드로 던진다(소비처가 `code: e.code` 로 그대로 옮긴다 — errno 를 응답에 싣지 않는다)
+    throw Object.assign(new Error('수집 작업자 설정을 저장하지 못했습니다'), { status: 500, code: 'save-failed' });
+  }
   cache = next;
   return next;
 }

@@ -35,6 +35,7 @@ import { isStopped } from '../security/emergencyStop.js';   // v3.74.1 반증 5�
  *     드러나며 `test/audit2613g.test.js` 가 spec ⊆ MODS 를 고정한다(조용히 빠지지 않는다).
  */
 import * as m_store from '../store.js';
+import * as m_collectWorkers from '../collectWorker/vcenterDispatch.js';   // v3.96.0 수집 작업자(collect.workers)
 import * as m_storagePoller from '../storage/poller.js';
 import * as m_nodeLoadPoller from '../storage/nodeLoadPoller.js'; // v2.932 아이실론 노드 부하 표본
 import * as m_inspectRunner from '../storage/inspect/runner.js'; // v2.965 PowerScale 장비 점검 실행기
@@ -104,6 +105,7 @@ import { secretsKeyMissing } from '../security/secretVault.js'; // 135회차 결
 /** spec `mod` 경로 → 모듈. 표에 새 모듈이 생기면 여기에 한 줄 더한다(테스트가 빠진 것을 잡는다). */
 const MODS = Object.freeze({
   '../store.js': m_store,
+  '../collectWorker/vcenterDispatch.js': m_collectWorkers,
   '../storage/poller.js': m_storagePoller,
   '../storage/nodeLoadPoller.js': m_nodeLoadPoller,
   '../storage/inspect/runner.js': m_inspectRunner,

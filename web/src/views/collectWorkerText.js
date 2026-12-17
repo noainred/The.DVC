@@ -37,7 +37,8 @@ export function whenText(at, now = Date.now()) {
 /** 작업자 상태 → 글 · 색. */
 export function workerState(w) {
   switch (w?.state) {
-    case 'ready': return { label: n0(w.inflight) > 0 ? '수집 중' : '대기', color: 'green' };
+    // 응답을 연달아 놓치는 중(메인 스레드가 붙잡힌 작업자 — 포탈이 곧 끝내고 다시 띄운다): 그동안 '수집 중' 이라고만 하지 않는다(재점검 운영 6: 39초 동안 정상으로 보였다).
+    case 'ready': return n0(w.misses) > 0 ? { label: '응답 없음', color: 'amber' } : { label: n0(w.inflight) > 0 ? '수집 중' : '대기', color: 'green' };
     // 처음 띄우는 것과 끝난 뒤 다시 띄우는 것을 가른다(처음 켠 작업자를 ‘다시 띄우는 중’ 이라 말하지 않는다).
     case 'starting': return { label: n0(w.restarts) > 0 ? '다시 띄우는 중' : '띄우는 중', color: 'amber' };
     case 'backoff': return { label: '다시 띄우는 중', color: 'amber' };
@@ -47,6 +48,17 @@ export function workerState(w) {
   }
 }
 
+/**
+ * vCenter 가 다른 작업자로 옮겨질 때(작업자 수 변경 · 다시 배정 · 고정)의 안내 한 마디 — 구성 캐시는 작업자의 메모리에 있어, 옮겨진 vCenter 의 구성 값(VM 구성 · 장치 · 실제 OS ·
+ * 경합 · 호스트 구성 · 태그)은 새 작업자가 다시 읽을 때까지 화면에서 '미수집' 으로 빈다(재점검 동등성 N2 — 인벤토리 · 알람 · 권한은 비지 않는다).
+ */
+export const MOVE_NOTE = '옮겨지는 vCenter 의 구성 값 · 태그는 새 작업자가 다시 읽을 때까지 잠시 빌 수 있습니다';
+/** 고정을 바꿨고 다음 수집 주기가 아직 옮기지 않았다 — 담당 칸 아래의 한 줄(아니면 빈 글). 서버의 `pin`(설정에 적힌 고정)과 `worker`(지금의 담당)가 다를 때. */
+export function pinMoveText(t) {
+  return typeof t?.pin === 'string' && t.pin && t.worker && t.pin !== t.worker ? `다음 주기에 옮깁니다: ${t.worker} → ${t.pin}` : '';
+}
+/** 고정 선택 상자의 값 — 설정에 적힌 고정(서버가 주면 그것 · 옛 응답이면 pinned 로). */
+export function pinValue(t) { return typeof t?.pin === 'string' ? t.pin : t?.pin === null ? '' : (t?.pinned ? t.worker || '' : ''); }
 /** vCenter 한 줄의 넘김 단계 → 담당 칸의 글. */
 export function phaseText(t) {
   switch (t?.phase) {
@@ -98,9 +110,10 @@ export function targetStatus(t, { now = Date.now() } = {}) {
 }
 
 /** 작업자가 맡은 vCenter 가운데 볼 것이 있는 줄 수(늦음 · 아직 못 받음 · 연결 실패 · 인증 멈춤 · 오래됨) — 서버가 준 줄에서 센다(줄이 없으면 요약의 늦음 · 못 받음). */
-export function problemCount(v) {
-  const rows = Array.isArray(v?.targets) ? v.targets.filter((t) => t && t.phase === 'worker') : null;
-  if (rows && rows.length) return rows.filter((t) => t.late === true || t.authStopped || t.stale || t.status === 'unreachable' || t.lastOkAt == null).length;
+export function problemCount(v, now = Date.now()) {
+  // 판정은 줄의 상태 칸과 **한 벌**이다(targetStatus — 재확인 화면 4: 따로 세어 배지 6 · 초록이 아닌 줄 7 로 어긋났다): 작업자에 넘겼거나 넘기려던 줄 가운데 빨강 · 주황인 것.
+  const rows = Array.isArray(v?.targets) ? v.targets.filter((t) => t && ['worker', 'probation', 'kept', 'fallback'].includes(t.phase)) : null;
+  if (rows && rows.length) return rows.filter((t) => { const c = targetStatus(t, { now }).color; return c === 'red' || c === 'amber'; }).length;
   const s = v?.summary || {};
   return (n0(s.late) || 0) + (n0(s.neverOk) || 0);
 }
@@ -126,6 +139,9 @@ export function headBadge(v) {
   // 준비된 작업자가 하나도 없는데(막 켠 직후 등) ‘0개 정상’ 이라 말하지 않는다.
   if (!(s.workersReady > 0)) return { label: '켜짐 · 준비된 작업자 없음', color: 'amber' };
   // 작업자는 멀쩡해도 vCenter 줄에 볼 것이 있으면 초록 '정상' 이라 하지 않는다(재점검 화면: 늦은 vCenter 4 · 연결 실패가 있어도 초록이었다 — 머리만 보고 지나친다).
+  // 응답을 놓치는 작업자가 있으면 '정상' 이 아니다(재확인 화면 3: 줄은 '응답 없음' 인데 머리는 초록이었다)
+  const mute = (v.workers || []).filter((w) => w?.state === 'ready' && n0(w.misses) > 0).length;
+  if (mute > 0) return { label: `작업자 ${intText(mute)}개 응답 없음(확인 중)`, color: 'amber' };
   const look = problemCount(v);
   if (look > 0) return { label: `켜짐 · 확인할 vCenter ${intText(look)}곳`, color: 'amber' };
   return { label: `켜짐 · 작업자 ${intText(s.workersReady)}개 정상`, color: 'green' };
@@ -133,7 +149,8 @@ export function headBadge(v) {
 
 /** 머리 아래 설명 한 줄(켜짐 · 꺼짐). */
 export function headDesc(v) {
-  if (v?.enabled) return 'vCenter · VM 수집을 별도 프로세스가 맡습니다. 이 포탈 프로세스는 결과를 받아 합치고 보여 주는 일만 합니다.';
+  // '보여 주는 일만' 이라 하지 않는다(재점검 반증 C-8) — 성능 표본 · 로그 수집 같은 그 밖의 vCenter 폴러와 장비 수집은 포탈 프로세스에 남아 있다.
+  if (v?.enabled) return 'vCenter · VM 인벤토리 수집(접속 · 응답 해석)을 별도 프로세스가 맡습니다. 이 포탈 프로세스는 결과를 받아 합치고 적재합니다.';
   return '지금은 이 포탈 프로세스 하나가 화면과 vCenter · VM 수집을 함께 합니다.';
 }
 
@@ -176,6 +193,9 @@ export function notices(v, now = Date.now()) {
   if (v.registryUnread) out.push({ tone: 'amber', text: 'vCenter 등록부를 읽지 못했습니다 — 등록된 vCenter 가 없다는 뜻이 아닙니다(목록 · 수를 모르는 상태입니다 · 파일 권한 · 디스크 확인).' });
   // 저장은 됐고 다음 수집 주기가 맞추기 전 — 그 사이의 '꺼짐' · '켜짐' 은 지난 상태다(사유로 읽지 않는다).
   if (v.applying === 'on') { out.push({ tone: 'amber', text: '켜는 중입니다 — 지금 도는 수집 주기가 끝나면 작업자를 띄우고 vCenter 를 하나씩 넘깁니다.' }); return out; }
+  // 끈 상태가 설정 파일에 저장되지 않았다(설정 폴더에 쓸 수 없음) — 재시작하면 다시 켜진다는 것을 저장이 될 때까지 말한다.
+  //   action — 화면이 이 줄에 ‘끈 상태 저장’ 단추를 단다(꺼진 화면에는 ‘끄기’ 단추가 없다 — 다시 저장할 길이 없었다).
+  if (v.unsaved) out.push({ tone: 'red', action: 'save-off', text: '끈 상태를 설정 파일에 저장하지 못했습니다 — 포탈이 재시작하면 다시 켜집니다. 설정 폴더의 권한 · 디스크를 확인한 뒤 ‘끈 상태 저장’ 을 누르세요(그때까지 꺼 두려면 환경 변수 COLLECT_WORKERS_DISABLE=1).' });
   if (v.applying === 'off') out.push({ tone: 'amber', text: '끄는 중입니다 — 지금 도는 수집 주기가 끝나면 작업자를 끝내고, 끝난 것을 확인한 뒤 이 포탈이 직접 수집합니다.' });
   if (!v.enabled) {
     if (v.configured?.enabled && v.reason) out.push({ tone: 'amber', text: `켜 두었지만 작업자가 돌지 않습니다 — ${v.reason}` });
@@ -185,17 +205,23 @@ export function notices(v, now = Date.now()) {
   for (const w of v.workers || []) {
     const mine = n0(w.vcenters) > 0 ? `담당 vCenter ${intText(w.vcenters)}곳` : '';
     if (w.state === 'halted') {
-      out.push({ tone: 'red', worker: w.name, text: `작업자 ${w.name}: 계속 죽어 멈췄습니다${w.haltReason ? ` — ${w.haltReason}` : ''}. ${mine ? `${mine}은 이 포탈이 직접 수집합니다(작업자가 끝난 것을 확인한 뒤에만 되가져옵니다). ` : ''}포탈 로그에 ‘[collect-worker] ${w.name}’ 으로 시작하는 줄이 남습니다.` });
+      // 멈춘 까닭은 서버가 말한다(계속 죽음 · 판이 다름 · 디스크의 코드가 바뀜) — 모르면 '계속 죽어'. tail — 죽기 직전의 오류 출력(있으면 화면이 펼쳐 보인다).
+      //   resume — '다시 시도' 가 듣는 멈춤인가: 판이 달라 멈춘 것(haltKind 'version')은 포탈 재시작으로만 풀린다(단추를 달지 않는다 · 색도 주의 — 고장이 아니라 재시작 대기다).
+      const waitRestart = w.haltKind === 'version';
+      out.push({ tone: waitRestart ? 'amber' : 'red', worker: w.name, resume: !waitRestart, ...(Array.isArray(w.tail) && w.tail.length ? { tail: w.tail } : {}), text: `작업자 ${w.name}: ${w.haltReason ? `멈췄습니다 — ${w.haltReason}` : '계속 죽어 멈췄습니다'}. ${mine ? `${mine}은 이 포탈이 직접 수집합니다(작업자가 끝난 것을 확인한 뒤에만 되가져옵니다). ` : ''}포탈 로그에 ‘[collect-worker] ${w.name}’ 으로 시작하는 줄이 남습니다.` });
     } else if (w.state === 'starting' && !(n0(w.restarts) > 0)) {
       // 처음 띄우는 중 — 끝난 적이 없으므로 ‘다시’ 가 아니다.
       // 담당 vCenter 가 그동안 어떻게 보이는지는 줄마다 다르다(아직 넘기지 않은 것은 이 포탈이 수집한다 — 아래 '넘기는 중' 줄) — 여기서 한 가지로 말하지 않는다.
       out.push({ tone: 'gray', worker: w.name, text: `작업자 ${w.name}: 띄우는 중입니다.${mine ? ` 준비되면 ${mine}을 맡습니다.` : ''}` });
     } else if (w.state === 'backoff' || w.state === 'starting') {
       const ex = w.lastExit;
-      const why = ex ? (ex.signal ? `종료 신호 ${ex.signal}` : ex.code != null ? `종료 코드 ${ex.code}` : '') : '';
+      // 띄우기 자체가 실패했으면(프로세스를 만들지 못함) 그 까닭을 말한다 — 종료 코드가 없다
+      const why = ex ? (ex.signal ? `종료 신호 ${ex.signal}` : ex.code != null ? `종료 코드 ${ex.code}` : ex.error ? `띄우지 못했습니다: ${String(ex.error).slice(0, 120)}` : '') : '';
       const left = n0(w.nextStartAt) != null ? Math.max(0, Math.round((w.nextStartAt - now) / 1000)) : null;
-      const bits = [n0(w.restarts) > 0 ? `지금까지 다시 띄운 횟수 ${intText(w.restarts)}` : '', whenText(ex?.at, now) ? `${whenText(ex.at, now)} 끝났습니다${why ? `(${why})` : ''}` : '', w.state === 'backoff' && left != null ? `다음 시도 ${left}초 뒤` : ''].filter(Boolean);
-      out.push({ tone: 'amber', worker: w.name, text: `작업자 ${w.name}: 다시 띄우는 중입니다${bits.length ? ` — ${bits.join(' · ')}` : ''}.${mine ? ` 그동안 ${mine}의 값은 마지막 값(오래됨)으로 보입니다.` : ''}` });
+      // 띄우지 못한 것은 '끝났습니다' 가 아니다(재확인 화면: '끝났습니다(띄우지 못했습니다: …)' 가 어색했다)
+      const failed = !!ex && !ex.signal && ex.code == null && !!ex.error;
+      const bits = [n0(w.restarts) > 0 ? `지금까지 다시 띄운 횟수 ${intText(w.restarts)}` : '', whenText(ex?.at, now) ? (failed ? `${whenText(ex.at, now)} ${why}` : `${whenText(ex.at, now)} 끝났습니다${why ? `(${why})` : ''}`) : '', w.state === 'backoff' && left != null ? `다음 시도 ${left}초 뒤` : ''].filter(Boolean);
+      out.push({ tone: 'amber', worker: w.name, ...(Array.isArray(w.tail) && w.tail.length ? { tail: w.tail } : {}), text: `작업자 ${w.name}: 다시 띄우는 중입니다${bits.length ? ` — ${bits.join(' · ')}` : ''}.${mine ? ` 그동안 ${mine}의 값은 마지막 값(오래됨)으로 보입니다.` : ''}` });
     }
     // 작업자가 포탈에 보내는 말(장비 인증서 판정 요청 · 감사 기록)이 한도를 넘었다 — 무엇이 어떻게 됐는지 말한다(‘물음 · 알림을 버렸다’ 는 뜻이 전해지지 않았다).
     if (n0(w.talkDropped) > 0) out.push({ tone: 'amber', worker: w.name, text: `작업자 ${w.name}: 포탈에 보낸 판정 요청 · 기록 ${intText(w.talkDropped)}건이 한도를 넘어 처리되지 않았습니다(판정 요청은 거절로 답해 그 연결은 맺지 않았습니다). 정상에서는 생기지 않습니다 — 포탈 로그의 ‘[collect-worker] ${w.name}’ 줄을 확인하세요.` });
@@ -203,7 +229,7 @@ export function notices(v, now = Date.now()) {
   const s = v.summary || {};
   // 프로세스 수준 쓰기 금지(Node 권한 모델)가 이 서버의 Node 에 없어 빠졌다 — 조용히 넘어가지 않는다(안쪽 방어선은 그대로 동작한다는 것도 함께 말한다).
   if (n0(s.workersNoPermission) > 0) out.push({ tone: 'amber', text: `이 서버의 Node 에는 권한 모델이 없어 작업자 ${intText(s.workersNoPermission)}개에 프로세스 수준의 쓰기 금지가 걸리지 않았습니다 — 쓰기 진입점의 거절은 동작합니다. Node 를 올리면 두 겹이 됩니다.` });
-  if (s.probation > 0) out.push({ tone: 'amber', text: `vCenter 를 넘기는 중입니다(${intText(s.handed)} / ${intText(s.assigned)}) — 작업자의 첫 수집이 성공한 것을 확인한 뒤에 넘김으로 굳힙니다. 그 전에 실패한 주기는 이 포탈이 수집합니다${n0(v.probationMs) != null ? `(${Math.round(v.probationMs / 60_000)}분 안에 성공하지 못하면 포탈에 둡니다)` : ''}.` });
+  if (s.probation > 0) out.push({ tone: 'amber', text: `vCenter 를 넘기는 중입니다(${intText(s.handed)} / ${intText(s.assigned)}) — 작업자의 첫 수집이 성공한 것을 확인한 뒤에 넘김으로 굳힙니다. 그 전에 vCenter 수집이 실패한 주기는 이 포탈이 수집합니다(작업자 프로세스가 죽거나 뜨지 못하는 경우는 그 작업자가 멈출 때까지 기다린 뒤 되가져옵니다)${n0(v.probationMs) != null ? `(${Math.round(v.probationMs / 60_000)}분 안에 성공하지 못하면 포탈에 둡니다)` : ''}.` });
   if (s.kept > 0) out.push({ tone: 'amber', text: `${s.kept}곳은 작업자의 첫 수집이 성공하지 못해 이 포탈에 두었습니다(아래 표의 사유). ‘다시 배정’ 을 누르면 다시 시도합니다.` });
   return out;
 }
@@ -241,9 +267,19 @@ export function writeLock(user, { unreadLocked = false } = {}) {
 export function enableConfirm(v) {
   const c = n0(v?.configured?.count); const a = n0(v?.autoCount);
   const n = c != null && c > 0 ? c : a != null && a > 0 ? a : null;
-  return `vCenter · VM 수집을 ${n == null ? '작업자 프로세스' : `작업자 프로세스 ${n}개`}로 넘길까요?\n\n· vCenter 마다 작업자의 첫 수집이 성공한 것을 확인한 뒤에 넘깁니다(그 전에는 이 포탈이 수집합니다).\n· ‘끄기’ 를 누르면 이 포탈이 다시 직접 수집합니다.`;
+  return `vCenter · VM 수집을 ${n == null ? '작업자 프로세스' : `작업자 프로세스 ${n}개`}로 넘길까요?\n\n· vCenter 마다 작업자의 첫 수집이 성공한 것을 확인한 뒤에 넘깁니다(그 전에는 이 포탈이 수집합니다 — 작업자 프로세스가 뜨지 못하면 멈출 때까지 잠시 값이 늦을 수 있습니다).\n· ‘끄기’ 를 누르면 이 포탈이 다시 직접 수집합니다.`;
 }
 export const DISABLE_CONFIRM = '수집 작업자를 끌까요?\n\n작업자가 끝난 것을 확인한 뒤에 이 포탈이 다시 직접 수집합니다.';
+
+/** 꺼져 있을 때의 '켜면 이렇게 나눕니다' 설명 — 작업자 수를 손으로 정해 두었으면 '자동 계산' 이라 하지 않는다. */
+export function planDesc(v) {
+  const base = `코어 ${intText(v?.cores)}개 · 직접 수집 vCenter ${intText(v?.summary?.eligible)}곳`;
+  const hand = n0(v?.configured?.count) > 0;
+  const n = Array.isArray(v?.plan) ? v.plan.length : null;
+  return hand
+    ? `${base} — 작업자 수를 손으로 정해 둔 기준입니다${n != null ? `(${n}개)` : ''}. VM 수가 고르게 나뉩니다. 켠 뒤에도 바꿀 수 있습니다.`
+    : `${base} 기준 자동 계산입니다(VM 수가 고르게). 켠 뒤에도 바꿀 수 있습니다.`;
+}
 
 /** 표가 상한에서 잘렸을 때의 안내(잘리지 않았으면 빈 글) — 몇 곳 가운데 몇 곳을 보이는지 밝힌다. */
 export function limitNote(total, limit) {
@@ -278,6 +314,8 @@ export function pollMs(v, error) {
 export const RECHECK_MS = 2_500;
 /** vCenter 배정 표의 설명 한 줄 — 켜짐 · 꺼짐 · 켤 수 없음(켤 수 없을 때 ‘켜면 넘어갑니다’ 라 말하지 않는다). */
 export function targetsDesc(v) {
+  // 켜는 중(저장은 됐고 다음 주기 전)에는 '켜면 …' 이라 하지 않는다
+  if (!v?.enabled && v?.applying === 'on') return '다음 수집 주기부터 아래 vCenter 를 작업자에게 넘깁니다. 법인 엣지가 수집하는 vCenter 는 그대로 둡니다.';
   if (v?.enabled) return 'VM 수가 고르게 나뉘도록 자동으로 배정합니다. 담당 작업자를 골라 고정할 수 있습니다(다음 주기에 그 vCenter 만 옮깁니다).';
   // 직접 수집하는 vCenter 가 하나도 없어 켤 수 없는 경우에 '이 포탈이 직접 수집합니다' 라 하지 않는다(위 줄과 반대로 읽혔다).
   if (v?.cannot?.code === 'no-targets') return '아래 vCenter 가운데 이 포탈이 직접 수집하는 것이 없습니다(법인 엣지 위임 · 점검 중 · 사용 안 함) — 작업자에 넘길 대상이 없습니다.';

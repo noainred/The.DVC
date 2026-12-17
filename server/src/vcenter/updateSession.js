@@ -256,5 +256,6 @@ export async function closeUpdateSession(vcId) {
 /** 테스트·종료용(수집 작업자는 끝날 때 부른다 — collectWorker/tasks/vcenterCollect.js). */
 export async function closeAllUpdateSessions() {
   const all = [...sessions.values()]; sessions.clear();
-  for (const st of all) if (st.client) await destroy(st);
+  // 한꺼번에 닫는다(서로 다른 vCenter 다) — 하나씩 닫으면 고지연 법인(왕복 800ms+) 하나가 작업자의 종료 시한(800ms)을 다 써 나머지는 닫지 못했다(재점검 동시성 추정).
+  await Promise.allSettled(all.filter((st) => st.client).map((st) => destroy(st)));
 }

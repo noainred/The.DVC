@@ -21,7 +21,6 @@ import os from 'node:os';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cwv-'));
 process.env.CONFIG_DIR = DIR;
-process.env.COLLECT_WORKERS_PREVIEW = '1';   // 이 판에서 수집 작업자는 잠겨 있다(collectWorker/settings.js) — 시험은 잠금을 풀고 본다(잠금 자체는 collectWorkerRoute 가 본다)
 process.env.DATA_SOURCE = 'live';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 process.env.AUTH_ENABLED = 'false';
@@ -42,9 +41,10 @@ const quiet = { warn() {}, error() {}, log() {} };
 const fakes = [];
 const fake = async (o) => { const f = await startFakeVcenter(o); fakes.push(f); return f; };
 let sup = null;
+const allSups = [];
 after(async () => {
   clearInterval(keepAlive);
-  try { await sup?.shutdown(); } catch { /* */ }
+  for (const s of new Set([sup, ...allSups])) { try { await s?.shutdown(); } catch { /* */ } }
   disp._setVcenterDispatchDepsForTest(null);
   for (const f of fakes) await f.close();
   fs.rmSync(DIR, { recursive: true, force: true });
@@ -53,7 +53,9 @@ const until = async (fn, ms = 8_000) => { const t0 = Date.now(); for (;;) { cons
 const names = (d) => ({ vc: d.vcenter.id, status: d.vcenter.status, version: d.vcenter.version, hosts: d.hosts.map((h) => h.name), vms: d.vms.map((v) => v.name) });
 /** 시험용 구성: 실제 감독(빠른 간격) · 설정은 인자 · 코어 16. */
 const setup = (cfg, over = {}) => {
-  sup = createSupervisor({ log: quiet, backoffMinMs: 40, pingMs: 200, ...over });
+  // 감시 간격은 넉넉히(재점검 동시성 4: pingMs 200 × 3번 = 600ms — 부하 때 첫 일의 수집 모듈 싣기(65개)가 그보다 길면 감시가 멀쩡한 작업자를 SIGKILL 해 시험이 흔들렸다.
+  //   걸림 감시 자체는 collectWorkerSupervisor 가 따로 본다). 만든 감독은 모두 after 에서 끝낸다(실패한 시험이 작업자를 남겨 파일이 시한까지 붙잡히지 않게).
+  sup = createSupervisor({ log: quiet, backoffMinMs: 40, pingMs: 2_000, ...over }); allSups.push(sup);
   disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: cfg }), cores: () => 16, gpuForced: () => false });
   return sup;
 };
@@ -198,7 +200,7 @@ test('끄기 · 코어 부족 · 설정 못 읽음 — 작업자가 끝난 뒤�
   const vc = vcOf(f, 'vc-d');
   const cfg = { enabled: true, count: 0, pins: {} };
   let cores = 16; let readError = false;
-  sup = createSupervisor({ log: quiet, backoffMinMs: 40 });
+  sup = createSupervisor({ log: quiet, backoffMinMs: 40 }); allSups.push(sup);
   disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: cfg, ...(readError ? { readError: true } : {}) }), cores: () => cores, gpuForced: () => false });
   await disp.syncVcenterWorkers([vc]);
   await disp.collectVcenter(vc);

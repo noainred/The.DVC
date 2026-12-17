@@ -30,25 +30,33 @@ export const RESULT_MAX_CHARS = 128 * 1024 * 1024;
  * JSON 으로 옮기면 **조용히 다른 값이 되는** 것을 찾는다 — 첫 번째 자리의 경로(글자) 또는 null. Map · Set 은 {} 가 되고 Date 는 글자가 되고 typed array 는 색인 객체가 된다:
  * 받는 쪽은 그것을 모른 채 쓴다. BigInt · 함수 · 순환은 stringify 가 던지거나 빠뜨린다. undefined · NaN 은 찾지 않는다(빠짐 · null — 머리말).
  */
-export function jsonIssue(value, { maxDepth = 64 } = {}) {
+export function jsonIssue(value, { maxDepth = 64, size = null } = {}) {
   const seen = new Set();
+  // size — 주면 JSON 글자 수를 **어림**해 size.chars 에 더한다(같은 순회에서 — 크기를 재려고 한 번 더 문자열로 만들지 않는다: 재점검 동시성 축 실측 —
+  //   VM 5,000대 결과에서 작업자 메인 스레드가 215 ~ 260ms 멈췄다. 통로가 보낼 때 어차피 한 번 만든다). 어림: 글자는 길이 + 따옴표(이스케이프 늘어남은 세지 않는다) · 수는 12.
+  const add = size ? (n) => { size.chars += n; } : null;
   const walk = (v, path, depth) => {
-    if (v === null || v === undefined) return null;
+    if (v === null) { add?.(4); return null; }
+    if (v === undefined) return null;
     const t = typeof v;
-    if (t === 'string' || t === 'number' || t === 'boolean') return null;
+    if (t === 'string') { add?.(v.length + 2); return null; }
+    if (t === 'number') { add?.(12); return null; }
+    if (t === 'boolean') { add?.(5); return null; }
     if (t !== 'object') return `${path}: ${t}`;
     if (depth > maxDepth) return `${path}: 너무 깊음`;
     if (seen.has(v)) return `${path}: 순환`;
     const proto = Object.getPrototypeOf(v);
     if (Array.isArray(v)) {
       seen.add(v);
-      for (let i = 0; i < v.length; i++) { const r = walk(v[i], `${path}[${i}]`, depth + 1); if (r) return r; }
+      add?.(2 + v.length);
+      for (let i = 0; i < v.length; i++) { const r = walk(v[i], add ? path : `${path}[${i}]`, depth + 1); if (r) return add ? `${path}[${i}]${r.slice(path.length)}` : r; }
       seen.delete(v);
       return null;
     }
     if (proto !== Object.prototype && proto !== null) return `${path}: ${String(v?.constructor?.name || '객체').slice(0, 40)}`;
     seen.add(v);
-    for (const k of Object.keys(v)) { const r = walk(v[k], `${path}.${k.slice(0, 60)}`, depth + 1); if (r) return r; }
+    add?.(2);
+    for (const k of Object.keys(v)) { add?.(k.length + 4); const r = walk(v[k], `${path}.${k.slice(0, 60)}`, depth + 1); if (r) return r; }
     seen.delete(v);
     return null;
   };
@@ -56,9 +64,10 @@ export function jsonIssue(value, { maxDepth = 64 } = {}) {
 }
 /** 작업자: 결과를 보내도 되는가 — JSON 으로 옮길 수 없는 값 · 너무 큰 결과면 던진다(부른 쪽이 오류 결과로 돌려준다). */
 export function checkResult(value, { max = RESULT_MAX_CHARS } = {}) {
-  const bad = jsonIssue(value);
+  const size = { chars: 0 };
+  const bad = jsonIssue(value, { size });
   if (bad) throw Object.assign(new Error(`일의 결과에 통로(JSON)로 옮길 수 없는 값이 있습니다 — ${bad}`), { code: 'WORKER_BAD_RESULT' });
-  const n = (JSON.stringify(value) ?? '').length;
+  const n = size.chars;   // 어림(위 jsonIssue) — 상한은 보호용이라 몇 % 의 오차는 상관없다
   if (n > max) throw Object.assign(new Error(`일의 결과가 너무 큽니다(${Math.round(n / 1048576)}MB — 상한 ${Math.round(max / 1048576)}MB)`), { code: 'WORKER_RESULT_TOO_LARGE' });
   return n;
 }
@@ -66,7 +75,9 @@ export function checkResult(value, { max = RESULT_MAX_CHARS } = {}) {
 /** 오류에서 통로로 보내는 칸 — 원시값만(글자는 길이 상한). 그 밖의 칸은 버린다. */
 export const ERROR_FIELDS = Object.freeze(['name', 'message', 'code', 'status', 'statusCode', 'errno', 'syscall', 'fault', 'faultString', 'faultCode', 'hint', 'kind', 'phase', 'transient',
   // vCenter 수집의 판정이 읽는 칸: isVcAuthError(authFailed · guestAuth — vcenter/restClient.js)
-  'authFailed', 'guestAuth']);
+  'authFailed', 'guestAuth',
+  // 작업자가 포탈의 판정을 받지 못한 실패의 표지(security/tlsTrust.js askPortalVerdict → 배분이 '작업자 장애' 로 읽는다)
+  'workerFault']);
 const STR_MAX = 2_000;
 const prim = (v) => {
   if (typeof v === 'string') return v.length > STR_MAX ? v.slice(0, STR_MAX) : v;

@@ -1,6 +1,6 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **804개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **805개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
 - 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-17)
@@ -12,7 +12,7 @@
 > (`docs/rules/storage.md` '스토리지 폴러 주기는 중앙 배포값' 참조).
 
 
-## 공용 유틸 (43)
+## 공용 유틸 (44)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -26,6 +26,7 @@
 | `BIG_JSON_SESSION_MAX_CONCURRENT` | `2` |  | util/bigJsonGate.js |
 | `BIG_JSON_SESSION_READ_DEADLINE_MS` | `120000` |  | util/bigJsonGate.js |
 | `BMUSAGE_TZ_OFFSET_MIN` |  |  | util/dayKey.js |
+| `COLLECT_WORKER_ASK_TIMEOUT_MS` | `10000` | ✅ | util/workerMode.js |
 | `EDGE_EXPORT_MAX_BYTES` | `67108864` |  | util/readCapped.js |
 | `EDGE_RESPONSE_MAX_BYTES` | `16777216` |  | util/readCapped.js |
 | `EXPORT_LOCK_MAX_MS` | `1800000(30분 — 1분~6시간)` |  | util/exportBusy.js |
@@ -120,11 +121,11 @@
 | `CLUSTER_CFG_REFRESH_MS` | `1800000` |  | config.js |
 | `CLUSTER_CFG_SCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `COLLECT_CONCURRENCY` | `8` |  | store.js |
-| `COLLECT_WORKER_HEAP_MB` | `1024` |  | collectWorker/supervisor.js |
+| `COLLECT_WORKER_HEAP_MB` | `1024` | ✅ | collectWorker/supervisor.js |
 | `COLLECT_WORKER_NAME` | `'worker'` |  | collectWorker/child.js |
 | `COLLECT_WORKER_RESULT_MAX_MB` |  |  | collectWorker/child.js |
 | `COLLECT_WORKER_TEST_TASKS` | `기본 아님('1' 일 때만 적용)` |  | collectWorker/tasks.js |
-| `COLLECT_WORKERS_DISABLE` | `''` |  | collectWorker/settings.js |
+| `COLLECT_WORKERS_DISABLE` | `''` | ✅ | collectWorker/settings.js |
 | `COLLECTOR_PULL_CONCURRENCY` | `4` |  | config.js |
 | `COLLECTOR_PULL_INTERVAL_MS` | `60000` | ✅ | config.js |
 | `COLLECTOR_TIMEOUT_MS` | `20000` |  | config.js |
@@ -993,4 +994,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 804
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 88 / 805

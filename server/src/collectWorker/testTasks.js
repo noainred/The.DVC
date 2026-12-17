@@ -51,11 +51,11 @@ export const TEST_TASKS = {
       return { ok: true, status: r.status };
     } catch (e) {
       const p = T.tlsPeerErrorOf(e);
-      return { ok: false, code: p?.code || e?.cause?.code || e?.code || null, reason: p?.tlsPeer?.reason || null, message: String(p?.message || e?.cause?.message || e?.message).slice(0, 600) };
+      return { ok: false, code: p?.code || e?.cause?.code || e?.code || null, reason: p?.tlsPeer?.reason || null, workerFault: p?.workerFault || null, message: String(p?.message || e?.cause?.message || e?.message).slice(0, 600) };
     } finally { await agent.close().catch(() => {}); }
   },
   // 포탈에 묻는다(시한 · 거절 시험).
-  'test.ask': async (args) => { const wm = await import('../util/workerMode.js'); try { return { ok: true, value: await wm.workerAsk(args?.kind, args?.payload, { timeoutMs: Number(args?.timeoutMs) || 10_000 }) }; } catch (e) { return { ok: false, code: e?.code || null, message: String(e?.message || e).slice(0, 200) }; } },
+  'test.ask': async (args) => { const wm = await import('../util/workerMode.js'); try { return { ok: true, value: await wm.workerAsk(args?.kind, args?.payload, { timeoutMs: Number(args?.timeoutMs) || 10_000 }) }; } catch (e) { return { ok: false, code: e?.code || null, askFail: e?.askFail || null, message: String(e?.message || e).slice(0, 200) }; } },
   // 1단계 점검 수정의 시험용: 복제할 수 없는 결과 · 일이 끝난 뒤 신호가 끊겼는가 · 콘솔 줄 · 알림 쏟아내기
   'test.badResult': async () => ({ fn() { return 1; } }),
   'test.jsonOdd': async () => ({ nan: NaN, inf: Infinity, list: [1, undefined, 3], gone: undefined, keep: 0 }),

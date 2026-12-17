@@ -23,7 +23,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 
-process.env.COLLECT_WORKERS_PREVIEW = '1';
 const { createSupervisor, childEnv, WORKER_SOAP_PARSE_WORKERS, TALK_KILL_WINDOWS } = await import('../src/collectWorker/supervisor.js');
 const { PROTOCOL_V, jsonIssue, checkResult, RESULT_MAX_CHARS } = await import('../src/collectWorker/protocol.js');
 const disp = await import('../src/collectWorker/vcenterDispatch.js');
@@ -255,11 +254,16 @@ test('P-M2 · N1 — 작업자의 콘솔 출력이 포탈의 로그로 온다(�
   c.stderr.emit('data', 'FATAL ERROR: heap'); c.stderr.emit('data', ' out of memory\n\x1ew\x1f틀 안 경'); c.stderr.emit('data', '고\x1d\n남은 줄');
   c.stderr.emit('end');
   c.stdout.emit('data', '틀 없는 정보\n');
-  assert.deepEqual(g2, [['error', 'FATAL ERROR: heap out of memory'], ['warn', '틀 안 경고'], ['error', '남은 줄'], ['info', '틀 없는 정보']]);
+  //   틀 없는 줄에는 작업자 이름이 머리에 붙는다(죽은 까닭의 줄 — 두 작업자의 스택이 섞이면 누구 것인지 몰랐다). 콘솔 줄(틀)은 그대로다(포탈이 직접 찍는 줄과 같아야 로그 분석이 같이 맞는다).
+  assert.deepEqual(g2, [['error', '[collect-worker] raw 출력: FATAL ERROR: heap out of memory'], ['warn', '틀 안 경고'], ['error', '[collect-worker] raw 출력: 남은 줄'], ['info', '[collect-worker] raw 출력: 틀 없는 정보']]);
+  // stderr 꼬리를 쥔다(상태 — 다시 띄우는 중 · 멈춤의 까닭) · stdout 은 넣지 않는다
+  assert.deepEqual(s2.get('raw').tail, ['FATAL ERROR: heap out of memory', '틀 안 경고', '남은 줄']);
   // 기본 연결: 감독은 포탈의 로그 버퍼(logbuffer.pushLog)에 넣고, 표준 출력이 밀리면 작업자 쪽 읽기를 멈춘다
   assert.match(src('collectWorker/supervisor.js'), /onLog: \(level, line\) => \{ logModule\(\)\.then\(\(m\) => m\.pushLog\(level, line\)/);
   assert.match(src('collectWorker/supervisor.js'), /stdio: \['ignore', 'pipe', 'pipe', 'ipc'\]/);
-  assert.match(src('collectWorker/supervisor.js'), /if \(ok === false && typeof src\?\.pause === 'function'\) \{ src\.pause\(\); out\.once\('drain',/);
+  assert.match(src('collectWorker/supervisor.js'), /if \(ok === false && typeof src\?\.pause === 'function'\) holdUntilDrain\(out, src\);/);
+  assert.match(src('collectWorker/supervisor.js'), /waitDrain\(out\)\.then\(/, '대기는 공용 waitDrain 으로 · 출력마다 하나(스트림마다 · 틀마다 drain 리스너를 달지 않는다)');
+  assert.ok(!/\.once\('drain'/.test(src('collectWorker/supervisor.js')));
 });
 
 test('S-M3 · S-I2 · S-L3 · P-D5 — 상한을 연달아 넘기는 작업자는 끝낸다 · 권한 모델이 빠지면 밝힌다 · 값 안의 비밀 · 해석 스레드 수', async () => {

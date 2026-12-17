@@ -98,15 +98,17 @@ describe('표 상한 — 정렬한 뒤 자르고, 잘렸으면 말한다', () =>
 
 describe('다시 읽기에 실패한 동안 — ‘끄기’ 말고는 잠근다', () => {
   const btn = (html, label) => html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0] || '';
+  /** 단추가 **있어야** 하는 단언용 — 없으면 '' 가 돼 `not.toContain('disabled')` 가 그냥 통과한다(재확인 화면의 변이: 단추를 안 그려도 시험이 통과했다). */
+  const btnOf = (html, label) => { const b = btn(html, label); expect(b, `‘${label}’ 단추가 있어야 한다`).not.toBe(''); return b; };
   it('조회가 된 상태 — 다시 배정 · 끄기 · 선택 상자가 열려 있다', () => {
     const html = render(view());
-    expect(btn(html, '다시 배정')).not.toContain('disabled'); expect(btn(html, '끄기')).not.toContain('disabled');
+    expect(btnOf(html, '다시 배정')).not.toContain('disabled'); expect(btnOf(html, '끄기')).not.toContain('disabled');
     expect(html).not.toContain('data-cw-stale');
     expect((html.match(SELECT_TAG) || []).filter((x) => x.includes('disabled')).length).toBe(0);
   });
   it('조회 실패(마지막 값을 보는 중) — 끄기만 열려 있고 나머지는 잠긴다 · 그 사실을 말한다', () => {
     const html = render(view(), { initialError: 'HTTP 503' });
-    expect(btn(html, '끄기')).not.toContain('disabled');
+    expect(btnOf(html, '끄기')).not.toContain('disabled');
     expect(btn(html, '다시 배정')).toContain('disabled');
     const selects = html.match(SELECT_TAG) || [];
     expect(selects.length).toBeGreaterThanOrEqual(4); for (const s of selects) expect(s).toContain('disabled');
@@ -118,9 +120,31 @@ describe('다시 읽기에 실패한 동안 — ‘끄기’ 말고는 잠근다
     const denied = render(view(), { initialError: Object.assign(new Error('forbidden'), { status: 403 }) });
     expect(textOf(denied.match(/<div data-cw-stale="1"[\s\S]*?<\/div>/)[0])).toMatch(/^다시 읽지 못했습니다\(권한이 없습니다\) — .*권한이 없다는 답이라 다시 읽기를 멈췄습니다\(‘새로 고침’ 으로 다시 읽습니다\)\.$/);
   });
+  it('고정 옮기는 중 · 오류 출력 단추 — 선택 상자는 설정에 적힌 고정을 보이고, 죽은 작업자의 안내에는 오류 출력을 펼치는 단추가 있다(처음에는 접혀 있다)', () => {
+    const v = view();
+    const moved = { ...v.targets.find((t) => t.phase === 'worker'), pin: 'vc-2', pinned: false, worker: 'vc-1' };
+    const html = render({ ...v, targets: [moved], workers: [{ ...v.workers[0], state: 'halted', haltReason: '10분 안에 5번 끝났습니다(마지막: SIGABRT)', tail: ['FATAL ERROR: heap out of memory'] }, ...v.workers.slice(1)] });
+    expect(html).toMatch(/<div[^>]*data-cw-pinmove="1"[^>]*>다음 주기에 옮깁니다: vc-1 → vc-2<\/div>/);
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>마지막 경고 · 오류 출력 보기<\/button>/);
+    expect(btnOf(html, 'vc-1 다시 시도')).not.toContain('disabled');
+    // 판이 달라 멈춘 작업자(포탈 재시작 대기)에는 '다시 시도' 단추가 없다 — 눌러도 다시 멈춘다
+    const ver = render({ ...v, workers: [{ ...v.workers[0], state: 'halted', haltKind: 'version', haltReason: '포탈 코드가 디스크에서 바뀌었습니다(v3.96.0 → v3.97.0 — 업그레이드가 적용됐고 재시작을 기다리는 중) — 포탈이 재시작하면 작업자가 다시 뜹니다' }, ...v.workers.slice(1)] });
+    expect(ver).toContain('포탈이 재시작하면 작업자가 다시 뜹니다'); expect(btn(ver, 'vc-1 다시 시도')).toBe('');
+    // 켜는 중 · 끄는 중에는 끄기 말고 잠근다
+    const going = render({ ...v, applying: 'off' });
+    expect(btnOf(going, '끄기')).not.toContain('disabled'); expect(btnOf(going, '다시 배정')).toContain('disabled');
+    expect(html).not.toContain('data-cw-tail'); expect(html).not.toContain('FATAL ERROR');
+    // 꼬리가 없으면 단추도 없다
+    expect(render(view())).not.toContain('오류 출력 보기');
+    // 끈 상태를 저장하지 못했으면 그 줄에 ‘끈 상태 저장’ 단추가 있다(꺼진 화면에는 ‘끄기’ 단추가 없다)
+    const off = render(view({ enabled: false, configured: { enabled: false, count: 0, pins: 0 }, workers: [], unsaved: true }));
+    expect(btnOf(off, '끈 상태 저장')).not.toContain('disabled');
+    expect(off).toContain('‘끈 상태 저장’ 을 누르세요'); expect(off).not.toMatch(/<button[^>]*>끄기<\/button>/);
+    expect(render(view({ enabled: false, configured: { enabled: false, count: 0, pins: 0 }, workers: [] }))).not.toContain('끈 상태 저장');
+  });
   it('꺼진 화면에서 조회 실패 — 켜기도 잠긴다', () => {
     const off = view({ enabled: false, configured: { enabled: false, count: 0, pins: 0 }, workers: [] });
-    expect(btn(render(off), '수집 분리 켜기')).not.toContain('disabled');
+    expect(btnOf(render(off), '수집 분리 켜기')).not.toContain('disabled');
     expect(btn(render(off, { initialError: 'x' }), '수집 분리 켜기')).toContain('disabled');
   });
 });

@@ -15,6 +15,7 @@
  * 표지는 **child.js 가 스스로 켠다**(`enterCollectWorker`). 환경 변수(`COLLECT_WORKER=1`)만으로는 켜지지 않는다 — 포탈의 환경에 그 값이
  * 잘못 들어가도 포탈이 쓰기를 거절하지 않게(포탈이 쓰지 못하면 전 기능이 멈춘다).
  */
+import { envPositive } from './envNumber.js';
 let _worker = false;
 
 /** 수집 작업자 시작점만 부른다(collectWorker/child.js — 다른 곳에서 부르지 말 것). */
@@ -56,7 +57,11 @@ export function runWorkerLeaveHooks(timeoutMs = 800) {
 
 /* ── 물음(작업자 → 포탈 → 작업자) ─────────────────────────────────────────────── */
 
-export const WORKER_ASK_TIMEOUT_MS = 10_000;
+/**
+ * 물음의 시한(기본 10초 · 환경 변수 `COLLECT_WORKER_ASK_TIMEOUT_MS` 1 ~ 60초). 포탈이 이 시간 안에 답하지 못하면 그 연결은 닫힌다(그 주기는 작업자 장애로 — '오래됨').
+ * 포탈이 자주 바빠 답이 늦는 현장에서 늘릴 수 있다(늘린 만큼 연결 하나가 그 시간 동안 판정을 기다린다).
+ */
+export const WORKER_ASK_TIMEOUT_MS = Math.max(1_000, envPositive(process.env.COLLECT_WORKER_ASK_TIMEOUT_MS, 10_000, { max: 60_000 }));
 const _asks = new Map();   // id → { resolve, reject, timer }
 let _askSeq = 0;
 
@@ -65,7 +70,8 @@ let _askSeq = 0;
  * 부른 쪽은 이것을 '판정 못 받음 = 닫힘' 으로 다룬다(열지 말 것).
  */
 export function workerAsk(kind, payload, { timeoutMs = WORKER_ASK_TIMEOUT_MS } = {}) {
-  const fail = (why) => Object.assign(new Error(`포탈의 판정을 받지 못했습니다(${why})`), { code: 'WORKER_ASK_FAILED' });
+  // askFail — 왜 못 받았는가: 'unanswered'(시한 · 통로 — 포탈이 답하지 못했다) / 'refused'(포탈이 거절로 답했다 — 아래 deliverWorkerAnswer). 부른 쪽이 둘을 가른다.
+  const fail = (why) => Object.assign(new Error(`포탈의 판정을 받지 못했습니다(${why})`), { code: 'WORKER_ASK_FAILED', askFail: 'unanswered' });
   if (!_worker || typeof process.send !== 'function' || !process.connected) return Promise.reject(fail('통로 없음'));
   return new Promise((resolve, reject) => {
     const id = ++_askSeq;
@@ -83,10 +89,10 @@ export function deliverWorkerAnswer(m) {
   if (!p) return false;
   _asks.delete(m.id); clearTimeout(p.timer);
   if (m.ok) p.resolve(m.value);
-  else p.reject(Object.assign(new Error(String(m.error?.message || '포탈이 판정을 거절했습니다').slice(0, 500)), { code: 'WORKER_ASK_FAILED' }));
+  else p.reject(Object.assign(new Error(String(m.error?.message || '포탈이 판정을 거절했습니다').slice(0, 500)), { code: 'WORKER_ASK_FAILED', askFail: 'refused' }));
   return true;
 }
 /** 통로가 끊겼다 — 기다리던 물음을 모두 거절한다(작업자가 끝나는 중). */
 export function failWorkerAsks(why = '통로 끊김') {
-  for (const [id, p] of _asks) { _asks.delete(id); clearTimeout(p.timer); p.reject(Object.assign(new Error(`포탈의 판정을 받지 못했습니다(${why})`), { code: 'WORKER_ASK_FAILED' })); }
+  for (const [id, p] of _asks) { _asks.delete(id); clearTimeout(p.timer); p.reject(Object.assign(new Error(`포탈의 판정을 받지 못했습니다(${why})`), { code: 'WORKER_ASK_FAILED', askFail: 'unanswered' })); }
 }

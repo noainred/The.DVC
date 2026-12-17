@@ -20,7 +20,6 @@ import os from 'node:os';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cwroute-'));
 process.env.CONFIG_DIR = DIR;
-process.env.COLLECT_WORKERS_PREVIEW = '1';   // 이 판에서 수집 작업자는 잠겨 있다(collectWorker/settings.js) — 시험은 잠금을 풀고 본다(잠금 자체는 collectWorkerRoute 가 본다)
 process.env.DATA_SOURCE = 'mock';
 process.env.AUTH_ENABLED = 'true';
 process.env.AUTH_SECRET = 'test-secret-for-collect-worker-route-0123456789';
@@ -38,7 +37,7 @@ const { registerCollectWorkers, _setCollectWorkersKickForTest } = await import('
 let kicks = 0;
 _setCollectWorkersKickForTest(() => { kicks += 1; });
 const { buildVcenterWorkerView, phaseOf, LATE_FACTOR, MIN_CORES } = await import('../src/collectWorker/statusView.js');
-const { autoVcWorkerCount } = await import('../src/collectWorker/assign.js');
+const { autoVcWorkerCount, maxVcWorkerCount } = await import('../src/collectWorker/assign.js');
 const { parseMemAvailable } = await import('../src/util/memAvailable.js');
 const { planAssignment } = await import('../src/collectWorker/assign.js');
 
@@ -48,7 +47,8 @@ const mkSup = () => {
   return { calls, state,
     ensure(n) { if (!state.has(n)) state.set(n, 'ready'); }, stop: async (n) => { state.delete(n); return true; },
     resume(n) { calls.push(['resume', n]); state.set(n, 'ready'); return true; },
-    status() { return [...state].map(([name, st]) => ({ name, state: st, pid: 4242, starts: 1, restarts: 0, cpuPct: 12.5, rss: 300 * 1048576, heapUsed: 1, inflight: 0, haltReason: st === 'halted' ? '10분 안에 5번 끝났습니다' : '', asks: 3, notes: 0, talkDropped: 0 })); },
+    haltKind: 'deaths',
+    status() { return [...state].map(([name, st]) => ({ name, state: st, pid: 4242, starts: 1, restarts: 0, cpuPct: 12.5, rss: 300 * 1048576, heapUsed: 1, inflight: 0, haltReason: st === 'halted' ? (this.haltKind === 'version' ? '포탈 코드가 디스크에서 바뀌었습니다(v1 → v2) — 포탈이 재시작하면 작업자가 다시 뜹니다' : '10분 안에 5번 끝났습니다') : '', haltKind: st === 'halted' ? this.haltKind : null, asks: 3, notes: 0, talkDropped: 0 })); },
     run: async () => { throw new Error('이 시험에서는 맡기지 않는다'); },
   };
 };
@@ -100,7 +100,7 @@ test('조회 — 관리자 ∧ 전체 범위만 · 주소 · 계정 · 경로가
   assert.deepEqual(v.targets.map((t) => [t.id, t.phase, t.vms, t.place]), [['vc-a', 'portal', null, 'Seoul · KR'], ['vc-b', 'portal', null, null], ['vc-site', 'site', null, null]], '수집된 적 없는 vCenter 의 VM 수는 모름(null)');
   assert.deepEqual(v.summary.vms, null);
   assert.deepEqual(v.plan.map((p) => [p.worker, p.vcenters, p.vms]), [['vc-1', 1, null], ['vc-2', 1, null]], '켜면 이렇게 나눕니다 — 엣지 위임은 빼고');
-  assert.ok(v.intervalMs > 0 && v.probationMs > 0 && v.countMax === settings.COUNT_MAX && v.minCores === MIN_CORES && v.heapMb > 0, '주기 · 상한 숫자는 응답에 실린다(화면에 박지 않는다)');
+  assert.ok(v.intervalMs > 0 && v.probationMs > 0 && v.countMax === Math.min(settings.COUNT_MAX, maxVcWorkerCount(16)) && v.minCores === MIN_CORES && v.heapMb > 0, '주기 · 상한 숫자는 응답에 실린다(화면에 박지 않는다)');
   // vCenter 별 수집 주기(등록부 pollIntervalSec)가 줄에 실린다 — '오래됨' 판정의 기준(전역 주기가 아니다). 정하지 않은 vCenter 는 전역 주기.
   assert.deepEqual(v.targets.map((t) => t.intervalMs), [v.intervalMs, 300_000, v.intervalMs]);
   assert.ok('cpuWindowMs' in v.portal, '포탈 CPU 의 측정 창도 응답에 실린다(화면에 30초를 박지 않는다)');
@@ -138,6 +138,12 @@ test('쓰기 — 설정 소유자 등급만 · 입력 검증 · 보낸 칸만 �
   assert.deepEqual(saved().vcenter, { enabled: false, count: 0, pins: {}, rev: settings.ENABLE_REV }, '끄면 판은 그대로 둔다(다시 켤 때 다시 적는다)');
   const acts = auditLines().filter((l) => l.target === '수집 작업자(vCenter)').map((l) => l.action);
   assert.deepEqual(acts, ['수집 작업자 고정', '수집 작업자 켜기', '수집 작업자 설정 변경', '수집 작업자 고정 풀기', '수집 작업자 끄기']);
+  // 작업자 수의 상한은 코어의 절반(16코어 → 8개 — 재점검 반증 E-4: 코어와 무관하게 16개까지 받았다). 응답의 countMax 와 같은 값이다(화면의 선택지).
+  const over = await call('PUT', '/collect-workers/vcenter', 'owner', { count: 9 });
+  assert.deepEqual({ s: over.status, code: over.j.code, reason: over.j.reason }, { s: 400, code: 'count-over-cores', reason: '이 서버의 코어(16개)에서는 작업자를 8개까지 둘 수 있습니다(코어의 절반).' });
+  assert.equal((await call('PUT', '/collect-workers/vcenter', 'owner', { count: 8 })).status, 200);
+  assert.equal((await call('GET', '/collect-workers', 'admin')).j.vcenter.countMax, 8);
+  assert.equal((await call('PUT', '/collect-workers/vcenter', 'owner', { count: 0 })).status, 200);
   assert.ok(auditLines().every((l) => l.user === 'noainred' || l.target !== '수집 작업자(vCenter)'));
 });
 
@@ -164,10 +170,44 @@ test('켤 수 없으면 저장하지 않는다(코어 4개 미만) — 끄기는
   const rr = await call('POST', '/collect-workers/vcenter/resume', 'owner', { worker: 'vc-1' });
   assert.equal(rr.status, 200);
   assert.deepEqual(sup.calls, [['resume', 'vc-1']]);
+  // 판이 달라 멈춘 작업자(포탈 재시작 대기)는 다시 시도해도 곧바로 다시 멈춘다 — '요청했습니다'(200)로 답하지 않는다(재확인 운영: 200 ok 만 돌려주고 다시 멈췄다)
+  sup.haltKind = 'version'; sup.state.set('vc-1', 'halted');
+  const keepResume = sup.resume; sup.resume = (n) => { sup.calls.push(['resume', n]); return true; };   // 다시 띄워도 판이 달라 멈춘 채다
+  const rv = await call('POST', '/collect-workers/vcenter/resume', 'owner', { worker: 'vc-1' });
+  assert.deepEqual({ s: rv.status, code: rv.j.code }, { s: 409, code: 'needs-restart' });
+  assert.ok(rv.j.reason.startsWith('다시 띄우지 못했습니다 — 포탈 코드가 디스크에서 바뀌었습니다') && rv.j.reason.includes('재시작'));
+  assert.equal((await call('GET', '/collect-workers', 'admin')).j.vcenter.workers.find((w) => w.name === 'vc-1').haltKind, 'version');
+  sup.resume = keepResume; sup.haltKind = 'deaths'; sup.state.set('vc-1', 'ready'); sup.calls.length = 0; sup.calls.push(['resume', 'vc-1']);
   assert.ok(kicks >= 1, '바꾼 뒤에는 다음 주기를 기다리지 않고 한 번 맞춘다(뒤 갱신을 건다)');
   assert.equal((await call('POST', '/collect-workers/vcenter/rebalance', 'owner', {})).status, 200);
   fs.writeFileSync(FILE, JSON.stringify({ vcenter: { enabled: false, count: 0, pins: {} } })); settings._resetCollectWorkerSettingsCache();
   await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }]);
+});
+
+test('설정 폴더에 쓸 수 없어도 끌 수 있다 — 메모리에서 끄고, 저장하지 못했다는 것을 응답 · 조회 · 감사가 말한다(재시작하면 다시 켜진다)', async () => {
+  // 재점검 운영 3(실측): 켠 채로 설정 폴더가 읽기 전용 · 디스크 가득이면 끄기가 HTTP 500 이었고, '서버 로그 확인' 이라는데 로그는 0줄이었다
+  cores = 16; useDeps();
+  assert.equal((await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: true })).status, 200);
+  const keep = fs.readFileSync(FILE, 'utf8');
+  fs.rmSync(FILE); fs.mkdirSync(FILE); fs.writeFileSync(path.join(FILE, 'x'), '1');   // 원자 쓰기의 이름 바꾸기가 실패한다(루트에서도)
+  const errs = []; const orig = console.error; console.error = (...a) => errs.push(a.join(' '));
+  try {
+    const bad = await call('PUT', '/collect-workers/vcenter', 'owner', { count: 2 });
+    assert.deepEqual({ s: bad.status, code: bad.j.code }, { s: 500, code: 'save-failed' });
+    assert.ok(bad.j.reason.includes('설정 폴더의 권한 · 디스크') && !bad.text.includes(DIR), '경로 · 오류 원문을 싣지 않는다');
+    const off = await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: false });
+    assert.deepEqual({ s: off.status, ok: off.j.ok, unsaved: off.j.unsaved, cfg: off.j.vcenter.configured.enabled, flag: off.j.vcenter.unsaved }, { s: 200, ok: true, unsaved: true, cfg: false, flag: true });
+    assert.match(off.j.warning, /^껐습니다 — 다만 설정 파일에 저장하지 못했습니다\(설정 폴더의 권한 · 디스크 확인\)\. 포탈이 재시작하면 다시 켜집니다\. /);
+    assert.ok(off.j.warning.includes('COLLECT_WORKERS_DISABLE=1'));
+    assert.equal((await call('GET', '/collect-workers', 'admin')).j.vcenter.unsaved, true, '조회도 계속 말한다(새로 고쳐도 사라지지 않는다)');
+    assert.equal((await disp.syncVcenterWorkers([{ id: 'vc-a', host: 'h' }])).enabled, false, '실제로 꺼진다(다음 맞추기가 작업자를 내린다)');
+    assert.equal(errs.filter((l) => l.startsWith('[collect-worker] 설정을 저장하지 못했습니다(')).length, 2, '실패마다 로그 한 줄');
+    assert.ok(auditLines().some((l) => l.action === '수집 작업자 끄기' && String(l.detail).includes('파일에 저장하지 못함(재시작하면 다시 켜짐)')));
+  } finally { console.error = orig; fs.rmSync(FILE, { recursive: true, force: true }); fs.writeFileSync(FILE, keep); }
+  // 저장이 다시 되면 표지가 사라진다
+  const again = await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: false });
+  assert.deepEqual({ s: again.status, unsaved: again.j.unsaved, flag: again.j.vcenter.unsaved }, { s: 200, unsaved: undefined, flag: false });
+  assert.equal(saved().vcenter.enabled, false);
 });
 
 test('설정 파일을 못 읽으면 조회가 표지를 싣고 쓰기는 409 — 원본을 덮지 않는다', async () => {
@@ -280,7 +320,10 @@ test('조회 본문(순수) — 화면 점검에서 고친 것: vCenter 별 주�
   assert.equal(autoVcWorkerCount(MIN_CORES, 1), 1); assert.equal(autoVcWorkerCount(MIN_CORES - 1, 1), 0);
   assert.deepEqual({ min: v.minCores, max: v.countMax, heap: v.heapMb, win: v.portal.cpuWindowMs }, { min: MIN_CORES, max: null, heap: null, win: null });
   const full = buildVcenterWorkerView({ status: mk(), registry, snapshot, env: { now, countMax: 12, heapMb: 2048, portalCpuWindowMs: 20_000 } });
-  assert.deepEqual({ max: full.countMax, heap: full.heapMb, win: full.portal.cpuWindowMs }, { max: 12, heap: 2048, win: 20_000 });
+  // 작업자 수 상한 = 설정의 상한과 코어에서 정한 상한(코어의 절반 — 재점검 반증 E-4) 가운데 작은 쪽. 코어를 모르면 설정의 상한 그대로(지어내지 않는다).
+  assert.deepEqual({ max: full.countMax, heap: full.heapMb, win: full.portal.cpuWindowMs }, { max: 4, heap: 2048, win: 20_000 });
+  assert.equal(buildVcenterWorkerView({ status: mk({ cores: 64 }), registry, snapshot, env: { now, countMax: 12 } }).countMax, 12);
+  assert.equal(buildVcenterWorkerView({ status: mk({ cores: null }), registry, snapshot, env: { now, countMax: 12 } }).countMax, 12);
   const few = buildVcenterWorkerView({ status: mk({ enabled: false, cores: MIN_CORES - 1 }), registry, snapshot, env: { now } });
   assert.equal(few.cannot.code, 'cores'); assert.ok(few.cannot.reason.includes(`코어 ${MIN_CORES}개부터`));
   // W-L11 — 코어 수를 모르면 자동 개수도 모른다(0 이 아니다)
@@ -369,7 +412,8 @@ test('비상용 끄기 · 켜짐의 판 — 환경 변수로 끄면 띄우지 �
     const g = await call('GET', '/collect-workers', 'admin');
     assert.deepEqual({ locked: g.j.vcenter.locked, code: g.j.vcenter.cannot?.code, plan: g.j.vcenter.plan }, { locked: true, code: 'locked', plan: null });
     assert.equal(g.j.vcenter.cannot.reason, settings.COLLECT_WORKERS_LOCKED_REASON);
-    assert.ok(g.j.vcenter.cannot.reason.includes('COLLECT_WORKERS_DISABLE=1'), '무엇으로 꺼 두었는지 · 어떻게 푸는지 말한다');
+    assert.ok(g.j.vcenter.cannot.reason.includes('환경 변수 COLLECT_WORKERS_DISABLE 로') && g.j.vcenter.cannot.reason.includes('그 변수를 지우고 포탈을 다시 시작'), '무엇으로 꺼 두었는지 · 어떻게 푸는지 말한다');
+    assert.ok(!g.j.vcenter.cannot.reason.includes('=1'), "값을 단정하지 않는다('yes' · 'true' 로도 걸린다)");
     const r = await call('PUT', '/collect-workers/vcenter', 'owner', { enabled: true });
     assert.deepEqual({ s: r.status, code: r.j.code }, { s: 409, code: 'cannot-locked' });
     assert.notEqual(fs.existsSync(FILE) && saved().vcenter.enabled, true, '거절된 켜기는 저장하지 않는다');

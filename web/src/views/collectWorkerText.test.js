@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import {
   intText, pctText, memText, durText, agoText, workerState, phaseText, targetStatus, headBadge, headDesc, summaryCards, notices, countChoices, restartText, writeLock, enableConfirm, DISABLE_CONFIRM,
-  limitNote, staleReadText, targetsDesc, OK_MSG_MS, whenText, readFailText, pollMs, POLL_MS, RECHECK_MS, problemCount,
+  limitNote, staleReadText, targetsDesc, OK_MSG_MS, whenText, readFailText, pollMs, POLL_MS, RECHECK_MS, problemCount, pinMoveText, pinValue, planDesc, MOVE_NOTE,
 } from './collectWorkerText.js';
 
 const NOW = 1_800_000_000_000;
@@ -119,7 +119,7 @@ describe('안내 — 정상이 아닐 때 무엇을 말하는가', () => {
     });
     const ns = notices(v, NOW);
     expect(ns.map((n) => [n.tone, n.worker || ''])).toEqual([['red', 'vc-1'], ['amber', 'vc-2'], ['amber', 'vc-3'], ['amber', ''], ['amber', '']]);
-    expect(ns[0].text).toContain('작업자 vc-1: 계속 죽어 멈췄습니다 — 10분 안에 5번 끝났습니다'); expect(ns[0].text).toContain('7곳은 이 포탈이 직접 수집');
+    expect(ns[0].text).toContain('작업자 vc-1: 멈췄습니다 — 10분 안에 5번 끝났습니다');   // 멈춘 까닭은 서버가 말한다(계속 죽음 · 판이 다름 · 디스크의 코드가 바뀜) — ‘계속 죽어’ 를 앞에 박지 않는다 expect(ns[0].text).toContain('7곳은 이 포탈이 직접 수집');
     expect(ns[0].text).toContain('포탈 로그에 ‘[collect-worker] vc-1’ 으로 시작하는 줄이 남습니다');
     expect(ns[1].text).toContain('작업자 vc-2: 다시 띄우는 중입니다 — 20초 전에 끝났습니다(종료 신호 SIGKILL)'); expect(ns[1].text).toContain('마지막 값(오래됨)');
     expect(ns[2].text).toContain('판정 요청 · 기록 12건이 한도를 넘어 처리되지 않았습니다'); expect(ns[2].text).toContain('거절로 답해');
@@ -301,15 +301,106 @@ describe('주기 조회 · 켜는 중 · 확인할 vCenter', () => {
   it('작업자는 멀쩡해도 vCenter 줄에 볼 것이 있으면 초록 ‘정상’ 이 아니다 — 확인할 vCenter 수', () => {
     const t = (o) => ({ phase: 'worker', status: 'connected', stale: false, lastOkAt: NOW - 1_000, late: false, ...o });
     expect(problemCount(base({ targets: [t()] }))).toBe(0);
-    expect(problemCount(base({ targets: [t(), t({ late: true }), t({ authStopped: true }), t({ stale: true }), t({ status: 'unreachable' }), t({ lastOkAt: null })] }))).toBe(5);
-    // 포탈이 수집하는 줄(넘기지 않은 것)은 세지 않는다
-    expect(problemCount(base({ targets: [t({ phase: 'portal', status: 'unreachable' }), t({ phase: 'edge', late: true })] }))).toBe(0);
+    // 판정은 줄의 상태 칸(targetStatus)과 한 벌이다 — 빨강 · 주황인 줄 수(따로 세면 배지의 수와 표의 줄 수가 어긋난다): 늦음 · 인증 멈춤 · 오래됨 · 연결 실패 · 수집 실패 · 넘기는 중 · 포탈에 둠 · 되가져옴
+    const rows = [t(), t({ late: true }), t({ authStopped: true }), t({ stale: true }), t({ status: 'unreachable' }), t({ lastError: 'x', lastErrorAt: NOW, lastOkAt: NOW - 5_000 }),
+      t({ phase: 'probation' }), t({ phase: 'kept' }), t({ phase: 'fallback' }), t({ lastOkAt: null })];
+    expect(problemCount(base({ targets: rows }), NOW)).toBe(rows.filter((r) => ['red', 'amber'].includes(targetStatus(r, { now: NOW }).color)).length);
+    expect(problemCount(base({ targets: rows }), NOW)).toBe(8);
+    // 포탈이 수집하는 줄(넘기지 않은 것) · 엣지 · 점검 중 · 사용 안 함은 세지 않는다
+    expect(problemCount(base({ targets: [t({ phase: 'portal', status: 'unreachable' }), t({ phase: 'site', late: true }), t({ phase: 'maintenance' }), t({ phase: 'disabled' })] }))).toBe(0);
     // 줄이 없으면(표를 못 받음) 요약의 수로
     expect(problemCount(base({ targets: undefined, summary: { late: 2, neverOk: 1 } }))).toBe(3);
     expect(problemCount(null)).toBe(0);
     const v = base({ targets: [t(), t({ late: true }), t({ status: 'unreachable' })] });
     expect(headBadge(v)).toEqual({ label: '켜짐 · 확인할 vCenter 2곳', color: 'amber' });
     expect(headBadge(base({ targets: [t()] })).color).toBe('green');
+  });
+});
+
+const jsx2 = fs.readFileSync(new URL('./CollectWorkers.jsx', import.meta.url), 'utf8');
+describe('재점검 2차 — 멈춘 까닭 · 오류 출력 · 저장 못 한 끄기 · 고정 옮기는 중 · 응답 없음', () => {
+  it('멈춘 까닭은 서버의 것 그대로 · 죽기 직전의 오류 출력을 함께 싣는다(있을 때만) · 띄우지 못한 까닭', () => {
+    const drift = notices(base({ workers: [{ name: 'vc-1', state: 'halted', vcenters: 3, haltReason: '포탈 코드가 디스크에서 바뀌었습니다(v3.96.0 → v3.97.0 — 업그레이드가 적용됐고 재시작을 기다리는 중) — 포탈이 재시작하면 작업자가 다시 뜹니다', tail: null }] }), NOW)[0];
+    expect(drift.text.startsWith('작업자 vc-1: 멈췄습니다 — 포탈 코드가 디스크에서 바뀌었습니다(')).toBe(true);
+    expect(drift.text).not.toContain('계속 죽어'); expect(drift.tail).toBeUndefined();
+    const oom = notices(base({ workers: [{ name: 'vc-2', state: 'halted', vcenters: 1, haltReason: '10분 안에 5번 끝났습니다(마지막: SIGABRT)', tail: ['FATAL ERROR: heap out of memory', ' 1: 0xb7c'] }] }), NOW)[0];
+    expect(oom.tail).toEqual(['FATAL ERROR: heap out of memory', ' 1: 0xb7c']);
+    expect(notices(base({ workers: [{ name: 'vc-3', state: 'halted' }] }), NOW)[0].text.startsWith('작업자 vc-3: 계속 죽어 멈췄습니다.')).toBe(true);
+    const again = notices(base({ workers: [{ name: 'vc-4', state: 'backoff', restarts: 1, tail: ['Error: x'], lastExit: { at: NOW - 3_000, code: null, signal: null, error: 'spawn EAGAIN' } }] }), NOW)[0];
+    expect(again.text).toContain(' · 3초 전에 띄우지 못했습니다: spawn EAGAIN'); expect(again.text).not.toContain('끝났습니다(띄우지'); expect(again.tail).toEqual(['Error: x']);
+    // 판이 달라 멈춘 작업자는 포탈 재시작으로만 풀린다 — '다시 시도' 가 듣지 않는다는 표지(화면이 단추를 달지 않는다) · 고장이 아니라 재시작 대기(주황)
+    const ver = notices(base({ workers: [{ name: 'vc-1', state: 'halted', haltKind: 'version', haltReason: '포탈 코드가 디스크에서 바뀌었습니다(…)' }] }), NOW)[0];
+    expect([ver.tone, ver.resume]).toEqual(['amber', false]);
+    expect([drift.tone, drift.resume, oom.resume]).toEqual(['red', true, true]);
+  });
+  it('끈 상태를 파일에 저장하지 못했으면 저장이 될 때까지 말한다(재시작하면 다시 켜진다) · 넘기는 중 안내는 작업자 프로세스가 죽는 경우를 따로 말한다', () => {
+    const off = base({ enabled: false, configured: { enabled: false, count: 0, pins: 0 }, workers: [], unsaved: true });
+    const ns = notices(off, NOW);
+    expect(ns[0]).toEqual({ tone: 'red', action: 'save-off', text: '끈 상태를 설정 파일에 저장하지 못했습니다 — 포탈이 재시작하면 다시 켜집니다. 설정 폴더의 권한 · 디스크를 확인한 뒤 ‘끈 상태 저장’ 을 누르세요(그때까지 꺼 두려면 환경 변수 COLLECT_WORKERS_DISABLE=1).' });
+    // 머리 설명은 '보여 주는 일만' 이라 하지 않는다(그 밖의 vCenter 폴러 · 장비 수집은 포탈에 남아 있다) · 미리 보기 설명은 손으로 정한 수를 '자동 계산' 이라 하지 않는다
+    expect(headDesc(base())).toBe('vCenter · VM 인벤토리 수집(접속 · 응답 해석)을 별도 프로세스가 맡습니다. 이 포탈 프로세스는 결과를 받아 합치고 적재합니다.');
+    expect(planDesc(base({ enabled: false, cores: 4, configured: { enabled: false, count: 2 }, plan: [{}, {}], summary: { eligible: 4 } }))).toBe('코어 4개 · 직접 수집 vCenter 4곳 — 작업자 수를 손으로 정해 둔 기준입니다(2개). VM 수가 고르게 나뉩니다. 켠 뒤에도 바꿀 수 있습니다.');
+    expect(planDesc(base({ enabled: false, cores: 16, configured: { enabled: false, count: 0 }, summary: { eligible: 29 } }))).toBe('코어 16개 · 직접 수집 vCenter 29곳 기준 자동 계산입니다(VM 수가 고르게). 켠 뒤에도 바꿀 수 있습니다.');
+    expect(notices({ ...off, unsaved: false }, NOW)).toEqual([]);
+    const pro = notices(base({ summary: { ...base().summary, probation: 2, handed: 27, assigned: 29 } }), NOW).find((n) => n.text.startsWith('vCenter 를 넘기는 중'));
+    expect(pro.text).toContain('그 전에 vCenter 수집이 실패한 주기는 이 포탈이 수집합니다(작업자 프로세스가 죽거나 뜨지 못하는 경우는 그 작업자가 멈출 때까지 기다린 뒤 되가져옵니다)');
+    expect(enableConfirm(base())).toContain('작업자 프로세스가 뜨지 못하면 멈출 때까지 잠시 값이 늦을 수 있습니다');
+  });
+  it('고정을 바꿨고 아직 옮기지 않았으면 그렇게 말한다 · 선택 상자의 값은 설정에 적힌 고정', () => {
+    expect(pinMoveText({ worker: 'vc-1', pin: 'vc-2' })).toBe('다음 주기에 옮깁니다: vc-1 → vc-2');
+    // 옮기는 조작(작업자 수 · 다시 배정)의 안내는 구성 값이 잠시 빌 수 있다는 것을 말한다(동등성 N2 — 숨기지 않는다)
+    expect(MOVE_NOTE).toBe('옮겨지는 vCenter 의 구성 값 · 태그는 새 작업자가 다시 읽을 때까지 잠시 빌 수 있습니다');
+    expect((jsx2.match(/\$\{MOVE_NOTE\}/g) || []).length).toBe(3);
+    expect([pinMoveText({ worker: 'vc-2', pin: 'vc-2' }), pinMoveText({ worker: 'vc-1', pin: null }), pinMoveText({ worker: null, pin: 'vc-2' }), pinMoveText({ worker: 'vc-1' }), pinMoveText(null)]).toEqual(['', '', '', '', '']);
+    expect([pinValue({ worker: 'vc-1', pin: 'vc-2', pinned: false }), pinValue({ worker: 'vc-1', pin: null, pinned: false }), pinValue({ worker: 'vc-3', pinned: true }), pinValue({ worker: 'vc-3', pinned: false }), pinValue(null)]).toEqual(['vc-2', '', 'vc-3', '', '']);
+  });
+  it('응답을 연달아 놓치는 작업자는 ‘수집 중’ 이 아니다', () => {
+    expect(workerState({ state: 'ready', inflight: 2, misses: 1 })).toEqual({ label: '응답 없음', color: 'amber' });   // 짧게 — 1024px 에서 작업자 표가 넘쳤다
+    // 머리 배지도 '정상' 이 아니다(줄은 응답 없음인데 머리는 초록이었다)
+    expect(headBadge(base({ workers: [{ name: 'vc-1', state: 'ready', misses: 2 }, { name: 'vc-2', state: 'ready', misses: 0 }] }))).toEqual({ label: '작업자 1개 응답 없음(확인 중)', color: 'amber' });
+    expect(workerState({ state: 'ready', inflight: 2, misses: 0 })).toEqual({ label: '수집 중', color: 'green' });
+    expect(workerState({ state: 'ready', inflight: 0 })).toEqual({ label: '대기', color: 'green' });
+  });
+  it('등록부를 못 읽었으면 수량 카드는 ‘—’ 다(0 이 아니다 — 서버가 null 을 준다)', () => {
+    const c = summaryCards(base({ enabled: false, registryUnread: true, summary: { ...base().summary, eligible: null, targets: null, site: null, vms: null, hosts: null } }), NOW).find((x) => x.k === 'targets');
+    expect(c.value).toBe('vCenter — · VM —');
+  });
+});
+
+describe('시험이 없던 판정(재확인 화면의 변이에서 살아남은 것)', () => {
+  const t = (o) => ({ phase: 'worker', status: 'connected', stale: false, lastOkAt: NOW - 1_000, late: false, ...o });
+  it('줄의 상태 — 되가져옴 사유 · 수집 실패는 작업자 줄에서 오류가 마지막 성공보다 **뒤**일 때만 · 인증 멈춤은 수집 대상일 때만', () => {
+    expect(targetStatus(t({ phase: 'fallback', fallbackReason: '수집 작업자 vc-1: 멈춰 있습니다 — 10분 안에 5번 끝났습니다' }), { now: NOW }))
+      .toEqual({ label: '포탈이 되가져옴', color: 'amber', note: '수집 작업자 vc-1: 멈춰 있습니다 — 10분 안에 5번 끝났습니다' });
+    expect(targetStatus(t({ lastError: 'x', lastErrorAt: NOW, lastOkAt: NOW - 1 }), { now: NOW }).label).toBe('수집 실패');
+    expect(targetStatus(t({ lastError: 'x', lastErrorAt: NOW - 1, lastOkAt: NOW - 1 }), { now: NOW }).label).toBe('수집 정상');   // 같은 때는 실패가 아니다(> 이지 >= 가 아니다)
+    expect(targetStatus(t({ lastError: 'x', lastErrorAt: NOW - 5, lastOkAt: NOW }), { now: NOW }).label).toBe('수집 정상');       // 그 뒤에 성공했다
+    expect(targetStatus(t({ phase: 'portal', lastError: 'x', lastErrorAt: NOW, lastOkAt: NOW - 1 }), { now: NOW }).label).toBe('수집 정상');   // 포탈이 수집하는 줄에는 작업자의 오류 기록을 읽지 않는다
+    // 점검 중 · 사용 안 함 · 엣지 위임은 인증 멈춤보다 먼저다(수집 대상이 아닌 줄에 '인증 실패로 멈춤' 이라 하지 않는다)
+    expect(['maintenance', 'disabled', 'site'].map((phase) => targetStatus(t({ phase, authStopped: true }), { now: NOW }).label)).toEqual(['점검 중', '사용 안 함', '엣지가 수집']);
+    expect(targetStatus(t({ authStopped: true }), { now: NOW }).label).toBe('인증 실패로 멈춤');
+    // 넘기는 중의 'N초째' 는 음수가 되지 않는다(서버 시각이 이 브라우저보다 앞설 때)
+    expect(targetStatus(t({ phase: 'probation', firstTryAt: NOW + 30_000 }), { now: NOW }).note).toBe('작업자의 첫 수집을 기다리는 중(0초째)');
+    expect(targetStatus(t({ phase: 'probation', firstTryAt: NOW - 245_000 }), { now: NOW }).note).toBe('작업자의 첫 수집을 기다리는 중(4분째)');
+  });
+  it('안내 · 카드 — 다음 시도는 음수가 되지 않는다 · 사유 없는 ‘켜 두었지만’ 은 말하지 않는다 · 엣지 0곳은 말하지 않는다 · 꺼진 화면의 서버 카드에 메모리', () => {
+    const late = notices(base({ workers: [{ name: 'vc-2', state: 'backoff', restarts: 1, nextStartAt: NOW - 9_000 }] }), NOW)[0].text;
+    expect(late).toContain('다음 시도 0초 뒤'); expect(late).not.toMatch(/-\d+초/);
+    // 켜 두었는데 돌지 않는 까닭을 모르면(reason 없음) '켜 두었지만 돌지 않음' 이라 단정하지 않는다
+    const off = base({ enabled: false, reason: null, configured: { enabled: true, count: 0 }, workers: [] });
+    expect(headBadge(off).label).toBe('꺼짐'); expect(notices(off, NOW)).toEqual([]);
+    expect(headBadge({ ...off, reason: '수집할 vCenter 가 없습니다' }).label).toBe('켜 두었지만 돌지 않음');
+    const card = (v) => summaryCards(v, NOW).find((c) => c.k === 'targets').sub;
+    expect(card(base({ summary: { ...base().summary, site: 0 } }))).not.toContain('법인 엣지');
+    expect(card(base({ summary: { ...base().summary, site: 2 } }))).toContain('법인 엣지가 수집 2곳은 그대로');
+    const server = summaryCards(base({ enabled: false }), NOW).find((c) => c.k === 'server');
+    expect(server.value).toBe('16코어'); expect(server.sub).toBe('메모리 64.0 GB · 쓸 수 있는 40.0 GB');
+    expect(summaryCards(base({ enabled: false, portal: { memTotal: null } }), NOW).find((c) => c.k === 'server').sub).toBe('');
+    // 등록부를 못 읽었을 때 같은 말을 두 줄로 하지 않는다(위 줄이 이미 말했다)
+    const unread = notices(base({ enabled: false, registryUnread: true, cannot: { code: 'registry', reason: 'vCenter 등록부를 읽지 못했습니다 — …' }, workers: [] }), NOW);
+    expect(unread).toHaveLength(1); expect(unread[0].tone).toBe('amber');
+    // 켜는 중에는 표 설명이 '켜면 …' 이 아니다
+    expect(targetsDesc(base({ enabled: false, applying: 'on' }))).toBe('다음 수집 주기부터 아래 vCenter 를 작업자에게 넘깁니다. 법인 엣지가 수집하는 vCenter 는 그대로 둡니다.');
   });
 });
 
@@ -327,7 +418,14 @@ describe('소스 규약', () => {
     expect(jsx).toMatch(/if \(!every\) return undefined;/);
     expect(jsx).not.toMatch(/setInterval\([^;]*\d{2}_?\d{3}\)/);   // 주기 숫자를 화면에 박지 않는다(pollMs 가 준다)
     // 쓰기 뒤에는 한 번 더 읽는다(저장 응답은 다음 수집 주기가 맞추기 전의 모습이다)
-    expect(jsx).toMatch(/setMsg\(\{ ok: true, text: okText \}\); setRecheck\(/);
+    expect(jsx).toMatch(/: \{ ok: true, text: okText \}\); setRecheck\(/);
+    // 서버가 경고를 달았으면(끄기는 됐지만 파일에 저장하지 못함) 성공 안내 대신 그 경고를 남긴다(실패 안내처럼 지우지 않는다)
+    expect(jsx).toMatch(/setMsg\(typeof r\?\.warning === 'string' && r\.warning \? \(r\.vcenter\?\.unsaved \? null : \{ ok: false, text: r\.warning \}\)/);
+    // 사유 줄은 마우스로도 키보드로도 펼친다(정적 렌더 시험은 처리기를 보지 못한다 — 소스로 고정)
+    expect(jsx).toMatch(/onClick=\{\(\) => toggle\(t\.id\)\} onKeyDown=\{\(e\) => \{ if \(e\.key === 'Enter' \|\| e\.key === ' '\)/);
+    // 켜는 중 · 끄는 중에는 끄기 말고 잠근다 · 재시작 대기로 멈춘 작업자에는 '다시 시도' 단추를 달지 않는다
+    expect(jsx).toMatch(/const locked = lockedOff \|\| !!error \|\| !!v\.applying;/);
+    expect(jsx).toMatch(/n\.tone === 'red' && n\.worker && n\.resume !== false && <button/);
     expect(jsx).toMatch(/setTimeout\(\(\) => \{ if \(!document\.hidden\) load\(\); \}, RECHECK_MS\)/);
     // 오류는 객체로 둔다(상태 코드 403 을 본다 — 글자로 바꾸면 주기 조회를 멈출 근거가 사라진다)
     expect(jsx).toMatch(/setError\(e instanceof Error \? e : new Error\(String\(e\)\)\)/);
@@ -336,9 +434,8 @@ describe('소스 규약', () => {
     expect(jsx).toMatch(/if \(r\?\.vcenter\) \{ seq\.current \+= 1; setData\(/);
     // 다시 읽기에 실패한 동안에는 ‘끄기’ 말고는 잠근다(낡은 값을 보고 바꾸지 않는다)
     expect(jsx).toMatch(/const lockedOff = lock !== '' \|\| busy !== '';/);
-    expect(jsx).toMatch(/const locked = lockedOff \|\| !!error;/);
     expect((jsx.match(/disabled=\{locked[ }|]/g) || []).length).toBeGreaterThanOrEqual(5);
-    expect((jsx.match(/disabled=\{lockedOff\}/g) || []).length).toBe(1);
+    expect((jsx.match(/disabled=\{lockedOff\}/g) || []).length).toBe(2);   // ‘끄기’ 와 ‘끈 상태 저장’(둘 다 끄는 쪽 — 안전한 방향) 둘뿐이다
     expect(jsx).toMatch(/disabled=\{lockedOff\} onClick=\{turnOff\}/);
   });
   it('시각은 조회와 따로 흐른다 · 상한은 정렬 뒤에 자른다 · 판정의 사본이 없다', () => {

@@ -8,7 +8,7 @@ import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
 import { requireChanged } from './changeResult.js';   // 실패 본문({ok:false})을 성공으로 읽지 않는다
 import {
   intText, pctText, memText, durText, agoText, workerState, phaseText, targetStatus, headBadge, headDesc, summaryCards, notices, countChoices, restartText,
-  writeLock, enableConfirm, DISABLE_CONFIRM, limitNote, staleReadText, targetsDesc, OK_MSG_MS, pollMs, RECHECK_MS,
+  writeLock, enableConfirm, pinMoveText, pinValue, planDesc, MOVE_NOTE, DISABLE_CONFIRM, limitNote, staleReadText, targetsDesc, OK_MSG_MS, pollMs, RECHECK_MS,
 } from './collectWorkerText.js';
 
 /**
@@ -92,7 +92,7 @@ export default function CollectWorkers({ initialData = null, initialError = null
   const unread = unreadMarkOf(data);
   const lock = writeLock(getCurrentUser(), { unreadLocked: saveLockedByUnread(unread) });
   const lockedOff = lock !== '' || busy !== '';          // ‘끄기’ — 다시 읽기에 실패한 동안에도 열어 둔다(머리말)
-  const locked = lockedOff || !!error;                    // 그 밖의 쓰기 — 낡은 값을 보고 바꾸지 않는다
+  const locked = lockedOff || !!error || !!v.applying;   // 그 밖의 쓰기 — 낡은 값을 보고 바꾸지 않는다 · 켜는 중 · 끄는 중(다음 주기가 맞추기 전)에도 잠근다
   const total = (v.targets || []).length;
   const cut = limitNote(total, TARGET_LIMIT);
   const badge = headBadge(v);
@@ -106,13 +106,17 @@ export default function CollectWorkers({ initialData = null, initialError = null
     try {
       const r = requireChanged(await fn());
       if (r?.vcenter) { seq.current += 1; setData((d) => ({ ...d, vcenter: r.vcenter })); setError(null); took(r.vcenter); }   // seq 를 올려, 먼저 떠난 조회의 늦은 응답이 방금 바꾼 값을 덮지 않게 한다
-      setMsg({ ok: true, text: okText }); setRecheck((n) => n + 1);
+      // 서버가 경고를 달았으면(끄기는 됐지만 파일에 저장하지 못함) 성공 안내 대신 그 경고를 남긴다(지우지 않는다)
+      //   같은 말을 화면의 안내 줄(unsaved)이 이미 하고 있으면 머리에 한 번 더 적지 않는다(재확인 화면 5: 빨간 글 두 덩어리)
+      setMsg(typeof r?.warning === 'string' && r.warning ? (r.vcenter?.unsaved ? null : { ok: false, text: r.warning }) : { ok: true, text: okText }); setRecheck((n) => n + 1);
     } catch (e) { setMsg({ ok: false, text: e.message || String(e) }); await load(); } finally { setBusy(''); }
   };
   const turnOn = () => { if (window.confirm(enableConfirm(v))) act('toggle', () => putJson('/admin/collect-workers/vcenter', { enabled: true }), '켰습니다 — 다음 수집 주기부터 vCenter 를 하나씩 넘깁니다.'); };
   const turnOff = () => { if (window.confirm(DISABLE_CONFIRM)) act('toggle', () => putJson('/admin/collect-workers/vcenter', { enabled: false }), '껐습니다 — 작업자가 끝난 뒤 이 포탈이 직접 수집합니다.'); };
-  const setCount = (n) => act('count', () => putJson('/admin/collect-workers/vcenter', { count: n }), n === 0 ? '작업자 수를 자동으로 두었습니다 — 다음 주기에 맞춥니다.' : `작업자 수를 ${n}개로 정했습니다 — 다음 주기에 맞춥니다.`);
-  const rebalance = () => act('rebalance', () => postJson('/admin/collect-workers/vcenter/rebalance', {}), '다음 주기에 배정을 처음부터 다시 계산합니다(고정은 지킵니다).');
+  // 끈 상태를 다시 저장한다(끄기는 됐지만 파일에 쓰지 못했을 때 — 확인 창 없이: 이미 꺼져 있다)
+  const saveOff = () => act('toggle', () => putJson('/admin/collect-workers/vcenter', { enabled: false }), '끈 상태를 저장했습니다.');
+  const setCount = (n) => act('count', () => putJson('/admin/collect-workers/vcenter', { count: n }), n === 0 ? `작업자 수를 자동으로 두었습니다 — 다음 주기에 맞춥니다(${MOVE_NOTE}).` : `작업자 수를 ${n}개로 정했습니다 — 다음 주기에 맞춥니다(${MOVE_NOTE}).`);
+  const rebalance = () => act('rebalance', () => postJson('/admin/collect-workers/vcenter/rebalance', {}), `다음 주기에 배정을 처음부터 다시 계산합니다(고정은 지킵니다 · ${MOVE_NOTE}).`);
   const resume = (name) => act(`resume:${name}`, () => postJson('/admin/collect-workers/vcenter/resume', { worker: name }), `작업자 ${name} 다시 띄우기를 요청했습니다.`);
   const pin = (id, worker) => act(`pin:${id}`, () => postJson('/admin/collect-workers/vcenter/pin', { id, worker }), worker ? `${worker} 에 고정했습니다 — 다음 주기에 옮깁니다.` : '고정을 풀었습니다.');
 
@@ -163,7 +167,12 @@ export default function CollectWorkers({ initialData = null, initialError = null
           {notes.map((n, i) => (
             <div key={i} className="flex gap wrap" data-cw-note={n.tone} style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 12.5, lineHeight: 1.6, padding: '3px 0', color: TONE[n.tone] || 'inherit', overflowWrap: 'anywhere' }}>
               <span style={{ minWidth: 0, flex: '1 1 260px' }}>{n.text}</span>
-              {n.tone === 'red' && n.worker && <button type="button" className="tab" style={{ flex: 'none', padding: '3px 10px' }} disabled={locked} onClick={() => resume(n.worker)}>{busy === `resume:${n.worker}` ? '요청 중…' : `${n.worker} 다시 시도`}</button>}
+              {Array.isArray(n.tail) && n.tail.length > 0 && <button type="button" className="tab" style={{ flex: 'none', padding: '3px 10px' }} aria-expanded={open.has(`tail:${n.worker}`)} onClick={() => toggle(`tail:${n.worker}`)}>{open.has(`tail:${n.worker}`) ? '출력 접기' : '마지막 경고 · 오류 출력 보기'}</button>}
+              {n.action === 'save-off' && <button type="button" className="tab" style={{ flex: 'none', padding: '3px 10px' }} disabled={lockedOff} onClick={saveOff}>{busy === 'toggle' ? '저장 중…' : '끈 상태 저장'}</button>}
+              {n.tone === 'red' && n.worker && n.resume !== false && <button type="button" className="tab" style={{ flex: 'none', padding: '3px 10px' }} disabled={locked} onClick={() => resume(n.worker)}>{busy === `resume:${n.worker}` ? '요청 중…' : `${n.worker} 다시 시도`}</button>}
+              {Array.isArray(n.tail) && n.tail.length > 0 && open.has(`tail:${n.worker}`) && (
+                <pre data-cw-tail={n.worker} tabIndex={0} style={{ flex: '1 1 100%', minWidth: 0, margin: '4px 0 2px', padding: 8, fontSize: 11, lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 220, overflow: 'auto', background: 'rgba(127,127,127,.12)', borderRadius: 6, color: 'inherit' }}>{n.tail.join('\n')}</pre>
+              )}
             </div>
           ))}
         </div>
@@ -198,8 +207,8 @@ export default function CollectWorkers({ initialData = null, initialError = null
 
       {!v.enabled && Array.isArray(v.plan) && v.plan.length > 0 && (
         <div className="card" style={{ padding: 14, marginBottom: 12, minWidth: 0 }}>
-          <div style={{ fontWeight: 700, marginBottom: 4 }}>켜면 이렇게 나눕니다</div>
-          <div className="muted" style={{ fontSize: 11.5, marginBottom: 8, lineHeight: 1.6 }}>코어 {intText(v.cores)}개 · 직접 수집 vCenter {intText(v.summary?.eligible)}곳 기준 자동 계산입니다(VM 수가 고르게). 켠 뒤에도 바꿀 수 있습니다.</div>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>{v.applying === 'on' ? '이렇게 나눕니다' : '켜면 이렇게 나눕니다'}</div>
+          <div className="muted" style={{ fontSize: 11.5, marginBottom: 8, lineHeight: 1.6 }}>{planDesc(v)}</div>
           <STable className="table" minWidth={520}>
             <thead><tr><th>작업자</th><th>vCenter</th><th>VM</th><th>가장 큰 vCenter</th></tr></thead>
             <tbody>{v.plan.map((p) => (
@@ -221,7 +230,7 @@ export default function CollectWorkers({ initialData = null, initialError = null
         <div className="card" style={{ padding: 14, marginBottom: 12, minWidth: 0, fontSize: 12.5, lineHeight: 1.8 }}>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>켜는 순서와 되돌리기</div>
           <div>1. 작업자 프로세스를 띄웁니다(이 서버 안 · 포트를 열지 않고 디스크에 쓰지 않습니다).</div>
-          <div>2. vCenter 마다 작업자의 첫 수집이 성공한 것을 확인한 뒤에 넘깁니다 — 그 전에 실패한 주기는 이 포탈이 수집해 화면의 값이 끊기지 않습니다.</div>
+          <div>2. vCenter 마다 작업자의 첫 수집이 성공한 것을 확인한 뒤에 넘깁니다 — 그 전에 vCenter 수집이 실패한 주기는 이 포탈이 수집합니다(인증 실패 · 장비 인증서 거부 · 시한 초과는 되받지 않습니다 · 작업자 프로세스가 뜨지 못하면 그 작업자가 멈출 때까지 값이 늦을 수 있습니다).</div>
           <div>3. 같은 vCenter 를 포탈과 작업자가 한 주기에 함께 수집하지 않습니다(인증 실패는 한 번만 시도합니다 — 계정 잠금 방지).</div>
           <div className="muted" style={{ marginTop: 6 }}>되돌리기 — ‘끄기’ 를 누르면 작업자가 끝난 뒤 이 포탈이 다시 직접 수집합니다. 작업자가 계속 죽으면 포탈이 스스로 되가져옵니다.</div>
           <div className="muted">바뀌지 않는 것 — 수집 주기 · 알람 판정 · 화면 · 권한 · 법인 엣지 위임 · 장비 인증서 승인(판정은 계속 이 포탈이 합니다).</div>
@@ -255,12 +264,13 @@ export default function CollectWorkers({ initialData = null, initialError = null
                   <td data-sort={phaseText(t)} style={{ whiteSpace: 'normal' }}>
                     {movable ? (
                       <>
-                        <Select sort={false} className="select" style={{ minWidth: 96 }} value={t.pinned ? t.worker : ''} disabled={locked} aria-label={`${t.name} 담당 작업자`}
+                        <Select sort={false} className="select" style={{ minWidth: 96 }} value={pinValue(t)} disabled={locked} aria-label={`${t.name} 담당 작업자`}
                           onChange={(e) => pin(t.id, e.target.value || null)}>
                           <option value="">{`자동(${t.worker || '—'})`}</option>
                           {workerNames.map((n) => <option key={n} value={n}>{`${n} 고정`}</option>)}
                         </Select>
                         {t.phase !== 'worker' && <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>{phaseText(t)}</div>}
+                        {pinMoveText(t) && <div className="muted" data-cw-pinmove="1" style={{ fontSize: 11, marginTop: 2, overflowWrap: 'anywhere' }}>{pinMoveText(t)}</div>}
                       </>
                     ) : <span style={{ whiteSpace: 'nowrap' }}>{phaseText(t)}</span>}
                   </td>

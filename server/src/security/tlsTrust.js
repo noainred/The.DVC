@@ -437,8 +437,11 @@ async function askPortalVerdict(socket, { sub, subsystem, mode, host, port, idNa
     ans = await workerAsk('tls-judge', { subsystem, mode, host, port, facts: tlsFactsOf(socket, { host, idName, cached }) });
   } catch (e) {
     const info = { subsystem, host, port, mode, reason: 'verdict-unavailable' };
+    // 포탈이 **답하지 못한** 것(시한 · 통로)과 **거절로 답한** 것을 가른다(util/workerMode.js askFail): 앞의 것은 vCenter 의 문제가 아니라 우리 쪽 장애다 —
+    //   표지를 달아 배분이 'vCenter 연결 실패' 대신 작업자 장애(유예)로 다루게 한다(재점검 반증 C-5: 포탈이 10초 멈추면 멀쩡한 vCenter 가 연결 실패로 적혔다). 닫히는 것은 같다.
+    const unanswered = e?.askFail !== 'refused';
     return { ok: false, reason: info.reason, fingerprint: null,
-      error: new TlsPeerError(`${sub.label} ${host}:${port} 인증서 판정을 받지 못해 연결을 끊었습니다(요청·자격증명은 보내지 않았습니다) — 수집 작업자가 포탈에 물었지만 답을 받지 못했습니다(${String(e?.message || e).slice(0, 120)}) — 다음 주기에 다시 시도합니다`, info) };
+      error: Object.assign(new TlsPeerError(`${sub.label} ${host}:${port} 인증서 판정을 받지 못해 연결을 끊었습니다(요청·자격증명은 보내지 않았습니다) — 수집 작업자가 포탈에 물었지만 답을 받지 못했습니다(${String(e?.message || e).slice(0, 120)}) — 다음 주기에 다시 시도합니다`, info), unanswered ? { workerFault: 'verdict-unavailable' } : {}) };
   }
   if (ans?.ok === true && KNOWN_VIA.has(ans.via)) return { ok: true, via: ans.via, reason: ans.reason || undefined, fingerprint: ans.fingerprint, meta: ans.meta || undefined };
   const info = { ...(ans?.info && typeof ans.info === 'object' ? ans.info : {}), subsystem, host, port, mode, reason: strOf(ans?.reason, 40) || 'rejected' };
