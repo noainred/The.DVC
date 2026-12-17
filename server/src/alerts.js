@@ -347,7 +347,7 @@ export function evaluate(snap, cfg = loadAlertConfig(), extra = null) {
       for (const h of (Array.isArray(extra.workers.halted) ? extra.workers.halted : []).slice(0, 16)) {
         if (!h || typeof h.name !== 'string') continue;
         out.push({ key: `cworker:${h.name}`, vcenterId: '', severity: 'warning', title: `수집 작업자 멈춤: ${h.name}`,
-          detail: `${String(h.reason || '사유 미상').slice(0, 300)} — 담당 vCenter ${Number.isFinite(h.vcenters) ? h.vcenters : '?'}곳은 이 포탈이 직접 수집 중입니다(${h.kind === 'version' ? '포탈을 재시작하면 작업자가 다시 뜹니다' : '설정 › 수집 작업자에서 원인을 확인하고 ‘다시 시도’'})` });
+          detail: `${String(h.reason || '사유 미상').slice(0, 300)} — ${h.vcenters === 0 ? '맡은 vCenter 는 없습니다' : `담당 vCenter ${Number.isFinite(h.vcenters) ? h.vcenters : '?'}곳은 이 포탈이 직접 수집 중입니다`}(${h.kind === 'version' ? '포탈을 재시작하면 작업자가 다시 뜹니다' : '설정 › 수집 작업자에서 원인을 확인하고 ‘다시 시도’'})` });
       }
     }
     // v2.768(점검 R3-C5-03): 위임 엣지의 보고 끊김은 '수집 실패(위험)' 가 아니라 '확인 불가' 다(healthReport 와 같은 판단) —

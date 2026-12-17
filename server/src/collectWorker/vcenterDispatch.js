@@ -287,7 +287,8 @@ export function vcenterWorkerStatus() {
  * 재점검 운영 4 · 반증 E-6: 멈춤이 설정 화면과 콘솔에만 보였다(알림 · 서비스 점검 · 중앙의 엣지 상태에 없었다). 비밀 없음(작업자 이름 · 수 · 멈춘 사유).
  */
 export function collectWorkersHealthStatus() {
-  if (!st.enabled) return { enabled: false, reason: st.reason || null };
+  // 꺼진 까닭이 '설정에서 끔' 이 아니면(설정은 켜졌는데 환경 변수 · 코어 · 대상 없음으로 돌지 않음) 그 까닭을 싣는다 — 서비스 점검이 '설정에서 꺼짐' 이라고 말하지 않게(마지막 재확인 운영)
+  if (!st.enabled) { const on = deps.settings()?.vcenter?.enabled === true; return { enabled: false, reason: st.reason || null, ...(on && st.reason ? { offText: String(st.reason).slice(0, 200) } : {}) }; }
   const rows = deps.sup.status().filter((w) => st.workers.includes(w.name));
   const halted = rows.filter((w) => w.state === 'halted').map((w) => ({ name: w.name, at: w.haltedAt ?? null, kind: w.haltKind === 'version' ? 'version' : 'deaths', reason: String(w.haltReason || '').slice(0, 300), vcenters: [...st.assign.values()].filter((n) => n === w.name).length }));
   // 멈춤 기준에는 못 미치지만 자주 다시 뜨는 작업자(긴 창 안에 3번 이상) — 죽을 때마다 그 vCenter 의 값이 한동안 '오래됨' 이다
@@ -301,9 +302,12 @@ export function collectWorkersHealthStatus() {
   const bits = [];
   // 풀 길은 멈춘 까닭에 따라 다르다 — 판이 달라 멈춘 것은 '다시 시도' 가 듣지 않는다(포탈 재시작).
   const byDeaths = halted.filter((h) => h.kind !== 'version'); const byVersion = halted.filter((h) => h.kind === 'version');
-  if (byDeaths.length) bits.push(`멈춘 작업자 ${byDeaths.map((h) => h.name).join(' · ')}(그 vCenter 는 포탈이 직접 수집 — 설정 › 수집 작업자에서 다시 시도)`);
-  if (byVersion.length) bits.push(`포탈 재시작을 기다리는 작업자 ${byVersion.map((h) => h.name).join(' · ')}(업그레이드가 적용됐습니다 — 그 vCenter 는 포탈이 직접 수집 · 재시작하면 다시 뜹니다)`);
-  if (flappy.length) bits.push(`자주 다시 뜨는 작업자 ${flappy.join(' · ')} — 설정 › 수집 작업자에서 마지막 오류 출력을 확인하세요`);
+  //   '그 vCenter 는 포탈이 직접 수집' 은 맡은 vCenter 가 있을 때만 말한다(0곳인 작업자에 '0곳은 포탈이 수집' 이라 하지 않는다)
+  const held = (list) => (list.some((h) => h.vcenters > 0) ? '그 vCenter 는 포탈이 직접 수집' : '맡은 vCenter 없음');
+  if (byDeaths.length) bits.push(`멈춘 작업자 ${byDeaths.map((h) => h.name).join(' · ')}(${held(byDeaths)} — 설정 › 수집 작업자에서 다시 시도)`);
+  if (byVersion.length) bits.push(`포탈 재시작을 기다리는 작업자 ${byVersion.map((h) => h.name).join(' · ')}(업그레이드가 적용됐습니다 — ${held(byVersion)} · 재시작하면 다시 뜹니다)`);
+  //   준비된 작업자의 꼬리는 화면에 싣지 않는다 — 볼 곳은 포탈 로그다(끝날 때마다 '[collect-worker] <이름>: 끝났습니다(…)' 와 그 앞의 출력 줄이 남는다)
+  if (flappy.length) bits.push(`자주 다시 뜨는 작업자 ${flappy.join(' · ')} — 포탈 로그에서 ‘[collect-worker]’ 로 시작하는 줄(끝난 까닭 · 출력)을 확인하세요`);
   if (down.length) bits.push(`다시 띄우는 중 ${down.join(' · ')}`);
   if (faulting) bits.push(`작업자 쪽 장애로 값이 오래된 vCenter ${faulting}곳`);
   if (kept) bits.push(`확인에 실패해 포탈에 둔 vCenter ${kept}곳`);

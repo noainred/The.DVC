@@ -194,7 +194,7 @@ export function createSupervisor(over = {}) {
   /** 끝난 까닭의 실마리(stderr 꼬리에서) — 힙 부족이면 조치를 말한다. */
   //   **마지막으로 끝난 그 실행**이 Node 의 치명 오류 줄(틀 없는 출력)로 힙 부족을 말했을 때만(재확인 반증 N-1: 꼬리를 다시 뜰 때 비우지 않고 일상 경고 줄까지 훑어, 장비가 준 글에
   //   'Allocation failed' 가 있으면 SIGKILL 로 죽어도 힙 부족이라 안내했다 — 그 글이 알림 · 엣지 상태로 나갔다).
-  const tailHint = (w) => (w.exitOom ? ` — 메모리(힙) 부족으로 끝났습니다: 환경 변수 COLLECT_WORKER_HEAP_MB(지금 ${WORKER_HEAP_MB})를 올리거나 작업자 수를 늘려 vCenter 를 나누세요` : '');
+  const tailHint = (w) => (w.exitOom ? ` — 메모리(힙) 부족으로 끝났습니다: 환경 변수 COLLECT_WORKER_HEAP_MB(지금 ${WORKER_HEAP_MB})를 올리거나, 작업자 수를 늘린 뒤 ‘다시 배정’ 으로 vCenter 를 나누세요` : '');
   /**
    * 통로로 보낸다 — **콜백을 준다**(점검 C1): 콜백 없이 보내다 실패하면(통로가 닫힘 — 작업자가 방금 죽음) Node 는 던지지 않고 ChildProcess 에 'error' 이벤트를 낸다.
    * 듣는 곳이 없으면 그 이벤트가 포탈의 uncaughtException 이 된다(try/catch 로는 잡히지 않는다). 실패는 onErr 로 돌려준다.
@@ -288,6 +288,8 @@ export function createSupervisor(over = {}) {
       //   두 작업자의 스택이 섞이면 누구 것인지 알 수 없었다(재점검 운영 4). 표준 출력(journal)에도 같은 머리로(재확인 운영: 로그 버퍼에만 붙어 journalctl 로 보는 운영자에게는 그대로였다).
       //   콘솔 줄(틀)은 그대로 둔다 — 포탈이 직접 수집할 때와 같은 줄이어야 로그 분석 규칙(줄 머리의 [태그])이 같이 맞는다.
       const head = framed ? '' : `[collect-worker] ${w.name} 출력: `;
+      // 우리가 일부러 준 표지(--allow-worker)에 Node 가 작업자를 띄울 때마다 찍는 경고 두 줄은 어디에도 싣지 않는다(운영자가 할 일이 없는 줄이 뜰 때마다 '작업자 출력' 으로 찍혔다 — 마지막 재확인 운영 3)
+      if (!framed && NODE_FLAG_NOISE.test(text1)) return;
       deps.echo(which, framed ? `${text1}\n` : `${text1.split('\n').map((l) => `${head}${l}`).join('\n')}\n`, stream);
       // 꼬리(stderr 만 — 경고 · 오류 · 치명 오류): 상한과 무관하게 쥔다(죽기 직전의 줄이 상한에 걸려 버려지면 원인을 잃는다). 줄마다 자른다.
       if (which === 'stderr' && !framed && /heap out of memory|Allocation failed - JavaScript heap/i.test(text1)) w.oom = true;
@@ -295,9 +297,6 @@ export function createSupervisor(over = {}) {
         for (const l of text1.split('\n')) { if (l.trim()) w.tail.push(l.length > TAIL_LINE_MAX ? `${l.slice(0, TAIL_LINE_MAX)}…` : l); }
         if (w.tail.length > TAIL_LINES) w.tail.splice(0, w.tail.length - TAIL_LINES);
       }
-      // 우리가 일부러 준 표지(--allow-worker — SOAP 해석 스레드)에 Node 가 작업자를 띄울 때마다 찍는 경고 두 줄은 포탈 로그에 싣지 않는다(표준 출력에는 흐른다):
-      //   운영자가 할 일이 없는 줄이 작업자가 뜰 때마다 경고로 쌓이고 로그 분석의 경고 수를 올린다.
-      if (NODE_FLAG_NOISE.test(text1)) return;
       const now = deps.now();
       if (now - w.logAt >= deps.logWindowMs || now < w.logAt) { w.logAt = now; w.logN = 0; }
       w.logN += 1;

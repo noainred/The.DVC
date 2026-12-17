@@ -339,7 +339,7 @@ test('감독 — stderr 꼬리가 멈춘 사유에 실린다(힙 부족이면 �
   a.f.last().end(null, 'SIGABRT');
   const w = a.sup.get('w');
   assert.equal(w.state, 'halted');
-  assert.match(w.haltReason, /끝났습니다\(마지막: SIGABRT\) — 메모리\(힙\) 부족으로 끝났습니다: 환경 변수 COLLECT_WORKER_HEAP_MB\(지금 \d+\)를 올리거나 작업자 수를 늘려 vCenter 를 나누세요$/);
+  assert.match(w.haltReason, /끝났습니다\(마지막: SIGABRT\) — 메모리\(힙\) 부족으로 끝났습니다: 환경 변수 COLLECT_WORKER_HEAP_MB\(지금 \d+\)를 올리거나, 작업자 수를 늘린 뒤 ‘다시 배정’ 으로 vCenter 를 나누세요$/);
   assert.ok(w.haltTail.some((l) => l.includes('heap out of memory')));
   // 힙 부족 안내는 **끝난 그 실행**이 Node 의 치명 오류 줄(틀 없는 출력)로 말했을 때만(재확인 반증 N-1 — 재현: 일상 경고 줄에 'Allocation failed' 가 든 뒤 SIGKILL 로 죽여도 힙 부족이라 안내했다)
   const fp = mk({ haltAfter: 2 });
@@ -670,6 +670,11 @@ test('재확인 — 작업자 이름은 인자로(프로세스 제목을 덮지 
   c.stderr.emit('data', 'Error: 모듈 적재 실패\n    at x (file.js:1)\n\x1ew\x1f[vmcfg] vc-a 갱신 실패\x1d\n');
   assert.deepEqual(logged, [['error', '[collect-worker] vc-7 출력: Error: 모듈 적재 실패'], ['error', '[collect-worker] vc-7 출력:     at x (file.js:1)'], ['warn', '[vmcfg] vc-a 갱신 실패']]);
   assert.deepEqual(echoed.map(([, t]) => t), ['[collect-worker] vc-7 출력: Error: 모듈 적재 실패\n', '[collect-worker] vc-7 출력:     at x (file.js:1)\n', '[vmcfg] vc-a 갱신 실패\n']);
+  // 우리가 준 표지(--allow-worker)에 Node 가 작업자를 띄울 때마다 찍는 경고 두 줄은 어디에도 싣지 않는다(로그 버퍼 · 표준 출력 · 꼬리)
+  const n0 = [logged.length, echoed.length];
+  c.stderr.emit('data', '(node:4242) SecurityWarning: The flag --allow-worker must be used with extreme caution. It could invalidate the permission model.\n(Use `node --trace-warnings ...` to show where the warning was created)\n');
+  assert.deepEqual([logged.length, echoed.length], n0);
+  assert.ok(!a.sup.get('vc-7').tail.some((l) => l.includes('SecurityWarning')));
 
   // 멈춘 종류: 계속 죽음(deaths — 사람의 '다시 시도') / 판이 다름(version — 포탈 재시작으로만) · 다시 시도하면 지워진다
   const d = mk({ haltAfter: 1 });
@@ -713,7 +718,8 @@ test('재확인 — 멈춘 작업자에는 새 대상 · 다시 배정을 붙이
   // 서비스 점검 문구: 재시작 대기는 '다시 시도' 를 권하지 않는다
   let h = disp.collectWorkersHealthStatus();
   assert.deepEqual(h.halted.map((x) => [x.name, x.kind]), [['vc-2', 'version']]);
-  assert.match(h.warnText, /^포탈 재시작을 기다리는 작업자 vc-2\(업그레이드가 적용됐습니다 — 그 vCenter 는 포탈이 직접 수집 · 재시작하면 다시 뜹니다\)$/);
+  //   맡은 vCenter 가 없는 작업자에 '그 vCenter 는 포탈이 직접 수집' 이라 하지 않는다
+  assert.match(h.warnText, /^포탈 재시작을 기다리는 작업자 vc-2\(업그레이드가 적용됐습니다 — 맡은 vCenter 없음 · 재시작하면 다시 뜹니다\)$/);
   assert.ok(!h.warnText.includes('다시 시도'));
   assert.equal(disp.versionHaltReason('vc-2').startsWith('포탈 코드가 디스크에서 바뀌었습니다'), true);
   assert.equal(disp.versionHaltReason('vc-1'), null);
@@ -733,7 +739,7 @@ test('재확인 — 멈춘 작업자에는 새 대상 · 다시 배정을 붙이
   sup.mode.set('a', 'gone'); await disp.collectVcenter(reg[0]).catch(() => {});
   h = disp.collectWorkersHealthStatus();
   assert.equal(h.warn, true);
-  assert.equal(h.warnText, `자주 다시 뜨는 작업자 vc-1(최근 1시간 ${disp.FLAPPY_EXITS}번) — 설정 › 수집 작업자에서 마지막 오류 출력을 확인하세요 / 작업자 쪽 장애로 값이 오래된 vCenter 1곳`);
+  assert.equal(h.warnText, `자주 다시 뜨는 작업자 vc-1(최근 1시간 ${disp.FLAPPY_EXITS}번) — 포탈 로그에서 ‘[collect-worker]’ 로 시작하는 줄(끝난 까닭 · 출력)을 확인하세요 / 작업자 쪽 장애로 값이 오래된 vCenter 1곳`);
   sup.mode.set('a', 'ok'); await disp.collectVcenter(reg[0]);
   Object.assign(sup.states.get('vc-1'), { recentExits: 0, state: 'halted', haltKind: 'deaths', haltReason: '60분 안에 6번 끝났습니다(마지막: 종료 코드 1)' });
   h = disp.collectWorkersHealthStatus();
@@ -763,6 +769,21 @@ test('재확인 — 화면 본문: 꼬리는 로그 조회와 같은 가림을 �
   const got = alerts.evaluate(snap, cfg, { workers: { enabled: true, halted: [{ name: 'vc-1', kind: 'version', reason: '판이 다릅니다', vcenters: 3 }, { name: 'vc-2', kind: 'deaths', reason: '10분 안에 5번', vcenters: 2 }] } }).filter((x) => x.key.startsWith('cworker:'));
   assert.ok(got[0].detail.endsWith('(포탈을 재시작하면 작업자가 다시 뜹니다)') && !got[0].detail.includes('다시 시도'));
   assert.ok(got[1].detail.endsWith('(설정 › 수집 작업자에서 원인을 확인하고 ‘다시 시도’)'));
+  assert.ok(got[0].detail.includes('담당 vCenter 3곳은 이 포탈이 직접 수집 중입니다'));
+  const none0 = alerts.evaluate(snap, cfg, { workers: { enabled: true, halted: [{ name: 'vc-3', kind: 'deaths', reason: 'x', vcenters: 0 }] } }).find((x) => x.key === 'cworker:vc-3');
+  assert.ok(none0.detail.includes('맡은 vCenter 는 없습니다') && !none0.detail.includes('0곳'), none0.detail);
+  // 서비스 점검: 설정은 켜졌는데 다른 까닭(환경 변수 · 코어 · 대상 없음)으로 돌지 않으면 그 까닭을 말한다('설정에서 꺼짐' 이라 단정하지 않는다)
+  const { pollerCheck } = await import('../src/health/services.js');
+  mkDisp({ cfg: { enabled: true, count: 0, pins: {} }, over: { unlocked: () => false } });
+  await disp.syncVcenterWorkers(REG(['a']));
+  const offBy = disp.collectWorkersHealthStatus();
+  assert.deepEqual({ en: offBy.enabled, has: offBy.offText.startsWith('환경 변수 COLLECT_WORKERS_DISABLE 로') }, { en: false, has: true });
+  assert.deepEqual({ st: pollerCheck(offBy).status, d: pollerCheck(offBy).detail.startsWith('비활성 — 환경 변수 COLLECT_WORKERS_DISABLE 로') }, { st: 'off', d: true });
+  mkDisp({ cfg: { enabled: false, count: 0, pins: {} } });
+  await disp.syncVcenterWorkers(REG(['a']));
+  assert.equal(disp.collectWorkersHealthStatus().offText, undefined);
+  assert.equal(pollerCheck(disp.collectWorkersHealthStatus()).detail, '비활성(설정에서 꺼짐)');
+  assert.equal(pollerCheck({ enabled: false }).detail, '비활성(설정에서 꺼짐)', '다른 폴러의 꺼짐 문구는 그대로');
 });
 
 test('재확인 — 포탈 출력이 밀리면 작업자 쪽 읽기를 멈췄다가 비워지면 잇는다: 출력마다 대기 하나 · 끊겨도 푼다(공용 waitDrain)', async () => {

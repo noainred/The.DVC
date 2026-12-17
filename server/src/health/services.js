@@ -259,7 +259,8 @@ export function pollerEnabled(st) {
  *  · 실행 기록이 없는데 기동 후 그 경계를 넘겼으면 warn(v2.590 W1 — '한 번도 안 돌았다' 를 정상으로 칠하지 않는다)
  */
 export function pollerCheck(st, { now = Date.now(), uptimeMs = process.uptime() * 1000 } = {}) {
-  if (!pollerEnabled(st)) return { status: 'off', detail: '비활성(설정에서 꺼짐)', at: now };
+  // 꺼진 까닭을 상태가 말하면(offText — 설정은 켜졌는데 다른 까닭으로 돌지 않음: 수집 작업자의 환경 변수 · 코어 부족) 그대로 보인다('설정에서 꺼짐' 이라 단정하지 않는다)
+  if (!pollerEnabled(st)) return { status: 'off', detail: typeof st?.offText === 'string' && st.offText ? `비활성 — ${st.offText.slice(0, 200)}` : '비활성(설정에서 꺼짐)', at: now };
   // 164회차(결정 6): 마지막 시도가 긴급중단으로 멈췄으면(상태 · lastRun · lastResult 의 emergencyStop) 장애(주의)도 정상(활성)도 아니다 — 의도한 정지라고 말한다.
   if (st && [st, st.lastRun, st.lastResult].some((x) => x && typeof x === 'object' && x.emergencyStop === true)) {
     return { status: 'off', detail: '긴급중단으로 멈춤 — 의도한 정지입니다(2인 승인으로 해제하면 다음 주기 · 다음 수집 뒤 다시 돕니다)', at: pollerLastAt(st) ?? now };
