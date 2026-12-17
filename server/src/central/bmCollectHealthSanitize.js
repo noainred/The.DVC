@@ -1,11 +1,11 @@
 /**
  * central/bmCollectHealthSanitize.js — 엣지 봉투의 **수집 건강**(`collectHealth` — 6단계) 정제(순수 · 화이트리스트).
  *
- * 규약(edge.md — 엣지가 보낸 것은 정제한다): 아는 필드만 · 객체만 · 수는 numOrNull(문자열 수치는 수로 · 못 읽으면 null — 0 으로 두지 않는다) ·
+ * 규약(edge.md — 엣지가 보낸 것은 정제한다): 아는 필드만 · 객체만 · 수는 decNumOrNull(십진 문자열 수치는 수로 · 못 읽으면 null — 0 으로 두지 않는다) ·
  *   사유 code · 칸 · 상태는 열거 밖이면 버린다 · 법인 id 는 형식 검사 · 상한(사유 32 · 법인 64 · 추이 200점) · 엣지 시각은 수신 시각으로 자른다(clampEdgeTs).
  *   ⚠ 중앙은 다시 판정하지 않는다 — cells(기준 대조)는 엣지가 만든 것을 열거로만 거른다.
  */
-import { numOrNull } from '../util/numOrNull.js';
+import { decNumOrNull } from '../util/decNumOrNull.js'; // 2026-12-17(11-20 의심): 엣지 봉투 수치는 십진 표기만('0x10' → null)
 import { strOf } from '../util/coercionTrap.js';
 import { clampEdgeTs } from '../util/clampEdgeTs.js';
 import { HEALTH_REASON_CODES, NODE_FLAGS, NODE_ERRORS } from '../bmusage/collectHealth.js';
@@ -19,7 +19,7 @@ const STATES = new Set(['auth', 'osOnly', 'osOnlyUnread', 'idracOnlyUnread']);
 const CELL = new Set(['true', 'false', 'unread']);
 const VC_RE = /^[A-Za-z0-9._:@-]{0,128}$/;
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const N = numOrNull;
+const N = decNumOrNull;
 
 function cleanNode(x, now) {
   if (!isObj(x)) return null;

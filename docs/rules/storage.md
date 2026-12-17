@@ -856,10 +856,10 @@
   - **엣지 새 export 필드**(`counters.disks`) = 중앙 화이트리스트 `bmstor/diskMap.js sanitizeDiskMap`(엣지 회신 · `io_last.disks_json` 되살리기가 같은 함수 — 이름 32자 이하 · `WHOLE_DISK_RE` · 값 6개 · 0 이상 · 상한 `DISK_MAP_MAX` 1024 넘으면 맵째 버림).
     위임 결과(`/api/central/bmstor-result`)는 잡 하나에 그 엣지 서버 **전부**가 실린다 — `archScan.BIG_JSON_SMALL` 의 '서버 1대 단위' 는 틀린 기록이라 지우고 **BIG_JSON 등록** · 엣지는 gzip. 현황 응답(`agg.aggregate`)에는 counters 를 싣지 않는다.
   - **반증 1인 지적 반영(확정 8건)**: ① 합계 기준(구버전 엣지)은 **디스크 수(`io_last.n_disks`)가 바뀐 구간을 모름**(튄 평균이 피크로 30일 남던 것) ② **낡은 디스크 맵** — 구판으로 내렸다 올리면 구판이 ts · 합계만 바꾼다 → 맵을 쓴 수집 `disks_ts` 가 `ts` 와 같을 때만
-    ③ 구버전 엣지 서버의 바쁨은 사유 `busy-avg-unknown`(‘표본 없음’ 이 아니다) · 묶음 바쁨 피크는 평균 없는 구성원의 2초 표본도(최댓값이라 일부여도 하한) ④ **시간 열(rd/wr/io_ticks)은 커널이 unsigned int 로 찍어 2^32 ms 에서 돈다** —
+    ③ 구버전 엣지 서버의 바쁨은 사유 `busy-avg-unknown`(‘표본 없음’ 이 아니다) · 묶음 바쁨 피크는 평균 없는 구성원의 2초 표본도(최댓값이라 일부여도 하한) ④ **시간 열(rd/wr/io_ticks)은 커널이 unsigned int 로 찍어 2^32 ms 에서 돈다**(근거 확인 2026-12-17 — `block/genhd.c diskstats_show`: v3.10 `%u`+`jiffies_to_msecs` · master `(unsigned int)div_u64` · idrac-server.md '11-20 남은 의심 정리' ④) —
     섹터가 늘었는데 ticks 만 줄면 넘침으로 보정(`diskstats.tickDelta` · rw_ticks 는 두 열 합이라 두 번까지) · 보정 값이 경과보다 크면 그 디스크는 바쁨에서만 뺀다(2초 표본도 같은 규칙 · 바쁨을 잰 디스크가 없으면 null)
     ⑤ **연속 재부팅** — uptime 차가 수집 시각 차보다 max(120초, 25%) 넘게 작으면 모름 ⑥ 합이 모두 0 이면 피크도 0(`p || null` 금지) ⑦ 원시 순위 피크도 행마다 max(2초 표본, 구간 평균)
-    ⑧ `san:all` 피크 합은 평균 합 아래로 내려가지 않게. 그 밖: 구판 중앙(1MB 한도)이 413 이면 엣지가 **디스크별 맵만 빼고 한 번 더** 보낸다(`bmstorWorker.dropDiskMaps`) · 디스크 맵 값은 안전 정수 이하만.
+    ⑧ `san:all` 피크 합은 평균 합 아래로 내려가지 않게(2026-12-17 `ioSeries.sanAllPeakRaw` + 전용 시험 `bmPending1217` ③). 그 밖: 구판 중앙(1MB 한도)이 413 이면 엣지가 **디스크별 맵만 빼고 한 번 더** 보낸다(`bmstorWorker.dropDiskMaps`) · 디스크 맵 값은 안전 정수 이하만.
     테스트 가 객체 리터럴 `__proto__:` 로 정제를 검사하던 것은 **공허한 검사**였다(자기 키가 아니라 프로토타입) — JSON.parse 입력으로 바꿨다. 변이 20/20.
 - ⚠⚠ **v2.926(릴리스 2.931.0) — 아이실론 노드 부하 시계열(네트워크 In/Out · 디스크 쓰기/읽기 · CPU). 규칙은 `storage/nodeLoad.js`(순수), 적재·조회는 `db.js`(`saveNodeLoadPoint`·`nodeLoadQuery`), 수집 키는 `collectors/isilonNodeLoad.js`, 화면은 `views/tools/storageNodeLoad/`**
   (사용자 요청 "노드별 io network 부하를 저장하고 차트로" · "기간별 시간별로 이전 기록" · "Disk io 추가" · 성능 추천 ①CPU ④잡 엔진 ⑤지난주 비교 — Claude Design 시안 v2 컨펌,

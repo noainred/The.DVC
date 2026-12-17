@@ -1392,6 +1392,10 @@ api.get('/tools/bm-usage/edges', toolsPerm, async (req, res) => {
         skippedCounts: snap && !allowed ? (snap.skippedCounts || {}) : null,
         // 5회차 D1: 잘린 대수는 엣지 전체(다른 법인 서버 포함)의 수 — 범위 계정에는 잘렸다는 사실(true)만(다른 법인 대수를 주지 않는다)
         truncated: !allowed ? (snap?.truncated || 0) : (snap?.truncated ? true : 0),
+        // 2026-12-17(11-20 의심): 중앙 정제가 버린 것 — 표에 없는 칸 수(sanitizeUnknown — 이 중앙보다 새 판 엣지 · 가짜 엣지)와 객체 아닌 원소 수(sanitizeDropped).
+        //   엣지 전체의 수라 전체 범위만(위 truncated 와 같은 판단) — 범위 계정에는 싣지 않는다(사실 자체가 엣지 운영 정보).
+        sanitized: !allowed && snap && (snap.sanitizeUnknown || snap.sanitizeDropped)
+          ? { unknown: Number(snap.sanitizeUnknown) || 0, dropped: Number(snap.sanitizeDropped) || 0 } : null,
         // v2.919: 엣지가 판정한 성능 항목 — 보이는 대상의 것만 · 목록에는 code 표만(근거·장치별은 /tools/bm-usage/perf/:key) · 기준값은 그 엣지 설정.
         perf: snap ? (isAdmin ? (l) => l : (l) => maskBmList(l, em))((snap.perf || []).filter((p) => keys.has(t(p.key))).map(compactPerf)) : [],
         perfThresholds: snap?.perfThresholds || null,

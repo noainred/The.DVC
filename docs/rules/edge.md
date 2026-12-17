@@ -1019,6 +1019,7 @@
      바뀌는 것은 예전 bad-body 였던 이 경우의 kind · 사유뿐이다. 이 사다리를 쓰는 화면 문구 맵 다섯(edgeLogText FETCH_KIND_TEXT · EmptyInvModal · focusMonText WAKE_TEXT · isiduText EDGE_CALL_TEXT · tokenCheckText)에 too-large 를 넣었다
      (그 밖 호출부 — bmTop · bmCapacity · bmLogs · bmCompare · bmPerfOps · 스냅샷 대행 — 는 kind · reason 을 그대로 넘긴다 · kind 로 분기하는 서버 코드는 edgeLogPull 의 접두 규칙 · routes/api/{edgeLog,bmFolders,bmCompare,bmTop}.js · central/isiduRemote.js 이고(재확인 정정 — 처음엔 '접두 규칙뿐' 이라 적었다), 어느 곳도 too-large 를 따로 고르지 않아 bad-body 와 같은 갈래로 간다. 웹의 kind 원문 표시 두 곳(bmUsageText 마지막 시도 문구 · BmCollectHealth 마지막 시도 칸)은 공용 낱말 표 `EDGE_PULL_FAIL_LABEL` 로 바꿨다).
   ④ 엣지 스냅샷 응답 정제의 code 표는 `bmusage/snapshot/command.js SNAPSHOT_CODES` 하나(예전 사본에 auth-unresolved 가 없어 엣지의 ‘참조 미해석’ 이 ssh-error 로 바뀌었다).
+  ⑤ (2026-12-17 11-20 의심 정리) 대상 안 시각 license.at · hbaBasis.at 도 수신 시각으로(원본 그 객체 atRaw) · 봉투 수치는 십진 표기만(`util/decNumOrNull.js` — 하위 정제기 포함) · 버린 수를 엣지 표에 · 정비 창 배포 응답 `serverNow` 로 엣지가 중앙 사건 시각을 자기 시계로 옮김. 상세 `docs/rules/idrac-server.md` '11-20 남은 의심 정리'.
 
 - **본문 파싱 전 판정(`bigJsonGate` 판정기) · 오류 처리기는 기록하지 않는다 — 엣지 토큰 `lastUsedAt` 은 centralRouter 인증 미들웨어 한 곳**(보안 잔여 11-27 L4 · 2026-11-08 감사 B-3 ·
   회귀 `server/test/secResidual1127Csp.test.js` T1~T6):

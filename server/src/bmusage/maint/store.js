@@ -529,13 +529,48 @@ export const historyRecency = (w) => {
   if (Number.isFinite(del)) return end ? Math.min(end, del) : del;
   return Math.max(end, Number(w.endedAt) || 0);
 };
+/*
+ * 2026-12-17(베어메탈 11-20 의심 — 정비 창 시계 차): 중앙이 찍은 **사건 시각**(만든 at · 재확인 confirmedAt · 지금 끝내기 endedAt · 지운 deleted.at)은
+ *   중앙 시계다. 엣지는 자기 시계로 찍은 표본에 창을 대 보므로, 두 시계가 δ 어긋나면 지난 구간이 δ 만큼 어긋났다 — 특히 만든 시각(w.at — 지난 구간의 시작,
+ *   judge.effectiveOccurrences born)이 엣지 시계보다 미래면 진행 중 발생의 앞부분이 지난 구간에서 빠졌다.
+ *   중앙이 인출 응답에 자기 시각(serverNow)을 싣고, 엣지는 요청 전후 시각의 가운데와 견줘 시계 차를 잰다(오차 ≤ 왕복의 절반).
+ *   ⚠ 일정(schedule — 사람이 정한 벽시계 시각) · endedOccStart(일정의 발생 시작 — 대조 열쇠) · edits[].at(표시 전용)는 옮기지 않는다.
+ */
+/** 시계 차를 믿고 고칠 최소 크기(이하면 0 — 매 인출마다 몇 ms 씩 흔들리지 않게) · 최대 크기(넘으면 재지 못한 것으로 — null) · 왕복 상한. */
+export const MAINT_SKEW_MIN_MS = 2_000;
+export const MAINT_SKEW_MAX_MS = 24 * 3_600_000;
+export const MAINT_SKEW_RTT_MAX_MS = 60_000;
+/**
+ * 중앙 − 엣지 시계 차(ms · 순수). 못 재면 null(옮기지 않는다 — 구버전 중앙 · 왕복이 너무 김 · 하루 넘는 차).
+ * @param {unknown} serverNow 중앙 응답의 serverNow  @param {number} t0 요청 직전 엣지 시각  @param {number} t1 본문을 읽은 뒤 엣지 시각
+ */
+export function centralSkewMs(serverNow, t0, t1) {
+  const sn = typeof serverNow === 'number' && Number.isFinite(serverNow) ? serverNow : null;
+  if (sn == null || !Number.isFinite(t0) || !Number.isFinite(t1)) return null;
+  const rtt = t1 - t0;
+  if (rtt < 0 || rtt > MAINT_SKEW_RTT_MAX_MS) return null;
+  const skew = sn - (t0 + t1) / 2;
+  if (Math.abs(skew) > MAINT_SKEW_MAX_MS) return null;
+  return Math.abs(skew) <= rtt / 2 + MAINT_SKEW_MIN_MS ? 0 : Math.round(skew);
+}
+/** 정규화된 창의 중앙 사건 시각을 엣지 시계로(순수 — 새 객체). skew = 중앙 − 엣지. 만든 시각은 엣지의 지금보다 미래로 두지 않는다. */
+export function shiftCentralStamps(w, skew, now) {
+  if (!w) return w;
+  const sh = (v) => (typeof v === 'number' && Number.isFinite(v) ? v - (skew || 0) : v);
+  const out = { ...w, at: sh(w.at), confirmedAt: sh(w.confirmedAt) };
+  if (w.endedAt != null) out.endedAt = sh(w.endedAt);
+  if (w.deleted) out.deleted = { ...w.deleted, at: sh(w.deleted.at) };
+  if (typeof out.at === 'number' && Number.isFinite(now) && out.at > now) out.at = now;
+  return out;
+}
 /**
  * 배포본 저장(엣지 인출 워커) — 같은 정규화를 다시 거친다(엣지는 중앙 문자열을 그대로 믿지 않는다). 형식 밖은 버리고 센다.
  * @param {Array} list  지금 억제에 쓰는 창(진행 중 · 예정 — 24시간 시한)
  * @param {{sig?:string, now?:number, history?:Array|undefined}} o  history = 지난 구간용 창(끝남 · 지움 · 만료 — 3회차 D2).
  *   배열이 아니면(구버전 중앙 · 필드 없음) **직전 history 를 그대로 둔다**(과거 사실 — 억제가 아니라 시한을 걸지 않는다 · 90일 지난 것만 비운다).
  */
-export function saveDeployed(list, { sig = '', now = Date.now(), history = undefined } = {}) {
+export function saveDeployed(list, { sig = '', now = Date.now(), history = undefined, skewMs = null } = {}) {
+  const skew = typeof skewMs === 'number' && Number.isFinite(skewMs) ? skewMs : 0;   // 2026-12-17: 중앙 − 엣지 시계 차(모르면 0 — 예전 그대로)
   const items = []; let dropped = 0; let carried = 0;
   // v2.954(점검 D-1 반증 재수정): 중앙이 그 엣지 대상을 몰라 태그 창에 keysUnknown 을 달아 보내면(중앙 재시작 직후) 직전 배포본의 같은 창(id · 태그) keys 를 이어 쓴다 —
   //   빈 keys 로 억제가 꺼지지 않게. 직전 배포본이 없거나 시한이 지났거나 새 창이면 이어 쓸 것이 없다(0대 — 예전과 같다). history 도 같은 규칙(직전 items · history 에서).
@@ -549,8 +584,9 @@ export function saveDeployed(list, { sig = '', now = Date.now(), history = undef
     if (p?.target?.kind === 'tag' && p.target.tag === w.target.tag && Array.isArray(p.target.keys) && p.target.keys.length) { w.target = { ...w.target, keys: p.target.keys.slice(0, 5_000) }; carried += 1; }
   };
   for (const x of (Array.isArray(list) ? list : []).slice(0, WINDOWS_MAX)) {
-    const w = normalizeWindow(x);
-    if (!w) { dropped += 1; continue; }
+    const w0 = normalizeWindow(x);
+    if (!w0) { dropped += 1; continue; }
+    const w = shiftCentralStamps(w0, skew, now);
     carry(x, w);
     items.push({ ...w, origin: 'central' });
   }
@@ -561,8 +597,9 @@ export function saveDeployed(list, { sig = '', now = Date.now(), history = undef
   if (Array.isArray(history)) {
     const cand = [];   // { w, n } — 크기는 **받은 원문 길이**로 잰다(3회차 재확인 R3 — 정규화 뒤 꼴(edits 등)로 다시 재면 중앙이 상한 안에서 보낸 것 중 하나를 더 버렸다)
     for (const x of history.slice(0, DEPLOY_HISTORY_MAX * 2)) {
-      const w = normalizeWindow(x);
-      if (!w) { historyDropped += 1; continue; }
+      const w0 = normalizeWindow(x);
+      if (!w0) { historyDropped += 1; continue; }
+      const w = shiftCentralStamps(w0, skew, now);
       carry(x, w, { live: false });   // 지난 구간용 — 시한과 무관
       if (liveIds.has(w.id) || !keptPast(w, now)) continue;
       cand.push({ w, n: historySizeOf(x) });
@@ -575,10 +612,10 @@ export function saveDeployed(list, { sig = '', now = Date.now(), history = undef
     hist = p.history.filter((w) => !liveIds.has(w.id) && keptPast(w, now));
     historyAt = p.historyAt;
   }
-  const data = { v: 1, at: now, sig: String(sig).slice(0, 64), items, dropped, history: hist.map(bareWin), historyDropped, historyAt };
+  const data = { v: 1, at: now, sig: String(sig).slice(0, 64), items, dropped, history: hist.map(bareWin), historyDropped, historyAt, ...(skew ? { skewMs: Math.round(skew) } : {}) };
   atomicWriteFileSync(DEPLOYED_FILE(), JSON.stringify(data), { mode: 0o600 });
   _dep = null;
-  return { ok: true, n: items.length, dropped, history: hist.length, ...(historyDropped ? { historyDropped } : {}), ...(carried ? { carried } : {}) };
+  return { ok: true, n: items.length, dropped, history: hist.length, ...(historyDropped ? { historyDropped } : {}), ...(carried ? { carried } : {}), ...(skew ? { skewMs: Math.round(skew) } : {}) };
 }
 /**
  * 배포본 읽기 — 없으면 null · 손상이면 보존하고 null(억제하지 않는 쪽) + unreadable.

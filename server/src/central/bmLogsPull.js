@@ -2,7 +2,7 @@
  * central/bmLogsPull.js — 리눅스 성능 7a단계 **로그 분석의 중앙 쪽**: 엣지 봉투 요약(logSummary) 정제 · 엣지 대행 상세(GET /api/collector/bm-usage/logs) 당김 · 정제.
  *
  * 규약(edge.md ‘엣지가 보낸 것은 정제한다’ · 5 · 6단계 대행과 같다):
- *   · 아는 필드만 · 객체만 · 상한(서버 2,000 · 패턴 8/300 · 표본 5 · 보안 항목 15) · 문자열 수치는 수로(numOrNull — 못 읽으면 null, 0 으로 두지 않는다) ·
+ *   · 아는 필드만 · 객체만 · 상한(서버 2,000 · 패턴 8/300 · 표본 5 · 보안 항목 15) · 문자열 수치는 수로(decNumOrNull — 십진 표기만 · 못 읽으면 null, 0 으로 두지 않는다) ·
  *     **규칙 id 는 카탈로그(LOG_RULE_IDS)에 있는 것만** · 분류 · 심각도 · 출처 상태는 열거 밖이면 버린다 · 서명은 16진 16자 · 글자는 길이 상한 + 제어문자 제거 ·
  *     엣지 시각은 수신 시각으로 자른다(clampEdgeTs) · 서버 키는 **그 엣지가 같은 봉투로 보고한 대상 목록**에 있는 것만(남의 서버 행을 끼워 넣지 못한다).
  *   · 같은 url · 같은 토큰(pullFromEdge — 새 포트 · 새 인증 없음) · GET 재시도 1 · 보관 없음(중앙은 받기만 — 상세는 볼 때 당긴다 · 원문은 법인 밖으로 나가지 않는다).
@@ -10,7 +10,7 @@
  *   · 구버전 엣지(경로 없음 → 401/404)는 old-version — 최소 버전 문구는 릴리스 노트의 7a단계 첫 게시 번호(featureMinEdgeVersion — 숫자를 박지 않는다).
  */
 import { pullFromEdge } from './edgePull.js';
-import { numOrNull } from '../util/numOrNull.js';
+import { decNumOrNull } from '../util/decNumOrNull.js'; // 2026-12-17(11-20 의심): 엣지 봉투 수치는 십진 표기만('0x10' → null)
 import { capStr } from '../util/capStr.js';
 import { clampEdgeTs } from '../util/clampEdgeTs.js';
 import { reqTimeoutMs } from '../agent/envTimeout.js';
@@ -30,7 +30,7 @@ const SRC = new Set(LOG_SOURCES);
 const STAT = new Set(STATUS);
 const SECK = new Set(['fail_ip', 'fail_user', ...SEC_KINDS.filter((k) => k !== 'fail')]);
 const SIG_RE = /^(?:[0-9a-f]{16}|#over:(?:fault|perf|sec|issue))$/;
-const N = numOrNull;
+const N = decNumOrNull;
 /** 엣지 글자 → 표시용(길이를 먼저 자르고 제어문자 제거 — 선형). */
 export const txt = (v, n = 200) => capStr(typeof v === 'string' ? v : '', n).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ');
 const ts = (v, now) => clampEdgeTs(N(v), now);
