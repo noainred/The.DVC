@@ -81,7 +81,7 @@ export function normalizeRule(r, { id = null, by = '', now = Date.now() } = {}) 
 
 /* ── 규칙 저장(원자 쓰기 · 손상 보존 — 손상이면 쓰기 거절) ─────────────────── */
 let rulesCache = null;
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: '집중 모니터링 알림 규칙', file: () => path.join(config.configDir, RULES_FILE) });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 const rulesPath = () => path.join(config.configDir, RULES_FILE);
 export function rulesLoadError() { loadRules(); return loadErr.get(); }
 let rulesRetryAt = 0;   // 읽기 오류 뒤 다시 읽을 때(18회차 F18-1 — 예전에는 빈 목록을 캐시해 권한을 고쳐도 재시작 전엔 풀리지 않았다)

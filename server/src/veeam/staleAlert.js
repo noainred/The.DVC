@@ -36,7 +36,7 @@ const DEFAULTS = Object.freeze({ enabled: false, time: '08:30', q: { n: 3, unit:
 const fail = (code, msg) => Object.assign(new Error(msg), { code });
 const isEdge = () => !!(config.agent?.centralUrl && config.agent?.centralToken);
 
-let _cfg = null; const _loadErr = makeLoadError();
+let _cfg = null; const _loadErr = makeLoadError({ label: 'Veeam 미백업 VM 일일 메일 설정', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 let _state = null; let _busy = false; let _timer = null; let _provider = null; let _rev = 0;
 
 /** 조건 정규화 — 화면 찾기와 같은 규칙(staleQueryOf) · 기간이 틀리면 거부. */

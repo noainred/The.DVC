@@ -18,7 +18,7 @@ const FILE = () => path.join(config.configDir, 'bareos-edge-directors.json'); //
 const lc = (s) => String(s ?? '').trim().toLowerCase();
 
 let _cache = null;
-const _loadErr = makeLoadError();
+const _loadErr = makeLoadError({ label: 'Bareos 엣지 Director 사본', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 
 /** 내부 전용(비밀번호 포함). */
 export function loadEdgeDirectors() {

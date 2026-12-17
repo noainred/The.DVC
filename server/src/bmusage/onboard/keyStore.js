@@ -96,7 +96,7 @@ const t = (v, max = 256) => (typeof v === 'string' ? v : v == null ? '' : String
 const lc = (v) => t(v).toLowerCase();
 
 let cache = null;
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: 'SSH 키 저장소', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 // 7b 반증 F5 · 감사 L-5: 봉인을 못 푼 값(비밀키 교체 · SECRETS_KEY 불일치)은 openSecretsDeep 이 '' 로 준다 — 그 상태로 commit 하면
 //   봉인본이 '' 로 덮인다. 이 파일은 백업 · 엣지 push 에 개인키를 싣지 않으므로 봉인본이 **유일한 사본**이다 → 복호 실패가 하나라도 있으면 쓰기를 거절한다.
 let undecryptable = 0;

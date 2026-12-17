@@ -15,7 +15,7 @@ import { dirIssue } from './bundle.js';
 
 export const SETTINGS_FILE = 'focusmon-audit-settings.json';
 const file = () => path.join(config.configDir, SETTINGS_FILE);
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: '집중 모니터링 디스크 점검 설치 디렉터리', file: file });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 let cache = null;
 
 function load() {

@@ -102,8 +102,8 @@ test('A1 ② 서비스 점검 행 — registryFilesRow 는 표시 전용(확정 
 
   const svc = getServiceCheck({ isAdmin: true });
   const row = svc.checks.find((c) => c.key === 'registry-files');
-  assert.ok(row, '서비스 점검에 장비 등록부 파일 행이 있다');
-  assert.equal(row.label, '장비 등록부 파일');
+  assert.ok(row, '서비스 점검에 등록부 · 설정 파일 행이 있다');
+  assert.equal(row.label, '등록부 · 설정 파일');
   assert.equal(row.status, 'warn', JSON.stringify(row).slice(0, 300));
   assert.ok(row.files.some((f) => f.label === '시험 읽기 오류 등록부'));
   assert.equal(row.files.find((f) => f.label === '시험 읽기 오류 등록부').reason, '등록부 읽기 오류(EISDIR)', '관리자 판본은 시스템 오류 코드까지');

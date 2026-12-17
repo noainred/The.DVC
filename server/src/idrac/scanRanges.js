@@ -39,7 +39,7 @@ let cacheMtime = -1;
  *   다음 저장이 새 파일을 만들었다. 이제 공용 판정(registryCore makeLoadError.read): 손상만 보존본으로 옮기고, 읽기 오류는 원본을 두고
  *   30초마다 다시 읽으며 그동안 사람 저장 · 삭제 · 라벨은 409 로 거절한다(실행 이력 lastRun 은 메모리 목록이 비어 쓰지 않는다).
  */
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: 'iDRAC 스캔 대역', file: FILE });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 const WHAT = 'iDRAC 스캔 대역(idrac-scan-ranges.json)';
 const parseRanges = (text) => {
   const j = JSON.parse(text);
