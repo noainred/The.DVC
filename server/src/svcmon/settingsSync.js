@@ -1,5 +1,5 @@
 /**
- * svcmon/settingsSync.js — **설정 연동**(v3.100): 포탈 설정에 등록된 시스템을 골라 Monitoring(성능점검) 대상으로 등록하고,
+ * svcmon/settingsSync.js — **설정 연동**(v2.915): 포탈 설정에 등록된 시스템을 골라 Monitoring(성능점검) 대상으로 등록하고,
  * 설정이 바뀌면(새 항목 · 주소 변경 · 사라짐) 차이를 알린다.
  *
  * 사용자 요청(2026-11-06): "이 솔루션에서 사용하는, 설정한 모든 정보(edge · vCenter · proxy · CVP · 스토리지 …)를 모니터링 기능에
@@ -49,7 +49,7 @@ export const EXCLUDED_KINDS = Object.freeze({
   'set:upgrade-src': '외부 인터넷 주소라 폐쇄망 엣지에서 전면 실패합니다 — 통신 점검이 잽니다.',
   'set:package-repo': '외부 저장소 주소 — 통신 점검이 잽니다.',
   'set:llm': '대개 이 포탈 자신(localhost)이라 SSRF 가드가 막습니다 — 통신 점검이 잽니다.',
-  // v3.100(반증 H1·M7): 통합 계정의 '계정 이름 → 호스트' 매핑은 관리자 전용 정보다(통합 계정 목록 adminOnly). 등록하면 대상 이름·출처로
+  // v2.915(반증 H1·M7): 통합 계정의 '계정 이름 → 호스트' 매핑은 관리자 전용 정보다(통합 계정 목록 adminOnly). 등록하면 대상 이름·출처로
   //   /state 를 통해 범위 계정에도 보인다 — 옮기지 않는다(같은 호스트는 다른 종류로 이미 등록돼 있는 경우가 대부분이다).
   'set:credential-host': '통합 계정의 계정 이름과 호스트의 연결은 관리자 전용 정보라 Monitoring 대상(범위 계정도 보는 화면)으로 옮기지 않습니다.',
 });
@@ -190,7 +190,7 @@ const DEFAULT_PORT_OF = { https: 443, http: 80 };
 /** 엣지 포탈(수집 서버) HTTP 점검 — 무인증으로 200 을 주는 공개 경로와 그 본문의 표지(v3.18.14 결함 D1). */
 export const COLLECTOR_PROBE_PATH = '/api/auth/config';
 export const COLLECTOR_PROBE_KEYWORD = 'authEnabled';
-/** v3.100 ~ v3.18.13 가 만든 엣지 포탈 HTTP 점검의 경로 — 로그인이 필요해 인증 포탈에서 늘 401 이었다. */
+/** v2.915 ~ v3.18.13 가 만든 엣지 포탈 HTTP 점검의 경로 — 로그인이 필요해 인증 포탈에서 늘 401 이었다. */
 const LEGACY_COLLECTOR_PATH = '/api/health';
 const urlPathOf = (u) => { try { return new URL(String(u || '')).pathname; } catch { return ''; } };
 
@@ -215,7 +215,7 @@ export function checksFor(x) {
   if (mode === 'http') {
     const scheme = isHttps(x) ? 'https' : 'http';
     // 엣지 포탈의 카탈로그 프로브(/api/collector/ping)는 포탈 토큰을 보낸다 — Monitoring 은 토큰을 싣지 않으므로 **무인증 경로**를 쓴다.
-    //   v3.18.14(결함 D1 — 재현): v3.100 부터 '/api/health' 였는데 그 경로는 `/api` 인증 라우터 아래라 인증을 켠 포탈(운영 기본)에서 늘 401 →
+    //   v3.18.14(결함 D1 — 재현): v2.915 부터 '/api/health' 였는데 그 경로는 `/api` 인증 라우터 아래라 인증을 켠 포탈(운영 기본)에서 늘 401 →
     //   200 고정 점검이 'HTTP 401' 실패였다. 로그인 화면이 쓰는 공개 설정 경로(/api/auth/config — 200 · 'authEnabled' 가 실린다)로 바꾼다.
     const probePath = t(x.kind) === 'set:collector' ? COLLECTOR_PROBE_PATH : t(spec.probe?.path);
     const hostPart = x.host && String(x.host).includes(':') && !String(x.host).startsWith('[') ? `[${x.host}]` : t(x.host);
@@ -375,7 +375,7 @@ export function classifyCatalog(built = {}, svcTargets = [], { ctx = {}, candida
       const o = st.origin || {};
       const hostChanged = t(st.host).toLowerCase() !== row.host.toLowerCase();
       const portChanged = !!(o.port && row.port && Number(o.port) !== row.port);
-      // v3.100(반증 M3 — 재현): 사라짐으로 표지(·중지)된 대상이 설정에 다시 나타나면 '연동' 으로 두면 영구히 중지·표지가 남았다 —
+      // v2.915(반증 M3 — 재현): 사라짐으로 표지(·중지)된 대상이 설정에 다시 나타나면 '연동' 으로 두면 영구히 중지·표지가 남았다 —
       //   '변경(다시 나타남)' 으로 올려 적용이 표지를 지우고, 설정 연동이 중지한 것이었으면 다시 켠다(goneOff).
       const reappeared = !!o.gone;
       // v3.18.14(결함 D1): 옛 정의(엣지 포탈 HTTP 점검 '/api/health' — 인증 포탈에서 늘 401)가 남은 연동 대상은 '변경' 으로 올린다.

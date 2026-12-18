@@ -13,7 +13,7 @@ import { isPeerRejectText } from '../util/authGuard.js';
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { withSsh, isSshAuthError } from '../proxy/sshExec.js';
 import { reqTimeoutMs } from '../agent/envTimeout.js';
-import { ioSampleSec, ioSampleCommand, ioResultFromExec } from './diskstats.js'; // v3.100: 디스크 I/O 표본(설계 bm-san-compare §4.1)
+import { ioSampleSec, ioSampleCommand, ioResultFromExec } from './diskstats.js'; // v2.915: 디스크 I/O 표본(설계 bm-san-compare §4.1)
 
 /** 146회차: 접속 자격이 없어 붙지 않은 결과 문구(엣지에서도 같은 판 — refs 를 들이지 않는다: 등록부 ↔ 이 모듈 순환 import 를 만들지 않게). */
 export const NO_CRED_TEXT = '이 서버에 접속 자격(키 · 비밀번호)이 없어 접속하지 않았습니다(빈 비밀번호로 시도하지 않습니다) — 서버 등록에서 비밀번호를 넣거나 키 · 공통 계정을 정하세요.';
@@ -150,7 +150,7 @@ export async function collectServer(server, { signal, onLoggedIn = null, onPassw
     }, async ({ exec }) => {
       logged = true; try { onLoggedIn?.(); } catch { /* */ }
       const out = await exec(`df -P -k -- ${mounts.join(' ')}`);
-      // v3.100: 같은 세션에서 디스크 I/O 표본(상수 명령 · 입력 없음). df 가 요청 마운트를 하나도 못 찾았으면 I/O 는 시도하지 않는다.
+      // v2.915: 같은 세션에서 디스크 I/O 표본(상수 명령 · 입력 없음). df 가 요청 마운트를 하나도 못 찾았으면 I/O 는 시도하지 않는다.
       //   시한 = 표본 간격 + 20초(명령 자체는 cat 넷 · sleep 하나). 0 이면 끔(df 만 — 예전 동작).
       const sec = ioSampleSec();
       const dfOk = parseDfOutput(out.stdout, mounts, out.stderr).mounts.length > 0;

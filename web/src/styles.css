@@ -1024,7 +1024,7 @@ tbody tr:last-child td { border-bottom: none; }
 .pc-secbtn:hover { background: var(--accent, #3b82f6); border-color: var(--accent, #3b82f6); color: #fff; }
 
 .pc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; padding: 4px 0 14px; }
-/* v3.100(개선 ①): 5열 고정이면 1440 에서 7장이 5+2 두 줄, 400 에서 '경고' 카드가 글자 단위로 세로로 찌그러졌다(Chromium 실측). */
+/* v2.915(개선 ①): 5열 고정이면 1440 에서 7장이 5+2 두 줄, 400 에서 '경고' 카드가 글자 단위로 세로로 찌그러졌다(Chromium 실측). */
 @media (max-width: 520px) { .pc-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pc-card { min-width: 0; } }
 .pc-card { background: var(--pc-panel); border: 1px solid var(--pc-line); border-radius: 8px; padding: 12px 14px; border-top: 2px solid var(--pc-line2); }
 .pc-card.b { border-top-color: var(--pc-pline); } .pc-card.g { border-top-color: var(--pc-ok); }
@@ -2116,7 +2116,7 @@ tr.row-sel > td { background: rgba(59, 130, 246, .10); }
 .bm2-foot { font-size: 11.5px; color: var(--text-faint); margin-top: 12px; line-height: 1.6; }
 .bm2-foot b { color: var(--text-dim); }
 
-/* v3.100 베어메탈 › SAN 비교(시안 docs/design/bm-san-compare) — 하위 탭 · 요약 3칸 · 비교 표 보조 · 한눈에 · 막대 비교 · 추이 차트.
+/* v2.915 베어메탈 › SAN 비교(시안 docs/design/bm-san-compare) — 하위 탭 · 요약 3칸 · 비교 표 보조 · 한눈에 · 막대 비교 · 추이 차트.
    색은 전부 기존 토큰(민트 = 베어메탈 · 파랑 = SAN · 호박 = 부분 합). text-transform 없음 · 그리드 자식 min-width:0. */
 .bmc-subtabs { display: flex; align-items: flex-end; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 14px; flex-wrap: wrap; }
 .bmc-subtab { height: 36px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-dim); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
@@ -3965,6 +3965,10 @@ thead th[data-nosort] { cursor: default; }
 .pfe-on.bmd-wrapline > input { flex: none; margin-top: 2px; }
 
 /* 물리서버 관리(#/tools/physical-servers) — 상세 칸이 열리면 오른쪽 칸, 좁은 폭에서는 아래로 쌓는다. */
+.pboard-corps { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.pboard-corps > * { flex: none; }
+/* 400px 실측: 법인 30여 곳이 줄바꿈되면 KPI 가 화면 두 장 아래로 밀렸다 — 좁은 폭에서는 한 줄 가로 스크롤. */
+@media (max-width: 760px) { .pboard-corps { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; } }
 .pboard-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .pboard-main[data-drawer='open'] { grid-template-columns: minmax(0, 1fr) minmax(0, 380px); }
 @media (max-width: 1100px) {

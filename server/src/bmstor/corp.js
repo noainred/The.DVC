@@ -1,5 +1,5 @@
 /**
- * bmstor/corp.js — 베어메탈 서버의 **법인(DataCenter) 출처**(순수, v3.100 — 설계 docs/design/bm-san-compare §4.4).
+ * bmstor/corp.js — 베어메탈 서버의 **법인(DataCenter) 출처**(순수, v2.915 — 설계 docs/design/bm-san-compare §4.4).
  *
  * 베어메탈 서버에는 v2.914 까지 법인 축이 없었다(엣지 이름뿐 — v2.612 '베어메탈 서버는 법인 축이 없다'). 순서:
  *  1. 서버 등록 폼의 ‘법인’(datacenterId) — 사람이 고른 값.

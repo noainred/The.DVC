@@ -39,7 +39,8 @@ describe('physicalServersText', () => {
     expect(g[0]).toMatchObject({ label: 'DC1', count: 2, cpuAvg: 10, watts: 300, wattsPartial: true });
     expect(g[1]).toMatchObject({ label: 'DC2', count: 1, cpuAvg: null, watts: null, wattsPartial: false });
     expect(groupRows([row({ id: 'a' })], 'corp')[0].label).toBe('한국');
-    expect(locationText(row({ id: 'q' }))).toBe('한국');
+    expect(locationText(row({ id: 'q' }))).toBe('—');
+    expect(groupRows([row({ id: 'q' })], 'site')[0].label).toBe('(위치 정보 없음)');
   });
 
   it('법인 칩 — 전체 법인이 맨 앞, 서버가 정한 순서 그대로', () => {

@@ -1,5 +1,5 @@
 /**
- * bmstor/ioSeries.js — 디스크 I/O 시계열 산수(순수, v3.100 — 설계 docs/design/bm-san-compare §4.5 · §4.6).
+ * bmstor/ioSeries.js — 디스크 I/O 시계열 산수(순수, v2.915 — 설계 docs/design/bm-san-compare §4.5 · §4.6).
  *
  * 버킷은 SAN 포트 사용량과 **같은 격자**(perfDb.rangeOf 가 준 bucketMs — 15분 · 1시간 정배수)에 맞춘다. 그래야 베어메탈 선과
  * 어레이 선이 한 차트에서 같은 x 를 쓴다. 베어메탈 행(원시 · 15분 · 1시간 표)을 그 격자로 다시 묶는다:

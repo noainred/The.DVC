@@ -51,7 +51,7 @@ function makeArray(vcId, i) {
 }
 
 /**
- * 한 vCenter(법인)의 데모 어레이 계획(순수 · 결정적) — planSanDemo 가 쓰는 것과 같은 목록(v3.100). 스토리지 데모가 PowerMax · VMAX 등의 시리얼을
+ * 한 vCenter(법인)의 데모 어레이 계획(순수 · 결정적) — planSanDemo 가 쓰는 것과 같은 목록(v2.915). 스토리지 데모가 PowerMax · VMAX 등의 시리얼을
  * 여기서 가져와 포트 이름의 시리얼과 맞춘다(아래 sanDemoArraySerial — v2.952).
  * @returns {Array<{kind:string, serial:string, label:string}>}
  */

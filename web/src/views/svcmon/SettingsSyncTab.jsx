@@ -10,7 +10,7 @@ import {
 } from './syncLogic.js';
 
 /**
- * Monitoring 설정 › **설정 연동**(v3.100) — 포탈 설정에 등록된 시스템(vCenter · 엣지 · NSX · iDRAC · 스토리지 · SAN · PDU · CVP · Veeam ·
+ * Monitoring 설정 › **설정 연동**(v2.915) — 포탈 설정에 등록된 시스템(vCenter · 엣지 · NSX · iDRAC · 스토리지 · SAN · PDU · CVP · Veeam ·
  * Bareos …)을 골라 Monitoring 대상으로 등록하고, 설정이 바뀌면(새 항목 · 주소 변경 · 사라짐) 차이를 보여 준다.
  * 기술 뷰(Datadog 대시보드 참고 — 시안 docs/design/monitoring-autoreg/Main.dc.html): 템플릿 변수 · Query Value · 커버리지 Top List ·
  * 드리프트 추이 · 엣지 배정 · 패싯 + 목록 · 이벤트 스트림.

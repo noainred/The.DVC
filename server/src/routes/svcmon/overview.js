@@ -107,7 +107,7 @@ svcmonRouter.get('/state', (req, res) => {
     executes: executesHere(),
     // v2.960(반증 L5): 사용/중지 · 시험 점검은 중앙(설정 연동을 쓰는 노드)에서만 — 엣지 노드 화면은 스위치를 그리지 않는다(누르면 409).
     centralNode: syncAvailableHere(),
-    // v3.100: 설정 연동 감지 요약(수만 — 이름·주소 없음). 화면 상단 '설정이 바뀌었습니다' 배너. 감지 전이면 null.
+    // v2.915: 설정 연동 감지 요약(수만 — 이름·주소 없음). 화면 상단 '설정이 바뀌었습니다' 배너. 감지 전이면 null.
     // v2.932(점검 D1-08): 감지 주기를 함께 싣는다 — 배너가 '5분 주기' 를 박지 않게(driftSummary 자체의 키는 그대로).
     // 1회차 P2(재현): 전 법인 설정의 수(미등록 · 변경 · 사라짐)라 '감시 범위' 와 같은 기준(admin + 전체 범위)에게만 — 화면 배너도 그 계정에게만 뜬다(§11.3).
     settingsDrift: showDrift ? (() => { const d = driftSummary(); return d ? { ...d, intervalMs: DETECT_INTERVAL_MS } : null; })() : null,

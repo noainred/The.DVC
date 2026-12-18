@@ -1,5 +1,5 @@
 /**
- * views/platform/platformText.js — '서버 › 가상화 플랫폼' 허브(v3.100 · 설계 docs/design/virt-platform-menu 시안 A · 컨펌 2026-11-07)의 순수 보조(vitest 고정).
+ * views/platform/platformText.js — '서버 › 가상화 플랫폼' 허브(v2.915 · 설계 docs/design/virt-platform-menu 시안 A · 컨펌 2026-11-07)의 순수 보조(vitest 고정).
  *
  *  · 탭 세 개(vCenter · VM · 호스트) — v2.994 부터 메뉴 항목 둘('Virtual Machine(VM)' = vCenter · VM · 'Hypervisor' = 호스트). 탭 id(vcenters · hosts · vms) · 해시 · 권한 id 는 그대로다 — 여기서는 이름 · 순서 · 문구 · 기억만 정한다.
  *  · 숫자 판정은 서버 /platform/summary(inventory/platformSummary.js) 하나 — 여기서는 글자로 바꾸기만 한다. 못 읽은 값(null)은 '—' 이고 단위를 붙이지 않는다.
@@ -22,7 +22,7 @@ export const isPlatformTab = (t) => PLATFORM_TAB_KEYS.includes(t);
 
 /**
  * v2.994: 허브 제목 — 그 탭에서 사이드바에 켜지는 기본 메뉴 항목의 이름(vcenters · vms → 'Virtual Machine', hosts → 'Hypervisor').
- * 이름을 여기 따로 적지 않는다 — topMenu.MENU_GROUPS 의 라벨을 읽는다(v3.100 의 상수 PLATFORM_MENU_LABEL 은 없앴다). 허브 탭이 아니면 ''.
+ * 이름을 여기 따로 적지 않는다 — topMenu.MENU_GROUPS 의 라벨을 읽는다(v2.915 의 상수 PLATFORM_MENU_LABEL 은 없앴다). 허브 탭이 아니면 ''.
  */
 export function platformMenuLabel(tab, groups = MENU_GROUPS) {
   if (!isPlatformTab(tab)) return '';
@@ -184,7 +184,7 @@ export const MULTI_PICK_VALUE = '__multi__';   // 그 option 의 값(고를 수 
 /**
  * v3.10.13(점검 1회차): vCenter 목록의 검색어 규칙 한 벌(공백 구분 다중 키워드 AND — 이름 · id · 도시 · 국가 · 리전 · 버전)과,
  * 상세의 ‹ 이전 · 다음 › 이 도는 **이웃 목록 = 허브에서 보던 범위(리전 · 검색어) 안의 vCenter**. 고른 법인 하나(vcenterId)는 범위로 치지 않는다(그러면 이웃이 없다).
- * 전에는 범위를 리전으로 좁혀도 상세의 이전 · 다음이 전 법인을 돌았다(세 탭이 같은 범위를 쓴다는 v3.100 규약과 어긋남).
+ * 전에는 범위를 리전으로 좁혀도 상세의 이전 · 다음이 전 법인을 돌았다(세 탭이 같은 범위를 쓴다는 v2.915 규약과 어긋남).
  */
 export const keywordsOf = (q) => String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
 export function vcMatches(s, keywords) {

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { usePolling, fetchJson, toolAllowed, can } from '../api.js';
-// v3.100 가상화 플랫폼 허브(설계 docs/design/virt-platform-menu 시안 A ② · ⑨): 이 화면은 허브의 'vCenter 탭' 본문이다 — 제목 · 전체 vCenter/호스트/VM 카드 · 바로가기는
+// v2.915 가상화 플랫폼 허브(설계 docs/design/virt-platform-menu 시안 A ② · ⑨): 이 화면은 허브의 'vCenter 탭' 본문이다 — 제목 · 전체 vCenter/호스트/VM 카드 · 바로가기는
 //   허브(views/platform/PlatformHub.jsx)가 그리고, 여기는 vCenter 카드만 남는다(v3.19.0 설계 docs/design/vm-menu 시안 A — 보기 전환 · 도구 줄 · 요약 3장 · 표 보기는 걷어냈다).
 //   범위(리전 · vCenter · 검색)는 App 의 공용 바.
 import { scopeLabel, keywordsOf, vcMatches, filterChipSites, siblingSites, siblingScopeText, scopeIdsOf, sitesInHubScope } from './platform/platformText.js';
@@ -11,17 +11,17 @@ import { Loading, ErrorBox, StateBadge, usageColor } from '../components/ui.jsx'
 const VCenterDetail = lazy(() => import('./VCenterDetail.jsx'));
 // v2.671: VM 이름 검색 결과를 누르면 여는 상세 — 목록 화면이 그 청크를 받지 않게 열 때만 받는다.
 const EntityDetail = lazy(() => import('../components/EntityDetail.jsx').then((m) => ({ default: m.EntityDetail })));
-import { vcCardState, storageBarInfo, staleSinceText } from './vcCardText.js';   // v3.100: 바로가기 칩(vcQuickDot)은 허브(PlatformHub)가 그린다
+import { vcCardState, storageBarInfo, staleSinceText } from './vcCardText.js';   // v2.915: 바로가기 칩(vcQuickDot)은 허브(PlatformHub)가 그린다
 import BoldText from '../components/boldText.jsx';
 import { alarmsUnknown, restFallbackBadge } from './restFallbackText.js'; // v2.607 WEB2607-06
 import STable from '../components/STable.jsx';
 import { vmSearchTerm, vmSearchSummary, vcNameOf, powerLabel, memText, VM_SEARCH_LIMIT, vmSearchScopeParams, vmSearchScopeText } from './vcVmSearchText.js';
 import { hostCapShort, hostCapFootnote, hostCapTotal } from './hostCapacityText.js'; // v2.742(LEFT-06): 용량 모름 호스트는 총량에서 빠졌다
 import { parseVcRoute, vcHash, currentHash, goHash, onHashChange } from './vcd/vcdRoute.js'; // v2.895: 상세 · 개체 보기 주소(#/vcenters/<id>[/vm|host/<id>])
-import { backupPairCell } from './veeamBadge.js'; // v2.757 카드의 VM 백업 수량 · v2.778.1 veeam/snapshot 두 수 · v3.100 표기는 Veeam / Bareos(스냅샷 제외 — 사용자 지시)
+import { backupPairCell } from './veeamBadge.js'; // v2.757 카드의 VM 백업 수량 · v2.778.1 veeam/snapshot 두 수 · v2.915 표기는 Veeam / Bareos(스냅샷 제외 — 사용자 지시)
 
 /**
- * v3.100 카드 · KPI 의 백업 칸 'veeam / bareos'(사용자 지시 2026-11-07 — 스냅샷 제외). Veeam 수는 v2.778.1 판정(backupPairCell — 못 읽으면 '—' · 부분이면 *)의 앞 수 그대로,
+ * v2.915 카드 · KPI 의 백업 칸 'veeam / bareos'(사용자 지시 2026-11-07 — 스냅샷 제외). Veeam 수는 v2.778.1 판정(backupPairCell — 못 읽으면 '—' · 부분이면 *)의 앞 수 그대로,
  * Bareos 수는 Bareos 백업 현황(/tools/bareos-summary — 도구 권한이 있을 때만 읽는다)의 법인 줄 counts.jobs(잡이 등록된 VM — 등록부를 못 읽으면 null → '—').
  * @returns {null|{ text:string, label:string, title:string, tone:string, sort:number|null }}
  */
@@ -169,9 +169,9 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
   const backupBy = backupP.data?.byVc || null;
   // v2.763(V5-I1): 받은 값이 있는데 최근 갱신이 실패했다 — 칸은 그리되 '최근 갱신 실패' 표지(backupCell refreshError).
   const backupRefreshErr = backupP.data && backupP.error ? String(backupP.error) : '';
-  // v3.100: 찾기 칸은 App 의 공용 범위 바(세 탭 공용 — ⌘K '모두 보기' 검색어도 App 이 그 칸에 넣는다). 여기서는 받은 값으로만 거른다.
+  // v2.915: 찾기 칸은 App 의 공용 범위 바(세 탭 공용 — ⌘K '모두 보기' 검색어도 App 이 그 칸에 넣는다). 여기서는 받은 값으로만 거른다.
   const query = String(scope?.q || '');
-  // v3.100 Bareos 수(카드의 백업 칸 — 도구 권한이 있을 때만 · 상세를 연 동안은 멈춘다) — 훅은 조기 return 위에(React #310).
+  // v2.915 Bareos 수(카드의 백업 칸 — 도구 권한이 있을 때만 · 상세를 연 동안은 멈춘다) — 훅은 조기 return 위에(React #310).
   //   v3.19.0: 카드 | 표 보기 전환(브라우저 기억 platform.vcView)은 없앴다 — 옛 저장 값이 남아 있어도 읽지 않고 카드를 그린다.
   const bareosOk = toolAllowed('bareos-summary');
   const bareosP = usePolling(openId || !bareosOk ? null : '/tools/bareos-summary', {}, 60_000);
@@ -191,11 +191,11 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
 
   const sites = data || [];
   const openSite = sites.find((s) => s.id === openId);
-  // v3.100: 상세에 ‹ 이전 · 다음 › vCenter(목록 순서) — 브레드크럼 줄에서 법인을 옮겨 다닌다(시안 ⑤)
+  // v2.915: 상세에 ‹ 이전 · 다음 › vCenter(목록 순서) — 브레드크럼 줄에서 법인을 옮겨 다닌다(시안 ⑤)
   // v2.926: key — 같은 페이지에서 해시로 **다른 vCenter 의 개체**로 건너뛰면 상세가 그대로 남아 옛 vCenter 의 개체 id(obj)로 새 목록을 찾다 '이 VM 이 없습니다' 가 떴다
   //   (Chromium A/B 재현). vCenter 가 바뀌면 새로 마운트해 주소에서 다시 읽는다(검색 · 펼침 · 탭 상태도 그 vCenter 의 것으로).
   if (openSite) return <Suspense fallback={<Loading />}><VCenterDetail key={openSite.id} site={openSite} onBack={() => setOpenId(null)} siblings={{ ...siblingsOf(siblingSites(sites, scope), openId), scopeText: siblingScopeText(scope) }} onOpen={(id) => setOpenId(id)} initialTab={openTab} /></Suspense>;
-  // v3.100 허브 범위(리전 · vCenter)로 먼저 거른다 — 세 탭이 같은 범위를 쓴다. 검색은 그 다음.
+  // v2.915 허브 범위(리전 · vCenter)로 먼저 거른다 — 세 탭이 같은 범위를 쓴다. 검색은 그 다음.
   //   v3.20.0(바로가기 복수 선택): 고른 법인 목록이 있으면 그 법인들의 카드만(0곳이면 리전) — 서버에 싣는 범위(hubScopeQuery)와 같은 뜻(sitesInHubScope).
   const regSel = String(scope?.region || ''); const vcSel = scopeIdsOf(scope);
   const inScope = sitesInHubScope(sites, scope);
@@ -205,7 +205,7 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
   const chipKeywords = keywordsOf(chipQuery);
   const byQuery = keywords.length === 0 ? inScope : inScope.filter((s) => vcMatches(s, keywords));
   const shown = filterChipSites(byQuery, chipQuery, vcSel);
-  // v2.732(그룹 i3) vcCountMeta(연결됨 수 + 낡은 값)는 v3.100 부터 허브의 엔티티 탭이 서버 요약으로 말한다(이 파일의 export 는 테스트 · 다른 화면이 쓴다).
+  // v2.732(그룹 i3) vcCountMeta(연결됨 수 + 낡은 값)는 v2.915 부터 허브의 엔티티 탭이 서버 요약으로 말한다(이 파일의 export 는 테스트 · 다른 화면이 쓴다).
   // v3.19.0: 요약 3장(VM 백업 · VM 증가 · 스토리지 증가)과 그 합계 계산(다빈치/IRS 분류 · countableTotals · backupTotals · Bareos 합)은 걷어냈다 — 값은 Backup 현황 · VM 수량 추이 · 스토리지 증가 도구에 있다.
   const kpiScope = scopeLabel(scope, inScope);   // VM 이름 검색 제목의 범위 글자
   const backupTextOf = (s) => backupVbCell(backupBy?.[s.id], bareosBy.get(s.id) || null, Number.isFinite(s.metrics?.vms) ? s.metrics.vms : null, Date.now(), { refreshError: backupRefreshErr, bareosAllowed: bareosOk });
@@ -262,14 +262,14 @@ export default function VCenters({ onSelectSite, onGoVms, resetSignal, scope = {
               ) : (
                 <>
                   <div className="vc-counts">
-                    {/* v3.100: 숫자를 누르면 허브 범위를 이 법인으로 두고 호스트 · VM 탭으로(카드 클릭(상세)과 겹치지 않게 전파를 막는다) */}
+                    {/* v2.915: 숫자를 누르면 허브 범위를 이 법인으로 두고 호스트 · VM 탭으로(카드 클릭(상세)과 겹치지 않게 전파를 막는다) */}
                     <button type="button" className="vc-count vc-count-go" title="호스트 탭을 이 법인 범위로" onClick={(e) => { e.stopPropagation(); if (onSelectSite) onSelectSite(s.id); }}><b>{m.hosts}</b><span>호스트 →</span></button>
                     <button type="button" className="vc-count vc-count-go" title="VM 탭을 이 법인 범위로" onClick={(e) => { e.stopPropagation(); if (onGoVms) onGoVms(s.id); }}><b>{m.vms}</b><span>VM ({m.vmsPoweredOn} on) →</span></button>
                     {alarmsUnknown(s)
                       ? <div className="vc-count" title="REST 폴백 수집 — 경보를 조회하지 않았습니다(0건이 아닙니다)"><b style={{ color: 'var(--text-dim)' }}>—</b><span>알람(미조회)</span></div>
                       : <div className="vc-count"><b style={{ color: m.alarmsCritical ? 'var(--red)' : m.alarmsWarning ? 'var(--amber)' : 'var(--green)' }}>{(m.alarmsCritical || 0) + (m.alarmsWarning || 0)}</b><span>알람</span></div>}
                     {(() => {
-                      const bk = backupTextOf(s);   // v3.100: veeam/bareos(스냅샷 제외) — Veeam 수는 v2.778.1 판정 그대로
+                      const bk = backupTextOf(s);   // v2.915: veeam/bareos(스냅샷 제외) — Veeam 수는 v2.778.1 판정 그대로
                       return bk && <div className={`vc-count vc-bk ${bk.tone}`} data-backup={bk.tone} title={bk.title}><b>{bk.text}</b><span>{bk.label}</span></div>;
                     })()}
                   </div>

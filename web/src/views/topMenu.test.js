@@ -11,7 +11,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => fs.readFileSync(path.resolve(HERE, rel), 'utf8');
 
 const allItems = () => MENU_GROUPS.flatMap((g) => (g.children ? g.children.map((c) => ({ g, c })) : [{ g, c: null }]));
-// v3.100: 한 항목이 여러 탭을 맡는다(가상화 플랫폼 — tab + tabs) — 메뉴의 탭 집합은 tabsOf 로 센다
+// v2.915: 한 항목이 여러 탭을 맡는다(가상화 플랫폼 — tab + tabs) — 메뉴의 탭 집합은 tabsOf 로 센다
 const tabsInMenu = () => new Set(allItems().flatMap(({ g, c }) => tabsOf(c || g)));
 
 describe('메뉴 구성', () => {
@@ -46,7 +46,7 @@ describe('메뉴 구성', () => {
 
   it('하위 메뉴 이름은 사용자가 정한 것이다', () => {
     const labels = (id) => MENU_GROUPS.find((g) => g.id === id).children.map((c) => c.label);
-    // v3.100(사용자 요청 '세 메뉴를 하나로' · 이름 '가상화 플랫폼'): 가상화 서버 · ESXi 호스트 · vCenter → 항목 하나(탭은 vcenters + hosts · vms)
+    // v2.915(사용자 요청 '세 메뉴를 하나로' · 이름 '가상화 플랫폼'): 가상화 서버 · ESXi 호스트 · vCenter → 항목 하나(탭은 vcenters + hosts · vms)
     // v2.994(사용자 요청 2026-11-13 · 설계 docs/design/server-menu-rename): 'Virtual Machine(VM)'(vms + vcenters) · 'Hypervisor'(hosts) 둘로 ·
     //   물리 서버 → 'Physical Server · Baremetal'. id · 탭 id · 도구 키는 그대로.
     // v3.19.0(사용자 요청 2026-11-18): 'Virtual Machine(VM)' → 'Virtual Machine'(처음 여는 탭 vcenters — vCenter 카드 화면) ·
@@ -108,7 +108,7 @@ describe('locate — 지금 화면이 어느 메뉴인가', () => {
     expect(body).not.toMatch(/group:\s*'tools'/);
   });
   it('옛 탭 주소는 새 메뉴 자리로 간다(#/hosts → 서버 › Hypervisor, #/upgrade → 설정 › 업그레이드)', () => {
-    // v3.100: 세 탭 모두 '서버 › 가상화 플랫폼' 한 항목(옛 주소 · 탭 id 는 그대로)
+    // v2.915: 세 탭 모두 '서버 › 가상화 플랫폼' 한 항목(옛 주소 · 탭 id 는 그대로)
     // v2.994: hosts 는 'Hypervisor'(hv) · vms · vcenters 는 'Virtual Machine(VM)'(virt · v3.19.0 이름 'Virtual Machine'). 호스트 개체 보기(#/vcenters/…/host/…)는 vcenters 탭이라 virt.
     expect(locate('hosts', '#/hosts')).toEqual({ group: 'server', child: 'hv' });
     expect(locate('vms', '#/vms')).toEqual({ group: 'server', child: 'virt' });
@@ -126,7 +126,7 @@ describe('visibleMenu · entryOf', () => {
     const m = visibleMenu({ tabOk: (t) => ['overview', 'vms'].includes(t), toolOk: () => false });
     expect(m.map((g) => g.id)).toEqual(['overview', 'server', 'tools']);
     expect(m.find((g) => g.id === 'server').children.map((c) => c.id)).toEqual(['virt']);
-    // v3.100: 하나라도 허용이면 보이고 처음 여는 탭은 허용된 것 중 첫째(entryTab) — hashOf 가 그리로
+    // v2.915: 하나라도 허용이면 보이고 처음 여는 탭은 허용된 것 중 첫째(entryTab) — hashOf 가 그리로
     // v2.994: virt 의 처음 탭이 vms 가 됐다 · hosts 는 hv 항목
     // v3.19.0: virt 의 처음 탭이 vcenters(vCenter 카드)로 — dashboard 권한(vcenters 탭)이 없으면 entryTab 이 vms 로 떨어진다
     expect(hashOf(m.find((g) => g.id === 'server').children[0])).toBe('#/vms');

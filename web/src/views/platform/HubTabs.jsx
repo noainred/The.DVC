@@ -1,4 +1,4 @@
-// views/platform/HubTabs.jsx — 허브 탭 줄 하나(v3.100 · 설계 docs/design/virt-platform-menu §4.0-11): 이 화면 안의 보기 ‖ 그 탭 성격의 특수 기능 도구 ‖ 오른쪽 = 탭 고유 조건.
+// views/platform/HubTabs.jsx — 허브 탭 줄 하나(v2.915 · 설계 docs/design/virt-platform-menu §4.0-11): 이 화면 안의 보기 ‖ 그 탭 성격의 특수 기능 도구 ‖ 오른쪽 = 탭 고유 조건.
 //   가상화 서버 허브의 탭 줄(v2.909 VmHubTabs)을 일반화한 것 — 모양(.vmh-tabs · .vmh-tab)은 그대로라 세 탭(vCenter · 호스트 · VM)이 같은 줄을 쓴다.
 //   도구 키는 그대로(권한 파일의 값)이고 권한이 없는 도구는 숨긴다(카탈로그 adminOnly 는 관리자만 — 서버 게이트와 같은 판정).
 //   400px 에서는 탭 줄만 가로로 넘긴다(페이지는 밀리지 않는다) — 열린 탭이 보이게 줄만 옮긴다. 오른쪽 조건은 탭 줄 밖(넘치면 아래 줄 — .vmh-tabbar).

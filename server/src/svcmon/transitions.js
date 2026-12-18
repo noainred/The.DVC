@@ -1,5 +1,5 @@
 /**
- * svcmon/transitions.js — 점검 **상태 전이 이력 · 시간별 집계 · 실패 알림**(v3.100, Monitoring 개요 기술 뷰 · 개선안 ②).
+ * svcmon/transitions.js — 점검 **상태 전이 이력 · 시간별 집계 · 실패 알림**(v2.915, Monitoring 개요 기술 뷰 · 개선안 ②).
  *
  * 왜 따로 두는가: 예전에는 결과(최신값)만 있고 '언제 무엇이 나빠졌나' 의 이력이 없었다. 점검 실패 알림도 없었다 —
  * `svcmon/` 아래 notify 호출 0건(있던 것은 엣지 무보고/재개 알림 `central/svcmonSilence.js` 뿐).

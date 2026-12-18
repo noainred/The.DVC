@@ -1,5 +1,5 @@
 /**
- * svcmon/alertSettings.js — Monitoring **점검 실패 알림 설정**(v3.100) — `CONFIG_DIR/svcmon-alert.json`.
+ * svcmon/alertSettings.js — Monitoring **점검 실패 알림 설정**(v2.915) — `CONFIG_DIR/svcmon-alert.json`.
  * 판정·발송은 svcmon/transitions.js(메모리). 이 모듈은 설정 파일만 다룬다(원자 쓰기 + 손상 보존 — server/CLAUDE.md).
  * 기본은 꺼짐 — 업그레이드만으로 전 법인 포탈이 실패 중인 점검 수만큼 알림을 쏘지 않게.
  */

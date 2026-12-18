@@ -1,4 +1,4 @@
-// platformText.test.js — v3.100 '서버 › 가상화 플랫폼' 허브(설계 docs/design/virt-platform-menu 시안 A)의 순수 보조 계약.
+// platformText.test.js — v2.915 '서버 › 가상화 플랫폼' 허브(설계 docs/design/virt-platform-menu 시안 A)의 순수 보조 계약.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';

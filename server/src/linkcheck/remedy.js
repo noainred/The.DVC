@@ -52,7 +52,7 @@ export const HOST_FORM = Object.freeze({
   'set:ad': 'ldap',
   'set:upgrade-src': 'url',
   'set:package-repo': 'url',
-  // v3.100(설정 연동): 새 6종. CVP 등록부는 URL 또는 host[:port] 를 받는다(cvp/registry.js baseUrlOf) · Veeam·Bareos·아이실론은 주소만 ·
+  // v2.915(설정 연동): 새 6종. CVP 등록부는 URL 또는 host[:port] 를 받는다(cvp/registry.js baseUrlOf) · Veeam·Bareos·아이실론은 주소만 ·
   //   LLM 은 URL(llm/config.js llmUrlIssue).
   'set:cvp': 'either',
   'set:veeam': 'host',

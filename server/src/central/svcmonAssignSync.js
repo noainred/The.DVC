@@ -25,7 +25,7 @@ export function syncByAgentAssignments(agents, user = '', { note = '설정 연�
   const out = [];
   // v2.960(반증 H1 — 재현): 배정 파일이 손상돼 못 읽은 동안(load 는 원본을 보존하고 **빈 목록**을 준다 — 던지지 않는다) 굳히면
   //   그 엣지 하나분으로 파일을 덮고(관리자 저장이 로드 오류를 해제) 다른 엣지는 assigned:false 를 받아 central:* 배포분을 전부 지운다(EDGE2632-01 사고).
-  //   못 읽었으면 아무것도 쓰지 않는다 — 사람이 엣지 배정 탭에서 확인한다(v3.100 설정 연동 적용 경로도 같이 막힌다).
+  //   못 읽었으면 아무것도 쓰지 않는다 — 사람이 엣지 배정 탭에서 확인한다(v2.915 설정 연동 적용 경로도 같이 막힌다).
   const loadErr = svcmonAssignLoadError();
   if (loadErr) return [...new Set((agents || []).map(t).filter(Boolean))].map((agent) => ({ agent, ok: false, reason: `엣지 배정 파일을 읽지 못했습니다(${unreadableNote(loadErr, { short: true })}) — 엣지 배정 탭에서 확인하기 전에는 배정을 다시 굳히지 않습니다.` }));   // 18회차 F18-2: 조치는 오류 종류로
   // 103회차 F1: 감시 대상 파일을 읽지 못한 동안(읽기 오류 — 빈 목록)에 굳히면 그 엣지 배정이 0건이 되어 엣지가 중앙 배포 점검을 전부 지운다.

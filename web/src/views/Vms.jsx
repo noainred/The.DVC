@@ -13,7 +13,7 @@ import VmDrawer from './vms/VmDrawer.jsx';
 import { HUB_VIEW_KEYS, HUB_OVER_TOOL, hubViewOf, signalText, usageTone, TONE_COLOR, barW } from './vms/vmHubText.js';
 import { tabFromHash, isUnderBase } from '../hooks/hashTab.js';
 import { currentHash, goHash, vcHash } from './vcd/vcdRoute.js';
-// v3.100 가상화 플랫폼 허브(설계 docs/design/virt-platform-menu 시안 A ④): 이 화면은 허브의 'VM 탭' 본문 — 제목 · 스냅샷 시각은 허브가. 탭 줄 오른쪽에 이 탭 고유 조건(전원 · 메모 · IPMS · 호스트 칩),
+// v2.915 가상화 플랫폼 허브(설계 docs/design/virt-platform-menu 시안 A ④): 이 화면은 허브의 'VM 탭' 본문 — 제목 · 스냅샷 시각은 허브가. 탭 줄 오른쪽에 이 탭 고유 조건(전원 · 메모 · IPMS · 호스트 칩),
 //   '전체 VM' 타일은 '조치 필요' 신호 분해 타일로(전체 수는 허브 엔티티 탭에), VM 이름 = 개체 보기(드로어는 '빠른 확인'), 호스트 이름 = 호스트 탭을 그 호스트로.
 import Select from '../components/Select.jsx';
 import { signalSegments } from './platform/platformText.js';
@@ -59,7 +59,7 @@ export default function Vms({ filters, onPickVcenter, cond = null, host = '', on
   const open = (vm, rows) => { if (rows) rowsRef.current = rows; setDrawer(vm); };
   const onVisible = (rows) => { rowsRef.current = rows; };
   const sc = hub.sc;
-  // v3.100: 탭 줄 오른쪽 = 이 탭 고유 조건(공용 범위 바에서 내려온 전원 · 메모 · IPMS) + 호스트 표에서 넘어온 '그 호스트의 VM' 칩
+  // v2.915: 탭 줄 오른쪽 = 이 탭 고유 조건(공용 범위 바에서 내려온 전원 · 메모 · IPMS) + 호스트 표에서 넘어온 '그 호스트의 VM' 칩
   const right = (cond || host) ? (
     <>
       {cond?.menuFilter && (
@@ -197,7 +197,7 @@ function VmsList({ filters, onOpen, onVisible, onHub, selectedId, onGoHost = nul
     // v2.909: 신호(서버 판정 inventory/vmSignals.js — signals=1 일 때만 실린다)는 **열을 늘리지 않고 VM 이름 아래 줄**에 배지로 둔다.
     //   이 표는 1440 에서도 오른쪽 열이 가로 스크롤 밖이다(v2.898 부터 · A/B 확인). 신호를 끝 열에 두면 보이지 않았고(1차),
     //   VM 다음 열로 끼우면 기본 정렬 열인 CPU 값이 밀려 잘렸다(2차 Chromium 확인) — 그래서 이름 칸 안에 둔다.
-    // v3.100(상세 한 규칙): 이름 = 개체 보기(#/vcenters/<vc>/vm/<id> — 브레드크럼) · 드로어는 이름 옆 '빠른 확인'(‹ › 이동은 그대로)
+    // v2.915(상세 한 규칙): 이름 = 개체 보기(#/vcenters/<vc>/vm/<id> — 브레드크럼) · 드로어는 이름 옆 '빠른 확인'(‹ › 이동은 그대로)
     { key: 'name', label: hasSig ? 'VM · 신호' : 'VM', render: (v) => (
       <>
         <VmNameCell vm={v} onOpen={openVm} href={v.vcenterId && v.id ? vcHash(v.vcenterId, { type: 'vm', id: v.id }) : undefined} />
@@ -215,7 +215,7 @@ function VmsList({ filters, onOpen, onVisible, onHub, selectedId, onGoHost = nul
     { key: 'cpuUsagePct', label: 'CPU', render: (v) => <VmUsageBar pct={v.cpuUsagePct} /> },
     { key: 'memUsagePct', label: '메모리', render: (v) => <VmUsageBar pct={v.memUsagePct} /> },
     { key: 'storageGB', label: '디스크', align: 'right', render: (v) => (v.storageGB != null ? `${v.storageGB} GB` : '—') },
-    // v3.100 교차 링크: 호스트 이름을 누르면 호스트 탭을 그 호스트로(이름 정확 일치 — 칩으로 해제)
+    // v2.915 교차 링크: 호스트 이름을 누르면 호스트 탭을 그 호스트로(이름 정확 일치 — 칩으로 해제)
     { key: 'host', label: '호스트', render: (v) => (onGoHost && v.host
       ? <button type="button" className="cell-link" style={{ color: 'var(--text-dim)', whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: 140, textAlign: 'left' }} onClick={() => onGoHost(v.host)} title="호스트 탭을 이 호스트로">{v.host}</button>
       : <span className="muted" style={{ display: 'inline-block', whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: 140 }}>{v.host || '—'}</span>) },
@@ -244,7 +244,7 @@ function VmsList({ filters, onOpen, onVisible, onHub, selectedId, onGoHost = nul
           {/* v2.909(시안 ② 타일 5장): 예전 KPI 8장의 값을 묶었다 — 빠진 값 없음(vCore 는 vCPU 와 같은 값이라 한 줄). 값은 unitText(못 읽으면 '—'). */}
           <div className="section-title" style={{ marginTop: 0, fontSize: 13, color: 'var(--text-dim)' }}>글로벌 가상머신 요약</div>
           <section className="vmh-tiles" aria-label="요약" style={{ marginBottom: 12 }}>
-            {/* v3.100(시안 §4.0-2): 전체 VM(구동 · 정지)은 허브의 엔티티 탭이 말한다 — 이 자리는 '조치 필요' 의 신호 분해(서버 signalCounts 그대로). 신호 집계가 없으면 '—'. */}
+            {/* v2.915(시안 §4.0-2): 전체 VM(구동 · 정지)은 허브의 엔티티 탭이 말한다 — 이 자리는 '조치 필요' 의 신호 분해(서버 signalCounts 그대로). 신호 집계가 없으면 '—'. */}
             <div className="vmh-tile" style={sigCounts?.any > 0 ? { borderColor: 'rgba(239, 68, 68, 0.45)' } : undefined} data-tile="attention">
               <div className="lb"><span>조치 필요</span>{sigCounts && sigCounts.any > 0 && <a href="#/vms/attention" style={{ fontSize: 12 }}>조치 필요 탭 ▸</a>}</div>
               <div className="val" style={{ color: sigCounts?.any > 0 ? '#f87171' : undefined }}>{sigCounts ? fmt(sigCounts.any) : '—'}</div>

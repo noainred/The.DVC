@@ -43,8 +43,9 @@ export const kwText = (w) => (w == null ? '—' : `${(w / 1000).toFixed(w >= 100
 export const powerStateText = (p) => (p === 'on' ? '켜짐' : p === 'off' ? '꺼짐' : p === 'other' ? '기타' : '—');
 export const pctOf = (n, total) => (total > 0 ? Math.round((n / total) * 100) : null);
 
-/** 위치 — 스캔 사이트가 있으면 그것, 없으면 법인 이름(랙은 수집하지 않는다 — 사용자 결정으로 1차 제외). */
-export const locationText = (r) => str(r?.site) || str(r?.corpName) || '—';
+/** 위치 — iDRAC 스캔 사이트(데이터센터). 모르면 '—'(법인 이름으로 채우지 않는다 — 법인 칸과 같은 글자가 되고 '위치' 라고 지어내게 된다).
+ *  랙은 수집하지 않는다(사용자 결정으로 1차 제외). */
+export const locationText = (r) => str(r?.site) || '—';
 
 export function whyText(r) {
   const w = Array.isArray(r?.why) ? r.why : [];
@@ -96,7 +97,7 @@ export function splitIssues(rows) {
 }
 
 const GROUP_OF = {
-  site: (r) => [locationText(r), locationText(r)],
+  site: (r) => [str(r.site) || '—', str(r.site) || '(위치 정보 없음)'],
   model: (r) => [str(r.model) || '—', str(r.model) || '(모델 미상)'],
   kind: (r) => [r.kind, KIND_TEXT[r.kind] || r.kind],
   corp: (r) => [r.corpId, r.corpName],

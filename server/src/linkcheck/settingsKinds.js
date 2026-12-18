@@ -51,7 +51,7 @@ export const SETTINGS_PATHS = Object.freeze({
   upgrade: { label: '설정 › 시스템 › 업그레이드', hash: '#/settings/upgrade' },
   packages: { label: '설정 › 시스템 › 업그레이드 › 패키지 저장소', hash: '#/settings/upgrade' },
   svcmon: { label: '서비스 모니터 › 대상 관리', hash: '#/svcmon' },
-  // v3.100(설정 연동): 통신 점검 카탈로그에 빠져 있던 등록부 6종.
+  // v2.915(설정 연동): 통신 점검 카탈로그에 빠져 있던 등록부 6종.
   cvp: { label: '특수기능 › Arista CloudVision(CVP) › 서버 등록', hash: '#/tools/cvp' },
   veeam: { label: '설정 › 백업 › Veeam 백업 서버', hash: '#/settings/veeam' },
   veeamEm: { label: '설정 › 백업 › Veeam 백업 서버 › Enterprise Manager', hash: '#/settings/veeam' },
@@ -136,7 +136,7 @@ export const SETTING_KINDS = Object.freeze({
   },
   'set:pdu': {
     label: 'PDU', group: '전력', settings: 'pdu', depth: 'ssh',
-    // v3.100: PDU 는 **SSH 로 수집**한다(pdu/registry.js sshPort 기본 22 · pdu/poller.js). 예전 프로브는 관리 웹(https 443)을 찔러
+    // v2.915: PDU 는 **SSH 로 수집**한다(pdu/registry.js sshPort 기본 22 · pdu/poller.js). 예전 프로브는 관리 웹(https 443)을 찔러
     //   수집 경로가 아닌 포트를 '정상' 이라 말했다(SSH 가 막혀 수집이 멈춰도 초록). 등록된 sshPort 의 KEX·배너까지만 본다.
     probe: { mode: 'ssh', authMode: 'none' }, defaultPort: 22,
     desc: 'APC Rack PDU NMC SSH(수집 경로). KEX·배너까지만 본다(로그인하지 않는다).',
@@ -206,7 +206,7 @@ export const SETTING_KINDS = Object.freeze({
     probe: { mode: 'http', path: '', authMode: 'none' },
     desc: '오프라인 패키지 저장소.',
   },
-  /* v3.100(설정 연동 — 사용자 요청 'cvp 등 수집하는 모든 정보'): 카탈로그에 없던 등록부 6종. 전부 무인증(로그인 없음). */
+  /* v2.915(설정 연동 — 사용자 요청 'cvp 등 수집하는 모든 정보'): 카탈로그에 없던 등록부 6종. 전부 무인증(로그인 없음). */
   'set:cvp': {
     label: 'Arista CVP', group: '네트워크', settings: 'cvp', depth: 'tls',
     probe: { mode: 'tls', authMode: 'none' }, defaultPort: 443,

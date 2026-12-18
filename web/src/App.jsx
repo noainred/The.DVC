@@ -38,7 +38,7 @@ const Settings = lazy(() => import('./views/Settings.jsx'));
 const SpecialTools = lazy(() => import('./views/SpecialTools.jsx'));
 const SvcMonitor = lazy(() => import('./views/SvcMonitor.jsx'));
 import { movedTabHash, legacyShellHash, LEGACY_SHELL_KEY, hashSegments } from './hooks/hashTab.js';
-// v3.100 '서버 › 가상화 플랫폼' 허브(설계 docs/design/virt-platform-menu 시안 A · 컨펌 2026-11-07): vcenters · hosts · vms 세 탭 위에 한 셸 — 탭 id · 해시는 그대로.
+// v2.915 '서버 › 가상화 플랫폼' 허브(설계 docs/design/virt-platform-menu 시안 A · 컨펌 2026-11-07): vcenters · hosts · vms 세 탭 위에 한 셸 — 탭 id · 해시는 그대로.
 import PlatformHub from './views/platform/PlatformHub.jsx';
 import { isPlatformTab, PLATFORM_TAB_KEYS, SCOPE_SEARCH_PLACEHOLDER, SCOPE_NOTE, scopeVcOptions, scopeVcPatch, scopeRegionOptions, regionText, normScopeIds, singleScopeId, toggleScopeId, idsInRegion, hubScopeQuery, hubScopePatch, multiPickText, MULTI_PICK_VALUE } from './views/platform/platformText.js';
 // v2.725 상단 메뉴 재구성(시안 A '2단 탭') — 대메뉴·하위 메뉴·현재 위치 판정은 views/topMenu.js 하나가 소유한다.
@@ -111,8 +111,8 @@ import { MODE_KEY, normMode, resolveMode } from './views/overviewMode.js';
 import { statusCounts } from './views/statusBarText.js'; // v2.675 — 첫 수집 중 상태바는 0 이 아니라 '—'
 import { runtimeBanner } from './views/runtimeBannerText.js'; // 2026-10-09 검토 I-06
 import { takeSearch, onSearchHandoff } from './hooks/searchHandoff.js'; // v2.909 ⌘K 통합 장비 검색 — 검색어 인계(메모리)
-const INV_FILTER_TABS = ['vms', 'hosts', 'datastores', 'vcenters'];   // v3.100: vCenter 탭도 공용 범위 바의 검색 칸을 쓴다(허브 세 탭 공용)
-// v3.100 가상화 플랫폼 허브 — 세 탭이 범위(리전 · vCenter · 검색어)를 한 칸으로 공유한다. 탭 고유 조건은 그 탭 칸에 남는다.
+const INV_FILTER_TABS = ['vms', 'hosts', 'datastores', 'vcenters'];   // v2.915: vCenter 탭도 공용 범위 바의 검색 칸을 쓴다(허브 세 탭 공용)
+// v2.915 가상화 플랫폼 허브 — 세 탭이 범위(리전 · vCenter · 검색어)를 한 칸으로 공유한다. 탭 고유 조건은 그 탭 칸에 남는다.
 //   v3.20.0(바로가기 복수 선택): 허브 칸의 법인은 **목록 vcenterIds**(배열 · 메모리만)로 든다 — 허브 칸에는 vcenterId 를 저장하지 않는다(patchFilter 가 hubScopePatch 로 바꾼다).
 //   허브 밖 탭은 지금처럼 탭마다 vcenterId 하나 — 이 목록은 PLATFORM_SCOPE_KEY 칸에만 산다(허브 범위가 다른 탭 · 도구로 새지 않는다).
 const PLATFORM_SCOPE_KEY = 'platform';
@@ -334,7 +334,7 @@ function Portal({ user, onLogout }) {
   // (or shows on) another menu. Each tab has its own { region, vcenterId, q }.
   const [tabFilters, setTabFilters] = useState({}); // { [tabId]: { region, vcenterId, q } }
   const [menuFilter, setMenuFilter] = useState({}); // { [tabId]: value }
-  // v3.100 허브 교차 링크 — 호스트 표의 VM 수 → VM 탭을 그 호스트로(서버 /vms?host) · VM 표의 호스트 → 호스트 탭을 그 이름으로(화면 거르기).
+  // v2.915 허브 교차 링크 — 호스트 표의 VM 수 → VM 탭을 그 호스트로(서버 /vms?host) · VM 표의 호스트 → 호스트 탭을 그 이름으로(화면 거르기).
   // v3.19.0: 허브 바로가기 찾기 글자 — 메모리만(저장하지 않는다) · 범위 바의 공용 검색 q 와 별개. 칩(PlatformHub)과 vCenter 카드(VCenters)를 좁힌다.
   const [chipQuery, setChipQuery] = useState('');
   const [vmHost, setVmHost] = useState('');
@@ -352,7 +352,7 @@ function Portal({ user, onLogout }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [consoleOn]);
 
-  // v3.100: vCenter · 호스트 · VM 탭은 범위(리전 · vCenter · 검색어)를 한 칸(PLATFORM_SCOPE_KEY)으로 공유한다(사용자 요청 '공용 바').
+  // v2.915: vCenter · 호스트 · VM 탭은 범위(리전 · vCenter · 검색어)를 한 칸(PLATFORM_SCOPE_KEY)으로 공유한다(사용자 요청 '공용 바').
   //   탭 고유 조건(메모 포함 · IPMS · 상태 · 전원 · 호스트)은 그 탭 칸에 남고, 그 밖의 탭은 예전처럼 탭마다 따로다.
   const scopeKeyOf = (t) => (isPlatformTab(t) ? PLATFORM_SCOPE_KEY : t);
   const cur = { ...(tabFilters[tab] || {}), ...pickKeys(tabFilters[scopeKeyOf(tab)] || {}, SHARED_FILTER_KEYS) };
@@ -584,7 +584,7 @@ function Portal({ user, onLogout }) {
     if (q) { f.q = q; if (qNotes) f.notes = '1'; if (qIpms) f.qIpms = '1'; }
     const mf = MENU_FILTERS[tab];
     if (mf && menuFilter[tab]) f[mf.key] = menuFilter[tab];
-    if (tab === 'vms' && vmHost) f.host = vmHost;   // v3.100 호스트 표에서 넘어온 '그 호스트의 VM'
+    if (tab === 'vms' && vmHost) f.host = vmHost;   // v2.915 호스트 표에서 넘어온 '그 호스트의 VM'
     return f;
   }, [vcenterIdsKey, region, q, qNotes, qIpms, tab, menuFilter, vmHost]);
 
@@ -596,7 +596,7 @@ function Portal({ user, onLogout }) {
   // 아닌 경우. 성능점검(svcmon)은 트리 검색·상태 칩·Test name 검색을 자체로 갖고 상단 필터값을
   // 받지도 않아(<SvcMonitor /> 는 filters 미전달) 상단 검색이 눌러도 아무 일이 없는 죽은 UI 였다.
   // IP관리(ipam)는 화면 안에 자체 vCenter 범위 선택자가 있어 상단 필터바를 쓰지 않는다.
-  // v3.100: vCenter 탭도 공용 범위 바를 쓴다(허브 세 탭 공용 — 카드를 범위로 거른다). 다만 vCenter 상세 · 개체 보기(#/vcenters/<id>…)로 내려가면
+  // v2.915: vCenter 탭도 공용 범위 바를 쓴다(허브 세 탭 공용 — 카드를 범위로 거른다). 다만 vCenter 상세 · 개체 보기(#/vcenters/<id>…)로 내려가면
   //   허브(엔티티 탭 · 바로가기)와 범위 바는 그리지 않는다 — 그 자리는 브레드크럼이다(시안 ⑤).
   const noFilterTabs = ['overview', 'summary', 'upgrade', 'tools', 'settings', 'svcmon', 'ipam', 'board', 'issues', 'wiki'];
   const vcDrill = tab === 'vcenters' && hashSegments(hashNow).length >= 2;
@@ -606,7 +606,7 @@ function Portal({ user, onLogout }) {
   const { data: platformSummary } = usePolling(isPlatformTab(tab) ? '/platform/summary' : null, scope, 30_000);
 
   // Drill into a site → set the HOSTS tab's own vCenter filter, then go there.
-  //   v3.100: 세 탭이 범위를 공유하므로 '호스트 탭의 vCenter 필터' = 허브 범위다. VM 탭으로도 같은 식(goVms).
+  //   v2.915: 세 탭이 범위를 공유하므로 '호스트 탭의 vCenter 필터' = 허브 범위다. VM 탭으로도 같은 식(goVms).
   const selectSite = (id) => {
     patchFilter({ vcenterId: id, region: '' }, 'hosts');
     setHostFocusName('');
@@ -642,7 +642,7 @@ function Portal({ user, onLogout }) {
               {multiPickText(vcenterIds) && <option value={MULTI_PICK_VALUE} disabled>{multiPickText(vcenterIds)}</option>}
               {scopeVcOptions(vcenters, region, vcenterId).map((v) => <option key={v.id} value={v.id}>{v.outside ? `${v.name} (리전 밖)` : v.name}</option>)}
             </Select>
-            {/* v3.100: 허브 세 탭은 공용 바가 똑같다(범위 · 검색 · 안내) — 탭 고유 조건(상태 · 전원 · 메모 · IPMS)은 그 탭의 탭 줄 오른쪽으로 내렸다 */}
+            {/* v2.915: 허브 세 탭은 공용 바가 똑같다(범위 · 검색 · 안내) — 탭 고유 조건(상태 · 전원 · 메모 · IPMS)은 그 탭의 탭 줄 오른쪽으로 내렸다 */}
             {MENU_FILTERS[tab] && !platformOn && (
               <Select sort={false} className="select" value={menuFilter[tab] || ''}
                 onChange={(e) => setMenuFilter((m) => ({ ...m, [tab]: e.target.value }))}>
@@ -668,7 +668,7 @@ function Portal({ user, onLogout }) {
             )}
           </div>
         ));
-  // v3.100: 탭 고유 조건을 그 탭의 탭 줄 오른쪽에 그리기 위해 넘긴다(호스트: 상태 · 메모 · IPMS / VM: 전원 · 메모 · IPMS · 호스트 칩)
+  // v2.915: 탭 고유 조건을 그 탭의 탭 줄 오른쪽에 그리기 위해 넘긴다(호스트: 상태 · 메모 · IPMS / VM: 전원 · 메모 · IPMS · 호스트 칩)
   const platformCond = platformOn ? {
     menuFilter: MENU_FILTERS[tab] ? { options: MENU_FILTERS[tab].options, value: menuFilter[tab] || '', onChange: (v) => setMenuFilter((m) => ({ ...m, [tab]: v })) } : null,
     qNotes, setQNotes, qIpms, setQIpms,
@@ -687,13 +687,13 @@ function Portal({ user, onLogout }) {
             ? <ExecOverview onSelectSite={selectSite} onGotoTab={setTab} modeToggle={ovToggle} />
             : <Overview onSelectSite={selectSite} onGotoTab={setTab} modeToggle={ovToggle} />)}
           {tab === 'summary' && <Summary scope={scope} onGotoTab={setTab} />}
-          {/* v3.100: vCenter 탭은 허브 범위(리전 · vCenter · 검색)로 카드를 거르고, 카드의 호스트 · VM 수는 그 법인 범위로 탭을 바꾼다(죽은 prop 이던 onSelectSite 를 실제로 쓴다) */}
+          {/* v2.915: vCenter 탭은 허브 범위(리전 · vCenter · 검색)로 카드를 거르고, 카드의 호스트 · VM 수는 그 법인 범위로 탭을 바꾼다(죽은 prop 이던 onSelectSite 를 실제로 쓴다) */}
           {tab === 'vcenters' && <VCenters onSelectSite={selectSite} onGoVms={(id) => goVms(id)} resetSignal={platformResetSeq} scope={{ region, vcenterIds, q }} chipQuery={chipQuery} onChipQuery={setChipQuery} />}
           {tab === 'svcmon' && <SvcMonitor />}
           {tab === 'ipam' && <Ipam />}
           {tab === 'hosts' && <Hosts filters={filters} cond={platformCond} nameFocus={hostFocusName} onNameFocus={setHostFocusName} onGoVms={(host) => goVms('', host)}
             scopeIds={vcenterIds} scopeRegion={region} onScopeIds={(ids) => patchFilter({ vcenterIds: ids })} />}{/* v3.22.0: Hypervisor 분석의 지도 칸 · 지역 줄도 바로가기 선택을 켜고 끈다(VM 쪽과 같은 연결) */}
-          {/* v2.909: 법인별 탭에서 법인을 고르면 이 탭(vms)의 vCenter 필터를 바꾼다(현황 탭으로 돌아간다) · v3.100: 호스트 칩 · 호스트 이름 → 호스트 탭 */}
+          {/* v2.909: 법인별 탭에서 법인을 고르면 이 탭(vms)의 vCenter 필터를 바꾼다(현황 탭으로 돌아간다) · v2.915: 호스트 칩 · 호스트 이름 → 호스트 탭 */}
           {tab === 'vms' && <Vms filters={filters} onPickVcenter={(id) => patchFilter({ vcenterId: id, region: '' }, 'vms')} cond={platformCond} host={vmHost} onHost={setVmHost} onGoHost={goHostsByName}
             scopeIds={vcenterIds} scopeRegion={region} onScopeIds={(ids) => patchFilter({ vcenterIds: ids })} />}{/* v3.21.0: 분석 보기의 지도 칸 · 지역 줄이 바로가기 선택(허브 칸 vcenterIds)을 켜고 끈다 */}
           {tab === 'datastores' && <Datastores filters={filters} />}
@@ -887,7 +887,7 @@ function Portal({ user, onLogout }) {
         <main className="content">
           {rtBannerEl}
           {filterBar}
-          {/* v3.100 가상화 플랫폼 허브 — 엔티티 탭 3장 + 바로가기(vCenter · 호스트 · VM 세 탭 공용). 상세로 내려가면 그리지 않는다(브레드크럼이 대신). */}
+          {/* v2.915 가상화 플랫폼 허브 — 엔티티 탭 3장 + 바로가기(vCenter · 호스트 · VM 세 탭 공용). 상세로 내려가면 그리지 않는다(브레드크럼이 대신). */}
           {platformOn && (
             <PlatformHub tab={tab} tabs={PLATFORM_TAB_KEYS.filter((t) => isAllowed(t))} summary={platformSummary}
               onTab={(t) => { if (t === 'vcenters') setPlatformResetSeq((n) => n + 1); setTab(t); }}

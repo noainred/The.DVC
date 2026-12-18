@@ -16,7 +16,7 @@ import { parseCsvRows, csvLine, unguardCell, delimiterHint, CSV_BOM } from '../u
 
 // v2.344: group(단일) → groups(세미콜론/쉼표 구분, 서버당 최대 3개 — 멀티 그룹). 가져오기는
 // 구형 'group' 헤더도 별칭으로 수용한다(왕복 호환).
-// v3.100(설계 bm-san-compare §4.4): datacenter — 법인(DataCenter id 또는 이름 · 선택). 가져오기는 호출부가 이름→id 로 푼다(모르는 값은 오류).
+// v2.915(설계 bm-san-compare §4.4): datacenter — 법인(DataCenter id 또는 이름 · 선택). 가져오기는 호출부가 이름→id 로 푼다(모르는 값은 오류).
 export const CSV_COLUMNS = ['name', 'host', 'port', 'username', 'groups', 'datacenter', 'agent', 'dispatch', 'mounts', 'enabled', 'password'];
 
 const bool = (v, dflt = true) => {
@@ -94,7 +94,7 @@ export function parseBmServersCsv(text) {
       port: cell(cells, col.port) || '22',
       username: cell(cells, col.username) || 'root',
       groups: cell(cells, col.groups), // 세미콜론/쉼표 구분 문자열 — 정규화·상한(3개)은 저장 검증(bmServerInputIssue) 단일 소스
-      datacenter: cell(cells, col.datacenter),   // v3.100: 법인 id 또는 이름(호출부가 푼다)
+      datacenter: cell(cells, col.datacenter),   // v2.915: 법인 id 또는 이름(호출부가 푼다)
       agent: cell(cells, col.agent),
       dispatch: cell(cells, col.dispatch).toLowerCase() === 'push' ? 'push' : 'poll',
       mounts: cell(cells, col.mounts).split(/[;\n]/).map((s) => s.trim()).filter(Boolean),
@@ -123,7 +123,7 @@ export function analyzeBmServersImport(rows, { existingId, validate, validAgent,
     else {
       reason = validate({ host: row.host, port: row.port, username: row.username, mounts: row.mounts, groups: row.groups });
       if (!reason && row.agent && !validAgent(row.agent)) reason = `미등록 엣지: '${row.agent}' — 설정 › 수집 서버(원격)에 등록된 이름만 사용할 수 있습니다.`;
-      // v3.100: 법인은 등록된 DataCenter 의 id 또는 이름만(모르는 값으로 유령 법인을 만들지 않는다). 비우면 통과(엣지의 법인 또는 미지정).
+      // v2.915: 법인은 등록된 DataCenter 의 id 또는 이름만(모르는 값으로 유령 법인을 만들지 않는다). 비우면 통과(엣지의 법인 또는 미지정).
       if (!reason && row.datacenter && resolveDatacenter && !resolveDatacenter(row.datacenter)) reason = `미등록 법인: '${row.datacenter}' — 설정 › DataCenter 에 등록된 id 또는 이름만 사용할 수 있습니다.`;
       if (!reason) action = existingId(row.host, row.port, row.username) ? 'overwrite' : 'add';
     }

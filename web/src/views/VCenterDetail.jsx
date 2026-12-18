@@ -285,7 +285,7 @@ function TrendView({ vcenterId, clusters = [], hosts = [] }) {
   );
 }
 
-// v3.100(가상화 플랫폼 · 시안 ⑤): '← 목록' 대신 브레드크럼(가상화 플랫폼 › vCenter › 이름) + ‹ 이전 · 다음 › vCenter(siblings — 목록 순서 · onOpen). 주소 · 탭 · 기억은 그대로.
+// v2.915(가상화 플랫폼 · 시안 ⑤): '← 목록' 대신 브레드크럼(가상화 플랫폼 › vCenter › 이름) + ‹ 이전 · 다음 › vCenter(siblings — 목록 순서 · onOpen). 주소 · 탭 · 기억은 그대로.
 export default function VCenterDetail({ site, onBack, siblings = null, onOpen = null, initialTab = null }) {
   const vcenterId = site.id;
   // 상단 KPI 미니 스파크라인용 24시간 추이(v2.377). ⚠ 훅은 컴포넌트 최상단에서 선언한다 —

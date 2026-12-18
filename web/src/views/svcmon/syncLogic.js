@@ -1,5 +1,5 @@
 /**
- * svcmon/syncLogic.js — 설정 연동 기술 뷰의 **순수 로직**(v3.100): 패싯 집계 · 필터 · 상태 라벨 · 차트 좌표.
+ * svcmon/syncLogic.js — 설정 연동 기술 뷰의 **순수 로직**(v2.915): 패싯 집계 · 필터 · 상태 라벨 · 차트 좌표.
  * React 무의존 — vitest(syncLogic.test.js)가 고정한다. 판정(상태)은 서버(svcmon/settingsSync.js classifyCatalog)가 내려준 값을 그대로 쓴다.
  */
 

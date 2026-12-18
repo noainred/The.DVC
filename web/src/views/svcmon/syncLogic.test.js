@@ -1,4 +1,4 @@
-// v3.100 설정 연동 기술 뷰 — 패싯(다른 축 선택만 반영) · 필터 · 칩 문구 · 스파크라인(점 1개면 그리지 않음) · 누적 막대 · 표기.
+// v2.915 설정 연동 기술 뷰 — 패싯(다른 축 선택만 반영) · 필터 · 칩 문구 · 스파크라인(점 1개면 그리지 않음) · 누적 막대 · 표기.
 import { describe, it, expect } from 'vitest';
 import {
   emptySelection, filterRows, facetCounts, chipValue, toggleFacet, sparkPoints, stackedBars, fmtMs, fmtAge, SELECTABLE, SYNC_STATE_META,

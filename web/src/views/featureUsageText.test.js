@@ -15,7 +15,7 @@ const ctx = { settingsMeta: [{ k: 'audit', label: '감사 로그', groupLabel: '
 
 describe('keyMeta', () => {
   it('탭 · 도구 · 설정 · 콘솔의 이름과 메뉴 위치', () => {
-    // v3.100: 세 탭이 '서버 › 가상화 플랫폼' 한 항목 — 추적 키(tab:vms · tab:hosts)는 그대로이고 이름은 '항목 › 탭'
+    // v2.915: 세 탭이 '서버 › 가상화 플랫폼' 한 항목 — 추적 키(tab:vms · tab:hosts)는 그대로이고 이름은 '항목 › 탭'
     // v2.994: 'Virtual Machine(VM)'(vms 처음 · vcenters) · 'Hypervisor'(hosts) 두 항목 — 추적 키는 그대로
     // v3.19.0: 이름 'Virtual Machine' · 처음 탭 vcenters(항목 그 자체) · vms 는 '항목 › 탭'(탭 이름은 platformText.PLATFORM_TABS 에서 읽는다)
     //   탭 이름이 항목 이름과 같으면 탭의 작은 이름(sub)을 쓴다 — 'Virtual Machine › Virtual Machine' 이 아니라 'Virtual Machine › VM'

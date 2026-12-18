@@ -1,5 +1,5 @@
 /**
- * routes/svcmon/settingsSync.js — 설정 연동 · Monitoring 개요(기술 뷰) · 실패 알림 설정(v3.100).
+ * routes/svcmon/settingsSync.js — 설정 연동 · Monitoring 개요(기술 뷰) · 실패 알림 설정(v2.915).
  *
  * 게이트(형제 라우트와 같은 기준 — shared.js 머리말):
  *  - 마운트가 이미 `requirePerm('svcmon')` 아래다(index.js).

@@ -32,7 +32,7 @@ import { logAudit } from '../audit.js';
 import { capStr } from '../util/capStr.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { listAssignments, noteExpectMs } from './svcmonAssign.js';
-import { noteResult, noteAlertOnly, alertKeyOf, forgetHeld, forgetAlertedWhere, hasAlertedIn } from '../svcmon/transitions.js'; // v3.100 Monitoring 개요 · 실패 알림 · v2.928 보류 재판정 · v2.932 보류 시한·상태 정리
+import { noteResult, noteAlertOnly, alertKeyOf, forgetHeld, forgetAlertedWhere, hasAlertedIn } from '../svcmon/transitions.js'; // v2.915 Monitoring 개요 · 실패 알림 · v2.928 보류 재판정 · v2.932 보류 시한·상태 정리
 
 const envNum = (k, d) => { const n = Number(process.env[k]); return Number.isFinite(n) && n > 0 ? Math.round(n) : d; };
 
@@ -329,7 +329,7 @@ export function ingestReport(agent, body, recvAt = Date.now(), net = {}) {
       measuredAt,
       snapId,
     });
-    // v3.100: 같은 측정의 재전송은 새 결과가 아니다 — 시간별 집계·알림에 두 번 세지 않는다. ⚠ measuredAt 비교로는 못 가른다
+    // v2.915: 같은 측정의 재전송은 새 결과가 아니다 — 시간별 집계·알림에 두 번 세지 않는다. ⚠ measuredAt 비교로는 못 가른다
     //   (반증 M5 — 재현: measuredAt = 수신 시각 − 구간값이라 전송 지연만큼 ms 단위로 흔들린다). 새 측정은 상태가 바뀌거나 연속 횟수(k)가 바뀐다.
     const row = a.rows.get(id);
     if (!prev || prev.s !== row.s || prev.k !== row.k) changed.push({ id, prevS: prev?.s || null, row });
@@ -605,7 +605,7 @@ export function edgeState(agent, { path: scope = '', limit = 500, only = '', sor
       intervalSec: m?.iv || null,
     });
   }
-  // v3.100: Monitoring 개요 집계는 순서가 필요 없다(sort:false) — 수십만 행 localeCompare 정렬을 건너뛴다.
+  // v2.915: Monitoring 개요 집계는 순서가 필요 없다(sort:false) — 수십만 행 localeCompare 정렬을 건너뛴다.
   if (sort) items.sort((x, y) => (x.path || '').localeCompare(y.path || '') || (x.target || '').localeCompare(y.target || ''));
   return {
     agent: a.agent,

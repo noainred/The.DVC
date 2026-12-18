@@ -220,7 +220,7 @@ function fingerprintContent(name, content) {
 // v2.785(검토 R-B1): v2.784 의 백업 표시(`backup-marks.json` — VM 별 업무 중요도·백업 필요·메모, 사용자가 누를 때마다 쓴다)도 같은 성격이다 —
 //   빠져 있어 표시를 바꿀 때마다 change 백업이 생겨 자동 보관 슬롯(10)의 실제 설정 변경 백업을 밀어냈다(재현: 표시만 바꿔도 지문이 달라짐).
 export const CHANGE_WATCH_EXCLUDE = new Set(['board.json', 'notices.json', 'backup-marks.json', 'issues.json', 'wiki.json', 'issue-sprints.json', 'issue-filters.json', 'wiki-user.json', 'attachments.json', 'service-map-pins.json',
-  // v3.100 Monitoring 설정 연동 상태 — 5분 감지가 일별 요약·연동 키(known)를 쓴다(설정 변경 아님). 번들에는 들어간다.
+  // v2.915 Monitoring 설정 연동 상태 — 5분 감지가 일별 요약·연동 키(known)를 쓴다(설정 변경 아님). 번들에는 들어간다.
   'svcmon-settings-sync.json',
   // v2.960 시험 점검 엣지 대기(시작 · 판정 때마다 바뀌는 판정 상태 — 설정 변경 아님). 번들에는 들어간다.
   'svcmon-trial.json',

@@ -1,4 +1,4 @@
-/* svcmon 기술 뷰(v3.100) — 설정 연동 탭 · Monitoring 개요. Datadog 대시보드의 구성 단위(템플릿 변수 · Query Value · Top List ·
+/* svcmon 기술 뷰(v2.915) — 설정 연동 탭 · Monitoring 개요. Datadog 대시보드의 구성 단위(템플릿 변수 · Query Value · Top List ·
    Timeseries · Check Status · Host Map · 패싯 · 이벤트 스트림)를 포탈 토큰으로 그린다. 문구에 text-transform 을 쓰지 않는다(CLAUDE.md). */
 .tv-root { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .tv-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; }

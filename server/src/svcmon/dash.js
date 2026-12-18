@@ -1,5 +1,5 @@
 /**
- * svcmon/dash.js — **Monitoring 개요(기술 뷰)** 집계(v3.100 · 시안 ⑦ · Datadog 대시보드 참고).
+ * svcmon/dash.js — **Monitoring 개요(기술 뷰)** 집계(v2.915 · 시안 ⑦ · Datadog 대시보드 참고).
  *
  * 입력은 이미 있는 것뿐이다 — 저장소 대상(origin 포함) · 이 포탈의 결과(poller getResults) · 중앙이 받은 엣지 보고(edgeState) ·
  * 전이 이력(transitions.js). 새 수집·네트워크 왕복 없음.

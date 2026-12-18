@@ -67,7 +67,7 @@ async function computePlan(deps = {}) {
       const { siteOwnerByVcenter } = await import('../bmusage/targets.js');
       let inventory = [];
       try { inventory = (await import('../central/inventory.js')).listInventory() || []; } catch { inventory = []; }
-      // vCenter 등록부에는 담당 엣지 칸이 없다(normalize 가 버린다 — settingsLinks v3.100 정정) — 등록 칸은 비우고 위임 인벤토리 소유 → 스냅샷 관측 순서를 그대로 쓴다.
+      // vCenter 등록부에는 담당 엣지 칸이 없다(normalize 가 버린다 — settingsLinks v2.915 정정) — 등록 칸은 비우고 위임 인벤토리 소유 → 스냅샷 관측 순서를 그대로 쓴다.
       const registry = (built.targets || []).filter((x) => x.kind === 'set:vcenter').map((x) => ({ id: x.ref, collectMode: x.facts?.collectMode, remoteAgent: '' }));
       siteOwner = siteOwnerByVcenter({ registry, inventory, vcenters: snapVcs });
     } catch { siteOwner = new Map(); }

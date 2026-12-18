@@ -21,7 +21,7 @@ export const MENU_GROUPS = Object.freeze([
   { id: 'overview', label: 'Overview', tab: 'overview' },
   { id: 'summary', label: 'Summary', tab: 'summary' },
   { id: 'server', label: '서버', children: [
-    // v3.100(사용자 요청 '세 메뉴를 하나로' · 설계 docs/design/virt-platform-menu 시안 A · 컨펌 2026-11-07 이름 '가상화 플랫폼'):
+    // v2.915(사용자 요청 '세 메뉴를 하나로' · 설계 docs/design/virt-platform-menu 시안 A · 컨펌 2026-11-07 이름 '가상화 플랫폼'):
     //   가상화 서버(vms) · ESXi 호스트(hosts) · vCenter(vcenters) 세 항목이 **항목 하나**가 됐다. 탭 id · 해시 · 권한 id 는 그대로다 —
     //   `tab` 이 처음 여는 탭이고 `tabs` 가 같은 항목이 맡는 나머지 탭(locate · visibleMenu · 저장 메뉴 별칭이 읽는다).
     //   `also` 는 그 탭 줄의 특수 기능 — views/platform/platformText.js(VM 6 · vCenter 6 · 호스트 4). 도구 키는 그대로(권한 파일의 값).
@@ -30,7 +30,7 @@ export const MENU_GROUPS = Object.freeze([
     //   'Hypervisor'(hv · hosts 탭 · 호스트 4 도구). 탭 id · 해시 · 권한 id · 도구 키는 그대로다. 저장 메뉴 별칭은 이제 tab:vcenters → virt 하나이고
     //   옛 저장 메뉴의 tab:hosts 는 실제 항목 hv 로 풀린다(sidebar/sideMenu.js itemAliases).
     // v3.19.0(사용자 요청 2026-11-18): 이름 'Virtual Machine(VM)' → 'Virtual Machine' · 처음 여는 탭 vms → vcenters(vCenter 카드 화면 #/vcenters).
-    //   tab · tabs 를 맞바꿨다 — 정체 키가 tab:vcenters 가 되고 tab:vms 가 별칭이다(v3.100~v2.993 의 방향으로 돌아감). 저장 메뉴의 tab:vms(v2.994~v3.18) ·
+    //   tab · tabs 를 맞바꿨다 — 정체 키가 tab:vcenters 가 되고 tab:vms 가 별칭이다(v2.915~v2.993 의 방향으로 돌아감). 저장 메뉴의 tab:vms(v2.994~v3.18) ·
     //   tab:vcenters(v2.942~v2.993) 둘 다 이 항목 하나로 풀린다(sideMenu.itemAliases 가 `tabs` 에서 만든다 — 테스트가 고정). vCenter 탭(perm dashboard)을
     //   못 보는 계정은 visibleMenu 의 entryTab 이 vms 로 떨어진다. id · 탭 id · 도구 키 · also 는 그대로.
     { id: 'virt', label: 'Virtual Machine', tab: 'vcenters', tabs: ['vms'], also: [
@@ -94,13 +94,13 @@ export const MENU_GROUPS = Object.freeze([
 
 const segsOf = (hash) => String(hash || '').replace(/^#\/?/, '').split('/').filter(Boolean);
 
-/** 항목이 맡는 탭 전부 — 처음 여는 탭 + 같은 항목의 나머지 탭(v3.100 `tabs`). 도구 항목은 빈 배열. */
+/** 항목이 맡는 탭 전부 — 처음 여는 탭 + 같은 항목의 나머지 탭(v2.915 `tabs`). 도구 항목은 빈 배열. */
 export function tabsOf(item) {
   if (!item || !item.tab) return [];
   return [item.tab, ...(Array.isArray(item.tabs) ? item.tabs.filter((t) => t && t !== item.tab) : [])];
 }
 
-/** 하위 메뉴(또는 하위 메뉴 없는 대메뉴)가 여는 주소. v3.100: 여러 탭을 맡는 항목은 visibleMenu 가 고른 '처음 허용 탭'(entryTab)으로.
+/** 하위 메뉴(또는 하위 메뉴 없는 대메뉴)가 여는 주소. v2.915: 여러 탭을 맡는 항목은 visibleMenu 가 고른 '처음 허용 탭'(entryTab)으로.
  *  v2.994: 메뉴 클릭(App goMenu)도 이 진입 탭으로 간다 — '마지막으로 본 탭' 기억은 없앴다(항목마다 자기 탭이 있다). */
 export function hashOf(item) {
   if (!item) return '#/overview';
@@ -110,7 +110,7 @@ export function hashOf(item) {
 
 /**
  * v2.994: 탭 항목을 눌렀을 때 열 탭 — visibleMenu 가 고른 처음 허용 탭(entryTab), 없으면 그 항목의 처음 탭. 도구 항목은 null.
- * 'Virtual Machine' 은 vCenter 탭(v3.19.0 — dashboard 권한이 없으면 VM 탭) · 'Hypervisor' 는 호스트 탭. 예전(v3.100~v2.993)의 '마지막으로 본 탭' 은 쓰지 않는다.
+ * 'Virtual Machine' 은 vCenter 탭(v3.19.0 — dashboard 권한이 없으면 VM 탭) · 'Hypervisor' 는 호스트 탭. 예전(v2.915~v2.993)의 '마지막으로 본 탭' 은 쓰지 않는다.
  */
 export function menuTabOf(item) {
   if (!item || item.tool) return null;
@@ -138,7 +138,7 @@ export function locate(tab, hash, groups = MENU_GROUPS) {
       continue;
     }
     for (const c of g.children) {
-      if (c.tab && tabsOf(c).includes(tab)) return { group: g.id, child: c.id };   // v3.100: 같은 항목이 맡는 탭(tabs)도 그 항목
+      if (c.tab && tabsOf(c).includes(tab)) return { group: g.id, child: c.id };   // v2.915: 같은 항목이 맡는 탭(tabs)도 그 항목
     }
   }
   return { group: null, child: null };
@@ -166,7 +166,7 @@ function groupOfTool(k, seg3, groups) {
  * @param {(k:string)=>boolean} toolOk  도구 잠금이 없는가(toolVisibility.lockReasonOf 가 null)
  */
 export function visibleMenu({ tabOk = () => true, toolOk = () => true } = {}, groups = MENU_GROUPS) {
-  // v3.100: 여러 탭을 맡는 항목은 **하나라도 허용이면** 보이고, 처음 여는 탭은 허용된 것 중 첫 번째(entryTab) — inv.vms 가 없는 계정이
+  // v2.915: 여러 탭을 맡는 항목은 **하나라도 허용이면** 보이고, 처음 여는 탭은 허용된 것 중 첫 번째(entryTab) — inv.vms 가 없는 계정이
   //   호스트 · vCenter 까지 잃지 않게(권한 판정은 바뀌지 않는다 — 탭은 App 의 isAllowed 가 그대로 집행한다).
   const entry = (it) => (it.tool ? null : tabsOf(it).find((t) => tabOk(t)) || null);
   const ok = (it) => (it.tool ? toolOk(it.tool) : entry(it) != null);

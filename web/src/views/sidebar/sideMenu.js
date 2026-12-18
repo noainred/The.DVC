@@ -51,7 +51,7 @@ export function defaultMenu() {
 export const LEGACY_GROUP_LABELS = Object.freeze({ backup: 'Veeam 백업' });
 
 /**
- * v3.100: 항목 별칭 — 메뉴 항목 하나가 여러 탭을 맡으면(topMenu `tabs`) 저장 메뉴에 남은 옛 항목(`tab:hosts` · `tab:vms` — v2.914 까지 따로 있던
+ * v2.915: 항목 별칭 — 메뉴 항목 하나가 여러 탭을 맡으면(topMenu `tabs`) 저장 메뉴에 남은 옛 항목(`tab:hosts` · `tab:vms` — v2.914 까지 따로 있던
  * 'ESXi 호스트' · '가상화 서버')은 그 항목으로 잇는다. 저장 메뉴는 주소만 담고 서버는 탭 실재를 모르므로, 별칭이 없으면 옛 항목이 unknown('미표시 N')으로
  * 조용히 사라진다(그룹 id 별칭 LEGACY_GROUP_LABELS 와 같은 이유 · 항목 별칭은 이것이 처음). 반환: 별칭 키 → 기본 항목 키.
  * v2.994(설계 docs/design/server-menu-rename): 별칭 방향이 바뀌었다 — 'Virtual Machine(VM)'(virt)의 정체 키가 tab:vms 가 되고 tab:vcenters 가 별칭이다.
@@ -72,7 +72,7 @@ export function itemAliases() {
   return out;
 }
 
-/** 기본 메뉴 색인 — 그룹 라벨 · 항목 키 → 항목(그룹 id 포함). 별칭 키(v3.100)도 같은 항목을 가리킨다. */
+/** 기본 메뉴 색인 — 그룹 라벨 · 항목 키 → 항목(그룹 id 포함). 별칭 키(v2.915)도 같은 항목을 가리킨다. */
 export function defaultIndex() {
   const groupLabel = new Map();
   const items = new Map();
@@ -166,7 +166,7 @@ export function resolveMenu({ mine = null, distributed = null, catalog = null, o
 
 /** 기본 메뉴 항목 중 지금 메뉴에 없는 것(지운 것 · 업그레이드로 새로 생긴 것) — 편집 화면의 '다시 넣기' 목록. */
 export function missingDefaults(groups) {
-  const aliases = itemAliases();   // v3.100: 별칭 키(v3.19.0 부터 tab:vms)는 '다시 넣기' 후보가 아니다 — 그 항목(Virtual Machine)이 있으면 들어 있는 것
+  const aliases = itemAliases();   // v2.915: 별칭 키(v3.19.0 부터 tab:vms)는 '다시 넣기' 후보가 아니다 — 그 항목(Virtual Machine)이 있으면 들어 있는 것
   const present = new Set();
   for (const g of groups || []) {
     if (isSingle(g)) { present.add(canonKey(itemKey(g), aliases)); continue; }   // v2.891: 단독 도구도

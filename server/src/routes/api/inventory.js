@@ -2,8 +2,8 @@
 import { requirePerm, requireRole } from '../../auth/auth.js';
 import { userHasPermission } from '../../auth/permissions.js'; // v2.583: /top 의 inv.* 집행
 import { scopedVcenterIds, inUserScope, writeScopedVcenterIds } from '../../auth/scope.js';
-import { store, usageReadable, dsUsageReadable, dsUsedOf, dsUsageUnknownOf, hostCapacityKnown, siteInventoryStale } from '../../store.js'; // v2.771(R6-F3-2) 용량 판정도 store 하나 · v3.100 낡은 값 판정
-import { platformSummaryOf } from '../../inventory/platformSummary.js'; // v3.100 가상화 플랫폼 허브
+import { store, usageReadable, dsUsageReadable, dsUsedOf, dsUsageUnknownOf, hostCapacityKnown, siteInventoryStale } from '../../store.js'; // v2.771(R6-F3-2) 용량 판정도 store 하나 · v2.915 낡은 값 판정
+import { platformSummaryOf } from '../../inventory/platformSummary.js'; // v2.915 가상화 플랫폼 허브
 import { numOrNull } from '../../util/numOrNull.js';
 import { vmSumsOf, vmAllocOf, newVmSum, vmSumAdd } from '../../vcenter/vmSums.js'; // v3.19.0 /hosts 요약 VM 할당 합 — 점검 표 · 법인별 · 호스트 엑셀과 같은 판정 코어(v3.19.1 '전부 못 읽음' 도 그 모듈이 · v3.19.2 /summary 합도)
 import { clusterCountOf } from '../../clustercfg/analyze.js'; // v2.743 LEFT-07 — 클러스터 개수(묶음 키)
@@ -612,7 +612,7 @@ api.get('/vms/lookup', invVms, (req, res) => {
   res.json({ vm: vm || null });
 });
 
-// v3.100 '서버 › 가상화 플랫폼' 허브(설계 docs/design/virt-platform-menu) — 엔티티 탭 배지 · 바로가기 칩 숫자를 한 응답으로(inventory/platformSummary.js).
+// v2.915 '서버 › 가상화 플랫폼' 허브(설계 docs/design/virt-platform-menu) — 엔티티 탭 배지 · 바로가기 칩 숫자를 한 응답으로(inventory/platformSummary.js).
 //   범위(scope)가 먼저이고 요청 region · vcenterId 는 그 안에서 좁힐 뿐이다. 호스트 · VM 칸은 그 권한(inv.hosts · inv.vms)이 있을 때만 싣는다(없으면 null — 화면은 '—').
 //   캐시 키에 범위 · 두 권한 · VM 구성 점검 설정 개정(신호 판정)을 넣는다. 30초 — 탭 배지를 위해 무거운 집계를 15초마다 다시 돌리지 않는다.
 api.get('/platform/summary', (req, res) => {

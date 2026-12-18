@@ -7,7 +7,7 @@ import { stackedBars, fmtMs, fmtAge } from './syncLogic.js';
 import CoverageCard from './CoverageCard.jsx';   // v2.960 감시 범위 · 법인별 추천 등록(관리자 전체 범위 — 서버가 coverage 를 실을 때만)
 
 /**
- * Monitoring › **개요(기술 뷰)**(v3.100 · 시안 ⑦ · Datadog 대시보드 참고) — 모니터 요약 · 출처별 체크 상태 · ALERT/WARN 추이 · 엣지 보고 ·
+ * Monitoring › **개요(기술 뷰)**(v2.915 · 시안 ⑦ · Datadog 대시보드 참고) — 모니터 요약 · 출처별 체크 상태 · ALERT/WARN 추이 · 엣지 보고 ·
  * 호스트 맵 · 느린 점검 · 연속 실패 · 인증서 임박 · 상태 전이. 데이터는 `GET /svcmon/overview` 하나(서버 svcmon/dash.js — 상태 판정은
  * status.js · edgeState 그대로). 60초마다 다시 읽고(서버 30초 memo) 늦게 온 이전 응답은 버린다.
  */

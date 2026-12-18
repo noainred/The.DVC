@@ -12,7 +12,7 @@ import { idracGpuCounts, gpuModelOf, gpuCountable } from '../../idrac/gpuCount.j
 import { idracServerVcOf, idracCorpIndex } from '../../idrac/corpAttribution.js'; // v2.630 R2630-01: 범위 귀속 한 벌 · v2.909 판정 함수도 이쪽
 import { getSensorSeries } from '../../idrac/sensorStore.js';
 import { serverPartsCell, summarizeServerParts, serverPartFaultInfo } from '../../idrac/serverParts.js'; // v2.728: 서버 목록 '부품 이상' 열(표시 전용) · v3.100 물리서버 관리
-import { buildPhysicalBoard, boardKeyOf, inletBuckets, subsystemHealth } from '../../idrac/physicalBoard.js'; // v3.100 물리서버 관리
+import { buildPhysicalBoard, boardKeyOf, inletBuckets, subsystemHealth, memGiBOf } from '../../idrac/physicalBoard.js'; // v3.100 물리서버 관리
 import { allMeasuredPower } from '../../idrac/service.js';
 import { sensorPollCycle } from '../../idrac/sensorStore.js';
 import { createYielder } from '../../util/timeSlice.js'; // v2.728: 부품 요약 첫 계산의 시간 기준 양보
@@ -681,8 +681,10 @@ adminRouter.get('/idrac/physical-board/detail', adminOnly, async (req, res) => {
       invOf: invOfBoard, latestOf: latestOfBoard, wattsOf, partsOf: () => cell,
     });
     const parts = summarizeServerParts({ id: s.id, name: s.name, host: s.host, serviceTag: tag }, inv, { now, remote: !!s.remote, withFaults: true });
-    const agents = s.remote ? [String(s.collectorId || '')] : [''];
-    const events = await serverPartFaultInfo({ id: s.id, serviceTag: tag }, { remote: !!s.remote, agents, scoped: !!scoped.sc });
+    // 반증 L-2: 엣지 기록의 agent 는 수집 서버 id 또는 이름이다 — 상세 인벤토리(idracScan inventoryResponse)와 같은 두 후보.
+    const agents = s.remote ? [String(s.collectorId || ''), listCollectors().find((c) => String(c.id) === String(s.collectorId))?.name || ''] : [''];
+    // 반증 L-3: 전체 범위 데모 계정은 범위 계정이 아니다(idracScopedAccount — 다른 iDRAC 라우트와 같은 판정).
+    const events = await serverPartFaultInfo({ id: s.id, serviceTag: tag }, { remote: !!s.remote, agents, scoped: idracScopedAccount(scoped.sc) });
     // 흡기 24시간 막대는 중앙 로컬 시계열만 있다 — 엣지 서버는 최신 표본뿐이라 지어내지 않는다(seriesAvailable:false).
     const series = s.remote ? null : inletBuckets(getSensorSeries(s.id).samples, { now });
     res.json({
@@ -693,7 +695,7 @@ adminRouter.get('/idrac/physical-board/detail', adminOnly, async (req, res) => {
       inlet24h: series, seriesAvailable: !s.remote,
       bios: String(inv?.system?.biosVersion || inv?.bios?.version || '') || null,
       cpuModel: String(inv?.cpu?.model || '') || null,
-      memGiB: Number.isFinite(Number(inv?.memory?.totalGiB)) && inv?.memory?.totalGiB != null ? Number(inv.memory.totalGiB) : null,
+      memGiB: memGiBOf(inv), // 반증 L-1: 엣지 축약값의 '' · true 를 0 · 1 로 바꾸지 않는다
       ...scopeFields(scoped),
     });
   } catch (e) { res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 200) }); }

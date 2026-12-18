@@ -31,7 +31,7 @@ import { isSshAuthError } from '../proxy/sshExec.js';
 import { numOrNull } from '../util/numOrNull.js';
 // v2.708 데모(mock): 접속 없이 df 결과를 만든다. live 에서는 mock- 서버(데모 시드 잔재)를 수집하지 않는다.
 import { isMockMode, demoBmResults, isDemoId } from '../mock/demo/storage.js';
-// v3.100(설계 bm-san-compare §4.1·§4.5): 디스크 I/O 표본 — 결과 묶음마다 중앙 I/O 시계열 DB 에 적재(엣지 위임 서버도 중앙이 적재한다).
+// v2.915(설계 bm-san-compare §4.1·§4.5): 디스크 I/O 표본 — 결과 묶음마다 중앙 I/O 시계열 DB 에 적재(엣지 위임 서버도 중앙이 적재한다).
 import { ioSampleSec } from './diskstats.js';
 import { sanitizeDiskMap } from './diskMap.js';   // v2.971 — 엣지가 보낸 디스크별 누적 카운터(중앙 화이트리스트)
 import { recordIoSamples, pruneBmIo } from './ioDb.js';
@@ -98,7 +98,7 @@ export function bmstorNoteManualAuth(server, { ok = false, rejected = false, fea
 export function bmPollerStatus() { return { running, lastRunAt, lastRunSummary, intervalMinutes: getBmSettings().intervalMinutes, ioSampleSec: ioSampleSec() }; }
 
 /**
- * v3.100: 수집 결과 묶음의 I/O 표본을 시계열 DB 에 적재한다(비동기 · 실패는 콘솔 한 줄 — 수집 자체는 막지 않는다).
+ * v2.915: 수집 결과 묶음의 I/O 표본을 시계열 DB 에 적재한다(비동기 · 실패는 콘솔 한 줄 — 수집 자체는 막지 않는다).
  * 적재 대상은 ok 이고 io 에 누적 카운터가 있는 행뿐(구버전 엣지 회신 · 측정 불가 서버는 빠진다). 적재 뒤 prune 은 스로틀(ioDb 가 센다).
  */
 let _ioLogAt = 0;
@@ -142,7 +142,7 @@ export function sanitizeBmMounts(list) {
 const sanitizeMissing = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x).slice(0, MAX_MOUNTS).map((x) => x.slice(0, 512)) : []);
 
 /*
- * v3.100: 엣지가 보낸 디스크 I/O 표본 — 아는 필드만 · 수는 수로 · 문자열 상한. 읽기 · 쓰기 속도가 없으면 통째로 null(반쪽 값을 그리지 않는다).
+ * v2.915: 엣지가 보낸 디스크 I/O 표본 — 아는 필드만 · 수는 수로 · 문자열 상한. 읽기 · 쓰기 속도가 없으면 통째로 null(반쪽 값을 그리지 않는다).
  *   counters(누적 카운터)는 넷 다 수일 때만 — 하나라도 없으면 null(시계열 DB 가 구간 평균을 내지 못하므로 적재하지 않는다 — 2초 표본만 화면에).
  */
 export function sanitizeBmIo(io) {
@@ -172,7 +172,7 @@ export function sanitizeBmIo(io) {
 }
 
 /**
- * 엣지 회신 한 건 정제 — **폴링 회신(applyBmstorResults)과 중앙→엣지 PUSH(collectViaEdge) 두 경로가 같은 함수를 쓴다**(v3.100 — 설계 §4.1.
+ * 엣지 회신 한 건 정제 — **폴링 회신(applyBmstorResults)과 중앙→엣지 PUSH(collectViaEdge) 두 경로가 같은 함수를 쓴다**(v2.915 — 설계 §4.1.
  *   PUSH 경로는 v2.914 까지 정제 없이 latest 에 들어갔다 — 발견한 간극을 여기서 닫는다). io 가 없으면(구버전 엣지) ioError 'edge-legacy'.
  */
 export function sanitizeBmResult(r, { at = Date.now(), agent = '' } = {}) {
@@ -233,7 +233,7 @@ async function collectViaEdge(agent, servers) {
     try { j = await readJsonCapped(r, EDGE_RESPONSE_MAX_BYTES, '엣지 bmstor 응답'); } catch { j = null; }
     if (!r.ok || !j?.ok || !Array.isArray(j.results)) { const why = strOf(j?.reason, 300); return fail(`엣지 응답 오류(HTTP ${r.status})${why ? `: ${why}` : ''}`); }
     const byId = new Map(j.results.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).map((x) => [x.id, x]));
-    // v3.100: PUSH 회신도 폴링 회신과 **같은 정제**를 거친다(아는 필드만 · 상한 · 수는 수로). at · agent 는 호출부가 덮는다.
+    // v2.915: PUSH 회신도 폴링 회신과 **같은 정제**를 거친다(아는 필드만 · 상한 · 수는 수로). at · agent 는 호출부가 덮는다.
     return servers.map((s) => (byId.has(s.id) ? { id: s.id, ...sanitizeBmResult(byId.get(s.id), { agent }) } : { id: s.id, ok: false, mounts: [], error: '엣지 응답에 결과 없음' }));
   } catch (e) {
     return fail(`엣지 전송 실패: ${e.message}`);
@@ -341,7 +341,7 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
       ioEntries.push({ id: r.id, result: row, name: srv?.name || srv?.host || '' });
       if (r.ok) ok++; else errors++;
     }
-    recordIoFromResults(ioEntries, at);   // v3.100: 디스크 I/O 표본 적재(비동기)
+    recordIoFromResults(ioEntries, at);   // v2.915: 디스크 I/O 표본 적재(비동기)
     // 삭제된 서버의 잔존 결과 정리(유령 표시 방지).
     // v2.478(감사 B12): 정리 기준은 '등록된 전체'(비활성 포함) — 활성만 기준이면 서버를 비활성으로 바꾼 순간
     // 마지막 수집 결과가 지워져 화면에 용량 0·'미수집'으로 남는다.

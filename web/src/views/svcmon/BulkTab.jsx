@@ -11,7 +11,7 @@ import { TABLE_CAP, MAX_COUNT, ipMsg, EMPTY_ROW, parseFree, validateRows, buildT
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import DataList from '../../components/DataList.jsx';
-import SettingsSyncTab from './SettingsSyncTab.jsx'; // v3.100 '설정된 시스템에서 선택' 모드
+import SettingsSyncTab from './SettingsSyncTab.jsx'; // v2.915 '설정된 시스템에서 선택' 모드
 import { isFullScopeAdmin } from './svcmonAccess.js';
 
 /**
@@ -35,7 +35,7 @@ export default function BulkTab({ canEdit, prefill }) {
   const [path, setPath] = useState(prefill?.path || '');
   const [count, setCount] = useState(1);            // 줄 수 진실값 — 소량(1개) 직접 입력이 주 사용
   const [countText, setCountText] = useState('1');  // 입력 필드 원문 — 빈칸·중간 타이핑을 허용하려면 숫자와 분리해야 한다
-  const [inputMode, setInputMode] = useState('table');   // 'table' | 'free' | 'file' | 'settings'(v3.100 설정 연동)
+  const [inputMode, setInputMode] = useState('table');   // 'table' | 'free' | 'file' | 'settings'(v2.915 설정 연동)
   const [rows, setRows] = useState(() => [EMPTY_ROW()]);
   const [freeText, setFreeText] = useState('');
   const [fileImp, setFileImp] = useState({ format: 'csv', content: '', fileName: '' });   // 파일(CSV/JSON/XLSX) 가져오기
@@ -198,8 +198,8 @@ export default function BulkTab({ canEdit, prefill }) {
 
   const parsedFreeCount = inputMode === 'free' ? parseFree(freeText).length : 0;
 
-  // 입력 방식 — v3.100 '설정된 시스템에서 선택'(설정 연동)은 편집 권한이 있을 때만(서버가 canEdit + 전체 범위로 막는다).
-  // v3.100(반증 H1): 설정 연동 카탈로그는 관리자(전체 범위)만 — 서버 adminOnly + fullScopeOnly 와 같은 기준으로 모드를 보인다.
+  // 입력 방식 — v2.915 '설정된 시스템에서 선택'(설정 연동)은 편집 권한이 있을 때만(서버가 canEdit + 전체 범위로 막는다).
+  // v2.915(반증 H1): 설정 연동 카탈로그는 관리자(전체 범위)만 — 서버 adminOnly + fullScopeOnly 와 같은 기준으로 모드를 보인다.
   const isAdminUser = isFullScopeAdmin(getCurrentUser());   // v2.932(점검 D1-09): 판정은 svcmonAccess.js 하나(지역 범위 · 데모 계정 포함)
   const MODES = [['table', '표로 입력'], ['free', '자유형식 붙여넣기'], ...(csvOk ? [['file', '파일(CSV/XLSX)']] : []), ...(isAdminUser ? [['settings', '설정된 시스템에서 선택']] : [])];
   const modeRadios = (
@@ -213,7 +213,7 @@ export default function BulkTab({ canEdit, prefill }) {
     </div>
   );
 
-  // v3.100: 설정된 시스템 모드 — 위치(설정 연동\그룹\법인)·점검(종류별 무인증 기본 점검)·엣지(담당 엣지)가 카탈로그에서 정해지므로
+  // v2.915: 설정된 시스템 모드 — 위치(설정 연동\그룹\법인)·점검(종류별 무인증 기본 점검)·엣지(담당 엣지)가 카탈로그에서 정해지므로
   //   ①·③ 단계를 쓰지 않는다. 같은 화면을 두 벌 만들지 않고 설정 연동 탭의 목록 판본(compact)을 그대로 쓴다.
   if (inputMode === 'settings') {
     return (

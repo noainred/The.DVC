@@ -1,4 +1,4 @@
-// v3.100 — 베어메탈 ↔ SAN 비교 문구의 정직성 규칙(설계 docs/design/bm-san-compare §3).
+// v2.915 — 베어메탈 ↔ SAN 비교 문구의 정직성 규칙(설계 docs/design/bm-san-compare §3).
 import { describe, it, expect } from 'vitest';
 import {
   fmtBps, pctTone, deltaText, ratioText, reasonText, reasonBadge, kindTag, typesQuery, SAN_TYPE_CHIPS,

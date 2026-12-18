@@ -1,5 +1,5 @@
 /**
- * bmstor/diskstats.js — 베어메탈 서버 디스크 I/O 표본(순수, v3.100 — 설계 docs/design/bm-san-compare §4.1).
+ * bmstor/diskstats.js — 베어메탈 서버 디스크 I/O 표본(순수, v2.915 — 설계 docs/design/bm-san-compare §4.1).
  *
  * df 와 같은 SSH 세션에서 **상수 명령 하나**를 더 보낸다(입력이 들어가는 자리가 없다 — 주입 면):
  *   cat /proc/uptime; cat /proc/diskstats; sleep N; echo __DVC_IO_SEP__; cat /proc/uptime; cat /proc/diskstats

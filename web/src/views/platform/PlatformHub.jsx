@@ -1,4 +1,4 @@
-// views/platform/PlatformHub.jsx — 가상화 허브 셸(v2.994 메뉴 '서버 › Virtual Machine' · '서버 › Hypervisor' — 옛 이름 '가상화 플랫폼')(v3.100 · 설계 docs/design/virt-platform-menu 시안 A ②③④⑥ · 컨펌 2026-11-07 '시안 A · 표준 검증').
+// views/platform/PlatformHub.jsx — 가상화 허브 셸(v2.994 메뉴 '서버 › Virtual Machine' · '서버 › Hypervisor' — 옛 이름 '가상화 플랫폼')(v2.915 · 설계 docs/design/virt-platform-menu 시안 A ②③④⑥ · 컨펌 2026-11-07 '시안 A · 표준 검증').
 //   App 이 vcenters · hosts · vms 탭 위에 그린다: 제목 · 엔티티 탭 3장(수 + '지금 볼 것' 배지 + 그 탭의 분해) · 바로가기 칩(vCenter 별 이 탭의 숫자 · 고른 법인은 파랗게 · 접기 기억).
 //   숫자는 서버 /platform/summary 하나(30초 · 탭 배지를 위해 무거운 집계를 다시 부르지 않는다) — 응답 전 · 첫 수집 중은 '—'(0 금지). 화면은 글자만 만든다(platformText.js).
 //   탭 id · 해시는 그대로(#/vcenters · #/hosts · #/vms) — 탭을 누르면 App 의 setTab, 칩을 누르면 허브 범위(고른 법인 목록)에 그 법인을 켜고 끈다.

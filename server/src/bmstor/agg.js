@@ -12,7 +12,7 @@ const pct = (used, avail) => (used + avail > 0 ? Math.round((used / (used + avai
 const zero = () => ({ totalBytes: 0, usedBytes: 0, availBytes: 0 });
 
 /*
- * v3.100(설계 bm-san-compare §4.1): 디스크 I/O 합 — **측정된 서버만** 더하고 개수를 밝힌다. 못 읽은 서버를 0 으로 더하지 않는다.
+ * v2.915(설계 bm-san-compare §4.1): 디스크 I/O 합 — **측정된 서버만** 더하고 개수를 밝힌다. 못 읽은 서버를 0 으로 더하지 않는다.
  *   measured < total 이면 부분 합(partial) — 화면이 호박색으로 따로 그린다. 측정 0 이면 속도는 null.
  */
 const ioZero = () => ({ readBps: 0, writeBps: 0, totalBps: 0, busyMax: null, measured: 0, total: 0, partial: false });
@@ -74,14 +74,14 @@ export function aggregate(servers, latest) {
       sums.availBytes += m.availBytes || 0;
     }
     const groups = groupsOf(s);
-    // v3.100: 디스크 I/O 표본(없으면 ioError 가 사유). v2.971: 누적 카운터(counters — 디스크별 맵 포함)는 시계열 DB 재료라 화면 응답에 싣지 않는다
+    // v2.915: 디스크 I/O 표본(없으면 ioError 가 사유). v2.971: 누적 카운터(counters — 디스크별 맵 포함)는 시계열 DB 재료라 화면 응답에 싣지 않는다
     //   (서버당 디스크 수 × 6 수 — 현황 응답이 그만큼 커진다 · 화면은 쓰지 않는다).
     const io = r?.ok && r.io && typeof r.io === 'object' ? (({ counters, ...pub }) => pub)(r.io) : null;
     const row = {
       id: s.id, name: s.name || s.host, host: s.host,
       groups, group: groups.join(', '), // group(문자열)은 표시/하위호환용 — 진실은 groups 배열
       agent: s.agent || '',
-      // v3.100(설계 §4.4): 법인 — 호출부가 corp.datacenterOfBmServer 로 채워 넣은 값을 그대로 싣는다(없으면 '').
+      // v2.915(설계 §4.4): 법인 — 호출부가 corp.datacenterOfBmServer 로 채워 넣은 값을 그대로 싣는다(없으면 '').
       datacenterId: String(s.datacenterId || ''), datacenterSource: String(s.datacenterSource || ''),
       enabled: s.enabled !== false, mountCount: (s.mounts || []).length,
       ...sums, usedPct: pct(sums.usedBytes, sums.availBytes),

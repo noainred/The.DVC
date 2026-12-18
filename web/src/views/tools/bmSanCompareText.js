@@ -1,5 +1,5 @@
 /**
- * bmSanCompareText.js — 베어메탈 ↔ SAN 비교 화면의 판정 · 문구(순수 · v3.100, 설계 docs/design/bm-san-compare).
+ * bmSanCompareText.js — 베어메탈 ↔ SAN 비교 화면의 판정 · 문구(순수 · v2.915, 설계 docs/design/bm-san-compare).
  *
  * 규칙: 못 읽은 값은 '—'(단위 없이) · 사유는 서버가 **코드**로 주고 문장은 여기서만 만든다 · 부분 합은 따로 표시 ·
  * 용량 문자열은 bmStorHistoryText.bytesText(현황 탭과 같은 표기 — 복제 금지).

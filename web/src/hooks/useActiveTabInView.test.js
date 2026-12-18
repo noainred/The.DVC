@@ -29,7 +29,7 @@ describe('keepActiveTabInView', () => {
     for (const f of ['../views/platform/HubTabs.jsx', '../views/VCenterDetail.jsx', '../views/vcd/ObjectShell.jsx', '../views/tools/VeeamHeader.jsx']) {
       const s = fs.readFileSync(new URL(f, import.meta.url), 'utf8');
       expect(s).toMatch(/useActiveTabInView\(/);
-      expect(s).not.toMatch(/list\.scrollLeft \+=/);   // 옛 사본(HubTabs v3.100 · VeeamHeader v2.822)이 남아 있지 않다
+      expect(s).not.toMatch(/list\.scrollLeft \+=/);   // 옛 사본(HubTabs v2.915 · VeeamHeader v2.822)이 남아 있지 않다
     }
     expect(fs.readFileSync(new URL('./useActiveTabInView.js', import.meta.url), 'utf8')).not.toMatch(/scrollIntoView/);
   });

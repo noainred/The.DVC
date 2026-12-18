@@ -356,11 +356,11 @@ export default function PhysicalServers() {
       {error && <div style={{ fontSize: 12, color: 'var(--amber)' }}>새로 고침 실패 — 아래는 직전 값입니다: {String(error?.message || error)}</div>}
       {msg && <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>{msg}</div>}
 
-      <nav aria-label="법인" className="flex" style={{ gap: 6, flexWrap: 'wrap' }}>
+      <nav aria-label="법인" className="pboard-corps">
         {chips.map((c) => (
           <button key={c.id} type="button" className={`tab${corp === c.id ? ' active' : ''}`} aria-pressed={corp === c.id} title={corpChipTitle(c)}
             onClick={() => { setCorp(c.id); setOpenKey(null); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            {c.name} <span className="muted">{c.total}</span>
+            {c.name} <span style={{ opacity: 0.75 }}>{c.total}</span>
             {c.fault > 0 && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11 }}><span style={dot(STATUS_COLOR.fault, 7)} />{c.fault}</span>}
             {c.warn > 0 && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11 }}><span style={dot(STATUS_COLOR.warn, 7)} />{c.warn}</span>}
             {c.unknown > 0 && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11 }}><span style={dot(STATUS_COLOR.unknown, 7)} />{c.unknown}</span>}
@@ -385,7 +385,7 @@ export default function PhysicalServers() {
       </div>
 
       <div className="flex" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름 · 서비스 태그 · IP · 모델" aria-label="서버 검색"
+        <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름 · 서비스 태그 · IP · 모델" aria-label="서버 검색"
           style={{ flex: '1 1 220px', minWidth: 0, maxWidth: 360 }} />
         <span className="muted" style={{ fontSize: 12 }}>구분</span>
         {['all', 'virt', 'baremetal'].map((k) => (

@@ -1,5 +1,5 @@
 /**
- * BmIoChart.jsx — 장비별 디스크 성능(평균 · 피크) 막대 비교 + 추이(실시간 · 트렌드) — v3.100(시안 docs/design/bm-san-compare 보드 ⑥).
+ * BmIoChart.jsx — 장비별 디스크 성능(평균 · 피크) 막대 비교 + 추이(실시간 · 트렌드) — v2.915(시안 docs/design/bm-san-compare 보드 ⑥).
  *
  * 데이터: GET /tools/bm-storage/io/series?range&metric&ids&rank=1[&datacenterId&types&to]
  *  · 실시간 1시간(최근 구간)만 30초마다 다시 읽는다(고른 ≤8 계열 — 가벼운 조회). 24시간 이상 · 과거 구간은 마운트 1회 + 버튼.

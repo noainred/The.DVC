@@ -15,7 +15,7 @@ import { TestWizard } from './svcmon/TestWizard.jsx';
 import { blankOr } from './blankOr.js';
 import { edgeCardKind, edgeCardWarn, edgeCardMeta, edgeNoReportTotal } from './svcmon/edgeCardText.js';
 import Select from '../components/Select.jsx';
-import OverviewDash from './svcmon/OverviewDash.jsx';   // v3.100 개요(기술 뷰 — Datadog 대시보드 참고)
+import OverviewDash from './svcmon/OverviewDash.jsx';   // v2.915 개요(기술 뷰 — Datadog 대시보드 참고)
 import { isFullScopeAdmin, isFullScopeEditor, isFullReadScopeAdmin } from './svcmon/svcmonAccess.js';
 import { periodText, driftBannerText } from './svcmon/syncLogic.js';
 import { idsByFolder, folderCheck, toggleIds, selectionInfo } from './svcmon/easyRegister.js';   // v2.960 쉬운 등록 A(선택 모드 · 사용/중지)
@@ -188,7 +188,7 @@ export default function SvcMonitor() {
   const [tplApply, setTplApply] = useState(null);
   // 통합 등록 마법사 모달 — 트리 '＋ 등록'/우클릭 '이 폴더에 등록…'. { path } | null
   const [register, setRegister] = useState(null);
-  // v3.100: 화면 — '트리'(등록·편집) | '개요'(기술 뷰 · 읽기). 마지막 선택을 기억한다(실패해도 기본 트리).
+  // v2.915: 화면 — '트리'(등록·편집) | '개요'(기술 뷰 · 읽기). 마지막 선택을 기억한다(실패해도 기본 트리).
   const [view, setViewState] = useState(() => { try { return localStorage.getItem('perfcheck.view') === 'overview' ? 'overview' : 'tree'; } catch { return 'tree'; } });
   const setView = (v) => { setViewState(v); try { localStorage.setItem('perfcheck.view', v); } catch { /* noop */ } };
   const [driftHidden, setDriftHidden] = useState(false);   // '설정이 바뀌었습니다' 배너 — 이 화면을 연 동안만 숨김
@@ -555,7 +555,7 @@ export default function SvcMonitor() {
       <button type="button" className={view === 'overview' ? 'on' : ''} onClick={() => setView('overview')}>개요</button>
     </span>
   );
-  // v3.100: 설정 연동 감지 배너 — 수만(서버 /state settingsDrift). 편집 권한이 있을 때만(검토 화면이 canEdit + 전체 범위다).
+  // v2.915: 설정 연동 감지 배너 — 수만(서버 /state settingsDrift). 편집 권한이 있을 때만(검토 화면이 canEdit + 전체 범위다).
   //   '새 항목' 은 미등록 전부가 아니라 기준점(첫 감지 · 마지막 확인) 이후 설정에 생긴 것만(서버 driftSummary 머리말).
   //   검토 화면이 관리자(전체 범위) 전용이라 그 밖의 계정에는 띄우지 않는다.
   const drift = data?.settingsDrift;

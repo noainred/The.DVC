@@ -271,7 +271,7 @@ function cleanTest(data, existing = null, { endpoints = true } = {}) {
 }
 
 /**
- * v3.100(설정 연동): 대상의 **출처** — 포탈 설정 카탈로그(linkcheck/settingsLinks.js)의 어느 항목에서 만들어졌는가.
+ * v2.915(설정 연동): 대상의 **출처** — 포탈 설정 카탈로그(linkcheck/settingsLinks.js)의 어느 항목에서 만들어졌는가.
  *
  * ⚠ 서버만 발급한다(`batch` 와 같은 원칙). 사용자 입력(`/targets` · `/targets/bulk` · CSV · 템플릿)으로 들어온 `origin` 은
  *   cleanTarget 이 읽지 않는다 — 받아들이면 남의 출처를 달아 다음 동기화가 그 대상을 '주소 변경'·'사라짐' 으로 덮어쓴다.

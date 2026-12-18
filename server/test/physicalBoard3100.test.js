@@ -25,7 +25,7 @@ fs.writeFileSync(path.join(tmp, 'idrac.json'), JSON.stringify({ servers: [
   { id: 's3', name: 'srv-orphan', host: 'https://10.7.7.33', username: 'orphanadm', password: 'pw-orphan', serviceTag: 'TAGNONE' },
 ] }), { mode: 0o600 });
 
-const { buildPhysicalBoard, readSample, rowStatus, inletBuckets, subsystemHealth, boardKeyOf, UNASSIGNED_CORP } = await import('../src/idrac/physicalBoard.js');
+const { buildPhysicalBoard, readSample, rowStatus, inletBuckets, subsystemHealth, boardKeyOf, memGiBOf, UNASSIGNED_CORP } = await import('../src/idrac/physicalBoard.js');
 const { summarizeServerParts } = await import('../src/idrac/serverParts.js');
 
 // 기준 시각: 실제 시각을 정시로 떨어뜨려 고정(docs/rules/common.md).
@@ -117,6 +117,13 @@ test('① inletBuckets · subsystemHealth — 빈 구간·빈 health 는 null(�
   const h = subsystemHealth({ health: { overall: 'OK', processor: 'Warning', memory: '', psu: 'Critical' }, memory: { health: 'OK' } });
   assert.deepEqual(h, { cpu: 'warn', memory: 'ok', psu: 'fault', storage: null, fan: null, overall: 'ok' });
   assert.deepEqual(subsystemHealth(null), { cpu: null, memory: null, psu: null, storage: null, fan: null, overall: null });
+});
+
+test('① memGiBOf — 빈 글자·공백·불리언·음수는 0·1 이 아니라 못 읽음(반증 L-1)', () => {
+  for (const v of ['', '  ', true, false, null, undefined, -4, 0, 'abc', [], {}]) assert.equal(memGiBOf({ memory: { totalGiB: v } }), null, JSON.stringify(v));
+  assert.equal(memGiBOf({ memory: { totalGiB: 512 } }), 512);
+  assert.equal(memGiBOf({ memory: { totalGiB: '256' } }), 256);
+  assert.equal(memGiBOf(null), null);
 });
 
 test('② badKinds — 종류별 가장 나쁜 상태, 개수 요약은 그대로', () => {

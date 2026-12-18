@@ -37,7 +37,7 @@ describe('해석 — 저장된 단독 메뉴(최상위 tool · 그룹 항목 tab
     ] };
     const r = resolveMenu({ mine, catalog: TOOLS });
     const vms = r.groups.find((g) => g.id === 'custom-1');
-    // v3.100: 단독으로 저장한 옛 '가상화 서버'(tab:vms)는 별칭으로 가상화 플랫폼 항목이 된다
+    // v2.915: 단독으로 저장한 옛 '가상화 서버'(tab:vms)는 별칭으로 가상화 플랫폼 항목이 된다
     // v2.994: tab:vms 는 이제 'Virtual Machine(VM)' 항목의 정체 키(처음 여는 탭 vms · tabs 에 vcenters)
     // v3.19.0: 처음 여는 탭이 vcenters 로 바뀌어 tab:vms 는 다시 별칭 — 단독으로 저장한 tab:vms 도 'Virtual Machine' 항목(tab vcenters · tabs vms)으로 풀린다
     const virt = MENU_GROUPS.find((g) => g.id === 'server').children.find((c) => c.id === 'virt');

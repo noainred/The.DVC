@@ -1,5 +1,5 @@
 /**
- * inventory/platformSummary.js — '서버 › 가상화 플랫폼' 허브(v3.100 · 설계 docs/design/virt-platform-menu §4.0-4 · 컨펌 2026-11-07 '시안 A · 표준 검증')의
+ * inventory/platformSummary.js — '서버 › 가상화 플랫폼' 허브(v2.915 · 설계 docs/design/virt-platform-menu §4.0-4 · 컨펌 2026-11-07 '시안 A · 표준 검증')의
  * 엔티티 탭 배지 · 바로가기 칩 숫자 요약. 순수(store · DB import 없음 — 라우트가 범위로 거른 vcenters · hosts · vms 와 판정 함수를 넘긴다).
  *
  * 왜 한 응답인가: 세 탭(vCenter · 호스트 · VM)이 어느 탭에 있든 다른 두 탭의 '지금 볼 것'(확인 대상 호스트 · 조치 필요 VM)을 보여 줘야 하는데,

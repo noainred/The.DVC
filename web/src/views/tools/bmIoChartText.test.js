@@ -1,4 +1,4 @@
-// v3.100 — 장비별 디스크 성능 차트 문구 · 좌표 규칙(설계 bm-san-compare §4.6).
+// v2.915 — 장비별 디스크 성능 차트 문구 · 좌표 규칙(설계 bm-san-compare §4.6).
 import { describe, it, expect } from 'vitest';
 import {
   RANGES, METRICS, rangeOf, bucketLabel, sampleText, basisText, seriesColors, toChartData, yDomain, timeTick, tipTime,

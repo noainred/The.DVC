@@ -1,5 +1,5 @@
 /**
- * bmstor/compare.js — 베어메탈 ↔ SAN 어레이 비교 조립(순수, v3.100 — 설계 docs/design/bm-san-compare §4.2 · §4.4).
+ * bmstor/compare.js — 베어메탈 ↔ SAN 어레이 비교 조립(순수, v2.915 — 설계 docs/design/bm-san-compare §4.2 · §4.4).
  *
  * 들어오는 것: 등록 스토리지 장비 · 최신 스냅샷(중앙 · 엣지) · SAN 포트 사용량 합산(storageSeriesMulti 결과) · 베어메탈 합산.
  * 나가는 것: 어레이 행(용량 + 전송 속도 또는 사유 코드) · 요약(차이 · 배율) · 법인 칩(필터 전 전체).

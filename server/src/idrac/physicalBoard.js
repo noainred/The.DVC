@@ -186,3 +186,11 @@ export function subsystemHealth(inv) {
     overall: pick(h.overall || inv?.system?.health),
   };
 }
+
+/** 상세 칸 — 메모리 GiB. 숫자(또는 숫자 글자)이고 양수일 때만 — 엣지 축약값의 빈 글자 · 불리언 · 음수는 못 읽음(null). 반증 L-1. */
+export function memGiBOf(inv) {
+  const v = inv?.memory?.totalGiB;
+  if (typeof v !== 'number' && typeof v !== 'string') return null;
+  const n = numOrNull(v);
+  return n != null && n > 0 ? n : null;
+}

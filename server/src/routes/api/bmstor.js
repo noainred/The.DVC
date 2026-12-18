@@ -15,7 +15,7 @@ import { historyPeriodOf, seriesFromRows, HISTORY_PERIODS } from '../../bmstor/h
 import { requireSettingsOwner, fullScopeOnlyWith } from '../admin/shared.js';
 import { requirePerm as requireCsvPerm } from '../../auth/auth.js';
 import { isAdminReq, maskDeviceAddress, scrubHosts } from '../../auth/addressMask.js';
-// ── v3.100 SAN 비교 · 장비별 디스크 성능 차트(설계 docs/design/bm-san-compare §4) ──
+// ── v2.915 SAN 비교 · 장비별 디스크 성능 차트(설계 docs/design/bm-san-compare §4) ──
 import { numOrNull } from '../../util/numOrNull.js';
 import { listDatacenters, datacenterOfVcenter } from '../../datacenter/store.js';
 import { listDevices as listStorageDevices } from '../../storage/registry.js';
@@ -143,7 +143,7 @@ export async function bmPlacementIssue(body = {}, ex = null, bind = null) {
 export function registerBmStorage(api) {
   // 현황 — 서버 목록(비밀 redact) + 최신 수집을 합산(서버/그룹/전체)해 반환. 엣지 콤보용 목록 포함.
   api.get('/tools/bm-storage', adminOnly, fullScopeOnly, (req, res) => {
-    const servers = serversWithCorp(req);   // v3.100: 법인(폼 값 · 엣지 추정)도 함께 · 보안 잔여 11-27 L7: 데모 계정은 데모 서버만
+    const servers = serversWithCorp(req);   // v2.915: 법인(폼 값 · 엣지 추정)도 함께 · 보안 잔여 11-27 L7: 데모 계정은 데모 서버만
     const { total, groups, perServer } = aggregate(servers, getBmLatest());
     // v2.743 AUTHZ-01: 관리 주소·SSH 계정은 관리자 상세(데모 계정 제외)에게만 — 형제 스토리지·SAN 목록과 같은 maskDeviceAddress.
     //   오류 문구 속 주소도 같은 목록으로 가린다(v2.599 '형제 경로가 우회로' 규약). 가린 사실은 addressHidden.
@@ -156,13 +156,13 @@ export function registerBmStorage(api) {
       ...(full ? {} : { addressHidden: true }),
       settings: getBmSettings(), status: bmPollerStatus(),
       agents: listCollectors().map((c) => c.id), // 위임 가능한 엣지(수집 서버) 이름 목록
-      datacenters: (() => { try { return listDatacenters().map((d) => ({ id: d.id, name: d.name || d.id })); } catch { return []; } })(),   // v3.100: 폼 '법인' 선택
+      datacenters: (() => { try { return listDatacenters().map((d) => ({ id: d.id, name: d.name || d.id })); } catch { return []; } })(),   // v2.915: 폼 '법인' 선택
       ...registryMark(registryLoadError()),   // 128회차: 못 읽은 동안의 서버 목록 · 수집 주기는 저장된 값이 아니다
     });
   });
 
   /*
-   * ── v3.100 SAN 비교(설계 docs/design/bm-san-compare §4.2 · §4.4) ──
+   * ── v2.915 SAN 비교(설계 docs/design/bm-san-compare §4.2 · §4.4) ──
    * 베어메탈(그룹 · 전체 · 서버) 용량 사용률 + 디스크 I/O 표본 ↔ SAN 어레이(VMAX · PowerMax 기본) 용량 사용률 + 포트 전송 속도.
    * 게이트는 현황과 같다. 응답에 **관리 주소를 싣지 않는다**(stripHost — 가림 분기 자체가 없다).
    * 무거운 것은 storageSeriesMulti 뿐이고 자체 기억(TTL = 수집 주기)이 있다 — 화면은 마운트 1회 + 버튼 + '지금 측정' 뒤 1회만 부른다.
@@ -221,7 +221,7 @@ export function registerBmStorage(api) {
   });
 
   /*
-   * ── v3.100 장비별 디스크 성능 시계열(설계 §4.6) ──
+   * ── v2.915 장비별 디스크 성능 시계열(설계 §4.6) ──
    * ids = bm:<id> · san:<시리얼> · bm:all · san:all (최대 10). 격자는 SAN 포트 사용량과 같다(sanRangeOf — 15분 · 1시간 정배수).
    * 베어메탈: 1시간 = 원시 표(점 = 수집 주기) · 24시간 = 15분 표 · 7일 · 30일 = 1시간 표. 평균 = 디스크별 카운터 차분 평균, 피크 = 2초 표본과 구간 평균 중 큰 값(하한 — v2.971).
    * SAN: storageSeriesMulti 의 sum(평균) · peak(표본 최댓값) 을 어레이 시리얼로 고른다. rank=1 이면 막대 비교용 전 장비 순위도 싣는다.
@@ -663,7 +663,7 @@ export function registerBmStorage(api) {
       && String(s.username || '') === String(user || ''))?.id;
     const agentSet = new Set(listCollectors().map((c) => String(c.id).toLowerCase()));
     const validAgent = (a) => agentSet.has(String(a).trim().toLowerCase());
-    // v3.100: 법인 열 — 등록된 DataCenter 의 id 또는 이름(대소문자 무시)만 id 로 푼다. 모르는 값은 analyze 가 오류로 적는다.
+    // v2.915: 법인 열 — 등록된 DataCenter 의 id 또는 이름(대소문자 무시)만 id 로 푼다. 모르는 값은 analyze 가 오류로 적는다.
     const dcList = (() => { try { return listDatacenters(); } catch { return []; } })();
     const resolveDatacenter = (txt) => {
       const t = String(txt || '').trim().toLowerCase();
@@ -685,7 +685,7 @@ export function registerBmStorage(api) {
       if (id && !allowOverwrite) { skipped.push({ line: row._line, host: row.host, reason: '기존 항목 — 덮어쓰기 미허용(overwrite 확인 필요)' }); continue; }
       const input = { id, name: row.name, host: row.host, port: row.port, username: row.username,
         groups: row.groups, agent: row.agent, dispatch: row.dispatch, mounts: row.mounts, enabled: row.enabled };
-      if (row.datacenter) input.datacenterId = resolveDatacenter(row.datacenter) || '';   // v3.100: 빈 칸은 기존 유지(미전달)
+      if (row.datacenter) input.datacenterId = resolveDatacenter(row.datacenter) || '';   // v2.915: 빈 칸은 기존 유지(미전달)
       if (row._hasPassword) input.password = row.password; // 비우면 기존 유지(saveBmServer 규칙)
       const r = saveBmServer(input);
       if (r.ok) { if (id) overwritten++; else added++; }

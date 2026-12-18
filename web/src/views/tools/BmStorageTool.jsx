@@ -23,8 +23,8 @@ import {
   groupColors, groupKeyOf, NO_GROUP, WARN_PCT,
 } from './bmStorHistoryText.js';
 import Select from '../../components/Select.jsx';
-import { useHashTab } from '../../hooks/useHashTab.js'; // v3.100: 하위 탭(현황 · SAN 비교) — 주소 #/tools/bm-storage/compare
-import BmSanCompare from './BmSanCompare.jsx';          // v3.100: SAN 비교 탭(시안 docs/design/bm-san-compare)
+import { useHashTab } from '../../hooks/useHashTab.js'; // v2.915: 하위 탭(현황 · SAN 비교) — 주소 #/tools/bm-storage/compare
+import BmSanCompare from './BmSanCompare.jsx';          // v2.915: SAN 비교 탭(시안 docs/design/bm-san-compare)
 import BmCompareSet from './BmCompareSet.jsx';          // v2.962: 비교 세트 탭 — SAN · 베어메탈 서버 · 그룹 · 법인 합계를 2~4개 섞어 비교
 import { backdropClose } from '../../components/backdropClose.js'; // 96회차(95회차 남긴 것 ①): 창 안에서 끌다 배경에서 떼면 닫히던 것 — 누름 · 뗌 모두 배경일 때만
 
@@ -77,7 +77,7 @@ export default function BmStorageTool() {
   const [sortBy, setSortBy] = useState('pct');
   const [q, setQ] = useState('');
   const [groupsOpen, setGroupsOpen] = useState(false);
-  // v3.100: 하위 탭 — 훅이므로 조기 return 위에서 부른다(React #310).
+  // v2.915: 하위 탭 — 훅이므로 조기 return 위에서 부른다(React #310).
   const [view, setView] = useHashTab({ base: ['tools', 'bm-storage'], valid: VIEWS.map((v) => v.k), fallback: 'status' });
 
   // 수동 로드 + 15초 재조회(저장/수집 직후 즉시 refresh 가 필요해 usePolling 대신 직접 관리).

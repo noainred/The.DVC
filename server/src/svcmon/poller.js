@@ -25,7 +25,7 @@ import { ensureSvcmonDemo, splitSvcmonDue, demoSvcmonResult } from '../mock/demo
 
 // 102회차: 빈 값(`KEY=`) · 0 · 음수는 기본값(예전엔 `Number('') === 0` 이라 SVCMON_MAX_PER_TICK= 한 줄이 틱 상한을 100 으로 · 예열 상한을 1분으로 줄였다).
 const envNum = (k, d) => envPositive(process.env[k], d);
-import { noteResult, forgetAlertedWhere } from './transitions.js'; // v3.100 Monitoring 개요 · 실패 알림
+import { noteResult, forgetAlertedWhere } from './transitions.js'; // v2.915 Monitoring 개요 · 실패 알림
 import { yieldTurn } from '../util/timeSlice.js';
 // v2.628(감사 EDGE2628-05): 상한이 없어 2^31-1ms 를 넘는 값이 setInterval 1ms 루프가 됐다 — config.js 관문으로 [1초, MAX_TIMER_MS].
 const TICK_MS = tickMsFromEnv();          // 102회차: capacity.js 의 천장 계산과 같은 함수(예전엔 두 곳이 따로 읽었다)
@@ -245,7 +245,7 @@ async function sweep(force = false) {
         const rec = { status: r.status, reply: r.reply, ms: r.ms, ts, streak: changed ? 1 : prev.streak + 1 };
         results.set(test.id, rec);
         appendResult({ ts, target, test, result: rec, changed });
-        // v3.100: 전이 이력 · 시간별 집계 · 실패 알림(svcmon/transitions.js — 판정은 그 파일 하나, O(1)).
+        // v2.915: 전이 이력 · 시간별 집계 · 실패 알림(svcmon/transitions.js — 판정은 그 파일 하나, O(1)).
         noteResult({ at: ts, scope: '', testId: test.id, prev: prev?.status || null, status: rec.status, reply: rec.reply, ms: rec.ms, streak: rec.streak,
           target: { name: target.name, path: target.path, host: target.host, kind: target.kind || 'infra' }, test: { name: test.name, type: test.type } });
       }

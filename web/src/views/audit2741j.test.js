@@ -206,7 +206,7 @@ describe('WEB-01 corpVmChart — 미수집 vCenter 는 0 막대가 아니라 막
 });
 
 describe('WEB-01 화면 — Platform KPI 와 개요 차트가 그 판정을 쓴다', () => {
-  // v3.100(가상화 플랫폼 허브): 전체 vCenter · 호스트 · VM 카드 3장은 허브의 엔티티 탭(서버 /platform/summary — 모르는 법인은 null · unknownVcs 로 따로)이 맡는다.
+  // v2.915(가상화 플랫폼 허브): 전체 vCenter · 호스트 · VM 카드 3장은 허브의 엔티티 탭(서버 /platform/summary — 모르는 법인은 null · unknownVcs 로 따로)이 맡는다.
   //   v3.19.0: VCenters 의 백업 KPI(전체 VM 분모)도 걷어냈다 — 허브 요약만 남는다.
   it('VCenters(v3.19.0): 카드 위의 요약 3장(VM 백업 · 추이)은 걷어냈다 — KPI 카드가 하나도 없고 카드만 남는다 · 전체 호스트 · VM 카드는 허브로 갔다', async () => {
     const { default: VCenters } = await import('./VCenters.jsx');

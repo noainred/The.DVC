@@ -4,7 +4,7 @@ import { DataTable, UsageCell, StateBadge, Loading, ErrorBox } from '../componen
 import IpmsMatches from '../components/IpmsMatches.jsx';
 import Select from '../components/Select.jsx';
 import { cpuModelCell } from '../components/cpuModelText.js';
-// v3.100 가상화 플랫폼 허브(설계 docs/design/virt-platform-menu 시안 A ③): 이 화면은 허브의 '호스트 탭' 본문이다 — 제목은 허브가, 여기는 탭 줄(호스트별 · 법인별 ‖ 호스트 도구 4 ‖ 상태 · 메모 · IPMS) 부터.
+// v2.915 가상화 플랫폼 허브(설계 docs/design/virt-platform-menu 시안 A ③): 이 화면은 허브의 '호스트 탭' 본문이다 — 제목은 허브가, 여기는 탭 줄(호스트별 · 법인별 ‖ 호스트 도구 4 ‖ 상태 · 메모 · IPMS) 부터.
 //   호스트 이름 = 개체 보기(브레드크럼 · 전체 페이지 상세는 그 안의 버튼) · VM 수 = VM 탭을 그 호스트 범위로 · 점검 집계 · 엑셀 버튼은 표 머리로.
 import HubTabs, { toolsFor } from './platform/HubTabs.jsx';
 import { HOST_TOOLS } from './platform/platformText.js';
@@ -94,7 +94,7 @@ export default function Hosts({ filters, cond = null, nameFocus = '', onNameFocu
   // 허브 탭 줄 — 분석 보기는 /hosts 응답을 기다리지 않고 그린다(조기 return 위에서 만든다).
   const tabsBar = (
     <>
-      {/* v3.100: 제목 줄 대신 허브 탭 줄 — 분석 · 목록 · 법인별(v3.22.0 — 이 화면 안의 보기 · #/hosts/<보기>) ‖ 호스트 성격의 특수 기능 4 ‖ 오른쪽 = 이 탭 고유 조건(공용 범위 바에서 내려온 상태 · 메모 · IPMS) */}
+      {/* v2.915: 제목 줄 대신 허브 탭 줄 — 분석 · 목록 · 법인별(v3.22.0 — 이 화면 안의 보기 · #/hosts/<보기>) ‖ 호스트 성격의 특수 기능 4 ‖ 오른쪽 = 이 탭 고유 조건(공용 범위 바에서 내려온 상태 · 메모 · IPMS) */}
       <div style={{ marginBottom: 12 }}>
         <HubTabs label="호스트 보기 · 도구" active={view} tools={toolsFor(HOST_TOOLS)}
           views={HOST_VIEWS.map(([k, label]) => ({ k, label, href: hostViewHash(k), onClick: () => setView(k) }))}
@@ -160,7 +160,7 @@ export default function Hosts({ filters, cond = null, nameFocus = '', onNameFocu
   const tiles = clusterTiles(rows);
   const curTab = tab || (counts.attention > 0 ? 'attention' : 'all');
   const access = checks?.access || null;
-  // v3.100: VM 표의 호스트 이름에서 넘어온 '그 호스트만'(nameFocus — 이름 정확 일치 · 칩으로 해제)은 탭 · 조건 위에 겹쳐 건다.
+  // v2.915: VM 표의 호스트 이름에서 넘어온 '그 호스트만'(nameFocus — 이름 정확 일치 · 칩으로 해제)은 탭 · 조건 위에 겹쳐 건다.
   const shown0 = filterHostsExt(rows, { tab: curTab, focus }, { secOf, checks: byId });
   const shown = nameFocus ? shown0.filter((h) => h.name === nameFocus) : shown0;
   // 카드·구간·타일·칩을 누르면 그 조건으로 걸러 표를 본다. 같은 것을 다시 누르면 해제.
@@ -204,7 +204,7 @@ export default function Hosts({ filters, cond = null, nameFocus = '', onNameFocu
   const vmCells = (h) => vmAllocCells(byId?.[h.id]?.vm || null, h);
   const vmCellNode = (c) => (c.title || c.partial ? <span title={c.title || undefined}>{c.text}{c.partial ? <span className="muted">+?</span> : null}</span> : c.text);
   const R = {
-    // v3.100(상세 한 규칙): 이름 = 개체 보기(#/vcenters/<vc>/host/<id> — 브레드크럼). 전체 페이지 상세(#/hosts/<id>)는 그 안의 '전체 페이지 상세 →' 버튼(주소는 그대로 산다).
+    // v2.915(상세 한 규칙): 이름 = 개체 보기(#/vcenters/<vc>/host/<id> — 브레드크럼). 전체 페이지 상세(#/hosts/<id>)는 그 안의 '전체 페이지 상세 →' 버튼(주소는 그대로 산다).
     // v2.975: VM 표와 같은 규칙 — 드로어는 이름 옆 '빠른 확인'(‹ › 로 표 순서대로 넘긴다). 이름 링크는 그대로 개체 보기.
     name: { render: (h) => (
       <span className="ht-name">
@@ -227,7 +227,7 @@ export default function Hosts({ filters, cond = null, nameFocus = '', onNameFocu
     memUsagePct: { sortValue: (h) => hostUsagePct(h, 'memUsagePct'), render: (h) => <UsageCell pct={hostUsagePct(h, 'memUsagePct')} /> },
     powerWatts: { sortValue: (h) => (h.powerWatts > 0 ? h.powerWatts : null), render: (h) => kwText(h.powerWatts) },
     tempC: { sortValue: (h) => (Number.isFinite(h.tempC) ? h.tempC : null), render: (h) => (Number.isFinite(h.tempC) ? `${h.tempC}℃` : '—') },
-    // v3.100 교차 링크: VM 수를 누르면 VM 탭을 그 호스트 범위로(서버 /vms?host — 이름으로 거른다). 0 이거나 모르면 글자만.
+    // v2.915 교차 링크: VM 수를 누르면 VM 탭을 그 호스트 범위로(서버 /vms?host — 이름으로 거른다). 0 이거나 모르면 글자만.
     vmCount: { render: (h) => (onGoVms && Number.isFinite(h.vmCount) && h.vmCount > 0
       ? <button type="button" className="cell-link tabular" onClick={() => onGoVms(h.name)} title="VM 탭을 이 호스트의 VM 으로">{numText(h.vmCount)} →</button>
       : numText(h.vmCount)) },
@@ -427,7 +427,7 @@ export default function Hosts({ filters, cond = null, nameFocus = '', onNameFocu
             표시 <b style={{ color: 'var(--text)' }}>{fmt(shown.length)}</b> / 총 {fmt(rows.length)}개 호스트
             {filtered && <span className="badge blue" style={{ marginLeft: 8 }}>필터 적용 중</span>}
           </span>
-          {/* v3.100: 점검 집계 · 엑셀 버튼은 표 머리(제목 줄은 허브로 올라갔다) */}
+          {/* v2.915: 점검 집계 · 엑셀 버튼은 표 머리(제목 줄은 허브로 올라갔다) */}
           <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn" onClick={loadChecks} disabled={checksBusy} title="iDRAC 부품 · 최근 재부팅 · Veeam 집계를 다시 읽습니다(무거운 집계라 자동 갱신하지 않습니다)">
               {checksBusy ? '점검 집계 읽는 중…' : `점검 집계 다시 읽기${checks?.at ? ` (${new Date(checks.at).toLocaleTimeString('ko-KR')})` : ''}`}

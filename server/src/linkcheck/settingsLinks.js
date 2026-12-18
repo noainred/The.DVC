@@ -141,7 +141,7 @@ export async function buildSettingsTargets(deps = {}) {
     }, errors);
   };
   /*
-   * v3.100(반증 M2 — 재현): 손상된 등록부는 **던지지 않고 빈 목록**을 준다(preserveCorrupt 뒤 []). 그것을 '등록 0건' 으로 읽으면 설정 연동이
+   * v2.915(반증 M2 — 재현): 손상된 등록부는 **던지지 않고 빈 목록**을 준다(preserveCorrupt 뒤 []). 그것을 '등록 0건' 으로 읽으면 설정 연동이
    *   그 종류의 연동 대상 전부를 '설정에서 사라짐' 으로 판정했다. 모듈이 손상 상태를 알려 주면(registryLoadError 류) sourceErrors 로 올린다
    *   — 통신 점검 화면도 '못 읽음' 을 말한다(조용한 0건 금지 — 이 파일 머리말과 같은 원칙). 원문(파일 조각)은 싣지 않는다.
    */
@@ -185,7 +185,7 @@ export async function buildSettingsTargets(deps = {}) {
 
   /* ── 가상화 ───────────────────────────────────────────────────────────── */
   /*
-   * v3.100(설정 연동 — 정직 정정): vCenter 등록부(vcenter/registry.js normalize)에는 `remoteAgent` 필드가 **없다** — 예전 코드는
+   * v2.915(설정 연동 — 정직 정정): vCenter 등록부(vcenter/registry.js normalize)에는 `remoteAgent` 필드가 **없다** — 예전 코드는
    *   현지 수집(site) vCenter 의 담당 엣지를 늘 빈 값으로 읽었다. 담당 엣지는 스냅샷이 관측한 push 엣지(`collectedBy`)로 보완한다
    *   (commmap/build.js 의 '등록값 → 관측값' 순서와 같다). 스냅샷을 못 읽으면 빈 값 — 지어내지 않는다.
    */
@@ -308,14 +308,14 @@ export async function buildSettingsTargets(deps = {}) {
     }));
   }
   for (const d of await load('pdu', '../pdu/registry.js', ['listDevices'], (m, n) => m[n]())) {
-    // v3.100: PDU 는 SSH 로 수집한다 — 등록된 sshPort(기본 22)를 잰다(예전에는 관리 웹 443 을 찔렀다).
+    // v2.915: PDU 는 SSH 로 수집한다 — 등록된 sshPort(기본 22)를 잰다(예전에는 관리 웹 443 을 찔렀다).
     push(makeTarget('set:pdu', {
       ref: t(d.id), name: t(d.name) || t(d.host), address: d.host, port: Number(d.sshPort) || 22,
       agent: t(d.agent), vcenterId: t(d.datacenterId), enabled: d.enabled !== false,
       facts: { username: t(d.username), model: t(d.model), sshPort: Number(d.sshPort) || 22 },
     }));
   }
-  /* ── v3.100(설정 연동): 카탈로그에 없던 등록부 — CVP · Veeam · Veeam EM · Bareos Director · 아이실론 직접 대상 · LLM ── */
+  /* ── v2.915(설정 연동): 카탈로그에 없던 등록부 — CVP · Veeam · Veeam EM · Bareos Director · 아이실론 직접 대상 · LLM ── */
   for (const c of await load('cvp', '../cvp/registry.js', ['listServers'], (m, n) => m[n]())) {
     push(makeTarget('set:cvp', {
       ref: t(c.id), name: t(c.name) || t(c.host), address: c.host, agent: t(c.agent), vcenterId: t(c.datacenterId), enabled: c.enabled !== false,

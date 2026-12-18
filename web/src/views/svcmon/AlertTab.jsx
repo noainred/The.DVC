@@ -6,7 +6,7 @@ import { requireChanged } from '../changeResult.js';
 import { periodText } from './syncLogic.js';
 
 /**
- * Monitoring 설정 › **알림**(v3.100 · 개선안 ②) — 점검이 연속 N회 실패하면 포탈 알림(설정 › 알림 채널: 메일·Slack·Teams·웹훅)으로 보낸다.
+ * Monitoring 설정 › **알림**(v2.915 · 개선안 ②) — 점검이 연속 N회 실패하면 포탈 알림(설정 › 알림 채널: 메일·Slack·Teams·웹훅)으로 보낸다.
  * 판정은 서버 `svcmon/transitions.js` 하나(전이 때만 1번 · 복구 1번 · 묶음 창 안에 상한을 넘으면 요약 1건 — 창·건수는 API batch 값). 기본 꺼짐.
  * 저장은 admin + 전체 범위(서버 adminOnly + fullScopeOnly) — 버튼도 그 기준으로 잠근다.
  */

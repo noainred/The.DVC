@@ -320,7 +320,7 @@ const BM_SPECS = [
   { k: 'yyz-stor', dc: 'dc-toronto', name: 'bm-toronto-stor01', groups: ['AI', '토론토'], mounts: ['/', '/datasets'], tb: [0.5, 120], pct: [27, 58], grow: 0.19 },
 ];
 const BM_BY_ID = new Map(BM_SPECS.map((s) => [`${DEMO_PREFIX}bm-${s.k}`, s]));
-// v3.100(설계 bm-san-compare §4.4): 데모 서버의 **법인**(메인 스냅샷의 vCenter id → DataCenter). 그룹 이름('서울')은 법인이 아니므로 따로 둔다.
+// v2.915(설계 bm-san-compare §4.4): 데모 서버의 **법인**(메인 스냅샷의 vCenter id → DataCenter). 그룹 이름('서울')은 법인이 아니므로 따로 둔다.
 //   log-01 · old-01 은 일부러 비워 '(법인 미지정)' 칩이 보이게 한다.
 const BM_VC = { 'hpc-01': 'vc-ap-northeast', 'hpc-02': 'vc-ap-northeast', 'hpc-03': 'vc-ap-northeast', 'db-01': 'vc-ap-northeast', 'db-02': 'vc-eu-central',
   'bk-01': 'vc-us-east', 'bk-02': 'vc-us-east', 'ai-01': 'vc-ap-northeast', 'ai-02': 'vc-ap-southeast' };
@@ -330,7 +330,7 @@ export function demoBmServers(dcOf = (v) => v) {
     groups: s.groups, mounts: s.mounts, enabled: s.enabled !== false, datacenterId: s.dc || (BM_VC[s.k] ? (dcOf(BM_VC[s.k]) || BM_VC[s.k]) : '') }));
 }
 
-/* ── v3.100 데모 디스크 I/O(설계 §4.1 · §4.5) — 접속 없이 서버 해시로 결정적 속도를 만든다. hpc-03 은 '엣지 구버전 회신(I/O 없음)' 을 흉내 낸다. ── */
+/* ── v2.915 데모 디스크 I/O(설계 §4.1 · §4.5) — 접속 없이 서버 해시로 결정적 속도를 만든다. hpc-03 은 '엣지 구버전 회신(I/O 없음)' 을 흉내 낸다. ── */
 const BM_IO_MUTE = new Set(['hpc-03']);
 const MB = 1e6;
 /** 서버의 기준 속도(B/s) — 해시로 결정. DB·백업은 쓰기가, AI·HPC 는 읽기가 많게. */
@@ -426,7 +426,7 @@ export function demoBmResult(server, t = Date.now(), now = t) {
     const used = Math.round(total * pct / 100);
     return { mount: m, totalBytes: total, usedBytes: used, availBytes: total - used, usedPct: Math.round(pct) };
   });
-  return { id: server.id, ok: true, mounts, missing: [], ...demoBmIo(server, t) };   // v3.100: 디스크 I/O 표본도 함께
+  return { id: server.id, ok: true, mounts, missing: [], ...demoBmIo(server, t) };   // v2.915: 디스크 I/O 표본도 함께
 }
 
 /** poller.bmCollectNow 의 mock 분기 — 접속하지 않고 결과를 만든다. */
@@ -824,7 +824,7 @@ export async function ensureStorageDemo({ now = Date.now() } = {}) {
     } catch (e) { out.storageError = e.message; }
     try {
       const bm = await import('../../bmstor/registry.js');
-      out.bmSeed = bm.seedBmServersIfEmpty(demoBmServers(dcOf));   // v3.100: 데모 법인도 함께
+      out.bmSeed = bm.seedBmServersIfEmpty(demoBmServers(dcOf));   // v2.915: 데모 법인도 함께
       if (out.bmSeed?.reason === 'not-empty') out.bmTopUp = bm.topUpDemoBmServers(demoBmServers(dcOf));
       out.bmBackfill = await backfillBm(now);
     } catch (e) { out.bmError = e.message; }

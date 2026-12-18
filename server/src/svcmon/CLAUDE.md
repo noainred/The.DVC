@@ -1,4 +1,4 @@
-# Monitoring(성능점검 `svcmon/`) — 설정 연동 · 개요 기술 뷰 · 실패 알림 불변조건 (v3.100)
+# Monitoring(성능점검 `svcmon/`) — 설정 연동 · 개요 기술 뷰 · 실패 알림 불변조건 (v2.915)
 
 > 설계·시안 `docs/design/monitoring-autoreg/README.md`(사용자 선택: ①설정 연동 + ⑦개요 기술 뷰 + 패싯 · 실패 알림 포함 · 검증 표준). 회귀 `server/test/svcmonSettingsSync2915.test.js`.
 

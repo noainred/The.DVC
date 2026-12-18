@@ -1,5 +1,5 @@
 /**
- * BmSanCompare.jsx — 베어메탈 스토리지 › SAN 비교 탭(v3.100 — 시안 docs/design/bm-san-compare ①②③⑤⑥ · 컨펌 2026-11-09 '진행해').
+ * BmSanCompare.jsx — 베어메탈 스토리지 › SAN 비교 탭(v2.915 — 시안 docs/design/bm-san-compare ①②③⑤⑥ · 컨펌 2026-11-09 '진행해').
  *
  * 베어메탈(그룹 · 전체 · 서버)의 용량 사용률 + 디스크 I/O 표본 ↔ SAN 어레이(VMAX · PowerMax 기본)의 용량 사용률 + 포트 전송 속도를
  * 같은 표 · 같은 요약에서 숫자로 비교한다. 두 값의 뜻 · 시각이 다르므로 '기준 · 신선도' 칸과 각주가 그것을 말한다.

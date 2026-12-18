@@ -1,5 +1,5 @@
 /**
- * bmstor/ioDb.js — 베어메탈 디스크 I/O **시계열 전용 DB**(v3.100 — 설계 docs/design/bm-san-compare §4.5).
+ * bmstor/ioDb.js — 베어메탈 디스크 I/O **시계열 전용 DB**(v2.915 — 설계 docs/design/bm-san-compare §4.5).
  *
  * 파일: `config.dbDir || CONFIG_DIR` 아래 `bmstor-io.db`(`insights/dbLocation.js MIGRATABLE` 등재). 12시간 용량 이력(`bmstor-history.db`)과
  * 따로 두는 이유 — 보존 · 정리 주기가 다르다(하루 2회 · 5년 vs 수집 주기마다 · 수 일~2년 + 집계 표).
