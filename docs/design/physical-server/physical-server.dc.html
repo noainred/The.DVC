@@ -18,6 +18,7 @@ button{cursor:pointer}
 .t{table-layout:fixed;border-collapse:separate;border-spacing:0;overflow:clip}
 .t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:none}
 .num{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.sq:hover{outline:2px solid #e6edf6;outline-offset:1px}
 :focus-visible{outline:2px solid #22d3ee;outline-offset:2px}
 </style>
 </helmet>
@@ -27,209 +28,230 @@ button{cursor:pointer}
   <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
     <div style="display: flex; flex-direction: column; gap: 3px; flex: 1 1 320px; min-width: 0">
       <h1 style="margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.2px">물리서버 관리</h1>
-      <div style="font-size: 12.5px; color: #8b9bb4">iDRAC 수집 기준 · 마지막 수집 <span class="num">23:04</span> · 예시 데이터 <span class="num">{{total}}</span>대</div>
+      <div style="font-size: 12.5px; color: #8b9bb4">iDRAC 수집 기준 · 마지막 수집 <span class="num">23:04</span> · 예시 데이터(법인 <span class="num">{{corpN}}</span>곳 · <span class="num">{{total}}</span>대 — 법인 이름과 값은 지어낸 예시)</div>
     </div>
-    <label style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #8b9bb4">법인
-      <select onChange="{{setCorp}}" style="min-height: 36px; padding: 0 10px; border-radius: 8px; background: #0f1626; color: #e6edf6; border: 1px solid #243049; font-size: 13px">
-        <option value="">전체 법인</option>
-        <sc-for list="{{corps}}" as="c" hint-placeholder-count="4"><option value="{{c}}">{{c}}</option></sc-for>
-      </select>
-    </label>
     <button class="b" onClick="{{act.rescan}}" style="min-height: 36px; padding: 0 14px; border-radius: 8px; background: none; border: 1px solid #243049; color: #8b9bb4; font-size: 13px; font-weight: 600">인벤토리 다시 읽기</button>
     <button class="b" onClick="{{act.csv}}" style="min-height: 36px; padding: 0 14px; border-radius: 8px; background: none; border: 1px solid #243049; color: #8b9bb4; font-size: 13px; font-weight: 600">CSV · 엑셀</button>
   </div>
 
-  <!-- 상태 요약 = 필터 -->
-  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px">
-    <sc-for list="{{kpis}}" as="k" hint-placeholder-count="5">
-      <button onClick="{{k.pick}}" aria-pressed="{{k.on}}" style="text-align: left; padding: 12px 14px; border-radius: 12px; background: {{k.bg}}; border: 1px solid {{k.bd}}; color: #e6edf6; display: flex; flex-direction: column; gap: 6px; min-width: 0">
-        <span style="display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: #8b9bb4; font-weight: 600"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{k.c}}"></span>{{k.label}}</span>
-        <span class="num" style="font-size: 26px; font-weight: 800; line-height: 1; color: {{k.fg}}">{{k.n}}</span>
-        <span style="font-size: 11.5px; color: #8b9bb4">{{k.sub}}</span>
-      </button>
-    </sc-for>
-    <div style="padding: 12px 14px; border-radius: 12px; background: #141b2d; border: 1px solid #1f2a40; display: flex; flex-direction: column; gap: 6px; min-width: 0">
-      <span style="font-size: 12.5px; color: #8b9bb4; font-weight: 600">소비 전력</span>
-      <span style="display: flex; align-items: baseline; gap: 5px"><span class="num" style="font-size: 26px; font-weight: 800; line-height: 1">{{powerSum}}</span><span style="font-size: 12.5px; color: #8b9bb4">kW</span></span>
-      <span style="font-size: 11.5px; color: #8b9bb4">{{powerNote}}</span>
-    </div>
-    <div style="padding: 12px 14px; border-radius: 12px; background: #141b2d; border: 1px solid #1f2a40; display: flex; flex-direction: column; gap: 6px; min-width: 0">
-      <span style="font-size: 12.5px; color: #8b9bb4; font-weight: 600">평균 흡기 온도</span>
-      <span style="display: flex; align-items: baseline; gap: 5px"><span class="num" style="font-size: 26px; font-weight: 800; line-height: 1">{{tempAvg}}</span><span style="font-size: 12.5px; color: #8b9bb4">℃</span></span>
-      <span style="font-size: 11.5px; color: #8b9bb4">{{tempNote}}</span>
-    </div>
-  </div>
-
-  <!-- 도구 줄 -->
-  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
-    <label style="flex: 1 1 280px; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px; background: #0f1626; border: 1px solid #243049">
-      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b9bb4" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
-      <input value="{{q}}" onChange="{{setQ}}" aria-label="서버 검색" placeholder="이름 · 서비스 태그 · IP · 모델 · 랙 위치 검색" style="flex: 1; min-width: 0; background: none; border: none; outline: none; color: #e6edf6; font-size: 13.5px">
-    </label>
-    <div role="group" aria-label="구분" style="display: flex; padding: 3px; border-radius: 10px; background: #0f1626; border: 1px solid #243049">
-      <sc-for list="{{kinds}}" as="s" hint-placeholder-count="3">
-        <button onClick="{{s.pick}}" aria-pressed="{{s.on}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; border: none; font-size: 13px; font-weight: 600; background: {{s.bg}}; color: {{s.fg}}">{{s.label}}</button>
-      </sc-for>
-    </div>
-    <div role="group" aria-label="묶기" style="display: flex; padding: 3px; border-radius: 10px; background: #0f1626; border: 1px solid #243049">
-      <sc-for list="{{groupings}}" as="s" hint-placeholder-count="2">
-        <button onClick="{{s.pick}}" aria-pressed="{{s.on}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; border: none; font-size: 13px; font-weight: 600; background: {{s.bg}}; color: {{s.fg}}">{{s.label}}</button>
-      </sc-for>
-    </div>
-    <div role="group" aria-label="보기" style="display: flex; padding: 3px; border-radius: 10px; background: #0f1626; border: 1px solid #243049">
-      <sc-for list="{{views}}" as="s" hint-placeholder-count="2">
-        <button onClick="{{s.pick}}" aria-pressed="{{s.on}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; border: none; font-size: 13px; font-weight: 600; background: {{s.bg}}; color: {{s.fg}}">{{s.label}}</button>
-      </sc-for>
-    </div>
-    <span style="font-size: 12.5px; color: #8b9bb4"><span class="num" style="color: #e6edf6; font-weight: 700">{{shown}}</span>대 표시</span>
-  </div>
-
-  <!-- 선택 작업 줄 -->
-  <sc-if value="{{hasSel}}" hint-placeholder-val="{{false}}">
-    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; background: rgba(59,130,246,.12); border: 1px solid rgba(59,130,246,.45)">
-      <span style="font-size: 13px; font-weight: 700; margin-right: 4px"><span class="num">{{selN}}</span>대 선택</span>
-      <button class="b" onClick="{{act.led}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; background: #141b2d; border: 1px solid #243049; color: #e6edf6; font-size: 12.5px; font-weight: 600">식별 LED 켜기</button>
-      <button class="b" onClick="{{act.rma}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; background: #141b2d; border: 1px solid #243049; color: #e6edf6; font-size: 12.5px; font-weight: 600">원격 명령 실행</button>
-      <button class="b" onClick="{{act.rescan}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; background: #141b2d; border: 1px solid #243049; color: #e6edf6; font-size: 12.5px; font-weight: 600">다시 읽기</button>
-      <button class="b" onClick="{{act.csv}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; background: #141b2d; border: 1px solid #243049; color: #e6edf6; font-size: 12.5px; font-weight: 600">선택만 내보내기</button>
-      <div style="flex: 1"></div>
-      <button onClick="{{clearSel}}" style="min-height: 34px; padding: 0 10px; background: none; border: none; color: #8b9bb4; font-size: 12.5px; font-weight: 600">선택 해제</button>
-    </div>
-  </sc-if>
-  <sc-if value="{{hasNote}}" hint-placeholder-val="{{false}}">
-    <div role="status" style="font-size: 12.5px; color: #8b9bb4; padding: 0 2px">{{note}}</div>
-  </sc-if>
-
-  <!-- 본문: 목록 + 상세 -->
   <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
-    <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
 
-      <sc-for list="{{groups}}" as="g" hint-placeholder-count="1">
-      <section style="display: flex; flex-direction: column; gap: 8px">
-      <sc-if value="{{g.head}}" hint-placeholder-val="{{false}}">
-        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 2px 2px 0">
-          <button onClick="{{g.toggle}}" aria-expanded="{{g.open}}" style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 4px; background: none; border: none; color: #e6edf6">
-            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8b9bb4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="transform: rotate({{g.rot}})"><path d="M9 6l6 6-6 6"></path></svg>
-            <h2 style="margin: 0; font-size: 15px; font-weight: 800">{{g.name}}</h2>
-            <span class="num" style="font-size: 12.5px; color: #8b9bb4; font-weight: 600">{{g.n}}대</span>
+    <!-- 법인 목록 -->
+    <nav aria-label="법인" style="flex: 1 1 240px; max-width: 280px; min-width: 0; border-radius: 12px; border: 1px solid #1f2a40; background: #141b2d; display: flex; flex-direction: column">
+      <div style="padding: 10px 14px; font-size: 12px; font-weight: 700; color: #8b9bb4; border-bottom: 1px solid #1f2a40">법인 · 확인 필요가 많은 순</div>
+      <div style="max-height: 760px; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px">
+        <sc-for list="{{rail}}" as="c" hint-placeholder-count="8">
+          <button onClick="{{c.pick}}" aria-pressed="{{c.on}}" style="flex: none; text-align: left; padding: 8px 10px; min-height: 48px; border-radius: 8px; border: 1px solid {{c.bd}}; background: {{c.bg}}; color: #e6edf6; display: flex; flex-direction: column; gap: 3px; min-width: 0">
+            <span style="display: flex; align-items: baseline; gap: 8px"><span style="flex: 1; min-width: 0; font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{c.name}}</span><span class="num" style="font-size: 12px; color: #8b9bb4">{{c.n}}대</span></span>
+            <span style="display: flex; flex-wrap: wrap; gap: 3px 10px">
+              <sc-for list="{{c.badges}}" as="b" hint-placeholder-count="2"><span class="num" style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 700; color: {{b.fg}}"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{b.c}}"></span>{{b.t}}</span></sc-for>
+            </span>
           </button>
-          <sc-for list="{{g.badges}}" as="b" hint-placeholder-count="2">
-            <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: {{b.fg}}"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: {{b.c}}"></span>{{b.t}}</span>
-          </sc-for>
+        </sc-for>
+      </div>
+    </nav>
+
+    <!-- 본문 -->
+    <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+
+      <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px">
+        <h2 style="margin: 0; font-size: 18px; font-weight: 800">{{scopeName}}</h2>
+        <span style="font-size: 12.5px; color: #8b9bb4">{{scopeNote}}</span>
+      </div>
+
+      <!-- 상태 요약 = 필터 -->
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px">
+        <sc-for list="{{kpis}}" as="k" hint-placeholder-count="5">
+          <button onClick="{{k.pick}}" aria-pressed="{{k.on}}" style="text-align: left; padding: 10px 12px; border-radius: 12px; background: {{k.bg}}; border: 1px solid {{k.bd}}; color: #e6edf6; display: flex; flex-direction: column; gap: 5px; min-width: 0">
+            <span style="display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: #8b9bb4; font-weight: 600"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{k.c}}"></span>{{k.label}}</span>
+            <span class="num" style="font-size: 24px; font-weight: 800; line-height: 1; color: {{k.fg}}">{{k.n}}</span>
+            <span style="font-size: 11.5px; color: #8b9bb4">{{k.sub}}</span>
+          </button>
+        </sc-for>
+        <div style="padding: 10px 12px; border-radius: 12px; background: #141b2d; border: 1px solid #1f2a40; display: flex; flex-direction: column; gap: 5px; min-width: 0">
+          <span style="font-size: 12.5px; color: #8b9bb4; font-weight: 600">소비 전력</span>
+          <span style="display: flex; align-items: baseline; gap: 5px"><span class="num" style="font-size: 24px; font-weight: 800; line-height: 1">{{powerSum}}</span><span style="font-size: 12.5px; color: #8b9bb4">{{powerUnit}}</span></span>
+          <span style="font-size: 11.5px; color: #8b9bb4">{{powerNote}}</span>
+        </div>
+        <div style="padding: 10px 12px; border-radius: 12px; background: #141b2d; border: 1px solid #1f2a40; display: flex; flex-direction: column; gap: 5px; min-width: 0">
+          <span style="font-size: 12.5px; color: #8b9bb4; font-weight: 600">평균 흡기 온도</span>
+          <span style="display: flex; align-items: baseline; gap: 5px"><span class="num" style="font-size: 24px; font-weight: 800; line-height: 1">{{tempAvg}}</span><span style="font-size: 12.5px; color: #8b9bb4">{{tempUnit}}</span></span>
+          <span style="font-size: 11.5px; color: #8b9bb4">{{tempNote}}</span>
+        </div>
+      </div>
+
+      <!-- 도구 줄 -->
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+        <label style="flex: 1 1 240px; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px; background: #0f1626; border: 1px solid #243049">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b9bb4" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+          <input value="{{q}}" onChange="{{setQ}}" aria-label="서버 검색" placeholder="이름 · 서비스 태그 · IP · 모델 · 랙 검색" style="flex: 1; min-width: 0; background: none; border: none; outline: none; color: #e6edf6; font-size: 13.5px">
+        </label>
+        <sc-for list="{{segs}}" as="g" hint-placeholder-count="3">
+          <div role="group" aria-label="{{g.label}}" style="display: flex; align-items: center; padding: 3px; border-radius: 10px; background: #0f1626; border: 1px solid #243049">
+            <span style="font-size: 11.5px; color: #8b9bb4; font-weight: 600; padding: 0 6px 0 8px; white-space: nowrap">{{g.label}}</span>
+            <sc-for list="{{g.items}}" as="s" hint-placeholder-count="3">
+              <button onClick="{{s.pick}}" aria-pressed="{{s.on}}" style="min-height: 34px; padding: 0 10px; border-radius: 7px; border: none; font-size: 12.5px; font-weight: 600; white-space: nowrap; background: {{s.bg}}; color: {{s.fg}}">{{s.label}}</button>
+            </sc-for>
+          </div>
+        </sc-for>
+      </div>
+
+      <!-- 선택 작업 줄 -->
+      <sc-if value="{{hasSel}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; background: rgba(59,130,246,.12); border: 1px solid rgba(59,130,246,.45)">
+          <span style="font-size: 13px; font-weight: 700; margin-right: 4px"><span class="num">{{selN}}</span>대 선택</span>
+          <button class="b" onClick="{{act.led}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; background: #141b2d; border: 1px solid #243049; color: #e6edf6; font-size: 12.5px; font-weight: 600">식별 LED 켜기</button>
+          <button class="b" onClick="{{act.rma}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; background: #141b2d; border: 1px solid #243049; color: #e6edf6; font-size: 12.5px; font-weight: 600">원격 명령 실행</button>
+          <button class="b" onClick="{{act.rescan}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; background: #141b2d; border: 1px solid #243049; color: #e6edf6; font-size: 12.5px; font-weight: 600">다시 읽기</button>
+          <button class="b" onClick="{{act.csv}}" style="min-height: 34px; padding: 0 12px; border-radius: 7px; background: #141b2d; border: 1px solid #243049; color: #e6edf6; font-size: 12.5px; font-weight: 600">선택만 내보내기</button>
           <div style="flex: 1"></div>
-          <span class="num" style="font-size: 12px; color: #8b9bb4">{{g.stat}}</span>
+          <button onClick="{{clearSel}}" style="min-height: 34px; padding: 0 10px; background: none; border: none; color: #8b9bb4; font-size: 12.5px; font-weight: 600">선택 해제</button>
         </div>
       </sc-if>
-      <sc-if value="{{g.isTable}}" hint-placeholder-val="{{true}}">
-        <div style="overflow-x: auto; border-radius: 12px; border: 1px solid #1f2a40; background: #141b2d">
-          <table class="t" style="width: 100%; min-width: 880px; font-size: 13px">
-            <thead>
-              <tr>
-                <th scope="col" style="width: 44px; padding: 10px 8px 10px 12px; background: #0f1626; border-bottom: 1px solid #1f2a40; text-align: left"><br></th>
-                <sc-for list="{{g.cols}}" as="c" hint-placeholder-count="10">
-                  <th scope="col" aria-sort="{{c.aria}}" style="width: {{c.w}}; padding: 0; background: #0f1626; border-bottom: 1px solid #1f2a40; text-align: left; white-space: nowrap">
-                    <button onClick="{{c.sort}}" style="width: 100%; min-height: 40px; padding: 0 10px; background: none; border: none; text-align: left; font-size: 12px; font-weight: 700; color: {{c.fg}}">{{c.label}} <span aria-hidden="true" style="color: #22d3ee">{{c.mark}}</span></button>
-                  </th>
-                </sc-for>
-              </tr>
-            </thead>
-            <tbody>
-              <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="8">
-                <tr class="row">
-                  <td style="padding: 8px 8px 8px 12px; border-bottom: 1px solid #1f2a40; background: {{r.rowBg}}"><input type="checkbox" checked="{{r.sel}}" onChange="{{r.toggle}}" aria-label="{{r.selLabel}}" style="width: 16px; height: 16px; accent-color: #3b82f6"></td>
-                  <td style="padding: 8px 10px; border-bottom: 1px solid #1f2a40; background: {{r.rowBg}}"><span style="display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-weight: 700; font-size: 12.5px; color: {{r.stFg}}"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{r.stC}}"></span>{{r.stLabel}}</span></td>
-                  <th scope="row" style="padding: 4px 10px; border-bottom: 1px solid #1f2a40; text-align: left; font-weight: 400; background: {{r.rowBg}}">
-                    <button onClick="{{r.open}}" style="display: flex; flex-direction: column; gap: 2px; min-height: 40px; justify-content: center; padding: 0; background: none; border: none; text-align: left; color: #e6edf6">
-                      <span style="font-weight: 700; font-size: 13px; white-space: nowrap">{{r.name}}</span>
-                      <span class="num" style="font-size: 11.5px; color: #8b9bb4; white-space: nowrap">{{r.tag}}</span>
-                    </button>
-                  </th>
-                  <sc-if value="{{g.showCorp}}" hint-placeholder-val="{{true}}"><td style="padding: 8px 10px; border-bottom: 1px solid #1f2a40; white-space: nowrap; background: {{r.rowBg}}">{{r.corp}}</td></sc-if>
-                  <td style="padding: 8px 10px; border-bottom: 1px solid #1f2a40; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c5d0e0; background: {{r.rowBg}}">{{r.model}}</td>
-                  <td style="padding: 8px 10px; border-bottom: 1px solid #1f2a40; white-space: nowrap; background: {{r.rowBg}}"><span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; color: {{r.kindFg}}; background: {{r.kindBg}}">{{r.kindShort}}</span></td>
-                  <td style="padding: 8px 10px; border-bottom: 1px solid #1f2a40; background: {{r.rowBg}}">
-                    <div style="display: flex; align-items: center; gap: 8px">
-                      <div aria-hidden="true" style="flex: 1; min-width: 28px; height: 6px; border-radius: 3px; background: #0f1626; overflow: hidden"><div style="width: {{r.cpuW}}; height: 100%; background: {{r.cpuC}}"></div></div>
-                      <span class="num" style="width: 38px; text-align: right; font-size: 12.5px">{{r.cpuT}}</span>
-                    </div>
-                  </td>
-                  <td class="num" style="padding: 8px 10px; border-bottom: 1px solid #1f2a40; text-align: right; white-space: nowrap; color: {{r.tempFg}}; background: {{r.rowBg}}">{{r.tempT}}</td>
-                  <td class="num" style="padding: 8px 10px; border-bottom: 1px solid #1f2a40; text-align: right; white-space: nowrap; background: {{r.rowBg}}">{{r.powerT}}</td>
-                  <td style="padding: 8px 10px; border-bottom: 1px solid #1f2a40; background: {{r.rowBg}}">
-                    <div style="display: flex; gap: 4px; flex-wrap: wrap">
-                      <sc-if value="{{r.partsCalm}}" hint-placeholder-val="{{false}}"><span style="font-size: 12px; color: #8b9bb4; white-space: nowrap">이상 없음</span></sc-if>
-                      <sc-for list="{{r.parts}}" as="p" hint-placeholder-count="1"><span title="{{p.title}}" style="font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 5px; white-space: nowrap; color: {{p.fg}}; background: {{p.bg}}; border: 1px solid {{p.bd}}">{{p.label}}</span></sc-for>
-                    </div>
-                  </td>
-                  <td class="num" style="padding: 8px 12px 8px 10px; border-bottom: 1px solid #1f2a40; white-space: nowrap; font-size: 12.5px; color: {{r.warFg}}; background: {{r.rowBg}}">{{r.warT}}</td>
-                </tr>
-              </sc-for>
-            </tbody>
-          </table>
-        </div>
+      <sc-if value="{{hasNote}}" hint-placeholder-val="{{false}}">
+        <div role="status" style="font-size: 12.5px; color: #8b9bb4; padding: 0 2px">{{note}}</div>
       </sc-if>
 
-      <sc-if value="{{g.isTiles}}" hint-placeholder-val="{{false}}">
-        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px">
-          <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="8">
-            <button onClick="{{r.open}}" style="text-align: left; padding: 10px 12px; min-height: 76px; border-radius: 10px; background: {{r.tileBg}}; border: 1px solid {{r.tileBd}}; color: #e6edf6; display: flex; flex-direction: column; gap: 5px; min-width: 0">
-              <span style="display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: {{r.stFg}}"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{r.stC}}"></span>{{r.stLabel}}</span>
-              <span style="font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.name}}</span>
-              <span class="num" style="font-size: 11.5px; color: #8b9bb4">{{r.tempT}} · {{r.powerT}}</span>
-            </button>
+      <!-- 목록 보기: 확인 필요 → 정상 묶음 -->
+      <sc-if value="{{isList}}" hint-placeholder-val="{{true}}">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <sc-for list="{{sections}}" as="sec" hint-placeholder-count="3">
+            <section style="display: flex; flex-direction: column; gap: 8px">
+              <sc-if value="{{sec.isHeading}}" hint-placeholder-val="{{true}}">
+                <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 8px 2px 0">
+                  <h3 style="margin: 0; font-size: 15px; font-weight: 800">{{sec.title}}</h3>
+                  <span class="num" style="font-size: 13px; font-weight: 700; color: {{sec.nFg}}">{{sec.n}}대</span>
+                  <span style="font-size: 12px; color: #8b9bb4">{{sec.hint}}</span>
+                </div>
+              </sc-if>
+              <sc-if value="{{sec.isGroup}}" hint-placeholder-val="{{false}}">
+                <button onClick="{{sec.toggle}}" aria-expanded="{{sec.open}}" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 46px; padding: 6px 14px; border-radius: 10px; background: #141b2d; border: 1px solid {{sec.bd}}; color: #e6edf6; text-align: left">
+                  <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8b9bb4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="transform: rotate({{sec.rot}}); flex: none"><path d="M9 6l6 6-6 6"></path></svg>
+                  <span style="font-size: 13.5px; font-weight: 700">{{sec.gname}}</span>
+                  <span class="num" style="font-size: 12.5px; color: #8b9bb4; font-weight: 600">{{sec.n}}대</span>
+                  <span style="flex: 1"></span>
+                  <span class="num" style="font-size: 12px; color: #8b9bb4">{{sec.gstat}}</span>
+                </button>
+              </sc-if>
+              <sc-if value="{{sec.isEmpty}}" hint-placeholder-val="{{false}}">
+                <div style="padding: 16px; border-radius: 10px; border: 1px dashed #243049; color: #8b9bb4; font-size: 13px">{{sec.emptyText}}</div>
+              </sc-if>
+              <sc-if value="{{sec.hasTable}}" hint-placeholder-val="{{true}}">
+                <div style="overflow-x: auto; border-radius: 12px; border: 1px solid #1f2a40; background: #141b2d">
+                  <table class="t" style="width: 100%; min-width: {{sec.minW}}; font-size: 13px">
+                    <thead>
+                      <tr>
+                        <th scope="col" style="width: 44px; padding: 10px 8px 10px 12px; background: #0f1626; border-bottom: 1px solid #1f2a40; text-align: left"><br></th>
+                        <sc-for list="{{sec.cols}}" as="c" hint-placeholder-count="8">
+                          <th scope="col" aria-sort="{{c.aria}}" style="width: {{c.w}}; padding: 0; background: #0f1626; border-bottom: 1px solid #1f2a40; text-align: left; white-space: nowrap">
+                            <button onClick="{{c.sort}}" style="width: 100%; min-height: 38px; padding: 0 10px; background: none; border: none; text-align: left; font-size: 12px; font-weight: 700; color: {{c.fg}}">{{c.label}} <span aria-hidden="true" style="color: #22d3ee">{{c.mark}}</span></button>
+                          </th>
+                        </sc-for>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <sc-for list="{{sec.rows}}" as="r" hint-placeholder-count="6">
+                        <tr class="row">
+                          <td style="padding: 6px 8px 6px 12px; border-bottom: 1px solid #1f2a40; background: {{r.rowBg}}"><input type="checkbox" checked="{{r.sel}}" onChange="{{r.toggle}}" aria-label="{{r.selLabel}}" style="width: 16px; height: 16px; accent-color: #3b82f6"></td>
+                          <td style="padding: 6px 10px; border-bottom: 1px solid #1f2a40; background: {{r.rowBg}}"><span style="display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-weight: 700; font-size: 12.5px; color: {{r.stFg}}"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{r.stC}}"></span>{{r.stLabel}}</span></td>
+                          <th scope="row" style="padding: 3px 10px; border-bottom: 1px solid #1f2a40; text-align: left; font-weight: 400; overflow: hidden; background: {{r.rowBg}}">
+                            <button onClick="{{r.open}}" style="display: flex; flex-direction: column; gap: 1px; min-height: 38px; justify-content: center; padding: 0; background: none; border: none; text-align: left; color: #e6edf6">
+                              <span style="font-weight: 700; font-size: 13px; white-space: nowrap">{{r.name}}</span>
+                              <span class="num" style="font-size: 11.5px; color: #8b9bb4; white-space: nowrap">{{r.tag}}</span>
+                            </button>
+                          </th>
+                          <sc-if value="{{sec.cCorp}}" hint-placeholder-val="{{false}}"><td style="padding: 6px 10px; border-bottom: 1px solid #1f2a40; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: {{r.rowBg}}">{{r.corp}}</td></sc-if>
+                          <sc-if value="{{sec.cLoc}}" hint-placeholder-val="{{true}}"><td class="num" style="padding: 6px 10px; border-bottom: 1px solid #1f2a40; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; color: #c5d0e0; background: {{r.rowBg}}">{{r.loc}}</td></sc-if>
+                          <sc-if value="{{sec.cModel}}" hint-placeholder-val="{{true}}"><td style="padding: 6px 10px; border-bottom: 1px solid #1f2a40; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c5d0e0; background: {{r.rowBg}}">{{r.model}}</td></sc-if>
+                          <td style="padding: 6px 10px; border-bottom: 1px solid #1f2a40; white-space: nowrap; background: {{r.rowBg}}"><span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; color: {{r.kindFg}}; background: {{r.kindBg}}">{{r.kindShort}}</span></td>
+                          <td style="padding: 6px 10px; border-bottom: 1px solid #1f2a40; background: {{r.rowBg}}">
+                            <div style="display: flex; align-items: center; gap: 8px">
+                              <div aria-hidden="true" style="flex: 1; min-width: 20px; height: 6px; border-radius: 3px; background: #0f1626; overflow: hidden"><div style="width: {{r.cpuW}}; height: 100%; background: {{r.cpuC}}"></div></div>
+                              <span class="num" style="width: 36px; text-align: right; font-size: 12.5px">{{r.cpuT}}</span>
+                            </div>
+                          </td>
+                          <td class="num" style="padding: 6px 10px; border-bottom: 1px solid #1f2a40; text-align: right; white-space: nowrap; color: {{r.tempFg}}; background: {{r.rowBg}}">{{r.tempT}}</td>
+                          <td class="num" style="padding: 6px 10px; border-bottom: 1px solid #1f2a40; text-align: right; white-space: nowrap; background: {{r.rowBg}}">{{r.powerT}}</td>
+                          <td style="padding: 6px 10px; border-bottom: 1px solid #1f2a40; background: {{r.rowBg}}">
+                            <div style="display: flex; gap: 4px; flex-wrap: wrap">
+                              <sc-if value="{{r.partsCalm}}" hint-placeholder-val="{{false}}"><span style="font-size: 12px; color: #8b9bb4; white-space: nowrap">이상 없음</span></sc-if>
+                              <sc-for list="{{r.parts}}" as="p" hint-placeholder-count="1"><span title="{{p.title}}" style="font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 5px; white-space: nowrap; color: {{p.fg}}; background: {{p.bg}}; border: 1px solid {{p.bd}}">{{p.label}}</span></sc-for>
+                            </div>
+                          </td>
+                          <sc-if value="{{sec.cWar}}" hint-placeholder-val="{{true}}"><td class="num" style="padding: 6px 12px 6px 10px; border-bottom: 1px solid #1f2a40; white-space: nowrap; font-size: 12.5px; color: {{r.warFg}}; background: {{r.rowBg}}">{{r.warT}}</td></sc-if>
+                        </tr>
+                      </sc-for>
+                    </tbody>
+                  </table>
+                </div>
+              </sc-if>
+              <sc-if value="{{sec.hasMore}}" hint-placeholder-val="{{false}}">
+                <button class="b" onClick="{{sec.more}}" style="align-self: flex-start; min-height: 40px; padding: 0 16px; border-radius: 8px; background: #0f1626; border: 1px solid #243049; color: #c5d0e0; font-size: 12.5px; font-weight: 600">{{sec.moreLabel}}</button>
+              </sc-if>
+            </section>
           </sc-for>
         </div>
       </sc-if>
-      </section>
-      </sc-for>
 
-      <sc-if value="{{isEmpty}}" hint-placeholder-val="{{false}}">
-        <div style="padding: 36px 16px; text-align: center; border-radius: 12px; border: 1px dashed #243049; color: #8b9bb4; font-size: 13.5px">조건에 맞는 서버가 없습니다. <button onClick="{{reset}}" style="background: none; border: none; color: #7dd3fc; font-size: 13.5px; font-weight: 600; min-height: 44px">필터 지우기</button></div>
+      <!-- 타일 보기: 서버 1대 = 칸 1개 -->
+      <sc-if value="{{isTiles}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 12px; border: 1px solid #1f2a40; background: #141b2d">
+          <div style="display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: #8b9bb4">
+            <span>서버 1대 = 칸 1개 · 누르면 상세</span>
+            <sc-for list="{{legend}}" as="l" hint-placeholder-count="4"><span style="display: inline-flex; align-items: center; gap: 5px"><span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 3px; background: {{l.c}}"></span>{{l.t}}</span></sc-for>
+          </div>
+          <sc-for list="{{tileGroups}}" as="tg" hint-placeholder-count="3">
+            <div style="display: flex; flex-direction: column; gap: 6px">
+              <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px"><span style="font-size: 13px; font-weight: 700">{{tg.name}}</span><span class="num" style="font-size: 12px; color: #8b9bb4">{{tg.stat}}</span></div>
+              <div style="display: flex; flex-wrap: wrap; gap: 3px">
+                <sc-for list="{{tg.tiles}}" as="t" hint-placeholder-count="40"><button class="sq" onClick="{{t.open}}" aria-label="{{t.label}}" title="{{t.label}}" style="width: 16px; height: 16px; padding: 0; border-radius: 3px; border: 1px solid {{t.bd}}; background: {{t.c}}"></button></sc-for>
+              </div>
+            </div>
+          </sc-for>
+        </div>
       </sc-if>
 
-      <div style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: #8b9bb4">
+      <div style="display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: #8b9bb4">
         <span>제목을 누르면 정렬 · 값이 없는 행은 항상 뒤</span>
-        <span>부품 열은 이상이 있는 것만 표시(전원 · 디스크 · 메모리 · 팬)</span>
         <span>‘못 읽음’ 은 정상에도 장애에도 넣지 않고 따로 셉니다</span>
+        <span>표는 한 번에 일부만 그리고 ‘더 보기’ 로 엽니다</span>
       </div>
     </div>
 
     <!-- 상세 서랍 -->
-    <sc-if value="{{hasOpen}}" hint-placeholder-val="{{true}}">
-      <aside aria-label="서버 상세" style="flex: 1 1 360px; max-width: 420px; min-width: 0; border-radius: 12px; border: 1px solid #243049; background: #141b2d; display: flex; flex-direction: column">
+    <sc-if value="{{hasOpen}}" hint-placeholder-val="{{false}}">
+      <aside aria-label="서버 상세" style="flex: 1 1 340px; max-width: 400px; min-width: 0; border-radius: 12px; border: 1px solid #243049; background: #141b2d; display: flex; flex-direction: column">
         <div style="padding: 14px 16px 12px; display: flex; align-items: flex-start; gap: 10px; border-bottom: 1px solid #1f2a40">
           <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
             <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: {{o.stFg}}"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{o.stC}}"></span>{{o.stLabel}} · {{o.kind}}</span>
             <h2 style="margin: 0; font-size: 17px; font-weight: 800; overflow-wrap: anywhere">{{o.name}}</h2>
-            <span style="font-size: 12.5px; color: #8b9bb4">{{o.corp}} · {{o.model}} · 랙 <span class="num">{{o.rack}}</span></span>
+            <span style="font-size: 12.5px; color: #8b9bb4">{{o.corp}} · {{o.model}}</span>
           </div>
           <button onClick="{{closeOpen}}" aria-label="상세 닫기" style="width: 36px; height: 36px; border-radius: 8px; background: none; border: 1px solid #243049; color: #8b9bb4; display: grid; place-items: center">
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
           </button>
         </div>
-
         <div role="tablist" style="display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid #1f2a40">
           <sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
             <button role="tab" aria-selected="{{t.on}}" onClick="{{t.pick}}" style="min-height: 40px; padding: 0 12px; background: none; border: none; border-bottom: 2px solid {{t.line}}; color: {{t.fg}}; font-size: 13px; font-weight: 700">{{t.label}}</button>
           </sc-for>
         </div>
-
         <div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 14px">
           <sc-if value="{{tabSum}}" hint-placeholder-val="{{true}}">
             <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
               <sc-for list="{{o.gauges}}" as="g" hint-placeholder-count="3">
                 <div style="padding: 10px; border-radius: 10px; background: #0f1626; border: 1px solid #1f2a40; display: flex; flex-direction: column; gap: 4px; min-width: 0">
                   <span style="font-size: 11.5px; color: #8b9bb4; font-weight: 600">{{g.label}}</span>
-                  <span style="display: flex; align-items: baseline; gap: 3px"><span class="num" style="font-size: 20px; font-weight: 800; color: {{g.fg}}">{{g.v}}</span><span style="font-size: 11.5px; color: #8b9bb4">{{g.u}}</span></span>
+                  <span style="display: flex; align-items: baseline; gap: 3px"><span class="num" style="font-size: 19px; font-weight: 800; color: {{g.fg}}">{{g.v}}</span><span style="font-size: 11.5px; color: #8b9bb4">{{g.u}}</span></span>
                 </div>
               </sc-for>
             </div>
             <div style="display: flex; flex-direction: column; gap: 6px">
               <div style="display: flex; justify-content: space-between; font-size: 12px; color: #8b9bb4"><span style="font-weight: 600">흡기 온도 · 24시간</span><span class="num">{{o.sparkRange}}</span></div>
               <sc-if value="{{o.hasSpark}}" hint-placeholder-val="{{false}}">
-                <svg role="img" aria-label="최근 24시간 흡기 온도 추이" viewBox="0 0 320 56" preserveAspectRatio="none" style="width: 100%; height: 56px; border-radius: 8px; background: #0f1626">
-                  <polyline points="{{o.spark}}" fill="none" stroke="#22d3ee" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline>
-                </svg>
+                <div role="img" aria-label="최근 24시간 흡기 온도 추이" style="display: flex; align-items: flex-end; gap: 2px; height: 56px; padding: 6px; box-sizing: border-box; border-radius: 8px; background: #0f1626">
+                  <sc-for list="{{o.bars}}" as="h" hint-placeholder-count="24"><span style="flex: 1; min-width: 0; height: {{h}}; border-radius: 1px; background: #22d3ee"></span></sc-for>
+                </div>
               </sc-if>
               <sc-if value="{{o.noSpark}}" hint-placeholder-val="{{false}}">
                 <div style="height: 56px; border-radius: 8px; background: #0f1626; display: grid; place-items: center; font-size: 12.5px; color: #8b9bb4">센서 값을 읽지 못했습니다</div>
@@ -237,10 +259,9 @@ button{cursor:pointer}
             </div>
             <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px">
               <sc-for list="{{o.subs}}" as="s" hint-placeholder-count="6">
-                <div style="display: flex; align-items: center; gap: 7px; padding: 8px 10px; border-radius: 8px; background: #0f1626; border: 1px solid {{s.bd}}; min-width: 0">
-                  <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{s.c}}; flex: none"></span>
-                  <span style="font-size: 12.5px; font-weight: 600; flex: 1; min-width: 0">{{s.label}}</span>
-                  <span style="font-size: 11.5px; color: {{s.fg}}; font-weight: 700; white-space: nowrap">{{s.word}}</span>
+                <div style="display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; background: #0f1626; border: 1px solid {{s.bd}}; min-width: 0">
+                  <span style="font-size: 12.5px; font-weight: 600">{{s.label}}</span>
+                  <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: {{s.fg}}; font-weight: 700; white-space: nowrap"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: {{s.c}}"></span>{{s.word}}</span>
                 </div>
               </sc-for>
             </div>
@@ -250,7 +271,6 @@ button{cursor:pointer}
               </sc-for>
             </div>
           </sc-if>
-
           <sc-if value="{{tabParts}}" hint-placeholder-val="{{false}}">
             <div style="display: flex; flex-direction: column; gap: 6px">
               <sc-for list="{{o.partList}}" as="p" hint-placeholder-count="6">
@@ -265,10 +285,9 @@ button{cursor:pointer}
               </sc-for>
             </div>
           </sc-if>
-
           <sc-if value="{{tabLog}}" hint-placeholder-val="{{false}}">
             <div style="display: flex; flex-direction: column">
-              <sc-for list="{{o.logs}}" as="l" hint-placeholder-count="4">
+              <sc-for list="{{o.logs}}" as="l" hint-placeholder-count="3">
                 <div style="display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid #1f2a40">
                   <span class="num" style="font-size: 11.5px; color: #8b9bb4; white-space: nowrap; width: 76px; flex: none">{{l.t}}</span>
                   <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{l.c}}; flex: none; margin-top: 5px"></span>
@@ -278,7 +297,6 @@ button{cursor:pointer}
             </div>
           </sc-if>
         </div>
-
         <div style="padding: 12px 16px 14px; border-top: 1px solid #1f2a40; display: flex; flex-wrap: wrap; gap: 8px">
           <button onClick="{{act.idrac}}" style="flex: 1 1 140px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: #3b82f6; border: 1px solid #3b82f6; color: #04101f; font-size: 13px; font-weight: 800">iDRAC 콘솔 열기</button>
           <button class="b" onClick="{{act.led}}" style="flex: 1 1 100px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: none; border: 1px solid #243049; color: #e6edf6; font-size: 13px; font-weight: 600">식별 LED</button>
@@ -290,185 +308,233 @@ button{cursor:pointer}
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1740}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1400}}'>
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { q: '', st: 'all', kind: 'all', corp: '', view: 'table', group: 'corp', shut: {}, sortKey: 'status', dir: 1, sel: {}, openId: 'D4K7N03', tab: 'sum', note: '' };
+    this.state = { q: '', st: 'all', kind: 'all', corp: '한국', view: 'list', groupBy: 'dc', sortKey: 'status', dir: 1, sel: {}, openId: '', tab: 'sum', note: '', lim: 15, openG: {}, limG: {} };
   }
   data() {
-    // 예시 데이터 — [이름, 서비스태그, IP, 법인, 모델, 구분, 상태, CPU%, 흡기℃, 전력W, 전원, 디스크, 메모리, 팬, 보증 만료, 랙]
-    // 부품 값: o 정상 · w 주의 · f 장애 · u 못 읽음.  null = 못 읽은 값(0 이 아니다)
-    const R = [
-      ['kr-esx-a01', 'B7H2M04', '10.10.4.11', '한국', 'PowerEdge R750', '가상화 호스트', 'ok', 41, 22, 412, 'o', 'o', 'o', 'o', '2028-06-30', 'A-03 U12'],
-      ['kr-esx-a02', 'B7H2M05', '10.10.4.12', '한국', 'PowerEdge R750', '가상화 호스트', 'ok', 38, 22, 398, 'o', 'o', 'o', 'o', '2028-06-30', 'A-03 U14'],
-      ['kr-gpu-b01', 'D4K7N03', '10.10.6.21', '한국', 'PowerEdge XE9680', '베어메탈', 'fault', 87, 31, 5240, 'f', 'o', 'o', 'w', '2029-02-15', 'B-01 U02'],
-      ['kr-db-c01', 'F1Q9R22', '10.10.8.31', '한국', 'PowerEdge R760', '베어메탈', 'warn', 63, 24, 536, 'o', 'w', 'o', 'o', '2027-01-27', 'C-02 U20'],
-      ['pl-esx-a01', 'G3T5V81', '10.48.4.11', '폴란드', 'PowerEdge R740', '가상화 호스트', 'ok', 29, 21, 344, 'o', 'o', 'o', 'o', '2026-11-30', 'R1 U08'],
-      ['pl-esx-a02', 'G3T5V82', '10.48.4.12', '폴란드', 'PowerEdge R740', '가상화 호스트', 'unknown', null, null, null, 'u', 'u', 'u', 'u', '2026-11-30', 'R1 U10'],
-      ['pl-bak-b01', 'H8W2X14', '10.48.9.41', '폴란드', 'PowerEdge R740xd', '베어메탈', 'warn', 18, 23, 288, 'o', 'o', 'w', 'o', '2027-03-14', 'R2 U30'],
-      ['us-esx-a01', 'J5Y6Z37', '10.72.4.11', '미국 동부', 'PowerEdge R650', '가상화 호스트', 'ok', 52, 20, 301, 'o', 'o', 'o', 'o', '2028-09-12', 'E-11 U05'],
-      ['us-esx-a02', 'J5Y6Z38', '10.72.4.12', '미국 동부', 'PowerEdge R650', '가상화 호스트', 'ok', 47, 20, 296, 'o', 'o', 'o', 'o', '2028-09-12', 'E-11 U06'],
-      ['us-gpu-b01', 'K2A8B55', '10.72.6.21', '미국 동부', 'PowerEdge R760xa', '베어메탈', 'ok', 74, 25, 1620, 'o', 'o', 'o', 'o', '2029-04-02', 'E-14 U18'],
-      ['de-esx-a01', 'L9C3D70', '10.36.4.11', '독일', 'PowerEdge R750', '가상화 호스트', 'ok', 33, 21, 377, 'o', 'o', 'o', 'o', '2028-01-19', 'F2 U22'],
-      ['de-esx-a02', 'L9C3D71', '10.36.4.12', '독일', 'PowerEdge R750', '가상화 호스트', 'fault', 35, 22, 381, 'o', 'f', 'o', 'o', '2028-01-19', 'F2 U24'],
-      ['vn-esx-a01', 'M6E4F09', '10.84.4.11', '베트남', 'PowerEdge R640', '가상화 호스트', 'ok', 58, 26, 322, 'o', 'o', 'o', 'o', '2026-08-05', 'V1 U11'],
-      ['vn-app-b01', 'N1G7H26', '10.84.8.31', '베트남', 'PowerEdge R640', '베어메탈', 'unknown', 12, 27, null, 'o', 'o', 'u', 'o', '2026-08-05', 'V1 U15'],
-      ['in-esx-a01', 'P4J2K48', '10.60.4.11', '인도', 'PowerEdge R760', '가상화 호스트', 'ok', 44, 24, 455, 'o', 'o', 'o', 'o', '2029-07-21', 'M3 U09'],
-      ['in-esx-a02', 'P4J2K49', '10.60.4.12', '인도', 'PowerEdge R760', '가상화 호스트', 'warn', 46, 29, 462, 'o', 'o', 'o', 'w', '2029-07-21', 'M3 U11'],
-    ];
-    return R.map((a) => ({ name: a[0], tag: a[1], ip: a[2], corp: a[3], model: a[4], kind: a[5], status: a[6], cpu: a[7], temp: a[8], power: a[9], p: { psu: a[10], disk: a[11], dimm: a[12], fan: a[13] }, warranty: a[14], rack: a[15] }));
+    if (this._all) return this._all;
+    // 예시 데이터 생성기(결정적 난수) — 법인 이름·대수·값은 전부 지어낸 것이다. null = 못 읽은 값(0 이 아니다).
+    let seed = 20261218;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+    const CORPS = [['한국', 'kr', 524, 4], ['미국 동부', 'use', 86, 2], ['폴란드', 'pl', 41, 1], ['독일', 'de', 34, 1], ['베트남', 'vn', 28, 1], ['인도', 'in', 26, 1], ['중국', 'cn', 24, 1], ['미국 서부', 'usw', 22, 1], ['멕시코', 'mx', 18, 1], ['헝가리', 'hu', 16, 1], ['일본', 'jp', 14, 1], ['브라질', 'br', 12, 1], ['체코', 'cz', 12, 1], ['인도네시아', 'id', 10, 1], ['터키', 'tr', 10, 1], ['태국', 'th', 9, 1], ['슬로바키아', 'sk', 8, 1], ['영국', 'uk', 8, 1], ['말레이시아', 'my', 8, 1], ['프랑스', 'fr', 7, 1], ['스페인', 'es', 6, 1], ['캐나다', 'ca', 6, 1], ['호주', 'au', 6, 1], ['이탈리아', 'it', 6, 1], ['싱가포르', 'sg', 5, 1], ['아랍에미리트', 'ae', 4, 1], ['이집트', 'eg', 4, 1], ['칠레', 'cl', 4, 1]];
+    const MODELS = [['PowerEdge R750', 400], ['PowerEdge R760', 450], ['PowerEdge R650', 300], ['PowerEdge R740', 340], ['PowerEdge R640', 320]];
+    const GPUS = [['PowerEdge XE9680', 5000], ['PowerEdge R760xa', 1600]];
+    const AB = 'BCDFGHJKLMNPQRSTVWXYZ0123456789';
+    const all = [];
+    CORPS.forEach(([corp, code, n, dcs], ci) => {
+      for (let i = 0; i < n; i++) {
+        const dc = 1 + Math.floor(rnd() * dcs);
+        const virt = rnd() < 0.76;
+        const m = !virt && rnd() < 0.18 ? pick(GPUS) : pick(MODELS);
+        const x = rnd();
+        const status = x < 0.012 ? 'fault' : x < 0.052 ? 'warn' : x < 0.072 ? 'unknown' : 'ok';
+        const p = { psu: 'o', disk: 'o', dimm: 'o', fan: 'o' };
+        const keys = ['psu', 'disk', 'dimm', 'fan'];
+        if (status === 'fault') p[pick(keys)] = 'f';
+        if (status === 'warn') p[pick(keys)] = 'w';
+        const blind = status === 'unknown' && rnd() < 0.5;
+        if (status === 'unknown') { if (blind) keys.forEach((k) => { p[k] = 'u'; }); else p[pick(keys)] = 'u'; }
+        let tag = ''; for (let k = 0; k < 7; k++) tag += AB[Math.floor(rnd() * AB.length)];
+        const y = 2026 + Math.floor(rnd() * 4), mo = 1 + Math.floor(rnd() * 12), d = 1 + Math.floor(rnd() * 28);
+        all.push({
+          name: code + '-' + (virt ? 'esx' : 'bm') + '-' + dc + String(i + 1).padStart(3, '0'), tag, ip: '10.' + (10 + ci * 4) + '.' + (dc * 4 + Math.floor(i / 250)) + '.' + (10 + (i % 240)),
+          corp, dc: 'DC-' + dc, model: m[0], kind: virt ? '가상화 호스트' : '베어메탈', status, p,
+          cpu: blind ? null : Math.round(8 + rnd() * 70 + (status === 'fault' ? 10 : 0)),
+          temp: blind ? null : Math.round(19 + rnd() * 8 + (p.fan !== 'o' ? 4 : 0)),
+          power: blind || (status === 'unknown' && rnd() < 0.5) ? null : Math.round(m[1] * (0.8 + rnd() * 0.4)),
+          warranty: y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0'),
+          rack: 'R' + String(1 + Math.floor(rnd() * 24)).padStart(2, '0') + ' U' + String(1 + Math.floor(rnd() * 40)).padStart(2, '0'),
+        });
+      }
+    });
+    this._all = all;
+    this._corps = CORPS.map((c) => c[0]);
+    return all;
   }
   renderVals() {
     const s = this.state;
     const set = (o) => this.setState(o);
     const ST = { fault: { label: '장애', c: '#ef4444', fg: '#fca5a5', rank: 0 }, warn: { label: '주의', c: '#f59e0b', fg: '#fcd34d', rank: 1 }, unknown: { label: '못 읽음', c: '#8b9bb4', fg: '#c5d0e0', rank: 2 }, ok: { label: '정상', c: '#22c55e', fg: '#86efac', rank: 3 } };
     const PS = { o: 'ok', w: 'warn', f: 'fault', u: 'unknown' };
+    const PK = ['psu', 'disk', 'dimm', 'fan'];
     const TODAY = Date.parse('2026-12-18');
     const all = this.data();
     const say = (m) => () => set({ note: m + ' — 시안 화면이라 실제 동작은 하지 않습니다.' });
+    const cnt = (list, k) => list.reduce((a, r) => a + (r.status === k ? 1 : 0), 0);
+    const kw = (list) => { const g = list.filter((r) => r.power != null); return { n: g.length, miss: list.length - g.length, v: g.length ? (g.reduce((a, r) => a + r.power, 0) / 1000).toFixed(1) : null }; };
+    const badgesOf = (list) => { const b = ['fault', 'warn', 'unknown'].map((k) => ({ k, n: cnt(list, k) })).filter((x) => x.n).map((x) => ({ t: ST[x.k].label + ' ' + x.n, c: ST[x.k].c, fg: ST[x.k].fg })); return b.length ? b : [{ t: '모두 정상', c: ST.ok.c, fg: ST.ok.fg }]; };
 
-    const inCorp = all.filter((r) => !s.corp || r.corp === s.corp);
-    const count = (k) => inCorp.filter((r) => k === 'all' || r.status === k).length;
+    // 법인 목록
+    const isAll = s.corp === '';
+    const railItem = (name, list, key) => { const on = s.corp === key; return { name, n: list.length.toLocaleString('en-US'), badges: badgesOf(list), on, bg: on ? '#1a2236' : 'transparent', bd: on ? '#22d3ee' : 'transparent', issues: list.length - cnt(list, 'ok'), pick: () => set({ corp: key, st: 'all', lim: 15, openG: {}, limG: {} }) }; };
+    const rail = [railItem('전체 법인', all, '')].concat(this._corps.map((c) => railItem(c, all.filter((r) => r.corp === c), c)).sort((a, b) => b.issues - a.issues));
+
+    // 범위 · 요약
+    const scope = isAll ? all : all.filter((r) => r.corp === s.corp);
     const kpis = ['all', 'fault', 'warn', 'unknown', 'ok'].map((k) => {
       const on = s.st === k;
       const m = k === 'all' ? { label: '전체 서버', c: '#3b82f6', fg: '#e6edf6' } : ST[k];
-      return { label: m.label, c: m.c, fg: k === 'all' ? '#e6edf6' : m.fg, n: count(k), sub: k === 'all' ? new Set(inCorp.map((r) => r.corp)).size + '개 법인' : (inCorp.length ? Math.round((count(k) / inCorp.length) * 100) + '%' : '—'), on, bg: on ? '#1a2236' : '#141b2d', bd: on ? m.c : '#1f2a40', pick: () => set({ st: k }) };
+      const n = k === 'all' ? scope.length : cnt(scope, k);
+      return { label: m.label, c: m.c, fg: m.fg, n: n.toLocaleString('en-US'), sub: k === 'all' ? (isAll ? this._corps.length + '개 법인' : '이 법인') : (scope.length ? ((n / scope.length) * 100).toFixed(1) + '%' : '—'), on, bg: on ? '#1a2236' : '#141b2d', bd: on ? m.c : '#1f2a40', pick: () => set({ st: k, lim: 15 }) };
     });
-    const pw = inCorp.filter((r) => r.power != null);
-    const tp = inCorp.filter((r) => r.temp != null);
-    const powerSum = pw.length ? (pw.reduce((a, r) => a + r.power, 0) / 1000).toFixed(1) : '—';
-    const tempAvg = tp.length ? (tp.reduce((a, r) => a + r.temp, 0) / tp.length).toFixed(1) : '—';
-    const miss = (n) => (n ? ' · ' + n + '대 못 읽음(부분 합)' : '');
+    const pw = kw(scope);
+    const tp = scope.filter((r) => r.temp != null);
 
+    // 필터 · 정렬
     const ql = s.q.trim().toLowerCase();
-    let list = inCorp.filter((r) => (s.st === 'all' || r.status === s.st) && (s.kind === 'all' || r.kind === s.kind) &&
-      (!ql || [r.name, r.tag, r.ip, r.model, r.rack, r.corp].join(' ').toLowerCase().includes(ql)));
-    const val = (r) => ({ status: ST[r.status].rank, name: r.name, corp: r.corp, model: r.model, kind: r.kind, cpu: r.cpu, temp: r.temp, power: r.power, parts: ['psu', 'disk', 'dimm', 'fan'].reduce((m, k) => Math.min(m, ST[PS[r.p[k]]].rank), 9), warranty: r.warranty }[s.sortKey]);
-    list = list.slice().sort((a, b) => {
+    const vis = scope.filter((r) => (s.kind === 'all' || r.kind === s.kind) && (!ql || (r.name + ' ' + r.tag + ' ' + r.ip + ' ' + r.model + ' ' + r.rack + ' ' + r.corp).toLowerCase().includes(ql)));
+    const val = (r) => ({ status: ST[r.status].rank, name: r.name, corp: r.corp, loc: r.dc + r.rack, model: r.model, kind: r.kind, cpu: r.cpu, temp: r.temp, power: r.power, parts: PK.reduce((m, k) => Math.min(m, ST[PS[r.p[k]]].rank), 9), warranty: r.warranty }[s.sortKey]);
+    const sorted = (list) => list.slice().sort((a, b) => {
       const x = val(a), y = val(b);
       if (x == null && y == null) return 0;
       if (x == null) return 1;
       if (y == null) return -1;
-      return (x < y ? -1 : x > y ? 1 : 0) * s.dir;
+      return (x < y ? -1 : x > y ? 1 : 0) * s.dir || (a.name < b.name ? -1 : 1);
     });
-
-    const partChip = (label, code) => {
-      const st = ST[PS[code]];
-      const calm = code === 'o';
-      return { label, title: label + ' ' + st.label, fg: calm ? '#8b9bb4' : st.fg, bg: calm ? 'transparent' : st.c + '26', bd: calm ? '#243049' : st.c };
-    };
+    const partChip = (label, code) => { const st = ST[PS[code]]; return { label, title: label + ' ' + st.label, fg: st.fg, bg: st.c + '26', bd: st.c }; };
     const decorate = (r) => {
       const st = ST[r.status];
       const days = Math.round((Date.parse(r.warranty) - TODAY) / 86400000);
-      const hot = r.temp != null && r.temp >= 30;
       const virt = r.kind === '가상화 호스트';
       const open = s.openId === r.tag;
       return {
-        ...r, stLabel: st.label, stC: st.c, stFg: st.fg,
+        ...r, stLabel: st.label, stC: st.c, stFg: st.fg, loc: r.dc + ' ' + r.rack,
         sel: !!s.sel[r.tag], selLabel: r.name + ' 선택',
         toggle: () => { const n = { ...s.sel }; if (n[r.tag]) delete n[r.tag]; else n[r.tag] = true; set({ sel: n }); },
         open: () => set({ openId: r.tag, tab: 'sum' }),
         rowBg: open ? 'rgba(34,211,238,.08)' : 'transparent',
-        tileBg: open ? '#1a2236' : '#141b2d', tileBd: open ? '#22d3ee' : r.status === 'ok' ? '#1f2a40' : st.c,
         kindShort: virt ? '가상화' : '베어메탈', kindFg: virt ? '#7dd3fc' : '#d8b4fe', kindBg: virt ? 'rgba(59,130,246,.14)' : 'rgba(168,85,247,.16)',
         cpuW: r.cpu == null ? '0%' : r.cpu + '%', cpuC: r.cpu == null ? 'transparent' : r.cpu >= 80 ? '#f59e0b' : '#3b82f6', cpuT: r.cpu == null ? '—' : r.cpu + '%',
-        tempT: r.temp == null ? '—' : r.temp + '℃', tempFg: hot ? '#fcd34d' : '#e6edf6',
+        tempT: r.temp == null ? '—' : r.temp + '℃', tempFg: r.temp != null && r.temp >= 30 ? '#fcd34d' : '#e6edf6',
         powerT: r.power == null ? '—' : r.power.toLocaleString('en-US') + ' W',
         parts: [['전원', r.p.psu], ['디스크', r.p.disk], ['메모리', r.p.dimm], ['팬', r.p.fan]].filter((x) => x[1] !== 'o').map((x) => partChip(x[0], x[1])),
-        partsCalm: ['psu', 'disk', 'dimm', 'fan'].every((k) => r.p[k] === 'o'),
+        partsCalm: PK.every((k) => r.p[k] === 'o'),
         warT: days < 0 ? '만료' : days <= 90 ? 'D-' + days : r.warranty, warFull: days < 0 ? '만료 · ' + r.warranty : days <= 90 ? 'D-' + days + ' · ' + r.warranty : r.warranty,
         warFg: days < 0 ? '#fca5a5' : days <= 90 ? '#fcd34d' : '#c5d0e0',
       };
     };
-    const rows = list.map(decorate);
 
-    const colDefs = [['status', '상태', 9], ['name', '서버', 15], ['corp', '법인', 9], ['model', '모델', 16], ['kind', '구분', 10], ['cpu', 'CPU 사용률', 13], ['temp', '흡기', 7], ['power', '전력', 9], ['parts', '부품', 14], ['warranty', '보증 만료', 11]];
-    const mkCols = (defs) => { const sum = defs.reduce((a, d) => a + d[2], 0); return defs.map(([k, label, wt]) => {
-      const on = s.sortKey === k;
-      return { label, w: ((wt / sum) * 96).toFixed(2) + '%', mark: on ? (s.dir > 0 ? '▲' : '▼') : '', aria: on ? (s.dir > 0 ? 'ascending' : 'descending') : 'none', fg: on ? '#e6edf6' : '#8b9bb4', sort: () => set({ sortKey: k, dir: on ? -s.dir : 1 }) };
-    }); };
-    const byCorp = s.group === 'corp';
-    const cols = mkCols(byCorp ? colDefs.filter((d) => d[0] !== 'corp') : colDefs);
-    const names = byCorp ? [...new Set(rows.map((r) => r.corp))].sort((a, b) => {
-      const worst = (c) => Math.min(...rows.filter((r) => r.corp === c).map((r) => ST[r.status].rank));
-      return worst(a) - worst(b) || a.localeCompare(b, 'ko');
-    }) : [''];
-    const groups = rows.length === 0 ? [] : names.map((name) => {
-      const gr = byCorp ? rows.filter((r) => r.corp === name) : rows;
-      const open = !s.shut[name];
-      const gp = gr.filter((r) => r.power != null);
-      const badges = ['fault', 'warn', 'unknown'].map((k) => ({ k, n: gr.filter((r) => r.status === k).length })).filter((b) => b.n).map((b) => ({ t: ST[b.k].label + ' ' + b.n, c: ST[b.k].c, fg: ST[b.k].fg }));
-      return {
-        name, head: byCorp, n: gr.length, rows: gr, cols, showCorp: !byCorp, open, rot: open ? '90deg' : '0deg',
-        badges: badges.length ? badges : [{ t: '모두 정상', c: ST.ok.c, fg: ST.ok.fg }],
-        stat: gp.length ? '전력 ' + (gp.reduce((a, r) => a + r.power, 0) / 1000).toFixed(1) + ' kW' + (gr.length - gp.length ? ' · ' + (gr.length - gp.length) + '대 못 읽음(부분 합)' : '') : '전력 —',
-        toggle: () => set({ shut: { ...s.shut, [name]: open } }),
-        isTable: s.view === 'table' && open, isTiles: s.view === 'tiles' && open,
-      };
-    });
+    // 열: 상세가 열리면 덜 중요한 열을 접는다
+    const slim = !!s.openId;
+    const colDefs = [['status', '상태', 9], ['name', '서버', 14], ['corp', '법인', 10], ['loc', '위치', 16], ['model', '모델', 15], ['kind', '구분', 10], ['cpu', 'CPU 사용률', 11], ['temp', '흡기', 7], ['power', '전력', 9], ['parts', '부품', 13], ['warranty', '보증 만료', 10]]
+      .filter((d) => (d[0] !== 'corp' || isAll) && !(slim && (d[0] === 'loc' || d[0] === 'model' || d[0] === 'warranty')));
+    const wsum = colDefs.reduce((a, d) => a + d[2], 0);
+    const cols = colDefs.map(([k, label, wt]) => { const on = s.sortKey === k; return { label, w: ((wt / wsum) * 95).toFixed(2) + '%', mark: on ? (s.dir > 0 ? '▲' : '▼') : '', aria: on ? (s.dir > 0 ? 'ascending' : 'descending') : 'none', fg: on ? '#e6edf6' : '#8b9bb4', sort: () => set({ sortKey: k, dir: on ? -s.dir : 1 }) }; });
+    const tbl = { cols, cCorp: isAll, cLoc: !slim, cModel: !slim, cWar: !slim, minW: slim ? '560px' : '860px' };
+    const blank = { isHeading: false, isGroup: false, isEmpty: false, hasTable: false, hasMore: false };
 
-    const seg = (key, items) => items.map(([v, label]) => { const on = s[key] === v; return { label, on, bg: on ? '#243049' : 'transparent', fg: on ? '#e6edf6' : '#8b9bb4', pick: () => set({ [key]: v }) }; });
+    // 구획: 확인 필요 → 정상(묶음)
+    const sections = [];
+    const issues = s.st === 'ok' ? [] : sorted(vis.filter((r) => r.status !== 'ok' && (s.st === 'all' || r.status === s.st)));
+    if (s.st !== 'ok') {
+      sections.push({ ...blank, isHeading: true, title: '확인이 필요한 서버', n: issues.length.toLocaleString('en-US'), nFg: issues.length ? '#fcd34d' : '#86efac', hint: '장애 · 주의 · 못 읽음 — 먼저 보입니다' });
+      if (!issues.length) sections.push({ ...blank, isEmpty: true, emptyText: '조건에 맞는 확인 필요 서버가 없습니다.' });
+      else {
+        const left = issues.length - s.lim;
+        sections.push({ ...blank, ...tbl, hasTable: true, rows: issues.slice(0, s.lim).map(decorate), hasMore: left > 0, moreLabel: '더 보기 · ' + Math.min(left, 30) + '대 (남은 ' + left + '대)', more: () => set({ lim: s.lim + 30 }) });
+      }
+    }
+    if (s.st === 'all' || s.st === 'ok') {
+      const oks = vis.filter((r) => r.status === 'ok');
+      sections.push({ ...blank, isHeading: true, title: '정상', n: oks.length.toLocaleString('en-US'), nFg: '#86efac', hint: isAll ? '법인별로 접혀 있습니다 — 묶음을 눌러 펼칩니다' : '묶음으로 접혀 있습니다 — 눌러 펼칩니다' });
+      const keyOf = isAll ? (r) => r.corp : { dc: (r) => r.dc, model: (r) => r.model, kind: (r) => r.kind }[s.groupBy];
+      const map = new Map();
+      oks.forEach((r) => { const k = keyOf(r); if (!map.has(k)) map.set(k, []); map.get(k).push(r); });
+      const names = [...map.keys()].sort((a, b) => (isAll ? map.get(b).length - map.get(a).length : a.localeCompare(b, 'ko')));
+      if (!names.length) sections.push({ ...blank, isEmpty: true, emptyText: '조건에 맞는 정상 서버가 없습니다.' });
+      names.forEach((name) => {
+        const list = map.get(name);
+        const open = !!s.openG[name];
+        const lim = s.limG[name] || 10;
+        const p = kw(list);
+        const cpu = list.filter((r) => r.cpu != null);
+        const left = list.length - lim;
+        sections.push({
+          ...blank, ...tbl, isGroup: true, gname: name, n: list.length.toLocaleString('en-US'), open, rot: open ? '90deg' : '0deg', bd: open ? '#243049' : '#1f2a40',
+          gstat: '평균 CPU ' + (cpu.length ? Math.round(cpu.reduce((a, r) => a + r.cpu, 0) / cpu.length) + '%' : '—') + ' · 전력 ' + (p.v == null ? '—' : p.v + ' kW'),
+          toggle: () => set({ openG: { ...s.openG, [name]: !open } }),
+          hasTable: open, rows: open ? sorted(list).slice(0, lim).map(decorate) : [],
+          hasMore: open && left > 0, moreLabel: '더 보기 · ' + Math.min(left, 30) + '대 (남은 ' + left + '대)', more: () => set({ limG: { ...s.limG, [name]: lim + 30 } }),
+        });
+      });
+    }
+
+    // 타일
+    const TC = { fault: '#ef4444', warn: '#f59e0b', unknown: '#5d6b85', ok: '#17503a' };
+    let tileGroups = [];
+    if (s.view === 'tiles') {
+      const tv = vis.filter((r) => s.st === 'all' || r.status === s.st);
+      const tk = isAll ? (r) => r.corp : (r) => r.dc;
+      const tm = new Map();
+      tv.forEach((r) => { const k = tk(r); if (!tm.has(k)) tm.set(k, []); tm.get(k).push(r); });
+      tileGroups = [...tm.keys()].sort((a, b) => (isAll ? tm.get(b).length - tm.get(a).length : a.localeCompare(b))).map((name) => {
+        const list = tm.get(name).slice().sort((a, b) => ST[a.status].rank - ST[b.status].rank);
+        const iss = list.length - cnt(list, 'ok');
+        return { name, stat: list.length + '대 · 확인 필요 ' + iss + '대', tiles: list.map((r) => ({ c: TC[r.status], bd: s.openId === r.tag ? '#e6edf6' : 'transparent', label: r.name + ' · ' + ST[r.status].label, open: () => set({ openId: r.tag, tab: 'sum' }) })) };
+      });
+    }
 
     // 상세
-    const cur = all.find((r) => r.tag === s.openId);
+    const cur = s.openId ? all.find((r) => r.tag === s.openId) : null;
     let o = {};
     if (cur) {
       const d = decorate(cur);
-      const seed = cur.tag.charCodeAt(1) + cur.tag.charCodeAt(4);
-      let spark = '', lo = null, hi = null;
+      const sd = cur.tag.charCodeAt(1) + cur.tag.charCodeAt(4);
+      let bars = [], lo = null, hi = null;
       if (cur.temp != null) {
         const pts = [];
-        for (let i = 0; i < 48; i++) { const v = cur.temp - 1.5 + Math.sin((i + seed) / 5) * 1.2 + Math.sin((i * 7 + seed) / 3) * 0.5 + (i / 47) * 1.5; pts.push(v); }
+        for (let i = 0; i < 24; i++) pts.push(cur.temp - 1.5 + Math.sin((i + sd) / 3) * 1.2 + Math.sin((i * 7 + sd) / 2) * 0.5 + (i / 23) * 1.5);
         lo = Math.min(...pts); hi = Math.max(...pts);
-        spark = pts.map((v, i) => (i * (320 / 47)).toFixed(1) + ',' + (48 - ((v - lo) / (hi - lo || 1)) * 40).toFixed(1)).join(' ');
+        bars = pts.map((v) => Math.round(20 + ((v - lo) / (hi - lo || 1)) * 80) + '%');
       }
       const sub = (label, code) => { const st = ST[PS[code]]; return { label, c: st.c, fg: st.fg, word: st.label, bd: code === 'o' ? '#1f2a40' : st.c }; };
       const part = (slot, desc, code) => { const st = ST[PS[code]]; return { slot, desc, c: st.c, fg: st.fg, word: st.label, bd: code === 'o' ? '#1f2a40' : st.c }; };
-      const u = cur.status === 'unknown' && cur.cpu == null;
+      const u = cur.cpu == null;
+      const rest = (c) => (c === 'u' ? 'u' : 'o');
       const logsBy = {
-        fault: [['12-18 21:42', '#ef4444', '부품 상태가 ‘장애’ 로 바뀌었습니다 — 파트 장애 알림 발송'], ['12-18 21:40', '#f59e0b', '하위 시스템 상태 ‘주의’ 감지'], ['12-17 09:05', '#22c55e', '인벤토리 수집 완료']],
+        fault: [['12-18 21:42', '#ef4444', '부품 상태가 ‘장애’ 로 바뀌었습니다 — 파트 장애 알림 발송'], ['12-17 09:05', '#22c55e', '인벤토리 수집 완료']],
         warn: [['12-18 14:11', '#f59e0b', '부품 상태가 ‘주의’ 로 바뀌었습니다'], ['12-17 09:05', '#22c55e', '인벤토리 수집 완료']],
-        unknown: [['12-18 22:58', '#8b9bb4', '센서·부품 값을 읽지 못했습니다(수집 시한 초과)'], ['12-18 21:58', '#22c55e', '인벤토리 수집 완료']],
+        unknown: [['12-18 22:58', '#8b9bb4', '센서·부품 값을 읽지 못했습니다'], ['12-18 21:58', '#22c55e', '인벤토리 수집 완료']],
         ok: [['12-18 23:04', '#22c55e', '인벤토리 수집 완료'], ['12-11 10:20', '#3b82f6', '펌웨어 버전 변경 감지']],
       };
       o = {
-        ...d, hasSpark: cur.temp != null, noSpark: cur.temp == null, spark,
+        ...d, hasSpark: cur.temp != null, noSpark: cur.temp == null, bars,
         sparkRange: cur.temp == null ? '—' : lo.toFixed(1) + ' ~ ' + hi.toFixed(1) + '℃',
         gauges: [
-          { label: 'CPU 사용률', v: cur.cpu == null ? '—' : cur.cpu, u: cur.cpu == null ? '' : '%', fg: '#e6edf6' },
+          { label: 'CPU 사용률', v: u ? '—' : cur.cpu, u: u ? '' : '%', fg: '#e6edf6' },
           { label: '흡기 온도', v: cur.temp == null ? '—' : cur.temp, u: cur.temp == null ? '' : '℃', fg: d.tempFg },
           { label: '소비 전력', v: cur.power == null ? '—' : cur.power.toLocaleString('en-US'), u: cur.power == null ? '' : 'W', fg: '#e6edf6' },
         ],
         subs: [sub('CPU', u ? 'u' : 'o'), sub('메모리', cur.p.dimm), sub('전원', cur.p.psu), sub('디스크', cur.p.disk), sub('팬', cur.p.fan), sub('NIC', u ? 'u' : 'o')],
         facts: [
-          { k: '서비스 태그', v: cur.tag, fg: '#e6edf6' }, { k: 'iDRAC 주소', v: cur.ip, fg: '#e6edf6' }, { k: '랙 위치', v: cur.rack, fg: '#e6edf6' },
+          { k: '서비스 태그', v: cur.tag, fg: '#e6edf6' }, { k: 'iDRAC 주소', v: cur.ip, fg: '#e6edf6' }, { k: '위치', v: cur.dc + ' · ' + cur.rack, fg: '#e6edf6' },
           { k: 'BIOS', v: u ? '—' : '2.19.1', fg: '#e6edf6' }, { k: 'iDRAC 펌웨어', v: u ? '—' : '7.10.50.00', fg: '#e6edf6' }, { k: '보증 만료', v: d.warFull, fg: d.warFg },
         ],
         partList: [
-          part('전원 공급 장치 1', '1400W · 시리얼 CN0X…A1', cur.p.psu === 'f' || cur.p.psu === 'w' ? cur.p.psu : cur.p.psu),
-          part('전원 공급 장치 2', '1400W · 시리얼 CN0X…A2', cur.p.psu === 'u' ? 'u' : 'o'),
-          part('디스크 베이 0', 'SSD 960GB · RAID 1', cur.p.disk === 'u' ? 'u' : 'o'),
-          part('디스크 베이 1', 'SSD 960GB · RAID 1', cur.p.disk),
-          part('메모리 A1', '64GB DDR5 4800', cur.p.dimm),
-          part('메모리 B1', '64GB DDR5 4800', cur.p.dimm === 'u' ? 'u' : 'o'),
-          part('팬 1 ~ 6', '시스템 보드 팬', cur.p.fan),
+          part('전원 공급 장치 1', '1400W', cur.p.psu), part('전원 공급 장치 2', '1400W', rest(cur.p.psu)),
+          part('디스크 베이 0', 'SSD 960GB · RAID 1', rest(cur.p.disk)), part('디스크 베이 1', 'SSD 960GB · RAID 1', cur.p.disk),
+          part('메모리 A1', '64GB DDR5', cur.p.dimm), part('메모리 B1', '64GB DDR5', rest(cur.p.dimm)), part('팬 1 ~ 6', '시스템 보드 팬', cur.p.fan),
         ],
         logs: logsBy[cur.status].map(([t, c, m]) => ({ t, c, m })),
       };
     }
+    const seg = (label, key, items, extra) => ({ label, items: items.map(([v, lb]) => { const on = s[key] === v; return { label: lb, on, bg: on ? '#243049' : 'transparent', fg: on ? '#e6edf6' : '#8b9bb4', pick: () => set({ [key]: v, ...(extra || {}) }) }; }) });
+    const segs = [seg('구분', 'kind', [['all', '전체'], ['가상화 호스트', '가상화'], ['베어메탈', '베어메탈']])];
+    if (!isAll && s.view === 'list') segs.push(seg('정상 묶기', 'groupBy', [['dc', '데이터센터'], ['model', '모델'], ['kind', '구분']], { openG: {}, limG: {} }));
+    segs.push(seg('보기', 'view', [['list', '목록'], ['tiles', '타일']]));
     const selN = Object.keys(s.sel).length;
     return {
-      total: all.length, corps: [...new Set(all.map((r) => r.corp))], setCorp: (e) => set({ corp: e.target.value }),
-      kpis, powerSum, tempAvg,
-      powerNote: pw.length + '대 합' + miss(inCorp.length - pw.length), tempNote: tp.length + '대 평균' + (inCorp.length - tp.length ? ' · ' + (inCorp.length - tp.length) + '대 못 읽음' : ''),
-      q: s.q, setQ: (e) => set({ q: e.target.value }),
-      kinds: seg('kind', [['all', '전체'], ['가상화 호스트', '가상화 호스트'], ['베어메탈', '베어메탈']]),
-      views: seg('view', [['table', '표'], ['tiles', '타일']]),
-      groupings: seg('group', [['corp', '법인별'], ['none', '한 목록']]), groups,
-      shown: rows.length,
-      isEmpty: rows.length === 0,
-      reset: () => set({ q: '', st: 'all', kind: 'all', corp: '' }),
+      total: all.length.toLocaleString('en-US'), corpN: this._corps.length, rail,
+      scopeName: isAll ? '전체 법인' : s.corp, scopeNote: isAll ? '모든 법인의 확인 필요 서버를 한 표로 모읍니다' : scope.length.toLocaleString('en-US') + '대 · 데이터센터 ' + new Set(scope.map((r) => r.dc)).size + '곳',
+      kpis, powerSum: pw.v == null ? '—' : pw.v, powerUnit: pw.v == null ? '' : 'kW', powerNote: pw.n + '대 합' + (pw.miss ? ' · ' + pw.miss + '대 못 읽음(부분 합)' : ''),
+      tempAvg: tp.length ? (tp.reduce((a, r) => a + r.temp, 0) / tp.length).toFixed(1) : '—', tempUnit: tp.length ? '℃' : '', tempNote: tp.length + '대 평균' + (scope.length - tp.length ? ' · ' + (scope.length - tp.length) + '대 못 읽음' : ''),
+      q: s.q, setQ: (e) => set({ q: e.target.value, lim: 15 }), segs,
+      isList: s.view === 'list', isTiles: s.view === 'tiles', sections, tileGroups,
+      legend: ['fault', 'warn', 'unknown', 'ok'].map((k) => ({ c: TC[k], t: ST[k].label })),
       hasSel: selN > 0, selN, clearSel: () => set({ sel: {} }),
       hasNote: !!s.note, note: s.note,
       act: { led: say('식별 LED 켜기'), rma: say('원격 명령 실행'), rescan: say('인벤토리 다시 읽기'), csv: say('내보내기'), idrac: say('iDRAC 콘솔 열기'), trend: say('5년 추이 열기') },
