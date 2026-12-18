@@ -11,7 +11,10 @@ import { getInventory as getIdracInventory } from '../../idrac/invCache.js';
 import { idracGpuCounts, gpuModelOf, gpuCountable } from '../../idrac/gpuCount.js'; // v2.683: Overview GPU 카드와 같은 집계
 import { idracServerVcOf, idracCorpIndex } from '../../idrac/corpAttribution.js'; // v2.630 R2630-01: 범위 귀속 한 벌 · v2.909 판정 함수도 이쪽
 import { getSensorSeries } from '../../idrac/sensorStore.js';
-import { serverPartsCell } from '../../idrac/serverParts.js'; // v2.728: 서버 목록 '부품 이상' 열(표시 전용)
+import { serverPartsCell, summarizeServerParts, serverPartFaultInfo } from '../../idrac/serverParts.js'; // v2.728: 서버 목록 '부품 이상' 열(표시 전용) · v2.915 물리서버 관리
+import { buildPhysicalBoard, boardKeyOf, inletBuckets, subsystemHealth } from '../../idrac/physicalBoard.js'; // v2.915 물리서버 관리
+import { allMeasuredPower } from '../../idrac/service.js';
+import { sensorPollCycle } from '../../idrac/sensorStore.js';
 import { createYielder } from '../../util/timeSlice.js'; // v2.728: 부품 요약 첫 계산의 시간 기준 양보
 import { roomTempReport, UNASSIGNED_KEY } from '../../idrac/roomTemp.js';
 import { roomTempHistory, roomTempSparks } from '../../idrac/roomTempSeries.js';
@@ -509,6 +512,98 @@ adminRouter.get('/idrac/temps', adminOnly, (req, res) => {
   }
   rows.sort((a, b) => b.celsius - a.celsius);
   res.json({ rows, servers: serverList, sampledServers: serverList.length, totalServers: servers.length, missing, maxCelsius: rows.length ? rows[0].celsius : null, intervalMs: getPollerStatus().intervalMs, ...scopeFields(scoped) }); // v2.601(WEB2601-05): 수집 주기는 서버 값 — 화면이 '1분마다' 를 박아 두지 않게
+});
+
+// ---- v2.915 물리서버 관리(#/tools/physical-servers) — 시안 docs/design/physical-server ----------------------------
+// 행·법인 요약은 idrac/physicalBoard.js(순수 — 판정은 기존 코어 재사용). 범위 계정은 /idrac·/idrac/temps 와 같은 절단
+// (scopeIdracServers — 귀속 vCenter 가 허용 집합인 서버만, 귀속 없음은 미노출, 뺀 개수는 omittedOutOfScope). 범위는 요청 필터
+// 보다 먼저다 — 이 라우트는 요청 필터를 받지 않는다(analysisServersWithRemote() 를 req 없이 부른다). 무거운 계산이라 화면은
+// 마운트 1회 + 새로 고침 버튼으로만 부른다(15초 폴링 금지). 부품 요약은 수집 시각 기억(serverPartsCell) + 시간 기준 양보.
+function boardDeps(servers) {
+  const dcName = new Map();
+  try { for (const d of listDatacenters()) dcName.set(String(d.id), d.name || d.id); } catch { /* 목록 없음 — id 로 표시 */ }
+  let assign = {};
+  try { assign = getDatacenterAssign() || {}; } catch { assign = {}; }
+  return { dcName, assign, servers };
+}
+const invOfBoard = (s) => (s.remote ? (s.inv || null) : getIdracInventory(s.id));
+const latestOfBoard = (s) => (s.remote ? (s.sensors || null) : getSensorSeries(s.id).latest);
+async function powerIndex() {
+  const byTag = new Map(); const byId = new Map();
+  let list = [];
+  try { list = await allMeasuredPower({}); } catch { list = []; }
+  for (const p of list) {
+    const w = Number.isFinite(p?.watts) && p.watts > 0 ? p.watts : null;
+    if (w == null) continue;
+    const t = String(p.serviceTag || '').trim().toUpperCase();
+    if (t && !byTag.has(t)) byTag.set(t, w);
+    if (p.serverId != null) byId.set(String(p.serverId), w);
+  }
+  return (s, tag) => {
+    const t = String(tag || '').trim().toUpperCase();
+    if (t && byTag.has(t)) return byTag.get(t);
+    const id = s.remote ? `remote:${s.collectorId}:${s.id}` : String(s.id);
+    return byId.has(id) ? byId.get(id) : null;
+  };
+}
+const vendorOfBoard = (s) => (s.remote ? (s.vendor === 'hpe' || s.vendor === 'dell' ? s.vendor : '') : (isHpeEntry(s) ? 'hpe' : 'dell'));
+
+adminRouter.get('/idrac/physical-board', adminOnly, async (req, res) => {
+  try {
+    const scoped = scopeIdracServers(req, analysisServersWithRemote());
+    const deps = boardDeps(scoped.servers);
+    const wattsOf = await powerIndex();
+    const maybeYield = createYielder(15);
+    const now = Date.now();
+    const cells = new Map();
+    for (const s of scoped.servers) {
+      if (s.type === 'ome') continue;
+      const inv = invOfBoard(s);
+      cells.set(boardKeyOf(s), serverPartsCell({ id: s.id, name: s.name, host: s.host, serviceTag: s.serviceTag || inv?.system?.serviceTag || '' }, inv, { now, remote: !!s.remote, scopeKey: s.remote ? String(s.collectorId || '') : '', withKinds: true }));
+      await maybeYield();
+    }
+    const board = buildPhysicalBoard(scoped.servers.map((s) => ({ ...s, vendor: vendorOfBoard(s) })), {
+      now, dcName: deps.dcName, assign: deps.assign, localCycle: sensorPollCycle(now),
+      invOf: invOfBoard, latestOf: latestOfBoard, wattsOf, partsOf: (s) => cells.get(boardKeyOf(s)) || null,
+    });
+    res.json({ ok: true, ...board, intervalMs: getPollerStatus().intervalMs, ...scopeFields(scoped) });
+  } catch (e) { res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 200) }); }
+});
+
+// 상세 칸 — 한 서버(key = l:<id> | r:<수집서버>:<id>). 범위 밖·없는 서버는 404(존재 은닉).
+adminRouter.get('/idrac/physical-board/detail', adminOnly, async (req, res) => {
+  try {
+    const key = String(req.query.key || '').slice(0, 300);
+    const scoped = scopeIdracServers(req, analysisServersWithRemote());
+    const s = scoped.servers.find((x) => x.type !== 'ome' && boardKeyOf(x) === key);
+    if (!s) return res.status(404).json({ ok: false, error: 'not-found' });
+    const now = Date.now();
+    const inv = invOfBoard(s);
+    const tag = s.serviceTag || inv?.system?.serviceTag || '';
+    const wattsOf = await powerIndex();
+    const deps = boardDeps([s]);
+    const cell = serverPartsCell({ id: s.id, name: s.name, host: s.host, serviceTag: tag }, inv, { now, remote: !!s.remote, scopeKey: s.remote ? String(s.collectorId || '') : '', withKinds: true });
+    const board = buildPhysicalBoard([{ ...s, vendor: vendorOfBoard(s) }], {
+      now, dcName: deps.dcName, assign: deps.assign, localCycle: sensorPollCycle(now),
+      invOf: invOfBoard, latestOf: latestOfBoard, wattsOf, partsOf: () => cell,
+    });
+    const parts = summarizeServerParts({ id: s.id, name: s.name, host: s.host, serviceTag: tag }, inv, { now, remote: !!s.remote, withFaults: true });
+    const agents = s.remote ? [String(s.collectorId || '')] : [''];
+    const events = await serverPartFaultInfo({ id: s.id, serviceTag: tag }, { remote: !!s.remote, agents, scoped: !!scoped.sc });
+    // 흡기 24시간 막대는 중앙 로컬 시계열만 있다 — 엣지 서버는 최신 표본뿐이라 지어내지 않는다(seriesAvailable:false).
+    const series = s.remote ? null : inletBuckets(getSensorSeries(s.id).samples, { now });
+    res.json({
+      ok: true, row: board.rows[0] || null,
+      subsystems: subsystemHealth(inv),
+      faults: parts.faults || [], faultsOmitted: parts.faultsOmitted || 0,
+      events,
+      inlet24h: series, seriesAvailable: !s.remote,
+      bios: String(inv?.system?.biosVersion || inv?.bios?.version || '') || null,
+      cpuModel: String(inv?.cpu?.model || '') || null,
+      memGiB: Number.isFinite(Number(inv?.memory?.totalGiB)) && inv?.memory?.totalGiB != null ? Number(inv.memory.totalGiB) : null,
+      ...scopeFields(scoped),
+    });
+  } catch (e) { res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 200) }); }
 });
 
 // 서버 분석 — 서버 모델(R760/R770 등)별로 펌웨어/드라이버 버전 분포(버전별 설치 서버 수).

@@ -48,6 +48,7 @@ const PartFaults = React.lazy(() => import('./tools/PartFaults.jsx'));   // 파�
 const EdgeLog = React.lazy(() => import('./tools/EdgeLog.jsx'));         // 엣지 로그·진행상태(v2.549)
 const BmUsage = React.lazy(() => import('./tools/BmUsage.jsx'));         // 베어메탈 사용률(v2.550)
 const CorpUsage = React.lazy(() => import('./tools/CorpUsage.jsx'));
+const PhysicalServers = React.lazy(() => import('./tools/PhysicalServers.jsx')); // v2.915 물리서버 관리
 const SvcInventory = React.lazy(() => import('./tools/SvcInventory.jsx')); // v2.887 서비스 인벤토리
 const PowerTotal = React.lazy(() => import('./tools/PowerTotal.jsx')); // v2.664 전체 소비 전력
 const IdracTrend = React.lazy(() => import('./tools/IdracTrendTool.jsx')); // iDRAC 통합 추이(v2.660)     // 법인별 서버 사용량(v2.625)
@@ -702,6 +703,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {/* v2.857: 법인은 화면 안의 법인 칩으로 고른다(scope 콤보를 두지 않는다 — 두 선택이 겹치면 어느 것이 범위인지 헷갈린다). */}
       {tool === 'gpu-alloc' && <GpuAllocTree scope="" />}
       {tool === 'serveranalysis' && <ServerAnalysis />}
+      {tool === 'physical-servers' && <PhysicalServers />}
       {tool === 'orphanvmdk' && <OrphanVmdk scope={scope} />}
       {tool === 'curuser' && <CurrentUsers scope={scope} />}
       {tool === 'fleet' && <FleetInventory isAdmin={isAdmin} />}
