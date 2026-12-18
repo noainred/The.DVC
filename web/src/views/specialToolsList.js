@@ -149,6 +149,8 @@ export const TOOLS = [
   { k: 'gpu', icon: '🎮', label: 'GPU 인벤토리', desc: '호스트/모델별 GPU + 사용률 최근 5년 추이' },
   // v2.857: 사용자 요청 'gpu 할당율 이라고 이름 짓고 특수기능에' — GPU 인벤토리의 '할당 계층' 보기를 독립 도구로. 이름은 요청 그대로(표준 표기 '할당률' 은 aka 로 찾힌다).
   { k: 'gpu-alloc', icon: '📊', label: 'GPU 할당율', desc: '법인 › 데이터센터 › 클러스터 › 호스트 › GPU › VM 별 vGPU/GPU 할당량 · 예비량 · 엑셀·CSV', aka: ['GPU 할당률', 'vGPU 할당', 'GPU 예비', '할당 계층'] },
+  // v3.100: 물리서버 관리(시안 docs/design/physical-server) — 주 API /api/admin/idrac/physical-board(adminOnly · 범위 절단). adminOnly 는 그 게이트와 맞춘다.
+  { k: 'physical-servers', icon: '🖥️', label: '물리서버 관리', desc: '법인별 물리 서버(iDRAC·iLO)를 한 화면에서 — 상단 법인 메뉴(이슈 많은 순) · 장애/주의/못 읽음/정상 KPI · 확인이 필요한 서버 먼저 · 정상은 데이터센터·모델·구분 묶음 · CPU·흡기·전력·부품 · 상세 칸(iDRAC 웹 · 원격 명령 · 추이로 이동) · CSV', adminOnly: true, aka: ['서버 관리', '물리 서버', 'physical server', 'server board'] },
   { k: 'serveranalysis', icon: '🔬', label: 'Physical Server', desc: 'iDRAC 수집 하드웨어 분석 · GPU 찾기(모델별 장수)', aka: ['서버 분석', '서버분석'], adminOnly: true },   // v2.994 이름 '서버 분석' → 'Physical Server'(사용자 요청 — 도구 키 그대로 · 옛 이름은 aka)
   { k: 'fleet', icon: '🗂️', label: '통합 서버 인벤토리', desc: 'iDRAC 태그 + vCenter 조합 → 가상화 호스트 / 베어메탈 자동 분류 · 베어메탈 전력 합계 · 수동 예외 · CSV', perm: 'insights' },
   { k: 'nic-speed', icon: '🔌', label: '서버 NIC 속도 구분', desc: 'iDRAC 수집 서버의 물리 NIC 속도(10G/25G/100G…)별 분류 — DataCenter·가상화/베어메탈 필터 + CSV', adminOnly: true },

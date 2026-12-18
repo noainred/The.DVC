@@ -44,7 +44,7 @@ export const MAX_LABEL = 40;
 export const PRESET = Object.freeze([
   {
     id: 'server', label: '서버', icon: '🖥️',
-    tools: ['fleet', 'hardware', 'serveranalysis', 'idrac-trend', 'serial-lookup', 'esxi', 'host-hygiene', 'esxitemp', 'roomtemp',
+    tools: ['physical-servers', 'fleet', 'hardware', 'serveranalysis', 'idrac-trend', 'serial-lookup', 'esxi', 'host-hygiene', 'esxitemp', 'roomtemp',
       'powermap', 'pdu', 'rack', 'gpu', 'gpu-alloc', 'hba', 'nic-speed', 'nic-models', 'rma', 'bm-storage', 'part-faults', 'disk-bad',
       'bm-usage', 'focus-mon', 'corp-usage', 'power-total', 'svc-inventory', 'bm-folders', 'server-info', 'server-cmd'],
   },

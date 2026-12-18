@@ -53,7 +53,13 @@ export function summarizeServerParts(server = {}, inv = null, { now = Date.now()
   if (!ex.reachable) return { judged: false, reason: PARTS_REASON.unreachable, ...empty, failedKinds: ex.failedKinds || [], ...base };
   if (ex.keyUnstable) return { judged: false, reason: PARTS_REASON.systemFailed, ...empty, failedKinds: ex.failedKinds || [], ...base };
   const c = summarize(ex.parts);
-  const out = { judged: true, reason: null, ...c, failedKinds: ex.failedKinds || [], ...base };
+  // 물리서버 관리(physicalBoard) 의 부품 칩 — 종류별 가장 나쁜 상태(fault > warn)만. 판정은 위 추출기 그대로이고 개수 요약에 영향이 없다.
+  const badKinds = {};
+  for (const p of ex.parts) {
+    if (p.state !== PART_STATE.fault && p.state !== PART_STATE.warn) continue;
+    if (badKinds[p.kind] !== PART_STATE.fault) badKinds[p.kind] = p.state;
+  }
+  const out = { judged: true, reason: null, ...c, badKinds, failedKinds: ex.failedKinds || [], ...base };
   if (withFaults) {
     const bad = ex.parts.filter((p) => p.state === PART_STATE.fault || p.state === PART_STATE.warn)
       .sort((a, b) => ORDER[a.state] - ORDER[b.state]);
@@ -73,7 +79,8 @@ const _cache = new Map();
  * 목록 열에 쓰는 요약(장애 목록 없음). 인벤토리 수집 시각이 같으면 다시 계산하지 않는다 — 인벤토리는 30분 주기라
  * 목록을 여러 번 열어도 대부분 기억에서 나온다. stale 은 기억과 무관하게 지금 시각으로 다시 계산한다.
  */
-export function serverPartsCell(server = {}, inv = null, { now = Date.now(), remote = false, scopeKey = '' } = {}) {
+export function serverPartsCell(server = {}, inv = null, opts = {}) {
+  const { now = Date.now(), remote = false, scopeKey = '' } = opts;
   const at = inv?.collectedAt ?? '';
   const key = `${scopeKey}|${remote ? 'r' : 'l'}|${server.id}|${at}|${server.serviceTag || ''}`;
   let v = _cache.get(key);
@@ -86,6 +93,7 @@ export function serverPartsCell(server = {}, inv = null, { now = Date.now(), rem
   return {
     judged: v.judged, reason: v.reason, ok: v.ok, warn: v.warn, fault: v.fault, unknown: v.unknown, absent: v.absent,
     total: v.total, failedKinds: v.failedKinds, collectedAt: v.collectedAt, stale,
+    ...(opts.withKinds ? { badKinds: v.badKinds || {} } : {}),
   };
 }
 export function _resetServerPartsCacheForTest() { _cache.clear(); }

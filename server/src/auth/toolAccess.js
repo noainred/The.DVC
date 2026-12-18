@@ -378,6 +378,7 @@ export const TOOL_ENFORCEMENT_NOTES = Object.freeze({
   powermap: [ENFORCE_OTHER_ROUTER, '/api/insights/power-breakdown(insights 권한)'],
   'idrac-trend': [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/trend/* · /api/admin/idrac/:id/trend(adminOnly · CSV 는 data.csv)'], // v2.660
   serveranalysis: [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/* · /api/admin/datacenters(adminOnly)'],
+  'physical-servers': [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/physical-board · /detail(adminOnly · 범위 절단 — v3.100 물리서버 관리)'],
   fleet: [ENFORCE_OTHER_ROUTER, '/api/insights/fleet(insights 권한)'],
   'nic-speed': [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/nic-speed(adminOnly)'],
   'nic-models': [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/nic-models(adminOnly)'],

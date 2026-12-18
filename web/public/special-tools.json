@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-16T02:51:44.493Z",
-  "count": 138,
+  "generatedAt": "2026-12-18T15:04:58.447Z",
+  "count": 139,
   "tools": [
     {
       "k": "service-hub",
@@ -901,6 +901,14 @@
     {
       "k": "gpu-alloc",
       "adminOnly": false,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "physical-servers",
+      "adminOnly": true,
       "perm": null,
       "external": null,
       "topTab": false,

@@ -58,6 +58,7 @@
 - (점검 반복 10회차 추가) 프로세스 행 가림 하나(bmProcScrub — 스냅샷 · 집중 표본 · 기간 비교 · 이름 칸 name) · 스냅샷 실행 표지에 OS 경로 판정
 - (결정 반영 2026-11-19 추가) 소유자 GET 도 조회 ∧ 쓰기 전체 · 정비 창 지난 구간은 만든 시각부터(묘비와 대칭) · 보존 줄이기는 설정 소유자 등급(늘리기 · 같음은 그대로 · 못 읽음은 거부 쪽) · 재확인: 엣지 배포 켜기/끄기 · 중앙 켜기 · 배포 파일 확정도 소유자 등급(N1) · 소유자 경고 = 게이트 판정(N2)
 - (다음 작업(2026-11-19) — 데모 표시 경로 · 엣지 봉투 정제 · 스냅샷 표지) 데모 표시 표지 하나(demoDisplayTargets — paths 는 그대로) · 봉투 대상 · 행은 아는 필드 표(publicFields.js — export ⟺ 표 시험) · 행 시각 자름 · 수신 상한 초과 too-large · 표지 auth-unresolved · demo-target · 엣지 근거 시각
+- (v3.100.0 추가) 물리서버 관리(#/tools/physical-servers) — 판정은 기존 코어 재사용(idrac/physicalBoard.js) · 범위 절단은 scopeIdracServers · 못 읽음은 따로 · 보증·랙·LED 는 1차 제외
 ## 본문
 
 - ⚠⚠ **물리 파트(부품) 장애 — v2.548 재설계. '확인 불가' 를 정상으로도 장애로도 세지 않고, 전이만 기록한다**
@@ -2453,3 +2454,23 @@ v3.54.0 으로, 그 뒤 또 다른 세션이 **v3.54.0(실제 설치 OS)** 을 �
 - **④ 디스크 시간 32비트 넘침 근거**(storage.md v2.971 ④): 커널 `block/genhd.c diskstats_show` — v3.10 은 `%u` + `jiffies_to_msecs`(unsigned int 반환), 최신 master 는 `(unsigned int)div_u64(nsecs, NSEC_PER_MSEC)` · `jiffies_to_msecs(io_ticks)` — 2^32 ms ≈ 49.7일. RHEL 백포트 커널 실물은 미확인.
 - 검증: 변이 15건 모두 잡힘(바닥 · 십진 검사 · at 자름 · 64자 · 저장 이동 · 워커 측정 · 지운 시각 · 미래 at · perf 판정 · perf 시각 · history 이동 · 하위 정제 2 등) · 반증 1인 — 확정 중간 1(워커 시험이 미래 at 자르기에 가려 공허) · 낮음 4(하위 정제기 · perf 시각 시험 · 생성 문서 · JSDoc) 모두 반영.
 - **아직 자르지 않는 엣지 시각(기존 잔여 · 이번 범위 밖)**: authStops[].since · 스냅샷 at · 추이 points.t · 장치 firstTs/lastTs · nics at.
+
+## (v3.100.0) 물리서버 관리 — `#/tools/physical-servers`
+
+시안 `docs/design/physical-server/`(2026-12-18 사용자 컨펌 '이 시안으로 구현'). 사용자 결정: 보증 만료·랙 위치는 수집하지 않으므로 1차에서 뺀다 ·
+식별 LED 같은 새 Redfish 쓰기 경로는 만들지 않는다(동작은 iDRAC 웹 · 원격 명령 · iDRAC 통합 추이 · 기존 상세 창으로 연결) · 전체 검증.
+
+- **판정을 새로 만들지 않는다** — `server/src/idrac/physicalBoard.js` 는 조립만 한다: 부품 = `serverPartsCell`(+ `withKinds` 로 종류별 최악 상태 `badKinds` —
+  `summarizeServerParts` 가 같은 추출 결과로 만든다, 개수 요약 불변) · 흡기 = `roomTemp.classifySensor`(inlet 만) · 기준 = `inletStatus`(27℃ 초과 주의) ·
+  신선도 = `sampleMaxAgeMs`(폴 주기로 넓힌 경계) · 구분 = `serverInScope({ baremetal })`(서버 분석 › 구분과 같은 판정) · 법인 = 명시 datacenterId → vCenter 할당.
+- **상태 우선순위** fault(부품 장애) > warn(부품 경고 · 흡기 27℃ 초과) > unknown(부품 판정 불가 · 인벤토리 낡음) > ok. 흡기 '못 읽음' 만으로는 상태가 바뀌지 않는다
+  (KPI 의 흡기 못 읽음 개수로 따로 보인다).
+- **못 읽은 값**: CPU·흡기·전력·전원 상태·메모리는 null(0 W 도 측정값이 아니다) · 합계·평균은 읽은 서버만 · 전력은 `wattsPartial` 로 부분 합을 밝힌다.
+  엣지 축약 인벤토리에는 powerState 가 없어 위임 서버의 전원은 '—' 다(지어내지 않는다 — 넓히려면 엣지 compactInv 와 중앙 `INV_SHAPE` 를 한 쌍으로).
+- **범위**: 두 라우트(`GET /admin/idrac/physical-board` · `/detail?key=`) 모두 adminOnly + `scopeIdracServers(req, analysisServersWithRemote())`(req 없이 —
+  요청 필터 없음) · 상세는 범위 안 목록에서만 키를 찾고 밖·없음은 같은 404 · 응답 행은 필드를 골라 만든다(서버 객체 펼침 금지 — 등록부 행에 BMC 계정·비밀번호가 있다).
+  화면은 무거운 API 라 마운트 1회 + 새로 고침(폴링 금지). 회귀 `server/test/physicalBoard3100.test.js`(변이 12건 모두 잡힘) · `web/src/views/tools/physicalServersText.test.js`.
+- 반증 1인 low 3건 반영: 메모리 값 `memGiBOf`(빈 글자·불리언 → null) · 이벤트 탭 agent 후보에 수집 서버 이름(idracScan inventoryResponse 와 같은 두 후보) ·
+  범위 표지는 `idracScopedAccount`(전체 범위 데모 계정은 범위 계정이 아니다).
+- **남은 것**: 랙 위치는 main 에 생긴 랙 실장도(`rack`)가 서비스 태그로 iDRAC 와 잇는다 — 위치 칸에 붙이는 것은 다음 작업 후보(1차는 사용자 결정으로 제외).
+  상세 칸을 열 때마다 전 서버 목록 · 귀속 색인 · 전력 목록을 다시 만든다(클릭 1회 · 실측 안 함).
