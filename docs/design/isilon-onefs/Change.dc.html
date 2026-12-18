@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>변경 작업 흐름 — SMB 공유 만들기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.muted{color:#8b9bb4}.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 14px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#ffffff}
+.btn.off{background:#0f1626;border-style:dashed;color:#8b9bb4;cursor:not-allowed}
+.in{min-height:34px;box-sizing:border-box;width:100%;padding:0 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;font:inherit;font-size:13px}
+.fld{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#8b9bb4;font-weight:600}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.bad{background:rgba(239,68,68,.16);color:#fca5a5}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}
+.step{flex:1 1 380px;display:flex;flex-direction:column}
+.hd{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #1f2a40}
+.hd b{font-size:14px;font-weight:800}
+.num{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#3b82f6;color:#ffffff;font-weight:800;font-size:12px;flex:none}
+.bd{display:flex;flex-direction:column;gap:12px;padding:16px}
+.row{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.5}
+.dot{width:10px;height:10px;border-radius:50%;margin-top:5px;flex:none}
+.kv{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px}
+.kv span:first-child{flex:0 0 96px;color:#8b9bb4}
+</style>
+</helmet>
+<div style="width:100%;max-width:1440px;margin:0 auto;box-sizing:border-box;padding:18px 24px 28px;display:flex;flex-direction:column;gap:14px">
+
+  <div>
+    <div class="muted" style="font-size:12px"><a href="Main.dc.html">아이실론 OneFS</a> › 프로토콜 › Windows 공유 (SMB) › 공유 만들기</div>
+    <h1 style="margin:2px 0 0;font-size:22px;font-weight:800">변경 작업은 세 단계로 지나갑니다</h1>
+    <div class="muted" style="font-size:13px">입력 → 확인 → 법인 엣지에서 실행. 만들기 · 수정 · 삭제 모두 같은 흐름이고, 화면은 오른쪽에서 열리는 패널 하나입니다(여기서는 단계를 나란히 펼쳐 놓았습니다).</div>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:stretch">
+
+    <section class="card step" aria-label="1단계 입력">
+      <div class="hd"><span class="num">1</span><b>입력</b><span class="muted" style="font-size:12px">OneFS 의 ‘Create an SMB share’ 와 같은 칸</span></div>
+      <div class="bd">
+        <label class="fld">공유 이름<input class="in" value="proj-apollo"></label>
+        <label class="fld">경로<input class="in mono" value="/ifs/data/projects/apollo"></label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" checked="{{ yes }}" onChange="{{ noop }}" style="width:16px;height:16px;accent-color:#3b82f6"> 경로에 폴더가 없으면 만든다</label>
+        <label class="fld">설명<input class="in" value="아폴로 프로젝트 공용"></label>
+        <label class="fld">액세스 존<select class="in"><option>System</option><option>research</option></select></label>
+        <div class="fld">권한
+          <div style="display:flex;flex-direction:column;gap:6px;color:#e6edf6;font-weight:400;font-size:13px">
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><span class="mono" style="flex:1 1 150px">DOM\apollo-rw</span><span class="tag ok">전체</span><button type="button" class="btn" style="min-height:28px">빼기</button></div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><span class="mono" style="flex:1 1 150px">Everyone</span><span class="tag unk">읽기</span><button type="button" class="btn" style="min-height:28px">빼기</button></div>
+            <div><button type="button" class="btn">사용자 · 그룹 추가</button></div>
+          </div>
+        </div>
+        <div class="muted" style="font-size:12px">고급 설정(디렉터리 생성 마스크 · 호스트 제한 · 오플록 등)은 접어 둡니다 — 건드리지 않으면 클러스터 기본값 그대로 보냅니다.</div>
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn">취소</button><button type="button" class="btn primary">다음 — 확인</button></div>
+      </div>
+    </section>
+
+    <section class="card step" aria-label="2단계 확인">
+      <div class="hd"><span class="num">2</span><b>확인</b><span class="muted" style="font-size:12px">무엇이 어디에서 바뀌는지</span></div>
+      <div class="bd">
+        <div class="kv"><span>대상</span><b>폴란드 법인 · PL-ISILON-01</b></div>
+        <div class="kv"><span>하는 일</span><span>SMB 공유 ‘proj-apollo’ 를 새로 만든다 · 폴더 1개 생성</span></div>
+        <div class="kv"><span>실행 위치</span><span>폴란드 법인 엣지 → 로컬 클러스터 (중앙은 작업만 보냄)</span></div>
+        <div class="kv"><span>쓰는 계정</span><span>이 클러스터에 등록한 <b>변경용 계정</b> (조회용 계정과 따로)</span></div>
+        <div>
+          <div class="muted" style="font-size:12px;font-weight:700;margin-bottom:4px">클러스터에 보낼 요청</div>
+          <div class="mono" style="font-size:12px;line-height:1.6;background:#0f1626;border:1px solid #243049;border-radius:8px;padding:10px 12px;overflow-wrap:anywhere">POST /platform/…/protocols/smb/shares?zone=System<br>name: proj-apollo<br>path: /ifs/data/projects/apollo<br>create_path: true<br>permissions: DOM\apollo-rw full · Everyone read</div>
+        </div>
+        <label class="fld">계속하려면 클러스터 이름을 입력하세요<input class="in mono" placeholder="PL-ISILON-01"></label>
+        <div class="muted" style="font-size:12px">이름이 맞기 전에는 실행 버튼이 열리지 않습니다. 삭제는 여기에 ‘이 공유를 쓰는 연결 수’ 를 함께 보여 줍니다.</div>
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn">뒤로</button><button type="button" class="btn off" aria-disabled="true">실행</button></div>
+      </div>
+    </section>
+
+    <section class="card step" aria-label="3단계 실행과 결과">
+      <div class="hd"><span class="num">3</span><b>실행 · 결과</b><span class="muted" style="font-size:12px">패널을 닫아도 계속됩니다</span></div>
+      <div class="bd">
+        <div class="row"><span class="dot" style="background:#4ade80"></span><div><b>작업 접수</b> <span class="muted">14:41:02</span><br><span class="muted">중앙이 작업 1건을 폴란드 법인 엣지 앞으로 올림</span></div></div>
+        <div class="row"><span class="dot" style="background:#4ade80"></span><div><b>엣지가 받아 실행</b> <span class="muted">14:41:09</span><br><span class="muted">엣지가 로컬 클러스터에 요청 1번 — 다시 보내지 않음</span></div></div>
+        <div class="row"><span class="dot" style="background:#4ade80"></span><div><b>클러스터 응답 — 만들어짐</b> <span class="muted">14:41:10</span><br><span class="muted">공유 목록을 다시 읽어 ‘proj-apollo’ 가 보이는지 확인함</span></div></div>
+        <div style="border-top:1px solid #1f2a40;padding-top:12px;display:flex;flex-direction:column;gap:8px">
+          <div class="muted" style="font-size:12px;font-weight:700">잘 안 됐을 때는 이렇게 보입니다</div>
+          <div class="row"><span class="tag bad">거부</span><span>클러스터가 거절함 — 같은 이름의 공유가 이미 있음. 클러스터가 준 문구를 그대로 보여 줌.</span></div>
+          <div class="row"><span class="tag warn">결과 모름</span><span>엣지가 시한 안에 답하지 않음 — 됐는지 안 됐는지 단정하지 않고 ‘목록 다시 읽기’ 로 확인하게 함. 자동으로 다시 보내지 않음.</span></div>
+          <div class="row"><span class="tag unk">잠김</span><span>변경용 계정이 없거나 권한이 모자람 — 변경 버튼이 처음부터 잠겨 있고 이유를 적음.</span></div>
+        </div>
+        <div class="mono" style="font-size:12px;line-height:1.6;background:#0f1626;border:1px solid #243049;border-radius:8px;padding:10px 12px;overflow-wrap:anywhere">감사 로그 · 12-13 14:41 · admin.kim · 아이실론 OneFS 변경 · PL-ISILON-01 · SMB 공유 만들기 proj-apollo · 성공</div>
+      </div>
+    </section>
+  </div>
+
+  <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px">
+    <b style="font-size:14px">변경 작업에 거는 안전 장치</b>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:10px 24px;font-size:13px;line-height:1.55">
+      <div><b>누가</b><br><span class="muted">슈퍼 관리자만. 조회는 관리자 · 그 법인 범위 계정까지.</span></div>
+      <div><b>무엇으로</b><br><span class="muted">조회용 계정과 변경용 계정을 따로 등록. 변경용이 없으면 그 클러스터는 조회 전용.</span></div>
+      <div><b>어디서</b><br><span class="muted">법인 엣지가 로컬 클러스터에 실행. 요청 한 번 · 자동 재시도 없음.</span></div>
+      <div><b>기록</b><br><span class="muted">누가 · 언제 · 어느 클러스터에 · 무엇을 · 결과를 감사 로그에. 비밀번호 · 키는 남기지 않음.</span></div>
+      <div><b>빼는 것</b><br><span class="muted">네트워크 · 드라이브 · 업그레이드 · 도메인 가입 · WORM · 장애 조치는 조회만.</span></div>
+      <div><b>되돌아가기</b><br><span class="muted">‘변경 작업 열기’ 는 15분 뒤 저절로 닫히고, 화면을 떠나도 닫힘.</span></div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() { return { yes: true, noop: () => {} }; }
+}
+</script>
+</body>
+</html>

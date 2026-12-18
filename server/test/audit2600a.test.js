@@ -8,9 +8,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
 const HOUR = 3_600_000;
 const TOKEN = 'tok-2600a-shared';
-const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-2600a-'));
+const CFG = tmpDir('dvc-2600a-');
 process.env.CONFIG_DIR = CFG;
 process.env.CENTRAL_TOKEN = TOKEN;
 process.env.DATA_SOURCE = 'live';
@@ -242,7 +249,7 @@ test('RECENT2600-02 — 엣지 scopeSnapshot 도 포트 축약 뒤 조닝을 잘
 test('EDGE2600-04 — 인벤토리를 읽지 못한 빈 조각(unreachable·호스트/VM 0)은 중앙의 마지막 정상 목록을 지우지 않는다', async () => {
   const inv = await import('../src/central/inventory.js');
   const good = { vcenter: { id: 'vc-site1', name: 'Site1', status: 'connected', location: REG_LOC },
-    hosts: [{ id: 'h1', name: 'esx1', vcenterId: 'vc-site1' }], vms: [{ id: 'v1', name: 'vm1', vcenterId: 'vc-site1' }], datastores: [], networks: [], alarms: [] };
+    hosts: [{ id: 'vc-site1:h1', name: 'esx1', vcenterId: 'vc-site1' }], vms: [{ id: 'vc-site1:v1', name: 'vm1', vcenterId: 'vc-site1' }], datastores: [], networks: [], alarms: [] };
   const r0 = await post('/inventory', { agent: 'edge-a', vcenterId: 'vc-site1', ...good });
   assert.equal(r0.status, 200, JSON.stringify(r0.body));
   const at0 = inv.getInventory('vc-site1').at;
@@ -252,8 +259,8 @@ test('EDGE2600-04 — 인벤토리를 읽지 못한 빈 조각(unreachable·호�
   assert.equal(r1.status, 200);
   assert.equal(r1.body.held, true);
   const e = inv.getInventory('vc-site1');
-  assert.deepEqual(e.data.hosts.map((h) => h.id), ['h1'], '마지막 정상 호스트 목록이 남아야 한다');
-  assert.deepEqual(e.data.vms.map((v) => v.id), ['v1']);
+  assert.deepEqual(e.data.hosts.map((h) => h.id), ['vc-site1:h1'], '마지막 정상 호스트 목록이 남아야 한다');
+  assert.deepEqual(e.data.vms.map((v) => v.id), ['vc-site1:v1']);
   assert.equal(e.data.vcenter.status, 'unreachable', '상태는 갱신한다(지금 값인 척하지 않는다)');
   assert.equal(e.data.vcenter.error, 'connect ETIMEDOUT');
   assert.equal(e.at, at0, '데이터 시각은 그대로 — store 가 stale 로 표시한다');

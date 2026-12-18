@@ -1,0 +1,316 @@
+# OS 보안 점검(`server/src/ossec/`) — 옮긴 불변조건 원문 · 회차 반영 상세
+
+> 2026-12-12(반증 10회차)에 `server/src/ossec/CLAUDE.md` 가 디렉터리 상한(15,000B · `server/test/claudeMdSize.test.js`)에 닿아 절 둘을 **원문 그대로** 옮기고,
+> 10회차 반영분의 상세를 여기에 둔다. 요약 · 지금 규칙은 그 CLAUDE.md 에 있다. 설치 · 제거 · 게스트 출력 · 스크립트 · 계정 판정 · 회차 끊김을 고치기 전에 읽을 것 — 되돌리지 말 것.
+> 회차별 경위 · 재현 · 변이 수는 `docs/rules/audits.md` 'OS 보안 점검 디버깅' 절 · 설계는 `docs/design/os-security/README.md` §5-14.
+
+## 목차
+
+- 단위 · 설치(`packaging/offline/`) — CLAUDE.md 에서 옮긴 원문(2026-12-12)
+- 게스트 출력 · 스크립트 — CLAUDE.md 에서 옮긴 원문(2026-12-12)
+- 반증 10회차 반영 상세(2026-12-12)
+- 반증 14회차 반영 상세(2026-12-14 ~ 15) — SSH 거부는 비밀번호가 서버에 닿았을 때만 · SSH 비밀번호 한 번 · 일곱 도구(게스트 테스트 · 게스트 계정 추가) · CI 샤드 · root 단계 러너 의존
+- 반증 13회차 반영 상세(2026-12-13) — 끝내는 신호 표 하나 · 잠금 자리 가장자리 · /dev 스윕 · 뺀 대상 목록 조각 · 회차 표지(C11) · 장부 가장자리 · 두 도구 장부 편입 · 정지 대상 선택 표지
+- 반증 12회차 반영 상세(2026-12-13) — 포탈 전체 하나의 계정 장부 · 설치 잠금 root 전용 폴더 · 지난 판정 모델 · 큰 조회 조각 + 양보 · 정지 대상 선택 표지 대조(clientRef)
+- 옮긴 원문(11회차 — 2026-12-12) · 반증 11회차 반영 상세 — 세 도구 공용 대상 준비 · 계정 장부 · 지난 판정 기준 · 시작 표지 · 아는 값 · 설치 잠금 · 포탈 계정 그룹 — 연결 상한 · 시작 표지 · 멈춤 감시 · 진단 · 세 도구 한 판정 코어 · 오류 갈래 · 항목 줄 한 번에 · 판정 칸 · 끊긴 회차 · 수명표 · 범위 알림 조각 · 예외 정리 · 도구 권한
+
+## 단위 · 설치(`packaging/offline/`) — 옮긴 원문
+
+- 보안 단위는 포탈과 다른 OS 계정 `vmportal-sec`(같은 계정이면 `/proc/<포탈>/environ` 으로 AUTH_SECRET 을 읽었다 — systemd 255 실측). 이미 있는 계정은 시스템 계정 · 로그인 셸 없음 ·
+  같은 이름 그룹 · 그 그룹 · gid · uid 를 다른 계정 · 그룹이 쓰지 않음 · 구성원은 자기 자신뿐 · 포탈과 uid 다름일 때만(`vp_sec_account_ok` · 수는 10진).
+  그룹만 남았으면 useradd 를 부르지 않음 · `--user vmportal-sec` 면 보안 단위를 깔지 않음 · 계정이 런타임 · 코드에 닿는지는 root 소유 `/usr/bin/test` 만 그 계정으로(`vp_sec_can_run` — `$PREFIX` 의 파일을 root 세션에서 돌리지 않음) ·
+  못 깔면 포탈 단위의 네 줄을 빼고 지난 보안 단위를 끄고 지움 · `uninstall.sh --purge` 는 이 설치가 만든 계정만.
+- 단위: StateDirectory(0750 · 소켓 0660 · 토큰 0640 · DB 0600) · 포탈 `SupplementaryGroups=vmportal-sec` · ProtectProc=invisible · ProcSubset=pid · 설정 폴더를 빈 tmpfs 로 · ProtectSystem=strict ·
+  PrivateNetwork · AF_UNIX · 권한 0 · EnvironmentFile 없음 · `ConditionPathExists=` 진입점(옛 판 되돌림 뒤 재시작 반복 방지). root 가 서비스 계정 소유 폴더 안에 보안 폴더를 만들지 말 것.
+- **런타임 · 앱 교체: 확인을 더하지 말고 경로가 지나는 자리를 없앤다** — `$PREFIX` 는 서비스 계정 소유라 도중에 이름을 갈아끼울 수 있다(1회차의 '한 번 더 확인' 은 18~20/20 뚫림).
+  자리는 cwd 로 고정(`cd -P` + `pwd -P` 대조) · 복사 · 지우기는 root 0700 작업 폴더 `$PREFIX/.vp-install.*` 안에서 상대 경로로만 · 제자리 교체는 `$PREFIX` 바로 아래 이름의 `mv -T` 만 ·
+  단계별 되돌리기(못 되돌리면 지우지 않고 알림) · 지난 작업 폴더는 알리기만 · 설정 이전도 `cd -P` 대조 뒤 `./파일`. `$PREFIX` 아래 두 단계 이상을 경로로 지우거나 복사하는 줄 금지(시험) · 전제: 부모는 root 소유.
+  새 `$PREFIX` 는 umask 022(027 서버에서 0750 이라 영영 안 깔렸다) · 새 runtime 권한은 옛 권한 & 0755(없으면 0755).
+- `chown -R` 은 `vp_chown_retry`(사라진 파일 하나로 설치가 끝나지 않게 · 남은 것은 find 로 판정 · 확인 불가면 멈춤).
+
+- **정정(2026-12-12 · 반증 10회차 I L12)**: 위 원문의 '자리는 cwd 로 고정(`cd -P` + `pwd -P` 대조)' 와 '전제: 부모는 root 소유' 는 낡았다.
+  이름으로 들어가기는 `vp_enter_child` 하나(이름 lstat 이 링크 아님 · 들어간 곳과 `..` 의 장치:inode — 경로 글자 `pwd -P` 대조 금지 · 6회차 `ossecDbg6I` 가 고정) · 설치 폴더에 다시 들어갈 때는
+  `vp_cd_prefix`(장치:inode) · 설정 이전도 마디마다 `vp_enter_child` 뒤 `./파일`. 부모 소유는 전제가 아니라 **검사 후 거부**다(아래 D1).
+- 반증 10회차 I(2026-12-12 — 상세 경위는 `docs/rules/audits.md` 10회차 절):
+  - **위 길 판정(D1 · 사용자 결정 '거부 + 우회 인자')**: `vp_prefix_parent_ok` 를 `release-verify-lib.sh` 하나에 두고 install.sh · uninstall.sh 가 함께 쓴다(두 번째 정의 없음 — 시험).
+    아무것도 바꾸기 전(**정정(13회차 I L13-7) — 지금 순서**: 꾸러미 확인 → lib → 잠금 → 위 길 판정 → 포탈 단위 링크 확인 → 계정 → 서명 확인 · 10회차 판은 위 길 판정 → 단위 링크 → 잠금 → 서명 → 계정이었다 — 아래 '- 순서:' 줄)에 한 번 · root 말고 바꿀 수 있으면 끝 코드 1 · `--allow-shared-parent` 일 때만 알리고 계속.
+    첫 설치라 위 폴더가 없으면 가장 가까운 조상을 같은 규칙으로 보고 그 조상에 ACL(`ls -ld` 첫 칸 `+` · SELinux `.` 는 아님)이 있으면 판정 못 함(1). 바로 위 폴더는 sticky 여도 그룹 · 기타 쓰기 금지.
+    자동 업그레이드는 install.sh 를 부르지 않고 엣지 배포는 `--prefix` 없이 기본 경로(시험이 고정) — 기본 `/opt/vmware-portal` 은 걸리지 않는다.
+  - 잠금: `vp_install_lock`(root 전용 `/run` 자리의 `/run/vmware-portal-install.lock` · `flock -n` · 자리가 링크 · 일반 파일 아님 · 길이 root 전용 아님이면 열지 않음) — 설치 · 제거가 한 번에 하나(L1). flock 이 없으면 멈춤(닫히는 쪽).
+    **정정(11회차 I-M1 · N1)**: 10회차 판은 잠금 파일을 0644 로 만들어 권한 없는 계정이 쥐면 설치 · 제거가 멈췄다 → 잠금 파일은 root 0600 · 판정은 연 fd(장치:inode · 잡은 뒤 경로 대조 · 세 번) ·
+    root 0600 이 아닌 옛 파일은 그 잠금을 쥔 쪽만 지우고, 남이 쥐었으면 그 파일을 연 root 프로세스(실제 · 유효 uid)가 있으면 멈춤 · root 아닌 계정뿐이면 지우고 새로.
+    **다시 정정(12회차 — 사용자 결정 'root 전용 폴더 안으로')**: 위 두 판(옛 자리 파일 · 옛 파일 처리 · root 보유자 판정)은 회차마다 새 결함을 냈다(L-1 권한 없는 계정의 su 쥐기 · L-2 세 실행 겹침 · L-3 하위 프로세스 fd 상속) →
+    잠금은 `/run/vmware-portal-install/`(root 0700) 안 `install.lock` · 잡은 셸은 같은 스크립트를 자식으로 다시 실행해 기다리기만(자식 · 그 아래는 fd 없음) · 폴더 · 파일을 지우지도 옮기지도 않음 · 옛 자리 파일은 열지도 지우지도 않음 — 아래 '반증 12회차 반영 상세' · 신호 · 자리 가장자리는 '반증 13회차 반영 상세'.
+  - 5) 소유 변경은 작업 폴더 `.vp-install.*` 를 넘기지 않는다(`vp_chown_install_tree` · L1). 교체 ④ 도중 신호면 지금 상태를 알리고 128+신호로 끝냄(L13 — 되돌리지 않음).
+  - 단위는 `vp_unit_render`(같은 폴더 임시 파일 + sed 한 번 + `mv -f -T` — 실패하면 이전 단위 그대로 · L8) · 자리가 링크(mask)면 쓰지 않음 · 지난 단위 지우기는 일반 파일만(L7) · 포탈 단위 mask · 꾸러미 손상은 맨 앞에서 멈춤 ·
+    보안 단위를 포탈 단위보다 먼저 렌더(실패하면 깔지 않은 것으로 · 지난 보안 단위도 끄고 지움) · 설치 끝에 보안 단위 is-active 를 보고 알림(L9) · 막히면 처음 막힌 마디를 알림(L10 · `vp_sec_first_block`).
+  - `--prefix` 거부 추가: 링크(L5) · 단위가 가리는 자리 `/home` · `/root` · `/run/user` · `/tmp` · `/var/tmp`(`vp_prefix_unit_visible` — ProtectHome · PrivateTmp · systemd.exec(5) · install.sh 전용 —
+    `vp_check_prefix` 는 uninstall.sh 와 글자 그대로 같아야 해서 넣지 않음). 화면 안내 `mode.js installPrefixUnitVisible` 이 같은 규칙(셸 함수와 대조 시험 — `ossecDbg10S` 메인 절).
+  - uninstall.sh: 맨 앞(서비스 중지 전)에 설치본 확인 — 아니면 끝 코드 1 · `--force`(설치 폴더는 어떤 경우에도 설치본일 때만 지움)(L4) · 자리 고정(`vp_enter_child`) 뒤 그 자리에서 다시 확인하고 비움 ·
+    빈 폴더는 같은 장치:inode 일 때만 rmdir(L2) · `vmware-portal-keys` 링크 · 빈 도구 폴더까지 지우고 '유지' 와 '제거' 를 함께 알리지 않음(L3).
+  - `--purge`(사용자 결정 '만든 계정만 지움'): install.sh 가 포탈 계정을 새로 만들 때 설명 칸에 'VMware Portal service' 표지 · `vp_purge_marked_user` 하나(보안 서비스 계정과 판정 코어
+    `vp_account_made_here` 공유) · 표지 없는 계정은 지우지 않고 알림 · 남은 빈 그룹 정리(실기 6 · L6).
+  - 통째 실행 시험 `server/test/ossecDbg10I.test.js`(D2 — 사설 이름공간 + tmpfs 루트 + chroot · 대역 10개 · `env -i` · 표지 파일 없으면 아무것도 안 함 · 매 실행 뒤 호스트 `/` · 마운트 · `/etc` · `/etc/passwd` 그대로 단언) — CI root 단계.
+
+- (옮긴 원문 13회차 — `server/src/ossec/CLAUDE.md` 상한) 소켓 경로 stat 이 bigint 만인 이유: 숫자형 stat 은 realpathSync 와 공유 statValues 를 써 뒤의 모듈 경로가 링크를 풀지 않았다.
+
+## 게스트 출력 · 스크립트 — 옮긴 원문
+
+- 게스트 출력(`gpu/guestops.js`): /tmp 에 직접 두지 않고 전용 폴더에 — 이름이 명령줄에 보이기 **전에** `MakeDirectoryInGuest` 로 만들고 실행 줄은 확인만(`linuxRunLine` — 진짜 폴더 · 링크 아님 · 우리 소유 · chmod 700) ·
+  안 되면 '있으면 우리 것인지 확인 · 없으면 `mkdir -m 700`'(`outDirFallback`) · 113 이면 읽지 않음 — 실행기만 결과(`out-blocked`) · 다른 호출처는 던짐(`blockedAsResult`) · 우리 것이 확인된 폴더만 지움(정리는 로그아웃 전 — `holdLogout`).
+  옛 `set -C` 는 FIFO 를 막지 못했다(위조 통과 재현). `MakeDirectoryInGuest` · Windows 줄(`/s /c "…"`)은 실기 미검증.
+- 스크립트(`script.js`)는 고정 — 끼우는 값은 회차 표지 하나 · 읽기 전용 · 파일 본문 · 암호 해시 · 키를 내보내지 않음 · 줄마다 `timeout 20` · 잠금은 남이 먼저 못 만드는 곳에만(root /run · 자기 HOME) ·
+  rpm 은 끝났을 때만 · 포트 칸은 '-' 로 늘 · POSIX sh · ASCII · os-release 를 source 하지 않음. /etc/shadow 빈 줄은 계정 아님 ·
+  faillock: `\` 줄 이음 · `#` 뒤 버림 · sshd · login 의 include 사슬에 잠금(보통 파일만 · nolock/chain_unread) · 파일끼리 다르면 느슨한 쪽(deny 없으면 conf 값) · conf 는 수인 마지막 줄 · 수 뒤 글 · 딴 `conf=` 는 못 읽음 · rsyslog · syslog-ng 의 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 안에 `[/]` 금지.
+  Windows: .bat 이 `.ps1` 을 `-ExecutionPolicy Bypass` 로(그룹 정책이 막으면 '실행 정책' 못 읽음) · PowerShell 도우미 이름은 `Ossec` 접두(별칭이 함수보다 앞선다 — `RV` 가 `rv` 에 가려졌다).
+
+## 반증 10회차 반영 상세(2026-12-12)
+
+경위 · 재현 · 변이 수는 `docs/rules/audits.md` 'v3.87.4 OS 보안 점검 디버깅 10회차' 절.
+
+### 보안 서비스(`service/`)
+- **연결 상한**(S10-1): `MAX_CONN = RUN_VC_PARALLEL × CONFIG_RANGES.concurrency.max + CONN_SPARE(32)` = 96. 실행기 최대 동시 수(64)보다 작던 32 가 회차를 '응답 없음' 으로 멈췄다
+  (일꾼 64 에서 942건 실패 재현). 넘는 연결은 끊지 않고 받기를 멈춘 채 **기다리게** 한다(줄 128 · 4초 — 포탈 health 시한 5초보다 짧게) · 줄이 넘치거나 기다림 시한이면 끊되
+  세고 로그(1분에 한 줄) · `health.conn`(관리자 판본) · 요청 읽기 시한 `REQUEST_READ_MS` 15초. 시험이 부등식(실행기 상수 = 계약 상수) · fd 예산을 고정.
+- **시작 표지**(남긴 것 4): 토큰 확인 · 남은 소켓 확인 · 지우기 · 듣기는 `start.lock` 폴더를 mkdir 한 번으로 **잡은 쪽만**(`main.js withStartLock`) — 죽은 소켓이 남은 채 둘이 같은 순간
+  뜨면 20번 중 6번 둘 다 떴다. 30초 넘은 표지는 이름을 바꿔 치움 · 10초 기다려 already-running(끝 코드 3). 첫 설치의 토큰 겹쳐 쓰기 틈도 같이 막힌다.
+- **멈춤 감시**(S10-5 · `service/stallWatch.js`): 워커 스레드가 단조 시계 심박(Atomics)을 봐 60초 넘게 없으면 stderr 한 줄 + SIGKILL → 단위 `Restart=always` 로 다시 뜸(실기 미확인 —
+  `RestartPreventExitStatus=3` 은 SIGKILL 과 무관). 감시 자신의 차례도 늦었으면(통째 멈춤 · SIGSTOP) 판단하지 않는다. main 진입점에서 켠다.
+- **진단**(S10-3 · `main.js createDiag`): status 없는 오류 · 거부 · too-large · 정리 · 다시 판정 실패를 세고 같은 종류는 1분에 한 줄(`[ossec] 뜻밖의 오류(호출 X): 코드 — 첫 줄`) ·
+  `health.errors`(관리자 판본). 라우트는 500(503 제외)이면 `[ossec] 라우트 …` 한 줄 — 응답에 원문을 싣지 않는다.
+- 감독기(S10-4): 묻는 중 표지 `st.probing` — reconcile · spawnChild 가 본다(남의 서비스 무응답 때 둘을 띄웠다).
+- 노트 상한 `RUN_NOTE_MAX` 1600 — 실행기 최악 1,245자(`ossecDbg10R` 이 예산 ≤ 상한을 고정 · 노트를 더하면 둘을 함께 본다 · 넘으면 서비스가 끝을 조용히 자른다).
+- 실패 코드 글(`FAILURE_TEXT`): `guest-perm` · `guest-xfer` · `vm-stopped` 추가 · `vc-nobasis` · `acct-unconfirmed` 에 '30분 뒤 첫 주기 점검이 한 번 다시 확인'.
+
+### 판정(`judge.js` · `parse.js`) — 끊긴 출력(D1 · C5)
+- `NEED_FIELDS`(18항목 전부): 판정에 쓰는 칸이 하나라도 없으면 못 읽음(END 가 있어도). L-AC-03 은 pam_deny 가 빈 값이면 conf_deny 도 필요(`needFieldsOf`).
+- '칸 없음 = 기본값 · 꺼짐' 으로 추론하는 항목은 카탈로그 전수에서 L-AC-03(nolock 없음 = 잠금 있음 · deny 없음 = 기본 3회) · W-RD-01(정책 칸 없음 = 로컬 값 · deny 없음 = 켜짐) 둘뿐 —
+  `ABSENT_DEFAULT_CHECKS` · `parsed.end !== true` 면 판정하지 않는다. 나머지는 한 줄 표지값(W-AC-04 'absent' · L-SV-01 '-' · W-SV-01 registry+absent · W-AV-01 mode)이라 끊김에 안전.
+- 줄바꿈 없이 끝난 마지막 **항목 줄**(V · E · N)은 버림('lockout 10' 이 'lockout 1' 로 잘려 통과). H · END 줄은 둔다.
+- 칸이 모자라 못 읽은 수명 항목은 칸을 저장하지 않고 다시 판정하지 않는다.
+- 시험(`ossecDbg10S`): 온전한 출력 14가지를 글자 경계 전부(5,000곳+)에서 잘라 거짓 통과 · 실패 · 해당 없음 0 · **NEED 명세는 시험에 따로 적어** 모듈 값과 대조(모듈 값으로 짠 대조는 칸을 뺀 변이를 통과했다) ·
+  칸 이름이 스크립트에 있는지(Linux `V <id> <칸>` · Windows `'<id>' '<칸>'`).
+- L-FS-02(사용자 결정): 그룹 읽기(040)는 root · shadow 그룹일 때만 · 그룹 칸이 없으면 못 읽음 · GNU stat 의 UNKNOWN 그룹에 읽기가 있으면 실패(보수적).
+- W-PT-02(S10-7): 빌드 번호는 10진 3~6자리만 · 제품 종류 1 · 2 · 3 밖이면 '제품 종류 값을 모름(n)' — `lifecycle.windowsEol` 도 같은 규칙.
+
+### 스크립트(`script.js`) — 항목 줄 한 번에(D1)
+- Linux: `o` 는 모으기만(`Q`) · 항목 무리마다 `fl` 이 printf 한 번. Windows: `OssecOut` 은 StringBuilder 에 모으기만 · `OssecFlush` 가 `[Console]::OpenStandardOutput()` 에 Write 한 번
+  (`Console.Out` 은 자기 버퍼 크기로 쪼개 내보낸다). 출구 덫 · finally 에서 남은 줄을 내보내지 않는다 — 포탈의 대상 시한으로 읽다 끊기거나 kill 되면 끊긴 항목은 통째로 빠진다.
+  재현: 반증 `d1_partial` dash · bash 40/40 → 0/40 · strace 로 OSSEC1 을 실은 write 수 = 덩어리 수.
+- 사슬 걷기(faillock include)는 awk `system("test -f …")` 를 쓰지 않는다 — 셸이 만든 보통 파일 목록 `RL`(`/etc/pam.d/*` 와 그 줄의 절대 경로 한 단계)만 읽는다.
+  SIGCHLD 무시로 띄워지면 bash + mawk 의 system() 이 -1 이라 모든 파일이 '못 읽음' 이었다. 목록 밖 경로(둘째 단계 · `./x` · 하위 폴더 · 점 파일)는 못 읽음(타협 — 거짓 통과 · 실패가 아님).
+- Windows 실행 파일은 절대 경로(`.bat` 의 `"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"` · secedit · 감시 도우미) · OS 보안 호출만 `GuestProgramSpec.workingDirectory = C:\Windows\System32`
+  (L4 — cmd 는 이름만 준 실행 파일을 작업 폴더에서 먼저 찾는다 · 실기 미확인 · C: 가 아닌 설치면 실패할 수 있음).
+
+### 실행기(`runner.js`) · 계정 판정(`acctGate.js`)
+- **세 도구 한 판정 코어**(D2 · 사용자 결정): `acctGate.createAcctRun` 을 OS 보안 실행기 · OS 판별(`inventory/osScanner.js`) · 게스트 조사(`security/guestScanScheduler.js`)가 같이 쓴다 —
+  상태 기계(`createAcctBook`) · 계정 문 · 확인 · 디스크 기록 갈래 · 메모리 식힘(세 도구 공용) · 주기 판단 · 다시 로그인 규칙. 예전 두 도구는 확인 없는 '연속 3회' 차단기로 같은 기록
+  (`acct|<vCenter>|<계정>`)을 써서 일부 VM 만 거부하는 환경에서 그 vCenter 의 OS 보안 주기 회차까지 무기한 멈췄다. 도구별로 판정을 복제하지 않는다.
+- 기록 갈래(`acctStopKind`): vc-only(그 vCenter 에서 통한 적 없이 연속 3) · unconfirmed(확인하지 못함 · 옛 판 두 도구의 '연속 N회') · account(확인해도 거부 · 어디서도 안 통함 · 모르는 글 — 보수적).
+- soft 기록(vc-only · unconfirmed)은 멈춘 지 30분(`SOFT_RETRY_AFTER_MS`) 뒤 첫 **주기** 실행이 **한 번** 다시(사용자 결정 '다음 주기에 한 번 다시') — 그 vCenter 는 첫 통함까지 대상을
+  하나씩(probation — 추가 거부 ≤ 3) · 다시 멈추면 `RETRY_SPENT_MARK` 를 달아 수동 회복 · 확인된 끊김(account)은 soft 로 덮어 낮추지 않는다. 기록 파일을 못 읽는 동안은 계정 기록을 보지 않는다
+  (VM 단위 탐침이 판정). probation 은 거부 아닌 오류(Tools · 시한)에는 열리지 않는다(타협 — 그 vCenter 는 끝까지 하나씩 · 잠금 쪽으로 보수적) · 수동 회차에는 probation 이 없다.
+- 자동 재시도 예외는 위 하나와 **세션 끊긴 vCenter 의 다시 로그인 한 번**(D4 — fault `NotAuthenticated` 만 · 등록부 다시 읽음 · 위임 · 끔 · 점검중 · vCenter 인증 정지면 안 함 ·
+  끊긴 대상 · 남은 대상은 결과를 넣지 않고 노트 · 다음 회차에 앞으로) 둘뿐(authGuard 규칙).
+- 계정 전체 끊김은 그 회차가 그 계정으로 돌 예정이던 vCenter 전부에 기록(D5 — `planAccounts` · 예전 4/8). 계정 키 단위 기록 하나는 고르지 않았다 — 기록 id 에 소금 없는 비밀번호 파생 해시가 들어간다.
+- 수동 전체 회차는 VM 단위 정지 대상을 기본으로 **건너뛴다**(실패 코드 `vm-stopped` · 사용자 결정 '정지 VM 은 기본 건너뜀' — 수동 전체마다 거부 VM 수만큼 거부가 쌓였다) ·
+  `retryStopped`(라우트 `req.body.retryStopped === true` · 화면 '정지 대상도 다시 시도')일 때만 맨 뒤에 시도 · 고른 대상 회차는 건너뛰지 않는다. OS 판별 · 게스트 조사의 수동도 이제 30분 식힘(한 코어의 결과).
+- 등록부는 vCenter 시작 때 + 도는 동안 60초마다 다시 본다(L1 — 끔 · 위임 · 점검중이 되면 남은 대상을 시작하지 않음 · `vcPaused` 노트 · 감지 지연 ≤ 60초).
+- 오류 갈래(L2 · `guestops.guestErrorKind`): guest-perm(NoPermission · GuestPermissionDenied) · guest-xfer(포탈 ↔ ESXi 전송 단계) · vc-session · tools · error — 출처 표지 · fault 타입이 먼저, 문구는 좁게.
+  갈래마다 첫 3건 로그(이름 60자 · 사유 160자 · 토큰 가림) · 노트 '실행 실패 n대(상위 2)'. VM 단위도 `authStopFor`(탐침 규칙)로 묻고 못 읽음 정지는 결과를 넣지 않는다(L3).
+- 관리자 참조(L5 · `guestManagerRefs`): vCenter 를 시작할 때 한 번 얻어 게스트 작업 · 확인 호출에 넘긴다(moref 꼴 검사 — 아니면 예전처럼 조회).
+- `VC_PARALLEL` = `config.js RUN_VC_PARALLEL`(C1 — 서비스 연결 상한 산수와 한 값).
+
+### 회차 끊김 · 주기(C2)
+- `runs.cut`: 서비스가 `last-schedule` 의 `runningId`(null 또는 id 형식 — 아니면 400)를 받으면 끝 기록 없는 다른 회차를 닫는다(finished = 마지막 결과 시각 · done = 받은 결과 수 ·
+  note = `CUT_NOTE` · cut = 1) — 칸이 없으면(화면 보기) 닫지 않고, 시작 1분 안(`CUT_MIN_AGE_MS`)은 닫지 않는다(늦게 닿은 확인이 막 시작한 회차를 닫는 경합). begin 도 같은 꼴로 닫는다.
+- 실행기가 멈춘 회차(`run.halt` — 응답 없음 · 설치 필요 · 길 바뀜 · 뜻밖의 오류)는 끝 기록에 `halted: true` → cut.
+- `scheduleDue` · `nextScheduledAt` 의 `recentScheduled`(주기 회차 최근 2개): 그 슬롯의 주기 회차가 0개면 돎 · 1개이고 끝 기록이 없거나 cut 이며 따라잡기 창 안이면 **한 번 더** · 2개 이상이면 안 돎(`SLOT_RUNS_MAX`).
+- 포탈 업그레이드 대기 목록(`upgrade/manager.js restartBlockers`)에 도는 OS 보안 회차(`runningOssecRuns`).
+- 남긴 것: 응답 없음 한 번으로 회차를 멈추는 `STOP_RUN` 은 그대로(짧은 health 재확인은 하지 않음 — 연결 상한을 고쳐 잘 닿지 않는 길 · 멈추면 cut 으로 슬롯 한 번 더).
+
+### 수명표(`lifecycle.js`) · 매일 다시 판정
+- 내장 표는 제조사 문서와 대조(2026-12-12 · `verified='partial'` · `BUILTIN_LABEL` 하나를 출처 글 · 근거 글이 씀) — 줄마다 출처 URL · 대조일 · 'URL 받지 못함' · '다시 대조 못 함' 주석.
+  더함: Rocky · AlmaLinux 10 → 2035-05-31 · Debian 13 → 2030-06-30(LTS 끝) · Ubuntu 26.04 → **2031-04-30**(release-cycle 'May 2031' · 릴리스 노트 'April 2031' 이 어긋나 이른 쪽 — 늦은 쪽이 틀리면 한 달 거짓 통과).
+  고침: Ubuntu 22.04 · 24.04 → 5월 31일(예전 6월 30일 — 늦은 쪽이라 거짓 통과 쪽 오류). 넣지 않음: RHEL 10(정비 지원 종료일 확인 못 함 — 못 읽음). 대조 못 한 줄: RHEL 7 · CentOS 7/8 · Debian 9.
+- 다시 판정(사용자 결정 '매일 다시 판정'): `scheduleRejudge(kind)` 하나(코어 · 조각 · 양보 · 트랜잭션 공유)의 기준 시각을 **그 차례의 지금 시각**으로 — 차례는 표 바뀜 · 기동 · `maybeDailyRejudge`(10분마다 확인 · 24시간).
+  끝난 차례의 시각은 kv → `health.lifecycleBasisAt` · 현황 `lifecycleBasisAt` · 항목 `lifeBasisAt`(예외가 얹혀도 원래 항목으로). 90일 패치 항목 · 기록 · 지난 판정 · 수집 시각은 그대로.
+  업그레이드로 서비스가 다시 뜰 때 기동 차례가 새 표로 저장된 결과를 다시 판정한다(v3.78 칸 없는 저장분만 다음 점검까지).
+
+### 범위 알림 조각(C3 · S10-10)
+- 실행기 `presenceChunks`(256KB · 5000개) · 조각마다 `part`(0부터) · 마지막이 아닌 조각에 `more` · 한 조각이 거부되면 그 vCenter 의 남은 조각은 보내지 않음.
+- 서비스는 (회차 · vCenter) 마다 모았다가 마지막 조각에서만 범위 밖을 표시(보류 10분 · 열쇠 200 · 대상 20만) · `part` 로 차례 대조 — 앞 조각을 잃었으면(보류 시한 · 서비스 재시작) 이번에 표시하지 않고 `incomplete`.
+
+### 설정 · 라우트
+- 예외 정리(S10-6 · 사용자 결정): exception-add 가 기한이 지난 지 30일(`EXCEPTION_EXPIRED_KEEP_DAYS`)이 **넘은** 예외를 먼저 지우고 상한을 본다(딱 30일은 남김) · 지운 수는 서비스 응답 → 라우트 응답 `prunedExceptions` · 감사 로그 detail
+  (설정 문서에는 싣지 않음) · 현황 `limits.exceptionKeepDays`. 빼기(exclusion)는 그대로(결정 24).
+- **도구 권한**(X-1 · 높음): `routes/api/osSecurity.js` 의 등록 경로 10개 모두 첫 게이트가 `toolsPerm = requirePerm('tools')` — 조회 네 경로(`/tools/os-security` · `/checks` · `/runs` · `/service`)가 빠져
+  도구 권한 없는 viewer 가 200 을 받았다(다른 /tools 372 경로는 403 · 설계 결정 3 '도구 권한 + 법인 범위'). 설치 필요 503 보다 먼저 본다. 시험이 가짜 api 로 등록 경로 전부의 첫 게이트와 소스의 등록 줄 수를 대조.
+- 현황 `byVcenter[].busy`(S10-9 — 화면 '겹침' 열).
+
+## 옮긴 원문(11회차 — 2026-12-12 · `server/src/ossec/CLAUDE.md` 상한 때문에)
+
+- `supervisor.js`: 단위면 부르기만 · 자식 환경은 `childEnv` 의 고른 이름만(process.env 를 펼치지 말 것) · 끝 코드 3 이면 남의 것을 쓰고 1분마다 확인 · SIGTERM → 1.5초 → SIGKILL ·
+  걸린 자식은 health 3번 연속 무응답에 SIGKILL 후 재기동 · `OSSEC_PARENT_PID` · 1분마다 `reconcile`(mock 이 아니면 끝내고 다시 띄우지 않음) · 끝남은 exit · close · (pid 없는) error 중 처음 하나만.
+- id: vCenter id 는 등록부와 같은 규칙(`VC_ID_RE` — 1~128자 · 제어 문자만 거부) · 대상 id `vm|<idPart(vCenter id)>|<instanceUuid>`(안전 글자 밖 %XX · 짝 없는 대리 문자 %uXXXX).
+- 설치 안내(`installHint`): `canWriteOf` 판본에만 · `supervisorStatus` 에 싣지 않음 · install.sh 가 거부할 배치(앱 자리 · 설정 폴더 · 계정 · 포트 · 경로 `installPrefixOk` · 포탈 계정이 `SEC_USER`)면
+  명령 없이 `why` 만 · 4000 이 아니면 `--port` · 경로는 `shellArg`.
+- 서비스 폴더(`ossecDirFor`): 단위 `OSSEC_DIR`(StateDirectory `/var/lib/vmware-portal-sec`) · 자식 `CONFIG_DIR/ossec`(자식에 OSSEC_DIR 를 넘기지 않음).
+- 시작하지 못함(begin 전): `registry-unreadable` · `creds-unreadable`(데모 제외) · `no-targets`(회차를 만들지 않음 — 범위 알림은 보냄 · 주기는 슬롯마다 한 번 `presenceSlot`).
+- 후보에서 뺌: 꺼진 VM · 뺀 대상 · 끈 vCenter · 고른 대상 밖 · 위임 · vCLS 시스템 VM(`isSystemVm` → `skipped.system`).
+
+## 반증 11회차 반영 상세(2026-12-12)
+
+경위 · 재현 · 변이 수는 `docs/rules/audits.md` '반증 11회차 · 수정' 절. 사용자 결정 4건: 끊긴 회차는 지난 판정 기준에서 뺌 · 수동에도 probation · 게스트 조사 계정 단위 장부 · 화면 확인 시계 36초 이어 읽기.
+
+### 보안 서비스 · 판정(S)
+- **지난 판정 기준(S11-1 · 결정 a)**: 주기 회차가 시작할 때 바로 앞 주기 회차가 끊겼고(cut) 그 시작이 `CATCHUP_MS`(3시간) 안이면 `runs.resume_of` 에 적는다(보안 서비스가 스스로 가림 — 실행기 계약 그대로).
+  지난 판정 계산은 `handlers.js prevBasisOf` 하나 · 예외 얹기는 `itemsOf` · `prevItemsOf` 둘 — 현황 delta · 항목별 · 항목 상세 · 대상 상세 · 못 읽은 대상의 지난 판정이 같은 기준.
+  응답 칸: 이력 `cut` · `basis` · 대상 `prevAt` · 회차 `resumeOf`. 끊긴 회차의 결과 자체 · 수동 회차 · 다음 주 회차는 그대로. 3만 대상 성능: 적재 평균 그대로 · 조회 경로에 행마다 더한 일 없음.
+- **다시 판정 기준 시각(S11-2)**: `max(차례 시각, 행의 수집 시각)` — 차례 도중 들어온 더 새 수집을 이른 기준으로 덮어 '지남' 을 '통과' 로 되돌리지 않음(시계 역행 기동 차례 포함).
+- **시작 표지(S11-3)**: `service/startLock.js` 하나 — 표지에 쥔 pid · 그 프로세스가 죽었으면 바로 치움 · 30초 넘음 · 30초 넘게 미래(시계 역행)도 치움 · 표지를 못 잡은 시한은 `start-lock-busy` **끝 코드 1**
+  (단위 `RestartPreventExitStatus=3` 이 '다시 띄우지 않음' 으로 읽는 3 은 살아 있는 서비스가 소켓에 답할 때만) · 치우기 실패에 헛돌지 않음 · 놓을 때 자기 표지만.
+  교훈: 단위가 뜻을 정한 끝 코드는 확인된 사실에만 쓴다(시한 · 모름은 1).
+- **다음 예정(S11-4)**: `isCutRun(r, runningId)` — 지금 도는 회차는 끊긴 회차가 아니다 · 설정 조회 라우트는 서비스에 묻기 전에 실행기 상태를 넘긴다.
+- **아는 값만(S11-5)**: W-RD-01 `regKnown` · L-AC-03 `LOCK_MODULES` · L-SV-01 `CLEARTEXT_PORTS`(두 목록은 스크립트와 대조 시험) · 코드 → 글 표는 `textOf`(Object.hasOwn — `constructor` 류 코드도 '실행 실패'). L-SV-01 의 모르는 낱말('8080')은 이제 못 읽음(예전 실패).
+- 실패 글 `vc-nobasis-spent` · `acct-unconfirmed-spent`(C6 — '다시 시도해도 거부' · 주기는 더 시도하지 않음 · 계정을 고친 뒤 30분 뒤 지금 점검).
+
+### 실행기 · 계정 판정(R)
+- **대상 준비 공용(R11-M1)**: vCLS 제외 `isSystemVm` · Windows VM 에 Linux 공용 계정 안 씀 `guestCredsOf` · vCenter 안 차례 섞기 `shuffleTargets` · VM 단위 판단 `vmStopOf` 를 `acctGate.js` 에 두고 세 도구가 쓴다
+  (OS 판별 · 게스트 조사에 완충이 없어 그 기록이 OS 보안 주기 회차를 멈췄다). 게스트 조사는 고르는 VM 그대로 · 차례만 섞음 · 작업 계정에는 Windows 규칙 없음.
+- **기록 판단(L1 · L2)**: 주기의 기록 판단은 보기만(`peek`) · 통함은 같은 암호의 기록만 지움(같은 이름 · 다른 암호가 주기마다 3번씩 거부를 되풀이했다) ·
+  그 vCenter 의 '통함 없는 거부' 를 실행 · 도구를 가리지 않고 셈(`vcLanes` · 30분 창 — 멈춤을 당기기만) · 다시 시도의 한 번에 하나는 프로세스 하나 · `RETRY_SPENT_MARK` 는 다시 시도가 다시 멈췄을 때만.
+- 화면의 '정지 대상도 다시 시도' 는 다음 전체 지금 점검 한 번(202 로 시작하면 풂 — 11회차 W11-1).
+- **결정 ①** 수동 회차에도 probation(`manualProbation` — soft 기록이 있고 멈춘 지 30분 지난 vCenter 는 첫 통함까지 하나씩 · 고른 대상 회차도 같은 규칙 · 확인된 끊김 account 는 해당 없음).
+- **결정 ②** 게스트 조사는 같은 계정을 쓰는 작업들이 `createAcctRun` 하나를 함께 쓴다(장부 둘 — 공용 계정 · 작업 계정 · 장부 수명 30분 창 · 작업 계정은 같은 vCenter · 계정 키의 작업 무리에 기록을 함께).
+- **계정 잠금 상한(한 계정 키의 게스트 거부)**: 어디서도 안 통함 vCenter 1곳 3 · 둘 이상 4 · 게스트 조사 같은 계정 작업 J 개 4(예전 3J) · 처음 멈춤 `max(3, 동시 수 + 2)` + 확인 1~2 ·
+  다시 시도(주기 · 수동) vCenter 당 ≤ 3 · 세션 다시 로그인 추가 0 · 예외 둘 겹침 3 · 세 도구가 서로 다른 vCenter 에서 함께 시작하고 계정이 어디서도 안 통하면 장부마다 4(최악 12 — 계산값 · 남긴 것).
+- 게스트 작업(K1 · L7): 게스트가 계정을 받아들인 뒤의 오류(`logonAccepted` · 전송 실패)는 통함으로 봄 · 끝나지 않은 대상은 시한 판정이 먼저 · 크기 0 의 받기 실패는 빈 출력으로 분류에 맡김 · 받기 요청 자체 실패는 `error`.
+- L-AC-01: awk 가 읽은 줄이 0 이면 `E L-AC-01 fail`(못 읽음 — gawk 처럼 END 만 돌아 0 으로 통과하던 길). 노트 최악 1,323자(예산 1400 ≤ `RUN_NOTE_MAX` 1600).
+
+### 설치 · 제거(I)
+- L1 조상 ACL 은 링크를 푼 대상(`ls -ldL` — 매달린 링크는 거부) · L2 `vp_portal_account_ok`(맨 앞 — 계정이 있으면 같은 이름 그룹 필요 · 없으면 같은 이름 그룹도 없어야 · 그룹만 남았으면 멈추고 groupdel 안내) + `useradd --user-group` ·
+  L3 `vp_purge_keep_uid0` 가 표지 판정 앞(uid 0 은 이름과 무관하게 지우지 않음) · L4 `VP_PKG_FILES`(build-package.sh 가 늘 넣는 설치 파일 전부 맨 앞 확인 — 시험이 목록 대조) ·
+  L7 `vp_unit_tmp_sweep`(남은 단위 임시 파일 — 렌더 전 · 제거 때) · `vp_sel_spec`(semanage 규칙 '.' → '\.' · 예전 규칙도 지움) · 잠금 N1(위 정정).
+- 동작 변화(메인 수용): 계정 없이 같은 이름 그룹만 남은 서버는 설치가 멈춘다(보안 서비스 계정 규칙과 같음 — 대안 재사용 `useradd -g`).
+
+## 반증 12회차 반영 상세(2026-12-13)
+
+경위 · 재현 · 변이 수는 `docs/rules/audits.md` '반증 12회차 · 수정' 절. 12회차 반증의 중간 넷(S12-1 · R12-M1 ~ M3)은 모두 11회차 수정이 만든 것이었고, 계정 판정 · 설치 잠금은 회차마다 고친 줄이 새 결함을 만들어
+루트 규칙대로 **구조를 다시 설계**했다. 사용자 결정 5건: 포탈 전체 하나의 장부 · 설치 잠금 root 전용 폴더 · 3만 대상 조회 조각 + 양보 · 정지 대상 선택은 서버가 돌려줌 · 거부 상한 4 유지.
+
+### 계정 판정 — 포탈 전체 하나의 장부(R)
+- **장부**: 계정 키(`acctKeyOf`)마다 프로세스에 하나(`acctGate.js` LEDGER) — 세 도구 · 모든 실행이 같은 장부. **실행**은 장부에 붙는 손잡이(`createAcctRun` — 실행 문(동시 수) · 세션 공급자 · 기록 쓰기 · manual · `close()`).
+  **마당** = 그 계정에 붙은 실행이 하나라도 있는 동안 — 마지막 실행이 close 하면 끝나 vCenter 셈 · 장부 안 멈춤 · 줄을 지우고, 근거 없음(통함으로만 지움) · 굳은 끊김 · 근거는 이어 간다(시각이 아니라 상태로 정리 — 11회차 30분 창 경계 R12-K1 이 없어짐).
+- **셈**: vCenter 멈춤은 **서로 다른 VM 수**(같은 VM 의 되풀이 거부는 한 번 — R12-M1) · 계정 판정은 **거부 로그온마다**(같은 VM 을 다시 두드려도 실제 실패 로그온이라 상한에 든다).
+- **문**: 장부 문은 마당의 첫 통함 전 · 결정을 미룬 동안 · 확인 중에만 1 · 실행 문은 실행마다(R12-M3 — 게스트 조사는 작업마다 4) · vCenter 마다 줄(의심 · 다시 시도 vCenter 는 한 번에 하나 — 처음 멈춤의 '+ 2' 를 막음).
+- **확인 세션**: 장부에 붙은 실행들의 세션을 쓰고, 없으면 확인을 보내는 실행이 다시 로그인(게스트 조사도 — R12-M2). 확인을 판정하지 못하면: 거부 4가 vCenter 둘 이상이면 계정 전체(nobasis) · 모두 같은 VM 하나면 끊지 않음.
+- **기록 자리**: 출처별(`acct|<vCenter>|<계정>|vm` · `|vc-win` — R12-K2 같은 이름 · 다른 암호) · 옛 자리 기록도 읽음 · id 에 비밀번호 파생 값 없음. 메모리 상한: 장부 4,096 · 메모리 식힘 4,096 · 장부 안 vCenter 1,024.
+- **상한(무작위 겹침 시험으로 고정)**: 어디서도 안 통함 · 식힘 안 4(vCenter 하나면 3 — 무작위 300회 최악 4 · 세 도구 겹침 4, 11회차 8 ~ 12) · 식힘 뒤 주기 '한 번 다시' 5(탐침 1) ·
+  굳은 끊김 뒤 주기 0 · 수동은 누를 때마다 1 · 통하던 계정이 도중에 어디서나 거부: 그 순간 안에 있던 대상 + 3 + 확인 ≤ 2 · 처음 멈춤 max(3, 그곳 첫 거부 순간 안에 있던 수)(예전 max(3, N + 2)) ·
+  같은 이름 · 다른 암호 A3/B3 → A1/B1 → 0/0 · 30분 넘게 떨어진 작업 누적 3,4,4.
+- **사용자 결정 '상한 4 유지'**: 아직 한 번도 통하지 않은 계정(재시작 직후 · 암호를 바꾼 직후)에서 앞 실행이 거부 VM 둘을 남기면 다음 실행의 첫 거부 하나로 그 vCenter 가 멈출 수 있다(재현 12.9%) — 30분 뒤 주기 한 번 다시로 풀림. 상한 5 는 잠금 문턱 5 도메인에서 계정을 잠글 수 있어 고르지 않음.
+- 동작 변화(운영자가 느낌): 굳은 끊김이 이어지면 식힘 뒤 주기는 그 계정의 모든 vCenter 를 건너뜀 · 한 번도 통하지 않은 계정의 다시 시도 · 식힘 뒤 수동이 3번 → 1번.
+- 두 도구 응답에 식힘 길이 `coolMin`(계약 C9 — 화면 `authSkipText.js` 가 '30분' 을 박지 않음) · 다른 도구 `.bat` 실행 파일 절대 경로(nvidia-smi · tasklist · findstr · net) · 수동 회차 노트 '첫 통함까지 하나씩'.
+
+### 설치 · 제거 잠금(I)
+- 자리: `/run/vmware-portal-install/`(root 소유 · 그룹 · 기타 · 특수 비트 없음 · 새로 만들 때 0700 · 위 길 `/run` 도 root 전용) 안의 `install.lock` — 링크 · 폴더 아님 · 남의 소유 · 넓은 권한 · setgid · 파일이 링크 · FIFO 면 열지 않고 멈춤(바로잡지 않음).
+- 구조: 잠금을 잡은 셸(부모)은 일하지 않고 같은 스크립트를 같은 인자로 `"$BASH" -- "$self" "$@" {VP_LOCK_FD}>&-` 로 다시 실행해 기다린 뒤 자식의 끝 코드로 끝난다 — 자식과 그 아래(runuser · setpriv · systemctl · node)는 구조상 잠금 fd 를 갖지 않는다.
+  불변식 ① 다른 계정은 열 수 없음 ② 폴더 · 파일을 지우지도 옮기지도 비우지도 않음(모든 실행이 같은 inode 를 다툼) ③ fd 는 부모만 ④ 부모는 끝내는 신호 표 전부(13회차 — `VP_TERM_SIGNUMS` 53개)를 받아도 자식이 끝날 때까지 기다림 ⑤ 자식은 표지(부모 pid:fd)와 `/proc` 장치:inode 를 대조 ⑥ 옛 자리는 쓰지 않음.
+- 걷어 냄: 옛 0644 처리 · `vp_lock_root_holders` · 경로 대조 재시도 · `VP_INSTALL_LOCK`. 옛 자리 `/run/vmware-portal-install.lock` 은 열지도 지우지도 않음(v3.87.4 와 이 판을 같은 순간에 함께 돌리면 서로 막지 않음 — 문서에 '두 판을 겹쳐 돌리지 않는다').
+- 순서: 꾸러미 확인 → lib → 잠금 → 위 길 판정 → 포탈 단위 링크 확인 → 계정 → 서명 확인. 하네스 `/dev` 는 공용 헬퍼 `server/test/_nsDev.js`(장치마다 bind + `remount,bind,ro` · 호스트 장치 uid:gid 까지 단언 — 6I · 10I).
+- 단위 임시 파일 이름 `.<단위>.vp-tmp.XXXXXX`(`vp_unit_tmp_name`) · 그 꼴만 지움(관리자 `.backup` · `.rpmnew` 는 건드리지 않음) · 위 경로가 폴더가 아니면 `vp_prefix_dir_ok` 가 맨 앞에서.
+
+### 보안 서비스 · 판정(S)
+- **지난 판정 모델(S12-1)**: 못 읽은 행은 '가장 새 판정' 을 지난 판정으로 갖고, 그 판정이 견준 판정(`prev_base`)과 그 판정을 낸 회차(`prev_run`)를 함께 둔다 · 건너뛰기는 **판정된 결과**에만 · 잇는 고리 전체(`resumeChainOf` · 상한 16 · S12-2) ·
+  기준을 정하는 곳은 `prevBasisOf` 하나. 교훈: 칸 하나가 두 뜻(알려진 판정 · 견줄 기준)을 지면 한 갈래를 고칠 때 다른 갈래가 무너진다.
+- **큰 조회 조각 + 양보(S12-4 · 결정)**: 현황 · 항목별 · 항목 상세 · 대상 목록을 생성기 코어 하나로 — 동기 판 `query`(시험 전용) · 양보 판 `queryAsync`(서비스 호출) · 읽기 전용 둘째 연결 `openOssecReadDb` 의 읽기 트랜잭션 스냅샷 안에서 500행씩 · 15ms 조각마다 루프를 내줌 ·
+  합류는 아직 시작 전이거나 같은 세대일 때만 · 계산 중 세대가 바뀐 값은 캐시에 남기지 않음 · `journal_size_limit`(조회가 쉼 없이 이어지면 WAL 이 255MB 까지 컸다 → 10.4MB). 예전 판과 1,890건 대조 같음 ·
+  3만 대상 최악 부하 health 시한 초과 49 → 0 · 루프 정지 최대 951ms → 38ms. 교훈: 양보하는 집계는 쪽마다 읽기만으로는 한 시점이 아니다 — 스냅샷과 세대 규칙을 함께 둔다.
+- 시작 표지 놓기는 자기 표지만(owner 가 내 값 · 또는 내가 만든 그 폴더 — 장치:inode:생성 시각 · S12-3) · `-spent` 글은 '다시 시도(첫 주기 점검의 한 번 또는 지금 점검)도 거부됨'.
+- **계약 C8 · 표지**: 라우트 회차 칸은 허용 목록(`RUN_KEYS_ALL` — retryStopped · id · started · trigger · finished · cut · resumeOf · clientRef 는 모든 판본 · actor 는 관리자 판본 · 수 넷은 범위 없는 계정) ·
+  `POST /run` 은 본문 `clientRef`(형식 `/^[A-Za-z0-9_-]{8,40}$/` — 밖이면 null)를 실행기에 넘기고 202 에 되돌림(감사 로그에 싣지 않음) · 실행기 `runnerStatus()` 의 running · last 에 retryStopped(수동 전체만) · clientRef.
+
+### 화면(W)
+- 정지 대상 선택의 수명은 지켜보기 상태 기계 `pick` — 풀리는 증거는 그 POST 의 202(같은 clientRef) 또는 실행 상태의 같은 clientRef 회차(retryStopped true)뿐(남의 회차를 내 것으로 보지 않음 — 메인 결정: 시계 비교 ±10분 대신 표지 대조) ·
+  결과를 모르는 기다림에는 시한(보류에는 시한) · POST 를 스스로 다시 보내지 않음.
+- 쓰기 결과는 공용 `writeOutcome.js`(`settingsOutcome` · `runOutcome`) — 모르면 '저장됐는지 모릅니다' · 폼 · 편집을 남김 · 답 없는 쓰기 · 5xx 도 '모름'(예전 '다시 해 보세요' 는 이미 닿은 쓰기를 두 번 하게 했다).
+- 못 읽은 · 겹친 대상의 이력 basis 줄은 '(끊긴 회차 · 알려진 지난 판정)'(S12-1 새 모델 — 그 줄에 없는 비교를 말하지 않음) · 한 번 더 도는 회차는 '다시 도는 회차'.
+
+## 반증 13회차 반영 상세(2026-12-13)
+
+경위 · 재현 · 변이 수는 `docs/rules/audits.md` '반증 13회차 · 수정' 절. 13회차 반증은 높음 0 · 중간 3(R13-M1 ~ M3 — 장부 가장자리) · 낮음 25. 구조(장부 · 잠금 · 지난 판정 모델 · pick)는 그대로 두고 가장자리를 닫았다.
+사용자 결정 4건: 두 도구(깊은 검색 · GPU 게스트 수집)도 장부에 · 판정 못 한 확인은 한 번 다시 뒤 수동 회복 · '정지 대상도 시도' 회차 표지를 보임 · secResidual1127G2Sudo `/dev` 는 같은 헬퍼로.
+
+### 계정 판정 — 장부 가장자리 · 다섯 도구(R)
+- **R13-M1 확인 후보는 사실**: 후보는 '통했고 그 뒤 거부하지 않은 VM'(다섯 도구 모두 통함에 vmId) · 계정 확인은 거부가 없던 vCenter 의 후보부터 · 거부한 vCenter 의 후보 거부만으로 계정을 끊지 않음 ·
+  6시간 안에 통한 vCenter 도 마지막 통함 뒤 서로 다른 VM 셋이면 그 vCenter 후보로 확인(통함 → 셈 지움 · 거부/판정 못 함 → 그 vCenter 만 멈춤).
+- **R13-M2(결정 '한 번 다시 뒤 수동 회복')**: 이어진 무른 끊김이 다시 판정 못 하면 굳은 끊김 + 표지 — 30번 합 4(반증 15).
+- **R13-M3**: 끊김 동안 장부 문 1(굳은 끊김 뒤 수동은 누를 때마다 1 — 마당이 이어져도).
+- **cap(수정 중 발견 — 원본에도)**: 거부가 나면 장부 안 수를 늘리지 않음(깨끗한 통함 · 확인 통함에서 풂) — 물결을 넘어 붙어 있는 실행이 '그 순간 안 + 3' 을 깼다(300회 중 12회 · 최대 +11 → 2,400회 최악 +2) ·
+  닫힌 줄은 '셈 + 그곳 안 < 3' 일 때만 들임(처음 멈춤 +1 34/1,000 → 0) · 확인 고리가 결론 없이 끝나도 셈이 찬 vCenter 는 멈춤(안전망).
+- L1 끊김 기록을 쓴 계정(원래 표기)으로 관리자 해제 판정 · L2 기록 쓰기는 가드마다 · L3 본 멈춤은 그 실행이 끝날 때까지 · L4 `peekAcctStop` 하나 · L5 끊김 · 근거 없음 장부는 8,192 까지 덜어내지 않음 ·
+  C10 OS 판별 응답에 `threshold`(화면 `authSkipText` 는 응답 값 · 없으면 숫자 없이) · 작업 계정 VM 기록은 같은 작업 계정 무리로(`jobVmGuardOf` — 11R '결정 ② · L2' 흔들림의 원인: 두 작업이 같은 VM 을 다시 두드림) · C11 'begin' 에 `retryStopped`.
+- **결정 1 — 심층 검색 · GPU 게스트 수집도 같은 장부**: `createAcctRun` · 대상 준비(`isSystemVm` · `guestCredsOf` — Windows VM 에 Linux 공용 계정 금지 · `shuffleTargets`) · 정지 기록 공용.
+  심층 검색 수동 한 번(최대 500대): 어디서도 안 통하면 4 · 식힘 안 0 · 그 뒤 누를 때마다 1(예전 최대 500) · 손으로 넣은 계정은 `|input` 자리 · 응답 `auth` · 건너뛴 사유는 vCenter 마다 한 줄(화면이 VM 오류보다 먼저 — `deepSearchProbeText.js`).
+  GPU 게스트 수집: 포탈 전체 4 · 다음 폴 0(예전 VM 마다 1) · 진단 `acctSkippedVms` · `acctUnread` · `vcAcctStopped` · `acctCut` · 결과 행 `acctSkipped`(실패가 아니다 — 중앙 정제 `central/gpuGuestDiag.js` 화이트리스트 · 화면 `gpuGuestAcctText.js`) · `lastRun.acctSkippedVms`(범위 계정 응답에는 없음).
+- 상한 표(한 계정 키의 게스트 거부 로그온 — 다섯 도구): 어디서도 안 통함 · 식힘 안 3(vCenter 하나) / 4 · 주기만 5 · 굳은 끊김 뒤 주기 0 · 수동 누를 때마다 1 · 통하던 계정 전부 거부 = 첫 거부 순간 안 + 3 + 확인 ≤ 2 · 확인 판정 못 함 = 그 순간 안 + 3 + 한 번 다시 1 ·
+  처음 멈춤 max(3, 그곳 안) + 확인 거부 ≤ 1 · 같은 작업 계정 두 작업 3 · 확인 호출 거부는 계정 확인 ≤ 2 · vCenter 확인 ≤ 1(그 vCenter 마다). 시험 `ossecDbg13R`(무작위 2,000 · 2,400 · 400회).
+- 교훈: setTimeout 하네스가 놓친 차례(그 순간 놀던 실행 · 차례를 얻고 시작 전)를 빠른 양보(setImmediate) 하네스가 찾는다 — '그 순간 안' 상한은 자리를 얻은 대상으로 세고 놀던 실행이 늘리지 못하게 해야 참.
+
+### 설치 · 제거 잠금(I)
+- **끝내는 신호 표 하나**(`release-verify-lib.sh` `VP_TERM_SIGNUMS` — signal(7) Term · Core 가운데 bash 가 잡는 것 전부 · RTMIN ~ RTMAX · `vp_term_sigs_init` 이 `kill -l` 한 번 · 못 만들면 잠금 거부):
+  부모(`vp_trap_term_sigs ':'` — 견딤) · 자식(`vp_sig_stop` — 돌던 명령이 끝난 뒤 128+n · 처리 안에서 뒤 신호는 버림) · 교체 구간(`vp_swap_trap` · `set +e`)이 함께 쓴다.
+  부모는 `vp_exit_like` 로 자식의 끝을 신호 꼴 그대로 넘김(128+n 이 코어 아닌 끝내는 신호 · KILL 이면 같은 신호로 스스로 — Ctrl-C 면 감싼 스크립트도 멈춤). 못 막는 것: KILL · 예약 실시간 32 · 33.
+- 자리: 바로 위 폴더 sticky 거부 · 잠금 파일도 root · 그룹/기타 권한 없음 · 틀리면 '바로잡기' 가 아니라 '폴더째 치우기' 안내(연 fd 가 남는다) · mkdir 실패는 원문 사유 · 위 길 사유는 문장. `SCRIPT_DIR` 은 `CDPATH= cd --`.
+- 하네스: `/dev` 통째 묶기 스윕은 뜻으로(`_nsDev.js findWholeDevBinds` · 저장소 시험 전체 · 표본 `fixtures/devBindSweep.json`) · secResidual1127G2Sudo G4 는 `nsDevCoverLines` + 앞뒤 장치 단언 · CI root 단계 목록에 추가.
+- 교훈: 신호 처리를 '기본으로 되돌린 뒤 알림' 으로 쓰면 표준 오류가 끊긴 환경에서 알림이 SIGPIPE 로 끝을 바꾼다(처리 안에서는 버리고 `set -e` 를 끈다) ·
+  node 는 실시간 신호로 끝난 자식을 exit 에서 code 0 으로 알린다(그 갈래 시험은 waitpid 상태로) · bash 는 예약 실시간 32 · 33 에 처리기를 걸지 못한다 · `CDPATH` 는 같은 이름의 다른 폴더로 들어가게 한다.
+
+### 보안 서비스 · 판정(S)
+- **S13-1** 뺀 대상 목록(`state=excluded`)도 쪽 · 양보 — `idPages`(id 500개 쪽 · 없는 id 도 셈) + 요약 칸 문장 `oneSum` + 쪽마다 yield. 답은 예전 판과 같음(직접 대조 63건 다름 0) · 3만 · 뺀 대상 5,000 최장 정지 85 ~ 93ms → 19 ~ 25ms.
+- **S13-2** 시험 공백 다섯(N13 · N14 쪽 넘김 — SQL 로 따로 센 수와 대조 · N1 · N17 마지막 연결이 닫혀야 `-wal` · `-shm` 이 사라짐 · N19 읽기 연결 PRAGMA). 스윕: 생성기 코어 조회 전부(`planOf` 보기 × state 갈래 — 소스에서 읽음)가 동기 = 양보 · 조각당 읽은 행 ≤ 2,000.
+- 설정 문맥 기억(원문이 같으면 다시 해석하지 않음 · 깊게 얼림) — 예외 5,000 설정 health 한 번 최대 22.5 ~ 35.1 → 8.6 ~ 10.9ms.
+- **계약 C11**: `runs.retry_stopped`(INTEGER 0/1 · `ensureColumn` 이주 — 옛 회차 0) · 'begin' 의 `retryStopped === true` 만 1 · `runView` 는 정확히 1일 때만 true(회차 목록 · 현황/health `lastRun` · 끝 기록). 포탈이 다시 시작해도 마지막 회차 표지가 남는다.
+- 교훈: 같은 코어를 두 판이 쓰면 '동기 = 양보' 대조는 코어 자체의 결함(쪽 넘김)을 못 잡는다 — 코어 밖의 기대값(SQL 로 따로 센 수)과 함께 둔다.
+
+### 화면(W)
+- **W13-1(구조)** 표지의 수명을 기다림에서 뗐다 — `pick.refs`(이 화면이 지금 선택으로 보낸 POST 의 표지 · 상한 8 · 24시간 · 사람이 바꾸거나 풀리면 비움) · 시한으로 내린 뒤 · 다시 누른 409 뒤의 증거(running · last · recentRefs)로도 푼다.
+  'unread' 로 내린 뒤 목록을 실은 성공 응답이 기억한 표지를 보이지 않으면 'unseen'. 속성 시험은 가짜 세상이 표지를 따로 세어(거울) 매 사건 대조한다.
+- **W13-2** 기다림은 시한 **뒤에 보낸** 읽기가 닿은 뒤에만 내린다(없으면 곧바로 한 번 읽음) — 글('보이지 않음')의 근거와 내리는 조건이 같다.
+- **W13-3 · 결정 ①** 모든 지금 점검 POST 에 `clientRef`(`{clientRef}` · `{targetIds, clientRef}` · `{retryStopped:true, clientRef}`) — 결과 모름 알림의 수명은 상태 기계 `unk`, 그 표지의 회차가 보이면 '시작한 것을 확인했습니다'.
+  선택을 푸는 증거는 여전히 **선택을 실은 표지 ∧ retryStopped true** 회차뿐(선택 없는 POST 표지는 기억에 넣지 않음).
+- **결정 ② · 불변식 P5**: 선택이 켜져 있고 결과를 모르는 선택 POST 가 있으면(기다림 · 24시간 안의 기억 표지) 다시 누른 전체 점검은 선택을 싣지 않는다(`post.held` · 선택 글 머리와 결과 글 꼬리로 알림).
+  다시 싣는 때는 셋뿐 — 증거로 정해짐 · 사람이 선택을 풀었다 다시 고름 · 기억 24시간이 지남. 그래서 기억은 많아야 하나(상한 8 은 방어 줄).
+- **W13-4** 주기 설정 '모름' 뒤 다음 읽기가 보낸 값과 견줌(같음 → '저장돼 있습니다' · 다름 → 지금 서버 값).
+- **결정 ③** 띠 · 지금 회차 머리 · 마지막 회차 머리 · 전체 현황 마지막 회차 줄에 '정지 대상도 시도' — 실행기 칸이 먼저, 없으면 회차 기록 칸(C11 `retryStopped` — 참거짓만).
+- 쓰기 결과 글은 공용 `writeOutcome.js` 그대로 · 409 busy 글은 서버 글 그대로(띠 표지가 그 회차를 밝힘).
+
+## 반증 14회차 반영 상세(2026-12-14 ~ 15)
+
+경위 · 재현 · 변이 수는 `docs/rules/audits.md` '반증 14회차 · 수정' 절. 14회차 반증(스냅샷 d3a65b9c4)은 높음 0 · 중간 3(R14-M1 ~ M3 — 13회차에 처음 장부에 든 GPU 게스트 수집의 SSH 길 · 장부 밖 로그온 길) · 낮음 25.
+사용자 결정: 중간 3건을 고친 뒤 게시(낮음은 다음 판) · 두 길(게스트 테스트 · 게스트 계정 추가)도 장부에 · CI 서버 시험을 나눠 병렬.
+
+### 계정 판정 — SSH 길 · 일곱 도구(R)
+- **R14-M1 ① SSH 거부는 비밀번호가 서버에 닿았을 때만**: `proxy/sshExec.js` 한 번만 모드(`singlePasswordAttempt`)는 먼저 `none` 으로 서버가 받는 방식을 묻고(RFC 4252 5.2 · OpenSSH 클라이언트 순서)
+  password 가 있으면 password 한 번 · 없고 keyboard-interactive 가 있으면 k-i 한 번 · 둘 다 없으면 보내지 않는다 — `onPasswordSent` = 서버가 받는 방식으로 비밀번호를 실제로 보냄(빈 비밀번호 포함).
+  GPU SSH(`gpu/sshCollect.js`)는 보냈을 때만 `authFailed`(장부의 거부 · VM 기록) · 아니면 `sshPwRefused`('SSH 비밀번호 로그인을 받지 않음' — 계정 거부가 아니다). 대가: 로그인마다 왕복 하나(v3.25 전과 같은 수).
+  교훈: '보냄' 알림은 보낸 순간이 아니라 **서버가 그 방식을 받는다는 것을 안 뒤** 에 울려야 '방식 불허' 와 '틀린 비밀번호' 를 가른다(예전 처리기는 첫 시도로 password 를 골라 publickey 만 받는 서버에도 알림이 울렸다).
+- **R14-M1 ② 공용 VM 기록(`vm|`)은 어느 방식도 계정을 받아들이지 않았을 때만** · 게스트 작업이 받아들이고 SSH 만 비밀번호를 거부하면 SSH 폴백 전용 `ssh|<vc>|<vm>`(GPU 게스트 수집 · 게스트 테스트만 봄 —
+  있으면 auto 가 SSH 로 넘어가지 않음 · SSH 로 통하면 지움 · 지문이 바뀌면 풀림). ssh| 가 없으면 그 SSH 거부는 장부가 세지 않아(계정은 통함) 폴마다 1 이 쌓인다.
+- **R14-M2 SSH 비밀번호는 로그인 한 번에 한 번**: `collectVmGpuSsh` · `detectPhysicalGpu` 도 한 번만 모드. 스윕(`ossecDbg14R`) — `withSsh` 호출부 표(한 번만 7파일 9곳 · 예외 17파일 29곳 장비 수집 · 배포) ·
+  장부를 쓰는 파일은 `withSsh` 를 직접 부르지 않는다. 상한 표의 수가 SSH 길에서도 실패 로그온 수다(재현 8 → 4).
+- **R14-M3 장부를 쓰는 도구는 일곱**(사용자 결정 '두 길도 장부에'): + GPU 게스트 테스트 · 게스트 계정 추가 — 공용 손잡이 `guest/acctManual.js`(`createManualAcctRun` — 수동 실행 하나 · 그 vCenter 의 끊김만 알림) ·
+  대상 준비 공용(vCLS · Windows VM 에 Linux 공용 계정 금지 · 손으로 넣은 계정 `|input`) · 건너뛴 VM 은 응답 행에 사유(테스트 `acctSkipped` · 계정 추가 `skipped` — 실패 수에 넣지 않음).
+  식힘 안 0 · 그 뒤 누를 때마다 1(재현: 식힘 안 테스트 확인 호출 12 · SSH 24 → 0 · 계정 추가 12 → 0 · 31 · 62분 뒤 1).
+  VM 단위 기록은 그 VM 의 주기 도구가 쓰는 계정일 때만 쓰고 지운다. 계정 추가는 그 기록이 있는 VM 을 건너뛰고(심층 검색과 같음), 게스트 테스트는 시도한다(멈춘 VM 을 다시 확인하는 길 — 계정 단위는 장부가 막음).
+  게스트 테스트의 받아들임(확인 호출 · SSH 로그인 · 결과)은 장부의 통함(같은 `succeed` · 같은 세대 규칙) — 그 vCenter 의 계정 기록이 풀린다(다른 vCenter 의 기록은 그대로).
+  auto 테스트는 게스트 작업이 계정을 거부하면 SSH 로 보내지 않는다(폴러 v2.590 F2 와 같게 — 예전 VM 하나에 3).
+- R14-L2 확인 후보는 게스트 작업으로 받아들인 VM 만(SSH 로만 통한 VM 은 통함이되 후보 아님) · R14-L7 폴러도 `vmStopOf` — 정지 기록 파일을 못 읽는 동안은 인증 실패가 아니라 건너뜀(`acctUnread`).
+- 상한 표(14회차 줄 — 13회차 표에 더함): SSH 길도 같은 수(거부 1 = 실패 로그온 1) · 게스트 테스트 · 게스트 계정 추가 식힘 안 0 · 그 뒤 누를 때마다 1 · ssh| 는 VM 마다 자격증명 하나에 1(장부 밖 — 남긴 것).
+- 13회차 절의 '다섯 도구' 는 그때의 기록이다(이제 일곱). '포탈 전체 4' 는 **프로세스(중앙 · 엣지 각각)마다**다(R14-L8 — 화면 글은 '이 수집을 돌린 포탈(중앙 또는 그 엣지) 안에서').
+
+### CI · 설치 root 단계(메인)
+- **서버 단위테스트는 job 셋**(`server-tests` matrix 1..3 · `node --test --test-shard=N/3` — 인자는 `server/package.json` test 와 같음 · 시험 `ciShard3875`): 12-13 부터 러너 처리량이 약 2.8배 느려져 한 job 45분 시한에 두 번 걸렸다(시험 실패 0).
+- root 단계가 GitHub 러너에서 처음 돌며 드러난 환경 의존 셋(반증 14회차 I L14-1 이 미리 짚음 — 러너에서 실제로 막혀 중간으로 셈): G3b 는 저장소를 링크하지 않고 /tmp 고정물에 복사(러너 `/home/runner` 0750 — 서비스 계정이 못 지남) ·
+  G4 대조는 감지기가 잡은 sudo 줄에 `ENV=` 가 있을 때만(러너 sudo 는 싣지 않음 — 진단만) · L13-3 은 mkdir 글 두 꼴(GNU · 러너). 교훈: **CI 의 root 단계에 새 시험을 넣으면 머지 전에 러너에서 한 번 돌았는지 본다**(시한으로 취소된 실행은 그 단계를 건너뛴다).

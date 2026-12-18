@@ -194,15 +194,26 @@ function routeEntryFor(key) {
 
 /* ── 이벤트 루프 창·스톨 ────────────────────────────────────────── */
 /**
+ * 창에 싣는 CPU 필드(perf/cpuUsage.js — 한 코어 = 100%). 못 읽은 값은 null(0 이 아니다). 표본기가 없거나 첫 창이면 전부 null.
+ * mainPct · libuvPct · otherPct 는 리눅스 /proc 에서만 나온다.
+ */
+const CPU_KEYS = ['cpuPct', 'cpuUserPct', 'cpuSysPct', 'mainPct', 'libuvPct', 'otherPct', 'threads'];
+function cpuFields(cpu) {
+  const o = {};
+  for (const k of CPU_KEYS) o[k] = cpu && Number.isFinite(cpu[k]) ? cpu[k] : null;
+  return o;
+}
+
+/**
  * 30초 창 요약 기록(util/loopLag.js 가 호출). max 가 임계를 넘으면 hang 이벤트로 남긴다.
  * 이 함수는 창이 닫히는 시점에만(30초마다 1회) 불린다.
  */
-export function recordLoopWindow({ maxMs = 0, p99Ms = 0, meanMs = 0, windowMs = 30_000, eluPct = null } = {}) {
+export function recordLoopWindow({ maxMs = 0, p99Ms = 0, meanMs = 0, windowMs = 30_000, eluPct = null, cpu = null } = {}) {
   try {
     reapInflight();   // 30초마다 1회 — 버려진 응답을 진행 중 목록에서 치운다
     const st = loadPerfSettings();
     const now = Date.now();
-    const w = { ts: now, maxMs: Math.round(maxMs), p99Ms: Math.round(p99Ms), meanMs: Math.round(meanMs * 10) / 10, windowMs, eluPct };
+    const w = { ts: now, maxMs: Math.round(maxMs), p99Ms: Math.round(p99Ms), meanMs: Math.round(meanMs * 10) / 10, windowMs, eluPct, ...cpuFields(cpu) };
     lastLoopWindow = w;
     if (!st.enabled) return w;
     loopWindows.push(w);
@@ -393,6 +404,9 @@ export async function measureNow({ samples = 60 } = {}) {
 const round2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
 
 /* ── 화면용 스냅샷 ──────────────────────────────────────────────── */
+/** 가장 최근 30초 창(CPU 프로파일 기록에 그 순간 CPU 를 함께 남긴다). */
+export const lastLoopWindowOf = () => lastLoopWindow;
+
 export function perfSnapshot({ routeLimit = 60, slowLimit = 100, hangLimit = 100 } = {}) {
   reapInflight();
   const st = loadPerfSettings();
@@ -410,6 +424,8 @@ export function perfSnapshot({ routeLimit = 60, slowLimit = 100, hangLimit = 100
     loop: {
       last: lastLoopWindow,
       windows: downsampleMax(loopWindows, 240),
+      // CPU 추이는 CPU 최댓값을 보존해 줄인다(루프 지연 최댓값 기준으로 줄이면 CPU 피크가 빠질 수 있다).
+      cpuWindows: downsampleMax(loopWindows, 240, 'cpuPct'),
       windowCount: loopWindows.length,
       stallWindowCount: stallWindows(loopWindows, st.hangLagMs).length,
       // loopLag 모니터가 꺼져 있으면 창이 안 들어온다 — '데이터 없음' 의 이유를 단정하지 않고 그대로 알린다.

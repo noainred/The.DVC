@@ -36,6 +36,7 @@ import { logDir } from './logsettings.js';
 import { periodKey } from './csvlog.js';
 import { portalParts, portalMs } from '../util/dayKey.js';
 import { unguardCell } from '../util/csv.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const BOM = '﻿';
 const HEADER_FIRST = '시각';        // 헤더 행 식별(파트 파일마다 헤더가 붙는다)
@@ -310,7 +311,7 @@ async function scanFile(file, ctx) {
       n += 1;
       if (n % YIELD_EVERY === 0) {
         if (Date.now() - ctx.started >= ctx.maxMs) { ctx.truncated = true; ctx.stop = true; break; }
-        await new Promise((resolve) => setImmediate(resolve)); // 이벤트 루프 양보
+        await yieldTurn(); // 이벤트 루프 양보
       }
     }
   } catch {

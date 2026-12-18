@@ -53,7 +53,7 @@ test('④ BIG_JSON_SMALL 사유 — 라우트 파서 한도와 실제 본문', (
   assert.match(src, /'collector:\/idrac-scan': '[^']*1MB/);
   const col = read('server/src/routes/collector.js');
   assert.match(col, /post\('\/bmstor-collect', tokenFirst\('bmstor-collect'\), express\.json\(\{ limit: '1mb' \}\)/);
-  assert.match(col, /post\('\/idrac-scan', tokenFirst\('idrac-scan'\), express\.json\(\{ limit: '1mb' \}\)/);
+  assert.match(col, /post\('\/idrac-scan', tokenFirst\('idrac-scan'\), express\.json\(\{ limit: '1mb'(?:, verify: sealScanVerify)? \}\)/);   // G2 후속 S-3: 봉인 모양 사전 거름(verify)
 });
 
 test('⑤ API 문서 생성기 — 새 게이트 이름의 뜻', () => {

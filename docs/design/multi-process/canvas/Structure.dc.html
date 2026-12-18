@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>vCenter · VM 수집 분리 — 구조</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 640px; background: #0a0e17">
+<div style="position: absolute; left: 64px; top: 120px; width: 400px; height: 420px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<div style="position: absolute; left: 560px; top: 120px; width: 360px; height: 420px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<div style="position: absolute; left: 1040px; top: 120px; width: 336px; height: 420px; box-sizing: border-box; border: 1px dashed #33415c; border-radius: 14px; background: rgba(15,22,38,.6)"></div>
+<svg role="img" aria-label="수집 작업자 vc-2 에서 포탈의 받아서 합치기로, 결과 조각" width="183" height="8" viewBox="0 0 183 8" preserveAspectRatio="none" style="position: absolute; left: 889px; top: 272px; width: 183px; height: 8px; overflow: visible; fill: none; stroke: #aebbd0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#aebbd0" stroke="none" style="stroke: none; fill: #aebbd0; fill: context-stroke"/></marker></defs><path d="M 183 4 L 4 4" marker-end="url(#dc-arrow-head-filled-1)"></path></svg>
+<svg role="img" aria-label="포탈의 감독에서 수집 작업자 vc-3 으로, 기동과 배정" width="183" height="8" viewBox="0 0 183 8" preserveAspectRatio="none" style="position: absolute; left: 888px; top: 344px; width: 183px; height: 8px; overflow: visible; fill: none; stroke: #3b82f6; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#3b82f6" stroke="none" style="stroke: none; fill: #3b82f6; fill: context-stroke"/></marker></defs><path d="M 0 4 L 179 4" marker-end="url(#dc-arrow-head-filled-2)"></path></svg>
+<div style="position: absolute; left: 96px; top: 176px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span>화면 · API · 알람 · 메일</span></div>
+<div style="position: absolute; left: 96px; top: 248px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span>법인 엣지 28곳이 올린 것 수신</span></div>
+<div style="position: absolute; left: 96px; top: 320px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(245,158,11,.12); border: 1px solid #f59e0b; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span><b>vCenter 30 · VM 8,000+ 수집</b><br>SOAP 조회 · 파싱 · 재구성</span></div>
+<div style="position: absolute; left: 96px; top: 392px; width: 336px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span>장비 수집(iDRAC · 스토리지 · SAN …)</span></div>
+<div style="position: absolute; left: 592px; top: 176px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #141b2d; border: 1px solid #243049; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span>화면 · API · 알람 · 메일</span></div>
+<div style="position: absolute; left: 592px; top: 248px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span><b>받아서 합치기</b><br>vCenter 단위 조각 · 조각당 수 ms</span></div>
+<div style="position: absolute; left: 592px; top: 320px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span><b>감독</b><br>작업자 기동 · 감시 · 배정</span></div>
+<div style="position: absolute; left: 592px; top: 392px; width: 296px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: #101726; border: 1px solid #1f2a40; border-radius: 10px; color: #8b9bb4; font-size: 13.5px"><span>장비 수집(다음 단계에서 분리)</span></div>
+<div style="position: absolute; left: 1072px; top: 176px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span><b>vc-1</b> · vCenter 8 · VM 2,061</span></div>
+<div style="position: absolute; left: 1072px; top: 248px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span><b>vc-2</b> · vCenter 7 · VM 2,048</span></div>
+<div style="position: absolute; left: 1072px; top: 320px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span><b>vc-3</b> · vCenter 8 · VM 2,055</span></div>
+<div style="position: absolute; left: 1072px; top: 392px; width: 272px; height: 56px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; background: rgba(59,130,246,.14); border: 1px solid #3b82f6; border-radius: 10px; color: #e6edf6; font-size: 13.5px"><span><b>vc-4</b> · vCenter 7 · VM 2,050</span></div>
+<div style="position: absolute; left: 64px; top: 48px; font-size: 24px; line-height: 29px; font-weight: 800; color: #e6edf6">vCenter · VM 수집 분리 — 구조</div>
+<div style="position: absolute; left: 64px; top: 84px; font-size: 13px; line-height: 18px; font-weight: 600; color: #8b9bb4">수집은 작업자 프로세스가, 포탈 프로세스는 받아서 합치고 보여 주는 일만</div>
+<div style="position: absolute; left: 84px; top: 134px; font-size: 13px; line-height: 18px; font-weight: 600; color: #fcd34d">지금 — 프로세스 1개 · 메인 스레드 1개</div>
+<div style="position: absolute; left: 580px; top: 134px; font-size: 13px; line-height: 18px; font-weight: 600; color: #93c5fd">바뀐 뒤 — 포탈 프로세스</div>
+<div style="position: absolute; left: 1060px; top: 134px; font-size: 13px; line-height: 18px; font-weight: 600; color: #93c5fd">수집 작업자 프로세스 × 4(코어 수에 맞춰 자동)</div>
+<div style="position: absolute; left: 96px; top: 468px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">한 스레드를 나눠 쓴다 — 수집이 몰리면 화면이 같이 늦는다</div>
+<div style="position: absolute; left: 96px; top: 492px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">남는 코어는 거의 쓰지 않는다</div>
+<div style="position: absolute; left: 592px; top: 468px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">주기 수집을 하지 않는다 — 사람이 누른 라이브 조회만</div>
+<div style="position: absolute; left: 592px; top: 492px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">작업자가 죽으면 다시 띄우고 값은 ‘오래됨’ 으로</div>
+<div style="position: absolute; left: 1072px; top: 468px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">수집만 한다 — 파일도 포트도 갖지 않는다</div>
+<div style="position: absolute; left: 1072px; top: 492px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">프로세스마다 코어 하나씩</div>
+<div style="position: absolute; left: 940px; top: 248px; width: 80px; text-align: center; font-size: 13px; line-height: 18px; font-weight: 500; color: #aebbd0">결과 조각</div>
+<div style="position: absolute; left: 940px; top: 360px; width: 80px; text-align: center; font-size: 13px; line-height: 18px; font-weight: 500; color: #93c5fd">기동 · 배정</div>
+<div style="position: absolute; left: 64px; top: 572px; font-size: 12.5px; line-height: 17.5px; font-weight: 600; color: #8b9bb4">작업자는 이 포탈의 수집 일꾼을 프로세스 밖으로 꺼낸 것입니다 — 결과는 포탈이 직접 수집한 것과 같은 자리에 쌓입니다. 수치는 예시입니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":640}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

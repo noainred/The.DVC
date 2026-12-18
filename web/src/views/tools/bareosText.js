@@ -3,6 +3,7 @@
  * 규칙(docs/rules/web.md): 문구에 백틱 금지(값 인용은 ‘ ’) · 값이 없으면 '—'(0 으로 보이지 않게) · 주기·상한 숫자는 API 값.
  */
 import { numOrNull } from '../../numOrNull.js';
+import { demoOmitNote } from '../demoOmitText.js';   // 보안 잔여 11-27 G7: 데모 계정 판본에서 뺀 Director 안내
 
 export const STATE_LABEL = Object.freeze({
   ok: '성공', warning: '경고', error: '오류', canceled: '취소', running: '실행 중', queued: '대기', waiting: '대기', unknown: '확인 불가',
@@ -96,6 +97,48 @@ export function secText(ms) {
 /** v2.825.1 버그 점검(G12): 쓰기 범위(수정 가능 vCenter)가 지정된 계정 — 서버는 403 으로 막는다. 화면은 미리 잠그고 이 사유를 말한다. */
 export const READ_ONLY_TARGET = '이 대상의 vCenter 는 이 계정의 쓰기 범위 밖입니다 — 조회만 할 수 있습니다.';
 export const SETTINGS_READ_ONLY = '이 계정은 쓰기 범위(수정 가능 vCenter)가 지정돼 Bareos 설정(전 법인 공용)을 바꿀 수 없습니다 — 조회만 합니다.';
+
+/*
+ * 보안 잔여 11-27 화면 반증 7회차 S7-1: Bareos 설정 파일을 못 읽은 동안의 Director 표와 저장.
+ *   손상(보존본으로 옮김)이면 빈 설정이 보이지만 '등록한 Director 가 없습니다' 가 아니라 **모름**이다 — 그 위에서 추가 · 저장하면 빈 설정에서 새로 시작해
+ *   원장의 기존 대상이 아는 Director 가 없는 대상이 된다. 서버는 손상 중 저장을 409 settings-corrupt-confirm(고아가 될 원장 대상 수 orphanJobs)으로 거절하고,
+ *   화면은 사람에게 묻고 확정(resetCorrupt:true)으로만 다시 보낸다. 읽기 오류(원본이 제자리)는 확정해도 서버가 거절한다 — 화면이 추가를 잠근다.
+ */
+export const CORRUPT_CONFIRM_CODE = 'settings-corrupt-confirm';
+/** Director 표가 비었을 때의 문구 — 못 읽음이면 '없음' 이라 하지 않는다. @param {object|null} le 설정 응답의 loadError `{ reason, readError }` */
+export function directorsEmptyText(le) {
+  if (le && typeof le === 'object') {
+    return le.readError === true
+      ? '모름 — 설정 파일을 읽지 못했습니다(읽기 오류 · 원본은 그대로). 파일 권한 · 소유자 · 디스크를 확인하세요 — 읽히면 등록한 Director 가 다시 보입니다.'
+      : '모름 — 설정 파일이 손상돼 보존본(bareos.json.corrupt.*)으로 옮겼습니다. 설정 백업에서 복원하거나 보존본을 고쳐 되돌리세요(‘+ Director 추가’ 는 빈 설정에서 새로 시작합니다 — 확인을 묻습니다).';
+  }
+  return '등록한 Director 가 없습니다 — ‘+ Director 추가’ 로 법인 Bareos 서버를 등록하세요.';
+}
+/** '+ Director 추가' 잠금 사유(빈 문자열 = 열림) — 읽기 오류는 서버가 저장을 거절하므로 미리 잠근다. */
+export function addDirectorLock(le) {
+  return le && typeof le === 'object' && le.readError === true ? '설정 파일을 읽지 못한 상태(읽기 오류)라 추가할 수 없습니다 — 파일 권한 · 소유자 · 디스크를 확인하세요.' : '';
+}
+/** 손상 중 저장을 새로 시작으로 확정할지 묻는 글(409 본문을 받는다). what = '이 Director 를 추가' 처럼 동작 이름. */
+export function corruptResetConfirmText(body, what = '저장') {
+  const n = numOrNull(body?.orphanJobs);
+  const jobs = n == null ? '원장을 읽지 못해 몇 개인지 모름' : `${n.toLocaleString('ko-KR')}개`;
+  return `Bareos 설정 파일이 손상돼 보존본(bareos.json.corrupt.*)으로 옮긴 상태입니다.\n${what}하면 빈 설정에서 새로 시작합니다 — 원장의 기존 백업 대상(${jobs})은 아는 Director 가 없는 대상이 됩니다(Bareos 서버의 잡 · 백업 데이터는 그대로).\n먼저 설정 백업에서 복원하거나 보존본을 고쳐 되돌리기를 권합니다.\n그래도 빈 설정에서 새로 시작할까요?`;
+}
+/**
+ * 저장 보내기 — 손상 확정 409 를 받으면 묻고(ask) 확정으로 한 번만 다시 보낸다. 묻기를 거절하면 cancelled 오류를 던진다(저장하지 않음).
+ *   api.js 의 postJson · putJson 은 409 를 던지지 않고 본문을 돌려준다 — 돌려받은 본문과 던진 오류의 본문(e.body) 둘 다 본다.
+ * @param {(resetCorrupt:boolean) => Promise<any>} send  @param {string} what  @param {(text:string) => boolean} [ask]  화면이 window.confirm 을 넘긴다(기본 = 묻지 않고 거절)
+ */
+export async function sendWithCorruptConfirm(send, what, ask = () => false) {
+  let first;
+  try { first = await send(false); } catch (e) {
+    if (e?.body?.code !== CORRUPT_CONFIRM_CODE) throw e;
+    first = e.body;
+  }
+  if (first?.code !== CORRUPT_CONFIRM_CODE) return first;
+  if (!ask(corruptResetConfirmText(first, what))) throw Object.assign(new Error('취소했습니다 — 저장하지 않았습니다(설정 백업 복원이나 보존본 되돌리기를 먼저 권합니다).'), { cancelled: true });
+  return send(true);
+}
 
 /**
  * 백업 대상 행 버튼의 잠금 사유(G12·G13 — 잠긴 버튼은 사유를 말한다). 빈 문자열이면 잠기지 않았다.
@@ -220,7 +263,12 @@ export function directorChipTitle(x) {
 /** 머리 상태 줄(법인별 Director 요약 · 폴러). */
 export function directorLine(d) {
   if (!d) return '';
+  // 보안 잔여 11-27 G7: 데모 계정 판본(사람 Director 를 뺐다) — 보이는 Director 가 없으면 '설정되지 않았습니다' 가 아니라 뺀 사실을 말한다
+  const hidden = demoOmitNote(d, 'directors');
+  if (hidden && !(Array.isArray(d.directors) && d.directors.length)) return hidden;
   if (d.demo) return '데모 Director(합성 응답 — 어디에도 접속하지 않습니다). 설정 › 백업 › Bareos 백업 서버 › Director 에서 실제 Director 를 추가하면 그쪽으로 바뀝니다.';
+  // 화면 반증 6회차: 설정 파일을 못 읽으면 Director 목록이 빈 것은 '없음' 이 아니라 '모름' 이다 — '추가하세요' 라고 하지 않는다(아래 배너가 원인을 말한다)
+  if (d.settingsLoadError) return '**Director 모름** — 설정 파일을 읽지 못해 법인 Director 를 알 수 없습니다. 파일을 고치기 전에는 조회 · 등록 · 실행을 하지 않습니다.';
   if (!d.configured) {
     const n = Array.isArray(d.directors) ? d.directors.length : 0;
     // Chromium 확인: Director 를 추가한 뒤에도 '추가하고' 라고 말했다 — 있으면 '접속값이 덜 됐다' 로
@@ -263,6 +311,25 @@ export function candidateSummary(c) {
   const reg = items.filter((x) => x.registered).length;
   const cut = c.total > c.returned ? ` · 전체 ${c.total}대 중 앞 ${c.returned}대(이름순)` : '';
   return `등록 가능 ${ok}대 · 이미 대상 ${reg}대 · 등록 불가 ${bad}대${cut}`;
+}
+
+/**
+ * 사람 Director 를 가린 데모 판본의 안내 — 서버 bareos/demoView.js DEMO_DIRECTOR_HIDDEN_TEXT 와 같은 글자(시험이 대조 · 백틱 없음).
+ * 보안 잔여 11-27 G7 후속(반증 S-2): 그 판본에 '어느 법인 Director 에도 묶여 있지 않습니다(설정 …)' 는 사실이 아니다 — 설정에는 있고 데모 계정에만 보이지 않는다.
+ */
+export const DEMO_DIRECTOR_HIDDEN_TEXT = '데모 계정에는 사람이 등록한 Director 를 표시하지 않습니다 — 데모 계정은 데모 Director 만 봅니다';
+
+/**
+ * 등록 후보 머리 줄의 Director · 매핑 · 쓰기 안내(candidateSummary 뒤에 붙는다 — ' · ' 로 시작, 없으면 '').
+ * 서버 vm-candidates 의 director · mappingMissing · writable · demoMasked.directors(G7 후속 S-2 — 가린 판본은 중립 문구).
+ */
+export function candidateDirectorNote(c) {
+  if (!c) return '';
+  const dir = c.director ? ` · 잡을 만들 법인 Director ‘${c.director.name}’`
+    : demoOmitNote(c, 'directors') ? ` · ${DEMO_DIRECTOR_HIDDEN_TEXT}`
+      : ' · 이 vCenter 는 어느 법인 Director 에도 묶여 있지 않습니다(설정 › 백업 › Bareos 백업 서버 › Director)';
+  const miss = c.director && c.mappingMissing?.length ? ` · 매핑이 덜 됐습니다(${c.mappingMissing.join('·')})` : '';
+  return `${dir}${miss}${!c.writable ? ' · 조회 전용 범위라 등록할 수 없습니다' : ''}`;
 }
 
 /** Director 에 1회 넣을 사전 준비 블록(설정 화면 복사용). */
@@ -1174,3 +1241,21 @@ export function directorAgentAdviceText(a) {
   if (a.kind === 'mixed') return `묶인 vCenter 를 수집하는 엣지가 여럿입니다(${a.edges.join(', ')}) — 법인 · vCenter · Bareos 1:1:1 과 다릅니다. vCenter 묶기를 확인하세요.`;
   return '';
 }
+
+/**
+ * 52회차 D1(사용자 결정 — 2026-11-17): 서비스 1 = vCenter 1 + Bareos 1 — Director 하나에 vCenter 하나. 서버 `bareos/settings.js directorBindIssue` 와 같은 규칙:
+ *   이 Director 에 다른 vCenter 가 이미 묶였으면(편집 중 포함) 새 vCenter 를 더 묶지 않는다. 이미 저장된 짝(옛 설정 — 둘 이상 묶인 채 저장된 것)은 그대로 둔다.
+ * @param {string} vcId  @param {Set<string>} bound 편집 중 묶인 vCenter  @param {Set<string>} saved 이 Director 에 저장된 vCenter
+ */
+export function bindAllowed(vcId, bound, saved, peerSaved = new Set()) {
+  if (bound.has(vcId)) return true;   // 이미 켜져 있다(끄기는 언제나 된다)
+  // 반증 C1: 서버와 같은 판정 — 켠 뒤 묶인 vCenter 가 둘 이상이면 그 전부가 이미 저장된 짝이어야 한다(저장된 것을 끄고 새것을 켠 뒤 다시 켜기 우회를 막는다)
+  // 104회차 D1 우회: peerSaved = 같은 Director(주소 · 포트 · 담당)를 가리키는 다른 등록에 저장된 vCenter(서버가 준 sameEndpoint — 판정은 서버 directorEndpointPeers 하나).
+  //   그 묶음은 같은 Director 라 이 등록에 새 vCenter 를 켜면 둘째 vCenter 가 된다(서버 directorBindIssue 와 같은 답 — 시험이 대조).
+  const next = [...new Set([...bound, vcId, ...peerSaved])];
+  return next.length < 2 || next.every((x) => saved.has(x) || peerSaved.has(x));
+}
+export const BIND_ONE_TEXT = '이 Director 에는 이미 다른 vCenter 가 묶여 있습니다 — 서비스 하나 = vCenter 하나 + Bareos 하나입니다(그 vCenter 는 자기 서비스의 Director 에 묶으세요).';
+/** 104회차: 같은 Director 를 가리키는 다른 등록 때문에 막힐 때(콘솔 이름만 다른 등록으로 둘째 vCenter 를 묶는 우회). */
+export const BIND_PEER_TEXT = '같은 Director(같은 주소 · 포트 · 담당)를 가리키는 다른 등록에 이미 vCenter 가 묶여 있습니다 — 서비스 하나 = vCenter 하나 + Bareos 하나입니다(콘솔 이름만 다른 등록으로 같은 Director 에 vCenter 를 더 묶지 않습니다).';
+export const SHARED_DIRECTOR_TEXT = 'vCenter 가 둘 이상 묶인 Director 입니다(예전 설정 — 그대로 둡니다). 서비스 하나 = vCenter 하나 + Bareos 하나 규칙에 맞추려면 vCenter 마다 자기 Director 로 옮기세요.';

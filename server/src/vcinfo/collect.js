@@ -54,6 +54,27 @@ export function putFromEdge(vcId, info, agent) {
   }
   _byVc.set(vcId, { ...clamped, source: 'edge', agent: String(agent || '').slice(0, 64) || null, pushAt: now });
 }
+/**
+ * 수집 작업자가 읽은 값 — **이 포탈이 직접 읽은 것**(source 'local')으로 넣는다(collectWorker/vcenterDispatch.js). putFromEdge 를 쓰면 'edge' 표지가 붙어
+ * 화면이 엣지 push 신선도로 만료시킨다(routes/api/vcInfo.js). 작업자가 아직 아무 종류도 읽지 않았으면(null) 있던 값을 그대로 둔다(지우지 않는다 —
+ * 작업자가 다시 뜬 직후의 빈 캐시가 방금 본 알람 · 권한 목록을 지우지 않게. 접속처가 바뀌면 syncVcConfigCaches 가 지운다).
+ */
+export function putLocalFromWorker(vcId, info) {
+  if (!info || typeof info !== 'object' || Array.isArray(info)) return false;
+  const kinds = {};
+  for (const k of VCINFO_KIND_LIST) if (info[k] && typeof info[k] === 'object') kinds[k] = info[k];
+  if (!Object.keys(kinds).length) return false;
+  const prev = _byVc.get(vcId);
+  const base = prev && prev.source === 'local' ? prev : {};
+  // 종류마다: 작업자가 **아직 한 번도 읽지 못한** 종류(at 없음 — 작업자가 다시 뜬 뒤 첫 조회가 실패한 경우)가 포탈이 가진 정상 값을 지우지 않는다(P-M5 —
+  //   조회 실패 한 번에 권한 · 알람 · 작업 목록이 0건이 됐다). 직전 값을 두고 오류 · 다음 시도 시각만 합친다(값이 오래됐다는 것은 at 이 말한다).
+  for (const k of Object.keys(kinds)) {
+    const inc = kinds[k]; const had = base[k];
+    if (inc.at == null && had && typeof had === 'object' && had.at != null) kinds[k] = { ...had, error: inc.error ?? had.error ?? null, ...(inc.retryAt != null ? { retryAt: inc.retryAt } : {}) };
+  }
+  _byVc.set(vcId, { ...base, ...kinds, source: 'local' });
+  return true;
+}
 /** 캐시에 있는 vCenter id(hostcfg/cache.js syncVcConfigCaches 가 등록부에 없는 것을 지운다). */
 export function vcInfoIds() { return [..._byVc.keys()]; }
 export function vcInfoStatus() {

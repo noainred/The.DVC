@@ -12,7 +12,8 @@
  * ⚠ 검증 방식: **실제 라우터를 express 에 마운트하고 역할·범위별 응답으로** 본다(소스 grep 이 아니다 — v2.506 교훈).
  *   자식 프로세스인 이유: config.js 싱글턴이라 이 프로세스에서 CONFIG_DIR 을 다시 못 가리킨다.
  */
-import { test } from 'node:test';
+import './_isolateConfig.js';   // 기본 설정 폴더 격리 — 직접 실행(--import 없이)에도 실제 server/config 에 쓰지 않는다(첫 import 여야 한다)
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -23,6 +24,13 @@ import { latestByDevice } from '../src/storage/latestSnapshots.js';
 import { maskDeviceAddress, maskSnapAddress } from '../src/auth/addressMask.js';
 import { vcenterScopeIssue } from '../src/routes/remote.js';
 
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(HERE, '../src');
 const ROOT = path.resolve(SRC, '..');
@@ -30,7 +38,7 @@ const J = (p) => JSON.stringify(path.join(SRC, p));
 
 /** 자식 프로세스에서 목 스냅샷을 채우고 라우터를 띄운다. script 는 { call, v1call, snap, ... } 을 쓴다. */
 function runLive(script) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2599c-'));
+  const dir = tmpDir('a2599c-');
   const boot = `
     const express = (await import('express')).default;
     const { store } = await import(${J('store.js')});
@@ -152,6 +160,10 @@ test('실제 라우터 — 역할·범위별 응답(01·02·03·04·05·06·EDGE
     const osStF = await req(admin, '/api/admin/os-scan');
     const osRunOut = await req(sadmin, '/api/admin/os-scan/run', { method: 'POST', body: JSON.stringify({ vcenterId: B }) });
     const osRunNone = await req(sadmin, '/api/admin/os-scan/run', { method: 'POST', body: JSON.stringify({}) });
+    // v3.73(실제 OS 5단계 점검 중 발견 — 기존 결함): 범위 안 즉시 실행의 응답 summary 가 전 법인 osSummary() 였다
+    const osRunIn = await req(sadmin, '/api/admin/os-scan/run', { method: 'POST', body: JSON.stringify({ vcenterId: A }) });
+    const osStS2 = await req(sadmin, '/api/admin/os-scan');
+    const osStF2 = await req(admin, '/api/admin/os-scan');
     const probeOut = await req(sadmin, '/api/remote/probe', { method: 'POST', body: JSON.stringify({ vcenterId: B, targetHost: vmA.name }) });
     const probeIn = await req(sadmin, '/api/remote/probe', { method: 'POST', body: JSON.stringify({ vcenterId: A, targetHost: vmA.name }) });
     const qcOut = await req(sadmin, '/api/remote/quick-connect', { method: 'POST', body: JSON.stringify({ vcenterId: B, targetHost: vmA.name }) });
@@ -193,7 +205,7 @@ test('실제 라우터 — 역할·범위별 응답(01·02·03·04·05·06·EDGE
     return {
       A, B, jobB, hijack, afterHijack, moveVc, editOk, vmMismatch,
       cloneListS: cloneListS.body, cloneListF: cloneListF.body,
-      osStS: osStS.body, osStF: osStF.body, osRunOut, osRunNone,
+      osStS: osStS.body, osStF: osStF.body, osRunOut, osRunNone, osRunIn, osStS2: osStS2.body, osStF2: osStF2.body,
       osS: osS.body, osSB: osSB.body, osF: osF.body,
       probeOut, probeIn, qcOut, lists, colS, colF, vcCount: vcs.length, localCount, cap,
     };
@@ -221,6 +233,14 @@ test('실제 라우터 — 역할·범위별 응답(01·02·03·04·05·06·EDGE
   assert.equal(r.osStS.lastAuth, null);
   assert.equal(r.osRunOut.status, 404, JSON.stringify(r.osRunOut.body));
   assert.equal(r.osRunNone.status, 400);
+  // v3.73: 범위 안 즉시 실행 응답의 summary 는 그 범위로 센다(전 법인 스캔 수 · 계열 분포를 흘리지 않는다)
+  assert.equal(r.osRunIn.status, 200, JSON.stringify(r.osRunIn.body));
+  assert.equal(r.osRunIn.body.summary.scanned, r.osStS2.summary.scanned, '즉시 실행 응답의 요약이 범위 기준이 아니다');
+  assert.ok(r.osStS2.summary.scanned < r.osStF2.summary.scanned, '범위 밖 행이 있어야 비교가 뜻이 있다');
+  assert.equal(r.osStS2.lastToolsCovered, null, '전 vCenter 기준 수(lastToolsCovered)를 범위 계정에 줬다');
+  assert.equal(r.osStS2.edges, null, '엣지 이름 · 거부 vCenter id(전 법인 기준)를 범위 계정에 줬다');
+  assert.equal(r.osStS2.edgesMissing, null);
+  assert.ok(Array.isArray(r.osStF2.edges), '전체 관리자에게는 엣지 목록이 간다');
   // AUTHZ-2599-02 — 범위 밖 vCenter 지정은 404, 프록시 이름이 응답에 없다
   assert.equal(r.probeOut.status, 404, JSON.stringify(r.probeOut.body));
   assert.equal(r.probeOut.body.proxyName, undefined);

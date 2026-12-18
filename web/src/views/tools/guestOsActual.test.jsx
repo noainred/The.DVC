@@ -1,0 +1,54 @@
+// v3.71 — Guest OS 도구 실제 설치 OS VM 목록(실제 OS 4단계): 글 도우미.
+import { describe, it, expect } from 'vitest';
+import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText } from './guestOsActualText.js';
+import { LIFE_TEXT, REASON_TEXT } from './realOsProbeText.js';
+
+describe('guestOsActualText', () => {
+  it('칩 — 전체 · 확인 안 됨은 늘 · 0 인 상태 칩은 숨김(고른 칩은 남김)', () => {
+    const d = { counts: { all: 10, ended: 0, standardEnded: 2, notLatestMinor: 0, configDiff: 3, unconfirmed: 0 }, chip: 'ended' };
+    expect(actualChips(d).map((c) => c.key)).toEqual(['all', 'ended', 'standardEnded', 'configDiff', 'unconfirmed']);
+  });
+  it('지원 상태 칸 — 판정 글 한 벌 · 제조사 관리 · 판정 안 함 + 사유', () => {
+    expect(statusBadge({ os: 'CentOS', status: 'ended', end: '2024-06-30' })).toMatchObject({ badge: true, text: LIFE_TEXT.ended, sub: '2024-06-30 까지' });
+    expect(statusBadge({ os: 'Photon', status: 'vendor' }).text).toBe('제조사 관리');
+    expect(statusBadge({ os: null, reason: 'toolsOld' })).toMatchObject({ badge: false, text: '판정 안 함', sub: REASON_TEXT.toolsOld });
+  });
+  it('성격 · OS · 커널 · 마지막 확인', () => {
+    expect(natureText({ nature: 'appliance', product: { vendor: 'VMware', name: 'vCenter', version: '8.0' } })).toEqual({ badge: '어플라이언스', text: 'VMware vCenter 8.0', manual: false, sub: null });
+    expect(natureText({ nature: 'general' })).toEqual({ badge: null, text: '일반 VM', manual: false, sub: null });   // v3.80: 수동 지정 표지 · 아래 줄
+    expect(osCellText({ os: 'Rocky Linux', version: '9.4' })).toBe('Rocky Linux 9.4');
+    expect(osCellText({ os: null })).toBe('');
+    expect(kernelText({ os: 'Windows Server', build: 17763, point: '17763.2931' })).toBe('빌드 17763.2931');
+    expect(kernelText({ os: 'Rocky', build: null, kernel: '5.14.0-427' })).toBe('5.14.0-427');
+    expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 12).getTime(), uncertain: true })).toBe('마지막 확인 2026-11-30 · 확실하지 않은 판정(보고 형식 불완전)');
+    expect(observedText({ source: 'live' })).toBe('');
+    // v3.71(5축 L8): 지원 상태 정렬은 심한 순 — 상태 키의 알파벳 순이 아니다(standardEnded 가 notLatestMinor 보다 앞)
+    const k = (st) => statusBadge({ os: 'Rocky Linux', status: st }).sort;
+    expect([k('supported'), k('notLatestMinor'), k('standardEnded'), k('ended')].sort()).toEqual([k('ended'), k('standardEnded'), k('notLatestMinor'), k('supported')]);
+    expect(k('supported') < statusBadge({ os: 'x', status: 'vendor' }).sort).toBe(true);
+    expect(statusBadge({ os: 'x', status: 'vendor' }).sort < statusBadge({}).sort).toBe(true);
+    // v3.71(반증 C): 지금 보고가 있지만 형식이 불완전해 마지막 확실한 판정을 쓴 VM
+    expect(observedText({ source: 'stored', liveUnsure: true, newerUnsure: true, observedAt: new Date(2026, 10, 28, 12).getTime() })).toBe('지금 보고 형식 불완전 — 마지막 확실한 판정 2026-11-28');
+    // 반증 2회차: 지금 보고는 없고 그 뒤 저장 보고가 불완전 — Summary 의 '지금 보고 없음' 갈래와 같게
+    expect(observedText({ source: 'stored', liveUnsure: false, newerUnsure: true, observedAt: new Date(2026, 10, 28, 12).getTime() })).toBe('마지막 확인 2026-11-28 · 그 뒤 보고 형식 불완전');
+    // v3.71(5축 H1): 로컬 날짜 — 이른 아침(로컬 08:00) 관측이 하루 앞(UTC 날짜)으로 보이지 않는다
+    expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 0, 30).getTime() })).toBe('마지막 확인 2026-11-30');
+    // v3.73(5단계): 게스트 조회 출처 — 출처와 마지막 성공 날짜 · 확실하지 않으면 '판정 불완전'(Tools 의 '보고 형식' 이 아니다)
+    expect(observedText({ source: 'guest', observedAt: new Date(2026, 10, 29, 12).getTime() })).toBe('게스트 조회 2026-11-29');
+    expect(observedText({ source: 'guest', observedAt: null, uncertain: true })).toBe('게스트 조회 · 판정 불완전');
+  });
+});
+
+describe('useTool 상태 고르기(v3.71 5축 2회차 N1)', () => {
+  it('조건이 바뀐 첫 렌더에 옛 조건의 상태를 돌려주지 않는다 — 실제 설치 OS(경로 없음) → OS·버전별 전환', async () => {
+    const { toolStateFor, toolKeyOf } = await import('./shared.jsx');
+    const params = { power: 'all' };
+    const nullState = { loading: false, k: toolKeyOf(null, params) };   // '실제 설치 OS' 보기에서 남은 상태
+    expect(toolStateFor(nullState, '/tools/guest-os', params)).toEqual({ loading: true });   // 예전: { loading:false } → data.items 를 읽어 깨졌다
+    expect(toolStateFor(nullState, null, params)).toBe(nullState);
+    const got = { loading: false, data: { items: [] }, k: toolKeyOf('/tools/guest-os', params) };
+    expect(toolStateFor(got, '/tools/guest-os', params)).toBe(got);
+    expect(toolStateFor(got, '/tools/guest-os', { power: 'on' })).toEqual({ loading: true }, '다른 질의의 data 를 돌려줬다');
+    expect(toolStateFor(null, null, {})).toEqual({ loading: false });
+  });
+});

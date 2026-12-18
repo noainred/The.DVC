@@ -13,10 +13,13 @@
  * In-memory only (rebuilt on next pull, ≤ pull interval). O(N) per collector.
  */
 
+import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { edgeId, isPlainObj } from '../central/edgeRecord.js';
+import { invTimeMs } from '../util/invTime.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { expandCompact, compactSensor } from '../idrac/sensorDetail.js'; // v2.659 센서 상세
 import { dedupNics } from '../idrac/nicPorts.js'; // v2.728 NIC 포트 중복 제거
+import { BIOS_KEYS } from '../idrac/biosKeys.js'; // v2.973 BIOS 설정 — 엣지 compactInv 와 같은 목록
 
 const byCollector = new Map(); // collectorId -> { at, datacenter, servers: [...] }
 
@@ -28,13 +31,18 @@ const byCollector = new Map(); // collectorId -> { at, datacenter, servers: [...
  * 규칙: 글자 필드는 글자(또는 유한 숫자)만 — 객체·배열·함수는 **null**(지어낸 글자를 넣지 않는다), 숫자 필드는
  * numOrNull(못 읽은 값을 0 으로 만들지 않는다), 인벤토리는 엣지 `compactInv` 와 같은 모양만 받는다.
  */
-export const REMOTE_SERVERS_MAX = Math.max(100, Number(process.env.COLLECTOR_REMOTE_SERVERS_MAX) || 20_000);
+export const REMOTE_SERVERS_MAX = Math.max(100, envPositive(process.env.COLLECTOR_REMOTE_SERVERS_MAX, 20_000));
 const STR_MAX = 256;
 const ARR_MAX = 256;
 
-/** 글자(또는 유한 숫자) → 글자(상한), 그 밖 → null. */
+/**
+ * 글자(또는 유한 숫자) → 글자(상한), 그 밖 → null.
+ * 잘라 낸 글은 **새 글로 만든다** — V8 의 잘린 문자열(sliced string)은 원문을 붙든다. 엣지가 보낸 큰 글(수십 KB)을 잘라 보관하면, 보관소(랙 가림 재료 기록 ·
+ * 태그 판정 기억 등)가 그 조각을 쥐고 있는 동안 원문 전체가 메모리에 남았다(2026-11-27 랙 6회차 성능 4 재현: 서버 1,000대 × 50KB × 5주기 → 239.7MB).
+ * 입구에서 끊으면 모든 보관소에 한 번에 듣는다(보관소마다 막지 않는다).
+ */
 export function remoteStr(v, max = STR_MAX) {
-  if (typeof v === 'string') return v.length > max ? v.slice(0, max) : v;
+  if (typeof v === 'string') return v.length > max ? JSON.parse(JSON.stringify(v.slice(0, max))) : v;   // 새 글(코드 단위 그대로 — 짝 잃은 서로게이트도 바꾸지 않는다)
   if (typeof v === 'number' && Number.isFinite(v)) return String(v);
   return null;
 }
@@ -45,20 +53,24 @@ const scalar = (v) => (typeof v === 'boolean' ? v : (typeof v === 'number' ? (Nu
 //   v2.611 CEN2611-01). 상태가 없던 구버전 엣지 보고는 키 자체가 없고, 화면은 그것을 idrac/invView.js statusFieldsMissing 으로 가른다.
 const ST = ['health', 'state'];
 const INV_SHAPE = {
-  system: ['o', ['model', 'serviceTag', 'biosVersion', 'hostName', 'health']],
-  cpu: ['o', ['model', 'count', 'cores', 'health']],
+  // v2.973(A1~A14): 엣지 compactInv 가 새로 싣는 값 — **짝**(한쪽만 넓히면 버려진다). bios.attributes 는 아래 sanitizeRemoteInv 가 따로(목록 키만).
+  system: ['o', ['model', 'serviceTag', 'biosVersion', 'hostName', 'health', 'manufacturer', 'powerState', 'assetTag', 'uuid', 'osName', 'osVersion', 'indicatorLED']],   // v3.3.0: osName · osVersion · v3.50 indicatorLED(엣지 compactInv 와 짝)
+  cpu: ['o', ['model', 'count', 'cores', 'health', 'threads']],
   memory: ['o', ['totalGiB', 'health']],
-  gpus: ['a', ['model', 'name', 'memoryMiB', ...ST]],
-  idrac: ['o', ['firmwareVersion']],
+  gpus: ['a', ['model', 'name', 'memoryMiB', ...ST, 'manufacturer']],
+  idrac: ['o', ['firmwareVersion', 'model']],
   bios: ['o', ['version']],
+  powerCap: ['o', ['limitWatts']],
+  licenses: ['a', ['name', 'type', 'expiry']],
+  network: ['a', ['name', 'mac', 'hostName', 'fqdn', 'ipv4']],
   firmware: ['a', ['type', 'version', 'name']],
-  nics: ['a', ['name', 'model'], { ports: ['id', 'link', 'speedMbps', 'mac'] }], // v2.682(R3E-01): mac — 엣지 compactInv 와 짝
-  cpus: ['a', ['socket', 'model', 'cores', ...ST]],
-  disks: ['a', ['name', 'model', 'capacityGB', 'media', 'protocol', ...ST, 'predictiveFailure']],
-  psus: ['a', ['name', 'model', 'manufacturer', 'capacityWatts', 'inputWatts', 'outputWatts', 'lineInputVoltage', ...ST]],
-  memoryDimms: ['a', ['locator', 'sizeGB', 'type', 'speedMHz', 'manufacturer', 'partNumber', ...ST]],
-  storageControllers: ['a', ['name', 'model', 'firmware', 'health'], null, ['protocols']],
-  pcie: ['a', ['name', 'model', 'manufacturer', 'deviceType', 'health']],
+  nics: ['a', ['name', 'model', 'firmware'], { ports: ['id', 'link', 'speedMbps', 'mac'] }], // v2.682(R3E-01): mac — 엣지 compactInv 와 짝
+  cpus: ['a', ['socket', 'model', 'cores', ...ST, 'threads', 'maxSpeedMHz', 'manufacturer']],
+  disks: ['a', ['name', 'model', 'capacityGB', 'media', 'protocol', ...ST, 'predictiveFailure', 'rpm', 'lifeLeftPct']],   // v3.51 lifeLeftPct(엣지 compactInv 와 짝)
+  psus: ['a', ['name', 'model', 'manufacturer', 'capacityWatts', 'inputWatts', 'outputWatts', 'lineInputVoltage', ...ST, 'firmware']],
+  memoryDimms: ['a', ['locator', 'sizeGB', 'type', 'speedMHz', 'manufacturer', 'partNumber', ...ST, 'rank']],
+  storageControllers: ['a', ['name', 'model', 'firmware', 'health', 'speedGbps'], null, ['protocols']],
+  pcie: ['a', ['name', 'model', 'manufacturer', 'deviceType', 'health', 'firmware']],
   fans: ['a', ['name', 'model', 'partNumber', ...ST]],
   health: ['o', ['overall', 'processor', 'memory', 'storage', 'psu', 'fan', 'battery', 'gpu']],
 };
@@ -77,17 +89,8 @@ function pickLeaves(src, keys, subArrays, scalarArrays) {
   }
   return o;
 }
-/**
- * v2.732(점검 2회차 B4-04): 인벤토리 수집 시각 → epoch ms(못 읽으면 null). 숫자·숫자 글자는 numOrNull, 그 밖의 글자(ISO)만
- * Date.parse 에 넘긴다(숫자 글자를 Date.parse 에 넘기면 연도로 읽힌다 — v2.562 규약). idrac/gpuCount.js tsMs 와 같은 규칙.
- */
-function invTimeMs(v) {
-  if (typeof v === 'boolean') return null;
-  const n = numOrNull(v);
-  if (n != null) return n;
-  if (typeof v === 'string' && v.trim()) { const p = Date.parse(v); return Number.isFinite(p) ? p : null; }
-  return null;
-}
+// 인벤토리 수집 시각 → epoch ms 는 `util/invTime.js invTimeMs` 하나(v2.732 B4-04 · 2026-12-01 랙 9 · 10회차 — 엄격한 꼴만 · GPU 집계와 같은 함수).
+
 /**
  * 엣지 콤팩트 인벤토리를 모양대로 좁힌다(모르는 키는 버린다). 객체가 아니면 null.
  * v2.732(B4-04): `collectedAt` 이 받은 시각(now)보다 미래면 now 로 자르고 원본을 `edgeCollectedAt` 에 남긴다 — 센서 `t`·
@@ -102,6 +105,19 @@ export function sanitizeRemoteInv(inv, { now = null } = {}) {
     if (!Object.hasOwn(inv, k) || inv[k] == null) continue;
     if (kind === 'o') out[k] = isPlainObj(inv[k]) ? pickLeaves(inv[k], keys, sub, scal) : null;
     else out[k] = Array.isArray(inv[k]) ? inv[k].slice(0, ARR_MAX).filter(isPlainObj).map((x) => pickLeaves(x, keys, sub, scal)) : [];
+  }
+  // v2.973(반증 R4): 엣지가 싣는 개수만 받는다(라이선스 12 · 관리 NIC 4 — 엣지 compactInv 와 같은 상한).
+  if (Array.isArray(out.licenses)) out.licenses = out.licenses.slice(0, 12);
+  if (Array.isArray(out.network)) out.network = out.network.slice(0, 4);
+  // v2.973 A11: BIOS 설정 — idrac/biosKeys.js 목록 키 + 글자(64자) · 수 · 불리언만(그 밖은 버린다). 엣지 compactInv biosAttrs 와 같은 규칙.
+  if (out.bios && isPlainObj(inv.bios) && isPlainObj(inv.bios.attributes)) {
+    const a = {};
+    for (const k of BIOS_KEYS) {
+      if (!Object.hasOwn(inv.bios.attributes, k)) continue;
+      const v = inv.bios.attributes[k];
+      if (typeof v === 'string') a[k] = v.slice(0, 64); else if (typeof v === 'number' && Number.isFinite(v)) a[k] = v; else if (typeof v === 'boolean') a[k] = v;
+    }
+    if (Object.keys(a).length) out.bios.attributes = a;
   }
   // v2.728: 컬렉션 메타 — 아는 키 + 'ok'|'failed' 만(그 밖은 버린다). reachable 은 불리언만.
   if (isPlainObj(inv.collections)) {
@@ -118,7 +134,10 @@ export function sanitizeRemoteInv(inv, { now = null } = {}) {
     if (ms != null && now != null && Number.isFinite(now) && ms > now) {
       out.collectedAt = now; out.edgeCollectedAt = ms;
     } else {
-      out.collectedAt = c0;
+      // 시각으로 읽히는 값만 받고 **수(epoch ms)로** 둔다(2026-11-28 랙 8회차 S8-5: 엣지가 보낸 글자 'leak 10.77.66.55 …' 가 보관소까지 들어왔다 — '문자열 수치는 수로' 규약).
+      //   9회차 F7 · F8 · S9-2: 원문 글자를 남겨 Date.parse 가 느슨히 읽은 글이 그대로 보관됐고(서버 상세 응답에 원문), ISO 글자는 랙 연결 정보 · 부품 판정이 Number() 로
+      //   읽어 '못 읽음' 이 됐다 — 한 값을 두 판정이 다르게 다뤘다. 못 읽는 값은 null(못 읽은 값 — 0 이 아니다).
+      out.collectedAt = ms;
       const e = numOrNull(inv.edgeCollectedAt);
       if (e != null && ms != null && e > ms) out.edgeCollectedAt = e; // 이미 잘린 값의 재정리 — 원본 유지
     }
@@ -218,10 +237,11 @@ export const REMOTE_HOSTNAMES_MAX = 16;
 /**
  * v2.732(점검 2회차 B6-05): 이 모듈이 기본 상한·지금 시각으로 정제한 목록(배열 객체 자체)을 기억한다 — pull 경로는
  * sanitizeEdgeExport 가 이미 정제한 목록을 setCollectorServers 가 **한 번 더** 정제했다(결과 동일 · 1,100대 약 45ms 낭비).
- * 표지는 모듈 안 WeakSet 이라 바깥(엣지 JSON·다른 호출부)이 위조할 수 없다 — 옵션 플래그(`sanitized:true`)로 두면 정제 안 한
+ * 표지는 모듈 안 WeakMap(33회차 전에는 WeakSet)이라 바깥(엣지 JSON·다른 호출부)이 위조할 수 없다 — 옵션 플래그(`sanitized:true`)로 두면 정제 안 한
  * 목록에 그 플래그를 붙이는 실수가 방어선을 끈다. 상한을 넓히거나 미래 now 로 정제한 목록은 표지하지 않는다(다시 정제).
  */
-const _sanitizedLists = new WeakSet();
+const _sanitizedLists = new WeakMap();   // 정제한 목록 → 그때 버린 원소 수(33회차 R33L-1 — 받는 쪽이 '일부만 받음' 을 알게)
+const droppedTotal = (d) => (d ? (d.notObject || 0) + (d.badId || 0) + (d.overCount || 0) : 0);
 export function sanitizeRemoteServers(list, { max = REMOTE_SERVERS_MAX, now = Date.now() } = {}) {
   const dropped = { notObject: 0, badId: 0, overCount: 0 };
   let coerced = 0;
@@ -259,7 +279,7 @@ export function sanitizeRemoteServers(list, { max = REMOTE_SERVERS_MAX, now = Da
     if (s.sensorDetailSame === true && o.sensorDetail == null) o.sensorDetailSame = true;
     servers.push(o);
   }
-  if (max <= REMOTE_SERVERS_MAX && Number.isFinite(now) && now <= Date.now()) _sanitizedLists.add(servers);
+  if (max <= REMOTE_SERVERS_MAX && Number.isFinite(now) && now <= Date.now()) _sanitizedLists.set(servers, droppedTotal(dropped));
   return { servers, dropped, coerced };
 }
 
@@ -284,7 +304,7 @@ export function sanitizeAuthDeny(d) {
  *   내보내므로 servers 와 같은 상한(REMOTE_SERVERS_MAX)이 기본이다. 예전에는 상한이 응답 바이트(64MB)뿐이라 약 29바이트 원소 200만 개가
  *   지나갔고 puller 의 원소별 setRemoteHost·db.latest + insertMany 한 트랜잭션이 이벤트 루프를 동기로 멈췄다(10만 건 약 1초 · 100만 건 8초 재현).
  */
-export const REMOTE_BYHOST_MAX = Math.max(100, Number(process.env.COLLECTOR_REMOTE_BYHOST_MAX) || REMOTE_SERVERS_MAX);
+export const REMOTE_BYHOST_MAX = Math.max(100, envPositive(process.env.COLLECTOR_REMOTE_BYHOST_MAX, REMOTE_SERVERS_MAX));
 
 export function sanitizeEdgeExport(data) {
   const d = isPlainObj(data) ? data : {};
@@ -349,7 +369,11 @@ export function setCollectorServers(collectorId, datacenter, servers, { sdCursor
   if (!id) return { kept: 0, missing: 0 };
   // 정리는 이 함수 안에서 한다(v2.602 CEN2602-01) — 다른 호출부가 생겨도 원본을 그대로 보관하지 않게.
   // v2.732(B6-05): 이 모듈이 이미 정제한 목록(WeakSet 표지 — pull 의 sanitizeEdgeExport 결과)은 다시 정제하지 않는다.
-  const list = Array.isArray(servers) && _sanitizedLists.has(servers) ? servers : sanitizeRemoteServers(servers).servers;
+  // 33회차 R33L-1(재현 · 그 전부터): 상한 · 형식으로 버린 원소 수를 목록과 함께 둔다 — 랙 실장도(`rack/material.js fleetSourceGaps`)가 일부만 받은 목록으로
+  //   '그 서버 없음(찾지 못함 · 미배치 수 · 지울 후보)' 을 단정하지 않게(버린 서버의 관리 주소가 기록 관리에서 지울 후보로 보였다 — 지우면 그 주소가 든 이름이 조회 계정에 원문).
+  let dropped = 0; let list;
+  if (Array.isArray(servers) && _sanitizedLists.has(servers)) { list = servers; dropped = _sanitizedLists.get(servers); }
+  else { const r = sanitizeRemoteServers(servers); list = r.servers; dropped = droppedTotal(r.dropped); }
   const prev = byCollector.get(id) || null;
   let kept = 0; let missing = 0; let prevById = null;
   for (const s of list) {
@@ -361,8 +385,24 @@ export function setCollectorServers(collectorId, datacenter, servers, { sdCursor
     else { s.sensorDetail = null; missing += 1; }
   }
   const cursor = typeof sdCursor === 'string' && SD_CURSOR_RE.test(sdCursor) && !missing && (!kept || prev?.sdCursor === sdSince) ? sdCursor : null;
-  byCollector.set(id, { at: Date.now(), datacenter: String(datacenter || ''), servers: list, sdCursor: cursor });
+  byCollector.set(id, { at: Date.now(), datacenter: String(datacenter || ''), servers: list, sdCursor: cursor, dropped });
   return { kept, missing };
+}
+
+/**
+ * 이 프로세스가 기동 뒤 서버 목록을 한 번이라도 받은 수집 서버인가(목록은 메모리뿐 — 재시작 직후 · 첫 pull 이 성공하기 전에는 없다).
+ * 랙 실장도가 '아직 받지 못한 목록' 을 '그 서버 없음' 으로 단정하지 않으려고 본다(20회차 반증 R20S-3 · R20S-4 — `rack/material.js fleetSourceGaps`).
+ */
+export function hasCollectorServers(collectorId) {
+  return byCollector.has(String(collectorId || '').trim());
+}
+
+/**
+ * 그 수집 서버의 지금 목록을 만들 때 버린 원소 수(상한 초과 · 객체 아님 · id 오류 — 33회차 R33L-1). 목록을 받지 못했으면 0(받지 못함은 `hasCollectorServers` 가 따로 본다).
+ * 버린 것이 있으면 그 목록은 **일부**다 — 랙 실장도가 그 목록으로 '없음' 을 단정하지 않는다.
+ */
+export function collectorServersDropped(collectorId) {
+  return byCollector.get(String(collectorId || '').trim())?.dropped || 0;
 }
 
 /** Drop a collector's remote servers (e.g. collector removed/disabled). */
@@ -388,12 +428,19 @@ export function allRemoteServers() {
  * 2배로 부풀던 것을 방지한다. 중복 시 datacenterId가 채워진 쪽을 우선 보존(귀속 손실 방지).
  * 서로 다른 엣지는 태그/id가 달라 합쳐지지 않는다.
  */
-export function dedupRemoteServers(list = []) {
+/**
+ * `dedupRemoteServers` 의 물리 식별키(서비스태그 > id > 주소 · 소문자) — 판정은 이것 하나. 빈 글자면 합치지 않는다.
+ * 랙 실장도 재료 공백(`rack/material.js fleetSourceGaps` — 받지 못한 엣지가 들어오면 합치기가 바꿔 넣을 수 있는 서버, 22회차 R22S-1)이 같은 키를 쓴다.
+ */
+export function remoteDedupKey(s) {
   const norm = (v) => String(v || '').trim().toLowerCase();
+  return norm(s?.serviceTag) || norm(s?.id) || norm(String(s?.host || '').replace(/^https?:\/\//, ''));
+}
+export function dedupRemoteServers(list = []) {
   const byKey = new Map();
   const out = [];
   for (const s of list) {
-    const key = norm(s.serviceTag) || norm(s.id) || norm(String(s.host || '').replace(/^https?:\/\//, ''));
+    const key = remoteDedupKey(s);
     if (!key) { out.push(s); continue; } // 키 없으면 합치지 않고 그대로
     const idx = byKey.get(key);
     if (idx === undefined) { byKey.set(key, out.length); out.push(s); continue; }

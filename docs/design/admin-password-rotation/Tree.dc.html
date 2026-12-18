@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>VM 폴더 보기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #243049;border-radius:10px;background:#141b2d}
+.t th,.t td{padding:9px 12px;text-align:left;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t thead th{background:#0f1626;color:#8b9bb4;font-weight:600;font-size:12px;white-space:nowrap}
+.t tbody th{font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
+.c{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:#0f3323;color:#4ade80}.wa{background:#3a2a08;color:#fbbf24}.ba{background:#3b1414;color:#fca5a5}.of{background:#1a2236;color:#aab8cf}.in{background:#132a4d;color:#93c5fd}
+.p{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px;min-width:0}
+.b{font:inherit;font-weight:600;color:#e6edf6;background:#1a2236;border:1px solid #243049;border-radius:8px;padding:8px 14px;min-height:36px}
+.bp{background:#2563eb;border-color:#3b82f6;color:#fff}
+.d{color:#8b9bb4}.h2{margin:0 0 10px;font-size:15px;font-weight:700}
+.vq{display:flex;flex-direction:column;gap:6px;background:linear-gradient(180deg,rgba(59,130,246,.06),rgba(59,130,246,0));border:1px solid #243049;border-radius:12px;padding:10px 12px;min-width:0}
+.vq .r{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.ql{color:#8b9bb4;font-size:12px;white-space:nowrap;min-width:74px}
+.q{display:inline-flex;align-items:center;gap:6px;font:inherit;background:rgba(148,163,184,.08);border:1px solid #243049;color:#e6edf6;border-radius:999px;padding:6px 13px;font-size:13px;font-weight:600;white-space:nowrap}
+.q.on{background:rgba(59,130,246,.28);border-color:#3b82f6}.q.dn{opacity:.6}
+.q i{width:8px;height:8px;border-radius:50%;flex:none}.q b{font-weight:400;font-size:11px;color:#8b9bb4}
+.tr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 10px;border-radius:8px;min-width:0}
+.tr.sel{background:#18233b}.fn{font-weight:700;font-size:14px}.vn{font-weight:600}
+.on{color:#4ade80;background:#0f3323;border-radius:999px;padding:0 8px;font-size:11px;font-weight:700}.off{color:#8b9bb4;background:#1a2236;border-radius:999px;padding:0 8px;font-size:11px;font-weight:700}
+.sb{font:inherit;font-size:11px;font-weight:600;color:#93c5fd;background:transparent;border:1px solid #2b4a7d;border-radius:999px;padding:1px 9px}
+.pu{background:#2a1f4d;color:#c4b5fd}
+.kid{margin-left:22px;border-left:1px solid #1f2a40;padding-left:8px;display:flex;flex-direction:column;gap:1px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; box-sizing: border-box; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+<div style="min-width: 0">
+<div class="d" style="font-size: 12px">관리자 비밀번호 일괄 변경 › VM 폴더 보기</div>
+<h1 style="margin: 2px 0 4px; font-size: 22px; font-weight: 800">VM 폴더 보기</h1>
+<div class="d">vCenter 의 ‘VM 및 템플릿’ 폴더 그대로 VM 을 보여 주고, VM 마다 비밀번호가 바뀌는 중인지 · 바뀌었는지 · 아직인지를 표시합니다. 폴더 하나를 골라 사전 점검과 변경을 할 수 있습니다.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><button class="b">모두 펼치기</button><button class="b">내려받기(비밀번호 제외)</button><button class="b bp">비밀번호 원장 열기</button></div>
+</div>
+<div class="vq">
+<div class="r">
+<span class="ql">🏢 법인</span>
+<button class="q on"><i style="background: #f59e0b"></i>Ashburn 법인 <b>244</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Atlanta 법인 <b>120</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Bangkok 법인 <b>216</b></button>
+<button class="q"><i style="background: #22c55e"></i>Beijing 법인 <b>325</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Budapest 법인 <b>135</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Busan 법인 <b>243</b></button>
+<button class="q"><i style="background: #22c55e"></i>Chennai 법인 <b>352</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Chongqing 법인 <b>162</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Daejeon 법인 <b>271</b></button>
+<button class="q"><i style="background: #22c55e"></i>Dallas 법인 <b>379</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Dublin 법인 <b>189</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Frankfurt 법인 <b>388</b></button>
+<button class="q"><i style="background: #22c55e"></i>Gumi 법인 <b>298</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Hanoi 법인 <b>108</b></button>
+<button class="q"><i style="background: #f59e0b"></i>London 법인 <b>216</b></button>
+<button class="q"><i style="background: #22c55e"></i>Monterrey 법인 <b>176</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Mumbai 법인 <b>325</b></button>
+<button class="q"><i style="background: #f59e0b"></i>San Jose 법인 <b>135</b></button>
+<button class="q"><i style="background: #22c55e"></i>São Paulo 법인 <b>243</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Seoul 법인 <b>1,204</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Shanghai 법인 <b>352</b></button>
+<button class="q"><i style="background: #22c55e"></i>Shenzhen 법인 <b>162</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Singapore 법인 <b>271</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Sydney 법인 <b>379</b></button>
+<button class="q"><i style="background: #22c55e"></i>Tokyo 법인 <b>189</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Toronto 법인 <b>298</b></button>
+<button class="q"><i style="background: #f59e0b"></i>Ulsan 법인 <b>108</b></button>
+<button class="q"><i style="background: #22c55e"></i>Warsaw 법인 <b>512</b></button>
+</div>
+<div class="r">
+<span class="ql">🖥 서버 종류</span>
+<button class="q">VM Linux <b>3,410</b></button>
+<button class="q">VM Windows <b>2,440</b></button>
+<button class="q">물리 Linux <b>1,180</b></button>
+<button class="q">물리 Windows <b>870</b></button>
+<button class="q">종류 모름 <b>100</b></button>
+<span style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto"><span class="ql" style="min-width: 0">칩 이름</span><span style="display: flex; border: 1px solid #243049; border-radius: 8px; overflow: hidden"><button style="font: inherit; font-weight: 700; color: #fff; background: #2563eb; border: 0; padding: 5px 11px">법인</button><button style="font: inherit; color: #aab8cf; background: #0f1626; border: 0; border-left: 1px solid #243049; padding: 5px 11px">vCenter</button></span><input aria-label="목록 필터" placeholder="법인 · 서버 찾기 (목록 필터)" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; width: 200px"></span>
+</div>
+<div class="d" style="font-size: 12px">법인(= vCenter) 하나를 고르면 그 vCenter 의 VM 폴더가 아래에 나옵니다. 여러 법인을 고르면 vCenter 마다 트리가 하나씩 이어집니다. 물리 서버는 vCenter 에 없어 이 화면에 나오지 않습니다 — 실행 화면(①) · 대상 선택(⑤)에서 봅니다.</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px">
+<div class="p"><div class="d" style="font-size: 12px">이 vCenter 의 VM</div><div style="font-size: 22px; font-weight: 800">484</div><div class="d" style="font-size: 12px">vc-us-east · 템플릿 14 포함</div></div><div class="p" style="border-color: #166534"><div class="d" style="font-size: 12px">변경됨 · 검증됨</div><div style="font-size: 22px; font-weight: 800; color: #4ade80">305</div><div class="d" style="font-size: 12px">이번 회차</div></div><div class="p" style="border-color: #1e3a8a"><div class="d" style="font-size: 12px">변경 중</div><div style="font-size: 22px; font-weight: 800; color: #93c5fd">3</div><div class="d" style="font-size: 12px">지금 돌고 있음</div></div><div class="p"><div class="d" style="font-size: 12px">아직 안 바뀜</div><div style="font-size: 22px; font-weight: 800">138</div><div class="d" style="font-size: 12px">대기 131 · 후보 불일치 4 · 닿지 못함 3</div></div><div class="p" style="border-color: #7f1d1d"><div class="d" style="font-size: 12px">확인 필요</div><div style="font-size: 22px; font-weight: 800; color: #fca5a5">2</div><div class="d" style="font-size: 12px">검증 실패 — 사람이 봐야 함</div></div><div class="p" style="border-color: #78350f"><div class="d" style="font-size: 12px">바꿀 수 없음</div><div style="font-size: 22px; font-weight: 800; color: #fbbf24">36</div><div class="d" style="font-size: 12px">꺼짐 · Tools 없음 · 템플릿</div></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<div class="p" style="flex: 3 1 760px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<input aria-label="VM 검색" placeholder="VM 검색 — 여러 단어는 공백 구분" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; flex: 1 1 260px; min-width: 0">
+<label style="display: flex; gap: 6px; align-items: center"><input type="checkbox" checked>Off VM 포함</label>
+<span class="c in">전체</span><span class="c of">변경 중만</span><span class="c of">미변경만</span><span class="c of">확인 필요만</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 1px">
+<div class="tr"><span class="d">▾</span><span>📁</span><span class="fn">vcenter-us-east-01 / vm</span><span class="d">484 VM</span><span class="c ok">변경됨 305</span><span class="c in">변경 중 3</span><span class="c of">대기 131</span><span class="c wa">후보 불일치 4</span><span class="c of">닿지 못함 3</span><span class="c ba">확인 필요 2</span><span class="c wa">바꿀 수 없음 36</span></div>
+<div class="kid">
+<div class="tr"><span class="d">▾</span><span>📁</span><span class="fn">DMZ</span><span class="d">54 VM</span><span class="c ok">변경됨 41</span><span class="c in">변경 중 3</span><span class="c of">대기 8</span><span class="c ba">확인 필요 1</span><span class="c wa">바꿀 수 없음 1</span><button class="sb">사전 점검</button><button class="sb">이 폴더 변경</button><span class="d" style="font-size: 12px">회차 2026-12 긴급 · 진행 중</span></div>
+<div class="kid">
+<div class="tr"><span>🖥</span><span class="vn">k8s-node-us-0007</span><span class="on">On</span><span class="d" style="font-size: 12px">Red Hat Enterprise Linux 9 · root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c ok">변경됨 · 검증됨</span><span class="d m" style="min-width: 74px; text-align: right">12-15 09:12</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">cache-us-0016</span><span class="on">On</span><span class="d" style="font-size: 12px">Windows Server 2022 · Administrator</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c ok">변경됨 · 검증됨</span><span class="d m" style="min-width: 74px; text-align: right">12-15 09:13</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">db-us-0025</span><span class="on">On</span><span class="d" style="font-size: 12px">Windows Server 2019 · wadmin</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c in">변경 중 — 재로그인 확인</span><span class="d m" style="min-width: 74px; text-align: right">지금</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">backup-us-0034</span><span class="on">On</span><span class="d" style="font-size: 12px">SUSE Linux Enterprise 15 · admin→root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c in">변경 중 — 기존 값 찾는 중</span><span class="d m" style="min-width: 74px; text-align: right">지금</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">lb-us-0043</span><span class="on">On</span><span class="d" style="font-size: 12px">Windows Server 2019 · Administrator</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c ba">확인 필요 — 검증 실패</span><span class="d m" style="min-width: 74px; text-align: right">12-15 09:15</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">cache-us-0052</span><span class="on">On</span><span class="d" style="font-size: 12px">CentOS Stream 9 · root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c of">대기</span><span class="d m" style="min-width: 74px; text-align: right">—</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">app-us-0061</span><span class="off">Off</span><span class="d" style="font-size: 12px">Red Hat Enterprise Linux 9 · root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c wa">바꿀 수 없음 — 전원 꺼짐</span><span class="d m" style="min-width: 74px; text-align: right">—</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">db-us-0070</span><span class="on">On</span><span class="d" style="font-size: 12px">Ubuntu Server 22.04 · localadmin→root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c of">대기</span><span class="d m" style="min-width: 74px; text-align: right">—</span></span></div>
+<div class="d" style="padding: 4px 10px; font-size: 12px">… 46대 더</div>
+</div>
+<div class="tr"><span class="d">▾</span><span>📁</span><span class="fn">Prod</span><span class="d">212 VM</span><span class="c ok">변경됨 173</span><span class="c of">대기 37</span><span class="c wa">바꿀 수 없음 2</span><button class="sb">사전 점검</button><button class="sb">이 폴더 변경</button></div>
+<div class="kid">
+<div class="tr sel"><span class="d">▾</span><span>📁</span><span class="fn">DB</span><span class="d">38 VM</span><span class="c pu">시험 3 — 통과 2 · 관찰 중 1</span><span class="c of">대기 30</span><span class="c wa">점검에서 걸림 5</span><button class="sb">사전 점검</button><button class="sb">이 폴더 변경</button><span class="d" style="font-size: 12px">나머지는 시험 통과 뒤</span></div>
+<div class="kid">
+<div class="tr"><span>🖥</span><span class="vn">ora-us-0102</span><span class="on">On</span><span class="d" style="font-size: 12px">Oracle Linux 8 · oracle→root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c pu">시험 통과</span><span class="c ok">변경됨 · 검증됨</span><span class="d m" style="min-width: 74px; text-align: right">10:06</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">mssql-us-0110</span><span class="on">On</span><span class="d" style="font-size: 12px">Windows Server 2022 · Administrator</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c pu">시험 통과</span><span class="c ok">변경됨 · 검증됨</span><span class="d m" style="min-width: 74px; text-align: right">10:07</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">pg-us-0113</span><span class="on">On</span><span class="d" style="font-size: 12px">Ubuntu Server 22.04 · localadmin→root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c pu">시험 — 관찰 12분 남음</span><span class="c ok">변경됨 · 검증됨</span><span class="d m" style="min-width: 74px; text-align: right">10:09</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">ora-us-0115</span><span class="on">On</span><span class="d" style="font-size: 12px">Oracle Linux 8 · root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c of">대기 — 점검 통과</span><span class="d m" style="min-width: 74px; text-align: right">미변경</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">pg-us-0117</span><span class="on">On</span><span class="d" style="font-size: 12px">Ubuntu Server 22.04 · svcadm</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c wa">점검 — 관리자 아님</span><span class="d m" style="min-width: 74px; text-align: right">미변경</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">mysql-us-0121</span><span class="on">On</span><span class="d" style="font-size: 12px">CentOS Stream 9 · root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c wa">점검 — 후보 불일치</span><span class="d m" style="min-width: 74px; text-align: right">미변경</span></span></div>
+<div class="tr"><span>🖥</span><span class="vn">ora-us-0125</span><span class="on">On</span><span class="d" style="font-size: 12px">Oracle Linux 8 · root</span><span style="margin-left: auto; display: flex; gap: 8px; align-items: center"><span class="c wa">점검 — Tools 꺼짐</span><span class="d m" style="min-width: 74px; text-align: right">미변경</span></span></div>
+<div class="d" style="padding: 4px 10px; font-size: 12px">… 31대 더</div>
+</div>
+<div class="tr"><span class="d">▸</span><span>📁</span><span class="fn">WEB</span><span class="d">104 VM</span><span class="c ok">변경됨 104</span><button class="sb">사전 점검</button><button class="sb">이 폴더 변경</button></div>
+<div class="tr"><span class="d">▸</span><span>📁</span><span class="fn">BATCH</span><span class="d">70 VM</span><span class="c ok">변경됨 66</span><span class="c of">대기 2</span><span class="c wa">바꿀 수 없음 2</span><button class="sb">사전 점검</button><button class="sb">이 폴더 변경</button></div>
+</div>
+<div class="tr"><span class="d">▸</span><span>📁</span><span class="fn">Dev</span><span class="d">96 VM</span><span class="c ok">변경됨 63</span><span class="c of">대기 26</span><span class="c wa">후보 불일치 4</span><span class="c of">닿지 못함 3</span><button class="sb">사전 점검</button><button class="sb">이 폴더 변경</button></div>
+<div class="tr"><span class="d">▸</span><span>📁</span><span class="fn">VDI</span><span class="d">108 VM</span><span class="c ok">변경됨 28</span><span class="c of">대기 60</span><span class="c ba">확인 필요 1</span><span class="c wa">바꿀 수 없음 19</span><button class="sb">사전 점검</button><button class="sb">이 폴더 변경</button></div>
+<div class="tr"><span class="d">▸</span><span>📁</span><span class="fn">Templates</span><span class="d">14 VM</span><span class="c wa">템플릿 — 대상 아님 14</span></div>
+</div>
+</div>
+<div class="d" style="font-size: 12px">폴더 옆 숫자는 하위 폴더까지 합친 값입니다. 상태를 읽지 못한 VM 은 ‘변경됨’ 에도 ‘대기’ 에도 넣지 않고 ‘모름’ 으로 따로 셉니다(이 vCenter 는 0). 진행 중인 폴더만 주기적으로 다시 읽습니다.</div>
+<div class="p" style="background: #111726; font-size: 12px"><span style="font-weight: 700">표시 뜻</span>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px">
+<div><span class="c pu">시험</span> <span class="d">폴더 변경 전에 먼저 바꿔 본 VM</span></div>
+<div><span class="c ok">변경됨 · 검증됨</span> <span class="d">새 값으로 다시 로그인까지 확인</span></div>
+<div><span class="c in">변경 중</span> <span class="d">지금 어느 단계인지 함께 표시</span></div>
+<div><span class="c of">대기</span> <span class="d">아직 차례가 안 옴</span></div>
+<div><span class="c wa">후보 불일치</span> <span class="d">시도했으나 기존 값이 안 맞음 — 미변경</span></div>
+<div><span class="c of">닿지 못함</span> <span class="d">접속이 안 됨 — 미변경 · 실패로 세지 않음</span></div>
+<div><span class="c ba">확인 필요</span> <span class="d">바꿨으나 검증 실패 — 이전 · 새 값 모두 원장에 있음</span></div>
+<div><span class="c wa">바꿀 수 없음</span> <span class="d">전원 꺼짐 · Tools 없음 · 템플릿 · 관리자 아님</span></div>
+</div></div>
+</div>
+
+<div style="flex: 1 1 400px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div class="p" style="display: flex; flex-direction: column; gap: 10px">
+<div><div class="d" style="font-size: 12px">고른 폴더</div><div style="font-size: 16px; font-weight: 800">📁 Prod / DB <span class="d" style="font-size: 13px; font-weight: 400">38 VM</span></div></div>
+<div style="display: flex; gap: 6px">
+<div style="flex: 1; min-width: 0; border: 1px solid #166534; border-radius: 8px; padding: 6px 8px"><div style="font-weight: 700; font-size: 12px">1. 사전 점검</div><span class="c ok">끝남</span></div>
+<div style="flex: 1; min-width: 0; border: 2px solid #3b82f6; border-radius: 8px; padding: 6px 8px"><div style="font-weight: 700; font-size: 12px">2. 시험 변경</div><span class="c in">지금</span></div>
+<div style="flex: 1; min-width: 0; border: 1px solid #243049; border-radius: 8px; padding: 6px 8px"><div style="font-weight: 700; font-size: 12px">3. 나머지</div><span class="c of">잠김</span></div>
+</div>
+
+<div style="font-weight: 700">1. 사전 점검 <span class="c ok">끝남 10:01</span></div>
+<div class="d" style="font-size: 12px">바꾸지 않습니다 — 로그인만 해 보고 계정 · 관리자 여부 · 비밀번호 정책 · 잠금 상태를 읽습니다.</div>
+<div>
+<div style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1f2a40"><span>바꿀 수 있음</span><span class="m" style="font-weight: 700; color: #4ade80">33</span></div><div style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1f2a40"><span>후보 불일치</span><span class="m" style="font-weight: 700; color: #fbbf24">2</span></div><div style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1f2a40"><span>관리자 아님 · 승격 불가</span><span class="m" style="font-weight: 700; color: #fbbf24">1</span></div><div style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1f2a40"><span>Tools 꺼짐 · 전원 꺼짐</span><span class="m" style="font-weight: 700; color: #fbbf24">2</span></div><div style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1f2a40"><span>도메인 컨트롤러 · 디렉터리 계정</span><span class="m" style="font-weight: 700">0</span></div><div style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1f2a40"><span>모름(읽지 못함)</span><span class="m" style="font-weight: 700">0</span></div>
+</div>
+<div style="border: 1px dashed #78350f; border-radius: 8px; padding: 8px 10px; font-size: 12px"><span style="color: #fbbf24; font-weight: 700">알아 둘 것 2</span><div class="d" style="margin-top: 4px">· 6대가 포탈 수집 계정과 같은 계정을 씁니다 — 검증된 뒤 포탈 저장 값도 자동으로 갱신합니다.<br>· 도메인 컨트롤러와 디렉터리(LDAP · SSSD) 계정은 로컬 계정이 아니라서 사전 점검이 찾아 대상에서 뺍니다(이 폴더는 0대).</div></div>
+<button class="b">사전 점검 다시</button>
+
+<div style="border-top: 1px solid #1f2a40; padding-top: 10px; font-weight: 700">2. 시험 변경 <span class="c in">관찰 중</span> <a href="Pilot.dc.html" style="font-weight: 400; font-size: 12px">시험 변경 화면(⑧)과 같은 설정</a></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span>시험할 대수</span><input aria-label="시험할 대수" value="3" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; width: 50px"><span class="d">대 · 바꿀 수 있는 33대 중</span></div>
+<div style="font-weight: 600; font-size: 12px">고르는 방법</div>
+<label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" checked style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">골고루 자동</span> <span class="d" style="font-size: 12px">— 서버 종류 · 로그인 방식의 조합마다 1대 이상</span></span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">내가 고른 VM</span> <span class="d" style="font-size: 12px">— 왼쪽 트리에서 VM 을 눌러 고름</span></span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">무작위</span> <span class="d" style="font-size: 12px">— 폴더에서 고르게 뽑음</span></span></label>
+<div style="font-weight: 600; font-size: 12px">통과 기준</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span>검증 실패</span><input aria-label="허용하는 검증 실패 수" value="0" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; width: 44px"><span class="d">대까지 ·</span><span>지켜보는 시간</span><input aria-label="지켜보는 시간" value="30" style="font: inherit; color: #e6edf6; background: #0a0e17; border: 1px solid #243049; border-radius: 8px; padding: 7px 10px; width: 44px"><span class="d">분</span></div>
+<label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span style="min-width: 0">검증에 실패하면 이전 값으로 되돌리기 시도</span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span style="min-width: 0">사람이 결과를 보고 승인해야 나머지가 열림</span></label>
+<div style="font-weight: 600; font-size: 12px">시험에 쓰는 값</div>
+<label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" checked style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">실제로 쓸 새 비밀번호</span> <span class="d" style="font-size: 12px">— 통과한 VM 은 그대로 끝</span></span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="radio" style="margin-top: 3px"><span style="min-width: 0"><span style="font-weight: 600">임시 값으로 바꿨다가 이전 값으로 복귀</span> <span class="d" style="font-size: 12px">— 흔적을 남기지 않는 왕복 시험</span></span></label>
+<div style="border: 1px solid #243049; border-radius: 8px; padding: 8px 10px; background: #0f1626">
+<div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px"><span style="font-weight: 700">시험 결과</span><span class="c ok">통과 2</span><span class="c in">관찰 중 1</span><span class="c of">실패 0</span></div>
+<div style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1f2a40"><span>ora-us-0102 · oracle→root</span><span class="m" style="font-weight: 700; color: #4ade80">통과 · 41초</span></div><div style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1f2a40"><span>mssql-us-0110 · Administrator</span><span class="m" style="font-weight: 700; color: #4ade80">통과 · 58초</span></div><div style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1f2a40"><span>pg-us-0113 · localadmin→root</span><span class="m" style="font-weight: 700; color: #93c5fd">관찰 12분 남음</span></div>
+</div>
+<button class="b">시험 3대 다시(OTP)</button>
+
+<div style="border-top: 1px solid #1f2a40; padding-top: 10px; font-weight: 700">3. 나머지 30대 변경 <span class="c of">잠김</span></div>
+<label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span style="min-width: 0">하위 폴더 포함</span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span style="min-width: 0">이미 바뀐 VM(시험 3대 포함)은 건너뜀</span></label><label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked style="margin-top: 3px"><span style="min-width: 0">사전 점검에서 걸린 5대는 빼고 진행</span></label>
+<div class="d" style="font-size: 12px">새 비밀번호 방식 · 기존 후보 · 시도 상한은 회차 설정(②)을 그대로 씁니다. 대상은 시작할 때의 폴더 목록으로 고정됩니다 — 그 뒤에 폴더로 옮겨 온 VM 은 들어가지 않습니다.</div>
+<button class="b bp" disabled style="opacity: .5">나머지 30대 변경 — 시험 관찰 12분 남음</button>
+<div class="d" style="font-size: 12px">시험이 통과 기준을 채우고 승인되기 전에는 이 버튼이 열리지 않습니다. 시험할 대수를 0 으로 두면 시험을 건너뛰는 것이라 따로 확인을 받습니다. 진행 중인 폴더(DMZ)는 같은 VM 을 두 번 바꾸지 않도록 다시 시작할 수 없습니다.</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2130}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

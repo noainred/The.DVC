@@ -10,6 +10,10 @@ import {
 import { unitText } from './unitText.js';
 import Select from '../components/Select.jsx';
 import { requireChanged } from './changeResult.js'; // v2.732 B5-03: 실패 본문을 성공으로 읽지 않는다
+import PerfCpuTab from './PerfCpuTab.jsx';   // 2026-12-16 CPU 탭(설계 docs/design/cpu-stability R1)
+import { pctText as cpuPctText } from './perfCpuText.js';
+import { unreadMarkOf, unreadKind, saveLockedByUnread, shouldReseed } from './settingsUnread.js';   // 128회차: 못 읽은 동안의 기본값 폼으로 저장하지 않는다(112회차 규약)
+import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
 
 /**
  * v2.732(점검 2회차 B5-03): hang 로그 비우기 응답 → 화면 문구. 서버 clearHangs 는 삭제 실패를 **200** {ok:false, reason} 으로
@@ -60,13 +64,14 @@ export default function PerfMonitor() {
   // v2.583: 요청 ID 찾기 — 로딩 화면에 보인 ID 로 느린 요청·hang·진행 중 목록을 거르고, 서버의 최근 완료 기록을 조회한다.
   const [ridQ, setRidQ] = useState('');
   const [ridHit, setRidHit] = useState(null);
-  const inited = useRef(false);
+  const seedKind = useRef(null);   // 128회차: 폼을 채운 조회의 상태(null = 아직 안 채움) — 못 읽은 값(기본값)으로 채운 폼은 다시 읽힌 조회에서 다시 채운다
 
   const load = async () => {
     try {
       const r = await fetchJson('/admin/perf');
       setD(r);
-      if (!inited.current) { inited.current = true; setForm({ ...r.settings }); }
+      const le = unreadMarkOf(r);
+      if (seedKind.current === null || shouldReseed(seedKind.current, le)) { seedKind.current = unreadKind(le); setForm({ ...r.settings }); }
       setError('');
     } catch (e) { setError(e.message || String(e)); }
   };
@@ -80,17 +85,23 @@ export default function PerfMonitor() {
   const lb = loopBadge(d.loop?.last, st.hangLagMs);
   const note = loopNote({ monitorEnabled: d.loop?.monitorEnabled, windowCount: d.loop?.windowCount, windowMs: d.loop?.last?.windowMs || 30_000 });
 
-  const NUMERIC = ['slowRequestMs', 'hangLagMs', 'clientStuckMs', 'clientDetailMs', 'keepSlow', 'keepHangs', 'retentionDays'];
+  const NUMERIC = ['slowRequestMs', 'hangLagMs', 'clientStuckMs', 'clientDetailMs', 'keepSlow', 'keepHangs', 'retentionDays',
+    'cpuAutoPct', 'cpuAutoWindows', 'cpuAutoCooldownMin', 'cpuAutoPerDay', 'cpuProfileSeconds'];
+  // 128회차: 설정 파일 읽기 오류 동안의 settings 는 기본값(보존일은 최장 자리 표시)이다 — 폼을 한 번만 채우던 화면이라, 다시 읽힌 뒤의 ‘저장’ 한 번이
+  //   저장돼 있던 임계 · 보관 · 사용 여부를 그 기본값으로 덮었다(서버의 409 는 읽기 오류가 이어지는 동안만 막는다). 읽기 오류 동안은 저장을 잠근다.
+  const unread = unreadMarkOf(d);
+  const saveLocked = saveLockedByUnread(unread);
   const save = async () => {
+    if (saveLocked) return;
     setBusy('save'); setMsg(null);
     try {
       // 빈 칸은 **보내지 않는다** — 숫자 입력을 비운 상태로 저장하면 서버가 ''(→0)를 '범위 밖'
       // 으로 보고 최소값으로 승격시켜, 보존일이 1일로 바뀌고 같은 요청의 정리에서 hang 기록이
       // 즉시 지워진다(적대적 리뷰 지적). 서버도 빈 값을 무시하도록 함께 고쳤다.
-      const body = { enabled: !!form.enabled };
+      const body = { enabled: !!form.enabled, cpuAutoProfile: !!form.cpuAutoProfile };
       for (const k of NUMERIC) if (String(form[k] ?? '').trim() !== '') body[k] = form[k];
       const r = requireChanged(await putJson('/admin/perf/settings', body));
-      setForm({ ...r.settings });
+      seedKind.current = ''; setForm({ ...r.settings });
       setMsg({ ok: true, text: `저장됨 — 다음 요청·다음 창부터 적용${r.pruned?.trimmed ? ` (보존일 정리 ${r.pruned.trimmed}줄)` : ''}` });
       load();
     } catch (e) { setMsg({ ok: false, text: e.message }); } finally { setBusy(''); }
@@ -136,11 +147,13 @@ export default function PerfMonitor() {
         <Card label="느린 요청" value={d.totals?.slow ?? 0} sub={`전체 ${(d.totals?.requests ?? 0).toLocaleString()}건 중 · 임계 ${fmtMs(st.slowRequestMs)}`}
           color={d.totals?.slow ? 'var(--amber)' : undefined} />
         <Card label="hang 기록" value={d.totals?.hangs ?? 0} sub={`화면 로딩 보고 ${d.totals?.clientStalls ?? 0}건 · 임계 ${fmtMs(st.hangLagMs)}`} color={d.totals?.hangs ? 'var(--red)' : undefined} />
+        <Card label="CPU(최근 창)" value={cpuPctText(d.loop?.last?.cpuPct)} sub={`메인 스레드 ${cpuPctText(d.loop?.last?.mainPct)} · 한 코어 = 100%`}
+          color={(d.loop?.last?.mainPct ?? d.loop?.last?.cpuPct ?? 0) >= 85 ? 'var(--red)' : undefined} />
         <Card label="메모리(RSS)" value={unitText(d.mem?.rssMb, ' MB')} sub={`heap ${unitText(d.mem?.heapUsedMb)}/${unitText(d.mem?.heapTotalMb, ' MB')} · 가동 ${Math.floor((d.totals?.uptimeSec || 0) / 3600)}시간`} />
       </div>
 
       <div className="flex gap wrap" style={{ marginBottom: 10, alignItems: 'center' }}>
-        {[['now', '지금 상태'], ['routes', `라우트별 지연 (${(d.routes || []).length})`], ['slow', `느린 요청 (${(d.slow || []).length})`],
+        {[['now', '지금 상태'], ['cpu', `CPU (${d.cpuProfile?.count ?? 0})`], ['routes', `라우트별 지연 (${(d.routes || []).length})`], ['slow', `느린 요청 (${(d.slow || []).length})`],
           ['hangs', `hang 기록 (${(d.hangs || []).length})`], ['settings', '설정']].map(([k, l]) => (
           <button key={k} className={tab === k ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setTab(k)}>{l}</button>
         ))}
@@ -222,6 +235,8 @@ export default function PerfMonitor() {
           ) : <div className="muted" style={{ fontSize: 12.5 }}>지금 처리 중인 요청이 없습니다(이 조회 자체는 제외).</div>}
         </div>
       </>)}
+
+      {tab === 'cpu' && <PerfCpuTab d={d} reload={load} />}
 
       {tab === 'routes' && (<>
         <div className="muted" style={{ fontSize: 12, marginBottom: 8, lineHeight: 1.6 }}>
@@ -339,6 +354,7 @@ export default function PerfMonitor() {
       {tab === 'settings' && form && (
         <div className="card" style={{ padding: 14 }}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>계측 설정</div>
+          <SettingsUnreadBanner le={unread} what="서버 성능 측정 설정" save="저장" />
           <p className="muted" style={{ fontSize: 12.5, lineHeight: 1.6, margin: '0 0 10px' }}>
             계측은 요청당 Map 등록·카운터 증가만 하고(상시 O(1)), <b>임계를 넘은 것만</b> 기록합니다.
             임계를 낮추면 기록이 늘어 메모리·로그 파일이 커집니다. 재시작 없이 다음 요청부터 적용됩니다.
@@ -387,12 +403,27 @@ export default function PerfMonitor() {
               <input className="input" style={{ width: 90 }} type="number" min={lim.retentionDays?.min} max={lim.retentionDays?.max}
                 value={form.retentionDays} onChange={(e) => setForm({ ...form, retentionDays: e.target.value })} />
             </label>
-            <button className="login-btn" disabled={busy !== ''} onClick={save}>{busy === 'save' ? '저장 중…' : '저장'}</button>
+          </div>
+          <div style={{ fontWeight: 700, margin: '14px 0 6px' }}>CPU 프로파일 자동 채취</div>
+          <div className="flex gap wrap" style={{ alignItems: 'center', gap: 14 }}>
+            <label className="flex gap" style={{ alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={!!form.cpuAutoProfile} onChange={(e) => setForm({ ...form, cpuAutoProfile: e.target.checked })} /> 자동 채취 사용
+            </label>
+            {[['cpuAutoPct', '메인 스레드 임계(%)', 90], ['cpuAutoWindows', '연속 창 수(30초)', 80], ['cpuAutoCooldownMin', '간격(분)', 90],
+              ['cpuAutoPerDay', '하루 상한(회)', 80], ['cpuProfileSeconds', '채취 길이(초)', 80]].map(([k, l, w]) => (
+              <label key={k} className="flex gap" style={{ alignItems: 'center', gap: 6 }}>
+                {l}
+                <input className="input" style={{ width: w }} type="number" min={lim[k]?.min} max={lim[k]?.max}
+                  value={form[k] ?? ''} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+              </label>
+            ))}
+            <button className="login-btn" disabled={busy !== '' || saveLocked} onClick={save}>{busy === 'save' ? '저장 중…' : '저장'}</button>
           </div>
           <div className="muted" style={{ fontSize: 11.5, marginTop: 8, lineHeight: 1.6 }}>
             허용 범위 — 느린 요청 {lim.slowRequestMs?.min}~{lim.slowRequestMs?.max}ms · hang {lim.hangLagMs?.min}~{lim.hangLagMs?.max}ms ·
             화면 로딩 {lim.clientStuckMs?.min}~{lim.clientStuckMs?.max}ms · 진행상태 표시 {lim.clientDetailMs?.min}~{lim.clientDetailMs?.max}ms ·
-            보존 {lim.retentionDays?.min}~{lim.retentionDays?.max}일.
+            보존 {lim.retentionDays?.min}~{lim.retentionDays?.max}일 · CPU 임계 {lim.cpuAutoPct?.min}~{lim.cpuAutoPct?.max}% · 연속 창 {lim.cpuAutoWindows?.min}~{lim.cpuAutoWindows?.max}개 ·
+            간격 {lim.cpuAutoCooldownMin?.min}~{lim.cpuAutoCooldownMin?.max}분 · 하루 {lim.cpuAutoPerDay?.min}~{lim.cpuAutoPerDay?.max}회 · 채취 {lim.cpuProfileSeconds?.min}~{lim.cpuProfileSeconds?.max}초.
             기본값은 각각 {fmtMs(d.defaults?.slowRequestMs)} · {fmtMs(d.defaults?.hangLagMs)} · {fmtMs(d.defaults?.clientStuckMs)} · {fmtMs(d.defaults?.clientDetailMs)} · {d.defaults?.retentionDays}일입니다.
             <br />이벤트 루프 창 주기·경고 임계는 서버 환경변수(<code>LOOP_LAG_INTERVAL_MS</code> · <code>LOOP_LAG_WARN_MS</code>)로 조정하며,
             <code>LOOP_LAG_MONITOR</code>=0 이면 루프 계측이 꺼집니다(요청 지연 집계는 계속 동작).

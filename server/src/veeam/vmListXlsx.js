@@ -24,6 +24,7 @@ import { localStamp, DAY_OFFSET_MIN } from '../util/dayKey.js';
 import { backupVerdict, isSystemVm, METHOD_TEXT, cloneResultText } from './backupStatus.js';
 import { vmListColumns, folderParts, folderLevels, offsetLabel, veeamStateText, folderNameCmp, vmTreeCmp } from './vmListCsv.js';
 import { kindOf, styleDataRow, depthTint, folderLabel, PAL, METHOD_LOOK } from '../vcenter/vmXlsxStyle.js';   // v2.801 공용 서식(줄무늬 · 숫자 서식 · 전원·여부 색 · 폴더 단계 색)
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const VM_XLSX_SHEETS = Object.freeze(['요약', 'VM 목록(폴더 트리)', '데이터(행 단위)', '읽는 법']);
@@ -52,7 +53,7 @@ export const VERDICT_STYLE = Object.freeze({
 const KPI_COLOR = Object.freeze({ vm: 'FF1E3A5F', veeam: 'FF22A05A', snap: 'FF3B9FD6', none: 'FFE0A019', unknown: 'FF94A3B8', stale: 'FFC2410C' });
 const POWER_TEXT = Object.freeze({ POWERED_ON: '켜짐', POWERED_OFF: '꺼짐', SUSPENDED: '일시 중지' });
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
-const yieldLoop = () => new Promise((r) => setImmediate(r));
+const yieldLoop = () => yieldTurn();
 
 /** 막대 글자 — '███████░░░' (0~1). 모르면 ''. */
 export function barText(rate, width = 10) {

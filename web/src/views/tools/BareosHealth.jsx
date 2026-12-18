@@ -1,6 +1,7 @@
 // v2.892 Bareos 사전 점검 화면 조각(docs/design/bareos-precheck · 컨펌 2026-11-05) — 현황 띠 · 법인 카드 · 설정 행.
 // 판정은 서버(GET /tools/bareos-backup/health — 관리자) · 이 파일은 보여 주기만. 403(관리자 아님)이면 조용히 숨긴다(조각이라 화면을 막지 않는다).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { fetchJson, postJson, putJson } from '../../api.js';
 import { STable } from '../../components/STable.jsx';
 import { Note } from './BareosBits.jsx';
@@ -160,7 +161,7 @@ export function BareosHealthSettings({ writable = true }) {
   return (
     <div data-bareos-health-settings="" style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
       <div className="muted" style={{ fontSize: 12, lineHeight: 1.6 }}>법인마다 엣지 노드(포탈 완전 설치는 FD · SD 와 같은 서버)에서 오늘 밤 백업이 실패할 조건을 미리 봅니다 — FD → vCenter:443 접속 · 인증서 지문 · Director 콘솔 · SD 디스크 여유. SSH · 비밀번호 없이 읽기만 합니다. 담당 엣지가 없는 Director 는 중앙에서 본 vCenter 접속을 ‘참고’ 로만 싣고 디스크는 모름입니다.</div>
-      {d.loadError && <Note tone="bad">설정 파일을 읽지 못했습니다(손상본 보존) — 점검하지 않고 저장을 막았습니다.</Note>}
+      {d.loadError && <Note tone="bad">설정 파일을 읽지 못했습니다({keptNote(null, d.loadReadError)}) — 점검하지 않고 저장을 막았습니다.</Note>}
       <div style={ROW}>
         <label className="muted" style={{ ...ROW, gap: 6, fontSize: 12 }}><input type="checkbox" checked={form.enabled} onChange={set('enabled')} />매일 점검</label>
         <label className="muted" style={{ ...ROW, gap: 6, fontSize: 12 }}>시각(포탈 시각)<input className="input" style={{ width: 80 }} value={form.time} onChange={set('time')} aria-label="점검 시각" /></label>

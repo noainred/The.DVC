@@ -27,14 +27,69 @@ export const isAdminReq = (req) => isAdminDetailUser(req?.user);
 const HIDDEN = '(주소 가림)';
 
 /**
+ * 글자 **전체**가 주소인가(v3.88 — 통신 경로 점검 · 흐름 설명이 함께 쓰는 판정 하나). IP 로 등록한 ESXi · 주소로 이름 붙인 VM · 장비는
+ *   이름이 곧 주소라 비관리자 판본에서 이름 칸으로도 가린다. 이름 안에 든 주소 조각('web-10.0.0.5')은 가리지 않는다(원천 화면들과 같다).
+ *   64자 상한 = 비정상 긴 글자를 isIP 에 넘기지 않는다(IPv6 최장 표기 45자 + 영역 표기 여유).
+ */
+export const isWholeAddress = (v) => typeof v === 'string' && v.length <= 64 && isIP(v.trim()) !== 0;
+
+/**
  * 주소 하나의 표기 변형 — URL 로 저장하는 등록부(Horizon·iDRAC: 'https://cs01.corp:443/')의 오류
  * 문구는 스킴 없는 호스트명만 싣는다('getaddrinfo ENOTFOUND cs01.corp'). 원문과 호스트 부분을 함께 준다.
  */
 export function hostVariants(h) {
   const raw = typeof h === 'string' ? h.trim() : '';
   if (!raw) return [];
-  const bare = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/.*$/, '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
-  return [...new Set([raw, bare].filter(Boolean))];
+  // 경로는 첫 '/' 부터 끝까지 — 줄 끝 글자(\r · \n · U+2028)도 넘어서(40회차: `/\/.*$/` 는 그 글자에서 멈춰 경로 · 포트가 몸에 남았다 · 무작위 대조가 찾음).
+  const bare = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/[\s\S]*$/, '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  // 110회차(재현): 소문자 표기도 함께 — REST 수집(fetch)은 URL 이 호스트 이름을 소문자로 바꿔 쓰므로 오류 문구('getaddrinfo ENOTFOUND stor01.corp' ·
+  //   TLS 상대 인증 거부 '… stor01.corp:8080 장비 인증서를 …')가 소문자다. 등록부는 입력한 대소문자를 그대로 둬('STOR01.Corp') 그 문구가 가려지지 않았다.
+  // 랙 38회차 R38S-1(재현 · 그 전부터): 끝 점을 뗀 몸도 — 'idrac-t1.mgmt.example.'(DNS 절대 이름)과 'idrac-t1.mgmt.example' 은 같은 이름인데
+  //   변형이 점 붙은 꼴뿐이라 점 없이 적은 글(랙 이름 · 오류 문구)이 가려지지 않았고 랙 시리얼 칸 검사도 통과했다(반대 방향은 짧은 바늘이 먼저 걸려 가려졌다).
+  //   떼기는 선형으로(`/\.+$/` 는 점이 긴 글에서 되짚는다 — 루트 CLAUDE.md 정규식 규칙).
+  const stem = trimTrailingDots(bare);
+  // 랙 39회차 R39S-1(재현 · 그 전부터): URL 이 실제로 읽는 이름도 — 'https://idrac-j2。mgmt。example'(이체 마침표 · '｡' · 전각 글자 · 사용자 정보 'root@' · '%2D')은
+  //   수집(fetch)이 'idrac-j2.mgmt.example' 로 읽어 같은 장비에 붙는데 변형이 입력한 꼴뿐이라, 정상 표기로 적은 글이 조회 계정에 원문으로 나가고 랙 시리얼 칸 검사도 통과했다.
+  //   스킴을 뗀 글이 평문 꼴(`URL_NAME_PLAIN` — URL 이름 = 위 몸의 소문자)이 아닐 때만 계산한다(값은 맨 뒤에 · 평문 주소는 예전 목록 · 순서 그대로).
+  const canon = urlHostStem(raw);
+  return [...new Set([raw, bare, stem, raw.toLowerCase(), bare.toLowerCase(), stem.toLowerCase(), canon].filter(Boolean))];
+}
+// URL(https)이 위 몸(스킴 · '/' 뒤 · ':숫자' 포트 · 대괄호 · 끝 점을 뗀 꼴)의 소문자와 **같은** 이름을 읽는 평문 꼴 — 스킴을 뗀 글이 이름 글자
+//   (영숫자 · '-._~' · '!$&'()*+,;=' — URL 이 그대로 두는 ASCII)로 시작해 끝나거나 ':숫자' · '/' 로 이어질 때. 그 밖(비 ASCII · 제어 글자 · '%' · '@' · '\' · '?' · '#' ·
+//   빈 포트 · 스킴 뒤 '/' 가 더 있는 꼴 · 대괄호 IPv6 …)은 URL 로 읽어 본다 — 허용 목록이라 '빠진 글자' 가 덜 가림이 되지 않는다.
+//   랙 40회차 R40S-1(재현 · 그 전부터 — 39회차 관문은 금지 목록(비 ASCII · '%' · '@' · '\')이라 덜 고쳤다): 'idrac-k1.mgmt.example:' · '…example?x' · '…example#x' ·
+//   'https:///idrac-k1.mgmt.example' 로 등록하면 수집은 'idrac-k1.mgmt.example' 에 붙는데 바늘은 그 이름이 아니었다. 빠짐없는지는 `test/rackR40fix1208.test.js` 가
+//   실제 등록부 판정 · URL 파서와 무작위로 대조한다(예외: 숫자 IPv4 표기 '0x0a.1.2.3' · '10.1' — URL 이 점 넷 IPv4 로 읽고, 그 꼴은 랙 글에서 IPv4 판정이 따로 가린다).
+const URL_NAME_PLAIN = /^[A-Za-z0-9._~!$&'()*+,;=-]+(?::\d+)?(?:\/|$)/;
+const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+const urlNameMemo = new Map();
+const URL_NAME_MEMO_MAX = 100000;
+/**
+ * 등록 주소를 URL(https)로 읽었을 때의 호스트 이름 — 끝 점을 떼고 대괄호를 뗀 꼴. 평문 꼴(`URL_NAME_PLAIN` — 이름 = 몸의 소문자)이거나 URL 로 읽히지 않으면 ''.
+ * 스킴은 https 로 바꿔 읽는다(그 밖의 스킴은 이름을 IDNA 로 읽지 않는다 — 수집 클라이언트는 https 다).
+ * 같은 값은 기억해 둔다(글자가 긴 비 ASCII 이름은 하나에 약 18µs — 6만 대 엣지 홍수에서 시리얼 칸 쓰기마다 다시 읽지 않게 · 상한을 넘으면 비운다).
+ */
+export function urlHostStem(raw) {
+  if (typeof raw !== 'string' || !raw) return '';
+  const rest = raw.trim().replace(SCHEME_RE, '');
+  if (URL_NAME_PLAIN.test(rest)) return '';
+  const hit = urlNameMemo.get(raw);
+  if (hit !== undefined) return hit;
+  let out = '';
+  try {
+    let h = new URL(`https://${rest}`).hostname;
+    if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
+    out = trimTrailingDots(h);
+  } catch { out = ''; }
+  if (urlNameMemo.size >= URL_NAME_MEMO_MAX) urlNameMemo.clear();
+  urlNameMemo.set(raw, out);
+  return out;
+}
+/** 끝의 점(들)을 뗀다 — 선형. 'a.b.' → 'a.b' · '...' → ''. */
+export function trimTrailingDots(s) {
+  let e = s.length;
+  while (e > 0 && s.charCodeAt(e - 1) === 46) e -= 1;
+  return e === s.length ? s : s.slice(0, e);
 }
 
 /*
@@ -166,7 +221,8 @@ export function addressMatcher(hosts = []) {
     if (typeof v !== 'string') return false;
     const s = v.trim();
     if (!s) return false;
-    if (IPV4_ANY.test(s) || IPV6_LIT.test(s)) return true;
+    // 19회차 A-12: IPV6_LIT 은 콜론이 많은 긴 입력에 O(n²) — IPv6 리터럴은 대괄호 포함 50자를 넘지 않으므로 길이를 먼저 본다
+    if (IPV4_ANY.test(s) || (s.length <= 64 && IPV6_LIT.test(s))) return true;
     return set.has(s.toLowerCase());
   };
   fn.addressSet = set;
@@ -212,9 +268,11 @@ export function maskSnapAddress(s, hostHint = '') {
   if (!s || typeof s !== 'object') return s;
   const host = s.host || hostHint;
   const out = { ...s };
-  if (typeof out.error === 'string') out.error = scrub(out.error, host);
+  // 110회차(재현): error · errors 도 표기 변형(스킴 · 포트 뗀 꼴 · 소문자)으로 가린다 — 예전에는 원문 한 가지만 봐 sections(v2.605) · items(v2.603) 옆에서 샜다.
+  const scErr = typeof host === 'string' && host ? makeScrubber([host]) : (v) => v;
+  if (typeof out.error === 'string') out.error = scErr(out.error);
   if (out.errors && typeof out.errors === 'object' && !Array.isArray(out.errors)) {
-    out.errors = Object.fromEntries(Object.entries(out.errors).map(([k, v]) => [k, scrub(v, host)]));
+    out.errors = Object.fromEntries(Object.entries(out.errors).map(([k, v]) => [k, scErr(v)]));
   }
   // v2.605 AUTHZ2605-04: REST 수집기는 부분 실패를 `sections.<키> = '오류: <host>:<port> 응답이 없습니다…'` 로
   //   남긴다(netError.js describeFetchError · fosRest sections[key]=e.message) — error 만 가리면 옆 칸에서 샌다.
@@ -269,6 +327,18 @@ export function maskSnapAddress(s, hostHint = '') {
         }),
       },
     };
+  }
+  // v3.35.0(Unity 인터페이스): iSCSI · NAS 인터페이스의 **데이터 IP** 도 관리 주소와 같은 등급으로 가린다(구조화 필드).
+  //   그 IP 들은 uemcli `/net/if show -detail` 원문(extra.cliRaw)에도 그대로 실리므로, 알려진 그 주소만 원문에서도 지운다
+  //   (위 '정직 기록' — 원문 전체를 훑지는 않는다 — 의 예외가 아니라, 이번에 원문에 새로 실리게 된 주소를 새지 않게 하는 것이다).
+  const ifs = out.extra?.ifaces?.interfaces;
+  if (Array.isArray(ifs) && ifs.length) {
+    const ips = ifs.map((x) => (x && typeof x === 'object' && typeof x.ip === 'string' ? x.ip.trim() : '')).filter(Boolean);
+    out.extra = { ...out.extra, ifaces: { ...out.extra.ifaces, interfaces: ifs.map((x) => (x && typeof x === 'object' && !Array.isArray(x) ? { ...x, ip: x.ip ? '' : x.ip } : x)) } };
+    if (ips.length && Array.isArray(out.extra.cliRaw)) {
+      const sc = makeScrubber(ips);
+      out.extra = { ...out.extra, cliRaw: out.extra.cliRaw.map((r) => (r && typeof r === 'object' && typeof r.sample === 'string' ? { ...r, sample: sc(r.sample) } : r)) };
+    }
   }
   return out;
 }

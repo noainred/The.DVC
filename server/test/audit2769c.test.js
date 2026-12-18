@@ -21,8 +21,16 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
+import { centralSource } from './_centralSource.js'; // v2.954: central.js 가 영역별 파일로 나뉘었다(소스 스윕은 합친 소스로)
 
-const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2769c-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+
+const DIR = tmpDir('audit2769c-');
 process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'live';
 process.env.AUTH_ENABLED = 'false';
@@ -116,8 +124,8 @@ test('D4-01 조각 판본의 결과가 예전 한 문장과 같다(데이지체�
 });
 
 test('D4-01 큰 조회 동안 이벤트 루프가 돈다 — 최장 정지가 예전 한 문장 조회 시간의 절반 미만(비율 비교)', async () => {
-  pdb._resetForTest();
-  const conn = new DatabaseSync(path.join(DIR, 'pdu.db'));
+  pdb._resetForTest();   // 옛 모듈 연결을 닫고 워커가 놓을 때까지 기다린다(10회차) — 그래도 따로 여는 연결은 openRawDb(뒤에 열릴 모듈 연결 · 워커와 겹칠 수 있다)
+  const conn = openRawDb(path.join(DIR, 'pdu.db'));
   closers.push(() => conn.close());
   conn.exec('DELETE FROM pdu_sample; DELETE FROM pdu_env; DELETE FROM pdu_bank;');
   const D = 40; const DAYS = 10; const step = 5 * 60_000; const n = Math.floor(DAYS * DAY / step);
@@ -286,7 +294,7 @@ test('D4-02 실제 centralRouter pdu-config — 중앙 파일이 있을 때만 t
 test('D4-02 중앙은 엣지 스냅샷을 평가하지 않는다(이중 발송 방지 — 엣지 현장 알림이 설계) · 알림 채널 설정은 pdu-config 에 없다', () => {
   const poller = stripComments(read('pdu/poller.js'));
   assert.ok(!/edgePduSnapshots/.test(poller), '중앙 폴러가 엣지 스냅샷을 평가하지 않는다');
-  const central = stripComments(read('routes/central.js'));
+  const central = stripComments(centralSource());
   const seg = central.slice(central.indexOf("centralRouter.get('/pdu-config'"), central.indexOf("centralRouter.post('/pdu-data'"));
   assert.ok(seg.length > 100);
   assert.ok(!/loadAlertConfig|alerts\b/.test(seg), '알림 채널 설정을 배포하지 않는다');
@@ -527,3 +535,22 @@ test('D4-06 연결 시험 — 편집 중인 다른 포트로 성공해도 저장
   // 엣지 isidu-test 도 같은 판정을 쓴다.
   assert.match(stripComments(read('isidu/edgeOps.js')), /clearStopId: saved && sameConnIdentity\(t, saved\) \? t\.id : ''/);
 });
+
+// 10회차(시험 스윕이 찾음): pdu/db.js _resetForTest 는 옛 모듈 연결을 닫고 WAL 워커가 그 파일 연결을 놓을 때까지 기다린다 —
+//   예전에는 닫지 않아 워커 등록이 남은 채 시험이 같은 파일을 따로 열어 썼다(bmusage/db.js 와 같은 꼴로).
+test('pdu/db.js _resetForTest — 옛 연결을 닫고 워커가 놓을 때까지 기다린다', async () => {
+  pdb._resetForTest();
+  await pdb.recordSnapshot({ id: 'reset-probe', collectedAt: NOW, units: [{ index: 1, powerW: 10 }], sensors: [] });
+  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/pdu/db.js'), 'utf8');
+  const body = src.slice(src.indexOf('export function _resetForTest'));
+  assert.match(body.split('\n')[0], /_db\?\.conn\?\.close\(\)[\s\S]*_walReleaseAllSyncForTest\(\)[\s\S]*_db = null/, '닫기 · 워커 놓기 · 비우기 순서');
+  pdb._resetForTest();
+  // 닫은 뒤에도 같은 파일을 다시 열어 쓸 수 있다(새 모듈 연결)
+  await pdb.recordSnapshot({ id: 'reset-probe', collectedAt: NOW + 60_000, units: [{ index: 1, powerW: 11 }], sensors: [] });
+  const st = await pdb.dbStats();
+  assert.ok(st.sample.n >= 2, JSON.stringify(st.sample));
+});
+
+// v3.18.8: 정리 훅은 파일 끝에서 등록한다 — 시험 사이에 최상위 await 가 있으면 앞 시험이 끝난 시점에 루트 after 가 먼저 돌아
+//   뒤 시험이 쓸 폴더를 지운다(node 22 실측 — audit2590 이 그렇게 깨졌다).
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });

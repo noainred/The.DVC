@@ -6,7 +6,7 @@
  *  DB2606-03 RMA 점검·실행 이력·SAN 점검 이력 DB 잠금 래치 금지 · DB2606-05 RMA NOCASE 인덱스 + testHistory hours 상한.
  * 기준 시각: 보존 경계 테스트는 경계에서 수십 일 떨어뜨린다(루트 CLAUDE.md v2.517).
  */
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,8 +16,16 @@ import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { openRawDb } from './_rawDb.js';
 
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2606f-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const TMP = tmpDir('audit2606f-');
 process.env.CONFIG_DIR = TMP;
 process.env.PRUNE_CHUNK_ROWS = '500';            // 청크 사이 양보를 작은 표본으로 관찰한다
 process.env.SSRF_ALLOW_LOOPBACK = 'true';        // 목 LLM 서버(127.0.0.1)
@@ -39,7 +47,7 @@ async function countYields(p) {
 
 function runChild(code, env = {}) {
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
-    cwd: SERVER, env: { ...process.env, CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'a2606f-c-')), ...env }, encoding: 'utf8', timeout: 90_000,
+    cwd: SERVER, env: { ...process.env, CONFIG_DIR: tmpDir('a2606f-c-'), ...env }, encoding: 'utf8', timeout: 90_000,
   });
   if (r.status !== 0) throw new Error(`child 실패(${r.status}): ${r.stderr}`);
   return JSON.parse(r.stdout.trim().split('\n').pop());
@@ -165,10 +173,9 @@ test('DB2606-02: 스토리지 api_history·capacity_history 보존 정리는 청
   const sdb = await import('../src/storage/db.js');
   assert.equal(await sdb.dbAvailable(), true);
   const file = path.join(TMP, 'storage-history.db');
-  const side = new DatabaseSync(file);
-  side.exec('PRAGMA busy_timeout=3000');
+  const side = openRawDb(file);   // 모듈(storage · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   const old = Date.now() - 200 * DAY;
-  side.exec('BEGIN');
+  side.exec('BEGIN IMMEDIATE');
   const ia = side.prepare('INSERT INTO api_history (device_id, area, ts, ok, bytes, error) VALUES (?,?,?,?,?,?)');
   const ic = side.prepare('INSERT INTO capacity_history (device_id, ts, total_bytes, used_bytes) VALUES (?,?,?,?)');
   for (let i = 0; i < 3000; i++) { ia.run('d1', 'a', old + i, 1, 10, null); ic.run('d1', old + i, 100, 50); }
@@ -217,7 +224,7 @@ test('DB2606-05: RMA 이력의 NOCASE agent 조회가 인덱스를 타고, testH
   const planH = side.prepare('EXPLAIN QUERY PLAN SELECT * FROM rma_history WHERE agent = ? COLLATE NOCASE ORDER BY done_at DESC LIMIT ?').all('EDGE-A', 10).map((r) => r.detail).join(' | ');
   assert.match(planH, /idx_rma_agent_nc_done/, `실행 이력 조회 계획: ${planH}(예전 SCAN USING INDEX idx_rma_done)`);
   side.close();
-  const side2 = new DatabaseSync(path.join(TMP, 'rma-tests.db'));
+  const side2 = openRawDb(path.join(TMP, 'rma-tests.db'));
   const planT = side2.prepare('EXPLAIN QUERY PLAN SELECT * FROM test_results WHERE agent = ? COLLATE NOCASE AND test_id = ? AND ts >= ? ORDER BY ts DESC LIMIT ?').all('EDGE-A', 't1', 0, 10).map((r) => r.detail).join(' | ');
   assert.match(planT, /idx_tr_key_nc_ts/, `점검 이력 조회 계획: ${planT}(예전 idx_tr_ts 범위 전 agent)`);
   // 보존일(기본 90일)보다 오래된 행은 hours 를 크게 줘도 나오지 않는다

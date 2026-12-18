@@ -173,12 +173,12 @@ NSX/원격접속 scope 갭). 상세 [설치 가이드 §7](docs/INSTALL.md)·[�
 
 ## 빠른 시작
 
-> **Node 런타임 계약**: Node **22.x 만**(`engines` `>=22.5.0 <23`, 검증 버전 **22.23.2** — `.nvmrc`·`.node-version`). Node 24 이상은 지원하지 않습니다 —
+> **Node 런타임 계약**: Node **22.x 만**(`engines` `>=22.5.0 <23`, 검증 버전 **22.23.5** — `.nvmrc`·`.node-version`). Node 24 이상은 지원하지 않습니다 —
 > 장비·엣지 통신(전역 fetch + undici Agent)이 다른 major 에서 실패할 수 있고, npm `engines` 는 실행을 막지 않으므로 포탈이 기동 때 스스로
 > 점검해 `/api/health` 의 `runtime` 과 기동 로그로 알립니다. 상세: [docs/INSTALL.md 부록 A.0](docs/INSTALL.md#a0-런타임-계약--검증된-node-버전).
 
 ```bash
-nvm install && nvm use       # .nvmrc → Node 22.23.2
+nvm install && nvm use       # .nvmrc → Node 22.23.5
 npm run install:all          # 루트 + server + web 의존성
 npm run dev                  # API :4000 + 웹 :5173 (핫리로드) → http://localhost:5173
 # 또는 단일 포트(프로덕션)
@@ -336,7 +336,7 @@ git 소스로 실행하면 `CONFIG_DIR` 기본값이 `server/config` 라 이 파
 `users`(+**`/:username/password`** POST=비번 설정·DELETE=로그인 차단, `/:username/totp/*`), **`permissions`**(GET/PUT + `/reset` — 역할×기능 권한 매트릭스·특수기능 도구별 거부목록), `vcenters`(+`/test`,`/import`,`/order`), `nsx/managers`, `idrac`(+`/scan`,`/bulk-add`,`/power-dashboard`, **`/nic-speed`**, **`/nic-models`**, **`/scan-log`**(주기/수동 스캔 실행 이력 — 통합/법인별)), `collectors`(+`/:id` vCenter 매핑, **`/:id/force-token`** 토큰 강제 동기화), **`central/agent-tokens`**(엣지별 개별 토큰 발급·회수), `central/ingest-stats`, `vm/:id/{hardware,reconfig}`(VM 사양 변경), `assignments`, `agent-deploy`, `metrics/settings`, `gpu-guest/{settings,vms,test,diag}` + **`gpu-guest/deploy/:agent`**(중앙→엣지 GPU 설정 배포), **`edge-users`**(+`-bulk` — 중앙→엣지 계정 배포), **`horizon`**(+`/test` — Horizon 서버 등록), `ipam/settings`, `ipam/scan/{settings,run,results}`, `alerts`(+`/test`), `audit`, `data-source`, `llm-config`, `packages`, `geocode`, `logs`, `backup/*`, `vclogs/*`, `net/{capture,pcap,history,monitors,agents,log-issues}`, `guest/add-user`, `deep-search/probe`, `security/session`, `emergency-stop`
 
 ### 원격접속 `/api/remote/*`
-`mappings`, `quick-connect`, `proxies`, `config`, `deploy`, `probe`, `targets`, `rdp/:id`, **`rdp-ticket`**(POST — RDP 자격증명 1회용 티켓 발급, admin/operator; 쿼리스트링에 비번 미노출)
+`mappings`, `quick-connect`, `proxies`, `config`, `deploy`, `probe`, `targets`, `rdp/:id`, **`rdp-ticket`**(POST — RDP 자격증명 1회용 티켓 발급, admin/operator; 쿼리스트링에 비번 미노출 · 응답에 WS 티켓 `wst` 포함), **`ws-ticket`**(POST — 원격 콘솔 WebSocket 용 1회용 티켓. WS 주소에는 세션 토큰 대신 이 티켓만 싣는다)
 
 ### 업그레이드 `/api/upgrade/*`
 `status`, `check`, `apply`, `restart`, `settings`, `bundle`
@@ -444,7 +444,7 @@ git 소스로 실행하면 `CONFIG_DIR` 기본값이 `server/config` 라 이 파
 - **신규 포탈(V4) — v2.859 에 삭제**: v2.508 에 만든 V4 셸과 v2.616·v2.623 의 V5·V6 틀(`web/src/version_4~6/`)·설정 › 신규 포탈 보기는 사용자 요청으로 지웠다. 화면은 기본 셸 + 관제 콘솔 둘이다. 옛 주소(`#/v4/…`·`#/v5/…`·`#/v6/…`·`#/m/…`)는 기본 화면으로 옮겨 열린다. 기본 셸의 ⌘K 기능 찾기·Overview 경영/엔지니어 보기는 그대로 있다.
 - **Overview 물리 서버 합계**(v2.486): CPU/메모리 카드 두 번째 줄에 iDRAC 가 인식한 모든 물리 서버(중앙 등록 + 위임 법인 원격, OME 엔트리 제외)의 코어 수·물리 메모리 량을 표시. 사용률(%)은 그대로 vCenter(ESXi) 실측이며 출처를 나란히 표기(`/overview` 응답 `physical`).
 - **호스트 접근 제어**(설정 › 보안, v2.485): 포탈 호스트의 SSH 열림/허용목록/완전 차단(+sshd 중지), 웹(포탈 포트·80/443) 허용목록, OS 방화벽 추가 규칙을 firewalld 로 적용. 런타임 적용 → N분 내 확정하지 않으면 자동 되돌림(commit-confirm), 요청자 IP 포함 강제, 적용/확정에 본인 OTP. 설계·오픈소스 권고는 `docs/HOST-ACCESS.md`.
-- **전원 꺼진 VM '꺼진 지 N일'**(`waste/off-since`, v2.483): Optimization › 전원 꺼짐 표의 열. vCenter 인벤토리엔 꺼진 시각이 없어 ① 전원 이벤트(로그 수집 DB, 정확) ② VM 추적 12시간 슬롯 On→Off 전환('≥' 하한) ③ 전원 꺼짐 점검(v2.484, 설정 › 수집 › 전원 꺼짐 점검 — 기본 6시간마다 스냅샷의 꺼진 VM 을 관측, 정밀도 = 주기, '≥' 하한) ④ 추적 시작 이후 계속 꺼짐(first_seen, '≥' 하한)을 합쳐 판정하고 출처를 표시. 출처가 전혀 없으면 '—'.
+- **전원 꺼진 VM '꺼진 지 N일'**(`waste/off-since`, v2.483): Optimization › 전원 꺼짐 표의 열. vCenter 인벤토리엔 꺼진 시각이 없어 ① 전원 이벤트(로그 수집 DB, 정확) ② VM 추적 12시간 슬롯 On→Off 전환('≥' 하한) ③ 전원 꺼짐 점검(v2.484, 설정 › 수집 주기·임계 › 전원 꺼짐 점검 — 기본 6시간마다 스냅샷의 꺼진 VM 을 관측, 정밀도 = 주기, '≥' 하한) ④ 추적 시작 이후 계속 꺼짐(first_seen, '≥' 하한)을 합쳐 판정하고 출처를 표시. 출처가 전혀 없으면 '—'.
 - **자원 축소 근거 리포트**(`rightsize`, v2.445+): vCenter 성능 롤업(일/주/월/년)으로 CPU·메모리 실사용 p95·CPU Ready 를 계산해 권장 사양을 제시. 이력에 없는 메모리 카운터(active/swapped)는 실시간(최근 1시간)으로 폴백. 차트 Y축은 할당 용량까지 표시. **v2.481**: 메모리 권고는 워킹셋(mem.active) 관측 최대 × (1+여유) 기준 — consumed 는 ESXi 가 회수하지 않은 과거 터치 페이지라 하한으로 쓰지 않는다(예전엔 consumed 하한 때문에 사실상 항상 '변경 없음'). active 이력이 없으면 mem.usage × 할당으로 복원, 실시간 active 최대가 더 크면 채택. `RIGHTSIZE_MEM_BASIS=consumed` 로 구 산식 유지 가능. 관측 기간 주 값은 요청 창(7/30/90/180/365일), 실제 데이터 범위는 부제. 디스크 섹션에 게스트 디스크(guest.disk) 사용량·파티션·추이를 같은 기간으로 결합.
 - **벡터 PDF 내보내기**(v2.471+): 리포트를 이미지가 아니라 글자·도형으로 그린다(Pretendard KS X 1001 서브셋 폰트 번들, OFL). 표 셀은 열 폭에 맞춰 줄바꿈(v2.475).
 - **연결 안 되는 vCenter 모달의 접속확인**(v2.476): 헤더 `(N 불가)` 클릭 → 목록에서 관리자가 즉시 로그인 테스트(`POST /admin/vcenters/test`). 성공하면 `✓ 접속 확인됨` 으로 표시(수집 상태는 다음 주기에 반영).
@@ -617,9 +617,9 @@ packaging/offline/build-package.sh                                   # → dist-
 # CentOS Stream 9 표기 변형
 STAMP=cent9-x64 packaging/offline/build-package.sh
 # 오프라인 빌드(미리 받은 Node)
-packaging/offline/build-package.sh --offline --node-tarball /path/node-v22.23.2-linux-x64.tar.xz   # 검증 버전과 같은 Node 를 넣을 것
+packaging/offline/build-package.sh --offline --node-tarball /path/node-v22.23.5-linux-x64.tar.xz   # 검증 버전과 같은 Node 를 넣을 것
 # Windows (포탈/수집 에이전트)
-packaging/windows/build-collector-win.sh --node-zip /path/node-v22.23.2-win-x64.zip
+packaging/windows/build-collector-win.sh --node-zip /path/node-v22.23.5-win-x64.zip
 
 # 설치 (Rocky 9, systemd)
 tar -xzf vmware-portal-offline-<버전>-el9-x64.tar.gz && cd vmware-portal-offline-*
@@ -651,7 +651,7 @@ sudo ./install.sh --port 4000
 | `UPGRADE_ENABLED` | 기능 활성화 |
 | `UPGRADE_REMOTE_BASE` / `UPGRADE_TOKEN` | 원격 소스(versions.json 디렉터리) / 사설 레포 PAT |
 | `UPGRADE_WATCH_DIR` / `UPGRADE_INSTALL_DIR` / `UPGRADE_PACKAGE_NAME` | 로컬 번들 감시 / 교체 대상 / 번들 최상위 디렉터리명 |
-| `UPGRADE_POLL_INTERVAL_MS` / `UPGRADE_AUTO_APPLY` / `UPGRADE_EDGES` | 확인 주기 / 자동 적용 / 엣지 푸시 목록 |
+| `UPGRADE_POLL_INTERVAL_MS` / `UPGRADE_AUTO_APPLY` / `UPGRADE_EDGES` | 확인 주기 / 자동 적용 / 엣지 푸시 목록(엣지 관리자 토큰이 실리므로 원격 `http://` 는 보내지 않는다 — https · 루프백 · `COLLECTOR_HTTP_ALLOW` 대역만, 보안 잔여 11-27 L2) |
 | `UPGRADE_ALLOW_UNVERIFIED` / `UPGRADE_TLS_INSECURE` | sha256 미검증 번들 허용(기본 거부) / 업그레이드 fetch TLS 완화 |
 | `UPGRADE_EDGE_AUTO` / `UPGRADE_EDGE_SYNC_INTERVAL_MS` / `UPGRADE_KEEP_BUNDLES` | 엣지 자동 업그레이드(기본 켬, `false` 로 끔) / 뒤처진 엣지 동기화 주기(기본 10분, 1분~24시간) / 패키지 폴더에 보관하는 번들 수(기본 3) |
 
@@ -673,7 +673,7 @@ sudo ./install.sh --port 4000
   - 헤드리스 등록·잠금 복구: `sudo vmware-portal-otp <username>`(설치본) / `npm run otp-enroll -- <username>`(소스). 기동 시 OTP 등록 admin이 없으면 서버 로그가 절차를 안내합니다. 긴급 해제는 `OTP_ROLE_ENFORCE=false`. viewer·데모 계정은 강제 대상이 아닙니다.
 - **특수 계정** — `noainred`(수퍼관리자)는 항상 admin이 보장되고 강등·삭제·로그인 차단이 거부되며 설정 소유자에 자동 포함됩니다. `thedvcdemp`(데모)는 viewer 고정·삭제 불가이며 **비밀번호가 설정된 동안에만** 로그인됩니다([로그인 차단]으로 즉시 잠금 + 활성 세션 종료).
 - **설정 접근 계정(settingsOwners)** — '설정' 탭은 지정 계정만 보고 접근합니다(서버측 강제). 지정 방법 3가지가 **합산** 적용됩니다: ① `portal.env`의 `SETTINGS_OWNERS=계정1,계정2` ② `$CONFIG_DIR/settings-owners.txt`(한 줄에 하나, `#` 주석 가능) ③ 포탈 UI(설정 › 세션 보안). ①②는 서버 파일이라 **UI 저장으로 지워지지 않아**, 아무도 설정에 들어가지 못하는 잠금 상황의 복구 경로가 됩니다(`noainred`는 항상 자동 포함).
-- **⚠ 포탈 백업 = 자격증명 사본 (v2.210.0)** — 백업 아카이브에는 `portal.env`(**AUTH_SECRET**·`CENTRAL_TOKEN`)·`users.json`(**TOTP 시크릿**·비번 해시)·`vcenters.json` 사본이 들어갑니다. 그래서 `/api/admin/backup/*`(상태·설정·즉시 백업·다운로드·조회·삭제·복원) **전부와 세션 보안 설정 조회**는 admin이 아니라 **설정 소유자(settingsOwners)만** 호출할 수 있고, 다운로드·복원은 **감사 로그**에 남습니다. 내려받은 파일은 자격증명과 동급으로 보관·폐기하세요(AUTH_SECRET 유출 = 임의 계정 토큰 위조 = OTP 정책·소유자 경계 동시 무력화).
+- **⚠ 포탈 백업 = 자격증명 사본 (v2.210.0)** — 백업 아카이브에는 `users.json`(**TOTP 시크릿**(자격증명 저장 방식이 암호화면 봉인 — 키는 번들 밖)·비번 해시)·`vcenters.json` 등 장비 자격증명이 든 설정 JSON 사본이 들어갑니다. 백업의 `portal.env` 는 `AUTH_SECRET`·`SECRETS_KEY`·`CENTRAL_TOKEN` 같은 키 · 토큰 값을 가려서 싣고(v2.538 — 복원 때 지금 호스트 값을 이어 씀), SSH 키 저장소의 개인키 · 비밀번호도 싣지 않습니다(다른 호스트 복원 시 다시 등록 — `docs/SETTINGS.md` §10). 그래서 `/api/admin/backup/*`(상태·설정·즉시 백업·다운로드·조회·삭제·복원) **전부와 세션 보안 설정 조회**는 admin이 아니라 **설정 소유자(settingsOwners)만** 호출할 수 있고, 다운로드·복원은 **감사 로그**에 남습니다. 내려받은 파일은 자격증명과 동급으로 보관·폐기하세요(평문 방식이면 장비 비밀번호 · OTP 시드가 그대로 보이고, 봉인 키와 함께 새면 봉인된 값도 열린다).
 - **사용자별 데이터 범위(scope)** — 계정에 허용 vCenter/리전을 지정하면 인벤토리 목록과 vCenter 필터가 서버에서 그 범위로 제한됩니다(외주·감사·데모 계정에 유용). **목록뿐 아니라 id를 직접 받는 단건 라우트**(VM 콘솔 티켓·호스트/VM 지표)도 범위를 검사하며, 범위 밖은 403이 아니라 **404**로 응답해 존재 여부도 흘리지 않습니다(v2.207.0). 전역 KPI 합계 등 일부 집계 화면은 후속 확대 예정.
 - **엣지 토큰 스코프** — 공유 `CENTRAL_TOKEN` 하나를 전 엣지가 쓰면 엣지 1대 침해로 다른 사이트 자격증명까지 노출됩니다. **설정 → 수집 서버 → 🔑 엣지별 개별 central 토큰**에서 사이트별 토큰을 발급해 이관하세요(무중단, 미이관 엣지는 화면에 표시). 이관 후 `CENTRAL_REQUIRE_AGENT_TOKEN=true`.
 - **버전 파일** — 기동 시 `CONFIG_DIR/vmware-portal-release`에 실행 버전·역할(central/edge/…)을 기록합니다(`/etc/redhat-release` 방식) — 배포 점검·자산 조사용.

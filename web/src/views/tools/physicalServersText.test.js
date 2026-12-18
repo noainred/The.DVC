@@ -1,4 +1,4 @@
-// v2.915 물리서버 관리 — 글자·필터·묶음·CSV(순수). 판정은 서버가 하고 여기서는 다시 계산하지 않는다.
+// v3.100 물리서버 관리 — 글자·필터·묶음·CSV(순수). 판정은 서버가 하고 여기서는 다시 계산하지 않는다.
 import { describe, it, expect } from 'vitest';
 import {
   ALL_CORPS, filterRows, splitIssues, groupRows, corpChips, partChips, summaryOf, wattsNote, inletNote, bmcUrl, csvOf,

@@ -16,8 +16,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
+import { openRawDb } from './_rawDb.js';
 
-const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-2672-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+test.after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const CFG = tmpDir('dvc-2672-');
 Object.assign(process.env, { CONFIG_DIR: CFG, DATA_SOURCE: 'mock', AUTH_ENABLED: 'false', IPAM_WRITE_WORKER: '0' });
 
 const { getMetricsDb } = await import('../src/metrics/db.js');
@@ -31,13 +39,12 @@ const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * 60_000;
 test('① historyRollup 은 원본으로 떨어지지 않는다 — 같은 데이터에서 history() 는 떨어진다', async () => {
   const db = await getMetricsDb();
   assert.equal(db.kind, 'sqlite');
-  const { DatabaseSync } = await import('node:sqlite');
-  const raw = new DatabaseSync(config.temp.dbPath);
+  const raw = openRawDb(config.temp.dbPath);   // 모듈(지표 · WAL 워커)이 연 파일에 따로 쓴다 — 워커의 쓰기 잠금을 기다린다(test/_rawDb.js)
   const k = 'ds-old-raw';
   try {
     // 롤업 도입 이전 원본: 100일 전 ~ 40일 전, 하루 4점(롤업 없음 — 운영 DB 의 상태)
     const ins = raw.prepare('INSERT INTO samples (metric, k, v, ts) VALUES (?, ?, ?, ?)');
-    raw.exec('BEGIN');
+    raw.exec('BEGIN IMMEDIATE');
     for (let d = 100; d > 40; d--) for (let h = 0; h < 4; h++) ins.run('ds_usedgb', k, 1000 + (100 - d), NOW - d * DAY + h * 6 * HOUR);
     raw.exec('COMMIT');
   } finally { raw.close(); }

@@ -26,6 +26,10 @@ import { agentHeaders, withAgentQuery } from './agentNameCarry.js'; // v2.629 A6
 
 const gzipAsync = promisify(gzip);
 const FALLBACK_MS = 5 * 60_000;
+// 85회차 I1: 중앙 저장 범위(linkcheck/settings.js MIN_INTERVAL_MS · MAX_INTERVAL_MS · concurrency 상한)와 같은 값 — 엣지가 중앙 설정 모듈을 끌어오지 않게 상수로 둔다.
+export const LINK_INTERVAL_MIN_MS = 60_000;
+export const LINK_INTERVAL_MAX_MS = 6 * 3_600_000;
+export const LINK_CONCURRENCY_MAX = 32;
 let _timer = null;
 let _running = false;
 let _last = null;
@@ -61,8 +65,20 @@ async function pushReport(base, agent, { results = [], note = '', disabled = fal
     console.warn(`[linkcheck-worker] 보고 실패: HTTP ${post.status}${post.status === 403 ? ' — 이 엣지의 개별 토큰(설정 > 엣지 토큰)이 필요합니다.' : ''}`);
     // v2.681(R2F-03): 중앙 DB 불가(503 dbUnavailable)는 사유를 상태에 남긴다 — '저장됨' 으로 적지 않는다.
     const body = post.status === 503 ? await post.json().catch(() => null) : null;
-    if (body?.dbUnavailable) console.warn('[linkcheck-worker] 중앙이 통신 점검 DB 를 쓸 수 없어 이번 측정이 저장되지 않았습니다(중앙 link-check.db 확인).');
-    return { ok: false, httpStatus: post.status, ...(body?.dbUnavailable ? { dbUnavailable: true, stored: 0 } : {}) };
+    // v3.80(반증 3차 확정 1): 중앙 적재는 조각 트랜잭션이라 중간에 실패하면 앞 조각은 들어가 있다 — 중앙이 준 stored(실제 저장 수)를 그대로 옮긴다.
+    //   중앙 응답이라도 수로만 받는다(음수 · 글자 · 보낸 수 초과는 0 — 저장됐다고 부풀리지 않는다).
+    //   분모는 중앙이 준 total(중앙이 적재 대상으로 받은 수 — 건너뜀 · 거절 · 상한 초과분은 빠진다) — 반증 4차: results.length(건너뛴 결과 포함)를
+    //   쓰면 '나머지가 저장되지 않았다' 에 애초에 저장 대상이 아닌 결과까지 들어갔다. total 이 맞지 않으면 분모를 빼고 'N건' 으로만 말한다.
+    const storedN = body?.dbUnavailable ? Math.trunc(Number(body.stored)) : 0;
+    const partialN = Number.isFinite(storedN) && storedN > 0 && storedN <= results.length ? storedN : 0;
+    const totalN = partialN ? Number(body.total) : NaN;
+    const denom = Number.isInteger(totalN) && totalN >= partialN && totalN <= results.length ? `/${totalN}` : '';
+    if (body?.dbUnavailable) {
+      console.warn(partialN
+        ? `[linkcheck-worker] 중앙 통신 점검 DB 에 이번 측정의 일부(${partialN}${denom}건)만 저장됐습니다 — 나머지는 저장되지 않았습니다(중앙 link-check.db 확인).`
+        : '[linkcheck-worker] 중앙이 통신 점검 DB 를 쓸 수 없어 이번 측정이 저장되지 않았습니다(중앙 link-check.db 확인).');
+    }
+    return { ok: false, httpStatus: post.status, ...(body?.dbUnavailable ? { dbUnavailable: true, stored: partialN, ...(partialN ? { partial: true, ...(denom ? { total: totalN } : {}) } : {}) } : {}) };
   }
   return await post.json().catch(() => ({}));
 }
@@ -102,7 +118,10 @@ export async function runLinkCheckWorkerOnce() {
     }
     if (!r.ok) throw Object.assign(new Error(`link-check-config <- HTTP ${r.status}`), { status: r.status });
     const cfg = await r.json().catch(() => ({}));
-    if (Number.isFinite(Number(cfg?.intervalMs)) && Number(cfg.intervalMs) > 0) _intervalMs = Number(cfg.intervalMs);
+    // 85회차 I1: 중앙이 내린 주기 · 동시성도 엣지가 다시 자른다(중앙 linkcheck/settings.js 저장 범위와 같은 값 — 주기 1분~6시간 · 동시성 1~32).
+    //   예전에는 양수면 그대로 써서 옛 중앙 · 손상 설정이 1초 주기나 수백 동시 점검을 내리면 그대로 돌았다.
+    const iv = Number(cfg?.intervalMs);
+    if (Number.isFinite(iv) && iv > 0) _intervalMs = Math.min(LINK_INTERVAL_MAX_MS, Math.max(LINK_INTERVAL_MIN_MS, iv));
 
     /*
      * ⚠⚠ **0건·꺼짐이어도 중앙에 상태를 올린다**(v2.554 에 고친 v2.552 결함 — 사용자 실화면으로 확정).
@@ -132,7 +151,8 @@ export async function runLinkCheckWorkerOnce() {
     }
 
     const ctx = { centralUrl: base, centralToken: config.agent.centralToken, agentName: agent };
-    const results = await pool(links, Number(cfg.concurrency) || 4, (l) => runLink(l, { timeouts: cfg.timeouts || {}, ctx, byNode: agent }));
+    const conc = Math.trunc(Number(cfg.concurrency));
+    const results = await pool(links, Number.isFinite(conc) && conc >= 1 ? Math.min(LINK_CONCURRENCY_MAX, conc) : 4, (l) => runLink(l, { timeouts: cfg.timeouts || {}, ctx, byNode: agent }));
     const measured = results.filter((x) => x && x.verdict);
     const skipped = results.filter((x) => x && x.skipped);
 
@@ -167,3 +187,5 @@ export function startLinkCheckWorker() {
   return _timer;
 }
 export function stopLinkCheckWorker() { _timer?.stop?.(); _timer = null; }
+/** 시험 전용 — 중앙 보고 함수(v3.80 반증 3차 확정 1: 503 부분 저장 응답을 어떻게 기록하는가). */
+export const _pushReportForTest = pushReport;

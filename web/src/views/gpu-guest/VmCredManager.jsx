@@ -12,6 +12,7 @@ import { changeFailText } from '../changeResult.js'; // v2.733(C5-01): putJson �
 import { scopeSaveSuffix } from '../scopeSaveText.js'; // v2.733(C5-01): 범위 계정이 보낸 전역 값(collectMethod) 미적용 안내
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
+import { copyText as copyToClipboard } from '../../util/copyText.js';   // v3.10.6: HTTP 포탈에서도 복사(Clipboard API → execCommand 폴백 · 실패는 false)
 
 /** 클릭하면 정렬되는 테이블 헤더(오름/내림 토글 + 방향 화살표). */
 function SortTh({ k, sort, onSort, children }) {
@@ -135,7 +136,7 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
   const pickVc = (vcId) => { selRef.current = vcId; setSelVc(vcId); setRows(null); setRowsFor(null); loadVms(vcId); };
   const setRow = (id, patch) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   // 배포 대상(로컬↔엣지)이 바뀌면 저장 표시 기준이 달라지므로 조회된 VM 목록을 다시 불러온다.
-  useEffect(() => { if (selVc) { setRows(null); setRowsFor(null); loadVms(selVc); } /* eslint-disable-next-line */ }, [deployAgent]);
+  useEffect(() => { if (selVc) { setRows(null); setRowsFor(null); loadVms(selVc); } }, [deployAgent]); // eslint-disable-line react-hooks/exhaustive-deps
   const rowsMatch = vmCredRowsMatch({ selVc, deployAgent, rowsFor });
 
   const runTest = async (subset) => {
@@ -167,7 +168,8 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
         for (const x of res.results || []) {
           const nm = nameOf(x.vmId);
           for (const e of x.trace || []) newLines.push({ t: e.t, line: `${fmtT(e.t)} [${nm}] ${e.msg}` });
-          const verdict = x.login && x.read ? '✅ 수집 준비 완료' : x.login ? `⚠ 로그인 OK / 읽기 실패 — ${x.error || ''}` : `❌ ${x.error || '실패'}`;
+          // 14회차: 계정 판정(포탈 전체 장부)으로 건너뛴 VM 은 실패가 아니다 — 로그온하지 않았다는 사실과 사유를 그대로
+          const verdict = x.acctSkipped === true ? `⏭ 건너뜀(로그온하지 않음) — ${x.error || ''}` : x.login && x.read ? '✅ 수집 준비 완료' : x.login ? `⚠ 로그인 OK / 읽기 실패 — ${x.error || ''}` : `❌ ${x.error || '실패'}`;
           newLines.push({ t: x.trace?.[x.trace.length - 1]?.t || Date.now(), line: `${fmtT(Date.now())} [${nm}] = ${verdict}` });
         }
         appendLog(newLines);
@@ -411,7 +413,7 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
                 <b style={{ fontSize: 13 }}>🖥 실행 로그 <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>({logLines.length}줄 · 게스트 작업 명령/단계)</span></b>
                 <div className="flex gap" style={{ alignItems: 'center' }}>
                   <button className="tab" style={{ padding: '4px 10px', fontSize: 12 }}
-                    onClick={() => navigator.clipboard?.writeText(logLines.map((l) => l.line).join('\n')).catch(() => {})}>복사</button>
+                    onClick={() => { copyToClipboard(logLines.map((l) => l.line).join('\n')); }}>복사</button>
                   <button className="tab" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setLogLines([])}>지우기</button>
                   <button className="tab" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setShowLog((v) => !v)}>{showLog ? '접기' : '펼치기'}</button>
                 </div>
@@ -446,6 +448,8 @@ export function VmCredManager({ vcs, vcenters, collectMethod, onSavedShared, dep
 function TestResult({ t }) {
   if (!t) return <span className="muted" style={{ fontSize: 12 }}>—</span>;
   if (t.pending) return <span className="muted" style={{ fontSize: 12 }}>테스트 중…</span>;
+  // 14회차: 계정 판정으로 건너뜀(로그온하지 않음 — 실패가 아니다)
+  if (t.acctSkipped === true) return <span className="badge gray" title={t.error || ''} style={{ fontSize: 11, whiteSpace: 'normal' }}>건너뜀: {t.error || '계정 판정'}</span>;
   if (t.error && !t.login) return <span className="badge red" title={t.error} style={{ fontSize: 11 }}>실패: {t.error}</span>;
   return (
     <span className="flex gap" style={{ alignItems: 'center', gap: 4, fontSize: 11 }}>

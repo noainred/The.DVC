@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>4단계 — 법인 엣지 작업자 상태</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.muted{color:#8b9bb4}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.14);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.crit{background:rgba(239,68,68,.16);color:#fca5a5}.tag.blue{background:rgba(59,130,246,.16);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{background:#0f1626;color:#8b9bb4;font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:8px 10px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+.kpi{padding:12px 14px;flex:1 1 170px;min-width:0}
+.kpi .v{font-size:22px;font-weight:800}
+.bar{height:6px;border-radius:3px;background:#1f2a40;overflow:hidden;margin-top:6px}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; padding: 20px 28px 36px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div>
+    <h1 style="margin: 0; font-size: 20px; font-weight: 800">법인 엣지의 작업자 — 상태 네 가지</h1>
+    <div class="muted" style="margin-top: 4px">중앙과 다른 점 — 중앙에서는 ‘엣지가 끊긴 것’ 과 ‘엣지 안의 작업자가 죽은 것’ 을 구분해 말해야 하고, 엣지는 서버가 작고 버전이 섞여 있습니다.</div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch">
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag warn">폴란드 · 작업자 1개 다시 띄우는 중</span><div style="font-weight: 700; font-size: 14px">엣지 안의 작업자가 죽었을 때 — 중앙 화면</div></div>
+      <div>폴란드 엣지는 연락됩니다(마지막 연락 9초 전). 그 안의 bmc-1 이 다시 뜨는 중입니다.</div>
+      <div style="overflow-x: auto"><table class="t" style="min-width: 440px"><thead><tr><th scope="col" style="width: 34%">폴란드의</th><th scope="col" style="width: 66%">중앙 화면이 말하는 것</th></tr></thead><tbody>
+        <tr><td>물리 서버 196대</td><td>마지막 값 + <b>오래됨</b> · 사유 ‘엣지 작업자 다시 띄우는 중’</td></tr>
+        <tr><td>vCenter · VM · 장비</td><td>정상 — 다른 작업자는 영향 없음</td></tr>
+        <tr><td>엣지 연결 상태</td><td>정상 — ‘엣지 연결 끊김’ 으로 표시하지 않음</td></tr>
+      </tbody></table></div>
+      <div class="muted" style="font-size: 12px">엣지가 보내는 자원 보고에 작업자 상태가 함께 오므로 사유를 구분해 말할 수 있습니다.</div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag crit">미국 동부 · 중앙과 끊김</span><div style="font-weight: 700; font-size: 14px">중앙과 끊겼을 때 — 엣지 화면</div></div>
+      <div>중앙에 12분째 닿지 않습니다. 작업자 3개는 계속 수집하고 있습니다.</div>
+      <div style="overflow-x: auto"><table class="t" style="min-width: 440px"><thead><tr><th scope="col" style="width: 40%">이 법인에서</th><th scope="col" style="width: 60%">상태</th></tr></thead><tbody>
+        <tr><td>수집 · 법인 화면 · 이력</td><td><span class="tag ok">정상</span> 중앙 없이도 계속</td></tr>
+        <tr><td>법인 백업 실행</td><td><span class="tag ok">정상</span> 이 법인 안에서 실행</td></tr>
+        <tr><td>중앙으로 올리기</td><td><span class="tag warn">대기</span> 닿으면 최신 값부터 다시 보냄</td></tr>
+      </tbody></table></div>
+      <div class="muted" style="font-size: 12px">작업자를 켜기 전과 같은 동작입니다 — 끊김 때의 규칙은 바꾸지 않습니다.</div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag" style="background: rgba(139,155,180,.14); color: #aebbd0">서버 크기에 맞춤</span><div style="font-weight: 700; font-size: 14px">작은 엣지 서버</div></div>
+      <div style="overflow-x: auto"><table class="t" style="min-width: 440px"><thead><tr><th scope="col" style="width: 26%">코어</th><th scope="col" style="width: 74%">켜면</th></tr></thead><tbody>
+        <tr><td class="mono">8개 이상</td><td>종류마다 작업자 하나(vCenter · 물리 서버 · 장비)</td></tr>
+        <tr><td class="mono">4개</td><td>작업자 하나에 전부 — 화면과 수집이 서로 다른 코어를 쓰는 것까지만</td></tr>
+        <tr><td class="mono">2개</td><td>켤 수 없음 — 지금 구조 그대로 둡니다</td></tr>
+      </tbody></table></div>
+      <div class="muted" style="font-size: 12px">메모리 여유가 작업자 수만큼 없을 때도 줄이거나 켜지 않습니다. 기준 수치는 실측 뒤 정합니다.</div>
+    </div>
+    <div class="card" style="padding: 14px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="tag blue">버전이 섞인 함대</span><div style="font-weight: 700; font-size: 14px">업그레이드와 구버전 엣지</div></div>
+      <div>엣지 28곳이 한 번에 새 버전이 되지 않습니다. 구버전 엣지는 ‘켤 수 없음 — 업그레이드 뒤 가능’ 으로 보이고 지금처럼 동작합니다.</div>
+      <div class="muted" style="font-size: 12px">엣지가 업그레이드로 재시작하면 작업자도 함께 끝났다가 새 코드로 다시 뜹니다(옛 코드의 작업자가 따로 남지 않음). 재시작 동안 값은 ‘오래됨’ 입니다 — 지금 업그레이드 때와 같은 공백입니다.</div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap"><button class="btn">구버전 엣지 2곳 보기</button></div>
+    </div>
+  </div>
+  <div class="muted" style="font-size: 11.5px">시안의 이름 · 시각 · 수치는 전부 가짜입니다.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":690}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

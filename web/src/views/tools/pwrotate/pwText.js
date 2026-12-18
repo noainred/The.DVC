@@ -1,0 +1,166 @@
+/**
+ * 서버 관리자 비밀번호 일괄 변경 — 화면 문구 · 판정(순수 · React 없음. v3.92).
+ *   상태 이름 · 사유 문구는 서버(/admin/pwrotate/status 의 labels)가 준다 — 여기서 같은 표를 다시 만들지 않는다.
+ *   여기는 화면만의 판정(색 · 다음에 할 일 · 폴더 나무 · 규칙 미리보기)만 둔다.
+ */
+export const PW_TABS = [
+  ['run', '진행'], ['new', '새 회차'], ['folder', 'VM 폴더'], ['targets', '대상'],
+  ['ledger', '비밀번호 원장'], ['survey', '로그인 정보 종합'], ['ad', 'AD 연결'], ['settings', '설정'],
+];
+export const OP_KINDS = [['os', '서버 OS 계정(VM · 물리)'], ['esxi', 'ESXi 호스트 root'], ['idrac', 'iDRAC 관리 계정']];
+export const METHOD_LABEL = {
+  compose: '규칙 조합(서버 이름 · 주소 + 회차 비밀 문구)', single: '단일 비밀번호(범위마다 사람이 넣은 값)',
+  derive: '씨앗 파생(비밀 씨앗에서 서버마다 다른 값)', random: '무작위(서버마다 다른 값 · 원장으로만 확인)',
+};
+export const SINGLE_SCOPE_LABEL = { corp: '법인마다 다른 값', kind: '서버 종류마다 다른 값', all: '전부 같은 값' };
+export const LEDGER_PHASE = { none: '기록 없음', planned: '변경 예정', sent: '보냄 · 결과 모름', check: '확인 필요', verified: '검증됨' };
+export const AD_LABEL = { joined: '가입', unjoined: '미가입', unknown: '모름' };
+export const CHANNEL_LABEL = { guest: 'VM 게스트 작업', ssh: 'SSH', winrm: 'WinRM', esxi: 'vCenter 경유', idrac: 'Redfish' };
+/** 다른 접근 경로(잠겼을 때 들어갈 길) — 서버가 준 코드 → 글. none 은 '없다' 가 아니라 포탈 등록부에서 찾지 못했다는 뜻이다. */
+export const ALT_LABEL = { 'vc-console': 'vCenter 콘솔', idrac: '등록된 iDRAC', none: '찾지 못함', unknown: '확인 못 함' };
+export const altTone = (alt) => (alt === 'none' ? 'amber' : alt === 'vc-console' || alt === 'idrac' ? 'green' : 'gray');
+export const ALT_HELP = '비밀번호를 바꾸다 잠겼을 때 들어갈 다른 길입니다 — VM 은 vCenter 콘솔, 물리 서버 · ESXi 는 포탈에 등록된 iDRAC 입니다. ‘찾지 못함’ 은 포탈 등록부에 이름이 맞는 iDRAC 이 없다는 뜻이고(장비에 iDRAC 이 없다는 뜻이 아닙니다), iDRAC 은 등록 여부만 봅니다(가상 콘솔이 실제로 열리는지는 확인하지 않습니다). 표시일 뿐 변경을 막지 않습니다.';
+export const EXEC_LABEL = { local: '중앙', none: '담당 없음', conflict: '담당 충돌' };
+
+const TONE = {
+  changed: 'green', pending: 'gray', running: 'blue', excluded: 'gray', skipped: 'gray',
+  sent: 'red', check: 'red', reverted: 'red', 'verify-pending': 'amber', mismatch: 'amber', unreachable: 'amber', failed: 'red',
+};
+export const stateTone = (state) => TONE[state] || 'gray';
+export const ledgerTone = (phase) => (phase === 'verified' ? 'green' : phase === 'planned' ? 'blue' : phase === 'sent' || phase === 'check' ? 'red' : 'gray');
+export const execLabel = (exec) => (EXEC_LABEL[exec] || (String(exec || '').startsWith('edge:') ? `법인 엣지 ${String(exec).slice(5)}` : String(exec || '—')));
+
+/** 시각 — 값이 없으면 '—'(0 으로 읽지 않는다). */
+export function fmtTs(ts) {
+  if (ts == null || ts === '' || !Number.isFinite(Number(ts)) || Number(ts) <= 0) return '—';
+  const d = new Date(Number(ts));
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 단계 이름. -1 = 아직 시작 전 · 0 = 시험 변경 · 마지막 = 전체. */
+export function waveName(wave, lastWave, waves = []) {
+  if (wave == null || wave < 0) return '시작 전';
+  if (wave === 0) return '시험 변경';
+  const pct = waves[wave - 1];
+  return wave >= lastWave ? '전체 단계' : `${wave}단계${pct != null ? `(누적 ${pct}%)` : ''}`;
+}
+
+/** 회차 진행 줄 — [{k,label,done,on}] */
+export function opSteps(op) {
+  const order = ['created', 'prechecked', 'planned', 'wave'];
+  const at = order.indexOf(op?.phase);
+  const closed = op?.status === 'done' || op?.status === 'cancelled';
+  const s = op?.summary || { by: {} };
+  const allDone = (s.by?.pending || 0) === 0 && (s.active || 0) === 0 && at >= 3;
+  return [
+    { k: 'created', label: '① 회차 만들기', done: at >= 0, on: false },
+    { k: 'prechecked', label: '② 사전 점검(읽기 전용)', done: at >= 1, on: at === 0 },
+    { k: 'planned', label: '③ 새 값 만들기', done: at >= 2, on: at === 1 },
+    { k: 'pilot', label: '④ 시험 변경', done: at >= 3 && (op?.wave ?? -1) >= 0, on: at === 2 },
+    { k: 'wave', label: '⑤ 단계 확대', done: allDone, on: at === 3 && !allDone },
+    { k: 'close', label: '⑥ 검증 · 닫기', done: closed, on: allDone && !closed },
+  ];
+}
+
+/** 지금 할 일 한 줄(값이 없는 이유를 단정하지 않는다 — 상태만 말한다). */
+export function nextHint(op) {
+  if (!op) return '';
+  if (op.status === 'done') return '닫은 회차입니다.';
+  if (op.status === 'cancelled') return '취소한 회차입니다.';
+  if (op.running) return '돌고 있습니다 — 멈춤은 새 묶음을 보내지 않을 뿐, 이미 보낸 서버는 끝까지 확인합니다.';
+  if (op.approval && !op.approval.approvedAt) return `전체 단계 승인을 기다립니다 — 요청한 사람(${op.approval.requestedBy || '모름'})이 아닌 다른 설정 소유자가 승인해야 합니다.`;
+  if (op.phase === 'created') return '사전 점검을 돌리세요 — 로그인 · 승격 가능 여부만 읽고 아무것도 바꾸지 않습니다.';
+  if (op.phase === 'prechecked') return '새 값을 만드세요 — 원장에 먼저 기록한 뒤에만 서버로 보냅니다.';
+  if (op.phase === 'planned') return '시험 변경을 시작하세요 — 지정한 대수만 바꾸고 검증합니다.';
+  const s = op.summary || { by: {} };
+  if ((s.by?.pending || 0) > 0) return '다음 단계를 시작할 수 있습니다 — 확인 필요 서버가 있으면 먼저 살펴보세요.';
+  if ((s.attention || 0) > 0) return '대기 서버는 없습니다 — 확인 필요 서버를 정리한 뒤 닫으세요.';
+  return '모든 서버를 처리했습니다 — 회차를 닫으세요.';
+}
+
+/** 규칙 미리보기 — 비밀 문구는 화면에 싣지 않고 ● 로 자리만 보인다. */
+export function rulePreview(rule, sample = { name: 'web-prod-0142', ip: '10.20.30.142' }) {
+  const host = String(sample.name || '').split('.')[0].replace(/[^A-Za-z0-9-]/g, '');
+  const digits = /^\d{1,3}(\.\d{1,3}){3}$/.test(String(sample.ip || '')) ? String(sample.ip).split('.').map((o) => o.padStart(3, '0')).join('') : '';   // 서버(policy.ipDigits)와 같은 계산 — 옥텟을 3자리로 채워 1.23 과 12.3 이 같아지지 않게
+  return (rule?.tokens || []).map((t) => {
+    if (t.type === 'host') { let p = t.from === 'head' ? host.slice(0, t.n) : host.slice(-t.n); if (t.case === 'upper') p = p.toUpperCase(); else if (t.case === 'lower') p = p.toLowerCase(); return p || '?'; }
+    if (t.type === 'ip') return digits ? digits.slice(-t.n) : '?';
+    if (t.type === 'fixed') return String(t.text || '');
+    return '●●●●';
+  }).join('');
+}
+export const TOKEN_LABEL = { host: '서버 이름', ip: '주소 끝자리', fixed: '고정 문구', secret: '회차 비밀 문구' };
+export const DEFAULT_RULE = { tokens: [{ type: 'host', from: 'tail', n: 4, case: 'upper' }, { type: 'fixed', text: '#' }, { type: 'secret' }, { type: 'fixed', text: '-' }, { type: 'ip', n: 3 }] };
+
+/** 폴더 나무 — rows 의 folderPath('/A/B')로 만든다. 노드: { name, path, folders:Map, rows[], total, by{} } */
+export function folderTree(rows = []) {
+  const mk = (name, path) => ({ name, path, folders: new Map(), rows: [], total: 0, by: {} });
+  const root = mk('', '');
+  const bump = (n, st) => { n.total += 1; n.by[st] = (n.by[st] || 0) + 1; };
+  for (const r of rows) {
+    const parts = String(r.folderPath || '').split('/').filter(Boolean).slice(0, 24);
+    const st = rowStatus(r).k;
+    let node = root; bump(root, st);
+    let p = '';
+    for (const part of parts) {
+      p += `/${part}`;
+      if (!node.folders.has(part)) node.folders.set(part, mk(part, p));
+      node = node.folders.get(part); bump(node, st);
+    }
+    node.rows.push(r);
+  }
+  return root;
+}
+export function findFolder(root, path) {
+  let node = root;
+  for (const part of String(path || '').split('/').filter(Boolean)) { node = node?.folders.get(part); if (!node) return null; }
+  return node;
+}
+export function folderRows(node, out = []) {
+  if (!node) return out;
+  for (const r of node.rows) out.push(r);
+  for (const c of node.folders.values()) folderRows(c, out);
+  return out;
+}
+
+/**
+ * 대상 한 줄의 '비밀번호 상태' — 돌고 있는 회차의 상태가 있으면 그것, 없으면 원장 단계.
+ * @returns {{k:string, label:string, tone:string}}
+ */
+export function rowStatus(r, stateLabel = {}) {
+  if (r?.op?.state && r.op.state !== 'excluded' && r.op.state !== 'skipped') {
+    const st = r.op.state;
+    if (st === 'pending') return r.ledger?.phase === 'verified' ? { k: 'queued', label: '다시 변경 대기', tone: 'blue' } : { k: 'queued', label: '변경 대기', tone: 'blue' };
+    return { k: st, label: stateLabel[st] || st, tone: stateTone(st) };
+  }
+  const ph = r?.ledger?.phase;
+  if (ph === 'verified') return { k: 'changed', label: '변경 · 검증됨', tone: 'green' };
+  if (ph === 'sent' || ph === 'check') return { k: 'check', label: LEDGER_PHASE[ph], tone: 'red' };
+  if (ph === 'planned') return { k: 'queued', label: '변경 예정', tone: 'blue' };
+  if (r?.channel === 'none') return { k: 'nochannel', label: '통로 없음', tone: 'gray' };
+  return { k: 'none', label: '변경 기록 없음', tone: 'gray' };
+}
+export const FOLDER_COUNT_ORDER = [['changed', '변경됨', 'green'], ['running', '진행 중', 'blue'], ['queued', '대기', 'blue'], ['check', '확인 필요', 'red'], ['none', '기록 없음', 'gray'], ['nochannel', '통로 없음', 'gray']];
+/** 폴더 한 줄의 개수 요약 — 그 밖의 상태(불일치 · 닿지 못함 등)는 '미변경' 으로 묶는다. */
+export function folderCounts(by = {}) {
+  const known = new Set(FOLDER_COUNT_ORDER.map((x) => x[0]));
+  const out = FOLDER_COUNT_ORDER.map(([k, label, tone]) => ({ k, label, tone, n: by[k] || 0 }));
+  let rest = 0; let att = 0;
+  for (const [k, n] of Object.entries(by)) { if (known.has(k)) continue; if (['sent', 'reverted', 'verify-pending', 'failed'].includes(k)) att += n; else rest += n; }
+  out.find((x) => x.k === 'check').n += att;
+  out.push({ k: 'rest', label: '미변경', tone: 'amber', n: rest });
+  return out.filter((x) => x.n > 0);
+}
+
+/** 여러 줄 입력 → 추가 대상. 한 줄 = '주소[,이름][,종류][,포트]'. 종류 생략 = bm-linux. */
+export function parseExtraLines(text, corp = '') {
+  const out = [];
+  for (const line of String(text || '').split('\n').slice(0, 5000)) {
+    const cols = line.split(',').map((x) => x.trim());
+    if (!cols[0]) continue;
+    const kind = /win/i.test(cols[2] || '') ? 'bm-windows' : 'bm-linux';
+    out.push({ host: cols[0], name: cols[1] || cols[0], kind, port: cols[3] || (kind === 'bm-linux' ? 22 : ''), corp });
+  }
+  return out;
+}
