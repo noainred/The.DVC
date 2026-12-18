@@ -76,15 +76,21 @@ test('환경 · 인자 — 비밀 꼴 이름을 빼고 수집 설정은 남긴�
   assert.deepEqual({ w: env.COLLECT_WORKER, n: env.COLLECT_WORKER_NAME }, { w: '1', n: 'vc-1' });
   assert.equal(childEnv({}, { testTasks: true }).COLLECT_WORKER_TEST_TASKS, '1');
   assert.deepEqual(childExecArgv(['--inspect=0.0.0.0:9229', '--inspect-brk', '--experimental-sqlite', '--no-warnings', '--max-old-space-size=99', '--import', './x.js'], 512, new Set()), ['--experimental-sqlite', '--no-warnings', '--max-old-space-size=512']);   // 권한 모델 인자는 collectWorkerReadonly 시험이 본다
+  // 코드를 싣는 표지 · 값을 받는 실험 표지는 물려주지 않는다(포탈에 붙인 로더 · 계측이 작업자 안에서 돌지 않게)
+  assert.deepEqual(childExecArgv(['--experimental-loader=./l.mjs', '--experimental-loader', './l.mjs', '--import=./i.mjs', '--require', './r.js', '--experimental-require-module', '--experimental-sqlite', '--disable-warning=ExperimentalWarning', '--experimental-default-type=module'], 256, new Set()),
+    ['--experimental-sqlite', '--disable-warning=ExperimentalWarning', '--max-old-space-size=256']);
   assert.deepEqual([nextBackoff(0), nextBackoff(2000), nextBackoff(40_000)], [2000, 4000, 60_000]);
 });
 
-test('일 맡기기 — 결과가 그대로 돌아오고(Map · Date) 동시에 맡긴 일이 섞이지 않는다 · 모르는 일은 오류', async () => {
+test('일 맡기기 — 결과가 그대로 돌아오고(JSON 으로 나를 수 있는 값) 동시에 맡긴 일이 섞이지 않는다 · 모르는 일은 오류', async () => {
   const sup = mkSup();
   try {
     sup.ensure('w');
-    const v = await sup.run('w', 'test.echo', { n: 1, m: new Map([['a', 1]]), d: new Date(5), s: 'é한' });
-    assert.equal(v.n, 1); assert.ok(v.m instanceof Map && v.m.get('a') === 1); assert.ok(v.d instanceof Date && v.d.getTime() === 5); assert.equal(v.s, 'é한');
+    // 통로는 JSON 이다(protocol.js 머리말 ⚠ — 구조화 복제는 받는 쪽이 v8 역직렬화를 불러 오염된 작업자가 포탈을 죽일 수 있었다): 평범한 객체 · 배열 · 원시값이 그대로 온다.
+    const v = await sup.run('w', 'test.echo', { n: 1, list: [1, 'a', null, { x: true }], nested: { d: '1970-01-01T00:00:00.005Z' }, s: 'é한', f: 1.5, neg: -0.5 });
+    assert.deepEqual(v, { n: 1, list: [1, 'a', null, { x: true }], nested: { d: '1970-01-01T00:00:00.005Z' }, s: 'é한', f: 1.5, neg: -0.5 });
+    // 인자에 JSON 으로 옮길 수 없는 값이 있으면 보내기 전에 오류다(조용히 빠지거나 바뀌지 않는다)
+    for (const bad of [{ m: new Map([['a', 1]]) }, { d: new Date(5) }, { f() {} }, { b: 1n }, { u: new Uint8Array(2) }]) await assert.rejects(sup.run('w', 'test.echo', bad), (e) => e.code === 'WORKER_BAD_ARGS', JSON.stringify(Object.keys(bad)));
     const many = await Promise.all(Array.from({ length: 20 }, (_, i) => sup.run('w', 'test.sleep', { ms: 30 - i, tag: i })));
     assert.deepEqual(many.map((x) => x.tag), Array.from({ length: 20 }, (_, i) => i));
     await assert.rejects(sup.run('w', 'nope.task', {}), (e) => e.code === 'WORKER_UNKNOWN_TASK');
@@ -104,8 +110,8 @@ test('일의 오류 — 같은 name · code · status 로 돌아오고 모르는
     assert.deepEqual({ m: err.message, c: err.code, s: err.status, cc: err.cause?.code, secret: err.secret }, { m: '로그인 거부', c: 'InvalidLogin', s: 401, cc: 'ECONNRESET', secret: undefined });
     assert.equal(isWorkerInfraError(err), false, '일의 오류는 작업자 고장이 아니다');
     assert.equal(sup.get('w').pid, pid);
-    // 넘길 수 없는 결과(함수)는 조용히 사라지지 않고 오류로 온다.
-    await assert.rejects(sup.run('w', 'test.echo', { f() {} }), /could not be cloned|DataCloneError|복제/i);
+    // 넘길 수 없는 결과(함수 · Map …)는 조용히 사라지거나 바뀌지 않고 오류로 온다(작업자가 보내기 전에 찾는다).
+    await assert.rejects(sup.run('w', 'test.badResult', {}), (e) => e.code === 'WORKER_BAD_RESULT' && /결과\.fn: function/.test(e.message));
     assert.equal((await sup.run('w', 'test.echo', 1)), 1);
   } finally { await sup.shutdown(); }
 });

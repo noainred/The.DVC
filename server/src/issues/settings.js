@@ -55,7 +55,7 @@ export function normalizeAutomation(raw, { strict = true } = {}) {
 
 let cache = null;
 // 감사 A2-04: 손상 표지는 등록부 공용 판정(makeLoadError.checkCorruptOnly) — 재기동 뒤 파일이 없고 보존본만 남아 있어도 '못 읽음' 을 말한다.
-const loadErr = makeLoadError();
+const loadErr = makeLoadError({ label: '이슈 설정', file: fileOf });   // 결정 D1(2026-12-17 · 사용자 선택 '표시만 추가'): 서비스 점검 '등록부·설정 파일' 행(표시 전용)
 
 function fieldError(field, msg) { const e = new Error(`${field}: ${msg}`); e.status = 400; e.field = field; return e; }
 // eslint-disable-next-line no-control-regex

@@ -10,7 +10,7 @@ import { buildOsProbe } from '../../inventory/osProbe.js';   // v3.54(실제 OS 
 import { natureState, natureFlagsOf } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
 import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
 import { listRegistry } from '../../vcenter/registry.js';
-import { statusOf as vmCfgStatusOf } from '../../vmcfg/cache.js';
+import { statusViewOf as vmCfgStatusOf } from '../../vmcfg/cache.js';   // 수집 작업자가 수집한 vCenter 의 줄도(P-M1)
 import { isMockMode } from '../../mock/demo/flags.js';
 import { listAudit, logAudit } from '../../audit.js';
 import { loginHistorySummary, parseLoginRange } from '../../security/loginHistory.js'; // v2.912: 설정 › 로그 › 최근 로그인 · 로그인 횟수

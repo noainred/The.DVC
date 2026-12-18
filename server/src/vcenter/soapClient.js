@@ -99,11 +99,13 @@ export function pruneGpuUtilCache(vcId, liveRefs, store = _gpuUtilCache) {
 }
 /** 테스트 전용 */
 export function _peekGpuUtilCache() { return _gpuUtilCache; }
-let _gpuForce = false; // 수동 '지금 수집' 시 다음 수집을 강제(주기 무시)
-export function forceGpuUtilCollect() { _gpuForce = true; }
-export function clearGpuUtilForce() { _gpuForce = false; }
+// 수동 '지금 수집' 시 다음 수집을 강제(주기 무시). **참조 수**다(수집 작업자 1단계 점검 P-M3 · C6): 작업자 프로세스 하나가 여러 vCenter 를 동시에 수집하는데,
+//   참 · 거짓 한 칸이면 빨리 끝난 vCenter 의 finally 가 꺼서 아직 수집 중인 느린 vCenter 가 강제를 놓쳤다. 켠 만큼 꺼야 꺼진다.
+let _gpuForce = 0;
+export function forceGpuUtilCollect() { _gpuForce += 1; }
+export function clearGpuUtilForce() { _gpuForce = Math.max(0, _gpuForce - 1); }
 /** 지금 강제 수집 표지가 켜져 있는가 — 수집 작업자에게 그 표지를 전달할 때 본다(collectWorker/vcenterDispatch.js). */
-export function gpuUtilForced() { return _gpuForce; }
+export function gpuUtilForced() { return _gpuForce > 0; }
 
 /** SHA-1 thumbprint of a host's TLS cert (needed by the HTML5 web console). */
 function getThumbprint(host, port = 443) {
@@ -1347,6 +1349,26 @@ export function stampAlarmFirstSeen(vcId, alarms, now, store = _alarmFirstSeen) 
   if (next.size) store.set(vcId, next); else store.delete(vcId);
   return alarms;
 }
+/**
+ * 수집 작업자가 돌려준 스냅샷의 파생 알람에 **이 포탈의** 발생 시각을 다시 찍는다(수집 작업자 1단계 점검 P-D3). 발생 시각 기억은 수집한 프로세스의 메모리에
+ * 있어, 작업자로 넘기거나 작업자가 다시 뜰 때마다 사흘째 끊긴 호스트가 '방금 발생' 으로 돌아갔다. 포탈이 같은 기억(위 맵)을 이어 간다 —
+ * 포탈이 직접 수집하다 넘겨도 · 작업자가 다시 떠도 · 다시 직접 수집으로 돌아와도 같은 시각이다. 파생 알람(timeBasis 'first-seen')만 건드린다.
+ */
+export function restampWorkerAlarms(vcId, alarms, now = Date.now()) {
+  const derived = (Array.isArray(alarms) ? alarms : []).filter((a) => a && typeof a === 'object' && a.timeBasis === 'first-seen' && a.id != null);
+  const prev = _alarmFirstSeen.get(vcId) || new Map();
+  const next = new Map();
+  for (const a of derived) {
+    const mine = prev.get(a.id) ?? next.get(a.id);
+    const theirs = Date.parse(a.time);
+    // 포탈이 기억하는 시각이 있으면 그것(더 이르다 — 작업자는 방금 떴을 수 있다). 없으면 작업자가 본 시각(미래로는 가지 않게).
+    const first = mine ?? (Number.isFinite(theirs) ? Math.min(theirs, now) : now);
+    next.set(a.id, first);
+    a.time = new Date(first).toISOString();
+  }
+  if (next.size) _alarmFirstSeen.set(vcId, next); else _alarmFirstSeen.delete(vcId);
+  return alarms;
+}
 
 /**
  * QueryPerf 표본 → 차트 점(v2.598 VC2598-02). vCenter 는 그 시각의 값을 모르면 **-1** 을 준다(수집 공백·
@@ -2292,7 +2314,7 @@ export async function collectFromVCenterSoap(vc, { signal = null, deadlineAt = D
             if (!m) { m = new Map(); _gpuUtilCache.set(vc.id, m); }
             return m;
           };
-          const stale = _gpuForce ? gpuRefs : gpuRefs.filter((ref) => now - (_gpuUtilCache.get(vc.id)?.get(ref)?.at || 0) >= intervalMs);
+          const stale = _gpuForce > 0 ? gpuRefs : gpuRefs.filter((ref) => now - (_gpuUtilCache.get(vc.id)?.get(ref)?.at || 0) >= intervalMs);
           let logLine = null;
           let queryErr = null;
           if (stale.length) {

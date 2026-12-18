@@ -73,7 +73,8 @@ export function expiresAt(w) {
  * [from, to) 와 겹치는 **유효 발생**(순수) — ‘지금 끝내기’ 로 자른 끝 · 만료 뒤 발생 없음 · 길이 상한(일정 계산이 이미 자름).
  *   지운 창: 기본은 없음(지금 판정 · 상태). history=true(지난 구간 — coverIntervals)면 **지운 시각까지**의 발생(묘비 — 소급 소거 금지).
  *   결정 반영(2026-11-19 ②): history=true 는 **만든 시각(w.at)부터**다 — 그 전 발생은 빼고 걸친 발생은 시작을 만든 시각으로 자른다(born 표지).
- *     만든 시각은 고치기에도 유지된다(store.editWindow at: cur.at) · 엣지 배포본도 싣는다(deploy SEND_FIELDS · normalizeWindow · bareWin) — 중앙 · 엣지가 같은 답.
+ *     만든 시각은 고치기에도 유지된다(store.editWindow at: cur.at) · 엣지 배포본도 싣는다(deploy SEND_FIELDS · normalizeWindow · bareWin) — 중앙 · 엣지가 같은 답
+ *     (2026-12-17: 엣지는 배포본의 중앙 사건 시각을 잰 시계 차만큼 자기 시계로 옮겨 저장한다 — store.shiftCentralStamps. 같은 실제 순간을 가리키므로 두 노드의 숫자는 시계 차만큼 다르다).
  *     일회 창도 같은 규칙이다(시작이 지난 일회 창 — 만들 때 끝이 지금 뒤면 받는다 — 은 만든 시각부터만 지난 구간에 든다).
  *     만든 시각을 모르면(형식 밖 · 옛 꼴 — numOrNull null) 자르지 않는다(예전 그대로 — 0 으로 읽지 않는다).
  *   ‘지금 끝내기’ 판정(endedOccStart)과 만료(exp)는 일정의 원래 시작으로 본다(자른 시작이 아니다).

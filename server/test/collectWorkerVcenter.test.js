@@ -21,7 +21,6 @@ import os from 'node:os';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cwv-'));
 process.env.CONFIG_DIR = DIR;
-process.env.COLLECT_WORKERS_PREVIEW = '1';   // 이 판에서 수집 작업자는 잠겨 있다(collectWorker/settings.js) — 시험은 잠금을 풀고 본다(잠금 자체는 collectWorkerRoute 가 본다)
 process.env.DATA_SOURCE = 'live';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 process.env.AUTH_ENABLED = 'false';
@@ -42,9 +41,10 @@ const quiet = { warn() {}, error() {}, log() {} };
 const fakes = [];
 const fake = async (o) => { const f = await startFakeVcenter(o); fakes.push(f); return f; };
 let sup = null;
+const allSups = [];
 after(async () => {
   clearInterval(keepAlive);
-  try { await sup?.shutdown(); } catch { /* */ }
+  for (const s of new Set([sup, ...allSups])) { try { await s?.shutdown(); } catch { /* */ } }
   disp._setVcenterDispatchDepsForTest(null);
   for (const f of fakes) await f.close();
   fs.rmSync(DIR, { recursive: true, force: true });
@@ -53,7 +53,9 @@ const until = async (fn, ms = 8_000) => { const t0 = Date.now(); for (;;) { cons
 const names = (d) => ({ vc: d.vcenter.id, status: d.vcenter.status, version: d.vcenter.version, hosts: d.hosts.map((h) => h.name), vms: d.vms.map((v) => v.name) });
 /** 시험용 구성: 실제 감독(빠른 간격) · 설정은 인자 · 코어 16. */
 const setup = (cfg, over = {}) => {
-  sup = createSupervisor({ log: quiet, backoffMinMs: 40, pingMs: 200, ...over });
+  // 감시 간격은 넉넉히(재점검 동시성 4: pingMs 200 × 3번 = 600ms — 부하 때 첫 일의 수집 모듈 싣기(65개)가 그보다 길면 감시가 멀쩡한 작업자를 SIGKILL 해 시험이 흔들렸다.
+  //   걸림 감시 자체는 collectWorkerSupervisor 가 따로 본다). 만든 감독은 모두 after 에서 끝낸다(실패한 시험이 작업자를 남겨 파일이 시한까지 붙잡히지 않게).
+  sup = createSupervisor({ log: quiet, backoffMinMs: 40, pingMs: 2_000, ...over }); allSups.push(sup);
   disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: cfg }), cores: () => 16, gpuForced: () => false });
   return sup;
 };
@@ -128,12 +130,15 @@ test('시한 — collectWithDeadline 이 작업자의 요청을 실제로 끊고
   const vc = vcOf(f, 'vc-h');
   setup({ enabled: true, count: 1, pins: {} });
   await disp.syncVcenterWorkers([vc]);
-  await assert.rejects(collectWithDeadline(vc, 400, disp.collectVcenter), /데드라인 초과/);
-  await until(() => f.st.aborted >= 1);                         // 가짜 vCenter 가 답하기 전에 연결이 끊겼다 = 작업자가 요청을 끊었다
-  assert.deepEqual({ state: sup.get('vc-1').state, restarts: sup.get('vc-1').restarts, inflight: sup.get('vc-1').inflight }, { state: 'ready', restarts: 0, inflight: 0 });
-  f.opts.hang = false;
-  assert.equal((await disp.collectVcenter(vc)).vms.length, 2, '같은 작업자가 다음 수집을 한다');
-  await sup.shutdown();
+  try {
+    // 작업자가 준비된 뒤에 잰다(점검 C10: 부하가 걸린 기계에서는 시한 안에 작업자가 뜨지 못해 요청이 나가기도 전에 시한이 지났다 — 그러면 '끊긴 요청' 을 영영 기다렸다).
+    await until(() => sup.get('vc-1')?.state === 'ready');
+    await assert.rejects(collectWithDeadline(vc, 1_500, disp.collectVcenter), /데드라인 초과/);
+    await until(() => f.st.aborted >= 1);                         // 가짜 vCenter 가 답하기 전에 연결이 끊겼다 = 작업자가 요청을 끊었다
+    assert.deepEqual({ state: sup.get('vc-1').state, restarts: sup.get('vc-1').restarts, inflight: sup.get('vc-1').inflight }, { state: 'ready', restarts: 0, inflight: 0 });
+    f.opts.hang = false;
+    assert.equal((await disp.collectVcenter(vc)).vms.length, 2, '같은 작업자가 다음 수집을 한다');
+  } finally { f.opts.hang = false; await sup.shutdown(); }
 });
 
 test('수집 도중 작업자가 죽으면 — 그 주기는 실패(포탈이 대신 수집하지 않는다) · 다시 뜬 뒤 다음 주기는 된다', async () => {
@@ -148,6 +153,13 @@ test('수집 도중 작업자가 죽으면 — 그 주기는 실패(포탈이 �
   assert.equal(err?.code, 'WORKER_GONE');
   assert.equal(f.st.inventory, 1, '포탈이 같은 주기에 대신 수집하지 않는다(다시 뜨는 중에는 겹칠 수 있다)');
   f.opts.slowMs = 0;
+  // 다시 띄우기를 기다리는 동안의 수집은 기다리지 않고 '작업자 장애' 로 돌아온다(수집 주기 전체를 붙잡지 않는다 — 재점검 N6) · vCenter 에 가지 않는다 · 유예 안이다
+  if (sup.get('vc-1').state === 'backoff') {
+    const e2 = await disp.collectVcenter(vc).then(() => null, (e) => e);
+    assert.deepEqual({ code: e2?.code, grace: disp.isWorkerFaultWithinGrace(e2) }, { code: 'WORKER_UNAVAILABLE', grace: true });
+    assert.equal(f.st.inventory, 1);
+  }
+  await until(() => sup.get('vc-1').state === 'ready');
   assert.equal((await disp.collectVcenter(vc)).vms.length, 2);
   assert.equal(sup.get('vc-1').restarts, 1);
   await sup.shutdown();
@@ -159,6 +171,7 @@ test('작업자가 멈추면(계속 죽음) 포탈이 직접 수집한다 — vC
   setup({ enabled: true, count: 1, pins: {} }, { haltAfter: 2, backoffMinMs: 20 });
   await disp.syncVcenterWorkers([vc]);
   for (let i = 0; i < 2; i += 1) {
+    await until(() => sup.get('vc-1').state === 'ready');   // 다시 띄우기 대기 중의 수집은 곧바로 돌아온다 — 준비된 뒤에 맡긴다
     const p = disp.collectVcenter(vc).catch((e) => e);
     await until(() => sup.get('vc-1').state === 'ready' && sup.get('vc-1').inflight === 1);
     process.kill(sup.get('vc-1').pid, 'SIGKILL');
@@ -176,6 +189,7 @@ test('작업자가 멈추면(계속 죽음) 포탈이 직접 수집한다 — vC
   await disp.syncVcenterWorkers([vc]);
   assert.equal(sup.get('vc-1').state, 'halted', '주기마다의 맞추기가 멈춘 작업자를 다시 띄우지 않는다');
   assert.equal(sup.resume('vc-1'), true);
+  await until(() => sup.get('vc-1').state === 'ready');
   await disp.collectVcenter(vc);
   assert.equal(disp.vcenterWorkerStatus().assign[0].via, 'worker', '다시 시도하면 작업자가 다시 맡는다');
   await sup.shutdown();
@@ -186,7 +200,7 @@ test('끄기 · 코어 부족 · 설정 못 읽음 — 작업자가 끝난 뒤�
   const vc = vcOf(f, 'vc-d');
   const cfg = { enabled: true, count: 0, pins: {} };
   let cores = 16; let readError = false;
-  sup = createSupervisor({ log: quiet, backoffMinMs: 40 });
+  sup = createSupervisor({ log: quiet, backoffMinMs: 40 }); allSups.push(sup);
   disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: cfg, ...(readError ? { readError: true } : {}) }), cores: () => cores, gpuForced: () => false });
   await disp.syncVcenterWorkers([vc]);
   await disp.collectVcenter(vc);
@@ -210,9 +224,9 @@ test('끄기 · 코어 부족 · 설정 못 읽음 — 작업자가 끝난 뒤�
 
 test('설정 파일 — 기본은 꺼짐 · 아는 칸 · 범위만 · 손상은 보존하고 꺼진 상태로', () => {
   settings._resetCollectWorkerSettingsCache();
-  assert.deepEqual(settings.loadCollectWorkerSettings().vcenter, { enabled: false, count: 0, pins: {} });
+  assert.deepEqual(settings.loadCollectWorkerSettings().vcenter, { enabled: false, count: 0, pins: {}, rev: 0 });
   const saved = settings.saveCollectWorkerSettings({ vcenter: { enabled: true, count: 3, pins: { 'vc-a': 'vc-2', 'vc-b': 'bmc-1', '': 'vc-1', 'vc-c': 'vc-17' }, extra: 1 }, other: 1 });
-  assert.deepEqual(saved, { vcenter: { enabled: true, count: 3, pins: { 'vc-a': 'vc-2' } } });
+  assert.deepEqual(saved, { vcenter: { enabled: true, count: 3, pins: { 'vc-a': 'vc-2' }, rev: settings.ENABLE_REV } });
   assert.equal((fs.statSync(path.join(DIR, 'collect-workers.json')).mode & 0o777), 0o600);
   for (const bad of [-1, 17, 2.5, 'x']) assert.equal(settings.saveCollectWorkerSettings({ vcenter: { count: bad } }).vcenter.count, 3, `count ${bad} 는 버린다`);
   assert.equal(settings.saveCollectWorkerSettings({ vcenter: { count: '' } }).vcenter.count, 3, '빈 값은 미지정');

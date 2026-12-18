@@ -26,6 +26,8 @@ export function mergeWorkerRows(kind, list) {
   for (const [id, rows] of _rows) if (rows[kind] && !have.has(id)) list.push(rows[kind]);
   return list;
 }
+/** 한 vCenter 의 그 종류 작업자 줄(없으면 null) — 'vCenter 하나의 상태' 를 직접 읽는 화면용(목록이 아니라 한 줄을 묻는 곳: routes/admin/opsSettings.js). */
+export function workerRowOf(kind, vcId) { return _rows.get(String(vcId ?? ''))?.[kind] || null; }
 /** 삭제됐거나 접속처가 바뀐 vCenter 의 줄을 버린다(hostcfg/cache.js CACHE_DROPPERS). */
 export function dropWorkerRows(vcId) { _rows.delete(String(vcId ?? '')); }
 export function workerRowIds() { return [..._rows.keys()]; }

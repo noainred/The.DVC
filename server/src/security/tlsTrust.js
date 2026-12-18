@@ -32,7 +32,8 @@ import { config } from '../config.js';
 import { checkPeer, getPeerPolicy, normalizeFingerprint, peerApproveWhere } from './peerTrust.js';
 import { tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
 import { inRetryWindow } from '../util/jsonFileRead.js';
-import { inCollectWorker, workerAsk, workerNote } from '../util/workerMode.js'; // 수집 작업자는 판정하지 않는다 — 포탈에 묻는다(아래 '수집 작업자')
+import { inCollectWorker, workerAsk, workerNote, WORKER_ASK_TIMEOUT_MS } from '../util/workerMode.js'; // 수집 작업자는 판정하지 않는다 — 포탈에 묻는다(아래 '수집 작업자')
+import { envPositive } from '../util/envNumber.js';
 
 export { tlsModeFromEnv, tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
 
@@ -409,7 +410,8 @@ export function answerWorkerTlsJudge(payload) {
   } else {
     const fingerprint = normalizeFingerprint('tls', strOf(f.fingerprint, 200)) || '';
     facts = fingerprint
-      ? { resumed: false, fingerprint, meta: metaOf(f.meta), chainError: strOf(f.chainError, 64) || null }
+      // chainError 는 Node 의 오류 코드 꼴만(대문자 · 숫자 · 밑줄) — 자유 글로 받으면 작업자가 줄바꿈을 넣어 포탈 콘솔 · 감사 줄에 가짜 줄을 만든다(재점검 보안 축 — 재현)
+      ? { resumed: false, fingerprint, meta: metaOf(f.meta), chainError: /^[A-Z0-9_]{1,64}$/.test(String(f.chainError ?? '')) ? String(f.chainError) : (f.chainError ? 'UNKNOWN' : null) }
       : { resumed: false, fingerprint: '', hadRaw: f.hadRaw === true };
   }
   const v = judgeTlsFacts(facts, { subsystem, mode: o.mode, host, port });
@@ -429,15 +431,23 @@ export function noteWorkerTlsCount(payload) {
   return true;
 }
 
+/**
+ * 작업자가 포탈의 판정을 기다리는 시한(기본 10초 · 환경 변수 `COLLECT_WORKER_ASK_TIMEOUT_MS` 1 ~ 60초). 포탈이 이 시간 안에 답하지 못하면 그 연결은 닫힌다(그 주기는 작업자 장애로 — '오래됨').
+ * 포탈이 자주 바빠 답이 늦는 현장에서 늘릴 수 있다(늘린 만큼 연결 하나가 그 시간 동안 판정을 기다린다).
+ */
+const VERDICT_TIMEOUT_MS = Math.max(1_000, envPositive(process.env.COLLECT_WORKER_ASK_TIMEOUT_MS, WORKER_ASK_TIMEOUT_MS, { max: 60_000 }));
 /** 작업자 쪽: 포탈에 판정을 묻는다 → judgeTlsSocket 과 같은 모양의 결과(거부는 같은 TlsPeerError). 답을 못 받으면 거부. */
 async function askPortalVerdict(socket, { sub, subsystem, mode, host, port, idName, cached }) {
   let ans;
   try {
-    ans = await workerAsk('tls-judge', { subsystem, mode, host, port, facts: tlsFactsOf(socket, { host, idName, cached }) });
+    ans = await workerAsk('tls-judge', { subsystem, mode, host, port, facts: tlsFactsOf(socket, { host, idName, cached }) }, { timeoutMs: VERDICT_TIMEOUT_MS });
   } catch (e) {
     const info = { subsystem, host, port, mode, reason: 'verdict-unavailable' };
+    // 포탈이 **답하지 못한** 것(시한 · 통로)과 **거절로 답한** 것을 가른다(util/workerMode.js askFail): 앞의 것은 vCenter 의 문제가 아니라 우리 쪽 장애다 —
+    //   표지를 달아 배분이 'vCenter 연결 실패' 대신 작업자 장애(유예)로 다루게 한다(재점검 반증 C-5: 포탈이 10초 멈추면 멀쩡한 vCenter 가 연결 실패로 적혔다). 닫히는 것은 같다.
+    const unanswered = e?.askFail !== 'refused';
     return { ok: false, reason: info.reason, fingerprint: null,
-      error: new TlsPeerError(`${sub.label} ${host}:${port} 인증서 판정을 받지 못해 연결을 끊었습니다(요청·자격증명은 보내지 않았습니다) — 수집 작업자가 포탈에 물었지만 답을 받지 못했습니다(${String(e?.message || e).slice(0, 120)}) — 다음 주기에 다시 시도합니다`, info) };
+      error: Object.assign(new TlsPeerError(`${sub.label} ${host}:${port} 인증서 판정을 받지 못해 연결을 끊었습니다(요청·자격증명은 보내지 않았습니다) — 수집 작업자가 포탈에 물었지만 답을 받지 못했습니다(${String(e?.message || e).slice(0, 120)}) — 다음 주기에 다시 시도합니다`, info), unanswered ? { workerFault: 'verdict-unavailable' } : {}) };
   }
   if (ans?.ok === true && KNOWN_VIA.has(ans.via)) return { ok: true, via: ans.via, reason: ans.reason || undefined, fingerprint: ans.fingerprint, meta: ans.meta || undefined };
   const info = { ...(ans?.info && typeof ans.info === 'object' ? ans.info : {}), subsystem, host, port, mode, reason: strOf(ans?.reason, 40) || 'rejected' };
@@ -522,6 +532,12 @@ export function deviceTlsConnect({ subsystem, envKey = '', envRaw, mode, tls: tl
           sessions.delete(key);
           try { socket.destroy(v.error); } catch { /* 이미 닫힘 */ }
           return callback(v.error);
+        }
+        // 판정을 기다리는 동안(수집 작업자는 포탈에 묻는다 — 최대 10초) 장비가 소켓을 닫았으면 통과 답이 와도 넘기지 않는다(점검 C5: 닫힌 소켓이 넘어가
+        //   요청이 건별 시한까지 붙잡혔다). 연결 오류로 돌려주면 부른 쪽이 여느 연결 실패처럼 다룬다.
+        if (socket.destroyed) {
+          sessions.delete(key);
+          return callback(Object.assign(new Error(`${hostname}:${port} 연결이 인증서 판정 중에 닫혔습니다`), { code: 'ECONNRESET' }));
         }
         verdict = v;
         if (lastSession) remember(key, lastSession, v, bundle.key);

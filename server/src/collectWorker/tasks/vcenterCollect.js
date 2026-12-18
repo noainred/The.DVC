@@ -18,6 +18,11 @@ import { dsCfgStatus } from '../../dscfg/collect.js';
 import { clusterCfgStatus } from '../../clustercfg/collect.js';
 import { tagInvStatus } from '../../tags/collect.js';
 import { getVcInfo } from '../../vcinfo/collect.js';
+import { closeAllUpdateSessions } from '../../vcenter/updateSession.js';
+import { onWorkerLeave } from '../../util/workerMode.js';
+
+// 작업자가 끝날 때 이 프로세스가 vCenter 에 열어 둔 증분 세션(VC_WAIT_UPDATES)을 로그아웃한다(점검 P-D2 — 시한 안에서만: child.js leave). 세션이 없으면 하는 일이 없다.
+onWorkerLeave(() => closeAllUpdateSessions());
 
 const STATUS = { vmcfg: vmCfgStatus, hostcfg: hostCfgStatus, contention: contentionStatus, storpath: storPathStatus, dscfg: dsCfgStatus, clustercfg: clusterCfgStatus, tags: tagInvStatus };
 const rowOf = (fn, vcId) => { try { return fn()?.vcenters?.find((v) => v?.vcenterId === vcId) || null; } catch { return null; } };

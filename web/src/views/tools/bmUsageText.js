@@ -1072,3 +1072,19 @@ export function edgeTruncatedText(row = {}) {
   const m = Array.isArray(row?.targets) ? row.targets.length : 0;
   return `${(m + n).toLocaleString('ko-KR')}대 중 ${m.toLocaleString('ko-KR')}대만 가져옴(엣지 상한)`;
 }
+/**
+ * 2026-12-17(11-20 의심) — 중앙이 엣지 보관분을 정제하며 버린 것(서버 row.sanitized — 전체 범위에만 실린다). 없으면 null.
+ *   unknown = 이 중앙이 모르는 칸 수(엣지가 더 새 판이거나 형식이 다름) · dropped = 객체가 아니거나 상한을 넘어 뺀 원소 수.
+ */
+export function edgeSanitizedText(row = {}) {
+  const s = row?.sanitized;
+  if (!s || typeof s !== 'object') return null;
+  const u = Number(s.unknown); const d = Number(s.dropped);
+  const parts = [];
+  if (Number.isFinite(u) && u > 0) parts.push(`모르는 칸 ${u.toLocaleString('ko-KR')}`);
+  if (Number.isFinite(d) && d > 0) parts.push(`형식 밖 ${d.toLocaleString('ko-KR')}`);
+  if (!parts.length) return null;
+  return `중앙 정제로 버림 — ${parts.join(' · ')}`;
+}
+/** 위 줄의 풀이(마우스를 올리면 — 칸 폭을 넓히지 않게 화면 글은 짧게 두고 설명은 여기에). */
+export const EDGE_SANITIZED_TITLE = '중앙이 엣지 보관분을 받으며 버린 것입니다. 모르는 칸 = 이 중앙의 표에 없는 칸(엣지가 더 새 판이거나 형식이 다름) · 형식 밖 = 객체가 아니거나 개수 상한을 넘어 뺀 항목.';

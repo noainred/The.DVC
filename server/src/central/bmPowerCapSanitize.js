@@ -7,7 +7,7 @@
  *   enabled 는 불리언만(그 밖은 null) · limitWatts 가 없는데 enabled=true 는 모순이라 null · 엣지 시각(at)은 **수신 시각으로 자르고** 원본은 atRaw 로 따로.
  * 표지(powerCapVer)는 central/bmPerfSanitize.js 가 작은 양의 정수만 싣는다 — 표지가 없으면 그 엣지는 이 기능 이전 판(중앙 화면 ‘엣지 버전 낮음’ · 그때만).
  */
-import { numOrNull } from '../util/numOrNull.js';
+import { decNumOrNull } from '../util/decNumOrNull.js'; // 2026-12-17(11-20 의심): 엣지 봉투 수치는 십진 표기만('0x10' → null)
 import { capStr } from '../util/capStr.js';
 import { clampEdgeTs } from '../util/clampEdgeTs.js';
 
@@ -23,11 +23,11 @@ export function sanitizePowerCaps(list, { targetKeys = new Set(), now = Date.now
   for (const x of list.slice(0, POWER_CAPS_MAX)) {
     if (!isObj(x) || typeof x.key !== 'string' || !targetKeys.has(x.key) || seen.has(x.key)) { dropped += 1; continue; }
     seen.add(x.key);
-    const w = numOrNull(x.limitWatts);
+    const w = decNumOrNull(x.limitWatts);
     const limitWatts = w != null && w >= 1 && w <= POWER_CAP_MAX_W ? Math.round(w) : null;
     let enabled = typeof x.enabled === 'boolean' ? x.enabled : null;
     if (enabled === true && limitWatts == null) enabled = null;   // 켜짐인데 값을 못 읽음 — 모순은 모름으로
-    const a = numOrNull(x.at);
+    const a = decNumOrNull(x.at);
     const at = clampEdgeTs(a, now);
     out.push({ key: capStr(x.key, 256), limitWatts, enabled, at, ...(a != null && at !== a ? { atRaw: a } : {}) });
   }

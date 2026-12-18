@@ -25,7 +25,6 @@ import { fileURLToPath } from 'node:url';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cwtls-'));
 process.env.CONFIG_DIR = DIR;
-process.env.COLLECT_WORKERS_PREVIEW = '1';   // 이 판에서 수집 작업자는 잠겨 있다(collectWorker/settings.js) — 시험은 잠금을 풀고 본다(잠금 자체는 collectWorkerRoute 가 본다)
 process.env.DATA_SOURCE = 'live';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 process.env.AUTH_ENABLED = 'false';
@@ -167,6 +166,7 @@ test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 �
   const t1 = Date.now();
   const r1 = await s1.run('a', 'test.tlsFetch', { url });
   assert.deepEqual({ ok: r1.ok, code: r1.code, reason: r1.reason }, { ok: false, code: 'ERR_TLS_PEER_UNTRUSTED', reason: 'verdict-unavailable' });
+  assert.equal(r1.workerFault, null, '포탈이 거절로 **답한** 것은 판정이다 — 작업자 장애 표지를 달지 않는다');
   assert.ok(Date.now() - t1 < 5_000 && r1.message.includes('판정 모듈 오류'), `처리 오류는 곧바로 거절로 답한다(시한까지 붙잡지 않는다): ${Date.now() - t1}ms · ${r1.message}`);
   assert.ok(r1.message.includes('인증서 판정을 받지 못해 연결을 끊었습니다') && r1.message.includes('자격증명은 보내지 않았습니다'), r1.message);
   // ② 포탈이 답하지 않는다(시한) — workerAsk 의 시한
@@ -175,29 +175,122 @@ test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 �
   s2.ensure('b');
   const t0 = Date.now();
   const r2 = await s2.run('b', 'test.ask', { kind: 'tls-judge', payload: {}, timeoutMs: 300 });
-  assert.deepEqual({ ok: r2.ok, code: r2.code }, { ok: false, code: 'WORKER_ASK_FAILED' });
+  assert.deepEqual({ ok: r2.ok, code: r2.code, why: r2.askFail }, { ok: false, code: 'WORKER_ASK_FAILED', why: 'unanswered' });
   assert.ok(Date.now() - t0 >= 250 && asked === 1, '시한까지 기다린 뒤 거절');
+  assert.equal((await s1.run('a', 'test.ask', { kind: 'tls-judge', payload: {} })).askFail, 'refused', '거절로 답한 것과 답이 없는 것을 가른다');
+  // ②-2 실제 연결에서: 포탈이 시한 안에 답하지 못하면 그 연결은 닫히고, 오류에 '작업자 장애' 표지가 달린다(재점검 반증 C-5 — 포탈이 10초 멈추면 멀쩡한 vCenter 가 '연결 실패' 로 적혔다).
+  //   배분이 그 표지를 읽어 'vCenter 연결 실패' 대신 작업자 장애(유예 · 오래됨)로 다룬다(collectWorkerRecheck). 시한은 환경 변수로 줄인다(기본 10초).
+  const sSlow = createSupervisor({ testTasks: true, log: quiet, env: { ...process.env, COLLECT_WORKER_ASK_TIMEOUT_MS: '1000' }, onAsk: () => new Promise(() => {}) }); sups.push(sSlow);
+  sSlow.ensure('slow');
+  const rSlow = await sSlow.run('slow', 'test.tlsFetch', { url, timeoutMs: 8_000 });
+  assert.deepEqual({ ok: rSlow.ok, code: rSlow.code, reason: rSlow.reason, fault: rSlow.workerFault }, { ok: false, code: 'ERR_TLS_PEER_UNTRUSTED', reason: 'verdict-unavailable', fault: 'verdict-unavailable' });
+  assert.ok(rSlow.message.includes('1초 동안 답 없음'), rSlow.message);
   // ③ 포탈이 모양이 틀린 답을 준다(통과로 읽지 않는다)
   const s3 = createSupervisor({ testTasks: true, log: quiet, onAsk: async () => ({ ok: true }) }); sups.push(s3);
   s3.ensure('c');
   const r3 = await s3.run('c', 'test.tlsFetch', { url });
   assert.equal(r3.ok, false, 'via 가 없는 답은 통과가 아니다');
   assert.equal(f.st.rest + f.st.soap, 0, '세 경우 모두 요청이 나가지 않았다');
-  // ④ 실제 등록부 — 승인된 지문이면 통과 · 예외 모드는 묻지 않고 지나가되 횟수가 포탈에 쌓인다
+  // ④ 실제 등록부 — 그 작업자가 **맡은 접속처 · 하위 시스템** 의 물음만 판정한다(점검 S-M3). 승인된 지문이면 통과 · 예외 모드는 묻지 않고 지나가되 횟수가 포탈에 쌓인다
+  const notes = await import('../src/collectWorker/notes.js');
+  notes._setWorkerNotesDepsForTest({ scope: (name) => (name === 'd' ? [{ host: '127.0.0.1', port: f.port }] : []) });
   const s4 = createSupervisor({ testTasks: true, log: quiet }); sups.push(s4);
   s4.ensure('d');
-  const r4 = await s4.run('d', 'test.tlsFetch', { url, subsystem: 'storage' });
+  const sub = 'vcenter';
+  const r4 = await s4.run('d', 'test.tlsFetch', { url, subsystem: sub });
   assert.deepEqual({ ok: r4.ok, reason: r4.reason }, { ok: false, reason: 'unknown' });
   PT.approvePeer('tls', '127.0.0.1', f.port, fpOf(A), { by: 'tester' });
-  assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: 'storage' }), { ok: true, status: 200 });
+  assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: sub }), { ok: true, status: 200 });
+  // 범위 밖의 물음은 판정하지 않는다(거절 = 작업자는 끊는다) — 포탈의 장비 신뢰 목록 · 하위 시스템 등록부에 아무것도 생기지 않는다
+  const g = await fake({ tag: 'other', tls: B });
+  const peersBefore = PT.listPeers({ kind: 'tls' }).length; const subsBefore = T.tlsTrustStatus().subsystems.length;
+  const rOther = await s4.run('d', 'test.tlsFetch', { url: `${g.host}/any`, subsystem: sub });
+  assert.deepEqual({ ok: rOther.ok, reason: rOther.reason }, { ok: false, reason: 'verdict-unavailable' }, '맡지 않은 접속처(다른 포트)');
+  const rSub = await s4.run('d', 'test.tlsFetch', { url, subsystem: 'storage' });
+  assert.deepEqual({ ok: rSub.ok, reason: rSub.reason }, { ok: false, reason: 'verdict-unavailable' }, '이 작업자가 쓰지 않는 하위 시스템(승인된 접속처여도)');
+  assert.equal(g.st.rest + g.st.soap, 0, '범위 밖 접속처에는 요청이 나가지 않았다');
+  assert.equal(peer(g.port), null, '범위 밖 접속처는 장비 신뢰 목록에 생기지 않는다(선점 · 밀어내기 방지)');
+  assert.equal(PT.listPeers({ kind: 'tls' }).length, peersBefore);
+  const facts = { resumed: false, fingerprint: fpOf(A), chainError: 'DEPTH_ZERO_SELF_SIGNED_CERT' };
+  const ask = (payload, worker = 'd') => { try { return notes.answerWorkerAsk('tls-judge', payload, { worker }); } catch (e) { return { threw: e.code }; } };
+  for (const [why, payload, worker] of [
+    ['다른 작업자의 접속처', { subsystem: sub, mode: 'verify', host: '127.0.0.1', port: f.port, facts }, 'other'],
+    ['작업자 이름 없음', { subsystem: sub, mode: 'verify', host: '127.0.0.1', port: f.port, facts }, undefined],
+    ['줄바꿈이 든 주소', { subsystem: sub, mode: 'verify', host: '127.0.0.1\n[감사] 위조', port: f.port, facts }, 'd'],
+    ['모르는 하위 시스템 이름(등록부를 불리지 못한다)', { subsystem: 'zz-new-sub', mode: 'verify', host: '127.0.0.1', port: f.port, facts }, 'd'],
+    ['포트가 수가 아님', { subsystem: sub, mode: 'verify', host: '127.0.0.1', port: `${f.port}`, facts }, 'd'],
+    ['본문이 배열', [1], 'd'],
+  ]) assert.deepEqual(ask(payload, worker === undefined ? '' : worker), { threw: 'BAD_WORKER_ASK' }, why);
+  assert.equal(T.tlsTrustStatus().subsystems.length, subsBefore, '하위 시스템 등록부가 늘지 않았다');
+  assert.ok(notes.workerNoteKinds().scopeRejected >= 7, '범위 밖 물음을 센다');
+  // 대소문자 · 앞뒤 공백이 다른 주소는 같은 접속처다(정규화해 판정에 넘긴다)
   // 포탈은 작업자가 보낸 지문을 다시 정규화한다(표기가 달라도 같은 지문 — 답에는 정규형이 실린다)
-  const { answerWorkerAsk } = await import('../src/collectWorker/notes.js');
   const loose = fpOf(A).toLowerCase();
   assert.notEqual(loose, fpOf(A));
-  const ans = answerWorkerAsk('tls-judge', { subsystem: 'storage', mode: 'verify', host: '127.0.0.1', port: f.port, facts: { resumed: false, fingerprint: loose, meta: { subject: 'x'.repeat(500), evil: 'y' }, chainError: 'DEPTH_ZERO_SELF_SIGNED_CERT' } });
+  const ans = notes.answerWorkerAsk('tls-judge', { subsystem: sub, mode: 'verify', host: ' 127.0.0.1 ', port: f.port, facts: { resumed: false, fingerprint: loose, meta: { subject: 'x'.repeat(500), evil: 'y' }, chainError: 'DEPTH_ZERO_SELF_SIGNED_CERT' } }, { worker: 'd' });
   assert.deepEqual({ ok: ans.ok, via: ans.via, fp: ans.fingerprint, subj: ans.meta.subject.length, keys: Object.keys(ans.meta) }, { ok: true, via: 'pin', fp: fpOf(A), subj: 200, keys: ['subject'] });
-  const cnt = () => T.tlsTrustStatus().subsystems.find((s) => s.subsystem === 'cwtest')?.counts?.insecure || 0;
+  // 예외 모드의 횟수: 작업자가 쓰는 하위 시스템의 것만 쌓인다(모르는 이름으로 등록부를 불리지 못한다)
+  const cnt = (name) => T.tlsTrustStatus().subsystems.find((x) => x.subsystem === name)?.counts?.insecure || 0;
+  const c0 = cnt(sub);
+  const asks0 = s4.get('d').asks;
+  assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: sub, mode: 'insecure' }), { ok: true, status: 200 });
+  await until(() => cnt(sub) === c0 + 1);
+  assert.equal(s4.get('d').asks, asks0, '예외 모드는 묻지 않는다(판정이 없다)');
   assert.deepEqual(await s4.run('d', 'test.tlsFetch', { url, subsystem: 'cwtest', mode: 'insecure' }), { ok: true, status: 200 });
-  await until(() => cnt() === 1);
-  assert.equal(s4.get('d').asks, 2, '예외 모드는 묻지 않는다(판정이 없다)');
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(T.tlsTrustStatus().subsystems.some((x) => x.subsystem === 'cwtest'), false, '모르는 하위 시스템의 횟수 알림은 버린다');
+  // 지문 바꿔치기 상한(재점검 보안 축): 맡은 접속처여도 **서로 다른 새 지문** 은 창마다 몇 개까지만 판정한다 — 넘으면 판정 · 기록 없이 거절한다
+  //   (지문만 바꿔 가며 물어 감사 로그를 밀어내고 승인 화면의 대기 지문을 바꾸고 포탈을 동기 저장으로 멈추던 길).
+  let judged = 0; let tt = 1_000_000;
+  notes._setWorkerNotesDepsForTest({ scope: () => [{ host: '10.9.9.9', port: 443 }], judge: () => { judged += 1; return { ok: false, reason: 'unknown' }; }, now: () => tt });
+  const fpN = (n) => n.toString(16).padStart(64, '0').replace(/(..)(?=.)/g, '$1:').toUpperCase();
+  const askFp = (n, extra = {}) => { try { notes.answerWorkerAsk('tls-judge', { subsystem: sub, mode: 'verify', host: '10.9.9.9', port: 443, facts: { resumed: false, fingerprint: fpN(n), ...extra } }, { worker: 'd' }); return 'judged'; } catch (e) { return e.code; } };
+  const TRY = notes.FP_MAX_DISTINCT + 7;
+  const res = Array.from({ length: TRY }, (_, i) => askFp(i + 1));
+  assert.deepEqual(res, [...Array(notes.FP_MAX_DISTINCT).fill('judged'), ...Array(TRY - notes.FP_MAX_DISTINCT).fill('BAD_WORKER_ASK')]);
+  assert.equal(judged, notes.FP_MAX_DISTINCT, '넘는 지문은 판정 함수에 닿지 않는다(기록 · 저장 없음)');
+  assert.equal(askFp(1), 'judged', '이미 본 지문은 계속 판정한다(연결마다 묻는다)');
+  assert.equal(askFp(1).toString(), 'judged');
+  assert.equal(notes.answerWorkerAsk('tls-judge', { subsystem: sub, mode: 'verify', host: '10.9.9.9', port: 443, facts: { resumed: true, cached: null } }, { worker: 'd' }).ok, false, '재개된 세션의 물음은 지문 수에 넣지 않는다');
+  assert.ok(notes.workerNoteKinds().fpRejected >= TRY - notes.FP_MAX_DISTINCT);
+  // 재개 꼴(resumed)로 지문을 바꿔 물어도 같은 집합에 센다(재확인 보안 N2 — 재개 꼴은 세지 않아 새 지문 230개가 219건 판정됐다: 판정은 cached.fingerprint 로 한다)
+  const j0 = judged;
+  const askResumed = (n) => { try { notes.answerWorkerAsk('tls-judge', { subsystem: sub, mode: 'verify', host: '10.9.9.9', port: 443, facts: { resumed: true, cached: { via: 'pin', fingerprint: fpN(n) } } }, { worker: 'd' }); return 'judged'; } catch (e) { return e.code; } };
+  assert.deepEqual([askResumed(500), askResumed(501), askResumed(1)], ['BAD_WORKER_ASK', 'BAD_WORKER_ASK', 'judged'], '이미 본 지문의 재개는 판정한다 · 새 지문의 재개는 상한에 걸린다');
+  assert.equal(judged, j0 + 1);
+  tt += notes.FP_WINDOW_MS + 1;
+  assert.equal(askFp(99), 'judged', '창이 지나면 다시(인증서 교체)');
+  // 판정 수 자체의 상한(접속처마다 · 창마다)
+  judged = 0; tt += notes.FP_WINDOW_MS + 1;
+  let over = 0; for (let i = 0; i < notes.JUDGE_MAX + 20; i++) if (askFp(7) !== 'judged') over += 1;
+  assert.equal(over, 20); assert.equal(judged, notes.JUDGE_MAX);
+  // 지문 상한은 저장소가 접속처마다 허용하는 신뢰 지문 수(TRUSTED_MAX)보다 작지 않다 — 작으면 **승인된** 지문도 거절돼 작업자 방식에서만 간헐 실패한다(재확인 보안 N6). 너무 넉넉하지도 않다.
+  assert.ok(notes.FP_MAX_DISTINCT >= PT.TRUSTED_MAX && notes.FP_MAX_DISTINCT <= PT.TRUSTED_MAX * 2 && notes.JUDGE_MAX >= 60);
+  // chainError 는 오류 코드 꼴만(자유 글 · 줄바꿈으로 포탈 콘솔 · 감사 줄에 가짜 줄을 만들지 못한다)
+  notes._setWorkerNotesDepsForTest(null);   // 가짜 판정을 걷어 낸다(덮어쓰기는 지금 값 위에 얹힌다)
+  notes._setWorkerNotesDepsForTest({ scope: () => [{ host: '127.0.0.1', port: f.port }] });
+  const evil = notes.answerWorkerAsk('tls-judge', { subsystem: sub, mode: 'verify', host: '127.0.0.1', port: f.port, facts: { resumed: false, fingerprint: fpOf(B), chainError: 'X\n[auth] 로그인 성공: admin' } }, { worker: 'd' });
+  assert.equal(evil.ok, false);
+  assert.ok(!JSON.stringify(evil).includes('로그인 성공'), '자유 글 chainError 는 버린다');
+  assert.equal(evil.info.chainError, 'UNKNOWN');
+  notes._setWorkerNotesDepsForTest(null);
+});
+
+test('C5 — 포탈의 판정을 기다리는 동안 장비가 소켓을 닫으면, 통과 답이 온 뒤 요청은 곧바로 실패한다(닫힌 소켓을 넘겨 건별 시한까지 붙잡히지 않는다)', async () => {
+  // 재점검 반증 M36: 이 동작은 소스 정규식으로만 고정돼 있었다 — 실제 작업자 · 실제 TLS 서버로 본다(되돌린 판은 요청의 시한까지 매달렸다).
+  const tls = await import('node:tls');
+  const srv = tls.createServer({ key: A.key, cert: A.cert }, (s) => { setTimeout(() => s.destroy(), 150); s.on('error', () => {}); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const sC = createSupervisor({ testTasks: true, log: quiet, onNote: async () => {},
+      onAsk: async (kind, payload) => { await new Promise((r) => setTimeout(r, 600)); return { ok: true, via: 'pin', fingerprint: payload?.facts?.fingerprint || fpOf(A), meta: null }; } }); sups.push(sC);
+    sC.ensure('c5');
+    const TIMEOUT = 8_000;
+    const t0 = Date.now();
+    const r = await sC.run('c5', 'test.tlsFetch', { url: `https://127.0.0.1:${srv.address().port}/x`, subsystem: 'vcenter', timeoutMs: TIMEOUT });
+    const ms = Date.now() - t0;
+    assert.equal(r.ok, false);
+    assert.ok(ms < TIMEOUT / 2, `요청의 시한(${TIMEOUT}ms)까지 붙잡히지 않는다: ${ms}ms · ${r.message}`);
+    assert.notEqual(r.code, 'ERR_TLS_PEER_UNTRUSTED', `판정은 통과였다 — 실패는 닫힌 소켓 탓이다: ${r.code} · ${r.message}`);
+  } finally { await new Promise((r) => srv.close(r)); }
 });
