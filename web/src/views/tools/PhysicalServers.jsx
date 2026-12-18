@@ -12,6 +12,7 @@ import { fetchJson, canCsv, toolAllowed } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import { dayStamp } from '../../dayStamp.js';
+import { saveBlob } from '../../util/saveBlob.js';
 import { IdracDetailModal } from '../idrac/IdracDetailModal.jsx';
 import { partsReasonText } from '../idrac/hwStatusText.js';
 import {
@@ -314,10 +315,7 @@ export default function PhysicalServers() {
   function download(list, suffix) {
     try {
       const name = `physical-servers-${dayStamp()}${suffix}.csv`;
-      const blob = new Blob([`﻿${csvOf(list)}`], { type: 'text/csv;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = name; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      saveBlob(new Blob([`﻿${csvOf(list)}`], { type: 'text/csv;charset=utf-8' }), name);
       setMsg(`서버 ${list.length}대를 CSV 로 내보냈습니다(${name}).`);
     } catch (e) { setMsg(`내보내기 실패: ${e?.message || e}`); }
   }

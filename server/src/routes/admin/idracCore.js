@@ -14,6 +14,7 @@ import { getSensorSeries } from '../../idrac/sensorStore.js';
 import { serverPartsCell, summarizeServerParts, serverPartFaultInfo } from '../../idrac/serverParts.js'; // v2.728: 서버 목록 '부품 이상' 열(표시 전용) · v3.100 물리서버 관리
 import { buildPhysicalBoard, boardKeyOf, inletBuckets, subsystemHealth, memGiBOf } from '../../idrac/physicalBoard.js'; // v3.100 물리서버 관리
 import { allMeasuredPower } from '../../idrac/service.js';
+import { listCollectors } from '../../collector/registry.js'; // 상세 칸 이벤트 — 엣지 기록의 agent 후보(수집 서버 이름)
 import { sensorPollCycle } from '../../idrac/sensorStore.js';
 import { createYielder } from '../../util/timeSlice.js'; // v2.728: 부품 요약 첫 계산의 시간 기준 양보
 import { roomTempReport, UNASSIGNED_KEY } from '../../idrac/roomTemp.js';
