@@ -18,7 +18,7 @@ button{cursor:pointer}
 .t{table-layout:fixed;border-collapse:separate;border-spacing:0;overflow:clip}
 .t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:none}
 .num{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
-.sq:hover{outline:2px solid #e6edf6;outline-offset:1px}
+.sq:hover{filter:brightness(1.7)}
 :focus-visible{outline:2px solid #22d3ee;outline-offset:2px}
 </style>
 </helmet>
@@ -112,6 +112,65 @@ button{cursor:pointer}
         <div role="status" style="font-size: 12.5px; color: #8b9bb4; padding: 0 2px">{{note}}</div>
       </sc-if>
 
+      <!-- 저장한 보기 -->
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px">
+        <span style="font-size: 12px; font-weight: 700; color: #8b9bb4; margin-right: 2px">저장한 보기</span>
+        <sc-for list="{{chips}}" as="c" hint-placeholder-count="5">
+          <button onClick="{{c.pick}}" aria-pressed="{{c.on}}" style="display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border-radius: 17px; border: 1px solid {{c.bd}}; background: {{c.bg}}; color: {{c.fg}}; font-size: 12.5px; font-weight: 600; white-space: nowrap">{{c.label}}<span class="num" style="font-size: 11.5px; color: #8b9bb4">{{c.n}}</span></button>
+        </sc-for>
+        <button class="b" onClick="{{act.save}}" style="min-height: 34px; padding: 0 12px; border-radius: 17px; border: 1px dashed #243049; background: none; color: #8b9bb4; font-size: 12.5px; font-weight: 600">+ 지금 조건 저장</button>
+      </div>
+
+      <!-- 한눈에 보기: 서버 지도 + 관리 점검 -->
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch">
+        <div style="flex: 3 1 420px; min-width: 0; padding: 14px; border-radius: 12px; border: 1px solid #1f2a40; background: #141b2d; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px">
+            <h3 style="margin: 0; font-size: 14px; font-weight: 800">서버 지도</h3>
+            <span style="font-size: 12px; color: #8b9bb4">서버 1대 = 칸 1개 · 누르면 상세</span>
+            <span style="flex: 1"></span>
+            <div role="group" aria-label="색 기준" style="display: flex; align-items: center; padding: 3px; border-radius: 10px; background: #0f1626; border: 1px solid #243049">
+              <span style="font-size: 11.5px; color: #8b9bb4; font-weight: 600; padding: 0 6px 0 8px; white-space: nowrap">색 기준</span>
+              <sc-for list="{{fills}}" as="f" hint-placeholder-count="4">
+                <button onClick="{{f.pick}}" aria-pressed="{{f.on}}" style="min-height: 34px; padding: 0 10px; border-radius: 7px; border: none; font-size: 12.5px; font-weight: 600; white-space: nowrap; background: {{f.bg}}; color: {{f.fg}}">{{f.label}}</button>
+              </sc-for>
+            </div>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-start">
+            <sc-for list="{{tileGroups}}" as="tg" hint-placeholder-count="4">
+              <div style="flex: {{tg.flex}}; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+                <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px"><span style="font-size: 12.5px; font-weight: 700">{{tg.name}}</span><span class="num" style="font-size: 11.5px; color: #8b9bb4">{{tg.stat}}</span></div>
+                <div style="display: flex; flex-wrap: wrap; gap: 2px">
+                  <sc-for list="{{tg.tiles}}" as="t" hint-placeholder-count="40"><button class="sq" onClick="{{t.open}}" aria-label="{{t.label}}" title="{{t.label}}" style="width: 14px; height: 16px; padding: 0; border: none; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: {{t.c}}"></button></sc-for>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; color: #8b9bb4">
+            <sc-for list="{{legend}}" as="l" hint-placeholder-count="4"><span style="display: inline-flex; align-items: center; gap: 5px"><span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 3px; background: {{l.c}}"></span>{{l.t}}</span></sc-for>
+            <span class="num">{{legendNote}}</span>
+          </div>
+        </div>
+        <div style="flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+          <sc-for list="{{checks}}" as="ck" hint-placeholder-count="2">
+            <div style="flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid #1f2a40; background: #141b2d; display: flex; flex-direction: column; gap: 10px">
+              <div style="display: flex; align-items: baseline; gap: 8px"><h3 style="margin: 0; font-size: 14px; font-weight: 800">{{ck.title}}</h3><span style="font-size: 12px; color: #8b9bb4">{{ck.note}}</span></div>
+              <div aria-hidden="true" style="display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden">
+                <sc-for list="{{ck.items}}" as="g" hint-placeholder-count="3"><span style="flex: {{g.flex}}; background: {{g.c}}"></span></sc-for>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 2px">
+                <sc-for list="{{ck.items}}" as="g" hint-placeholder-count="3">
+                  <button onClick="{{g.pick}}" aria-pressed="{{g.on}}" style="display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px; border-radius: 7px; border: 1px solid {{g.bd}}; background: {{g.bg}}; color: #e6edf6; font-size: 12.5px; text-align: left">
+                    <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 2px; background: {{g.c}}; flex: none"></span>
+                    <span style="flex: 1; font-weight: 600">{{g.label}}</span>
+                    <span class="num" style="font-weight: 700">{{g.nT}}</span>
+                  </button>
+                </sc-for>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+
       <!-- 목록 보기: 확인 필요 → 정상 묶음 -->
       <sc-if value="{{isList}}" hint-placeholder-val="{{true}}">
         <div style="display: flex; flex-direction: column; gap: 8px">
@@ -189,24 +248,6 @@ button{cursor:pointer}
                 <button class="b" onClick="{{sec.more}}" style="align-self: flex-start; min-height: 40px; padding: 0 16px; border-radius: 8px; background: #0f1626; border: 1px solid #243049; color: #c5d0e0; font-size: 12.5px; font-weight: 600">{{sec.moreLabel}}</button>
               </sc-if>
             </section>
-          </sc-for>
-        </div>
-      </sc-if>
-
-      <!-- 타일 보기: 서버 1대 = 칸 1개 -->
-      <sc-if value="{{isTiles}}" hint-placeholder-val="{{false}}">
-        <div style="display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 12px; border: 1px solid #1f2a40; background: #141b2d">
-          <div style="display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: #8b9bb4">
-            <span>서버 1대 = 칸 1개 · 누르면 상세</span>
-            <sc-for list="{{legend}}" as="l" hint-placeholder-count="4"><span style="display: inline-flex; align-items: center; gap: 5px"><span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 3px; background: {{l.c}}"></span>{{l.t}}</span></sc-for>
-          </div>
-          <sc-for list="{{tileGroups}}" as="tg" hint-placeholder-count="3">
-            <div style="display: flex; flex-direction: column; gap: 6px">
-              <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px"><span style="font-size: 13px; font-weight: 700">{{tg.name}}</span><span class="num" style="font-size: 12px; color: #8b9bb4">{{tg.stat}}</span></div>
-              <div style="display: flex; flex-wrap: wrap; gap: 3px">
-                <sc-for list="{{tg.tiles}}" as="t" hint-placeholder-count="40"><button class="sq" onClick="{{t.open}}" aria-label="{{t.label}}" title="{{t.label}}" style="width: 16px; height: 16px; padding: 0; border-radius: 3px; border: 1px solid {{t.bd}}; background: {{t.c}}"></button></sc-for>
-              </div>
-            </div>
           </sc-for>
         </div>
       </sc-if>
@@ -308,11 +349,11 @@ button{cursor:pointer}
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1400}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1880}}'>
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { q: '', st: 'all', kind: 'all', corp: '한국', view: 'list', groupBy: 'dc', sortKey: 'status', dir: 1, sel: {}, openId: '', tab: 'sum', note: '', lim: 15, openG: {}, limG: {} };
+    this.state = { q: '', st: 'all', kind: 'all', corp: '한국', fill: 'status', quick: '', groupBy: 'dc', sortKey: 'status', dir: 1, sel: {}, openId: '', tab: 'sum', note: '', lim: 15, openG: {}, limG: {} };
   }
   data() {
     if (this._all) return this._all;
@@ -338,14 +379,16 @@ class Component extends DCLogic {
         if (status === 'warn') p[pick(keys)] = 'w';
         const blind = status === 'unknown' && rnd() < 0.5;
         if (status === 'unknown') { if (blind) keys.forEach((k) => { p[k] = 'u'; }); else p[pick(keys)] = 'u'; }
+        const fx = rnd();
+        const off = status === 'ok' && rnd() < 0.03;
         let tag = ''; for (let k = 0; k < 7; k++) tag += AB[Math.floor(rnd() * AB.length)];
-        const y = 2026 + Math.floor(rnd() * 4), mo = 1 + Math.floor(rnd() * 12), d = 1 + Math.floor(rnd() * 28);
+        const y = rnd() < 0.08 ? 2026 : 2027 + Math.floor(rnd() * 4), mo = 1 + Math.floor(rnd() * 12), d = 1 + Math.floor(rnd() * 28);
         all.push({
           name: code + '-' + (virt ? 'esx' : 'bm') + '-' + dc + String(i + 1).padStart(3, '0'), tag, ip: '10.' + (10 + ci * 4) + '.' + (dc * 4 + Math.floor(i / 250)) + '.' + (10 + (i % 240)),
-          corp, dc: 'DC-' + dc, model: m[0], kind: virt ? '가상화 호스트' : '베어메탈', status, p,
-          cpu: blind ? null : Math.round(8 + rnd() * 70 + (status === 'fault' ? 10 : 0)),
+          corp, dc: 'DC-' + dc, model: m[0], kind: virt ? '가상화 호스트' : '베어메탈', status, p, fw: blind ? 'unknown' : fx < 0.82 ? 'ok' : fx < 0.95 ? 'behind' : 'unknown', pwr: off ? 'off' : 'on',
+          cpu: blind || off ? null : Math.round(8 + rnd() * 70 + (status === 'fault' ? 10 : 0)),
           temp: blind ? null : Math.round(19 + rnd() * 8 + (p.fan !== 'o' ? 4 : 0)),
-          power: blind || (status === 'unknown' && rnd() < 0.5) ? null : Math.round(m[1] * (0.8 + rnd() * 0.4)),
+          power: blind || (status === 'unknown' && rnd() < 0.5) ? null : off ? 14 : Math.round(m[1] * (0.8 + rnd() * 0.4)),
           warranty: y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0'),
           rack: 'R' + String(1 + Math.floor(rnd() * 24)).padStart(2, '0') + ' U' + String(1 + Math.floor(rnd() * 40)).padStart(2, '0'),
         });
@@ -385,8 +428,12 @@ class Component extends DCLogic {
     const tp = scope.filter((r) => r.temp != null);
 
     // 필터 · 정렬
+    const daysOf = (r) => Math.round((Date.parse(r.warranty) - TODAY) / 86400000);
+    const QUICK = { warExp: (r) => daysOf(r) < 0, war90: (r) => daysOf(r) >= 0 && daysOf(r) <= 90, warOk: (r) => daysOf(r) > 90, fwBehind: (r) => r.fw === 'behind', fwUnknown: (r) => r.fw === 'unknown', fwOk: (r) => r.fw === 'ok', cpuHot: (r) => r.cpu != null && r.cpu >= 70, tempHot: (r) => r.temp != null && r.temp >= 28, off: (r) => r.pwr === 'off' };
+    const qf = QUICK[s.quick];
+    const qpick = (k) => () => set({ quick: s.quick === k ? '' : k, lim: 15 });
     const ql = s.q.trim().toLowerCase();
-    const vis = scope.filter((r) => (s.kind === 'all' || r.kind === s.kind) && (!ql || (r.name + ' ' + r.tag + ' ' + r.ip + ' ' + r.model + ' ' + r.rack + ' ' + r.corp).toLowerCase().includes(ql)));
+    const vis = scope.filter((r) => (s.kind === 'all' || r.kind === s.kind) && (!qf || qf(r)) && (!ql || (r.name + ' ' + r.tag + ' ' + r.ip + ' ' + r.model + ' ' + r.rack + ' ' + r.corp).toLowerCase().includes(ql)));
     const val = (r) => ({ status: ST[r.status].rank, name: r.name, corp: r.corp, loc: r.dc + r.rack, model: r.model, kind: r.kind, cpu: r.cpu, temp: r.temp, power: r.power, parts: PK.reduce((m, k) => Math.min(m, ST[PS[r.p[k]]].rank), 9), warranty: r.warranty }[s.sortKey]);
     const sorted = (list) => list.slice().sort((a, b) => {
       const x = val(a), y = val(b);
@@ -463,20 +510,28 @@ class Component extends DCLogic {
       });
     }
 
-    // 타일
+    // 서버 지도(색 기준을 고른다) · 관리 점검 · 저장한 보기
     const TC = { fault: '#ef4444', warn: '#f59e0b', unknown: '#5d6b85', ok: '#17503a' };
-    let tileGroups = [];
-    if (s.view === 'tiles') {
-      const tv = vis.filter((r) => s.st === 'all' || r.status === s.st);
-      const tk = isAll ? (r) => r.corp : (r) => r.dc;
-      const tm = new Map();
-      tv.forEach((r) => { const k = tk(r); if (!tm.has(k)) tm.set(k, []); tm.get(k).push(r); });
-      tileGroups = [...tm.keys()].sort((a, b) => (isAll ? tm.get(b).length - tm.get(a).length : a.localeCompare(b))).map((name) => {
-        const list = tm.get(name).slice().sort((a, b) => ST[a.status].rank - ST[b.status].rank);
-        const iss = list.length - cnt(list, 'ok');
-        return { name, stat: list.length + '대 · 확인 필요 ' + iss + '대', tiles: list.map((r) => ({ c: TC[r.status], bd: s.openId === r.tag ? '#e6edf6' : 'transparent', label: r.name + ' · ' + ST[r.status].label, open: () => set({ openId: r.tag, tab: 'sum' }) })) };
-      });
-    }
+    const RAMP = ['#1e3a5f', '#1d6fa5', '#22a5a0', '#7cc66a', '#f4e04d'];
+    const FILL = { cpu: ['cpu', 0, 100, '%'], temp: ['temp', 18, 32, '℃'], power: ['power', 200, 600, ' W'] }[s.fill];
+    const tileC = (r) => { if (!FILL) return TC[r.status]; const v = r[FILL[0]]; if (v == null) return '#4b5568'; return RAMP[Math.max(0, Math.min(4, Math.floor(((v - FILL[1]) / (FILL[2] - FILL[1])) * 5)))]; };
+    const tileT = (r) => r.name + ' · ' + (FILL ? (r[FILL[0]] == null ? '못 읽음' : r[FILL[0]] + FILL[3]) : ST[r.status].label);
+    const tv = vis.filter((r) => s.st === 'all' || r.status === s.st);
+    const tk = isAll ? (r) => r.corp : { dc: (r) => r.dc, model: (r) => r.model, kind: (r) => r.kind }[s.groupBy];
+    const tm = new Map();
+    tv.forEach((r) => { const k = tk(r); if (!tm.has(k)) tm.set(k, []); tm.get(k).push(r); });
+    const tileGroups = [...tm.keys()].sort((a, b) => (isAll ? tm.get(b).length - tm.get(a).length : a.localeCompare(b, 'ko'))).map((name) => {
+      const list = tm.get(name).slice().sort((a, b) => (FILL ? (b[FILL[0]] == null ? -1 : b[FILL[0]]) - (a[FILL[0]] == null ? -1 : a[FILL[0]]) : ST[a.status].rank - ST[b.status].rank));
+      const w = Math.max(96, Math.min(520, Math.round(Math.sqrt(list.length) * 22)));
+      return { name, flex: list.length + ' 1 ' + w + 'px', stat: list.length + '대 · 확인 필요 ' + (list.length - cnt(list, 'ok')), tiles: list.map((r) => ({ c: s.openId === r.tag ? '#ffffff' : tileC(r), label: tileT(r), open: () => set({ openId: r.tag, tab: 'sum' }) })) };
+    });
+    const legend = FILL ? RAMP.map((c, i) => ({ c, t: i === 0 ? '낮음' : i === 4 ? '높음' : '' })).concat([{ c: '#4b5568', t: '못 읽음' }]) : ['fault', 'warn', 'unknown', 'ok'].map((k) => ({ c: TC[k], t: ST[k].label }));
+    const chk = (title, note, items) => ({ title, note, items: items.map(([k, label, c]) => { const n = scope.filter(QUICK[k]).length; const on = s.quick === k; return { label, c, flex: n + ' 1 0', nT: n.toLocaleString('en-US'), on, bg: on ? '#1a2236' : 'transparent', bd: on ? '#22d3ee' : 'transparent', pick: qpick(k) }; }) });
+    const checks = [
+      chk('보증', '만료일 기준', [['warExp', '만료', '#ef4444'], ['war90', '90일 안에 만료', '#f59e0b'], ['warOk', '유효', '#22c55e']]),
+      chk('펌웨어 기준', '법인 기준 판본 대비', [['fwBehind', '기준보다 낮음', '#f59e0b'], ['fwUnknown', '확인 안 됨', '#8b9bb4'], ['fwOk', '기준 충족', '#22c55e']]),
+    ];
+    const chips = [['cpuHot', 'CPU 70% 이상'], ['tempHot', '흡기 28℃ 이상'], ['off', '전원 꺼짐'], ['warExp', '보증 만료'], ['fwBehind', '펌웨어 기준 미달']].map(([k, label]) => { const on = s.quick === k; return { label, n: scope.filter(QUICK[k]).length.toLocaleString('en-US'), on, bg: on ? '#1a2236' : '#0f1626', bd: on ? '#22d3ee' : '#243049', fg: on ? '#e6edf6' : '#c5d0e0', pick: qpick(k) }; });
 
     // 상세
     const cur = s.openId ? all.find((r) => r.tag === s.openId) : null;
@@ -512,7 +567,7 @@ class Component extends DCLogic {
         subs: [sub('CPU', u ? 'u' : 'o'), sub('메모리', cur.p.dimm), sub('전원', cur.p.psu), sub('디스크', cur.p.disk), sub('팬', cur.p.fan), sub('NIC', u ? 'u' : 'o')],
         facts: [
           { k: '서비스 태그', v: cur.tag, fg: '#e6edf6' }, { k: 'iDRAC 주소', v: cur.ip, fg: '#e6edf6' }, { k: '위치', v: cur.dc + ' · ' + cur.rack, fg: '#e6edf6' },
-          { k: 'BIOS', v: u ? '—' : '2.19.1', fg: '#e6edf6' }, { k: 'iDRAC 펌웨어', v: u ? '—' : '7.10.50.00', fg: '#e6edf6' }, { k: '보증 만료', v: d.warFull, fg: d.warFg },
+          { k: '전원', v: cur.pwr === 'off' ? '꺼짐' : '켜짐', fg: '#e6edf6' }, { k: '펌웨어 기준', v: { ok: '기준 충족', behind: '기준보다 낮음', unknown: '확인 안 됨' }[cur.fw], fg: cur.fw === 'behind' ? '#fcd34d' : '#e6edf6' }, { k: 'iDRAC 펌웨어', v: cur.fw === 'unknown' ? '—' : cur.fw === 'behind' ? '7.00.60.00' : '7.10.50.00', fg: '#e6edf6' }, { k: '보증 만료', v: d.warFull, fg: d.warFg },
         ],
         partList: [
           part('전원 공급 장치 1', '1400W', cur.p.psu), part('전원 공급 장치 2', '1400W', rest(cur.p.psu)),
@@ -524,8 +579,7 @@ class Component extends DCLogic {
     }
     const seg = (label, key, items, extra) => ({ label, items: items.map(([v, lb]) => { const on = s[key] === v; return { label: lb, on, bg: on ? '#243049' : 'transparent', fg: on ? '#e6edf6' : '#8b9bb4', pick: () => set({ [key]: v, ...(extra || {}) }) }; }) });
     const segs = [seg('구분', 'kind', [['all', '전체'], ['가상화 호스트', '가상화'], ['베어메탈', '베어메탈']])];
-    if (!isAll && s.view === 'list') segs.push(seg('정상 묶기', 'groupBy', [['dc', '데이터센터'], ['model', '모델'], ['kind', '구분']], { openG: {}, limG: {} }));
-    segs.push(seg('보기', 'view', [['list', '목록'], ['tiles', '타일']]));
+    if (!isAll) segs.push(seg('묶기', 'groupBy', [['dc', '데이터센터'], ['model', '모델'], ['kind', '구분']], { openG: {}, limG: {} }));
     const selN = Object.keys(s.sel).length;
     return {
       total: all.length.toLocaleString('en-US'), corpN: this._corps.length, rail,
@@ -533,11 +587,12 @@ class Component extends DCLogic {
       kpis, powerSum: pw.v == null ? '—' : pw.v, powerUnit: pw.v == null ? '' : 'kW', powerNote: pw.n + '대 합' + (pw.miss ? ' · ' + pw.miss + '대 못 읽음(부분 합)' : ''),
       tempAvg: tp.length ? (tp.reduce((a, r) => a + r.temp, 0) / tp.length).toFixed(1) : '—', tempUnit: tp.length ? '℃' : '', tempNote: tp.length + '대 평균' + (scope.length - tp.length ? ' · ' + (scope.length - tp.length) + '대 못 읽음' : ''),
       q: s.q, setQ: (e) => set({ q: e.target.value, lim: 15 }), segs,
-      isList: s.view === 'list', isTiles: s.view === 'tiles', sections, tileGroups,
-      legend: ['fault', 'warn', 'unknown', 'ok'].map((k) => ({ c: TC[k], t: ST[k].label })),
+      isList: true, sections, tileGroups, legend, checks, chips,
+      legendNote: FILL ? FILL[1] + ' ~ ' + FILL[2] + FILL[3].trim() + ' 구간' : '',
+      fills: seg('색 기준', 'fill', [['status', '상태'], ['cpu', 'CPU'], ['temp', '흡기 온도'], ['power', '전력']]).items,
       hasSel: selN > 0, selN, clearSel: () => set({ sel: {} }),
       hasNote: !!s.note, note: s.note,
-      act: { led: say('식별 LED 켜기'), rma: say('원격 명령 실행'), rescan: say('인벤토리 다시 읽기'), csv: say('내보내기'), idrac: say('iDRAC 콘솔 열기'), trend: say('5년 추이 열기') },
+      act: { led: say('식별 LED 켜기'), rma: say('원격 명령 실행'), rescan: say('인벤토리 다시 읽기'), csv: say('내보내기'), idrac: say('iDRAC 콘솔 열기'), trend: say('5년 추이 열기'), save: say('지금 조건을 보기로 저장') },
       hasOpen: !!cur, o, closeOpen: () => set({ openId: '' }),
       tabs: [['sum', '요약'], ['parts', '부품'], ['log', '이벤트']].map(([v, label]) => { const on = s.tab === v; return { label, on, line: on ? '#22d3ee' : 'transparent', fg: on ? '#e6edf6' : '#8b9bb4', pick: () => set({ tab: v }) }; }),
       tabSum: s.tab === 'sum', tabParts: s.tab === 'parts', tabLog: s.tab === 'log',

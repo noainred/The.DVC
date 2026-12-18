@@ -15,6 +15,14 @@
 5. 타일 보기 — 서버 1대 = 칸 1개(상태색), 데이터센터별(전체 법인에서는 법인별) 묶음
 6. 선택 작업 줄 · 상세 서랍(요약/부품/이벤트) — 상세가 열리면 표의 위치·모델·보증 열을 접는다
 
+## 참고한 제품 패턴 (2026-12-18 — 모양을 베끼지 않고 구조만 가져왔다)
+
+- **Datadog Host Map**: 태그로 묶기 · ‘Fill by’ 지표로 칸 색 채우기 → 시안의 ‘서버 지도’(묶기 · 색 기준 상태/CPU/흡기/전력). https://docs.datadoghq.com/infrastructure/hostmap
+- **Dell OpenManage Enterprise**: 대시보드에서 상태 · 보증 · 준수 기준(baseline)을 함께 관리, All Devices 의 인벤토리 실행·상태 새로 고침·내보내기 → ‘보증’·‘펌웨어 기준’ 점검 카드, 선택 작업 줄. https://www.dell.com/support/manuals/en-us/dell-openmanage-enterprise/ome_4_6_online_help_user_guide
+- **HPE Compute Ops Management**: Servers 화면의 저장한 필터, 그룹 펌웨어 기준 준수 표시 → ‘저장한 보기’ 칩. https://community.hpe.com/t5/compute-ops-management/what-s-new-in-october-2022-hpe-greenlake-for-compute-ops/m-p/7175609
+
+5번 ‘타일 보기’ 는 없앴다 — 서버 지도가 목록 위에 항상 보인다.
+
 ## 구현 전에 확인할 것 (시안이 가정한 것 — 검증하지 않았다)
 
 - 식별 LED · 랙 위치 · 보증 만료일을 현재 수집·제어하는지 확인하지 않았다. 없으면 그 열·버튼은 빼거나 수집을 먼저 만든다.
@@ -22,3 +30,4 @@
 - 실제 표는 `STable`, 상태 판정은 서버(`idrac/invView.js` partState)를 그대로 쓴다.
 - 데이터센터 값이 서버마다 채워져 있는지, 법인별 실제 대수 분포는 확인하지 않았다(묶음 기준이 달라진다).
 - 500대 법인을 실제 API 로 받을 때의 응답 크기·조회 단위(법인별 조회)는 구현 단계에서 정한다.
+- 펌웨어 기준(법인별 기준 판본)과 전원 상태는 시안이 가정한 값이다 — 현재 수집·관리 여부를 확인하지 않았다.
