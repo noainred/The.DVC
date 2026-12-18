@@ -237,10 +237,11 @@ export const REMOTE_HOSTNAMES_MAX = 16;
 /**
  * v2.732(점검 2회차 B6-05): 이 모듈이 기본 상한·지금 시각으로 정제한 목록(배열 객체 자체)을 기억한다 — pull 경로는
  * sanitizeEdgeExport 가 이미 정제한 목록을 setCollectorServers 가 **한 번 더** 정제했다(결과 동일 · 1,100대 약 45ms 낭비).
- * 표지는 모듈 안 WeakSet 이라 바깥(엣지 JSON·다른 호출부)이 위조할 수 없다 — 옵션 플래그(`sanitized:true`)로 두면 정제 안 한
+ * 표지는 모듈 안 WeakMap(33회차 전에는 WeakSet)이라 바깥(엣지 JSON·다른 호출부)이 위조할 수 없다 — 옵션 플래그(`sanitized:true`)로 두면 정제 안 한
  * 목록에 그 플래그를 붙이는 실수가 방어선을 끈다. 상한을 넓히거나 미래 now 로 정제한 목록은 표지하지 않는다(다시 정제).
  */
-const _sanitizedLists = new WeakSet();
+const _sanitizedLists = new WeakMap();   // 정제한 목록 → 그때 버린 원소 수(33회차 R33L-1 — 받는 쪽이 '일부만 받음' 을 알게)
+const droppedTotal = (d) => (d ? (d.notObject || 0) + (d.badId || 0) + (d.overCount || 0) : 0);
 export function sanitizeRemoteServers(list, { max = REMOTE_SERVERS_MAX, now = Date.now() } = {}) {
   const dropped = { notObject: 0, badId: 0, overCount: 0 };
   let coerced = 0;
@@ -278,7 +279,7 @@ export function sanitizeRemoteServers(list, { max = REMOTE_SERVERS_MAX, now = Da
     if (s.sensorDetailSame === true && o.sensorDetail == null) o.sensorDetailSame = true;
     servers.push(o);
   }
-  if (max <= REMOTE_SERVERS_MAX && Number.isFinite(now) && now <= Date.now()) _sanitizedLists.add(servers);
+  if (max <= REMOTE_SERVERS_MAX && Number.isFinite(now) && now <= Date.now()) _sanitizedLists.set(servers, droppedTotal(dropped));
   return { servers, dropped, coerced };
 }
 
@@ -368,7 +369,11 @@ export function setCollectorServers(collectorId, datacenter, servers, { sdCursor
   if (!id) return { kept: 0, missing: 0 };
   // 정리는 이 함수 안에서 한다(v2.602 CEN2602-01) — 다른 호출부가 생겨도 원본을 그대로 보관하지 않게.
   // v2.732(B6-05): 이 모듈이 이미 정제한 목록(WeakSet 표지 — pull 의 sanitizeEdgeExport 결과)은 다시 정제하지 않는다.
-  const list = Array.isArray(servers) && _sanitizedLists.has(servers) ? servers : sanitizeRemoteServers(servers).servers;
+  // 33회차 R33L-1(재현 · 그 전부터): 상한 · 형식으로 버린 원소 수를 목록과 함께 둔다 — 랙 실장도(`rack/material.js fleetSourceGaps`)가 일부만 받은 목록으로
+  //   '그 서버 없음(찾지 못함 · 미배치 수 · 지울 후보)' 을 단정하지 않게(버린 서버의 관리 주소가 기록 관리에서 지울 후보로 보였다 — 지우면 그 주소가 든 이름이 조회 계정에 원문).
+  let dropped = 0; let list;
+  if (Array.isArray(servers) && _sanitizedLists.has(servers)) { list = servers; dropped = _sanitizedLists.get(servers); }
+  else { const r = sanitizeRemoteServers(servers); list = r.servers; dropped = droppedTotal(r.dropped); }
   const prev = byCollector.get(id) || null;
   let kept = 0; let missing = 0; let prevById = null;
   for (const s of list) {
@@ -380,8 +385,24 @@ export function setCollectorServers(collectorId, datacenter, servers, { sdCursor
     else { s.sensorDetail = null; missing += 1; }
   }
   const cursor = typeof sdCursor === 'string' && SD_CURSOR_RE.test(sdCursor) && !missing && (!kept || prev?.sdCursor === sdSince) ? sdCursor : null;
-  byCollector.set(id, { at: Date.now(), datacenter: String(datacenter || ''), servers: list, sdCursor: cursor });
+  byCollector.set(id, { at: Date.now(), datacenter: String(datacenter || ''), servers: list, sdCursor: cursor, dropped });
   return { kept, missing };
+}
+
+/**
+ * 이 프로세스가 기동 뒤 서버 목록을 한 번이라도 받은 수집 서버인가(목록은 메모리뿐 — 재시작 직후 · 첫 pull 이 성공하기 전에는 없다).
+ * 랙 실장도가 '아직 받지 못한 목록' 을 '그 서버 없음' 으로 단정하지 않으려고 본다(20회차 반증 R20S-3 · R20S-4 — `rack/material.js fleetSourceGaps`).
+ */
+export function hasCollectorServers(collectorId) {
+  return byCollector.has(String(collectorId || '').trim());
+}
+
+/**
+ * 그 수집 서버의 지금 목록을 만들 때 버린 원소 수(상한 초과 · 객체 아님 · id 오류 — 33회차 R33L-1). 목록을 받지 못했으면 0(받지 못함은 `hasCollectorServers` 가 따로 본다).
+ * 버린 것이 있으면 그 목록은 **일부**다 — 랙 실장도가 그 목록으로 '없음' 을 단정하지 않는다.
+ */
+export function collectorServersDropped(collectorId) {
+  return byCollector.get(String(collectorId || '').trim())?.dropped || 0;
 }
 
 /** Drop a collector's remote servers (e.g. collector removed/disabled). */
@@ -407,12 +428,19 @@ export function allRemoteServers() {
  * 2배로 부풀던 것을 방지한다. 중복 시 datacenterId가 채워진 쪽을 우선 보존(귀속 손실 방지).
  * 서로 다른 엣지는 태그/id가 달라 합쳐지지 않는다.
  */
-export function dedupRemoteServers(list = []) {
+/**
+ * `dedupRemoteServers` 의 물리 식별키(서비스태그 > id > 주소 · 소문자) — 판정은 이것 하나. 빈 글자면 합치지 않는다.
+ * 랙 실장도 재료 공백(`rack/material.js fleetSourceGaps` — 받지 못한 엣지가 들어오면 합치기가 바꿔 넣을 수 있는 서버, 22회차 R22S-1)이 같은 키를 쓴다.
+ */
+export function remoteDedupKey(s) {
   const norm = (v) => String(v || '').trim().toLowerCase();
+  return norm(s?.serviceTag) || norm(s?.id) || norm(String(s?.host || '').replace(/^https?:\/\//, ''));
+}
+export function dedupRemoteServers(list = []) {
   const byKey = new Map();
   const out = [];
   for (const s of list) {
-    const key = norm(s.serviceTag) || norm(s.id) || norm(String(s.host || '').replace(/^https?:\/\//, ''));
+    const key = remoteDedupKey(s);
     if (!key) { out.push(s); continue; } // 키 없으면 합치지 않고 그대로
     const idx = byKey.get(key);
     if (idx === undefined) { byKey.set(key, out.length); out.push(s); continue; }

@@ -198,7 +198,9 @@ test('X12-2 배선: 조회 경로(목록 · 전산실 · 엑셀 · 판 목록 ·
   assert.equal(reg.split('viewerOf(').length - 1, 0, 'registerRack 안에서 viewerOf 직접 호출 없음');
   assert.equal(reg.split('stableRead(req').length - 1, 3, '목록 · 판 목록 · 판 상세');
   const room = src.slice(src.indexOf('async function roomView('), src.indexOf('async function roomViewOf('));
-  assert.ok(room.includes('return stableRead(req, (v) => roomViewOf('), room);
+  // 21회차: 데모 표시도 같은 한 시점 읽기 안에서(roomViewOf 결과에 withDemoMarks 를 콜백 안에서 붙인다 — 라우트 밖에서 따로 읽지 않는다)
+  assert.ok(room.includes('return stableRead(req, async (v) => { const out = await roomViewOf(req, roomId, corpId, acc, v); return out ? withDemoMarks(out) : out; }, [corpId]);'), room);
+  assert.equal(reg.split('withDemoMarks(').length - 1, 0, '21회차: 라우트가 데모 표시를 stableRead 밖에서 따로 읽지 않는다');
   const sr = src.slice(src.indexOf('async function stableRead('), src.indexOf('async function stableRead(') + 900);
   // 13회차 L13-1: 표식은 흡수 차례가 등록부를 읽기 바로 앞에서(v.ledger) · 없으면 차례를 기다리기 전(pre) · 읽은 법인만 비교
   //   16회차 K16-1: 관리자 판본도 비교한다 — 표식은 흡수 뒤 · 읽기 바로 앞(행동은 rackR16fix1202 K16-1 · rackR15fix1202 X15-1)
@@ -213,7 +215,7 @@ test('X12-2 배선: 조회 경로(목록 · 전산실 · 엑셀 · 판 목록 ·
   const x = reg.slice(reg.indexOf("'/tools/rack/room/:id/xlsx'"));
   assert.ok(x.indexOf("acquireExport('rack-xlsx'") < x.indexOf('roomView(req'), '엑셀: 잠금 → 전산실 읽기');
   const db = stripComments(fs.readFileSync(new URL('../src/rack/db.js', import.meta.url), 'utf8'));
-  assert.equal(db.split('return ledgerTx(db,').length - 1, 12, '원장 쓰기 트랜잭션 12곳(데이터센터 3 · 전산실 3 · 랙 종류 2 · 전산실 쓰기 · 되돌리기 · 데모 넣기 시작 · 데모 법인 — 2026-12-03)');
+  assert.equal(db.split('return ledgerTx(db,').length - 1, 13, '원장 쓰기 트랜잭션 13곳(데이터센터 3 · 전산실 3 · 랙 종류 2 · 전산실 쓰기 · 되돌리기 · 데모 넣기 시작 · 데모 법인 — 2026-12-03 · 데모 받아들이기 — 20회차 2026-12-04)');
   assert.equal(db.split('const r = ledgerTx(db,').length - 1, 1, '데모 걷어 내기(demoPurge — 커밋 뒤 캐시를 비우려고 결과를 받는다)');
   assert.equal(db.split('return tx(db,').length - 1, 0, '원장 쓰기가 번호 없는 tx 로 남지 않았다');
 });

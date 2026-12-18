@@ -147,6 +147,21 @@ test('AX3-05: DataCenter 목록·순서는 범위 admin 에게 범위 안 할당
   assert.ok(f.text.includes('Corp-B-Secret'));
 });
 
+test('AX3-05(25회차): 범위 admin 의 할당 사본도 프로토타입 없는 사전 — \'__proto__\' · \'constructor\' vCenter 할당이 빠지거나 범위 밖으로 세지 않는다', async () => {
+  const as = await call('/api/admin', adminRouter, FULL, 'PUT', '/datacenters/assign', { entries: [['__proto__', 'corp-a'], ['constructor', 'corp-a']] });
+  assert.equal(as.status, 200);
+  const P = { username: 'adm3', role: 'admin', scope: { vcenters: ['__proto__', 'constructor'] } };
+  const s = await call('/api/admin', adminRouter, P, 'GET', '/datacenters');
+  assert.equal(s.status, 200);
+  assert.ok(s.text.includes('"__proto__":"corp-a"'), s.text);
+  assert.ok(Object.hasOwn(s.body.assign, '__proto__') && Object.hasOwn(s.body.assign, 'constructor'));
+  assert.deepEqual(s.body.datacenters.map((d) => d.id), ['corp-a']);
+  const { getDatacenterAssign, listDatacenters } = await import('../src/datacenter/store.js');
+  assert.equal(s.body.omittedOutOfScope, (listDatacenters().length - 1) + (Object.keys(getDatacenterAssign()).length - 2), '두 할당은 범위 안 — 뺀 개수에 들지 않는다');
+  const clear = await call('/api/admin', adminRouter, FULL, 'PUT', '/datacenters/assign', { entries: [['__proto__', ''], ['constructor', '']] });
+  assert.equal(clear.status, 200);
+});
+
 test('AX3-06: 범위 admin 의 /packages?baseUrl= 은 무시되고 그 사실을 밝힌다', async () => {
   const s = await call('/api/admin', adminRouter, SCOPED, 'GET', '/packages?baseUrl=' + encodeURIComponent('http://10.255.255.1:9'));
   assert.equal(s.status, 200);

@@ -41,6 +41,16 @@ export function busy503Body(b) {
 }
 
 /**
+ * 503 본문이 **무엇을 했고 무엇을 못 했는지** 사유로 밝혔는가 — 화면 안내만 서버 사유로(재시도 판정 `busy503Body` 와는 따로 — 재시도는 바꾸지 않는다).
+ *  · 랙 실장도 34회차 R34S-1(33회차가 만든 것 — 재현): 기록 지우기가 주소 · 태그를 지운 뒤 원장 시리얼에서 멈추면 503 `maskPartial`('n건은 지웠지만 …') —
+ *    '업그레이드 중 · 데이터 손실 없음 · 5분 후' 로 보이면 이미 지운 사실(그 값이 든 이름이 조회 계정에 풀림)이 숨는다.
+ */
+const REASONED_503_CODES = new Set(['maskPartial']);
+export function reasoned503Body(b) {
+  return busy503Body(b) || (!!b && typeof b === 'object' && typeof b.code === 'string' && REASONED_503_CODES.has(b.code) && typeof b.reason === 'string' && !!b.reason.trim());
+}
+
+/**
  * @param {string|Error} message  ErrorBox 가 받은 메시지(문자열 계약)
  * @param {object|null} http      httpInfoFor(message) 로 되찾은 원본 HttpError(있으면 상태코드 우선)
  * @returns {'gateway'|'internal'|'network'|'timeout'|null}
@@ -55,7 +65,7 @@ export function serviceDownKind(message, http = null) {
   //   132~135회차 묶음 Chromium 검증: 표지를 `error` 칸에 싣는 응답(사용 기록 집계 등 13곳 — `error: 'settingsUnreadable'`)은 이 판정을 비켜 가 '5분 후 재시도' 로 보였다 — error 칸도 본다.
   //   점검 1회차(2026-11-20) W5: 서버 접속 · 서버 정보 · 명령 실행은 같은 뜻을 kebab 표지로 싣는다(`registry-unreadable` · `state-unreadable` · `usage-unknown`) — 그것도 같다.
   if (status === 503 && persistent503Body(b)) return null;
-  if (status === 503 && busy503Body(b)) return null;   // 17회차 K17-1: 원장이 바뀌는 중 — 서버 사유('잠시 뒤 다시')를 그대로(재시도는 그대로)
+  if (status === 503 && reasoned503Body(b)) return null;   // 17회차 K17-1: 원장이 바뀌는 중 · 34회차 R34S-1: 일부만 지움 — 서버 사유를 그대로(재시도는 그대로)
   if (DOWN_STATUS.includes(status)) return status === 500 ? 'internal' : 'gateway';
   const m = typeof message === 'string' ? message : String(message?.message || '');
   if (!m) return null;

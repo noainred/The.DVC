@@ -311,7 +311,7 @@ test('C11 · C12: 전산실 삭제는 이력을 지우지 않는다 · 전산실
 test('C13: 앞 판이 손상이면 prevUnreadable(가장 오래된 판과 구분)', async () => {
   const l = await R.listVersions('pl');
   const db = await R.openRackDb();
-  db.prepare('UPDATE rack_version SET data = ? WHERE id = ?').run(Buffer.from('broken'), l[1].id);
+  db.prepare("UPDATE rack_version SET data = ? WHERE seq = ? AND corp_id = 'pl'").run(Buffer.from('broken'), l[1].id);   // 판 번호 = 법인별 순번(19회차 S19-3)
   const d = await R.versionDetail('pl', l[0].id);
   assert.equal(d.changes, null); assert.equal(d.prevUnreadable, true);
   const oldest = await R.versionDetail('pl', l.at(-1).id);

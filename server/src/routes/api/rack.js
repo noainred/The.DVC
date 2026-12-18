@@ -18,17 +18,17 @@
  *  · 전산실 단위 쓰기(랙 · 장비)는 본문 `rev` 가 지금 판과 같을 때만 반영한다 — 아니면 409 `revConflict` + 지금 rev(조용히 덮어쓰지 않는다).
  * ⚠ 폴링하지 않는다 — 화면은 열 때 1회 + 새로 고침 + 쓰기 뒤 재조회. 응답 캐시는 두지 않는다(원장이 쓰기마다 바뀌고 조회가 가볍다).
  */
-import ExcelJS from 'exceljs';
 import { requirePerm, requireRole } from '../../auth/auth.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { scopedVcenterIds, writeScopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
-import { listDatacenters, getDatacenterAssign } from '../../datacenter/store.js';
+import { listDatacenters, getDatacenterAssign, datacentersLoadError } from '../../datacenter/store.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
 import { clientIp } from '../../util/rateLimit.js';
 import { invForServer } from '../../insights/analysisServers.js';
 import { scopeIdracServers } from '../admin/idracCore.js';
 import { loadRegistry as loadIdracRegistry } from '../../idrac/registry.js';
+import { unreadableNote } from '../../util/registryCore.js';
 import { hwSummaryOf, mgmtHostOf } from '../../idrac/hwSummary.js';
 import { partHealthRollup } from '../../idrac/invView.js';
 import { cleanText, cleanPlaceInput, cleanRackInput, intIn, rackTotals, serialKeyOf, dropInvisible, foldWidth, serialAddressLike, serverCorpOf, LIMITS, KIND_LABEL } from '../../rack/layout.js';
@@ -36,11 +36,12 @@ import { projectSite, projectRoom, projectType, projectRack, projectPlace, proje
 import * as R from '../../rack/db.js';
 import { VERSION_KEEP } from '../../rack/versions.js';
 import { acquireExport } from '../../util/exportBusy.js';
-import { createYielder, yieldTurn } from '../../util/timeSlice.js';
+import { abortWhenClientGone } from '../../util/clientGone.js';
+import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
-import { cleanTag, realTags, usableTag, fleetServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, corpTagIndexOfAsync, corpSerialIndex, scopedSerialHostHit, materialSources } from '../../rack/material.js';
-import { todayStamp } from '../../util/dayKey.js';
+import { cleanTag, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
+import { renderRoomXlsx } from '../../rack/roomXlsx.js';   // 엑셀은 워커에서(26회차 R26L-1)
 import { isIPv6 } from 'node:net';
 import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
 import { isMockMode } from '../../mock/demo/flags.js';
@@ -93,6 +94,41 @@ const accessOf = (req) => corpAccessOf(req.user, store.get());
 /** 시리얼을 보여 줄 수 있는가 — 전체(조회) 범위 계정 또는 관리자. */
 const serialsVisible = (req) => isAdminDetailUser(req.user) || !scopedVcenterIds(req.user, store.get());
 
+/**
+ * 19회차 반증 S19-1(재현): 법인 목록 · vCenter 할당(datacenters.json)을 못 읽으면 범위 판정(`corpAccessOf`) · 서버의 법인(`serverCorpOf`)이 빈 표로 돌았다 —
+ *   범위 계정은 200 + 빈 목록 · 자기 전산실 404, 전체 범위 관리자는 모든 법인이 '법인 목록에 없음' · 서버가 전부 '찾지 못함' · 미배치 0 을 받고 쓰기도 통과했다.
+ *   못 읽은 것을 '없음' 으로 답하지 않는다(루트 CLAUDE.md — 등록부 · 설정을 못 읽었으면 빈 목록 대신 503). 조건이 전역이라 id 마다 답이 갈리지 않는다(존재 은닉 유지).
+ * @returns {null|R.RackError}
+ */
+function corpListUnreadable() {
+  let le = null;
+  try { le = datacentersLoadError(); } catch { le = { reason: '' }; }
+  if (!le) return null;
+  return new R.RackError(503, `법인 목록(DataCenter · vCenter 할당)을 읽지 못해 지금은 랙 실장도를 보여 주거나 고치지 않습니다(${unreadableNote(le, { short: true })}) — 법인 범위를 가를 수 없어 빈 목록으로 답하지 않습니다. 관리자에게 알리세요.`, { code: 'settingsUnreadable' });
+}
+/**
+ * 기록 관리(mask-seen · mask.forget)가 '지금 값' 을 가를 수 없을 때의 503 본문 — 판정은 `rack/material.js fleetSourceGaps` 하나(19회차 S19-1 · 20회차 R20S-4).
+ * 코드는 19회차 그대로 `registryUnreadable`(화면 · 시험이 보는 값) · 사유에 어느 재료인지.
+ */
+function materialGapBody(gap, tail) {
+  // 21회차 R21S-1: 받지 못한 엣지면 어느 수집 서버인지 밝힌다(기록 관리는 전체 범위 관리자 전용 — 설정에서 보는 이름) · 꺼진 엣지가 기록 관리를 붙잡고 있을 때 할 일.
+  const edges = Array.isArray(gap?.edges) ? gap.edges.slice(0, 10) : [];
+  const who = edges.length ? ` 받지 못한 수집 서버: ${edges.join(', ')}${gap.edges.length > edges.length ? ` 외 ${gap.edges.length - edges.length}곳` : ''} — 응답하지 않으면 설정의 수집 서버 상태를 확인하고, 쓰지 않는 수집 서버면 끄세요(꺼진 수집 서버는 기다리지 않습니다).` : '';
+  // 33회차 R33L-1: 일부만 받은 수집 서버(상한 · 형식으로 원소를 버림) — 할 일이 다르다(기다려도 풀리지 않는다)
+  const cutAll = Array.isArray(gap?.cutEdges) ? gap.cutEdges : [];
+  const cut = cutAll.slice(0, 10);
+  const whoCut = cut.length ? ` 일부만 받은 수집 서버: ${cut.join(', ')}${cutAll.length > cut.length ? ` 외 ${cutAll.length - cut.length}곳` : ''} — 설정의 수집 서버 상태에서 버린 서버 원소 수를 확인하세요(상한 COLLECTOR_REMOTE_SERVERS_MAX 를 넘었거나 형식이 틀린 원소).` : '';
+  return { ok: false, code: 'registryUnreadable', reason: `${gap?.what || '서버 목록 재료'} 을(를) 다 읽지 못해 지금 등록부에 있는 값인지 가를 수 없습니다 — ${tail}${who}${whoCut}` };
+}
+
+/** 27회차 R27S-1: 엑셀 만들기 실패 본문 — 공용 워커 코드(timeout · worker-oom · worker-exit · worker-error)는 `code` 로도 싣는다(화면은 사유만 본다). */
+export function xlsxFailBody(e) {
+  const msg = String(e instanceof Error ? e.message : (e ?? '')).trim().slice(0, 200).replace(/[.。]+$/, '');   // 빈 메시지 Error 는 'Error' 가 아니라 사유 없음
+  console.error('[rack] 엑셀 만들기 실패:', msg);
+  const code = typeof e?.code === 'string' && /^(?:timeout|worker-[a-z]+)$/.test(e.code) ? `xlsx-${e.code}` : 'xlsx-failed';
+  return { ok: false, code, reason: `엑셀을 만들지 못했습니다${msg ? ` — ${msg}` : ''}.` };
+}
+
 function sendErr(res, e) {
   if (e instanceof R.RackError) return res.status(e.status).json({ ok: false, reason: e.reason, ...e.extra });
   console.error('[rack] 처리 실패:', e?.message);
@@ -109,7 +145,8 @@ export { _resetAbsorbForTest } from '../../rack/material.js';
 
 export const UNPLACED_MAX = 2000;   // 미배치 서버 목록에 싣는 최대 대수(법인 하나) — 넘으면 unplacedTotal 이 더 크고 화면이 밝힌다
 const HEALTH = { ok: 'ok', warning: 'warn', critical: 'crit' };
-const healthOf = (v) => HEALTH[String(v || '').toLowerCase()] || (v ? 'unknown' : '');
+// 23회차 R23S-2(재현 · 그 전부터): 엣지가 올린 값으로 일반 객체를 찾아 '__proto__' · 'constructor' 가 객체 · 함수를 돌려줬다(관리자 응답 '{}' · 칸 사라짐 · 조회 계정 '[object Object]') — 제 칸만.
+const healthOf = (v) => { const k = String(v || '').toLowerCase(); return Object.hasOwn(HEALTH, k) ? HEALTH[k] : (v ? 'unknown' : ''); };
 
 /** 그 법인의 서버(범위로 먼저 자름) — 서비스 태그 키 → 서버. `all` = 요청당 한 번 읽은 등록부(`viewerOf`). */
 function corpServers(req, corpId, all) {
@@ -122,7 +159,8 @@ function corpServers(req, corpId, all) {
     let inv = null; try { inv = invForServer(s); } catch { inv = null; }
     // 등록부 칸이 자리표시 값('None' 등)이면 인벤토리의 진짜 태그로 넘어간다(5회차 점검 정확성 관찰 4 — 진짜 태그가 있는데도 잇지 못하는 서버가 됐다).
     //   태그는 보이지 않는 글자를 지우고 다듬은 값으로 본다(연결 키 · 화면에 싣는 태그 · 가림 재료가 같은 값 — 등록부는 trim 만 한다 · 5회차 점검 보안 1 의 남은 쪽).
-    const regTag = cleanTag(String(s.serviceTag || '')); const invTag = cleanTag(String(inv?.system?.serviceTag || ''));
+    //   태그 글은 가림 재료(`rack/material.js addMaterialOf`)와 같은 함수로 만든다(24회차 R24S-1 — 수로 온 태그가 여기서는 태그인데 재료에서는 빠졌다).
+    const regTag = cleanTag(tagTextOf(s.serviceTag)); const invTag = cleanTag(tagTextOf(inv?.system?.serviceTag));
     const tag = usableTag(regTag) ? regTag : usableTag(invTag) ? invTag : (regTag || invTag);
     // 자리표시 태그('To Be Filled By O.E.M.' 같은 화이트박스 기본값 · 'None' · '0000000')는 **연결 키가 아니다**(4회차 점검 정확성 4 — 재현): 서로 다른 서버 여러 대가 같은 값이라,
     //   키로 쓰면 원장의 장비가 그중 먼저 온 서버에 이어져 남의 상태를 보이고, 한 대를 놓는 순간 나머지가 미배치 목록에서 사라졌다. 태그를 못 읽은 서버와 함께 센다(serversNoTag).
@@ -213,7 +251,7 @@ function hasIpv6(w) {
 }
 /**
  * 가림 함수 하나 — `ix` = 세대별 색인(`rack/material.js materialIndex` — 주소 변형 집합 · 글 속 주소 색인 · 함대 태그 색인),
- * `corpIdx` = 그 법인(들) 원장 시리얼의 색인(`rack/material.js corpSerialIndex` — 하나 또는 법인마다의 배열). 시리얼을 보는 판본은 태그를 가리지 않는다.
+ * `corpIdx` = 원장 시리얼의 색인(`rack/material.js ledgerSerialIndex` — 전 법인을 합친 하나 · 배열도 받는다). 시리얼을 보는 판본은 태그를 가리지 않는다.
  */
 function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
   if (admin) return PLAIN_MASK;
@@ -288,7 +326,7 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
  *  · **재료 흡수는 누가 보든**(관리자 포함): 등록부의 지금 재료를 원장 옆 기록에 더한다(`rack/material.js absorbFleet` — 새 값만 · 인벤토리 태그는 간격).
  *    관리자 요청이 60초에 한 번만 기록해 그 사이 등록됐다 사라진 · 엣지 목록이 비워진 서버의 이름이 원문으로 나갔다(6회차 정확성 D3 · 보안 1 · 반증 R2).
  *  · 비관리자는 세대별 색인(`materialIndex`)으로 가린다 — 기록을 못 읽으면 **503**(6회차 보안 2 — 닫힌 쪽으로 실패).
- *  · `forCorp(법인)` = 그 법인 원장의 글에 쓰는 가림 · `forCorps(법인들)` = 여러 법인에 걸친 글(랙 종류 이름 — 전 법인 원장의 시리얼).
+ *  · `forCorp(법인)` · `forCorps(법인들)` = 원장 글에 쓰는 가림 — 19회차 반증 S19-2 부터 어느 쪽이든 **전 법인 원장의 시리얼**로 가린다(인자는 부르는 쪽 모양 그대로 · 쓰지 않는다).
  */
 const MASK_UNAVAILABLE_REASON = '가림 재료 기록을 읽지 못해 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 잠시 뒤 다시 시도하세요(계속되면 관리자에게 알리세요).';
 const MASK_SATURATED_REASON = '가림 재료가 상한을 넘어 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 관리자에게 알리세요(관리자는 랙 실장도의 가림 집계 화면에서 재료를 보내는 곳(수집 서버 · 중앙 등록부)을 확인해 고치거나 끄고, 지금 등록부에 없는 기록을 정리합니다).';
@@ -304,7 +342,11 @@ async function viewerOf(req) {
       const why = String(e?.message || e).slice(0, 200);
       if (why !== _absorbWarn) { _absorbWarn = why; console.warn('[rack] 가림 재료를 흡수하지 못했습니다(관리자 요청 — 응답은 그대로):', why); }
     }
-    return { admin: true, showSerial: true, all: out.all ?? fleetServers(req.user), ledger: out.ledger ?? null, forCorp: async () => PLAIN_MASK, forCorps: async () => PLAIN_MASK, keepAll: () => {} };
+    // 흡수가 실패해 목록을 따로 읽으면 '다 읽지 못한 재료' 도 그 읽기 바로 옆에서(20회차 R20S-1)
+    let all = out.all; let gaps = out.gaps ?? null;
+    //   목록과 공백은 같은 읽기 하나로(23회차 R23L-1 — 공백이 원격 서버를 다시 풀지 않게 · `fleetServers()` 와 같은 목록)
+    if (all == null) { const fm = fleetAndMaterialServers(); all = fm.all; gaps = fleetSourceGaps(fm); }
+    return { admin: true, showSerial: true, all, gaps, ledger: out.ledger ?? null, forCorp: async () => PLAIN_MASK, forCorps: async () => PLAIN_MASK, keepAll: () => {} };
   }
   const showSerial = serialsVisible(req);
   let ix;
@@ -322,38 +364,35 @@ async function viewerOf(req) {
     throw e;
   }
   const mark = out.ledger || null;   // 그 흡수가 등록부를 읽기 바로 앞에 잡은 원장 표식(`stableRead` 가 비교한다 · 13회차 L13-1)
-  const cache = new Map();
   const pause = createYielder(15);
   const keep = new Set();   // 이 요청이 읽은 · 읽는 법인 전부(캐시 상한에서 버리지 않는다 — 14회차 R14L-2)
-  const reqIdx = new Map();  // 법인 → 이 요청의 색인(법인마다 한 번 — 캐시 상한에 걸려 담지 못한 법인도 같은 요청 안에서는 다시 만들지 않는다)
-  const idxOf = (id) => {
-    let p = reqIdx.get(id);
-    if (!p) { p = corpSerialIndex(id, { label: mark ? R.ledgerCorpLabel(id, mark) : null, pause, keep }); reqIdx.set(id, p); }
-    return p;
-  };
-  const forCorps = async (corpIds) => {
-    // 시리얼을 보는 판본은 태그를 가리지 않는다 — 법인과 무관하게 가림 하나.
-    const ids = showSerial ? [] : [...new Set((corpIds || []).map((c) => String(c || '')))].sort();
-    const key = ids.join('\u0000');
-    if (!cache.has(key)) {
-      let corpIdx = null;
-      // 법인 원장 시리얼 색인은 법인마다 원장 표로 캐시한다(`rack/material.js corpSerialIndex` — 13회차 L13-1: 요청 · 다시 읽기마다 법인 시리얼 전부로 다시 만들었다).
-      //   읽기 · 만들기는 전산실마다 · 조각으로(8회차 N8-5). 표는 이 요청 흡수의 표식에서 — 캐시의 표와 같을 때만 꺼낸다.
-      //   이 요청이 읽는 법인(`keep` — 요청 안의 모든 forCorps 호출을 모은다)은 캐시 상한에서 버리지 않는다(14회차 R14L-2 — 목록이 같은 요청에서 만든 법인을 스스로 밀어내
-      //   목록마다 다시 만들었다 · 한 요청이 법인 묶음과 법인 하나를 따로 부르므로 호출마다의 집합이면 다음 호출이 앞 호출의 법인을 밀어낸다).
-      if (!showSerial) {
-        corpIdx = [];
-        for (const id of ids) keep.add(id);
-        for (const id of ids) corpIdx.push(await idxOf(id));
-      }
-      cache.set(key, textMaskOf({ admin: false, showSerial, ix, corpIdx }));
+  // 19회차 반증 S19-2(재현): 법인 글은 그 법인 원장의 시리얼로만 가렸다 — 다른 법인 원장에만 있는 시리얼(등록부에 없는 장비)이 이 법인 글에 적혀 있으면 범위 계정에 원문으로 나갔다.
+  //   이제 **모든 원장 글을 전 법인 원장 시리얼 하나로** 가린다(랙 종류 이름과 같은 재료 — 6회차 F1). 색인은 법인마다 캐시한 것(`corpSerialIndex` — 13회차 L13-1 · 원장 표)을
+  //   합친 한 벌(`ledgerSerialIndex` — 색인 여럿을 그대로 넘기면 법인 수만큼 느려진다 · 실측). 읽기 · 만들기는 전산실마다 · 조각으로(8회차 N8-5).
+  //   이 요청이 읽는 법인(`keep`)은 캐시 상한에서 버리지 않는다(14회차 R14L-2) — 원장 법인 전부를 넣는다.
+  //   ⚠ 한 시점 판정(`stableRead`)은 읽은 법인의 번호만 본다(13회차 L13-1 — 다른 법인의 쓰기로 다시 읽지 않게): 응답 도중 다른 법인에 새로 적힌 시리얼은 그 응답 한 번은 재료에 없을 수 있다.
+  //   그 시리얼이 이 법인 글에 이미 적혀 있던 경우만 해당한다(다음 요청부터 가린다).
+  let allIdx = null;
+  const tagMaskOnce = async () => {
+    if (!allIdx) {
+      allIdx = (async () => {
+        const ids = await R.ledgerCorpIds();
+        for (const id of ids) keep.add(String(id || ''));
+        return ledgerSerialIndex(ids, { labelOf: (id) => (mark ? R.ledgerCorpLabel(id, mark) : null), pause, keep });
+      })();
     }
-    return cache.get(key);
+    return textMaskOf({ admin: false, showSerial, ix, corpIdx: await allIdx });
+  };
+  // forCorps(법인들) · forCorp(법인) — 시리얼을 보는 판본은 태그를 가리지 않고, 가리는 판본은 전 법인 시리얼로 가린다 — 어느 쪽이든 법인과 무관하게 가림 하나(부르는 쪽 모양은 그대로 둔다).
+  let one = null;
+  const forCorps = async () => {
+    if (!one) one = showSerial ? Promise.resolve(textMaskOf({ admin: false, showSerial, ix, corpIdx: null })) : tagMaskOnce();
+    return one;
   };
   // keepAll(법인들) — 이 요청이 곧 읽을 법인을 **첫 만들기 앞에** 캐시 상한에서 지킨다(15회차 X15-2: 목록이 법인 하나씩 forCorp 를 부르면 keep 에 '이미 만진 법인' 만 있어,
   //   다른 요청이 담긴 법인 하나를 밀어낸 뒤에는 다음 forCorp 가 곧 읽을 범위 법인을 버리는 연쇄가 났다 — 목록은 원장 법인 전부를 먼저 알린다).
   const keepAll = (corpIds) => { if (!showSerial) for (const c of corpIds || []) keep.add(String(c || '')); };
-  return { admin: false, showSerial, all: out.all, ix, ledger: mark, forCorp: (corpId) => forCorps([corpId]), forCorps, keepAll };
+  return { admin: false, showSerial, all: out.all, gaps: out.gaps ?? null, ix, ledger: mark, forCorp: () => forCorps(), forCorps, keepAll };
 }
 
 /**
@@ -381,13 +420,21 @@ export function _setDupIdsSpanForTest(fn = null) { _dupIdsSpanForTest = fn; }
 export function _setBeforeDupTotalsForTest(fn = null) { _beforeDupTotalsForTest = fn; }
 /** 시험 전용 — 흡수(가림 색인)와 원장 읽기 사이에 끼울 일(끼어드는 쓰기의 순서를 고정한다). 없으면 null. */
 export function _setAfterViewerForTest(fn = null) { _afterViewerForTest = fn; }
+let _beforeDemoMarksForTest = null;
+/** 시험 전용 — 전산실 · 목록 응답의 데모 표시를 읽기 직전(21회차: 표시도 한 시점 읽기 안에서 읽는다 · 목록이면 인자 'tree', 전산실이면 그 응답). */
+export function _setBeforeDemoMarksForTest(fn = null) { _beforeDemoMarksForTest = fn; }
 /**
  * 받는 쪽이 이미 끊은 요청인가(17회차 K17-1 — 재현: 화면은 쓰기 뒤 다시 불러오기마다 새 GET 을 보내고 앞 응답은 버리는데, 서버는 그 앞 GET 도 끝까지 다시 읽어
  *   병적 원장의 이어 끌어 놓기에서 읽기가 2.1~2.4배 · 마지막 화면이 약 4배 늦었다). 끊긴 요청은 다시 읽지 않는다 — 실측: 클라이언트가 끊으면 `res.destroyed` ·
  *   `req.socket.destroyed` 가 참(keep-alive 의 다음 요청은 거짓). 판정이 틀려도 해는 '다시 읽지 않고 503(일시)' 뿐이다 — 섞인 응답을 보내지 않는다.
  */
 const requestGone = (req) => req?.res?.destroyed === true || req?.socket?.destroyed === true;
-async function stableRead(req, read, corpIds = null) {
+/**
+ * @param {{ adminOnePoint?: boolean }} [o] adminOnePoint — `read` 가 원장을 **한 동기 덩어리에서** 읽어 관리자 응답이 그 결과 하나뿐인 길(판 상세 — 28회차 ⑨)에서만 참.
+ *   관리자 판본은 그 사이 쓰기가 있어도 다시 읽지 않는다(29회차 R29L-1 — 재현: 계산마다 쓰기 1건이면 맞는 결과를 세 번 버리고 503 · 장비 2만 대 쓰기 300ms 간격 18/18).
+ *   여러 번 나눠 읽는 길(전산실 보기 — 16회차 K16-1)과 가림 재료를 맞춰야 하는 조회 계정은 그대로 비교한다.
+ */
+async function stableRead(req, read, corpIds = null, { adminOnePoint = false } = {}) {
   for (let i = 0; i < STABLE_TRIES; i += 1) {
     if (i > 0 && requestGone(req)) break;   // 받을 쪽이 없다 — 다시 읽지 않는다(17회차 K17-1)
     const pre = R.ledgerMark();   // 흡수가 표식을 돌려주지 않은 때(없어야 한다)의 닫힌 쪽 — 차례를 기다리기 전
@@ -395,6 +442,10 @@ async function stableRead(req, read, corpIds = null) {
     if (_afterViewerForTest) await _afterViewerForTest(i, v);
     const mark = v.admin ? R.ledgerMark() : (v.ledger || pre);
     const out = await read(v);
+    // 20회차 R20S-2(재현): 법인 목록 판정은 라우트 입구 한 번이었다 — 읽는 도중 못 읽게 되면 같은 응답이 빈 할당으로(서버 '찾지 못함' · 미배치 0 · 법인 이름이 id) 200 으로 나갔다.
+    //   읽은 뒤 다시 본다(못 읽음 상태는 한 번 들면 30초 다시 읽기 간격 동안 유지된다 — 요청 하나 안에서 풀렸다 다시 드는 틈은 그보다 길어야 한다).
+    { const ce = corpListUnreadable(); if (ce) throw ce; }
+    if (adminOnePoint && v.admin) return out;
     if (!R.ledgerChanged(mark, corpIds)) return out;
   }
   throw new R.RackError(503, LEDGER_BUSY_REASON, { code: 'ledgerBusy' });
@@ -436,11 +487,11 @@ async function treeView(req, v) {
   const corps = listDatacenters().filter((d) => canRead(acc, String(d.id)))
     .map((d) => ({ id: String(d.id), name: d.name || String(d.id), writable: canWrite(acc, String(d.id)) }));
   const ids = new Set(corps.map((c) => c.id));
-  let tree = await R.listTree(ids);
   // 범위 밖 법인의 원장(법인 목록에서 지워진 법인 포함)은 범위 계정에 주지 않는다 — 전체 범위면 '법인 목록에 없음' 으로 밝힌다.
+  //   22회차 R22L-1(재현 · 그 전부터): 전체 범위 계정도 범위 목록으로 한 번 훑고 그 결과를 버린 뒤 전체로 다시 훑었다(같은 동기 훑기 두 번 — 장비 18만에서 요청당 약 18~20ms 더) — 한 번만.
+  const tree = await R.listTree(acc.read ? ids : null);
   if (!acc.read) {
     const known = new Set(listDatacenters().map((d) => String(d.id)));
-    tree = await R.listTree(null);
     for (const s of tree.sites) if (!known.has(s.corpId) && !corps.some((c) => c.id === s.corpId)) corps.push({ id: s.corpId, name: `${s.corpId}(법인 목록에 없음)`, writable: canWrite(acc, s.corpId), orphan: true });
   }
   // 이름은 그 법인의 가림을 거쳐 칸 목록으로(전산실은 소속 데이터센터의 법인) — 예전엔 원장 행을 그대로 실어 데이터센터 · 전산실 이름이 원문으로 나갔다.
@@ -469,7 +520,8 @@ async function roomView(req, roomId) {
   const acc = accessOf(req);
   const corpId = await readableRoomCorp(req, roomId, acc);
   if (!corpId) return null;
-  return stableRead(req, (v) => roomViewOf(req, roomId, corpId, acc, v), [corpId]);
+  // 데모 표시도 같은 한 시점 안에서(21회차 — 원장 번호 확인 뒤에 따로 읽으면 그 사이 쓰기로 장비 내용과 표시가 다른 시점일 수 있었다 · 반증 추정 → 구조로 닫음)
+  return stableRead(req, async (v) => { const out = await roomViewOf(req, roomId, corpId, acc, v); return out ? withDemoMarks(out) : out; }, [corpId]);
 }
 async function roomViewOf(req, roomId, corpId, acc, v) {
   const { admin, showSerial } = v;
@@ -477,6 +529,16 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   // 2026-11-27: 응답은 칸 목록으로(`rack/project.js`) — 메모는 관리자만, 나머지 자유 글(모델 · 랙의 이름 · 줄 · 용도 · 전산실 · 데이터센터 이름)은 전부 가림을 거친다.
   const mask = await v.forCorp(corpId);
   const { byKey, list } = corpServers(req, corpId, v.all);
+  // 19회차 반증 S19-1: 못 읽었으면 찾지 못한 서버는 '판정 불가'(unknown) · 미배치 수는 null(부분 목록을 전체처럼 말하지 않는다).
+  //   20회차 R20S-1 · R20S-3(재현): 판정은 **그 목록을 읽은 덩어리의 것**(흡수가 함께 넘긴 `v.gaps` — 따로 부르면 그 사이 다시 읽기로 풀려 표지 없이 '찾지 못함' 이 났다) ·
+  //   iDRAC 등록부만이 아니라 서버 목록 · 법인을 정하는 재료 전부(`rack/material.js fleetSourceGaps` — 수집 서버 목록 · 엣지 목록 미수신 · 스캔 대역 · 법인 할당 · vCenter 첫 수집 전).
+  //   21회차 R21S-1(재현): 받지 못한 엣지가 법인에 매칭돼 있으면 그 법인에만(`gapAppliesTo` — 무관한 법인의 미배치 목록까지 비우지 않는다).
+  //   22회차 R22S-1(재현): 다른 법인에 매칭된 엣지라도 들어오면 합치기가 이 법인 서버를 그 법인 판으로 바꿔 넣을 수 있으면(`floating`) 이 법인에도 닿는다 — 이 법인 서버 목록으로 본다.
+  //   23회차 R23L-1: 그 법인 원격 서버의 키 집합은 닿는지 물을 때 한 번만 만든다(공백마다 다시 내지 않는다).
+  let rk = null;
+  const remoteKeys = () => (rk ??= remoteKeysOf(list.map((r) => r.s)));
+  const gaps = (v.gaps ?? fleetSourceGaps()).filter((g) => gapAppliesTo(g, corpId, remoteKeys));
+  const regBad = gaps.length > 0;
   const data = await R.getRoom(roomId, { maskRow: admin ? null : mask.row });   // 이력 글은 db 층이 그 행의 tags 와 함께 가림 함수에 넘긴다(tags 는 돌려주지 않는다)
   if (!data || data.site.corpId !== corpId) return null;
   // 상대 무리는 관리자만 만든다(13회차 L13-2 — 조회 계정은 상대 위치를 쓰지 않는데 무리 판정 비용을 치렀다)
@@ -502,7 +564,7 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
     //   상대가 추가 시리얼 · 서버 아닌 장비뿐이면 잇되(예전처럼) 관리자 판본에 겹침과 상대 위치를 싣는다(`serialDupWith` — 겹친 장비 **양쪽** 모두). 새 쓰기는 `serialClash` 가 막는다.
     const dup = p.kind === 'server' && !!p.serialKey && serverDups.has(p.serialKey);
     const row = p.kind === 'server' && p.serialKey && !dup ? byKey.get(p.serialKey) : null;
-    const out = { ...projectPlace(p, mask), link: row ? linkView(row, mask) : null, linkState: p.kind !== 'server' ? 'n/a' : !p.serialKey ? 'no-serial' : dup ? 'dup' : row ? 'linked' : 'not-found' };
+    const out = { ...projectPlace(p, mask), link: row ? linkView(row, mask) : null, linkState: p.kind !== 'server' ? 'n/a' : !p.serialKey ? 'no-serial' : dup ? 'dup' : row ? 'linked' : regBad ? 'unknown' : 'not-found' };
     if (dupIds?.has(p.id)) {
       const { ids, total } = dupIds.get(p.id);
       out.serialDupWith = ids.map((id) => dupWhere.get(id)).filter(Boolean).sort(DUP_ORDER.compare);   // U2 가 U10 앞에
@@ -519,18 +581,19 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   const unplacedAll = list.filter((x) => x.key && !placedKeys.has(x.key));
   // 목록(등록부 서버 이름 · 호스트 이름 · 태그)은 **관리자에게만** 싣는다 — 놓을 수 있는 계정만 쓰는 목록이고 등록부 이름은 조회 계정에 싣지 않는다(결정 6). 그 밖에는 대수만.
   //   개선 3(2026-11-26): 화면이 검색어로 걸러 끌어 놓으므로 앞 300대로 자르지 않는다(법인 하나의 서버 수 — 상한은 응답 크기 보호용).
-  const unplaced = admin ? unplacedAll.slice(0, UNPLACED_MAX).map((x) => ({
+  const unplaced = admin && !regBad ? unplacedAll.slice(0, UNPLACED_MAX).map((x) => ({
     serverId: String(x.s.id), name: x.s.name || x.inv?.system?.hostName || '', model: x.inv?.system?.model || x.s.model || '',
     hostname: x.inv?.system?.hostName || '', serviceTag: x.tag,
   })) : [];
-  const noTag = list.filter((x) => !x.key).length;   // 태그를 못 읽었거나 자리표시 값인 서버
+  const noTag = regBad ? null : list.filter((x) => !x.key).length;   // 태그를 못 읽었거나 자리표시 값인 서버(등록부를 못 읽었으면 null — 세지 못함)
   const corp = listDatacenters().find((d) => String(d.id) === corpId);
   return {
     ok: true,
     corp: { id: corpId, name: corp?.name || corpId },
     site: projectSite(data.site, mask), room: projectRoom(data.room, mask), rev: data.room.rev,
     racks, places,
-    unplaced, unplacedListed: admin, unplacedTotal: unplacedAll.length, serversNoTag: noTag,
+    unplaced, unplacedListed: admin, unplacedTotal: regBad ? null : unplacedAll.length, serversNoTag: noTag,
+    ...(regBad ? { registryUnreadable: true, registryGaps: gaps.map((g) => g.what) } : {}),   // 무엇을 못 읽었나(이름 · 수 없이 — 조회 계정도 받는다)
     logs: data.logs.map((l) => ({ ts: l.ts, action: l.action, detail: l.detail, user: admin ? l.user : '' })),   // detail 은 getRoom 이 이미 가렸다(maskRow)
     canEdit: canWrite(acc, corpId),
     serialsHidden: !showSerial,
@@ -539,117 +602,8 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
 }
 
 // ───────────────────────── 엑셀 내보내기(사용자 엑셀 실장도와 같은 꼴) ─────────────────────────
-
-/**
- * 엑셀 시트 이름 — 금지 글자(\\ / ? * [ ] :) · 앞뒤 작은따옴표 · 예약어 'History' 를 피하고 31자로 자른다(반증 F2 — 그런 전산실 이름이면 내보내기가 500 이었다).
- */
-export function sheetNameOf(name) {
-  let s = String(name || '').replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31);
-  while (s.startsWith("'")) s = s.slice(1);
-  while (s.endsWith("'")) s = s.slice(0, -1);
-  s = s.trim();
-  if (!s) s = '전산실';
-  if (s.toLowerCase() === 'history') s = `전산실 ${s}`;
-  return s.slice(0, 31);
-}
-
-const fmtU = (p) => `U${p.uStart}${p.uSize > 1 ? `–${p.uStart + p.uSize - 1}` : ''}`;
-/** 엑셀 장비 칸의 식별 줄(모델 / 시리얼 / 추가 시리얼 / 호스트 이름) — 전면 칸과 후면 줄이 같은 함수를 쓴다(1회차 점검 정확성 3: 후면 줄에 추가 시리얼이 빠졌다). */
-const placeIdLine = (p) => [p.model, p.serial, ...(p.extraSerials || []), p.link?.hostname || ''].filter(Boolean).join(' / ');
-
-/**
- * 시트 하나에 그리는 랙 수(점검 C4 — 측정): ExcelJS 의 mergeCells 는 병합마다 그 시트의 기존 병합 전부와 겹침을 검사해 비용이 병합 수의 제곱이다.
- * 랙 300개를 한 시트에 그리면 중앙 이벤트 루프가 약 21초 멈췄다(랙당 병합 약 55회). 시트를 RACKS_PER_SHEET 대씩 나누고 랙마다 양보한다.
- */
-export const RACKS_PER_SHEET = 12;
-/** 나눈 시트 이름 — 전산실 이름 뒤에 랙 번호 범위(31자 · 금지 글자 규칙은 sheetNameOf). 시트가 하나면 예전처럼 전산실 이름만. */
-export function sheetNamesOf(roomName, rackCount, per = RACKS_PER_SHEET) {
-  const n = Math.max(1, Math.ceil(rackCount / per));
-  if (n === 1) return [sheetNameOf(roomName)];
-  const out = [];
-  for (let k = 0; k < n; k += 1) {
-    const tail = ` ${k * per + 1}-${Math.min(rackCount, (k + 1) * per)}`;
-    out.push(sheetNameOf(`${sheetNameOf(roomName).slice(0, 31 - tail.length).trim()}${tail}`));
-  }
-  return out;
-}
-
-export async function buildRoomXlsx(view) {
-  const wb = new ExcelJS.Workbook();
-  wb.creator = 'THE DAVINCI';
-  const names = sheetNamesOf(view.room.name, view.racks.length);
-  const thin = { style: 'thin', color: { argb: 'FF808080' } };
-  const box = { top: thin, left: thin, bottom: thin, right: thin };
-  const COLS = 5; const GAP = 1;
-  let ws = null;
-  for (const [idx, rack] of view.racks.entries()) {
-    const i = idx % RACKS_PER_SHEET;
-    if (i === 0 || !ws) {
-      ws = wb.addWorksheet(names[Math.floor(idx / RACKS_PER_SHEET)]);
-      ws.getCell(1, 1).value = `${view.corp.name} › ${view.site.name} › ${view.room.name} — 랙 실장도(포탈 원장 · ${todayStamp()})`;
-      ws.getCell(1, 1).font = { bold: true, size: 12 };
-    }
-    if (idx) await yieldTurn();   // 랙마다 양보 — 큰 전산실 내보내기가 다른 요청을 붙잡지 않게
-    const c0 = 1 + i * (COLS + GAP);
-    const H = rack.heightU;
-    ws.getColumn(c0).width = 5; ws.getColumn(c0 + 1).width = 40; ws.getColumn(c0 + 2).width = 8; ws.getColumn(c0 + 3).width = 10; ws.getColumn(c0 + 4).width = 10;
-    ws.getColumn(c0 + COLS).width = 3;
-    ws.mergeCells(3, c0, 3, c0 + COLS - 1);
-    const title = ws.getCell(3, c0);
-    title.value = `${rack.name}${rack.role ? ` ${rack.role}` : ''}${rack.row ? ` · ${rack.row} 줄` : ''}`;
-    title.font = { bold: true, size: 12 }; title.alignment = { horizontal: 'center' }; title.border = box;
-    ['U', '장비', '무게(kg)', '운전전력(W)', '정격전력(W)'].forEach((h, k) => {
-      const c = ws.getCell(4, c0 + k); c.value = h; c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF000000' } }; c.alignment = { horizontal: 'center' }; c.border = box;
-    });
-    const rowOfU = (u) => 5 + (H - u);
-    for (let u = H; u >= 1; u -= 1) {
-      const r = rowOfU(u);
-      ws.getCell(r, c0).value = u; ws.getCell(r, c0).alignment = { horizontal: 'center' };
-      for (let k = 0; k < COLS; k += 1) ws.getCell(r, c0 + k).border = box;
-    }
-    const mine = view.places.filter((p) => p.rackId === rack.id);
-    const front = mine.filter((p) => p.face !== 'rear');
-    for (const p of front) {
-      const top = rowOfU(p.uStart + p.uSize - 1); const bot = rowOfU(p.uStart);
-      const cells = [c0 + 1, c0 + 2, c0 + 3, c0 + 4];
-      if (bot > top) for (const c of cells) ws.mergeCells(top, c, bot, c);
-      const lines = [p.label || '', placeIdLine(p)].filter(Boolean);
-      const cell = ws.getCell(top, c0 + 1);
-      cell.value = `${lines.join('\n')}${p.face === 'front' ? ' (앞 반깊이)' : ''}`;
-      cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
-      cell.font = { bold: true };
-      [p.weightKg, p.opW, p.ratedW].forEach((v, k) => { const x = ws.getCell(top, c0 + 2 + k); x.value = v ?? null; x.alignment = { vertical: 'middle', horizontal: 'right' }; });
-    }
-    let r = rowOfU(1) + 1;
-    const t = rack.totals;
-    const part = (n, read) => (read < n ? ` (${n}대 중 ${read}대)` : '');
-    const sumRow = (label, value) => {
-      ws.mergeCells(r, c0, r, c0 + 2);
-      const a = ws.getCell(r, c0); a.value = label; a.alignment = { horizontal: 'center' }; a.border = box;
-      ws.mergeCells(r, c0 + 3, r, c0 + 4);
-      const b = ws.getCell(r, c0 + 3); b.value = value; b.alignment = { horizontal: 'right' }; b.border = box;
-      r += 1;
-    };
-    sumRow(`실장율(N/${H})`, t.usePct == null ? '—' : `${t.usePct}% (${t.usedU}U)`);
-    sumRow('전력량 합계(운전)', t.opW == null ? '—' : `${t.opW} W${part(t.devices, t.opRead)}`);
-    sumRow('전력량 합계(정격)', t.ratedW == null ? '—' : `${t.ratedW} W${part(t.devices, t.ratedRead)}`);
-    sumRow('장비 무게 합계', t.weightKg == null ? '—' : `${t.weightKg} kg${part(t.devices, t.weightRead)}`);
-    sumRow('세로 PDU(A · B 계통)', `A ${rack.pduA} · B ${rack.pduB}`);
-    const rear = mine.filter((p) => p.face === 'rear');
-    for (const p of rear) {
-      const vals = [p.weightKg != null ? `${p.weightKg} kg` : '', p.opW != null ? `운전 ${p.opW} W` : '', p.ratedW != null ? `정격 ${p.ratedW} W` : ''].filter(Boolean).join(' · ');
-      sumRow(`후면 ${fmtU(p)}`, [[p.label, placeIdLine(p)].filter(Boolean).join(' / '), vals].filter(Boolean).join(' — '));
-    }
-  }
-  if (!ws) {   // 랙이 없는 전산실도 제목 시트 하나는 남긴다(예전 동작)
-    ws = wb.addWorksheet(names[0]);
-    ws.getCell(1, 1).value = `${view.corp.name} › ${view.site.name} › ${view.room.name} — 랙 실장도(포탈 원장 · ${todayStamp()})`;
-    ws.getCell(1, 1).font = { bold: true, size: 12 };
-  }
-  return wb.xlsx.writeBuffer();
-}
+// 26회차 R26L-1: 조립 · 직렬화는 rack/roomXlsx.js(워커 — 직렬화가 메인 이벤트 루프를 0.6~0.9초 멈췄다). 기존 시험이 이 경로로 부르므로 같은 이름을 다시 내보낸다.
+export { sheetNameOf, RACKS_PER_SHEET, sheetNamesOf, buildRoomXlsx } from '../../rack/roomXlsx.js';
 
 // ───────────────────────── 쓰기 ─────────────────────────
 
@@ -688,6 +642,8 @@ async function runOp(req, res) {
     const pl = b.place && typeof b.place === 'object' ? b.place : null;
     const wantIx = (op === 'place.add' || op === 'place.update') && !!pl && (!!pl.serial || (Array.isArray(pl.extraSerials) && pl.extraSerials.length > 0))
       && isFullReadWriteScope(req.user, store.get());
+    // 19회차 반증 S19-1: 법인 목록을 못 읽으면 법인 범위 · '법인 목록에 있는가' 판정이 빈 표로 돈다 — 법인에 걸린 쓰기는 멈춘다(랙 종류 · 가림 기록은 법인과 무관).
+    if (op !== 'mask.forget' && op !== 'type.add' && op !== 'type.remove') { const ce = corpListUnreadable(); if (ce) return sendErr(res, ce); }
     if (op !== 'mask.forget') { try { await absorbFleet(null, { out: head, index: wantIx ? 'any' : null }); } catch { /* 위 주석 */ } }
     switch (op) {
       case 'mask.forget': {
@@ -696,19 +652,37 @@ async function runOp(req, res) {
         if (!isAdminDetailUser(req.user) || !isFullReadWriteScope(req.user, store.get())) {
           return res.status(403).json({ ok: false, error: 'forbidden', reason: '가림 재료 기록은 조회 · 쓰기 모두 전체 범위인 관리자만 지울 수 있습니다.' });
         }
-        const raw = Array.isArray(b.items) ? b.items.slice(0, MASK_FORGET_MAX + 1) : [];
-        if (!raw.length || raw.length > MASK_FORGET_MAX) return res.status(400).json({ ok: false, reason: `지울 값을 1~${MASK_FORGET_MAX}개 고르세요.` });
-        const items = raw.filter((x) => x && (x.kind === 'h' || x.kind === 't') && typeof x.key === 'string' && x.key && x.key.length <= 255);
+        // 34회차 R34S-2(33회차가 만든 것 — 재현): 목록(GET mask-seen)은 주소 · 태그와 원장 시리얼을 **따로** 상한까지 싣는다 — 상한도 종류 묶음마다 따로 센다
+        //   (합으로 세면 두 묶음이 합쳐 1,000건을 넘는 동안 '보이는 것 모두 고르기' → 지우기가 늘 400 이었다).
+        const raw = Array.isArray(b.items) ? b.items.slice(0, 2 * MASK_FORGET_MAX + 1) : [];
+        const nSerial = raw.filter((x) => x?.kind === 's').length;
+        if (!raw.length || nSerial > MASK_FORGET_MAX || raw.length - nSerial > MASK_FORGET_MAX) {
+          return res.status(400).json({ ok: false, reason: `지울 값을 고르세요 — 주소 · 태그 ${MASK_FORGET_MAX.toLocaleString()}개 · 원장 시리얼 ${MASK_FORGET_MAX.toLocaleString()}개까지입니다.` });
+        }
+        // 33회차 R33S-1: 's' = 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 전 법인 조회 계정의 글을 가린다 · 지금 원장에 있는 값은 건너뛴다)
+        const items = raw.filter((x) => x && (x.kind === 'h' || x.kind === 't' || x.kind === 's') && typeof x.key === 'string' && x.key && x.key.length <= 255);
         if (items.length !== raw.length) return res.status(400).json({ ok: false, reason: '지울 값의 꼴이 올바르지 않습니다.' });
+        // 19회차 반증 S19-1: iDRAC 등록부를 못 읽으면 '지금 등록부에 있는 값은 지우지 않는다' 가 빈 등록부로 판정돼 지금 값까지 지웠다.
+        //   20회차 R20S-4(재현): 엣지 목록을 아직 받지 못한 동안 · 수집 서버 목록을 못 읽은 동안도 같다 — 판정 하나(`fleetSourceGaps` 의 material 재료)를
+        //   **차례 안에서 한 번**(`forgetMaterial` — 등록부 읽기와 같은 덩어리). 20회차 변이 검증: 라우트 앞 판정은 같은 결과의 사본이라(어느 한쪽을 빼도 시험이 못 잡는다) 뺐다.
         //   '지금 값인가' 판정과 지우기는 재료 차례 안에서 함께(11회차 S11-2 — 진행 중인 흡수와 겹치면 지운 값이 되살아나거나 돌아온 지금 값이 빠졌다).
         let done;
         try { done = await forgetMaterial(items); } catch (e) {
           // 기록을 못 읽음 · 차례 시한(시작 전에 그만 기다리면 지우지 않는다) — 서버 오류(500)가 아니라 사유와 함께
+          // 33회차: 주소 · 태그를 지운 뒤 원장 시리얼에서 멈췄으면(`partial`) 지운 몫을 감사에 남기고 그 사실대로 답한다('지우지 않았습니다' 를 붙이지 않는다)
+          if (e instanceof R.MaskUnavailable && e.partial) {
+            // 35회차 R35S-1: 종류별 수는 실제로 지운 수(`byKind`) · 지금 등록부 값이라 건너뛴 수도 남긴다(성공 줄과 같은 기준)
+            const pk = e.partial.byKind || { h: 0, t: 0 };
+            audit(req, 'rack.mask.forget', 'all', `${e.partial.removed}건(주소 ${pk.h} · 태그 ${pk.t} · 원장 시리얼 0 — 원장 시리얼은 지우지 못함) · 지금 등록부에 있어 건너뜀 ${e.partial.skippedCurrent ?? 0}`);
+            return res.status(503).json({ ok: false, reason: `${e.message} 잠시 뒤 원장 시리얼만 다시 지우세요.`, code: 'maskPartial', removed: e.partial.removed });
+          }
           if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: `${e.message} 기록은 지우지 않았습니다.`, code: 'maskUnavailable' });
+          if (e instanceof MaterialGap) return res.status(503).json(materialGapBody(e.gap, '기록은 지우지 않았습니다.'));
           throw e;
         }
-        const { removed, forget, skippedCurrent } = done;
-        audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${forget.filter((x) => x.kind === 'h').length} · 태그 ${forget.filter((x) => x.kind === 't').length}) · 지금 등록부에 있어 건너뜀 ${skippedCurrent}`);
+        const { removed, byKind, skippedCurrent, serialRemoved = 0 } = done;
+        // 35회차 R35S-1(그 전부터 — 재현): 종류별 수는 **실제로 지운 수** — 예전엔 주소 · 태그만 요청 수라 '2건(주소 5 · …)' 처럼 한 줄 안에서 기준이 섞였다
+        audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${byKind.h} · 태그 ${byKind.t} · 원장 시리얼 ${serialRemoved}) · 지금 등록부 · 원장에 있어 건너뜀 ${skippedCurrent}`);
         return res.json({ ok: true, removed, skippedCurrent });
       }
       case 'site.add': {
@@ -727,7 +701,9 @@ async function runOp(req, res) {
         const g = await gate(req, res, 'site', b.id); if (!g) return undefined;
         if (op === 'site.rename' && !name) return res.status(400).json({ ok: false, reason: '이름이 비어 있습니다.' });
         const r = op === 'site.rename' ? await R.renameSite({ id: b.id, name, user }) : await R.removeSite({ id: b.id, user });
-        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, name || b.id);   // 바뀐 것이 없는 저장은 감사에도 남기지 않는다
+        // 36회차 R36S-1(그 전부터 — 재현): 지우기도 본문 name 을 적었다 — 지우기 요청에 다른 데이터센터 이름을 실으면 감사가 지우지 않은 대상을 지웠다고 적었다.
+        //   지우기는 서버가 확인한 id(문지기 `gate` 가 원장에서 찾은 것 — 랙 · 장비 감사와 같다) · 이름 바꾸기는 저장한 새 이름.
+        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, op === 'site.rename' ? name : String(b.id));   // 바뀐 것이 없는 저장은 감사에도 남기지 않는다
         return res.json({ ok: true, ...r });
       }
       case 'room.add': {
@@ -741,7 +717,7 @@ async function runOp(req, res) {
         const g = await gate(req, res, 'room', b.id); if (!g) return undefined;
         if (op === 'room.rename' && !name) return res.status(400).json({ ok: false, reason: '이름이 비어 있습니다.' });
         const r = op === 'room.rename' ? await R.renameRoom({ id: b.id, name, user }) : await R.removeRoom({ id: b.id, user });
-        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, name || b.id);   // 바뀐 것이 없는 저장은 감사에도 남기지 않는다
+        if (!r?.unchanged) audit(req, `rack.${op}`, g.corpId, op === 'room.rename' ? name : String(b.id));   // 지우기는 id(36회차 R36S-1 — 위 데이터센터와 같다) · 바뀐 것이 없는 저장은 감사에 남기지 않는다
         return res.json({ ok: true, ...r });
       }
       case 'version.restore': {
@@ -753,6 +729,23 @@ async function runOp(req, res) {
         if (versionId == null) return res.status(400).json({ ok: false, reason: '판 번호가 올바르지 않습니다.' });
         const r = await R.restoreVersion({ corpId, versionId, expectLatestId, user });
         audit(req, 'rack.version.restore', corpId, `판 #${versionId} → 새 판 #${r.latestId}`);
+        return res.json({ ok: true, ...r });
+      }
+      case 'demo.accept': {
+        // 데모(mock) 표시를 지운다 — '실제 자료로 받아들이기'(20회차 R20W-1 · `rack/db.js demoAccept`). 원장 쓰기와 같은 문(관리자 ∧ 그 법인 쓰기 범위) · 감사.
+        //   mock 모드에서는 하지 않는다(원장 전부가 데모 — 표시를 싣지 않고, 지우면 실서비스 정리가 그 법인을 남긴다).
+        const corpId = cleanText(b.corpId, 64);
+        const acc = accessOf(req);
+        // 법인 목록에 있거나 원장이 남은 법인만(site.add 와 같은 판정 — 모르는 법인에 200 '지울 것 없음' 으로 답하지 않는다).
+        //   21회차 R21S-2(재현 · 20회차 수정이 만든 것): 조회 범위를 먼저 보고, 원장 훑기(listTree)는 전체 조회 범위 계정에만 — 범위 계정이 모르는 id 에만 원장 훑기가 돌아
+        //   404 가 걸리는 시간으로 '법인 목록에 있는 id 인가' 를 알 수 있었다(site.add 와 같은 순서).
+        if (!corpId || !canRead(acc, corpId)) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
+        const known = listDatacenters().some((d) => String(d.id) === corpId) || (!acc.read && (await R.listTree(new Set([corpId]))).sites.length > 0);
+        if (!known) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
+        if (!canWrite(acc, corpId)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인의 랙 실장도를 고칠 권한이 없습니다(관리자 · 그 법인 쓰기 범위만).' });
+        if (isMockMode()) return res.status(409).json({ ok: false, reason: '데모(mock) 모드에서는 원장 전부가 데모라 받아들일 표시가 없습니다.' });
+        const r = await R.demoAccept(corpId, user);
+        if (r.removed) audit(req, 'rack.demo.accept', corpId, `데모 표시 ${r.removed}개를 지움`);
         return res.json({ ok: true, ...r });
       }
       case 'type.add': case 'type.remove': {
@@ -874,9 +867,9 @@ async function maskCensus(req, corpIds) {
   const blank = () => ({ total: 0, addr: 0, tag: 0, firstLabel: 0, altIp: 0 });
   const fields = Object.fromEntries(CENSUS_FIELDS.map((f) => [f, blank()]));
   const samples = []; let sampleOmitted = 0; let notes = 0; let places = 0; let racks = 0;
+  // 시리얼 가림은 조회 계정 판본과 같은 재료 — 전 법인 원장 시리얼 하나(19회차 반증 S19-2). 읽기 · 만들기는 전산실마다 · 조각으로(7회차 P7-5).
+  const tagMask = textMaskOf({ admin: false, showSerial: false, ix, corpIdx: await ledgerSerialIndex(await R.ledgerCorpIds(), { pause }) });
   for (const corpId of corpIds) {
-    // 법인 원장 시리얼도 전산실마다 읽고 색인도 조각으로(7회차 P7-5 — 장비 5만 대 법인에서 한 번에 읽고 만들면 최대 정지 0.28~0.50초)
-    const tagMask = textMaskOf({ admin: false, showSerial: false, ix, corpIdx: await corpTagIndexOfAsync(await R.corpSerials(corpId, { pause }), pause) });
     const t = await R.corpTexts(corpId, { pause });
     notes += t.notes; places += t.places; racks += t.racks;
     const seen = new Set();
@@ -905,27 +898,46 @@ async function maskCensus(req, corpIds) {
 }
 
 /**
- * 실서비스에서 데모(mock) 때 넣은 장비가 아직 남은 법인(보이는 법인만 · 대수만 — 이름 · 시리얼은 싣지 않는다). 반증 D5: 실서비스 정리는 사람 손이 닿은 법인을
- * 통째로 남기므로(사람 자료를 지우지 않는다) 그 법인에 데모 자료가 섞여 있음을 화면이 밝힌다. mock 이면 빈 목록(원장 전부가 데모다). 못 읽으면 빈 목록(목록 조회를 막지 않는다).
+ * 실서비스 목록 응답의 데모(mock) 표시 — 반증 D5 · 19회차 L19-1: 실서비스 정리는 사람 손이 닿은 법인을 통째로 남기므로(사람 자료를 지우지 않는다) 그 법인에 데모 자료가
+ * 섞여 있음을 화면이 밝힌다. `demoLeft` = 보이는 법인마다 남은 데모 장비 · 랙 · 전산실 · 데이터센터 수(이름 · 시리얼은 싣지 않는다) · 데모인 데이터센터 · 전산실에
+ * `demo: true`(보이는 것만 — 목록에 든 것에만 단다 · 랙 종류는 싣지 않는다 — 20회차 R20W-7). 데모인가 = 넣은 그대로인가(`rack/db.js demoSigOf` — 고치면 빠지고 되돌려 같아지면 다시 ·
+ * 관리자가 '실제 자료로 받아들이기'(`demo.accept`)를 하면 그 법인 표시가 없어진다).
+ * mock 이면 표시 없음(원장 전부가 데모다) · 못 읽으면 표시 없음(목록 조회를 막지 않는다). 응답 객체는 새로 만든다.
  */
-async function demoLeftOf(corps) {
-  if (isMockMode()) return [];
-  try {
-    const left = await R.demoLeftByCorp();
-    return (corps || []).filter((c) => left.get(String(c.id)) > 0).map((c) => ({ corpId: c.id, places: left.get(String(c.id)) }));
-  } catch (e) { console.warn(`[rack] 남은 데모 장비를 세지 못했습니다: ${e?.message || e}`); return []; }
+async function treeDemoMarks() {
+  if (isMockMode()) return null;
+  if (_beforeDemoMarksForTest) await _beforeDemoMarksForTest('tree');
+  try { return await R.demoMarks(); } catch (e) { console.warn(`[rack] 남은 데모 자료를 세지 못했습니다: ${e?.message || e}`); return null; }
+}
+/** `m` = `treeDemoMarks()`(목록과 같은 한 시점 읽기 안에서 읽은 것 — 21회차) · null 이면 표시 없음. */
+function withTreeDemo(body, m) {
+  if (!m) return { ...body, demoLeft: [] };
+  const demoLeft = [];
+  for (const c of body.corps || []) {
+    const x = m.byCorp.get(String(c.id));
+    if (x && (x.places || x.racks || x.rooms || x.sites)) demoLeft.push({ corpId: c.id, places: x.places, racks: x.racks, rooms: x.rooms, sites: x.sites });
+  }
+  const mark = (arr, set) => (set.size ? (arr || []).map((x) => (set.has(x.id) ? { ...x, demo: true } : x)) : arr);
+  return { ...body, demoLeft, sites: mark(body.sites, m.sites), rooms: mark(body.rooms, m.rooms) };
 }
 
 /**
- * 실서비스 전산실 응답의 장비에 데모(mock) 표시(demo: true)를 단다 — 반증 2차 N1: 안내가 대수만 알려 어느 장비가 데모인지 알 수 없었다.
- * 응답 객체를 바꾸지 않고 새로 만든다(조회 캐시를 더럽히지 않게). mock 이면 그대로(전부 데모) · 못 읽으면 그대로(조회를 막지 않는다).
+ * 실서비스 전산실 응답의 데모(mock) 표시(demo: true) — 반증 2차 N1(장비) · 19회차 L19-1(랙 · 전산실 · 데이터센터): 안내가 대수만 알려 어느 것이 데모인지 알 수 없었다.
+ * 응답 객체를 바꾸지 않고 새로 만든다(조회 캐시를 더럽히지 않게). mock 이면 그대로(전부 데모) · 못 읽으면 그대로(조회를 막지 않는다). 엑셀도 이것을 거친다(W19-1).
  */
 async function withDemoMarks(v) {
   if (isMockMode()) return v;
-  let ids;
-  try { ids = await R.demoPlaceIdsInRoom(v.room?.id); } catch (e) { console.warn(`[rack] 데모 장비 표시를 읽지 못했습니다: ${e?.message || e}`); return v; }
-  if (!ids.size) return v;
-  return { ...v, places: (v.places || []).map((p) => (ids.has(p.id) ? { ...p, demo: true } : p)) };
+  if (_beforeDemoMarksForTest) await _beforeDemoMarksForTest(v);
+  let m;
+  try { m = await R.demoMarksInRoom(v.room?.id); } catch (e) { console.warn(`[rack] 데모 표시를 읽지 못했습니다: ${e?.message || e}`); return v; }
+  if (!m.places.size && !m.racks.size && !m.room && !m.site) return v;
+  return {
+    ...v,
+    site: m.site ? { ...v.site, demo: true } : v.site,
+    room: m.room ? { ...v.room, demo: true } : v.room,
+    racks: m.racks.size ? (v.racks || []).map((r) => (m.racks.has(r.id) ? { ...r, demo: true } : r)) : v.racks,
+    places: m.places.size ? (v.places || []).map((p) => (m.places.has(p.id) ? { ...p, demo: true } : p)) : v.places,
+  };
 }
 
 export function registerRack(api) {
@@ -934,22 +946,24 @@ export function registerRack(api) {
     await ensureRackDemo();
     try { await purgeRackDemoIfLive(); } catch (e) { console.warn(`[rack] 데모 원장 정리 실패: ${e?.message || e}`); }
     try {
+      const ce = corpListUnreadable(); if (ce) return sendErr(res, ce);
       const acc = accessOf(req);
-      const { t, types } = await stableRead(req, async (v) => {
+      const { t, types, marks } = await stableRead(req, async (v) => {
         const ledgerCorps = await R.ledgerCorpIds();
         v.keepAll(ledgerCorps);   // 15회차 X15-2 — 읽을 법인 전부를 첫 색인 만들기 앞에
         const t = await treeView(req, v);
         // 랙 종류는 전 법인 공용 목록 — 이름은 **전 법인** 원장의 시리얼까지 재료로 가린다(2026-11-27 반증 P1: 원문으로 나갔다 ·
         //   6회차 보안 5 · 테스트 F1: 보이는 법인의 시리얼만 쓰면 다른 법인 원장에만 있는 시리얼이 범위 계정에게 보였다).
         const typeMask = await v.forCorps(ledgerCorps);
-        return { t, types: (await R.listTypes()).map((x) => projectType(x, typeMask)) };
+        // 데모 표시도 같은 한 시점 안에서 읽는다(21회차 — 원장 번호 확인 뒤에 읽으면 그 사이 쓰기로 내용과 표시가 다른 시점일 수 있었다 · 반증 추정 → 구조로 닫음)
+        return { t, types: (await R.listTypes()).map((x) => projectType(x, typeMask)), marks: await treeDemoMarks() };
       });
-      res.json({
-        ok: true, corps: t.corps, sites: t.sites, rooms: t.rooms, types, demoLeft: await demoLeftOf(t.corps),
+      res.json(withTreeDemo({
+        ok: true, corps: t.corps, sites: t.sites, rooms: t.rooms, types,
         canEditTypes: isAdminDetailUser(req.user) && isFullReadWriteScope(req.user, store.get()),
         isAdmin: acc.isAdmin, kinds: KIND_LABEL, limits: LIMITS,
-      });
-    } catch (e) { sendErr(res, e); }
+      }, marks));
+    } catch (e) { return sendErr(res, e); }
   });
   // 가림 집계(관리자 · 읽기 전용) — 전 법인 등록부의 주소 · 태그를 재료로 '이 글이 걸리는가' 를 답하므로 **조회 ∧ 쓰기 전체 범위 관리자만**
   //   (범위 관리자에게 열면 이름 칸에 후보 글자를 적어 다른 법인 서버가 등록돼 있는지 알아내는 길이 된다 — 설계 반증 2-2). 무거운 집계라 동시 1건.
@@ -959,6 +973,7 @@ export function registerRack(api) {
     }
     try {
       const names = new Map(listDatacenters().map((d) => [String(d.id), d.name || String(d.id)]));
+      const dcBad = !!corpListUnreadable();   // 법인 목록을 못 읽었으면 '법인 목록에 없음' 으로 단정하지 않는다(19회차 반증 S19-1)
       const ledger = [...new Set((await R.listTree(null)).sites.map((x) => x.corpId))].sort();
       const want = cleanText(req.query?.corp, 64);
       if (want && !ledger.includes(want)) return res.status(404).json({ ok: false, reason: '그 법인의 원장이 없습니다.' });
@@ -967,7 +982,7 @@ export function registerRack(api) {
       if (!lock.ok) return res.status(lock.status).json({ ...lock.body, reason: String(lock.body?.reason || '').replace('다른 내보내기가 진행 중입니다', '다른 가림 집계가 진행 중입니다') });
       let out;
       try { out = await maskCensus(req, want ? [want] : ledger); } finally { lock.release(); }
-      return res.json({ ok: true, at: Date.now(), corps: (want ? [want] : ledger).map((id) => ({ id, name: names.get(id) || `${id}(법인 목록에 없음)` })), ...out });
+      return res.json({ ok: true, at: Date.now(), corps: (want ? [want] : ledger).map((id) => ({ id, name: names.get(id) || (dcBad ? id : `${id}(법인 목록에 없음)`) })), ...out });
     } catch (e) {
       if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: MASK_UNAVAILABLE_REASON, code: 'maskUnavailable' });
       return sendErr(res, e);
@@ -979,13 +994,29 @@ export function registerRack(api) {
       return res.status(403).json({ ok: false, error: 'forbidden', reason: '가림 재료 기록은 조회 · 쓰기 모두 전체 범위인 관리자만 볼 수 있습니다.' });
     }
     try {
+      // 19회차 반증 S19-1: iDRAC 등록부를 못 읽으면 그 등록부의 값이 전부 '지금 등록부에 없음(지울 후보)' 으로 보였다 — 지우면 그 값이 든 이름이 조회 계정에 원문으로 나간다.
+      //   20회차 R20S-4(재현): 엣지 목록을 아직 받지 못한 동안 · 수집 서버 목록을 못 읽은 동안도 같다(엣지 서버 주소가 지울 후보로) — 판정은 그 흡수가 등록부를 읽은 덩어리의 것으로.
+      const SEEN_TAIL = '다시 읽힐 때까지 기록을 보여 주지 않습니다(설정의 iDRAC 등록부 · 수집 서버 상태를 확인하세요 — 수집 서버 목록은 포탈이 켜진 뒤 첫 수집이 끝나면 채워집니다).';
+      //   판정은 흡수가 등록부를 읽은 덩어리의 것 하나(`got.gaps` — 앞에서 따로 보는 사본은 20회차 변이 검증에서 뺐다: 어느 한쪽을 빼도 같은 503 이라 시험이 못 잡는다).
       const got = {};
       await absorbFleet(null, { forceInv: true, out: got });
+      { const gap = materialGapOf(got.gaps); if (gap) return res.status(503).json(materialGapBody(gap, SEEN_TAIL)); }
       const cur = currentMaterialSets(got.mat);   // 지금 값 = 그 흡수가 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)
       const rows = await R.maskSeenRows();
       const stale = rows.filter((r) => !cur[r.kind]?.has(r.key));
       stale.sort((a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || KEY_ORDER.compare(a.key, b.key));   // 콜레이터 하나(흡수 한 번에 든 값은 firstSeen 이 같다 — 비교마다 localeCompare 면 수만 건에 초 단위)
-      return res.json({ ok: true, counts: await R.maskSeenCounts(), total: rows.length, staleTotal: stale.length, stale: stale.slice(0, MASK_FORGET_MAX), limit: MASK_FORGET_MAX });
+      // 33회차 R33S-1: 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 장비를 고치거나 빼도 남아 전 법인 조회 계정의 글을 가린다) 가운데 지금 원장 어느 법인에도 없는 것.
+      //   등록부와 무관한 기록이라 따로 싣는다 · 판정할 수 없으면(기록 · 키 색인을 아직 채우지 못함) 그 몫만 못 읽음으로 — 주소 · 태그 관리를 막지 않는다.
+      let serials;
+      try {
+        const names = new Map(listDatacenters().map((d) => [String(d.id), d.name || String(d.id)]));
+        const sv = await R.serialSeenStale({ limit: MASK_FORGET_MAX });
+        serials = { total: sv.total, staleTotal: sv.staleTotal, stale: sv.stale.map((x) => ({ ...x, corps: x.corps.map((c) => names.get(c) || c) })) };
+      } catch (e) {
+        if (!(e instanceof R.MaskUnavailable)) throw e;
+        serials = { unavailable: true, reason: `${e.message} 잠시 뒤 다시 보세요.` };
+      }
+      return res.json({ ok: true, counts: await R.maskSeenCounts(), total: rows.length, staleTotal: stale.length, stale: stale.slice(0, MASK_FORGET_MAX), limit: MASK_FORGET_MAX, serials });
     } catch (e) {
       if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: MASK_UNAVAILABLE_REASON, code: 'maskUnavailable' });
       return sendErr(res, e);
@@ -994,6 +1025,7 @@ export function registerRack(api) {
   // 법인별 판(최근 30개) — 조회는 그 법인 조회 범위 · 작업자 계정명은 관리자 판본만(변경 이력과 같은 기준).
   api.get('/tools/rack/versions', toolsPerm, async (req, res) => {
     try {
+      const ce = corpListUnreadable(); if (ce) return sendErr(res, ce);
       const corpId = cleanText(req.query?.corp, 64);
       const acc = accessOf(req);
       if (!corpId || !canRead(acc, corpId)) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
@@ -1007,14 +1039,21 @@ export function registerRack(api) {
     } catch (e) { return sendErr(res, e); }
   });
   api.get('/tools/rack/versions/:vid', toolsPerm, async (req, res) => {
+    const ac = new AbortController();   // catch 도 이 요청의 신호를 본다(29회차 R29S-1)
     try {
+      const ce = corpListUnreadable(); if (ce) return sendErr(res, ce);
       const corpId = cleanText(req.query?.corp, 64);
       const acc = accessOf(req);
       if (!corpId || !canRead(acc, corpId) || !/^\d{1,12}$/.test(String(req.params.vid))) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
+      // 27회차 R27L-1: 판 상세 계산은 한 번에 하나씩 줄을 선다 — 받을 사람이 떠나면(화면이 다른 판을 눌러 앞 요청을 끊음) 줄에서 빠진다(그 계산을 기다리는 요청이 없으면 시작하지 않는다).
+      //   28회차: 이미 시작한 계산은 끝까지 돌아 캐시에 든다 — 시한으로 끊긴 뒤 다시 보낸 요청이 처음부터 하지 않는다(R28L-2).
+      abortWhenClientGone(req, res, ac);   // 31회차 R31S-1: res 'close' 만으로는 파이프라인에 줄 선 요청의 끊김을 놓친다 — 소켓 'close' · 이미 끊긴 소켓도(32회차 R32S-1: req 'close' 는 본문을 읽으면 응답 전에 온다)
       const { mask, d } = await stableRead(req, async (v) => {
         const mask = await v.forCorp(corpId);
-        return { mask, d: await R.versionDetail(corpId, Number(req.params.vid), mask.admin ? {} : { maskRow: mask.row, maskItem: mask.name }) };
-      }, [corpId]);
+        // 되돌리기 미리 보기(restore)는 관리자 판본에만 싣는다 — 비관리자 요청은 계산도 하지 않는다(26회차 R26L-2 — 버릴 차이를 계산했다)
+        const opts = mask.admin ? { restore: true } : { maskRow: mask.row, maskItem: mask.name, restore: false };
+        return { mask, d: await R.versionDetail(corpId, Number(req.params.vid), { ...opts, signal: ac.signal }) };
+      }, [corpId], { adminOnePoint: true });   // 29회차 R29L-1 — 관리자 결과는 계산 하나(한 시점)
       if (!d) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
       if (mask.admin) return res.json({ ok: true, ...d });
       // 비관리자: 칸 목록으로 — 차이 항목의 위치 글(랙 이름)은 가림을 거치고, 관리자 전용 칸의 이름(메모)은 빼고,
@@ -1028,14 +1067,18 @@ export function registerRack(api) {
         ...(d.prevUnreadable !== undefined ? { prevUnreadable: d.prevUnreadable } : {}),
         restore: null,
       });
-    } catch (e) { return sendErr(res, e); }
+    } catch (e) {
+      if (e?.code === 'aborted' && ac.signal.aborted) return undefined;   // 받을 사람이 떠났다 — 응답하지 않는다(29회차 R29S-1: **이 요청의** 신호일 때만 — 남의 끊김이면 오류로 응답해 매달리지 않게)
+      return sendErr(res, e);
+    }
   });
   api.get('/tools/rack/room/:id', toolsPerm, async (req, res) => {
     if (!isId(req.params.id)) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
     try {
+      const ce = corpListUnreadable(); if (ce) return sendErr(res, ce);
       const v = await roomView(req, req.params.id);
       if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
-      return res.json(await withDemoMarks(v));
+      return res.json(v);   // 데모 표시는 roomView 가 한 시점 안에서 붙였다
     } catch (e) { return sendErr(res, e); }
   });
   api.get('/tools/rack/room/:id/xlsx', toolsPerm, csvPerm, async (req, res) => {
@@ -1043,14 +1086,25 @@ export function registerRack(api) {
     try {
       // 반증 F6: 무거운 내보내기는 동시 1건(util/exportBusy.js — 루트 CLAUDE.md 성능 규약). 전산실 읽기(가림 · 겹친 시리얼 상대 위치)도 잠금 안에서(12회차 P12-1 보탬 —
       //   잠금 앞에서 읽어 동시 내보내기가 그 일을 겹쳐 돌렸다). 없는 · 범위 밖 전산실은 잠금 **앞**에서 404(13회차 — 잠금을 쥔 동안 409 '진행 중' 이 404 를 가렸다 · 가벼운 점 질의 하나).
+      const ce = corpListUnreadable(); if (ce) return sendErr(res, ce);
       if (!(await readableRoomCorp(req, req.params.id))) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
       const lock = acquireExport('rack-xlsx', req);
       if (!lock.ok) return res.status(lock.status).json(lock.body);
-      let v; let buf;
+      // 26회차 R26L-1: 받을 사람이 떠나면(연결 끊김) 워커를 끝내고 잠금을 푼다(ipamExport.js 와 같은 꼴) — 끊긴 요청에는 응답하지 않는다.
+      const ac = new AbortController();
+      abortWhenClientGone(req, res, ac);   // 31회차 R31S-1: 파이프라인에 줄 선 요청은 끊겨도 res 'close' 가 오지 않아 받을 사람 없는 파일을 끝까지 만들며 잠금을 쥐고 감사를 남겼다
+      let v; let buf; let making = false;
       try {
-        v = await roomView(req, req.params.id);
-        if (v) buf = await buildRoomXlsx(v);
+        if (!ac.signal.aborted) v = await roomView(req, req.params.id);   // 데모 표시 포함(19회차 W19-1 — 화면과 같은 표시 · roomView 가 한 시점 안에서 붙인다) · 이미 떠났으면 읽지 않는다
+        if (v && !ac.signal.aborted) { making = true; buf = await renderRoomXlsx(v, { signal: ac.signal }); }
+      } catch (e) {
+        if (e?.code === 'aborted' || ac.signal.aborted) return undefined;   // 응답할 곳이 없다
+        // 27회차 R27S-1: 엑셀 만들기 실패(시한 · 워커 메모리 · 워커 오류 · 인라인 오류)는 사유를 싣는다 — 일반 '서버 오류' 로 바꾸면 5분 기다린 사람이 까닭을 모른다
+        //   (형제 내보내기 hostExport · vmExport 와 같은 꼴 · 문구는 공용 워커가 만든 것 · 원문 조각은 200자까지). 500 그대로 — 503 이면 화면이 '바쁨' 재시도로 다시 5분을 쓸 수 있다.
+        if (making && !(e instanceof R.RackError)) return res.status(500).json(xlsxFailBody(e));
+        throw e;
       } finally { lock.release(); }
+      if (ac.signal.aborted) return undefined;
       if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
       const fname = `rack-${v.site.name}-${v.room.name}.xlsx`.replace(/[^\w.\-가-힣]/g, '_');
       audit(req, 'rack.export', v.corp.id, `${v.site.name} › ${v.room.name}`);

@@ -205,10 +205,11 @@ export function cleanPlaceInput(body = {}, { partial = false } = {}) {
   }
   if (serialAddressLike(out.serial) || (out.extraSerials || []).some(serialAddressLike)) return { error: SERIAL_ADDR_ERR };
   if (!partial || has('note')) out.note = cleanText(b.note, LIMITS.note);
-  for (const [k, label] of [['ratedW', '정격 전력'], ['opW', '운전 전력'], ['weightKg', '무게']]) {
+  // 31회차 R31W-3(그 전부터): 조사를 이름마다 붙인다 — 받침 없는 '무게' 에 '은' 을 붙여 '무게은' 이 나갔다.
+  for (const [k, label] of [['ratedW', '정격 전력은'], ['opW', '운전 전력은'], ['weightKg', '무게는']]) {
     if (partial && !has(k)) continue;
     const v = nonNeg(b[k]);
-    if (v === undefined) return { error: `${label}은 0 이상의 수여야 합니다(비우면 ‘—’).` };
+    if (v === undefined) return { error: `${label} 0 이상의 수여야 합니다(비우면 ‘—’).` };
     out[k] = v;
   }
   if ((!partial || has('label') || has('serial')) && out.label === '' && out.serial === '' && !partial) {
@@ -229,7 +230,8 @@ export function cleanRackInput(body = {}, { partial = false } = {}) {
   if (!partial || has('row')) out.row = cleanText(b.row, LIMITS.name);
   if (!partial || has('role')) out.role = cleanText(b.role, LIMITS.role);
   // 랙 종류를 고르면 높이는 종류에서 온다(저장소가 채운다) — 그때는 높이 칸이 없어도 된다(화면은 종류를 고르면 높이를 보내지 않는다).
-  const typed = typeof b.typeId === 'string' && b.typeId.trim() !== '';
+  // 19회차 반증 S19-4: 'trim()' 은 보이지 않는 글자(ZWSP · SHY)를 남겨 '종류를 골랐다' 로 판정했고, 저장값(cleanText)은 빈 종류라 높이 없이 INSERT → 500 이었다 — 저장할 값과 같은 정리로 판정한다.
+  const typed = cleanText(b.typeId, 40) !== '';
   if ((!partial && !typed) || has('heightU')) {
     const h = intIn(b.heightU, LIMITS.minHeightU, LIMITS.maxHeightU);
     if (h == null) return { error: `랙 높이는 ${LIMITS.minHeightU}~${LIMITS.maxHeightU}U 정수입니다.` };
@@ -251,7 +253,8 @@ export function cleanRackInput(body = {}, { partial = false } = {}) {
  * @param {object} s 등록부 항목 · @param {Object<string,string>} assign vCenter → 법인(`datacenter/store.js getDatacenterAssign`)
  */
 export function serverCorpOf(s, assign) {
-  return String(s?.datacenterId || assign?.[String(s?.vcenterId || s?.mappedVcenterId || '')] || '');
+  const vc = String(s?.vcenterId || s?.mappedVcenterId || '');
+  return String(s?.datacenterId || (assign && Object.hasOwn(assign, vc) ? assign[vc] : '') || '');   // 자기 키만(24회차 R24S-2)
 }
 
 /**

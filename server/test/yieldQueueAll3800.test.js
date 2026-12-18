@@ -69,7 +69,8 @@ test('R3-1 소스 스윕 — 직접 setImmediate 양보 · setImmediate 로 푸�
 });
 
 test('R3-1 바꾼 대표 자리 — 가져온 yieldTurn 을 쓴다', () => {
-  for (const rel of ['routes/api/rack.js', 'routes/api/toolsCapacity.js', 'cvp/db.js', 'metrics/sampler.js', 'util/chunkedPrune.js', 'vcenter/soapClient.js', 'mock/demo/storage.js']) {
+  // 랙 엑셀 조립은 routes/api/rack.js 에서 rack/roomXlsx.js(워커)로 옮겼다(랙 26회차 R26L-1) — 양보 자리도 함께 옮겼다
+  for (const rel of ['rack/roomXlsx.js', 'routes/api/toolsCapacity.js', 'cvp/db.js', 'metrics/sampler.js', 'util/chunkedPrune.js', 'vcenter/soapClient.js', 'mock/demo/storage.js']) {
     const s = read(rel);
     assert.match(s, /import \{[^}]*\byieldTurn\b[^}]*\} from '(?:\.\.?\/)+(?:util\/)?timeSlice\.js';/, `${rel} — yieldTurn 가져오기`);
     assert.match(stripComments(s), /\byieldTurn\(\)/, `${rel} — yieldTurn() 호출`);

@@ -184,7 +184,7 @@ test('탐침 D40: 되돌리기는 판을 하나만 만든다(전산실마다 만
   const l = await R.listVersions('c1');
   const maxBefore = l[0].id;
   await R.restoreVersion({ corpId: 'c1', versionId: l[2].id, expectLatestId: l[0].id, user: 'a' });
-  const made = db.prepare("SELECT action FROM rack_version WHERE corp_id = 'c1' AND id > ?").all(maxBefore);
+  const made = db.prepare("SELECT action FROM rack_version WHERE corp_id = 'c1' AND seq > ?").all(maxBefore);   // 판 번호 = 법인별 순번(19회차 S19-3)
   assert.deepEqual(made.map((r) => r.action), ['version.restore'], '전산실 2곳 법인 — 새 판 1개');
 });
 
@@ -221,7 +221,7 @@ test('탐침 D55 · D56: 되돌리기 거절 — 판이 없는 법인 404 · 랙
   const l = await R.listVersions('c2');
   const mine = await latestSnap('c2');
   const forged = { ...mine, racks: [...mine.racks, { ...mine.racks[0], id: c1.ra, name: 'STOLEN' }] };   // c1 의 랙 id
-  db.prepare('UPDATE rack_version SET data = ? WHERE id = ?').run(zlib.gzipSync(Buffer.from(JSON.stringify(forged))), l[1].id);
+  db.prepare("UPDATE rack_version SET data = ? WHERE seq = ? AND corp_id = 'c2'").run(zlib.gzipSync(Buffer.from(JSON.stringify(forged))), l[1].id);
   const before = await ledgerSnap('c2');
   await assert.rejects(R.restoreVersion({ corpId: 'c2', versionId: l[1].id, expectLatestId: l[0].id, user: 'a' }), (e) => e.status === 409 && e.extra?.code === 'versionIdClash');
   assert.deepEqual(await ledgerSnap('c2'), before);

@@ -38,7 +38,7 @@ describe('17회차 K17-1 ①: 엑셀 — 원장이 바뀌는 중이면 조회와
     }
   });
   it('화면 배선: 엑셀 단추가 이 도우미로 내려받는다(간격은 api.js retryWaitMs)', () => {
-    expect(TOOL).toMatch(/xlsxRetrying\(downloadFile, `\/tools\/rack\/room\/\$\{encodeURIComponent\(view\.room\.id\)\}\/xlsx`/);
+    expect(TOOL).toMatch(/xlsxRetrying\(downloadFile, `\/tools\/rack\/room\/\$\{encodeURIComponent\(job\.roomId\)\}\/xlsx`/);
     expect(TOOL).toContain('{ waitMs: retryWaitMs }');
   });
 });

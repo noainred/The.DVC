@@ -32,16 +32,23 @@ describe('SeenRecords 배선', () => {
     expect(seen).toMatch(/\n\s*if \(!window\.confirm\(`[^`]*`\)\) return;\n/);
   });
   it('[c02 · c03] 늦게 온 응답(오류 포함) · 닫힌 뒤의 응답은 버린다', () => {
-    expect(seen).toContain('catch (e) { if (my === seq.current) setErr(e); }');
+    // 21회차 R21W-3: 실패도 `seenLoadOutcome` 으로(옛 지울 후보 · 고른 것을 버린다)
+    expect(seen).toContain('catch (e) { if (my === seq.current) put(seenLoadOutcome(null, e)); }');
     expect(seen).toContain('finally { if (my === seq.current) setBusy(false); }');
-    expect(seen).toContain('useEffect(() => () => { seq.current += 1; }, []);');
+    // 22회차 R22W-3: 닫히면 늦은 응답을 버리고(seq) 지우기 흐름도 멈춘다(alive)
+    expect(seen).toContain('useEffect(() => { alive.current = true; return () => { alive.current = false; seq.current += 1; }; }, []);');
+    expect(seen).toContain('alive: () => alive.current,');
   });
   it('[c04 · c10] 지운 뒤 목록 · 집계를 다시 읽고(결과 문구는 남긴다), 실패하면 busy 를 푼다', () => {
-    expect(seen).toContain('await load({ keepMsg: true }); onChanged?.();');
-    expect(seen).toContain('} catch (e) { setErr(e); setBusy(false); }');
+    // 22회차: 흐름은 forgetFlow(다시 읽기 → 창이 살아 있으면 집계 다시 세기 · 실패는 다시 읽기 실패와 같게 — 동작은 rackViewR22fix1205)
+    expect(seen).toContain('reload: () => load({ keepMsg: true }),');
+    expect(seen).toContain('stale: census.stale,');   // 25회차 R25W-1: 지우기가 끝나면 창이 닫혔어도 진행 중 집계를 낡았다고
+    expect(seen).toContain('changed: census.since,');   //   지운 뒤 다시 세기는 그 표 뒤 새로 시작한 집계가 없을 때만
+    expect(seen).toContain('fail: (e) => { apply(seenLoadOutcome(null, e)); setBusy(false); },');
   });
   it('[c05] 고른 것이 없으면 지우기 버튼은 닫힌다', () => {
-    expect(seen).toContain('disabled={busy || !items.length} onClick={forget}');
+    expect(seen).toContain('{...lockedButtonProps(busy || !items.length, onForget, ');   // 31회차 R31W-1: 초점이 남는 잠금 · 32회차: 모양도 같은 도우미
+    expect(seen).toContain('onForget={forget}');
   });
   it('[c08] 기록 크기 안내는 seenCapText 로(못 읽으면 —)', () => {
     expect(seen).toContain('const cap = seenCapText(material);');
@@ -50,8 +57,8 @@ describe('SeenRecords 배선', () => {
   it('[c11] 지운 수 문구는 서버가 돌려준 removed · 건너뛴 수는 skippedCurrent(순수 함수 forgetResultText)', () => {
     expect(seen).toContain('setMsg(forgetResultText(r));');
     expect(V.forgetResultText({ removed: 2, skippedCurrent: 0 })).toBe('2건을 지웠습니다.');
-    expect(V.forgetResultText({ removed: 1, skippedCurrent: 1 })).toBe('1건을 지웠습니다 · 지금 등록부에 있는 1건은 건너뛰었습니다.');
-    expect(V.forgetResultText({ removed: 0, skippedCurrent: 3 })).toBe('0건을 지웠습니다 · 지금 등록부에 있는 3건은 건너뛰었습니다.');
+    expect(V.forgetResultText({ removed: 1, skippedCurrent: 1 })).toBe('1건을 지웠습니다 · 지금 등록부 · 원장에 있는 1건은 건너뛰었습니다.');
+    expect(V.forgetResultText({ removed: 0, skippedCurrent: 3 })).toBe('0건을 지웠습니다 · 지금 등록부 · 원장에 있는 3건은 건너뛰었습니다.');
     expect(V.forgetResultText({})).toBe('지웠습니다(지운 수를 받지 못했습니다).');
     expect(V.forgetResultText({ removed: '2' })).toBe('지웠습니다(지운 수를 받지 못했습니다).');
   });
@@ -62,11 +69,12 @@ describe('7회차 화면 수정', () => {
     expect(seen).toContain("const load = useCallback(async ({ keepMsg = false } = {}) => {");
     expect(seen).toContain("setBusy(true); if (!keepMsg) setMsg('');");
     // 단추 onClick 은 이벤트를 load 에 넘기지 않는다(이벤트 객체가 keepMsg 자리에 들어가지 않게)
-    expect(seen).toContain('disabled={busy} onClick={() => load()}>지금 등록부에 없는 기록 보기</button>');
+    expect(seen).toContain('{...lockedButtonProps(busy, onLoad, btn)}>지금 쓰이지 않는 기록 보기</button>');
+    expect(seen).toContain('onLoad={() => load()}');   // 22회차: 그리기 컴포넌트로 나눴다 — 이벤트를 load 에 넘기지 않는 것은 그대로
     expect(count(seen, 'onClick={load}')).toBe(0);
   });
   it('U5: 목록 보기 단추의 글은 바쁠 때도 같다(폭이 줄지 않는다) · 진행은 상태 줄로', () => {
-    expect(seen).not.toContain("busy && !list ? '불러오는 중…' : '지금 등록부에 없는 기록 보기'");
+    expect(seen).not.toContain("busy && !list ? '불러오는 중…' : '지금 쓰이지 않는 기록 보기'");
     expect(seen).toContain("{busy && !list ? <div role=\"status\" style={{ fontSize: 12, color: 'var(--text-dim)' }}>불러오는 중…</div> : null}");
   });
   it('U4: 머리 줄 · 목록 머리의 글은 기본 폭(220px)을 갖는다 — 좁은 화면에서 단추 옆에 세로로 늘어서지 않는다', () => {
@@ -77,7 +85,7 @@ describe('7회차 화면 수정', () => {
     expect(V.restoreMissingText(true)).toMatch(/^지금 원장과 비교하지 못했습니다\(지금 원장을 판 꼴로 읽지 못했습니다\)/);
     expect(V.restoreMissingText(true)).not.toMatch(/되살릴 수 없습니다/);
     const a = V.restoreConfirmText('KR', 7, true); const b = V.restoreConfirmText('KR', 7, false);
-    expect(a).toBe('KR 의 랙 실장도 전체가 판 #7 의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.');
+    expect(a).toBe('‘KR’의 랙 실장도 전체가 판 #7의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.');   // 29회차 R29W-2 — 조사 앞 띄어쓰기 없음
     expect(b.startsWith(a)).toBe(true);
     expect(b).toMatch(/⚠ 미리 보기 없이 되돌립니다/);
     const TOOL = strip(fs.readFileSync(path.join(here, 'RackTool.jsx'), 'utf8'));

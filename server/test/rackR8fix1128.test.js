@@ -113,6 +113,7 @@ test('N8-1 · N8-3 · N8-4: 담지 못한 상태 — 세대가 오르지 않는�
   restart();
 });
 
+const matSrc0 = () => fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8');
 test('N8-1 · N8-5 배선: 503 판정은 색인 빌드보다 먼저 · 범위 계정의 법인 시리얼은 양보하며 읽는다', () => {
   const src = fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8');
   const v = src.slice(src.indexOf('async function viewerOf('), src.indexOf('function linkView('));
@@ -121,12 +122,16 @@ test('N8-1 · N8-5 배선: 503 판정은 색인 빌드보다 먼저 · 범위 �
   assert.ok(iShort > 0 && iIx > 0 && iShort < iIx, '담지 못함 판정이 색인을 받기보다 앞에 있어야 한다');
   // 13회차 L13-1: 법인 시리얼 색인은 법인마다 원장 표로 캐시(`corpSerialIndex`) — 만들 때는 양보하며 읽는다(그 안에서 corpSerials · corpTagIndexOfAsync 에 pause)
   // 14회차 R14L-2: 이 요청이 읽는 법인(keep)은 캐시 상한에서 버리지 않는다
-  assert.ok(v.includes('p = corpSerialIndex(id, { label: mark ? R.ledgerCorpLabel(id, mark) : null, pause, keep });') && v.includes('for (const id of ids) keep.add(id);') && v.includes('corpIdx.push(await idxOf(id));'), '범위 계정 목록도 양보하며 읽는다(캐시 · 흡수 표식의 표 · 이 요청 법인 고정 · 요청 안에서 법인마다 한 번)');
+  // 19회차 반증 S19-2: 전 법인 원장 시리얼을 합친 한 벌(`ledgerSerialIndex` — 법인 색인은 그 안에서 `corpSerialIndex` 로 꺼낸다) · 원장 법인 전부를 keep 에
+  assert.ok(v.includes('ledgerSerialIndex(ids, { labelOf: (id) => (mark ? R.ledgerCorpLabel(id, mark) : null), pause, keep })') && v.includes("for (const id of ids) keep.add(String(id || ''));") && v.includes('if (!allIdx) {'), '범위 계정 목록도 양보하며 읽는다(캐시 · 흡수 표식의 표 · 이 요청 법인 고정 · 요청 안에서 한 번)');
+  const ls = matSrc0().slice(matSrc0().indexOf('export async function ledgerSerialIndex('), matSrc0().indexOf('export function _corpIdxStateForTest('));
+  assert.ok(ls.includes('await corpSerialIndexL(ids[i], { label: want[i], pause, keep })') && ls.includes('mergeTagIndexes(parts, pause)'), '합친 색인도 법인 색인은 캐시로 꺼내고 합치기는 양보하며');
   const matSrc = fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8');
-  const cs = matSrc.slice(matSrc.indexOf('export async function corpSerialIndex('), matSrc.indexOf('export function _corpIdxStateForTest('));
+  const cs = matSrc.slice(matSrc.indexOf('async function corpSerialIndexL('), matSrc.indexOf('export function _corpIdxStateForTest('));
   assert.ok(cs.includes('await R.corpSerials(c, { pause })') && cs.includes('await corpTagIndexOfAsync(serials, pause)'), '캐시를 채울 때 양보하며 읽는다');
   const mat = fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8');
-  assert.ok(mat.includes('complete: { h: true, t: inv }'), '인벤토리 태그를 모은 흡수만 태그 목록이 지금 값 전부');
+  // 20회차: 목록 재료를 다 읽지 못한 흡수(`partial`)는 어느 종류도 '지금 값 전부' 가 아니다
+  assert.ok(mat.includes('const complete = { h: !partial, t: inv && !partial };') && mat.includes('R.maskAbsorb(m.hosts, m.tags, { out: res, complete, alive })') && mat.includes('const partial = !!materialGapOf(gaps);'), '인벤토리 태그를 모은 흡수만 태그 목록이 지금 값 전부 · 재료를 다 읽은 흡수만');
   // 차례 안의 색인 베끼기도 담지 못했으면 하지 않는다(N8-1 — 503 을 낼 요청이 색인을 만들게 하지 않는다)
   const run = mat.slice(mat.indexOf('async function runAbsorb('), mat.indexOf('export function currentMaterialSets('));
   assert.ok(run.indexOf("res.shortBy.h === 0 && (want.has('h')") > 0 && run.indexOf("res.shortBy.h === 0 && (want.has('h')") < run.indexOf('ix = indexOfState(await R.maskState());'));

@@ -37,6 +37,165 @@ export function roomRequests(make = () => (typeof AbortController === 'function'
   };
 }
 
+/**
+ * 판 상세 요청 하나(27회차 R27L-1) — 판을 바꿔 누르거나 고른 판을 풀면 앞 요청을 끊고, 늦은 · 끊긴 응답은 버린다.
+ *   서버는 판 상세 계산을 한 번에 하나씩 줄 세우고 받을 사람이 떠난 계산은 시작하지 않는다 — 웹이 끊지 않으면 잇달아 누른 판이 모두 계산된 뒤에야 마지막 판이 돌았다.
+ * @param {ReturnType<typeof roomRequests>} rq  요청표(끊기 · 순번 — 창마다 하나)
+ * @param {number|null} vid  고른 판(null 이면 진행 중 요청만 끊는다)
+ * @param {{ load:(signal:AbortSignal|undefined)=>Promise<any>, onData:(d:any)=>void, onErr:(e:any)=>void }} io  load = 요청 하나(이름을 fetch 로 두지 말 것 — views 의 직접 fetch 호출 훑기 WEB2613-10)
+ */
+export function versionDetailLoad(rq, vid, { load, onData, onErr }) {
+  if (vid == null) { rq.cancel(); return Promise.resolve(); }
+  const t = rq.begin();
+  const mine = () => rq.latest(t) && !rq.aborted(t);
+  return Promise.resolve().then(() => load(t.signal)).then((d) => { if (mine()) onData(d); }, (e) => { if (mine()) onErr(e); });
+}
+
+/**
+ * 판 목록 창의 상세 읽기 한 번 — 창의 effect 를 통째로 여기서(28회차 R28W-2 — 재현: effect 안의 배선(받으면 상세 · 못 받으면 오류 글 · 다시 읽을 때 앞 오류 지우기)을
+ *   지워도 글자 시험은 통과했다 → 행동을 시험이 직접 본다). 다시 읽을 때 앞 상세 · 오류 · 되돌리기 확인을 지우고, 받으면 상세 · 못 받으면 오류 글(끊긴 · 늦은 응답은 버린다).
+ * @param {{ load:(signal:AbortSignal|undefined)=>Promise<any>, setDetail:(d:any)=>void, setDetailErr:(t:string)=>void, setConfirm:(b:boolean)=>void }} io
+ */
+export function versionDetailRefresh(rq, vid, { load, setDetail, setDetailErr, setConfirm }) {
+  setDetail(null); setDetailErr(''); setConfirm(false);
+  return versionDetailLoad(rq, vid, {
+    load,
+    onData: setDetail,
+    onErr: (e) => setDetailErr(e?.serverReason || e?.message || '판을 읽지 못했습니다.'),
+  });
+}
+
+/**
+ * 엑셀 내보내기 대상(28회차 R28W-1 — 재현: 내보내기는 서버 워커 시한이 5분이라 그 사이 다른 전산실 · 법인으로 옮기면, 실패 글이 대상 이름 없이 지금 화면에 떠
+ *   지금 보는 전산실이 실패한 것처럼 읽혔고 다른 전산실의 단추도 '내보내는 중…' 이었다). 누른 때의 '데이터센터 › 전산실' 을 잡아 둔다.
+ */
+export function xlsxTarget(view) {
+  const room = view?.room;
+  if (!room?.id) return null;
+  const name = [view?.site?.name, room.name].map((x) => String(x || '').trim()).filter(Boolean).join(' › ');
+  return { roomId: room.id, name: name || '전산실' };
+}
+/** 엑셀 단추 글자 — 내보내는 대상이 지금 보는 전산실이 아니면 그렇게 밝힌다(서버 동시 1건이라 잠금은 그대로). */
+export function xlsxButtonText(target, roomId) {
+  if (!target) return '엑셀 내보내기';
+  return target.roomId === roomId ? '내보내는 중…' : '다른 전산실 내보내는 중…';
+}
+/**
+ * 엑셀 실패 알림 — 대상 이름을 앞에(지금 화면이 다른 전산실이어도 어느 것이 실패했는지 읽힌다).
+ * 29회차 R29M-1(28회차가 만든 것): '…엑셀 내보내기 실패 — 내려받지 못했습니다 (HTTP 500) — …' 처럼 실패를 두 번 말했다 — 내려받기 실패 글(downloadFailText)은
+ *   늘 '내려받지 못했습니다' 로 시작하므로 그 앞에 대상을 붙여 한 문장으로 읽게 한다(‘서울 › 전산실 A’ 엑셀을 내려받지 못했습니다 …). 그 꼴이 아니면 예전 머리.
+ */
+export function xlsxFailNotice(target, text) {
+  const what = target?.name ? `‘${target.name}’ 엑셀` : '전산실 엑셀';
+  const t = String(text ?? '');
+  return t.startsWith('내려받지 못했습니다') ? `${what}을 ${t}` : `${what} 내보내기 실패 — ${t}`;
+}
+
+/**
+ * 판 목록 창의 '되돌리기' 한 번 — 창의 restore 몸통을 통째로 여기서(29회차 R29W-1 — 재현: 충돌 뒤 고른 판의 미리 보기를 다시 읽는 줄(점검 C14)을 지워도
+ *   시험이 모두 통과했고, Chromium 에서는 목록에 새 판이 보이는데 미리 보기는 낡은 채로 다시 확인을 누를 수 있었다). 창은 setter 만 넘기고 시험은 창과 같은 순서의 모형으로 본다.
+ *   성공: 목록 다시 읽기 → 고른 판 풀기 → 부모 알림. 실패: 사유 글 + 부모 알림(되돌리는 중 창을 닫았어도 보이게 — 2회차 반증 B-4).
+ *   충돌(versionConflict): 목록 다시 읽기 → 확인 끄기 → 고른 판의 미리 보기 다시 읽기 → 목록을 받았으면 그렇게 밝힌다(restoreConflictText).
+ * @returns {Promise<'ok'|'failed'|'conflict'|'error'>}
+ */
+export async function versionRestoreRun({ corpId, versionId, latestId }, io) {
+  const { post, reload, setBusy, setMsg, setConfirm, refreshDetail, clearPick, onRestored, onFailed } = io;
+  setBusy(true); setMsg('');
+  try {
+    const r = await post({ op: 'version.restore', corpId, versionId, expectLatestId: latestId });
+    if (r?.ok === false) {
+      const why = r.reason || '되돌리지 못했습니다.';
+      setMsg(why);
+      onFailed?.(why, corpId);
+      if (r.code !== 'versionConflict') return 'failed';
+      const fresh = await reload();
+      setConfirm(false);
+      refreshDetail();
+      if (fresh) setMsg(restoreConflictText());
+      return 'conflict';
+    }
+    await reload();
+    clearPick();
+    onRestored(`판 #${r.restoredFrom} 상태로 되돌렸습니다(되돌린 결과는 새 판 #${r.latestId} — 다시 되돌릴 수 있습니다).`, corpId);
+    return 'ok';
+  } catch (e) {
+    const why = e?.serverReason || e?.message || '되돌리지 못했습니다.';
+    setMsg(why); onFailed?.(why, corpId);
+    return 'error';
+  } finally { setBusy(false); }
+}
+/**
+ * 되돌리기 충돌 뒤 문구 — 목록을 다시 받았을 때만(못 받았으면 서버 사유 '…다시 불러온 뒤 고르세요' 가 그대로 남는다).
+ * 29회차 R29M-2(그 전부터): 서버 사유 뒤에 붙여 '…판 목록을 다시 불러온 뒤 고르세요. 판 목록을 다시 불러왔습니다.' 로 같은 말을 되풀이했다.
+ */
+export function restoreConflictText() {
+  return '그 사이 이 법인의 랙 실장도가 바뀌어 되돌리지 않았습니다 — 판 목록을 다시 불러왔습니다. 바뀐 미리 보기를 확인한 뒤 다시 누르세요.';
+}
+
+/** 데이터센터가 없는 법인 안내(28회차 — 화면 확인 중 발견: '폴란드 법인 에 등록된…' 처럼 조사 앞에 띄어쓰기가 있었고 이름이 없으면 ' 에 등록된…' 이었다). */
+export function emptyCorpText(name) {
+  const n = String(name || '').trim();
+  return n ? `‘${n}’에 등록된 데이터센터가 없습니다.` : '이 법인에 등록된 데이터센터가 없습니다.';
+}
+
+/**
+ * 판 목록 단추를 눌렀을 때 할 일(27회차 R27W-2 — 재현: 판 상세 읽기가 실패하면 오류 글은 '잠시 뒤 다시 시도하세요' 인데, 같은 판을 다시 누르면
+ *   같은 값으로 고르기라 React 가 상태 갱신을 건너뛰어 요청이 나가지 않았다 — 다른 판을 눌렀다 돌아와야 읽혔다).
+ * @returns {'select'|'retry'|'none'}  다른 판 = 고르기 · 이미 고른 판이 읽기 실패 상태 = 다시 읽기 · 이미 고른 판(읽는 중 · 읽음) = 그대로
+ */
+export function versionPickAction(vid, selVid, failed, busy = false) {
+  // 30회차 R30W-1(그 전부터 — Chromium 재현): 되돌리기 응답을 기다리는 동안 다른 판을 고르면 앞 판의 실패 사유 · '되돌리는 중…' 이 새로 고른 판에 붙었다 —
+  //   되돌리는 동안에는 판을 바꾸지 않는다(창의 목록 단추도 잠근다 — 이 판정은 그 잠금이 빠져도 같은 일을 하게 하는 두 번째 막음).
+  if (busy) return 'none';
+  if (vid !== selVid) return 'select';
+  return failed ? 'retry' : 'none';
+}
+
+/**
+ * 첫 마운트 때 한 번만 초점을 준다(30회차 R30W-2 — 그 전부터 · A/B 재현: 판 목록 첫 단추의 autoFocus 가 충돌 뒤 목록을 다시 받아 맨 위에
+ *   새 판(새 key)이 생길 때마다 다시 초점을 잡아 목록이 맨 위로 튀고 고른 판이 목록 밖으로 나갔다 · 키보드 Enter 가 최신 판을 골랐다).
+ * @param {{ current: boolean }} done  이미 주었는가(창의 useRef)
+ * @param {{ focus?: Function } | null} el
+ * @returns {boolean} 이번에 주었는가
+ */
+export function focusOnce(done, el) {
+  if (done.current || !el) return false;
+  done.current = true;
+  el.focus?.();
+  return true;
+}
+
+/**
+ * 되돌리기 확인 단계의 초점(30회차 — R30W-2 와 같은 갈래 · 그 전부터 · 메인 Chromium 확인 중 발견): 누른 단추('이 판으로 되돌리기' · '취소')가 바뀌는 순간 사라져
+ *   초점이 창 밖 문서로 빠졌다(키보드 사용자는 처음부터 다시 Tab). 확인 단계를 열면 '취소'(되돌리기는 원장 전체를 바꾸므로 안전한 쪽) · 취소로 닫으면 '이 판으로 되돌리기'.
+ *   판을 바꾸거나(상세 다시 읽기가 확인을 끈다) 충돌로 꺼질 때는 옮기지 않는다 — 그때 초점은 누른 판 단추 · 사유 글에 있다.
+ * @param {boolean} confirm  지금 확인 단계인가
+ * @param {{ current: boolean }} back  '취소' 로 닫았는가(창의 useRef — 한 번 쓰면 내린다)
+ * @returns {'cancel'|'restore'|null}
+ */
+export function confirmFocusStep(confirm, back) {
+  if (confirm) { back.current = false; return 'cancel'; }
+  if (back.current) { back.current = false; return 'restore'; }
+  return null;
+}
+
+/**
+ * 누르는 동안 잠그는 단추의 속성(31회차 R31W-1 — 그 전부터 · A/B 재현): 누른 단추에 `disabled` 를 걸면 브라우저가 초점을 문서(body)로 떨어뜨려
+ *   키보드 사용자가 처음부터 다시 Tab 해야 했다(되돌리기 확인 · 저장 · 엑셀 받기 · 기록 정리). 잠금은 `aria-disabled` + 누름 무시로 — 초점은 그 단추에 남는다.
+ *   판 목록 단추 · '취소' 처럼 잠그는 동안 누를 일이 없는 단추는 `disabled` 그대로다(30회차가 고정).
+ *   모양(흐림 · 금지 커서)은 style 을 넘기면 **같은 잠금 값으로** 여기서 만든다(32회차 — 모양을 부르는 쪽이 따로 주면 둘이 어긋날 수 있었고
+ *   시험이 그 어긋남을 잡지 못했다: 웹 변이 W7~W10 생존). style 을 넘기지 않으면 예전처럼 속성만 돌려준다.
+ * @param {boolean} locked
+ * @param {Function} onClick
+ * @param {object} [style]  단추 기본 모양 — 주면 잠금일 때 흐림 · 금지 커서를 얹어 style 로 함께 돌려준다
+ * @returns {{ 'aria-disabled'?: true, onClick: Function | undefined, style?: object }}
+ */
+export function lockedButtonProps(locked, onClick, style) {
+  const p = locked ? { 'aria-disabled': true, onClick: undefined } : { onClick };
+  if (style !== undefined) p.style = locked ? { ...style, opacity: 0.5, cursor: 'not-allowed' } : style;
+  return p;
+}
+
 export const U_PX = 16;          // 1U 높이(화면 px)
 export const KIND_LABEL = Object.freeze({ server: '서버', storage: '스토리지', network: '네트워크', san: 'SAN 스위치', other: '기타' });
 export const FACE_LABEL = Object.freeze({ full: '전체 깊이', front: '앞 반깊이', rear: '뒤(후면 전용)' });
@@ -62,6 +221,7 @@ const STATUS_COLOR = {
 /** 장비의 상태 키 — 서버만 iDRAC 상태가 있다. 연결 못 한 서버 · 상태를 못 읽은 서버는 정상으로 세지 않는다. */
 export function statusKeyOf(p) {
   if (p?.kind !== 'server') return 'na';
+  if (p.linkState === 'unknown') return 'unknown';   // iDRAC 등록부를 못 읽어 연결 여부를 가를 수 없다(19회차 S19-1) — '연결 안 됨' 으로 단정하지 않는다
   if (p.linkState !== 'linked' || !p.link) return 'nolink';
   const h = p.link.health;
   return h === 'ok' || h === 'warn' || h === 'crit' ? h : 'unknown';
@@ -146,11 +306,12 @@ export function roomSummary(view) {
     heightsText: [...heights].sort((a, b) => b[0] - a[0]).map(([h, n]) => `${h}U ${n}`).join(' · '),
     totalU, usedU, freeU: Math.max(0, totalU - usedU), usePct: totalU ? Math.round((usedU / totalU) * 100) : null,
     usedStale: racks.some((r) => r.totalsStale),   // 끌어 놓기를 먼저 반영한 랙이 있다 — 사용 U 합은 다시 불러올 때까지 옛 값(화면이 숫자 대신 밝힌다)
+    staleNote: staleTotalsNote(view),   // 그 안내 글 — 다시 불러오지 못한(낡은) 화면이면 '불러오는 중' 이 아니다(39회차 R39W-3)
     devices: places.length,
     manual: places.filter((p) => p.kind !== 'server').length,
     servers: servers.length,
     crit: by('crit'), warn: by('warn'), unknown: by('unknown'), nolink: by('nolink'),
-    unplaced: view?.unplacedTotal ?? 0,
+    unplaced: view?.unplacedTotal === null ? null : (view?.unplacedTotal ?? 0),   // null = iDRAC 등록부를 못 읽어 셀 수 없음(19회차 S19-1 — 0 으로 쓰지 않는다)
   };
 }
 
@@ -171,7 +332,19 @@ export function matchPlace(p, q) {
   // 시리얼은 폭 · 보이지 않는 글자를 접은 글로도 찾고(부분 일치 — 10회차 R10L-1: 'ＦＷ０００１２３' · 'SRV<U+200B>0042' 같은 옛 쌍둥이를 찾지 못해 '한 곳만 남기세요' 를 따를 수 없었다),
   //   구분자까지 지운 비교 키로는 **통째로 같을 때만**(구분자만 다른 쌍둥이 'DDD-0001' · 'ＤＤＤ０００１'). 11회차 W11-3(재현): 비교 키를 부분 일치로 쓰자
   //   주소 · 날짜 · 포트('10.0.0.1' · '2024-11' · ':8443')를 찾는 검색이 그 숫자열을 시리얼에 가진 무관한 장비(SN10001ABC 등)를 강조했다.
-  const sers = [p.serial, ...(p.extraSerials || [])].filter(Boolean);
+  return serialsMatch([p.serial, ...(p.extraSerials || [])], s);
+}
+
+/**
+ * 시리얼 검색 판정 하나(배치 장비 시리얼 · 미배치 서버 서비스 태그 — 36회차 R36W-1: 미배치 쪽은 글자 그대로만 비교해, 검색어에 전각 · 보이지 않는 글자가 들었거나('ＭＱＬＡ')
+ * 태그와 구분자만 다르면('MQLA-001' ↔ 'MQLA001') 놓은 뒤에는 찾고 놓기 전에는 0건이었다. 37회차 정정: 등록부 태그 쪽 전각 · 보이지 않는 글자는 서버가 이미 접어 보낸다
+ * (`routes/api/rack.js corpServers` → `rack/material.js cleanTag`) — 처음 적은 '등록부 태그가 ＭＱＬＡ００１ 이면' 은 실제 경로가 아니었다).
+ * 폭 · 보이지 않는 글자를 접은 글로 부분 일치 · 구분자까지 지운 비교 키로는 통째로 같을 때만(11회차 W11-3 — 주소 · 날짜 검색이 무관한 시리얼을 잡지 않게).
+ * @param {unknown[]} list 시리얼들(빈 값은 건너뛴다) @param {string} s 소문자로 자른 검색어
+ */
+export function serialsMatch(list, s) {
+  const sers = (Array.isArray(list) ? list : []).filter(Boolean);
+  if (!sers.length || !s) return false;
   const f = serialFold(s);
   if (f && sers.some((x) => serialFold(x).includes(f))) return true;
   const k = serialSearchKey(s);
@@ -197,7 +370,8 @@ export const UNPLACED_PAGE = 100;
 export function matchUnplaced(u, q) {
   const s = String(q || '').trim().toLowerCase().slice(0, 64);
   if (!s) return true;
-  return [u?.name, u?.hostname, u?.model, u?.serviceTag].filter(Boolean).join(' ').toLowerCase().includes(s);
+  if ([u?.name, u?.hostname, u?.model, u?.serviceTag].filter(Boolean).join(' ').toLowerCase().includes(s)) return true;
+  return serialsMatch([u?.serviceTag], s);   // 배치 장비 시리얼과 같은 눈(R36W-1 — 놓기 전후로 검색 결과가 갈리지 않게)
 }
 
 /**
@@ -308,6 +482,50 @@ export function viewAfterMove(view, roomId, placeId, rackId, uStart) {
   };
 }
 
+/**
+ * 랙 하나에 그릴 끌기 표시(순수) — 편집 중일 때만: 이 랙의 놓기 미리 보기(`pv`)와 흐리게 그릴 끌던 장비 id(`dragId`).
+ * 38회차 R38W-1(재현 · 11-26 '낡음 표시는 화면 자료에' 부터): 끄는 도중 편집이 잠기면(저장 뒤 다시 불러오기 실패 — 낡은 화면 · 권한 회수) 끌기 · 놓기 손잡이가
+ *   떨어져 dragend 를 받지 못했고, 미리 보기 상자 · 초록 테두리 · 흐린 장비는 편집 여부와 상관없이 그려져 '다시 시도' · 면 바꾸기 · '편집 끝내기' 뒤에도 남았다.
+ *   그리기는 편집 여부로 거르고, 상태 자체는 편집이 잠기는 순간 비운다(`RackTool.jsx` — 다시 열려도 옛 끌기가 되살아나지 않게).
+ */
+/**
+ * 끌어 놓기 상태(끄는 것 `info` · 미리 보기 `preview`)의 전이 — 순수(39회차 R39W-1: 끝내기 · 편집 잠김이 미리 보기까지 비우는지를 컴포넌트 밖에서 시험한다 —
+ *   38회차는 `drag.end()` 를 부르는지만 고정해, 끝내기가 끄는 것만 비우고 미리 보기를 남기는 변이가 살아남았다(다시 열린 화면에 옛 'U25 에 놓기' 가 되살아남 — W Chromium 재현)).
+ *  · start — 새로 끄는 것 · 미리 보기는 비운다(앞 끌기의 미리 보기를 잇지 않는다)
+ *  · end — 둘 다 비운다(놓기 · dragend · 편집이 잠김 — `RackTool.jsx` 효과)
+ *  · over — 후보(cand)가 지금 미리 보기와 다를 때만 바꾼다(같으면 같은 상태)
+ *  · leave — 그 랙의 미리 보기만 비운다 · room — 전산실을 바꾸면 미리 보기만 비운다(끄는 것은 dragend 가 비운다)
+ */
+export const DRAG_IDLE = Object.freeze({ info: null, preview: null });
+/** 미리 보기 둘이 같은 자리 · 같은 판정인가(끌어 놓기 중 dragover 마다 다시 그리지 않게 — 랙 · 시작 U · 놓을 수 있음). */
+export function samePreview(a, b) {
+  return !!a && !!b && a.rackId === b.rackId && a.uStart === b.uStart && a.ok === b.ok;
+}
+export function dragReducer(state, action) {
+  const s = state || DRAG_IDLE;
+  switch (action?.type) {
+    case 'start': return { info: action.info || null, preview: null };
+    case 'end': return s.info || s.preview ? DRAG_IDLE : s;
+    case 'over': return action.cand && !samePreview(s.preview, action.cand) ? { ...s, preview: action.cand } : s;
+    case 'leave': return s.preview && s.preview.rackId === action.rackId ? { ...s, preview: null } : s;
+    case 'room': return s.preview ? { ...s, preview: null } : s;
+    default: return s;
+  }
+}
+
+/**
+ * 끌어 놓기로 화면에 먼저 반영해 합계가 옛 값인 랙 · 사용 U 타일의 안내(39회차 R39W-3 — W Chromium 재현 · 11-26 2회차 C6 합계 낡음 × B-3 낡은 화면 잠금부터):
+ *   놓은 뒤 다시 불러오기가 실패하면(낡은 화면 · `staleErr`) 아무것도 불러오지 않는데 '다시 불러오는 중…' 이 '다시 시도' 가 성공할 때까지 남았다.
+ */
+export function staleTotalsNote(view) {
+  return view?.staleErr ? '다시 불러오지 못함' : '다시 불러오는 중…';
+}
+
+export function dragMarks(edit, drag, preview, rackId) {
+  if (!edit) return { pv: null, dragId: '' };
+  return { pv: preview && preview.rackId === rackId ? preview : null, dragId: drag?.type === 'place' && drag.id != null ? String(drag.id) : '' };
+}
+
 /** 이력 action → 글자. */
 export const ACTION_LABEL = Object.freeze({
   'site.add': '데이터센터 추가', 'site.rename': '데이터센터 이름 변경', 'site.remove': '데이터센터 삭제',
@@ -315,30 +533,82 @@ export const ACTION_LABEL = Object.freeze({
   'rack.add': '랙 추가', 'rack.update': '랙 수정', 'rack.remove': '랙 삭제',
   'place.add': '장비 놓기', 'place.move': '장비 옮기기', 'place.update': '장비 정보 수정', 'place.remove': '장비 빼기',
   'version.restore': '판 되돌리기', 'version.baseline': '기준 판(판 기록 시작)',
-  'demo.seed': '데모(mock) 자료 넣기',
+  'demo.seed': '데모(mock) 자료 넣기', 'demo.accept': '데모 표시 지우기(실제 자료로 받아들임)',
 });
 
+/** 데모(mock) 때 넣고 아직 사람이 고치지 않은 것의 묶음별 개수 → 글('장비 3대 · 랙 1개 …' — 0 은 뺀다). 없으면 ''. */
+const DEMO_PARTS = [['places', '장비', '대'], ['racks', '랙', '개'], ['rooms', '전산실', '곳'], ['sites', '데이터센터', '곳']];
+const demoCountOf = (x) => DEMO_PARTS.filter(([k]) => Number(x?.[k]) > 0).map(([k, label, unit]) => `${label} ${Number(x[k])}${unit}`).join(' · ');
 /**
- * 실서비스 원장에 데모(mock) 때 넣은 장비가 남은 법인 안내(2026-12-03 반증 D5 — 서버 `demoLeft`: 보이는 법인 · 대수만).
- * 실서비스 정리는 사람 손이 닿은 법인을 통째로 남긴다(사람 자료를 지우지 않는다) — 그 법인에 데모 자료가 섞여 있음을 밝힌다. 지금 법인을 앞에, 나머지는 이름 · 대수로(5곳까지). 없으면 ''.
+ * 실서비스 원장에 데모(mock) 때 넣은 자료가 남은 법인 안내(순수 — 2026-12-03 반증 D5 · 2026-12-04 19회차 W19-2 · W19-7 · 20회차 R20W-1 · R20W-6 — 서버 `demoLeft`:
+ * 보이는 법인 · 묶음별 개수만 { corpId, places, racks, rooms, sites }).
+ * 실서비스 정리는 사람 손이 닿은 법인을 통째로 남긴다(사람 자료를 지우지 않는다) — 그 법인에 데모 자료가 섞여 있음을 밝힌다. 지금 법인을 앞에, 나머지는 이름 · 개수로(5곳까지).
+ * 정리 방법은 **법인마다 그 법인 쓰기 권한(`corps[].writable`)으로** 말한다 — 지금 법인은 '이 법인', 다른 법인은 이름으로(20회차 R20W-6: 지금 법인에 없을 때도 '이 법인' 이라 했고,
+ * 지금 법인이 읽기 전용이면 고칠 수 있는 다른 법인이 있어도 '고칠 수 없습니다' 로 끝났다).
+ * `accept` = '실제 자료로 받아들이기' 단추를 둘 법인(지금 법인이 남은 법인이고 쓰기 가능할 때만 — 다른 법인은 그 법인을 고른 뒤).
+ * @returns {{text:string, accept:{corpId:string,name:string}|null}|null}
  */
-export function demoLeftText(demoLeft, corps, corpId = '') {
-  const list = (Array.isArray(demoLeft) ? demoLeft : []).filter((x) => x && x.corpId && Number(x.places) > 0);
-  if (!list.length) return '';
-  const name = (id) => (corps || []).find((c) => c.id === id)?.name || id;
-  const mine = list.find((x) => x.corpId === corpId);
+export function demoNoticeOf(demoLeft, corps, corpId = '') {
+  const list = (Array.isArray(demoLeft) ? demoLeft : []).filter((x) => x && x.corpId && demoCountOf(x));
+  if (!list.length) return null;
+  const corpOf = (id) => (corps || []).find((c) => c.id === id);
+  const name = (id) => corpOf(id)?.name || id;
+  const writable = (id) => !!corpOf(id)?.writable;
+  const names = (xs) => `${xs.slice(0, 5).map((x) => name(x.corpId)).join(' · ')}${xs.length > 5 ? ` 외 ${xs.length - 5}곳` : ''}`;
+  const mine = list.find((x) => x.corpId === corpId) || null;
   const others = list.filter((x) => x !== mine);
   const parts = [];
-  if (mine) parts.push(`이 법인(${name(mine.corpId)}) 원장에 데모(mock) 때 넣은 장비 ${mine.places}대가 남아 있습니다.`);
+  if (mine) parts.push(`이 법인(${name(mine.corpId)}) 원장에 데모(mock) 때 넣은 자료가 남아 있습니다: ${demoCountOf(mine)}.`);
   if (others.length) {
-    const shown = others.slice(0, 5).map((x) => `${name(x.corpId)} ${x.places}대`).join(' · ');
-    parts.push(`${mine ? '다른 법인에도 남아 있습니다' : '데모(mock) 때 넣은 장비가 남은 법인'}: ${shown}${others.length > 5 ? ` 외 ${others.length - 5}곳` : ''}.`);
+    const shown = others.slice(0, 5).map((x) => `${name(x.corpId)}(${demoCountOf(x)})`).join(' · ');
+    parts.push(`${mine ? '다른 법인에도 남아 있습니다' : '데모(mock) 때 넣은 자료가 남은 법인'}: ${shown}${others.length > 5 ? ` 외 ${others.length - 5}곳` : ''}.`);
   }
-  parts.push('실서비스로 바뀔 때 사람이 고친 법인은 사람 자료를 지우지 않으려고 자동으로 걷어 내지 않았습니다. 랙에서 ‘데모’ 표시가 붙은 장비입니다 — 쓰지 않으면 빼고, 실제 장비면 이름 · 시리얼 · 모델 · 종류를 실제 값으로 고치면 표시와 이 안내가 사라집니다.');
-  return parts.join(' ');
+  parts.push('실서비스로 바뀔 때 사람이 고친 법인은 사람 자료를 지우지 않으려고 자동으로 걷어 내지 않았습니다. 화면에서 ‘데모’ 표시가 붙은 것입니다.');
+  const mineRw = !!mine && writable(mine.corpId);
+  const otherRw = others.filter((x) => writable(x.corpId));
+  const otherRo = others.filter((x) => !writable(x.corpId));
+  // 이 법인을 못 고치면 그 말을 먼저 — 고치는 방법은 그 뒤에 고칠 수 있는 다른 법인 몫으로 읽히게(20회차 Chromium: 방법이 앞에 오면 이 법인에 하라는 말로 읽혔다)
+  if (mine && !mineRw) parts.push('이 계정은 이 법인 원장을 고칠 수 없습니다 — 정리는 이 법인 원장을 고칠 수 있는 관리자에게 요청하세요.');
+  if (mineRw || otherRw.length) {
+    parts.push('쓰지 않는 것은 지우고, 실제 것이면 실제 값으로 고치면(장비는 이름 · 시리얼 · 모델 · 종류 · 추가 시리얼, 랙 · 전산실 · 데이터센터는 이름) 표시가 빠집니다.'
+      + ' 값이 이미 실제와 같으면 ‘실제 자료로 받아들이기’ 로 그 법인의 표시를 한 번에 지웁니다(원장 내용은 바뀌지 않습니다).');
+  }
+  if (otherRw.length) parts.push(`${names(otherRw)} 은(는) 그 법인을 고른 뒤 정리하거나 받아들이세요.`);
+  if (otherRo.length) parts.push(`${names(otherRo)} 은(는) 이 계정이 고칠 수 없습니다 — 그 법인 원장을 고칠 수 있는 관리자에게 요청하세요.`);
+  return { text: parts.join(' '), accept: mineRw ? { corpId: mine.corpId, name: name(mine.corpId) } : null };
 }
-/** 상세 칸의 데모 장비 안내(장비 하나 — 반증 2차 N1). */
-export const DEMO_PLACE_NOTE = '데모(mock) 때 자동으로 넣은 장비입니다. 실제 장비가 아니면 빼고, 실제 장비면 이름 · 시리얼 · 모델 · 종류를 실제 값으로 고치세요 — 고치면 이 표시가 사라집니다(옮기기 · 메모만으로는 남습니다).';
+/** 안내 글만(`demoNoticeOf(...).text` — 없으면 ''). */
+export const demoLeftText = (demoLeft, corps, corpId = '') => demoNoticeOf(demoLeft, corps, corpId)?.text || '';
+/** '실제 자료로 받아들이기' 확인 글(순수). */
+//   31회차 R31W-4(그 전부터): 이름에 이미 '법인' 이 붙은 표시 이름(‘Ashburn 법인’)이면 ‘Ashburn 법인’ 법인 원장 처럼 겹쳤다 — 이름 뒤에 '법인' 을 덧붙이지 않는다(이름이 비면 '이 법인').
+const demoCorpRef = (name) => (String(name ?? '').trim() ? `‘${name}’` : '이 법인');
+export const demoAcceptConfirmText = (name) => `${demoCorpRef(name)} 원장의 데모(mock) 표시를 모두 지울까요? 원장 내용(이름 · 시리얼 · 배치)은 바뀌지 않고, 그 법인 자료는 실제 자료로 남습니다(실서비스 정리 대상에서도 빠집니다). 되돌릴 수 없습니다.`;
+/** '실제 자료로 받아들이기' 뒤 알림 글(순수 — 31회차 R31W-4: 이름을 두 번 · '법인' 을 겹쳐 쓰지 않는다). */
+export const demoAcceptDoneText = (name) => `${demoCorpRef(name)}의 데모 표시를 지웠습니다 — 실제 자료로 받아들였습니다.`;
+/**
+ * 상세 칸 데모 장비 안내를 '고치는 법' 으로 쓸까(순수 — 20회차 R20W-3: 화면은 `view.canEdit`(낡은 화면이면 꺼짐)를, 위 안내 줄은 `corps[].writable` 을 봐
+ * 같은 계정 · 같은 법인에 서로 다른 말을 했다). 그 장비의 법인 쓰기 권한 하나로 — 낡은 화면은 편집 잠금이 따로 밝힌다.
+ */
+export const demoFixable = (corps, corpId) => !!(corps || []).find((c) => c.id === corpId)?.writable;
+/** 상세 칸의 데모 장비 안내(장비 하나 — 반증 2차 N1 · 20회차 R20W-10: 표시는 영구로 지워지지 않는다 — 되돌리면 다시 붙는다). */
+export const DEMO_PLACE_NOTE = '데모(mock) 때 자동으로 넣은 장비입니다. 실제 장비가 아니면 빼세요. 실제 장비면 이름 · 시리얼 · 모델 · 종류 · 추가 시리얼(있으면)을 실제 값으로 고치면 표시가 빠집니다'
+  + '(자리 · 높이 · 면 · 메모 · 전력 · 무게만 바꾸면 남고, 넣은 값으로 되돌리거나 판을 되돌리면 다시 붙습니다). 값이 이미 실제와 같으면 위 안내 줄의 ‘실제 자료로 받아들이기’ 를 쓰세요.';
+export const DEMO_PLACE_NOTE_RO = '데모(mock) 때 자동으로 넣은 장비입니다(실제 장비가 아닐 수 있습니다). 이 계정은 이 법인 원장을 고칠 수 없습니다 — 정리는 이 법인 원장을 고칠 수 있는 관리자에게 요청하세요.';
+
+/**
+ * 서버 목록 재료를 다 읽지 못한 이유(순수 — 20회차 R20S-3: iDRAC 등록부만이 아니다 — 수집 서버 목록 · 엣지가 보낸 서버 목록(포탈이 켜진 뒤 아직 받지 못함) ·
+ * 스캔 대역 · 법인 할당 · vCenter 첫 수집). 서버가 `registryGaps`(글 배열)를 싣는다 — 없으면(옛 서버) iDRAC 등록부.
+ */
+export function registryGapsText(view) {
+  const g = (Array.isArray(view?.registryGaps) ? view.registryGaps : []).filter((x) => typeof x === 'string' && x);
+  return g.length ? g.join(' · ') : 'iDRAC 등록부';
+}
+/** 등록부(서버 목록 재료) 못 읽음 안내 줄. */
+export const registryUnreadableText = (view) => `서버 목록 재료(${registryGapsText(view)})를 다 읽지 못해 서버의 iDRAC 연결 · 상태와 미배치 서버를 가를 수 없습니다 — 이어지지 않은 서버는 ‘못 읽음’, 미배치 수는 ‘—’ 로 보입니다. 원장(랙 · 장비 배치)은 그대로입니다.`;
+/** 미배치 타일 부제 · 미배치 칸 · 상세 칸(연결 여부를 가를 수 없음) 글. */
+export const UNPLACED_UNKNOWN_SUB = '서버 목록 재료를 다 읽지 못함';
+export const UNPLACED_UNKNOWN_TEXT = '서버 목록 재료를 다 읽지 못해 미배치 서버를 셀 수 없습니다 — 위 안내 줄의 이유가 풀리면 새로 고침 하세요.';
+export const LINK_UNKNOWN_TEXT = '서버 목록 재료(iDRAC 등록부 등)를 다 읽지 못해 이 서비스 태그의 서버와 이어졌는지 가를 수 없습니다(‘연결 안 됨’ 이 아닙니다) — 다시 읽을 수 있게 되면 새로 고침 하세요.';
 
 const DIFF_PARTS = [
   ['site', '데이터센터'], ['room', '전산실'], ['rack', '랙'], ['place', '장비'],
@@ -377,7 +647,9 @@ export function restoreMissingText(isAdmin) {
  * @param {string} corpName  @param {number} vid  @param {boolean} hasPreview  서버가 되돌리기 미리 보기(`restore`)를 실었는가
  */
 export function restoreConfirmText(corpName, vid, hasPreview) {
-  const base = `${corpName} 의 랙 실장도 전체가 판 #${vid} 의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.`;
+  // 29회차 R29W-2(그 전부터 — R28M-1 과 같은 꼴): 'Ashburn 법인 의 … 판 #2 의 모습' 처럼 조사 앞에 띄어쓰기가 있었고 이름이 없으면 ' 의 …' 였다.
+  const n = String(corpName ?? '').trim();
+  const base = `${n ? `‘${n}’의` : '이 법인의'} 랙 실장도 전체가 판 #${vid}의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.`;
   return hasPreview ? base : `${base} ⚠ 미리 보기 없이 되돌립니다 — 무엇이 바뀌는지 확인하지 못했습니다.`;
 }
 /** 가림 재료 기록에서 지운 결과 문구(순수) — 서버가 돌려준 지운 수 · 건너뛴 수(못 읽은 값은 0 으로 지어내지 않는다). */
@@ -385,15 +657,19 @@ export function forgetResultText(r) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   const removed = n(r?.removed); const skipped = n(r?.skippedCurrent);
   if (removed == null) return '지웠습니다(지운 수를 받지 못했습니다).';
-  return `${removed.toLocaleString()}건을 지웠습니다${skipped ? ` · 지금 등록부에 있는 ${skipped.toLocaleString()}건은 건너뛰었습니다` : ''}.`;
+  // 33회차 R33S-1: 원장 시리얼 기록도 지운다 — 지금 원장(어느 법인이든)에 있는 시리얼은 건너뛴다
+  return `${removed.toLocaleString()}건을 지웠습니다${skipped ? ` · 지금 등록부 · 원장에 있는 ${skipped.toLocaleString()}건은 건너뛰었습니다` : ''}.`;
 }
 
 /**
  * 미배치 서버 패널에 무엇을 그릴까(순수) — 목록(등록부 서버 이름 · 태그)은 관리자 응답에만 실린다(서버 `unplacedListed`).
  * 'count' 면 대수만 그린다 — 목록 · 검색 결과 · '앞 N대만 받았습니다' 안내를 그리지 않는다(받지 않은 것을 '받다 말았다' 로 읽히게 하지 않는다).
- * @returns {'list'|'count'}
+ * 'unknown' = 서버 목록 재료를 다 읽지 못해 셀 수 없다(`unplacedTotal === null` — 20회차 R20W-9: 조회 계정에는 '대수만 보입니다', 관리자에게는 빈 목록과
+ *   '랙으로 끌어 놓기' 가 보였다 — 셀 수 없음을 밝힌다).
+ * @returns {'list'|'count'|'unknown'}
  */
 export function unplacedMode(view) {
+  if (view && view.unplacedTotal === null) return 'unknown';
   return view && view.unplacedListed === false ? 'count' : 'list';
 }
 
@@ -448,13 +724,148 @@ export const censusHitsText = (hits) => (hits || []).map((h) => CENSUS_HIT_LABEL
 
 // ───────────────────────── 가림 재료 기록 관리(전체 범위 관리자 — 서버 `GET /tools/rack/mask-seen` · 연산 `mask.forget`) ─────────────────────────
 
-export const SEEN_KIND_LABEL = Object.freeze({ h: '관리 주소', t: '서비스 태그' });
+export const SEEN_KIND_LABEL = Object.freeze({ h: '관리 주소', t: '서비스 태그', s: '원장 시리얼' });
 /** 기록 행 하나의 키(고르기 · 목록 키) — 종류와 값을 합친다(같은 글자가 주소와 태그 양쪽에 있을 수 있다). */
 export const seenKeyOf = (x) => `${x?.kind || ''}\u0000${x?.key || ''}`;
+/**
+ * 기록 목록 응답 → 표의 행(순수 · 33회차 R33S-1). 주소 · 태그(`stale` — 오래된 순)에 원장 시리얼(`serials.stale` — 값 순 · 처음 본 때가 없다 · 들어간 법인 `corps`)을 잇는다.
+ * 원장 시리얼은 장비의 시리얼 칸에 한 번 들어간 값이다 — 장비를 고치거나 빼도 남아 전 법인 조회 계정의 글(랙 이름 · 표시 이름 · 모델)을 가린다
+ * (예전엔 볼 곳도 지울 곳도 없어 다른 법인 관리자가 시리얼 칸에 잘못 넣은 낱말이 모든 법인의 글을 계속 가렸다).
+ */
+export function seenRowsOf(list) {
+  const ht = Array.isArray(list?.stale) ? list.stale : [];
+  const ss = Array.isArray(list?.serials?.stale) ? list.serials.stale.map((x) => ({ ...x, kind: 's' })) : [];
+  return [...ht, ...ss];
+}
+/**
+ * 기록 목록 머리 줄(순수) — 지울 후보 수(주소 · 태그 · 원장 시리얼 따로)와 '앞 N건만' 안내. 못 읽은 수는 0 으로 접지 않는다('—').
+ * 원장 시리얼을 판정하지 못했으면(기록 · 키 색인을 아직 채우지 못함) 그 몫만 못 읽음으로 밝힌다(주소 · 태그 관리는 그대로 쓴다).
+ * @returns {{ text: string, serialNote: string }}
+ */
+export function seenSummaryOf(list) {
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const f = (v) => (v == null ? '—' : v.toLocaleString());
+  const ht = n(list?.staleTotal); const htShown = Array.isArray(list?.stale) ? list.stale.length : 0;
+  const sv = list?.serials;
+  const sOk = !!sv && !sv.unavailable;
+  const st = sOk ? n(sv.staleTotal) : null; const stShown = sOk && Array.isArray(sv.stale) ? sv.stale.length : 0;
+  const total = ht != null && st != null ? ht + st : null;
+  const cut = [ht != null && ht > htShown ? `주소 · 태그는 오래된 순으로 앞 ${htShown.toLocaleString()}건` : '', st != null && st > stShown ? `원장 시리얼은 값 순으로 앞 ${stShown.toLocaleString()}건` : ''].filter(Boolean);
+  // 값이 없으면 단위를 붙이지 않는다('—건' 금지 — CLAUDE.md 반복된 교훈 · 33회차 화면 확인에서 내 첫 판이 어긴 것)
+  const text = `지금 쓰이지 않는 기록 ${total == null ? '—' : `${f(total)}건`}(주소 · 태그 ${f(ht)} · 원장 시리얼 ${f(st)})${cut.length ? ` — ${cut.join(' · ')}만 보입니다` : ''}`;
+  const serialNote = !sv ? '원장 시리얼 기록을 받지 못했습니다(서버가 싣지 않았습니다).'
+    : sv.unavailable ? `원장 시리얼 기록은 지금 볼 수 없습니다 — ${sv.reason || '사유를 받지 못했습니다.'}` : '';
+  return { text, serialNote };
+}
+/** 지운 값을 목록에서 뺀다(순수 — 다시 읽기가 실패해도 지운 행이 골라진 채 남아 같은 값을 또 지우게 되지 않게 · 9회차 F2). 수는 뺀 행만큼 줄인다. */
+export function seenAfterForget(list, items) {
+  if (!list) return list;
+  const done = new Set((items || []).map(seenKeyOf));
+  const cut = (rows, kindOf) => {
+    const kept = (rows || []).filter((x) => !done.has(seenKeyOf({ kind: kindOf(x), key: x.key })));
+    return { kept, gone: (rows || []).length - kept.length };
+  };
+  const a = cut(list.stale, (x) => x.kind);
+  const out = { ...list, stale: a.kept, staleTotal: typeof list.staleTotal === 'number' ? Math.max(0, list.staleTotal - a.gone) : list.staleTotal };
+  if (list.serials && !list.serials.unavailable) {
+    const b = cut(list.serials.stale, () => 's');
+    out.serials = { ...list.serials, stale: b.kept, staleTotal: typeof list.serials.staleTotal === 'number' ? Math.max(0, list.serials.staleTotal - b.gone) : list.serials.staleTotal };
+  }
+  return out;
+}
 /** 고른 행 → 지울 값 목록(서버 연산 본문). 목록에 없는 키는 버린다(늦게 온 응답으로 목록이 바뀐 뒤 고른 것이 남지 않게). */
 export function forgetItemsOf(stale, selected) {
   const sel = selected instanceof Set ? selected : new Set(selected || []);
   return (stale || []).filter((x) => sel.has(seenKeyOf(x))).map((x) => ({ kind: x.kind, key: x.key }));
+}
+/**
+ * 기록 목록을 불러온 결과 → 화면 상태(순수 — 21회차 R21W-3). 읽지 못했으면(오류) 옛 지울 후보 · 고른 것을 버린다:
+ * 예전엔 오류 상자('지금은 지울 후보를 보여 주지 않습니다') 바로 아래 옛 목록 · '지금 등록부에 없는 기록 N건' · 열린 '고른 N건 지우기' 가 함께 남아 같은 절이 서로 다른 말을 했다
+ * (조회 실패 상태로 쓰기 단추를 열지 않는다 — 서버도 재료 공백이면 지우기를 503 으로 막지만 화면이 먼저 닫는다). 성공이든 실패든 고른 것은 새로 시작한다.
+ * @returns {{ list: object|null, err: unknown, sel: Set<string> }}
+ */
+export function seenLoadOutcome(r, e) {
+  return e ? { list: null, err: e, sel: new Set() } : { list: r ?? null, err: null, sel: new Set() };
+}
+/**
+ * 지우기 실패가 '일부는 지웠다' 인가(순수 — 35회차 R35W-1). 서버 `mask.forget` 은 주소 · 태그를 지운 뒤 원장 시리얼에서 멈추면 503 `maskPartial`(+ removed)로 답한다
+ * (`server/src/routes/api/rack.js` — 33회차 R33S-1). 그 밖의 실패(시한 · 끊김 · 400 · 403 · 다른 503)는 지웠는지 모르거나 안 지운 것이다.
+ */
+export function forgetPartiallyDone(e) {
+  return e?.status === 503 && e?.body?.code === 'maskPartial';
+}
+/**
+ * 기록 지우기 흐름(부작용은 받은 함수로 — 22회차 R22W-1 · R22W-3).
+ *  · 지우기가 실패하면 `fail(e)` — 화면은 다시 읽기 실패와 같게 옛 지울 후보 · 고른 것을 버린다(`seenLoadOutcome(null, e)` — 예전엔 503 오류 상자 아래
+ *    옛 후보 · 체크 · 열린 '고른 N건 지우기' 가 남아 같은 지우기를 또 보낼 수 있었다).
+ *  · 창이 닫혔으면(`alive()` 가 false) 결과를 쓰지 않고 다시 읽기 · 집계 다시 세기(`changed` — 무거운 동시 1건 집계)를 보내지 않는다
+ *    (예전엔 닫힌 창이 둘 다 보내 다시 연 창 · 다른 관리자의 집계가 409 를 받았다).
+ *  · 지우기 요청이 끝나면(성공 · 실패 — 시한 · 끊김이면 서버가 지웠을 수 있다) **창이 닫혔어도** `stale()` 로 진행 중 집계를 낡았다고 표시한다(25회차 R25W-1):
+ *    그 집계는 지우기 전에 시작해 지운 값이 든 재료를 셌다 — 예전엔 성공 문구('N건을 지웠습니다' — 다시 읽기 전에 뜬다)를 보고 닫은 뒤 곧바로 다시 연 창이
+ *    그 집계를 이어 받고 거기서 멈췄다('센 때' 는 지우기보다 뒤라 지운 값이 반영된 것처럼 읽혔다). `stale` 은 새로 보내지 않는다(볼 창이 있을 때만 끝난 뒤 한 번 더 — R22W-3 그대로).
+ *    `stale()` 이 돌려준 표(`mark`)를 `changed(mark)` 에 넘긴다 — 그 뒤 이미 새로 시작한 집계가 있으면 또 세지 않는다.
+ * @returns {Promise<'failed'|'closed'|'done'>}
+ */
+export async function forgetFlow({ items, post, alive, sent, fail, reload, changed, stale }) {
+  let r;
+  try { r = await post(items); } catch (e) {
+    const mark = stale?.();
+    if (!alive()) return 'failed';
+    fail(e);
+    // 35회차 R35W-1(33회차가 만든 것 — 재현): 일부만 지움(503 `maskPartial`)은 주소 · 태그를 **지운** 실패다 — 예전엔 다른 실패처럼 표식만 남겨
+    //   돌고 있는 집계가 없으면 다시 세지 않았다(오류 상자는 'n건은 지웠지만' 인데 위 집계 타일 · 걸린 글 표는 지우기 전 값 그대로 — '다시 세기' 를 눌러야 맞았다).
+    //   성공과 같게 `changed(mark)`(그 뒤 새로 시작한 집계가 있으면 또 세지 않는다). 시한 · 끊김(지웠는지 모름)은 그대로 표식만(25회차 — 무거운 집계를 짐작으로 보내지 않는다).
+    if (forgetPartiallyDone(e)) changed?.(mark);
+    return 'failed';
+  }
+  const mark = stale?.();
+  if (!alive()) return 'closed';
+  sent(r);
+  await reload();
+  if (!alive()) return 'closed';
+  changed?.(mark);
+  return 'done';
+}
+/**
+ * 무거운 집계의 공유 흐름(순수 · 24회차 R24W-1 — 23회차 R23W-1 `coalescedRun` 을 대체). 진행 중 집계 하나를 **창 인스턴스가 아니라 이 흐름(모듈에 하나)** 이 쥔다.
+ *   23회차까지는 창마다 흐름이 있어, 창을 닫고 곧바로 다시 열면 새 창이 닫힌 창의 집계(서버는 연결이 끊겨도 끝까지 세고 동시 1건 잠금을 쥔다)와 겹쳐 보냈다 —
+ *   브라우저가 같은 주소 GET 을 앞 요청이 끝날 때까지 붙잡아 20초 시한 · 다시 보내기가 409 를 받고 수치 없이 오류 상자만 남았다(집계 약 10초 넘으면 · 6회차부터).
+ *  · `join()` 창을 열 때: 진행 중이면 **그것을 함께 기다린다**(새로 보내지 않는다) · 없으면 하나 보낸다.
+ *  · `refresh()` 다시 세기 · 기록을 지운 뒤: 진행 중이면 끝난 뒤 한 번 더(돌고 있는 응답은 버리지 않는다) · 없으면 하나 보낸다.
+ *  · 결과 · 오류 · 바쁨은 지금 열린 창(`subscribe`) 모두에게 — 닫힌 창은 구독을 끊어 받지 않는다. '한 번 더' 는 볼 창이 있을 때만 돈다(닫힌 창이 보내지 않는다 — 22회차 R22W-3).
+ *    늦게 연 창도 진행 중이면 곧바로 바쁨을 받는다. 구독자가 던져도 흐름은 멈추지 않는다.
+ *  · `stale()` 결과가 낡았다(기록을 지웠다 — 25회차 R25W-1): 진행 중이면 끝난 뒤 한 번 더(볼 창이 있을 때만) · **새로 보내지는 않는다**(닫힌 창이 불러도 된다).
+ *    낡았다고 표시된 세기의 결과 · 오류는 볼 창이 있으면 알리지 않는다(바쁨을 이어 간다 — 지우기 전 수치가 지우기 뒤의 '센 때' 를 달고 잠깐 보였다).
+ *    돌려주는 값은 지금까지 시작한 세기 수(표) — `since(표)` 는 그 뒤 시작한 세기가 있으면(돌고 있든 끝났든) 또 세지 않고, 없으면 `refresh()` 와 같다.
+ * @param {() => Promise<any>} run 한 번 세기(던지면 그 오류를 `{ error }` 로 알린다)
+ * @returns {{ subscribe: (f: (ev: { busy?: boolean, data?: any, error?: unknown }) => void) => () => void, join: () => Promise<void>, refresh: () => Promise<void>, stale: () => number, since: (mark?: number) => Promise<void>, readonly running: boolean }}
+ */
+export function sharedRun(run) {
+  const subs = new Set(); let cur = null; let again = false; let dirty = false; let starts = 0;
+  const emit = (ev) => { for (const f of [...subs]) { try { f(ev); } catch { /* 구독자 오류는 흐름을 멈추지 않는다 */ } } };
+  const start = () => {
+    cur = (async () => {
+      try {
+        do {
+          again = false; dirty = false; starts += 1; emit({ busy: true });
+          let r; let e = null;
+          try { r = await run(); } catch (x) { e = x ?? new Error('집계 실패'); }
+          if (dirty && subs.size) continue;   // 낡은 세기(stale) — 알리지 않고 다시(again 은 stale 이 세웠다 · 조건으로 간다)
+          emit(e ? { error: e } : { data: r });
+        } while (again && subs.size);
+      } finally { cur = null; again = false; dirty = false; emit({ busy: false }); }
+    })();
+    return cur;
+  };
+  const refresh = () => { if (cur) { again = true; return cur; } return start(); };
+  return {
+    subscribe(f) { subs.add(f); if (cur) { try { f({ busy: true }); } catch { /* 위와 같다 */ } } return () => { subs.delete(f); }; },
+    join() { return cur || start(); },
+    refresh,
+    stale() { if (cur) { again = true; dirty = true; } return starts; },
+    since(mark) { return Number.isInteger(mark) && starts > mark ? (cur || Promise.resolve()) : refresh(); },
+    get running() { return cur != null; },
+  };
 }
 /**
  * 기록 크기 안내(순수) — 상한에 가까우면 경고. 값을 못 읽었으면 null(‘—’).

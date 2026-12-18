@@ -150,7 +150,8 @@ function serversWithRemote(req, wantDropped) {
   }
   // OME 연결(관리 콘솔)은 서버 목록 · 집계에서 빼지만 그 주소는 iDRAC 등록부의 관리 주소다 — 가림 재료에는 넣는다(13회차 M13-3 · 재료 경계 'iDRAC 등록부(중앙 + 원격)' 그대로)
   if (wantDropped) for (const s of registry) if (s.type === 'ome' && pred(s)) dropped.push(s);
-  return { servers: local.concat(remote), dropped };
+  // `merged` = 법인을 풀고 물리 키로 합친 원격 서버(스캔 대역 법인을 입히기 전 — `remoteServersResolved()` 와 같은 값). 랙 실장도 재료 공백이 같은 읽기에서 쓴다(23회차 R23S-1 · R23L-1 — 다시 풀지 않는다).
+  return { servers: local.concat(remote), dropped, merged };
 }
 
 /*
@@ -174,7 +175,7 @@ export function withScanDatacenter(s, idx, assign = null) {
   if (!s || String(s.datacenterId || '').trim()) return s;
   const effVc = String(s.vcenterId || s.mappedVcenterId || '').trim();
   const a = assign || getDatacenterAssign();
-  if (effVc && a[effVc]) return s;
+  if (effVc && a && Object.hasOwn(a, effVc) && a[effVc]) return s;   // 자기 키만(24회차 R24S-2 — 'constructor' 꼴 vCenter id 가 Object 의 함수로 '할당 있음' 이 됐다)
   const r = scanSiteOf(hostIpNum(s.host), idx);
   if (r.match && r.match.datacenterId) return { ...s, datacenterId: r.match.datacenterId, dcSource: r.match.dcSource === 'agent' ? 'scan-agent' : 'scan-range', scanSite: r.match.site };
   if (r.ambiguous) return { ...s, dcSource: 'scan-ambiguous' };

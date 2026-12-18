@@ -50,14 +50,18 @@ export const normView = (hash) => String(hash || '').split('?')[0].slice(0, 120)
 export function loadingText({
   elapsedSec = 0, inflight = [], detailSec = 3, stuckSec = 60, taskLimit = 3, label = '',
 } = {}) {
-  const s = Math.max(0, Math.round(elapsedSec));
+  // 문턱은 **반올림 전 경과**로 가른다 — 화면(Loading)은 대기 요청 목록을 '경과 ≥ 문턱' 일 때만 떠서 넘긴다.
+  // 반올림한 값으로 가르면 2.5~3초 사이에 '3초째' 로 넘어가면서 빈 목록을 받아, 요청이 아직 대기 중인데
+  // '서버 응답은 모두 받았고 화면을 그리는 중' 이라고 말했다(랙 22회차 Chromium 판독 — 다시 연 가림 집계 창).
+  const e = Math.max(0, Number(elapsedSec) || 0);
+  const s = Math.round(e);
   const head = label ? `${label}…` : '불러오는 중…';
-  if (s < detailSec) return { text: head, detail: '', tasks: [], suggestReload: false };
+  if (e < detailSec) return { text: head, detail: '', tasks: [], suggestReload: false };
   const text = label ? `${label}… (${s}초째)` : `불러오는 중… (${s}초째)`;
   const rows = (inflight || []).filter((x) => x && x.path);
   if (!rows.length) {
     // 오래 걸리면 자백한다. 그 전까지는 사실만: 서버 응답은 끝났고 화면을 그리는 중이다.
-    if (s >= stuckSec) {
+    if (e >= stuckSec) {
       return {
         text,
         detail: '대기 중인 요청이 없습니다 — 서버 응답은 끝났는데 화면이 갱신되지 않은 상태일 수 있습니다.',
@@ -76,6 +80,19 @@ export function loadingText({
     tasks,
     suggestReload: false,
   };
+}
+
+/**
+ * 화면(`components/primitives.jsx Loading`)이 부르는 하나 — 대기 요청 목록을 뜰지와 문구를 **같은 경과 · 같은 문턱**으로 가른다.
+ * 랙 23회차 R23W-4: 화면이 목록을 뜨는 조건과 문구의 문턱을 따로 셈해, 경과를 반올림해 넘기거나 문턱을 넘기지 않으면(기본 3초 ≠ 서버 설정)
+ *   2.5~3초 · 다른 문턱에서 '서버 응답은 모두 받았고 화면을 그리는 중' 거짓(22회차 R22M-1)이 되살아났다 — 시험이 넘김 인자를 보지 않았다.
+ * `snapshot` 은 문턱을 넘었을 때만 부른다(짧은 대기에는 아무 일도 하지 않는다). 문턱 기본값은 `loadingText` 와 같다.
+ * @param {{ sec:number, detailSec?:number, stuckSec?:number, label?:string, snapshot?:() => Array }} o
+ */
+export function loadingView({ sec = 0, detailSec = 3, stuckSec = 60, label = '', snapshot } = {}) {
+  const e = Math.max(0, Number(sec) || 0);
+  const inflight = e >= detailSec && typeof snapshot === 'function' ? snapshot() : [];
+  return loadingText({ elapsedSec: e, inflight, label, detailSec, stuckSec });
 }
 
 /**

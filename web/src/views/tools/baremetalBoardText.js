@@ -74,7 +74,13 @@ export const effVcOf = (s) => (s && (s.vcenterId || s.mappedVcenterId)) || '';
  * v2.969: Agent 로 스캔한 대역 → 그 Agent(수집 서버)의 법인(서버가 준 scanDatacenterId — 사용자 요청 '수집한 Agent 이름에 따라 분류').
  * 순서는 서버 analysisScope.serverInScope + withScanDatacenter 와 같다(스캔 단계는 vCenter 할당이 없을 때만 채운다).
  */
-export const dcOfServer = (s, assign = {}) => (s && (s.datacenterId || (assign || {})[effVcOf(s)] || s.scanDatacenterId)) || '';
+export const dcOfServer = (s, assign = {}) => {
+  if (!s) return '';
+  const vc = effVcOf(s);
+  // 할당 표는 /admin/datacenters 의 JSON(보통 객체) — 'constructor' · 'toString' · '__proto__' 꼴 vCenter 는 프로토타입 값을 집었다.
+  // 자기 키만 본다(서버 serverInScope 와 같은 규칙 — 25회차 · 서버만 고친 24회차 R24S-2 뒤 두 판정이 갈라졌다).
+  return (s.datacenterId || (assign && Object.hasOwn(assign, vc) ? assign[vc] : '') || s.scanDatacenterId) || '';
+};
 /**
  * 상단 2단 필터 스코프 { datacenterId?, vcenterId?, baremetal? } 적용 — 백엔드 serverInScope 와 같은 규칙:
  * 법인 = 그 법인 전체, vCenter = 그 vCenter 가상화, Baremetal = vCenter 미소속.

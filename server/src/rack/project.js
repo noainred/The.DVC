@@ -82,6 +82,8 @@ export function projectHw(hw, v) {
 
 /** 전원 상태 — Redfish 열거값만(6회차 반증 R5: 엣지가 보낸 자유 글 256자가 그대로 실렸다). */
 export const POWER_STATES = new Set(['On', 'Off', 'PoweringOn', 'PoweringOff', 'Paused']);
+/** 장비 상태 열거값(`routes/api/rack.js healthOf` 가 내는 값 · 빈 글자 = 모름) — 그 밖은 'unknown'(23회차 R23S-2). */
+export const HEALTH_STATES = new Set(['ok', 'warn', 'crit', 'unknown', '']);
 /** 부품 상태 요약(`idrac/invView.js partHealthRollup` 결과) — 상태 · 개수만. 상태가 없으면 null. */
 const projectRollup = (r) => (r && r.state ? {
   state: String(r.state), ok: r.counts?.ok ?? 0, warn: r.counts?.warn ?? 0, fault: r.counts?.fault ?? 0, unknown: r.counts?.unknown ?? 0, absent: r.counts?.absent ?? 0,
@@ -99,7 +101,7 @@ export function projectLink(f, v) {
     serverId: String(f.serverToken || ''),
     model: v.text(String(f.model || '')),
     powerState: POWER_STATES.has(ps) ? ps : '',
-    health: String(f.health || ''),
+    health: HEALTH_STATES.has(String(f.health || '')) ? String(f.health || '') : 'unknown',   // 열거값만(23회차 R23S-2 — 전원 상태와 같은 꼴)
     remote: !!f.remote,
     collectedAt: Number(f.collectedAt) || null,
     parts: f.parts ? { psu: projectRollup(f.parts.psu), disk: projectRollup(f.parts.disk), mem: projectRollup(f.parts.mem), fan: projectRollup(f.parts.fan) } : null,
