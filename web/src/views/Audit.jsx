@@ -4,7 +4,7 @@ import { Loading, ErrorBox, SearchBox } from '../components/ui.jsx';
 import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
 
-// v3.101 작업 기록 전수: 실패 · 거부 줄의 결과 표기(서버 audit.js RESULT_WORD 와 같은 말).
+// v3.102 작업 기록 전수: 실패 · 거부 줄의 결과 표기(서버 audit.js RESULT_WORD 와 같은 말).
 const RESULT_TEXT = { denied: '거부', fail: '실패', error: '오류' };
 const RESULT_ORDER = { denied: 3, error: 2, fail: 1 };
 
@@ -16,7 +16,7 @@ function fmtBytes(n) {
 }
 
 /**
- * v3.101(결정 D12 — 보관 3년): 지금 파일에서 밀려난 줄을 담은 달별 보관 파일 목록과 내려받기.
+ * v3.102(결정 D12 — 보관 3년): 지금 파일에서 밀려난 줄을 담은 달별 보관 파일 목록과 내려받기.
  *   열 때 한 번만 부른다(무거운 폴링 금지 규약). 내려받기는 서버가 '내보내기 · 내려받기' 줄로 기록한다.
  */
 function AuditArchive() {

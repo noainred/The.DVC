@@ -132,7 +132,7 @@ describe('bmFoldersText v2.987 — 이름 바꾸기 · 지우기 알림은 응�
     const bad = renameNote({ moved: 1, svcRules: 0, svcRulesNotMoved: '서비스 인벤토리 저장 실패(디스크 쓰기)' });
     expect([bad.ok, bad.warn, bad.text.includes('옮기지 못했습니다')]).toEqual([false, true, true]);
     expect(removeNote('DB', { removed: 0, svcRules: 0 })).toEqual({ ok: true, text: '폴더 ‘DB’ 을(를) 지웠습니다.' });
-    expect(removeNote('DB', { removed: 2, svcRules: 1 }).text).toBe('폴더 ‘DB’ 을(를) 지웠습니다 — 2대가 (미분류)로 돌아갔습니다. 서비스 인벤토리의 물리서버 폴더 규칙 1개가 아직 이 경로를 가리킵니다 — 서비스 인벤토리 › 소속 규칙에서 정리하십시오.');
+    expect(removeNote('DB', { removed: 2, svcRules: 1 }).text).toBe('폴더 ‘DB’ 을(를) 지웠습니다 — 2대가 (미분류)로 돌아갔습니다. 서비스 인벤토리의 물리서버 폴더 규칙 1개가 아직 이 경로를 가리킵니다 — 서비스 인벤토리 › 설정 › 소속 규칙에서 정리하십시오.');
     expect([renameNote({}).text, removeNote('x', {}).text].some((s) => s.includes('`'))).toBe(false);
   });
 });

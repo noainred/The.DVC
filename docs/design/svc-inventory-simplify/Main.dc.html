@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>서비스 인벤토리 — 지금 화면과 두 안</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+img{display:block;max-width:100%;height:auto}
+</style>
+</helmet>
+<div style="min-height: 2180px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 28px 24px 48px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리 · 시안 2026-12-19 · 목 데이터(법인 20 · 서비스 233 · 전역 15)</div>
+<h1 style="margin: 0; font-size: 24px; font-weight: 700">지금 화면에서 복잡한 곳과 두 가지 단순화 안</h1>
+<div style="font-size: 13px; color: #8b9bb4; line-height: 1.6; max-width: 980px">요청: 메뉴가 너무 복잡하다 — 설정에 필요한 부분은 설정 버튼으로 따로 빼고, 단순하게 할 수 있는 곳은 단순하게. 아래 왼쪽은 지금 화면(v3.100.0 목 서버 1440px), 오른쪽은 코드에서 센 복잡도입니다. 판정 · 합산 로직(서버 servicemap)은 두 안 모두 그대로 두고 화면 배치만 바꿉니다.</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px; align-items: start">
+
+<div style="display: flex; flex-direction: column; gap: 14px; min-width: 0">
+<figure style="margin: 0; background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<img src="/_blob/8e049c827714b9d7463d49b49fb70cfc" alt="지금 화면 — 서비스별(전 법인) 축: 머리 카드, 전역 서비스 목록, 커버리지 매트릭스">
+<figcaption style="padding: 10px 14px; font-size: 12px; color: #8b9bb4">지금 ① 서비스별(전 법인) — 왼쪽 전역 서비스 목록 15개와 매트릭스 행 15개가 같은 목록입니다.</figcaption>
+</figure>
+<figure style="margin: 0; background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<img src="/_blob/b2507ef792ef9f0fa88e0317a87ec8be" alt="지금 화면 — 법인별 인프라 축의 검토 탭: KPI 5개, 보기 탭 5개, 검토 카드">
+<figcaption style="padding: 10px 14px; font-size: 12px; color: #8b9bb4">지금 ② 법인별 › 검토 — KPI 카드 5개와 보기 탭 5개가 같은 곳을 엽니다. 0건인 카드(유령 키 0건)도 자리를 차지합니다.</figcaption>
+</figure>
+<figure style="margin: 0; background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<img src="/_blob/16a690939bf5bf29b7f0a5af0bf3e9f8" alt="지금 화면 — 법인별 인프라 축의 소속 규칙 탭: 판정 순서 설명과 태그 카테고리 저장">
+<figcaption style="padding: 10px 14px; font-size: 12px; color: #8b9bb4">지금 ③ 법인별 › 소속 규칙 — 한 번 정해 두는 설정(판정 순서 · 태그 카테고리 · 규칙 추가)이 매일 보는 탭 옆에 있습니다.</figcaption>
+</figure>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 14px; min-width: 0">
+<section style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="padding: 12px 16px; border-bottom: 1px solid #1f2a40; font-weight: 600">지금 복잡한 곳 8가지(코드에서 셈)</div>
+<ol style="margin: 0; padding: 12px 16px 14px 34px; display: flex; flex-direction: column; gap: 10px; line-height: 1.55; font-size: 13px">
+<li><b>머리 카드 한 장에 다 들어 있음</b> — 축 탭 2 · 버튼 3(새로고침 · 입력 다시 읽기 · CSV) · 설명 두 단락(소속 판정 순서까지)이 늘 펼쳐져 있습니다.</li>
+<li><b>주의 띠가 따로따로</b> — 최대 6종(저장 대기 · 물리서버 폴더 못 읽음 · 못 읽는 법인 · 첫 수집 전 법인 · 확인 안 됨 · 다시 읽기 실패)이 한 장씩 쌓입니다.</li>
+<li><b>같은 곳을 두 번 여는 길</b> — 법인별의 KPI 5개 중 3개(미지정 · 매핑 안 된 값 · 검토)가 보기 탭 5개 중 3개와 같은 화면을 엽니다.</li>
+<li><b>동작 버튼이 한 줄에 최대 7개</b> — ＋ 폴더 · ＋ 서비스 · 한 대씩 고정 · 이름 바꾸기 · 폴더 삭제 · ⚙ 설정 · 법인 항목 정리.</li>
+<li><b>검토 탭 카드 8종</b> — 드리프트 · 유령 키 · 법인 바뀜 · 없는 서비스 고정 · 태그 모호 · 옛 키 고정 · 규칙 겹침 · 불필요한 고정. 0건도 카드가 뜹니다.</li>
+<li><b>설정이 운영 화면에 섞임</b> — 소속 규칙(3종 추가 · 대상 바꾸기 · 지우기) · 태그 카테고리 · 전역 서비스 추가 · 수정 · 삭제 · 법인 전용 연결 · 폴더 만들기 · 이름 바꾸기 · 걷어 내기 · 등록 해제 법인 정리 · 저장소 초기화.</li>
+<li><b>같은 목록 두 번</b> — 서비스별 축의 왼쪽 전역 서비스 목록과 매트릭스 행.</li>
+<li><b>‘⚙ 설정’ 이 이미 다른 뜻</b> — 지금은 서비스 하나의 속성 카드를 여는 버튼입니다. 화면 전체 설정 버튼을 만들면 이름이 겹칩니다.</li>
+</ol>
+</section>
+
+<section style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="padding: 12px 16px; border-bottom: 1px solid #1f2a40; font-weight: 600">두 안 비교</div>
+<div style="overflow-x: auto">
+<table style="width: 100%; min-width: 620px; border-collapse: collapse; font-size: 13px">
+<thead><tr style="background: #0f1626; color: #8b9bb4; text-align: left; font-size: 12px">
+<th style="padding: 9px 12px; font-weight: 600">항목</th><th style="padding: 9px 12px; font-weight: 600">지금</th><th style="padding: 9px 12px; font-weight: 600">A안 — 설정 분리 + 탭 통합</th><th style="padding: 9px 12px; font-weight: 600">B안 — 한 목록 + 드로어</th>
+</tr></thead>
+<tbody>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px; color: #8b9bb4">머리 버튼</td><td style="padding: 9px 12px">3 + 설명 두 단락</td><td style="padding: 9px 12px">새로고침 ▾ · CSV · 설정</td><td style="padding: 9px 12px">A안과 같음 + 정리할 것</td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px; color: #8b9bb4">화면 축</td><td style="padding: 9px 12px">탭 2(서비스별 · 법인별)</td><td style="padding: 9px 12px">탭 2 유지</td><td style="padding: 9px 12px">없앰 → ‘묶어 보기’ 고르기</td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px; color: #8b9bb4">KPI · 보기 탭</td><td style="padding: 9px 12px">5 · 5</td><td style="padding: 9px 12px">3 · 2(서비스 · 정리할 것)</td><td style="padding: 9px 12px">요약 한 줄 · 탭 없음</td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px; color: #8b9bb4">왼쪽 트리</td><td style="padding: 9px 12px">법인 › 폴더 › 서비스</td><td style="padding: 9px 12px">유지(폴더 편집은 설정으로)</td><td style="padding: 9px 12px">없앰 → 표 안 묶음 행</td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px; color: #8b9bb4">서비스 편집</td><td style="padding: 9px 12px">‘⚙ 설정’ 카드가 표를 밀어냄</td><td style="padding: 9px 12px">행 끝 ‘편집’ → 작은 창</td><td style="padding: 9px 12px">드로어의 ‘속성’ 탭</td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px; color: #8b9bb4">검토 카드 8종</td><td style="padding: 9px 12px">0건도 표시</td><td style="padding: 9px 12px">건수 있는 것만 · 0건은 한 줄</td><td style="padding: 9px 12px">A안과 같음(드로어 안)</td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px; color: #8b9bb4">바뀌는 코드(추정)</td><td style="padding: 9px 12px">—</td><td style="padding: 9px 12px">화면 3파일 재배치 + 설정 화면 1개 · 서버 변경 없음</td><td style="padding: 9px 12px">A안 + 트리 대신 묶음 표 · 드로어 새로 · 서버 변경 없음</td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px; color: #8b9bb4">익숙함</td><td style="padding: 9px 12px">—</td><td style="padding: 9px 12px">지금 동선 그대로</td><td style="padding: 9px 12px">트리로 고르던 동선이 바뀜</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 12px 16px; font-size: 13px; line-height: 1.6; color: #c8d6e8">
+<div style="font-weight: 600; color: #e6edf6; margin-bottom: 4px">두 안 모두 그대로 지키는 것</div>
+권한 판정(법인 쓰기 범위 · 전체 범위 관리자) · 못 읽은 값 ‘—’ · 주의 문구의 내용 · CSV · 입력 다시 읽기 상한 · 도구 키 <span style="font-family: 'JetBrains Mono', monospace">svc-inventory</span>. 설정 화면 주소는 <span style="font-family: 'JetBrains Mono', monospace">#/tools/svc-inventory/settings</span>(포탈 서비스 상태와 같은 꼴)입니다.
+</section>
+</div>
+
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2180}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

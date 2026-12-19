@@ -159,7 +159,7 @@ adminRouter.get('/audit', adminOnly, auditFullScope, (req, res) => {
   res.json(listAudit({ limit: req.query.limit, offset: req.query.offset, user: req.query.user, q: req.query.q, result: typeof req.query.result === 'string' ? req.query.result : '' }));
 });
 
-// v3.101(결정 D12 — 보관 3년): 지금 파일에서 밀려난 줄을 담은 달별 보관 파일. 목록과 한 달치 내려받기 — 감사 로그와 같은 게이트.
+// v3.102(결정 D12 — 보관 3년): 지금 파일에서 밀려난 줄을 담은 달별 보관 파일. 목록과 한 달치 내려받기 — 감사 로그와 같은 게이트.
 //   내려받기는 민감한 조회(D11)라 미들웨어가 '내보내기 · 내려받기' 줄을 남긴다. 달은 YYYY-MM 형식만(경로 조각 거부 — auditArchivePath).
 adminRouter.get('/audit/archive', adminOnly, auditFullScope, (_req, res) => {
   res.set('Cache-Control', 'no-store').json({ ok: true, retentionDays: AUDIT_RETENTION_DAYS, files: listAuditArchive() });

@@ -1381,7 +1381,7 @@ export function registerBmFolders(api) {
           }
           // 서비스 인벤토리의 물리서버 폴더 규칙도 함께 옮긴다 — 아무것도 쓰기 전에 옮길 수 있는지 먼저 본다(2차 반증 2: 바뀐 경로에 다른 규칙이 있으면 옮기던 규칙을 버리고도 '옮겼다' 고 했다)
           const pre = svcRulePlan(corp, p.value, swap);
-          if (pre.collide.length) return res.status(409).json({ ok: false, reason: `서비스 인벤토리의 물리서버 폴더 규칙 ‘${pre.collide.slice(0, 3).join(', ')}’ 이(가) 이미 있어 이름을 바꾸면 규칙이 겹칩니다 — 서비스 인벤토리 › 소속 규칙에서 먼저 정리하십시오.` });
+          if (pre.collide.length) return res.status(409).json({ ok: false, reason: `서비스 인벤토리의 물리서버 폴더 규칙 ‘${pre.collide.slice(0, 3).join(', ')}’ 이(가) 이미 있어 이름을 바꾸면 규칙이 겹칩니다 — 서비스 인벤토리 › 설정 › 소속 규칙에서 먼저 정리하십시오.` });
           if (pre.n && !userToolAllowed(user, 'svc-inventory')) return res.status(403).json({ ok: false, error: 'forbidden', reason: `이 폴더를 가리키는 서비스 인벤토리 규칙 ${pre.n}개도 바뀌어야 하는데 서비스 인벤토리 도구 접근이 없습니다 — 관리자에게 요청하십시오.` });
           if (pre.unreadable) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: '서비스 인벤토리 저장소를 읽지 못해 그 규칙을 함께 옮길 수 없습니다 — 이름을 바꾸면 서비스 소속이 풀릴 수 있어 막았습니다.' });
           const r1 = mutateMain((d) => {

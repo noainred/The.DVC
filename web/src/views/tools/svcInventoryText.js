@@ -295,7 +295,7 @@ export function writeResultNote(okText, result) {
   }
   if (typeof r.moved === 'number') {
     const c = n0(r.conflicts); const o = n0(r.otherCorp);
-    const why = [c ? `서비스가 다른 ${c}건(충돌 행에서 고르십시오)` : '', o ? `새 키가 다른 법인에 고정된 ${o}건(법인 불일치 — 검토 탭)` : ''].filter(Boolean).join(' · ');
+    const why = [c ? `서비스가 다른 ${c}건(충돌 행에서 고르십시오)` : '', o ? `새 키가 다른 법인에 고정된 ${o}건(법인 불일치 — 정리할 것)` : ''].filter(Boolean).join(' · ');
     if (!r.moved && !n0(r.dropped)) return { ok: false, warn: true, text: why ? `옮긴 것이 없습니다 — ${why}은 옮기지 않았습니다.` : '옮길 옛 키 고정이 없습니다.' };
     if (why) return { ok: true, warn: true, text: `${okText} 단, ${why}은 옮기지 않았습니다.` };
   }
@@ -305,3 +305,173 @@ export function writeResultNote(okText, result) {
 
 /** CSV 파일 이름. */
 export const csvNameOf = (d = new Date()) => `svc-inventory-${dayStamp(d)}.csv`;   // 사용자 로컬 날짜(UTC 날짜 금지 — v2.582 BUG-3)
+
+// ── v3.101 메뉴 단순화(시안 docs/design/svc-inventory-simplify · 사용자 컨펌 'A안 + 드로어') ─────────────────────────
+
+/** 주소(해시) — '#/tools/svc-inventory' 본 화면 · '…/settings/<절>[/<법인>]' 설정. 도구 키는 바꾸지 않는다(권한 파일의 값). */
+export const SVCINV_BASE = Object.freeze(['tools', 'svc-inventory']);
+/** 설정 화면의 절 — [키, 제목, 바꿀 수 있는 사람]. 권한 판정은 서버(canWrite · 법인 writable · canFleet)가 하고 이 글은 안내만 한다. */
+export const SETTINGS_SECTIONS = Object.freeze([
+  ['rules', '소속 규칙', '법인 쓰기 범위'],
+  ['globals', '전역 서비스', '전체 범위 관리자 · 연결은 법인 쓰기 범위'],
+  ['folders', '폴더', '법인 쓰기 범위'],
+  ['tags', '태그 카테고리', '전체 범위 관리자'],
+  ['maint', '유지 관리', '전체 범위 관리자'],
+]);
+const SECTION_KEYS = SETTINGS_SECTIONS.map(([k]) => k);
+const segsOf = (hash) => String(hash || '').replace(/^#\/?/, '').split('/').filter(Boolean);
+/** 해시 → { view: 'main' } | { view: 'settings', section, corp }. 모르는 절은 첫 절 · 다른 도구 주소 · 깨진 인코딩은 본 화면(딥링크로 화면이 깨지지 않게). */
+export function svcInvRouteOf(hash) {
+  const s = segsOf(hash);
+  if (s[0] !== SVCINV_BASE[0] || s[1] !== SVCINV_BASE[1] || s[2] !== 'settings') return { view: 'main', section: '', corp: '' };
+  const section = SECTION_KEYS.includes(s[3]) ? s[3] : SECTION_KEYS[0];
+  let corp = '';
+  if (s[4] && (section === 'rules' || section === 'folders')) { try { corp = decodeURIComponent(s.slice(4).join('/')); } catch { corp = ''; } }
+  return { view: 'settings', section, corp };
+}
+/** 보기 → 해시. 법인은 소속 규칙 · 폴더 절에만 싣는다. */
+export function svcInvHashOf(view = 'main', section = '', corp = '') {
+  const b = `#/${SVCINV_BASE.join('/')}`;
+  if (view !== 'settings') return b;
+  const sec = SECTION_KEYS.includes(section) ? section : SECTION_KEYS[0];
+  let tail = '';
+  // 짝 없는 서로게이트가 든 vCenter id(옛 가져오기로 있을 수 있다 — registry.js)는 encodeURIComponent 가 던진다 — 렌더 중 화면 전체가 깨지지 않게 법인을 빼고 연다(반증 5).
+  if (corp && (sec === 'rules' || sec === 'folders')) { try { tail = `/${encodeURIComponent(corp)}`; } catch { tail = ''; } }
+  return `${b}/settings/${sec}${tail}`;
+}
+
+/**
+ * '정리할 것' — 미지정(대) · 매핑 안 된 값(건) · 검토(건, reviewSummary 와 같은 것)를 한 수로(예전 KPI 3장 · 탭 3개를 합친 것).
+ * 단위가 섞이므로 부제에 나눠 적는다. 불필요한 고정 · 옛 키 고정은 소속을 바꾸지 않아 예전처럼 수에 넣지 않는다(카드는 정리할 것 안에 있다).
+ */
+export function todoSummary(q = {}) {
+  const review = reviewSummary(q);
+  const un = n0(q.unassigned); const um = n0(q.unmapped);
+  const parts = [un ? `미지정 ${un}대` : '', um ? `매핑 안 된 값 ${um}` : '', review.n ? `검토 ${review.n}` : ''].filter(Boolean);
+  // 수에 넣지 않지만 '정리할 것' 안에 카드로 보이는 것 — 부제에서 숨기면 KPI(0 · 초록)와 카드가 어긋나 보인다(반증 2 · 예전 '검토 필요' 부제의 판정 보류 문구 복원).
+  const info = [n0(q.ghostsHeld) ? `판정 보류 ${n0(q.ghostsHeld)}` : '', n0(q.redundant) ? `불필요한 고정 ${n0(q.redundant)}` : '', n0(q.aliasPins) ? `옛 키 고정 ${n0(q.aliasPins)}` : '', n0(q.orphaned) ? `등록 해제 법인 고정 ${n0(q.orphaned)}` : ''].filter(Boolean);
+  const meta = `${parts.length ? parts.join(' · ') : '정리할 것 없음'}${info.length ? ` (${info.join(' · ')} — 수에 넣지 않음)` : ''}`;
+  return { n: un + um + review.n, unassigned: un, unmapped: um, review, meta };
+}
+
+/**
+ * 화면 위 '확인할 것' 띠의 항목(순수) — 예전에는 띠가 한 장씩 쌓였다. 문구는 예전 띠 그대로(text)이고 접힌 줄에는 짧은 말(short)만.
+ * 저장 대기(storeUnsaved — 데이터 손실 위험) · 재조회 실패 · 작업 결과는 여기에 넣지 않는다(따로 그대로 보인다).
+ */
+export function noticeItems(meta = {}, corpName = (x) => x) {
+  const out = [];
+  if (meta?.bmFoldersUnread) out.push({ key: 'bmf', short: '물리서버 폴더 못 읽음', text: '물리서버 폴더 저장소를 읽지 못해 물리서버 폴더 규칙을 지금 판정에 쓰지 못합니다 — 그 규칙이 있는 법인의 베어메탈은 ‘확인 안 됨’ 으로 표시하고, 그 동안 불필요한 고정 · 드리프트로 묻지 않습니다. 저장소 상태는 특수 기능 › Bare Metal Server 에서 확인합니다(복원 · 초기화는 전체 범위 관리자).' });
+  const unread = Array.isArray(meta?.unreadCorps) ? meta.unreadCorps : [];
+  if (unread.length) out.push({ key: 'unread', short: `못 읽는 법인 ${unread.length}곳`, text: `지금 읽지 못하는 법인 ${unread.length}곳(${unread.slice(0, 5).map(corpName).join(', ')}) — 그 법인의 사용률은 지금 값이 아니라 ‘오래됨’ 으로 빠지고, 그 법인의 고정은 유령으로 보지 않습니다(판정 보류).` });
+  const held = Array.isArray(meta?.heldCorps) ? meta.heldCorps : [];
+  if (held.length) out.push({ key: 'held', short: `첫 수집 전 · 꺼진 법인 ${held.length}곳`, text: `${heldCorpsText(held, corpName)} — 그 법인의 VM 은 합계 · 매트릭스에 없고(‘…’ 칸 · 베어메탈만 있으면 숫자에 ‘?’), 그 법인의 고정은 유령으로 보지 않습니다(판정 보류).` });
+  const un = uncheckedBannerText(meta?.uncheckedBy);
+  if (un) {
+    const total = Object.values(meta.uncheckedBy).reduce((a, n) => a + n0(n), 0);
+    out.push({ key: 'unchecked', short: `확인 안 됨 ${total}대`, text: un });
+  }
+  return out;
+}
+
+/**
+ * 좁은 화면(트리가 위로 쌓이는 폭)에서 트리 대신 쓰는 고르기 상자의 항목(순수) — 전체 · 법인 · 법인 › 폴더 · 법인 › (미지정) · (법인 미지정).
+ * 서비스는 넣지 않는다(수백 개 — 아래 표에서 고른다). 항목은 트리 선택과 같은 모양(sel)을 그대로 들고, 상자 값은 **항목 번호**다 —
+ * 예전에는 'f:법인:경로' 문자열을 첫 ':' 에서 잘랐는데 vCenter id 에는 ':' 가 허용돼('corp' · 'corp:dr') 다른 법인이 골라졌다(반증 7).
+ * @returns {{label:string, sel:{type:string, corp?:string, path?:string}}[]}
+ */
+export function narrowOptions(corps = [], servicesOf = () => [], noCorp = null) {
+  const out = [];
+  let total = 0;
+  const rows = [];
+  for (const c of corps || []) {
+    const svcs = servicesOf(c.vcenterId) || [];
+    const tree = folderTreeOf(c, svcs);
+    const un = n0(c.unassigned?.n?.total);
+    total += tree.n + un;
+    const nm = String(c.name || c.vcenterId || '').replace(/^vcenter-/, '');
+    rows.push({ label: `${nm} (${tree.n + un})`, sel: { type: 'corp', corp: c.vcenterId } });
+    const walk = (node) => { for (const ch of node.children) { rows.push({ label: `${nm} › ${ch.path.split('\\').join(' › ')} (${ch.n})`, sel: { type: 'folder', corp: c.vcenterId, path: ch.path } }); walk(ch); } };
+    walk(tree);
+    if (un) rows.push({ label: `${nm} › (미지정) (${un})`, sel: { type: 'un', corp: c.vcenterId } });
+  }
+  const nc = n0(noCorp?.n?.total);
+  total += nc;
+  out.push({ label: `전체 법인 (${total})`, sel: { type: 'all' } }, ...rows);
+  if (nc) out.push({ label: `(법인 미지정) (${nc})`, sel: { type: 'un', corp: '' } });
+  return out;
+}
+/**
+ * 트리 선택 → 고르기 상자 항목 번호(없으면 -1 — 화면은 '고르십시오' 를 보인다. 없는 값을 주면 브라우저가 첫 항목을 보여 '전체 법인' 을 골라도 바뀌지 않는다).
+ * 서비스를 고른 상태는 그 서비스의 폴더(루트면 법인)로 보인다 — 상자에 서비스가 없다.
+ */
+export function narrowIndexOf(opts = [], sel = null, services = []) {
+  let t = sel && sel.type ? sel : { type: 'all' };
+  if (t.type === 'svc') { const s = (services || []).find((x) => x.id === t.id); t = s?.path ? { type: 'folder', corp: t.corp, path: s.path } : { type: 'corp', corp: t.corp }; }
+  return (opts || []).findIndex(({ sel: o }) => o.type === t.type && (t.type === 'all' || (o.corp === (t.corp || '') && (t.type !== 'folder' || o.path === t.path))));
+}
+
+/**
+ * 트리 선택을 **지금 있는 것**으로 보정(순수 — 렌더마다 부른다). 설정에서 폴더 이름을 바꾸거나 지우고 · 법인 항목을 정리하고 · 다른 사람이 동시에 지우면
+ * 선택이 사라진 것을 가리켜 목록이 비고 경로 표시에 옛 이름이 남았다(반증 1). 폴더는 가장 가까운 살아 있는 위 폴더로, 없으면 법인으로, 법인이 없으면 전체로.
+ * 맞으면 **같은 객체**를 돌려준다(useMemo 의존이 매번 바뀌지 않게).
+ */
+export function liveSel(sel, corps = [], services = []) {
+  if (!sel || sel.type === 'all') return sel || { type: 'all' };
+  if (sel.type === 'un' && !sel.corp) return sel;
+  const c = (corps || []).find((x) => x.vcenterId === sel.corp);
+  if (!c) return { type: 'all' };
+  if (sel.type === 'corp' || sel.type === 'un') return sel;
+  if (sel.type === 'svc') return (services || []).some((s) => s.id === sel.id && s.corp === sel.corp) ? sel : { type: 'corp', corp: sel.corp };
+  if (sel.type === 'folder') {
+    const known = [...(c.folders || []), ...(services || []).filter((s) => s.corp === sel.corp).map((s) => s.path)].filter(Boolean);
+    const alive = (p) => known.some((k) => k === p || k.startsWith(`${p}\\`));   // 트리는 중간 폴더도 노드로 만든다(folderTreeOf ensure)
+    let p = String(sel.path || '');
+    while (p) {
+      if (alive(p)) return p === sel.path ? sel : { type: 'folder', corp: sel.corp, path: p };
+      const i = p.lastIndexOf('\\'); p = i > 0 ? p.slice(0, i) : '';
+    }
+    return { type: 'corp', corp: sel.corp };
+  }
+  return { type: 'all' };
+}
+
+/** 폴더 이름 바꾸기 뒤 선택이 새 이름을 따라가게(순수 — 그 폴더와 아래 폴더). 예전 화면은 r.result.to 로 옮겼다. */
+export function selAfterRename(sel, corp, from, to) {
+  if (!sel || sel.type !== 'folder' || sel.corp !== corp || !from || !to || from === to) return sel;
+  if (sel.path === from) return { ...sel, path: to };
+  if (sel.path.startsWith(`${from}\\`)) return { ...sel, path: `${to}${sel.path.slice(from.length)}` };
+  return sel;
+}
+
+/** 드로어 '소속 근거' — 이 서비스를 가리키는 법인 규칙(서버가 준 법인 행에서 고르기만 한다 · 판정 복제 아님). */
+export function rulesForService(corpRow, serviceId) {
+  if (!corpRow || !serviceId) return [];
+  const mine = (r) => r && r.serviceId === serviceId;
+  return [
+    ...(corpRow.bmFolderRules || []).filter(mine).map((r) => ({ kind: '물리서버 폴더', value: String(r.prefix).split('\\').join(' › ') })),
+    ...(corpRow.folderRules || []).filter(mine).map((r) => ({ kind: 'vCenter 폴더 접두', value: r.prefix })),
+    ...(corpRow.aliases || []).filter(mine).map((a) => ({ kind: a.kind === 'scan' ? '스캔 라벨 별칭' : '태그 별칭', value: a.value })),
+    ...(corpRow.nameRules || []).filter(mine).map((r) => ({ kind: `이름 ${r.match === 'prefix' ? '접두' : r.match === 'suffix' ? '접미' : '포함'}`, value: r.value })),
+  ];
+}
+
+/**
+ * '정리할 것' 에서 0건인 종류의 이름(순수 — 큐 상세 응답 q). 카드 대신 한 줄로 '확인했고 없음' 을 남긴다.
+ * 수는 서버가 준 전체 수(…N · n)를 먼저 보고, 옛 응답이면 실린 행으로 센다.
+ */
+export function emptyKindsOf(q = {}) {
+  const len = (x) => (Array.isArray(x) ? x.length : 0);
+  const kinds = [
+    ['미지정', len(q.unassigned)],
+    ['매핑 안 된 값', len(q.unmapped)],
+    ['드리프트', q.driftN ?? len(q.drift)],
+    ['고정한 뒤 법인이 바뀐 구성원', q.mismatchN ?? len(q.mismatch)],
+    ['없는 서비스를 가리키는 고정', len(q.dangling)],
+    ['유령 키', n0(q.ghostsN ?? len(q.ghosts)) + n0(q.ghostsHeldN ?? len(q.ghostsHeld))],
+    ['옛 키 고정', n0(q.aliasPins?.n)],
+    ['태그 모호', n0(q.tagAmbiguous?.n)],
+    ['규칙 겹침', n0(q.ruleOverlap?.n)],
+    ['불필요한 고정', n0(q.redundant?.n)],
+  ];
+  return kinds.filter(([, n]) => !n0(n)).map(([l]) => l);
+}

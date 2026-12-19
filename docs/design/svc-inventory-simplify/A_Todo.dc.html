@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>A안 — 법인별 정리할 것</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button,select{font-family:inherit}
+</style>
+</helmet>
+<div style="min-height: 860px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">서비스 인벤토리</h1>
+<span style="font-size: 13px; color: #8b9bb4; flex: 1 1 320px; min-width: 0">VM 과 베어메탈을 서비스 단위로 묶어 봅니다 · <a href="#">읽는 법</a></span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">새로고침 ▾</button>
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">CSV</button>
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #3b82f6; border-radius: 8px; font-size: 13px">설정</button>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<div role="group" aria-label="보는 방식" style="display: inline-flex; background: #0f1626; border: 1px solid #243049; border-radius: 9px; padding: 3px">
+<button type="button" style="padding: 6px 12px; background: transparent; color: #8b9bb4; border: 0; border-radius: 6px; font-size: 13px">서비스별(전 법인)</button>
+<button type="button" aria-pressed="true" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 6px; font-size: 13px; font-weight: 600">법인별</button>
+</div>
+<span style="font-size: 13px; color: #8b9bb4">전체 법인 › <b style="color: #e6edf6">ap-northeast-01</b></span>
+<span style="flex: 1"></span>
+<div role="tablist" style="display: inline-flex; gap: 4px">
+<button type="button" role="tab" aria-selected="false" style="padding: 6px 12px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 7px; font-size: 13px">서비스 18</button>
+<button type="button" role="tab" aria-selected="true" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600">정리할 것 12</button>
+</div>
+</div>
+
+<div style="font-size: 13px; color: #8b9bb4; line-height: 1.55">지금의 ‘미지정 · 매핑 안 된 값 · 검토’ 세 탭과 검토 카드 8종을 한 목록으로 모았습니다. <b style="color: #e6edf6">건수가 있는 묶음만 펼쳐</b> 보이고, 0건 묶음은 맨 아래 한 줄로 접습니다. 순서는 ‘사람이 고를 것’ → ‘정리하면 끝나는 것’.</div>
+
+<section style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding: 11px 16px; border-bottom: 1px solid #1f2a40">
+<b>미지정 — 출처별 묶음</b><span style="color: #f5b544; font-weight: 700">9대 · 3묶음</span>
+<span style="font-size: 12px; color: #8b9bb4; flex: 1 1 300px; min-width: 0">묶음 단위로 서비스에 연결하면 같은 출처의 서버가 앞으로도 자동으로 들어옵니다</span>
+</div>
+<div style="overflow-x: auto">
+<table style="width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px">
+<thead><tr style="background: #0f1626; color: #8b9bb4; text-align: left; font-size: 12px"><th style="padding: 8px 12px; font-weight: 600">출처</th><th style="padding: 8px 12px; font-weight: 600">대수</th><th style="padding: 8px 12px; font-weight: 600">예</th><th style="padding: 8px 12px; font-weight: 600">연결할 서비스</th></tr></thead>
+<tbody>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px">vCenter 폴더 <span style="font-family: 'JetBrains Mono', monospace; color: #c8d6e8">/Sandbox</span></td><td style="padding: 9px 12px">5</td><td style="padding: 9px 12px; font-size: 12px; color: #8b9bb4">sbx-01 · sbx-02 · sbx-07 …</td><td style="padding: 9px 12px"><div style="display: flex; gap: 6px; flex-wrap: wrap"><select aria-label="연결할 서비스" style="padding: 5px 8px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 6px; font-size: 12px"><option>서비스 고르기</option></select><button type="button" style="padding: 5px 10px; background: #3b82f6; color: #fff; border: 0; border-radius: 6px; font-size: 12px">연결</button></div></td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px">vCenter 폴더 <span style="font-family: 'JetBrains Mono', monospace; color: #c8d6e8">/Temp/migration</span></td><td style="padding: 9px 12px">3</td><td style="padding: 9px 12px; font-size: 12px; color: #8b9bb4">mig-app-01 · mig-db-01 …</td><td style="padding: 9px 12px"><div style="display: flex; gap: 6px; flex-wrap: wrap"><select aria-label="연결할 서비스" style="padding: 5px 8px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 6px; font-size: 12px"><option>서비스 고르기</option></select><button type="button" style="padding: 5px 10px; background: #3b82f6; color: #fff; border: 0; border-radius: 6px; font-size: 12px">연결</button></div></td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px">이름만 있음(폴더 · 라벨 · 태그 없음)</td><td style="padding: 9px 12px">1</td><td style="padding: 9px 12px; font-size: 12px; color: #8b9bb4">tmp-vm-0419</td><td style="padding: 9px 12px"><button type="button" style="padding: 5px 10px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 6px; font-size: 12px">한 대씩 고정</button></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding: 11px 16px; border-bottom: 1px solid #1f2a40">
+<b>드리프트 — 고정과 자동 판정이 다름</b><span style="color: #fca5a5; font-weight: 700">2건</span>
+<span style="font-size: 12px; color: #8b9bb4; flex: 1 1 300px; min-width: 0">어느 쪽도 조용히 이기지 않습니다 — 고릅니다</span>
+</div>
+<div style="overflow-x: auto">
+<table style="width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px">
+<thead><tr style="background: #0f1626; color: #8b9bb4; text-align: left; font-size: 12px"><th style="padding: 8px 12px; font-weight: 600">구성원</th><th style="padding: 8px 12px; font-weight: 600">고정한 서비스</th><th style="padding: 8px 12px; font-weight: 600">자동 판정</th><th style="padding: 8px 12px; font-weight: 600">고르기</th></tr></thead>
+<tbody>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px"><b>app-ap-0012</b><div style="font-size: 12px; color: #8b9bb4">VM · 고정 12/15</div></td><td style="padding: 9px 12px">ERP</td><td style="padding: 9px 12px">개발·테스트 <span style="font-size: 12px; color: #8b9bb4">(폴더 /Dev)</span></td><td style="padding: 9px 12px"><div style="display: flex; gap: 6px; flex-wrap: wrap"><button type="button" style="padding: 5px 10px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 6px; font-size: 12px">자동으로 되돌리기</button><button type="button" style="padding: 5px 10px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 6px; font-size: 12px">고정 유지</button></div></td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td style="padding: 9px 12px"><b>monitor-ap-0019</b><div style="font-size: 12px; color: #8b9bb4">VM · 고정 12/15</div></td><td style="padding: 9px 12px">ERP</td><td style="padding: 9px 12px">개발·테스트 <span style="font-size: 12px; color: #8b9bb4">(폴더 /Dev)</span></td><td style="padding: 9px 12px"><div style="display: flex; gap: 6px; flex-wrap: wrap"><button type="button" style="padding: 5px 10px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 6px; font-size: 12px">자동으로 되돌리기</button><button type="button" style="padding: 5px 10px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 6px; font-size: 12px">고정 유지</button></div></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 11px 16px">
+<b>불필요한 고정 — 고정과 자동 판정이 같음</b><span style="font-weight: 700">1건</span>
+<span style="font-size: 12px; color: #8b9bb4; flex: 1 1 300px; min-width: 0">지워도 소속이 바뀌지 않습니다 · web-ap-0006 → 웹 포털</span>
+<button type="button" style="padding: 5px 10px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 6px; font-size: 12px">1건 지우기</button>
+</div>
+</section>
+
+<details style="background: #111726; border: 1px dashed #243049; border-radius: 12px; padding: 10px 16px; font-size: 13px; color: #8b9bb4">
+<summary style="cursor: pointer">0건인 묶음 7개 — 매핑 안 된 값 · 유령 키 · 법인 바뀜 · 없는 서비스 고정 · 태그 모호 · 옛 키 고정 · 규칙 겹침</summary>
+<div style="padding-top: 8px; line-height: 1.6">펼치면 각 묶음의 뜻 한 줄과 ‘0건’ 을 보입니다. 건수가 생기면 위로 올라와 펼쳐집니다(지금 검토 카드의 문구 · 버튼은 그대로 옮김).</div>
+</details>
+
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 11px 16px; font-size: 13px; color: #c8d6e8; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center">
+<span style="flex: 1 1 360px; min-width: 0">규칙으로 한꺼번에 해결하는 편이 나으면 — 예: <span style="font-family: 'JetBrains Mono', monospace">/Sandbox</span> 폴더 전체를 한 서비스로</span>
+<a href="#" style="font-size: 13px">설정 › 소속 규칙에서 폴더 규칙 만들기 →</a>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

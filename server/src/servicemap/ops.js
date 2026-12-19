@@ -109,7 +109,7 @@ export const CORP_OPS = {
         const ac = aliasConflict(c, n.value, s.id); if (ac) return ac;
         // 옛 이름이 다른 서비스의 별칭이기도 하면(검사 전 옛 데이터) 개명하는 순간 그 별칭이 살아나 구성원이 그 서비스로 옮겨 간다(반증 4) — 사람이 먼저 정리한다.
         const shadow = aliasOwnerOf(c, old, s.id);
-        if (shadow) return err(`옛 이름 '${old}' 은(는) 서비스 '${svcIn(c, shadow.serviceId)?.name || '?'}' 의 ${KIND_TEXT[shadow.kind] || ''} 별칭이기도 합니다 — 이름을 바꾸면 그 별칭이 살아나 '${old}' 로 걸리던 구성원이 그 서비스로 옮겨 갑니다. 소속 규칙 탭에서 그 별칭을 먼저 정리하십시오`, 409);
+        if (shadow) return err(`옛 이름 '${old}' 은(는) 서비스 '${svcIn(c, shadow.serviceId)?.name || '?'}' 의 ${KIND_TEXT[shadow.kind] || ''} 별칭이기도 합니다 — 이름을 바꾸면 그 별칭이 살아나 '${old}' 로 걸리던 구성원이 그 서비스로 옮겨 갑니다. 설정 › 소속 규칙에서 그 별칭을 먼저 정리하십시오`, 409);
       }
       s.name = n.value;
       // 개명하면 옛 이름으로 걸리던 스캔 라벨·태그 값 소속이 끊긴다(5차 반증 R3) — 화면이 영향 대수를 보이고 사람이 고른 종류만 별칭으로 남긴다.

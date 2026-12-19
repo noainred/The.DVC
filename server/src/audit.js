@@ -3,7 +3,7 @@
  * portal's write operations (VM 생성, 원격접속, 설정 변경 등)이 추적된다. Appended
  * to CONFIG_DIR/audit.ndjson (one JSON per line), capped to the most recent
  * AUDIT_MAX lines; older lines move to CONFIG_DIR/audit-archive/audit-YYYY-MM.ndjson
- * and are kept AUDIT_RETENTION_DAYS (v3.101 D12). Read-only viewing via the admin API.
+ * and are kept AUDIT_RETENTION_DAYS (v3.102 D12). Read-only viewing via the admin API.
  */
 
 import fs from 'node:fs';
@@ -19,14 +19,14 @@ import { envPositive } from './util/envNumber.js'; // v3.17.6: 양수 env 는 �
 const FILE = path.join(config.configDir, 'audit.ndjson');
 const MAX = envPositive(process.env.AUDIT_MAX, 20000);
 /**
- * v3.101(결정 D12 — 사용자 '작업 기록 보관 3년'): 줄 수 상한(MAX)을 넘어 앞에서 잘리는 줄은 **버리지 않고** 달별 보관 파일
+ * v3.102(결정 D12 — 사용자 '작업 기록 보관 3년'): 줄 수 상한(MAX)을 넘어 앞에서 잘리는 줄은 **버리지 않고** 달별 보관 파일
  *   (`audit-archive/audit-YYYY-MM.ndjson`)로 옮긴다. 보관 파일은 보관 기간(기본 1,095일 = 3년)이 지난 달만 지운다.
  *   지금 파일(audit.ndjson)은 예전처럼 최근 MAX 줄 — 화면 · 검색 · 로그인 기록 이관이 읽는 곳은 바뀌지 않는다.
  */
 const ARCHIVE_DIR = path.join(config.configDir, 'audit-archive');
 export const AUDIT_RETENTION_DAYS = envPositive(process.env.AUDIT_RETENTION_DAYS, 1095);
 const ARCHIVE_NAME_RE = /^audit-(\d{4})-(0[1-9]|1[0-2])\.ndjson$/;   // 달은 01~12 만(반증 3 — 00 · 13 을 받으면 1900년으로 계산돼 곧바로 지워졌다)
-// v3.101 작업 기록 전수: 결과 값(실패 · 거부 줄에만 싣는다)과 그 한글 표기. auditLine · listAudit · 미들웨어가 함께 쓰므로 맨 위에 둔다(TDZ).
+// v3.102 작업 기록 전수: 결과 값(실패 · 거부 줄에만 싣는다)과 그 한글 표기. auditLine · listAudit · 미들웨어가 함께 쓰므로 맨 위에 둔다(TDZ).
 export const AUDIT_RESULTS = new Set(['ok', 'denied', 'fail', 'error']);
 const RESULT_WORD = { denied: '거부', fail: '실패', error: '오류' };
 
@@ -131,7 +131,7 @@ export function logAudit(opts = {}, ...rest) {
 }
 
 /**
- * v3.101: 요청 하나의 '라우트가 이미 감사 줄을 남겼나' 표지. 실패 · 거부를 미들웨어가 자동으로 남기게 되면서, 실패를 직접 남기는
+ * v3.102: 요청 하나의 '라우트가 이미 감사 줄을 남겼나' 표지. 실패 · 거부를 미들웨어가 자동으로 남기게 되면서, 실패를 직접 남기는
  *   라우트(보안 자료 가져오기 '(실패)' 등 — 사유가 더 자세하다)와 두 줄이 됐다. 라우트가 남겼으면 미들웨어는 실패 줄을 더하지 않는다.
  *   성공 줄은 예전 규칙 그대로(라우트는 res.locals.auditDetail 로 한 줄에 싣는다 — 이 표지로 성공 줄을 빼지 않는다).
  */
@@ -155,13 +155,13 @@ function auditLine(opts, at) {
   return JSON.stringify({
     at,
     user: auditStr(user) || 'unknown',
-    // v3.101(반증 F1): action 도 상한 — describe() 의 대체값이 경로 전체를 담아, 실패 줄이 생긴 뒤 15KB 경로 한 번이 16KB 줄이 됐다(실측).
+    // v3.102(반증 F1): action 도 상한 — describe() 의 대체값이 경로 전체를 담아, 실패 줄이 생긴 뒤 15KB 경로 한 번이 16KB 줄이 됐다(실측).
     action: auditClip(auditStr(action)),
     target: auditClip(auditStr(target)),
     detail: auditClip(auditStr(detail)),
     ip: auditIpClip(auditStr(ip)),
     ...(xffStr ? { xff: xffStr } : {}),
-    // v3.101(작업 기록 전수): 실패 · 거부 줄만 결과를 싣는다(성공 줄은 예전 모양 그대로 — 화면 · 집계가 '결과 없음 = 성공' 으로 읽는다).
+    // v3.102(작업 기록 전수): 실패 · 거부 줄만 결과를 싣는다(성공 줄은 예전 모양 그대로 — 화면 · 집계가 '결과 없음 = 성공' 으로 읽는다).
     ...(AUDIT_RESULTS.has(result) && result !== 'ok' ? { result, status: auditStr(status).slice(0, 3) } : {}),
   }) + '\n';
 }
@@ -342,7 +342,7 @@ export function auditSkipped(method, urlPath) {
 }
 
 /**
- * v3.101(작업 기록 전수 — 사용자 '엣지에서 사용자가 추가/수정/삭제 등의 모든 작업을 기록'): 변경 요청은 **성공뿐 아니라 실패 · 거부도** 남긴다.
+ * v3.102(작업 기록 전수 — 사용자 '엣지에서 사용자가 추가/수정/삭제 등의 모든 작업을 기록'): 변경 요청은 **성공뿐 아니라 실패 · 거부도** 남긴다.
  *   예전에는 2xx 만 남겨 '권한 없는 계정이 무엇을 시도했나' · '삭제가 왜 안 됐나' 가 기록에 없었다.
  *   결과 판정은 이 함수 하나(상태 코드 → ok · denied · fail · error). 429(요청 제한)는 남기지 않는다 — 넘치는 요청을 줄마다 쓰면
  *   줄 수 상한(AUDIT_MAX)이 실제 작업 기록을 밀어낸다. 같은 이유로 실패 · 거부는 아래 합치기 창을 지난다.
@@ -358,7 +358,7 @@ export function auditResultOf(statusCode) {
 }
 
 /**
- * 실패 · 거부 합치기(v3.101 · 반증 F1 · F2 반영) — 로그인한 아무 계정이나 실패 줄을 만들 수 있으므로 줄 수 상한(AUDIT_MAX)을 지킨다.
+ * 실패 · 거부 합치기(v3.102 · 반증 F1 · F2 반영) — 로그인한 아무 계정이나 실패 줄을 만들 수 있으므로 줄 수 상한(AUDIT_MAX)을 지킨다.
  *   ① 열쇠는 **라우트 모양**(req.baseUrl + req.route.path — 맞는 라우트가 없으면 '(없는 경로)')이다. 원 경로를 열쇠로 쓰면 경로를 바꿔 가며
  *      요청마다 한 줄을 만들 수 있었다(반증 F1 실측 — 분당 1,800줄 · 11분에 2만 줄).
  *   ② 같은 열쇠는 창(60초) 안에서 첫 줄만 쓰고 나머지는 센다.
@@ -432,7 +432,7 @@ export function auditFailGate(key, line, now = Date.now()) {
 }
 
 /**
- * v3.101(결정 D11 — '쓰기 + 민감한 조회'): 조회 중에서 **데이터를 밖으로 가져가는 것**(내보내기 · 내려받기 파일)도 남긴다.
+ * v3.102(결정 D11 — '쓰기 + 민감한 조회'): 조회 중에서 **데이터를 밖으로 가져가는 것**(내보내기 · 내려받기 파일)도 남긴다.
  *   모든 조회를 남기면 상시 폴링이 기록을 덮어 정작 찾을 것이 묻힌다(D11 근거). 판정은 GET 경로 모양 하나:
  *   끝이 .csv · .xlsx · .txt · .zip · .ndjson, 또는 '/export' · '/download' · '/offline-export' 조각. 서식 견본(sample.csv)은 데이터가 아니라 뺀다.
  *   원격 접속 · 비밀 보기는 POST(티켓 발급 · reveal)라 이미 쓰기로 남는다.
@@ -452,7 +452,7 @@ export function auditSensitiveRead(method, urlPath) {
   return SENSITIVE_READ_RE.test(p) && !SENSITIVE_READ_SKIP_RE.test(p);
 }
 
-/** Express middleware: auto-logs mutating requests on a router(성공 · 실패 · 거부 — v3.101) · 민감한 조회(D11). */
+/** Express middleware: auto-logs mutating requests on a router(성공 · 실패 · 거부 — v3.102) · 민감한 조회(D11). */
 export function auditMiddleware(req, res, next) {
   const sensitiveRead = auditSensitiveRead(req.method, req.originalUrl.split('?')[0]);
   if (!sensitiveRead && !['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) return next();
@@ -501,7 +501,7 @@ export function listAudit({ limit = 100, offset = 0, user = '', q = '', result =
   try { lines = fs.readFileSync(FILE, 'utf8').split('\n').filter(Boolean); } catch { lines = []; }
   // ⚠ 읽기 소독 — 이미 저장된 오염 줄(위 주석의 사고)이 화면을 죽이지 않게 한다.
   //   과거 줄은 고칠 수 없으므로 **여기서 문자열로 되돌린다**(값은 지어내지 않는다).
-  // result · status 는 원본에서 떼고 아래에서 아는 값만 다시 싣는다(손으로 넣은 이상한 값이 화면에 가지 않게 — v3.101).
+  // result · status 는 원본에서 떼고 아래에서 아는 값만 다시 싣는다(손으로 넣은 이상한 값이 화면에 가지 않게 — v3.102).
   const clean = ({ result: _r, status: _s, ...e }) => ({
     ...e,
     user: auditStr(e.user) || 'unknown',
@@ -510,7 +510,7 @@ export function listAudit({ limit = 100, offset = 0, user = '', q = '', result =
     detail: auditStr(e.detail),
     ip: auditStr(e.ip),
     ...(e.xff != null ? { xff: auditStr(e.xff) } : {}),
-    // v3.101: 결과는 아는 값만(손으로 고친 줄 · 옛 줄의 이상한 값은 싣지 않는다 — 없으면 성공으로 읽는다).
+    // v3.102: 결과는 아는 값만(손으로 고친 줄 · 옛 줄의 이상한 값은 싣지 않는다 — 없으면 성공으로 읽는다).
     ...(AUDIT_RESULTS.has(_r) && _r !== 'ok' ? { result: _r, status: auditStr(_s).slice(0, 3) } : {}),
   });
   let items = lines.map((l) => { try { return clean(JSON.parse(l)); } catch { return null; } }).filter(Boolean).reverse();
