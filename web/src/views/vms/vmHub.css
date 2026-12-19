@@ -116,7 +116,7 @@
 /* 드로어 — 목록 위 오른쪽(640px) · 720 미만은 전체 화면 시트 + 아래 고정 버튼 줄.
    z-index 150/151: 드로어 안에서 여는 공용 Modal(200 — 사양 변경 · 콘솔 · 메트릭 · 축소 근거)이 위에 오게, 고정 머리줄(40)보다는 위. */
 .vmh-drawer-overlay { position: fixed; inset: 0; background: rgba(5, 8, 15, 0.45); z-index: 150; }
-.vmh-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100vw); z-index: 151; display: flex; flex-direction: column; min-width: 0;
+.vmh-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100%); z-index: 151; display: flex; flex-direction: column; min-width: 0;
   background: var(--bg-soft); border-left: 1px solid var(--border); box-shadow: -12px 0 40px rgba(0, 0, 0, 0.5); outline: none; }
 .vmh-dh { padding: 14px 18px 10px; border-bottom: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .vmh-dh .ttl { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -163,7 +163,7 @@
 .vmh-df a { text-decoration: none; }
 .vmh-df .muted-key { margin-left: auto; color: var(--text-faint); font-family: var(--mono); white-space: nowrap; }
 @media (max-width: 719px) {
-  .vmh-drawer { width: 100vw; border-left: 0; }
+  .vmh-drawer { width: 100%; border-left: 0; }   /* v3.101: 100vw 는 세로 스크롤 막대(Windows 15px)까지 넣어 드로어 왼쪽 15px 가 화면 밖으로 잘렸다 — 고정 위치의 100% 는 막대를 뺀 폭(400 실측) */
   .vmh-dh { padding: 12px 14px 10px; }
   .vmh-acts { padding: 10px 14px; }
   .vmh-db { padding: 12px 14px 16px; }

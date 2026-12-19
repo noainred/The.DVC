@@ -110,13 +110,16 @@ describe('D5 · D8 사유 문구', () => {
 
 describe('화면 배선(소스 — 컴포넌트를 두 번 그리는 시험은 DOM 이 없어 못 한다 · Chromium 으로 실측함)', () => {
   const ui = stripComments(fs.readFileSync(new URL('./SvcInventory.jsx', import.meta.url), 'utf8'));
+  // v3.101: 서비스 속성 카드(AttrCard)는 서비스 상세 드로어의 '속성' 탭으로 옮겼다 — 카드 안 규칙은 그 파일에서 본다
+  const drawer = stripComments(fs.readFileSync(new URL('./svcInventory/SvcDrawer.jsx', import.meta.url), 'utf8'));
   it('W3: 늦게 끝난 저장은 그 서비스 카드만 닫는다(함수형 갱신) · 삭제도 그 서비스가 골라져 있을 때만 선택을 옮긴다', () => {
     expect(ui).toMatch(/onClose=\{\(id\) => setAttrFor\(\(cur\) => \(cur === id \? '' : cur\)\)\}/);
     expect(ui).toMatch(/setSel\(\(cur\) => \(cur\.type === 'svc' && cur\.id === id \?/);
-    expect(ui).toContain('onClose?.(s.id)');
+    expect(drawer).toContain('onClose?.(s.id)');
+    expect(ui).not.toMatch(/function AttrCard\b/);   // 한 벌만(드로어) — 옛 카드가 본 화면에 되살아나 두 벌이 되지 않게
   });
   it('W1: 쓰기 뒤 재조회가 실패하면 카드를 닫지 않는다 · 재조회 실패 띠는 데이터가 있어도 뜬다', () => {
-    expect(ui).toMatch(/if \(r && !r\.reloadFailed\) onClose\?\.\(s\.id\)/);
+    expect(drawer).toMatch(/if \(r && !r\.reloadFailed\) onClose\?\.\(s\.id\)/);
     expect(ui).toMatch(/if \(st === 'fail'\) \{ setNote\(staleAfterWrite\(n\)\); return \{ \.\.\.r, reloadFailed: true \}; \}/);
     expect(ui).toMatch(/\{err \? \(\s*<div className="card"/);
   });
@@ -125,16 +128,19 @@ describe('화면 배선(소스 — 컴포넌트를 두 번 그리는 시험은 D
     expect(ui).toMatch(/setAttrFor\(\(cur\) => \(x\.type === 'svc' && x\.id === cur \? cur : ''\)\)/);
   });
   it('반증 6 · 9: 속성 카드 안에도 재조회 실패 경고 · 모르는 칸을 누르면 \'없음\' 이 아니라 \'모름\'', () => {
-    expect(ui).toContain('setStaleWarn(!!r?.reloadFailed)');
-    expect(ui).toMatch(/useEffect\(\(\) => \{ setStaleWarn\(false\); \}, \[loadedAt\]\)/);   // 반증 2회차 1: 다시 읽으면 경고를 내린다
-    expect(ui).toMatch(/<AttrCard [^>]*loadedAt=\{loadedAt\}/);
+    expect(drawer).toContain('setStaleWarn(!!r?.reloadFailed)');
+    expect(drawer).toMatch(/useEffect\(\(\) => \{ setStaleWarn\(false\); \}, \[loadedAt\]\)/);   // 반증 2회차 1: 다시 읽으면 경고를 내린다
+    expect(drawer).toMatch(/<AttrCard [^>]*loadedAt=\{loadedAt\}/);
+    expect(ui).toMatch(/<SvcDrawer [^>]*loadedAt=\{loadedAt\}/);   // 본 화면 → 드로어 → 카드로 이어진다
     const ga = stripComments(fs.readFileSync(new URL('./svcInventory/GlobalAxis.jsx', import.meta.url), 'utf8'));
     expect(ga).toMatch(/emptyText=\{cellUnknown\(cells\[gcorp\]\)/);
     expect(ga).toMatch(/c\.held \? <span className="muted"/);   // 베어메탈만 있는 보류 칸에도 '?'
   });
-  it('W9 · W11: 트리 노드는 키보드로 누른다 · 좁은 화면은 서비스를 고르면 툴바로 스크롤', () => {
+  it('W9 · W11: 트리 노드는 키보드로 누른다 · 좁은 화면(트리가 세로로 쌓이는 폭)은 트리 대신 고르기 상자(v3.101)', () => {
     expect(ui).toMatch(/className=\{`svcinv-tn[^`]*`\}[^>]*\{\.\.\.pressable\(/);
-    expect(ui).toContain("window.matchMedia('(max-width: 1099px)')");
+    expect(ui).toContain("const NARROW_Q = '(max-width: 1099px)'");
+    expect(ui).toContain('useNarrowScreen(NARROW_Q)');
+    expect(ui).toMatch(/\{narrow \? null : \(\s*<CorpTree /);
     const css = fs.readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
     expect(css).toMatch(/@media \(min-width: 1100px\) \{ \.svcinv-layout/);   // 위 기준 폭과 같은 값
   });

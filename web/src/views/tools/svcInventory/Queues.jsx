@@ -1,13 +1,16 @@
 /**
- * 서비스 인벤토리 — 운영 큐(미지정 출처별 묶음 · 매핑 안 된 값 · 검토)와 소속 규칙 탭(v2.887).
+ * 서비스 인벤토리 — 운영 큐(미지정 출처별 묶음 · 매핑 안 된 값 · 검토)와 소속 규칙(v2.887).
  * 묶음 단위로 연결하면 같은 출처의 서버가 앞으로도 자동으로 들어온다(폴더 규칙·스캔 라벨·별칭). 서비스는 사람이 만든다.
+ * v3.101(메뉴 단순화 — docs/design/svc-inventory-simplify · A안): 세 탭(미지정 · 매핑 안 된 값 · 검토)을 '정리할 것' 한 보기(TodoView)로 합쳤다 —
+ *   큐는 **한 번만** 읽어 세 절에 나눠 준다(예전처럼 탭마다 따로 읽으면 한 화면에서 세 번 묻는다). 0건인 종류는 카드 대신 맨 아래 한 줄로 접는다.
+ *   소속 규칙(RulesView)은 설정 화면(Settings.jsx)으로 옮겼고 전역 태그 카테고리는 설정의 따로 된 절이다.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import Select from '../../../components/Select.jsx';
 import { Loading, ErrorBox } from '../../../components/ui.jsx';
-import { GROUP_TITLE, groupActions, SRC_LABEL, opErrorText, keyText, isMaskedKey, MASKED_KEY_TITLE, UNCHECKED_BY, uncheckedText } from '../svcInventoryText.js';
+import { GROUP_TITLE, groupActions, SRC_LABEL, opErrorText, keyText, isMaskedKey, MASKED_KEY_TITLE, UNCHECKED_BY, uncheckedText, emptyKindsOf, svcInvHashOf } from '../svcInventoryText.js';
 
 const btn = { padding: '5px 10px', fontSize: 12, flex: 'none' };
 const svcLabel = (s) => `${s.path ? `${s.path}\\` : ''}${s.name}`;
@@ -22,19 +25,35 @@ function useQueues(corp, reloadKey, nocorp = false) {
   return { q, err };
 }
 
-/** 미지정 — 출처별 묶음. */
-export function UnassignedView({ corp, nocorp = false, reloadKey, servicesOf, writableOf, op, busy, onPinGroup, corpName }) {
+/**
+ * '정리할 것'(v3.101) — 큐를 한 번 읽어 미지정 · 매핑 안 된 값 · 검토를 한 목록으로. 순서는 '사람이 고를 것'(미지정 · 매핑 안 된 값 · 드리프트) → '정리하면 끝나는 것'.
+ * 건수가 있는 것만 카드로 보이고 0건 종류는 맨 아래 한 줄(emptyKindsOf — 무엇을 확인했는지 남긴다).
+ */
+export function TodoView({ corp, nocorp = false, reloadKey, servicesOf, svcName, writableOf, op, busy, onPinGroup, corpName, canFleet = false }) {
   const { q, err } = useQueues(corp, reloadKey, nocorp);
-  const [pick, setPick] = useState({});
   if (err) return <div className="card" style={{ padding: 12 }}><ErrorBox error={err} /></div>;
   if (!q) return <div className="card"><Loading /></div>;
+  const empty = emptyKindsOf(q);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      {(q.unassigned || []).length ? <UnassignedView q={q} servicesOf={servicesOf} writableOf={writableOf} op={op} busy={busy} onPinGroup={onPinGroup} corpName={corpName} /> : null}
+      {(q.unmapped || []).length ? <UnmappedView q={q} servicesOf={servicesOf} writableOf={writableOf} op={op} busy={busy} corpName={corpName} /> : null}
+      <ReviewView q={q} svcName={svcName} writableOf={writableOf} op={op} busy={busy} corpName={corpName} canFleet={canFleet} />
+      {empty.length ? <div className="muted" style={{ fontSize: 12, padding: '0 2px' }}>0건(확인함): {empty.join(' · ')}</div> : null}
+    </div>
+  );
+}
+
+/** 미지정 — 출처별 묶음(q = 큐 응답 — TodoView 가 한 번 읽어 넘긴다). */
+function UnassignedView({ q, servicesOf, writableOf, op, busy, onPinGroup, corpName }) {
+  const [pick, setPick] = useState({});
   const list = q.unassigned || [];
   return (
     <div className="card" style={{ minWidth: 0 }}>
       <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
         <b>(미지정) — 출처별 묶음</b><span className="muted" style={{ fontSize: 12 }}>{list.reduce((a, g) => a + g.n, 0)}대 · {list.length}묶음 · 묶음 단위로 연결하면 같은 출처의 서버가 앞으로도 자동으로 들어옵니다</span>
       </div>
-      {!list.length ? <div className="muted" style={{ padding: 16 }}>미지정 구성원이 없습니다.</div> : list.map((g) => {
+      {list.map((g) => {
         const a = groupActions(g);
         const can = g.corp && writableOf(g.corp);
         const svcs = g.corp ? servicesOf(g.corp) : [];
@@ -81,18 +100,15 @@ export function UnassignedView({ corp, nocorp = false, reloadKey, servicesOf, wr
 }
 
 /** 매핑 안 된 값 — 규칙 값은 있는데 서비스가 없는 것(스캔 라벨·태그 값). */
-export function UnmappedView({ corp, nocorp = false, reloadKey, servicesOf, writableOf, op, busy, corpName }) {
-  const { q, err } = useQueues(corp, reloadKey, nocorp);
+function UnmappedView({ q, servicesOf, writableOf, op, busy, corpName }) {
   const [pick, setPick] = useState({});
-  if (err) return <div className="card" style={{ padding: 12 }}><ErrorBox error={err} /></div>;
-  if (!q) return <div className="card"><Loading /></div>;
   const list = q.unmapped || [];
   return (
     <div className="card" style={{ minWidth: 0 }}>
       <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
         <b>매핑 안 된 값</b><span className="muted" style={{ fontSize: 12 }}>{list.length}건 · 서비스는 자동으로 만들지 않습니다 — 만들거나 기존 서비스에 연결합니다</span>
       </div>
-      {!list.length ? <div className="muted" style={{ padding: 16 }}>매핑 안 된 값이 없습니다.</div> : (
+      {(
         <STable className="table" minWidth={760}>
           <thead><tr><th>출처</th><th>값</th><th>법인</th><th>대수</th><th data-nosort>조치</th></tr></thead>
           <tbody>{list.map((x) => {
@@ -119,11 +135,8 @@ export function UnmappedView({ corp, nocorp = false, reloadKey, servicesOf, writ
   );
 }
 
-/** 검토 — 드리프트 · 고정 법인 불일치 · 불필요한 고정 · 유령 키(판정 보류 포함). */
-export function ReviewView({ corp, nocorp = false, reloadKey, svcName, writableOf, op, busy, corpName }) {
-  const { q, err } = useQueues(corp, reloadKey, nocorp);
-  if (err) return <div className="card" style={{ padding: 12 }}><ErrorBox error={err} /></div>;
-  if (!q) return <div className="card"><Loading /></div>;
+/** 검토 — 드리프트 · 고정 법인 불일치 · 불필요한 고정 · 유령 키(판정 보류 포함). 0건인 카드는 그리지 않는다(TodoView 가 한 줄로 알린다). */
+function ReviewView({ q, svcName, writableOf, op, busy, corpName, canFleet = false }) {
   // 법인별 유령 개수 — 서버는 행을 앞 500건만 싣고 개수는 따로 준다(6차 8). 옛 서버 응답이면 행으로 센다.
   const ghostsBy = new Map(Object.entries(q.ghostsByCorp || {}));
   if (!q.ghostsByCorp) for (const g of q.ghosts || []) ghostsBy.set(g.corp, (ghostsBy.get(g.corp) || 0) + 1);
@@ -131,12 +144,12 @@ export function ReviewView({ corp, nocorp = false, reloadKey, svcName, writableO
   const heldN = q.ghostsHeldN ?? (q.ghostsHeld || []).length;
   const shownN = (q.ghosts || []).length + (q.ghostsHeld || []).length;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-      <div className="card" style={{ minWidth: 0 }}>
+    <>
+      {(q.drift || []).length ? <div className="card" style={{ minWidth: 0 }}>
         <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
           <b>드리프트(고정 ≠ 자동 판정)</b><span className="muted" style={{ fontSize: 12 }}>{q.driftN ?? q.drift.length}건{(q.driftN ?? 0) > q.drift.length ? `(앞 ${q.drift.length}건만 — 처리하면 다음 건이 올라옵니다)` : ''} · 어느 쪽도 조용히 이기지 않습니다 — 고릅니다</span>
         </div>
-        {!q.drift.length ? <div className="muted" style={{ padding: 14 }}>드리프트가 없습니다.</div> : (
+        {(
           <STable className="table svcinv-t" minWidth={700}>
             <thead><tr><th>구성원 · 법인</th><th>고정된 서비스</th><th>자동 판정</th><th data-nosort>조치</th></tr></thead>
             <tbody>{q.drift.map((x) => (
@@ -157,15 +170,15 @@ export function ReviewView({ corp, nocorp = false, reloadKey, svcName, writableO
             ))}</tbody>
           </STable>
         )}
-      </div>
+      </div> : null}
       {q.mismatch?.length ? <MismatchCard q={q} svcName={svcName} writableOf={writableOf} op={op} busy={busy} corpName={corpName} /> : null}
       {q.dangling?.length ? <DanglingCard q={q} writableOf={writableOf} op={op} busy={busy} corpName={corpName} /> : null}
-      <div className="card" style={{ minWidth: 0 }}>
+      {ghostsN || heldN ? <div className="card" style={{ minWidth: 0 }}>
         <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
           <b>유령 키(고정이 가리키는 서버가 없음)</b>
           <span className="muted" style={{ fontSize: 12 }}>{ghostsN}건{heldN ? ` · 판정 보류 ${heldN}건(아직 수집 전이거나 읽지 못한 법인·베어메탈 출처·VM 식별 키 — 유령으로 보지 않습니다)` : ''}</span>
         </div>
-        {!ghostsN && !heldN ? <div className="muted" style={{ padding: 14 }}>유령 키가 없습니다.</div> : (
+        {(
           <>
             <STable className="table svcinv-t" minWidth={680} limit={100}>
               <thead><tr><th>키</th><th>법인</th><th>고정된 서비스</th><th>고정한 사람 · 시각</th><th>상태</th></tr></thead>
@@ -198,13 +211,13 @@ export function ReviewView({ corp, nocorp = false, reloadKey, svcName, writableO
             </div>
           </>
         )}
-      </div>
+      </div> : null}
       <AliasPinsCard q={q} svcName={svcName} writableOf={writableOf} op={op} busy={busy} corpName={corpName} />
       <TagAmbiguousCard q={q} svcName={svcName} writableOf={writableOf} op={op} busy={busy} corpName={corpName} />
       <RuleOverlapCard q={q} svcName={svcName} writableOf={writableOf} op={op} busy={busy} corpName={corpName} />
       <RedundantCard q={q} svcName={svcName} writableOf={writableOf} op={op} busy={busy} corpName={corpName} />
-      {q.orphaned ? <div className="muted" style={{ fontSize: 12 }}>등록 해제된 vCenter 의 고정 {q.orphaned}건 — 유령 정리로는 지울 수 없고, 트리에서 그 법인을 골라 ‘법인 항목 정리’ 로 지웁니다(전체 범위 관리자).</div> : null}
-    </div>
+      {q.orphaned ? <div className="muted" style={{ fontSize: 12 }}>등록 해제된 vCenter 의 고정 {q.orphaned}건 — 유령 정리로는 지울 수 없고, {canFleet ? <a className="svcinv-a" href={svcInvHashOf('settings', 'maint')}>설정 › 유지 관리</a> : '설정 › 유지 관리'}의 ‘법인 항목 정리’ 로 지웁니다(전체 범위 관리자).</div> : null}
+    </>
   );
 }
 
@@ -485,13 +498,12 @@ function BmRuleAdd({ corp, folders, svcs, nameOf, op, busy, onDone }) {
   );
 }
 
-/** 소속 규칙 탭 — 판정 순서 + 이 법인의 규칙·별칭·이름 규칙 · 태그 켜기 · (전체 범위 관리자) 태그 카테고리. */
+/** 소속 규칙(설정 화면의 절) — 판정 순서 + 이 법인의 규칙·별칭·이름 규칙 · 태그 켜기. 태그 카테고리는 설정의 따로 된 절(v3.101). */
 export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFleet, tagCategory, corpName, bmUnread = false }) {
-  const [f, setF] = useState({ prefix: '', svc: '', match: 'prefix', nv: '', nsvc: '', cat: tagCategory || '' });
+  const [f, setF] = useState({ prefix: '', svc: '', match: 'prefix', nv: '', nsvc: '' });
   // 추가 입력칸은 '＋ 폴더 규칙'·'＋ 이름 규칙' 을 눌렀을 때만 연다(예약 2) · 행의 '대상 바꾸기' 는 한 행씩(예약 1-d — 지우고 다시 넣는 사이에 소속이 비지 않게 한 연산)
   const [adding, setAdding] = useState('');            // '' | 'folder' | 'name'
   const [edit, setEdit] = useState(null);              // { k, body, svc } | null
-  useEffect(() => { setF((x) => ({ ...x, cat: tagCategory || '' })); }, [tagCategory]);
   useEffect(() => { setAdding(''); setEdit(null); }, [corp]);
   const svcs = corp ? servicesOf(corp) : [];
   const nameOf = (id) => svcs.find((s) => s.id === id)?.name || '?';
@@ -515,11 +527,11 @@ export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFl
     </>
   ));
   const ORDER = [
-    ['고정(수동)', '한 대씩 추가한 지정. 자동 판정과 다르면 드리프트로 검토 탭에 오릅니다.'],
+    ['고정(수동)', '한 대씩 추가한 지정. 자동 판정과 다르면 드리프트로 ‘정리할 것’ 에 오릅니다.'],
     ['vCenter 폴더 규칙(VM 1순위)', '정확한 vSphere 위치(‘/ERP/prod’ 꼴)의 ‘/’ 경계 접두 · 가장 긴 접두가 이깁니다 · 대소문자를 구분합니다(vSphere 폴더 이름이 구분하므로 ‘/ERP’ 와 ‘/erp’ 는 다른 폴더). 매 수집 주기로 반영됩니다.'],
-    ['물리서버 폴더 규칙(베어메탈 1순위)', '특수 기능 › Bare Metal Server 의 폴더 경로(하위 폴더 포함 · 가장 긴 경로가 이깁니다). VM 의 vCenter 폴더 규칙과 같은 자리이고 스캔 라벨 · 이름 규칙보다 먼저입니다 — 다른 서비스로 가는 스캔 라벨 · 이름 규칙도 걸리면 검토 탭(규칙 겹침)에 오릅니다.'],
+    ['물리서버 폴더 규칙(베어메탈 1순위)', '특수 기능 › Bare Metal Server 의 폴더 경로(하위 폴더 포함 · 가장 긴 경로가 이깁니다). VM 의 vCenter 폴더 규칙과 같은 자리이고 스캔 라벨 · 이름 규칙보다 먼저입니다 — 다른 서비스로 가는 스캔 라벨 · 이름 규칙도 걸리면 ‘정리할 것’(규칙 겹침)에 오릅니다.'],
     ['스캔 엔트리 라벨(베어메탈)', 'iDRAC 스캔 엔트리의 서비스 라벨 = 서비스명 또는 별칭.'],
-    ['vSphere 태그(선택)', '전역 카테고리를 정하고 법인이 켰을 때만. 태그가 여럿이면 서비스(이름·별칭)에 걸리는 값을 고르고, 둘 이상의 서비스에 걸리면 검토 탭에 올립니다. 태그를 못 읽은 VM 은 ‘확인 안 됨’ 입니다.'],
+    ['vSphere 태그(선택)', '전역 카테고리를 정하고 법인이 켰을 때만. 태그가 여럿이면 서비스(이름·별칭)에 걸리는 값을 고르고, 둘 이상의 서비스에 걸리면 ‘정리할 것’ 에 올립니다. 태그를 못 읽은 VM 은 ‘확인 안 됨’ 입니다.'],
     ['이름 규칙(선택)', '접두·접미·포함 3종(정규식 아님). 적용 순서는 등록 순이 아닙니다 — 접두·접미가 포함보다 먼저, 같은 종류면 긴 값 먼저, 그다음 등록 순(규칙 표의 ‘N번째’). 대소문자는 구분하지 않습니다.'],
   ];
   return (
@@ -528,13 +540,7 @@ export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFl
       <div className="card" style={{ minWidth: 0 }}>
         <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)' }}><b>소속 판정 순서</b> <span className="muted" style={{ fontSize: 12 }}>위가 이깁니다 · 서비스는 자동으로 만들지 않습니다</span></div>
         {ORDER.map(([h, p], i) => <div key={h} style={{ padding: '8px 14px', borderBottom: '1px solid var(--border)' }}><b>{i + 1}. {h}</b><div className="muted" style={{ fontSize: 12 }}>{p}</div></div>)}
-        {canFleet ? (
-          <div className="flex wrap gap" style={{ padding: '10px 14px', alignItems: 'center' }}>
-            <span className="muted" style={{ fontSize: 12 }}>전역 태그 카테고리</span>
-            <input className="input" value={f.cat} onChange={(e) => setF({ ...f, cat: e.target.value })} placeholder="예: Service (비우면 태그 규칙 끔)" style={{ maxWidth: 220 }} />
-            <button type="button" className="login-btn" style={btn} disabled={busy} onClick={() => op({ op: 'settings.tagCategory', value: f.cat }, `태그 카테고리를 ‘${f.cat || '(없음)'}’ 로 정했습니다.`)}>저장</button>
-          </div>
-        ) : <div className="muted" style={{ padding: '10px 14px', fontSize: 12 }}>전역 태그 카테고리: {tagCategory || '(정하지 않음)'} — 전체 범위 관리자가 정합니다.</div>}
+        <div className="muted" style={{ padding: '10px 14px', fontSize: 12 }}>전역 태그 카테고리: {tagCategory || '(정하지 않음)'} — <a className="svcinv-a" href={svcInvHashOf('settings', 'tags')}>설정 › 태그 카테고리</a>{canFleet ? '에서 바꿉니다' : '(전체 범위 관리자가 정합니다)'}.</div>
       </div>
       <div className="card" style={{ minWidth: 0 }}>
         <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
@@ -544,7 +550,7 @@ export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFl
               <input type="checkbox" checked={!!corpRow?.tagEnabled} disabled={busy} onChange={(e) => op({ op: 'tag.enable', corp, enabled: e.target.checked }, `태그 규칙을 ${e.target.checked ? '켰' : '껐'}습니다.`)} /> 이 법인에서 태그 규칙 사용
             </label>) : null}
         </div>
-        {!corp ? <div className="muted" style={{ padding: 14 }}>왼쪽 트리에서 법인을 고르면 그 법인의 규칙이 나옵니다.</div> : (
+        {!corp ? <div className="muted" style={{ padding: 14 }}>위에서 법인을 고르면 그 법인의 규칙이 나옵니다.</div> : (
           <>
             <STable className="table" minWidth={560}>
               <thead><tr><th>종류</th><th>값</th><th>→ 서비스</th><th data-nosort /></tr></thead>
