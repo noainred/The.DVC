@@ -237,10 +237,16 @@ describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4
   // 예전 기대값(화면 상태 retryStopped · setRetryStopped · retryStoppedSpent(body, r.status))은 202 에서만 풀던 11회차 판이다
   it('J1 · J10 · J11 · W11-1 · W12-1 정지 대상 선택 — 쓰기 권한일 때만 · 지금 점검과 같은 잠금 · 고른 동안 글 · 선택은 상태 기계의 것', () => {
     expect(MAIN).toMatch(/const runLock = runLocked\(\{ down, running, runBusy \}\);/);
-    expect(MAIN).toMatch(/\{canWrite && <label className="oss-check"><input type="checkbox" checked=\{w\.pick\.on\} disabled=\{runLock\} onChange=\{\(e\) => send\(\{ type: 'pick', on: e\.target\.checked \}\)\} \/>정지 대상도 다시 시도<\/label>\}/);
+    // (반증 14회차 W14-1 · 사용자 결정 16회차: 체크 · 글은 그리는 때의 시각으로 시간 상한을 건 값 pk(pickAt — 하루가 지나면 내린 값) · 예전 기대값 'checked={w.pick.on}')
+    expect(MAIN).toMatch(/const pickNow = Date\.now\(\); const pk = pickAt\(w, pickNow\);/);
+    expect(MAIN).toMatch(/\{canWrite && <label className="oss-check"><input type="checkbox" checked=\{pk\.on\} disabled=\{runLock\} onChange=\{\(e\) => send\(\{ type: 'pick', on: e\.target\.checked \}\)\} \/>정지 대상도 다시 시도<\/label>\}/);
     expect(MAIN).toMatch(/\{canWrite && <button type="button" className="btn primary" disabled=\{runLock\} onClick=\{\(\) => startRun\(\)\}/);
-    // (13회차 메인 결정 ②: 결과를 모르는 선택 POST 가 있는 동안(pickHeld) 글의 머리가 '싣지 않습니다' — 보냄 사건과 같은 판정)
-    expect(MAIN).toMatch(/\{canWrite && w\.pick\.on && <p className="oss-dim">\{retryStoppedText\(true, pickPending\(w\), w\.pick\.lapsed, pickHeld\(w, Date\.now\(\)\)\)\}<\/p>\}/);
+    // (13회차 메인 결정 ②: 결과를 모르는 선택 POST 가 있는 동안(pickHeld) 글의 머리가 '싣지 않습니다' — 보냄 사건과 같은 판정 · 14회차: 같은 시각 pickNow 로)
+    expect(MAIN).toMatch(/\{canWrite && pk\.on && <p className="oss-dim">\{retryStoppedText\(true, pickPending\(w\), pk\.lapsed, pickHeld\(w, pickNow\)\)\}<\/p>\}/);
+    // 하루가 지나 내린 선택 — 그 사실과 다시 고르는 법(사용자 결정 16회차의 글)
+    expect(MAIN).toMatch(/\{canWrite && !pk\.on && pk\.aged && <p className="oss-dim">\{PICK_AGED_TEXT\}<\/p>\}/);
+    // 그리는 판정에 상태의 선택을 그대로 쓰지 않는다(그린 때 ≠ 누른 때 — 시간 상한을 건 값만)
+    expect(MAIN).not.toMatch(/w\.pick\.on|w\.pick\.lapsed|Date\.now\(\)\)\)/);
     // 잠금 조건을 화면 곳곳에 다시 쓰지 않는다(한 곳 — runLocked)
     expect(MAIN).not.toMatch(/disabled=\{!!down \|\| running \|\| runBusy\}/);
     // 화면은 선택을 따로 들지 않는다 — 푸는 규칙이 두 곳이면 202 를 잃은 길이 다시 생긴다(W12-1)
@@ -303,11 +309,16 @@ describe('OsSecurityTool 배선(반증 11회차 W11-6 · W11-1 · W11-3 · W11-4
     const OV = fnBody('Overview');
     expect(OV).toMatch(/function Overview\(\{ ov, vcName, running, lastRetry \}\)/);
     expect(OV).toMatch(/\{triggerText\(ov\.lastRun\.trigger\)\}\{retryTail\(lastRetry\)\}\{lastRunTail\(ov\.lastRun, running\)\}/);
-    expect(SRC.match(/retryTail\(/g)).toHaveLength(2);   // 띠 · 지금 회차 머리는 runStateText 가(같은 말 — W6-3)
+    // 띠 · 지금 회차 머리는 runStateText 가(같은 말 — W6-3) · 보안 서비스 탭의 '이 포탈이 마지막으로 돌린 회차' 줄도(반증 14회차 W14-4 · 메인 결정 16회차 — 예전 기대값 2곳)
+    expect(SRC.match(/retryTail\(/g)).toHaveLength(3);
+    expect(SERVICE).toMatch(/이 포탈이 마지막으로 돌린 회차: \{fmtTime\(svc\.runner\.last\.started\)\} · \{triggerText\(svc\.runner\.last\.trigger\)\}\{retryTail\(svc\.runner\.last\.retryStopped\)\}\{runCountText\(svc\.runner\.last\)\}/);
     // 주기 설정 — 모름이면 보낸 값을 두고 · 다음 읽기(성공)가 서버 값과 견줘 표시를 바로잡는다 · 새 저장 · 되돌리기는 그 기억을 비운다
-    expect(SETTINGS).toMatch(/if \(o === 'unknown' && schedule\) unknownSched\.current = req;\n\s*setNote\(\{ tone: o === 'unknown' \? 'warn' : 'bad', text: writeFailText\(r, o, '저장됐는지'\) \}\);/);
-    expect(SETTINGS).toMatch(/const sent = unknownSched\.current; const cmp = schedCompare\(sent, r\.j\?\.config\);/);
-    expect(SETTINGS).toMatch(/if \(cmp\) \{\n\s*unknownSched\.current = null;\n\s*const later = cmp === 'same' && editedRef\.current && !schedSameAsSent\(schedNow\.current, sent\);\n\s*if \(cmp === 'same' && !later\) \{ editedRef\.current = false; setEdited\(false\); \}\n\s*setNote\(\{ tone: cmp === 'same' \? 'ok' : 'warn', text: schedSettledText\(cmp, \{ later, cfg: r\.j\.config, offsetMin: r\.j\.offsetMin \}\) \}\);\n\s*\}\n\s*if \(!editedRef\.current\) setSched\(schedOf\(r\.j\.config\)\);/);
+    // (반증 14회차 W14-2: 기억에 그 모름 응답을 받은 때 마지막으로 보낸 읽기 번호를 함께 둔다 — 그 뒤에 보낸 읽기만 견준다 · 예전 기대값 'unknownSched.current = req')
+    expect(SETTINGS).toMatch(/if \(o === 'unknown' && schedule\) unknownSched\.current = \{ req, after: seq\.current \};\n\s*setNote\(\{ tone: o === 'unknown' \? 'warn' : 'bad', text: writeFailText\(r, o, '저장됐는지'\) \}\);/);
+    expect(SETTINGS).toMatch(/const my = \+\+seq\.current;/);
+    expect(SETTINGS).toMatch(/const u = unknownSched\.current; const cmp = schedSettle\(u, my, r\.j\?\.config\);/);
+    expect(SETTINGS).not.toMatch(/schedCompare\(/);
+    expect(SETTINGS).toMatch(/if \(cmp\) \{\n\s*unknownSched\.current = null;\n\s*const later = cmp === 'same' && editedRef\.current && !schedSameAsSent\(schedNow\.current, u\.req\);\n\s*if \(cmp === 'same' && !later\) \{ editedRef\.current = false; setEdited\(false\); \}\n\s*setNote\(\{ tone: cmp === 'same' \? 'ok' : 'warn', text: schedSettledText\(cmp, \{ later, cfg: r\.j\.config, offsetMin: r\.j\.offsetMin \}\) \}\);\n\s*\}\n\s*if \(!editedRef\.current\) setSched\(schedOf\(r\.j\.config\)\);/);
     expect(SETTINGS).toMatch(/busyRef\.current = true; setSaving\(true\); setNote\(null\); unknownSched\.current = null;/);
     expect(SETTINGS).toMatch(/const revertSched = useCallback\(\(\) => \{ editedRef\.current = false; setEdited\(false\); unknownSched\.current = null;/);
     expect(SETTINGS).toMatch(/const schedNow = useRef\(null\); schedNow\.current = sched;/);

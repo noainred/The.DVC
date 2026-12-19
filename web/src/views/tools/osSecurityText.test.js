@@ -3,6 +3,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import * as T from './osSecurityText.js';
+import { PICK_REFS_TTL_MS as WATCH_TTL } from './osSecurityWatch.js';
 
 const NOW = Date.UTC(2026, 11, 4, 3, 30);
 
@@ -544,6 +545,15 @@ describe('반증 13회차 화면 글 — W13-3 모름 알림 확인 · W13-4 주
     expect(T.runSeenText(true)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다.');
     expect(T.runSeenText(false)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다.');
     expect(T.runSeenText(true)).not.toMatch(/`|모릅니다/);
+    // 반증 14회차 W14-3 — held 요청이면 그 사실을 보낸 때의 일로 끝에 남긴다(released 와 함께여도)
+    expect(T.runSeenText(false, true)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다. 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(보낸 때에는 앞서 보낸 지금 점검이 그 선택을 실었는지 몰랐습니다).');
+    expect(T.runSeenText(true, true)).toBe('응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다 — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다. 이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(보낸 때에는 앞서 보낸 지금 점검이 그 선택을 실었는지 몰랐습니다).');
+    expect(T.runSeenText(false, true)).not.toMatch(/`|아직 모름/);
+  });
+  it('W14-1 사용자 결정(16회차) — 기억의 시간 상한이 지나 선택을 내린 글은 결정의 글 그대로 · \'하루\' 는 그 상한(24시간)의 말이다(상한을 바꾸면 이 시험이 먼저 깨진다)', () => {
+    expect(T.PICK_AGED_TEXT).toBe('하루가 지나 선택을 내렸습니다 — 필요하면 다시 고르세요');
+    expect(WATCH_TTL).toBe(24 * 3_600_000);
+    expect(T.PICK_AGED_TEXT).not.toMatch(/`|\d/);
   });
   it('메인 결정 ② — 결과를 모르는 선택 POST 가 있는 동안(held) 선택 글의 머리는 \'싣지 않습니다\' · 결과 글 끝 · 그 밖은 예전 글 그대로', () => {
     const held = T.retryStoppedText(true, true, false, true);

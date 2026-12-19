@@ -464,11 +464,18 @@ export function retryStoppedText(on, pending = false, lapsed = false, held = fal
 /**
  * 결과를 모르던 점검 요청(osSecurityWatch unk — 전체 · 대상 하나 다시 점검)의 표지를 가진 회차를 서버가 보였을 때 '모릅니다' 알림 대신 보이는 글(반증 13회차 W13-3 —
  * 선택을 풀었는데 '점검을 시작했는지 모릅니다' 가 띠 옆에 남았다 · 메인 결정 ①: 표지를 모든 POST 에 실어 선택 없는 요청도). released: 그 응답에 정지 대상 선택을
- * 풀었나(선택을 실은 회차) — 아니면 시작한 사실만.
+ * 풀었나(선택을 실은 회차) — 아니면 시작한 사실만. held: 그 요청이 결과를 모르는 앞 선택 POST 때문에 선택을 싣지 않았나(P5) — 그 사실을 끝에 남긴다(반증 14회차 W14-3:
+ * 체크를 고른 채 누른 사람에게 '시작한 것을 확인했습니다' 만 남았다). 보낸 때의 일이라 과거로 쓴다(확인한 때에는 앞 POST 의 결과를 알 수도 있다 — HELD_LINE 의 '아직 모름' 이 아님).
  */
-export function runSeenText(released) {
-  return `응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다${released ? ' — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다' : ''}.`;
+export const HELD_SEEN_LINE = '이 요청에는 정지 대상도 다시 시도를 싣지 않았습니다(보낸 때에는 앞서 보낸 지금 점검이 그 선택을 실었는지 몰랐습니다).';
+export function runSeenText(released, held = false) {
+  return `응답을 받지 못한 점검 요청을 서버가 시작한 것을 확인했습니다${released ? ' — 정지 대상도 다시 시도를 실은 회차라 선택을 풀었습니다' : ''}.${held ? ` ${HELD_SEEN_LINE}` : ''}`;
 }
+/**
+ * 기억의 시간 상한이 지나 '정지 대상도 다시 시도' 를 내렸을 때(osSecurityWatch P6 · pick.aged) 그 칸 아래 글 — 사용자 결정 16회차(반증 14회차 W14-1)의 글 그대로.
+ * '하루' 는 PICK_REFS_TTL_MS(24시간)의 말이다 — 그 값을 바꾸면 이 글도 바꾼다(osSecurityText 시험이 둘을 함께 고정).
+ */
+export const PICK_AGED_TEXT = '하루가 지나 선택을 내렸습니다 — 필요하면 다시 고르세요';
 /**
  * 결과를 모르는 선택 POST 가 있는 동안 보낸 전체 점검(osSecurityWatch post.held · P5 · 메인 결정 ②)의 결과 글 끝 — 그 요청에는 선택을 싣지 않았다는 사실.
  * 글이 마침표로 끝나면 새 문장으로, 아니면 ' · ' 로 잇는다.
