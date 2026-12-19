@@ -9,6 +9,7 @@ import { acceptNotes, agoText, CENTRAL, resultText, sourceKeyOf } from './edgeMo
  * 설정 › 엣지 › 담당 엣지 이관(결정 D7 · 2026-12-19 사용자 '법인별 엣지 수는 유동적' · 카드 답 '엣지 이관 화면 하나').
  *   엣지를 새로 두거나 걷어낼 때, 그 엣지가 맡던 장비(스토리지 · SAN 스위치 · PDU · Veeam · CVP)를 한 화면에서 골라 다른 엣지(또는 중앙)로 옮긴다.
  *   서버: GET/POST /admin/edge-move(관리자 · 전체 범위 · 관리자 판본). 엣지는 다음 설정 받기에서 새 몫을 받는다.
+ *   v3.111(V10 — 설계 정렬): 법인 관리 vCenter 도 옮긴다(담당 엣지 corpAgent 만 바꾼다 · 비밀 이동 없음 · 중앙 직접으로는 옮기지 않음 · 작업 기록).
  */
 export default function EdgeMove() {
   const [data, setData] = useState(null);
@@ -56,13 +57,14 @@ export default function EdgeMove() {
   const targets = [{ value: '', label: '중앙(직접 수집)' }, ...edges.filter((e) => e.known).map((e) => ({ value: e.name, label: e.name }))]
     .filter((t) => sourceKeyOf(t.value) !== source);
   const targetEdge = target ? edges.find((e) => e.name === target) : null;
-  const blockedNotes = target ? acceptNotes(pickedRows, targetEdge?.accepts, kindLabel) : [];
+  const blockedNotes = target !== null ? acceptNotes(pickedRows, targetEdge?.accepts, kindLabel, { toCentral: target === '' }) : [];
   const overMax = pickedRows.length > (data.maxItems || 2000);
   const canMove = !data.isEdge && !busy && pickedRows.length > 0 && target !== null && !overMax;
 
   const move = async () => {
     const toText = target === '' ? '중앙(직접 수집)' : target;
-    if (!window.confirm(`선택한 ${pickedRows.length}대의 담당을 '${sourceName}' 에서 '${toText}' 로 옮길까요?\n\n저장된 비밀번호는 그대로 갑니다. 각 엣지는 다음 설정 받기 때 새 몫을 받습니다.`)) return;
+    const vcN = pickedRows.filter((d) => d.kind === 'vcenter').length;   // v3.111 V10 — 법인 관리 vCenter 는 비밀이 중앙에 없다(옮기지 않음 · 새 엣지에 따로 넣는다)
+    if (!window.confirm(`선택한 ${pickedRows.length}대의 담당을 '${sourceName}' 에서 '${toText}' 로 옮길까요?\n\n저장된 비밀번호는 그대로 갑니다. 각 엣지는 다음 설정 받기 때 새 몫을 받습니다.${vcN ? `\n\n법인 관리 vCenter ${vcN}대는 담당 엣지만 바뀝니다 — 계정 · 비밀번호는 중앙에 없어 옮기지 않습니다. 새 엣지의 vCenter 설정에 같은 id 로 등록해 두어야 수집이 이어집니다.` : ''}`)) return;
     setBusy(true);
     const r = await postJson('/admin/edge-move', { items: pickedRows.map((d) => ({ kind: d.kind, id: d.id })), to: target })
       .catch((e) => ({ ok: false, reason: e?.message || '저장 실패' }));
@@ -75,7 +77,7 @@ export default function EdgeMove() {
   return (
     <div>
       <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-        각 엣지는 다음 설정 받기 때 새 몫을 받고 옛 몫은 내려놓습니다. 새 담당은 중앙이 아는 엣지만 고를 수 있고, Veeam 은 개별 토큰을 받은 엣지만 받을 수 있습니다.
+        각 엣지는 다음 설정 받기 때 새 몫을 받고 옛 몫은 내려놓습니다. 새 담당은 중앙이 아는 엣지만 고를 수 있고, Veeam · 법인 관리 vCenter 는 개별 토큰을 받은 엣지만 받을 수 있습니다. 법인 관리 vCenter 는 담당 엣지만 바뀌고 비밀번호는 옮기지 않습니다(중앙에 없음 — 새 엣지에 등록해 두세요).
       </p>
       {data.isEdge && <div className="card" style={{ padding: 12, marginBottom: 12, borderColor: 'var(--amber)' }}>이 포탈은 엣지입니다. 담당 엣지는 중앙 포탈에서 바꿉니다(엣지의 등록부는 중앙 사본이라 다음 설정 받기에 되돌아갑니다).</div>}
       {(data.unreadable || []).length > 0 && (
