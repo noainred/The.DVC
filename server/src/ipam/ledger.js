@@ -707,33 +707,81 @@ const _subnetMemo = new Map(); // key -> { at, list }
 const subnetBaseNum = (b) => { const p = b.split('.').map(Number); return ((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8); };
 
 /** 원장 행 → [{subnet, base, used}] — 시트 조립 없이(순수). 결과는 buildSubnetSheets 의 같은 세 값과 같다. */
-export function subnetsFromRows(rows, vcenterId = '') {
+export function subnetsFromRows(rows, vcenterId = '', allowed = null) {
   const byBase = new Map(); // base -> Set(끝 조각 — '1'..'255' 중 실제로 있는 것)
+  // v3.112(시안 충실도 점검 — 대역 목록 줄의 '법인 · 정책 N · 문제 N'): 같은 행 순회에서 /24 마다 vCenter 이름 · 시트와 같은 '중복' 주소 수를 함께 센다.
+  const meta = new Map(); // base -> { vcs: Map(vcenterId → 이름), perIp: Map(끝 조각 → { n: 행 수, first: 첫 행 }) }
   for (const r of rows || []) {
     if (r.ipNum == null) continue;
     const p = r.ip.split('.');
     const base = `${p[0]}.${p[1]}.${p[2]}`;
     let set = byBase.get(base);
-    if (!set) { set = new Set(); byBase.set(base, set); }
+    if (!set) { set = new Set(); byBase.set(base, set); meta.set(base, { vcs: new Map(), perIp: new Map() }); }
     // r.ip = base + '.' + 나머지(ipNum 이 있으면 조각이 4개다). 나머지가 '1'..'255' 와 글자 그대로 같을 때만 시트가 그 행을 찾는다.
     const last = r.ip.slice(base.length + 1);
-    if (r.ip.startsWith(`${base}.`) && LAST_OCTETS.has(last)) set.add(last);
+    if (r.ip.startsWith(`${base}.`) && LAST_OCTETS.has(last)) {
+      set.add(last);
+      const m = meta.get(base);
+      const e = m.perIp.get(last);
+      if (e) e.n += 1; else m.perIp.set(last, { n: 1, first: r });
+      if (r.vcenterId && !m.vcs.has(r.vcenterId)) m.vcs.set(r.vcenterId, String(r.vcenterName || r.vcenterId));
+    }
   }
+  const pols = subnetPolicyCandidates(vcenterId, allowed);
   return [...byBase.keys()].sort((a, b) => subnetBaseNum(a) - subnetBaseNum(b))
-    .map((base) => ({ subnet: `${base}.0/24`, base, used: byBase.get(base).size, ...policyCellCounts(base, byBase.get(base), vcenterId) }));
+    .map((base) => {
+      const m = meta.get(base);
+      const vcNames = [...new Set(m.vcs.values())].sort((a, b) => a.localeCompare(b)); // 이름이 같은 vCenter 둘은 한 번만(반증 — vcCount 도 이름 수)
+      // 시트 status 'duplicate' 와 같은 판정 — 시트는 그 주소의 첫 행이 해제(released)면 'released', 스캔 행이면 'scanned' 로 먼저 정하고
+      // 그 밖에 행이 둘 이상일 때만 'duplicate' 다(subnetSheetsGen). 원장 행 순서가 같아 첫 행도 같다(테스트가 시트와 대조).
+      let bad = 0; let rel = 0;
+      for (const e of m.perIp.values()) {
+        if (e.first.released) rel += 1;   // v3.112(반증 2): 시트 status 'released' — 대장 행이지만 지금 쓰는 주소가 아니다(웹 occOf 가 점유에서 뺀다)
+        else if (e.n > 1 && e.first.serverType !== 'Scanned') bad += 1;
+      }
+      return {
+        subnet: `${base}.0/24`, base, used: byBase.get(base).size, ...policyCellCounts(base, byBase.get(base), vcenterId, pols),
+        vcNames: vcNames.slice(0, 3), vcCount: vcNames.length, bad, rel, policies: countSubnetPolicies(pols, base, vcenterId),
+      };
+    });
+}
+
+/** 기억한 목록을 내줄 때 — 호출부가 고쳐도 기억이 바뀌지 않게(배열 칸 vcNames 도 새로). */
+const copySubnet = (s) => ({ ...s, vcNames: Array.isArray(s.vcNames) ? [...s.vcNames] : [] });
+
+/** 대역 목록의 '정책 N' 후보 — 시트(buildSubnetSheets)와 같은 범위 판정: 켜진 정책 · 범위 계정은 claim 이 범위 안인 것만. */
+function subnetPolicyCandidates(vcenterId, allowed) {
+  return getPolicies().filter((p) => p.enabled !== false && (!allowed || (p.claimedVcenterId && allowed.has(p.claimedVcenterId))));
+}
+/** 그 /24 를 (일부라도) 덮는 정책 수 — 시트 머리 '이 대역 적용 정책' 과 같은 수(전역 정책은 어느 vCenter 에서나 · 귀속 정책은 그 vCenter 를 볼 때만). */
+function countSubnetPolicies(pols, base, vcenterId) {
+  const b0 = subnetBaseNum(base);
+  const vc = vcenterId || '';
+  let n = 0;
+  for (const p of pols) if (p.specLo <= (b0 + 255) && p.specHi >= b0 && (!p.claimedVcenterId || p.claimedVcenterId === vc)) n += 1;
+  return n;
 }
 
 /**
  * v3.5.0(재설계 묶음 나 — 현황의 사용률에 예약 · DHCP 포함): 대장에 없는 호스트 주소(.1~.254) 가운데 대역 정책이 예약 · 폐기예정(rsv) ·
- * DHCP(dhcp)로 잡은 수. 판정은 시트와 같은 findPolicy(좁은 대역 우선 · 그 vCenter 귀속 정책) 하나다. 대장에 있는 주소(used)는 세지 않는다 —
- * used + rsv + dhcp ≤ 254 가 늘 성립한다. 숨김(ignored) 정책은 어느 쪽에도 넣지 않는다.
+ * DHCP(dhcp)로 잡은 수. 대장에 있는 주소(used)는 세지 않는다 — used + rsv + dhcp ≤ 254 가 늘 성립한다.
+ * ⚠ v3.112(시안 충실도 반증 — 재현): 예전에는 전역 색인 findPolicy 로 셌는데 시트의 빈 칸은 **그 시트의 정책 목록**(범위 계정은 claim ∈ allowed ·
+ *   귀속 정책은 그 vCenter 를 볼 때만 · 숨김 정책은 빼고 좁은 대역 → priority 순 첫 정책)으로 칠한다 — 범위 계정에 전역 정책을 세고, 숨김 정책이 더 좁게
+ *   겹칠 때 '없음' 으로 세어 목록의 n/254 와 대역 머리 · 맵의 수가 달랐다. 이제 시트(subnetSheetsGen 의 cellPolicies)와 같은 규칙 하나로 센다(시험이 대조).
+ * @param {Array|null} pols 범위로 좁힌 후보(subnetPolicyCandidates) — 없으면 전체 범위로 만든다
  */
-export function policyCellCounts(base, usedLast, vcenterId = '') {
+export function policyCellCounts(base, usedLast, vcenterId = '', pols = null) {
   const b0 = subnetBaseNum(base);
+  const vc = vcenterId || '';
+  const cand = (pols || subnetPolicyCandidates(vc, null))
+    .filter((p) => p.specLo <= (b0 + 255) && p.specHi >= b0 && (!p.claimedVcenterId || p.claimedVcenterId === vc) && p.status !== 'ignored')
+    .sort((a, b) => (a.specSize - b.specSize) || ((b.priority ?? 100) - (a.priority ?? 100)));
   let rsv = 0; let dhcp = 0;
+  if (!cand.length) return { rsv, dhcp };
   for (let i = 1; i <= 254; i += 1) {
     if (usedLast?.has(String(i))) continue;
-    const p = findPolicy(b0 + i, vcenterId || '');
+    const ipn = b0 + i;
+    const p = cand.find((x) => x.specLo <= ipn && x.specHi >= ipn);
     if (!p) continue;
     if (p.status === 'dhcp') dhcp += 1;
     else if (p.status === 'reserved' || p.status === 'deprecated') rsv += 1;
@@ -753,10 +801,10 @@ export function listSubnets(snap, vcenterId, allowed = null, opts = {}) {
   const head = opts?.inputSig ? `i${opts.inputSig}` : `g${snap?.generatedAt || ''}`;
   const ck = `${head}|${vcenterId}|sc${scopeSig(allowed)}|${ipamRevKey()}${_dcKey(snap, vcenterId, allowed)}`;
   const hit = _subnetMemo.get(ck);
-  if (hit && now - hit.at < SUBNET_MEMO_MAX_AGE_MS && now >= hit.at) return hit.list.map((s) => ({ ...s }));
-  const list = subnetsFromRows(buildIpamRows(snap, vcenterId, allowed).rows, vcenterId);
+  if (hit && now - hit.at < SUBNET_MEMO_MAX_AGE_MS && now >= hit.at) return hit.list.map(copySubnet);
+  const list = subnetsFromRows(buildIpamRows(snap, vcenterId, allowed).rows, vcenterId, allowed);
   putGenerationCache(_subnetMemo, ck, { at: now, list });
-  return list.map((s) => ({ ...s }));
+  return list.map(copySubnet);
 }
 
 /**

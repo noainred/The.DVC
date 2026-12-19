@@ -9,7 +9,8 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** 대역 하나의 점유 수 — 대장 주소(used) + 대역 정책의 예약 · DHCP(rsv · dhcp — v3.5.0 서버 policyCellCounts). 254 를 넘지 않는다. */
 export function occOf(s) {
-  const used = Math.max(0, num(s?.used) ?? 0);
+  // v3.112(반증 2): 해제(이력) 행(rel — 서버 subnetsFromRows)은 대장 행이지만 지금 쓰는 주소가 아니다 — 점유에서 뺀다(대역 머리 · 맵과 같은 수).
+  const used = Math.max(0, (num(s?.used) ?? 0) - Math.max(0, num(s?.rel) ?? 0));
   return Math.min(SUBNET_HOSTS, used + Math.max(0, num(s?.rsv) ?? 0) + Math.max(0, num(s?.dhcp) ?? 0));
 }
 
@@ -22,7 +23,7 @@ export function utilSummary(subnets) {
   if (!Array.isArray(subnets)) return null;
   let used = 0; let rsv = 0; let dhcp = 0; let over80 = 0;
   for (const s of subnets) {
-    const u = Math.max(0, Math.min(SUBNET_HOSTS, num(s?.used) ?? 0));
+    const u = Math.max(0, Math.min(SUBNET_HOSTS, (num(s?.used) ?? 0) - Math.max(0, num(s?.rel) ?? 0))); // v3.112: 해제(이력)는 빼고
     used += u;
     rsv += Math.max(0, num(s?.rsv) ?? 0);
     dhcp += Math.max(0, num(s?.dhcp) ?? 0);
@@ -101,34 +102,101 @@ export function checkBadge(card) {
 
 /**
  * 대역 주소 맵의 칸 종류 — 서브넷 대장 행(sheet.rows) 하나. 표의 행 색(ROWBG)과 같은 뜻으로 묶는다.
- *  nw 네트워크 주소 · bad 중복 · used 사용 중(복수IP 포함) · scan 스캔으로만 확인 · rsv 예약(관리상태 · 정책) · dhcp · rel 해제(이력) · free 빈 주소
+ *  nw 네트워크 주소 · bad 문제(중복) · vm VM · bm 물리 서버(ESXi 호스트 관리 IP) · man 수동 등록 · scan 스캔으로만 확인 ·
+ *  rsv 예약(관리상태 · 정책) · dhcp · rel 해제(이력) · free 빈 주소
+ * v3.112(시안 충실도 점검 — 시안 ② 의 'VM · 물리 서버' 색 구분): 예전에는 사용 중을 한 색(used)으로만 칠했다. 사용 중은 소유 종류(ownerType)로 나눈다.
  */
 export function mapCellKind(r) {
   const st = r?.status || 'empty';
   if (st === 'network') return 'nw';
+  if (st === 'empty' && Number(r?.last) === 255) return 'nw'; // v3.112(반증 2): 비어 있는 .255 는 /24 브로드캐스트 — 빈 주소 · 예약 대상이 아니다(쓰는 .255 는 그 상태로 칠한다)
   if (st === 'duplicate') return 'bad';
-  if (st === 'used' || st === 'multihomed') return 'used';
+  // v3.112: 수동 등록 행(override 만 있는 주소)의 관리상태가 예약 · DHCP 면 그 색 — '.N 예약하기' 로 저장한 주소가 '수동 등록' 이 아니라 '예약' 으로 보인다.
+  if (r?.ownerType === 'manual' && (st === 'used' || st === 'multihomed')) {
+    if (r?.mgmtStatus === 'dhcp') return 'dhcp';
+    if (r?.mgmtStatus === 'reserved' || r?.mgmtStatus === 'deprecated') return 'rsv';
+    return 'man';
+  }
+  if (st === 'used' || st === 'multihomed') return r?.ownerType === 'host' ? 'bm' : 'vm';
   if (st === 'scanned') return 'scan';
   if (r?.mgmtStatus === 'dhcp') return 'dhcp';
   if (r?.mgmtStatus === 'reserved' || r?.mgmtStatus === 'deprecated') return 'rsv';
   if (st === 'released') return 'rel';
   return 'free';
 }
+/** 범례 순서 = 시안 ②(VM · 물리 서버 · 스캔으로만 확인 · 예약 · DHCP · 문제 · 빈 주소). 수동 등록 · 해제(이력)는 시안에 없는 칸이라 있을 때만 보인다(optional). */
 export const MAP_KINDS = Object.freeze([
-  ['used', '사용 중'], ['scan', '스캔으로만 확인'], ['bad', '중복'], ['rsv', '예약'], ['dhcp', 'DHCP'], ['rel', '해제(이력)'], ['free', '빈 주소'],
+  ['vm', 'VM'], ['bm', '물리 서버'], ['man', '수동 등록', true], ['scan', '스캔으로만 확인'], ['rsv', '예약'], ['dhcp', 'DHCP'], ['bad', '문제(중복)'], ['rel', '해제(이력)', true], ['free', '빈 주소'],
 ]);
+/** 사용 중으로 세는 칸(대역 머리 '사용 중') — 시안의 used = vm + bm + scan + bad 에 수동 등록을 더한다. */
+export const OCC_KINDS = Object.freeze(['vm', 'bm', 'man', 'scan', 'bad']);
+export function kindLabel(kind) {
+  if (kind === 'nw') return '네트워크 · 브로드캐스트 주소';
+  return (MAP_KINDS.find(([k]) => k === kind) || ['', kind])[1];
+}
 
-/** 맵 칸 개수 집계(범례 숫자). */
+/** 맵 칸 개수 집계(범례 숫자) + 대역 머리 숫자(used = 사용 중으로 세는 칸 합). */
 export function mapCounts(rows) {
   const c = Object.fromEntries(MAP_KINDS.map(([k]) => [k, 0]));
   c.nw = 0;
   for (const r of rows || []) c[mapCellKind(r)] += 1;
+  c.used = OCC_KINDS.reduce((a, k) => a + c[k], 0);
   return c;
+}
+
+/** 빈 주소 끝 조각 목록(시안 ② '빈 주소 N개' 줄) — 칸 종류 free 만(해제 이력 · 예약 · DHCP 는 빼고). */
+export function freeLasts(rows) {
+  return (rows || []).filter((r) => mapCellKind(r) === 'free').map((r) => r.last);
+}
+
+/** '예약하기' 대상 — 고른 주소가 빈 주소면 그것, 아니면 첫 빈 주소. 없으면 null. */
+export function reserveTarget(rows, selIp) {
+  const list = (rows || []).filter((r) => mapCellKind(r) === 'free');
+  return list.find((r) => r.ip === selIp) || list[0] || null;
+}
+
+/** 대장 미리 보기(시안 ② 아래 표) — 고른 주소 앞뒤 span 행(네트워크 주소 제외). 고른 것이 없으면 처음 사용 중인 주소 둘레. */
+export function previewRows(rows, selIp, span = 2) {
+  const list = (rows || []).filter((r) => r.status !== 'network');
+  if (!list.length) return [];
+  let i = list.findIndex((r) => r.ip === selIp);
+  if (i < 0) i = Math.max(0, list.findIndex((r) => OCC_KINDS.includes(mapCellKind(r))));
+  const lo = Math.max(0, Math.min(i - span, list.length - (span * 2 + 1)));
+  return list.slice(lo, lo + span * 2 + 1);
+}
+
+/** 대역 목록 칩(시안 ②: 전체 · 80% 이상 · 용도 없음 · 정책 있음) — 판정은 목록 막대와 같은 점유율(occOf). */
+export const SUBNET_CHIPS = Object.freeze([
+  ['all', '전체'], ['hi', '80% 이상'], ['nopur', '용도 없음'], ['pol', '정책 있음'],
+]);
+export function subnetChipMatch(chip, s) {
+  if (chip === 'hi') return occOf(s) / SUBNET_HOSTS >= 0.8;
+  if (chip === 'nopur') return !String(s?.purpose || '').trim();
+  if (chip === 'pol') return (num(s?.policies) ?? 0) > 0;
+  return true;
+}
+export function subnetChipCounts(subnets) {
+  const c = Object.fromEntries(SUBNET_CHIPS.map(([k]) => [k, 0]));
+  for (const s of subnets || []) for (const [k] of SUBNET_CHIPS) if (subnetChipMatch(k, s)) c[k] += 1;
+  return c;
+}
+
+/** 대역 목록 줄 아래 글(시안 ②: 'VC-KR1 · 95% · 정책 2 · 문제 2'). vCenter 이름은 둘까지 + '외 N'. 값이 없는 칸은 싣지 않는다(0 은 쓰지 않는다). */
+export function subnetMetaText(s, pct) {
+  const parts = [];
+  const names = Array.isArray(s?.vcNames) ? s.vcNames.filter(Boolean) : [];
+  const total = Math.max(num(s?.vcCount) ?? 0, names.length);
+  if (names.length) parts.push(names.slice(0, 2).join(' · ') + (total > 2 ? ` 외 ${total - 2}` : ''));
+  parts.push(pctText(pct));
+  if ((num(s?.policies) ?? 0) > 0) parts.push(`정책 ${s.policies}`);
+  if ((num(s?.bad) ?? 0) > 0) parts.push(`문제 ${s.bad}`);
+  return parts.join(' · ');
 }
 
 /** 대역 목록 검색 — 대역 글자(10.20.30 · 10.20.30.0/24) · 대역 용도로 찾는다. */
 export function filterSubnets(subnets, q) {
   const t = String(q || '').trim().toLowerCase();
   if (!t) return subnets || [];
-  return (subnets || []).filter((s) => String(s.subnet || '').toLowerCase().includes(t) || String(s.base || '').startsWith(t) || String(s.purpose || '').toLowerCase().includes(t)); // v3.5.0: 대역 용도로도 찾는다
+  return (subnets || []).filter((s) => String(s.subnet || '').toLowerCase().includes(t) || String(s.base || '').startsWith(t) || String(s.purpose || '').toLowerCase().includes(t)
+    || (Array.isArray(s.vcNames) && s.vcNames.some((n) => String(n).toLowerCase().includes(t)))); // v3.5.0: 대역 용도로도 · v3.112: vCenter 이름으로도(시안 '대역 · 용도 · 법인 찾기')
 }

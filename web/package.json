@@ -1,6 +1,6 @@
 {
   "name": "vmware-portal-web",
-  "version": "3.111.1",
+  "version": "3.112.0",
   "private": true,
   "type": "module",
   "engines": {

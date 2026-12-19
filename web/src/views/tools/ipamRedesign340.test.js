@@ -74,13 +74,14 @@ describe('대역 탭', () => {
   it('맵 칸 종류', () => {
     expect(mapCellKind({ status: 'network' })).toBe('nw');
     expect(mapCellKind({ status: 'duplicate' })).toBe('bad');
-    expect(mapCellKind({ status: 'multihomed' })).toBe('used');
+    // v3.112(시안 ② VM · 물리 서버 색 구분): 사용 중은 소유 종류로 나눈다 — 세부는 ipamSubnetsFidelity3112.test.js
+    expect(mapCellKind({ status: 'multihomed' })).toBe('vm');
     expect(mapCellKind({ status: 'scanned' })).toBe('scan');
     expect(mapCellKind({ status: 'empty', mgmtStatus: 'dhcp' })).toBe('dhcp');
     expect(mapCellKind({ status: 'empty', mgmtStatus: 'reserved' })).toBe('rsv');
     expect(mapCellKind({ status: 'released' })).toBe('rel');
     expect(mapCellKind({})).toBe('free');
-    expect(mapCounts([{ status: 'used' }, {}, {}])).toMatchObject({ used: 1, free: 2 });
+    expect(mapCounts([{ status: 'used' }, {}, {}])).toMatchObject({ vm: 1, used: 1, free: 2 });
   });
   it('대역 찾기 · 처음 고를 대역', () => {
     const l = [{ base: '10.20.30', subnet: '10.20.30.0/24', used: 5 }, { base: '10.20.31', subnet: '10.20.31.0/24', used: 9 }];
