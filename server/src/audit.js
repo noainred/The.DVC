@@ -6,19 +6,33 @@
  */
 
 import fs from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import { config } from './config.js';
 import { atomicWriteFileSync } from './util/atomicWrite.js';
 import { refuseWorkerWrite, inCollectWorker, workerNote } from './util/workerMode.js'; // 수집 작업자는 감사 로그를 직접 쓰지 않는다(포탈이 남긴다)
 import { clientIp } from './util/rateLimit.js'; // v2.479(감사 코어 B-4): XFF 는 TRUST_PROXY 일 때만
+import { inRetryWindow } from './util/jsonFileRead.js'; // 시간 창 판정 하나(벽시계가 뒤로 가도 창이 늘지 않는다)
 import { envPositive } from './util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 
 const FILE = path.join(config.configDir, 'audit.ndjson');
 const MAX = envPositive(process.env.AUDIT_MAX, 20000);
+/**
+ * v3.101(결정 D12 — 사용자 '작업 기록 보관 3년'): 줄 수 상한(MAX)을 넘어 앞에서 잘리는 줄은 **버리지 않고** 달별 보관 파일
+ *   (`audit-archive/audit-YYYY-MM.ndjson`)로 옮긴다. 보관 파일은 보관 기간(기본 1,095일 = 3년)이 지난 달만 지운다.
+ *   지금 파일(audit.ndjson)은 예전처럼 최근 MAX 줄 — 화면 · 검색 · 로그인 기록 이관이 읽는 곳은 바뀌지 않는다.
+ */
+const ARCHIVE_DIR = path.join(config.configDir, 'audit-archive');
+export const AUDIT_RETENTION_DAYS = envPositive(process.env.AUDIT_RETENTION_DAYS, 1095);
+const ARCHIVE_NAME_RE = /^audit-(\d{4})-(0[1-9]|1[0-2])\.ndjson$/;   // 달은 01~12 만(반증 3 — 00 · 13 을 받으면 1900년으로 계산돼 곧바로 지워졌다)
+// v3.101 작업 기록 전수: 결과 값(실패 · 거부 줄에만 싣는다)과 그 한글 표기. auditLine · listAudit · 미들웨어가 함께 쓰므로 맨 위에 둔다(TDZ).
+export const AUDIT_RESULTS = new Set(['ok', 'denied', 'fail', 'error']);
+const RESULT_WORD = { denied: '거부', fail: '실패', error: '오류' };
 
 // Human labels for the auto-logged admin/remote write routes (method + path).
 function describe(method, urlPath) {
   const p = urlPath.replace(/^\/api/, '');
+  if (method === 'GET') return `내보내기 · 내려받기 ${p}`;   // GET 이 여기 오는 것은 민감한 조회(D11)뿐
   const rules = [
     [/^\/admin\/vcenters\/.+$/, { PUT: 'vCenter 수정', DELETE: 'vCenter 삭제' }],
     [/^\/admin\/vcenters$/, { POST: 'vCenter 추가' }],
@@ -110,9 +124,18 @@ export function logAudit(opts = {}, ...rest) {
       ip: opts.ip || '',
     };
   }
+  markRouteWrote();
   if (inCollectWorker()) { relayFromWorker([opts]); return; }
   try { appendLines(auditLine(opts, new Date().toISOString()), 1); } catch { /* best effort */ }
 }
+
+/**
+ * v3.101: 요청 하나의 '라우트가 이미 감사 줄을 남겼나' 표지. 실패 · 거부를 미들웨어가 자동으로 남기게 되면서, 실패를 직접 남기는
+ *   라우트(보안 자료 가져오기 '(실패)' 등 — 사유가 더 자세하다)와 두 줄이 됐다. 라우트가 남겼으면 미들웨어는 실패 줄을 더하지 않는다.
+ *   성공 줄은 예전 규칙 그대로(라우트는 res.locals.auditDetail 로 한 줄에 싣는다 — 이 표지로 성공 줄을 빼지 않는다).
+ */
+const routeAudit = new AsyncLocalStorage();
+function markRouteWrote() { const st = routeAudit.getStore(); if (st) st.wrote = true; }
 
 /**
  * 수집 작업자 안의 감사 줄은 통로로 포탈에 보낸다(포탈이 logAuditMany 로 남긴다 — collectWorker/notes.js). 작업자가 직접 붙이면 두 프로세스가 같은 파일을
@@ -125,17 +148,20 @@ function relayFromWorker(list) {
 
 /** 감사 한 줄(정제 · 칸 상한 — logAudit · logAuditMany 공용). */
 function auditLine(opts, at) {
-  const { user = 'unknown', action, target = '', detail = '', ip = '', xff = '' } = opts || {};
+  const { user = 'unknown', action, target = '', detail = '', ip = '', xff = '', result = '', status = '' } = opts || {};
   // `xff`(선택): 로그인 경로가 남기는 X-Forwarded-For 원문(판정에 쓰지 않는 참고값). 비어 있으면 키를 싣지 않는다.
   const xffStr = auditIpClip(auditStr(xff));
   return JSON.stringify({
     at,
     user: auditStr(user) || 'unknown',
-    action: auditStr(action),
+    // v3.101(반증 F1): action 도 상한 — describe() 의 대체값이 경로 전체를 담아, 실패 줄이 생긴 뒤 15KB 경로 한 번이 16KB 줄이 됐다(실측).
+    action: auditClip(auditStr(action)),
     target: auditClip(auditStr(target)),
     detail: auditClip(auditStr(detail)),
     ip: auditIpClip(auditStr(ip)),
     ...(xffStr ? { xff: xffStr } : {}),
+    // v3.101(작업 기록 전수): 실패 · 거부 줄만 결과를 싣는다(성공 줄은 예전 모양 그대로 — 화면 · 집계가 '결과 없음 = 성공' 으로 읽는다).
+    ...(AUDIT_RESULTS.has(result) && result !== 'ok' ? { result, status: auditStr(status).slice(0, 3) } : {}),
   }) + '\n';
 }
 function appendLines(text, n) {
@@ -156,6 +182,7 @@ function appendLines(text, n) {
 export function logAuditMany(list) {
   const xs = Array.isArray(list) ? list.filter((o) => o && typeof o === 'object' && !(o.headers && o.method)) : [];
   if (!xs.length) return;
+  markRouteWrote();
   if (inCollectWorker()) { relayFromWorker(xs); return; }
   const at = new Date().toISOString();
   try { appendLines(xs.map((o) => auditLine(o, at)).join(''), xs.length); } catch { /* best effort */ }
@@ -180,8 +207,104 @@ function maybeTrim(n = 1) {
     const lines = fs.readFileSync(FILE, 'utf8').split('\n').filter(Boolean);
     // 감사 로그 트림도 원자적으로 — 대량 재작성 중 크래시/정전 시 보안 감사 기록이 통째로
     // 잘리거나 비는 것을 방지(atomicWrite: 온전한 이전본 또는 새본만 남음).
-    if (lines.length > MAX) atomicWriteFileSync(FILE, lines.slice(lines.length - MAX).join('\n') + '\n', { mode: 0o600 });
+    if (lines.length > MAX) {
+      // D12: 잘라 낼 줄을 먼저 보관 파일에 붙이고, **붙인 줄까지만** 자른다. 붙이기가 실패하면(디스크 가득 · 권한) 나머지는 지금 파일에
+      //   남긴다 — 지금 파일이 커지는 것이 기록을 잃는 것보다 낫다(그 대신 크게 경고한다). 붙인 뒤 자르기 전에 죽으면 다음 정리가
+      //   같은 줄을 한 번 더 붙인다(중복은 남아도 빠지지는 않는다).
+      const r = archiveAuditLines(lines.slice(0, lines.length - MAX));
+      if (r.archived > 0) atomicWriteFileSync(FILE, lines.slice(r.archived).join('\n') + '\n', { mode: 0o600 });
+      if (r.error) {
+        const left = lines.length - r.archived;
+        console.warn(`[audit] 보관 파일에 옮기지 못해 감사 로그 ${left - MAX}줄을 자르지 않았습니다(${r.error.code || 'error'} · 지금 파일 ${left}줄 — 상한 ${MAX}). 보관 폴더(audit-archive)의 디스크 · 권한을 확인하십시오.`);
+      }
+    }
   } catch { /* ignore */ }
+  try { pruneAuditArchive(); } catch { /* best effort */ }
+}
+
+/** 줄의 달(YYYY-MM) — at 이 맨 앞이므로 싼 정규식으로 먼저 보고, 못 읽으면 지금 달. */
+function lineMonth(l, fallback) {
+  const m = /^\{"at":"(\d{4})-(0[1-9]|1[0-2])-/.exec(l);
+  if (!m) return fallback;
+  const k = `${m[1]}-${m[2]}`;
+  // 반증 3: 시계가 1970 으로 돌아가 있던 동안 쓴 줄(2000년 전) · 미래 달은 지금 달 파일로 — 곧바로 지워지거나 영원히 남지 않게.
+  return Number(m[1]) < 2000 || k > fallback ? fallback : k;
+}
+/**
+ * 잘려 나갈 줄을 달별 보관 파일에 붙인다(D12). 실패는 `auditArchive` 표지를 단 오류로 던진다(부르는 쪽이 자르기를 멈춘다).
+ * @param {string[]} lines
+ */
+export function archiveAuditLines(lines, now = new Date()) {
+  if (!Array.isArray(lines) || !lines.length) return { archived: 0, error: null };
+  const cur = now.toISOString().slice(0, 7);
+  // 반증 5: 순서대로 '같은 달이 이어지는 묶음' 단위로 붙이고, 몇 줄까지 붙였는지 돌려준다 — 중간에 실패하면 부르는 쪽이
+  //   **붙인 줄까지만** 지금 파일에서 뗀다(다음 정리가 같은 줄을 또 붙여 보관 파일에 중복이 쌓이지 않게).
+  const runs = [];
+  for (const l of lines) {
+    const k = lineMonth(l, cur);
+    const last = runs[runs.length - 1];
+    if (last && last.k === k) last.ls.push(l); else runs.push({ k, ls: [l] });
+  }
+  let archived = 0;
+  try {
+    refuseWorkerWrite(ARCHIVE_DIR);
+    fs.mkdirSync(ARCHIVE_DIR, { recursive: true, mode: 0o700 });
+    for (const r of runs) {
+      fs.appendFileSync(path.join(ARCHIVE_DIR, `audit-${r.k}.ndjson`), r.ls.join('\n') + '\n', { mode: 0o600 });
+      archived += r.ls.length;
+    }
+  } catch (e) {
+    return { archived, error: e };
+  }
+  return { archived, error: null };
+}
+/** 보관 기간이 지난 달 파일을 지운다 — 그 달의 **마지막 날**이 기간 밖일 때만(달 중간 줄을 일찍 지우지 않는다). */
+/**
+ * 반증 2(시계가 앞으로 튀면 3년치가 한 번에 지워졌다 — 재현): ① 한 번에 **가장 오래된 한 달**만 지운다 ② 가장 최근 보관 달보다
+ *   지금 시각이 `ARCHIVE_CLOCK_SKEW_DAYS` 넘게 앞서 있으면 시계를 의심하고 지우지 않는다(정상 운영이면 최근 달 파일은 길어야 한두 달 전이다)
+ *   ③ 지운 일은 감사 줄로 남긴다.
+ */
+const ARCHIVE_CLOCK_SKEW_DAYS = 120;
+let pruneSkewWarned = false;
+export function pruneAuditArchive(now = Date.now(), days = AUDIT_RETENTION_DAYS) {
+  if (inCollectWorker()) return 0;   // 수집 작업자는 지우지 않는다(포탈이 정리한다)
+  let names = [];
+  try { names = fs.readdirSync(ARCHIVE_DIR); } catch { return 0; }
+  const months = names.map((name) => ({ name, m: ARCHIVE_NAME_RE.exec(name) })).filter((x) => x.m)
+    .map((x) => ({ name: x.name, month: `${x.m[1]}-${x.m[2]}`, nextMonth: Date.UTC(Number(x.m[1]), Number(x.m[2]), 1) }))   // Date.UTC 의 달은 0부터 — m[2] 그대로가 '다음 달 1일'
+    .sort((a, b) => a.nextMonth - b.nextMonth);
+  if (!months.length) return 0;
+  const newest = months[months.length - 1];
+  if (now - newest.nextMonth > ARCHIVE_CLOCK_SKEW_DAYS * 86_400_000) {
+    if (!pruneSkewWarned) { pruneSkewWarned = true; console.warn(`[audit] 지금 시각이 가장 최근 보관 달(${newest.month})보다 ${ARCHIVE_CLOCK_SKEW_DAYS}일 넘게 앞서 있어 시계를 의심하고 보관 파일을 지우지 않습니다.`); }
+    return 0;
+  }
+  const cut = now - days * 86_400_000;
+  const oldest = months[0];
+  if (oldest.nextMonth > cut || oldest === newest) return 0;   // 가장 최근 달은 지우지 않는다(지금 붙이는 중일 수 있다)
+  try { fs.unlinkSync(path.join(ARCHIVE_DIR, oldest.name)); } catch { return 0; }
+  logAudit({ user: 'system', action: '감사 로그 보관 파일 삭제(보관 기간 경과)', target: oldest.name, detail: `보관 기간 ${days}일` });
+  return 1;
+}
+/** 보관 파일 목록(최신 달 먼저) — 화면 · 내려받기용. */
+export function listAuditArchive() {
+  let names = [];
+  try { names = fs.readdirSync(ARCHIVE_DIR); } catch { return []; }
+  const out = [];
+  for (const name of names) {
+    const m = ARCHIVE_NAME_RE.exec(name);
+    if (!m) continue;
+    let bytes = null;
+    try { bytes = fs.statSync(path.join(ARCHIVE_DIR, name)).size; } catch { /* */ }
+    out.push({ month: `${m[1]}-${m[2]}`, bytes });
+  }
+  return out.sort((a, b) => (a.month < b.month ? 1 : -1));
+}
+/** 한 달 보관 파일의 경로(형식이 맞고 있을 때만 — 아니면 null). */
+export function auditArchivePath(month) {
+  if (typeof month !== 'string' || !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month)) return null;
+  const f = path.join(ARCHIVE_DIR, `audit-${month}.ndjson`);
+  try { return fs.statSync(f).isFile() ? f : null; } catch { return null; }
 }
 
 /**
@@ -217,35 +340,168 @@ export function auditSkipped(method, urlPath) {
   return AUDIT_SKIP.has(`${method} ${String(urlPath || '').replace(/^\/api(?=\/)/, '')}`);
 }
 
-/** Express middleware: auto-logs successful mutating requests on a router. */
+/**
+ * v3.101(작업 기록 전수 — 사용자 '엣지에서 사용자가 추가/수정/삭제 등의 모든 작업을 기록'): 변경 요청은 **성공뿐 아니라 실패 · 거부도** 남긴다.
+ *   예전에는 2xx 만 남겨 '권한 없는 계정이 무엇을 시도했나' · '삭제가 왜 안 됐나' 가 기록에 없었다.
+ *   결과 판정은 이 함수 하나(상태 코드 → ok · denied · fail · error). 429(요청 제한)는 남기지 않는다 — 넘치는 요청을 줄마다 쓰면
+ *   줄 수 상한(AUDIT_MAX)이 실제 작업 기록을 밀어낸다. 같은 이유로 실패 · 거부는 아래 합치기 창을 지난다.
+ */
+export function auditResultOf(statusCode) {
+  const c = Number(statusCode);
+  if (!Number.isInteger(c) || c < 100) return null;
+  if (c < 400) return 'ok';
+  if (c === 429) return null;
+  if (c === 401 || c === 403) return 'denied';
+  if (c < 500) return 'fail';
+  return 'error';
+}
+
+/**
+ * 실패 · 거부 합치기(v3.101 · 반증 F1 · F2 반영) — 로그인한 아무 계정이나 실패 줄을 만들 수 있으므로 줄 수 상한(AUDIT_MAX)을 지킨다.
+ *   ① 열쇠는 **라우트 모양**(req.baseUrl + req.route.path — 맞는 라우트가 없으면 '(없는 경로)')이다. 원 경로를 열쇠로 쓰면 경로를 바꿔 가며
+ *      요청마다 한 줄을 만들 수 있었다(반증 F1 실측 — 분당 1,800줄 · 11분에 2만 줄).
+ *   ② 같은 열쇠는 창(60초) 안에서 첫 줄만 쓰고 나머지는 센다.
+ *   ③ 사용자 한 명의 실패 줄은 창마다 AUDIT_FAIL_PER_USER 줄까지 — 넘으면 그 사용자의 '상한 초과' 칸에 센다.
+ *   ④ 센 건수는 **버리지 않는다**: 창이 끝나면(주기 정리 · unref 타이머) · 칸을 밀어낼 때 '합친 기록' 한 줄로 쓴다(반증 F2 — 예전 판은
+ *      같은 실패가 다시 와야만 건수를 밝혀, 멈추거나 칸이 밀리면 조용히 사라졌다).
+ *   표는 상한(2,000칸) — 열쇠가 라우트 모양이라 칸 하나는 짧다(반증 F3).
+ */
+export const AUDIT_FAIL_WINDOW_MS = 60_000;
+export const AUDIT_FAIL_PER_USER = 30;
+const AUDIT_FAIL_KEYS_MAX = 2000;
+const failSeen = new Map();   // key → { at, merged, line: { user, action, target, result, status, ip } }
+const failPerUser = new Map(); // user → { at, n }
+let failTimer = null;
+// 창 안인가 — 공용 판정(leftover128 A0): 벽시계가 뒤로 가면 창이 그 차만큼 늘어 실패 줄이 몇 시간씩 합쳐지지 않게 곧바로 창을 닫는다.
+const inFailWindow = (at, now) => inRetryWindow(now, at + AUDIT_FAIL_WINDOW_MS, AUDIT_FAIL_WINDOW_MS);
+export function _resetAuditFailWindow() { failSeen.clear(); failPerUser.clear(); }
+
+function writeMergedSummary(ent) {
+  if (!ent || !ent.merged) return;
+  const word = ent.line.result === 'ok' ? '내보내기 · 내려받기' : (RESULT_WORD[ent.line.result] || '실패');
+  logAudit({ ...ent.line, action: `${ent.line.action} — 합친 기록`, detail: `앞 ${AUDIT_FAIL_WINDOW_MS / 1000}초 동안 같은 ${word} ${ent.merged}건을 합쳤습니다` });
+  ent.merged = 0;
+}
+/** 창이 끝난 칸의 합친 건수를 줄로 쓰고 칸을 지운다(주기 타이머 · 시험이 부른다). */
+export function flushAuditFailWindow(now = Date.now()) {
+  for (const [k, ent] of failSeen) {
+    if (inFailWindow(ent.at, now)) continue;
+    writeMergedSummary(ent);
+    failSeen.delete(k);
+  }
+  for (const [u, c] of failPerUser) if (!inFailWindow(c.at, now)) failPerUser.delete(u);
+}
+function ensureFailTimer() {
+  if (failTimer) return;
+  failTimer = setInterval(() => { try { flushAuditFailWindow(); } catch { /* best effort */ } }, AUDIT_FAIL_WINDOW_MS);
+  failTimer.unref?.();
+}
+/**
+ * @param {string} key 라우트 모양 열쇠
+ * @param {object} line 첫 줄로 쓸 감사 옵션(user · action · target · result · status · ip)
+ * @returns {{write:boolean}}
+ */
+export function auditFailGate(key, line, now = Date.now()) {
+  ensureFailTimer();
+  const cur = failSeen.get(key);
+  if (cur && inFailWindow(cur.at, now)) { cur.merged += 1; return { write: false }; }
+  if (cur) { writeMergedSummary(cur); failSeen.delete(key); }
+  const user = String(line?.user || '');
+  let pu = failPerUser.get(user);
+  if (!pu || !inFailWindow(pu.at, now)) { pu = { at: now, n: 0 }; failPerUser.set(user, pu); }
+  if (pu.n >= AUDIT_FAIL_PER_USER) {
+    const ok = `${user}\u0000(상한 초과)`;
+    const over = failSeen.get(ok);
+    if (over && inFailWindow(over.at, now)) over.merged += 1;
+    else {
+      if (over) writeMergedSummary(over);
+      failSeen.delete(ok);
+      failSeen.set(ok, { at: now, merged: 1, line: { user, action: `실패 · 거부 · 내려받기 기록 상한 초과(분당 ${AUDIT_FAIL_PER_USER}줄)`, target: '', result: line?.result || 'fail', status: '', ip: line?.ip || '' } });
+    }
+    return { write: false };
+  }
+  pu.n += 1;
+  failSeen.set(key, { at: now, merged: 0, line });
+  while (failSeen.size > AUDIT_FAIL_KEYS_MAX) {
+    const [k0, e0] = failSeen.entries().next().value;
+    writeMergedSummary(e0);
+    failSeen.delete(k0);
+  }
+  return { write: true };
+}
+
+/**
+ * v3.101(결정 D11 — '쓰기 + 민감한 조회'): 조회 중에서 **데이터를 밖으로 가져가는 것**(내보내기 · 내려받기 파일)도 남긴다.
+ *   모든 조회를 남기면 상시 폴링이 기록을 덮어 정작 찾을 것이 묻힌다(D11 근거). 판정은 GET 경로 모양 하나:
+ *   끝이 .csv · .xlsx · .txt · .zip · .ndjson, 또는 '/export' · '/download' · '/offline-export' 조각. 서식 견본(sample.csv)은 데이터가 아니라 뺀다.
+ *   원격 접속 · 비밀 보기는 POST(티켓 발급 · reveal)라 이미 쓰기로 남는다.
+ */
+const SENSITIVE_READ_RE = /(\.(?:csv|xlsx|txt|zip|ndjson)$)|(\/(?:csv|xlsx)$)|(\/(?:export|download)(?:[/.]|$))/;
+const SENSITIVE_READ_SKIP_RE = /\/(?:sample|template)\.(?:csv|txt)$/;   // 서식 견본 — 데이터가 아니다
+/** 경로 모양 판정용 정규화(반증 1): express 는 대소문자 · 끝 슬래시를 가리지 않으므로 '/X.CSV/' 로 기록을 피하지 못하게 소문자 · 끝 '/' 제거. */
+function normReadPath(urlPath) {
+  let p = String(urlPath || '').slice(0, 2048).toLowerCase();
+  let end = p.length;
+  while (end > 1 && p.charCodeAt(end - 1) === 47) end -= 1;   // '/' — 정규식 /\/+$/ 금지 규약(O(n²))이라 선형으로
+  return p.slice(0, end);
+}
+export function auditSensitiveRead(method, urlPath) {
+  if (method !== 'GET') return false;
+  const p = normReadPath(urlPath);
+  return SENSITIVE_READ_RE.test(p) && !SENSITIVE_READ_SKIP_RE.test(p);
+}
+
+/** Express middleware: auto-logs mutating requests on a router(성공 · 실패 · 거부 — v3.101) · 민감한 조회(D11). */
 export function auditMiddleware(req, res, next) {
-  if (!['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) return next();
+  const sensitiveRead = auditSensitiveRead(req.method, req.originalUrl.split('?')[0]);
+  if (!sensitiveRead && !['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) return next();
   // 같은 요청이 두 마운트를 지나면(예: /api/admin 라우터가 못 찾아 /api 로 넘어온 경우) 한 번만 건다.
   if (req.__auditAttached) return next();
   req.__auditAttached = true;
   const urlPath = req.originalUrl.split('?')[0];
   if (auditSkipped(req.method, urlPath)) return next();
+  const st = { wrote: false };
   res.on('finish', () => {
-    if (res.statusCode >= 400) return;
+    const result = auditResultOf(res.statusCode);
+    if (!result) return;
+    const user = req.user?.username || 'anonymous';
+    const detail = typeof res.locals?.auditDetail === 'string' ? res.locals.auditDetail : '';
+    // 민감한 조회는 라우트가 직접 남겼으면(내보내기 조건 · 행 수를 담은 줄) 성공 줄도 더하지 않는다.
+    if (sensitiveRead && st.wrote) return;
+    // 반증 4: 성공한 민감 조회도 같은 합치기 창을 지난다 — 내려받기 URL 을 되풀이해 기록을 밀어내지 못하게(건수는 '합친 기록' 줄로 남는다).
+    if (sensitiveRead && result === 'ok') {
+      const shape = req.route?.path != null ? `${req.baseUrl || ''}${req.route.path}` : '(없는 경로)';
+      const line = { user, action: describe(req.method, urlPath), target: urlPath, result: 'ok', status: '', ip: clientIp(req) };
+      if (!auditFailGate(`${user}\u0000GET\u0000${shape}\u0000ok`, line).write) return;
+    }
+    if (result !== 'ok') {
+      if (st.wrote) return;   // 라우트가 사유를 담아 직접 남겼다 — 같은 실패를 두 줄로 만들지 않는다
+      // 열쇠는 라우트 모양(반증 F1) — 맞는 라우트가 없으면 사용자 · 메서드 · 상태마다 한 칸.
+      const shape = req.route?.path != null ? `${req.baseUrl || ''}${req.route.path}` : '(없는 경로)';
+      const line = { user, action: `${describe(req.method, urlPath)} (${RESULT_WORD[result]})`, target: urlPath, result, status: String(res.statusCode), ip: clientIp(req) };
+      if (!auditFailGate(`${user}\u0000${req.method}\u0000${shape}\u0000${res.statusCode}`, line).write) return;
+    }
     logAudit({
-      user: req.user?.username || 'anonymous',
-      action: describe(req.method, urlPath),
+      user,
+      action: result === 'ok' ? describe(req.method, urlPath) : `${describe(req.method, urlPath)} (${RESULT_WORD[result]})`,
       target: urlPath,
       // v2.913: 라우트가 '무엇을 어떻게' 를 res.locals.auditDetail(문자열)로 남기면 같은 줄에 싣는다(두 줄을 만들지 않는다 — vm-export 가 AUDIT_SKIP 으로 피한 문제).
-      ...(typeof res.locals?.auditDetail === 'string' ? { detail: res.locals.auditDetail } : {}),
+      ...(detail ? { detail } : {}),
+      ...(result === 'ok' ? {} : { result, status: String(res.statusCode) }),
       ip: clientIp(req), // 프록시 없는 배포에서 임의 클라이언트가 헤더로 감사 IP 를 위조하던 경로 차단
     });
   });
-  next();
+  routeAudit.run(st, next);
 }
 
 /** Read audit entries (newest first) with optional filters. */
-export function listAudit({ limit = 100, offset = 0, user = '', q = '' } = {}) {
+export function listAudit({ limit = 100, offset = 0, user = '', q = '', result = '' } = {}) {
   let lines = [];
   try { lines = fs.readFileSync(FILE, 'utf8').split('\n').filter(Boolean); } catch { lines = []; }
   // ⚠ 읽기 소독 — 이미 저장된 오염 줄(위 주석의 사고)이 화면을 죽이지 않게 한다.
   //   과거 줄은 고칠 수 없으므로 **여기서 문자열로 되돌린다**(값은 지어내지 않는다).
-  const clean = (e) => ({
+  // result · status 는 원본에서 떼고 아래에서 아는 값만 다시 싣는다(손으로 넣은 이상한 값이 화면에 가지 않게 — v3.101).
+  const clean = ({ result: _r, status: _s, ...e }) => ({
     ...e,
     user: auditStr(e.user) || 'unknown',
     action: auditStr(e.action),
@@ -253,14 +509,21 @@ export function listAudit({ limit = 100, offset = 0, user = '', q = '' } = {}) {
     detail: auditStr(e.detail),
     ip: auditStr(e.ip),
     ...(e.xff != null ? { xff: auditStr(e.xff) } : {}),
+    // v3.101: 결과는 아는 값만(손으로 고친 줄 · 옛 줄의 이상한 값은 싣지 않는다 — 없으면 성공으로 읽는다).
+    ...(AUDIT_RESULTS.has(_r) && _r !== 'ok' ? { result: _r, status: auditStr(_s).slice(0, 3) } : {}),
   });
   let items = lines.map((l) => { try { return clean(JSON.parse(l)); } catch { return null; } }).filter(Boolean).reverse();
   if (user) items = items.filter((e) => e.user === user);
+  // 사용자 목록은 결과로 거르기 전에 만든다(반증 — '실패만' 을 고르면 드롭다운이 줄었다).
+  const userList = [...new Set(items.map((e) => e.user))].sort();
+  // result: 'problem' = 실패 · 거부 · 오류 전부 / 'denied' · 'fail' · 'error' = 그것만 / 그 밖(빈 값 · 모르는 값) = 거르지 않음.
+  if (result === 'problem') items = items.filter((e) => e.result);
+  else if (RESULT_WORD[result]) items = items.filter((e) => e.result === result);
   if (q) { const t = q.toLowerCase(); items = items.filter((e) => `${e.user} ${e.action} ${e.target} ${e.detail}`.toLowerCase().includes(t)); }
   const total = items.length;
   const lim = Math.max(1, Math.min(1000, Number(limit) || 100));
   const off = Math.max(0, Number(offset) || 0);
-  return { total, items: items.slice(off, off + lim), users: [...new Set(items.map((e) => e.user))].sort() };
+  return { total, items: items.slice(off, off + lim), users: userList, failWindowSec: AUDIT_FAIL_WINDOW_MS / 1000, failPerUser: AUDIT_FAIL_PER_USER };
 }
 
 /**
