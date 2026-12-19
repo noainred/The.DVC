@@ -18,7 +18,7 @@
  *     S-L2 결과 정제 · S-L3 값 안에 비밀이 든 환경 변수 · S-I2 권한 모델이 빠지면 밝힌다 · S-I6 목 데이터 모드에서 작업자를 내린다.
  */
 import './_isolateConfig.js';
-import { test, after } from 'node:test';
+import { test, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
@@ -30,14 +30,16 @@ const notes = await import('../src/collectWorker/notes.js');
 const side = await import('../src/collectWorker/sideRows.js');
 const wm = await import('../src/util/workerMode.js');
 const { stripComments } = await import('./_stripComments.js');
+const { CALM_PING, CALM_BOOT } = await import('./_collectWorkerPing.js');
 
 const keepAlive = setInterval(() => {}, 1_000);
 const sups = [];
 after(async () => { clearInterval(keepAlive); for (const s of sups) { try { await s.shutdown(); } catch { /* */ } } disp._setVcenterDispatchDepsForTest(null); notes._setWorkerNotesDepsForTest(null); });
 const quiet = { warn() {}, error() {}, log() {} };
 const logs = () => { const a = []; return { list: a, warn: (m) => a.push(['warn', String(m)]), error: (m) => a.push(['error', String(m)]), log() {} }; };
-const mkSup = (over = {}) => { const s = createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, pingMs: 150, pingMisses: 3, readyTimeoutMs: 8_000, stopKillMs: 800, onLog: () => {}, echo: () => {}, ...over }); sups.push(s); return s; };
-const until = async (fn, ms = 8_000, step = 20) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, step)); } };
+const mkSup = (over = {}) => { const s = createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, ...CALM_PING, ...CALM_BOOT, stopKillMs: 800, onLog: () => {}, echo: () => {}, ...over }); sups.push(s); return s; };
+// 기다림의 상한은 실패를 가르는 데만 쓴다(정상이면 곧 풀린다) — 작업자 기동이 들어간 기다림이 많고, 바쁜 러너에서는 기동만 5초를 넘는다(2026-12-19 굶김 실측).
+const until = async (fn, ms = 60_000, step = 20) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, step)); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const src = (rel) => stripComments(fs.readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8'));
 
@@ -69,7 +71,7 @@ test('C1 · C7 — 죽은 작업자에 보내도 포탈이 죽지 않는다(통�
     assert.deepEqual(await sup.run('k', 'test.echo', { a: 1 }), { a: 1 });
     const pid = sup.get('k').pid;
     for (let round = 0; round < 3; round++) {   // 창 안에 5번 죽으면 멈춘다(HALT_AFTER) — 그보다 적게
-      const p = sup.run('k', 'test.sleep', { ms: 5_000 }).catch((e) => e);
+      const p = sup.run('k', 'test.sleep', { ms: 60_000 }).catch((e) => e);   // 잠은 죽이기보다 길게(굶김)
       process.kill(sup.get('k').pid, 'SIGKILL');
       const p2 = sup.run('k', 'test.echo', { late: round }).catch((e) => e);   // 통로가 닫히는 중일 수 있다
       const [e1, e2] = await Promise.all([p, p2]);
@@ -154,7 +156,7 @@ test('C3 · C4 — 일이 끝나면 그 일의 신호가 끊긴다 · 끝나는 
     assert.deepEqual(await sup.run('a', 'test.abortSeen', { mode: 'read' }), { seen: true }, `일이 끝난 뒤(${mode}) 그 일의 신호가 끊겼다 — 열어 둔 요청이 남지 않는다`);
   }
   // C4: 일이 도는 중에 끈다 — 일은 '중단됨'(일의 오류)으로가 아니라 '작업자가 끝남' 으로 실패한다
-  const p = sup.run('a', 'test.sleep', { ms: 10_000 }).catch((e) => e);
+  const p = sup.run('a', 'test.sleep', { ms: 60_000 }).catch((e) => e);   // 잠은 끄기보다 길게(굶김)
   await sleep(80);
   await sup.stop('a');
   const e = await p;
@@ -203,12 +205,16 @@ test('C8 · S-I4 — 멈춤은 껐다 켜도 남는다 · 끄는 중은 꺼짐�
   assert.equal(e3.state, 'stopped');
   // S-I4: close 가 오지 않는 작업자 — shutdown 은 상한 안에 풀린다(false = 끝난 것을 확인하지 못했다)
   const f3 = fakeFork();
-  const s3 = createSupervisor({ log: quiet, fork: f3.fork, stopKillMs: 60, onLog: () => {}, echo: () => {} });
+  // 끄기 확인 상한(stopConfirmMs 기본 5초)은 길게 — 그것도 결국 false 로 풀리므로, 짧으면 shutdown 의 상한을 빼도 아래 경주가 맞는다(변이 확인 2026-12-19).
+  const s3 = createSupervisor({ log: quiet, fork: f3.fork, stopKillMs: 60, stopConfirmMs: 600_000, onLog: () => {}, echo: () => {} });
   s3.ensure('z'); f3.last().ready();
   const t0 = Date.now();
-  assert.equal(await s3.shutdown(), false);
-  const CAP_MS = 2_400;   // stopKillMs + 감독의 종료 상한(1.5초) + 여유 — 끝없이 기다리는 회귀(수십 초 이상)와 확실히 갈린다
-  assert.ok(Date.now() - t0 < CAP_MS, `붙잡히지 않는다(${Date.now() - t0}ms)`);
+  // 상한(stopKillMs + 1.5초 ≈ 1.6초)으로 풀리는지를 본다 — 끝없이 기다리는 회귀는 30초 경주에서 'hang' 이 된다.
+  //   재는 시간을 2.4초로 좁히면 바쁜 러너에서 타이머가 늦게 돌아 흔들린다(반증 2026-12-19 — 여유 840ms). 갈라야 할 것은 '풀린다 / 붙잡힌다' 다.
+  const HANG_MS = 30_000;
+  let hangTimer = null;
+  const got = await Promise.race([s3.shutdown(), new Promise((r) => { hangTimer = setTimeout(() => r('hang'), HANG_MS); })]).finally(() => clearTimeout(hangTimer));
+  assert.equal(got, false, `붙잡히지 않는다(${Date.now() - t0}ms)`);
   assert.deepEqual(f3.last().killed, ['SIGTERM', 'SIGKILL']);
 });
 
@@ -355,7 +361,8 @@ function fakeSup(run) {
     run: async (name, task, args, o) => { calls.push({ name, task, args }); return run(name, args, o); } };
 }
 const VC = (id, extra = {}) => ({ id, name: id, host: `${id}.example:443`, username: 'u', password: 'p', ...extra });
-const setupDisp = (sup, over = {}) => disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: { enabled: true, count: 2, pins: {} } }), cores: () => 16, gpuForced: () => false, direct: async (vc) => DATA(vc.id, { via: 'direct' }), ...over });
+// 가짜 감독이지만 CALM_BOOT 를 펼친다 — 이 파일은 실제 감독도 띄워, 스윕(collectWorkerPing1219)이 배분 주입을 가르지 않고 한 규칙으로 본다
+const setupDisp = (sup, over = {}) => disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: { enabled: true, count: 2, pins: {} } }), cores: () => 16, gpuForced: () => false, direct: async (vc) => DATA(vc.id, { via: 'direct' }), ...CALM_BOOT, ...over });
 
 test('P-M4 · S-M3 — 점검중 · 비활성으로 빠진 vCenter 의 캐시를 지킨다(마지막 작업자의 목록에 남는다) · 삭제 · 위임은 빠진다 · 담당 접속처', async () => {
   const sup = fakeSup(async (n, a) => ({ data: DATA(a.vc.id), side: {} }));
@@ -533,10 +540,23 @@ test('P-D2 · C5 — 끝날 때의 정리는 시한 안에서만 · 판정을 �
   assert.equal(await wm.runWorkerLeaveHooks(500), 3);
   assert.equal(ran, 1);
   assert.equal(await wm.runWorkerLeaveHooks(500), 0, '한 번만 부른다');
-  wm.onWorkerLeave(() => new Promise(() => {}));   // 끝나지 않는 정리
-  const t0 = Date.now();
-  await wm.runWorkerLeaveHooks(80);
-  assert.ok(Date.now() - t0 < 600, '끝내기를 붙잡지 않는다');
+  // 끝나지 않는 정리를 기다리지 않는다 — 시한 경계를 가짜 타이머로 본다(벽시계로 재면 굶김에서 거짓 실패이고, 넉넉히 잡으면 '넘긴 시한 대신 기본 800ms' 회귀를 놓친다 · 반증 3 · 4차)
+  const flush = () => new Promise((r) => setImmediate(r));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    wm.onWorkerLeave(() => new Promise(() => {}));   // 끝나지 않는 정리
+    const g80 = { v: null }; wm.runWorkerLeaveHooks(80).then((v) => { g80.v = v; });
+    mock.timers.tick(79); await flush();
+    assert.equal(g80.v, null, '넘긴 시한 전에는 기다린다');
+    mock.timers.tick(1); await flush();
+    assert.equal(g80.v, 1, '넘긴 시한(80ms)에서 끝내기를 붙잡지 않는다');
+    wm.onWorkerLeave(() => new Promise(() => {}));
+    const gDef = { v: null }; wm.runWorkerLeaveHooks().then((v) => { gDef.v = v; });
+    mock.timers.tick(799); await flush();
+    assert.equal(gDef.v, null);
+    mock.timers.tick(1); await flush();
+    assert.equal(gDef.v, 1, '기본 시한 800ms');
+  } finally { mock.timers.reset(); }
   assert.match(src('collectWorker/tasks/vcenterCollect.js'), /onWorkerLeave\(\(\) => closeAllUpdateSessions\(\)\)/);
   assert.match(src('collectWorker/child.js'), /Promise\.all\(\[min, runWorkerLeaveHooks\(\d+\)\]\)\.then\(exit, exit\);\s*setTimeout\(exit, 1_200\)\.unref\(\);/);
   // 증분 세션 하나 닫기: 쓰는 중이면 두고, 없으면 false
