@@ -2,7 +2,8 @@
  * Audit log — records security/operational actions (who did what, when) so the
  * portal's write operations (VM 생성, 원격접속, 설정 변경 등)이 추적된다. Appended
  * to CONFIG_DIR/audit.ndjson (one JSON per line), capped to the most recent
- * AUDIT_MAX lines. Read-only viewing via the admin API.
+ * AUDIT_MAX lines; older lines move to CONFIG_DIR/audit-archive/audit-YYYY-MM.ndjson
+ * and are kept AUDIT_RETENTION_DAYS (v3.101 D12). Read-only viewing via the admin API.
  */
 
 import fs from 'node:fs';
