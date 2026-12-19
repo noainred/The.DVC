@@ -810,17 +810,33 @@ export async function maskSeenCounts() {
 export async function maskSeenRows() {
   const db = await need();
   const pause = createYielder(15);
+  // 42회차(S 추정 R42S-추1 — 6회차부터 · 함수 수준 재현): 조각 사이 양보에 대기 값이 파일로 옮겨지면(흡수 뒤 쓰기 · 실패 뒤 다시 쓰기) 이미 지나간 키의 값은
+  //   파일 쪽에서도 대기 쪽에서도 읽히지 않아 목록 · 합계에서 빠졌다('지울 후보' 가 한 번 안 보임). 읽기 시작 때의 대기 값을 떠 두고, 파일에서 읽지 못했으면 끝에 더한다.
+  //   파일에서 읽은 키를 종류별로 모아 끝의 대기 몫과 겹치지 않게 한다(읽는 사이 지웠다 다시 든 값 포함 — 행마다 Set 하나 · 목록 자체가 이미 그만큼을 담는다).
+  const pend0 = MASK_KINDS.map((k) => [k, new Map(_matPend[k])]);
+  const fromFile = { h: new Set(), t: new Set() };
   const out = [];
   const page = db.prepare(MASK_PAGE_SQL);
   let lk = ''; let lv = '';
   for (;;) {
     const rows = page.all(lk, lv);
-    for (const r of rows) out.push({ kind: r.kind, key: r.key, firstSeen: r.first_seen || null });
+    for (const r of rows) {
+      out.push({ kind: r.kind, key: r.key, firstSeen: r.first_seen || null });
+      fromFile[r.kind]?.add(r.key);
+    }
     if (rows.length < MASK_PAGE) break;
     lk = rows[rows.length - 1].kind; lv = rows[rows.length - 1].key;
     await pause();
   }
-  for (const k of MASK_KINDS) for (const [v, at] of _matPend[k]) out.push({ kind: k, key: v, firstSeen: at, pending: true });
+  const m = _mat;
+  for (const [k, mp] of pend0) {
+    for (const [v, at] of mp) {
+      if (fromFile[k].has(v) || _matPend[k].has(v)) continue;   // 파일에서 읽었거나 아직 대기(아래에서 더한다)
+      if (m && !m[k].has(v)) continue;                           // 읽는 사이 기록 지우기가 지운 값
+      out.push({ kind: k, key: v, firstSeen: at });             // 읽는 사이 파일로 옮겨져 지나간 자리에 들어간 값
+    }
+  }
+  for (const k of MASK_KINDS) for (const [v, at] of _matPend[k]) if (!fromFile[k].has(v)) out.push({ kind: k, key: v, firstSeen: at, pending: true });
   return out;
 }
 
@@ -897,16 +913,18 @@ let _serialForgetFault = null;
 export function _faultSerialForgetOnceForTest(e) { _serialForgetFault = e; }
 /**
  * 시리얼 기록에서 지운다(전체 범위 관리자 라우트만 — 권한 · 감사는 라우트). 지금 원장 어느 법인에든 있는 키는 건너뛴다.
+ * `alive`(선택)는 `maskForget` 과 같다 — 지우기 직전에 보고 거짓이면 지우지 않고 던진다(42회차 R42L-1 — 재료 차례가 시한을 넘어 놓인 뒤 지웠다).
  * @param {string[]} keys 비교 키(`serialSeenStale` 의 key)
  * @returns {Promise<{ removed: number, skippedCurrent: number }>}
  */
-export async function serialSeenForget(keys = []) {
+export async function serialSeenForget(keys = [], { alive = null } = {}) {
   const db = await need();
   if (_serialForgetFault) { const e = _serialForgetFault; _serialForgetFault = null; throw e; }
   serialSeenUsable(db);
   const list = [...new Set((keys || []).filter((k) => typeof k === 'string' && k))];
   const corps = new Set(); let removed = 0; let skippedCurrent = 0;
   if (!list.length) return { removed, skippedCurrent };
+  if (alive && !alive()) throw new MaskUnavailable('원장 시리얼 기록 지우기가 시한을 넘겨 지우지 않았습니다.');
   tx(db, () => {
     const cur = db.prepare('SELECT 1 AS x FROM rack_place_key WHERE key = ? LIMIT 1');
     const del = db.prepare('DELETE FROM rack_serial_seen WHERE corp_id = ? AND key = ?');

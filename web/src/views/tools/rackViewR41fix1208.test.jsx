@@ -74,8 +74,8 @@ describe('R41W-1: 끌기 표식 — 이 화면이 시작한 그 끌기만 받는
     expect(src).toContain("dispatchDrag({ type: 'start', info: { ...d, token } });");
     expect(src).toContain("onDragStart={edit ? (e) => drag.begin(e, { type: 'place', id: p.id, size: p.uSize, face: p.face }, p.id, { move: true }) : undefined}");
     expect(src).toContain("onDragStart={editing ? (e) => drag.begin(e, { type: 'server', size: 1, face: 'full', ...u }, u.serverId) : undefined}");
-    expect(src).toContain("const f = (e) => { if (pointerEndsDrag(e)) drag.end(); };");
-    expect(src).toContain("window.addEventListener('pointermove', f, true);");
+    // 포인터 그물은 42회차부터 `attachPointerNet`(행동 시험 — rackViewR42fix1208) — 끄는 동안만 붙이고 끝나면 뗀다
+    expect(src).toContain("useEffect(() => (dragInfo ? attachPointerNet(window, drag.end) : undefined), [dragInfo, drag]);");
     // 끌기를 시작하는 곳은 둘뿐 — 모두 표식을 싣는 begin 으로(표식 없는 start 를 직접 부르지 않는다)
     expect(src.split('drag.start(').length - 1).toBe(0);
     expect(src.split('drag.begin(').length - 1).toBe(2);

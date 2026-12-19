@@ -90,6 +90,14 @@ export function xlsxFailNotice(target, text) {
   const t = String(text ?? '');
   return t.startsWith('내려받지 못했습니다') ? `${what}을 ${t}` : `${what} 내보내기 실패 — ${t}`;
 }
+/**
+ * 엑셀을 다시 누르면 **그 전산실의** 앞 실패 알림을 걷는다(순수 — 42회차 R42W-1: 1차 11-20 부터 · 실패 뒤 다시 눌러 파일을 받아도
+ *   '파일은 저장하지 않았습니다' 가 그대로 남았다 — 쓰기(`run`)는 성공하면 알림을 바꾸지만 엑셀은 실패 때만 알렸다).
+ *   실패 알림에는 그 대상(`xlsxRoom`)을 달아 둔다 — 쓰기 결과 · 다른 전산실 엑셀의 실패 알림은 그대로 둔다(내보내기는 한 번에 하나라 누를 때 걷으면 성공 뒤에도 남지 않는다).
+ */
+export function noteAfterXlsxStart(note, job) {
+  return note && job && note.xlsxRoom && note.xlsxRoom === job.roomId ? null : note;
+}
 
 /**
  * 판 목록 창의 '되돌리기' 한 번 — 창의 restore 몸통을 통째로 여기서(29회차 R29W-1 — 재현: 충돌 뒤 고른 판의 미리 보기를 다시 읽는 줄(점검 C14)을 지워도
@@ -678,6 +686,37 @@ export const fieldsText = (fields) => ((fields || []).length ? fields.map((f) =>
  * 판 기록 창 '되돌리면 바뀌는 것' 자리에 미리 보기가 없을 때의 글(순수) — 조회 계정에는 서버가 싣지 않고(관리자에게만), 관리자에게 없으면 지금 원장과 비교하지 못한 것이다.
  * 예전엔 둘 다 '—' 만 보여 '바뀌는 것 없음' 으로 읽혔다(6회차 화면 D5 · 정확성 D5).
  */
+/**
+ * 판 차이 칸에 목록 상자를 그리는가(순수 — 42회차 R42W-2: `f8f8d91f` 11-20 부터 · 바뀐 것이 없으면 개수 줄 '바뀐 것 없음' 아래 빈 상자에 '바뀐 것 없음' 을 또 썼다).
+ *   바뀐 것이 없으면 개수 줄 하나만 — 줄인 항목(`omitted`)만 있어도 상자를 그린다.
+ */
+export function diffShowsList(d) {
+  return !!d && ((Array.isArray(d.items) && d.items.length > 0) || Number(d.omitted) > 0);
+}
+/**
+ * '되돌리면 바뀌는 것' 칸(순수 — 42회차 R42W-2): 지금 원장 판(목록의 최신)이고 되돌려도 바뀌는 것이 없으면 '지금 원장과 같은 판입니다.' 한 줄만
+ *   (예전에는 '바뀐 것 없음' 두 줄 + 칸 밖의 같은 판 문구 — 같은 뜻 세 줄).
+ *   · 미리 보기에 바뀐 것이 있으면 그 차이(`diff` — 목록을 연 뒤 원장이 바뀐 경우: 같은 판이라고 말하지 않는다)
+ *   · 미리 보기가 없으면 관리자에게는 읽지 못한 사유(`missing` — 지금 원장을 읽지 못했으니 같은 판이라고 단정하지 않는다) · 비관리자에게는 최신 판이면 같은 판 문구
+ *   · 같은 내용의 옛 판은 `diff`(개수 줄 '바뀐 것 없음' 하나 — 되돌리기는 새 판을 남긴다).
+ */
+export const SAME_AS_CURRENT_TEXT = '지금 원장과 같은 판입니다.';
+export function restorePane({ latest = false, restore = null, isAdmin = false } = {}) {
+  if (restore && diffShowsList(restore)) return { kind: 'diff' };
+  if (latest && (restore || !isAdmin)) return { kind: 'same', text: SAME_AS_CURRENT_TEXT };
+  if (restore) return { kind: 'diff' };
+  return { kind: 'missing', text: restoreMissingText(isAdmin) };
+}
+/**
+ * 끄는 동안 창의 포인터 움직임을 듣는다(42회차 R42W-3 — 41회차 R41W-1 의 세 번째 겹을 행동으로 시험하려고 뗌): 단추를 놓은 뒤의 움직임(`pointerEndsDrag`)이면 `onEnd`.
+ *   돌려주는 함수가 처리기를 뗀다(끌기가 끝나면 · 화면을 떠나면 — 끌기마다 쌓이지 않게). 대상이 없으면 아무것도 걸지 않는다.
+ */
+export function attachPointerNet(target, onEnd) {
+  if (!target || typeof target.addEventListener !== 'function') return () => {};
+  const f = (e) => { if (pointerEndsDrag(e)) onEnd(); };
+  target.addEventListener('pointermove', f, true);
+  return () => target.removeEventListener('pointermove', f, true);
+}
 export function restoreMissingText(isAdmin) {
   // 서버는 '지금 원장' 을 판 꼴로 읽지 못했을 때만 미리 보기를 비운다(rack/db.js versionDetail — 이 판 자체는 읽혔다). 예전 문구는 '이 판을 되살릴 수 없다' 고도 말해
   //   되돌리기 단추가 함께 보이는 화면과 어긋났다(7회차 화면 U6).

@@ -486,21 +486,23 @@ export async function forgetMaterial(items = []) {
     const gap = materialGapOf(fleetSourceGaps(fm));
     if (gap) throw new MaterialGap(gap);
     // 지금 값은 그 읽기의 사본에서 조각으로 모은다(41회차 R41L-1 — 6만 대 한 덩어리였다). 등록부 읽기(동기) 바로 뒤에는 루프 한 바퀴를 넘긴다(흡수와 같은 규칙 · 10회차 P10-4).
+    //   42회차 R42L-1: 주소 · 태그를 고르지 않았으면 모으지 않는다(원장 시리얼은 지우는 트랜잭션 안에서 지금 원장과 대조한다 — 6만 대에서 약 0.3초 헛일이었다).
     const pause = createYielder(15);
     await nextLoopTurn();
-    const cur = await currentMaterialSetsAsync(mat, pause);
-    const forget = ht.filter((x) => !cur[x.kind]?.has(x.key));
+    const cur = ht.length ? await currentMaterialSetsAsync(mat, pause) : null;
+    const forget = cur ? ht.filter((x) => !cur[x.kind]?.has(x.key)) : [];
     // 35회차 R35S-1(그 전부터 — 재현): 감사의 주소 · 태그 수가 `forget`(요청 중 지금 값이 아닌 것 — 시도한 수)이었다 — 기록에 이미 없던 값(두 창이 함께 지움 · API 직접)도
     //   '주소 n' 으로 남아 같은 줄의 합계(실제 지운 수)와 어긋났다. 종류별 **실제로 지운 수**를 받는다.
     const byKind = { h: 0, t: 0 };
     const removed = forget.length ? await R.maskForget(forget, { alive, counts: byKind }) : 0;
     const htSkipped = ht.length - forget.length;
-    // 원장 시리얼은 주소 · 태그를 지운 **뒤** 따로 한 트랜잭션(둘은 다른 표 · 다른 트랜잭션이다). 차례 시한은 앞 `maskForget` 이 지우기 전에 본다 — 여기서 다시 보지 않는다.
+    // 원장 시리얼은 주소 · 태그를 지운 **뒤** 따로 한 트랜잭션(둘은 다른 표 · 다른 트랜잭션이다). 차례 시한은 **여기서도** 지우기 직전에 본다(42회차 R42L-1 — 재현:
+    //   41회차가 차례 안에 양보를 넣은 뒤 지울 주소 · 태그가 없으면(시리얼만 · 지금 값뿐) 시한을 아무도 보지 않아, 놓인 차례가 시리얼을 지우고 라우트는 503 '지우지 않았습니다' · 감사 0 이었다).
     //   앞에서 판정할 수 있음을 봤어도 그 사이 원장 핸들이 다시 열리면 던질 수 있다 — 주소 · 태그를 이미 지웠으면 '지우지 않았다' 가 아니라 **일부만 지웠다** 로 올린다
     //   (`partial` — 라우트가 지운 몫을 감사에 남기고 그대로 답한다).
     let sr = { removed: 0, skippedCurrent: 0 };
     if (ss.length) {
-      try { sr = await R.serialSeenForget(ss.map((x) => x.key)); } catch (e) {
+      try { sr = await R.serialSeenForget(ss.map((x) => x.key), { alive }); } catch (e) {
         if (!removed) throw e;
         // 안쪽 오류 글(SQLite 영문 · 'database is locked')은 마침표 없이 끝난다 — 라우트가 뒤에 이을 문장과 붙지 않게 마침표를 맞춘다(35회차)
         const why = String(e?.message || e).trim();

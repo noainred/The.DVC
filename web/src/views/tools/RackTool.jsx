@@ -19,7 +19,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, pointerEndsDrag, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -482,6 +482,8 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
   };
   const versions = list?.versions || [];
   const sel = versions.find((v) => v.id === selVid);
+  // '되돌리면 바뀌는 것' 칸 — 지금 원장 판이면 같은 판 문구 한 줄 · 바뀐 것이 있으면 그 차이(42회차 R42W-2 · `rackView.js restorePane`)
+  const pane = restorePane({ latest: !!sel && selVid === list?.latestId, restore: detail?.restore || null, isAdmin });
   const itemList = (d) => (
     <ul style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 220, overflowY: 'auto', border: '1px solid var(--border-soft)', borderRadius: 8 }}>
       {d.items.map((it, i) => (
@@ -492,7 +494,6 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
           {it.fields ? <span style={{ color: 'var(--text-dim)' }}>{fieldsText(it.fields)}</span> : null}
         </li>
       ))}
-      {!d.items.length ? <li style={{ padding: '6px 10px', fontSize: 12, color: 'var(--text-dim)' }}>바뀐 것 없음</li> : null}
       {d.omitted ? <li style={{ padding: '6px 10px', fontSize: 11, color: 'var(--text-dim)' }}>외 {d.omitted}건은 줄였습니다.</li> : null}
     </ul>
   );
@@ -538,11 +539,11 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
                 <>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <strong style={{ fontSize: 13 }}>이 판에서 바뀐 것 <span style={{ fontWeight: 400, color: 'var(--text-dim)', fontSize: 12 }}>(바로 앞 판 → 판 #{detail.version.id})</span></strong>
-                    {detail.changes ? <><span style={{ fontSize: 12 }}>{diffCountText(detail.changes.counts)}</span>{itemList(detail.changes)}</> : <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{detail.prevUnreadable ? '바로 앞 판을 읽지 못해(손상) 비교할 수 없습니다.' : '앞 판이 남아 있지 않아 비교할 수 없습니다(가장 오래된 판).'}</span>}
+                    {detail.changes ? <><span style={{ fontSize: 12 }}>{diffCountText(detail.changes.counts)}</span>{diffShowsList(detail.changes) ? itemList(detail.changes) : null}</> : <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{detail.prevUnreadable ? '바로 앞 판을 읽지 못해(손상) 비교할 수 없습니다.' : '앞 판이 남아 있지 않아 비교할 수 없습니다(가장 오래된 판).'}</span>}
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <strong style={{ fontSize: 13 }}>되돌리면 바뀌는 것 <span style={{ fontWeight: 400, color: 'var(--text-dim)', fontSize: 12 }}>(지금 원장 → 판 #{detail.version.id})</span></strong>
-                    {detail.restore ? <><span style={{ fontSize: 12 }}>{diffCountText(detail.restore.counts)}</span>{itemList(detail.restore)}</> : <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{restoreMissingText(isAdmin)}</span>}
+                    {pane.kind === 'diff' ? <><span style={{ fontSize: 12 }}>{diffCountText(detail.restore.counts)}</span>{diffShowsList(detail.restore) ? itemList(detail.restore) : null}</> : <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{pane.text}</span>}
                   </div>
                   {list.canRestore && sel && selVid !== list.latestId ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '10px 12px', border: `1px solid ${confirm ? 'var(--red)' : 'var(--border)'}`, borderRadius: 10, background: confirm ? 'rgba(239,68,68,.10)' : 'transparent' }}>
@@ -557,7 +558,6 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
                       )}
                     </div>
                   ) : null}
-                  {sel && selVid === list.latestId ? <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>지금 원장과 같은 판입니다.</span> : null}
                   {!list.canRestore ? <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>되돌리기는 관리자(이 법인 쓰기 범위)만 할 수 있습니다.</span> : null}
                 </>
               ) : null}
@@ -704,7 +704,7 @@ export default function RackTool() {
   const unplacedHit = useMemo(() => (view?.unplaced || []).filter((u) => matchUnplaced(u, q)), [view, q]);
   useEffect(() => { setUnplacedShow(UNPLACED_PAGE); }, [q, roomId]);
 
-  const say = (tone, text) => setNote({ tone, text });
+  const say = (tone, text, tag = null) => setNote({ tone, text, ...(tag || {}) });   // tag = 알림의 대상 표식(엑셀 실패 `xlsxRoom` — 42회차 R42W-1)
 
   /** 지금 보고 있는 자리(법인 · 데이터센터 · 전산실 · 열린 창) — 늦게 온 응답이 ‘그 쓰기를 시작한 자리’ 인지 대조하는 데 쓴다. */
   const whereNow = () => ({ corp: corpIdRef.current, site: siteIdRef.current, room: roomIdRef.current, modal: modalRef.current });
@@ -773,12 +773,7 @@ export default function RackTool() {
   const editing = edit && canEdit;
   useEffect(() => { if (!editing) drag.end(); }, [editing, drag]);
   // 끝 신호를 끝내 받지 못한 끌기(단추가 빠진 노드에도 dragend 를 주지 않는 브라우저)는 다음 포인터 움직임에서 비운다 — 끄는 동안에는 오지 않는다(`pointerEndsDrag` · 41회차 R41W-1)
-  useEffect(() => {
-    if (!dragInfo) return undefined;
-    const f = (e) => { if (pointerEndsDrag(e)) drag.end(); };
-    window.addEventListener('pointermove', f, true);
-    return () => window.removeEventListener('pointermove', f, true);
-  }, [dragInfo, drag]);
+  useEffect(() => (dragInfo ? attachPointerNet(window, drag.end) : undefined), [dragInfo, drag]);   // 끄는 동안만 · 끝나면 뗀다(42회차 R42W-3)
   const candOf = (rack, y) => {
     if (!dragInfo) return null;
     const size = dragInfo.size || 1;
@@ -865,9 +860,10 @@ export default function RackTool() {
     const job = xlsxTarget(view);   // 이름을 target 으로 두지 말 것 — 5회차 J20 시험이 추가 창 대상(const target =)을 두 곳으로 센다
     if (exporting || !job) return;
     setExporting(job);   // 내보내기는 서버에서 동시 1건 — 끝날 때까지 이 버튼만 잠근다 · 대상(누른 때의 데이터센터 › 전산실)을 잡아 둔다(28회차 R28W-1)
+    setNote((n) => noteAfterXlsxStart(n, job));   // 그 전산실의 앞 실패 알림은 누를 때 걷는다(42회차 R42W-1 — 받은 뒤에도 '파일은 저장하지 않았습니다' 가 남았다)
     // 19회차 W19-5: 파일 이름은 서버가 정한다(Content-Disposition — 데이터센터 · 전산실 이름 · 위험 글자 치환). 화면이 이름을 주면 그것이 이겨 데이터센터가 빠지고 치환도 없었다.
     try { await xlsxRetrying(downloadFile, `/tools/rack/room/${encodeURIComponent(job.roomId)}/xlsx`, '', { waitMs: retryWaitMs }); }
-    catch (e) { say('err', xlsxFailNotice(job, downloadFailText(e))); }
+    catch (e) { say('err', xlsxFailNotice(job, downloadFailText(e)), { xlsxRoom: job.roomId }); }
     finally { setExporting(null); }
   };
 

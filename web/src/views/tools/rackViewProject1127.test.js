@@ -92,7 +92,10 @@ describe('2026-11-27 6회차 수정 — 되돌리기 미리 보기 자리 · 랙
   it('restoreMissingText: 조회 계정은 관리자에게만 보인다는 사실 · 관리자는 비교하지 못한 까닭(예전엔 둘 다 "—")', () => {
     expect(V.restoreMissingText(false)).toBe('되돌리기 미리 보기는 관리자에게만 보입니다.');
     expect(V.restoreMissingText(true)).toMatch(/^지금 원장과 비교하지 못했습니다/);
-    expect(TOOL).toContain('restoreMissingText(isAdmin)');
+    // 42회차 R42W-2: 미리 보기 자리의 글은 `restorePane` 이 고른다(읽지 못한 사유 · 같은 판 · 차이) — 관리자 여부를 그대로 넘긴다
+    expect(TOOL).toContain('const pane = restorePane({ latest: !!sel && selVid === list?.latestId, restore: detail?.restore || null, isAdmin });');
+    expect(V.restorePane({ restore: null, isAdmin: true }).text).toBe(V.restoreMissingText(true));
+    expect(V.restorePane({ restore: null, isAdmin: false }).text).toBe(V.restoreMissingText(false));
     expect(TOOL).toContain('isAdmin={!!tree.isAdmin}');
     expect(TOOL).not.toMatch(/detail\.restore \? <>[^\n]*: <span[^>]*>—<\/span>/);
   });
