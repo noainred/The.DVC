@@ -270,10 +270,13 @@ function jobsOfDev(id) {
  */
 function jobVmGuardOf(j) {
   const own = `gscan|${j.id}|`;
+  // 16회차(반증 R14-L6 — 재현 'DOM\job9' · 'job9@dom.local' 두 작업: 한 작업이 거부된 VM 을 다른 작업이 다시 두드림): 무리는 계정 키(표기 무관 — acctKeyOf)로 묶는데
+  //   다른 작업 자리의 기록은 **그 작업의 원래 표기**로 써져 있다(지문 = 그 표기 + 암호). 예전에는 이 작업의 표기로 봐 표기가 다르면 보이지 않았다 —
+  //   이제 다른 작업 자리는 그 작업의 계정(jobCredsOf)으로 본다(작업 계정 장부의 jobGuard 와 같은 규칙 — 표기 정규화는 acctKeyOf 하나).
   const others = (dev) => {
     const vmPart = String(dev?.id || '').startsWith(own) ? String(dev.id).slice(own.length) : null;
     if (vmPart == null) return [];
-    return jobGroupOf(j.vcenterId, dev).filter((x) => x.id !== j.id).map((x) => ({ ...dev, id: `gscan|${x.id}|${vmPart}` }));
+    return jobGroupOf(j.vcenterId, dev).filter((x) => x.id !== j.id).map((x) => ({ ...dev, ...jobCredsOf(x), id: `gscan|${x.id}|${vmPart}` }));
   };
   return {
     unreadable: () => guestScanAuthGuard.unreadable(),

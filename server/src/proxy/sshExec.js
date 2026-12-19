@@ -144,7 +144,6 @@ export function isSshHostKeyError(err) {
   if (err.code === SSH_HOSTKEY_ERROR_CODE) return true;
   return String(err.message ?? err).includes(`[${SSH_HOSTKEY_ERROR_CODE}]`);
 }
-
 /**
  * 구형 장비 호환 알고리즘(v2.421). ssh2 기본 목록은 현대 알고리즘만 켜 두는데, 구형 Fabric OS/iDRAC 등은
  * diffie-hellman-group1-sha1 · ssh-dss · aes-cbc · hmac-sha1-96 만 제공하는 경우가 있어 "no matching key
@@ -176,7 +175,15 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
     // 취소(signal) — 호출자의 장비당 타임아웃이 접속 대기 중에 만료되면 접속 시도 자체를 끊는다.
     const onAbort = () => { try { conn.end(); } catch { /* */ } say('SSH 접속 취소(호출자 타임아웃)', 'error'); reject(new Error('SSH 접속 취소(타임아웃)')); };
     signal?.addEventListener('abort', onAbort, { once: true });
-    conn.on('ready', () => { signal?.removeEventListener('abort', onAbort); say(`SSH 세션 준비 완료(인증 성공) +${Date.now() - t0}ms`); resolve(conn); });
+    conn.on('ready', () => {
+      signal?.removeEventListener('abort', onAbort);
+      // 16회차(반증 R15-L5 ⓐ): 한 번만 모드(비밀번호 길)에서 서버가 비밀번호를 받기 **전에** 로그인을 받아 주면(none 수락 — 빈 비밀번호 허용 · 질문 없는 keyboard-interactive)
+      //   로그인은 되지만 저장한 비밀번호가 맞다는 근거는 없다 — onPasswordSent 가 울리지 않는다. 그 로그인을 '비밀번호가 통함'(계정 장부의 통함 · 계정 단위 정지 풀기 ·
+      //   비밀번호 일괄 변경의 '검증됨')으로 쓰는 호출부는 onPasswordSent 로 가른다(GPU 게스트 수집 · 게스트 테스트 — sshCollect sshPwSent). 접속 자체는 막지 않는다
+      //   (서버가 받아 준 접속의 읽기 결과는 사실이다 · 모든 것을 받아 주는 가짜 서버를 쓰는 시험과 장비 — 결정 밖 판단 · 보고서).
+      say(`SSH 세션 준비 완료(인증 성공${singlePasswordAttempt && !privateKey && !pwSentNoted ? ' — 비밀번호를 보내기 전에 서버가 받아 줌: 비밀번호 확인 아님' : ''}) +${Date.now() - t0}ms`);
+      resolve(conn);
+    });
     conn.on('error', (e) => {
       signal?.removeEventListener('abort', onAbort);
       // S-01: 호스트키 거부는 ssh2 가 'Host denied (verification failed)' 로만 말한다 — 원인(승인 대기·변경·거부)과
@@ -239,16 +246,23 @@ function connect({ host, port = 22, username, password, privateKey, passphrase, 
       //   password 가 있으면 password · 없고 keyboard-interactive 가 있으면 k-i · 둘 다 없으면 보내지 않고 끝낸다(오류는 같은 client-authentication).
       //   그래서 한 번만 모드의 onPasswordSent = '서버가 받는 방식으로 비밀번호를 실제로 보냄'(빈 비밀번호 포함 — 서버가 확인한다)이다.
       //   대가: 로그인마다 왕복 한 번(none) — v3.25 전의 ssh2 기본 처리기(none → password → k-i)와 같은 왕복 수다.
+      // 16회차(반증 R15-L5 — 가장자리 셋 · ⓐ 는 위 'ready'):
+      //   ⓑ 2단계 인증(AuthenticationMethods password,keyboard-interactive) — 서버가 그 방식을 **부분 성공**(partial success)으로 받으면 아직 쓰지 않은 다음 방식으로 간다(방식마다 한 번).
+      //      부분 성공은 비밀번호가 맞았다는 뜻이라 거부 로그온이 아니다. 완전한 실패 뒤에는 다음 방식으로 가지 않는다(로그인 한 번에 비밀번호 한 번 — v3.25 F1 그대로).
+      //   ⓒ 비밀번호가 문자열이 아니면(undefined) password · keyboard-interactive 를 고르지 않는다 — ssh2 가 그 방식을 건너뛰는데 '보냄' 알림이 먼저 울렸다(지금 호출부는 모두 '' 로 넘겨 잠재).
       if (singlePasswordAttempt) {
         let step = 0;
-        auth.authHandler = (left) => {
+        const used = new Set();
+        const hasPw = typeof password === 'string';
+        auth.authHandler = (left, partial) => {
           step += 1;
           if (step === 1) return 'none';
-          if (step === 2 && Array.isArray(left)) {
-            say(`서버가 받는 인증 방식: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');   // 서버가 준 글자 — 길이 · 글자 제한
-            if (left.includes('password')) { notePwSent(); return 'password'; }
-            if (left.includes('keyboard-interactive')) return 'keyboard-interactive';   // 프롬프트에 답할 때 notePwSent(위 처리기)
-          }
+          if (!Array.isArray(left) || !hasPw) return false;
+          if (step > 2 && partial !== true) return false;   // 비밀번호(또는 k-i 답)가 완전히 거부됨 — 다른 방식으로 다시 보내지 않는다
+          if (step === 2) say(`서버가 받는 인증 방식: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');   // 서버가 준 글자 — 길이 · 글자 제한
+          else say(`부분 성공 — 서버가 다음 방식을 더 요구: ${String(left.join(',')).replace(/[^\x20-\x7e]/g, '?').slice(0, 200) || '(없음)'}`, 'debug');
+          if (left.includes('password') && !used.has('password')) { used.add('password'); notePwSent(); return 'password'; }
+          if (left.includes('keyboard-interactive') && !used.has('keyboard-interactive')) { used.add('keyboard-interactive'); return 'keyboard-interactive'; }   // 프롬프트에 답할 때 notePwSent(위 처리기)
           return false;
         };
       }

@@ -70,6 +70,9 @@
  *   · 장부에 붙는 도구는 다섯: 실행기 · OS 판별 · 게스트 조사 + 심층 검색 게스트 탐침 · GPU 게스트 수집(사용자 결정 1).
  * ── 14회차(반증 R14-M3 · 사용자 결정 '두 길도 장부에') ── 장부에 붙는 도구는 **일곱**: + GPU 게스트 테스트 · 게스트 계정 추가(둘 다 수동 실행 — 식힘 안 0 · 그 뒤 누를 때마다 1).
  *   GPU 게스트 수집의 SSH 거부는 비밀번호가 실제로 서버에 닿아 거부됐을 때만 장부의 거부(R14-M1) · SSH 비밀번호는 로그인 한 번에 한 번(R14-M2 — 상한 표의 수가 SSH 길에서도 실패 로그온 수).
+ * ── 16회차(사용자 결정 2 · 반증 R14-L1) ── 다른 통로(SSH)의 거부는 손잡이 channelRejected 하나로: 그 거부를 먼저 세고, 안에 있는 대상이 모두 거부해도 문턱 안일 때만(roomForCheck)
+ *   같은 VM 의 게스트 작업 확인을 하나 보낸다 — 받아들이면 확인 통함(verifiedOk) · 거부면 거부 하나 더(서로 다른 셈 자리) · 판정 못 함은 그대로. 상한 표의 수는 그대로다(확인도 셈).
+ *   계정 확인에서 후보가 거부한 vCenter 에만 있으면(비교할 다른 vCenter 가 없음) 같은 vCenter 의 다음 후보를 한 번 더(CONFIRM_TRIES 안 — 확인 ≤ 2 그대로).
  */
 import crypto from 'node:crypto';
 
@@ -447,6 +450,27 @@ export function createAcctBook({ concurrency, now = () => Date.now(), narrowOnRe
       out.tripRun = [...g.vcs].filter(([, x]) => !okFresh(x, t)).map(([id]) => id);
       out.kind = 'unconfirmed';
       return out;
+    },
+    /**
+     * 16회차(사용자 결정 2): 다른 통로(SSH)가 거부한 대상을 같은 VM 의 게스트 작업 확인(ValidateCredentialsInGuest)이 받아들였다 — 계정은 맞다(확인 통함과 같은 뜻:
+     * 근거 없음 · 끊김을 지우고 문을 엶). 결정이 걸려 있거나(확인 중 · 미룬 결정) 끊겼으면 그 결정에 맡긴다(아무것도 — 호출처가 그 vCenter 의 통함은 따로 넘긴다).
+     * @returns {boolean} 계정 단위로 지웠나
+     */
+    verifiedOk(g) {
+      if (g.state !== 'open' || g.cut || hasDue(g)) return false;
+      clearNegative(g); g.opened = true; setOk(g, true);
+      return true;
+    },
+    /**
+     * 16회차(사용자 결정 2): 다른 통로의 거부 뒤 같은 VM 으로 확인 호출을 하나 더 보내도 상한 표가 깨지지 않나 — 그 확인이 거부되면 실패 로그온이 하나 는다.
+     * 장부가 열려 있고(확인 중 · 미룬 결정 · 끊김 없음 · 그 vCenter 멈추지 않음) 안에 있는 대상이 모두 거부해도 문턱 안일 때만(계정: 거부 합 + 안 · vCenter: 그 vCenter 셈 + 그곳 안 —
+     * 13회차 닫힌 줄의 '셈 + 안 < 3' 과 같은 셈법 · 이 대상은 이미 안에 있다).
+     */
+    roomForCheck(g, vcId) {
+      if (g.state !== 'open' || g.cut || hasDue(g)) return false;
+      const v = g.vcs.get(vcId);
+      if (v?.stopped) return false;
+      return g.consec + g.inflight <= ACCT_THRESHOLD && (v?.rej.n ?? 0) + (v?.inflight ?? 0) <= ACCT_THRESHOLD;
     },
     /** 그 vCenter 의 마지막 거부 문구(멈춤의 기록 사유). */
     msgAt(g, vcId) { return g.vcs.get(vcId)?.msg || ''; },
@@ -863,18 +887,28 @@ export function createAcctRun({ concurrency, guard, stopDev: baseStopDev, valida
         const dirty = new Set([...g.D].filter(([, b]) => b.n > 0).map(([id]) => id));   // 확인을 시작할 때 거부가 난 vCenter
         const list = LEDGER.candidates(g, vcId, (id) => !!liveSession(g, id), now(), { all: true });
         let verdict = 'unknown'; let n = 0;
+        // 16회차(반증 R14-L1): 그 계정의 후보가 거부한 vCenter 에만 있으면(비교할 다른 vCenter 가 없음 — 계정 = vCenter 하나인 법인 계정) 맨 앞 후보 하나의 거부로
+        //   계정 전체를 끊지 않고 **같은 vCenter 의 다음 후보를 한 번 더** 본다(CONFIRM_TRIES 안 — 상한 표의 '확인 ≤ 2' 그대로). 예전에는 맨 앞 후보가 그사이 바뀐 VM 이면
+        //   멀쩡한 후보 둘을 보지 않고 굳은 끊김(confirmed — 수동 회복)이었다. 둘째 후보도 거부면 계정 전체 · 통하면 계정은 맞다(그 vCenter 도 맞다 — 아래 vCenter 확인이 멈추지 않음).
+        const sameVcAgain = new Set();   // 같은 vCenter 의 다음 후보를 한 번 더 보기로 한 vCenter
         for (const x of list) {
           if (n >= CONFIRM_TRIES) break;
-          if (rejVcs.has(x.vcId)) continue;
+          if (rejVcs.has(x.vcId) && !sameVcAgain.has(x.vcId)) continue;
           const r = await tryOne(x);
           if (r === 'stop') break;
           if (r === 'skip') continue;
           n += 1;
           if (r === 'ok') { verdict = 'ok'; break; }
           if (r !== 'rejected') continue;
+          if (sameVcAgain.has(x.vcId)) { verdict = 'rejected'; break; }   // 같은 vCenter 의 둘째 후보도 거부 → 계정 전체
           rejVcs.add(x.vcId);
-          // 거부가 없던 vCenter 에서 거부 · 서로 다른 vCenter 둘에서 거부 · 그 계정의 후보가 거부한 vCenter 에만 있음(비교할 곳이 없음) → 계정 전체
-          if (!dirty.has(x.vcId) || rejVcs.size >= 2 || !list.some((y) => !rejVcs.has(y.vcId))) { verdict = 'rejected'; break; }
+          // 거부가 없던 vCenter 에서 거부 · 서로 다른 vCenter 둘에서 거부 → 계정 전체
+          if (!dirty.has(x.vcId) || rejVcs.size >= 2) { verdict = 'rejected'; break; }
+          // 그 계정의 후보가 거부한 vCenter 에만 있음(비교할 다른 vCenter 가 없음) — 같은 vCenter 의 다음 후보가 있고 확인 자리가 남았으면 한 번 더 · 없으면 계정 전체(예전 규칙)
+          if (!list.some((y) => !rejVcs.has(y.vcId))) {
+            if (n < CONFIRM_TRIES && list.some((y) => y !== x && y.vcId === x.vcId && !tried.has(y))) sameVcAgain.add(x.vcId);
+            else { verdict = 'rejected'; break; }
+          }
         }
         const msg = LEDGER.msgAt(g, vcId) || '게스트 계정 거부';
         const hold = act.vcCheck.length > 0;
@@ -893,7 +927,7 @@ export function createAcctRun({ concurrency, guard, stopDev: baseStopDev, valida
       // vCenter 확인 — 계정 확인에서 후보가 거부한 vCenter 는 바로 멈춤 · 통한 vCenter 는 그대로 · 나머지는 그 vCenter 의 후보로
       for (const id of new Set([...act.vcCheck, ...rejVcs])) {
         if (g.state === 'tripped') break;
-        let stop = rejVcs.has(id);
+        let stop = rejVcs.has(id) && !vcOk(id);   // 16회차 R14-L1: 같은 vCenter 의 다음 후보가 받아들였으면 그 vCenter 는 맞다(일부 VM 만 다름)
         if (!stop && !vcOk(id)) {
           stop = true;
           let n = 0;
@@ -952,7 +986,7 @@ export function createAcctRun({ concurrency, guard, stopDev: baseStopDev, valida
     return true;
   };
   const unreadNow = () => { try { return !!guard.unreadable?.(); } catch { return true; } };
-  return {
+  const api = {
     /** 이 실행이 다시 시도로 실제로 시작한 vCenter id(노트 — 11회차 R11-L6). */
     retried,
     /** 수동 실행인가(노트 · 화면). */
@@ -1094,7 +1128,38 @@ export function createAcctRun({ concurrency, guard, stopDev: baseStopDev, valida
       R.closed = true;
       for (const h of handles.values()) LEDGER.detach(h.L, R);
     },
+    /**
+     * 16회차(사용자 결정 2 — 반증 15회차 남긴 것 #A · #B): **다른 통로(SSH)가 비밀번호를 받고 그 계정을 거부한 대상**(그 대상은 아직 안에 있다 — end 는 호출처 finally).
+     *   sshd 가 그 계정만 막는 경우(AllowUsers · PermitRootLogin prohibit-password 등)에는 비밀번호가 맞아도 거부된다 — 같은 VM 의 게스트 작업(ValidateCredentialsInGuest)으로 한 번 확인해 가른다.
+     *   ① 그 거부를 먼저 장부에 센다(실패 로그온이다 — 상한 표 그대로 · 거부가 낸 결정도 그대로).
+     *   ② 확인을 보내도 상한 표가 깨지지 않을 때만(roomForCheck — 장부가 열려 있고 안에 있는 대상이 모두 거부해도 문턱 안) 확인 호출 하나(check):
+     *      'ok'       게스트가 계정을 받아들임 → SSH 쪽 문제다. 그 VM 이 확인한 통함(그 vCenter 통함 · 확인 후보 good · 계정 단위는 확인 통함과 같이 근거 없음 · 끊김 지움)
+     *      'rejected' 게스트도 거부 → 그 확인 로그온도 장부의 거부(서로 다른 셈 자리 — vmId 없이: '그 vCenter 3 · 어디서도 4' 가 실패 로그온 수 그대로)
+     *      'unknown'  확인하지 못함(Tools · 시한 · GuestAuthManager 모름 · check 없음) → ①만(지금처럼)
+     *      'skipped'  보내지 않음(장부가 막음 · 결정이 걸림 · 자리 없음) → ①만 · why 'room'
+     *   확인 호출의 거부도 실패 로그온이므로 장부에 센다(사용자 결정 — 상한 4 안).
+     * @param {{ vmId: string, msg?: string, check?: null|(() => Promise<unknown>), good?: object|null, rejectMsg?: string }} o
+     * @returns {Promise<{ verdict: 'ok'|'rejected'|'unknown'|'skipped', why?: string }>}
+     */
+    async channelRejected(h, vcId, creds, { vmId, msg = '', check = null, good = null, rejectMsg = '' } = {}) {
+      await api.reject(h, vcId, msg, vmId);
+      if (typeof check !== 'function') return { verdict: 'unknown', why: 'no-check' };
+      if (R.closed || !LEDGER.roomForCheck(h.L, vcId) || R.stopSeen.has(pk(h.k, vcId))) return { verdict: 'skipped', why: 'room' };
+      const gen1 = h.L.rejGen;
+      let res;
+      try { await check(); res = 'ok'; } catch (e) { res = e?.guestAuth === true ? 'rejected' : 'unknown'; }
+      if (res === 'rejected') { await api.reject(h, vcId, rejectMsg || msg, null); return { verdict: 'rejected' }; }
+      if (res !== 'ok') return { verdict: 'unknown', why: 'check' };
+      const r = api.succeed(h, vcId, gen1, creds, good);
+      if (!r.accountClear && LEDGER.verifiedOk(h.L)) {
+        credTrips.delete(h.k);
+        for (const x of visible(vcId, creds)) guard.clearAuthStop(x.id);
+        noteClean(h.L);
+      }
+      return { verdict: 'ok' };
+    },
   };
+  return api;
 }
 
 /**

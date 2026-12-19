@@ -273,15 +273,16 @@ test('M1 ② 확인은 거부가 없던 vCenter 의 후보부터 — 반증 self
 
 test('M1 ③ 계정 전체를 끊는 근거 — 거부가 없던 vCenter 의 후보가 거부 · 서로 다른 vCenter 둘의 후보가 거부 · 계정의 후보가 거부한 vCenter 에만 있음(비교할 곳 없음 — 법인마다 계정이 다른 구성)', async () => {
   const cr = { username: 'svcM13', password: 'p' };
-  // ⓐ 계정이 X 에서만 쓰임 — X 의 암호가 통째로 바뀜: X 후보가 거부 → 계정 전체(확인 호출 1 · 예전과 같다 — 약하게 하지 않음)
+  // ⓐ 계정이 X 에서만 쓰임 — X 의 암호가 통째로 바뀜: X 후보가 거부 → 계정 전체(예전과 같다 — 약하게 하지 않음)
+  //   16회차(반증 R14-L1): 비교할 다른 vCenter 가 없으면 같은 vCenter 의 다음 후보를 한 번 더 본다(맨 앞 후보 하나만 바뀐 경우의 거짓 끊김) — 확인 호출 1 → 2(상한 표 '확인 ≤ 2' 안)
   ACCT._resetAcctMemoryForTest();
   let now = BASE; const G = memGuard(() => now); let checks = 0; let flipped = false;
   const mk = () => mkRun(G, { now: () => now, sessionOf: () => ({}), validate: async () => { checks += 1; if (flipped) throw authE(); return true; } });
   let r = mk(); for (let i = 0; i < 6; i++) await target(r, 'X', `X-${i}`, cr, true); r.close();
   flipped = true; now += 60 * T;
   const c = {}; r = mk(); for (let i = 6; i < 16; i++) await target(r, 'X', `X-${i}`, cr, false, c); r.close();
-  assert.equal(c.rej, 3); assert.equal(checks, 1);
-  assert.equal(ACCT._ledgerOfForTest(cr).cut?.kind, 'confirmed', '그 계정의 후보가 X 에만 있음 — 확인 거부로 계정 전체');
+  assert.equal(c.rej, 3); assert.equal(checks, 2, '같은 vCenter 의 다음 후보까지(둘 다 거부)');
+  assert.equal(ACCT._ledgerOfForTest(cr).cut?.kind, 'confirmed', '그 계정의 후보가 X 에만 있음 — 확인 거부(둘)로 계정 전체');
   // ⓑ 계정이 X · Y 에서 통함 — 어디서나 바뀜: 거부가 X 에서만 났어도 Y(거부 없던 곳)의 후보가 거부 → 계정 전체 · 확인 1
   ACCT._resetAcctMemoryForTest(); now = BASE; checks = 0; flipped = false;
   const G2 = memGuard(() => now); const val = [];

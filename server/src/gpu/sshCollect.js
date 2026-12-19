@@ -9,7 +9,7 @@
  */
 
 import { withSsh, withDeadline, isSshAuthError } from '../proxy/sshExec.js';
-import { parseNvidiaSmiCsv, gpuLostError, NVSMI_QUERY } from './guestops.js';
+import { parseNvidiaSmiCsv, gpuLostError, NVSMI_QUERY, validateGuestCreds } from './guestops.js';
 import { createAuthGuard, authStopView } from '../util/authGuard.js';
 import { strictIpv4Num } from '../util/ipv4.js';
 import { ipBlockReason } from '../util/ssrfBlock.js';
@@ -39,6 +39,8 @@ export const guestAccountStopDev = (vcId, creds) => ({ id: `acct|${vcId}|${Strin
  * 같은 대상에서 게스트 작업(VMware Tools)이 계정을 받아들였는데 SSH 만 그 계정을 거부했을 때(sshd 의 AllowUsers · PAM 설정 등) 남긴다 —
  * 공용 VM 단위 기록(`vm|…`)을 남기면 OS 보안 점검 · OS 판별 · 게스트 조사의 주기가 맞는 계정의 VM 을 건너뛰고(반증 §B), 아무것도 남기지 않으면
  * 폴마다(1분) 그 VM 에 SSH 실패 로그온이 하나씩 쌓인다. 이 기록이 있는 동안 auto 수집은 그 VM 에서 SSH 로 넘어가지 않는다(계정 · 비밀번호를 고치면 지문이 바뀌어 풀림).
+ * 16회차(사용자 결정 2): SSH 가 비밀번호를 받고 거부했는데 같은 VM 의 게스트 작업 확인(ValidateCredentialsInGuest)이 받아들였거나 · 상한 때문에 확인을 보내지 않았을 때도
+ *   이 기록이다(게스트가 거부한 적이 없으니 공용 vm| 가 아니다) · 방식 'ssh' 의 폴도 이 기록이 있으면 그 VM 에서 SSH 를 보내지 않는다(푸는 길 — 방식 SSH 게스트 테스트 성공 · 지문 바뀜).
  */
 export const gpuSshStopDev = (vcId, vmId, creds) => ({ id: `ssh|${vcId}|${vmId}`, username: creds?.username, password: creds?.password });
 
@@ -149,8 +151,9 @@ export function guestIps(vm, preferIp = '') {
 /**
  * 14회차 R14-M1: sshd 가 비밀번호 로그인을 받지 않아(서버가 내민 방식에 password · keyboard-interactive 가 없음) 비밀번호를 보내지 않은 실패의 글 —
  * 계정 거부가 아니다(isGpuAuthError 의 낱말 · '인증 실패' 를 쓰지 않는다 — 글로 다시 읽혀 거부로 세지 않게).
+ * 16회차(반증 R15-L5 ⓓ): keyboard-interactive 를 내밀고도 프롬프트 0개로 거부하는 서버가 있다(내밀기는 했다) — 글은 '내밀지 않아' 가 아니라 '비밀번호를 묻지 않아' 다.
  */
-export const SSH_PW_REFUSED_TEXT = 'SSH 비밀번호 로그인을 받지 않음(서버가 비밀번호 · keyboard-interactive 방식을 내밀지 않아 비밀번호를 보내지 않았습니다 — 계정 거부가 아닙니다)';
+export const SSH_PW_REFUSED_TEXT = 'SSH 비밀번호 로그인을 받지 않음(서버가 비밀번호를 묻지 않아 비밀번호를 보내지 않았습니다 — 계정 거부가 아닙니다)';
 
 function cleanSshErr(m) {
   m = String(m || '');
@@ -174,6 +177,8 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
   if (!ips.length) { const e = new Error('게스트 IP 없음(VMware Tools가 IP 미보고) — SSH 수집 불가'); e.guestDiag = true; throw e; }
   let lastErr = '모든 IP 접속 실패';
   let connected = false;
+  let anyPwSent = false;   // 16회차(R-b 부탁 ①): 어느 IP 에서든 서버가 받는 방식으로 비밀번호를 실제로 보냈나(개인키면 참)
+  const pwMark = (x) => { if (x && typeof x === 'object') x.sshPwSent = anyPwSent || !!creds.privateKey; return x; };
   for (const ip of ips) {
     tlog(trace, `SSH ${creds.username}@${ip}:${port} → nvidia-smi`);
     // 14회차 R14-M1: 서버가 받는 방식으로 비밀번호를 실제로 보냈나(sshExec 한 번만 모드 — 먼저 방식을 묻고 그 목록에 있을 때만 보낸다)
@@ -184,24 +189,27 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
       //   SSSD/AD sshd 에서 장부가 센 거부 1 이 실패 로그온 2 였다 · v3.25 F1 규칙). 계정 장부를 쓰는 SSH 호출은 모두 켠다(시험 ossecDbg14R 스윕).
       const r = await withDeadline(perIpBudget, (signal) => withSsh(
         { host: ip, port, username: creds.username, password: creds.password || '', privateKey: creds.privateKey || undefined, readyTimeout: Math.max(5_000, timeoutMs), signal,
-          singlePasswordAttempt: true, onPasswordSent: () => { pwSent = true; } },
+          singlePasswordAttempt: true, onPasswordSent: () => { pwSent = true; anyPwSent = true; } },
         async (sh) => runNvsmi(sh, NVSMI, () => Math.min(timeoutMs, until - Date.now())),
       ), 'SSH 수집 시간 초과');
       connected = true;
+      // 16회차(사용자 결정 2 · R14-L3 · R15-L5 ⓐ): 장부의 통함 근거는 '접속됨(sshConnected) + 비밀번호(또는 개인키)를 서버가 받아들임(sshPwSent)' 이다(SSH 먼저 차례의 SSH 수락 · 결과 없는 로그인 포함).
+      //   서버가 비밀번호를 받기 전에 받아 준 로그인(none 수락 등 — onPasswordSent 가 울리지 않음)은 접속은 됐어도 계정 판정의 근거가 아니다(폴러 · 게스트 테스트가 sshPwSent 로 가른다).
+      if (!pwSent && !creds.privateKey) tlog(trace, `ℹ ${ip}: 서버가 비밀번호를 받기 전에 로그인을 받아 줌(none 수락 등) — 비밀번호 확인이 아니라 계정 판정 근거로 쓰지 않습니다`);
       const out = (r.out || '').trim();
       if (out) {
         const parsed = parseNvidiaSmiCsv(out);
         // v2.601(RECENT2601-04): 전 GPU 오류면 '파싱 실패' 가 아니라 'GPU 응답 없음' 이다 — 다른 IP 도 같은 게스트라 그대로 던진다.
         const lost = gpuLostError(parsed);
-        if (lost) { lost.sshConnected = true; throw lost; }
-        if (parsed && parsed.utilPct != null) { tlog(trace, `✓ SSH 수집 성공(${ip}) — GPU ${parsed.count}, 사용률 ${parsed.utilNA ? 'N/A(MIG 모드)' : parsed.utilPct + '%'}`); return parsed; }
+        if (lost) { lost.sshConnected = connected; throw pwMark(lost); }
+        if (parsed && parsed.utilPct != null) { tlog(trace, `✓ SSH 수집 성공(${ip}) — GPU ${parsed.count}, 사용률 ${parsed.utilNA ? 'N/A(MIG 모드)' : parsed.utilPct + '%'}`); return pwMark(parsed); }
         lastErr = `nvidia-smi 출력 파싱 실패: ${out.slice(0, 80)}`;
       } else {
         lastErr = (r.stderr || '').split('\n')[0] || 'nvidia-smi 출력 없음(드라이버 미설치 또는 nvidia-smi 경로 없음 — Windows는 nvidia-smi.exe 설치/PATH 확인)';
       }
       tlog(trace, `✗ ${ip}: ${lastErr}`);
     } catch (e) {
-      if (e.gpuLost) throw e; // 접속·명령은 됐다 — 원인은 GPU 쪽(SSH 문구로 다듬지 않는다)
+      if (e.gpuLost) throw pwMark(e); // 접속·명령은 됐다 — 원인은 GPU 쪽(SSH 문구로 다듬지 않는다)
       lastErr = cleanSshErr(e.message);
       tlog(trace, `✗ ${ip}: ${lastErr}`);
       // v2.590(감사 F2): 자격증명 거부면 **다른 IP 를 더 시도하지 않는다** — 같은 게스트의 같은 계정이라 결과가
@@ -214,13 +222,44 @@ export async function collectVmGpuSsh(vm, creds, { timeoutMs = 20_000, port = 22
         const err = new Error(judged ? `SSH 수집 실패: ${lastErr}` : `SSH 수집 실패: ${SSH_PW_REFUSED_TEXT}`);
         err.guestDiag = true; err.sshConnected = false;
         if (judged) err.authFailed = true; else err.sshPwRefused = true;
-        throw err;
+        throw pwMark(err);
       }
     }
   }
   const e = new Error(`SSH 수집 실패: ${lastErr}`);
   e.guestDiag = true; e.sshConnected = connected;
-  throw e;
+  throw pwMark(e);
+}
+
+/**
+ * 16회차(사용자 결정 2 — 반증 15회차 남긴 것 #A · #B): **SSH 가 비밀번호를 받고 그 계정을 거부한 VM** 을 같은 VM 의 게스트 작업(ValidateCredentialsInGuest —
+ * guestops.validateGuestCreds · 사본 없음)으로 한 번 확인한다 — GPU 게스트 수집(poller)과 게스트 테스트(routes/admin/gpuGuest.js)가 함께 쓰는 판정 하나.
+ * sshd 가 그 계정만 막으면(AllowUsers · PermitRootLogin prohibit-password 등) 비밀번호가 맞아도 거부되므로, 그 SSH 거부만으로 계정 거부(장부 · 공용 vm| 기록)로 세지 않는다.
+ *
+ * 장부 상한 안에서 세는 법(acctGate channelRejected — 호출처는 이 SSH 거부를 장부에 따로 넘기지 않는다 · 'ok' 의 통함도 넘기지 않는다):
+ *   ① 그 SSH 거부를 먼저 장부의 거부로 센다(실패 로그온이다 — 상한 표 그대로 · 그 거부가 낸 끊김 · 멈춤도 그대로).
+ *   ② 확인 호출을 보내도 상한이 깨지지 않을 때만(장부가 열려 있고 · 결정이 걸려 있지 않고 · 안에 있는 대상이 모두 거부해도 계정 · 그 vCenter 가 문턱 안) 하나를 보낸다.
+ *   ③ 'ok' 면 그 VM 이 확인한 통함(그 vCenter 통함 · 확인 후보 · 계정 셈을 지움 — 확인 통함과 같은 뜻) · 'rejected' 면 장부의 거부 하나 더(그 확인 로그온 —
+ *      서로 다른 셈 자리) · 판정 못 함 · 보내지 않음이면 ①만.
+ * @param {object} acct  createAcctRun 의 손잡이(주기 · 수동 모두)
+ * @param {object} g     acct.gateOf(creds)
+ * @param {{ vcId: string, vmId: string, moref: string, creds: object, client: object, authManager?: string|null, toolsRunning?: boolean, msg?: string }} o
+ *   client — 그 vCenter 의 살아 있는 SOAP 세션(VimSoapClient) · toolsRunning 거짓이면 확인 호출을 보내지 않는다(ⓒ — 확인할 수 없음)
+ * @returns {Promise<{ verdict: 'ok'|'rejected'|'unknown'|'skipped', why?: string, record: 'vm'|'ssh', logonOk: boolean, note: string }>}
+ *   record — 그 VM 에 남길 기록: 'vm'(공용 vm| — 게스트가 거부했거나 확인하지 못함 · 지금처럼) · 'ssh'(SSH 전용 ssh| — 게스트가 받아들였거나 확인을 보내지 않음) ·
+ *   logonOk — 게스트가 받아들였다(vm| 를 지워도 된다 · 장부의 통함은 이미 넘겼다) · note — 결과 행에 덧붙일 한 줄
+ */
+export async function confirmSshRejection(acct, g, { vcId, vmId, moref, creds, client, authManager = null, toolsRunning = true, msg = '' } = {}) {
+  const r = await acct.channelRejected(g, vcId, creds, {
+    vmId, msg, good: { vcId, moref, creds, vmId },
+    rejectMsg: '게스트 로그인 실패(SSH 거부 뒤 게스트 작업 확인도 거부)',
+    check: toolsRunning && client ? () => validateGuestCreds(client, moref, creds, authManager ? { authManager } : {}) : null,
+  });
+  const v = r?.verdict;
+  if (v === 'ok') return { ...r, record: 'ssh', logonOk: true, note: '게스트 작업 확인으로는 계정을 받아들임 — sshd 의 허용 계정 · PAM 설정 확인' };
+  if (v === 'rejected') return { ...r, record: 'vm', logonOk: false, note: '게스트 작업 확인도 거부' };
+  if (v === 'skipped') return { ...r, record: 'ssh', logonOk: false, note: '게스트 작업 확인은 보내지 않음(같은 계정의 거부가 이어져 상한 안에서 멈춤)' };
+  return { ...r, verdict: 'unknown', record: 'vm', logonOk: false, note: '게스트 작업으로 확인하지 못함' };
 }
 
 /**
@@ -291,15 +330,19 @@ export async function detectPhysicalGpu(host, creds, { timeoutMs = 20_000, port 
 
 /** SSH 로그인+읽기 테스트 — testVmGuest와 동일한 { login, read, error, sample, trace } 형태. */
 export async function testVmGuestSsh(vm, creds, { timeoutMs = 20_000, port = 22, trace = null, preferIp = '' } = {}) {
-  const out = { login: false, read: false, error: null, sample: null, trace: trace || [], via: 'ssh' };
+  // 16회차(R-b 부탁 ① · R15-L5 ⓐ): pwSent — 서버가 받는 방식으로 비밀번호를 실제로 보냈나(개인키면 참 · 비밀번호를 받기 전에 받아 준 로그인이면 거짓 — login 은 참일 수 있다).
+  //   게스트 테스트 라우트는 pwSent 가 거짓인 로그인을 그 VM 의 통함 근거로 세지 않는다(폴러와 같은 판정 — sshCollect '접속됨' · sshPwSent).
+  const out = { login: false, read: false, error: null, sample: null, trace: trace || [], via: 'ssh', pwSent: false };
   const tr = out.trace;
   try {
     const r = await collectVmGpuSsh(vm, creds, { timeoutMs, port, trace: tr, preferIp });
-    out.login = true; // 접속+명령 실행 성공 = 로그인 성공
+    out.pwSent = r?.sshPwSent === true;
+    out.login = true; // 접속+명령 실행 성공 = 로그인 성공(서버가 이 비밀번호 · 키를 받아들였다)
     if (r && r.utilPct != null) { out.read = true; out.sample = { gpus: r.count, utilPct: r.utilPct, utilNA: !!r.utilNA, memUsedPct: r.memUsedPct, migEnabled: r.migEnabled || 0 }; }
     else out.error = 'nvidia-smi 출력 없음';
   } catch (e) {
     out.error = e.message;
+    out.pwSent = e?.sshPwSent === true;
     out.login = !!e.sshConnected; // 접속은 됐으나 nvidia-smi 문제면 login=true로 구분
     // 14회차 R14-M3: 게스트 테스트도 계정 장부를 쓴다 — 계정 거부(비밀번호를 보내 거부됨)와 '비밀번호 로그인을 받지 않음'(보내지 않음)을 가른다
     if (e?.authFailed === true) out.authFailed = true;
