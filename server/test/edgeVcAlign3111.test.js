@@ -512,3 +512,30 @@ test('반증 V7 — 공유 토큰 요약은 이름 · 항목 상한이 작고 �
   assert.equal(b.ok, true); assert.equal(b.changed, false);
   assert.equal(fs.statSync(f).mtimeMs, m1, '같은 내용은 5분 안에 다시 쓰지 않는다');
 });
+
+test('반증 3차-1 — 엣지 자기등록 값(datacenter 이름) · 검증 안 된 자기등록 · 이름이 겹친 매칭으로는 법인 근거가 생기지 않는다', async () => {
+  const CF = path.join(config.configDir, 'collectors.json');
+  const restore = () => fs.writeFileSync(CF, JSON.stringify({ collectors: [
+    { id: 'c-kr', name: 'edge-kr', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' },
+    { id: 'c-us', name: 'edge-us', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' },
+  ] }));
+  const cases = [
+    ['이름 맞춤(datacenter 만)', [{ id: 'c-us', name: 'edge-us', url: 'http://127.0.0.1:1', datacenter: 'corp-kr' }]],
+    ['검증 안 된 자기등록', [{ id: 'c-us', name: 'edge-us', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr', selfRegUnverified: true }]],
+    ['표시 이름 중복', [
+      { id: 'c-us', name: 'edge-us', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' },
+      { id: 'c-us2', name: 'edge-us', url: 'http://127.0.0.1:2' },
+    ]],
+  ];
+  try {
+    for (const [label, list] of cases) {
+      fs.writeFileSync(CF, JSON.stringify({ collectors: [{ id: 'c-kr', name: 'edge-kr', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' }, ...list] }));
+      const r = await report(TOK_US, { gen: ++gen, items: [item('vc-kr', 'https://vc-kr.example')] });
+      assert.equal(r.status, 200, label);
+      assert.equal(r.body.centralView.find((x) => x.id === 'vc-kr').state, 'pending', `${label}: 회신은 중앙 확인 대기`);
+      const row = await rowOf('vc-kr');
+      assert.equal(row.prepAgent, undefined, `${label}: 준비 엣지가 되면 안 된다`);
+      assert.equal((await pushInv(TOK_US, 'vc-kr', 10, 3)).status, 403, `${label}: 인벤토리는 받지 않는다`);
+    }
+  } finally { restore(); }
+});

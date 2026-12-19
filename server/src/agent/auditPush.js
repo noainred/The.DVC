@@ -271,7 +271,9 @@ export async function pushAuditNow() {
       pend = await pendingLines(null);
       remaining = pend.lines.length; more = pend.more; fromSeen = pend.from;
       const probe = await postBatch([], { st: statusBody(remaining, more, 'start') });
-      probed = true;   // 이 주기의 상태 보고를 겸한다(빈 묶음을 또 보내지 않는다 — 반증 2차-3)
+      // 이 주기의 상태 보고를 겸한다(빈 묶음을 또 보내지 않는다 — 반증 2차-3). 다만 중앙이 lastHash 를 알려 주면(되찾음 · 잃음)
+      //   probe 때 보낸 상태('start' · 남은 줄)가 틀리므로 아래에서 바른 상태를 한 번 더 보낸다(반증 3차-2).
+      probed = !probe.lastHash;
       if (probe.lastHash) {
         pend = null;
         // 같은 lastHash 를 이미 찾다 못 찾았으면(지금 파일이 비어 커서가 생기지 않은 동안) 전체 보관 파일을 다시 훑지 않는다(반증 2차-3).
@@ -279,6 +281,8 @@ export async function pushAuditNow() {
         // 되찾은 커서: 중앙에 이미 받은 줄이 있으니 처음 보내기 · 보관분 보내기가 필요 없다(bf:1 — 반증 2차-2: 보관분 보내기가 다시 돌아 같은 시각 줄이 겹쳤다).
         if (loc) { cursor = { ...loc, bf: 1 }; writeCursor(cursor); lostProbeHash = ''; }
         else {
+          // 잃음은 줄이 0 이어도 한 번 알린다(중앙이 받은 마지막 줄이 엣지에서 사라졌다 — 삭제 · 조작 신호).
+          if (lostProbeHash !== probe.lastHash) hist.lostAt = Date.now();
           lostProbeHash = probe.lastHash;
           // 중앙이 받은 마지막 줄이 엣지 어디에도 없다(엣지 파일이 지워졌거나 바뀜) — 지금 파일만 되찾기로 보낸다(중앙이 최근 받은 줄은 버린다).
           const cur = await readComplete(AUDIT_FILE());

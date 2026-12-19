@@ -278,3 +278,41 @@ test('반증 2차-4 — 옛 기간 조회에서 기간과 겹치지 않는 지�
   assert.equal(r.partial, false, J({ skipped: r.skipped }));
   assert.ok(r.total >= 500);
 });
+
+test('반증 3차-2 — 커서를 잃고 지금 파일도 비었으면(줄 0) 상태는 「잃음」 · lostAt 을 올리고, 같은 잃음을 매 주기 새 시각으로 다시 올리지 않는다', async () => {
+  E._resetEdgeAuditForTest(); P._resetAuditPushForTest(); resetEdgeFiles();
+  const tok = issueAgentToken('empty-lost-edge').token;
+  for (let i = 0; i < 2; i += 1) A.logAudit({ user: 'o', action: `먼저 ${i}` });
+  await withAgent('empty-lost-edge', tok, () => P.pushAuditNow());
+  resetEdgeFiles();
+  fs.writeFileSync(path.join(cfg(), 'audit.ndjson'), '');
+  const r = await withAgent('empty-lost-edge', tok, () => P.pushAuditNow());
+  assert.equal(r.ok, true, J(r));
+  assert.equal(r.from, 'lost');
+  const st1 = agentOf('empty-lost-edge').st;
+  assert.equal(st1.from, 'lost', `상태가 'start' 로 남으면 안 된다: ${J(st1)}`);
+  assert.equal(st1.pending, 0);
+  assert.ok(st1.lostAt, `lostAt 이 올라가야 한다: ${J(st1)}`);
+  await new Promise((res) => setTimeout(res, 5));
+  await withAgent('empty-lost-edge', tok, () => P.pushAuditNow());
+  assert.equal(agentOf('empty-lost-edge').st.lostAt, st1.lostAt, '같은 잃음은 한 번만 시각을 남긴다');
+});
+
+test('반증 3차-3 — 스토리지 저장의 비밀 「(바뀜)」 은 등록부가 실제로 저장한 키만(비아이실론 opPassword · 계정 없이 보낸 opPassword 는 아니다) · 목록은 응답에 없다', async () => {
+  const reg = await import('../src/storage/registry.js');
+  const a = reg.saveDevice({ type: 'powerstore', name: 'u-3r', host: '10.9.9.31', username: 'admin', password: 'pw1', opUsername: 'op', opPassword: 'x' });
+  assert.deepEqual(a.changedSecrets, ['password'], '비아이실론은 opPassword 를 저장하지 않는다');
+  const b = reg.saveDevice({ id: a.id, type: 'powerstore', name: 'u-3r', host: '10.9.9.31', username: 'admin', password: '' });
+  assert.deepEqual(b.changedSecrets, []);
+  const c = reg.saveDevice({ type: 'isilon', name: 'i-3r', host: '10.9.9.32', username: 'admin', password: '', opUsername: '', opPassword: 'y' });
+  assert.deepEqual(c.changedSecrets, [], '변경용 계정 이름 없이 보낸 비밀번호는 저장하지 않는다');
+  const d = reg.saveDevice({ id: c.id, type: 'isilon', name: 'i-3r', host: '10.9.9.32', username: 'admin', opUsername: 'op', opPassword: 'y' });
+  assert.deepEqual(d.changedSecrets, ['opPassword']);
+  // 계정 이름을 보내지 않으면 이전 계정을 쓴다 — 그때 보낸 비밀번호는 저장되고 「(바뀜)」 이다
+  const e = reg.saveDevice({ id: c.id, type: 'isilon', name: 'i-3r', host: '10.9.9.32', username: 'admin', opPassword: 'z' });
+  assert.deepEqual(e.changedSecrets, ['opPassword']);
+  const f = AC.withSecretChanges({ after: J({ name: 'u-3r' }) }, {}, [], [...a.changedSecrets]);
+  assert.equal(JSON.parse(f.after).password, '(바뀜)');
+  const src = fs.readFileSync(new URL('../src/routes/api/storageMon.js', import.meta.url), 'utf8');
+  assert.match(src, /const \{ changedSecrets = \[\], \.\.\.d \} = saveDevice\(req\.body/, '응답 device 에서 목록을 뺀다');
+});

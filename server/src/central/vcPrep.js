@@ -28,7 +28,7 @@ export function localCollectorAgent() { try { const st = collectorDirState(); re
  *   준비 엣지는 '그 vCenter 의 법인 = 그 엣지에 정해 둔 법인' 일 때만이다(엣지가 스스로 올린 id · 주소만으로 남의 vCenter 인벤토리를 받던 결함).
  *   못 읽으면 빈 Map(= 아무도 준비 엣지가 아님 — 안전측).
  */
-//   엣지의 법인 근거는 관리자가 정한 것 둘뿐이다(엣지가 올린 자료 · 인벤토리 소유에서 끌어내지 않는다 — 그것은 이 판정으로 생기는 결과라 순환):
+//   엣지의 법인 근거는 관리자가 정한 것 둘뿐이다(수집 서버 등록은 사용자 매칭 datacenterId 만 — 이름 맞춤 · 자기등록 값 · 검증 안 된 항목은 쓰지 않는다)(엣지가 올린 자료 · 인벤토리 소유에서 끌어내지 않는다 — 그것은 이 판정으로 생기는 결과라 순환):
 //     ① 엣지별 기본값(edge-vc-defaults.json — V1 '엣지에 법인 · 지역을 미리 지정') ② 수집 서버 등록부의 법인 매칭(edgeAuditCorp ① 과 같은 원천 — collectorDcMaps).
 //   값은 Set(엣지 하나가 여러 법인을 맡을 수 있다 — D7). 원천 하나를 못 읽으면 그 원천만 빈다(근거가 줄어들 뿐 — 안전측).
 export function corpMaps() {
@@ -37,8 +37,17 @@ export function corpMaps() {
   try { for (const [k, v] of Object.entries(getDatacenterAssign() || {})) if (v) corpOf.set(String(k).trim(), lc(v)); } catch { return { corpOf: new Map(), edgeCorp: new Map() }; }
   try { if (!edgeVcDefaultsLoadError()) for (const d of listEdgeVcDefaults()) if (d && d.agent) add(d.agent, d.datacenterId); } catch { /* 이 원천만 빈다 */ }
   try {
-    const dcMap = collectorDcMaps().map;
-    for (const c of loadCollectors() || []) { if (!c) continue; const dc = dcMap.get(String(c.id)); if (!dc) continue; add(c.id, dc); add(c.name, dc); }
+    // 반증 3차-1: 관리자가 정한 매칭(manual)만 — '이름 맞춤'(map)은 엣지 자기등록 본문의 datacenter 값으로 채워져 엣지가 스스로 법인을 얻었다.
+    //   검증되지 않은 자기등록 항목은 빼고, 표시 이름이 겹치는 항목은 이름으로 잇지 않는다(resolveCollectorByName 의 모호함 거절과 같은 규칙).
+    const manual = collectorDcMaps().manual;
+    const list = (loadCollectors() || []).filter((c) => c && !c.selfRegUnverified);
+    const nameCount = new Map();
+    for (const c of list) { const n = lc(c.name); if (n) nameCount.set(n, (nameCount.get(n) || 0) + 1); }
+    for (const c of list) {
+      const dc = manual.get(String(c.id)); if (!dc) continue;
+      add(c.id, dc);
+      if (nameCount.get(lc(c.name)) === 1) add(c.name, dc);
+    }
   } catch { /* 이 원천만 빈다 */ }
   return { corpOf, edgeCorp };
 }

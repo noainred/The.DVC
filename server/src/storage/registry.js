@@ -167,7 +167,10 @@ export function saveDevice(input = {}) {
   const moved = storageAccessMoved(existing, { ...input, type, host, username });   // 23회차 S-1: 저장 · 단건 · 대량 연결 테스트가 같은 판정
   const password = String(input.password ?? '');
   let droppedSecrets = [];
-  if (password) dev.password = password;
+  // v3.111 3차 반증 3: 감사 기록의 '(바뀜)' 은 **실제로 새 비밀을 저장한 키만** — 라우트가 요청 본문으로 추정하면 비아이실론의 opPassword ·
+  //   opUsername 생략(이전 계정 유지) 같은 경우에 저장 동작과 어긋났다. 판정은 저장하는 이 자리 하나다(라우트는 이 목록을 기록에 쓰고 응답에서 뺀다).
+  const changedSecrets = [];
+  if (password) { dev.password = password; changedSecrets.push('password'); }
   else if (moved) droppedSecrets = dropCarriedSecrets(dev, input, ['password']);
   // 수집 방식(v2.405): 타입별 허용 목록은 types.js COLLECT_METHODS 단일 소스다. 예전에는
   // 여기에 'isilon 이면 ssh/api, 아니면 api' 를 하드코딩해 두어 등록 폼(프론트)과 규칙이 두 곳에
@@ -198,6 +201,7 @@ export function saveDevice(input = {}) {
       const opMoved = !!prevOp && (hostMoved || String(prevOp.username || '') !== opUser);
       const pw = opPass || (opMoved ? '' : String(prevOp?.password || ''));
       if (!opPass && opMoved && prevOp?.password) droppedSecrets.push('opPassword');
+      if (opPass) changedSecrets.push('opPassword');
       dev.opAccount = { username: opUser, ...(pw ? { password: pw } : {}) };
     }
   }
@@ -213,7 +217,7 @@ export function saveDevice(input = {}) {
   const next = existing ? db.devices.map((d) => (d === existing ? dev : d)) : [...db.devices, dev];
   persist(next);
   db.devices = next;
-  return { ...publicDevice(dev), ...(droppedSecrets.length ? { droppedSecrets } : {}) };
+  return { ...publicDevice(dev), ...(droppedSecrets.length ? { droppedSecrets } : {}), changedSecrets };
 }
 
 export function deleteDevice(id) {
