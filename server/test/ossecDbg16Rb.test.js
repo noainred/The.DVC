@@ -204,7 +204,24 @@ test('L1 — 손으로 넣은 계정(= 설정 계정) + 고쳐 넣은 IP(그 VM 
   assert.equal(vmRec('uA', near.id, cr), null);
 });
 
-test('L1 — 다른 IP 의 SSH 거부: 장부의 거부로는 세되(실제 실패 로그온) 그 VM 의 vm| 기록에는 쓰지 않는다 · 행에 사유', { skip: NO_IP }, async () => {
+test('L1 · R15-L5 ⓐ — sshd 가 none 방식으로 받아 준 로그인(비밀번호를 보내지 않음 · pwSent 거짓)은 그 VM 의 IP 여도 근거가 아니다 — vm| 기록 · 장부 그대로', { skip: NO_IP }, async () => {
+  fresh(); sdReset('', NV_CSV, true);
+  const vc = 'zA';
+  const v = gpuRow(vc, 340);
+  const cr = { username: 'root', password: 'pw-z' };
+  world([vc], [v], cr);
+  gpuAuthGuard.markAuthStopped(`vm|${vc}|${v.id}`, { id: `vm|${vc}|${v.id}`, ...cr }, '앞선 거부');
+  const t = await quietly(() => callTest({ vcenterId: vc, method: 'ssh', items: [{ vmId: v.id, useShared: true }] }));
+  const row = t.body.results[0];
+  assert.equal(sd.pwHits, 0, '비밀번호는 서버에 가지 않았다');
+  assert.equal(row.login, true);
+  assert.equal(row.pwSent, false);
+  assert.equal(row.notEvidence, true);
+  assert.ok(vmRec(vc, v.id, cr), 'vm| 기록 그대로');
+  assert.equal(ACCT._ledgerOfForTest(cr)?.anyOk ?? false, false, '장부의 통함이 아니다');
+});
+
+test('L1 · 결정 2 ⓒ — 다른 IP 의 SSH 거부: 장부의 거부로는 세되(실제 실패 로그온) 그 VM 의 vm| · ssh| 기록에는 쓰지 않고 게스트 작업 확인도 보내지 않는다 · 행에 사유', { skip: NO_IP }, async () => {
   fresh(); sdReset('other-pw');
   const vc = 'fA';
   const vms = Array.from({ length: 2 }, (_, i) => gpuRow(vc, 300 + i, { ipAddress: FAR_IP, ipAddresses: [FAR_IP] }));
@@ -215,13 +232,62 @@ test('L1 — 다른 IP 의 SSH 거부: 장부의 거부로는 세되(실제 실�
   assert.equal(sd.pwHits, 1);
   assert.equal(row.authFailed, true);
   assert.equal(vmRec(vc, vms[0].id, cr), null, '다른 서버의 거부를 그 VM 의 기록으로 남기지 않는다');
+  assert.equal(sshRec(vc, vms[0].id, cr), null);
+  assert.equal(sv.valByUser.root || 0, 0, '그 VM 의 거부가 아니라 그 VM 의 게스트 작업 확인을 보내지 않는다(ⓒ)');
   assert.equal(ACCT._ledgerOfForTest(cr).consec, 1, '장부의 거부로는 센다(잠금 쪽으로 보수적)');
   assert.ok(row.trace.some((e) => e.msg.includes(MAN.SSH_FOREIGN_FAIL_TEXT)));
-  // 대조 — 그 VM 의 IP 에서의 거부는 vm| 기록
-  const near = gpuRow(vc, 310);
-  world([vc], [...vms, near], cr);
-  await quietly(() => callTest({ vcenterId: vc, method: 'ssh', items: [{ vmId: near.id, username: 'root', password: 'pw-f', ip: LOCAL_IP }] }));
-  assert.ok(vmRec(vc, near.id, cr));
+  assert.equal(row.trace.some((e) => e.msg.includes('SSH 거부 뒤 게스트 작업 확인')), false);
+});
+
+/* ══════════════════ 결정 2(메인 연결 — confirmSshRejection 하나) — 게스트 테스트 방식 'SSH 직접' 의 SSH 거부는 같은 VM 의 게스트 작업 확인으로 가른다 ══════════════════ */
+
+test('결정 2 — 방식 SSH 직접 · 그 VM 의 IP 에서 SSH 가 비밀번호를 받고 거부: ⓐ 확인이 받아들이면 ssh| 만(행 authFailed 없음 · vm| 없음 · 장부는 확인 통함) ⓑ 확인도 거부하면 vm| + 거부 둘 · Tools 가 안 돼 확인 못 하면 vm|(지금처럼) · 장부가 막아 보내지 않으면 ssh|', { skip: NO_IP }, async () => {
+  const vc = 'cA';
+  const cr = { username: 'root', password: 'pw-c' };
+  const v = gpuRow(vc, 330);
+  const run = async (prep = () => {}) => {
+    fresh(); sdReset('other-pw');   // sshd 는 그 계정을 거부(비밀번호는 맞다 — 게스트 작업은 받아들일 수 있음)
+    world([vc, 'cY', 'cZ'], [v], cr);
+    await prep();
+    const t = await quietly(() => callTest({ vcenterId: vc, method: 'ssh', items: [{ vmId: v.id, useShared: true }] }));
+    return { row: t.body.results[0], auth: t.body.auth, L: ACCT._ledgerOfForTest(cr) };
+  };
+  const note = (row, re) => row.trace.some((e) => /SSH 거부 뒤 게스트 작업 확인 — /.test(e.msg) && re.test(e.msg));
+  // ⓐ 확인이 받아들임 — sshd 가 그 계정만 막는다(SSH 전용 기록)
+  let x = await run();
+  assert.equal(sd.pwHits, 1);
+  assert.equal(sv.valByUser.root, 1, '확인 호출 하나');
+  assert.equal(x.row.authFailed, undefined, '계정 거부가 아니다');
+  assert.ok(sshRec(vc, v.id, cr), 'SSH 전용 기록');
+  assert.equal(vmRec(vc, v.id, cr), null, '공용 VM 기록은 남기지 않는다(다른 도구는 그 VM 을 계속 본다)');
+  assert.deepEqual([x.L.consec, x.L.anyOk, (x.L.good.get(vc) || []).map((y) => y.vmId)], [0, true, [v.id]], 'SSH 거부 1 을 센 뒤 확인 통함이 계정 셈을 지운다(R-a 규칙)');
+  assert.equal(x.auth.vmAuthFailed, 0);
+  assert.ok(note(x.row, /받아들임/));
+  // ⓑ 확인도 거부 — 계정이 틀렸다(공용 VM 기록 · 장부 거부 둘 — SSH 거부 + 확인 로그온)
+  x = await run(() => { sv.bad.add(moref(v)); });
+  assert.equal(sv.valRejByUser.root, 1);
+  assert.equal(x.row.authFailed, true);
+  assert.ok(vmRec(vc, v.id, cr));
+  assert.equal(sshRec(vc, v.id, cr), null);
+  assert.deepEqual([x.L.consec, x.L.anyOk], [2, false]);
+  assert.equal(x.auth.vmAuthFailed, 1);
+  assert.ok(note(x.row, /거부/));
+  // Tools 가 안 돼 확인하지 못함 — 지금처럼(공용 VM 기록 · 장부 거부 하나)
+  x = await run(() => { sv.tools.add(moref(v)); });
+  assert.equal(sv.valByUser.root, 1, '확인은 보냈다(판정 못 함)');
+  assert.equal(x.row.authFailed, true);
+  assert.ok(vmRec(vc, v.id, cr));
+  assert.equal(sshRec(vc, v.id, cr), null);
+  assert.equal(x.L.consec, 1);
+  assert.ok(note(x.row, /확인하지 못함/));
+  // 장부가 막아 확인을 보내지 않음(같은 계정의 거부가 이어져 이 SSH 거부로 끊김) — SSH 전용 기록 · 공용 VM 기록 없음(계정 단위 기록이 막는다)
+  x = await run(async () => { const o = otherRun(); try { for (const [w, m] of [['cY', 'y1'], ['cY', 'y2'], ['cZ', 'z1']]) await otherTarget(o, w, m, cr, false); } finally { o.close(); } });
+  assert.equal(sv.valByUser.root || 0, 0, '확인 호출을 보내지 않았다');
+  assert.equal(x.L.cut?.kind, 'nobasis', '넷째 거부(이 SSH 거부)로 끊김');
+  assert.equal(x.row.authFailed, true);
+  assert.ok(sshRec(vc, v.id, cr));
+  assert.equal(vmRec(vc, v.id, cr), null);
+  assert.ok(note(x.row, /보내지 않음/));
 });
 
 test('L1 — auto: 게스트 작업이 받아들이고(결과 없음) 다른 IP 의 SSH 가 거부하면 그 VM 의 SSH 폴백 기록(ssh|)을 남기지 않는다 · 장부는 게스트 작업의 통함', { skip: NO_IP }, async () => {
@@ -439,6 +505,7 @@ test('N6 — 게스트 테스트 auto: 게스트 작업이 받아들이고 SSH �
   const cr = { username: 'root', password: 'pw-n' };
   world([vc], [v], cr, { method: 'auto' });
   let t = await quietly(() => callTest({ vcenterId: vc, items: [{ vmId: v.id, useShared: true }], method: 'auto' }));
+  assert.equal(sv.valByUser.root, 1, '게스트 작업이 받아들였으니 SSH 거부 뒤 확인(결정 2)을 보내지 않는다 — 테스트 자신의 확인 호출 하나뿐');
   assert.equal(t.body.results[0].login, true);
   assert.equal(t.body.results[0].authFailed, undefined, '받아들인 행에 계정 거부 표지가 함께 실리지 않는다');
   assert.ok(sshRec(vc, v.id, cr));
@@ -490,9 +557,17 @@ test('L3 · L4 · L6 · W14-5 · W14-6 — 진단 응답에 행 상한 · 식힘
   const body = await new Promise((resolve) => { diag({ user: { username: 'admin', role: 'admin' }, query: {} }, { status() { return this; }, json: resolve }, (e) => resolve({ err: String(e) })); });
   assert.equal(body.resultsCap, CDIAG.MAX_RESULTS);
   assert.equal(body.coolMin, ACCT.COOL_MIN);
-  const poller = fs.readFileSync(path.join(SRC, 'gpu/poller.js'), 'utf8');
+  // 16회차 R-a: 폴러의 결과 행 넣기는 pushRow 하나(상한 · 빠진 수 resultsOmitted) — 그 상한이 중앙 정제 상한과 같고 모든 행 넣기가 pushRow 를 지난다(주석 제거 뒤 소스)
+  const { stripComments } = await import('./_stripComments.js');
+  const poller = stripComments(fs.readFileSync(path.join(SRC, 'gpu/poller.js'), 'utf8'));
   const caps = [...poller.matchAll(/diag\.results\.length < (\d+)/g)].map((m) => Number(m[1]));
-  assert.ok(caps.length >= 3 && caps.every((n) => n === CDIAG.MAX_RESULTS), `폴러의 행 상한 ${caps} = 중앙 상한 ${CDIAG.MAX_RESULTS}`);
+  assert.deepEqual(caps, [CDIAG.MAX_RESULTS], `폴러의 행 상한은 한 곳 · 중앙 상한 ${CDIAG.MAX_RESULTS} 과 같다 — ${caps}`);
+  assert.match(poller, /const pushRow = \(row\) => \{ if \(diag\.results\.length < \d+\) diag\.results\.push\(row\); else diag\.resultsOmitted = \(diag\.resultsOmitted \|\| 0\) \+ 1; \};/, 'pushRow — 상한 밖은 빠진 수로 센다');
+  assert.equal((poller.match(/diag\.results\.push\(/g) || []).length, 1, 'diag.results 에 직접 넣는 곳은 pushRow 안 하나');
+  assert.equal((poller.match(/diag\.results\s*(?:=[^=]|\[)/g) || []).length, 0, 'diag.results 를 통째로 바꾸거나 칸으로 넣지 않는다');
+  assert.ok((poller.match(/\bpushRow\(\{/g) || []).length >= 4, '건너뜀 · 정지 · 성공 · 실패 행 모두 pushRow');
+  const allCaps = [...poller.matchAll(/\bresults\.length < (\d+)/g)].map((m) => Number(m[1]));
+  assert.ok(allCaps.length >= 2 && allCaps.every((n) => n === CDIAG.MAX_RESULTS), `데모 행 상한도 같은 값 — ${allCaps}`);
   // R15-L3: VM별 테스트도 계정 판정을 따른다(예전 '막지 않습니다' 는 사실이 아님)
   const stop = WEB.gpuAuthStopLine({ authStoppedVms: 4 }, { coolMin: body.coolMin });
   assert.doesNotMatch(stop, /막지 않습니다/);
@@ -504,6 +579,51 @@ test('L3 · L4 · L6 · W14-5 · W14-6 — 진단 응답에 행 상한 · 식힘
   assert.equal(WEB.testLogTone('00:00:00.000 [vm] ✗ 건너뜀 — 옛 서버', { skip: true }), 'skip');
   assert.equal(WEB.testLogTone(`00:00:00.000 [vm] ✗ SSH 로 넘어가지 않음 — ${GPU.SSH_HELD_TEXT} — ${MAN.sshHeldHowText(false)}`), 'bad', "'성공하면' 낱말로 성공 색이 되지 않는다");
   assert.equal(WEB.testLogTone(`00:00:00.000 [vm] ℹ ${MAN.SSH_FOREIGN_FAIL_TEXT}`), 'info');
+});
+
+test('W14-6 행동 — 폴러가 행 상한 밖을 resultsOmitted 로 센다(계정 판정 건너뜀 205대 · 로그온 0) · 화면 판정이 그 응답으로 잘림을 말한다', async () => {
+  fresh();
+  const cr = { username: 'svcCap', password: 'wrong' };
+  const N = CDIAG.MAX_RESULTS + 5;
+  const vms = Array.from({ length: N }, (_, i) => gpuRow('capA', 2000 + i));
+  world(['capA', 'capY', 'capZ'], vms, cr);
+  const o = otherRun();
+  try { for (const [w, m] of [['capY', 'y1'], ['capY', 'y2'], ['capZ', 'z1'], ['capZ', 'z2']]) await otherTarget(o, w, m, cr, false); } finally { o.close(); }
+  assert.equal(ACCT._ledgerOfForTest(cr).cut?.kind, 'nobasis');
+  await quietly(() => GPU.pollGpuGuestOnce());
+  assert.equal(Object.keys(sv.callsByVm).length, 0, '끊긴 계정 — 로그온 0');
+  const d = GPU.getGpuGuestDiag().vcenters.find((x) => x.vcId === 'capA');
+  assert.equal(d.results.length, CDIAG.MAX_RESULTS);
+  assert.equal(d.resultsOmitted, 5);
+  assert.equal(d.acctSkippedVms, N);
+  const view = WEB.resultsView(d, { cap: CDIAG.MAX_RESULTS });
+  assert.deepEqual([view.capped, view.skipMissing, view.omitted], [true, true, 5]);
+  assert.match(WEB.resultsCapLine(view), /싣지 않은 결과가 5건/);
+  // 엣지가 보낸 같은 진단을 중앙이 정제해도 그 수가 남는다
+  const c = CDIAG.sanitizeGpuGuestDiag({ vcenters: [d] }).vcenters[0];
+  assert.equal(c.resultsOmitted, 5);
+});
+
+test('중앙 정제 — resultsOmitted = 엣지가 센 수(정수 · 0 이상 · 상한 OMITTED_MAX · 문자열 수치는 수로) + 중앙이 자른 수 · 0 이면 칸 없음', () => {
+  const rows = (n) => Array.from({ length: n }, (_, i) => ({ vm: `v${i}`, ok: true }));
+  const one = (v) => CDIAG.sanitizeGpuGuestDiag({ vcenters: [{ vcId: 'x', results: rows(3), ...v }] }).vcenters[0];
+  assert.equal(one({ resultsOmitted: 7 }).resultsOmitted, 7);
+  assert.equal(one({ resultsOmitted: '7' }).resultsOmitted, 7, '문자열 수치는 수로');
+  assert.equal(one({ resultsOmitted: 2.9 }).resultsOmitted, 2, '정수로');
+  assert.equal('resultsOmitted' in one({ resultsOmitted: -4 }), false, '음수는 0 — 칸 없음');
+  assert.equal('resultsOmitted' in one({ resultsOmitted: 0 }), false);
+  assert.equal('resultsOmitted' in one({ resultsOmitted: 'abc' }), false);
+  assert.equal('resultsOmitted' in one({ resultsOmitted: null }), false);
+  assert.equal('resultsOmitted' in one({ resultsOmitted: { n: 3 } }), false);
+  assert.equal('resultsOmitted' in one({}), false);
+  assert.equal(one({ resultsOmitted: 1e12 }).resultsOmitted, CDIAG.OMITTED_MAX, '거대값은 상한');
+  assert.equal(one({ resultsOmitted: Infinity }).resultsOmitted ?? 0, 0, '무한은 수가 아니다');
+  // 중앙이 자른 수와 더함
+  const big = CDIAG.sanitizeGpuGuestDiag({ vcenters: [{ vcId: 'y', results: rows(CDIAG.MAX_RESULTS + 4), resultsOmitted: 6 }] }).vcenters[0];
+  assert.equal(big.results.length, CDIAG.MAX_RESULTS);
+  assert.equal(big.resultsOmitted, 10, '엣지 6 + 중앙이 자른 4');
+  const big2 = CDIAG.sanitizeGpuGuestDiag({ vcenters: [{ vcId: 'z', results: rows(CDIAG.MAX_RESULTS + 4), resultsOmitted: -9 }] }).vcenters[0];
+  assert.equal(big2.resultsOmitted, 4, '엣지 값이 음수여도 중앙이 자른 수는 그대로');
 });
 
 /* ══════════════════ 머리말 · 스윕 ══════════════════ */
