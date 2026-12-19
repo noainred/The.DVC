@@ -54,13 +54,13 @@ export const collectorDir = () => process.env.LOCAL_COLLECTOR_DIR || `${String(c
 export function collectorDirState(dir = collectorDir()) {
   let st;
   try { st = fs.lstatSync(dir); } catch (e) {
-    if (e?.code === 'ENOENT') return { ok: false, dir, reason: '로컬 수집 프로세스가 설치되지 않았습니다(설정 폴더 없음) — 서버에서 local-collector.sh enable 을 먼저 실행하세요' };
+    if (e?.code === 'ENOENT') return { ok: false, none: true, dir, reason: '로컬 수집 프로세스가 설치되지 않았습니다(설정 폴더 없음) — 서버에서 local-collector.sh enable 을 먼저 실행하세요' };
     return { ok: false, dir, reason: `로컬 수집 프로세스 설정 폴더를 확인하지 못했습니다(${String(e?.code || 'stat 오류').slice(0, 32)})` };
   }
   if (st.isSymbolicLink() || !st.isDirectory()) return { ok: false, dir, reason: '로컬 수집 프로세스 설정 폴더가 디렉터리가 아닙니다(심볼릭 링크는 쓰지 않습니다)' };
   let env = '';
-  try { env = fs.readFileSync(path.join(dir, ENV_NAME), 'utf8'); } catch (e) { return { ok: false, dir, reason: `로컬 수집 프로세스의 portal.env 를 읽지 못했습니다(${String(e?.code || '오류').slice(0, 32)})` }; }
-  if (!MARKER.test(env)) return { ok: false, dir, reason: '로컬 수집 프로세스의 portal.env 에 LOCAL_COLLECTOR=1 표지가 없습니다 — 설치 스크립트로 만든 폴더만 씁니다' };
+  try { env = fs.readFileSync(path.join(dir, ENV_NAME), 'utf8'); } catch (e) { return { ok: false, ...(e?.code === 'ENOENT' ? { none: true } : {}), dir, reason: `로컬 수집 프로세스의 portal.env 를 읽지 못했습니다(${String(e?.code || '오류').slice(0, 32)})` }; }
+  if (!MARKER.test(env)) return { ok: false, none: true, dir, reason: '로컬 수집 프로세스의 portal.env 에 LOCAL_COLLECTOR=1 표지가 없습니다 — 설치 스크립트로 만든 폴더만 씁니다' };
   const agent = (/^\s*AGENT_NAME\s*=\s*["']?([^"'\n]+)["']?\s*$/m.exec(env)?.[1] || 'local-collector').trim().slice(0, 64);
   const port = Number(/^\s*PORT\s*=\s*["']?(\d+)/m.exec(env)?.[1]) || null;
   return { ok: true, dir, agent, port };

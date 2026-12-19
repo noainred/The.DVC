@@ -23,6 +23,7 @@ import { isAdminDetailUser } from '../auth/demoGuest.js';   // 보안 잔여 11-
 import { withSsh } from '../proxy/sshExec.js';
 import { issueRdpTicket, rdpCredsIssue } from '../proxy/rdpTicket.js';
 import { issueWsTicket } from '../proxy/wsTicket.js';   // 132회차: WS 주소에 세션 토큰 대신 1회용 티켓
+import { remoteTargetText } from '../proxy/remoteAudit.js';   // v3.111 A9: 티켓 발급 줄의 대상 글자(게이트웨이 기록과 같은 모양)
 import { ssrfBlockReasonResolved, ipBlockReason } from '../collector/registry.js';
 
 import { wrapAsyncRouter } from '../util/asyncRoute.js';
@@ -46,9 +47,23 @@ remoteRouter.post('/rdp-ticket', requirePerm('remote.access'), (req, res) => {
   const bad = rdpCredsIssue(creds); // v2.632 AX3-03: 필드 길이 상한(자르지 않고 거부)
   if (bad) return res.status(400).json({ ok: false, reason: bad });
   const ticket = issueRdpTicket(creds, { owner: req.user?.username || '' });
+  // v3.111(A9): 감사 줄에 대상(매핑)과 원격 계정 이름을 싣는다(비밀번호 · 티켓은 싣지 않는다). 연결 수립 · 실패는 게이트웨이가 따로 남긴다(proxy/remoteAudit.js).
+  res.locals.auditDetail = ticketAuditDetail(req, String(b.username).slice(0, 64));
   // 132회차: 같은 응답에 WS 티켓도 싣는다 — RDP 연결 쿼리의 `token=` 을 `wst=` 로 바꾼다(요청 한 번으로 끝난다).
   res.json({ ok: true, ticket, wst: issueWsTicketFor(req) });
 });
+
+/**
+ * v3.111(A9 — 결정 D11 '원격 접속'): 티켓 발급 줄의 대상 — 화면이 본문에 싣는 매핑 id(선택)로 매핑을 찾아 '매핑 id → 대상 호스트:포트' 를 적는다.
+ *   티켓은 매핑에 묶이지 않는다(게이트웨이가 연결 때 매핑 접근을 다시 판정한다) — 이 줄은 '무엇에 접속하려 했나' 의 기록이고 판정에 쓰지 않는다.
+ *   매핑 id 를 보내지 않는 옛 화면이면 '대상 미기재'.
+ */
+function ticketAuditDetail(req, account = '') {
+  const raw = req.body && typeof req.body === 'object' ? req.body.mappingId : undefined;
+  const id = typeof raw === 'string' ? raw.slice(0, 64) : '';
+  const m = id ? (getMapping(id) || null) : null;
+  return [remoteTargetText(m, id) || '대상 미기재(옛 화면)', account ? `원격 계정 ${account}` : ''].filter(Boolean).join(' · ');
+}
 
 /**
  * 원격 콘솔 WS 용 1회용 티켓(전체 점검 132회차 — proxy/wsTicket.js). 브라우저는 WebSocket 에 Authorization 머리말을 실을 수 없어
@@ -63,6 +78,7 @@ function issueWsTicketFor(req) {
   return issueWsTicket({ token, owner: req.user?.username || '' });
 }
 remoteRouter.post('/ws-ticket', requirePerm('remote.access'), (req, res) => {
+  res.locals.auditDetail = ticketAuditDetail(req);   // v3.111 A9: 대상(매핑)을 기록에 싣는다
   res.json({ ok: true, wst: issueWsTicketFor(req) });
 });
 

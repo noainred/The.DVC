@@ -65,7 +65,10 @@ test('중앙 정제 — 아는 칸만 · 주소는 스킴+호스트 · 지역 ·
   R._resetEdgeVcRegistryForTest();
   fs.rmSync(path.join(config.configDir, 'edge-vc-registry.json'), { force: true });
   const s = R.sanitizeEdgeVcItem({ id: 'vc-1', name: 'A', host: 'https://u:p@VC1.example/x?y', password: 'pw', username: 'u', location: { region: 'APAC', city: 'Seoul', lat: '37.5', lon: 999 }, evil: 1 });
-  assert.deepEqual(s, { id: 'vc-1', name: 'A', host: 'https://vc1.example', enabled: true, maintenance: false, location: { city: 'Seoul', country: '', lat: 37.5, lon: null } });
+  assert.deepEqual(s, { id: 'vc-1', name: 'A', host: 'https://vc1.example', enabled: true, maintenance: false, pollIntervalSec: null, timeoutMs: null, location: { city: 'Seoul', country: '', lat: 37.5, lon: null } });
+  // v3.111(V8): 수집 주기 · 시한 — 범위 안 정수만(글자 수치는 수로) · 밖이면 null(0 이 아니다)
+  assert.deepEqual([R.sanitizeEdgeVcItem({ id: 'p', pollIntervalSec: '300', timeoutMs: 60000 }).pollIntervalSec, R.sanitizeEdgeVcItem({ id: 'p', pollIntervalSec: '300', timeoutMs: 60000 }).timeoutMs], [300, 60000]);
+  assert.deepEqual([R.sanitizeEdgeVcItem({ id: 'p', pollIntervalSec: -1, timeoutMs: 1e12 }).pollIntervalSec, R.sanitizeEdgeVcItem({ id: 'p', pollIntervalSec: 1.5, timeoutMs: 'x' }).timeoutMs], [null, null]);
   assert.equal(R.sanitizeEdgeVcItem({ id: 'a\nb' }), null, '제어 문자 id 는 버린다');
   assert.equal(R.sanitizeEdgeVcItem({ id: 'x', host: 'ftp://h' }).host, '', 'http(s) 만');
   const items = [{ id: 'a' }, { id: 'a' }, 'junk', ...Array.from({ length: R.EDGE_VC_MAX_ITEMS + 2 }, (_, i) => ({ id: `v${i}` }))];
@@ -132,14 +135,17 @@ test('대조 — 일치 · 주소 다름 · 양쪽 등록 · 법인에만 · 중
   const owners = new Map([['m', 'other-edge'], ['c', 'E2']]);
   const r = R.compareVcRegistries({ central, edges, owners, now });
   const st = Object.fromEntries(r.rows.map((x) => [x.id, x.state]));
-  assert.deepEqual(st, { b: 'both', c: 'central-only', d: 'central', h: 'host-diff', m: 'match', n: 'edge-only', o: 'edge-only', x: 'match', z: 'conflict' },
-    '낡은 엣지(E2)의 같은 id 는 충돌로 세지 않는다(반증 1) · 살아 있는 두 엣지(E3 · E4)가 같은 id 면 충돌');
+  assert.deepEqual(st, { b: 'host-diff', c: 'central-only', d: 'central', h: 'host-diff', m: 'match', n: 'edge-only', o: 'edge-only', x: 'match', z: 'conflict' },
+    '낡은 엣지(E2)의 같은 id 는 충돌로 세지 않는다(반증 1) · 살아 있는 두 엣지(E3 · E4)가 같은 id 면 충돌 · v3.111(V14): 중앙 직접 + 다른 주소도 주소 다름');
   const fl = Object.fromEntries(r.rows.map((x) => [x.id, x.flags]));
   assert.deepEqual(fl.m.sort(), ['central-password', 'owner-diff'], '주소는 대소문자 · 경로를 무시하고 비교');
-  assert.deepEqual(fl.b, ['host-diff'], '직접 수집 항목은 중앙 비밀번호가 있어도 정상(대상 아님)');
-  assert.deepEqual(fl.c, ['owner-unreadable'], '담당 엣지가 못 읽는 중이면 빠졌다고 단정하지 않는다');
+  assert.deepEqual(fl.b, [], '직접 수집 항목은 중앙 비밀번호가 있어도 정상(대상 아님) · 주소 다름은 상태로');
+  assert.match(r.rows.find((x) => x.id === 'b').blockReason, /주소가 다릅니다.*b\.example.*b2\.example/, '양쪽 주소를 나란히 · 전환 대상에서 뺐다는 사유');
+  assert.equal(r.rows.find((x) => x.id === 'b').switchable, false);
+  assert.deepEqual(fl.c, ['owner-unreadable', 'owner-stale'], '담당 엣지가 못 읽는 중 · 낡음이면 빠졌다고 단정하지 않는다(v3.111 V12 — 표지 둘)');
+  assert.equal(r.rows.find((x) => x.id === 'c').lastRecvAt, now - R.EDGE_VC_STALE_MS - 1, '마지막 수신 시각');
   assert.deepEqual(fl.x, ['stale-dup'], '낡은 다른 엣지에 남은 같은 id 는 표지로만');
-  assert.deepEqual(fl.o, ['edge-stale'], '근거가 낡은 요약뿐인 행은 표지');
+  assert.deepEqual(fl.o, ['owner-stale'], '근거가 낡은 요약뿐인 행은 표지(등록 요약 낡음)');
   assert.equal(r.summary.centralPassword, 1); assert.equal(r.summary.total, 9);
   assert.equal(r.summary.counts.match, 2); assert.equal(r.summary.counts.conflict, 1);
   assert.equal(r.labels.conflict, R.VC_COMPARE_STATES.conflict, '라벨 한 벌을 응답에 싣는다');
@@ -157,8 +163,13 @@ test('대조 — 일치 · 주소 다름 · 양쪽 등록 · 법인에만 · 중
 test('라우트 — 개별 토큰만 · 이름은 인증된 엣지 · 형식 오류 400 · 조회는 전체 범위 관리자만 · 등록부를 못 읽으면 503', async () => {
   R._resetEdgeVcRegistryForTest();
   fs.rmSync(path.join(config.configDir, 'edge-vc-registry.json'), { force: true });
-  const shared = await post({ gen: 1, items: [] }, TOKEN);
-  assert.equal(shared.status, 403, '공유 토큰은 어느 엣지인지 모른다');
+  // v3.111(V4): 공유 토큰 요약은 403 이 아니라 따로 받아 두고 '승인 대기 — 개별 토큰 필요' 로만 보인다(개별 토큰 기록 · 대조 근거에 섞지 않는다)
+  const shared = await post({ gen: 1, items: [{ id: 'vc-shared', host: 'https://s.example' }] }, TOKEN);
+  assert.equal(shared.status, 200, JSON.stringify(shared.body)); assert.equal(shared.body.needAgentToken, true);
+  assert.equal(shared.body.corpAuto, undefined, '공유 토큰은 자동 등록 · 반영 · 중앙 보기 회신을 하지 않는다'); assert.equal(shared.body.centralView, undefined);
+  assert.equal(R.listEdgeVcRegistry().length, 0, '개별 토큰 기록에 섞지 않는다');
+  assert.deepEqual(R.listSharedEdgeVcRegistry().map((x) => [x.agent, x.shared]), [['edge-pl', true]]);
+  assert.equal((await fetch(`${base}/api/central/vc-registry-report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': TOKEN }, body: JSON.stringify({ gen: 1, items: [] }) })).status, 400, '공유 토큰은 이름이 필요'); 
   const bad = await post({ gen: 'x', items: [] }, AGENT_TOKEN);
   assert.equal(bad.status, 400);
   const ok = await post({ gen: 5, items: [{ id: 'vc-a', host: 'https://a.example', password: 'nope' }] }, AGENT_TOKEN);
@@ -168,6 +179,9 @@ test('라우트 — 개별 토큰만 · 이름은 인증된 엣지 · 형식 오
   const full = await get('full');
   assert.equal(full.status, 200, JSON.stringify(full.body));
   assert.equal(full.body.rows.find((x) => x.id === 'vc-a').state, 'edge-only');
+  const sh = full.body.rows.find((x) => x.id === 'vc-shared');
+  assert.deepEqual([sh.state, sh.label, sh.approvable], ['need-token', '승인 대기 — 개별 토큰 필요', false]);
+  assert.ok(full.body.edges.some((e) => e.agent === 'edge-pl' && e.shared === true));
   assert.equal(full.body.isEdge, !!config.agent.centralUrl, '엣지 포탈에서 열면 화면이 안내로 바꿀 수 있게(반증 4)');
   assert.equal(typeof full.body.isEdge, 'boolean');
   assert.equal((await get('sadm3107')).status, 403, '범위 관리자는 전 법인 대조를 볼 수 없다');
@@ -180,8 +194,12 @@ test('라우트 — 개별 토큰만 · 이름은 인증된 엣지 · 형식 오
     assert.equal(r.status, 503); assert.equal(r.body.code, 'registryUnreadable');
   } finally {
     for (const n of fs.readdirSync(config.configDir)) if (n.startsWith('vcenters.json.corrupt')) fs.rmSync(path.join(config.configDir, n), { force: true });
-    // 손상 표지는 '저장으로 풀린다'(v2.612 규약) — 파일을 되돌려도 이 프로세스의 조회는 503 이다. 그래서 이 뒤 시험은 대조 조회를 하지 않는다.
+    // 손상 표지는 '저장으로 풀린다'(v2.612 규약) — 파일을 되돌려도 이 프로세스의 조회는 503 이다.
     if (before) fs.writeFileSync(vf, before); else fs.rmSync(vf, { force: true });
+    // v3.111(V17): 손상 표지가 남으면 요약 수신도 503 이다 — 뒤 시험을 위해 저장 한 번으로 푼다(규약대로).
+    const V = await import('../src/vcenter/registry.js');
+    assert.equal(V.addVcenter({ id: 'tmp-clear-3107', name: 't', host: 'https://t.example', username: 'u', password: 'p' }).ok, true);
+    assert.equal(V.removeVcenter('tmp-clear-3107').ok, true);
   }
 });
 
@@ -192,8 +210,9 @@ test('엣지 보내기 — 실제 호출: 중앙에 저장되고 상태(_last)�
   Object.assign(config.agent, { centralUrl: base, centralToken: TOKEN, name: 'edge-pl' });
   try {
     const denied = await P.pushVcRegistryNow();
-    assert.equal(denied.ok, false); assert.equal(denied.status, 403);
-    assert.equal(P.vcRegistryPushStatus().last.ok, false, '무음 실패 금지');
+    assert.equal(denied.ok, true, JSON.stringify(denied)); assert.equal(denied.needAgentToken, true, 'v3.111(V4): 받아 두지만 개별 토큰이 필요하다는 사실을 상태로');
+    assert.equal(P.vcRegistryPushStatus().last.needAgentToken, true, '무음 금지');
+    assert.ok(!R.listEdgeVcRegistry().some((x) => x.agent === 'edge-pl'), '공유 토큰 요약은 근거 기록이 아니다');
     config.agent.centralToken = AGENT_TOKEN;
     const r = await P.pushVcRegistryNow();
     assert.equal(r.ok, true, JSON.stringify(r));

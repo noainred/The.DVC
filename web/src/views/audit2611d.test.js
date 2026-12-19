@@ -34,7 +34,7 @@ describe('WEB2611-07 세대 가드 — 늦게 온 이전 응답은 버린다', (
     expect(s).toMatch(/setTimeout\(\(\) => setQDeb\(q\), 300\)/);
     expect(s).toMatch(/let active = true/);
     expect(s).toMatch(/return \(\) => \{ active = false; \}/);
-    expect(s).toMatch(/\[user, qDeb, limit, result\]/);   // v3.102: 결과 필터도 같은 세대 가드 효과 안에서 다시 부른다
+    expect(s).toMatch(/\[user, qDeb, limit, result, range\]/);   // v3.102: 결과 필터도 · v3.111: 기간(A12)도 같은 세대 가드 효과 안에서 다시 부른다
   });
   it('라이선스 만료: 세대 ref', () => {
     const s = code('views/tools/LicenseTools.jsx');

@@ -4,6 +4,8 @@ import { Loading, ErrorBox, SearchBox } from '../components/ui.jsx';
 import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
 import EdgeAuditPanel from './EdgeAuditPanel.jsx';
+import AuditEntryExtra from './AuditEntryExtra.jsx';
+import { chainVerifyText, localDayRangeIso } from './auditEntryText.js';
 
 // v3.102 작업 기록 전수: 실패 · 거부 줄의 결과 표기(서버 audit.js RESULT_WORD 와 같은 말).
 const RESULT_TEXT = { denied: '거부', fail: '실패', error: '오류' };
@@ -68,6 +70,30 @@ function AuditArchive() {
   );
 }
 
+/**
+ * v3.111(A10): 이 포탈 작업 기록의 줄 이음 검사 — 버튼으로만 부른다(파일 전체를 읽는다 — 폴링 금지).
+ */
+function AuditChainCheck() {
+  const [v, setV] = useState(null);
+  const [err, setErr] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true); setErr(null);
+    try { setV(await fetchJson('/admin/audit/verify')); } catch (e) { setErr(e.message); setV(null); } finally { setBusy(false); }
+  };
+  return (
+    <div className="flex gap wrap" style={{ alignItems: 'center', margin: '4px 0 8px', fontSize: 12 }}>
+      <button className="logout-btn" style={{ padding: '4px 12px' }} disabled={busy} onClick={run}>{busy ? '검사 중…' : '이음 검사'}</button>
+      <span className="muted">줄마다 앞 줄의 해시를 잇습니다 — 기록을 지우거나 고치면 끊긴 곳으로 드러납니다.</span>
+      {err && <span className="badge red">{err}</span>}
+      {v && <span className={`badge ${v.breaks?.length ? 'red' : 'green'}`} style={{ whiteSpace: 'normal' }}>{chainVerifyText(v)}</span>}
+      {v?.breaks?.length > 0 && (
+        <span className="muted" style={{ minWidth: 0, wordBreak: 'break-all' }}>끊긴 곳: {v.breaks.slice(0, 5).map((b) => `${b.file} ${b.line}번째 줄${b.at ? `(${new Date(b.at).toLocaleString()})` : ''}`).join(', ')}{v.breaks.length > 5 ? ` 외 ${v.breaks.length - 5}곳` : ''}</span>
+      )}
+    </div>
+  );
+}
+
 /** 설정 → 감사 로그: 누가 언제 무엇을 했는지(쓰기/로그인) 기록 조회. */
 export default function Audit() {
   const [data, setData] = useState(null);
@@ -76,6 +102,10 @@ export default function Audit() {
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(100);
   const [result, setResult] = useState('');
+  // v3.111(A12): 기간(보관 파일까지). 둘 다 고르고 '기간 조회' 를 눌러야 바뀐다(날짜 칸을 만질 때마다 큰 파일을 읽지 않게).
+  const [fromIn, setFromIn] = useState('');
+  const [toIn, setToIn] = useState('');
+  const [range, setRange] = useState(null);
 
   // 검색어는 입력이 멈춘 뒤(300ms) 보낸다 — 글자마다 요청하지 않는다(v2.611 WEB2611-07).
   const [qDeb, setQDeb] = useState('');
@@ -90,13 +120,24 @@ export default function Audit() {
     if (user) p.set('user', user);
     if (qDeb) p.set('q', qDeb);
     if (result) p.set('result', result);
+    if (range) { p.set('from', range.from); p.set('to', range.to); }
     fetchJson(`/admin/audit?${p.toString()}`)
       .then((d) => { if (active) { setData(d); setError(null); } })
       .catch((e) => { if (active) setError(e.message); });
     return () => { active = false; };
-  }, [user, qDeb, limit, result]);
+  }, [user, qDeb, limit, result, range]);
 
-  if (error) return <ErrorBox message={error} />;
+  const rangeBar = (
+    <div className="flex gap wrap" style={{ marginBottom: 8, alignItems: 'center', fontSize: 12 }}>
+      <span className="muted">기간</span>
+      <input type="date" className="input" style={{ maxWidth: 160 }} value={fromIn} onChange={(e) => setFromIn(e.target.value)} aria-label="시작 날짜" />
+      <span className="muted">~</span>
+      <input type="date" className="input" style={{ maxWidth: 160 }} value={toIn} onChange={(e) => setToIn(e.target.value)} aria-label="끝 날짜" />
+      <button className="logout-btn" style={{ padding: '4px 12px' }} disabled={!fromIn || !toIn} onClick={() => { setLimit(100); setError(null); setData(null); setRange(localDayRangeIso(fromIn, toIn)); }}>기간 조회(보관 파일 포함)</button>
+      {range && <button className="logout-btn" style={{ padding: '4px 12px' }} onClick={() => { setLimit(100); setError(null); setData(null); setRange(null); }}>최근 기록으로</button>}
+    </div>
+  );
+  if (error) return <>{rangeBar}<ErrorBox message={error} /></>;
   if (!data) return <Loading />;
 
   return (
@@ -116,8 +157,15 @@ export default function Audit() {
           <option value="error">오류만</option>
         </Select>
         <SearchBox className="input" style={{ maxWidth: 260 }} placeholder="작업/대상 검색" value={q} onChange={setQ} />
-        <span className="muted" style={{ fontSize: 12 }}>{data.total}건</span>
+        <span className="muted" style={{ fontSize: 12 }}>{data.total}건{data.range ? ` · ${new Date(data.range.from).toLocaleDateString()} ~ ${new Date(data.range.to).toLocaleDateString()}` : ' · 최근 기록'}</span>
       </div>
+      {rangeBar}
+      {data.range && (data.capped || data.partial || (data.unreadable || []).length > 0) && (
+        <div className="badge amber" style={{ display: 'inline-block', marginBottom: 8, whiteSpace: 'normal' }}>
+          {[data.capped ? '맞은 줄이 상한을 넘어 최신 쪽만 보입니다(기간을 좁히세요)' : '', data.partial ? `읽는 양 상한에 닿아 오래된 쪽${(data.skipped || []).length ? `(${data.skipped.join(', ')})` : ''}을 읽지 못했습니다(최근 기록부터 읽음 — 기간을 좁히세요)` : '', (data.unreadable || []).length ? `읽지 못한 파일: ${data.unreadable.join(', ')}` : ''].filter(Boolean).join(' · ')}
+        </div>
+      )}
+      <AuditChainCheck />
       <div className="table-wrap" style={{ maxHeight: '60vh' }}>
         <STable>
           <thead><tr><th>시각</th><th>사용자</th><th>작업</th><th>결과</th><th>대상</th><th>IP</th></tr></thead>
@@ -129,11 +177,12 @@ export default function Audit() {
                 <td><b>{e.user}</b></td>
                 {/* ⚠ `action` 이 빈 줄은 v2.568 이전 `logAudit(req, …)` 오용으로 **기록 자체가 소실**된 것이다.
                     빈칸으로 두면 화면 결함처럼 읽히므로 소실 사실을 말한다 — 값을 지어내지 않는다. */}
-                <td>
+                <td style={{ whiteSpace: 'normal', minWidth: 260 }}>
                   {e.action
                     ? (/실패|거부/.test(e.action) ? <span className="badge red">{e.action}</span> : e.action)
                     : <span className="muted" title="이 줄은 작업 이름이 기록되지 않았습니다(v2.568 이전 기록 결함). 사용자·시각·IP 는 유효합니다.">작업 미기록</span>}
                   {e.detail ? <span className="muted" style={{ fontSize: 11 }}> · {e.detail}</span> : ''}
+                  <AuditEntryExtra e={e} />
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }} data-sort={e.result ? RESULT_ORDER[e.result] : 0}>
                   {e.result

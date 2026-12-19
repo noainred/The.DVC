@@ -16,6 +16,7 @@ import { requireSettingsOwner } from '../admin/shared.js';
 import { scopeDbStatus } from '../../auth/scopeStatus.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
+import { auditChangeFields, withSecretChanges } from '../../auditChange.js';   // v3.111 A1 · A2 — 등록부 전 · 후 값(비밀은 '바뀜' 만)
 import {
   listDevices, listDevicesWithSecrets, saveDevice, deleteDevice, deviceInputIssue, getDeviceWithSecret, pduAccessMoved, registryLoadError, registryWriteRefusal,
 } from '../../pdu/registry.js';
@@ -316,15 +317,19 @@ export function registerPdu(api) {
     res.json({ ok: true, intervals: runtimeIntervals(), saved: next, forEdge: intervalsForEdge() });
   });
 
+  // v3.111 A1 · A2: 등록부 레코드의 전 값(못 읽으면 null — 그때는 전 값 없이 후 값만)
+  const devRecOf = (id) => { if (!id) return null; try { return listDevices().find((d) => d.id === String(id)) || null; } catch { return null; } };
   api.post('/tools/pdu/devices', adminOnly, fullScopeOnly, textFields('host', 'name', 'username', 'sshPort'), (req, res) => {   // 165회차(163 반증 — 재현): 계정이 객체면 여전히 500 이었다
+    const prevDev = devRecOf((req.body || {}).id);
     const r = saveDevice(req.body || {});
-    if (r.ok) logAudit({ user: req.user?.username, action: 'PDU 등록/수정', target: `${r.device.name}(${r.device.host})`, detail: r.device.agent ? `엣지 ${r.device.agent}` : '중앙 직접' });
+    if (r.ok) logAudit({ user: req.user?.username, action: 'PDU 등록/수정', target: `${r.device.name}(${r.device.host})`, detail: r.device.agent ? `엣지 ${r.device.agent}` : '중앙 직접', ...withSecretChanges(auditChangeFields(prevDev, r.device), req.body, ['password'], r.droppedSecrets || r.device?.droppedSecrets) });
     res.status(r.ok ? 200 : (r.status || 400)).json(r);   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
   });
 
   api.delete('/tools/pdu/devices/:id', adminOnly, fullScopeOnly, (req, res) => {
+    const prevDev = devRecOf(req.params.id);
     const r = deleteDevice(req.params.id);
-    if (r.ok) logAudit({ user: req.user?.username, action: 'PDU 삭제', target: req.params.id });
+    if (r.ok) logAudit({ user: req.user?.username, action: 'PDU 삭제', target: req.params.id, ...(prevDev ? auditChangeFields(prevDev, null) : {}) });
     res.status(r.ok ? 200 : (r.status || 404)).json(r);   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
   });
 
