@@ -19,7 +19,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { readJsonFile } from '../util/jsonFileRead.js';   // 읽기 오류 ≠ 손상(공용 판정)
 import { capStr } from '../util/capStr.js';   // central/* 상주 문자열은 평탄화해 자른다(TIM2607-01)
 import { envPositive } from '../util/envNumber.js';
 import { createChangeLogger } from '../util/logThrottle.js';
@@ -95,23 +96,26 @@ function rememberBatch(s, id) {
 }
 
 let indexCache = null;
+let indexWritable = true;   // 색인을 읽지 못한(권한 · 디스크) 동안은 쓰지 않는다 — 빈 색인으로 덮어 이름 · 줄 수 · 상한 표지를 잃지 않게
 function readIndex() {
   if (indexCache) return indexCache;
-  try {
-    const p = JSON.parse(fs.readFileSync(INDEX, 'utf8'));
-    indexCache = Object.create(null);
-    for (const [k, v] of Object.entries(p && typeof p === 'object' ? p : {})) {
+  const r = readJsonFile(INDEX);   // 손상이면 공용 판정이 보존본으로 옮긴다
+  const out = Object.create(null);
+  if (r.kind === 'read-error') { indexWritable = false; return out; }   // 캐시하지 않는다 — 다음에 다시 읽는다
+  indexWritable = true;
+  if (r.kind === 'ok') {
+    for (const [k, v] of Object.entries(r.value)) {
       if (!KEY_RE.test(k) || !v || typeof v !== 'object' || typeof v.name !== 'string') continue;
-      indexCache[k] = { name: capStr(v.name, 64), lastAt: Number(v.lastAt) || 0, lines: Number(v.lines) || 0, ...(v.full && typeof v.full === 'object' ? { full: { at: Number(v.full.at) || 0, month: capStr(v.full.month, 7) } } : {}) };
+      out[k] = { name: capStr(v.name, 64), lastAt: Number(v.lastAt) || 0, lines: Number(v.lines) || 0, ...(v.full && typeof v.full === 'object' ? { full: { at: Number(v.full.at) || 0, month: capStr(v.full.month, 7) } } : {}) };
     }
-  } catch (e) {
-    // 손상이면 보존본으로 옮긴다(색인은 다시 쌓이지만 엣지 이름 · 줄 수 · 상한 표지를 덮어쓰지 않게 — 저장소 규약). 없음은 빈 색인.
-    if (e?.code !== 'ENOENT' && e instanceof SyntaxError) preserveCorrupt(INDEX, e.message);
-    indexCache = Object.create(null);
   }
+  indexCache = out;
   return indexCache;
 }
-function saveIndex(idx) { try { atomicWriteFileSync(INDEX, JSON.stringify(idx), { mode: 0o600 }); } catch { /* 색인은 다시 만들 수 있다(폴더가 원본) */ } }
+function saveIndex(idx) {
+  if (!indexWritable) return;
+  try { atomicWriteFileSync(INDEX, JSON.stringify(idx), { mode: 0o600 }); } catch { /* 색인은 다시 만들 수 있다(폴더가 원본) */ }
+}
 
 let pruneTick = 0;
 /**

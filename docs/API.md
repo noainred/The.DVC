@@ -103,7 +103,7 @@
 
 리소스 적정성 진단. 라우터가 스스로 `adminOnly` 를 건다.
 
-**공통 게이트**(마운트·라우터 수준): `authMiddleware` → `requireEnrolled` → `role:admin`
+**공통 게이트**(마운트·라우터 수준): `authMiddleware` → `requireEnrolled` → `auditSensitiveReadMiddleware` → `role:admin`
 
 | 메서드 | 경로 | 게이트(공통 제외) | 소스 |
 |---|---|---|---|
@@ -115,7 +115,7 @@
 
 FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePerm('insights')`.
 
-**공통 게이트**(마운트·라우터 수준): `authMiddleware` → `requireEnrolled` → `requirePerm('insights')`
+**공통 게이트**(마운트·라우터 수준): `authMiddleware` → `requireEnrolled` → `auditSensitiveReadMiddleware` → `requirePerm('insights')`
 
 | 메서드 | 경로 | 게이트(공통 제외) | 소스 |
 |---|---|---|---|

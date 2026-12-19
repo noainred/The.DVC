@@ -22,8 +22,10 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { resilientFetch } from '../util/resilientFetch.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { readJsonFile } from '../util/jsonFileRead.js';   // 읽기 오류 ≠ 손상(공용 판정 — 손상만 보존본으로)
 import { envPositive } from '../util/envNumber.js';
+import { registerStateFile } from '../util/stateFiles.js';
 import { classifyCentral404 } from './central404.js';
 import { EDGE_AUDIT_MAX_LINES_PER_PUSH } from '../central/edgeAudit.js';   // 줄 수 상한은 중앙 값 하나(반증 L3)
 import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
@@ -31,6 +33,8 @@ import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
 const AUDIT_FILE = () => path.join(config.configDir, 'audit.ndjson');
 const ARCHIVE_DIR = () => path.join(config.configDir, 'audit-archive');
 const CURSOR_FILE = () => path.join(config.configDir, 'audit-push-cursor.json');
+// 1분마다 쓰는 상태 파일 — '설정 변경 시 자동 백업' 을 깨우지 않게(backup/service.js RUNTIME_STATE_NAMES 와 이중 안전망).
+registerStateFile('audit-push-cursor.json');
 export const AUDIT_PUSH_MAX_LINES = EDGE_AUDIT_MAX_LINES_PER_PUSH;
 export const AUDIT_PUSH_MAX_BYTES = 400 * 1024;   // 중앙 전역 JSON 상한(1MB)보다 넉넉히 작게
 const MAX_BATCHES = 25;
@@ -70,19 +74,20 @@ export function completeLines(text) {
   return parts.filter(Boolean);
 }
 
-export function readCursor() {
-  try {
-    const c = JSON.parse(fs.readFileSync(CURSOR_FILE(), 'utf8'));
-    if (c && typeof c.h === 'string' && /^[0-9a-f]{40}$/.test(c.h)) {
-      const w = Array.isArray(c.w) && c.w.length <= CUR_WIN && c.w.every((x) => typeof x === 'string' && /^[0-9a-f]{40}$/.test(x)) && c.w[c.w.length - 1] === c.h ? c.w : [c.h];
-      return { h: c.h, w, at: typeof c.at === 'string' ? c.at.slice(0, 40) : '' };
-    }
-  } catch (e) {
-    // 없음 = 처음부터. 손상(JSON 아님)이면 보존본으로 옮기고 처음부터 — 처음부터 보내면 지금 파일 전부가 다시 가지만 빠지지는 않는다.
-    if (e instanceof SyntaxError) preserveCorrupt(CURSOR_FILE(), e.message);
-  }
-  return null;
+/**
+ * 커서 상태 — { kind:'ok', cursor } · { kind:'none' }(없음 · 손상 — 손상은 공용 판정이 보존본으로 옮긴다) · { kind:'read-error' }.
+ * 읽기 오류(권한 · 디스크)는 '처음부터' 가 아니다 — 이 주기를 건너뛴다(덮어쓰면 원본 커서를 잃고 전부 다시 보낸다).
+ */
+export function readCursorState() {
+  const r = readJsonFile(CURSOR_FILE());
+  if (r.kind === 'read-error') return { kind: 'read-error', code: String(r.error?.code || 'read-error').slice(0, 32) };
+  if (r.kind !== 'ok') return { kind: 'none' };
+  const c = r.value;
+  if (!c || typeof c.h !== 'string' || !/^[0-9a-f]{40}$/.test(c.h)) return { kind: 'none' };
+  const w = Array.isArray(c.w) && c.w.length <= CUR_WIN && c.w.every((x) => typeof x === 'string' && /^[0-9a-f]{40}$/.test(x)) && c.w[c.w.length - 1] === c.h ? c.w : [c.h];
+  return { kind: 'ok', cursor: { h: c.h, w, at: typeof c.at === 'string' ? c.at.slice(0, 40) : '' } };
 }
+export function readCursor() { const st = readCursorState(); return st.kind === 'ok' ? st.cursor : null; }
 function writeCursor(c) { atomicWriteFileSync(CURSOR_FILE(), JSON.stringify(c), { mode: 0o600 }); }
 
 /**
@@ -135,7 +140,9 @@ export async function pushAuditNow() {
   let sent = 0; let accepted = 0; let duplicate = 0; let rejected = 0; let maxLines = AUDIT_PUSH_MAX_LINES;
   let remaining = null;   // 실패 때 남은 줄 수(다시 읽지 않는다 — 반증 L2)
   try {
-    let cursor = readCursor();
+    const cst = readCursorState();
+    if (cst.kind === 'read-error') throw Object.assign(new Error(`보내기 커서 파일(audit-push-cursor.json)을 읽지 못했습니다(${cst.code}) — 권한 · 디스크를 확인하세요. 덮어쓰지 않고 이번 주기를 건너뜁니다`), { status: 0 });
+    let cursor = cst.kind === 'ok' ? cst.cursor : null;
     let { lines, from } = await pendingLines(cursor);
     remaining = lines.length;
     if (from === 'lost' && _logChange('lost', cursor?.h || '')) console.warn(`[audit-push] 마지막으로 보낸 작업 기록 줄을 엣지 파일에서 찾지 못했습니다(커서 잃음) — ${cursor?.at || '시각 모름'} 이후 보관 파일과 지금 파일 ${lines.length}줄을 겹치더라도 다시 보냅니다(중앙이 최근에 받은 줄은 버립니다)`);

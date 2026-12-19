@@ -269,3 +269,68 @@ test('엣지 — 413 이면 묶음을 반으로 · 507 이면 커서 그대로 �
     assert.deepEqual(sizes, [12, 7, 2], '잘려 받은 줄은 다음 묶음에 다시');
   } finally { Object.assign(config.agent, saved); stub.close(); }
 });
+
+test('내보내기 기록(D11 남긴 것) — /api/insights · /api/capacity 는 민감한 조회만 기록하고 그 밖 GET · POST 는 기록하지 않는다', async () => {
+  const { auditSensitiveReadMiddleware } = await import('../src/audit.js');
+  const express = (await import('express')).default;
+  const app = express();
+  app.use((req, _res, next) => { req.user = { username: 'exp-user' }; next(); });
+  // 실제 라우터처럼 경로마다 라우트를 둔다(합치기 창의 열쇠가 라우트 모양이다).
+  const rt = express.Router();
+  for (const p of ['/fleet/hardware-export', '/fleet/hardware-meta', '/data.csv']) rt.get(p, (_req, res) => res.json({ ok: true }));
+  rt.get('/fleet/denied-export', (_req, res) => res.status(403).json({ ok: false }));
+  rt.post('/chatops', (_req, res) => res.json({ ok: true }));
+  app.use('/api/insights', auditSensitiveReadMiddleware, rt);
+  const s = await new Promise((r) => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
+  const u = `http://127.0.0.1:${s.address().port}/api/insights`;
+  const AUD = path.join(config.configDir, 'audit.ndjson');
+  const count = () => (fs.existsSync(AUD) ? fs.readFileSync(AUD, 'utf8').split('\n').filter((l) => l.includes('exp-user')).length : 0);
+  try {
+    await fetch(`${u}/fleet/hardware-export?x=1`);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(count(), 1, '내보내기는 기록');
+    await fetch(`${u}/fleet/hardware-meta`); await fetch(`${u}/chatops`, { method: 'POST' });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(count(), 1, '일반 조회 · 읽기성 POST 는 기록하지 않음');
+    await fetch(`${u}/fleet/denied-export`); await fetch(`${u}/data.csv`);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(count(), 3, '거부된 내보내기 · .csv 도 기록');
+    assert.match(fs.readFileSync(AUD, 'utf8'), /"result":"denied","status":"403"/);
+  } finally { s.close(); }
+  const idx = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  assert.match(idx, /app\.use\('\/api\/insights',[^\n]*auditSensitiveReadMiddleware, insightsRouter\)/);
+  assert.match(idx, /app\.use\('\/api\/capacity',[^\n]*auditSensitiveReadMiddleware, capacityRouter\)/);
+  const { RUNTIME_STATE_NAMES } = await import('../src/backup/service.js');
+  assert.ok(RUNTIME_STATE_NAMES.has('audit-push-cursor.json'), '1분마다 쓰는 커서는 설정 변경 백업을 깨우지 않는다');
+});
+
+test('읽기 오류 ≠ 손상 — 커서 · 색인을 읽지 못하면 덮어쓰지 않는다(엣지는 그 주기를 건너뛰고 · 중앙은 색인을 쓰지 않는다)', async () => {
+  P._resetAuditPushForTest(); E._resetEdgeAuditForTest();
+  const cfg = config.configDir;
+  const cur = path.join(cfg, 'audit-push-cursor.json');
+  fs.rmSync(cur, { recursive: true, force: true });
+  fs.mkdirSync(cur);   // 디렉터리 = 읽기 오류(EISDIR)
+  fs.writeFileSync(path.join(cfg, 'audit.ndjson'), line({ at: '2026-12-19T04:00:00.000Z', user: 'r' }) + '\n');
+  const saved = { ...config.agent };
+  Object.assign(config.agent, { centralUrl: 'http://127.0.0.1:9', centralToken: 't', name: 'rerr' });
+  try {
+    assert.equal(P.readCursorState().kind, 'read-error');
+    const r = await P.pushAuditNow();
+    assert.equal(r.ok, false); assert.match(r.reason, /커서 파일.*읽지 못했습니다/);
+    assert.ok(fs.statSync(cur).isDirectory(), '덮어쓰지 않았다');
+  } finally { Object.assign(config.agent, saved); fs.rmSync(cur, { recursive: true, force: true }); }
+  // 중앙 색인
+  const idx = path.join(cfg, 'edge-audit', 'agents.json');
+  fs.mkdirSync(path.join(cfg, 'edge-audit'), { recursive: true });
+  fs.rmSync(idx, { recursive: true, force: true });
+  fs.mkdirSync(idx);
+  const now = Date.parse('2026-12-19T10:00:00.000Z');
+  assert.equal(E.ingestEdgeAudit('idx-edge', [line({ at: '2026-12-19T09:00:00.000Z', user: 'u' })], now).accepted, 1, '기록은 받는다');
+  assert.ok(fs.statSync(idx).isDirectory(), '못 읽은 색인을 덮어쓰지 않았다');
+  fs.rmSync(idx, { recursive: true, force: true });
+  E._resetEdgeAuditForTest();
+  fs.writeFileSync(idx, '{broken');
+  E.ingestEdgeAudit('idx-edge2', [line({ at: '2026-12-19T09:00:00.000Z', user: 'u' })], now);
+  assert.ok(fs.readdirSync(path.join(cfg, 'edge-audit')).some((n) => n.startsWith('agents.json.corrupt')), '손상 색인은 보존본으로');
+  assert.equal(JSON.parse(fs.readFileSync(idx, 'utf8'))[E.edgeAuditKey('idx-edge2')].name, 'idx-edge2');
+});
