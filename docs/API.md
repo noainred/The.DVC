@@ -22,11 +22,11 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1812개** |
+| 엔드포인트 | **1814개** |
 | 마운트 그룹 | 15개 |
-| 라우트 파일 | 180개 |
-| GET | 952개 |
-| POST | 586개 |
+| 라우트 파일 | 181개 |
+| GET | 953개 |
+| POST | 587개 |
 | PUT | 180개 |
 | PATCH | 3개 |
 | DELETE | 91개 |
@@ -41,7 +41,7 @@
 | [`/api/upgrade`](#apiupgrade) | 10 | 자동 업그레이드 제어(번들 수신·적용). |
 | [`/api/remote`](#apiremote) | 20 | 원격 접속(HAProxy/SSH/RDP 중계). |
 | [`/api/svcmon`](#apisvcmon) | 70 | 성능점검(서비스 모니터링). 마운트에서 `requirePerm('svcmon')` — v2.506 에 추가된 게이트다. |
-| [`/api/admin`](#apiadmin) | 453 | 설정·관리. `authMiddleware + requireEnrolled + auditMiddleware` 뒤에 있고 대부분 `adminOnly`, 비밀을 다루는 것은 `requireSettingsOwner` 가 추가된다. |
+| [`/api/admin`](#apiadmin) | 455 | 설정·관리. `authMiddleware + requireEnrolled + auditMiddleware` 뒤에 있고 대부분 `adminOnly`, 비밀을 다루는 것은 `requireSettingsOwner` 가 추가된다. |
 | [`/api/auth`](#apiauth) | 11 | 로그인·OTP·`/me`. **로그인 전** 호출되므로 `requireEnrolled` 를 타지 않는다(내부 admin 라우트는 스스로 게이트한다). |
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
@@ -481,6 +481,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/dir-usage/preview/:id` | 역할 `admin` · `fleetReadOnly` | [server/src/routes/admin/dirUsage.js:94](../server/src/routes/admin/dirUsage.js#L94) |
 | POST | `/dir-usage/run` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/dirUsage.js:63](../server/src/routes/admin/dirUsage.js#L63) |
 | GET | `/dir-usage/scan/:id` | 역할 `admin` · `fleetReadOnly` | [server/src/routes/admin/dirUsage.js:79](../server/src/routes/admin/dirUsage.js#L79) |
+| GET | `/edge-move` | 역할 `admin` · `edgeMoveGate` · `edgeMoveDetailOnly` | [server/src/routes/admin/edgeMove.js:17](../server/src/routes/admin/edgeMove.js#L17) |
+| POST | `/edge-move` | 역할 `admin` · `edgeMoveGate` · `edgeMoveDetailOnly` | [server/src/routes/admin/edgeMove.js:23](../server/src/routes/admin/edgeMove.js#L23) |
 | POST | `/edge-users-bulk` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` | [server/src/routes/admin/gpuGuest.js:338](../server/src/routes/admin/gpuGuest.js#L338) |
 | GET | `/edge-users/:agent` | 역할 `admin` · `fleetReadOnly` | [server/src/routes/admin/gpuGuest.js:324](../server/src/routes/admin/gpuGuest.js#L324) |
 | POST | `/edge-users/:agent` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `textFields` | [server/src/routes/admin/gpuGuest.js:333](../server/src/routes/admin/gpuGuest.js#L333) |
@@ -2041,6 +2043,8 @@ Prometheus/OTel 익스포터(선택 토큰).
 | `siteGate` | 2 | **조회 · 쓰기 모두 전체 범위**(v3.103 결정 D4 — `routes/admin/collectorsDc.js` · `fullReadWriteScopeOnlyWith`): vCenter → 데이터센터(랙 사이트) 연결은 법인 할당과 같은 게이트 — 전 법인 판정을 바꾸는 쓰기이고 조회도 전 법인 목록이다. |
 | `siteDetailOnly` | 2 | **관리자 판본만**(v3.103 결정 D4 — `isAdminDetailUser`): 데이터센터(랙 사이트) 이름은 랙 화면에서 가림을 거치는 글이라 데모 계정에는 원문을 주지 않는다(403). |
 | `ownerIfAutoCentralToken` | 2 | 요청이 `autoCentralToken` 옵션을 쓸 때만 **설정 소유자**를 요구한다(평문 CENTRAL_TOKEN 을 원격 호스트에 기록하는 경로라 백업과 같은 등급). |
+| `edgeMoveGate` | 2 | **조회 · 쓰기 모두 전체 범위**(결정 D7 — `fullReadWriteScopeOnlyWith`): 담당 엣지 이관은 전 법인 장비(스토리지 · SAN · PDU · Veeam · CVP)를 한 목록으로 다룬다. |
+| `edgeMoveDetailOnly` | 2 | **관리자 판본만**(결정 D7 — `isAdminDetailUser`): 실장비 이름 · 주소 목록이라 데모 계정에는 주지 않는다(403). |
 | `SECFEED_READ_GATES` | 2 | 보안 자료 꾸러미 조회 게이트(v3.79 — `routes/admin/secfeed.js`): **관리자 + 조회 범위 전체 + 관리자 판본**(`adminOnly` · `fullScopeOnlyWith` · `isAdminDetailUser`). 상태에 사내 미러 주소 · 관리자 계정명 · 신뢰 키 ID 가 실려 데모 계정도 막는다(점검 A4-01 · `auth/demoGuest.js` READ_DENY 와 두 겹). |
 | `distOwnerOnly` | 2 | **설정 소유 계정 등급**(재확인 N1 · 2026-11-19 사용자 결정 — 베어메탈 사용률 엣지 배포 켜기 · 끄기 · 제외 · 중앙에서 켜기 · 해제). 이 동작은 엣지의 실효 보존 기간을 중앙 값 ↔ 엣지 로컬 값으로 바꿔 엣지 이력을 지울 수 있고 중앙은 엣지 로컬 보존을 모르므로, 보존 줄이기와 같은 판정(`settingsOwnerGradeDenial`)으로 막는다(403 `distribute-owner` · 판정이 던지면 거부). 앞의 `fleetOnly`(조회 ∧ 쓰기 전체)는 그대로 먼저 본다. |
 | `togglePrecheck` | 2 | SAN 플로우 비활성화 · 다시 켜기의 **사전 확인**(v2.940 반증 L-4) — 스위치 · dvc_ 이름 · 포탈 기록 · 지금 상태 · 엣지 버전을 OTP 재인증 **전에** 본다(거부할 요청이 OTP 를 써 버리지 않게). 404 · 400 · 409. |

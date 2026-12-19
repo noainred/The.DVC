@@ -15,6 +15,7 @@ import IdracAdmin from './IdracAdmin.jsx';
 import IdracScanLog from './IdracScanLog.jsx';
 const Collectors = lazy(() => import('./Collectors.jsx'));
 const AgentDeploy = lazy(() => import('./AgentDeploy.jsx'));
+const EdgeMove = lazy(() => import('./EdgeMove.jsx')); // 결정 D7(2026-12-19): 담당 엣지 이관
 import ProxySettings from './ProxySettings.jsx';
 import RemoteAccess from './RemoteAccess.jsx';
 import AdSettings from './AdSettings.jsx';
@@ -106,6 +107,7 @@ const SUB = [
   { k: 'collectors', label: '수집 서버(원격)', C: Collectors, group: 'edge', desc: '원격 법인의 엣지 포탈을 수집 서버로 등록해 중앙이 데이터를 받습니다 — 연결 상태 · 수신 통계 · 인증 거부.' },
   // v2.825 의 '엣지 토큰 맞추기'(edge-tokens) 하위 탭은 v2.827 에 독립 도구(#/tools/edge-tokens · 공통 메뉴 설정 › 엣지 토큰 맞추기)로 옮겼다 —
   //   옛 주소 #/settings/edge-tokens 는 hooks/hashTab.js MOVED_SUBS 가 새 주소로 보낸다.
+  { k: 'edge-move', label: '담당 엣지 이관', C: EdgeMove, group: 'edge', desc: '엣지를 새로 두거나 걷어낼 때 스토리지 · SAN 스위치 · PDU · Veeam · CVP 장비의 담당 엣지를 골라 한꺼번에 옮깁니다(비밀번호는 그대로 · 감사 로그에 남음).' },
   { k: 'agent-deploy', label: '원격 법인(DC)에 Edge 노드 포탈 설치', C: AgentDeploy, group: 'edge', desc: 'SSH 로 원격 서버에 포탈 설치본을 올려 엣지 노드를 만듭니다 — 현황 · 추가 · 대량 배포 · 패키지.' },
   { k: 'proxy', label: '중계 서버', C: ProxySettings, group: 'edge', desc: '브라우저 SSH/RDP 를 중계하는 프록시 서버를 등록하고 배포 · 테스트합니다.' },
   { k: 'remote', label: '원격접속 설정', C: RemoteAccess, group: 'edge', desc: '원격 접속 매핑(대상 호스트 ↔ 공개 포트)을 관리합니다.' },

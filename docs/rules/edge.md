@@ -40,6 +40,7 @@
 - (보안 잔여 11-27 추가) 옛 방식 엣지(UPGRADE_EDGES · upgrade.json edges)의 평문 HTTP — S-09 판정 재사용 · 동기화 · 적용 직후 push · 싱크 세 곳 · 뺀 엣지가 있으면 결과에 reason(L2 — 엣지 자동 업그레이드 절 안)
 - (보안 잔여 11-27 추가) 본문 파싱 전 판정 · 오류 처리기는 기록하지 않는다 — lastUsedAt 은 centralRouter 인증 미들웨어 한 곳(L4)
 - (v3.73.0) 실제 OS 게스트 조회 엣지 로컬 실행 — 설정 pull(범위 밖 엣지는 꺼짐) · 결과 push(세대 · 1시간 · 0건도 상태) · 중앙 정제(미래 시각 · 스냅샷의 그 vCenter VM 만) · 병합(교체 아님) · 보고 없는 엣지 — 상세 vcenter.md
+- (v3.104.0 결정 D7) 담당 엣지 이관 — 다섯 등록부 setAgentMany(담당만 · 비밀 승계) · 새 담당은 중앙이 아는 엣지만 · Veeam 개별 토큰 · CVP 판 · 장비별 감사 줄 · CVP 옛 담당 장애 정리
 
 ## 본문
 
@@ -1034,3 +1035,15 @@
   엣지 `agent/osScanConfigPull.js` → 엣지 osScanner(자기 vCenter) → `agent/osScanPush.js`(gzip · 청크 · 세대가 바뀌었거나 1시간마다 · 0건도 상태 청크) → 중앙 `POST /api/central/os-scan`(BIG_JSON · `central/osScanEdge.js`).
   새 엣지 레코드 칸은 `slimOsRecord`(엣지) · `sanitizeOsScanRecord`(중앙) **둘 다**에 넣는다. 소유는 **중앙 인벤토리 소유**(listInventory) 하나 — 등록부에는 remoteAgent 칸이 없다(저장 시 버려진다 · v3.73 반증 2회차 A1). 받는 쪽은 교체가 아니라 칸 묶음별 병합이라 청크 실패가 '부분 목록' 을 만들지 않는다 —
   이 성질을 바꾸려면(교체로) curuser 의 '앞 청크가 반영된 실패면 전체 재전송' 규약을 함께 가져올 것. 회귀 `realOs373edge`(실제 centralRouter · 가짜 중앙).
+
+- **(v3.104.0 결정 D7 — 사용자 '법인별 엣지 수는 유동적' · 카드 답 '엣지 이관 화면 하나') 담당 엣지 이관**(`server/src/edgemove/index.js` · `routes/admin/edgeMove.js` · 화면 `#/settings/edge-move`):
+  - 스토리지 · SAN 스위치 · PDU · Veeam · CVP 등록부에 `setAgentMany(ids, agent)` 를 두었다 — **담당(agent)만** 바꾸고 접속처가 같으니 비밀은 승계 · 쓰기 한 번 · 쓰기 성공 뒤 메모리 ·
+    대소문자만 다르면 같은 엣지(same) · CVP 는 '주소 + 담당' 중복을 옮긴 뒤에도 지킨다(같은 묶음 안의 두 대도 — `next` 와 견준다). 판정(누가 수집하나)은 각 등록부 `devicesForThisNode` 그대로.
+  - 새 담당은 '' 또는 **중앙이 아는 엣지**(knownAgentNames)만 — `cvp/formChoices.js pickAgent` 재사용. '등록부에만 남은 이름'(걷어낸 엣지일 수 있다)으로는 옮기지 않는다(반증 M2).
+  - 받을 수 없는 엣지로는 그 종류를 옮기지 않는다(반증 M1): Veeam = 개별 토큰 엣지만(`/veeam-config` 가 공유 토큰 403 · 토큰 목록을 못 읽으면 모름 → 막음) · CVP = 판을 아는데 `MIN_CVP_EDGE_VERSION` 미만이면 거절(모르는 판은 옮기고 결과에 주의).
+  - 감사는 **장비마다 한 줄**(`logAuditMany` · target `<종류> <이름> [<id>]` · detail `<전> → <후>`) — 20대 요약은 되돌릴 근거가 못 됐다(반증 L4). 건너뜀 · 실패도 줄을 남긴다.
+  - CVP 를 옮기면 옛 담당의 열린 장애(`cvp_fault_state`)를 지운다(`cvp/db.js deleteFaultsExceptAgent` — 걷어낸 엣지는 다시 push 하지 않아 장애가 영구히 남았다 · 반증 M3).
+  - 중앙 전용(엣지 노드 POST 409 `edge-node`) · 게이트 관리자 ∧ 조회 · 쓰기 전체 범위 ∧ 관리자 판본(데모 403) · 등록부를 못 읽으면 그 종류만 unreadable/거절. 회귀 `server/test/edgeMove3104.test.js`(변이 21건 중 20 — 남은 1건은 rowOf 의 비밀 칸 추가로, 상위 목록 함수가 이미 비밀을 빼 동등 변이).
+  - 남긴 것(타협): agent 를 가진 다른 등록부(`veeam/em/registry.js` · `bmstor/registry.js` · `focusmon/registry.js`)와 iDRAC 스캔 배정(엣지별 IP 대역 — 장비 단위가 아니다)은 옮기지 않는다 ·
+    옛 담당 앞으로 쌓인 '지금 수집' 대기열(storage · pdu · sanswitch `collectRequests`) · 옛 엣지의 스토리지 스냅샷(`central-agent-storage.json` — 새 담당의 보고가 오면 최신 시각이 이긴다) · CVP 옛 담당의 장비 · 포트 행(화면은 현재 담당으로 거른다)은 그대로 ·
+    `knownAgentNames` 가 수집 서버의 id 와 표시 이름을 둘 다 넣어 같은 엣지가 두 줄로 보일 수 있다(기존 등록 폼과 같은 문제 — 반증 L1).
