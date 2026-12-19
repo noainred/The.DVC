@@ -35,9 +35,11 @@ const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 const BASE = fs.mkdtempSync(path.join(process.env.DVC_TEST_ORIG_TMPDIR || os.tmpdir(), 'ossec-dbg13i-'));
 fs.chmodSync(BASE, 0o755);
 const mountsUnder = (dir) => fs.readFileSync('/proc/self/mounts', 'utf8').split('\n').map((l) => l.split(' ')[1]).filter((m) => m && (m === dir || m.startsWith(`${dir}/`)));
+// 반증 14회차 I L14-6: 예전에는 pid 숫자를 적어 두고 끝에서 모두에게 SIGKILL 을 보냈다 — 이미 끝나 거둔(reap) 자식의 pid 는 커널이 다시 내줄 수 있어, root 로 도는 이 파일이
+//   무관한 프로세스를 죽일 수 있었다. 이제 ChildProcess 를 적고 **아직 끝나지 않은 우리 자식**(exitCode · signalCode 둘 다 null — 거두기 전이라 pid 가 다른 프로세스에 가지 않는다)에만 보낸다.
 const kids = [];
 after(() => {
-  for (const pid of kids) { try { process.kill(pid, 'SIGKILL'); } catch { /* 이미 끝남 */ } }
+  for (const c of kids) if (c.exitCode === null && c.signalCode === null) { try { c.kill('SIGKILL'); } catch { /* 이미 끝남 */ } }
   const left = mountsUnder(BASE);
   if (left.length) { console.error(`[ossecDbg13I] ${BASE} 아래에 마운트가 남아 지우지 않습니다: ${left.join(' ')}`); return; }
   try { fs.rmSync(BASE, { recursive: true, force: true }); } catch { /* */ }
@@ -67,7 +69,7 @@ const run = (f, args = [], opt = {}) => spawnSync('bash', [f, ...args], { encodi
 /** 뒤에서 띄운다 — 모든 신호를 기본 동작으로 되돌려(env --default-signal — 이 셸 · node 가 무시로 물려주는 신호가 있다) · 'exit' 로 부모의 끝을 받는다 */
 function bg(argv, opt = {}) {
   const c = spawn('env', ['--default-signal', ...argv], { cwd: '/', stdio: ['ignore', 'pipe', 'pipe'], ...opt });
-  kids.push(c.pid);
+  kids.push(c);
   let out = ''; c.stdout.on('data', (b) => { out += b; }); c.stderr.on('data', (b) => { out += b; });
   const done = new Promise((res) => c.on('exit', (code, sig) => res({ code, sig, get out() { return out; } })));
   return { pid: c.pid, done, out: () => out };
@@ -127,7 +129,7 @@ test('L13-1 닫히는 쪽 — 이 셸에서 끝내는 신호 표를 만들지 �
 test('L13-1 남긴 것 — 예약 실시간 신호 32 · 33 은 bash 가 처리기를 걸지 못한다(SigCgt 에 없다 — 물려받은 처리 그대로) · 34(RTMIN) · 표의 신호는 걸린다', async () => {
   // 처리기가 걸렸는지는 /proc/<pid>/status 의 SigCgt(잡는 신호 비트)로 본다 — 물려받은 처리(기본 · 무시)와 상관없이 같은 답이다
   const c = spawn('bash', ['-c', `source ${JSON.stringify(LIB)}\nvp_trap_term_sigs ':'; trap ':' 32 33; echo ready; read -r _`], { stdio: ['pipe', 'pipe', 'ignore'] });
-  kids.push(c.pid);
+  kids.push(c);
   await new Promise((res) => c.stdout.once('data', res));
   const cgt = BigInt(`0x${(/^SigCgt:\s+([0-9a-f]+)$/m.exec(fs.readFileSync(`/proc/${c.pid}/status`, 'utf8')) || [])[1]}`);
   c.stdin.end('\n');
@@ -196,12 +198,34 @@ test('L13-2 · L13-5 — 자식에게만 TERM · HUP · INT · USR1 · RTMIN+3 �
   }
 });
 
+test('반증 14회차 I L14-5 — 돌던 명령(손자)을 기다리는 동안 신호가 둘 이상 쌓이면 먼저 보낸 신호가 아니라 번호가 낮은 신호의 꼴로 알리고 끝난다(주석 · 문서가 말하는 동작) · 알림은 한 번 · 잠금은 풀린다', { skip: (SKIP_LOCK || !HAS_DEFSIG) && 'root · root 전용 임시 폴더 · env --default-signal 필요' }, async () => {
+  // 예전 주석 · 문서는 '첫 신호의 꼴로 끝난다' 였다 — bash 는 쌓인 처리를 번호 차례로 돌려(온 차례는 남지 않는다) TERM 뒤 INT 면 INT 로 끝났다(반증 14회차 재현과 같은 세 벌)
+  for (const [sigs, want] of [[['SIGTERM', 'SIGINT'], 'SIGINT'], [['SIGTERM', 'SIGHUP'], 'SIGHUP'], [['SIGUSR1', 'SIGHUP', 'SIGTERM'], 'SIGHUP']]) {
+    const d = tmp('t25');
+    const inF = path.join(d, 'in'); const doneF = path.join(d, 'done');
+    const { f } = fixture(d, `if [[ "\${1-}" == hold ]]; then : > ${JSON.stringify(inF)}; sleep 1.5; : > ${JSON.stringify(doneF)}; exit 0; fi\necho FREE`);
+    const p = bg(['bash', f, 'hold']);
+    await waitFor(inF);
+    const [kid] = childOf(p.pid);
+    await sleep(50);
+    assert.ok(childOf(kid).length > 0, `${sigs}: 손자(sleep)가 떠 있다`);
+    for (const sg of sigs) { process.kill(kid, sg); await sleep(40); }
+    assert.ok(alive(kid), `${sigs}: 손자가 끝날 때까지 자식은 산다(신호가 쌓인다)`);
+    const r = await p.done;
+    const notes = [...r.out.matchAll(/✖ self\.sh 가 신호 (\S+) 을 받아 멈췄습니다/g)].map((m) => m[1]);
+    assert.deepEqual(notes, [want.slice(3)], `${sigs.join(' → ')}: 번호가 낮은 신호 하나로 알린다(먼저 보낸 ${sigs[0]} 아님): ${r.out}`);
+    assert.deepEqual([r.code, r.sig], [null, want], `${sigs.join(' → ')}: 부모도 그 신호로 끝난다: ${JSON.stringify(r)}`);
+    assert.equal(fs.existsSync(doneF), false, '그 뒤 줄은 돌지 않았다');
+    assert.match(run(f).stdout, /FREE/, `${sigs}: 잠금이 풀렸다`);
+  }
+});
+
 test('L13-2 — 자식이 알림을 쓸 표준 오류가 끊겨 있어도(| tee 가 죽은 꼴) 보낸 신호의 꼴로 끝난다(처리 안에서 뒤 신호를 버림 — 기본으로 되돌리면 알림을 쓰다 SIGPIPE 로 죽어 TERM 이 PIPE 로 바뀌었다)', { skip: (SKIP_LOCK || !HAS_DEFSIG) && 'root · root 전용 임시 폴더 · env --default-signal 필요' }, async () => {
   const d = tmp('t2p');
   const inF = path.join(d, 'in');
   const { f } = fixture(d, `if [[ "\${1-}" == hold ]]; then : > ${JSON.stringify(inF)}; sleep 1; exit 0; fi\necho FREE`);
   const c = spawn('env', ['--default-signal', 'bash', f, 'hold'], { cwd: '/', stdio: ['ignore', 'ignore', 'pipe'] });
-  kids.push(c.pid);
+  kids.push(c);
   const done = new Promise((res) => c.on('exit', (code, sig) => res({ code, sig })));
   await waitFor(inF);
   c.stderr.destroy();   // 읽는 쪽을 닫는다 — 자식의 알림 쓰기는 EPIPE · SIGPIPE
@@ -296,6 +320,29 @@ test('L13-4 — 바로 위 폴더가 sticky(root 1777)면 잠금 폴더를 만�
   assert.equal(run(f).status, 0, 'root 0755 면 그대로');
 });
 
+test('반증 14회차 I L14-4 — 바로 위 폴더가 root:root sticky 이고 그룹 쓰기(1775 · 1770)면 잠금 폴더를 만들지 않고 멈춘다(주석 · 문서의 \'그룹/기타 쓰기\' — 예전 시험은 1777 만 봐 \'기타 쓰기\' 반쪽 변이가 살았다) · sticky 가 아닌 그룹/기타 쓰기는 위 길 판정이 먼저 멈춘다 · 쓰기 없는 1755 · 0755 · 0750 · 0700 은 돈다', { skip: SKIP_LOCK }, () => {
+  // 위 길 판정(vp_path_controllers)은 sticky 폴더의 그룹/기타 쓰기를 받는다(/tmp 꼴) — 잠금 자리의 바로 위 폴더만 lib 의 권한 대조(그룹/기타 쓰기 비트)가 막는다.
+  //   그래서 '그룹' 반쪽이 갈리는 것은 sticky + 그룹 쓰기 + 기타 쓰기 없음(1775 · 1770)이다(반증 14회차 보고의 '0775' 는 위 길 판정이 먼저 막는다 — 아래 0775).
+  const LIBMSG = (m) => new RegExp(`✖ 잠금 폴더 자리\\(.*\\/up\\)를 다른 계정도 쓸 수 있습니다\\(권한 ${m} — sticky 여도 다른 계정이 잠금 폴더 이름을 먼저 만들 수 있다\\)`);
+  const PATHMSG = /✖ 잠금 폴더 자리\(.*\/up\)를 판정하지 못해 잠금을 두지 않습니다 — .*\/up 를 그룹·기타가 쓸 수 있습니다/;
+  for (const [mode, want] of [[0o1775, 'lib'], [0o1770, 'lib'], [0o1777, 'lib'], [0o1757, 'lib'], [0o775, 'path'], [0o770, 'path'], [0o757, 'path'], [0o1755, 'ok'], [0o755, 'ok'], [0o750, 'ok'], [0o700, 'ok']]) {
+    const d = tmp('t4g');
+    const up = path.join(d, 'up'); fs.mkdirSync(up); fs.chownSync(up, 0, 0); fs.chmodSync(up, mode);
+    const { f, lk } = fixture(d, 'echo BODY', path.join(up, 'lk'));
+    const r = run(f);
+    const m = mode.toString(8);
+    if (want === 'ok') {
+      assert.equal(r.status, 0, `${m}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stdout, /BODY/, m);
+      continue;
+    }
+    assert.equal(r.status, 1, `${m}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, want === 'lib' ? LIBMSG(m) : PATHMSG, `${m}: ${r.stderr}`);
+    assert.equal(fs.existsSync(lk), false, `${m}: 만들지 않는다`);
+    assert.doesNotMatch(r.stdout, /BODY/, m);
+  }
+});
+
 test('L13-4 — 다른 계정이 만든 잠금 폴더 · 파일을 그 계정이 쥔 채면: 안내는 \'바로잡기\' 가 아니라 \'폴더째 치우기\' · 예전 안내대로 바로잡으면 남은 파일(nobody 0666)에서 멈추고 · 폴더째 치우면 그 계정이 옛 fd 를 쥔 채여도 설치가 돈다', { skip: (SKIP_LOCK || !HAS_SETPRIV) && 'root · root 전용 임시 폴더 · setpriv 필요' }, async () => {
   const d = tmp('t4b');
   const up = path.join(d, 'up'); fs.mkdirSync(up); fs.chmodSync(up, 0o755);
@@ -304,7 +351,7 @@ test('L13-4 — 다른 계정이 만든 잠금 폴더 · 파일을 그 계정이
   // 위 폴더가 잠시 열려 있던 사이 nobody 가 폴더 · 파일을 만들고 쥔다(지금은 root 0755 로 돌아옴)
   fs.mkdirSync(lk); fs.chownSync(lk, 65534, 65534); fs.chmodSync(lk, 0o777);
   const holder = spawn('setpriv', ['--reuid=65534', '--regid=65534', '--clear-groups', 'bash', '-c', 'umask 000; exec 9>>"$1"; flock -n 9 && : > "$1.held" 2>/dev/null; touch "$2"; exec sleep 30', '_', lock, path.join(lk, 'ready')], { stdio: 'ignore' });
-  kids.push(holder.pid);
+  kids.push(holder);
   await waitFor(path.join(lk, 'ready'));
   const a = run(f);
   assert.equal(a.status, 1, a.stdout + a.stderr);

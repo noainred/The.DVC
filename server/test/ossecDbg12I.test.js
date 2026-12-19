@@ -160,7 +160,7 @@ test('잠금 ① · ③ — 첫 실행이 root 0700 폴더 · root 0600 파일�
   assert.equal(fs.lstatSync(lock).ino, ino, '② 같은 잠금 파일을 계속 쓴다');
 });
 
-test('잠금 ② — 다른 실행이 쥐고 있으면 1(아무것도 하지 않았다고 알림 · 쥔 프로세스 찾는 법) · 자식은 뜨지 않는다 · 풀리면 0', { skip: SKIP_LOCK }, () => {
+test('잠금 ② — 다른 실행이 쥐고 있으면 1(아무것도 하지 않았다고 알림 · 쥔 프로세스 찾는 법 — 반증 14회차 I L14-2: 안내한 명령이 쥔 동안 잡은 셸을 실제로 보여 준다) · 자식은 뜨지 않는다 · 풀리면 0', { skip: SKIP_LOCK }, async () => {
   const d = tmp('lk2');
   // 못 잡은 쪽이 돌아온 뒤 fd 표도 본다(못 잡았으면 연 fd 를 닫고 돌아온다 — 부르는 쪽이 곧 끝나지 않아도 잠금 파일을 쥐지 않는다)
   const FD_SCAN_FAIL = `for x in /proc/$$/fd/*; do t="$(readlink "$x" 2>/dev/null || true)"; case "$t" in *install.lock*) echo "LEAK fail \${x##*/} -> $t";; esac; done;`;
@@ -171,9 +171,30 @@ test('잠금 ② — 다른 실행이 쥐고 있으면 1(아무것도 하지 않
   const held = spawnSync('bash', ['-c', 'exec 9>>"$1"; flock -n 9 || exit 3; bash "$2" 9>&-; echo "rc=$?"', '_', path.join(lk, 'install.lock'), f], { encoding: 'utf8', cwd: '/' });
   assert.match(held.stdout, /^rc=1$/m, held.stdout + held.stderr);
   assert.match(held.stderr, /✖ 다른 install\.sh 또는 uninstall\.sh 가 지금 돌고 있습니다\(잠금 .*install\.lock\) — 그 실행이 끝난 뒤 다시 실행하세요\. 아무것도 바꾸지 않았습니다\./);
-  assert.match(held.stderr, /잠금을 쥔 프로세스: lslocks \| grep vmware-portal-install/);
   assert.doesNotMatch(held.stdout, /LEAK/, `못 잡은 뒤 잠금 파일 fd 가 남지 않는다:\n${held.stdout}`);
   assert.equal(fs.existsSync(path.join(d, 'ran')), false, '본문(자식)이 돌지 않았다');
+  // 반증 14회차 I L14-2: 예전 안내(lslocks | grep vmware-portal-install)는 0줄이었다 — 잠금은 곧 끝나는 flock 명령이 걸어 lslocks 가 '(unknown) … /…' 로만 냈다.
+  //   글자가 아니라 동작으로 본다: 알림에 실린 명령을 그대로, 다른 셸이 잠금을 쥔 동안 돌려 그 셸(pid · fd 9)이 나오는지 · 풀린 뒤에는 아무것도 나오지 않는지.
+  const cmd = /잠금을 쥔 프로세스: (find \/proc\/\[0-9\]\*\/fd -lname '[^']+\*' 2>\/dev\/null) — 나온 \/proc\/<pid>\/fd\/<n> 의 <pid> 가 잠금을 잡은 셸입니다/.exec(held.stderr)?.[1];
+  assert.ok(cmd, `쥔 프로세스를 찾는 명령이 알림에 있다:\n${held.stderr}`);
+  assert.ok(cmd.includes(`'${path.join(lk, 'install.lock')}*'`), `그 잠금 파일을 찾는다: ${cmd}`);
+  assert.doesNotMatch(held.stderr, /lslocks/, '보여 주지 않는 안내를 남기지 않는다');
+  const ready = path.join(d, 'holding');
+  const holder = spawn('bash', ['-c', 'exec 9>>"$1"; flock -n 9 || exit 3; : > "$2"; read -r _', '_', path.join(lk, 'install.lock'), ready], { cwd: '/', stdio: ['pipe', 'ignore', 'ignore'] });
+  const holderDone = new Promise((res) => holder.on('exit', (code) => res(code)));
+  try {
+    for (const t = Date.now(); !fs.existsSync(ready); await new Promise((r) => setTimeout(r, 20))) if (Date.now() - t > 10000) throw new Error('잠금을 쥔 셸이 준비되지 않았다');
+    const blocked = run(f);
+    assert.equal(blocked.status, 1, '쥔 동안 다른 실행은 막힌다');
+    const shown = spawnSync('bash', ['-c', cmd], { encoding: 'utf8' });
+    assert.deepEqual(shown.stdout.trim().split('\n'), [`/proc/${holder.pid}/fd/9`], `안내한 명령이 잠금을 쥔 셸을 보여 준다(${cmd}):\n${shown.stdout}`);
+    // 관리자가 폴더째 치운 뒤(쥔 셸의 fd 는 '… (deleted)' 를 가리킨다)에도 쥔 셸이 나온다 — 안내의 끝 * 가 받는 꼴(치우기 전에 확인하라는 안내와 같은 명령)
+    fs.rmSync(lk, { recursive: true, force: true });
+    assert.equal(fs.readlinkSync(`/proc/${holder.pid}/fd/9`), `${path.join(lk, 'install.lock')} (deleted)`);
+    assert.deepEqual(spawnSync('bash', ['-c', cmd], { encoding: 'utf8' }).stdout.trim().split('\n'), [`/proc/${holder.pid}/fd/9`], '치워진 잠금 파일을 쥔 셸도 보여 준다');
+  } finally { holder.stdin.end('\n'); }
+  assert.equal(await holderDone, 0);
+  assert.equal(spawnSync('bash', ['-c', cmd], { encoding: 'utf8' }).stdout, '', '풀린 뒤에는 아무것도 나오지 않는다');
   assert.equal(run(f).status, 0);
   assert.equal(fs.existsSync(path.join(d, 'ran')), true);
 });

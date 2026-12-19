@@ -1025,7 +1025,7 @@ fi
 #   좁은 창이고, 다시 실행하면 새 런타임 · 앱이 놓인다(반증 10회차 재현). 지금 실제로 있는 것만 적고(cwd = 작업 폴더 · '..' = 고정한 설치 폴더) 끝낸다.
 vp_swap_trap() {
   local sig="$1" n="$2" here="" there=""
-  vp_trap_term_sigs ':'   # 반증 13회차 I: 안내를 쓰는 동안 온 신호는 버린다 — 첫 신호의 꼴(128+n)로 끝난다(lib vp_sig_stop 과 같은 까닭)
+  vp_trap_term_sigs ':'   # 반증 13회차 I: 안내를 쓰는 동안 온 신호는 버린다 — 이 처리를 시작한 신호의 꼴(128+n)로 끝난다(lib vp_sig_stop 과 같은 까닭 · 함께 쌓인 신호면 번호가 낮은 쪽 — 14회차 L14-5)
   set +e                  #   표준 오류가 끊겨 안내 쓰기가 실패해도(EPIPE) set -e 로 1 이 되지 않고 끝까지 간다(위 버림이 없으면 SIGPIPE 로 죽었다)
   if [[ -e ../runtime || -L ../runtime ]]; then here+=" · runtime 있음"; else here+=" · runtime 없음"; fi
   if [[ -e ../app || -L ../app ]]; then here+=" · app 있음"; else here+=" · app 없음"; fi
@@ -1040,7 +1040,7 @@ vp_swap_trap() {
   echo "  install.sh 를 다시 실행하세요 — 새 런타임 · 앱을 다시 놓습니다(제자리에 runtime · app 이 없으면 도는 포탈은 다음 재시작에서 뜨지 못하니 그 전에)." >&2
   echo "  작업 폴더는 다음 실행이 건드리지 않습니다 — 설치가 끝난 뒤 내용을 확인하고 직접 지우세요." >&2
   cd / || true
-  exit $((128 + n))
+  exit "$((128 + n))"   # 따옴표 — IFS 에 숫자가 있어도 끝 코드가 쪼개지지 않게(lib vp_sig_stop 과 같은 까닭 · 반증 14회차 I 관찰)
 }
 # 반증 13회차 I L13-2: 교체 구간도 끝내는 신호 표 전부(lib VP_TERM_SIGNUMS — 예전 INT · TERM · HUP 셋뿐이라 그 밖의 신호는 안내 없이 끝났다) · 구간 밖은 자식의 처리(vp_sig_stop)로 되돌린다.
 vp_trap_term_sigs vp_swap_trap

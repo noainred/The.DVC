@@ -277,7 +277,7 @@ test('L13 — 교체 ④ 도중 TERM(셋째 rename 직전)이면 설치 폴더 �
   assert.ok(set > swap.indexOf('vp_stage_tree "$SCRIPT_DIR/app" ./app "앱"') && set < swap.indexOf('mv -T -- ../app "../$VP_BAK_NAME"'), '복사가 끝난 뒤 · ④ 첫 rename 앞에서 건다');
   assert.ok(swap.indexOf('\nvp_trap_term_sigs vp_sig_stop   ') > swap.indexOf('VP_APP_AT=new'), '④ 뒤에 자식의 처리로 되돌린다');
   assert.doesNotMatch(swap, /\btrap (-|'vp_swap_trap)/, '신호 처리는 표 하나로만(vp_trap_term_sigs) — 낱낱의 trap 줄이 없다');
-  assert.match(shellFn(INSTALL, 'vp_swap_trap'), /^vp_swap_trap\(\) \{\n  local sig="\$1" n="\$2" here="" there=""\n  vp_trap_term_sigs ':'   #[^\n]*\n  set \+e   /, '안내 처리는 먼저 표 전부를 버림(\':\')으로 — 겹쳐 들어오지 않고 첫 신호의 꼴로 끝난다');
+  assert.match(shellFn(INSTALL, 'vp_swap_trap'), /^vp_swap_trap\(\) \{\n  local sig="\$1" n="\$2" here="" there=""\n  vp_trap_term_sigs ':'   #[^\n]*\n  set \+e   /, '안내 처리는 먼저 표 전부를 버림(\':\')으로 — 겹쳐 들어오지 않고 이 처리를 시작한 신호의 꼴로 끝난다(함께 쌓인 신호면 번호가 낮은 쪽 — 반증 14회차 I L14-5)');
 });
 
 /* ── L7 · L8 단위 렌더 ───────────────────────────────────────────────────────────────────────────────── */
@@ -1115,13 +1115,15 @@ test('반증 11회차 L6 — 문서 · 주석이 동작과 같다(장치:inode �
   assert.match(doc, /처음 들어간 그 설치 폴더\(장치:inode — 경로 글자는 대조하지 않는다\)/);
   assert.match(doc, /`--purge` 로 이 설치가 만든 계정\(포탈 계정 · 보안 서비스 계정\)을 지운 뒤 같은 이름의 그룹이 남으면/);
   // 반증 12회차 I L-7: '잠금 파일은 root 소유 0600 이라 다른 계정은 열어 쥘 수 없다' 는 물려받기(L-3)를 빠뜨린 말이었다 — 새 구조의 문구는 ossecDbg12I '문서' 가 본다
-  assert.match(doc, /lslocks \| grep vmware-portal-install/);
+  // 반증 14회차 I L14-2: 예전 안내(lslocks | grep …)는 아무것도 보여 주지 않았다 — 잠금을 쥔 셸을 fd 표에서 찾는다(실제로 돌려 보는 시험은 ossecDbg12I '잠금 ②')
+  assert.match(doc, /멈췄을 때 잠금을 쥔 프로세스는 `sudo find \/proc\/\[0-9\]\*\/fd -lname '\/run\/vmware-portal-install\/install\.lock\*' 2>\/dev\/null` 로 본다/);
+  assert.doesNotMatch(doc, /lslocks \| grep/, '보여 주지 않는 안내를 남기지 않는다');
   assert.match(doc, /계정과 같은 이름의 그룹\*\*을 쓴다/);
   assert.match(doc, /손상된 꾸러미로 보고 \*\*아무것도 바꾸지 않고 멈춘다\*\*/);
   assert.doesNotMatch(INSTALL, /203\/EXEC 로 추정/, '실패 코드는 단정하지 않는다(WorkingDirectory · ReadWritePaths 가 먼저)');
   assert.match(INSTALL, /200\/CHDIR[\s\S]{0,80}226\/NAMESPACE/);
   assert.doesNotMatch(LIBTXT, /root 만 쓸 수 있는 \/run 의 잠금 파일을/);
-  assert.match(LIBTXT, /lslocks \| grep vmware-portal-install/, '못 잡았을 때 잠금을 쥔 프로세스를 찾는 법');
+  assert.match(LIBTXT, /잠금을 쥔 프로세스: find \/proc\/\[0-9\]\*\/fd -lname '\$f\*' 2>\/dev\/null/, '못 잡았을 때 잠금을 쥔 프로세스를 찾는 법(반증 14회차 I L14-2)');
   const ci = rd('.github/workflows/ci.yml');
   const a = ci.indexOf('- name: 설치 스크립트 시험 — root 로');
   const step = ci.slice(a, ci.indexOf('\n      - ', a + 1));
