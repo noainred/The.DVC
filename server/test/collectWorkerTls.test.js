@@ -41,7 +41,7 @@ const T = await import('../src/security/tlsTrust.js');
 const { isVcAuthError, collectFromVCenter } = await import('../src/vcenter/restClient.js');
 const { describeError } = await import('../src/util/errors.js');
 const { createSupervisor } = await import('../src/collectWorker/supervisor.js');
-const { CALM_PING, CALM_BOOT } = await import('./_collectWorkerPing.js');
+const { CALM_PING, CALM_BOOT, SLOW_TEST } = await import('./_collectWorkerPing.js');
 const disp = await import('../src/collectWorker/vcenterDispatch.js');
 const fpOf = (c) => PT.normalizeFingerprint('tls', new crypto.X509Certificate(c.cert).fingerprint256);
 
@@ -70,7 +70,7 @@ sups.push(sup);
 disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: { enabled: true, count: 1, pins: {} } }), cores: () => 16, gpuForced: () => false, ...CALM_BOOT });   // 준비 대기도 넉넉히(CALM_BOOT)
 const collect = async (vcs, vc) => { await disp.syncVcenterWorkers(vcs); return disp.collectVcenter(vc, {}); };
 
-test('승인되지 않은 인증서 — 작업자가 끊고(요청 · 자격증명 미전송) 포탈의 승인 화면 · 거부 집계에 나타난다 → 승인하면 작업자를 다시 띄우지 않고 수집된다 → 회수하면 곧바로 끊긴다', async () => {
+test('승인되지 않은 인증서 — 작업자가 끊고(요청 · 자격증명 미전송) 포탈의 승인 화면 · 거부 집계에 나타난다 → 승인하면 작업자를 다시 띄우지 않고 수집된다 → 회수하면 곧바로 끊긴다', SLOW_TEST, async () => {
   assert.equal(PT.getPeerPolicy('tls').mode, 'enforce', '새 설치의 기본은 승인 지문만 허용');
   const f = await fake({ tag: 'tls', tls: A });
   const vc = vcOf(f, 'vc-tls');
@@ -162,7 +162,7 @@ test('포탈 안 수집과 같은 판정 — 같은 vCenter 를 포탈이 직접
   assert.deepEqual(a.vms.map((v) => v.name), b.vms.map((v) => v.name));
 });
 
-test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 모두 요청이 나가지 않는다 · 예외 모드의 횟수는 포탈에 쌓인다', async () => {
+test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 모두 요청이 나가지 않는다 · 예외 모드의 횟수는 포탈에 쌓인다', SLOW_TEST, async () => {
   const f = await fake({ tag: 'ask', tls: A });
   const url = `${f.host}/any`;
   // ① 포탈의 처리부가 던진다(등록부 오류 · 모양 불일치)

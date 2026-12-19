@@ -18,7 +18,7 @@
  *     S-L2 결과 정제 · S-L3 값 안에 비밀이 든 환경 변수 · S-I2 권한 모델이 빠지면 밝힌다 · S-I6 목 데이터 모드에서 작업자를 내린다.
  */
 import './_isolateConfig.js';
-import { test, after } from 'node:test';
+import { test, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
@@ -540,11 +540,23 @@ test('P-D2 · C5 — 끝날 때의 정리는 시한 안에서만 · 판정을 �
   assert.equal(await wm.runWorkerLeaveHooks(500), 3);
   assert.equal(ran, 1);
   assert.equal(await wm.runWorkerLeaveHooks(500), 0, '한 번만 부른다');
-  wm.onWorkerLeave(() => new Promise(() => {}));   // 끝나지 않는 정리
-  const t0 = Date.now();
-  await wm.runWorkerLeaveHooks(80);
-  // 상한은 '붙잡지 않는다(끝나지 않는 정리를 기다리지 않는다)' 만 가른다 — 80ms 시한 대비 600ms 는 굶김에서 타이머가 늦으면 거짓 실패였다(반증 3차)
-  assert.ok(Date.now() - t0 < 30_000, '끝내기를 붙잡지 않는다');
+  // 끝나지 않는 정리를 기다리지 않는다 — 시한 경계를 가짜 타이머로 본다(벽시계로 재면 굶김에서 거짓 실패이고, 넉넉히 잡으면 '넘긴 시한 대신 기본 800ms' 회귀를 놓친다 · 반증 3 · 4차)
+  const flush = () => new Promise((r) => setImmediate(r));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    wm.onWorkerLeave(() => new Promise(() => {}));   // 끝나지 않는 정리
+    const g80 = { v: null }; wm.runWorkerLeaveHooks(80).then((v) => { g80.v = v; });
+    mock.timers.tick(79); await flush();
+    assert.equal(g80.v, null, '넘긴 시한 전에는 기다린다');
+    mock.timers.tick(1); await flush();
+    assert.equal(g80.v, 1, '넘긴 시한(80ms)에서 끝내기를 붙잡지 않는다');
+    wm.onWorkerLeave(() => new Promise(() => {}));
+    const gDef = { v: null }; wm.runWorkerLeaveHooks().then((v) => { gDef.v = v; });
+    mock.timers.tick(799); await flush();
+    assert.equal(gDef.v, null);
+    mock.timers.tick(1); await flush();
+    assert.equal(gDef.v, 1, '기본 시한 800ms');
+  } finally { mock.timers.reset(); }
   assert.match(src('collectWorker/tasks/vcenterCollect.js'), /onWorkerLeave\(\(\) => closeAllUpdateSessions\(\)\)/);
   assert.match(src('collectWorker/child.js'), /Promise\.all\(\[min, runWorkerLeaveHooks\(\d+\)\]\)\.then\(exit, exit\);\s*setTimeout\(exit, 1_200\)\.unref\(\);/);
   // 증분 세션 하나 닫기: 쓰는 중이면 두고, 없으면 false

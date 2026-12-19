@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
+import { SLOW_TEST } from './_collectWorkerPing.js';
 
 const DIR = process.env.CONFIG_DIR;
 const sv = await import('../src/collectWorker/supervisor.js');
@@ -277,14 +278,15 @@ test('감독 — 포탈이 끝나는 중에는 꺼짐으로 답하지 않는다(
 
   // 2026-12-19 반증 3차: 포탈 종료의 상한도 한 바퀴 넘긴 뒤에 판정한다 — 상한 타이머와 같은 바퀴에 이미 와 있는 exit 를 '확인하지 못함'(false)으로 답하지 않게
   //   (이벤트 루프가 상한보다 길게 막혔다 풀리면 타이머 단계가 exit 처리보다 먼저 돈다 — 상한 콜백 바로 뒤에 끝남을 내어 그 순서를 만든다)
-  let hold = null;
-  const sh = mk({ stopKillMs: 100, setTimeout: (fn, ms) => hold.clock.setTimeout(ms === 1_600 ? () => { fn(); hold.f.last().end(null, 'SIGKILL'); } : fn, ms) });
+  let hold = null; let capFired = 0;
+  const sh = mk({ stopKillMs: 100, setTimeout: (fn, ms) => hold.clock.setTimeout(ms === 1_600 ? () => { capFired += 1; fn(); hold.f.last().end(null, 'SIGKILL'); } : fn, ms) });
   hold = sh;
   sh.sup.ensure('w'); sh.f.last().ready();
-  const shd = sh.sup.shutdown();
+  const shd = settle(sh.sup.shutdown());
   await sh.clock.advance(1_700);
+  assert.equal(capFired, 1, '종료 상한 타이머(stopKillMs + 1_500)를 찾았다 — 공식이 바뀌면 이 시험도 함께 고친다');
   assert.deepEqual(sh.f.last().killed, ['SIGTERM', 'SIGKILL']);
-  assert.equal(await shd, true, '같은 바퀴에 온 끝남은 확인한 것이다');
+  assert.deepEqual({ done: shd.done, v: shd.v }, { done: true, v: true }, '같은 바퀴에 온 끝남은 확인한 것이다');
   // 끝남이 끝내 오지 않으면 상한에서 false(포탈 종료가 매달리지 않는다)
   const sh2 = mk({ stopKillMs: 100 });
   sh2.sup.ensure('w'); sh2.f.last().ready();
@@ -801,7 +803,7 @@ test('재확인 — 멈춘 작업자에는 새 대상 · 다시 배정을 붙이
   assert.equal(clean.vcenter.id, 'vc-a');
 });
 
-test('재확인 — 화면 본문: 꼬리는 로그 조회와 같은 가림을 거친다 · 멈춘 종류 · 알림 문구는 멈춘 까닭에 맞게', async () => {
+test('재확인 — 화면 본문: 꼬리는 로그 조회와 같은 가림을 거친다 · 멈춘 종류 · 알림 문구는 멈춘 까닭에 맞게', SLOW_TEST, async () => {
   const view = (workers) => buildVcenterWorkerView({ status: { enabled: true, configured: { enabled: true, count: 0, pins: {} }, cores: 16, workers, assign: [] }, registry: [], env: { now: 1 } }).workers;
   // 보안 N1: 같은 줄이 /admin/logs 에서는 가려지는데 여기서는 원문이었다
   const secrets = ['GET https://svc:p4ssw0rd@vc.example/x 실패', 'Authorization: Basic c2VjcmV0', '{"password":"p4ss"}', 'Bearer abc.def.ghi', '[vmcfg] vc-a 갱신 실패: SOAP 500'];

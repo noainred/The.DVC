@@ -305,8 +305,10 @@ test('끄기 · 끝내기 — stop 은 끝난 것을 확인한 뒤 풀리고, sh
   await assert.rejects(sup.run('a', 'test.echo', 1), (e) => e.code === 'WORKER_UNAVAILABLE');
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(sup.get('a').pid, null, '끈 작업자는 다시 뜨지 않는다');
-  await sup.shutdown();
-  assert.equal(alive(pb), false);
+  // true 로 답했으면 그때 이미 끝나 있다. 상한으로 false 일 수는 있다 — 포탈이 SIGKILL 과 종료 상한 사이 내내 막히면 둘이 같은 바퀴에 돌아 끝남을 볼 틈이 없다(반증 4차) · 그래도 결국 끝난다
+  const sdOk = await sup.shutdown(); const deadAtReturn = !alive(pb);
+  assert.ok(!sdOk || deadAtReturn, 'shutdown 이 true 면 이미 끝나 있다');
+  await until(() => !alive(pb));
   sup.ensure('c');
   assert.equal(sup.get('c'), null, 'shutdown 뒤에는 새로 띄우지 않는다');
 });
