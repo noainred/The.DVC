@@ -1119,4 +1119,11 @@
   목록은 `rack/db.js listSites`(사이트 칸만 — listTree 의 전산실 · 배치 집계를 돌지 않는다). 라우트 `GET /admin/datacenters/sites` · `PUT /admin/datacenters/site-assign` 은
   법인 할당과 같은 게이트(조회 ∧ 쓰기 전체 범위) + **관리자 판본만**(사이트 이름은 랙 화면에서 가림을 거치는 글 — 데모 계정 403) · 원장을 못 열면 503(빈 목록 아님 · 저장 안 함).
   ⚠ 남은 것: 사이트를 지워도 연결 저장값은 남고 '연결이 풀림' 으로 보인다(되돌리기로 같은 id 가 살아나면 연결도 되살아난다 — 의도 · 결정 필요 시 다시) ·
-  스토리지 · iDRAC 등 **장비의 데이터센터 연결은 아직**(vCenter 만) · 화면은 설정 › 인프라 등록 › DataCenter(법인). 회귀 `test/datacenterSite3103.test.js`(변이 6/6).
+  ~~장비의 데이터센터 연결은 아직~~ → **v3.105.0 에 스토리지 · SAN 스위치 · PDU 를 이었다**(`deviceSiteAssign` — 아래 v3.105 절). iDRAC 서버는 아직(서버는 랙 배치의 서비스 태그로 이미 사이트가 정해진다 — 따로 칸을 두지 않았다) · 화면은 설정 › 인프라 등록 › DataCenter(법인). 회귀 `test/datacenterSite3103.test.js`(변이 6/6).
+
+- **(v3.105.0 결정 D4 2단계) 장비 → 물리 데이터센터**(`datacenter/store.js deviceSiteAssign` · `effectiveDeviceSiteOf` · `setDeviceSiteMany` · `GET/PUT /admin/datacenters/device-site(s|-assign)` · 화면 설정 › DataCenter(법인) 아래 카드):
+  - 키는 `'<종류>:<장비 id>'`(종류 storage · sanswitch · pdu — 등록부에 법인 칸 datacenterId 가 있는 물리 장비). 장비의 법인은 **그 등록부의 datacenterId** — 사이트의 법인과 같을 때만 유효(대소문자 무시).
+  - 장비 법인은 다른 등록부가 바꾸므로 datacenters.json 이 모른다 → 법인이 바뀌면 '연결이 풀림'(stale)이고 저장값은 남는다(법인이 돌아오면 이어진다). 화면에서 '(미지정)' 을 골라 저장하면 지운다(반증 2 — vCenter 쪽 저장 대상 판정도 같이 고쳤다).
+  - 지운 법인의 장비는 '법인 없음' 으로 본다(반증 7). 등록부에 없는 장비의 옛 연결은 **모든 대상 등록부를 읽었을 때만** 저장 때 정리하고 키마다 감사 줄('정리(장비 없음)')을 남긴다(반증 4).
+  - datacenters.json 을 못 읽으면 두 조회(`/datacenters/sites` · `/datacenters/device-sites`) 모두 503 `settingsUnreadable`(못 읽음 ≠ 미지정 — 반증 8). removeDatacenter 의 명시 저장 줄에 새 칸을 넣었다(빠지면 법인 삭제가 장비 연결을 통째로 지운다 — 시험 고정).
+  - 남긴 것: 이 저장값을 읽는 소비처는 아직 이 관리 화면뿐이다(랙 · Overview · 지도는 다음 단계) · iDRAC 서버 · Veeam · CVP 는 대상이 아니다. 회귀 `test/deviceSite3105.test.js`.

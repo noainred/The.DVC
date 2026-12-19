@@ -246,4 +246,36 @@ export function topUpDemoServers(list) {
   return { ok: true, count: add.length, added: add.map((x) => String(x.id)) };
 }
 
+/**
+ * 결정 D7(2026-12-19 사용자 '법인별 엣지 수는 유동적' · '엣지 이관 화면 하나'): 담당 엣지(agent)만 일괄로 바꾼다 — 엣지가 늘거나 줄 때 장비를 옮긴다.
+ *   접속처(host · 계정 · 포트)는 그대로라 저장 비밀은 승계한다(저장 함수의 'agent 변경은 승계' 와 같은 규칙 — util/secretCarry.js 는 접속처 변경에만).
+ *   쓰기는 한 번 · 쓰기 성공 뒤에만 메모리를 바꾼다. 중앙 전용(엣지 사본은 다음 pull 이 덮는다 — 라우트가 엣지 노드에서 막는다).
+ * @param {string[]} ids 옮길 id(글자만 · 없는 id 는 missing)
+ * @param {string} agent 새 담당('' = 중앙 직접)
+ * @returns {{ changed:Array<{id:string,name:string,from:string}>, same:string[], missing:string[], conflict:Array<{id:string,name:string,with:string}> }}
+ */
+export function setAgentMany(ids, agent) {
+  assertWritable();
+  const db = load();
+  const to = String(agent ?? '').trim().slice(0, 64);
+  const want = new Set((Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string' && x));
+  const changed = []; const same = []; const seen = new Set(); const conflict = [];
+  let next = db.servers.slice();
+  for (let i = 0; i < next.length; i++) {
+    const d = next[i];
+    if (!want.has(d.id) || seen.has(d.id)) continue;
+    seen.add(d.id);
+    const from = String(d.agent ?? '').trim();
+    if (from.toLowerCase() === to.toLowerCase()) { same.push(d.id); continue; }   // 대소문자만 다르면 같은 엣지(util/agentKey.js 규칙) — 이관으로 세지 않는다
+    // 25회차 F-7 규칙(주소 + 담당 중복 금지)을 옮긴 뒤에도 지킨다 — 같은 CVP 를 새 담당이 이미 갖고 있으면 옮기지 않는다(장비 행 두 벌).
+    const base = baseUrlOf(d.host).base;
+    const dup = next.find((s, j) => j !== i && baseUrlOf(s.host).base === base && agentKeyEq(s.agent, to));
+    if (dup) { conflict.push({ id: d.id, name: String(d.name ?? ''), with: String(dup.name || dup.id || '').slice(0, 80) }); continue; }
+    changed.push({ id: d.id, name: String(d.name ?? ''), from });
+    next[i] = { ...d, agent: to, updatedAt: Date.now() };   // 저장 함수와 같게 고친 시각을 갱신
+  }
+  if (changed.length) { persist(next); db.servers = next; }
+  return { changed, same, missing: [...want].filter((x) => !seen.has(x)), conflict };
+}
+
 export function _resetForTest() { _db = null; loadErr.clear(); }

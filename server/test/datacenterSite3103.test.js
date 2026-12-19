@@ -102,7 +102,7 @@ test('라우트 — 전체 범위 관리자만 · 원장 사이트로 검증 · 
   const lines = fs.readFileSync(AUDIT, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const al = lines.find((e) => e.action === 'vCenter→데이터센터 연결' && e.target === '1건');
   assert.ok(al, '감사 줄');
-  assert.equal(al.detail, `vc-a→${siteA2} · 건너뜀 corpMismatch 1`, '실제로 바꾼 쌍과 건너뛴 수만(요청 원소를 연결로 적지 않는다)');
+  assert.equal(al.detail, `vc-a→분당[${siteA2}] · 건너뜀 corpMismatch 1`, '실제로 바꾼 쌍과 건너뛴 수만(요청 원소를 연결로 적지 않는다)');
 
   const get = await call(FULL, 'GET', '/datacenters/sites');
   assert.equal(get.status, 200);
