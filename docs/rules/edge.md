@@ -42,6 +42,7 @@
 - (v3.73.0) 실제 OS 게스트 조회 엣지 로컬 실행 — 설정 pull(범위 밖 엣지는 꺼짐) · 결과 push(세대 · 1시간 · 0건도 상태) · 중앙 정제(미래 시각 · 스냅샷의 그 vCenter VM 만) · 병합(교체 아님) · 보고 없는 엣지 — 상세 vcenter.md
 - (v3.104.0 결정 D7) 담당 엣지 이관 — 다섯 등록부 setAgentMany(담당만 · 비밀 승계) · 새 담당은 중앙이 아는 엣지만 · Veeam 개별 토큰 · CVP 판 · 장비별 감사 줄 · CVP 옛 담당 장애 정리
 - (v3.107.0 vCenter 법인 전환 1단계) 엣지 vCenter 등록 요약 — 비밀 · 계정 · 지역 없음 · 판 번호(gen) · 못 읽음은 목록 없이 · 중앙 대조(낡은 엣지는 충돌에서 뺌 · 못 받은 목록은 0 아님) · 저장 실패 되돌림
+- (v3.110.0 vCenter 법인 전환 4단계) 전환 절차 나 — 중앙 직접 수집을 유지한 채 '전환 중' · 그 엣지 인벤토리만 받음 · 한 주기 + 수량 대조(한쪽만 0 · 목록 없음 · 오래된 값은 불통) · 마침에 비밀번호 삭제 · 표지 시한 24시간 · direct 항목의 엣지 소유는 귀속 · 배포에 안 씀
 - (v3.109.0 vCenter 법인 전환 3단계) 승인 대기 · 자동 등록(엣지 기본값) · 거절 목록 · 법인에서 삭제됨은 확실한 목록에서만(잘림 제외) · 인벤토리 주인 · 같은 주소 다른 id 는 승인 안 함 · 스냅샷은 담당 엣지 자료만
 - (v3.108.0 vCenter 법인 전환 2단계) 법인 관리 표지 — 중앙 비밀 없음 · 지역 · 점검중만 중앙 · 저장값에서만 바꿈(normalize 금지) · 전환은 '일치' + 신선한 엣지 하나 + 자료 주인 같음 · 요약 반영은 수신마다 대조(다를 때만 씀)
 
@@ -1071,6 +1072,19 @@
   - 조회 · 지우기는 관리자 판본(`isAdminDetailUser`) + 전체 범위만 · 중앙 등록부를 못 읽으면 503 registryUnreadable · 엣지 포탈에서 열면 응답 isEdge 로 화면이 안내만 보인다.
   - 남긴 것(타협): 바뀐 것이 없어도 5분마다 전체 요약을 보낸다(diff 없음 — 크기가 작아 단순함을 택함) · 걷어낸 엣지 기록은 자동으로 지우지 않는다(사람이 지움) ·
     2단계(중앙 '법인 관리' 항목 자동 생성 · 비밀번호 삭제) 이후는 아직이다 — 이 단계는 동작 변화 없음.
+- **(v3.110.0 vCenter 법인 전환 4단계 — 전환 절차 나(중앙 직접 수집 → 법인) · 결정 V6 · V7 · 사용자 '4단계까지 진행해')**
+  (`central/vcCorp.js` startDirectSwitch · cancelDirectSwitch · finishDirectSwitches · `vcenter/registry.js` corpSwitchAgent · CORP_SWITCH_MAX_MS ·
+  `POST /api/admin/vcenter-edge-registry/switch{,/check,/cancel}` · 회귀 `edgeVcSwitch3110`):
+  - 대조 '양쪽 등록'(중앙 direct + 엣지 같은 id) 중 같은 주소 · 신선한 엣지 하나 · 자료 주인 같음 · 못 읽음 아님 · 로컬 수집 프로세스 아님만 시작(switchable). 시작은 중앙 수집 정상만 보고 `corpSwitch {agent, since, central}` 를 붙인다 — 중앙 수집은 끊지 않는다.
+  - 전환 중에는 **그 엣지의 /inventory 만** 받는다(다른 엣지 · 공유 토큰은 그대로 403). 표지는 요청 본문으로 만들 수 없고 주소 · 수집 방식을 바꾸면 버린다(normalize).
+  - 마침(요약 수신 · 관리자 '지금 확인'): 한 주기(5분) 뒤 · 대조 '전환 중' · 주소 같음 · 그 엣지 신선 목록 하나 · 시작 뒤 올린 신선한 인벤토리 · VM · 호스트 수 허용 안(abs 2/1 · 5%) →
+    site · 계정 · 비밀번호 지움(V2) · 법인 관리. 사유는 바뀔 때만 lastCheck 에 쓴다.
+  - 반증 6건(모두 시험): ① · ⑤ 표지가 떨어지거나(주소 변경 · 가져오기 · 되돌림 · 취소) direct 인 동안 남은 **엣지 인벤토리 소유를 귀속 · 설정 배포에 쓰지 않는다**(agentOwnsVcenter · edgeVcenterSet 이 direct 를 뺀다) ·
+    수집 주기 정리(store → `pruneInventory(ids, {directOwner})`)가 유효 전환의 담당 엣지 것 말고 지운다. ② 엣지 목록이 없으면 모름(null) · **한쪽만 0 이면 불통**(작은 vCenter 에서 빈 push 가 허용폭으로 통과했다).
+    ③ 등록부 원문 세대(`config.js vcenterConfigGeneration`)가 바뀌면 vcCollectModes 5초 캐시를 버린다(취소 직후 push 가 소유를 되살렸다). ④ 표지 시한 **24시간**(미래 시각도 무효) — 지나면 받지 않고 · 아무 엣지 요약 수신이 떼고 인벤토리를 지운다(작업 기록) ·
+    표지가 있으면 다른 상태보다 먼저 '전환 중'(취소 버튼이 늘 보인다 — 플래그 switch-expired · switch-edge-missing · multi-edge). ⑥ 엣지 조각의 `vcenter.stale` 도 정상 아님.
+  - 남긴 것(타협): 변이 '마칠 때 대조 상태 확인 제거' · 'pruneInventory 의 !keep' 은 다른 조건과 같은 뜻이라 살아남는다(중복 방어) · 시한이 지난 표지는 엣지 요약 수신이 있어야 등록부에서 떼인다(그 전에도 효력은 없다) ·
+    전환 중 다른 엣지의 남은 소유 기록은 수집 주기 정리까지 남는다(귀속 · 배포에는 안 쓰임) · direct vCenter 의 소유 없음(TOFU 통과)은 예전 그대로.
 - **(v3.109.0 vCenter 법인 전환 3단계 — 새 vCenter 자동 표시 · 결정 V1 · V3 · V5 · 사용자 '4단계까지 진행해')**
   (`central/edgeVcDefaults.js` edge-vc-defaults.json(설정 — 백업 대상) · `central/vcCorp.js` approveEdgeVc · autoAddFromEdge · removeCorpDeleted · dismissEdgeVc ·
   `POST /api/admin/vcenter-edge-registry/{approve,dismiss,remove-deleted}` · `PUT|DELETE …/defaults/:agent` · 회귀 `edgeVcAuto3109`):
@@ -1083,7 +1097,7 @@
   - '법인에서 삭제됨'(corp-deleted): 담당 엣지의 **확실한 목록**(신선 ∧ 읽음 ∧ 목록 받음 ∧ **상한 초과로 잘리지 않음** — 반증 4)에 없을 때만. 표시만 하고, 관리자가 확인하고 지우면 법인 배정도 지운다.
   - 엣지 응답 centralView(그 엣지가 올린 id 의 중앙 상태 · 지역) — 엣지는 정제(아는 칸 · 500건)해 `_last` 에 두고 엣지 화면이 보인다(옛 중앙이면 null = 모름).
   - 남긴 것(타협): 손으로 넣은 대문자 법인 id 는 배정이 실패할 수 있다(추정 — 기존 setVcenterDatacenter 와 같은 한계) · centralView 의 '충돌' 상태가 다른 엣지에도 같은 id 가 있음을 알린다(정보 노출 미미 — 추정) ·
-    '법인에서 삭제됨' 확인 뒤 엣지가 다시 올리면(자동) 기본값으로 새로 만든다(관리자가 바꾼 지역 · 배정은 기본값으로) · 엣지 화면(엣지 쪽 보기)은 Chromium 으로 보지 않았다.
+    '법인에서 삭제됨' 확인 뒤 엣지가 다시 올리면(자동) 기본값으로 새로 만든다(관리자가 바꾼 지역 · 배정은 기본값으로) · 엣지 화면(엣지 쪽 보기)은 Chromium 으로 '아직 보내지 않았습니다' 상태만 봤다(중앙 상태가 실린 모양은 시험으로만).
 - **(v3.108.0 vCenter 법인 전환 2단계 — 전환 절차 가 · 결정 V2 · V3 · V4 · 사용자 '4단계까지 진행해')**
   (`vcenter/registry.js` managedBy:'corp' · `central/vcCorp.js` · `POST /api/admin/vcenter-edge-registry/{convert,revert}` · 회귀 `edgeVcCorp3108`):
   - 전환 대상: 대조 '일치'(엣지 수집 · 같은 주소) ∧ 근거가 신선한 엣지 하나 ∧ 자료 주인(인벤토리 첫 push 엣지)과 같음 ∧ 그 엣지가 못 읽는 중이 아님 ∧ **중앙의 로컬 수집 프로세스가 아님**(그것은 중앙 자신의 수집 — 중앙 비밀을 복사해 쓴다).

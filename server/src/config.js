@@ -516,6 +516,7 @@ let warnedExample = false;
  *   parse 실패(손상) · 파일 없음은 예전과 같다(마지막 원문도 버린다 · 다음 후보로 간다).
  */
 let _vcLastGood = null;      // { file(절대 경로), text }
+let _vcGen = 0;              // v3.110: 원문이 바뀐 횟수(vcenterConfigGeneration)
 let _vcReadErrLogged = '';   // 같은 읽기 오류는 콘솔 한 줄(수집 주기마다 불린다)
 /**
  * 118회차: vcenters.json 의 마지막으로 읽은 원문은 **한 곳**이다 — 이 파일과 vcenter/registry.js(같은 파일의 다른 로더)가 읽거나 저장할 때마다 여기에 맞춘다
@@ -523,9 +524,12 @@ let _vcReadErrLogged = '';   // 같은 읽기 오류는 콘솔 한 줄(수집 �
  */
 export function noteVcenterConfigText(file, text) {
   const f = path.resolve(String(file || ''));
-  if (text == null) { if (_vcLastGood?.file === f) _vcLastGood = null; return; }
+  if (text == null) { if (_vcLastGood?.file === f) { _vcLastGood = null; _vcGen += 1; } return; }
+  if (_vcLastGood?.file !== f || _vcLastGood.text !== String(text)) _vcGen += 1;
   _vcLastGood = { file: f, text: String(text) };
 }
+/** v3.110(반증 3): 등록부 원문이 바뀔 때마다 오르는 세대 — 짧은 캐시(routes/central.js vcCollectModes)가 저장 직후 옛 판정을 쓰지 않게. */
+export function vcenterConfigGeneration() { return _vcGen; }
 /** 그 파일의 마지막으로 읽은 원문(없으면 null). */
 export function lastVcenterConfigText(file) {
   return _vcLastGood && _vcLastGood.file === path.resolve(String(file || '')) ? _vcLastGood.text : null;

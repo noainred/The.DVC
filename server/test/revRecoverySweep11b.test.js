@@ -58,6 +58,9 @@ const TABLE = {
   'ipam/rangePolicies.js': { how: 'bump', evidence: ['readErrorSweep107.test.js', 'policiesRev'] },
   'ipam/settings.js': { how: 'bump', evidence: ['readErrorSweep107.test.js', 'settingsRev'] },
   'vmhygiene/settings.js': { how: 'content', evidence: ['revRecoverySweep11b.test.js', 'vmHygieneSettingsRev'] },
+  // v3.110: vcenterConfigGeneration — vCenter 등록부 원문이 바뀔 때만 오른다(같은 원문 · 읽기 오류 동안의 마지막 원문 유지는 그대로). 응답 캐시 열쇠가 아니라
+  //   routes/central.js vcCollectModes 의 5초 캐시를 저장 직후 버리는 데만 쓴다 — 읽기 오류 · 회복 판정(unreadable)은 그 캐시가 5초마다 다시 만든다.
+  'config.js': { how: 'content', evidence: ['edgeVcSwitch3110.test.js', 'vcenterConfigGeneration'] },
   // 읽기 오류 갈래는 스캔 설정(ipam-scan.json — readCfg)의 것이다. scanRev 는 스캔 결과 · 이력 세대다. 스캔 설정을 쓰는 열쇠는 scanDatacenterSource 의 토큰 —
   //   파일 stat(mtime:size)에 **읽기 오류 비트**(11c S11c-1: stat 이 그대로인 회복 — 권한 복구 · 일시 EIO — 에서 토큰이 같아 오류 판정이 남았다)를 더했다.
   'ipam/scanStore.js': { how: 'other-file', evidence: ['readErrRecover11c.test.js', 'currentScanDatacenters', 'ipam/scanDatacenterSource.js'] },

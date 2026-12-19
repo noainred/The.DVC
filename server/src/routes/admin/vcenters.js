@@ -17,7 +17,7 @@ import { ossecReconcileNow } from '../../ossec/supervisor.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { capStr } from '../../util/capStr.js';
 import { edgeVcRegistryLoadError, removeEdgeVcRecord, EDGE_VC_STALE_MS } from '../../central/edgeVcRegistry.js';
-import { convertToCorp, revertToCentral, currentCompare, approveEdgeVc, removeCorpDeleted, dismissEdgeVc, regionChoices, checkPlacement, checkDatacenter } from '../../central/vcCorp.js';   // v3.108 법인 전환 2단계 · v3.109 3단계
+import { convertToCorp, revertToCentral, currentCompare, approveEdgeVc, removeCorpDeleted, dismissEdgeVc, startDirectSwitch, cancelDirectSwitch, finishDirectSwitches, regionChoices, checkPlacement, checkDatacenter } from '../../central/vcCorp.js';   // v3.108 법인 전환 2단계 · v3.109 3단계
 import { listEdgeVcDefaults, setEdgeVcDefault, removeEdgeVcDefault, edgeVcDefaultsLoadError, setEdgeVcDismissed } from '../../central/edgeVcDefaults.js';
 import { datacenterChoices } from '../../datacenter/store.js';
 import { vcRegistryPushStatus } from '../../agent/vcRegistryPush.js';
@@ -209,6 +209,41 @@ adminRouter.post('/vcenter-edge-registry/dismiss', adminOnly, fleetWideOnly, (re
   const r = dismissEdgeVc(id, { undo: req.body?.undo === true });
   if (!r.ok) return res.status(r.code === 'unreadable' ? 503 : r.code === 'write-failed' ? 500 : 409).json(r);
   logAudit({ user: req.user?.username, action: r.dismissed ? 'vCenter 승인 대기 거절' : 'vCenter 승인 대기 거절 풀기', target: r.id, detail: `엣지 ${r.agent}`, ip: req.ip || '' });
+  res.json(r);
+});
+/*
+ * v3.110(법인 전환 4단계 — 전환 절차 나 · 결정 V6 · V7): 중앙 직접 수집 → 법인 관리. 시작(dryRun 미리 보기) · 지금 확인(마침) · 취소. 게이트는 대조와 같다.
+ */
+const switchStatus = (r) => (r.code === 'registry-unreadable' || r.code === 'registry-corrupt' ? 503 : r.code === 'not-switching' ? 409 : 400);
+const switchAudit = (req, f) => {
+  for (const x of f.finished) logAudit({ user: req.user?.username, action: 'vCenter 법인 관리로 전환(중앙 직접 수집에서)', target: x.id, detail: `담당 엣지 ${x.agent} · VM 중앙 ${x.central?.vms ?? '—'} · 엣지 ${x.edge?.vms ?? '—'} · 호스트 중앙 ${x.central?.hosts ?? '—'} · 엣지 ${x.edge?.hosts ?? '—'} · 중앙 비밀번호 ${x.removePassword ? '지움' : '없음'}`, ip: req.ip || '' });
+};
+adminRouter.post('/vcenter-edge-registry/switch', adminOnly, fleetWideOnly, (req, res) => {
+  if (detailOnly(req, res, '중앙 직접 수집 → 법인 전환')) return;
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  if (!Array.isArray(b.ids) || b.ids.some((x) => typeof x !== 'string')) return res.status(400).json({ ok: false, code: 'bad-ids', reason: 'ids(문자열 배열)가 필요합니다.' });
+  if (registryGate(res)) return;
+  const r = startDirectSwitch(b.ids, { dryRun: b.dryRun === true, snapshot: store.get() });
+  if (!r.ok) return res.status(switchStatus(r)).json(r);
+  if (!r.dryRun) for (const x of r.started) logAudit({ user: req.user?.username, action: 'vCenter 법인 전환 시작(중앙 직접 수집 → 법인)', target: x.id, detail: `담당 엣지 ${x.agent} · 시작 때 중앙 VM ${x.central?.vms ?? '—'} · 호스트 ${x.central?.hosts ?? '—'} — 한 주기 뒤 엣지 수량과 맞으면 마칩니다`, ip: req.ip || '' });
+  res.json(r);
+});
+adminRouter.post('/vcenter-edge-registry/switch/check', adminOnly, fleetWideOnly, (req, res) => {
+  if (detailOnly(req, res, '전환 확인')) return;
+  if (registryGate(res)) return;
+  const f = finishDirectSwitches({ snapshot: store.get() });
+  if (!f.ok) return res.status(switchStatus(f)).json(f);
+  if (f.finished.length) { switchAudit(req, f); store.refresh().catch(() => {}); }
+  res.json(f);
+});
+adminRouter.post('/vcenter-edge-registry/switch/cancel', adminOnly, fleetWideOnly, (req, res) => {
+  if (detailOnly(req, res, '전환 취소')) return;
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!id || id.length > 128) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다.' });
+  if (registryGate(res)) return;
+  const r = cancelDirectSwitch(id);
+  if (!r.ok) return res.status(switchStatus(r)).json(r);
+  logAudit({ user: req.user?.username, action: 'vCenter 법인 전환 취소', target: r.cancelled.id, detail: `담당 엣지였던 ${r.cancelled.agent || '—'} · 중앙 직접 수집 그대로 · 전환 중 받은 엣지 인벤토리 지움`, ip: req.ip || '' });
   res.json(r);
 });
 adminRouter.post('/vcenter-edge-registry/remove-deleted', adminOnly, fleetWideOnly, (req, res) => {
