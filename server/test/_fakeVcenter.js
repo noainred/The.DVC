@@ -75,4 +75,6 @@ export async function startFakeVcenter(initial = {}) {
   const drop = () => { for (const s of sockets) s.destroy(); };
   return { host: `${tls ? 'https' : 'http'}://127.0.0.1:${port}`, port, st, opts, close, swap, drop };
 }
-export const vcOf = (fake, id) => ({ id, name: id.toUpperCase(), host: fake.host, username: 'svc', password: `pw-${id}`, timeoutMs: 5_000 });
+// 요청별 시한(timeoutMs)은 넉넉히(2026-12-19) — 5초였을 때 9개 시험 파일을 함께 굶긴 상태에서 가짜 vCenter(시험 프로세스 안)의 답이 5초를 넘어
+//   작업자 안의 요청이 TimeoutError 로 끊겼다(Vcenter '작업자가 멈추면'). 시한을 보는 시험은 따로 정한다(Vcenter '시한' — 120초). 고정 collectWorkerPing1219.
+export const vcOf = (fake, id) => ({ id, name: id.toUpperCase(), host: fake.host, username: 'svc', password: `pw-${id}`, timeoutMs: 60_000 });

@@ -11,12 +11,23 @@
  *   - 1차 수정은 감시 시험 두 개만 500ms 로 남겼는데, 반증이 '멀쩡한 작업자는 감시가 죽이지 않는다' 를 보는 시험이 사라졌고
  *     (pong 이 무응답 수를 되돌리지 않는 변이가 통과) 표지 줄은 값과 무관하게 면제된다고 짚었다 — 그래서 감시 시험도 손으로 돌린다.
  *
- * 두 가지만 쓴다(collectWorkerPing1219 가 고정한다 — 시험 코드에 pingMs 를 직접 적지 않는다):
+ * 감시는 두 가지만 쓴다(collectWorkerPing1219 가 고정한다 — 시험 코드에 pingMs 를 직접 적지 않는다 · 기동 · 준비 대기는 아래 CALM_BOOT):
  *   - CALM_PING: 감시를 보지 않는 시험. 시험 시간 안에 감시가 한 번도 돌지 않는다. 운영 기본값(10초 × 3)은 그대로다.
  *   - manualPing(): 감시를 보는 시험. 감시 주기를 시험이 tick() 으로 하나씩 돌린다 — 실제 간격이 없으니 러너가 바빠도
  *     '답할 틈이 없어서' 죽는 일이 없고, 시험이 주기마다 답이 왔는지(멀쩡함) · 오지 않는지(걸림)를 기다려서 정한다.
  */
 export const CALM_PING = Object.freeze({ pingMs: 60_000, pingMisses: 3 });
+
+/**
+ * 작업자 기동 · 준비를 기다리는 시간 — 실제 작업자를 띄우는 시험은 '작업자가 몇 초 안에 뜬다' 고 가정하지 않는다(2026-12-19).
+ *   - 왜: 9개 시험 파일을 함께 굶긴 상태에서 작업자 기동이 5초를 넘어, 배분(vcenterDispatch — 운영 5초 READY_WAIT_MS)에 맡긴 수집이
+ *     '수집 작업자 vc-1: 5초 안에 준비되지 않았습니다' 로 3건 실패했다(Tls '승인되지 않은 인증서' · Vcenter '인증 실패' · '끄기'). 시험은 작업자를 띄운 직후에 맡긴다.
+ *   - readyTimeoutMs: 감독이 'ready' 를 기다리는 상한(운영 15초 — 넘으면 끝내고 다시 띄워 restarts 가 는다).
+ *   - readyWaitMs: 일을 맡길 때 준비를 기다리는 상한 — 감독 run() 의 기본(운영 10초)이자 배분의 값(운영 5초). 같은 이름이라 두 곳에 같이 펼친다.
+ *   운영 값은 그대로다. 준비 시한 · 대기의 동작 자체는 가짜 fork · 가짜 시계로 본다(collectWorkerRecheck N29 · 종료 중 not-ready).
+ *   실제 감독(가짜 fork 를 주지 않는 createSupervisor)과 그 감독을 배분에 주입하는 곳은 이 값을 펼친다(collectWorkerPing1219 가 고정).
+ */
+export const CALM_BOOT = Object.freeze({ readyTimeoutMs: 120_000, readyWaitMs: 60_000 });
 
 /**
  * 손으로 돌리는 감시. `mkSup({ ...mp.deps })` 로 넘긴다(pingMisses 는 시험이 덮어써도 된다).

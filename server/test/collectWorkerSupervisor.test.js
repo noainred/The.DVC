@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { createSupervisor, childEnv, childExecArgv, nextBackoff, CHILD_PATH, HALT_AFTER } from '../src/collectWorker/supervisor.js';
 import { serializeError, reviveError, isChildMessage, isParentMessage, isWorkerInfraError, PROTOCOL_V, ERROR_FIELDS, CAUSE_DEPTH } from '../src/collectWorker/protocol.js';
-import { CALM_PING, manualPing } from './_collectWorkerPing.js';
+import { CALM_PING, CALM_BOOT, manualPing } from './_collectWorkerPing.js';
 
 // 감독의 타이머(다시 띄우기 · 감시)는 포탈을 붙잡지 않게 unref 돼 있다 — 운영에서는 HTTP 서버가 루프를 살리지만 시험에는 그런 것이 없어,
 //   작업자가 끝난 직후 '할 일이 없다' 로 읽힌다. 시험이 도는 동안만 루프를 살려 둔다.
@@ -27,8 +27,9 @@ after(() => clearInterval(keepAlive));
 const quiet = { warn() {}, error() {}, log() {} };
 // 감시는 넉넉히(CALM_PING — 까닭은 _collectWorkerPing.js): 150ms × 3 에서 CI 가 바쁠 때 감시가 멀쩡한 작업자를 SIGKILL 해 '작업자가 죽으면' 이 SIGABRT 대신 SIGKILL 을 봤다.
 //   감시를 보는 시험은 mkSup({ ...manualPing().deps }) 로 주기를 손으로 돌린다.
-const mkSup = (over = {}) => createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, ...CALM_PING, readyTimeoutMs: 8_000, stopKillMs: 800, ...over });
-const until = async (fn, ms = 8_000, step = 25) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, step)); } };
+const mkSup = (over = {}) => createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, ...CALM_PING, ...CALM_BOOT, stopKillMs: 800, ...over });
+// 기다림의 상한은 실패를 가르는 데만 쓴다(정상이면 곧 풀린다) — 작업자 기동이 들어간 기다림이 많고, 바쁜 러너에서는 기동만 5초를 넘는다(2026-12-19 굶김 실측).
+const until = async (fn, ms = 60_000, step = 25) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, step)); } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // 감독의 경고 · 오류를 모은다 — 단언이 깨지면 메시지에 싣는다(흔들림이 다시 나면 감시 · 준비 시한 중 무엇이 끝냈는지 CI 로그로 가를 수 있게).
@@ -137,7 +138,7 @@ test('작업자가 죽으면 — 맡긴 일은 WorkerGoneError · 다시 뜨고 
   try {
     sup.ensure('w');
     const pid1 = (await sup.run('w', 'test.stats', {})).pid;
-    const [crash, sleeping] = await Promise.allSettled([sup.run('w', 'test.crash', { code: 9 }), sup.run('w', 'test.sleep', { ms: 5_000 })]);
+    const [crash, sleeping] = await Promise.allSettled([sup.run('w', 'test.crash', { code: 9 }), sup.run('w', 'test.sleep', { ms: 60_000 })]);
     assert.equal(crash.reason?.code, 'WORKER_GONE');
     assert.equal(sleeping.reason?.code, 'WORKER_GONE', '같이 맡겨져 있던 다른 일도 실패로 끝난다(값은 오래됨으로 남는다)');
     assert.match(crash.reason.message, /종료 코드 9/);
@@ -199,7 +200,8 @@ test('답하는 작업자는 감시가 죽이지 않는다 — 한 번 늦은 �
 });
 
 test('계속 죽으면 멈춘다 — 일은 WorkerUnavailableError · resume 으로만 풀린다', async () => {
-  const sup = mkSup({ backoffMinMs: 20, haltAfter: 3, haltWindowMs: 60_000 });
+  // 창은 운영 기본(10분) — 60초 창은 굶김에서 세 번 다시 뜨기가 창을 넘을 수 있었다(기동 한 번에 수 초 ~ 20초 실측 · 2026-12-19 반증 3차)
+  const sup = mkSup({ backoffMinMs: 20, haltAfter: 3 });
   try {
     sup.ensure('w');
     for (let i = 0; i < 3; i += 1) await sup.run('w', 'test.crash', { code: 5 }).catch(() => {});
@@ -225,7 +227,8 @@ test('중단 · 시한 — 작업자에게 전달되고 늦게 온 답은 버린
     sup.ensure('w');
     await sup.run('w', 'test.echo', 0);
     const ac = new AbortController();
-    const p = sup.run('w', 'test.sleep', { ms: 5_000 }, { signal: ac.signal });
+    // 잠은 길게(60초) — 중단 · 끄기 · 죽임보다 잠이 먼저 끝나면 거짓 실패다(포탈이 몇 초 멈추는 굶김에서 5초 잠은 모자랄 수 있다 · 2026-12-19 반증 3차)
+    const p = sup.run('w', 'test.sleep', { ms: 60_000 }, { signal: ac.signal });
     setTimeout(() => ac.abort(new Error('데드라인')), 30);
     await assert.rejects(p, /데드라인/);
     // 작업자의 일이 중단을 봤다(요청을 실제로 끊는다): 시작한 잠은 모두 끊겼고 끝까지 잔 것은 없다.
@@ -233,7 +236,7 @@ test('중단 · 시한 — 작업자에게 전달되고 늦게 온 답은 버린
     const cut = (st) => ({ started: st.started, cancelled: st.cancelled, finished: st.finished });
     const s1 = await sup.run('w', 'test.stats', {});
     assert.ok(s1.started <= 1 && s1.started === s1.cancelled && s1.finished === 0, JSON.stringify(cut(s1)));
-    await assert.rejects(sup.run('w', 'test.sleep', { ms: 5_000 }, { timeoutMs: 40 }), (e) => e.code === 'WORKER_TASK_TIMEOUT' && e.name === 'TimeoutError');
+    await assert.rejects(sup.run('w', 'test.sleep', { ms: 60_000 }, { timeoutMs: 40 }), (e) => e.code === 'WORKER_TASK_TIMEOUT' && e.name === 'TimeoutError');
     const s2 = await sup.run('w', 'test.stats', {});
     assert.ok(s2.started <= 2 && s2.started === s2.cancelled && s2.finished === 0, JSON.stringify(cut(s2)));
     const pre = new AbortController(); pre.abort();
@@ -254,7 +257,7 @@ test('중단 — 일을 시작하기 전에 온 중단이면 작업자는 그 �
     const base = await sup.run('w', 'test.stats', {});
     process.kill(pid, 'SIGSTOP');
     try {
-      await assert.rejects(sup.run('w', 'test.sleep', { ms: 5_000 }, { timeoutMs: 30 }), (e) => e.code === 'WORKER_TASK_TIMEOUT');
+      await assert.rejects(sup.run('w', 'test.sleep', { ms: 60_000 }, { timeoutMs: 30 }), (e) => e.code === 'WORKER_TASK_TIMEOUT');
       await sleep(100);   // 중단을 통로에 보낸 뒤 깨운다
     } finally { process.kill(pid, 'SIGCONT'); }
     const st = await sup.run('w', 'test.stats', {});
@@ -293,7 +296,7 @@ test('끄기 · 끝내기 — stop 은 끝난 것을 확인한 뒤 풀리고, sh
   const sup = mkSup();
   sup.ensure('a'); sup.ensure('b');
   const pa = (await sup.run('a', 'test.stats', {})).pid; const pb = (await sup.run('b', 'test.stats', {})).pid;
-  const pending = sup.run('a', 'test.sleep', { ms: 5_000 });
+  const pending = sup.run('a', 'test.sleep', { ms: 60_000 });
   pending.catch(() => {});
   assert.equal(await sup.stop('a'), true);
   assert.equal(alive(pa), false, 'stop 이 풀렸을 때는 이미 끝나 있다');

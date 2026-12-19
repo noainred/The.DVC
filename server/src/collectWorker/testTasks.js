@@ -51,7 +51,7 @@ export const TEST_TASKS = {
     const { Agent } = await import('undici'); const T = await import('../security/tlsTrust.js'); const { withSsrfLookup } = await import('../util/ssrfLookup.js');
     const agent = new Agent({ connect: T.deviceTlsConnect({ subsystem: args?.subsystem || 'storage', mode: args?.mode || 'verify', tls: withSsrfLookup({}) }) });   // 운영 수집기와 같은 꼴(lookup: ssrfLookup — 시험은 SSRF_ALLOW_LOOPBACK 으로 루프백을 연다)
     try {
-      const r = await fetch(args.url, { dispatcher: agent, method: 'POST', headers: { authorization: 'Basic c2VjcmV0' }, body: 'x', signal: AbortSignal.timeout(Number(args?.timeoutMs) || 15_000) });
+      const r = await fetch(args.url, { dispatcher: agent, method: 'POST', headers: { authorization: 'Basic c2VjcmV0' }, body: 'x', signal: AbortSignal.timeout(Number(args?.timeoutMs) || 60_000) });
       await r.arrayBuffer();
       return { ok: true, status: r.status };
     } catch (e) {

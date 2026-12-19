@@ -29,7 +29,7 @@ const { startFakeVcenter, vcOf, fault } = await import('./_fakeVcenter.js');
 const { collectFromVCenter, isVcAuthError } = await import('../src/vcenter/restClient.js');
 const { collectWithDeadline } = await import('../src/store.js');
 const { createSupervisor } = await import('../src/collectWorker/supervisor.js');
-const { CALM_PING } = await import('./_collectWorkerPing.js');
+const { CALM_PING, CALM_BOOT } = await import('./_collectWorkerPing.js');
 const disp = await import('../src/collectWorker/vcenterDispatch.js');
 const { getVcInfo } = await import('../src/vcinfo/collect.js');
 const { hostCfgStatus } = await import('../src/hostcfg/cache.js');
@@ -58,8 +58,9 @@ const setup = (cfg, over = {}) => {
   // 감시 간격은 넉넉히(재점검 동시성 4: pingMs 200 × 3번 = 600ms — 부하 때 첫 일의 수집 모듈 싣기(65개)가 그보다 길면 감시가 멀쩡한 작업자를 SIGKILL 해 시험이 흔들렸다.
   //   2026-12-19 에 2초 × 3 도 CALM_PING 으로 — 까닭은 _collectWorkerPing.js · 걸림 감시 자체는 collectWorkerSupervisor 가 손으로 돌려 본다).
   //   만든 감독은 모두 after 에서 끝낸다(실패한 시험이 작업자를 남겨 파일이 시한까지 붙잡히지 않게).
-  sup = createSupervisor({ log: quiet, backoffMinMs: 40, ...CALM_PING, ...over }); allSups.push(sup);
-  disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: cfg }), cores: () => 16, gpuForced: () => false });
+  //   기동 · 준비 대기도 넉넉히(CALM_BOOT — 굶긴 상태에서 기동이 배분의 5초를 넘어 '준비되지 않았습니다' 로 실패했다 · 2026-12-19).
+  sup = createSupervisor({ log: quiet, backoffMinMs: 40, ...CALM_PING, ...CALM_BOOT, ...over }); allSups.push(sup);
+  disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: cfg }), cores: () => 16, gpuForced: () => false, ...CALM_BOOT });
   return sup;
 };
 
@@ -219,8 +220,8 @@ test('끄기 · 코어 부족 · 설정 못 읽음 — 작업자가 끝난 뒤�
   const vc = vcOf(f, 'vc-d');
   const cfg = { enabled: true, count: 0, pins: {} };
   let cores = 16; let readError = false;
-  sup = createSupervisor({ log: quiet, backoffMinMs: 40, ...CALM_PING }); allSups.push(sup);
-  disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: cfg, ...(readError ? { readError: true } : {}) }), cores: () => cores, gpuForced: () => false });
+  sup = createSupervisor({ log: quiet, backoffMinMs: 40, ...CALM_PING, ...CALM_BOOT }); allSups.push(sup);
+  disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: cfg, ...(readError ? { readError: true } : {}) }), cores: () => cores, gpuForced: () => false, ...CALM_BOOT });
   await disp.syncVcenterWorkers([vc]);
   await disp.collectVcenter(vc);
   const pid = sup.get('vc-1').pid;
