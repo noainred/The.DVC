@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { yieldTurn } from '../util/timeSlice.js';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { readJsonFile } from '../util/jsonFileRead.js';   // 읽기 오류 ≠ 손상(공용 판정)
@@ -201,7 +202,7 @@ async function loadMonth(key, month) {
   const ls = text.split('\n');
   const items = [];
   for (let i = 0; i < ls.length; i += 1) {
-    if (i && i % 5000 === 0) await new Promise((r) => setImmediate(r));   // 조각마다 양보(요청 경로의 큰 파싱 — perf-db 규약)
+    if (i && i % 5000 === 0) await yieldTurn();   // 조각마다 양보(요청 경로의 큰 파싱 — perf-db 규약)
     const l = ls[i];
     if (!l) continue;
     let e; try { e = JSON.parse(l); } catch { continue; }
