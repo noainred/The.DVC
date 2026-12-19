@@ -170,7 +170,7 @@ test('요약 반영 — 담당 엣지가 이름 · 주소 · 위치 · 켜짐을
   assert.equal(v.managedBy, 'corp', '요약에서 빠져도 지우지 않는다(3단계 표시)');
   const cmp = await adm('GET', '/vcenter-edge-registry');
   const row = cmp.body.rows.find((x) => x.id === 'vc-pl');
-  assert.equal(row.state, 'corp'); assert.ok(row.flags.includes('corp-agent-diff'), '담당이 아닌 엣지만 같은 id 를 올리면 표지');
+  assert.equal(row.state, 'corp-deleted', 'v3.109: 담당 엣지의 확실한 목록에서 빠졌다 — 법인에서 삭제됨(V5)'); assert.ok(row.flags.includes('corp-agent-diff'), '담당이 아닌 엣지만 같은 id 를 올리면 표지');
 });
 
 test('되돌림 — 표지만 떼고 수집 방식은 site 그대로 · 작업 기록 · 법인 관리가 아니면 404', async () => {

@@ -19,7 +19,7 @@ import { buildIpamRows, buildIpamRowsAsync, ipamRevKey } from './ipam/ledger.js'
 import { scanResultCount } from './ipam/scanStore.js'; // v2.731 A6-02: 원장 규모(동기/양보 경로 선택)
 import { createYielder, nextLoopTurn } from './util/timeSlice.js';
 import { syncLedger } from './ipam/db.js';
-import { getInventory, pruneInventory } from './central/inventory.js';
+import { getInventory, pruneInventory, siteInventoryForVc } from './central/inventory.js';
 import { isStopped } from './security/emergencyStop.js';
 import { effectiveRequestTimeoutMs } from './vcenter/soapParse.js'; // v2.598 T2598-03 — 옛 저장값의 시한 상한
 import { poolSettled } from './util/pool.js'; // v2.575 IMP-08 — 동시성 풀 단일 소스
@@ -496,7 +496,8 @@ class Store {
         }
         // 사이트 위임 vCenter: 현장 서버가 push한 인벤토리를 병합(중앙 폴링 없음).
         if (vc.collectMode === 'site') {
-          const inv = getInventory(vc.id);
+          // v3.109(반증 1): 법인 관리 항목은 담당 엣지(corpAgent)가 올린 자료만 싣는다(central/inventory.js siteInventoryForVc).
+          const { inv, corpMismatch } = siteInventoryForVc(vc);
           const siteVc = inv?.data?.vcenter;
           if (siteVc && typeof siteVc === 'object' && !Array.isArray(siteVc)) {
             const s = inv.data;
@@ -530,7 +531,7 @@ class Store {
             for (const x of own(s.networks)) merged.networks.push(x);
             for (const x of own(s.alarms)) merged.alarms.push(x);
           } else {
-            merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'pending', collectSource: 'site', note: '사이트 에이전트 수집 대기' });
+            merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'pending', collectSource: 'site', note: corpMismatch ? '담당 엣지가 아닌 엣지의 자료라 싣지 않음(엣지 이관 확인)' : '사이트 에이전트 수집 대기' });
           }
           continue;
         }

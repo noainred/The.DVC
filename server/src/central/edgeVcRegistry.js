@@ -22,6 +22,7 @@ import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { readJsonFile } from '../util/jsonFileRead.js';   // 읽기 오류 ≠ 손상(손상만 보존본으로)
 import { capStr } from '../util/capStr.js';   // central/* 상주 문자열은 평탄화해 자른다(TIM2607-01)
 import { numOrNull } from '../util/numOrNull.js';
+import { wellFormed, LEDGER_KEY_PREFIX } from '../util/ledgerId.js';   // v3.109 승인 · 자동 등록 id 는 등록부 규칙과 같게
 
 const FILE = () => path.join(config.configDir, 'edge-vc-registry.json');
 export const EDGE_VC_MAX_ITEMS = 500;     // 엣지 하나가 올릴 수 있는 vCenter 수(넘으면 잘라 받고 truncated 로 센다)
@@ -190,26 +191,38 @@ export const VC_COMPARE_STATES = Object.freeze({
   conflict: '충돌 — 여러 엣지가 같은 id',
   central: '중앙 관리',
   corp: '법인 관리',   // v3.108 — 전환을 마친 항목(접속 정보는 법인, 중앙은 귀속만)
+  'corp-deleted': '법인에서 삭제됨',   // v3.109(V5) — 담당 엣지의 신선한 목록에 없다 · 표시 후 중앙 확인
 });
+
+/** v3.109: 중앙 등록부에 새로 만들 수 있는 id 인가(registry.js normalize 의 새 id 규칙과 같다). */
+export function newIdAllowed(id) {
+  const s = String(id ?? '');
+  return !!s && s.length <= 128 && ![...s].some((c) => c.charCodeAt(0) < 32) && wellFormed(s) && !s.startsWith(LEDGER_KEY_PREFIX);
+}
 
 /**
  * 중앙 등록부 · 엣지 요약 · 인벤토리 소유를 id 로 대조한다(순수 — 파일 · 시계를 보지 않는다).
  * @param {{ central: object[], edges: object[], owners?: Map<string,string>, now: number, staleMs?: number }} a
  *   central = vcenter/registry listRegistry()(hasPassword 포함, 비밀 없음) · edges = listEdgeVcRegistry() · owners = vcenterId → 인벤토리 소유 엣지
  */
-export function compareVcRegistries({ central = [], edges = [], owners = new Map(), now, staleMs = EDGE_VC_STALE_MS }) {
+export function compareVcRegistries({ central = [], edges = [], owners = new Map(), now, staleMs = EDGE_VC_STALE_MS, localAgent = '', dismissed = new Set() }) {
   const byId = new Map();   // id → { central, edge:[{agent, item}] }
   const slot = (id) => { if (!byId.has(id)) byId.set(id, { central: null, edge: [] }); return byId.get(id); };
   for (const c of central) if (c && (typeof c.id === 'string' || typeof c.id === 'number') && String(c.id)) slot(String(c.id)).central = c;   // 반증 5: 손으로 고친 숫자 id
   const edgeRows = [];
+  const edgeState = new Map();   // v3.109: 엣지 이름 → { fresh, readable, listed } — '법인에서 삭제됨' 은 담당 엣지의 확실한 목록에서만
   const uncertainAgents = new Set();   // 못 읽음 · 낡음 — 그 엣지의 목록은 지금 등록이라고 단정할 수 없다
   for (const e of edges) {
     const stale = !Number.isFinite(e.recvAt) || now - e.recvAt > staleMs;
     // 반증 2: 목록을 한 번도 받지 못한 엣지(첫 보고부터 못 읽음)의 수는 0 이 아니라 모름(null)이다.
     edgeRows.push({ agent: e.agent, recvAt: e.recvAt || null, stale, unreadable: e.unreadable ? { code: e.unreadable.code, since: e.unreadable.since || null } : null, count: e.listed === false ? null : e.items.length, truncated: e.truncated || 0, dropped: e.dropped || 0 });
     if (e.unreadable || stale) uncertainAgents.add(lc(e.agent));
+    // 반증 4(v3.109): 상한을 넘겨 잘린 목록(truncated)은 '없음' 을 단정할 수 없다 — 법인에서 삭제됨 판정에서 뺀다.
+    edgeState.set(lc(e.agent), { sure: !stale && !e.unreadable && e.listed !== false && !(e.truncated > 0) });
     for (const it of e.items) slot(it.id).edge.push({ agent: e.agent, item: it, stale });
   }
+  const hostIds = new Map();   // 정규화 주소 → 중앙 id(반증 2)
+  for (const c of central) { const h = c ? normVcHost(c.host) : ''; if (h && !hostIds.has(h)) hostIds.set(h, String(c.id)); }
   const rows = [];
   for (const [id, s] of byId) {
     const c = s.central;
@@ -226,7 +239,11 @@ export function compareVcRegistries({ central = [], edges = [], owners = new Map
     const corpAgent = corp ? String(c.corpAgent || '') : '';
     let state;
     if (agents.length > 1) state = 'conflict';
-    else if (corp) state = 'corp';
+    else if (corp) {
+      // V5: 담당 엣지가 신선하고 읽을 수 있는 목록을 보냈는데 이 id 가 없다 → 법인에서 지웠다(표시만 — 중앙 확인을 기다린다).
+      const listedByOwner = s.edge.some((x) => !x.stale && lc(x.agent) === lc(corpAgent));
+      state = !listedByOwner && edgeState.get(lc(corpAgent))?.sure ? 'corp-deleted' : 'corp';
+    }
     else if (!c) state = 'edge-only';
     else if (!e0) state = site ? 'central-only' : 'central';
     else if (!site) state = 'both';
@@ -239,7 +256,7 @@ export function compareVcRegistries({ central = [], edges = [], owners = new Map
     if (fresh.length && fresh.length < s.edge.length) flags.push('stale-dup');   // 낡은 다른 엣지에도 같은 id 가 남아 있다(걷어낸 엣지면 기록을 지울 것)
     if (corp) {
       // v3.108: 법인 관리 항목 — 담당 엣지의 요약에 없거나(3단계 '법인에서 삭제됨' 전의 표지) 다른 엣지가 올리거나 주소가 아직 반영되지 않았으면 표시만.
-      if (!e0) flags.push(uncertainAgents.has(lc(corpAgent)) ? 'owner-unreadable' : 'corp-not-listed');
+      if (!e0) { if (state !== 'corp-deleted') flags.push(uncertainAgents.has(lc(corpAgent)) || !edgeState.has(lc(corpAgent)) ? 'owner-unreadable' : 'corp-not-listed'); }
       else if (lc(e0.agent) !== lc(corpAgent)) flags.push('corp-agent-diff');
       if (e0 && cHost && eHost && cHost !== eHost) flags.push('host-diff');
     }
@@ -255,8 +272,24 @@ export function compareVcRegistries({ central = [], edges = [], owners = new Map
       else if (uncertainAgents.has(lc(e0.agent))) blockReason = '그 엣지가 등록부를 못 읽는 중입니다.';
       else convertible = true;
     }
+    // v3.109 승인 대기(V1): 엣지에만 있는 항목 — 근거가 신선한 엣지 하나 · 그 엣지가 읽을 수 있음 · 새로 만들 수 있는 id · 주소 있음 · 로컬 수집 프로세스 아님.
+    let approvable = false; let approveBlock = '';
+    if (state === 'edge-only') {
+      if (!fresh.length) approveBlock = '엣지 요약이 낡았습니다.';
+      else if (uncertainAgents.has(lc(e0.agent))) approveBlock = '그 엣지가 등록부를 못 읽는 중입니다.';
+      else if (localAgent && lc(e0.agent) === lc(localAgent)) approveBlock = '중앙의 로컬 수집 프로세스입니다(법인 엣지가 아님).';
+      else if (!newIdAllowed(id)) approveBlock = 'id 에 등록부가 받지 않는 문자가 있습니다 — 엣지에서 id 를 바꾸세요.';
+      else if (!eHost) approveBlock = '주소가 없습니다.';
+      // 반증 1: 인벤토리 주인(먼저 자료를 올린 엣지)이 다른 엣지면 그 자료를 이 엣지의 법인 · 지역으로 귀속하게 된다 — 엣지 이관으로 맞춘 뒤.
+      else if (owner && lc(owner) !== lc(e0.agent)) approveBlock = '자료 주인 엣지가 다릅니다 — 엣지 이관 화면에서 담당을 먼저 맞추세요.';
+      // 반증 2: 같은 주소가 다른 id 로 중앙에 있으면 같은 vCenter 를 두 번 수집한다.
+      else if (hostIds.has(eHost) && hostIds.get(eHost) !== id) approveBlock = `같은 주소가 중앙에 id ${capStr(hostIds.get(eHost), 64)} 로 등록돼 있습니다 — 한쪽 id 를 맞추세요.`;
+      else approvable = true;
+      if (dismissed.has(`${lc(e0.agent)}\u0000${id}`)) flags.push('dismissed');
+    }
     rows.push({
       id, state, label: VC_COMPARE_STATES[state], flags, convertible, ...(blockReason ? { blockReason } : {}),
+      approvable, ...(approveBlock ? { approveBlock } : {}),
       central: c ? { name: capStr(c.name, 128), host: cHost, collectMode: site ? 'site' : 'direct', enabled: c.enabled !== false, maintenance: c.maintenance === true, region: capStr(c.location?.region, 32),
         ...(corp ? { managedBy: 'corp', corpAgent: capStr(corpAgent, 64), corpSince: Number(c.corpSince) || null } : {}) } : null,
       edge: s.edge.map((x) => ({ agent: x.agent, name: x.item.name, host: x.item.host, enabled: x.item.enabled, maintenance: x.item.maintenance, stale: x.stale })),

@@ -707,7 +707,22 @@ centralRouter.post('/vc-registry-report', requireCentral(), async (req, res) => 
         if (!s2.ok) console.warn(`[vc-corp] ${req.centralAuth.agent} 요약 반영 실패: ${String(s2.reason || s2.code).slice(0, 160)}`);
       } catch (e) { corpSync = { failed: 'error' }; console.warn(`[vc-corp] 요약 반영 오류: ${String(e?.message || e).slice(0, 160)}`); }
     }
-    res.json(corpSync ? { ...r, corpSync } : r);
+    // v3.109(3단계 · V1): 그 엣지에 '자동' 기본값(법인 · 지역)이 있으면 새 vCenter 를 법인 관리 항목으로 바로 만든다(비밀 없음). 실패는 수신을 실패로 만들지 않는다.
+    let corpAuto = null; let centralView;
+    if (!r.stale) {
+      try {
+        const { autoAddFromEdge, centralViewForAgent } = await import('../central/vcCorp.js');
+        const a = autoAddFromEdge(req.centralAuth.agent);
+        corpAuto = a.ok ? { added: a.added.length, ...(a.blocked ? { blocked: a.blocked } : {}) } : { failed: a.code || 'error' };
+        if (a.ok && a.added.length) {
+          for (const x of a.added) logAudit({ user: `edge:${req.centralAuth.agent}`, action: 'vCenter 법인 관리 자동 등록', target: x.id, detail: `엣지 기본값으로 등록 · ${capStr(x.name, 80)} · ${capStr(x.host, 120)}${a.dcFailed.some((d) => d.id === x.id) ? ' · 법인 배정 실패' : ''}`, ip: req.ip || '' });
+          try { (await import('../store.js')).store.refresh().catch(() => {}); } catch { /* 다음 주기 */ }
+        }
+        if (!a.ok) console.warn(`[vc-corp] ${req.centralAuth.agent} 자동 등록 실패: ${String(a.reason || a.code).slice(0, 160)}`);
+        centralView = centralViewForAgent(req.centralAuth.agent);
+      } catch (e) { corpAuto = { failed: 'error' }; console.warn(`[vc-corp] 자동 등록 오류: ${String(e?.message || e).slice(0, 160)}`); }
+    }
+    res.json({ ...r, ...(corpSync ? { corpSync } : {}), ...(corpAuto ? { corpAuto } : {}), ...(centralView ? { centralView } : {}) });
   } catch (e) {
     res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
   }
