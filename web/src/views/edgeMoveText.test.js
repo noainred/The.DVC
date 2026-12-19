@@ -40,6 +40,11 @@ describe('담당 엣지 이관 화면 판정(결정 D7)', () => {
     expect(n[0]).toContain('토큰 없음');
     expect(n[1]).toContain('판 모름');
     expect(acceptNotes([{ kind: 'storage' }], { veeam: { state: 'no' }, cvp: { state: 'no', reason: 'x' } })).toEqual([]);
+    // v3.111 V10 — 법인 관리 vCenter: 중앙으로는 옮기지 않는다 · 개별 토큰 엣지만
+    expect(acceptNotes([{ kind: 'vcenter' }], undefined, {}, { toCentral: true })[0]).toMatch(/중앙 직접으로는 옮기지 않습니다/);
+    expect(acceptNotes([{ kind: 'storage' }], undefined, {}, { toCentral: true })).toEqual([]);
+    expect(acceptNotes([{ kind: 'vcenter' }], { vcenter: { state: 'no', reason: '개별 토큰 없음' } })).toEqual(['vCenter(법인 관리): 옮기지 않습니다 — 개별 토큰 없음']);
+    expect(acceptNotes([{ kind: 'vcenter' }], { vcenter: { state: 'ok' } })).toEqual([]);
   });
   it('resultText — 주의와 CVP 장애 정리를 싣는다', () => {
     const l = resultText({ to: 'e', results: [{ kind: 'cvp', label: 'CVP', changed: 1, same: 0, missing: 0, note: '판 모름' }], cvpFaultCleanup: { removed: 2, failed: 0 } });

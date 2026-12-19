@@ -100,9 +100,15 @@ test('라우트 — 전체 범위 관리자만 · 원장 사이트로 검증 · 
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.deepEqual({ changed: put.body.changed, corpMismatch: put.body.corpMismatch }, { changed: 1, corpMismatch: 1 });
   const lines = fs.readFileSync(AUDIT, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  const al = lines.find((e) => e.action === 'vCenter→데이터센터 연결' && e.target === '1건');
-  assert.ok(al, '감사 줄');
-  assert.equal(al.detail, `vc-a→분당[${siteA2}] · 건너뜀 corpMismatch 1`, '실제로 바꾼 쌍과 건너뛴 수만(요청 원소를 연결로 적지 않는다)');
+  // v3.111 결정 D6: vCenter 마다 한 줄 · 전 → 후 값(예전 한 줄 요약은 20건에서 잘렸다) + 건너뛴 원소는 따로 한 줄 · 한 묶음 번호.
+  const al = lines.filter((e) => e.action === 'vCenter→데이터센터 연결');
+  assert.equal(al.length, 1, '실제로 바꾼 vCenter 만(요청 원소를 연결로 적지 않는다)');
+  assert.equal(al[0].target, 'vc-a');
+  assert.match(al[0].detail, new RegExp(` → 분당\\[${siteA2}\\]$`));
+  assert.equal(al[0].after, JSON.stringify({ site: `분당[${siteA2}]` }), '후 값 칸');
+  const sk = lines.find((e) => e.action === 'vCenter→데이터센터 연결 건너뜀');
+  assert.ok(sk && sk.detail === 'corpMismatch 1', '건너뛴 수');
+  assert.ok(al[0].batch && al[0].batch === sk.batch, '한 요청의 줄은 한 묶음 번호');
 
   const get = await call(FULL, 'GET', '/datacenters/sites');
   assert.equal(get.status, 200);

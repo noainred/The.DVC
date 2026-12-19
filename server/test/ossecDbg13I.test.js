@@ -78,6 +78,26 @@ const waitFor = async (p, ms = 10000) => { const t = Date.now(); while (!fs.exis
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid) => { try { process.kill(pid, 0); return fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1][0] !== 'Z'; } catch { return false; } };
 const childOf = (pid) => fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(/\s+/).filter(Boolean).map(Number);
+/** pid 아래(자손)에서 이름(comm)이 name 인 프로세스가 exec 를 마칠 때까지 기다린다 — 그룹 신호는 그 뒤에 보내야 손자도 받는다.
+ *  알림 파일(: > in)만 보고 보내면 bash 가 다음 명령(sleep)을 fork 하기 직전 · fork 한 뒤 exec 하기 전에 신호가 닿을 수 있다 — 그러면 sleep 은 TERM 을
+ *  받지 않고(fork 직전이면 아직 없고 · exec 전이면 물려받은 bash 처리기가 삼킨다) bash 는 걸어 둔 trap 을 그 명령이 끝난 뒤에야 돌린다(bash 의 정해진 동작).
+ *  main CI 50449796192 의 '곧 멈춘다' 30068ms 가 그 꼴이다(시험의 경쟁 — 제품 동작은 그대로). fs.watch 로 곧바로 보내면 재현된다. */
+const waitDesc = async (pid, name, ms = 10000) => {
+  const t = Date.now();
+  for (;;) {
+    const q = [pid];
+    while (q.length) {
+      let ks = [];
+      try { ks = childOf(q.shift()); } catch { /* 그새 끝남 */ }
+      for (const k of ks) {
+        q.push(k);
+        try { if (fs.readFileSync(`/proc/${k}/comm`, 'utf8').trim() === name) return k; } catch { /* 그새 끝남 */ }
+      }
+    }
+    if (Date.now() - t > ms) throw new Error(`기다림 시한: ${pid} 아래 ${name}`);
+    await sleep(5);
+  }
+};
 const sigIgn = (pid) => BigInt(`0x${(/^SigIgn:\s+([0-9a-f]+)$/m.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8')) || [])[1] || '0'}`);
 
 /* signal(7) 의 기본 동작 — lib 의 표와 따로 적는다(lib 의 표를 줄이는 변이를 이 목록이 잡는다). Linux x86_64 · aarch64 번호(os.constants 로 대조). */
@@ -177,8 +197,8 @@ test('L13-2 · L13-5 — 자식에게만 TERM · HUP · INT · USR1 · RTMIN+3 �
     await waitFor(inF);
     const parent = py ? childOf(p.pid)[0] : p.pid;
     const [kid] = childOf(parent);
-    await sleep(50);
-    const [grand] = childOf(kid);
+    // 손자(sleep)가 exec 를 마칠 때까지(2026-12-19 반증 — 예전 고정 50ms: 바쁘면 손자가 아직 없어 단언이 깨지거나, 손자 fork 전에 신호가 닿아 trap 이 곧바로 돌 수 있었다)
+    const grand = await waitDesc(kid, 'sleep');
     assert.ok(grand > 0, `${sig}: 손자(sleep)가 떠 있다`);
     process.kill(kid, sig);
     await sleep(250);
@@ -243,6 +263,7 @@ test('L13-2 — 프로세스 그룹 전체에 보낸 TERM(문서의 곧바로 �
   const { f } = fixture(d, `if [[ "\${1-}" == hold ]]; then : > ${JSON.stringify(inF)}; sleep 30; exit 0; fi\necho FREE`);
   const p = bg(['bash', f, 'hold'], { detached: true });
   await waitFor(inF);
+  await waitDesc(p.pid, 'sleep');   // 손자(sleep)가 exec 를 마친 뒤에 보낸다 — 그 전에 보내면 손자가 TERM 을 받지 못해 30초를 기다린다(위 waitDesc)
   const t0 = Date.now();
   process.kill(-p.pid, 'SIGTERM');
   const r = await p.done;
@@ -261,6 +282,7 @@ test('L13-5 — Ctrl-C(프로세스 그룹에 INT)면 install.sh 를 차례로 �
   fs.writeFileSync(wrap, `bash ${JSON.stringify(f)} hold; echo "WRAP after run 1 rc=$?"\nbash ${JSON.stringify(f)}; echo "WRAP after run 2 rc=$?"\necho WRAP-END\n`);
   const w = bg(['bash', wrap], { detached: true });
   await waitFor(inF);
+  await waitDesc(w.pid, 'sleep');   // 위 L13-2 그룹 TERM 과 같은 경쟁 — 손자가 exec 를 마친 뒤에 보낸다
   process.kill(-w.pid, 'SIGINT');
   const r = await w.done;
   assert.doesNotMatch(r.out, /WRAP after run 1|RAN-2|WRAP-END/, `감싼 스크립트가 멈췄다: ${r.out}`);

@@ -25,6 +25,9 @@ import { wikiMaxBytes } from '../wiki/store.js';
 import { casesMaxBytes, ledgerMaxBytes } from '../bmcheck/store.js';   // v3.52 디버깅 1회차 성능 P8 — 물리서버 제조사 케이스 기록도 그 저장소 상한까지 담는다
 import { countUnopenableSealed, USER_SECRET_FIELDS, KEY_LOST_GUIDE } from '../security/secretVault.js';   // 보안 잔여 11-27 M3: 번들 OTP 키를 이 호스트 키로 열 수 있는가
 import { isAdminTier } from '../auth/roles.js';
+import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
+import { AUDIT_RETENTION_DAYS } from '../audit.js';   // v3.111 A14: 작업 기록 사본의 보관 기간(하한 3년)
 
 /** 백업 아카이브(gzip JSON) 해제 출력 상한 — 설정 디렉터리 전체가 들어가도 수 MB 다(실측 2KB). */
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
@@ -383,9 +386,105 @@ async function createBackupInner(reason, { retention = 30, skipIfUnchanged = fal
   atomicWriteFileSync(path.join(BACKUP_DIR, name), gz, { mode: 0o600 });
   _lastFingerprint = fp;
   pruneBackups(retention);
+  // v3.111(A14): 작업 기록(감사) 파일 사본 — 번들(설정 · 64MB 해제 상한)에 넣을 수 없는 크기라 백업 폴더 안 사본 폴더로 따로 둔다. 실패는 백업을 실패로 만들지 않고 경고로 밝힌다.
+  //   반증 v3.111-8: 사본 만들기는 백업 사슬 **밖에서** 돈다(동시 1건 · 응답을 기다리지 않음) — 첫 사본(3년치 · 엣지 기록)이 백업 · 복원 줄을 오래 붙잡았다.
+  //   결과에는 이번에 시작했는지와 **지난 사본 결과**를 싣는다(지난 실패는 경고로).
+  const started = startAuditMirror();
+  const audit = { ...auditMirrorStatus(), started };
+  if (audit.last && audit.last.errors && audit.last.errors.length) warnings.push(`지난 작업 기록 사본 중 ${audit.last.errors.length}개를 만들지 못했습니다(${audit.last.errors.slice(0, 3).join(' · ')}) — 백업 폴더(backups/audit)의 디스크 · 권한을 확인하십시오.`);
   const edgeAgents = Object.keys(edges);
   const redacted = redactedMeta ? Object.values(redactedMeta).reduce((n, ks) => n + ks.length, 0) : 0;
-  return { name, size: gz.length, createdAt: archive.createdAt, reason, centralFiles: Object.keys(central.files).length, edges: edgeAgents.length, edgeAgents, redacted, skipped: skippedFiles, sizeCapBytes: FILE_SIZE_CAP, edgesOmitted, warnings };
+  return { name, size: gz.length, createdAt: archive.createdAt, reason, centralFiles: Object.keys(central.files).length, edges: edgeAgents.length, edgeAgents, redacted, skipped: skippedFiles, sizeCapBytes: FILE_SIZE_CAP, edgesOmitted, warnings, audit };
+}
+
+/**
+ * v3.111(작업 기록 설계 정렬 A14 — 결정 D12 '보관 3년' · 설계 '법인 관리자도 지우지 못함'): 작업 기록 파일 사본.
+ *   대상: 이 포탈의 `audit.ndjson`(지금 파일) · `audit-archive/audit-YYYY-MM.ndjson`(달별 보관) · 중앙이면 `edge-audit/<엣지>/audit-YYYY-MM.ndjson` · `edge-audit/agents.json`.
+ *   예전에는 셋 다 백업 밖이었다(번들은 CONFIG_DIR 의 .json · .env 만 · 파일당 8MB · 해제 64MB 상한 — 3년치 기록은 들어가지 않는다).
+ *   · 위치: `backups/audit/` 아래 같은 상대 경로 + `.gz`(번들 목록 · 정리 · 복원과 섞이지 않는다 — listBackups 는 portal-backup-*.json.gz 만 본다).
+ *   · 바뀐 파일만(크기 · 수정 시각이 사본 목록과 다를 때) 스트림으로 압축해 임시 파일 → 이름 바꾸기(반쯤 쓴 사본을 남기지 않는다). 시간 기준 양보.
+ *   · **원본이 지워져도 사본은 지우지 않는다** — 사본은 원본이 지워진 경우를 위한 것이다. 사본은 이름의 달이 보관 기간(하한 3년)을 지난 것만 지운다
+ *     (지금 파일 사본은 덮어쓴다). 사본 목록(manifest.json)에 원본 크기 · sha256 · 복사 시각을 적는다.
+ *   · **복원하지 않는다** — 작업 기록은 추가 전용이라 옛 사본으로 덮으면 그 뒤의 기록이 사라진다(되돌릴 설정이 아니다). 사람이 사본을 내려받아 대조한다.
+ */
+// path.resolve(path.join 아님): 설정 파일 목록 생성기(scripts/config-doc.mjs)가 이 사본 경로를 CONFIG_DIR 의 파일로 잘못 세지 않게.
+export const AUDIT_COPY_DIR = () => path.resolve(BACKUP_DIR, 'audit');
+const AUDIT_MONTH_FILE_RE = /^audit-(\d{4})-(0[1-9]|1[0-2])\.ndjson$/;
+const EDGE_KEY_RE = /^a-[0-9a-f]{16}$/;
+async function listAuditSources() {
+  const out = [];
+  const add = (abs, rel) => out.push({ abs, rel });
+  add(path.resolve(CONFIG_DIR, 'audit.ndjson'), 'current/audit.ndjson');
+  try { for (const n of await fs.promises.readdir(path.resolve(CONFIG_DIR, 'audit-archive'))) if (AUDIT_MONTH_FILE_RE.test(n)) add(path.resolve(CONFIG_DIR, 'audit-archive', n), `archive/${n}`); } catch { /* 없음 */ }
+  const edgeDir = path.resolve(CONFIG_DIR, 'edge-audit');
+  let keys = [];
+  try { keys = (await fs.promises.readdir(edgeDir)).filter((k) => EDGE_KEY_RE.test(k)); } catch { keys = []; }
+  if (keys.length) add(path.resolve(edgeDir, 'agents.json'), 'edge-audit/agents.json');
+  for (const k of keys) {
+    try { for (const n of await fs.promises.readdir(path.resolve(edgeDir, k))) if (AUDIT_MONTH_FILE_RE.test(n)) add(path.resolve(edgeDir, k, n), `edge-audit/${k}/${n}`); } catch { /* 그 엣지만 건너뜀 */ }
+  }
+  return out;
+}
+let _mirrorRun = null;
+let _mirrorLast = null;
+/** 사본 만들기를 백업 사슬 밖에서 시작한다(이미 돌고 있으면 새로 시작하지 않는다). 시작했으면 true. */
+export function startAuditMirror() {
+  if (_mirrorRun) return false;
+  _mirrorRun = mirrorAuditFiles()
+    .then((r) => { _mirrorLast = { ...r, at: Date.now() }; if (r.errors?.length) console.warn(`[backup] 작업 기록 사본 ${r.errors.length}개를 만들지 못했습니다: ${r.errors.slice(0, 3).join(' · ')}`); })
+    .catch((e) => { _mirrorLast = { ok: false, errors: [String(e?.code || e?.message || e).slice(0, 120)], at: Date.now() }; })
+    .finally(() => { _mirrorRun = null; });
+  return true;
+}
+/** 사본 만들기 상태 — 돌고 있는지 · 지난 결과. */
+export function auditMirrorStatus() { return { running: !!_mirrorRun, last: _mirrorLast }; }
+/** 시험용 — 돌고 있는 사본 만들기가 끝나기를 기다린다. */
+export function _awaitAuditMirrorForTest() { return _mirrorRun || Promise.resolve(); }
+export async function mirrorAuditFiles({ now = Date.now(), retentionDays = AUDIT_RETENTION_DAYS } = {}) {
+  const dir = AUDIT_COPY_DIR();
+  const manPath = path.resolve(dir, 'manifest.json');
+  let man = { files: {} };
+  try { const j = JSON.parse(await fs.promises.readFile(manPath, 'utf8')); if (j && typeof j === 'object' && j.files && typeof j.files === 'object') man = { files: j.files }; } catch { /* 처음 · 손상 — 전부 다시 복사 */ }
+  const maybeYield = createYielder(15);
+  const res = { ok: true, copied: 0, unchanged: 0, files: 0, bytes: 0, errors: [], removed: 0 };
+  const cut = now - Math.max(1095, Number(retentionDays) || 1095) * 86_400_000;
+  const pastRetention = (rel) => { const m = /audit-(\d{4})-(0[1-9]|1[0-2])\.ndjson$/.exec(rel); return !!m && Date.UTC(Number(m[1]), Number(m[2]), 1) <= cut; };
+  for (const { abs, rel } of await listAuditSources()) {
+    if (pastRetention(rel)) continue;   // 보관 기간이 지난 달은 복사하지 않는다(곧 원본도 정리된다 — 아래에서 사본도 지운다)
+    let st;
+    try { st = await fs.promises.stat(abs); } catch (e) { if (e?.code !== 'ENOENT') res.errors.push(`${rel}: ${e?.code || 'stat'}`); continue; }
+    if (!st.isFile()) continue;
+    res.files += 1; res.bytes += st.size;
+    const prev = man.files[rel];
+    const target = path.resolve(dir, `${rel}.gz`);
+    let exists = false;
+    try { exists = (await fs.promises.stat(target)).isFile(); } catch { exists = false; }
+    if (exists && prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs) { res.unchanged += 1; continue; }
+    const tmp = `${target}.tmp-${process.pid}`;
+    try {
+      await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+      // 압축하면서 같은 바이트로 sha256 을 낸다(파일을 두 번 읽지 않는다 · 읽는 사이 자란 줄과 해시가 어긋나지 않는다).
+      const h = crypto.createHash('sha256');
+      // 반증 2차-6: stat 때의 크기까지만 읽는다(자라는 지금 파일 — 사본 목록의 크기 · 해시가 같은 바이트를 가리키게).
+      await pipeline(st.size > 0 ? fs.createReadStream(abs, { end: st.size - 1 }) : Readable.from([]), async function* (src) { for await (const c of src) { h.update(c); yield c; } }, zlib.createGzip(), fs.createWriteStream(tmp, { mode: 0o600 }));
+      await fs.promises.rename(tmp, target);
+      man.files[rel] = { size: st.size, mtimeMs: st.mtimeMs, sha256: h.digest('hex'), copiedAt: now };
+      res.copied += 1;
+    } catch (e) {
+      try { await fs.promises.rm(tmp, { force: true }); } catch { /* */ }
+      res.errors.push(`${rel}: ${String(e?.code || 'copy').slice(0, 40)}`);
+    }
+    await maybeYield();
+  }
+  // 보관 기간이 지난 달의 사본만 지운다(원본이 없어도 기간 안이면 남긴다 — 위 머리말).
+  for (const rel of Object.keys(man.files)) {
+    if (!pastRetention(rel)) continue;
+    try { await fs.promises.rm(path.resolve(dir, `${rel}.gz`), { force: true }); delete man.files[rel]; res.removed += 1; } catch { /* 다음에 */ }
+  }
+  try { await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 }); atomicWriteFileSync(manPath, JSON.stringify({ v: 1, at: now, files: man.files }), { mode: 0o600 }); }
+  catch (e) { res.errors.push(`manifest.json: ${String(e?.code || 'write').slice(0, 40)}`); }
+  res.ok = res.errors.length === 0;
+  return res;
 }
 
 /** 보관 개수 초과분(오래된 것)을 삭제. */

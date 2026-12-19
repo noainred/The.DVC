@@ -302,7 +302,7 @@ const TABLE = {
   'usage/settings.js': { cls: 'form', route: ['routes/admin/usage.js', /loadError: usageSettingsLoadError\(\),/], screen: ['views/FeatureUsage.jsx', /disabled=\{!dirty \|\| saving \|\| saveLocked\} onClick=\{save\}/], lose: '보관 일수(줄면 그만큼의 기록이 지워진다) · 제외 계정 · 고지 문구 · 유휴 한도 — 수집 설정 폼은 전 칸을 함께 보낸다(표지는 v2.913 부터 있었고 화면이 저장을 잠그지 않았다)' },
   'pdu/thresholds.js': { cls: 'form', route: ['routes/api/pdu.js', /const thUnread = unreadMark\(pduThresholdsWriteRefusal\(\)\)\.loadError;[\s\S]{0,2500}\.\.\.\(thUnread \? \{ thresholdsLoadError: thUnread \} : \{\}\)/], screen: ['views/tools/PduTool.jsx', /const lockWhy = staleSeedLock\(openedKind, thLe, \{ what: 'PDU 임계치' \}\);[\s\S]{0,4000}disabled=\{busy \|\| !!lockWhy\} onClick=\{save\}/], lose: 'PDU 임계치 전 키 · 감시 사용 여부(임계치 창은 늘 전 키를 보낸다 — 덮인 키가 전부 엣지 배포 대상(_assigned)이 됐다). 수집 주기 창(pdu/intervals)은 바꾼 칸만 보내 덮지 않는다(재현 — 기각 · 표 밖)' },
   // 118회차가 읽기 단계를 가른 vCenter 등록부 · 표시 순서(조회 표지 + VCenterAdmin 배너 · 쓰기 버튼 잠금 — 메인이 등재).
-  'vcenter/registry.js': { cls: 'form', route: ['routes/admin/vcenters.js', /vcenters: all\.map\(withStop\), \.\.\.registryMark\(\) \}/], screen: ['views/VCenterAdmin.jsx', /const locked = saveLockedByUnread\(unread\);/], lose: '전 vCenter 접속 계정(읽기 오류 한 번에 원본이 옮겨지고 다음 등록이 한 건짜리 파일을 썼다 — 118회차 F1)' },
+  'vcenter/registry.js': { cls: 'form', route: ['routes/admin/vcenters.js', /vcenters: all\.map\(withStop\)(?:\.map\(annotate\.row\), \.\.\.annotate\.extra)?, \.\.\.registryMark\(\) \}/], screen: ['views/VCenterAdmin.jsx', /const locked = saveLockedByUnread\(unread\);/], lose: '전 vCenter 접속 계정(읽기 오류 한 번에 원본이 옮겨지고 다음 등록이 한 건짜리 파일을 썼다 — 118회차 F1)' },
   'vcenter/order.js': { cls: 'form', route: ['routes/admin/vcenters.js', /unreadMark\(orderWriteRefusal\(\) \|\| registryWriteRefusal\(\)\)/], screen: ['views/VCenterAdmin.jsx', /setLoadErr\(r\?\.loadError\?\.readError === true \?/], lose: 'vCenter 표시 순서(118회차 F4)' },
 };
 
@@ -404,7 +404,7 @@ test('C 삭제 호출부 12곳: 409(등록부 읽기 오류 · 사용 중) · 40
     ['views/tools/SanSwitchTool.jsx', /requireChanged\(await delJson\(`\/tools\/sanswitch\/devices\/\$\{r\.id\}`\)\); await load\(\); setMsg\('삭제되었습니다\.'\);/,
       'routes/api/sanSwitch.js', /api\.delete\('\/tools\/sanswitch\/devices\/:id'[^\n]*\n\s*const refused = registryWriteRefusal\(\);[^\n]*\n\s*if \(refused\) return res\.status\(409\)\.json\(refused\);/],
     ['views/tools/PduTool.jsx', /requireChanged\(await delJson\(`\/tools\/pdu\/devices\/\$\{encodeURIComponent\(d\.id\)\}`\)\); await load\(\);/,
-      'routes/api/pdu.js', /api\.delete\('\/tools\/pdu\/devices\/:id'[\s\S]{0,260}res\.status\(r\.ok \? 200 : \(r\.status \|\| 404\)\)\.json\(r\);/],
+      'routes/api/pdu.js', /api\.delete\('\/tools\/pdu\/devices\/:id'[\s\S]{0,420}res\.status\(r\.ok \? 200 : \(r\.status \|\| 404\)\)\.json\(r\);/],
     ['views/tools/StorageMonTool.jsx', /requireChanged\(await delJson\(`\/tools\/storage\/devices\/\$\{encodeURIComponent\(r\.id\)\}`\)\); await load\(\);/,
       'routes/api/storageMon.js', /api\.delete\('\/tools\/storage\/devices\/:id'[^\n]*\n\s*const refused = registryWriteRefusal\(\);[^\n]*\n\s*if \(refused\) return res\.status\(409\)\.json\(refused\);/],
     ['views/tools/BmStorageTool.jsx', /requireChanged\(await delJson\(`\/tools\/bm-storage\/servers\/\$\{encodeURIComponent\(s\.id\)\}`\)\); refresh\(\);/,

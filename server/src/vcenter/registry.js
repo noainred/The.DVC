@@ -72,8 +72,18 @@ export function registryLoadError() { loadRegistry(); loadErr.checkCorruptOnly(F
 /** 읽기 오류 중의 쓰기 거절(`{ok:false, code:'registry-unreadable', readError:true, reason}`) 또는 null — 로드를 먼저 한다(첫 호출이 쓰기여도 상태가 서게). */
 export function registryWriteRefusal() { loadRegistry(); return loadErr.writeRefusal(WHAT); }
 
+/** v3.111: v3.110 '전환 중' 표지(corpSwitch)를 뗀 사본(없으면 그대로). */
+function withoutOldSwitchMark(v) {
+  if (!v || typeof v !== 'object' || !Object.hasOwn(v, 'corpSwitch')) return v;
+  const out = { ...v };
+  delete out.corpSwitch;
+  return out;
+}
+
 function saveRegistry(list) {
   loadErr.assertWritable(WHAT); // 118회차: 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 덮지 않는다(던진다)
+  // v3.111: v3.110 '전환 중' 표지(corpSwitch)는 효력이 없다 — 남은 것은 쓸 때 뗀다(어느 쓰기 경로든 한 곳에서).
+  list = list.map(withoutOldSwitchMark);
   const text = JSON.stringify(sealSecretsDeep({ vcenters: list }), null, 2); // 암호화 모드면 password 봉인(깊은 복제 — 메모리 불변)
   atomicWriteFileSync(FILE, text, { mode: 0o600 });
   noteVcenterConfigText(FILE, text);   // 쓰기 성공 뒤에 — 바로 뒤의 읽기 오류가 저장 전 목록(지운 vCenter · 옛 비밀번호)을 되살리지 않게
@@ -148,8 +158,9 @@ function normalize(body, existing = null, { knownId = false } = {}) {
     location: { city, country, region, lat, lon },
     enabled, pollIntervalSec, timeoutMs, collectMode, maintenance,
     // v3.108: 법인 관리 표지는 본문으로 바꾸지 않는다 — 전환 · 되돌림(setCorpManaged)만 붙이고 뗀다.
-    ...(corp ? { managedBy: 'corp', corpAgent: String(e.corpAgent || ''), corpSince: Number(e.corpSince) || 0 } : {}),
+    ...(corp ? { managedBy: 'corp', corpAgent: String(e.corpAgent || ''), corpSince: Number(e.corpSince) || 0, ...(Number(e.corpSwitchedAt) > 0 ? { corpSwitchedAt: Number(e.corpSwitchedAt) } : {}) } : {}),
   };
+  // v3.111(설계 정렬): v3.110 의 '전환 중' 표지(corpSwitch)는 없앴다 — 디스크에 남은 것은 읽지 않고 다음 저장(saveRegistry)에서 뗀다.
 
   // ⚠ 보안 불변조건(v2.503, 감사 S1 #6) — **접속처가 바뀌면 저장 비밀을 승계하지 않는다.**
   // 판정은 `util/secretCarry.js` 하나로 한다(각자 구현하면 다음 스토어에서 또 빠진다 — v2.500 H1/H2/H4).
@@ -207,6 +218,9 @@ export function updateVcenter(id, body) {
 export function removeVcenter(id) {
   const list = loadRegistry();
   { const ref = loadErr.writeRefusal(WHAT); if (ref) return ref; }   // 118회차
+  // v3.111(설계 정렬 V19): 법인 관리 항목은 중앙에서 지우지 않는다 — 법인이 지우면 '법인에서 삭제됨' 이 되고 그때 확인하고 지운다(central/vcCorp.js removeCorpDeleted).
+  const hit = list.find((v) => v.id === id);
+  if (hit && isCorpManaged(hit)) return { ok: false, code: 'corp-managed', reason: CORP_DELETE_REASON };
   const next = list.filter((v) => v.id !== id);
   if (next.length === list.length) return { ok: false, reason: `없는 vCenter: ${id}` };
   saveRegistry(next);
@@ -242,6 +256,9 @@ function corpLockedChanges(prev, body) {
   if (b.password) out.push('비밀번호');
   return out;
 }
+
+/** v3.111(V19): 법인 관리 항목 중앙 삭제 거절 사유(라우트 · 화면이 같은 글). */
+export const CORP_DELETE_REASON = '법인 관리 항목은 중앙에서 지울 수 없습니다 — 법인 포탈(엣지)에서 지우면 \'법인에서 삭제됨\' 으로 표시되고, 그때 확인하고 지웁니다. 중앙이 직접 관리하려면 먼저 \'중앙 관리로 되돌림\' 을 하세요.';
 
 /** 법인 관리 항목인가(목록 · 대조 · 로컬 수집기 배정이 같은 판정을 쓴다). */
 export function isCorpManaged(v) { return !!v && v.managedBy === 'corp'; }

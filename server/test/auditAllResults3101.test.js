@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 // v3.102 작업 기록 전수(사용자 '엣지에서 사용자가 추가/수정/삭제 등의 모든 작업을 기록하는 기능 추가해줘') —
-//   auditMiddleware 가 변경 요청의 성공뿐 아니라 실패 · 거부 · 오류도 남기는지, 429 는 남기지 않는지, 같은 실패는 창 안에서 합치는지,
+//   auditMiddleware 가 변경 요청의 성공뿐 아니라 실패 · 거부 · 오류도 남기는지, 429 도 거부로 남기는지(v3.111 A5 — 예전 판은 남기지 않았다), 같은 실패는 창 안에서 합치는지,
 //   조회 API 가 결과로 거를 수 있는지를 **실제 express 앱에 요청을 보내** 감사 파일로 확인한다(글자 검사 아님).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,23 +37,23 @@ const lines = () => { try { return fs.readFileSync(FILE, 'utf8').split('\n').fil
 // finish 이벤트는 응답을 보낸 뒤라, 응답을 받은 직후에는 줄이 아직 없을 수 있다 — 잠깐 기다린다.
 const settle = () => new Promise((r) => setTimeout(r, 30));
 
-test('결과 판정 — 상태 코드 하나로 ok · denied · fail · error, 429 · 이상값은 남기지 않음', () => {
+test('결과 판정 — 상태 코드 하나로 ok · denied · fail · error, 429 는 거부(v3.111 A5) · 이상값은 남기지 않음', () => {
   const f = audit.auditResultOf;
   assert.equal(f(200), 'ok'); assert.equal(f(204), 'ok'); assert.equal(f(302), 'ok');
   assert.equal(f(401), 'denied'); assert.equal(f(403), 'denied');
   assert.equal(f(400), 'fail'); assert.equal(f(404), 'fail'); assert.equal(f(409), 'fail');
   assert.equal(f(500), 'error'); assert.equal(f(503), 'error');
-  assert.equal(f(429), null, '요청 제한은 남기지 않는다(넘치는 요청이 줄 수 상한을 밀어낸다)');
+  assert.equal(f(429), 'denied', 'v3.111 A5: 요청 제한도 거부로 남긴다(설계 \'실패 · 거부도\' — 넘치는 요청은 합치기 창이 막는다)');
   for (const bad of [undefined, null, '', 'x', 99, 1.5, NaN]) assert.equal(f(bad), null, String(bad));
 });
 
-test('변경 요청은 성공 · 실패 · 거부 · 오류 모두 한 줄씩, 429 와 GET 은 남기지 않는다', async () => {
+test('변경 요청은 성공 · 실패 · 거부 · 오류 · 요청 제한(429) 모두 한 줄씩, GET 은 남기지 않는다', async () => {
   for (const code of [200, 201, 204, 302, 400, 401, 403, 404, 409, 429, 500, 503]) await call('POST', `/t/${code}`);
   await call('GET', '/t/read');
   await settle();
   const ls = lines();
   const byTarget = Object.fromEntries(ls.map((e) => [e.target, e]));
-  assert.equal(ls.length, 11, `줄 수: ${ls.map((e) => e.target).join(', ')}`);
+  assert.equal(ls.length, 12, `줄 수: ${ls.map((e) => e.target).join(', ')}`);
   for (const code of [200, 201, 204, 302]) {
     const e = byTarget[`/api/t/${code}`];
     assert.ok(e, `성공 ${code} 줄이 없다`);
@@ -69,7 +69,9 @@ test('변경 요청은 성공 · 실패 · 거부 · 오류 모두 한 줄씩, 4
     assert.equal(e.action, `POST /t/${code} (${word[r]})`);
     assert.equal(e.user, 'u1');
   }
-  assert.equal(byTarget['/api/t/429'], undefined);
+  assert.equal(byTarget['/api/t/429']?.result, 'denied', 'v3.111 A5: 429 도 거부로');
+  assert.equal(byTarget['/api/t/429']?.status, '429');
+  assert.equal(byTarget['/api/t/429']?.action, 'POST /t/429 (거부 — 요청 제한)');
   assert.equal(byTarget['/api/t/read'], undefined, 'GET 은 변경이 아니다');
 });
 
@@ -130,10 +132,13 @@ test('라우트가 남긴 상세는 실패 줄에도 실린다', async () => {
   assert.equal(e.detail, '이름 변경 a→b');
 });
 
-test('AUDIT_SKIP 경로는 실패도 남기지 않는다', async () => {
+// v3.111(A7 — 설계 '성공뿐 아니라 실패 · 거부도'): 예전 판은 이 시험이 반대(실패도 남기지 않음)를 고정했다 — 뒤집는다. 건너뛰는 것은 성공 줄뿐이다.
+test('AUDIT_SKIP 경로도 실패 · 거부는 남긴다(성공 줄만 건너뜀)', async () => {
   await call('POST', '/tool-usage');
   await settle();
-  assert.equal(lines().length, 0);
+  const ls = lines();
+  assert.equal(ls.length, 1, JSON.stringify(ls));
+  assert.equal(ls[0].result, 'fail'); assert.equal(ls[0].status, '400'); assert.equal(ls[0].target, '/api/tool-usage');
 });
 
 test('조회 — result 로 거르고, 모르는 결과 값 · 손으로 넣은 이상한 값은 싣지 않는다', async () => {

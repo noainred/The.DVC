@@ -203,7 +203,8 @@ test('생존 확인 — 실제 로그인 전 라우터에 대고: 인증 전 경
     } finally { config.auth.enabled = was; }
   } finally { await new Promise((r) => srv.close(r)); }
   const idx = fs.readFileSync(path.resolve(HERE, '../src/index.js'), 'utf8');
-  assert.match(idx, /^app\.use\('\/api\/auth', authRouter\);/m, '로그인 전 라우터는 인증 미들웨어 없이 걸린다');
+  // v3.111 A3: 작업 기록 미들웨어(auditRouteOwnedMiddleware — 인증이 아니라 기록만)는 앞에 끼어도 된다. 인증 미들웨어는 안 된다.
+  assert.match(idx, /^app\.use\('\/api\/auth', (?:auditRouteOwnedMiddleware, )?authRouter\);/m, '로그인 전 라우터는 인증 미들웨어 없이 걸린다');
 });
 
 test('전제 — 엣지의 중앙 전송은 위임(site) vCenter 를 건너뛴다(이 줄이 바뀌면 가드의 근거를 다시 볼 것)', () => {

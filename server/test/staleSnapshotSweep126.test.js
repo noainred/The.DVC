@@ -333,6 +333,8 @@ const TABLE = {
   'reports/vmStats.js': ['own', '호출자(지표 샘플러)가 공용 판정으로 거른 VM 만 넘긴다'],
   'routes/admin/collectorsDc.js': ['display', 'VM 사양 변경 화면의 DS 목록'],
   'routes/admin/idracScan.js': ['display', ''],
+  // v3.111: routes/central.js 는 스냅샷을 더는 읽지 않는다(요약 수신의 자동 마침을 없앴다) — 수량 대조는 관리자 대조 조회(routes/admin/vcenters.js → central/vcCorp.js centralCounts)가
+  //   스냅샷을 넘기기만 하고 낡음 · 점검중 · 끊김 · 첫 수집 중 · 엣지 수집분은 수를 null(모름)로 본다(전환을 막는다 — edgeVcAlign3111.test.js).
   'routes/api/hardwareGpu.js': ['display', ''],
   'routes/api/inventory.js': ['display', '인벤토리 · 요약 화면 — vcentersStale · stale 표지를 함께 싣는다'],
   'routes/api/overviewNsx.js': ['display', ''],

@@ -12,6 +12,7 @@ import { filterMeasuredByMapping, loadPowerSettings } from './idrac/powerSetting
 import { applyFleetAssign } from './insights/fleetAssign.js';
 import { getDb as getPowerDb } from './idrac/db.js';
 import { loadRegistry as loadIdracRegistry } from './idrac/registry.js';
+import { directPrepOwners } from './central/vcPrep.js';   // v3.111 전환 절차 나 2단계 — 준비 엣지(대조 하나)
 import { buildHostIndex, resolveServerVcenter } from './idrac/attribution.js';
 import { applyMutes } from './alarm-mutes.js';
 import { getDataSource } from './runtime-settings.js';
@@ -19,7 +20,7 @@ import { buildIpamRows, buildIpamRowsAsync, ipamRevKey } from './ipam/ledger.js'
 import { scanResultCount } from './ipam/scanStore.js'; // v2.731 A6-02: 원장 규모(동기/양보 경로 선택)
 import { createYielder, nextLoopTurn } from './util/timeSlice.js';
 import { syncLedger } from './ipam/db.js';
-import { getInventory, pruneInventory } from './central/inventory.js';
+import { getInventory, pruneInventory, siteInventoryForVc } from './central/inventory.js';
 import { isStopped } from './security/emergencyStop.js';
 import { effectiveRequestTimeoutMs } from './vcenter/soapParse.js'; // v2.598 T2598-03 — 옛 저장값의 시한 상한
 import { poolSettled } from './util/pool.js'; // v2.575 IMP-08 — 동시성 풀 단일 소스
@@ -453,7 +454,9 @@ class Store {
       const ids = new Set(vcenters.map((v) => v.id));
       for (const id of [...this.vcCache.keys()]) if (!ids.has(id)) this.vcCache.delete(id);
       for (const id of [...this.vcLast.keys()]) if (!ids.has(id)) this.vcLast.delete(id); // 마지막 수집시각 맵도 동기화
-      pruneInventory(ids); // 위임 인벤토리 캐시도 동기화
+      // v3.111: 중앙 직접 수집 vCenter 의 엣지 인벤토리는 전환 준비 엣지(대조 '양쪽 등록 — 전환 준비')의 것만 남긴다 — 화면에는 싣지 않는다(아래 site 분기만 엣지 자료).
+      { const directOwner = directPrepOwners(vcenters, Date.now());
+        pruneInventory(ids, { directOwner }); } // 위임 인벤토리 캐시도 동기화
       // (구성 캐시 6종 정리는 수집 전에 한다 — 위 v2.721 S1-01·R1-04)
 
       // Rebuild the merged snapshot from cache every tick (cheap), so non-due
@@ -496,7 +499,8 @@ class Store {
         }
         // 사이트 위임 vCenter: 현장 서버가 push한 인벤토리를 병합(중앙 폴링 없음).
         if (vc.collectMode === 'site') {
-          const inv = getInventory(vc.id);
+          // v3.109(반증 1): 법인 관리 항목은 담당 엣지(corpAgent)가 올린 자료만 싣는다(central/inventory.js siteInventoryForVc).
+          const { inv, corpMismatch } = siteInventoryForVc(vc);
           const siteVc = inv?.data?.vcenter;
           if (siteVc && typeof siteVc === 'object' && !Array.isArray(siteVc)) {
             const s = inv.data;
@@ -530,7 +534,7 @@ class Store {
             for (const x of own(s.networks)) merged.networks.push(x);
             for (const x of own(s.alarms)) merged.alarms.push(x);
           } else {
-            merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'pending', collectSource: 'site', note: '사이트 에이전트 수집 대기' });
+            merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'pending', collectSource: 'site', note: corpMismatch ? '담당 엣지가 아닌 엣지의 자료라 싣지 않음(엣지 이관 확인)' : '사이트 에이전트 수집 대기' });
           }
           continue;
         }

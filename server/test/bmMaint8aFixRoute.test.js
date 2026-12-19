@@ -184,12 +184,20 @@ test('③ F6 — 창 200 · 엣지 28: 목록 · 배포 현황 · 엣지 인출 
   let yields = 0;
   const { createYielder } = await import('../src/util/timeSlice.js');
   const counting = () => { const y = createYielder(15); return async () => { yields += 1; return y(); }; };
-  const list = await gapOf(() => bmMaintList(req, { vcenters: vcs.map((id) => ({ id })) }, { currentTargets: async () => ({ targets: [] }), ownerTier: async () => true, minEdgeVersion: async () => '0', yielder: counting }));
-  assert.ok(yields >= 200, `목록 행마다 양보 기회(${yields})`);
-  assert.equal(list.r.windows.length, 200); assert.equal(list.r.deploy.edges.length, 28);
-  const pull = await gapOf(() => DP.deployFor('Edge-0', { verified: true, now: NOW }));
+  // 같은 일을 여러 번 재 **최장 정지가 가장 작은 회** 를 본다(docs/rules/common.md '벽시계 최대 지연 단언은 한 번 튄 값에 깨진다'): 코드가 만드는 막힘은
+  //   매번 되풀이되고(반증 실측의 목록 37,716ms · 만들기 1,262ms — 모든 회가 넘는다) · GC · 선점 · 느린 fsync 한 번은 한 회에만 든다.
+  //   예전 판은 한 번씩 재 main CI(50438844080)에서 '만들기 203ms(204ms)' 하나로 실패했다 — 같은 실행의 창 200개 만들기(fsync 400번)를 포함한 시험 전체가 758ms 였고
+  //   다른 CI 실행의 만들기는 1~6ms 라 한 번 튄 값이다(원인은 GC · 선점 · fsync 중 무엇인지 가리지 못했다 — 추정).
+  const bestOf = async (n, fn) => { const runs = []; for (let i = 0; i < n; i += 1) runs.push(await gapOf(() => fn(i))); return { best: runs.reduce((a, b) => (b.maxGap < a.maxGap ? b : a)), runs }; };
+  const L = await bestOf(3, async () => { yields = 0; const r = await bmMaintList(req, { vcenters: vcs.map((id) => ({ id })) }, { currentTargets: async () => ({ targets: [] }), ownerTier: async () => true, minEdgeVersion: async () => '0', yielder: counting }); return { ...r, yields }; });
+  const list = L.best;
+  for (const m of L.runs) {
+    assert.ok(m.r.yields >= 200, `목록 행마다 양보 기회(${m.r.yields})`);
+    assert.equal(m.r.windows.length, 200); assert.equal(m.r.deploy.edges.length, 28);
+  }
+  const pull = (await bestOf(3, () => DP.deployFor('Edge-0', { verified: true, now: NOW }))).best;
   assert.ok(pull.r.windows.length > 0);
-  const add = await gapOf(() => ST.addWindow({ name: 'x', reason: 'r', target: { kind: 'corp' }, vcenterId: 'vc0', tz: 'Asia/Seoul', schedule: { kind: 'weekly', days: [1], time: '02:00', durMin: 60 }, scopes: { alerts: true } }, { by: 'o', now: NOW }));
+  const add = (await bestOf(3, (i) => ST.addWindow({ name: `x${i}`, reason: 'r', target: { kind: 'corp' }, vcenterId: 'vc0', tz: 'Asia/Seoul', schedule: { kind: 'weekly', days: [1], time: '02:00', durMin: 60 }, scopes: { alerts: true } }, { by: 'o', now: NOW }))).best;
   const note = `목록 ${Math.round(list.ms)}ms(최장 정지 ${Math.round(list.maxGap)}ms) · 인출 ${Math.round(pull.ms)}ms(${Math.round(pull.maxGap)}ms) · 만들기 ${Math.round(add.ms)}ms(${Math.round(add.maxGap)}ms)`;
   // 반증 실측(창 200 · 엣지 28): 목록 37,716ms 한 덩어리 · 인출 1,313ms · 만들기 1,262ms. 시험 상한은 CI 변동을 넉넉히 둔다(실측은 보고서).
   assert.ok(list.maxGap < 150, note); assert.ok(pull.maxGap < 150, note); assert.ok(add.maxGap < 150, note);

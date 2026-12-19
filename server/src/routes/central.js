@@ -36,7 +36,7 @@ import { Router } from 'express';
 import fs from 'node:fs';   // v2.793: VM 백업 위임 — 등록부 파일 존재 확인(읽지 못함 ≠ 비어 있음)
 import path from 'node:path';
 import { getDataSource as getDataSourceForVmClone } from '../runtime-settings.js';
-import { config, loadVcenterConfig, currentVersion, clampIntervalMs } from '../config.js';
+import { config, loadVcenterConfig, currentVersion, clampIntervalMs, vcenterConfigGeneration } from '../config.js';
 import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
 import { instanceId } from '../instanceId.js';
 import { getAssignment, setResult, listAssignments as listScanAssignments, assignmentsLoadError } from '../central/assignments.js'; // v2.727(D-01): 손상 판정
@@ -96,7 +96,8 @@ import { buildLinks, publicLink, EDGE_KINDS } from '../linkcheck/links.js';
 //   나간다(비밀이 섞일 여지를 구조적으로 없앤다).
 import { listCollectors as listCollectorsForLinks, registryLoadError as collectorsRegistryLoadError } from '../collector/registry.js';
 import { allCollectorStatus as allCollectorStatusForKnown } from '../collector/state.js'; // v2.604 CEN2604-04: pull 성공한 자기등록 항목만 '아는 엣지'
-import { listRegistry as listVcentersForLinks } from '../vcenter/registry.js';
+import { listRegistry as listVcentersForLinks, registryLoadError as vcRegistryLoadErrorFn } from '../vcenter/registry.js';
+import { directPrepOwners } from '../central/vcPrep.js';   // v3.111 전환 절차 나 2단계 — 준비 엣지(대조 하나)
 import { loadLinkCheckSettings, linkCheckEnabled, linkCheckSettingsLoadError } from '../linkcheck/settings.js';
 
 import { wrapAsyncRouter } from '../util/asyncRoute.js';
@@ -433,8 +434,14 @@ function agentTokensUnreadable(res) {
  */
 function agentOwnsVcenter(agent, vcenterId) {
   if (!agent || !vcenterId) return true;
+  // 반증 v3.111-V5: 법인 관리 항목은 담당 엣지(corpAgent)가 주인이다(TOFU · 먼저 올린 엣지가 아니라).
+  const ca = corpAgentOf(vcenterId);
+  if (ca) return ca === String(agent).trim().toLowerCase();
   const owner = listInventory().find((e) => String(e.vcenterId) === String(vcenterId))?.agent || '';
-  return !owner || owner.toLowerCase() === String(agent).toLowerCase();
+  if (!owner) return true;
+  // v3.110(반증 1 · 5): 중앙 직접 수집(direct) vCenter 의 남은 소유(전환 취소 · 표지 떨어짐 · 되돌림 뒤 — 다음 수집 주기의 정리 전)는 귀속 근거가 아니다.
+  if (vcCollectModes()?.get(String(vcenterId)) === 'direct') return false;
+  return owner.toLowerCase() === String(agent).toLowerCase();
 }
 
 /**
@@ -448,16 +455,26 @@ function agentOwnsVcenter(agent, vcenterId) {
  * ⚠ 공유 토큰에도 적용한다 — 소유권(누가)이 아니라 **대상의 구조적 성질**(엣지가 수집하지 않는 vCenter)이라 토큰 종류와 무관하다.
  * @returns {string|null} 거부 사유 또는 null(허용)
  */
-let _vcModes = { at: 0, map: null, unreadable: null };
+let _vcModes = { at: 0, gen: -1, map: null, unreadable: null, prep: null, corp: null };
 function vcCollectModes() {
   const now = Date.now();
-  if (_vcModes.map && inRetryWindow(now, _vcModes.at + 5_000, 5_000)) return _vcModes.map;   // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 등록부 읽기 오류 판이 역행 동안 남아 엣지 쓰기 라우트가 403)
+  // v3.110(반증 3): 등록부 원문이 바뀌었으면(저장 · 다시 읽기) 5초를 기다리지 않는다 — 수집 방식 · 주소를 바꾼 직후 옛 판정으로 엣지 인벤토리를 받지 않게.
+  if (_vcModes.map && inRetryWindow(now, _vcModes.at + 5_000, 5_000) && _vcModes.gen === vcenterConfigGeneration()) return _vcModes.map;   // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 등록부 읽기 오류 판이 역행 동안 남아 엣지 쓰기 라우트가 403)
   let map = null;
   let unreadable = null;
+  let prep = null;
+  let corp = null;
   try {
     map = new Map();
+    corp = new Map();
     const cfg = loadVcenterConfig();
     for (const v of cfg.vcenters || []) if (v && v.id != null) map.set(String(v.id), (v.collectMode || 'direct') === 'site' ? 'site' : 'direct');
+    // 반증 v3.111-V5: 법인 관리 항목 → 담당 엣지(소문자). 인벤토리 · 쓰기 소유는 이것으로 판정한다(TOFU 아님).
+    for (const v of cfg.vcenters || []) if (v && v.id != null && v.managedBy === 'corp' && String(v.corpAgent || '').trim()) corp.set(String(v.id), String(v.corpAgent).trim().toLowerCase());
+    // v3.111 전환 절차 나 2단계: 중앙 직접 수집 항목의 준비 엣지(대조 '양쪽 등록 — 전환 준비' · 같은 주소 · 신선한 개별 토큰 엣지 하나) — 그 엣지의 인벤토리만 받아 둔다(수량 대조용 · 화면에 싣지 않음).
+    //   엣지 요약이 바뀐 것은 이 5초 캐시가 다음에 다시 만들 때 반영된다(그 사이 받은 자료는 화면에 쓰이지 않고 수집 주기 정리가 지운다).
+    prep = new Map();
+    try { for (const [id, a] of directPrepOwners(cfg.vcenters || [], now)) if (a) prep.set(id, a); } catch { prep = new Map(); }
     // 96회차(95회차 추정 ③ 반증): loadVcenterConfig 는 파일이 있는데 못 읽으면(읽기 오류 · 손상 · 복호 실패) 던지지 않고 빈 목록을 준다 — 위 map 은 null 이
     //   아니라 **빈 Map** 이라 '판정하지 않음' 이 아니라 모든 id 가 등록 밖(거부)이 된다. 수신 거부 자체는 안전측이지만 사유가 '등록되지 않은 vCenter' 로
     //   틀리게 남는다 — 그 사실을 따로 기록한다(gpu-guest-data 는 503 registryUnreadable 로 답한다). 반환 모양은 그대로(다른 수신은 예전처럼 거부).
@@ -470,8 +487,8 @@ function vcCollectModes() {
         ? { at: now, readError: true, reason: `${sysCode}: vcenters.json 을 읽지 못했습니다` }
         : { at: now, reason: 'vcenters.json 을 해석하지 못했습니다(형식 · 복호 — 중앙 콘솔의 [config] 줄)' };
     }
-  } catch { map = null; }
-  _vcModes = { at: now, map, unreadable };
+  } catch { map = null; corp = null; }
+  _vcModes = { at: now, gen: vcenterConfigGeneration(), map, unreadable, prep, corp };
   return map;
 }
 /** 96회차: vCenter 등록부(vcenters.json)를 못 읽는 중이면 { at, reason }, 아니면 null(5초 캐시 — vcCollectModes 와 같은 읽기). */
@@ -485,7 +502,13 @@ function edgeVcWriteDenied(vcenterId, { requireSite = false } = {}) {
   if (!mode && requireSite) return `vcenterId '${id.slice(0, 128)}' 는 중앙 vCenter 등록부에 사이트 위임(site)으로 등록돼 있지 않습니다 — 설정 › vCenter 에서 수집 방식을 '사이트 위임' 으로 등록하세요.`;
   return null;
 }
-export function _resetVcModesForTest() { _vcModes = { at: 0, map: null, unreadable: null }; }
+/** 반증 v3.111-V5: 법인 관리 항목의 담당 엣지(소문자 · 아니면 ''). */
+function corpAgentOf(vcenterId) { vcCollectModes(); return _vcModes.corp?.get(String(vcenterId ?? '')) || ''; }
+/** v3.111: 이 중앙 직접 수집 vCenter 의 전환 준비 엣지가 이 엣지인가(5초 캐시 — vcCollectModes 와 같은 읽기). */
+function prepFor(vcenterId, agent) { vcCollectModes(); const a = _vcModes.prep?.get(String(vcenterId ?? '')); return !!a && !!agent && a === String(agent).trim().toLowerCase(); }
+/** v3.110 시험용 — 소유 판정 두 갈래(설정 배포 대상 · 쓰기 소유). */
+export function _ownershipForTest() { return { edgeVcenterSet, agentOwnsVcenter }; }
+export function _resetVcModesForTest() { _vcModes = { at: 0, gen: -1, map: null, unreadable: null, prep: null, corp: null }; }
 
 // 위임 잡(iDRAC 스캔·캡처) reqId 소유권 판정. reqId 는 예측가능(idscan_<time>_<seq>·cap_<time>_<seq>)
 // 하므로, 개별 토큰 agent 가 남의 reqId 로 진행/결과를 위조 주입하지 못하게 막는다. 공유 CENTRAL_TOKEN
@@ -670,7 +693,8 @@ centralRouter.post('/audit-report', requireCentral(), async (req, res) => {
   try {
     const { ingestEdgeAudit } = await import('../central/edgeAudit.js');
     const b = req.body;
-    const r = ingestEdgeAudit(req.centralAuth.agent, lines, Date.now(), { batchId: typeof b.batchId === 'string' ? b.batchId.slice(0, 40) : '', recover: b.recover === true });
+    // v3.111: backfill(옛 판 엣지의 보관분 한 번 보내기 — A13) · st(엣지 보내기 상태 — A19, 중앙이 정제한다). 빈 lines 는 상태만 올리는 묶음이다.
+    const r = ingestEdgeAudit(req.centralAuth.agent, lines, Date.now(), { batchId: typeof b.batchId === 'string' ? b.batchId.slice(0, 40) : '', recover: b.recover === true, backfill: b.backfill === true, st: b.st });
     res.locals.ingestSummary = { rows: r.accepted || 0 };
     if (!r.ok) return res.status(r.code === 'full' ? 507 : 400).json(r);
     res.json(r);
@@ -679,17 +703,26 @@ centralRouter.post('/audit-report', requireCentral(), async (req, res) => {
   }
 });
 
-// v3.107(vCenter 법인 전환 1단계 — docs/design/corp-federation-vcenter): 엣지 vCenter 등록 요약(비밀 없음). 개별 토큰 전용 —
-//   이름이 인증되지 않은 공유 토큰은 받지 않는다(시안 '이름은 인증된 엣지 기준'). 1단계는 보관 · 대조 보기만(동작 변화 없음).
+// v3.107(vCenter 법인 전환 1단계 — docs/design/corp-federation-vcenter): 엣지 vCenter 등록 요약(비밀 없음).
+//   v3.111(설계 정렬): ① 중앙 등록부를 못 읽으면 503(registryUnreadable) — 요약도 받지 않고 항목을 만들거나 바꾸지 않는다(V17 · 엣지는 다음 주기에 다시 보낸다).
+//   ② 공유 토큰 요약은 403 대신 따로 받아 두고 '승인 대기 — 개별 토큰 필요' 로만 보인다(V4) — 반영 · 자동 등록 · 중앙 상태 회신은 개별 토큰만.
+//   ③ v3.110 의 '전환 중' 자동 마침은 없앴다(전환은 중앙 관리자가 '법인 관리로 전환' 으로 한다).
 centralRouter.post('/vc-registry-report', requireCentral(), async (req, res) => {
-  if (req.centralAuth.mode !== 'agent') {
-    return res.status(403).json({ ok: false, reason: '이 엔드포인트는 엣지별 개별 토큰만 허용합니다(어느 엣지의 등록인지 신뢰할 수 없습니다).' });
+  const isAgent = req.centralAuth.mode === 'agent';
+  const name = isAgent ? req.centralAuth.agent : requestedAgent(req);
+  if (!isAgent && !name) return res.status(400).json({ ok: false, code: 'need-agent', reason: '공유 토큰은 엣지 이름(agent)을 함께 보내야 합니다 — 개별 토큰을 발급하면 이름이 인증됩니다.' });
+  {
+    let le = null; try { le = vcRegistryLoadErrorFn(); } catch { le = { readError: true }; }
+    if (le) return persistent503(res).json({ ok: false, code: 'registryUnreadable', registryUnreadable: true, reason: '중앙 vCenter 등록부(vcenters.json)를 읽지 못해 등록 요약을 받지 않았습니다 — 다음 주기에 다시 보내 주세요.' });
   }
   try {
     const { ingestEdgeVcRegistry } = await import('../central/edgeVcRegistry.js');
-    const r = ingestEdgeVcRegistry(req.centralAuth.agent, req.body, Date.now());
+    const r = ingestEdgeVcRegistry(name, req.body, Date.now(), { shared: !isAgent });
     res.locals.ingestSummary = { rows: r.accepted || 0 };
     if (!r.ok) return res.status(r.code === 'unreadable' ? 503 : r.code === 'full' ? 507 : r.code === 'write-failed' ? 500 : 400).json(r);
+    if (!isAgent) return res.json({ ...r, needAgentToken: true });
+    // 반증 v3.111-V8: 요약이 바뀌면 준비 엣지 판정이 바뀐다 — 5초 캐시를 비워 다음 수신이 새 판정을 쓰게 한다.
+    if (r.changed) _vcModes = { ..._vcModes, at: 0, map: null };
     // v3.108(법인 전환 2단계): 요약이 바뀌었으면 그 엣지가 담당하는 '법인 관리' 항목의 이름 · 주소 · 위치 · 켜짐을 따라 고친다(V3).
     //   반영 실패는 요약 수신을 실패로 만들지 않는다(엣지가 다시 보낼 이유가 없다 — 다음 변경 때 다시 반영) · 콘솔에 남긴다.
     let corpSync = null;
@@ -697,17 +730,32 @@ centralRouter.post('/vc-registry-report', requireCentral(), async (req, res) => 
     if (!r.stale) {
       try {
         const { syncCorpFromEdge } = await import('../central/vcCorp.js');
-        const s2 = syncCorpFromEdge(req.centralAuth.agent);
+        const s2 = syncCorpFromEdge(name);
         corpSync = s2.ok ? { changed: s2.changed.length } : { failed: s2.code || 'error' };
         if (s2.ok && s2.changed.length) {
           // 참고(반증): 엣지가 정한 값이 중앙 등록부(핑 감시 · 지도 등이 읽는 주소)에 들어간다 — 무엇이 바뀌었는지 작업 기록에 남기고 다시 읽힌다.
-          for (const d of s2.details || []) logAudit({ user: `edge:${req.centralAuth.agent}`, action: '법인 관리 vCenter 엣지 요약 반영', target: d.id, detail: d.text, ip: req.ip || '' });
+          for (const d of s2.details || []) logAudit({ user: `edge:${name}`, action: '법인 관리 vCenter 엣지 요약 반영', target: d.id, detail: d.text, ip: req.ip || '' });
           try { (await import('../store.js')).store.refresh().catch(() => {}); } catch { /* 다음 주기 */ }
         }
-        if (!s2.ok) console.warn(`[vc-corp] ${req.centralAuth.agent} 요약 반영 실패: ${String(s2.reason || s2.code).slice(0, 160)}`);
+        if (!s2.ok) console.warn(`[vc-corp] ${name} 요약 반영 실패: ${String(s2.reason || s2.code).slice(0, 160)}`);
       } catch (e) { corpSync = { failed: 'error' }; console.warn(`[vc-corp] 요약 반영 오류: ${String(e?.message || e).slice(0, 160)}`); }
     }
-    res.json(corpSync ? { ...r, corpSync } : r);
+    // v3.109(3단계 · V1): 그 엣지에 법인 · 지역 기본값이 둘 다 있으면(v3.111 V5) 새 vCenter 를 법인 관리 항목으로 바로 만든다(비밀 없음). 실패는 수신을 실패로 만들지 않는다.
+    let corpAuto = null; let centralView;
+    if (!r.stale) {
+      try {
+        const { autoAddFromEdge, centralViewForAgent } = await import('../central/vcCorp.js');
+        const a = autoAddFromEdge(name);
+        corpAuto = a.ok ? { added: a.added.length, ...(a.blocked ? { blocked: a.blocked } : {}) } : { failed: a.code || 'error' };
+        if (a.ok && a.added.length) {
+          for (const x of a.added) logAudit({ user: `edge:${name}`, action: 'vCenter 법인 관리 자동 등록', target: x.id, detail: `엣지 기본값으로 등록 · ${capStr(x.name, 80)} · ${capStr(x.host, 120)}${a.dcFailed.some((d) => d.id === x.id) ? ' · 법인 배정 실패' : ''}`, ip: req.ip || '' });
+          try { (await import('../store.js')).store.refresh().catch(() => {}); } catch { /* 다음 주기 */ }
+        }
+        if (!a.ok) console.warn(`[vc-corp] ${name} 자동 등록 실패: ${String(a.reason || a.code).slice(0, 160)}`);
+        centralView = centralViewForAgent(name);
+      } catch (e) { corpAuto = { failed: 'error' }; console.warn(`[vc-corp] 자동 등록 오류: ${String(e?.message || e).slice(0, 160)}`); }
+    }
+    res.json({ ...r, ...(corpSync ? { corpSync } : {}), ...(corpAuto ? { corpAuto } : {}), ...(centralView ? { centralView } : {}) });
   } catch (e) {
     res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
   }
@@ -1074,7 +1122,15 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
   // (엣지 A 가 남의 vCenter 스냅샷을 위조·블랭킹하는 것을 차단. 공유 토큰은 agent 가 없어 검사 생략 —
   //  완전 봉인은 CENTRAL_REQUIRE_AGENT_TOKEN=true.)
   let handover = null;
-  if (req.centralAuth.mode === 'agent') {
+  // 반증 v3.111-V5: 법인 관리 항목은 담당 엣지(corpAgent)만 보낸다 — 먼저 올린 다른 엣지가 주인이 되어 담당 엣지를 영구히 막던 결함(TOFU).
+  //   담당 엣지면 옛 주인(이관 전 엣지 등)과 상관없이 받는다(엣지 이관 V10 — 다음 push 의 주인이 담당 엣지가 된다).
+  const corpOwner = req.centralAuth.mode === 'agent' ? corpAgentOf(b.vcenterId) : '';
+  if (corpOwner && corpOwner !== agent.toLowerCase()) {
+    const reason = `vcenterId '${String(b.vcenterId).slice(0, 128)}' 는 법인 관리 항목이고 담당 엣지는 '${corpOwner}' 입니다 — 다른 엣지는 보낼 수 없습니다(담당을 바꾸려면 설정 › 엣지 이관).`;
+    res.locals.ingestReject = { kind: REJECT_KIND.OWNER, reason, vcenterId: String(b.vcenterId).slice(0, 128) };
+    return res.status(403).json({ ok: false, reason, owner: corpOwner });
+  }
+  if (req.centralAuth.mode === 'agent' && !corpOwner) {
     const cur = getInventory(String(b.vcenterId));
     const owner = cur?.agent || '';
     if (owner && owner.toLowerCase() !== agent.toLowerCase()) {
@@ -1117,7 +1173,8 @@ centralRouter.post('/inventory', requireCentral(), (req, res) => {
   //   예전에는 엣지가 중앙 직접 수집 vCenter id 로 인벤토리를 저장하고 소유자로 기록돼, curuser-config·vmseries-config 가
   //   그 vCenter 의 설정을 엣지로 내려보냈다. ⚠ mock 판정 **뒤**에 둔다 — 목 폴백 거부의 종류(MOCK)가 바뀌지 않게(v2.570).
   //   등록부에 없는 id 는 여기서 막지 않는다(형제 판정·기존 흐름과 같은 기준 — 위임 인벤토리 캐시가 등록부에 없는 id 를 매 주기 지운다).
-  const invDeny = edgeVcWriteDenied(b.vcenterId);
+  // v3.111 전환 절차 나 2단계: 중앙 직접 수집 vCenter 라도 그 준비 엣지의 인벤토리는 받아 둔다(수량 대조 — 스냅샷은 전환할 때까지 중앙 수집분을 쓴다 · store.js 는 site 항목만 엣지 자료를 싣는다). 개별 토큰만.
+  const invDeny = req.centralAuth.mode === 'agent' && prepFor(b.vcenterId, agent) ? null : edgeVcWriteDenied(b.vcenterId);
   if (invDeny) {
     res.locals.ingestReject = { kind: REJECT_KIND.OWNER, reason: invDeny, vcenterId: String(b.vcenterId).slice(0, 128) };
     return res.status(403).json({ ok: false, reason: invDeny });
@@ -1556,7 +1613,9 @@ export const EDGE_CONFIG_HOLD_MS = EDGE_CONFIG_HOLD_MAX_MS;
  *   엣지 pull 이 '대상 0' 을 200 으로 받아 그 주기 수집을 멈췄다. 등록부를 못 읽으면 캐시 소유만 쓴다.
  */
 function edgeVcenterSet(agentLower) {
-  const mine = new Set(listInventory().filter((e) => String(e.agent || '').toLowerCase() === agentLower).map((e) => String(e.vcenterId)));
+  // v3.110(반증 1 · 5): 중앙 직접 수집(direct) vCenter 의 남은 소유는 빼고 센다 — 전환 취소 · 표지 떨어짐 · 되돌림 뒤 curuser · vmseries 설정이 그 엣지로 나갔다.
+  const modes = vcCollectModes();
+  const mine = new Set(listInventory().filter((e) => String(e.agent || '').toLowerCase() === agentLower && modes?.get(String(e.vcenterId)) !== 'direct').map((e) => String(e.vcenterId)));
   if (!agentLower) return mine;
   try {
     for (const v of loadVcenterConfig().vcenters || []) {

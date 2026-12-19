@@ -5,6 +5,7 @@ import { fullScopeOnlyWith } from '../admin/shared.js';
 import { requireRole, requirePerm } from '../../auth/auth.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
+import { auditChangeFields, withSecretChanges } from '../../auditChange.js';   // v3.111 A1 · A2 — 등록부 전 · 후 값(비밀은 '바뀜' 만)
 import { STORAGE_TYPES, collectMethodsFor, normalizeCollectMethod } from '../../storage/types.js';
 import { listDevices, listDevicesWithSecrets, saveDevice, deleteDevice, deviceInputIssue, getDeviceWithSecret, registryLoadError, storageAccessMoved, registryWriteRefusal } from '../../storage/registry.js';
 import { requireSettingsOwner } from '../admin/shared.js';
@@ -232,10 +233,14 @@ api.post('/tools/storage/test', adminOnly, fullScopeOnly, textFields('type'), as
   });
 });
 
+// v3.111 A1 · A2: 등록부 레코드의 전 값(못 읽으면 null — 그때는 전 값 없이 후 값만)
+const storageDevRecOf = (id) => { if (!id) return null; try { return listDevices().find((d) => d.id === String(id)) || null; } catch { return null; } };
 api.post('/tools/storage/devices', adminOnly, fullScopeOnly, (req, res) => {
   try {
-    const d = saveDevice(req.body || {});
-    logAudit({ user: req.user?.username, action: '스토리지 장비 저장', target: `${d.type}/${d.name}`, detail: `${d.host} · 수집=${d.agent || '중앙'}` });
+    const prevDev = storageDevRecOf((req.body || {}).id);
+    // v3.111 3차 반증 3: 비밀 '(바뀜)' 은 등록부가 실제로 저장한 키(changedSecrets)만 — 요청 본문 추정 금지. 목록은 응답에 싣지 않는다.
+    const { changedSecrets = [], ...d } = saveDevice(req.body || {});
+    logAudit({ user: req.user?.username, action: '스토리지 장비 저장', target: `${d.type}/${d.name}`, detail: `${d.host} · 수집=${d.agent || '중앙'}`, ...withSecretChanges(auditChangeFields(prevDev, d), {}, [], [...changedSecrets, ...(d.droppedSecrets || [])]) });
     res.status(201).json({ ok: true, device: d });
     // v2.522: 중복 거부는 **충돌 장비를 함께** 내려준다 — 화면이 '그 장비 보기'로 필터를 풀고
     // 데려간다(사유만 주면 13개 법인·42대에서 사용자가 찾을 수 없다는 실제 신고).
@@ -245,9 +250,10 @@ api.post('/tools/storage/devices', adminOnly, fullScopeOnly, (req, res) => {
 api.delete('/tools/storage/devices/:id', adminOnly, fullScopeOnly, (req, res) => {
   const refused = registryWriteRefusal();   // 결정(78 남긴 것 ①): 읽기 오류 중에는 409(읽지 못한 빈 목록으로 '없음' 을 답하지 않는다)
   if (refused) return res.status(409).json(refused);
+  const prevDev = storageDevRecOf(req.params.id);
   if (!deleteDevice(req.params.id)) return res.status(404).json({ ok: false, reason: '장비를 찾을 수 없습니다.' });
   dropSnapshot(req.params.id); // 지운 장비의 낡은 스냅샷이 화면에 유령으로 남지 않게
-  logAudit({ user: req.user?.username, action: '스토리지 장비 삭제', target: req.params.id });
+  logAudit({ user: req.user?.username, action: '스토리지 장비 삭제', target: req.params.id, ...(prevDev ? auditChangeFields(prevDev, null) : {}) });
   res.json({ ok: true });
 });
 

@@ -40,12 +40,16 @@ export function resultText(r) {
 /**
  * 고른 장비 중 새 담당이 받지 못하는 종류의 안내 줄(서버 refuseKindFor 와 같은 규칙 — 서버가 다시 판정한다, 이것은 미리 알리기).
  * @param {{kind:string}[]} picked 고른 장비
- * @param {{veeam?:{state:string,reason?:string}, cvp?:{state:string,reason?:string}}|undefined} accepts 새 담당의 받기 상태(중앙이면 undefined)
+ * @param {{veeam?:{state:string,reason?:string}, cvp?:{state:string,reason?:string}, vcenter?:{state:string,reason?:string}}|undefined} accepts 새 담당의 받기 상태(중앙이면 undefined)
+ * @param {{toCentral?:boolean}} [opt] 새 담당이 중앙이면 true — 법인 관리 vCenter 는 중앙으로 옮기지 않는다
  */
-export function acceptNotes(picked, accepts, kindLabel = {}) {
-  if (!accepts) return [];
+export function acceptNotes(picked, accepts, kindLabel = {}, { toCentral = false } = {}) {
   const kinds = new Set((picked || []).map((d) => d.kind));
+  // v3.111 V10: 법인 관리 vCenter 는 중앙 직접으로 옮기지 않는다(서버 refuseKindFor 와 같은 규칙 — 되돌림은 vCenter 설정의 '중앙 관리로 되돌림').
+  if (toCentral) return kinds.has('vcenter') ? [`${kindLabel.vcenter || 'vCenter(법인 관리)'}: 옮기지 않습니다 — 중앙 직접으로는 옮기지 않습니다. vCenter 설정의 ‘중앙 관리로 되돌림’ 을 쓰세요(비밀번호를 다시 넣어야 합니다).`] : [];
+  if (!accepts) return [];
   const out = [];
+  if (kinds.has('vcenter') && accepts.vcenter?.state !== 'ok') out.push(`${kindLabel.vcenter || 'vCenter(법인 관리)'}: 옮기지 않습니다 — ${accepts.vcenter?.reason || '받을 수 없는 엣지입니다.'}`);
   if (kinds.has('veeam') && accepts.veeam?.state !== 'ok') out.push(`${kindLabel.veeam || 'Veeam'}: 옮기지 않습니다 — ${accepts.veeam?.reason || '받을 수 없는 엣지입니다.'}`);
   if (kinds.has('cvp') && accepts.cvp?.state === 'no') out.push(`${kindLabel.cvp || 'CVP'}: 옮기지 않습니다 — ${accepts.cvp.reason}`);
   else if (kinds.has('cvp') && accepts.cvp?.state === 'unknown-version') out.push(`${kindLabel.cvp || 'CVP'}: ${accepts.cvp.reason}`);

@@ -457,6 +457,14 @@ test('E1 콘솔 출력 · 설정 폴더(감사 로그 포함)에 세션 토큰 �
   const audit = files.find((f) => f.endsWith('audit.ndjson'));
   assert.ok(audit, '감사 로그가 쓰였어야 한다(발급은 감사 대상이다)');
   assert.match(fs.readFileSync(audit, 'utf8'), /\/api\/remote\/ws-ticket/, '티켓 발급이 감사 로그에 남아야 한다');
+  // v3.111 A9(결정 D11 '원격 접속'): WS 게이트웨이의 연결 거부 · 수립도 감사에 남는다(예전 0건) — 대상(매핑 → 호스트:포트)과 함께.
+  const aud = fs.readFileSync(audit, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.ok(aud.some((e) => e.action === '원격 SSH 연결 (거부)' && e.result === 'denied' && e.status === '401'), '업그레이드 거부(401)가 남아야 한다');
+  assert.ok(aud.some((e) => e.action === '원격 SSH 연결 (거부)' && e.status === '403'), '권한 없는 계정의 업그레이드 거부(403)');
+  // RDP: 매핑을 찾은 단계의 줄은 대상 = '매핑 id → 호스트:포트'(가짜 guacd 는 ready 를 보내지 않아 '수립' 줄은 단위 시험 auditCoverage3111 이 본다)
+  const rdp = aud.filter((e) => e.action.startsWith('원격 RDP 연결'));
+  assert.ok(rdp.some((e) => /^매핑 \S+ → \S+:\d+$/.test(e.target)), `RDP 대상: ${rdp.map((e) => e.target).join(' | ')}`);
+  assert.ok(!rdp.some((e) => e.status === '401' && /\(없음\)$/.test(e.target)), '업그레이드 단계(매핑을 찾기 전) 거부에 매핑 없음이라 적지 않는다');
   for (const s of SECRETS) {
     assert.ok(!logged.includes(s), `콘솔 출력에 토큰/티켓이 찍혔다: ${s.slice(0, 12)}…`);
     for (const f of files) assert.ok(!fs.readFileSync(f, 'utf8').includes(s), `${path.basename(f)} 에 토큰/티켓이 남았다: ${s.slice(0, 12)}…`);
@@ -502,7 +510,7 @@ test('F1 web/src 전체 — 세션 토큰을 주소(WebSocket · EventSource · 
   // 원격 콘솔은 토큰을 읽지도 않는다 — 티켓만 쓴다
   const con = stripComments(fs.readFileSync(path.join(WEB, 'remote/RemoteConsole.jsx'), 'utf8'));
   assert.doesNotMatch(con, /getToken/);
-  assert.match(con, /wst = await requestWsTicket\(postJson\)[\s\S]{0,700}new WebSocket\(sshWsUrl\(location, wst\)\)/, 'SSH 는 티켓을 받은 뒤에 WS 를 연다');
+  assert.match(con, /wst = await requestWsTicket\(postJson(?:, mapping\.id)?\)[\s\S]{0,700}new WebSocket\(sshWsUrl\(location, wst\)\)/, 'SSH 는 티켓을 받은 뒤에 WS 를 연다');
   assert.match(con, /new URLSearchParams\(\{ \[WS_TICKET_PARAM\]: wst, mappingId: mapping\.id,/, 'RDP 연결 쿼리는 wst 를 싣는다');
   assert.match(con, /if \(!wst\) \{ setStatus\(/, 'WS 티켓이 없으면 접속하지 않는다(토큰 폴백 없음)');
 });
