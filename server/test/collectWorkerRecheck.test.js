@@ -257,6 +257,44 @@ test('감독 — 포탈이 끝나는 중에는 꺼짐으로 답하지 않는다(
   await c.clock.advance(2_100);
   assert.equal(c.f.made.length, 2);
 
+  // 2026-12-19: run() 이 준비를 기다리는 기본 상한은 감독 의존값 readyWaitMs(운영 10초 — 실제 작업자 시험은 CALM_BOOT 로 넉넉히 · _collectWorkerPing.js) · 일마다 opts 가 우선
+  const settle = (p) => { const o = { done: false, v: null }; p.then((v) => { o.done = true; o.v = v; }); return o; };
+  const rw = mk();
+  rw.sup.ensure('w');
+  const w10 = settle(rw.sup.run('w', 'x', {}).catch((e) => e));
+  await rw.clock.advance(9_900);
+  assert.equal(w10.done, false, '운영 기본 10초 전에는 기다린다');
+  await rw.clock.advance(200);
+  assert.deepEqual({ done: w10.done, code: w10.v?.code, msg: /10초 안에 준비되지 않았습니다/.test(w10.v?.message) }, { done: true, code: 'WORKER_UNAVAILABLE', msg: true });
+  const rw3 = mk({ readyWaitMs: 3_000 });
+  rw3.sup.ensure('w');
+  const w3 = settle(rw3.sup.run('w', 'x', {}).catch((e) => e));
+  const w1 = settle(rw3.sup.run('w', 'x', {}, { readyWaitMs: 1_000 }).catch((e) => e));
+  await rw3.clock.advance(1_100);
+  assert.deepEqual({ w1: w1.done && /1초 안에/.test(w1.v?.message), w3: w3.done }, { w1: true, w3: false }, '일마다 준 값이 감독 의존값보다 먼저');
+  await rw3.clock.advance(2_000);
+  assert.ok(w3.done && /3초 안에 준비되지 않았습니다/.test(w3.v?.message), String(w3.v?.message));
+
+  // 2026-12-19 반증 3차: 포탈 종료의 상한도 한 바퀴 넘긴 뒤에 판정한다 — 상한 타이머와 같은 바퀴에 이미 와 있는 exit 를 '확인하지 못함'(false)으로 답하지 않게
+  //   (이벤트 루프가 상한보다 길게 막혔다 풀리면 타이머 단계가 exit 처리보다 먼저 돈다 — 상한 콜백 바로 뒤에 끝남을 내어 그 순서를 만든다)
+  let hold = null; let capFired = 0;
+  const sh = mk({ stopKillMs: 100, setTimeout: (fn, ms) => hold.clock.setTimeout(ms === 1_600 ? () => { capFired += 1; fn(); hold.f.last().end(null, 'SIGKILL'); } : fn, ms) });
+  hold = sh;
+  sh.sup.ensure('w'); sh.f.last().ready();
+  const shd = settle(sh.sup.shutdown());
+  await sh.clock.advance(1_700);
+  assert.equal(capFired, 1, '종료 상한 타이머(stopKillMs + 1_500)를 찾았다 — 공식이 바뀌면 이 시험도 함께 고친다');
+  assert.deepEqual(sh.f.last().killed, ['SIGTERM', 'SIGKILL']);
+  assert.deepEqual({ done: shd.done, v: shd.v }, { done: true, v: true }, '같은 바퀴에 온 끝남은 확인한 것이다');
+  // 끝남이 끝내 오지 않으면 상한에서 false(포탈 종료가 매달리지 않는다)
+  const sh2 = mk({ stopKillMs: 100 });
+  sh2.sup.ensure('w'); sh2.f.last().ready();
+  const shd2 = settle(sh2.sup.shutdown());
+  await sh2.clock.advance(1_500);
+  assert.equal(shd2.done, false);
+  await sh2.clock.advance(200);
+  assert.deepEqual({ done: shd2.done, v: shd2.v }, { done: true, v: false });
+
   // N06: 멈춘 작업자를 끄는 도중에 다시 켜도(대상 수가 줄었다 늘어난 경우) 멈춤이 풀리지 않는다 — 사람의 '다시 시도' 만 푼다
   const d = mk({ haltAfter: 2 });
   d.sup.ensure('w'); d.f.last().ready(); d.f.last().end(1, null); await d.clock.advance(2_100); d.f.last().ready(); d.f.last().end(1, null);
@@ -395,8 +433,8 @@ function fakeSup() {
     stop: async (n) => { s.stopped.push(n); s.states.delete(n); return true; },
     resume: () => true,
     status: () => [...s.states.values()],
-    run: async (name, task, args) => {
-      s.runs.push({ name, task, args });
+    run: async (name, task, args, opts) => {
+      s.runs.push({ name, task, args, opts });
       const m = s.mode.get(args.vc.id) || s.mode.get('*') || 'ok';
       if (typeof m === 'function') return m(name, args);
       if (m === 'gone') throw Object.assign(new Error(`수집 작업자 ${name}: 일을 끝내기 전에 끝났습니다(SIGKILL)`), { code: 'WORKER_GONE' });
@@ -565,6 +603,9 @@ test('배분 — 적재의 배선: vcinfo 는 포탈 캐시에 · 상태 줄은 
   assert.equal(sup.runs.at(-1).args.gpuForce, false);
   forced = true; await disp.collectVcenter(reg[0]);
   assert.equal(sup.runs.at(-1).args.gpuForce, true);
+  // 2026-12-19: 배분은 작업자 준비를 운영 5초만 기다리고(넘기면 그 주기는 작업자 장애 — 유예) 다시 띄우기 대기 중이면 곧바로 넘긴다 · 시험은 CALM_BOOT 로 넉넉히 주입한다
+  assert.equal(disp.READY_WAIT_MS, 5_000);
+  assert.deepEqual({ wait: sup.runs.at(-1).opts?.readyWaitMs, fast: sup.runs.at(-1).opts?.failFastOnBackoff }, { wait: disp.READY_WAIT_MS, fast: true });
   const task = src('collectWorker/tasks/vcenterCollect.js');
   assert.match(task, /if \(args\.gpuForce === true\) forceGpuUtilCollect\(\);[\s\S]*finally \{\s*if \(args\.gpuForce === true\) clearGpuUtilForce\(\);/);
   // M55: 작업자는 받은 목록(known)으로 구성 캐시를 맞춘다 — 목록은 그 작업자의 것만(id · 접속처)

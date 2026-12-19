@@ -57,6 +57,12 @@ async function run(m) {
   try {
     const fn = await resolveTask(m.task);
     if (!fn) throw Object.assign(new Error(`작업자가 모르는 일입니다: ${m.task}`), { code: 'WORKER_UNKNOWN_TASK' });
+    // 일 이름을 푸는 동안(위 await) 중단이 먼저 왔으면 일을 시작하지 않는다(2026-12-19). 작업자가 바빠 '일' 과 '중단' 이 한 번에 읽히면
+    //   중단이 이 await 사이에 처리된다. 'abort' 이벤트는 한 번만 나므로, 끊긴 신호를 받은 일이 listener 만 달면 영영 듣지 못하고 끝까지 돈다 —
+    //   포탈은 그 일을 이미 버렸고(시한 · 중단) 직접 수집으로 갔을 수 있어 같은 대상을 둘이 수집한다. 지금의 vCenter 수집은 신호를 fetch 에 넘겨
+    //   곧바로 실패하지만, 일마다 그것을 기억하게 두지 않는다(SSH 처럼 신호를 받지 않는 접속을 옮길 때의 함정). 회귀 collectWorkerSupervisor '시작하기 전에'.
+    //   이 가드는 **시작 전** 틈만 닫는다 — 시작한 뒤에 온 중단은 일이 들어야 한다(신호를 받지 않는 접속은 abort 에 세션을 닫고, listener 를 달기 전에 signal.aborted 부터 볼 것).
+    if (ac.signal.aborted) throw ac.signal.reason instanceof Error ? ac.signal.reason : Object.assign(new Error('중단됨'), { name: 'AbortError' });
     const value = await fn(m.args, { signal: ac.signal, worker: NAME });
     // 통로는 JSON 이다 — 옮기면 조용히 달라지는 값(Map · Date · typed array …)과 너무 큰 결과는 여기서 던진다 → 아래 오류 결과(조용히 사라지거나 바뀌지 않는다).
     checkResult(value, { max: RESULT_MAX });

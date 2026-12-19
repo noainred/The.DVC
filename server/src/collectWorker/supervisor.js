@@ -55,6 +55,7 @@ export const HALT_LONG_WINDOW_MS = 60 * 60_000;
 /** 끄기(stop)가 '끝났다' 를 기다리는 상한 — SIGKILL 뒤에도 끝남을 못 보면(죽일 수 없는 상태) 여기서 풀고 false 로 답한다(재점검 반증 E-3: 상한이 없어 수집 주기가 매달렸다). */
 export const STOP_CONFIRM_MS = 5_000;
 const READY_TIMEOUT_MS = 15_000;             // 띄운 뒤 'ready' 를 이만큼 기다린다(넘으면 끝내고 다시)
+const RUN_READY_WAIT_MS = 10_000;            // run() 이 준비를 기다리는 기본 상한(부른 쪽이 opts.readyWaitMs 로 바꾼다 — vCenter 배분은 5초). 시험은 deps.readyWaitMs 로 넉넉히(2026-12-19)
 const PING_MS = 10_000;
 const PING_MISSES = 3;
 const STOP_KILL_MS = 1_500;                  // 끝낼 때 SIGTERM 뒤 SIGKILL 까지
@@ -123,7 +124,7 @@ export function nextBackoff(prev) { return Math.min(BACKOFF_MAX_MS, Math.max(BAC
 
 const REAL_DEPS = () => ({
   fork: nodeFork, now: () => Date.now(), setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, log: console, env: process.env, execArgv: process.execArgv,
-  childPath: CHILD_PATH, readyTimeoutMs: READY_TIMEOUT_MS, pingMs: PING_MS, pingMisses: PING_MISSES, stopKillMs: STOP_KILL_MS,
+  childPath: CHILD_PATH, readyTimeoutMs: READY_TIMEOUT_MS, readyWaitMs: RUN_READY_WAIT_MS, pingMs: PING_MS, pingMisses: PING_MISSES, stopKillMs: STOP_KILL_MS,
   backoffMinMs: BACKOFF_MIN_MS, haltAfter: HALT_AFTER, haltWindowMs: HALT_WINDOW_MS, stableMs: STABLE_MS, testTasks: false,
   haltLongAfter: HALT_LONG_AFTER, haltLongWindowMs: HALT_LONG_WINDOW_MS, stopConfirmMs: STOP_CONFIRM_MS,
   // 작업자의 물음 · 알림을 처리하는 곳(포탈 쪽 등록부). 처음 올 때 싣는다 — 이 '틀' 이 판정 모듈(장비 신뢰 · 감사 로그)을 미리 끌어오지 않게.
@@ -577,7 +578,7 @@ export function createSupervisor(over = {}) {
      * 작업자에게 일을 맡긴다. 결과로 풀리거나, 일의 오류(같은 name · code · status) · WorkerGoneError(끝남) · WorkerUnavailableError(멈춤 · 꺼짐) · AbortError(signal)로 거절된다.
      * @param {{signal?:AbortSignal, timeoutMs?:number, readyWaitMs?:number}} [opts]
      */
-    async run(name, task, args, { signal = null, timeoutMs = 0, readyWaitMs = 10_000, failFastOnBackoff = false } = {}) {
+    async run(name, task, args, { signal = null, timeoutMs = 0, readyWaitMs = deps.readyWaitMs ?? RUN_READY_WAIT_MS, failFastOnBackoff = false } = {}) {
       // 포탈이 끝나는 중에는 어떤 일도 새로 맡기지 않고, '끝난 것이 확정' 으로도 답하지 않는다(부른 쪽이 직접 수집을 시작하지 않게 — 재점검 동시성 3).
       if (shuttingDown) throw new WorkerUnavailableError(`수집 작업자 ${name}: 포탈이 끝나는 중입니다`, name, 'not-ready');
       const w = workers.get(name);
@@ -637,7 +638,9 @@ export function createSupervisor(over = {}) {
     async shutdown() {
       shuttingDown = true;
       // 끝난 것을 확인하되 **붙잡히지 않는다**(점검 S-I4): SIGKILL 뒤에도 close 가 오지 않는 경우(좀비 · 닫히지 않는 출력)에 포탈 종료가 매달리지 않게 상한을 둔다.
-      const cap = new Promise((r) => { unref(deps.setTimeout(() => r(false), deps.stopKillMs + 1_500)); });
+      //   상한도 한 바퀴 넘긴 뒤에 판정한다(stop 의 상한과 같은 까닭 — 포탈이 상한보다 길게 막혔다 풀리면 타이머 단계가 이미 와 있는 exit 보다 먼저 돌아
+      //   끝난 작업자를 '확인하지 못함'(false)으로 답했다 · 2026-12-19 반증 3차. 회귀 collectWorkerRecheck).
+      const cap = new Promise((r) => { unref(deps.setTimeout(() => deps.setImmediate(() => r(false)), deps.stopKillMs + 1_500)); });
       const done = Promise.all([...workers.keys()].map((n) => this.stop(n))).then((oks) => oks.every((x) => x === true));
       return Promise.race([done, cap]);
     },

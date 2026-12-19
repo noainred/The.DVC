@@ -30,17 +30,19 @@ process.env.AUTH_ENABLED = 'false';
 const { createSupervisor, permissionArgv, childExecArgv } = await import('../src/collectWorker/supervisor.js');
 const wm = await import('../src/util/workerMode.js');
 const aw = await import('../src/util/atomicWrite.js');
+const { CALM_PING, CALM_BOOT } = await import('./_collectWorkerPing.js');
 
 const keepAlive = setInterval(() => {}, 1_000);
 const quiet = { warn() {}, error() {}, log() {} };
 const sups = [];
-const mkSup = (over = {}) => { const s = createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, pingMs: 200, ...over }); sups.push(s); return s; };
+const mkSup = (over = {}) => { const s = createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, ...CALM_PING, ...CALM_BOOT, ...over }); sups.push(s); return s; };
 after(async () => {
   clearInterval(keepAlive);
   for (const s of sups) { try { await s.shutdown(); } catch { /* */ } }
   fs.rmSync(DIR, { recursive: true, force: true });
 });
-const until = async (fn, ms = 8_000) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, 25)); } };
+// 기다림의 상한은 실패를 가르는 데만 쓴다(정상이면 곧 풀린다) — 작업자 기동이 들어간 기다림이 많고, 바쁜 러너에서는 기동만 5초를 넘는다(2026-12-19 굶김 실측).
+const until = async (fn, ms = 60_000) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, 25)); } };
 
 test('작업자 프로세스 안의 쓰기는 모두 거절된다 — 폴더에 아무것도 생기지 않고 읽기는 된다', async () => {
   const W = path.join(DIR, 'w1'); fs.mkdirSync(W);
@@ -105,7 +107,7 @@ test('작업자 표지는 child.js 가 켠다 — 포탈 환경의 COLLECT_WORKE
 });
 
 test('작업자 안의 감사 줄은 포탈이 남긴다(작업자 이름과 함께) — 작업자는 감사 파일에 직접 쓰지 않는다', async () => {
-  const sup = createSupervisor({ testTasks: true, log: quiet });   // 실제 등록부(notes.js)로 처리한다
+  const sup = createSupervisor({ testTasks: true, log: quiet, ...CALM_PING, ...CALM_BOOT });   // 실제 등록부(notes.js)로 처리한다
   sups.push(sup);
   sup.ensure('aud');
   const tag = `작업자감사-${process.pid}`;
