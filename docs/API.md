@@ -469,8 +469,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/collectors/set-password` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `textFields` | [server/src/routes/admin/collectorsDc.js:392](../server/src/routes/admin/collectorsDc.js#L392) |
 | POST | `/collectors/test` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/collectorsDc.js:752](../server/src/routes/admin/collectorsDc.js#L752) |
 | POST | `/collectors/upgrade` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:731](../server/src/routes/admin/collectorsDc.js#L731) |
-| GET | `/data-source` | 역할 `admin` | [server/src/routes/admin/vcenters.js:117](../server/src/routes/admin/vcenters.js#L117) |
-| PUT | `/data-source` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:122](../server/src/routes/admin/vcenters.js#L122) |
+| GET | `/data-source` | 역할 `admin` | [server/src/routes/admin/vcenters.js:132](../server/src/routes/admin/vcenters.js#L132) |
+| PUT | `/data-source` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:137](../server/src/routes/admin/vcenters.js#L137) |
 | GET | `/datacenter-order` | 역할 `admin` | [server/src/routes/admin/collectorsDc.js:622](../server/src/routes/admin/collectorsDc.js#L622) |
 | PUT | `/datacenter-order` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:635](../server/src/routes/admin/collectorsDc.js#L635) |
 | GET | `/datacenters` | 역할 `admin` | [server/src/routes/admin/collectorsDc.js:472](../server/src/routes/admin/collectorsDc.js#L472) |
@@ -789,27 +789,27 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/users/:username/totp/begin` | 역할 `admin` | [server/src/routes/admin/users.js:304](../server/src/routes/admin/users.js#L304) |
 | POST | `/users/:username/totp/confirm` | 역할 `admin` | [server/src/routes/admin/users.js:311](../server/src/routes/admin/users.js#L311) |
 | POST | `/users/:username/totp/disable` | 역할 `admin` | [server/src/routes/admin/users.js:323](../server/src/routes/admin/users.js#L323) |
-| GET | `/vcenter-edge-registry` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:160](../server/src/routes/admin/vcenters.js#L160) |
-| DELETE | `/vcenter-edge-registry/:agent` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:290](../server/src/routes/admin/vcenters.js#L290) |
-| POST | `/vcenter-edge-registry/approve` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:254](../server/src/routes/admin/vcenters.js#L254) |
-| POST | `/vcenter-edge-registry/convert` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:189](../server/src/routes/admin/vcenters.js#L189) |
-| DELETE | `/vcenter-edge-registry/defaults/:agent` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:247](../server/src/routes/admin/vcenters.js#L247) |
-| PUT | `/vcenter-edge-registry/defaults/:agent` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:232](../server/src/routes/admin/vcenters.js#L232) |
-| POST | `/vcenter-edge-registry/dismiss` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:268](../server/src/routes/admin/vcenters.js#L268) |
-| POST | `/vcenter-edge-registry/remove-deleted` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:278](../server/src/routes/admin/vcenters.js#L278) |
-| POST | `/vcenter-edge-registry/revert` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:211](../server/src/routes/admin/vcenters.js#L211) |
-| GET | `/vcenter-order` | 역할 `admin` | [server/src/routes/admin/vcenters.js:369](../server/src/routes/admin/vcenters.js#L369) |
-| PUT | `/vcenter-order` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:378](../server/src/routes/admin/vcenters.js#L378) |
+| GET | `/vcenter-edge-registry` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:175](../server/src/routes/admin/vcenters.js#L175) |
+| DELETE | `/vcenter-edge-registry/:agent` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:305](../server/src/routes/admin/vcenters.js#L305) |
+| POST | `/vcenter-edge-registry/approve` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:269](../server/src/routes/admin/vcenters.js#L269) |
+| POST | `/vcenter-edge-registry/convert` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:204](../server/src/routes/admin/vcenters.js#L204) |
+| DELETE | `/vcenter-edge-registry/defaults/:agent` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:262](../server/src/routes/admin/vcenters.js#L262) |
+| PUT | `/vcenter-edge-registry/defaults/:agent` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:247](../server/src/routes/admin/vcenters.js#L247) |
+| POST | `/vcenter-edge-registry/dismiss` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:283](../server/src/routes/admin/vcenters.js#L283) |
+| POST | `/vcenter-edge-registry/remove-deleted` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:293](../server/src/routes/admin/vcenters.js#L293) |
+| POST | `/vcenter-edge-registry/revert` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:226](../server/src/routes/admin/vcenters.js#L226) |
+| GET | `/vcenter-order` | 역할 `admin` | [server/src/routes/admin/vcenters.js:384](../server/src/routes/admin/vcenters.js#L384) |
+| PUT | `/vcenter-order` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:393](../server/src/routes/admin/vcenters.js#L393) |
 | GET | `/vcenter/relay-test` | 역할 `admin` | [server/src/routes/admin/statusTools.js:102](../server/src/routes/admin/statusTools.js#L102) |
-| GET | `/vcenters` | 역할 `admin` | [server/src/routes/admin/vcenters.js:134](../server/src/routes/admin/vcenters.js#L134) |
-| POST | `/vcenters` | 역할 `admin` · `fleetWideOnly` · `textFields` | [server/src/routes/admin/vcenters.js:301](../server/src/routes/admin/vcenters.js#L301) |
-| DELETE | `/vcenters/:id` | 역할 `admin` | [server/src/routes/admin/vcenters.js:318](../server/src/routes/admin/vcenters.js#L318) |
-| PUT | `/vcenters/:id` | 역할 `admin` | [server/src/routes/admin/vcenters.js:309](../server/src/routes/admin/vcenters.js#L309) |
+| GET | `/vcenters` | 역할 `admin` | [server/src/routes/admin/vcenters.js:149](../server/src/routes/admin/vcenters.js#L149) |
+| POST | `/vcenters` | 역할 `admin` · `fleetWideOnly` · `textFields` | [server/src/routes/admin/vcenters.js:316](../server/src/routes/admin/vcenters.js#L316) |
+| DELETE | `/vcenters/:id` | 역할 `admin` | [server/src/routes/admin/vcenters.js:333](../server/src/routes/admin/vcenters.js#L333) |
+| PUT | `/vcenters/:id` | 역할 `admin` | [server/src/routes/admin/vcenters.js:324](../server/src/routes/admin/vcenters.js#L324) |
 | POST | `/vcenters/import` | 역할 `admin` · `csvPerm` · `fleetOnly` | [server/src/routes/admin/nsxImport.js:98](../server/src/routes/admin/nsxImport.js#L98) |
 | POST | `/vcenters/import-file` | 역할 `admin` · `csvPerm` · `fleetOnly` | [server/src/routes/admin/nsxImport.js:115](../server/src/routes/admin/nsxImport.js#L115) |
 | GET | `/vcenters/import-suggestions` | 역할 `admin` · `csvPerm` | [server/src/routes/admin/nsxImport.js:107](../server/src/routes/admin/nsxImport.js#L107) |
-| POST | `/vcenters/test` | 역할 `admin` | [server/src/routes/admin/vcenters.js:330](../server/src/routes/admin/vcenters.js#L330) |
-| POST | `/vcenters/test-all` | 역할 `admin` | [server/src/routes/admin/vcenters.js:347](../server/src/routes/admin/vcenters.js#L347) |
+| POST | `/vcenters/test` | 역할 `admin` | [server/src/routes/admin/vcenters.js:345](../server/src/routes/admin/vcenters.js#L345) |
+| POST | `/vcenters/test-all` | 역할 `admin` | [server/src/routes/admin/vcenters.js:362](../server/src/routes/admin/vcenters.js#L362) |
 | POST | `/vclogs/collect` | 역할 `admin` | [server/src/routes/admin/backupNetSec.js:268](../server/src/routes/admin/backupNetSec.js#L268) |
 | PUT | `/vclogs/settings` | 역할 `admin` | [server/src/routes/admin/backupNetSec.js:248](../server/src/routes/admin/backupNetSec.js#L248) |
 | GET | `/vclogs/status` | 역할 `admin` | [server/src/routes/admin/backupNetSec.js:245](../server/src/routes/admin/backupNetSec.js#L245) |

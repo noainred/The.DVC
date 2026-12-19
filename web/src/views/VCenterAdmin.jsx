@@ -8,6 +8,7 @@ import { authStopInfo, authStopSummary, authStopSummaryUnreadOnly, authStopShort
 import { droppedSecretNote } from './droppedSecretText.js'; // v2.607 WEB2607-03
 import { unreadMarkOf, saveLockedByUnread, unreadKind } from './settingsUnread.js'; // 118회차: 등록부를 못 읽은 동안의 조회 표지(112회차 규약)
 import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
+import TlsApprovePrompt, { tlsOfferKey } from './TlsApprovePrompt.jsx'; // v3.112: 인증서 거부 → '지문을 등록하시겠습니까?'
 
 import EdgeVcRegistryCard from './EdgeVcRegistryCard.jsx';   // v3.107 vCenter 법인 전환 1단계 — 법인 등록분 대조(읽기 전용)
 import { recvAgo } from './edgeVcRegistryText.js';   // v3.111 V16 — 엣지 포탈 맨 위 한 줄(마지막 올린 시각)
@@ -105,15 +106,18 @@ export default function VCenterAdmin() {
     finally { setBusy(false); }
   };
 
-  const test = async () => {
+  // v3.112: prefix — 지문 등록 직후 자동으로 다시 시험할 때 결과 앞에 등록 결과(서버 답 — '등록했습니다' · '이미 등록된 지문입니다')를 붙인다.
+  const test = async (prefix = '') => {
     setBusy(true); setMsg(null);
+    const head = typeof prefix === 'string' ? prefix.trim() : '';
+    const pre = head ? `${head.endsWith('.') ? head.slice(0, -1) : head} → ` : '';
     try {
       const r = await postJson('/admin/vcenters/test', form);
       setMsg(r.ok
-        ? { ok: true, text: `연결 성공 (${r.ms}ms)${r.authStopCleared ? ' — 저장된 비밀번호로 로그인됐으므로 인증 실패로 멈췄던 주기 수집을 다시 시작합니다' : ''}` }
-        : { ok: false, text: `연결 실패: ${r.reason}` });
+        ? { ok: true, text: `${pre}연결 성공 (${r.ms}ms)${r.authStopCleared ? ' — 저장된 비밀번호로 로그인됐으므로 인증 실패로 멈췄던 주기 수집을 다시 시작합니다' : ''}` }
+        : { ok: false, text: `${pre}연결 실패: ${r.reason}`, tlsPeer: r.tlsPeer || null, testedHost: form.host });
       if (r.ok && r.authStopCleared) load();
-    } catch (e) { setMsg({ ok: false, text: e.message }); }
+    } catch (e) { setMsg({ ok: false, text: `${pre}${e.message}` }); }   // 재반증 3회차: 등록 뒤 재시험이 던져도 등록 사실(pre)을 남긴다
     finally { setBusy(false); }
   };
 
@@ -343,16 +347,21 @@ export default function VCenterAdmin() {
             </div>
 
             {msg && (
-              <div style={{ marginTop: 12, padding: '9px 12px', borderRadius: 8, fontSize: 13,
+              <div style={{ marginTop: 12, padding: '9px 12px', borderRadius: 8, fontSize: 13, overflowWrap: 'anywhere',
                 background: msg.ok ? 'rgba(34,197,94,.12)' : 'rgba(239,68,68,.12)',
                 color: msg.ok ? '#4ade80' : '#f87171' }}>{msg.text}</div>
             )}
+            {/* 반증 4: 실패 뒤 호스트를 고쳤으면 옛 호스트의 지문을 묻지 않는다(등록 뒤 재시험은 새 폼으로 돈다 — 결과가 섞인다) */}
+            {msg && !msg.ok && msg.tlsPeer && msg.testedHost === form.host && (
+              <TlsApprovePrompt key={tlsOfferKey(msg.tlsPeer)} offer={msg.tlsPeer} device="vCenter"
+                onApproved={(okText) => test(okText || '인증서 지문을 등록했습니다')} />
+            )}
 
-            <div className="flex gap" style={{ marginTop: 16 }}>
+            <div className="flex gap" style={{ marginTop: 16, flexWrap: 'wrap' }}>
               <button className="login-btn" style={{ flex: 'none', padding: '10px 18px' }} disabled={busy || locked} title={lockTitle} onClick={save}>
                 {busy ? '저장 중…' : (editing ? '저장' : '등록')}
               </button>
-              <button className="logout-btn" style={{ padding: '10px 18px' }} disabled={busy || corpLock} title={corpLock ? '법인 관리 항목은 중앙에 계정 · 비밀번호가 없어 연결 테스트를 하지 않습니다(법인 포탈에서 시험합니다)' : undefined} onClick={test}>연결 테스트</button>
+              <button className="logout-btn" style={{ padding: '10px 18px' }} disabled={busy || corpLock} title={corpLock ? '법인 관리 항목은 중앙에 계정 · 비밀번호가 없어 연결 테스트를 하지 않습니다(법인 포탈에서 시험합니다)' : undefined} onClick={() => test()}>연결 테스트</button>
             </div>
             <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
               저장 시 즉시 재수집이 트리거됩니다. 자격증명은 서버 <code>config/vcenters.json</code>(0600, gitignore)에만 저장됩니다.
