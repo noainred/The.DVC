@@ -15,9 +15,12 @@ import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 
 import { purgeDemoSeedsIfLive } from '../../mock/demo/purge.js';   // v3.76.0 live 전환 시 데모 시드 정리
 import { ossecReconcileNow } from '../../ossec/supervisor.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
-import { listInventory } from '../../central/inventory.js';
-import { listEdgeVcRegistry, compareVcRegistries, edgeVcRegistryLoadError, removeEdgeVcRecord, EDGE_VC_STALE_MS } from '../../central/edgeVcRegistry.js';
-import { convertToCorp, revertToCentral } from '../../central/vcCorp.js';   // v3.108 법인 전환 2단계
+import { capStr } from '../../util/capStr.js';
+import { edgeVcRegistryLoadError, removeEdgeVcRecord, EDGE_VC_STALE_MS } from '../../central/edgeVcRegistry.js';
+import { convertToCorp, revertToCentral, currentCompare, approveEdgeVc, removeCorpDeleted, dismissEdgeVc, regionChoices, checkPlacement, checkDatacenter } from '../../central/vcCorp.js';   // v3.108 법인 전환 2단계 · v3.109 3단계
+import { listEdgeVcDefaults, setEdgeVcDefault, removeEdgeVcDefault, edgeVcDefaultsLoadError, setEdgeVcDismissed } from '../../central/edgeVcDefaults.js';
+import { datacenterChoices } from '../../datacenter/store.js';
+import { vcRegistryPushStatus } from '../../agent/vcRegistryPush.js';
 import { logAudit } from '../../audit.js';   // v3.107 법인 전환 1단계   // v3.78 데이터 원천을 바꾸면 보안 서비스의 길을 바로 다시 본다
 
 /*
@@ -112,11 +115,16 @@ adminRouter.get('/vcenter-edge-registry', adminOnly, fleetWideOnly, (req, res) =
   if (le) return res.status(503).json({ ok: false, code: 'registryUnreadable', reason: 'vCenter 등록부(vcenters.json)를 읽지 못해 대조할 수 없습니다.' });
   const er = edgeVcRegistryLoadError();
   if (er) return res.status(503).json({ ok: false, code: 'edgeVcRegistryUnreadable', reason: `엣지 등록 요약 보관 파일(edge-vc-registry.json)을 읽지 못했습니다(${er}).` });
-  const owners = new Map();
-  try { for (const x of listInventory()) if (x && x.vcenterId != null) owners.set(String(x.vcenterId), String(x.agent || '')); } catch { /* 소유를 모르면 비교 표지만 빠진다 */ }
-  const r = compareVcRegistries({ central: listRegistry(), edges: listEdgeVcRegistry(), owners, now: Date.now() });
+  const r = currentCompare(Date.now());   // v3.109: 로컬 수집 프로세스를 아는 대조(승인 대기 판정)
   // 반증 4: 엣지 포탈에는 받은 요약이 없다(자기 등록부가 전부 '중앙 관리' 로 보였다) — 역할을 실어 화면이 안내로 바꾼다.
-  res.json({ ok: true, staleMs: EDGE_VC_STALE_MS, isEdge: !!String(config.agent?.centralUrl || '').trim(), ...r });
+  const isEdge = !!String(config.agent?.centralUrl || '').trim();
+  // v3.109: 엣지별 자동 등록 기본값 · 고를 수 있는 지역 · 법인. 엣지 포탈은 중앙에서 본 자기 등록(마지막 보내기 응답)을 함께.
+  const dErr = edgeVcDefaultsLoadError();
+  let push = null;
+  if (isEdge) { try { push = vcRegistryPushStatus(); } catch { push = null; } }
+  res.json({ ok: true, staleMs: EDGE_VC_STALE_MS, isEdge, ...r,
+    defaults: dErr ? [] : listEdgeVcDefaults(), ...(dErr ? { defaultsUnreadable: dErr } : {}),
+    regions: regionChoices(), datacenters: datacenterChoices(), ...(push ? { edgePush: push } : {}) });
 });
 /*
  * v3.108(법인 전환 2단계 — 전환 절차 가): 엣지 수집 항목을 '법인 관리' 로 전환 · 되돌림. 게이트는 대조 조회와 같다(관리자 판본 ∧ 전체 범위).
@@ -145,6 +153,72 @@ adminRouter.post('/vcenter-edge-registry/revert', adminOnly, fleetWideOnly, (req
   const r = revertToCentral(id);
   if (!r.ok) return res.status(corpWriteStatus(r)).json(r);
   logAudit({ user: req.user?.username, action: 'vCenter 중앙 관리로 되돌림', target: r.reverted.id, detail: `담당 엣지였던 ${r.reverted.agent || '—'} · 수집 방식은 엣지 수집 그대로(중앙 직접 수집은 계정 · 비밀번호를 다시 넣어야 합니다)`, ip: req.ip || '' });
+  store.refresh().catch(() => {});
+  res.json(r);
+});
+/*
+ * v3.109(법인 전환 3단계 — 결정 V1 · V5): 엣지별 자동 등록 기본값 · 승인 대기 승인 · '법인에서 삭제됨' 확인하고 지우기. 게이트는 대조와 같다.
+ */
+const detailOnly = (req, res, what) => { if (isAdminDetailUser(req.user)) return false; res.status(403).json({ ok: false, error: 'forbidden', reason: `${what}는 관리자 판본에서만 할 수 있습니다.` }); return true; };
+const registryGate = (res) => {
+  let le = null; try { le = registryLoadError(); } catch { le = { readError: true }; }
+  if (le) { res.status(503).json({ ok: false, code: 'registryUnreadable', reason: 'vCenter 등록부(vcenters.json)를 읽지 못해 바꾸지 않았습니다.' }); return true; }
+  if (edgeVcRegistryLoadError()) { res.status(503).json({ ok: false, code: 'edgeVcRegistryUnreadable', reason: '엣지 등록 요약 보관 파일을 읽지 못해 바꾸지 않았습니다.' }); return true; }
+  return false;
+};
+const placementStatus = (code) => (code === 'datacenter-unreadable' ? 503 : 400);
+adminRouter.put('/vcenter-edge-registry/defaults/:agent', adminOnly, fleetWideOnly, (req, res) => {
+  if (detailOnly(req, res, '엣지 자동 등록 기본값')) return;
+  const agent = String(req.params.agent || '');
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  if (['region', 'datacenterId'].some((k) => b[k] != null && typeof b[k] !== 'string') || (b.auto != null && typeof b.auto !== 'boolean')) return res.status(400).json({ ok: false, reason: 'region · datacenterId 는 문자열, auto 는 참/거짓입니다.' });
+  const region = String(b.region || '').trim();
+  const bad = region || b.auto === true ? checkPlacement({ region, datacenterId: b.datacenterId }) : checkDatacenter(b.datacenterId);
+  if (bad) return res.status(placementStatus(bad.code)).json({ ok: false, ...bad });
+  const r = setEdgeVcDefault(agent, { region, datacenterId: String(b.datacenterId || '').trim(), auto: b.auto === true }, { by: req.user?.username || '' });
+  if (!r.ok) return res.status(r.code === 'unreadable' ? 503 : r.code === 'write-failed' ? 500 : r.code === 'full' ? 507 : 400).json(r);
+  logAudit({ user: req.user?.username, action: '엣지 vCenter 자동 등록 기본값 저장', target: r.value.agent, detail: `지역 ${r.value.region || '—'} · 법인 ${r.value.datacenterId || '—'} · 자동 ${r.value.auto ? '켬' : '끔'}`, ip: req.ip || '' });
+  res.json(r);
+});
+adminRouter.delete('/vcenter-edge-registry/defaults/:agent', adminOnly, fleetWideOnly, (req, res) => {
+  if (detailOnly(req, res, '엣지 자동 등록 기본값')) return;
+  const r = removeEdgeVcDefault(String(req.params.agent || ''));
+  if (!r.ok) return res.status(r.code === 'not-found' ? 404 : r.code === 'unreadable' ? 503 : 500).json(r);
+  logAudit({ user: req.user?.username, action: '엣지 vCenter 자동 등록 기본값 지움', target: String(req.params.agent || '').slice(0, 64), detail: '', ip: req.ip || '' });
+  res.json(r);
+});
+adminRouter.post('/vcenter-edge-registry/approve', adminOnly, fleetWideOnly, (req, res) => {
+  if (detailOnly(req, res, '법인 등록 승인')) return;
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  if (!Array.isArray(b.ids) || b.ids.some((x) => typeof x !== 'string') || typeof b.region !== 'string' || (b.datacenterId != null && typeof b.datacenterId !== 'string')) return res.status(400).json({ ok: false, code: 'bad-body', reason: 'ids(문자열 배열) · region(문자열)이 필요합니다.' });
+  if (registryGate(res)) return;
+  const r = approveEdgeVc(b.ids, { region: b.region, datacenterId: b.datacenterId || '', dryRun: b.dryRun === true });
+  if (!r.ok) return res.status(r.code === 'registry-unreadable' || r.code === 'registry-corrupt' ? 503 : placementStatus(r.code)).json(r);
+  if (!r.dryRun && r.added.length) {
+    for (const x of r.added) logAudit({ user: req.user?.username, action: 'vCenter 법인 관리 등록 승인', target: x.id, detail: `담당 엣지 ${x.agent} · 지역 ${b.region}${b.datacenterId ? ` · 법인 ${b.datacenterId}` : ''}${r.dcFailed.some((d) => d.id === x.id) ? ' · 법인 배정 실패' : ''}`, ip: req.ip || '' });
+    store.refresh().catch(() => {});
+  }
+  res.json(r);
+});
+// 반증 3: 승인 대기 거절 · 거절 풀기 — 자동 등록이 그 id 를 만들지 않는다(엣지 등록은 그대로 · 대조에 '거절함').
+adminRouter.post('/vcenter-edge-registry/dismiss', adminOnly, fleetWideOnly, (req, res) => {
+  if (detailOnly(req, res, '승인 대기 거절')) return;
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!id || id.length > 128 || (req.body?.undo != null && typeof req.body.undo !== 'boolean')) return res.status(400).json({ ok: false, reason: 'id(문자열)가 필요합니다.' });
+  if (registryGate(res)) return;
+  const r = dismissEdgeVc(id, { undo: req.body?.undo === true });
+  if (!r.ok) return res.status(r.code === 'unreadable' ? 503 : r.code === 'write-failed' ? 500 : 409).json(r);
+  logAudit({ user: req.user?.username, action: r.dismissed ? 'vCenter 승인 대기 거절' : 'vCenter 승인 대기 거절 풀기', target: r.id, detail: `엣지 ${r.agent}`, ip: req.ip || '' });
+  res.json(r);
+});
+adminRouter.post('/vcenter-edge-registry/remove-deleted', adminOnly, fleetWideOnly, (req, res) => {
+  if (detailOnly(req, res, '법인에서 삭제된 항목 지우기')) return;
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!id || id.length > 128) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다.' });
+  if (registryGate(res)) return;
+  const r = removeCorpDeleted(id);
+  if (!r.ok) return res.status(r.code === 'registry-unreadable' || r.code === 'registry-corrupt' ? 503 : 409).json(r);
+  logAudit({ user: req.user?.username, action: 'vCenter 법인에서 삭제됨 확인 후 지움', target: r.removed.id, detail: `담당 엣지였던 ${r.removed.agent || '—'} · ${capStr(r.removed.name, 80)}`, ip: req.ip || '' });
   store.refresh().catch(() => {});
   res.json(r);
 });
@@ -179,9 +253,17 @@ adminRouter.put('/vcenters/:id', adminOnly, async (req, res) => {
 // Remove a vCenter, then re-poll.
 adminRouter.delete('/vcenters/:id', adminOnly, async (req, res) => {
   if (denyVcOutOfScope(req, res, req.params.id)) return;
+  let corpAgent = '';
+  try { const v = listRegistry().find((x) => x.id === req.params.id); if (v?.managedBy === 'corp') corpAgent = String(v.corpAgent || ''); } catch { corpAgent = ''; }
   const result = removeVcenter(req.params.id);
   if (!result.ok && result.code === 'registry-unreadable') return unreadable503(res, result);   // 118회차
   if (result.ok) store.refresh().catch(() => {});
+  // v3.109 반증 3: 법인 관리 항목을 중앙에서 지우면 그 엣지의 거절 목록에 넣는다 — 자동 등록이 5분 안에 되살리지 않게(승인 대기로 남는다).
+  if (result.ok && corpAgent) {
+    let d; try { d = setEdgeVcDismissed(corpAgent, req.params.id, true); } catch (e) { d = { ok: false, reason: String(e?.message || e) }; }
+    result.dismissed = d.ok === true;
+    if (!d.ok) result.dismissWarning = `거절 목록에 넣지 못했습니다(${capStr(String(d.reason || d.code || ''), 120)}) — 자동 등록이 켜진 엣지면 다시 만들어질 수 있습니다.`;
+  }
   res.status(result.ok ? 200 : 404).json(result);
 });
 

@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { STATE_TONE, STATE_ORDER, recvAgo, edgeStatusText, filterRows } from './edgeVcRegistryText.js';
+import { STATE_TONE, STATE_ORDER, recvAgo, edgeStatusText, filterRows, approveResultText, defaultText } from './edgeVcRegistryText.js';
 
 describe('법인 등록분 대조 문구(v3.107)', () => {
-  it('상태 키는 서버 VC_COMPARE_STATES 와 같은 여덟 개(서버 시험 edgeVcCorp3108 이 서버 값과 대조)', () => {
-    expect(Object.keys(STATE_TONE).sort()).toEqual(['both', 'central', 'central-only', 'conflict', 'corp', 'edge-only', 'host-diff', 'match']);
+  it('상태 키는 서버 VC_COMPARE_STATES 와 같은 아홉 개(v3.109 법인에서 삭제됨 · 서버 시험 edgeVcCorp3108 이 서버 값과 대조)', () => {
+    expect(Object.keys(STATE_TONE).sort()).toEqual(['both', 'central', 'central-only', 'conflict', 'corp', 'corp-deleted', 'edge-only', 'host-diff', 'match']);
     expect([...STATE_ORDER].sort()).toEqual(Object.keys(STATE_TONE).sort());
   });
   it('받은 시각 — 모르면 0분이 아니라 받은 적 없음', () => {
@@ -47,5 +47,13 @@ describe('convertPreviewText (v3.108)', () => {
     expect(convertPreviewText({ plan: [{}, {}], passwords: 1, skipped: [{}] })).toContain('비밀번호 1개');
     expect(convertPreviewText({ plan: [], skipped: [{}] })).toContain('제외 1개');
     expect(convertPreviewText(null)).toBe('');
+  });
+
+  it('승인 결과 · 기본값 문구(v3.109)', () => {
+    expect(approveResultText({ added: [{ id: 'a' }], skipped: [{ id: 'b' }], dcFailed: [] })).toBe('1개를 법인 관리 항목으로 등록했습니다(비밀번호 없음) · 제외 1개.');
+    expect(approveResultText({ added: [], skipped: [] })).toBe('승인된 항목이 없습니다.');
+    expect(defaultText(null)).toBe('없음 — 새 vCenter 는 승인 대기');
+    expect(defaultText({ auto: true, region: '유럽', datacenterId: 'corp-pl' }, [{ id: 'CORP-PL', name: '폴란드' }])).toBe('자동 · 지역 유럽 · 법인 폴란드');
+    expect(defaultText({ auto: false, region: '', datacenterId: '' }, [])).toBe('승인 대기 · 지역 —');
   });
 });

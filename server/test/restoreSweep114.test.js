@@ -129,6 +129,7 @@ const ASIS = {
     'periodic-report.json',   // v3.32 정기 점검 보고 설정(실행 회차는 periodic-report-state.json — 지금 것 유지)
     'inv-archive.json',   // v3.86 인벤토리 보관 설정(간격 · 보존 · 상한 — 비밀 없음 · 보관본 자체는 inv-archive/ 폴더 — 백업에 들지 않는다)
     'storage-collect-mail.json',   // v3.90.0 스토리지 수집 실패 메일 설정(켬 · 횟수 · 받는 사람 — 비밀 없음 · 상태는 storage-collect-mail-state.json — 지금 것 유지)
+    'edge-vc-defaults.json',   // v3.109 엣지별 vCenter 자동 등록 기본값(법인 · 지역 · 자동 — 비밀 없음 · 관리자가 정한 값 · 법인 전환 3단계)
     'asset-mail.json'],   // v3.85 인프라 자산 주간 메일 설정(일정 · 담당자 주소 · 판본 — 비밀 없음 · 회차 기록은 asset-mail-state.json — 지금 것 유지)
   '등록부 · 자격증명 — 접속처와 비밀이 같은 판본으로 함께 돌아온다(복원의 목적 · 등록 · 수정이 본인 OTP 가 아니다)': [
     'vcenters.json', 'nsx.json', 'collectors.json', 'agent-deploy-targets.json', 'horizon.json', 'idrac.json', 'gpu-guest.json', 'gpu-physical.json', 'cvp-servers.json', 'pdu-devices.json',

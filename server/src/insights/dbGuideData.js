@@ -5356,9 +5356,37 @@ export const DB_GUIDE_DATA = {
       "packaging/offline/vmware-portal.service"
     ]
   },
+  "edge-vc-defaults.json": {
+    "title": "엣지 vCenter 자동 등록 기본값",
+    "summary": "엣지(법인 포탈)마다 중앙 관리자가 정해 두는 vCenter 자동 등록 기본값입니다. 법인 · 지역을 정하고 자동을 켜 두면, 그 엣지가 새로 등록한 vCenter 를 중앙이 요약을 받을 때 바로 '법인 관리' 항목(비밀번호 없음)으로 만듭니다. 정해 두지 않은 엣지의 새 vCenter 는 대조 화면에 승인 대기로 남습니다(vCenter 법인 전환 3단계, v3.109).",
+    "stores": [
+      "엣지마다 이름 · 법인(DataCenter id) · 지역 · 자동 켬 여부 · 정한 사람 · 정한 시각. 비밀은 없습니다."
+    ],
+    "writer": "설정 › vCenter 등록·관리 › 법인 등록분 대조 › 엣지 표의 기본값 저장 · 지우기(central/edgeVcDefaults.js — 원자적 쓰기, 권한 0600). 저장 · 지우기는 작업 기록에 남습니다.",
+    "usedBy": [
+      "엣지 요약 수신 라우트(POST /api/central/vc-registry-report)의 자동 등록",
+      "설정 › vCenter 등록·관리 — 법인 등록분 대조 카드"
+    ],
+    "retention": "영구(설정). 엣지 1,000곳 상한.",
+    "growth": "엣지 수에 비례하며 아주 작습니다(수 KB — 추정).",
+    "shrink": "줄일 필요가 없습니다. 걷어낸 엣지는 기본값 지우기로 뺍니다.",
+    "ifDeleted": "모든 엣지의 자동 등록이 꺼집니다. 새 vCenter 는 승인 대기로 남고, 이미 만든 법인 관리 항목은 그대로입니다.",
+    "cautions": [
+      "자동을 켜려면 지역이 있어야 합니다(지역은 계정 범위 판정에 쓰입니다). 기본값의 지역 · 법인이 나중에 없어지면 자동 등록을 멈추고 승인 대기로 남깁니다.",
+      "못 읽으면(권한 · 디스크) 덮어쓰지 않습니다."
+    ],
+    "settings": [
+      "엣지별 기본값 — 설정 › vCenter 등록·관리 › 법인 등록분 대조"
+    ],
+    "sources": [
+      "server/src/central/edgeVcDefaults.js",
+      "server/src/central/vcCorp.js",
+      "server/src/routes/admin/vcenters.js"
+    ]
+  },
   "edge-vc-registry.json": {
     "title": "엣지 vCenter 등록 요약(법인 등록분 대조)",
-    "summary": "엣지(법인 포탈)가 5분마다 올리는 자기 vCenter 등록 요약을 중앙이 엣지마다 한 판씩 보관하는 파일입니다. 설정 › vCenter 등록·관리 › 법인 등록분 대조가 이 파일과 중앙 등록부(vcenters.json)를 id 로 나란히 보여 줍니다. vCenter 법인 전환 1단계(v3.107)의 읽기 전용 자료이고, 수집 · 화면의 다른 동작은 이 파일을 보지 않습니다.",
+    "summary": "엣지(법인 포탈)가 5분마다 올리는 자기 vCenter 등록 요약을 중앙이 엣지마다 한 판씩 보관하는 파일입니다. 설정 › vCenter 등록·관리 › 법인 등록분 대조가 이 파일과 중앙 등록부(vcenters.json)를 id 로 나란히 보여 줍니다. vCenter 법인 전환 1단계(v3.107)에 생겼고, 2단계(v3.108)부터 법인 관리 항목의 이름 · 주소 · 위치 반영, 3단계(v3.109)부터 자동 등록 · 승인 대기 · 법인에서 삭제됨 판정의 근거가 됩니다.",
     "stores": [
       "엣지마다 이름 · 판 번호(gen) · 받은 시각 · 엣지가 적은 시각(받은 시각으로 자름) · 못 읽음 상태(코드 · 시작 시각) · 상한 초과 · 버린 건수.",
       "vCenter 마다 id · 이름 · 주소(스킴+호스트[:포트] — 계정 · 경로는 버림) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표). 비밀번호 · 계정 · 지역은 없습니다."
