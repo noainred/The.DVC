@@ -1,9 +1,9 @@
 // IpamSubnets.jsx — 대역 탭(v3.4.0 재설계 묶음 가 · 시안 docs/design/ipam-redesign ② Subnets.dc.html).
 // 예전 '서브넷 대장' 은 /24 칩을 전부(수백 개) 늘어놓고 같은 목록의 드롭다운을 또 그렸다 — 찾을 수 있는 목록 하나로 바꾼다.
 // 맵 칸 종류는 ipamHomeText.mapCellKind 하나(표의 행 색과 같은 뜻).
-// v3.112(시안 충실도 점검 — docs/design/AUDIT-design-fidelity-2026-12-19.md §3 #1): v3.4.0 이 시안의 목록 칩 · 줄 아래 글 · 대역 머리 숫자 5칸 ·
+// v3.113(시안 충실도 점검 — docs/design/AUDIT-design-fidelity-2026-12-19.md §3 #1): v3.4.0 이 시안의 목록 칩 · 줄 아래 글 · 대역 머리 숫자 5칸 ·
 //   '대역 정책' 단추 · 보기 전환 · VM/물리 서버 색 · 고른 주소 패널 · 빈 주소 줄(예약하기) · 대장 미리 보기를 빼고 구현했고 기록도 없었다 — 시안대로 채운다.
-//   판정은 새로 만들지 않는다: 칸 종류 · 빈 주소 · 숫자는 ipamHomeText(mapCellKind 하나), 목록의 정책 · 문제 수는 서버 subnetsFromRows(시트와 같은 판정 — 시험 ipamSubnetsFidelity3112).
+//   판정은 새로 만들지 않는다: 칸 종류 · 빈 주소 · 숫자는 ipamHomeText(mapCellKind 하나), 목록의 정책 · 문제 수는 서버 subnetsFromRows(시트와 같은 판정 — 시험 ipamSubnetsFidelity3113).
 import React, { useMemo, useState } from 'react';
 import { putJson } from '../../api.js';
 import {

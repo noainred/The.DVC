@@ -1,4 +1,4 @@
-// v3.112(시안 충실도 점검 — docs/design/AUDIT-design-fidelity-2026-12-19.md §3 #1): IP 관리 › 대역 탭을 시안 ②(docs/design/ipam-redesign/Subnets.dc.html)대로.
+// v3.113(시안 충실도 점검 — docs/design/AUDIT-design-fidelity-2026-12-19.md §3 #1): IP 관리 › 대역 탭을 시안 ②(docs/design/ipam-redesign/Subnets.dc.html)대로.
 //   v3.4.0 이 빼고 기록하지 않은 요소 — 목록 칩 · 줄 아래 글 · 대역 머리 숫자 5칸 · '대역 정책' · 보기 전환 · VM/물리 서버 색 · 고른 주소 패널 ·
 //   빈 주소 줄(예약하기) · 대장 미리 보기 · 머리줄(IP 관리 · 내보내기 · + IP 등록·예약). 순수 계산은 값으로, 화면 배선은 소스로 고정한다(다시 빠지지 않게).
 import { describe, it, expect } from 'vitest';
@@ -102,7 +102,7 @@ describe('화면 배선(소스) — 시안 요소가 다시 빠지지 않게', (
   });
 });
 
-describe('반증 반영(v3.112) — .255 · 수동 예약 · 해제 이력 · 저장 뒤 다시 읽기 · 시간대별', () => {
+describe('반증 반영(v3.113) — .255 · 수동 예약 · 해제 이력 · 저장 뒤 다시 읽기 · 시간대별', () => {
   it('비어 있는 .255 는 브로드캐스트(nw) — 빈 주소 · 예약 대상이 아니다. 쓰는 .255 는 그 상태로', () => {
     expect(mapCellKind({ status: 'empty', last: 255 })).toBe('nw');
     expect(mapCellKind({ status: 'used', ownerType: 'vm', last: 255 })).toBe('vm');

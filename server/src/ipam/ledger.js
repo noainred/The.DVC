@@ -709,7 +709,7 @@ const subnetBaseNum = (b) => { const p = b.split('.').map(Number); return ((p[0]
 /** 원장 행 → [{subnet, base, used}] — 시트 조립 없이(순수). 결과는 buildSubnetSheets 의 같은 세 값과 같다. */
 export function subnetsFromRows(rows, vcenterId = '', allowed = null) {
   const byBase = new Map(); // base -> Set(끝 조각 — '1'..'255' 중 실제로 있는 것)
-  // v3.112(시안 충실도 점검 — 대역 목록 줄의 '법인 · 정책 N · 문제 N'): 같은 행 순회에서 /24 마다 vCenter 이름 · 시트와 같은 '중복' 주소 수를 함께 센다.
+  // v3.113(시안 충실도 점검 — 대역 목록 줄의 '법인 · 정책 N · 문제 N'): 같은 행 순회에서 /24 마다 vCenter 이름 · 시트와 같은 '중복' 주소 수를 함께 센다.
   const meta = new Map(); // base -> { vcs: Map(vcenterId → 이름), perIp: Map(끝 조각 → { n: 행 수, first: 첫 행 }) }
   for (const r of rows || []) {
     if (r.ipNum == null) continue;
@@ -736,7 +736,7 @@ export function subnetsFromRows(rows, vcenterId = '', allowed = null) {
       // 그 밖에 행이 둘 이상일 때만 'duplicate' 다(subnetSheetsGen). 원장 행 순서가 같아 첫 행도 같다(테스트가 시트와 대조).
       let bad = 0; let rel = 0;
       for (const e of m.perIp.values()) {
-        if (e.first.released) rel += 1;   // v3.112(반증 2): 시트 status 'released' — 대장 행이지만 지금 쓰는 주소가 아니다(웹 occOf 가 점유에서 뺀다)
+        if (e.first.released) rel += 1;   // v3.113(반증 2): 시트 status 'released' — 대장 행이지만 지금 쓰는 주소가 아니다(웹 occOf 가 점유에서 뺀다)
         else if (e.n > 1 && e.first.serverType !== 'Scanned') bad += 1;
       }
       return {
@@ -765,7 +765,7 @@ function countSubnetPolicies(pols, base, vcenterId) {
 /**
  * v3.5.0(재설계 묶음 나 — 현황의 사용률에 예약 · DHCP 포함): 대장에 없는 호스트 주소(.1~.254) 가운데 대역 정책이 예약 · 폐기예정(rsv) ·
  * DHCP(dhcp)로 잡은 수. 대장에 있는 주소(used)는 세지 않는다 — used + rsv + dhcp ≤ 254 가 늘 성립한다.
- * ⚠ v3.112(시안 충실도 반증 — 재현): 예전에는 전역 색인 findPolicy 로 셌는데 시트의 빈 칸은 **그 시트의 정책 목록**(범위 계정은 claim ∈ allowed ·
+ * ⚠ v3.113(시안 충실도 반증 — 재현): 예전에는 전역 색인 findPolicy 로 셌는데 시트의 빈 칸은 **그 시트의 정책 목록**(범위 계정은 claim ∈ allowed ·
  *   귀속 정책은 그 vCenter 를 볼 때만 · 숨김 정책은 빼고 좁은 대역 → priority 순 첫 정책)으로 칠한다 — 범위 계정에 전역 정책을 세고, 숨김 정책이 더 좁게
  *   겹칠 때 '없음' 으로 세어 목록의 n/254 와 대역 머리 · 맵의 수가 달랐다. 이제 시트(subnetSheetsGen 의 cellPolicies)와 같은 규칙 하나로 센다(시험이 대조).
  * @param {Array|null} pols 범위로 좁힌 후보(subnetPolicyCandidates) — 없으면 전체 범위로 만든다

@@ -77,6 +77,49 @@ export const isTlsPeerError = (err) => !!tlsPeerErrorOf(err);
 /** fetch 가 던진 'fetch failed' 대신 판정 오류 자체를 돌려준다(문구 = 대상·지문·조치). 아니면 원래 오류. */
 export const unwrapTlsPeer = (err) => tlsPeerErrorOf(err) || err;
 
+/**
+ * 연결 테스트 화면의 '이 지문을 등록하시겠습니까?' 제안(v3.112) — 오류 사슬의 TlsPeerError 에서 대상·지문·사유만 꺼낸다(비밀 없음).
+ * 등록 자체는 기존 승인 API(POST /api/admin/security/peer-trust/approve — admin·전체 범위·confirmVerified·감사)가 한다. 이 함수는
+ * '그 API 로 풀리는 거부인가' 만 판정한다(사유는 **허용 목록** — 모르는 사유는 열지 않는다):
+ *   · 엄격 모드(CA 체인만)는 승인 지문을 쓰지 않는다 — 등록해도 연결되지 않는다(사설 CA 번들이 조치 — 이 문구는 CA 로 풀리는 거부에만)
+ *   · 관리자가 거부한 지문(rejected)은 빠른 등록으로 되살리지 않는다 — 설정 › 장비 신뢰에서 직접 판단한다
+ *     (설정 화면의 '최근 거부' 승인 — web peerTrustText.js rejectApprovable — 은 확인 대화상자를 거쳐 rejected 도 승인할 수 있다:
+ *      이 함수가 여는 것 ⊆ 그 화면이 여는 것. server/test/tlsApproveOffer3112.test.js ④ 가 같은 입력으로 대조한다)
+ *   · 그 밖의 사유(인증서 없음 · 지문 못 읽음 · 재개 세션 · 판정 중 오류)는 사유에 맞는 이유만 — 원인을 장비로 단정하지 않는다(반증 3)
+ *   · 허용 사유인데 지문 · 호스트 · 포트가 없으면 등록할 값이 없다
+ * 반환 null(TLS 상대 거부가 아님) 또는 { kind:'tls', subsystem, host, port, mode, reason, chainError, fingerprint, approvable, why }.
+ */
+const QUICK_APPROVE_REASONS = new Set(['unknown', 'not-approved', 'changed']);
+const OFFER_REASON_WHY = Object.freeze({
+  'no-cert': '장비가 인증서를 내지 않아 등록할 지문이 없습니다 — 이 거부는 지문 등록으로 풀리지 않습니다.',
+  'bad-fingerprint': '인증서 지문을 읽지 못해 등록할 수 없습니다 — 이 거부는 지문 등록으로 풀리지 않습니다.',
+  'resumed-unknown': '기억하지 않은 TLS 세션이 재개된 거부라 이 거부는 지문 등록으로 풀리지 않습니다 — 연결 테스트를 다시 실행해 보세요.',
+  internal: '이 포탈이 인증서를 판정하는 중 오류가 나 이 거부는 지문 등록으로 풀리지 않습니다 — 잠시 뒤 다시 시험하고, 계속되면 서버 로그를 확인하세요.',
+  'verdict-unavailable': '인증서 판정을 받지 못해 이 거부는 지문 등록으로 풀리지 않습니다 — 잠시 뒤 다시 시험하세요.',
+});
+export function tlsApprovalOffer(err) {
+  const t = tlsPeerErrorOf(err)?.tlsPeer;
+  if (!t || typeof t !== 'object') return null;
+  const port = Number(t.port);
+  const fingerprint = normalizeFingerprint('tls', t.fingerprint || '') || '';
+  const out = {
+    kind: 'tls', subsystem: String(t.subsystem || ''), host: String(t.host || ''), port: Number.isInteger(port) ? port : null,
+    mode: String(t.mode || ''), reason: String(t.reason || ''), chainError: t.chainError ? String(t.chainError) : null,
+    fingerprint, approvable: false, why: '',
+  };
+  // 재반증 1: 엄격 모드 문구('사설 CA 를 등록하세요')는 CA 로 풀리는 거부에만 — 인증서 없음 · 지문 못 읽음 · 판정 오류는 엄격 모드에서도 사유 문구가 먼저다
+  //   (judgeTlsFacts 는 strict 에서도 지문 없음을 no-cert · bad-fingerprint 로 먼저 거부한다 — 그 장비는 CA 를 등록해도 풀리지 않는다).
+  const STRICT_WHY = '이 수집기는 엄격 모드(CA 체인만)라 지문 등록으로는 연결되지 않습니다 — 사설 CA 를 CONFIG_DIR/tls-ca-bundle.pem 로 등록하세요.';
+  if (out.reason === 'rejected') out.why = '관리자가 거부한 지문입니다 — 다시 신뢰하려면 설정 › 장비 신뢰에서 직접 처리하세요.';
+  else if (OFFER_REASON_WHY[out.reason]) out.why = OFFER_REASON_WHY[out.reason];
+  else if (out.mode === 'strict') out.why = STRICT_WHY;
+  else if (!QUICK_APPROVE_REASONS.has(out.reason)) out.why = '이 거부는 지문 등록으로 풀리지 않습니다.';
+  else if (!fingerprint) out.why = '장비가 낸 인증서 지문이 없어 등록할 수 없습니다.';
+  else if (!out.host || !out.port) out.why = '호스트·포트를 알 수 없어 등록할 수 없습니다.';
+  else out.approvable = true;
+  return out;
+}
+
 /* ── 사설 CA 번들 ─────────────────────────────────────────────────────────── */
 
 let _bundle = { key: 'none', certs: [], info: { present: false } };

@@ -41,7 +41,7 @@ const fmtDate = (t) => (t ? new Date(t).toLocaleDateString('ko-KR', { year: 'num
 
 /** 네트워크 맵 — 대역(/24) 선택 시 OS별(색) × 시간대별(타임 슬라이더) 사용/미사용 격자. */
 export function IpamNetMap({ initialBase = '', initialVc = '' } = {}) {
-  // v3.112(시안 ② 대역 보기 '시간대별'): 대역 탭 안에서 열 때 고른 대역 · 범위를 처음 값으로 받는다(바꾸면 부모가 key 로 다시 연다).
+  // v3.113(시안 ② 대역 보기 '시간대별'): 대역 탭 안에서 열 때 고른 대역 · 범위를 처음 값으로 받는다(바꾸면 부모가 key 로 다시 연다).
   const [vcs, setVcs] = useState([]);
   const [vc, setVc] = useState(initialVc || '');
   const [base, setBase] = useState(initialBase || '');

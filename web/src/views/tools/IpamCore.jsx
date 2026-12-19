@@ -15,7 +15,7 @@ import { IPAM_DEFAULT_PAGE, IPAM_HASH_KEYS, IPAM_PAGE_ALIASES, ipamPage, pageDen
 import { dirtyKeys, dirtyPages, onDraftChange } from './ipamDraft.js';
 import { IpamScanLog } from './IpamScanLog.jsx';
 import { IpamHome } from './IpamHome.jsx'; // v3.4.0 재설계 묶음 가 — 현황 탭
-import { SubnetList, SubnetMap, SubnetPurposeEdit, SubnetHead, SubnetViewSeg, SubnetMapLegend, SubnetAddrPanel, FreeAddrCard, LedgerPreview } from './IpamSubnets.jsx'; // v3.4.0 — 대역 목록 · 주소 맵 · v3.5.0 대역 용도 · v3.112 시안 ② 나머지(머리 · 패널 · 빈 주소 · 미리 보기)
+import { SubnetList, SubnetMap, SubnetPurposeEdit, SubnetHead, SubnetViewSeg, SubnetMapLegend, SubnetAddrPanel, FreeAddrCard, LedgerPreview } from './IpamSubnets.jsx'; // v3.4.0 — 대역 목록 · 주소 맵 · v3.5.0 대역 용도 · v3.113 시안 ② 나머지(머리 · 패널 · 빈 주소 · 미리 보기)
 import { mapCounts, reserveTarget } from './ipamHomeText.js';
 import { IpamExportModal } from './IpamExportModal.jsx'; // v3.5.0 — 엑셀 내보내기 창
 import { IpamServerModal } from './IpamServerModal.jsx'; // v3.6.0 — 서버 보기(서비스 태그)
@@ -113,7 +113,7 @@ export function IpamStandalone({ defaultScope = '' } = {}) {
   const [scope, setScope] = useState(defaultScope);
   useEffect(() => { setScope(defaultScope); }, [defaultScope]);
   const { data: vcList } = usePolling('/vcenters', {}, 60_000);
-  // v3.112(시안 충실도 점검 — 시안 ① ~ ⑦ 머리줄 'IP 관리 · 범위 · 대장 기준 · 내보내기 · + IP 등록·예약'): 머리줄 단추가 대장 상태(편집 창 · 내보내기 창)를 쓰므로 Ipam 이 그린다.
+  // v3.113(시안 충실도 점검 — 시안 ① ~ ⑦ 머리줄 'IP 관리 · 범위 · 대장 기준 · 내보내기 · + IP 등록·예약'): 머리줄 단추가 대장 상태(편집 창 · 내보내기 창)를 쓰므로 Ipam 이 그린다.
   return <Ipam scope={scope} onScope={setScope} vcList={vcList} />;
 }
 
@@ -169,8 +169,8 @@ function Ipam({ scope, onScope, vcList = null }) {
   const [subnetsErr, setSubnetsErr] = useState('');
   const [sheetErr, setSheetErr] = useState('');
   const [stFilter, setStFilter] = useState(''); // '' = 전체 | used | multihomed | duplicate | empty
-  const [rangeMode, setRangeMode] = useState('map'); // v3.112 시안 ②: 대역 보기 — 'map'(주소 맵 · 고른 주소 · 빈 주소 · 미리 보기) | 'table'(대장 표)
-  const [selAddr, setSelAddr] = useState(''); // v3.112: 맵에서 고른 주소(대역을 바꾸면 비운다 — 아래 effect)
+  const [rangeMode, setRangeMode] = useState('map'); // v3.113 시안 ②: 대역 보기 — 'map'(주소 맵 · 고른 주소 · 빈 주소 · 미리 보기) | 'table'(대장 표)
+  const [selAddr, setSelAddr] = useState(''); // v3.113: 맵에서 고른 주소(대역을 바꾸면 비운다 — 아래 effect)
   const [reconFilter, setReconFilter] = useState(''); // '' | vcenter | scan | both | manual | managed
   const [editOv, setEditOv] = useState(null);
   const [exportOpen, setExportOpen] = useState(false); // v3.5.0: 엑셀 내보내기 창 // IP 관리상태(override) 편집 대상 row
@@ -235,7 +235,7 @@ function Ipam({ scope, onScope, vcList = null }) {
   // v3.4.0(TDZ — subnets · base · pickBase 선언 뒤에 둔다): 대역 탭을 주소(#/ipam/sheet)로 바로 열면 아무 대역도 고르지 않은 채 '불러오는 중' 에 머물렀다(Chromium 에서 확인) —
   //   대역 목록이 오면 대장 주소가 가장 많은 대역을 고른다(고른 대역이 있으면 그대로).
   useEffect(() => { if (view === 'sheet' && !base && subnets.length) pickBase(firstBase(subnets)); }, [view, subnets]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setSelAddr(''); }, [base, scope]); // v3.112: 다른 대역 · 범위의 주소를 고른 채로 남기지 않는다
+  useEffect(() => { setSelAddr(''); }, [base, scope]); // v3.113: 다른 대역 · 범위의 주소를 고른 채로 남기지 않는다
 
 
   // reconcile/관리 집계 + 행 필터를 메모이즈 — 수천 행에서 무관한 리렌더 시 재계산을 피한다(렌더 성능).
@@ -421,11 +421,11 @@ function Ipam({ scope, onScope, vcList = null }) {
               if (stFilter === 'used') return USED.includes(r.status);
               return r.status === stFilter;
             });
-            // v3.112(시안 ② — 감사 §3 #1): 머리 숫자 · 범례 · 빈 주소는 한 계산(mapCounts — 칸 종류 하나)에서 나온다.
+            // v3.113(시안 ② — 감사 §3 #1): 머리 숫자 · 범례 · 빈 주소는 한 계산(mapCounts — 칸 종류 하나)에서 나온다.
             const kc = mapCounts(sheet.rows);
             const selRow = sheet.rows.find((r) => r.ip === selAddr) || null;
             const target = reserveTarget(sheet.rows, selAddr);
-            // v3.112(반증 의심 1): 정책이 칠한 빈 칸(appliedBy 'range-policy')의 관리상태는 정책 값이지 이 주소의 저장값이 아니다 — 편집 창에 미리 채우면 용도만 고쳐도
+            // v3.113(반증 의심 1): 정책이 칠한 빈 칸(appliedBy 'range-policy')의 관리상태는 정책 값이지 이 주소의 저장값이 아니다 — 편집 창에 미리 채우면 용도만 고쳐도
             //   그 값이 주소에 굳어 정책을 바꿔도 따라가지 않는다. 비워서 연다('예약하기' 는 아래에서 'reserved' 를 명시한다).
             const editMgmt = canManage && data ? (r) => setEditOv({ ...r, mgmtStatus: r.appliedBy === 'range-policy' ? '' : (r.mgmtStatus || ''), vcenterId: r.vcenterId || scope || '' }) : null;
             return (
@@ -549,7 +549,7 @@ function Ipam({ scope, onScope, vcList = null }) {
             </label>
             {(reconFilter || rowFilter || term) && <button type="button" className="tab" style={{ padding: '5px 10px' }} onClick={() => { setReconFilter(''); setRowFilter(''); setQ(''); }}>필터 지우기</button>}
             <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {/* v3.112: '+ IP 등록 · 예약' · 엑셀(내보내기)은 시안대로 머리줄(IpamHeader) 한 곳에 — 같은 단추를 두 번 그리지 않는다. */}
+              {/* v3.113: '+ IP 등록 · 예약' · 엑셀(내보내기)은 시안대로 머리줄(IpamHeader) 한 곳에 — 같은 단추를 두 번 그리지 않는다. */}
               <button className="logout-btn" style={{ padding: '6px 12px' }} onClick={() => setView('csv')} title="대장 CSV 내보내기 · IP 관리상태 CSV 가져오기">CSV</button>
             </span>
           </div>
@@ -594,7 +594,7 @@ function Ipam({ scope, onScope, vcList = null }) {
       )}
       {sel && <IpOwnerDetail row={sel} onClose={() => setSel(null)} />}
       {editMemo && <MemoEditor init={editMemo} onClose={() => setEditMemo(null)} onSaved={() => { setEditMemo(null); pickBase(base); }} />}
-      {editOv && data && <OverrideEditor row={editOv} vcenters={data.byVcenter} tzOffsetMin={data.tzOffsetMin} onClose={() => setEditOv(null)} onSaved={() => { setEditOv(null); setReload((n) => n + 1); if (view === 'sheet' && base) openSheets(undefined, base); /* v3.112(반증 1): 대역 탭의 맵 · 머리 숫자 · 빈 주소 · 목록 n/254 도 다시 */ }} />}
+      {editOv && data && <OverrideEditor row={editOv} vcenters={data.byVcenter} tzOffsetMin={data.tzOffsetMin} onClose={() => setEditOv(null)} onSaved={() => { setEditOv(null); setReload((n) => n + 1); if (view === 'sheet' && base) openSheets(undefined, base); /* v3.113(반증 1): 대역 탭의 맵 · 머리 숫자 · 빈 주소 · 목록 n/254 도 다시 */ }} />}
       {exportOpen && <IpamExportModal scope={scope} scopeName={(data?.byVcenter || []).find((v) => v.vcenterId === scope)?.vcenterName || ''} subnetCount={subnetsErr ? NaN : subnets.length} onClose={() => setExportOpen(false)} />}
       {histIp && <IpHistoryModal row={histIp} scope={scope} onClose={() => setHistIp(null)}
         canManage={canManage} onEditName={data ? () => { const r = histIp; setHistIp(null); setEditOv(r); } : null}

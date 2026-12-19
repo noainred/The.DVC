@@ -9,7 +9,7 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** 대역 하나의 점유 수 — 대장 주소(used) + 대역 정책의 예약 · DHCP(rsv · dhcp — v3.5.0 서버 policyCellCounts). 254 를 넘지 않는다. */
 export function occOf(s) {
-  // v3.112(반증 2): 해제(이력) 행(rel — 서버 subnetsFromRows)은 대장 행이지만 지금 쓰는 주소가 아니다 — 점유에서 뺀다(대역 머리 · 맵과 같은 수).
+  // v3.113(반증 2): 해제(이력) 행(rel — 서버 subnetsFromRows)은 대장 행이지만 지금 쓰는 주소가 아니다 — 점유에서 뺀다(대역 머리 · 맵과 같은 수).
   const used = Math.max(0, (num(s?.used) ?? 0) - Math.max(0, num(s?.rel) ?? 0));
   return Math.min(SUBNET_HOSTS, used + Math.max(0, num(s?.rsv) ?? 0) + Math.max(0, num(s?.dhcp) ?? 0));
 }
@@ -23,7 +23,7 @@ export function utilSummary(subnets) {
   if (!Array.isArray(subnets)) return null;
   let used = 0; let rsv = 0; let dhcp = 0; let over80 = 0;
   for (const s of subnets) {
-    const u = Math.max(0, Math.min(SUBNET_HOSTS, (num(s?.used) ?? 0) - Math.max(0, num(s?.rel) ?? 0))); // v3.112: 해제(이력)는 빼고
+    const u = Math.max(0, Math.min(SUBNET_HOSTS, (num(s?.used) ?? 0) - Math.max(0, num(s?.rel) ?? 0))); // v3.113: 해제(이력)는 빼고
     used += u;
     rsv += Math.max(0, num(s?.rsv) ?? 0);
     dhcp += Math.max(0, num(s?.dhcp) ?? 0);
@@ -104,14 +104,14 @@ export function checkBadge(card) {
  * 대역 주소 맵의 칸 종류 — 서브넷 대장 행(sheet.rows) 하나. 표의 행 색(ROWBG)과 같은 뜻으로 묶는다.
  *  nw 네트워크 주소 · bad 문제(중복) · vm VM · bm 물리 서버(ESXi 호스트 관리 IP) · man 수동 등록 · scan 스캔으로만 확인 ·
  *  rsv 예약(관리상태 · 정책) · dhcp · rel 해제(이력) · free 빈 주소
- * v3.112(시안 충실도 점검 — 시안 ② 의 'VM · 물리 서버' 색 구분): 예전에는 사용 중을 한 색(used)으로만 칠했다. 사용 중은 소유 종류(ownerType)로 나눈다.
+ * v3.113(시안 충실도 점검 — 시안 ② 의 'VM · 물리 서버' 색 구분): 예전에는 사용 중을 한 색(used)으로만 칠했다. 사용 중은 소유 종류(ownerType)로 나눈다.
  */
 export function mapCellKind(r) {
   const st = r?.status || 'empty';
   if (st === 'network') return 'nw';
-  if (st === 'empty' && Number(r?.last) === 255) return 'nw'; // v3.112(반증 2): 비어 있는 .255 는 /24 브로드캐스트 — 빈 주소 · 예약 대상이 아니다(쓰는 .255 는 그 상태로 칠한다)
+  if (st === 'empty' && Number(r?.last) === 255) return 'nw'; // v3.113(반증 2): 비어 있는 .255 는 /24 브로드캐스트 — 빈 주소 · 예약 대상이 아니다(쓰는 .255 는 그 상태로 칠한다)
   if (st === 'duplicate') return 'bad';
-  // v3.112: 수동 등록 행(override 만 있는 주소)의 관리상태가 예약 · DHCP 면 그 색 — '.N 예약하기' 로 저장한 주소가 '수동 등록' 이 아니라 '예약' 으로 보인다.
+  // v3.113: 수동 등록 행(override 만 있는 주소)의 관리상태가 예약 · DHCP 면 그 색 — '.N 예약하기' 로 저장한 주소가 '수동 등록' 이 아니라 '예약' 으로 보인다.
   if (r?.ownerType === 'manual' && (st === 'used' || st === 'multihomed')) {
     if (r?.mgmtStatus === 'dhcp') return 'dhcp';
     if (r?.mgmtStatus === 'reserved' || r?.mgmtStatus === 'deprecated') return 'rsv';
@@ -198,5 +198,5 @@ export function filterSubnets(subnets, q) {
   const t = String(q || '').trim().toLowerCase();
   if (!t) return subnets || [];
   return (subnets || []).filter((s) => String(s.subnet || '').toLowerCase().includes(t) || String(s.base || '').startsWith(t) || String(s.purpose || '').toLowerCase().includes(t)
-    || (Array.isArray(s.vcNames) && s.vcNames.some((n) => String(n).toLowerCase().includes(t)))); // v3.5.0: 대역 용도로도 · v3.112: vCenter 이름으로도(시안 '대역 · 용도 · 법인 찾기')
+    || (Array.isArray(s.vcNames) && s.vcNames.some((n) => String(n).toLowerCase().includes(t)))); // v3.5.0: 대역 용도로도 · v3.113: vCenter 이름으로도(시안 '대역 · 용도 · 법인 찾기')
 }

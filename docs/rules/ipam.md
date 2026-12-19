@@ -25,7 +25,7 @@
 - v3.5.0 — IP 관리 재설계 묶음 나: 용도 · 요청자 · 할당자 · 대역 용도 · 예약/DHCP 집계 · 엑셀 창 · 상세 창 하나
 - v3.6.0 — IP 관리 재설계 묶음 다: 서버 보기(서비스 태그) · 호스트명 대조 · 스캔 대역 담기(ESXi vmk 포함)
 - v3.7.0 — IP 관리 재설계 묶음 라: 정기 보고(IPMS 알람) · 바로 알림 3가지 · 주기 스캔 일정(쉬는 시간 · 속도)
-- v3.112.0 — 대역 탭 시안 ② 복원(감사 2026-12-19): 목록 칩 · 정책/문제 수 · 머리 숫자 5칸 · 고른 주소 패널 · 빈 주소 예약 · 대장 미리 보기 · 머리줄
+- v3.113.0 — 대역 탭 시안 ② 복원(감사 2026-12-19): 목록 칩 · 정책/문제 수 · 머리 숫자 5칸 · 고른 주소 패널 · 빈 주소 예약 · 대장 미리 보기 · 머리줄
 - v3.8.1 — 안정화: 쉬는 시간 × 끊김/늦음 거짓 경보 · 엣지 쉬는 시간이 실패 기록을 덮음 · 정기 보고 기준 · 알림 평가의 동기 원장 재구성
 
 ## 본문
@@ -352,7 +352,7 @@
   CSV 적용 409 를 화면이 성공으로 세지 않게 `requireChanged`(D-2).
   **남긴 것(D-7)**: override 파일 손상 중 '읽기' 소비처는 여전히 빈 값을 본다 — 원장(`ledger.js` · ipam.db — 예약 · 담당 칸과 override 만 있는 'manual' 행이 사라짐, 외부 리더 포함) ·
   `changeNotify.js` macAlertOff 제외(꺼 둔 MAC 변화 알림이 나감) · `scanStore.js mgmtStatusOf`(예약 IP 응답 시작 판정 누락). 25회차는 쓰기 거절 · 표지 · 스캔 정리 보존만 고쳤다.
-- **v3.112.0 — 대역 탭 시안 ② 복원**(감사 `docs/design/AUDIT-design-fidelity-2026-12-19.md` §3 #1 · 설계 `docs/design/ipam-redesign` §7 · 회귀 `server/test/ipamSubnetsFidelity3112.test.js` · `web/src/views/tools/ipamSubnetsFidelity3112.test.js`):
+- **v3.113.0 — 대역 탭 시안 ② 복원**(감사 `docs/design/AUDIT-design-fidelity-2026-12-19.md` §3 #1 · 설계 `docs/design/ipam-redesign` §7 · 회귀 `server/test/ipamSubnetsFidelity3113.test.js` · `web/src/views/tools/ipamSubnetsFidelity3113.test.js`):
   · **목록의 정책 · 문제 수는 시트와 같은 판정**이다 — 정책은 시트의 `sheetPolicies` 와 같은 범위 판정(켜짐 · 범위 계정은 claim ∈ allowed · 귀속 정책은 그 vCenter 를 볼 때만), 문제는 시트 status 'duplicate'(첫 행이 해제 · 스캔이면 아님).
     시험이 무작위 원장 30 × vCenter 4 × 범위 3 으로 시트와 1:1 대조한다. 기억(_subnetMemo) 키는 예전 그대로다 — 정책 · 범위 · 관리 리비전이 이미 들어 있다(ipamRevKey · scopeSig).
   · `vcNames` 는 범위로 좁힌 원장 행에서만 모은다(범위 계정에 다른 vCenter 이름이 새지 않는다 — 시험) · 귀속 없는 행(스캔)은 이름에 넣지 않는다 · 셋까지 + `vcCount`.

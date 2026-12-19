@@ -1,4 +1,4 @@
-// v3.112(시안 충실도 점검 — docs/design/AUDIT-design-fidelity-2026-12-19.md §3 #1 · 시안 docs/design/ipam-redesign ② Subnets.dc.html):
+// v3.113(시안 충실도 점검 — docs/design/AUDIT-design-fidelity-2026-12-19.md §3 #1 · 시안 docs/design/ipam-redesign ② Subnets.dc.html):
 //   대역 목록 줄의 '법인 · 정책 N · 문제 N' 과 목록 칩('정책 있음')을 그리려고 /tools/ipam/subnets 응답에 vcNames · vcCount · bad · policies 를 더했다.
 //   ⚠ 이 값은 시트(/tools/ipam/sheet — 고른 대역의 머리 · 맵 · 표)와 같은 판정이어야 한다 — 목록이 '문제 2' 인데 시트를 열면 중복이 1이면 거짓 신호다.
 //   그래서 무작위 원장(같은 IP 를 여러 VM · vCenter 가 주장 · 스캔 행이 먼저 오는 주소 · 귀속/전역/숨김 정책 · 범위 계정)으로 시트와 1:1 대조한다.

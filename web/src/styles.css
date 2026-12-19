@@ -3891,7 +3891,7 @@ table.bmu-util tbody td { padding: 9px 10px; }
 .ipam-purpose-edit { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 10px; min-width: 0; }
 .ipam-purpose-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-dim); min-width: 0; }
 .ipam-purpose-edit .input { min-width: 0; width: 100%; }
-/* v3.112(시안 충실도 점검 — 시안 ② 대역): 머리줄 · 목록 칩 · 대역 머리 숫자 5칸 · 보기 전환 · 맵 + 고른 주소 패널 · 빈 주소 줄 */
+/* v3.113(시안 충실도 점검 — 시안 ② 대역): 머리줄 · 목록 칩 · 대역 머리 숫자 5칸 · 보기 전환 · 맵 + 고른 주소 패널 · 빈 주소 줄 */
 .ipam-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 12px; min-width: 0; }
 .ipam-title { margin: 0; font-size: 20px; font-weight: 800; }
 .ipam-head-meta { margin-left: auto; font-size: 12px; }

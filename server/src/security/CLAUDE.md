@@ -34,3 +34,13 @@
   순회는 지금 경로 위의 틀만 — 원소마다 틀을 미리 만들면 16MB 본문에 힙 +587MB 였다 · I1b) 하나 ·
   배선 `sealedInput.js`(전역 JSON 파서 바로 뒤 한 번 + `verify: sealScanVerify` 원문 사전 거름 · 자기 파서 라우터는 핸들러 첫 문장 `rejectSealedInput` — 수집기 /idrac-scan · 게이트 목록에 넣지 않는다: API 문서 생성기가 읽는다) · 제외 `SEALED_INPUT_SKIP`(login · vCenter JSON 가져오기)만.
   키 없음 · 정책 잠금 문구는 봉인 값이 든 파일 이름(`evidenceFile`)과 `FORGED_SEAL_GUIDE` 를 싣는다. 회귀 `test/secResidual1127G2Input.test.js`.
+
+# 연결 테스트의 '지문을 등록하시겠습니까?' 제안(`tlsTrust.js tlsApprovalOffer` — v3.112 사용자 요청) — 되돌리지 말 것
+
+- 제안은 **구조로** 싣는다(`tlsPeer` — 대상 · 지문 · 사유 · `approvable` · `why`). 화면은 오류 문구를 파싱하지 않는다 — 화면 폭에서 잘린 지문을 승인하면 안 된다.
+  지문은 `normalizeFingerprint` 를 거친 장비가 실제로 낸 값(= peerTrust 대기 지문)이고 비밀은 싣지 않는다.
+- `approvable` 은 **허용 목록**(unknown · not-approved · changed) ∧ 엄격 모드 아님 ∧ 지문 · 호스트 · 포트 있음 — 관리자 거부(rejected) · 재개 세션 · 판정 불가는 열지 않는다(사유에 맞는 이유만 — 판정 중 오류를 '장비가 지문을 내지 않았다' 로 말하지 않는다).
+  여는 것 ⊆ 설정 › 장비 신뢰 '최근 거부' 승인(web `peerTrustText.js rejectApprovable` — 확인 대화상자를 거쳐 rejected 도 연다). 시험 ④ 가 같은 입력 격자로 대조한다.
+  지문이 **바뀐** 경우(changed)는 화면이 확인 체크 상자를 받아야 '예' 가 열린다 · 사이트 위임 vCenter 는 `siteCollect` 표지로 '이 포탈 접속에만' 을 말한다(승인 저장소는 포탈마다 따로).
+- 응답 직전 라우트가 `scopeTlsOffer(result, req.user)` 로 승인 API 게이트(adminOnly + fleetOnly — POST 는 `isFullReadWriteScope`)와 **같은 판정**을 한다 — 조회 범위만 보는 사본 금지(v2.733 함정).
+  등록은 장비 신뢰 화면과 같은 승인 API(`confirmVerified:true` · 감사 · 추가 승인)이고, 연결 테스트 자체는 아무것도 승인하지 않는다. 회귀 `test/tlsApproveOffer3112.test.js`(실제 자체서명 HTTPS · 서버 변이 13건 · 웹 `web/src/views/tlsApprove3112.test.jsx` 변이 17건).

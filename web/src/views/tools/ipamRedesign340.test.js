@@ -74,7 +74,7 @@ describe('대역 탭', () => {
   it('맵 칸 종류', () => {
     expect(mapCellKind({ status: 'network' })).toBe('nw');
     expect(mapCellKind({ status: 'duplicate' })).toBe('bad');
-    // v3.112(시안 ② VM · 물리 서버 색 구분): 사용 중은 소유 종류로 나눈다 — 세부는 ipamSubnetsFidelity3112.test.js
+    // v3.113(시안 ② VM · 물리 서버 색 구분): 사용 중은 소유 종류로 나눈다 — 세부는 ipamSubnetsFidelity3113.test.js
     expect(mapCellKind({ status: 'multihomed' })).toBe('vm');
     expect(mapCellKind({ status: 'scanned' })).toBe('scan');
     expect(mapCellKind({ status: 'empty', mgmtStatus: 'dhcp' })).toBe('dhcp');
