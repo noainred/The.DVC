@@ -8,7 +8,7 @@ import { loadGpuGuestSettings, saveGpuGuestSettings, redactGpuGuestSettings, res
 import { gpuGuestStatus, rescheduleGpuGuestPoller, gpuHostIds, vmUsesGpu, getGpuGuestDiag, SSH_HELD_TEXT } from '../../gpu/poller.js';
 import { testVmGuest, VimSoapClient, guestManagerRefs } from '../../gpu/guestops.js';
 import { onDemandLogin, onDemandErrorFields } from '../../vcenter/dsBrowse.js'; // v2.743(감사 VC-03): 주문형 vCenter 로그인 문
-import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps, gpuSshStopDev } from '../../gpu/sshCollect.js';
+import { testVmGuestSsh, detectPhysicalGpu, guestIps, gpuAuthGuard, pinnedIpCheck, unknownPinnedIps, gpuSshStopDev, confirmSshRejection } from '../../gpu/sshCollect.js';
 // 14회차(반증 R14-M3 · 사용자 결정): 게스트 테스트도 포탈 전체 계정 장부 — 대상 준비 · 수동 실행 손잡이 · 건너뜀 글은 게스트 계정 추가와 같은 한 벌
 import { isSystemVm, guestCredsOf, vmStopOf, ACCT_THRESHOLD, COOL_MIN } from '../../ossec/acctGate.js';
 import { createManualAcctRun, cfgOrInput, typedCredsFor, sharedCredsOf, shuffleManual, manualBlockedText, sshLogonCounts, sshHeldHowText, NO_LINUX_ON_WINDOWS, SYSTEM_VM_TEXT, SSH_NOT_EVIDENCE_TEXT, SSH_FOREIGN_FAIL_TEXT } from '../../guest/acctManual.js';
@@ -640,17 +640,28 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
             r = await guest(seed);
             if (r.login) gAcc = true; else if (r.authFailed) authFail = r.error;
           }
-          const logonOk = gAcc || sAcc;
-          // 장부 — 받아들였으면 통함(확인 후보는 게스트 작업으로 받아들인 VM 만 — 폴러 R14-L2 와 같다) · 아니고 계정 거부면 거부
-          if (logonOk) acct.succeed(g, vcenterId, gen0, creds, gAcc ? { vcId: vcenterId, moref, creds, vmId: it.vmId } : null);
-          else if (authFail) { auth.vmAuthFailed += 1; await acct.reject(g, vcenterId, String(authFail || '게스트 계정 거부'), it.vmId); }
           // VM 단위 기록 — 그 VM 의 주기 도구가 쓰는 계정일 때만(손으로 넣은 다른 계정이 설정 계정의 기록을 덮지 않게)
           //   16회차(반증 R15-L1): 그 VM 이 보고한 IP 가 아닌 곳의 SSH 거부는 이 VM 의 거부가 아니다 — vm| · ssh| 기록에 쓰지 않는다(장부의 거부로는 셈 — 실제 실패 로그온)
           const foreignFail = sshAuthFail && !sshPinOk;
+          // 16회차(사용자 결정 2 — 폴러와 같은 판정 하나 sshCollect confirmSshRejection): SSH 가 비밀번호를 받고 그 계정을 거부했는데 어느 방식도 받아들이지 않았으면
+          //   같은 VM 의 게스트 작업 확인으로 sshd 가 그 계정만 막는 경우와 계정이 틀린 경우를 가른다. 그 함수가 SSH 거부를 먼저 장부에 세고(상한 안에서만 확인을 보냄)
+          //   확인의 통함 · 거부도 장부에 넘긴다 — 아래에서 그 SSH 결과로 succeed · reject 를 다시 부르지 않는다. 다른 IP 의 거부(foreignFail)는 그 VM 의 확인 대상이 아니다.
+          let chk = null;
+          if (sshAuthFail && !gAcc && !sAcc && !foreignFail) {
+            chk = await confirmSshRejection(acct, g, { vcId: vcenterId, vmId: it.vmId, moref, creds, client: c, authManager: managers?.authManager || null, toolsRunning: v.toolsStatus === 'RUNNING', msg: String(authFail || '게스트 계정 거부') });
+            r = { ...r, trace: (r.trace || seed).concat({ t: Date.now(), msg: `${chk.logonOk ? 'ℹ' : '✗'} SSH 거부 뒤 게스트 작업 확인 — ${chk.note}` }) };
+          }
+          const valOk = chk?.logonOk === true;
+          const logonOk = gAcc || sAcc || valOk;
+          // 장부 — 받아들였으면 통함(확인 후보는 게스트 작업으로 받아들인 VM 만 — 폴러 R14-L2 와 같다) · 아니고 계정 거부면 거부(확인을 거쳤으면 이미 셌다)
+          if (chk) { if (!valOk) auth.vmAuthFailed += 1; }
+          else if (gAcc || sAcc) acct.succeed(g, vcenterId, gen0, creds, gAcc ? { vcId: vcenterId, moref, creds, vmId: it.vmId } : null);
+          else if (authFail) { auth.vmAuthFailed += 1; await acct.reject(g, vcenterId, String(authFail || '게스트 계정 거부'), it.vmId); }
           if (isCfg) {
             if (logonOk) { if (gpuAuthGuard.clearAuthStop(vmDev.id)) r.authStopCleared = true; }
-            else if (authFail && !foreignFail) gpuAuthGuard.markAuthStopped(vmDev.id, vmDev, String(authFail));
-            if (authFail && logonOk && sshAuthFail && !foreignFail) gpuAuthGuard.markAuthStopped(sshDev.id, sshDev, String(authFail));
+            else if (authFail && !foreignFail && (!chk || chk.record === 'vm')) gpuAuthGuard.markAuthStopped(vmDev.id, vmDev, String(authFail));
+            // SSH 만 거부(게스트 작업은 받아들임 · 확인이 받아들임 · 확인을 보내지 않음) → SSH 전용 기록
+            if (authFail && sshAuthFail && !foreignFail && (logonOk || chk?.record === 'ssh')) gpuAuthGuard.markAuthStopped(sshDev.id, sshDev, String(authFail));
             if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id);
           }
           if (sshWeak) r = { ...r, notEvidence: true, trace: (r.trace || []).concat({ t: Date.now(), msg: `ℹ ${SSH_NOT_EVIDENCE_TEXT}` }) };

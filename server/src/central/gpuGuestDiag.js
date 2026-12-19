@@ -64,9 +64,17 @@ function cleanVc(v) {
     ...(v.acctUnread !== undefined ? { acctUnread: numOrNull(v.acctUnread) } : {}),
     ...(v.vcAcctStopped === true ? { vcAcctStopped: true } : {}),
     ...(Array.isArray(v.acctCut) ? { acctCut: acctCutView(v.acctCut) } : {}),
-    // 조용히 자르지 않는다 — 몇 건을 뺐는지 화면이 말할 수 있게.
-    ...(raw.length > results.length ? { resultsOmitted: raw.length - results.length } : {}),
+    // 조용히 자르지 않는다 — 몇 건을 뺐는지 화면이 말할 수 있게. 16회차(반증 W14-6): 엣지 폴러가 행 상한으로 싣지 못한 수(resultsOmitted — 엣지 export 새 칸)도 더한다
+    //   (예전에는 중앙이 자른 수만 셌다 — 엣지가 이미 자른 수는 화이트리스트 밖이라 사라졌다). 엣지 값은 0 이상 정수 · 상한 안만.
+    ...(omittedOf(v.resultsOmitted, raw.length - results.length) > 0 ? { resultsOmitted: omittedOf(v.resultsOmitted, raw.length - results.length) } : {}),
   };
+}
+/** 16회차: 결과 행에서 빠진 수 = 엣지가 센 수(정제 — 수가 아니면 0 · 음수 0 · 상한 OMITTED_MAX) + 중앙이 자른 수. */
+export const OMITTED_MAX = 1_000_000;
+function omittedOf(edge, here) {
+  const e = numOrNull(edge);
+  const fromEdge = Number.isFinite(e) && e > 0 ? Math.min(Math.floor(e), OMITTED_MAX) : 0;
+  return fromEdge + Math.max(0, here);
 }
 
 /**
