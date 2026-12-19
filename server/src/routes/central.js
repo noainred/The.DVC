@@ -658,6 +658,27 @@ centralRouter.post('/focus-mon/sync', requireCentral(), (req, res) => {
   }
 });
 
+// 결정 D11 · D12(2026-12-19): 엣지 작업 기록 중앙 수집 — 엣지가 자기 audit.ndjson 줄을 원문으로 올린다(agent/auditPush.js).
+//   개별 토큰 전용(어느 엣지의 기록인지 = 인증된 agent). 정제 · 중복 버림 · 달별 추가 저장은 central/edgeAudit.js 하나.
+//   상한에 닿으면 507 — 엣지는 커서를 옮기지 않는다(줄을 잃지 않는다).
+centralRouter.post('/audit-report', requireCentral(), async (req, res) => {
+  if (req.centralAuth.mode !== 'agent') {
+    return res.status(403).json({ ok: false, reason: '이 엔드포인트는 엣지별 개별 토큰만 허용합니다(어느 엣지의 작업 기록인지 신뢰할 수 없습니다).' });
+  }
+  const lines = req.body && typeof req.body === 'object' && Array.isArray(req.body.lines) ? req.body.lines : null;
+  if (!lines) return res.status(400).json({ ok: false, reason: 'lines(문자열 배열)가 필요합니다.' });
+  try {
+    const { ingestEdgeAudit } = await import('../central/edgeAudit.js');
+    const b = req.body;
+    const r = ingestEdgeAudit(req.centralAuth.agent, lines, Date.now(), { batchId: typeof b.batchId === 'string' ? b.batchId.slice(0, 40) : '', recover: b.recover === true });
+    res.locals.ingestSummary = { rows: r.accepted || 0 };
+    if (!r.ok) return res.status(r.code === 'full' ? 507 : 400).json(r);
+    res.json(r);
+  } catch (e) {
+    res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
+  }
+});
+
 centralRouter.post('/capacity-report', requireCentral(), async (req, res) => {
   if (req.centralAuth.mode !== 'agent') {
     return res.status(403).json({ ok: false, reason: '이 엔드포인트는 엣지별 개별 토큰만 허용합니다(어느 엣지의 리소스인지 신뢰할 수 없습니다).' });

@@ -3,6 +3,7 @@ import { fetchJson, downloadFile } from '../api.js';
 import { Loading, ErrorBox, SearchBox } from '../components/ui.jsx';
 import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
+import EdgeAuditPanel from './EdgeAuditPanel.jsx';
 
 // v3.102 작업 기록 전수: 실패 · 거부 줄의 결과 표기(서버 audit.js RESULT_WORD 와 같은 말).
 const RESULT_TEXT = { denied: '거부', fail: '실패', error: '오류' };
@@ -152,6 +153,7 @@ export default function Audit() {
         </div>
       )}
       <AuditArchive />
+      <EdgeAuditPanel />
     </>
   );
 }

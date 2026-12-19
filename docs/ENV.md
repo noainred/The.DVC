@@ -1,6 +1,6 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **808개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **810개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
 - 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-19)
@@ -508,7 +508,7 @@
 | `UPGRADE_TLS_INSECURE` | `기본 적용('true' 로 끄기)` |  | upgrade/upgradeAgent.js |
 | `UPGRADE_VERSIONS_MAX_BYTES` | `1048576` |  | upgrade/versionsDoc.js |
 
-## 엣지 에이전트 (63)
+## 엣지 에이전트 (64)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -552,6 +552,7 @@
 | `AGENT_VMSERIES_CHUNK_BYTES` | `700000` |  | agent/vmSeriesPush.js |
 | `AGENT_VMSERIES_CONFIG_PULL_MS` | `600000` |  | agent/vmSeriesConfigPull.js |
 | `AGENT_VMSERIES_PUSH_TIMEOUT_MS` | `120000` |  | agent/vmSeriesPush.js |
+| `AUDIT_PUSH_INTERVAL_MS` | `60000` |  | agent/auditPush.js |
 | `BAREOS_CONFIG_PULL_MS` | `300000` |  | agent/bareosConfigPull.js |
 | `CURUSER_LOCAL` | `''` |  | agent/curUserConfigPull.js, curuser/settings.js |
 | `CVP_CONFIG_PULL_MS` | `300000` |  | agent/cvpConfigPull.js |
@@ -703,7 +704,7 @@
 | `RELAYTOPO_CONCURRENCY` | `4` | ✅ | relaytopo/ops.js |
 | `RELAYTOPO_SSH_TIMEOUT_MS` | `45000` | ✅ | relaytopo/ops.js |
 
-## 중앙(위임 수집) (60)
+## 중앙(위임 수집) (61)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -732,6 +733,7 @@
 | `CENTRAL_SANSW_ORPHAN_TTL_MS` | `604800000` |  | central/sanSwitchEdge.js |
 | `CENTRAL_TOKEN` | `''` | ✅ | central/token.js, config.js 외 1 |
 | `CENTRAL_VCENTER_OWNER_NOTE_MAX` | `4096` |  | central/agentIdentity.js |
+| `EDGE_AUDIT_MONTH_MAX_BYTES` | `268435456` |  | central/edgeAudit.js |
 | `EDGELOG_ACK_TIMEOUT_MS` | `60000` |  | central/edgeLogJobs.js |
 | `EDGELOG_KEEP_PER_AGENT` | `10` |  | central/edgeLogStore.js |
 | `EDGELOG_LINE_CAP` | `1000` |  | central/edgeLogStore.js |
@@ -997,4 +999,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 88 / 808
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 88 / 810
