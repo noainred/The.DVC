@@ -1431,6 +1431,20 @@ export async function deleteFaultsFor(agent, cvpId) {
   return { removed: Number(r.changes || 0) };
 }
 
+/**
+ * 결정 D7(담당 엣지 이관 · 반증 M3): 담당이 바뀐 CVP 의 **옛 담당** 열린 장애를 지운다(새 담당 행은 남긴다 — 대소문자 무시).
+ *   옛 엣지를 걷어내면 그 엣지가 다시 push 하지 않아 장애 행이 영구히 남았다(장애 목록 · faultCounts 는 담당으로 거르지 않는다).
+ * @param {string} cvpId
+ * @param {string} keepAgent 새 담당('' = 이 노드 직접 — LOCAL_AGENT)
+ */
+export async function deleteFaultsExceptAgent(cvpId, keepAgent) {
+  const db = await open();
+  if (!db) return { removed: 0, unavailable: true };
+  const r = await inWriteTurn(db.conn, () => db.conn.prepare('DELETE FROM cvp_fault_state WHERE cvp_id=? AND lower(trim(agent)) <> ?')
+    .run(String(cvpId ?? ''), String(keepAgent ?? '').trim().toLowerCase()));
+  return { removed: Number(r.changes || 0) };
+}
+
 /** 열린 장애 개수(표가 작아 캐시하지 않는다). */
 export async function faultCounts() {
   const db = await open();

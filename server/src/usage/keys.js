@@ -25,7 +25,7 @@ export const SETTINGS_KEYS = Object.freeze([
   'veeam', 'bareos', 'backup', 'nfs-mounts',
   'collect-workers', 'metrics', 'storage-intervals', 'power-off-check', 'vmseries', 'sansw-perf', 'isilon-dirusage', 'guest-partition', 'dir-usage',
   'gpu-collect', 'gpu-guest', 'gpu-guest-diag', 'guest-account',
-  'collectors', 'agent-deploy', 'proxy', 'remote',
+  'collectors', 'edge-move', 'agent-deploy', 'proxy', 'remote',
   'users', 'edge-users', 'auth-ad', 'feature-usage',
   'session-security', 'secrets', 'api-keys', 'anomaly', 'host-access', 'peer-trust', 'ssh-access', 'security-self-check',
   'alerts', 'mail', 'periodic-report', 'ai-search', 'tool-categories',
