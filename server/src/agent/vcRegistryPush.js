@@ -13,6 +13,7 @@ import { config } from '../config.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { envPositive } from '../util/envNumber.js';
+import { numOrNull } from '../util/numOrNull.js';
 import { loadRegistry, registryLoadError } from '../vcenter/registry.js';
 import { classifyCentral404 } from './central404.js';
 import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
@@ -35,8 +36,7 @@ export function summarizeVc(v) {
   try { const u = new URL(String(v.host || '')); if (u.protocol === 'https:' || u.protocol === 'http:') host = `${u.protocol}//${u.host}`; } catch { host = ''; }
   const loc = v.location && typeof v.location === 'object' ? v.location : {};
   // v3.111(설계 정렬 V8): 수집 주기 · 시한도 싣는다(법인이 주인 — 중앙은 보기만). 수가 아니면 싣지 않는다(중앙은 모름으로 본다).
-  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : (typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x)) ? Number(x) : null));
-  const poll = num(v.pollIntervalSec); const to = num(v.timeoutMs);
+  const poll = numOrNull(v.pollIntervalSec); const to = numOrNull(v.timeoutMs);   // 판정 코어는 하나(util/numOrNull.js)
   return {
     id, name: String(v.name ?? '').slice(0, 128), host, enabled: v.enabled !== false, maintenance: v.maintenance === true,
     ...(poll != null ? { pollIntervalSec: poll } : {}), ...(to != null ? { timeoutMs: to } : {}),
