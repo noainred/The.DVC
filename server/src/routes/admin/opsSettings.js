@@ -1,4 +1,5 @@
 // 감사·알림·일일리포트·인증서·이상탐지·세션보안·OS스캔·프로비저닝 저장 — admin.js(구 2,410줄) 분할(v2.285.0). 본문은 원본 그대로, 등록 순서는 admin.js 호출 순서가 보존한다.
+import { listEdgeAuditAgents, readEdgeAudit } from '../../central/edgeAudit.js';   // D11 · D12 엣지 작업 기록
 import { config, loadVcenterConfig } from '../../config.js';
 import { verifyUserOtp, getUser, listUsers } from '../../auth/auth.js';
 import { saveSessionSecurity, loadConfiguredSecurity, managedAdminOwners, sessionSecurityRecovery } from '../../security/securitySettings.js';
@@ -169,6 +170,19 @@ adminRouter.get('/audit/archive/:month/download', adminOnly, auditFullScope, (re
   if (!f) return res.status(404).json({ ok: false, error: 'not-found' });
   res.set('Cache-Control', 'no-store');
   res.download(f, `audit-${req.params.month}.ndjson`);
+});
+
+// 결정 D11 · D12(2026-12-19): 엣지(법인 포탈)가 올린 작업 기록 — 감사 로그와 같은 게이트(전 법인 · 전 사용자 기록).
+//   엣지 목록(GET /audit/edges)과 한 엣지 · 한 달 조회(GET /audit/edges/:key). 키 · 달 형식이 틀리면 400, 파일을 못 읽으면 503.
+adminRouter.get('/audit/edges', adminOnly, auditFullScope, (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ok: true, retentionDays: AUDIT_RETENTION_DAYS, edges: listEdgeAuditAgents() });
+});
+adminRouter.get('/audit/edges/:key', adminOnly, auditFullScope, async (req, res) => {
+  const qs = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
+  const r = await readEdgeAudit({ key: req.params.key, month: qs(req.query.month), user: qs(req.query.user), q: qs(req.query.q), result: qs(req.query.result), limit: req.query.limit, offset: req.query.offset });
+  if (!r.ok && r.code === 'bad-request') return res.status(400).json({ ok: false, error: 'bad-request', reason: '엣지 키 · 달(YYYY-MM) 형식이 맞지 않습니다.' });
+  if (!r.ok) return res.status(503).json({ ok: false, error: 'edge-audit-unreadable', code: 'edgeAuditUnreadable', reason: '엣지 작업 기록 파일을 읽지 못했습니다(권한 · 디스크를 확인하세요).' });
+  res.set('Cache-Control', 'no-store').json(r);
 });
 
 // v2.912 — 로그인 기록(설정 › 로그 › 최근 로그인 · 로그인 횟수). 전 사용자의 로그인 시각·IP 라 감사 로그와 같은 기준이다:

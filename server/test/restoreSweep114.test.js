@@ -61,6 +61,7 @@ const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * 60_000;
 /** CONFIG_DIR 최상위의 백업 대상이 아닌 이름(소스에 글자로만 나온다). */
 const NOT_CONFIG = {
   '_index.json': 'vmperf/ 하위 디렉터리의 색인(백업은 최상위만 담는다)',
+  'agents.json': 'edge-audit/ 하위 디렉터리의 엣지 색인(v3.106 — 백업은 최상위만 담는다)',
   'agent-config.json': '안내 문구 속 이름(파일을 만들지 않는다)',
   'bareos-bundle.json': '번들 서버의 최신 포인터 파일 이름(원격)',
   'index.json': '첨부 내려받기 tar 안의 멤버 이름',

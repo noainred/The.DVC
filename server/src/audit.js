@@ -452,9 +452,23 @@ export function auditSensitiveRead(method, urlPath) {
   return SENSITIVE_READ_RE.test(p) && !SENSITIVE_READ_SKIP_RE.test(p);
 }
 
+/**
+ * v3.106(결정 D11 남긴 것 — v3.102 '/api/insights 내보내기 미기록'): 쓰기 감사를 달지 않은 마운트(/api/insights · /api/capacity —
+ *   읽기성 POST 가 섞여 있다)에 **민감한 조회(내보내기 · 내려받기)만** 기록하는 미들웨어. 판정 · 줄 모양은 auditMiddleware 와 같다(한 벌).
+ */
+export function auditSensitiveReadMiddleware(req, res, next) {
+  const p = String(req.originalUrl || '').split('?')[0];
+  // 이 마운트들의 내보내기는 '/export' 가 아니라 '…-export' 로 끝난다(insights '/fleet/hardware-export') — 끝 조각이 그 꼴이면 민감 조회로 본다.
+  //   전역 판정식(SENSITIVE_READ_RE)은 넓히지 않는다 — '/tools/host-export/status' 같은 상태 조회까지 기록하게 된다.
+  const hyphenExport = req.method === 'GET' && /-(?:export|download)$/.test(normReadPath(p));
+  if (!hyphenExport && !auditSensitiveRead(req.method, p)) return next();
+  req.__auditSensitive = true;
+  return auditMiddleware(req, res, next);
+}
+
 /** Express middleware: auto-logs mutating requests on a router(성공 · 실패 · 거부 — v3.102) · 민감한 조회(D11). */
 export function auditMiddleware(req, res, next) {
-  const sensitiveRead = auditSensitiveRead(req.method, req.originalUrl.split('?')[0]);
+  const sensitiveRead = req.__auditSensitive === true || auditSensitiveRead(req.method, req.originalUrl.split('?')[0]);
   if (!sensitiveRead && !['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) return next();
   // 같은 요청이 두 마운트를 지나면(예: /api/admin 라우터가 못 찾아 /api 로 넘어온 경우) 한 번만 건다.
   if (req.__auditAttached) return next();

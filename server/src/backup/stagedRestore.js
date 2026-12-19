@@ -116,7 +116,8 @@ export const RESTORE_KEEP_CURRENT = new Map([
   ].map((n) => [n, KEEP_RUN]),
   ['cvp-cfgbak-key.json', KEEP_KEY],
   // 수집 커서 · 증분 기준선
-  ...['diskbad-cursors.json', 'vcenter-logs-cursor.json', 'cvp-push.json', 'isidu-push.json', 'sanswitch-perf-push.json', 'net-issues-state.json', 'ipam-change-baseline.json',
+  ...['audit-push-cursor.json',   // v3.106 엣지 작업 기록 보내기 커서 — 옛 판으로 되돌리면 중앙에 이미 보낸 줄을 다시 보낸다
+    'diskbad-cursors.json', 'vcenter-logs-cursor.json', 'cvp-push.json', 'isidu-push.json', 'sanswitch-perf-push.json', 'net-issues-state.json', 'ipam-change-baseline.json',
   ].map((n) => [n, KEEP_CURSOR]),
   // v3.74.1 수집 서버가 전력을 보내는가(서비스 점검 '전력 수집' 행이 재시작 뒤 첫 pull 전에 읽는다 — 옛 판본이면 끊긴 '보내던' 엣지를 출처에서 뺀다)
   ['collector-power-state.json', KEEP_OBSERVED],
