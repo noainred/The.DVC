@@ -198,12 +198,12 @@ test('시리얼 칸 검사 — 정상 표기로 적으면 400(전체 범위 관�
 });
 
 test('R40L-1: 기호뿐인 host 는 주소가 아니다 — URL 이 퓨니코드 · 호환 글자로 읽어도 id(FQDN) 규칙으로(14회차 M14-2)', () => {
-  for (const h of ['—', 'https://—', '–', '―', '•', '·', '・', '※', '〜', '─', '、', '℡', 'https://℡/x', '—:443', 'https://root@—', 'https:///—', '—?x']) {
+  for (const h of ['—', 'https://—', '–', '―', '•', '·', '・', '※', '〜', '─', '、', '℡', 'https://℡/x', '—:443', 'https://root@—', 'https:///—', '—?x', 'https://%E2%80%94', 'https://%E2%80%94.%E3%83%BB']) {
     assert.ok(AM.urlHostStem(h.startsWith('https://') ? h : `https://${h}`) !== '', `전제: URL 이 이름을 읽는다 ${h}`);
     assert.equal(M._hostOfServerForTest({ host: h, id: 'c-dash.mgmt.example' }), 'c-dash.mgmt.example', JSON.stringify(h));
   }
   // 대조 — 글자가 있는 입력은 그대로 주소 · 두 마디 숫자 + 이체 마침표는 자리표시(39회차)
-  for (const h of ['https://idrac-j2。mgmt。example', '서버.example', 'https:///idrac-l1.mgmt.example', 'https://root@idrac-j5.mgmt.example/', 'idrac-g1.mgmt.example:', 'bmc7']) assert.equal(M._hostOfServerForTest({ host: h, id: 'c-dash.mgmt.example' }), h, h);
+  for (const h of ['https://idrac-j2。mgmt。example', '서버.example', 'https:///idrac-l1.mgmt.example', 'https://root@idrac-j5.mgmt.example/', 'idrac-g1.mgmt.example:', 'https://idrac%2Dj1.mgmt.example', 'https://%41%42%43.example', 'bmc7']) assert.equal(M._hostOfServerForTest({ host: h, id: 'c-dash.mgmt.example' }), h, h);
   assert.equal(M._hostOfServerForTest({ host: '1-2。', id: 'c-dash.mgmt.example' }), 'c-dash.mgmt.example');
 });
 

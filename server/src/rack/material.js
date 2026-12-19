@@ -231,6 +231,8 @@ function typedBody(h) {
   let e = i; while (e < b.length && b[e] !== '/' && b[e] !== '\\' && b[e] !== '?' && b[e] !== '#') e += 1;
   b = b.slice(i, e);
   const at = b.lastIndexOf('@'); if (at >= 0) b = b.slice(at + 1);
+  // 퍼센트 꼴은 푼 글자로(URL 도 호스트를 풀어 읽는다 — 'https://%E2%80%94' 는 '—' · 메인이 40회차 수정 뒤 찾은 같은 갈래) · 풀 수 없으면 그대로
+  if (b.includes('%')) { try { b = decodeURIComponent(b); } catch { /* 그대로 */ } }
   if (b.startsWith('[')) { const k = b.indexOf(']'); return k > 0 ? b.slice(1, k) : b.slice(1); }
   if (isIP(b)) return b;                                       // 대괄호 없는 IPv6 — 마지막 마디는 포트가 아니다
   // 끝 점(DNS 절대 이름)도 뗀다 — `hostVariants` 가 뗀 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(38회차 R38S-1: '1-2.' 이 '1-2' 와 달리 주소로 읽혀 '1-2' 바늘이 생기지 않게) · 빈 포트(':')도
