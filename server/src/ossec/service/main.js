@@ -157,7 +157,7 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   const socketPath = socketPathFor(dir);
   let token = null;
 
-  const seen = new Map();   // 받은 요청 표지(되보내기 거부 — rpc.js parseRequest)
+  const seen = new Map();   // 받은 요청 표지(되보내기 거부 — rpc.js parseRequest · 정리는 rememberNonce 의 줄 머리에서 — 요청당 분할 상환 상수 · 반증 14회차 S14-1)
   const queue = [];         // 상한을 넘어 기다리는 연결 { sock, timer } — 받기를 멈춘 채
   const handle = (sock) => {
     let callName = '';

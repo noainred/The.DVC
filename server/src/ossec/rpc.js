@@ -94,8 +94,54 @@ export function openBody(token, kind, sealed) {
   } catch { throw bad('unauthorized', '봉인을 풀지 못했습니다(키가 다르거나 바뀐 본문)'); }
 }
 
+/*
+ * 되보내기 표지 기억(seen — 부르는 쪽이 넘기는 Map: 표지 → 요청 시각)의 정리(반증 14회차 S14-1).
+ * 뜻은 예전 그대로다: 2만(SEEN_HIGH)을 넘으면 5분(SKEW_MS)이 지난 표지만 지워 1만(SEEN_LOW)까지 줄인다. 5분 안 표지는 지우지 않는다 — 되보내기 거부가 그것에 기댄다
+ * (5분 지난 표지의 되보내기는 시각 검사가 먼저 거부한다). 5분 안 표지가 2만을 넘으면 기억도 그만큼 크다(예전과 같다 — 상한은 '정리를 시작하는 수').
+ * 예전 고리는 Map 을 처음부터 훑었다 — 5분 안 표지만 2만 넘게 있으면 지울 것이 없어 **요청마다 Map 전체**를 끝까지 돌았다(3만 요청 뒤 요청당 서비스 CPU 약 1ms · 7만 뒤 3.7ms).
+ * Map 을 처음부터 도는 것만으로도 앞쪽의 지운 칸을 건너뛰느라 크기에 비례한다(V8 — 실측 '첫 새 표지에서 멈춤' 고리도 2만 19µs · 20만 54µs) — 그래서 넣은 차례의 줄을
+ * 따로 두고 **줄 머리에서만** 본다: 머리가 5분 안이면 멈춘다. 요청 하나의 일 = 지운 수 + 상수이고 지운 수는 넣은 수를 넘지 않는다(분할 상환 상수).
+ * 줄은 받은 차례이고 표지 시각도 대개 그 차례다(같은 서버의 시계). 차례가 어긋난 지난 표지(5분 안 표지 뒤)는 머리가 지날 때까지 남는다 — 오래 남는 쪽이라 안전하다.
+ * 시계가 뒤로 크게 돌면 그 전에 받은 표지가 '창보다 먼 미래' 가 된다 — 지울 수 없지만(시계가 따라오면 다시 창 안) 머리를 막지 않게 줄 뒤로 보낸다(요청마다 SEEN_REQUEUE_MAX 개까지).
+ * 줄은 Map 마다 WeakMap 에 둔다 — 부르는 쪽(service/main.js · 시험)은 Map 하나만 넘긴다. 줄을 처음 만들 때 이미 든 표지도 넣은 차례대로 싣는다(한 번).
+ * 줄의 값이 Map 의 지금 값과 다르면(부르는 쪽이 따로 고친 표지) 그 표지는 건드리지 않고 지나간다.
+ */
+const SEEN_HIGH = 20_000;
+const SEEN_LOW = 10_000;
+const SEEN_REQUEUE_MAX = 8;
+const SEEN_ORDER = new WeakMap();   // seen Map → { q: [표지, 시각, 표지, 시각, …], head, passed, copied }
+function rememberNonce(seen, nonce, ts, now) {
+  let o = SEEN_ORDER.get(seen);
+  if (!o) {
+    o = { q: [], head: 0, passed: 0, copied: 0 };   // passed · copied — 걷어 내기 전에 지나간 쌍 · 걷어 낼 때 옮긴 쌍(분할 상환 확인 — 시험)
+    for (const [k, t] of seen) if (Number.isFinite(t)) o.q.push(k, t);   // 수가 아닌 값은 예전에도 지운 적이 없다 — 줄에 싣지 않는다(머리를 막지 않게)
+    SEEN_ORDER.set(seen, o);
+  }
+  seen.set(nonce, ts); o.q.push(nonce, ts);
+  if (seen.size <= SEEN_HIGH) return;
+  let moved = 0;
+  while (seen.size > SEEN_LOW && o.head < o.q.length) {
+    const k = o.q[o.head]; const t = o.q[o.head + 1];
+    if (seen.get(k) === t) {
+      if (!(now - t > SKEW_MS)) {
+        if (t - now > SKEW_MS && moved < SEEN_REQUEUE_MAX) { o.q.push(k, t); o.head += 2; moved += 1; continue; }
+        break;
+      }
+      seen.delete(k);
+    }
+    o.head += 2;
+  }
+  // 앞쪽의 다 본 칸을 걷어 낸다 — 남은 칸이 지나간 칸보다 적을 때만(복사한 칸 수 ≤ 그동안 지나간 칸 수 — 분할 상환)
+  if (o.head >= 4096 && o.head * 2 >= o.q.length) { o.passed += o.head / 2; o.copied += (o.q.length - o.head) / 2; o.q = o.q.slice(o.head); o.head = 0; }
+}
+/** 시험용 — 그 Map 의 줄 상태(queued: 줄에 남은 표지 · passed: 머리가 지나간 표지 · copied: 걷어 낼 때 옮긴 표지). 줄이 없으면 null. */
+export function _seenStatsForTest(seen) {
+  const o = SEEN_ORDER.get(seen);
+  return o ? { queued: (o.q.length - o.head) / 2, passed: o.passed + o.head / 2, copied: o.copied } : null;
+}
+
 /**
- * 요청 한 줄 검사(보안 서비스 쪽). 같은 표지를 다시 보낸 요청은 거부한다(seen — 부르는 쪽이 넘기는 Map: nonce → 시각).
+ * 요청 한 줄 검사(보안 서비스 쪽). 같은 표지를 다시 보낸 요청은 거부한다(seen — 부르는 쪽이 넘기는 Map: nonce → 시각 · 정리는 rememberNonce).
  * @returns {{ call:string, args:object, nonce:string, app:string }}
  */
 export function parseRequest(line, { token, now = Date.now(), seen = null }) {
@@ -114,8 +160,7 @@ export function parseRequest(line, { token, now = Date.now(), seen = null }) {
   if (!Number.isSafeInteger(b.ts) || Math.abs(now - b.ts) > SKEW_MS) throw badN('unauthorized', '요청 시각이 허용 폭 밖입니다');
   if (seen) {
     if (seen.has(b.nonce)) throw badN('unauthorized', '이미 받은 요청입니다(되보내기)');
-    seen.set(b.nonce, b.ts);
-    if (seen.size > 20_000) for (const [k, t] of seen) { if (now - t > SKEW_MS) seen.delete(k); if (seen.size <= 10_000) break; }
+    rememberNonce(seen, b.nonce, b.ts, now);
   }
   if (!CALLS.includes(b.call)) throw badN('unknown-call', `정해 두지 않은 호출입니다(${String(b.call).slice(0, 40)})`);
   const args = b.args == null ? {} : b.args;
