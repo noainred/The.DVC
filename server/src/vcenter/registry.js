@@ -14,6 +14,7 @@ import { makeLoadError } from '../util/registryCore.js'; // 118회차: 읽기 �
 import { openSecretsDeep, sealSecretsDeep } from '../security/secretVault.js'; // 자격증명 저장 방식(평문/암호화, v2.296) — 로드 시 복호·저장 시 봉인
 import { VCenterClient, vcAuthGuard } from './restClient.js';
 import { describeError } from '../util/errors.js';
+import { tlsApprovalOffer } from '../security/tlsTrust.js'; // v3.112: 인증서 거부면 '지문을 등록하시겠습니까?' 제안
 import { geocode } from './geocode.js';
 import { normRequestTimeoutMs } from './soapParse.js'; // v2.598 T2598-03: 요청 시한 [1초, 10분] (0 = 기본값)
 import { config, noteVcenterConfigText, lastVcenterConfigText } from '../config.js';
@@ -354,7 +355,13 @@ export async function testConnection(body, { pinSavedHost = false } = {}) {
     return { ok: true, ms: Date.now() - started, ...(authStopCleared ? { authStopCleared: true } : {}) };
   } catch (err) {
     const d = describeError(err);
-    return { ok: false, reason: d.message, hint: d.hint, code: d.code, ms: Date.now() - started };
+    // v3.112: 장비 인증서 거부면 대상·지문을 구조로 싣는다 — 화면이 문구를 파싱하지 않고 '등록하시겠습니까?' 를 묻는다
+    //   (등록은 승인 API 가 따로 한다. 이 테스트는 아무것도 승인하지 않는다).
+    const tlsPeer = tlsApprovalOffer(err);
+    // 반증 7: 사이트 위임 vCenter 는 주기 수집을 법인 포탈(엣지)이 한다(store.js — 중앙은 폴링하지 않음). 이 포탈에 등록한 지문은
+    //   이 포탈의 접속에만 쓰인다(승인 저장소는 노드마다 따로) — 화면이 '엣지에서도 등록해야 수집된다' 를 함께 말하게 표지만 싣는다.
+    if (tlsPeer && entry.collectMode === 'site') tlsPeer.siteCollect = true;
+    return { ok: false, reason: d.message, hint: d.hint, code: d.code, ms: Date.now() - started, ...(tlsPeer ? { tlsPeer } : {}) };
   }
 }
 

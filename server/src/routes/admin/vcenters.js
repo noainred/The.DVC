@@ -111,6 +111,21 @@ function vcListAnnotator(req, allowed) {
   return { row, extra };
 }
 
+/**
+ * v3.112: 연결 테스트 결과의 '지문 등록' 제안(tlsPeer — security/tlsTrust.js tlsApprovalOffer)을 요청자 권한에 맞춘다.
+ *   등록(승인) API(routes/admin/peerTrust.js · POST /security/peer-trust/approve)의 게이트는 fleetOnly — POST 는 조회 ∧ 쓰기 전체 범위
+ *   (shared.js fullScopeOnlyWith → writeScopeDenial · isFullReadWriteScope)다. 같은 판정으로 보고, 못 쓰는 계정에게는 누르면 403 이 날 버튼 대신 이유를 준다.
+ *   판정이 던지면 못 쓰는 쪽(게이트의 기본값과 같다).
+ */
+const PEER_APPROVE_SCOPE_WHY = '지문 등록(장비 신뢰 승인)은 전 법인에 공통이라 전체 범위(vCenter 조회 · 쓰기 제한 없는) 관리자만 할 수 있습니다.';
+export function scopeTlsOffer(result, user) {
+  if (!result?.tlsPeer?.approvable) return result;
+  let full = false;
+  try { full = isFullReadWriteScope(user, store.get()); } catch { full = false; }
+  if (full) return result;
+  return { ...result, tlsPeer: { ...result.tlsPeer, approvable: false, why: PEER_APPROVE_SCOPE_WHY } };
+}
+
 export function registerVcenters(adminRouter) {
 
 // Read the effective data source (UI override or env default).
@@ -336,9 +351,9 @@ adminRouter.post('/vcenters/test', adminOnly, async (req, res) => {
     if (!id) return res.status(403).json(read ? { ok: false, error: 'forbidden', reason: '새 vCenter 연결 테스트는 전체 범위(vCenter 제한 없는) 계정만 할 수 있습니다.' } : { ok: false, error: 'forbidden', reason: WRITE_SCOPE_PARTIAL_REASON, writeScope: 'partial' });
     if (denyVcOutOfScope(req, res, id)) return;   // 전체 점검 7회차: 저장 항목 시험(저장 비밀로 접속)도 조회 밖 404 → 쓰기 밖 403
     // v2.630 AUTHZ2630-02: 범위 계정의 테스트는 저장된 접속처(host·port)로만 — body.host 로 바꿔 임의 호스트를 두드리지 못하게.
-    return res.json(await testConnection(req.body || {}, { pinSavedHost: true }));
+    return res.json(scopeTlsOffer(await testConnection(req.body || {}, { pinSavedHost: true }), req.user));
   }
-  res.json(await testConnection(req.body || {}));
+  res.json(scopeTlsOffer(await testConnection(req.body || {}), req.user));
 });
 
 // 등록된 모든 vCenter 연결을 병렬로 한 번에 테스트(느린 1곳이 전체를 막지 않게 per-vCenter 독립).
@@ -356,7 +371,7 @@ adminRouter.post('/vcenters/test-all', adminOnly, async (req, res) => {
   const omittedOutOfScope = totalRegistered - list.length;
   if (onlyEnabled) list = list.filter((v) => v.enabled !== false);
   const results = await Promise.all(list.map(async (vc) => {
-    const r = await testConnection({ id: vc.id }).catch((e) => ({ ok: false, reason: e.message }));
+    const r = scopeTlsOffer(await testConnection({ id: vc.id }).catch((e) => ({ ok: false, reason: e.message })), req.user);
     const base = { id: vc.id, name: vc.name, host: vc.host, enabled: vc.enabled !== false, collectMode: vc.collectMode || 'direct', ...r };
     // 실패 시에만 경로 진단(짧은 6s 단계 타임아웃, 병렬) — 어디서 막혔는지 즉시 노출.
     if (!r.ok && withRelay) base.relay = await probeRelayPath(vc.host, { timeoutMs: 6000 }).catch(() => null);

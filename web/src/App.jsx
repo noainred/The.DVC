@@ -14,6 +14,7 @@ import { createActivityPinger, sendActivity, serverLogout, ACTIVITY_EVENTS } fro
 import { createUsageTracker, sendUsage, POLL_MS as USAGE_POLL_MS } from './usageTracker.js'; // v2.913 기능 사용 추적(설정 › 사용자 › 기능 사용 현황)
 import GlobalProgress from './components/GlobalProgress.jsx'; // 3초 넘는 대기의 진행상태(v2.501)
 import { STable } from './components/STable.jsx';
+import TlsApprovePrompt, { tlsOfferKey } from './views/TlsApprovePrompt.jsx'; // v3.112: '연결 안 되는 vCenter' 접속확인이 인증서 거부면 '지문을 등록하시겠습니까?'
 
 // 탭 화면은 지연 로드(코드 스플릿)해 초기 번들/첫 로딩을 줄인다(recharts 등 무거운 의존성 분리).
 const Overview = lazy(() => import('./views/Overview.jsx'));
@@ -931,13 +932,15 @@ function VcDownList({ user, onClose }) {
   }, []);
   // 저장된 자격증명으로 즉시 로그인 테스트(관리자 전용 라우트). 성공하면 이 행을 '접속 확인됨'(정상)으로
   // 표시한다 — 수집이 도는 status 는 다음 주기에 반영되므로, 지금 접속 가능 여부만 정직하게 보여준다.
-  const runCheck = async (v) => {
+  // v3.112: note — 지문 등록 직후의 재시험이면 등록 사실을 결과 옆에 남긴다(등록 패널은 재시험이 시작되며 내려간다 — 반증 2).
+  const runCheck = async (v, note = '') => {
+    const tlsNote = typeof note === 'string' ? note : '';
     setChecks((m) => ({ ...m, [v.id]: { ...m[v.id], testing: true } }));
     try {
       const r = await postJson('/admin/vcenters/test', { id: v.id });
-      setChecks((m) => ({ ...m, [v.id]: { ...r, testing: false } }));
+      setChecks((m) => ({ ...m, [v.id]: { ...r, testing: false, tlsNote } }));
     } catch (e) {
-      setChecks((m) => ({ ...m, [v.id]: { ok: false, reason: e.message, testing: false } }));
+      setChecks((m) => ({ ...m, [v.id]: { ok: false, reason: e.message, testing: false, tlsNote } }));
     }
   };
   return (
@@ -963,8 +966,10 @@ function VcDownList({ user, onClose }) {
                     {isAdmin && (
                       <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <button className="tab" disabled={c?.testing} onClick={() => runCheck(v)}>{c?.testing ? '확인 중…' : '접속확인'}</button>
+                        {c && !c.testing && c.tlsNote && <div style={{ color: '#4ade80', fontSize: 11.5, marginTop: 3, textAlign: 'right', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>🔐 {c.tlsNote}</div>}
                         {c && !c.testing && !c.ok && (
-                          <div style={{ color: '#f87171', fontSize: 11.5, marginTop: 3, textAlign: 'right', whiteSpace: 'normal' }}>{c.reason}{c.hint ? <div className="muted" style={{ fontSize: 11 }}>💡 {c.hint}</div> : null}</div>
+                          <div style={{ color: '#f87171', fontSize: 11.5, marginTop: 3, textAlign: 'right', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{c.reason}{c.hint ? <div className="muted" style={{ fontSize: 11 }}>💡 {c.hint}</div> : null}
+                            {c.tlsPeer && <TlsApprovePrompt key={tlsOfferKey(c.tlsPeer)} offer={c.tlsPeer} device="vCenter" compact onApproved={(okText) => runCheck(v, okText)} />}</div>
                         )}
                       </td>
                     )}
