@@ -11,10 +11,12 @@
  */
 import { compareVcRegistries, listEdgeVcRegistry, edgeVcRegistryLoadError } from './edgeVcRegistry.js';
 import { collectorDirState } from '../localCollector/assign.js';
-import { getDatacenterAssign } from '../datacenter/store.js';
+import { getDatacenterAssign, listDatacenters } from '../datacenter/store.js';
 import { listEdgeVcDefaults, edgeVcDefaultsLoadError } from './edgeVcDefaults.js';
 import { loadCollectors } from '../collector/registry.js';
-import { collectorDcMaps } from '../insights/analysisServers.js';
+// 수집 서버의 사용자 매칭은 insights/analysisServers.js collectorDcMaps().manual 과 같은 판정(resolvePickedDc 하나) — 그 모듈은 store.js 를 import 해
+//   store.js → vcPrep.js 와 순환이 생기므로(arch2579 ②-b) 판정 함수만 직접 쓴다.
+import { resolvePickedDc } from '../collector/datacenterMatch.js';
 
 const lc = (v) => String(v || '').trim().toLowerCase();
 
@@ -29,7 +31,7 @@ export function localCollectorAgent() { try { const st = collectorDirState(); re
  *   못 읽으면 빈 Map(= 아무도 준비 엣지가 아님 — 안전측).
  */
 //   엣지의 법인 근거는 관리자가 정한 것 둘뿐이다(수집 서버 등록은 사용자 매칭 datacenterId 만 — 이름 맞춤 · 자기등록 값 · 검증 안 된 항목은 쓰지 않는다)(엣지가 올린 자료 · 인벤토리 소유에서 끌어내지 않는다 — 그것은 이 판정으로 생기는 결과라 순환):
-//     ① 엣지별 기본값(edge-vc-defaults.json — V1 '엣지에 법인 · 지역을 미리 지정') ② 수집 서버 등록부의 법인 매칭(edgeAuditCorp ① 과 같은 원천 — collectorDcMaps).
+//     ① 엣지별 기본값(edge-vc-defaults.json — V1 '엣지에 법인 · 지역을 미리 지정') ② 수집 서버 등록부의 사용자 매칭 datacenterId(resolvePickedDc — collectorDcMaps().manual 과 같은 판정).
 //   값은 Set(엣지 하나가 여러 법인을 맡을 수 있다 — D7). 원천 하나를 못 읽으면 그 원천만 빈다(근거가 줄어들 뿐 — 안전측).
 export function corpMaps() {
   const corpOf = new Map(); const edgeCorp = new Map();
@@ -39,8 +41,10 @@ export function corpMaps() {
   try {
     // 반증 3차-1: 관리자가 정한 매칭(manual)만 — '이름 맞춤'(map)은 엣지 자기등록 본문의 datacenter 값으로 채워져 엣지가 스스로 법인을 얻었다.
     //   검증되지 않은 자기등록 항목은 빼고, 표시 이름이 겹치는 항목은 이름으로 잇지 않는다(resolveCollectorByName 의 모호함 거절과 같은 규칙).
-    const manual = collectorDcMaps().manual;
+    const dcs = listDatacenters();
     const list = (loadCollectors() || []).filter((c) => c && !c.selfRegUnverified);
+    const manual = new Map();
+    for (const c of list) { const picked = resolvePickedDc(c.datacenterId, dcs); if (picked) manual.set(String(c.id), picked); }
     const nameCount = new Map();
     for (const c of list) { const n = lc(c.name); if (n) nameCount.set(n, (nameCount.get(n) || 0) + 1); }
     for (const c of list) {
