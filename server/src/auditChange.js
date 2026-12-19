@@ -113,7 +113,8 @@ export function withSecretChanges(fields, body, names, dropped = []) {
   const touched = [];
   for (const k of Array.isArray(names) ? names : []) {
     const v = body && typeof body === 'object' ? body[k] : undefined;
-    if (v !== undefined && v !== null && v !== '' && v !== '********') touched.push(k);
+    // 반증 2차-5: 등록부는 빈 값이 아니면(자리표시 '********' 포함) 그대로 새 비밀번호로 저장한다 — 판정을 저장 동작과 맞춘다.
+    if (typeof v === 'string' ? v !== '' : (v !== undefined && v !== null && v !== false)) touched.push(k);
   }
   for (const k of Array.isArray(dropped) ? dropped : []) if (typeof k === 'string' && !touched.includes(k)) touched.push(k);
   if (!touched.length) return fields;

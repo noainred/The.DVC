@@ -142,7 +142,7 @@ export function logAudit(opts = {}, ...rest) {
     };
   }
   markRouteWrote();
-  writeAudit([opts], liveRouteCtx());
+  writeAudit([opts], liveRouteCtx(opts));
 }
 
 /**
@@ -157,8 +157,16 @@ const routeAudit = new AsyncLocalStorage();
  * 살아 있는 요청 문맥만 — 응답이 끝난(finish · close) 뒤에는 쓰지 않는다(반증 v3.111-3: 요청 안에서 무장된 타이머 · 리스너가
  *   AsyncLocalStorage 문맥을 물려받아, 나중의 시스템 줄에 그 요청의 사유 · 묶음 번호가 붙었다).
  */
-function liveRouteCtx() { const st = routeAudit.getStore(); return st && !st.done ? st : null; }
-function markRouteWrote() { const st = liveRouteCtx(); if (st) st.wrote = true; }
+//   반증 2차: 응답을 먼저 보내고(202) 그 요청이 시작한 작업이 나중에 남기는 줄은 같은 묶음 · 사유를 가져야 한다(A18) — 끝난 문맥은
+//   **그 요청의 사용자 이름으로 남기는 줄에만** 쓴다(타이머의 'system' 줄 등 다른 사용자 줄에는 붙이지 않는다).
+function liveRouteCtx(opts) {
+  const st = routeAudit.getStore();
+  if (!st) return null;
+  if (!st.done) return st;
+  const u = opts && typeof opts.user === 'string' ? opts.user : '';
+  return u && st.user && u === st.user ? st : null;
+}
+function markRouteWrote() { const st = routeAudit.getStore(); if (st && !st.done) st.wrote = true; }
 /** 묶음 번호 — 12자리 16진수(요청 · 묶음 호출마다 새로). */
 export function newAuditBatch() { return crypto.randomBytes(6).toString('hex'); }
 const BATCH_RE = /^[0-9a-f]{6,32}$/;
@@ -317,7 +325,7 @@ export function logAuditMany(list) {
   const xs = Array.isArray(list) ? list.filter((o) => o && typeof o === 'object' && !(o.headers && o.method)) : [];
   if (!xs.length) return;
   markRouteWrote();
-  writeAudit(xs, liveRouteCtx());
+  writeAudit(xs, liveRouteCtx(xs[0]));
 }
 
 // mode 옵션은 신규 생성 시에만 적용되므로, 프로세스당 1회 0600을 보장한다(append 핫패스 보호).
@@ -676,9 +684,10 @@ function makeAuditMiddleware({ writes = true, routeOwnsSuccess = false, hyphenEx
     const skipped = auditSkipped(method, urlPath);
     if (auditSelfLogged(method, urlPath)) return next();   // 라우트가 모든 결과를 직접 남긴다(위 AUDIT_SELF_LOGGED)
     const st = { wrote: false, done: false, batch: newAuditBatch(), reason: isWrite ? auditReasonOf(req) : '' };
-    res.on('close', () => { st.done = true; });   // 끊긴 요청 — finish 없이 닫혀도 문맥을 닫는다
+    const closeCtx = () => { if (!st.done) { st.user = req.user?.username || ''; st.done = true; } };
+    res.on('close', closeCtx);   // 끊긴 요청 — finish 없이 닫혀도 문맥을 닫는다
     res.on('finish', () => {
-      st.done = true;   // 이 뒤로 이 문맥을 물려받은 비동기 일(타이머 등)은 요청 문맥 없이 쓴다
+      closeCtx();   // 이 뒤로 이 문맥을 물려받은 비동기 일(타이머 등)은 요청 문맥 없이 쓴다
       const result = auditResultOf(res.statusCode);
       if (!result) return;
       // 민감한 조회(D11) — 경로 모양 또는 응답이 첨부(A8). GET 만(HEAD 는 본문이 없다).
@@ -895,7 +904,13 @@ export async function searchAuditRange({ from, to, limit = 100, offset = 0, user
   try { names = (await fs.promises.readdir(ARCHIVE_DIR)).filter((n) => ARCHIVE_NAME_RE.test(n)); } catch { names = []; }
   const files = names.map((n) => ({ f: path.join(ARCHIVE_DIR, n), month: n.slice(6, 13) })).filter((x) => x.month >= lo && x.month <= hi)
     .sort((a, b) => (a.month < b.month ? -1 : 1)).map((x) => ({ f: x.f, label: x.month }));
-  files.push({ f: FILE, label: 'current' });
+  // 반증 2차-4: 지금 파일의 첫 줄이 기간 끝보다 늦으면 기간과 겹치지 않는다 — 예산을 먼저 차지해 정작 필요한 옛 달을 버리지 않게 뺀다.
+  let curFirst = NaN;
+  try {
+    const fh = await fs.promises.open(FILE, 'r');
+    try { const buf = Buffer.alloc(512); const { bytesRead } = await fh.read(buf, 0, 512, 0); const m = /^\{"at":"([^"]{1,40})"/.exec(buf.subarray(0, bytesRead).toString('utf8')); curFirst = m ? Date.parse(m[1]) : NaN; } finally { await fh.close(); }
+  } catch { curFirst = NaN; }
+  if (!(Number.isFinite(curFirst) && curFirst > range.to)) files.push({ f: FILE, label: 'current' });
   const yielder = createYielder(15);
   const matches = []; const users = new Set();
   let capped = false; let scanned = 0;

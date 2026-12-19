@@ -26,6 +26,7 @@ import { casesMaxBytes, ledgerMaxBytes } from '../bmcheck/store.js';   // v3.52 
 import { countUnopenableSealed, USER_SECRET_FIELDS, KEY_LOST_GUIDE } from '../security/secretVault.js';   // 보안 잔여 11-27 M3: 번들 OTP 키를 이 호스트 키로 열 수 있는가
 import { isAdminTier } from '../auth/roles.js';
 import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 import { AUDIT_RETENTION_DAYS } from '../audit.js';   // v3.111 A14: 작업 기록 사본의 보관 기간(하한 3년)
 
 /** 백업 아카이브(gzip JSON) 해제 출력 상한 — 설정 디렉터리 전체가 들어가도 수 MB 다(실측 2KB). */
@@ -464,7 +465,8 @@ export async function mirrorAuditFiles({ now = Date.now(), retentionDays = AUDIT
       await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
       // 압축하면서 같은 바이트로 sha256 을 낸다(파일을 두 번 읽지 않는다 · 읽는 사이 자란 줄과 해시가 어긋나지 않는다).
       const h = crypto.createHash('sha256');
-      await pipeline(fs.createReadStream(abs), async function* (src) { for await (const c of src) { h.update(c); yield c; } }, zlib.createGzip(), fs.createWriteStream(tmp, { mode: 0o600 }));
+      // 반증 2차-6: stat 때의 크기까지만 읽는다(자라는 지금 파일 — 사본 목록의 크기 · 해시가 같은 바이트를 가리키게).
+      await pipeline(st.size > 0 ? fs.createReadStream(abs, { end: st.size - 1 }) : Readable.from([]), async function* (src) { for await (const c of src) { h.update(c); yield c; } }, zlib.createGzip(), fs.createWriteStream(tmp, { mode: 0o600 }));
       await fs.promises.rename(tmp, target);
       man.files[rel] = { size: st.size, mtimeMs: st.mtimeMs, sha256: h.digest('hex'), copiedAt: now };
       res.copied += 1;

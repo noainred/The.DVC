@@ -181,7 +181,8 @@ test('반증 7 — 비밀번호만 바꾼 저장도 후 값에 「(바뀜)」 �
   const f = AC.withSecretChanges(f0, { id: 'p1', password: 'S3cret!' }, ['password']);
   assert.equal(JSON.parse(f.after).password, AC.CHANGED_SECRET);
   assert.equal(JSON.stringify(f).includes('S3cret'), false);
-  assert.deepEqual(AC.withSecretChanges(f0, { password: '********' }, ['password']), {}, '자리표시는 바꾼 것이 아니다');
+  // 반증 2차-5: 등록부는 '********' 도 새 비밀번호로 저장한다 — 기록도 바뀜
+  assert.equal(JSON.parse(AC.withSecretChanges(f0, { password: '********' }, ['password']).after).password, AC.CHANGED_SECRET);
   assert.deepEqual(AC.withSecretChanges(f0, { password: '' }, ['password']), {});
   const g = AC.withSecretChanges(AC.auditChangeFields(prev, { ...prev, host: 'h2', hasPassword: false }), {}, ['password'], ['password']);
   assert.equal(JSON.parse(g.after).password, AC.CHANGED_SECRET, '접속처 변경으로 버린 비밀도 바뀜');
@@ -216,4 +217,64 @@ test('반증 10 — 엣지 보내기 주기(intervalMs)는 정제해 받는다(1
   assert.equal(E.sanitizeEdgeAuditStatus({ intervalMs: 1e12 }, now).intervalMs, 86_400_000);
   assert.equal(E.sanitizeEdgeAuditStatus({ intervalMs: 'x' }, now).intervalMs, null);
   assert.equal(E.sanitizeEdgeAuditStatus({}, now).intervalMs, null);
+});
+
+test('반증 2차-1 — 응답(202) 뒤 그 요청 사용자로 남기는 완료 줄은 같은 묶음 · 사유를 갖고, 다른 사용자(system) 줄에는 붙지 않는다', async () => {
+  const express = (await import('express')).default;
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.user = { username: 'opA' }; next(); });
+  let fired = null;
+  const done = new Promise((r) => { fired = r; });
+  app.post('/job', A.auditMiddleware, (req, res) => {
+    res.status(202).json({ ok: true });
+    setTimeout(() => { A.logAudit({ user: 'opA', action: '작업 완료 3111r2' }); A.logAudit({ user: 'system', action: '시스템 3111r2' }); fired(); }, 30);
+  });
+  const s = await new Promise((r) => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
+  try {
+    const res = await fetch(`http://127.0.0.1:${s.address().port}/job`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: J({ reason: '변경 요청 CHG-1' }) });
+    assert.equal(res.status, 202);
+    await done;
+  } finally { s.close(); }
+  const lines = fs.readFileSync(path.join(cfg(), 'audit.ndjson'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const mw = lines.find((e) => e.target === '/job');
+  const fin = lines.find((e) => e.action === '작업 완료 3111r2');
+  const sys = lines.find((e) => e.action === '시스템 3111r2');
+  assert.ok(mw && fin && sys);
+  assert.equal(fin.reason, '변경 요청 CHG-1'); assert.equal(fin.batch, mw.batch, '같은 묶음');
+  assert.equal(sys.reason, undefined); assert.notEqual(sys.batch, mw.batch);
+});
+
+test('반증 2차-2 — 커서를 되찾으면 보관분 보내기를 다시 돌리지 않는다(같은 시각 줄 중복 없음)', async () => {
+  E._resetEdgeAuditForTest(); P._resetAuditPushForTest(); resetEdgeFiles();
+  fs.mkdirSync(arcDir(), { recursive: true });
+  const d = monthAgo(2);
+  fs.writeFileSync(path.join(arcDir(), `audit-${d.toISOString().slice(0, 7)}.ndjson`), [0, 1, 2].map((i) => J({ at: new Date(d.getTime() + i).toISOString(), user: 'o', action: `옛 ${i}` })).join('\n') + '\n');
+  A.logAudit({ user: 'o', action: '지금 0' });
+  const tok = issueAgentToken('rebf-edge').token;
+  await withAgent('rebf-edge', tok, () => P.pushAuditNow());
+  fs.rmSync(path.join(cfg(), 'audit-push-cursor.json'));
+  const r = await withAgent('rebf-edge', tok, () => P.pushAuditNow());
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const acts = storedLines('rebf-edge').map((e) => e.action);
+  assert.equal(acts.filter((a) => a === '옛 0').length, 1, `중복: ${J(acts)}`);
+  assert.equal(P.readCursorState().cursor.bf, 1);
+});
+
+test('반증 2차-4 — 옛 기간 조회에서 기간과 겹치지 않는 지금 파일이 예산을 먼저 차지하지 않는다', async () => {
+  resetEdgeFiles();
+  fs.mkdirSync(arcDir(), { recursive: true });
+  const d = monthAgo(6);
+  const old = [];
+  for (let i = 0; i < 500; i += 1) old.push(J({ at: new Date(d.getTime() + i).toISOString(), user: 'o', action: `옛 ${i}`, detail: 'x'.repeat(60) }));
+  const f = path.join(arcDir(), `audit-${d.toISOString().slice(0, 7)}.ndjson`);
+  fs.writeFileSync(f, old.join('\n') + '\n');
+  for (let i = 0; i < 900; i += 1) A.logAudit({ user: 'o', action: `새 ${i}`, detail: 'y'.repeat(60) });
+  const curSize = fs.statSync(path.join(cfg(), 'audit.ndjson')).size;
+  const max = Math.max(curSize, fs.statSync(f).size) + 10;
+  const day = d.toISOString().slice(0, 10);
+  const r = await A.searchAuditRange({ from: `${day}T00:00:00.000Z`, to: `${day}T23:59:59.999Z`, limit: 5 }, { maxBytes: max });
+  assert.equal(r.ok, true);
+  assert.equal(r.partial, false, J({ skipped: r.skipped }));
+  assert.ok(r.total >= 500);
 });
