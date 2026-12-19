@@ -3,7 +3,7 @@ import { fetchJson, sendJson, postJson } from '../api.js';
 import { ErrorBox } from '../components/ui.jsx';
 import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
-import { STATE_TONE, STATE_ORDER, FLAG_TEXT, recvAgo, edgeStatusText, filterRows, stateLabel, edgeCountText, convertPreviewText, approveResultText, defaultText } from './edgeVcRegistryText.js';
+import { STATE_TONE, STATE_ORDER, FLAG_TEXT, recvAgo, edgeStatusText, filterRows, stateLabel, edgeCountText, convertPreviewText, approveResultText, defaultText, switchingText } from './edgeVcRegistryText.js';
 
 /**
  * 설정 › vCenter 등록·관리 › 법인 등록분 대조(v3.107 — vCenter 법인 전환 1단계 · 시안 docs/design/corp-federation-vcenter).
@@ -130,7 +130,49 @@ export default function EdgeVcRegistryCard({ onChanged } = {}) {
       .catch((e) => setConvErr(e))
       .finally(() => setConvBusy(false));
   };
+  // v3.110 전환 절차 나 — 중앙 직접 수집 → 법인
+  const [ssel, setSsel] = useState(() => new Set());
+  const [swPreview, setSwPreview] = useState(null);
+  const toggleSsel = (id) => { setSwPreview(null); setSsel((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
+  const callSwitch = (dryRun) => {
+    setConvBusy(true); setConvErr(null); setConvMsg('');
+    postJson('/admin/vcenter-edge-registry/switch', { ids: [...ssel], dryRun })
+      .then((r) => {
+        if (!r || r.ok !== true) throw new Error(r?.reason || '전환을 시작하지 못했습니다.');
+        if (dryRun) { setSwPreview(r); return null; }
+        const n = r.started?.length || 0;
+        setSwPreview(null);
+        if (!n) { setConvErr(new Error(`시작된 항목이 없습니다${r.skipped?.length ? ` — ${r.skipped.map((x) => `${x.id}: ${x.reason}`).join(' / ')}` : ''}.`)); return load(); }
+        setSsel(new Set());
+        setConvMsg(`${n}개의 전환을 시작했습니다 — 한 주기(약 5분) 뒤 엣지 수집분과 수가 맞으면 법인 관리로 바뀝니다(중앙 수집은 그때까지 계속).`);
+        return load();
+      })
+      .catch((e) => setConvErr(e))
+      .finally(() => setConvBusy(false));
+  };
+  const checkSwitch = () => {
+    setConvBusy(true); setConvErr(null); setConvMsg('');
+    postJson('/admin/vcenter-edge-registry/switch/check', {})
+      .then((r) => {
+        if (!r || r.ok !== true) throw new Error(r?.reason || '확인하지 못했습니다.');
+        const f = r.finished?.length || 0; const w = r.waiting?.length || 0;
+        setConvMsg(`${f}개를 법인 관리로 마쳤습니다${w ? ` · 기다리는 것 ${w}개(${r.waiting.map((x) => `${x.id}: ${x.reason}`).join(' / ')})` : ''}.`);
+        if (f) changed();
+        return load();
+      })
+      .catch((e) => setConvErr(e))
+      .finally(() => setConvBusy(false));
+  };
+  const cancelSwitch = (id) => {
+    setConvBusy(true); setConvErr(null); setConvMsg('');
+    postJson('/admin/vcenter-edge-registry/switch/cancel', { id })
+      .then((r) => { if (!r || r.ok !== true) throw new Error(r?.reason || '취소하지 못했습니다.'); setConvMsg(`${id} 전환을 취소했습니다 — 중앙 직접 수집 그대로입니다.`); return load(); })
+      .catch((e) => setConvErr(e))
+      .finally(() => setConvBusy(false));
+  };
   const rows = useMemo(() => filterRows(data?.rows, state, q), [data, state, q]);
+  const switchableIds = useMemo(() => (data?.rows || []).filter((r) => r.switchable).map((r) => r.id), [data]);
+  const switchingCount = (data?.summary?.counts?.switching) || 0;
   const approvableIds = useMemo(() => (data?.rows || []).filter((r) => r.approvable).map((r) => r.id), [data]);
   const defaultsByAgent = useMemo(() => new Map((data?.defaults || []).map((d) => [String(d.agent).toLowerCase(), d])), [data]);
   const convertibleIds = useMemo(() => (data?.rows || []).filter((r) => r.convertible).map((r) => r.id), [data]);
@@ -215,6 +257,24 @@ export default function EdgeVcRegistryCard({ onChanged } = {}) {
             </div>
           )}
           {apResult && <div className="muted" style={{ marginTop: 6, fontSize: 12, color: apResult.added?.length ? 'var(--green)' : 'var(--amber)', wordBreak: 'break-all' }}>{approveResultText(apResult)}{apResult.skipped?.length ? ` 제외: ${apResult.skipped.map((x) => `${x.id} — ${x.reason}`).join(' / ')}` : ''}{apResult.dcFailed?.length ? ` 법인 배정 실패: ${apResult.dcFailed.map((x) => `${x.id} — ${x.reason}`).join(' / ')}` : ''}</div>}
+          {(switchableIds.length > 0 || switchingCount > 0) && (
+            <div className="flex gap" style={{ flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
+              <span className="muted" style={{ fontSize: 12 }}>중앙 직접 수집 → 법인 전환 가능 {switchableIds.length}개 · 고른 것 {ssel.size}개{switchingCount ? ` · 전환 중 ${switchingCount}개` : ''}</span>
+              {switchableIds.length > 0 && <button className="logout-btn" style={{ padding: '6px 12px' }} disabled={convBusy || ssel.size === 0} onClick={() => callSwitch(true)}>법인 전환 시작 — 미리 보기</button>}
+              {switchingCount > 0 && <button className="logout-btn" style={{ padding: '6px 12px' }} disabled={convBusy} title="전환 중인 항목의 엣지 수집분과 수를 지금 맞춰 봅니다(엣지 요약을 받을 때도 저절로 확인합니다)." onClick={checkSwitch}>전환 지금 확인</button>}
+            </div>
+          )}
+          {swPreview && (
+            <div className="card" style={{ marginTop: 8, padding: '10px 12px', borderColor: 'var(--blue)', minWidth: 0 }}>
+              <div style={{ fontSize: 13 }}>{swPreview.plan?.length ? `${swPreview.plan.length}개의 전환을 시작합니다 — 중앙 수집은 계속하고, 한 주기 뒤 엣지 수집분의 VM · 호스트 수가 맞으면 법인 관리로 바꾸며 중앙 계정 · 비밀번호를 지웁니다. 차이가 크면 마치지 않고 사유를 보입니다.` : '시작할 수 있는 항목이 없습니다.'}</div>
+              {swPreview.plan?.length > 0 && <div className="muted" style={{ fontSize: 12, marginTop: 4, wordBreak: 'break-all' }}>대상: {swPreview.plan.map((p) => `${p.id}(${p.agent} · 지금 중앙 VM ${p.central?.vms ?? '—'} · 호스트 ${p.central?.hosts ?? '—'})`).join(', ')}</div>}
+              {swPreview.skipped?.length > 0 && <div className="muted" style={{ fontSize: 12, marginTop: 4, wordBreak: 'break-all' }}>제외: {swPreview.skipped.map((x) => `${x.id} — ${x.reason}`).join(' / ')}</div>}
+              <div className="flex gap" style={{ flexWrap: 'wrap', marginTop: 8 }}>
+                <button className="login-btn" style={{ flex: 'none', padding: '7px 14px' }} disabled={convBusy || !swPreview.plan?.length} onClick={() => callSwitch(false)}>{convBusy ? '시작 중…' : '전환 시작'}</button>
+                <button className="logout-btn" style={{ padding: '7px 14px' }} disabled={convBusy} onClick={() => setSwPreview(null)}>취소</button>
+              </div>
+            </div>
+          )}
           {convErr && <div style={{ marginTop: 6 }}><ErrorBox error={convErr} /></div>}
           {convMsg && <div className="muted" style={{ marginTop: 6, fontSize: 12, color: 'var(--green)' }}>{convMsg}</div>}
           {preview && (
@@ -240,7 +300,9 @@ export default function EdgeVcRegistryCard({ onChanged } = {}) {
                       ? <input type="checkbox" checked={sel.has(r.id)} onChange={() => toggleSel(r.id)} aria-label={`${r.id} 전환 대상으로 고르기`} />
                       : r.approvable
                         ? <input type="checkbox" checked={asel.has(r.id)} onChange={() => toggleAsel(r.id)} aria-label={`${r.id} 승인 대상으로 고르기`} />
-                        : ((r.blockReason || r.approveBlock) ? <span className="muted" title={r.blockReason || r.approveBlock}>–</span> : null)}</td>
+                        : r.switchable
+                          ? <input type="checkbox" checked={ssel.has(r.id)} onChange={() => toggleSsel(r.id)} aria-label={`${r.id} 법인 전환 대상으로 고르기`} />
+                          : ((r.blockReason || r.approveBlock || r.switchBlock) ? <span className="muted" title={r.blockReason || r.approveBlock || r.switchBlock}>–</span> : null)}</td>
                     <td style={{ whiteSpace: 'normal', wordBreak: 'break-all', minWidth: 120, maxWidth: 220 }}><b>{r.id}</b></td>
                     <td data-sort={STATE_ORDER.indexOf(r.state)} style={{ whiteSpace: 'normal', minWidth: 130, maxWidth: 200 }}><span className={`badge ${STATE_TONE[r.state]?.color || 'gray'}`} title={STATE_TONE[r.state]?.hint}>{r.label}</span>
                       <div style={{ marginTop: 4 }}>{r.central?.managedBy === 'corp' && (confirmRev === r.id
@@ -251,6 +313,8 @@ export default function EdgeVcRegistryCard({ onChanged } = {}) {
                         : <button className="logout-btn" style={{ padding: '4px 10px', marginTop: 4 }} title="법인에서 지운 것을 확인하고 중앙 등록부에서도 지웁니다(수집 자료 표시가 멈춥니다)." onClick={() => setConfirmGone(r.id)}>확인하고 지우기</button>)}
                       {r.state === 'match' && r.blockReason && <span className="muted" style={{ fontSize: 11 }}>{r.blockReason}</span>}
                       {r.state === 'edge-only' && r.approveBlock && <span className="muted" style={{ fontSize: 11 }}>{r.approveBlock}</span>}
+                      {r.state === 'both' && r.switchBlock && <span className="muted" style={{ fontSize: 11 }}>{r.switchBlock}</span>}
+                      {r.state === 'switching' && <><div className="muted" style={{ fontSize: 11 }}>{switchingText(r.central?.switching, now)}</div><button className="logout-btn" style={{ padding: '4px 10px', marginTop: 4 }} disabled={convBusy} title="전환 중 표지를 떼고 전환 중 받은 엣지 인벤토리를 지웁니다(중앙 직접 수집 그대로)." onClick={() => cancelSwitch(r.id)}>전환 취소</button></>}
                       {r.state === 'edge-only' && <button className="logout-btn" style={{ padding: '4px 10px', marginTop: 4 }} disabled={convBusy} title={r.flags.includes('dismissed') ? '거절을 풀면 엣지 기본값이 자동이면 다음 요약 때 등록됩니다.' : '이 vCenter 를 중앙에 등록하지 않습니다(엣지 등록은 그대로 · 자동 등록 안 함).'} onClick={() => dismiss(r.id, r.flags.includes('dismissed'))}>{r.flags.includes('dismissed') ? '거절 풀기' : '거절'}</button>}</div></td>
                     <td style={{ minWidth: 210, whiteSpace: 'normal', maxWidth: 300, wordBreak: 'break-word' }}>{r.central
                       ? <><div>{r.central.name || '—'} <span className="muted">· {r.central.managedBy === 'corp' ? `법인 관리 · ${r.central.corpAgent || '—'}` : r.central.collectMode === 'site' ? '엣지 수집' : '중앙 직접'}{r.central.region ? ` · ${r.central.region}` : ''}</span></div><div className="muted" style={{ fontSize: 12, wordBreak: 'break-all' }}>{r.central.host || '—'}</div>{r.owner ? <div className="muted" style={{ fontSize: 12 }} title="중앙 인벤토리에 이 vCenter 자료를 올리는 엣지">자료 주인 {r.owner}</div> : null}</>

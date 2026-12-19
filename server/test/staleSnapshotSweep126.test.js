@@ -333,6 +333,7 @@ const TABLE = {
   'reports/vmStats.js': ['own', '호출자(지표 샘플러)가 공용 판정으로 거른 VM 만 넘긴다'],
   'routes/admin/collectorsDc.js': ['display', 'VM 사양 변경 화면의 DS 목록'],
   'routes/admin/idracScan.js': ['display', ''],
+  'routes/central.js': ['own', 'v3.110 전환 절차 나 — 스냅샷은 수량 대조(central/vcCorp.js centralCounts)에만 넘긴다: 낡음(stale) · 점검중 · 끊김 · 첫 수집 중 · 엣지 수집분이면 수를 null(모름)로 보고 마치지 않는다'],
   'routes/api/hardwareGpu.js': ['display', ''],
   'routes/api/inventory.js': ['display', '인벤토리 · 요약 화면 — vcentersStale · stale 표지를 함께 싣는다'],
   'routes/api/overviewNsx.js': ['display', ''],
