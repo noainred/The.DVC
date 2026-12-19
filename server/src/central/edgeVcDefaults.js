@@ -2,8 +2,9 @@
  * central/edgeVcDefaults.js — 엣지별 'vCenter 자동 등록 기본값'(v3.109 — vCenter 법인 전환 3단계 · 시안 docs/design/corp-federation-vcenter 결정 V1 추천
  *   '엣지에 법인 · 지역을 미리 정해 두면 자동, 아니면 승인 대기').
  *
- *   중앙 관리자가 엣지마다 법인(DataCenter id)과 지역을 정해 두고 '자동' 을 켜면, 그 엣지가 새로 등록한 vCenter 를 중앙이 '법인 관리' 항목으로 바로 만든다
+ *   중앙 관리자가 엣지마다 법인(DataCenter id)과 지역을 정해 두면, 그 엣지가 새로 등록한 vCenter 를 중앙이 '법인 관리' 항목으로 바로 만든다
  *   (central/vcCorp.js autoAddFromEdge). 정해 두지 않은 엣지의 새 vCenter 는 대조 화면에 '승인 대기' 로 남는다.
+ *   v3.111(설계 정렬 V5): 별도 '자동' 칸을 없앴다 — 설계는 '법인 · 지역을 미리 정해 두면 바로 보임' 이다. 저장은 법인 · 지역이 둘 다 있을 때만(옛 파일의 auto 칸은 읽지 않는다).
  *   v3.109 반증 3: 엣지별 '거절' id 목록(dismissed) — 관리자가 승인 대기를 거절했거나 법인 관리 항목을 중앙에서 지우면 넣는다. 자동 등록은 거절한 id 를
  *   다시 만들지 않는다(지운 항목이 5분 안에 되살아났다). 관리자가 직접 승인하면 풀린다.
  *   이 파일은 **설정**이다(백업 · 복원 대상 — 엣지 요약 사본 edge-vc-registry.json 과 다르다). 비밀 없음. 0600 원자적 쓰기 · 읽기 오류면 쓰지 않는다.
@@ -28,7 +29,7 @@ function clean(r) {
   if (!isPlain(r) || typeof r.agent !== 'string' || !r.agent.trim() || CTRL.test(r.agent)) return null;
   return {
     agent: capStr(r.agent, 64), datacenterId: capStr(typeof r.datacenterId === 'string' ? r.datacenterId : '', 64).toLowerCase(),
-    region: capStr(typeof r.region === 'string' ? r.region : '', 64), auto: r.auto === true,
+    region: capStr(typeof r.region === 'string' ? r.region : '', 64),
     by: capStr(typeof r.by === 'string' ? r.by : '', 64), at: Number.isFinite(r.at) ? r.at : 0,
   };
 }
@@ -63,18 +64,18 @@ export function listEdgeVcDefaults() { return Object.values(load().agents).map((
 export function edgeVcDefaultFor(agent) { const v = load().agents[lc(agent)]; return v ? { ...v } : null; }
 
 /**
- * 기본값 저장. 법인 · 지역의 유효성은 호출부(라우트)가 등록부와 대조한다. auto 를 켜려면 지역이 있어야 한다(범위 판정 입력 — 비면 '모든 범위 밖').
+ * 기본값 저장. 법인 · 지역의 유효성은 호출부(라우트)가 등록부와 대조한다. 둘 다 있어야 한다(v3.111 V5 — 지역은 범위 판정 입력 · 법인은 귀속).
  * @returns {{ok:boolean, code?:string, reason?:string, value?:object}}
  */
-export function setEdgeVcDefault(agent, { datacenterId = '', region = '', auto = false } = {}, { by = '', now = Date.now() } = {}) {
+export function setEdgeVcDefault(agent, { datacenterId = '', region = '' } = {}, { by = '', now = Date.now() } = {}) {
   const name = String(agent ?? '').trim();
   if (!name || name.length > 64 || CTRL.test(name)) return { ok: false, code: 'bad-agent', reason: '엣지 이름이 올바르지 않습니다(64자 이하).' };
   const db = load();
   if (_readError) return { ok: false, code: 'unreadable', reason: `엣지 기본값 파일(edge-vc-defaults.json)을 읽지 못했습니다(${_readError}) — 덮어쓰지 않습니다.` };
   const key = lc(name);
   if (!db.agents[key] && Object.keys(db.agents).length >= EDGE_VC_DEFAULTS_MAX) return { ok: false, code: 'full', reason: `엣지 수 상한(${EDGE_VC_DEFAULTS_MAX})을 넘었습니다.` };
-  const v = clean({ agent: name, datacenterId, region, auto: auto === true, by, at: now });
-  if (v.auto && !v.region) return { ok: false, code: 'need-region', reason: '자동 등록을 켜려면 지역을 정하세요(지역은 계정 범위 판정에 쓰입니다).' };
+  const v = clean({ agent: name, datacenterId, region, by, at: now });
+  if (!v.region || !v.datacenterId) return { ok: false, code: 'need-placement', reason: '법인과 지역을 둘 다 정하세요(정해 두면 이 엣지의 새 vCenter 가 자동으로 법인 관리 항목이 됩니다).' };
   const prev = db.agents[key];
   db.agents[key] = v;
   try { persist(db); } catch (e) { if (prev) db.agents[key] = prev; else delete db.agents[key]; return { ok: false, code: 'write-failed', reason: `저장 실패: ${capStr(e?.code || e?.message || e, 80)}` }; }

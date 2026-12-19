@@ -1,6 +1,7 @@
 /**
  * edgemove/index.js — 담당 엣지 이관(결정 D7 · 2026-12-19 사용자 '법인별 엣지 수는 유동적' · 카드 답 '엣지 이관 화면 하나').
  *
+ * v3.111: 법인 관리 vCenter(담당 엣지 = corpAgent)도 같은 목록에 넣었다(설계 정렬 V10 — 비밀 없음 · 중앙 직접으로는 안 옮김 · 개별 토큰 엣지만).
  * 왜: 엣지 수는 서비스 · 데이터센터가 늘고 줄면서 바뀐다. 장비마다 담당 엣지(agent)는 이미 등록부에 있지만(스토리지 · SAN · PDU · Veeam · CVP)
  *   엣지를 새로 두거나 걷어낼 때 장비를 옮기는 길은 등록 화면에서 한 대씩 고치는 것뿐이었다. 이 모듈은 다섯 등록부를 한 목록으로 보여 주고
  *   고른 장비의 담당만 한꺼번에 바꾼다. 판정(누가 수집하나)은 각 등록부의 devicesForThisNode 그대로다 — 여기서 새 판정을 만들지 않는다.
@@ -25,6 +26,8 @@ import { listAgentTokens, agentTokensLoadError } from '../central/agentTokens.js
 import { edgeVersionOf, classifyCvpEdge } from '../central/cvpEdge.js';
 import { allCollectorStatus } from '../collector/state.js';
 import { pickAgent } from '../cvp/formChoices.js';   // 담당 엣지 고르기 판정은 하나(docs/rules/edge.md '담당 엣지는 목록에서')
+import { registryLoadError as vcRegistryLoadError } from '../vcenter/registry.js';
+import { listCorpVcentersForMove, setCorpAgentMany } from '../central/vcCorp.js';   // v3.111(설계 정렬 V10) 법인 관리 vCenter 의 담당 엣지
 
 /** 종류 표 — 키는 API · 화면 · 기록이 함께 쓴다(바꾸지 않는다). 순서 = 결정 D5 전환 순서(스토리지 → SAN) 뒤에 나머지. */
 export const KINDS = Object.freeze([
@@ -33,6 +36,9 @@ export const KINDS = Object.freeze([
   { key: 'pdu', label: 'PDU', list: () => pdu.listDevices(), loadError: () => pdu.registryLoadError(), setAgentMany: pdu.setAgentMany },
   { key: 'veeam', label: 'Veeam 백업 서버', list: () => veeam.listServers(), loadError: () => veeam.registryLoadError(), setAgentMany: veeam.setAgentMany },
   { key: 'cvp', label: 'Arista CVP', list: () => cvp.listServers(), loadError: () => cvp.registryLoadError(), setAgentMany: cvp.setAgentMany },
+  // v3.111(설계 정렬 V10 — 시안 '항목별 주인': 담당 엣지는 중앙이 해제 · 지정, 엣지 이관 화면에 잇는다): 법인 관리 vCenter 만(중앙 관리 vCenter 는 담당 엣지가 없다).
+  //   비밀은 옮기지 않는다(중앙에 없다 — 결정 V7 새 엣지에서 다시 입력). 중앙 직접('')으로는 옮기지 않는다(되돌림은 vCenter 설정의 '중앙 관리로 되돌림').
+  { key: 'vcenter', label: 'vCenter(법인 관리)', list: () => listCorpVcentersForMove(), loadError: () => vcRegistryLoadError(), setAgentMany: setCorpAgentMany },
 ]);
 const KIND_BY_KEY = new Map(KINDS.map((k) => [k.key, k]));
 
@@ -84,12 +90,18 @@ export function acceptsOf(name, { tokenAgents = safeTokenAgents(), versionOf = s
   const cvpState = k === 'old-version' ? { state: 'no', version: ver, reason: `이 엣지 판(${ver})은 CVP 수집을 지원하지 않습니다 — 엣지를 먼저 업그레이드하세요.` }
     : k === 'unknown-version' ? { state: 'unknown-version', reason: '엣지 판을 아직 모릅니다(수집 서버 연결 전) — 옮겼지만 그 엣지의 CVP 보고가 오는지 확인하세요.' }
       : { state: 'ok', version: ver };
-  return { veeam: veeamState, cvp: cvpState };
+  // v3.111(V10): 법인 관리 vCenter 의 새 담당은 개별 토큰 엣지만 — 등록 요약 · 반영이 개별 토큰만 받는다(공유 토큰 요약은 '승인 대기 — 개별 토큰 필요').
+  const vcState = tokenAgents == null
+    ? { state: 'unknown', reason: '엣지 토큰 목록을 읽지 못해 개별 토큰 발급 여부를 확인할 수 없어 vCenter 는 옮기지 않았습니다.' }
+    : (tokenAgents.has(lc(name)) ? { state: 'ok' } : { state: 'no', reason: '법인 관리 vCenter 는 개별 토큰을 받은 엣지만 맡을 수 있습니다(등록 요약은 개별 토큰으로만 반영됩니다).' });
+  return { veeam: veeamState, cvp: cvpState, vcenter: vcState };
 }
 
 /** 종류 하나를 그 엣지로 옮겨도 되나 — 막을 사유(글) 또는 null. 중앙('')은 언제나 받는다. */
 export function refuseKindFor(kind, to, accepts) {
+  if (kind === 'vcenter' && !to) return '법인 관리 vCenter 는 중앙 직접으로 옮기지 않습니다 — vCenter 설정의 \'중앙 관리로 되돌림\' 을 쓰세요(비밀번호를 다시 넣어야 합니다).';
   if (!to) return null;
+  if (kind === 'vcenter' && accepts?.vcenter?.state !== 'ok') return accepts?.vcenter?.reason || '법인 관리 vCenter 를 받을 수 없는 엣지입니다.';
   if (kind === 'veeam' && accepts?.veeam?.state !== 'ok') return accepts?.veeam?.reason || 'Veeam 을 받을 수 없는 엣지입니다.';
   if (kind === 'cvp' && accepts?.cvp?.state === 'no') return accepts.cvp.reason;
   return null;

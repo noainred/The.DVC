@@ -12,7 +12,7 @@ import { filterMeasuredByMapping, loadPowerSettings } from './idrac/powerSetting
 import { applyFleetAssign } from './insights/fleetAssign.js';
 import { getDb as getPowerDb } from './idrac/db.js';
 import { loadRegistry as loadIdracRegistry } from './idrac/registry.js';
-import { corpSwitchAgent } from './vcenter/registry.js';
+import { directPrepOwners } from './central/vcPrep.js';   // v3.111 전환 절차 나 2단계 — 준비 엣지(대조 하나)
 import { buildHostIndex, resolveServerVcenter } from './idrac/attribution.js';
 import { applyMutes } from './alarm-mutes.js';
 import { getDataSource } from './runtime-settings.js';
@@ -454,8 +454,8 @@ class Store {
       const ids = new Set(vcenters.map((v) => v.id));
       for (const id of [...this.vcCache.keys()]) if (!ids.has(id)) this.vcCache.delete(id);
       for (const id of [...this.vcLast.keys()]) if (!ids.has(id)) this.vcLast.delete(id); // 마지막 수집시각 맵도 동기화
-      // v3.110: 중앙 직접 수집 vCenter 의 엣지 소유는 '전환 중'(유효 표지)의 담당 엣지 것만 남긴다(corpSwitchAgent).
-      { const now = Date.now(); const directOwner = new Map(); for (const v of vcenters) if ((v.collectMode || 'direct') !== 'site') directOwner.set(String(v.id), corpSwitchAgent(v, now));
+      // v3.111: 중앙 직접 수집 vCenter 의 엣지 인벤토리는 전환 준비 엣지(대조 '양쪽 등록 — 전환 준비')의 것만 남긴다 — 화면에는 싣지 않는다(아래 site 분기만 엣지 자료).
+      { const directOwner = directPrepOwners(vcenters, Date.now());
         pruneInventory(ids, { directOwner }); } // 위임 인벤토리 캐시도 동기화
       // (구성 캐시 6종 정리는 수집 전에 한다 — 위 v2.721 S1-01·R1-04)
 
