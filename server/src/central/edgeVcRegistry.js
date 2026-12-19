@@ -291,9 +291,9 @@ export function compareVcRegistries({ central = [], edges = [], shared = [], own
     const corp = !!c && c.managedBy === 'corp';
     const corpAgent = corp ? String(c.corpAgent || '') : '';
     // v3.111(V11): 법인 관리 항목은 담당 엣지(corpAgent)의 요약이 기준이다 — 다른 엣지가 같은 id 를 올려도 주인을 바꾸지 않는다.
-    const e0 = (corp ? use.find((x) => lc(x.agent) === lc(corpAgent)) : null) || use[0] || null;
+    const e0 = corp ? (s.edge.find((x) => lc(x.agent) === lc(corpAgent)) || null) : (use[0] || null);
     const cHost = c ? normVcHost(c.host) : '';
-    const eHost = e0 ? e0.item.host : '';
+    const eHost = e0 ? normVcHost(e0.item.host) : '';   // 보관분은 수신 때 정규화됐지만 대조는 순수 함수 — 다시 맞춘다(멱등)
     let state;
     if (corp) {
       // V5: 담당 엣지가 신선하고 읽을 수 있는 목록을 보냈는데 이 id 가 없다 → 법인에서 지웠다(표시만 — 중앙 확인을 기다린다).
@@ -315,17 +315,16 @@ export function compareVcRegistries({ central = [], edges = [], shared = [], own
     if (corp) {
       // V11: 다른 신선한 엣지도 같은 id 를 올리면 충돌 표지(상태 · 담당은 그대로).
       if (fresh.some((x) => lc(x.agent) !== lc(corpAgent))) flags.push('conflict');
-      if (!s.edge.some((x) => lc(x.agent) === lc(corpAgent))) { if (state !== 'corp-deleted' && edgeInfo.has(lc(corpAgent)) && !edgeInfo.get(lc(corpAgent)).stale && !edgeInfo.get(lc(corpAgent)).unreadable) flags.push('corp-not-listed'); }
-      else if (e0 && lc(e0.agent) !== lc(corpAgent)) flags.push('corp-agent-diff');
+      if (!e0 && state !== 'corp-deleted' && edgeInfo.has(lc(corpAgent)) && !edgeInfo.get(lc(corpAgent)).stale && !edgeInfo.get(lc(corpAgent)).unreadable) flags.push('corp-not-listed');   // 잘린 목록 · 목록 없음
       if (e0 && cHost && eHost && cHost !== eHost) flags.push('host-diff');
     }
     // v3.111(V12): '법인 등록분 못 읽음' · '등록 요약 낡음' 을 따로 단다 — 이 행의 근거 엣지(법인 관리 = 담당 · 그 밖 = 자료 주인 또는 요약을 올린 엣지).
-    const rel = corp ? corpAgent : (owner || e0?.agent || '');
+    const rel = corp ? corpAgent : (e0 ? e0.agent : owner);
     const ri = rel ? edgeInfo.get(lc(rel)) : null;
     let lastRecvAt = ri ? ri.recvAt : null;
     if (rel) {
       if (ri?.unreadable) flags.push('owner-unreadable');
-      if (!ri || ri.stale) flags.push('owner-stale');   // 기록이 없거나(지워짐 · 아직 안 옴) 낡음 — 마지막 수신 시각을 함께 보인다(없으면 '받은 적 없음')
+      if (ri ? ri.stale : corp) flags.push('owner-stale');   // 낡음(법인 관리 항목은 담당 엣지 기록이 없어도 — 받은 적 없음) — 마지막 수신 시각을 함께 보인다
     } else if (state === 'central-only') {
       // 담당을 모르면 그런 엣지가 하나라도 있을 때 표지(반증 2 — 빠졌다고 단정하지 않는다).
       if (anyUnreadable) flags.push('owner-unreadable');

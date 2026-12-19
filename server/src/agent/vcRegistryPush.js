@@ -92,7 +92,10 @@ export async function pushVcRegistryNow() {
       // v3.109: 중앙에서 본 내 등록(법인 관리 · 승인 대기 · 중앙 관리 …) — 엣지 화면이 보여 준다. 옛 중앙은 싣지 않는다(null = 모름).
       centralView: sanitizeCentralView(data.centralView), autoAdded: Number(data.corpAuto?.added) || 0,
       // v3.111(V16): 중앙이 받은(보관한) 판 — 엣지 화면 맨 위 한 줄. 옛 중앙은 싣지 않는다(null = 모름).
-      gen: Number.isFinite(Number(data.gen)) && Number(data.gen) > 0 ? Number(data.gen) : null };
+      gen: Number.isFinite(Number(data.gen)) && Number(data.gen) > 0 ? Number(data.gen) : null,
+      // v3.111(V4): 공유 토큰으로 보냈다 — 중앙은 받아 두기만 하고 '승인 대기 — 개별 토큰 필요' 로 보인다(무음 금지: 상태 · 콘솔).
+      needAgentToken: data.needAgentToken === true };
+    if (last.needAgentToken && _logChange('need-token', '1')) console.warn('[vc-registry-push] 공유 토큰으로 보냈습니다 — 중앙은 이 등록을 \'승인 대기 — 개별 토큰 필요\' 로만 둡니다. 중앙에서 이 엣지의 개별 토큰을 발급해 설정하세요.');
     if (body.unreadable && _logChange('unreadable', body.unreadable.code)) console.warn(`[vc-registry-push] vCenter 등록부를 읽지 못해(${body.unreadable.code}) 목록 없이 '못 읽음' 만 중앙에 알렸습니다`);
     if ((last.dropped || last.truncated) && _logChange('dropped', `${last.dropped}/${last.truncated}`)) console.warn(`[vc-registry-push] 중앙이 vCenter 요약 ${last.dropped}건(형식 · 중복) · ${last.truncated}건(상한)을 받지 않았습니다`);
     return { ...last };

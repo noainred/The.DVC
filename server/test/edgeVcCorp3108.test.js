@@ -170,7 +170,7 @@ test('요약 반영 — 담당 엣지가 이름 · 주소 · 위치 · 켜짐을
   assert.equal(v.managedBy, 'corp', '요약에서 빠져도 지우지 않는다(3단계 표시)');
   const cmp = await adm('GET', '/vcenter-edge-registry');
   const row = cmp.body.rows.find((x) => x.id === 'vc-pl');
-  assert.equal(row.state, 'corp-deleted', 'v3.109: 담당 엣지의 확실한 목록에서 빠졌다 — 법인에서 삭제됨(V5)'); assert.ok(row.flags.includes('corp-agent-diff'), '담당이 아닌 엣지만 같은 id 를 올리면 표지');
+  assert.equal(row.state, 'corp-deleted', 'v3.109: 담당 엣지의 확실한 목록에서 빠졌다 — 법인에서 삭제됨(V5)'); assert.ok(row.flags.includes('conflict'), 'v3.111(V11): 담당이 아닌 엣지가 같은 id 를 올리면 충돌 표지(담당은 그대로)'); assert.equal(row.central.corpAgent, 'edge-pl');
 });
 
 test('되돌림 — 표지만 떼고 수집 방식은 site 그대로 · 작업 기록 · 법인 관리가 아니면 404', async () => {
@@ -189,7 +189,7 @@ test('되돌림 — 표지만 떼고 수집 방식은 site 그대로 · 작업 �
 
 test('대조 상태 키 · 표지 문구는 서버와 화면이 같다(판정 코어 하나)', () => {
   assert.deepEqual(Object.keys(WEB.STATE_TONE).sort(), Object.keys(R.VC_COMPARE_STATES).sort());
-  for (const f of ['central-password', 'host-diff', 'owner-diff', 'owner-unreadable', 'edge-stale', 'stale-dup', 'corp-not-listed', 'corp-agent-diff']) assert.ok(WEB.FLAG_TEXT[f], f);
+  for (const f of ['central-password', 'host-diff', 'owner-diff', 'owner-unreadable', 'owner-stale', 'stale-dup', 'corp-not-listed', 'conflict', 'shared-token', 'dismissed']) assert.ok(WEB.FLAG_TEXT[f], f);
 });
 
 test('반증 1 — 도시가 있고 좌표가 없는(지오코딩되는) 법인 항목 · 앞뒤 공백 도시 · 범위 밖 시한이어도 점검중 · 지역 저장이 된다', async () => {
