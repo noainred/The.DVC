@@ -679,6 +679,23 @@ centralRouter.post('/audit-report', requireCentral(), async (req, res) => {
   }
 });
 
+// v3.107(vCenter 법인 전환 1단계 — docs/design/corp-federation-vcenter): 엣지 vCenter 등록 요약(비밀 없음). 개별 토큰 전용 —
+//   이름이 인증되지 않은 공유 토큰은 받지 않는다(시안 '이름은 인증된 엣지 기준'). 1단계는 보관 · 대조 보기만(동작 변화 없음).
+centralRouter.post('/vc-registry-report', requireCentral(), async (req, res) => {
+  if (req.centralAuth.mode !== 'agent') {
+    return res.status(403).json({ ok: false, reason: '이 엔드포인트는 엣지별 개별 토큰만 허용합니다(어느 엣지의 등록인지 신뢰할 수 없습니다).' });
+  }
+  try {
+    const { ingestEdgeVcRegistry } = await import('../central/edgeVcRegistry.js');
+    const r = ingestEdgeVcRegistry(req.centralAuth.agent, req.body, Date.now());
+    res.locals.ingestSummary = { rows: r.accepted || 0 };
+    if (!r.ok) return res.status(r.code === 'unreadable' ? 503 : r.code === 'full' ? 507 : r.code === 'write-failed' ? 500 : 400).json(r);
+    res.json(r);
+  } catch (e) {
+    res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
+  }
+});
+
 centralRouter.post('/capacity-report', requireCentral(), async (req, res) => {
   if (req.centralAuth.mode !== 'agent') {
     return res.status(403).json({ ok: false, reason: '이 엔드포인트는 엣지별 개별 토큰만 허용합니다(어느 엣지의 리소스인지 신뢰할 수 없습니다).' });

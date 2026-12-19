@@ -1,0 +1,60 @@
+// 설정 › vCenter 등록·관리 › '법인 등록분 대조'(v3.107 — vCenter 법인 전환 1단계)의 순수 판정 · 문구(시험 edgeVcRegistryText.test.js).
+
+/** 대조 상태 → 배지 색 · 설명. 키는 서버 central/edgeVcRegistry.js VC_COMPARE_STATES 와 같다(라벨은 서버 값을 쓴다). */
+export const STATE_TONE = Object.freeze({
+  match: { color: 'green', hint: '중앙 등록부와 엣지 등록이 같은 주소입니다 — 2단계에서 법인 관리로 전환할 대상입니다.' },
+  'host-diff': { color: 'amber', hint: '엣지 수집 항목인데 중앙 · 엣지 주소가 다릅니다 — 어느 쪽이 맞는지 사람이 정해야 합니다.' },
+  both: { color: 'blue', hint: '중앙이 직접 수집하는데 엣지에도 등록돼 있습니다 — 중앙 직접 수집에서 법인 관리로 옮기는 전환 절차의 대상입니다.' },
+  'edge-only': { color: 'amber', hint: '엣지에만 등록돼 있어 지금은 중앙 화면에 나오지 않습니다(같은 id 의 중앙 항목이 없음).' },
+  'central-only': { color: 'amber', hint: '엣지 수집 항목인데 엣지 요약에 없습니다 — 엣지에서 지웠거나 id 가 다르거나, 엣지가 아직 요약을 보내지 않았습니다.' },
+  conflict: { color: 'red', hint: '여러 엣지가 같은 id 를 등록했습니다 — 한 곳만 남겨야 합니다.' },
+  central: { color: 'gray', hint: '중앙이 직접 수집하고 엣지 등록이 없습니다 — 지금처럼 중앙 관리입니다.' },
+});
+
+export const FLAG_TEXT = Object.freeze({
+  'central-password': '중앙에 비밀번호 남음',
+  'host-diff': '주소 다름',
+  'owner-diff': '자료 주인 엣지 다름',
+  'owner-unreadable': '담당 엣지 상태 불확실(못 읽음 · 낡음)',
+  'edge-stale': '엣지 요약 낡음',
+  'stale-dup': '낡은 다른 엣지에도 남음',
+});
+
+/** 상태 순서(사람이 볼 것 먼저) — 상태 열 정렬 값(data-sort)과 요약 칩 순서. 표 자체는 서버가 준 순서로 그린다. */
+export const STATE_ORDER = ['conflict', 'host-diff', 'central-only', 'edge-only', 'both', 'match', 'central'];
+
+/** 받은 시각 → '3분 전' · 모르면 '받은 적 없음'(0분이 아니다). */
+export function recvAgo(at, now = Date.now()) {
+  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return '받은 적 없음';
+  const m = Math.max(0, Math.floor((now - at) / 60_000));
+  if (m < 1) return '방금';
+  if (m < 60) return `${m}분 전`;
+  const h = Math.floor(m / 60);
+  return h < 48 ? `${h}시간 전` : `${Math.floor(h / 24)}일 전`;
+}
+
+/** 엣지 한 줄의 상태 문구 — 못 읽음 > 낡음 > 정상. */
+export function edgeStatusText(e) {
+  if (!e) return '';
+  if (e.unreadable) return `등록부 못 읽음(${e.unreadable.code || '오류'}) — 마지막으로 받은 목록을 보여 줍니다`;
+  if (e.stale) return '요약 낡음 — 엣지가 한동안 보내지 않았습니다';
+  return '정상';
+}
+
+/** 칩 · 배지 라벨 — 서버가 준 labels 가 기준(한 벌), 없으면 키를 그대로. */
+export function stateLabel(labels, k) {
+  return (labels && typeof labels[k] === 'string' && labels[k]) || k;
+}
+
+/** 엣지 한 줄의 vCenter 수 — 목록을 한 번도 못 받았으면(count null) '—'(0 이 아니다). */
+export function edgeCountText(e) {
+  if (!e || typeof e.count !== 'number') return '—';
+  return e.truncated ? `${e.count} (+${e.truncated} 상한 초과)` : String(e.count);
+}
+
+/** 표 행 거르기 — 상태 키(all = 전체) + 검색(id · 이름 · 주소 · 엣지). */
+export function filterRows(rows, state, q) {
+  const needle = String(q || '').trim().toLowerCase();
+  return (Array.isArray(rows) ? rows : []).filter((r) => (state === 'all' || r.state === state)
+    && (!needle || [r.id, r.central?.name, r.central?.host, ...(r.edge || []).flatMap((e) => [e.agent, e.name, e.host])].some((v) => String(v || '').toLowerCase().includes(needle))));
+}

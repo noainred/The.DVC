@@ -48,6 +48,7 @@ const PURPOSES = {
   'usage-settings.json': '기능 사용 기록 설정(켜기 · 머문 시간 기준 · 보관 기간 · 제외 계정 · 고지 문구 · 켜고 끈 기록 — 비밀 없음, v2.913)',
   'vcenters.json': 'vCenter 등록 정보(호스트·계정·위치)',
   'vcenter-order.json': 'vCenter 화면 표시 순서',
+  'edge-vc-registry.json': '엣지(법인 포탈)가 올린 vCenter 등록 요약(중앙 — 비밀 · 계정 · 지역 없음, 법인 등록분 대조용 수집 사본, v3.107)',
   'users.json': '포탈 사용자/권한/TOTP(2FA) 자격',
   'auth.json': 'Active Directory(LDAP) 로그인 연동 설정(서버·도메인·그룹→역할 매핑) — 로컬 계정은 users.json',
   'idrac.json': 'iDRAC/OME 등록(서버·자격증명)',
@@ -322,6 +323,12 @@ const DETAILS = {
     writer: '설정 › 인프라 등록 › vCenter 등록·관리(원자적 쓰기 + 손상 보존)',
     retention: '영구(구성 데이터)',
     note: '⚠ 자격증명 포함. 손상 시 .corrupt.<ts> 로 보존 후 빈 값 반환(다음 저장이 원본을 소거하지 않게).',
+  },
+  'edge-vc-registry.json': {
+    keeps: '엣지(법인 포탈)마다 마지막으로 받은 vCenter 등록 요약 — id · 이름 · 주소(스킴+호스트) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표), 판 번호(gen) · 받은 시각 · 못 읽음 상태. 비밀번호 · 계정 · 지역은 없다.',
+    writer: '중앙 수신 라우트 POST /api/central/vc-registry-report(엣지 5분 주기 · 원자적 쓰기 0600) · 기록 지우기는 설정 › vCenter 등록·관리 › 법인 등록분 대조',
+    retention: '엣지당 마지막 한 판(덮어쓰기) — 엣지 1,000 · 엣지당 vCenter 500 상한',
+    note: '수집 사본이라 백업 · 복원 대상이 아니다(엣지가 다음 주기에 다시 보낸다). 못 읽으면 덮어쓰지 않고 대조 조회가 503(edgeVcRegistryUnreadable).',
   },
   'audit.ndjson': {
     keeps: '감사 로그 — 누가·언제·무엇을 변경했는지(추가형 append-only).',

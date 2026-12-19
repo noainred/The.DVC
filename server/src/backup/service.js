@@ -79,6 +79,7 @@ export const RUNTIME_STATE_NAMES = new Set([
   'backup.json', 'central-agent-config.json', 'central-inventory.json', 'central-fleet.json', 'central-pdu.json',
   'central-agent-storage.json', 'central-agent-sanswitch.json', 'central-agent-sanswitch-perf.json',
   'central-agent-gpu-guest.json', 'central-unsupported-servers.json', 'agent-results.json',
+  'edge-vc-registry.json', // v3.107 엣지 vCenter 등록 요약(엣지 push 마다 수신 시각이 바뀐다 — 법인 전환 1단계)
   'active-sessions.json', 'sanswitch-perf-push.json', 'ipam-scan-history.json', 'ipam-scan-results.json',
   'bmusage-central.json', // v2.627: 엣지가 받은 중앙 배포 사본(상태 — 원본은 중앙의 bmusage-settings.json)
   // v2.613 PERSIST2613-01(재현): v2.608 CVP 의 상태 파일 2개가 빠져 있었다 — 중앙은 CVP 엣지 push 마다, 엣지는 표본이 있는 push(5분)
