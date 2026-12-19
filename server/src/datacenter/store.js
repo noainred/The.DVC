@@ -6,7 +6,8 @@
  *   - DataCenter '종류'(목록)를 설정에서 사전 정의하고,
  *   - 각 vCenter를 어느 DataCenter에 둘지(assign) 저장한다.
  *
- * CONFIG_DIR/datacenters.json 에 보관: { datacenters: [{id,name,region,note}], assign: { vcenterId: datacenterId } }.
+ * CONFIG_DIR/datacenters.json 에 보관: { datacenters: [{id,name,region,note}], assign: { vcenterId: datacenterId }, deleted, order,
+ *   siteAssign: { vcenterId: rackSiteId }(결정 D4), deviceSiteAssign: { '<종류>:<장비 id>': rackSiteId }(결정 D4 2단계) }.
  * 무결성: 디스크 쓰기 성공 후에만 캐시 갱신, (mtime,size) 토큰으로 외부 변경 자동 무효화.
  */
 
@@ -37,7 +38,7 @@ function fileTok() {
 //   'constructor' · '__proto__' · 'toString' 꼴이면 `assign[vc]` 가 Object 의 함수 · 객체를 돌려줘 '할당 있음' 으로 읽혔다(스캔 대역 법인을 건너뛰어 랙이
 //   같은 대역의 서버를 '없음' 으로 단정). 소비처(50여 곳)의 `assign[vc]` 가 이 하나로 자기 키만 본다. 쓰기도 같은 사전으로(보통 객체에 '__proto__' 를 넣으면 조용히 버려진다).
 const dict = (o) => { const d = Object.create(null); if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, v] of Object.entries(o)) d[k] = v; return d; };
-const EMPTY = () => ({ datacenters: [], assign: dict(), deleted: [], order: [], siteAssign: dict() });
+const EMPTY = () => ({ datacenters: [], assign: dict(), deleted: [], order: [], siteAssign: dict(), deviceSiteAssign: dict() });
 const _file = makeJsonFileLoader(() => FILE, { label: 'DataCenter(법인) 목록 · vCenter 할당(datacenters.json) — 확정하면 법인 목록 · 할당이 모두 비워집니다(수집 서버 법인은 다음 조회에서 다시 생김)', confirm: () => { atomicWriteFileSync(FILE, JSON.stringify(EMPTY(), null, 2)); cache = EMPTY(); cacheTok = fileTok(); _file.saved(); }, tag: 'datacenter' });
 /** 등록부를 못 읽었으면 { reason, at, readError }, 아니면 null(GET /admin/datacenters 표지). */
 export function datacentersLoadError() { loadRaw(); return _file.marker(); }
@@ -62,6 +63,9 @@ function loadRaw() {
       // 결정 D4(법인 · 데이터센터 단계 분리 — 2026-12-19): vCenter → 물리 데이터센터(랙 실장도 원장의 rack_site id). 법인(assign)과 별개 축이고
       //   **사이트의 법인이 그 vCenter 의 법인과 같을 때만** 유효하다(effectiveSiteOf — 법인을 바꾸면 이 칸은 지운다).
       siteAssign: dict(p.siteAssign),
+      // 결정 D4 2단계(2026-12-19): 장비(스토리지 · SAN 스위치 · PDU) → 물리 데이터센터. 키는 '<종류>:<장비 id>'(deviceSiteKey).
+      //   장비의 법인은 그 등록부의 datacenterId 다 — 사이트의 법인과 같을 때만 유효(effectiveDeviceSiteOf). 장비를 지우거나 법인을 바꾸면 '연결이 풀림'.
+      deviceSiteAssign: dict(p.deviceSiteAssign),
     };
   }
   cacheTok = t;
@@ -210,7 +214,7 @@ export function removeDatacenter(id) {
   const order = (cur.order || []).filter((x) => x !== id); // 삭제된 id는 순서에서도 제거
   const siteAssign = dict();
   for (const [vc, site] of Object.entries(cur.siteAssign || {})) if (assign[vc]) siteAssign[vc] = site;   // D4: 법인이 빠진 vCenter 의 데이터센터 연결도 함께 정리
-  try { save({ datacenters: cur.datacenters.filter((d) => d.id !== id), assign, deleted, order, siteAssign }); }
+  try { save({ datacenters: cur.datacenters.filter((d) => d.id !== id), assign, deleted, order, siteAssign, deviceSiteAssign: dict(cur.deviceSiteAssign) }); }
   catch (e) { return { ok: false, reason: `저장 실패: ${e.message}` }; }
   return { ok: true };
 }
@@ -317,6 +321,63 @@ export function setVcenterSiteMany(entries = [], siteCorp = new Map()) {
   try { save({ ...cur, siteAssign }); }
   catch (e) { return { ok: false, reason: `저장 실패: ${e.message}` }; }
   return { ok: true, changed, applied, ...extra };
+}
+
+/** 결정 D4 2단계: 장비 → 데이터센터 연결의 종류(등록부에 법인 칸 datacenterId 가 있는 물리 장비). 키 · 화면이 함께 쓴다. */
+export const DEVICE_SITE_KINDS = Object.freeze(['storage', 'sanswitch', 'pdu']);
+/** 저장 키 '<종류>:<id>' — 종류가 틀리거나 id 가 비면 ''. */
+export function deviceSiteKey(kind, id) {
+  const k = String(kind ?? ''); const i = norm(id);
+  return DEVICE_SITE_KINDS.includes(k) && i && i.length <= 120 ? `${k}:${i}` : '';
+}
+/**
+ * 장비의 물리 데이터센터 — 판정은 이 함수 하나(순수 · effectiveSiteOf 와 같은 규칙).
+ *   저장된 사이트가 있고, 아직 있고, 사이트의 법인이 장비의 법인(등록부 datacenterId)과 같을 때만 그 id.
+ * @param {string} key deviceSiteKey
+ * @param {string} deviceCorp 장비의 법인(등록부 datacenterId)
+ * @param {Record<string,string>} deviceSiteAssign 저장값
+ * @param {Map<string,string>} siteCorp 사이트 → 법인
+ */
+export function effectiveDeviceSiteOf(key, deviceCorp, deviceSiteAssign, siteCorp) {
+  const site = key && deviceSiteAssign && Object.prototype.hasOwnProperty.call(deviceSiteAssign, key) ? String(deviceSiteAssign[key] || '') : '';
+  if (!site || !(siteCorp instanceof Map) || !siteCorp.has(site)) return '';
+  return deviceCorp && sameCorp(siteCorp.get(site), deviceCorp) ? site : '';
+}
+/** 장비 → 데이터센터 저장값 사본. */
+export function getDeviceSiteAssign() { return dict(loadRaw().deviceSiteAssign); }
+
+/**
+ * 장비 → 데이터센터 일괄 저장. entries: {kind, id, siteId}(빈 siteId = 해제).
+ *   장비는 **등록부에 있는 것**(deviceCorp 에 키가 있음), 사이트는 **있는 것**이고 **장비 법인의 사이트**여야 한다 — 아니면 건너뛰고 센다.
+ *   저장할 때 등록부에 없는 장비의 옛 연결은 지운다(지운 장비가 남지 않게 — deviceCorp 를 다 받았을 때만: complete=true).
+ * @param {Array<{kind:string,id:string,siteId:string}>} entries
+ * @param {{ deviceCorp:Map<string,string>, siteCorp:Map<string,string>, complete?:boolean }} ctx deviceCorp 키 = deviceSiteKey
+ */
+export function setDeviceSiteMany(entries = [], { deviceCorp = new Map(), siteCorp = new Map(), complete = false } = {}) {
+  const cur = loadRaw();
+  { const no = refused(); if (no) return no; }
+  const map = dict(cur.deviceSiteAssign);
+  let changed = 0; let malformed = 0; let unknownDevice = 0; let unknownSite = 0; let noCorp = 0; let corpMismatch = 0; let pruned = 0;
+  const applied = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (!e || typeof e !== 'object' || Array.isArray(e) || typeof e.kind !== 'string' || typeof e.id !== 'string' || (e.siteId != null && typeof e.siteId !== 'string')) { malformed += 1; continue; }
+    const key = deviceSiteKey(e.kind, e.id); const site = norm(e.siteId);
+    if (!key || site.length > 64) { malformed += 1; continue; }
+    if (!site) { if (key in map) { delete map[key]; changed += 1; applied.push([key, '']); } continue; }
+    if (!deviceCorp.has(key)) { unknownDevice += 1; continue; }
+    if (!siteCorp.has(site)) { unknownSite += 1; continue; }
+    const corp = String(deviceCorp.get(key) || '');
+    if (!corp) { noCorp += 1; continue; }
+    if (!sameCorp(siteCorp.get(site), corp)) { corpMismatch += 1; continue; }
+    if (map[key] !== site) { map[key] = site; changed += 1; applied.push([key, site]); }
+  }
+  const prunedKeys = [];   // 반증(D4 2단계) 4: 정리도 전후 값으로 감사에 남긴다 — [키, 옛 사이트]
+  if (complete) for (const k of Object.keys(map)) if (!deviceCorp.has(k)) { prunedKeys.push([k, map[k]]); delete map[k]; pruned += 1; }
+  const extra = { ...(malformed ? { malformed } : {}), ...(unknownDevice ? { unknownDevice } : {}), ...(unknownSite ? { unknownSite } : {}), ...(noCorp ? { noCorp } : {}), ...(corpMismatch ? { corpMismatch } : {}), ...(pruned ? { pruned } : {}) };
+  if (!changed && !pruned) return { ok: true, changed: 0, ...extra };
+  try { save({ ...cur, deviceSiteAssign: map }); }
+  catch (e) { return { ok: false, reason: `저장 실패: ${e.message}` }; }
+  return { ok: true, changed, applied, ...(prunedKeys.length ? { prunedKeys } : {}), ...extra };
 }
 
 /** 테스트/관리용 초기화. */

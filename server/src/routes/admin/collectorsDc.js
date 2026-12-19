@@ -7,7 +7,7 @@ import { inUserScope, inUserWriteScope, scopedVcenterIds } from '../../auth/scop
 import { store } from '../../store.js';
 import { forceCollectorToken } from '../../agent/deploy.js';
 import { listTargets, getTargetRaw, pickSshTarget } from '../../agent/deployRegistry.js';
-import { logAudit } from '../../audit.js';
+import { logAudit, logAuditMany } from '../../audit.js';
 import { loadVcenterConfig } from '../../config.js';
 import { getVmHardware, reconfigVm, tryLockVmReconfig, reconfigBusyBody } from '../../provision/reconfig.js';
 import { onDemandErrorFields } from '../../vcenter/dsBrowse.js';   // v2.743(VC-03): 주문형 로그인 문이 막은 409 의 사유 필드
@@ -21,7 +21,8 @@ import { wanTlsStatus } from '../../util/resilientFetch.js';
 import { precheckTarget } from '../../sanswitch/precheck.js';
 import { collectorsToCsv, sampleCsv as collectorsSampleCsv, parseCollectorsCsv, analyzeCollectorsImport } from '../../collector/csv.js';
 import { clearCollectorServers } from '../../collector/remoteInventory.js';
-import { datacenterDemoView, listDatacenters, getDatacenterAssign, addDatacenter, updateDatacenter, removeDatacenter, setVcenterDatacenterMany, getDatacenterOrder, saveDatacenterOrder, datacentersLoadError, getVcenterSiteAssign, setVcenterSiteMany, effectiveSiteOf } from '../../datacenter/store.js';
+import { datacenterDemoView, listDatacenters, getDatacenterAssign, addDatacenter, updateDatacenter, removeDatacenter, setVcenterDatacenterMany, getDatacenterOrder, saveDatacenterOrder, datacentersLoadError, getVcenterSiteAssign, setVcenterSiteMany, effectiveSiteOf, DEVICE_SITE_KINDS, deviceSiteKey, effectiveDeviceSiteOf, getDeviceSiteAssign, setDeviceSiteMany } from '../../datacenter/store.js';
+import { listAll as listEdgeMoveDevices } from '../../edgemove/index.js';   // 결정 D4 2단계: 장비 목록(비밀 없는 줄) — 담당 엣지 이관과 같은 읽기 하나
 import { listSites as rackListSites } from '../../rack/db.js';   // 결정 D4: 물리 데이터센터 = 랙 실장도 원장의 사이트(rack_site) 하나
 import { allCollectorStatus, clearCollectorHosts, clearCollectorStatus } from '../../collector/state.js';
 import { agentIdentitySummary } from '../../central/agentIdentity.js';
@@ -501,14 +502,20 @@ adminRouter.put('/datacenters/assign', adminOnly, fullReadWriteScopeOnlyWith('vC
 // 결정 D4(2026-12-19 — 법인 · 데이터센터 단계 분리): vCenter → 물리 데이터센터. 데이터센터 목록은 새로 만들지 않고 랙 실장도 원장의 사이트(rack_site)를 쓴다
 //   (같은 데이터센터를 두 곳에 적으면 이름 · 개수가 어긋난다). 법인 할당과 같은 게이트 — 전 법인 판정을 바꾸는 쓰기 · 조회도 전 법인 목록이다.
 //   원장을 못 열면 503(빈 목록을 내려 '데이터센터 없음' 으로 읽히지 않게 · 그동안 저장도 막는다).
+const deviceSiteGate = fullReadWriteScopeOnlyWith('장비의 데이터센터 연결은 전 법인 장비를 다루므로 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 다룰 수 있습니다.');
+// 반증(D4 2단계) 8: 연결 저장값(datacenters.json)을 못 읽었으면 '미지정' 으로 보이지 않게 503(못 읽음 ≠ 없음 — vCenter 연결 조회도 같다).
+const dcUnreadable = (res) => res.status(503).json({ ok: false, error: 'settings-unreadable', code: 'settingsUnreadable', reason: 'DataCenter(법인) 설정(datacenters.json)을 읽지 못해 데이터센터 연결을 보여 줄 수 없습니다.' });
 const siteGate = fullReadWriteScopeOnlyWith('vCenter 의 데이터센터 연결은 전 법인 판정을 바꾸므로 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 다룰 수 있습니다.');
 async function rackSiteCorp() {
   const sites = await rackListSites();
   return { sites, siteCorp: new Map(sites.map((x) => [x.id, x.corpId])) };
 }
+// 감사 글에 사이트를 '이름[id]' 로 적는다(id 만이면 기록을 읽는 사람이 어느 데이터센터인지 모른다). 지워진 사이트는 id 만.
+const siteLabeler = (sites) => { const m = new Map((sites || []).map((x) => [x.id, x.name])); return (id) => (!id ? '' : m.get(id) ? `${m.get(id)}[${id}]` : id); };
 // 반증 1: 사이트 이름은 랙 화면에서 가림(projectSite)을 거치는 글이다 — 관리자 판본이 아닌 계정(데모)에는 원문을 주지 않는다(판정 isAdminDetailUser 하나).
 const siteDetailOnly = (req, res, next) => (isAdminDetailUser(req.user) ? next() : res.status(403).json({ ok: false, error: 'forbidden', reason: '데이터센터 연결은 관리자 판본에서만 볼 수 있습니다.' }));
 adminRouter.get('/datacenters/sites', adminOnly, siteGate, siteDetailOnly, async (_req, res) => {
+  if (datacentersLoadError()) return dcUnreadable(res);
   let r;
   try { r = await rackSiteCorp(); }
   catch { return res.status(503).json({ ok: false, error: 'rack-unreadable', code: 'rackUnreadable', reason: '랙 실장도 원장을 열지 못해 데이터센터 목록을 읽지 못했습니다.' }); }
@@ -525,17 +532,66 @@ adminRouter.get('/datacenters/sites', adminOnly, siteGate, siteDetailOnly, async
 adminRouter.put('/datacenters/site-assign', adminOnly, siteGate, siteDetailOnly, async (req, res) => {
   const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 5000) : [];
   if (!entries.length) return res.status(400).json({ ok: false, reason: 'entries가 비었습니다.' });
-  let siteCorp;
-  try { siteCorp = (await rackSiteCorp()).siteCorp; }
+  let siteCorp; let label;
+  try { const rs = await rackSiteCorp(); siteCorp = rs.siteCorp; label = siteLabeler(rs.sites); }
   catch { return res.status(503).json({ ok: false, error: 'rack-unreadable', code: 'rackUnreadable', reason: '랙 실장도 원장을 열지 못해 저장하지 않았습니다.' }); }
   const r = setVcenterSiteMany(entries, siteCorp);
   if (r.ok && r.malformed === entries.length) return res.status(400).json({ ok: false, reason: 'entries 원소는 {vcenterId, siteId} 형식이어야 합니다.', malformed: r.malformed });
   // 반증 4: 실제로 바꾼 쌍만 적고 건너뛴 수를 함께 적는다(요청 원소를 '연결' 로 적지 않는다).
   if (r.ok && r.changed) {
     const skipped = ['malformed', 'unknownSite', 'noCorp', 'corpMismatch'].filter((k) => r[k]).map((k) => `${k} ${r[k]}`).join(' · ');
-    logAudit({ user: req.user?.username, action: 'vCenter→데이터센터 연결', target: `${r.changed}건`, detail: `${(r.applied || []).slice(0, 20).map(([vc, site]) => `${vc}→${site || '(해제)'}`).join(', ')}${skipped ? ` · 건너뜀 ${skipped}` : ''}`, ip: req.ip || '' });
+    logAudit({ user: req.user?.username, action: 'vCenter→데이터센터 연결', target: `${r.changed}건`, detail: `${(r.applied || []).slice(0, 20).map(([vc, site]) => `${vc}→${label(site) || '(해제)'}`).join(', ')}${skipped ? ` · 건너뜀 ${skipped}` : ''}`, ip: req.ip || '' });
   }
   res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(r);
+});
+// 결정 D4 2단계(2026-12-19): 장비(스토리지 · SAN 스위치 · PDU) → 물리 데이터센터. 장비의 법인은 등록부의 datacenterId · 사이트의 법인과 같아야 한다.
+//   게이트 · 503 · 감사는 vCenter 연결과 같다. 등록부를 못 읽은 종류는 unreadable 로 따로 밝히고, 그때는 옛 연결 정리(complete)를 하지 않는다.
+function deviceSiteContext() {
+  const all = listEdgeMoveDevices();
+  // 반증(D4 2단계) 7: 지운 법인의 장비는 '법인 없음' 으로 본다(vCenter 는 법인을 지우면 연결도 지운다 — 장비 법인은 등록부에 남아 있어 여기서 맞춘다).
+  const corpOf = new Map(listDatacenters().map((d) => [String(d.id).toLowerCase(), String(d.id)]));
+  const devices = all.devices.filter((d) => DEVICE_SITE_KINDS.includes(d.kind))
+    .map((d) => ({ kind: d.kind, id: d.id, name: d.name, host: d.host, type: d.type, corp: corpOf.has(String(d.datacenterId || '').toLowerCase()) ? d.datacenterId : '', ...(d.datacenterId && !corpOf.has(String(d.datacenterId).toLowerCase()) ? { corpMissing: d.datacenterId } : {}), key: deviceSiteKey(d.kind, d.id) }))
+    .filter((d) => d.key);
+  const unreadable = all.unreadable.filter((u) => DEVICE_SITE_KINDS.includes(u.kind));
+  return { devices, unreadable, deviceCorp: new Map(devices.map((d) => [d.key, d.corp])) };
+}
+adminRouter.get('/datacenters/device-sites', adminOnly, deviceSiteGate, siteDetailOnly, async (_req, res) => {
+  if (datacentersLoadError()) return dcUnreadable(res);
+  let r;
+  try { r = await rackSiteCorp(); }
+  catch { return res.status(503).json({ ok: false, error: 'rack-unreadable', code: 'rackUnreadable', reason: '랙 실장도 원장을 열지 못해 데이터센터 목록을 읽지 못했습니다.' }); }
+  const ctx = deviceSiteContext();
+  const raw = getDeviceSiteAssign();
+  const siteAssign = Object.create(null); const stale = Object.create(null);
+  for (const d of ctx.devices) {
+    if (!Object.prototype.hasOwnProperty.call(raw, d.key)) continue;
+    const eff = effectiveDeviceSiteOf(d.key, d.corp, raw, r.siteCorp);
+    if (eff) siteAssign[d.key] = eff; else stale[d.key] = raw[d.key];
+  }
+  res.set('Cache-Control', 'no-store').json({ ok: true, kinds: DEVICE_SITE_KINDS, sites: r.sites, devices: ctx.devices, unreadable: ctx.unreadable, siteAssign, stale });
+});
+adminRouter.put('/datacenters/device-site-assign', adminOnly, deviceSiteGate, siteDetailOnly, async (req, res) => {
+  const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 5000) : [];
+  if (!entries.length) return res.status(400).json({ ok: false, reason: 'entries가 비었습니다.' });
+  let siteCorp; let label;
+  try { const rs = await rackSiteCorp(); siteCorp = rs.siteCorp; label = siteLabeler(rs.sites); }
+  catch { return res.status(503).json({ ok: false, error: 'rack-unreadable', code: 'rackUnreadable', reason: '랙 실장도 원장을 열지 못해 저장하지 않았습니다.' }); }
+  const ctx = deviceSiteContext();
+  const before = getDeviceSiteAssign();
+  const r = setDeviceSiteMany(entries, { deviceCorp: ctx.deviceCorp, siteCorp, complete: ctx.unreadable.length === 0 });
+  if (r.ok && r.malformed === entries.length) return res.status(400).json({ ok: false, reason: 'entries 원소는 {kind, id, siteId} 형식이어야 합니다.', malformed: r.malformed });
+  if (r.ok && (r.changed || r.pruned)) {
+    const nameOf = new Map(ctx.devices.map((d) => [d.key, d.name]));
+    // 장비마다 한 줄 · 전후 값(저장값 기준 — 결정 D11 '변경 이력 전후 값').
+    const lines = (r.applied || []).map(([key, site]) => ({ user: req.user?.username, action: '장비→데이터센터 연결', target: `${nameOf.get(key) || key} [${key}]`, detail: `${label(before[key]) || '(없음)'} → ${label(site) || '(해제)'}`, ip: req.ip || '' }));
+    for (const [key, old] of r.prunedKeys || []) lines.push({ user: req.user?.username, action: '장비→데이터센터 연결 정리(장비 없음)', target: key, detail: `${label(old)} → (해제)`, ip: req.ip || '' });
+    const skipped = ['malformed', 'unknownDevice', 'unknownSite', 'noCorp', 'corpMismatch'].filter((k) => r[k]).map((k) => `${k} ${r[k]}`).join(' · ');
+    if (skipped) lines.push({ user: req.user?.username, action: '장비→데이터센터 연결 건너뜀', target: `${entries.length}건 요청`, detail: skipped, ip: req.ip || '' });
+    if (lines.length) logAuditMany(lines);
+  }
+  const { prunedKeys: _pk, ...body } = r;   // 정리한 키 목록은 감사에만(응답은 개수 pruned)
+  res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(body);
 });
 adminRouter.put('/datacenters/:id', adminOnly, fleetOnly, (req, res) => {
   const r = updateDatacenter(req.params.id, req.body || {});
