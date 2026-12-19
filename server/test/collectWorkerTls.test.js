@@ -41,6 +41,7 @@ const T = await import('../src/security/tlsTrust.js');
 const { isVcAuthError, collectFromVCenter } = await import('../src/vcenter/restClient.js');
 const { describeError } = await import('../src/util/errors.js');
 const { createSupervisor } = await import('../src/collectWorker/supervisor.js');
+const { CALM_PING } = await import('./_collectWorkerPing.js');
 const disp = await import('../src/collectWorker/vcenterDispatch.js');
 const fpOf = (c) => PT.normalizeFingerprint('tls', new crypto.X509Certificate(c.cert).fingerprint256);
 
@@ -60,7 +61,7 @@ const peer = (port) => PT.listPeers({ kind: 'tls' }).find((e) => e.host === '127
 const vcCounts = () => T.tlsTrustStatus().subsystems.find((s) => s.subsystem === 'vcenter')?.counts || {};
 
 // 실제 감독 + 실제 등록부(notes.js). 작업자 하나에 전부 맡긴다.
-const sup = createSupervisor({ log: quiet, backoffMinMs: 40, pingMs: 200 });
+const sup = createSupervisor({ log: quiet, backoffMinMs: 40, ...CALM_PING });   // 감시는 넉넉히(_collectWorkerPing.js)
 sups.push(sup);
 disp._setVcenterDispatchDepsForTest({ sup, settings: () => ({ vcenter: { enabled: true, count: 1, pins: {} } }), cores: () => 16, gpuForced: () => false });
 const collect = async (vcs, vc) => { await disp.syncVcenterWorkers(vcs); return disp.collectVcenter(vc, {}); };

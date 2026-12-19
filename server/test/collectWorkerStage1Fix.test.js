@@ -30,13 +30,14 @@ const notes = await import('../src/collectWorker/notes.js');
 const side = await import('../src/collectWorker/sideRows.js');
 const wm = await import('../src/util/workerMode.js');
 const { stripComments } = await import('./_stripComments.js');
+const { CALM_PING } = await import('./_collectWorkerPing.js');
 
 const keepAlive = setInterval(() => {}, 1_000);
 const sups = [];
 after(async () => { clearInterval(keepAlive); for (const s of sups) { try { await s.shutdown(); } catch { /* */ } } disp._setVcenterDispatchDepsForTest(null); notes._setWorkerNotesDepsForTest(null); });
 const quiet = { warn() {}, error() {}, log() {} };
 const logs = () => { const a = []; return { list: a, warn: (m) => a.push(['warn', String(m)]), error: (m) => a.push(['error', String(m)]), log() {} }; };
-const mkSup = (over = {}) => { const s = createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, pingMs: 150, pingMisses: 3, readyTimeoutMs: 8_000, stopKillMs: 800, onLog: () => {}, echo: () => {}, ...over }); sups.push(s); return s; };
+const mkSup = (over = {}) => { const s = createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, ...CALM_PING, readyTimeoutMs: 8_000, stopKillMs: 800, onLog: () => {}, echo: () => {}, ...over }); sups.push(s); return s; };
 const until = async (fn, ms = 8_000, step = 20) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, step)); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const src = (rel) => stripComments(fs.readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8'));

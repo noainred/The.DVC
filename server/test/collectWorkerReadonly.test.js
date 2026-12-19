@@ -30,11 +30,12 @@ process.env.AUTH_ENABLED = 'false';
 const { createSupervisor, permissionArgv, childExecArgv } = await import('../src/collectWorker/supervisor.js');
 const wm = await import('../src/util/workerMode.js');
 const aw = await import('../src/util/atomicWrite.js');
+const { CALM_PING } = await import('./_collectWorkerPing.js');
 
 const keepAlive = setInterval(() => {}, 1_000);
 const quiet = { warn() {}, error() {}, log() {} };
 const sups = [];
-const mkSup = (over = {}) => { const s = createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, pingMs: 200, ...over }); sups.push(s); return s; };
+const mkSup = (over = {}) => { const s = createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, ...CALM_PING, ...over }); sups.push(s); return s; };
 after(async () => {
   clearInterval(keepAlive);
   for (const s of sups) { try { await s.shutdown(); } catch { /* */ } }

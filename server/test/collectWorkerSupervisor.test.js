@@ -17,13 +17,15 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { createSupervisor, childEnv, childExecArgv, nextBackoff, CHILD_PATH, HALT_AFTER } from '../src/collectWorker/supervisor.js';
 import { serializeError, reviveError, isChildMessage, isParentMessage, isWorkerInfraError, PROTOCOL_V, ERROR_FIELDS, CAUSE_DEPTH } from '../src/collectWorker/protocol.js';
+import { CALM_PING } from './_collectWorkerPing.js';
 
 // 감독의 타이머(다시 띄우기 · 감시)는 포탈을 붙잡지 않게 unref 돼 있다 — 운영에서는 HTTP 서버가 루프를 살리지만 시험에는 그런 것이 없어,
 //   작업자가 끝난 직후 '할 일이 없다' 로 읽힌다. 시험이 도는 동안만 루프를 살려 둔다.
 const keepAlive = setInterval(() => {}, 1_000);
 after(() => clearInterval(keepAlive));
 const quiet = { warn() {}, error() {}, log() {} };
-const mkSup = (over = {}) => createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, pingMs: 150, pingMisses: 3, readyTimeoutMs: 8_000, stopKillMs: 800, ...over });
+// 감시는 넉넉히(CALM_PING — 까닭은 _collectWorkerPing.js): 150ms × 3 에서 CI 가 바쁠 때 감시가 멀쩡한 작업자를 SIGKILL 해 '작업자가 죽으면' 이 SIGABRT 대신 SIGKILL 을 봤다.
+const mkSup = (over = {}) => createSupervisor({ testTasks: true, log: quiet, backoffMinMs: 50, ...CALM_PING, readyTimeoutMs: 8_000, stopKillMs: 800, ...over });
 const until = async (fn, ms = 8_000, step = 25) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('시간 안에 조건이 되지 않았습니다'); await new Promise((r) => setTimeout(r, step)); } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -137,7 +139,8 @@ test('작업자가 죽으면 — 맡긴 일은 WorkerGoneError · 다시 뜨고 
 });
 
 test('작업자가 걸리면 — 감시가 끝내고 다시 띄운다', async () => {
-  const sup = mkSup({ pingMs: 100, pingMisses: 2 });
+  // 감시 자체를 본다 — 걸린 작업자는 1~1.5초 안에 끝난다. 멀쩡한 작업자는 답이 두 번 연속 0.5초 넘게 늦어야 죽는다(100ms × 2 는 바쁜 러너에서 다시 띄운 작업자까지 죽였다).
+  const sup = mkSup({ pingMs: 500, pingMisses: 2 });   // 감시 시험
   try {
     sup.ensure('w');
     const pid1 = (await sup.run('w', 'test.stats', {})).pid;
@@ -190,7 +193,8 @@ test('중단 · 시한 — 작업자에게 전달되고 늦게 온 답은 버린
 });
 
 test('상태 — 감시 응답으로 CPU · 메모리가 채워진다', async () => {
-  const sup = mkSup({ pingMs: 60 });
+  // 감시 응답의 수치만 본다 — 무응답 상한을 크게 둬 끝내지 않는다(끝내기는 '걸리면' 시험의 몫 · 늦은 답은 버려지므로 간격은 답이 제때 올 만큼).
+  const sup = mkSup({ pingMs: 500, pingMisses: 1_000_000 });   // 감시 시험
   try {
     sup.ensure('w');
     await sup.run('w', 'test.burn', { ms: 120 });
