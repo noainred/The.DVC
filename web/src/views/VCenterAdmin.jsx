@@ -189,34 +189,38 @@ export default function VCenterAdmin() {
         </div>
       )}
       <div className="table-wrap" style={{ overflowX: 'auto' }}>
-        <STable minWidth={1180}>
+        <STable minWidth={data.edgePush ? 820 : 720}>
           <thead><tr>
             {/* v3.111 V13: 관리 주체 · 담당 엣지 · 등록 상태 · 법인 · 지역 열(등록 상태는 전체 범위 관리자 판본의 중앙에서만 — 아니면 —) */}
-            <th>ID</th><th>이름</th><th>호스트</th><th>계정</th><th>법인</th><th>지역</th><th>위치</th><th>자격증명</th><th>관리 주체</th><th>담당 엣지</th><th>등록 상태</th>{data.edgePush && <th>중앙 배정(법인 · 지역)</th>}<th className="right" data-nosort>작업</th>
+            <th>ID</th><th>이름</th><th>호스트</th><th>계정 · 자격증명</th><th>법인 · 지역 · 위치</th><th>관리 주체 · 담당 엣지 · 등록 상태</th>{data.edgePush && <th>중앙 배정(법인 · 지역)</th>}<th className="right" data-nosort>작업</th>
           </tr></thead>
           <tbody>
-            {list.length === 0 && <tr><td colSpan={data.edgePush ? 13 : 12} className="center muted" style={{ padding: 28 }}>{unreadKind(unread) ? 'vCenter 등록부를 읽지 못했습니다 — 목록이 비어 보여도 등록된 vCenter 가 없는 것이 아닙니다.' : '등록된 vCenter가 없습니다. “+ vCenter 추가”로 등록하세요.'}</td></tr>}
+            {list.length === 0 && <tr><td colSpan={data.edgePush ? 8 : 7} className="center muted" style={{ padding: 28 }}>{unreadKind(unread) ? 'vCenter 등록부를 읽지 못했습니다 — 목록이 비어 보여도 등록된 vCenter 가 없는 것이 아닙니다.' : '등록된 vCenter가 없습니다. “+ vCenter 추가”로 등록하세요.'}</td></tr>}
             {list.map((vc) => (
               <tr key={vc.id}>
                 <td><b>{vc.id}</b></td>
-                <td>{vc.name}
+                <td style={{ whiteSpace: 'normal', minWidth: 120 }}>{vc.name}
                   {vc.managedBy === 'corp'
                     ? <span className="badge green" style={{ marginLeft: 6, fontSize: 10 }} title={`법인 관리 — 접속 정보는 법인 엣지(${vc.corpAgent || '—'})가 관리합니다. 중앙은 지역 · 점검중만 고칩니다.`}>법인 관리</span>
                     : vc.collectMode === 'site' && <span className="badge amber" style={{ marginLeft: 6, fontSize: 10 }} title="사이트 위임 수집 — 현장 서버가 수집해 중앙으로 push">사이트 위임</span>}
                   {vc.maintenance && <span className="badge amber" style={{ marginLeft: 6, fontSize: 10 }} title="점검중 — 수집 일시중단, 연결불가/알림 제외">🛠 점검중</span>}
                   {vc.authStopped && <span className="badge red" style={{ marginLeft: 6, fontSize: 10, whiteSpace: 'nowrap' }} title={authStopInfo(vc.authStopped, { what: '이 vCenter' })?.detail || ''}>{authStopShort(vc.authStopped)}</span>}
                 </td>
-                <td className="muted" style={{ wordBreak: 'break-all' }}>{vc.host}</td>
-                <td className="muted">{vc.managedBy === 'corp' ? '—' : vc.username}</td>
-                <td>{vc.datacenter?.name || <span className="muted">—</span>}</td>
-                <td><span className="badge blue">{vc.location?.region || '-'}</span></td>
-                <td className="muted">{[vc.location?.city, vc.location?.country].filter(Boolean).join(', ') || '-'}</td>
-                <td>{vc.managedBy === 'corp' ? <span className="badge blue" title="계정 · 비밀번호는 법인 엣지에만 있습니다(결정 D3)">법인에만</span> : vc.hasPassword ? <span className="badge green">설정됨</span> : <span className="badge gray">없음</span>}</td>
-                <td>{vc.managedBy === 'corp' ? '법인' : '중앙'}</td>
-                <td className="muted">{vc.managedBy === 'corp' ? (vc.corpAgent || '—') : (data.regInfo ? (vc.edgeAgent || '—') : '—')}</td>
-                <td>{data.regInfo && vc.regLabel ? <span className={`badge ${REG_TONE[vc.regState] || 'gray'}`}>{vc.regLabel}</span> : <span className="muted">—</span>}</td>
+                <td className="muted" style={{ wordBreak: 'break-all', whiteSpace: 'normal', minWidth: 120 }}>{vc.host}</td>
+                <td style={{ whiteSpace: 'normal', minWidth: 110 }} data-sort={vc.managedBy === 'corp' ? '' : (vc.username || '')}>
+                  <div className="muted" style={{ wordBreak: 'break-all' }}>{vc.managedBy === 'corp' ? '—' : (vc.username || '—')}</div>
+                  {vc.managedBy === 'corp' ? <span className="badge blue" title="계정 · 비밀번호는 법인 엣지에만 있습니다(결정 D3)">법인에만</span> : vc.hasPassword ? <span className="badge green">설정됨</span> : <span className="badge gray">없음</span>}
+                </td>
+                <td style={{ whiteSpace: 'normal', minWidth: 100 }} data-sort={`${vc.datacenter?.name || ''} ${vc.location?.region || ''}`}>
+                  <div>{vc.datacenter?.name || <span className="muted">—</span>} <span className="badge blue">{vc.location?.region || '-'}</span></div>
+                  <div className="muted" style={{ fontSize: 12 }}>{[vc.location?.city, vc.location?.country].filter(Boolean).join(', ') || '-'}</div>
+                </td>
+                <td style={{ whiteSpace: 'normal', minWidth: 120, maxWidth: 170 }} data-sort={`${vc.managedBy === 'corp' ? '법인' : '중앙'} ${vc.regLabel || ''}`}>
+                  <div>{vc.managedBy === 'corp' ? '법인' : '중앙'} <span className="muted">· 엣지 {vc.managedBy === 'corp' ? (vc.corpAgent || '—') : (data.regInfo ? (vc.edgeAgent || '—') : '—')}</span></div>
+                  {data.regInfo && vc.regLabel ? <span className={`badge ${REG_TONE[vc.regState] || 'gray'}`} style={{ whiteSpace: 'normal' }}>{vc.regLabel}</span> : <span className="muted">—</span>}
+                </td>
                 {data.edgePush && <td className="muted">{vc.centralView ? `${vc.centralView.datacenter || '—'} · ${vc.centralView.region || '—'}` : '—'}</td>}
-                <td className="right nowrap">
+                <td className="right" style={{ whiteSpace: 'normal', minWidth: 96 }}>
                   <button className="tab" disabled={locked} onClick={() => toggleMaintenance(vc)} title={lockTitle || '점검중 표시 전환(수집 일시중단/재개)'}>{vc.maintenance ? '점검해제' : '점검중'}</button>
                   <button className="tab" onClick={() => openEdit(vc)}>수정</button>
                   {vc.managedBy !== 'corp' && <button className="tab" style={{ color: 'var(--red)' }} disabled={locked} title={lockTitle} onClick={() => remove(vc)}>삭제</button>}
