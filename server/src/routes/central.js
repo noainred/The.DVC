@@ -455,7 +455,7 @@ let _vcModes = { at: 0, gen: -1, map: null, unreadable: null, switching: null };
 function vcCollectModes() {
   const now = Date.now();
   // v3.110(반증 3): 등록부 원문이 바뀌었으면(저장 · 다시 읽기) 5초를 기다리지 않는다 — 전환 취소 직후 엣지 인벤토리가 되살아났다.
-  if (_vcModes.map && _vcModes.gen === vcenterConfigGeneration() && inRetryWindow(now, _vcModes.at + 5_000, 5_000)) return _vcModes.map;   // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 등록부 읽기 오류 판이 역행 동안 남아 엣지 쓰기 라우트가 403)
+  if (_vcModes.map && inRetryWindow(now, _vcModes.at + 5_000, 5_000) && _vcModes.gen === vcenterConfigGeneration()) return _vcModes.map;   // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 등록부 읽기 오류 판이 역행 동안 남아 엣지 쓰기 라우트가 403)
   let map = null;
   let unreadable = null;
   let switching = null;
