@@ -13,7 +13,11 @@ import { adminOnly, fullScopeOnlyWith } from './shared.js';
 import { scopedVcenterIds, writeScopedVcenterIds, isFullReadWriteScope, WRITE_SCOPE_PARTIAL_REASON } from '../../auth/scope.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 import { purgeDemoSeedsIfLive } from '../../mock/demo/purge.js';   // v3.76.0 live 전환 시 데모 시드 정리
-import { ossecReconcileNow } from '../../ossec/supervisor.js';   // v3.78 데이터 원천을 바꾸면 보안 서비스의 길을 바로 다시 본다
+import { ossecReconcileNow } from '../../ossec/supervisor.js';
+import { isAdminDetailUser } from '../../auth/demoGuest.js';
+import { listInventory } from '../../central/inventory.js';
+import { listEdgeVcRegistry, compareVcRegistries, edgeVcRegistryLoadError, removeEdgeVcRecord, EDGE_VC_STALE_MS } from '../../central/edgeVcRegistry.js';
+import { logAudit } from '../../audit.js';   // v3.107 법인 전환 1단계   // v3.78 데이터 원천을 바꾸면 보안 서비스의 길을 바로 다시 본다
 
 /*
  * v2.607 AUTHZ2607-03 — vCenter 등록부는 법인 축이 있다. 예전에는 adminOnly 뿐이라 범위 제한 admin 이 범위 밖
@@ -94,6 +98,34 @@ adminRouter.get('/vcenters', adminOnly, (req, res) => {
   if (!allowed) return res.json({ dataSource: getDataSource(), vcenters: all.map(withStop), ...registryMark() }); // 저장된 표시 순서 적용
   const mine = all.filter((v) => allowed.has(v.id));
   res.json({ dataSource: getDataSource(), vcenters: mine.map(withStop), scoped: true, omittedOutOfScope: all.length - mine.length, ...registryMark() });
+});
+
+/*
+ * v3.107(vCenter 법인 전환 1단계 — docs/design/corp-federation-vcenter): '법인 등록분 대조' — 중앙 등록부 · 엣지가 올린 등록 요약 · 인벤토리 소유를 id 로 나란히.
+ *   읽기 전용(동작 변화 없음). 게이트: 관리자 ∧ 전체 범위(전 법인 vCenter 가 한 목록이다) ∧ 관리자 판본(데모 계정에 실주소를 내리지 않는다).
+ *   등록부 · 보관 파일을 못 읽으면 빈 대조(전부 '법인에만' · '중앙에만')를 내리지 않고 503.
+ */
+adminRouter.get('/vcenter-edge-registry', adminOnly, fleetWideOnly, (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '법인 등록분 대조는 관리자 판본에서만 볼 수 있습니다.' });
+  let le = null; try { le = registryLoadError(); } catch { le = { readError: true }; }
+  if (le) return res.status(503).json({ ok: false, code: 'registryUnreadable', reason: 'vCenter 등록부(vcenters.json)를 읽지 못해 대조할 수 없습니다.' });
+  const er = edgeVcRegistryLoadError();
+  if (er) return res.status(503).json({ ok: false, code: 'edgeVcRegistryUnreadable', reason: `엣지 등록 요약 보관 파일(edge-vc-registry.json)을 읽지 못했습니다(${er}).` });
+  const owners = new Map();
+  try { for (const x of listInventory()) if (x && x.vcenterId != null) owners.set(String(x.vcenterId), String(x.agent || '')); } catch { /* 소유를 모르면 비교 표지만 빠진다 */ }
+  const r = compareVcRegistries({ central: listRegistry(), edges: listEdgeVcRegistry(), owners, now: Date.now() });
+  // 반증 4: 엣지 포탈에는 받은 요약이 없다(자기 등록부가 전부 '중앙 관리' 로 보였다) — 역할을 실어 화면이 안내로 바꾼다.
+  res.json({ ok: true, staleMs: EDGE_VC_STALE_MS, isEdge: !!String(config.agent?.centralUrl || '').trim(), ...r });
+});
+// 반증 1: 걷어낸 · 이름을 바꾼 엣지의 옛 요약 지우기(요약은 비밀 없는 사본 — 그 엣지가 살아 있으면 다음 주기에 다시 온다). 감사 기록.
+adminRouter.delete('/vcenter-edge-registry/:agent', adminOnly, fleetWideOnly, (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '법인 등록분 대조는 관리자 판본에서만 다룰 수 있습니다.' });
+  const agent = String(req.params.agent || '');
+  if (!agent || agent.length > 64) return res.status(400).json({ ok: false, reason: '엣지 이름이 필요합니다(64자 이하).' });
+  const r = removeEdgeVcRecord(agent);
+  if (!r.ok) return res.status(r.code === 'not-found' ? 404 : r.code === 'unreadable' ? 503 : 500).json(r);
+  logAudit({ user: req.user?.username, action: '엣지 vCenter 요약 기록 지움', target: r.removed.agent, detail: `vCenter ${r.removed.count}건 · 마지막 수신 ${r.removed.recvAt ? new Date(r.removed.recvAt).toISOString() : '—'}`, ip: req.ip || '' });
+  res.json(r);
 });
 
 // Register a new vCenter, then trigger a re-poll.

@@ -5356,6 +5356,33 @@ export const DB_GUIDE_DATA = {
       "packaging/offline/vmware-portal.service"
     ]
   },
+  "edge-vc-registry.json": {
+    "title": "엣지 vCenter 등록 요약(법인 등록분 대조)",
+    "summary": "엣지(법인 포탈)가 5분마다 올리는 자기 vCenter 등록 요약을 중앙이 엣지마다 한 판씩 보관하는 파일입니다. 설정 › vCenter 등록·관리 › 법인 등록분 대조가 이 파일과 중앙 등록부(vcenters.json)를 id 로 나란히 보여 줍니다. vCenter 법인 전환 1단계(v3.107)의 읽기 전용 자료이고, 수집 · 화면의 다른 동작은 이 파일을 보지 않습니다.",
+    "stores": [
+      "엣지마다 이름 · 판 번호(gen) · 받은 시각 · 엣지가 적은 시각(받은 시각으로 자름) · 못 읽음 상태(코드 · 시작 시각) · 상한 초과 · 버린 건수.",
+      "vCenter 마다 id · 이름 · 주소(스킴+호스트[:포트] — 계정 · 경로는 버림) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표). 비밀번호 · 계정 · 지역은 없습니다."
+    ],
+    "writer": "중앙 수신 라우트 POST /api/central/vc-registry-report(엣지 개별 토큰만, central/edgeVcRegistry.js — 원자적 쓰기, 권한 0600). 관리자가 대조 화면에서 낡은 엣지의 기록 지우기를 누를 때도 씁니다.",
+    "usedBy": [
+      "설정 › vCenter 등록·관리 — 법인 등록분 대조 카드"
+    ],
+    "retention": "엣지당 마지막 한 판만 둡니다(덮어쓰기). 엣지 1,000곳 · 엣지당 vCenter 500개 상한. 걷어낸 엣지의 기록은 사람이 지웁니다.",
+    "growth": "엣지 수 × vCenter 수에 비례하며 작습니다(수십 KB 수준 — 추정).",
+    "shrink": "줄일 필요가 없습니다. 걷어낸 엣지는 대조 화면의 기록 지우기로 뺍니다.",
+    "ifDeleted": "대조 화면이 '아직 요약을 보낸 엣지가 없음' 으로 비었다가 엣지들이 다음 주기(5분)에 다시 보내면 채워집니다. 수집 · 등록부에는 영향이 없습니다.",
+    "cautions": [
+      "못 읽으면(권한 · 디스크) 덮어쓰지 않고 대조 조회가 503(edgeVcRegistryUnreadable)으로 답합니다. 수집 사본이라 백업 · 복원 대상이 아닙니다."
+    ],
+    "settings": [
+      "엣지 보내기 주기: 환경 변수 VC_REGISTRY_PUSH_INTERVAL_MS(기본 5분)"
+    ],
+    "sources": [
+      "server/src/central/edgeVcRegistry.js",
+      "server/src/agent/vcRegistryPush.js",
+      "server/src/routes/admin/vcenters.js"
+    ]
+  },
   "vcenter-order.json": {
     "title": "vCenter 표시 순서",
     "summary": "여러 vCenter 를 화면에 나열할 때 쓸 순서를 담은 작은 설정 파일입니다. 화면 곳곳의 vCenter 선택 목록과 vCenter 관리 목록이 이 순서대로 정렬됩니다. 관리자가 순서를 저장한 포탈에만 생기며, 파일이 없으면 기본 순서를 씁니다.",

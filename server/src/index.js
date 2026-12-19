@@ -104,6 +104,7 @@ import { capacityRouter } from './routes/capacity.js';
 import { startCapacitySampler } from './capacity/sampler.js';
 import { startCapacityPush } from './agent/capacityPush.js';
 import { startAuditPush } from './agent/auditPush.js';   // 결정 D11 · D12: 엣지 작업 기록 → 중앙
+import { startVcRegistryPush } from './agent/vcRegistryPush.js';   // v3.107 vCenter 법인 전환 1단계: 엣지 vCenter 등록 요약 → 중앙(비밀 없음)
 import { startSvcmonPoller } from './svcmon/poller.js';
 import { startMaterialWatch as startRackMaterialWatch } from './rack/material.js';
 import { startRackDemoWatch } from './mock/demo/rack.js';
@@ -695,7 +696,7 @@ const stagger = [
   startIpScanPoller, startIpamChangeNotify, startIpScanAgent, startCollectorPuller, startAgentScanner, startIdracScanWorker, startInventoryPush,
   startGpuGuestPush, startGpuGuestConfigPull, startUsersConfigPull, startPingWorker, startConfigPush, startFleetPush, startBackupScheduler, startLogPoller, startLogQueryWorker, startCaptureWorker, startCaptureMonitor, startLoginMonitor, startGuestScanScheduler, startOssecScheduler, startOsScanner,
   startDbSizeSampler, startPingMonitor, startCertMonitor, startDailyReport, startSvcmonPoller,
-  startCapacitySampler, startCapacityPush, startAuditPush,   // startAuditPush: 엣지 작업 기록 → 중앙(D11 · D12 — CENTRAL_URL · 토큰 없으면 기동 안 함) · 리소스 적정성 진단 — 로컬 상시 샘플 + (엣지면) 중앙 push
+  startCapacitySampler, startCapacityPush, startAuditPush, startVcRegistryPush,   // startAuditPush: 엣지 작업 기록 → 중앙(D11 · D12 — CENTRAL_URL · 토큰 없으면 기동 안 함) · 리소스 적정성 진단 — 로컬 상시 샘플 + (엣지면) 중앙 push
   // 엣지 위임(RMA): 엣지는 결과를 밀어 올리고(push), 중앙은 무보고를 감시한다.
   // 둘 다 재진입 가드가 있고, 조건(CENTRAL_URL·토큰) 미충족이면 스스로 기동하지 않는다.
   startSvcmonPush, startSvcmonConfigPull, startSvcmonSilenceWatch,

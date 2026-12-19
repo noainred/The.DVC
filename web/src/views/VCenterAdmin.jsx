@@ -9,6 +9,7 @@ import { droppedSecretNote } from './droppedSecretText.js'; // v2.607 WEB2607-03
 import { unreadMarkOf, saveLockedByUnread, unreadKind } from './settingsUnread.js'; // 118회차: 등록부를 못 읽은 동안의 조회 표지(112회차 규약)
 import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
 
+import EdgeVcRegistryCard from './EdgeVcRegistryCard.jsx';   // v3.107 vCenter 법인 전환 1단계 — 법인 등록분 대조(읽기 전용)
 import { REGIONS } from '../regions.js'; // v2.575 IMP-10 — 단일 소스
 const EMPTY = {
   id: '', name: '', host: 'https://', username: '', password: '',
@@ -264,6 +265,7 @@ export default function VCenterAdmin() {
       )}
 
       <VcenterOrderCard />
+      <EdgeVcRegistryCard />
 
       {form && (
         <div className="modal-overlay" {...backdropClose(() => close())}>
