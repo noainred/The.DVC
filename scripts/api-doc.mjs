@@ -380,6 +380,8 @@ const GUARD_NOTE = {
   writers: '**admin·operator**(v2.722 — 게시판 글·댓글 쓰기. 수정·삭제는 핸들러가 작성자 본인 또는 관리자로 다시 판정).',
   alertFullScope: '**전체 범위 계정만**(v2.838 Backup › Summary 백업 안 된 VM 일일 메일 저장 · 지금 보내기 — `fullScopeOnlyWith` 의 산물 · 전 법인 자료를 메일로 보낸다). 범위 제한 계정은 403 · 핸들러가 관리자 판본(데모 제외)을 한 번 더 본다.',
   auditFullScope: '**전체 범위 계정만**(v2.932 점검 C1-04 — 감사 로그 `/admin/audit` · `fullScopeOnlyWith` 의 산물). 범위 제한 관리자는 403 — 본문에 `requiredOwner` 를 싣지 않는다(소유 계정 등록 안내가 틀린 조치가 되지 않게).',
+  siteGate: '**조회 · 쓰기 모두 전체 범위**(v3.103 결정 D4 — `routes/admin/collectorsDc.js` · `fullReadWriteScopeOnlyWith`): vCenter → 데이터센터(랙 사이트) 연결은 법인 할당과 같은 게이트 — 전 법인 판정을 바꾸는 쓰기이고 조회도 전 법인 목록이다.',
+  siteDetailOnly: '**관리자 판본만**(v3.103 결정 D4 — `isAdminDetailUser`): 데이터센터(랙 사이트) 이름은 랙 화면에서 가림을 거치는 글이라 데모 계정에는 원문을 주지 않는다(403).',
   fullReadWriteScopeOnlyWith: '**조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `routes/admin/shared.js` · `auth/scope.js isFullReadWriteScope`). 조회 범위 또는 쓰기 범위(writeVcenters)를 지정한 계정은 403 — 스위치 설정을 바꾸는 라우트(SAN 플로우 모니터)가 쓴다.',
   fullRwOnly: '**조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `fullReadWriteScopeOnlyWith` 의 산물 · SAN 스위치 등록 · 수집 · 설정 변경 라우트). 쓰기 범위만 줄인 관리자도 403.',
   loginHistoryFullScope: '**전체 범위 계정만**(v2.932 점검 C1-04 — 로그인 기록 `/admin/login-history` · `fullScopeOnlyWith` 의 산물). 범위 제한 관리자는 403 · `requiredOwner` 없음.',

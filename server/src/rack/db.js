@@ -491,6 +491,12 @@ export async function listTree(corpIds = null) {
   };
 }
 
+/** 결정 D4: 데이터센터(사이트) 목록만 — vCenter ↔ 데이터센터 연결 화면용(전산실 · 랙 · 배치 수를 세지 않는다 · 반증 5). */
+export async function listSites() {
+  const db = await need();
+  return db.prepare('SELECT id, corp_id, name FROM rack_site ORDER BY sort, name').all().map((r) => ({ id: String(r.id), corpId: String(r.corp_id), name: String(r.name || '') }));
+}
+
 export async function listTypes() {
   const db = await need();
   return db.prepare('SELECT * FROM rack_type ORDER BY height_u, name').all().map(typeRow);
