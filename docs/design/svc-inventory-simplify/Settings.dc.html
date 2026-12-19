@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>서비스 인벤토리 설정</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button,select,input{font-family:inherit}
+td,th{padding:8px 12px;text-align:left}
+</style>
+</helmet>
+<div style="min-height: 1300px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="font-size: 12px; color: #8b9bb4">특수 기능 › <a href="A_Corp.dc.html" style="text-decoration: none">서비스 인벤토리</a> › 설정 <span style="font-family: 'JetBrains Mono', monospace; margin-left: 6px">#/tools/svc-inventory/settings</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">서비스 인벤토리 설정</h1>
+<span style="font-size: 13px; color: #8b9bb4; flex: 1 1 360px; min-width: 0">한 번 정해 두면 매일 보지 않는 것을 모았습니다. 바꾼 내용은 감사 로그에 남고, 다음 판정부터 반영됩니다.</span>
+<a href="A_Corp.dc.html" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px; text-decoration: none">← 목록으로</a>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<nav aria-label="설정 항목" style="flex: 1 1 220px; max-width: 240px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 2px; font-size: 13px">
+<a href="#rules" style="padding: 8px 10px; border-radius: 7px; background: rgba(59,130,246,.16); color: #e6edf6; text-decoration: none; font-weight: 600">소속 규칙<div style="font-size: 11px; color: #8b9bb4; font-weight: 400">법인 쓰기 범위</div></a>
+<a href="#globals" style="padding: 8px 10px; border-radius: 7px; color: #c8d6e8; text-decoration: none">전역 서비스<div style="font-size: 11px; color: #8b9bb4">전체 범위 관리자</div></a>
+<a href="#folders" style="padding: 8px 10px; border-radius: 7px; color: #c8d6e8; text-decoration: none">폴더<div style="font-size: 11px; color: #8b9bb4">법인 쓰기 범위</div></a>
+<a href="#tag" style="padding: 8px 10px; border-radius: 7px; color: #c8d6e8; text-decoration: none">태그 카테고리<div style="font-size: 11px; color: #8b9bb4">전체 범위 관리자</div></a>
+<a href="#maint" style="padding: 8px 10px; border-radius: 7px; color: #c8d6e8; text-decoration: none">유지 관리<div style="font-size: 11px; color: #8b9bb4">전체 범위 관리자</div></a>
+</nav>
+
+<div style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+
+<section id="rules" style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 11px 16px; border-bottom: 1px solid #1f2a40">
+<b>소속 규칙</b>
+<label style="display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: #8b9bb4">법인<select style="padding: 5px 8px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px"><option>ap-northeast-01</option></select></label>
+<span style="flex: 1"></span>
+<button type="button" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600">＋ 규칙 ▾</button>
+</div>
+<div style="padding: 12px 16px; border-bottom: 1px solid #1f2a40">
+<div style="font-size: 12px; color: #8b9bb4; margin-bottom: 8px">판정 순서 — 앞이 이깁니다 · 서비스는 자동으로 만들지 않습니다 · <a href="#">각 단계 자세히</a></div>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px">
+<li style="padding: 4px 10px; border: 1px solid #243049; border-radius: 999px; background: #111726">1 고정(한 대씩)</li>
+<li style="padding: 4px 10px; border: 1px solid #243049; border-radius: 999px; background: #111726">2 vCenter 폴더(VM) · 물리서버 폴더(베어메탈)</li>
+<li style="padding: 4px 10px; border: 1px solid #243049; border-radius: 999px; background: #111726">3 스캔 엔트리 라벨</li>
+<li style="padding: 4px 10px; border: 1px solid #243049; border-radius: 999px; background: #111726">4 태그(선택)</li>
+<li style="padding: 4px 10px; border: 1px solid #243049; border-radius: 999px; background: #111726">5 이름 규칙(선택)</li>
+<li style="padding: 4px 10px; border: 1px dashed #4a3a16; border-radius: 999px; color: #f5b544">어디에도 없으면 (미지정)</li>
+</ol>
+</div>
+<div style="overflow-x: auto">
+<table style="width: 100%; min-width: 680px; border-collapse: collapse; font-size: 13px">
+<thead><tr style="background: #0f1626; color: #8b9bb4; font-size: 12px"><th style="font-weight: 600">종류</th><th style="font-weight: 600">값</th><th style="font-weight: 600">대상 서비스</th><th style="font-weight: 600">동작</th></tr></thead>
+<tbody>
+<tr style="border-top: 1px solid #1f2a40"><td>vCenter 폴더</td><td style="font-family: 'JetBrains Mono', monospace">/ERP</td><td><b>ERP</b></td><td><div style="display: flex; gap: 6px; flex-wrap: wrap"><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">대상 바꾸기</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">지우기</button></div></td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td>vCenter 폴더</td><td style="font-family: 'JetBrains Mono', monospace">/Web</td><td><b>웹 포털</b></td><td><div style="display: flex; gap: 6px; flex-wrap: wrap"><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">대상 바꾸기</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">지우기</button></div></td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td>물리서버 폴더</td><td style="font-family: 'JetBrains Mono', monospace">네트워크 › 방화벽</td><td><b>네트워크·보안 인프라</b></td><td><div style="display: flex; gap: 6px; flex-wrap: wrap"><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">대상 바꾸기</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">지우기</button></div></td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td>이름(접두)</td><td style="font-family: 'JetBrains Mono', monospace">dp-</td><td><b>데이터 플랫폼</b></td><td><div style="display: flex; gap: 6px; flex-wrap: wrap"><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">대상 바꾸기</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">지우기</button></div></td></tr>
+</tbody>
+</table>
+</div>
+<div style="padding: 8px 16px; font-size: 12px; color: #8b9bb4; border-top: 1px solid #1f2a40">‘＋ 규칙’ → vCenter 폴더 규칙 · 물리서버 폴더 규칙 · 이름 규칙 중 고르면 아래에 입력 줄이 열립니다(물리서버 폴더는 추가 전에 옮겨 갈 대수를 미리 보여 줌 — 지금과 같음)</div>
+</section>
+
+<section id="globals" style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 11px 16px; border-bottom: 1px solid #1f2a40">
+<b>전역 서비스</b><span style="font-size: 12px; color: #8b9bb4">15개 · 법인 서비스를 이름으로 묶어 서비스별(전 법인) 매트릭스의 행이 됩니다</span>
+<span style="flex: 1"></span>
+<button type="button" style="padding: 6px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px">＋ 전역 서비스</button>
+</div>
+<div style="overflow-x: auto">
+<table style="width: 100%; min-width: 680px; border-collapse: collapse; font-size: 13px">
+<thead><tr style="background: #0f1626; color: #8b9bb4; font-size: 12px"><th style="font-weight: 600">이름</th><th style="font-weight: 600">등급</th><th style="font-weight: 600">전역 담당</th><th style="font-weight: 600">연결된 법인</th><th style="font-weight: 600">동작</th></tr></thead>
+<tbody>
+<tr style="border-top: 1px solid #1f2a40"><td><b>ERP</b></td><td>1</td><td>경영지원 IT</td><td>20</td><td><div style="display: flex; gap: 6px; flex-wrap: wrap"><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">수정</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">삭제…</button></div></td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td><b>MES</b></td><td>1</td><td>제조 IT</td><td>4</td><td><div style="display: flex; gap: 6px; flex-wrap: wrap"><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">수정</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">삭제…</button></div></td></tr>
+<tr style="border-top: 1px solid #1f2a40"><td><b>웹 포털</b></td><td>2</td><td>디지털채널팀</td><td>20</td><td><div style="display: flex; gap: 6px; flex-wrap: wrap"><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">수정</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">삭제…</button></div></td></tr>
+</tbody>
+</table>
+</div>
+<div style="padding: 10px 16px; border-top: 1px solid #1f2a40; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center">
+<b style="font-size: 13px">전역 연결이 없는 법인 서비스</b><span style="font-size: 12px; color: #8b9bb4; flex: 1 1 260px; min-width: 0">법인 하나에만 있는 서비스 — 이름이 같아도 사람이 연결합니다</span>
+</div>
+<div style="padding: 0 16px 12px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13px">
+<span><b>QMS</b> <span style="color: #8b9bb4">· kr-south-01 · 14대</span></span>
+<select aria-label="전역 서비스" style="padding: 4px 8px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 6px; font-size: 12px"><option>전역 서비스 고르기</option></select>
+<button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">연결</button>
+</div>
+</section>
+
+<section id="folders" style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 11px 16px; border-bottom: 1px solid #1f2a40">
+<b>폴더</b>
+<label style="display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: #8b9bb4">법인<select style="padding: 5px 8px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px"><option>ap-northeast-01</option></select></label>
+<span style="font-size: 12px; color: #8b9bb4; flex: 1 1 260px; min-width: 0">화면용 묶음입니다 — 판정 · 고정에는 영향이 없습니다(구분자 \ · 최대 10단계)</span>
+<button type="button" style="padding: 6px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px">＋ 폴더</button>
+</div>
+<div style="display: flex; flex-direction: column; font-size: 13px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px; border-bottom: 1px solid #1f2a40"><span style="flex: 1 1 200px">업무 <span style="color: #8b9bb4">· 서비스 6</span></span><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">이름 바꾸기</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">걷어 내기…</button></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px 8px 36px; border-bottom: 1px solid #1f2a40"><span style="flex: 1 1 200px">업무 › 개발 <span style="color: #8b9bb4">· 서비스 2</span></span><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">이름 바꾸기</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">걷어 내기…</button></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px"><span style="flex: 1 1 200px">플랫폼 <span style="color: #8b9bb4">· 서비스 5</span></span><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">이름 바꾸기</button><button type="button" style="padding: 4px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 6px; font-size: 12px">걷어 내기…</button></div>
+</div>
+</section>
+
+<section id="tag" style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center">
+<b style="flex: 0 0 auto">태그 카테고리</b>
+<span style="font-size: 12px; color: #8b9bb4; flex: 1 1 300px; min-width: 0">vSphere 태그로 소속을 정할 때 읽을 카테고리(판정 4단계) — 비우면 태그를 쓰지 않습니다</span>
+<label><span style="position: absolute; left: -9999px">태그 카테고리</span><input value="Owner-Team" style="padding: 6px 9px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px; width: 200px"></label>
+<button type="button" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 7px; font-size: 13px">저장</button>
+</section>
+
+<section id="maint" style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="padding: 11px 16px; border-bottom: 1px solid #1f2a40"><b>유지 관리</b></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid #1f2a40; font-size: 13px"><span style="flex: 1 1 360px; min-width: 0">등록 해제된 vCenter 의 법인 항목(서비스 · 규칙 · 고정) 정리 <span style="color: #8b9bb4">— 지금 0곳</span></span><button type="button" disabled style="padding: 5px 10px; background: transparent; color: #5d6b85; border: 1px solid #243049; border-radius: 6px; font-size: 12px">법인 항목 정리…</button></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 16px; font-size: 13px"><span style="flex: 1 1 360px; min-width: 0">저장소 초기화(손상본은 보존) <span style="color: #8b9bb4">— 저장소를 읽지 못할 때만 켜집니다 · 지금 정상</span></span><button type="button" disabled style="padding: 5px 10px; background: transparent; color: #5d6b85; border: 1px solid #243049; border-radius: 6px; font-size: 12px">초기화…</button></div>
+</section>
+
+</div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,146 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-19T01:36:36Z"
+  },
+  "title": "서비스 인벤토리 단순화 시안",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 2180,
+      "title": "0. 지금 화면과 두 안 비교",
+      "expand": "fill"
+    },
+    "A_Corp.dc.html": {
+      "x": 0,
+      "y": 3400,
+      "w": 1440,
+      "h": 900,
+      "title": "A안 1. 법인별 — 서비스 목록",
+      "expand": "fill"
+    },
+    "A_Todo.dc.html": {
+      "x": 1520,
+      "y": 3400,
+      "w": 1440,
+      "h": 860,
+      "title": "A안 2. 법인별 — 정리할 것",
+      "expand": "fill"
+    },
+    "A_Global.dc.html": {
+      "x": 3040,
+      "y": 3400,
+      "w": 1440,
+      "h": 780,
+      "title": "A안 3. 서비스별(전 법인)",
+      "expand": "fill"
+    },
+    "Settings.dc.html": {
+      "x": 4560,
+      "y": 3400,
+      "w": 1440,
+      "h": 1300,
+      "title": "A·B 공통 — 설정 화면",
+      "expand": "fill"
+    },
+    "A_Narrow.dc.html": {
+      "x": 6080,
+      "y": 3400,
+      "w": 400,
+      "h": 1060,
+      "title": "A안 — 400px",
+      "expand": "fill"
+    },
+    "B_Main.dc.html": {
+      "x": 0,
+      "y": 5900,
+      "w": 1440,
+      "h": 940,
+      "title": "B안 1. 한 목록 + 상세 드로어",
+      "expand": "fill"
+    },
+    "B_Inbox.dc.html": {
+      "x": 1520,
+      "y": 5900,
+      "w": 1440,
+      "h": 960,
+      "title": "B안 2. 정리할 것 드로어",
+      "expand": "fill"
+    },
+    "B_Global.dc.html": {
+      "x": 3040,
+      "y": 5900,
+      "w": 1440,
+      "h": 800,
+      "title": "B안 3. 묶어 보기 = 전역 서비스",
+      "expand": "fill"
+    },
+    "B_Narrow.dc.html": {
+      "x": 4560,
+      "y": 5900,
+      "w": 400,
+      "h": 1220,
+      "title": "B안 — 400px",
+      "expand": "fill"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "A_Corp.dc.html",
+    "A_Todo.dc.html",
+    "A_Global.dc.html",
+    "Settings.dc.html",
+    "A_Narrow.dc.html",
+    "B_Main.dc.html",
+    "B_Inbox.dc.html",
+    "B_Global.dc.html",
+    "B_Narrow.dc.html"
+  ],
+  "notes": {
+    "t0": {
+      "x": 0,
+      "y": -700,
+      "text": "서비스 인벤토리 — 지금 화면",
+      "kind": "title1",
+      "maxW": 1440
+    },
+    "tA": {
+      "x": 0,
+      "y": 2640,
+      "text": "A안 — 설정 분리 + 탭 통합(지금 구조 유지)",
+      "kind": "title1",
+      "maxW": 6480
+    },
+    "tB": {
+      "x": 0,
+      "y": 5140,
+      "text": "B안 — 한 목록 + 오른쪽 드로어(트리 · 축 탭 없앰)",
+      "kind": "title1",
+      "maxW": 4960
+    },
+    "nA": {
+      "x": 6560,
+      "y": 3400,
+      "w": 360,
+      "text": "A안에서 바뀌는 것\n· 머리: 축 탭 + 새로고침 ▾ + CSV + 설정 하나\n· 긴 설명 두 단락 → ‘읽는 법’ 펼침\n· 주의 띠 최대 6개 → 한 줄 ‘확인할 것 N’\n· KPI 5 → 3(정리할 것 = 미지정 + 매핑 안 된 값 + 검토 합)\n· 보기 탭 5 → 2(서비스 · 정리할 것)\n· 소속 규칙 · 태그 · 전역 서비스 관리 · 폴더 관리 · 법인 정리 → 설정 화면\n· 서비스별 ‘⚙ 설정’ → 행 끝 ‘편집’(전역 설정과 이름이 겹치지 않게)",
+      "fill": "blue",
+      "size": "s"
+    },
+    "nB": {
+      "x": 5040,
+      "y": 5900,
+      "w": 360,
+      "text": "B안에서 바뀌는 것(A안에 더해)\n· 왼쪽 트리 · 축 탭 없앰 → ‘법인’ 고르기 + ‘묶어 보기’(법인 › 폴더 / 전역 서비스 / 없음)\n· 매트릭스는 ‘전역 서비스’ 묶어 보기의 표 모양\n· 행을 누르면 오른쪽 드로어(개요 · 구성원 · 속성)\n· 정리할 것은 머리의 단추 하나 → 드로어\n· 설정 화면은 A안과 같다",
+      "fill": "orange",
+      "size": "s"
+    }
+  },
+  "designSystems": []
+}
