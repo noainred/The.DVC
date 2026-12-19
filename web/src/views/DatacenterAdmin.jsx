@@ -5,6 +5,7 @@ import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
 import { loadErrorText } from './loadErrorText.js'; // 결정(56~75 남긴 것) 73 ①: 등록부 파일을 못 읽은 동안의 표지
 import { demoOmitNote } from './demoOmitText.js';   // 보안 잔여 11-27 G7 반증 6회차: 데모 계정 판본에서 비운 법인 메모 안내
+import DeviceSiteCard from './DeviceSiteCard.jsx';   // 결정 D4 2단계: 장비(스토리지 · SAN · PDU) → 데이터센터(물리)
 
 /**
  * DataCenter(법인) 관리 — vCenter의 상위 개념.
@@ -83,7 +84,8 @@ export default function DatacenterAdmin() {
   };
 
   const curSite = (vcId) => (vcId in siteDirty ? siteDirty[vcId] : (sites?.siteAssign?.[vcId] || ''));
-  const siteDirtyList = Object.keys(siteDirty).filter((vc) => (siteDirty[vc] || '') !== (sites?.siteAssign?.[vc] || ''));
+  // 반증(D4 2단계) 2: '연결이 풀림'(stale) 항목에서 '(미지정)' 을 고르면 저장 대상이다 — 화면 값('')과 유효값('')이 같아도 저장값은 남아 있어 법인이 돌아오면 되살아났다.
+  const siteDirtyList = Object.keys(siteDirty).filter((vc) => (siteDirty[vc] || '') !== (sites?.siteAssign?.[vc] || '') || (!siteDirty[vc] && sites?.stale?.[vc] != null));
   const saveSites = async () => {
     if (!siteDirtyList.length) return;
     setBusy(true);
@@ -216,6 +218,7 @@ export default function DatacenterAdmin() {
         </span>
         <button className="login-btn" style={{ flex: 'none', padding: '8px 14px', opacity: siteDirtyList.length ? 1 : 0.5 }} disabled={busy || !siteDirtyList.length || !!sitesErr} onClick={saveSites}>데이터센터 연결 저장{siteDirtyList.length ? ` (${siteDirtyList.length})` : ''}</button>
       </div>
+      <DeviceSiteCard dcs={dcs} />
     </>
   );
 }
