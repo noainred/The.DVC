@@ -574,7 +574,11 @@ test('노트 길이 — 수동 회차에 새 근거 없음 정지 · 계정 식�
   gpuAuthGuard._resetForTest(); resetVc();
   const tag = 'r8n-';
   const LONG = (k) => `${k}-${'법인이름이아주긴vCenter'.repeat(4)}`.slice(0, 60);
-  const vcs = [['wA', 3], ['wB', 20, { loginMs: 100 }], ['wC', 3], ['wD', 20, { loginMs: 100 }], ['wE', 5], ['wF', 3], ['wG', 3], ['wH', 80]];   // wB · wD 는 로그인이 늦음 — 같은 계정의 wA · wC 가 먼저 통함
+  // 차례는 시험이 정한다(waitFor — 9회차 틀 · 시간에 기대지 않음): 1회차 wB 는 같은 계정 wA 의 셋이 통한 뒤 · 2회차 wD 는 같은 계정 wC 의 셋이 통한 뒤에 로그인한다.
+  //   예전 판은 wB · wD 로그인을 100ms 늦춰 그 차례를 바랐는데, 바쁜 CI 에서 wA 셋이 100ms 안에 끝나지 않아 wA · wB 가 엇갈렸다 — 그 사이의 통함이 계정의 연속 거부를
+  //   끊어 wB 만 멈추고(확인 0번) 계정 식힘이 생기지 않았다(PR CI 50359500792 — 노트에 '같은 게스트 계정의 거부로 식히는 중' 없음 · 'vCenter 식힘 40개').
+  //   CPU 부하 8개 + nice 19 에서 예전 판 3회 중 2회 · 진단 사본 1/1 이 그 차례(wA-000 · wC-000 · wB-000 …)로 재현됐다. 제품은 규칙대로다(엇갈린 통함은 계정 연속을 끊는다).
+  const vcs = [['wA', 3], ['wB', 20], ['wC', 3], ['wD', 20], ['wE', 5], ['wF', 3], ['wG', 3], ['wH', 80]];
   const h = harness({ tag, vcs, bad: new Set(names(`${tag}wB`, [0, 1, 2])) });
   for (const v of h.VCS) v.name = LONG(v.id.slice(tag.length));
   const acct = { wA: 'x', wB: 'x', wC: 'y', wD: 'y', wE: 'z', wF: 'w', wG: 'w', wH: 'h' };
@@ -582,12 +586,18 @@ test('노트 길이 — 수동 회차에 새 근거 없음 정지 · 계정 식�
   h.deps.loadGpuGuestSettings = () => ({ vcenters: Object.fromEntries(h.VCS.map((v) => [v.id, { username: `scan-${tag}${keyOf(v.id)}`, password: 'pw' }])) });
   const phase3 = new Set(['wE', 'wF', 'wG', 'wH'].map((k) => `${tag}${k}`));
   let step = 1;
+  const okOf = (k) => h.st.okBy[`${tag}${k}`] || 0;
+  const vcOf = (k) => h.VCS.find((v) => v.id === `${tag}${k}`);
+  let wcAt2 = Infinity;   // 2회차 시작 때 wC 가 통한 수
+  vcOf('wB').waitFor = () => step !== 1 || okOf('wA') >= 3;
+  vcOf('wD').waitFor = () => step !== 2 || okOf('wC') >= wcAt2 + 3;
   const allVms = h.vms.slice();
   h.deps.getSnapshot = () => ({ vcenters: h.VCS.map((v) => ({ id: v.id, status: 'ok' })), hosts: [], vms: step >= 3 ? allVms : allVms.filter((v) => !phase3.has(v.vcenterId)) });
   h.deps.validateGuestCreds = async (c, m, cr) => { h.st.checks += 1; if (cr.username.endsWith('x')) throw new Error('GuestOperationsUnavailable'); return true; };
   let jump = false; let nowAt = 0;
   const now = () => (jump ? nowAt + 7 * 60 * T : nowAt);
-  h.deps.runGuestScript = ((orig) => async (c, m, ...a) => { if (String(m).includes(`${tag}wH-`) && vcStat.logouts[`${tag}wB`] && vcStat.logouts[`${tag}wD`]) jump = true; return orig(c, m, ...a); })(h.deps.runGuestScript);
+  // 시계 넘김(회차 상한)은 wB · wD 가 끝나고(로그아웃) wE · wF · wG 의 거부도 끝난(로그아웃) 뒤의 wH 대상에서 — 예전 판은 wE · wF · wG 를 시간(로그인 지연)에 맡겼다
+  h.deps.runGuestScript = ((orig) => async (c, m, ...a) => { if (String(m).includes(`${tag}wH-`) && ['wB', 'wD', 'wE', 'wF', 'wG'].every((k) => vcStat.logouts[`${tag}${k}`])) jump = true; return orig(c, m, ...a); })(h.deps.runGuestScript);
   RUN._setRunnerDepsForTest(h.deps);
   const base = Date.now();
   nowAt = base; await runOnce({ trigger: 'schedule', now });                  // X: wB 첫 셋 거부 · 확인 판정 못 함 → 계정 식힘
@@ -599,11 +609,11 @@ test('노트 길이 — 수동 회차에 새 근거 없음 정지 · 계정 식�
     if (badSet.has(nm)) { h.st.rej += 1; throw authE(); }
     return orig2(c, m, cr, text);
   };
-  step = 2; RUN._setRunnerDepsForTest(h.deps);
+  step = 2; wcAt2 = okOf('wC'); RUN._setRunnerDepsForTest(h.deps);
   nowAt = base + 10 * T; await runOnce({ now });
   step = 3; RUN._setRunnerDepsForTest(h.deps); resetVc();
   // 고른 대상 수동(전부 고름) — 수동 전체 회차의 '정지 기록 vCenter 를 뒤로' 순서를 쓰지 않아 wB · wD 가 첫 묶음에서 건너뛰어지고, 상한(시계를 7시간 넘김)은
-  // wB · wD 가 끝난(로그아웃) 뒤의 wH 대상에서 걸린다(시계를 7시간 넘김 — 그때 wE · wF · wG 의 거부는 이미 끝남)
+  // wB · wD · wE · wF · wG 가 끝난(로그아웃) 뒤의 wH 대상에서 걸린다(위 jump)
   nowAt = base + 20 * T; jump = false; await runOnce({ now, targetIds: allVms.map((v) => RUN.targetIdOf(v).id) });
   const note = await lastNote();
   for (const re of [/점검을 멈춤/, /같은 게스트 계정의 거부로 식히는 중/, /멈춘 지 30분이 안 된 vCenter/, /회차를 끊음\(어디서도 안 통함 1\)/, /회차 상한\(6시간\)/]) assert.match(note, re, note);

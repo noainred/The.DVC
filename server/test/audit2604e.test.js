@@ -246,8 +246,11 @@ test('TIM2604-02: vmclone 은 스냅샷 삭제(병합)가 끝날 때까지 실�
     hold.jobId = job.id;
     const r = await import(${JSON.stringify(u('vmclone/runner.js'))});
     r.enqueueRun(job.id, 'manual');
-    for (let i = 0; i < 200 && !st.getJob(job.id).lastRun; i++) await new Promise((x) => setTimeout(x, 10));
-    await new Promise((x) => setTimeout(x, 50));
+    // 결과(lastRun)는 done() 이 스냅샷 병합 **앞에서** 적는다 — 그 뒤 jobsDurable() · 병합이 이어진다. 예전 판은 lastRun 을 본 뒤 50ms 만 기다려
+    //   바쁜 CI 에서 병합(removeSnapshot)이 아직 불리지 않은 채 판정했다(hold.status null — PR CI 50328257489 · 재실행 통과). 판정에 쓰는 것이
+    //   다 모일 때까지(병합이 불렸고 · 실행 표시가 내려감) 기다린다 — 결함 판본(끝없이 다시 돎)은 10초 상한에서 판정한다.
+    const settled = () => st.getJob(job.id).lastRun && hold.status && !r.runnerStatus().running;
+    for (let i = 0; i < 1000 && !settled(); i++) await new Promise((x) => setTimeout(x, 10));
     console.log(JSON.stringify({ status: hold.status, dup: hold.dup, after: r.runnerStatus(), lastOk: st.getJob(job.id).lastRun?.ok }));
     process.exit(0);   // 결함 판본은 중복 대기열로 잡이 끝없이 다시 돈다 — 기다리지 않고 판정한다
   `;

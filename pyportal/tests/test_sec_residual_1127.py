@@ -1487,7 +1487,22 @@ class ReclaimScoreTest(InboundCase):
             kind, _ = srv._reclaim_one_locked(now, now + srv.admit_wait)   # noqa: SLF001
         self.assertEqual(kind, "evicted", "공격이 없는데 가득 찬 유휴 keep-alive 를 바로 정리하지 않았다")
         self.assertEqual((user.shut, other.shut), ([socket.SHUT_RDWR], []))
-        srv2, (user, other), now = self._srv(2)
+        srv2, now = self._attack_grace()
+        with _capture():
+            srv2.note_inbound_drop("header")
+        self.assertGreater(srv2._attack_seen_at, now)   # noqa: SLF001 — 단계 시한 초과도 공격 신호
+
+    def _attack_grace(self, at=None):
+        """공격 중 유예 — 대기 시작 직후 · 유예 안(0.8초)에는 내보내지 않고 유예(reclaim_after)가 지나면 오래 쉰 연결을 정리한다.
+        at: 자리를 만들 때의 단조 시각(재현용 — None 이면 실제 시각).
+        ⚠ 유예가 끝난 뒤는 '경계 바로 뒤'(+1µs)에서 본다: 제품은 유예 끝을 대기 마감에서 거꾸로 셈한다(deadline − admit_wait + reclaim_after) —
+          부동소수 반올림으로 now + reclaim_after 보다 1ulp 클 수 있어, 경계 그 자체에서 보던 예전 판은 단조 시각 값에 따라 약 4% 의 확률로
+          '아직 유예 중' 을 받았다(Python 3.12 CI 실패 — now 54.000999999990675 · 54.002 로 결정적 재현). 실제 운영은 연속 시각이라 무관하다."""
+        if at is None:
+            srv2, (user, other), now = self._srv(2)
+        else:
+            with mock.patch.object(time, "monotonic", return_value=at):
+                srv2, (user, other), now = self._srv(2)
         for sock in (user, other):
             self.assertTrue(srv2.conn_idle(sock))
         self._seat(srv2, user).since = now - 5
@@ -1501,12 +1516,19 @@ class ReclaimScoreTest(InboundCase):
             self.assertAlmostEqual(next_at, now + 0.8, delta=0.01)   # 다시 볼 때: other 가 1초를 쉬는 때(유예 끝 1초보다 먼저)
             kind, _ = srv2._reclaim_one_locked(now + 0.8, deadline)   # noqa: SLF001
             self.assertIsNone(kind, "유예(reclaim_after) 안에 쉬던 정상 연결을 내보냈다")
-            kind, _ = srv2._reclaim_one_locked(now + srv2.reclaim_after, deadline)   # noqa: SLF001
-        self.assertEqual(kind, "evicted")
+            kind, _ = srv2._reclaim_one_locked(now + srv2.reclaim_after - 1e-3, deadline)   # noqa: SLF001
+            self.assertIsNone(kind, "유예가 끝나기 직전에 쉬던 정상 연결을 내보냈다")
+            kind, _ = srv2._reclaim_one_locked(now + srv2.reclaim_after + 1e-6, deadline)   # noqa: SLF001
+        self.assertEqual(kind, "evicted", "유예(reclaim_after)가 지났는데 오래 쉰 연결을 정리하지 않았다(now=%r)" % (now,))
         self.assertEqual((user.shut, other.shut), ([socket.SHUT_RDWR], []))
-        with _capture():
-            srv2.note_inbound_drop("header")
-        self.assertGreater(srv2._attack_seen_at, now)   # noqa: SLF001 — 단계 시한 초과도 공격 신호
+        return srv2, now
+
+    def test_attack_grace_end_does_not_depend_on_float_luck(self):
+        """회귀: 유예 끝 판정이 단조 시각 값(부동소수 반올림)에 따라 갈리지 않는다 — CI 실패를 재현한 값 둘 + 같은 꼴의 값 넷(모두 예전 판이 실패한다 —
+        now 와 now + admit_wait 가 서로 다른 2의 거듭제곱 구간에 걸칠 때 생긴다: [54, 64) · [4086, 4096) · [262134, 262144) …)."""
+        for at in (54.000999999990675, 54.002, 1.002, 1.009, 4086.002, 262134.003):
+            with self.subTest(at=at):
+                self._attack_grace(at)
 
     def test_overwritten_phase_still_counts(self):
         """반증 3회차 R3-1: 닫히지 않은 쌓이는 단계를 다른 단계(또는 같은 단계)로 덮어써도 그 진행분은 누계에 남는다.
