@@ -53,6 +53,11 @@ before(async () => {
   TOK_KR = issueAgentToken('edge-kr').token;
   TOK_US = issueAgentToken('edge-us').token;
   DC.addDatacenter({ id: 'corp-kr', name: '한국 법인' });
+  // 반증 v3.111-V1: 준비 엣지는 같은 법인의 엣지만 — 엣지 법인 근거(수집 서버 등록의 법인 매칭)를 둔다. edge-us 는 시험마다 필요하면 따로.
+  fs.writeFileSync(path.join(config.configDir, 'collectors.json'), JSON.stringify({ collectors: [
+    { id: 'c-kr', name: 'edge-kr', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' },
+    { id: 'c-us', name: 'edge-us', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' },
+  ] }));
 });
 after(() => { srv?.close(); fs.rmSync(COLLECTOR_DIR, { recursive: true, force: true }); });
 
@@ -63,7 +68,16 @@ const item = (id, host, name = '', extra = {}) => ({ id, host, name, enabled: tr
 const post = (p, token, body, q = '') => fetch(`${base}/api/central${p}${q}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': token }, body: JSON.stringify(body) })
   .then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
 const report = async (token, body, q = '') => { const r = await post('/vc-registry-report', token, body, q); resetModes(); return r; };
-const adm = (method, p, body, u = 'full') => fetch(`${base}/api/admin${p}`, { method, headers: { 'Content-Type': 'application/json', 'x-u': u }, ...(body ? { body: JSON.stringify(body) } : {}) })
+// 반증 v3.111-V6: 전환 실행은 미리 본 { id: 담당 엣지 }(expect)가 있어야 한다 — 화면처럼 먼저 미리 보고 그 결과로 실행하는 도우미(expect 를 직접 주면 그대로).
+const adm = async (method, p, body, u = 'full') => {
+  if (p === '/vcenter-edge-registry/convert' && body && body.dryRun !== true && !body.expect && Array.isArray(body.ids)) {
+    const pre = await adm0(method, p, { ...body, dryRun: true }, u);
+    if (pre.status === 200 && pre.body?.plan) body = { ...body, expect: Object.fromEntries(pre.body.plan.map((x) => [x.id, x.agent])) };
+    else body = { ...body, expect: {} };
+  }
+  return adm0(method, p, body, u);
+};
+const adm0 = (method, p, body, u = 'full') => fetch(`${base}/api/admin${p}`, { method, headers: { 'Content-Type': 'application/json', 'x-u': u }, ...(body ? { body: JSON.stringify(body) } : {}) })
   .then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
 const rowOf = async (id) => { const g = await adm('GET', '/vcenter-edge-registry'); assert.equal(g.status, 200, JSON.stringify(g.body)); return g.body.rows.find((x) => x.id === id); };
 const listOf = (id, n, kind) => Array.from({ length: n }, (_, i) => ({ id: `${id}:${kind}-${i}`, vcenterId: id, name: `${kind}${i}` }));
@@ -82,6 +96,7 @@ beforeEach(async () => {
     { id: 'vc-jp', name: 'JP', host: 'https://vc-jp.example', username: 'u', password: 'p-jp', collectMode: 'direct', location: { region: '아시아' } },
   ]);
   store.snapshot = snap('vc-kr', 10, 3);
+  DC.setVcenterDatacenter('vc-kr', 'corp-kr'); DC.setVcenterDatacenter('vc-jp', 'corp-kr');
 });
 
 test('전환 절차 나 — ① 양쪽 등록(전환 준비) ② 준비 엣지 인벤토리만 받아 둠 · 수 나란히 ③ 관리자 전환(미리 보기 → 한 번의 쓰기 · 작업 기록 한 줄) · 한 주기 전환 중 ④ 되돌림', async () => {
@@ -196,8 +211,17 @@ test('준비 엣지 판정(대조 하나) — 같은 주소 · 신선한 개별 
     { agent: 'old', recvAt: now - R.EDGE_VC_STALE_MS - 1, items: [it('d', 'https://d.example')], listed: true },
     { agent: 'unr', recvAt: now, unreadable: { code: 'EIO' }, items: [it('e', 'https://e.example')], listed: true },
   ];
-  const m = PREP.directPrepOwners(central, now, { edges, localAgent: '' });
+  // 반증 v3.111-V1: 귀속(법인)이 맞아야 준비 엣지 — 모든 항목을 k 법인에, E1 · e2 · old · unr 엣지도 k 법인으로
+  const corp = { corpOf: new Map(['a', 'b', 'c', 'd', 'e'].map((x) => [x, 'k'])), edgeCorp: new Map(['e1', 'e2', 'old', 'unr'].map((x) => [x, 'k'])) };
+  const m = PREP.directPrepOwners(central, now, { edges, localAgent: '', corp });
   assert.deepEqual(Object.fromEntries(m), { a: 'e1', b: '', c: '', d: '', e: '' }, 'site · 법인 관리 항목은 담지 않는다');
+  // 법인이 다르거나 · 엣지 법인 미정 · vCenter 법인 미배정이면 준비 엣지가 아니다(사유)
+  const other = { corpOf: corp.corpOf, edgeCorp: new Map([['e1', 'z']]) };
+  assert.equal(PREP.directPrepOwners(central, now, { edges, localAgent: '', corp: other }).get('a'), '', '다른 법인의 엣지');
+  assert.match(R.compareVcRegistries({ central, edges, now, ...other }).rows.find((r) => r.id === 'a').switchBlock, /법인/);
+  assert.equal(PREP.directPrepOwners(central, now, { edges, localAgent: '', corp: { corpOf: corp.corpOf, edgeCorp: new Map() } }).get('a'), '', '엣지 법인 미정');
+  assert.equal(PREP.directPrepOwners(central, now, { edges, localAgent: '', corp: { corpOf: new Map(), edgeCorp: corp.edgeCorp } }).get('a'), '', 'vCenter 법인 미배정');
+  assert.equal(PREP.directPrepOwners(central, now, { edges, localAgent: PREP.LOCAL_UNKNOWN, corp }).get('a'), '', '로컬 수집 프로세스를 못 읽으면 아무도 준비 엣지가 아니다');
   const rows = new Map(R.compareVcRegistries({ central, edges, now }).rows.map((r) => [r.id, r]));
   assert.equal(rows.get('b').state, 'conflict'); assert.equal(rows.get('b').label, '충돌 — 다른 엣지와 같은 id');
   assert.equal(rows.get('c').state, 'host-diff'); assert.match(rows.get('c').blockReason, /주소가 다릅니다/);
@@ -346,6 +370,13 @@ test('V10 — 엣지 이관 화면의 법인 관리 vCenter: 담당 엣지 바�
   // 개별 토큰이 없는 엣지로는 안 옮긴다
   const noTok = await adm('POST', '/edge-move', { items: [{ kind: 'vcenter', id: 'vc-m' }], to: 'edge-notoken' });
   assert.match(noTok.body.results[0].error, /개별 토큰/);
+  // 반증 v3.111-V3: 새 담당 엣지의 신선한 요약에 같은 id · 주소가 없으면 옮기지 않는다('법인에서 삭제됨' 으로 보이지 않게)
+  const early = await adm('POST', '/edge-move', { items: [{ kind: 'vcenter', id: 'vc-m' }], to: 'edge-us' });
+  assert.equal(early.status, 200, JSON.stringify(early.body));
+  assert.equal(early.body.results[0].changed.length ?? early.body.results[0].changed, 0);
+  assert.deepEqual(early.body.results[0].notListed, ['vc-m']);
+  assert.equal(readReg().find((x) => x.id === 'vc-m').corpAgent, 'edge-kr');
+  await report(TOK_US, { gen: ++gen, items: [item('vc-m', 'https://m.example', 'M')] });
   const mv = await adm('POST', '/edge-move', { items: [{ kind: 'vcenter', id: 'vc-m' }], to: 'edge-us' });
   assert.equal(mv.status, 200, JSON.stringify(mv.body));
   assert.equal(mv.body.results[0].changed, 1);
@@ -412,4 +443,72 @@ test('반증 3 근거(v3.110 에서 이어 씀) — vcenterConfigGeneration 은 
   assert.equal((await pushInv(TOK_KR, 'vc-kr', 10, 3)).status, 200);   // 캐시가 '준비' 로 찼다
   assert.equal(V.updateVcenter('vc-kr', { host: 'https://vc-kr2.example', password: 'n' }).ok, true);
   assert.equal((await post('/inventory', TOK_KR, { vcenterId: 'vc-kr', vcenter: { id: 'vc-kr', status: 'connected' }, vms: listOf('vc-kr', 10, 'vm'), hosts: listOf('vc-kr', 3, 'host') })).status, 403, 'resetModes 없이 — 등록부 세대가 바뀌어 다시 판정');
+});
+
+// ── 반증 v3.111(vCenter 2차) 재발 방지 ──
+test('반증 V1 · V2 — 다른 법인 엣지는 남의 중앙 직접 vCenter 의 준비 엣지가 아니고(인벤토리 403), 회신에 중앙 주소 · 지역 · 법인이 실리지 않는다', async () => {
+  DC.addDatacenter({ id: 'corp-us', name: '미국 법인' });
+  fs.writeFileSync(path.join(config.configDir, 'collectors.json'), JSON.stringify({ collectors: [
+    { id: 'c-kr', name: 'edge-kr', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' },
+    { id: 'c-us', name: 'edge-us', url: 'http://127.0.0.1:1', datacenterId: 'corp-us' },
+  ] }));
+  try {
+    // 주소를 맞혀 보낸 다른 법인 엣지
+    const r1 = await report(TOK_US, { gen: ++gen, items: [item('vc-jp', 'https://guess.example')] });
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    const v1 = r1.body.centralView.find((x) => x.id === 'vc-jp');
+    assert.deepEqual(v1, { id: 'vc-jp', state: 'pending', label: '중앙 확인 대기' }, '남의 vCenter 주소 · 지역 · 법인이 회신에 실리면 안 된다');
+    assert.ok(!JSON.stringify(r1.body).includes('vc-jp.example'));
+    const r2 = await report(TOK_US, { gen: ++gen, items: [item('vc-kr', 'https://vc-kr.example')] });
+    assert.equal(r2.body.centralView.find((x) => x.id === 'vc-kr').state, 'pending');
+    const row = await rowOf('vc-kr');
+    assert.equal(row.state, 'both'); assert.equal(row.prepAgent, undefined); assert.match(row.switchBlock, /법인/);
+    assert.equal((await pushInv(TOK_US, 'vc-kr', 10, 3)).status, 403, '다른 법인 엣지의 인벤토리는 받지 않는다');
+    const pre = await adm('POST', '/vcenter-edge-registry/convert', { ids: ['vc-kr'], dryRun: true });
+    assert.equal(pre.body.plan.length, 0); assert.match(pre.body.skipped[0].reason, /법인/);
+  } finally {
+    fs.writeFileSync(path.join(config.configDir, 'collectors.json'), JSON.stringify({ collectors: [
+      { id: 'c-kr', name: 'edge-kr', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' },
+      { id: 'c-us', name: 'edge-us', url: 'http://127.0.0.1:1', datacenterId: 'corp-kr' },
+    ] }));
+  }
+});
+
+test('반증 V5 — 법인 관리 항목의 인벤토리는 담당 엣지(corpAgent)만 · 먼저 올린 다른 엣지가 주인이 되지 못한다', async () => {
+  await report(TOK_KR, { gen: ++gen, items: [item('vc-f', 'https://f.example', 'F')] });
+  assert.equal((await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-f'], region: '아시아', datacenterId: 'corp-kr' })).status, 200);
+  resetModes();
+  assert.equal((await pushInv(TOK_US, 'vc-f', 1, 1)).status, 403, '담당이 아닌 엣지는 거절');
+  assert.equal((await pushInv(TOK_KR, 'vc-f', 1, 1)).status, 200);
+  assert.equal(INV.getInventory('vc-f').agent, 'edge-kr');
+  // 옛 주인이 다른 엣지여도(이관 전 자료) 담당 엣지는 받는다
+  INV.setInventory('vc-f', { vcenter: { id: 'vc-f', status: 'connected' }, vms: [], hosts: [] }, 'edge-us', Date.now());
+  assert.equal((await pushInv(TOK_KR, 'vc-f', 1, 1)).status, 200, '담당 엣지가 옛 주인에게 막히지 않는다');
+  assert.equal(INV.getInventory('vc-f').agent, 'edge-kr');
+  INV.pruneInventory(new Set());
+});
+
+test('반증 V6 — 실행은 미리 본 담당 엣지에 묶인다(expect 없으면 400 · 다르면 제외)', async () => {
+  await report(TOK_KR, { gen: ++gen, items: [item('vc-kr', 'https://vc-kr.example')] });
+  assert.equal((await pushInv(TOK_KR, 'vc-kr', 10, 3)).status, 200);
+  const noPre = await adm0('POST', '/vcenter-edge-registry/convert', { ids: ['vc-kr'] });
+  assert.equal(noPre.status, 400); assert.equal(noPre.body.code, 'need-preview');
+  const wrong = await adm0('POST', '/vcenter-edge-registry/convert', { ids: ['vc-kr'], expect: { 'vc-kr': 'edge-us' } });
+  assert.equal(wrong.status, 200); assert.equal((wrong.body.converted || []).length, 0); assert.match(wrong.body.skipped[0].reason, /다시 미리 보기/);
+  assert.equal(readReg().find((x) => x.id === 'vc-kr').collectMode, 'direct', '바뀌지 않았다');
+  INV.pruneInventory(new Set());
+});
+
+test('반증 V7 — 공유 토큰 요약은 이름 · 항목 상한이 작고 내용이 같으면 매번 파일을 다시 쓰지 않는다', async () => {
+  assert.equal(R.EDGE_VC_MAX_SHARED <= 20 && R.EDGE_VC_MAX_SHARED_ITEMS <= 50, true);
+  const now = Date.now();
+  const body = { gen: 5, items: Array.from({ length: 80 }, (_, i) => item(`s${i}`, `https://s${i}.example`)) };
+  const a = R.ingestEdgeVcRegistry('shared-x', body, now, { shared: true });
+  assert.equal(a.ok, true); assert.equal(a.truncated, 30);
+  const f = path.join(config.configDir, 'edge-vc-registry.json');
+  const m1 = fs.statSync(f).mtimeMs;
+  await new Promise((r) => setTimeout(r, 20));
+  const b = R.ingestEdgeVcRegistry('shared-x', { ...body, gen: 6 }, now + 1000, { shared: true });
+  assert.equal(b.ok, true); assert.equal(b.changed, false);
+  assert.equal(fs.statSync(f).mtimeMs, m1, '같은 내용은 5분 안에 다시 쓰지 않는다');
 });

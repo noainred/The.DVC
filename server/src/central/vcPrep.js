@@ -11,11 +11,37 @@
  */
 import { compareVcRegistries, listEdgeVcRegistry, edgeVcRegistryLoadError } from './edgeVcRegistry.js';
 import { collectorDirState } from '../localCollector/assign.js';
+import { getDatacenterAssign } from '../datacenter/store.js';
+import { listEdgeVcDefaults, edgeVcDefaultsLoadError } from './edgeVcDefaults.js';
+import { loadCollectors } from '../collector/registry.js';
+import { collectorDcMaps } from '../insights/analysisServers.js';
 
 const lc = (v) => String(v || '').trim().toLowerCase();
 
 /** 이 중앙의 로컬 수집 프로세스 이름(소문자 · 없으면 '') — 그것은 중앙 자신의 수집이라 법인 엣지로 보지 않는다(중앙 비밀번호를 복사해 수집한다). */
-export function localCollectorAgent() { try { const st = collectorDirState(); return st.ok ? lc(st.agent) : ''; } catch { return ''; } }
+//   반증 v3.111-V9: 설정 폴더 · portal.env 를 '못 읽음'(없음이 아님)이면 LOCAL_UNKNOWN — 그 동안은 어떤 엣지도 준비 엣지 · 승인 근거로 보지 않는다(안전측).
+export const LOCAL_UNKNOWN = '\u0000local-unknown';
+export function localCollectorAgent() { try { const st = collectorDirState(); return st.ok ? lc(st.agent) : (st.none ? '' : LOCAL_UNKNOWN); } catch { return LOCAL_UNKNOWN; } }
+
+/**
+ * 반증 v3.111-V1: 귀속 대조 입력 — vCenter id → 법인(DataCenter) 배정, 엣지 이름(소문자) → 그 엣지 기본값의 법인.
+ *   준비 엣지는 '그 vCenter 의 법인 = 그 엣지에 정해 둔 법인' 일 때만이다(엣지가 스스로 올린 id · 주소만으로 남의 vCenter 인벤토리를 받던 결함).
+ *   못 읽으면 빈 Map(= 아무도 준비 엣지가 아님 — 안전측).
+ */
+//   엣지의 법인 근거는 관리자가 정한 것 둘뿐이다(엣지가 올린 자료 · 인벤토리 소유에서 끌어내지 않는다 — 그것은 이 판정으로 생기는 결과라 순환):
+//     ① 엣지별 기본값(edge-vc-defaults.json — V1 '엣지에 법인 · 지역을 미리 지정') ② 수집 서버 등록부의 법인 매칭(edgeAuditCorp ① 과 같은 원천 — collectorDcMaps).
+//   값은 Set(엣지 하나가 여러 법인을 맡을 수 있다 — D7). 원천 하나를 못 읽으면 그 원천만 빈다(근거가 줄어들 뿐 — 안전측).
+export function corpMaps() {
+  const corpOf = new Map(); const edgeCorp = new Map();
+  const add = (agent, dc) => { const a = lc(agent); const d = lc(dc); if (!a || !d) return; if (!edgeCorp.has(a)) edgeCorp.set(a, new Set()); edgeCorp.get(a).add(d); };
+  try { for (const [k, v] of Object.entries(getDatacenterAssign() || {})) if (v) corpOf.set(String(k).trim(), lc(v)); } catch { return { corpOf: new Map(), edgeCorp: new Map() }; }
+  try { if (!edgeVcDefaultsLoadError()) for (const d of listEdgeVcDefaults()) if (d && d.agent) add(d.agent, d.datacenterId); } catch { /* 이 원천만 빈다 */ }
+  try {
+    const dcMap = collectorDcMaps().map;
+    for (const c of loadCollectors() || []) { if (!c) continue; const dc = dcMap.get(String(c.id)); if (!dc) continue; add(c.id, dc); add(c.name, dc); }
+  } catch { /* 이 원천만 빈다 */ }
+  return { corpOf, edgeCorp };
+}
 
 /**
  * 중앙 직접 수집(법인 관리 아님) 항목마다 전환 준비 엣지(소문자 · 없으면 '').
@@ -23,7 +49,7 @@ export function localCollectorAgent() { try { const st = collectorDirState(); re
  * @param {number} [now]
  * @returns {Map<string,string>} 중앙 직접 수집 항목의 id 만 담는다(site · 법인 관리 항목은 없음)
  */
-export function directPrepOwners(vcenters, now = Date.now(), { edges = null, localAgent = null } = {}) {
+export function directPrepOwners(vcenters, now = Date.now(), { edges = null, localAgent = null, corp = null } = {}) {
   const out = new Map();
   const list = Array.isArray(vcenters) ? vcenters : [];
   const central = [];
@@ -37,7 +63,7 @@ export function directPrepOwners(vcenters, now = Date.now(), { edges = null, loc
   let ev = edges;
   try {
     if (!ev) { if (edgeVcRegistryLoadError()) return out; ev = listEdgeVcRegistry(); }
-    const cmp = compareVcRegistries({ central, edges: ev, now, localAgent: localAgent ?? localCollectorAgent() });
+    const cmp = compareVcRegistries({ central, edges: ev, now, localAgent: localAgent ?? localCollectorAgent(), ...(corp || corpMaps()) });
     for (const r of cmp.rows) if (out.has(r.id) && r.prepAgent) out.set(r.id, lc(r.prepAgent));
   } catch { for (const k of out.keys()) out.set(k, ''); }
   return out;

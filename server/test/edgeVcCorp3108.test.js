@@ -51,7 +51,16 @@ const readReg = () => JSON.parse(fs.readFileSync(VCF(), 'utf8')).vcenters;
 const item = (id, host, name = '', extra = {}) => ({ id, host, name, enabled: true, maintenance: false, location: { city: '', country: '', lat: null, lon: null }, ...extra });
 const report = (token, body) => fetch(`${base}/api/central/vc-registry-report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': token }, body: JSON.stringify(body) })
   .then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
-const adm = (method, p, body, u = 'full') => fetch(`${base}/api/admin${p}`, { method, headers: { 'Content-Type': 'application/json', 'x-u': u }, ...(body ? { body: JSON.stringify(body) } : {}) })
+// 반증 v3.111-V6: 전환 실행은 미리 본 { id: 담당 엣지 }(expect)가 있어야 한다 — 화면처럼 먼저 미리 보고 그 결과로 실행하는 도우미(expect 를 직접 주면 그대로).
+const adm = async (method, p, body, u = 'full') => {
+  if (p === '/vcenter-edge-registry/convert' && body && body.dryRun !== true && !body.expect && Array.isArray(body.ids)) {
+    const pre = await adm0(method, p, { ...body, dryRun: true }, u);
+    if (pre.status === 200 && pre.body?.plan) body = { ...body, expect: Object.fromEntries(pre.body.plan.map((x) => [x.id, x.agent])) };
+    else body = { ...body, expect: {} };
+  }
+  return adm0(method, p, body, u);
+};
+const adm0 = (method, p, body, u = 'full') => fetch(`${base}/api/admin${p}`, { method, headers: { 'Content-Type': 'application/json', 'x-u': u }, ...(body ? { body: JSON.stringify(body) } : {}) })
   .then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
 let gen = 1000;
 

@@ -186,7 +186,9 @@ export function moveDevices(byKind, to, { accepts = to ? acceptsOf(to) : null } 
       if (k.loadError()) { fail(k, `${k.label} 등록부를 읽지 못해 옮기지 않았습니다.`, 'registryUnreadable'); continue; }
       const r = k.setAgentMany(ids, to);
       results.push({ kind: k.key, label: k.label, changed: r.changed, same: r.same.length, missing: r.missing.length,
-        ...(r.conflict?.length ? { conflict: r.conflict } : {}), ...(note && r.changed.length ? { note } : {}) });
+        ...(r.conflict?.length ? { conflict: r.conflict } : {}), ...(note && r.changed.length ? { note } : {}),
+        // 반증 v3.111-V3: 새 담당 엣지의 신선한 요약에 같은 id · 주소가 없어 옮기지 않은 법인 관리 vCenter(새 엣지에 먼저 등록 · 비밀번호 입력 뒤 다시).
+        ...(r.notListed?.length ? { notListed: r.notListed, note: `${r.notListed.length}개는 새 담당 엣지의 등록 요약에 같은 id · 주소가 없어 옮기지 않았습니다 — 새 엣지에 먼저 등록(비밀번호 입력)한 뒤 다시 옮기세요.` } : {}) });
     } catch (e) {
       fail(k, s(e?.message || '저장 실패', 200), e?.code ? s(e.code, 40) : undefined);
     }

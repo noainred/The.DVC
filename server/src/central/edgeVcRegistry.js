@@ -31,7 +31,10 @@ const FILE = () => path.join(config.configDir, 'edge-vc-registry.json');
 export const EDGE_VC_MAX_ITEMS = 500;     // 엣지 하나가 올릴 수 있는 vCenter 수(넘으면 잘라 받고 truncated 로 센다)
 export const EDGE_VC_MAX_AGENTS = 1000;
 /** v3.111(V4): 공유 토큰으로 온 요약을 받아 둘 엣지 이름 수 상한 — 이름이 인증되지 않아 아무 이름이나 만들 수 있으므로 작게 둔다. */
-export const EDGE_VC_MAX_SHARED = 100;
+export const EDGE_VC_MAX_SHARED = 20;   // 반증 v3.111-V7: 100 × 500 항목이면 보관 파일 수십 MB · 보고마다 수백 ms 동기 쓰기(공유 토큰은 여러 엣지가 나눠 가진 옛 토큰)
+export const EDGE_VC_MAX_SHARED_ITEMS = 50;   // 공유 토큰 요약은 표시만 — 이름당 항목 상한
+export const EDGE_VC_SHARED_EXPIRE_MS = 7 * 86_400_000;   // 7일 넘게 안 온 공유 토큰 기록은 다음 수신 때 버린다
+const PERSIST_QUIET_MS = 5 * 60_000;   // 내용이 같으면 수신 시각만 메모리에서 바꾸고 5분에 한 번만 파일에 쓴다
 /** v3.111(전환 절차 나 3단계): 중앙 직접 수집에서 법인 관리로 바꾼 뒤 '전환 중' 으로 보이는 기간(엣지 요약 · 인벤토리 기본 주기 한 번). */
 export const SWITCH_MIN_MS = 5 * 60_000;
 export const EDGE_VC_OLD_GEN_WINDOW_MS = 15 * 60_000;
@@ -161,6 +164,7 @@ export function ingestEdgeVcRegistry(agent, body, now = Date.now(), { shared = f
   if (!db.shared) db.shared = Object.create(null);
   const box = shared ? db.shared : db.agents;
   const cap = shared ? EDGE_VC_MAX_SHARED : EDGE_VC_MAX_AGENTS;
+  if (shared) for (const [k, r] of Object.entries(box)) if (k !== key && !(now - (Number(r?.recvAt) || 0) <= EDGE_VC_SHARED_EXPIRE_MS)) delete box[k];
   const prev = box[key] || null;
   if (!prev && Object.keys(box).length >= cap) return { ok: false, code: 'full', reason: `${shared ? '공유 토큰 ' : ''}엣지 수 상한(${cap})을 넘었습니다.` };
   if (prev && gen < prev.gen && now - prev.recvAt < EDGE_VC_OLD_GEN_WINDOW_MS) return { ok: true, stale: true, accepted: 0, gen: prev.gen };
@@ -175,7 +179,7 @@ export function ingestEdgeVcRegistry(agent, body, now = Date.now(), { shared = f
     for (const raw of body.items) {
       const it = sanitizeEdgeVcItem(raw);
       if (!it || seen.has(it.id)) { dropped += 1; continue; }
-      if (items.length >= EDGE_VC_MAX_ITEMS) { truncated += 1; continue; }
+      if (items.length >= (shared ? EDGE_VC_MAX_SHARED_ITEMS : EDGE_VC_MAX_ITEMS)) { truncated += 1; continue; }
       seen.add(it.id); items.push(it);
     }
     rec = { agent: name, gen, recvAt: now, ...(edgeAt != null ? { edgeAt } : {}), unreadable: null, items, truncated, dropped, listed: true };
@@ -183,6 +187,13 @@ export function ingestEdgeVcRegistry(agent, body, now = Date.now(), { shared = f
   const sig = (r) => crypto.createHash('sha1').update(JSON.stringify([r.items, r.unreadable?.code || '', r.truncated, r.dropped])).digest('hex');
   const changed = !prev || sig(prev) !== sig(rec);
   if (shared) rec.shared = true;
+  // 반증 v3.111-V7: 내용이 그대로면 매 보고 전체 파일을 동기로 다시 쓰지 않는다(수신 시각은 메모리에 · 5분에 한 번 기록).
+  const lastPersist = Number(prev?.persistAt) || 0;
+  if (!changed && prev && !prev.unreadable === !rec.unreadable && now - lastPersist >= 0 && now - lastPersist < PERSIST_QUIET_MS) {
+    box[key] = { ...rec, persistAt: lastPersist };
+    return { ok: true, accepted: unread ? 0 : rec.items.length, truncated: rec.truncated, dropped: rec.dropped, changed, gen };
+  }
+  rec.persistAt = now;
   box[key] = rec;
   try { persist(); } catch (e) {
     // 반증 7: 쓰기에 실패하면 메모리도 되돌린다(500 을 받았는데 조회에는 새 값이 보이고 재시작하면 사라지지 않게).
@@ -252,7 +263,8 @@ export function newIdAllowed(id) {
  *   그 엣지가 못 읽는 중이 아니며 중앙의 로컬 수집 프로세스가 아닐 때. 중앙은 그 엣지의 인벤토리만 **받아 두고**(화면은 중앙 수집분 — store.js 는 site 항목만 엣지 자료를 싣는다)
  *   관리자가 '법인 관리로 전환' 을 누를 때 VM · 호스트 수를 나란히 비교한다(central/vcCorp.js). 수신 허용 · 정리(central/vcPrep.js directPrepOwners)도 이 값 하나를 쓴다.
  */
-export function compareVcRegistries({ central = [], edges = [], shared = [], owners = new Map(), now, staleMs = EDGE_VC_STALE_MS, localAgent = '', dismissed = new Set() }) {
+export function compareVcRegistries({ central = [], edges = [], shared = [], owners = new Map(), now, staleMs = EDGE_VC_STALE_MS, localAgent = '', dismissed = new Set(), corpOf = null, edgeCorp = null }) {
+  const localUnknown = localAgent === '\u0000local-unknown';   // vcPrep.LOCAL_UNKNOWN — 로컬 수집 프로세스를 못 읽음(안전측: 준비 · 승인 근거 없음)
   const byId = new Map();   // id → { central, edge:[{agent, item, stale}], shared:[{agent, stale}] }
   const slot = (id) => { if (!byId.has(id)) byId.set(id, { central: null, edge: [], shared: [] }); return byId.get(id); };
   for (const c of central) if (c && (typeof c.id === 'string' || typeof c.id === 'number') && String(c.id)) slot(String(c.id)).central = c;   // 반증 5: 손으로 고친 숫자 id
@@ -346,14 +358,25 @@ export function compareVcRegistries({ central = [], edges = [], shared = [], own
     if (state === 'both') {
       if (!fresh.length) switchBlock = '엣지 요약이 낡았습니다 — 엣지가 다시 보낸 뒤 전환하세요.';
       else if (ri?.unreadable) switchBlock = '그 엣지가 등록부를 못 읽는 중입니다.';
+      else if (localUnknown) switchBlock = '중앙의 로컬 수집 프로세스 설정을 읽지 못했습니다 — 그 동안은 전환 준비를 받지 않습니다.';
       else if (localAgent && lc(e0.agent) === lc(localAgent)) switchBlock = '중앙의 로컬 수집 프로세스입니다(법인 엣지가 아님).';
-      else prepAgent = e0.agent;
+      else {
+        // 반증 v3.111-V1: 귀속(법인)이 맞아야 준비 엣지다 — 엣지가 스스로 올린 id · 주소만으로 남의 vCenter 인벤토리를 받지 않는다.
+        const vcCorp = corpOf ? (corpOf.get(id) || '') : '';
+        const eg = edgeCorp ? edgeCorp.get(lc(e0.agent)) : null;
+        const egSet = eg instanceof Set ? eg : new Set(eg ? [eg] : []);
+        if (!vcCorp) switchBlock = '이 vCenter 의 법인 배정이 없습니다 — 법인을 먼저 정하세요(전환 준비 엣지는 같은 법인의 엣지만).';
+        else if (!egSet.size) switchBlock = '이 엣지의 법인을 모릅니다 — 수집 서버 등록의 법인 매칭이나 엣지별 기본값에서 법인을 먼저 정하세요.';
+        else if (!egSet.has(vcCorp)) switchBlock = '이 vCenter 의 법인과 엣지에 정해 둔 법인이 다릅니다 — 다른 법인의 엣지로는 전환하지 않습니다.';
+        else prepAgent = e0.agent;
+      }
     }
     // v3.109 승인 대기(V1): 엣지에만 있는 항목 — 근거가 신선한 엣지 하나 · 그 엣지가 읽을 수 있음 · 새로 만들 수 있는 id · 주소 있음 · 로컬 수집 프로세스 아님.
     let approvable = false; let approveBlock = '';
     if (state === 'edge-only') {
       if (!fresh.length) approveBlock = '엣지 요약이 낡았습니다.';
       else if (ri?.unreadable) approveBlock = '그 엣지가 등록부를 못 읽는 중입니다.';
+      else if (localUnknown) approveBlock = '중앙의 로컬 수집 프로세스 설정을 읽지 못했습니다.';
       else if (localAgent && lc(e0.agent) === lc(localAgent)) approveBlock = '중앙의 로컬 수집 프로세스입니다(법인 엣지가 아님).';
       else if (!newIdAllowed(id)) approveBlock = 'id 에 등록부가 받지 않는 문자가 있습니다 — 엣지에서 id 를 바꾸세요.';
       else if (!eHost) approveBlock = '주소가 없습니다.';

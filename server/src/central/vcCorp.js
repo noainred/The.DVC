@@ -13,7 +13,7 @@
  */
 import { listRegistry, mutateCorpEntries, isCorpManaged } from '../vcenter/registry.js';
 import { listEdgeVcRegistry, listSharedEdgeVcRegistry, compareVcRegistries, normVcHost, newIdAllowed, EDGE_VC_STALE_MS as EDGE_VC_STALE_MS_LOCAL, SWITCH_MIN_MS } from './edgeVcRegistry.js';
-import { localCollectorAgent } from './vcPrep.js';
+import { localCollectorAgent, corpMaps, LOCAL_UNKNOWN } from './vcPrep.js';
 import { edgeVcDefaultFor, dismissedKeys, setEdgeVcDismissed } from './edgeVcDefaults.js';
 import { listDatacenters, setVcenterDatacenter, getDatacenterAssign } from '../datacenter/store.js';
 import { REGIONS } from '../util/regions.js';
@@ -34,7 +34,7 @@ export function inventoryOwners() {
 
 /** 지금 대조(등록부 · 요약 · 소유). */
 export function currentCompare(now = Date.now()) {
-  return compareVcRegistries({ central: listRegistry(), edges: listEdgeVcRegistry(), shared: safeShared(), owners: inventoryOwners(), now, localAgent: localCollectorAgent(), dismissed: safeDismissed() });
+  return compareVcRegistries({ central: listRegistry(), edges: listEdgeVcRegistry(), shared: safeShared(), owners: inventoryOwners(), now, localAgent: localCollectorAgent(), dismissed: safeDismissed(), ...corpMaps() });
 }
 function safeDismissed() { try { return dismissedKeys(); } catch { return new Set(); } }
 function safeShared() { try { return listSharedEdgeVcRegistry(); } catch { return []; } }
@@ -73,7 +73,7 @@ function applyEdgeFields(v, item) {
  * @param {{dryRun?:boolean, now?:number, snapshot?:object, getInv?:Function}} [o]
  * @returns {{ok:boolean, code?:string, reason?:string, plan?:object[], skipped?:object[], converted?:object[], passwords?:number}}
  */
-export function convertToCorp(ids, { dryRun = false, now = Date.now(), snapshot = null, getInv = getInventoryFn } = {}) {
+export function convertToCorp(ids, { dryRun = false, now = Date.now(), snapshot = null, getInv = getInventoryFn, expect = null } = {}) {
   if (!Array.isArray(ids) || !ids.length) return { ok: false, code: 'bad-ids', reason: '전환할 vCenter id 를 고르세요.' };
   if (ids.length > CORP_CONVERT_MAX) return { ok: false, code: 'bad-ids', reason: `한 번에 ${CORP_CONVERT_MAX}개까지 전환합니다.` };
   const want = [...new Set(ids.map((x) => String(x ?? '')).filter(Boolean))];
@@ -104,6 +104,7 @@ export function convertToCorp(ids, { dryRun = false, now = Date.now(), snapshot 
     if (!r.convertible) { skipped.push({ id, reason: r.blockReason || `전환 대상이 아닙니다(${r.label}).` }); continue; }
     const fresh = r.edge.filter((x) => !x.stale);
     const agent = fresh[0].agent;
+    if (localAgent === LOCAL_UNKNOWN) { skipped.push({ id, reason: '중앙의 로컬 수집 프로세스 설정을 읽지 못했습니다 — 다시 시도하세요.' }); continue; }
     if (localAgent && lc(agent) === localAgent) { skipped.push({ id, reason: '중앙의 로컬 수집 프로세스가 수집하는 항목입니다 — 법인 엣지가 아니라 전환하지 않습니다.' }); continue; }
     const item = (edges.get(lc(agent))?.items || []).find((it) => it.id === id);
     if (!item) { skipped.push({ id, reason: '엣지 요약에서 항목을 찾지 못했습니다.' }); continue; }
@@ -118,6 +119,13 @@ export function convertToCorp(ids, { dryRun = false, now = Date.now(), snapshot 
     return { id: p.id, agent: p.agent, from: p.from, removePassword: p.removePassword, removeUsername: p.removeUsername, name: p.item.name || '',
       ...(p.central ? { central: p.central, edge: p.edge } : {}), ...(o.length ? { otherSecrets: o } : {}) };
   };
+  // 반증 v3.111-V6: 실행은 미리 본 담당 엣지와 같을 때만(그 사이 다른 엣지가 같은 id 를 올려 준비 엣지가 바뀌면 관리자가 본 적 없는 엣지로 전환됐다).
+  if (!dryRun && expect) {
+    for (let i = plan.length - 1; i >= 0; i -= 1) {
+      const want = expect[plan[i].id];
+      if (typeof want !== 'string' || lc(want) !== lc(plan[i].agent)) { skipped.push({ id: plan[i].id, reason: `미리 본 뒤 담당 엣지가 바뀌었습니다(미리 본 ${capStr(String(want || '없음'), 64)} → 지금 ${capStr(plan[i].agent, 64)}) — 다시 미리 보기 하세요.` }); plan.splice(i, 1); }
+    }
+  }
   const passwords = plan.filter((p) => p.removePassword).length;
   if (dryRun || !plan.length) return { ok: true, dryRun: !!dryRun, plan: plan.map(view), skipped, passwords };
   const r = mutateCorpEntries((list) => {
@@ -351,8 +359,15 @@ export function centralViewForAgent(agent, { now = Date.now() } = {}) {
   try { dcName = new Map(listDatacenters().map((d) => [String(d.id).toLowerCase(), String(d.name || d.id)])); } catch { dcName = new Map(); }
   let assign = {};
   try { assign = getDatacenterAssign(); } catch { assign = {}; }
+  // 반증 v3.111-V2: 엣지가 id 만 맞혀 보내면 중앙 주소 · 지역 · 법인이 회신에 실렸다(남의 vCenter 열거 → 준비 엣지 가로채기의 앞 단계).
+  //   중앙 항목의 상세(상태 · 사유 · 지역 · 법인)는 그 엣지 소관일 때만 — 담당(corpAgent) · 준비 엣지 · 그 엣지에 정해 둔 법인 = 그 vCenter 의 법인.
+  //   아니면 '중앙 확인 대기' 만 알린다(중앙에 있는지도 말하지 않는다 — 엣지에만 있는 항목과 같은 글).
+  const { corpOf, edgeCorp } = corpMaps();
+  const myCorps = edgeCorp.get(lc(agent)) || new Set();
   for (const r of currentCompare(now).rows) {
     if (!r.edge.some((x) => lc(x.agent) === lc(agent))) continue;
+    const mine = !r.central || lc(r.central.corpAgent) === lc(agent) || lc(r.prepAgent) === lc(agent) || myCorps.has(corpOf.get(String(r.id).trim()) || '\u0000');
+    if (!mine) { out.push({ id: capStr(r.id, 128), state: 'pending', label: '중앙 확인 대기' }); if (out.length >= 500) break; continue; }
     const dc = r.central ? String(assign[String(r.id).trim()] || '') : '';
     out.push({ id: capStr(r.id, 128), state: r.state, label: r.label, region: r.central?.region || '', ...(dc ? { datacenter: capStr(dcName.get(dc.toLowerCase()) || dc, 64) } : {}),
       ...(r.approveBlock ? { note: r.approveBlock } : r.blockReason ? { note: r.blockReason } : {}) });
@@ -430,13 +445,20 @@ export function setCorpAgentMany(ids, to) {
   const want = [...new Set((Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string' && x))];
   const target = String(to || '').trim();
   if (!target) throw Object.assign(new Error('법인 관리 vCenter 는 중앙 직접으로 옮기지 않습니다 — vCenter 설정의 \'중앙 관리로 되돌림\' 을 쓰세요(비밀번호를 다시 넣어야 합니다).'), { code: 'corp-to-central' });
-  const changed = []; const same = []; const missing = [];
+  const changed = []; const same = []; const missing = []; const notListed = [];
+  // 반증 v3.111-V3: 새 담당 엣지의 신선한 요약에 같은 id · 같은 주소가 있어야 옮긴다 — 없으면 옮기는 순간 대조가 '법인에서 삭제됨' 이 되어
+  //   '확인하고 지움' 으로 이력 · 귀속을 잃을 수 있었다(설계 V7: 새 엣지에 먼저 등록 · 비밀번호 입력 → 그 뒤 담당 바꾸기).
+  const now = Date.now();
+  const dest = listEdgeVcRegistry().find((e) => lc(e.agent) === lc(target));
+  const destFresh = !!dest && Number.isFinite(dest.recvAt) && now - dest.recvAt <= EDGE_VC_STALE_MS_LOCAL && !dest.unreadable;
+  const destHost = new Map((dest?.items || []).map((it) => [String(it.id), normVcHost(it.host)]));
   const r = mutateCorpEntries((list) => {
     const ch = [];
     for (const id of want) {
       const v = list.find((x) => String(x.id) === id);
       if (!v || !isCorpManaged(v)) { missing.push(id); continue; }
       if (lc(v.corpAgent) === lc(target)) { same.push(id); continue; }
+      if (!destFresh || !destHost.has(id) || destHost.get(id) !== normVcHost(v.host)) { notListed.push(id); continue; }
       changed.push({ id, name: String(v.name || id), from: String(v.corpAgent || '') });
       v.corpAgent = target;
       ch.push(id);
@@ -444,6 +466,7 @@ export function setCorpAgentMany(ids, to) {
     return { changed: ch };
   });
   if (!r.ok) throw Object.assign(new Error(r.reason || '저장 실패'), { code: r.code });
-  for (const c of changed) { try { setInventoryOwner(c.id, target); } catch { /* 소유 지정 실패 — 스냅샷은 corpAgent 의 자료만 싣는다(siteInventoryForVc) */ } }
-  return { changed, same, missing };
+  // 인벤토리 캐시가 없으면 소유 지정이 빠지지만, 법인 관리 항목은 수신이 corpAgent 로 판정하므로(routes/central.js corpAgentOf) 새 담당의 다음 push 가 주인이 된다.
+  for (const c of changed) { try { setInventoryOwner(c.id, target); } catch { /* 위와 같음 */ } }
+  return { changed, same, missing, notListed };
 }

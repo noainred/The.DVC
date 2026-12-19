@@ -194,7 +194,10 @@ adminRouter.post('/vcenter-edge-registry/convert', adminOnly, fleetWideOnly, (re
   if (le) return res.status(503).json({ ok: false, code: 'registryUnreadable', reason: 'vCenter 등록부(vcenters.json)를 읽지 못해 전환하지 않았습니다.' });
   if (edgeVcRegistryLoadError()) return res.status(503).json({ ok: false, code: 'edgeVcRegistryUnreadable', reason: '엣지 등록 요약 보관 파일을 읽지 못해 전환하지 않았습니다.' });
   // v3.111: 전환 절차 나(중앙 직접 수집 항목)는 중앙 수집분의 수가 필요하다 — 실행도 미리 보기와 같은 판정을 다시 한다.
-  const r = convertToCorp(body.ids, { dryRun: body.dryRun === true, snapshot: store.get() });
+  // 반증 v3.111-V6: 실행은 미리 본 { id: 담당 엣지 } 에 묶는다 — 없으면(옛 화면 · 직접 호출) 실행하지 않고 미리 보기를 요구한다.
+  const expect = body.expect && typeof body.expect === 'object' && !Array.isArray(body.expect) ? body.expect : null;
+  if (body.dryRun !== true && !expect) return res.status(400).json({ ok: false, code: 'need-preview', reason: '먼저 미리 보기를 한 뒤 그 결과로 실행하세요(expect 없음).' });
+  const r = convertToCorp(body.ids, { dryRun: body.dryRun === true, snapshot: store.get(), expect });
   if (!r.ok) return res.status(corpWriteStatus(r)).json(r);
   if (!r.dryRun && r.converted?.length) {
     // 항목마다 한 줄(중앙 관리자 이름 — 설계 '작업 기록에 항목마다 한 줄') · 전 → 후 값(비밀은 '지움' 여부만).

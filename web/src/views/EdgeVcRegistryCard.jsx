@@ -58,7 +58,10 @@ export default function EdgeVcRegistryCard({ onChanged } = {}) {
   const toggleSel = (id) => { setPreview(null); setSel((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
   const callConvert = (dryRun) => {
     setConvBusy(true); setConvErr(null); setConvMsg('');
-    return postJson('/admin/vcenter-edge-registry/convert', { ids: [...sel], dryRun })
+    // 반증 v3.111-V6: 실행은 미리 본 항목 · 담당 엣지에 묶는다(그 사이 엣지가 바뀌었으면 서버가 '다시 미리 보기' 로 거절).
+    const expect = !dryRun && preview?.plan ? Object.fromEntries(preview.plan.map((p) => [p.id, p.agent])) : undefined;
+    const ids = !dryRun && preview?.plan ? preview.plan.map((p) => p.id) : [...sel];
+    return postJson('/admin/vcenter-edge-registry/convert', { ids, dryRun, ...(expect ? { expect } : {}) })
       .then((r) => {
         if (!r || r.ok !== true) throw new Error(r?.reason || '전환하지 못했습니다.');
         if (dryRun) { setPreview(r); return null; }
