@@ -244,7 +244,7 @@ test('엣지 — 413 이면 묶음을 반으로 · 507 이면 커서 그대로 �
   let mode = '413'; const sizes = [];
   const app = express(); app.use(express.json({ limit: '1mb' }));
   app.post('/api/central/audit-report', (req, res) => {
-    const n = req.body.lines.length; sizes.push(n);
+    const n = req.body.lines.length; if (n) sizes.push(n);   // v3.111 반증 2: 커서가 없으면 먼저 빈 묶음으로 중앙에 묻는다(크기 기록에서 뺀다)
     if (mode === '413' && n > 10) return res.status(413).json({ ok: false });
     if (mode === '507') return res.status(507).json({ ok: false, code: 'full', reason: '상한' });
     if (mode === 'trunc') return res.json({ ok: true, accepted: Math.min(n, 5), truncated: Math.max(0, n - 5) });

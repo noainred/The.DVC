@@ -132,6 +132,8 @@ export function sanitizeEdgeAuditStatus(st, now = Date.now()) {
     failStreak: n(st.failStreak) == null ? 0 : Math.min(Math.floor(n(st.failStreak)), 1e6),
     lostAt: t(st.lostAt),
     backfill: ['running', 'done', ''].includes(st.backfill) ? st.backfill : '',
+    // 반증 v3.111-10: 엣지 보내기 주기(ms) — 중앙이 '연락 끊김' 을 판정하는 기준(1초 ~ 1일로 자른다 · 모르면 null).
+    intervalMs: n(st.intervalMs) == null ? null : Math.min(Math.max(Math.floor(n(st.intervalMs)), 1000), 86_400_000),
   };
 }
 

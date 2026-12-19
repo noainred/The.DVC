@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { auditChangeRows, mergedText, edgeAuditWarnings, edgeSeenText, chainVerifyText } from './auditEntryText.js';
+import { auditChangeRows, mergedText, edgeAuditWarnings, edgeSeenText, chainVerifyText, localDayRangeIso } from './auditEntryText.js';
 
 describe('auditEntryText (v3.111 작업 기록 설계 정렬)', () => {
   it('전 · 후 값 — 바뀐 칸별 행 · 비밀은 서버가 준 (바뀜) 그대로 · JSON 이 아니면 한 행', () => {
@@ -35,7 +35,26 @@ describe('auditEntryText (v3.111 작업 기록 설계 정렬)', () => {
     expect(chainVerifyText({ ok: true, files: 2, lines: 10, linked: 8, legacy: 1, unchecked: 0, breaks: [], starts: [{}], unreadable: [], partial: false }))
       .toBe('2개 파일 · 10줄 검사 · 이어짐 8 · 예전 줄(이음 없음) 1 · 끊김 없음');
     expect(chainVerifyText({ ok: true, files: 1, lines: 3, linked: 1, breaks: [{}], starts: [{}, {}], unreadable: ['x'], partial: true }))
-      .toBe('1개 파일 · 3줄 검사 · 이어짐 1 · 끊김 1곳 · 새로 시작 2번 · 못 읽은 파일 1 · 읽는 양 상한에 닿아 일부만 검사');
+      .toBe('1개 파일 · 3줄 검사 · 이어짐 1 · 끊김 1곳 · 새로 시작 2번 · 못 읽은 파일 1 · 읽는 양 상한에 닿아 오래된 쪽은 검사하지 못함(최근 기록은 검사함)');
     expect(chainVerifyText(null)).toBe('');
+  });
+});
+
+describe('v3.111 반증 5 · 10', () => {
+  it('날짜 칸은 사용자 지역 시각의 하루 경계로 보낸다(UTC 하루가 아니다)', () => {
+    const r = localDayRangeIso('2026-12-01', '2026-12-01');
+    expect(new Date(r.from).getTime()).toBe(new Date(2026, 11, 1, 0, 0, 0, 0).getTime());
+    expect(new Date(r.to).getTime()).toBe(new Date(2026, 11, 1, 23, 59, 59, 999).getTime());
+    expect(localDayRangeIso('2026-12-01', '')).toBe(null);
+    expect(localDayRangeIso('x', '2026-12-01')).toBe(null);
+  });
+  it('엣지가 연락을 끊으면 주기 기준으로 황색 · 적색 경고', () => {
+    const now = Date.parse('2026-12-20T00:00:00Z');
+    expect(edgeAuditWarnings({ seenAt: now - 60_000 }, now)).toEqual([]);
+    expect(edgeAuditWarnings({ seenAt: now - 20 * 60_000 }, now).map((w) => w.level)).toEqual(['amber']);
+    expect(edgeAuditWarnings({ seenAt: now - 2 * 3_600_000 }, now).map((w) => w.level)).toEqual(['red']);
+    // 주기가 길면(10분) 20분 늦음은 경고가 아니다
+    expect(edgeAuditWarnings({ seenAt: now - 20 * 60_000, st: { intervalMs: 600_000 } }, now)).toEqual([]);
+    expect(edgeAuditWarnings({}, now)).toEqual([]);
   });
 });

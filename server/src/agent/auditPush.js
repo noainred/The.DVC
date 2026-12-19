@@ -218,6 +218,7 @@ function statusBody(pending, more, from) {
     pending: Number.isInteger(pending) ? pending : null, more: !!more, from: from || '',
     lastOkAt: hist.lastOkAt || null, lastFailAt: hist.lastFailAt || null, lastFailStatus: hist.lastFailStatus || null,
     lastFailReason: hist.lastFailReason.slice(0, 200), failStreak: hist.failStreak, lostAt: hist.lostAt || null, backfill: hist.backfill,
+    intervalMs: INTERVAL_MS,   // 중앙이 '연락 끊김' 을 판정하는 기준(반증 v3.111-10)
   };
 }
 let centralFirstAt = '';   // 중앙이 알려 준 '이 엣지에서 받은 가장 이른 작업 시각'(보관분 보내기 기준)
@@ -260,8 +261,12 @@ export async function pushAuditNow() {
     let pend = null;
     if (!cursor) {
       // 커서 없음 — 정말 처음인지, 커서 파일만 잃었는지 중앙에 먼저 묻는다(빈 묶음 · 반증 v3.111-2).
-      const probe = await postBatch([], { st: statusBody(null, false, 'start') });
+      //   묻기 전에 '처음' 으로 볼 때의 남은 줄을 세어 둔다(묻기가 실패해도 상태에 남은 줄 수를 싣는다).
+      pend = await pendingLines(null);
+      remaining = pend.lines.length; more = pend.more; fromSeen = pend.from;
+      const probe = await postBatch([], { st: statusBody(remaining, more, 'start') });
       if (probe.lastHash) {
+        pend = null;
         const loc = await locateByLastHash(probe.lastHash);
         if (loc) { cursor = loc; writeCursor(cursor); }
         else {

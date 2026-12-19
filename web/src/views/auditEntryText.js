@@ -33,6 +33,15 @@ const since = (t, now) => agoText(t, now, { dash: '', subMinute: '방금' });
 export function edgeAuditWarnings(e, now = Date.now()) {
   const out = [];
   if (!e) return out;
+  // 반증 v3.111-10: 엣지가 아예 연락을 끊으면(보내기를 막음 · 엣지 정지) 예전에는 경고가 없었다 — 보내기 주기(모르면 1분)의 여러 배를 넘기면 알린다.
+  //   기준: 황색 = max(10분, 주기 × 10) · 적색 = max(1시간, 주기 × 60). 연락한 적이 없으면(seenAt 없음) 말하지 않는다.
+  const seen = typeof e.seenAt === 'number' && Number.isFinite(e.seenAt) ? e.seenAt : null;
+  if (seen != null) {
+    const iv = typeof e.st?.intervalMs === 'number' && e.st.intervalMs > 0 ? e.st.intervalMs : 60_000;
+    const gap = now - seen;
+    if (gap > Math.max(3_600_000, iv * 60)) out.push({ level: 'red', text: `엣지가 ${since(seen, now)}부터 연락하지 않습니다 — 그 사이 엣지 작업 기록이 중앙에 오지 않습니다(엣지 정지 · 보내기 설정 · 토큰 · 통신을 확인하십시오)` });
+    else if (gap > Math.max(600_000, iv * 10)) out.push({ level: 'amber', text: `엣지 연락이 ${since(seen, now)}에 마지막입니다 — 보내기 주기보다 오래 늦습니다` });
+  }
   const c = e.chain || null;
   if (c && c.breaks > 0) out.push({ level: 'red', text: `줄 이음 끊김 ${c.breaks}곳${c.lastBreakAt ? `(마지막 ${since(c.lastBreakAt, now)})` : ''} — 엣지에서 기록이 지워지거나 고쳐진 뒤 보내졌을 수 있습니다` });
   if (c && c.starts > 1) out.push({ level: 'amber', text: `이음이 ${c.starts}번 새로 시작됨 — 처음 한 번 뒤에 또 시작했다면 엣지의 기록 파일이 지워지거나 비워졌을 수 있습니다` });

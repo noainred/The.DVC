@@ -70,7 +70,7 @@ test('정제 화이트리스트 — 새 엣지 칸(전 · 후 값 · 사유 · �
 test('A19 — 엣지 보내기 상태 정제: 아는 칸만 · 수는 유한 수 · 엣지 시각은 수신 시각으로 자름', () => {
   const now = Date.now();
   const s = E.sanitizeEdgeAuditStatus({ pending: '12', more: true, from: 'archive', lastOkAt: now + 1e9, lastFailAt: -5, lastFailStatus: 503, lastFailReason: 'x'.repeat(500), failStreak: 2, lostAt: 'abc', backfill: 'weird', evil: 1 }, now);
-  assert.deepEqual(s, { recvAt: now, pending: 12, more: true, from: 'archive', lastOkAt: now, lastFailAt: null, lastFailStatus: 503, lastFailReason: s.lastFailReason, failStreak: 2, lostAt: null, backfill: '' });
+  assert.deepEqual(s, { recvAt: now, pending: 12, more: true, from: 'archive', lastOkAt: now, lastFailAt: null, lastFailStatus: 503, lastFailReason: s.lastFailReason, failStreak: 2, lostAt: null, backfill: '', intervalMs: null });
   assert.ok(s.lastFailReason.length <= 210);
   assert.equal(E.sanitizeEdgeAuditStatus(null), null);
   assert.equal(E.sanitizeEdgeAuditStatus([1]), null);
