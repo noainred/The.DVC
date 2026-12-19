@@ -231,6 +231,16 @@ export function setInventory(vcenterId, slice, agent, generatedAt, { verified = 
 }
 
 export function getInventory(vcenterId) { return cache[vcenterId] || null; }
+/**
+ * v3.109(법인 전환 3단계 반증 1): 사이트 위임 항목의 인벤토리 — 법인 관리 항목(managedBy 'corp')은 담당 엣지(corpAgent)가 올린 자료만 싣는다
+ *   (다른 엣지가 먼저 차지한 인벤토리를 그 법인 · 지역으로 귀속하지 않게). store.js 스냅샷 병합이 부른다.
+ * @returns {{ inv: object|null, corpMismatch: boolean }}
+ */
+export function siteInventoryForVc(vc, get = getInventory) {
+  const inv0 = vc ? get(vc.id) : null;
+  const corpMismatch = !!vc && vc.managedBy === 'corp' && !!vc.corpAgent && !!inv0 && String(inv0.agent || '').toLowerCase() !== String(vc.corpAgent).toLowerCase();
+  return { inv: corpMismatch ? null : inv0, corpMismatch };
+}
 
 /**
  * v2.599(EDGE2599-03): 관리자 명시 소유 엣지 해제/지정. 인벤토리 소유권은 TOFU(첫 push 한 엣지)이고 만료되지 않아,

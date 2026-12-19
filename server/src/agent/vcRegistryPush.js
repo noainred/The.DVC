@@ -40,6 +40,14 @@ export function summarizeVc(v) {
   };
 }
 
+/** 중앙 응답의 centralView 정제(아는 칸만 · 상한) — 없거나 배열이 아니면 null(모름). */
+export function sanitizeCentralView(v) {
+  if (!Array.isArray(v)) return null;
+  const str = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '');
+  return v.slice(0, 500).filter((x) => x && typeof x === 'object' && typeof x.id === 'string')
+    .map((x) => ({ id: str(x.id, 128), state: str(x.state, 32), label: str(x.label, 64), region: str(x.region, 64), ...(typeof x.note === 'string' ? { note: str(x.note, 200) } : {}) }));
+}
+
 /** 보낼 본문 — 등록부를 못 읽었으면 unreadable. */
 export function buildVcRegistryReport(now = Date.now(), { loadError = registryLoadError, load = loadRegistry } = {}) {
   lastGen = Math.max(now, lastGen + 1);
@@ -76,7 +84,9 @@ export async function pushVcRegistryNow() {
     try { data = await res.json(); } catch { data = null; }
     if (!res.ok || !data?.ok) throw Object.assign(new Error(data?.reason || `HTTP ${res.status}`), { status: res.status });
     last = { at: Date.now(), ms: Date.now() - startedAt, ok: true, status: 200, sent: body.items ? body.items.length : 0, unreadable: body.unreadable?.code || '',
-      accepted: Number(data.accepted) || 0, dropped: Number(data.dropped) || 0, truncated: Number(data.truncated) || 0, stale: data.stale === true, reason: '' };
+      accepted: Number(data.accepted) || 0, dropped: Number(data.dropped) || 0, truncated: Number(data.truncated) || 0, stale: data.stale === true, reason: '',
+      // v3.109: 중앙에서 본 내 등록(법인 관리 · 승인 대기 · 중앙 관리 …) — 엣지 화면이 보여 준다. 옛 중앙은 싣지 않는다(null = 모름).
+      centralView: sanitizeCentralView(data.centralView), autoAdded: Number(data.corpAuto?.added) || 0 };
     if (body.unreadable && _logChange('unreadable', body.unreadable.code)) console.warn(`[vc-registry-push] vCenter 등록부를 읽지 못해(${body.unreadable.code}) 목록 없이 '못 읽음' 만 중앙에 알렸습니다`);
     if ((last.dropped || last.truncated) && _logChange('dropped', `${last.dropped}/${last.truncated}`)) console.warn(`[vc-registry-push] 중앙이 vCenter 요약 ${last.dropped}건(형식 · 중복) · ${last.truncated}건(상한)을 받지 않았습니다`);
     return { ...last };

@@ -9,7 +9,10 @@
  *      엣지가 못 읽음이면 아무것도 바꾸지 않는다. 요약에 없는 항목은 지우지 않는다(3단계 '법인에서 삭제됨' 표시).
  */
 import { listRegistry, mutateCorpEntries, isCorpManaged } from '../vcenter/registry.js';
-import { listEdgeVcRegistry, compareVcRegistries, normVcHost } from './edgeVcRegistry.js';
+import { listEdgeVcRegistry, compareVcRegistries, normVcHost, newIdAllowed } from './edgeVcRegistry.js';
+import { edgeVcDefaultFor, dismissedKeys, setEdgeVcDismissed } from './edgeVcDefaults.js';
+import { listDatacenters, setVcenterDatacenter } from '../datacenter/store.js';
+import { REGIONS } from '../util/regions.js';
 import { listInventory } from './inventory.js';
 import { collectorDirState } from '../localCollector/assign.js';
 import { listTargetsRaw } from '../agent/deployRegistry.js';
@@ -29,7 +32,9 @@ export function inventoryOwners() {
 
 /** 지금 대조(등록부 · 요약 · 소유). */
 export function currentCompare(now = Date.now()) {
-  return compareVcRegistries({ central: listRegistry(), edges: listEdgeVcRegistry(), owners: inventoryOwners(), now });
+  return compareVcRegistries({ central: listRegistry(), edges: listEdgeVcRegistry(), owners: inventoryOwners(), now, localAgent: localCollectorAgent(), dismissed: safeDismissed() });
+}
+function safeDismissed() { try { return dismissedKeys(); } catch { return new Set(); }
 }
 
 /** 엣지 요약 항목 → 중앙 항목에 옮길 법인 소유 칸(V3). 비어 있는 좌표는 비운다(0 이 아니다). */
@@ -146,4 +151,176 @@ export function syncCorpFromEdge(agent) {
     return { changed };
   });
   return r.ok ? { ...r, details } : r;
+}
+
+/*
+ * v3.109 — 3단계(시안 '새 vCenter 자동 표시' · 결정 V1 · V3 · V5):
+ *   엣지가 새로 등록한 vCenter(중앙에 없는 id)는 중앙에 '법인 관리' 항목으로 들어온다 — 비밀번호 없이(D3).
+ *    - 그 엣지에 기본값(법인 · 지역 · 자동)이 있으면 요약을 받을 때 바로 만든다(autoAddFromEdge).
+ *    - 없으면 대조 화면에 '승인 대기' 로 남고, 관리자가 지역 · 법인을 골라 승인한다(approveEdgeVc).
+ *   지역은 범위 판정 입력이라 반드시 정한다(비면 범위 계정에 보이지 않는다). 법인 배정은 고르지 않아도 된다.
+ *   담당 엣지의 확실한 목록에서 빠진 법인 관리 항목은 '법인에서 삭제됨' 으로 표시만 하고, 중앙 관리자가 확인하고 지운다(removeCorpDeleted).
+ */
+export const CORP_APPROVE_MAX = 200;
+// eslint-disable-next-line no-control-regex
+const CTRL = /[\x00-\x1f\x7f]/;
+
+/** 고를 수 있는 지역 — 표준 지역 + 등록부에 이미 쓰인 지역(손으로 넣은 지역을 막지 않게). */
+export function regionChoices() {
+  const set = new Set(REGIONS);
+  try { for (const v of listRegistry()) { const r = String(v.location?.region || '').trim(); if (r && r !== 'Unknown' && r.length <= 64 && !CTRL.test(r)) set.add(r); } } catch { /* 표준만 */ }
+  return [...set];
+}
+/** 법인(DataCenter) id 검사 — 비었으면 통과(배정 안 함). */
+export function checkDatacenter(datacenterId) {
+  const dc = String(datacenterId ?? '').trim().toLowerCase();
+  if (!dc) return null;
+  let ids = null;
+  try { ids = new Set(listDatacenters().map((d) => String(d.id).toLowerCase())); } catch { ids = null; }
+  if (!ids) return { code: 'datacenter-unreadable', reason: '법인 목록을 읽지 못했습니다.' };
+  if (!ids.has(dc)) return { code: 'bad-datacenter', reason: '없는 법인입니다.' };
+  return null;
+}
+/** 지역 · 법인 검사 — 통과하면 null, 아니면 {code, reason}. 지역은 반드시. */
+export function checkPlacement({ region, datacenterId }) {
+  const r = String(region ?? '').trim();
+  if (!r) return { code: 'need-region', reason: '지역을 정하세요(계정 범위 판정에 쓰입니다).' };
+  if (!regionChoices().includes(r)) return { code: 'bad-region', reason: '알 수 없는 지역입니다 — 목록에서 고르세요.' };
+  return checkDatacenter(datacenterId);
+}
+
+/** 엣지 요약 항목 → 새 법인 관리 항목(비밀 없음). */
+function newCorpEntry(item, agent, region, now) {
+  const f = corpFieldsFrom(item);
+  return {
+    id: item.id, name: f.name || item.id, host: item.host, username: '', password: '',
+    location: { city: f.city, country: f.country, region, lat: f.lat, lon: f.lon },
+    enabled: f.enabled, pollIntervalSec: 0, timeoutMs: 0, collectMode: 'site', maintenance: item.maintenance === true,
+    managedBy: 'corp', corpAgent: agent, corpSince: now,
+  };
+}
+
+/**
+ * 승인 대기 행들을 법인 관리 항목으로 만든다(자동 · 승인 공용).
+ * @param {object[]} picks [{id, agent, item}]
+ * @returns {{ok:boolean, added:object[], skipped:object[], dcFailed:object[], code?:string, reason?:string}}
+ */
+function addCorpEntries(picks, { region, datacenterId, now }, skipped) {
+  const r = mutateCorpEntries((list) => {
+    const changed = [];
+    for (const p of picks) {
+      // 그 사이 같은 id 가 생겼으면(사람이 직접 등록 · 다른 엣지 승인) 만들지 않는다.
+      if (list.some((x) => String(x.id) === p.id)) { skipped.push({ id: p.id, reason: '그 사이 같은 id 가 중앙에 등록됐습니다.' }); continue; }
+      list.push(newCorpEntry(p.item, p.agent, region, now));
+      changed.push(p.id);
+    }
+    return { changed };
+  });
+  if (!r.ok) return { ...r, added: [], skipped, dcFailed: [] };
+  const done = new Set(r.changed);
+  const added = picks.filter((p) => done.has(p.id)).map((p) => ({ id: p.id, agent: p.agent, name: p.item.name || p.id, host: p.item.host }));
+  const dcFailed = [];
+  const dc = String(datacenterId ?? '').trim().toLowerCase();
+  if (dc) for (const a of added) {
+    let d; try { d = setVcenterDatacenter(a.id, dc); } catch (e) { d = { ok: false, reason: String(e?.message || e) }; }
+    if (!d?.ok) dcFailed.push({ id: a.id, reason: capStr(String(d?.reason || '법인 배정 실패'), 160) });
+  }
+  return { ok: true, added, skipped, dcFailed };
+}
+
+/** 시험 전용 — 미리 본 뒤 같은 id 가 생긴 경쟁을 재현한다. */
+export const _addCorpEntriesForTest = (picks, o) => addCorpEntries(picks, o, []);
+
+/** 대조 행 → 만들 재료(엣지 · 요약 항목). 승인할 수 없으면 사유. */
+function pickOf(row, edges) {
+  if (!row) return { reason: '대조에 없는 id 입니다.' };
+  if (row.state !== 'edge-only') return { reason: `승인 대상이 아닙니다(${row.label}).` };
+  if (!row.approvable) return { reason: row.approveBlock || '승인할 수 없습니다.' };
+  const agent = row.edge.find((x) => !x.stale)?.agent;
+  const item = (edges.get(lc(agent))?.items || []).find((it) => it.id === row.id);
+  if (!item || !item.host || !newIdAllowed(row.id)) return { reason: '엣지 요약에서 항목을 찾지 못했습니다.' };
+  return { pick: { id: row.id, agent, item } };
+}
+
+/** 관리자 승인 — ids 를 지역 · 법인과 함께 법인 관리 항목으로 만든다(dryRun 이면 계획만). */
+export function approveEdgeVc(ids, { region, datacenterId = '', dryRun = false, now = Date.now() } = {}) {
+  if (!Array.isArray(ids) || !ids.length) return { ok: false, code: 'bad-ids', reason: '승인할 vCenter id 를 고르세요.' };
+  if (ids.length > CORP_APPROVE_MAX) return { ok: false, code: 'bad-ids', reason: `한 번에 ${CORP_APPROVE_MAX}개까지 승인합니다.` };
+  const bad = checkPlacement({ region, datacenterId });
+  if (bad) return { ok: false, ...bad };
+  const want = [...new Set(ids.map((x) => String(x ?? '')).filter(Boolean))];
+  const rows = new Map(currentCompare(now).rows.map((r) => [r.id, r]));
+  const edges = new Map(listEdgeVcRegistry().map((e) => [lc(e.agent), e]));
+  const picks = []; const skipped = [];
+  for (const id of want) { const p = pickOf(rows.get(id), edges); if (p.pick) picks.push(p.pick); else skipped.push({ id, reason: p.reason }); }
+  if (dryRun || !picks.length) return { ok: true, dryRun: !!dryRun, plan: picks.map((p) => ({ id: p.id, agent: p.agent, name: p.item.name || p.id, host: p.item.host })), skipped, added: [], dcFailed: [] };
+  const r = addCorpEntries(picks, { region: String(region).trim(), datacenterId, now }, skipped);
+  // 직접 승인은 거절을 푼다(다음에 지우면 다시 넣는다).
+  if (r.ok) for (const a of r.added) { try { setEdgeVcDismissed(a.agent, a.id, false); } catch { /* 표시만 남는다 */ } }
+  return r;
+}
+
+/** 승인 대기 거절(또는 undo 로 풀기) — 그 엣지의 거절 목록에 넣는다. 자동 등록이 만들지 않고, 대조에 '거절함' 표지가 붙는다. */
+export function dismissEdgeVc(id, { undo = false, now = Date.now() } = {}) {
+  const key = String(id ?? '');
+  const row = currentCompare(now).rows.find((r) => r.id === key);
+  if (!row || row.state !== 'edge-only') return { ok: false, code: 'not-pending', reason: row ? `승인 대기 항목이 아닙니다(${row.label}).` : '대조에 없는 id 입니다.' };
+  const agent = (row.edge.find((x) => !x.stale) || row.edge[0])?.agent;
+  if (!agent) return { ok: false, code: 'not-pending', reason: '엣지를 찾지 못했습니다.' };
+  const r = setEdgeVcDismissed(agent, key, !undo);
+  return r.ok ? { ok: true, id: key, agent, dismissed: !undo } : r;
+}
+
+/**
+ * 자동 등록 — 그 엣지에 '자동' 기본값이 있으면 그 엣지의 승인 대기 항목을 바로 만든다(수신 라우트가 부른다).
+ *   기본값의 지역 · 법인이 지금 유효하지 않으면(지역 목록에서 빠짐 · 법인 삭제) 만들지 않고 사유를 돌려준다(승인 대기로 남는다).
+ */
+export function autoAddFromEdge(agent, { now = Date.now() } = {}) {
+  let def = null;
+  try { def = edgeVcDefaultFor(agent); } catch { def = null; }
+  if (!def || !def.auto) return { ok: true, added: [], skipped: [], dcFailed: [] };
+  const bad = checkPlacement({ region: def.region, datacenterId: def.datacenterId });
+  if (bad) return { ok: true, added: [], skipped: [], dcFailed: [], blocked: bad.reason };
+  const cmp = currentCompare(now);
+  const edges = new Map(listEdgeVcRegistry().map((e) => [lc(e.agent), e]));
+  const picks = [];
+  for (const row of cmp.rows) {
+    if (row.state !== 'edge-only' || !row.approvable) continue;
+    const p = pickOf(row, edges);
+    // 반증 3: 관리자가 거절했거나 중앙에서 지운 id 는 자동으로 다시 만들지 않는다(직접 승인만).
+    if (p.pick && lc(p.pick.agent) === lc(agent) && !row.flags.includes('dismissed')) picks.push(p.pick);
+    if (picks.length >= CORP_APPROVE_MAX) break;
+  }
+  if (!picks.length) return { ok: true, added: [], skipped: [], dcFailed: [] };
+  return addCorpEntries(picks, { region: def.region, datacenterId: def.datacenterId, now }, []);
+}
+
+/** '법인에서 삭제됨' 확인하고 지우기 — 지금도 그 상태일 때만. */
+export function removeCorpDeleted(id, { now = Date.now() } = {}) {
+  const key = String(id ?? '');
+  const row = currentCompare(now).rows.find((r) => r.id === key);
+  if (!row || row.state !== 'corp-deleted') return { ok: false, code: 'not-deleted', reason: row ? `'법인에서 삭제됨' 상태가 아닙니다(${row.label}).` : '대조에 없는 id 입니다.' };
+  let removed = null;
+  const r = mutateCorpEntries((list) => {
+    const i = list.findIndex((x) => String(x.id) === key);
+    if (i < 0 || !isCorpManaged(list[i])) return { changed: [] };
+    removed = { id: key, agent: list[i].corpAgent || '', name: list[i].name || '' };
+    list.splice(i, 1);
+    return { changed: [key] };
+  });
+  if (!r.ok) return r;
+  if (!removed) return { ok: false, code: 'not-deleted', reason: '그 사이 등록이 바뀌었습니다.' };
+  try { setVcenterDatacenter(key, ''); } catch { /* 배정이 남아도 vCenter 가 없으면 쓰이지 않는다 */ }
+  return { ok: true, removed };
+}
+
+/** 엣지에 돌려줄 '중앙에서 본 내 등록' — 그 엣지가 올린 id 별 상태(비밀 · 다른 엣지 정보 없음). */
+export function centralViewForAgent(agent, { now = Date.now() } = {}) {
+  const out = [];
+  for (const r of currentCompare(now).rows) {
+    if (!r.edge.some((x) => lc(x.agent) === lc(agent))) continue;
+    out.push({ id: capStr(r.id, 128), state: r.state, label: r.label, region: r.central?.region || '', ...(r.approveBlock ? { note: r.approveBlock } : {}) });
+    if (out.length >= 500) break;
+  }
+  return out;
 }
