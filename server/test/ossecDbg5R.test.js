@@ -53,13 +53,14 @@ const lastNote = async () => { const runs = (await q('runs', {})).runs || []; re
  * 세션을 흉내 내는 vCenter 클라이언트 — 진짜 VimSoapClient 의 계약(로그아웃은 맡은 뒷일을 기다림 · 로그아웃 뒤 호출은 실패)만.
  * 진짜 클라이언트의 뒷일 기다리기는 ossecDbg4R R3-A 시험이 HTTP 흉내 서버로 고정한다.
  */
-const vcStat = { logins: {}, logouts: {}, tries: {}, fail: new Map() };
-const resetVc = () => { vcStat.logins = {}; vcStat.logouts = {}; vcStat.tries = {}; vcStat.fail.clear(); };
+const vcStat = { logins: {}, logouts: {}, logoutCalls: {}, tries: {}, fail: new Map() };
+const resetVc = () => { vcStat.logins = {}; vcStat.logouts = {}; vcStat.logoutCalls = {}; vcStat.tries = {}; vcStat.fail.clear(); };
 class FakeVc {
   constructor(vc) { this.vc = vc; this.held = new Set(); this.alive = false; }
   async login() {
-    if (this.vc.loginMs) await sleep(this.vc.loginMs);
-    // 8회차: 차례를 시험이 정한다 — waitFor 가 참이 될 때까지(10초 안) 로그인을 미룬다(계정 문 밖에서 기다리므로 다른 vCenter 를 막지 않음)
+    // 8회차: 차례를 시험이 정한다 — waitFor 가 참이 될 때까지(10초 안) 로그인을 미룬다(계정 문 밖에서 기다리므로 다른 vCenter 를 막지 않음).
+    //   2026-12-19(CI 흔들림 디버깅 · 반증): 로그인 지연 시간(loginMs)으로 차례를 정하던 틀은 지웠다 — 바쁜 CI 에서 차례가 뒤집히면 시험이 깨지기만 하는 게
+    //   아니라 회귀를 놓치고 통과했다(R4-L3: 확인 호출 차단을 없애는 변이가 대상 지연 150ms 에서 통과). 차례는 waitFor(그 회차의 사실)로만 정한다.
     if (typeof this.vc.waitFor === 'function') for (let i = 0; i < 1000 && !this.vc.waitFor(); i++) await sleep(10);
     vcStat.tries[this.vc.id] = (vcStat.tries[this.vc.id] || 0) + 1;
     const f = vcStat.fail.get(this.vc.id);
@@ -68,7 +69,7 @@ class FakeVc {
     this.alive = true; vcStat.logins[this.vc.id] = (vcStat.logins[this.vc.id] || 0) + 1;
   }
   holdLogout(p) { const h = Promise.resolve(p).then(() => {}, () => {}); this.held.add(h); h.then(() => this.held.delete(h)); return p; }
-  async logout() { await Promise.allSettled([...this.held]); if (this.alive) vcStat.logouts[this.vc.id] = (vcStat.logouts[this.vc.id] || 0) + 1; this.alive = false; }
+  async logout() { vcStat.logoutCalls[this.vc.id] = (vcStat.logoutCalls[this.vc.id] || 0) + 1; await Promise.allSettled([...this.held]); if (this.alive) vcStat.logouts[this.vc.id] = (vcStat.logouts[this.vc.id] || 0) + 1; this.alive = false; }
 }
 /**
  * vCenter 여럿 · 계정 하나 또는 vCenter 마다 — bad(이름) 거부 · 그 밖 통과. 섞기는 이름순(random 0.999999).
@@ -130,7 +131,9 @@ test('R5-A 장면 — 같은 계정 · 큰 vCenter 셋(정상) + 거부 VM 3대�
   await setCfg({ conc: 4, enabled: true });
   gpuAuthGuard._resetForTest();
   const tag = 'r5a-';
-  const h = harness({ tag, vcs: [['S', 3], ['B1', 40, { loginMs: 30 }], ['B2', 40, { loginMs: 30 }], ['B3', 40, { loginMs: 30 }]], bad: new Set(names(`${tag}S`, [0, 1, 2])), okMs: 15 });
+  const h = harness({ tag, vcs: [['S', 3], ['B1', 40], ['B2', 40], ['B3', 40]], bad: new Set(names(`${tag}S`, [0, 1, 2])), okMs: 15 });
+  // 차례(2026-12-19 — 예전 로그인 지연 30ms): 큰 vCenter 셋은 작은 vCenter 의 거부 셋이 다 난 뒤에 로그인 — 큰 쪽의 일이 모두 '멈춘 뒤' 로 잰다
+  for (const v of h.VCS.slice(1)) v.waitFor = () => h.st.rej >= 3;
   h.deps.runGuestScript = ((orig) => async (c, m, ...a) => { if (h.st.rej >= 3) h.st.marked = true; return orig(c, m, ...a); })(h.deps.runGuestScript);
   RUN._setRunnerDepsForTest(h.deps);
   await runOnce({ trigger: 'schedule' });
@@ -144,9 +147,11 @@ test('R5-B 장면 — 같은 계정을 vCenter 하나가 통째로 거부: 주�
   await setCfg({ conc: 1, enabled: true });
   gpuAuthGuard._resetForTest();
   const tag = 'r5b-';
-  const h = harness({ tag, vcs: [['A', 6], ['B', 8, { loginMs: 100 }]], bad: new Set(names(`${tag}B`, [...Array(8).keys()])) });
+  const h = harness({ tag, vcs: [['A', 6], ['B', 8]], bad: new Set(names(`${tag}B`, [...Array(8).keys()])) });
   RUN._setRunnerDepsForTest(h.deps);
   const B = h.id('B');
+  // 차례(2026-12-19 — 예전 로그인 지연 100ms): B 는 그 회차에 A 의 여섯이 다 통한 뒤에 로그인(계정은 A 에서 통함 → B 만 근거 없음 정지). 회차마다 h.reset 이 센다.
+  h.VCS[1].waitFor = () => (h.st.okBy[h.id('A')] || 0) >= 6;
   const base = Date.now();
   await runOnce({ trigger: 'schedule', now: () => base });
   assert.equal(h.st.rejBy[B], 3, `주기 ${h.st.rejBy[B]}`);
@@ -172,9 +177,13 @@ test('R5-B 장면(규모) — 같은 계정 · vCenter 8곳 중 3곳이 통째�
     await setCfg({ conc, enabled: true });
     gpuAuthGuard._resetForTest();
     const tag = `r5bs${conc}-`;
-    const vcs = ['G1', 'G2', 'G3', 'G4', 'G5'].map((k) => [k, 6]).concat(['X1', 'X2', 'X3'].map((k) => [k, 6, { loginMs: 60 }]));
+    const vcs = ['G1', 'G2', 'G3', 'G4', 'G5', 'X1', 'X2', 'X3'].map((k) => [k, 6]);
     const bad = new Set(['X1', 'X2', 'X3'].flatMap((k) => names(`${tag}${k}`, [0, 1, 2, 3, 4, 5])));
     const h = harness({ tag, vcs, bad });
+    // 차례(2026-12-19 — 예전 로그인 지연 60ms): 거부하는 셋은 그 회차에 정상 다섯이 다 통한 뒤에 로그인(계정은 통함 → 곳마다 근거 없음 정지).
+    //   vCenter 끼리 동시 4 — 정상 다섯이 앞 차례라 기다리는 X 가 G 의 자리를 막지 않는다.
+    const G = ['G1', 'G2', 'G3', 'G4', 'G5'].map((k) => h.id(k));
+    for (const v of h.VCS.slice(5)) v.waitFor = () => G.every((g) => (h.st.okBy[g] || 0) >= 6);
     RUN._setRunnerDepsForTest(h.deps);
     const base = Date.now();
     await runOnce({ trigger: 'schedule', now: () => base });
@@ -240,18 +249,27 @@ test('R4-A 문턱 3(vCenter 마다 다른 계정) · 30분 안 주기는 사유 
 
 test('R4-B 같은 계정 — 멈춘 vCenter 의 정상 VM 1대가 통하는 사이 다른 vCenter 거부로 세대가 바뀌어도 그 vCenter 의 근거 없음 기록은 지워진다', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 2, enabled: true });
-  gpuAuthGuard._resetForTest();
+  gpuAuthGuard._resetForTest(); resetVc();
   const tag = 'r4b-';
   /*
    * 8회차 R7-L2: 차례를 시험이 정한다(예전에는 S 의 정상 VM 과 C 의 다음 대상이 계정 문에 들어가는 차례에 기대 4줄 병렬에서 2~4% 실패 — S 의 셋째 거부가
    * 정리될 때 정상 VM 이 아직 문 밖이면 S 가 다시 근거 없음으로 멈춤). 이제 S 는 정상 VM 하나뿐(S 에 거부가 없어 회차 안에서 멈출 길이 없음):
-   *   C-000(정상 · 60ms)이 먼저 홀로(첫 성공 전 문 1) → S 는 로그인이 30ms 늦어 C-000 이 도는 동안 문 앞에 섬 → C-000 이 통해 문이 2로 열리면 S-000(300ms)이
-   *   먼저 들어가고 C-001(거부 · 5ms)이 뒤따라 들어가 S-000 이 도는 동안 거부(세대가 바뀜) → S-000 통함은 계정 단위 '통함' 이 아님(R4-B 갈래).
+   *   C-000(정상 · 60ms)이 먼저 홀로(첫 성공 전 문 1) → S 는 C-000 이 시작한 뒤에 로그인하고 C-000 은 S 가 로그인한 뒤에야 60ms 를 돈다 → S 가 문 앞에 섬 →
+   *   C-000 이 통해 문이 2로 열리면 S-000(300ms)이 먼저 들어가고 C-001(거부 · 5ms)이 뒤따라 들어가 S-000 이 도는 동안 거부(세대가 바뀜) → S-000 통함은
+   *   계정 단위 '통함' 이 아님(R4-B 갈래).
+   *   2026-12-19: 예전에는 S 의 로그인 지연 30ms 로 차례를 맞췄다(C-000 의 60ms 안에 S 가 문 앞에 서야 함 — 여유 30ms). 이제 S 의 로그인은 C-000 시작 뒤 ·
+   *   C-000 의 60ms 는 S 의 로그인 뒤부터라 여유가 60ms 다. 로그인에서 문 앞까지는 계정 문 관찰 훅이 없어 여전히 시간에 기댄다 — 뒤집히면 차례 단언이 깨진다(헛통과는 아님 — 반증 실측).
+   *   S-000 은 C 의 거부가 난 뒤에야 통한다(예전 고정 240ms — 반증: 첫 회차의 C-001 이 S-000 의 300ms 보다 늦으면 S-000 통함이 같은 세대가 돼 원본이든
+   *   '세대가 바뀐 통함은 근거 없음 기록을 지우지 않는' 변이든 기록이 지워졌다 — 차례 단언도 그대로 맞아 헛통과).
    */
-  const h = harness({ tag, vcs: [['C', 2], ['S', 1, { loginMs: 30 }]], bad: new Set(names(`${tag}C`, [1])), okMs: 60, badMs: 5,
-    onCall: async (nm) => { if (nm === `${tag}S-000`) await sleep(240); } });
+  const h = harness({ tag, vcs: [['C', 2], ['S', 1]], bad: new Set(names(`${tag}C`, [1])), okMs: 60, badMs: 5,
+    onCall: async (nm) => {
+      if (nm === `${tag}S-000`) for (let i = 0; i < 1000 && !(h.st.rejBy[h.id('C')] >= 1); i++) await sleep(5);
+      if (nm === `${tag}C-000`) for (let i = 0; i < 1000 && !(vcStat.tries[h.id('S')] >= 1); i++) await sleep(5);
+    } });
   RUN._setRunnerDepsForTest(h.deps);
   const S = h.id('S');
+  h.VCS[1].waitFor = () => h.st.order.includes(`${tag}C-000`);
   const cr = h.deps.loadGpuGuestSettings().vcenters[S];
   const ad = guestAccountStopDev(S, cr);
   gpuAuthGuard.markAuthStopped(ad.id, ad, `${ACCT.VC_ONLY_REASON} 3회 — 시험(지난 회차)`);
@@ -415,9 +433,24 @@ test('N1 — 확인(B 의 일꾼)이 A 의 세션으로 가는 사이 A 가 끝�
   const tag = 'r4n1-';
   // A: 정상 1대 + 계정 문을 거치지 않고 끝나는 대상(VMware Tools 꺼짐) 여럿 — 확인이 계정 문을 쥐고 있어도 A 는 그사이 끝나 로그아웃한다.
   // B: 로그인이 늦고 첫 셋 거부 → 셋째 거부에서 A 의 통했던 VM 으로 확인(0.4초) · C: 더 늦게 시작(정상) — 확인 결과에 달림
-  const h = harness({ tag, vcs: [['A', 1], ['B', 6, { loginMs: 40 }], ['C', 4, { loginMs: 300 }]], bad: new Set(names(`${tag}B`, [0, 1, 2])), validateMs: 400 });
+  const h = harness({ tag, vcs: [['A', 1], ['B', 6], ['C', 4]], bad: new Set(names(`${tag}B`, [0, 1, 2])), validateMs: 400 });
   const tools = Array.from({ length: 120 }, (_, i) => ({ ...vmOf(h.id('A'), `${h.id('A')}-t${String(i).padStart(3, '0')}`), toolsStatus: 'NOT_RUNNING' }));
   h.vms.push(...tools);
+  /*
+   * 차례(2026-12-19 — 예전 로그인 지연 B 40ms · C 300ms):
+   *   B 는 A 의 정상 1대가 통한 뒤에 로그인(확인 후보가 생긴 뒤) · C 는 확인이 끝난 뒤에 로그인(C 의 통함이 B 의 연속 거부를 끊지 않게).
+   *   확인은 A 가 로그아웃을 부를 때까지 기다린 뒤 판정한다 — 'A 가 확인 도중에 끝난다' 를 시간이 아니라 차례로. 예전에는 A 가 확인(0.4초)보다 늦게 끝나면
+   *   holdLogout 을 빼는 변이가 통과했다(헛통과). 남은 시간 의존: B 의 셋째 거부가 A 의 도구 꺼짐 120개보다 먼저여야 한다(뒤집히면 A 에 다시 로그인 → 단언이 깨짐).
+   */
+  const A = h.id('A');
+  let checkDone = false;
+  h.VCS[1].waitFor = () => (h.st.okBy[A] || 0) >= 1;
+  h.VCS[2].waitFor = () => checkDone;
+  const validate0 = h.deps.validateGuestCreds;
+  h.deps.validateGuestCreds = async (c, m, ...a) => {
+    for (let i = 0; i < 1000 && !(vcStat.logoutCalls[A] >= 1); i++) await sleep(10);
+    try { return await validate0(c, m, ...a); } finally { checkDone = true; }
+  };
   RUN._setRunnerDepsForTest(h.deps);
   await runOnce({ trigger: 'schedule' });
   assert.ok(h.st.checks >= 1);
@@ -430,10 +463,14 @@ test('N1 — 확인(B 의 일꾼)이 A 의 세션으로 가는 사이 A 가 끝�
 /* ═════════ R4-L3 멈춘 회차 · M8 · M11 · M12 ═════════ */
 test('R4-L3 — 회차가 멈춘(길이 바뀐) 뒤에는 확인 호출을 보내지 않는다', { timeout: 60_000 }, async () => {
   await setCfg({ conc: 1, enabled: true });
-  gpuAuthGuard._resetForTest();
+  gpuAuthGuard._resetForTest(); resetVc();
   const tag = 'r4l3-';
-  const h = harness({ tag, vcs: [['A', 3], ['B', 6, { loginMs: 100 }]], bad: new Set(names(`${tag}B`, [0, 1, 2])),
+  const h = harness({ tag, vcs: [['A', 3], ['B', 6]], bad: new Set(names(`${tag}B`, [0, 1, 2])),
     onCall: async (nm) => { if (nm === `${tag}B-002`) OSSEC_MODE._setOssecModeForTest(() => ({ mode: 'off', reason: 'off' })); } });
+  // 차례(2026-12-19 — 예전 로그인 지연 100ms): B 는 A 가 끝난(로그아웃) 뒤에 로그인 — B 의 거부 셋이 잇달아 계정 연속 3 → 확인을 보낼 자리.
+  //   예전에는 A 가 늦으면(대상 지연 150ms) A 의 통함이 B 의 거부 사이에 끼어 계정 연속이 끊겼고, 확인할 자리 자체가 없어 '확인 0' 이 저절로 맞았다 —
+  //   멈춘 회차의 확인 차단(runner canCall)을 없애는 변이가 통과했다(반증 실측).
+  h.VCS[1].waitFor = () => (vcStat.logouts[h.id('A')] || 0) >= 1;
   RUN._setRunnerDepsForTest(h.deps);
   try { await runOnce({ trigger: 'schedule' }); } finally { OSSEC_MODE._setOssecModeForTest(CHILD); }
   assert.equal(h.st.rejBy[h.id('B')], 3, '셋째 거부까지는 갔다(그 대상은 길이 바뀌기 전에 시작)');
@@ -649,7 +686,12 @@ test('P8 · P9 · P7 · P2 · P1 — 두 식힘 노트가 한 회차에: 각자�
   const tag = 'r8p-';
   // 계정 X: XA · XB 전부 거부(어디서도 안 통함 → 둘 이상 합 4 → 계정 끊김 = 계정 식힘) · 계정 Y: YA 정상 · YB 는 둘째 회차부터 첫 셋 거부(Y 는 YA 에서 통함 → YB 만 근거 없음 정지 = vCenter 식힘)
   const bad = new Set([...names(`${tag}XA`, [0, 1, 2, 3]), ...names(`${tag}XB`, [0, 1, 2, 3])]);
-  const h = acctHarness({ tag, vcs: [['XA', 4], ['XB', 4], ['YA', 3], ['YB', 6, { loginMs: 80 }]], acct: { XA: 'x', XB: 'x', YA: 'y', YB: 'y' }, bad });
+  const h = acctHarness({ tag, vcs: [['XA', 4], ['XB', 4], ['YA', 3], ['YB', 6]], acct: { XA: 'x', XB: 'x', YA: 'y', YB: 'y' }, bad });
+  // 차례(2026-12-19 — 예전 로그인 지연 80ms): YB 는 그 회차에 YA 가 끝난(로그아웃) 뒤에 로그인(P14 와 같은 틀). 셈이 맞는 것은 셋째 회차까지다 —
+  //   셋째 회차의 확인이 닫힌 YA 에 다시 로그인 · 로그아웃해(R4-C) 넷째 회차의 YB 는 기다리지 않는다(반증 실측). 넷째 회차는 YB 가 식힘으로 건너뛰는 회차라
+  //   차례와 무관하다(반증: 차례를 없애도 · 뒤집어도 이 시험의 변이 탐지는 같다).
+  const YA = h.id('YA');
+  h.VCS[3].waitFor = () => (vcStat.logouts[YA] || 0) > (vcStat.logins[h.VCS[3].id] || 0);
   RUN._setRunnerDepsForTest(h.deps);
   const base = Date.now();
   await runOnce({ now: () => base });                       // 수동 — X 가 이 회차에서 끊김

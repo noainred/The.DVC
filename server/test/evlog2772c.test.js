@@ -60,7 +60,7 @@ const db = await getLogsDb();
 const rows = [];
 let k = 0;
 const ev = (vcenterId, ts, o = {}) => rows.push({ vcenterId, key: `k${++k}`, ts, severity: 'info', type: 'UserLoginSessionEvent', user: 'x', entity: 'h1', message: 'm', ...o });
-// oc1 은 정시 경계 + 59분까지 이벤트가 있다(라우트는 실제 시각으로 판정 — 정시 경계를 넘은 실행에서도 '지금' 으로 보이게).
+// oc1 은 정시 경계 + 30분까지 이벤트가 있다(30분 간격이라 반복 끝 +59분 안의 마지막은 +30분 — 2026-12-19 반증 정정 · 라우트는 실제 시각으로 판정 — 정시 경계를 넘은 실행에서도 '지금' 으로 보이게).
 for (let t = BASE - 7 * DAY; t <= BASE + 59 * 60_000; t += 30 * 60_000) { ev('oc1', t); if (t <= BASE - LAG) ev('oc2s', t); }
 const snap = (vc, vm, ts) => ev(vc, ts, { type: 'VmSnapshotCreatedEvent', user: 'CORP\\svc-veeam', entity: vm, message: `Created snapshot VeeamTmp on ${vm}` });
 for (let d = 1; d <= 7; d++) { snap('oc1', 'daily-a', BASE - d * DAY); if (BASE - d * DAY <= BASE - LAG) snap('oc2s', 'daily-b', BASE - d * DAY); }

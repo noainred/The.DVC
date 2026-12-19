@@ -195,8 +195,8 @@ test('L13-2 · L13-5 — 자식에게만 TERM · HUP · INT · USR1 · RTMIN+3 �
     await waitFor(inF);
     const parent = py ? childOf(p.pid)[0] : p.pid;
     const [kid] = childOf(parent);
-    await sleep(50);
-    const [grand] = childOf(kid);
+    // 손자(sleep)가 exec 를 마칠 때까지(2026-12-19 반증 — 예전 고정 50ms: 바쁘면 손자가 아직 없어 단언이 깨지거나, 손자 fork 전에 신호가 닿아 trap 이 곧바로 돌 수 있었다)
+    const grand = await waitDesc(kid, 'sleep');
     assert.ok(grand > 0, `${sig}: 손자(sleep)가 떠 있다`);
     process.kill(kid, sig);
     await sleep(250);
