@@ -8,6 +8,7 @@ import { store } from '../../store.js';
 import { forceCollectorToken } from '../../agent/deploy.js';
 import { listTargets, getTargetRaw, pickSshTarget } from '../../agent/deployRegistry.js';
 import { logAudit, logAuditMany } from '../../audit.js';
+import { auditChangeFields } from '../../auditChange.js';   // v3.111 A1 · A2 — 전 · 후 값
 import { loadVcenterConfig } from '../../config.js';
 import { getVmHardware, reconfigVm, tryLockVmReconfig, reconfigBusyBody } from '../../provision/reconfig.js';
 import { onDemandErrorFields } from '../../vcenter/dsBrowse.js';   // v2.743(VC-03): 주문형 로그인 문이 막은 409 의 사유 필드
@@ -484,7 +485,7 @@ adminRouter.get('/datacenters', adminOnly, (req, res) => {
 });
 adminRouter.post('/datacenters', adminOnly, fleetOnly, textFields('id', 'name', 'region', 'note'), (req, res) => {   // 165회차: 옆 칸 region · note 도 같은 norm()(String) 을 지난다 — 500 이었다
   const r = addDatacenter(req.body || {});
-  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 등록', target: r.datacenter?.id || '', detail: r.datacenter?.name || '', ip: req.ip || '' });
+  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 등록', target: r.datacenter?.id || '', detail: r.datacenter?.name || '', ip: req.ip || '', ...(r.datacenter ? auditChangeFields(null, r.datacenter) : {}) });
   res.status(r.ok ? 201 : r.code === 'settings-unreadable' ? 409 : 400).json(r);   // 73 ①: 파일을 못 읽은 동안은 409
 });
 // '/datacenters/assign'을 '/:id'보다 먼저 둬야 라우트 충돌이 없다.
@@ -493,10 +494,16 @@ adminRouter.post('/datacenters', adminOnly, fleetOnly, textFields('id', 'name', 
 adminRouter.put('/datacenters/assign', adminOnly, fullReadWriteScopeOnlyWith('vCenter 의 법인 할당은 전 법인 판정을 바꾸므로 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 바꿀 수 있습니다.'), (req, res) => {
   const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 5000) : [];
   if (!entries.length) return res.status(400).json({ ok: false, reason: 'entries가 비었습니다.' });
+  const prevAssign = { ...getDatacenterAssign() };
   const r = setVcenterDatacenterMany(entries);
   // v2.632 AX3-08: 모양이 전부 틀렸으면 400 — 원소는 [vcenterId, datacenterId] 또는 {vcenterId, datacenterId}.
   if (r.ok && r.malformed === entries.length) return res.status(400).json({ ok: false, reason: 'entries 원소는 [vcenterId, datacenterId] 또는 {vcenterId, datacenterId} 형식이어야 합니다.', malformed: r.malformed });
-  if (r.ok) logAudit({ user: req.user?.username, action: 'vCenter→DataCenter 할당', target: `${r.changed}건`, ip: req.ip || '' });
+  if (r.ok && r.changed) {
+    // v3.111 A1 · A2: vCenter 마다 한 줄 · 전 → 후 값(묶음 번호가 한 요청의 줄을 잇는다).
+    const nextAssign = getDatacenterAssign();
+    const vcs = [...new Set([...Object.keys(prevAssign), ...Object.keys(nextAssign)])].filter((vc) => (prevAssign[vc] || '') !== (nextAssign[vc] || ''));
+    logAuditMany(vcs.map((vc) => ({ user: req.user?.username, action: 'vCenter→DataCenter 할당', target: vc, detail: `${prevAssign[vc] || '(없음)'} → ${nextAssign[vc] || '(해제)'}`, ip: req.ip || '', ...auditChangeFields({ datacenter: prevAssign[vc] || '' }, { datacenter: nextAssign[vc] || '' }) })));
+  }
   res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(r);   // 73 ①
 });
 // 결정 D4(2026-12-19 — 법인 · 데이터센터 단계 분리): vCenter → 물리 데이터센터. 데이터센터 목록은 새로 만들지 않고 랙 실장도 원장의 사이트(rack_site)를 쓴다
@@ -535,12 +542,17 @@ adminRouter.put('/datacenters/site-assign', adminOnly, siteGate, siteDetailOnly,
   let siteCorp; let label;
   try { const rs = await rackSiteCorp(); siteCorp = rs.siteCorp; label = siteLabeler(rs.sites); }
   catch { return res.status(503).json({ ok: false, error: 'rack-unreadable', code: 'rackUnreadable', reason: '랙 실장도 원장을 열지 못해 저장하지 않았습니다.' }); }
+  const prevSite = { ...getVcenterSiteAssign() };
   const r = setVcenterSiteMany(entries, siteCorp);
   if (r.ok && r.malformed === entries.length) return res.status(400).json({ ok: false, reason: 'entries 원소는 {vcenterId, siteId} 형식이어야 합니다.', malformed: r.malformed });
   // 반증 4: 실제로 바꾼 쌍만 적고 건너뛴 수를 함께 적는다(요청 원소를 '연결' 로 적지 않는다).
-  if (r.ok && r.changed) {
+  // v3.111 A1 · A2 · 결정 D6: vCenter 마다 한 줄 · 전 → 후 값(예전 한 줄 요약은 20건에서 잘려 나머지 연결이 기록에 없었다).
+  //   장비 연결(아래)과 같은 꼴 — 건너뛴 원소는 따로 한 줄. 줄들은 한 묶음 번호로 이어진다.
+  if (r.ok && (r.changed || ['malformed', 'unknownSite', 'noCorp', 'corpMismatch'].some((k) => r[k]))) {
+    const lines = (r.applied || []).map(([vc, site]) => ({ user: req.user?.username, action: 'vCenter→데이터센터 연결', target: vc, detail: `${label(prevSite[vc]) || '(없음)'} → ${label(site) || '(해제)'}`, ip: req.ip || '', ...auditChangeFields({ site: label(prevSite[vc]) || '' }, { site: label(site) || '' }) }));
     const skipped = ['malformed', 'unknownSite', 'noCorp', 'corpMismatch'].filter((k) => r[k]).map((k) => `${k} ${r[k]}`).join(' · ');
-    logAudit({ user: req.user?.username, action: 'vCenter→데이터센터 연결', target: `${r.changed}건`, detail: `${(r.applied || []).slice(0, 20).map(([vc, site]) => `${vc}→${label(site) || '(해제)'}`).join(', ')}${skipped ? ` · 건너뜀 ${skipped}` : ''}`, ip: req.ip || '' });
+    if (skipped) lines.push({ user: req.user?.username, action: 'vCenter→데이터센터 연결 건너뜀', target: `${entries.length}건 요청`, detail: skipped, ip: req.ip || '' });
+    if (lines.length) logAuditMany(lines);
   }
   res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(r);
 });
@@ -584,8 +596,8 @@ adminRouter.put('/datacenters/device-site-assign', adminOnly, deviceSiteGate, si
   if (r.ok && (r.changed || r.pruned)) {
     const nameOf = new Map(ctx.devices.map((d) => [d.key, d.name]));
     // 장비마다 한 줄 · 전후 값(저장값 기준 — 결정 D11 '변경 이력 전후 값').
-    const lines = (r.applied || []).map(([key, site]) => ({ user: req.user?.username, action: '장비→데이터센터 연결', target: `${nameOf.get(key) || key} [${key}]`, detail: `${label(before[key]) || '(없음)'} → ${label(site) || '(해제)'}`, ip: req.ip || '' }));
-    for (const [key, old] of r.prunedKeys || []) lines.push({ user: req.user?.username, action: '장비→데이터센터 연결 정리(장비 없음)', target: key, detail: `${label(old)} → (해제)`, ip: req.ip || '' });
+    const lines = (r.applied || []).map(([key, site]) => ({ user: req.user?.username, action: '장비→데이터센터 연결', target: `${nameOf.get(key) || key} [${key}]`, detail: `${label(before[key]) || '(없음)'} → ${label(site) || '(해제)'}`, ip: req.ip || '', ...auditChangeFields({ site: label(before[key]) || '' }, { site: label(site) || '' }) }));
+    for (const [key, old] of r.prunedKeys || []) lines.push({ user: req.user?.username, action: '장비→데이터센터 연결 정리(장비 없음)', target: key, detail: `${label(old)} → (해제)`, ip: req.ip || '', ...auditChangeFields({ site: label(old) || '' }, { site: '' }) });
     const skipped = ['malformed', 'unknownDevice', 'unknownSite', 'noCorp', 'corpMismatch'].filter((k) => r[k]).map((k) => `${k} ${r[k]}`).join(' · ');
     if (skipped) lines.push({ user: req.user?.username, action: '장비→데이터센터 연결 건너뜀', target: `${entries.length}건 요청`, detail: skipped, ip: req.ip || '' });
     if (lines.length) logAuditMany(lines);
@@ -594,13 +606,16 @@ adminRouter.put('/datacenters/device-site-assign', adminOnly, deviceSiteGate, si
   res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(body);
 });
 adminRouter.put('/datacenters/:id', adminOnly, fleetOnly, (req, res) => {
+  const dcRec = (id) => listDatacenters().find((d) => String(d.id) === String(id)) || null;
+  const prevDc = dcRec(req.params.id);
   const r = updateDatacenter(req.params.id, req.body || {});
-  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 수정', target: req.params.id, ip: req.ip || '' });
+  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 수정', target: req.params.id, ip: req.ip || '', ...(prevDc ? auditChangeFields(prevDc, dcRec(req.params.id) || r.datacenter || null) : {}) });
   res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 400).json(r);   // 73 ①
 });
 adminRouter.delete('/datacenters/:id', adminOnly, fleetOnly, (req, res) => {
+  const prevDc = listDatacenters().find((d) => String(d.id) === String(req.params.id)) || null;
   const r = removeDatacenter(req.params.id);
-  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 삭제', target: req.params.id, ip: req.ip || '' });
+  if (r.ok) logAudit({ user: req.user?.username, action: 'DataCenter 삭제', target: req.params.id, ip: req.ip || '', ...(prevDc ? auditChangeFields(prevDc, null) : {}) });
   res.status(r.ok ? 200 : r.code === 'settings-unreadable' ? 409 : 404).json(r);   // 73 ①
 });
 // DataCenter 표시 순서(vCenter 순서와 동일한 개념) — 모든 'DataCenter 선택' 목록에 적용.

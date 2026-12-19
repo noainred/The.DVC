@@ -10,7 +10,8 @@
  *     보관 파일 전부에서 찾는다(엣지 시계가 한때 앞서 있었으면 커서 줄이 앞 달 파일에 있다 — 반증 M2).
  *     그래도 못 찾으면 '커서 잃음' 으로 콘솔 · 상태에 알리고, 커서 달 이후 보관 파일 + 지금 파일을 **시각으로 거르지 않고** 되찾기(recover)로
  *     보낸다 — 중앙이 최근에 받은 줄은 원문 해시로 버린다(빠지는 것보다 겹치는 쪽).
- *   - 처음(커서 없음)에는 지금 파일 전체를 보낸다. 보관 파일(옛 달)은 엣지에 3년 남아 있으므로 첫 전송에 싣지 않는다.
+ *   - 처음(커서 없음)에는 보관 기간(3년) 안의 보관 파일 → 지금 파일 순서로 보낸다(v3.111 A13 — 예전에는 지금 파일만 보냈다).
+ *     이미 커서가 있는 옛 판 엣지는 중앙이 알려 준 firstAt 보다 앞선 보관분을 한 번 보낸다(backfillLines · 커서 bf).
  *   - 쓰는 중인 마지막 줄(줄바꿈 전)은 보내지 않는다.
  *   - 한 번에 MAX_LINES 줄 · MAX_BYTES 까지, 주기마다 MAX_BATCHES 묶음. 413 이면 묶음을 반으로 줄인다. 507(중앙 상한)이면 멈추고 다음 주기.
  * 무음 실패 금지: 결과는 `_last` 와 콘솔(같은 사유 10분에 한 번)에 남고 edgelog/spec.js 에 'push.audit' 로 등재된다.
@@ -29,6 +30,7 @@ import { registerStateFile } from '../util/stateFiles.js';
 import { classifyCentral404 } from './central404.js';
 import { EDGE_AUDIT_MAX_LINES_PER_PUSH } from '../central/edgeAudit.js';   // 줄 수 상한은 중앙 값 하나(반증 L3)
 import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
+import { AUDIT_RETENTION_DAYS } from '../audit.js';   // v3.111 A13: 첫 전송에 싣는 보관분 기간(하한 3년 — 중앙과 같은 값)
 
 const AUDIT_FILE = () => path.join(config.configDir, 'audit.ndjson');
 const ARCHIVE_DIR = () => path.join(config.configDir, 'audit-archive');
@@ -85,38 +87,86 @@ export function readCursorState() {
   const c = r.value;
   if (!c || typeof c.h !== 'string' || !/^[0-9a-f]{40}$/.test(c.h)) return { kind: 'none' };
   const w = Array.isArray(c.w) && c.w.length <= CUR_WIN && c.w.every((x) => typeof x === 'string' && /^[0-9a-f]{40}$/.test(x)) && c.w[c.w.length - 1] === c.h ? c.w : [c.h];
-  return { kind: 'ok', cursor: { h: c.h, w, at: typeof c.at === 'string' ? c.at.slice(0, 40) : '' } };
+  return { kind: 'ok', cursor: { h: c.h, w, at: typeof c.at === 'string' ? c.at.slice(0, 40) : '', ...(c.bf === 1 ? { bf: 1 } : {}), ...(typeof c.bfh === 'string' && /^[0-9a-f]{40}$/.test(c.bfh) ? { bfh: c.bfh } : {}) } };
 }
 export function readCursor() { const st = readCursorState(); return st.kind === 'ok' ? st.cursor : null; }
 function writeCursor(c) { atomicWriteFileSync(CURSOR_FILE(), JSON.stringify(c), { mode: 0o600 }); }
 
 /**
  * 보낼 줄 목록(오래된 것 먼저). 순수에 가깝게 — 파일 읽기만 한다.
+ * v3.111(A13 — 결정 D12 '보관 3년' · 설계 '법인에서 지워져도 중앙 사본은 남음'): **처음(커서 없음)에는 보관 기간(3년) 안의 보관 파일부터** 보낸다
+ *   (예전에는 지금 파일만 보내 엣지 보관 파일이 중앙에 한 번도 가지 않았다). 한 주기에 읽는 양은 max 줄까지 — 보관 파일은 한 달씩 읽고
+ *   max 를 채우면 멈춘다(more = 남은 것이 더 있다). 커서가 보관 파일에 있으면 그 달부터 이어 읽는다.
  * @param {{h:string,at:string}|null} cursor
- * @returns {Promise<{ lines:string[], from:'start'|'current'|'archive'|'time' }>}
+ * @returns {Promise<{ lines:string[], from:'start'|'current'|'archive'|'lost', more:boolean }>}
  */
-export async function pendingLines(cursor) {
-  let cur = [];
-  try { cur = completeLines(await fs.promises.readFile(AUDIT_FILE(), 'utf8')); } catch { cur = []; }
-  if (!cursor) return { lines: cur, from: 'start' };
+export const AUDIT_PUSH_PENDING_MAX = MAX_BATCHES * AUDIT_PUSH_MAX_LINES;
+const ARC_NAME_RE = /^audit-\d{4}-(?:0[1-9]|1[0-2])\.ndjson$/;
+async function readComplete(f) { try { return completeLines(await fs.promises.readFile(f, 'utf8')); } catch { return []; } }
+/** 보관 기간 안의 보관 파일 이름(오래된 달 먼저) — 그 달의 마지막 날이 기간 안인 것만. */
+async function archiveNamesInRetention(now) {
+  let names = [];
+  try { names = (await fs.promises.readdir(ARCHIVE_DIR())).filter((n) => ARC_NAME_RE.test(n)).sort(); } catch { names = []; }
+  const cut = now - AUDIT_RETENTION_DAYS * 86_400_000;
+  return names.filter((n) => Date.UTC(Number(n.slice(6, 10)), Number(n.slice(11, 13)), 1) > cut);
+}
+export async function pendingLines(cursor, { now = Date.now(), max = AUDIT_PUSH_PENDING_MAX } = {}) {
+  const cur = await readComplete(AUDIT_FILE());
+  if (!cursor) {
+    const out = [];
+    for (const n of await archiveNamesInRetention(now)) {
+      if (out.length >= max) return { lines: out.slice(0, max), from: 'start', more: true };
+      for (const l of await readComplete(path.join(ARCHIVE_DIR(), n))) out.push(l);
+    }
+    for (const l of cur) out.push(l);
+    return { lines: out.slice(0, max), from: 'start', more: out.length > max };
+  }
   const i0 = findCursor(cur, cursor);
-  if (i0 >= 0) return { lines: cur.slice(i0 + 1), from: 'current' };
-  // 지금 파일에 없다 — 보관 파일(옛 달)을 이어 붙여 찾는다. 먼저 커서 달 이후, 없으면 전부.
+  if (i0 >= 0) return { lines: cur.slice(i0 + 1, i0 + 1 + max), from: 'current', more: cur.length - (i0 + 1) > max };
+  // 지금 파일에 없다 — 보관 파일(옛 달)에서 찾는다. 먼저 커서 달 이후, 없으면 그 앞 달들(엣지 시계가 한때 앞서 있었으면 커서 줄이 앞 달 파일에 있다 — 반증 M2).
   const month = /^\d{4}-\d{2}/.test(cursor.at) ? cursor.at.slice(0, 7) : '';
   let names = [];
   try { names = (await fs.promises.readdir(ARCHIVE_DIR())).filter((n) => /^audit-\d{4}-\d{2}\.ndjson$/.test(n)).sort(); } catch { names = []; }
-  const readArc = async (ns) => { let out = []; for (const n of ns) { try { out = out.concat(completeLines(await fs.promises.readFile(path.join(ARCHIVE_DIR(), n), 'utf8'))); } catch { /* 못 읽은 달은 건너뜀 */ } } return out; };
   const after = month ? names.filter((n) => n.slice(6, 13) >= month) : [];
-  const arcAfter = await readArc(after);
-  let all = arcAfter.concat(cur);
-  let i = findCursor(all, cursor);
-  if (i >= 0) return { lines: all.slice(i + 1), from: 'archive' };
-  if (after.length < names.length) {
-    const every = (await readArc(names)).concat(cur);
-    i = findCursor(every, cursor);
-    if (i >= 0) return { lines: every.slice(i + 1), from: 'archive' };
+  const before = names.filter((n) => !after.includes(n));
+  /** names[k] 의 줄 i 다음부터 이어 모은다(그 뒤 달 파일 → 지금 파일). */
+  const collectFrom = async (k, lines, i) => {
+    const out = lines.slice(i + 1);
+    for (let j = k + 1; j < names.length && out.length <= max; j += 1) for (const l of await readComplete(path.join(ARCHIVE_DIR(), names[j]))) out.push(l);
+    if (out.length <= max) for (const l of cur) out.push(l);
+    return { lines: out.slice(0, max), from: 'archive', more: out.length > max };
+  };
+  for (const n of [...after, ...before]) {
+    const k = names.indexOf(n);
+    const ls = await readComplete(path.join(ARCHIVE_DIR(), n));
+    const i = findCursor(ls, cursor);
+    if (i >= 0) return collectFrom(k, ls, i);
   }
-  return { lines: all, from: 'lost' };
+  // 어디에도 없다 — 커서 잃음: 커서 달 이후 보관 파일 + 지금 파일을 시각으로 거르지 않고(빠지는 것보다 겹치는 쪽).
+  const out = [];
+  for (const n of after) { if (out.length > max) break; for (const l of await readComplete(path.join(ARCHIVE_DIR(), n))) out.push(l); }
+  if (out.length <= max) for (const l of cur) out.push(l);
+  return { lines: out.slice(0, max), from: 'lost', more: out.length > max };
+}
+
+/**
+ * v3.111(A13 후속 — 이미 커서가 있는 엣지의 보관분): v3.106~v3.110 엣지는 첫 전송에 지금 파일만 보냈다 — 그때 이미 보관 파일에 있던 줄은
+ *   중앙에 없다. 중앙이 응답에 실어 주는 '이 엣지에서 받은 가장 이른 작업 시각(firstAt)' 보다 **앞선** 보관 기간 안의 보관 파일 줄을 한 번 보낸다
+ *   (backfill — 같은 시각의 줄은 겹쳐 보낸다: 빠지는 것보다 겹치는 쪽). 끝나면 커서에 bf=1 을 적어 다시 하지 않는다. 진행은 bfh(마지막으로 보낸 줄 해시).
+ */
+export async function backfillLines(cursor, firstAt, { now = Date.now(), max = AUDIT_PUSH_PENDING_MAX } = {}) {
+  if (!cursor || cursor.bf === 1 || typeof firstAt !== 'string' || !firstAt) return { lines: [], done: false };
+  const all = [];
+  for (const n of await archiveNamesInRetention(now)) {
+    for (const l of await readComplete(path.join(ARCHIVE_DIR(), n))) { const a = lineAt(l); if (a && a <= firstAt) all.push(l); }
+  }
+  let start = 0;
+  if (typeof cursor.bfh === 'string' && /^[0-9a-f]{40}$/.test(cursor.bfh)) {
+    const i = findCursor(all, { h: cursor.bfh, w: [cursor.bfh] });
+    if (i >= 0) start = i + 1;
+  }
+  const rest = all.slice(start);
+  return { lines: rest.slice(0, max), done: rest.length <= max };
 }
 
 /** 묶음 자르기 — 줄 수 · 바이트 상한(한 줄이 상한보다 커도 혼자 한 묶음으로 보낸다 — 중앙이 거절하면 거절 수로 센다). */
@@ -130,6 +180,42 @@ export function takeBatch(lines, maxLines = AUDIT_PUSH_MAX_LINES, maxBytes = AUD
   return out;
 }
 
+/**
+ * v3.111(A19 — 설계 '기록 전달 실패도 표시'): 보내기 상태 — 묶음마다 함께 올려 중앙이 엣지별로 보인다(실패 · 남은 줄 · 커서 잃음 · 보관분 보내기).
+ *   실패한 주기의 사실은 다음에 붙을 때 실려 간다(실패하는 동안은 중앙이 '마지막 수신' 이 오래된 것으로 안다). 보낼 줄이 없어도 빈 묶음으로 상태를 올린다
+ *   (엣지 워커는 0건이어도 상태를 올린다 — 무음 실패 금지 규약).
+ */
+const hist = { lastOkAt: 0, lastFailAt: 0, lastFailStatus: 0, lastFailReason: '', failStreak: 0, lostAt: 0, backfill: '' };
+function statusBody(pending, more, from) {
+  return {
+    pending: Number.isInteger(pending) ? pending : null, more: !!more, from: from || '',
+    lastOkAt: hist.lastOkAt || null, lastFailAt: hist.lastFailAt || null, lastFailStatus: hist.lastFailStatus || null,
+    lastFailReason: hist.lastFailReason.slice(0, 200), failStreak: hist.failStreak, lostAt: hist.lostAt || null, backfill: hist.backfill,
+  };
+}
+let centralFirstAt = '';   // 중앙이 알려 준 '이 엣지에서 받은 가장 이른 작업 시각'(보관분 보내기 기준)
+
+/** 한 묶음 보내기 — 응답(받은 수 · 잘림 · firstAt)을 돌려준다. 실패는 던진다. */
+async function postBatch(batch, extra) {
+  const res = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/audit-report`, config.agent.name), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...agentHeaders(config.agent.name), 'X-Central-Token': config.agent.centralToken },
+    body: JSON.stringify({ v: 1, lines: batch, ...extra }),
+    timeoutMs: 30_000, retries: 1,
+  });
+  if (res.status === 404) {
+    const c = await classifyCentral404(res);
+    if (c.kind === 'no-endpoint') unsupportedUntil = Date.now() + 3_600_000;
+    throw Object.assign(new Error(c.reason), { status: 404, kind: c.kind });
+  }
+  if (res.status === 413) return { tooLarge: true };
+  let data = null;
+  try { data = await res.json(); } catch { data = null; }
+  if (!res.ok || !data?.ok) throw Object.assign(new Error(data?.reason || `HTTP ${res.status}`), { status: res.status });
+  if (typeof data.firstAt === 'string' && data.firstAt.length <= 40) centralFirstAt = data.firstAt;
+  return { data };
+}
+
 export async function pushAuditNow() {
   if (!config.agent.centralUrl) return { ok: false, reason: 'CENTRAL_URL 미설정' };
   if (!config.agent.centralToken) return { ok: false, reason: '중앙 토큰 미설정' };
@@ -139,53 +225,77 @@ export async function pushAuditNow() {
   const startedAt = Date.now();
   let sent = 0; let accepted = 0; let duplicate = 0; let rejected = 0; let maxLines = AUDIT_PUSH_MAX_LINES;
   let remaining = null;   // 실패 때 남은 줄 수(다시 읽지 않는다 — 반증 L2)
+  let more = false; let fromSeen = '';
   try {
     const cst = readCursorState();
     if (cst.kind === 'read-error') throw Object.assign(new Error(`보내기 커서 파일(audit-push-cursor.json)을 읽지 못했습니다(${cst.code}) — 권한 · 디스크를 확인하세요. 덮어쓰지 않고 이번 주기를 건너뜁니다`), { status: 0 });
     let cursor = cst.kind === 'ok' ? cst.cursor : null;
-    let { lines, from } = await pendingLines(cursor);
+    const pend = await pendingLines(cursor);
+    let { lines } = pend;
+    const { from } = pend;
+    more = pend.more; fromSeen = from;
     remaining = lines.length;
-    if (from === 'lost' && _logChange('lost', cursor?.h || '')) console.warn(`[audit-push] 마지막으로 보낸 작업 기록 줄을 엣지 파일에서 찾지 못했습니다(커서 잃음) — ${cursor?.at || '시각 모름'} 이후 보관 파일과 지금 파일 ${lines.length}줄을 겹치더라도 다시 보냅니다(중앙이 최근에 받은 줄은 버립니다)`);
+    if (from === 'lost') {
+      hist.lostAt = Date.now();
+      if (_logChange('lost', cursor?.h || '')) console.warn(`[audit-push] 마지막으로 보낸 작업 기록 줄을 엣지 파일에서 찾지 못했습니다(커서 잃음) — ${cursor?.at || '시각 모름'} 이후 보관 파일과 지금 파일 ${lines.length}줄을 겹치더라도 다시 보냅니다(중앙이 최근에 받은 줄은 버립니다)`);
+    }
     let batches = 0;
     // 커서 창(해시) — 이어 보낼 때는 지금 커서의 창이 첫 줄의 바로 앞 줄들이다. 처음 · 커서 잃음이면 앞 줄을 모르므로 비운다
     //   (모르는 앞 줄을 창에 넣으면 다음 주기에 커서를 못 찾아 '잃음' 이 되풀이된다).
     let win = (from === 'current' || from === 'archive') && cursor?.w ? cursor.w.slice() : [];
+    // 처음 보내는 엣지는 보관분까지 싣는다(A13) — 따로 보관분 보내기(backfill)가 필요 없다는 표지를 커서에 남긴다.
+    const bfKeep = from === 'start' ? { bf: 1 } : (cursor?.bf === 1 ? { bf: 1 } : (cursor?.bfh ? { bfh: cursor.bfh } : {}));
     while (lines.length && batches < MAX_BATCHES) {
       const batch = takeBatch(lines, maxLines);
-      const res = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/audit-report`, config.agent.name), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...agentHeaders(config.agent.name), 'X-Central-Token': config.agent.centralToken },
-        body: JSON.stringify({ v: 1, lines: batch, batchId: crypto.createHash('sha1').update(`${cursor?.h || ''}\n${batch.join('\n')}`).digest('hex'), ...(from === 'lost' ? { recover: true } : {}) }),
-        timeoutMs: 30_000, retries: 1,
+      const r = await postBatch(batch, {
+        batchId: crypto.createHash('sha1').update(`${cursor?.h || ''}\n${batch.join('\n')}`).digest('hex'),
+        ...(from === 'lost' ? { recover: true } : {}),
+        st: statusBody(lines.length, more, from),
       });
       batches += 1;
-      if (res.status === 404) {
-        const c = await classifyCentral404(res);
-        if (c.kind === 'no-endpoint') unsupportedUntil = Date.now() + 3_600_000;
-        throw Object.assign(new Error(c.reason), { status: 404, kind: c.kind });
-      }
-      if (res.status === 413 && maxLines > 1) { maxLines = Math.max(1, Math.floor(batch.length / 2)); continue; }
-      let data = null;
-      try { data = await res.json(); } catch { data = null; }
-      if (!res.ok || !data?.ok) throw Object.assign(new Error(data?.reason || `HTTP ${res.status}`), { status: res.status });
+      if (r.tooLarge) { if (maxLines > 1) { maxLines = Math.max(1, Math.floor(batch.length / 2)); continue; } throw Object.assign(new Error('HTTP 413 — 한 줄도 중앙 본문 상한을 넘습니다'), { status: 413 }); }
+      const { data } = r;
       // 중앙이 상한으로 잘라 받았으면(truncated) 받은 만큼만 커서를 옮긴다(반증 L3 — 묶음 끝으로 옮기면 잘린 줄을 잃었다).
       const took = Math.max(0, batch.length - Math.max(0, Number(data.truncated) || 0));
-      if (!took) throw Object.assign(new Error('중앙이 한 줄도 받지 않았습니다(줄 수 상한 불일치)'), { status: res.status });
+      if (!took) throw Object.assign(new Error('중앙이 한 줄도 받지 않았습니다(줄 수 상한 불일치)'), { status: 413 });
       sent += took;
       accepted += Number(data.accepted) || 0; duplicate += Number(data.duplicate) || 0; rejected += Number(data.rejected) || 0;
       win = win.concat(lines.slice(0, took).map(lineHash)).slice(-CUR_WIN);
-      cursor = { h: win[win.length - 1], w: win, at: lineAt(lines[took - 1]) };
+      cursor = { h: win[win.length - 1], w: win, at: lineAt(lines[took - 1]), ...bfKeep };
       writeCursor(cursor);
       lines = lines.slice(took);
       remaining = lines.length;
     }
-    last = { at: Date.now(), ms: Date.now() - startedAt, ok: true, status: 200, sent, accepted, duplicate, rejected, pending: lines.length, from, reason: '' };
+    // 보낼 줄이 없던 주기 — 빈 묶음으로 상태만 올린다(중앙이 '살아 있음 · 남은 줄 0' 을 안다 · firstAt 을 받는다).
+    if (!batches) { await postBatch([], { st: statusBody(0, false, from) }); batches += 1; }
+    // A13 후속: 커서가 예전 판에서 온 엣지(bf 없음)는 중앙에 없는 보관분을 한 번 보낸다 — 남은 묶음 예산 안에서.
+    if (cursor && cursor.bf !== 1 && centralFirstAt && !lines.length && batches < MAX_BATCHES) {
+      const bfl = await backfillLines(cursor, centralFirstAt);
+      let bl = bfl.lines;
+      hist.backfill = bl.length ? 'running' : 'done';
+      while (bl.length && batches < MAX_BATCHES) {
+        const batch = takeBatch(bl, maxLines);
+        const r = await postBatch(batch, { batchId: crypto.createHash('sha1').update(`bf\n${batch.join('\n')}`).digest('hex'), backfill: true, st: statusBody(0, false, 'backfill') });
+        batches += 1;
+        if (r.tooLarge) { if (maxLines > 1) { maxLines = Math.max(1, Math.floor(batch.length / 2)); continue; } throw Object.assign(new Error('HTTP 413 — 보관분 한 줄이 중앙 본문 상한을 넘습니다'), { status: 413 }); }
+        const took = Math.max(0, batch.length - Math.max(0, Number(r.data.truncated) || 0));
+        if (!took) throw Object.assign(new Error('중앙이 보관분을 한 줄도 받지 않았습니다'), { status: 413 });
+        sent += took; accepted += Number(r.data.accepted) || 0;
+        cursor = { ...cursor, bfh: lineHash(bl[took - 1]) };
+        writeCursor(cursor);
+        bl = bl.slice(took);
+      }
+      if (!bl.length && bfl.done) { cursor = { h: cursor.h, w: cursor.w, at: cursor.at, bf: 1 }; writeCursor(cursor); hist.backfill = 'done'; }
+    }
+    hist.lastOkAt = Date.now(); hist.failStreak = 0;
+    last = { at: Date.now(), ms: Date.now() - startedAt, ok: true, status: 200, sent, accepted, duplicate, rejected, pending: lines.length, more: lines.length > 0 || more, from, reason: '' };
     if (rejected && _logChange('rejected', String(rejected))) console.warn(`[audit-push] 중앙이 작업 기록 ${rejected}줄을 형식 오류로 받지 않았습니다(엣지 파일에는 남아 있습니다)`);
     return { ...last };
   } catch (e) {
     const pending = remaining;
-    last = { at: Date.now(), ms: Date.now() - startedAt, ok: false, status: e?.status || 0, sent, accepted, duplicate, rejected, pending, reason: String(e?.message || e).slice(0, 300) };
-    if (_logChange('push', `${last.status} ${last.reason}`)) console.warn(`[audit-push] 중앙으로 작업 기록을 보내지 못했습니다(남은 ${pending ?? '?'}줄은 엣지에 그대로 있고 다음 주기에 이어 보냅니다): ${last.status ? `HTTP ${last.status} — ` : ''}${last.reason}`);
+    hist.lastFailAt = Date.now(); hist.lastFailStatus = Number(e?.status) || 0; hist.lastFailReason = String(e?.message || e).slice(0, 200); hist.failStreak += 1;
+    last = { at: Date.now(), ms: Date.now() - startedAt, ok: false, status: e?.status || 0, sent, accepted, duplicate, rejected, pending, more, from: fromSeen, reason: String(e?.message || e).slice(0, 300) };
+    if (_logChange('push', `${last.status} ${last.reason}`)) console.warn(`[audit-push] 중앙으로 작업 기록을 보내지 못했습니다(남은 ${pending ?? '?'}줄${more ? ' 이상' : ''}은 엣지에 그대로 있고 다음 주기에 이어 보냅니다): ${last.status ? `HTTP ${last.status} — ` : ''}${last.reason}`);
     return { ...last };
   } finally {
     running = false;
@@ -200,6 +310,7 @@ export function auditPushStatus() {
     intervalMs: INTERVAL_MS,
     unsupportedUntil: unsupportedUntil || null,
     last,
+    history: { ...hist },   // v3.111 A19: 최근 성공 · 실패 · 연속 실패 · 커서 잃음 · 보관분 보내기(중앙에도 같은 값을 올린다)
   };
 }
 
@@ -215,4 +326,4 @@ export function startAuditPush() {
   console.log(`[audit-push] 작업 기록 중앙 보내기 시작 → ${config.agent.centralUrl} (${Math.round(INTERVAL_MS / 1000)}초 주기)`);
 }
 
-export function _resetAuditPushForTest() { running = false; unsupportedUntil = 0; last = null; if (timer) { clearInterval(timer); timer = null; } }
+export function _resetAuditPushForTest() { running = false; unsupportedUntil = 0; last = null; centralFirstAt = ''; Object.assign(hist, { lastOkAt: 0, lastFailAt: 0, lastFailStatus: 0, lastFailReason: '', failStreak: 0, lostAt: 0, backfill: '' }); if (timer) { clearInterval(timer); timer = null; } }

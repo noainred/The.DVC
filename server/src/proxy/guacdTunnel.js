@@ -25,6 +25,7 @@ export const GUAC_WS_MAX_PAYLOAD = 4 * 1024 * 1024;
 import { resolveTokenUser } from '../auth/auth.js';
 import { getMapping, touchMapping, mappingProxyOf } from './registry.js';
 import { consumeRdpTicket } from './rdpTicket.js';
+import { auditRemote, upgradeIp } from './remoteAudit.js';   // v3.111 A9: 원격 콘솔 연결 기록(대상 · 결과)
 import { config } from '../config.js';
 // WS 매핑 소유·scope 재검사 공용(v2.322) + 사용자 판정·열린 세션 재검증 공용(2026-10-09 S-04 — SSH 게이트웨이와 **같은 함수**).
 //   remoteUserIssue = 토큰 무효는 401, OTP 등록 전 세션·데모 계정·원격 접속 권한 없음은 403(판정 본문은 sshGateway.js 에 하나만 둔다).
@@ -204,26 +205,32 @@ export function attachRdpGateway(server) {
       // OTP 등록 전 세션·데모 계정·remote.access 없음 — WS 업그레이드는 requireEnrolled 미들웨어를 타지 않는다.
       // 판정은 SSH 게이트웨이·열린 연결 재검증과 같은 함수다(S-04).
       const deny = remoteUserIssue(user);
-      if (deny) { socket.write(`HTTP/1.1 ${deny.status} ${deny.status === 401 ? 'Unauthorized' : 'Forbidden'}\r\n\r\n`); return socket.destroy(); }
+      if (deny) {
+        auditRemote({ kind: 'rdp', phase: 'upgrade', user, mappingId: url.searchParams.get('mappingId') || '', result: 'denied', status: deny.status, reason: String(deny.code || '').slice(0, 120), ip: upgradeIp(req) });
+        socket.write(`HTTP/1.1 ${deny.status} ${deny.status === 401 ? 'Unauthorized' : 'Forbidden'}\r\n\r\n`); return socket.destroy();
+      }
     }
-    wss.handleUpgrade(req, socket, head, (ws) => handle(ws, url.searchParams, user, token));
+    const ip = upgradeIp(req);
+    wss.handleUpgrade(req, socket, head, (ws) => handle(ws, url.searchParams, user, token, ip));
   });
 }
 
-function handle(ws, params, user, token = null) {
+function handle(ws, params, user, token = null, ip = '') {
   const m = rdpDeps.getMapping(params.get('mappingId'));
-  if (!m || m.protocol !== 'rdp') { safeWsClose(ws, 1011, 'rdp mapping not found'); return; }
+  let account = '';
+  const ra = (result, status, reason) => auditRemote({ kind: 'rdp', phase: 'connect', user, mapping: m || null, mappingId: params.get('mappingId') || '', result, status, reason, account, ip });
+  if (!m || m.protocol !== 'rdp') { ra('fail', 404, 'RDP 매핑 없음'); safeWsClose(ws, 1011, 'rdp mapping not found'); return; }
   // v2.322: 소유·scope 재검사(SSH 게이트웨이와 동일 — 범위 밖/타인 매핑 차단).
   const issue = mappingAccessIssue(user, m);
   // v2.731(A5-02·A1-03): SSH 게이트웨이와 같은 사유 코드 — 브라우저 Guacamole 터널은 닫힘 사유를 상태 메시지로 넘기고 화면이 그것으로 문구를 고른다.
-  if (issue) { safeWsClose(ws, 1011, 'mapping-denied'); return; }
+  if (issue) { ra('denied', 403, String(issue).slice(0, 120)); safeWsClose(ws, 1011, 'mapping-denied'); return; }
   // 76회차 F3: 매핑의 중계가 지워졌으면 열지 않는다 — 기본 프록시 + 같은 공개 포트는 다른 매핑의 대상이다(티켓 자격증명을 보내기 전 · 소비하기 전에 닫는다).
   const proxy = mappingProxyOf(m);
-  if (!proxy) { safeWsClose(ws, 1011, 'mapping-proxy-gone'); return; }
+  if (!proxy) { ra('fail', 409, '중계 서버 없음'); safeWsClose(ws, 1011, 'mapping-proxy-gone'); return; }
   // 79회차: 동시 세션 상한(전체 · 계정당 — SSH 와 같은 값) — 티켓을 소비하기 전에 닫는다(사용자가 티켓을 다시 받지 않아도 되게).
-  { const cap = rdpSessionCapIssue(user); if (cap) { safeWsClose(ws, 4429, cap); return; } }
+  { const cap = rdpSessionCapIssue(user); if (cap) { ra('denied', 429, String(cap).slice(0, 120)); safeWsClose(ws, 4429, cap); return; } }
   touchMapping(m.id); // reset the 1-day ephemeral expiry clock on use
-  if (!proxy.guacd?.host) { safeWsClose(ws, 1011, 'guacd not configured'); return; }
+  if (!proxy.guacd?.host) { ra('fail', 409, 'guacd 미설정'); safeWsClose(ws, 1011, 'guacd not configured'); return; }
 
   const host = proxy.proxyHost || m.targetHost;
   const port = proxy.proxyHost ? m.publicPort : m.targetPort;
@@ -233,7 +240,8 @@ function handle(ws, params, user, token = null) {
   const tk = consumeRdpTicket(params.get('ticket'), { user: user?.username || '' });   // 19회차 A-11: 발급자만
   // ⚠ WS close 사유는 UTF-8 123바이트 상한 — 예전 한글 문구(약 140바이트)는 ws.close 가 RangeError 를 던져
   //   연결이 닫히지 않은 채 남았다. safeWsClose 가 글자 경계에서 자른다(2026-10-09 S-04 작업 중 확인).
-  if (!tk) { safeWsClose(ws, 1011, 'RDP 접속 티켓이 필요합니다(POST /api/remote/rdp-ticket)'); return; }
+  if (!tk) { ra('denied', 401, 'RDP 접속 티켓 없음 · 만료 · 다른 사용자'); safeWsClose(ws, 1011, 'RDP 접속 티켓이 필요합니다(POST /api/remote/rdp-ticket)'); return; }
+  account = tk.username != null ? String(tk.username).slice(0, 64) : '';
   const releaseSlot = takeRdpSlot(user);   // 79회차: 여기부터 센다(아래 close · error 셋이 한 번 푼다)
   const cred = (k) => (tk[k] != null ? String(tk[k]) : '');
   const settings = {
@@ -285,6 +293,7 @@ function handle(ws, params, user, token = null) {
         buf = buf.slice(inst.end);
       } else if (inst.opcode === 'ready') {
         ready = true;
+        ra('ok');
         guacd.setTimeout(0); // 핸드셰이크 완료 — 연결 타임아웃 해제(정상 세션은 오래 유휴 가능)
         // forward 'ready' + anything buffered after it to the browser client — 76회차 F1: 뒤에 붙은 잘린 명령은 다음 조각과 이어 보낸다
         const rest = buf;
@@ -294,6 +303,7 @@ function handle(ws, params, user, token = null) {
       } else if (inst.opcode === 'error') {
         // guacd가 핸드셰이크 중 error를 보내면(연결 실패 등) 조용히 무시하면 ws가 영영 hang한다.
         // 브라우저에 알리고 종료한다.
+        ra('fail', 502, `guacd 오류: ${String((inst.args && inst.args[0]) || 'error').slice(0, 120)}`);
         safeWsClose(ws, 1011, `guacd: ${(inst.args && inst.args[0]) || 'error'}`);
         try { guacd.destroy(); } catch { /* */ }
         return;
@@ -308,7 +318,7 @@ function handle(ws, params, user, token = null) {
     }
   });
 
-  guacd.on('error', (err) => { safeWsClose(ws, 1011, `guacd: ${err.message}`); });
+  guacd.on('error', (err) => { if (!ready) ra('fail', 502, `guacd 연결 실패: ${String(err?.message || err).slice(0, 120)}`); safeWsClose(ws, 1011, `guacd: ${err.message}`); });
   guacd.on('close', () => { releaseSlot(); session.release(); try { ws.close(); } catch { /* */ } });
 
   ws.on('message', (msg) => {

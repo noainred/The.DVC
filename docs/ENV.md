@@ -78,7 +78,7 @@
 | `ASSET_MAIL_XLSX_TIMEOUT_MS` | `300000` |  | assetmail/tableXlsx.js |
 | `ASSET_MAIL_XLSX_WORKER` | `'1'` |  | assetmail/tableXlsx.js |
 | `AUDIT_MAX` | `20000` |  | audit.js |
-| `AUDIT_RETENTION_DAYS` | `1095` |  | audit.js |
+| `AUDIT_RETENTION_DAYS` |  |  | audit.js |
 | `AUTH_ENABLED` | `기본 적용('false' 로 끄기)` | ✅ | config.js |
 | `AUTH_SECRET` | `''` | ✅ | config.js |
 | `AUTH_TOKEN_TTL` | `'8h'` | ✅ | config.js |

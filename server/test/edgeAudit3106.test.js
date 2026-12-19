@@ -298,7 +298,8 @@ test('내보내기 기록(D11 남긴 것) — /api/insights · /api/capacity 는
     assert.match(fs.readFileSync(AUD, 'utf8'), /"result":"denied","status":"403"/);
   } finally { s.close(); }
   const idx = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
-  assert.match(idx, /app\.use\('\/api\/insights',[^\n]*auditSensitiveReadMiddleware, insightsRouter\)/);
+  // v3.111(A3): /api/insights 는 쓰기도 덮는 auditRouteOwnedMiddleware(같은 내보내기 판정 + 쓰기 · 실패 · 거부 — test/auditCoverage3111).
+  assert.match(idx, /app\.use\('\/api\/insights',[^\n]*auditRouteOwnedMiddleware, insightsRouter\)/);
   assert.match(idx, /app\.use\('\/api\/capacity',[^\n]*auditSensitiveReadMiddleware, capacityRouter\)/);
   const { RUNTIME_STATE_NAMES } = await import('../src/backup/service.js');
   assert.ok(RUNTIME_STATE_NAMES.has('audit-push-cursor.json'), '1분마다 쓰는 커서는 설정 변경 백업을 깨우지 않는다');

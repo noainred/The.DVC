@@ -71,7 +71,7 @@ export function SshConsole({ mapping, initialCreds, onCreds, onHostname }) {
       // 132회차: 세션 토큰을 WS 주소에 싣지 않는다(상위 프록시 액세스 로그 · 브라우저 기록에 남는다) — 접속(재시도 · 복제 포함)마다
       //   1회용 티켓을 새로 받아 주소에는 그 ID 만 싣는다. 못 받으면 접속하지 않고 사유를 보인다(토큰을 싣는 폴백은 없다).
       let wst = '';
-      try { wst = await requestWsTicket(postJson); }
+      try { wst = await requestWsTicket(postJson, mapping.id); }
       catch (e) {
         if (attempt !== attemptRef.current) return;
         const why = wsTicketFailText(e);
@@ -222,7 +222,7 @@ export function RdpConsole({ mapping, active, initialCreds, onCreds }) {
     // 132회차: 같은 응답의 WS 티켓(wst)이 세션 토큰을 대신한다 — 연결 쿼리에 토큰을 싣지 않는다. 접속할 때마다 새로 받는다.
     let ticket = '';
     let wst = '';
-    try { const r = await postJson('/remote/rdp-ticket', { username: creds.username, password: creds.password, domain: creds.domain }); ticket = r?.ticket || ''; wst = wsTicketOf(r); }
+    try { const r = await postJson('/remote/rdp-ticket', { username: creds.username, password: creds.password, domain: creds.domain, mappingId: mapping.id }); ticket = r?.ticket || ''; wst = wsTicketOf(r); }
     catch (e) { setStatus(`티켓 발급 실패: ${e?.message || e} — 다시 시도하세요.`); return; }
     if (!ticket) { setStatus('접속 티켓을 발급받지 못했습니다 — 다시 시도하세요.'); return; }
     if (!wst) { setStatus('접속 티켓을 발급받지 못했습니다 — 화면을 새로고침한 뒤 다시 시도하세요.'); return; }

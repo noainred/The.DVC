@@ -1060,6 +1060,9 @@
     한 달 파일 상한(EDGE_AUDIT_MONTH_MAX_BYTES) 507 + 색인 full 표지 + 콘솔 · 정리는 전 엣지 최근 달 기준 시계 의심.
   - 남긴 것(타협): 엣지 쪽 보내기 대기(보관 파일 포함 3년)는 별도 용량 상한이 없다(D9 '기간+용량' 의 용량 축은 엣지 audit.js 줄 수 상한 + 보관 3년이 대신한다) ·
     중앙 재시작 직후 응답을 잃은 묶음은 중복으로 남을 수 있다(묶음 id 기억이 메모리) · 세 줄이 통째로 같은 묶음이 되풀이되면 커서가 모호하다 · 엣지 기록 내려받기(D11 민감 조회 기록 대상)는 아직 없다.
+  - (v3.111 작업 기록 설계 정렬 — 상세 `docs/rules/security-api.md` v3.111) 엣지 줄의 이음(prev) 대조 · 끊김(brk) · 새로 시작(rst) · 커서 잃음(lost) 엣지별 경고 · 첫 전송에 보관 기간 안 보관 파일 ·
+    예전 판 커서 엣지의 보관분 한 번 보내기(backfill — firstAt 응답 기준 · bf 표지) · 묶음마다 보내기 상태(st)와 빈 묶음 · 법인별 묶어 보기(`central/edgeAuditCorp.js`) · 새 칸(전 · 후 값 · 사유 · 묶음 · 합친 기록)의 중앙 정제 화이트리스트.
+    회귀 `server/test/edgeAuditChain3111.test.js`.
 - **(v3.107.0 vCenter 법인 전환 1단계 — 시안 `docs/design/corp-federation-vcenter` · 사용자 컨펌 2026-12-19 '추천대로 Opus 로 1단계 구현' · V1~V8 추천대로) 엣지 vCenter 등록 요약**
   (엣지 `agent/vcRegistryPush.js` · 중앙 `central/edgeVcRegistry.js` · 수신 `POST /api/central/vc-registry-report` · 조회 `GET/DELETE /api/admin/vcenter-edge-registry` · 화면 `#/settings/vcenter-admin` '법인 등록분 대조' · 회귀 `edgeVcRegistry3107`):
   - 엣지는 5분마다(VC_REGISTRY_PUSH_INTERVAL_MS) 자기 vcenters.json 의 **요약만** 보낸다 — id · 이름 · 주소(스킴+호스트, 계정 · 경로 · 질의 버림) · 켜짐 · 점검중 · 위치(도시 · 나라 · 좌표).

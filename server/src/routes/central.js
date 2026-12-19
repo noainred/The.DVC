@@ -683,7 +683,8 @@ centralRouter.post('/audit-report', requireCentral(), async (req, res) => {
   try {
     const { ingestEdgeAudit } = await import('../central/edgeAudit.js');
     const b = req.body;
-    const r = ingestEdgeAudit(req.centralAuth.agent, lines, Date.now(), { batchId: typeof b.batchId === 'string' ? b.batchId.slice(0, 40) : '', recover: b.recover === true });
+    // v3.111: backfill(옛 판 엣지의 보관분 한 번 보내기 — A13) · st(엣지 보내기 상태 — A19, 중앙이 정제한다). 빈 lines 는 상태만 올리는 묶음이다.
+    const r = ingestEdgeAudit(req.centralAuth.agent, lines, Date.now(), { batchId: typeof b.batchId === 'string' ? b.batchId.slice(0, 40) : '', recover: b.recover === true, backfill: b.backfill === true, st: b.st });
     res.locals.ingestSummary = { rows: r.accepted || 0 };
     if (!r.ok) return res.status(r.code === 'full' ? 507 : 400).json(r);
     res.json(r);

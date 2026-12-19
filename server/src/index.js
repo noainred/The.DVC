@@ -45,7 +45,7 @@ import { recordReject, REJECT_KIND } from './central/ingestReject.js';
 import { rolePermissionSet } from './auth/permissions.js';
 import { scopedVcenterIds } from './auth/scope.js';
 import { pruneMockInventory } from './central/inventory.js';
-import { auditMiddleware, auditSensitiveReadMiddleware } from './audit.js';
+import { auditMiddleware, auditSensitiveReadMiddleware, auditRouteOwnedMiddleware, auditEarlyMiddleware } from './audit.js';
 import { upgradeRouter } from './routes/upgrade.js';
 import { upgradeManager } from './upgrade/manager.js';
 import { setShutdownHandler } from './upgrade/upgrade.js';   // v2.604 TIM2604-01: 업그레이드 재시작도 정상 종료 경로로
@@ -348,6 +348,9 @@ app.use(compression());
 //   그 래퍼가 한 번도 불리지 않는다(14회차 W14-1 재현: 13회차 판은 실제 서버에서 머리가 한 번도 붙지 않아 지속 503 을 웹이 세 번 요청했다).
 //   라우터보다 뒤로 옮기면 그 앞 라우터의 지속 503 이 머리 없이 나간다. res.json 을 바꾸는 미들웨어를 새로 들이면 이것보다 앞에 둘 것(test/persistent503Header.test.js ④ ⑤).
 app.use(persistent503Header());
+// v3.111(작업 기록 설계 정렬 A4 · A5): 감사 미들웨어에 닿기 **전에** 끝난 변경 요청 · 민감 조회의 거부 · 실패(인증 401 · OTP 미등록 403 · 마운트 권한 403 ·
+//   아래 전역 요청 제한 429 · 본문 파서 400 · 413)를 남긴다 — 그래서 요청 제한 **앞**이다. 감사 미들웨어까지 간 요청은 그쪽이 남긴다(두 줄 없음).
+app.use(auditEarlyMiddleware);
 app.use(rateLimit({ skip: (req) => {
   // 48회차 F3(재현): express 라우팅은 대소문자를 가리지 않는다 — '/API/...' 가 제한을 건너뛰고 같은 라우트에 닿았다(v2.506 toolGate 와 같은 갈래).
   const p = String(req.path || '').toLowerCase();
@@ -557,7 +560,7 @@ app.use('/api/central', centralRouter);                // token-gated agent<->ce
 app.use('/api/v1', publicApiRouter);
 app.use('/dl', dlSourceRouter);                        // 중앙 업그레이드 소스(versions.json + 번들, 공개)
 app.use('/metrics', metricsExportRouter);              // Prometheus/OTel 익스포터(선택 토큰)
-app.use('/api/auth', authRouter);                      // public: login / config / me
+app.use('/api/auth', auditRouteOwnedMiddleware, authRouter); // public: login / config / me · v3.111 A3: 쓰기 감사(라우트가 남긴 요청은 성공 줄을 더하지 않는다 · 로그인은 라우트가 전부 남긴다)
 // auditMiddleware 필수(감사): /api/upgrade 는 '함대 전체를 새 버전으로 교체'하는 권능이라
 // 감사 추적이 가장 필요한 라우터인데 v2.399 까지 빠져 있었다(admin·remote 만 걸려 있었음).
 // 미들웨어는 2xx 상태변경 요청만 기록하므로 조회 트래픽에는 영향이 없다.
@@ -567,7 +570,7 @@ app.use('/api/remote', authMiddleware, requireEnrolled, auditMiddleware, remoteR
 // requirePerm('insights'): 기능 권한을 서버에서 강제(v2.289 #7). 과거엔 authMiddleware+requireEnrolled
 // 만이라 'insights' 권한 없는 계정도 API 직접 호출이 가능했다(프론트 메뉴만 숨김). CLAUDE.md
 // '기능 권한은 서버가 진실의 원천' 규칙 적용. admin 은 항상 전 권한.
-app.use('/api/insights', authMiddleware, requireEnrolled, requirePerm('insights'), auditSensitiveReadMiddleware, insightsRouter); // FinOps·이상탐지·예측·보안·토폴로지·인시던트·ChatOps
+app.use('/api/insights', authMiddleware, requireEnrolled, requirePerm('insights'), auditRouteOwnedMiddleware, insightsRouter); // FinOps·이상탐지·예측·보안·토폴로지·인시던트·ChatOps
 // v2.506(감사 S1 N-2): `requirePerm('svcmon')` 추가. 예전에는 authMiddleware+requireEnrolled 만
 // 있어 **로그인한 아무 계정이나** `GET /api/svcmon/state?limit=2000` 으로 전 법인 감시 대상의
 // host(내부 IP/FQDN)·점검 포트·경로를 전량 페이징할 수 있었다(`/edges` 는 각 법인 엣지의 관측

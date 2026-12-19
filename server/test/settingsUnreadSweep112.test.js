@@ -404,7 +404,7 @@ test('C 삭제 호출부 12곳: 409(등록부 읽기 오류 · 사용 중) · 40
     ['views/tools/SanSwitchTool.jsx', /requireChanged\(await delJson\(`\/tools\/sanswitch\/devices\/\$\{r\.id\}`\)\); await load\(\); setMsg\('삭제되었습니다\.'\);/,
       'routes/api/sanSwitch.js', /api\.delete\('\/tools\/sanswitch\/devices\/:id'[^\n]*\n\s*const refused = registryWriteRefusal\(\);[^\n]*\n\s*if \(refused\) return res\.status\(409\)\.json\(refused\);/],
     ['views/tools/PduTool.jsx', /requireChanged\(await delJson\(`\/tools\/pdu\/devices\/\$\{encodeURIComponent\(d\.id\)\}`\)\); await load\(\);/,
-      'routes/api/pdu.js', /api\.delete\('\/tools\/pdu\/devices\/:id'[\s\S]{0,260}res\.status\(r\.ok \? 200 : \(r\.status \|\| 404\)\)\.json\(r\);/],
+      'routes/api/pdu.js', /api\.delete\('\/tools\/pdu\/devices\/:id'[\s\S]{0,420}res\.status\(r\.ok \? 200 : \(r\.status \|\| 404\)\)\.json\(r\);/],
     ['views/tools/StorageMonTool.jsx', /requireChanged\(await delJson\(`\/tools\/storage\/devices\/\$\{encodeURIComponent\(r\.id\)\}`\)\); await load\(\);/,
       'routes/api/storageMon.js', /api\.delete\('\/tools\/storage\/devices\/:id'[^\n]*\n\s*const refused = registryWriteRefusal\(\);[^\n]*\n\s*if \(refused\) return res\.status\(409\)\.json\(refused\);/],
     ['views/tools/BmStorageTool.jsx', /requireChanged\(await delJson\(`\/tools\/bm-storage\/servers\/\$\{encodeURIComponent\(s\.id\)\}`\)\); refresh\(\);/,
