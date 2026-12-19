@@ -204,12 +204,16 @@ test('C8 · S-I4 — 멈춤은 껐다 켜도 남는다 · 끄는 중은 꺼짐�
   assert.equal(e3.state, 'stopped');
   // S-I4: close 가 오지 않는 작업자 — shutdown 은 상한 안에 풀린다(false = 끝난 것을 확인하지 못했다)
   const f3 = fakeFork();
-  const s3 = createSupervisor({ log: quiet, fork: f3.fork, stopKillMs: 60, onLog: () => {}, echo: () => {} });
+  // 끄기 확인 상한(stopConfirmMs 기본 5초)은 길게 — 그것도 결국 false 로 풀리므로, 짧으면 shutdown 의 상한을 빼도 아래 경주가 맞는다(변이 확인 2026-12-19).
+  const s3 = createSupervisor({ log: quiet, fork: f3.fork, stopKillMs: 60, stopConfirmMs: 600_000, onLog: () => {}, echo: () => {} });
   s3.ensure('z'); f3.last().ready();
   const t0 = Date.now();
-  assert.equal(await s3.shutdown(), false);
-  const CAP_MS = 2_400;   // stopKillMs + 감독의 종료 상한(1.5초) + 여유 — 끝없이 기다리는 회귀(수십 초 이상)와 확실히 갈린다
-  assert.ok(Date.now() - t0 < CAP_MS, `붙잡히지 않는다(${Date.now() - t0}ms)`);
+  // 상한(stopKillMs + 1.5초 ≈ 1.6초)으로 풀리는지를 본다 — 끝없이 기다리는 회귀는 30초 경주에서 'hang' 이 된다.
+  //   재는 시간을 2.4초로 좁히면 바쁜 러너에서 타이머가 늦게 돌아 흔들린다(반증 2026-12-19 — 여유 840ms). 갈라야 할 것은 '풀린다 / 붙잡힌다' 다.
+  const HANG_MS = 30_000;
+  let hangTimer = null;
+  const got = await Promise.race([s3.shutdown(), new Promise((r) => { hangTimer = setTimeout(() => r('hang'), HANG_MS); })]).finally(() => clearTimeout(hangTimer));
+  assert.equal(got, false, `붙잡히지 않는다(${Date.now() - t0}ms)`);
   assert.deepEqual(f3.last().killed, ['SIGTERM', 'SIGKILL']);
 });
 

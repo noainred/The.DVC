@@ -1,7 +1,7 @@
 # 수집 작업자(`server/src/collectWorker/`) 불변조건
 
 > 설계 `docs/design/multi-process/`(2026-12-16 — 원칙 컨펌 '작업자 = 이 포탈의 폴러를 프로세스 밖으로' · 공통 결정 6개 '그대로 진행해').
-> 회귀 `server/test/collectWorker{Supervisor,Vcenter,Readonly,Tls}.test.js`(실제 작업자 프로세스를 띄워 본다). 되돌리지 말 것.
+> 회귀 `server/test/collectWorker{Supervisor,Vcenter,Readonly,Tls,Ping1219}.test.js`(실제 작업자 프로세스를 띄워 본다). 되돌리지 말 것.
 
 - **작업자는 수집만 한다**(접속 · 응답 해석). 적재(이력 · 판정 · 알림 · 캐시)는 결과를 받은 **포탈이 지금 폴러가 쓰는 것과 같은 함수로** 한다 —
   작업자를 '작은 엣지' 로 만들지 말 것(설계 §2-5 · §10).
@@ -34,22 +34,12 @@
 - 포탈 종료(`index.js gracefulExit`)는 `supervisor.shutdown()` 으로 작업자가 끝난 것을 확인하고 나간다.
 - **v3.98.0 에서 열었다**. 비상용 끄기 `COLLECT_WORKERS_DISABLE=1`(켜기 409 `cannot-locked` · 띄우지 않음).
   **켜짐에는 판(`rev` — `settings.js ENABLE_REV`)이 있다**: 화면에서 켤 때만 적히고, 판이 낮은 켜짐(잠긴 판에서 손으로 적은 것)은 꺼진 것으로 읽는다 — 판을 올리는 순간 저절로 뜨지 않게.
-- **1단계 점검에서 고친 것 — 되돌리지 말 것**(회귀 `collectWorkerStage1Fix` · `collectWorkerTls` · `collectWorkerRoute` · 웹 `collectWorkerText` · `CollectWorkers.test`):
-  - 통로: 보내기는 **`sendTo`(콜백) 하나**('error' 는 `on` 으로 계속 듣는다 — 듣는 곳이 없으면 포탈이 죽는다) ·
-    결과는 **JSON 값 그대로** — 작업자가 보내기 전에 `checkResult`(옮길 수 없는 값 Map · Date … · 크기 128MB 는 같은 순회에서 어림 — 두 번 문자열로 만들지 않는다) · 인자도 보내기 전에 본다(`WORKER_BAD_ARGS`).
-  - 일: 끝나면(성공 · 실패) 그 일의 신호를 끊는다 · **끝나는 중에는 결과를 보내지 않는다** ·
-    준비를 기다린 뒤 중단을 다시 본다.
-  - 상태: **끄는 중은 '꺼짐' 이 아니다**(`whenReady` 가 '준비됨' 보다 먼저 본다 — not-ready) · 멈춤(halted)은 stop + ensure 로 풀리지 않는다(`haltedAt` — resume 만) · 요청한 끝남(`stopping`)은 죽음으로 세지 않는다 ·
-    shutdown 은 상한 안에 풀린다(close 가 안 와도).
-  - 작업자 장애 ≠ vCenter 장애: 배분이 오류에 유예 표지를 달고(`WORKER_FAULT_GRACE_MS` 5분 — 처음 난 때부터) store 는 그 안에서 직전 값을 **'오래됨'(`staleBy:'collect-worker'`)** 으로 둔다('연결 실패' 가 아니다). 넘기면 실패로.
-  - 적재(포탈): 결과 정제(`sanitizeWorkerData` — 객체만 · 이 vCenter 것만 · id 강제) · 파생 알람의 발생 시각은 포탈이 다시 찍는다(`restampWorkerAlarms`) · 한 번도 읽지 못한 vcinfo 종류가 포탈의 값을 지우지 않는다 ·
-    한 vCenter 의 상태를 직접 읽는 화면은 `statusViewOf`(작업자 줄 포함) · 넘긴(돌아온) 순간 포탈의 증분 세션을 닫는다.
-  - 작업자 쪽: GPU 강제 표지는 **참조 수** · 지킬 캐시 목록(known)은 점검중 · 비활성 vCenter 도(마지막 작업자) · 끝날 때 증분 세션 로그아웃(`onWorkerLeave` — 시한 안) ·
-    SOAP 해석 스레드는 작업자마다 2 · 환경에서 `UPGRADE_EDGES`(값 안에 토큰)도 뺀다. **환경 가림은 위생이지 격리가 아니다**(같은 계정 — `/proc/<부모>/environ`).
-  - 포탈 로그: 작업자의 stdout · stderr 는 **pipe** 로 받아 `logbuffer.pushLog` + 포탈 표준 출력에(수준은 작업자의 틀 그대로 · Node 의 `--allow-worker` 경고 두 줄만 거른다 · 줄 길이 · 창마다 줄 수 상한).
-  - 물음 · 알림: `tls-judge` 는 **그 작업자가 맡은 접속처(host · port) · 하위 시스템('vcenter')** 만(`notes.js` — 범위 밖은 거절 = 닫힘 · 포트는 수 형만) · 감사 알림의 user 는 늘 system · 표지는 세부의 **앞** · 작업자마다 줄 예산 ·
-    상한을 연달아(`TALK_KILL_WINDOWS`) 넘기면 그 작업자를 끝낸다 · 판정을 기다리는 동안 닫힌 소켓은 넘기지 않는다(`tlsTrust` settle).
-  - 화면: '오래됨' 판정은 서버가 vCenter 별 주기로 줄마다(`statusView LATE_FACTOR`) · 연결한 적 없는 vCenter 의 수는 null · 서버 문구에도 조사 병기 없음(화면에 그대로 실린다).
+- **1단계 점검에서 고친 것 — 되돌리지 말 것**(회귀 `collectWorkerStage1Fix` · `collectWorkerTls` · `collectWorkerRoute` · 웹 `collectWorkerText` · `CollectWorkers.test`): 전문은 `docs/design/multi-process/stage1-fixes.md`(크기 상한으로 옮김 — 통로 `sendTo` · 일 · 상태 · 작업자 장애 유예 · 적재 정제 · 작업자 쪽 · 포탈 로그 · 물음 · 알림 · 화면). 이 폴더를 고치기 전에 읽을 것.
+- **시작 전에 온 중단이면 일을 시작하지 않는다**(2026-12-19 · `child.js run` — 일 이름을 푸는 await 뒤 `ac.signal.aborted`): 작업자가 바빠 '일' 과 '중단' 이 한 번에 읽히면 중단이 그 await 사이에 처리돼,
+  일이 이미 끊긴 신호를 받는다('abort' 이벤트는 한 번만 난다 — listener 만 다는 일은 끝까지 돌아 포탈의 직접 수집과 겹친다). 이 가드는 **시작 전** 틈만 닫는다 —
+  시작한 뒤에 온 중단은 일이 들어야 한다(SSH 처럼 신호를 받지 않는 접속은 abort 에 세션을 닫고, listener 를 달기 전에 `signal.aborted` 부터 볼 것).
+- **시험은 감시를 실제 시간으로 짧게 돌리지 않는다**(2026-12-19 · `test/_collectWorkerPing.js` · 고정 `collectWorkerPing1219`): 실제 작업자를 띄우는 감독은 `...CALM_PING`, 감시를 보는 시험은 `manualPing()` 으로 주기를 손으로 돌린다
+  (150 · 200ms × 3 이 바쁜 CI 에서 멀쩡한 작업자를 SIGKILL — 릴리스 실행 50441245908). 굶김 재현은 부하와 시험을 **같은 세션**에서(세션이 다르면 nice 가 듣지 않았다 — 실측).
 - **재점검(2026-12-17 · 6축)에서 고친 것 — 되돌리지 말 것**(회귀 `collectWorkerRecheck` · `collectWorkerStage1Store` · `collectWorkerTls`):
   - 판 섞임(업그레이드 적용 ~ 재시작 사이): 디스크의 앱 판이 뜬 때와 다르면 **띄우지 않고 멈춘다**(`codeDriftOf`) · 준비 신호의 규약 판이 다르면 죽음으로 세지 않고 멈춘다. 멈춘 종류 `haltKind:'version'` 은 '다시 시도' 가 듣지 않는다 —
     화면 단추 · 서비스 점검 · 알림 문구가 '포탈 재시작' 으로 안내하고 resume 은 409(`needs-restart`). 멈춤은 포탈 재시작으로 풀린다(메모리).

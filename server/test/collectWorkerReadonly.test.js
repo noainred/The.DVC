@@ -106,7 +106,7 @@ test('작업자 표지는 child.js 가 켠다 — 포탈 환경의 COLLECT_WORKE
 });
 
 test('작업자 안의 감사 줄은 포탈이 남긴다(작업자 이름과 함께) — 작업자는 감사 파일에 직접 쓰지 않는다', async () => {
-  const sup = createSupervisor({ testTasks: true, log: quiet });   // 실제 등록부(notes.js)로 처리한다
+  const sup = createSupervisor({ testTasks: true, log: quiet, ...CALM_PING });   // 실제 등록부(notes.js)로 처리한다
   sups.push(sup);
   sup.ensure('aud');
   const tag = `작업자감사-${process.pid}`;

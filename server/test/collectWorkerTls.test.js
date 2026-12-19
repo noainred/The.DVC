@@ -162,17 +162,19 @@ test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 �
   const f = await fake({ tag: 'ask', tls: A });
   const url = `${f.host}/any`;
   // ① 포탈의 처리부가 던진다(등록부 오류 · 모양 불일치)
-  const s1 = createSupervisor({ testTasks: true, log: quiet, onAsk: async () => { throw new Error('판정 모듈 오류'); } }); sups.push(s1);
+  // 잰 시간이 '곧바로' 와 '물음 시한까지' 를 가르게 — 작업자 기동은 재지 않고(먼저 일 하나), 물음 시한은 상한(60초 — tlsTrust VERDICT_TIMEOUT_MS)으로 둔다(2026-12-19 굶김 재현: 기동 포함 18초 > 5초).
+  const s1 = createSupervisor({ testTasks: true, log: quiet, ...CALM_PING, env: { ...process.env, COLLECT_WORKER_ASK_TIMEOUT_MS: '60000' }, onAsk: async () => { throw new Error('판정 모듈 오류'); } }); sups.push(s1);
   s1.ensure('a');
+  assert.equal(await s1.run('a', 'test.echo', 1), 1);
   const t1 = Date.now();
   const r1 = await s1.run('a', 'test.tlsFetch', { url });
   assert.deepEqual({ ok: r1.ok, code: r1.code, reason: r1.reason }, { ok: false, code: 'ERR_TLS_PEER_UNTRUSTED', reason: 'verdict-unavailable' });
   assert.equal(r1.workerFault, null, '포탈이 거절로 **답한** 것은 판정이다 — 작업자 장애 표지를 달지 않는다');
-  assert.ok(Date.now() - t1 < 5_000 && r1.message.includes('판정 모듈 오류'), `처리 오류는 곧바로 거절로 답한다(시한까지 붙잡지 않는다): ${Date.now() - t1}ms · ${r1.message}`);
+  assert.ok(Date.now() - t1 < 30_000 && r1.message.includes('판정 모듈 오류'), `처리 오류는 곧바로 거절로 답한다(시한까지 붙잡지 않는다): ${Date.now() - t1}ms · ${r1.message}`);
   assert.ok(r1.message.includes('인증서 판정을 받지 못해 연결을 끊었습니다') && r1.message.includes('자격증명은 보내지 않았습니다'), r1.message);
   // ② 포탈이 답하지 않는다(시한) — workerAsk 의 시한
   let asked = 0;
-  const s2 = createSupervisor({ testTasks: true, log: quiet, onAsk: () => { asked += 1; return new Promise(() => {}); } }); sups.push(s2);
+  const s2 = createSupervisor({ testTasks: true, log: quiet, ...CALM_PING, onAsk: () => { asked += 1; return new Promise(() => {}); } }); sups.push(s2);
   s2.ensure('b');
   const t0 = Date.now();
   const r2 = await s2.run('b', 'test.ask', { kind: 'tls-judge', payload: {}, timeoutMs: 300 });
@@ -181,13 +183,13 @@ test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 �
   assert.equal((await s1.run('a', 'test.ask', { kind: 'tls-judge', payload: {} })).askFail, 'refused', '거절로 답한 것과 답이 없는 것을 가른다');
   // ②-2 실제 연결에서: 포탈이 시한 안에 답하지 못하면 그 연결은 닫히고, 오류에 '작업자 장애' 표지가 달린다(재점검 반증 C-5 — 포탈이 10초 멈추면 멀쩡한 vCenter 가 '연결 실패' 로 적혔다).
   //   배분이 그 표지를 읽어 'vCenter 연결 실패' 대신 작업자 장애(유예 · 오래됨)로 다룬다(collectWorkerRecheck). 시한은 환경 변수로 줄인다(기본 10초).
-  const sSlow = createSupervisor({ testTasks: true, log: quiet, env: { ...process.env, COLLECT_WORKER_ASK_TIMEOUT_MS: '1000' }, onAsk: () => new Promise(() => {}) }); sups.push(sSlow);
+  const sSlow = createSupervisor({ testTasks: true, log: quiet, ...CALM_PING, env: { ...process.env, COLLECT_WORKER_ASK_TIMEOUT_MS: '1000' }, onAsk: () => new Promise(() => {}) }); sups.push(sSlow);
   sSlow.ensure('slow');
   const rSlow = await sSlow.run('slow', 'test.tlsFetch', { url, timeoutMs: 8_000 });
   assert.deepEqual({ ok: rSlow.ok, code: rSlow.code, reason: rSlow.reason, fault: rSlow.workerFault }, { ok: false, code: 'ERR_TLS_PEER_UNTRUSTED', reason: 'verdict-unavailable', fault: 'verdict-unavailable' });
   assert.ok(rSlow.message.includes('1초 동안 답 없음'), rSlow.message);
   // ③ 포탈이 모양이 틀린 답을 준다(통과로 읽지 않는다)
-  const s3 = createSupervisor({ testTasks: true, log: quiet, onAsk: async () => ({ ok: true }) }); sups.push(s3);
+  const s3 = createSupervisor({ testTasks: true, log: quiet, ...CALM_PING, onAsk: async () => ({ ok: true }) }); sups.push(s3);
   s3.ensure('c');
   const r3 = await s3.run('c', 'test.tlsFetch', { url });
   assert.equal(r3.ok, false, 'via 가 없는 답은 통과가 아니다');
@@ -195,7 +197,7 @@ test('포탈이 답하지 못하면 끊는다(닫힌 쪽) — 거절 · 시한 �
   // ④ 실제 등록부 — 그 작업자가 **맡은 접속처 · 하위 시스템** 의 물음만 판정한다(점검 S-M3). 승인된 지문이면 통과 · 예외 모드는 묻지 않고 지나가되 횟수가 포탈에 쌓인다
   const notes = await import('../src/collectWorker/notes.js');
   notes._setWorkerNotesDepsForTest({ scope: (name) => (name === 'd' ? [{ host: '127.0.0.1', port: f.port }] : []) });
-  const s4 = createSupervisor({ testTasks: true, log: quiet }); sups.push(s4);
+  const s4 = createSupervisor({ testTasks: true, log: quiet, ...CALM_PING }); sups.push(s4);
   s4.ensure('d');
   const sub = 'vcenter';
   const r4 = await s4.run('d', 'test.tlsFetch', { url, subsystem: sub });
@@ -283,10 +285,12 @@ test('C5 — 포탈의 판정을 기다리는 동안 장비가 소켓을 닫으�
   const srv = tls.createServer({ key: A.key, cert: A.cert }, (s) => { setTimeout(() => s.destroy(), 150); s.on('error', () => {}); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   try {
-    const sC = createSupervisor({ testTasks: true, log: quiet, onNote: async () => {},
+    const sC = createSupervisor({ testTasks: true, log: quiet, ...CALM_PING, onNote: async () => {},
       onAsk: async (kind, payload) => { await new Promise((r) => setTimeout(r, 600)); return { ok: true, via: 'pin', fingerprint: payload?.facts?.fingerprint || fpOf(A), meta: null }; } }); sups.push(sC);
     sC.ensure('c5');
-    const TIMEOUT = 8_000;
+    // 작업자 기동은 재지 않고(먼저 일 하나) 요청 시한은 크게 — '곧바로 실패' 와 '시한까지 붙잡힘' 을 가른다(2026-12-19 굶김 재현: 기동 포함 19초 > 4초).
+    assert.equal(await sC.run('c5', 'test.echo', 1), 1);
+    const TIMEOUT = 120_000;
     const t0 = Date.now();
     const r = await sC.run('c5', 'test.tlsFetch', { url: `https://127.0.0.1:${srv.address().port}/x`, subsystem: 'vcenter', timeoutMs: TIMEOUT });
     const ms = Date.now() - t0;
