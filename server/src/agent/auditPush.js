@@ -27,6 +27,7 @@ import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { readJsonFile } from '../util/jsonFileRead.js';   // 읽기 오류 ≠ 손상(공용 판정 — 손상만 보존본으로)
 import { envPositive } from '../util/envNumber.js';
 import { registerStateFile } from '../util/stateFiles.js';
+import { yieldTurn } from '../util/timeSlice.js';   // 공용 양보 줄(yieldQueueAll3800 R3-1)
 import { classifyCentral404 } from './central404.js';
 import { EDGE_AUDIT_MAX_LINES_PER_PUSH } from '../central/edgeAudit.js';   // 줄 수 상한은 중앙 값 하나(반증 L3)
 import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
@@ -190,7 +191,7 @@ export async function locateByLastHash(lastHash) {
   for (const f of files) {
     const ls = await readComplete(f);
     for (let i = ls.length - 1; i >= 0; i -= 1) {
-      if (i % 5000 === 0) await new Promise((r) => setImmediate(r));
+      if (i % 5000 === 0) await yieldTurn();
       if (crypto.createHash('sha256').update(ls[i]).digest('hex') !== lastHash) continue;
       const w = [];
       for (let k = Math.max(0, i - CUR_WIN + 1); k <= i; k += 1) w.push(lineHash(ls[k]));
