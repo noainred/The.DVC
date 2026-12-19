@@ -297,3 +297,19 @@ test('반증 4 — 표지에 시한: 지나면 인벤토리를 받지 않고 · 
   assert.equal(V.corpSwitchAgent({ id: 'a', collectMode: 'direct', corpSwitch: { agent: 'E ', since: Date.now() } }), 'e');
   assert.equal(V.corpSwitchAgent({ id: 'a', collectMode: 'site', corpSwitch: { agent: 'e', since: Date.now() } }), '');
 });
+
+test('반증 3 근거 — vcenterConfigGeneration 은 등록부 원문이 바뀔 때만 오른다(같은 원문 · 다른 파일은 그대로 · 지움은 오름)', async () => {
+  const CFG = await import('../src/config.js');
+  const f = VCF();
+  const g0 = CFG.vcenterConfigGeneration();
+  CFG.noteVcenterConfigText(f, '{"vcenters":[{"id":"a"}]}');
+  const g1 = CFG.vcenterConfigGeneration();
+  assert.ok(g1 > g0);
+  CFG.noteVcenterConfigText(f, '{"vcenters":[{"id":"a"}]}');
+  assert.equal(CFG.vcenterConfigGeneration(), g1, '같은 원문이면 그대로');
+  CFG.noteVcenterConfigText(f + '.other', null);
+  assert.equal(CFG.vcenterConfigGeneration(), g1, '다른 파일을 지움은 그대로');
+  CFG.noteVcenterConfigText(f, null);
+  assert.ok(CFG.vcenterConfigGeneration() > g1, '지우면(없어짐 · 손상) 오른다');
+  CFG.loadVcenterConfig();   // 원래 상태로(다음 시험이 쓰는 등록부를 다시 읽는다)
+});
