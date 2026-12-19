@@ -56,7 +56,16 @@ const readReg = () => JSON.parse(fs.readFileSync(VCF(), 'utf8')).vcenters;
 const item = (id, host, name = '', extra = {}) => ({ id, host, name, enabled: true, maintenance: false, location: { city: 'Warsaw', country: 'PL', lat: null, lon: null }, ...extra });
 const report = (token, body) => fetch(`${base}/api/central/vc-registry-report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': token }, body: JSON.stringify(body) })
   .then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
-const adm = (method, p, body, u = 'full') => fetch(`${base}/api/admin${p}`, { method, headers: { 'Content-Type': 'application/json', 'x-u': u }, ...(body ? { body: JSON.stringify(body) } : {}) })
+// 반증 v3.111-V6: 전환 실행은 미리 본 { id: 담당 엣지 }(expect)가 있어야 한다 — 화면처럼 먼저 미리 보고 그 결과로 실행하는 도우미(expect 를 직접 주면 그대로).
+const adm = async (method, p, body, u = 'full') => {
+  if (p === '/vcenter-edge-registry/convert' && body && body.dryRun !== true && !body.expect && Array.isArray(body.ids)) {
+    const pre = await adm0(method, p, { ...body, dryRun: true }, u);
+    if (pre.status === 200 && pre.body?.plan) body = { ...body, expect: Object.fromEntries(pre.body.plan.map((x) => [x.id, x.agent])) };
+    else body = { ...body, expect: {} };
+  }
+  return adm0(method, p, body, u);
+};
+const adm0 = (method, p, body, u = 'full') => fetch(`${base}/api/admin${p}`, { method, headers: { 'Content-Type': 'application/json', 'x-u': u }, ...(body ? { body: JSON.stringify(body) } : {}) })
   .then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
 const rowOf = async (id) => { const g = await adm("GET", "/vcenter-edge-registry"); assert.equal(g.status, 200, JSON.stringify(g.body)); return g.body.rows.find((x) => x.id === id); };
 let gen = 5000;
@@ -77,12 +86,15 @@ test('승인 대기 — 기본값이 없으면 만들지 않고 승인 대기 ·
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.corpAuto, { added: 0 });
   assert.equal(readReg().some((x) => x.id === 'vc-new'), false, '기본값 없음 → 자동 등록하지 않는다');
-  assert.deepEqual(r.body.centralView, [{ id: 'vc-new', state: 'edge-only', label: '법인에만 있음', region: '' }], '엣지에 돌려주는 중앙 보기');
+  assert.deepEqual(r.body.centralView, [{ id: 'vc-new', state: 'edge-only', label: '승인 대기', region: '' }], '엣지에 돌려주는 중앙 보기(v3.111 V14 문구)');
   const row = await rowOf('vc-new');
   assert.equal(row.state, 'edge-only'); assert.equal(row.approvable, true);
   // 지역 없음 · 모르는 지역 · 없는 법인은 거절
-  assert.equal((await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-new'], region: '' })).body.code, 'need-region');
-  assert.equal((await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-new'], region: '화성' })).body.code, 'bad-region');
+  assert.equal((await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-new'], region: '', datacenterId: 'corp-pl' })).body.code, 'need-region');
+  // v3.111(V6): 법인도 반드시 — 빠지면 400(본문) · 빈 값이면 need-datacenter
+  assert.equal((await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-new'], region: '유럽' })).status, 400);
+  assert.equal((await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-new'], region: '유럽', datacenterId: '' })).body.code, 'need-datacenter');
+  assert.equal((await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-new'], region: '화성', datacenterId: 'corp-pl' })).body.code, 'bad-region');
   assert.equal((await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-new'], region: '유럽', datacenterId: 'nope' })).body.code, 'bad-datacenter');
   assert.equal(readReg().some((x) => x.id === 'vc-new'), false);
   // 게이트: 범위 계정 403 · 데모 403 · 본문 형식 400
@@ -99,17 +111,18 @@ test('승인 대기 — 기본값이 없으면 만들지 않고 승인 대기 ·
   assert.ok(audit.listAudit({ limit: 50 }).items.some((a) => a.action === 'vCenter 법인 관리 등록 승인' && a.target === 'vc-new'));
   assert.equal((await rowOf('vc-new')).state, 'corp');
   // 두 번 승인해도 다시 만들지 않는다
-  const again = await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-new'], region: '유럽' });
+  const again = await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-new'], region: '유럽', datacenterId: 'corp-pl' });
   assert.equal(again.body.added.length, 0); assert.equal(readReg().filter((x) => x.id === 'vc-new').length, 1);
 });
 
 test('자동 등록 — 기본값(자동 + 지역)이 있는 엣지의 새 vCenter 는 요약 수신 때 바로 만든다 · 다른 엣지 · 낡음 · 로컬 수집 프로세스 · 기본값이 무효면 만들지 않는다', async () => {
-  // 자동은 지역이 있어야 한다
-  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true })).body.code, 'need-region');
-  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true, region: '유럽', datacenterId: 'nope' })).body.code, 'bad-datacenter');
-  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: 'yes', region: '유럽' })).status, 400);
-  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true, region: '유럽' }, 'sadm3109')).status, 403);
-  const s = await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true, region: '유럽', datacenterId: 'corp-pl' });
+  // v3.111(V5): 자동 = 법인 · 지역을 둘 다 정해 둠(별도 '자동' 칸 없음) — 하나라도 없으면 저장하지 않는다
+  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', {})).body.code, 'need-region');
+  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽' })).body.code, 'need-datacenter');
+  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'nope' })).body.code, 'bad-datacenter');
+  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: 5, datacenterId: 'corp-pl' })).status, 400);
+  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'corp-pl' }, 'sadm3109')).status, 403);
+  const s = await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'corp-pl', auto: false });   // 옛 화면의 auto 는 무시(둘 다 있으면 자동)
   assert.equal(s.status, 200, JSON.stringify(s.body));
   assert.equal(JSON.parse(fs.readFileSync(DEFF(), 'utf8')).agents['edge-pl'].region, '유럽');
   assert.equal(fs.statSync(DEFF()).mode & 0o777, 0o600);
@@ -133,14 +146,14 @@ test('자동 등록 — 기본값(자동 + 지역)이 있는 엣지의 새 vCent
   } finally { DC.addDatacenter({ id: 'corp-pl', name: '폴란드 법인' }); }
   // 로컬 수집 프로세스(중앙 자신)는 자동 등록 · 승인 대상이 아니다
   fs.writeFileSync(path.join(COLLECTOR_DIR, 'portal.env'), 'LOCAL_COLLECTOR=1\nAGENT_NAME=lc-local\n');
-  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/lc-local', { auto: true, region: '아시아' })).status, 200);
+  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/lc-local', { region: '아시아', datacenterId: 'corp-pl' })).status, 200);
   const r3 = await report(TOK_LC, { gen: ++gen, items: [item('vc-lc', 'https://vc-lc.example', 'LC')] });
   assert.equal(r3.body.corpAuto.added, 0);
   const row = await rowOf('vc-lc');
   assert.equal(row.approvable, false); assert.match(row.approveBlock, /로컬 수집/);
   // 기본값 지우기 + 작업 기록 · 조회에 실린다
   const g = await adm('GET', '/vcenter-edge-registry');
-  assert.ok(g.body.defaults.some((d) => d.agent === 'edge-pl' && d.auto === true));
+  assert.ok(g.body.defaults.some((d) => d.agent === 'edge-pl' && d.region === '유럽' && d.datacenterId === 'corp-pl' && !('auto' in d)));
   assert.ok(g.body.regions.includes('유럽')); assert.ok(g.body.datacenters.some((d) => d.id === 'corp-pl'));
   assert.equal((await adm('DELETE', '/vcenter-edge-registry/defaults/edge-pl')).status, 200);
   assert.equal((await adm('DELETE', '/vcenter-edge-registry/defaults/edge-pl')).status, 404);
@@ -167,7 +180,7 @@ test('승인 대기 판정 — 낡은 요약 · 못 읽는 엣지 · 등록부�
 });
 
 test("법인에서 삭제됨(V5) — 담당 엣지의 신선하고 읽은 목록에서 빠졌을 때만 · 못 읽음 · 낡음 · 첫 목록 전에는 아니다 · 확인하고 지우기", async () => {
-  await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true, region: '유럽', datacenterId: 'corp-pl' });
+  await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'corp-pl' });
   await report(TOK_PL, { gen: ++gen, items: [item('vc-gone', 'https://vc-gone.example', 'Gone')] });
   assert.equal(readReg().find((x) => x.id === 'vc-gone').managedBy, 'corp');
   // 지우기는 그 상태일 때만(409)
@@ -200,11 +213,15 @@ test("법인에서 삭제됨(V5) — 담당 엣지의 신선하고 읽은 목록
   assert.equal(back.body.corpAuto.added, 1);
 });
 
-test('자동 꺼짐 · 지역 없는 자동 · 경쟁으로 생긴 같은 id', async () => {
-  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: false, region: '유럽' })).status, 200);
+test('v3.111(V5) — 법인 · 지역 중 하나만으로는 자동이 아니다(옛 파일의 auto · 지역만 기본값) · 경쟁으로 생긴 같은 id', async () => {
+  // 옛 판(v3.109)이 남긴 '지역만 + auto' 기본값 — 자동 등록하지 않는다(승인 대기)
+  fs.writeFileSync(DEFF(), JSON.stringify({ v: 1, agents: { 'edge-pl': { agent: 'edge-pl', region: '유럽', datacenterId: '', auto: true } } }));
+  D._resetEdgeVcDefaultsForTest();
   const r = await report(TOK_PL, { gen: ++gen, items: [item('vc-off', 'https://vc-off.example', 'Off')] });
-  assert.equal(r.body.corpAuto.added, 0); assert.equal(readReg().some((x) => x.id === 'vc-off'), false, '자동이 꺼져 있으면 승인 대기');
-  assert.equal(D.setEdgeVcDefault('edge-x', { auto: true }).code, 'need-region', '모듈도 지역 없는 자동을 거절한다');
+  assert.equal(r.body.corpAuto.added, 0); assert.equal(readReg().some((x) => x.id === 'vc-off'), false, '법인이 없으면 승인 대기');
+  assert.equal((await rowOf('vc-off')).label, '승인 대기');
+  assert.equal(D.setEdgeVcDefault('edge-x', { region: '유럽' }).code, 'need-placement', '모듈도 하나만은 거절한다');
+  assert.equal(D.setEdgeVcDefault('edge-x', { datacenterId: 'corp-pl' }).code, 'need-placement');
   const it = { id: 'vc-kr', name: 'dup', host: 'https://dup.example', enabled: true, maintenance: false, location: { city: '', country: '', lat: null, lon: null } };
   const a = C._addCorpEntriesForTest([{ id: 'vc-kr', agent: 'edge-pl', item: it }], { region: '유럽', datacenterId: '', now: Date.now() });
   assert.equal(a.added.length, 0); assert.equal(readReg().filter((x) => x.id === 'vc-kr').length, 1);
@@ -212,7 +229,7 @@ test('자동 꺼짐 · 지역 없는 자동 · 경쟁으로 생긴 같은 id', a
 });
 
 test('반증 1 · 2 — 인벤토리 주인이 다른 엣지 · 같은 주소가 다른 id 로 중앙에 있으면 승인 · 자동 등록하지 않는다', async () => {
-  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true, region: '유럽' })).status, 200);
+  assert.equal((await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'corp-pl' })).status, 200);
   INV.setInventory('vc-owned', { vcenter: { id: 'vc-owned', name: 'US owned', status: 'ok' }, hosts: [], vms: [] }, 'edge-us', Date.now());
   try {
     const r = await report(TOK_PL, { gen: ++gen, items: [item('vc-owned', 'https://vc-owned.example', 'Hijack'), item('kr-dup', 'https://vc-kr.example/', 'KR dup')] });
@@ -220,7 +237,7 @@ test('반증 1 · 2 — 인벤토리 주인이 다른 엣지 · 같은 주소가
     assert.equal(readReg().some((x) => x.id === 'vc-owned' || x.id === 'kr-dup'), false);
     const o = await rowOf('vc-owned'); assert.equal(o.approvable, false); assert.match(o.approveBlock, /자료 주인/);
     const d = await rowOf('kr-dup'); assert.equal(d.approvable, false); assert.match(d.approveBlock, /같은 주소.*vc-kr/);
-    const ap = await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-owned', 'kr-dup'], region: '유럽' });
+    const ap = await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-owned', 'kr-dup'], region: '유럽', datacenterId: 'corp-pl' });
     assert.equal(ap.body.added.length, 0);
   } finally { INV.pruneInventory(new Set(['vc-kr'])); }
 });
@@ -236,7 +253,7 @@ test('반증 1 — 스냅샷 병합은 법인 관리 항목에 담당 엣지가 
 });
 
 test('반증 3 — 중앙에서 지운 법인 관리 항목 · 거절한 항목은 자동 등록이 되살리지 않는다 · 직접 승인은 거절을 푼다', async () => {
-  await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true, region: '유럽' });
+  await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'corp-pl' });
   const items = [item('vc-r', 'https://vc-r.example', 'R'), item('vc-d', 'https://vc-d.example', 'D')];
   // 거절 먼저(자동 등록 전): 기본값 없이 올려 승인 대기로 만든 뒤 거절
   await adm('DELETE', '/vcenter-edge-registry/defaults/edge-pl');
@@ -246,30 +263,36 @@ test('반증 3 — 중앙에서 지운 법인 관리 항목 · 거절한 항목�
   assert.ok((await rowOf('vc-d')).flags.includes('dismissed'));
   assert.equal((await adm('POST', '/vcenter-edge-registry/dismiss', { id: 'vc-kr' })).status, 409, '승인 대기가 아니면 409');
   assert.equal((await adm('POST', '/vcenter-edge-registry/dismiss', { id: 'vc-d' }, 'demo')).status, 403);
-  await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true, region: '유럽' });
+  await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'corp-pl' });
   const r1 = await report(TOK_PL, { gen: ++gen, items });
   assert.equal(r1.body.corpAuto.added, 1, '거절한 vc-d 는 만들지 않는다');
   assert.equal(readReg().some((x) => x.id === 'vc-d'), false);
-  // 법인 관리 vc-r 을 중앙에서 지운다 → 다음 요약에도 되살아나지 않는다
+  // v3.111(V19): 법인 관리 vc-r 은 중앙에서 지울 수 없다(409 · 그대로 남음) — 지우는 길은 '법인에서 삭제됨' 확인뿐
   const del = await adm('DELETE', '/vcenters/vc-r');
-  assert.equal(del.status, 200); assert.equal(del.body.dismissed, true);
-  const r2 = await report(TOK_PL, { gen: ++gen, items });
-  assert.equal(r2.body.corpAuto.added, 0); assert.equal(readReg().some((x) => x.id === 'vc-r'), false);
-  // 직접 승인은 된다 + 거절이 풀린다
-  const ap = await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-r'], region: '유럽' });
+  assert.equal(del.status, 409, JSON.stringify(del.body)); assert.equal(del.body.code, 'corp-managed');
+  assert.ok(readReg().some((x) => x.id === 'vc-r' && x.managedBy === 'corp'));
+  // 거절한 항목도 직접 승인은 된다 + 거절이 풀린다
+  const ap = await adm('POST', '/vcenter-edge-registry/approve', { ids: ['vc-d'], region: '유럽', datacenterId: 'corp-pl' });
   assert.equal(ap.body.added.length, 1);
-  assert.equal(D.dismissedKeys().has('edge-pl\u0000vc-r'), false);
-  // 거절 풀기
-  assert.equal((await adm('POST', '/vcenter-edge-registry/dismiss', { id: 'vc-d', undo: true })).status, 200);
-  const r3 = await report(TOK_PL, { gen: ++gen, items });
+  assert.equal(D.dismissedKeys().has('edge-pl\u0000vc-d'), false);
+  // 다시 승인 대기로 만들어 거절 · 풀기 왕복
+  // 거절 · 풀기 왕복(새 승인 대기 vc-e)
+  await adm('DELETE', '/vcenter-edge-registry/defaults/edge-pl');
+  const items2 = [...items, item('vc-e', 'https://vc-e.example', 'E')];
+  await report(TOK_PL, { gen: ++gen, items: items2 });
+  assert.equal((await adm('POST', '/vcenter-edge-registry/dismiss', { id: 'vc-e' })).status, 200);
+  assert.equal((await adm('POST', '/vcenter-edge-registry/dismiss', { id: 'vc-e', undo: true })).status, 200);
+  await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'corp-pl' });
+  const r3 = await report(TOK_PL, { gen: ++gen, items: items2 });
   assert.equal(r3.body.corpAuto.added, 1);
+  assert.ok(readReg().some((x) => x.id === 'vc-e'));
 });
 
 test('반증 4 — 상한 초과로 잘린 목록은 법인에서 삭제됨으로 보지 않는다', async () => {
   const now = Date.now();
   const c = [{ id: 'z', name: 'z', host: 'https://z.example', collectMode: 'site', managedBy: 'corp', corpAgent: 'e1' }];
   assert.equal(R.compareVcRegistries({ central: c, edges: [{ agent: 'e1', recvAt: now, items: [], listed: true, truncated: 1 }], now }).rows[0].state, 'corp');
-  await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true, region: '유럽' });
+  await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'corp-pl' });
   await report(TOK_PL, { gen: ++gen, items: [item('vc-z', 'https://vc-z.example', 'Z')] });
   const many = Array.from({ length: R.EDGE_VC_MAX_ITEMS }, (_, i) => item(`f${i}`, `https://f${i}.example`, 'F'));
   await adm('DELETE', '/vcenter-edge-registry/defaults/edge-pl');
@@ -296,7 +319,7 @@ test('기본값 파일을 못 읽으면 덮어쓰지 않고 조회는 빈 기본
   D._resetEdgeVcDefaultsForTest();
   const g = await adm('GET', '/vcenter-edge-registry');
   assert.equal(g.status, 200); assert.ok(g.body.defaultsUnreadable); assert.deepEqual(g.body.defaults, []);
-  const s = await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { auto: true, region: '유럽' });
+  const s = await adm('PUT', '/vcenter-edge-registry/defaults/edge-pl', { region: '유럽', datacenterId: 'corp-pl' });
   assert.equal(s.status, 503);
   // 자동 등록도 만들지 않는다(기본값을 모름)
   const r = await report(TOK_PL, { gen: ++gen, items: [item('vc-x', 'https://vc-x.example', 'X')] });

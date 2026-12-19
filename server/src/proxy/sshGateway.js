@@ -46,6 +46,7 @@ import { makeSshHostVerifier, sshHostKeyError } from './sshExec.js';
 import { onSessionRevoked, revocationMatches } from '../auth/sessionRevocation.js';
 import { consumeWsTicket, WS_TICKET_PARAM } from './wsTicket.js';   // 132회차: WS 주소에 세션 토큰 대신 1회용 티켓
 import { numOrNull } from '../util/numOrNull.js';
+import { auditRemote, upgradeIp } from './remoteAudit.js';   // v3.111 A9: 원격 콘솔 연결 기록(대상 · 결과)
 // v2.606 TIM2606-04: sshExec.js 와 **같은 env 를 같은 함수로** 해석한다 — 예전 'Number(env) || 60000' 은 2^31 초과를
 //   통과시켜 ssh2 readyTimeout 이 setTimeout 1ms 가 되고 모든 웹 터미널이 배너 직후 'handshake 시한 초과' 로 끊겼다.
 export const SSH_GATEWAY_READY_TIMEOUT_MS = reqTimeoutMs(process.env.SSH_READY_TIMEOUT_MS, 60_000);
@@ -151,9 +152,13 @@ export function attachSshGateway(server) {
     }
     {
       const deny = remoteUserIssue(user); // OTP 등록 전·데모·remote.access — 열린 뒤 재검증과 같은 함수(S-04)
-      if (deny) { socket.write(`HTTP/1.1 ${deny.status} ${HTTP_REASON[deny.status]}\r\n\r\n`); return socket.destroy(); }
+      if (deny) {
+        auditRemote({ kind: 'ssh', phase: 'upgrade', user, result: 'denied', status: deny.status, reason: String(deny.code || deny.text || '').slice(0, 120), ip: upgradeIp(req) });
+        socket.write(`HTTP/1.1 ${deny.status} ${HTTP_REASON[deny.status]}\r\n\r\n`); return socket.destroy();
+      }
     }
-    wss.handleUpgrade(req, socket, head, (ws) => { _wsToken.set(ws, token); handleConnection(ws, user); });
+    const ip = upgradeIp(req);
+    wss.handleUpgrade(req, socket, head, (ws) => { _wsToken.set(ws, token); handleConnection(ws, user, { ip }); });
   });
 }
 
@@ -546,27 +551,31 @@ function handleConnection(ws, user, opts = {}) {
         user = session.currentUser() || user;
       }
       const m = getMapping(msg.mappingId);
-      if (!m || m.protocol !== 'ssh') { send({ type: 'status', text: 'SSH 매핑을 찾을 수 없습니다.' }); return closeAll(4404, 'mapping not found'); }
+      const ra = (result, status, reason) => auditRemote({ kind: 'ssh', phase: 'auth', user, mapping: m || null, mappingId: typeof msg.mappingId === 'string' ? msg.mappingId : '', result, status, reason, account: typeof msg.username === 'string' ? msg.username : '', ip: opts.ip });
+      if (!m || m.protocol !== 'ssh') { ra('fail', 404, 'SSH 매핑 없음'); send({ type: 'status', text: 'SSH 매핑을 찾을 수 없습니다.' }); return closeAll(4404, 'mapping not found'); }
       // v2.322: 소유·scope 재검사(범위 밖/타인 매핑을 mappingId 추측으로 여는 것 차단).
       const issue = mappingAccessIssue(user, m);
       // v2.731(A5-02·A1-03): 닫힘 사유는 원인을 가르는 코드다 — 'forbidden' 하나로는 웹이 권한·매핑·호스트키를 구분하지 못했다.
-      if (issue) { send({ type: 'status', text: issue }); return closeAll(4403, 'mapping-denied'); }
+      if (issue) { ra('denied', 403, String(issue).slice(0, 120)); send({ type: 'status', text: issue }); return closeAll(4403, 'mapping-denied'); }
       // 76회차 F3: 매핑의 중계가 지워졌으면 접속하지 않는다 — 기본 프록시 + 같은 공개 포트는 다른 매핑의 대상이다(비밀번호를 보내기 전에 닫는다).
       const viaProxy = mappingProxyOf(m);
-      if (!viaProxy) { send({ type: 'status', text: MAPPING_PROXY_GONE_TEXT }); return closeAll(4404, 'mapping-proxy-gone'); }
+      if (!viaProxy) { ra('fail', 409, '중계 서버 없음'); send({ type: 'status', text: MAPPING_PROXY_GONE_TEXT }); return closeAll(4404, 'mapping-proxy-gone'); }
       // v2.740(감사 F-10): 빈 비밀번호(또는 문자열 아님)는 대상에 접속하지 않는다 — ssh2 는 문자열이면 '' 도 password 인증을 시도해
       //   대상 계정의 로그인 실패(잠금 카운터)에 쌓인다. 웹은 v2.732 canConnect 로 막지만 구버전 탭·직접 WS 클라이언트는 서버만 막을 수 있다.
       //   SSH 클라이언트를 만들기 전·세션을 세기 전에 닫는다. 닫힘 사유는 웹 remote/sshSend.js remoteCloseReasonText 표와 1:1.
       if (typeof msg.password !== 'string' || msg.password === '') {
+        ra('fail', 400, '빈 비밀번호');
         send({ type: 'status', text: '비밀번호가 비어 있어 대상 서버에 접속하지 않았습니다. 비밀번호를 입력한 뒤 다시 접속하세요.' });
         return closeAll(4400, 'empty-password');
       }
       if (!counted && activeSessions >= MAX_SESSIONS) {
+        ra('denied', 429, '동시 원격 세션 한도');
         send({ type: 'status', text: `동시 원격 세션 한도(${MAX_SESSIONS})를 초과했습니다. 사용하지 않는 세션을 닫고 잠시 후 다시 시도하세요.` });
         return closeAll(4429, 'too many sessions');
       }
       const ukey = lc(user?.username || 'anonymous');
       if (MAX_SESSIONS_PER_USER > 0 && (_perUser.get(ukey) || 0) >= MAX_SESSIONS_PER_USER) {
+        ra('denied', 429, '계정당 동시 원격 세션 한도');
         send({ type: 'status', text: `이 계정의 동시 원격 세션 한도(${MAX_SESSIONS_PER_USER})를 초과했습니다. 사용하지 않는 세션을 닫고 다시 시도하세요.` });
         return closeAll(4429, 'too many sessions for user');
       }
@@ -601,6 +610,7 @@ function handleConnection(ws, user, opts = {}) {
       ssh.on('handshake', (n) => vsend('hs', `핸드셰이크 완료 · 암호화 ${(n && (n.kex || n.serverHostKey)) || 'OK'}`));
       ssh.on('ready', () => {
         if (closed) { try { ssh.end(); } catch { /* */ } return; }
+        ra('ok');
         send({ type: 'status', text: '인증 성공. 셸을 엽니다…' });
         // Fetch the remote hostname so the tab can be labelled by the actual server.
         try {
@@ -627,6 +637,7 @@ function handleConnection(ws, user, opts = {}) {
       });
       ssh.on('error', (err) => {
         if (hk && !hk.ok) {
+          ra('denied', 403, `호스트 키 거부(${hostKeyCloseReason(hk)})`);
           // 호스트키 거부 — 인증 실패가 아니다(비밀번호는 보내지 않았다). 조치는 관리자 지문 승인이다.
           send({ type: 'status', text: sshHostKeyError(hk).message.replace(/\s*\[SSH_HOSTKEY_UNTRUSTED\]$/, '') });
           return closeAll(4403, hostKeyCloseReason(hk));
@@ -634,6 +645,7 @@ function handleConnection(ws, user, opts = {}) {
         const hint = /All configured authentication methods failed|authentication/i.test(err.message)
           ? ' — 아이디/비밀번호를 확인하세요. (계정이 맞다면 대상 서버가 비밀번호 로그인을 막아둔 경우일 수 있습니다)'
           : '';
+        ra('fail', 502, `연결 실패: ${String(err?.message || err).slice(0, 160)}`);
         send({ type: 'status', text: `연결 실패: ${err.message}${hint}` });
         closeAll(1011, 'connect failed');
       });
@@ -650,6 +662,7 @@ function handleConnection(ws, user, opts = {}) {
           if (r.ok && r.reason !== 'approved') vsend('hk', `서버 키 ${r.algo} ${r.fp} — 아직 승인되지 않은 키입니다(관찰 모드라 연결합니다). 관리자가 설정에서 지문을 확인·승인하세요.`);
         }),
       }); } catch (e) {
+        ra('fail', 400, `연결 설정 오류: ${String(e?.message || e).slice(0, 160)}`);
         send({ type: 'status', text: `연결 실패: ${String(e?.message || e).slice(0, 200)} — 아이디를 확인하세요.` });
         return closeAll(1011, 'connect failed');
       }

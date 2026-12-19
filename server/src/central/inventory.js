@@ -302,8 +302,8 @@ export function dropInventory(vcenterId) {
 
 /**
  * 레지스트리에서 제거된 vCenter의 캐시 정리.
- * v3.110(반증 1 · 5): `directOwner` 를 주면 중앙 직접 수집(direct) vCenter 의 인벤토리도 지운다 — 그 vCenter 가 '전환 중' 이고 주인이 담당 엣지일 때만 남긴다.
- *   directOwner: Map(id → 담당 엣지 소문자 또는 '') — direct 항목만 담는다. 전환 표지가 떨어진 모든 경로(주소 · 방식 변경 · 가져오기 · 되돌림 · 시한)를 여기서 한 번에 정리한다.
+ * v3.110(반증 1 · 5) · v3.111: `directOwner` 를 주면 중앙 직접 수집(direct) vCenter 의 인벤토리도 지운다 — 주인이 그 vCenter 의 전환 준비 엣지일 때만 남긴다.
+ *   directOwner: Map(id → 준비 엣지 소문자 또는 '') — direct 항목만 담는다(central/vcPrep.js directPrepOwners). 준비가 풀린 모든 경로(주소 · 방식 변경 · 엣지 요약에서 빠짐 · 충돌)를 여기서 한 번에 정리한다.
  */
 export function pruneInventory(validIds, { directOwner = null } = {}) {
   let changed = false;

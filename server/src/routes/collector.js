@@ -691,6 +691,8 @@ collectorRouter.post('/upgrade',
       { allowSame: force, manifestText: decodeManifestHeader(req.get(MANIFEST_HEADER)), where: 'push-collector' });
     // v2.736.2: 업그레이드 화면 '최근 적용 결과' 에 남긴다(파일에도 — 재시작 뒤 이 엣지가 업그레이드됐는지 보이게).
     upgradeManager.lastResult = { at: Date.now(), source: 'collector-push', ...result };
+    // v3.111 A3: 중앙이 밀어 넣은 설치도 이 엣지의 작업 기록에 남긴다(설계 '법인 포탈 작업 기록(전수)' — 사용자 계정 없는 기계 경로라 미들웨어가 없다).
+    logAudit({ user: 'central-portal', action: result.ok ? '중앙 PUSH 업그레이드 설치' : '중앙 PUSH 업그레이드 설치 실패', target: String(result.version || result.to || ''), detail: `${force ? '강제 · ' : ''}${String(req.query.restart) === 'true' ? '재시작 요청' : '재시작 없음'}${result.ok ? '' : ` · ${String(result.reason || result.error || '').slice(0, 200)}`}`, ip: req.ip || '', ...(result.ok ? {} : { result: 'fail' }) });
     res.json(result);
     if (result.ok && String(req.query.restart) === 'true') setTimeout(() => restartProcess(), 250);
   });

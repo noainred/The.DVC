@@ -1,5 +1,6 @@
 // 감사·알림·일일리포트·인증서·이상탐지·세션보안·OS스캔·프로비저닝 저장 — admin.js(구 2,410줄) 분할(v2.285.0). 본문은 원본 그대로, 등록 순서는 admin.js 호출 순서가 보존한다.
-import { listEdgeAuditAgents, readEdgeAudit } from '../../central/edgeAudit.js';   // D11 · D12 엣지 작업 기록
+import { listEdgeAuditAgents, readEdgeAudit, readEdgeAuditMany } from '../../central/edgeAudit.js';   // D11 · D12 엣지 작업 기록
+import { edgeAuditCorpResolver, groupEdgesByCorp } from '../../central/edgeAuditCorp.js';   // v3.111 A11: 법인별로 모아 보기
 import { config, loadVcenterConfig } from '../../config.js';
 import { verifyUserOtp, getUser, listUsers } from '../../auth/auth.js';
 import { saveSessionSecurity, loadConfiguredSecurity, managedAdminOwners, sessionSecurityRecovery } from '../../security/securitySettings.js';
@@ -13,7 +14,7 @@ import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
 import { listRegistry } from '../../vcenter/registry.js';
 import { statusViewOf as vmCfgStatusOf } from '../../vmcfg/cache.js';   // 수집 작업자가 수집한 vCenter 의 줄도(P-M1)
 import { isMockMode } from '../../mock/demo/flags.js';
-import { listAudit, logAudit, listAuditArchive, auditArchivePath, AUDIT_RETENTION_DAYS } from '../../audit.js';
+import { listAudit, logAudit, listAuditArchive, auditArchivePath, AUDIT_RETENTION_DAYS, searchAuditRange, verifyAuditFiles } from '../../audit.js';
 import { loginHistorySummary, parseLoginRange } from '../../security/loginHistory.js'; // v2.912: 설정 › 로그 › 최근 로그인 · 로그인 횟수
 import { alertStatus, saveAlertConfig, alertConfigWriteRefusal, testAlert, getAnomalySettings, saveAnomalySettings } from '../../alerts.js';
 import { createJob as createProvisionJob } from '../../provision/jobs.js';
@@ -156,8 +157,20 @@ export function registerOpsSettings(adminRouter) {
 //   '설정 소유 계정 목록에 등록하라' 는 틀린 원인 · 틀린 조치를 말했다(실제 원인은 범위 — admin/shared.js v2.744 규약). 아래 /login-history 도 같다.
 const auditFullScope = fullScopeOnlyWith('감사 로그는 전 사용자·전 법인 기록이라 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
 const loginHistoryFullScope = fullScopeOnlyWith('로그인 기록은 전 사용자의 접속 기록이라 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
-adminRouter.get('/audit', adminOnly, auditFullScope, (req, res) => {
-  res.json(listAudit({ limit: req.query.limit, offset: req.query.offset, user: req.query.user, q: req.query.q, result: typeof req.query.result === 'string' ? req.query.result : '' }));
+adminRouter.get('/audit', adminOnly, auditFullScope, async (req, res) => {
+  const qs = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
+  // v3.111(A12 — D12 '보관 3년'): 기간(from · to)을 주면 보관 파일까지 찾는다(시간 기준 양보 · 바이트 · 맞은 줄 상한). 없으면 예전처럼 지금 파일.
+  if (req.query.from != null || req.query.to != null) {
+    const r = await searchAuditRange({ from: qs(req.query.from), to: qs(req.query.to), limit: req.query.limit, offset: req.query.offset, user: qs(req.query.user), q: qs(req.query.q), result: qs(req.query.result) });
+    if (!r.ok) return res.status(400).json({ ok: false, error: 'bad-range', reason: r.reason });
+    return res.set('Cache-Control', 'no-store').json(r);
+  }
+  res.json(listAudit({ limit: req.query.limit, offset: req.query.offset, user: qs(req.query.user), q: qs(req.query.q), result: qs(req.query.result) }));
+});
+// v3.111(A10): 이 포탈 작업 기록의 줄 이음 검사(보관 파일 오래된 달 → 지금 파일). 끊긴 곳 · 새로 시작한 곳의 위치를 돌려준다 — 버튼으로만(폴링 금지).
+adminRouter.get('/audit/verify', adminOnly, auditFullScope, async (_req, res) => {
+  const r = await verifyAuditFiles();
+  res.set('Cache-Control', 'no-store').status(r.ok ? 200 : (r.code === 'busy' ? 409 : 500)).json(r);
 });
 
 // v3.102(결정 D12 — 보관 3년): 지금 파일에서 밀려난 줄을 담은 달별 보관 파일. 목록과 한 달치 내려받기 — 감사 로그와 같은 게이트.
@@ -175,7 +188,19 @@ adminRouter.get('/audit/archive/:month/download', adminOnly, auditFullScope, (re
 // 결정 D11 · D12(2026-12-19): 엣지(법인 포탈)가 올린 작업 기록 — 감사 로그와 같은 게이트(전 법인 · 전 사용자 기록).
 //   엣지 목록(GET /audit/edges)과 한 엣지 · 한 달 조회(GET /audit/edges/:key). 키 · 달 형식이 틀리면 400, 파일을 못 읽으면 503.
 adminRouter.get('/audit/edges', adminOnly, auditFullScope, (_req, res) => {
-  res.set('Cache-Control', 'no-store').json({ ok: true, retentionDays: AUDIT_RETENTION_DAYS, edges: listEdgeAuditAgents() });
+  // v3.111(A11): 엣지마다 법인(근거 — 수집 서버 등록부 · 맡은 vCenter 의 DataCenter)과 법인 묶음 목록을 함께 싣는다.
+  const g = groupEdgesByCorp(listEdgeAuditAgents(), edgeAuditCorpResolver());
+  res.set('Cache-Control', 'no-store').json({ ok: true, retentionDays: AUDIT_RETENTION_DAYS, edges: g.edges, corps: g.corps });
+});
+// v3.111(A11): 한 법인(그 법인 엣지들) · 한 달(수신 달)을 합쳐 본다. 법인 id 는 위 목록의 것('_unknown' = 법인 모름). 모르는 법인은 404.
+adminRouter.get('/audit/corps/:corp', adminOnly, auditFullScope, async (req, res) => {
+  const qs = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
+  const g = groupEdgesByCorp(listEdgeAuditAgents(), edgeAuditCorpResolver());
+  const c = g.corps.find((x) => x.id === String(req.params.corp || ''));
+  if (!c) return res.status(404).json({ ok: false, error: 'not-found', reason: '그 법인의 엣지 작업 기록이 없습니다.' });
+  const r = await readEdgeAuditMany({ keys: c.keys, month: qs(req.query.month), user: qs(req.query.user), q: qs(req.query.q), result: qs(req.query.result), limit: req.query.limit, offset: req.query.offset });
+  if (!r.ok) return res.status(400).json({ ok: false, error: 'bad-request', reason: '달(YYYY-MM) 형식이 맞지 않습니다.' });
+  res.set('Cache-Control', 'no-store').json({ ...r, corp: { id: c.id, name: c.name, keys: c.keys } });
 });
 adminRouter.get('/audit/edges/:key', adminOnly, auditFullScope, async (req, res) => {
   const qs = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');

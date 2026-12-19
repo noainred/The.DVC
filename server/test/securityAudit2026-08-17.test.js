@@ -127,7 +127,7 @@ test('sshGateway: mappingAccessIssue 소유·scope 재검사 + handleConnection(
   assert.match(s, /m\.owner !== user\.username/);       // 소유자 없는 매핑도 admin 전용
   // v2.770(점검 R5-E5-1): 대상 문자열만이 아니라 (vcenterId, targetHost) 쌍 + 매핑의 중계로 재검사한다(판정은 targetHostScope.js).
   assert.match(s, /mappingTargetScopeIssue\(store\.get\(\)/); // scope 재검사
-  assert.match(s, /handleConnection\(ws, user\)/);
+  assert.match(s, /handleConnection\(ws, user(?:, \{ ip \})?\)/);   // v3.111 A9: 작업 기록용 접속 IP 를 함께 넘긴다
   const g = read('proxy/guacdTunnel.js');
   assert.match(g, /mappingAccessIssue\(user, m\)/);
 });

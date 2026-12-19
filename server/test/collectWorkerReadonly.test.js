@@ -210,7 +210,7 @@ test('소스 스윕 — 작업자가 싣는 모듈에 진입점을 거치지 않
   // SQLite 진입점 · 감사 로그 · 장비 신뢰 저장소
   const sq = stripComments(fs.readFileSync(path.join(SRC, 'util', 'sqliteOpen.js'), 'utf8'));
   assert.match(sq, /export function openSqlite\(db, opts = \{\}\) \{\s*if \(inCollectWorker\(\)\) \{\s*try \{ db\.close\(\); \}/, 'openSqlite 의 첫 문장 — 작업자면 닫고 던진다(PRAGMA 전)');
-  assert.match(g.get('audit.js'), /function appendLines\(text, n\) \{\s*refuseWorkerWrite\(FILE\);/);
+  assert.match(g.get('audit.js'), /function appendLines\(objs\) \{\s*(?:\/\/[^\n]*\n\s*)?refuseWorkerWrite\(FILE\);/);   // v3.111: 줄 객체를 받아 이음(prev)을 붙인다 — 첫 문장은 여전히 거절
   assert.match(g.get('security/peerTrust.js'), /function load\(\) \{\s*if \(inCollectWorker\(\)\) throw /, '작업자는 장비 신뢰 저장소를 열지 않는다');
   // 작업자 표지를 켜는 곳은 child.js 하나다
   const callers = [];

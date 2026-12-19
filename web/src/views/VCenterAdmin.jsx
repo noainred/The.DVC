@@ -10,6 +10,7 @@ import { unreadMarkOf, saveLockedByUnread, unreadKind } from './settingsUnread.j
 import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
 
 import EdgeVcRegistryCard from './EdgeVcRegistryCard.jsx';   // v3.107 vCenter 법인 전환 1단계 — 법인 등록분 대조(읽기 전용)
+import { recvAgo } from './edgeVcRegistryText.js';   // v3.111 V16 — 엣지 포탈 맨 위 한 줄(마지막 올린 시각)
 import { REGIONS } from '../regions.js'; // v2.575 IMP-10 — 단일 소스
 const EMPTY = {
   id: '', name: '', host: 'https://', username: '', password: '',
@@ -178,6 +179,7 @@ export default function VCenterAdmin() {
         </div>
       </div>
       <SettingsUnreadBanner le={unread} what="vCenter 등록부" save="등록 · 수정 · 삭제" lastGood onRecheck={load} />
+      {data.edgePush && <EdgePushLine p={data.edgePush} />}
       {actErr && <div className="banner warn" data-vc-act-err style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', marginBottom: 10, fontSize: 12.5 }}>⚠ {actErr} <button type="button" className="tab" style={{ flex: 'none', marginLeft: 8, padding: '2px 8px', fontSize: 12 }} onClick={() => setActErr(null)}>닫기</button></div>}
 
       {authStopSummary(list.filter((v) => v.authStopped), { unit: '곳', what: 'vCenter' }) && (
@@ -186,32 +188,42 @@ export default function VCenterAdmin() {
           <span className="muted"> 수정 창의 ‘연결 테스트’ 는 저장된 비밀번호로 1회 시도하며, 성공하면 정지를 풉니다.</span>
         </div>
       )}
-      <div className="table-wrap">
-        <STable>
+      <div className="table-wrap" style={{ overflowX: 'auto' }}>
+        <STable minWidth={data.edgePush ? 820 : 720}>
           <thead><tr>
-            <th>ID</th><th>이름</th><th>호스트</th><th>계정</th><th>리전</th><th>위치</th><th>자격증명</th><th className="right">작업</th>
+            {/* v3.111 V13: 관리 주체 · 담당 엣지 · 등록 상태 · 법인 · 지역 열(등록 상태는 전체 범위 관리자 판본의 중앙에서만 — 아니면 —) */}
+            <th>ID</th><th>이름</th><th>호스트</th><th>계정 · 자격증명</th><th>법인 · 지역 · 위치</th><th>관리 주체 · 담당 엣지 · 등록 상태</th>{data.edgePush && <th>중앙 배정(법인 · 지역)</th>}<th className="right" data-nosort>작업</th>
           </tr></thead>
           <tbody>
-            {list.length === 0 && <tr><td colSpan={8} className="center muted" style={{ padding: 28 }}>{unreadKind(unread) ? 'vCenter 등록부를 읽지 못했습니다 — 목록이 비어 보여도 등록된 vCenter 가 없는 것이 아닙니다.' : '등록된 vCenter가 없습니다. “+ vCenter 추가”로 등록하세요.'}</td></tr>}
+            {list.length === 0 && <tr><td colSpan={data.edgePush ? 8 : 7} className="center muted" style={{ padding: 28 }}>{unreadKind(unread) ? 'vCenter 등록부를 읽지 못했습니다 — 목록이 비어 보여도 등록된 vCenter 가 없는 것이 아닙니다.' : '등록된 vCenter가 없습니다. “+ vCenter 추가”로 등록하세요.'}</td></tr>}
             {list.map((vc) => (
               <tr key={vc.id}>
                 <td><b>{vc.id}</b></td>
-                <td>{vc.name}
+                <td style={{ whiteSpace: 'normal', minWidth: 120 }}>{vc.name}
                   {vc.managedBy === 'corp'
                     ? <span className="badge green" style={{ marginLeft: 6, fontSize: 10 }} title={`법인 관리 — 접속 정보는 법인 엣지(${vc.corpAgent || '—'})가 관리합니다. 중앙은 지역 · 점검중만 고칩니다.`}>법인 관리</span>
                     : vc.collectMode === 'site' && <span className="badge amber" style={{ marginLeft: 6, fontSize: 10 }} title="사이트 위임 수집 — 현장 서버가 수집해 중앙으로 push">사이트 위임</span>}
                   {vc.maintenance && <span className="badge amber" style={{ marginLeft: 6, fontSize: 10 }} title="점검중 — 수집 일시중단, 연결불가/알림 제외">🛠 점검중</span>}
                   {vc.authStopped && <span className="badge red" style={{ marginLeft: 6, fontSize: 10, whiteSpace: 'nowrap' }} title={authStopInfo(vc.authStopped, { what: '이 vCenter' })?.detail || ''}>{authStopShort(vc.authStopped)}</span>}
                 </td>
-                <td className="muted">{vc.host}</td>
-                <td className="muted">{vc.username}</td>
-                <td><span className="badge blue">{vc.location?.region || '-'}</span></td>
-                <td className="muted">{[vc.location?.city, vc.location?.country].filter(Boolean).join(', ') || '-'}</td>
-                <td>{vc.managedBy === 'corp' ? <span className="badge blue" title="계정 · 비밀번호는 법인 엣지에만 있습니다(결정 D3)">법인에만</span> : vc.hasPassword ? <span className="badge green">설정됨</span> : <span className="badge gray">없음</span>}</td>
-                <td className="right nowrap">
+                <td className="muted" style={{ wordBreak: 'break-all', whiteSpace: 'normal', minWidth: 120 }}>{vc.host}</td>
+                <td style={{ whiteSpace: 'normal', minWidth: 110 }} data-sort={vc.managedBy === 'corp' ? '' : (vc.username || '')}>
+                  <div className="muted" style={{ wordBreak: 'break-all' }}>{vc.managedBy === 'corp' ? '—' : (vc.username || '—')}</div>
+                  {vc.managedBy === 'corp' ? <span className="badge blue" title="계정 · 비밀번호는 법인 엣지에만 있습니다(결정 D3)">법인에만</span> : vc.hasPassword ? <span className="badge green">설정됨</span> : <span className="badge gray">없음</span>}
+                </td>
+                <td style={{ whiteSpace: 'normal', minWidth: 100 }} data-sort={`${vc.datacenter?.name || ''} ${vc.location?.region || ''}`}>
+                  <div>{vc.datacenter?.name || <span className="muted">—</span>} <span className="badge blue">{vc.location?.region || '-'}</span></div>
+                  <div className="muted" style={{ fontSize: 12 }}>{[vc.location?.city, vc.location?.country].filter(Boolean).join(', ') || '-'}</div>
+                </td>
+                <td style={{ whiteSpace: 'normal', minWidth: 120, maxWidth: 170 }} data-sort={`${vc.managedBy === 'corp' ? '법인' : '중앙'} ${vc.regLabel || ''}`}>
+                  <div>{vc.managedBy === 'corp' ? '법인' : '중앙'} <span className="muted">· 엣지 {vc.managedBy === 'corp' ? (vc.corpAgent || '—') : (data.regInfo ? (vc.edgeAgent || '—') : '—')}</span></div>
+                  {data.regInfo && vc.regLabel ? <span className={`badge ${REG_TONE[vc.regState] || 'gray'}`} style={{ whiteSpace: 'normal' }}>{vc.regLabel}</span> : <span className="muted">—</span>}
+                </td>
+                {data.edgePush && <td className="muted">{vc.centralView ? `${vc.centralView.datacenter || '—'} · ${vc.centralView.region || '—'}` : '—'}</td>}
+                <td className="right" style={{ whiteSpace: 'normal', minWidth: 96 }}>
                   <button className="tab" disabled={locked} onClick={() => toggleMaintenance(vc)} title={lockTitle || '점검중 표시 전환(수집 일시중단/재개)'}>{vc.maintenance ? '점검해제' : '점검중'}</button>
                   <button className="tab" onClick={() => openEdit(vc)}>수정</button>
-                  <button className="tab" style={{ color: 'var(--red)' }} disabled={locked} title={lockTitle} onClick={() => remove(vc)}>삭제</button>
+                  {vc.managedBy !== 'corp' && <button className="tab" style={{ color: 'var(--red)' }} disabled={locked} title={lockTitle} onClick={() => remove(vc)}>삭제</button>}
                 </td>
               </tr>
             ))}
@@ -282,15 +294,15 @@ export default function VCenterAdmin() {
             </div>
             {corpLock && (
               <div style={{ marginBottom: 10, padding: '9px 12px', borderRadius: 8, fontSize: 13, background: 'rgba(34,197,94,.10)' }}>
-                법인 관리 항목입니다(담당 엣지 {form.corpAgent || '—'}). 주소 · 계정 · 비밀번호 · 이름 · 위치 · 수집 설정은 법인 포탈(엣지)에서 고치면 다음 요약에 따라옵니다. 여기서는 <b>지역</b>과 <b>점검중</b>만 고칠 수 있습니다.
+                법인 관리 항목입니다(담당 엣지 {form.corpAgent || '—'}). 주소 · 이름 · 위치 · 수집 설정은 법인 포탈(엣지)에서 고치면 다음 요약에 따라오고, 계정 · 비밀번호는 법인에만 있습니다(중앙에서 보이지 않음). 여기서는 <b>지역</b>과 <b>점검중</b>만 고칠 수 있습니다.
               </div>
             )}
             <div className="spec-grid">
               <label>ID *<input className="input" value={form.id} onChange={setF('id')} disabled={editing} placeholder="vc-seoul" /></label>
               <label>표시 이름 *<input className="input" value={form.name} onChange={setF('name')} disabled={corpLock} placeholder="vcenter-seoul-01" /></label>
               <label style={{ gridColumn: '1 / -1' }}>호스트 URL *<input className="input" value={form.host} onChange={setF('host')} disabled={corpLock} placeholder="https://vcenter.corp.local" /></label>
-              <label>계정 *<input className="input" value={form.username} onChange={setF('username')} disabled={corpLock} placeholder="monitor@vsphere.local" /></label>
-              <label>비밀번호 {editing && <span className="muted">(비우면 유지)</span>}<input className="input" type="password" value={form.password} onChange={setF('password')} disabled={corpLock} placeholder={editing ? '••••••' : ''} /></label>
+              {!corpLock && <label>계정 *<input className="input" value={form.username} onChange={setF('username')} placeholder="monitor@vsphere.local" /></label>}
+              {!corpLock && <label>비밀번호 {editing && <span className="muted">(비우면 유지)</span>}<input className="input" type="password" value={form.password} onChange={setF('password')} placeholder={editing ? '••••••' : ''} /></label>}
               <label>리전
                 <Select className="select" value={form.location.region} onChange={setLoc('region')}>
                   {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
@@ -300,8 +312,14 @@ export default function VCenterAdmin() {
               <label>국가<input className="input" value={form.location.country} onChange={setLoc('country')} disabled={corpLock} onBlur={autoGeocode} placeholder="South Korea" /></label>
               <label>위도(lat)<input className="input" value={form.location.lat} onChange={setLoc('lat')} disabled={corpLock} placeholder="37.57" /></label>
               <label>경도(lon)<input className="input" value={form.location.lon} onChange={setLoc('lon')} disabled={corpLock} placeholder="126.98" /></label>
-              <label>수집 주기(초, 0/빈칸=기본)<input className="input" type="number" value={form.pollIntervalSec} onChange={setF('pollIntervalSec')} disabled={corpLock} placeholder="예: 300 (고RTT)" /></label>
-              <label>수집 타임아웃(ms, 0/빈칸=30000)<input className="input" type="number" value={form.timeoutMs} onChange={setF('timeoutMs')} disabled={corpLock} placeholder="예: 60000 (고RTT)" /></label>
+              {corpLock
+                ? <div style={{ gridColumn: '1 / -1', fontSize: 13, minWidth: 0 }} data-corp-edge>법인 쪽 수집 설정(담당 엣지 요약 · 보기만): {form.corpEdge
+                  ? `주기 ${form.corpEdge.pollIntervalSec != null ? `${form.corpEdge.pollIntervalSec}초` : '—'} · 시한 ${form.corpEdge.timeoutMs != null ? `${form.corpEdge.timeoutMs}ms` : '—'} · ${form.corpEdge.enabled ? '수집 사용' : '수집 꺼짐'} · 법인 점검중 ${form.corpEdge.maintenance ? '예' : '아니오'} · 받은 때 ${recvAgo(form.corpEdge.recvAt)}`
+                  : '담당 엣지 요약에 없습니다 — 모름'}</div>
+                : <>
+                  <label>수집 주기(초, 0/빈칸=기본)<input className="input" type="number" value={form.pollIntervalSec} onChange={setF('pollIntervalSec')} placeholder="예: 300 (고RTT)" /></label>
+                  <label>수집 타임아웃(ms, 0/빈칸=30000)<input className="input" type="number" value={form.timeoutMs} onChange={setF('timeoutMs')} placeholder="예: 60000 (고RTT)" /></label>
+                </>}
               <label style={{ gridColumn: '1 / -1' }} title="중앙 직접: 이 포탈(중앙)이 vCenter에 직접 접속해 수집. 사이트 위임: 그 사이트의 현장 서버(에이전트, AGENT_PUSH_INVENTORY=true)가 로컬에서 수집해 중앙으로 push — 고RTT 원격 사이트(폴란드/미국동부 등)에 권장. 위임 선택 시 중앙은 이 vCenter를 직접 폴링하지 않습니다.">수집 방식
                 <Select sort={false} className="select" value={form.collectMode || 'direct'} onChange={setF('collectMode')} disabled={corpLock}>
                   <option value="direct">중앙 직접 수집(기본)</option>
@@ -343,6 +361,21 @@ export default function VCenterAdmin() {
         </div>
       )}
     </>
+  );
+}
+
+/** v3.111 V13 — 등록 상태 배지 색(키는 서버 대조 상태 · 라벨은 서버 regLabel). */
+const REG_TONE = { match: 'green', corp: 'green', both: 'blue', switching: 'blue', central: 'gray', 'host-diff': 'amber', 'central-only': 'amber', 'edge-only': 'amber', 'need-token': 'amber', conflict: 'red', 'corp-deleted': 'red' };
+
+/** v3.111 V16 — 엣지 포탈 맨 위 한 줄: 이 등록은 중앙에 올라갑니다 · 마지막 올린 시각 · 중앙이 받은 판. */
+function EdgePushLine({ p }) {
+  const when = p.lastAt ? recvAgo(p.lastAt) : '아직 올리지 않음';
+  return (
+    <div className="banner" data-edge-push-line style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', marginBottom: 10, fontSize: 12.5, minWidth: 0 }}>
+      {p.enabled ? '이 등록은 중앙에 올라갑니다(계정 · 비밀번호 제외)' : '중앙 연결이 설정되지 않아 이 등록을 중앙에 올리지 않습니다'} · 마지막 올린 시각 {when}
+      {p.ok === false ? ` (실패 — ${p.reason || '오류'})` : ''} · 중앙이 받은 판 {p.gen ?? '—'}
+      {p.ok && !p.viewKnown ? ' · 중앙이 옛 판이라 중앙 배정(법인 · 지역)을 알 수 없습니다' : ''}
+    </div>
   );
 }
 
