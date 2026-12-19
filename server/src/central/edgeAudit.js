@@ -224,7 +224,7 @@ export function ingestEdgeAudit(agent, lines, now = Date.now(), o = {}) {
   const idx = readIndex();
   const st = sanitizeEdgeAuditStatus(o.st, now);
   const batchId = typeof o.batchId === 'string' && /^[0-9a-f]{40}$/.test(o.batchId) ? o.batchId : '';
-  if (batchId && s.batches.has(batchId)) return { ok: true, replay: true, accepted: 0, duplicate: Math.min(arr.length, EDGE_AUDIT_MAX_LINES_PER_PUSH), rejected: 0, truncated, firstAt: firstAtOf(key, idx) };
+  if (batchId && s.batches.has(batchId)) return { ok: true, replay: true, accepted: 0, duplicate: Math.min(arr.length, EDGE_AUDIT_MAX_LINES_PER_PUSH), rejected: 0, truncated, firstAt: firstAtOf(key, idx), ...(idx[key]?.chain?.last ? { lastHash: idx[key].chain.last } : {}) };
   const prev = idx[key] || { lines: 0, lastAt: 0 };
   const chain = { last: null, linked: 0, breaks: 0, starts: 0, lastBreakAt: null, lastStartAt: null, ...(prev.chain || {}) };
   // 보관분 보내기는 옛 줄을 나중에 보낸다 — 묶음 안에서만 잇고 마지막 해시는 바꾸지 않는다.
@@ -288,7 +288,8 @@ export function ingestEdgeAudit(agent, lines, now = Date.now(), o = {}) {
   idx[key] = next;
   if (accepted || !prev.name || o.recover || changedSt || chain.breaks !== (prev.chain?.breaks || 0) || chain.starts !== (prev.chain?.starts || 0) || now - (prev.seenAt || 0) > SEEN_SAVE_MS) saveIndex(idx);
   if ((++pruneTick % 200) === 0) { try { pruneEdgeAudit(now); } catch { /* best effort */ } }
-  return { ok: true, accepted, duplicate, rejected, truncated, ...(firstAt ? { firstAt } : {}), chain: { breaks: chain.breaks, starts: chain.starts } };
+  // lastHash = 이 엣지에서 받은 마지막 줄 원문의 sha256 — 커서 파일을 잃은 엣지가 어디까지 보냈는지 찾는 데 쓴다(반증 v3.111-2).
+  return { ok: true, accepted, duplicate, rejected, truncated, ...(firstAt ? { firstAt } : {}), ...(chain.last ? { lastHash: chain.last } : {}), chain: { breaks: chain.breaks, starts: chain.starts } };
 }
 
 /** 엣지 목록(최근 받은 순) — 색인 + 폴더(색인이 빠졌어도 폴더가 있으면 보인다 — 이름은 모름). */

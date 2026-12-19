@@ -14,7 +14,7 @@ import { requireRole, requirePerm } from '../../auth/auth.js';
 import { isAdminReq, maskDeviceAddress, maskSnapAddress, maskActivityEvents, maskPollerStatus, maskedNameLabel, scrubStringsDeep, snapAddressList } from '../../auth/addressMask.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
-import { auditChangeFields } from '../../auditChange.js';   // v3.111 A1 · A2 — 등록부 전 · 후 값(비밀은 '바뀜' 만)
+import { auditChangeFields, withSecretChanges } from '../../auditChange.js';   // v3.111 A1 · A2 — 등록부 전 · 후 값(비밀은 '바뀜' 만)
 import { SAN_SWITCH_TYPES, collectMethodsFor } from '../../sanswitch/types.js';
 import { listDevices, saveDevice, deleteDevice, deviceInputIssue, getDeviceWithSecret, normalizeDeviceInput, sanAccessMoved, registryWriteRefusal, registryLoadError } from '../../sanswitch/registry.js';
 import { registryMark } from '../settingsUnreadMark.js';   // 128회차: 등록부를 못 읽은 동안의 빈 목록은 '등록 없음' 이 아니다
@@ -355,7 +355,7 @@ api.post('/tools/sanswitch/devices', adminOnly, fullScopeOnly, fullRwOnly, (req,
     const bid = String((req.body || {}).id || '');
     const prevDev = bid ? (listDevices().find((d) => d.id === bid) || null) : null;
     const saved = saveDevice(req.body || {});
-    logAudit({ user: req.user?.username, action: 'SAN 스위치 등록/수정', target: `${saved.name}(${saved.host})`, detail: `${saved.type}/${saved.collectMethod}${saved.agent ? ` 엣지 ${saved.agent}` : ' 중앙 직접'}`, ...auditChangeFields(prevDev, saved) });
+    logAudit({ user: req.user?.username, action: 'SAN 스위치 등록/수정', target: `${saved.name}(${saved.host})`, detail: `${saved.type}/${saved.collectMethod}${saved.agent ? ` 엣지 ${saved.agent}` : ' 중앙 직접'}`, ...withSecretChanges(auditChangeFields(prevDev, saved), req.body, ['password'], saved.droppedSecrets) });
     res.json({ ok: true, device: saved });
   } catch (e) { res.status(e?.status === 409 ? 409 : 400).json({ ok: false, reason: e.message, ...(e?.readError ? { code: e.code, readError: true } : {}) }); }   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
 });

@@ -169,7 +169,8 @@ adminRouter.get('/audit', adminOnly, auditFullScope, async (req, res) => {
 });
 // v3.111(A10): 이 포탈 작업 기록의 줄 이음 검사(보관 파일 오래된 달 → 지금 파일). 끊긴 곳 · 새로 시작한 곳의 위치를 돌려준다 — 버튼으로만(폴링 금지).
 adminRouter.get('/audit/verify', adminOnly, auditFullScope, async (_req, res) => {
-  res.set('Cache-Control', 'no-store').json(await verifyAuditFiles());
+  const r = await verifyAuditFiles();
+  res.set('Cache-Control', 'no-store').status(r.ok ? 200 : (r.code === 'busy' ? 409 : 500)).json(r);
 });
 
 // v3.102(결정 D12 — 보관 3년): 지금 파일에서 밀려난 줄을 담은 달별 보관 파일. 목록과 한 달치 내려받기 — 감사 로그와 같은 게이트.

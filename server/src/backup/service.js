@@ -386,9 +386,11 @@ async function createBackupInner(reason, { retention = 30, skipIfUnchanged = fal
   _lastFingerprint = fp;
   pruneBackups(retention);
   // v3.111(A14): 작업 기록(감사) 파일 사본 — 번들(설정 · 64MB 해제 상한)에 넣을 수 없는 크기라 백업 폴더 안 사본 폴더로 따로 둔다. 실패는 백업을 실패로 만들지 않고 경고로 밝힌다.
-  let audit = null;
-  try { audit = await mirrorAuditFiles(); } catch (e) { audit = { ok: false, errors: [String(e?.code || e?.message || e).slice(0, 120)] }; }
-  if (audit && audit.errors && audit.errors.length) warnings.push(`작업 기록 사본 중 ${audit.errors.length}개를 만들지 못했습니다(${audit.errors.slice(0, 3).join(' · ')}) — 백업 폴더(backups/audit)의 디스크 · 권한을 확인하십시오.`);
+  //   반증 v3.111-8: 사본 만들기는 백업 사슬 **밖에서** 돈다(동시 1건 · 응답을 기다리지 않음) — 첫 사본(3년치 · 엣지 기록)이 백업 · 복원 줄을 오래 붙잡았다.
+  //   결과에는 이번에 시작했는지와 **지난 사본 결과**를 싣는다(지난 실패는 경고로).
+  const started = startAuditMirror();
+  const audit = { ...auditMirrorStatus(), started };
+  if (audit.last && audit.last.errors && audit.last.errors.length) warnings.push(`지난 작업 기록 사본 중 ${audit.last.errors.length}개를 만들지 못했습니다(${audit.last.errors.slice(0, 3).join(' · ')}) — 백업 폴더(backups/audit)의 디스크 · 권한을 확인하십시오.`);
   const edgeAgents = Object.keys(edges);
   const redacted = redactedMeta ? Object.values(redactedMeta).reduce((n, ks) => n + ks.length, 0) : 0;
   return { name, size: gz.length, createdAt: archive.createdAt, reason, centralFiles: Object.keys(central.files).length, edges: edgeAgents.length, edgeAgents, redacted, skipped: skippedFiles, sizeCapBytes: FILE_SIZE_CAP, edgesOmitted, warnings, audit };
@@ -422,11 +424,21 @@ async function listAuditSources() {
   }
   return out;
 }
-async function sha256File(f) {
-  const h = crypto.createHash('sha256');
-  await pipeline(fs.createReadStream(f), async function* (src) { for await (const c of src) h.update(c); });
-  return h.digest('hex');
+let _mirrorRun = null;
+let _mirrorLast = null;
+/** 사본 만들기를 백업 사슬 밖에서 시작한다(이미 돌고 있으면 새로 시작하지 않는다). 시작했으면 true. */
+export function startAuditMirror() {
+  if (_mirrorRun) return false;
+  _mirrorRun = mirrorAuditFiles()
+    .then((r) => { _mirrorLast = { ...r, at: Date.now() }; if (r.errors?.length) console.warn(`[backup] 작업 기록 사본 ${r.errors.length}개를 만들지 못했습니다: ${r.errors.slice(0, 3).join(' · ')}`); })
+    .catch((e) => { _mirrorLast = { ok: false, errors: [String(e?.code || e?.message || e).slice(0, 120)], at: Date.now() }; })
+    .finally(() => { _mirrorRun = null; });
+  return true;
 }
+/** 사본 만들기 상태 — 돌고 있는지 · 지난 결과. */
+export function auditMirrorStatus() { return { running: !!_mirrorRun, last: _mirrorLast }; }
+/** 시험용 — 돌고 있는 사본 만들기가 끝나기를 기다린다. */
+export function _awaitAuditMirrorForTest() { return _mirrorRun || Promise.resolve(); }
 export async function mirrorAuditFiles({ now = Date.now(), retentionDays = AUDIT_RETENTION_DAYS } = {}) {
   const dir = AUDIT_COPY_DIR();
   const manPath = path.resolve(dir, 'manifest.json');
@@ -450,9 +462,11 @@ export async function mirrorAuditFiles({ now = Date.now(), retentionDays = AUDIT
     const tmp = `${target}.tmp-${process.pid}`;
     try {
       await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-      await pipeline(fs.createReadStream(abs), zlib.createGzip(), fs.createWriteStream(tmp, { mode: 0o600 }));
+      // 압축하면서 같은 바이트로 sha256 을 낸다(파일을 두 번 읽지 않는다 · 읽는 사이 자란 줄과 해시가 어긋나지 않는다).
+      const h = crypto.createHash('sha256');
+      await pipeline(fs.createReadStream(abs), async function* (src) { for await (const c of src) { h.update(c); yield c; } }, zlib.createGzip(), fs.createWriteStream(tmp, { mode: 0o600 }));
       await fs.promises.rename(tmp, target);
-      man.files[rel] = { size: st.size, mtimeMs: st.mtimeMs, sha256: await sha256File(abs), copiedAt: now };
+      man.files[rel] = { size: st.size, mtimeMs: st.mtimeMs, sha256: h.digest('hex'), copiedAt: now };
       res.copied += 1;
     } catch (e) {
       try { await fs.promises.rm(tmp, { force: true }); } catch { /* */ }

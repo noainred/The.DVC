@@ -5,7 +5,7 @@ import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
 import EdgeAuditPanel from './EdgeAuditPanel.jsx';
 import AuditEntryExtra from './AuditEntryExtra.jsx';
-import { chainVerifyText } from './auditEntryText.js';
+import { chainVerifyText, localDayRangeIso } from './auditEntryText.js';
 
 // v3.102 작업 기록 전수: 실패 · 거부 줄의 결과 표기(서버 audit.js RESULT_WORD 와 같은 말).
 const RESULT_TEXT = { denied: '거부', fail: '실패', error: '오류' };
@@ -133,7 +133,7 @@ export default function Audit() {
       <input type="date" className="input" style={{ maxWidth: 160 }} value={fromIn} onChange={(e) => setFromIn(e.target.value)} aria-label="시작 날짜" />
       <span className="muted">~</span>
       <input type="date" className="input" style={{ maxWidth: 160 }} value={toIn} onChange={(e) => setToIn(e.target.value)} aria-label="끝 날짜" />
-      <button className="logout-btn" style={{ padding: '4px 12px' }} disabled={!fromIn || !toIn} onClick={() => { setLimit(100); setError(null); setData(null); setRange({ from: fromIn, to: toIn }); }}>기간 조회(보관 파일 포함)</button>
+      <button className="logout-btn" style={{ padding: '4px 12px' }} disabled={!fromIn || !toIn} onClick={() => { setLimit(100); setError(null); setData(null); setRange(localDayRangeIso(fromIn, toIn)); }}>기간 조회(보관 파일 포함)</button>
       {range && <button className="logout-btn" style={{ padding: '4px 12px' }} onClick={() => { setLimit(100); setError(null); setData(null); setRange(null); }}>최근 기록으로</button>}
     </div>
   );
@@ -162,7 +162,7 @@ export default function Audit() {
       {rangeBar}
       {data.range && (data.capped || data.partial || (data.unreadable || []).length > 0) && (
         <div className="badge amber" style={{ display: 'inline-block', marginBottom: 8, whiteSpace: 'normal' }}>
-          {[data.capped ? '맞은 줄이 상한을 넘어 최신 쪽만 보입니다(기간을 좁히세요)' : '', data.partial ? '읽는 양 상한에 닿아 오래된 쪽 일부를 읽지 못했습니다' : '', (data.unreadable || []).length ? `읽지 못한 파일: ${data.unreadable.join(', ')}` : ''].filter(Boolean).join(' · ')}
+          {[data.capped ? '맞은 줄이 상한을 넘어 최신 쪽만 보입니다(기간을 좁히세요)' : '', data.partial ? `읽는 양 상한에 닿아 오래된 쪽${(data.skipped || []).length ? `(${data.skipped.join(', ')})` : ''}을 읽지 못했습니다(최근 기록부터 읽음 — 기간을 좁히세요)` : '', (data.unreadable || []).length ? `읽지 못한 파일: ${data.unreadable.join(', ')}` : ''].filter(Boolean).join(' · ')}
         </div>
       )}
       <AuditChainCheck />

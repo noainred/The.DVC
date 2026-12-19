@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
+import readline from 'node:readline';
 import { config } from './config.js';
 import { atomicWriteFileSync } from './util/atomicWrite.js';
 import { refuseWorkerWrite, inCollectWorker, workerNote } from './util/workerMode.js'; // 수집 작업자는 감사 로그를 직접 쓰지 않는다(포탈이 남긴다)
@@ -141,7 +142,7 @@ export function logAudit(opts = {}, ...rest) {
     };
   }
   markRouteWrote();
-  writeAudit([opts], routeAudit.getStore() || null);
+  writeAudit([opts], liveRouteCtx());
 }
 
 /**
@@ -152,7 +153,12 @@ export function logAudit(opts = {}, ...rest) {
  *   사유를 갖는다(라우트가 logAudit 을 여러 번 불러도 · logAuditMany 로 건마다 남겨도). 줄에 직접 batch · reason 을 넘기면 그것이 앞선다.
  */
 const routeAudit = new AsyncLocalStorage();
-function markRouteWrote() { const st = routeAudit.getStore(); if (st) st.wrote = true; }
+/**
+ * 살아 있는 요청 문맥만 — 응답이 끝난(finish · close) 뒤에는 쓰지 않는다(반증 v3.111-3: 요청 안에서 무장된 타이머 · 리스너가
+ *   AsyncLocalStorage 문맥을 물려받아, 나중의 시스템 줄에 그 요청의 사유 · 묶음 번호가 붙었다).
+ */
+function liveRouteCtx() { const st = routeAudit.getStore(); return st && !st.done ? st : null; }
+function markRouteWrote() { const st = liveRouteCtx(); if (st) st.wrote = true; }
 /** 묶음 번호 — 12자리 16진수(요청 · 묶음 호출마다 새로). */
 export function newAuditBatch() { return crypto.randomBytes(6).toString('hex'); }
 const BATCH_RE = /^[0-9a-f]{6,32}$/;
@@ -311,7 +317,7 @@ export function logAuditMany(list) {
   const xs = Array.isArray(list) ? list.filter((o) => o && typeof o === 'object' && !(o.headers && o.method)) : [];
   if (!xs.length) return;
   markRouteWrote();
-  writeAudit(xs, routeAudit.getStore() || null);
+  writeAudit(xs, liveRouteCtx());
 }
 
 // mode 옵션은 신규 생성 시에만 적용되므로, 프로세스당 1회 0600을 보장한다(append 핫패스 보호).
@@ -669,8 +675,10 @@ function makeAuditMiddleware({ writes = true, routeOwnsSuccess = false, hyphenEx
     const pathSensitive = req.__auditSensitive === true || auditSensitiveRead(method, urlPath) || (hyphenExport && method === 'GET' && /-(?:export|download)$/.test(normReadPath(urlPath)));
     const skipped = auditSkipped(method, urlPath);
     if (auditSelfLogged(method, urlPath)) return next();   // 라우트가 모든 결과를 직접 남긴다(위 AUDIT_SELF_LOGGED)
-    const st = { wrote: false, batch: newAuditBatch(), reason: isWrite ? auditReasonOf(req) : '' };
+    const st = { wrote: false, done: false, batch: newAuditBatch(), reason: isWrite ? auditReasonOf(req) : '' };
+    res.on('close', () => { st.done = true; });   // 끊긴 요청 — finish 없이 닫혀도 문맥을 닫는다
     res.on('finish', () => {
+      st.done = true;   // 이 뒤로 이 문맥을 물려받은 비동기 일(타이머 등)은 요청 문맥 없이 쓴다
       const result = auditResultOf(res.statusCode);
       if (!result) return;
       // 민감한 조회(D11) — 경로 모양 또는 응답이 첨부(A8). GET 만(HEAD 는 본문이 없다).
@@ -843,6 +851,41 @@ export function parseAuditRange(from, to) {
   if (t - f > AUDIT_RANGE_MAX_DAYS * 86_400_000) return { error: `기간은 ${AUDIT_RANGE_MAX_DAYS}일 이내로 주십시오(보관 기간 + 두 달).` };
   return { from: f, to: t };
 }
+/**
+ * 읽을 파일 고르기(반증 v3.111-4): 바이트 상한에 닿으면 **오래된 쪽을 버린다** — 최신(지금 파일)부터 거꾸로 크기를 더해 상한 안의 것만 고르고,
+ *   고른 것은 시간 순서(오래된 것 먼저)로 돌려준다. 예전에는 오래된 달부터 읽다 상한에서 멈춰 가장 중요한 최근 기록(지금 파일)이 빠졌다.
+ * @param {Array<{f:string,label:string}>} files 시간 순서(오래된 것 먼저)
+ * @returns {Promise<{ chosen:Array<{f:string,label:string,size:number}>, partial:boolean, skipped:string[], unreadable:string[] }>}
+ */
+async function pickNewestWithinBudget(files, maxBytes) {
+  const chosen = []; const skipped = []; const unreadable = [];
+  let bytes = 0; let full = false;
+  for (let i = files.length - 1; i >= 0; i -= 1) {
+    const { f, label } = files[i];
+    let st;
+    try { st = await fs.promises.stat(f); } catch (e) { if (e?.code !== 'ENOENT') unreadable.push(label); continue; }
+    if (full || bytes + st.size > maxBytes) { full = true; skipped.push(label); continue; }
+    bytes += st.size;
+    chosen.push({ f, label, size: st.size });
+  }
+  chosen.reverse(); skipped.reverse(); unreadable.reverse();
+  return { chosen, partial: skipped.length > 0, skipped, unreadable };
+}
+/**
+ * 파일을 줄 단위로 흘려 읽는다(반증 v3.111-6 — 큰 보관 파일을 통째로 읽어 split 하면 그 한 번에 수백 ms 를 막았다).
+ *   onLine(line) 이 false 를 돌려주면 멈춘다. 시간 기준 양보는 1,024줄마다.
+ */
+async function forEachLine(f, yielder, onLine) {
+  const stream = fs.createReadStream(f, { encoding: 'utf8', highWaterMark: 256 * 1024 });
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  let n = 0;
+  try {
+    for await (const l of rl) {
+      if ((++n & 1023) === 0) await yielder();
+      if (onLine(l) === false) break;
+    }
+  } finally { rl.close(); stream.destroy(); }
+}
 export async function searchAuditRange({ from, to, limit = 100, offset = 0, user = '', q = '', result = '' } = {}, { maxBytes = AUDIT_RANGE_MAX_BYTES, maxMatch = AUDIT_RANGE_MAX_MATCH } = {}) {
   const range = parseAuditRange(from, to);
   if (range.error) return { ok: false, code: 'bad-range', reason: range.error };
@@ -854,40 +897,39 @@ export async function searchAuditRange({ from, to, limit = 100, offset = 0, user
     .sort((a, b) => (a.month < b.month ? -1 : 1)).map((x) => ({ f: x.f, label: x.month }));
   files.push({ f: FILE, label: 'current' });
   const yielder = createYielder(15);
-  const matches = []; const users = new Set(); const unreadable = [];
-  let bytes = 0; let partial = false; let capped = false; let scanned = 0;
-  for (const { f, label } of files) {
-    let st;
-    try { st = await fs.promises.stat(f); } catch (e) { if (e?.code !== 'ENOENT') unreadable.push(label); continue; }
-    if (bytes + st.size > maxBytes) { partial = true; break; }
-    let text;
-    try { text = await fs.promises.readFile(f, 'utf8'); } catch { unreadable.push(label); continue; }
-    bytes += st.size;
-    const ls = text.split('\n'); text = '';
-    for (let i = 0; i < ls.length; i += 1) {
-      if ((i & 1023) === 0) await yielder();
-      const l = ls[i];
-      if (!l) continue;
-      const m = /^\{"at":"([^"]{1,40})"/.exec(l);   // 싼 시각 거르기 — 못 읽으면 파싱해서 본다
-      let t = m ? Date.parse(m[1]) : NaN;
-      if (Number.isFinite(t) && (t < range.from || t > range.to)) continue;
-      let e; try { e = cleanAuditEntry(JSON.parse(l)); } catch { e = null; }
-      if (!e) continue;
-      if (!Number.isFinite(t)) { t = Date.parse(e.at); if (!Number.isFinite(t) || t < range.from || t > range.to) continue; }
-      scanned += 1;
-      users.add(e.user);
-      if (user && e.user !== user) continue;
-      if (filterEntries([e], { result, q }).length === 0) continue;
-      matches.push(e);
-      // 상한의 두 배가 되면 오래된 쪽을 한 번에 버린다(최신을 남긴다 — 줄마다 shift 하면 O(n²)).
-      if (matches.length >= maxMatch * 2) { matches.splice(0, matches.length - maxMatch); capped = true; }
-    }
+  const matches = []; const users = new Set();
+  let capped = false; let scanned = 0;
+  const pick = await pickNewestWithinBudget(files, maxBytes);
+  const unreadable = pick.unreadable.slice();
+  const { partial, skipped } = pick;
+  let bytes = 0;
+  for (const { f, label, size } of pick.chosen) {
+    try {
+      await forEachLine(f, yielder, (l) => {
+        if (!l) return true;
+        const m = /^\{"at":"([^"]{1,40})"/.exec(l);   // 싼 시각 거르기 — 못 읽으면 파싱해서 본다
+        let t = m ? Date.parse(m[1]) : NaN;
+        if (Number.isFinite(t) && (t < range.from || t > range.to)) return true;
+        let e; try { e = cleanAuditEntry(JSON.parse(l)); } catch { e = null; }
+        if (!e) return true;
+        if (!Number.isFinite(t)) { t = Date.parse(e.at); if (!Number.isFinite(t) || t < range.from || t > range.to) return true; }
+        scanned += 1;
+        users.add(e.user);
+        if (user && e.user !== user) return true;
+        if (filterEntries([e], { result, q }).length === 0) return true;
+        matches.push(e);
+        // 상한의 두 배가 되면 오래된 쪽을 한 번에 버린다(최신을 남긴다 — 줄마다 shift 하면 O(n²)).
+        if (matches.length >= maxMatch * 2) { matches.splice(0, matches.length - maxMatch); capped = true; }
+        return true;
+      });
+      bytes += size;
+    } catch { unreadable.push(label); }
   }
   if (matches.length > maxMatch) { matches.splice(0, matches.length - maxMatch); capped = true; }
   matches.reverse();   // 최신 먼저(파일 순서 = 시간 순서)
   const lim = Math.max(1, Math.min(1000, Number(limit) || 100));
   const off = Math.max(0, Number(offset) || 0);
-  return { ok: true, range: { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString() }, total: matches.length, capped, partial, unreadable, scanned, bytes,
+  return { ok: true, range: { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString() }, total: matches.length, capped, partial, ...(skipped.length ? { skipped } : {}), unreadable, scanned, bytes,
     items: matches.slice(off, off + lim), users: [...users].sort(), failWindowSec: AUDIT_FAIL_WINDOW_MS / 1000, failPerUser: AUDIT_FAIL_PER_USER };
 }
 
@@ -897,38 +939,57 @@ export async function searchAuditRange({ from, to, limit = 100, offset = 0, user
  * v3.111(A12): 지금 파일에서 limit 을 못 채우면 **보관 파일(최신 달부터)** 로 이어 찾는다 — 예전에는 최근 2만 줄에서 밀려난 키 변경 기록이 사라져 보였다.
  *   읽는 바이트 상한(maxBytes)과 시간 기준 양보를 둔다. 상한에 걸리면 결과 배열의 `partial` 속성으로 밝힌다(배열 모양은 예전 그대로).
  */
+// 보관 파일별 맞은 줄 기억(반증 v3.111-9): 보관 파일은 회전 뒤 바뀌지 않으므로(크기 · 수정 시각이 같으면) 한 번 찾은 결과를 다시 쓴다 —
+//   키 변경 기록처럼 드문 접두는 limit 을 못 채워 화면을 열 때마다 3년치 보관분을 끝까지 읽었다. 키 = 파일 + 접두 목록.
+const _prefixArchiveCache = new Map();
+const PREFIX_CACHE_MAX = 400;
+function prefixEntry(e, action) {
+  return { at: auditStr(e.at), user: auditStr(e.user) || 'unknown', action, target: auditStr(e.target), detail: auditStr(e.detail), ip: auditStr(e.ip),
+    ...(typeof e.before === 'string' && e.before ? { before: changeClip(e.before) } : {}), ...(typeof e.after === 'string' && e.after ? { after: changeClip(e.after) } : {}),
+    ...(typeof e.reason === 'string' && e.reason ? { reason: e.reason.slice(0, AUDIT_REASON_MAX + AUDIT_TRUNC_MARK.length) } : {}) };
+}
 export async function listAuditByActionPrefix(prefixes = [], { limit = 200, maxBytes = AUDIT_RANGE_MAX_BYTES } = {}) {
   const pre = (Array.isArray(prefixes) ? prefixes : []).map((x) => String(x || '')).filter(Boolean);
   if (!pre.length) return [];
+  const preKey = JSON.stringify(pre);
   const lim = Math.max(1, Math.min(1000, Number(limit) || 200));
   const out = [];
   let names = [];
   try { names = (await fs.promises.readdir(ARCHIVE_DIR)).filter((n) => ARCHIVE_NAME_RE.test(n)).sort().reverse(); } catch { names = []; }
-  const files = [FILE, ...names.map((n) => path.join(ARCHIVE_DIR, n))];
+  const files = [{ f: FILE, archive: false }, ...names.map((n) => ({ f: path.join(ARCHIVE_DIR, n), archive: true }))];
   const yielder = createYielder(15);
   let bytes = 0; let partial = false;
-  for (const f of files) {
+  for (const { f, archive } of files) {
     if (out.length >= lim) break;
-    let text = '';
-    try {
-      const st = await fs.promises.stat(f);
-      if (bytes + st.size > maxBytes) { partial = true; break; }
-      bytes += st.size;
-      text = await fs.promises.readFile(f, 'utf8');
-    } catch { continue; }
-    const lines = text.split('\n'); text = '';
-    for (let i = lines.length - 1; i >= 0 && out.length < lim; i -= 1) {
-      if ((i & 1023) === 0) await yielder();
-      const l = lines[i];
-      if (!l || !pre.some((p) => l.includes(`"${p}`))) continue;   // 싼 거르기 — 정확한 판정은 아래
-      let e = null;
-      try { e = JSON.parse(l); } catch { continue; }
-      const action = e && typeof e === 'object' ? auditStr(e.action) : '';
-      if (!pre.some((p) => action.startsWith(p))) continue;
-      out.push({ at: auditStr(e.at), user: auditStr(e.user) || 'unknown', action, target: auditStr(e.target), detail: auditStr(e.detail), ip: auditStr(e.ip),
-        ...(typeof e.before === 'string' && e.before ? { before: changeClip(e.before) } : {}), ...(typeof e.after === 'string' && e.after ? { after: changeClip(e.after) } : {}),
-        ...(typeof e.reason === 'string' && e.reason ? { reason: e.reason.slice(0, AUDIT_REASON_MAX + AUDIT_TRUNC_MARK.length) } : {}) });
+    let st;
+    try { st = await fs.promises.stat(f); } catch { continue; }
+    const ck = `${f}\u0000${preKey}`;
+    const hit = archive ? _prefixArchiveCache.get(ck) : null;
+    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {   // 기억한 결과(최신 먼저) — 다시 읽지 않는다
+      for (const e of hit.items) { if (out.length >= lim) break; out.push(e); }
+      continue;
     }
+    if (bytes + st.size > maxBytes) { partial = true; break; }
+    bytes += st.size;
+    // 보관 파일은 limit 과 상관없이 끝까지 모아 기억한다(다음에 다시 읽지 않게). 지금 파일은 limit 까지만.
+    const found = [];
+    try {
+      await forEachLine(f, yielder, (l) => {
+        if (!l || !pre.some((p) => l.includes(`"${p}`))) return true;   // 싼 거르기 — 정확한 판정은 아래
+        let e = null;
+        try { e = JSON.parse(l); } catch { return true; }
+        const action = e && typeof e === 'object' ? auditStr(e.action) : '';
+        if (!pre.some((p) => action.startsWith(p))) return true;
+        found.push(prefixEntry(e, action));
+        return true;
+      });
+    } catch { continue; }
+    found.reverse();   // 최신 먼저
+    if (archive) {
+      if (_prefixArchiveCache.size >= PREFIX_CACHE_MAX) _prefixArchiveCache.delete(_prefixArchiveCache.keys().next().value);
+      _prefixArchiveCache.set(ck, { size: st.size, mtimeMs: st.mtimeMs, items: found.slice(0, 1000) });
+    }
+    for (const e of found) { if (out.length >= lim) break; out.push(e); }
   }
   if (partial) Object.defineProperty(out, 'partial', { value: true, enumerable: false });
   return out;
@@ -965,30 +1026,43 @@ export function verifyAuditChain(lines, prevHash = null) {
  * 이 포탈의 작업 기록 전체(보관 파일 오래된 달부터 → 지금 파일)의 이음을 검사한다 — 관리자 화면 '이음 검사' 버튼. 시간 기준 양보 · 바이트 상한.
  *   끊긴 곳은 상한(200)까지 위치(파일 · 줄 · 시각)를 돌려준다.
  */
+let _verifyBusy = false;
 export async function verifyAuditFiles({ maxBytes = AUDIT_RANGE_MAX_BYTES } = {}) {
-  let names = [];
-  try { names = (await fs.promises.readdir(ARCHIVE_DIR)).filter((n) => ARCHIVE_NAME_RE.test(n)).sort(); } catch { names = []; }
-  const files = [...names.map((n) => ({ f: path.join(ARCHIVE_DIR, n), label: n })), { f: FILE, label: 'audit.ndjson' }];
-  const yielder = createYielder(15);
-  const sum = { files: 0, lines: 0, linked: 0, legacy: 0, unchecked: 0, starts: [], breaks: [], unreadable: [], partial: false, bytes: 0 };
-  let prev = null;
-  for (const { f, label } of files) {
-    let text;
-    try {
-      const st = await fs.promises.stat(f);
-      if (sum.bytes + st.size > maxBytes) { sum.partial = true; break; }
-      text = await fs.promises.readFile(f, 'utf8');
-      sum.bytes += st.size;
-    } catch (e) { if (e?.code !== 'ENOENT') sum.unreadable.push(label); prev = null; continue; }
-    await yielder();
-    const ls = text.split('\n').filter(Boolean); text = '';
-    const r = verifyAuditChain(ls, prev);
-    sum.files += 1; sum.lines += r.lines; sum.linked += r.linked; sum.legacy += r.legacy; sum.unchecked += r.unchecked;
-    for (const s of r.starts) if (sum.starts.length < 200) sum.starts.push({ file: label, line: s.i + 1, at: s.at });
-    for (const b of r.breaks) if (sum.breaks.length < 200) sum.breaks.push({ file: label, line: b.i + 1, at: b.at });
-    prev = r.lastHash;
-  }
-  return { ok: true, ...sum };
+  // 동시 1건(반증 v3.111-6) — 파일 전체를 읽는 검사가 겹쳐 돌지 않게.
+  if (_verifyBusy) return { ok: false, code: 'busy', reason: '이음 검사가 이미 진행 중입니다 — 끝난 뒤 다시 누르십시오.' };
+  _verifyBusy = true;
+  try {
+    let names = [];
+    try { names = (await fs.promises.readdir(ARCHIVE_DIR)).filter((n) => ARCHIVE_NAME_RE.test(n)).sort(); } catch { names = []; }
+    const files = [...names.map((n) => ({ f: path.join(ARCHIVE_DIR, n), label: n })), { f: FILE, label: 'audit.ndjson' }];
+    const yielder = createYielder(15);
+    // 상한에 닿으면 오래된 쪽을 버리고 지금 파일은 반드시 검사한다(반증 v3.111-4). 버린 쪽 바로 뒤 첫 줄은 앞 줄을 몰라 '못 본 줄' 이 된다.
+    const pick = await pickNewestWithinBudget(files, maxBytes);
+    const sum = { files: 0, lines: 0, linked: 0, legacy: 0, unchecked: 0, starts: [], breaks: [], unreadable: pick.unreadable.slice(), partial: pick.partial, ...(pick.skipped.length ? { skipped: pick.skipped } : {}), bytes: 0 };
+    let prev = null;
+    let lastIdx = -1;
+    for (const { f, label, size } of pick.chosen) {
+      // 못 읽은 파일을 건너뛰었으면 그 뒤 첫 줄의 앞 줄을 모른다.
+      const idx = files.findIndex((x) => x.f === f);
+      if (lastIdx >= 0 && idx !== lastIdx + 1) prev = null;
+      lastIdx = idx;
+      // 조각(2,000줄)마다 이음을 검사하고 양보한다(반증 v3.111-6 — 30만 줄 파일 한 번에 938ms 를 막았다).
+      let buf = []; let base = 0;
+      const flush = () => {
+        const r = verifyAuditChain(buf, prev);
+        sum.lines += r.lines; sum.linked += r.linked; sum.legacy += r.legacy; sum.unchecked += r.unchecked;
+        for (const x of r.starts) if (sum.starts.length < 200) sum.starts.push({ file: label, line: base + x.i + 1, at: x.at });
+        for (const b of r.breaks) if (sum.breaks.length < 200) sum.breaks.push({ file: label, line: base + b.i + 1, at: b.at });
+        prev = r.lastHash; base += buf.length; buf = [];
+      };
+      try {
+        await forEachLine(f, yielder, (l) => { if (!l) return true; buf.push(l); if (buf.length >= 2000) flush(); return true; });
+        if (buf.length) flush();
+        sum.files += 1; sum.bytes += size;
+      } catch { sum.unreadable.push(label); prev = null; }
+    }
+    return { ok: true, ...sum };
+  } finally { _verifyBusy = false; }
 }
 
 /**

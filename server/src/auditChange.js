@@ -99,3 +99,27 @@ export function auditChangeFields(before, after, o = {}) {
   const c = auditChange(before, after, o);
   return { ...(c.before ? { before: c.before } : {}), ...(c.after ? { after: c.after } : {}) };
 }
+
+/**
+ * v3.111(반증 7): 등록부가 비밀을 가린 판본(hasPassword)만 돌려주는 저장 — 전 · 후 레코드가 둘 다 hasPassword:true 라 비밀번호만 바꾼
+ *   저장이 '바뀐 것 없음' 으로 남았다(설계 '비밀 항목은 값 없이 「바뀜」 만 기록' 미달). 요청 본문에 비밀 칸이 실제 값으로 왔거나(자리표시 '********' · 빈 값 제외),
+ *   저장이 접속처 변경으로 비밀을 버렸으면(droppedSecrets) 그 칸을 후 값에 '(바뀜)' 으로 더한다. 값은 싣지 않는다.
+ * @param {{before?:string, after?:string}} fields auditChangeFields 결과
+ * @param {object} body 요청 본문
+ * @param {string[]} names 본문의 비밀 칸 이름
+ * @param {string[]} [dropped] 저장이 버린 비밀 칸 이름
+ */
+export function withSecretChanges(fields, body, names, dropped = []) {
+  const touched = [];
+  for (const k of Array.isArray(names) ? names : []) {
+    const v = body && typeof body === 'object' ? body[k] : undefined;
+    if (v !== undefined && v !== null && v !== '' && v !== '********') touched.push(k);
+  }
+  for (const k of Array.isArray(dropped) ? dropped : []) if (typeof k === 'string' && !touched.includes(k)) touched.push(k);
+  if (!touched.length) return fields;
+  let after = {};
+  try { after = fields?.after ? JSON.parse(fields.after) : {}; } catch { after = {}; }
+  if (!isObj(after)) after = {};
+  for (const k of touched) after[k] = CHANGED_SECRET;
+  return { ...(fields?.before ? { before: fields.before } : {}), after: JSON.stringify(after) };
+}

@@ -65,7 +65,14 @@ test('A14 — 정기 백업이 사본을 만들고 결과에 싣는다 · 설정
   fs.writeFileSync(path.join(config.configDir, 'marker.json'), '{"m":1}');
   const r = await B.createBackup('manual');
   assert.ok(r && /^portal-backup-/.test(r.name), JSON.stringify(r));
-  assert.ok(r.audit && r.audit.ok === true, `결과의 작업 기록 사본: ${JSON.stringify(r.audit)}`);
+  // 반증 v3.111-8: 사본은 백업 사슬 밖에서 돈다 — 결과에는 시작 여부만, 끝난 뒤 상태에 결과가 남는다.
+  assert.ok(r.audit && r.audit.started === true, `결과의 작업 기록 사본 시작: ${JSON.stringify(r.audit)}`);
+  await B._awaitAuditMirrorForTest();
+  const ms = B.auditMirrorStatus();
+  assert.ok(ms.last && ms.last.ok === true && ms.running === false, `사본 결과: ${JSON.stringify(ms)}`);
+  assert.equal(B.startAuditMirror(), true);
+  assert.equal(B.startAuditMirror(), false, '돌고 있으면 겹쳐 시작하지 않는다');
+  await B._awaitAuditMirrorForTest();
   assert.ok(B.listBackups().every((b) => /^portal-backup-/.test(b.name)), '백업 목록은 번들만');
   const arch = B.readBackup(B.listBackups()[0].name);
   assert.ok(arch, '번들을 읽었다');

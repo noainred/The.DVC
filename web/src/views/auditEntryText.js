@@ -59,6 +59,18 @@ export function chainVerifyText(v) {
   parts.push(v.breaks?.length ? `끊김 ${v.breaks.length}곳` : '끊김 없음');
   if ((v.starts?.length || 0) > 1) parts.push(`새로 시작 ${v.starts.length}번`);
   if (v.unreadable?.length) parts.push(`못 읽은 파일 ${v.unreadable.length}`);
-  if (v.partial) parts.push('읽는 양 상한에 닿아 일부만 검사');
+  if (v.partial) parts.push(`읽는 양 상한에 닿아 오래된 쪽${v.skipped?.length ? ` ${v.skipped.length}개 파일` : ''}은 검사하지 못함(최근 기록은 검사함)`);
   return parts.join(' · ');
+}
+
+/**
+ * v3.111(반증 5): 날짜 칸(YYYY-MM-DD — 사용자 지역 날짜)을 **사용자 지역 시각의 하루 경계** ISO 로 바꾼다.
+ *   서버는 날짜만 받으면 UTC 하루로 읽는다 — 한국 사용자에게 9시간 어긋난 결과가 나왔다. 날짜 모양이 아니면 null.
+ */
+export function localDayRangeIso(fromDay, toDay) {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  if (!re.test(String(fromDay || '')) || !re.test(String(toDay || ''))) return null;
+  const f = new Date(`${fromDay}T00:00:00`); const t = new Date(`${toDay}T23:59:59.999`);
+  if (!Number.isFinite(f.getTime()) || !Number.isFinite(t.getTime())) return null;
+  return { from: f.toISOString(), to: t.toISOString() };
 }

@@ -87,7 +87,7 @@ export function readCursorState() {
   const c = r.value;
   if (!c || typeof c.h !== 'string' || !/^[0-9a-f]{40}$/.test(c.h)) return { kind: 'none' };
   const w = Array.isArray(c.w) && c.w.length <= CUR_WIN && c.w.every((x) => typeof x === 'string' && /^[0-9a-f]{40}$/.test(x)) && c.w[c.w.length - 1] === c.h ? c.w : [c.h];
-  return { kind: 'ok', cursor: { h: c.h, w, at: typeof c.at === 'string' ? c.at.slice(0, 40) : '', ...(c.bf === 1 ? { bf: 1 } : {}), ...(typeof c.bfh === 'string' && /^[0-9a-f]{40}$/.test(c.bfh) ? { bfh: c.bfh } : {}) } };
+  return { kind: 'ok', cursor: { h: c.h, w, at: typeof c.at === 'string' ? c.at.slice(0, 40) : '', ...(c.bf === 1 ? { bf: 1 } : {}), ...(typeof c.bfh === 'string' && /^[0-9a-f]{40}$/.test(c.bfh) ? { bfh: c.bfh } : {}), ...(typeof c.bfUntil === 'string' && c.bfUntil.length <= 40 && Number.isFinite(Date.parse(c.bfUntil)) ? { bfUntil: c.bfUntil } : {}) } };
 }
 export function readCursor() { const st = readCursorState(); return st.kind === 'ok' ? st.cursor : null; }
 function writeCursor(c) { atomicWriteFileSync(CURSOR_FILE(), JSON.stringify(c), { mode: 0o600 }); }
@@ -155,7 +155,11 @@ export async function pendingLines(cursor, { now = Date.now(), max = AUDIT_PUSH_
  *   (backfill — 같은 시각의 줄은 겹쳐 보낸다: 빠지는 것보다 겹치는 쪽). 끝나면 커서에 bf=1 을 적어 다시 하지 않는다. 진행은 bfh(마지막으로 보낸 줄 해시).
  */
 export async function backfillLines(cursor, firstAt, { now = Date.now(), max = AUDIT_PUSH_PENDING_MAX } = {}) {
-  if (!cursor || cursor.bf === 1 || typeof firstAt !== 'string' || !firstAt) return { lines: [], done: false };
+  if (!cursor || cursor.bf === 1) return { lines: [], done: false };
+  // 기준 시각은 보관분 보내기를 **시작할 때 한 번** 정해 커서(bfUntil)에 고정한다(반증 v3.111-1 — 중앙 firstAt 은 보관분을 받을수록
+  //   더 이른 시각으로 당겨진다. 그것을 다음 주기 기준으로 쓰면 아직 안 보낸 줄이 걸러져 '끝남' 으로 잘못 끝났다).
+  if (typeof cursor.bfUntil === 'string' && cursor.bfUntil) firstAt = cursor.bfUntil;
+  if (typeof firstAt !== 'string' || !firstAt) return { lines: [], done: false };
   const all = [];
   for (const n of await archiveNamesInRetention(now)) {
     for (const l of await readComplete(path.join(ARCHIVE_DIR(), n))) { const a = lineAt(l); if (a && a <= firstAt) all.push(l); }
@@ -167,6 +171,29 @@ export async function backfillLines(cursor, firstAt, { now = Date.now(), max = A
   }
   const rest = all.slice(start);
   return { lines: rest.slice(0, max), done: rest.length <= max };
+}
+
+/**
+ * 커서 파일을 잃은 엣지(반증 v3.111-2): 중앙이 알려 준 '마지막으로 받은 줄 원문의 sha256'(lastHash)을 지금 파일 → 보관 파일(최근 달부터)에서 찾아
+ *   커서를 다시 세운다. 예전에는 커서가 없으면 '처음' 으로 보고 3년치 보관분을 통째로 다시 보내 중앙에 중복이 쌓이고 이음 경고가 거짓으로 떴다.
+ *   찾으면 { h, w, at } 커서, 못 찾으면 null. 줄마다 sha256 을 내므로 5,000줄마다 양보한다(드문 경로지만 큰 파일에서 루프를 오래 잡지 않게).
+ */
+export async function locateByLastHash(lastHash) {
+  if (typeof lastHash !== 'string' || !/^[0-9a-f]{64}$/.test(lastHash)) return null;
+  let names = [];
+  try { names = (await fs.promises.readdir(ARCHIVE_DIR())).filter((n) => ARC_NAME_RE.test(n)).sort().reverse(); } catch { names = []; }
+  const files = [AUDIT_FILE(), ...names.map((n) => path.join(ARCHIVE_DIR(), n))];
+  for (const f of files) {
+    const ls = await readComplete(f);
+    for (let i = ls.length - 1; i >= 0; i -= 1) {
+      if (i % 5000 === 0) await new Promise((r) => setImmediate(r));
+      if (crypto.createHash('sha256').update(ls[i]).digest('hex') !== lastHash) continue;
+      const w = [];
+      for (let k = Math.max(0, i - CUR_WIN + 1); k <= i; k += 1) w.push(lineHash(ls[k]));
+      return { h: w[w.length - 1], w, at: lineAt(ls[i]) };
+    }
+  }
+  return null;
 }
 
 /** 묶음 자르기 — 줄 수 · 바이트 상한(한 줄이 상한보다 커도 혼자 한 묶음으로 보낸다 — 중앙이 거절하면 거절 수로 센다). */
@@ -213,7 +240,7 @@ async function postBatch(batch, extra) {
   try { data = await res.json(); } catch { data = null; }
   if (!res.ok || !data?.ok) throw Object.assign(new Error(data?.reason || `HTTP ${res.status}`), { status: res.status });
   if (typeof data.firstAt === 'string' && data.firstAt.length <= 40) centralFirstAt = data.firstAt;
-  return { data };
+  return { data, lastHash: typeof data.lastHash === 'string' && /^[0-9a-f]{64}$/.test(data.lastHash) ? data.lastHash : '' };
 }
 
 export async function pushAuditNow() {
@@ -230,7 +257,21 @@ export async function pushAuditNow() {
     const cst = readCursorState();
     if (cst.kind === 'read-error') throw Object.assign(new Error(`보내기 커서 파일(audit-push-cursor.json)을 읽지 못했습니다(${cst.code}) — 권한 · 디스크를 확인하세요. 덮어쓰지 않고 이번 주기를 건너뜁니다`), { status: 0 });
     let cursor = cst.kind === 'ok' ? cst.cursor : null;
-    const pend = await pendingLines(cursor);
+    let pend = null;
+    if (!cursor) {
+      // 커서 없음 — 정말 처음인지, 커서 파일만 잃었는지 중앙에 먼저 묻는다(빈 묶음 · 반증 v3.111-2).
+      const probe = await postBatch([], { st: statusBody(null, false, 'start') });
+      if (probe.lastHash) {
+        const loc = await locateByLastHash(probe.lastHash);
+        if (loc) { cursor = loc; writeCursor(cursor); }
+        else {
+          // 중앙이 받은 마지막 줄이 엣지 어디에도 없다(엣지 파일이 지워졌거나 바뀜) — 지금 파일만 되찾기로 보낸다(중앙이 최근 받은 줄은 버린다).
+          const cur = await readComplete(AUDIT_FILE());
+          pend = { lines: cur.slice(0, AUDIT_PUSH_PENDING_MAX), from: 'lost', more: cur.length > AUDIT_PUSH_PENDING_MAX };
+        }
+      }
+    }
+    if (!pend) pend = await pendingLines(cursor);
     let { lines } = pend;
     const { from } = pend;
     more = pend.more; fromSeen = from;
@@ -244,7 +285,7 @@ export async function pushAuditNow() {
     //   (모르는 앞 줄을 창에 넣으면 다음 주기에 커서를 못 찾아 '잃음' 이 되풀이된다).
     let win = (from === 'current' || from === 'archive') && cursor?.w ? cursor.w.slice() : [];
     // 처음 보내는 엣지는 보관분까지 싣는다(A13) — 따로 보관분 보내기(backfill)가 필요 없다는 표지를 커서에 남긴다.
-    const bfKeep = from === 'start' ? { bf: 1 } : (cursor?.bf === 1 ? { bf: 1 } : (cursor?.bfh ? { bfh: cursor.bfh } : {}));
+    const bfKeep = from === 'start' ? { bf: 1 } : (cursor?.bf === 1 ? { bf: 1 } : { ...(cursor?.bfh ? { bfh: cursor.bfh } : {}), ...(cursor?.bfUntil ? { bfUntil: cursor.bfUntil } : {}) });
     while (lines.length && batches < MAX_BATCHES) {
       const batch = takeBatch(lines, maxLines);
       const r = await postBatch(batch, {
@@ -269,8 +310,10 @@ export async function pushAuditNow() {
     // 보낼 줄이 없던 주기 — 빈 묶음으로 상태만 올린다(중앙이 '살아 있음 · 남은 줄 0' 을 안다 · firstAt 을 받는다).
     if (!batches) { await postBatch([], { st: statusBody(0, false, from) }); batches += 1; }
     // A13 후속: 커서가 예전 판에서 온 엣지(bf 없음)는 중앙에 없는 보관분을 한 번 보낸다 — 남은 묶음 예산 안에서.
-    if (cursor && cursor.bf !== 1 && centralFirstAt && !lines.length && batches < MAX_BATCHES) {
-      const bfl = await backfillLines(cursor, centralFirstAt);
+    if (cursor && cursor.bf !== 1 && (cursor.bfUntil || centralFirstAt) && !lines.length && batches < MAX_BATCHES) {
+      // 기준 시각 고정(반증 v3.111-1): 처음 시작할 때의 중앙 firstAt 을 커서에 적고, 그 뒤로는 그 값만 쓴다.
+      if (!cursor.bfUntil) { cursor = { ...cursor, bfUntil: centralFirstAt }; writeCursor(cursor); }
+      const bfl = await backfillLines(cursor, cursor.bfUntil);
       let bl = bfl.lines;
       hist.backfill = bl.length ? 'running' : 'done';
       while (bl.length && batches < MAX_BATCHES) {
