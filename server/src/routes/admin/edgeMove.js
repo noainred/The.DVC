@@ -1,5 +1,5 @@
 // 설정 › 엣지 › 담당 엣지 이관(결정 D7 · 2026-12-19 — 사용자 '법인별 엣지 수는 유동적' · 카드 답 '엣지 이관 화면 하나').
-//   스토리지 · SAN 스위치 · PDU · Veeam · CVP 등록부의 담당 엣지(agent)를 한 화면에서 보고 한꺼번에 옮긴다. 본체는 edgemove/index.js.
+//   스토리지 · SAN 스위치 · PDU · Veeam · CVP 등록부 · 법인 관리 vCenter(v3.111 V10 — corpAgent)의 담당 엣지를 한 화면에서 보고 한꺼번에 옮긴다. 본체는 edgemove/index.js.
 //   게이트: 관리자 ∧ 조회 · 쓰기 모두 전체 범위(전 법인 장비가 한 목록이다) ∧ 관리자 판본(데모 계정에 실장비 이름 · 주소를 내리지 않는다).
 //   중앙 전용 — 엣지 노드의 등록부는 중앙 사본이라(다음 pull 이 덮는다) 옮기기를 409 로 막는다.
 import { config } from '../../config.js';
@@ -8,6 +8,7 @@ import { logAudit, logAuditMany } from '../../audit.js';
 import { deleteFaultsExceptAgent } from '../../cvp/db.js';
 import { adminOnly, fullReadWriteScopeOnlyWith } from './shared.js';
 import { listAll, edgeSummary, pickTarget, groupItems, moveDevices, MAX_ITEMS } from '../../edgemove/index.js';
+import { store } from '../../store.js';
 
 const edgeMoveGate = fullReadWriteScopeOnlyWith('담당 엣지 이관은 전 법인 장비를 다루므로 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 할 수 있습니다.');
 const edgeMoveDetailOnly = (req, res, next) => (isAdminDetailUser(req.user) ? next() : res.status(403).json({ ok: false, error: 'forbidden', reason: '담당 엣지 이관은 관리자 판본에서만 볼 수 있습니다.' }));
@@ -52,6 +53,8 @@ export function registerEdgeMove(adminRouter) {
         try { const x = await deleteFaultsExceptAgent(c.id, to); faultCleanup.removed += x.removed || 0; if (x.unavailable) faultCleanup.failed += 1; } catch (e) { faultCleanup.failed += 1; console.warn(`[edge-move] CVP 옛 담당 장애 정리 실패: ${String(e?.message || e).slice(0, 200)}`); }
       }
     }
+    // v3.111(V10): 법인 관리 vCenter 의 담당이 바뀌면 스냅샷이 새 담당의 자료만 싣는다(siteInventoryForVc) — 바로 다시 만든다.
+    if (results.some((r) => r.kind === 'vcenter' && r.changed.length)) store.refresh().catch(() => {});
     const failed = results.some((r) => r.error);
     res.status(failed && results.every((r) => r.error) ? 409 : 200).json({
       ok: !failed, to,
