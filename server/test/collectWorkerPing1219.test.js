@@ -16,7 +16,7 @@ import * as pingHelper from './_collectWorkerPing.js';
 import { stripComments } from './_stripComments.js';
 import { vcOf } from './_fakeVcenter.js';
 
-const { CALM_PING, CALM_BOOT, SLOW_TEST, manualPing } = pingHelper;
+const { CALM_PING, CALM_BOOT, manualPing } = pingHelper;
 const DIR = new URL('./', import.meta.url);
 const files = fs.readdirSync(DIR).filter((f) => /^collectWorker.*\.test\.js$/.test(f) && f !== 'collectWorkerPing1219.test.js').sort();
 const code = (f) => stripComments(fs.readFileSync(new URL(f, DIR), 'utf8'));
@@ -66,9 +66,7 @@ function topArgs(call) {
 
 test('넉넉한 감시 · 기동 값 — 시험 시간 안에 감시가 돌지 않고(운영 기본 10초 × 3 보다 짧지 않다) 기동을 몇 초로 가정하지 않는다 · 도우미는 세 가지만 내보낸다', () => {
   // 도우미 파일(`_` — 아래 스윕 밖)에 짧은 값을 하나 더 두고 펼치는 길을 막는다(반증 2차 N1)
-  assert.deepEqual(Object.keys(pingHelper).sort(), ['CALM_BOOT', 'CALM_PING', 'SLOW_TEST', 'manualPing']);
-  assert.deepEqual(Object.keys(SLOW_TEST), ['timeout']);
-  assert.ok(SLOW_TEST.timeout >= 300_000 && Object.isFrozen(SLOW_TEST), JSON.stringify(SLOW_TEST));
+  assert.deepEqual(Object.keys(pingHelper).sort(), ['CALM_BOOT', 'CALM_PING', 'manualPing']);
   assert.deepEqual(Object.keys(CALM_BOOT).sort(), ['readyTimeoutMs', 'readyWaitMs']);
   assert.ok(CALM_BOOT.readyTimeoutMs >= 60_000 && CALM_BOOT.readyWaitMs >= 30_000, JSON.stringify(CALM_BOOT));
   assert.ok(Object.isFrozen(CALM_BOOT));

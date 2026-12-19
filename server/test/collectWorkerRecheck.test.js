@@ -19,7 +19,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { SLOW_TEST } from './_collectWorkerPing.js';
 
 const DIR = process.env.CONFIG_DIR;
 const sv = await import('../src/collectWorker/supervisor.js');
@@ -803,7 +802,7 @@ test('재확인 — 멈춘 작업자에는 새 대상 · 다시 배정을 붙이
   assert.equal(clean.vcenter.id, 'vc-a');
 });
 
-test('재확인 — 화면 본문: 꼬리는 로그 조회와 같은 가림을 거친다 · 멈춘 종류 · 알림 문구는 멈춘 까닭에 맞게', SLOW_TEST, async () => {
+test('재확인 — 화면 본문: 꼬리는 로그 조회와 같은 가림을 거친다 · 멈춘 종류 · 알림 문구는 멈춘 까닭에 맞게', async () => {
   const view = (workers) => buildVcenterWorkerView({ status: { enabled: true, configured: { enabled: true, count: 0, pins: {} }, cores: 16, workers, assign: [] }, registry: [], env: { now: 1 } }).workers;
   // 보안 N1: 같은 줄이 /admin/logs 에서는 가려지는데 여기서는 원문이었다
   const secrets = ['GET https://svc:p4ssw0rd@vc.example/x 실패', 'Authorization: Basic c2VjcmV0', '{"password":"p4ss"}', 'Bearer abc.def.ghi', '[vmcfg] vc-a 갱신 실패: SOAP 500'];

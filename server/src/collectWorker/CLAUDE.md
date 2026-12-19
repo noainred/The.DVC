@@ -41,7 +41,7 @@
 - **시험은 감시를 실제 시간으로 짧게 돌리지 않는다**(2026-12-19 · `test/_collectWorkerPing.js` · 고정 `collectWorkerPing1219`): 실제 작업자를 띄우는 감독은 `...CALM_PING`, 감시를 보는 시험은 `manualPing()` 으로 주기를 손으로 돌린다
   (150 · 200ms × 3 이 바쁜 CI 에서 멀쩡한 작업자를 SIGKILL — 릴리스 실행 50441245908). 굶김 재현은 부하와 시험을 **같은 세션**에서(세션이 다르면 nice 가 듣지 않았다 — 실측).
   **기동 · 응답 시간도 몇 초로 가정하지 않는다** — 실제 감독과 그 감독을 넣는 배분 주입은 `...CALM_BOOT`(준비 시한 · 대기), 가짜 vCenter `vcOf` 시한 · `until` 기본 상한은 넉넉히
-  (9개 파일을 함께 굶기면 기동이 배분의 5초를 넘어 '준비되지 않았습니다' 3건 · 가짜 vCenter 답이 5초를 넘어 1건 — 파일 하나만 굶기면 재현되지 않았다). 감독 `run()` 의 준비 대기 기본은 `deps.readyWaitMs`(운영 10초) · 포탈 종료(`shutdown`)의 상한도 `stop` 처럼 한 바퀴 뒤에 판정한다(회귀 `collectWorkerRecheck`) · 작업자 물음 시한은 시험 환경 `COLLECT_WORKER_ASK_TIMEOUT_MS` 로 넉넉히(`collectWorkerTls`) · 기동을 여러 번 하거나 소스를 훑는 시험은 `SLOW_TEST`(300초 — 굶김에서 89 · 168초 실측).
+  (9개 파일을 함께 굶기면 기동이 배분의 5초를 넘어 '준비되지 않았습니다' 3건 · 가짜 vCenter 답이 5초를 넘어 1건 — 파일 하나만 굶기면 재현되지 않았다). 감독 `run()` 의 준비 대기 기본은 `deps.readyWaitMs`(운영 10초) · 포탈 종료(`shutdown`)의 상한도 `stop` 처럼 한 바퀴 뒤에 판정한다(회귀 `collectWorkerRecheck`) · 작업자 물음 시한은 시험 환경 `COLLECT_WORKER_ASK_TIMEOUT_MS` 로 넉넉히(`collectWorkerTls`) · 시험 시한 `--test-timeout`(CI 120초)은 여러 파일을 한 번에 돌리면 **파일 하나 전체**에 걸린다 — 시험마다 준 timeout 으로 늘릴 수 없다(실측 · CI 실측은 파일당 4.5초 이하).
 - **재점검(2026-12-17 · 6축)에서 고친 것 — 되돌리지 말 것**(회귀 `collectWorkerRecheck` · `collectWorkerStage1Store` · `collectWorkerTls`):
   - 판 섞임(업그레이드 적용 ~ 재시작 사이): 디스크의 앱 판이 뜬 때와 다르면 **띄우지 않고 멈춘다**(`codeDriftOf`) · 준비 신호의 규약 판이 다르면 죽음으로 세지 않고 멈춘다. 멈춘 종류 `haltKind:'version'` 은 '다시 시도' 가 듣지 않는다 —
     화면 단추 · 서비스 점검 · 알림 문구가 '포탈 재시작' 으로 안내하고 resume 은 409(`needs-restart`). 멈춤은 포탈 재시작으로 풀린다(메모리).

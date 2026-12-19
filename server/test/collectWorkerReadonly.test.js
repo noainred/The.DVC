@@ -30,7 +30,7 @@ process.env.AUTH_ENABLED = 'false';
 const { createSupervisor, permissionArgv, childExecArgv } = await import('../src/collectWorker/supervisor.js');
 const wm = await import('../src/util/workerMode.js');
 const aw = await import('../src/util/atomicWrite.js');
-const { CALM_PING, CALM_BOOT, SLOW_TEST } = await import('./_collectWorkerPing.js');
+const { CALM_PING, CALM_BOOT } = await import('./_collectWorkerPing.js');
 
 const keepAlive = setInterval(() => {}, 1_000);
 const quiet = { warn() {}, error() {}, log() {} };
@@ -166,7 +166,7 @@ function workerGraph() {
   return new Map([...seen].map(([f, t]) => [path.relative(SRC, f).split(path.sep).join('/'), t]));
 }
 
-test('소스 스윕 — 작업자가 싣는 모듈에 진입점을 거치지 않는 쓰기 · DatabaseSync · 자식 프로세스가 없다(아는 예외만)', SLOW_TEST, () => {
+test('소스 스윕 — 작업자가 싣는 모듈에 진입점을 거치지 않는 쓰기 · DatabaseSync · 자식 프로세스가 없다(아는 예외만)', () => {
   const g = workerGraph();
   assert.ok(g.size >= 40 && g.has('vcenter/soapClient.js') && g.has('security/tlsTrust.js') && g.has('util/atomicWrite.js'), `그래프가 수집 모듈까지 닿는다(${g.size}개)`);
   assert.ok(!g.has('collectWorker/testTasks.js'));

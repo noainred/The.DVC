@@ -29,7 +29,7 @@ const { startFakeVcenter, vcOf, fault } = await import('./_fakeVcenter.js');
 const { collectFromVCenter, isVcAuthError } = await import('../src/vcenter/restClient.js');
 const { collectWithDeadline } = await import('../src/store.js');
 const { createSupervisor } = await import('../src/collectWorker/supervisor.js');
-const { CALM_PING, CALM_BOOT, SLOW_TEST } = await import('./_collectWorkerPing.js');
+const { CALM_PING, CALM_BOOT } = await import('./_collectWorkerPing.js');
 const disp = await import('../src/collectWorker/vcenterDispatch.js');
 const { getVcInfo } = await import('../src/vcinfo/collect.js');
 const { hostCfgStatus } = await import('../src/hostcfg/cache.js');
@@ -81,7 +81,7 @@ test('계산 — 코어 수에서 작업자 수 · 배정은 그대로 두고 �
   assert.deepEqual([...fresh], [...first], '다시 배정은 처음부터');
 });
 
-test('작업자가 수집한 결과는 포탈 안에서 수집한 것과 같다 · vCenter 마다 작업자가 정해지고 유지된다', SLOW_TEST, async () => {
+test('작업자가 수집한 결과는 포탈 안에서 수집한 것과 같다 · vCenter 마다 작업자가 정해지고 유지된다', async () => {
   const fa = await fake({ tag: 'a', hosts: 2, vms: 5 }); const fb = await fake({ tag: 'b', hosts: 1, vms: 3 }); const fc = await fake({ tag: 'c', hosts: 1, vms: 1 });
   const vcs = [vcOf(fa, 'vc-a'), vcOf(fb, 'vc-b'), vcOf(fc, 'vc-c'), { id: 'vc-site', host: 'x', collectMode: 'site' }, { id: 'vc-off', host: 'x', enabled: false }, { id: 'vc-maint', host: 'x', maintenance: true }];
   const direct = names(await collectFromVCenter(vcs[0]));
@@ -129,7 +129,7 @@ test('인증 실패 — 판정이 통로를 건너도 산다(주기 수집 정�
   await sup.shutdown();
 });
 
-test('시한 — collectWithDeadline 이 작업자의 요청을 실제로 끊고, 작업자는 그대로 산다', SLOW_TEST, async () => {
+test('시한 — collectWithDeadline 이 작업자의 요청을 실제로 끊고, 작업자는 그대로 산다', async () => {
   const f = await fake({ tag: 'h', hang: true });
   // 요청별 시한(vc.timeoutMs)은 길게 — 짧으면(5초) 작업자가 끊지 않아도 그 시한이 요청을 끊어 아래 '끊김' 이 거짓으로 맞는다(변이 확인 2026-12-19).
   const vc = { ...vcOf(f, 'vc-h'), timeoutMs: 120_000 };
@@ -160,7 +160,7 @@ test('시한 — collectWithDeadline 이 작업자의 요청을 실제로 끊고
   } finally { f.opts.hang = false; await sup.shutdown(); }
 });
 
-test('수집 도중 작업자가 죽으면 — 그 주기는 실패(포탈이 대신 수집하지 않는다) · 다시 뜬 뒤 다음 주기는 된다', SLOW_TEST, async () => {
+test('수집 도중 작업자가 죽으면 — 그 주기는 실패(포탈이 대신 수집하지 않는다) · 다시 뜬 뒤 다음 주기는 된다', async () => {
   // 인벤토리에 답하지 않는다(hang) — 1.5초 늦추기(slowMs)는 바쁜 기계에서 죽이기 전에 답이 와 수집이 끝나 버렸다(죽일 창이 시간에 달려 있었다).
   const f = await fake({ tag: 'k', hang: true });
   const vc = vcOf(f, 'vc-k');
@@ -185,7 +185,7 @@ test('수집 도중 작업자가 죽으면 — 그 주기는 실패(포탈이 �
   await sup.shutdown();
 });
 
-test('작업자가 멈추면(계속 죽음) 포탈이 직접 수집한다 — vCenter 에 가는 수집은 한 번', SLOW_TEST, async () => {
+test('작업자가 멈추면(계속 죽음) 포탈이 직접 수집한다 — vCenter 에 가는 수집은 한 번', async () => {
   const f = await fake({ tag: 's', slowMs: 300 });
   const vc = vcOf(f, 'vc-s');
   setup({ enabled: true, count: 1, pins: {} }, { haltAfter: 2, backoffMinMs: 20 });

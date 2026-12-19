@@ -30,14 +30,6 @@ export const CALM_PING = Object.freeze({ pingMs: 60_000, pingMisses: 3 });
 export const CALM_BOOT = Object.freeze({ readyTimeoutMs: 120_000, readyWaitMs: 60_000 });
 
 /**
- * 오래 걸리는 시험의 시한 — 작업자를 여러 번 띄우거나 소스를 훑는 시험은 시험당 기본 시한(CI `--test-timeout=120000`)에 기대지 않는다(2026-12-19).
- *   - 왜: 9개 파일을 함께 굶긴 상태(부하 8 · nice 19)에서 Tls '포탈이 답하지 못하면' 89초 · Vcenter '작업자가 수집한 결과' 70초 · Readonly 소스 스윕 168초가 걸렸다
- *     (평상시 몇 초 — 작업자 기동이 18~19초로 늘고 그 시험은 기동을 여러 번 한다 · 반증 4차).
- *   - 시한은 매달림을 가르는 데만 쓴다 — 단언의 뜻은 그대로다. `test(이름, SLOW_TEST, fn)` 으로 넘긴다.
- */
-export const SLOW_TEST = Object.freeze({ timeout: 300_000 });
-
-/**
  * 손으로 돌리는 감시. `mkSup({ ...mp.deps })` 로 넘긴다(pingMisses 는 시험이 덮어써도 된다).
  * 감독의 감시는 `deps.setInterval(fn, deps.pingMs)` 하나다 — 그 간격으로 거는 것만 붙잡고, 다른 간격은 진짜 타이머로 넘긴다.
  */
