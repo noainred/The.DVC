@@ -22,7 +22,8 @@ import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { readJsonFile } from '../util/jsonFileRead.js';   // 읽기 오류 ≠ 손상(손상만 보존본으로)
 import { capStr } from '../util/capStr.js';   // central/* 상주 문자열은 평탄화해 자른다(TIM2607-01)
 import { numOrNull } from '../util/numOrNull.js';
-import { wellFormed, LEDGER_KEY_PREFIX } from '../util/ledgerId.js';   // v3.109 승인 · 자동 등록 id 는 등록부 규칙과 같게
+import { wellFormed, LEDGER_KEY_PREFIX } from '../util/ledgerId.js';
+import { CORP_SWITCH_MAX_MS } from '../vcenter/registry.js';   // v3.110 전환 중 표지 시한(반증 4)   // v3.109 승인 · 자동 등록 id 는 등록부 규칙과 같게
 
 const FILE = () => path.join(config.configDir, 'edge-vc-registry.json');
 export const EDGE_VC_MAX_ITEMS = 500;     // 엣지 하나가 올릴 수 있는 vCenter 수(넘으면 잘라 받고 truncated 로 센다)
@@ -192,7 +193,27 @@ export const VC_COMPARE_STATES = Object.freeze({
   central: '중앙 관리',
   corp: '법인 관리',   // v3.108 — 전환을 마친 항목(접속 정보는 법인, 중앙은 귀속만)
   'corp-deleted': '법인에서 삭제됨',   // v3.109(V5) — 담당 엣지의 신선한 목록에 없다 · 표시 후 중앙 확인
+  switching: '전환 중',   // v3.110(전환 절차 나) — 중앙 직접 수집을 유지한 채 엣지 수집분과 수량을 맞춰 보는 중(한 주기 이상)
 });
+
+/** v3.110: 전환 중 표지 → 화면 값(아는 칸만). */
+export function switchingView(sw, now = null) {
+  const n = (x) => { const v = numOrNull(x); return v != null && v >= 0 ? v : null; };
+  const cnt = (o) => (o && typeof o === 'object' ? { vms: n(o.vms), hosts: n(o.hosts) } : { vms: null, hosts: null });
+  return {
+    agent: capStr(sw?.agent, 64), since: n(sw?.since), central: cnt(sw?.central), edge: cnt(sw?.edge),
+    ...(n(sw?.since) != null ? { until: n(sw.since) + CORP_SWITCH_MAX_MS } : {}),
+    ...(now != null && switchExpired(sw, now) ? { expired: true } : {}),
+    ...(sw?.lastCheck && typeof sw.lastCheck === 'object' ? { lastCheck: { at: n(sw.lastCheck.at), reason: capStr(sw.lastCheck.reason, 200) } } : {}),
+  };
+}
+
+/** v3.110: 표지의 시한이 지났거나 모양이 틀렸나(vcenter/registry.js corpSwitchAgent 와 같은 규칙 — 대조는 순수 함수라 시각을 인자로 받는다). */
+function switchExpired(sw, now) {
+  if (!sw || typeof sw !== 'object' || typeof sw.agent !== 'string' || !sw.agent.trim()) return true;
+  const since = Number(sw.since);
+  return !Number.isFinite(since) || now - since > CORP_SWITCH_MAX_MS || since - now > 5 * 60_000;
+}
 
 /** v3.109: 중앙 등록부에 새로 만들 수 있는 id 인가(registry.js normalize 의 새 id 규칙과 같다). */
 export function newIdAllowed(id) {
@@ -237,8 +258,11 @@ export function compareVcRegistries({ central = [], edges = [], owners = new Map
     const eHost = e0 ? e0.item.host : '';
     const corp = !!c && c.managedBy === 'corp';
     const corpAgent = corp ? String(c.corpAgent || '') : '';
+    // 반증 4(v3.110): '전환 중' 표지가 있으면 다른 상태(엣지가 요약에서 뺌 · 여러 엣지 · 낡음)보다 먼저 보인다 — 취소 버튼이 사라져 표지를 뗄 수 없었다.
+    const hasSwitch = !!c && !site && !corp && !!c.corpSwitch && typeof c.corpSwitch === 'object';
     let state;
-    if (agents.length > 1) state = 'conflict';
+    if (hasSwitch) state = 'switching';
+    else if (agents.length > 1) state = 'conflict';
     else if (corp) {
       // V5: 담당 엣지가 신선하고 읽을 수 있는 목록을 보냈는데 이 id 가 없다 → 법인에서 지웠다(표시만 — 중앙 확인을 기다린다).
       const listedByOwner = s.edge.some((x) => !x.stale && lc(x.agent) === lc(corpAgent));
@@ -250,9 +274,14 @@ export function compareVcRegistries({ central = [], edges = [], owners = new Map
     else state = cHost && eHost && cHost === eHost ? 'match' : 'host-diff';
     const flags = [];
     if (c && site && c.hasPassword) flags.push('central-password');   // 중앙에 비밀번호가 남은 엣지 수집 항목(결정 D3 와 어긋남 — 전환 때 지울 대상)
-    if (state === 'both' && cHost && eHost && cHost !== eHost) flags.push('host-diff');
+    if ((state === 'both' || state === 'switching') && cHost && eHost && cHost !== eHost) flags.push('host-diff');
     if (e0 && owner && lc(owner) !== lc(e0.agent)) flags.push('owner-diff');   // 자료 주인(첫 push 엣지)과 요약을 올린 엣지가 다르다
-    if (e0 && !fresh.length) flags.push('edge-stale');   // 이 행의 엣지 근거가 낡은 요약뿐이다
+    if (e0 && !fresh.length) flags.push('edge-stale');
+    if (hasSwitch) {
+      if (switchExpired(c.corpSwitch, now)) flags.push('switch-expired');
+      if (!s.edge.some((x) => !x.stale && lc(x.agent) === lc(c.corpSwitch.agent))) flags.push('switch-edge-missing');
+      if (agents.length > 1) flags.push('multi-edge');
+    }   // 이 행의 엣지 근거가 낡은 요약뿐이다
     if (fresh.length && fresh.length < s.edge.length) flags.push('stale-dup');   // 낡은 다른 엣지에도 같은 id 가 남아 있다(걷어낸 엣지면 기록을 지울 것)
     if (corp) {
       // v3.108: 법인 관리 항목 — 담당 엣지의 요약에 없거나(3단계 '법인에서 삭제됨' 전의 표지) 다른 엣지가 올리거나 주소가 아직 반영되지 않았으면 표시만.
@@ -272,6 +301,17 @@ export function compareVcRegistries({ central = [], edges = [], owners = new Map
       else if (uncertainAgents.has(lc(e0.agent))) blockReason = '그 엣지가 등록부를 못 읽는 중입니다.';
       else convertible = true;
     }
+    // v3.110 전환 절차 나: '양쪽 등록'(중앙 직접 + 엣지 등록) — 근거가 신선한 엣지 하나 · 같은 주소 · 자료 주인과 같음 · 못 읽는 중 아님 · 로컬 수집 프로세스 아님.
+    //   수량 대조(중앙 수집 결과 ↔ 엣지 인벤토리)는 스냅샷이 필요해 central/vcCorp.js 가 한다.
+    let switchable = false; let switchBlock = '';
+    if (state === 'both') {
+      if (!fresh.length) switchBlock = '엣지 요약이 낡았습니다 — 엣지가 다시 보낸 뒤 전환하세요.';
+      else if (flags.includes('host-diff') || !cHost || !eHost) switchBlock = '중앙 · 엣지 주소가 다릅니다 — 같은 vCenter 인지 먼저 맞추세요.';
+      else if (flags.includes('owner-diff')) switchBlock = '자료 주인 엣지와 요약을 올린 엣지가 다릅니다 — 엣지 이관 화면에서 담당을 먼저 맞추세요.';
+      else if (uncertainAgents.has(lc(e0.agent))) switchBlock = '그 엣지가 등록부를 못 읽는 중입니다.';
+      else if (localAgent && lc(e0.agent) === lc(localAgent)) switchBlock = '중앙의 로컬 수집 프로세스입니다(법인 엣지가 아님).';
+      else switchable = true;
+    }
     // v3.109 승인 대기(V1): 엣지에만 있는 항목 — 근거가 신선한 엣지 하나 · 그 엣지가 읽을 수 있음 · 새로 만들 수 있는 id · 주소 있음 · 로컬 수집 프로세스 아님.
     let approvable = false; let approveBlock = '';
     if (state === 'edge-only') {
@@ -289,9 +329,10 @@ export function compareVcRegistries({ central = [], edges = [], owners = new Map
     }
     rows.push({
       id, state, label: VC_COMPARE_STATES[state], flags, convertible, ...(blockReason ? { blockReason } : {}),
-      approvable, ...(approveBlock ? { approveBlock } : {}),
+      approvable, ...(approveBlock ? { approveBlock } : {}), switchable, ...(switchBlock ? { switchBlock } : {}),
       central: c ? { name: capStr(c.name, 128), host: cHost, collectMode: site ? 'site' : 'direct', enabled: c.enabled !== false, maintenance: c.maintenance === true, region: capStr(c.location?.region, 32),
-        ...(corp ? { managedBy: 'corp', corpAgent: capStr(corpAgent, 64), corpSince: Number(c.corpSince) || null } : {}) } : null,
+        ...(corp ? { managedBy: 'corp', corpAgent: capStr(corpAgent, 64), corpSince: Number(c.corpSince) || null } : {}),
+        ...(state === 'switching' ? { switching: switchingView(c.corpSwitch, now) } : {}) } : null,
       edge: s.edge.map((x) => ({ agent: x.agent, name: x.item.name, host: x.item.host, enabled: x.item.enabled, maintenance: x.item.maintenance, stale: x.stale })),
       owner: owner || '',
     });

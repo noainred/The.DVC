@@ -291,9 +291,28 @@ export function pruneMockInventory() {
   return removed;
 }
 
-/** 레지스트리에서 제거된 vCenter의 캐시 정리. */
-export function pruneInventory(validIds) {
+/** v3.110: 한 vCenter 의 위임 인벤토리(소유 포함)를 지운다 — 전환 절차 나를 취소할 때. 있었으면 true. */
+export function dropInventory(vcenterId) {
+  const id = String(vcenterId ?? '');
+  if (!cache[id]) return false;
+  delete cache[id];
+  persistSoon();
+  return true;
+}
+
+/**
+ * 레지스트리에서 제거된 vCenter의 캐시 정리.
+ * v3.110(반증 1 · 5): `directOwner` 를 주면 중앙 직접 수집(direct) vCenter 의 인벤토리도 지운다 — 그 vCenter 가 '전환 중' 이고 주인이 담당 엣지일 때만 남긴다.
+ *   directOwner: Map(id → 담당 엣지 소문자 또는 '') — direct 항목만 담는다. 전환 표지가 떨어진 모든 경로(주소 · 방식 변경 · 가져오기 · 되돌림 · 시한)를 여기서 한 번에 정리한다.
+ */
+export function pruneInventory(validIds, { directOwner = null } = {}) {
   let changed = false;
-  for (const id of Object.keys(cache)) if (!validIds.has(id)) { delete cache[id]; changed = true; }
+  for (const id of Object.keys(cache)) {
+    if (!validIds.has(id)) { delete cache[id]; changed = true; continue; }
+    if (directOwner && directOwner.has(id)) {
+      const keep = directOwner.get(id);
+      if (!keep || String(cache[id]?.agent || '').toLowerCase() !== keep) { delete cache[id]; changed = true; }
+    }
+  }
   if (changed) persistSoon();
 }

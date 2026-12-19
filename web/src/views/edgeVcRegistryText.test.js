@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { STATE_TONE, STATE_ORDER, recvAgo, edgeStatusText, filterRows, approveResultText, defaultText } from './edgeVcRegistryText.js';
+import { STATE_TONE, STATE_ORDER, recvAgo, edgeStatusText, filterRows, approveResultText, defaultText, switchingText } from './edgeVcRegistryText.js';
 
 describe('법인 등록분 대조 문구(v3.107)', () => {
-  it('상태 키는 서버 VC_COMPARE_STATES 와 같은 아홉 개(v3.109 법인에서 삭제됨 · 서버 시험 edgeVcCorp3108 이 서버 값과 대조)', () => {
-    expect(Object.keys(STATE_TONE).sort()).toEqual(['both', 'central', 'central-only', 'conflict', 'corp', 'corp-deleted', 'edge-only', 'host-diff', 'match']);
+  it('상태 키는 서버 VC_COMPARE_STATES 와 같은 열 개(v3.109 법인에서 삭제됨 · v3.110 전환 중 · 서버 시험 edgeVcCorp3108 이 서버 값과 대조)', () => {
+    expect(Object.keys(STATE_TONE).sort()).toEqual(['both', 'central', 'central-only', 'conflict', 'corp', 'corp-deleted', 'edge-only', 'host-diff', 'match', 'switching']);
     expect([...STATE_ORDER].sort()).toEqual(Object.keys(STATE_TONE).sort());
   });
   it('받은 시각 — 모르면 0분이 아니라 받은 적 없음', () => {
@@ -55,5 +55,12 @@ describe('convertPreviewText (v3.108)', () => {
     expect(defaultText(null)).toBe('없음 — 새 vCenter 는 승인 대기');
     expect(defaultText({ auto: true, region: '유럽', datacenterId: 'corp-pl' }, [{ id: 'CORP-PL', name: '폴란드' }])).toBe('자동 · 지역 유럽 · 법인 폴란드');
     expect(defaultText({ auto: false, region: '', datacenterId: '' }, [])).toBe('승인 대기 · 지역 —');
+  });
+
+  it('전환 중 문구(v3.110) — 모르는 수는 —', () => {
+    const now = Date.UTC(2026, 11, 19, 12);
+    expect(switchingText({ agent: 'edge-kr', since: now - 3 * 60_000, central: { vms: 10, hosts: null } }, now)).toBe('edge-kr · 3분 전 시작 · 시작 때 중앙 VM 10 · 호스트 —');
+    expect(switchingText({ agent: 'e', since: now, central: { vms: 1, hosts: 1 }, lastCheck: { reason: 'VM 수 차이가 큽니다' } }, now)).toBe('e · 방금 시작 · 시작 때 중앙 VM 1 · 호스트 1 — 마지막 확인: VM 수 차이가 큽니다');
+    expect(switchingText(null)).toBe('');
   });
 });
