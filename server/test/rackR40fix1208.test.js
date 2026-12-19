@@ -5,6 +5,9 @@
 //   '첫 마디' 로도 세지 않았다.
 //   고침: 관문(`URL_NAME_GATE`)을 '스킴을 뗀 글에서 URL 이름이 몸의 소문자와 달라질 수 있는 글자' 전부로 — 비 ASCII · 제어 글자 · '%' · '@' · '\' · '?' · '#' · 빈 포트.
 //   이 목록이 빠짐없는지는 아래 무작위 대조가 실제 URL 파서로 본다(39회차처럼 '덜 고친' 관문이 다시 생기지 않게).
+// R40L-1(낮음 · 39회차 수정이 만든 것 · 14회차 M14-2 회귀 · L 재현 · 메인 재현): '—' · '・' · '※' · '℡' 같은 기호뿐인 host 를 URL 이 'xn--8ug' · 'tel' 로 읽어
+//   `rack/material.js hostBody` 가 주소로 판정 — 서버 id 의 FQDN 이 재료에서 빠져 그 이름이 조회 계정에 원문 · 시리얼 칸 검사 통과(39회차 전에는 id 규칙).
+//   고침: 입력한 몸(`typedBody`)에 글자 · 숫자가 없으면 주소가 아니다(URL 이름은 자리표시 · IP 판정에만).
 import './_isolateConfig.js';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isIP } from 'node:net';
+import { domainToUnicode } from 'node:url';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr40-'));
@@ -108,6 +112,10 @@ test('무작위 대조 — 등록부가 받는 어떤 주소든 수집이 붙는
     assert.ok(vs.includes(want), `등록 ${JSON.stringify(h)} → 수집 이름 ‘${want}’ 가 변형 ${JSON.stringify(vs)} 에 없다`);
     // 랙 재료는 정리한 글(`cleanTag`)의 변형 — 재료로 쓰이면 그쪽에도 있어야 한다
     const mh = M._hostOfServerForTest({ id: 'x', host: h });
+    // 글자가 든 긴 이름(유니코드로 풀어도)이면 재료에서 빠지면 안 된다 — 40회차: 입력한 몸을 URL 과 다른 자리에서 잘라 'https:///…' 가 빠졌다(가림 행렬이 잡음)
+    const uni = domainToUnicode(want);
+    const core = uni.replace(/[^a-z0-9\uac00-\ud7a3]/g, '');   // 자리표시('-x.-x.-x' — 한 글자 반복)는 원래 재료가 아니다
+    if (uni.length >= 6 && /[a-z\uac00-\ud7a3]/.test(uni) && new Set(core).size >= 2) assert.ok(mh, `등록 ${JSON.stringify(h)} → 수집 이름 ‘${want}’ 인데 랙 재료에서 빠졌다`);
     if (mh) {
       material += 1;
       const mv = AM.hostVariants(mh).map((v) => v.toLowerCase());
@@ -186,5 +194,33 @@ test('시리얼 칸 검사 — 정상 표기로 적으면 400(전체 범위 관�
     assert.equal(p.statusCode, 200, `${user.username}: ${JSON.stringify(p.body)}`); rev = p.body.rev;
     const rm = await op({ op: 'place.remove', rev, id: p.body.id }, user);
     assert.equal(rm.statusCode, 200, JSON.stringify(rm.body)); rev = rm.body.rev;
+  }
+});
+
+test('R40L-1: 기호뿐인 host 는 주소가 아니다 — URL 이 퓨니코드 · 호환 글자로 읽어도 id(FQDN) 규칙으로(14회차 M14-2)', () => {
+  for (const h of ['—', 'https://—', '–', '―', '•', '·', '・', '※', '〜', '─', '、', '℡', 'https://℡/x', '—:443', 'https://root@—', 'https:///—', '—?x']) {
+    assert.ok(AM.urlHostStem(h.startsWith('https://') ? h : `https://${h}`) !== '', `전제: URL 이 이름을 읽는다 ${h}`);
+    assert.equal(M._hostOfServerForTest({ host: h, id: 'c-dash.mgmt.example' }), 'c-dash.mgmt.example', JSON.stringify(h));
+  }
+  // 대조 — 글자가 있는 입력은 그대로 주소 · 두 마디 숫자 + 이체 마침표는 자리표시(39회차)
+  for (const h of ['https://idrac-j2。mgmt。example', '서버.example', 'https:///idrac-l1.mgmt.example', 'https://root@idrac-j5.mgmt.example/', 'idrac-g1.mgmt.example:', 'bmc7']) assert.equal(M._hostOfServerForTest({ host: h, id: 'c-dash.mgmt.example' }), h, h);
+  assert.equal(M._hostOfServerForTest({ host: '1-2。', id: 'c-dash.mgmt.example' }), 'c-dash.mgmt.example');
+});
+
+test('R40L-1: 실제 등록부 · 라우트 — host 가 기호뿐인 서버의 FQDN id 를 조회 계정에 가리고 시리얼 칸이 거절한다', async () => {
+  assert.equal(registry.addServer({ id: 'c-dash.mgmt.example', name: 'c-dash.mgmt.example', host: '—', serviceTag: 'TGD0001', username: 'root', password: 'x', vcenterId: 'vc-a' }).ok, true);
+  assert.equal(registry.listRegistry().find((s) => s.id === 'c-dash.mgmt.example').host, 'https://—', '등록부가 저장하는 꼴(재현 전제)');
+  const p = await op({ op: 'place.add', rackId, rev, place: { face: 'full', uStart: 40, uSize: 1, kind: 'server', label: 'c-dash.mgmt.example', serial: 'TGD0001' } });
+  assert.equal(p.statusCode, 200, JSON.stringify(p.body)); rev = p.body.rev;
+  const q = await op({ op: 'place.add', rackId, rev, place: { face: 'full', uStart: 41, uSize: 1, kind: 'other', label: '— spare —' } });
+  assert.equal(q.statusCode, 200, JSON.stringify(q.body)); rev = q.body.rev;
+  for (const user of [OP_ALL, OP_A]) {
+    const room = JSON.stringify((await call('GET /tools/rack/room/:id', { user, params: { id: roomId } })).body);
+    assert.ok(!room.toLowerCase().includes('c-dash'), `${user.username}: FQDN id 가 원문으로 나갔다`);
+    assert.ok(room.includes('— spare —'), `${user.username}: 기호는 바늘이 아니다(과잉 가림 없음)`);
+  }
+  for (const user of [ADMIN, ADM_A]) {
+    const bad = await op({ op: 'place.add', rackId, rev, place: { face: 'full', uStart: 30, uSize: 1, kind: 'other', label: 'x', serial: 'c-dash.mgmt.example' } }, user);
+    assert.equal(bad.statusCode, 400, `${user.username}: ${JSON.stringify(bad.body)}`);
   }
 });

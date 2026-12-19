@@ -44,6 +44,8 @@ registry.importServers([
   { id: 's-colon', name: 'srv-colon', host: 'idrac-g1.mgmt.example:', username: 'root', password: 'x', serviceTag: 'SVG0001', vcenterId: 'vc-a' },
   { id: 's-query', name: 'srv-query', host: 'https://IDRAC-H1.Mgmt.Example?x', username: 'root', password: 'x', serviceTag: 'SVH0001', vcenterId: 'vc-a' },
   { id: 's-slash', name: 'srv-slash', host: 'https:///idrac-l1.mgmt.example', username: 'root', password: 'x', serviceTag: 'SVL0001', vcenterId: 'vc-a' },
+  // 40회차 R40L-1: 기호뿐인 host('—' — URL 은 'xn--8ug' 로 읽는다)는 주소가 아니다 — id 의 FQDN 이 재료(14회차 M14-2)
+  { id: 'idrac-m1.mgmt.example', name: 'srv-dash', host: '—', username: 'root', password: 'x', serviceTag: 'SVM0001', vcenterId: 'vc-a' },
   // 2회차 반증 C2 · C3: 짧은 등록 주소 · 4자 태그 · 자리표시 태그(범위 밖 vCenter 의 서버 — 재료는 등록부 전체에서 모은다)
   { id: 's-kr1', name: 'srv-kr1', host: 'kr1', username: 'root', password: 'x', serviceTag: 'TEST', vcenterId: 'vc-b' },
   { id: 's-esx', name: 'srv-esx', host: 'esx-07', username: 'root', password: 'x', serviceTag: 'None', vcenterId: 'vc-b' },
@@ -78,6 +80,8 @@ const ADDR_ROWS = [
   ['bmc idrac-e1.mgmt.example rear', 'idrac-e1'], ['see https://IDRAC-E1.Mgmt.Example/ui', 'idrac-e1'], ['bmc idrac-f1.mgmt.example rear', 'idrac-f1'],
   // 40회차 R40S-1: 빈 포트 · '?' · 스킴 뒤 '/' 가 더 붙은 등록 주소를 정상 표기 · 대문자로 적은 글
   ['bmc idrac-g1.mgmt.example rear', 'idrac-g1'], ['see https://idrac-h1.mgmt.example/ui', 'idrac-h1'], ['kvm IDRAC-L1.mgmt.example', 'idrac-l1'],
+  // 40회차 R40L-1: host 가 기호뿐인 서버의 id(FQDN)
+  ['bmc idrac-m1.mgmt.example rear', 'idrac-m1'],
 ];
 const KEEP_ROWS = ['가상화서버 #2 (12U)', '점검 12:30 예정', 'fw 1.2.3', 'Unity array (예비)', 'face cafe deadbeef',   // 그대로 보여야 하는 이름
   // 2회차 반증 C3 가: 시각 · 포트 · 콜론이 든 이름은 IPv6 가 아니다

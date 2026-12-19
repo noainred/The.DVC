@@ -222,19 +222,28 @@ function addrPlaceholder(b) {
   if (/^[0-9]+(?:[-_][0-9]+)?$/.test(low)) return true;
   return /^(.)\1*$/.test(a);                                // 한 글자 반복 — 'x' · 'xxx' · '000'(길이는 HOST_MAX_LEN 으로 이미 잘렸다)
 }
-function hostBody(h) {
-  // URL 이 실제로 읽는 이름이 있으면 그것이 몸이다 — `hostVariants` 가 그 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(39회차 R39S-1: '1-2。' 가 '1-2' 바늘을 만들지 않게 · 38회차 '1-2.' 와 같은 결정)
-  const canon = urlHostStem(h);
-  if (canon) return canon;
+/** 입력한 몸 — URL 이 호스트로 읽는 자리를 글자는 바꾸지 않고 자른 꼴(스킴 · 스킴 뒤 '/' · '\' · 사용자 정보 · 경로 · '?' · '#' · 포트 · 대괄호 · 끝 점을 뗀다). */
+function typedBody(h) {
   let b = h;
   const sch = /^[a-z][a-z0-9+.-]*:\/\//i.exec(b); if (sch) b = b.slice(sch[0].length);
-  const sl = b.indexOf('/'); if (sl >= 0) b = b.slice(0, sl);
-  if (b.startsWith('[')) { const e = b.indexOf(']'); return e > 0 ? b.slice(1, e) : b.slice(1); }
+  // 자리는 URL 과 같게(40회차 — 스킴 뒤 '/' 가 더 붙은 'https:///idrac-l1…' 를 빈 몸으로 읽어 R40S-1 이 고친 꼴이 다시 재료에서 빠졌다 · 가림 행렬이 잡음) — 선형
+  let i = 0; while (i < b.length && (b[i] === '/' || b[i] === '\\')) i += 1;
+  let e = i; while (e < b.length && b[e] !== '/' && b[e] !== '\\' && b[e] !== '?' && b[e] !== '#') e += 1;
+  b = b.slice(i, e);
+  const at = b.lastIndexOf('@'); if (at >= 0) b = b.slice(at + 1);
+  if (b.startsWith('[')) { const k = b.indexOf(']'); return k > 0 ? b.slice(1, k) : b.slice(1); }
   if (isIP(b)) return b;                                       // 대괄호 없는 IPv6 — 마지막 마디는 포트가 아니다
-  // 끝 점(DNS 절대 이름)도 뗀다 — `hostVariants` 가 뗀 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(38회차 R38S-1: '1-2.' 이 '1-2' 와 달리 주소로 읽혀 '1-2' 바늘이 생기지 않게)
-  return trimTrailingDots(b.replace(/:\d+$/, ''));
+  // 끝 점(DNS 절대 이름)도 뗀다 — `hostVariants` 가 뗀 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(38회차 R38S-1: '1-2.' 이 '1-2' 와 달리 주소로 읽혀 '1-2' 바늘이 생기지 않게) · 빈 포트(':')도
+  return trimTrailingDots(b.replace(/:\d*$/, ''));
+}
+function hostBody(h) {
+  // URL 이 실제로 읽는 이름이 있으면 그것이 몸이다 — `hostVariants` 가 그 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(39회차 R39S-1: '1-2。' 가 '1-2' 바늘을 만들지 않게 · 38회차 '1-2.' 와 같은 결정)
+  return urlHostStem(h) || typedBody(h);
 }
 function HOST_BODY_HAS_ADDR(h) {
+  // 입력한 몸에 글자 · 숫자가 없으면 주소가 아니다(14회차 M14-2) — URL 이름이 글자를 만들어도(40회차 R40L-1 — 재현 · 39회차 수정이 만든 것:
+  //   '—' · '・' · '※' · '℡' 같은 기호뿐인 등록을 URL 이 'xn--8ug' · 'tel' 로 읽어 주소로 판정 — 서버 id 의 FQDN 이 재료에서 빠져 조회 계정에 원문 · 시리얼 칸 검사 통과)
+  if (!/[\p{L}\p{N}]/u.test(typedBody(h))) return false;
   const b = hostBody(h);
   if (!/[\p{L}\p{N}]/u.test(b)) return false;
   if (isIP(b) || NON_ASCII.test(b)) return true;   // 비 ASCII 값은 자리표시로 보지 않는다(`usableTag` 와 같은 예외)
