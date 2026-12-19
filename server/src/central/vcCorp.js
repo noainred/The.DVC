@@ -1,27 +1,29 @@
 /**
- * central/vcCorp.js — vCenter 법인 전환 2단계(v3.108 · 시안 docs/design/corp-federation-vcenter '전환 절차 가' · 결정 V2 · V3 · V4 · 사용자 '4단계까지 진행해').
+ * central/vcCorp.js — vCenter 법인 전환(시안 docs/design/corp-federation-vcenter · 결정 V1 ~ V8 추천대로 · v3.108 ~ v3.111).
  *
- *   이미 엣지가 수집하는(collectMode 'site') vCenter 를 '법인 관리' 로 바꾼다 — 수집 경로는 그대로이고 표지와 비밀만 바뀐다(수집이 멈추는 순간이 없다).
- *    - 전환(convertToCorp): 대조가 '일치' 이고 근거가 신선한 엣지 하나 · 자료 주인과 같은 엣지인 항목만. 중앙의 계정 · 비밀번호를 지우고(V2),
- *      이름 · 위치 · 켜짐은 엣지 요약 값으로(V3), 지역(귀속)은 중앙 값을 둔다. 미리 보기(dryRun)는 지워질 비밀번호 수를 센다.
- *    - 되돌림(revertToCentral): 표지만 뗀다(수집 방식은 site 그대로 — 중앙 직접 수집으로 돌리려면 사람이 계정 · 비밀번호를 다시 넣는다).
+ *   전환 절차 가 — 이미 엣지가 수집하는(collectMode 'site') vCenter: 대조 '일치' → '법인 관리로 전환'(수집 경로 그대로 · 표지와 비밀만 바뀐다).
+ *   전환 절차 나 — 중앙이 직접 수집하는 vCenter(v3.111 설계 정렬 — v3.110 의 '전환 중' 표지 · 24시간 시한 · 자동 마침을 없앴다):
+ *     1) 법인이 같은 id 로 엣지에 등록 → 대조 '양쪽 등록 — 전환 준비'(화면은 중앙 수집분).
+ *     2) 자동: 준비 엣지(대조 prepAgent — central/vcPrep.js)의 인벤토리를 중앙이 받아 둔다(화면에는 싣지 않는다).
+ *     3) 중앙 관리자 '법인 관리로 전환': 미리 보기가 항목마다 중앙 · 엣지 VM · 호스트 수를 나란히, 지워질 비밀번호 수를 보이고, 차이가 크거나 한쪽을 모르면 막는다.
+ *        실행은 다시 확인한 뒤 한 번의 쓰기로 수집 방식 site · 계정 · 비밀번호 지움 · 법인 관리 표지(corpAgent · corpSince) · 전환 시각(corpSwitchedAt — 한 주기 동안 '전환 중').
+ *     4) 되돌림: '중앙 관리로 되돌림'(revertToCentral) + 비밀번호 다시 입력.
  *    - 반영(syncCorpFromEdge): 그 엣지의 새 요약이 오면 담당 법인 관리 항목의 이름 · 주소 · 위치 · 켜짐을 따라 고친다(비밀 없음 — 접속처가 바뀌어도 승계할 비밀이 없다).
- *      엣지가 못 읽음이면 아무것도 바꾸지 않는다. 요약에 없는 항목은 지우지 않는다(3단계 '법인에서 삭제됨' 표시).
+ *      엣지가 못 읽음이면 아무것도 바꾸지 않는다. 요약에 없는 항목은 지우지 않는다('법인에서 삭제됨' 표시).
  */
-import { listRegistry, mutateCorpEntries, isCorpManaged, corpSwitchAgent, corpSwitchExpired } from '../vcenter/registry.js';
-import { listEdgeVcRegistry, compareVcRegistries, normVcHost, newIdAllowed, EDGE_VC_STALE_MS as EDGE_VC_STALE_MS_LOCAL } from './edgeVcRegistry.js';
+import { listRegistry, mutateCorpEntries, isCorpManaged } from '../vcenter/registry.js';
+import { listEdgeVcRegistry, listSharedEdgeVcRegistry, compareVcRegistries, normVcHost, newIdAllowed, EDGE_VC_STALE_MS as EDGE_VC_STALE_MS_LOCAL, SWITCH_MIN_MS } from './edgeVcRegistry.js';
+import { localCollectorAgent } from './vcPrep.js';
 import { edgeVcDefaultFor, dismissedKeys, setEdgeVcDismissed } from './edgeVcDefaults.js';
-import { listDatacenters, setVcenterDatacenter } from '../datacenter/store.js';
+import { listDatacenters, setVcenterDatacenter, getDatacenterAssign } from '../datacenter/store.js';
 import { REGIONS } from '../util/regions.js';
-import { listInventory, getInventory as getInventoryFn, dropInventory } from './inventory.js';
-import { collectorDirState } from '../localCollector/assign.js';
+import { listInventory, getInventory as getInventoryFn, setInventoryOwner } from './inventory.js';
 import { listTargetsRaw } from '../agent/deployRegistry.js';
 import { capStr } from '../util/capStr.js';
 
 const lc = (v) => String(v || '').toLowerCase();
-/** 이 중앙의 로컬 수집 프로세스 이름(없으면 '') — 그것은 중앙 자신의 수집이라 법인 관리로 바꾸지 않는다(중앙 비밀번호를 복사해 수집한다). */
-function localCollectorAgent() { try { const st = collectorDirState(); return st.ok ? lc(st.agent) : ''; } catch { return ''; } }
 export const CORP_CONVERT_MAX = 200;
+export { SWITCH_MIN_MS };
 
 /** vcenterId → 인벤토리 소유 엣지(모르면 빈 Map). */
 export function inventoryOwners() {
@@ -32,10 +34,10 @@ export function inventoryOwners() {
 
 /** 지금 대조(등록부 · 요약 · 소유). */
 export function currentCompare(now = Date.now()) {
-  return compareVcRegistries({ central: listRegistry(), edges: listEdgeVcRegistry(), owners: inventoryOwners(), now, localAgent: localCollectorAgent(), dismissed: safeDismissed() });
+  return compareVcRegistries({ central: listRegistry(), edges: listEdgeVcRegistry(), shared: safeShared(), owners: inventoryOwners(), now, localAgent: localCollectorAgent(), dismissed: safeDismissed() });
 }
-function safeDismissed() { try { return dismissedKeys(); } catch { return new Set(); }
-}
+function safeDismissed() { try { return dismissedKeys(); } catch { return new Set(); } }
+function safeShared() { try { return listSharedEdgeVcRegistry(); } catch { return []; } }
 
 /** 엣지 요약 항목 → 중앙 항목에 옮길 법인 소유 칸(V3). 비어 있는 좌표는 비운다(0 이 아니다). */
 function corpFieldsFrom(item) {
@@ -64,12 +66,14 @@ function applyEdgeFields(v, item) {
 }
 
 /**
- * 전환(전환 절차 가). ids 중 전환할 수 있는 것만 바꾸고 나머지는 사유와 함께 돌려준다.
+ * 전환 — 대조 '일치'(전환 절차 가 · 엣지 수집 항목)와 '양쪽 등록 — 전환 준비'(전환 절차 나 · 중앙 직접 수집 항목)를 함께 받는다.
+ *   나는 snapshot(store.get())으로 중앙 수집분의 VM · 호스트 수를 세고 준비 엣지가 올린 인벤토리의 수와 나란히 비교한다 — 차이가 크거나 한쪽을 모르면 막는다(수치를 싣는다).
+ *   미리 보기(dryRun)는 아무것도 바꾸지 않는다. 실행은 같은 판정을 **다시** 하고 통과한 것만 한 번의 쓰기로 바꾼다.
  * @param {string[]} ids
- * @param {{dryRun?:boolean, now?:number}} [o]
- * @returns {{ok:boolean, code?:string, reason?:string, plan?:object[], skipped?:object[], converted?:object[]}}
+ * @param {{dryRun?:boolean, now?:number, snapshot?:object, getInv?:Function}} [o]
+ * @returns {{ok:boolean, code?:string, reason?:string, plan?:object[], skipped?:object[], converted?:object[], passwords?:number}}
  */
-export function convertToCorp(ids, { dryRun = false, now = Date.now() } = {}) {
+export function convertToCorp(ids, { dryRun = false, now = Date.now(), snapshot = null, getInv = getInventoryFn } = {}) {
   if (!Array.isArray(ids) || !ids.length) return { ok: false, code: 'bad-ids', reason: '전환할 vCenter id 를 고르세요.' };
   if (ids.length > CORP_CONVERT_MAX) return { ok: false, code: 'bad-ids', reason: `한 번에 ${CORP_CONVERT_MAX}개까지 전환합니다.` };
   const want = [...new Set(ids.map((x) => String(x ?? '')).filter(Boolean))];
@@ -82,37 +86,60 @@ export function convertToCorp(ids, { dryRun = false, now = Date.now() } = {}) {
   for (const id of want) {
     const r = rows.get(id);
     if (!r) { skipped.push({ id, reason: '대조에 없는 id 입니다.' }); continue; }
+    const c = central.get(id);
+    const base = { removePassword: !!c?.hasPassword, removeUsername: !!String(c?.username || '') };
+    if (r.state === 'both') {
+      // 전환 절차 나 — 준비 엣지 · 수량 대조
+      if (!r.prepAgent) { skipped.push({ id, reason: r.switchBlock || '전환 준비가 되지 않았습니다.' }); continue; }
+      const agent = r.prepAgent;
+      const cc = centralCounts(snapshot, id); const ec = edgeCounts(id, agent, { now, get: getInv });
+      const counts = { central: { vms: cc.vms, hosts: cc.hosts }, edge: { vms: ec.vms, hosts: ec.hosts } };
+      const why = countVerdict(cc, ec);
+      if (why) { skipped.push({ id, agent, from: 'direct', reason: why, ...counts, ...base }); continue; }
+      const item = (edges.get(lc(agent))?.items || []).find((it) => it.id === id);
+      if (!item) { skipped.push({ id, reason: '엣지 요약에서 항목을 찾지 못했습니다.' }); continue; }
+      plan.push({ id, agent, item, from: 'direct', host: String(c?.host || ''), ...counts, ...base });
+      continue;
+    }
     if (!r.convertible) { skipped.push({ id, reason: r.blockReason || `전환 대상이 아닙니다(${r.label}).` }); continue; }
     const fresh = r.edge.filter((x) => !x.stale);
     const agent = fresh[0].agent;
     if (localAgent && lc(agent) === localAgent) { skipped.push({ id, reason: '중앙의 로컬 수집 프로세스가 수집하는 항목입니다 — 법인 엣지가 아니라 전환하지 않습니다.' }); continue; }
     const item = (edges.get(lc(agent))?.items || []).find((it) => it.id === id);
     if (!item) { skipped.push({ id, reason: '엣지 요약에서 항목을 찾지 못했습니다.' }); continue; }
-    const c = central.get(id);
-    plan.push({ id, agent, item, removePassword: !!c?.hasPassword, removeUsername: !!String(c?.username || '') });
+    plan.push({ id, agent, item, from: 'site', host: String(c?.host || ''), ...base });
   }
   // 반증 5: 같은 vCenter 계정이 다른 저장소(에이전트 배포 대상의 GPU 게스트 자동 구성)에 따로 남아 있으면 센다 — 그 기능의 설정이라 여기서 지우지 않는다(사람이 정리).
   let deploy = [];
   try { deploy = listTargetsRaw(); } catch { deploy = []; }
   const otherSecretsOf = (id) => deploy.filter((t) => t?.gpuGuest && String(t.gpuGuest.vcenterId || '') === id && t.gpuGuest.vcenterPass).map((t) => capStr(String(t.agentName || t.host || t.id || ''), 64));
-  const view = (p) => { const o = otherSecretsOf(p.id); return { id: p.id, agent: p.agent, removePassword: p.removePassword, removeUsername: p.removeUsername, name: p.item.name || '', ...(o.length ? { otherSecrets: o } : {}) }; };
-  if (dryRun || !plan.length) return { ok: true, dryRun: !!dryRun, plan: plan.map(view), skipped, passwords: plan.filter((p) => p.removePassword).length };
+  const view = (p) => {
+    const o = otherSecretsOf(p.id);
+    return { id: p.id, agent: p.agent, from: p.from, removePassword: p.removePassword, removeUsername: p.removeUsername, name: p.item.name || '',
+      ...(p.central ? { central: p.central, edge: p.edge } : {}), ...(o.length ? { otherSecrets: o } : {}) };
+  };
+  const passwords = plan.filter((p) => p.removePassword).length;
+  if (dryRun || !plan.length) return { ok: true, dryRun: !!dryRun, plan: plan.map(view), skipped, passwords };
   const r = mutateCorpEntries((list) => {
     const changed = [];
     for (const p of plan) {
       const v = list.find((x) => String(x.id) === p.id);
-      // 미리 본 뒤에 바뀌었으면(다른 관리자가 직접 수집으로 돌렸거나 이미 전환) 건드리지 않는다.
-      if (!v || v.collectMode !== 'site' || isCorpManaged(v)) { skipped.push({ id: p.id, reason: '그 사이 등록이 바뀌었습니다 — 다시 읽고 확인하세요.' }); continue; }
+      // 미리 본 뒤(또는 판정 뒤) 바뀌었으면(다른 관리자가 수집 방식 · 주소를 바꿨거나 이미 전환) 건드리지 않는다.
+      const wantMode = p.from === 'direct' ? 'direct' : 'site';
+      if (!v || (v.collectMode || 'direct') !== wantMode || isCorpManaged(v) || String(v.host || '') !== p.host) { skipped.push({ id: p.id, reason: '그 사이 등록이 바뀌었습니다 — 다시 읽고 확인하세요.' }); continue; }
       applyEdgeFields(v, p.item); delete v._diff;
+      v.collectMode = 'site';
       v.username = ''; v.password = '';
       v.managedBy = 'corp'; v.corpAgent = p.agent; v.corpSince = now;
+      if (p.from === 'direct') v.corpSwitchedAt = now;   // 전환 직후 한 주기 '전환 중'(대조가 SWITCH_MIN_MS 동안 보인다)
+      delete v.corpSwitch;
       changed.push(p.id);
     }
     return { changed };
   });
-  if (!r.ok) return r;
+  if (!r.ok) return { ...r, skipped };
   const done = new Set(r.changed);
-  return { ok: true, converted: plan.filter((p) => done.has(p.id)).map(view), skipped };
+  return { ok: true, converted: plan.filter((p) => done.has(p.id)).map(view), skipped, passwords: plan.filter((p) => done.has(p.id) && p.removePassword).length };
 }
 
 /** 되돌림 — 표지만 뗀다. */
@@ -123,7 +150,7 @@ export function revertToCentral(id) {
     const v = list.find((x) => String(x.id) === key);
     if (!v || !isCorpManaged(v)) return { changed: [] };
     found = { id: key, agent: v.corpAgent || '' };
-    delete v.managedBy; delete v.corpAgent; delete v.corpSince;
+    delete v.managedBy; delete v.corpAgent; delete v.corpSince; delete v.corpSwitchedAt;
     return { changed: [key] };
   });
   if (!r.ok) return r;
@@ -171,17 +198,17 @@ export function regionChoices() {
   try { for (const v of listRegistry()) { const r = String(v.location?.region || '').trim(); if (r && r !== 'Unknown' && r.length <= 64 && !CTRL.test(r)) set.add(r); } } catch { /* 표준만 */ }
   return [...set];
 }
-/** 법인(DataCenter) id 검사 — 비었으면 통과(배정 안 함). */
+/** 법인(DataCenter) id 검사 — v3.111(V6): 반드시 정한다(설계 '법인 · 지역을 정하고 승인'). */
 export function checkDatacenter(datacenterId) {
   const dc = String(datacenterId ?? '').trim().toLowerCase();
-  if (!dc) return null;
+  if (!dc) return { code: 'need-datacenter', reason: '법인을 정하세요(설계: 법인 · 지역을 정하고 승인).' };
   let ids = null;
   try { ids = new Set(listDatacenters().map((d) => String(d.id).toLowerCase())); } catch { ids = null; }
   if (!ids) return { code: 'datacenter-unreadable', reason: '법인 목록을 읽지 못했습니다.' };
   if (!ids.has(dc)) return { code: 'bad-datacenter', reason: '없는 법인입니다.' };
   return null;
 }
-/** 지역 · 법인 검사 — 통과하면 null, 아니면 {code, reason}. 지역은 반드시. */
+/** 지역 · 법인 검사 — 통과하면 null, 아니면 {code, reason}. 둘 다 반드시(v3.111 V5 · V6). */
 export function checkPlacement({ region, datacenterId }) {
   const r = String(region ?? '').trim();
   if (!r) return { code: 'need-region', reason: '지역을 정하세요(계정 범위 판정에 쓰입니다).' };
@@ -195,7 +222,8 @@ function newCorpEntry(item, agent, region, now) {
   return {
     id: item.id, name: f.name || item.id, host: item.host, username: '', password: '',
     location: { city: f.city, country: f.country, region, lat: f.lat, lon: f.lon },
-    enabled: f.enabled, pollIntervalSec: 0, timeoutMs: 0, collectMode: 'site', maintenance: item.maintenance === true,
+    // v3.111(V9): 중앙 점검중은 중앙 표시분이다(결정 V4) — 엣지의 점검중을 옮기지 않고 끈 채로 시작한다(엣지 점검중은 대조 · 목록에 따로 보인다).
+    enabled: f.enabled, pollIntervalSec: 0, timeoutMs: 0, collectMode: 'site', maintenance: false,
     managedBy: 'corp', corpAgent: agent, corpSince: now,
   };
 }
@@ -272,13 +300,14 @@ export function dismissEdgeVc(id, { undo = false, now = Date.now() } = {}) {
 }
 
 /**
- * 자동 등록 — 그 엣지에 '자동' 기본값이 있으면 그 엣지의 승인 대기 항목을 바로 만든다(수신 라우트가 부른다).
+ * 자동 등록 — 그 엣지에 법인 · 지역 기본값이 있으면 그 엣지의 승인 대기 항목을 바로 만든다(수신 라우트가 부른다).
  *   기본값의 지역 · 법인이 지금 유효하지 않으면(지역 목록에서 빠짐 · 법인 삭제) 만들지 않고 사유를 돌려준다(승인 대기로 남는다).
  */
 export function autoAddFromEdge(agent, { now = Date.now() } = {}) {
   let def = null;
   try { def = edgeVcDefaultFor(agent); } catch { def = null; }
-  if (!def || !def.auto) return { ok: true, added: [], skipped: [], dcFailed: [] };
+  // v3.111(V5): 자동은 그 엣지에 법인 · 지역이 **둘 다** 정해져 있을 때만이다(별도 '자동' 칸 없음 — 설계 V1 추천 '나').
+  if (!def || !String(def.region || '').trim() || !String(def.datacenterId || '').trim()) return { ok: true, added: [], skipped: [], dcFailed: [] };
   const bad = checkPlacement({ region: def.region, datacenterId: def.datacenterId });
   if (bad) return { ok: true, added: [], skipped: [], dcFailed: [], blocked: bad.reason };
   const cmp = currentCompare(now);
@@ -317,24 +346,24 @@ export function removeCorpDeleted(id, { now = Date.now() } = {}) {
 /** 엣지에 돌려줄 '중앙에서 본 내 등록' — 그 엣지가 올린 id 별 상태(비밀 · 다른 엣지 정보 없음). */
 export function centralViewForAgent(agent, { now = Date.now() } = {}) {
   const out = [];
+  // v3.111(V16): 엣지 화면이 법인 · 지역을 읽기 전용으로 보인다 — 법인은 이름까지(id 는 엣지가 모른다).
+  let dcName = new Map();
+  try { dcName = new Map(listDatacenters().map((d) => [String(d.id).toLowerCase(), String(d.name || d.id)])); } catch { dcName = new Map(); }
+  let assign = {};
+  try { assign = getDatacenterAssign(); } catch { assign = {}; }
   for (const r of currentCompare(now).rows) {
     if (!r.edge.some((x) => lc(x.agent) === lc(agent))) continue;
-    out.push({ id: capStr(r.id, 128), state: r.state, label: r.label, region: r.central?.region || '', ...(r.approveBlock ? { note: r.approveBlock } : {}) });
+    const dc = r.central ? String(assign[String(r.id).trim()] || '') : '';
+    out.push({ id: capStr(r.id, 128), state: r.state, label: r.label, region: r.central?.region || '', ...(dc ? { datacenter: capStr(dcName.get(dc.toLowerCase()) || dc, 64) } : {}),
+      ...(r.approveBlock ? { note: r.approveBlock } : r.blockReason ? { note: r.blockReason } : {}) });
     if (out.length >= 500) break;
   }
   return out;
 }
 
 /*
- * v3.110 — 4단계(시안 '전환 절차 나' · 결정 V6 · V7): 중앙이 직접 수집하던 vCenter 를 법인 관리로 옮긴다.
- *   ① 법인이 같은 id 로 엣지에 등록한다(대조 '양쪽 등록').
- *   ② 시작: 구조 검사(같은 주소 · 신선한 엣지 하나 · 자료 주인)와 중앙 수집 정상만 보고 '전환 중' 표지를 붙인다(중앙 수집은 계속 — 끊김 없음).
- *      전환 중인 동안만 그 엣지의 인벤토리를 받는다(중앙 직접 수집 vCenter 는 원래 받지 않는다 — v2.607).
- *   ③ 마침(finishDirectSwitches): 한 주기(SWITCH_MIN_MS) 이상 지나고 엣지가 시작 뒤 인벤토리를 올렸으며 VM · 호스트 수가 중앙 수집과 맞으면(차이가 크면 막고 사유) —
- *      수집 방식을 엣지 수집(site)으로, 중앙 계정 · 비밀번호를 지우고(V2) '법인 관리' 표지를 붙인다. 엣지 요약 수신 · 관리자 '지금 확인' 이 부른다.
- *   ④ 되돌림: 법인 관리 → 중앙 관리(revertToCentral) 뒤 vCenter 수정에서 계정 · 비밀번호를 다시 넣고 중앙 직접 수집으로(V7 — 중앙엔 비밀 사본이 없다).
+ * 전환 절차 나의 수량 대조(v3.110 에서 이어 쓰는 판정 — 모름은 통과가 아니다 · 한쪽만 0 은 불통).
  */
-export const SWITCH_MIN_MS = 5 * 60_000;   // 한 주기(엣지 요약 · 인벤토리 기본 주기)
 export const SWITCH_TOLERANCE = Object.freeze({ vms: { abs: 2, pct: 0.05 }, hosts: { abs: 1, pct: 0.05 } });
 const BAD_CENTRAL = new Set(['unreachable', 'pending', 'disabled', 'maintenance', 'error']);
 
@@ -354,13 +383,12 @@ export function centralCounts(snapshot, id) {
 }
 
 /** 엣지가 올린 인벤토리의 수 — 그 엣지 것 · 신선함 · 보존(held) 아님일 때만. */
-export function edgeCounts(id, agent, { now = Date.now(), since = 0, get = getInventoryFn } = {}) {
+export function edgeCounts(id, agent, { now = Date.now(), get = getInventoryFn } = {}) {
   const inv = get(id);
   if (!inv) return { vms: null, hosts: null, why: '엣지가 아직 이 vCenter 의 인벤토리를 올리지 않았습니다.' };
   if (lc(inv.agent) !== lc(agent)) return { vms: null, hosts: null, why: `인벤토리 주인이 다른 엣지(${capStr(String(inv.agent || '—'), 64)})입니다.` };
   const at = Number(inv.pushAt || inv.at) || 0;
   if (now - at > EDGE_VC_STALE_MS_LOCAL) return { vms: null, hosts: null, why: '엣지 인벤토리가 낡았습니다.' };
-  if (since && at <= since) return { vms: null, hosts: null, why: '전환 시작 뒤 엣지가 아직 인벤토리를 새로 올리지 않았습니다.' };
   const v = inv.data?.vcenter || {};
   // 반증 6: 엣지가 '오래된 값'(이월) 표지를 붙인 조각도 정상이 아니다.
   if (v.held || v.stale === true || BAD_CENTRAL.has(String(v.status || ''))) return { vms: null, hosts: null, why: `엣지 수집이 정상이 아닙니다(${capStr(String(v.status || '상태 모름'), 32)}${v.stale === true ? ' · 오래된 값' : ''}).` };
@@ -375,7 +403,7 @@ export function countVerdict(c, e) {
   if (c.why) return c.why;
   if (e.why) return e.why;
   if (c.vms == null || e.vms == null || c.hosts == null || e.hosts == null) return '수를 읽지 못했습니다.';
-  // 반증 2: 한쪽만 0 이면 허용폭(작은 vCenter 의 abs)과 상관없이 통과시키지 않는다 — 빈 목록 push 가 마침을 통과했다.
+  // 반증 2(v3.110): 한쪽만 0 이면 허용폭(작은 vCenter 의 abs)과 상관없이 통과시키지 않는다 — 빈 목록 push 가 통과했다.
   if ((c.hosts === 0) !== (e.hosts === 0)) return `호스트 수가 한쪽만 0 입니다(중앙 ${c.hosts} · 엣지 ${e.hosts}).`;
   if ((c.vms === 0) !== (e.vms === 0)) return `VM 수가 한쪽만 0 입니다(중앙 ${c.vms} · 엣지 ${e.vms}).`;
   if (!withinTolerance(c.vms, e.vms, SWITCH_TOLERANCE.vms)) return `VM 수 차이가 큽니다(중앙 ${c.vms} · 엣지 ${e.vms}).`;
@@ -383,130 +411,39 @@ export function countVerdict(c, e) {
   return null;
 }
 
-/**
- * 전환 시작(dryRun 이면 수량 대조만). snapshot = store.get().
- * @returns {{ok:boolean, plan?:object[], started?:object[], skipped:object[], code?:string, reason?:string}}
+
+/*
+ * v3.111(설계 정렬 V10 — 시안 '항목별 주인': 담당 엣지(자료의 주인) — 중앙 · 해제 · 지정, 지금의 해제 · 지정 기능을 엣지 이관 화면에 잇는다):
+ *   법인 관리 vCenter 의 담당 엣지(corpAgent)를 바꾼다. 비밀은 옮기지 않는다(중앙에는 원래 없다 — 결정 V7 '새 엣지에서 다시 입력').
+ *   인벤토리 소유도 새 엣지로 지정한다(setInventoryOwner — 옛 엣지가 계속 올려도 받지 않는다). 중앙 직접('')으로는 옮기지 않는다 — '중앙 관리로 되돌림' 을 쓴다.
  */
-export function startDirectSwitch(ids, { dryRun = false, now = Date.now(), snapshot } = {}) {
-  if (!Array.isArray(ids) || !ids.length) return { ok: false, code: 'bad-ids', reason: '전환할 vCenter id 를 고르세요.' };
-  if (ids.length > CORP_CONVERT_MAX) return { ok: false, code: 'bad-ids', reason: `한 번에 ${CORP_CONVERT_MAX}개까지 전환합니다.` };
-  const want = [...new Set(ids.map((x) => String(x ?? '')).filter(Boolean))];
-  const rows = new Map(currentCompare(now).rows.map((r) => [r.id, r]));
-  const plan = []; const skipped = [];
-  for (const id of want) {
-    const r = rows.get(id);
-    if (!r) { skipped.push({ id, reason: '대조에 없는 id 입니다.' }); continue; }
-    if (r.state !== 'both') { skipped.push({ id, reason: `중앙 직접 수집 · 엣지 등록이 함께 있는 항목이 아닙니다(${r.label}).` }); continue; }
-    if (!r.switchable) { skipped.push({ id, reason: r.switchBlock || '전환할 수 없습니다.' }); continue; }
-    const agent = r.edge.find((x) => !x.stale).agent;
-    // 시작 때는 중앙 수집이 정상인지만 본다 — 중앙 직접 수집 vCenter 의 엣지 인벤토리는 '전환 중' 이 된 뒤에야 받는다(central.js /inventory).
-    const c = centralCounts(snapshot, id);
-    if (c.why) { skipped.push({ id, reason: c.why }); continue; }
-    plan.push({ id, agent, central: { vms: c.vms, hosts: c.hosts } });
-  }
-  if (dryRun || !plan.length) return { ok: true, dryRun: !!dryRun, plan, skipped, started: [] };
-  const r = mutateCorpEntries((list) => {
-    const changed = [];
-    for (const p of plan) {
-      const v = list.find((x) => String(x.id) === p.id);
-      if (!v || v.collectMode === 'site' || isCorpManaged(v) || v.corpSwitch) { skipped.push({ id: p.id, reason: '그 사이 등록이 바뀌었습니다 — 다시 읽고 확인하세요.' }); continue; }
-      v.corpSwitch = { agent: p.agent, since: now, central: p.central };
-      changed.push(p.id);
-    }
-    return { changed };
-  });
-  if (!r.ok) return { ...r, skipped };
-  const done = new Set(r.changed);
-  return { ok: true, started: plan.filter((p) => done.has(p.id)), skipped };
+/** 엣지 이관 화면 한 줄의 재료 — 법인 관리 항목만(비밀 없음). */
+export function listCorpVcentersForMove() {
+  return listRegistry().filter(isCorpManaged).map((v) => ({ id: String(v.id), name: v.name || v.id, host: v.host || '', type: 'vCenter', agent: String(v.corpAgent || ''), enabled: v.enabled !== false }));
 }
-
-/** 전환 취소 — '전환 중' 표지만 뗀다(중앙 직접 수집 그대로). */
-export function cancelDirectSwitch(id) {
-  const key = String(id ?? '');
-  let found = null;
-  const r = mutateCorpEntries((list) => {
-    const v = list.find((x) => String(x.id) === key);
-    if (!v || !v.corpSwitch) return { changed: [] };
-    found = { id: key, agent: String(v.corpSwitch.agent || '') };
-    delete v.corpSwitch;
-    return { changed: [key] };
-  });
-  if (!r.ok) return r;
-  if (!found) return { ok: false, code: 'not-switching', reason: '전환 중인 항목이 아닙니다.' };
-  // 전환 중에 받은 엣지 인벤토리(그 엣지가 소유로 기록됨)를 지운다 — 중앙 직접 수집 vCenter 를 엣지가 소유한 채 남기지 않는다(v2.607 CEN2607-06).
-  try { dropInventory(key); } catch { /* 다음 정리에 맡긴다 */ }
-  return { ok: true, cancelled: found };
-}
-
 /**
- * 전환 마침 — '전환 중' 항목을 확인해 조건이 맞으면 법인 관리로 바꾼다. agent 를 주면 그 엣지 담당분만.
- * @returns {{ok:boolean, finished:object[], waiting:object[], code?:string}}
+ * @param {string[]} ids
+ * @param {string} to 새 담당 엣지(중앙이 아는 엣지 — 호출부가 고른다)
+ * @returns {{changed:{id:string,name:string,from:string}[], same:string[], missing:string[]}} 등록부 setAgentMany 와 같은 모양(쓰기 실패는 던진다)
  */
-export function finishDirectSwitches({ now = Date.now(), snapshot, agent = '' } = {}) {
-  const all = listRegistry();
-  // 반증 4: 시한이 지난(또는 모양이 틀린) 표지는 어느 엣지의 수신이든 떼고 인벤토리를 지운다 — 엣지가 멈춰도 무기한 남지 않게.
-  const expired = all.filter((v) => v.corpSwitch && corpSwitchExpired(v, now)).map((v) => String(v.id));
-  const expiredDone = expired.length ? expireDirectSwitches(expired, now) : [];
-  const pending = all.filter((v) => corpSwitchAgent(v, now) && (!agent || corpSwitchAgent(v, now) === lc(agent)));
-  if (!pending.length) return { ok: true, finished: [], waiting: [], expired: expiredDone };
-  const rows = new Map(currentCompare(now).rows.map((r) => [r.id, r]));
-  const edges = new Map(listEdgeVcRegistry().map((e) => [lc(e.agent), e]));
-  const verdict = new Map();   // id → { ok, reason, item, counts }
-  for (const v of pending) {
-    const id = String(v.id); const sw = v.corpSwitch; const a = String(sw.agent || '');
-    const row = rows.get(id);
-    let reason = '';
-    const since = Number(sw.since) || 0;
-    if (now - since < SWITCH_MIN_MS) reason = '한 주기를 기다리는 중입니다.';
-    else if (!row || row.state !== 'switching') reason = `대조 상태가 바뀌었습니다(${row ? row.label : '없음'}).`;
-    else if (row.flags.includes('host-diff')) reason = '중앙 · 엣지 주소가 달라졌습니다.';
-    else if (!row.edge.some((x) => !x.stale && lc(x.agent) === lc(a)) || row.edge.filter((x) => !x.stale).length !== 1) reason = '그 엣지의 신선한 요약에 이 vCenter 가 없거나 다른 엣지도 올립니다.';
-    else if (row.owner && lc(row.owner) !== lc(a)) reason = '자료 주인 엣지가 바뀌었습니다.';
-    let counts = null;
-    if (!reason) {
-      const c = centralCounts(snapshot, id); const e = edgeCounts(id, a, { now, since });
-      counts = { central: { vms: c.vms, hosts: c.hosts }, edge: { vms: e.vms, hosts: e.hosts } };
-      reason = countVerdict(c, e) || '';
-    }
-    const item = (edges.get(lc(a))?.items || []).find((it) => it.id === id) || null;
-    if (!reason && !item) reason = '엣지 요약에서 항목을 찾지 못했습니다.';
-    verdict.set(id, { ok: !reason, reason, item, counts, agent: a });
-  }
-  const finished = []; const waiting = [];
+export function setCorpAgentMany(ids, to) {
+  const want = [...new Set((Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string' && x))];
+  const target = String(to || '').trim();
+  if (!target) throw Object.assign(new Error('법인 관리 vCenter 는 중앙 직접으로 옮기지 않습니다 — vCenter 설정의 \'중앙 관리로 되돌림\' 을 쓰세요(비밀번호를 다시 넣어야 합니다).'), { code: 'corp-to-central' });
+  const changed = []; const same = []; const missing = [];
   const r = mutateCorpEntries((list) => {
-    const changed = [];
-    for (const v of list) {
-      const d = verdict.get(String(v.id));
-      if (!d || !v.corpSwitch || v.collectMode === 'site' || isCorpManaged(v)) continue;
-      if (d.ok) {
-        applyEdgeFields(v, d.item); delete v._diff;
-        const hadPassword = !!v.password; const hadUsername = !!String(v.username || '');
-        v.collectMode = 'site'; v.username = ''; v.password = '';
-        v.managedBy = 'corp'; v.corpAgent = d.agent; v.corpSince = now;
-        delete v.corpSwitch;
-        finished.push({ id: String(v.id), agent: d.agent, removePassword: hadPassword, removeUsername: hadUsername, ...d.counts });
-        changed.push(String(v.id));
-      } else {
-        waiting.push({ id: String(v.id), reason: d.reason });
-        // 사유가 바뀔 때만 적는다(매 수신마다 등록부를 다시 쓰지 않게) — '한 주기 대기' 는 적지 않는다.
-        if (d.reason !== '한 주기를 기다리는 중입니다.' && v.corpSwitch.lastCheck?.reason !== d.reason) { v.corpSwitch = { ...v.corpSwitch, lastCheck: { at: now, reason: capStr(d.reason, 200) } }; changed.push(String(v.id)); }
-      }
+    const ch = [];
+    for (const id of want) {
+      const v = list.find((x) => String(x.id) === id);
+      if (!v || !isCorpManaged(v)) { missing.push(id); continue; }
+      if (lc(v.corpAgent) === lc(target)) { same.push(id); continue; }
+      changed.push({ id, name: String(v.name || id), from: String(v.corpAgent || '') });
+      v.corpAgent = target;
+      ch.push(id);
     }
-    return { changed };
+    return { changed: ch };
   });
-  if (!r.ok) return { ...r, finished: [], waiting, expired: expiredDone };
-  return { ok: true, finished, waiting, expired: expiredDone };
-}
-
-/** 시한이 지난 '전환 중' 표지를 뗀다(중앙 직접 수집 그대로) — 엣지 인벤토리도 지운다. @returns 뗀 id */
-function expireDirectSwitches(ids, now) {
-  const want = new Set(ids); const done = [];
-  const r = mutateCorpEntries((list) => {
-    const changed = [];
-    for (const v of list) if (want.has(String(v.id)) && v.corpSwitch && corpSwitchExpired(v, now)) { delete v.corpSwitch; changed.push(String(v.id)); }
-    return { changed };
-  });
-  if (!r.ok) return [];
-  for (const id of r.changed) { done.push(id); try { dropInventory(id); } catch { /* 다음 수집 주기 정리(store pruneInventory)에 맡긴다 */ } }
-  return done;
+  if (!r.ok) throw Object.assign(new Error(r.reason || '저장 실패'), { code: r.code });
+  for (const c of changed) { try { setInventoryOwner(c.id, target); } catch { /* 소유 지정 실패 — 스냅샷은 corpAgent 의 자료만 싣는다(siteInventoryForVc) */ } }
+  return { changed, same, missing };
 }
