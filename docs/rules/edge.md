@@ -1049,7 +1049,7 @@
   - 감사는 **장비마다 한 줄**(`logAuditMany` · target `<종류> <이름> [<id>]` · detail `<전> → <후>`) — 20대 요약은 되돌릴 근거가 못 됐다(반증 L4). 건너뜀 · 실패도 줄을 남긴다.
   - CVP 를 옮기면 옛 담당의 열린 장애(`cvp_fault_state`)를 지운다(`cvp/db.js deleteFaultsExceptAgent` — 걷어낸 엣지는 다시 push 하지 않아 장애가 영구히 남았다 · 반증 M3).
   - 중앙 전용(엣지 노드 POST 409 `edge-node`) · 게이트 관리자 ∧ 조회 · 쓰기 전체 범위 ∧ 관리자 판본(데모 403) · 등록부를 못 읽으면 그 종류만 unreadable/거절. 회귀 `server/test/edgeMove3104.test.js`(변이 21건 중 20 — 남은 1건은 rowOf 의 비밀 칸 추가로, 상위 목록 함수가 이미 비밀을 빼 동등 변이).
-  - 남긴 것(타협): agent 를 가진 다른 등록부(`veeam/em/registry.js` · `bmstor/registry.js` · `focusmon/registry.js`)와 iDRAC 스캔 배정(엣지별 IP 대역 — 장비 단위가 아니다)은 옮기지 않는다 ·
+  - 남긴 것(타협): agent 를 가진 다른 등록부(~~`veeam/em/registry.js`~~ — v3.111 정정: Veeam EM 등록부에는 agent 칸이 없다(사용자 결정 '중앙 직접') · `bmstor/registry.js` · `focusmon/registry.js`)와 iDRAC 스캔 배정(엣지별 IP 대역 — 장비 단위가 아니다)은 옮기지 않는다 ·
     옛 담당 앞으로 쌓인 '지금 수집' 대기열(storage · pdu · sanswitch `collectRequests`) · 옛 엣지의 스토리지 스냅샷(`central-agent-storage.json` — 새 담당의 보고가 오면 최신 시각이 이긴다) · CVP 옛 담당의 장비 · 포트 행(화면은 현재 담당으로 거른다)은 그대로 ·
     `knownAgentNames` 가 수집 서버의 id 와 표시 이름을 둘 다 넣어 같은 엣지가 두 줄로 보일 수 있다(기존 등록 폼과 같은 문제 — 반증 L1).
 - **(v3.106.0 결정 D11 · D12 — 제안서 4판 '법인 포탈 작업 기록(전수) … 중앙으로 모음') 엣지 작업 기록 중앙 수집**(엣지 `agent/auditPush.js` · 중앙 `central/edgeAudit.js` ·
