@@ -649,7 +649,8 @@ adminRouter.post('/gpu-guest/test', adminOnly, async (req, res) => {
           let chk = null;
           if (sshAuthFail && !gAcc && !sAcc && !foreignFail) {
             chk = await confirmSshRejection(acct, g, { vcId: vcenterId, vmId: it.vmId, moref, creds, client: c, authManager: managers?.authManager || null, toolsRunning: v.toolsStatus === 'RUNNING', msg: String(authFail || '게스트 계정 거부') });
-            r = { ...r, trace: (r.trace || seed).concat({ t: Date.now(), msg: `${chk.logonOk ? 'ℹ' : '✗'} SSH 거부 뒤 게스트 작업 확인 — ${chk.note}` }) };
+            // 결과 칸(error)에도 확인 결과를 붙인다 — 확인이 받아들인 행이 '계정/비번' 실패로만 보이지 않게(16회차 Rb2 보고 · 낮음)
+            r = { ...r, error: `${r.error || 'SSH 인증 실패'} — ${chk.note}`, trace: (r.trace || seed).concat({ t: Date.now(), msg: `${chk.logonOk ? 'ℹ' : '✗'} SSH 거부 뒤 게스트 작업 확인 — ${chk.note}` }) };
           }
           const valOk = chk?.logonOk === true;
           const logonOk = gAcc || sAcc || valOk;

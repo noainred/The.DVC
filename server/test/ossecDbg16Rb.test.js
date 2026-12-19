@@ -263,6 +263,7 @@ test('결정 2 — 방식 SSH 직접 · 그 VM 의 IP 에서 SSH 가 비밀번�
   assert.deepEqual([x.L.consec, x.L.anyOk, (x.L.good.get(vc) || []).map((y) => y.vmId)], [0, true, [v.id]], 'SSH 거부 1 을 센 뒤 확인 통함이 계정 셈을 지운다(R-a 규칙)');
   assert.equal(x.auth.vmAuthFailed, 0);
   assert.ok(note(x.row, /받아들임/));
+  assert.match(x.row.error, /게스트 작업 확인으로는 계정을 받아들임/, '결과 칸도 확인 결과를 말한다(계정/비번 실패로만 보이지 않게 — 메인 16회차)');
   // ⓑ 확인도 거부 — 계정이 틀렸다(공용 VM 기록 · 장부 거부 둘 — SSH 거부 + 확인 로그온)
   x = await run(() => { sv.bad.add(moref(v)); });
   assert.equal(sv.valRejByUser.root, 1);
