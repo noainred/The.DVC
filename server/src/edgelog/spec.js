@@ -43,6 +43,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.inventory', label: '인벤토리', group: 'push', mod: '../agent/inventoryPush.js', fn: 'inventoryPushStatus' },
   { key: 'push.selfRegister', label: '자기등록', group: 'push', mod: '../agent/selfRegister.js', fn: 'selfRegisterStatus' },
   { key: 'push.capacity', label: '리소스 적정성', group: 'push', mod: '../agent/capacityPush.js', fn: 'capacityPushStatus' },
+  { key: 'push.audit', label: '작업 기록(중앙 보내기)', group: 'push', mod: '../agent/auditPush.js', fn: 'auditPushStatus' },
   { key: 'push.fleet', label: '베어메탈 함대', group: 'push', mod: '../agent/fleetPush.js', fn: 'fleetPushStatus' },
   { key: 'push.guestDisk', label: '게스트 디스크', group: 'push', mod: '../agent/guestDiskPush.js', fn: 'guestDiskPushStatus' },
   { key: 'push.invLive', label: '인벤토리 보관 실시간 칸(v3.86)', group: 'push', mod: '../agent/invLivePush.js', fn: 'invLivePushStatus' },
