@@ -12,7 +12,7 @@ import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
 import { listRegistry } from '../../vcenter/registry.js';
 import { statusViewOf as vmCfgStatusOf } from '../../vmcfg/cache.js';   // 수집 작업자가 수집한 vCenter 의 줄도(P-M1)
 import { isMockMode } from '../../mock/demo/flags.js';
-import { listAudit, logAudit } from '../../audit.js';
+import { listAudit, logAudit, listAuditArchive, auditArchivePath, AUDIT_RETENTION_DAYS } from '../../audit.js';
 import { loginHistorySummary, parseLoginRange } from '../../security/loginHistory.js'; // v2.912: 설정 › 로그 › 최근 로그인 · 로그인 횟수
 import { alertStatus, saveAlertConfig, alertConfigWriteRefusal, testAlert, getAnomalySettings, saveAnomalySettings } from '../../alerts.js';
 import { createJob as createProvisionJob } from '../../provision/jobs.js';
@@ -156,7 +156,19 @@ export function registerOpsSettings(adminRouter) {
 const auditFullScope = fullScopeOnlyWith('감사 로그는 전 사용자·전 법인 기록이라 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
 const loginHistoryFullScope = fullScopeOnlyWith('로그인 기록은 전 사용자의 접속 기록이라 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
 adminRouter.get('/audit', adminOnly, auditFullScope, (req, res) => {
-  res.json(listAudit({ limit: req.query.limit, offset: req.query.offset, user: req.query.user, q: req.query.q }));
+  res.json(listAudit({ limit: req.query.limit, offset: req.query.offset, user: req.query.user, q: req.query.q, result: typeof req.query.result === 'string' ? req.query.result : '' }));
+});
+
+// v3.102(결정 D12 — 보관 3년): 지금 파일에서 밀려난 줄을 담은 달별 보관 파일. 목록과 한 달치 내려받기 — 감사 로그와 같은 게이트.
+//   내려받기는 민감한 조회(D11)라 미들웨어가 '내보내기 · 내려받기' 줄을 남긴다. 달은 YYYY-MM 형식만(경로 조각 거부 — auditArchivePath).
+adminRouter.get('/audit/archive', adminOnly, auditFullScope, (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ok: true, retentionDays: AUDIT_RETENTION_DAYS, files: listAuditArchive() });
+});
+adminRouter.get('/audit/archive/:month/download', adminOnly, auditFullScope, (req, res) => {
+  const f = auditArchivePath(req.params.month);
+  if (!f) return res.status(404).json({ ok: false, error: 'not-found' });
+  res.set('Cache-Control', 'no-store');
+  res.download(f, `audit-${req.params.month}.ndjson`);
 });
 
 // v2.912 — 로그인 기록(설정 › 로그 › 최근 로그인 · 로그인 횟수). 전 사용자의 로그인 시각·IP 라 감사 로그와 같은 기준이다:
