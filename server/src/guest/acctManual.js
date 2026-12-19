@@ -5,7 +5,9 @@
  * 예전에는 두 길이 장부 밖이라 장부가 계정을 끊은 뒤(식힘 안)에도 VM 마다 로그온했고(재현: 한 번 누름에 12대 → 실패 로그온 36 + 12) 거부를 장부에 세지도 않았다.
  * 이제 심층 검색 게스트 탐침(search/deepSearch.js)과 같은 꼴이다:
  *   · 누름 한 번이 수동 실행 하나(`createAcctRun({ manual: true })` — 끝나면 close) · 끊긴 계정은 식힘(30분) 안 0 · 그 뒤 누를 때마다 1(거부면 바로 다시 끊김).
- *   · 대상 준비 공용: vSphere 시스템 VM(vCLS)은 빼고 · Windows VM 에 Linux 공용 계정을 쓰지 않는다(`guestCredsOf`) · 손으로 넣은 계정은 `|input` 자리(설정 계정의 기록을 덮지 않음).
+ *   · 대상 준비 공용: vSphere 시스템 VM(vCLS)은 빼고 · Windows VM 에 Linux 공용 계정을 쓰지 않는다(`guestCredsOf` — 16회차: 손으로 넣은 계정이 그 계정과 같아도 · `typedCredsFor`) ·
+ *     손으로 넣은 계정은 `|input` 자리(설정 계정의 기록을 덮지 않음).
+ *   · 16회차: 게스트 테스트의 SSH 로그인은 그 VM 이 보고한 IP 에서 비밀번호를 보내 받아들여졌을 때만 그 VM 의 계정 근거(`sshLogonCounts`).
  *   · 건너뛴 VM 은 응답에 사유와 함께(조용히 빼지 않는다).
  *   · VM 단위 정지 기록(`vm|<vCenter>|<VM>` — 주기 도구가 읽는다)은 **그 VM 의 주기 도구가 쓰는 계정(설정 계정)일 때만** 쓰고 지운다.
  * 장부를 쓰는 도구는 이로써 일곱이다: OS 보안 점검 실행기 · OS 판별 · 게스트 조사 · 심층 검색 · GPU 게스트 수집 · 게스트 테스트 · 게스트 계정 추가.
@@ -15,7 +17,7 @@ import { VimSoapClient, validateGuestCreds } from '../gpu/guestops.js';
 import { gpuAuthGuard, guestAccountStopDev } from '../gpu/sshCollect.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
-import { createAcctRun, planAccounts, makeVcRelogin, guestCredsOf, shuffleTargets, ACCT_THRESHOLD, COOL_MIN } from '../ossec/acctGate.js';
+import { createAcctRun, planAccounts, makeVcRelogin, guestCredsOf, shuffleTargets, acctKeyOf, ACCT_THRESHOLD, COOL_MIN } from '../ossec/acctGate.js';
 
 /** 계정 판정의 시계(식힘 30분) — 시험이 '30분 뒤' 를 만든다. */
 let acctClock = () => Date.now();
@@ -63,6 +65,58 @@ export function cfgOrInput(cfg, creds, { typed = false } = {}) {
   const same = !!cfg?.username && cfg.username === creds.username && String(cfg.password ?? '') === String(creds.password ?? '');
   if (same) return { creds: cfg, isCfg: true };
   return { creds: typed || !creds.source ? { username: creds.username, password: String(creds.password ?? ''), source: 'input' } : creds, isCfg: false };
+}
+
+/**
+ * 16회차(반증 R15-L2 = R14-L5): **손으로 넣은 계정**을 그 VM 에 쓸지 — 세 수동 길(게스트 테스트 · 게스트 계정 추가 · 심층 검색 게스트 탐침) 공용.
+ *   예전에는 손으로 넣은 계정이면 OS 를 보지 않았다 — 그 계정이 이 vCenter 의 **Linux 공용 계정과 같은 계정**(장부 키 — 표기 무관 · 같은 비밀번호)이면
+ *   Windows VM 에 그 계정으로 로그온했고, 계정 키는 출처를 보지 않아 그 거부가 공용 계정 장부에 쌓였다(재현: Windows 8 + Linux 6 · 계정 추가 한 번에 거부 3 →
+ *   그 vCenter 의 주기 도구가 맞는 계정의 Linux VM 6대를 30분 건너뜀). 이제 설정 계정 규칙(guestCredsOf — Windows VM 에 Linux 공용 계정을 쓰지 않는다)을 그대로 적용한다.
+ *   그 VM 의 주기 도구가 쓰는 계정(cfg — 예: Windows 공용 계정 · VM 별 계정)과 같은 계정이면 막지 않는다(같은 AD 계정을 두 공용 칸에 넣은 경우).
+ *   ⚠ 반대 방향(Linux VM 에 Windows 공용 계정)은 막지 않는다 — AD 계정은 Linux(SSSD)에서도 통할 수 있어 틀린 막음이 된다(Linux root 는 Windows 에 없다 — 이쪽만 늘 거부).
+ * @param {object|null} cfg 그 VM 의 주기 도구가 쓰는 계정(guestCredsOf(resolveVmCreds(...)) — 없으면 null)
+ * @param {{username: string, password?: string}} typed 손으로 넣은 계정
+ * @param {{isWindows?: boolean, vcShared?: object|null}} o vcShared — 그 vCenter 의 GPU 게스트 설정(공용 계정 칸 username · password)
+ * @returns {{ creds: object|null, isCfg: boolean, why: string }}
+ */
+export function typedCredsFor(cfg, typed, { isWindows = false, vcShared = null } = {}) {
+  const r = cfgOrInput(cfg, typed, { typed: true });
+  if (!r.creds || r.isCfg || !isWindows || !vcShared?.username) return { ...r, why: '' };
+  const k = acctKeyOf(r.creds);
+  const linuxShared = acctKeyOf({ username: vcShared.username, password: vcShared.password || '' });
+  if (k !== linuxShared || (cfg?.username && acctKeyOf(cfg) === k)) return { ...r, why: '' };
+  return { creds: null, isCfg: false, why: TYPED_LINUX_ON_WINDOWS };
+}
+/** 손으로 넣은 계정이 Linux 공용 계정과 같아 Windows VM 에 쓰지 않은 사유(세 수동 길 같은 글). */
+export const TYPED_LINUX_ON_WINDOWS = '입력한 계정이 이 vCenter 의 Linux 공용 계정과 같아 Windows VM 에는 쓰지 않았습니다(Windows VM 에 Linux 공용 계정을 쓰지 않습니다 — Windows 계정을 입력하거나, 같은 계정이 Windows 에서도 통하면 Windows 공용 계정 칸에 넣으세요)';
+
+/**
+ * 16회차(반증 R15-L1 · R15-L5 ⓐ): 게스트 테스트의 SSH 로그인을 **그 VM 의 계정 근거**(장부의 통함 · VM 단위 기록 · SSH 폴백 기록을 푸는 근거)로 쓸 수 있나.
+ *   · 접속한 IP 가 그 VM 이 보고한 IP 일 때만(pinOk) — 손으로 넣은 비밀번호의 테스트는 저장 자격증명 보호(핀 검사)를 지나지 않아 아무 IP 로나 접속할 수 있다.
+ *     예전에는 그 IP 가 다른 서버여도 로그인이 그 VM 의 통함이 되어 굳은 끊김 · 그 vCenter 의 계정 기록 · 그 VM 의 vm| 기록을 지웠다(재현 §Q3).
+ *   · 비밀번호를 실제로 보낸 로그인일 때만 — 결과의 pwSent 가 **false 로 실려 오면**(none 방식을 받아 준 서버 — 비밀번호 확인 없이 로그인) 근거가 아니다.
+ *     pwSent 가 없으면(그 칸을 싣지 않는 판) 예전처럼 로그인을 근거로 본다.
+ * 근거가 아닌 로그인은 응답 행에 그대로 보이되(로그인 ✓ — 그 서버에 붙은 것은 사실) 장부 · 기록에는 쓰지 않는다. 그 IP 에서의 SSH 거부는 실제 실패 로그온이라
+ * 장부의 거부로는 센다(잠금 쪽으로 보수적) — VM 단위 기록(vm| · ssh|)에는 쓰지 않는다(그 VM 의 거부가 아니다).
+ * @param {{login?: boolean, pwSent?: boolean}} r testVmGuestSsh 결과 @param {{pinOk?: boolean}} o
+ */
+export function sshLogonCounts(r, { pinOk = true } = {}) {
+  return !!r?.login && pinOk === true && r.pwSent !== false;
+}
+/** 근거로 쓰지 않은 SSH 로그인의 사유(응답 행 · 실행 로그). */
+export const SSH_NOT_EVIDENCE_TEXT = 'SSH 로그인은 됐지만 접속한 IP 가 이 VM 이 보고한 IP 가 아니어서(또는 서버가 비밀번호 확인 없이 받아 줘서) 이 VM 의 계정 판정 · 정지 기록에는 쓰지 않았습니다';
+/** 그 VM 이 보고한 IP 가 아닌 곳의 SSH 거부 — VM 단위 기록에는 쓰지 않음(장부의 거부로는 셈). */
+export const SSH_FOREIGN_FAIL_TEXT = '접속한 IP 가 이 VM 이 보고한 IP 가 아니라 이 VM 의 정지 기록에는 쓰지 않았습니다(실제 실패 로그온이라 계정 판정의 거부로는 셉니다)';
+
+/**
+ * 16회차(반증 R15-L4): SSH 폴백 전용 기록(ssh| — 게스트 작업은 계정을 받아들였는데 SSH 가 그 계정을 거부)을 **푸는 길**(사람이 읽는 글).
+ *   auto 수집 · auto 테스트는 그 기록이 있는 VM 에서 SSH 로 넘어가지 않는다 — sshd 설정만 고치면(계정 · 비밀번호는 그대로) 지문이 같아 기록이 남는다.
+ *   푸는 길: 방식 'SSH 직접' 테스트가 성공(Linux VM) · 계정 · 비밀번호를 바꿈(지문이 바뀜). Windows VM 은 'SSH 직접' 이 auto 로 바뀌어(resolveCollectMethod) 첫 길이 없다.
+ */
+export function sshHeldHowText(isWindows) {
+  return isWindows
+    ? 'Windows VM 은 방식 ‘SSH 직접’ 을 골라도 auto 로 바뀌어 SSH 로 다시 확인할 수 없습니다 — 계정 · 비밀번호를 바꾸면 기록이 풀립니다'
+    : 'sshd 설정(허용 계정 · PAM)을 고쳤으면 방식 ‘SSH 직접’ 으로 테스트하세요 — 성공하면 기록이 풀리고 다음 수집부터 SSH 로 넘어갑니다(계정 · 비밀번호를 바꿔도 풀립니다)';
 }
 
 /** 공용 계정을 고른 경우의 계정(OS 별 — Windows VM 에 Linux 공용 계정을 쓰지 않는다). 없으면 { creds: null, why }. */
