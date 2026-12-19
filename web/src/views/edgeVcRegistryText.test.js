@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { STATE_TONE, STATE_ORDER, recvAgo, edgeStatusText, filterRows } from './edgeVcRegistryText.js';
 
 describe('법인 등록분 대조 문구(v3.107)', () => {
-  it('상태 키는 서버 VC_COMPARE_STATES 와 같은 일곱 개', () => {
-    expect(Object.keys(STATE_TONE).sort()).toEqual(['both', 'central', 'central-only', 'conflict', 'edge-only', 'host-diff', 'match']);
+  it('상태 키는 서버 VC_COMPARE_STATES 와 같은 여덟 개(서버 시험 edgeVcCorp3108 이 서버 값과 대조)', () => {
+    expect(Object.keys(STATE_TONE).sort()).toEqual(['both', 'central', 'central-only', 'conflict', 'corp', 'edge-only', 'host-diff', 'match']);
     expect([...STATE_ORDER].sort()).toEqual(Object.keys(STATE_TONE).sort());
   });
   it('받은 시각 — 모르면 0분이 아니라 받은 적 없음', () => {
@@ -37,5 +37,15 @@ describe('stateLabel · edgeCountText (v3.107 반증 8 · 2)', () => {
     expect(edgeCountText({})).toBe('—');
     expect(edgeCountText({ count: 0 })).toBe('0');
     expect(edgeCountText({ count: 3, truncated: 2 })).toBe('3 (+2 상한 초과)');
+  });
+});
+
+describe('convertPreviewText (v3.108)', () => {
+  it('바꿀 수 · 지울 비밀번호 수 · 제외 수', async () => {
+    const { convertPreviewText } = await import('./edgeVcRegistryText.js');
+    expect(convertPreviewText({ plan: [{}, {}], passwords: 1, skipped: [{}] })).toContain('2개를 법인 관리로 전환');
+    expect(convertPreviewText({ plan: [{}, {}], passwords: 1, skipped: [{}] })).toContain('비밀번호 1개');
+    expect(convertPreviewText({ plan: [], skipped: [{}] })).toContain('제외 1개');
+    expect(convertPreviewText(null)).toBe('');
   });
 });

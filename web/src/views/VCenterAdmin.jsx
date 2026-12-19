@@ -92,7 +92,9 @@ export default function VCenterAdmin() {
   const save = async () => {
     setBusy(true); setMsg(null);
     try {
-      const r = editing ? await putJson(`/admin/vcenters/${encodeURIComponent(form.id)}`, form) : await postJson('/admin/vcenters', form);
+      // v3.108: 법인 관리 항목은 중앙이 고치는 칸(지역 · 점검중)만 보낸다 — 나머지는 서버가 잠근다(법인 포탈에서 고친다).
+      const body = editing && form.managedBy === 'corp' ? { location: { region: form.location.region }, maintenance: !!form.maintenance } : form;
+      const r = editing ? await putJson(`/admin/vcenters/${encodeURIComponent(form.id)}`, body) : await postJson('/admin/vcenters', body);
       // v2.607 WEB2607-03: 접속처가 바뀌어 저장 비밀번호가 폐기됐으면 모달을 닫지 않고 다시 입력하라고 말한다.
       const dropNote = r.ok ? droppedSecretNote(r) : '';
       if (r.ok && dropNote) { await load(); setEditing(true); setMsg({ ok: false, text: dropNote }); }
@@ -150,6 +152,7 @@ export default function VCenterAdmin() {
   //   읽기 오류면 쓰기(등록 · 수정 · 삭제 · 점검중 · 가져오기)를 잠근다(서버도 503 으로 거절한다). 손상(보존본)은 예전처럼 등록이 새 등록부를 만든다 — 안내만.
   const unread = unreadMarkOf(data);
   const locked = saveLockedByUnread(unread);
+  const corpLock = !!(form && editing && form.managedBy === 'corp');   // v3.108 법인 관리 항목 — 지역 · 점검중만
   const lockTitle = locked ? 'vCenter 등록부를 읽지 못한 상태라 잠겼습니다 — 다시 읽히면 풀립니다' : undefined;
 
   const changeSource = async (e) => {
@@ -194,7 +197,9 @@ export default function VCenterAdmin() {
               <tr key={vc.id}>
                 <td><b>{vc.id}</b></td>
                 <td>{vc.name}
-                  {vc.collectMode === 'site' && <span className="badge amber" style={{ marginLeft: 6, fontSize: 10 }} title="사이트 위임 수집 — 현장 서버가 수집해 중앙으로 push">사이트 위임</span>}
+                  {vc.managedBy === 'corp'
+                    ? <span className="badge green" style={{ marginLeft: 6, fontSize: 10 }} title={`법인 관리 — 접속 정보는 법인 엣지(${vc.corpAgent || '—'})가 관리합니다. 중앙은 지역 · 점검중만 고칩니다.`}>법인 관리</span>
+                    : vc.collectMode === 'site' && <span className="badge amber" style={{ marginLeft: 6, fontSize: 10 }} title="사이트 위임 수집 — 현장 서버가 수집해 중앙으로 push">사이트 위임</span>}
                   {vc.maintenance && <span className="badge amber" style={{ marginLeft: 6, fontSize: 10 }} title="점검중 — 수집 일시중단, 연결불가/알림 제외">🛠 점검중</span>}
                   {vc.authStopped && <span className="badge red" style={{ marginLeft: 6, fontSize: 10, whiteSpace: 'nowrap' }} title={authStopInfo(vc.authStopped, { what: '이 vCenter' })?.detail || ''}>{authStopShort(vc.authStopped)}</span>}
                 </td>
@@ -202,7 +207,7 @@ export default function VCenterAdmin() {
                 <td className="muted">{vc.username}</td>
                 <td><span className="badge blue">{vc.location?.region || '-'}</span></td>
                 <td className="muted">{[vc.location?.city, vc.location?.country].filter(Boolean).join(', ') || '-'}</td>
-                <td>{vc.hasPassword ? <span className="badge green">설정됨</span> : <span className="badge gray">없음</span>}</td>
+                <td>{vc.managedBy === 'corp' ? <span className="badge blue" title="계정 · 비밀번호는 법인 엣지에만 있습니다(결정 D3)">법인에만</span> : vc.hasPassword ? <span className="badge green">설정됨</span> : <span className="badge gray">없음</span>}</td>
                 <td className="right nowrap">
                   <button className="tab" disabled={locked} onClick={() => toggleMaintenance(vc)} title={lockTitle || '점검중 표시 전환(수집 일시중단/재개)'}>{vc.maintenance ? '점검해제' : '점검중'}</button>
                   <button className="tab" onClick={() => openEdit(vc)}>수정</button>
@@ -265,7 +270,7 @@ export default function VCenterAdmin() {
       )}
 
       <VcenterOrderCard />
-      <EdgeVcRegistryCard />
+      <EdgeVcRegistryCard onChanged={load} />
 
       {form && (
         <div className="modal-overlay" {...backdropClose(() => close())}>
@@ -275,31 +280,36 @@ export default function VCenterAdmin() {
               <b style={{ fontSize: 15 }}>{editing ? `vCenter 수정 — ${form.id}` : '새 vCenter 등록'}</b>
               <button className="logout-btn" onClick={close}>닫기</button>
             </div>
+            {corpLock && (
+              <div style={{ marginBottom: 10, padding: '9px 12px', borderRadius: 8, fontSize: 13, background: 'rgba(34,197,94,.10)' }}>
+                법인 관리 항목입니다(담당 엣지 {form.corpAgent || '—'}). 주소 · 계정 · 비밀번호 · 이름 · 위치 · 수집 설정은 법인 포탈(엣지)에서 고치면 다음 요약에 따라옵니다. 여기서는 <b>지역</b>과 <b>점검중</b>만 고칠 수 있습니다.
+              </div>
+            )}
             <div className="spec-grid">
               <label>ID *<input className="input" value={form.id} onChange={setF('id')} disabled={editing} placeholder="vc-seoul" /></label>
-              <label>표시 이름 *<input className="input" value={form.name} onChange={setF('name')} placeholder="vcenter-seoul-01" /></label>
-              <label style={{ gridColumn: '1 / -1' }}>호스트 URL *<input className="input" value={form.host} onChange={setF('host')} placeholder="https://vcenter.corp.local" /></label>
-              <label>계정 *<input className="input" value={form.username} onChange={setF('username')} placeholder="monitor@vsphere.local" /></label>
-              <label>비밀번호 {editing && <span className="muted">(비우면 유지)</span>}<input className="input" type="password" value={form.password} onChange={setF('password')} placeholder={editing ? '••••••' : ''} /></label>
+              <label>표시 이름 *<input className="input" value={form.name} onChange={setF('name')} disabled={corpLock} placeholder="vcenter-seoul-01" /></label>
+              <label style={{ gridColumn: '1 / -1' }}>호스트 URL *<input className="input" value={form.host} onChange={setF('host')} disabled={corpLock} placeholder="https://vcenter.corp.local" /></label>
+              <label>계정 *<input className="input" value={form.username} onChange={setF('username')} disabled={corpLock} placeholder="monitor@vsphere.local" /></label>
+              <label>비밀번호 {editing && <span className="muted">(비우면 유지)</span>}<input className="input" type="password" value={form.password} onChange={setF('password')} disabled={corpLock} placeholder={editing ? '••••••' : ''} /></label>
               <label>리전
                 <Select className="select" value={form.location.region} onChange={setLoc('region')}>
                   {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
                 </Select>
               </label>
-              <label>도시<input className="input" value={form.location.city} onChange={setLoc('city')} onBlur={autoGeocode} placeholder="Seoul" /></label>
-              <label>국가<input className="input" value={form.location.country} onChange={setLoc('country')} onBlur={autoGeocode} placeholder="South Korea" /></label>
-              <label>위도(lat)<input className="input" value={form.location.lat} onChange={setLoc('lat')} placeholder="37.57" /></label>
-              <label>경도(lon)<input className="input" value={form.location.lon} onChange={setLoc('lon')} placeholder="126.98" /></label>
-              <label>수집 주기(초, 0/빈칸=기본)<input className="input" type="number" value={form.pollIntervalSec} onChange={setF('pollIntervalSec')} placeholder="예: 300 (고RTT)" /></label>
-              <label>수집 타임아웃(ms, 0/빈칸=30000)<input className="input" type="number" value={form.timeoutMs} onChange={setF('timeoutMs')} placeholder="예: 60000 (고RTT)" /></label>
+              <label>도시<input className="input" value={form.location.city} onChange={setLoc('city')} disabled={corpLock} onBlur={autoGeocode} placeholder="Seoul" /></label>
+              <label>국가<input className="input" value={form.location.country} onChange={setLoc('country')} disabled={corpLock} onBlur={autoGeocode} placeholder="South Korea" /></label>
+              <label>위도(lat)<input className="input" value={form.location.lat} onChange={setLoc('lat')} disabled={corpLock} placeholder="37.57" /></label>
+              <label>경도(lon)<input className="input" value={form.location.lon} onChange={setLoc('lon')} disabled={corpLock} placeholder="126.98" /></label>
+              <label>수집 주기(초, 0/빈칸=기본)<input className="input" type="number" value={form.pollIntervalSec} onChange={setF('pollIntervalSec')} disabled={corpLock} placeholder="예: 300 (고RTT)" /></label>
+              <label>수집 타임아웃(ms, 0/빈칸=30000)<input className="input" type="number" value={form.timeoutMs} onChange={setF('timeoutMs')} disabled={corpLock} placeholder="예: 60000 (고RTT)" /></label>
               <label style={{ gridColumn: '1 / -1' }} title="중앙 직접: 이 포탈(중앙)이 vCenter에 직접 접속해 수집. 사이트 위임: 그 사이트의 현장 서버(에이전트, AGENT_PUSH_INVENTORY=true)가 로컬에서 수집해 중앙으로 push — 고RTT 원격 사이트(폴란드/미국동부 등)에 권장. 위임 선택 시 중앙은 이 vCenter를 직접 폴링하지 않습니다.">수집 방식
-                <Select sort={false} className="select" value={form.collectMode || 'direct'} onChange={setF('collectMode')}>
+                <Select sort={false} className="select" value={form.collectMode || 'direct'} onChange={setF('collectMode')} disabled={corpLock}>
                   <option value="direct">중앙 직접 수집(기본)</option>
                   <option value="site">사이트 위임(현장 서버가 수집→중앙 push, 고RTT 권장)</option>
                 </Select>
               </label>
               <label className="flex gap" style={{ alignItems: 'center', fontSize: 13 }}>
-                <input type="checkbox" checked={form.enabled !== false} onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))} /> 수집 사용
+                <input type="checkbox" checked={form.enabled !== false} disabled={corpLock} onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))} /> 수집 사용
               </label>
               <label className="flex gap" style={{ alignItems: 'center', fontSize: 13 }} title="점검중으로 표시하면 수집을 일시 중단하고 '연결 실패'가 아닌 '점검중'으로 보여줍니다(알림·연결불가 카운트 제외).">
                 <input type="checkbox" checked={!!form.maintenance} onChange={(e) => setForm((f) => ({ ...f, maintenance: e.target.checked }))} /> 점검중(수집 일시중단)
@@ -324,7 +334,7 @@ export default function VCenterAdmin() {
               <button className="login-btn" style={{ flex: 'none', padding: '10px 18px' }} disabled={busy || locked} title={lockTitle} onClick={save}>
                 {busy ? '저장 중…' : (editing ? '저장' : '등록')}
               </button>
-              <button className="logout-btn" style={{ padding: '10px 18px' }} disabled={busy} onClick={test}>연결 테스트</button>
+              <button className="logout-btn" style={{ padding: '10px 18px' }} disabled={busy || corpLock} title={corpLock ? '법인 관리 항목은 중앙에 계정 · 비밀번호가 없어 연결 테스트를 하지 않습니다(법인 포탈에서 시험합니다)' : undefined} onClick={test}>연결 테스트</button>
             </div>
             <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
               저장 시 즉시 재수집이 트리거됩니다. 자격증명은 서버 <code>config/vcenters.json</code>(0600, gitignore)에만 저장됩니다.

@@ -111,6 +111,9 @@ export function setLocalCollectorVcenters(ids) {
   const byId = new Map(reg.map((v) => [v.id, v]));
   const unknown = [...want].filter((id) => !byId.has(id));
   if (unknown.length) return { ok: false, status: 400, reason: `등록되지 않은 vCenter: ${unknown.slice(0, 5).join(', ')}` };
+  // v3.108: 법인 관리 항목은 중앙에 계정 · 비밀번호가 없다(결정 D3) — 로컬 수집 프로세스로 넘길 자격이 없고, 넘기면 중앙 수집 방식을 direct 로 바꾼다.
+  const corp = [...want].filter((id) => byId.get(id)?.managedBy === 'corp');
+  if (corp.length) return { ok: false, status: 409, reason: `법인 관리 vCenter 는 로컬 수집 프로세스로 넘길 수 없습니다(수집은 법인 엣지가 합니다): ${corp.slice(0, 5).join(', ')}` };
   let prev;
   // 못 읽음 · 손상은 다시 시도해도 같다(사람이 파일을 고쳐야 풀린다) — 지속 503 표지(util/persistent503.js · 'Unreadable' 로 끝나는 code).
   try { prev = new Set(collectorVcenterIds(st.dir)); } catch (e) { return { ok: false, status: 503, code: 'localCollectorUnreadable', reason: e.message }; }

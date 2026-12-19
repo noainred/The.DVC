@@ -9,6 +9,7 @@ export const STATE_TONE = Object.freeze({
   'central-only': { color: 'amber', hint: '엣지 수집 항목인데 엣지 요약에 없습니다 — 엣지에서 지웠거나 id 가 다르거나, 엣지가 아직 요약을 보내지 않았습니다.' },
   conflict: { color: 'red', hint: '여러 엣지가 같은 id 를 등록했습니다 — 한 곳만 남겨야 합니다.' },
   central: { color: 'gray', hint: '중앙이 직접 수집하고 엣지 등록이 없습니다 — 지금처럼 중앙 관리입니다.' },
+  corp: { color: 'green', hint: '법인 관리로 전환한 항목입니다 — 접속 정보는 법인(엣지)이 주인이고 중앙에는 계정 · 비밀번호가 없습니다. 중앙은 지역 · 점검중만 고칩니다.' },
 });
 
 export const FLAG_TEXT = Object.freeze({
@@ -18,10 +19,12 @@ export const FLAG_TEXT = Object.freeze({
   'owner-unreadable': '담당 엣지 상태 불확실(못 읽음 · 낡음)',
   'edge-stale': '엣지 요약 낡음',
   'stale-dup': '낡은 다른 엣지에도 남음',
+  'corp-not-listed': '담당 엣지 요약에 없음',
+  'corp-agent-diff': '담당이 아닌 엣지가 올림',
 });
 
 /** 상태 순서(사람이 볼 것 먼저) — 상태 열 정렬 값(data-sort)과 요약 칩 순서. 표 자체는 서버가 준 순서로 그린다. */
-export const STATE_ORDER = ['conflict', 'host-diff', 'central-only', 'edge-only', 'both', 'match', 'central'];
+export const STATE_ORDER = ['conflict', 'host-diff', 'central-only', 'edge-only', 'both', 'match', 'corp', 'central'];
 
 /** 받은 시각 → '3분 전' · 모르면 '받은 적 없음'(0분이 아니다). */
 export function recvAgo(at, now = Date.now()) {
@@ -57,4 +60,14 @@ export function filterRows(rows, state, q) {
   const needle = String(q || '').trim().toLowerCase();
   return (Array.isArray(rows) ? rows : []).filter((r) => (state === 'all' || r.state === state)
     && (!needle || [r.id, r.central?.name, r.central?.host, ...(r.edge || []).flatMap((e) => [e.agent, e.name, e.host])].some((v) => String(v || '').toLowerCase().includes(needle))));
+}
+
+/** 전환 미리 보기 한 줄 요약 — 몇 개를 바꾸고 비밀번호 몇 개를 지우는지(v3.108 전환 절차 가). */
+export function convertPreviewText(r) {
+  if (!r) return '';
+  const n = Array.isArray(r.plan) ? r.plan.length : 0;
+  const pw = Number.isFinite(r.passwords) ? r.passwords : 0;
+  const sk = Array.isArray(r.skipped) ? r.skipped.length : 0;
+  if (!n) return `전환할 수 있는 항목이 없습니다${sk ? ` — 제외 ${sk}개(사유는 아래)` : ''}.`;
+  return `${n}개를 법인 관리로 전환합니다 — 중앙에 저장된 비밀번호 ${pw}개와 계정 이름을 지웁니다${sk ? ` · 제외 ${sk}개` : ''}. 수집은 멈추지 않습니다(엣지가 계속 수집).`;
 }

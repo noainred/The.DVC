@@ -690,7 +690,25 @@ centralRouter.post('/vc-registry-report', requireCentral(), async (req, res) => 
     const r = ingestEdgeVcRegistry(req.centralAuth.agent, req.body, Date.now());
     res.locals.ingestSummary = { rows: r.accepted || 0 };
     if (!r.ok) return res.status(r.code === 'unreadable' ? 503 : r.code === 'full' ? 507 : r.code === 'write-failed' ? 500 : 400).json(r);
-    res.json(r);
+    // v3.108(법인 전환 2단계): 요약이 바뀌었으면 그 엣지가 담당하는 '법인 관리' 항목의 이름 · 주소 · 위치 · 켜짐을 따라 고친다(V3).
+    //   반영 실패는 요약 수신을 실패로 만들지 않는다(엣지가 다시 보낼 이유가 없다 — 다음 변경 때 다시 반영) · 콘솔에 남긴다.
+    let corpSync = null;
+    // 반증 2: 바뀐 때만 반영하면 한 번 실패(등록부 읽기 오류)한 값이 다음 변경까지 남았다 — 수신마다 대조하고 다를 때만 쓴다(같으면 읽기만).
+    if (!r.stale) {
+      try {
+        const { syncCorpFromEdge } = await import('../central/vcCorp.js');
+        const s2 = syncCorpFromEdge(req.centralAuth.agent);
+        corpSync = s2.ok ? { changed: s2.changed.length } : { failed: s2.code || 'error' };
+        if (s2.ok && s2.changed.length) {
+          // 참고(반증): 엣지가 정한 값이 중앙 등록부(핑 감시 · 지도 등이 읽는 주소)에 들어간다 — 무엇이 바뀌었는지 작업 기록에 남기고 다시 읽힌다.
+          const { logAudit } = await import('../audit.js');
+          for (const d of s2.details || []) logAudit({ user: `edge:${req.centralAuth.agent}`, action: '법인 관리 vCenter 엣지 요약 반영', target: d.id, detail: d.text, ip: req.ip || '' });
+          try { (await import('../store.js')).store.refresh().catch(() => {}); } catch { /* 다음 주기 */ }
+        }
+        if (!s2.ok) console.warn(`[vc-corp] ${req.centralAuth.agent} 요약 반영 실패: ${String(s2.reason || s2.code).slice(0, 160)}`);
+      } catch (e) { corpSync = { failed: 'error' }; console.warn(`[vc-corp] 요약 반영 오류: ${String(e?.message || e).slice(0, 160)}`); }
+    }
+    res.json(corpSync ? { ...r, corpSync } : r);
   } catch (e) {
     res.status(500).json({ ok: false, reason: `저장 실패: ${String(e?.code || e?.message || e).slice(0, 120)}` });
   }
