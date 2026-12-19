@@ -514,6 +514,47 @@ export function dragReducer(state, action) {
 }
 
 /**
+ * 이 화면의 장비 끌기 표식(41회차 R41W-1 — W Chromium 재현 · 1차 11-20 부터: 끄는 도중 끌던 단추가 화면에서 빠지면(앞 놓기의 저장이 끝나 장비가 다른 랙으로 다시 그려짐 ·
+ *   다시 불러오기) React 는 dragend 를 받지 못해 끄는 것 · 미리 보기가 남았고, 그 뒤 **바깥 끌기**(링크 · 글 · 파일)를 랙에 놓으면 남은 상태로 판정해 그 장비를 옮겨 저장했다).
+ *   끌기를 시작할 때 끌기마다 다른 형식(`RACK_DRAG_TYPE` + 토큰)을 dataTransfer 에 싣고, 랙은 그 형식이 지금 끌기에 있을 때만 받는다(dragover 에서도 형식 이름은 읽힌다).
+ *   형식 이름은 브라우저가 소문자로 바꾸므로 토큰은 소문자 · 숫자뿐.
+ */
+export const RACK_DRAG_TYPE = 'application/x-dvc-rack-';
+let dragSeq = 0;
+export function newDragToken() {
+  dragSeq += 1;
+  return `${dragSeq.toString(36)}r${Math.floor(Math.random() * 0x7fffffff).toString(36)}`;
+}
+/** 끌기를 시작할 때 dataTransfer 에 싣는다 — 글(text/plain)과 이 끌기의 표식. 돌려주는 값 = 실은 토큰(싣지 못하면 '' — 그 끌기는 예전 판정). */
+export function markDragData(dt, plain, { move = false } = {}) {
+  if (!dt) return '';
+  if (move) { try { dt.effectAllowed = 'move'; } catch { /* */ } }
+  try { dt.setData('text/plain', String(plain ?? '')); } catch { /* */ }
+  const tok = newDragToken();
+  try { dt.setData(RACK_DRAG_TYPE + tok, '1'); } catch { return ''; }
+  return tok;
+}
+/**
+ * 지금 끌기(dragover · drop 의 `dataTransfer.types`)가 이 화면이 시작한 그 끌기인가 — 끄는 것이 없으면 아니다 · 표식을 싣지 못한 끌기(`token` 없음)는 예전처럼 받는다.
+ * 아니면 랙은 미리 보기를 그리지 않고 놓아도 쓰지 않는다(남은 끄는 것은 그 자리에서 비운다 — `RackTool.jsx`).
+ */
+export function ownsDrag(info, types) {
+  if (!info) return false;
+  if (!info.token) return true;
+  if (!types) return false;
+  const want = RACK_DRAG_TYPE + info.token;
+  for (const t of Array.from(types)) if (t === want) return true;
+  return false;
+}
+/**
+ * 끝 신호를 끝내 받지 못한 끌기를 비울 포인터 움직임인가 — 끄는 동안에는 포인터 사건이 오지 않고(Chromium 실측 — 41회차) 와도 단추를 누른 채라 `buttons` 가 0 이 아니다.
+ * 단추가 빠진 뒤 그 노드에도 dragend 를 주지 않는 브라우저의 마지막 그물(Chromium 은 노드에 단 처리기가 받는다 — `RackTool.jsx drag.begin`).
+ */
+export function pointerEndsDrag(e) {
+  return !!e && e.buttons === 0;
+}
+
+/**
  * 끌어 놓기로 화면에 먼저 반영해 합계가 옛 값인 랙 · 사용 U 타일의 안내(39회차 R39W-3 — W Chromium 재현 · 11-26 2회차 C6 합계 낡음 × B-3 낡은 화면 잠금부터):
  *   놓은 뒤 다시 불러오기가 실패하면(낡은 화면 · `staleErr`) 아무것도 불러오지 않는데 '다시 불러오는 중…' 이 '다시 시도' 가 성공할 때까지 남았다.
  */

@@ -1537,11 +1537,11 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/rack` | 권한 `tools` | [server/src/routes/api/rack.js:944](../server/src/routes/api/rack.js#L944) |
 | GET | `/tools/rack/mask-census` | 권한 `tools` | [server/src/routes/api/rack.js:970](../server/src/routes/api/rack.js#L970) |
 | GET | `/tools/rack/mask-seen` | 권한 `tools` | [server/src/routes/api/rack.js:992](../server/src/routes/api/rack.js#L992) |
-| POST | `/tools/rack/op` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/rack.js:1116](../server/src/routes/api/rack.js#L1116) |
-| GET | `/tools/rack/room/:id` | 권한 `tools` | [server/src/routes/api/rack.js:1075](../server/src/routes/api/rack.js#L1075) |
-| GET | `/tools/rack/room/:id/xlsx` | 권한 `tools`, `data.csv` | [server/src/routes/api/rack.js:1084](../server/src/routes/api/rack.js#L1084) |
-| GET | `/tools/rack/versions` | 권한 `tools` | [server/src/routes/api/rack.js:1026](../server/src/routes/api/rack.js#L1026) |
-| GET | `/tools/rack/versions/:vid` | 권한 `tools` | [server/src/routes/api/rack.js:1041](../server/src/routes/api/rack.js#L1041) |
+| POST | `/tools/rack/op` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/rack.js:1118](../server/src/routes/api/rack.js#L1118) |
+| GET | `/tools/rack/room/:id` | 권한 `tools` | [server/src/routes/api/rack.js:1077](../server/src/routes/api/rack.js#L1077) |
+| GET | `/tools/rack/room/:id/xlsx` | 권한 `tools`, `data.csv` | [server/src/routes/api/rack.js:1086](../server/src/routes/api/rack.js#L1086) |
+| GET | `/tools/rack/versions` | 권한 `tools` | [server/src/routes/api/rack.js:1028](../server/src/routes/api/rack.js#L1028) |
+| GET | `/tools/rack/versions/:vid` | 권한 `tools` | [server/src/routes/api/rack.js:1043](../server/src/routes/api/rack.js#L1043) |
 | GET | `/tools/relaycheck` | 권한 `tools` | [server/src/routes/api/relaycheck.js:20](../server/src/routes/api/relaycheck.js#L20) |
 | POST | `/tools/relaycheck/run` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/relaycheck.js:47](../server/src/routes/api/relaycheck.js#L47) |
 | PUT | `/tools/relaycheck/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/relaycheck.js:40](../server/src/routes/api/relaycheck.js#L40) |

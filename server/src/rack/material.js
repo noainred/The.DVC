@@ -223,7 +223,10 @@ function addrPlaceholder(b) {
   return /^(.)\1*$/.test(a);                                // 한 글자 반복 — 'x' · 'xxx' · '000'(길이는 HOST_MAX_LEN 으로 이미 잘렸다)
 }
 /** 입력한 몸 — URL 이 호스트로 읽는 자리를 글자는 바꾸지 않고 자른 꼴(스킴 · 스킴 뒤 '/' · '\' · 사용자 정보 · 경로 · '?' · '#' · 포트 · 대괄호 · 끝 점을 뗀다). */
+let _typedBodyCalls = 0;   // 시험 전용 셈(41회차 R41L-1 — 값 하나에 한 번만 도는지)
+export const _typedBodyCallsForTest = () => _typedBodyCalls;
 function typedBody(h) {
+  _typedBodyCalls += 1;
   let b = h;
   const sch = /^[a-z][a-z0-9+.-]*:\/\//i.exec(b); if (sch) b = b.slice(sch[0].length);
   // 자리는 URL 과 같게(40회차 — 스킴 뒤 '/' 가 더 붙은 'https:///idrac-l1…' 를 빈 몸으로 읽어 R40S-1 이 고친 꼴이 다시 재료에서 빠졌다 · 가림 행렬이 잡음) — 선형
@@ -238,16 +241,16 @@ function typedBody(h) {
   // 끝 점(DNS 절대 이름)도 뗀다 — `hostVariants` 가 뗀 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(38회차 R38S-1: '1-2.' 이 '1-2' 와 달리 주소로 읽혀 '1-2' 바늘이 생기지 않게) · 빈 포트(':')도
   return trimTrailingDots(b.replace(/:\d*$/, ''));
 }
-function hostBody(h) {
-  // URL 이 실제로 읽는 이름이 있으면 그것이 몸이다 — `hostVariants` 가 그 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(39회차 R39S-1: '1-2。' 가 '1-2' 바늘을 만들지 않게 · 38회차 '1-2.' 와 같은 결정)
-  return urlHostStem(h) || typedBody(h);
-}
 function HOST_BODY_HAS_ADDR(h) {
   // 입력한 몸에 글자 · 숫자가 없으면 주소가 아니다(14회차 M14-2) — URL 이름이 글자를 만들어도(40회차 R40L-1 — 재현 · 39회차 수정이 만든 것:
   //   '—' · '・' · '※' · '℡' 같은 기호뿐인 등록을 URL 이 'xn--8ug' · 'tel' 로 읽어 주소로 판정 — 서버 id 의 FQDN 이 재료에서 빠져 조회 계정에 원문 · 시리얼 칸 검사 통과)
-  if (!/[\p{L}\p{N}]/u.test(typedBody(h))) return false;
-  const b = hostBody(h);
-  if (!/[\p{L}\p{N}]/u.test(b)) return false;
+  //   입력한 몸은 **한 번만** 자른다(41회차 R41L-1 — 재현 · 40회차 수정이 만든 것: 평문 값마다 두 번 잘라 기록 관리의 동기 덩어리가 39회차 판보다 약 1.4배였다).
+  const tb = typedBody(h);
+  if (!/[\p{L}\p{N}]/u.test(tb)) return false;
+  // URL 이 실제로 읽는 이름이 있으면 그것이 몸이다 — `hostVariants` 가 그 꼴을 바늘로 쓰므로 자리표시 판정도 같은 몸으로(39회차 R39S-1: '1-2。' 가 '1-2' 바늘을 만들지 않게 · 38회차 '1-2.' 와 같은 결정)
+  const u = urlHostStem(h);
+  if (u && !/[\p{L}\p{N}]/u.test(u)) return false;
+  const b = u || tb;
   if (isIP(b) || NON_ASCII.test(b)) return true;   // 비 ASCII 값은 자리표시로 보지 않는다(`usableTag` 와 같은 예외)
   return !addrPlaceholder(b);
 }
@@ -273,7 +276,11 @@ function addMaterialOf(s, invTags, hosts, tags) {
     if (t && t !== reg) { const c = cleanTag(t); if (c) tags.push(c); }
   }
 }
+// 시험 전용 셈(41회차 R41L-1) — 재료를 몇 번 · 어느 쪽(한 덩어리 · 조각)으로 모았는가
+const _matPasses = { sync: 0, async: 0 };
+export const _materialPassesForTest = () => ({ ..._matPasses });
 export function fleetMaterial(all, { invTags = false } = {}) {
+  _matPasses.sync += 1;
   const hosts = []; const tags = [];
   for (const s of all || []) addMaterialOf(s, invTags, hosts, tags);
   return { hosts, tags };
@@ -284,6 +291,7 @@ export function fleetMaterial(all, { invTags = false } = {}) {
  *   모으기를 조각으로 나누고 단계 사이에 양보해 가장 긴 정지를 단계 하나 크기로 줄인다(합한 일은 같다 — '타협한 것' 은 rack.md 9회차 절).
  */
 export async function fleetMaterialAsync(all, { invTags = false } = {}, pause = null) {
+  _matPasses.async += 1;
   const hosts = []; const tags = [];
   let i = 0;
   for (const s of all || []) { addMaterialOf(s, invTags, hosts, tags); if ((++i & 1023) === 0 && pause) await pause(); }
@@ -396,6 +404,7 @@ export async function absorbFleet(all = null, { forceInv = false, out = null, pa
   const r = await awaitTurn(job);
   if (out) {
     out.short = r.short; out.shortBy = { ...r.shortBy }; out.all = r.all; out.mat = r.mat; out.gaps = r.gaps; out.gen = r.gen; out.ledger = r.ledger;
+    out.material = r.material;   // 그 흡수가 `mat` 에서 모은 재료(인벤토리 태그는 `forceInv` 일 때) — 기록 관리가 다시 모으지 않게(41회차 R41L-1)
     out.ix = index && r.ix && (index === 'any' || (r.shortBy.h === 0 && (index === 'h' || r.shortBy.t === 0))) ? r.ix : null;
   }
   return r.gen;
@@ -431,13 +440,26 @@ async function runAbsorb(job, alive) {
     ix = indexOfState(await R.maskState());
     Promise.resolve(ix).catch(() => {});   // 기다리는 쪽이 모두 503 으로 끝나도 처리되지 않은 거절로 남지 않게
   }
-  return { gen, all, mat, gaps, short: res.short, shortBy: res.shortBy, ix, ledger };
+  return { gen, all, mat, gaps, short: res.short, shortBy: res.shortBy, ix, ledger, material: { hosts: m.hosts, tags: m.tags, invTags: inv } };
 }
 
 /** 지금 등록부의 재료 집합(인벤토리 태그까지) — 기록 관리가 '지금 값' 을 가린다. `mat` = 재료를 모을 서버(`fleetAndMaterialServers().mat` · 흡수의 `out.mat`). */
 export function currentMaterialSets(mat) {
   const m = fleetMaterial(mat, { invTags: true });
   return { h: new Set(m.hosts), t: new Set(m.tags) };
+}
+/**
+ * 위와 같은 집합을 조각으로(1,024대마다 `pause`) — 기록 지우기 차례가 쓴다(41회차 R41L-1: 6만 대 한 덩어리 0.08~0.13초 · 기억이 빈 뒤 약 1초를 루프를 막지 않고).
+ * 재료를 모으는 서버 목록(`mat`)은 부르는 쪽이 이미 읽은 사본이다 — 조각 사이에 등록부가 바뀌어도 이 집합은 그 읽기의 것이다(흡수 `fleetMaterialAsync` 와 같은 규칙).
+ */
+export async function currentMaterialSetsAsync(mat, pause) {
+  const m = await fleetMaterialAsync(mat, { invTags: true }, pause);
+  return { h: new Set(m.hosts), t: new Set(m.tags) };
+}
+/** 흡수가 모은 재료(`absorbFleet` 의 `out.material`)를 집합으로 — 인벤토리 태그까지 모은 흡수가 아니면 null(부르는 쪽이 `forceInv` 를 빼먹은 것). */
+export function materialSetsOf(material) {
+  if (!material || !material.invTags) return null;
+  return { h: new Set(material.hosts), t: new Set(material.tags) };
 }
 /**
  * 기록에서 지운다(전체 범위 관리자 라우트만 — 권한 · 감사는 라우트) · **차례 안에서**: 지금 등록부를 그 차례에서 읽어 지금 값은 건너뛰고 나머지를 지운다.
@@ -463,7 +485,10 @@ export async function forgetMaterial(items = []) {
     const { mat } = fm;
     const gap = materialGapOf(fleetSourceGaps(fm));
     if (gap) throw new MaterialGap(gap);
-    const cur = currentMaterialSets(mat);
+    // 지금 값은 그 읽기의 사본에서 조각으로 모은다(41회차 R41L-1 — 6만 대 한 덩어리였다). 등록부 읽기(동기) 바로 뒤에는 루프 한 바퀴를 넘긴다(흡수와 같은 규칙 · 10회차 P10-4).
+    const pause = createYielder(15);
+    await nextLoopTurn();
+    const cur = await currentMaterialSetsAsync(mat, pause);
     const forget = ht.filter((x) => !cur[x.kind]?.has(x.key));
     // 35회차 R35S-1(그 전부터 — 재현): 감사의 주소 · 태그 수가 `forget`(요청 중 지금 값이 아닌 것 — 시도한 수)이었다 — 기록에 이미 없던 값(두 창이 함께 지움 · API 직접)도
     //   '주소 n' 으로 남아 같은 줄의 합계(실제 지운 수)와 어긋났다. 종류별 **실제로 지운 수**를 받는다.

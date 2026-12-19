@@ -40,7 +40,7 @@ import { abortWhenClientGone } from '../../util/clientGone.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
-import { cleanTag, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
+import { cleanTag, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSetsAsync, materialSetsOf, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
 import { renderRoomXlsx } from '../../rack/roomXlsx.js';   // 엑셀은 워커에서(26회차 R26L-1)
 import { isIPv6 } from 'node:net';
 import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
@@ -1001,7 +1001,9 @@ export function registerRack(api) {
       const got = {};
       await absorbFleet(null, { forceInv: true, out: got });
       { const gap = materialGapOf(got.gaps); if (gap) return res.status(503).json(materialGapBody(gap, SEEN_TAIL)); }
-      const cur = currentMaterialSets(got.mat);   // 지금 값 = 그 흡수가 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)
+      // 지금 값 = 그 흡수가 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)의 재료 — **그 흡수가 모은 것을 그대로**(41회차 R41L-1: 여기서 다시 모으면
+      //   6만 대 한 덩어리 0.08~0.13초 · 기억이 빈 뒤 약 1초였다 — 흡수는 조각으로 모은다). 인벤토리 태그까지 모은 흡수가 아니면(부르는 쪽 실수) 조각으로 다시 모은다.
+      const cur = materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15));
       const rows = await R.maskSeenRows();
       const stale = rows.filter((r) => !cur[r.kind]?.has(r.key));
       stale.sort((a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || KEY_ORDER.compare(a.key, b.key));   // 콜레이터 하나(흡수 한 번에 든 값은 firstSeen 이 같다 — 비교마다 localeCompare 면 수만 건에 초 단위)

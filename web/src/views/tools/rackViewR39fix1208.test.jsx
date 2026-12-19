@@ -61,9 +61,9 @@ describe('R39W-1 · R39W-2: 배선', () => {
     expect(src).not.toMatch(/setPreview\(|setDragInfo\(/);
     expect(src).toMatch(/if \(c && !samePreview\(preview, c\)\) dispatchDrag\(\{ type: 'over', cand: c \}\);/);
     expect(src).toMatch(/const onDragLeaveRack = \(rack\) => \{ dispatchDrag\(\{ type: 'leave', rackId: rack\.id \}\); \};/);
-    expect(src).toMatch(/const d = dragInfo;\n\s*drag\.end\(\);/);   // 놓기도 끝내기
+    expect(src).toMatch(/const d = mine \? dragInfo : null;\n\s*drag\.end\(\);/);   // 놓기도 끝내기(41회차 R41W-1 — 이 화면이 시작한 끌기만 쓴다)
     expect(src).toMatch(/useEffect\(\(\) => \{ setSelId\(''\); dispatchDrag\(\{ type: 'room' \}\); loadRoom\(roomId\); \}, \[roomId, loadRoom\]\);/);
-    expect(src).toMatch(/drag\.start\(\{ type: 'server', size: 1, face: 'full', \.\.\.u \}\)/);   // 미배치 서버 끌기도 같은 시작
+    expect(src).toMatch(/drag\.begin\(e, \{ type: 'server', size: 1, face: 'full', \.\.\.u \}, u\.serverId\)/);   // 미배치 서버 끌기도 같은 시작(41회차 R41W-1 — 표식을 싣는 begin)
   });
   it('편집 판정은 editing 한 값 — 정의 한 곳 · 랙 기둥 · 랙 고치기 · 상세 · 미배치 목록이 그 값을 쓴다', () => {
     expect(src.match(/edit && canEdit/g) || []).toHaveLength(1);

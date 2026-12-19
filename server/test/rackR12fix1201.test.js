@@ -211,7 +211,8 @@ test('X12-2 배선: 조회 경로(목록 · 전산실 · 엑셀 · 판 목록 ·
   const census = src.slice(src.indexOf('async function maskCensus('), src.indexOf('export function registerRack('));
   assert.ok(census.includes('const sources = await materialSources(mat, st, pause, sourcesFor);') && census.includes('const mat = got.mat;'), 'X12-1: 가림 집계 출처도 재료 목록(합치기로 빠진 서버까지)');
   const seenR = reg.slice(reg.indexOf("'/tools/rack/mask-seen'"), reg.indexOf("'/tools/rack/versions'"));
-  assert.ok(seenR.includes('currentMaterialSets(got.mat)'), "X12-1: 기록 관리의 '지금 값' 도 재료 목록");
+  // 41회차 R41L-1: '지금 값' 은 그 흡수가 재료 목록에서 모은 것 그대로(다시 모으면 조각으로 — 그것도 재료 목록) · 셈으로 보는 행동은 rackR41fix1208
+  assert.ok(seenR.includes('materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15))'), "X12-1: 기록 관리의 '지금 값' 도 재료 목록");
   const x = reg.slice(reg.indexOf("'/tools/rack/room/:id/xlsx'"));
   assert.ok(x.indexOf("acquireExport('rack-xlsx'") < x.indexOf('roomView(req'), '엑셀: 잠금 → 전산실 읽기');
   const db = stripComments(fs.readFileSync(new URL('../src/rack/db.js', import.meta.url), 'utf8'));

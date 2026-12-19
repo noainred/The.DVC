@@ -53,7 +53,10 @@ export function hostVariants(h) {
 //   랙 40회차 R40S-1(재현 · 그 전부터 — 39회차 관문은 금지 목록(비 ASCII · '%' · '@' · '\')이라 덜 고쳤다): 'idrac-k1.mgmt.example:' · '…example?x' · '…example#x' ·
 //   'https:///idrac-k1.mgmt.example' 로 등록하면 수집은 'idrac-k1.mgmt.example' 에 붙는데 바늘은 그 이름이 아니었다. 빠짐없는지는 `test/rackR40fix1208.test.js` 가
 //   실제 등록부 판정 · URL 파서와 무작위로 대조한다(예외: 숫자 IPv4 표기 '0x0a.1.2.3' · '10.1' — URL 이 점 넷 IPv4 로 읽고, 그 꼴은 랙 글에서 IPv4 판정이 따로 가린다).
-const URL_NAME_PLAIN = /^[A-Za-z0-9._~!$&'()*+,;=-]+(?::\d+)?(?:\/|$)/;
+//   판정은 **등록한 글 그대로** 정규식 하나로(앞뒤 공백 · 스킴 떼기까지 — 41회차 R41L-1: 6만 대 판정마다 trim · replace 로 글을 두 벌 만들었다 · 평문 값이 거의 전부다).
+//   `\s` 는 `trim` 이 떼는 글자와 같다(둘 다 WhiteSpace + LineTerminator) · 스킴 갈래가 실패해도 이름 갈래는 스킴 글자를 이름으로 읽지 못한다(뒤의 ':' 에서 멈춘다) —
+//   '떼고 판정' 한 40회차 판과 같은 답인지는 `test/rackR41fix1208.test.js` 가 무작위로 대조한다.
+const URL_NAME_PLAIN = /^\s*(?:[a-z][a-z0-9+.-]*:\/\/)?[A-Za-z0-9._~!$&'()*+,;=-]+(?::\d+)?(?:\/|\s*$)/i;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const urlNameMemo = new Map();
 const URL_NAME_MEMO_MAX = 100000;
@@ -64,10 +67,10 @@ const URL_NAME_MEMO_MAX = 100000;
  */
 export function urlHostStem(raw) {
   if (typeof raw !== 'string' || !raw) return '';
-  const rest = raw.trim().replace(SCHEME_RE, '');
-  if (URL_NAME_PLAIN.test(rest)) return '';
+  if (URL_NAME_PLAIN.test(raw)) return '';
   const hit = urlNameMemo.get(raw);
   if (hit !== undefined) return hit;
+  const rest = raw.trim().replace(SCHEME_RE, '');
   let out = '';
   try {
     let h = new URL(`https://${rest}`).hostname;

@@ -19,7 +19,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, dragMarks, dragReducer, DRAG_IDLE, samePreview, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, pointerEndsDrag, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
@@ -106,6 +106,28 @@ export function DemoNoticeBar({ notice, busy, onAccept }) {
   );
 }
 
+/**
+ * 편집 띠(편집 중일 때) — 법인 쓰기 범위의 단추(데이터센터 · 전산실 만들기 · 데이터센터 이름)와 **보고 있는 전산실의 단추**(전산실 이름 · 랙 · 수동 장비).
+ * 뒤의 셋은 그 전산실을 쓸 수 있을 때만(`canEdit` — 낡은 화면 잠김 · 쓰기 범위 밖이면 없다 · 11-26 `44b70f80` 부터). 41회차 R41W-2(시험 공백): 이 조건을 고정한 시험이 없어
+ *   `view && canEdit` → `view` 변이가 살아남았다(잠긴 화면에 '+ 랙' 이 보임) — 띠를 떼어 정적 렌더로 시험한다(`rackViewR41fix1208.test.jsx`).
+ */
+export function EditBand({ corpWritable, corpId, siteId, siteName = '', view, canEdit, firstRackId = '', onOpen }) {
+  const open = (m) => () => onOpen?.(m);
+  return (
+    <div data-focus-rescue="" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: '10px 14px', border: '1px solid var(--accent)', background: 'rgba(59,130,246,.12)', borderRadius: 10, fontSize: 12 }}>
+      <strong style={{ fontSize: 13 }}>배치 편집 중</strong>
+      <span style={{ color: 'var(--text-dim)' }}>장비를 끌어 다른 자리 · 다른 랙에 놓으면 <strong style={{ color: 'var(--text)' }}>바로 저장</strong>됩니다(다른 사람이 먼저 바꿨으면 저장하지 않고 최신을 불러옵니다). 끌지 않고 옮기려면 장비를 눌러 ‘고치기’.</span>
+      <span style={{ flex: 1 }} />
+      {corpWritable ? <button type="button" style={btn} onClick={open({ kind: 'site', corpId })}>+ 데이터센터</button> : null}
+      {siteId && corpWritable ? <button type="button" style={btn} onClick={open({ kind: 'room', siteId, siteName })}>+ 전산실</button> : null}
+      {siteId && corpWritable ? <button type="button" style={btn} onClick={open({ kind: 'site-edit', id: siteId, name: siteName })}>데이터센터 이름 · 삭제</button> : null}
+      {view && canEdit ? <button type="button" style={btn} onClick={open({ kind: 'room-edit', id: view.room.id, name: view.room.name || '' })}>전산실 이름 · 삭제</button> : null}
+      {view && canEdit ? <button type="button" style={btn} onClick={open({ kind: 'rack', init: {} })}>+ 랙</button> : null}
+      {view && canEdit && firstRackId ? <button type="button" style={btn} onClick={open({ kind: 'place', init: { rackId: firstRackId, kind: 'other' } })}>+ 수동 장비</button> : null}
+    </div>
+  );
+}
+
 /** 랙 하나(정면도). 편집 모드면 끌어 놓기 대상. */
 export function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, onDragOverRack, onDropRack, onDragLeaveRack, preview, totalsNote = '다시 불러오는 중…' }) {
   const H = rack.heightU;
@@ -141,8 +163,9 @@ export function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, d
         <div
           ref={slotsRef}
           style={{ position: 'relative', flex: 1, minWidth: 0, height: H * U_PX, background: `repeating-linear-gradient(to bottom,var(--panel-deep) 0 ${U_PX - 1}px,var(--border-soft) ${U_PX - 1}px ${U_PX}px)` }}
-          onDragOver={edit ? (e) => { e.preventDefault(); onDragOverRack(rack, yOf(e)); } : undefined}
-          onDrop={edit ? (e) => { e.preventDefault(); onDropRack(rack, yOf(e)); } : undefined}
+          // 지금 끌기의 형식 목록을 함께 넘긴다 — 이 화면이 시작한 끌기만 받는다(41회차 R41W-1 · `rackView.js ownsDrag`). 바깥 끌기도 막기는 예전처럼(놓아도 브라우저가 열지 않게)
+          onDragOver={edit ? (e) => { e.preventDefault(); onDragOverRack(rack, yOf(e), e.dataTransfer?.types); } : undefined}
+          onDrop={edit ? (e) => { e.preventDefault(); onDropRack(rack, yOf(e), e.dataTransfer?.types); } : undefined}
           onDragLeave={edit ? (e) => { if (!e.currentTarget.contains(e.relatedTarget)) onDragLeaveRack(rack); } : undefined}
         >
           {shown.map((p) => {
@@ -158,7 +181,7 @@ export function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, d
                 key={p.id}
                 type="button"
                 draggable={edit}
-                onDragStart={edit ? (e) => { e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', p.id); } catch { /* */ } drag.start({ type: 'place', id: p.id, size: p.uSize, face: p.face }); } : undefined}
+                onDragStart={edit ? (e) => drag.begin(e, { type: 'place', id: p.id, size: p.uSize, face: p.face }, p.id, { move: true }) : undefined}
                 onDragEnd={() => drag.end()}   // 늘 — 끄는 도중 편집이 잠겨도 끝나면 비운다(38회차 R38W-1)
                 onClick={() => onPick(p.id)}
                 title={`${p.label || p.serial || '이름 없음'} — ${rack.name} ${fmtU(p)} · ${FACE_LABEL[p.face] || ''}${p.demo ? ' · 데모(mock) 때 넣은 장비' : ''}`}
@@ -737,10 +760,25 @@ export default function RackTool() {
   const drag = useMemo(() => ({
     start: (d) => dispatchDrag({ type: 'start', info: d }),
     end: () => dispatchDrag({ type: 'end' }),
+    // 끌기 시작(41회차 R41W-1): 이 끌기의 표식을 싣고(`markDragData` — 랙은 그 표식이 든 끌기만 받는다) · 끝 신호는 그 단추에도 직접 건다 —
+    //   끄는 도중 단추가 화면에서 빠지면(저장 뒤 다른 랙으로 다시 그림 · 다시 불러오기) 문서 밖 노드의 dragend 는 React 뿌리까지 오지 않는다(노드에 단 처리기는 받는다 — Chromium 실측).
+    begin: (e, d, plain, o) => {
+      const token = markDragData(e.dataTransfer, plain, o);
+      const el = e.currentTarget;
+      if (el && typeof el.addEventListener === 'function') el.addEventListener('dragend', () => dispatchDrag({ type: 'end' }), { once: true });
+      dispatchDrag({ type: 'start', info: { ...d, token } });
+    },
   }), []);
   // 편집이 잠기면(낡은 화면 · 권한 회수 · 편집 끝내기) 끌기 상태를 비운다 — 다시 열려도 옛 끌기 · 미리 보기가 되살아나지 않게(38회차 R38W-1)
   const editing = edit && canEdit;
   useEffect(() => { if (!editing) drag.end(); }, [editing, drag]);
+  // 끝 신호를 끝내 받지 못한 끌기(단추가 빠진 노드에도 dragend 를 주지 않는 브라우저)는 다음 포인터 움직임에서 비운다 — 끄는 동안에는 오지 않는다(`pointerEndsDrag` · 41회차 R41W-1)
+  useEffect(() => {
+    if (!dragInfo) return undefined;
+    const f = (e) => { if (pointerEndsDrag(e)) drag.end(); };
+    window.addEventListener('pointermove', f, true);
+    return () => window.removeEventListener('pointermove', f, true);
+  }, [dragInfo, drag]);
   const candOf = (rack, y) => {
     if (!dragInfo) return null;
     const size = dragInfo.size || 1;
@@ -750,14 +788,18 @@ export default function RackTool() {
     const issue = placementIssue(rack, placesByRack.get(rack.id) || [], { face: dragInfo.face || 'full', uStart, uSize: size }, dragInfo.type === 'place' ? dragInfo.id : '');
     return { rackId: rack.id, uStart, uSize: size, ok: !issue, reason: issue?.code === 'overlap' ? '다른 장비와 겹침' : issue ? '놓을 수 없는 자리' : '', sizeUnknown };
   };
-  const onDragOverRack = (rack, y) => {
+  const onDragOverRack = (rack, y, types) => {
+    // 이 화면이 시작한 끌기가 아니면(바깥 끌기 · 끝 신호를 놓쳐 남은 끄는 것) 미리 보기를 그리지 않고 남은 것은 비운다(41회차 R41W-1)
+    if (!ownsDrag(dragInfo, types)) { if (dragInfo || preview) drag.end(); return; }
     const c = candOf(rack, y);
     if (c && !samePreview(preview, c)) dispatchDrag({ type: 'over', cand: c });   // 같은 자리면 보내지 않는다(dragover 마다 다시 그리지 않게)
   };
   const onDragLeaveRack = (rack) => { dispatchDrag({ type: 'leave', rackId: rack.id }); };
-  const onDropRack = async (rack, y) => {
-    const c = candOf(rack, y);
-    const d = dragInfo;
+  const onDropRack = async (rack, y, types) => {
+    // 놓인 것이 이 화면이 시작한 그 끌기일 때만 쓴다 — 남은 끄는 것으로 바깥 끌기(링크 · 글 · 파일)를 판정해 장비를 옮기지 않게(41회차 R41W-1 — W 재현: 'A01 U37 자리로 옮겼습니다')
+    const mine = ownsDrag(dragInfo, types);
+    const c = mine ? candOf(rack, y) : null;
+    const d = mine ? dragInfo : null;
     drag.end();
     if (!c || !d) return;
     if (busy) { say('warn', '앞 변경을 저장하는 중입니다 — 끝난 뒤 다시 놓으세요.'); return; }
@@ -874,19 +916,8 @@ export default function RackTool() {
         {(canEdit || corpWritable) ? <button type="button" style={edit ? btn : btnPri} aria-pressed={edit} onClick={() => setEdit((x) => !x)}>{edit ? '편집 끝내기' : '배치 편집'}</button> : null}
       </div>
 
-      {edit ? (
-        <div data-focus-rescue="" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: '10px 14px', border: '1px solid var(--accent)', background: 'rgba(59,130,246,.12)', borderRadius: 10, fontSize: 12 }}>
-          <strong style={{ fontSize: 13 }}>배치 편집 중</strong>
-          <span style={{ color: 'var(--text-dim)' }}>장비를 끌어 다른 자리 · 다른 랙에 놓으면 <strong style={{ color: 'var(--text)' }}>바로 저장</strong>됩니다(다른 사람이 먼저 바꿨으면 저장하지 않고 최신을 불러옵니다). 끌지 않고 옮기려면 장비를 눌러 ‘고치기’.</span>
-          <span style={{ flex: 1 }} />
-          {corpWritable ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'site', corpId }); }}>+ 데이터센터</button> : null}
-          {siteId && corpWritable ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'room', siteId, siteName: sites.find((x) => x.id === siteId)?.name || '' }); }}>+ 전산실</button> : null}
-          {siteId && corpWritable ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'site-edit', id: siteId, name: sites.find((x) => x.id === siteId)?.name || '' }); }}>데이터센터 이름 · 삭제</button> : null}
-          {view && canEdit ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'room-edit', id: view.room.id, name: view.room.name || '' }); }}>전산실 이름 · 삭제</button> : null}
-          {view && canEdit ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'rack', init: {} }); }}>+ 랙</button> : null}
-          {view && canEdit && racks.length ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'place', init: { rackId: racks[0].id, kind: 'other' } }); }}>+ 수동 장비</button> : null}
-        </div>
-      ) : null}
+      {edit ? <EditBand corpWritable={corpWritable} corpId={corpId} siteId={siteId} siteName={sites.find((x) => x.id === siteId)?.name || ''} view={view} canEdit={canEdit} firstRackId={racks[0]?.id || ''}
+        onOpen={(m) => { setModalErr(''); setModal(m); }} /> : null}
 
       {/* 33회차 R33W-1: 배너 · 알림 · 본문을 감싼 복구 자리 — 배너의 단추(다시 시도 · 받아들이기 · 알림 닫기)가 그 결과로 사라지면 여기로 옮긴다.
           예전엔 가장 가까운 자리가 뿌리라 다음 Tab 이 화면 처음('법인' 고르기)으로 가고 화면이 맨 위로 굴렀다(뿌리로는 본문에서 옮기지 않는다 — `rackFocus.js`).
@@ -959,7 +990,7 @@ export default function RackTool() {
                 {unplacedHit.slice(0, unplacedShow).map((u) => (
                   <div key={u.serverId}
                     draggable={editing}
-                    onDragStart={editing ? (e) => { try { e.dataTransfer.setData('text/plain', u.serverId); } catch { /* */ } drag.start({ type: 'server', size: 1, face: 'full', ...u }); } : undefined}
+                    onDragStart={editing ? (e) => drag.begin(e, { type: 'server', size: 1, face: 'full', ...u }, u.serverId) : undefined}
                     onDragEnd={() => drag.end()}
                     style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderTop: '1px solid var(--border-soft)', minHeight: 44, boxSizing: 'border-box', cursor: editing ? 'grab' : 'default' }}>
                     <span style={{ fontSize: 10, fontWeight: 700, border: '1px solid var(--border)', borderRadius: 5, padding: '1px 6px', color: '#c3cee0' }}>서버</span>
