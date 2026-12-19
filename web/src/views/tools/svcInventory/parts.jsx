@@ -116,8 +116,10 @@ const backupMember = (b) => {
 /** 구성원 표 + 영향 호스트 표. query 가 바뀌면 다시 읽는다(늦게 온 이전 응답은 버린다). */
 /** 법인 열의 짧은 이름(법인 표와 같은 규칙 — 'vcenter-' 접두를 뗀다 · 전체 이름은 title). */
 const shortCorpName = (n) => String(n || '').replace(/^vcenter-/, '');   // 칸이 좁으면 줄을 바꾼다(전역 tbody td nowrap 을 이 칸만 푼다 — 1440 에서 표 안 가로 스크롤이 생겼다)
-/** corpName 을 주면 법인 열을 보인다(전 법인 보기 — 여러 법인이 한 표에 섞일 때). */
-export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = false, selected, onSelect, corpName = null, showReason = false, emptyText = '구성원이 없습니다.' }) {
+/** corpName 을 주면 법인 열을 보인다(전 법인 보기 — 여러 법인이 한 표에 섞일 때).
+ *  compact(v3.101 서비스 상세 드로어 — 폭 640): vCPU·메모리 · 호스트 · IP · 소속 근거 열을 빼고 호스트 · 소속 근거는 이름 아래 줄로, 호스트 표는 CPU · 메모리 막대를 뺀다
+ *  (표 안 가로 스크롤 방지 — 1440 실측: 소속 근거 열이 있으면 부품 장애 · 백업 열이 드로어 밖으로 밀렸다). */
+export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = false, selected, onSelect, corpName = null, showReason = false, emptyText = '구성원이 없습니다.', compact = false }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   const seq = useRef(0);
@@ -138,10 +140,10 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
           <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{title}</b><span className="muted" style={{ fontSize: 12 }}>{sub}{d ? ` · ${ms.length}대${d.omitted ? ` (상한으로 ${d.omitted}대 생략)` : ''}` : ''}</span>
         </div>
         {err ? <div style={{ padding: 12 }}><ErrorBox error={err} /></div> : !d ? <Loading /> : !ms.length ? <div className="muted" style={{ padding: 16 }}>{emptyText}</div> : (
-          <STable className="table svcinv-t" minWidth={(selectable ? 820 : 780) + (corpName ? 80 : 0) + (showReason ? 60 : 0)}>{/* 8차 보강 W12: 이유 칸은 줄을 바꾼다 — +180 이면 1440 에서 '호스트 · IP' 열이 표 안 스크롤 뒤로 숨었다(실측 97px) */}
+          <STable className="table svcinv-t" minWidth={compact ? 440 : (selectable ? 820 : 780) + (corpName ? 80 : 0) + (showReason ? 60 : 0)}>{/* 8차 보강 W12: 이유 칸은 줄을 바꾼다 — +180 이면 1440 에서 '호스트 · IP' 열이 표 안 스크롤 뒤로 숨었다(실측 97px) */}
             <thead><tr>
               {selectable ? <th data-nosort /> : null}
-              <th>이름</th>{corpName ? <th>법인</th> : null}<th>소속 근거</th>{showReason ? <th title="왜 서비스에 들어가지 않았는가 — 미지정 묶음 제목과 같은 문구">이유</th> : null}<th>사용률</th><th title="VM 은 vCPU·할당 메모리, 베어메탈은 코어·설치 메모리">vCPU·메모리</th><th>부품 장애</th><th>백업</th><th>호스트 · IP</th>
+              <th>이름</th>{corpName ? <th>법인</th> : null}{compact ? null : <th>소속 근거</th>}{showReason ? <th title="왜 서비스에 들어가지 않았는가 — 미지정 묶음 제목과 같은 문구">이유</th> : null}<th>사용률</th>{compact ? null : <th title="VM 은 vCPU·할당 메모리, 베어메탈은 코어·설치 메모리">vCPU·메모리</th>}<th>부품 장애</th><th>백업</th>{compact ? null : <th>호스트 · IP</th>}
             </tr></thead>
             <tbody>{ms.map((m) => (
               <tr key={m.key}>
@@ -149,15 +151,17 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
                 <td data-sort={m.name} title={`키 ${m.key}`}>
                   <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', whiteSpace: 'nowrap' }}>{powerDot(m.powered)}<span className={`badge ${m.kind === 'vm' ? 'blue' : 'amber'}`}>{m.kind === 'vm' ? 'VM' : 'BM'}</span><b>{m.name}</b></span>
                   <div className="svcinv-sub">{m.kind === 'vm' ? (m.folderPath == null ? '위치 모름' : m.folderPath) : (m.serviceTag ? `서비스태그 ${m.serviceTag}` : (m.source || ''))}</div>
+                  {compact && m.kind === 'vm' && (m.host || m.ip) ? <div className="svcinv-sub" style={{ fontFamily: 'var(--mono)' }}>{[m.host, m.ip].filter(Boolean).join(' · ')}</div> : null}
+                  {compact ? <div style={{ marginTop: 2 }}>{memberSrc(m)}</div> : null}
                 </td>
                 {corpName ? <td data-sort={corpName(m.corp)} title={corpName(m.corp)} style={{ fontSize: 12, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 64 }}>{shortCorpName(corpName(m.corp))}</td> : null}
-                <td data-sort={m.src}>{memberSrc(m)}</td>
+                {compact ? null : <td data-sort={m.src}>{memberSrc(m)}</td>}
                 {showReason ? <td data-sort={m.reason || ''} style={{ whiteSpace: 'normal', minWidth: 130, fontSize: 12 }}>{m.reason ? (REASON_TEXT[m.reason] || m.reason) : <span className="muted">—</span>}{m.unchecked && m.uncheckedBy ? <div className="muted">{uncheckedText(m.uncheckedBy)}</div> : null}</td> : null}
                 <td data-sort={m.usage?.cpu ?? ''}><UsagePair cpu={m.usage?.cpu ?? null} mem={m.usage?.mem ?? null} /></td>
-                <td data-sort={m.cores ?? ''} style={{ whiteSpace: 'nowrap' }}>{numText(m.cores)}<span className="muted"> · {m.memGB == null ? '—' : `${Math.round(m.memGB)}GB`}</span></td>
+                {compact ? null : <td data-sort={m.cores ?? ''} style={{ whiteSpace: 'nowrap' }}>{numText(m.cores)}<span className="muted"> · {m.memGB == null ? '—' : `${Math.round(m.memGB)}GB`}</span></td>}
                 <td data-sort={m.faults ?? ''}>{m.faults == null ? <span className="muted">{m.kind === 'vm' ? '' : '—'}</span> : m.faults ? <span className="badge red">{m.faults}</span> : <span className="muted">0</span>}</td>
                 <td data-sort={m.backup || ''}>{backupMember(m.backup)}</td>
-                <td style={{ fontFamily: 'var(--mono)', fontSize: 12, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 110 }}>{m.kind === 'vm' ? <>{m.host || '—'}<div className="svcinv-sub">{m.ip || ''}</div></> : '—'}</td>
+                {compact ? null : <td style={{ fontFamily: 'var(--mono)', fontSize: 12, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 110 }}>{m.kind === 'vm' ? <>{m.host || '—'}<div className="svcinv-sub">{m.ip || ''}</div></> : '—'}</td>}
               </tr>
             ))}</tbody>
           </STable>
@@ -168,14 +172,14 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
           <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
             <b>영향 호스트(파생)</b><span className="muted" style={{ fontSize: 12 }}>{hosts.length}대 · 이 VM 들이 올라간 ESXi 호스트와 그 호스트가 함께 떠받치는 서비스</span>
           </div>
-          <STable className="table svcinv-t" minWidth={680 + (corpName ? 80 : 0)}>
-            <thead><tr><th>호스트</th>{corpName ? <th>법인</th> : null}<th>이 목록 VM</th><th>CPU</th><th>메모리</th><th>부품 장애</th><th>함께 떠받치는 서비스</th></tr></thead>
+          <STable className="table svcinv-t" minWidth={compact ? 460 : 680 + (corpName ? 80 : 0)}>
+            <thead><tr><th>호스트</th>{corpName ? <th>법인</th> : null}<th>이 목록 VM</th>{compact ? null : <><th>CPU</th><th>메모리</th></>}<th>부품 장애</th><th>함께 떠받치는 서비스</th></tr></thead>
             <tbody>{hosts.map((h) => (
               <tr key={`${h.corp}|${h.name}`}>
                 <td data-sort={h.name}><b>{h.name}</b><div className="muted" style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>{h.serviceTag || ''}</div></td>
                 {corpName ? <td data-sort={corpName(h.corp)} title={corpName(h.corp)} style={{ fontSize: 12, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 64 }}>{shortCorpName(corpName(h.corp))}</td> : null}
                 <td data-sort={h.vmHere}>{h.vmHere}</td>
-                <td><UsageBar v={h.usage?.cpuPct ?? null} /></td><td><UsageBar v={h.usage?.memPct ?? null} /></td>
+                {compact ? null : <><td><UsageBar v={h.usage?.cpuPct ?? null} /></td><td><UsageBar v={h.usage?.memPct ?? null} /></td></>}
                 <td data-sort={h.faults ?? ''}>{h.faults == null ? <span className="muted">—</span> : h.faults ? <span className="badge red">{h.faults} → 영향 서비스 {1 + (h.others?.length || 0)}</span> : <span className="muted">0</span>}</td>
                 <td className="muted" style={{ whiteSpace: 'normal' }}>{h.others?.length ? h.others.join(' · ') : '없음(전용)'}{h.unassignedOn ? ` · 미지정 VM ${h.unassignedOn}` : ''}</td>
               </tr>
