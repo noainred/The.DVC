@@ -33,7 +33,11 @@ export default function EdgeVcRegistryCard() {
   const removeEdge = (agent) => {
     setDelBusy(true); setDelErr(null);
     sendJson(`/admin/vcenter-edge-registry/${encodeURIComponent(agent)}`, 'DELETE')
-      .then(() => { setConfirmDel(null); return load(); })
+      .then((r) => {
+        // sendJson 은 400 · 409 를 본문으로 돌려준다 — ok:false 면 지운 것이 아니다(스윕 full156web).
+        if (!r || r.ok !== true) throw new Error(r?.reason || '기록을 지우지 못했습니다.');
+        setConfirmDel(null); return load();
+      })
       .catch((e) => setDelErr(e))
       .finally(() => setDelBusy(false));
   };
