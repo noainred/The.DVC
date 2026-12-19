@@ -701,7 +701,6 @@ centralRouter.post('/vc-registry-report', requireCentral(), async (req, res) => 
         corpSync = s2.ok ? { changed: s2.changed.length } : { failed: s2.code || 'error' };
         if (s2.ok && s2.changed.length) {
           // 참고(반증): 엣지가 정한 값이 중앙 등록부(핑 감시 · 지도 등이 읽는 주소)에 들어간다 — 무엇이 바뀌었는지 작업 기록에 남기고 다시 읽힌다.
-          const { logAudit } = await import('../audit.js');
           for (const d of s2.details || []) logAudit({ user: `edge:${req.centralAuth.agent}`, action: '법인 관리 vCenter 엣지 요약 반영', target: d.id, detail: d.text, ip: req.ip || '' });
           try { (await import('../store.js')).store.refresh().catch(() => {}); } catch { /* 다음 주기 */ }
         }
