@@ -189,6 +189,7 @@ export const VC_COMPARE_STATES = Object.freeze({
   'central-only': '중앙에만 있음',
   conflict: '충돌 — 여러 엣지가 같은 id',
   central: '중앙 관리',
+  corp: '법인 관리',   // v3.108 — 전환을 마친 항목(접속 정보는 법인, 중앙은 귀속만)
 });
 
 /**
@@ -221,8 +222,11 @@ export function compareVcRegistries({ central = [], edges = [], owners = new Map
     const e0 = use[0] || null;
     const cHost = c ? normVcHost(c.host) : '';
     const eHost = e0 ? e0.item.host : '';
+    const corp = !!c && c.managedBy === 'corp';
+    const corpAgent = corp ? String(c.corpAgent || '') : '';
     let state;
     if (agents.length > 1) state = 'conflict';
+    else if (corp) state = 'corp';
     else if (!c) state = 'edge-only';
     else if (!e0) state = site ? 'central-only' : 'central';
     else if (!site) state = 'both';
@@ -233,13 +237,28 @@ export function compareVcRegistries({ central = [], edges = [], owners = new Map
     if (e0 && owner && lc(owner) !== lc(e0.agent)) flags.push('owner-diff');   // 자료 주인(첫 push 엣지)과 요약을 올린 엣지가 다르다
     if (e0 && !fresh.length) flags.push('edge-stale');   // 이 행의 엣지 근거가 낡은 요약뿐이다
     if (fresh.length && fresh.length < s.edge.length) flags.push('stale-dup');   // 낡은 다른 엣지에도 같은 id 가 남아 있다(걷어낸 엣지면 기록을 지울 것)
+    if (corp) {
+      // v3.108: 법인 관리 항목 — 담당 엣지의 요약에 없거나(3단계 '법인에서 삭제됨' 전의 표지) 다른 엣지가 올리거나 주소가 아직 반영되지 않았으면 표시만.
+      if (!e0) flags.push(uncertainAgents.has(lc(corpAgent)) ? 'owner-unreadable' : 'corp-not-listed');
+      else if (lc(e0.agent) !== lc(corpAgent)) flags.push('corp-agent-diff');
+      if (e0 && cHost && eHost && cHost !== eHost) flags.push('host-diff');
+    }
     if (state === 'central-only') {
       // 담당 엣지가 못 읽는 중 · 낡음이면 빠졌다고 단정하지 않는다. 담당을 모르면 그런 엣지가 하나라도 있을 때 표지(반증 2).
       if (owner ? uncertainAgents.has(lc(owner)) : uncertainAgents.size > 0) flags.push('owner-unreadable');
     }
+    // v3.108 전환 절차 가: '일치' 이고 근거가 신선한 엣지 하나 · 자료 주인과 같은 엣지일 때만 전환할 수 있다(아니면 사유).
+    let convertible = false; let blockReason = '';
+    if (state === 'match') {
+      if (!fresh.length) blockReason = '엣지 요약이 낡았습니다 — 엣지가 다시 보낸 뒤 전환하세요.';
+      else if (flags.includes('owner-diff')) blockReason = '자료 주인 엣지와 요약을 올린 엣지가 다릅니다 — 엣지 이관 화면에서 담당을 먼저 맞추세요.';
+      else if (uncertainAgents.has(lc(e0.agent))) blockReason = '그 엣지가 등록부를 못 읽는 중입니다.';
+      else convertible = true;
+    }
     rows.push({
-      id, state, label: VC_COMPARE_STATES[state], flags,
-      central: c ? { name: capStr(c.name, 128), host: cHost, collectMode: site ? 'site' : 'direct', enabled: c.enabled !== false, maintenance: c.maintenance === true, region: capStr(c.location?.region, 32) } : null,
+      id, state, label: VC_COMPARE_STATES[state], flags, convertible, ...(blockReason ? { blockReason } : {}),
+      central: c ? { name: capStr(c.name, 128), host: cHost, collectMode: site ? 'site' : 'direct', enabled: c.enabled !== false, maintenance: c.maintenance === true, region: capStr(c.location?.region, 32),
+        ...(corp ? { managedBy: 'corp', corpAgent: capStr(corpAgent, 64), corpSince: Number(c.corpSince) || null } : {}) } : null,
       edge: s.edge.map((x) => ({ agent: x.agent, name: x.item.name, host: x.item.host, enabled: x.item.enabled, maintenance: x.item.maintenance, stale: x.stale })),
       owner: owner || '',
     });

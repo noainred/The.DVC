@@ -17,6 +17,7 @@ import { ossecReconcileNow } from '../../ossec/supervisor.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { listInventory } from '../../central/inventory.js';
 import { listEdgeVcRegistry, compareVcRegistries, edgeVcRegistryLoadError, removeEdgeVcRecord, EDGE_VC_STALE_MS } from '../../central/edgeVcRegistry.js';
+import { convertToCorp, revertToCentral } from '../../central/vcCorp.js';   // v3.108 법인 전환 2단계
 import { logAudit } from '../../audit.js';   // v3.107 법인 전환 1단계   // v3.78 데이터 원천을 바꾸면 보안 서비스의 길을 바로 다시 본다
 
 /*
@@ -117,6 +118,36 @@ adminRouter.get('/vcenter-edge-registry', adminOnly, fleetWideOnly, (req, res) =
   // 반증 4: 엣지 포탈에는 받은 요약이 없다(자기 등록부가 전부 '중앙 관리' 로 보였다) — 역할을 실어 화면이 안내로 바꾼다.
   res.json({ ok: true, staleMs: EDGE_VC_STALE_MS, isEdge: !!String(config.agent?.centralUrl || '').trim(), ...r });
 });
+/*
+ * v3.108(법인 전환 2단계 — 전환 절차 가): 엣지 수집 항목을 '법인 관리' 로 전환 · 되돌림. 게이트는 대조 조회와 같다(관리자 판본 ∧ 전체 범위).
+ *   전환은 미리 보기(dryRun)로 지워질 비밀번호 수를 먼저 보이고, 실행하면 항목마다 작업 기록 한 줄. 등록부를 못 읽으면 503.
+ */
+function corpWriteStatus(r) { return r.code === 'registry-unreadable' || r.code === 'registry-corrupt' ? 503 : r.code === 'not-corp' ? 404 : 400; }
+adminRouter.post('/vcenter-edge-registry/convert', adminOnly, fleetWideOnly, (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '법인 관리 전환은 관리자 판본에서만 할 수 있습니다.' });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  if (!Array.isArray(body.ids) || body.ids.some((x) => typeof x !== 'string')) return res.status(400).json({ ok: false, code: 'bad-ids', reason: 'ids(문자열 배열)가 필요합니다.' });
+  let le = null; try { le = registryLoadError(); } catch { le = { readError: true }; }
+  if (le) return res.status(503).json({ ok: false, code: 'registryUnreadable', reason: 'vCenter 등록부(vcenters.json)를 읽지 못해 전환하지 않았습니다.' });
+  if (edgeVcRegistryLoadError()) return res.status(503).json({ ok: false, code: 'edgeVcRegistryUnreadable', reason: '엣지 등록 요약 보관 파일을 읽지 못해 전환하지 않았습니다.' });
+  const r = convertToCorp(body.ids, { dryRun: body.dryRun === true });
+  if (!r.ok) return res.status(corpWriteStatus(r)).json(r);
+  if (!r.dryRun && r.converted?.length) {
+    for (const c of r.converted) logAudit({ user: req.user?.username, action: 'vCenter 법인 관리로 전환', target: c.id, detail: `담당 엣지 ${c.agent} · 중앙 계정 ${c.removeUsername ? '지움' : '없음'} · 중앙 비밀번호 ${c.removePassword ? '지움' : '없음'}`, ip: req.ip || '' });
+    store.refresh().catch(() => {});
+  }
+  res.json(r);
+});
+adminRouter.post('/vcenter-edge-registry/revert', adminOnly, fleetWideOnly, (req, res) => {
+  if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '법인 관리 되돌림은 관리자 판본에서만 할 수 있습니다.' });
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!id || id.length > 128) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다.' });
+  const r = revertToCentral(id);
+  if (!r.ok) return res.status(corpWriteStatus(r)).json(r);
+  logAudit({ user: req.user?.username, action: 'vCenter 중앙 관리로 되돌림', target: r.reverted.id, detail: `담당 엣지였던 ${r.reverted.agent || '—'} · 수집 방식은 엣지 수집 그대로(중앙 직접 수집은 계정 · 비밀번호를 다시 넣어야 합니다)`, ip: req.ip || '' });
+  store.refresh().catch(() => {});
+  res.json(r);
+});
 // 반증 1: 걷어낸 · 이름을 바꾼 엣지의 옛 요약 지우기(요약은 비밀 없는 사본 — 그 엣지가 살아 있으면 다음 주기에 다시 온다). 감사 기록.
 adminRouter.delete('/vcenter-edge-registry/:agent', adminOnly, fleetWideOnly, (req, res) => {
   if (!isAdminDetailUser(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '법인 등록분 대조는 관리자 판본에서만 다룰 수 있습니다.' });
@@ -142,7 +173,7 @@ adminRouter.put('/vcenters/:id', adminOnly, async (req, res) => {
   const result = updateVcenter(req.params.id, req.body || {});
   if (!result.ok && result.code === 'registry-unreadable') return unreadable503(res, result);   // 118회차
   if (result.ok) store.refresh().catch(() => {});
-  res.status(result.ok ? 200 : 400).json(result);
+  res.status(result.ok ? 200 : 400).json(result);   // v3.108 법인 관리 잠금(corp-locked)도 400 본문 — 화면이 사유를 보인다
 });
 
 // Remove a vCenter, then re-poll.

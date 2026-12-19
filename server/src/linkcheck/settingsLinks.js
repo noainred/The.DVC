@@ -200,11 +200,12 @@ export async function buildSettingsTargets(deps = {}) {
   for (const v of await load('vcenters', '../vcenter/registry.js', ['listRegistry'], (m, n) => m[n]())) {
     push(makeTarget('set:vcenter', {
       ref: t(v.id), name: t(v.name) || t(v.id), address: v.host, vcenterId: t(v.id), enabled: v.enabled !== false,
-      agent: t(v.collectMode) === 'site' ? (t(v.remoteAgent) || observedBy.get(t(v.id)) || '') : '',
+      agent: t(v.collectMode) === 'site' ? (t(v.corpAgent) || t(v.remoteAgent) || observedBy.get(t(v.id)) || '') : '',   // v3.108 법인 관리 담당 엣지
       // 반증 N2(재현): 현지 수집(site)인데 선언(remoteAgent)도 관측(collectedBy)도 없으면 담당을 **모른다** — '중앙' 으로 읽으면 관측이 잠깐 빈 감지가
       //   '담당 엣지 변경(→ 중앙)' 으로 깜빡였다. 모름은 판정하지 않는다(classifyCatalog · originOf).
-      agentUnknown: t(v.collectMode) === 'site' && !t(v.remoteAgent) && !observedBy.get(t(v.id)),
-      facts: { collectMode: t(v.collectMode) || 'direct', username: t(v.username), hasPassword: v.hasPassword !== false },
+      agentUnknown: t(v.collectMode) === 'site' && !t(v.corpAgent) && !t(v.remoteAgent) && !observedBy.get(t(v.id)),
+      // v3.108 반증 3: 법인 관리 항목은 중앙에 비밀번호가 없는 것이 정상이다(결정 D3) — 있다/없다를 싣지 않는다('비밀번호 없음' 차단 오탐).
+      facts: { collectMode: t(v.collectMode) || 'direct', username: t(v.username), ...(v.managedBy === 'corp' ? { managedBy: 'corp' } : { hasPassword: v.hasPassword !== false }) },
     }));
   }
   for (const n of await load('nsx', '../nsx/registry.js', ['listRegistry'], (m, n) => m[n]())) {
