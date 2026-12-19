@@ -227,8 +227,8 @@ test('반증 14회차 I L14-5 — 돌던 명령(손자)을 기다리는 동안 �
     const p = bg(['bash', f, 'hold']);
     await waitFor(inF);
     const [kid] = childOf(p.pid);
-    await sleep(50);
-    assert.ok(childOf(kid).length > 0, `${sigs}: 손자(sleep)가 떠 있다`);
+    // 손자(sleep)가 exec 를 마칠 때까지(main v3.111.1 의 waitDesc — 고정 50ms 는 바쁜 러너에서 손자 fork 전에 신호가 닿을 수 있다)
+    assert.ok(await waitDesc(kid, 'sleep') > 0, `${sigs}: 손자(sleep)가 떠 있다`);
     for (const sg of sigs) { process.kill(kid, sg); await sleep(40); }
     assert.ok(alive(kid), `${sigs}: 손자가 끝날 때까지 자식은 산다(신호가 쌓인다)`);
     const r = await p.done;
