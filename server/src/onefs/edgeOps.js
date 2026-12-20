@@ -53,9 +53,11 @@ function finish(op, result) {
   clearTimeout(op.timer);
   op.secretArgs = null;
   _ops.delete(op.id);
-  op.resolve(result);
+  // v3.108.0 시안 ③(실행 · 결과 줄): 중앙이 본 시각 — 접수 · 엣지가 가져감 · 결과(엣지 시계가 아니다).
+  op.resolve({ ...result, timeline: { queuedAt: op.at, pickedAt: op.pickedAt || null, doneAt: Date.now(), via: 'edge' } });
 }
 function timeoutResult(op) {
+  if (op.status === 'queued' && op.oldEdgeSeen) return { ok: false, code: 'not-sent', notSent: true, reason: `법인 엣지 '${op.agent}' 가 옛 판이라 변경 작업을 가져가지 않았습니다(요청 지문 대조가 없는 판 — 미리 보기에 보인 칸을 옛 카탈로그가 버릴 수 있습니다). 엣지가 이 판으로 올라간 뒤 다시 하세요. 장비에 보내지 않았습니다.` };
   if (op.status === 'queued') return { ok: false, code: 'not-sent', notSent: true, reason: `법인 엣지 '${op.agent}' 가 ${Math.round(PICKUP_MS / 1000)}초 안에 요청을 가져가지 않았습니다 — 엣지가 꺼졌거나, OneFS 대행 워커가 없는 판(v3.89.0 미만)이거나, 엣지별 개별 토큰이 아닙니다. 장비에 보내지 않았습니다.` };
   const sec = Math.round((RESULT_MS[op.kind] || 90_000) / 1000);
   return op.kind === 'change'
@@ -84,14 +86,24 @@ export function enqueueOnefsOp(device, kind, args = {}, { secretArgs = null } = 
   });
 }
 
+/**
+ * 대행 규약 판 — 엣지가 인출 때 `proto` 로 알린다. 2 = 변경 작업의 요청 지문(args.expect)을 대조하는 엣지(v3.114.0~).
+ * 반증 14: 옛 엣지(v3.89 ~ v3.111 — proto 없음)는 자기 카탈로그로 다시 조립하면서 새 칸(SMB 고급 칸 등)을 조용히 버린다 —
+ * 미리 보기에 보인 호스트 제한이 빠진 채 공유가 열릴 수 있었다. 그래서 변경은 proto ≥ 2 엣지에만 건넨다(읽기는 그대로).
+ */
+export const CHANGE_PROTO = 2;
 /** 이 엣지 몫 대기 작업을 꺼낸다 — 장비 id · 종류 · 값 · 남은 시간(ttlMs) · (변경이면) 1회용 secretArgs. */
-export function takeOnefsOps(agentName, max = TAKE_MAX) {
+export function takeOnefsOps(agentName, max = TAKE_MAX, { proto = 0 } = {}) {
   const me = lc(agentName);
   if (!me) return [];
   const n = Math.max(0, Math.min(TAKE_MAX, Number.isInteger(max) ? max : TAKE_MAX));
-  const mineQ = [..._ops.values()].filter((o) => o.status === 'queued' && lc(o.agent) === me).sort((a, b) => a.at - b.at).slice(0, n);
+  const canChange = Number.isInteger(proto) && proto >= CHANGE_PROTO;
+  const queued = [..._ops.values()].filter((o) => o.status === 'queued' && lc(o.agent) === me);
+  if (!canChange) for (const o of queued) if (o.kind === 'change') o.oldEdgeSeen = true;
+  const mineQ = queued.filter((o) => canChange || o.kind !== 'change').sort((a, b) => a.at - b.at).slice(0, n);
   return mineQ.map((op) => {
     op.status = 'dispatched';
+    op.pickedAt = Date.now();
     clearTimeout(op.timer);
     const resultMs = RESULT_MS[op.kind] || 90_000;
     op.timer = setTimeout(() => finish(op, timeoutResult(op)), resultMs);

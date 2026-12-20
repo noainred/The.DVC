@@ -30,7 +30,7 @@ describe('값 문구 — 못 읽음은 —(0 으로 쓰지 않는다)', () => {
     expect(epochText(1765584000)).toMatch(/^2025-12-1[23] /);
   });
   it('권한 · 배열 · 불리언 · 객체', () => {
-    expect(cellText([{ permission: 'full', permission_type: 'allow', trustee: { name: 'Everyone' } }], 'smbperms')).toBe('Everyone full');
+    expect(cellText([{ permission: 'full', permission_type: 'allow', trustee: { name: 'Everyone' } }], 'smbperms')).toBe('Everyone 전체');
     expect(cellText(true)).toBe('예');
     expect(cellText([])).toBe('—');
     expect(cellText(undefined, 'bytes')).toBe('—');

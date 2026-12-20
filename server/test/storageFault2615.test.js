@@ -127,7 +127,9 @@ test('SF-R1-01: 목록 응답이 담당 노드별 수집 주기(pollMsByAgent)�
   assert.deepEqual([...pollOf.keys()], ['', 'GM1']);
   for (const v of pollOf.values()) assert.ok(Number.isFinite(v) && v > 0);
   const src = fs.readFileSync(new URL('../src/routes/api/storageMon.js', import.meta.url), 'utf8');
-  assert.match(src, /pollMsByAgent: \(\(\) => \{/);
+  // v3.114.0: 본문을 pollMsByAgentMap() 으로 뺐다(OneFS 메뉴 /summary 가 같은 재료를 싣는다 — 판정 두 벌 금지)
+  assert.match(src, /pollMsByAgent: pollMsByAgentMap\(\),/);
+  assert.match(src, /export function pollMsByAgentMap\(\) \{\n  try \{\n    const \{ pollOf \} = devicePollMsByAgent\(\);/);
   // 통합 추이(v2.600 DB2600-01)도 같은 헬퍼를 쓴다 — 두 곳이 따로 계산하면 모순이 생긴다.
   assert.match(src, /const \{ envPoll, pollOf \} = devicePollMsByAgent\(devs\);/);
 });

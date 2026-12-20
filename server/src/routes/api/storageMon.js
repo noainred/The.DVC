@@ -89,6 +89,26 @@ export function devicePollMsByAgent(devices = listDevices()) {
   return { envPoll, pollOf };
 }
 
+/** 담당 노드별 수집 주기(ms) — 중앙 직접('')은 실제 폴러 주기. 화면의 낡음 판정(storageFaultText.staleLimitMs) 재료. 못 만들면 null.
+ *  v3.114.0: OneFS 메뉴 /summary 도 같은 재료를 싣는다(판정 두 벌 금지 — 반증 8) — 그래서 함수로 뺐다(본문은 v2.615 그대로). */
+export function pollMsByAgentMap() {
+  try {
+    const { pollOf } = devicePollMsByAgent();
+    const out = Object.fromEntries(pollOf);
+    const own = Number(storagePollerStatus()?.intervalMs);
+    if (Number.isFinite(own) && own > 0) out[''] = own;
+    return out;
+  } catch { return null; }
+}
+/** 중앙이 배포하는 엣지 주기(config pull · push) — 값과 출처(central · default). 본문은 v2.582 그대로. */
+export function edgeIntervalsInfo() {
+  try {
+    const g = loadIntervalConfig().global || {};
+    const pick = (key) => { const spec = INTERVAL_SPEC.find((x) => x.key === key); const v = Number(g[key]); return Number.isFinite(v) && v > 0 ? { ms: v, source: 'central' } : { ms: spec?.def ?? null, source: 'default' }; };
+    return { configPull: pick('configPullMs'), push: pick('pushMs') };
+  } catch { return null; }
+}
+
 /** v3.90.0: 연결 판정(svcstatus) — 중앙에서만 · 던지지 않는다. */
 async function storageLinkFor() {
   if (config.agent?.centralUrl) return null;
@@ -139,25 +159,11 @@ api.get('/tools/storage', toolsPerm, fullScopeOnly, async (req, res) => {
       unknownMin: link.unknownMin, alertsDown: link.alertsDown } : null,
     // v2.615(SF-R1-01): 담당 노드별 수집 주기 — 화면의 '장애 장비' KPI 가 **낡은 보고**를 '정상' 으로 세지 않게
     //   경계(주기 × N)를 계산한다. 숫자를 화면에 박지 않기 위해 서버 값을 싣는다. 중앙 직접('')은 실제 폴러 주기.
-    pollMsByAgent: (() => {
-      try {
-        const { pollOf } = devicePollMsByAgent();
-        const out = Object.fromEntries(pollOf);
-        const own = Number(storagePollerStatus()?.intervalMs);
-        if (Number.isFinite(own) && own > 0) out[''] = own;
-        return out;
-      } catch { return null; }
-    })(),
+    pollMsByAgent: pollMsByAgentMap(),
     // v2.582 BUG-4: 화면 각주가 'config pull(≤5분) · push(≤5분)' 을 **숫자로 박고** 있었다(CLAUDE.md '주기 숫자를
     // 문구에 박지 말 것'). 중앙이 배포하는 값(전역 지정)이 있으면 그것, 없으면 기본값을 실어 준다. 엣지가 portal.env 로
     // 현장 값을 잡았으면 중앙은 그것을 모른다 — 그래서 'source' 를 함께 실어 화면이 '중앙 지정'/'기본값' 을 밝힌다.
-    edgeIntervals: (() => {
-      try {
-        const g = loadIntervalConfig().global || {};
-        const pick = (key) => { const spec = INTERVAL_SPEC.find((x) => x.key === key); const v = Number(g[key]); return Number.isFinite(v) && v > 0 ? { ms: v, source: 'central' } : { ms: spec?.def ?? null, source: 'default' }; };
-        return { configPull: pick('configPullMs'), push: pick('pushMs') };
-      } catch { return null; }
-    })(),
+    edgeIntervals: edgeIntervalsInfo(),
   });
 });
 

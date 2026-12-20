@@ -223,7 +223,8 @@ export function registerOpsRoutes(centralRouter, deps) {
     const { takeOnefsOps, TAKE_MAX } = await import('../../onefs/edgeOps.js');
     const max = /^[0-9]{1,2}$/.test(String(req.query.max ?? '')) ? Number(req.query.max) : TAKE_MAX;
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, ops: takeOnefsOps(req.centralAuth.agent, max) });
+    const proto = /^[0-9]{1,2}$/.test(String(req.query.proto ?? '')) ? Number(req.query.proto) : 0;   // v3.114.0 반증 14 — 변경은 지문 대조 엣지에만
+    res.json({ ok: true, ops: takeOnefsOps(req.centralAuth.agent, max, { proto }) });
   });
   // Body: { id, result }
   centralRouter.post('/onefs-op-result', requireCentral({ notFound: { ok: false } }), async (req, res) => {

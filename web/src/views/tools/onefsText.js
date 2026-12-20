@@ -8,6 +8,7 @@
  *  · 일반 수정 양식은 스칼라 칸(글자 · 수 · 예/아니오)과 문자열 배열만 — 서버 plan.cleanChanges 와 같은 범위.
  */
 import { numOrNull } from '../../numOrNull.js';
+import { permsText } from './onefsView.js';
 
 export const MAX_AUTO_COLS = 7;
 
@@ -73,9 +74,7 @@ export function cellText(v, fmt) {
   if (fmt === 'bytes') return bytesText(v);
   if (fmt === 'epoch') return epochText(v);
   if (fmt === 'http-date') return String(v);
-  if (fmt === 'smbperms' && Array.isArray(v)) {
-    return v.map((p) => `${p?.trustee?.name || p?.trustee?.id || '?'} ${p?.permission || ''}${p?.permission_type === 'deny' ? '(거부)' : ''}`.trim()).join(' · ') || '—';
-  }
+  if (fmt === 'smbperms' && Array.isArray(v)) return permsText(v);   // v3.108.0 시안: 'DOM\\design-rw 전체 · Everyone 읽기'(한 곳 — onefsView.permsText)
   if (fmt === 'ranges' && Array.isArray(v)) return v.map((r) => `${r?.low ?? '?'}~${r?.high ?? '?'}`).join(', ') || '—';
   if (fmt === 'ifaces' && Array.isArray(v)) return v.map((r) => `${r?.lnn ?? '?'}:${r?.iface ?? '?'}`).join(', ') || '—';
   if (fmt === 'personas' && Array.isArray(v)) return v.map(personaName).filter(Boolean).join(', ') || '—';

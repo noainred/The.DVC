@@ -18,7 +18,8 @@ import { readJsonCapped } from '../util/readCapped.js';
 import { agentHeaders, withAgentQuery } from './agentNameCarry.js';
 import { getDeviceWithSecret } from '../storage/registry.js';
 import { runRead, runChange, failEnvelope } from '../onefs/exec.js';
-import { planChange } from '../onefs/plan.js';
+import { planChange, planFingerprint } from '../onefs/plan.js';
+import { CHANGE_PROTO } from '../onefs/edgeOps.js';
 
 const POLL_MS = clampIntervalMs(Number(process.env.AGENT_ONEFS_OP_POLL_MS) || 5_000, 5_000, 1_000);
 export const OP_CONCURRENCY = 3;
@@ -76,6 +77,10 @@ export async function runOnefsEdgeOp(op, { receivedAt = Date.now(), getDevice = 
     }
     // 변경 — 이 엣지가 카탈로그로 다시 조립한다(중앙 판정과 같은 코드 · 중앙이 보낸 경로를 쓰지 않는다)
     const plan = planChange(args.menu, args.action, { params: { ...(args.params || {}), ...(secretArgs || {}) }, row: args.row, changes: args.changes, zone: args.zone });
+    // v3.114.0 반증 14: 중앙이 확인 단계에 보인 요청과 이 엣지가 조립한 요청이 다르면(판 차이) 보내지 않는다
+    if (typeof args.expect === 'string' && args.expect && planFingerprint(plan) !== args.expect) {
+      return { ok: false, code: 'not-sent', notSent: true, reason: '중앙과 이 엣지의 판이 달라 조립한 요청이 확인 단계의 요청과 다릅니다 — 장비에 보내지 않았습니다. 엣지 · 중앙을 같은 판으로 올린 뒤 다시 하세요.' };
+    }
     const v = await runChange(dev, plan, { signal, ...(request ? { request } : {}) });
     return { ok: true, value: v };
   } catch (e) {
@@ -103,7 +108,7 @@ export async function runOnefsOpWorkerOnce() {
   let ops; let receivedAt;
   try {
     let r;
-    try { r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/onefs-ops?max=${free}`, config.agent.name), { headers: headers(), timeoutMs: 15_000, retries: 1 }); }
+    try { r = await resilientFetch(withAgentQuery(`${config.agent.centralUrl}/api/central/onefs-ops?max=${free}&proto=${CHANGE_PROTO}`, config.agent.name), { headers: headers(), timeoutMs: 15_000, retries: 1 }); }
     catch (e) { const msg = `인출 실패 — ${String(e?.message || e).slice(0, 200)}`; _last = { at: Date.now(), ok: false, error: msg }; noteError(msg); if (_logChange('인출', msg)) console.warn(`[onefs-edge] ${msg}`); return null; }
     receivedAt = Date.now();
     if (!r.ok) {
