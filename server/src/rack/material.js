@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer, collectorDcMaps, remoteServersResolved } from '../insights/analysisServers.js';
 import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
-import { hostVariants, trimTrailingDots, urlHostStem } from '../auth/addressMask.js';
+import { hostVariants, hostForms, trimTrailingDots, urlHostStem } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn, VALUE_SLICE } from '../util/timeSlice.js';
 import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
@@ -215,6 +215,10 @@ function addrPlaceholder(b) {
   const a = low.replace(/[^a-z0-9]/g, '');
   if (!a) return true;
   if (ADDR_KNOWN_ALNUM.has(a)) return true;                   // 'N/A' · 'Not_Specified' · 'n.a.'
+  // 57회차 R57L-2(L 재현 · 56회차 고침 ①이 드러냄): 공백도 마디 구분자 — 마디가 **전부** 자리표시면 자리표시('1 2' · '10 20' · 'unknown 0' — 엣지 host 의 공백 ·
+  //   눈이 허용 목록 밖 글자를 공백으로 바꾼 등록 '10ก20'). 56회차가 바늘을 안 가린 낱말 구간 통째로 찾게 되자 그 바늘이 숫자 든 글에서 처음 맞아 '랙 1 2' ·
+  //   'PDU 10 20 A' 가 조회 계정 3종에 '(주소 가림)' 이었다(18회차 M18-1 · 15회차 M15-1 이 막은 과잉 가림의 공백 꼴). 'idrac-ab.   .example' 처럼 이름 마디가 있으면 그대로 주소.
+  if (/\s/.test(b)) return b.split(/\s+/).every((x) => !x || addrPlaceholder(x));
   // 숫자뿐 — 포트 · '0' · '-1' · '100234'(inet_aton 이 정수 IP 로 읽는 꼴 — 이름이 아니다 · 자산 번호와 겹친다) · '1.2.3'(펌웨어 판 꼴 — 점 넷 IP 는 위 isIP 와
   //   라우트의 IPv4 판정이 따로 가린다). **몸 글자로** 본다(17회차 M17-1 — 재현 · 16회차 수정이 만든 것: 영숫자만 남긴 값으로 보아 '10-20-30-40' · '192_168_1_10' 같은
   //   구분자 숫자 관리 이름까지 자리표시가 됐다 — 재료에서 빠져 조회 계정에 원문 · 기록 관리가 지울 후보로 권함 · 시리얼 칸 검사 통과). '-' · '_' 가 든 숫자 이름은 주소다.
@@ -257,39 +261,78 @@ function HOST_BODY_HAS_ADDR(h) {
   return !addrPlaceholder(b);
 }
 const URL_TAB_NL = /[\t\n\r]/g;   // WHATWG URL 이 입력에서 지우는 글자(ASCII 탭 · 줄바꿈) — 52회차
-/** 서버 하나의 주소 재료(정리한 글 · 없으면 ''). */
-export const _hostOfServerForTest = (s) => hostOfServer(s);
-function hostOfServer(s) {
-  // 정리한 host 가 비면(공백 · 보이지 않는 글자뿐) id 규칙으로 넘어간다(13회차 M13-4 — 고장 · 악성 엣지가 host ' ' 로 올리면 id 의 FQDN 이 재료에서 빠졌다)
-  //   스킴 · 경로 · 포트 · 대괄호를 뗀 주소 몸에 글자 · 숫자가 없어도('https://' · '-' · ':443' · '[]') 주소가 아니다 — id 규칙으로(14회차 M14-2: 13회차 수정은
-  //   빈 값만 다뤄 그 값이 그대로 가림 바늘이 되고 id 의 FQDN 이 빠졌다). 몸은 `auth/addressMask.js hostVariants` 와 같은 규칙으로 뗀다.
-  //   52회차: URL 은 탭 · 줄바꿈(U+0009 · 000A · 000D)을 어디서나 지우고 읽는다(WHATWG URL — 수집이 붙는 이름) — 눈(`seenText`)은 그 글자를 정리와 같이 공백으로 보므로
-  //   주소 재료는 URL 처럼 먼저 지운다(R40 무작위 대조가 잡음: 'b_c。ＡＢ<탭>｡example' 이 'b_c。AB ｡example' 로 남아 수집 이름 'b_c.ab.example' 이 변형에서 빠졌다).
-  if (typeof s.host === 'string' && s.host) { const h = cleanTag(s.host.replace(URL_TAB_NL, '')); if (h && HOST_BODY_HAS_ADDR(h)) return h; }
-  // host 없이 올라온 원격 서버는 id 가 관리 주소일 수 있다(2회차 점검 6) — 주소처럼 보이는 id(점 · 콜론이 든 것)만 넣는다.
-  //   서비스 태그 같은 id 까지 '주소' 로 넣으면 시리얼을 볼 수 있는 계정에게도 그 태그가 가려진다(3회차 점검 5).
-  //   56회차 R56L-2(L 재현 · 6회차 id 갈래부터): id 갈래에도 host 갈래와 같은 관문(`HOST_BODY_HAS_ADDR`) — host 가 비었거나 자리표시('N/A')인 엣지 서버의 id
-  //   '1-2:443' · 'none.' · 'unknown:0' 이 관문 없이 재료가 되어 변형 '1-2' · 'none' · 'unknown' 이 바늘로(공개 이름 가림 · 전체 범위 관리자의 시리얼 '1-2' 400 — 18회차 M18-1 · 15/16회차 M15-1 과 같은 증상).
-  if (s.id != null && /[.:]/.test(String(s.id))) { const h = cleanTag(String(s.id)); if (h && HOST_BODY_HAS_ADDR(h)) return h; }
-  return '';
-}
+/** 서버 하나의 주소 재료 중 첫 값(정리한 host · 없으면 id 꼴 · 없으면 '') — 시험 전용. */
+export const _hostOfServerForTest = (s) => hostsOfServer(s)[0] || '';
 /**
- * 서버 하나의 주소 재료 전부 — 정리한 host(`hostOfServer`)에, 눈이 host 의 글자를 바꿨으면 **URL 이 실제로 읽는 이름**(`urlHostStem` — 퓨니코드 · 이체 마침표를 읽은 꼴)을 더한다.
- * 56회차 R56S-2(S 재현 · 51회차 허용 목록부터): 허용 목록 밖 문자 체계(태국 · 아랍 · 히브리 …)가 든 host 는 눈이 그 글자를 공백으로 바꿔 'https://idrac-ab.   .example' 이 되고,
- *   공백 든 글은 URL 로 읽히지 않아 변형(`hostVariants`)에서 수집이 실제로 붙는 이름 'idrac-ab.xn--o3cw4h.example' 이 빠졌다(50회차 판은 가렸다). 원문 host 로 읽어 함께 넣는다.
+ * 서버 하나의 주소 재료 전부 — host 갈래(`hostFormsOf` — 정리한 host · 눈이 바꾼 host 의 URL 이름)가 비면 id 갈래.
+ * 정리한 host 가 비면(공백 · 보이지 않는 글자뿐) id 규칙으로 넘어간다(13회차 M13-4 — 고장 · 악성 엣지가 host ' ' 로 올리면 id 의 FQDN 이 재료에서 빠졌다)
+ *   스킴 · 경로 · 포트 · 대괄호를 뗀 주소 몸에 글자 · 숫자가 없어도('https://' · '-' · ':443' · '[]') 주소가 아니다 — id 규칙으로(14회차 M14-2: 13회차 수정은
+ *   빈 값만 다뤄 그 값이 그대로 가림 바늘이 되고 id 의 FQDN 이 빠졌다). 몸은 `auth/addressMask.js hostVariants` 와 같은 규칙으로 뗀다.
+ * host 없이 올라온 원격 서버는 id 가 관리 주소일 수 있다(2회차 점검 6) — 주소처럼 보이는 id(점 · 콜론이 든 것)만 넣는다.
+ *   서비스 태그 같은 id 까지 '주소' 로 넣으면 시리얼을 볼 수 있는 계정에게도 그 태그가 가려진다(3회차 점검 5).
+ *   56회차 R56L-2(L 재현 · 6회차 id 갈래부터): id 갈래에도 host 갈래와 같은 관문(`HOST_BODY_HAS_ADDR`) — host 가 비었거나 자리표시('N/A')인 엣지 서버의 id
+ *   '1-2:443' · 'none.' · 'unknown:0' 이 관문 없이 재료가 되어 변형 '1-2' · 'none' · 'unknown' 이 바늘로(공개 이름 가림 · 전체 범위 관리자의 시리얼 '1-2' 400 — 18회차 M18-1 · 15/16회차 M15-1 과 같은 증상).
+ * 57회차 R57L-1(L 재현 · 56회차 고침 ②가 만듦): host 갈래는 **host 글자별로 기억**한다(`formsMemo` — 랙 전용 · 상한을 넘으면 비운다) — 56회차 판은 랙 요청의 흡수 ·
+ *   범위 관리자 시리얼 칸 쓰기마다 눈이 바꾼 host 의 URL 이름을 다시 읽고 변형을 한 벌 더 만들었고, 원문 열쇠가 공용 기억(`urlHostStem` 상한 10만)을 털어
+ *   눈이 바꾼 host 6만 대에서 흡수가 1.7~2.7배 · 시리얼 칸 검사가 3~4배였다. 값은 host 글자로만 정해진다(눈 · 관문은 코드 상수).
  */
 function hostsOfServer(s) {
-  const h = hostOfServer(s);
-  if (!h) return [];
   if (typeof s.host === 'string' && s.host) {
-    const raw = s.host.replace(URL_TAB_NL, '');
-    if (raw.trim() !== h) {   // 눈이 바꾼 것이 없으면 `hostVariants(h)` 가 같은 이름을 이미 준다
-      const c = cleanTag(urlHostStem(raw));
-      if (c && c !== h && HOST_BODY_HAS_ADDR(c) && !hostVariants(h).includes(c)) return [h, c];
+    let f = formsMemo.get(s.host);
+    if (f === undefined) {
+      f = hostFormsOf(s.host);
+      if (formsMemo.size >= FORMS_MEMO_MAX) formsMemo.clear();
+      formsMemo.set(s.host, f);
     }
+    if (f.length) return f;
   }
-  return [h];
+  if (s.id != null && /[.:]/.test(String(s.id))) { const h = cleanTag(String(s.id)); if (h && HOST_BODY_HAS_ADDR(h)) return [h]; }
+  return NO_FORMS;
 }
+const NO_FORMS = Object.freeze([]);
+const formsMemo = new Map();
+let FORMS_MEMO_MAX = 1 << 18;   // 6만 대 엣지 홍수 + 등록부보다 넉넉히(서버마다 열쇠 하나)
+export const _formsMemoForTest = () => ({ size: formsMemo.size, eye: humanEyeMemo.size, max: FORMS_MEMO_MAX });   // eye — 사람 꼴의 눈 꼴(`rackVariants`)도 같은 상한
+export const _setFormsMemoMaxForTest = (n) => { FORMS_MEMO_MAX = n; formsMemo.clear(); humanEyeMemo.clear(); };
+/**
+ * host 갈래 — 정리한 host(관문을 지나면)와, 눈이 host 의 글자를 바꿨으면 **URL 이 실제로 읽는 이름**(`urlHostStem` — 퓨니코드 · 이체 마침표를 읽은 꼴 · 관문을 지나면).
+ * 52회차: URL 은 탭 · 줄바꿈(U+0009 · 000A · 000D)을 어디서나 지우고 읽는다(WHATWG URL — 수집이 붙는 이름) — 눈(`seenText`)은 그 글자를 정리와 같이 공백으로 보므로
+ *   주소 재료는 URL 처럼 먼저 지운다(R40 무작위 대조가 잡음: 'b_c。ＡＢ<탭>｡example' 이 'b_c。AB ｡example' 로 남아 수집 이름 'b_c.ab.example' 이 변형에서 빠졌다).
+ * 56회차 R56S-2(S 재현 · 51회차 허용 목록부터): 허용 목록 밖 문자 체계(태국 · 아랍 · 히브리 …)가 든 host 는 눈이 그 글자를 공백으로 바꿔 'https://idrac-ab.   .example' 이 되고,
+ *   공백 든 글은 URL 로 읽히지 않아 변형(`hostVariants`)에서 수집이 실제로 붙는 이름 'idrac-ab.xn--o3cw4h.example' 이 빠졌다(50회차 판은 가렸다). 원문 host 로 읽어 함께 넣는다.
+ * 57회차: URL 이름은 정리한 host 가 관문에서 떨어져도 넣는다(R57L-2 관문이 눈 꼴 '10 20' 을 자리표시로 보아도 수집이 붙는 이름 'xn--1020-6do' 는 주소다) —
+ *   그때도 host 갈래가 비면 예전처럼 id 갈래로 넘어간다.
+ */
+function hostFormsOf(host) {
+  const raw = host.replace(URL_TAB_NL, '');
+  const h = cleanTag(raw);
+  const out = h && HOST_BODY_HAS_ADDR(h) ? [h] : [];
+  if (h !== raw.trim()) {   // 눈이 바꾼 것이 없으면 `hostVariants(h)` 가 같은 이름을 이미 준다
+    const c = cleanTag(urlHostStem(raw));
+    // 원문 host 도 관문을 지나야 한다(40회차 R40L-1 — 입력한 몸에 글자 · 숫자가 없는 기호뿐인 등록 '—' 을 URL 이 'xn--8ug' 로 읽어도 주소가 아니다 · id 갈래로)
+    if (c && c !== h && HOST_BODY_HAS_ADDR(c) && HOST_BODY_HAS_ADDR(raw) && !(out.length && hostVariants(h).includes(c))) out.push(c);
+  }
+  return Object.freeze(out);
+}
+/**
+ * 랙이 쓰는 주소 변형 — `hostVariants` 에, 사람 꼴 이름(`hostForms(...).human` — 퓨니코드를 푼 유니코드)을 **지금 눈**으로 본 꼴을 더한다(관문을 지나면 · 다르면).
+ * 57회차 R57S-1(S 재현 · 그 전부터): 랙 글은 눈을 거쳐 비교하므로 허용 목록 밖 문자 체계의 사람 꼴('idrac-ab.ไทย.example')은 눈 꼴('idrac-ab.   .example')이어야 맞는다 —
+ *   'https://root@idrac-zz.ไทย.example' · 'https://idrac-pn.xn--o3cw4h.example' 로 등록하고 사람 꼴로 적으면 그 꼴이 변형에 없어 원문 조각이 나갔다.
+ *   색인 · 집계 첫 마디 · 범위 관리자 시리얼 칸 검사가 이 하나를 쓴다. 눈 꼴은 사람 꼴 글자별로 기억한다(퓨니코드 이름만 들어온다).
+ */
+export function rackVariants(h) {
+  const { list, human } = hostForms(h);
+  if (!human) return list;
+  let e = humanEyeMemo.get(human);
+  if (e === undefined) {
+    const c = cleanTag(human);
+    e = c && c !== human && HOST_BODY_HAS_ADDR(c) ? c : '';
+    if (humanEyeMemo.size >= FORMS_MEMO_MAX) humanEyeMemo.clear();
+    humanEyeMemo.set(human, e);
+  }
+  return e && !list.includes(e) ? [...list, e] : list;
+}
+const humanEyeMemo = new Map();
 export const _hostsOfServerForTest = (s) => hostsOfServer(s);
 /** 서버 하나의 재료를 목록에 더한다(`fleetMaterial` · `fleetMaterialAsync` 공용). */
 function addMaterialOf(s, invTags, hosts, tags) {
@@ -607,9 +650,9 @@ export function currentEyeHost(v) {
 export async function firstLabelsOf(hosts, pause) {
   const out = new Set();
   let n = 0;
-  for (const h0 of hosts) {
+  for (const h0 of hosts) {   // 변형은 랙 판(`rackVariants` — 사람 꼴의 눈 꼴까지 · 57회차)
     const e0 = currentEyeHost(h0);
-    for (const v of (e0 ? [h0, e0] : [h0]).flatMap((h) => hostVariants(h))) {
+    for (const v of (e0 ? [h0, e0] : [h0]).flatMap((h) => rackVariants(h))) {
       if (v.includes('/') || v.includes(':')) continue;
       const i = v.indexOf('.');
       if (i >= 4 && !/^[0-9.]+$/.test(v)) out.add(v.slice(0, i).toLowerCase());
@@ -623,11 +666,11 @@ const currentEyeTag = (v) => { const e = cleanTag(v); return e && e !== v ? e : 
 async function buildIndex(gen, hosts0, tags0) {
   const pause = createYielder(15);
   const hosts = await withCurrentEye(hosts0, pause, currentEyeHost); const tags = await withCurrentEye(tags0, pause, currentEyeTag);
-  const { addrSet, hostIdx } = await hostIndexOfAsync(hosts, pause);
+  const { addrSet, hostIdx, spIdx } = await hostIndexOfAsync(hosts, pause);
   const usable = []; let i = 0;
   for (const t of tags) { if (usableTag(t)) usable.push(t); if ((++i & VALUE_SLICE) === 0) await pause(); }
   const fleetTagIdx = await tagIndexOfAsync(usable, pause);
-  return { gen, addrSet, hostIdx, fleetTagIdx, hosts: hosts0.length, tags: tags0.length };
+  return { gen, addrSet, hostIdx, spIdx, fleetTagIdx, hosts: hosts0.length, tags: tags0.length };
 }
 /**
  * 주소 목록(정리한 글) 하나로 만든 작은 주소 색인 — `materialIndex` 의 주소 칸과 같은 꼴({ addrSet, hostIdx }). 동기라 작은 목록에만.
@@ -635,23 +678,30 @@ async function buildIndex(gen, hosts0, tags0) {
  *   400 · 200 차이로 다른 법인 서버가 등록돼 있는지 알아냈다 — 설계 5.5 · 반증 2-2 가 막기로 한 길).
  */
 export function hostIndexOf(hosts) {
-  const addrSet = new Set(); const variants = [];
-  for (const h of hosts || []) for (const v of hostVariants(h)) { addrSet.add(matchLow(v)); variants.push(v); }   // 주소 통째 판정의 꼴(53회차 — 라우트 hostEq 와 같은 matchLow)
-  return { addrSet, hostIdx: needleIndexOf(variants, HOST_NEEDLE) };
+  const addrSet = new Set(); const variants = []; const spaced = [];
+  for (const h of hosts || []) for (const v of rackVariants(h)) { addrSet.add(matchLow(v)); variants.push(v); if (SPACED.test(v)) spaced.push(v); }   // 주소 통째 판정의 꼴(53회차 — 라우트 hostEq 와 같은 matchLow)
+  return { addrSet, hostIdx: needleIndexOf(variants, HOST_NEEDLE), spIdx: needleIndexOf(spaced, HOST_NEEDLE) };
 }
+/**
+ * 공백 든 바늘(`spIdx` — 눈이 허용 목록 밖 글자를 공백으로 바꾼 등록 주소 'idrac-ab.   .example')만 모은 작은 색인 — 라우트 `textMaskOf` 가 그런 주소가 토큰으로 바꿀 낱말
+ *   (IP 꼴 '….example(10.20.30.40)')에 걸쳤는지 볼 때 글 전체를 이것으로만 훑는다(57회차 R57S-2 — 공백 없는 바늘은 낱말 하나 안에 있어 걸칠 수 없다).
+ */
+const SPACED = /\S\s+\S/;   // 안쪽 공백(앞뒤 공백은 `needleForm` 이 뗀다) — 공백 묶음마다 한 번 훑는다(선형)
 /**
  * 같은 색인을 조각으로(16개마다 — 56회차 R56L-1 · 색인 꼬리까지 양보) — 세대 색인(`materialIndex`)이 쓴다.
  * 8회차 S8-4: 시리얼 칸 입력 검사가 동기 판(`hostIndexOf`)으로 쓰기마다 만들어 7,000대 32~65ms · 엣지 홍수(6만 대 · 256자) 1.7~2.6초 동안 이벤트 루프를 막았다
  *   (9회차에 그 검사는 색인을 만들지 않게 바꿨다 — 아래 `scopedSerialHostHit`).
  */
 export async function hostIndexOfAsync(hosts, pause) {
-  const addrSet = new Set(); const variants = [];
+  const addrSet = new Set(); const variants = []; const spaced = [];
   let i = 0;
   for (const h of hosts || []) {
-    for (const v of hostVariants(h)) { addrSet.add(matchLow(v)); variants.push(v); }
+    for (const v of rackVariants(h)) { addrSet.add(matchLow(v)); variants.push(v); if (SPACED.test(v)) spaced.push(v); }
     if ((++i & VALUE_SLICE) === 0) await pause();
   }
-  return { addrSet, hostIdx: await needleIndexOfAsync(variants, HOST_NEEDLE, pause) };
+  const hostIdx = await needleIndexOfAsync(variants, HOST_NEEDLE, pause);
+  // 공백 든 바늘이 없으면(거의 언제나) 빈 색인을 양보 없이 — 있으면 같은 조각 빌드(엣지 홍수에서 그 꼴이 수만 개일 수 있다)
+  return { addrSet, hostIdx, spIdx: spaced.length ? await needleIndexOfAsync(spaced, HOST_NEEDLE, pause) : needleIndexOf(spaced, HOST_NEEDLE) };
 }
 /**
  * 시리얼 칸 입력 검사(범위 관리자) — 쓰는 사람이 볼 수 있는 서버(`servers` — 범위로 자른 등록부)의 등록 주소가 시리얼 글 속에 있는가.
@@ -684,7 +734,7 @@ export async function scopedSerialHostHit(texts, servers, pause = null, stats = 
   const done = (hit) => { if (stats) { stats.looked = looked; stats.maxLen = maxLen; stats.subs = subs.size; } return hit; };
   for (const s of servers || []) {
     for (const h of hostsOfServer(s)) {
-      for (const v of hostVariants(h)) {
+      for (const v of rackVariants(h)) {
         if (v.length <= eqMax && eq.has(matchLow(v))) return done(true);   // matchLow 는 길이를 바꾸지 않는다 — 더 긴 변형은 같을 수 없다
         const t = v.trim();
         if (t.length > maxLen || t.length < HOST_NEEDLE.min) continue;   // 글보다 긴 주소는 들 수 없다 — 소문자로 만들지도 않는다

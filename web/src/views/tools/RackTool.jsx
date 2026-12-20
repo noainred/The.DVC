@@ -473,8 +473,11 @@ function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored,
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const seenSignal = useRef(reloadSignal?.n || 0);
+  // 57회차 R57W-1: 이 창의 표지 — 이 창이 되돌린 결과의 신호에는 다시 읽지 않는다(되돌리기 몸통이 이미 읽는다 · rackView.js versionsReloadDue)
+  const self = useRef(null);
+  if (!self.current) self.current = {};
   useEffect(() => {
-    const due = versionsReloadDue(reloadSignal, seenSignal.current, corpId);
+    const due = versionsReloadDue(reloadSignal, seenSignal.current, corpId, self.current);
     seenSignal.current = reloadSignal?.n || 0;
     if (due) load();
   }, [reloadSignal, corpId, load]);
@@ -513,7 +516,8 @@ function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored,
   const restore = async () => {
     await versionRestoreRun({ corpId, versionId: selVid, latestId: Number.isInteger(detail?.restoreBase) ? detail.restoreBase : null, types: typeof detail?.restoreTypes === 'string' ? detail.restoreTypes : undefined }, {
       post: postOp, reload: load,   // 보내기는 부모의 쓰기 추적표로(47회차 R47W-1 — 되돌리는 동안 · 뒤 다시 불러오기 전 고치기 창 잠금)
-      setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null), onRestored, onFailed: (why, c) => onFailed?.(why, c, alive.current),
+      setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null),
+      onRestored: (text, c) => onRestored(text, c, self.current), onFailed: (why, c) => onFailed?.(why, c, alive.current, self.current),
     });
   };
   const versions = list?.versions || [];
@@ -1142,8 +1146,8 @@ export default function RackTool() {
         // 20회차: 판 번호는 법인별 순번(19회차 S19-3)이라 창이 열린 채 법인이 바뀌면 고른 번호가 다른 법인의 같은 번호 판을 가리킨다 — 법인마다 창 상태를 새로(key)
         <VersionsModal key={corpId} corpId={corpId} corpName={corp?.name || corpId} isAdmin={!!tree.isAdmin} onClose={closeModal} reloadSignal={verSignal}
           postOp={(body) => wt.current.track({ corp: body?.corpId }, (post) => post(body))}
-          onRestored={async (text, forCorp) => {
-            setVerSignal((v) => ({ corp: forCorp, n: v.n + 1 }));   // 49회차 R49W-3 ②: 그 사이 다시 연 판 기록 창도 목록을 다시 읽게
+          onRestored={async (text, forCorp, from) => {
+            setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));   // 49회차 R49W-3 ②: 그 사이 다시 연 판 기록 창도 목록을 다시 읽게(되돌린 창 자신은 빼고 — 57회차 R57W-1)
             // 되돌리는 동안 창을 닫았거나 법인을 바꿨을 수 있다 — 그 법인을 보고 있고 그 창이 아직 열려 있을 때만 닫고 알린다.
             //   48회차 R48W-3(W 재현 — 11-26 부터): 법인을 바꿔도 창 객체는 같아(내용만 key 로 새로) 앞 법인의 되돌리기 응답이 새 법인의 판 기록 창을 알림 없이 닫았다.
             const here = spotVisible({ corp: forCorp }, { corp: corpIdRef.current });
@@ -1151,10 +1155,10 @@ export default function RackTool() {
             if (here) say('ok', text);
             await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);
           }}
-          onFailed={(text, forCorp, alive) => {
+          onFailed={(text, forCorp, alive, from) => {
             // 되돌리기를 시작한 창이 살아 있으면 창 안 문구로 충분하다 — 그 창이 사라졌을 때만(그리고 그 법인을 보고 있을 때만) 알림 줄에 올린다.
             //   49회차 R49W-3(재현 · 12-04 부터): 예전 판정은 창 객체(modal)였는데 법인을 A → B → A 로 오가면 창 객체는 같고 창 안 상태만 새로(key) 만들어져 사유가 사라졌다.
-            setVerSignal((v) => ({ corp: forCorp, n: v.n + 1 }));
+            setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));
             if (restoreFailNotice(alive, forCorp, corpIdRef.current)) say('err', `판 되돌리기를 하지 못했습니다 — ${text}`);
           }} />
       ) : null}

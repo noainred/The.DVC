@@ -142,7 +142,7 @@ describe('R49W-3 판 기록 창 — 실패 알림은 시작한 창이 사라졌�
     expect(V.versionsReloadDue({ corp: 'a', n: 1 }, 1, 'a')).toBe(false);   // 창이 열릴 때 이미 와 있던 신호(열 때 읽는다)
     expect(V.versionsReloadDue({ corp: 'b', n: 2 }, 1, 'a')).toBe(false);
   });
-  it('versionsListLoad: 겹친 두 읽기 — 늦게 온 앞 응답은 그리지 않는다 · 받은 값은 돌려준다 · 앞 요청을 끊지 않는다', async () => {
+  it('versionsListLoad: 겹친 두 읽기 — 늦게 온 앞 응답은 그리지 않는다 · 그린 목록만 돌려준다(57회차 R57W-1) · 앞 요청을 끊지 않는다', async () => {
     const rq = V.roomRequests(() => null);
     const list = cell(null); const err = cell(null);
     const g1 = gate(); const g2 = gate();
@@ -151,7 +151,7 @@ describe('R49W-3 판 기록 창 — 실패 알림은 시작한 창이 사라졌�
     g2.open({ latestId: 23 }); await p2;
     expect(list.v).toEqual({ latestId: 23 });
     g1.open({ latestId: 22 });
-    expect(await p1).toEqual({ latestId: 22 });   // 충돌 뒤 다시 읽기는 받은 값으로 문구를 고른다
+    expect(await p1).toBe(null);                  // 57회차 R57W-1: 그리지 않은 응답은 돌려주지 않는다(충돌 문구는 그린 목록일 때만 — rackViewR57fix1221)
     expect(list.v).toEqual({ latestId: 23 });     // 앞 응답이 뒤 목록을 덮지 않는다
     const g3 = gate(); const p3 = V.versionsListLoad(rq, () => g3.p, { setList: list.set, setErr: err.set });
     g3.fail(new Error('down')); expect(await p3).toBe(null);
@@ -168,13 +168,13 @@ describe('R49W-3 판 기록 창 — 실패 알림은 시작한 창이 사라졌�
     expect(vm).toContain('if (!listReq.current) listReq.current = roomRequests(() => null);');
     expect(vm).toContain("const load = useCallback(() => versionsListLoad(listReq.current, () => fetchJson('/tools/rack/versions', { corp: corpId }), { setList, setErr }), [corpId]);");
     expect(vm).toContain('useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);');
-    expect(vm).toMatch(/const due = versionsReloadDue\(reloadSignal, seenSignal\.current, corpId\);\s*seenSignal\.current = reloadSignal\?\.n \|\| 0;\s*if \(due\) load\(\);\s*\}, \[reloadSignal, corpId, load\]\);/);
-    expect(vm).toContain('onFailed: (why, c) => onFailed?.(why, c, alive.current),');
+    expect(vm).toMatch(/const due = versionsReloadDue\(reloadSignal, seenSignal\.current, corpId, self\.current\);\s*seenSignal\.current = reloadSignal\?\.n \|\| 0;\s*if \(due\) load\(\);\s*\}, \[reloadSignal, corpId, load\]\);/);
+    expect(vm).toContain('onFailed: (why, c) => onFailed?.(why, c, alive.current, self.current),');   // 57회차 R57W-1 — 이 창의 표지도
     expect(src).toMatch(/<VersionsModal key=\{corpId\}[^\n]*reloadSignal=\{verSignal\}/);
-    const ok = src.slice(src.indexOf('onRestored={async (text, forCorp) => {'), src.indexOf('onFailed={(text, forCorp, alive) => {'));
-    expect(ok).toContain('setVerSignal((v) => ({ corp: forCorp, n: v.n + 1 }));');
-    const fail = src.slice(src.indexOf('onFailed={(text, forCorp, alive) => {'));
-    expect(fail.slice(0, 600)).toContain('setVerSignal((v) => ({ corp: forCorp, n: v.n + 1 }));');
+    const ok = src.slice(src.indexOf('onRestored={async (text, forCorp, from) => {'), src.indexOf('onFailed={(text, forCorp, alive, from) => {'));
+    expect(ok).toContain('setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));');
+    const fail = src.slice(src.indexOf('onFailed={(text, forCorp, alive, from) => {'));
+    expect(fail.slice(0, 600)).toContain('setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));');
     expect(fail.slice(0, 600)).toContain("if (restoreFailNotice(alive, forCorp, corpIdRef.current)) say('err',");
     expect(src).not.toMatch(/modalRef\.current !== modal && spotVisible/);
   });

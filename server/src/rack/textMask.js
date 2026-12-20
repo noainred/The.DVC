@@ -275,11 +275,15 @@ export function needleHit(text, index) {
   const low = matchLow(text);
   return matchSpans(low, [index], needleAccept(low)).length > 0;
 }
+/** 글 속 목록 항목이 맞는 구간([시작, 끝) — 글 위치 · 겹치거나 맞닿으면 하나로 · 경계 규칙 같음) — `replaceNeedles` 가 바꾸는 자리 그대로(57회차 — 라우트 `textMaskOf` 가 토큰 낱말에 걸친 주소를 본다). */
+export function needleSpans(text, index) {
+  if (typeof text !== 'string' || !text || !index || !index.set.size) return [];
+  const low = matchLow(text);   // 글자마다 같은 길이 — 색인이 원문과 어긋나지 않는다(맞은 구간은 원문에서 바꾼다)
+  return matchSpans(low, [index], needleAccept(low));
+}
 export function replaceNeedles(text, index, repl) {
   if (typeof text !== 'string' || !text || !index || !index.set.size) return text;
-  const low = matchLow(text);   // 글자마다 같은 길이 — 색인이 원문과 어긋나지 않는다(맞은 구간은 원문에서 바꾼다)
-  const accept = needleAccept(low);
-  const spans = matchSpans(low, [index], accept);
+  const spans = needleSpans(text, index);
   if (!spans.length) return text;
   let out = ''; let from = 0;
   for (const [a, b] of spans) { out += text.slice(from, a) + repl; from = b; }

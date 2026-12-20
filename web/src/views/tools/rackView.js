@@ -723,20 +723,23 @@ export function restoreFailNotice(alive, forCorp, viewCorp) {
  * 판 기록 창이 목록을 다시 읽을까 — 되돌리기가 끝났다는 신호(`{ corp, n }` — 부모가 끝날 때마다 n 을 올린다)가 **이 창이 본 뒤 새로 왔고** 같은 법인일 때.
  * 49회차 R49W-3 ②(재현): 되돌리는 동안 창을 닫았다 다시 열면 새 창이 되돌리기 전 목록('#22 지금 원장')을 받은 채 '새 판 #23' 알림만 떴다.
  */
-export function versionsReloadDue(signal, seenN, corpId) {
-  return !!signal && signal.n !== seenN && signal.corp === corpId;
+export function versionsReloadDue(signal, seenN, corpId, self = null) {
+  // 57회차 R57W-1: 이 창이 되돌린 신호(`from` — 되돌리기를 시작한 창 표지)는 이 창이 다시 읽지 않는다 — 되돌리기 몸통(`versionRestoreRun`)이 이미 목록을 다시 읽는다.
+  //   전에는 같은 창이 같은 목록을 4ms 간격으로 두 번 읽어, 둘째만 실패하면 '다시 불러왔습니다' 문구와 '다시 불러오지 못했습니다' 띠가 함께 떴다(49회차부터).
+  return !!signal && signal.n !== seenN && signal.corp === corpId && !(self && signal.from === self);
 }
 /**
  * 판 목록 읽기 한 번(49회차 R49W-3 ②) — 창은 열 때 · 되돌린 뒤 · 되돌리기 신호로 목록을 읽어 읽기가 겹칠 수 있다(되돌리는 동안 다시 연 창: 열 때 읽기 + 신호 읽기).
- *   늦게 온 앞 응답은 그리지 않는다(되돌리기 전 목록이 뒤 목록을 덮지 않게). 앞 요청을 끊지는 않는다 — 되돌리기 충돌 뒤 다시 읽기는 받은 목록(fresh)으로 문구를 고르므로,
- *   그리지 않은 응답도 받은 값은 돌려준다.
+ *   늦게 온 앞 응답은 그리지 않는다(되돌리기 전 목록이 뒤 목록을 덮지 않게). 앞 요청을 끊지는 않는다.
+ *   돌려주는 값은 **그린 목록**(그리지 않았거나 못 받았으면 null) — 되돌리기 충돌 뒤 문구('판 목록을 다시 불러왔습니다')는 화면에 실제로 그린 목록일 때만 고른다
+ *   (57회차 R57W-1 — 재현: 49회차 판은 그리지 않은 응답도 돌려줘, 뒤 읽기가 실패해 목록이 옛것으로 남았는데 문구는 '다시 불러왔습니다' 였다).
  * @param {ReturnType<typeof roomRequests>} rq  순번표(창마다 하나 — 끊지 않으므로 컨트롤러 없이 만든다)
  * @param {() => Promise<any>} load  요청 하나
  * @param {{ setList:(r:any)=>void, setErr:(e:any)=>void }} io
  */
 export async function versionsListLoad(rq, load, { setList, setErr }) {
   const t = rq.begin();
-  try { const r = await load(); if (rq.latest(t)) { setList(r); setErr(null); } return r; } catch (e) { if (rq.latest(t)) setErr(e); return null; }
+  try { const r = await load(); if (!rq.latest(t)) return null; setList(r); setErr(null); return r; } catch (e) { if (rq.latest(t)) setErr(e); return null; }
 }
 
 /**

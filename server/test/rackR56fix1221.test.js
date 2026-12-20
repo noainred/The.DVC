@@ -127,7 +127,8 @@ test('R56S-2: 허용 목록 밖 문자 체계가 든 등록 주소 — 숫자가
   for (const host of ['https://\uad00\ub9ac-07.\uc608\uc2dc.example', 'https://idrac-n2.mgmt.example', 'db', 'https://idrac-j2\u3002mgmt\u3002example', ' https://IDRAC-X1.mgmt.example ']) {
     assert.equal(M._hostsOfServerForTest({ host }).length, 1, host);   // 눈이 바꾸지 않은 host 는 `hostVariants` 가 이미 그 이름을 준다
   }
-  assert.deepEqual(M._hostsOfServerForTest({ host: '\u0e44\u0e17\u0e22' }), []);   // 몸이 빈 꼴은 관문이 막는다(55회차)
+  // 몸이 빈 눈 꼴('https://')은 관문이 막는다(55회차) — 57회차부터 수집이 붙는 URL 이름(퓨니코드)은 따로 재료(R57L-2 고침 — 정리한 host 가 관문에서 떨어져도 URL 이름은 주소)
+  assert.deepEqual(M._hostsOfServerForTest({ host: '\u0e44\u0e17\u0e22' }), ['xn--o3cw4h']);
   await newRack('K3');
   const lab = 'bmc idrac-ab.\u0e44\u0e17\u0e22.example';
   const p1 = await op({ op: 'place.add', rackId, rev, place: { face: 'full', uStart: 1 + (u++), uSize: 1, kind: 'other', label: lab, model: 'U12 console idrac-ab.\u0e44\u0e17\u0e22.example' } }); rev = p1.body.rev;
@@ -309,15 +310,20 @@ for (const [name, fNew, fOld, x0] of cases) {
 process.stdout.write(JSON.stringify(out));
 `);
   const { spawnSync } = await import('node:child_process');
-  const run = spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 120000 });
-  assert.equal(run.status, 0, run.stderr);
-  const got = JSON.parse(run.stdout);
   const LIM = { 'low Aé': 0.8, 'low 가A': 0.8, 'low 𐐀a': 0.8, 'low 끝 하나': 0.8, 'fold éa': 0.8, 'fold 가é': 0.8, 'fold 앞 하나': 1.0, 'fold 끝 하나': 1.0, 'fold 안 바뀜': 0.8 };
-  assert.deepEqual(Object.keys(got).sort(), Object.keys(LIM).sort());
-  for (const [name, lim] of Object.entries(LIM)) {
-    const { n, o } = got[name];
-    assert.ok(n < o * lim, `${name}: 새 ${n.toFixed(2)}ms · 55회차 전 ${o.toFixed(2)}ms(기준 ${lim}배)`);
-  }
+  // 57회차 R57W-4(W 재현 — 이 시험이 만든 것): 다른 시험과 CPU 를 나누면 약 1% 가 기준을 넘었다(부하 312회 중 3회 · 새 판이 앞서는 것은 최적화 단계 뒤의 일로 추정 —
+  //   `--max-opt=2` 에서는 늘 넘는다). 기준값은 그대로 두고, 넘었을 때만 새 프로세스로 두 번 더 재서 **세 번 중 두 번** 통과로 판정한다(진짜 퇴행 — 56회차 변이 L3i 1.3~2.2배 — 은 세 번 다 넘는다).
+  const measure = () => {
+    const run = spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 120000 });
+    assert.equal(run.status, 0, run.stderr);
+    const got = JSON.parse(run.stdout);
+    assert.deepEqual(Object.keys(got).sort(), Object.keys(LIM).sort());
+    return Object.entries(LIM).filter(([name, lim]) => !(got[name].n < got[name].o * lim))
+      .map(([name, lim]) => `${name}: 새 ${got[name].n.toFixed(2)}ms · 55회차 전 ${got[name].o.toFixed(2)}ms(기준 ${lim}배)`);
+  };
+  const tries = [measure()];
+  if (tries[0].length) tries.push(measure(), measure());
+  assert.ok(tries.filter((b) => !b.length).length >= (tries.length === 1 ? 1 : 2), JSON.stringify(tries));
   // 첫 후보까지 정규식으로 건너뛰는 배선(소문자 쪽은 위 기준이 55회차 전 판의 느린 글자별 `toLowerCase` 와 견줘 잡지 못한다)
   const strip = (await import('./_stripComments.js')).stripComments;
   assert.ok(strip(fs.readFileSync(new URL('../src/util/ruleName.js', import.meta.url), 'utf8')).includes('let i = str.search(LOW_FROM);\n  if (i < 0) return str;'));

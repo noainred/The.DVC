@@ -85,7 +85,7 @@ describe('48회차 R48W-1: 랙 종류 창 — 누른 단추만 …중', () => {
 
 describe('48회차 R48W-3: 되돌리기 응답은 그 법인을 보고 있을 때만 판 기록 창을 닫고 알린다', () => {
   it('배선: 닫기 · 알림 모두 spotVisible(법인) 아래', () => {
-    const at = src.indexOf('onRestored={async (text, forCorp) => {');
+    const at = src.indexOf('onRestored={async (text, forCorp, from) => {');   // 57회차 R57W-1 — 되돌린 창의 표지(from)도 받는다
     const body = strip(src.slice(at, src.indexOf('onFailed={', at)));
     expect(body).toMatch(/const here = spotVisible\(\{ corp: forCorp \}, \{ corp: corpIdRef\.current \}\);/);
     expect(body).toMatch(/if \(here && modalRef\.current === modal\) setModal\(null\);/);

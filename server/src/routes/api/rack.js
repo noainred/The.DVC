@@ -40,7 +40,7 @@ import { acquireExport } from '../../util/exportBusy.js';
 import { abortWhenClientGone } from '../../util/clientGone.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
-import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, matchLow, charKind } from '../../rack/textMask.js';
+import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleSpans, needleHit, matchLow, charKind } from '../../rack/textMask.js';
 import { cleanTag, firstLabelsOf, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSetsAsync, materialSetsOf, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
 import { renderRoomXlsx } from '../../rack/roomXlsx.js';   // 엑셀은 워커에서(26회차 R26L-1)
 import { isIPv6 } from 'node:net';
@@ -261,6 +261,7 @@ function hasIpv6(w) {
 function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
   if (admin) return PLAIN_MASK;
   const { addrSet, hostIdx } = ix;
+  const spIdx = ix.spIdx !== undefined ? ix.spIdx : hostIdx;   // 공백 든 바늘 색인(`material.js hostIndexOf`) — 없는 색인(시험이 손으로 만든 것)이면 전체로(같은 답 · 느릴 뿐)
   // 53회차 R53S-1(재현 · 52회차 NFC 가 만든 것): 판정은 눈 글을 **판정용 접기**(`layout.js matchFold` — 'é' → 'e' · 같은 길이)로 본 글에서, 바꾸기는 눈 글에서 한다.
   //   주소 통째 · IPv4 · IPv6 · MAC 판정(아래 `f` 로 시작하는 인자)은 접은 글을, 바늘 · 태그 찾기(`replaceNeedles` · `needleHit` · `stripTags`)는 안에서 같은 접기를 쓴다.
   const hostEq = (v) => !!v && addrSet.has(matchLow(v.trim()));
@@ -296,19 +297,42 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
   // 56회차 R56S-1(S 재현 · 11-26 부터): **칸 값 통째가 낱말 하나**면 숫자가 없어도 이름 칸(`name`)과 같은 통째 판정(`ipWord` — 등록 주소와 같은가) — 전에는 랙 이름 'db' 는
   //   가리고 줄 · 용도 · 모델 · 이력의 'db' 는 원문이었다(가림 집계는 '가려져 보이는 글' 로 셌다). 여러 낱말 글 속의 3자 미만 주소는 그대로 찾지 않는다([m20] 11-27 결정 —
   //   짧은 이름 과잉 가림 방지 · 타협으로 rack.md 56). 통째 값의 숫자 없는 주소도 숫자 든 주소처럼 토큰이 된다(같은 주소는 어느 칸에서나 같은 토큰).
+  // 57회차 R57S-2(S 재현 · 51회차 허용 목록부터 — 56회차 R56S-2 의 덜 고침): 공백 든 등록 주소(눈 꼴 'idrac-ab.   .example')가 **토큰으로 바꿀 낱말에 걸치면**
+  //   ('bmc idrac-ab.ไทย.example(10.20.30.40)' · ',10.20.30.41' · '/fe80::1' 이 붙은 꼴) 걸친 낱말을 모두 묶어 토큰 하나로 — 전에는 IP 낱말 '.example(10.20.30.40)' 이
+  //   먼저 토큰이 되어 바늘이 그 경계를 넘지 못해 'bmc idrac-ab.   masked-…)' 로 첫 마디 조각이 남았다(50회차 판은 낱말 하나라 통째 토큰). 걸침은 공백 든 바늘만 만들 수 있다
+  //   (공백 없는 바늘은 낱말 하나 안) — 글 전체를 그 바늘의 작은 색인(`spIdx`)으로 한 번 훑고, 토큰 낱말이 하나도 없으면 훑지 않는다. 걸침이 없으면 56회차 판과 같은 결과.
   const addr = (s) => {
     const f = matchFold(s);   // 같은 길이(53회차) — 낱말 자리는 f 로 찾고 글자는 s 에서 자른다
     const one = !/\s/.test(f.trim());   // 칸 값 통째가 낱말 하나
-    let out = ''; let from = -1;
-    const flush = (to) => { if (from >= 0) { out += replaceNeedles(s.slice(from, to), hostIdx, HIDDEN_ADDR); from = -1; } };
-    for (const m of f.matchAll(/\s+|\S+/g)) {
+    const words = []; let any = false;   // [시작, 끝, 토큰 | null]
+    for (const m of f.matchAll(/\S+/g)) {
       const fw = m[0]; const at = m.index;
       let hit = null;
-      if (!/^\s/.test(fw)) {
-        if (fw.length > 300) { if (/[\d:]/.test(fw)) hit = textToken(fw.slice(0, 300)); }
-        else if (/[\d:]/.test(fw) ? ipWord(fw) : one && ipWord(fw)) hit = maskWord(s.slice(at, at + fw.length), fw);
-      }
-      if (hit == null) { if (from < 0) from = at; } else { flush(at); out += hit; }
+      if (fw.length > 300) { if (/[\d:]/.test(fw)) hit = textToken(fw.slice(0, 300)); }
+      else if (/[\d:]/.test(fw) ? ipWord(fw) : one && ipWord(fw)) hit = maskWord(s.slice(at, at + fw.length), fw);
+      if (hit != null) any = true;
+      words.push([at, at + fw.length, hit]);
+    }
+    if (!any) return replaceNeedles(s, hostIdx, HIDDEN_ADDR);
+    // 묶음: 낱말 경계를 넘은 공백 든 바늘 구간이 닿는 낱말 범위 — 낱말을 나눠 가진 범위끼리는 합친다(한 바늘이 묶음에 반만 들어가 조각이 남지 않게) ·
+    //   토큰 낱말이 든 범위만 묶는다(나머지는 아래 구간 통째 찾기가 그대로 가린다 — 56회차 판)
+    const spans = []; let w = 0;
+    for (const [a, b] of needleSpans(s, spIdx)) {
+      while (w < words.length && words[w][1] <= a) w += 1;
+      let j = w; while (j < words.length && words[j][0] < b) j += 1;
+      if (j - w < 2) continue;   // 낱말 하나 안의 주소는 그 낱말의 판정 그대로(`maskWord` 가 문장 부호를 남긴다)
+      const g = spans[spans.length - 1];
+      if (g && w <= g[1]) g[1] = Math.max(g[1], j - 1); else spans.push([w, j - 1]);
+    }
+    const groups = spans.filter(([i, k]) => { for (let x = i; x <= k; x += 1) if (words[x][2] != null) return true; return false; });
+    let out = ''; let from = 0; let gi = 0;
+    const flush = (to) => { if (from < to) out += replaceNeedles(s.slice(from, to), hostIdx, HIDDEN_ADDR); };
+    for (let i = 0; i < words.length; i += 1) {
+      const [at, end, hit] = words[i];
+      if (gi < groups.length && groups[gi][0] === i) {
+        const last = words[groups[gi][1]];
+        flush(at); out += textToken(f.slice(at, last[1])); from = last[1]; i = groups[gi][1]; gi += 1;
+      } else if (hit != null) { flush(at); out += hit; from = end; }
     }
     flush(s.length);
     return out;

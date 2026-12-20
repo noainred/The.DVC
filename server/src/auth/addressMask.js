@@ -18,6 +18,7 @@
 
 import crypto from 'node:crypto';
 import { isIP } from 'node:net';
+import { domainToUnicode } from 'node:url';
 import { isAdminDetailUser } from './demoGuest.js';
 
 // v2.743(감사 AUTHZ-01): mock 모드 데모 계정(요청 문맥 role 'admin' + demoGuest)은 관리자가 아니다 — operator 와 같은 가림 판본.
@@ -30,9 +31,13 @@ const HIDDEN = '(주소 가림)';
  * 주소 하나의 표기 변형 — URL 로 저장하는 등록부(Horizon·iDRAC: 'https://cs01.corp:443/')의 오류
  * 문구는 스킴 없는 호스트명만 싣는다('getaddrinfo ENOTFOUND cs01.corp'). 원문과 호스트 부분을 함께 준다.
  */
-export function hostVariants(h) {
+export function hostVariants(h) { return hostForms(h).list; }
+/**
+ * `hostVariants` 의 목록과, 그 목록 끝에 더한 **사람 꼴 이름**(`human` — 없으면 '')을 함께 — 랙 재료(`rack/material.js rackVariants`)가 사람 꼴을 눈으로 한 번 더 본다.
+ */
+export function hostForms(h) {
   const raw = typeof h === 'string' ? h.trim() : '';
-  if (!raw) return [];
+  if (!raw) return { list: [], human: '' };
   // 경로는 첫 '/' 부터 끝까지 — 줄 끝 글자(\r · \n · U+2028)도 넘어서(40회차: `/\/.*$/` 는 그 글자에서 멈춰 경로 · 포트가 몸에 남았다 · 무작위 대조가 찾음).
   const bare = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/[\s\S]*$/, '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
   // 110회차(재현): 소문자 표기도 함께 — REST 수집(fetch)은 URL 이 호스트 이름을 소문자로 바꿔 쓰므로 오류 문구('getaddrinfo ENOTFOUND stor01.corp' ·
@@ -45,7 +50,29 @@ export function hostVariants(h) {
   //   수집(fetch)이 'idrac-j2.mgmt.example' 로 읽어 같은 장비에 붙는데 변형이 입력한 꼴뿐이라, 정상 표기로 적은 글이 조회 계정에 원문으로 나가고 랙 시리얼 칸 검사도 통과했다.
   //   스킴을 뗀 글이 평문 꼴(`URL_NAME_PLAIN` — URL 이름 = 위 몸의 소문자)이 아닐 때만 계산한다(값은 맨 뒤에 · 평문 주소는 예전 목록 · 순서 그대로).
   const canon = urlHostStem(raw);
-  return [...new Set([raw, bare, stem, raw.toLowerCase(), bare.toLowerCase(), stem.toLowerCase(), canon].filter(Boolean))];
+  // 랙 57회차 R57S-1(S 재현 · 39회차 R39S-1 의 IDN 쪽 덜 고침 — 그 전부터): URL 이 읽는 이름이 퓨니코드('xn--')면 **사람이 적는 꼴**(유니코드 — `url.domainToUnicode`)도 —
+  //   'https://root@관리-07.예시.example' · 'https://관리-08。예시。example' · '｡' · 'https://idrac-pn.xn--o3cw4h.example'(퓨니코드로 등록) 은 수집이 같은 장비에 붙는데
+  //   변형이 입력한 꼴과 퓨니코드뿐이라, 사람 꼴('관리-07.예시.example' · 'idrac-pn.ไทย.example')로 적은 글이 조회 계정에 원문으로 나가고 랙 시리얼 칸 검사도 통과했다.
+  //   이름은 URL 이 읽는 꼴(`canon`) — 평문 꼴이면 몸의 소문자(`URL_NAME_PLAIN` 정의) · 퓨니코드가 없으면 계산하지 않는다(값은 맨 뒤에 · 그 밖의 주소는 예전 목록 그대로).
+  const stemLow = stem.toLowerCase();
+  const human = urlHumanName(canon || (stemLow.includes('xn--') && URL_NAME_PLAIN.test(raw) ? stemLow : ''));
+  return { list: [...new Set([raw, bare, stem, raw.toLowerCase(), bare.toLowerCase(), stemLow, canon, human].filter(Boolean))], human };
+}
+const humanMemo = new Map();
+export const _humanMemoSizeForTest = () => humanMemo.size;
+/**
+ * URL 이 읽는 호스트 이름(소문자 · 퓨니코드) → 사람이 적는 꼴(유니코드). 퓨니코드 마디가 없거나 풀 수 없거나(잘못된 'xn--' — '' 를 준다) 같으면 ''.
+ * 같은 값은 기억해 둔다(`urlHostStem` 과 같은 상한 — 퓨니코드 이름만 들어온다).
+ */
+export function urlHumanName(name) {
+  if (!name || !name.includes('xn--')) return '';
+  const hit = humanMemo.get(name);
+  if (hit !== undefined) return hit;
+  let out = '';
+  try { const u = domainToUnicode(name); out = u && u !== name ? u : ''; } catch { out = ''; }
+  if (humanMemo.size >= URL_NAME_MEMO_MAX) humanMemo.clear();
+  humanMemo.set(name, out);
+  return out;
 }
 // URL(https)이 위 몸(스킴 · '/' 뒤 · ':숫자' 포트 · 대괄호 · 끝 점을 뗀 꼴)의 소문자와 **같은** 이름을 읽는 평문 꼴 — 스킴을 뗀 글이 이름 글자
 //   (영숫자 · '-._~' · '!$&'()*+,;=' — URL 이 그대로 두는 ASCII)로 시작해 끝나거나 ':숫자' · '/' 로 이어질 때. 그 밖(비 ASCII · 제어 글자 · '%' · '@' · '\' · '?' · '#' ·
