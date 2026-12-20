@@ -1,5 +1,5 @@
 /**
- * rack/textMask.js — 비관리자 판본에서 글자 속 시리얼 · 주소를 찾아 가리는 **순수 판정**(의존: util/ruleName.js · insights/serialKey.js).
+ * rack/textMask.js — 비관리자 판본에서 글자 속 시리얼 · 주소를 찾아 가리는 **순수 판정**(의존: util/ruleName.js · insights/serialKey.js · rack/layout.js 빈 글리프 목록).
  *
  * 원장의 표시 이름(label)은 관리자가 적지만, 미배치 서버를 놓을 때 화면이 등록부 이름으로 채우므로 'idrac-<태그>' · 관리 주소가 그대로 저장될 수 있다.
  * 그 이름과 그 이름으로 만든 글(변경 이력 · 판 목록 · 판 차이)에도 가림이 닿아야 한다(1회차 점검 S1). 가림 순서 · 재료는 routes/api/rack.js `textMaskOf` 하나가 정한다.
@@ -25,7 +25,13 @@
  */
 import { lowSameLen, TAG_MASK_MIN } from '../util/ruleName.js';
 import { isKeySep } from '../insights/serialKey.js';
+import { BLANK_GLYPHS } from './layout.js';
 
+// 50회차 R50S-2(재현): 빈 글리프 글자(점자 빈칸 U+2800 · U+1D159 · U+16FE4 — `layout.js BLANK_GLYPHS`)는 눈에 공백인데 구분자가 아니어서 'bmc SVQ<U+2800>0005' 가
+//   범위 계정에 그대로 나갔다(ASCII 공백 꼴은 가린다). 사영에서도 구분자로 본다 — 글 쪽(`seenText` 가 공백으로 접은 글)과 키 쪽(그 글자가 낀 옛 시리얼 · 등록부 태그)이
+//   같은 키가 되게. 공용 `isKeySep`(normKey — 연결 · 중복 판정)은 바꾸지 않는다(시리얼 키 판 번호를 올리지 않는다). 둘은 서로게이트 쌍이라 코드 포인트로 본다.
+const BLANK_CP = new Set(BLANK_GLYPHS.map((g) => g.codePointAt(0)));
+const BLANK_FIRST = new Set(BLANK_GLYPHS.map((g) => g[0]));   // 첫 코드 단위로 먼저 거른다(사영은 글자마다 도는 뜨거운 길)
 const KEY_MAX = 64;
 /** 이 길이 미만의 시리얼 키는 낱말 통째로 맞을 때만 가린다(위 '경계 규칙'). */
 export const TAG_FREE_MIN = 6;
@@ -49,6 +55,7 @@ function projOf(text) {
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (isSep(ch)) continue;
+    if (BLANK_FIRST.has(ch) && BLANK_CP.has(text.codePointAt(i))) { if (ch.charCodeAt(0) >= 0xd800) i += 1; continue; }   // 빈 글리프(50회차) — 쌍이면 두 칸을 건넌다
     const l = ch.toLowerCase();
     proj += l.length === 1 ? l : ch; pos.push(i);
   }

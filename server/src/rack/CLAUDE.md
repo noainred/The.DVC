@@ -1,6 +1,6 @@
 # 랙 실장도(`server/src/rack/` · 라우트 `routes/api/rack.js` · 화면 `web/src/views/tools/RackTool.jsx`) 불변조건
 
-설계: `docs/design/rack-elevation/README.md` · 조회 계정 가림 재설계 `docs/design/rack-mask-redesign/README.md`(11-27 컨펌 · 1단계까지). 회귀: `test/rack*.test.js`(회차 기록 `docs/rules/rack.md`) · `test/demoRack1203.test.js` · `test/rackMaskMatrix1126.test.js`(가림 표기 행렬 × 응답 경로 — **가림 판정을 고치면 이 표에 표기를 더할 것**) · `web/src/views/tools/rackView*.test.js(x)`.
+설계: `docs/design/rack-elevation/README.md` · 조회 계정 가림 재설계 `docs/design/rack-mask-redesign/README.md`(11-27 컨펌 · 1단계까지). 회귀: `test/rack*.test.js`(회차 기록 `docs/rules/rack.md`) · `test/demoRack1203.test.js` · `test/rackMaskMatrix1126.test.js`(가림 표기 행렬 × 응답 경로) · `web/src/views/tools/rackView*.test.js(x)`.
 
 - **원장은 중앙 한 곳**(2026-11-20 사용자 결정). 사람이 정한 위치만 저장한다 — 상태 · 온도 · 전력 측정값은 넣지 않고 화면을 그릴 때 수집 모듈에서 잇는다.
   계층은 법인(`datacenter/store.js` DataCenter = 법인 묶음) → 데이터센터(site · 물리) → 전산실 → 랙 → 배치. 법인 하나에 데이터센터가 여럿일 수 있다.
@@ -13,19 +13,19 @@
 - **못 읽은 값은 0 이 아니다**: 높이를 모르면 1U 로 가정하지 않는다(입력 필수) · 비운 전력 · 무게는 null 이고 합계는 '몇 대 중 몇 대' 와 함께.
   서버 목록 재료 못 읽음은 `material.js fleetSourceGaps` 하나 — 등록부 읽기와 **같은 동기 덩어리**에서(연결 'unknown' · 미배치 null · 기록 관리 503) · 못 받은 엣지는 매칭 법인 + 밀려날 사본 법인(`gapAppliesTo`).
 - **법인별 판(최근 30개 · 2026-11-20 사용자 선택 · 오래된 판은 지움)**: 변경마다 법인 원장 전체를 같은 트랜잭션에 판으로(판 저장이 실패하면 변경도 취소) ·
-  판이 없는 법인은 열 때 기준 판 · 되돌리기 = 관리자 ∧ 법인 쓰기 범위 · 최신 판 id 대조(다르면 409) · 다른 법인 자료와 id 가 겹치면 거절 · 손상 판 거절 ·
+  판이 없는 법인은 열 때 기준 판 · 되돌리기 = 관리자 ∧ 법인 쓰기 범위 · 최신 판 id 대조(다르면 409 · 화면은 상세 `restoreBase` 로) · 다른 법인 자료와 id 가 겹치면 거절 · 손상 판 거절 ·
   판 번호 = 법인별 순번(seq) · 되살린 전산실 rev = 그 전산실 바닥값(`rack_room_floor`) + 1(전역 값 금지 — 다른 법인 활동이 샌다 · 19회차 S19-3) ·
   되돌리기도 새 판(되돌리기를 되돌릴 수 있다) · 되돌리기는 이력(rack_log)을 지우지 않는다 · 판이 없는 법인은 **첫 변경 전에도** 기준 판(`ensureBaseline`) ·
   판 압축 해제는 `SNAP_MAX_BYTES` 상한 + 실패 경고(내용 없이) · 차이 결과 캐시는 (법인, 판, 최신 판, 종류 세대, 미리 보기) 키 + 사본 반환 · 차이 계산은 한 번에 하나(시작 전 모두 떠나면 건너뜀 · 시작하면 끝까지 · 키는 계산 시점) · 차이에는 시리얼 값을 싣지 않는다(필드 이름만). 판정은 `rack/versions.js`.
 - **데모 원장(mock — `docs/rules/demo.md` v3.75.0)**: 쓴 적 없는 원장에만 · 법인마다 트랜잭션 하나 · 실서비스 정리는 최신 판이 넣은 판 그대로인 법인만 — **새 원장 쓰기 경로는 판을 남길 것**(정리가 판으로 사람 손을 본다).
   표시 = 넣을 때 내용 서명이 지금과 같을 때만 데모(`demoHeld` · 서명 빈 옛 표시는 데모) · 지우는 길은 정리 · '받아들이기'(`demoAccept`) · 랙 종류는 표시 없음.
 - 겹침 판정은 서버 `layout.js placementIssue` 가 진실 — 웹 `rackView.js` 는 끌어 놓는 동안 미리 보기만 하고, 두 판정은 `rackView.test.js` 가 같은 입력으로 대조한다.
-- **2026-11-24 점검(5축 + 반증 1인 · 확정 25건)에서 고정한 것**: 랙 합계에는 **후면 전용 장비도** 든다(`rackTotals` 가 앞 · 뒤 같은 U 를 한 번만 센다 — 라우트에서 거르지 말 것) ·
+- **2026-11-24 점검에서 고정한 것**: 랙 합계에는 **후면 전용 장비도** 든다(`rackTotals` 가 앞 · 뒤 같은 U 를 한 번만 센다 — 라우트에서 거르지 말 것) ·
   비관리자 판본은 IP 로 등록한 서버의 id · 이름을 `addressMatcher` 로 가리고(토큰 · '이름 가림') OS 호스트 이름은 관리자만 · 시리얼을 가리는 판본은 이름 속 서비스 태그도 `stripTag` ·
   법인 원장 개수 상한 = 판 검사 상한(`versions.js SNAP_CAPS` — 넘는 변경은 `saveVersion` 에서 409 `corpCap`) · 되돌리기 미리 보기와 실제는 같은 `restorableSnapshot` ·
   전산실 삭제도 이력을 지우지 않는다 · 전산실 없는 이력도 법인마다 2,000건 · 엑셀은 `roomXlsx.js` 워커(나가는 글은 `xmlSafe`) · 랙 `RACKS_PER_SHEET` 대씩 시트(병합이 시트마다 제곱 — rack.md) ·
   감사 상세는 서버가 만든 id. 화면: 보이는 전산실 = **지금 고른 전산실의 응답만**(늦은 응답으로 보이지 않는 원장에 쓰지 않게) · 성공한 쓰기의 rev 즉시 반영 + 저장 중 놓기 거절 ·
-  rev 충돌이면 창을 닫지 않는다 · 지우기는 확인 · 데이터가 있으면 새로 고침 실패는 배너.
+  rev 충돌이면 창을 닫지 않는다 · 지우기는 확인 · 데이터가 있으면 새로 고침 실패는 배너 · 랙 종류 창 잠금은 부모 계수기(`pendingRun`).
 - **판 저장 조각 캐시 · 시리얼 키 색인(2026-11-26 '개선 제안 1~3')**: 판 재료는 `(전산실 id, rev)` 조각 캐시에서 — **랙 · 장비를 바꾸는 쓰기는 반드시 그 전산실 rev 를 올린다**
   (roomWrite · 되돌리기 — rev 를 올리지 않고 바꾸는 경로를 만들면 틀린 판이 저장된다) · 조각은 **COMMIT 뒤에만** 캐시에(`tx` — ROLLBACK 된 내용이 같은 rev 로 남지 않게) ·
   핸들을 열 때 · 닫을 때 비운다 · 판 모양은 여전히 `buildSnapshot` 하나. 시리얼 중복 · 놓인 키 집합은 `rack_place_key(key, place_id)` 색인에서 — 장비 행을 쓰는 곳
@@ -48,13 +48,13 @@
   연결 키 · 훑기 중복 판정은 저장된 serial_key 칸이 아니라 `serialKeyOf(serial)` 로 만든다(7회차 C8 — 키 다시 만들기가 실패하면 칸이 옛 키로 남는다).
   **새 칸을 응답에 더하려면** 등급을 적고 `test/rackKeyPaths1127.test.js`(중첩 키 경로 — 목록과 양쪽 대조 · 엣지 서버 자극) · `rackProject1127`(표식)을 함께 고친다. 회귀 `rackMaterial1127` · `rackFix1127` · `rackR6probe*` · `rackR7fix1127` · `rack*Mut1127`.
   변이 검증은 **사본**에서(작업 트리에 변이가 남은 일이 있다).
-  ⚠ 판정 방식은 아직 '찾아 지우기' 다 — 표기를 바꾼 식별자(등록 주소의 첫 마디 · 구분자를 바꾼 IP)는 그대로 보인다(가림 집계 `mask-census` 가 센다). 통째 판정 + 사람의 결정은 다음 단계.
+  ⚠ 판정 방식은 아직 '찾아 지우기' 다 — 표기를 바꾼 식별자(등록 주소의 첫 마디 · 구분자를 바꾼 IP)는 그대로 보인다(집계 `mask-census` 가 센다 — IP 꼴은 `rack/altIp.js`). 통째 판정 + 사람의 결정은 다음 단계.
 - **비관리자 판본의 가림 · 화면의 늦은 응답(2026-11-26 점검 1~4회차 — 상세 · 근거 · 대가는 `docs/rules/rack.md`)**:
   표시 이름(label)은 관리자가 공개한 이름이다 — 주소와 (시리얼을 가리는 판본에서) 시리얼 · 태그만 가린다. **가림은 `routes/api/rack.js textMaskOf` 하나가 정한다**(주소 먼저 → 태그 나중 · 재료는 범위로 자르기 전 등록부 전체 +
-  인벤토리 태그 + 원장 전 법인의 시리얼 기록 `rack_serial_seen` — 19회차 S19-2). 같은 가림이 표시 이름 · 모델 · 랙/전산실/데이터센터/랙 종류 이름 · 이력 · 판 목록 · 판 글 · 판 차이(이름 · 위치 글)에 닿는다(등록부 서버 이름은 2026-11-27 부터 조회 계정에 싣지 않는다 — 아래). 이력 · 판 행의 `tags` 와 판 차이의 `_tags` 는 응답으로 나가지 않는다(`versionDetail` 이 유일한 출구).
+  인벤토리 태그 + 원장 전 법인의 시리얼 기록 `rack_serial_seen` — 19회차 S19-2). 같은 가림이 표시 이름 · 모델 · 랙/전산실/데이터센터/랙 종류 이름 · 이력 · 판 목록 · 판 글 · 판 차이(이름 · 위치 글)에 닿는다. 이력 · 판 행의 `tags` 와 판 차이의 `_tags` 는 응답으로 나가지 않는다(`versionDetail` 이 유일한 출구).
   경계 규칙은 `rack/textMask.js` 머리말: 낱말 경계 = 글자 갈래(라틴 글자 · 숫자 / 그 밖)가 바뀌는 자리 · 6자 미만 키는 낱말 통째(원문에 구분자가 있으면 같은 모양도) · 점 없는 등록 주소는 호스트 이름 낱말 통째.
   글 속 IP 는 라우트의 `hasIpv4` · `hasIpv6`(마디 묶음 · MAC 포함)로 — 다른 화면의 `addressMatcher`(식별자 칸용)를 글에 쓰지 않는다. **자리표시 태그는 가림 재료도 연결 키도 아니다**(`usableTag` — 비 ASCII 값은 예외).
-  이름 정리(`layout.js cleanText`)는 가림 판정(`dropInvisible`)과 같은 글자를 지운다(탭 · 줄바꿈류 · 공백 갈래는 공백). 바뀐 것이 없는 저장은 rev · 판 · 이력 · 감사를 만들지 않는다(`unchanged: true`).
+  이름 정리(`layout.js cleanText`)는 가림 판정(`dropInvisible`)과 같은 글자를 지운다(탭 · 줄바꿈류 · 공백 갈래 · 빈 글리프 `BLANK_GLYPHS` 는 공백 · 옛 행 눈 `seenText`). 바뀐 것이 없는 저장은 rev · 판 · 이력 · 감사를 만들지 않는다(`unchanged: true`).
   화면: **판정은 `web/src/views/tools/rackView.js` 의 순수 함수에 둔다**(`spotVisible` · `lostViewReason` · `modalWithRoom` · `conflictHint` · `nameTarget` · `sameSpot` · `viewAfterLoadFail` · `viewAfterMove` · `changedFields`) — `RackTool.jsx` 안에 판단을 새로 쓰지 않는다
   (컴포넌트는 단위 테스트가 닿지 않는다 — `rackViewR4x1126.test.js` 가 함수와 **배선**을 함께 본다). 창은 연 때의 대상(전산실 · 데이터센터 · 법인)에 쓰고, 늦게 온 응답은 그 자리를 아직 보고 있을 때만 알림 · 선택 이동을 한다.
   '다시 불러오지 못한 화면' 표시는 화면 자료(`staleErr`)에 붙는다. 끌어 놓기는 랙 id 를 항상 보내고, 고치기 창은 달라진 칸만 보낸다.

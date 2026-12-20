@@ -51,7 +51,15 @@ const CTRL_SPACE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
 // 49회차 R49S-1(재현): 공백 갈래(Zs — NBSP · U+1680 · U+2000~200A · U+202F · U+205F)는 위 집합 밖이라 그대로 저장됐다 — 등록부 이름 '10.20<U+200A>.30.71'(헤어 공백 —
 //   10px 글자에서 폭 1.2px · 눈에는 IP 와 같다)이 놓기 창 표시 이름으로 채워져 조회 계정에 보였고, 가림 집계(ASCII 공백만 셈)도 세지 않았다.
 //   공백 갈래는 모두 ASCII 공백 한 칸으로 저장한다 — 이름 비교(`db.js visName`)는 이미 `\s` 를 한 칸으로 보므로 쌍둥이 판정 · 시리얼 키(`normKey` 는 `\s` 를 지움)는 바뀌지 않는다.
-const SPACE_SEP = /\p{Zs}/gu;
+const SPACE_SEP = /[\p{Zs}\u2800\u{1D159}\u{16FE4}]/gu;
+// 50회차 R50S-1 · R50S-2(재현): 공백 갈래(Zs) 밖에도 **빈 글리프로 그리게 정한** 글자가 있다 — 점자 빈칸 U+2800 · 음악 기호 '빈 음표 머리' U+1D159 · 거란 채움 U+16FE4.
+//   White_Space · Default_Ignorable · 비문자 어느 속성에도 들지 않아 속성으로는 잡히지 않는다(S 축 전 글자 잉크 측정 — 정리가 남기는 글자 중 설계상 빈 글리프는 이 셋).
+//   49회차는 U+2800 을 글자로 저장하고 집계 · 미리 채우기만 공백으로 봤다 — U+1D159 는 그 둘도 비켜 갔고(등록부 이름 '10.20<U+1D159>.30.71' 이 미리 채워져 조회 계정에 원문),
+//   가림의 낱말 · 태그 구분은 둘 다 공백으로 보지 않았다('bmc SVQ<U+2800>0005' 가 범위 계정에 그대로). 이제 공백 갈래와 같이 **ASCII 공백으로 저장**하고(위 SPACE_SEP),
+//   그 전에 저장된 글은 가림 · 집계 · 이름 비교가 같은 눈(`seenText`)으로 본다. 웹 미리 채우기 눈(`rackView.js defaultLabelOf`)은 rackViewR50fix1220 이 이 집합과 대조한다.
+//   시리얼 키(`serialKeyOf`)는 그대로다(판 번호를 올리지 않는다) — 그 전에 저장된 '빈 글리프가 낀 시리얼' 은 등록부와 잇지 않는다(타협 · rack.md 50회차).
+export const BLANK_GLYPHS = Object.freeze(['\u2800', '\u{1D159}', '\u{16FE4}']);
+const BLANK_G = /[\u2800\u{1D159}\u{16FE4}]/gu;
 /** 보이지 않는 글자를 지운 글(가림 판정 앞에서 쓴다 — 이 정리가 생기기 전에 저장된 이름에도 같은 눈으로). */
 export const dropInvisible = (s) => (typeof s === 'string' ? s.replace(CTRL, '') : s);
 /**
@@ -64,8 +72,10 @@ const WIDE = /[\uff01-\uff5e\u3000]/;
 const WIDE_G = /[\uff01-\uff5e\u3000]/g;
 export const foldWidth = (s) => (typeof s === 'string' && WIDE.test(s)
   ? s.replace(WIDE_G, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))) : s);
+/** 가림 · 집계 · 이름 비교의 눈(50회차) — 보이지 않는 글자를 지우고 · 전각을 접고 · 빈 글리프(`BLANK_GLYPHS`)를 공백으로. 새 입력은 `cleanText` 뒤 이 눈과 같다. */
+export const seenText = (s) => (typeof s === 'string' ? foldWidth(dropInvisible(s)).replace(BLANK_G, ' ') : s);
 /**
- * 한 줄 문자열 정리 — 탭 · 줄바꿈류 · 공백 갈래(NBSP · 좁은 공백 — 49회차)는 ASCII 공백으로 · 그 밖의 제어 · 양방향 · 폭 없는 문자는 **지움** · 전각 → 반각 · 앞뒤 공백 · 길이 상한. 문자열이 아니면 ''(숫자는 문자열로).
+ * 한 줄 문자열 정리 — 탭 · 줄바꿈류 · 공백 갈래(NBSP · 좁은 공백 — 49회차) · 빈 글리프(점자 빈칸 등 — 50회차)는 ASCII 공백으로 · 그 밖의 제어 · 양방향 · 폭 없는 문자는 **지움** · 전각 → 반각 · 앞뒤 공백 · 길이 상한. 문자열이 아니면 ''(숫자는 문자열로).
  * 지우는 글자는 가림 판정의 `dropInvisible` 과 같다 — 정리가 가림 판정을 바꾸지 않는다(48회차 R48S-1).
  */
 export function cleanText(v, max) {

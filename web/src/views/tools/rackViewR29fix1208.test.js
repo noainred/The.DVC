@@ -145,7 +145,7 @@ describe('R29W-1: 판 목록 창 되돌리기 — 보이는 것으로', () => {
   });
   it('화면 배선: 되돌리기는 versionRestoreRun 하나 — 미리 보기 다시 읽기는 retryDetail(detailTick) · 판을 고르면 사유 글을 지운다', () => {
     const body = TOOL.slice(TOOL.indexOf('function VersionsModal('), TOOL.indexOf('const versions = list?.versions || [];', TOOL.indexOf('function VersionsModal(')));
-    expect(body).toMatch(/const restore = async \(\) => \{\s*await versionRestoreRun\(\{ corpId, versionId: selVid, latestId: list\?\.latestId \}, \{\s*post: postOp, reload: load,[^\n]*\s*setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: \(\) => setSelVid\(null\), onRestored, onFailed: \(why, c\) => onFailed\?\.\(why, c, alive\.current\),\s*\}\);\s*\};/);   // 49회차 R49W-3: 시작한 창이 살아 있는가를 함께
+    expect(body).toMatch(/const restore = async \(\) => \{\s*await versionRestoreRun\(\{ corpId, versionId: selVid, latestId: Number\.isInteger\(detail\?\.restoreBase\) \? detail\.restoreBase : null \}, \{\s*post: postOp, reload: load,[^\n]*\s*setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: \(\) => setSelVid\(null\), onRestored, onFailed: \(why, c\) => onFailed\?\.\(why, c, alive\.current\),\s*\}\);\s*\};/);   // 49회차 R49W-3 · 50회차 R50W-2(대조 번호는 미리 보기와 같은 시점의 restoreBase): 시작한 창이 살아 있는가를 함께
     expect(body).toContain("const retryDetail = () => setDetailTick((x) => x + 1);");
     expect(body).toContain('}, [selVid, corpId, detailTick]);');
     expect(body).toContain("useEffect(() => { setMsg(''); }, [selVid]);");

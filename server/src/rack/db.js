@@ -19,7 +19,7 @@ import zlib from 'node:zlib';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry, chmodDbFiles } from '../util/sqliteOpen.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
-import { placementIssue, overflowOnResize, serialKeyOf, foldWidth, dropInvisible, cleanText, LIMITS } from './layout.js';
+import { placementIssue, overflowOnResize, serialKeyOf, seenText, cleanText, LIMITS } from './layout.js';
 import { tagKeyLength, TAG_KEY_MAX } from './textMask.js';
 import { buildSnapshot, validateSnapshot, countsOf, diffSnapshots, VERSION_KEEP, capExceeded, restorableSnapshot } from './versions.js';
 
@@ -46,7 +46,8 @@ const newId = () => crypto.randomBytes(8).toString('hex');
  */
 const canonName = (v) => cleanText(String(v ?? ''), LIMITS.name);
 // 10회차 R10L-2: 공백 종류(NBSP · 좁은 공백 · U+2000~200A)와 연속(두 칸)도 화면에서는 한 칸으로 보인다(HTML 이 접는다) — 눈의 글에서는 접는다.
-const visName = (v) => foldWidth(dropInvisible(String(v ?? ''))).replace(/\s+/g, ' ').trim();
+// 50회차 R50S-1: 눈은 가림과 같은 `seenText`(빈 글리프 U+2800 · U+1D159 · U+16FE4 도 공백) — 그 전에 저장된 'R<U+2800>01' 이 있으면 새 'R 01' 은 쌍둥이(409).
+const visName = (v) => seenText(String(v ?? '')).replace(/\s+/g, ' ').trim();
 /**
  * 같은 이름이 이미 있는가 — 눈에 같은 이름(전각 · 반각 · 보이지 않는 글자 차이) 또는 다시 저장하면 같아질 이름이면 '있다'.
  * 대소문자는 예전처럼 가른다. `rows` = 같은 범위(법인 · 데이터센터 · 전산실 · 전체)의 { id, name }.
@@ -2160,6 +2161,9 @@ async function versionDetailRaw(db, corpId, versionId, { restore = true } = {}) 
   DETAIL_RUNS += 1;
   const prev = db.prepare('SELECT data FROM rack_version WHERE corp_id = ? AND id < ? ORDER BY id DESC LIMIT 1').get(String(corpId), v.id);
   const cur = currentSnapshot(db, corpId);
+  // 50회차 R50W-2: 미리 보기를 계산한 원장의 최신 판 번호(같은 동기 덩어리 — 캐시 키 `detailBase` 의 그 값) — 화면은 되돌리기의 expectLatestId 로 **이 값**을 보낸다.
+  //   목록 다시 읽기(되돌리기 신호)가 최신 판 번호만 바꾸고 미리 보기는 옛것인 채 확인하면 서버 대조를 통과했다(49회차 R49W-3 ② 고침의 회귀).
+  const restoreBase = latestSeqOf(db, corpId);
   const typeIds = restore ? new Set(db.prepare('SELECT id FROM rack_type').all().map((r) => r.id)) : null;
   let last = performance.now();
   const step = async () => {   // 단계 사이 양보(26회차) — 시작한 계산은 끝까지 간다(28회차 ⑧ — 멈추지 않는다)
@@ -2168,7 +2172,7 @@ async function versionDetailRaw(db, corpId, versionId, { restore = true } = {}) 
   };
   const snap = unpackSnap(v.data, corpId);
   const head = { id: v.seq, ts: v.ts, user: v.user, action: v.action, detail: v.detail, _tags: rowTags(v.tags) };
-  if (!snap) return { version: head, readable: false };
+  if (!snap) return { version: head, readable: false, restoreBase };
   await step();
   const prevSnap = prev ? unpackSnap(prev.data, corpId) : null;
   await step();
@@ -2191,7 +2195,7 @@ async function versionDetailRaw(db, corpId, versionId, { restore = true } = {}) 
   return {
     version: head, readable: true, counts: countsOf(snap), changes,
     prevUnreadable: !!prev && !prevSnap,   // 점검 C13: 앞 판이 '없음' 과 '손상' 을 가른다(화면이 '가장 오래된 판' 으로 잘못 설명했다)
-    restore: restoreDiff,
+    restore: restoreDiff, restoreBase,
   };
 }
 

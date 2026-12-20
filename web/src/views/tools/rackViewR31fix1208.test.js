@@ -159,7 +159,7 @@ describe('R31W-2: 랙 종류 표 — 감싸기 · 긴 이름 줄 바꿈 · 지�
     expect(TOOL).toContain('<div data-focus-rescue="rk-type-name" ');
     expect(TOOL).toContain('<input id="rk-type-name" style={sel} value={name}');
     expect(TOOL).toContain("{...lockedButtonProps(locked, () => act({ kind: 'remove', id: t.id }, () => onRemove(t.id)), btn)}>{typeButtonText('remove', { busy, acting, id: t.id })}</button>");   // 48회차 R48W-1: 누른 단추를 기억(act) · 글은 typeButtonText · 49회차 R49W-2: 잠금은 typesLocked
-    expect(TOOL).toContain("을(를) 지울까요?`)) return false; const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }} />");
+    expect(TOOL).toContain("을(를) 지울까요?`)) return false; return typesRun(async () => { const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }); }} />");   // 50회차 R50W-1 — 부모의 수(typesRun)를 지난다
   });
 });
 

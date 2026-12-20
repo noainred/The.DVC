@@ -209,6 +209,14 @@ export const clearActing = (a) => (cur) => (cur === a ? null : cur);
 export const nameAfterAdd = (sent) => (cur) => (cur === sent ? '' : cur);
 
 /**
+ * 랙 종류 동작이 가는 중인가 — **부모가 센다**(창이 아니라). 50회차 R50W-1(재현 · 11-20 부터 — 49회차 고침이 같은 창만 덮음): 누른 표식(`acting`)은 창 안 상태라
+ * 동작 중 창을 닫았다 다시 열면 비어 있고, 부모의 저장 표시(busy)는 요청이 끝나면 풀려 목록 다시 읽기 동안 새 창의 단추가 풀렸다(같은 이름 다시 추가 → 409 · 지운 줄 다시 지우기 → 404).
+ * 세는 값(늘리고 줄이기)이라 겹친 동작의 끝이 다른 동작을 풀지 않는다(49회차 R49W-1 과 같은 함정). fn 은 그 자리에서(동기) 부르고, 던지거나 거절돼도 줄인다.
+ * @param {(f:(n:number)=>number)=>void} setPending  useState 세터(함수 갱신)
+ */
+export const pendingRun = (setPending) => (fn) => { setPending((n) => n + 1); return new Promise((res) => { res(fn()); }).finally(() => setPending((n) => n - 1)); };
+
+/**
  * 랙 종류 창의 동작 하나 — 누른 단추를 기억하고(`acting`) 동작(요청 + 목록 다시 읽기 — 부모의 onAdd · onRemove 가 다시 읽기까지 기다린다)이 끝나면 **그 동작의** 표식만 지운다.
  *   49회차 R49W-1 · R49W-2: 창 안에 있던 몸통을 여기로 옮겨 겹친 동작 · 이름 칸 비우기를 시험이 행동으로 본다(컴포넌트는 단위 시험이 닿지 않는다).
  *   fn 은 누른 그 자리에서(동기) 부르고, 던지거나 거절돼도 표식을 지운다.
@@ -417,6 +425,11 @@ export function matchUnplaced(u, q) {
   return serialsMatch([u?.serviceTag], s);   // 배치 장비 시리얼과 같은 눈(R36W-1 — 놓기 전후로 검색 결과가 갈리지 않게)
 }
 
+/** 미리 채우기 눈에서 빼는 글자 — 공백류(JS `\s`) + 빈 글리프(50회차 R50S-1 — 서버 `layout.js BLANK_GLYPHS` 와 시험이 대조). */
+export const LABEL_BLANKS = /[\s\u2800\u{1D159}\u{16FE4}]/gu;
+/** 미리 채우기 눈에서 점으로 보는 글자 — 서버 가림 집계 `rack/altIp.js DOT_LIKE` 와 같은 목록(50회차 R50S-3 · 시험이 대조). */
+export const LABEL_DOTS = /[\u00B7\u0701\u0702\u2024\u2027\u2219\u22C5\u3002\u30FB\uFE52\uFF61\uFF65\u2E31\u2E33\uA4F8\u0660\u06F0]/gu;
+const labelEye = (v) => serialFold(v).replace(LABEL_BLANKS, '').replace(LABEL_DOTS, '.');   // 이름 · 태그 같은 눈(대칭)
 /**
  * 미배치 서버를 놓을 때 입력 창에 채울 표시 이름 — 등록부 이름이 **주소 꼴**(IP 로 등록한 서버는 이름이 곧 관리 주소)이거나 서비스 태그 그대로면 비운다.
  * 표시 이름은 조회 계정 모두에게 보이는 이름이라 관리 주소 · 태그를 기본값으로 넣지 않는다(1회차 점검 S1 — 서버도 비관리자 판본에서 다시 가린다).
@@ -427,12 +440,14 @@ export function defaultLabelOf(u) {
   // 판정은 폭 · 보이지 않는 글자를 접은 눈으로(48회차 R48S-1 — 등록부 이름 '10.20<U+200B>.30.71' · '１０.２０.３０.７１' 은 눈에 주소인데 그대로 채워졌다).
   // 49회차 R49S-1: 공백류(ASCII · NBSP · 좁은 공백 · 탭 — JS `\s`)와 점자 빈칸(U+2800)도 뺀 눈으로 — '10.20<U+200A>.30.71'(헤어 공백 · 눈에 IP 와 같다)이 그대로 채워졌고,
   //   탭은 비우는데 공백은 채워 판정이 갈렸다. 채우지 않을 뿐이다(돌려주는 값은 원문) — 띄어 적은 주소도 관리자가 고르지 않은 채 들어가지 않게.
-  const eye = serialFold(name).replace(/[\s\u2800]/g, '');
+  // 50회차 R50S-1: 빈 글리프(점자 빈칸 U+2800 · U+1D159 · U+16FE4 — 서버 `layout.js BLANK_GLYPHS` · 정리가 공백으로 저장)도 — U+1D159 꼴이 그대로 채워졌다(시험이 서버 집합과 대조).
+  //   점 닮은 글자('。' · '․' · '·' …)로 적은 IPv4 도 점으로 본다(R50S-3 — '10。20。30。71' 이 그대로 채워졌다).
+  const eye = labelEye(name);
   if (!eye) return '';   // 보이지 않는 글자 · 공백뿐인 이름은 빈 칸으로(49회차 — 빈 것처럼 보이는 값을 채우지 않는다)
   // IPv4 리터럴(포트 포함) 또는 IPv6 리터럴(콜론 2개 이상 · 대괄호 · 포트 포함)만 — 16진 글자와 점으로 된 호스트 이름('ad01.dc1')은 이름이다(1회차 반증 C-4).
   if (/^\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?$/.test(eye)) return '';
   if (eye.length <= 64 && /^\[?[0-9a-f:.]+\]?(:\d{1,5})?$/i.test(eye) && eye.split(':').length > 2) return '';
-  if (u?.serviceTag && eye === serialFold(u.serviceTag).replace(/[\s\u2800]/g, '')) return '';
+  if (u?.serviceTag && eye === labelEye(u.serviceTag)) return '';
   return name;
 }
 

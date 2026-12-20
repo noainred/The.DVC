@@ -122,8 +122,9 @@ describe('R49W-1 · R49W-2 랙 종류 창 — 동작 하나 동안 잠금 · 그
     expect(body).toContain('const locked = typesLocked(busy, acting);');
     expect(body).toContain('const { act, add: addAs } = typesActions({ setActing, setName });');
     expect(body.match(/lockedButtonProps\(locked/g)).toHaveLength(2);
-    expect(src).toMatch(/onAdd=\{async \(name, heightU\) => \{ const r = await run\(\{ op: 'type\.add', name, heightU \}[^\n]*if \(r\) await loadTree\(\); return !!r; \}\}/);
-    expect(src).toMatch(/onRemove=\{async \(id\) => \{[^\n]*const r = await run\(\{ op: 'type\.remove', id \}[^\n]*if \(r\) await loadTree\(\); return !!r; \}\}/);
+    // 50회차 R50W-1: 몸통은 부모의 수(typesRun)를 지난다 — 다시 읽기까지 기다리는 것은 그대로
+    expect(src).toMatch(/onAdd=\{\(name, heightU\) => typesRun\(async \(\) => \{ const r = await run\(\{ op: 'type\.add', name, heightU \}[^\n]*if \(r\) await loadTree\(\); return !!r; \}\)\}/);
+    expect(src).toMatch(/onRemove=\{\(id\) => \{[^\n]*return typesRun\(async \(\) => \{ const r = await run\(\{ op: 'type\.remove', id \}[^\n]*if \(r\) await loadTree\(\); return !!r; \}\); \}\}/);
   });
 });
 

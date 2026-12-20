@@ -31,7 +31,8 @@ import { loadRegistry as loadIdracRegistry } from '../../idrac/registry.js';
 import { unreadableNote } from '../../util/registryCore.js';
 import { hwSummaryOf, mgmtHostOf } from '../../idrac/hwSummary.js';
 import { partHealthRollup } from '../../idrac/invView.js';
-import { cleanText, cleanPlaceInput, cleanRackInput, intIn, rackTotals, serialKeyOf, dropInvisible, foldWidth, serialAddressLike, serverCorpOf, LIMITS, KIND_LABEL } from '../../rack/layout.js';
+import { cleanText, cleanPlaceInput, cleanRackInput, intIn, rackTotals, serialKeyOf, seenText, serialAddressLike, serverCorpOf, LIMITS, KIND_LABEL } from '../../rack/layout.js';
+import { altIpLike } from '../../rack/altIp.js';   // 가림 집계의 '구분자를 바꾼 IPv4' 판정(50회차 R50L-1 재설계)
 import { projectSite, projectRoom, projectType, projectRack, projectPlace, projectLink, projectDiff } from '../../rack/project.js';
 import * as R from '../../rack/db.js';
 import { VERSION_KEEP } from '../../rack/versions.js';
@@ -297,12 +298,12 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
   const tagsOut = (t, own) => (showSerial ? t : stripTags(t, own && own.length ? tagIndexOf(realTags(own)) : null, ...tagIdxs));
   // 판정 앞에서 보이지 않는 글자를 지운다(4회차 점검 보안 4 — '10.20<U+FE0F>.31.5' 는 화면에 주소로 보이는데 판정은 비켜 갔다). 새 입력은 cleanText 가 같은 글자를 지운다 —
   //   48회차 R48S-1 전에는 공백으로 바꿔 저장해 그 전에 저장된 '10.20 .30.71' 꼴은 그대로 보인다(가림 집계 altIp 가 센다).
-  const text = (s0, own) => { const s = foldWidth(dropInvisible(s0)); return typeof s !== 'string' || !s ? s : tagsOut(addr(s), own); };
+  const text = (s0, own) => { const s = seenText(s0); return typeof s !== 'string' || !s ? s : tagsOut(addr(s), own); };
   return {
     admin: false, showSerial: !!showSerial, match, text,
     // 이름이 **낱말 하나**이고 그것이 주소면 통째로 '이름 가림'. 여러 낱말이면 주소인 낱말만 가린다('Unity 5.3.0.0 array' 를 통째로 지우지 않는다 — 1회차 반증 판단 2).
     name: (s0, own) => {
-      const s = foldWidth(dropInvisible(s0));
+      const s = seenText(s0);
       if (typeof s !== 'string' || !s) return s;
       const one = s.trim();
       return !/\s/.test(one) && one.length <= 300 && ipWord(one) ? `${textToken(one)} (이름 가림)` : text(s, own);
@@ -312,14 +313,14 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
     //   새 입력은 `layout.js cleanPlaceInput` 이 저장 때 거절한다 — 여기는 그 전에 저장된 값 · 되돌린 판의 값.
     //   입력 거절과 같은 판정(`layout.js serialAddressLike` — IP · URL) + 글 속 IP 꼴(MAC 포함) + 등록 주소. 6회차 보안 4: 출력이 URL 을 보지 않았다.
     serial: (s0) => {
-      const s = foldWidth(dropInvisible(s0));
+      const s = seenText(s0);
       if (typeof s !== 'string' || !s) return '';
       if (serialAddressLike(s)) return '';
       if (s.split(/\s+/).some((w) => w && (w.length > 300 || ipWord(w)))) return '';
       return needleHit(s, hostIdx) ? '' : s;   // 맞은 구간이 있는가로(10회차 P10-5 — 치환 결과 비교는 원문이 '(주소 가림)' 이면 '없음' 이 됐다)
     },
     /** 글 속에 등록 주소가 있는가(입력 검사용 — 시리얼 칸에 적힌 등록 주소를 저장 때 거절한다). */
-    hasHost: (s0) => { const s = foldWidth(dropInvisible(String(s0 ?? ''))); return !!s && (hostEq(s) || needleHit(s, hostIdx)); },
+    hasHost: (s0) => { const s = seenText(String(s0 ?? '')); return !!s && (hostEq(s) || needleHit(s, hostIdx)); },
   };
 }
 /**
@@ -893,22 +894,7 @@ async function runOp(req, res) {
 
 // ───────────────────────── 가림 집계(관리자 · 읽기 전용) ─────────────────────────
 
-/**
- * 구분자를 바꿔 적은 IPv4('ip-10-20-30-4' · '10 20 30 4' · '10,20,30,4' · 점 둘레에 공백 '10.20 .30.71') — 지금 가림은 잡지 않는다(집계의 '폭을 넓히면' 칸에만 쓴다).
- * 48회차 R48S-1: 그 전의 정리는 보이지 않는 글자를 공백으로 저장했다(등록부 이름 '10.20<U+200B>.30.71' → '10.20 .30.71') — 이미 저장된 그 꼴을 관리자가 찾게 센다.
- * 점만 쓴 IPv4 는 세지 않는다(지금 가림이 잡는다 — 그 갈래는 여기 오지 않는다).
- */
-const ALT_IP = /(?<![0-9])(?:\d{1,3}[-_ ,]){3}\d{1,3}(?![0-9])/;
-// 49회차 R49L-3(L 재현): 48회차 판은 '점 앞뒤 공백 한 칸' 만 셌는데, 옛 정리는 보이지 않는 글자 **하나마다** 공백 하나로 바꾸고 합치지 않았다 —
-//   '10.2 0.30.72'(숫자 사이) · '10.20  .30.74'(두 칸)는 조회 계정에 그대로 보이는데 집계도 세지 않았다. 띄운 자리는 숫자 사이 · 점 앞뒤 어디든(한 자리에 8칸까지 —
-//   반복에 상한을 둔다) · 마디는 공백을 뺀 숫자 1~3개 · 값 0~255 · 공백이 하나라도 든 것만(점만 쓴 IPv4 는 지금 가림이 센다).
-//   띄운 자리를 넓게 보므로 판 번호 꼴('1.2 3.4.5')도 셀 수 있다 — 집계는 표본으로 관리자가 본다(가림을 바꾸지 않는다).
-const SPACED_DOT_IP = /(?<![0-9])\d(?: {0,8}\d){0,2}(?: {0,8}\. {0,8}\d(?: {0,8}\d){0,2}){3}(?![0-9])/g;
-const quadOk = (t) => { const g = t.replace(/ /g, '').split('.'); return g.length === 4 && g.every((x) => x.length >= 1 && x.length <= 3 && Number(x) <= 255); };
-// 49회차 R49S-1(재현): 위 두 식은 ASCII 공백만 구분자로 봤다 — 'NBSP · 좁은 공백(U+2009 · 200A · 202F …) · 점자 빈칸(U+2800)' 으로 띄운 IP 는 세지 않았다(헤어 공백 꼴은 눈에 IP 와 같다).
-//   새 입력은 정리(`cleanText`)가 공백 갈래를 ASCII 공백으로 저장한다 — 그 전에 저장된 꼴을 세려고 판정 앞에서 같은 눈(공백 갈래 · 점자 빈칸 → 공백)으로 접는다.
-const BLANK_SEP = /[\p{Zs}\u2800]/gu;
-const altIpLike = (c0) => { const c = c0.replace(BLANK_SEP, ' '); if (ALT_IP.test(c)) return true; for (const m of c.matchAll(SPACED_DOT_IP)) if (m[0].includes(' ') && quadOk(m[0])) return true; return false; };
+// 구분자를 바꿔 적은 IPv4(집계의 altIp) 판정은 `rack/altIp.js` 하나 — 48 · 49회차 정규식 갈래의 경위와 셈 기준은 그 머리말(50회차 R50L-1 재설계).
 export const CENSUS_SAMPLE_MAX = 300;
 const CENSUS_FIELDS = Object.freeze(['label', 'model', 'rackName', 'rackRow', 'rackRole', 'roomName', 'siteName']);
 /**
@@ -955,7 +941,7 @@ async function maskCensus(req, corpIds) {
     const seen = new Set();
     for (const x of t.texts) {
       await pause();
-      const c = foldWidth(dropInvisible(x.text));
+      const c = seenText(x.text);
       const key = `${x.field}\u0000${c}`;
       if (seen.has(key) || !fields[x.field]) continue;
       seen.add(key);

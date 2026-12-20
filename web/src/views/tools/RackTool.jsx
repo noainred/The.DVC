@@ -21,7 +21,7 @@ import {
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText,
-  typesLocked, typesActions, restoreFailNotice, versionsReloadDue, versionsListLoad,
+  typesLocked, typesActions, pendingRun, restoreFailNotice, versionsReloadDue, versionsListLoad,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -492,8 +492,10 @@ function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored,
     if (a === 'select') setSelVid(vid); else if (a === 'retry') retryDetail();
   };
   // 29회차 R29W-1: 되돌리기 몸통은 rackView.js versionRestoreRun 하나 — 창은 setter 만 넘긴다(충돌 뒤 미리 보기 다시 읽기(점검 C14)를 시험이 행동으로 본다)
+  // 50회차 R50W-2: 대조 번호는 **미리 보기를 계산한 원장의 최신 판**(`detail.restoreBase` — 서버가 같은 시점에 읽어 싣는다). 목록의 latestId 를 보내면
+  //   되돌리기 신호로 목록만 다시 읽은 뒤 옛 미리 보기로 누른 되돌리기가 대조를 통과했다(49회차 R49W-3 ② 고침의 회귀). 없으면 null — 서버가 409 로 미리 보기를 다시 읽게 한다.
   const restore = async () => {
-    await versionRestoreRun({ corpId, versionId: selVid, latestId: list?.latestId }, {
+    await versionRestoreRun({ corpId, versionId: selVid, latestId: Number.isInteger(detail?.restoreBase) ? detail.restoreBase : null }, {
       post: postOp, reload: load,   // 보내기는 부모의 쓰기 추적표로(47회차 R47W-1 — 되돌리는 동안 · 뒤 다시 불러오기 전 고치기 창 잠금)
       setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null), onRestored, onFailed: (why, c) => onFailed?.(why, c, alive.current),
     });
@@ -623,6 +625,9 @@ export default function RackTool() {
   const [busyModal, setBusyModal] = useState(null);   // 지금 가고 있는 저장을 시작한 창(끌어 놓기면 null)
   // 판 되돌리기가 끝났다는 신호 — 창이 닫혔다 다시 열려도(새 창) 그 법인의 판 목록을 다시 읽게 한다(49회차 R49W-3).
   const [verSignal, setVerSignal] = useState({ corp: null, n: 0 });
+  // 50회차 R50W-1: 랙 종류 동작(요청 + 목록 다시 읽기)이 가는 수 — 창이 아니라 여기서 센다(동작 중 닫았다 다시 연 창도 끝날 때까지 잠긴다 · rackView.js pendingRun).
+  const [typesPending, setTypesPending] = useState(0);
+  const typesRun = useMemo(() => pendingRun(setTypesPending), []);
   // 쓰기 추적표 — 이 화면에서 원장으로 가는 쓰기는 모두 이것을 지난다(run · 판 되돌리기 — rackView.js writeTracker · 47회차 R47W-1 구조 재설계).
   //   두 고치기 창의 잠금은 이 표와 화면 자료의 읽은 순번(readAt)으로 한 번 판정한다(`editOpenBlocked` — 45회차 `valsPending` · 46회차 `busyRoom` 을 대신한다).
   const [writes, dispatchWrites] = useReducer(writesReducer, WRITES_IDLE);
@@ -1141,9 +1146,9 @@ export default function RackTool() {
       ) : null}
       {modal?.kind === 'census' ? <RackMaskCensus onClose={() => setModal(null)} /> : null}
       {modal?.kind === 'types' ? (
-        <TypesModal types={types} busy={busy} error={modalErr} onClose={closeModal}
-          onAdd={async (name, heightU) => { const r = await run({ op: 'type.add', name, heightU }, { okText: '랙 종류를 추가했습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }}
-          onRemove={async (id) => { if (!window.confirm(`랙 종류 ‘${types.find((t) => t.id === id)?.name || ''}’ 을(를) 지울까요?`)) return false; const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }} />
+        <TypesModal types={types} busy={busy || typesPending > 0} error={modalErr} onClose={closeModal}
+          onAdd={(name, heightU) => typesRun(async () => { const r = await run({ op: 'type.add', name, heightU }, { okText: '랙 종류를 추가했습니다.', closeModal: false }); if (r) await loadTree(); return !!r; })}
+          onRemove={(id) => { if (!window.confirm(`랙 종류 ‘${types.find((t) => t.id === id)?.name || ''}’ 을(를) 지울까요?`)) return false; return typesRun(async () => { const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }); }} />
       ) : null}
     </div>
   );
