@@ -149,7 +149,7 @@ test('R23L-1: 배선 — 흡수 · 기록 지우기는 그 읽기를 넘기고 �
   assert.equal((mat.match(/fleetSourceGaps\(fm\)/g) || []).length, 2, '흡수(runAbsorb) · 기록 지우기(forgetMaterial)');
   assert.doesNotMatch(mat, /fleetSourceGaps\(\)/, '같은 모듈 안에서 읽기를 넘기지 않는 호출이 없다');
   const rt = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
-  const body = rt.slice(rt.indexOf('async function roomViewOf('), rt.indexOf('\n}\n', rt.indexOf('async function roomViewOf(')));
+  const body = rt.slice(rt.indexOf('async function roomReadOf('), rt.indexOf('\n}\n', rt.indexOf('async function roomReadOf(')));   // 48회차 R48L-2: 읽기 단계
   assert.match(body, /const remoteKeys = \(\) => \(rk \?\?= remoteKeysOf\(list\.map\(\(r\) => r\.s\)\)\);/);
   assert.match(body, /gapAppliesTo\(g, corpId, remoteKeys\)/);
   assert.doesNotMatch(body, /gapAppliesTo\(g, corpId, list\.map/);

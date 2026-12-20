@@ -13,6 +13,7 @@
 import { normKey } from '../insights/serialKey.js';
 import { isIPv6 } from 'node:net';
 import { numOrNull } from '../util/numOrNull.js';
+import { cutUnits } from '../util/cutUnits.js';
 
 export const FACES = Object.freeze(['full', 'front', 'rear']);
 /** 장비 종류 — 연결 대상(서버만 서비스 태그로 iDRAC 등록 서버와 잇는다, 2026-11-19 사용자 결정 '서버는 서비스 태그로'). */
@@ -42,6 +43,11 @@ export const LIMITS = Object.freeze({
 //   제어(Cc) · 서식(Cf) · 줄/문단 분리(Zl · Zp) · 기본 무시(Default_Ignorable_Code_Point — 한글 채움 · 변형 선택자 · 태그 문자 포함).
 //   짝 잃은 서로게이트(Cs)도 지운다 — 남으면 자르는 자리에 따라 결과가 달라져 다시 저장할 때 '바뀐 것' 으로 판정된다(3회차 반증 B 3).
 const CTRL = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+// 48회차 R48S-1(재현): 정리가 보이지 않는 글자를 **공백**으로 바꿔 저장해, 가림 판정(같은 글자를 **지운** 눈)과 어긋났다 — 등록부 이름 '10.20<U+200B>.30.71' 을
+//   미리 채운 표시 이름이 '10.20 .30.71' 로 저장돼 조회 계정에 그대로 보였다(원문이면 가려진다). 위 글자 가운데 **눈에 공백 · 줄바꿈으로 보이는 것**
+//   (White_Space 성질 — 탭 · 줄바꿈 · VT · FF · CR · NEL · 줄/문단 분리)만 공백으로 두고, 나머지(폭 없는 글자 · 서식 · 변형 선택자 · 그 밖의 제어)는 지운다.
+//   두 집합이 맞는지는 rackR48fix1220 이 전 글자로 대조한다.
+const CTRL_SPACE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
 /** 보이지 않는 글자를 지운 글(가림 판정 앞에서 쓴다 — 이 정리가 생기기 전에 저장된 이름에도 같은 눈으로). */
 export const dropInvisible = (s) => (typeof s === 'string' ? s.replace(CTRL, '') : s);
 /**
@@ -54,16 +60,18 @@ const WIDE = /[\uff01-\uff5e\u3000]/;
 const WIDE_G = /[\uff01-\uff5e\u3000]/g;
 export const foldWidth = (s) => (typeof s === 'string' && WIDE.test(s)
   ? s.replace(WIDE_G, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))) : s);
-/** 한 줄 문자열 정리 — 제어 · 양방향 · 폭 없는 문자 제거 · 전각 → 반각 · 앞뒤 공백 · 길이 상한. 문자열이 아니면 ''(숫자는 문자열로). */
+/**
+ * 한 줄 문자열 정리 — 탭 · 줄바꿈류는 공백으로 · 그 밖의 제어 · 양방향 · 폭 없는 문자는 **지움** · 전각 → 반각 · 앞뒤 공백 · 길이 상한. 문자열이 아니면 ''(숫자는 문자열로).
+ * 지우는 글자는 가림 판정의 `dropInvisible` 과 같다 — 정리가 가림 판정을 바꾸지 않는다(48회차 R48S-1).
+ */
 export function cleanText(v, max) {
   const s = typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
-  let t = foldWidth(s.slice(0, max * 4)).replace(CTRL, ' ').trim().slice(0, max);
   // 3회차 점검 정확성 3: 자른 자리가 공백이면 끝 공백이 남았다(눈으로 같은 이름이 중복 검사를 통과 · 다시 저장하면 '바뀐 것' 으로 판정) — 자른 뒤 한 번 더 다듬는다.
-  //   서로게이트 쌍의 앞 반쪽에서 잘렸으면 그 반쪽도 뺀다(깨진 글자 U+FFFD 로 저장되지 않게).
-  const last = t.charCodeAt(t.length - 1);
-  if (last >= 0xd800 && last <= 0xdbff) t = t.slice(0, -1);
-  return t.trimEnd();
+  return cutUnits(foldWidth(s.slice(0, max * 4)).replace(CTRL_SPACE, ' ').replace(CTRL, '').trim(), max).trimEnd();
 }
+
+/** 서로게이트 반쪽을 남기지 않는 자르기 — 본체는 `util/cutUnits.js`(엑셀 워커도 쓰므로 의존 없는 모듈에 둔다 · 48회차). */
+export { cutUnits };
 
 /** 정수(범위 안) — 못 읽으면 null. 소수 · 빈칸 · 범위 밖은 null(0 으로 접지 않는다). */
 export function intIn(v, lo, hi) {
@@ -118,7 +126,7 @@ const SERIAL_ADDR_ERR = '시리얼 칸에는 주소(IP · URL)를 넣을 수 없
 //   같은 시리얼 두 장비가 중복 검사를 통과하고 등록 서버와의 연결이 끊긴다. 키를 바꿨으므로 색인 · 키 칸은 `rack/db.js PLACE_KEYS_VER` 를 올려 다시 만든다.
 // 9회차 R9C-2(재현): 보이지 않는 글자도 지운다 — 3.33~3.41 판은 정리가 C0 만 지워 'LINK<U+200B>0008' 이 그대로 저장됐다. 키에 그 글자가 남아
 //   등록부 쪽 키(`rack/material.js cleanTag` 가 지운 값)와 어긋나 연결이 끊기고 · 미배치로 다시 세고 · 같은 시리얼을 한 자리 더 놓을 수 있었다(C8 과 같은 꼴).
-//   새 입력은 정리가 공백으로 바꾸고 normKey 가 공백을 지우므로 같은 키다. 판 번호(`rack/db.js RACK_META_VERSIONS`)를 올려 키 칸 · 색인 · 시리얼 기록을 다시 만든다.
+//   새 입력은 정리가 그 글자를 지우므로(48회차 R48S-1 전에는 공백으로 바꾸고 normKey 가 공백을 지웠다) 같은 키다. 판 번호(`rack/db.js RACK_META_VERSIONS`)를 올려 키 칸 · 색인 · 시리얼 기록을 다시 만든다.
 export const serialKeyOf = (v) => normKey(foldWidth(dropInvisible(typeof v === 'string' ? v : String(v ?? ''))));
 
 /** 두 면이 같은 U 에서 부딪히는가. full 은 모두와, front 와 rear 는 서로 부딪히지 않는다. */

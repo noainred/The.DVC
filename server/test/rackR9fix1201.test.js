@@ -83,15 +83,18 @@ test('R9C-1: 보이지 않는 글자가 든 옛 이름 — 그대로 저장은 u
   assert.equal((await op({ op: 'room.add', siteId: W.site, name: 'IW' })).statusCode, 409, '보이지 않는 글자만 다른 이름');
   d.prepare('UPDATE rack_room SET name = ? WHERE id = ?').run('ＩＷ\ufeff', c.id);
   assert.equal((await op({ op: 'room.add', siteId: W.site, name: 'IW' })).statusCode, 409, '전각 + 보이지 않는 글자');
-  // 다시 저장하면 같아질 이름도 '있다': 옛 'I<U+200B>W' 를 정리하면 'I W' — 'I W' 를 새로 만들면 그 옛 이름은 다음 저장에서 같은 이름이 된다
+  // 48회차 R48S-1: 정리는 보이지 않는 글자를 **지운다**(가림 판정과 같은 눈) — 옛 'I<U+200B>W' 를 정리하면 'IW'(예전엔 'I W' 로 바꿔 '정리하면 같아질 이름' 으로 409 였다).
+  //   'I W' 는 눈에도 다른 이름이라 새로 만들 수 있고, 쌍둥이('IW')가 없는 옛 'I<U+200B>W' 를 그대로 저장하면 정리한 이름 'IW' 로 바뀐다(R9C-4 와 같은 규칙 — 이력 +1).
   d.prepare('UPDATE rack_room SET name = ? WHERE id = ?').run('I\u200bW', c.id);
-  assert.equal((await op({ op: 'room.add', siteId: W.site, name: 'I W' })).statusCode, 409, '정리하면 같아질 이름');
-  // 옛 원장에 'I W' 와 'I<U+200B>W' 가 함께 있으면(둘 다 옛 값) — 뒤의 것을 그대로 저장해도 409 가 아니다(정리하면 앞의 것과 같아지므로 그대로 둔다 — 7회차 C1 과 같은 꼴)
-  const y = await okOp({ op: 'room.add', siteId: W.site, name: 'IY-NEW' });
-  d.prepare('UPDATE rack_room SET name = ? WHERE id = ?').run('I W', y.id);
-  assert.equal((await okOp({ op: 'room.rename', id: c.id, name: 'I\u200bW' })).unchanged, true, '정리 차이뿐 — 그대로');
-  assert.equal(d.prepare('SELECT name FROM rack_room WHERE id = ?').get(c.id).name, 'I\u200bW');
-  d.prepare('UPDATE rack_room SET name = ? WHERE id = ?').run('IY-NEW', y.id);
+  const sp = await okOp({ op: 'room.add', siteId: W.site, name: 'I W' });
+  const l1 = await logs();
+  const rw = await okOp({ op: 'room.rename', id: c.id, name: 'I\u200bW' });
+  assert.ok(!rw.unchanged, JSON.stringify(rw));
+  assert.equal(d.prepare('SELECT name FROM rack_room WHERE id = ?').get(c.id).name, 'IW', '정리한 이름 — 공백 없이');
+  assert.equal(await logs(), l1 + 1, '이력 +1');
+  assert.equal((await op({ op: 'room.add', siteId: W.site, name: 'IW' })).statusCode, 409, '이제 같은 이름');
+  d.prepare('UPDATE rack_room SET name = ? WHERE id = ?').run('IW-OLD', c.id);
+  d.prepare('UPDATE rack_room SET name = ? WHERE id = ?').run('I W-NEW', sp.id);
   // 눈에 같은 다른 이름으로 바꾸기: 'IX' 가 있는데 옛 'I<U+200B>X' 를 'IX' 로 — 같은 이름 둘을 만들지 않고 그대로 둔다(정리 차이뿐)
   await okOp({ op: 'room.add', siteId: W.site, name: 'IX' });
   const x = await okOp({ op: 'room.add', siteId: W.site, name: 'IX-OLD' });

@@ -434,7 +434,7 @@ describe('R32W: 배선 — 복구 자리 · 연 자리 되돌림', () => {
     expect(inner).toMatch(/<input id="rk-type-name"/);
     expect(html.match(/id="rk-type-name"/g)).toHaveLength(1);
     expect(TOOL).not.toMatch(/nameRef/);
-    expect(TOOL).toContain('{...lockedButtonProps(busy, () => onRemove(t.id), btn)}>지우기</button>');
+    expect(TOOL).toContain("{...lockedButtonProps(busy, () => act({ kind: 'remove', id: t.id }, () => onRemove(t.id)), btn)}>{typeButtonText('remove', { busy, saving, acting, id: t.id })}</button>");   // 48회차 R48W-1: 누른 단추를 기억(act) · 글은 typeButtonText
   });
   it('랙 화면 본체 — 뿌리에 규칙 · 본문 자리(편집 줄 · 랙 판 · 상세 · 미배치) · 판 기록 창(본문 · 상세 칸)', () => {
     expect(TOOL).toContain("import { useFocusRescue, openerOf, restoreFocusAfterClose } from './rackFocus.js';");

@@ -90,6 +90,12 @@ const KEEP_ROWS = ['가상화서버 #2 (12U)', '점검 12:30 예정', 'fw 1.2.3'
   'KR1-A02 spare', 'esx-070 spare', 'KR-ESX-07 patch', 'submkr1x tape',
   // C2: 4~5자 시리얼(AB12 · 4210 · 1001 · A1U1)이 낱말들에 걸친 조각 · 자리표시 태그(None · Default string)
   'rack-a b1 2u', 'lab 12 switch', 'rack-42 10G switch', 'row 10 01 pdu', 'phone-01 none', 'use default string here'];
+// 48회차 R48S-1: 보이지 않는 글자가 낀 주소(등록부 이름을 미리 채운 표시 이름 등) — [보낸 글, 저장된 글(관리자), 응답 어디에도 없어야 하는 글자]
+//   48회차 전에는 정리가 그 글자를 공백으로 바꿔 '10.20 .31.71' 로 저장했고 가림이 주소로 읽지 못했다(비밀 글자는 띄운 꼴에도 남는 조각).
+const INVIS_ROWS = [
+  ['bmc 10.20\u200b.31.71 rear', 'bmc 10.20.31.71 rear', '31.71'], ['10.20\u00ad.31.72', '10.20.31.72', '31.72'],
+  ['kvm 10.20\u2060.31.73\ufe0f', 'kvm 10.20.31.73', '31.73'], ['bmc idrac\u200b-a1.mgmt.example', 'bmc idrac-a1.mgmt.example', '-a1.mgmt'],
+];
 const SHORT_SERIALS = [['short-one', 'AB12'], ['short-two', '4210'], ['short-three', '1001'], ['short-four', 'A1U1']];
 const SER_ROWS = [   // [표시 이름, 시리얼] — 시리얼을 가리는 판본에만 해당
   ['node QX7 13 K9Z', 'QX713K9Z'], ['node RT5 44　ZZ9', 'RT544ZZ9'], ['node AB-CD_EF.GH:12', 'ABCDEFGH12'], ['pair of abcdefgh12', 'ZZ-FILL-01'],
@@ -122,7 +128,8 @@ test('준비: 표기마다 장비 하나씩(관리자) — 랙 둘에 나눠 놓
   const all = [...ADDR_ROWS.map((r) => ({ label: r[0] })), ...KEEP_ROWS.map((label) => ({ label })), ...SER_ROWS.map(([label, serial]) => ({ label, serial, kind: 'storage' })),
     { label: 'EDG2222', serial: 'EDG2222', kind: 'server' }, { label: 'spare EDG2222', kind: 'other' },
     ...SHORT_SERIALS.map(([label, serial]) => ({ label, serial, kind: 'storage' })),
-    { label: 'idrac-AB12 spare', kind: 'other' }, { label: 'latest test box', kind: 'other' }, { label: 'lab12 glued', kind: 'other' }];
+    { label: 'idrac-AB12 spare', kind: 'other' }, { label: 'latest test box', kind: 'other' }, { label: 'lab12 glued', kind: 'other' },
+    ...INVIS_ROWS.map(([label]) => ({ label, kind: 'other' }))];
   for (const [i, x] of all.entries()) {
     const p = await op({ op: 'place.add', rackId: racks[Math.floor(i / 40)], rev, place: { face: 'full', uStart: (i % 40) + 1, uSize: 1, kind: 'other', ...x } });
     assert.equal(p.statusCode, 200, `${x.label}: ${JSON.stringify(p.body)}`); rev = p.body.rev;
@@ -142,6 +149,19 @@ test('주소 표기 행렬: 비관리자 판본의 모든 경로에 원문 · �
   }
   const adm = paths(await views(ADMIN));
   for (const [label] of ADDR_ROWS) assert.ok(adm['전산실 places'].includes(JSON.stringify(label).slice(1, -1)), `관리자는 원문: ${label}`);
+});
+
+test('48회차 R48S-1: 보이지 않는 글자가 낀 주소 — 저장한 글에는 그 글자가 없고(관리자) 비관리자 판본 모든 경로에 원문 · 띄운 꼴이 없다', async () => {
+  for (const user of [OP_ALL, OP_A]) {
+    const ps = paths(await views(user));
+    for (const [label, , sec] of INVIS_ROWS) for (const [where, text] of Object.entries(ps)) {
+      assert.ok(!text.toLowerCase().includes(sec), `${user.username} · ${where}: 표기 ‘${JSON.stringify(label)}’ 의 ‘${sec}’ 가 남았다`);
+    }
+  }
+  const adm = paths(await views(ADMIN));
+  for (const [label, stored] of INVIS_ROWS) {
+    assert.ok(adm['전산실 places'].includes(JSON.stringify(stored).slice(1, -1)), `관리자는 정리한 글: ${JSON.stringify(label)} → ${stored}`);
+  }
 });
 
 test('[r6 제안] 비관리자 판본의 구조 — 예전 경로(미배치 이름 · link.name · restore 이름)가 보던 칸은 키째 없다(대조: 관리자에게는 있다)', async () => {

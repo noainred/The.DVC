@@ -159,7 +159,7 @@ test('⑤ 배선 — 라우트는 renderRoomXlsx(+끊김 신호)만 · 워커 �
   assert.match(w, /serveXlsxWorker\(parentPort, buildRoomXlsxPayload\)/);
   const mod = strip(fs.readFileSync(path.resolve(HERE, '../src/rack/roomXlsx.js'), 'utf8'));
   const imports = [...mod.matchAll(/^import .* from '([^']+)';$/gm)].map((x) => x[1]).sort();
-  assert.deepEqual(imports, ['../util/dayKey.js', '../util/xlsxWorkerRun.js', 'exceljs'], '워커가 싣는 모듈 — 원장 · 설정 · 라우터를 열지 않는다');
+  assert.deepEqual(imports, ['../util/cutUnits.js', '../util/dayKey.js', '../util/xlsxWorkerRun.js', 'exceljs'], '워커가 싣는 모듈 — 원장 · 설정 · 라우터를 열지 않는다(48회차: 시트 이름 자르기는 의존 없는 util/cutUnits.js)');
   assert.match(mod, /payload: \{ view: xlsxViewOf\(view\), stamp: todayStamp\(\) \}/, '워커에는 줄인 보기와 메인의 날짜를 넘긴다');
 });
 

@@ -198,6 +198,16 @@ export function confirmFocusStep(confirm, back) {
  * @param {object} [style]  단추 기본 모양 — 주면 잠금일 때 흐림 · 금지 커서를 얹어 style 로 함께 돌려준다
  * @returns {{ 'aria-disabled'?: true, onClick: Function | undefined, style?: object }}
  */
+/**
+ * 랙 종류 창의 단추 글 — 48회차 R48W-1(재현 · 11-26 부터): 창은 '이 창이 보낸 저장이 가는 중'(saving)만 알아, 지우기가 가는 동안 '추가' 단추가 '추가 중…' 이었다
+ * (같은 이름이 이름 칸에 남아 있으면 지우는 중에 다시 추가하는 것처럼 보였다). 창이 누른 단추(`acting` — { kind: 'add' } · { kind: 'remove', id })를 기억해 그 단추만 '…중' 으로.
+ */
+export function typeButtonText(kind, { busy = false, saving = false, acting = null, id = null } = {}) {
+  const mine = !!saving && !!acting && acting.kind === kind && (kind !== 'remove' || acting.id === id);
+  if (kind === 'add') return mine ? '추가 중…' : busy ? '앞 저장을 기다리는 중…' : '추가';
+  return mine ? '지우는 중…' : '지우기';
+}
+
 export function lockedButtonProps(locked, onClick, style) {
   const p = locked ? { 'aria-disabled': true, onClick: undefined } : { onClick };
   if (style !== undefined) p.style = locked ? { ...style, opacity: 0.5, cursor: 'not-allowed' } : style;
@@ -389,10 +399,12 @@ export function matchUnplaced(u, q) {
 export function defaultLabelOf(u) {
   const name = String(u?.name || '').trim();
   if (!name) return '';
+  // 판정은 폭 · 보이지 않는 글자를 접은 눈으로(48회차 R48S-1 — 등록부 이름 '10.20<U+200B>.30.71' · '１０.２０.３０.７１' 은 눈에 주소인데 그대로 채워졌다).
+  const eye = serialFold(name).trim();
   // IPv4 리터럴(포트 포함) 또는 IPv6 리터럴(콜론 2개 이상 · 대괄호 · 포트 포함)만 — 16진 글자와 점으로 된 호스트 이름('ad01.dc1')은 이름이다(1회차 반증 C-4).
-  if (/^\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?$/.test(name)) return '';
-  if (name.length <= 64 && /^\[?[0-9a-f:.]+\]?(:\d{1,5})?$/i.test(name) && name.split(':').length > 2) return '';
-  if (u?.serviceTag && name.toLowerCase() === String(u.serviceTag).trim().toLowerCase()) return '';
+  if (/^\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?$/.test(eye)) return '';
+  if (eye.length <= 64 && /^\[?[0-9a-f:.]+\]?(:\d{1,5})?$/i.test(eye) && eye.split(':').length > 2) return '';
+  if (u?.serviceTag && eye === serialFold(u.serviceTag).trim()) return '';
   return name;
 }
 

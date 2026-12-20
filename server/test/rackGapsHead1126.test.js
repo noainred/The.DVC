@@ -152,7 +152,9 @@ test('탐침 H08~H11: 색인을 열 때 못 채웠으면 원장 훑기로 판정
 });
 
 test('탐침 H17 · H28 · H31~H34: 이름 정리 문자 집합 · 엑셀 후면 줄의 추가 시리얼 · textMask 순수 판정', async () => {
-  assert.equal(L.cleanText('ab‮cd​ef\u0085', 20), 'ab cd ef', 'H17');
+  // 48회차 R48S-1: 보이지 않는 글자는 지우고(가림 판정의 dropInvisible 과 같은 눈) 탭 · 줄바꿈류(NEL 포함)만 공백으로
+  assert.equal(L.cleanText('ab\u202ecd\u200bef\u0085', 20), 'abcdef', 'H17');
+  assert.equal(L.cleanText('ab\u202ecd\u200bef\u0085gh', 20), 'abcdef gh', 'H17 — 줄바꿈류는 공백');
   const view = { corp: { name: 'c' }, site: { name: 's' }, room: { name: 'X' },
     racks: [{ id: 'r', name: 'R', heightU: 4, pduA: 0, pduB: 0, totals: { usePct: 0, usedU: 0, devices: 1 } }],
     places: [{ rackId: 'r', face: 'rear', uStart: 1, uSize: 1, label: 'REAR', model: 'M', serial: 'S1', extraSerials: ['EX-REAR-9'] }] };

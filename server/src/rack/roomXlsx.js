@@ -10,18 +10,27 @@
 import ExcelJS from 'exceljs';
 import { todayStamp } from '../util/dayKey.js';
 import { runXlsxWorker } from '../util/xlsxWorkerRun.js';
+import { cutUnits } from '../util/cutUnits.js';
 
 /**
  * 엑셀 시트 이름 — 금지 글자(\\ / ? * [ ] :) · 앞뒤 작은따옴표 · 예약어 'History' 를 피하고 31자로 자른다(반증 F2 — 그런 전산실 이름이면 내보내기가 500 이었다).
  */
+const sheetEdge = (c) => c === "'" || /\s/u.test(c);
+/** 앞뒤의 작은따옴표 · 공백을 함께 걷는다(엑셀은 시트 이름의 처음 · 끝 글자가 작은따옴표면 거부한다). */
+export function trimSheetEdges(s) {
+  let a = 0; let b = s.length;
+  while (a < b && sheetEdge(s[a])) a += 1;
+  while (b > a && sheetEdge(s[b - 1])) b -= 1;
+  return s.slice(a, b);
+}
 export function sheetNameOf(name) {
-  let s = String(name || '').replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31);
-  while (s.startsWith("'")) s = s.slice(1);
-  while (s.endsWith("'")) s = s.slice(0, -1);
-  s = s.trim();
+  // 48회차 R48L-1(재현): 31자로 자른 자리가 서로게이트 쌍 가운데면 엑셀 탭에 '�' 가 나왔다(원장 · 화면은 이모지 그대로) — 자르기는 `util/cutUnits.js`(워커가 싣는 모듈 목록 — 의존 없는 모듈) 로.
+  // 48회차 R48L-3(L 재현 · 11-20 부터): 따옴표를 뺀 **뒤에** 공백을 다듬어, 자른 끝이 "' "(따옴표 + 공백)이면 끝에 따옴표가 남았다 — exceljs 가 던져 엑셀이 500.
+  //   앞뒤의 따옴표 · 공백을 함께 걷는다(어느 쪽이 먼저 와도 · 둘이 섞여도).
+  let s = trimSheetEdges(cutUnits(trimSheetEdges(String(name || '').replace(/[\\/?*[\]:]/g, ' ')), 31));
   if (!s) s = '전산실';
   if (s.toLowerCase() === 'history') s = `전산실 ${s}`;
-  return s.slice(0, 31);
+  return cutUnits(s, 31);
 }
 
 const fmtU = (p) => `U${p.uStart}${p.uSize > 1 ? `–${p.uStart + p.uSize - 1}` : ''}`;
@@ -40,14 +49,14 @@ export function sheetNamesOf(roomName, rackCount, per = RACKS_PER_SHEET) {
   const out = [];
   for (let k = 0; k < n; k += 1) {
     const tail = ` ${k * per + 1}-${Math.min(rackCount, (k + 1) * per)}`;
-    out.push(sheetNameOf(`${sheetNameOf(roomName).slice(0, 31 - tail.length).trim()}${tail}`));
+    out.push(sheetNameOf(`${cutUnits(sheetNameOf(roomName), 31 - tail.length).trim()}${tail}`));
   }
   return out;
 }
 const yieldTurn = () => new Promise((r) => setImmediate(r));
 
 // 19회차 반증 W19-1(재현): 실서비스 화면은 데모(mock) 자료에 '데모' 배지를 다는데 엑셀은 같은 장비를 실제 장비처럼 적었다(포탈 밖으로 나가는 산출물) —
-//   응답과 같은 표시(`withDemoMarks` 의 demo)를 칸에 적는다. mock 이면 표시가 없다(원장 전부가 데모 — 화면과 같다).
+//   응답과 같은 표시(`applyDemoMarks` 의 demo)를 칸에 적는다. mock 이면 표시가 없다(원장 전부가 데모 — 화면과 같다).
 const DEMO_CELL = ' (데모)';
 const demoNoteOf = (view) => {
   const n = (view.places || []).filter((p) => p.demo).length + (view.racks || []).filter((r) => r.demo).length;

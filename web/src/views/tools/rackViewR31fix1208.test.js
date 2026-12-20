@@ -83,7 +83,7 @@ describe('R31W-1: 창 단추 — 바쁘면 초점이 남는 잠금, 아니면 �
     const types = [{ id: 't1', name: '서버 랙 42U', heightU: 42 }];
     const busy = renderToStaticMarkup(h(TypesModal, { types, onClose: noop, onAdd: noop, onRemove: noop, busy: true, saving: true, error: '' }));
     expect(locked(buttonTag(busy, '지우기'))).toBe(true);
-    expect(locked(buttonTag(busy, '추가 중…'))).toBe(true);
+    expect(locked(buttonTag(busy, '앞 저장을 기다리는 중…'))).toBe(true);   // 48회차 R48W-1: 누른 단추를 모르면 '추가 중…' 이라 단정하지 않는다(그린 창은 누르기 전)
     const idle = renderToStaticMarkup(h(TypesModal, { types, onClose: noop, onAdd: noop, onRemove: noop, busy: false, saving: false, error: '' }));
     expect(open(buttonTag(idle, '지우기'))).toBe(true);
     expect(locked(buttonTag(idle, '추가'))).toBe(true);   // 처음 이름 칸은 비어 있다
@@ -126,7 +126,7 @@ describe('R31W-1: 배선 — disabled 는 잠그는 동안 누를 일이 없는 
       '{...lockedButtonProps(busy || !v.trim(), () => onSave(v), btnPri)}>',
       '{...lockedButtonProps(busy, restore, { ...btnPri, background: \'var(--red)\', borderColor: \'var(--red)\', color: \'#ffffff\' })}>{busy ? \'되돌리는 중…\' : \'되돌리기 확인\'}</button>',
       '{...lockedButtonProps(!!exporting, exportXlsx, btn)}',
-      "{...lockedButtonProps(busy || !name.trim(), () => onAdd(name, h).then((ok) => { if (ok) setName(''); }), btnPri)}>",
+      "{...lockedButtonProps(busy || !name.trim(), () => act({ kind: 'add' }, () => onAdd(name, h)).then((ok) => { if (ok) setName(''); }), btnPri)}>",   // 48회차 R48W-1
     ]) expect(TOOL).toContain(s);
     expect(TOOL.split('{...lockedButtonProps(busy, () => onSave(f, f0), btnPri)}>{saveText(busy, saving)}</button>')).toHaveLength(3);   // 장비 · 랙 저장 둘
   });
@@ -158,7 +158,7 @@ describe('R31W-2: 랙 종류 표 — 감싸기 · 긴 이름 줄 바꿈 · 지�
     expect(TOOL).not.toMatch(/nameRef/);
     expect(TOOL).toContain('<div data-focus-rescue="rk-type-name" ');
     expect(TOOL).toContain('<input id="rk-type-name" style={sel} value={name}');
-    expect(TOOL).toContain('{...lockedButtonProps(busy, () => onRemove(t.id), btn)}>지우기</button>');
+    expect(TOOL).toContain("{...lockedButtonProps(busy, () => act({ kind: 'remove', id: t.id }, () => onRemove(t.id)), btn)}>{typeButtonText('remove', { busy, saving, acting, id: t.id })}</button>");   // 48회차 R48W-1: 누른 단추를 기억(act) · 글은 typeButtonText
     expect(TOOL).toContain("을(를) 지울까요?`)) return false; const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }} />");
   });
 });

@@ -82,7 +82,7 @@ export function fleetAndMaterialServers() {
  * 서버 목록을 만든 재료 가운데 **다 읽지 못한 것**(20회차 반증 R20S-1~4 — 재현 · 그 전부터 / 19회차 S19-1 이 iDRAC 등록부만 막은 남은 틈).
  * `fleetServers` · `fleetAndMaterialServers` 는 재료를 못 읽어도 던지지 않고 빈 · 줄어든 목록을 돌려준다 — 그 목록으로 '찾지 못함(연결 안 됨)' · '미배치 0' ·
  *   '지금 등록부에 없음(지울 후보)' 을 단정하면 못 읽은 값을 없음으로 답한다(루트 CLAUDE.md '못 읽은 값은 0 이 아니다').
- * 판정은 이 함수 하나 — 전산실 조회의 연결 · 미배치(`routes/api/rack.js roomViewOf`), 기록 관리(mask-seen · mask.forget · `forgetMaterial`)가 같이 쓴다.
+ * 판정은 이 함수 하나 — 전산실 조회의 연결 · 미배치(`routes/api/rack.js roomReadOf`), 기록 관리(mask-seen · mask.forget · `forgetMaterial`)가 같이 쓴다.
  *  · `material: true` = 목록에 **들어갈 서버**를 바꾸는 재료 — iDRAC 등록부 · 수집 서버 목록 · 기동 뒤 아직 받지 못한 엣지 서버 목록.
  *    가림 재료(주소 · 태그)의 '지금 값' 이 이것에 달렸다(기록 관리가 지금 값을 지울 후보로 내놓으면 지운 뒤 그 값이 든 이름이 조회 계정에 원문으로 나갔다 — R20S-4 재현).
  *  · `material: false` = 서버의 **법인**을 정하는 재료 — iDRAC 스캔 대역 · 법인 목록 · vCenter 할당 · vCenter 첫 수집 전(호스트 → vCenter 매핑).

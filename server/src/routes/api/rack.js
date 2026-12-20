@@ -295,7 +295,8 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
   };
   // 그 행 · 그 장비의 시리얼(own)과 함대 · 법인 색인을 **한 번에** 훑는다(따로 훑으면 짧은 own 이 다른 장비의 긴 시리얼을 깨뜨려 꼬리가 남는다 — 3회차 점검 정확성 1).
   const tagsOut = (t, own) => (showSerial ? t : stripTags(t, own && own.length ? tagIndexOf(realTags(own)) : null, ...tagIdxs));
-  // 판정 앞에서 보이지 않는 글자를 지운다(4회차 점검 보안 4 — '10.20<U+FE0F>.31.5' 는 화면에 주소로 보이는데 판정은 비켜 갔다. 새 입력은 cleanText 가 이미 지운다).
+  // 판정 앞에서 보이지 않는 글자를 지운다(4회차 점검 보안 4 — '10.20<U+FE0F>.31.5' 는 화면에 주소로 보이는데 판정은 비켜 갔다). 새 입력은 cleanText 가 같은 글자를 지운다 —
+  //   48회차 R48S-1 전에는 공백으로 바꿔 저장해 그 전에 저장된 '10.20 .30.71' 꼴은 그대로 보인다(가림 집계 altIp 가 센다).
   const text = (s0, own) => { const s = foldWidth(dropInvisible(s0)); return typeof s !== 'string' || !s ? s : tagsOut(addr(s), own); };
   return {
     admin: false, showSerial: !!showSerial, match, text,
@@ -431,6 +432,9 @@ export function _setDupIdsSpanForTest(fn = null) { _dupIdsSpanForTest = fn; }
 export function _setBeforeDupTotalsForTest(fn = null) { _beforeDupTotalsForTest = fn; }
 /** 시험 전용 — 흡수(가림 색인)와 원장 읽기 사이에 끼울 일(끼어드는 쓰기의 순서를 고정한다). 없으면 null. */
 export function _setAfterViewerForTest(fn = null) { _afterViewerForTest = fn; }
+let _beforeProjectForTest = null;
+/** 시험 전용 — 전산실 조회의 한 시점 읽기가 끝나고 투영을 시작하기 바로 앞에 끼울 일(그 틈의 쓰기가 다시 읽기 · 503 을 부르지 않는지 — 48회차 R48L-2). 없으면 null. */
+export function _setBeforeProjectForTest(fn = null) { _beforeProjectForTest = fn; }
 let _beforeDemoMarksForTest = null;
 /** 시험 전용 — 전산실 · 목록 응답의 데모 표시를 읽기 직전(21회차: 표시도 한 시점 읽기 안에서 읽는다 · 목록이면 인자 'tree', 전산실이면 그 응답). */
 export function _setBeforeDemoMarksForTest(fn = null) { _beforeDemoMarksForTest = fn; }
@@ -558,10 +562,16 @@ async function roomView(req, roomId) {
   const corpId = await readableRoomCorp(req, roomId, acc);
   if (!corpId) return null;
   // 데모 표시도 같은 한 시점 안에서(21회차 — 원장 번호 확인 뒤에 따로 읽으면 그 사이 쓰기로 장비 내용과 표시가 다른 시점일 수 있었다 · 반증 추정 → 구조로 닫음)
-  return stableRead(req, async (v) => { const out = await roomViewOf(req, roomId, corpId, acc, v); return out ? withDemoMarks(out) : out; }, [corpId]);
+  // 48회차 R48L-2(L 재측정 — 첫 고침의 부작용): 한 시점 확인(`stableRead`)은 **읽기**만 덮는다. 투영 · 가림(`roomProjectOf`)은 그 읽기가 잡아 둔 자료만 쓰므로
+  //   표식 확인 **뒤에** 조각 양보하며 돈다 — 첫 고침은 투영 안에서 양보해 범위 계정의 읽기 구간이 4~5초로 늘었고, 그 사이 같은 법인 쓰기 한 번이면 처음부터 다시 읽어
+  //   쓰기 5초 간격에서 조회가 5/5 503(`ledgerBusy`)이었다(고치기 전 2/5 · 투영이 한 덩어리라 쓰기가 끼지 못했다).
+  const got = await stableRead(req, (v) => roomReadOf(req, roomId, corpId, v), [corpId]);
+  if (got && _beforeProjectForTest) await _beforeProjectForTest(got);
+  return got ? roomProjectOf(got, corpId, acc) : null;
 }
-async function roomViewOf(req, roomId, corpId, acc, v) {
-  const { admin, showSerial } = v;
+/** 전산실 조회의 읽기 단계 — 원장 · 시리얼 색인 · 상대 위치 · 데모 표시를 한 시점(`stableRead`) 안에서 읽어 그대로 돌려준다(투영하지 않는다 · 다시 불려도 해가 없다). */
+async function roomReadOf(req, roomId, corpId, v) {
+  const { admin } = v;
   // 1회차 점검 S1: 표시 이름(label)과 그 이름으로 만든 이력 글에도 주소 · 태그 가림.
   // 2026-11-27: 응답은 칸 목록으로(`rack/project.js`) — 메모는 관리자만, 나머지 자유 글(모델 · 랙의 이름 · 줄 · 용도 · 전산실 · 데이터센터 이름)은 전부 가림을 거친다.
   const mask = await v.forCorp(corpId);
@@ -596,7 +606,22 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
     if (_beforeDupTotalsForTest) await _beforeDupTotalsForTest();
     for (const [id, d] of dupIds) { d.total = await shared.totalAsync(id, dp); await dp(); }
   }
-  const places = data.places.map((p) => {
+  // 데모 표시도 이 한 시점 안에서 읽는다(21회차) — 붙이는 것은 투영 뒤(`applyDemoMarks`).
+  const demo = await readDemoMarks(roomId, data);
+  return { v, mask, byKey, list, gaps, regBad, data, placedKeys, serverDups, dupIds, dupWhere, demo };
+}
+/**
+ * 전산실 조회의 투영 단계 — 읽기 단계(`roomReadOf`)가 잡아 둔 자료만 쓴다(원장 · 등록부 · 데모 표시를 다시 읽지 않는다).
+ * 48회차 R48L-2(재현 — 32회차 '남긴 것' 의 추정 정정): 투영 · 가림 루프에 양보가 없어 상한 전산실(랙 400 × 120 · 긴 글)에서 범위 조회 계정 응답 하나가
+ *   루프를 4.2~4.8초 붙잡았다(32회차는 1.5초로 외삽 — 정지는 대수만이 아니라 글 길이에 크게 좌우된다). 장비 · 랙마다 조각 양보한다 — 읽은 자료만 쓰므로 양보 사이의
+ *   쓰기가 이 응답을 바꾸지 못하고, 한 시점 확인(`stableRead`)의 구간에도 들지 않는다(그 구간 안에서 양보하면 다시 읽기 · 503 이 늘었다 — 위 `roomView`).
+ */
+async function roomProjectOf(got, corpId, acc) {
+  const { v, mask, byKey, list, gaps, regBad, data, placedKeys, serverDups, dupIds, dupWhere, demo } = got;
+  const { admin, showSerial } = v;
+  const pp = createYielder(15);
+  const places = [];
+  for (const p of data.places) {
     // 9회차 R9C-3 · 10회차 R10L-1: 서버 장비 둘 이상의 주 시리얼이 같으면 어느 쪽도 잇지 않고 '중복'(dup — 둘 다 같은 등록 서버에 이어져 어느 쪽이 맞는지 알 수 없다 · 반증 F7).
     //   상대가 추가 시리얼 · 서버 아닌 장비뿐이면 잇되(예전처럼) 관리자 판본에 겹침과 상대 위치를 싣는다(`serialDupWith` — 겹친 장비 **양쪽** 모두). 새 쓰기는 `serialClash` 가 막는다.
     const dup = p.kind === 'server' && !!p.serialKey && serverDups.has(p.serialKey);
@@ -607,13 +632,15 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
       out.serialDupWith = ids.map((id) => dupWhere.get(id)).filter(Boolean).sort(DUP_ORDER.compare);   // U2 가 U10 앞에
       if (total > SERIAL_DUP_SHOW) out.serialDupMore = total - SERIAL_DUP_SHOW;
     }
-    return out;
-  });
+    places.push(out);
+    await pp();
+  }
   const placesByRack = new Map();
   for (const p of places) { if (!placesByRack.has(p.rackId)) placesByRack.set(p.rackId, []); placesByRack.get(p.rackId).push(p); }
   // 점검 C3(재현): 예전엔 후면 전용 장비를 걸러 전력 · 무게 · 대수 합에서 통째로 빠졌다(부분 합이 '몇 대 중 몇 대' 없이 전체처럼 보였다).
   //   rackTotals 가 앞 · 뒤가 같은 U 면 한 번만 세므로 그대로 넘긴다.
-  const racks = data.racks.map((r) => ({ ...projectRack(r, mask), totals: rackTotals(r, placesByRack.get(r.id) || []) }));
+  const racks = [];
+  for (const r of data.racks) { racks.push({ ...projectRack(r, mask), totals: rackTotals(r, placesByRack.get(r.id) || []) }); await pp(); }
   // 미배치 = 이 법인 서버 중 원장 어디에도(이 법인 전 데이터센터) 서비스 태그가 없는 것.
   const unplacedAll = list.filter((x) => x.key && !placedKeys.has(x.key));
   // 목록(등록부 서버 이름 · 호스트 이름 · 태그)은 **관리자에게만** 싣는다 — 놓을 수 있는 계정만 쓰는 목록이고 등록부 이름은 조회 계정에 싣지 않는다(결정 6). 그 밖에는 대수만.
@@ -624,7 +651,7 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   })) : [];
   const noTag = regBad ? null : list.filter((x) => !x.key).length;   // 태그를 못 읽었거나 자리표시 값인 서버(등록부를 못 읽었으면 null — 세지 못함)
   const corp = listDatacenters().find((d) => String(d.id) === corpId);
-  return {
+  return applyDemoMarks({
     ok: true,
     corp: { id: corpId, name: corp?.name || corpId },
     site: projectSite(data.site, mask), room: projectRoom(data.room, mask), rev: data.room.rev,
@@ -635,7 +662,7 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
     canEdit: canWrite(acc, corpId),
     serialsHidden: !showSerial,
     limits: LIMITS,
-  };
+  }, demo);
 }
 
 // ───────────────────────── 엑셀 내보내기(사용자 엑셀 실장도와 같은 꼴) ─────────────────────────
@@ -864,8 +891,14 @@ async function runOp(req, res) {
 
 // ───────────────────────── 가림 집계(관리자 · 읽기 전용) ─────────────────────────
 
-/** 구분자를 바꿔 적은 IPv4('ip-10-20-30-4' · '10 20 30 4' · '10,20,30,4') — 지금 가림은 잡지 않는다(집계의 '폭을 넓히면' 칸에만 쓴다). */
+/**
+ * 구분자를 바꿔 적은 IPv4('ip-10-20-30-4' · '10 20 30 4' · '10,20,30,4' · 점 둘레에 공백 '10.20 .30.71') — 지금 가림은 잡지 않는다(집계의 '폭을 넓히면' 칸에만 쓴다).
+ * 48회차 R48S-1: 그 전의 정리는 보이지 않는 글자를 공백으로 저장했다(등록부 이름 '10.20<U+200B>.30.71' → '10.20 .30.71') — 이미 저장된 그 꼴을 관리자가 찾게 센다.
+ * 점만 쓴 IPv4 는 세지 않는다(지금 가림이 잡는다 — 그 갈래는 여기 오지 않는다).
+ */
 const ALT_IP = /(?<![0-9])(?:\d{1,3}[-_ ,]){3}\d{1,3}(?![0-9])/;
+const SPACED_DOT_IP = /(?<![0-9])\d{1,3}(?: ?\. ?\d{1,3}){3}(?![0-9])/g;   // 구분자는 모두 점 · 점 앞뒤에 공백 한 칸까지('fw 1.2.3 12U' 는 아니다)
+const altIpLike = (c) => { if (ALT_IP.test(c)) return true; for (const m of c.matchAll(SPACED_DOT_IP)) if (m[0].includes(' ')) return true; return false; };
 export const CENSUS_SAMPLE_MAX = 300;
 const CENSUS_FIELDS = Object.freeze(['label', 'model', 'rackName', 'rackRow', 'rackRole', 'roomName', 'siteName']);
 /**
@@ -923,7 +956,7 @@ async function maskCensus(req, corpIds) {
       else {
         if (tagMask.name(c, x.own) !== c) { f.tag += 1; hits.push('tag'); }
         if (replaceNeedles(c, labelIdx, '\u0000') !== c) { f.firstLabel += 1; hits.push('firstLabel'); }
-        if (c.length <= 300 && ALT_IP.test(c)) { f.altIp += 1; hits.push('altIp'); }
+        if (c.length <= 300 && altIpLike(c)) { f.altIp += 1; hits.push('altIp'); }
       }
       if (hits.length) { if (samples.length < CENSUS_SAMPLE_MAX) samples.push({ corpId, field: x.field, where: x.where, text: x.text, hits }); else sampleOmitted += 1; }
     }
@@ -962,12 +995,14 @@ function withTreeDemo(body, m) {
  * 실서비스 전산실 응답의 데모(mock) 표시(demo: true) — 반증 2차 N1(장비) · 19회차 L19-1(랙 · 전산실 · 데이터센터): 안내가 대수만 알려 어느 것이 데모인지 알 수 없었다.
  * 응답 객체를 바꾸지 않고 새로 만든다(조회 캐시를 더럽히지 않게). mock 이면 그대로(전부 데모) · 못 읽으면 그대로(조회를 막지 않는다). 엑셀도 이것을 거친다(W19-1).
  */
-async function withDemoMarks(v) {
-  if (isMockMode()) return v;
-  if (_beforeDemoMarksForTest) await _beforeDemoMarksForTest(v);
-  let m;
-  try { m = await R.demoMarksInRoom(v.room?.id); } catch (e) { console.warn(`[rack] 데모 표시를 읽지 못했습니다: ${e?.message || e}`); return v; }
-  if (!m.places.size && !m.racks.size && !m.room && !m.site) return v;
+async function readDemoMarks(roomId, data) {
+  if (isMockMode()) return null;
+  if (_beforeDemoMarksForTest) await _beforeDemoMarksForTest(data);   // 읽기 단계의 원장 자료(places · racks · room · site)
+  try { return await R.demoMarksInRoom(roomId); } catch (e) { console.warn(`[rack] 데모 표시를 읽지 못했습니다: ${e?.message || e}`); return null; }
+}
+/** 읽어 둔 데모 표시(`readDemoMarks`)를 응답에 붙인다 — 응답 객체를 바꾸지 않고 새로 만든다. 표시가 없으면(못 읽음 · mock) 그대로. */
+function applyDemoMarks(v, m) {
+  if (!m || (!m.places.size && !m.racks.size && !m.room && !m.site)) return v;
   return {
     ...v,
     site: m.site ? { ...v.site, demo: true } : v.site,

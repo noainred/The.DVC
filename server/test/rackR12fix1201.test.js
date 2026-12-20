@@ -197,10 +197,12 @@ test('X12-2 배선: 조회 경로(목록 · 전산실 · 엑셀 · 판 목록 ·
   const reg = src.slice(src.indexOf('export function registerRack('));
   assert.equal(reg.split('viewerOf(').length - 1, 0, 'registerRack 안에서 viewerOf 직접 호출 없음');
   assert.equal(reg.split('stableRead(req').length - 1, 3, '목록 · 판 목록 · 판 상세');
-  const room = src.slice(src.indexOf('async function roomView('), src.indexOf('async function roomViewOf('));
-  // 21회차: 데모 표시도 같은 한 시점 읽기 안에서(roomViewOf 결과에 withDemoMarks 를 콜백 안에서 붙인다 — 라우트 밖에서 따로 읽지 않는다)
-  assert.ok(room.includes('return stableRead(req, async (v) => { const out = await roomViewOf(req, roomId, corpId, acc, v); return out ? withDemoMarks(out) : out; }, [corpId]);'), room);
-  assert.equal(reg.split('withDemoMarks(').length - 1, 0, '21회차: 라우트가 데모 표시를 stableRead 밖에서 따로 읽지 않는다');
+  const room = src.slice(src.indexOf('async function roomView('), src.indexOf('async function roomReadOf('));
+  // 21회차: 데모 표시도 같은 한 시점 읽기 안에서 — 48회차 R48L-2: 한 시점 확인은 읽기 단계(roomReadOf)만 덮고, 그 단계가 표시를 읽어 투영 뒤에 붙인다(applyDemoMarks)
+  assert.ok(room.includes('const got = await stableRead(req, (v) => roomReadOf(req, roomId, corpId, v), [corpId]);'), room);
+  assert.ok(src.slice(src.indexOf('async function roomReadOf('), src.indexOf('async function roomProjectOf(')).includes('const demo = await readDemoMarks(roomId, data);'), '데모 표시는 읽기 단계');
+  assert.equal(src.split('readDemoMarks(').length - 1, 2, '정의 하나 · 읽기 단계 하나(라우트가 따로 읽지 않는다)');
+  assert.equal(reg.split('readDemoMarks(').length - 1, 0, '21회차: 라우트가 데모 표시를 stableRead 밖에서 따로 읽지 않는다');
   const sr = src.slice(src.indexOf('async function stableRead('), src.indexOf('async function stableRead(') + 900);
   // 13회차 L13-1: 표식은 흡수 차례가 등록부를 읽기 바로 앞에서(v.ledger) · 없으면 차례를 기다리기 전(pre) · 읽은 법인만 비교
   //   16회차 K16-1: 관리자 판본도 비교한다 — 표식은 흡수 뒤 · 읽기 바로 앞(행동은 rackR16fix1202 K16-1 · rackR15fix1202 X15-1)
@@ -231,7 +233,7 @@ test('P12-1: smallestN = sort().slice(0, n)(무작위 3,000회) · 상대 정렬
     assert.deepEqual(RT.smallestN(set, n), [...set].sort().slice(0, n));
   }
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
-  const rv = src.slice(src.indexOf('async function roomViewOf('), src.indexOf('export function sheetNameOf('));
+  const rv = src.slice(src.indexOf('async function roomReadOf('), src.indexOf('export { sheetNameOf'));   // 48회차: 읽기 · 투영 두 단계 모두
   assert.ok(!rv.includes('localeCompare'), '전산실 조회에 localeCompare 없음');
   assert.ok(rv.includes('.sort(DUP_ORDER.compare)') && rv.includes('shared.idsOf(p.id, SERIAL_DUP_SHOW)'));   // 15회차 X15-1: 상대 id 는 양보 앞(동기)
   assert.ok(!/\]\.sort\(\)\]/.test(rv) && !rv.includes('get(p.id)].sort()'), '상대 id 전부 정렬 없음');

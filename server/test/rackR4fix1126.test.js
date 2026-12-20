@@ -103,7 +103,8 @@ test('3: 이름 정리 — 변형 선택자 · 태그 문자 · 결합 자소 �
     assert.equal(L.dropInvisible(`10.20${ch}.31.5`), '10.20.31.5', `U+${cp.toString(16)} dropInvisible`);
   }
   for (const keep of ['가상화서버 #2 (12U)', 'café – naïve', '日本語 ラック', 'Ω≈ç√ 100%', 'a b', 'emoji 😀 ok']) assert.equal(L.cleanText(keep, 64), keep);
-  assert.equal(L.cleanText('A\ud83dB', 64), 'A B', '짝 잃은 앞 반쪽'); assert.equal(L.cleanText('A\ude00B', 64), 'A B', '짝 잃은 뒤 반쪽');
+  // 48회차 R48S-1: 짝 잃은 반쪽도 가림 판정(dropInvisible)처럼 지운다(예전엔 공백)
+  assert.equal(L.cleanText('A\ud83dB', 64), 'AB', '짝 잃은 앞 반쪽'); assert.equal(L.cleanText('A\ude00B', 64), 'AB', '짝 잃은 뒤 반쪽');
   assert.equal(L.dropInvisible(null), null); assert.equal(L.dropInvisible(5), 5);
   // 고정점: 한 번 정리한 이름을 다시 정리해도 같다(다시 저장이 '바뀐 것' 으로 판정되지 않는다)
   let seed = 4; const rnd = (n) => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };

@@ -18,7 +18,7 @@ import { useFocusRescue, openerOf, restoreFocusAfterClose } from './rackFocus.js
 import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
-  diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
+  diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText,
 } from './rackView.js';
@@ -396,6 +396,9 @@ export function NameModal({ title, init = '', extra = null, onClose, onSave, onR
 
 export function TypesModal({ types, onClose, onAdd, onRemove, busy, saving, error }) {
   const [name, setName] = useState(''); const [h, setH] = useState('42');
+  // 48회차 R48W-1: 이 창이 누른 단추 — 가는 동안 그 단추만 '…중'(`rackView.js typeButtonText`) · 끝나면(취소 · 실패 포함) 지운다.
+  const [acting, setActing] = useState(null);
+  const act = (a, fn) => { setActing(a); return new Promise((res) => { res(fn()); }).finally(() => setActing(null)); };   // fn 은 누른 그 자리에서(동기) 부른다
   // 31회차 R31W-1 → 32회차 R32W-3: 지운 줄의 단추가 사라져 초점이 빠지면 이름 칸으로 — 예전엔 지운 뒤 **조건 없이** 이름 칸으로 옮겨 그 사이 사용자가 옮긴 초점을 빼앗았다.
   //   이제 공용 규칙(rackFocus.js — 초점이 body 로 빠졌을 때만)이 맡고, 이 창은 복구 자리 값으로 이름 칸 id 를 준다.
   // 31회차 R31W-2(그 전부터): 표를 감싸지 않아 400px 에서 '지우기' 가 창 밖으로 잘리고(본문은 overflowX hidden — 밀어 볼 수도 없다), 1440 에서도 긴 이름(64자)이
@@ -407,14 +410,14 @@ export function TypesModal({ types, onClose, onAdd, onRemove, busy, saving, erro
           <thead><tr><th style={{ textAlign: 'left' }}>이름</th><th style={{ textAlign: 'right' }}>높이</th><th data-nosort="1" /></tr></thead>
           <tbody>{types.map((t) => (
             <tr key={t.id}><td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{t.name}</td><td style={{ textAlign: 'right', whiteSpace: 'nowrap' }} data-sort={t.heightU}>{t.heightU}U</td>
-              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}><button type="button" {...lockedButtonProps(busy, () => onRemove(t.id), btn)}>지우기</button></td></tr>
+              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}><button type="button" {...lockedButtonProps(busy, () => act({ kind: 'remove', id: t.id }, () => onRemove(t.id)), btn)}>{typeButtonText('remove', { busy, saving, acting, id: t.id })}</button></td></tr>
           ))}</tbody>
         </STable>
         {!types.length ? <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>아직 랙 종류가 없습니다. 랙을 추가할 때 높이를 직접 넣어도 됩니다.</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '2 1 160px' }}><span style={lab}>이름</span><input id="rk-type-name" style={sel} value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 스토리지 랙 40U" autoFocus /></label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 80px' }}><span style={lab}>높이(U)</span><input style={sel} inputMode="numeric" value={h} onChange={(e) => setH(e.target.value)} /></label>
-          <button type="button" {...lockedButtonProps(busy || !name.trim(), () => onAdd(name, h).then((ok) => { if (ok) setName(''); }), btnPri)}>{saving ? '추가 중…' : busy ? '앞 저장을 기다리는 중…' : '추가'}</button>
+          <button type="button" {...lockedButtonProps(busy || !name.trim(), () => act({ kind: 'add' }, () => onAdd(name, h)).then((ok) => { if (ok) setName(''); }), btnPri)}>{typeButtonText('add', { busy, saving, acting })}</button>
         </div>
         {error ? <div role="alert" style={{ fontSize: 12, color: '#fecaca' }}>{error}</div> : null}
       </div>
@@ -1104,9 +1107,11 @@ export default function RackTool() {
         <VersionsModal key={corpId} corpId={corpId} corpName={corp?.name || corpId} isAdmin={!!tree.isAdmin} onClose={closeModal}
           postOp={(body) => wt.current.track({ corp: body?.corpId }, (post) => post(body))}
           onRestored={async (text, forCorp) => {
-            // 되돌리는 동안 창을 닫았거나 법인을 바꿨을 수 있다 — 그 창이 아직 열려 있을 때만 닫고, 그 법인을 보고 있을 때만 알린다.
-            if (modalRef.current === modal) setModal(null);
-            if (forCorp === corpIdRef.current) say('ok', text);
+            // 되돌리는 동안 창을 닫았거나 법인을 바꿨을 수 있다 — 그 법인을 보고 있고 그 창이 아직 열려 있을 때만 닫고 알린다.
+            //   48회차 R48W-3(W 재현 — 11-26 부터): 법인을 바꿔도 창 객체는 같아(내용만 key 로 새로) 앞 법인의 되돌리기 응답이 새 법인의 판 기록 창을 알림 없이 닫았다.
+            const here = spotVisible({ corp: forCorp }, { corp: corpIdRef.current });
+            if (here && modalRef.current === modal) setModal(null);
+            if (here) say('ok', text);
             await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);
           }}
           onFailed={(text, forCorp) => {

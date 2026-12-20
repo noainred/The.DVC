@@ -311,7 +311,7 @@ test('M14-4 배선: 전산실 읽기 권한은 법인을 찾았는지와 무관�
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
   const f = src.slice(src.indexOf('async function readableRoomCorp('), src.indexOf('async function roomView('));
   assert.ok(f.includes('acc = accessOf(req)') && f.includes('const readable = canRead(acc, corpId);') && f.includes('return corpId && readable ? corpId : \'\';'), f);
-  const rv = src.slice(src.indexOf('async function roomView('), src.indexOf('async function roomViewOf('));
+  const rv = src.slice(src.indexOf('async function roomView('), src.indexOf('async function roomReadOf('));   // 48회차: 읽기 단계 이름
   assert.ok(rv.includes('await readableRoomCorp(req, roomId, acc)'), '전산실 조회는 셈한 권한을 넘긴다');
 });
 

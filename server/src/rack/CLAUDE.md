@@ -44,7 +44,7 @@
   잘못 들어간 값은 전체 범위 관리자가 지운다(`mask.forget` · 감사 · 지금 등록부 값은 건너뜀) · 상한(종류마다 20만)과 255자 넘는 주소는 메모리 몫(5만)에만 —
   넘칠 것이면 **넣기 전에** 비우고 그 흡수의 지금 값을 되돌린다(넣는 도중에 비우면 지금 값을 잃는다 — 7회차 P7-1) · 지금 값뿐이거나 목록이 그 종류의 지금 값 전부가 아니면(`complete`) 비우지 않는다 ·
   바뀐 것이 있을 때만 세대 · 못 담으면(`shortBy` — 종류별) 조회 계정 503 을 **색인 빌드 전에**(8회차 N8-1) · 포화 원인은 집계 `material.sources` · 키가 64자 넘는 태그는 재료가 아니다(`tagKeyLength`). 조각 읽기는 행 값 비교(SCAN 금지).
-  재료를 요청 판본 · 범위로 줄이는 최적화 금지. 비교 키는 폭 · 보이지 않는 글자에 무관(`serialKeyOf` · `canonName` · `visName` — 9회차) — 키 함수를 바꾸면 `RACK_META_VERSIONS` 를 올린다. 서버 둘 이상의 주 시리얼이 겹치면 `linkState: 'dup'`(잇지 않는다) · 겹침은 양쪽에 `serialDupWith`(관리자만). 흡수 · 기록 지우기는 **재료 차례 한 줄**(`material.js absorbFleet(null, …)` · `forgetMaterial` — 등록부 · 색인 값은 그 차례 안에서 · 차례 시한 · 기록을 바꾸는 길은 이것뿐 · 11회차 — 끼어들기를 뒤에서 맞추는 장치를 다시 넣지 말 것). 재료 목록은 원격 합치기 **전**(`fleetAndMaterialServers().mat` — 12회차 X12-1 · 입력 판정은 볼 수 있는 서버로 — 13회차 M13-1) · 읽기는 **법인별** 원장 쓰기 번호로 맞춘다(`stableRead` — 관리자 K16-1 · 끊긴 요청은 안 읽음 K17-1 · 조회 계정 표식은 차례 안 · 색인 캐시 13회 · 번호를 안 올리는 쓰기 금지 · 캐시 앞 기록 다시 채우기 14회차).
+  재료를 요청 판본 · 범위로 줄이는 최적화 금지. 비교 키는 폭 · 보이지 않는 글자에 무관(`serialKeyOf` · `canonName` · `visName` — 9회차) — 키 함수를 바꾸면 `RACK_META_VERSIONS` 를 올린다. 서버 둘 이상의 주 시리얼이 겹치면 `linkState: 'dup'`(잇지 않는다) · 겹침은 양쪽에 `serialDupWith`(관리자만). 흡수 · 기록 지우기는 **재료 차례 한 줄**(`material.js absorbFleet(null, …)` · `forgetMaterial` — 등록부 · 색인 값은 그 차례 안에서 · 차례 시한 · 기록을 바꾸는 길은 이것뿐 · 11회차 — 끼어들기를 뒤에서 맞추는 장치를 다시 넣지 말 것). 재료 목록은 원격 합치기 **전**(`fleetAndMaterialServers().mat` — 12회차 X12-1 · 입력 판정은 볼 수 있는 서버로 — 13회차 M13-1) · 읽기는 **법인별** 원장 쓰기 번호로 맞춘다(`stableRead` — 투영은 밖 48회 · 관리자 K16-1 · 끊긴 요청은 안 읽음 K17-1 · 조회 계정 표식은 차례 안 · 색인 캐시 13회 · 번호를 안 올리는 쓰기 금지 · 캐시 앞 기록 다시 채우기 14회차).
   연결 키 · 훑기 중복 판정은 저장된 serial_key 칸이 아니라 `serialKeyOf(serial)` 로 만든다(7회차 C8 — 키 다시 만들기가 실패하면 칸이 옛 키로 남는다).
   **새 칸을 응답에 더하려면** 등급을 적고 `test/rackKeyPaths1127.test.js`(중첩 키 경로 — 목록과 양쪽 대조 · 엣지 서버 자극) · `rackProject1127`(표식)을 함께 고친다. 회귀 `rackMaterial1127` · `rackFix1127` · `rackR6probe*` · `rackR7fix1127` · `rack*Mut1127`.
   변이 검증은 작업 트리가 아니라 **사본**에서(중단된 실행이 작업 트리에 변이를 남긴 일이 있다).
@@ -54,7 +54,7 @@
   인벤토리 태그 + 원장 전 법인의 시리얼 기록 `rack_serial_seen` — 19회차 S19-2). 같은 가림이 표시 이름 · 모델 · 랙/전산실/데이터센터/랙 종류 이름 · 이력 · 판 목록 · 판 글 · 판 차이(이름 · 위치 글)에 닿는다(등록부 서버 이름은 2026-11-27 부터 조회 계정에 싣지 않는다 — 아래). 이력 · 판 행의 `tags` 와 판 차이의 `_tags` 는 응답으로 나가지 않는다(`versionDetail` 이 유일한 출구).
   경계 규칙은 `rack/textMask.js` 머리말: 낱말 경계 = 글자 갈래(라틴 글자 · 숫자 / 그 밖)가 바뀌는 자리 · 6자 미만 키는 낱말 통째(원문에 구분자가 있으면 같은 모양도) · 점 없는 등록 주소는 호스트 이름 낱말 통째.
   글 속 IP 는 라우트의 `hasIpv4` · `hasIpv6`(마디 묶음 · MAC 포함)로 — 다른 화면의 `addressMatcher`(식별자 칸용)를 글에 쓰지 않는다. **자리표시 태그는 가림 재료도 연결 키도 아니다**(`usableTag` — 비 ASCII 값은 예외).
-  이름 정리(`layout.js cleanText`)는 유니코드 속성으로 지우고 가림 판정도 같은 글자를 지운 글로 본다(`dropInvisible`). 바뀐 것이 없는 저장은 rev · 판 · 이력 · 감사를 만들지 않는다(`unchanged: true`).
+  이름 정리(`layout.js cleanText`)는 가림 판정(`dropInvisible`)과 같은 글자를 지운다(탭 · 줄바꿈류는 공백). 바뀐 것이 없는 저장은 rev · 판 · 이력 · 감사를 만들지 않는다(`unchanged: true`).
   화면: **판정은 `web/src/views/tools/rackView.js` 의 순수 함수에 둔다**(`spotVisible` · `lostViewReason` · `modalWithRoom` · `conflictHint` · `nameTarget` · `sameSpot` · `viewAfterLoadFail` · `viewAfterMove` · `changedFields`) — `RackTool.jsx` 안에 판단을 새로 쓰지 않는다
   (컴포넌트는 단위 테스트가 닿지 않는다 — `rackViewR4x1126.test.js` 가 함수와 **배선**을 함께 본다). 창은 연 때의 대상(전산실 · 데이터센터 · 법인)에 쓰고, 늦게 온 응답은 그 자리를 아직 보고 있을 때만 알림 · 선택 이동을 한다.
   '다시 불러오지 못한 화면' 표시는 화면 자료(`staleErr`)에 붙는다. 끌어 놓기는 랙 id 를 항상 보내고, 고치기 창은 달라진 칸만 보낸다.
