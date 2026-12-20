@@ -256,13 +256,16 @@ function HOST_BODY_HAS_ADDR(h) {
   if (isIP(b) || NON_ASCII.test(b)) return true;   // 비 ASCII 값은 자리표시로 보지 않는다(`usableTag` 와 같은 예외)
   return !addrPlaceholder(b);
 }
+const URL_TAB_NL = /[\t\n\r]/g;   // WHATWG URL 이 입력에서 지우는 글자(ASCII 탭 · 줄바꿈) — 52회차
 /** 서버 하나의 주소 재료(정리한 글 · 없으면 ''). */
 export const _hostOfServerForTest = (s) => hostOfServer(s);
 function hostOfServer(s) {
   // 정리한 host 가 비면(공백 · 보이지 않는 글자뿐) id 규칙으로 넘어간다(13회차 M13-4 — 고장 · 악성 엣지가 host ' ' 로 올리면 id 의 FQDN 이 재료에서 빠졌다)
   //   스킴 · 경로 · 포트 · 대괄호를 뗀 주소 몸에 글자 · 숫자가 없어도('https://' · '-' · ':443' · '[]') 주소가 아니다 — id 규칙으로(14회차 M14-2: 13회차 수정은
   //   빈 값만 다뤄 그 값이 그대로 가림 바늘이 되고 id 의 FQDN 이 빠졌다). 몸은 `auth/addressMask.js hostVariants` 와 같은 규칙으로 뗀다.
-  if (typeof s.host === 'string' && s.host) { const h = cleanTag(s.host); if (h && HOST_BODY_HAS_ADDR(h)) return h; }
+  //   52회차: URL 은 탭 · 줄바꿈(U+0009 · 000A · 000D)을 어디서나 지우고 읽는다(WHATWG URL — 수집이 붙는 이름) — 눈(`seenText`)은 그 글자를 정리와 같이 공백으로 보므로
+  //   주소 재료는 URL 처럼 먼저 지운다(R40 무작위 대조가 잡음: 'b_c。ＡＢ<탭>｡example' 이 'b_c。AB ｡example' 로 남아 수집 이름 'b_c.ab.example' 이 변형에서 빠졌다).
+  if (typeof s.host === 'string' && s.host) { const h = cleanTag(s.host.replace(URL_TAB_NL, '')); if (h && HOST_BODY_HAS_ADDR(h)) return h; }
   // host 없이 올라온 원격 서버는 id 가 관리 주소일 수 있다(2회차 점검 6) — 주소처럼 보이는 id(점 · 콜론이 든 것)만 넣는다.
   //   서비스 태그 같은 id 까지 '주소' 로 넣으면 시리얼을 볼 수 있는 계정에게도 그 태그가 가려진다(3회차 점검 5).
   if (s.id != null && /[.:]/.test(String(s.id))) return cleanTag(String(s.id));

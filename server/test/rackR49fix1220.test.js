@@ -43,19 +43,30 @@ const WS = /\p{White_Space}/u;
 const CTRL = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 const ZS = ['\u00a0', '\u1680', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u202f', '\u205f', '\u3000'];
 
-test('R49S-1 ①: 정리는 공백 성질(White_Space) 글자 전부를 ASCII 공백 한 칸으로 — 보이지 않는 글자는 지우고 그 밖의 글자는 (폭 접기 말고) 그대로(전 글자)', () => {
+test('R49S-1 ①: 정리는 공백 성질(White_Space) 글자 전부를 ASCII 공백 한 칸으로 — 보이지 않는 글자는 지우고 그 밖의 글자는 (폭 접기 · 52회차 NFC · 결합 문자 말고) 그대로(전 글자)', () => {
   const spaced = [];
   // 50회차 R50S-1 — 빈 글리프도 공백으로 저장 · 51회차 재설계 — 글자 허용 목록 밖 글자 전부(`layout.js unshownCp` — 독립 표 대조는 rackR51fix1220)
-  const UNSHOWN_NOT_CTRL = (c, ch) => L.unshownCp(c) && !CTRL.test(ch);
+  // 52회차: 결합 문자(\p{M})는 공백이 아니다 — NFC 로 앞 글자와 합치거나(à) 지운다 · 그 밖의 글자는 정준 동치(NFC)로 바꾼 **뒤** 허용 목록을 본다
+  //   (호환 한자 U+F9C4 → U+9F8D · 아스트랄 호환 한자 U+2F800 → U+4E3D '丽' 는 보이는 한자 · U+FA6C → 아스트랄 한자는 공백)
+  const oracle = (x) => [...L.foldWidth(x).normalize('NFC').replace(/\p{M}/gu, '').normalize('NFC')].map((u) => (L.unshownCp(u.codePointAt(0)) ? ' ' : u)).join('');
   for (let c = 0; c <= 0x10ffff; c++) {
     const ch = String.fromCodePoint(c);
     const got = L.cleanText(`a${ch}b`, 20);
-    if (WS.test(ch) || UNSHOWN_NOT_CTRL(c, ch)) { spaced.push(c); assert.ok(got === 'a b', `U+${c.toString(16)} → ${JSON.stringify(got)}`); }
+    if (WS.test(ch)) { spaced.push(c); assert.ok(got === 'a b', `U+${c.toString(16)} → ${JSON.stringify(got)}`); }
     else if (CTRL.test(ch)) assert.ok(got === 'ab', `U+${c.toString(16)} → ${JSON.stringify(got)}`);
-    else assert.ok(got === L.foldWidth(`a${ch}b`), `U+${c.toString(16)} → ${JSON.stringify(got)}`);
+    else {
+      const want = oracle(`a${ch}b`);
+      assert.ok(got === want, `U+${c.toString(16)} → ${JSON.stringify(got)} (기대 ${JSON.stringify(want)})`);
+      if (want === 'a b') spaced.push(c);
+    }
   }
+  assert.equal(L.cleanText('a\u{2F800}b', 20), 'a\u4e3db', '아스트랄 호환 한자는 NFC 로 BMP 한자(52회차)');
+  assert.equal(L.cleanText('a\uFA6Cb', 20), 'a b', 'NFC 가 아스트랄 한자로 보내는 호환 한자는 공백(52회차 규칙 ④)');
+  assert.equal(L.cleanText('a\u0300b', 20), '\u00e0b', '결합 문자는 앞 글자와 합친다(52회차)');
+  assert.equal(L.cleanText('1\u0300b', 20), '1b', '합칠 글자가 없으면 지운다(공백이 아니다 — 눈에는 앞 글자만 보인다)');
   assert.equal(spaced.filter((c) => WS.test(String.fromCodePoint(c))).length, 25, 'White_Space 25자(탭 · 줄바꿈류 8 + 공백 갈래 17)');
-  for (const c of [0x2800, 0x1d159, 0x16fe4, 0xfffc, 0x16910, 0x13441, 0x1f600]) assert.ok(spaced.includes(c), `빈 글리프 · 허용 목록 밖 U+${c.toString(16)}`);
+  for (const c of [0x2800, 0x1d159, 0xfffc, 0x16910, 0x13441, 0x1f600]) assert.ok(spaced.includes(c), `빈 글리프 · 허용 목록 밖 U+${c.toString(16)}`);
+  assert.ok(!spaced.includes(0x16fe4), 'U+16FE4 는 결합 문자(Mn) — 지운다(52회차)');
   for (const z of ZS) assert.equal(L.cleanText(`10.20${z}.30.71`, 64), '10.20 .30.71', `U+${z.codePointAt(0).toString(16)}`);
   assert.equal(L.cleanText('10.20\u2800.30.71', 64), '10.20 .30.71', '점자 빈칸(So)도 공백으로 저장(50회차 R50S-1 — 49회차는 글자로 두었다)');
 });

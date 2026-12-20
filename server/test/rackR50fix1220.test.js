@@ -100,21 +100,27 @@ test('R50L-1: 판정은 선형 — 300자(집계 상한) 최악 꼴도 30자의 
 test('R50S-1 · R50S-3: 집계의 공백 집합 = 정리의 공백 집합(접는 눈 뒤) — 전 글자로 IP 사이에 끼워 본다', () => {
   // 51회차 재설계: 빈 글리프 3자 목록 → 글자 허용 목록 밖 글자 전부(`layout.js unshownCp`)
   const CTRL50 = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
-  const BLANK = { has: (ch) => L.unshownCp(ch.codePointAt(0)) && !CTRL50.test(ch) };
-  const ZS = /\p{Zs}/u; const WS = /\p{White_Space}/u;
-  let spaced = 0;
+  const MARK = /\p{M}/u;
+  // 52회차: 눈 = 정리(옛 글도 오늘 저장할 글과 같은 글로 본다) — 결합 문자는 지우고(점만 쓴 IPv4 로 지금 가림이 잡는다) · 탭 · 줄바꿈류는 공백(띄운 IP — 집계가 센다) ·
+  //   NFC 로 바꾼 **뒤** 허용 목록(아스트랄 호환 한자 U+2F800 → '丽' 는 글자)
+  const nfcBlank = (ch) => [...ch.normalize('NFC')].every((u) => L.unshownCp(u.codePointAt(0)) && !MARK.test(u));
+  const WS = /\p{White_Space}/u;
+  let spaced = 0; let marks = 0;
   for (let cp = 0; cp <= 0x10ffff; cp += 1) {
     const ch = String.fromCodePoint(cp);
-    const eye = L.seenText(`10.20${ch}.30.71`);
-    const got = A.altIpLike(eye);
-    if (ZS.test(ch) || BLANK.has(ch)) {
-      spaced += 1; assert.ok(got, `U+${cp.toString(16)}`);
-      assert.ok(A.altIpLike(`10.20${ch}.30.71`), `접기 전 글도 — U+${cp.toString(16)}`);   // 판정 함수 스스로 접는다(부르는 쪽 눈에 기대지 않는다)
-    }
-    else assert.ok(!got, `U+${cp.toString(16)} → ${JSON.stringify(eye)}`);
-    // 정리가 공백으로 저장하는 글자(White_Space ∪ 빈 글리프)는 집계 눈에서 공백이거나(띄운 IP) 지워진다(탭 · 줄바꿈류 — 그러면 점만 쓴 IPv4 로 지금 가림이 잡는다)
-    if (WS.test(ch) || BLANK.has(ch)) assert.ok(got || eye === '10.20.30.71', `U+${cp.toString(16)}`);
+    const raw = `10.20${ch}.30.71`;
+    const eye = L.seenText(raw);
+    const stored = L.cleanText(raw, 64);
+    assert.equal(eye, stored, `옛 글의 눈 = 오늘 저장할 글 — U+${cp.toString(16)}`);
+    const sp = /^10\.20 +\.30\.71$/.test(stored);
+    assert.equal(A.altIpLike(eye), sp, `U+${cp.toString(16)} → ${JSON.stringify(eye)}`);
+    assert.equal(A.altIpLike(raw), sp, `접기 전 글도 — U+${cp.toString(16)}`);   // 판정 함수 스스로 접는다(부르는 쪽 눈에 기대지 않는다)
+    if (sp) spaced += 1;
+    if (MARK.test(ch) && !CTRL50.test(ch)) { marks += 1; assert.equal(stored, '10.20.30.71', `결합 문자는 지운다 — U+${cp.toString(16)}`); }
+    // 정리가 공백으로 저장하는 글자(White_Space ∪ NFC 뒤에도 허용 목록 밖)는 집계 눈에서 공백이다(띄운 IP)
+    if (WS.test(ch) || (!CTRL50.test(ch) && !MARK.test(ch) && nfcBlank(ch))) assert.ok(sp, `U+${cp.toString(16)} → ${JSON.stringify(stored)}`);
   }
+  assert.ok(marks > 2000, `결합 문자 — ${marks}`);
   assert.ok(spaced > 1000, `공백 갈래 17 + 허용 목록 밖 글자(51회차) — ${spaced}`);
 });
 
@@ -138,13 +144,20 @@ test('R50L-1 · R50S-1 · R50S-3: 가림 집계(라우트)가 49회차 판이 �
   rid = (await op({ op: 'room.add', siteId: s, name: 'R' })).body.id;
   const k = await op({ op: 'rack.add', roomId: rid, rev: 0, rack: { name: 'A1', heightU: 48 } }); rackId = k.body.id; rev = k.body.rev;
   const COUNT = ['U5 10.20 .30.71', 'node 3 10.20 .30.72', '10.20 .30.73 2U', '10.20 .30.74 4', 'rack 9  10.20 .30.75', '#7 10.20 .30.76',
-    '10\u300220\u300230\u300277', 'mgmt 10\u202420\u202430\u202478', '10\u00b720\u00b730\u00b779', 'old 10.20\u{1D159}.30.80', 'old 10.20\u{16FE4}.30.81'];
+    '10\u300220\u300230\u300277', 'mgmt 10\u202420\u202430\u202478', '10\u00b720\u00b730\u00b779', 'old 10.20\u{1D159}.30.80', 'old 10.20\u{13441}.30.81'];
   const NOT = ['web\u00b701', '1\u30022\u30023', 'rack 10 20 30'];
-  await placeAll([...COUNT, ...NOT]);
+  // 52회차: U+16FE4(결합 문자 Mn)는 공백이 아니라 지운다 — 점만 쓴 IPv4 가 되어 집계가 아니라 지금 가림이 잡는다
+  const MASKED = ['old 10.20\u{16FE4}.30.82', 'old 10.2\u03070.30.83'];
+  const ids = await placeAll([...COUNT, ...NOT, ...MASKED]);
   const c = (await call('GET /tools/rack/mask-census', { user: ADMIN })).body;
   const alt = new Set(c.samples.filter((x) => x.hits.includes('altIp')).map((x) => x.text));
   for (const t of COUNT) assert.ok(alt.has(t), `${t}: ${JSON.stringify([...alt])}`);
-  for (const t of NOT) assert.ok(!alt.has(t), `${t} 는 세지 않는다`);
+  for (const t of [...NOT, ...MASKED]) assert.ok(!alt.has(t), `${t} 는 세지 않는다`);
+  const seen = (await call('GET /tools/rack/room/:id', { user: OP_A, params: { id: rid } })).body;
+  for (const [i, t] of MASKED.entries()) {
+    const lbl = seen.places.find((x) => x.id === ids[COUNT.length + NOT.length + i]).label;
+    assert.ok(!/30\.8[23]/.test(lbl), `${JSON.stringify(t)} → ${JSON.stringify(lbl)} (가려야 한다)`);
+  }
 });
 
 test('R50S-1: 빈 글리프는 공백으로 저장 · 그 전에 저장된 꼴도 이름 쌍둥이(같은 이름)로 본다', async () => {
@@ -182,7 +195,8 @@ test('R50S-2: 빈 글리프로 띄운 서비스 태그 — 범위 계정 가림 
     }
   }
   // 전체 범위 계정은 시리얼을 본다 — 빈 글리프는 공백으로 보인다(같은 눈 — 표시 이름 · 모델 둘 다)
-  const FOLD = ['bmc SVQ 0005', 'old SVQ 0005', 'old SVQ 0005', 'old SVQ 0005', 'bmc SVW0007', 'bmc SVW 0007', 'bmc SVX0008', 'bmc SVX 0008'];
+  // 52회차: U+16FE4 는 결합 문자(Mn)라 공백이 아니라 지운다('old SVQ0005')
+  const FOLD = ['bmc SVQ 0005', 'old SVQ 0005', 'old SVQ 0005', 'old SVQ0005', 'bmc SVW0007', 'bmc SVW 0007', 'bmc SVX0008', 'bmc SVX 0008'];
   const all = await got(OP_ALL);
   assert.deepEqual(all.map((p) => p.label), FOLD);
   assert.deepEqual(all.map((p) => p.model), FOLD);

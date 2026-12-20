@@ -225,20 +225,30 @@ export const pendingRun = (setPending) => (fn) => { setPending((n) => n + 1); re
  * 가장 새 읽기만 반영하는 읽기 묶음(목록 `GET /tools/rack`). `load()` 는 늦게 온(뒤에 시작한 읽기에 밀린) 응답을 버리고 **가장 새 읽기의 결과를 기다려** 돌려준다.
  * 51회차 R51W-2(재현 · R50W-1 덜 고침): 밀린 읽기가 곧바로 null 로 끝나, 랙 종류 동작의 잠금(`pendingRun` — '동작 뒤 목록 다시 읽기가 끝남' 에서 풀린다)이
  * 그 쓰기를 담은 목록이 오기 전에 풀렸다(동작 중 '새로 고침' · 판 되돌리기의 목록 읽기가 겹치면 지운 줄이 남은 채 '지우기' 가 열려 404).
+ * 52회차 R52W-3(W 관찰 → 메인 확정 · 51회차 전부터): 밀린 읽기가 **성공**하고 가장 새 읽기가 **실패**하면 받은 목록을 버려, 동작이 끝난 뒤에도 지운 줄이 남았다(누르면 404).
+ *   이제 가장 새 읽기가 실패하면 그때까지 받은 것 가운데 화면보다 새 목록(`spare`)을 먼저 그리고 실패를 알린다 — 실패한 뒤에 도착한 밀린 성공도 그린다(실패 표시는 남긴다:
+ *   그 목록은 실패한 읽기보다 먼저 시작한 읽기라 그 사이의 변경이 빠졌을 수 있다). 화면보다 낡은 응답은 그리지 않는다(`shown` — 그린 읽기의 번호).
  * 결과: 성공이면 그 목록 · 실패면 null(가장 새 읽기가 실패했을 때만 `fail` — 밀린 읽기의 실패는 그리지 않는다).
  * @param {() => Promise<any>} fetcher  @param {{ ok: (v:any) => void, fail: (e:any) => void }} on
  */
 export function latestLoader(fetcher, on) {
-  let seq = 0; let last = null;
+  let seq = 0; let last = null; let shown = 0; let spare = null; let failed = null;
+  const show = (my, v) => { shown = my; spare = null; on.ok(v); };
   return function load() {
-    const my = ++seq;
+    const my = ++seq;   // 앞 읽기의 실패 기억(`failed`)은 번호가 달라 다시 쓰이지 않는다(`failed.seq === seq` — 실패는 가장 새 읽기일 때만 적는다)
     const p = (async () => {
       try {
         const v = await fetcher();
-        if (my !== seq) return last;   // 밀렸다 — 뒤에 시작한 읽기(그보다 더 뒤가 있으면 그것)를 기다린다
-        on.ok(v); return v;
+        if (my === seq) { show(my, v); return v; }
+        // 밀렸다 — 뒤에 시작한 읽기(그보다 더 뒤가 있으면 그것)를 기다린다. 화면보다 새 목록이면 남겨 두거나(가장 새 읽기가 가는 중) 그린다(이미 실패).
+        if (my > shown) {
+          if (failed && failed.seq === seq) { show(my, v); on.fail(failed.e); } else if (!spare || my > spare.my) spare = { my, v };
+        }
+        return last;
       } catch (e) {
         if (my !== seq) return last;
+        failed = { seq: my, e };
+        if (spare && spare.my > shown) show(spare.my, spare.v);
         on.fail(e); return null;
       }
     })();
@@ -402,15 +412,20 @@ export function roomSummary(view) {
 const KEY_INVIS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 const KEY_WIDE = /[\uff01-\uff5e\u3000]/g;
 /**
- * 글자 허용 목록 — 서버 `rack/layout.js SHOWN_SRC` 의 사본(51회차 재설계 · 웹은 서버 모듈을 불러오지 않는다 — rackViewR51fix1220 이 전 코드 포인트로 대조).
- * 이 범위의 할당된 글자만 글자로 보고, 밖 · 미할당 · 공백 갈래는 공백으로 본다(서버 정리가 그렇게 저장하고 옛 행은 서버 눈이 그렇게 본다).
+ * 글자 허용 목록 — 서버 `rack/layout.js SHOWN_SRC` 의 사본(51 · 52회차 · 웹은 서버 모듈을 불러오지 않는다 — rackViewR52fix1220 이 전 코드 포인트로 대조).
+ * 이 범위의 할당된 글자만 글자로 보고, 밖 · 미할당 · 공백 갈래는 공백으로 본다(서버 정리가 그렇게 저장하고 옛 행은 서버 눈이 그렇게 본다). 결합 문자는 NFC 로 합친 뒤 남으면 지운다.
  */
 export const SHOWN_SRC = '\\u0020-\\u007E\\u00A0-\\u052F\\u1100-\\u11FF\\u1E00-\\u1FFF\\u2010-\\u2027\\u2030-\\u205E\\u2070-\\u209F\\u20A0-\\u20C0\\u2100-\\u218B\\u2190-\\u23FF'
-  + '\\u2460-\\u27BF\\u3000-\\u3094\\u30A1-\\u30FF\\u3131-\\u318E\\u3200-\\u4DBF\\u4E00-\\u9FFF\\uAC00-\\uD7A3\\uFF01-\\uFFEE'
-  + '\\u0660\\u06F0\\u0701\\u0702\\u2E31\\u2E33\\uA4F8\\uFE52';
-const KEY_UNSHOWN = new RegExp(`[^${SHOWN_SRC}]|[\\p{Zs}\\p{Cn}]`, 'gu');
-const keyEye = (v) => String(v ?? '').replace(KEY_INVIS, '')
-  .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).replace(KEY_UNSHOWN, ' ');
+  + '\\u2460-\\u27BF\\u2E80-\\u2FFF\\u3000-\\u31FF\\u3200-\\u4DBF\\u4E00-\\u9FFF\\uAC00-\\uD7A3\\uF900-\\uFA6B\\uFA6D-\\uFACE\\uFAD2-\\uFAD4\\uFAD8-\\uFAFF\\uFF01-\\uFFEE'
+  + '\\u06F0\\u2E31\\u2E33\\uA4F8\\uFE52';
+const KEY_UNSHOWN = new RegExp(`[^${SHOWN_SRC}]|[\\p{Zs}\\p{Cn}\\p{M}]`, 'gu');   // \p{M} 은 서버 `UNSHOWN` 과 같게 둔 것 — 눈에서는 결합 문자를 먼저 지우고 둘째 NFC 는 결합 문자를 만들지 않는다(서버 시험이 전 코드 포인트로 고정)
+const KEY_SPACE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
+const KEY_MARKS = /\p{M}/gu;
+// 서버 `layout.js seenText` 와 같은 순서(52회차): 전각 접기 → 탭 · 줄바꿈류 공백 → NFC → 보이지 않는 글자 지움 → 결합 문자 지움 → NFC → 허용 목록 밖은 `rep`(눈은 공백).
+const eyeOf = (v, rep) => { const s = String(v ?? ''); return rep === ' ' && /^[\x20-\x7e]*$/.test(s) ? s : s
+  .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).replace(KEY_SPACE, ' ').normalize('NFC')
+  .replace(KEY_INVIS, '').replace(KEY_MARKS, '').normalize('NFC').replace(KEY_UNSHOWN, rep); };
+const keyEye = (v) => eyeOf(v, ' ');
 export const serialSearchKey = (v) => keyEye(v).toLowerCase().replace(/[\s:_.-]/g, '');
 /** 폭 · 보이지 않는 글자 · 허용 목록 밖 글자만 접은 글(구분자는 둔다 · 소문자) — 검색의 시리얼 부분 일치용. */
 export const serialFold = (v) => keyEye(v).toLowerCase();
@@ -436,7 +451,8 @@ export function serialsMatch(list, s) {
   const sers = (Array.isArray(list) ? list : []).filter(Boolean);
   if (!sers.length || !s) return false;
   const f = serialFold(s);
-  if (f && sers.some((x) => serialFold(x).includes(f))) return true;
+  // 52회차 R52W-2(재현 · 51회차 회귀): 허용 목록 밖 글자 하나('⭐' · 'ก')만 친 검색어는 접으면 공백뿐이라 공백이 든 시리얼 전부와 부분 일치했다 — 공백뿐이면 부분 일치하지 않는다.
+  if (f.trim() && sers.some((x) => serialFold(x).includes(f))) return true;
   const k = serialSearchKey(s);
   return k.length >= 3 && sers.some((x) => serialSearchKey(x) === k);
 }
@@ -464,10 +480,10 @@ export function matchUnplaced(u, q) {
   return serialsMatch([u?.serviceTag], s);   // 배치 장비 시리얼과 같은 눈(R36W-1 — 놓기 전후로 검색 결과가 갈리지 않게)
 }
 
-/** 미리 채우기 눈에서 빼는 글자 — 공백류(JS `\s`) + 글자 허용 목록 밖 · 미할당 · 공백 갈래(51회차 — 서버 `layout.js UNSHOWN` 과 시험이 전 코드 포인트로 대조). */
-export const LABEL_BLANKS = new RegExp(`\\s|[^${SHOWN_SRC}]|[\\p{Zs}\\p{Cn}]`, 'gu');
-/** 미리 채우기 눈에서 점으로 보는 글자 — 서버 가림 집계 `rack/altIp.js DOT_LIKE` 와 같은 목록(50회차 R50S-3 · 시험이 대조). */
-export const LABEL_DOTS = /[\u00B7\u0701\u0702\u2024\u2027\u2219\u22C5\u3002\u30FB\uFE52\uFF61\uFF65\u2E31\u2E33\uA4F8\u0660\u06F0]/gu;
+/** 미리 채우기 눈에서 빼는 글자 — 공백류(JS `\s`) + 글자 허용 목록 밖 · 미할당 · 공백 갈래 · 결합 문자(51 · 52회차 — 서버 `layout.js UNSHOWN` 과 시험이 전 코드 포인트로 대조). */
+export const LABEL_BLANKS = new RegExp(`\\s|[^${SHOWN_SRC}]|[\\p{Zs}\\p{Cn}\\p{M}]`, 'gu');
+/** 미리 채우기 눈에서 점으로 보는 글자 — 서버 가림 집계 `rack/altIp.js DOT_LIKE` 와 같은 목록(50회차 R50S-3 · 52회차에 양방향 글자 U+0701 · U+0702 · U+0660 을 뺐다 · 시험이 대조). */
+export const LABEL_DOTS = /[\u00B7\u2024\u2027\u2219\u22C5\u3002\u30FB\uFE52\uFF61\uFF65\u2E31\u2E33\uA4F8\u06F0]/gu;
 const labelEye = (v) => serialFold(v).replace(LABEL_BLANKS, '').replace(LABEL_DOTS, '.');   // 이름 · 태그 같은 눈(대칭)
 /**
  * 미배치 서버를 놓을 때 입력 창에 채울 표시 이름 — 등록부 이름이 **주소 꼴**(IP 로 등록한 서버는 이름이 곧 관리 주소)이거나 서비스 태그 그대로면 비운다.
@@ -485,7 +501,11 @@ export function defaultLabelOf(u) {
   const eye = labelEye(name);
   if (!eye) return '';   // 보이지 않는 글자 · 공백뿐인 이름은 빈 칸으로(49회차 — 빈 것처럼 보이는 값을 채우지 않는다)
   // IPv4 리터럴(포트 포함) 또는 IPv6 리터럴(콜론 2개 이상 · 대괄호 · 포트 포함)만 — 16진 글자와 점으로 된 호스트 이름('ad01.dc1')은 이름이다(1회차 반증 C-4).
-  if (/^\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?$/.test(eye)) return '';
+  const V4 = /^\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?$/;
+  if (V4.test(eye)) return '';
+  // 52회차: 공백 · 허용 목록 밖 글자(저장은 공백 — U+0660 · U+0701 처럼 52회차에 뺀 점 닮은 글자 포함)로 마디를 나눈 IPv4 도 채우지 않는다('10<U+0660>20<U+0660>30<U+0660>40' · '10 20 30 40').
+  //   판정은 저장될 꼴로 — 둘은 같은 '10 20 30 40' 으로 저장된다(49회차 '점 없는 꼴은 채운다' 를 바꿈 · 보수적). 구분자 무더기 · 점과 공백이 섞인 꼴('10 20.30 .71')도 한 점으로 본다.
+  if (V4.test(eyeOf(name, '.').toLowerCase().replace(LABEL_DOTS, '.').replace(/\.{2,}/g, '.').replace(/^\.+|\.+$/g, ''))) return '';
   if (eye.length <= 64 && /^\[?[0-9a-f:.]+\]?(:\d{1,5})?$/i.test(eye) && eye.split(':').length > 2) return '';
   if (u?.serviceTag && eye === labelEye(u.serviceTag)) return '';
   return name;

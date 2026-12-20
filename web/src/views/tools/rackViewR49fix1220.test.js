@@ -46,7 +46,9 @@ describe('R49S-1 미리 채우기 — 공백을 뺀 눈', () => {
     expect(V.defaultLabelOf({ name: 'rack 10.20.30.71' })).toBe('rack 10.20.30.71');
     expect(V.defaultLabelOf({ name: 'R\u200a01' })).toBe('R\u200a01');
     expect(V.defaultLabelOf({ name: 'kr esx 01', serviceTag: 'KRESX02' })).toBe('kr esx 01');
-    expect(V.defaultLabelOf({ name: '10 20 30 71' })).toBe('10 20 30 71');   // 점이 없는 꼴은 주소 리터럴이 아니다(가림 집계 altIp 가 센다)
+    // 52회차: 띄어 적은 숫자 넷도 채우지 않는다 — 판정은 저장될 꼴로('10<U+0660>20<U+0660>30<U+0660>71' 과 같은 '10 20 30 71' 로 저장된다 · 보수적 — 49회차는 채웠다)
+    expect(V.defaultLabelOf({ name: '10 20 30 71' })).toBe('');
+    expect(V.defaultLabelOf({ name: 'rack 10 20 30' })).toBe('rack 10 20 30');
   });
 });
 

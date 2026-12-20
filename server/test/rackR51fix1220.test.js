@@ -49,14 +49,24 @@ const room = async (id, user = ADMIN) => (await call('GET /tools/rack/room/:id',
 function restart() { R._dropMaskMemoryForTest(); R._closeForTest(); M._dropIndexForTest(); M._resetAbsorbForTest(); }
 
 // ── 허용 목록의 독립 표(코드의 정규식 글자열을 옮기지 않고 수로 다시 적는다) ──
+//   52회차에 고쳤다(rackR52fix1220): 가나 · 주음 · 한자 획 · 부수 · 강희 부수 · 한자 구성 기술 · CJK 호환 한자는 블록 통째(NFC 가 아스트랄로 보내는 7자 제외) ·
+//   양방향 R · AL · AN 낱개(U+0660 · U+0701 · U+0702)는 뺐다 · 결합 문자(M)는 글자가 아니다(NFC 로 합친 뒤 남으면 지운다).
 const RANGES = [[0x20, 0x7e], [0xa0, 0x52f], [0x1100, 0x11ff], [0x1e00, 0x1fff], [0x2010, 0x2027], [0x2030, 0x205e], [0x2070, 0x209f], [0x20a0, 0x20c0], [0x2100, 0x218b],
-  [0x2190, 0x23ff], [0x2460, 0x27bf], [0x3000, 0x3094], [0x30a1, 0x30ff], [0x3131, 0x318e], [0x3200, 0x4dbf], [0x4e00, 0x9fff], [0xac00, 0xd7a3], [0xff01, 0xffee]];
-const SINGLES = [0x660, 0x6f0, 0x701, 0x702, 0x2e31, 0x2e33, 0xa4f8, 0xfe52];
-const ZS_CN = /[\p{Zs}\p{Cn}]/u;
-const shownOracle = (cp) => (RANGES.some(([a, b]) => cp >= a && cp <= b) || SINGLES.includes(cp)) && !ZS_CN.test(String.fromCodePoint(cp));
+  [0x2190, 0x23ff], [0x2460, 0x27bf], [0x2e80, 0x2fff], [0x3000, 0x31ff], [0x3200, 0x4dbf], [0x4e00, 0x9fff], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xff01, 0xffee]];
+const SINGLES = [0x6f0, 0x2e31, 0x2e33, 0xa4f8, 0xfe52];
+const NFC_OUT = [0xfa6c, 0xfacf, 0xfad0, 0xfad1, 0xfad5, 0xfad6, 0xfad7];   // NFC 가 아스트랄 한자로 보낸다(허용 목록 밖)
+const ZS_CN = /[\p{Zs}\p{Cn}\p{M}]/u;
+const shownOracle = (cp) => (RANGES.some(([a, b]) => cp >= a && cp <= b) || SINGLES.includes(cp)) && !NFC_OUT.includes(cp) && !ZS_CN.test(String.fromCodePoint(cp));
 const CTRL = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 const CTRL_SPACE = /[\t\n\v\f\r\u0085\u2028\u2029]/u;
 const hex = (cp) => `U+${cp.toString(16)}`;
+// 'SVZ' + ch + '0001' 의 정리 결과(52회차 독립 판정): 결합 문자는 'Z' 와 NFC 로 합쳐지면 합친 글자 · 아니면 지움 · 그 밖은 NFC 한 글자마다 결합 문자 지움 · 허용 목록 밖은 공백.
+const MARK = /\p{M}/u;
+const eyeOracle = (ch) => {
+  if (MARK.test(ch)) { const z = `Z${ch}`.normalize('NFC'); return z.length === 1 ? `SV${z}0001` : 'SVZ0001'; }
+  const w = L.foldWidth(ch).normalize('NFC');
+  return `SVZ${[...w].map((c) => (MARK.test(c) ? '' : shownOracle(c.codePointAt(0)) ? c : ' ')).join('')}0001`;
+};
 
 test('재설계 ①: 허용 목록 판정(`unshownCp` · `UNSHOWN`) = 독립 표 — 전 코드 포인트 · 측정한 빈 글리프는 밖 · 점 닮은 글자와 흔한 글자는 안', () => {
   const one = new RegExp(L.UNSHOWN.source, 'u');
@@ -68,11 +78,12 @@ test('재설계 ①: 허용 목록 판정(`unshownCp` · `UNSHOWN`) = 독립 표
     if (!want) shown += 1;
   }
   assert.ok(shown > 40000 && shown < 50000, `허용 글자 수 ${shown}`);
-  // 50 · 51회차 S 축이 잰 빈 글리프(점자 빈칸 · 악보 빈 머리 · 키탄 채움 · 개체 대체 · 바뭄 · 이집트 빈칸 · 가나 U+3095~30A0 · CJK 호환 한자 · 사용자 영역 · 이모지)
-  for (const cp of [0x2800, 0x1d159, 0x16fe4, 0xfffc, 0x16910, 0x13441, 0x13442, 0x3095, 0x3099, 0x309b, 0x30a0, 0xf9ea, 0xfad7, 0x2f800, 0x1d9ff, 0xe000, 0x1f600, 0xfe0f, 0x3ad00])
+  // 50 · 51회차 S 축이 잰 빈 글리프(점자 빈칸 · 악보 빈 머리 · 키탄 채움 · 개체 대체 · 바뭄 · 이집트 빈칸 · 사용자 영역 · 이모지) · 결합 탁점 U+3099(M) · NFC 가 아스트랄로 보내는 U+FAD7
+  //   (52회차 정정: 가나 U+3095 · U+309B · U+30A0 · 호환 한자 U+F9EA 는 컨테이너 대체 글꼴이 비워 그린 것 — 허용 목록 안이다)
+  for (const cp of [0x2800, 0x1d159, 0x16fe4, 0xfffc, 0x16910, 0x13441, 0x13442, 0x3099, 0xfad7, 0x2f800, 0x1d9ff, 0xe000, 0x1f600, 0xfe0f, 0x3ad00, 0x301, 0x660, 0x701, 0x702])
     assert.ok(L.unshownCp(cp), hex(cp));
   for (const d of A.DOT_LIKE) assert.ok(!L.unshownCp(d.codePointAt(0)), `점 닮은 글자 ${hex(d.codePointAt(0))} 는 허용 목록 안(집계 · 미리 채우기가 점으로 본다)`);
-  for (const ch of ['A', 'z', '0', '가', '힣', 'ㄱ', '中', 'ア', 'あ', 'é', 'Ж', 'Ω', 'ἀ', '—', '·', '…', '①', '℃', '㎾', '→', '★', '✓', '㈜', '¥', '€', '\u0301', 'ｱ'])
+  for (const ch of ['A', 'z', '0', '가', '힣', 'ㄱ', '中', 'ア', 'あ', 'é', 'Ж', 'Ω', 'ἀ', '—', '·', '…', '①', '℃', '㎾', '→', '★', '✓', '㈜', '¥', '€', 'ｱ', 'ゞ', '龍', '⽇', 'ㄅ'])
     assert.ok(!L.unshownCp(ch.codePointAt(0)), `${ch} ${hex(ch.codePointAt(0))}`);
   // 가림 사영은 그 전에 기록된 재료(허용 목록 밖 글자가 낀 태그 — 51회차 전 `cleanTag` 가 남긴 꼴 · 시리얼 기록)도 그 글자를 구분자로 본다
   for (const g of ['\u2800', '\u{16910}', '\uFFFC', '\u{1F600}', '\u{13441}']) {
@@ -94,12 +105,13 @@ test('재설계 ②: 정리 · 눈 · 시리얼 키 · 가림 사영 불변식 �
   for (let cp = 0; cp <= 0x10ffff; cp += 1) {
     const ch = String.fromCodePoint(cp);
     const c = check(`SVZ${ch}0001`, hex(cp));
-    const want = CTRL_SPACE.test(ch) ? 'SVZ 0001' : CTRL.test(ch) ? 'SVZ0001' : L.unshownCp(cp) ? 'SVZ 0001' : L.foldWidth(`SVZ${ch}0001`);
+    const want = CTRL_SPACE.test(ch) ? 'SVZ 0001' : CTRL.test(ch) ? 'SVZ0001' : eyeOracle(ch);
     assert.equal(c, want, hex(cp));
     if (c === 'SVZ 0001' || c === 'SVZ0001') assert.equal(L.serialKeyOf(`SVZ${ch}0001`), 'svz0001', hex(cp));
   }
   const POOL = ['A', 'z', '0', '9', ' ', '-', '.', ':', '_', ',', '/', '\u0301', '\u302a', '\u3099', '\u200b', '\u200d', '\t', '\n', '\u00a0', '\u2800', '\u{1F600}', '\uFE0F', '\uFFFC',
-    '\u{16910}', '\u{13441}', '가', '\u1100', '\u1161', 'ｓ', '\u3000', '·', '\uD800', '\uDC00', 'é', '\u{1D159}', '\uE000', '\uFFFF', '\u0660', 'Ｓ', '\u3164'];
+    '\u{16910}', '\u{13441}', '가', '\u1100', '\u1161', 'ｓ', '\u3000', '·', '\uD800', '\uDC00', 'é', '\u{1D159}', '\uE000', '\uFFFF', '\u0660', 'Ｓ', '\u3164',
+    'テ', '\u309a', '\uF9C4', '\u0701', '\u11a8', 'e', '\u0307'];
   let seed = 51;
   const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
   for (let i = 0; i < 20000; i += 1) {
