@@ -41,10 +41,22 @@ export function capExceeded(counts) {
   for (const k of Object.keys(SNAP_CAPS)) if ((counts?.[k] ?? 0) > SNAP_CAPS[k]) return k;
   return '';
 }
+const typeGone = (r, typeExists) => !!r.typeId && !typeExists(r.typeId);
 /** 되돌릴 때 실제로 들어갈 모습 — 그 사이 지워진 랙 종류는 '직접 높이'(typeId '')로. 미리 보기와 되돌리기가 같은 함수를 쓴다(점검 C10). */
 export function restorableSnapshot(snap, typeExists) {
   if (!snap) return snap;
-  return { ...snap, racks: snap.racks.map((r) => (r.typeId && !typeExists(r.typeId) ? { ...r, typeId: '' } : r)) };
+  return { ...snap, racks: snap.racks.map((r) => (typeGone(r, typeExists) ? { ...r, typeId: '' } : r)) };
+}
+/**
+ * 되돌리면 '직접 높이' 로 바뀔 랙 종류의 표지(판이 가리키는데 지금 없는 종류 id — 정렬 · 쉼표) — `restorableSnapshot` 과 같은 판정.
+ * 51회차 R51L-1(L 재현 — 그 전부터): 랙 종류 지우기는 판을 만들지 않아(전 법인 공용) 최신 판 번호 대조(`restoreBase`)가 그 변화를 못 봤다 —
+ *   종류를 지운 뒤 옛 미리 보기('종류 바뀜')로 누른 되돌리기가 200 이고 결과는 '직접 높이' 였다. 판 상세가 이 표지를 싣고 되돌리기가 트랜잭션 안에서 다시 만들어 대조한다.
+ */
+export function missingTypesSig(snap, typeExists) {
+  if (!snap) return '';
+  const gone = new Set();
+  for (const r of snap.racks || []) if (typeGone(r, typeExists)) gone.add(r.typeId);
+  return [...gone].sort().join(',');
 }
 
 export function validateSnapshot(snap, corpId) {

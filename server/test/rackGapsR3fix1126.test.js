@@ -116,7 +116,10 @@ test('3: 이름 정리 — 자른 뒤 끝 공백 · 서로게이트 반쪽이 �
   assert.equal(L.cleanText(`${'R'.repeat(63)} x`, 64), 'R'.repeat(63));
   assert.equal(L.cleanText(`${'y'.repeat(95)} zzz`, 96), 'y'.repeat(95));
   assert.equal(L.cleanText(`${'e'.repeat(95)}😀tail`, 96), 'e'.repeat(95), '쌍의 앞 반쪽에서 잘리면 그 반쪽도 뺀다');
-  assert.equal(L.cleanText(`${'e'.repeat(94)}😀tail`, 96), `${'e'.repeat(94)}😀`, '온전한 쌍은 남긴다');
+  // 51회차 재설계: 허용 목록 밖 글자(이모지 포함)는 공백으로 저장한다 — 정리한 글에는 서로게이트 쌍이 남지 않는다. 자르기 자체(엑셀 워커도 쓰는 `cutUnits`)는 여전히 쌍을 지킨다.
+  assert.equal(L.cleanText(`${'e'.repeat(94)}😀tail`, 96), `${'e'.repeat(94)} t`, '이모지는 공백으로');
+  assert.equal(L.cutUnits(`${'e'.repeat(94)}😀tail`, 96), `${'e'.repeat(94)}😀`, '온전한 쌍은 남긴다');
+  assert.equal(L.cutUnits(`${'e'.repeat(95)}😀tail`, 96), 'e'.repeat(95), '쌍의 앞 반쪽에서 잘리면 그 반쪽도 뺀다');
   assert.equal(L.cleanText('  가 나  ', 10), '가 나');
   const long = `${'R'.repeat(63)} x`;
   const a = await op({ op: 'rack.add', roomId, rev, rack: { name: long, heightU: 42 } }); assert.equal(a.statusCode, 200); rev = a.body.rev;
@@ -151,7 +154,7 @@ test('관찰: 시리얼 기록을 열 때 못 채웠으면 가림 재료를 읽�
   db.exec('DROP TRIGGER seen_fail');
   const got = await R.corpSerials('kr');
   assert.ok(got.includes('sn12345678') && got.includes('1234'), '읽을 때 다시 채웠다');
-  assert.equal(db.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, 3);   // 2026-11-27: 비교 키가 폭에 무관해져 2 · 9회차 R9C-2: 보이지 않는 글자도 지워 3 — 상수와 비교하면 상수를 되돌린 변이도 통과한다(7회차 F2 ⑥)
+  assert.equal(db.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, 4);   // 2026-11-27: 비교 키가 폭에 무관해져 2 · 9회차 R9C-2: 보이지 않는 글자도 지워 3 · 51회차: 글자 허용 목록 눈(seenText)으로 4 — 상수와 비교하면 상수를 되돌린 변이도 통과한다(7회차 F2 ⑥)
 });
 
 test.after(() => R._closeForTest());

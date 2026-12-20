@@ -98,7 +98,9 @@ test('R50L-1: 판정은 선형 — 300자(집계 상한) 최악 꼴도 30자의 
 });
 
 test('R50S-1 · R50S-3: 집계의 공백 집합 = 정리의 공백 집합(접는 눈 뒤) — 전 글자로 IP 사이에 끼워 본다', () => {
-  const BLANK = new Set(L.BLANK_GLYPHS);
+  // 51회차 재설계: 빈 글리프 3자 목록 → 글자 허용 목록 밖 글자 전부(`layout.js unshownCp`)
+  const CTRL50 = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+  const BLANK = { has: (ch) => L.unshownCp(ch.codePointAt(0)) && !CTRL50.test(ch) };
   const ZS = /\p{Zs}/u; const WS = /\p{White_Space}/u;
   let spaced = 0;
   for (let cp = 0; cp <= 0x10ffff; cp += 1) {
@@ -113,7 +115,7 @@ test('R50S-1 · R50S-3: 집계의 공백 집합 = 정리의 공백 집합(접는
     // 정리가 공백으로 저장하는 글자(White_Space ∪ 빈 글리프)는 집계 눈에서 공백이거나(띄운 IP) 지워진다(탭 · 줄바꿈류 — 그러면 점만 쓴 IPv4 로 지금 가림이 잡는다)
     if (WS.test(ch) || BLANK.has(ch)) assert.ok(got || eye === '10.20.30.71', `U+${cp.toString(16)}`);
   }
-  assert.equal(spaced, 20, '공백 갈래 17 + 빈 글리프 3');
+  assert.ok(spaced > 1000, `공백 갈래 17 + 허용 목록 밖 글자(51회차) — ${spaced}`);
 });
 
 let rid; let rackId; let rev;

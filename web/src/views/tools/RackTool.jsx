@@ -21,7 +21,7 @@ import {
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText,
-  typesLocked, typesActions, pendingRun, restoreFailNotice, versionsReloadDue, versionsListLoad,
+  typesLocked, typesActions, pendingRun, latestLoader, restoreFailNotice, versionsReloadDue, versionsListLoad,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -495,7 +495,7 @@ function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored,
   // 50회차 R50W-2: 대조 번호는 **미리 보기를 계산한 원장의 최신 판**(`detail.restoreBase` — 서버가 같은 시점에 읽어 싣는다). 목록의 latestId 를 보내면
   //   되돌리기 신호로 목록만 다시 읽은 뒤 옛 미리 보기로 누른 되돌리기가 대조를 통과했다(49회차 R49W-3 ② 고침의 회귀). 없으면 null — 서버가 409 로 미리 보기를 다시 읽게 한다.
   const restore = async () => {
-    await versionRestoreRun({ corpId, versionId: selVid, latestId: Number.isInteger(detail?.restoreBase) ? detail.restoreBase : null }, {
+    await versionRestoreRun({ corpId, versionId: selVid, latestId: Number.isInteger(detail?.restoreBase) ? detail.restoreBase : null, types: typeof detail?.restoreTypes === 'string' ? detail.restoreTypes : undefined }, {
       post: postOp, reload: load,   // 보내기는 부모의 쓰기 추적표로(47회차 R47W-1 — 되돌리는 동안 · 뒤 다시 불러오기 전 고치기 창 잠금)
       setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null), onRestored, onFailed: (why, c) => onFailed?.(why, c, alive.current),
     });
@@ -667,17 +667,9 @@ export default function RackTool() {
   const view = viewRaw && viewRaw.room?.id === roomId ? viewRaw : null;
   // 두 고치기 창(랙 · 장비)의 잠금 — 이 전산실 · 법인으로 가는 쓰기가 가는 동안 · 화면 자료를 읽으려고 보낸 뒤 끝난 쓰기가 값을 바꿨으면 다시 불러올 때까지(`editOpenBlocked` — 47회차)
   const editLock = editOpenBlocked(view, writes);
-  const treeSeq = useRef(0);
 
-  const loadTree = useCallback(async () => {
-    const my = ++treeSeq.current;
-    try {
-      const t = await fetchJson('/tools/rack');
-      if (my !== treeSeq.current) return null;   // 늦게 온 이전 응답은 버린다
-      setTree(t); setTreeErr(null);
-      return t;
-    } catch (e) { if (my === treeSeq.current) setTreeErr(e); return null; }
-  }, []);
+  // 늦게 온 이전 응답은 버리고 가장 새 읽기를 기다린다(51회차 R51W-2 — 랙 종류 동작 잠금이 그 쓰기를 담은 목록이 올 때까지 · rackView.js latestLoader).
+  const loadTree = useMemo(() => latestLoader(() => fetchJson('/tools/rack'), { ok: (t) => { setTree(t); setTreeErr(null); }, fail: (e) => setTreeErr(e) }), []);
 
   const loadRoom = useCallback(async (id) => {
     const rq = roomReq.current;

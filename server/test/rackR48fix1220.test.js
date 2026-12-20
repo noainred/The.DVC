@@ -149,8 +149,8 @@ test('R48S-1 ⑥: 시리얼 칸 — 보이지 않는 글자가 낀 IP 도 정리
   for (const bad of ['10.1\u200b.2.3', '１０.１\u2060.２.３', '10.1.2\ufeff.3']) {
     const r = L.cleanPlaceInput({ serial: bad }, { partial: true });
     assert.ok(r.error && ADDR.test(r.error), JSON.stringify([bad, r]));
-    // 추가 시리얼(문자열)은 공백으로 낱말을 나눈다 — BOM(U+FEFF)은 JS 정규식의 공백(\s)이라 거기서 나뉘어 '10.1.2' · '.3' 두 시리얼이 된다(주소 아님 · 그 전부터의 낱말 규칙).
-    if (/\s/.test(bad)) { assert.deepEqual(L.cleanPlaceInput({ extraSerials: `SN2 ${bad}` }, { partial: true }).value.extraSerials, ['SN2', '10.1.2', '.3']); continue; }
+    // 추가 시리얼(문자열)도 — 51회차 R51L-2 부터 정리한 뒤 낱말을 나눈다: BOM(U+FEFF · JS 정규식의 공백 \s)도 먼저 지워져 '10.1.2.3' 이 되고 주소로 거절된다
+    //   (그 전에는 BOM 에서 먼저 나뉘어 '10.1.2' · '.3' 두 시리얼로 저장됐다 — 보이는 글은 주소였다).
     const e = L.cleanPlaceInput({ serial: 'SN1', extraSerials: `SN2 ${bad}` }, { partial: true });
     assert.ok(e.error && ADDR.test(e.error), JSON.stringify([bad, e]));
   }

@@ -21,7 +21,7 @@ import { openSqlite, createLockRetry, chmodDbFiles } from '../util/sqliteOpen.js
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { placementIssue, overflowOnResize, serialKeyOf, seenText, cleanText, LIMITS } from './layout.js';
 import { tagKeyLength, TAG_KEY_MAX } from './textMask.js';
-import { buildSnapshot, validateSnapshot, countsOf, diffSnapshots, VERSION_KEEP, capExceeded, restorableSnapshot } from './versions.js';
+import { buildSnapshot, validateSnapshot, countsOf, diffSnapshots, VERSION_KEEP, capExceeded, restorableSnapshot, missingTypesSig } from './versions.js';
 
 const lockRetry = createLockRetry();
 const fileOf = () => process.env.RACK_DB || path.join(config.dbDir || config.configDir, 'rack.db');
@@ -1808,7 +1808,7 @@ const nameOf = (p) => p.label || '이름 없는 장비';
 //   시리얼을 가리는 판본은 표시 이름 · 이력 · 판 글에서 '그 법인 원장의 시리얼' 을 걷어 낸다. 지금 원장에 있는 시리얼만 재료로 쓰면
 //   ① 원장에서 뺀 장비 ② 글이 쓰인 **뒤에** 시리얼을 넣은 장비(놓을 때는 빈칸)의 옛 글이 가려지지 않는다 — 한 번이라도 원장에 있었던 시리얼의 비교 키를 법인별로 남긴다.
 //   (장비 수만큼만 는다 · 지우지 않는다 · 응답에 싣지 않는다)
-const SEEN_META = 'seenKeys'; const SEEN_VER = 3;   // 2 = 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) — 다시 채워 새 키를 더한다(옛 키는 남겨 둔다)
+const SEEN_META = 'seenKeys'; const SEEN_VER = 4;   // 2 = 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) · 4 = 글자 허용 목록 밖 글자를 공백으로 보는 눈(51회차 R51S-2) — 다시 채워 새 키를 더한다(옛 키는 남겨 둔다)
 let _seenReady = false;   // 이 핸들에서 시리얼 기록 채우기가 끝났는가(열 때 실패했으면 false — corpSerials 가 다시 시도한다)
 let _seenRetryAt = 0;
 let _seenFails = 0;       // 읽을 때 다시 채우기가 이어서 실패한 횟수(간격을 늘리는 데 쓴다 — 성공 · 다시 열기에 0)
@@ -1865,7 +1865,7 @@ function backfillSeen(db) {
 //   예전 중복 검사는 쓰기마다 법인 장비 전부를 읽고 행마다 추가 시리얼 JSON 을 풀었다(5,000대 법인 약 10ms · 전산실 조회의 placedSerialKeys 도 같은 훑기).
 //   rack_place_key(key, place_id) 에 장비마다 비교 키(주 시리얼 + 추가 시리얼 · serialKeyOf)를 둔다 — 장비 행을 쓰는 곳(놓기 · 고치기 · 빼기 · 되돌리기)이
 //   같은 트랜잭션에서 `setPlaceKeys` 로 맞춘다. 색인이 없던 원장은 열 때 한 번 채운다(rack_meta placeKeys).
-const PLACE_KEYS_META = 'placeKeys'; const PLACE_KEYS_VER = 3;   // 2 = 2026-11-27 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2 — `layout.js serialKeyOf` · 키 칸 · 색인을 다시 만든다)
+const PLACE_KEYS_META = 'placeKeys'; const PLACE_KEYS_VER = 4;   // 2 = 2026-11-27 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) · 4 = 글자 허용 목록 눈(51회차 R51S-2 — `layout.js serialKeyOf` · 키 칸 · 색인을 다시 만든다)
 /** 시험 · 점검용 — 원장 옆 표들의 판 번호(키 함수가 바뀌면 올린다 — 열 때 다시 채운다). */
 export const RACK_META_VERSIONS = Object.freeze({ seenKeys: SEEN_VER, placeKeys: PLACE_KEYS_VER });
 let _keysReady = false;   // 이 핸들에서 색인이 원장과 맞춰졌는가(열 때 채우기에 실패했으면 false — 1회차 점검 정확성 4)
@@ -2196,6 +2196,8 @@ async function versionDetailRaw(db, corpId, versionId, { restore = true } = {}) 
     version: head, readable: true, counts: countsOf(snap), changes,
     prevUnreadable: !!prev && !prevSnap,   // 점검 C13: 앞 판이 '없음' 과 '손상' 을 가른다(화면이 '가장 오래된 판' 으로 잘못 설명했다)
     restore: restoreDiff, restoreBase,
+    // 51회차 R51L-1: 미리 보기를 계산한 종류 상태의 표지(위 typeIds — restoreBase 와 같은 동기 덩어리) — 화면은 되돌리기의 expectTypes 로 이 값을 보낸다(관리자 판본만).
+    ...(restore ? { restoreTypes: missingTypesSig(snap, (id) => typeIds.has(id)) } : {}),
   };
 }
 
@@ -2207,7 +2209,7 @@ async function versionDetailRaw(db, corpId, versionId, { restore = true } = {}) 
  *  · 전산실 rev 는 새 값으로 올린다 — 열려 있던 편집 화면은 다음 저장에서 충돌로 최신을 다시 불러온다.
  *  · 되돌리기 자체도 새 판으로 남는다(되돌리기를 되돌릴 수 있다).
  */
-export async function restoreVersion({ corpId, versionId, expectLatestId, user }) {
+export async function restoreVersion({ corpId, versionId, expectLatestId, expectTypes, user }) {
   const db = await need();
   return ledgerTx(db, (touch) => {
     touch(corpId);
@@ -2222,6 +2224,14 @@ export async function restoreVersion({ corpId, versionId, expectLatestId, user }
     if (v.id === latest.id) fail(409, '고른 판이 지금 원장과 같은 최신 판입니다.', { code: 'versionSame' });
     const snap = unpackSnap(v.data, corpId);
     if (!snap) fail(409, '이 판을 읽지 못했습니다(손상) — 되돌리지 않았습니다.', { code: 'versionUnreadable' });
+    // 51회차 R51L-1: 미리 보기를 계산한 뒤 랙 종류가 지워졌으면(판을 만들지 않는 변화 — 최신 판 번호로는 못 본다) 되돌리지 않는다.
+    //   화면은 판 상세의 restoreTypes 를 보낸다 — 보내지 않은 요청(옛 화면 · 직접 호출)은 최신 판 번호 대조만 한다(타협 · rack.md 51회차).
+    if (typeof expectTypes === 'string') {
+      const typeHas = db.prepare('SELECT 1 AS x FROM rack_type WHERE id = ?');
+      if (missingTypesSig(snap, (id) => !!typeHas.get(id)) !== expectTypes) {
+        fail(409, '그 사이 랙 종류가 지워져 되돌리면 바뀌는 것이 달라졌습니다 — 미리 보기를 다시 불러온 뒤 고르세요.', { code: 'versionConflict', why: 'types', latestId: latest.seq });
+      }
+    }
     const cur = corpRows(db, corpId);
     const mine = { site: new Set(cur.sites.map((x) => x.id)), room: new Set(cur.rooms.map((x) => x.id)), rack: new Set(cur.racks.map((x) => x.id)), place: new Set(cur.places.map((x) => x.id)) };
     const exists = {

@@ -21,12 +21,19 @@ const charsOf = (re) => { const one = new RegExp(re.source, 'u'); const out = []
 
 describe('R50S-1 · R50S-3 미리 채우기 — 서버 정리 · 집계와 같은 눈', () => {
   it('빼는 글자 = JS 공백류 + 서버 빈 글리프 집합 · 점으로 보는 글자 = 서버 점 닮은 글자 목록(같은 목록)', () => {
-    expect(charsOf(V.LABEL_BLANKS).filter((ch) => !/\s/u.test(ch))).toEqual([...S.BLANK_GLYPHS].sort());
+    // 51회차 재설계: 빈 글리프 3자 목록 → 서버 글자 허용 목록 밖 글자 전부(`layout.js unshownCp` — 전 코드 포인트 대조는 rackViewR51fix1220)
+    for (const ch of ['\u2800', '\u{1D159}', '\u{16FE4}', '\uFFFC', '\u{16910}']) expect(new RegExp(V.LABEL_BLANKS.source, 'u').test(ch)).toBe(true);
     expect(charsOf(V.LABEL_DOTS).sort()).toEqual([...A.DOT_LIKE].sort());
   });
   it('서버 정리가 공백으로 저장하는 글자(전 글자)로 띄운 IPv4 는 채우지 않는다 — 원문 꼴도 · 저장된 꼴도', () => {
     let spaced = 0;
-    for (let cp = 0; cp <= 0x10ffff; cp += 1) {
+    // 51회차: 공백으로 저장하는 글자가 허용 목록 밖 전부(100만여 자)로 늘어 — BMP 는 전부 · 아스트랄 평면(모두 허용 목록 밖 — 같은 갈래)은 61자마다 + 잰 빈 글리프.
+    //   미리 채우기 눈(LABEL_BLANKS)과 서버 판정이 전 코드 포인트에서 같은지는 rackViewR51fix1220 이 본다.
+    const cps = [];
+    for (let cp = 0; cp <= 0xffff; cp += 1) cps.push(cp);
+    for (let cp = 0x10000; cp <= 0x10ffff; cp += 61) cps.push(cp);
+    cps.push(0x1d159, 0x16fe4, 0x16910, 0x13441, 0x13442, 0x1f600);
+    for (const cp of cps) {
       const ch = String.fromCodePoint(cp);
       if (S.cleanText(`a${ch}b`, 20) !== 'a b') continue;
       spaced += 1;
@@ -35,7 +42,7 @@ describe('R50S-1 · R50S-3 미리 채우기 — 서버 정리 · 집계와 같�
       expect(V.defaultLabelOf({ name: S.cleanText(`10.20${ch}.30.71`, 64) }), `저장된 꼴 ${hex}`).toBe('');
       expect(V.defaultLabelOf({ name: `SVZ${ch}0009`, serviceTag: 'SVZ0009' }), `태그 ${hex}`).toBe('');
     }
-    expect(spaced).toBe(28);   // White_Space 25 + 빈 글리프 3
+    expect(spaced).toBeGreaterThan(1000);   // White_Space 25 + 허용 목록 밖 글자(51회차)
   });
   it('점 닮은 글자로 적은 IPv4(포트 포함)는 채우지 않는다 · 점 닮은 글자가 든 이름 · 세 마디는 그대로', () => {
     for (const d of A.DOT_LIKE) {
@@ -92,7 +99,7 @@ describe('R50W-1 랙 종류 동작 — 부모가 센다(다시 연 창도 끝날
 
 describe('R50W-2 되돌리기 대조 번호 — 미리 보기와 같은 시점의 서버 값', () => {
   it('versionRestoreRun 에 detail.restoreBase 를 넘긴다(없으면 null — 서버가 409 로 미리 보기를 다시 읽게) · 목록의 latestId 를 넘기지 않는다', () => {
-    expect(src).toMatch(/versionRestoreRun\(\{ corpId, versionId: selVid, latestId: Number\.isInteger\(detail\?\.restoreBase\) \? detail\.restoreBase : null \}/);
+    expect(src).toMatch(/versionRestoreRun\(\{ corpId, versionId: selVid, latestId: Number\.isInteger\(detail\?\.restoreBase\) \? detail\.restoreBase : null, types: /);   // 51회차 R51L-1 — 종류 표지도 함께(rackViewR51fix1220)
     expect(src).not.toMatch(/versionRestoreRun\(\{[^}]*list\?\.latestId/);
   });
   it('보낸 번호가 그대로 expectLatestId 로 · 충돌이면 미리 보기를 다시 읽는다', async () => {

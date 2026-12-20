@@ -13,17 +13,18 @@
  *  · 공백을 지우고 점 닮은 글자를 점으로 바꾸면 a.b.c.d(마디마다 숫자 1~3개 · 값 0~255)
  *  · 공백이나 점 닮은 글자가 하나라도 있다(숫자와 점만인 IPv4 는 지금 가림이 잡는다 — 그 갈래는 세지 않는다)
  * 또는 옛 갈래 `ALT_IP`(하이픈 · 밑줄 · 공백 · 쉼표로 구분 — 'ip-10-20-30-4' · '10,20,30,4').
- * 판정 앞에서 공백 갈래 · 빈 글리프를 ASCII 공백으로 접는다(그 전에 저장된 꼴 — 새 입력은 `layout.js cleanText` 가 공백으로 저장한다).
+ * 판정 앞에서 허용 목록 밖 글자 · 공백 갈래를 ASCII 공백으로 접는다(그 전에 저장된 꼴 — 새 입력은 `layout.js cleanText` 가 공백으로 저장한다 · 51회차 허용 목록).
  *
  * 50회차 R50S-3(S 관찰 → 메인 결정): 점 모양 글자('。' U+3002 · '․' U+2024 · '·' U+00B7 …)로 적은 IPv4 도 지금 가림을 비켜 가는데
  *   문서는 '구분자를 바꾼 IP 는 집계가 센다' 고 적었다 — 아래 목록의 점 닮은 글자를 점으로 본다. 목록은 손으로 고른 것이라 전부가 아니다(통째 판정은 다음 단계).
  *   띄운 자리 · 점 닮은 글자를 넓게 보므로 판 번호 · 날짜 꼴('1.2 3.4.5')도 셀 수 있다 — 집계는 관리자가 보는 표본이다(가림을 바꾸지 않는다).
  */
+import { UNSHOWN } from './layout.js';   // 정리 · 눈 · 시리얼 키와 같은 글자 허용 목록(51회차)
+
 export const ALT_IP = /(?<![0-9])(?:\d{1,3}[-_ ,]){3}\d{1,3}(?![0-9])/;
 /** 점 닮은 글자(점으로 본다): 가운뎃점 · 시리아 점 둘 · 한 점 지시선 · 하이픈 점 · 점 연산자 둘 · 한자 마침표 · 가타카나 가운뎃점 · 작은 마침표 · 반각 마침표 · 반각 가운뎃점 · 단어 구분 점 · 올린 점 · 리수 점 · 아랍 · 페르시아 숫자 0(점 모양). */
 export const DOT_LIKE = Object.freeze(['\u00B7', '\u0701', '\u0702', '\u2024', '\u2027', '\u2219', '\u22C5', '\u3002', '\u30FB', '\uFE52', '\uFF61', '\uFF65', '\u2E31', '\u2E33', '\uA4F8', '\u0660', '\u06F0']);
 const DOTS = new Set(['.', ...DOT_LIKE]);
-const SPACE_LIKE = /[\p{Zs}\u2800\u{1D159}\u{16FE4}]/gu;   // layout.js cleanText 의 공백 집합과 같다(시험이 대조)
 const SPACE_MAX = 8;
 const isD = (ch) => ch >= '0' && ch <= '9';
 const spaceRun = (c, p) => { let r = p; while (r < c.length && c[r] === ' ' && r - p <= SPACE_MAX) r += 1; return r - p; };   // 상한 + 1 까지만 센다(긴 공백 줄에도 상수)
@@ -61,9 +62,9 @@ export function spacedQuadLike(c) {
   return false;
 }
 
-/** 집계 한 글 — 공백 갈래 · 빈 글리프를 공백으로 접고 옛 갈래 또는 위 판정. */
+/** 집계 한 글 — 허용 목록 밖 글자 · 공백 갈래를 공백으로 접고(`layout.js UNSHOWN` — 정리 · 눈과 같은 판정 · 51회차) 옛 갈래 또는 위 판정. 점 닮은 글자는 허용 목록 안이라 남는다. */
 export function altIpLike(c0) {
-  const c = String(c0 ?? '').replace(SPACE_LIKE, ' ');
+  const c = String(c0 ?? '').replace(UNSHOWN, ' ');
   if (ALT_IP.test(c)) return true;
   return /\d/.test(c) && spacedQuadLike(c);
 }

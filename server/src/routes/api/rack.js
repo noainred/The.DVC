@@ -794,7 +794,9 @@ async function runOp(req, res) {
         if (!canWrite(acc, corpId)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인의 랙 실장도를 고칠 권한이 없습니다(관리자 · 그 법인 쓰기 범위만).' });
         const versionId = intRev(b.versionId); const expectLatestId = intRev(b.expectLatestId);
         if (versionId == null) return res.status(400).json({ ok: false, reason: '판 번호가 올바르지 않습니다.' });
-        const r = await R.restoreVersion({ corpId, versionId, expectLatestId, user });
+        // 51회차 R51L-1: 판 상세의 종류 표지(restoreTypes) — 글자일 때만 대조한다(길이는 종류 id 수만큼 — 상한으로 자른다).
+        const expectTypes = typeof b.expectTypes === 'string' ? b.expectTypes.slice(0, 65536) : undefined;
+        const r = await R.restoreVersion({ corpId, versionId, expectLatestId, expectTypes, user });
         audit(req, 'rack.version.restore', corpId, `판 #${versionId} → 새 판 #${r.latestId}`);
         return res.json({ ok: true, ...r });
       }

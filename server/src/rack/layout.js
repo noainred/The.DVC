@@ -50,16 +50,30 @@ const CTRL = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/g
 const CTRL_SPACE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
 // 49회차 R49S-1(재현): 공백 갈래(Zs — NBSP · U+1680 · U+2000~200A · U+202F · U+205F)는 위 집합 밖이라 그대로 저장됐다 — 등록부 이름 '10.20<U+200A>.30.71'(헤어 공백 —
 //   10px 글자에서 폭 1.2px · 눈에는 IP 와 같다)이 놓기 창 표시 이름으로 채워져 조회 계정에 보였고, 가림 집계(ASCII 공백만 셈)도 세지 않았다.
-//   공백 갈래는 모두 ASCII 공백 한 칸으로 저장한다 — 이름 비교(`db.js visName`)는 이미 `\s` 를 한 칸으로 보므로 쌍둥이 판정 · 시리얼 키(`normKey` 는 `\s` 를 지움)는 바뀌지 않는다.
-const SPACE_SEP = /[\p{Zs}\u2800\u{1D159}\u{16FE4}]/gu;
-// 50회차 R50S-1 · R50S-2(재현): 공백 갈래(Zs) 밖에도 **빈 글리프로 그리게 정한** 글자가 있다 — 점자 빈칸 U+2800 · 음악 기호 '빈 음표 머리' U+1D159 · 거란 채움 U+16FE4.
-//   White_Space · Default_Ignorable · 비문자 어느 속성에도 들지 않아 속성으로는 잡히지 않는다(S 축 전 글자 잉크 측정 — 정리가 남기는 글자 중 설계상 빈 글리프는 이 셋).
-//   49회차는 U+2800 을 글자로 저장하고 집계 · 미리 채우기만 공백으로 봤다 — U+1D159 는 그 둘도 비켜 갔고(등록부 이름 '10.20<U+1D159>.30.71' 이 미리 채워져 조회 계정에 원문),
-//   가림의 낱말 · 태그 구분은 둘 다 공백으로 보지 않았다('bmc SVQ<U+2800>0005' 가 범위 계정에 그대로). 이제 공백 갈래와 같이 **ASCII 공백으로 저장**하고(위 SPACE_SEP),
-//   그 전에 저장된 글은 가림 · 집계 · 이름 비교가 같은 눈(`seenText`)으로 본다. 웹 미리 채우기 눈(`rackView.js defaultLabelOf`)은 rackViewR50fix1220 이 이 집합과 대조한다.
-//   시리얼 키(`serialKeyOf`)는 그대로다(판 번호를 올리지 않는다) — 그 전에 저장된 '빈 글리프가 낀 시리얼' 은 등록부와 잇지 않는다(타협 · rack.md 50회차).
-export const BLANK_GLYPHS = Object.freeze(['\u2800', '\u{1D159}', '\u{16FE4}']);
-const BLANK_G = /[\u2800\u{1D159}\u{16FE4}]/gu;
+//   공백 갈래는 모두 ASCII 공백 한 칸으로 저장한다(51회차부터 아래 `UNSHOWN` 이 맡는다 — NBSP 는 허용 범위 안이라 Zs 로 따로) — 이름 비교(`db.js visName`)는 `\s` 를 한 칸으로 · 시리얼 키(`normKey`)는 `\s` 를 지운다.
+// 50회차 R50S-1 · R50S-2: 빈 글리프로 그리게 정한 글자(점자 빈칸 U+2800 · U+1D159 · U+16FE4)를 손으로 고른 목록(`BLANK_GLYPHS`)으로 공백 저장했다 —
+//   51회차 R51S-1(재현): 목록 밖 빈 글리프(U+FFFC · U+16910 · U+13441/13442)가 미리 채우기 · 태그 가림 · 집계를 또 비켜 갔고, R51S-2(재현 · 50회차 회귀): 정리는 빈 글리프를 공백으로
+//   저장하는데 시리얼 키(`serialKeyOf`)는 그 글자를 남겨 등록부 태그와 키가 갈렸다(잇지 않음 · 미배치 · 다시 놓으면 409).
+// ── 51회차 재설계(구조 — CLAUDE.md '회차마다 수정이 새 결함을 만들면 구조를 다시 설계'): 거부 목록 대신 **보이는 글자 허용 목록 하나** ──
+//   이 범위의 **할당된** 글자만 글자로 남는다. 범위 밖 · 미할당(Cn) · 공백 갈래(Zs)는 ASCII 공백으로 저장하고(`cleanText`), 그 전에 저장된 글은 같은 눈(`seenText`)이 공백으로 본다.
+//   시리얼 키 · 가림 · 집계 · 이름 비교 · 웹 미리 채우기 · 검색이 모두 이 한 눈이다(웹 사본 `rackView.js SHOWN_SRC` 는 시험이 전 코드 포인트로 대조).
+//   범위: 라틴(확장 A · B · IPA · 꾸밈 글자 · 결합 부호 · 확장 추가) · 그리스(확장 포함) · 키릴(보충 포함) · 한글(자모 · 호환 자모 · 음절) · 가나(U+3095~30A0 제외) · 한자(통합 · 확장 A) ·
+//   흔한 문장 부호 · 위/아래 첨자 · 통화 · 글자꼴 기호 · 숫자 꼴 · 화살표 · 수학 · 기술 기호 · 둘러싼 글자 · 상자 · 도형 · 기타 기호 · 딩뱃 · CJK 기호 · 둘러싼 CJK · CJK 호환 · 전/반각,
+//   그리고 점 닮은 글자(`altIp.js DOT_LIKE` — 범위 밖 8자를 낱개로 · 시험이 대조).
+//   근거(51회차 S 축 측정): 앱 본문 · 고정폭 글꼴 스택으로 할당된 전 글자를 그려 잉크가 0 인 글자 가운데 이 범위에 드는 것은 결합 성조 부호 U+302A · 302B 뿐이고,
+//   결합 문자는 앞 글자에 붙여 그리면 모두 보였다(결합 문자 측정 — 0 건). 가나 U+3095~30A0 은 50회차 측정에서 빈 글리프라 뺀다.
+//   ⚠ 대가(타협 · rack.md 51회차): 이모지 · 그 밖의 문자 체계(아랍 · 히브리 · 태국 · 데바나가리 …) · 사용자 영역 글자는 이름에서 공백이 된다 — 넓히려면 범위를 더하고
+//   그 범위의 글자를 같은 방법으로 그려 잰 뒤 시험(rackR51fix1220 '허용 목록')을 함께 고친다. 판정 함수(키 · 가림)를 바꾸므로 `db.js RACK_META_VERSIONS` 를 올렸다.
+export const SHOWN_SRC = '\\u0020-\\u007E\\u00A0-\\u052F\\u1100-\\u11FF\\u1E00-\\u1FFF\\u2010-\\u2027\\u2030-\\u205E\\u2070-\\u209F\\u20A0-\\u20C0\\u2100-\\u218B\\u2190-\\u23FF'
+  + '\\u2460-\\u27BF\\u3000-\\u3094\\u30A1-\\u30FF\\u3131-\\u318E\\u3200-\\u4DBF\\u4E00-\\u9FFF\\uAC00-\\uD7A3\\uFF01-\\uFFEE'
+  + '\\u0660\\u06F0\\u0701\\u0702\\u2E31\\u2E33\\uA4F8\\uFE52';
+/** 허용 목록 밖 · 미할당 · 공백 갈래 글자(공백으로 본다) — 전역 바꾸기용(`g`). 보이지 않는 글자(`CTRL`)는 이보다 **먼저** 지운다. */
+export const UNSHOWN = new RegExp(`[^${SHOWN_SRC}]|[\\p{Zs}\\p{Cn}]`, 'gu');
+const UNSHOWN_1 = new RegExp(`^(?:[^${SHOWN_SRC}]|[\\p{Zs}\\p{Cn}])$`, 'u');
+// BMP 표(가림 사영은 글자마다 도는 뜨거운 길 — 정규식 대신 표로). 허용 범위는 모두 BMP 다(아스트랄 평면은 모두 밖).
+const SHOWN_BMP = (() => { const t = new Uint8Array(0x10000); for (let c = 0x20; c < 0x10000; c += 1) if ((c < 0xd800 || c > 0xdfff) && !UNSHOWN_1.test(String.fromCharCode(c))) t[c] = 1; return t; })();
+/** 코드 포인트가 허용 목록 밖(공백 · 미할당 · 제어 포함)인가 — `UNSHOWN` 과 같은 판정(시험이 전 코드 포인트로 대조). */
+export const unshownCp = (cp) => !(cp >= 0 && cp < 0x10000 && SHOWN_BMP[cp] === 1);
 /** 보이지 않는 글자를 지운 글(가림 판정 앞에서 쓴다 — 이 정리가 생기기 전에 저장된 이름에도 같은 눈으로). */
 export const dropInvisible = (s) => (typeof s === 'string' ? s.replace(CTRL, '') : s);
 /**
@@ -72,16 +86,16 @@ const WIDE = /[\uff01-\uff5e\u3000]/;
 const WIDE_G = /[\uff01-\uff5e\u3000]/g;
 export const foldWidth = (s) => (typeof s === 'string' && WIDE.test(s)
   ? s.replace(WIDE_G, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))) : s);
-/** 가림 · 집계 · 이름 비교의 눈(50회차) — 보이지 않는 글자를 지우고 · 전각을 접고 · 빈 글리프(`BLANK_GLYPHS`)를 공백으로. 새 입력은 `cleanText` 뒤 이 눈과 같다. */
-export const seenText = (s) => (typeof s === 'string' ? foldWidth(dropInvisible(s)).replace(BLANK_G, ' ') : s);
+/** 가림 · 집계 · 이름 비교 · 시리얼 키의 눈(50회차 · 51회차 허용 목록) — 보이지 않는 글자를 지우고 · 전각을 접고 · 허용 목록 밖 글자(`UNSHOWN`)를 공백으로. 새 입력은 `cleanText` 뒤 이 눈과 같다(`seenText(cleanText(x)) === cleanText(x)` — 시험). */
+export const seenText = (s) => (typeof s === 'string' ? foldWidth(dropInvisible(s)).replace(UNSHOWN, ' ') : s);
 /**
- * 한 줄 문자열 정리 — 탭 · 줄바꿈류 · 공백 갈래(NBSP · 좁은 공백 — 49회차) · 빈 글리프(점자 빈칸 등 — 50회차)는 ASCII 공백으로 · 그 밖의 제어 · 양방향 · 폭 없는 문자는 **지움** · 전각 → 반각 · 앞뒤 공백 · 길이 상한. 문자열이 아니면 ''(숫자는 문자열로).
+ * 한 줄 문자열 정리 — 탭 · 줄바꿈류는 ASCII 공백으로 · 그 밖의 제어 · 양방향 · 폭 없는 문자는 **지움** · 허용 목록 밖 글자 · 공백 갈래(`UNSHOWN` — 51회차)는 ASCII 공백으로 · 전각 → 반각 · 앞뒤 공백 · 길이 상한. 문자열이 아니면 ''(숫자는 문자열로).
  * 지우는 글자는 가림 판정의 `dropInvisible` 과 같다 — 정리가 가림 판정을 바꾸지 않는다(48회차 R48S-1).
  */
 export function cleanText(v, max) {
   const s = typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
   // 3회차 점검 정확성 3: 자른 자리가 공백이면 끝 공백이 남았다(눈으로 같은 이름이 중복 검사를 통과 · 다시 저장하면 '바뀐 것' 으로 판정) — 자른 뒤 한 번 더 다듬는다.
-  return cutUnits(foldWidth(s.slice(0, max * 4)).replace(CTRL_SPACE, ' ').replace(SPACE_SEP, ' ').replace(CTRL, '').trim(), max).trimEnd();
+  return cutUnits(foldWidth(s.slice(0, max * 4)).replace(CTRL_SPACE, ' ').replace(CTRL, '').replace(UNSHOWN, ' ').trim(), max).trimEnd();
 }
 
 /** 서로게이트 반쪽을 남기지 않는 자르기 — 본체는 `util/cutUnits.js`(엑셀 워커도 쓰므로 의존 없는 모듈에 둔다 · 48회차). */
@@ -141,7 +155,9 @@ const SERIAL_ADDR_ERR = '시리얼 칸에는 주소(IP · URL)를 넣을 수 없
 // 9회차 R9C-2(재현): 보이지 않는 글자도 지운다 — 3.33~3.41 판은 정리가 C0 만 지워 'LINK<U+200B>0008' 이 그대로 저장됐다. 키에 그 글자가 남아
 //   등록부 쪽 키(`rack/material.js cleanTag` 가 지운 값)와 어긋나 연결이 끊기고 · 미배치로 다시 세고 · 같은 시리얼을 한 자리 더 놓을 수 있었다(C8 과 같은 꼴).
 //   새 입력은 정리가 그 글자를 지우므로(48회차 R48S-1 전에는 공백으로 바꾸고 normKey 가 공백을 지웠다) 같은 키다. 판 번호(`rack/db.js RACK_META_VERSIONS`)를 올려 키 칸 · 색인 · 시리얼 기록을 다시 만든다.
-export const serialKeyOf = (v) => normKey(foldWidth(dropInvisible(typeof v === 'string' ? v : String(v ?? ''))));
+// 51회차 R51S-2(재현 · 50회차 회귀): 50회차가 정리를 '빈 글리프 → 공백' 으로 바꾸고 이 키는 그대로 둬, 등록부 태그 'SVZ<U+2800>0001' 의 키('svz⠀0001')와 그 태그를 놓은 장비 시리얼
+//   'SVZ 0001' 의 키('svz0001')가 갈렸다. 키는 이제 가림 · 이름 비교와 **같은 눈**(`seenText`)으로 만든다 — `serialKeyOf(cleanText(x)) === serialKeyOf(x)`(시험이 전 코드 포인트로).
+export const serialKeyOf = (v) => normKey(seenText(typeof v === 'string' ? v : String(v ?? '')));
 
 /** 두 면이 같은 U 에서 부딪히는가. full 은 모두와, front 와 rear 는 서로 부딪히지 않는다. */
 export function facesClash(a, b) {
@@ -222,11 +238,14 @@ export function cleanPlaceInput(body = {}, { partial = false } = {}) {
   if (!partial || has('extraSerials')) {
     // 화면은 추가 시리얼을 문자열 하나로 보낸다('/' · 쉼표 · 공백으로 구분). '/' 로 먼저 쪼개면 'https://bmc/ui' 가 'https:' · 'bmc' · 'ui' 가 되어 주소 판정을 비켜 갔다
     //   (6회차 정확성 D4 · 보안 4 · 화면 D2) — 공백 · 쉼표로 나눈 낱말을 먼저 판정하고 그다음 '/' 로 나눈다.
-    if (typeof b.extraSerials === 'string') {
-      const words = b.extraSerials.slice(0, LIMITS.serial * LIMITS.extraSerials * 4).split(/[\s,]+/);
-      if (words.some(serialAddressLike)) return { error: SERIAL_ADDR_ERR };
-    }
-    const raw = Array.isArray(b.extraSerials) ? b.extraSerials : (typeof b.extraSerials === 'string' ? b.extraSerials.split(/[\s,/]+/) : []);
+    // 51회차 R51L-2(L 재현 — 1차 `f3c8e60b` 부터): 나누기를 정리 **앞**에 해 정리가 구분자로 바꾸는 글자(전각 쉼표 '，' → ',' · 전각 빗금 '／' → '/' · 빈 글리프 → 공백)가
+    //   한 시리얼 안에 남았다 — 'BBB0001，BBB0002' 가 키 하나로 저장되어 화면에는 두 시리얼인데 'BBB0002' 로 다른 장비를 놓아도 겹침 검사를 지났다.
+    //   이제 정리한 글을 나눈다(배열 입력도 낱낱이 정리한 뒤 같은 구분자로 다시 나눈다) — 저장된 추가 시리얼에는 나누는 글자(공백 · 쉼표 · '/')가 없다(시험이 전 코드 포인트로 본다).
+    const CAP = LIMITS.serial * LIMITS.extraSerials * 4;
+    const src = Array.isArray(b.extraSerials) ? b.extraSerials.slice(0, LIMITS.extraSerials * 4) : (typeof b.extraSerials === 'string' ? [b.extraSerials] : []);
+    const words = src.flatMap((x) => cleanText(x, CAP).split(/[\s,]+/)).filter(Boolean);
+    if (words.some(serialAddressLike)) return { error: SERIAL_ADDR_ERR };
+    const raw = words.flatMap((w) => w.split('/'));
     const list = [...new Set(raw.slice(0, LIMITS.extraSerials * 4).map((x) => cleanText(x, LIMITS.serial)).filter(Boolean))];
     if (list.length > LIMITS.extraSerials) return { error: `추가 시리얼은 ${LIMITS.extraSerials}개까지입니다.` };
     out.extraSerials = list;

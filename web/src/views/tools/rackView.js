@@ -106,11 +106,14 @@ export function noteAfterXlsxStart(note, job) {
  *   충돌(versionConflict): 목록 다시 읽기 → 확인 끄기 → 고른 판의 미리 보기 다시 읽기 → 목록을 받았으면 그렇게 밝힌다(restoreConflictText).
  * @returns {Promise<'ok'|'failed'|'conflict'|'error'>}
  */
-export async function versionRestoreRun({ corpId, versionId, latestId }, io) {
+export async function versionRestoreRun({ corpId, versionId, latestId, types }, io) {
   const { post, reload, setBusy, setMsg, setConfirm, refreshDetail, clearPick, onRestored, onFailed } = io;
   setBusy(true); setMsg('');
   try {
-    const r = await post({ op: 'version.restore', corpId, versionId, expectLatestId: latestId });
+    // 51회차 R51L-1: 미리 보기를 계산한 종류 상태의 표지(판 상세 restoreTypes)도 보낸다 — 글자일 때만(서버는 받은 것만 대조한다).
+    const body = { op: 'version.restore', corpId, versionId, expectLatestId: latestId };
+    if (typeof types === 'string') body.expectTypes = types;
+    const r = await post(body);
     if (r?.ok === false) {
       const why = r.reason || '되돌리지 못했습니다.';
       setMsg(why);
@@ -119,7 +122,7 @@ export async function versionRestoreRun({ corpId, versionId, latestId }, io) {
       const fresh = await reload();
       setConfirm(false);
       refreshDetail();
-      if (fresh) setMsg(restoreConflictText());
+      if (fresh) setMsg(restoreConflictText(r.why));
       return 'conflict';
     }
     await reload();
@@ -136,7 +139,9 @@ export async function versionRestoreRun({ corpId, versionId, latestId }, io) {
  * 되돌리기 충돌 뒤 문구 — 목록을 다시 받았을 때만(못 받았으면 서버 사유 '…다시 불러온 뒤 고르세요' 가 그대로 남는다).
  * 29회차 R29M-2(그 전부터): 서버 사유 뒤에 붙여 '…판 목록을 다시 불러온 뒤 고르세요. 판 목록을 다시 불러왔습니다.' 로 같은 말을 되풀이했다.
  */
-export function restoreConflictText() {
+export function restoreConflictText(why) {
+  // 51회차 R51L-1: 랙 종류 지우기(전 법인 공용 — 판을 만들지 않는다)로 미리 보기가 달라진 충돌은 그 까닭을 적는다.
+  if (why === 'types') return '그 사이 랙 종류가 지워져 되돌리면 바뀌는 것이 달라져 되돌리지 않았습니다 — 판 목록을 다시 불러왔습니다. 바뀐 미리 보기를 확인한 뒤 다시 누르세요.';
   return '그 사이 이 법인의 랙 실장도가 바뀌어 되돌리지 않았습니다 — 판 목록을 다시 불러왔습니다. 바뀐 미리 보기를 확인한 뒤 다시 누르세요.';
 }
 
@@ -215,6 +220,32 @@ export const nameAfterAdd = (sent) => (cur) => (cur === sent ? '' : cur);
  * @param {(f:(n:number)=>number)=>void} setPending  useState 세터(함수 갱신)
  */
 export const pendingRun = (setPending) => (fn) => { setPending((n) => n + 1); return new Promise((res) => { res(fn()); }).finally(() => setPending((n) => n - 1)); };
+
+/**
+ * 가장 새 읽기만 반영하는 읽기 묶음(목록 `GET /tools/rack`). `load()` 는 늦게 온(뒤에 시작한 읽기에 밀린) 응답을 버리고 **가장 새 읽기의 결과를 기다려** 돌려준다.
+ * 51회차 R51W-2(재현 · R50W-1 덜 고침): 밀린 읽기가 곧바로 null 로 끝나, 랙 종류 동작의 잠금(`pendingRun` — '동작 뒤 목록 다시 읽기가 끝남' 에서 풀린다)이
+ * 그 쓰기를 담은 목록이 오기 전에 풀렸다(동작 중 '새로 고침' · 판 되돌리기의 목록 읽기가 겹치면 지운 줄이 남은 채 '지우기' 가 열려 404).
+ * 결과: 성공이면 그 목록 · 실패면 null(가장 새 읽기가 실패했을 때만 `fail` — 밀린 읽기의 실패는 그리지 않는다).
+ * @param {() => Promise<any>} fetcher  @param {{ ok: (v:any) => void, fail: (e:any) => void }} on
+ */
+export function latestLoader(fetcher, on) {
+  let seq = 0; let last = null;
+  return function load() {
+    const my = ++seq;
+    const p = (async () => {
+      try {
+        const v = await fetcher();
+        if (my !== seq) return last;   // 밀렸다 — 뒤에 시작한 읽기(그보다 더 뒤가 있으면 그것)를 기다린다
+        on.ok(v); return v;
+      } catch (e) {
+        if (my !== seq) return last;
+        on.fail(e); return null;
+      }
+    })();
+    last = p;
+    return p;
+  };
+}
 
 /**
  * 랙 종류 창의 동작 하나 — 누른 단추를 기억하고(`acting`) 동작(요청 + 목록 다시 읽기 — 부모의 onAdd · onRemove 가 다시 읽기까지 기다린다)이 끝나면 **그 동작의** 표식만 지운다.
@@ -367,14 +398,22 @@ export function roomSummary(view) {
 }
 
 /** 검색어가 장비와 맞는가(이름 · 모델 · 시리얼 · 호스트 이름 — 대소문자 무시 부분 일치). 빈 검색어는 null(강조 없음). */
-// 시리얼 비교 키 — 서버 `rack/layout.js serialKeyOf`(= insights/serialKey.js normKey(foldWidth(dropInvisible(v))))와 같은 눈(서버 시험이 같은 입력으로 대조한다).
+// 시리얼 비교 키 — 서버 `rack/layout.js serialKeyOf`(= insights/serialKey.js normKey(seenText(v)))와 같은 눈(서버 · 웹 시험이 같은 입력으로 대조한다).
 const KEY_INVIS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 const KEY_WIDE = /[\uff01-\uff5e\u3000]/g;
-export const serialSearchKey = (v) => String(v ?? '').replace(KEY_INVIS, '')
-  .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).toLowerCase().replace(/[\s:_.-]/g, '');
-/** 폭 · 보이지 않는 글자만 접은 글(구분자는 둔다 · 소문자) — 검색의 시리얼 부분 일치용. */
-export const serialFold = (v) => String(v ?? '').replace(KEY_INVIS, '')
-  .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).toLowerCase();
+/**
+ * 글자 허용 목록 — 서버 `rack/layout.js SHOWN_SRC` 의 사본(51회차 재설계 · 웹은 서버 모듈을 불러오지 않는다 — rackViewR51fix1220 이 전 코드 포인트로 대조).
+ * 이 범위의 할당된 글자만 글자로 보고, 밖 · 미할당 · 공백 갈래는 공백으로 본다(서버 정리가 그렇게 저장하고 옛 행은 서버 눈이 그렇게 본다).
+ */
+export const SHOWN_SRC = '\\u0020-\\u007E\\u00A0-\\u052F\\u1100-\\u11FF\\u1E00-\\u1FFF\\u2010-\\u2027\\u2030-\\u205E\\u2070-\\u209F\\u20A0-\\u20C0\\u2100-\\u218B\\u2190-\\u23FF'
+  + '\\u2460-\\u27BF\\u3000-\\u3094\\u30A1-\\u30FF\\u3131-\\u318E\\u3200-\\u4DBF\\u4E00-\\u9FFF\\uAC00-\\uD7A3\\uFF01-\\uFFEE'
+  + '\\u0660\\u06F0\\u0701\\u0702\\u2E31\\u2E33\\uA4F8\\uFE52';
+const KEY_UNSHOWN = new RegExp(`[^${SHOWN_SRC}]|[\\p{Zs}\\p{Cn}]`, 'gu');
+const keyEye = (v) => String(v ?? '').replace(KEY_INVIS, '')
+  .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).replace(KEY_UNSHOWN, ' ');
+export const serialSearchKey = (v) => keyEye(v).toLowerCase().replace(/[\s:_.-]/g, '');
+/** 폭 · 보이지 않는 글자 · 허용 목록 밖 글자만 접은 글(구분자는 둔다 · 소문자) — 검색의 시리얼 부분 일치용. */
+export const serialFold = (v) => keyEye(v).toLowerCase();
 export function matchPlace(p, q) {
   const s = String(q || '').trim().toLowerCase().slice(0, 64);
   if (!s) return null;
@@ -425,8 +464,8 @@ export function matchUnplaced(u, q) {
   return serialsMatch([u?.serviceTag], s);   // 배치 장비 시리얼과 같은 눈(R36W-1 — 놓기 전후로 검색 결과가 갈리지 않게)
 }
 
-/** 미리 채우기 눈에서 빼는 글자 — 공백류(JS `\s`) + 빈 글리프(50회차 R50S-1 — 서버 `layout.js BLANK_GLYPHS` 와 시험이 대조). */
-export const LABEL_BLANKS = /[\s\u2800\u{1D159}\u{16FE4}]/gu;
+/** 미리 채우기 눈에서 빼는 글자 — 공백류(JS `\s`) + 글자 허용 목록 밖 · 미할당 · 공백 갈래(51회차 — 서버 `layout.js UNSHOWN` 과 시험이 전 코드 포인트로 대조). */
+export const LABEL_BLANKS = new RegExp(`\\s|[^${SHOWN_SRC}]|[\\p{Zs}\\p{Cn}]`, 'gu');
 /** 미리 채우기 눈에서 점으로 보는 글자 — 서버 가림 집계 `rack/altIp.js DOT_LIKE` 와 같은 목록(50회차 R50S-3 · 시험이 대조). */
 export const LABEL_DOTS = /[\u00B7\u0701\u0702\u2024\u2027\u2219\u22C5\u3002\u30FB\uFE52\uFF61\uFF65\u2E31\u2E33\uA4F8\u0660\u06F0]/gu;
 const labelEye = (v) => serialFold(v).replace(LABEL_BLANKS, '').replace(LABEL_DOTS, '.');   // 이름 · 태그 같은 눈(대칭)
@@ -440,7 +479,8 @@ export function defaultLabelOf(u) {
   // 판정은 폭 · 보이지 않는 글자를 접은 눈으로(48회차 R48S-1 — 등록부 이름 '10.20<U+200B>.30.71' · '１０.２０.３０.７１' 은 눈에 주소인데 그대로 채워졌다).
   // 49회차 R49S-1: 공백류(ASCII · NBSP · 좁은 공백 · 탭 — JS `\s`)와 점자 빈칸(U+2800)도 뺀 눈으로 — '10.20<U+200A>.30.71'(헤어 공백 · 눈에 IP 와 같다)이 그대로 채워졌고,
   //   탭은 비우는데 공백은 채워 판정이 갈렸다. 채우지 않을 뿐이다(돌려주는 값은 원문) — 띄어 적은 주소도 관리자가 고르지 않은 채 들어가지 않게.
-  // 50회차 R50S-1: 빈 글리프(점자 빈칸 U+2800 · U+1D159 · U+16FE4 — 서버 `layout.js BLANK_GLYPHS` · 정리가 공백으로 저장)도 — U+1D159 꼴이 그대로 채워졌다(시험이 서버 집합과 대조).
+  // 50회차 R50S-1: 빈 글리프(점자 빈칸 U+2800 · U+1D159 · U+16FE4)도 — U+1D159 꼴이 그대로 채워졌다. 51회차 R51S-1: 손으로 고른 그 목록 밖 빈 글리프(U+FFFC · U+16910 …)가 또 채워졌다 —
+  //   이제 서버와 같은 글자 허용 목록 밖 글자 전부를 뺀다(`LABEL_BLANKS` — 시험이 서버 판정과 전 코드 포인트로 대조).
   //   점 닮은 글자('。' · '․' · '·' …)로 적은 IPv4 도 점으로 본다(R50S-3 — '10。20。30。71' 이 그대로 채워졌다).
   const eye = labelEye(name);
   if (!eye) return '';   // 보이지 않는 글자 · 공백뿐인 이름은 빈 칸으로(49회차 — 빈 것처럼 보이는 값을 채우지 않는다)

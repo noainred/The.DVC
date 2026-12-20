@@ -102,7 +102,9 @@ test('3: 이름 정리 — 변형 선택자 · 태그 문자 · 결합 자소 �
     assert.ok(!L.cleanText(`A${ch}1`, 64).includes(ch), `U+${cp.toString(16)} 가운데`);
     assert.equal(L.dropInvisible(`10.20${ch}.31.5`), '10.20.31.5', `U+${cp.toString(16)} dropInvisible`);
   }
-  for (const keep of ['가상화서버 #2 (12U)', 'café – naïve', '日本語 ラック', 'Ω≈ç√ 100%', 'a b', 'emoji 😀 ok']) assert.equal(L.cleanText(keep, 64), keep);
+  for (const keep of ['가상화서버 #2 (12U)', 'café – naïve', '日本語 ラック', 'Ω≈ç√ 100%', 'a b']) assert.equal(L.cleanText(keep, 64), keep);
+  // 51회차: 글자 허용 목록(`layout.js SHOWN_SRC`) 밖 글자(그림 문자 · 목록에 없는 문자 체계 · 사용자 정의 영역)는 공백이 된다 — 보이는지 장담할 수 없는 글자로 주소 · 시리얼을 감추지 못하게
+  assert.equal(L.cleanText('emoji 😀 ok', 64), 'emoji   ok');
   // 48회차 R48S-1: 짝 잃은 반쪽도 가림 판정(dropInvisible)처럼 지운다(예전엔 공백)
   assert.equal(L.cleanText('A\ud83dB', 64), 'AB', '짝 잃은 앞 반쪽'); assert.equal(L.cleanText('A\ude00B', 64), 'AB', '짝 잃은 뒤 반쪽');
   assert.equal(L.dropInvisible(null), null); assert.equal(L.dropInvisible(5), 5);

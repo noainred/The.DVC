@@ -26,7 +26,7 @@ import { hasCollectorServers, collectorServersDropped, remoteDedupKey } from '..
 import { scanRangesLoadError } from '../idrac/scanRanges.js';
 import { datacentersLoadError } from '../datacenter/store.js';
 import { store } from '../store.js';
-import { dropInvisible, foldWidth } from './layout.js';
+import { seenText } from './layout.js';
 import { tagIndexOf, tagIndexOfAsync, mergeTagIndexes, needleIndexOf, needleIndexOfAsync, needleForm, needleAccept, tagKeyLength, TAG_KEY_MAX } from './textMask.js';
 import { lowSameLen } from '../util/ruleName.js';
 import * as R from './db.js';
@@ -53,7 +53,9 @@ export const usableTag = (t) => {
 };
 
 // 가림 재료도 판정 대상 글과 **같은 눈으로** 본다 — 글에서만 보이지 않는 글자를 지우면, 그런 글자가 시리얼과 이름 양쪽에 든 옛 값이 서로 어긋나 가려지지 않았다(5회차 점검 정확성 1 · 재현).
-export const cleanTag = (t) => (typeof t === 'string' ? foldWidth(dropInvisible(t)).trim() : t);
+// 51회차: 눈은 `layout.js seenText` 하나(보이지 않는 글자 지움 · 전각 접기 · 글자 허용 목록 밖 글자는 공백) — 글 쪽(가림 판정이 `seenText` 로 본 글)과 재료 쪽(등록부 태그 · 주소 · 원장 시리얼)이
+//   같은 모양이 되게(점자 빈칸이 낀 등록 주소가 같은 꼴의 이름에서 가려지지 않았다). 자리표시 판정(`usableTag`)도 그 눈으로 본 값에 한다.
+export const cleanTag = (t) => (typeof t === 'string' ? seenText(t).trim() : t);
 /**
  * 태그 칸의 글(24회차 R24S-1 — 재현 · 그 전부터): 글은 그대로 · 유한한 수는 글로(엣지 정제 `collector/remoteInventory.js remoteStr` 과 같은 규칙) · 그 밖(불리언 · 객체 · 없음)은 빈 값.
  * 연결 키 · 미배치 태그(`routes/api/rack.js corpServers`)와 가림 재료(`addMaterialOf`)가 **이 하나로** 본다 — 엣지 인벤토리 잎은 수를 수로 남겨(`scalar`)
@@ -588,7 +590,7 @@ export async function hostIndexOfAsync(hosts, pause) {
  * @param {string[]} texts  시리얼 칸 값(주 시리얼 · 추가 시리얼)  @param {object[]} servers  범위로 자른 등록부  @param {Function} [pause]  `createYielder`
  */
 export async function scopedSerialHostHit(texts, servers, pause = null, stats = null) {
-  const probes = (texts || []).map((x) => foldWidth(dropInvisible(String(x ?? '')))).filter(Boolean);
+  const probes = (texts || []).map((x) => seenText(String(x ?? ''))).filter(Boolean);   // `textMaskOf(...).hasHost` 와 같은 눈(51회차 — 허용 목록 밖 글자는 공백)
   if (!probes.length) return false;
   const eq = new Set(probes.map((p) => p.trim().toLowerCase()));
   let eqMax = 0; for (const e of eq) if (e.length > eqMax) eqMax = e.length;

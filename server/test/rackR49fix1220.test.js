@@ -45,15 +45,17 @@ const ZS = ['\u00a0', '\u1680', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004'
 
 test('R49S-1 ①: 정리는 공백 성질(White_Space) 글자 전부를 ASCII 공백 한 칸으로 — 보이지 않는 글자는 지우고 그 밖의 글자는 (폭 접기 말고) 그대로(전 글자)', () => {
   const spaced = [];
-  const BLANK = new Set(L.BLANK_GLYPHS);   // 50회차 R50S-1 — 빈 글리프(점자 빈칸 · 악보 빈 머리 · 키탄 채움)도 공백으로 저장
+  // 50회차 R50S-1 — 빈 글리프도 공백으로 저장 · 51회차 재설계 — 글자 허용 목록 밖 글자 전부(`layout.js unshownCp` — 독립 표 대조는 rackR51fix1220)
+  const UNSHOWN_NOT_CTRL = (c, ch) => L.unshownCp(c) && !CTRL.test(ch);
   for (let c = 0; c <= 0x10ffff; c++) {
     const ch = String.fromCodePoint(c);
     const got = L.cleanText(`a${ch}b`, 20);
-    if (WS.test(ch) || BLANK.has(ch)) { spaced.push(c); assert.ok(got === 'a b', `U+${c.toString(16)} → ${JSON.stringify(got)}`); }
+    if (WS.test(ch) || UNSHOWN_NOT_CTRL(c, ch)) { spaced.push(c); assert.ok(got === 'a b', `U+${c.toString(16)} → ${JSON.stringify(got)}`); }
     else if (CTRL.test(ch)) assert.ok(got === 'ab', `U+${c.toString(16)} → ${JSON.stringify(got)}`);
     else assert.ok(got === L.foldWidth(`a${ch}b`), `U+${c.toString(16)} → ${JSON.stringify(got)}`);
   }
-  assert.equal(spaced.length, 28, `White_Space 25자(탭 · 줄바꿈류 8 + 공백 갈래 17) + 빈 글리프 3 — ${spaced.length}`);
+  assert.equal(spaced.filter((c) => WS.test(String.fromCodePoint(c))).length, 25, 'White_Space 25자(탭 · 줄바꿈류 8 + 공백 갈래 17)');
+  for (const c of [0x2800, 0x1d159, 0x16fe4, 0xfffc, 0x16910, 0x13441, 0x1f600]) assert.ok(spaced.includes(c), `빈 글리프 · 허용 목록 밖 U+${c.toString(16)}`);
   for (const z of ZS) assert.equal(L.cleanText(`10.20${z}.30.71`, 64), '10.20 .30.71', `U+${z.codePointAt(0).toString(16)}`);
   assert.equal(L.cleanText('10.20\u2800.30.71', 64), '10.20 .30.71', '점자 빈칸(So)도 공백으로 저장(50회차 R50S-1 — 49회차는 글자로 두었다)');
 });
@@ -136,8 +138,17 @@ test('R49L-2: XML 금지 글자(U+FFFE · U+FFFF · 짝 없는 서로게이트)�
   assert.equal(p.statusCode, 200, JSON.stringify(p.body));
   const q = await op({ op: 'place.add', rackId: k.body.id, rev: p.body.rev, place: { face: 'rear', uStart: 3, uSize: 1, kind: 'other', label: 'rear\ufffe' } });
   assert.equal(q.statusCode, 200);
-  // 정리가 생기기 전에 저장된 제어 글자도 — 원장에 직접(짝 없는 서로게이트는 SQLite 가 U+FFFD 로 저장해 여기서 만들 수 없다 — 아래 xmlSafe 로 본다)
+  // 51회차: 새 입력의 U+FFFE · U+FFFF(미할당 Cn)는 글자 허용 목록 밖이라 저장 전에 공백이 된다(`layout.js cleanText` — 지우면 낱말이 붙는다)
+  let v = (await call('GET /tools/rack/room/:id', { user: ADMIN, params: { id: rid } })).body;
+  assert.equal(v.room.name, 'R -1');
+  assert.deepEqual(v.places.map((x) => [x.label, x.model, x.serial]).sort(), [['rear', '', ''], ['web 01', 'M', 'SN 1']]);
+  // 엑셀이 지키는 것은 51회차 전에 저장된 옛 행 — 원장에 직접 되살린다(짝 없는 서로게이트는 SQLite 가 U+FFFD 로 저장해 여기서 만들 수 없다 — 아래 xmlSafe 로 본다)
   const db = await R.openRackDb();
+  db.prepare('UPDATE rack_site SET name = ? WHERE id = ?').run('S\uffff2', s);
+  db.prepare('UPDATE rack_room SET name = ? WHERE id = ?').run('R\ufffe-1', rid);
+  db.prepare('UPDATE rack_rack SET name = ?, role = ? WHERE id = ?').run('K\uffff1', 'r\ufffe', k.body.id);
+  db.prepare('UPDATE rack_place SET label = ?, model = ?, serial = ? WHERE id = ?').run('web\uffff01', 'M\ufffe', 'SN\uffff1', p.body.id);
+  // 정리가 생기기 전에 저장된 제어 글자도
   db.prepare('UPDATE rack_place SET label = ? WHERE id = ?').run('lone\u0007x\u000b', q.body.id);
   await R._resyncForTest();
   const x = await call('GET /tools/rack/room/:id/xlsx', { user: ADMIN, params: { id: rid } });
@@ -151,7 +162,7 @@ test('R49L-2: XML 금지 글자(U+FFFE · U+FFFF · 짝 없는 서로게이트)�
   for (const t of ['K1 r', 'web01', 'M / SN1', 'lonex']) assert.ok(all.includes(t), `${t}: ${all.slice(0, 300)}`);
   assert.ok(!/[\ufffe\uffff]/.test(all) && !/\p{Cs}/u.test(all));
   // 거르기는 엑셀로 나가는 글만 — 원장 · 응답은 그대로(화면에는 보이는 네모)
-  const v = (await call('GET /tools/rack/room/:id', { user: ADMIN, params: { id: rid } })).body;
+  v = (await call('GET /tools/rack/room/:id', { user: ADMIN, params: { id: rid } })).body;
   assert.equal(v.room.name, 'R\ufffe-1');
   assert.equal(X.xmlSafe('a\ufffeb\u0007c\td\ne\r'), 'abc\td\ne\r');
   assert.equal(X.xmlSafe('\u{1F600}\ud83d'), '\u{1F600}');

@@ -162,7 +162,7 @@ test('R9C-4: 쌍둥이가 없으면 폭만 다른 이름은 정리한 이름으�
 
 // ── R9C-2 ──
 test('R9C-2: 보이지 않는 글자가 든 옛 시리얼도 등록 서버와 잇는다 · 미배치로 세지 않는다 · 같은 시리얼을 또 놓지 못한다(판 번호 3 — 열 때 다시 만든다)', async () => {
-  assert.equal(R.RACK_META_VERSIONS.placeKeys, 3); assert.equal(R.RACK_META_VERSIONS.seenKeys, 3);
+  assert.ok(R.RACK_META_VERSIONS.placeKeys >= 3 && R.RACK_META_VERSIONS.seenKeys >= 3);   // 51회차에 4로(글자 허용 목록 눈)
   registry.importServers([{ id: 'lk8', name: 'lk8', host: 'https://bmc-lk8.mgmt.example', username: 'root', password: 'x', serviceTag: 'LINK0008', vcenterId: 'vc-a' }], 'merge');
   const pid = await place('zw', 30, { kind: 'server', serial: 'TMPZW001' });
   const d = await db();
@@ -171,8 +171,8 @@ test('R9C-2: 보이지 않는 글자가 든 옛 시리얼도 등록 서버와 �
   d.prepare("UPDATE rack_meta SET v = 2 WHERE k = 'seenKeys'").run();
   restart();
   const d2 = await db();
-  assert.equal(d2.prepare("SELECT v FROM rack_meta WHERE k = 'placeKeys'").get().v, 3, '열 때 키 칸 · 색인을 다시 만들었다');
-  assert.equal(d2.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, 3);
+  assert.equal(d2.prepare("SELECT v FROM rack_meta WHERE k = 'placeKeys'").get().v, R.RACK_META_VERSIONS.placeKeys, '열 때 키 칸 · 색인을 다시 만들었다');
+  assert.equal(d2.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, R.RACK_META_VERSIONS.seenKeys);
   assert.equal(d2.prepare('SELECT serial_key FROM rack_place WHERE id = ?').get(pid).serial_key, 'link0008');
   assert.ok(d2.prepare("SELECT 1 FROM rack_serial_seen WHERE corp_id = 'kr' AND key = 'link0008'").get(), '시리얼 기록에 새 키');
   const room = await roomOf(ADMIN);
@@ -181,7 +181,7 @@ test('R9C-2: 보이지 않는 글자가 든 옛 시리얼도 등록 서버와 �
   W.rev = room.rev;
   const r = await op({ op: 'place.add', rackId: W.rack, rev: W.rev, place: { face: 'full', uStart: 31, uSize: 1, kind: 'server', label: 'again', serial: 'LINK0008' } });
   assert.equal(r.statusCode, 409, JSON.stringify(r.body)); assert.equal(r.body.code, 'serialDup');
-  assert.equal(R.RACK_META_VERSIONS.placeKeys, 3);
+  assert.ok(R.RACK_META_VERSIONS.placeKeys >= 3);
   W.p8 = pid;
 });
 

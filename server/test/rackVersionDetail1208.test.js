@@ -103,7 +103,11 @@ test('② restore:false — 미리 보기는 계산하지 않고(null) 차이 ·
   assert.ok(full.restore && full.restore.items.length > 0, '관리자 판본은 미리 보기');
   assert.equal(slim.restore, null, '미리 보기 없음');
   assert.deepEqual(slim.changes, full.changes);
-  assert.deepEqual({ ...slim, restore: null }, { ...full, restore: null });
+  // 51회차 R51L-1: 되돌리기의 '없어진 랙 종류' 서명(restoreTypes)은 미리 보기와 함께 관리자 판본에만 — 나머지는 같다
+  const { restoreTypes, ...fullRest } = full;
+  assert.equal(restoreTypes, '', '없어진 랙 종류 없음');
+  assert.equal('restoreTypes' in slim, false);
+  assert.deepEqual({ ...slim, restore: null }, { ...fullRest, restore: null });
   const aChanges = a.slice(0, b.length);   // full 은 changes 다음에 restore 항목을 부른다
   assert.deepEqual(b, aChanges, '차이 항목의 가림 재료가 같다');
   const placeTags = b.find(([name]) => /DEV/.test(name))?.[1];
