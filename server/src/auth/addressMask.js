@@ -18,7 +18,7 @@
 
 import crypto from 'node:crypto';
 import { isIP } from 'node:net';
-import { domainToUnicode } from 'node:url';
+import { domainToASCII, domainToUnicode } from 'node:url';
 import { isAdminDetailUser } from './demoGuest.js';
 
 // v2.743(감사 AUTHZ-01): mock 모드 데모 계정(요청 문맥 role 'admin' + demoGuest)은 관리자가 아니다 — operator 와 같은 가림 판본.
@@ -63,13 +63,15 @@ export const _humanMemoSizeForTest = () => humanMemo.size;
 /**
  * URL 이 읽는 호스트 이름(소문자 · 퓨니코드) → 사람이 적는 꼴(유니코드). 퓨니코드 마디가 없거나 풀 수 없거나(잘못된 'xn--' — '' 를 준다) 같으면 ''.
  * 같은 값은 기억해 둔다(`urlHostStem` 과 같은 상한 — 퓨니코드 이름만 들어온다).
+ * 58회차 R58S-3(S 재현 · 57회차가 만듦): 사람 꼴은 **다시 퓨니코드로 바꿨을 때 그 이름으로 돌아올 때만** — URL 은 비정규 'xn--sw01-.corp.example' 을 그대로 읽는데
+ *   `domainToUnicode` 는 그것을 다른 이름 'sw01.corp.example' 로 풀어, 수집이 붙지 않는 이름이 변형(랙 · 다른 화면의 `addressMatcher` · `scrubHosts`)에 들어갔다.
  */
 export function urlHumanName(name) {
   if (!name || !name.includes('xn--')) return '';
   const hit = humanMemo.get(name);
   if (hit !== undefined) return hit;
   let out = '';
-  try { const u = domainToUnicode(name); out = u && u !== name ? u : ''; } catch { out = ''; }
+  try { const u = domainToUnicode(name); out = u && u !== name && domainToASCII(u) === name ? u : ''; } catch { out = ''; }
   if (humanMemo.size >= URL_NAME_MEMO_MAX) humanMemo.clear();
   humanMemo.set(name, out);
   return out;
@@ -98,6 +100,9 @@ export function urlHostStem(raw) {
   const hit = urlNameMemo.get(raw);
   if (hit !== undefined) return hit;
   const rest = raw.trim().replace(SCHEME_RE, '');
+  // 랙 58회차 R58L-2(L 재현 · 57회차가 드러냄): 호스트 자리에 공백(U+0020 — URL 의 금지된 호스트 글자)이 든 글은 URL 이 늘 읽지 못한다 — 예외를 내며 읽지 않고 ''
+  //   (눈 꼴 'idrac-1.   .example' 을 관문이 이름마다 URL 로 읽어 예외 비용이 차가운 계산의 약 29% · 기억도 채우지 않는다). 같은 답은 시험이 무작위로 대조한다.
+  if (hostSlotHasSpace(rest)) return '';
   let out = '';
   try {
     let h = new URL(`https://${rest}`).hostname;
@@ -108,6 +113,20 @@ export function urlHostStem(raw) {
   urlNameMemo.set(raw, out);
   return out;
 }
+/**
+ * `https://<rest>` 를 URL 이 읽을 때 호스트 자리(앞 '/' · '\' 를 건너뛴 뒤 첫 '/' · '\' · '?' · '#' 앞 · 마지막 '@' 뒤 — 포트 포함)에 공백(U+0020)이 있는가 — 선형.
+ * 있으면 URL 은 늘 실패한다(사용자 정보의 공백은 퍼센트로 바꿔 읽으므로 '@' 앞은 보지 않는다 · 탭 · 줄바꿈은 URL 이 지우고 구분자를 만들지 않는다).
+ */
+function hostSlotHasSpace(rest) {
+  if (!rest.includes(' ')) return false;
+  // URL 은 먼저 입력 끝의 C0 제어 글자 · 공백을 지운다(앞은 'https' 라 그대로) — 선형으로(끝 앵커 정규식은 되짚는다 — 루트 CLAUDE.md)
+  let n = rest.length; while (n > 0 && rest.charCodeAt(n - 1) <= 0x20) n -= 1;
+  let i = 0; while (i < n && (rest[i] === '/' || rest[i] === '\\')) i += 1;
+  let e = i; while (e < n && rest[e] !== '/' && rest[e] !== '\\' && rest[e] !== '?' && rest[e] !== '#') e += 1;
+  const at = e > i ? rest.lastIndexOf('@', e - 1) : -1;
+  return rest.slice(at >= i ? at + 1 : i, e).includes(' ');
+}
+export const _hostSlotHasSpaceForTest = (rest) => hostSlotHasSpace(rest);
 /** 끝의 점(들)을 뗀다 — 선형. 'a.b.' → 'a.b' · '...' → ''. */
 export function trimTrailingDots(s) {
   let e = s.length;

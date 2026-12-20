@@ -21,7 +21,7 @@ import {
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText, staleBannerText, roomEditState, editAvailable, emptyRoomText, placeInitOf,
-  typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, restoreFailNotice, versionsReloadDue, versionsListLoad,
+  typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, restoreFailNotice, restoreFailNoticeText, versionsReloadDue, versionsListLoad,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -517,7 +517,7 @@ function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored,
     await versionRestoreRun({ corpId, versionId: selVid, latestId: Number.isInteger(detail?.restoreBase) ? detail.restoreBase : null, types: typeof detail?.restoreTypes === 'string' ? detail.restoreTypes : undefined }, {
       post: postOp, reload: load,   // 보내기는 부모의 쓰기 추적표로(47회차 R47W-1 — 되돌리는 동안 · 뒤 다시 불러오기 전 고치기 창 잠금)
       setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null),
-      onRestored: (text, c) => onRestored(text, c, self.current), onFailed: (why, c) => onFailed?.(why, c, alive.current, self.current),
+      onRestored: (text, c) => onRestored(text, c, self.current), onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),
     });
   };
   const versions = list?.versions || [];
@@ -1155,11 +1155,13 @@ export default function RackTool() {
             if (here) say('ok', text);
             await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);
           }}
-          onFailed={(text, forCorp, alive, from) => {
+          onFailed={async (text, forCorp, alive, from, unknown) => {
             // 되돌리기를 시작한 창이 살아 있으면 창 안 문구로 충분하다 — 그 창이 사라졌을 때만(그리고 그 법인을 보고 있을 때만) 알림 줄에 올린다.
             //   49회차 R49W-3(재현 · 12-04 부터): 예전 판정은 창 객체(modal)였는데 법인을 A → B → A 로 오가면 창 객체는 같고 창 안 상태만 새로(key) 만들어져 사유가 사라졌다.
             setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));
-            if (restoreFailNotice(alive, forCorp, corpIdRef.current)) say('err', `판 되돌리기를 하지 못했습니다 — ${text}`);
+            if (restoreFailNotice(alive, forCorp, corpIdRef.current)) say('err', restoreFailNoticeText(text, unknown));
+            // 58회차(W 관찰 · 그 전부터): 결과를 모르는 실패(요청이 던짐 — 서버는 되돌렸을 수 있다)는 본문도 성공 갈래처럼 다시 읽는다(되돌린 원장이 옛 화면 뒤에 숨지 않게)
+            if (unknown) await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);
           }} />
       ) : null}
       {modal?.kind === 'census' ? <RackMaskCensus onClose={() => setModal(null)} /> : null}

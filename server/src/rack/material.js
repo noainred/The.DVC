@@ -277,23 +277,61 @@ export const _hostOfServerForTest = (s) => hostsOfServer(s)[0] || '';
  *   눈이 바꾼 host 6만 대에서 흡수가 1.7~2.7배 · 시리얼 칸 검사가 3~4배였다. 값은 host 글자로만 정해진다(눈 · 관문은 코드 상수).
  */
 function hostsOfServer(s) {
+  let m = null;
   if (typeof s.host === 'string' && s.host) {
-    let f = formsMemo.get(s.host);
-    if (f === undefined) {
-      f = hostFormsOf(s.host);
-      if (formsMemo.size >= FORMS_MEMO_MAX) formsMemo.clear();
-      formsMemo.set(s.host, f);
-    }
-    if (f.length) return f;
+    m = formsMemo.get(s.host);
+    if (m === undefined) { m = hostFormsOf(s.host); formsMemo.set(s.host, m); }
+    if (m.ok) return m.f;   // 정리한 host 가 관문을 지났다 — id 갈래는 보지 않는다(예전 그대로)
   }
-  if (s.id != null && /[.:]/.test(String(s.id))) { const h = cleanTag(String(s.id)); if (h && HOST_BODY_HAS_ADDR(h)) return [h]; }
-  return NO_FORMS;
+  const idh = s.id != null && /[.:]/.test(String(s.id)) ? cleanTag(String(s.id)) : '';
+  if (!idh || !HOST_BODY_HAS_ADDR(idh)) return m ? m.f : NO_FORMS;
+  // 58회차 R58S-1(S 재현 · 57회차 고침 ③이 만듦): 정리한 host 가 관문에서 떨어지고 URL 이름만 남아도 id 갈래 값을 먼저 — 56회차 판의 `[id, URL 이름]` 그대로.
+  //   57회차 판은 URL 이름('https://ไทย' → 'xn--o3cw4h')만 주어 FQDN id('idrac-th.corp.example' — CSV 가져오기의 이름)가 재료에서 빠졌다(조회 계정 원문 · 시리얼 칸 통과).
+  if (!m || !m.f.length) return [idh];
+  const vs = hostVariants(idh);
+  const extra = m.f.filter((c) => !vs.includes(c));
+  return extra.length ? [idh, ...extra] : [idh];
 }
 const NO_FORMS = Object.freeze([]);
-const formsMemo = new Map();
-let FORMS_MEMO_MAX = 1 << 18;   // 6만 대 엣지 홍수 + 등록부보다 넉넉히(서버마다 열쇠 하나)
-export const _formsMemoForTest = () => ({ size: formsMemo.size, eye: humanEyeMemo.size, max: FORMS_MEMO_MAX });   // eye — 사람 꼴의 눈 꼴(`rackVariants`)도 같은 상한
-export const _setFormsMemoMaxForTest = (n) => { FORMS_MEMO_MAX = n; formsMemo.clear(); humanEyeMemo.clear(); };
+/**
+ * 두 세대 기억(58회차 R58L-1 — L 재현 · 57회차 고침 ① ③이 만듦): 57회차 판은 개수 상한(2^18)만 두어 엣지가 push 마다 다른 host 를 올리면 **지금 함대에 없는 host** 까지
+ *   상한만큼 쥐었다(태국 250자 host 회전 홍수에서 상주 힙 3.6~5.4배 · 엣지가 목록을 비워도 남음). 이제 지금 세대 · 지난 세대 둘 — 그 기억을 쓰는 한 바퀴의 시작(`turn`)이
+ *   지금 세대를 지난 세대로 돌리고, 지난 세대에서 찾은 값은 지금 세대로 옮긴다 — 두 바퀴 동안 쓰지 않은 열쇠는 버려진다. 바퀴는 기억마다 그 값을 전부 훑는 일이다:
+ *   host 갈래(`formsMemo`)는 함대 재료 한 바퀴(흡수 · 지금 값 집합 — `memoTurn`) · 랙 판 변형(`rackMemo`)은 세대 색인 빌드(`buildIndex` — 기록 값 전부).
+ *   (랙 판 변형을 흡수마다 돌리면 색인을 다시 만들지 않는 요청 두 번에 기억이 비어 다음 색인 빌드가 처음부터 계산했다 — 메인 측정 · 퓨니코드 6만 1.0~1.2초.)
+ *   한 세대는 칸 수 · 글자 수(열쇠 + 값) 상한까지만 담는다 — 넘치면 그 바퀴의 나머지는 계산만 하고 담지 않는다(상주는 두 세대 상한 · 긴 host 도 글자 수로 막힌다).
+ *   (넘칠 때 그 자리에서 돌리면 한 바퀴가 상한보다 큰 기록 집합에서 다음 바퀴가 앞쪽을 모두 놓쳐 매번 처음부터 계산했다 — 담지 않으면 앞쪽 상한만큼은 계속 맞는다.)
+ *   지난 세대에서 찾아 옮긴 값은 지난 세대에서 지운다(지난 세대에는 이번 바퀴가 아직 쓰지 않은 값만 남는다). 값은 열쇠 글자로만 정해진다(눈 · 관문은 코드 상수).
+ */
+function twoGenMemo(weigh) {
+  let cur = new Map(); let prev = new Map(); let chars = 0;
+  const put = (k, v) => {
+    const w = weigh(k, v);
+    if (cur.size >= MEMO_GEN_MAX.n || chars + w > MEMO_GEN_MAX.chars) return;
+    cur.set(k, v); chars += w;
+  };
+  return {
+    get(k) {
+      const v = cur.get(k);
+      if (v !== undefined) return v;
+      const p = prev.get(k);
+      if (p !== undefined) { prev.delete(k); put(k, p); }
+      return p;
+    },
+    set: put,
+    turn() { prev = cur; cur = new Map(); chars = 0; },
+    clear() { prev = new Map(); cur = new Map(); chars = 0; },
+    sizes() { return { cur: cur.size, prev: prev.size, chars }; },
+  };
+}
+const MEMO_GEN_MAX = { n: 1 << 17, chars: 1 << 24 };   // 한 세대 — 13만 칸 · 1,678만 글자(6만 대 함대 + 등록부 · 퓨니코드 host 6만의 랙 판 변형이 한 세대에 · 상주 상한은 두 배)
+const weighList = (k, v) => v.reduce((a, x) => a + x.length, k.length);
+const formsMemo = twoGenMemo((k, v) => weighList(k, v.f));
+/** 함대 재료 한 바퀴의 시작 — host 갈래 기억을 한 세대 돌린다(랙 판 변형 기억은 세대 색인 빌드가 돌린다). */
+function memoTurn() { formsMemo.turn(); }
+export const _formsMemoForTest = () => ({ forms: formsMemo.sizes(), rack: rackMemo.sizes(), max: { ...MEMO_GEN_MAX } });
+export const _setFormsMemoMaxForTest = (n, chars = 1 << 24) => { MEMO_GEN_MAX.n = n; MEMO_GEN_MAX.chars = chars; formsMemo.clear(); rackMemo.clear(); };
+export const _memoTurnForTest = () => { memoTurn(); rackMemo.turn(); };
 /**
  * host 갈래 — 정리한 host(관문을 지나면)와, 눈이 host 의 글자를 바꿨으면 **URL 이 실제로 읽는 이름**(`urlHostStem` — 퓨니코드 · 이체 마침표를 읽은 꼴 · 관문을 지나면).
  * 52회차: URL 은 탭 · 줄바꿈(U+0009 · 000A · 000D)을 어디서나 지우고 읽는다(WHATWG URL — 수집이 붙는 이름) — 눈(`seenText`)은 그 글자를 정리와 같이 공백으로 보므로
@@ -301,18 +339,19 @@ export const _setFormsMemoMaxForTest = (n) => { FORMS_MEMO_MAX = n; formsMemo.cl
  * 56회차 R56S-2(S 재현 · 51회차 허용 목록부터): 허용 목록 밖 문자 체계(태국 · 아랍 · 히브리 …)가 든 host 는 눈이 그 글자를 공백으로 바꿔 'https://idrac-ab.   .example' 이 되고,
  *   공백 든 글은 URL 로 읽히지 않아 변형(`hostVariants`)에서 수집이 실제로 붙는 이름 'idrac-ab.xn--o3cw4h.example' 이 빠졌다(50회차 판은 가렸다). 원문 host 로 읽어 함께 넣는다.
  * 57회차: URL 이름은 정리한 host 가 관문에서 떨어져도 넣는다(R57L-2 관문이 눈 꼴 '10 20' 을 자리표시로 보아도 수집이 붙는 이름 'xn--1020-6do' 는 주소다) —
- *   그때도 host 갈래가 비면 예전처럼 id 갈래로 넘어간다.
+ *   그때 주소 꼴 id 가 있으면 `hostsOfServer` 가 id 갈래 값을 앞에 둔다(58회차 R58S-1 — 56회차 판 `[id, URL 이름]`) · host 갈래가 비면 id 갈래로.
  */
 function hostFormsOf(host) {
   const raw = host.replace(URL_TAB_NL, '');
   const h = cleanTag(raw);
-  const out = h && HOST_BODY_HAS_ADDR(h) ? [h] : [];
+  const ok = !!h && HOST_BODY_HAS_ADDR(h);
+  const out = ok ? [h] : [];
   if (h !== raw.trim()) {   // 눈이 바꾼 것이 없으면 `hostVariants(h)` 가 같은 이름을 이미 준다
     const c = cleanTag(urlHostStem(raw));
     // 원문 host 도 관문을 지나야 한다(40회차 R40L-1 — 입력한 몸에 글자 · 숫자가 없는 기호뿐인 등록 '—' 을 URL 이 'xn--8ug' 로 읽어도 주소가 아니다 · id 갈래로)
-    if (c && c !== h && HOST_BODY_HAS_ADDR(c) && HOST_BODY_HAS_ADDR(raw) && !(out.length && hostVariants(h).includes(c))) out.push(c);
+    if (c && c !== h && HOST_BODY_HAS_ADDR(c) && HOST_BODY_HAS_ADDR(raw) && !(ok && hostVariants(h).includes(c))) out.push(c);
   }
-  return Object.freeze(out);
+  return Object.freeze({ f: Object.freeze(out), ok });   // ok — 정리한 host 가 관문을 지났는가(아니면 `hostsOfServer` 가 id 갈래를 앞에 둔다 · 58회차)
 }
 /**
  * 랙이 쓰는 주소 변형 — `hostVariants` 에, 사람 꼴 이름(`hostForms(...).human` — 퓨니코드를 푼 유니코드)을 **지금 눈**으로 본 꼴을 더한다(관문을 지나면 · 다르면).
@@ -321,18 +360,25 @@ function hostFormsOf(host) {
  *   색인 · 집계 첫 마디 · 범위 관리자 시리얼 칸 검사가 이 하나를 쓴다. 눈 꼴은 사람 꼴 글자별로 기억한다(퓨니코드 이름만 들어온다).
  */
 export function rackVariants(h) {
+  const hit = rackMemo.get(h);
+  if (hit !== undefined) return hit;
   const { list, human } = hostForms(h);
-  if (!human) return list;
-  let e = humanEyeMemo.get(human);
-  if (e === undefined) {
-    const c = cleanTag(human);
-    e = c && c !== human && HOST_BODY_HAS_ADDR(c) ? c : '';
-    if (humanEyeMemo.size >= FORMS_MEMO_MAX) humanEyeMemo.clear();
-    humanEyeMemo.set(human, e);
-  }
-  return e && !list.includes(e) ? [...list, e] : list;
+  if (!human) return list;   // 사람 꼴이 없으면 예전 목록 그대로(기억하지 않는다 — `hostVariants` 와 같은 값 · 같은 비용)
+  // 58회차 R58S-2(S 재현 · 57회차 고침 ①이 만듦): 눈이 사람 꼴의 **가장자리**를 지우면(첫 · 끝 마디의 허용 목록 밖 글자 — 'ไทย.corp.example' → '   .corp.example')
+  //   다듬은 눈 꼴은 남은 조각('.corp.example' · 'idrac-01.' · 'bmc.')이라 그 도메인의 공개 이름을 모두 가렸다 — 그 글에서 눈이 지운 마디는 이미 보이지 않으므로 더하지 않는다.
+  //   눈이 안쪽만 바꾼 꼴('idrac-ab.   .example')은 그대로 바늘(57회차 R57S-1).
+  const v = seenText(human);
+  const c = v.trim();
+  const e = c && c === v && c !== human && HOST_BODY_HAS_ADDR(c) ? c : '';
+  // 58회차 R58L-2(L 재현 · 57회차 고침 ①이 만듦): 눈이 바꾸는 사람 꼴 자체는 랙 글(늘 눈을 거친다)에서 맞을 수 없는 바늘이다 — 목록에 사람 꼴 몫으로만 들어왔으면 뺀다
+  //   (사람 꼴은 `hostForms` 목록의 맨 끝 · 다른 꼴과 같으면 그 자리라 원래 목록의 값이니 둔다). 결과는 host 글자별로 두 세대 기억(색인을 세대마다 다시 만들 때 다시 계산하지 않게).
+  const out = v !== human && list[list.length - 1] === human && list.indexOf(human) === list.length - 1 ? list.slice(0, -1) : list.slice();
+  if (e && !out.includes(e)) out.push(e);
+  Object.freeze(out);
+  rackMemo.set(h, out);
+  return out;
 }
-const humanEyeMemo = new Map();
+const rackMemo = twoGenMemo(weighList);
 export const _hostsOfServerForTest = (s) => hostsOfServer(s);
 /** 서버 하나의 재료를 목록에 더한다(`fleetMaterial` · `fleetMaterialAsync` 공용). */
 function addMaterialOf(s, invTags, hosts, tags) {
@@ -494,6 +540,7 @@ async function runAbsorb(job, alive) {
   const inv = job.forceInv || Date.now() - _invAt >= INV_EVERY_MS;
   // 등록부 읽기(동기 — 6만 대 수십~백 ms) 바로 뒤에는 루프 한 바퀴를 넘긴다(10회차 P10-4: setImmediate 한 번은 I/O 처리기에서 같은 바퀴에 이어져 쪼개지 못했다)
   if (pause) await nextLoopTurn();
+  memoTurn();   // 함대 재료 한 바퀴 — 두 바퀴 동안 쓰지 않은 host 의 기억은 버려진다(58회차 R58L-1)
   const m = pause ? await fleetMaterialAsync(mat, { invTags: inv }, pause) : fleetMaterial(mat, { invTags: inv });
   if (pause) await pause();   // 모으기와 기록 대조 사이(대조는 한 덩어리 — `rack/db.js maskAbsorb`)
   // 태그 목록은 인벤토리까지 모았을 때만 '지금 값 전부'(8회차 N8-3)
@@ -518,6 +565,7 @@ async function runAbsorb(job, alive) {
 
 /** 지금 등록부의 재료 집합(인벤토리 태그까지) — 기록 관리가 '지금 값' 을 가린다. `mat` = 재료를 모을 서버(`fleetAndMaterialServers().mat` · 흡수의 `out.mat`). */
 export function currentMaterialSets(mat) {
+  memoTurn();
   const m = fleetMaterial(mat, { invTags: true });
   return { h: new Set(m.hosts), t: new Set(m.tags) };
 }
@@ -526,6 +574,7 @@ export function currentMaterialSets(mat) {
  * 재료를 모으는 서버 목록(`mat`)은 부르는 쪽이 이미 읽은 사본이다 — 조각 사이에 등록부가 바뀌어도 이 집합은 그 읽기의 것이다(흡수 `fleetMaterialAsync` 와 같은 규칙).
  */
 export async function currentMaterialSetsAsync(mat, pause) {
+  memoTurn();
   const m = await fleetMaterialAsync(mat, { invTags: true }, pause);
   return { h: new Set(m.hosts), t: new Set(m.tags) };
 }
@@ -666,6 +715,7 @@ const currentEyeTag = (v) => { const e = cleanTag(v); return e && e !== v ? e : 
 async function buildIndex(gen, hosts0, tags0) {
   const pause = createYielder(15);
   const hosts = await withCurrentEye(hosts0, pause, currentEyeHost); const tags = await withCurrentEye(tags0, pause, currentEyeTag);
+  rackMemo.turn();   // 기록 값 전부를 훑는 한 바퀴 — 두 번의 빌드 동안 쓰지 않은 랙 판 변형은 버려진다(58회차 R58L-1)
   const { addrSet, hostIdx, spIdx } = await hostIndexOfAsync(hosts, pause);
   const usable = []; let i = 0;
   for (const t of tags) { if (usableTag(t)) usable.push(t); if ((++i & VALUE_SLICE) === 0) await pause(); }

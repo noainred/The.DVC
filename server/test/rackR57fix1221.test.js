@@ -98,7 +98,9 @@ test('R57S-1: 주소 변형에 사람 꼴 이름(유니코드) — root@ · 이�
   assert.ok(M.rackVariants('idrac-ab.xn--o3cw4h.example').includes('idrac-ab.   .example'));
   assert.ok(M.rackVariants('https://idrac-pn.xn--o3cw4h.example').includes('idrac-pn.   .example'));
   assert.ok(!M.rackVariants('xn--1020-6do').includes('10 20'));        // 눈 꼴 '10 20' 은 자리표시(R57L-2)
-  assert.deepEqual(M.rackVariants('xn--o3cw4h'), AM.hostVariants('xn--o3cw4h'));   // 눈 꼴이 빈 몸 — 더하지 않는다
+  // 눈 꼴이 빈 몸 — 더하지 않는다 · 58회차 R58L-2: 눈이 바꾸는 사람 꼴('ไทย')은 랙 글에서 맞을 수 없는 바늘이라 랙 판에서 뺀다(다른 화면의 `hostVariants` 에는 그대로)
+  assert.deepEqual(M.rackVariants('xn--o3cw4h'), AM.hostVariants('xn--o3cw4h').filter((x) => x !== TH));
+  assert.ok(AM.hostVariants('xn--o3cw4h').includes(TH));
   assert.deepEqual(M.rackVariants(`https://${KO('08')}\u3002${EX}\u3002example`), AM.hostVariants(`https://${KO('08')}\u3002${EX}\u3002example`));   // 눈이 바꾸지 않는 사람 꼴은 이미 목록에
 });
 
@@ -256,18 +258,19 @@ test('R57L-1: host 갈래는 host 글자별로 기억 — 같은 host 를 다시
   const n2 = M._typedBodyCallsForTest();
   assert.equal(await M.scopedSerialHostHit(['SN nothing-here-2.example'], fleet), false);
   assert.equal(M._typedBodyCallsForTest() - n2, 0, '다음 쓰기부터는 관문을 다시 돌지 않는다');
-  // 기억 상한 — 넘으면 비운다(메모리 상한)
+  // 기억 상한 — 한 세대는 상한까지만 담는다(상주는 두 세대 — 58회차 R58L-1 이 개수 하나뿐인 상한을 두 세대 + 글자 수로 바꿨다 · rackR58fix1221)
   const old = M._formsMemoForTest().max;
   M._setFormsMemoMaxForTest(50);
   try {
     M.fleetMaterial(Array.from({ length: 120 }, (_, i) => ({ id: `c${i}`, host: `https://cap-${i}.mgmt.example` })));
-    assert.ok(M._formsMemoForTest().size <= 50, String(M._formsMemoForTest().size));
+    const f = M._formsMemoForTest().forms;
+    assert.ok(f.cur <= 50 && f.prev <= 50, JSON.stringify(f));
     // 사람 꼴의 눈 꼴도 같은 상한(퓨니코드 이름이 많은 엣지 홍수)
     for (let i = 0; i < 120; i += 1) M.rackVariants(`https://idrac-${i}.${TH}.example`);
-    const e = M._formsMemoForTest().eye;
-    assert.ok(e >= 1 && e <= 50, String(e));
-  } finally { M._setFormsMemoMaxForTest(old); }
-  assert.equal(old, 1 << 18);
+    const e = M._formsMemoForTest().rack;   // 58회차: 사람 꼴이 있는 host 의 랙 판 변형 기억(눈 꼴 기억을 대신한다)
+    assert.ok(e.cur >= 1 && e.cur <= 50 && e.prev <= 50, JSON.stringify(e));
+  } finally { M._setFormsMemoMaxForTest(old.n, old.chars); }
+  assert.deepEqual(old, { n: 1 << 17, chars: 1 << 24 });
   // 사람 꼴 이름 기억(`urlHumanName` — 공용 · urlHostStem 과 같은 상한 10만)도 넘으면 비운다 — 풀 수 없는 'xn--' 이름('' 로 기억)도 센다
   for (let i = 0; i <= 100000; i += 1) AM.urlHumanName(`h${i}.xn--zz`);
   const hs = AM._humanMemoSizeForTest();

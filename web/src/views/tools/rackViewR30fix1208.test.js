@@ -97,9 +97,13 @@ describe('R30W-1: 되돌리는 동안 판을 바꾸지 않는다', () => {
     const m = await readyToRestore();
     const p = m.restore();
     m.pickVersion(6); await tick();
-    m.posts[0].fail(Object.assign(new Error('Failed to fetch'), {}));
+    m.posts[0].fail(Object.assign(new Error('Failed to fetch'), {})); await tick();
+    m.reloads[m.reloads.length - 1].open({ latestId: 11 });   // 58회차 R58W-1: 던짐 갈래도 목록을 다시 읽는다
     expect(await p).toBe('error');
-    expect(m.shown()).toEqual(['고른 판:3', '상세:3·옛 원장', '사유:Failed to fetch', '확인']);
+    // 58회차 R58W-1: 결과를 모르니 충돌 갈래처럼 확인을 끄고 되돌리려던 판의 미리 보기를 다시 읽는다(사유는 결과 모름 글)
+    expect(m.reqs.map((r) => r.vid)).toEqual([3, 3]);
+    m.last().open({ v: '3·새 원장', readable: true }); await tick();
+    expect(m.shown()).toEqual(['고른 판:3', '상세:3·새 원장', `사유:${V.restoreUnknownText('Failed to fetch')}`]);
   });
 });
 

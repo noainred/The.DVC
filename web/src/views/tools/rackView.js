@@ -104,6 +104,9 @@ export function noteAfterXlsxStart(note, job) {
  *   시험이 모두 통과했고, Chromium 에서는 목록에 새 판이 보이는데 미리 보기는 낡은 채로 다시 확인을 누를 수 있었다). 창은 setter 만 넘기고 시험은 창과 같은 순서의 모형으로 본다.
  *   성공: 목록 다시 읽기 → 고른 판 풀기 → 부모 알림. 실패: 사유 글 + 부모 알림(되돌리는 중 창을 닫았어도 보이게 — 2회차 반증 B-4).
  *   충돌(versionConflict): 목록 다시 읽기 → 확인 끄기 → 고른 판의 미리 보기 다시 읽기 → 목록을 받았으면 그렇게 밝힌다(restoreConflictText).
+ *   던짐(502 · 504 · 끊김 · 시한): 결과 모름 사유 글(`restoreUnknownText`) + 부모 알림(**결과 모름** 표시 — 부모가 본문을 다시 읽는다) → 목록 다시 읽기 → 확인 끄기 → 미리 보기 다시 읽기
+ *     (58회차 R58W-1 — 서버가 이미 되돌렸을 수 있다. 57회차부터 되돌린 창은 자기 신호로 다시 읽지 않으므로 서버 상태가 바뀌었을 수 있는 갈래(성공 · 충돌 · 던짐)는 몸통이 읽는다 ·
+ *     서버가 거절한 갈래는 되돌린 것이 없다. 확인 단계를 열어 두면 옛 미리 보기로 다시 눌러 자기 되돌리기를 '그 사이 바뀌어' 409 로 알렸다 — 충돌 갈래와 같이 닫고 다시 읽는다 · Chromium 메인 판독).
  * @returns {Promise<'ok'|'failed'|'conflict'|'error'>}
  */
 export async function versionRestoreRun({ corpId, versionId, latestId, types }, io) {
@@ -131,9 +134,19 @@ export async function versionRestoreRun({ corpId, versionId, latestId, types }, 
     return 'ok';
   } catch (e) {
     const why = e?.serverReason || e?.message || '되돌리지 못했습니다.';
-    setMsg(why); onFailed?.(why, corpId);
+    setMsg(restoreUnknownText(why)); onFailed?.(why, corpId, true);
+    try { await reload(); } catch { /* 읽기 실패는 읽는 쪽(versionsListLoad)이 띠로 알린다 */ }
+    setConfirm(false);
+    refreshDetail();
     return 'error';
   } finally { setBusy(false); }
+}
+/**
+ * 되돌리기 요청이 던졌을 때(결과 모름) 창 안 사유 글 — 58회차 R58W-1: 사유('게이트웨이 오류' · 'HTTP 504')만 적으면 실패로 읽혔다(서버는 이미 되돌렸을 수 있다).
+ *   목록 · 미리 보기는 몸통이 다시 읽으므로 거기서 확인하게 한다(다시 읽었다고 단정하지 않는다 — 읽기 실패는 띠가 따로 알린다).
+ */
+export function restoreUnknownText(why) {
+  return `${why} — 되돌렸는지 확인하지 못했습니다(서버는 되돌렸을 수 있습니다). 판 목록 맨 위 판과 미리 보기에서 확인하세요.`;
 }
 /**
  * 되돌리기 충돌 뒤 문구 — 목록을 다시 받았을 때만(못 받았으면 서버 사유 '…다시 불러온 뒤 고르세요' 가 그대로 남는다).
@@ -718,6 +731,15 @@ export function spotVisible(target, now) {
  */
 export function restoreFailNotice(alive, forCorp, viewCorp) {
   return !alive && spotVisible({ corp: forCorp }, { corp: viewCorp });
+}
+/**
+ * 그 알림 줄의 글 — 58회차(W 관찰 · 그 전부터): 요청이 던진 실패(502 · 504 · 끊김 · 시한 — 서버는 이미 되돌렸을 수 있다)도 '하지 못했습니다' 로 단정했다
+ *   (다시 연 판 기록 창은 그 되돌리기 판을 맨 위에 보이는데 알림 줄은 실패라고 했다) → 결과를 모르면 그렇게 밝힌다. 서버가 거절한 실패는 예전 글 그대로.
+ */
+export function restoreFailNoticeText(text, unknown) {
+  return unknown
+    ? `판 되돌리기 결과를 확인하지 못했습니다(서버는 되돌렸을 수 있습니다) — ${text} · 판 기록에서 확인하세요.`
+    : `판 되돌리기를 하지 못했습니다 — ${text}`;
 }
 /**
  * 판 기록 창이 목록을 다시 읽을까 — 되돌리기가 끝났다는 신호(`{ corp, n }` — 부모가 끝날 때마다 n 을 올린다)가 **이 창이 본 뒤 새로 왔고** 같은 법인일 때.

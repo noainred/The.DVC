@@ -115,9 +115,12 @@ describe('R29W-1: 판 목록 창 되돌리기 — 보이는 것으로', () => {
     for (const [err, want] of [[Object.assign(new Error('HTTP 403'), { serverReason: '이 법인을 쓸 수 없습니다.' }), '이 법인을 쓸 수 없습니다.'], [new Error('끊김'), '끊김'], [{}, '되돌리지 못했습니다.']]) {
       const m = await readyToRestore();
       const p = m.restore();
-      m.posts[0].fail(err);
+      m.posts[0].fail(err); await tick();
+      expect(m.reloads.length).toBe(1);   // 58회차 R58W-1: 던짐(결과 모름)도 목록을 다시 읽는다 — 서버는 되돌렸을 수 있다
+      m.reloads[0].open({ latestId: 11 });
       expect(await p).toBe('error');
-      expect(m.s.msg).toBe(want);
+      expect(m.s.msg).toBe(V.restoreUnknownText(want));   // 58회차: 결과 모름 글(사유는 그대로 앞에)
+      expect(m.s.confirm).toBe(false);                    // 58회차: 충돌 갈래처럼 확인을 끄고 미리 보기를 다시 읽는다
       expect(m.s.busy).toBe(false);
       expect(m.parent).toEqual([['fail', want, 'kr']]);
     }
@@ -145,7 +148,7 @@ describe('R29W-1: 판 목록 창 되돌리기 — 보이는 것으로', () => {
   });
   it('화면 배선: 되돌리기는 versionRestoreRun 하나 — 미리 보기 다시 읽기는 retryDetail(detailTick) · 판을 고르면 사유 글을 지운다', () => {
     const body = TOOL.slice(TOOL.indexOf('function VersionsModal('), TOOL.indexOf('const versions = list?.versions || [];', TOOL.indexOf('function VersionsModal(')));
-    expect(body).toMatch(/const restore = async \(\) => \{\s*await versionRestoreRun\(\{ corpId, versionId: selVid, latestId: Number\.isInteger\(detail\?\.restoreBase\) \? detail\.restoreBase : null, types: typeof detail\?\.restoreTypes === 'string' \? detail\.restoreTypes : undefined \}, \{\s*post: postOp, reload: load,[^\n]*\s*setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: \(\) => setSelVid\(null\),\s*onRestored: \(text, c\) => onRestored\(text, c, self\.current\), onFailed: \(why, c\) => onFailed\?\.\(why, c, alive\.current, self\.current\),\s*\}\);\s*\};/);   // 49회차 R49W-3 · 50회차 R50W-2(대조 번호는 미리 보기와 같은 시점의 restoreBase): 시작한 창이 살아 있는가를 함께 · 57회차 R57W-1: 이 창의 표지도
+    expect(body).toMatch(/const restore = async \(\) => \{\s*await versionRestoreRun\(\{ corpId, versionId: selVid, latestId: Number\.isInteger\(detail\?\.restoreBase\) \? detail\.restoreBase : null, types: typeof detail\?\.restoreTypes === 'string' \? detail\.restoreTypes : undefined \}, \{\s*post: postOp, reload: load,[^\n]*\s*setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: \(\) => setSelVid\(null\),\s*onRestored: \(text, c\) => onRestored\(text, c, self\.current\), onFailed: \(why, c, unknown\) => onFailed\?\.\(why, c, alive\.current, self\.current, unknown\),\s*\}\);\s*\};/);   // 49회차 R49W-3 · 50회차 R50W-2(대조 번호는 미리 보기와 같은 시점의 restoreBase): 시작한 창이 살아 있는가를 함께 · 57회차 R57W-1: 이 창의 표지도
     expect(body).toContain("const retryDetail = () => setDetailTick((x) => x + 1);");
     expect(body).toContain('}, [selVid, corpId, detailTick]);');
     expect(body).toContain("useEffect(() => { setMsg(''); }, [selVid]);");

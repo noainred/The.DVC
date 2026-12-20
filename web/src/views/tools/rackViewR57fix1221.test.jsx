@@ -95,10 +95,10 @@ describe('R57W-1 판 되돌리기 충돌 — 문구와 목록이 서로 맞는�
     expect(vm).toContain('const self = useRef(null);');
     expect(vm).toContain('if (!self.current) self.current = {};');
     expect(vm).toContain('const due = versionsReloadDue(reloadSignal, seenSignal.current, corpId, self.current);');
-    expect(vm).toContain('onRestored: (text, c) => onRestored(text, c, self.current), onFailed: (why, c) => onFailed?.(why, c, alive.current, self.current),');
+    expect(vm).toContain('onRestored: (text, c) => onRestored(text, c, self.current), onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),');
     expect(count(src, 'setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));')).toBe(2);
     expect(src).toContain('onRestored={async (text, forCorp, from) => {');
-    expect(src).toContain('onFailed={(text, forCorp, alive, from) => {');
+    expect(src).toContain('onFailed={async (text, forCorp, alive, from, unknown) => {');
   });
 });
 

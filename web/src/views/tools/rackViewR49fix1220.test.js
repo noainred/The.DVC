@@ -169,11 +169,11 @@ describe('R49W-3 판 기록 창 — 실패 알림은 시작한 창이 사라졌�
     expect(vm).toContain("const load = useCallback(() => versionsListLoad(listReq.current, () => fetchJson('/tools/rack/versions', { corp: corpId }), { setList, setErr }), [corpId]);");
     expect(vm).toContain('useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);');
     expect(vm).toMatch(/const due = versionsReloadDue\(reloadSignal, seenSignal\.current, corpId, self\.current\);\s*seenSignal\.current = reloadSignal\?\.n \|\| 0;\s*if \(due\) load\(\);\s*\}, \[reloadSignal, corpId, load\]\);/);
-    expect(vm).toContain('onFailed: (why, c) => onFailed?.(why, c, alive.current, self.current),');   // 57회차 R57W-1 — 이 창의 표지도
+    expect(vm).toContain('onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),');   // 57회차 R57W-1 — 이 창의 표지도 · 58회차 R58W-1 — 결과 모름(던짐)
     expect(src).toMatch(/<VersionsModal key=\{corpId\}[^\n]*reloadSignal=\{verSignal\}/);
-    const ok = src.slice(src.indexOf('onRestored={async (text, forCorp, from) => {'), src.indexOf('onFailed={(text, forCorp, alive, from) => {'));
+    const ok = src.slice(src.indexOf('onRestored={async (text, forCorp, from) => {'), src.indexOf('onFailed={async (text, forCorp, alive, from, unknown) => {'));
     expect(ok).toContain('setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));');
-    const fail = src.slice(src.indexOf('onFailed={(text, forCorp, alive, from) => {'));
+    const fail = src.slice(src.indexOf('onFailed={async (text, forCorp, alive, from, unknown) => {'));
     expect(fail.slice(0, 600)).toContain('setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));');
     expect(fail.slice(0, 600)).toContain("if (restoreFailNotice(alive, forCorp, corpIdRef.current)) say('err',");
     expect(src).not.toMatch(/modalRef\.current !== modal && spotVisible/);
