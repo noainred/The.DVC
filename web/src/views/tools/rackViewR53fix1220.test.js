@@ -1,6 +1,6 @@
 // 랙 실장도 — 2026-12-20 53회차(52회차 수정분 반증) 수정의 화면 몫. 서버 몫은 rackR53fix1220.
 //   R53L-1 웹 눈(`eyeOf`)도 NFC 앞 결합 문자 연속 30자 상한 — 서버 `seenText` 와 같은 자리(빠지면 31자 뒤 합쳐지는 부호에서 두 눈이 갈린다) ·
-//   R53S-1 접은 글(`foldCodeW` = 서버 `foldCode`) · R53S-2 미리 채우기의 점 닮은 글자 손 목록(`LABEL_DOTS`)을 규칙(`v4Flat` — 서버 집계 `altSep` 과 같은 구분자)으로 —
+//   R53S-1 접은 글(`foldCodeW` = 서버 `foldCode`) · R53S-2 미리 채우기의 점 닮은 글자 손 목록(`LABEL_DOTS`)을 규칙(`v4Flat` — 54회차에 토큰 판정 `quadWholeW` 로 바뀜 · 서버 집계 `altSep` 과 같은 구분자)으로 —
 //     집계와 미리 채우기가 전 BMP 에서 같은 판정인지 대조한다 ·
 //   R53W-1(W 재현 · 11-20 부터) 랙 종류 동작 뒤 목록 다시 읽기가 실패하면 창이 쓰기 전 목록을 단추가 열린 채 보였고(지운 종류의 '지우기' → 404 · 같은 이름 추가 → 409)
 //     실패 띠는 창의 덮개 아래였다 — 그 읽기 이상을 그릴 때까지 잠그고 창 안에 띠(`typesListStale` · `typesReloadHold`) ·
@@ -68,9 +68,11 @@ describe('R53S-2 · R53W-2 미리 채우기 — 구분자 규칙(집계와 같�
     for (const name of ['10\u300220 30\u300240', '10\u00B720 30\u00B771', '1 0.20.30.40', '10.2\u200A0.30.71', '10.20.3\u{1F600}0.71', '10   20   30   40', '10\t \t20 30 40',
       '..10.20.30.71..', '-10-20-30-71-', '10.20.30.71:443', '10\u300220\u300230\u300271:8443'])
       expect(V.defaultLabelOf({ name }), JSON.stringify(name)).toBe('');
-    expect(V.v4Flat('..10..20...30.71.')).toBe('10.20.30.71');
-    expect(V.v4Flat('.')).toBe('');
-    expect(V.v4Flat('10.20.30.71:443')).toBe('10.20.30.71:443');
+    // 54회차: `v4Flat`(영문 · 숫자 밖 무더기를 모두 점으로) → 토큰 판정 `quadWholeW`(서버 `altIp.js quadWhole` 의 사본 — rackViewR54fix1220 이 대조)
+    expect(V.quadWholeW('..10..20...30.71.')).toBe(true);
+    expect(V.quadWholeW('.')).toBe(false);
+    expect(V.quadWholeW('10.20.30.71:443')).toBe(true);
+    expect(V.quadWholeW('10.20.30.71:123456')).toBe(false);
   });
   it('태그 그대로인 이름 — 글자 · 숫자만 남긴 키로 대조(구분자 · 악센트 무관) · 다른 태그는 채운다', () => {
     for (const [name, tag] of [['SVQ-000E', 'SVQ000E'], ['svq 000e', 'SVQ000E'], ['SVQ000\u00C9', 'SVQ000E'], ['SVQ・000E', 'SVQ000E'], ['\u015AVQ000E', 'SVQ000E']])

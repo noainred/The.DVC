@@ -929,8 +929,9 @@ async function maskCensus(req, corpIds) {
   const sources = await materialSources(mat, st, pause, sourcesFor);
   const firstLabels = new Set();
   let n = 0;
-  for (const h of [...st.hosts, ...st.overHosts]) {
-    for (const v of hostVariants(h)) {
+  for (const h0 of [...st.hosts, ...st.overHosts]) {
+    const e0 = cleanTag(h0);   // 옛 눈으로 남은 기록도 지금 눈으로(54회차 R54S-2 — 색인 `material.js withCurrentEye` 와 같게)
+    for (const v of (e0 && e0 !== h0 ? [h0, e0] : [h0]).flatMap((h) => hostVariants(h))) {
       if (v.includes('/') || v.includes(':')) continue;
       const i = v.indexOf('.');
       if (i >= 4 && !/^[0-9.]+$/.test(v)) firstLabels.add(v.slice(0, i).toLowerCase());

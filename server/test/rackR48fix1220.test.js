@@ -133,13 +133,13 @@ test('R48S-1 ⑤: 탭 · 줄바꿈류는 공백(눈에도 띄어 보인다 — �
   assert.equal(L.cleanText('Rack\u2028A\u200bB', 20), 'Rack AB');
   let p = await op({ op: 'place.add', rackId, rev, place: { face: 'full', uStart: 10, uSize: 1, kind: 'other', label: 'pdu 10.20\t.31.74' } }); rev = p.body.rev;
   p = await op({ op: 'place.add', rackId, rev, place: { face: 'full', uStart: 11, uSize: 1, kind: 'other', label: 'kvm 10 . 20 . 31 . 76' } }); rev = p.body.rev;
-  p = await op({ op: 'place.add', rackId, rev, place: { face: 'full', uStart: 12, uSize: 1, kind: 'other', label: 'fw 1.2.3 12U' } }); rev = p.body.rev;   // 판 꼴 + 높이 — 넷이 아니면 세지 않는다
+  p = await op({ op: 'place.add', rackId, rev, place: { face: 'full', uStart: 12, uSize: 1, kind: 'other', label: 'fw 1.2.3 12U' } }); rev = p.body.rev;   // 판 꼴 + 높이 — 54회차 결정(타협): 띄운 IPv4 와 모양이 같아 센다(rackR50fix1220)
   const sc = (await call('GET /tools/rack/room/:id', { user: OP_A, params: { id: roomId } })).body.places.map((x) => x.label);
   assert.ok(sc.includes('pdu 10.20 .31.74'), `띄어 적은 주소는 지금 가림이 잡지 않는다(알려진 한계 — 이 시험이 그 사실을 고정한다): ${JSON.stringify(sc)}`);
   const c = (await call('GET /tools/rack/mask-census', { user: ADMIN })).body;
   const alt = c.samples.filter((x) => x.hits.includes('altIp')).map((x) => x.text).sort();
-  assert.deepEqual(alt, ['kvm 10 . 20 . 31 . 76', 'pdu 10.20 .31.74']);
-  assert.equal(c.fields.label.altIp, 2);
+  assert.deepEqual(alt, ['fw 1.2.3 12U', 'kvm 10 . 20 . 31 . 76', 'pdu 10.20 .31.74']);
+  assert.equal(c.fields.label.altIp, 3);
   assert.equal(c.fields.label.addr, 3, '보이지 않는 글자를 지워 저장한 표시 이름 셋 — 지금 가림이 잡는 글');
   assert.equal(c.fields.model.addr, 1, '모델 칸도');
 });

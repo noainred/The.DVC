@@ -443,7 +443,8 @@ const KEY_UNSHOWN = new RegExp(`[^${SHOWN_SRC}]|[\\p{Zs}\\p{Cn}\\p{M}]`, 'gu'); 
 const KEY_SPACE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
 const KEY_MARKS = /\p{M}/gu;
 // 53회차 R53L-1: NFC 앞 결합 문자 연속 상한 — 서버 `layout.js MARK_RUN_MAX`(30)와 같다(시험이 대조 · 정렬 비용이 연속 길이의 제곱).
-const KEY_MARK_RUN = /(\p{M}{30})\p{M}+/gu;
+// 54회차 R54L-1(L 재현 — 53회차 수정이 만듦): 연속 한가운데서도 다시 맞춰 보느라 30자 이하 연속이 되풀이되면 연속 길이의 제곱 — 연속의 **시작**에서만 맞춘다(뒤 보기).
+const KEY_MARK_RUN = /(?<!\p{M})(\p{M}{30})\p{M}+/gu;
 // 서버 `layout.js seenText` 와 같은 순서(52 · 53회차): 전각 접기 → 탭 · 줄바꿈류 공백 → 결합 문자 연속 상한 → NFC → 보이지 않는 글자 지움 → 결합 문자 지움 → NFC → 허용 목록 밖은 `rep`(눈은 공백).
 const eyeOf = (v, rep) => { const s = String(v ?? ''); return rep === ' ' && /^[\x20-\x7e]*$/.test(s) ? s : s
   .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).replace(KEY_SPACE, ' ').replace(KEY_MARK_RUN, '$1').normalize('NFC')
@@ -527,13 +528,76 @@ export function foldCodeW(c) {
 }
 const matchFoldW = (s) => { let o = ''; for (let i = 0; i < s.length; i += 1) { const c = s.charCodeAt(i); o += c < 0xc0 ? s[i] : String.fromCharCode(foldCodeW(c)); } return o; };
 const labelEye = (v) => matchFoldW(serialFold(v)).replace(LABEL_BLANKS, '');   // 이름 · 태그 같은 눈(대칭) — 빈칸을 뺀 접은 글
-/**
- * IPv4 판정용으로 편 글 — ASCII 숫자 · 영문자 · ':'(포트)가 아닌 글자의 무더기를 점 하나로 · 앞뒤 점을 뗀다(53회차 R53S-2 — 점 닮은 글자 손 목록 `LABEL_DOTS` 를 대신하는 규칙:
- * 서버 가림 집계 `rack/altIp.js altSep` 과 같은 구분자 — ASCII 숫자 · 영문자 · 공백이 아닌 글자 하나. 시험이 전 BMP 로 대조). 받는 글은 소문자.
- */
-const LABEL_SEPS = /[^0-9a-z:]+/g;
 const LABEL_TAG_SEPS = /[^\p{L}\p{N}]+/gu;
-export const v4Flat = (e) => { const t = e.replace(LABEL_SEPS, '.'); const a = t.startsWith('.') ? 1 : 0; const b = t.endsWith('.') && t.length > a ? t.length - 1 : t.length; return t.slice(a, b); };
+/*
+ * 띄우거나 구분자를 바꿔 적은 IPv4 가 **이름 통째**인가 — 서버 `rack/altIp.js quadWhole` 의 사본(54회차 구조 재설계 · 시험이 무작위 · 전 BMP 로 대조 — 웹은 서버 모듈을 불러오지 않는다).
+ * 54회차 R54W-1(W 재현 · 53회차 수정이 만듦): 53회차 `v4Flat` 은 ASCII 숫자 · 영문자 밖 무더기를 모두 점으로 접어 한글 · 가나 · 키릴 낱말도 구분자가 됐다 —
+ *   '랙 10.20.30.71' · '10.20.30.71(구)' · '수원 2센터 3층 15열 4번' 을 비웠다(같은 꼴의 영문 'rack 10.20.30.71' 은 채움 — 49회차 '이름 안의 주소 낱말은 이름' 정책과 어긋남).
+ *   이제 서버 집계와 같은 토큰: 숫자(ASCII) · 낱말(\p{L}\p{N}) · 구분자(그 밖 · 공백) — 마디 사이 = 구분자 무더기 + 비 ASCII 낱말 한 글자까지 · 마디 1~3자리 · 0~255 ·
+ *   이름 통째 = (구분자) 창 (':' 포트 1~5자리) (구분자) · 글 그대로와 공백을 지운 글 두 눈. 받는 글 = 접은 눈 글(`matchFoldW(keyEye(name))`).
+ */
+const Q_DIGIT = 0; const Q_WORD = 1; const Q_SEP = 2;
+const Q_WORD_RE = /[\p{L}\p{N}]/u;
+const qKind = (t, i) => {
+  const c = t.charCodeAt(i);
+  if (c >= 48 && c <= 57) return Q_DIGIT;
+  if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) return Q_WORD;
+  if (c < 128) return Q_SEP;
+  return Q_WORD_RE.test(t[i]) ? Q_WORD : Q_SEP;
+};
+function qTokens(t) {
+  const out = [];
+  let i = 0;
+  while (i < t.length) {
+    const k = qKind(t, i); let j = i + 1;
+    while (j < t.length && qKind(t, j) === k) j += 1;
+    out.push(k, i, j); i = j;
+  }
+  return out;
+}
+const qAsciiLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+function qGap(t, tk, x) {
+  const n = tk.length / 3;
+  let y = x; let words = 0;
+  while (y < n && tk[y * 3] !== Q_DIGIT) {
+    if (tk[y * 3] === Q_WORD) {
+      const a = tk[y * 3 + 1];
+      if (tk[y * 3 + 2] - a !== 1 || qAsciiLetter(t.charCodeAt(a)) || (words += 1) > 1) return null;
+    }
+    y += 1;
+  }
+  if (y === x || y >= n) return null;
+  return { next: y };
+}
+function qQuad(t, tk, s) {
+  let x = s;
+  for (let m = 0; m < 4; m += 1) {
+    if (x * 3 >= tk.length || tk[x * 3] !== Q_DIGIT) return null;
+    const a = tk[x * 3 + 1]; const b = tk[x * 3 + 2];
+    if (b - a > 3 || Number(t.slice(a, b)) > 255) return null;
+    if (m === 3) return { last: x };
+    const g = qGap(t, tk, x + 1);
+    if (!g) return null;
+    x = g.next;
+  }
+  return null;
+}
+export function quadWholeW(c) {
+  const views = [c];
+  if (c.indexOf(' ') >= 0) views.push(c.split(' ').join(''));
+  for (const t of views) {
+    const tk = qTokens(t); const n = tk.length / 3;
+    const s = n && tk[0] === Q_SEP ? 1 : 0;
+    if (s >= n || tk[s * 3] !== Q_DIGIT) continue;
+    const w = qQuad(t, tk, s);
+    if (!w) continue;
+    let e = w.last + 1;
+    if (e + 1 < n && tk[e * 3] === Q_SEP && tk[e * 3 + 2] - tk[e * 3 + 1] === 1 && t[tk[e * 3 + 1]] === ':'
+      && tk[(e + 1) * 3] === Q_DIGIT && tk[(e + 1) * 3 + 2] - tk[(e + 1) * 3 + 1] <= 5) e += 2;
+    if (e === n || (e === n - 1 && tk[e * 3] === Q_SEP)) return true;
+  }
+  return false;
+}
 /**
  * 미배치 서버를 놓을 때 입력 창에 채울 표시 이름 — 등록부 이름이 **주소 꼴**(IP 로 등록한 서버는 이름이 곧 관리 주소)이거나 서비스 태그 그대로면 비운다.
  * 표시 이름은 조회 계정 모두에게 보이는 이름이라 관리 주소 · 태그를 기본값으로 넣지 않는다(1회차 점검 S1 — 서버도 비관리자 판본에서 다시 가린다).
@@ -549,13 +613,10 @@ export function defaultLabelOf(u) {
   //   점 닮은 글자('。' · '․' · '·' …)로 적은 IPv4 도 점으로 본다(R50S-3 — '10。20。30。71' 이 그대로 채워졌다).
   const eye = labelEye(name);
   if (!eye) return '';   // 보이지 않는 글자 · 공백뿐인 이름은 빈 칸으로(49회차 — 빈 것처럼 보이는 값을 채우지 않는다)
-  // IPv4 리터럴(포트 포함) 또는 IPv6 리터럴(콜론 2개 이상 · 대괄호 · 포트 포함)만 — 16진 글자와 점으로 된 호스트 이름('ad01.dc1')은 이름이다(1회차 반증 C-4).
-  const V4 = /^\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?$/;
-  // ① 빈칸을 뺀 눈 — 마디 **안** 빈칸('1 0.20.30.40' · '10.2<U+200A>0.30.71')을 붙여 본다. 53회차: 마디 사이 구분자는 점 닮은 글자 목록이 아니라 규칙(`v4Flat`)으로.
-  if (V4.test(v4Flat(eye))) return '';
-  // ② 52회차: 공백 · 허용 목록 밖 글자(저장은 공백)로 마디를 나눈 IPv4 도 채우지 않는다('10<U+0660>20<U+0660>30<U+0660>40' · '10 20 30 40').
-  //   판정은 저장될 꼴로 — 둘은 같은 '10 20 30 40' 으로 저장된다(49회차 '점 없는 꼴은 채운다' 를 바꿈 · 보수적). 구분자 무더기 · 점과 공백이 섞인 꼴('10 20.30 .71')도 한 점으로 본다.
-  if (V4.test(v4Flat(matchFoldW(eyeOf(name, '.').toLowerCase())))) return '';
+  // IPv4(포트 포함 — 띄우거나 구분자를 바꿔 적은 꼴도) 또는 IPv6 리터럴(콜론 2개 이상 · 대괄호 · 포트 포함)만 — 16진 글자와 점으로 된 호스트 이름('ad01.dc1')은 이름이다(1회차 반증 C-4).
+  // 54회차: IPv4 는 서버 집계와 같은 토큰 판정(`quadWholeW`) 하나로 — 마디 **안** 빈칸('1 0.20.30.40' · 49회차) · 공백 · 허용 목록 밖 글자(저장은 공백)로 나눈 마디('10 20 30 40' · 52회차) ·
+  //   점 닮은 글자 · 구분자 무더기('10。。20' · 53회차)는 비우고, 앞뒤에 낱말이 붙은 이름('rack 10.20.30.71' · '랙 10.20.30.71' · '10.20.30.71(구)')은 채운다. 마디 값 255 넘는 꼴은 IPv4 가 아니다.
+  if (quadWholeW(matchFoldW(keyEye(name)))) return '';
   if (eye.length <= 64 && /^\[?[0-9a-f:.]+\]?(:\d{1,5})?$/i.test(eye) && eye.split(':').length > 2) return '';
   // 태그 그대로인 이름 — 글자 · 숫자만 남긴 키로 대조(53회차: 예전엔 점 닮은 글자 목록만 점으로 바꿔 대조했다 · 서버 태그 가림 `normKey` 처럼 구분자는 보지 않는다).
   if (u?.serviceTag) { const key = (e) => e.replace(LABEL_TAG_SEPS, ''); const k = key(eye); if (k && k === key(labelEye(u.serviceTag))) return ''; }
@@ -572,6 +633,13 @@ export function staleReasonText(error) {
   const why = String(error?.serverReason || error?.message || '');
   const cps = Array.from(why);
   return cps.length > STALE_REASON_MAX ? `${cps.slice(0, STALE_REASON_MAX).join('')}…` : why;
+}
+/**
+ * 낡은 화면 띠의 글(순수 — 54회차 R54W-2: 잠금 문구가 컴포넌트 안에 있어 '(다시 불러올 때까지 편집은 잠깁니다)' 를 지워도 시험이 모두 통과했다 · 랙 종류 창 잠금은 이 띠가 사유를 말한다).
+ * @param {string} what  '목록을' · '전산실을' …  @param {string} why  `staleReasonText` 결과  @param {boolean} locked  다시 불러올 때까지 편집이 잠기는가
+ */
+export function staleBannerText(what, why, locked) {
+  return `${what} 다시 불러오지 못했습니다${why ? `(${why})` : ''} — 아래는 직전에 불러온 내용입니다${locked ? '(다시 불러올 때까지 편집은 잠깁니다)' : ''}.`;
 }
 
 /**

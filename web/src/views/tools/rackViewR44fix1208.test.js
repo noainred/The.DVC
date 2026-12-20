@@ -52,7 +52,10 @@ describe('R44W-2: 낡은 화면 띠의 사유 자르기', () => {
     const banner = src.slice(src.indexOf('function StaleBanner('), src.indexOf('function Tile('));
     expect(banner.length).toBeGreaterThan(0);
     expect(banner).toContain('const why = staleReasonText(error);');
-    expect(banner).toContain("{why ? `(${why})` : ''}");
+    // 54회차 R54W-2: 띠 글 전체가 순수 함수(`staleBannerText`)로 — 사유 괄호 · 잠금 문구는 그 함수가 붙인다(rackViewR54fix1220 이 글을 본다)
+    expect(banner).toContain('{staleBannerText(what, why, locked)}');
+    expect(V.staleBannerText('목록을', 'x', false)).toContain('(x)');
+    expect(V.staleBannerText('목록을', '', false)).not.toContain('()');
     expect(banner).not.toMatch(/\.slice\(/);
     expect(banner).not.toMatch(/serverReason|\.message/);
   });

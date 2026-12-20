@@ -102,7 +102,9 @@ const PLAIN = /^[\x20-\x7e]*$/;   // 인쇄 가능한 ASCII 뿐이면 눈이 바
 //   등록부 태그 하나로 랙 조회마다 0.5초. NFC **앞에서** 결합 문자 연속을 `MARK_RUN_MAX` 자로 자른다(UAX #15 흐름 안전 형식의 30 — 그보다 긴 연속은 글자가 아니다).
 //   정리 · 눈 · 시리얼 키 · 자리표시 판정(`material.js usableTag` 의 NFKC) · 웹 사본(`rackView.js eyeOf`)이 같은 자르기 — 키가 바뀌므로 `db.js RACK_META_VERSIONS` 6.
 export const MARK_RUN_MAX = 30;
-const MARK_RUN = new RegExp(`(\\p{M}{${MARK_RUN_MAX}})\\p{M}+`, 'gu');
+// 54회차 R54L-1(L 재현 — 53회차 수정이 만듦): 앞 보기 없는 식은 연속 한가운데서도 다시 맞춰 보느라 30자 이하 연속이 되풀이되면 연속마다 길이²(29자 연속 반복 16,384자 7ms ·
+//   엣지 6만 대 흡수 1.5 → 7초) — 연속의 **시작**에서만 맞춘다(뒤 보기 `(?<!\p{M})` — 연속마다 길이에 선형).
+const MARK_RUN = new RegExp(`(?<!\\p{M})(\\p{M}{${MARK_RUN_MAX}})\\p{M}+`, 'gu');
 /** 결합 문자 연속을 `MARK_RUN_MAX` 자로 자른 글(NFC · NFKC 앞에서 — 선형). */
 export const capMarkRuns = (s) => (typeof s === 'string' ? s.replace(MARK_RUN, '$1') : s);
 // 53회차 R53S-1(S 재현 · 메인 재현 — 52회차 NFC 가 만든 것): 눈이 NFC 로 'e'+U+0301 을 'é' 로 합쳐, 결합 문자를 뒤에 붙인 등록 주소 · 태그 · MAC 과 16진 글자 안에

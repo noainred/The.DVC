@@ -43,34 +43,51 @@ registry.importServers([
 ]);
 const op = (body) => call('POST /tools/rack/op', { user: ADMIN, body });
 
-// ── 셈 기준(altIp.js 머리말)을 그대로 옮긴 느린 판정 — 모든 구간 [i, j) 를 훑는다 ──
-// 53회차 R53S-2: 손 목록(`DOT_LIKE`)이 규칙 `altSep`(ASCII 숫자 · 영문자 · 공백이 아닌 한 글자 — 점 포함)으로 바뀌었다 — 느린 판정은 구간을 모두 훑는 구조를 그대로 두고 구분자 판정만 그 규칙으로
-//   (규칙 자체는 `rackR53fix1220` 이 전 BMP 로 정의와 대조한다).
-const DOTSET = { has: (ch) => A.altSep(ch) };
+// ── 셈 기준(altIp.js 머리말)을 그대로 옮긴 느린 판정 — 모든 구간 [i, j) 를 정규식 하나로 훑는다(구현의 토큰 · 창 함수를 쓰지 않는다) ──
+// 54회차 구조 재설계(R54S-1 · R54W-1): 셈 기준이 '마디 사이 구분자 한 글자 + 공백 8칸 · 마디 안 공백 8칸'(50~53회차)에서
+//   '마디 사이 = 문자 · 숫자가 아닌 글자 무더기 + 비 ASCII 낱말 한 글자까지 · 글 그대로와 공백을 지운 글 두 눈' 으로 바뀌었다 — 느린 판정도 새 기준(정규식).
 const isD = (ch) => ch >= '0' && ch <= '9';
+const GAP = String.raw`(?:[^\p{L}\p{N}]*(?![0-9A-Za-z])[\p{L}\p{N}][^\p{L}\p{N}]*|[^\p{L}\p{N}]+)`;
+const WIN = new RegExp(`^(\\d{1,3})${GAP}(\\d{1,3})${GAP}(\\d{1,3})${GAP}(\\d{1,3})$`, 'u');
+/** 두 눈 — 글 그대로(위치 = 자기 자리) · 공백을 지운 글(원문 위치). */
+function slowViews(c) {
+  const B = { t: c, pos: Array.from({ length: c.length }, (_, i) => i) };
+  if (!c.includes(' ')) return [B];
+  const pos = []; let t = '';
+  for (let i = 0; i < c.length; i += 1) if (c[i] !== ' ') { t += c[i]; pos.push(i); }
+  return [B, { t, pos }];
+}
 function slowQuad(c) {
-  for (let i = 0; i < c.length; i += 1) {
-    if (!isD(c[i]) || (i > 0 && isD(c[i - 1]))) continue;
-    for (let j = i + 1; j <= c.length; j += 1) {
-      const sub = c.slice(i, j);
-      if (![...sub].every((ch) => isD(ch) || ch === ' ' || DOTSET.has(ch)) || / {9,}/.test(sub)) break;   // 더 긴 구간도 같은 이유로 떨어진다
-      if (!isD(c[j - 1]) || (j < c.length && isD(c[j]))) continue;
-      if (![...sub].some((ch) => ch === ' ' || (DOTSET.has(ch) && ch !== '.'))) continue;
-      const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec([...sub].filter((ch) => ch !== ' ').map((ch) => (DOTSET.has(ch) ? '.' : ch)).join(''));
-      if (m && m.slice(1).every((x) => Number(x) <= 255)) return true;
+  for (const { t, pos } of slowViews(c)) {
+    for (let i = 0; i < t.length; i += 1) {
+      if (!isD(t[i]) || (i > 0 && isD(t[i - 1]))) continue;
+      let runs = 0;
+      for (let j = i + 1; j <= t.length; j += 1) {
+        if (/[A-Za-z]/.test(t[j - 1])) break;   // 영문자가 끼면 더 긴 구간도 창이 아니다
+        if (isD(t[j - 1]) && (j - 1 === i || !isD(t[j - 2]))) runs += 1;
+        if (runs > 4) break;
+        if (!isD(t[j - 1]) || (j < t.length && isD(t[j]))) continue;
+        const sub = t.slice(i, j);
+        const m = WIN.exec(sub);
+        if (!m || !m.slice(1, 5).every((x) => Number(x) <= 255)) continue;
+        const plain = /^\d+\.\d+\.\d+\.\d+$/.test(sub) && pos[j - 1] - pos[i] === j - 1 - i;   // 그냥 IPv4(점 한 글자씩 · 원문 구간에 공백 없음)는 지금 가림이 잡는다
+        if (!plain) return true;
+      }
     }
   }
   return false;
 }
+const eyeFold = (c) => L.matchFold(L.seenText(c));
 let seed = 0x50a1;
 const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
 const pick = (xs) => xs[rnd(xs.length)];
 
 test('R50L-1: 띄운 · 점 닮은 IPv4 판정 = 셈 기준의 전수 판정(무작위 3만 + 꼴 생성 3만) — 시작 자리마다 모든 나눔', () => {
-  const ALPHA = ['0', '1', '2', '5', '9', '0', '3', '.', '.', ' ', ' ', 'a', 'U', '\u3002', '\u00b7', '\u2024', '-'];
-  const SEPS = ['.', ' .', '. ', ' . ', '  .', '\u3002', ' \u3002', '\u00b7', '\u2024', '\uff61', '..', ' ', `.${' '.repeat(8)}`, `.${' '.repeat(9)}`];
-  const PRE = ['', 'U5 ', 'node 3 ', '#7 ', 'rack 9  ', 'x', '1', '12 ', '300 ', '7.', 'ip '];
-  const SUF = ['', ' 4', ' 2U', '4', '.5', ' ', 'x', ' 9 ', '0', ' 25'];
+  // 54회차: 낱말 글자(영문 · 한글 · 한자 · 비 ASCII 숫자) · 탭 · 겹친 구분자도 섞는다(마디 사이에 비 ASCII 낱말 한 글자까지 — 둘이면 창이 아니다)
+  const ALPHA = ['0', '1', '2', '5', '9', '0', '3', '.', '.', ' ', ' ', 'a', 'U', '\u3002', '\u00b7', '\u2024', '-', '\u318d', '\uce35', '\u4e36', '\u0663', ':', '\t', '\u00e9'];
+  const SEPS = ['.', ' .', '. ', ' . ', '  .', '\u3002', ' \u3002', '\u00b7', '\u2024', '\uff61', '..', ' ', `.${' '.repeat(8)}`, `.${' '.repeat(9)}`, '  ', '\u318d', '\u318d\u318d', ' \uce35 ', '\t\t', '.\u00e9.', 'x', '/'];
+  const PRE = ['', 'U5 ', 'node 3 ', '#7 ', 'rack 9  ', 'x', '1', '12 ', '300 ', '7.', 'ip ', '\ub799 ', '\u0441\u0435\u0440\u0432\u0435\u0440 '];
+  const SUF = ['', ' 4', ' 2U', '4', '.5', ' ', 'x', ' 9 ', '0', ' 25', ':443', '(\uad6c)'];
   const octet = () => { const s = String(rnd(5) === 0 ? 256 + rnd(50) : rnd(256)); return rnd(4) === 0 && s.length > 1 ? `${s[0]}${' '.repeat(1 + rnd(2))}${s.slice(1)}` : s; };
   let pos = 0; let neg = 0;
   for (let n = 0; n < 60000; n += 1) {
@@ -79,14 +96,21 @@ test('R50L-1: 띄운 · 점 닮은 IPv4 판정 = 셈 기준의 전수 판정(무
       : `${pick(PRE)}${octet()}${pick(SEPS)}${octet()}${pick(SEPS)}${octet()}${pick(SEPS)}${octet()}${pick(SUF)}`;
     const want = slowQuad(c);
     assert.equal(A.spacedQuadLike(c), want, JSON.stringify(c));
-    assert.equal(A.altIpLike(c), A.ALT_IP.test(c) || want, JSON.stringify(c));
+    const e = eyeFold(c);   // 판정 함수는 눈 → 접은 글에서 본다(탭은 공백 · 'é' 는 'e')
+    assert.equal(A.altIpLike(c), A.ALT_IP.test(e) || slowQuad(e), JSON.stringify(c));
     if (want) pos += 1; else neg += 1;
   }
   assert.ok(pos > 5000 && neg > 5000, `양쪽 다 충분히 — 센 것 ${pos} · 안 센 것 ${neg}`);
-  // 49회차 판이 놓친 꼴(48회차 판은 셌다) · 점 닮은 글자 꼴 · 세지 않을 꼴
+  // 49회차 판이 놓친 꼴(48회차 판은 셌다) · 점 닮은 글자 꼴 · 54회차 R54S-1(두 칸 · 점과 공백 · 겹친 구분자 · 탭 두 개) · 세지 않을 꼴
   for (const t of ['U5 10.20 .30.71', 'node 3 10.20 .30.71', '10.20 .30.71 2U', '10.20 .30.71 4', 'rack 9  10.20 .30.71', '#7 10.20 .30.71', 'bmc 2 10.20 .30.71', 'ip 10.2 0.30.72',
-    '10\u300220\u300230\u300271', '10\u202420\u202430\u202471', '10\u00b720\u00b730\u00b771', '10\uff6120\uff6130\uff6171']) assert.ok(A.altIpLike(t), t);
-  for (const t of ['10.20.30.71', 'U5 10.20.30.71', 'fw 1.2.3 12U', '10.20.30.256 .1', 'v 1.2 3.4 5', '300 .20.30.1', 'web\u00b701', '1\u30022\u30023', 'rack 10 20 30', `1${' '.repeat(9)}0.20.30.71`]) assert.ok(!A.altIpLike(t), t);
+    '10\u300220\u300230\u300271', '10\u202420\u202430\u202471', '10\u00b720\u00b730\u00b771', '10\uff6120\uff6130\uff6171',
+    '10  20  30  72', '10.20 30.73', '10..20.30.76', '10\u3002\u300220\u3002\u300230\u3002\u300277', 'web 10.20 30.79', '10\t\t20\t\t30\t\t78', '10 . 20 . 30 . 75',
+    `1${' '.repeat(9)}0.20.30.71`, '10\u318d20\u318d30\u318d40', '10\uce3520\uce3530\uce3540']) assert.ok(A.altIpLike(t), t);
+  // 54회차 결정(타협): 판 번호 · 높이가 붙은 꼴도 띄운 IPv4 와 모양이 같아 센다('fw 1.2.3 12U' · 'v 1.2 3.4 5' — 53회차가 받아들인 '1.2 3.4.5' 와 같은 갈래) ·
+  //   함수만 보면 'U5 10.20.30.71' 의 '5 10.20.30' 도 창이다 — 라우트 집계는 지금 가림이 바꾼 글(addr)에 이 판정을 부르지 않는다(rackR54fix1220 이 라우트로 고정)
+  for (const t of ['fw 1.2.3 12U', 'v 1.2 3.4 5', 'U5 10.20.30.71']) assert.ok(A.altIpLike(t), t);
+  for (const t of ['10.20.30.71', '10.20.30.256 .1', '300 .20.30.1', 'web\u00b701', '1\u30022\u30023', 'rack 10 20 30', 'x1y2z3w4', '1.2.3.4567', '1a.2.3.4',
+    '10\u318d\u318d20\u318d\u318d30\u318d\u318d40', '10.20.30.71x']) assert.ok(!A.altIpLike(t), t);
 });
 
 test('R50L-1: 판정은 선형 — 300자(집계 상한) 최악 꼴도 30자의 10배 근처(비율)', () => {
@@ -107,7 +131,7 @@ test('R50S-1 · R50S-3: 집계의 공백 집합 = 정리의 공백 집합(접는
   //   NFC 로 바꾼 **뒤** 허용 목록(아스트랄 호환 한자 U+2F800 → '丽' 는 글자)
   const nfcBlank = (ch) => [...ch.normalize('NFC')].every((u) => L.unshownCp(u.codePointAt(0)) && !MARK.test(u));
   const WS = /\p{White_Space}/u;
-  let spaced = 0; let marks = 0;
+  let spaced = 0; let marks = 0; let counted = 0;
   for (let cp = 0; cp <= 0x10ffff; cp += 1) {
     const ch = String.fromCodePoint(cp);
     const raw = `10.20${ch}.30.71`;
@@ -115,15 +139,22 @@ test('R50S-1 · R50S-3: 집계의 공백 집합 = 정리의 공백 집합(접는
     const stored = L.cleanText(raw, 64);
     assert.equal(eye, stored, `옛 글의 눈 = 오늘 저장할 글 — U+${cp.toString(16)}`);
     const sp = /^10\.20 +\.30\.71$/.test(stored);
-    assert.equal(A.altIpLike(eye), sp, `U+${cp.toString(16)} → ${JSON.stringify(eye)}`);
-    assert.equal(A.altIpLike(raw), sp, `접기 전 글도 — U+${cp.toString(16)}`);   // 판정 함수 스스로 접는다(부르는 쪽 눈에 기대지 않는다)
-    if (sp) spaced += 1;
+    // 54회차: 사이 글자가 공백만이 아니라 구분자(문자 · 숫자가 아닌 글자 — '10.20!.30.71' 은 '!.' 무더기)나 비 ASCII 낱말 한 글자여도 센다 — 셈 기준은 느린 판정(접은 눈 글에서)
+    const e = L.matchFold(eye);
+    const want = A.ALT_IP.test(e) || slowQuad(e);
+    assert.equal(A.altIpLike(eye), want, `U+${cp.toString(16)} → ${JSON.stringify(eye)}`);
+    assert.equal(A.altIpLike(raw), want, `접기 전 글도 — U+${cp.toString(16)}`);   // 판정 함수 스스로 접는다(부르는 쪽 눈에 기대지 않는다)
+    if (sp) { spaced += 1; assert.ok(want, `공백으로 저장된 글자는 센다 — U+${cp.toString(16)}`); }
+    if (stored === '10.20.30.71') assert.ok(!want, `지운 글자(점만 쓴 IPv4 — 지금 가림)는 세지 않는다 — U+${cp.toString(16)}`);
+    if (/^10\.20[0-9A-Za-z]\.30\.71$/.test(e)) assert.ok(!want, `영문자 · 숫자로 접히면 세지 않는다 — U+${cp.toString(16)}`);
+    if (want) counted += 1;
     if (MARK.test(ch) && !CTRL50.test(ch)) { marks += 1; assert.equal(stored, '10.20.30.71', `결합 문자는 지운다 — U+${cp.toString(16)}`); }
     // 정리가 공백으로 저장하는 글자(White_Space ∪ NFC 뒤에도 허용 목록 밖)는 집계 눈에서 공백이다(띄운 IP)
     if (WS.test(ch) || (!CTRL50.test(ch) && !MARK.test(ch) && nfcBlank(ch))) assert.ok(sp, `U+${cp.toString(16)} → ${JSON.stringify(stored)}`);
   }
   assert.ok(marks > 2000, `결합 문자 — ${marks}`);
   assert.ok(spaced > 1000, `공백 갈래 17 + 허용 목록 밖 글자(51회차) — ${spaced}`);
+  assert.ok(counted > spaced + 10000, `구분자 · 낱말 한 글자도 — 센 것 ${counted} · 공백 ${spaced}`);
 });
 
 let rid; let rackId; let rev;

@@ -551,13 +551,30 @@ function indexOfState(st) {
 // 글 속 주소 찾기 색인의 길이 — 상한은 등록부 host 상한(`idrac/registry.js HOST_MAX_LEN` 2,048)과 같게: 255자 넘는 주소(경로가 붙은 URL)도 글 속에서 찾는다
 //   (7회차 C5: 예전 상한 255 라 그런 주소는 이름 통째가 같을 때만 가렸다. 파일에는 255자까지만 남긴다 — `rack/db.js` ⓓ).
 export const HOST_NEEDLE = Object.freeze({ min: 3, max: HOST_MAX_LEN });
-async function buildIndex(gen, hosts, tags) {
+/**
+ * 기록 값을 **지금 눈**으로도 본 목록(54회차 R54S-2 — S 재현 · 52회차부터): 가림 기록(`rack_mask_seen`)은 흡수 때의 눈으로 남고 눈이 바뀌어도 다시 쓰지 않는다 —
+ *   51회차 눈으로 남은 분해형 악센트 주소(`…example`+U+0301)는 52회차 눈(NFC — 'é')을 거친 글과 맞지 않아, 지운 서버 · 다시 올리기 전 엣지 서버의 주소가 조회 계정에 원문으로 나갔다.
+ *   색인을 만들 때 기록 값마다 지금 정리(`cleanTag` — 눈 + 앞뒤 공백)를 한 번 더 거친 꼴을 함께 넣는다(옛 꼴도 둔다 · 지금 눈으로 쓴 기록은 같은 값이라 늘지 않는다 ·
+ *   기록 파일은 바꾸지 않는다). 눈은 멱등이라 다음 눈 변경에도 같은 자리에서 맞춰진다.
+ */
+async function withCurrentEye(list, pause) {
+  const out = []; let i = 0;
+  for (const v of list) {
+    out.push(v);
+    const e = cleanTag(v);
+    if (e && e !== v) out.push(e);
+    if ((++i & 1023) === 0) await pause();
+  }
+  return out;
+}
+async function buildIndex(gen, hosts0, tags0) {
   const pause = createYielder(15);
+  const hosts = await withCurrentEye(hosts0, pause); const tags = await withCurrentEye(tags0, pause);
   const { addrSet, hostIdx } = await hostIndexOfAsync(hosts, pause);
   const usable = []; let i = 0;
   for (const t of tags) { if (usableTag(t)) usable.push(t); if ((++i & 1023) === 0) await pause(); }
   const fleetTagIdx = await tagIndexOfAsync(usable, pause);
-  return { gen, addrSet, hostIdx, fleetTagIdx, hosts: hosts.length, tags: tags.length };
+  return { gen, addrSet, hostIdx, fleetTagIdx, hosts: hosts0.length, tags: tags0.length };
 }
 /**
  * 주소 목록(정리한 글) 하나로 만든 작은 주소 색인 — `materialIndex` 의 주소 칸과 같은 꼴({ addrSet, hostIdx }). 동기라 작은 목록에만.

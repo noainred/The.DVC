@@ -184,9 +184,10 @@ test('R49L-3: 옛 정리가 만든 띄운 IP 꼴(숫자 사이 · 여러 칸)도
   const rid = (await op({ op: 'room.add', siteId: s, name: 'R3' })).body.id;
   const k = await op({ op: 'rack.add', roomId: rid, rev: 0, rack: { name: 'K3', heightU: 42 } }); let rv = k.body.rev;
   // 옛 정리(45ec32c1 — 보이지 않는 글자 하나마다 공백 하나 · 합치지 않음)가 만든 꼴과, 세지 않아야 할 꼴
-  const OLD = ['10.2 0.30.72', '10.20.3 0.73', '10.20  .30.74', '10 .20.30.7 9', '10.20 . 30.78'];
+  // 54회차 결정(타협): 판 꼴 + 높이('fw 1.2.3 12U') · 띄운 판 번호('v 1.2 3.4 5')도 띄운 IPv4 와 모양이 같아 센다(rackR50fix1220)
+  const OLD = ['10.2 0.30.72', '10.20.3 0.73', '10.20  .30.74', '10 .20.30.7 9', '10.20 . 30.78', 'fw 1.2.3 12U', 'v 1.2 3.4 5'];
   const ADDR = 'x 1 0.20.30.79 y';   // 점만 쓴 IPv4('0.20.30.79')가 들어 지금 가림이 센다(addr)
-  const NOT = ['fw 1.2.3 12U', '10.20.30.256 .1', 'v 1.2 3.4 5', '300 .20.30.1'];
+  const NOT = ['10.20.30.256 .1', '300 .20.30.1', 'rack 10 20 30'];
   const ids = [];
   for (const [i] of [...OLD, ...NOT, ADDR].entries()) {
     const p = await op({ op: 'place.add', rackId: k.body.id, rev: rv, place: { face: 'full', uStart: 1 + i, uSize: 1, kind: 'other', label: `t${i}` } });
