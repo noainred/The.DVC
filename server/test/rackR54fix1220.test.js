@@ -154,11 +154,14 @@ test('R54L-1: 눈 · 정리 · 자리표시 판정 — 30자 안팎 결합 문�
   const n = 16384; const MK = '\u0301';
   const mk = (k) => { let s = ''; while (s.length < n) s += `a${MK.repeat(k)}`; return s.slice(0, n); };
   const base = `a${'\u200b'.repeat(n - 1)}`;
+  // 55회차: 상한 식이 결합 문자 없는 글을 2배 빠르게 해(앞 보기) U+200B 기준만으로는 선형인 식도 ×3~4 — 기준은 '결합 문자가 하나씩 섞인 같은 길이 글(mk(1))' 과 큰 쪽으로
+  //   (53회차 제곱 식은 이 기준으로도 ×16 · 55회차 식 ×1.9 — 메인 실측).
+  const one = mk(1);
   for (const k of [29, 30, 31]) {
     const hard = mk(k);
     for (const [name, fn] of [['seenText', L.seenText], ['cleanText', (x) => L.cleanText(x, n)], ['cleanTag', M.cleanTag], ['usableTag', (x) => M.usableTag(`T${x}`)], ['capMarkRuns', L.capMarkRuns]]) {
-      fn(hard); fn(base);   // 데우기
-      const r = fastest(() => fn(hard)) / Math.max(0.05, fastest(() => fn(base)));
+      fn(hard); fn(base); fn(one);   // 데우기
+      const r = fastest(() => fn(hard)) / Math.max(0.05, fastest(() => fn(base)), fastest(() => fn(one)));
       assert.ok(r < 4, `${name} 연속 ${k}자: ×${r.toFixed(2)}`);
     }
   }

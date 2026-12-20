@@ -103,8 +103,11 @@ const PLAIN = /^[\x20-\x7e]*$/;   // 인쇄 가능한 ASCII 뿐이면 눈이 바
 //   정리 · 눈 · 시리얼 키 · 자리표시 판정(`material.js usableTag` 의 NFKC) · 웹 사본(`rackView.js eyeOf`)이 같은 자르기 — 키가 바뀌므로 `db.js RACK_META_VERSIONS` 6.
 export const MARK_RUN_MAX = 30;
 // 54회차 R54L-1(L 재현 — 53회차 수정이 만듦): 앞 보기 없는 식은 연속 한가운데서도 다시 맞춰 보느라 30자 이하 연속이 되풀이되면 연속마다 길이²(29자 연속 반복 16,384자 7ms ·
-//   엣지 6만 대 흡수 1.5 → 7초) — 연속의 **시작**에서만 맞춘다(뒤 보기 `(?<!\p{M})` — 연속마다 길이에 선형).
-const MARK_RUN = new RegExp(`(?<!\\p{M})(\\p{M}{${MARK_RUN_MAX}})\\p{M}+`, 'gu');
+//   엣지 6만 대 흡수 1.5 → 7초) — 연속의 **시작**에서만 맞춘다(뒤 보기 — 연속마다 길이에 선형).
+//   55회차(L 관찰 · 54회차가 만든 상수배): 뒤 보기를 자리마다 먼저 보면 결합 문자가 없는 글의 상한 자르기가 2배 느렸다(16,384자 0.74 → 0.30ms) — 앞 보기로
+//   결합 문자 자리에서만 뒤를 본다(`(?=\p{M})` · 결과는 54회차 식과 같다 — 시험이 무작위로 대조). L 이 낸 `\p{M}(?<!\p{M}\p{M})` 꼴은 결합 문자가 몰린 글에서
+//   2배 느려(29자 연속 반복 0.69 → 1.36ms) 쓰지 않았다(메인 실측 — 이 식은 1.00ms · 53회차 앞 보기 없는 식 5.9ms).
+const MARK_RUN = new RegExp(`(?=\\p{M})(?<!\\p{M})(\\p{M}{${MARK_RUN_MAX}})\\p{M}+`, 'gu');
 /** 결합 문자 연속을 `MARK_RUN_MAX` 자로 자른 글(NFC · NFKC 앞에서 — 선형). */
 export const capMarkRuns = (s) => (typeof s === 'string' ? s.replace(MARK_RUN, '$1') : s);
 // 53회차 R53S-1(S 재현 · 메인 재현 — 52회차 NFC 가 만든 것): 눈이 NFC 로 'e'+U+0301 을 'é' 로 합쳐, 결합 문자를 뒤에 붙인 등록 주소 · 태그 · MAC 과 16진 글자 안에
@@ -135,9 +138,16 @@ export function matchFold(s) {
   let i = 0;
   for (; i < s.length; i += 1) { const c = s.charCodeAt(i); if (c >= 0xc0 && foldCode(c) !== c) break; }
   if (i === s.length) return s;
-  let out = s.slice(0, i);
-  for (; i < s.length; i += 1) { const c = s.charCodeAt(i); out += c < 0xc0 ? s[i] : String.fromCharCode(foldCode(c)); }
-  return out;
+  // 바뀌는 글자만 조각으로 모아 한 번에 잇는다(55회차 R55L-1 — 글자마다 `out +=` 는 사슬 문자열로 남아 색인 메모리를 키웠다 · `util/ruleName.js lowSameLen` 과 같은 까닭)
+  const parts = []; let from = 0;
+  for (; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c < 0xc0) continue;
+    const f = foldCode(c);
+    if (f !== c) { if (from < i) parts.push(s.slice(from, i)); parts.push(String.fromCharCode(f)); from = i + 1; }
+  }
+  if (from < s.length) parts.push(s.slice(from));
+  return parts.join('');
 }
 /**
  * 가림 · 집계 · 이름 비교 · 시리얼 키의 눈(50 · 51 · 52회차) — 전각을 접고 · 탭 · 줄바꿈류는 공백 · NFC · 보이지 않는 글자 지움 · 결합 문자 지움 · NFC(지운 자리를 건너 붙은 한글 자모) ·

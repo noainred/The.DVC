@@ -13,6 +13,8 @@ import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKe
 const btn = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel)', color: 'var(--text)', fontWeight: 600, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' };
 const tile = { flex: '1 1 170px', minWidth: 0, background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' };
 const num = (v) => (v == null ? '—' : v.toLocaleString());
+/** 수를 바로 앞 낱말에 붙이는 공백(줄바꿈 없음) — 55회차: 1440 에서 '… 구분자를 바꾼 IPv4' 뒤의 수만 다음 줄로 떨어졌다. */
+const NB = '\u00a0';
 const th = { textAlign: 'left' };
 const thN = { textAlign: 'right' };
 const tdN = { textAlign: 'right', fontVariantNumeric: 'tabular-nums' };
@@ -77,15 +79,15 @@ export function RackMaskCensusView({ data, err, busy, onReload }) {
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
             <Tile k="서로 다른 글" n={num(c.sum.total)} s="법인 · 칸 · 글이 같은 것은 한 번" />
-            <Tile k="지금 가려져 보이는 글" n={num(c.hidden)} warn={!!c.hidden} s={`주소 ${num(c.sum.addr)} · 태그 · 시리얼 ${num(c.sum.tag)}(범위 계정에만)`} />
-            <Tile k="폭을 넓히면 더 걸릴 글" n={num(c.wider)} s={`등록 주소의 첫 마디 ${num(c.sum.firstLabel)} · 구분자를 바꾼 IP ${num(c.sum.altIp)}`} />
+            <Tile k="지금 가려져 보이는 글" n={num(c.hidden)} warn={!!c.hidden} s={`주소${NB}${num(c.sum.addr)} · 태그 · 시리얼${NB}${num(c.sum.tag)}(범위 계정에만)`} />
+            <Tile k="폭을 넓히면 더 걸릴 글" n={num(c.wider)} s={`등록 주소의 첫 마디${NB}${num(c.sum.firstLabel)} · 구분자를 바꾼 IPv4${NB}${num(c.sum.altIp)}`} />
             <Tile k="메모가 있는 장비" n={num(c.notes)} s="메모는 조회 계정에 싣지 않습니다" />
           </div>
           <div style={{ overflowX: 'auto' }}>
             <STable minWidth={760} style={{ width: '100%', fontSize: 12 }}>
               <thead><tr>
                 <th style={th}>칸</th><th style={thN}>글 수</th><th style={thN}>주소</th><th style={thN}>태그 · 시리얼</th>
-                <th style={thN}>넓히면: 등록 주소의 첫 마디</th><th style={thN}>넓히면: 구분자를 바꾼 IP</th>
+                <th style={thN}>넓히면: 등록 주소의 첫 마디</th><th style={thN}>넓히면: 구분자를 바꾼 IPv4</th>
               </tr></thead>
               <tbody>{c.rows.map((r) => (
                 <tr key={r.field}>
@@ -97,7 +99,8 @@ export function RackMaskCensusView({ data, err, busy, onReload }) {
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
             ‘주소’ 는 조회 계정 모두에게, ‘태그 · 시리얼’ 은 범위 계정에게만 가려져 보입니다. ‘넓히면’ 두 칸의 글은 <strong>지금은 그대로 보입니다</strong> —
-            등록 주소의 첫 마디(예: 등록 주소가 ‘idrac-a1.mgmt.example’ 일 때 ‘idrac-a1’)나 구분자를 바꿔 적은 IP 를 식별 정보로 볼지 정하는 데 쓰는 수입니다.
+            등록 주소의 첫 마디(예: 등록 주소가 ‘idrac-a1.mgmt.example’ 일 때 ‘idrac-a1’)나 구분자를 바꿔 적은 IPv4 를 식별 정보로 볼지 정하는 데 쓰는 수입니다.
+            주소가 가려진 글도 가려지지 않은 나머지를 다시 보므로 한 글이 여러 칸에 들 수 있습니다. 띄우거나 구분자를 바꿔 적은 IPv6 는 세지 않습니다.
           </div>
           <strong style={{ fontSize: 13 }}>걸린 글 {num((data.samples || []).length)}건{data.sampleOmitted ? ` (${num(data.sampleOmitted)}건 더 있음 — 앞의 것만 보입니다)` : ''}</strong>
           {(data.samples || []).length ? (

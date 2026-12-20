@@ -16,7 +16,17 @@ const ASCII_ONLY = /^[\x00-\x7f]*$/;
 export function lowSameLen(s) {
   const str = String(s ?? '');
   if (ASCII_ONLY.test(str)) return str.toLowerCase();
-  let o = ''; for (const ch of str) { const l = ch.toLowerCase(); o += l.length === ch.length ? l : ch; } return o;
+  // 비 ASCII 도 이어 붙이지 않고 조각을 모아 한 번에 잇는다(join 은 평평한 글 — 55회차 R55L-1 · L 재현: `o += …` 의 사슬이 가림 세대 색인(바늘 · 주소 집합)에 그대로 남아
+  //   255자 한글 등록 주소 6만 대에서 힙 3.2GB · 정지 1.5~1.9초 — 10회차 P10-1 은 ASCII 갈래만 고쳤다). 바뀌지 않는 구간은 잘라 붙인다(글자마다 조각을 만들지 않게).
+  const parts = []; let from = 0; let i = 0;
+  for (const ch of str) {
+    const l = ch.toLowerCase();
+    if (l !== ch && l.length === ch.length) { if (from < i) parts.push(str.slice(from, i)); parts.push(l); from = i + ch.length; }
+    i += ch.length;
+  }
+  if (!parts.length) return str;
+  if (from < str.length) parts.push(str.slice(from));
+  return parts.join('');
 }
 export function ruleNameOf(m) {
   if (!m || m.nameIsAddr) return '';

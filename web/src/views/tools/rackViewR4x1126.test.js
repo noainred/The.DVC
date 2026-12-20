@@ -110,7 +110,8 @@ describe('RackTool.jsx 배선 — 컴포넌트가 위 판정을 실제로 쓴다
     expect(src.match(/if \(lostView\(\)\) return;/g)?.length).toBe(4);   // 장비 저장(savePlace) · 장비 빼기 · 랙 저장 · 랙 지우기
   });
   it('낡은 화면은 편집을 잠근다 · 조회 실패 · 끌어 놓기 반영은 순수 함수로 · 되돌리기 실패를 부모가 받는다', () => {
-    expect(src).toMatch(/const canEdit = !!view\?\.canEdit && !view\.staleErr;/);
+    expect(src).toMatch(/const \{ canEdit, staleLocked: roomStaleLocked \} = roomEditState\(view\);/);   // 55회차: 판정은 rackView.js roomEditState(R55W-1)
+    expect(V.roomEditState({ canEdit: true, staleErr: new Error('x') }).canEdit).toBe(false);
     expect(src).toMatch(/setView\(\(v\) => viewAfterLoadFail\(v, id, my, e\)\)/);
     expect(src).toMatch(/setView\(\(v\) => viewAfterMove\(v, writeRoom, d\.id, rack\.id, c\.uStart\)\)/);
     expect(src).toMatch(/setView\(\{ \.\.\.v, loadSeq: my, readAt \}\)/);   // 47회차: 읽은 순번(readAt)도 붙인다

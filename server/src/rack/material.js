@@ -556,20 +556,34 @@ export const HOST_NEEDLE = Object.freeze({ min: 3, max: HOST_MAX_LEN });
  *   51회차 눈으로 남은 분해형 악센트 주소(`…example`+U+0301)는 52회차 눈(NFC — 'é')을 거친 글과 맞지 않아, 지운 서버 · 다시 올리기 전 엣지 서버의 주소가 조회 계정에 원문으로 나갔다.
  *   색인을 만들 때 기록 값마다 지금 정리(`cleanTag` — 눈 + 앞뒤 공백)를 한 번 더 거친 꼴을 함께 넣는다(옛 꼴도 둔다 · 지금 눈으로 쓴 기록은 같은 값이라 늘지 않는다 ·
  *   기록 파일은 바꾸지 않는다). 눈은 멱등이라 다음 눈 변경에도 같은 자리에서 맞춰진다.
+ *   55회차 R55S-2(54회차 수정이 만듦): 지금 눈 꼴도 **지금 재료와 같은 관문**을 지난 것만(`eyeOf` — 주소 `currentEyeHost` · 태그 `currentEyeTag`) —
+ *   관문 없이 넣으면 옛 기록 'https://ไทย' 가 지금 눈에서 몸이 빈 'https://' 바늘이 되어 조회 계정의 모든 URL 머리를 가렸다.
  */
-async function withCurrentEye(list, pause) {
+export async function withCurrentEye(list, pause, eyeOf) {
   const out = []; let i = 0;
   for (const v of list) {
     out.push(v);
-    const e = cleanTag(v);
-    if (e && e !== v) out.push(e);
-    if ((++i & 1023) === 0) await pause();
+    const e = eyeOf(v);
+    if (e) out.push(e);
+    // 16개마다 시간 기준 양보(55회차 L: 1,024개마다면 2,000자 안팎 한글 주소 4천 개가 0.6초 한 덩어리였다 — 값 하나의 눈 비용이 길이에 비례)
+    if ((++i & 15) === 0) await pause();
   }
   return out;
 }
+/**
+ * 주소 기록 값 하나의 **지금 눈** 꼴 — 흡수(`hostOfServer`)와 같은 관문(탭 · 줄바꿈 지움 · 정리 · `HOST_BODY_HAS_ADDR`)을 지난 꼴만(같으면 null).
+ * 55회차 R55S-2 · R55L-2(S · L 재현 — 54회차 수정이 만듦): 관문 없이 넣어 옛 눈 기록 'https://ไทย'(51회차 전 눈은 태국 문자를 남겼다 — 지금 눈은 공백)의 지금 꼴
+ *   'https://' 가 바늘이 되어 조회 계정의 모든 'https://' 를 '(주소 가림)' 으로 바꿨다(지금 등록부 값이면 관문이 막는 꼴). 색인 · 집계 첫 마디가 같은 함수를 쓴다.
+ */
+export function currentEyeHost(v) {
+  const e = cleanTag(String(v ?? '').replace(URL_TAB_NL, ''));
+  return e && e !== v && HOST_BODY_HAS_ADDR(e) ? e : null;
+}
+/** 태그 기록 값의 지금 눈 꼴(같으면 null) — 태그는 색인에서 `usableTag` 가 거른다. */
+const currentEyeTag = (v) => { const e = cleanTag(v); return e && e !== v ? e : null; };
 async function buildIndex(gen, hosts0, tags0) {
   const pause = createYielder(15);
-  const hosts = await withCurrentEye(hosts0, pause); const tags = await withCurrentEye(tags0, pause);
+  const hosts = await withCurrentEye(hosts0, pause, currentEyeHost); const tags = await withCurrentEye(tags0, pause, currentEyeTag);
   const { addrSet, hostIdx } = await hostIndexOfAsync(hosts, pause);
   const usable = []; let i = 0;
   for (const t of tags) { if (usableTag(t)) usable.push(t); if ((++i & 1023) === 0) await pause(); }

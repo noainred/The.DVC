@@ -444,7 +444,8 @@ const KEY_SPACE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
 const KEY_MARKS = /\p{M}/gu;
 // 53회차 R53L-1: NFC 앞 결합 문자 연속 상한 — 서버 `layout.js MARK_RUN_MAX`(30)와 같다(시험이 대조 · 정렬 비용이 연속 길이의 제곱).
 // 54회차 R54L-1(L 재현 — 53회차 수정이 만듦): 연속 한가운데서도 다시 맞춰 보느라 30자 이하 연속이 되풀이되면 연속 길이의 제곱 — 연속의 **시작**에서만 맞춘다(뒤 보기).
-const KEY_MARK_RUN = /(?<!\p{M})(\p{M}{30})\p{M}+/gu;
+//   55회차: 앞 보기로 결합 문자 자리에서만 뒤를 본다(서버 `MARK_RUN` 과 같은 꼴 — 결합 문자 없는 글이 2배 느려지지 않게 · 결과는 같다).
+const KEY_MARK_RUN = /(?=\p{M})(?<!\p{M})(\p{M}{30})\p{M}+/gu;
 // 서버 `layout.js seenText` 와 같은 순서(52 · 53회차): 전각 접기 → 탭 · 줄바꿈류 공백 → 결합 문자 연속 상한 → NFC → 보이지 않는 글자 지움 → 결합 문자 지움 → NFC → 허용 목록 밖은 `rep`(눈은 공백).
 const eyeOf = (v, rep) => { const s = String(v ?? ''); return rep === ' ' && /^[\x20-\x7e]*$/.test(s) ? s : s
   .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).replace(KEY_SPACE, ' ').replace(KEY_MARK_RUN, '$1').normalize('NFC')
@@ -640,6 +641,28 @@ export function staleReasonText(error) {
  */
 export function staleBannerText(what, why, locked) {
   return `${what} 다시 불러오지 못했습니다${why ? `(${why})` : ''} — 아래는 직전에 불러온 내용입니다${locked ? '(다시 불러올 때까지 편집은 잠깁니다)' : ''}.`;
+}
+
+/**
+ * 전산실 화면의 편집 가능 · 잠금 판정(순수 — 55회차 R55W-1: 전산실 띠의 `locked` 와 편집 가능 여부가 컴포넌트 안 식이라
+ * 띠에서 `locked` 를 빼거나(관리자에게 '잠깁니다' 를 안 알림) 조회 계정에 붙여도(편집할 수 없는 사람에게 '잠깁니다') 시험이 모두 통과했다).
+ * 잠금은 **편집할 수 있는 사람이 낡은 화면을 볼 때만** — 조회 계정에는 풀릴 편집이 없다.
+ */
+export function roomEditState(view) {
+  const can = !!view?.canEdit;
+  const stale = !!view?.staleErr;
+  return { canEdit: can && !stale, staleLocked: can && stale };
+}
+
+/**
+ * 미배치 서버를 놓는 창의 처음 값(순수 — 55회차 R55W-2: 끌어 놓기 · 버튼 두 입구가 같은 값을 컴포넌트 안에서 따로 만들어
+ * 한쪽이 `defaultLabelOf` 를 거치지 않아도(등록부 이름이 주소인 서버의 이름이 그대로 채워져도) 시험이 통과했다).
+ * 자리(`uStart`)를 끌어 놓은 곳에서 받으면 크기 · 면도 비워 둔다(높이를 모르면 1U 로 가정하지 않는다 — 입력 필수).
+ */
+export function placeInitOf(server, rackId, uStart) {
+  const init = { rackId, kind: 'server', label: defaultLabelOf(server), model: server?.model || '', serial: server?.serviceTag || '' };
+  if (uStart !== undefined) Object.assign(init, { uStart, uSize: '', face: 'full' });
+  return init;
 }
 
 /**
@@ -1130,13 +1153,13 @@ export const chipColor = (state) => STATUS_COLOR[state] || STATUS_COLOR.unknown;
 // ───────────────────────── 가림 집계(전체 범위 관리자 — 서버 `GET /tools/rack/mask-census`) ─────────────────────────
 
 export const CENSUS_FIELD_LABEL = Object.freeze({ label: '표시 이름', model: '모델', rackName: '랙 이름', rackRow: '랙의 줄', rackRole: '랙 용도', roomName: '전산실 이름', siteName: '데이터센터 이름' });
-export const CENSUS_HIT_LABEL = Object.freeze({ addr: '주소', tag: '태그 · 시리얼', firstLabel: '등록 주소의 첫 마디', altIp: '구분자를 바꾼 IP' });
+export const CENSUS_HIT_LABEL = Object.freeze({ addr: '주소', tag: '태그 · 시리얼', firstLabel: '등록 주소의 첫 마디', altIp: '구분자를 바꾼 IPv4' });
 const CENSUS_KEYS = ['total', 'addr', 'tag', 'firstLabel', 'altIp'];
 /** 수가 아니면 null(못 읽은 값을 0 으로 접지 않는다). */
 const cnt = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 /**
  * 집계 응답 → 표의 행(칸마다) · 합계 · 타일 값(순수). 응답에 없는 칸 · 수가 아닌 값은 null 로 둔다(화면은 '—').
- * `hidden` = 지금 조회 계정에 가려져 보이는 글(주소 + 태그) · `wider` = 검사의 폭을 넓히면 더 걸릴 글(첫 마디 + 구분자를 바꾼 IP — 한 글이 둘 다면 두 번 센다).
+ * `hidden` = 지금 조회 계정에 가려져 보이는 글(주소 + 태그) · `wider` = 검사의 폭을 넓히면 더 걸릴 글(첫 마디 + 구분자를 바꾼 IPv4 — 한 글이 둘 다면 두 번 센다).
  */
 export function censusRows(c) {
   const pick = (o) => Object.fromEntries(CENSUS_KEYS.map((k) => [k, cnt(o?.[k])]));

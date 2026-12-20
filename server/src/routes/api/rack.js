@@ -41,7 +41,7 @@ import { abortWhenClientGone } from '../../util/clientGone.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, matchLow, charKind } from '../../rack/textMask.js';
-import { cleanTag, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSetsAsync, materialSetsOf, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
+import { cleanTag, currentEyeHost, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSetsAsync, materialSetsOf, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
 import { renderRoomXlsx } from '../../rack/roomXlsx.js';   // 엑셀은 워커에서(26회차 R26L-1)
 import { isIPv6 } from 'node:net';
 import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
@@ -191,6 +191,10 @@ function corpServers(req, corpId, all) {
  * ⚠ 원장 표시 이름(label)은 관리자가 공개한 이름으로 본다 — 주소와 (가림 판본의) 태그만 가리고, 호스트 이름처럼 보이는 이름은 그대로 둔다(랙 그림의 장비 이름이 비면 조회 계정에게 쓸모가 없다).
  */
 const HIDDEN_ADDR = '(주소 가림)';
+/** 가림 집계가 '조회 계정이 받는 글' 에서 가린 자리를 찾는 표지 — 토큰(`maskedIdToken` — 'masked-' + 16진 12자) · '(주소 가림)' · '(이름 가림)'(55회차 R55S-1). */
+const CENSUS_MASK_MARK = new RegExp(`${MASK_TOKEN_PREFIX}[0-9a-f]{12}|\\((?:주소|이름) 가림\\)`, 'g');
+/** 집계가 '넓히면' 두 칸을 볼 조각(순수 — 시험용으로도 내보낸다): 가림이 바꾸지 않았으면 글 통째 · 바꿨으면 가린 자리에서 끊은 나머지(토큰 끝의 숫자가 이웃 숫자와 IPv4 창을 만들지 않게). */
+export const censusParts = (c, masked) => (masked !== c ? masked.split(CENSUS_MASK_MARK) : [c]);
 const PLAIN_MASK = Object.freeze({ admin: true, showSerial: true, name: (s) => s, text: (s) => s, row: (s) => s, serial: (s) => s, match: () => false });
 const OPEN_P = new Set(['(', '[', '{', '<', '"', "'", '‘', '“']);
 const CLOSE_P = new Set([')', ']', '}', '>', '"', "'", '’', '”', ',', ';', '.', ':']);   // ':' = 이력 글의 '이름: 랙'
@@ -930,8 +934,8 @@ async function maskCensus(req, corpIds) {
   const firstLabels = new Set();
   let n = 0;
   for (const h0 of [...st.hosts, ...st.overHosts]) {
-    const e0 = cleanTag(h0);   // 옛 눈으로 남은 기록도 지금 눈으로(54회차 R54S-2 — 색인 `material.js withCurrentEye` 와 같게)
-    for (const v of (e0 && e0 !== h0 ? [h0, e0] : [h0]).flatMap((h) => hostVariants(h))) {
+    const e0 = currentEyeHost(h0);   // 옛 눈으로 남은 기록도 지금 눈으로(54회차 R54S-2) — 흡수와 같은 관문을 지난 꼴만(55회차 R55S-2 · 색인 `material.js withCurrentEye` 와 같은 함수)
+    for (const v of (e0 ? [h0, e0] : [h0]).flatMap((h) => hostVariants(h))) {
       if (v.includes('/') || v.includes(':')) continue;
       const i = v.indexOf('.');
       if (i >= 4 && !/^[0-9.]+$/.test(v)) firstLabels.add(v.slice(0, i).toLowerCase());
@@ -958,11 +962,13 @@ async function maskCensus(req, corpIds) {
       const a = addrMask.name(c);
       const hits = [];
       if (a !== c) { f.addr += 1; hits.push('addr'); }
-      else {
-        if (tagMask.name(c, x.own) !== c) { f.tag += 1; hits.push('tag'); }
-        if (replaceNeedles(c, labelIdx, '\u0000') !== c) { f.firstLabel += 1; hits.push('firstLabel'); }
-        if (c.length <= 300 && altIpLike(c)) { f.altIp += 1; hits.push('altIp'); }
-      }
+      else if (tagMask.name(c, x.own) !== c) { f.tag += 1; hits.push('tag'); }
+      // '넓히면' 두 칸은 조회 계정이 **받는 글**로 본다 — 주소 가림이 일부만 바꿨으면 가린 자리를 뺀 나머지로(55회차 R55S-1 · S 재현 · 집계 도입부터:
+      //   '10.20.30.93 / 10 20 30 94' 는 주소로만 세어 남은 띄운 IP · 등록 주소 첫 마디가 원문으로 나가는데 집계에 없었다). 가린 자리는 조각을 끊는다(IPv4 창이 건너 잇지 않게).
+      const parts = censusParts(c, a);
+      const rest = parts.join(' \u0000 ');
+      if (replaceNeedles(rest, labelIdx, '\u0000') !== rest) { f.firstLabel += 1; hits.push('firstLabel'); }
+      if (c.length <= 300 && parts.some((p) => altIpLike(p))) { f.altIp += 1; hits.push('altIp'); }
       if (hits.length) { if (samples.length < CENSUS_SAMPLE_MAX) samples.push({ corpId, field: x.field, where: x.where, text: x.text, hits }); else sampleOmitted += 1; }
     }
   }
