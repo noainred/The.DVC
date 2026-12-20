@@ -18,7 +18,7 @@
  *  · 판정 · 문구는 onefsText.js · onefsView.js(순수 — 시험).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchJson, sendJson } from '../../api.js';
+import { fetchJson, sendJson, sendJsonStatus } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
@@ -26,7 +26,7 @@ import EscClose from '../../components/EscClose.jsx';
 import { backdropClose } from '../../components/backdropClose.js';
 import { hashSegments } from '../../hooks/hashTab.js';
 import {
-  rowsOf, pickColumns, getPath, cellText, sortValue, objectOf, objectRows, editFields, diffChanges, initialForm,
+  rowsOf, pickColumns, getPath, cellText, sortValue, objectOf, objectRows, editFields, diffChanges, initialForm, octalKeys, changeOutcome,
   resultTitle, waitMs, WRITE_WINDOW_MS,
 } from './onefsText.js';
 import * as V from './onefsView.js';
@@ -47,6 +47,22 @@ const Bar = ({ pct, color }) => (pct === null || pct === undefined
   ? <span className="ofs-muted">—</span>
   : <span className="ofs-bar" role="img" aria-label={`${Math.round(pct)}%`}><i style={{ width: `${pct}%`, background: color }} /></span>);
 const rowTh = { scope: 'row' };
+
+/**
+ * 상태 줄의 연결 태그 — 자기 시계로 다시 판정한다(v3.114.0 반증 재확인 8: 화면 시계가 연 시각에 멈춰 오래 열어 둔 화면이 '연결 정상' 에 머물렀다).
+ *   요약이 바뀌면 그 시각으로, 그 뒤 CONN_TICK_MS 마다 — 이 태그만 다시 그린다(목록 · 대시보드는 다시 그리지 않는다).
+ */
+const CONN_TICK_MS = 60_000;
+function ConnTag({ summary, judge, agent, title }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { setNow(Date.now()); }, [summary, judge, agent]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), CONN_TICK_MS);
+    return () => clearInterval(t);
+  }, []);
+  const conn = V.connTag(summary, { judge, agent, now });
+  return <Tag tone={conn.tone} title={title}>{conn.label}</Tag>;
+}
 
 function deviceFromHash() {
   const segs = hashSegments(window.location.hash);
@@ -183,7 +199,6 @@ export default function IsilonOnefsTool() {
   const corpDevices = devices.filter((d) => corpOf(d) === corp);
   const pickCorp = (c) => { const d = devices.find((x) => corpOf(x) === c); if (d) setDevId(d.id); };
   const summary = sum.dev === dev?.id ? sum.v : null;
-  const conn = V.connTag(summary, { judge: sum.dev === dev?.id ? sum.judge : null, agent: sum.dev === dev?.id ? sum.agent : '', now });
   const reloadAll = () => { loadSummary(); if (menu?.key === 'overview') loadDash(); doRead(); };
   const busyAll = read.loading || sum.loading || dash.loading;
 
@@ -236,7 +251,7 @@ export default function IsilonOnefsTool() {
         </label>
         {dev ? (
           <>
-            <Tag tone={conn.tone} title={summary?.error || sum.err || ''}>{conn.label}</Tag>
+            <ConnTag summary={summary} judge={sum.dev === dev?.id ? sum.judge : null} agent={sum.dev === dev?.id ? sum.agent : ''} title={summary?.error || sum.err || ''} />
             <span className="ofs-muted" style={{ fontSize: 12, minWidth: 0 }}>
               OneFS <b className="ofs-mono" style={{ color: 'var(--text)' }}>{V.versionText(summary?.version)}</b>
               {' '}· 노드 {summary?.nodes?.count ?? '—'} · 수집 <b style={{ color: 'var(--text)' }}>{V.collectText(dev)}</b> · 기준 {V.shortTime(summary?.collectedAt)}
@@ -726,7 +741,7 @@ function ChangePanel({ a, row, zone, dev, menu, tab, cat, zoneList, crumb, write
       .then((r) => { if (!dead) setGenericBase(r.ok ? objectOf(r.value?.data) || {} : { __err: r.reason || '현재 값을 읽지 못했습니다' }); });
     return () => { dead = true; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const gfields = useMemo(() => (genericBase && !genericBase.__err ? editFields(genericBase) : []), [genericBase]);
+  const gfields = useMemo(() => (genericBase && !genericBase.__err ? editFields(genericBase, { octal: octalKeys(menu) }) : []), [genericBase]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (gfields.length) setGform(Object.fromEntries(gfields.map((f) => [f.k, f.initial]))); }, [gfields]);
 
   const setField = (k, v) => { setForm((f) => ({ ...f, [k]: v })); setTouched((t) => new Set(t).add(k)); };
@@ -780,12 +795,10 @@ function ChangePanel({ a, row, zone, dev, menu, tab, cat, zoneList, crumb, write
     setBusy(true); setSentAt(Date.now()); setStep(3); setResult(null); setVerify(null);
     let r;
     try {
-      r = await sendJson(`/tools/isilon-onefs/${enc(dev.id)}/change`, 'POST', { ...reqBody(b), confirm, otp: danger ? otp : undefined }, { timeoutMs: waitMs(cat?.limits, 'change') });
-    } catch (e) {
-      // 반증 L4: 403 을 모두 OTP 로 단정하지 않는다. v3.114.0 반증 4: 서버가 코드를 달아 답한 거절(보내기 전)과 답을 받지 못한 경우(연결 · 시한 — 보냈을 수 있음)를 가른다.
-      r = typeof e?.body?.code === 'string' ? { ok: false, code: e.body.code, reason: e.body.reason || String(e?.message || e) }
-        : { ok: false, code: 'unknown', unknown: true, reason: `응답을 받지 못했습니다(${String(e?.message || e).slice(0, 120)}) — 포탈이 클러스터에 보냈는지 알 수 없습니다. 목록을 다시 읽어 확인하세요(자동으로 다시 보내지 않음).` };
-    }
+      // 반증 L4: 403 을 모두 OTP 로 단정하지 않는다. v3.114.0 반증 4 · 재확인 4: 상태를 버리지 않는 쓰기로 받아 '보내기 전 거절'(코드 · 코드 없는 4xx 게이트)과
+      //   '답을 받지 못함'(연결 · 시한 · 코드 없는 5xx — 보냈을 수 있음)을 판정 하나(onefsText.changeOutcome)로 가른다.
+      r = changeOutcome(await sendJsonStatus(`/tools/isilon-onefs/${enc(dev.id)}/change`, 'POST', { ...reqBody(b), confirm, otp: danger ? otp : undefined }, { timeoutMs: waitMs(cat?.limits, 'change') }));
+    } catch (e) { r = changeOutcome(null, e); }
     // 시안 ③ '패널을 닫아도 계속됩니다' — 닫혀도 목록은 다시 읽는다(아래 reload 는 화면 쪽 함수)
     const fresh = r.ok ? await reload() : null;
     if (!r.ok && !alive.current) reload();

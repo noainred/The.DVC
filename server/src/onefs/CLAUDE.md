@@ -21,10 +21,12 @@
 - **화면**(`web/src/views/tools/IsilonOnefsTool.jsx`): 응답은 읽은 선택(장비 · 메뉴 · 탭)에 묶고, 읽는 중 · 다른 선택의 표 · 존 칸만 바뀐 상태에서는 동작을 잠근다(반증 C1 · C2 — 다른 장비 · 존으로 삭제가 나갈 수 있었다).
 - **변경은 지문을 대조하는 엣지에만**(v3.114.0 반증 14 — 옛 엣지가 자기 카탈로그로 다시 조립하며 새 칸(호스트 제한 등)을 조용히 버렸다): 라우트가 `args.expect = planFingerprint(plan)`
   (메서드 · 경로 · 본문 — 비밀 값 제외 · 키 순서 무관)을 싣고, 엣지는 자기 조립 지문이 다르면 `not-sent`(장비에 보내지 않음). 인출 `?proto=` 가 `CHANGE_PROTO`(2) 미만이면 변경은 건네지 않고
-  (읽기는 건넴) 시한 뒤 사유는 '옛 판'. 8진수 칸은 `t:'octal'`(글자 `/^0?[0-7]{1,4}$/` 만 — 수는 거부).
+  (읽기는 건넴) 시한 뒤 사유는 '옛 판'. 8진수 칸은 `t:'octal'`(글자 `/^0?[0-7]{1,4}$/` 만 — 수는 거부) — 웹 일반 수정 양식도 같은 칸을 8진수로(`onefsText.octalKeys` · `parseOctal` — 시험이 같은 입력으로 대조).
 - **`/preview` 는 감사 성공 줄을 남기지 않는다**(`audit.js AUDIT_SKIP_SHAPES` — 정확 일치 표 밖의 모양 · 앵커 · 길이 상한) · 거부 · 실패 줄은 남는다(A7).
   `/summary` 는 `judge`(스토리지 현황과 같은 함수 값 — 폴러 주기 · `pollMsByAgentMap` · `edgeIntervalsInfo`)와 `staleMs` 를 싣고 화면 '수집 오래됨' 은 `storageFaultText.isStaleSnap` 하나.
 - **화면 판정(onefsView) 반증 2차**: 존 칸 없는 탭(쿼터)은 존을 싣지 않는다(`zoneTab`) · 존 기본 'System' 은 실제로 싣는다 · 잘린 목록은 `listMore`(resume · total · truncated) ·
   64대 넘는 노드는 `nodeOverflow`(전체 이상 · 못 읽음 수로 — 모르면 정상으로 단정하지 않는다) · 일부 노드 합은 'N대 중 M대의 합' · 보내기 전 거절은 '보내지 않음' 한 줄 ·
   쓰기 창이 닫히면 변경 패널 잠금 · 미리 보기가 지금 입력과 같을 때만 실행 · 끝 '/' 는 `trimSlash`(선형).
+  변경 응답은 `sendJsonStatus` + `onefsText.changeOutcome` 하나(코드 없는 게이트 4xx · 401 = 보내지 않음 · 답 없음 · 코드 없는 5xx = 결과 모름 — `sendJson` 은 4xx 를 던져 상태를 잃는다) ·
+  연결 태그는 `ConnTag` 자기 시계(상위 컴포넌트의 멈춘 `now` 로 그리지 않는다).
 - 정직 기록: 경로 · 필드 이름은 OneFS 9.x 에 대한 기억이고 실장비로 확인하지 못했다(가짜 HTTPS 서버 · 데모 합성으로만 시험).

@@ -113,11 +113,37 @@ export function editableValue(v) {
 }
 
 /** 일반 수정 양식의 칸(행 · 객체 → 바꿀 수 있는 칸만). */
-export function editFields(obj) {
-  return objectRows(obj).filter((r) => r.editable).map((r) => ({
-    k: r.k, kind: typeof r.v === 'boolean' ? 'bool' : typeof r.v === 'number' ? 'num' : Array.isArray(r.v) ? 'list' : 'text',
-    initial: Array.isArray(r.v) ? r.v.join('\n') : r.v === null ? '' : r.v,
-  }));
+export function editFields(obj, opts = {}) {
+  const octal = opts.octal instanceof Set ? opts.octal : new Set(opts.octal || []);
+  return objectRows(obj).filter((r) => r.editable).map((r) => {
+    // v3.114.0 반증 재확인 1: 카탈로그가 8진수(t:'octal')로 정한 칸(권한 마스크)은 수정 양식에서도 8진수로 보이고 받는다.
+    //   장비 값이 0~0o7777 정수가 아니면(모양이 다르면) 지어내지 않고 일반 수 칸으로 둔다.
+    if (octal.has(r.k) && Number.isInteger(r.v) && r.v >= 0 && r.v <= OCTAL_MAX) return { k: r.k, kind: 'octal', initial: octalText(r.v) };
+    return {
+      k: r.k, kind: typeof r.v === 'boolean' ? 'bool' : typeof r.v === 'number' ? 'num' : Array.isArray(r.v) ? 'list' : 'text',
+      initial: Array.isArray(r.v) ? r.v.join('\n') : r.v === null ? '' : r.v,
+    };
+  });
+}
+
+/** 8진수 칸 — 서버 plan.fieldValue 'octal' 과 같은 형식(server/test 가 같은 입력으로 대조한다). */
+export const OCTAL_RE = /^0?[0-7]{1,4}$/;
+const OCTAL_MAX = 0o7777;
+/** 정수 → '0700' 꼴(앞에 0 을 붙인 8진수 · 세 자리 미만은 0 으로 채움 — 0 → '0000' · 7 → '0007'). */
+export function octalText(n) { return `0${n.toString(8).padStart(3, '0')}`; }
+/** 8진수 글자 → 정수 | null(형식이 아니면). */
+export function parseOctal(s) {
+  const t = typeof s === 'string' ? s.trim() : '';
+  return OCTAL_RE.test(t) ? parseInt(t, 8) : null;
+}
+/**
+ * 메뉴의 액션 칸 중 8진수 칸 이름 — 일반 수정 양식(행 수정 · 설정 수정)에 건넨다. 탭이 아니라 메뉴 전체에서 모은다:
+ *   같은 프로토콜의 같은 칸 이름은 같은 뜻이다(SMB 공유의 directory_create_mask = 공유 기본값의 directory_create_mask — 한쪽만 8진수면 같은 값이 448 · 0700 두 모양으로 보인다).
+ */
+export function octalKeys(menu) {
+  const out = new Set();
+  for (const x of menu?.actions || []) for (const f of x.fields || []) if (f.t === 'octal') out.add(f.k);
+  return out;
 }
 /**
  * 양식 값과 원래 값을 비교해 바뀐 칸만 → { changes, error }. 수 칸에 수가 아닌 값이면 error(그 칸).
@@ -129,6 +155,13 @@ export function diffChanges(fields, form) {
     const cur = form[f.k];
     if (cur === undefined) continue;
     if (f.kind === 'bool') { if (cur !== f.initial) changes[f.k] = !!cur; continue; }
+    if (f.kind === 'octal') {
+      if (String(cur).trim() === String(f.initial)) continue;
+      const n = parseOctal(String(cur));
+      if (n === null) return { changes: null, error: { field: f.k, reason: `'${f.k}' 은 8진수(예: 0700)로 입력하세요.` } };
+      if (n !== parseOctal(String(f.initial))) changes[f.k] = n;   // '700' 과 '0700' 은 같은 값 — 안 바뀜
+      continue;
+    }
     if (f.kind === 'num') {
       if (String(cur).trim() === String(f.initial)) continue;
       const n = Number(String(cur).trim());
@@ -177,6 +210,35 @@ export function resultTitle(r) {
   if (r.ok) return r.synthesized ? '완료 — 데모(장비에 보내지 않음)' : '완료';
   const code = String(r.code || 'error');
   return RESULT_TEXT[code] || (code.startsWith('http-') ? `장비 응답 ${code.slice(5)}` : '실패');
+}
+
+/**
+ * v3.114.0 반증 재확인 4: 변경(/change) 응답 → 결과 봉투. 상태를 버리지 않는 쓰기(api.sendJsonStatus)의 결과로 가른다.
+ *  · 2xx — 서버 봉투 그대로(클러스터 거부 http-NNN · 성공).
+ *  · 서버가 코드를 달아 답한 거절(400 · 403 · 409 · 503 …) — 그 코드.
+ *  · 코드 없는 4xx(역할 · 권한 · 슈퍼 관리자 게이트 · 401 세션 만료) — 요청이 라우트에 닿기 전에 막혔다 → '보내지 않음'(아는 사유 글자면 그 코드).
+ *  · 답을 받지 못함(연결 · 시한) · 코드 없는 5xx(앞단 502 · 504 — 포탈이 보냈을 수 있다) · 다른 주소로 넘겨짐 · JSON 이 아닌 2xx — '결과 모름'.
+ * @param {{status:number, data:any, redirected?:boolean}|null} res
+ * @param {any} [err] sendJsonStatus 가 던진 것(연결 · 시한 · 401)
+ */
+export function changeOutcome(res, err) {
+  const unknown = (why) => ({ ok: false, code: 'unknown', unknown: true,
+    reason: `응답을 받지 못했습니다(${String(why).slice(0, 120)}) — 포탈이 클러스터에 보냈는지 알 수 없습니다. 목록을 다시 읽어 확인하세요(자동으로 다시 보내지 않음).` });
+  if (err || !res) {
+    if (err?.status === 401) return { ok: false, code: 'not-sent', reason: String(err.message || 'HTTP 401') };
+    return unknown(err?.message || err || '응답 없음');
+  }
+  const { status, data, redirected } = res;
+  if (redirected) return unknown(`HTTP ${status} · 다른 주소로 넘겨짐`);
+  const obj = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+  const str = (v) => (typeof v === 'string' && v ? v : null);
+  if (status >= 200 && status < 300) return obj && typeof obj.ok === 'boolean' ? obj : unknown(`HTTP ${status} · 결과 봉투가 아님`);
+  if (obj && str(obj.code)) return { ...obj, ok: false, code: obj.code, reason: str(obj.reason) || str(obj.error) || `HTTP ${status}` };
+  if (status >= 400 && status < 500) {
+    const known = str(obj?.reason) && Object.prototype.hasOwnProperty.call(RESULT_TEXT, obj.reason) ? obj.reason : null;
+    return { ok: false, code: known || 'not-sent', reason: [`HTTP ${status}`, str(obj?.reason), str(obj?.error)].filter(Boolean).join(' · ') };
+  }
+  return unknown(`HTTP ${status}`);
 }
 
 /** 읽기 경로 문구(어디서 읽었나). */

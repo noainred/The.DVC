@@ -520,7 +520,7 @@ export const MENUS = Object.freeze([
         fields: [{ k: 'name', l: '공유 이름', t: 'text', req: true }, { k: 'path', l: '경로', t: 'path', req: true }, { k: 'create_path', l: '경로에 폴더가 없으면 만든다', t: 'bool', def: true },
           { k: 'description', l: '설명', t: 'text' }, ZONE_FIELD,
           { k: 'permissions', l: '권한', t: 'json', ui: 'smbperms', ph: '[{"permission":"full","permission_type":"allow","trustee":{"name":"Everyone","type":"wellknown"}}]' },
-          // 시안 ② '고급 설정(디렉터리 생성 마스크 · 호스트 제한 · 오플록 등)' — 그 순서로 앞에 둔다(마스크는 OneFS API 처럼 10진 정수 — 0700 = 448)
+          // 시안 ② '고급 설정(디렉터리 생성 마스크 · 호스트 제한 · 오플록 등)' — 그 순서로 앞에 둔다(마스크는 8진수 글자 '0700' 으로 받아 OneFS API 가 받는 정수 448 로 보낸다 — plan 'octal' · 웹 수정 양식도 8진수)
           { k: 'directory_create_mask', l: '디렉터리 생성 마스크', t: 'octal', ph: '0700 (8진수)', adv: true },
           { k: 'host_acl', l: '호스트 제한', t: 'list', ph: 'allow:10.0.0.0/8\ndeny:ALL', adv: true },
           { k: 'oplocks', l: '오플록', t: 'bool', def: true, adv: true },

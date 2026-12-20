@@ -242,6 +242,20 @@ test('④ /change — 결과에 진행 시각(timeline) · 감사 줄 요약(aud
   assert.equal(r.j.audit.result, 'http-409');
   assert.equal(r.j.timeline.via, 'central');
   assert.deepEqual(REQS.map((x) => x.method), ['POST', 'POST']);
+  // 반증 재확인 4: 실제 게이트의 거절 본문(코드 없는 403 포함) → 화면 판정(onefsText.changeOutcome → onefsView.timelineSteps)은 '보내지 않음' 한 줄 — '결과 모름' 이 아니다
+  const W = await import('../../web/src/views/tools/onefsText.js');
+  const V = await import('../../web/src/views/tools/onefsView.js');
+  const gateBody = { menu: 'smb', action: 'shares.create', params: { name: 'gate', path: '/ifs/data/gate' }, confirm: 'PL-ISI-08' };
+  for (const [u, code] of [[ADM, 'super-admin-only'], [{ ...SA, scope: { vcenters: ['vc-x'] } }, 'not-sent']]) {
+    REQS.length = 0;
+    const g = await call(u, 'POST', `/${DEV.id}/change`, gateBody);
+    assert.equal(g.s, 403, g.t);
+    const out = W.changeOutcome({ status: g.s, data: g.j, redirected: false });
+    assert.equal(out.code, code, g.t);
+    assert.equal(out.unknown, undefined);
+    assert.deepEqual(V.timelineSteps({ dev: DEV, kind: 'create', sentAt: Date.now(), r: out }).map((x) => x.title), ['보내지 않음'], g.t);
+    assert.equal(REQS.length, 0, '장비에 닿지 않았다');
+  }
   reg.deleteDevice(DEV.id);
 });
 
@@ -368,6 +382,31 @@ test('⑧ 디렉터리 생성 마스크 — 8진수 글자만(0700 → 448) · 1
   for (const bad of ['0800', '9', 448, '0x1ff', '07777777', '-1']) assert.throws(() => mk(bad), /8진수/, String(bad));
 });
 
+test('⑧ 8진수 판정 — 웹 수정 양식(onefsText parseOctal)과 서버(plan octal)가 같은 입력에 같은 값 · 같은 거부(반증 재확인 1)', async () => {
+  const W = await import('../../web/src/views/tools/onefsText.js');
+  const mk = (m) => P.planChange('smb', 'shares.create', { params: { name: 's', path: '/ifs/data/s', directory_create_mask: m } });
+  const server = (m) => { try { return mk(m).body.directory_create_mask; } catch { return null; } };
+  for (const s of ['0700', '700', ' 0777 ', '0', '07', '7777', '07777', '0800', '9', '0x1ff', '07777777', '-1', '1e3', '0o700', '448', '00700']) {
+    assert.equal(W.parseOctal(s), server(s), JSON.stringify(s));
+  }
+  // 빈 칸은 판정이 다른 것이 맞다: 만들기 양식의 빈 고급 칸은 '보내지 않음'(서버 undefined) · 일반 수정 양식의 빈 칸은 형식 오류(웹 null)
+  assert.equal(server(''), undefined);
+  assert.equal(W.parseOctal(''), null);
+  assert.equal(W.OCTAL_RE.source, /^0?[0-7]{1,4}$/.source);
+  // 카탈로그의 8진수 칸 = 웹이 일반 수정 양식에 건네는 칸(catalogView 로 화면이 받는 모양 그대로)
+  const cat = M.catalogView();
+  const smb = cat.menus.find((m) => m.key === 'smb');
+  assert.deepEqual([...W.octalKeys(smb)], ['directory_create_mask']);
+  // 공유 기본값(설정 탭 · 칸 정의 없음)도 같은 칸을 8진수로 — 데모 견본 응답 → 화면 객체(objectOf) → 수정 칸
+  const D = await import('../src/onefs/demoData.js');
+  const defs = W.editFields(W.objectOf(D.demoFixture('smb', 'defaults', { name: 'x', nodes: 3, now: 1_800_000_000 })), { octal: W.octalKeys(smb) });
+  assert.deepEqual(defs.find((x) => x.k === 'directory_create_mask'), { k: 'directory_create_mask', kind: 'octal', initial: '0700' });
+  assert.equal(defs.find((x) => x.k === 'file_create_mask')?.kind, 'num', '사용자가 정한 칸(디렉터리 생성 마스크)만 — 다른 마스크는 예전 그대로 수 칸');
+  const f = W.editFields({ name: 's', directory_create_mask: 448 }, { octal: W.octalKeys(smb) });
+  assert.deepEqual(f.find((x) => x.k === 'directory_create_mask'), { k: 'directory_create_mask', kind: 'octal', initial: '0700' });
+  assert.deepEqual(W.diffChanges(f, { directory_create_mask: '0755' }).changes, { directory_create_mask: 493 });
+});
+
 test('⑧ 엣지 워커 — 지문이 다르면 장비에 보내지 않는다(not-sent) · 같으면 보낸다', async () => {
   const W = await import('../src/agent/onefsOpWorker.js');
   const { config } = await import('../src/config.js');
@@ -440,4 +479,19 @@ test('⑧ 엣지 인출에 판(proto)을 싣고 · 중앙은 그 값을 그대�
   const o = stripComments(fs.readFileSync(path.join(HERE, '../src/routes/central/opsRoutes.js'), 'utf8'));
   assert.match(o, /takeOnefsOps\(req\.centralAuth\.agent, max, \{ proto \}\)/);
   assert.match(o, /const proto = \/\^\[0-9\]\{1,2\}\$\/\.test\(String\(req\.query\.proto \?\? ''\)\) \? Number\(req\.query\.proto\) : 0;/);
+});
+
+test('⑧ 화면 배선 — 일반 수정 양식에 8진수 칸 · 변경은 상태를 버리지 않는 쓰기 + 판정 하나 · 연결 태그는 자기 시계(반증 재확인 1 · 4 · 8)', async () => {
+  const { stripComments } = await import('./_stripComments.js');
+  const ui = stripComments(fs.readFileSync(path.join(HERE, '../../web/src/views/tools/IsilonOnefsTool.jsx'), 'utf8'));
+  assert.match(ui, /editFields\(genericBase, \{ octal: octalKeys\(menu\) \}\)/);
+  assert.match(ui, /r = changeOutcome\(await sendJsonStatus\(`\/tools\/isilon-onefs\/\$\{enc\(dev\.id\)\}\/change`/);
+  assert.match(ui, /catch \(e\) \{ r = changeOutcome\(null, e\); \}/);
+  assert.doesNotMatch(ui, /sendJson\(`\/tools\/isilon-onefs\/\$\{enc\(dev\.id\)\}\/change`/, '변경은 sendJson(4xx 를 던져 상태를 잃는다)으로 보내지 않는다');
+  const tag = ui.slice(ui.indexOf('function ConnTag('), ui.indexOf('function deviceFromHash('));
+  assert.match(tag, /setInterval\(\(\) => setNow\(Date\.now\(\)\), CONN_TICK_MS\)/);
+  assert.match(tag, /clearInterval\(t\)/);
+  assert.match(tag, /useEffect\(\(\) => \{ setNow\(Date\.now\(\)\); \}, \[summary, judge, agent\]\)/);
+  assert.match(ui, /<ConnTag summary=\{summary\}/);
+  assert.equal(ui.replace(tag, '').includes('V.connTag('), false, '연결 태그 판정은 ConnTag 안에서만 — 상위 컴포넌트의 멈춘 시계로 그리지 않는다');
 });

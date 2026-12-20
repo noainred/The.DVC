@@ -225,7 +225,9 @@ export function nodeOverflowRow(summary) {
   const o = nodeOverflow(summary);
   if (!o) return null;
   const list = summary?.nodes?.list || [];
-  const tag = o.bad ? { tone: 'bad', label: `이상 ${o.bad}` } : o.unk === o.rest ? { tone: 'unk', label: `못 읽음 ${o.unk}` } : o.unk ? { tone: 'unk', label: `정상 ${o.ok} · 못 읽음 ${o.unk}` } : { tone: 'ok', label: `정상 ${o.ok}` };
+  // v3.114.0 반증 재확인(낮음 4): 한 가지만 보이면 '이상 1' 옆의 못 읽음 · 정상이 사라졌다 — 있는 것을 모두(카드 태그와 같은 순서) · 색은 가장 나쁜 것
+  const label = [o.ok ? `정상 ${o.ok}` : '', o.bad ? `이상 ${o.bad}` : '', o.unk ? `못 읽음 ${o.unk}` : ''].filter(Boolean).join(' · ');
+  const tag = { tone: o.bad ? 'bad' : o.unk ? 'unk' : 'ok', label };
   return { id: `나머지 ${o.rest}대`, tag, note: `수집 값은 앞 ${list.length}대까지만 실립니다 — 이 ${o.rest}대는 줄마다 보지 못합니다` };
 }
 /** 노드 카드 — 수 · 태그(정상은 늘, 나머지는 있을 때만) · 드라이브 줄. */

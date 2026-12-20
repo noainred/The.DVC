@@ -159,7 +159,9 @@ describe('대시보드 카드', () => {
     expect(nodeOverflow(s)).toEqual({ rest: 6, bad: 2, unk: 1, ok: 3 });
     const row = nodeOverflowRow(s);
     expect(row.id).toBe('나머지 6대');
-    expect(row.tag).toEqual({ tone: 'bad', label: '이상 2' });
+    expect(row.tag).toEqual({ tone: 'bad', label: '정상 3 · 이상 2 · 못 읽음 1' });
+    expect(nodeOverflowRow({ nodes: { count: 66, unhealthy: 2, unknown: 1, list } }).tag).toEqual({ tone: 'bad', label: '이상 1 · 못 읽음 1' });
+    expect(nodeOverflowRow({ nodes: { count: 67, unhealthy: 1, unknown: 1, list } }).tag).toEqual({ tone: 'unk', label: '정상 2 · 못 읽음 1' });
     expect(row.note).toBe('수집 값은 앞 64대까지만 실립니다 — 이 6대는 줄마다 보지 못합니다');
     const c = nodesCard(s, null);
     expect(c.big).toBe('70');
