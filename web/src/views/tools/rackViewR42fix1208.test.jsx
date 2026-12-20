@@ -86,6 +86,8 @@ describe('R42W-3: 포인터 그물 — 끄는 동안만 듣고 끝나면 뗀다'
     expect(t.ls).toHaveLength(1);
     expect(t.ls[0]).toMatchObject({ type: 'pointermove', cap: true });
     t.fire({ buttons: 1 }); expect(ended).toBe(0);
+    // 43회차 R43W-1(42회차 시험 공백 — W 변이 X5 생존): 판정은 `pointerEndsDrag`(단추를 모두 놓음 = 0)만 — 다른 단추를 누른 채 · 왼쪽 + 다른 단추 · 단추 값을 모름은 끝내지 않는다
+    for (const e of [{ buttons: 2 }, { buttons: 4 }, { buttons: 3 }, {}, { buttons: undefined }]) { t.fire(e); expect(ended).toBe(0); }
     t.fire({ buttons: 0 }); expect(ended).toBe(1);
     off();
     expect(t.ls).toHaveLength(0);

@@ -88,3 +88,54 @@ test('④ 파일에서 이미 읽힌 값이 읽는 사이 지워졌다 다시 �
   R._flushMaskForTest();
   assert.equal((await R.maskSeenRows()).filter((r) => r.key === Y).length, 1);
 });
+
+// 43회차 R43S-1(S — 42회차 수정의 시험 공백): 위 시험은 주소 종류만 본다 — 합치기가 태그 행을 주소 몫(`fromFile.h`)으로 뭉개도 전부 통과했다
+//   (변이 생존 — 17개 파일 183 시험). 그러면 대기 태그가 첫 양보에 파일로 옮겨질 때 목록에 두 번 나오고(합계 부풂), 태그와 같은 글자의 주소 대기 값은 빠진다.
+test('⑤ 태그 종류 — 대기 태그가 첫 양보에 파일로 옮겨져도 한 번씩 · 태그와 같은 글자의 주소 대기 값도 한 번(종류를 섞지 않는다)', async () => {
+  const total0 = (await R.maskSeenRows()).length;
+  const h0 = keysOf(await R.maskSeenRows(), 'h').length;
+  await R.maskAbsorb(['same-word-r43'], ['tag-new-r43', 'same-word-r43']);
+  assert.equal((await R.maskSeenCounts()).pending, 3, '읽기 전에는 대기 3(주소 1 · 태그 2)');
+  const rows = await withFastClock(() => R.maskSeenRows());
+  assert.equal((await R.maskSeenCounts()).pending, 0, '읽는 사이 대기 값이 파일로 옮겨졌다(이 시험이 노리는 순서)');
+  const ts = keysOf(rows, 't');
+  assert.deepEqual([...ts].sort(), ['same-word-r43', 'tag-new-r43'], '태그는 한 번씩');
+  const hs = keysOf(rows, 'h');
+  assert.equal(hs.filter((x) => x === 'same-word-r43').length, 1, '태그와 같은 글자의 주소도 한 번');
+  assert.equal(hs.length, h0 + 1);
+  assert.equal(rows.length, total0 + 3, '합계 = 앞 기록 + 새 값 3');
+  // 다시 읽어도 같다(이제는 모두 파일에서)
+  const again = await R.maskSeenRows();
+  assert.equal(again.length, total0 + 3);
+  assert.deepEqual(keysOf(again, 't').sort(), ['same-word-r43', 'tag-new-r43']);
+});
+
+test('⑥ 태그 종류 — 읽는 사이 지운 대기 태그는 같은 글자의 주소가 기록에 있어도 되살리지 않는다', async () => {
+  await R.maskAbsorb(['dup-r43'], []);
+  R._flushMaskForTest();
+  await R.maskAbsorb([], ['dup-r43']);
+  setImmediate(() => { R.maskForget([{ kind: 't', key: 'dup-r43' }]).catch(() => {}); });
+  const rows = await withFastClock(() => R.maskSeenRows());
+  assert.equal((await R.maskState()).tags.has('dup-r43'), false, '이 시험이 노리는 순서 — 읽는 사이 태그를 지웠다');
+  assert.equal(keysOf(rows, 't').filter((x) => x === 'dup-r43').length, 0, '지운 태그는 목록에 없다');
+  assert.equal(keysOf(rows, 'h').filter((x) => x === 'dup-r43').length, 1, '같은 글자의 주소는 그대로 한 번');
+});
+
+test('⑦ 태그 종류 — 끝까지 대기인 태그는 같은 글자의 주소가 파일에 있어도 한 번(쓰기가 막힌 동안)', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const other = new DatabaseSync(process.env.RACK_DB);
+  other.exec('BEGIN IMMEDIATE');   // 다른 연결이 쓰기 잠금 — 대기 값 쓰기(잠금을 기다리지 않음)가 실패해 끝까지 대기로 남는다
+  const ow = console.warn; console.warn = () => {};
+  let rows;
+  try {
+    const X = 'h-zzz-00030';   // 파일에 있는 주소와 같은 글자
+    await R.maskAbsorb([], [X]);
+    rows = await withFastClock(() => R.maskSeenRows());
+    assert.equal((await R.maskSeenCounts()).pending, 1, '이 시험이 노리는 순서 — 끝까지 대기');
+    assert.equal(keysOf(rows, 't').filter((x) => x === X).length, 1, '대기 태그는 한 번');
+    assert.equal(keysOf(rows, 'h').filter((x) => x === X).length, 1, '같은 글자의 주소도 한 번');
+    assert.equal(rows.find((r) => r.kind === 't' && r.key === X)?.pending, true);
+  } finally { other.exec('ROLLBACK'); other.close(); console.warn = ow; }
+  R._flushMaskForTest();
+  assert.equal((await R.maskSeenCounts()).pending, 0);
+});

@@ -236,7 +236,10 @@ test('P12-1: smallestN = sort().slice(0, n)(무작위 3,000회) · 상대 정렬
   assert.ok(rv.includes('.sort(DUP_ORDER.compare)') && rv.includes('shared.idsOf(p.id, SERIAL_DUP_SHOW)'));   // 15회차 X15-1: 상대 id 는 양보 앞(동기)
   assert.ok(!/\]\.sort\(\)\]/.test(rv) && !rv.includes('get(p.id)].sort()'), '상대 id 전부 정렬 없음');
   const seenRoute = src.slice(src.indexOf("'/tools/rack/mask-seen'"), src.indexOf("'/tools/rack/versions'"));
-  assert.ok(!seenRoute.includes('localeCompare') && seenRoute.includes('KEY_ORDER.compare(a.key, b.key)'), '기록 관리 정렬도 콜레이터 하나');
+  // 43회차 R43L-2: 정렬은 조각 함수 `staleTop` 으로 옮겼다(라우트는 그것을 부른다) — 콜레이터 하나 규약은 그 함수에서 본다
+  const stTop = src.slice(src.indexOf('async function staleTop('), src.indexOf('export { staleTop as _staleTopForTest }'));
+  assert.ok(stTop.length > 0 && seenRoute.includes('await staleTop(rows, cur, MASK_FORGET_MAX'), '기록 관리가 staleTop 을 부른다');
+  assert.ok(!seenRoute.includes('localeCompare') && !stTop.includes('localeCompare') && stTop.includes('KEY_ORDER.compare(a.key, b.key)'), '기록 관리 정렬도 콜레이터 하나');
   const coll = new Intl.Collator('ko', { numeric: true });
   const sample = ['S › R › A · U10 · x', 'S › R › A · U2 · x', 'S › R › A · U2 앞 반깊이 · x', 'S › R › B · U1 · y'];
   assert.deepEqual([...sample].sort(coll.compare), [...sample].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true })));

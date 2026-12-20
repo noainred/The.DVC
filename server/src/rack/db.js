@@ -614,6 +614,19 @@ const _matLastShort = { h: 0, t: 0, at: 0 };   // 마지막 흡수에서 담지 
 //   기록 20만 × 2 에서 처음 읽기 CPU 1.6~1.8초 → 0.5초). `test/rackMaterialMut1127.test.js` 가 쿼리 계획을 고정한다.
 const MASK_PAGE_SQL = `SELECT kind, key, first_seen FROM rack_mask_seen WHERE (kind, key) > (?, ?) ORDER BY kind, key LIMIT ${MASK_PAGE}`;
 export const _maskPageSqlForTest = MASK_PAGE_SQL;
+// 43회차 구조 재설계(R43L-1 — 42회차 수정이 만든 성능 회귀 · R43S-1 — 같은 수정의 시험 공백): 기록 목록(`maskSeenRows`)을 읽는 쪽이 **자기 커서**를 등록하고,
+//   쓰기 조각(`writeMaskChunk`)은 **실제로 들어간 행** 가운데 커서가 이미 지나간 자리의 값만(`late`) · 기록 지우기(`maskForget`)는 커서가 지나간 자리의 키만(`forgot`) 그 읽기에 알린다.
+//   커서 앞에 든 값은 파일에서 그대로 읽히고 · 커서 앞에서 지운 값은 읽히지 않는다. 그래서 42판의 '읽기 시작 때 대기 값 통째 복사 + 파일 키 전부의 Set + 끝 두 바퀴' 가 필요 없다
+//   (대기 38만에서 동기 덩어리 2~4배 · 평상시 총 시간 1.5배 · 힙 +20MB — L 실측). 위치는 SQLite 가 이 표를 읽는 순서 그대로(종류 → 값 · BINARY = UTF-8 바이트 — `Buffer.compare`).
+//   42판이 놓치던 '읽는 사이 새로 흡수돼 지나간 자리에 쓰인 값' 도 이제 든다 · 읽는 사이 지운 값은 그 응답에서도 빠진다.
+const _seenReaders = new Set();
+/** 그 읽기의 커서가 이 값의 자리를 이미 지났는가(커서 행 포함 — 파일에서 다시 읽히지 않는다). 다 읽은 읽기는 등록에서 빠진다(그 뒤로는 양보 없이 끝난다). */
+function seenPassed(rd, k, v) {
+  if (k !== rd.lk) return k < rd.lk;   // 종류는 'h' · 't'(ASCII — 글자 비교가 바이트 비교와 같다) · 처음 커서('')는 어느 종류보다 앞
+  return Buffer.compare(Buffer.from(v, 'utf8'), rd.lvBuf) <= 0;
+}
+export const _seenPassedForTest = (lk, lv, k, v) => seenPassed({ lk, lv, lvBuf: Buffer.from(lv, 'utf8') }, k, v);
+export const _seenCursorsForTest = () => [..._seenReaders].map((rd) => ({ lk: rd.lk, lv: rd.lv }));
 /** 잘라 낸 부분 문자열이 원문(엣지가 보낸 큰 글)을 붙들지 않게 새 글로 만든다(6회차 성능 4 — V8 의 잘린 문자열은 원문을 쥔다). */
 const ownStr = (s) => JSON.parse(JSON.stringify(s));
 
@@ -736,13 +749,16 @@ function writeMaskChunk(db, busyMs) {
   let prevBusy = null;
   try { prevBusy = db.prepare('PRAGMA busy_timeout').get()?.timeout ?? null; } catch { prevBusy = null; }
   db.exec(`PRAGMA busy_timeout = ${Math.max(0, busyMs | 0)}`);
+  const added = _seenReaders.size ? [] : null;   // 읽는 중인 기록 목록이 있을 때만 — 실제로 들어간 행(이미 있던 행은 그 읽기가 제자리에서 읽는다)
   try {
     tx(db, () => {
       const ins = db.prepare('INSERT OR IGNORE INTO rack_mask_seen (kind, key, first_seen) VALUES (?, ?, ?)');
-      for (const [k, v, at] of batch) ins.run(k, v, at);
+      for (const [k, v, at] of batch) { const r = ins.run(k, v, at); if (added && r.changes) added.push([k, v, at]); }
     });
   } finally { if (prevBusy != null) { try { db.exec(`PRAGMA busy_timeout = ${Number(prevBusy) | 0}`); } catch { /* */ } } }
   for (const [k, v] of batch) _matPend[k].delete(v);
+  // COMMIT 뒤에만(되돌린 쓰기는 알리지 않는다) — 커서가 지난 자리에 든 값만 그 읽기의 '늦게 든 값'
+  if (added?.length) for (const rd of _seenReaders) for (const [k, v, at] of added) if (seenPassed(rd, k, v)) rd.late[k].set(v, at);
 }
 /** 아직 파일에 쓰지 못한 값을 쓴다(잠금을 기다리지 않는다 — 다른 연결이 잡고 있으면 바로 실패하고 나중에 다시). 동기 · 조각 하나. */
 function flushMask() {
@@ -806,38 +822,36 @@ export async function maskSeenCounts() {
     short: { h: _matLastShort.h, t: _matLastShort.t, at: _matLastShort.at || null } };
 }
 
-/** 관리 화면용 — 파일의 기록 행 전부(종류 · 값 · 처음 본 시각). 조각마다 양보. **전체 범위 관리자 라우트만** 부른다. */
+/**
+ * 관리 화면용 — 기록 행 전부(종류 · 값 · 처음 본 시각 · 아직 파일에 쓰지 못한 값은 `pending`). 조각마다 양보. **전체 범위 관리자 라우트만** 부른다.
+ * 결과 = 이 읽기가 끝난 때의 기록: 파일에서 읽은 행(읽는 사이 지운 것은 뺀다) + 읽는 사이 지나간 자리에 든 값 + 끝의 대기 값. 같은 값은 한 번(위 43회차 재설계).
+ */
 export async function maskSeenRows() {
   const db = await need();
   const pause = createYielder(15);
-  // 42회차(S 추정 R42S-추1 — 6회차부터 · 함수 수준 재현): 조각 사이 양보에 대기 값이 파일로 옮겨지면(흡수 뒤 쓰기 · 실패 뒤 다시 쓰기) 이미 지나간 키의 값은
-  //   파일 쪽에서도 대기 쪽에서도 읽히지 않아 목록 · 합계에서 빠졌다('지울 후보' 가 한 번 안 보임). 읽기 시작 때의 대기 값을 떠 두고, 파일에서 읽지 못했으면 끝에 더한다.
-  //   파일에서 읽은 키를 종류별로 모아 끝의 대기 몫과 겹치지 않게 한다(읽는 사이 지웠다 다시 든 값 포함 — 행마다 Set 하나 · 목록 자체가 이미 그만큼을 담는다).
-  const pend0 = MASK_KINDS.map((k) => [k, new Map(_matPend[k])]);
-  const fromFile = { h: new Set(), t: new Set() };
-  const out = [];
   const page = db.prepare(MASK_PAGE_SQL);
-  let lk = ''; let lv = '';
-  for (;;) {
-    const rows = page.all(lk, lv);
-    for (const r of rows) {
-      out.push({ kind: r.kind, key: r.key, firstSeen: r.first_seen || null });
-      fromFile[r.kind]?.add(r.key);
+  const rd = { lk: '', lv: '', lvBuf: Buffer.alloc(0), late: { h: new Map(), t: new Map() }, forgot: { h: new Set(), t: new Set() } };
+  const out = [];
+  _seenReaders.add(rd);   // 첫 조각 읽기까지 양보가 없다(등록과 읽기 사이에 끼는 쓰기 없음)
+  try {
+    for (;;) {
+      const rows = page.all(rd.lk, rd.lv);
+      for (const r of rows) out.push({ kind: r.kind, key: r.key, firstSeen: r.first_seen || null });
+      if (rows.length < MASK_PAGE) break;
+      const last = rows[rows.length - 1];
+      rd.lk = last.kind; rd.lv = last.key; rd.lvBuf = Buffer.from(last.key, 'utf8');
+      await pause();
     }
-    if (rows.length < MASK_PAGE) break;
-    lk = rows[rows.length - 1].kind; lv = rows[rows.length - 1].key;
-    await pause();
-  }
-  const m = _mat;
-  for (const [k, mp] of pend0) {
-    for (const [v, at] of mp) {
-      if (fromFile[k].has(v) || _matPend[k].has(v)) continue;   // 파일에서 읽었거나 아직 대기(아래에서 더한다)
-      if (m && !m[k].has(v)) continue;                           // 읽는 사이 기록 지우기가 지운 값
-      out.push({ kind: k, key: v, firstSeen: at });             // 읽는 사이 파일로 옮겨져 지나간 자리에 들어간 값
-    }
-  }
-  for (const k of MASK_KINDS) for (const [v, at] of _matPend[k]) if (!fromFile[k].has(v)) out.push({ kind: k, key: v, firstSeen: at, pending: true });
-  return out;
+  } finally { _seenReaders.delete(rd); }
+  // 여기부터 끝까지 양보 없음(한 시점)
+  const fg = rd.forgot;
+  const res = fg.h.size || fg.t.size ? out.filter((r) => !fg[r.kind]?.has(r.key)) : out;
+  // 늦게 든 값은 파일 행과도 대기 값과도 겹치지 않는다 — 커서가 지난 자리라 파일에서 다시 읽히지 않고 · 쓰일 때 대기에서 빠졌고 · 다시 대기가 되려면 지워져야 하는데
+  //   지우기는 늦게 든 값에서 뺀다(커서가 지난 자리는 계속 지난 자리다)
+  for (const k of MASK_KINDS) for (const [v, at] of rd.late[k]) res.push({ kind: k, key: v, firstSeen: at });
+  // 대기 값은 파일에 없다(흡수는 사본에 없는 값만 대기에 넣고 · 사본은 파일 전부를 담는다 · 지우기는 셋에서 함께) — 파일 행과 겹치지 않는다
+  for (const k of MASK_KINDS) for (const [v, at] of _matPend[k]) res.push({ kind: k, key: v, firstSeen: at, pending: true });
+  return res;
 }
 
 /** 기록에서 지운다(전체 범위 관리자 · 감사는 라우트가). 사본 · 대기 · 파일에서 함께. 돌려주는 값 = 지운 수. 운영 경로는 차례 안에서만(`rack/material.js forgetMaterial`) · `alive` 는 `maskAbsorb` 와 같다. */
@@ -852,6 +866,8 @@ export async function maskForget(items = [], { alive = null, counts = null } = {
     const del = db.prepare('DELETE FROM rack_mask_seen WHERE kind = ? AND key = ?');
     for (const { kind, key } of list) del.run(kind, key);
   });
+  // 읽는 중인 기록 목록 — 커서가 지난 자리에서 지운 키는 그 읽기가 이미 담았을 수 있다(끝에서 뺀다) · 늦게 든 값에서도 뺀다(43회차 재설계)
+  if (_seenReaders.size) for (const rd of _seenReaders) for (const { kind, key } of list) if (seenPassed(rd, kind, key)) { rd.forgot[kind].add(key); rd.late[kind].delete(key); }
   for (const { kind, key } of list) {
     const had = m[kind].delete(key) | m.over[kind].delete(key) | _matPend[kind].delete(key);
     if (had) { removed += 1; if (counts) counts[kind] = (counts[kind] || 0) + 1; }

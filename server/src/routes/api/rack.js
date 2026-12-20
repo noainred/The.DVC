@@ -328,7 +328,18 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
  *  · 비관리자는 세대별 색인(`materialIndex`)으로 가린다 — 기록을 못 읽으면 **503**(6회차 보안 2 — 닫힌 쪽으로 실패).
  *  · `forCorp(법인)` · `forCorps(법인들)` = 원장 글에 쓰는 가림 — 19회차 반증 S19-2 부터 어느 쪽이든 **전 법인 원장의 시리얼**로 가린다(인자는 부르는 쪽 모양 그대로 · 쓰지 않는다).
  */
-const MASK_UNAVAILABLE_REASON = '가림 재료 기록을 읽지 못해 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 잠시 뒤 다시 시도하세요(계속되면 관리자에게 알리세요).';
+// 43회차 R43S-2(S 추정 · 메인 재현 — 6회차 기록 관리 · 가림 집계 도입부터): 가림 재료를 쓰지 못한 503 이 사유와 받는 사람을 틀리게 말했다 —
+//   ① 관리자만 여는 두 화면(기록 관리 `mask-seen` · 가림 집계 `mask-census`)도 조회 계정용 글('…조회 계정에 원장을 보여 줄 수 없습니다 …(계속되면 관리자에게 알리세요)')을 냈고
+//   ② 차례 시한 · 기다림 시한 · 흡수 시한도 '가림 재료 기록을 읽지 못해' 로 보였다(메인 재현 — 등록부 3,000대 · 시한 1ms · 관리자 기록 관리 503).
+//   관리자에게는 실제 사유(`MaskUnavailable` 의 글)를 · 조회 계정에는 사유를 단정하지 않는 고정 글을 준다(조회 계정 응답에는 예외 글을 싣지 않는다 —
+//   지금 이 경로의 글은 모두 고정 문구지만, 기록 지우기의 일부 지움처럼 안쪽 오류 글을 담는 예외가 앞으로 이 경로로 올 수 있다).
+const MASK_UNAVAILABLE_REASON = '가림 재료를 지금 쓸 수 없어 조회 계정에 원장을 보여 줄 수 없습니다 — 잠시 뒤 다시 시도하세요(계속되면 관리자에게 알리세요).';
+//   사유 끝의 '(잠시 뒤 다시 시도합니다)' 는 뒤에 붙이는 말과 겹치므로 뗀다.
+function adminMaskReason(e) {
+  const m = String(e?.message || '').trim().replace(/\(잠시 뒤 다시 시도합니다\)\.$/, '.');
+  return `${m || '가림 재료 기록을 지금 쓸 수 없습니다.'} 잠시 뒤 다시 시도하세요.`;
+}
+export { MASK_UNAVAILABLE_REASON as _MASK_UNAVAILABLE_REASON_FOR_TEST, adminMaskReason as _adminMaskReasonForTest };
 const MASK_SATURATED_REASON = '가림 재료가 상한을 넘어 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 관리자에게 알리세요(관리자는 랙 실장도의 가림 집계 화면에서 재료를 보내는 곳(수집 서버 · 중앙 등록부)을 확인해 고치거나 끄고, 지금 등록부에 없는 기록을 정리합니다).';
 let _absorbWarn = '';
 async function viewerOf(req) {
@@ -507,6 +518,32 @@ export const SERIAL_DUP_SHOW = 20;
 //   큰 겹침 무리에서 전산실 조회가 동기로 0.6~2초 · docs/rules/perf-db.md 의 '정렬 비교기는 Intl.Collator 하나' 규약).
 const DUP_ORDER = new Intl.Collator('ko', { numeric: true });
 const KEY_ORDER = new Intl.Collator();   // `a.localeCompare(b)`(인자 없음)와 같은 순서
+/**
+ * 기록 관리의 지울 후보 — 지금 값(`cur`)이 아닌 행의 수와 **가장 오래된 n 건**(처음 본 시각 → 값 · 콜레이터 하나).
+ * 43회차 R43L-2(L 재현 · 6회차 정렬 도입부터 — 42회차 L '30만 정지 50~71ms · 결함 아님' 정정: 처음 본 시각이 하나인 꼴(거의 정렬된 입력)에서만 쟀다 ·
+ *   흡수 15묶음 꼴 30만 150~202ms · 기록 40만 130~216ms): 지울 후보 전부를 한 덩어리로 거르고 정렬했다. 이제 조각(1,024행)마다 양보하며 후보 2n 개까지 모아
+ *   n 개로 줄인다(정렬은 2n 개씩) — 결과는 `전부.sort(같은 비교).slice(0, n)` 과 같다(정렬은 안정 · 후보는 들어온 순서로 쌓고 문턱과 같은 값은 받지 않는다 —
+ *   같은 비교 값이면 먼저 들어온 것이 앞).
+ */
+async function staleTop(rows, cur, n, pause) {
+  const cmp = (a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || KEY_ORDER.compare(a.key, b.key);
+  let buf = []; let worst = null; let total = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i];
+    if (!cur[r.kind]?.has(r.key)) {
+      total += 1;
+      if (!worst || cmp(r, worst) < 0) {
+        buf.push(r);
+        if (buf.length >= 2 * n) { buf.sort(cmp); buf.length = n; worst = buf[n - 1]; }
+      }
+    }
+    if ((i & 1023) === 1023) await pause();
+  }
+  buf.sort(cmp);
+  if (buf.length > n) buf = buf.slice(0, n);
+  return { total, list: buf };
+}
+export { staleTop as _staleTopForTest };
 /** 가장 작은 n 개(`rack/db.js smallestN` — 13회차에 상대 무리와 함께 옮겼다 · 시험이 이 이름으로 부른다). */
 export const smallestN = R.smallestN;
 /** 그 전산실의 법인(조회 범위 밖 · 없으면 '' — 존재를 흘리지 않는다). */
@@ -984,7 +1021,7 @@ export function registerRack(api) {
       try { out = await maskCensus(req, want ? [want] : ledger); } finally { lock.release(); }
       return res.json({ ok: true, at: Date.now(), corps: (want ? [want] : ledger).map((id) => ({ id, name: names.get(id) || (dcBad ? id : `${id}(법인 목록에 없음)`) })), ...out });
     } catch (e) {
-      if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: MASK_UNAVAILABLE_REASON, code: 'maskUnavailable' });
+      if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: adminMaskReason(e), code: 'maskUnavailable' });
       return sendErr(res, e);
     }
   });
@@ -1005,8 +1042,7 @@ export function registerRack(api) {
       //   6만 대 한 덩어리 0.08~0.13초 · 기억이 빈 뒤 약 1초였다 — 흡수는 조각으로 모은다). 인벤토리 태그까지 모은 흡수가 아니면(부르는 쪽 실수) 조각으로 다시 모은다.
       const cur = materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15));
       const rows = await R.maskSeenRows();
-      const stale = rows.filter((r) => !cur[r.kind]?.has(r.key));
-      stale.sort((a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || KEY_ORDER.compare(a.key, b.key));   // 콜레이터 하나(흡수 한 번에 든 값은 firstSeen 이 같다 — 비교마다 localeCompare 면 수만 건에 초 단위)
+      const { total: staleTotal, list: stale } = await staleTop(rows, cur, MASK_FORGET_MAX, createYielder(15));
       // 33회차 R33S-1: 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 장비를 고치거나 빼도 남아 전 법인 조회 계정의 글을 가린다) 가운데 지금 원장 어느 법인에도 없는 것.
       //   등록부와 무관한 기록이라 따로 싣는다 · 판정할 수 없으면(기록 · 키 색인을 아직 채우지 못함) 그 몫만 못 읽음으로 — 주소 · 태그 관리를 막지 않는다.
       let serials;
@@ -1018,9 +1054,9 @@ export function registerRack(api) {
         if (!(e instanceof R.MaskUnavailable)) throw e;
         serials = { unavailable: true, reason: `${e.message} 잠시 뒤 다시 보세요.` };
       }
-      return res.json({ ok: true, counts: await R.maskSeenCounts(), total: rows.length, staleTotal: stale.length, stale: stale.slice(0, MASK_FORGET_MAX), limit: MASK_FORGET_MAX, serials });
+      return res.json({ ok: true, counts: await R.maskSeenCounts(), total: rows.length, staleTotal, stale, limit: MASK_FORGET_MAX, serials });
     } catch (e) {
-      if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: MASK_UNAVAILABLE_REASON, code: 'maskUnavailable' });
+      if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: adminMaskReason(e), code: 'maskUnavailable' });
       return sendErr(res, e);
     }
   });
