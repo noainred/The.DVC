@@ -10,36 +10,40 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { viewAfterWrite, editOpenBlocked, EDIT_PENDING_TEXT, viewAfterMove, viewAfterLoadFail } from './rackView.js';
+import { viewAfterWrite, editOpenBlocked, EDIT_PENDING_TEXT, viewAfterMove, viewAfterLoadFail, writeTracker, writesReducer, WRITES_IDLE } from './rackView.js';
 import { Detail } from './RackTool.jsx';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(path.join(here, 'RackTool.jsx'), 'utf8');
-const V = () => ({ room: { id: 'r1' }, rev: 5, racks: [{ id: 'k1', pduA: 2, pduB: 1 }], places: [{ id: 'p1', rackId: 'k1', uStart: 3 }] });
+const V = (readAt = 0) => ({ room: { id: 'r1' }, corp: { id: 'c1' }, rev: 5, readAt, racks: [{ id: 'k1', pduA: 2, pduB: 1 }], places: [{ id: 'p1', rackId: 'k1', uStart: 3 }] });
+// 47회차 재설계 뒤 같은 뜻: 45회차 `valsPending` 표시는 쓰기 추적표(writeTracker)의 '끝난 순번' 과 화면 자료의 '읽은 순번'(readAt) 비교로 옮겼다.
+const mk = () => { let st = WRITES_IDLE; const t = writeTracker(async (b) => b.__r, (a) => { st = writesReducer(st, a); }); return { t, st: () => st }; };
 
 describe('R45W-1: 쓰기 뒤 화면 자료 — rev 와 값이 같은 응답에서 오지 않으면 고치기 창을 잠근다', () => {
-  it('같은 전산실 · 같은 rev 에서 쓴 것 — 새 rev + valsPending(값은 그대로 — 다시 불러올 때 바뀐다)', () => {
-    const v = V();
+  it('같은 전산실 · 같은 rev 에서 쓴 것 — 새 rev(값은 그대로) · 끝난 쓰기보다 먼저 읽은 자료라 잠김', async () => {
+    const w = mk();
+    const v = V(w.t.now());
+    await w.t.track({ room: 'r1' }, (post) => post({ __r: { ok: true, rev: 6 } }));
     const n = viewAfterWrite(v, 'r1', 5, 6);
     expect(n).not.toBe(v);
     expect(n.rev).toBe(6);
-    expect(n.valsPending).toBe(true);
     expect(n.racks).toBe(v.racks);
-    expect(editOpenBlocked(n)).toBe(true);
-    expect(editOpenBlocked(v)).toBe(false);
+    expect(n.valsPending).toBeUndefined();
+    expect(editOpenBlocked(n, w.st())).toBe(true);
+    expect(editOpenBlocked(v, WRITES_IDLE)).toBe(false);
   });
-  it('끌어 놓기(applied) — 새 rev 만(위치는 viewAfterMove 가 먼저 반영) · 이미 붙은 표시는 남긴다', () => {
-    const v = V();
-    const a = viewAfterWrite(v, 'r1', 5, 6, { applied: true });
+  it('끌어 놓기(applied) — 새 rev 만(위치는 viewAfterMove 가 먼저 반영) · 응답 뒤 잠그지 않음 · 앞서 끝난 창 저장의 잠금은 남는다', async () => {
+    const w = mk();
+    const v = V(w.t.now());
+    await w.t.track({ room: 'r1' }, (post) => post({ __r: { ok: true, rev: 6 } }, { applied: true }));
+    const a = viewAfterWrite(v, 'r1', 5, 6);
     expect(a.rev).toBe(6);
-    expect(a.valsPending).toBeUndefined();
-    expect(editOpenBlocked(viewAfterMove(a, 'r1', 'p1', 'k1', 9))).toBe(false);
-    const p = viewAfterWrite(v, 'r1', 5, 6);
-    const b = viewAfterWrite(p, 'r1', 6, 7, { applied: true });
-    expect(b.rev).toBe(7);
-    expect(b.valsPending).toBe(true);
+    expect(editOpenBlocked(viewAfterMove(a, 'r1', 'p1', 'k1', 9), w.st())).toBe(false);
+    await w.t.track({ room: 'r1' }, (post) => post({ __r: { ok: true, rev: 7 } }));
+    await w.t.track({ room: 'r1' }, (post) => post({ __r: { ok: true, rev: 8 } }, { applied: true }));
+    expect(editOpenBlocked(viewAfterWrite(viewAfterWrite(a, 'r1', 6, 7), 'r1', 7, 8), w.st())).toBe(true);
   });
-  it('그대로 두는 경우 — 바뀐 것 없음(rev 그대로) · 다른 전산실 · rev 가 다른 자료 · 수가 아닌 rev · 자료 없음 · 전산실 없음', () => {
+  it('viewAfterWrite 가 그대로 두는 경우 — 바뀐 것 없음(rev 그대로) · 다른 전산실 · rev 가 다른 자료 · 수가 아닌 rev · 자료 없음 · 전산실 없음', () => {
     const v = V();
     expect(viewAfterWrite(v, 'r1', 5, 5)).toBe(v);
     expect(viewAfterWrite(v, 'r2', 5, 6)).toBe(v);
@@ -50,12 +54,14 @@ describe('R45W-1: 쓰기 뒤 화면 자료 — rev 와 값이 같은 응답에�
     expect(viewAfterWrite(v, '', 5, 6)).toBe(v);
     expect(viewAfterWrite(null, 'r1', 5, 6)).toBe(null);
   });
-  it('다시 불러오기에 실패하면 낡은 화면(staleErr — 편집 잠김)이 되고 표시는 남는다 · 성공하면 자료가 통째로 바뀌어 사라진다', () => {
-    const p = viewAfterWrite(V(), 'r1', 5, 6);
-    const f = viewAfterLoadFail({ ...p, loadSeq: 1 }, 'r1', 2, { status: 503 });
+  it('다시 불러오기에 실패하면 낡은 화면(staleErr — 편집 잠김)이 되고 잠금은 남는다 · 쓰기가 끝난 뒤 보낸 조회가 오면 풀린다', async () => {
+    const w = mk();
+    const v = V(w.t.now());
+    await w.t.track({ room: 'r1' }, (post) => post({ __r: { ok: true, rev: 6 } }));
+    const f = viewAfterLoadFail({ ...viewAfterWrite(v, 'r1', 5, 6), loadSeq: 1 }, 'r1', 2, { status: 503 });
     expect(f.staleErr).toBeTruthy();
-    expect(editOpenBlocked(f)).toBe(true);
-    expect(editOpenBlocked({ ...V(), rev: 6 })).toBe(false);
+    expect(editOpenBlocked(f, w.st())).toBe(true);
+    expect(editOpenBlocked({ ...V(w.t.now()), rev: 6 }, w.st())).toBe(false);
   });
   it('Detail — 잠기면 고치기 단추가 aria-disabled · 사유 title · 누를 곳 없음 / 아니면 그대로', () => {
     const p = { id: 'p1', label: 'web-01', kind: 'server', uStart: 3, uSize: 1, face: 'full' };
@@ -71,15 +77,17 @@ describe('R45W-1: 쓰기 뒤 화면 자료 — rev 와 값이 같은 응답에�
 
 describe('R45W-1 배선', () => {
   it('쓰기(run)는 viewAfterWrite 로 rev 를 반영한다(직접 { ...v, rev } 를 만들지 않는다) · 끌어 놓기만 applied', () => {
-    expect(src).toMatch(/if \(writeRoom\) setView\(\(v\) => viewAfterWrite\(v, writeRoom, body\?\.rev, r\?\.rev, \{ applied \}\)\);/);
+    expect(src).toMatch(/if \(writeRoom\) setView\(\(v\) => viewAfterWrite\(v, writeRoom, body\?\.rev, r\?\.rev\)\);/);
     expect(src).not.toMatch(/rev: r\.rev/);
-    expect(src).toMatch(/corpId: writeCorp = '', applied = false \} = \{\}\) => \{/);   // 기본은 값을 먼저 반영하지 않은 쓰기
+    expect(src).not.toMatch(/\.valsPending|valsPending:/);   // 45회차 표시는 47회차에 쓰기 추적표로 옮겼다(주석의 이름은 남는다)
+    expect(src).toMatch(/corpId: writeCorp = '', applied = false \} = \{\}\) => wt\.current\.track\(/);   // 기본은 값을 먼저 반영하지 않은 쓰기
+    expect(src).toMatch(/const r = await post\(body, \{ applied \}\);/);
     expect(src.match(/applied: true/g)?.length).toBe(1);
     const drag = src.slice(src.indexOf("op: 'place.update', id: d.id"), src.indexOf('viewAfterMove(v, writeRoom'));
     expect(drag).toContain('applied: true');
   });
-  it('두 고치기 단추(랙 · 장비)는 같은 잠금 값(editLock = editOpenBlocked(view, busyRoom) — 46회차)으로 잠긴다 · 그 창을 여는 다른 길이 없다', () => {
-    expect(src).toMatch(/const editLock = editOpenBlocked\(view, busyRoom\);/);
+  it('두 고치기 단추(랙 · 장비)는 같은 잠금 값(editLock = editOpenBlocked(view, writes) — 47회차)으로 잠긴다 · 그 창을 여는 다른 길이 없다', () => {
+    expect(src).toMatch(/const editLock = editOpenBlocked\(view, writes\);/);
     expect(src).toMatch(/\{\.\.\.editButtonProps\(editLock, \(\) => \{ setModalErr\(''\); setModal\(\{ kind: 'rack', init: r \}\); \}/);
     expect(src).toMatch(/<Detail [^>]*locked=\{editLock\}/);
     expect(src.split("setModal({ kind: 'rack', init: r })").length - 1).toBe(1);

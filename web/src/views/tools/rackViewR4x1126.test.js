@@ -113,7 +113,7 @@ describe('RackTool.jsx 배선 — 컴포넌트가 위 판정을 실제로 쓴다
     expect(src).toMatch(/const canEdit = !!view\?\.canEdit && !view\.staleErr;/);
     expect(src).toMatch(/setView\(\(v\) => viewAfterLoadFail\(v, id, my, e\)\)/);
     expect(src).toMatch(/setView\(\(v\) => viewAfterMove\(v, writeRoom, d\.id, rack\.id, c\.uStart\)\)/);
-    expect(src).toMatch(/setView\(\{ \.\.\.v, loadSeq: my \}\)/);
+    expect(src).toMatch(/setView\(\{ \.\.\.v, loadSeq: my, readAt \}\)/);   // 47회차: 읽은 순번(readAt)도 붙인다
     expect(src).toMatch(/onFailed=\{\(text, forCorp\) =>/);
     // 29회차 R29W-1: 되돌리기 몸통이 rackView.js versionRestoreRun 으로 옮겨 갔다 — 창은 onFailed 를 넘기고, 실패 두 갈래(서버 거절 · 던짐)는 그 함수가 부모에 알린다(행동은 rackViewR29fix1208 이 본다)
     expect(src).toMatch(/onRestored, onFailed,\s*\}\);/);

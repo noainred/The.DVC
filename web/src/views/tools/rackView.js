@@ -485,25 +485,74 @@ export function nameTarget(modal, at) {
 }
 
 /**
- * 쓰기가 성공한 뒤의 화면 자료(순수 — 45회차 R45W-1). 이 화면의 rev 로 쓴 변경이면 새 rev 를 바로 반영한다(점검 C19 — 다시 불러오기 전에 이어서 끌어 놓아도 자기 변경과 충돌하지 않게).
+ * 쓰기가 성공한 뒤의 화면 자료(순수 — 45회차 R45W-1 · 47회차 재설계). 이 화면의 rev 로 쓴 변경이면 새 rev 를 바로 반영한다(점검 C19 — 다시 불러오기 전에 이어서 끌어 놓아도 자기 변경과 충돌하지 않게).
  *   같은 전산실 · 같은 rev 에서 쓴 것일 때만(rev 숫자는 전산실끼리 같을 수 있다 — 되돌리기는 법인의 전산실 전부에 같은 rev 를 준다) · 바뀐 것이 없으면(rev 그대로) 그대로.
- *   값을 화면에 먼저 반영하지 않은 쓰기(창 저장 · 추가 · 빼기)는 다시 불러올 때까지 `valsPending` 을 붙인다 — 11-24 C19 부터 rev 만 새것이고 값은 옛것인 자료로
- *   고치기 창이 열려, 방금 저장한 값 대신 옛 값을 보이고 달라진 칸 판정(`changedFields`)의 기준이 낡아 '바뀐 것이 없어 저장하지 않았습니다' 로 끝났다(W 재현).
- *   끌어 놓기는 위치를 먼저 반영하므로(`viewAfterMove`) 붙이지 않는다(`applied`) · 이미 붙은 표시는 남긴다 · 다시 불러오기가 성공해 자료가 통째로 바뀌면 사라진다.
+ *   값은 바꾸지 않는다 — 값이 옛것인 동안 고치기 창을 잠그는 일은 쓰기 추적표(`writeTracker` · `editOpenBlocked`)가 맡는다(45회차 `valsPending` 표시는 47회차에 그 판정 하나로 옮겼다).
  */
-export function viewAfterWrite(view, roomId, baseRev, newRev, { applied = false } = {}) {
+export function viewAfterWrite(view, roomId, baseRev, newRev) {
   if (!view || !roomId || view.room?.id !== roomId) return view;
   if (!Number.isInteger(baseRev) || !Number.isInteger(newRev) || view.rev !== baseRev || newRev === baseRev) return view;
-  return applied ? { ...view, rev: newRev } : { ...view, rev: newRev, valsPending: true };
+  return { ...view, rev: newRev };
+}
+
+/**
+ * 쓰기 추적표(47회차 R47W-1 — 구조 재설계). 랙 화면에서 원장으로 가는 쓰기(`/tools/rack/op`)는 **모두** 이것을 지난다 — RackTool 의 run · 판 기록 창의 되돌리기
+ *   (배선 시험이 RackTool.jsx 의 `postJson(` 이 이 추적표를 만드는 한 곳뿐인지 센다).
+ *   45 · 46 · 47회차에 같은 결함('저장 뒤 고치기 창이 옛 값으로 열린다')이 쓰기 길마다 하나씩 나왔다 — 45 는 응답 뒤 다시 불러오기 전(`valsPending`) · 46 은 응답 전(`busyRoom`) ·
+ *   47 은 그 둘을 거치지 않은 판 되돌리기(11-20 부터 — W 재현: 되돌린 뒤 · 되돌리는 동안 연 창이 되돌리기 전 값). 길마다 표시를 붙이지 않고 한 순번으로 비교한다:
+ *   - 순번(`now()`)은 쓰기의 시작 · 끝마다 오른다. 전산실 조회는 요청을 **보낼 때**의 순번을 화면 자료에 `readAt` 으로 붙인다(RackTool loadRoom).
+ *   - 쓰기의 대상(scope)은 `{ room }`(그 전산실) 또는 `{ corp }`(그 법인 전체 — 판 되돌리기). 대상이 없는 쓰기(데이터센터 · 랙 종류 · 데모 표시)는 잠그지 않는다.
+ *   - 값을 바꾼 쓰기(`opChanged` — 성공 · 바뀐 것 있음 · 값을 화면에 먼저 반영하지 않음)만 끝날 때 그 대상의 '끝난 순번' 을 남긴다 — 실패 · 충돌 · 바뀐 것 없음 ·
+ *     끌어 놓기(위치를 먼저 반영 — `applied`)는 남기지 않는다.
+ *   - `track(scope, fn)` 은 fn 이 끝날 때(충돌 뒤 다시 불러오기까지 — 47회차 R47W-2) 그 쓰기를 '가는 중' 에서 빼고, 같은 동작으로 끝난 순번을 남긴다(사이에 틈이 없다).
+ *   그래서 쓰기가 가는 동안 · 끝난 뒤 그보다 먼저 보낸 조회로 받은 자료(늦게 온 옛 조회 포함)는 잠기고, 끝난 뒤 보낸 조회가 오면 풀린다.
+ */
+export const opChanged = (r, applied = false) => !!r && r.ok !== false && !r.unchanged && !applied;
+const scopeKeys = (sc) => [sc?.room ? `room:${sc.room}` : '', sc?.corp ? `corp:${sc.corp}` : ''].filter(Boolean);
+export const WRITES_IDLE = Object.freeze({ inflight: Object.freeze([]), done: Object.freeze({}) });
+export function writesReducer(s, a) {
+  if (a?.type === 'begin') return { ...s, inflight: [...s.inflight, { id: a.id, keys: scopeKeys(a.scope) }] };
+  if (a?.type !== 'end') return s;
+  const w = s.inflight.find((x) => x.id === a.id);
+  if (!w) return s;
+  const inflight = s.inflight.filter((x) => x.id !== a.id);
+  if (!a.changed || !w.keys.length) return { ...s, inflight };
+  const done = { ...s.done };
+  for (const k of w.keys) done[k] = Math.max(done[k] ?? -1, a.at);
+  return { inflight, done };
+}
+/** 추적표 하나 — post(body) 는 실제로 원장에 보내는 함수 · dispatch 는 writesReducer 로 가는 함수(React useReducer). 순번은 렌더와 무관하게 이 안에서 바로 오른다. */
+export function writeTracker(post, dispatch) {
+  let seq = 0;
+  return {
+    now: () => seq,
+    async track(scope, fn) {
+      const id = ++seq;
+      dispatch({ type: 'begin', id, scope });
+      let changed = false;
+      try {
+        return await fn(async (body, { applied = false } = {}) => {
+          const r = await post(body);
+          if (opChanged(r, applied)) changed = true;
+          return r;
+        });
+      } finally { dispatch({ type: 'end', id, changed, at: ++seq }); }
+    },
+  };
 }
 /**
- * 고치기 창(창을 연 때의 값과 달라진 칸만 보내는 창 — 랙 고치기 · 장비 고치기)을 지금 열면 낡은 값으로 열리는가 — 그동안 두 단추를 잠근다.
- *   ① 값을 먼저 반영하지 않은 성공한 쓰기 뒤 다시 불러오기 전(`valsPending` — 45회차 R45W-1)
- *   ② 이 전산실로 가는 쓰기의 응답을 기다리는 동안(`writingRoom` = 지금 가고 있는 쓰기의 대상 전산실 id — 46회차 R46W-1: 45회차 잠금은 응답 뒤만 덮어,
- *      저장 중 창을 닫고(2회차 점검 화면 3 — 허용) 다시 연 창은 옛 값이라 방금 바꾼 칸을 되돌리는 저장이 '바뀐 것이 없어' 로 끝났다 · 끌어 놓기도 응답 뒤에야 위치를 반영한다).
- *   다른 전산실 · 데이터센터 · 랙 종류로 가는 쓰기는 이 전산실의 값을 바꾸지 않으므로 잠그지 않는다(그 창의 저장은 '앞 저장을 기다리는 중…' 으로 따로 잠긴다).
+ * 고치기 창(창을 연 때의 값과 달라진 칸만 보내는 창 — 랙 고치기 · 장비 고치기)을 지금 열면 낡은 값으로 열리는가 — 그동안 두 단추를 잠근다(47회차 — 판정은 이것 하나).
+ *   ① 이 전산실 · 이 법인으로 가는 쓰기가 아직 가는 중(저장 중 창을 닫고(2회차 점검 화면 3 — 허용) 다시 열 수 있다 — 46회차 R46W-1)
+ *   ② 화면 자료를 읽으려고 보낸 뒤(`readAt`)에 끝난 쓰기가 값을 바꿨다(다시 불러오기 전 — 45회차 R45W-1 · 판 되돌리기 — 47회차 R47W-1)
+ *   다른 전산실 · 다른 법인 · 대상 없는 쓰기는 잠그지 않는다(그 창의 저장은 '앞 저장을 기다리는 중…' 으로 따로 잠긴다).
  */
-export const editOpenBlocked = (view, writingRoom = '') => !!view?.valsPending || (!!writingRoom && writingRoom === view?.room?.id);
+export function editOpenBlocked(view, writes = WRITES_IDLE) {
+  if (!view) return false;
+  const keys = scopeKeys({ room: view.room?.id, corp: view.corp?.id });
+  if ((writes?.inflight || []).some((w) => w.keys.some((k) => keys.includes(k)))) return true;
+  const at = Number.isInteger(view.readAt) ? view.readAt : -1;
+  return keys.some((k) => (writes?.done?.[k] ?? -1) > at);
+}
 export const EDIT_PENDING_TEXT = '방금 저장한 변경을 반영하는 중입니다 — 끝나면 열 수 있습니다.';
 /** 고치기 단추의 속성 — 잠금(`lockedButtonProps`)과 잠금 사유(title)를 한 곳에서(46회차 R46W-2: '랙 고치기' 의 사유 title 은 지워도 잡는 시험이 없었다 — 두 단추가 이 함수를 쓴다). */
 export const editButtonProps = (locked, onClick, style) => ({ ...lockedButtonProps(locked, onClick, style), title: locked ? EDIT_PENDING_TEXT : undefined });

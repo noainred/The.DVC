@@ -10,45 +10,63 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { viewAfterWrite, viewAfterMove, editOpenBlocked, editButtonProps, EDIT_PENDING_TEXT } from './rackView.js';
+import { viewAfterWrite, viewAfterMove, editOpenBlocked, editButtonProps, EDIT_PENDING_TEXT, writeTracker, writesReducer, WRITES_IDLE } from './rackView.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(path.join(here, 'RackTool.jsx'), 'utf8');
-const V = () => ({ room: { id: 'r1' }, rev: 5, racks: [{ id: 'k1', role: 'A' }], places: [{ id: 'p1', rackId: 'k1', uStart: 3, uSize: 1, face: 'full' }] });
+const V = (readAt = 0) => ({ room: { id: 'r1' }, corp: { id: 'c1' }, rev: 5, readAt, racks: [{ id: 'k1', role: 'A' }], places: [{ id: 'p1', rackId: 'k1', uStart: 3, uSize: 1, face: 'full' }] });
+// 47회차 재설계 뒤 같은 뜻: 46회차 `busyRoom`(지금 가고 있는 저장의 대상 전산실)은 쓰기 추적표의 '가는 중' 목록으로 옮겼다.
+const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
+const mk = () => { let st = WRITES_IDLE; const t = writeTracker((b) => b.__p, (a) => { st = writesReducer(st, a); }); return { t, st: () => st }; };
+const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe('R46W-1: 이 전산실로 가는 저장의 응답을 기다리는 동안에도 고치기 창을 잠근다', () => {
-  it('판정 — 대상 전산실이 지금 화면이면 잠금 · 다른 전산실 · 없음이면 그대로 · 45회차 표시도 그대로', () => {
-    const v = V();
-    expect(editOpenBlocked(v, 'r1')).toBe(true);
-    expect(editOpenBlocked(v, 'r2')).toBe(false);
-    expect(editOpenBlocked(v, '')).toBe(false);
-    expect(editOpenBlocked(v)).toBe(false);
-    expect(editOpenBlocked(null, 'r1')).toBe(false);
-    expect(editOpenBlocked({ ...v, valsPending: true }, '')).toBe(true);
-    expect(editOpenBlocked({ ...v, valsPending: true }, 'r2')).toBe(true);
+  it('판정 — 가는 쓰기의 대상이 지금 전산실이면 잠금 · 다른 전산실 · 대상 없음이면 그대로', async () => {
+    const w = mk(); const v = V();
+    const g1 = gate(); const g2 = gate(); const g3 = gate();
+    const a = w.t.track({ room: 'r2' }, (post) => post({ __p: g1.p }));
+    const b = w.t.track({}, (post) => post({ __p: g2.p }));
+    expect(editOpenBlocked(v, w.st())).toBe(false);
+    const c = w.t.track({ room: 'r1' }, (post) => post({ __p: g3.p }));
+    expect(editOpenBlocked(v, w.st())).toBe(true);
+    expect(editOpenBlocked(null, w.st())).toBe(false);
+    g1.open({ ok: true, rev: 9 }); g2.open({ ok: true }); g3.open({ ok: false, code: 'overlap' });
+    await Promise.all([a, b, c]);
+    expect(w.st().inflight).toEqual([]);
+    expect(editOpenBlocked(v, w.st())).toBe(false);   // 실패한 쓰기 · 다른 전산실 · 대상 없음은 잠금을 남기지 않는다
   });
-  it('저장 한 번의 흐름 — 보내는 동안 잠김 → 응답(값 먼저 반영 안 함) 뒤 다시 불러오기 전 잠김 → 다시 불러온 뒤 풀림', () => {
-    let view = V(); let busyRoom = '';
-    expect(editOpenBlocked(view, busyRoom)).toBe(false);
-    busyRoom = 'r1';   // run 시작
-    expect(editOpenBlocked(view, busyRoom)).toBe(true);
-    view = viewAfterWrite(view, 'r1', 5, 6); busyRoom = '';   // 응답 · finally
-    expect(editOpenBlocked(view, busyRoom)).toBe(true);
-    view = { ...V(), rev: 6, racks: [{ id: 'k1', role: 'B' }] };   // 다시 불러옴(새 자료)
-    expect(editOpenBlocked(view, busyRoom)).toBe(false);
+  it('저장 한 번의 흐름 — 보내는 동안 잠김 → 응답(값 먼저 반영 안 함) 뒤 다시 불러오기 전 잠김 → 다시 불러온 뒤 풀림', async () => {
+    const w = mk(); let view = V(w.t.now());
+    expect(editOpenBlocked(view, w.st())).toBe(false);
+    const g = gate();
+    const done = w.t.track({ room: 'r1' }, (post) => post({ __p: g.p }));   // run 시작
+    await tick();
+    expect(editOpenBlocked(view, w.st())).toBe(true);
+    g.open({ ok: true, rev: 6 }); await done;   // 응답 · finally
+    view = viewAfterWrite(view, 'r1', 5, 6);
+    expect(editOpenBlocked(view, w.st())).toBe(true);
+    view = { ...V(w.t.now()), rev: 6, racks: [{ id: 'k1', role: 'B' }] };   // 다시 불러옴(끝난 뒤 보낸 조회의 새 자료)
+    expect(editOpenBlocked(view, w.st())).toBe(false);
   });
-  it('끌어 놓기 — 보내는 동안 잠김 → 응답 뒤 위치를 먼저 반영하면 바로 풀림(새 위치로 열린다)', () => {
-    let view = V(); let busyRoom = 'r1';
-    expect(editOpenBlocked(view, busyRoom)).toBe(true);
-    view = viewAfterWrite(view, 'r1', 5, 6, { applied: true }); busyRoom = '';
-    view = viewAfterMove(view, 'r1', 'p1', 'k1', 9);
-    expect(editOpenBlocked(view, busyRoom)).toBe(false);
+  it('끌어 놓기 — 보내는 동안 잠김 → 응답 뒤 위치를 먼저 반영하면 바로 풀림(새 위치로 열린다)', async () => {
+    const w = mk(); let view = V(w.t.now());
+    const g = gate();
+    const done = w.t.track({ room: 'r1' }, (post) => post({ __p: g.p }, { applied: true }));
+    await tick();
+    expect(editOpenBlocked(view, w.st())).toBe(true);
+    g.open({ ok: true, rev: 6 }); await done;
+    view = viewAfterMove(viewAfterWrite(view, 'r1', 5, 6), 'r1', 'p1', 'k1', 9);
+    expect(editOpenBlocked(view, w.st())).toBe(false);
     expect(view.places[0].uStart).toBe(9);
   });
-  it('실패한 저장 — 응답 뒤 잠금이 풀리고 화면 값은 그대로(원장도 그대로)', () => {
-    const view = V();
-    expect(editOpenBlocked(view, 'r1')).toBe(true);
-    expect(editOpenBlocked(view, '')).toBe(false);
+  it('실패한 저장(거절 · 네트워크) — 응답 뒤 잠금이 풀리고 화면 값은 그대로(원장도 그대로)', async () => {
+    const w = mk(); const view = V(w.t.now());
+    const g = gate();
+    const done = w.t.track({ room: 'r1' }, (post) => post({ __p: g.p })).catch(() => null);
+    await tick();
+    expect(editOpenBlocked(view, w.st())).toBe(true);
+    g.open(Promise.reject(new Error('Failed to fetch'))); await done;
+    expect(editOpenBlocked(view, w.st())).toBe(false);
   });
 });
 
@@ -69,12 +87,12 @@ describe('R46W-2: 고치기 단추의 잠금과 사유는 한 함수', () => {
   });
 });
 
-describe('R46W-1 · R46W-2 배선', () => {
-  it('run 은 시작에 대상 전산실을 적고 끝(finally)에 지운다 · 잠금 값은 그것과 화면 자료로 한 번 계산', () => {
-    expect(src).toMatch(/const \[busyRoom, setBusyRoom\] = useState\(''\);/);
-    expect(src).toMatch(/setBusy\(true\); setBusyModal\(modalAtStart\); setBusyRoom\(writeRoom \|\| ''\);/);
-    expect(src).toMatch(/\} finally \{ setBusy\(false\); setBusyModal\(null\); setBusyRoom\(''\); \}\n {2}\}, \[loadRoom, setModal\]\);/);
-    expect(src).toMatch(/const editLock = editOpenBlocked\(view, busyRoom\);/);
+describe('R46W-1 · R46W-2 배선(47회차 쓰기 추적표로)', () => {
+  it('run 은 몸통 전체가 쓰기 추적표의 한 쓰기(대상 = 그 전산실) · 잠금 값은 그 표와 화면 자료로 한 번 계산', () => {
+    expect(src).not.toMatch(/setBusyRoom|useState\(''\);   \/\/ 지금 가고 있는 저장의 대상/);   // 46회차 상태는 47회차에 쓰기 추적표로 옮겼다(주석의 이름은 남는다)
+    expect(src).toMatch(/const run = useCallback\(\(body, \{[^\n]*\} = \{\}\) => wt\.current\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
+    expect(src).toMatch(/\} finally \{ setBusy\(false\); setBusyModal\(null\); \}\n {2}\}\), \[loadRoom, setModal\]\);/);
+    expect(src).toMatch(/const editLock = editOpenBlocked\(view, writes\);/);
     expect(src.split('editOpenBlocked(').length - 1).toBe(1);   // 다른 자리에서 따로 판정하지 않는다
   });
   it('두 고치기 단추는 editButtonProps 로만 — 단추 태그에 title 을 따로 달지 않는다', () => {

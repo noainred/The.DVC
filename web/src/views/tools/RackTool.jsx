@@ -19,7 +19,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText,
 } from './rackView.js';
 
@@ -426,7 +426,7 @@ export function TypesModal({ types, onClose, onAdd, onRemove, busy, saving, erro
  * 판 기록(법인별 최근 30개) — 판을 고르면 '이 판에서 바뀐 것' 과 '되돌리면 바뀌는 것' 을 보여 주고, 권한이 있으면 그 판으로 되돌린다.
  * 되돌리기는 확인을 한 번 더 받는다(원장을 통째로 바꾼다). 판 목록은 열 때 1회 + 되돌린 뒤 다시 읽는다(폴링 없음).
  */
-function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFailed }) {
+function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored, onFailed }) {
   const [list, setList] = useState(null);
   const [err, setErr] = useState(null);
   const [selVid, setSelVid] = useState(null);
@@ -476,7 +476,7 @@ function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFaile
   // 29회차 R29W-1: 되돌리기 몸통은 rackView.js versionRestoreRun 하나 — 창은 setter 만 넘긴다(충돌 뒤 미리 보기 다시 읽기(점검 C14)를 시험이 행동으로 본다)
   const restore = async () => {
     await versionRestoreRun({ corpId, versionId: selVid, latestId: list?.latestId }, {
-      post: (body) => postJson('/tools/rack/op', body), reload: load,
+      post: postOp, reload: load,   // 보내기는 부모의 쓰기 추적표로(47회차 R47W-1 — 되돌리는 동안 · 뒤 다시 불러오기 전 고치기 창 잠금)
       setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null), onRestored, onFailed,
     });
   };
@@ -603,7 +603,11 @@ export default function RackTool() {
   }, [modal]);
   const [busy, setBusy] = useState(false);
   const [busyModal, setBusyModal] = useState(null);   // 지금 가고 있는 저장을 시작한 창(끌어 놓기면 null)
-  const [busyRoom, setBusyRoom] = useState('');   // 지금 가고 있는 저장의 대상 전산실(없으면 '') — 그 전산실의 고치기 창을 응답까지 잠근다(`editOpenBlocked` — 46회차 R46W-1)
+  // 쓰기 추적표 — 이 화면에서 원장으로 가는 쓰기는 모두 이것을 지난다(run · 판 되돌리기 — rackView.js writeTracker · 47회차 R47W-1 구조 재설계).
+  //   두 고치기 창의 잠금은 이 표와 화면 자료의 읽은 순번(readAt)으로 한 번 판정한다(`editOpenBlocked` — 45회차 `valsPending` · 46회차 `busyRoom` 을 대신한다).
+  const [writes, dispatchWrites] = useReducer(writesReducer, WRITES_IDLE);
+  const wt = useRef(null);
+  if (!wt.current) wt.current = writeTracker((body) => postJson('/tools/rack/op', body), dispatchWrites);
   // '저장 중' 한 줄은 저장이 SLOW_SAVE_MS 넘게 걸릴 때만 보인다 — 바로 끝나는 저장(끌어 놓기)마다 줄이 생겼다 사라져 랙 그림이 한 번 내려갔다 올라왔다(4회차 점검 화면 제안 1 · 실측 29px).
   //   줄 조건에는 busy 도 함께 본다 — slowSave 는 effect 에서야 꺼지므로, 저장이 끝나 창이 닫히는 렌더에 줄이 잠깐 비쳤다(5회차 점검 화면 1 · 재현).
   const [slowSave, setSlowSave] = useState(false);
@@ -636,8 +640,8 @@ export default function RackTool() {
   viewRawRef.current = viewRaw;
   // 화면 · 쓰기에 쓰는 전산실 응답은 **지금 고른 전산실의 것만**(늦게 온 다른 전산실 응답 · 법인을 바꾼 뒤 남은 응답으로 보이지 않는 원장에 쓰지 않게 — 점검 C1).
   const view = viewRaw && viewRaw.room?.id === roomId ? viewRaw : null;
-  // 두 고치기 창(랙 · 장비)의 잠금 — 이 전산실로 가는 저장의 응답을 기다리는 동안 · 값을 먼저 반영하지 않은 저장 뒤 다시 불러오기 전(`editOpenBlocked` — 45회차 R45W-1 · 46회차 R46W-1)
-  const editLock = editOpenBlocked(view, busyRoom);
+  // 두 고치기 창(랙 · 장비)의 잠금 — 이 전산실 · 법인으로 가는 쓰기가 가는 동안 · 화면 자료를 읽으려고 보낸 뒤 끝난 쓰기가 값을 바꿨으면 다시 불러올 때까지(`editOpenBlocked` — 47회차)
+  const editLock = editOpenBlocked(view, writes);
   const treeSeq = useRef(0);
 
   const loadTree = useCallback(async () => {
@@ -657,10 +661,11 @@ export default function RackTool() {
     if (!id) { setView(null); setViewErr(null); setLoadingRoom(false); return null; }
     setLoadingRoom(true);
     setViewErr(null);   // ‘낡음’(= 편집 잠금)은 화면 자료에 붙어 있어(staleErr) 여기서 지워지지 않는다 — 이 오류는 보여 줄 화면이 없을 때만 쓴다
+    const readAt = wt.current.now();   // 이 조회를 보내는 때의 쓰기 순번 — 이보다 뒤에 끝난 쓰기가 값을 바꿨으면 이 자료로는 고치기 창을 열지 않는다(47회차)
     try {
       const v = await fetchJson(`/tools/rack/room/${encodeURIComponent(id)}`, {}, t.signal);
       if (!rq.latest(t) || id !== roomIdRef.current) return null;   // 늦게 온 이전 응답 · 다른 전산실 응답은 버린다
-      setView({ ...v, loadSeq: my }); setViewErr(null); lastRoomErr.current = null;
+      setView({ ...v, loadSeq: my, readAt }); setViewErr(null); lastRoomErr.current = null;
       return v;
     } catch (e) {
       if (rq.aborted(t)) return null;   // 끊은 앞 요청(뒤 요청이 화면을 맡는다) — 실패로 그리지 않는다
@@ -719,14 +724,15 @@ export default function RackTool() {
    * `roomId` · `siteId` · `corpId` = 이 쓰기의 대상 자리. 응답이 왔을 때 그 자리를 보고 있지 않으면 알림을 띄우지 않는다
    * (저장 중에도 창을 닫을 수 있어, 닫고 다른 법인 · 전산실로 간 화면에 ‘추가했습니다’ 가 떴다 — 2회차 반증 C5 · 3회차 점검 화면 2).
    */
-  const run = useCallback(async (body, { okText = '저장했습니다.', closeModal = true, roomId: writeRoom = '', siteId: writeSite = '', corpId: writeCorp = '', applied = false } = {}) => {
+  //   쓰기 추적표(`wt.current.track`)가 몸통 전체를 감싼다 — 충돌 뒤 다시 불러오기까지 그 전산실의 쓰기는 '가는 중' 이다(47회차 R47W-2) · 보내기는 추적표의 post 로만.
+  const run = useCallback((body, { okText = '저장했습니다.', closeModal = true, roomId: writeRoom = '', siteId: writeSite = '', corpId: writeCorp = '', applied = false } = {}) => wt.current.track({ room: writeRoom }, async (post) => {
     // 1회차 점검 성능 축: 응답이 늦는 동안 전산실을 바꾸거나 다른 창을 열 수 있다 — 이 쓰기를 시작한 전산실 · 창일 때만 rev 반영 · 창 닫기 · 알림을 한다.
     const modalAtStart = modalRef.current;
     const sameModal = () => modalRef.current === modalAtStart;
     const sameRoom = () => spotVisible({ room: writeRoom, site: writeSite, corp: writeCorp }, { room: roomIdRef.current, site: siteIdRef.current, corp: corpIdRef.current });
-    setBusy(true); setBusyModal(modalAtStart); setBusyRoom(writeRoom || ''); setModalErr('');
+    setBusy(true); setBusyModal(modalAtStart); setModalErr('');
     try {
-      const r = await postJson('/tools/rack/op', body);
+      const r = await post(body, { applied });
       if (r?.ok === false) {
         const why = r.reason || '저장하지 못했습니다.';
         if (r.code === 'revConflict') {
@@ -742,8 +748,8 @@ export default function RackTool() {
         if (sameRoom()) say('err', why);
         return null;
       }
-      // 이 화면의 rev 로 쓴 변경이 성공했으면 새 rev 를 바로 반영한다(점검 C19) · 값을 먼저 반영하지 않은 쓰기는 다시 불러올 때까지 고치기 창을 잠근다(`viewAfterWrite` — 45회차 R45W-1).
-      if (writeRoom) setView((v) => viewAfterWrite(v, writeRoom, body?.rev, r?.rev, { applied }));
+      // 이 화면의 rev 로 쓴 변경이 성공했으면 새 rev 를 바로 반영한다(점검 C19 · `viewAfterWrite`) · 값이 옛것인 동안의 잠금은 쓰기 추적표가 맡는다(47회차).
+      if (writeRoom) setView((v) => viewAfterWrite(v, writeRoom, body?.rev, r?.rev));
       if (closeModal && sameModal()) setModal(null);
       if (sameRoom()) say('ok', r?.unchanged ? '바뀐 것이 없어 저장하지 않았습니다.' : okText);
       return r;
@@ -752,8 +758,8 @@ export default function RackTool() {
       if (sameModal()) setModalErr(why);
       if (sameRoom()) say('err', why);
       return null;
-    } finally { setBusy(false); setBusyModal(null); setBusyRoom(''); }
-  }, [loadRoom, setModal]);
+    } finally { setBusy(false); setBusyModal(null); }
+  }), [loadRoom, setModal]);
 
   // 쓰기 뒤 다시 불러올 전산실은 **그때 고른 전산실**(쓰는 동안 전산실을 바꿨으면 옛 전산실로 화면이 돌아가지 않게 — 점검 C2).
   const afterRoomWrite = async (r) => { if (r) await Promise.all([loadRoom(roomIdRef.current), loadTree()]); return r; };
@@ -1096,6 +1102,7 @@ export default function RackTool() {
       {modal?.kind === 'versions' ? (
         // 20회차: 판 번호는 법인별 순번(19회차 S19-3)이라 창이 열린 채 법인이 바뀌면 고른 번호가 다른 법인의 같은 번호 판을 가리킨다 — 법인마다 창 상태를 새로(key)
         <VersionsModal key={corpId} corpId={corpId} corpName={corp?.name || corpId} isAdmin={!!tree.isAdmin} onClose={closeModal}
+          postOp={(body) => wt.current.track({ corp: body?.corpId }, (post) => post(body))}
           onRestored={async (text, forCorp) => {
             // 되돌리는 동안 창을 닫았거나 법인을 바꿨을 수 있다 — 그 창이 아직 열려 있을 때만 닫고, 그 법인을 보고 있을 때만 알린다.
             if (modalRef.current === modal) setModal(null);
