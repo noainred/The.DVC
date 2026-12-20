@@ -396,6 +396,18 @@ export function defaultLabelOf(u) {
   return name;
 }
 
+/** 낡은 화면 띠(다시 불러오기 실패)에 싣는 사유의 최대 글자 수(코드 포인트). */
+export const STALE_REASON_MAX = 160;
+/**
+ * 낡은 화면 띠의 사유(순수) — 서버 사유(`serverReason`) → 오류 글 순 · `STALE_REASON_MAX` 자까지 · 넘으면 끝에 '…'(문장 가운데에서 말없이 끊지 않게) · 코드 포인트로 센다(그림 글자를 반으로 가르지 않게).
+ * 44회차 R44W-2(W 변이 재현 · 11-24 띠 도입부터의 시험 공백): 자르기가 컴포넌트(`RackTool.jsx StaleBanner`) 안에 있어 160 을 40 으로 줄여도 시험이 모두 통과했다 — 지금 서버 사유는 최장 149자.
+ */
+export function staleReasonText(error) {
+  const why = String(error?.serverReason || error?.message || '');
+  const cps = Array.from(why);
+  return cps.length > STALE_REASON_MAX ? `${cps.slice(0, STALE_REASON_MAX).join('')}…` : why;
+}
+
 /**
  * 고치기 창에서 **달라진 칸만** 추린다(f0 = 창을 연 때의 값, f = 지금 값 — 앞뒤 공백 · 숫자/글자 차이는 같은 것으로 본다).
  * 건드리지 않은 칸은 보내지 않는다 — 창을 연 뒤 바뀐 값(내 직전 옮기기 · 다른 관리자의 변경)을 옛 값으로 덮지 않게.

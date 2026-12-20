@@ -72,9 +72,15 @@ export function intIn(v, lo, hi) {
   return n;
 }
 
-/** 0 이상 수(무게 · 전력) — 비었으면 null(‘—’). 음수 · 숫자 아님은 undefined(입력 오류). */
+/**
+ * 빈 칸인가 — 없음 · 빈 글 · **공백뿐인 글**(44회차 R44W-1 — 1차부터: 화면은 공백만 든 칸을 비운 칸으로 보는데(`rackView.js changedFields` 의 String.trim)
+ * 서버는 '0 이상의 수여야 합니다(비우면 ‘—’)' 로 거절했다 — 비운 칸을 비우라고 했다). 판정은 화면과 같은 `String.prototype.trim`.
+ */
+export const blankField = (v) => v == null || (typeof v === 'string' && v.trim() === '');
+
+/** 0 이상 수(무게 · 전력) — 비었으면(공백뿐 포함) null(‘—’). 음수 · 숫자 아님은 undefined(입력 오류). */
 export function nonNeg(v) {
-  if (v === '' || v == null) return null;
+  if (blankField(v)) return null;
   const n = numOrNull(v);
   if (n == null || n < 0 || n > 1e7) return undefined;
   return Math.round(n * 100) / 100;
@@ -240,7 +246,7 @@ export function cleanRackInput(body = {}, { partial = false } = {}) {
   if (!partial || has('typeId')) out.typeId = cleanText(b.typeId, 40);
   for (const k of ['pduA', 'pduB']) {
     if (partial && !has(k)) continue;
-    const v = b[k] === '' || b[k] == null ? 0 : intIn(b[k], 0, LIMITS.maxPduPerFeed);
+    const v = blankField(b[k]) ? 0 : intIn(b[k], 0, LIMITS.maxPduPerFeed);   // 비우면(공백뿐 포함) 0 — 44회차 R44W-1
     if (v == null) return { error: `세로 PDU 수는 0~${LIMITS.maxPduPerFeed} 정수입니다.` };
     out[k] = v;
   }

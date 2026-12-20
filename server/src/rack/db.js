@@ -900,8 +900,21 @@ export async function serialSeenCheck() { serialSeenUsable(await need()); }
  * @returns {Promise<{ total: number, staleTotal: number, stale: { kind: 's', key: string, corps: string[] }[] }>}
  */
 export async function serialSeenStale({ limit = 1000 } = {}) {
-  const db = await need();
+  // 44회차 R44M-2(재현 · 33회차부터): 키마다 처음 읽을 때 '지금 원장에 있는가' 를 보고 쪽마다 양보했다 — 읽는 사이 장비에 들어간 시리얼(지금 값)이 후보로 남고 ·
+  //   다른 관리자가 지운 기록이 유령으로 남았다(주소 · 태그 쪽은 42 · 43회차에 고친 꼴). 원장 쓰기 번호(장비 쓰기 · 되돌리기 · 데모 정리 · 시리얼 기록 지우기 ·
+  //   다시 채우기가 모두 올린다 — 번호를 올리지 않는 쓰기 금지)가 읽는 동안 그대로였을 때만 그 읽기를 쓴다. 바뀌었으면 처음부터 다시(사람 속도 쓰기) ·
+  //   SERIAL_SEEN_TRIES 번 모두 바뀌면 그 몫만 못 읽음(`MaskUnavailable` — 라우트가 serials.unavailable).
+  for (let i = 0; i < SERIAL_SEEN_TRIES; i += 1) {
+    const out = await serialSeenOnce(await need(), limit);
+    if (out) return out;
+  }
+  throw new MaskUnavailable('원장이 읽는 동안 계속 바뀌어 원장 시리얼 기록을 한 시점으로 읽지 못했습니다.');
+}
+const SERIAL_SEEN_TRIES = 3;
+/** 한 번 읽기 — 읽는 동안 원장 쓰기 번호가 바뀌었으면 null(마지막 쪽과 같은 동기 덩어리에서 본다). */
+async function serialSeenOnce(db, limit) {
   serialSeenUsable(db);
+  const mark = ledgerMark();   // 첫 쪽 읽기까지 양보가 없다
   const pause = createYielder(15);
   // 행 값 비교로 기본 키를 이어 읽는다 — `corp_id > ? OR (corp_id = ? AND key > ?)` 꼴은 SQLite 가 색인을 쓰지 못해 쪽마다 표를 통째로 훑었다
   //   (18만 행 실측: 쪽당 최대 13.8ms · 합 563ms → 행 값 비교 2.6ms · 111ms — `EXPLAIN QUERY PLAN` 이 SCAN → SEARCH USING PRIMARY KEY).
@@ -919,6 +932,7 @@ export async function serialSeenStale({ limit = 1000 } = {}) {
     lc = rows[rows.length - 1].c; lk = rows[rows.length - 1].k;
     await pause();
   }
+  if (ledgerChanged(mark)) return null;   // 여기부터 끝까지 양보 없음(한 시점)
   const stale = [];
   for (const [k, e] of keys) if (!e.current) stale.push(k);
   stale.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

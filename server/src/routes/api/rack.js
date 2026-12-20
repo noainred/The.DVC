@@ -527,10 +527,11 @@ const KEY_ORDER = new Intl.Collator();   // `a.localeCompare(b)`(인자 없음)�
  */
 async function staleTop(rows, cur, n, pause) {
   const cmp = (a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || KEY_ORDER.compare(a.key, b.key);
+  const curs = (Array.isArray(cur) ? cur : [cur]).filter(Boolean);   // 44회차 R44S-1: 지금 값 집합이 둘일 수 있다(읽기 앞 · 뒤 흡수) — 어느 한쪽에라도 있으면 지금 값
   let buf = []; let worst = null; let total = 0;
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
-    if (!cur[r.kind]?.has(r.key)) {
+    if (!curs.some((c) => c[r.kind]?.has(r.key))) {
       total += 1;
       if (!worst || cmp(r, worst) < 0) {
         buf.push(r);
@@ -1042,7 +1043,20 @@ export function registerRack(api) {
       //   6만 대 한 덩어리 0.08~0.13초 · 기억이 빈 뒤 약 1초였다 — 흡수는 조각으로 모은다). 인벤토리 태그까지 모은 흡수가 아니면(부르는 쪽 실수) 조각으로 다시 모은다.
       const cur = materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15));
       const rows = await R.maskSeenRows();
-      const { total: staleTotal, list: stale } = await staleTop(rows, cur, MASK_FORGET_MAX, createYielder(15));
+      // 개수는 기록을 다 읽은 그 자리에서(양보 없이 이어서) — 아래 양보(다시 흡수 · 지울 후보 조각) 사이의 흡수가 `counts` 만 늘려 `total` 과 어긋나지 않게(44회차)
+      const counts = await R.maskSeenCounts();
+      // 44회차 R44S-1(S 재현 · 6회차 기록 관리 도입부터 — 43회차 재설계로 넓어짐): '지금 값'(`cur`)은 읽기 **앞**의 흡수 것인데 기록(`rows`)은 읽기가 **끝난 때** 것이라,
+      //   읽는 사이 다른 요청(조회 계정 요청 · 60초 주기)이 새로 등록된 서버의 주소 · 태그를 흡수하면 그 지금 값이 그 응답의 지울 후보로 나왔다(지우기 차례는 건너뛴다 — 화면만 틀림).
+      //   기록이 그 사이 바뀌었으면(세대) 한 번 더 흡수해 **읽기가 끝난 뒤의 지금 값**도 지금 값으로 본다 — 읽기 앞 · 뒤 어느 때든 지금 값이면 후보가 아니다(벽시계 · 처음 본 시각에 기대지 않는다).
+      //   그 흡수의 재료를 다 읽지 못했으면 앞과 같은 503(그 덩어리의 판정 — 일부만 읽은 지금 값으로 후보를 고르지 않는다).
+      const curs = [cur];
+      if ((await R.maskState()).gen !== got.gen) {
+        const got2 = {};
+        await absorbFleet(null, { forceInv: true, out: got2 });
+        { const gap = materialGapOf(got2.gaps); if (gap) return res.status(503).json(materialGapBody(gap, SEEN_TAIL)); }
+        curs.push(materialSetsOf(got2.material) || await currentMaterialSetsAsync(got2.mat, createYielder(15)));
+      }
+      const { total: staleTotal, list: stale } = await staleTop(rows, curs, MASK_FORGET_MAX, createYielder(15));
       // 33회차 R33S-1: 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 장비를 고치거나 빼도 남아 전 법인 조회 계정의 글을 가린다) 가운데 지금 원장 어느 법인에도 없는 것.
       //   등록부와 무관한 기록이라 따로 싣는다 · 판정할 수 없으면(기록 · 키 색인을 아직 채우지 못함) 그 몫만 못 읽음으로 — 주소 · 태그 관리를 막지 않는다.
       let serials;
@@ -1054,7 +1068,7 @@ export function registerRack(api) {
         if (!(e instanceof R.MaskUnavailable)) throw e;
         serials = { unavailable: true, reason: `${e.message} 잠시 뒤 다시 보세요.` };
       }
-      return res.json({ ok: true, counts: await R.maskSeenCounts(), total: rows.length, staleTotal, stale, limit: MASK_FORGET_MAX, serials });
+      return res.json({ ok: true, counts, total: rows.length, staleTotal, stale, limit: MASK_FORGET_MAX, serials });
     } catch (e) {
       if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: adminMaskReason(e), code: 'maskUnavailable' });
       return sendErr(res, e);

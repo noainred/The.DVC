@@ -20,7 +20,7 @@ import {
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
-  registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
+  registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -57,10 +57,10 @@ export function Seg({ items, value, onChange, label, wrap = false }) {
 
 /** 데이터가 있는데 다시 불러오기만 실패했을 때의 한 줄 안내(화면 전체를 오류 상자로 바꾸지 않는다 — 점검 C22). */
 function StaleBanner({ what, error, onRetry, locked = false }) {
-  const why = error?.serverReason || error?.message || '';
+  const why = staleReasonText(error);   // 사유 자르기는 순수 함수에서(44회차 R44W-2 — 컴포넌트 안 자르기는 시험이 닿지 않았다)
   return (
     <div role="alert" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)' }}>
-      <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{what} 다시 불러오지 못했습니다{why ? `(${String(why).slice(0, 160)})` : ''} — 아래는 직전에 불러온 내용입니다{locked ? '(다시 불러올 때까지 편집은 잠깁니다)' : ''}.</span>
+      <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{what} 다시 불러오지 못했습니다{why ? `(${why})` : ''} — 아래는 직전에 불러온 내용입니다{locked ? '(다시 불러올 때까지 편집은 잠깁니다)' : ''}.</span>
       <button type="button" style={{ ...btn, height: 26 }} onClick={onRetry}>다시 시도</button>
     </div>
   );
