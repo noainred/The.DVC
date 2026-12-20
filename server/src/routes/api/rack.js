@@ -527,11 +527,10 @@ const KEY_ORDER = new Intl.Collator();   // `a.localeCompare(b)`(인자 없음)�
  */
 async function staleTop(rows, cur, n, pause) {
   const cmp = (a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || KEY_ORDER.compare(a.key, b.key);
-  const curs = (Array.isArray(cur) ? cur : [cur]).filter(Boolean);   // 44회차 R44S-1: 지금 값 집합이 둘일 수 있다(읽기 앞 · 뒤 흡수) — 어느 한쪽에라도 있으면 지금 값
   let buf = []; let worst = null; let total = 0;
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
-    if (!curs.some((c) => c[r.kind]?.has(r.key))) {
+    if (!cur[r.kind]?.has(r.key)) {
       total += 1;
       if (!worst || cmp(r, worst) < 0) {
         buf.push(r);
@@ -1036,27 +1035,25 @@ export function registerRack(api) {
       //   20회차 R20S-4(재현): 엣지 목록을 아직 받지 못한 동안 · 수집 서버 목록을 못 읽은 동안도 같다(엣지 서버 주소가 지울 후보로) — 판정은 그 흡수가 등록부를 읽은 덩어리의 것으로.
       const SEEN_TAIL = '다시 읽힐 때까지 기록을 보여 주지 않습니다(설정의 iDRAC 등록부 · 수집 서버 상태를 확인하세요 — 수집 서버 목록은 포탈이 켜진 뒤 첫 수집이 끝나면 채워집니다).';
       //   판정은 흡수가 등록부를 읽은 덩어리의 것 하나(`got.gaps` — 앞에서 따로 보는 사본은 20회차 변이 검증에서 뺐다: 어느 한쪽을 빼도 같은 503 이라 시험이 못 잡는다).
+      // 기록을 **먼저** 다 읽고, 그 **뒤** 흡수 하나(`got`)가 읽은 등록부 한 시점을 '지금 값' 으로 고른다(44회차 R44S-1 · R44S-1b):
+      //   R44S-1(S 재현 · 6회차 기록 관리 도입부터 · 43회차 재설계로 넓어짐): 지금 값을 읽기 **앞** 흡수에서 잡아, 읽는 사이 등록된 서버의 값이 그 응답의 지울 후보로 나왔다
+      //     (지우기 차례는 건너뛴다 — 화면만 틀림). 44회차 첫 고침은 기록 세대가 바뀌었을 때만 다시 흡수해 앞 · 뒤 지금 값을 합쳤는데,
+      //   R44S-1b(44회차 커밋 뒤 메인 재현): 옛 기록 값(이미 기록에 있는 주소 · 태그)을 가진 서버가 읽는 사이 등록되면 세대가 그대로라 다시 흡수하지 않아 그 지금 값이 후보로 남았다
+      //     (세대는 '기록' 의 변화이지 '등록부' 의 변화가 아니다). 이제 읽기 앞 흡수를 없애고 읽기 뒤 흡수 하나로 — 기록(읽기가 끝난 때) ≤ 지금 값(그 뒤 등록부 읽기) ·
+      //     그 사이 빠진 서버의 값은 그 시점에 지금 값이 아니므로 후보다 · 재료는 한 번만 모은다(41회차 R41L-1).
+      //   아직 기록에 들지 않은 지금 값은 이 응답의 기록 수에 없다(그 흡수가 넣고 다음 응답에 든다 — 지금 값이라 후보도 아니다) ·
+      //   등록부를 못 읽으면 기록을 읽은 뒤에 503(앞에서 따로 보는 사본은 20회차 변이 검증에서 뺐다 — 위 주석).
+      const rows = await R.maskSeenRows();
+      // 개수는 기록을 다 읽은 그 자리에서(양보 없이 이어서) — 아래 양보(흡수 · 지울 후보 조각) 사이의 흡수가 `counts` 만 늘려 `total` 과 어긋나지 않게(44회차)
+      const counts = await R.maskSeenCounts();
       const got = {};
       await absorbFleet(null, { forceInv: true, out: got });
       { const gap = materialGapOf(got.gaps); if (gap) return res.status(503).json(materialGapBody(gap, SEEN_TAIL)); }
       // 지금 값 = 그 흡수가 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)의 재료 — **그 흡수가 모은 것을 그대로**(41회차 R41L-1: 여기서 다시 모으면
       //   6만 대 한 덩어리 0.08~0.13초 · 기억이 빈 뒤 약 1초였다 — 흡수는 조각으로 모은다). 인벤토리 태그까지 모은 흡수가 아니면(부르는 쪽 실수) 조각으로 다시 모은다.
+      //   그 흡수의 재료를 다 읽지 못했으면 503(그 덩어리의 판정 — 일부만 읽은 지금 값으로 후보를 고르지 않는다).
       const cur = materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15));
-      const rows = await R.maskSeenRows();
-      // 개수는 기록을 다 읽은 그 자리에서(양보 없이 이어서) — 아래 양보(다시 흡수 · 지울 후보 조각) 사이의 흡수가 `counts` 만 늘려 `total` 과 어긋나지 않게(44회차)
-      const counts = await R.maskSeenCounts();
-      // 44회차 R44S-1(S 재현 · 6회차 기록 관리 도입부터 — 43회차 재설계로 넓어짐): '지금 값'(`cur`)은 읽기 **앞**의 흡수 것인데 기록(`rows`)은 읽기가 **끝난 때** 것이라,
-      //   읽는 사이 다른 요청(조회 계정 요청 · 60초 주기)이 새로 등록된 서버의 주소 · 태그를 흡수하면 그 지금 값이 그 응답의 지울 후보로 나왔다(지우기 차례는 건너뛴다 — 화면만 틀림).
-      //   기록이 그 사이 바뀌었으면(세대) 한 번 더 흡수해 **읽기가 끝난 뒤의 지금 값**도 지금 값으로 본다 — 읽기 앞 · 뒤 어느 때든 지금 값이면 후보가 아니다(벽시계 · 처음 본 시각에 기대지 않는다).
-      //   그 흡수의 재료를 다 읽지 못했으면 앞과 같은 503(그 덩어리의 판정 — 일부만 읽은 지금 값으로 후보를 고르지 않는다).
-      const curs = [cur];
-      if ((await R.maskState()).gen !== got.gen) {
-        const got2 = {};
-        await absorbFleet(null, { forceInv: true, out: got2 });
-        { const gap = materialGapOf(got2.gaps); if (gap) return res.status(503).json(materialGapBody(gap, SEEN_TAIL)); }
-        curs.push(materialSetsOf(got2.material) || await currentMaterialSetsAsync(got2.mat, createYielder(15)));
-      }
-      const { total: staleTotal, list: stale } = await staleTop(rows, curs, MASK_FORGET_MAX, createYielder(15));
+      const { total: staleTotal, list: stale } = await staleTop(rows, cur, MASK_FORGET_MAX, createYielder(15));
       // 33회차 R33S-1: 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 장비를 고치거나 빼도 남아 전 법인 조회 계정의 글을 가린다) 가운데 지금 원장 어느 법인에도 없는 것.
       //   등록부와 무관한 기록이라 따로 싣는다 · 판정할 수 없으면(기록 · 키 색인을 아직 채우지 못함) 그 몫만 못 읽음으로 — 주소 · 태그 관리를 막지 않는다.
       let serials;

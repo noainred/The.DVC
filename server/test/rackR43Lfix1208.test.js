@@ -202,7 +202,7 @@ test('R43L-2 staleTop = 전부 거르고 안정 정렬한 앞 n 건(처음 본 �
 test('R43L-2 배선 — 기록 관리 라우트가 staleTop 으로 고르고 전부를 정렬하지 않는다', () => {
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
   const route = src.slice(src.indexOf("api.get('/tools/rack/mask-seen'"), src.indexOf("api.get('/tools/rack/versions'"));
-  assert.match(route, /const \{ total: staleTotal, list: stale \} = await staleTop\(rows, curs, MASK_FORGET_MAX, createYielder\(15\)\);/);   // 44회차 R44S-1 — 지금 값 집합 여럿(curs)
+  assert.match(route, /const \{ total: staleTotal, list: stale \} = await staleTop\(rows, cur, MASK_FORGET_MAX, createYielder\(15\)\);/);   // 44회차 R44S-1b — 읽기 뒤 흡수 한 시점의 지금 값(cur)
   assert.doesNotMatch(route, /\.sort\(/);
   assert.doesNotMatch(route, /rows\.filter\(/);
   assert.match(route, /staleTotal, stale, limit: MASK_FORGET_MAX/);

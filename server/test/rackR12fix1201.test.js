@@ -238,7 +238,7 @@ test('P12-1: smallestN = sort().slice(0, n)(무작위 3,000회) · 상대 정렬
   const seenRoute = src.slice(src.indexOf("'/tools/rack/mask-seen'"), src.indexOf("'/tools/rack/versions'"));
   // 43회차 R43L-2: 정렬은 조각 함수 `staleTop` 으로 옮겼다(라우트는 그것을 부른다) — 콜레이터 하나 규약은 그 함수에서 본다
   const stTop = src.slice(src.indexOf('async function staleTop('), src.indexOf('export { staleTop as _staleTopForTest }'));
-  assert.ok(stTop.length > 0 && seenRoute.includes('await staleTop(rows, curs, MASK_FORGET_MAX'), '기록 관리가 staleTop 을 부른다(44회차 R44S-1 — 지금 값 집합 여럿)');
+  assert.ok(stTop.length > 0 && seenRoute.includes('await staleTop(rows, cur, MASK_FORGET_MAX'), '기록 관리가 staleTop 을 부른다(44회차 R44S-1b — 읽기 뒤 흡수 한 시점의 지금 값)');
   assert.ok(!seenRoute.includes('localeCompare') && !stTop.includes('localeCompare') && stTop.includes('KEY_ORDER.compare(a.key, b.key)'), '기록 관리 정렬도 콜레이터 하나');
   const coll = new Intl.Collator('ko', { numeric: true });
   const sample = ['S › R › A · U10 · x', 'S › R › A · U2 · x', 'S › R › A · U2 앞 반깊이 · x', 'S › R › B · U1 · y'];

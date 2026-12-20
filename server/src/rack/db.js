@@ -829,11 +829,11 @@ export async function maskSeenCounts() {
 export async function maskSeenRows() {
   const db = await need();
   const pause = createYielder(15);
-  const page = db.prepare(MASK_PAGE_SQL);
   const rd = { lk: '', lv: '', lvBuf: Buffer.alloc(0), late: { h: new Map(), t: new Map() }, forgot: { h: new Set(), t: new Set() } };
   const out = [];
   _seenReaders.add(rd);   // 첫 조각 읽기까지 양보가 없다(등록과 읽기 사이에 끼는 쓰기 없음)
   try {
+    const page = db.prepare(MASK_PAGE_SQL);
     for (;;) {
       const rows = page.all(rd.lk, rd.lv);
       for (const r of rows) out.push({ kind: r.kind, key: r.key, firstSeen: r.first_seen || null });
@@ -842,6 +842,11 @@ export async function maskSeenRows() {
       rd.lk = last.kind; rd.lv = last.key; rd.lvBuf = Buffer.from(last.key, 'utf8');
       await pause();
     }
+  } catch (e) {
+    // 44회차 R44S-1c(메인 재현 · 6회차 기록 관리 도입부터): 사본은 읽혀 있는데 표를 못 읽으면(손상 · 입출력 오류 · 표 없음) 서버 오류(500 '처리하지 못했습니다')로 나갔다 —
+    //   사본 읽기(`maskLoad`)와 같이 '기록을 읽지 못함'(라우트 503 `maskUnavailable`)으로. 사본 · 다시 읽기 간격(`_matLoadFailAt`)은 건드리지 않는다(사본은 그대로 맞다).
+    console.warn('[rack-db] 가림 재료 기록 목록을 읽지 못했습니다(기록 관리는 503):', e.message);
+    throw new MaskUnavailable('가림 재료 기록 목록을 읽지 못했습니다.');
   } finally { _seenReaders.delete(rd); }
   // 여기부터 끝까지 양보 없음(한 시점)
   const fg = rd.forgot;

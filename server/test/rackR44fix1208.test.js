@@ -2,7 +2,10 @@
 //   R44S-1(S 재현 · 메인 재현 — 6회차 기록 관리 도입부터 · 43회차 재설계로 넓어짐 — 낮음): '지금 값'(`cur`)은 기록 읽기 **앞**의 흡수 것인데
 //     기록(`maskSeenRows`)은 읽기가 **끝난 때** 것이라, 읽는 사이 다른 요청(조회 계정 요청 · 60초 주기)이 새로 등록된 서버의 주소 · 태그를 흡수하면
 //     그 지금 값이 그 응답 한 번 '지금 쓰이지 않는 기록(지울 후보)' 으로 나왔다(지우기 차례는 지금 값을 건너뛰어 '0건을 지웠습니다 · 4건은 건너뛰었습니다').
-//     고침: 기록이 그 사이 바뀌었으면(세대) 한 번 더 흡수해 읽기가 끝난 뒤의 지금 값도 지금 값으로 본다(`staleTop(rows, [cur, cur2], …)`).
+//     고침: 기록을 **먼저** 다 읽고 그 **뒤** 흡수 하나의 지금 값(한 시점)으로 고른다(`staleTop(rows, cur, …)` — `cur` = 읽기 뒤 흡수의 재료 · 읽기 앞 흡수는 없앴다).
+//   R44S-1b(44회차 커밋 뒤 메인 재현 — 44회차 첫 고침의 빈틈): 첫 고침은 기록 세대가 바뀌었을 때만 다시 흡수해 앞 · 뒤 지금 값을 합쳤다 — 옛 기록 값을 가진 서버가
+//     읽는 사이 등록되면 세대가 그대로라 다시 흡수하지 않아 그 지금 값이 후보로 남았다(세대는 기록의 변화 · 등록부의 변화가 아니다).
+//     흡수를 두 번 하는 안은 41회차 R41L-1(재료는 한 번만 모은다)을 깼다 — 읽기 뒤 흡수 하나로.
 //   함께: 개수(`counts`)는 기록을 다 읽은 그 자리에서 — 뒤의 양보(다시 흡수 · 지울 후보 조각) 사이 흡수가 `counts` 만 늘려 `total` 과 어긋나지 않게.
 import './_isolateConfig.js';
 import { test, before, after } from 'node:test';
@@ -124,26 +127,32 @@ test('개수는 기록을 다 읽은 자리에서 — 지울 후보를 고르는
   assert.ok(!r.body.stale.some((x) => x.key === 'https://h-late-c.mgmt.example'), '읽은 뒤 든 값은 그 응답 목록에 없다');
 });
 
-test('staleTop — 지금 값 집합 여럿(어느 하나에라도 있으면 지금 값) · 빈 자리(null)는 건너뜀 · 하나만 주던 꼴도 그대로', async () => {
+test('staleTop — 지금 값 집합 하나 · 종류가 다르면 같은 글자라도 지금 값이 아니다', async () => {
   const rows = [{ kind: 'h', key: 'a', firstSeen: 1 }, { kind: 'h', key: 'b', firstSeen: 2 }, { kind: 't', key: 'a', firstSeen: 3 }, { kind: 't', key: 'c', firstSeen: 4 }];
   const pause = async () => {};
-  const one = await RT._staleTopForTest(rows, { h: new Set(['a']), t: new Set() }, 10, pause);
-  assert.deepEqual(one.list.map((r) => r.kind + r.key), ['hb', 'ta', 'tc']);
-  const two = await RT._staleTopForTest(rows, [{ h: new Set(['a']), t: new Set() }, null, { h: new Set(), t: new Set(['c']) }], 10, pause);
-  assert.deepEqual(two.list.map((r) => r.kind + r.key), ['hb', 'ta']);
-  assert.equal(two.total, 2);
-  const kindOnly = await RT._staleTopForTest(rows, [{ h: new Set(), t: new Set() }, { h: new Set(['c']), t: new Set(['b']) }], 10, pause);
+  const one = await RT._staleTopForTest(rows, { h: new Set(['a']), t: new Set(['c']) }, 10, pause);
+  assert.deepEqual(one.list.map((r) => r.kind + r.key), ['hb', 'ta']);
+  assert.equal(one.total, 2);
+  const kindOnly = await RT._staleTopForTest(rows, { h: new Set(['c']), t: new Set(['b']) }, 10, pause);
   assert.equal(kindOnly.total, 4, '종류가 다르면 같은 글자라도 지금 값이 아니다');
 });
 
-test('배선 — 기록 관리: 개수는 읽기 바로 뒤 · 세대가 바뀌면 다시 흡수(재료 공백이면 503) · 지금 값 둘로 고른다', () => {
+test('배선 — 기록 관리: 기록 · 개수(사이 양보 없음) → 흡수 하나(공백 503) → 그 재료로 고른다', () => {
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
   const seen = src.slice(src.indexOf("'/tools/rack/mask-seen'"), src.indexOf("'/tools/rack/versions'"));
+  const order = [
+    'const rows = await R.maskSeenRows();',
+    'await absorbFleet(null, { forceInv: true, out: got });',
+    'materialGapOf(got.gaps)',
+    'const cur = materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15));',
+    'await staleTop(rows, cur, MASK_FORGET_MAX, createYielder(15));',
+  ];
+  let at = -1;
+  for (const k of order) { const i = seen.indexOf(k); assert.ok(i > at, `순서: ${k}`); assert.equal(seen.indexOf(k, i + 1), -1, `한 번만: ${k}`); at = i; }
   assert.match(seen, /const rows = await R\.maskSeenRows\(\);\s*const counts = await R\.maskSeenCounts\(\);/, '개수는 읽기 바로 뒤(사이에 양보 없음)');
-  assert.ok(seen.includes('(await R.maskState()).gen !== got.gen'), '세대가 바뀌었을 때만');
-  assert.ok(/await absorbFleet\(null, \{ forceInv: true, out: got2 \}\)/.test(seen), '다시 흡수(인벤토리 태그까지)');
-  assert.ok(seen.includes('materialGapOf(got2.gaps)'), '다시 흡수의 재료 공백도 503');
-  assert.ok(/staleTop\(rows, curs,/.test(seen), '지금 값 둘로');
+  assert.ok(!/maskState\(\)/.test(seen), '세대로 다시 흡수를 가르지 않는다(R44S-1b)');
+  assert.equal(seen.split('absorbFleet(').length - 1, 1, '흡수는 읽기 뒤 하나(읽기 앞 흡수 · 두 번째 흡수 없음 — 한 시점 · 재료 한 번)');
+  assert.equal(seen.split('materialGapOf(').length - 1, 1, '공백 판정도 그 흡수의 것 하나');
   assert.ok(!/counts: await R\.maskSeenCounts\(\)/.test(seen), '응답 끝에서 다시 세지 않는다');
 });
 
@@ -156,7 +165,7 @@ test('읽는 사이 기록이 바뀌어 다시 흡수할 때 재료를 다 읽�
     const c = R._seenCursorsForTest()[0];
     if (!c || c.lk === '') { if (!acted) watch(); return; }
     acted = true;
-    await R.maskAbsorb(['https://h-gap-c.mgmt.example'], []);   // 기록이 바뀌었다(세대) → 라우트가 다시 흡수한다
+    await R.maskAbsorb(['https://h-gap-c.mgmt.example'], []);   // 읽는 사이 기록도 바뀐 꼴(다시 흡수는 세대와 무관하게 늘 한다 — R44S-1b)
     fs.rmSync(path.join(tmp, 'idrac.json'), { force: true }); fs.mkdirSync(path.join(tmp, 'idrac.json'));
     clock += JR.READ_RETRY_MS + 1000;
   });
@@ -175,4 +184,62 @@ test('읽는 사이 기록이 바뀌어 다시 흡수할 때 재료를 다 읽�
   assert.ok(!registry.registryLoadError(), '되돌림');
   const ok = await call('GET /tools/rack/mask-seen', { user: ADMIN });
   assert.equal(ok.statusCode, 200);
+});
+
+test('R44S-1b 읽는 사이 옛 기록 값(이미 기록에 있는 주소 · 태그)을 가진 서버가 등록되고 흡수가 없어 세대가 그대로여도 그 값은 지울 후보가 아니다', async () => {
+  const OLDH = 'https://h-old-00010';
+  const OLDT = 'OLDT45B0';
+  await R.maskAbsorb([], [OLDT], { now: 999_999 });   // 옛 태그 기록 하나(지금 등록부에 없음 · 가장 오래된 1,000건 목록에 들게)
+  const r0 = await call('GET /tools/rack/mask-seen', { user: ADMIN });
+  assert.equal(r0.statusCode, 200);
+  const st0 = r0.body.staleTotal;
+  assert.ok(r0.body.stale.some((x) => x.key === OLDH) && r0.body.stale.some((x) => x.key === OLDT), '읽기 전에는 둘 다 지울 후보');
+  let acted = null;
+  const watch = () => setImmediate(async () => {
+    const c = R._seenCursorsForTest()[0];
+    if (!c || c.lk === '') { if (!acted) watch(); return; }
+    acted = { lk: c.lk, gen: (await R.maskState()).gen };
+    registry.importServers([...base, srv(950, OLDH, OLDT)]);   // 흡수는 하지 않는다 — 값이 이미 기록에 있어 다음 흡수도 세대를 올리지 않는다
+  });
+  watch();
+  const r = await withFastClock(() => call('GET /tools/rack/mask-seen', { user: ADMIN }));
+  assert.equal(r.statusCode, 200);
+  assert.ok(acted && acted.lk === 'h', `읽는 사이(첫 조각 뒤)에 끼웠다: ${JSON.stringify(acted)}`);
+  assert.equal((await R.maskState()).gen, acted.gen, '세대는 그대로(이 시험이 노리는 꼴)');
+  const keys = r.body.stale.map((x) => x.key);
+  assert.ok(!keys.includes(OLDH), '지금 등록부의 주소가 지울 후보로 나오지 않는다');
+  assert.ok(!keys.includes(OLDT), '지금 등록부의 태그가 지울 후보로 나오지 않는다');
+  assert.equal(r.body.staleTotal, st0 - 2);
+  assert.equal(r.body.counts.hosts + r.body.counts.tags, r.body.total, 'counts = total');
+  // 읽는 사이 등록부에서 빠진 서버의 값은 그 응답(한 시점 — 읽기 뒤 흡수)에서 바로 후보다(앞 흡수의 지금 값과 합치지 않는다)
+  let acted2 = false;
+  const watch2 = () => setImmediate(() => {
+    const c = R._seenCursorsForTest()[0];
+    if (!c || c.lk === '') { if (!acted2) watch2(); return; }
+    acted2 = true;
+    registry.removeServersBatch(registry.listRegistry().filter((x) => x.host === OLDH).map((x) => x.id));
+  });
+  watch2();
+  const r2 = await withFastClock(() => call('GET /tools/rack/mask-seen', { user: ADMIN }));
+  assert.equal(r2.statusCode, 200);
+  assert.ok(acted2);
+  assert.equal(registry.listRegistry().length, base.length, '되돌림');
+  assert.equal(r2.body.staleTotal, st0, '읽는 사이 빠진 서버의 값은 그 응답에서 후보');
+  assert.ok(r2.body.stale.some((x) => x.key === OLDH) && r2.body.stale.some((x) => x.key === OLDT));
+});
+
+test('R44S-1c 기록 사본은 읽혀 있는데 기록 표를 못 읽으면 관리 목록은 503(maskUnavailable — 서버 오류 500 이 아니다)', async () => {
+  await R.maskState();   // 사본은 읽혀 있다(흡수 · 개수는 파일을 읽지 않는다)
+  R._flushMaskForTest();   // 대기 값이 표를 바꾸는 동안 쓰이지 않게
+  const db = await R.openRackDb();
+  db.exec('ALTER TABLE rack_mask_seen RENAME TO rack_mask_seen_x');
+  const ow = console.warn; const warns = []; console.warn = (...a) => { warns.push(a.map(String).join(' ')); };
+  let r;
+  try { r = await call('GET /tools/rack/mask-seen', { user: ADMIN }); } finally { console.warn = ow; db.exec('ALTER TABLE rack_mask_seen_x RENAME TO rack_mask_seen'); }
+  assert.equal(r.statusCode, 503, JSON.stringify(r.body));
+  assert.equal(r.body.code, 'maskUnavailable');
+  assert.equal(r.body.stale, undefined);
+  assert.ok(warns.some((w) => /가림 재료 기록 목록을 읽지 못했습니다/.test(w)), warns.join(' / '));
+  const ok = await call('GET /tools/rack/mask-seen', { user: ADMIN });
+  assert.equal(ok.statusCode, 200, '표를 되돌리면 다시 읽힌다(읽기 실패는 사본 · 다시 읽기 간격을 건드리지 않는다)');
 });
