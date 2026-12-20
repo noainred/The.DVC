@@ -622,11 +622,12 @@ export const _maskPageSqlForTest = MASK_PAGE_SQL;
 const _seenReaders = new Set();
 /** 그 읽기의 커서가 이 값의 자리를 이미 지났는가(커서 행 포함 — 파일에서 다시 읽히지 않는다). 다 읽은 읽기는 등록에서 빠진다(그 뒤로는 양보 없이 끝난다). */
 function seenPassed(rd, k, v) {
+  if (rd.done) return true;   // 다 읽은 커서(45회차 — 확정까지 등록이 남는다): 마지막 조각은 커서를 옮기지 않고 끝나므로, 끝 표시 없이는 그 자리의 쓰기 · 지우기를 놓쳤다
   if (k !== rd.lk) return k < rd.lk;   // 종류는 'h' · 't'(ASCII — 글자 비교가 바이트 비교와 같다) · 처음 커서('')는 어느 종류보다 앞
   return Buffer.compare(Buffer.from(v, 'utf8'), rd.lvBuf) <= 0;
 }
 export const _seenPassedForTest = (lk, lv, k, v) => seenPassed({ lk, lv, lvBuf: Buffer.from(lv, 'utf8') }, k, v);
-export const _seenCursorsForTest = () => [..._seenReaders].map((rd) => ({ lk: rd.lk, lv: rd.lv }));
+export const _seenCursorsForTest = () => [..._seenReaders].map((rd) => ({ lk: rd.lk, lv: rd.lv, done: !!rd.done }));
 /** 잘라 낸 부분 문자열이 원문(엣지가 보낸 큰 글)을 붙들지 않게 새 글로 만든다(6회차 성능 4 — V8 의 잘린 문자열은 원문을 쥔다). */
 const ownStr = (s) => JSON.parse(JSON.stringify(s));
 
@@ -816,7 +817,10 @@ export function _dropMaskMemoryForTest({ flush = true } = {}) {
  * 9회차 F4: 화면이 합을 종류별 상한과 견줘 주소 25,000 + 태그 20,000(각 50% · 40%)에도 '상한에 가깝다' 고 했다 — 종류별 수를 함께 싣는다.
  */
 export async function maskSeenCounts() {
-  const m = await maskLoad();
+  return maskCountsOf(await maskLoad());
+}
+/** 사본 `m` 의 기록 수(위 `maskSeenCounts` 와 기록 관리 한 시점 `maskSeenSnap` 이 함께 쓴다 — 두 벌로 만들지 않는다). 동기. */
+function maskCountsOf(m) {
   return { hosts: m.h.size, tags: m.t.size, pending: _matPend.h.size + _matPend.t.size, overflow: m.over.h.size + m.over.t.size,
     overflowBy: { h: m.over.h.size, t: m.over.t.size }, max: MASK_SEEN_MAX, overMax: MASK_OVER_MAX,
     short: { h: _matLastShort.h, t: _matLastShort.t, at: _matLastShort.at || null } };
@@ -824,39 +828,67 @@ export async function maskSeenCounts() {
 
 /**
  * 관리 화면용 — 기록 행 전부(종류 · 값 · 처음 본 시각 · 아직 파일에 쓰지 못한 값은 `pending`). 조각마다 양보. **전체 범위 관리자 라우트만** 부른다.
- * 결과 = 이 읽기가 끝난 때의 기록: 파일에서 읽은 행(읽는 사이 지운 것은 뺀다) + 읽는 사이 지나간 자리에 든 값 + 끝의 대기 값. 같은 값은 한 번(위 43회차 재설계).
+ * 45회차 구조 재설계(R45L-1 · R45L-2 — 44회차 커밋 뒤 보완 `75666ee2` 가 만든 것 · L 재현): 읽기와 **한 시점 확정**을 나눈다.
+ *   `maskSeenRead()` = 파일을 조각으로 다 읽고 **커서를 등록한 채로** 손잡이를 돌려준다(그 뒤의 쓰기 · 지우기도 `late` · `forgot` 으로 계속 받는다) ·
+ *   `maskSeenSnap(손잡이)` = 동기 한 덩어리로 등록을 풀고 그 순간의 기록(파일 행 − 지운 값 + 늦게 든 값 + 대기 값)과 개수(`maskCountsOf` — 같은 순간의 사본)를 낸다 ·
+ *   `maskSeenClose(손잡이)` = 등록만 푼다(실패 · 끝 경로 — 여러 번 불러도 된다). 기록 관리 라우트는 확정을 **흡수 차례 안**(`absorbFleet` 의 `atEnd`)에서 한다 —
+ *   그 차례 안에서는 기록 지우기 · 다른 흡수가 끼지 못하므로, 기록 · 개수 · 지금 값(그 흡수가 읽은 등록부)이 한 시점이다.
+ *   (75666ee2 는 기록을 다 읽고 등록을 푼 뒤 흡수 차례에 줄 섰다 — 줄에 먼저 선 지우기가 지운 값이 읽어 둔 행에 남아 후보로 나왔고(R45L-1) ·
+ *   개수는 사본 적재를 기다리는 사이 먼저 깨어난 흡수가 넣은 값까지 셌다(R45L-2).)
+ * 등록은 부르는 쪽이 **반드시** 푼다(`maskSeenSnap` 또는 `maskSeenClose` — 라우트는 `finally`) — 남으면 쓰기 · 지우기마다 이 손잡이에 쌓인다.
  */
-export async function maskSeenRows() {
+export async function maskSeenRead() {
   const db = await need();
   const pause = createYielder(15);
-  const rd = { lk: '', lv: '', lvBuf: Buffer.alloc(0), late: { h: new Map(), t: new Map() }, forgot: { h: new Set(), t: new Set() } };
-  const out = [];
+  const rd = { lk: '', lv: '', lvBuf: Buffer.alloc(0), late: { h: new Map(), t: new Map() }, forgot: { h: new Set(), t: new Set() }, out: [], open: true };
   _seenReaders.add(rd);   // 첫 조각 읽기까지 양보가 없다(등록과 읽기 사이에 끼는 쓰기 없음)
   try {
     const page = db.prepare(MASK_PAGE_SQL);
     for (;;) {
       const rows = page.all(rd.lk, rd.lv);
-      for (const r of rows) out.push({ kind: r.kind, key: r.key, firstSeen: r.first_seen || null });
+      for (const r of rows) rd.out.push({ kind: r.kind, key: r.key, firstSeen: r.first_seen || null });
       if (rows.length < MASK_PAGE) break;
       const last = rows[rows.length - 1];
       rd.lk = last.kind; rd.lv = last.key; rd.lvBuf = Buffer.from(last.key, 'utf8');
       await pause();
     }
   } catch (e) {
+    maskSeenClose(rd);
     // 44회차 R44S-1c(메인 재현 · 6회차 기록 관리 도입부터): 사본은 읽혀 있는데 표를 못 읽으면(손상 · 입출력 오류 · 표 없음) 서버 오류(500 '처리하지 못했습니다')로 나갔다 —
     //   사본 읽기(`maskLoad`)와 같이 '기록을 읽지 못함'(라우트 503 `maskUnavailable`)으로. 사본 · 다시 읽기 간격(`_matLoadFailAt`)은 건드리지 않는다(사본은 그대로 맞다).
     console.warn('[rack-db] 가림 재료 기록 목록을 읽지 못했습니다(기록 관리는 503):', e.message);
     throw new MaskUnavailable('가림 재료 기록 목록을 읽지 못했습니다.');
-  } finally { _seenReaders.delete(rd); }
-  // 여기부터 끝까지 양보 없음(한 시점)
+  }
+  // 다 읽었다 — 커서를 끝으로(마지막 조각은 위 루프가 커서를 옮기지 않고 끝난다). 이 뒤의 쓰기는 모두 '지나간 자리'(늦게 든 값) · 지우기는 모두 '지운 값' 으로 이 손잡이에 쌓인다(같은 동기 덩어리 — 사이에 끼는 쓰기 없음)
+  rd.done = true;
+  return rd;
+}
+/** 등록을 푼다(확정하지 않음). 여러 번 불러도 된다. */
+export function maskSeenClose(rd) {
+  if (!rd) return;
+  _seenReaders.delete(rd);
+  rd.open = false;
+}
+/**
+ * 동기 한 덩어리 — 등록을 풀고 **지금 이 순간의** 기록 행 · 개수를 낸다(`{ rows, counts }`). 이미 닫힌 손잡이면 null(늦게 온 차례 끝 갈고리 — 라우트는 이미 끝났다).
+ * 사본이 없으면(`_mat` — 흡수 차례 안에서는 늘 있다) 개수는 null(라우트가 503).
+ */
+export function maskSeenSnap(rd) {
+  if (!rd?.open) return null;
+  maskSeenClose(rd);
+  const out = rd.out; rd.out = null;
   const fg = rd.forgot;
-  const res = fg.h.size || fg.t.size ? out.filter((r) => !fg[r.kind]?.has(r.key)) : out;
+  const rows = fg.h.size || fg.t.size ? out.filter((r) => !fg[r.kind]?.has(r.key)) : out;
   // 늦게 든 값은 파일 행과도 대기 값과도 겹치지 않는다 — 커서가 지난 자리라 파일에서 다시 읽히지 않고 · 쓰일 때 대기에서 빠졌고 · 다시 대기가 되려면 지워져야 하는데
   //   지우기는 늦게 든 값에서 뺀다(커서가 지난 자리는 계속 지난 자리다)
-  for (const k of MASK_KINDS) for (const [v, at] of rd.late[k]) res.push({ kind: k, key: v, firstSeen: at });
+  for (const k of MASK_KINDS) for (const [v, at] of rd.late[k]) rows.push({ kind: k, key: v, firstSeen: at });
   // 대기 값은 파일에 없다(흡수는 사본에 없는 값만 대기에 넣고 · 사본은 파일 전부를 담는다 · 지우기는 셋에서 함께) — 파일 행과 겹치지 않는다
-  for (const k of MASK_KINDS) for (const [v, at] of _matPend[k]) res.push({ kind: k, key: v, firstSeen: at, pending: true });
-  return res;
+  for (const k of MASK_KINDS) for (const [v, at] of _matPend[k]) rows.push({ kind: k, key: v, firstSeen: at, pending: true });
+  return { rows, counts: _mat ? maskCountsOf(_mat) : null };
+}
+/** 읽고 곧바로 확정(차례 밖 — 시험 · 같은 순간의 개수가 필요 없는 쪽). 결과 = 이 읽기가 끝난 때의 기록(위 43회차 재설계). */
+export async function maskSeenRows() {
+  return maskSeenSnap(await maskSeenRead()).rows;
 }
 
 /** 기록에서 지운다(전체 범위 관리자 · 감사는 라우트가). 사본 · 대기 · 파일에서 함께. 돌려주는 값 = 지운 수. 운영 경로는 차례 안에서만(`rack/material.js forgetMaterial`) · `alive` 는 `maskAbsorb` 와 같다. */

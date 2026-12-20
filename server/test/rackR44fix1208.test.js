@@ -137,19 +137,22 @@ test('staleTop — 지금 값 집합 하나 · 종류가 다르면 같은 글자
   assert.equal(kindOnly.total, 4, '종류가 다르면 같은 글자라도 지금 값이 아니다');
 });
 
-test('배선 — 기록 관리: 기록 · 개수(사이 양보 없음) → 흡수 하나(공백 503) → 그 재료로 고른다', () => {
+test('배선 — 기록 관리: 기록 읽기 → 흡수 하나(차례 안에서 기록 · 개수 확정 — 45회차) → 공백 503 → 그 재료로 고른다', () => {
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
   const seen = src.slice(src.indexOf("'/tools/rack/mask-seen'"), src.indexOf("'/tools/rack/versions'"));
+  // 45회차 구조 재설계(R45L-1 · R45L-2): 기록 · 개수는 흡수 **차례 안**(`atEnd`)에서 한 순간으로 — 44회차의 '읽기 바로 뒤 개수' 는 그 순간이 흡수와 달랐다(`rackR45fix1208`)
   const order = [
-    'const rows = await R.maskSeenRows();',
-    'await absorbFleet(null, { forceInv: true, out: got });',
+    'const reader = await R.maskSeenRead();',
+    'await absorbFleet(null, { forceInv: true, out: got, atEnd: () => { snap = R.maskSeenSnap(reader); } });',
     'materialGapOf(got.gaps)',
+    'const { rows, counts } = snap;',
     'const cur = materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15));',
     'await staleTop(rows, cur, MASK_FORGET_MAX, createYielder(15));',
+    'finally { R.maskSeenClose(reader); }',
   ];
   let at = -1;
   for (const k of order) { const i = seen.indexOf(k); assert.ok(i > at, `순서: ${k}`); assert.equal(seen.indexOf(k, i + 1), -1, `한 번만: ${k}`); at = i; }
-  assert.match(seen, /const rows = await R\.maskSeenRows\(\);\s*const counts = await R\.maskSeenCounts\(\);/, '개수는 읽기 바로 뒤(사이에 양보 없음)');
+  assert.ok(!/maskSeenRows\(|maskSeenCounts\(/.test(seen), '차례 밖에서 읽고 세지 않는다(R45L-1 · R45L-2)');
   assert.ok(!/maskState\(\)/.test(seen), '세대로 다시 흡수를 가르지 않는다(R44S-1b)');
   assert.equal(seen.split('absorbFleet(').length - 1, 1, '흡수는 읽기 뒤 하나(읽기 앞 흡수 · 두 번째 흡수 없음 — 한 시점 · 재료 한 번)');
   assert.equal(seen.split('materialGapOf(').length - 1, 1, '공백 판정도 그 흡수의 것 하나');

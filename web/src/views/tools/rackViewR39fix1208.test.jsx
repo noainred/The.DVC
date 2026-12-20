@@ -69,7 +69,7 @@ describe('R39W-1 · R39W-2: 배선', () => {
     expect(src.match(/edit && canEdit/g) || []).toHaveLength(1);
     expect(src).toMatch(/const editing = edit && canEdit;/);
     expect(src).toMatch(/<RackColumn rack=\{r\}[^>]*?\n\s*edit=\{editing\} drag=/);
-    expect(src).toMatch(/\{editing \? <button type="button" style=\{\{ \.\.\.btn, height: 26, alignSelf: 'flex-start' \}\} aria-label=\{`랙 \$\{r\.name\} 고치기`\}/);
+    expect(src).toMatch(/\{editing \? <button type="button" aria-label=\{`랙 \$\{r\.name\} 고치기`\}/);   // 45회차 R45W-1: 모양은 lockedButtonProps 로(다시 불러오는 동안 잠금)
     expect(src).toMatch(/<Detail p=\{selected\} rack=\{selRack\} edit=\{editing\} /);
     expect(src).toMatch(/draggable=\{editing\}\n\s*onDragStart=\{editing \?/);
     expect(src).toMatch(/\{editing && racks\.length \? <button/);

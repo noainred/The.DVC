@@ -160,11 +160,16 @@ test('⑬ 태그 종류 — 커서가 태그 자리를 지난 뒤 지운 태그�
 
 test('R43L-1 배선 — 읽기 시작 때 대기 값을 베끼지 않고 파일 키 전부를 모으지 않는다 · 쓰기 · 지우기가 읽는 쪽에 알린다', () => {
   const src = stripComments(fs.readFileSync(new URL('../src/rack/db.js', import.meta.url), 'utf8'));
-  const body = src.slice(src.indexOf('export async function maskSeenRows'), src.indexOf('export async function maskForget'));
+  // 45회차 구조 재설계: 읽기(`maskSeenRead` — 등록한 채로 돌려줌) · 확정(`maskSeenSnap`) · 닫기(`maskSeenClose`)로 나눴다 — 등록 해제는 닫기 하나가 하고, 읽기 실패 · 확정이 그것을 부른다
+  const body = src.slice(src.indexOf('export async function maskSeenRead'), src.indexOf('export async function maskForget'));
   assert.doesNotMatch(body, /new Map\(_matPend/);
   assert.doesNotMatch(body, /fromFile/);
   assert.match(body, /_seenReaders\.add\(rd\)/);
-  assert.match(body, /finally \{ _seenReaders\.delete\(rd\); \}/);
+  assert.match(body, /export function maskSeenClose\(rd\) \{\s*if \(!rd\) return;\s*_seenReaders\.delete\(rd\);/);
+  assert.match(body, /\} catch \(e\) \{\s*maskSeenClose\(rd\);/, '읽기 실패는 등록을 푼다');
+  assert.match(body, /if \(!rd\?\.open\) return null;\s*maskSeenClose\(rd\);/, '확정은 등록을 먼저 푼다(같은 동기 덩어리)');
+  assert.match(body, /rd\.done = true;\s*return rd;/, '다 읽은 커서는 끝으로');
+  assert.match(src, /function seenPassed\(rd, k, v\) \{\s*if \(rd\.done\) return true;/);
   const chunk = src.slice(src.indexOf('function writeMaskChunk'), src.indexOf('function flushMask'));
   assert.match(chunk, /if \(added && r\.changes\) added\.push/);
   const forget = src.slice(src.indexOf('export async function maskForget'), src.indexOf('const SERIAL_SEEN_CORPS_SQL'));

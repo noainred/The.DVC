@@ -375,7 +375,7 @@ describe('R32W: 잠금 모양은 같은 잠금 값으로(lockedButtonProps 세 �
   };
   it('랙 화면 · 가림 집계의 잠금 단추는 모두 모양을 도우미에 넘기고 style 을 따로 주지 않는다(모양과 실제 잠금이 어긋날 수 없게)', () => {
     const tool = callSites(TOOL); const census = callSites(CENSUS);
-    expect(tool).toHaveLength(11);   // 데모 1 · 장비 2 · 랙 2 · 이름 2 · 랙 종류 2 · 되돌리기 확인 1 · 엑셀 1
+    expect(tool).toHaveLength(13);   // 데모 1 · 장비 2 · 랙 2 · 이름 2 · 랙 종류 2 · 되돌리기 확인 1 · 엑셀 1 · 고치기 열기 2(랙 고치기 · 상세 — 45회차 R45W-1)
     expect(census).toHaveLength(3);
     for (const c of [...tool, ...census]) expect(c, c.at).toMatchObject({ args: 3, ownStyle: false });
   });

@@ -11,7 +11,7 @@
  *    진행 중인 빌드는 함께 기다린다(6회차 성능 1 · 2: 요청마다 기록 전체로 만들어 범위 30법인 목록이 1.4 → 335ms · 기록 20만에서 17초).
  *  · 법인 원장의 시리얼(`rack/db.js corpSerials`)은 작은 색인으로 따로 — 함대 색인과 함께 `stripTags` 에 넘긴다(여러 색인을 한 번에 훑는다).
  * ⚠ 재료를 요청 판본 · 범위로 줄이는 최적화를 넣지 말 것(범위 밖 서버의 주소가 든 이름이 범위 계정에게 나갔던 2회차 점검 1).
- * ⚠ 이 모듈의 값(기록 · 색인)은 **응답에 싣지 말 것** — 관리 화면(전체 범위 관리자)만 `rack/db.js maskSeenRows` 로 본다.
+ * ⚠ 이 모듈의 값(기록 · 색인)은 **응답에 싣지 말 것** — 관리 화면(전체 범위 관리자)만 `rack/db.js maskSeenRead` · `maskSeenSnap`(흡수 차례 끝 갈고리 `atEnd` 에서 확정 — 45회차)으로 본다.
  */
 import fs from 'node:fs';
 import { isIP } from 'node:net';
@@ -386,7 +386,7 @@ function awaitTurn(job, { cancel = false } = {}) {
  *   `pause` = 배열 차례의 양보기(시험). 운영 차례는 늘 양보한다(등록부 읽기 바로 뒤 루프 한 바퀴 · 모으기 1,024대마다 · 대조 앞).
  * @returns {Promise<number>} 세대
  */
-export async function absorbFleet(all = null, { forceInv = false, out = null, pause = null, index = null } = {}) {
+export async function absorbFleet(all = null, { forceInv = false, out = null, pause = null, index = null, atEnd = null } = {}) {
   // 'ht'(주소 · 태그를 다 담았을 때만 색인) 는 인벤토리 태그까지 모은 흡수에서만 '태그를 다 담았다' 가 참이다(N8-3) — 부르는 쪽이 빠뜨려도 묶는다(12회차 관찰 — 지금 부르는 곳은 늘 함께 준다)
   if (index === 'ht') forceInv = true;
   let job;
@@ -395,12 +395,15 @@ export async function absorbFleet(all = null, { forceInv = false, out = null, pa
     job = tail;
     if (forceInv) job.forceInv = true;   // 아직 시작하지 않았다 — 인벤토리 태그까지 모으게
   } else {
-    job = newJob('absorb', (alive) => runAbsorb(job, alive), { shared: all == null, all, forceInv, pause, index: new Set() });
+    job = newJob('absorb', (alive) => runAbsorb(job, alive), { shared: all == null, all, forceInv, pause, index: new Set(), ends: [] });
     if (index) job.index.add(index);
     _turns.push(job);
     pumpTurns();
   }
   if (index) job.index.add(index);   // 함께 타는 쪽(아직 시작 전) — 그 차례가 이 꼴의 색인도 베낀다
+  // 45회차(R45L-1 · R45L-2): 기록을 바꾼 **그 차례 안에서**(기록 대조 바로 뒤 · 동기) 부를 함수 — 기록 관리가 기록 · 개수를 이 흡수의 지금 값과 같은 순간으로 확정한다.
+  //   함께 타는 쪽도 아직 시작 전이라 그 차례가 부른다. 이 함수는 던지지 않게 쓴다(던져도 다른 요청이 함께 탄 흡수는 실패시키지 않는다 — `runAbsorb`).
+  if (typeof atEnd === 'function') job.ends.push(atEnd);
   const r = await awaitTurn(job);
   if (out) {
     out.short = r.short; out.shortBy = { ...r.shortBy }; out.all = r.all; out.mat = r.mat; out.gaps = r.gaps; out.gen = r.gen; out.ledger = r.ledger;
@@ -432,6 +435,8 @@ async function runAbsorb(job, alive) {
   const complete = { h: !partial, t: inv && !partial };
   _lastAbsorbComplete = complete;
   const gen = await R.maskAbsorb(m.hosts, m.tags, { out: res, complete, alive });
+  // 차례 끝 갈고리(45회차 — 위 `atEnd`): 기록 대조 바로 뒤 · 차례를 쥔 채 · 동기. 이 차례 안에서는 기록 지우기 · 다른 흡수가 끼지 못한다.
+  for (const f of job.ends) { try { f(); } catch (e) { console.warn('[rack-material] 흡수 차례 끝 갈고리가 실패했습니다(흡수는 그대로):', e?.message); } }
   if (inv) _invAt = Date.now();   // 흡수를 마친 뒤에 간격을 시작한다(못 마친 흡수가 간격만 먹지 않게)
   // 색인 값은 이 차례 안에서 베낀다(빌드는 차례 밖에서 — 기다리는 쪽이 받는다). 담지 못했으면 그 꼴을 원한 쪽에는 만들지 않는다(N8-1).
   const want = job.index;

@@ -1041,31 +1041,39 @@ export function registerRack(api) {
       //   R44S-1b(44회차 커밋 뒤 메인 재현): 옛 기록 값(이미 기록에 있는 주소 · 태그)을 가진 서버가 읽는 사이 등록되면 세대가 그대로라 다시 흡수하지 않아 그 지금 값이 후보로 남았다
       //     (세대는 '기록' 의 변화이지 '등록부' 의 변화가 아니다). 이제 읽기 앞 흡수를 없애고 읽기 뒤 흡수 하나로 — 기록(읽기가 끝난 때) ≤ 지금 값(그 뒤 등록부 읽기) ·
       //     그 사이 빠진 서버의 값은 그 시점에 지금 값이 아니므로 후보다 · 재료는 한 번만 모은다(41회차 R41L-1).
-      //   아직 기록에 들지 않은 지금 값은 이 응답의 기록 수에 없다(그 흡수가 넣고 다음 응답에 든다 — 지금 값이라 후보도 아니다) ·
       //   등록부를 못 읽으면 기록을 읽은 뒤에 503(앞에서 따로 보는 사본은 20회차 변이 검증에서 뺐다 — 위 주석).
-      const rows = await R.maskSeenRows();
-      // 개수는 기록을 다 읽은 그 자리에서(양보 없이 이어서) — 아래 양보(흡수 · 지울 후보 조각) 사이의 흡수가 `counts` 만 늘려 `total` 과 어긋나지 않게(44회차)
-      const counts = await R.maskSeenCounts();
-      const got = {};
-      await absorbFleet(null, { forceInv: true, out: got });
-      { const gap = materialGapOf(got.gaps); if (gap) return res.status(503).json(materialGapBody(gap, SEEN_TAIL)); }
-      // 지금 값 = 그 흡수가 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)의 재료 — **그 흡수가 모은 것을 그대로**(41회차 R41L-1: 여기서 다시 모으면
-      //   6만 대 한 덩어리 0.08~0.13초 · 기억이 빈 뒤 약 1초였다 — 흡수는 조각으로 모은다). 인벤토리 태그까지 모은 흡수가 아니면(부르는 쪽 실수) 조각으로 다시 모은다.
-      //   그 흡수의 재료를 다 읽지 못했으면 503(그 덩어리의 판정 — 일부만 읽은 지금 값으로 후보를 고르지 않는다).
-      const cur = materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15));
-      const { total: staleTotal, list: stale } = await staleTop(rows, cur, MASK_FORGET_MAX, createYielder(15));
-      // 33회차 R33S-1: 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 장비를 고치거나 빼도 남아 전 법인 조회 계정의 글을 가린다) 가운데 지금 원장 어느 법인에도 없는 것.
-      //   등록부와 무관한 기록이라 따로 싣는다 · 판정할 수 없으면(기록 · 키 색인을 아직 채우지 못함) 그 몫만 못 읽음으로 — 주소 · 태그 관리를 막지 않는다.
-      let serials;
+      // 45회차 구조 재설계(R45L-1 · R45L-2 — 위 44회차 고침 `75666ee2` 가 만든 것 · L 재현): 기록을 다 읽고 등록을 푼 뒤 흡수 차례에 줄 서면, 줄에 먼저 선 기록 지우기가
+      //   지운 값이 읽어 둔 행에 남아 지울 후보로 나왔고(R45L-1 — 12/12) · 개수는 사본 적재를 기다리는 사이 먼저 깨어난 흡수가 넣은 값까지 세 `total` 과 어긋났다(R45L-2 — 4/4).
+      //   이제 기록을 읽는 커서를 **흡수 차례가 끝날 때까지 등록한 채로** 두고(그 사이의 쓰기 · 지우기도 받는다), 확정은 그 흡수의 **차례 안**(`atEnd` — 기록 대조 바로 뒤 · 동기)에서 한다:
+      //   기록 행 · 개수 · 지금 값(그 흡수가 읽은 등록부)이 한 순간이다 — 그 차례 안에는 기록 지우기 · 다른 흡수가 끼지 못한다(11회차 차례 한 줄).
+      //   아직 기록에 들지 않은 지금 값은 그 흡수가 넣으므로 이 응답의 기록 수에 든다(지금 값이라 후보는 아니다).
+      const reader = await R.maskSeenRead();
       try {
-        const names = new Map(listDatacenters().map((d) => [String(d.id), d.name || String(d.id)]));
-        const sv = await R.serialSeenStale({ limit: MASK_FORGET_MAX });
-        serials = { total: sv.total, staleTotal: sv.staleTotal, stale: sv.stale.map((x) => ({ ...x, corps: x.corps.map((c) => names.get(c) || c) })) };
-      } catch (e) {
-        if (!(e instanceof R.MaskUnavailable)) throw e;
-        serials = { unavailable: true, reason: `${e.message} 잠시 뒤 다시 보세요.` };
-      }
-      return res.json({ ok: true, counts, total: rows.length, staleTotal, stale, limit: MASK_FORGET_MAX, serials });
+        let snap = null;
+        const got = {};
+        await absorbFleet(null, { forceInv: true, out: got, atEnd: () => { snap = R.maskSeenSnap(reader); } });
+        { const gap = materialGapOf(got.gaps); if (gap) return res.status(503).json(materialGapBody(gap, SEEN_TAIL)); }
+        // 흡수가 끝났는데 확정이 없으면(차례 끝 갈고리를 부르지 않은 흡수 — 일어나면 안 된다 · 사본이 없음) 다른 순간의 값으로 고르지 않는다
+        if (!snap?.counts) throw new R.MaskUnavailable('가림 재료 기록을 한 시점으로 읽지 못했습니다.');
+        const { rows, counts } = snap;
+        // 지금 값 = 그 흡수가 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)의 재료 — **그 흡수가 모은 것을 그대로**(41회차 R41L-1: 여기서 다시 모으면
+        //   6만 대 한 덩어리 0.08~0.13초 · 기억이 빈 뒤 약 1초였다 — 흡수는 조각으로 모은다). 인벤토리 태그까지 모은 흡수가 아니면(부르는 쪽 실수) 조각으로 다시 모은다.
+        //   그 흡수의 재료를 다 읽지 못했으면 503(그 덩어리의 판정 — 일부만 읽은 지금 값으로 후보를 고르지 않는다).
+        const cur = materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15));
+        const { total: staleTotal, list: stale } = await staleTop(rows, cur, MASK_FORGET_MAX, createYielder(15));
+        // 33회차 R33S-1: 원장 시리얼 기록(시리얼 칸에 한 번 들어간 값 — 장비를 고치거나 빼도 남아 전 법인 조회 계정의 글을 가린다) 가운데 지금 원장 어느 법인에도 없는 것.
+        //   등록부와 무관한 기록이라 따로 싣는다 · 판정할 수 없으면(기록 · 키 색인을 아직 채우지 못함) 그 몫만 못 읽음으로 — 주소 · 태그 관리를 막지 않는다.
+        let serials;
+        try {
+          const names = new Map(listDatacenters().map((d) => [String(d.id), d.name || String(d.id)]));
+          const sv = await R.serialSeenStale({ limit: MASK_FORGET_MAX });
+          serials = { total: sv.total, staleTotal: sv.staleTotal, stale: sv.stale.map((x) => ({ ...x, corps: x.corps.map((c) => names.get(c) || c) })) };
+        } catch (e) {
+          if (!(e instanceof R.MaskUnavailable)) throw e;
+          serials = { unavailable: true, reason: `${e.message} 잠시 뒤 다시 보세요.` };
+        }
+        return res.json({ ok: true, counts, total: rows.length, staleTotal, stale, limit: MASK_FORGET_MAX, serials });
+      } finally { R.maskSeenClose(reader); }   // 확정 전에 끝난 길(재료 공백 503 · 차례 시한 · 흡수 실패)에도 등록을 푼다
     } catch (e) {
       if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: adminMaskReason(e), code: 'maskUnavailable' });
       return sendErr(res, e);

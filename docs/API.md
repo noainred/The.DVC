@@ -1537,11 +1537,11 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/rack` | 권한 `tools` | [server/src/routes/api/rack.js:981](../server/src/routes/api/rack.js#L981) |
 | GET | `/tools/rack/mask-census` | 권한 `tools` | [server/src/routes/api/rack.js:1007](../server/src/routes/api/rack.js#L1007) |
 | GET | `/tools/rack/mask-seen` | 권한 `tools` | [server/src/routes/api/rack.js:1029](../server/src/routes/api/rack.js#L1029) |
-| POST | `/tools/rack/op` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/rack.js:1165](../server/src/routes/api/rack.js#L1165) |
-| GET | `/tools/rack/room/:id` | 권한 `tools` | [server/src/routes/api/rack.js:1124](../server/src/routes/api/rack.js#L1124) |
-| GET | `/tools/rack/room/:id/xlsx` | 권한 `tools`, `data.csv` | [server/src/routes/api/rack.js:1133](../server/src/routes/api/rack.js#L1133) |
-| GET | `/tools/rack/versions` | 권한 `tools` | [server/src/routes/api/rack.js:1075](../server/src/routes/api/rack.js#L1075) |
-| GET | `/tools/rack/versions/:vid` | 권한 `tools` | [server/src/routes/api/rack.js:1090](../server/src/routes/api/rack.js#L1090) |
+| POST | `/tools/rack/op` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/rack.js:1173](../server/src/routes/api/rack.js#L1173) |
+| GET | `/tools/rack/room/:id` | 권한 `tools` | [server/src/routes/api/rack.js:1132](../server/src/routes/api/rack.js#L1132) |
+| GET | `/tools/rack/room/:id/xlsx` | 권한 `tools`, `data.csv` | [server/src/routes/api/rack.js:1141](../server/src/routes/api/rack.js#L1141) |
+| GET | `/tools/rack/versions` | 권한 `tools` | [server/src/routes/api/rack.js:1083](../server/src/routes/api/rack.js#L1083) |
+| GET | `/tools/rack/versions/:vid` | 권한 `tools` | [server/src/routes/api/rack.js:1098](../server/src/routes/api/rack.js#L1098) |
 | GET | `/tools/relaycheck` | 권한 `tools` | [server/src/routes/api/relaycheck.js:20](../server/src/routes/api/relaycheck.js#L20) |
 | POST | `/tools/relaycheck/run` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/relaycheck.js:47](../server/src/routes/api/relaycheck.js#L47) |
 | PUT | `/tools/relaycheck/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/relaycheck.js:40](../server/src/routes/api/relaycheck.js#L40) |
