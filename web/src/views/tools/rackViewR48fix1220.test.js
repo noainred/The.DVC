@@ -41,38 +41,43 @@ describe('48회차 R48S-1: 놓기 창의 기본 표시 이름', () => {
     expect(V.defaultLabelOf({ name: 'kr-esx-01\u200b', serviceTag: 'X' })).toBe('kr-esx-01\u200b');
     expect(V.defaultLabelOf({ name: 'ad01.dc1' })).toBe('ad01.dc1');
     expect(V.defaultLabelOf({ name: 'ABC-1234', serviceTag: 'ABC1234' })).toBe('ABC-1234');   // 구분자가 다르면 이름(예전과 같다)
-    expect(V.defaultLabelOf({ name: '10.20 .30.71' })).toBe('10.20 .30.71');                  // 눈에도 띄어 쓴 글은 주소 리터럴이 아니다(알려진 한계 — 가림 집계가 센다)
+    expect(V.defaultLabelOf({ name: '10.20 .30.71' })).toBe('');   // 49회차 R49S-1: 공백을 뺀 눈으로 본다 — 띄어 적은 주소도 채우지 않는다(48회차에는 '알려진 한계' 로 채웠다)
   });
 });
 
 describe('48회차 R48W-1: 랙 종류 창 — 누른 단추만 …중', () => {
   it('typeButtonText: 추가를 보냈을 때만 추가 중 · 지우는 그 줄만 지우는 중 · 다른 단추는 기다림 · 그대로', () => {
     const t = V.typeButtonText;
-    expect(t('add', {})).toBe('추가');
-    expect(t('add', { busy: true, saving: true, acting: { kind: 'add' } })).toBe('추가 중…');
-    expect(t('add', { busy: true, saving: true, acting: { kind: 'remove', id: 't1' } })).toBe('앞 저장을 기다리는 중…');   // R48W-1 재현 꼴
-    expect(t('add', { busy: true, saving: false, acting: null })).toBe('앞 저장을 기다리는 중…');                     // 다른 창 · 다른 화면의 저장
-    expect(t('add', { busy: true, saving: true, acting: null })).toBe('앞 저장을 기다리는 중…');                      // 누른 단추를 모르면 단정하지 않는다
-    expect(t('add', { busy: false, saving: false, acting: { kind: 'add' } })).toBe('추가');                         // 저장이 시작되지 않았다(앞 저장 거절 등)
-    expect(t('remove', { busy: true, saving: true, acting: { kind: 'remove', id: 't1' }, id: 't1' })).toBe('지우는 중…');
-    expect(t('remove', { busy: true, saving: true, acting: { kind: 'remove', id: 't1' }, id: 't2' })).toBe('지우기');
-    expect(t('remove', { busy: true, saving: true, acting: { kind: 'add' }, id: 't1' })).toBe('지우기');
-    expect(t('remove', { busy: false, saving: false, acting: null, id: 't1' })).toBe('지우기');
+    // 49회차 R49W-1 · R49W-2: '누른 단추' 는 동작 하나(요청 + 다시 읽기)가 끝날 때까지 — saving 인자는 없어졌다
+    expect(t('add', { busy: true, acting: { kind: 'add' } })).toBe('추가 중…');
+    expect(t('add', { busy: true, acting: { kind: 'remove', id: 't1' } })).toBe('앞 저장을 기다리는 중…');   // R48W-1 재현 꼴
+    expect(t('add', { busy: true, acting: null })).toBe('앞 저장을 기다리는 중…');                     // 다른 창 · 다른 화면의 저장
+    expect(t('add', { busy: false, acting: { kind: 'add' } })).toBe('추가 중…');                     // 49회차: 요청 뒤 목록을 다시 읽는 동안도 그 동작이다(48회차 판은 '추가')
+    expect(t('add', { busy: false, acting: { kind: 'remove', id: 't1' } })).toBe('앞 저장을 기다리는 중…');   // 49회차: 지운 뒤 다시 읽는 동안
+    expect(t('add', { busy: false, acting: null })).toBe('추가');
+    expect(t('remove', { busy: true, acting: { kind: 'remove', id: 't1' }, id: 't1' })).toBe('지우는 중…');
+    expect(t('remove', { busy: false, acting: { kind: 'remove', id: 't1' }, id: 't1' })).toBe('지우는 중…');
+    expect(t('remove', { busy: true, acting: { kind: 'remove', id: 't1' }, id: 't2' })).toBe('지우기');
+    expect(t('remove', { busy: true, acting: { kind: 'add' }, id: 't1' })).toBe('지우기');
+    expect(t('remove', { busy: false, acting: null, id: 't1' })).toBe('지우기');
   });
-  it('그린 창: 이 창의 저장이 가는 중이어도 누른 단추를 모르면 추가 중이라고 쓰지 않는다 · 잠금은 그대로', () => {
+  it('그린 창: 다른 저장이 가는 중이면 누른 단추를 모르니 추가 중이라고 쓰지 않는다 · 잠금은 그대로', () => {
     const noop = () => {};
-    const html = renderToStaticMarkup(h(TypesModal, { types: [{ id: 't1', name: 'n', heightU: 42 }], onClose: noop, onAdd: noop, onRemove: noop, busy: true, saving: true, error: '' }));
+    const html = renderToStaticMarkup(h(TypesModal, { types: [{ id: 't1', name: 'n', heightU: 42 }], onClose: noop, onAdd: noop, onRemove: noop, busy: true, error: '' }));
     expect(html).not.toContain('추가 중…');
     expect(html).toContain('앞 저장을 기다리는 중…');
     expect(html).toMatch(/aria-disabled="true"[^>]*>지우기</);
   });
-  it('배선: 두 단추는 act 로 누른 단추를 기억하고 글은 typeButtonText · 끝나면(취소 · 실패 포함) 지운다 · 글을 직접 쓰지 않는다', () => {
+  it('배선: 두 단추는 act 로 누른 단추를 기억하고 글은 typeButtonText · 몸통은 rackView.js typesActions · 글을 직접 쓰지 않는다', () => {
     const body = strip(src.slice(src.indexOf('export function TypesModal('), src.indexOf('function VersionsModal(')));
     expect(body).toMatch(/const \[acting, setActing\] = useState\(null\);/);
-    expect(body).toMatch(/const act = \(a, fn\) => \{ setActing\(a\); return new Promise\(\(res\) => \{ res\(fn\(\)\); \}\)\.finally\(\(\) => setActing\(null\)\); \};/);
-    expect(body).toMatch(/act\(\{ kind: 'remove', id: t\.id \}, \(\) => onRemove\(t\.id\)\)[^\n]*\{typeButtonText\('remove', \{ busy, saving, acting, id: t\.id \}\)\}/);
-    expect(body).toMatch(/act\(\{ kind: 'add' \}, \(\) => onAdd\(name, h\)\)[^\n]*\{typeButtonText\('add', \{ busy, saving, acting \}\)\}/);
-    expect(body).not.toMatch(/추가 중…|'지우는 중…'|>지우기</);
+    expect(body).toMatch(/const locked = typesLocked\(busy, acting\);/);
+    expect(body).toMatch(/const \{ act, add: addAs \} = typesActions\(\{ setActing, setName \}\);/);
+    expect(body).toMatch(/const add = \(\) => addAs\(name, \(sent\) => onAdd\(sent, h\)\);/);
+    expect(body).toMatch(/lockedButtonProps\(locked, \(\) => act\(\{ kind: 'remove', id: t\.id \}, \(\) => onRemove\(t\.id\)\), btn\)\}>\{typeButtonText\('remove', \{ busy, acting, id: t\.id \}\)\}/);
+    expect(body).toMatch(/lockedButtonProps\(locked \|\| !name\.trim\(\), add, btnPri\)\}>\{typeButtonText\('add', \{ busy, acting \}\)\}/);
+    expect(body).not.toMatch(/추가 중…|'지우는 중…'|>지우기<|setActing\(null\)|setName\(''\)/);
+    expect(body).not.toMatch(/\bsaving\b/);
   });
 });
 

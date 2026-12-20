@@ -48,6 +48,10 @@ const CTRL = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/g
 //   (White_Space 성질 — 탭 · 줄바꿈 · VT · FF · CR · NEL · 줄/문단 분리)만 공백으로 두고, 나머지(폭 없는 글자 · 서식 · 변형 선택자 · 그 밖의 제어)는 지운다.
 //   두 집합이 맞는지는 rackR48fix1220 이 전 글자로 대조한다.
 const CTRL_SPACE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
+// 49회차 R49S-1(재현): 공백 갈래(Zs — NBSP · U+1680 · U+2000~200A · U+202F · U+205F)는 위 집합 밖이라 그대로 저장됐다 — 등록부 이름 '10.20<U+200A>.30.71'(헤어 공백 —
+//   10px 글자에서 폭 1.2px · 눈에는 IP 와 같다)이 놓기 창 표시 이름으로 채워져 조회 계정에 보였고, 가림 집계(ASCII 공백만 셈)도 세지 않았다.
+//   공백 갈래는 모두 ASCII 공백 한 칸으로 저장한다 — 이름 비교(`db.js visName`)는 이미 `\s` 를 한 칸으로 보므로 쌍둥이 판정 · 시리얼 키(`normKey` 는 `\s` 를 지움)는 바뀌지 않는다.
+const SPACE_SEP = /\p{Zs}/gu;
 /** 보이지 않는 글자를 지운 글(가림 판정 앞에서 쓴다 — 이 정리가 생기기 전에 저장된 이름에도 같은 눈으로). */
 export const dropInvisible = (s) => (typeof s === 'string' ? s.replace(CTRL, '') : s);
 /**
@@ -61,13 +65,13 @@ const WIDE_G = /[\uff01-\uff5e\u3000]/g;
 export const foldWidth = (s) => (typeof s === 'string' && WIDE.test(s)
   ? s.replace(WIDE_G, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))) : s);
 /**
- * 한 줄 문자열 정리 — 탭 · 줄바꿈류는 공백으로 · 그 밖의 제어 · 양방향 · 폭 없는 문자는 **지움** · 전각 → 반각 · 앞뒤 공백 · 길이 상한. 문자열이 아니면 ''(숫자는 문자열로).
+ * 한 줄 문자열 정리 — 탭 · 줄바꿈류 · 공백 갈래(NBSP · 좁은 공백 — 49회차)는 ASCII 공백으로 · 그 밖의 제어 · 양방향 · 폭 없는 문자는 **지움** · 전각 → 반각 · 앞뒤 공백 · 길이 상한. 문자열이 아니면 ''(숫자는 문자열로).
  * 지우는 글자는 가림 판정의 `dropInvisible` 과 같다 — 정리가 가림 판정을 바꾸지 않는다(48회차 R48S-1).
  */
 export function cleanText(v, max) {
   const s = typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
   // 3회차 점검 정확성 3: 자른 자리가 공백이면 끝 공백이 남았다(눈으로 같은 이름이 중복 검사를 통과 · 다시 저장하면 '바뀐 것' 으로 판정) — 자른 뒤 한 번 더 다듬는다.
-  return cutUnits(foldWidth(s.slice(0, max * 4)).replace(CTRL_SPACE, ' ').replace(CTRL, '').trim(), max).trimEnd();
+  return cutUnits(foldWidth(s.slice(0, max * 4)).replace(CTRL_SPACE, ' ').replace(SPACE_SEP, ' ').replace(CTRL, '').trim(), max).trimEnd();
 }
 
 /** 서로게이트 반쪽을 남기지 않는 자르기 — 본체는 `util/cutUnits.js`(엑셀 워커도 쓰므로 의존 없는 모듈에 둔다 · 48회차). */

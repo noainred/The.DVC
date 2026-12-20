@@ -33,6 +33,20 @@ export function sheetNameOf(name) {
   return cutUnits(s, 31);
 }
 
+/**
+ * 49회차 R49L-2(L 재현 · 11-20 엑셀 내보내기부터): XML 1.0 이 금지한 글자(비문자 U+FFFE · U+FFFF · 짝 없는 서로게이트 · 탭 · 줄바꿈 밖의 C0 제어)가 이름에 있으면
+ *   exceljs 가 그대로 적어 200 으로 내려간 파일이 열리지 않았다(시트 이름 '2:125 disallowed character' · 칸). 정리(`layout.js cleanText`)는 비문자를 남긴다 —
+ *   화면에는 보이는 네모로 그려져(Chromium 실측 8px) 가림과 무관하다. 엑셀로 나가는 글만 여기서(보기 전체를 한 번) 거른다 — 이미 저장된 행에도 닿는다.
+ */
+const XML_BAD = /[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
+export const xmlSafe = (s) => (typeof s === 'string' ? s.replace(XML_BAD, '') : s);
+function xmlSafeDeep(v) {
+  if (typeof v === 'string') return xmlSafe(v);
+  if (Array.isArray(v)) return v.map(xmlSafeDeep);
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = xmlSafeDeep(x); return o; }
+  return v;
+}
+
 const fmtU = (p) => `U${p.uStart}${p.uSize > 1 ? `–${p.uStart + p.uSize - 1}` : ''}`;
 /** 엑셀 장비 칸의 식별 줄(모델 / 시리얼 / 추가 시리얼 / 호스트 이름) — 전면 칸과 후면 줄이 같은 함수를 쓴다(1회차 점검 정확성 3: 후면 줄에 추가 시리얼이 빠졌다). */
 const placeIdLine = (p) => [p.model, p.serial, ...(p.extraSerials || []), p.link?.hostname || ''].filter(Boolean).join(' / ');
@@ -62,7 +76,8 @@ const demoNoteOf = (view) => {
   const n = (view.places || []).filter((p) => p.demo).length + (view.racks || []).filter((r) => r.demo).length;
   return n || view.room?.demo || view.site?.demo ? ' — 데모(mock) 자료가 섞여 있습니다((데모) 표시)' : '';
 };
-export async function buildRoomXlsx(view, { stamp = null } = {}) {
+export async function buildRoomXlsx(view0, { stamp = null } = {}) {
+  const view = xmlSafeDeep(view0);   // 49회차 R49L-2 — 시트 이름 · 칸 · 머리 칸 모두 이 보기에서 나온다
   const day = stamp || todayStamp();   // 워커 경로는 메인이 정한 날짜를 받는다(워커의 env 사본과 갈리지 않게 — 26회차)
   const wb = new ExcelJS.Workbook();
   wb.creator = 'THE DAVINCI';

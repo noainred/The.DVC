@@ -188,6 +188,41 @@ export function confirmFocusStep(confirm, back) {
 }
 
 /**
+ * 랙 종류 창의 단추 글 — 48회차 R48W-1(재현 · 11-26 부터): 창은 '이 창이 보낸 저장이 가는 중'(saving)만 알아, 지우기가 가는 동안 '추가' 단추가 '추가 중…' 이었다
+ * (같은 이름이 이름 칸에 남아 있으면 지우는 중에 다시 추가하는 것처럼 보였다). 창이 누른 단추(`acting` — { kind: 'add' } · { kind: 'remove', id })를 기억해 그 단추만 '…중' 으로.
+ */
+export function typeButtonText(kind, { busy = false, acting = null, id = null } = {}) {
+  // 49회차 R49W-1 · R49W-2: '누른 단추' 는 동작 하나(요청 + 목록 다시 읽기)가 끝날 때까지 — 그동안 창의 단추는 모두 잠긴다(`typesLocked`).
+  //   48회차 판은 저장이 가는 동안(saving)만 '…중' 으로 보고 다시 읽는 동안 단추를 풀어 둘째 동작이 겹쳤다(앞 동작의 끝이 뒤 동작의 표식을 지웠다).
+  const mine = !!acting && acting.kind === kind && (kind !== 'remove' || acting.id === id);
+  if (kind === 'add') return mine ? '추가 중…' : (busy || acting) ? '앞 저장을 기다리는 중…' : '추가';
+  return mine ? '지우는 중…' : '지우기';
+}
+/**
+ * 랙 종류 창의 단추 잠금 — 49회차 R49W-2(재현 · 11-20 부터): 저장이 끝난 뒤 목록을 다시 읽는 동안 단추가 풀리고 이름 칸이 남아, 연타가 둘째 추가(409 '같은 이름…' 이
+ * 성공 알림을 덮음) · 지운 줄의 다시 누르기가 됐다. 이 창의 동작이 가는 동안(`acting` — 요청 + 다시 읽기)과 다른 저장이 가는 동안(`busy`) 잠근다.
+ */
+export const typesLocked = (busy, acting) => !!busy || !!acting;
+/** 동작이 끝나면 **그 동작의** 표식만 지운다(49회차 R49W-1 — 앞 동작의 끝이 뒤 동작의 '…중' 을 지웠다 · 잠금이 겹침을 막아도 표식 주인을 확인한다). */
+export const clearActing = (a) => (cur) => (cur === a ? null : cur);
+/** 추가가 성공했을 때 이름 칸 — 보낸 이름 그대로일 때만 비운다(49회차 R49W-2 — 가는 동안 고쳐 적은 이름을 지우지 않는다). */
+export const nameAfterAdd = (sent) => (cur) => (cur === sent ? '' : cur);
+
+/**
+ * 랙 종류 창의 동작 하나 — 누른 단추를 기억하고(`acting`) 동작(요청 + 목록 다시 읽기 — 부모의 onAdd · onRemove 가 다시 읽기까지 기다린다)이 끝나면 **그 동작의** 표식만 지운다.
+ *   49회차 R49W-1 · R49W-2: 창 안에 있던 몸통을 여기로 옮겨 겹친 동작 · 이름 칸 비우기를 시험이 행동으로 본다(컴포넌트는 단위 시험이 닿지 않는다).
+ *   fn 은 누른 그 자리에서(동기) 부르고, 던지거나 거절돼도 표식을 지운다.
+ * @param {{ setActing:(f:Function|any)=>void, setName:(f:Function)=>void }} io  useState 세터(함수 갱신)
+ */
+export function typesActions({ setActing, setName }) {
+  const act = (a, fn) => { setActing(a); return new Promise((res) => { res(fn()); }).finally(() => setActing(clearActing(a))); };
+  return {
+    act,
+    add: (sent, call) => act({ kind: 'add' }, () => call(sent)).then((ok) => { if (ok) setName(nameAfterAdd(sent)); return ok; }),
+  };
+}
+
+/**
  * 누르는 동안 잠그는 단추의 속성(31회차 R31W-1 — 그 전부터 · A/B 재현): 누른 단추에 `disabled` 를 걸면 브라우저가 초점을 문서(body)로 떨어뜨려
  *   키보드 사용자가 처음부터 다시 Tab 해야 했다(되돌리기 확인 · 저장 · 엑셀 받기 · 기록 정리). 잠금은 `aria-disabled` + 누름 무시로 — 초점은 그 단추에 남는다.
  *   판 목록 단추 · '취소' 처럼 잠그는 동안 누를 일이 없는 단추는 `disabled` 그대로다(30회차가 고정).
@@ -198,16 +233,6 @@ export function confirmFocusStep(confirm, back) {
  * @param {object} [style]  단추 기본 모양 — 주면 잠금일 때 흐림 · 금지 커서를 얹어 style 로 함께 돌려준다
  * @returns {{ 'aria-disabled'?: true, onClick: Function | undefined, style?: object }}
  */
-/**
- * 랙 종류 창의 단추 글 — 48회차 R48W-1(재현 · 11-26 부터): 창은 '이 창이 보낸 저장이 가는 중'(saving)만 알아, 지우기가 가는 동안 '추가' 단추가 '추가 중…' 이었다
- * (같은 이름이 이름 칸에 남아 있으면 지우는 중에 다시 추가하는 것처럼 보였다). 창이 누른 단추(`acting` — { kind: 'add' } · { kind: 'remove', id })를 기억해 그 단추만 '…중' 으로.
- */
-export function typeButtonText(kind, { busy = false, saving = false, acting = null, id = null } = {}) {
-  const mine = !!saving && !!acting && acting.kind === kind && (kind !== 'remove' || acting.id === id);
-  if (kind === 'add') return mine ? '추가 중…' : busy ? '앞 저장을 기다리는 중…' : '추가';
-  return mine ? '지우는 중…' : '지우기';
-}
-
 export function lockedButtonProps(locked, onClick, style) {
   const p = locked ? { 'aria-disabled': true, onClick: undefined } : { onClick };
   if (style !== undefined) p.style = locked ? { ...style, opacity: 0.5, cursor: 'not-allowed' } : style;
@@ -400,11 +425,14 @@ export function defaultLabelOf(u) {
   const name = String(u?.name || '').trim();
   if (!name) return '';
   // 판정은 폭 · 보이지 않는 글자를 접은 눈으로(48회차 R48S-1 — 등록부 이름 '10.20<U+200B>.30.71' · '１０.２０.３０.７１' 은 눈에 주소인데 그대로 채워졌다).
-  const eye = serialFold(name).trim();
+  // 49회차 R49S-1: 공백류(ASCII · NBSP · 좁은 공백 · 탭 — JS `\s`)와 점자 빈칸(U+2800)도 뺀 눈으로 — '10.20<U+200A>.30.71'(헤어 공백 · 눈에 IP 와 같다)이 그대로 채워졌고,
+  //   탭은 비우는데 공백은 채워 판정이 갈렸다. 채우지 않을 뿐이다(돌려주는 값은 원문) — 띄어 적은 주소도 관리자가 고르지 않은 채 들어가지 않게.
+  const eye = serialFold(name).replace(/[\s\u2800]/g, '');
+  if (!eye) return '';   // 보이지 않는 글자 · 공백뿐인 이름은 빈 칸으로(49회차 — 빈 것처럼 보이는 값을 채우지 않는다)
   // IPv4 리터럴(포트 포함) 또는 IPv6 리터럴(콜론 2개 이상 · 대괄호 · 포트 포함)만 — 16진 글자와 점으로 된 호스트 이름('ad01.dc1')은 이름이다(1회차 반증 C-4).
   if (/^\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?$/.test(eye)) return '';
   if (eye.length <= 64 && /^\[?[0-9a-f:.]+\]?(:\d{1,5})?$/i.test(eye) && eye.split(':').length > 2) return '';
-  if (u?.serviceTag && eye === serialFold(u.serviceTag).trim()) return '';
+  if (u?.serviceTag && eye === serialFold(u.serviceTag).replace(/[\s\u2800]/g, '')) return '';
   return name;
 }
 
@@ -457,6 +485,33 @@ export function sameSpot(at, now) {
 export function spotVisible(target, now) {
   const t = target || {}; const n = now || {};
   return (!t.room || t.room === n.room) && (!t.site || t.site === n.site) && (!t.corp || t.corp === n.corp);
+}
+/**
+ * 판 되돌리기 실패를 알림 줄에 올릴까 — 49회차 R49W-3(재현 · 12-04 부터): 판 기록 창은 법인마다 새로 만들어지는데(`key={corpId}`) '창이 열려 있음' 을 창 객체로 판정해,
+ * 되돌리는 동안 법인을 A → B → A 로 오가면 실패 사유가 사라진 옛 창에만 적히고 새 창 · 알림 줄 어디에도 없었다.
+ * 되돌리기를 시작한 창이 살아 있으면(`alive`) 그 창 안 문구로 충분하고, 사라졌으면 그 법인을 보고 있을 때 알림 줄에 올린다.
+ */
+export function restoreFailNotice(alive, forCorp, viewCorp) {
+  return !alive && spotVisible({ corp: forCorp }, { corp: viewCorp });
+}
+/**
+ * 판 기록 창이 목록을 다시 읽을까 — 되돌리기가 끝났다는 신호(`{ corp, n }` — 부모가 끝날 때마다 n 을 올린다)가 **이 창이 본 뒤 새로 왔고** 같은 법인일 때.
+ * 49회차 R49W-3 ②(재현): 되돌리는 동안 창을 닫았다 다시 열면 새 창이 되돌리기 전 목록('#22 지금 원장')을 받은 채 '새 판 #23' 알림만 떴다.
+ */
+export function versionsReloadDue(signal, seenN, corpId) {
+  return !!signal && signal.n !== seenN && signal.corp === corpId;
+}
+/**
+ * 판 목록 읽기 한 번(49회차 R49W-3 ②) — 창은 열 때 · 되돌린 뒤 · 되돌리기 신호로 목록을 읽어 읽기가 겹칠 수 있다(되돌리는 동안 다시 연 창: 열 때 읽기 + 신호 읽기).
+ *   늦게 온 앞 응답은 그리지 않는다(되돌리기 전 목록이 뒤 목록을 덮지 않게). 앞 요청을 끊지는 않는다 — 되돌리기 충돌 뒤 다시 읽기는 받은 목록(fresh)으로 문구를 고르므로,
+ *   그리지 않은 응답도 받은 값은 돌려준다.
+ * @param {ReturnType<typeof roomRequests>} rq  순번표(창마다 하나 — 끊지 않으므로 컨트롤러 없이 만든다)
+ * @param {() => Promise<any>} load  요청 하나
+ * @param {{ setList:(r:any)=>void, setErr:(e:any)=>void }} io
+ */
+export async function versionsListLoad(rq, load, { setList, setErr }) {
+  const t = rq.begin();
+  try { const r = await load(); if (rq.latest(t)) { setList(r); setErr(null); } return r; } catch (e) { if (rq.latest(t)) setErr(e); return null; }
 }
 
 /**

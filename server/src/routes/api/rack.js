@@ -608,7 +608,10 @@ async function roomReadOf(req, roomId, corpId, v) {
   }
   // 데모 표시도 이 한 시점 안에서 읽는다(21회차) — 붙이는 것은 투영 뒤(`applyDemoMarks`).
   const demo = await readDemoMarks(roomId, data);
-  return { v, mask, byKey, list, gaps, regBad, data, placedKeys, serverDups, dupIds, dupWhere, demo };
+  // 49회차 R49L-1(L 재현 · 48회차 `7302ab38` 부터): 법인 이름도 이 한 시점 안에서 읽는다 — 투영에서 읽으면 법인 목록 확인(`stableRead` 끝) 뒤라,
+  //   그 사이 손상된 datacenters.json 이 빈 목록으로 읽혀 법인 id 가 이름 자리로 200 · 엑셀 머리 칸에 나갔다.
+  const corpName = listDatacenters().find((d) => String(d.id) === corpId)?.name || '';
+  return { v, mask, byKey, list, gaps, regBad, data, placedKeys, serverDups, dupIds, dupWhere, demo, corpName };
 }
 /**
  * 전산실 조회의 투영 단계 — 읽기 단계(`roomReadOf`)가 잡아 둔 자료만 쓴다(원장 · 등록부 · 데모 표시를 다시 읽지 않는다).
@@ -617,7 +620,7 @@ async function roomReadOf(req, roomId, corpId, v) {
  *   쓰기가 이 응답을 바꾸지 못하고, 한 시점 확인(`stableRead`)의 구간에도 들지 않는다(그 구간 안에서 양보하면 다시 읽기 · 503 이 늘었다 — 위 `roomView`).
  */
 async function roomProjectOf(got, corpId, acc) {
-  const { v, mask, byKey, list, gaps, regBad, data, placedKeys, serverDups, dupIds, dupWhere, demo } = got;
+  const { v, mask, byKey, list, gaps, regBad, data, placedKeys, serverDups, dupIds, dupWhere, demo, corpName } = got;
   const { admin, showSerial } = v;
   const pp = createYielder(15);
   const places = [];
@@ -650,10 +653,9 @@ async function roomProjectOf(got, corpId, acc) {
     hostname: x.inv?.system?.hostName || '', serviceTag: x.tag,
   })) : [];
   const noTag = regBad ? null : list.filter((x) => !x.key).length;   // 태그를 못 읽었거나 자리표시 값인 서버(등록부를 못 읽었으면 null — 세지 못함)
-  const corp = listDatacenters().find((d) => String(d.id) === corpId);
   return applyDemoMarks({
     ok: true,
-    corp: { id: corpId, name: corp?.name || corpId },
+    corp: { id: corpId, name: corpName || corpId },
     site: projectSite(data.site, mask), room: projectRoom(data.room, mask), rev: data.room.rev,
     racks, places,
     unplaced, unplacedListed: admin, unplacedTotal: regBad ? null : unplacedAll.length, serversNoTag: noTag,
@@ -897,8 +899,16 @@ async function runOp(req, res) {
  * 점만 쓴 IPv4 는 세지 않는다(지금 가림이 잡는다 — 그 갈래는 여기 오지 않는다).
  */
 const ALT_IP = /(?<![0-9])(?:\d{1,3}[-_ ,]){3}\d{1,3}(?![0-9])/;
-const SPACED_DOT_IP = /(?<![0-9])\d{1,3}(?: ?\. ?\d{1,3}){3}(?![0-9])/g;   // 구분자는 모두 점 · 점 앞뒤에 공백 한 칸까지('fw 1.2.3 12U' 는 아니다)
-const altIpLike = (c) => { if (ALT_IP.test(c)) return true; for (const m of c.matchAll(SPACED_DOT_IP)) if (m[0].includes(' ')) return true; return false; };
+// 49회차 R49L-3(L 재현): 48회차 판은 '점 앞뒤 공백 한 칸' 만 셌는데, 옛 정리는 보이지 않는 글자 **하나마다** 공백 하나로 바꾸고 합치지 않았다 —
+//   '10.2 0.30.72'(숫자 사이) · '10.20  .30.74'(두 칸)는 조회 계정에 그대로 보이는데 집계도 세지 않았다. 띄운 자리는 숫자 사이 · 점 앞뒤 어디든(한 자리에 8칸까지 —
+//   반복에 상한을 둔다) · 마디는 공백을 뺀 숫자 1~3개 · 값 0~255 · 공백이 하나라도 든 것만(점만 쓴 IPv4 는 지금 가림이 센다).
+//   띄운 자리를 넓게 보므로 판 번호 꼴('1.2 3.4.5')도 셀 수 있다 — 집계는 표본으로 관리자가 본다(가림을 바꾸지 않는다).
+const SPACED_DOT_IP = /(?<![0-9])\d(?: {0,8}\d){0,2}(?: {0,8}\. {0,8}\d(?: {0,8}\d){0,2}){3}(?![0-9])/g;
+const quadOk = (t) => { const g = t.replace(/ /g, '').split('.'); return g.length === 4 && g.every((x) => x.length >= 1 && x.length <= 3 && Number(x) <= 255); };
+// 49회차 R49S-1(재현): 위 두 식은 ASCII 공백만 구분자로 봤다 — 'NBSP · 좁은 공백(U+2009 · 200A · 202F …) · 점자 빈칸(U+2800)' 으로 띄운 IP 는 세지 않았다(헤어 공백 꼴은 눈에 IP 와 같다).
+//   새 입력은 정리(`cleanText`)가 공백 갈래를 ASCII 공백으로 저장한다 — 그 전에 저장된 꼴을 세려고 판정 앞에서 같은 눈(공백 갈래 · 점자 빈칸 → 공백)으로 접는다.
+const BLANK_SEP = /[\p{Zs}\u2800]/gu;
+const altIpLike = (c0) => { const c = c0.replace(BLANK_SEP, ' '); if (ALT_IP.test(c)) return true; for (const m of c.matchAll(SPACED_DOT_IP)) if (m[0].includes(' ') && quadOk(m[0])) return true; return false; };
 export const CENSUS_SAMPLE_MAX = 300;
 const CENSUS_FIELDS = Object.freeze(['label', 'model', 'rackName', 'rackRow', 'rackRole', 'roomName', 'siteName']);
 /**

@@ -50,7 +50,8 @@ describe('RackTool.jsx 배선(5회차) — 주석을 뺀 소스에서 본다', (
     expect(count(/lostViewReason\(view, modal\)/g)).toBe(2);
   });
   it('J12 · J13: 판 되돌리기 실패는 창을 닫았고 그 법인을 보고 있을 때만 알림 줄에', () => {
-    expect(src).toContain("if (modalRef.current !== modal && spotVisible({ corp: forCorp }, { corp: corpIdRef.current })) say('err',");
+    // 49회차 R49W-3: '창을 닫았다' 는 창 객체가 아니라 되돌리기를 시작한 창이 살아 있는가(법인을 A → B → A 로 오가면 창 객체는 같고 안은 새로)
+    expect(src).toContain("if (restoreFailNotice(alive, forCorp, corpIdRef.current)) say('err',");
   });
   it("J14: '저장 중' 한 줄은 저장 중이면서 slowSave 일 때만 — busy 만으로 바로 그리지 않고, 저장이 끝난 렌더에 남지도 않는다 · 늦은 저장 판정은 SLOW_SAVE_MS 뒤", () => {
     expect(src).toMatch(/\{busy && slowSave && !modal \? <div role="status"/);

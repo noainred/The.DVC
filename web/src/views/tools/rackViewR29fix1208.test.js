@@ -145,11 +145,12 @@ describe('R29W-1: 판 목록 창 되돌리기 — 보이는 것으로', () => {
   });
   it('화면 배선: 되돌리기는 versionRestoreRun 하나 — 미리 보기 다시 읽기는 retryDetail(detailTick) · 판을 고르면 사유 글을 지운다', () => {
     const body = TOOL.slice(TOOL.indexOf('function VersionsModal('), TOOL.indexOf('const versions = list?.versions || [];', TOOL.indexOf('function VersionsModal(')));
-    expect(body).toMatch(/const restore = async \(\) => \{\s*await versionRestoreRun\(\{ corpId, versionId: selVid, latestId: list\?\.latestId \}, \{\s*post: postOp, reload: load,[^\n]*\s*setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: \(\) => setSelVid\(null\), onRestored, onFailed,\s*\}\);\s*\};/);
+    expect(body).toMatch(/const restore = async \(\) => \{\s*await versionRestoreRun\(\{ corpId, versionId: selVid, latestId: list\?\.latestId \}, \{\s*post: postOp, reload: load,[^\n]*\s*setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: \(\) => setSelVid\(null\), onRestored, onFailed: \(why, c\) => onFailed\?\.\(why, c, alive\.current\),\s*\}\);\s*\};/);   // 49회차 R49W-3: 시작한 창이 살아 있는가를 함께
     expect(body).toContain("const retryDetail = () => setDetailTick((x) => x + 1);");
     expect(body).toContain('}, [selVid, corpId, detailTick]);');
     expect(body).toContain("useEffect(() => { setMsg(''); }, [selVid]);");
-    expect(body).toContain("try { const r = await fetchJson('/tools/rack/versions', { corp: corpId }); setList(r); setErr(null); return r; } catch (e) { setErr(e); return null; }");
+    // 49회차 R49W-3 ②: 목록 읽기는 순번표를 지난다(rackView.js versionsListLoad — 늦게 온 앞 응답은 그리지 않는다 · 행동은 rackViewR49fix1220)
+    expect(body).toContain("const load = useCallback(() => versionsListLoad(listReq.current, () => fetchJson('/tools/rack/versions', { corp: corpId }), { setList, setErr }), [corpId]);");
     expect(body).not.toMatch(/postJson\('\/tools\/rack\/op', \{ op: 'version\.restore'/);   // 몸통을 창에 다시 쓰지 않는다
     expect(body).not.toMatch(/postJson\(/);   // 47회차 R47W-1: 창은 원장에 직접 보내지 않는다 — 부모의 쓰기 추적표(postOp)로
     expect(TOOL).toContain('{...lockedButtonProps(busy, restore, ');   // 31회차 R31W-1: 누름 무시 잠금으로(초점이 남게 — rackViewR31fix1208) · 32회차: 모양도 같은 도우미

@@ -401,7 +401,7 @@ describe('R32W: 잠금 모양은 같은 잠금 값으로(lockedButtonProps 세 �
     expect(lookLocked(tag(nm('', false), '저장'))).toBe(true);           // 이름이 비면 잠금(busy 아님)
     expect(lookOpen(tag(nm('a', false), '저장'))).toBe(true);
     expect(lookLocked(tag(nm('a', true), '지우기'))).toBe(true);
-    const ty = (busy) => renderToStaticMarkup(h(TypesModal, { types: [{ id: 't1', name: 'n', heightU: 42 }], onClose: noop, onAdd: noop, onRemove: noop, busy, saving: false, error: '' }));
+    const ty = (busy) => renderToStaticMarkup(h(TypesModal, { types: [{ id: 't1', name: 'n', heightU: 42 }], onClose: noop, onAdd: noop, onRemove: noop, busy, error: '' }));
     expect(lookLocked(tag(ty(true), '지우기'))).toBe(true); expect(lookOpen(tag(ty(false), '지우기'))).toBe(true);
     expect(lookLocked(tag(ty(false), '추가'))).toBe(true);              // 이름 칸이 비어 있다
     const demo = (busy) => renderToStaticMarkup(h(DemoNoticeBar, { notice: { text: 't', accept: { corpId: 'c', name: 'n' } }, busy, onAccept: noop }));
@@ -428,13 +428,13 @@ describe('R32W: 배선 — 복구 자리 · 연 자리 되돌림', () => {
     expect(anchors(renderToStaticMarkup(h(SeenRecordsView, { cap: null, sat: null, busy: false, err: null, msg: '', list: null, sel: new Set(), items: [], onLoad: noop, onPickAll: noop, onForget: noop, onToggle: noop })))).toEqual(['data-focus-rescue=""']);
   });
   it('랙 종류 창 — 자리 값 = 이름 칸 id(그 칸이 자리 안에 있다) · 지운 뒤 조건 없이 옮기던 배선은 없다', () => {
-    const html = renderToStaticMarkup(h(TypesModal, { types: [{ id: 't1', name: 'n', heightU: 42 }], onClose: noop, onAdd: noop, onRemove: noop, busy: false, saving: false, error: '' }));
+    const html = renderToStaticMarkup(h(TypesModal, { types: [{ id: 't1', name: 'n', heightU: 42 }], onClose: noop, onAdd: noop, onRemove: noop, busy: false, error: '' }));
     expect(anchors(html)).toEqual(['data-focus-rescue="rk-type-name"']);
     const inner = html.slice(html.indexOf('data-focus-rescue="rk-type-name"'));
     expect(inner).toMatch(/<input id="rk-type-name"/);
     expect(html.match(/id="rk-type-name"/g)).toHaveLength(1);
     expect(TOOL).not.toMatch(/nameRef/);
-    expect(TOOL).toContain("{...lockedButtonProps(busy, () => act({ kind: 'remove', id: t.id }, () => onRemove(t.id)), btn)}>{typeButtonText('remove', { busy, saving, acting, id: t.id })}</button>");   // 48회차 R48W-1: 누른 단추를 기억(act) · 글은 typeButtonText
+    expect(TOOL).toContain("{...lockedButtonProps(locked, () => act({ kind: 'remove', id: t.id }, () => onRemove(t.id)), btn)}>{typeButtonText('remove', { busy, acting, id: t.id })}</button>");   // 48회차 R48W-1: 누른 단추를 기억(act) · 글은 typeButtonText · 49회차 R49W-2: 잠금은 typesLocked
   });
   it('랙 화면 본체 — 뿌리에 규칙 · 본문 자리(편집 줄 · 랙 판 · 상세 · 미배치) · 판 기록 창(본문 · 상세 칸)', () => {
     expect(TOOL).toContain("import { useFocusRescue, openerOf, restoreFocusAfterClose } from './rackFocus.js';");

@@ -203,7 +203,7 @@ describe('R47W-1 · R47W-2 배선 — 이 화면의 원장 쓰기는 모두 쓰�
     expect(body).toContain('setView({ ...v, loadSeq: my, readAt });');
   });
   it('판 기록 창은 부모의 postOp 로만 보낸다', () => {
-    expect(src).toMatch(/function VersionsModal\(\{ corpId, corpName, isAdmin, postOp, onClose, onRestored, onFailed \}\)/);
+    expect(src).toMatch(/function VersionsModal\(\{ corpId, corpName, isAdmin, postOp, onClose, onRestored, onFailed, reloadSignal \}\)/);   // 49회차 R49W-3 ②: 되돌리기 신호
     expect(src).toMatch(/post: postOp, reload: load,/);
   });
 });

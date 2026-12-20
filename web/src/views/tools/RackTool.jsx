@@ -21,6 +21,7 @@ import {
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText,
+  typesLocked, typesActions, restoreFailNotice, versionsReloadDue, versionsListLoad,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -394,11 +395,15 @@ export function NameModal({ title, init = '', extra = null, onClose, onSave, onR
   );
 }
 
-export function TypesModal({ types, onClose, onAdd, onRemove, busy, saving, error }) {
+export function TypesModal({ types, onClose, onAdd, onRemove, busy, error }) {
   const [name, setName] = useState(''); const [h, setH] = useState('42');
   // 48회차 R48W-1: 이 창이 누른 단추 — 가는 동안 그 단추만 '…중'(`rackView.js typeButtonText`) · 끝나면(취소 · 실패 포함) 지운다.
+  // 49회차 R49W-1 · R49W-2: '가는 동안' 은 동작 하나 전부(요청 + 목록 다시 읽기 — onAdd · onRemove 가 다시 읽기까지 기다린다)이고 그동안 창의 단추는 모두 잠근다(`typesLocked`) ·
+  //   끝은 그 동작의 표식만 지운다(`clearActing`) · 이름 칸은 보낸 이름 그대로일 때만 비운다(`nameAfterAdd`).
   const [acting, setActing] = useState(null);
-  const act = (a, fn) => { setActing(a); return new Promise((res) => { res(fn()); }).finally(() => setActing(null)); };   // fn 은 누른 그 자리에서(동기) 부른다
+  const locked = typesLocked(busy, acting);
+  const { act, add: addAs } = typesActions({ setActing, setName });   // 몸통은 rackView.js(행동 시험)
+  const add = () => addAs(name, (sent) => onAdd(sent, h));
   // 31회차 R31W-1 → 32회차 R32W-3: 지운 줄의 단추가 사라져 초점이 빠지면 이름 칸으로 — 예전엔 지운 뒤 **조건 없이** 이름 칸으로 옮겨 그 사이 사용자가 옮긴 초점을 빼앗았다.
   //   이제 공용 규칙(rackFocus.js — 초점이 body 로 빠졌을 때만)이 맡고, 이 창은 복구 자리 값으로 이름 칸 id 를 준다.
   // 31회차 R31W-2(그 전부터): 표를 감싸지 않아 400px 에서 '지우기' 가 창 밖으로 잘리고(본문은 overflowX hidden — 밀어 볼 수도 없다), 1440 에서도 긴 이름(64자)이
@@ -410,14 +415,14 @@ export function TypesModal({ types, onClose, onAdd, onRemove, busy, saving, erro
           <thead><tr><th style={{ textAlign: 'left' }}>이름</th><th style={{ textAlign: 'right' }}>높이</th><th data-nosort="1" /></tr></thead>
           <tbody>{types.map((t) => (
             <tr key={t.id}><td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{t.name}</td><td style={{ textAlign: 'right', whiteSpace: 'nowrap' }} data-sort={t.heightU}>{t.heightU}U</td>
-              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}><button type="button" {...lockedButtonProps(busy, () => act({ kind: 'remove', id: t.id }, () => onRemove(t.id)), btn)}>{typeButtonText('remove', { busy, saving, acting, id: t.id })}</button></td></tr>
+              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}><button type="button" {...lockedButtonProps(locked, () => act({ kind: 'remove', id: t.id }, () => onRemove(t.id)), btn)}>{typeButtonText('remove', { busy, acting, id: t.id })}</button></td></tr>
           ))}</tbody>
         </STable>
         {!types.length ? <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>아직 랙 종류가 없습니다. 랙을 추가할 때 높이를 직접 넣어도 됩니다.</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '2 1 160px' }}><span style={lab}>이름</span><input id="rk-type-name" style={sel} value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 스토리지 랙 40U" autoFocus /></label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 80px' }}><span style={lab}>높이(U)</span><input style={sel} inputMode="numeric" value={h} onChange={(e) => setH(e.target.value)} /></label>
-          <button type="button" {...lockedButtonProps(busy || !name.trim(), () => act({ kind: 'add' }, () => onAdd(name, h)).then((ok) => { if (ok) setName(''); }), btnPri)}>{typeButtonText('add', { busy, saving, acting })}</button>
+          <button type="button" {...lockedButtonProps(locked || !name.trim(), add, btnPri)}>{typeButtonText('add', { busy, acting })}</button>
         </div>
         {error ? <div role="alert" style={{ fontSize: 12, color: '#fecaca' }}>{error}</div> : null}
       </div>
@@ -429,7 +434,7 @@ export function TypesModal({ types, onClose, onAdd, onRemove, busy, saving, erro
  * 판 기록(법인별 최근 30개) — 판을 고르면 '이 판에서 바뀐 것' 과 '되돌리면 바뀌는 것' 을 보여 주고, 권한이 있으면 그 판으로 되돌린다.
  * 되돌리기는 확인을 한 번 더 받는다(원장을 통째로 바꾼다). 판 목록은 열 때 1회 + 되돌린 뒤 다시 읽는다(폴링 없음).
  */
-function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored, onFailed }) {
+function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored, onFailed, reloadSignal }) {
   const [list, setList] = useState(null);
   const [err, setErr] = useState(null);
   const [selVid, setSelVid] = useState(null);
@@ -443,10 +448,20 @@ function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored,
   const detailReq = useRef(null);
   if (!detailReq.current) detailReq.current = roomRequests();
   useEffect(() => () => { detailReq.current?.cancel(); }, []);
-  const load = useCallback(async () => {
-    try { const r = await fetchJson('/tools/rack/versions', { corp: corpId }); setList(r); setErr(null); return r; } catch (e) { setErr(e); return null; }
-  }, [corpId]);
+  // 49회차 R49W-3 ②: 읽기가 겹치면(열 때 + 되돌리기 신호) 늦게 온 앞 응답은 그리지 않는다 — 순번표만(끊지 않는다 · rackView.js versionsListLoad)
+  const listReq = useRef(null);
+  if (!listReq.current) listReq.current = roomRequests(() => null);
+  const load = useCallback(() => versionsListLoad(listReq.current, () => fetchJson('/tools/rack/versions', { corp: corpId }), { setList, setErr }), [corpId]);
   useEffect(() => { load(); }, [load]);
+  // 49회차 R49W-3: 이 창이 살아 있는가(되돌리기 실패 사유를 창 안에 적을 수 있는가 — 법인이 바뀌면 key 로 새 창이 된다) · 되돌리기가 끝났다는 부모 신호면 목록을 다시 읽는다.
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const seenSignal = useRef(reloadSignal?.n || 0);
+  useEffect(() => {
+    const due = versionsReloadDue(reloadSignal, seenSignal.current, corpId);
+    seenSignal.current = reloadSignal?.n || 0;
+    if (due) load();
+  }, [reloadSignal, corpId, load]);
   useEffect(() => {
     versionDetailRefresh(detailReq.current, selVid, {
       load: (signal) => fetchJson(`/tools/rack/versions/${selVid}`, { corp: corpId }, signal),
@@ -480,7 +495,7 @@ function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored,
   const restore = async () => {
     await versionRestoreRun({ corpId, versionId: selVid, latestId: list?.latestId }, {
       post: postOp, reload: load,   // 보내기는 부모의 쓰기 추적표로(47회차 R47W-1 — 되돌리는 동안 · 뒤 다시 불러오기 전 고치기 창 잠금)
-      setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null), onRestored, onFailed,
+      setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null), onRestored, onFailed: (why, c) => onFailed?.(why, c, alive.current),
     });
   };
   const versions = list?.versions || [];
@@ -606,6 +621,8 @@ export default function RackTool() {
   }, [modal]);
   const [busy, setBusy] = useState(false);
   const [busyModal, setBusyModal] = useState(null);   // 지금 가고 있는 저장을 시작한 창(끌어 놓기면 null)
+  // 판 되돌리기가 끝났다는 신호 — 창이 닫혔다 다시 열려도(새 창) 그 법인의 판 목록을 다시 읽게 한다(49회차 R49W-3).
+  const [verSignal, setVerSignal] = useState({ corp: null, n: 0 });
   // 쓰기 추적표 — 이 화면에서 원장으로 가는 쓰기는 모두 이것을 지난다(run · 판 되돌리기 — rackView.js writeTracker · 47회차 R47W-1 구조 재설계).
   //   두 고치기 창의 잠금은 이 표와 화면 자료의 읽은 순번(readAt)으로 한 번 판정한다(`editOpenBlocked` — 45회차 `valsPending` · 46회차 `busyRoom` 을 대신한다).
   const [writes, dispatchWrites] = useReducer(writesReducer, WRITES_IDLE);
@@ -1104,9 +1121,10 @@ export default function RackTool() {
       ) : null}
       {modal?.kind === 'versions' ? (
         // 20회차: 판 번호는 법인별 순번(19회차 S19-3)이라 창이 열린 채 법인이 바뀌면 고른 번호가 다른 법인의 같은 번호 판을 가리킨다 — 법인마다 창 상태를 새로(key)
-        <VersionsModal key={corpId} corpId={corpId} corpName={corp?.name || corpId} isAdmin={!!tree.isAdmin} onClose={closeModal}
+        <VersionsModal key={corpId} corpId={corpId} corpName={corp?.name || corpId} isAdmin={!!tree.isAdmin} onClose={closeModal} reloadSignal={verSignal}
           postOp={(body) => wt.current.track({ corp: body?.corpId }, (post) => post(body))}
           onRestored={async (text, forCorp) => {
+            setVerSignal((v) => ({ corp: forCorp, n: v.n + 1 }));   // 49회차 R49W-3 ②: 그 사이 다시 연 판 기록 창도 목록을 다시 읽게
             // 되돌리는 동안 창을 닫았거나 법인을 바꿨을 수 있다 — 그 법인을 보고 있고 그 창이 아직 열려 있을 때만 닫고 알린다.
             //   48회차 R48W-3(W 재현 — 11-26 부터): 법인을 바꿔도 창 객체는 같아(내용만 key 로 새로) 앞 법인의 되돌리기 응답이 새 법인의 판 기록 창을 알림 없이 닫았다.
             const here = spotVisible({ corp: forCorp }, { corp: corpIdRef.current });
@@ -1114,14 +1132,16 @@ export default function RackTool() {
             if (here) say('ok', text);
             await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);
           }}
-          onFailed={(text, forCorp) => {
-            // 창이 아직 열려 있으면 창 안 문구로 충분하다 — 닫았을 때만(그리고 그 법인을 보고 있을 때만) 알림 줄에 올린다.
-            if (modalRef.current !== modal && spotVisible({ corp: forCorp }, { corp: corpIdRef.current })) say('err', `판 되돌리기를 하지 못했습니다 — ${text}`);
+          onFailed={(text, forCorp, alive) => {
+            // 되돌리기를 시작한 창이 살아 있으면 창 안 문구로 충분하다 — 그 창이 사라졌을 때만(그리고 그 법인을 보고 있을 때만) 알림 줄에 올린다.
+            //   49회차 R49W-3(재현 · 12-04 부터): 예전 판정은 창 객체(modal)였는데 법인을 A → B → A 로 오가면 창 객체는 같고 창 안 상태만 새로(key) 만들어져 사유가 사라졌다.
+            setVerSignal((v) => ({ corp: forCorp, n: v.n + 1 }));
+            if (restoreFailNotice(alive, forCorp, corpIdRef.current)) say('err', `판 되돌리기를 하지 못했습니다 — ${text}`);
           }} />
       ) : null}
       {modal?.kind === 'census' ? <RackMaskCensus onClose={() => setModal(null)} /> : null}
       {modal?.kind === 'types' ? (
-        <TypesModal types={types} busy={busy} saving={busy && busyModal === modal} error={modalErr} onClose={closeModal}
+        <TypesModal types={types} busy={busy} error={modalErr} onClose={closeModal}
           onAdd={async (name, heightU) => { const r = await run({ op: 'type.add', name, heightU }, { okText: '랙 종류를 추가했습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }}
           onRemove={async (id) => { if (!window.confirm(`랙 종류 ‘${types.find((t) => t.id === id)?.name || ''}’ 을(를) 지울까요?`)) return false; const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }} />
       ) : null}

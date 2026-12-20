@@ -242,7 +242,7 @@ test('R48L-2: 전산실 조회는 읽기(한 시점) 뒤에 투영 — 투영 �
   const fnBody = (name) => { const i = src.indexOf(`async function ${name}(`); return src.slice(i, src.indexOf('\n}\n', i)); };
   const proj = fnBody('roomProjectOf');
   assert.ok(proj.length > 1000);
-  assert.ok(!/\bR\.|forCorp|readDemoMarks|corpServers\(|viewerOf|stableRead/.test(proj), '투영은 원장 · 재료를 다시 읽지 않는다');
+  assert.ok(!/\bR\.|forCorp|readDemoMarks|corpServers\(|viewerOf|stableRead|listDatacenters|getDatacenterAssign|datacentersLoadError|corpListUnreadable|store\.get\(|fleetSourceGaps/.test(proj), '투영은 원장 · 재료 · 설정을 다시 읽지 않는다(49회차 R49L-1 — 법인 이름도 읽기 단계에서)');
   assert.ok(!/data\.places\.map\(/.test(proj) && !/data\.racks\.map\(/.test(proj), '한 덩어리 map 이 없다');
   const placesLoop = proj.slice(proj.indexOf('for (const p of data.places) {\n'), proj.indexOf('const placesByRack'));
   assert.ok(/projectPlace\(p, mask\)/.test(placesLoop) && /places\.push\(out\);\s*await pp\(\);/.test(placesLoop), placesLoop.slice(0, 200));
