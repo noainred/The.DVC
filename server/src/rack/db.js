@@ -1808,7 +1808,7 @@ const nameOf = (p) => p.label || '이름 없는 장비';
 //   시리얼을 가리는 판본은 표시 이름 · 이력 · 판 글에서 '그 법인 원장의 시리얼' 을 걷어 낸다. 지금 원장에 있는 시리얼만 재료로 쓰면
 //   ① 원장에서 뺀 장비 ② 글이 쓰인 **뒤에** 시리얼을 넣은 장비(놓을 때는 빈칸)의 옛 글이 가려지지 않는다 — 한 번이라도 원장에 있었던 시리얼의 비교 키를 법인별로 남긴다.
 //   (장비 수만큼만 는다 · 지우지 않는다 · 응답에 싣지 않는다)
-const SEEN_META = 'seenKeys'; const SEEN_VER = 5;   // 2 = 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) · 4 = 글자 허용 목록 밖 글자를 공백으로 보는 눈(51회차 R51S-2) · 5 = 허용 목록 블록 통째 · NFC · 결합 문자 지움(52회차) — 다시 채워 새 키를 더한다(옛 키는 남겨 둔다)
+const SEEN_META = 'seenKeys'; const SEEN_VER = 6;   // 2 = 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) · 4 = 글자 허용 목록 밖 글자를 공백으로 보는 눈(51회차 R51S-2) · 5 = 허용 목록 블록 통째 · NFC · 결합 문자 지움(52회차) · 6 = NFC 앞 결합 문자 연속 30자 상한(53회차 R53L-1) — 다시 채워 새 키를 더한다(옛 키는 남겨 둔다)
 let _seenReady = false;   // 이 핸들에서 시리얼 기록 채우기가 끝났는가(열 때 실패했으면 false — corpSerials 가 다시 시도한다)
 let _seenRetryAt = 0;
 let _seenFails = 0;       // 읽을 때 다시 채우기가 이어서 실패한 횟수(간격을 늘리는 데 쓴다 — 성공 · 다시 열기에 0)
@@ -1865,7 +1865,7 @@ function backfillSeen(db) {
 //   예전 중복 검사는 쓰기마다 법인 장비 전부를 읽고 행마다 추가 시리얼 JSON 을 풀었다(5,000대 법인 약 10ms · 전산실 조회의 placedSerialKeys 도 같은 훑기).
 //   rack_place_key(key, place_id) 에 장비마다 비교 키(주 시리얼 + 추가 시리얼 · serialKeyOf)를 둔다 — 장비 행을 쓰는 곳(놓기 · 고치기 · 빼기 · 되돌리기)이
 //   같은 트랜잭션에서 `setPlaceKeys` 로 맞춘다. 색인이 없던 원장은 열 때 한 번 채운다(rack_meta placeKeys).
-const PLACE_KEYS_META = 'placeKeys'; const PLACE_KEYS_VER = 5;   // 2 = 2026-11-27 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) · 4 = 글자 허용 목록 눈(51회차 R51S-2 — `layout.js serialKeyOf` · 키 칸 · 색인을 다시 만든다) · 5 = 52회차 눈(블록 통째 · NFC · 결합 문자 지움)
+const PLACE_KEYS_META = 'placeKeys'; const PLACE_KEYS_VER = 6;   // 2 = 2026-11-27 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) · 4 = 글자 허용 목록 눈(51회차 R51S-2 — `layout.js serialKeyOf` · 키 칸 · 색인을 다시 만든다) · 5 = 52회차 눈(블록 통째 · NFC · 결합 문자 지움) · 6 = 53회차 결합 문자 연속 상한
 /** 시험 · 점검용 — 원장 옆 표들의 판 번호(키 함수가 바뀌면 올린다 — 열 때 다시 채운다). */
 export const RACK_META_VERSIONS = Object.freeze({ seenKeys: SEEN_VER, placeKeys: PLACE_KEYS_VER });
 let _keysReady = false;   // 이 핸들에서 색인이 원장과 맞춰졌는가(열 때 채우기에 실패했으면 false — 1회차 점검 정확성 4)

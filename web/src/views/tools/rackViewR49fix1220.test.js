@@ -121,12 +121,12 @@ describe('R49W-1 · R49W-2 랙 종류 창 — 동작 하나 동안 잠금 · 그
   });
   it('배선: 창의 단추는 typesLocked · typesActions 를 지나고 부모의 onAdd · onRemove 는 다시 읽기까지 기다린다', () => {
     const body = src.slice(src.indexOf('export function TypesModal('), src.indexOf('function VersionsModal('));
-    expect(body).toContain('const locked = typesLocked(busy, acting);');
+    expect(body).toContain('const locked = typesLocked(busy || staleLocked, acting);');   // 53회차 R53W-1
     expect(body).toContain('const { act, add: addAs } = typesActions({ setActing, setName });');
     expect(body.match(/lockedButtonProps\(locked/g)).toHaveLength(2);
     // 50회차 R50W-1: 몸통은 부모의 수(typesRun)를 지난다 — 다시 읽기까지 기다리는 것은 그대로
-    expect(src).toMatch(/onAdd=\{\(name, heightU\) => typesRun\(async \(\) => \{ const r = await run\(\{ op: 'type\.add', name, heightU \}[^\n]*if \(r\) await loadTree\(\); return !!r; \}\)\}/);
-    expect(src).toMatch(/onRemove=\{\(id\) => \{[^\n]*return typesRun\(async \(\) => \{ const r = await run\(\{ op: 'type\.remove', id \}[^\n]*if \(r\) await loadTree\(\); return !!r; \}\); \}\}/);
+    expect(src).toMatch(/onAdd=\{\(name, heightU\) => typesRun\(async \(\) => \{ const r = await run\(\{ op: 'type\.add', name, heightU \}[^\n]*if \(r\) await reloadAfterTypes\(\); return !!r; \}\)\}/);   // 53회차 R53W-1: 다시 읽기는 잠금 도우미로(기다리는 것은 그대로)
+    expect(src).toMatch(/onRemove=\{\(id\) => \{[^\n]*return typesRun\(async \(\) => \{ const r = await run\(\{ op: 'type\.remove', id \}[^\n]*if \(r\) await reloadAfterTypes\(\); return !!r; \}\); \}\}/);
   });
 });
 

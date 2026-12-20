@@ -26,9 +26,8 @@ import { hasCollectorServers, collectorServersDropped, remoteDedupKey } from '..
 import { scanRangesLoadError } from '../idrac/scanRanges.js';
 import { datacentersLoadError } from '../datacenter/store.js';
 import { store } from '../store.js';
-import { seenText } from './layout.js';
-import { tagIndexOf, tagIndexOfAsync, mergeTagIndexes, needleIndexOf, needleIndexOfAsync, needleForm, needleAccept, tagKeyLength, TAG_KEY_MAX } from './textMask.js';
-import { lowSameLen } from '../util/ruleName.js';
+import { seenText, capMarkRuns } from './layout.js';
+import { tagIndexOf, tagIndexOfAsync, mergeTagIndexes, needleIndexOf, needleIndexOfAsync, needleForm, needleAccept, matchLow, tagKeyLength, TAG_KEY_MAX } from './textMask.js';
 import * as R from './db.js';
 
 /**
@@ -39,7 +38,8 @@ import * as R from './db.js';
  * 'Default string' · 기호가 낀 값은 그 판정이 이미 자리표시로 잡는 변형이다(4회차 반증 B-2 · C-2: 그런 값이 진짜 태그가 되어 'spare default string unit' 이 지워졌다).
  */
 const NON_ASCII_WORD = /(?![\u0000-\u007f])[\p{L}\p{N}]/u;
-const NON_ASCII = { test: (t) => NON_ASCII_WORD.test(t.normalize('NFKC')) };
+// 53회차 R53L-2: NFKC 도 결합 문자 연속의 정렬이 길이 제곱이다 — 눈과 같은 상한(`layout.js capMarkRuns`)을 먼저.
+const NON_ASCII = { test: (t) => NON_ASCII_WORD.test(capMarkRuns(t).normalize('NFKC')) };
 // 판정은 글자만으로 정해진다 — 같은 태그를 다시 판정하지 않는다(태그 2만여 개 · 약 10ms 실측 — 4회차 점검 성능). 상한을 넘으면 통째로 비운다.
 const TAG_OK = new Map(); const TAG_OK_MAX = 200_000; const TAG_OK_KEY_MAX = 64;
 export const usableTag = (t) => {
@@ -566,7 +566,7 @@ async function buildIndex(gen, hosts, tags) {
  */
 export function hostIndexOf(hosts) {
   const addrSet = new Set(); const variants = [];
-  for (const h of hosts || []) for (const v of hostVariants(h)) { addrSet.add(v.toLowerCase()); variants.push(v); }
+  for (const h of hosts || []) for (const v of hostVariants(h)) { addrSet.add(matchLow(v)); variants.push(v); }   // 주소 통째 판정의 꼴(53회차 — 라우트 hostEq 와 같은 matchLow)
   return { addrSet, hostIdx: needleIndexOf(variants, HOST_NEEDLE) };
 }
 /**
@@ -578,7 +578,7 @@ export async function hostIndexOfAsync(hosts, pause) {
   const addrSet = new Set(); const variants = [];
   let i = 0;
   for (const h of hosts || []) {
-    for (const v of hostVariants(h)) { addrSet.add(v.toLowerCase()); variants.push(v); }
+    for (const v of hostVariants(h)) { addrSet.add(matchLow(v)); variants.push(v); }
     if ((++i & 511) === 0) await pause();
   }
   return { addrSet, hostIdx: await needleIndexOfAsync(variants, HOST_NEEDLE, pause) };
@@ -595,10 +595,10 @@ export async function hostIndexOfAsync(hosts, pause) {
 export async function scopedSerialHostHit(texts, servers, pause = null, stats = null) {
   const probes = (texts || []).map((x) => seenText(String(x ?? ''))).filter(Boolean);   // `textMaskOf(...).hasHost` 와 같은 눈(51회차 — 허용 목록 밖 글자는 공백)
   if (!probes.length) return false;
-  const eq = new Set(probes.map((p) => p.trim().toLowerCase()));
+  const eq = new Set(probes.map((p) => matchLow(p.trim())));   // 판정용 접기(53회차 R53S-1) — 라우트 hostEq · addrSet 과 같은 꼴
   let eqMax = 0; for (const e of eq) if (e.length > eqMax) eqMax = e.length;
-  // 글의 부분 문자열 표: needleForm 꼴(글자마다 소문자 · 길이 같음) → [글 번호, 시작, 끝, …]
-  const lows = probes.map((p) => lowSameLen(p));
+  // 글의 부분 문자열 표: needleForm 꼴(판정용 접기 · 글자마다 소문자 · 길이 같음) → [글 번호, 시작, 끝, …]
+  const lows = probes.map((p) => matchLow(p));
   const accepts = lows.map((l) => needleAccept(l));
   const subs = new Map(); let maxLen = 0;
   lows.forEach((low, gi) => {
@@ -616,7 +616,7 @@ export async function scopedSerialHostHit(texts, servers, pause = null, stats = 
     const h = hostOfServer(s);
     if (h) {
       for (const v of hostVariants(h)) {
-        if (v.length <= eqMax && eq.has(v.toLowerCase())) return done(true);   // toLowerCase 는 줄지 않는다 — 더 긴 변형은 같을 수 없다
+        if (v.length <= eqMax && eq.has(matchLow(v))) return done(true);   // matchLow 는 길이를 바꾸지 않는다 — 더 긴 변형은 같을 수 없다
         const t = v.trim();
         if (t.length > maxLen || t.length < HOST_NEEDLE.min) continue;   // 글보다 긴 주소는 들 수 없다 — 소문자로 만들지도 않는다
         looked += 1;

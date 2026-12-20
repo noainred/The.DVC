@@ -154,7 +154,7 @@ test('관찰: 시리얼 기록을 열 때 못 채웠으면 가림 재료를 읽�
   db.exec('DROP TRIGGER seen_fail');
   const got = await R.corpSerials('kr');
   assert.ok(got.includes('sn12345678') && got.includes('1234'), '읽을 때 다시 채웠다');
-  assert.equal(db.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, 5);   // 2026-11-27: 비교 키가 폭에 무관해져 2 · 9회차 R9C-2: 보이지 않는 글자도 지워 3 · 51회차: 글자 허용 목록 눈(seenText)으로 4 · 52회차: 블록 통째 · NFC · 결합 문자 지움 5 — 상수와 비교하면 상수를 되돌린 변이도 통과한다(7회차 F2 ⑥)
+  assert.equal(db.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, 6);   // 2026-11-27: 비교 키가 폭에 무관해져 2 · 9회차 R9C-2: 보이지 않는 글자도 지워 3 · 51회차: 글자 허용 목록 눈(seenText)으로 4 · 52회차: 블록 통째 · NFC · 결합 문자 지움 5 · 53회차: NFC 앞 결합 문자 연속 30자 상한 6 — 상수와 비교하면 상수를 되돌린 변이도 통과한다(7회차 F2 ⑥)
 });
 
 test.after(() => R._closeForTest());

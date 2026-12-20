@@ -82,7 +82,8 @@ test('재설계 ①: 허용 목록 판정(`unshownCp` · `UNSHOWN`) = 독립 표
   //   (52회차 정정: 가나 U+3095 · U+309B · U+30A0 · 호환 한자 U+F9EA 는 컨테이너 대체 글꼴이 비워 그린 것 — 허용 목록 안이다)
   for (const cp of [0x2800, 0x1d159, 0x16fe4, 0xfffc, 0x16910, 0x13441, 0x13442, 0x3099, 0xfad7, 0x2f800, 0x1d9ff, 0xe000, 0x1f600, 0xfe0f, 0x3ad00, 0x301, 0x660, 0x701, 0x702])
     assert.ok(L.unshownCp(cp), hex(cp));
-  for (const d of A.DOT_LIKE) assert.ok(!L.unshownCp(d.codePointAt(0)), `점 닮은 글자 ${hex(d.codePointAt(0))} 는 허용 목록 안(집계 · 미리 채우기가 점으로 본다)`);
+  // 53회차: 손 목록 `DOT_LIKE` 는 규칙(`altSep`)으로 바뀌었다 — 옛 목록의 글자는 허용 목록 안이고 여전히 구분자다
+  for (const d of ['\u00B7', '\u2024', '\u2027', '\u2219', '\u22C5', '\u3002', '\u30FB', '\uFE52', '\uFF61', '\uFF65', '\u2E31', '\u2E33', '\uA4F8', '\u06F0']) assert.ok(!L.unshownCp(d.codePointAt(0)) && A.altSep(d), `점 닮은 글자 ${hex(d.codePointAt(0))} 는 허용 목록 안(집계 · 미리 채우기가 구분자로 본다)`);
   for (const ch of ['A', 'z', '0', '가', '힣', 'ㄱ', '中', 'ア', 'あ', 'é', 'Ж', 'Ω', 'ἀ', '—', '·', '…', '①', '℃', '㎾', '→', '★', '✓', '㈜', '¥', '€', 'ｱ', 'ゞ', '龍', '⽇', 'ㄅ'])
     assert.ok(!L.unshownCp(ch.codePointAt(0)), `${ch} ${hex(ch.codePointAt(0))}`);
   // 가림 사영은 그 전에 기록된 재료(허용 목록 밖 글자가 낀 태그 — 51회차 전 `cleanTag` 가 남긴 꼴 · 시리얼 기록)도 그 글자를 구분자로 본다

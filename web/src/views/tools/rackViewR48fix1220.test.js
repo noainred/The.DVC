@@ -40,7 +40,9 @@ describe('48회차 R48S-1: 놓기 창의 기본 표시 이름', () => {
   it('주소 · 태그가 아닌 이름은 원문 그대로 채운다(정리는 서버가)', () => {
     expect(V.defaultLabelOf({ name: 'kr-esx-01\u200b', serviceTag: 'X' })).toBe('kr-esx-01\u200b');
     expect(V.defaultLabelOf({ name: 'ad01.dc1' })).toBe('ad01.dc1');
-    expect(V.defaultLabelOf({ name: 'ABC-1234', serviceTag: 'ABC1234' })).toBe('ABC-1234');   // 구분자가 다르면 이름(예전과 같다)
+    // 53회차: 태그 대조는 글자 · 숫자만 남긴 키로 — 서버 태그 가림(구분자를 건너 맞춘다 · `textMask.js projOf`)이 이 이름을 시리얼을 가리는 판본에서 '•••' 로 가린다(48회차 '구분자가 다르면 이름' 을 바꿈)
+    expect(V.defaultLabelOf({ name: 'ABC-1234', serviceTag: 'ABC1234' })).toBe('');
+    expect(V.defaultLabelOf({ name: 'ABC-12345', serviceTag: 'ABC1234' })).toBe('ABC-12345');
     expect(V.defaultLabelOf({ name: '10.20 .30.71' })).toBe('');   // 49회차 R49S-1: 공백을 뺀 눈으로 본다 — 띄어 적은 주소도 채우지 않는다(48회차에는 '알려진 한계' 로 채웠다)
   });
 });
@@ -71,7 +73,7 @@ describe('48회차 R48W-1: 랙 종류 창 — 누른 단추만 …중', () => {
   it('배선: 두 단추는 act 로 누른 단추를 기억하고 글은 typeButtonText · 몸통은 rackView.js typesActions · 글을 직접 쓰지 않는다', () => {
     const body = strip(src.slice(src.indexOf('export function TypesModal('), src.indexOf('function VersionsModal(')));
     expect(body).toMatch(/const \[acting, setActing\] = useState\(null\);/);
-    expect(body).toMatch(/const locked = typesLocked\(busy, acting\);/);
+    expect(body).toMatch(/const locked = typesLocked\(busy \|\| staleLocked, acting\);/);   // 53회차 R53W-1: 쓰기 뒤 목록을 못 그렸으면 잠금
     expect(body).toMatch(/const \{ act, add: addAs \} = typesActions\(\{ setActing, setName \}\);/);
     expect(body).toMatch(/const add = \(\) => addAs\(name, \(sent\) => onAdd\(sent, h\)\);/);
     expect(body).toMatch(/lockedButtonProps\(locked, \(\) => act\(\{ kind: 'remove', id: t\.id \}, \(\) => onRemove\(t\.id\)\), btn\)\}>\{typeButtonText\('remove', \{ busy, acting, id: t\.id \}\)\}/);

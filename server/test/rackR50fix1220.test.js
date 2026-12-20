@@ -44,7 +44,9 @@ registry.importServers([
 const op = (body) => call('POST /tools/rack/op', { user: ADMIN, body });
 
 // ── 셈 기준(altIp.js 머리말)을 그대로 옮긴 느린 판정 — 모든 구간 [i, j) 를 훑는다 ──
-const DOTSET = new Set(['.', ...A.DOT_LIKE]);
+// 53회차 R53S-2: 손 목록(`DOT_LIKE`)이 규칙 `altSep`(ASCII 숫자 · 영문자 · 공백이 아닌 한 글자 — 점 포함)으로 바뀌었다 — 느린 판정은 구간을 모두 훑는 구조를 그대로 두고 구분자 판정만 그 규칙으로
+//   (규칙 자체는 `rackR53fix1220` 이 전 BMP 로 정의와 대조한다).
+const DOTSET = { has: (ch) => A.altSep(ch) };
 const isD = (ch) => ch >= '0' && ch <= '9';
 function slowQuad(c) {
   for (let i = 0; i < c.length; i += 1) {

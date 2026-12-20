@@ -25,7 +25,7 @@
  */
 import { lowSameLen, TAG_MASK_MIN } from '../util/ruleName.js';
 import { isKeySep } from '../insights/serialKey.js';
-import { unshownCp } from './layout.js';
+import { unshownCp, foldCode, matchFold } from './layout.js';
 
 // 50회차 R50S-2(재현): 빈 글리프 글자는 눈에 공백인데 구분자가 아니어서 'bmc SVQ<U+2800>0005' 가 범위 계정에 그대로 나갔다(ASCII 공백 꼴은 가린다) — 사영에서 구분자로 본다.
 // 51회차 재설계: 손으로 고른 빈 글리프 목록 대신 **글자 허용 목록 밖 글자 전부**(`layout.js unshownCp` — 정리 · 눈 · 시리얼 키와 같은 판정)를 구분자로 본다 —
@@ -49,12 +49,17 @@ const joins = (edge, nb) => { const k = charKind(nb); if (k === 0) return false;
 const hostJoins = (edge, nb) => nb === '_' || nb === '-' || joins(edge, nb);
 
 /** 글 → 구분자를 뺀 사영(글자마다 소문자 — 길이가 달라지는 글자는 그대로)과 사영 글자마다의 원문 위치. 태그 색인의 키도 **같은 함수**로 만든다. */
+// 53회차 R53S-1: 사영 글자는 판정용 접기(`layout.js foldCode` — 'É' → 'E')를 거친다 — 태그 키도 같은 함수라 결합 문자를 붙여 합쳐진 태그('SVQ000É')가 키 'svq000e' 에 맞는다.
 function projOf(text) {
   let proj = ''; const pos = [];
   for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
+    let ch = text[i];
+    const c0 = ch.charCodeAt(0);
+    if (c0 >= 0x7f) {
+      const cp = text.codePointAt(i); if (unshownCp(cp)) { if (cp > 0xffff) i += 1; continue; }   // 허용 목록 밖(51회차) — 쌍이면 두 칸을 건넌다
+      const f = foldCode(c0); if (f !== c0) ch = String.fromCharCode(f);
+    }
     if (isSep(ch)) continue;
-    if (ch.charCodeAt(0) >= 0x7f) { const cp = text.codePointAt(i); if (unshownCp(cp)) { if (cp > 0xffff) i += 1; continue; } }   // 허용 목록 밖(51회차) — 쌍이면 두 칸을 건넌다
     const l = ch.toLowerCase();
     proj += l.length === 1 ? l : ch; pos.push(i);
   }
@@ -248,25 +253,30 @@ export async function needleIndexOfAsync(strings, { min = 1, max = 255 } = {}, p
  * 글자 속 목록 항목을 `repl` 로(대소문자 무시). 겹치는 항목은 구간을 합쳐 한 번에 바꾼다(앞 항목이 뒤 항목의 앞부분만 먹어 꼬리가 남지 않게).
  * 점 · 콜론이 든 `NEEDLE_FREE_MIN` 자 이상 항목(FQDN · IP)은 글 속 어디든, 그 밖은 호스트 이름 낱말 통째일 때만(머리말 '경계 규칙').
  */
-/** 주소 찾기의 경계 규칙(머리말) — `replaceNeedles` 와 범위 관리자 시리얼 칸 검사(`rack/material.js scopedSerialHostHit`)가 같은 함수를 쓴다. `low` = `lowSameLen(글)`. */
+/** 주소 찾기의 경계 규칙(머리말) — `replaceNeedles` 와 범위 관리자 시리얼 칸 검사(`rack/material.js scopedSerialHostHit`)가 같은 함수를 쓴다. `low` = `matchLow(글)`. */
 export const needleAccept = (low) => (a, b) => {
   if (b - a >= NEEDLE_FREE_MIN) { for (let i = a; i < b; i += 1) if (low[i] === '.' || low[i] === ':') return true; }
   return !hostJoins(low[a], low[a - 1]) && !hostJoins(low[b - 1], low[b]);
 };
-/** 주소 찾기 집합에 넣는 꼴 — `needleIndexOf` 의 항목과 같다(앞뒤 공백 · 글자마다 소문자). */
-export const needleForm = (v) => lowSameLen(String(v ?? '').trim());
+/**
+ * 주소 판정의 글 꼴 — 판정용 접기(`layout.js matchFold` — 53회차 R53S-1: 'example'+U+0301 이 눈에서 'examplé' 로 합쳐져 바늘에 맞지 않았다) 뒤 글자마다 소문자 · 같은 길이.
+ * 글 · 바늘 · 주소 집합(`material.js` addrSet · 라우트 `hostEq`)이 모두 이 하나로 본다.
+ */
+export const matchLow = (s) => lowSameLen(matchFold(String(s ?? '')));
+/** 주소 찾기 집합에 넣는 꼴 — `needleIndexOf` 의 항목과 같다(앞뒤 공백 · `matchLow`). */
+export const needleForm = (v) => matchLow(String(v ?? '').trim());
 /**
  * 글 속에 목록 항목이 **하나라도 맞는가**(경계 규칙 같음) — `replaceNeedles(...) !== text` 로 보면 맞은 구간의 원문이 바꿀 글(`repl`)과 같을 때 '없음' 이 됐다
  * (10회차 P10-5: 등록 주소가 '(주소 가림)' 글 그대로면 세대 색인 판정과 범위 판정이 갈렸다). 판정에는 이것을 쓴다.
  */
 export function needleHit(text, index) {
   if (typeof text !== 'string' || !text || !index || !index.set.size) return false;
-  const low = lowSameLen(text);
+  const low = matchLow(text);
   return matchSpans(low, [index], needleAccept(low)).length > 0;
 }
 export function replaceNeedles(text, index, repl) {
   if (typeof text !== 'string' || !text || !index || !index.set.size) return text;
-  const low = lowSameLen(text);   // 글자마다 같은 길이 — 색인이 원문과 어긋나지 않는다
+  const low = matchLow(text);   // 글자마다 같은 길이 — 색인이 원문과 어긋나지 않는다(맞은 구간은 원문에서 바꾼다)
   const accept = needleAccept(low);
   const spans = matchSpans(low, [index], accept);
   if (!spans.length) return text;

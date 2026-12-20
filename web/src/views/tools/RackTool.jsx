@@ -21,7 +21,7 @@ import {
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText,
-  typesLocked, typesActions, pendingRun, latestLoader, restoreFailNotice, versionsReloadDue, versionsListLoad,
+  typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, restoreFailNotice, versionsReloadDue, versionsListLoad,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -395,13 +395,13 @@ export function NameModal({ title, init = '', extra = null, onClose, onSave, onR
   );
 }
 
-export function TypesModal({ types, onClose, onAdd, onRemove, busy, error }) {
+export function TypesModal({ types, onClose, onAdd, onRemove, busy, error, stale = null, staleLocked = false, onRetry }) {
   const [name, setName] = useState(''); const [h, setH] = useState('42');
   // 48회차 R48W-1: 이 창이 누른 단추 — 가는 동안 그 단추만 '…중'(`rackView.js typeButtonText`) · 끝나면(취소 · 실패 포함) 지운다.
   // 49회차 R49W-1 · R49W-2: '가는 동안' 은 동작 하나 전부(요청 + 목록 다시 읽기 — onAdd · onRemove 가 다시 읽기까지 기다린다)이고 그동안 창의 단추는 모두 잠근다(`typesLocked`) ·
   //   끝은 그 동작의 표식만 지운다(`clearActing`) · 이름 칸은 보낸 이름 그대로일 때만 비운다(`nameAfterAdd`).
   const [acting, setActing] = useState(null);
-  const locked = typesLocked(busy, acting);
+  const locked = typesLocked(busy || staleLocked, acting);   // 53회차: 내 쓰기 뒤 목록을 아직 못 그렸으면 잠근다(문구는 '…기다리는 중' 이 아니다 — 띠가 사유를 말한다)
   const { act, add: addAs } = typesActions({ setActing, setName });   // 몸통은 rackView.js(행동 시험)
   const add = () => addAs(name, (sent) => onAdd(sent, h));
   // 31회차 R31W-1 → 32회차 R32W-3: 지운 줄의 단추가 사라져 초점이 빠지면 이름 칸으로 — 예전엔 지운 뒤 **조건 없이** 이름 칸으로 옮겨 그 사이 사용자가 옮긴 초점을 빼앗았다.
@@ -411,6 +411,8 @@ export function TypesModal({ types, onClose, onAdd, onRemove, busy, error }) {
   return (
     <Modal title="랙 종류(전 법인 공용)" onClose={onClose} width={520}>
       <div data-focus-rescue="rk-type-name" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+        {/* 53회차 R53W-1: 목록 다시 읽기 실패는 창 안에서 알린다(본문의 띠는 창의 덮개 아래라 읽을 수 없었다) — 내 쓰기 뒤 목록을 아직 못 받았으면 잠금(staleLocked) */}
+        {stale ? <StaleBanner what="목록을" error={stale} locked={staleLocked} onRetry={onRetry} /> : null}
         <STable wrap style={{ width: '100%', fontSize: 12 }}>
           <thead><tr><th style={{ textAlign: 'left' }}>이름</th><th style={{ textAlign: 'right' }}>높이</th><th data-nosort="1" /></tr></thead>
           <tbody>{types.map((t) => (
@@ -627,6 +629,8 @@ export default function RackTool() {
   const [verSignal, setVerSignal] = useState({ corp: null, n: 0 });
   // 50회차 R50W-1: 랙 종류 동작(요청 + 목록 다시 읽기)이 가는 수 — 창이 아니라 여기서 센다(동작 중 닫았다 다시 연 창도 끝날 때까지 잠긴다 · rackView.js pendingRun).
   const [typesPending, setTypesPending] = useState(0);
+  const [typesNeed, setTypesNeed] = useState(0);   // 53회차: 랙 종류 쓰기 뒤 다시 읽기의 번호(그보다 앞 읽기의 목록이면 창을 잠근다)
+  const [treeSeq, setTreeSeq] = useState(0); const treeSeqRef = useRef(0);   // 화면 목록을 그린 읽기의 번호(latestLoader 가 넘긴다)
   const typesRun = useMemo(() => pendingRun(setTypesPending), []);
   // 쓰기 추적표 — 이 화면에서 원장으로 가는 쓰기는 모두 이것을 지난다(run · 판 되돌리기 — rackView.js writeTracker · 47회차 R47W-1 구조 재설계).
   //   두 고치기 창의 잠금은 이 표와 화면 자료의 읽은 순번(readAt)으로 한 번 판정한다(`editOpenBlocked` — 45회차 `valsPending` · 46회차 `busyRoom` 을 대신한다).
@@ -669,7 +673,9 @@ export default function RackTool() {
   const editLock = editOpenBlocked(view, writes);
 
   // 늦게 온 이전 응답은 버리고 가장 새 읽기를 기다린다(51회차 R51W-2 — 랙 종류 동작 잠금이 그 쓰기를 담은 목록이 올 때까지 · rackView.js latestLoader).
-  const loadTree = useMemo(() => latestLoader(() => fetchJson('/tools/rack'), { ok: (t) => { setTree(t); setTreeErr(null); }, fail: (e) => setTreeErr(e) }), []);
+  const loadTree = useMemo(() => latestLoader(() => fetchJson('/tools/rack'), { ok: (t, my) => { treeSeqRef.current = my; setTreeSeq(my); setTree(t); setTreeErr(null); }, fail: (e) => setTreeErr(e) }), []);
+  // 53회차 R53W-1: 랙 종류 동작 뒤 다시 읽기가 실패하면 창의 목록은 쓰기 전 것일 수 있다 — 그 읽기 번호(typesNeed) 이상을 그릴 때까지 창을 잠그고 창 안에 실패 띠를 둔다(rackView.js typesListStale).
+  const reloadAfterTypes = useMemo(() => typesReloadHold(loadTree, () => treeSeqRef.current, setTypesNeed), [loadTree]);
 
   const loadRoom = useCallback(async (id) => {
     const rq = roomReq.current;
@@ -1139,8 +1145,9 @@ export default function RackTool() {
       {modal?.kind === 'census' ? <RackMaskCensus onClose={() => setModal(null)} /> : null}
       {modal?.kind === 'types' ? (
         <TypesModal types={types} busy={busy || typesPending > 0} error={modalErr} onClose={closeModal}
-          onAdd={(name, heightU) => typesRun(async () => { const r = await run({ op: 'type.add', name, heightU }, { okText: '랙 종류를 추가했습니다.', closeModal: false }); if (r) await loadTree(); return !!r; })}
-          onRemove={(id) => { if (!window.confirm(`랙 종류 ‘${types.find((t) => t.id === id)?.name || ''}’ 을(를) 지울까요?`)) return false; return typesRun(async () => { const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }); }} />
+          stale={treeErr} staleLocked={typesListStale(typesNeed, treeSeq)} onRetry={() => { loadTree(); }}
+          onAdd={(name, heightU) => typesRun(async () => { const r = await run({ op: 'type.add', name, heightU }, { okText: '랙 종류를 추가했습니다.', closeModal: false }); if (r) await reloadAfterTypes(); return !!r; })}
+          onRemove={(id) => { if (!window.confirm(`랙 종류 ‘${types.find((t) => t.id === id)?.name || ''}’ 을(를) 지울까요?`)) return false; return typesRun(async () => { const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await reloadAfterTypes(); return !!r; }); }} />
       ) : null}
     </div>
   );

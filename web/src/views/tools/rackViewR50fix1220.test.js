@@ -1,6 +1,6 @@
 // 랙 실장도 — 2026-12-20 50회차(49회차 수정분 반증) 수정의 화면 몫.
 //   R50S-1 미리 채우기 눈이 빈 글리프 U+1D159 · U+16FE4 를 보지 않아 등록부 이름 '10.20<U+1D159>.30.71' 이 그대로 채워졌다(11-26 부터) — 서버 정리가 공백으로 저장하는 글자 전부를 뺀다 ·
-//   R50S-3 점 닮은 글자('。' · '․' · '·' …)로 적은 IPv4 도 점으로 본다(서버 가림 집계 `rack/altIp.js DOT_LIKE` 와 같은 목록) ·
+//   R50S-3 점 닮은 글자('。' · '․' · '·' …)로 적은 IPv4 도 점으로 본다(서버 가림 집계 `rack/altIp.js` 와 같은 구분자 — 53회차부터 손 목록 대신 규칙 `altSep` · `v4Flat`) ·
 //   R50W-1 랙 종류 동작 중 창을 닫았다 다시 열면 목록 다시 읽기 동안 새 창의 단추가 풀렸다(49회차 고침은 같은 창만 덮었다) — 부모가 센다(`pendingRun`) ·
 //   R50W-2 되돌리기 대조 번호를 목록의 latestId 로 보내 되돌리기 신호로 목록만 다시 읽은 뒤 옛 미리 보기로 누른 되돌리기가 대조를 통과했다(49회차 R49W-3 ② 의 회귀) —
 //     서버가 미리 보기와 같은 시점에 싣는 `restoreBase` 를 보낸다. 서버 몫은 rackR50fix1220.
@@ -17,13 +17,14 @@ const src = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(i
 const gate = () => { let open; let fail; const p = new Promise((r, j) => { open = r; fail = j; }); return { p, open, fail }; };
 /** useState 세터 흉내 — 함수면 지금 값에 적용(React 의 함수 갱신과 같다). */
 const cell = (v0) => { const c = { v: v0, set: (f) => { c.v = typeof f === 'function' ? f(c.v) : f; } }; return c; };
-const charsOf = (re) => { const one = new RegExp(re.source, 'u'); const out = []; for (let cp = 0; cp <= 0x10ffff; cp += 1) { const ch = String.fromCodePoint(cp); if (one.test(ch)) out.push(ch); } return out; };
+/** 52회차까지의 손 목록(`DOT_LIKE` · `LABEL_DOTS`) — 53회차부터 규칙(`altSep` · `v4Flat`)이 대신한다. 옛 목록의 글자는 여전히 구분자여야 한다. */
+const OLD_DOT_LIKE = ['\u00B7', '\u2024', '\u2027', '\u2219', '\u22C5', '\u3002', '\u30FB', '\uFE52', '\uFF61', '\uFF65', '\u2E31', '\u2E33', '\uA4F8', '\u06F0'];
 
 describe('R50S-1 · R50S-3 미리 채우기 — 서버 정리 · 집계와 같은 눈', () => {
   it('빼는 글자 = JS 공백류 + 서버 빈 글리프 집합 · 점으로 보는 글자 = 서버 점 닮은 글자 목록(같은 목록)', () => {
     // 51회차 재설계: 빈 글리프 3자 목록 → 서버 글자 허용 목록 밖 글자 전부(`layout.js unshownCp` — 전 코드 포인트 대조는 rackViewR51fix1220)
     for (const ch of ['\u2800', '\u{1D159}', '\u{16FE4}', '\uFFFC', '\u{16910}']) expect(new RegExp(V.LABEL_BLANKS.source, 'u').test(ch)).toBe(true);
-    expect(charsOf(V.LABEL_DOTS).sort()).toEqual([...A.DOT_LIKE].sort());
+    for (const d of OLD_DOT_LIKE) { expect(A.altSep(d), d).toBe(true); expect(V.v4Flat(`10${d}20${d}30${d}71`), d).toBe('10.20.30.71'); }
   });
   it('서버 정리가 공백으로 저장하는 글자(전 글자)로 띄운 IPv4 는 채우지 않는다 — 원문 꼴도 · 저장된 꼴도', () => {
     let spaced = 0;
@@ -45,7 +46,7 @@ describe('R50S-1 · R50S-3 미리 채우기 — 서버 정리 · 집계와 같�
     expect(spaced).toBeGreaterThan(1000);   // White_Space 25 + 허용 목록 밖 글자(51회차)
   });
   it('점 닮은 글자로 적은 IPv4(포트 포함)는 채우지 않는다 · 점 닮은 글자가 든 이름 · 세 마디는 그대로', () => {
-    for (const d of A.DOT_LIKE) {
+    for (const d of OLD_DOT_LIKE) {
       const hex = `U+${d.codePointAt(0).toString(16)}`;
       expect(V.defaultLabelOf({ name: `10${d}20${d}30${d}71` }), hex).toBe('');
       expect(V.defaultLabelOf({ name: `10.20${d}30.71:443` }), hex).toBe('');
@@ -91,7 +92,7 @@ describe('R50W-1 랙 종류 동작 — 부모가 센다(다시 연 창도 끝날
     expect(src).toMatch(/const \[typesPending, setTypesPending\] = useState\(0\);/);
     expect(src).toMatch(/const typesRun = useMemo\(\(\) => pendingRun\(setTypesPending\), \[\]\);/);
     expect(src).toMatch(/<TypesModal types=\{types\} busy=\{busy \|\| typesPending > 0\}/);
-    expect(src).toMatch(/onAdd=\{\(name, heightU\) => typesRun\(async \(\) => \{ const r = await run\(\{ op: 'type\.add'[^}]*\}[^}]*\}\); if \(r\) await loadTree\(\); return !!r; \}\)\}/);
+    expect(src).toMatch(/onAdd=\{\(name, heightU\) => typesRun\(async \(\) => \{ const r = await run\(\{ op: 'type\.add'[^}]*\}[^}]*\}\); if \(r\) await reloadAfterTypes\(\); return !!r; \}\)\}/);   // 53회차 R53W-1: 다시 읽기는 잠금 도우미(typesReloadHold)로
     expect(src).toMatch(/onRemove=\{\(id\) => \{ if \(!window\.confirm\(.*?\)\) return false; return typesRun\(async \(\) => \{ const r = await run\(\{ op: 'type\.remove', id \}/);
     expect(src.match(/typesRun\(/g)).toHaveLength(2);
   });

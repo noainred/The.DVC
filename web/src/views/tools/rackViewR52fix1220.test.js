@@ -24,7 +24,8 @@ describe('웹 눈 = 서버 눈(52회차 — NFC · 결합 문자 · 탭)', () =>
       expect(V.serialSearchKey(x), JSON.stringify(x)).toBe(S.serialKeyOf(x));
       expect(V.serialFold(x), JSON.stringify(x)).toBe(S.seenText(x).toLowerCase());
     }
-    expect([...V.LABEL_DOTS.source.matchAll(/\\u([0-9A-F]{4})/g)].map((m) => String.fromCharCode(parseInt(m[1], 16))).sort()).toEqual([...A.DOT_LIKE].sort());
+    // 53회차: 손 목록(`LABEL_DOTS` · `DOT_LIKE`) 대신 규칙 — 옛 목록 글자는 둘 다 구분자로 본다(전 BMP 대조는 rackViewR53fix1220)
+    for (const d of ['\u00B7', '\u2024', '\u2027', '\u2219', '\u22C5', '\u3002', '\u30FB', '\uFE52', '\uFF61', '\uFF65', '\u2E31', '\u2E33', '\uA4F8', '\u06F0']) { expect(A.altSep(d), d).toBe(true); expect(V.v4Flat(`10${d}20${d}30${d}71`), d).toBe('10.20.30.71'); }
   });
 });
 

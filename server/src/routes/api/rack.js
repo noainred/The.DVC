@@ -31,7 +31,7 @@ import { loadRegistry as loadIdracRegistry } from '../../idrac/registry.js';
 import { unreadableNote } from '../../util/registryCore.js';
 import { hwSummaryOf, mgmtHostOf } from '../../idrac/hwSummary.js';
 import { partHealthRollup } from '../../idrac/invView.js';
-import { cleanText, cleanPlaceInput, cleanRackInput, intIn, rackTotals, serialKeyOf, seenText, serialAddressLike, serverCorpOf, LIMITS, KIND_LABEL } from '../../rack/layout.js';
+import { cleanText, cleanPlaceInput, cleanRackInput, intIn, rackTotals, serialKeyOf, seenText, matchFold, serialAddressLike, serverCorpOf, LIMITS, KIND_LABEL } from '../../rack/layout.js';
 import { altIpLike } from '../../rack/altIp.js';   // 가림 집계의 '구분자를 바꾼 IPv4' 판정(50회차 R50L-1 재설계)
 import { projectSite, projectRoom, projectType, projectRack, projectPlace, projectLink, projectDiff } from '../../rack/project.js';
 import * as R from '../../rack/db.js';
@@ -40,7 +40,7 @@ import { acquireExport } from '../../util/exportBusy.js';
 import { abortWhenClientGone } from '../../util/clientGone.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
-import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
+import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, matchLow, charKind } from '../../rack/textMask.js';
 import { cleanTag, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSetsAsync, materialSetsOf, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
 import { renderRoomXlsx } from '../../rack/roomXlsx.js';   // 엑셀은 워커에서(26회차 R26L-1)
 import { isIPv6 } from 'node:net';
@@ -257,8 +257,10 @@ function hasIpv6(w) {
 function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
   if (admin) return PLAIN_MASK;
   const { addrSet, hostIdx } = ix;
-  const hostEq = (v) => !!v && addrSet.has(v.trim().toLowerCase());
-  const match = (v) => typeof v === 'string' && !!v.trim() && (hostEq(v) || hasIpv4(v.trim()) || hasIpv6(v.trim()));
+  // 53회차 R53S-1(재현 · 52회차 NFC 가 만든 것): 판정은 눈 글을 **판정용 접기**(`layout.js matchFold` — 'é' → 'e' · 같은 길이)로 본 글에서, 바꾸기는 눈 글에서 한다.
+  //   주소 통째 · IPv4 · IPv6 · MAC 판정(아래 `f` 로 시작하는 인자)은 접은 글을, 바늘 · 태그 찾기(`replaceNeedles` · `needleHit` · `stripTags`)는 안에서 같은 접기를 쓴다.
+  const hostEq = (v) => !!v && addrSet.has(matchLow(v.trim()));
+  const match = (v) => { if (typeof v !== 'string' || !v.trim()) return false; const f = matchFold(v).trim(); return hostEq(f) || hasIpv4(f) || hasIpv6(f); };
   // corpIdx = 법인 하나의 색인 또는 여러 법인의 색인 배열(13회차 L13-1 — 법인마다 캐시한 색인을 그대로 · `stripTags` 는 색인 여럿을 한 번에 훑는다)
   const tagIdxs = showSerial ? [] : [ix.fleetTagIdx, ...(Array.isArray(corpIdx) ? corpIdx : [corpIdx])].filter(Boolean);
   /**
@@ -267,32 +269,36 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
    *  · 낱말 안의 IPv4 꼴 · 엄격한 IPv6 리터럴 — 문장 부호 · 다른 글자와 붙은 주소('[BMC]10.20.31.11' · 'https://[2001:db8::a]/ui' ·
    *    'net 2001:db8::a/64' · 'ip=fe80::1%eth0' · 'node.10.20.30.97')도 잡는다(3회차 점검 1 · 4).
    */
-  const ipWord = (w) => {
-    const core = wordCore(w);
-    if (hostEq(core) || hostEq(w)) return true;
-    return hasIpv4(w) || hasIpv6(w);
+  const ipWord = (fw) => {   // fw = 접은 낱말
+    const core = wordCore(fw);
+    if (hostEq(core) || hostEq(fw)) return true;
+    return hasIpv4(fw) || hasIpv6(fw);
   };
   /**
    * IP 낱말 하나를 토큰으로. 알맹이가 주소이고 뗀 것이 문장 부호뿐이면 부호는 남긴다('(10.9.8.201):' → '(masked-…):' — 같은 주소는 어느 글에서나 같은 토큰).
    * 그 밖에는(주소가 알맹이 밖에 걸친 '[BMC]10.20.31.11' · 대괄호 + 포트) 낱말 통째를 토큰 하나로 — 주소 조각을 남기지 않는다.
    */
-  const maskWord = (w) => {
-    const { a, b, plain } = coreSpan(w);
-    const core = w.slice(a, b);
+  const maskWord = (w, fw) => {   // w = 눈 글의 낱말 · fw = 그 낱말을 접은 것(같은 길이 — 위치는 fw 로 정하고 남기는 부호는 w 에서)
+    const { a, b, plain } = coreSpan(fw);
+    const core = fw.slice(a, b);
     if (plain && core && (hostEq(core) || hasIpv4(core) || hasIpv6(core))) return w.slice(0, a) + textToken(core) + w.slice(b);
-    return textToken(w);
+    return textToken(fw);
   };
   // 순서: ① IP 리터럴 낱말을 **원문 낱말에서 먼저** 토큰으로 ② 그다음 등록 주소를 글 속에서 치환.
   //   반대면 등록 IP '10.20.30.4' 가 다른 IP '10.20.30.45' 의 앞부분만 가려 '(주소 가림)5' 가 남는다(3회차 점검 2).
   const addr = (s) => {
-    if (!/[\d:]/.test(s)) return replaceNeedles(s, hostIdx, HIDDEN_ADDR);   // 숫자 · 콜론이 없으면 IP 리터럴도 없다
+    const f = matchFold(s);   // 같은 길이(53회차) — 낱말 자리는 f 로 찾고 글자는 s 에서 자른다
+    if (!/[\d:]/.test(f)) return replaceNeedles(s, hostIdx, HIDDEN_ADDR);   // 숫자 · 콜론이 없으면 IP 리터럴도 없다
     // 낱말마다: IP 리터럴이면 토큰, 아니면 그 낱말 안의 등록 주소를 치환(토큰으로 바꾼 낱말은 다시 훑지 않는다 — 토큰의 16진 글자를 짧은 등록 주소가 건드리지 않게).
-    return s.split(/(\s+)/).map((w) => {
-      if (!w || /^\s/.test(w)) return w;
-      if (!/[\d:]/.test(w)) return replaceNeedles(w, hostIdx, HIDDEN_ADDR);
-      if (w.length > 300) return textToken(w.slice(0, 300));   // 이렇게 긴 낱말은 살피지 않고 통째로(숫자 · 콜론이 든 것만)
-      return ipWord(w) ? maskWord(w) : replaceNeedles(w, hostIdx, HIDDEN_ADDR);
-    }).join('');
+    let out = '';
+    for (const m of f.matchAll(/\s+|\S+/g)) {
+      const fw = m[0]; const w = s.slice(m.index, m.index + fw.length);
+      if (/^\s/.test(fw)) out += w;
+      else if (!/[\d:]/.test(fw)) out += replaceNeedles(w, hostIdx, HIDDEN_ADDR);
+      else if (fw.length > 300) out += textToken(fw.slice(0, 300));   // 이렇게 긴 낱말은 살피지 않고 통째로(숫자 · 콜론이 든 것만)
+      else out += ipWord(fw) ? maskWord(w, fw) : replaceNeedles(w, hostIdx, HIDDEN_ADDR);
+    }
+    return out;
   };
   // 그 행 · 그 장비의 시리얼(own)과 함대 · 법인 색인을 **한 번에** 훑는다(따로 훑으면 짧은 own 이 다른 장비의 긴 시리얼을 깨뜨려 꼬리가 남는다 — 3회차 점검 정확성 1).
   const tagsOut = (t, own) => (showSerial ? t : stripTags(t, own && own.length ? tagIndexOf(realTags(own)) : null, ...tagIdxs));
@@ -305,7 +311,7 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
     name: (s0, own) => {
       const s = seenText(s0);
       if (typeof s !== 'string' || !s) return s;
-      const one = s.trim();
+      const one = matchFold(s.trim());
       return !/\s/.test(one) && one.length <= 300 && ipWord(one) ? `${textToken(one)} (이름 가림)` : text(s, own);
     },
     row: (detail, own, action) => (!showSerial && own == null && /^place\./.test(String(action || '')) ? R.LEGACY_DETAIL_HIDDEN : text(detail, own || [])),
@@ -316,7 +322,7 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
       const s = seenText(s0);
       if (typeof s !== 'string' || !s) return '';
       if (serialAddressLike(s)) return '';
-      if (s.split(/\s+/).some((w) => w && (w.length > 300 || ipWord(w)))) return '';
+      if (matchFold(s).split(/\s+/).some((w) => w && (w.length > 300 || ipWord(w)))) return '';
       return needleHit(s, hostIdx) ? '' : s;   // 맞은 구간이 있는가로(10회차 P10-5 — 치환 결과 비교는 원문이 '(주소 가림)' 이면 '없음' 이 됐다)
     },
     /** 글 속에 등록 주소가 있는가(입력 검사용 — 시리얼 칸에 적힌 등록 주소를 저장 때 거절한다). */

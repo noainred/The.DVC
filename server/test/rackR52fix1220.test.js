@@ -60,7 +60,7 @@ test('규칙 ②: 허용 목록에 양방향 R · AL · AN 글자가 없다 — 
   }
   assert.ok(n > 44000 && n < 46000, `허용 글자 수 ${n}`);
   for (const cp of [0x660, 0x701, 0x702]) assert.ok(L.unshownCp(cp), `R52S-1 ${hex(cp)} 는 밖`);
-  for (const d of A.DOT_LIKE) assert.ok(!L.unshownCp(d.codePointAt(0)) && !inRtl(d.codePointAt(0)), `점 닮은 글자 ${hex(d.codePointAt(0))}`);
+  for (const d of ['\u00B7', '\u2024', '\u2027', '\u2219', '\u22C5', '\u3002', '\u30FB', '\uFE52', '\uFF61', '\uFF65', '\u2E31', '\u2E33', '\uA4F8', '\u06F0']) assert.ok(!L.unshownCp(d.codePointAt(0)) && !inRtl(d.codePointAt(0)) && A.altSep(d), `점 닮은 글자 ${hex(d.codePointAt(0))}(53회차 — 옛 손 목록 · 이제 규칙 altSep)`);
 });
 
 test('규칙 ① ③ ④: 블록 통째 · NFC 결과가 허용 목록 안 · 결합 문자는 합쳐지면 합친 글자 · 남으면 지움', () => {
@@ -175,9 +175,9 @@ test('R52S-1 · R52S-2 · R52W-1: 실제 라우트 — 새 입력은 눈과 같�
   assert.deepEqual(hit('10 20 30 40'), ['altIp']);
 });
 
-test('판 번호: 52회차 눈으로 키 · 색인을 다시 만든다(seenKeys · placeKeys 5)', async () => {
-  assert.equal(R.RACK_META_VERSIONS.seenKeys, 5); assert.equal(R.RACK_META_VERSIONS.placeKeys, 5);
+test('판 번호: 52회차 눈으로 키 · 색인을 다시 만든다(seenKeys · placeKeys 5 — 53회차에 6)', async () => {
+  assert.ok(R.RACK_META_VERSIONS.seenKeys >= 5 && R.RACK_META_VERSIONS.placeKeys >= 5, JSON.stringify(R.RACK_META_VERSIONS));   // 53회차 결합 문자 연속 상한으로 6(정확한 값은 rackR53fix1220)
   const d = await R.openRackDb();
-  assert.equal(d.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, 5);
-  assert.equal(d.prepare("SELECT v FROM rack_meta WHERE k = 'placeKeys'").get().v, 5);
+  assert.equal(d.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, R.RACK_META_VERSIONS.seenKeys);
+  assert.equal(d.prepare("SELECT v FROM rack_meta WHERE k = 'placeKeys'").get().v, R.RACK_META_VERSIONS.placeKeys);
 });

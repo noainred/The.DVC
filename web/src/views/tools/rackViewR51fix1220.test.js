@@ -104,8 +104,9 @@ describe('R51W-2 목록 읽기 — 밀린 읽기는 가장 새 읽기를 기다�
     expect(pending.v).toBe(0);
   });
   it('화면 배선: 목록 읽기는 latestLoader 하나 · 옛 순번 버리기(null) 짜임이 남지 않았다', () => {
-    expect(src).toMatch(/const loadTree = useMemo\(\(\) => latestLoader\(\(\) => fetchJson\('\/tools\/rack'\), \{ ok: \(t\) => \{ setTree\(t\); setTreeErr\(null\); \}, fail: \(e\) => setTreeErr\(e\) \}\), \[\]\);/);
-    expect(src).not.toMatch(/treeSeq/);
+    // 53회차 R53W-1: 그린 읽기의 번호(my)를 기억한다(랙 종류 창 잠금) — 버리기 판정은 여전히 latestLoader 하나
+    expect(src).toMatch(/const loadTree = useMemo\(\(\) => latestLoader\(\(\) => fetchJson\('\/tools\/rack'\), \{ ok: \(t, my\) => \{ treeSeqRef\.current = my; setTreeSeq\(my\); setTree\(t\); setTreeErr\(null\); \}, fail: \(e\) => setTreeErr\(e\) \}\), \[\]\);/);
+    expect(src).not.toMatch(/\+\+treeSeq|my !== treeSeq|my === treeSeq/);   // 옛 순번 버리기 짜임(1c01222c ~ 51회차 전)
   });
 });
 

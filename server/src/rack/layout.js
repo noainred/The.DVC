@@ -71,7 +71,7 @@ const CTRL_SPACE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
 //      (아스트랄 호환 한자 U+2F800~2FA1D 의 437자 → BMP 한자)는 그 한자로 보인다(`unshownCp` 는 눈을 거친 글에만 쓴다 — 사영 · 키 · 표).
 //   보이지 않는 글자(위 `CTRL`)는 지우고, 탭 · 줄바꿈류(`CTRL_SPACE`)는 정리 · 눈 모두 공백으로 본다(52회차 — 눈만 지우면 NFC 가 그 자리를 건너 합쳐 정리와 키가 갈린다).
 //   ⚠ 대가(타협 · rack.md 51 · 52회차): 이모지 · 그 밖의 문자 체계(아랍 · 히브리 · 태국 · 데바나가리 …) · 사용자 영역 · 아스트랄 한자(확장 B~)는 이름에서 공백이 된다.
-//   판정 함수(키 · 가림)를 바꾸면 `db.js RACK_META_VERSIONS` 를 올린다(52회차 5).
+//   판정 함수(키 · 가림)를 바꾸면 `db.js RACK_META_VERSIONS` 를 올린다(52회차 5 · 53회차 6 — 결합 문자 연속 상한).
 export const SHOWN_SRC = '\\u0020-\\u007E\\u00A0-\\u052F\\u1100-\\u11FF\\u1E00-\\u1FFF\\u2010-\\u2027\\u2030-\\u205E\\u2070-\\u209F\\u20A0-\\u20C0\\u2100-\\u218B\\u2190-\\u23FF'
   + '\\u2460-\\u27BF\\u2E80-\\u2FFF\\u3000-\\u31FF\\u3200-\\u4DBF\\u4E00-\\u9FFF\\uAC00-\\uD7A3\\uF900-\\uFA6B\\uFA6D-\\uFACE\\uFAD2-\\uFAD4\\uFAD8-\\uFAFF\\uFF01-\\uFFEE'
   + '\\u06F0\\u2E31\\u2E33\\uA4F8\\uFE52';
@@ -97,13 +97,54 @@ export const foldWidth = (s) => (typeof s === 'string' && WIDE.test(s)
   ? s.replace(WIDE_G, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))) : s);
 const MARKS = /\p{M}/gu;
 const PLAIN = /^[\x20-\x7e]*$/;   // 인쇄 가능한 ASCII 뿐이면 눈이 바꿀 것이 없다(뜨거운 길)
+// 53회차 R53L-1 · R53L-2(L 재현 · 메인 재현 — 52회차 NFC 가 만든 것): NFC 는 비시작 글자(결합 등급 ≠ 0 — 유니코드 15.1 표에서 모두 \p{M})의 연속을 정렬하는데
+//   그 비용이 연속 길이의 제곱이다 — 결합 등급이 섞인 결합 문자 16,384자 하나에 약 0.27초(메인 실측 · 두 배마다 4배) · 추가 시리얼 30칸 한 요청에 10~13초 정지 ·
+//   등록부 태그 하나로 랙 조회마다 0.5초. NFC **앞에서** 결합 문자 연속을 `MARK_RUN_MAX` 자로 자른다(UAX #15 흐름 안전 형식의 30 — 그보다 긴 연속은 글자가 아니다).
+//   정리 · 눈 · 시리얼 키 · 자리표시 판정(`material.js usableTag` 의 NFKC) · 웹 사본(`rackView.js eyeOf`)이 같은 자르기 — 키가 바뀌므로 `db.js RACK_META_VERSIONS` 6.
+export const MARK_RUN_MAX = 30;
+const MARK_RUN = new RegExp(`(\\p{M}{${MARK_RUN_MAX}})\\p{M}+`, 'gu');
+/** 결합 문자 연속을 `MARK_RUN_MAX` 자로 자른 글(NFC · NFKC 앞에서 — 선형). */
+export const capMarkRuns = (s) => (typeof s === 'string' ? s.replace(MARK_RUN, '$1') : s);
+// 53회차 R53S-1(S 재현 · 메인 재현 — 52회차 NFC 가 만든 것): 눈이 NFC 로 'e'+U+0301 을 'é' 로 합쳐, 결합 문자를 뒤에 붙인 등록 주소 · 태그 · MAC 과 16진 글자 안에
+//   결합 문자를 낀 IPv6 의 글자가 바늘과 달라져 가림 · 시리얼 칸 검사 · 집계를 비켜 갔다(51회차는 결합 문자를 따로 두어 ASCII 구간이 그대로 맞았다).
+//   저장 · 표시 글은 그대로 두고 **판정만** 글자마다 정준 분해(NFD)의 첫 글자로 접은 **같은 길이의 글**에서 한다 — 분해의 나머지가 결합 문자뿐인 글자만 접는다
+//   ('é' → 'e' · 'Ṡ' → 'S' · 'デ' → 'テ' · 한글 음절은 자모로 나뉘므로 그대로). 눈을 거친 글은 BMP 이고 결합 문자가 없어 위치가 1:1 이다 — 맞은 구간은 눈 글에서 가린다.
+//   주소 · 태그 바늘도 같은 접기로 만든다(`textMask.js projOf` · `matchLow`). 웹 미리 채우기 사본(`rackView.js matchFold`)은 시험이 전 BMP 로 대조한다.
+const FOLD = new Int32Array(0x10000).fill(-1);
+const MARKS_ONLY = /^\p{M}*$/u;
+/** UTF-16 단위 하나의 판정용 접기(같은 단위 수) — 서로게이트 · 0xC0 미만은 그대로. 표는 처음 본 글자만 계산한다(65,536칸 한 번에 만들지 않는다). */
+export function foldCode(c) {
+  if (c < 0xc0) return c;
+  let v = FOLD[c];
+  if (v < 0) {
+    v = c;
+    if (c < 0xd800 || c > 0xdfff) {
+      const d = String.fromCharCode(c).normalize('NFD');
+      const b = d.charCodeAt(0);
+      if ((d.length > 1 || b !== c) && (b < 0xd800 || b > 0xdfff) && MARKS_ONLY.test(d.slice(1))) v = b;
+    }
+    FOLD[c] = v;
+  }
+  return v;
+}
+/** 판정용 접기 — 같은 길이(위치 1:1) · 두 번 접어도 같다 · ASCII 는 그대로(시험 rackR53fix1220 이 전 BMP 로 고정). */
+export function matchFold(s) {
+  if (typeof s !== 'string') return s;
+  let i = 0;
+  for (; i < s.length; i += 1) { const c = s.charCodeAt(i); if (c >= 0xc0 && foldCode(c) !== c) break; }
+  if (i === s.length) return s;
+  let out = s.slice(0, i);
+  for (; i < s.length; i += 1) { const c = s.charCodeAt(i); out += c < 0xc0 ? s[i] : String.fromCharCode(foldCode(c)); }
+  return out;
+}
 /**
  * 가림 · 집계 · 이름 비교 · 시리얼 키의 눈(50 · 51 · 52회차) — 전각을 접고 · 탭 · 줄바꿈류는 공백 · NFC · 보이지 않는 글자 지움 · 결합 문자 지움 · NFC(지운 자리를 건너 붙은 한글 자모) ·
  * 허용 목록 밖 글자(`UNSHOWN`)는 공백. 두 번 보아도 같다(`seenText(seenText(x)) === seenText(x)`) · 새 입력은 `cleanText` 뒤 이 눈과 같다(`seenText(cleanText(x)) === cleanText(x)` — 시험).
  * 첫 NFC 는 보이지 않는 글자를 지우기 **전**이다 — 지운 뒤 합치면 'A<U+200B><U+0301>' 처럼 화면에서 떨어진 부호가 앞 글자에 붙는다.
+ * 첫 NFC 앞에서 결합 문자 연속을 30자로 자른다(53회차 — 정렬 비용이 연속 길이의 제곱). 둘째 NFC 앞에는 결합 문자가 없다(모두 지웠다).
  */
 export const seenText = (s) => (typeof s !== 'string' || PLAIN.test(s) ? s
-  : foldWidth(s).replace(CTRL_SPACE, ' ').normalize('NFC').replace(CTRL, '').replace(MARKS, '').normalize('NFC').replace(UNSHOWN, ' '));
+  : foldWidth(s).replace(CTRL_SPACE, ' ').replace(MARK_RUN, '$1').normalize('NFC').replace(CTRL, '').replace(MARKS, '').normalize('NFC').replace(UNSHOWN, ' '));
 /**
  * 한 줄 문자열 정리 — 눈(`seenText`)과 같은 글로 저장한다: 탭 · 줄바꿈류는 ASCII 공백 · 그 밖의 제어 · 양방향 · 폭 없는 문자는 **지움** · NFC · 남은 결합 문자 지움 ·
  * 허용 목록 밖 글자 · 공백 갈래(`UNSHOWN` — 51회차)는 ASCII 공백 · 전각 → 반각 · 앞뒤 공백 · 길이 상한. 문자열이 아니면 ''(숫자는 문자열로).
@@ -157,7 +198,7 @@ function hasV4Run(v) {
 }
 export function serialAddressLike(v) {
   if (typeof v !== 'string' || !v) return false;
-  const s = foldWidth(v);
+  const s = matchFold(foldWidth(v));   // 판정용 접기(53회차 R53S-1 — 'fe80::á' 의 16진 글자)
   if (s.length > 512) return true;   // 이렇게 긴 시리얼은 없다 — 살피지 않고 주소로 본다(입력은 거절 · 출력은 비움)
   if (s.includes('://') || /^https?:/i.test(s)) return true;
   if (hasV4Run(s)) return true;
