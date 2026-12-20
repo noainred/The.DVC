@@ -353,12 +353,13 @@ describe('R32W: 잠금 모양은 같은 잠금 값으로(lockedButtonProps 세 �
     expect('style' in lockedButtonProps(true, noop)).toBe(false);
     expect('style' in lockedButtonProps(false, noop)).toBe(false);
   });
-  /** 소스에서 `{...lockedButtonProps(` 부르는 자리마다 [인자 수, 같은 단추 태그에 style= 가 따로 있나]. */
+  /** 소스에서 `{...lockedButtonProps(` · `{...editButtonProps(`(고치기 단추 — 잠금 + 사유 · 46회차 R46W-2) 부르는 자리마다 [인자 수, 같은 단추 태그에 style= 가 따로 있나]. */
   const callSites = (src) => {
     const out = [];
+    for (const tok of ['{...lockedButtonProps(', '{...editButtonProps(']) {
     let i = 0;
-    while ((i = src.indexOf('{...lockedButtonProps(', i)) !== -1) {
-      const start = i + '{...lockedButtonProps('.length;
+    while ((i = src.indexOf(tok, i)) !== -1) {
+      const start = i + tok.length;
       let depth = 0; let args = 1; let j = start; let q = null;
       for (; j < src.length; j += 1) {
         const c = src[j];
@@ -371,11 +372,12 @@ describe('R32W: 잠금 모양은 같은 잠금 값으로(lockedButtonProps 세 �
       out.push({ args, ownStyle: /\sstyle=\{/.test(src.slice(tagStart, i)), at: src.slice(start, start + 40) });
       i = j;
     }
+    }
     return out;
   };
   it('랙 화면 · 가림 집계의 잠금 단추는 모두 모양을 도우미에 넘기고 style 을 따로 주지 않는다(모양과 실제 잠금이 어긋날 수 없게)', () => {
     const tool = callSites(TOOL); const census = callSites(CENSUS);
-    expect(tool).toHaveLength(13);   // 데모 1 · 장비 2 · 랙 2 · 이름 2 · 랙 종류 2 · 되돌리기 확인 1 · 엑셀 1 · 고치기 열기 2(랙 고치기 · 상세 — 45회차 R45W-1)
+    expect(tool).toHaveLength(13);   // 데모 1 · 장비 2 · 랙 2 · 이름 2 · 랙 종류 2 · 되돌리기 확인 1 · 엑셀 1 · 고치기 열기 2(랙 고치기 · 상세 — 45회차 R45W-1 · 46회차부터 editButtonProps)
     expect(census).toHaveLength(3);
     for (const c of [...tool, ...census]) expect(c, c.at).toMatchObject({ args: 3, ownStyle: false });
   });

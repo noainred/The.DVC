@@ -863,11 +863,17 @@ export async function maskSeenRead() {
   rd.done = true;
   return rd;
 }
-/** 등록을 푼다(확정하지 않음). 여러 번 불러도 된다. */
+/**
+ * 등록을 풀고 손잡이가 쥔 행 · 늦게 든 값 · 지운 값을 놓는다(확정하지 않음). 여러 번 불러도 된다.
+ * 46회차 R46L-1(L 재현 · 메인 재현 · 45회차 `36701ca7` 부터): 닫기가 등록만 풀어, 차례 기다리기 시한(503)으로 끝난 기록 관리의 차례 끝 갈고리(`atEnd` — 손잡이를 쥔다)가
+ *   줄에 남은 흡수 작업(`job.ends`)에 그 작업이 돌 때까지 남으면서 읽어 둔 행 전부를 붙들었다(기록 20만 · 503 세 번 → 힙 +70MB · 75666ee2 는 0).
+ *   닫힌 손잡이는 쓰기 · 지우기가 더 건드리지 않고(등록에서 빠짐) · 확정은 닫힌 손잡이에 null 이므로 비워도 된다.
+ */
 export function maskSeenClose(rd) {
   if (!rd) return;
   _seenReaders.delete(rd);
   rd.open = false;
+  rd.out = null; rd.late = null; rd.forgot = null; rd.lvBuf = null;
 }
 /**
  * 동기 한 덩어리 — 등록을 풀고 **지금 이 순간의** 기록 행 · 개수를 낸다(`{ rows, counts }`). 이미 닫힌 손잡이면 null(늦게 온 차례 끝 갈고리 — 라우트는 이미 끝났다).
@@ -875,13 +881,12 @@ export function maskSeenClose(rd) {
  */
 export function maskSeenSnap(rd) {
   if (!rd?.open) return null;
+  const { out, forgot: fg, late } = rd;   // 닫기가 손잡이를 비우기 전에 꺼낸다(같은 동기 덩어리 — 사이에 끼는 쓰기 · 지우기 없음)
   maskSeenClose(rd);
-  const out = rd.out; rd.out = null;
-  const fg = rd.forgot;
   const rows = fg.h.size || fg.t.size ? out.filter((r) => !fg[r.kind]?.has(r.key)) : out;
   // 늦게 든 값은 파일 행과도 대기 값과도 겹치지 않는다 — 커서가 지난 자리라 파일에서 다시 읽히지 않고 · 쓰일 때 대기에서 빠졌고 · 다시 대기가 되려면 지워져야 하는데
   //   지우기는 늦게 든 값에서 뺀다(커서가 지난 자리는 계속 지난 자리다)
-  for (const k of MASK_KINDS) for (const [v, at] of rd.late[k]) rows.push({ kind: k, key: v, firstSeen: at });
+  for (const k of MASK_KINDS) for (const [v, at] of late[k]) rows.push({ kind: k, key: v, firstSeen: at });
   // 대기 값은 파일에 없다(흡수는 사본에 없는 값만 대기에 넣고 · 사본은 파일 전부를 담는다 · 지우기는 셋에서 함께) — 파일 행과 겹치지 않는다
   for (const k of MASK_KINDS) for (const [v, at] of _matPend[k]) rows.push({ kind: k, key: v, firstSeen: at, pending: true });
   return { rows, counts: _mat ? maskCountsOf(_mat) : null };

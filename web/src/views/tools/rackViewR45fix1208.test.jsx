@@ -78,11 +78,12 @@ describe('R45W-1 배선', () => {
     const drag = src.slice(src.indexOf("op: 'place.update', id: d.id"), src.indexOf('viewAfterMove(v, writeRoom'));
     expect(drag).toContain('applied: true');
   });
-  it('두 고치기 단추(랙 · 장비)는 editOpenBlocked(view) 로 잠긴다 · 그 창을 여는 다른 길이 없다', () => {
-    expect(src).toMatch(/\{\.\.\.lockedButtonProps\(editOpenBlocked\(view\), \(\) => \{ setModalErr\(''\); setModal\(\{ kind: 'rack', init: r \}\); \}/);
-    expect(src).toMatch(/<Detail [^>]*locked=\{editOpenBlocked\(view\)\}/);
+  it('두 고치기 단추(랙 · 장비)는 같은 잠금 값(editLock = editOpenBlocked(view, busyRoom) — 46회차)으로 잠긴다 · 그 창을 여는 다른 길이 없다', () => {
+    expect(src).toMatch(/const editLock = editOpenBlocked\(view, busyRoom\);/);
+    expect(src).toMatch(/\{\.\.\.editButtonProps\(editLock, \(\) => \{ setModalErr\(''\); setModal\(\{ kind: 'rack', init: r \}\); \}/);
+    expect(src).toMatch(/<Detail [^>]*locked=\{editLock\}/);
     expect(src.split("setModal({ kind: 'rack', init: r })").length - 1).toBe(1);
     expect(src.split("init: { ...selected }").length - 1).toBe(1);
-    expect(src).toMatch(/\{\.\.\.lockedButtonProps\(locked, onEdit, /);
+    expect(src).toMatch(/\{\.\.\.editButtonProps\(locked, onEdit, /);
   });
 });

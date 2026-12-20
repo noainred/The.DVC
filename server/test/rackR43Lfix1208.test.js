@@ -167,7 +167,8 @@ test('R43L-1 배선 — 읽기 시작 때 대기 값을 베끼지 않고 파일 
   assert.match(body, /_seenReaders\.add\(rd\)/);
   assert.match(body, /export function maskSeenClose\(rd\) \{\s*if \(!rd\) return;\s*_seenReaders\.delete\(rd\);/);
   assert.match(body, /\} catch \(e\) \{\s*maskSeenClose\(rd\);/, '읽기 실패는 등록을 푼다');
-  assert.match(body, /if \(!rd\?\.open\) return null;\s*maskSeenClose\(rd\);/, '확정은 등록을 먼저 푼다(같은 동기 덩어리)');
+  // 46회차 R46L-1: 닫기가 손잡이 칸을 비우므로 확정은 닫기 바로 앞에서 꺼낸다(양보 없음 — 같은 동기 덩어리)
+  assert.match(body, /if \(!rd\?\.open\) return null;\s*const \{ out, forgot: fg, late \} = rd;\s*maskSeenClose\(rd\);/, '확정은 등록을 먼저 푼다(같은 동기 덩어리)');
   assert.match(body, /rd\.done = true;\s*return rd;/, '다 읽은 커서는 끝으로');
   assert.match(src, /function seenPassed\(rd, k, v\) \{\s*if \(rd\.done\) return true;/);
   const chunk = src.slice(src.indexOf('function writeMaskChunk'), src.indexOf('function flushMask'));

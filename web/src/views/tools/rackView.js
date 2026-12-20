@@ -485,10 +485,6 @@ export function nameTarget(modal, at) {
 }
 
 /**
- * 끌어 놓기 성공을 화면에 먼저 반영한다(순수) — 그 장비의 랙 · 시작 U 를 바꾸고, 랙을 건너 옮겼으면 두 랙의 머리 합계를 ‘낡음’(totalsStale)으로 표시한다
- * (합계는 서버가 계산한 값이라 다시 불러올 때까지 옛 값이다 — 2회차 반증 C6). 같은 랙 안이면 그 랙에 반깊이 장비가 있을 때만 표시한다. 다른 전산실의 자료 · 없는 장비는 그대로.
- */
-/**
  * 쓰기가 성공한 뒤의 화면 자료(순수 — 45회차 R45W-1). 이 화면의 rev 로 쓴 변경이면 새 rev 를 바로 반영한다(점검 C19 — 다시 불러오기 전에 이어서 끌어 놓아도 자기 변경과 충돌하지 않게).
  *   같은 전산실 · 같은 rev 에서 쓴 것일 때만(rev 숫자는 전산실끼리 같을 수 있다 — 되돌리기는 법인의 전산실 전부에 같은 rev 를 준다) · 바뀐 것이 없으면(rev 그대로) 그대로.
  *   값을 화면에 먼저 반영하지 않은 쓰기(창 저장 · 추가 · 빼기)는 다시 불러올 때까지 `valsPending` 을 붙인다 — 11-24 C19 부터 rev 만 새것이고 값은 옛것인 자료로
@@ -500,10 +496,22 @@ export function viewAfterWrite(view, roomId, baseRev, newRev, { applied = false 
   if (!Number.isInteger(baseRev) || !Number.isInteger(newRev) || view.rev !== baseRev || newRev === baseRev) return view;
   return applied ? { ...view, rev: newRev } : { ...view, rev: newRev, valsPending: true };
 }
-/** 고치기 창(창을 연 때의 값과 달라진 칸만 보내는 창 — 랙 고치기 · 장비 고치기)을 지금 열면 낡은 값으로 열리는가(45회차 R45W-1 — 그동안 단추를 잠근다). */
-export const editOpenBlocked = (view) => !!view?.valsPending;
-export const EDIT_PENDING_TEXT = '방금 저장한 내용을 불러오는 중입니다 — 끝나면 열 수 있습니다.';
+/**
+ * 고치기 창(창을 연 때의 값과 달라진 칸만 보내는 창 — 랙 고치기 · 장비 고치기)을 지금 열면 낡은 값으로 열리는가 — 그동안 두 단추를 잠근다.
+ *   ① 값을 먼저 반영하지 않은 성공한 쓰기 뒤 다시 불러오기 전(`valsPending` — 45회차 R45W-1)
+ *   ② 이 전산실로 가는 쓰기의 응답을 기다리는 동안(`writingRoom` = 지금 가고 있는 쓰기의 대상 전산실 id — 46회차 R46W-1: 45회차 잠금은 응답 뒤만 덮어,
+ *      저장 중 창을 닫고(2회차 점검 화면 3 — 허용) 다시 연 창은 옛 값이라 방금 바꾼 칸을 되돌리는 저장이 '바뀐 것이 없어' 로 끝났다 · 끌어 놓기도 응답 뒤에야 위치를 반영한다).
+ *   다른 전산실 · 데이터센터 · 랙 종류로 가는 쓰기는 이 전산실의 값을 바꾸지 않으므로 잠그지 않는다(그 창의 저장은 '앞 저장을 기다리는 중…' 으로 따로 잠긴다).
+ */
+export const editOpenBlocked = (view, writingRoom = '') => !!view?.valsPending || (!!writingRoom && writingRoom === view?.room?.id);
+export const EDIT_PENDING_TEXT = '방금 저장한 변경을 반영하는 중입니다 — 끝나면 열 수 있습니다.';
+/** 고치기 단추의 속성 — 잠금(`lockedButtonProps`)과 잠금 사유(title)를 한 곳에서(46회차 R46W-2: '랙 고치기' 의 사유 title 은 지워도 잡는 시험이 없었다 — 두 단추가 이 함수를 쓴다). */
+export const editButtonProps = (locked, onClick, style) => ({ ...lockedButtonProps(locked, onClick, style), title: locked ? EDIT_PENDING_TEXT : undefined });
 
+/**
+ * 끌어 놓기 성공을 화면에 먼저 반영한다(순수) — 그 장비의 랙 · 시작 U 를 바꾸고, 랙을 건너 옮겼으면 두 랙의 머리 합계를 ‘낡음’(totalsStale)으로 표시한다
+ * (합계는 서버가 계산한 값이라 다시 불러올 때까지 옛 값이다 — 2회차 반증 C6). 같은 랙 안이면 그 랙에 반깊이 장비가 있을 때만 표시한다. 다른 전산실의 자료 · 없는 장비는 그대로.
+ */
 export function viewAfterMove(view, roomId, placeId, rackId, uStart) {
   if (!view || view.room?.id !== roomId) return view;
   const cur = (view.places || []).find((p) => p.id === placeId);

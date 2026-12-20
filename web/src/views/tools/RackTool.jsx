@@ -19,7 +19,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, EDIT_PENDING_TEXT, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText,
 } from './rackView.js';
 
@@ -233,7 +233,7 @@ export function Detail({ p, rack, onEdit, edit, canFix, locked = false }) {
         <span style={{ fontSize: 10, fontWeight: 700, border: '1px solid var(--border)', borderRadius: 5, padding: '1px 6px', color: '#c3cee0' }}>{KIND_LABEL[p.kind] || '기타'}</span>
         <strong style={{ ...mono, fontSize: 14, overflowWrap: 'anywhere' }}>{p.label || p.serial || '이름 없음'}</strong>
         {p.demo ? <span style={{ ...DEMO_TAG, fontSize: 10, padding: '1px 6px' }}>데모</span> : null}
-        {edit ? <button type="button" {...lockedButtonProps(locked, onEdit, { ...btn, marginLeft: 'auto' })} title={locked ? EDIT_PENDING_TEXT : undefined}>고치기</button> : null}
+        {edit ? <button type="button" {...editButtonProps(locked, onEdit, { ...btn, marginLeft: 'auto' })}>고치기</button> : null}
       </div>
       {p.demo ? <div role="note" style={{ fontSize: 12, color: '#fde68a', overflowWrap: 'anywhere' }}>{canFix ? DEMO_PLACE_NOTE : DEMO_PLACE_NOTE_RO}</div> : null}
       <dl style={dl}>
@@ -603,6 +603,7 @@ export default function RackTool() {
   }, [modal]);
   const [busy, setBusy] = useState(false);
   const [busyModal, setBusyModal] = useState(null);   // 지금 가고 있는 저장을 시작한 창(끌어 놓기면 null)
+  const [busyRoom, setBusyRoom] = useState('');   // 지금 가고 있는 저장의 대상 전산실(없으면 '') — 그 전산실의 고치기 창을 응답까지 잠근다(`editOpenBlocked` — 46회차 R46W-1)
   // '저장 중' 한 줄은 저장이 SLOW_SAVE_MS 넘게 걸릴 때만 보인다 — 바로 끝나는 저장(끌어 놓기)마다 줄이 생겼다 사라져 랙 그림이 한 번 내려갔다 올라왔다(4회차 점검 화면 제안 1 · 실측 29px).
   //   줄 조건에는 busy 도 함께 본다 — slowSave 는 effect 에서야 꺼지므로, 저장이 끝나 창이 닫히는 렌더에 줄이 잠깐 비쳤다(5회차 점검 화면 1 · 재현).
   const [slowSave, setSlowSave] = useState(false);
@@ -635,6 +636,8 @@ export default function RackTool() {
   viewRawRef.current = viewRaw;
   // 화면 · 쓰기에 쓰는 전산실 응답은 **지금 고른 전산실의 것만**(늦게 온 다른 전산실 응답 · 법인을 바꾼 뒤 남은 응답으로 보이지 않는 원장에 쓰지 않게 — 점검 C1).
   const view = viewRaw && viewRaw.room?.id === roomId ? viewRaw : null;
+  // 두 고치기 창(랙 · 장비)의 잠금 — 이 전산실로 가는 저장의 응답을 기다리는 동안 · 값을 먼저 반영하지 않은 저장 뒤 다시 불러오기 전(`editOpenBlocked` — 45회차 R45W-1 · 46회차 R46W-1)
+  const editLock = editOpenBlocked(view, busyRoom);
   const treeSeq = useRef(0);
 
   const loadTree = useCallback(async () => {
@@ -721,7 +724,7 @@ export default function RackTool() {
     const modalAtStart = modalRef.current;
     const sameModal = () => modalRef.current === modalAtStart;
     const sameRoom = () => spotVisible({ room: writeRoom, site: writeSite, corp: writeCorp }, { room: roomIdRef.current, site: siteIdRef.current, corp: corpIdRef.current });
-    setBusy(true); setBusyModal(modalAtStart); setModalErr('');
+    setBusy(true); setBusyModal(modalAtStart); setBusyRoom(writeRoom || ''); setModalErr('');
     try {
       const r = await postJson('/tools/rack/op', body);
       if (r?.ok === false) {
@@ -749,7 +752,7 @@ export default function RackTool() {
       if (sameModal()) setModalErr(why);
       if (sameRoom()) say('err', why);
       return null;
-    } finally { setBusy(false); setBusyModal(null); }
+    } finally { setBusy(false); setBusyModal(null); setBusyRoom(''); }
   }, [loadRoom, setModal]);
 
   // 쓰기 뒤 다시 불러올 전산실은 **그때 고른 전산실**(쓰는 동안 전산실을 바꿨으면 옛 전산실로 화면이 돌아가지 않게 — 점검 C2).
@@ -959,7 +962,7 @@ export default function RackTool() {
                     <div key={r.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '0 0 auto' }}>
                       <RackColumn rack={r} places={placesByRack.get(r.id) || []} mode={mode} face={face} q={q} selId={selId} onPick={setSelId}
                         edit={editing} drag={{ ...drag, ...(dragInfo || {}) }} onDragOverRack={onDragOverRack} onDropRack={onDropRack} onDragLeaveRack={onDragLeaveRack} preview={preview} totalsNote={sum.staleNote} />
-                      {editing ? <button type="button" aria-label={`랙 ${r.name} 고치기`} title={editOpenBlocked(view) ? EDIT_PENDING_TEXT : undefined} {...lockedButtonProps(editOpenBlocked(view), () => { setModalErr(''); setModal({ kind: 'rack', init: r }); }, { ...btn, height: 26, alignSelf: 'flex-start' })}>랙 고치기</button> : null}
+                      {editing ? <button type="button" aria-label={`랙 ${r.name} 고치기`} {...editButtonProps(editLock, () => { setModalErr(''); setModal({ kind: 'rack', init: r }); }, { ...btn, height: 26, alignSelf: 'flex-start' })}>랙 고치기</button> : null}
                     </div>
                   ))}
                 </div>
@@ -973,7 +976,7 @@ export default function RackTool() {
 
             <div style={{ flex: '1 1 300px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div data-focus-rescue="" style={card}>
-                <Detail p={selected} rack={selRack} edit={editing} canFix={demoFixable(corps, view.corp?.id ?? corpId)} locked={editOpenBlocked(view)} onEdit={() => { setModalErr(''); setModal({ kind: 'place', init: { ...selected } }); }} />
+                <Detail p={selected} rack={selRack} edit={editing} canFix={demoFixable(corps, view.corp?.id ?? corpId)} locked={editLock} onEdit={() => { setModalErr(''); setModal({ kind: 'place', init: { ...selected } }); }} />
               </div>
               <div data-focus-rescue="" style={card}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px' }}>
