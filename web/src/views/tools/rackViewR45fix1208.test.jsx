@@ -80,7 +80,7 @@ describe('R45W-1 배선', () => {
     expect(src).toMatch(/if \(writeRoom\) setView\(\(v\) => viewAfterWrite\(v, writeRoom, body\?\.rev, r\?\.rev\)\);/);
     expect(src).not.toMatch(/rev: r\.rev/);
     expect(src).not.toMatch(/\.valsPending|valsPending:/);   // 45회차 표시는 47회차에 쓰기 추적표로 옮겼다(주석의 이름은 남는다)
-    expect(src).toMatch(/corpId: writeCorp = '', applied = false \} = \{\}\) => wt\.current\.track\(/);   // 기본은 값을 먼저 반영하지 않은 쓰기
+    expect(src).toMatch(/corpId: writeCorp = '', applied = false \} = \{\}\) => \{\n {4}let unknown = false;\n {4}const out = await wt\.current\.track\(/);   // 기본은 값을 먼저 반영하지 않은 쓰기(59회차: run 은 track 뒤에 다시 읽을 수 있게 async)
     expect(src).toMatch(/const r = await post\(body, \{ applied \}\);/);
     expect(src.match(/applied: true/g)?.length).toBe(1);
     const drag = src.slice(src.indexOf("op: 'place.update', id: d.id"), src.indexOf('viewAfterMove(v, writeRoom'));

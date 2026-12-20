@@ -64,9 +64,10 @@ describe('R58W-1 되돌리기 요청이 던짐 — 되돌린 창도 목록을 �
     expect(w.msg.v).toBe(V.restoreUnknownText('연결이 끊겼습니다'));
     expect([w.confirm.v, w.refreshed.v]).toEqual([false, 1]);
   });
-  it('서버가 거절(충돌이 아닌 { ok: false }): 되돌린 것이 없으니 다시 읽지 않는다 · 부모는 결과를 안다', async () => {
+  // 59회차 정정: 이 경우는 409 본문(충돌이 아닌 코드 — `corpCap` 등)으로 오는 거절이다. postJson 은 409 밖 실패 상태(403 · 404 · 400 · 503)를 던진다 — 그 갈래는 rackViewR59fix1221.
+  it('서버가 409 본문으로 거절(충돌이 아닌 { ok: false } — corpCap): 되돌린 것이 없으니 다시 읽지 않는다 · 부모는 결과를 안다', async () => {
     const signal = cell({ corp: null, n: 0 });
-    const w = windowModel({ self: {}, signal, post: async () => ({ ok: false, code: 'forbidden', reason: '권한이 없습니다.' }) });
+    const w = windowModel({ self: {}, signal, post: async () => ({ ok: false, code: 'corpCap', reason: '권한이 없습니다.' }) });
     expect(await V.versionRestoreRun({ corpId: 'kr', versionId: 2, latestId: 3 }, w.io)).toBe('failed');
     await tick(); await tick();
     expect(w.reads.length).toBe(0);

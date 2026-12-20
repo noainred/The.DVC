@@ -4,7 +4,7 @@
  * 놓으면 서버가 다시 검사한다. 두 판정은 rackView.test.js 가 같은 입력으로 대조한다(판정 복제 규약).
  */
 
-import { busy503Body } from '../../components/serviceDownText.js';
+import { busy503Body, persistent503Body } from '../../components/serviceDownText.js';
 
 /**
  * 전산실 엑셀 내려받기 — 원장이 바뀌는 중(503 `ledgerBusy` — 일시)이면 조회처럼 두 번 더 보낸다(17회차 K17-1 — 재현: 조회는 웹이 다시 보내는데 엑셀은
@@ -61,7 +61,7 @@ export function versionDetailRefresh(rq, vid, { load, setDetail, setDetailErr, s
   return versionDetailLoad(rq, vid, {
     load,
     onData: setDetail,
-    onErr: (e) => setDetailErr(e?.serverReason || e?.message || '판을 읽지 못했습니다.'),
+    onErr: (e) => setDetailErr(failReasonText(e, '판을 읽지 못했습니다.')),
   });
 }
 
@@ -104,7 +104,9 @@ export function noteAfterXlsxStart(note, job) {
  *   시험이 모두 통과했고, Chromium 에서는 목록에 새 판이 보이는데 미리 보기는 낡은 채로 다시 확인을 누를 수 있었다). 창은 setter 만 넘기고 시험은 창과 같은 순서의 모형으로 본다.
  *   성공: 목록 다시 읽기 → 고른 판 풀기 → 부모 알림. 실패: 사유 글 + 부모 알림(되돌리는 중 창을 닫았어도 보이게 — 2회차 반증 B-4).
  *   충돌(versionConflict): 목록 다시 읽기 → 확인 끄기 → 고른 판의 미리 보기 다시 읽기 → 목록을 받았으면 그렇게 밝힌다(restoreConflictText).
- *   던짐(502 · 504 · 끊김 · 시한): 결과 모름 사유 글(`restoreUnknownText`) + 부모 알림(**결과 모름** 표시 — 부모가 본문을 다시 읽는다) → 목록 다시 읽기 → 확인 끄기 → 미리 보기 다시 읽기
+ *   던짐 — 판정은 `writeThrowOutcome` 하나(59회차 R59W-1 — 전산실 쓰기 · 쓰기 추적표와 같은 것):
+ *     서버 거절(4xx · 쓰기 전에 멈췄다고 코드로 밝힌 503 — `postJson` 은 409 밖 실패 상태를 던진다): 사유 글 + 부모 알림(결과 모름 표시 없음) · 되돌린 것이 없으니 다시 읽지 않는다.
+ *     결과 모름(500 · 502 · 504 · 끊김 · 시한): 결과 모름 사유 글(`restoreUnknownText`) + 부모 알림(**결과 모름** 표시 — 부모가 본문을 다시 읽는다) → 목록 다시 읽기 → 확인 끄기 → 미리 보기 다시 읽기
  *     (58회차 R58W-1 — 서버가 이미 되돌렸을 수 있다. 57회차부터 되돌린 창은 자기 신호로 다시 읽지 않으므로 서버 상태가 바뀌었을 수 있는 갈래(성공 · 충돌 · 던짐)는 몸통이 읽는다 ·
  *     서버가 거절한 갈래는 되돌린 것이 없다. 확인 단계를 열어 두면 옛 미리 보기로 다시 눌러 자기 되돌리기를 '그 사이 바뀌어' 409 로 알렸다 — 충돌 갈래와 같이 닫고 다시 읽는다 · Chromium 메인 판독).
  * @returns {Promise<'ok'|'failed'|'conflict'|'error'>}
@@ -133,7 +135,10 @@ export async function versionRestoreRun({ corpId, versionId, latestId, types }, 
     onRestored(`판 #${r.restoredFrom} 상태로 되돌렸습니다(되돌린 결과는 새 판 #${r.latestId} — 다시 되돌릴 수 있습니다).`, corpId);
     return 'ok';
   } catch (e) {
-    const why = e?.serverReason || e?.message || '되돌리지 못했습니다.';
+    const why = failReasonText(e, '되돌리지 못했습니다.');
+    // 59회차 R59W-1(W 재현 · 58회차 고침 ⑥이 만듦): `postJson` 은 409 밖 실패 상태를 모두 던진다 — 서버가 받아 거절한 것(403 · 404 · 400 · 설정을 못 읽은 503)까지 '결과 모름' 으로 적었다.
+    //   판정은 `writeThrowOutcome` 하나(전산실 쓰기 `run` · 쓰기 추적표와 같은 것) — 거절이면 57회차까지처럼 사유만 · 되돌린 것이 없으니 다시 읽지 않는다.
+    if (writeThrowOutcome(e) === 'rejected') { setMsg(why); onFailed?.(why, corpId); return 'error'; }
     setMsg(restoreUnknownText(why)); onFailed?.(why, corpId, true);
     try { await reload(); } catch { /* 읽기 실패는 읽는 쪽(versionsListLoad)이 띠로 알린다 */ }
     setConfirm(false);
@@ -147,6 +152,38 @@ export async function versionRestoreRun({ corpId, versionId, latestId, types }, 
  */
 export function restoreUnknownText(why) {
   return `${why} — 되돌렸는지 확인하지 못했습니다(서버는 되돌렸을 수 있습니다). 판 목록 맨 위 판과 미리 보기에서 확인하세요.`;
+}
+/**
+ * 원장 쓰기 요청이 **던진** 오류의 결과(59회차 구조 재설계 — R59W-1 · 2 · 3). 랙 화면의 쓰기 셋(전산실 쓰기 `run` · 판 되돌리기 · 쓰기 추적표)이 이 하나로 가른다.
+ *   58회차는 되돌리기 한 길에만 '던지면 결과 모름' 을 넣어 서버가 분명히 거절한 것까지 그렇게 적었고(R59W-1), 전산실 쓰기는 던지면 실패로 단정해 다시 읽지 않았고(R59W-3),
+ *   추적표는 던진 쓰기를 '값을 바꾸지 않음' 으로 세어 다시 읽는 동안 고치기 창이 열렸다(R59W-2 — 47회차부터).
+ *   - 'rejected' — 서버(또는 앞단)가 요청을 받아 처리 전에 거절했다: 4xx(408 빼고 — 앞단 시한은 서버가 받았는지 모른다) · **쓰기 전에 멈췄다고 코드로 밝힌** 503
+ *     (`persistent503Body` — 설정 · 등록부 · 재료를 못 읽음 · `busy503Body` — 원장이 바뀌는 중 · `rackDbUnavailable` — 원장을 열지 못함). 원장은 그대로다.
+ *   - 'unknown' — 결과 모름: 상태가 없는 던짐(끊김 · 시한 · 세션 만료) · 408 · 500(처리 중 오류 — 어디서 멈췄는지 모른다) · 502 · 504 · 그 밖의 503
+ *     (`maskPartial` — 일부는 지웠다 · 코드 없는 503 · 앞단의 503). 서버가 썼을 수 있다 — 사유가 있다고 거절로 세지 않는다(사유는 '일부만 했다' 일 수 있다).
+ *   409 는 `postJson` 이 던지지 않고 본문(`ok:false`)으로 돌려준다(충돌 · 같은 판 — 서버가 거절).
+ * @returns {'rejected'|'unknown'}
+ */
+export function writeThrowOutcome(e) {
+  const s = Number(e?.status) || 0;
+  if (s >= 400 && s < 500 && s !== 408) return 'rejected';
+  const b = e?.body;
+  if (s === 503 && (persistent503Body(b) || busy503Body(b) || (b && typeof b === 'object' && b.code === 'rackDbUnavailable'))) return 'rejected';
+  return 'unknown';
+}
+/**
+ * 실패 오류의 사람이 읽을 사유(59회차 R59M-1 — 메인 재현 · 그 전부터). 상태가 있는 오류(`postJson` · `fetchJson` 이 던진 HttpError)는 그 메시지가 사유다 —
+ *   '못 읽음' 503 은 본문 reason 이 영문 코드(`settingsUnreadable` 등 — 엣지 계약)이고 한국어 조치는 detail 이라 api.js `httpFail` 이 detail 을 메시지로 싣는다.
+ *   본문 reason 그대로인 `serverReason` 을 먼저 고르면 랙 화면 네 곳(판 되돌리기 · 전산실 쓰기 · 판 상세 · 낡은 화면 띠)에 영문 코드가 사유로 보였다.
+ *   그 밖의 HttpError 는 메시지 = 본문 reason 이라 예전과 같다. 상태가 없는 오류는 예전 순서(`serverReason` → 메시지 → 기본 글).
+ */
+export function failReasonText(e, fallback = '') {
+  const http = Number(e?.status) > 0 && typeof e?.message === 'string' && e.message.trim() ? e.message : '';
+  return String(http || e?.serverReason || e?.message || fallback);
+}
+/** 전산실 쓰기(`run`)가 결과 모름으로 끝났을 때의 사유 글(59회차 R59W-3) — 사유만 적으면 실패로 읽혀, 다시 저장한 자기 변경이 '다른 사람이 먼저 바꿨습니다' 로 떴다. 화면은 다시 불러온다. */
+export function writeUnknownText(why) {
+  return `${why} — 저장됐는지 확인하지 못했습니다(서버는 저장했을 수 있습니다). 화면을 다시 불러오니 반영됐는지 확인하세요.`;
 }
 /**
  * 되돌리기 충돌 뒤 문구 — 목록을 다시 받았을 때만(못 받았으면 서버 사유 '…다시 불러온 뒤 고르세요' 가 그대로 남는다).
@@ -640,11 +677,11 @@ export function defaultLabelOf(u) {
 /** 낡은 화면 띠(다시 불러오기 실패)에 싣는 사유의 최대 글자 수(코드 포인트). */
 export const STALE_REASON_MAX = 160;
 /**
- * 낡은 화면 띠의 사유(순수) — 서버 사유(`serverReason`) → 오류 글 순 · `STALE_REASON_MAX` 자까지 · 넘으면 끝에 '…'(문장 가운데에서 말없이 끊지 않게) · 코드 포인트로 센다(그림 글자를 반으로 가르지 않게).
+ * 낡은 화면 띠의 사유(순수) — `failReasonText`(59회차 — 서버 사유 · 오류 글) · `STALE_REASON_MAX` 자까지 · 넘으면 끝에 '…'(문장 가운데에서 말없이 끊지 않게) · 코드 포인트로 센다(그림 글자를 반으로 가르지 않게).
  * 44회차 R44W-2(W 변이 재현 · 11-24 띠 도입부터의 시험 공백): 자르기가 컴포넌트(`RackTool.jsx StaleBanner`) 안에 있어 160 을 40 으로 줄여도 시험이 모두 통과했다 — 지금 서버 사유는 최장 149자.
  */
 export function staleReasonText(error) {
-  const why = String(error?.serverReason || error?.message || '');
+  const why = failReasonText(error);
   const cps = Array.from(why);
   return cps.length > STALE_REASON_MAX ? `${cps.slice(0, STALE_REASON_MAX).join('')}…` : why;
 }
@@ -849,7 +886,11 @@ export function writeTracker(post, dispatch) {
       let changed = false;
       try {
         return await fn(async (body, { applied = false } = {}) => {
-          const r = await post(body);
+          let r;
+          // 59회차 R59W-2(W 재현 · 47회차부터): 던진 쓰기도 결과를 모르면(끊김 · 시한 · 502 · 504) '바꿨을 수 있음' 으로 센다 — 예전엔 값을 바꾸지 않은 것으로 세어
+          //   서버가 커밋한 뒤 응답만 잃으면 다시 불러오는 동안 고치기 창이 옛 값으로 열렸다. 거절(`writeThrowOutcome` — 4xx · 쓰기 전에 멈췄다고 밝힌 503)은 그대로 세지 않는다.
+          //   화면에 먼저 반영한 쓰기(`applied`)라도 던졌으면 화면은 옛 값이다(반영은 응답을 받은 뒤 — RackTool 끌어 놓기).
+          try { r = await post(body); } catch (e) { if (writeThrowOutcome(e) === 'unknown') changed = true; throw e; }
           if (opChanged(r, applied)) changed = true;
           return r;
         });

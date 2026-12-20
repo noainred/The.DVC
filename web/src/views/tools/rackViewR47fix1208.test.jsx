@@ -76,8 +76,10 @@ describe('R47W-1: 판 되돌리기도 쓰기 추적표를 지난다 — 되돌�
     expect(editOpenBlocked(room('r1', 'seoul', midReadAt), w.st())).toBe(true);
     expect(editOpenBlocked(room('r1', 'seoul', w.t.now()), w.st())).toBe(false);
   });
-  it('되돌리기가 거절(충돌 · 실패) · 오류로 끝나면 잠금을 남기지 않는다', async () => {
-    for (const out of [{ ok: false, code: 'versionConflict', reason: 'x' }, { ok: false, reason: 'y' }, 'throw']) {
+  // 59회차 R59W-1 · 2: 던진 거절(postJson 이 던진 4xx · 쓰기 전에 멈췄다고 코드로 밝힌 503)은 본문 거절과 같다 — 끊김 · 시한 같은 결과 모름은 아래 따로.
+  const thrown = (status, body) => Promise.reject(Object.assign(new Error(body?.reason || `HTTP ${status}`), { status, body }));
+  it('되돌리기가 거절(충돌 · 실패 · 던진 거절 403 · 못 읽음 503)로 끝나면 잠금을 남기지 않는다', async () => {
+    for (const out of [{ ok: false, code: 'versionConflict', reason: 'x' }, { ok: false, reason: 'y' }, 'throw403', 'throw503']) {
       const w = mk();
       const view = room('r1', 'seoul', w.t.now());
       const reply = gate();
@@ -85,9 +87,24 @@ describe('R47W-1: 판 되돌리기도 쓰기 추적표를 지난다 — 되돌�
       const run = versionRestoreRun({ corpId: 'seoul', versionId: 7, latestId: 9 }, io);
       await tick();
       expect(editOpenBlocked(view, w.st())).toBe(true);
-      reply.open(out === 'throw' ? Promise.reject(new Error('Failed to fetch')) : out);
+      reply.open(out === 'throw403' ? thrown(403, { ok: false, reason: '권한이 없습니다.' })
+        : out === 'throw503' ? thrown(503, { ok: false, code: 'settingsUnreadable', reason: '설정을 읽지 못했습니다.' }) : out);
       await run;
       expect(editOpenBlocked(view, w.st())).toBe(false);
+    }
+  });
+  it('되돌리기가 결과 모름(끊김 · 502)으로 끝나면 잠금을 남긴다 — 끝난 뒤 보낸 조회로 풀린다(59회차 R59W-2)', async () => {
+    for (const out of ['net', 'throw502']) {
+      const w = mk();
+      const view = room('r1', 'seoul', w.t.now());
+      const reply = gate();
+      const { io } = restoreIo(w, { reply });
+      const run = versionRestoreRun({ corpId: 'seoul', versionId: 7, latestId: 9 }, io);
+      await tick();
+      reply.open(out === 'net' ? Promise.reject(new Error('Failed to fetch')) : thrown(502, {}));
+      await run;
+      expect(editOpenBlocked(view, w.st())).toBe(true);
+      expect(editOpenBlocked(room('r1', 'seoul', w.t.now()), w.st())).toBe(false);
     }
   });
 });
@@ -187,8 +204,11 @@ describe('R47W-1 · R47W-2 배선 — 이 화면의 원장 쓰기는 모두 쓰�
   });
   it('run — 몸통 전체가 한 쓰기(충돌 뒤 다시 불러오기도 그 안) · 보내기는 추적표의 post 로만', () => {
     const at = src.indexOf('const run = useCallback(');
-    const body = src.slice(at, src.indexOf('}), [loadRoom, setModal]);', at));
-    expect(body).toMatch(/^const run = useCallback\(\(body, \{[^\n]*\} = \{\}\) => wt\.current\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
+    const body = src.slice(at, src.indexOf('}, [loadRoom, loadTree, setModal]);', at));
+    expect(body).toMatch(/^const run = useCallback\(async \(body, \{[^\n]*\} = \{\}\) => \{\n {4}let unknown = false;\n {4}const out = await wt\.current\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
+    // 59회차 R59W-3: 결과 모름 뒤 다시 읽기만 추적표 밖(끝난 뒤) — 다른 것은 모두 몸통 안
+    const tail = body.slice(body.lastIndexOf('} finally { setBusy(false); setBusyModal(null); }'));
+    expect(tail).toMatch(/^\} finally \{ setBusy\(false\); setBusyModal\(null\); \}\n {4}\}\);\n {4}if \(unknown\) await Promise\.all\(\[loadRoom\(roomIdRef\.current\), loadTree\(\)\]\);\n {4}return out;\n {2}$/);
     expect(body).toContain('const fresh = await loadRoom(roomIdRef.current);');
     expect(body).toContain('const r = await post(body, { applied });');
     expect(body.indexOf('const r = await post(')).toBeLessThan(body.indexOf('const fresh = await loadRoom('));

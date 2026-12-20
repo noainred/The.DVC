@@ -111,8 +111,20 @@ describe('R29W-1: 판 목록 창 되돌리기 — 보이는 것으로', () => {
     await p2;
     expect(m2.s.msg).toBe('되돌리지 못했습니다.');
   });
-  it('요청이 던지면(HTTP 오류): 서버 사유 · 없으면 메시지 · 그것도 없으면 기본 글 — 진행 중은 풀린다', async () => {
-    for (const [err, want] of [[Object.assign(new Error('HTTP 403'), { serverReason: '이 법인을 쓸 수 없습니다.' }), '이 법인을 쓸 수 없습니다.'], [new Error('끊김'), '끊김'], [{}, '되돌리지 못했습니다.']]) {
+  it('요청이 던진 거절(HTTP 403 — postJson 의 HttpError): 서버 사유만 · 다시 읽지 않는다 · 확인 단계 그대로 — 진행 중은 풀린다(59회차 R59W-1)', async () => {
+    const m = await readyToRestore();
+    const p = m.restore();
+    m.posts[0].fail(Object.assign(new Error('이 법인을 쓸 수 없습니다.'), { status: 403, serverReason: '이 법인을 쓸 수 없습니다.', body: { ok: false, reason: '이 법인을 쓸 수 없습니다.' } }));   // httpFail 과 같은 모양(메시지 = 사유)
+    expect(await p).toBe('error');
+    await tick();
+    expect(m.reloads.length).toBe(0);
+    expect(m.s.msg).toBe('이 법인을 쓸 수 없습니다.');
+    expect(m.s.confirm).toBe(true);
+    expect(m.s.busy).toBe(false);
+    expect(m.parent).toEqual([['fail', '이 법인을 쓸 수 없습니다.', 'kr']]);
+  });
+  it('요청이 결과 모름으로 던지면(502 · 끊김 · 상태 없음): 서버 사유 · 없으면 메시지 · 그것도 없으면 기본 글 — 진행 중은 풀린다', async () => {
+    for (const [err, want] of [[Object.assign(new Error('게이트웨이 오류'), { status: 502, serverReason: '게이트웨이 오류' }), '게이트웨이 오류'], [Object.assign(new Error('끊김'), { serverReason: '서버 사유' }), '서버 사유'], [new Error('끊김'), '끊김'], [{}, '되돌리지 못했습니다.']]) {
       const m = await readyToRestore();
       const p = m.restore();
       m.posts[0].fail(err); await tick();

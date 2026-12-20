@@ -40,7 +40,7 @@ function modal() {
   const last = () => reqs[reqs.length - 1];   // 요청은 다음 마이크로태스크에 나간다(versionDetailLoad) — 부르는 쪽이 tick() 뒤에 본다
   return { s, reqs, last, pickVersion, retryDetail, shown, rq, setConfirm: (b) => { s.confirm = b; } };
 }
-const fail503 = () => Object.assign(new Error('HTTP 503'), { status: 503, serverReason: '원장 쓰기가 잦아 잠시 뒤 다시 시도하세요.' });
+const fail503 = () => Object.assign(new Error('원장 쓰기가 잦아 잠시 뒤 다시 시도하세요.'), { status: 503, serverReason: '원장 쓰기가 잦아 잠시 뒤 다시 시도하세요.' });   // 59회차: api.js httpFail 과 같은 모양(메시지 = 사유)
 
 describe('R28W-2: 판 목록 창 — 받으면 상세 · 못 받으면 오류 글 · 다시 읽을 때 앞 오류와 상세를 지운다(보이는 것으로)', () => {
   it('고르면 읽는 중 → 받으면 상세만', async () => {

@@ -111,7 +111,8 @@ describe('48회차 R48W-2: 겹친 두 쓰기 — 판 되돌리기(법인) + 같�
     success: (g) => g.open({ ok: true, rev: 6 }),
     reject: (g) => g.open({ ok: false, reason: '시작 U 는 1 이상의 정수입니다.' }),
     unchanged: (g) => g.open({ ok: true, unchanged: true }),
-    throws: (g) => g.fail(new Error('Failed to fetch')),
+    throws: (g) => g.fail(new Error('Failed to fetch')),            // 결과 모름(끊김) — 59회차 R59W-2: 바꿨을 수 있음으로 센다
+    rejected: (g) => g.fail(Object.assign(new Error('권한이 없습니다.'), { status: 403, body: { ok: false, reason: '권한이 없습니다.' } })),   // 서버 거절(postJson 이 던진 4xx) — 세지 않는다
   };
   for (const order of ['room-first', 'restore-first']) {
     for (const [name, finish] of Object.entries(OUTCOMES)) {
@@ -140,7 +141,7 @@ describe('48회차 R48W-2: 겹친 두 쓰기 — 판 되돌리기(법인) + 같�
           }
           expect(w.st().inflight).toEqual([]);
           expect(w.st().done['corp:seoul']).toBeGreaterThan(v0.readAt);   // 되돌리기(바뀜)는 어느 순서로 끝나도 남는다
-          const roomChanged = name === 'success' && !applied;
+          const roomChanged = (name === 'success' && !applied) || name === 'throws';   // 59회차: 결과를 모르는 throw 는 applied 여도 남긴다(화면 반영은 응답 뒤)
           expect(w.st().done['room:r1'] !== undefined).toBe(roomChanged);
           expect(V.editOpenBlocked(v0, w.st())).toBe(true);        // 옛 자료로는 열지 않는다(되돌리기가 값을 바꿨다)
           expect(V.editOpenBlocked(view(w.t.now()), w.st())).toBe(false);   // 둘 다 끝난 뒤 보낸 조회로 풀린다

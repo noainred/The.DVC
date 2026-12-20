@@ -59,14 +59,24 @@ describe('R46W-1: 이 전산실로 가는 저장의 응답을 기다리는 동�
     expect(editOpenBlocked(view, w.st())).toBe(false);
     expect(view.places[0].uStart).toBe(9);
   });
-  it('실패한 저장(거절 · 네트워크) — 응답 뒤 잠금이 풀리고 화면 값은 그대로(원장도 그대로)', async () => {
+  it('거절된 저장(서버가 받아 거절 — postJson 이 던진 4xx) — 응답 뒤 잠금이 풀리고 화면 값은 그대로(원장도 그대로)', async () => {
+    const w = mk(); const view = V(w.t.now());
+    const g = gate();
+    const done = w.t.track({ room: 'r1' }, (post) => post({ __p: g.p })).catch(() => null);
+    await tick();
+    expect(editOpenBlocked(view, w.st())).toBe(true);
+    g.open(Promise.reject(Object.assign(new Error('권한이 없습니다.'), { status: 403, body: { ok: false, reason: '권한이 없습니다.' } }))); await done;
+    expect(editOpenBlocked(view, w.st())).toBe(false);
+  });
+  it('결과를 모르는 저장(네트워크 끊김) — 응답 뒤에도 잠김 · 끝난 뒤 보낸 조회로 풀린다(59회차 R59W-2: 서버가 커밋했을 수 있다)', async () => {
     const w = mk(); const view = V(w.t.now());
     const g = gate();
     const done = w.t.track({ room: 'r1' }, (post) => post({ __p: g.p })).catch(() => null);
     await tick();
     expect(editOpenBlocked(view, w.st())).toBe(true);
     g.open(Promise.reject(new Error('Failed to fetch'))); await done;
-    expect(editOpenBlocked(view, w.st())).toBe(false);
+    expect(editOpenBlocked(view, w.st())).toBe(true);
+    expect(editOpenBlocked(V(w.t.now()), w.st())).toBe(false);
   });
 });
 
@@ -90,8 +100,9 @@ describe('R46W-2: 고치기 단추의 잠금과 사유는 한 함수', () => {
 describe('R46W-1 · R46W-2 배선(47회차 쓰기 추적표로)', () => {
   it('run 은 몸통 전체가 쓰기 추적표의 한 쓰기(대상 = 그 전산실) · 잠금 값은 그 표와 화면 자료로 한 번 계산', () => {
     expect(src).not.toMatch(/setBusyRoom|useState\(''\);   \/\/ 지금 가고 있는 저장의 대상/);   // 46회차 상태는 47회차에 쓰기 추적표로 옮겼다(주석의 이름은 남는다)
-    expect(src).toMatch(/const run = useCallback\(\(body, \{[^\n]*\} = \{\}\) => wt\.current\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
-    expect(src).toMatch(/\} finally \{ setBusy\(false\); setBusyModal\(null\); \}\n {2}\}\), \[loadRoom, setModal\]\);/);
+    // 59회차 R59W-3: 결과를 모르는 throw 뒤 다시 읽기는 추적표가 끝난 뒤(몸통 밖) — 그래서 run 은 async 이고 track 의 결과를 받아 돌려준다
+    expect(src).toMatch(/const run = useCallback\(async \(body, \{[^\n]*\} = \{\}\) => \{\n {4}let unknown = false;\n {4}const out = await wt\.current\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
+    expect(src).toMatch(/\} finally \{ setBusy\(false\); setBusyModal\(null\); \}\n {4}\}\);\n {4}if \(unknown\) await Promise\.all\(\[loadRoom\(roomIdRef\.current\), loadTree\(\)\]\);\n {4}return out;\n {2}\}, \[loadRoom, loadTree, setModal\]\);/);
     expect(src).toMatch(/const editLock = editOpenBlocked\(view, writes\);/);
     expect(src.split('editOpenBlocked(').length - 1).toBe(1);   // 다른 자리에서 따로 판정하지 않는다
   });

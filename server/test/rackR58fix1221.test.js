@@ -203,7 +203,7 @@ test('R58L-1: 두 세대 — 두 바퀴 쓰지 않은 host 는 버리고 · 옮�
     assert.deepEqual([M._formsMemoForTest().rack.cur, M._formsMemoForTest().rack.prev], [10, 20]);
     assert.ok(M.rackVariants('https://idrac-3.xn--o3cw4h.example').includes('idrac-3.   .example'));
   } finally { M._setFormsMemoMaxForTest(old.n, old.chars); }
-  assert.deepEqual(M._formsMemoForTest().max, { n: 1 << 17, chars: 1 << 24 });
+  assert.deepEqual(M._formsMemoForTest().max, old);   // 59회차: 상한 값 자체는 rackR59fix1221 이 산수로 고정한다(R59L-1 — 58회차 1<<24 는 작았다)
 });
 
 // R58L-2(L 재현 · 57회차가 드러냄): 눈 꼴 'idrac-1.   .example' 을 관문이 이름마다 URL 로 읽어 예외 비용이 컸다 → 호스트 자리에 공백이 있으면 URL 을 부르지 않고 ''.

@@ -120,7 +120,7 @@ describe('RackTool.jsx 배선 — 컴포넌트가 위 판정을 실제로 쓴다
     expect(src).toMatch(/onRestored: \(text, c\) => onRestored\(text, c, self\.current\), onFailed: \(why, c, unknown\) => onFailed\?\.\(why, c, alive\.current, self\.current, unknown\),\s*\}\);/);   // 57회차 R57W-1: 시작한 창의 표지를 함께
     const view = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8');
     const run = view.slice(view.indexOf('export async function versionRestoreRun('), view.indexOf('export function restoreConflictText('));
-    expect(run.match(/onFailed\?\.\(/g)?.length).toBe(2);
+    expect(run.match(/onFailed\?\.\(/g)?.length).toBe(3);   // 서버 거절(본문) · 던진 거절 · 결과 모름(59회차 R59W-1)
     expect(src).toMatch(/rack\.totalsStale \? `— \/ \$\{H\}U`/); expect(src).toMatch(/sum\.usedStale \?/);
   });
   it('저장 중 줄은 busy · slowSave · 창 없음이 함께일 때만 · 다시 불러오는 중 표시는 자리를 차지하는 줄이 아니다(5회차 화면 1 · 2)', () => {
