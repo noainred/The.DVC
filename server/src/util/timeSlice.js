@@ -13,6 +13,12 @@
  * @param {number} [sliceMs=15] 이만큼 연속으로 돌았으면 양보한다
  * @returns {() => Promise<boolean>} 양보했으면 true
  */
+/**
+ * 값 하나의 비용이 **길이에 비례하는** 고리(눈 · 주소 변형 · 바늘 꼴 · 태그 꼴)의 양보 묶음 — `(++i & VALUE_SLICE) === 0` 이면 16개마다 `pause()`(시간 기준이라 15ms 안이면 곧바로 돌아온다).
+ * 56회차 R56L-1(L 재현): 1,024 · 512개 묶음이면 2,000자 한글 주소 4천 개가 고리 하나에 0.2~0.5초 한 덩어리였다(55회차가 `withCurrentEye` 만 16개로 줄였다).
+ * 값이 상수 비용인 고리(집합 합치기 · 길이 표 · 개수 세기)는 4,095 묶음 그대로 둔다.
+ */
+export const VALUE_SLICE = 15;
 export function createYielder(sliceMs = 15) {
   const ms = Number.isFinite(sliceMs) && sliceMs > 0 ? sliceMs : 15;
   let last = performance.now();

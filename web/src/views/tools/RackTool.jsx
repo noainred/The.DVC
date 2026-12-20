@@ -20,7 +20,7 @@ import {
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
-  registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText, staleBannerText, roomEditState, placeInitOf,
+  registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText, staleBannerText, roomEditState, editAvailable, emptyRoomText, placeInitOf,
   typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, restoreFailNotice, versionsReloadDue, versionsListLoad,
 } from './rackView.js';
 
@@ -65,6 +65,19 @@ export function StaleBanner({ what, error, onRetry, locked = false }) {
       <button type="button" style={{ ...btn, height: 26 }} onClick={onRetry}>다시 시도</button>
     </div>
   );
+}
+
+/**
+ * 전산실 화면의 낡은 띠(56회차 R56W-1 — 그리는 조건 · 사유 · 잠금 · 다시 시도를 한 곳에서 시험한다): 다시 불러오지 못한 화면 자료(`staleErr`)가 있을 때만 ·
+ * 잠금 문구는 `roomEditState` 의 판정(편집할 수 있는 사람이 낡은 화면을 볼 때만 — 55회차 R55W-1). 부르는 곳은 다시 시도에 그 전산실 다시 읽기를 준다.
+ */
+export function RoomStaleBanner({ view, onRetry }) {
+  if (!view?.staleErr) return null;
+  return <div style={{ padding: '6px 14px' }}><StaleBanner what="전산실을" error={view.staleErr} locked={roomEditState(view).staleLocked} onRetry={onRetry} /></div>;
+}
+/** 자료가 있는데 다시 읽기만 실패한 목록의 띠(판 목록 · 본문 목록 — 56회차 R56W-1) · 자료가 없는 첫 실패는 부르는 곳이 오류 상자로. 잠금 없음. */
+export function ListStaleBanner({ what, data, error, onRetry }) {
+  return error && data ? <StaleBanner what={what} error={error} onRetry={onRetry} /> : null;
 }
 
 function Tile({ k, n, s, color }) {
@@ -526,7 +539,7 @@ function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored,
         <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>
           변경이 저장될 때마다 이 법인의 랙 실장도 전체(데이터센터 · 전산실 · 랙 · 장비 배치)를 한 판으로 남깁니다. 법인마다 {list?.keep != null ? `최근 ${list.keep}개만` : '정해진 개수의 최근 판만'} 남고 더 오래된 판은 지워집니다.
         </span>
-        {err && list ? <StaleBanner what="판 목록을" error={err} onRetry={load} /> : null}
+        <ListStaleBanner what="판 목록을" data={list} error={err} onRetry={load} />
         {err && !list ? <ErrorBox error={err} /> : !list ? <Loading label="판 기록" /> : (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, flex: '1 1 300px', minWidth: 0, maxHeight: 460, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 10 }}>
@@ -614,7 +627,11 @@ export default function RackTool() {
   //   R32W-1 · 4: 누른 단추가 그 결과로 사라져 초점이 body 로 빠지면 가까운 복구 자리(`data-focus-rescue`)로 — 랙 화면 뿌리에 거는 규칙 하나.
   const [rescueRef, rescueRoot] = useFocusRescue();
   const lastFocus = useRef(null);
+  const [modalErr, setModalErr] = useState('');
+  // 창을 여는 길은 이것 하나다(`setModalRaw` 는 여기서만) — 열 때 앞 창의 저장 실패 사유를 비운다(56회차 R56W-4: 입구마다 사유 비우기를 따로 적어
+  //   다섯 입구의 비우기가 시험에 닿지 않았다 — `closeModal` 은 사유를 남기므로 비우지 않는 입구로 연 새 창에 앞 창의 409 사유가 떴다).
   const setModal = useCallback((m) => {
+    if (m) setModalErr('');
     if (m && !modalRef.current && typeof document !== 'undefined') lastFocus.current = openerOf(document, rescueRoot.current);
     // 장비 · 랙 창은 **연 때의 전산실**을 담아 둔다 — 늦게 온 응답이 선택을 바꾼 뒤 그 창으로 다른 전산실에 쓰지 않게(3회차 점검 화면 1 · savePlace 등의 wrongRoom).
     setModalRaw(modalWithRoom(m, roomIdRef.current));
@@ -653,7 +670,6 @@ export default function RackTool() {
   const siteIdRef = useRef('');
   siteIdRef.current = siteId;
   const lastRoomErr = useRef(null);   // 가장 최근 전산실 조회 실패(충돌 뒤 문구가 ‘없어짐’ 과 ‘일시 실패’ 를 가른다)
-  const [modalErr, setModalErr] = useState('');
   const [note, setNote] = useState(null);     // { tone, text }
   // 끌기 상태(끄는 것 · 미리 보기)의 전이는 rackView.js dragReducer 하나(39회차 R39W-1)
   const [dnd, dispatchDrag] = useReducer(dragReducer, DRAG_IDLE);
@@ -718,9 +734,9 @@ export default function RackTool() {
   useEffect(() => { setSelId(''); dispatchDrag({ type: 'room' }); loadRoom(roomId); }, [roomId, loadRoom]);
 
   const corp = (tree?.corps || []).find((c) => c.id === corpId);
-  const { canEdit, staleLocked: roomStaleLocked } = roomEditState(view);   // 다시 불러오지 못한(낡은) 화면에서는 편집을 잠근다 — ‘다시 시도’ 로 최신을 받은 뒤에
+  const { canEdit } = roomEditState(view);   // 다시 불러오지 못한(낡은) 화면에서는 편집을 잠근다 — ‘다시 시도’ 로 최신을 받은 뒤에
   const corpWritable = !!corp?.writable;
-  useEffect(() => { if (!canEdit && !corpWritable) setEdit(false); }, [canEdit, corpWritable]);
+  useEffect(() => { if (!editAvailable(canEdit, corpWritable)) setEdit(false); }, [canEdit, corpWritable]);
 
   const placesByRack = useMemo(() => {
     const m = new Map();
@@ -844,7 +860,6 @@ export default function RackTool() {
       afterRoomWrite(r);
     } else if (d.type === 'server') {
       // 미배치 서버 — 높이를 모르므로 1U 로 가정하지 않고 입력 창을 연다(위치는 놓은 자리로 채운다).
-      setModalErr('');
       setModal({ kind: 'place', init: placeInitOf(d, rack.id, c.uStart) });
     }
   };
@@ -939,19 +954,19 @@ export default function RackTool() {
         <button type="button" style={{ ...btn, minWidth: 112 }} aria-busy={loadingRoom && !!view} onClick={() => { loadTree(); loadRoom(roomId); }}>{loadingRoom && view ? '불러오는 중…' : '새로 고침'}</button>
         {view && canCsv() ? <button type="button" {...lockedButtonProps(!!exporting, exportXlsx, btn)} title={exporting ? `‘${exporting.name}’ 내보내는 중` : undefined}>{xlsxButtonText(exporting, view.room?.id)}</button> : null}
         {corpId ? <button type="button" style={btn} onClick={() => setModal({ kind: 'versions' })}>판 기록</button> : null}
-        {tree.canEditTypes ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'types' }); }}>랙 종류</button> : null}
+        {tree.canEditTypes ? <button type="button" style={btn} onClick={() => setModal({ kind: 'types' })}>랙 종류</button> : null}
         {tree.canEditTypes ? <button type="button" style={btn} onClick={() => setModal({ kind: 'census' })}>가림 집계</button> : null}
-        {(canEdit || corpWritable) ? <button type="button" style={edit ? btn : btnPri} aria-pressed={edit} onClick={() => setEdit((x) => !x)}>{edit ? '편집 끝내기' : '배치 편집'}</button> : null}
+        {editAvailable(canEdit, corpWritable) ? <button type="button" style={edit ? btn : btnPri} aria-pressed={edit} onClick={() => setEdit((x) => !x)}>{edit ? '편집 끝내기' : '배치 편집'}</button> : null}
       </div>
 
       {edit ? <EditBand corpWritable={corpWritable} corpId={corpId} siteId={siteId} siteName={sites.find((x) => x.id === siteId)?.name || ''} view={view} canEdit={canEdit} firstRackId={racks[0]?.id || ''}
-        onOpen={(m) => { setModalErr(''); setModal(m); }} /> : null}
+        onOpen={setModal} /> : null}
 
       {/* 33회차 R33W-1: 배너 · 알림 · 본문을 감싼 복구 자리 — 배너의 단추(다시 시도 · 받아들이기 · 알림 닫기)가 그 결과로 사라지면 여기로 옮긴다.
           예전엔 가장 가까운 자리가 뿌리라 다음 Tab 이 화면 처음('법인' 고르기)으로 가고 화면이 맨 위로 굴렀다(뿌리로는 본문에서 옮기지 않는다 — `rackFocus.js`).
           이 칸 다음 Tab 은 본문의 첫 단추(랙 판)로 이어진다 · 뿌리와 같은 세로 묶음 · 같은 간격이라 모양은 바뀌지 않는다. */}
       <div data-focus-rescue="" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-      {treeErr && tree ? <StaleBanner what="목록을" error={treeErr} onRetry={() => { loadTree(); loadRoom(roomIdRef.current); }} /> : null}
+      <ListStaleBanner what="목록을" data={tree} error={treeErr} onRetry={() => { loadTree(); loadRoom(roomIdRef.current); }} />
       {/* 실서비스 원장에 남은 데모(mock) 장비(반증 D5 — 사람 손이 닿아 자동 정리에서 남긴 법인) */}
       {/*   20회차 R20W-1: 데모 값과 실제 값이 같으면 고쳐서 표시를 풀 길이 없다 — 지금 법인을 고칠 수 있으면 '실제 자료로 받아들이기'(법인 표시를 한 번에 지운다 · 확인 · 감사) */}
       <DemoNoticeBar notice={demoNotice} busy={busy} onAccept={acceptDemo} />
@@ -972,7 +987,7 @@ export default function RackTool() {
         <div style={{ ...card, padding: 18, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
           <strong>{!sites.length ? emptyCorpText(corp?.name) : '이 데이터센터에 전산실이 없습니다.'}</strong>
           <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{corpWritable ? (edit ? '아래 버튼으로 추가하세요.' : '‘배치 편집’ 을 켜고 데이터센터 · 전산실 · 랙을 추가하세요.') : '관리자가 데이터센터 · 전산실 · 랙을 등록하면 여기에 실장도가 나옵니다.'}</span>
-          {corpWritable ? <button type="button" style={btnPri} onClick={() => { setEdit(true); setModalErr(''); setModal(!sites.length ? { kind: 'site', corpId } : { kind: 'room', siteId, siteName: sites.find((x) => x.id === siteId)?.name || '' }); }}>{!sites.length ? '데이터센터 추가' : '전산실 추가'}</button> : null}
+          {corpWritable ? <button type="button" style={btnPri} onClick={() => { setEdit(true); setModal(!sites.length ? { kind: 'site', corpId } : { kind: 'room', siteId, siteName: sites.find((x) => x.id === siteId)?.name || '' }); }}>{!sites.length ? '데이터센터 추가' : '전산실 추가'}</button> : null}
         </div>
       ) : viewErr && !view ? <ErrorBox error={viewErr} /> : !view ? <Loading label="전산실" /> : (
         <>
@@ -983,16 +998,16 @@ export default function RackTool() {
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-start' }}>
             <div data-focus-rescue="" style={{ ...card, flex: '999 1 560px' }}>
-              {view.staleErr ? <div style={{ padding: '6px 14px' }}><StaleBanner what="전산실을" error={view.staleErr} locked={roomStaleLocked} onRetry={() => loadRoom(roomIdRef.current)} /></div> : null}
+              <RoomStaleBanner view={view} onRetry={() => loadRoom(roomIdRef.current)} />
               {!racks.length ? (
-                <div style={{ padding: 18, fontSize: 13, color: 'var(--text-dim)' }}>이 전산실에 랙이 없습니다.{canEdit ? ' ‘배치 편집’ › ‘+ 랙’ 으로 추가하세요.' : ''}</div>
+                <div style={{ padding: 18, fontSize: 13, color: 'var(--text-dim)' }}>{emptyRoomText(view)}</div>
               ) : (
                 <div style={{ display: 'flex', gap: 14, overflowX: 'auto', padding: 12, alignItems: 'flex-end' }}>
                   {racks.map((r) => (
                     <div key={r.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '0 0 auto' }}>
                       <RackColumn rack={r} places={placesByRack.get(r.id) || []} mode={mode} face={face} q={q} selId={selId} onPick={setSelId}
                         edit={editing} drag={{ ...drag, ...(dragInfo || {}) }} onDragOverRack={onDragOverRack} onDropRack={onDropRack} onDragLeaveRack={onDragLeaveRack} preview={preview} totalsNote={sum.staleNote} />
-                      {editing ? <button type="button" aria-label={`랙 ${r.name} 고치기`} {...editButtonProps(editLock, () => { setModalErr(''); setModal({ kind: 'rack', init: r }); }, { ...btn, height: 26, alignSelf: 'flex-start' })}>랙 고치기</button> : null}
+                      {editing ? <button type="button" aria-label={`랙 ${r.name} 고치기`} {...editButtonProps(editLock, () => setModal({ kind: 'rack', init: r }), { ...btn, height: 26, alignSelf: 'flex-start' })}>랙 고치기</button> : null}
                     </div>
                   ))}
                 </div>
@@ -1006,7 +1021,7 @@ export default function RackTool() {
 
             <div style={{ flex: '1 1 300px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div data-focus-rescue="" style={card}>
-                <Detail p={selected} rack={selRack} edit={editing} canFix={demoFixable(corps, view.corp?.id ?? corpId)} locked={editLock} onEdit={() => { setModalErr(''); setModal({ kind: 'place', init: { ...selected } }); }} />
+                <Detail p={selected} rack={selRack} edit={editing} canFix={demoFixable(corps, view.corp?.id ?? corpId)} locked={editLock} onEdit={() => setModal({ kind: 'place', init: { ...selected } })} />
               </div>
               <div data-focus-rescue="" style={card}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px' }}>
@@ -1026,7 +1041,7 @@ export default function RackTool() {
                       <div style={{ ...mono, fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.name || u.hostname || u.serverId}</div>
                       <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{[u.model, u.serviceTag].filter(Boolean).join(' · ') || '—'}</div>
                     </div>
-                    {editing && racks.length ? <button type="button" style={{ ...btn, height: 26 }} aria-label={`${u.name || u.hostname || '서버'} 놓기`} onClick={() => { setModalErr(''); setModal({ kind: 'place', init: placeInitOf(u, racks[0].id) }); }}>놓기</button> : null}
+                    {editing && racks.length ? <button type="button" style={{ ...btn, height: 26 }} aria-label={`${u.name || u.hostname || '서버'} 놓기`} onClick={() => setModal({ kind: 'place', init: placeInitOf(u, racks[0].id) })}>놓기</button> : null}
                   </div>
                 ))}
                 </div>

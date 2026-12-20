@@ -88,7 +88,7 @@ describe('R45W-1 배선', () => {
   });
   it('두 고치기 단추(랙 · 장비)는 같은 잠금 값(editLock = editOpenBlocked(view, writes) — 47회차)으로 잠긴다 · 그 창을 여는 다른 길이 없다', () => {
     expect(src).toMatch(/const editLock = editOpenBlocked\(view, writes\);/);
-    expect(src).toMatch(/\{\.\.\.editButtonProps\(editLock, \(\) => \{ setModalErr\(''\); setModal\(\{ kind: 'rack', init: r \}\); \}/);
+    expect(src).toMatch(/\{\.\.\.editButtonProps\(editLock, \(\) => setModal\(\{ kind: 'rack', init: r \}\),/);   // 56회차 R56W-4: 앞 오류 비우기는 setModal 이 연다(입구마다 적지 않는다)
     expect(src).toMatch(/<Detail [^>]*locked=\{editLock\}/);
     expect(src.split("setModal({ kind: 'rack', init: r })").length - 1).toBe(1);
     expect(src.split("init: { ...selected }").length - 1).toBe(1);

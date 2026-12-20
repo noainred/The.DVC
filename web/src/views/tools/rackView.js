@@ -653,6 +653,14 @@ export function roomEditState(view) {
   const stale = !!view?.staleErr;
   return { canEdit: can && !stale, staleLocked: can && stale };
 }
+/**
+ * '배치 편집' 을 켤 수 있는가(56회차 R56W-2 — 판정 자리를 하나로: 단추를 보일지 · 켜 둔 편집을 유지할지).
+ * 법인에 쓸 수 있거나(데이터센터 · 전산실 추가) 이 전산실을 편집할 수 있을 때. 쓰기 범위가 일부 법인뿐인 관리자가 편집을 켠 채 읽기 전용 법인으로 가면 꺼야 한다 —
+ * 끄지 않으면 '배치 편집 중' 띠가 남는데 끌 단추('편집 끝내기')는 이 판정으로 사라진다.
+ */
+export const editAvailable = (canEdit, corpWritable) => !!(canEdit || corpWritable);
+/** 랙이 없는 전산실의 안내(56회차 R56W-2) — '+ 랙' 안내는 그 단추가 있을 때만(낡아 잠긴 전산실 · 조회 계정에는 없다 · 판정은 `roomEditState`). */
+export const emptyRoomText = (view) => `이 전산실에 랙이 없습니다.${roomEditState(view).canEdit ? ' ‘배치 편집’ › ‘+ 랙’ 으로 추가하세요.' : ''}`;
 
 /**
  * 미배치 서버를 놓는 창의 처음 값(순수 — 55회차 R55W-2: 끌어 놓기 · 버튼 두 입구가 같은 값을 컴포넌트 안에서 따로 만들어

@@ -19,6 +19,7 @@ const RT = await import(`${S}/routes/api/rack.js`);
 const R = await import(`${S}/rack/db.js`);
 const M = await import(`${S}/rack/material.js`);
 const T = await import(`${S}/rack/textMask.js`);
+const { VALUE_SLICE } = await import(`${S}/util/timeSlice.js`);   // 56회차 R56L-1: 16개마다 양보
 after(() => R._closeForTest());
 const routes = new Map();
 RT.registerRack({ get: (p, ...h) => routes.set(`GET ${p}`, h), post: (p, ...h) => routes.set(`POST ${p}`, h) });
@@ -171,7 +172,7 @@ test('S8-4 · T2: 세대 색인의 주소 조각 빌드는 양보 두 자리(변
   const { hostVariants } = await import(`${S}/auth/addressMask.js`);
   let nIdx = 0;
   await T.needleIndexOfAsync(hosts.flatMap((h) => hostVariants(h)), M.HOST_NEEDLE, async () => { nIdx += 1; });
-  const nLoop = Math.floor(hosts.length / 512);
+  const nLoop = Math.floor(hosts.length / (VALUE_SLICE + 1));   // 56회차 전에는 512
   assert.ok(nLoop > 0 && nIdx > 0, `두 자리 모두 양보할 만큼의 입력(고리 ${nLoop} · 색인 ${nIdx})`);
   assert.equal(n, nLoop + nIdx, `양보 ${n}번 = 변형 고리 ${nLoop} + 찾기 색인 ${nIdx}`);
 });

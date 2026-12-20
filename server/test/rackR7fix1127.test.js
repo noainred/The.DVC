@@ -23,6 +23,7 @@ const R = await import(`${S}/rack/db.js`);
 const M = await import(`${S}/rack/material.js`);
 const P = await import(`${S}/rack/project.js`);
 const T = await import(`${S}/rack/textMask.js`);
+const { VALUE_SLICE } = await import(`${S}/util/timeSlice.js`);   // 56회차 R56L-1: 값 하나의 비용이 길이에 비례하는 고리는 16개마다 양보
 after(() => R._closeForTest());
 const routes = new Map();
 RT.registerRack({ get: (p, ...h) => routes.set(`GET ${p}`, h), post: (p, ...h) => routes.set(`POST ${p}`, h) });
@@ -262,10 +263,10 @@ test('P7-2: 조각 빌드 색인은 길이 · 앞머리까지 한 번에 만든 
   assert.deepEqual([...a.set].sort(), [...b.set].sort());
   assert.deepEqual(a.lens, b.lens); assert.equal(a.headLen, b.headLen);
   assert.deepEqual([...a.heads.entries()].sort(), [...b.heads.entries()].sort());
-  // 양보 횟수 = 넣기 고리(512개마다) + 꼬리 앞 한 번 + 꼬리 세 훑기(길이 · 묶음 · 정렬 — 이어 센 4,096개마다). 꼬리의 어느 훑기에서 양보를 빼도 수가 달라진다.
+  // 양보 횟수 = 넣기 고리(`VALUE_SLICE` + 1 개마다 — 56회차 전에는 512) + 꼬리 앞 한 번 + 꼬리 세 훑기(길이 · 묶음 · 정렬 — 이어 센 4,096개마다). 꼬리의 어느 훑기에서 양보를 빼도 수가 달라진다.
   const tail = Math.floor((2 * a.set.size + a.heads.size) / 4096);
   assert.ok(tail >= 4, `전제: 꼬리에서 여러 번 양보할 크기 ${tail}`);
-  assert.equal(n, Math.floor(strs.length / 512) + 1 + tail, `양보 ${n}번`);
+  assert.equal(n, Math.floor(strs.length / (VALUE_SLICE + 1)) + 1 + tail, `양보 ${n}번`);
   const tags = ['A-B-C1', 'ab', ...Array.from({ length: 9000 }, (_, i) => `TAGX${String(i).padStart(5, '0')}`)];
   const c = await T.tagIndexOfAsync(tags, async () => {});
   const d = T.tagIndexOf(tags);

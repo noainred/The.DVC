@@ -14,6 +14,7 @@ import { normKey } from '../insights/serialKey.js';
 import { isIPv6 } from 'node:net';
 import { numOrNull } from '../util/numOrNull.js';
 import { cutUnits } from '../util/cutUnits.js';
+import { codesText, withHead } from '../util/sameLenText.js';
 
 export const FACES = Object.freeze(['full', 'front', 'rear']);
 /** 장비 종류 — 연결 대상(서버만 서비스 태그로 iDRAC 등록 서버와 잇는다, 2026-11-19 사용자 결정 '서버는 서비스 태그로'). */
@@ -133,21 +134,22 @@ export function foldCode(c) {
   return v;
 }
 /** 판정용 접기 — 같은 길이(위치 1:1) · 두 번 접어도 같다 · ASCII 는 그대로(시험 rackR53fix1220 이 전 BMP 로 고정). */
+// 접히는 글자가 있을 수 있는 자리 — 0xC0 이상에서 한자(확장 A · 통합) · 한글 음절 · 자모 확장 B · 서로게이트 · 사용자 영역을 뺀 것(그 구간에는 `foldCode` 가 바꾸는 글자가 없다 —
+//   시험 rackR56fix1221 이 전 BMP 를 세 문맥으로 대조). 첫 후보까지는 정규식(엔진의 고유 코드)으로 건너뛴다 — 56회차 메인 재현: JS 훑기 고리는 여러 꼴의 글(사슬 · 2바이트 · 자른 글)을
+//   받은 프로세스에서 깨끗한 같은 함수의 약 8배(255자 3.3µs · 0.44µs)로 굳었다(55회차 판 · 56회차 첫 고침도 같음 — 그 전부터). 이것으로 ASCII · 한글 글은 고리를 돌지 않는다.
+const FOLD_FROM = /[\u00c0-\u33ff\u4dc0-\u4dff\ua000-\uabff\uf900-\uffff]/;
 export function matchFold(s) {
   if (typeof s !== 'string') return s;
-  let i = 0;
+  let i = s.search(FOLD_FROM);
+  if (i < 0) return s;
   for (; i < s.length; i += 1) { const c = s.charCodeAt(i); if (c >= 0xc0 && foldCode(c) !== c) break; }
-  if (i === s.length) return s;
-  // 바뀌는 글자만 조각으로 모아 한 번에 잇는다(55회차 R55L-1 — 글자마다 `out +=` 는 사슬 문자열로 남아 색인 메모리를 키웠다 · `util/ruleName.js lowSameLen` 과 같은 까닭)
-  const parts = []; let from = 0;
-  for (; i < s.length; i += 1) {
-    const c = s.charCodeAt(i);
-    if (c < 0xc0) continue;
-    const f = foldCode(c);
-    if (f !== c) { if (from < i) parts.push(s.slice(from, i)); parts.push(String.fromCharCode(f)); from = i + 1; }
-  }
-  if (from < s.length) parts.push(s.slice(from));
-  return parts.join('');
+  return i === s.length ? s : foldBuild(s, i);
+}
+// 꼬리(처음 바뀐 자리부터)는 그 길이의 배열에 칸 번호로 써 한 번에 · 머리는 잘라 붙여 평평한 글로(55회차 R55L-1 사슬 · 56회차 R56L-3 — `util/sameLenText.js` 머리말 · `util/ruleName.js lowSameLen` 과 같은 꼴)
+function foldBuild(s, i) {
+  const n = s.length; const codes = new Array(n - i);
+  for (let j = i; j < n; j += 1) { const c = s.charCodeAt(j); codes[j - i] = c < 0xc0 ? c : foldCode(c); }
+  return withHead(s, i, codesText(codes));
 }
 /**
  * 가림 · 집계 · 이름 비교 · 시리얼 키의 눈(50 · 51 · 52회차) — 전각을 접고 · 탭 · 줄바꿈류는 공백 · NFC · 보이지 않는 글자 지움 · 결합 문자 지움 · NFC(지운 자리를 건너 붙은 한글 자모) ·

@@ -39,9 +39,9 @@ import { VERSION_KEEP } from '../../rack/versions.js';
 import { acquireExport } from '../../util/exportBusy.js';
 import { abortWhenClientGone } from '../../util/clientGone.js';
 import { createYielder } from '../../util/timeSlice.js';
-import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
+import { maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, matchLow, charKind } from '../../rack/textMask.js';
-import { cleanTag, currentEyeHost, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSetsAsync, materialSetsOf, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
+import { cleanTag, firstLabelsOf, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSetsAsync, materialSetsOf, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
 import { renderRoomXlsx } from '../../rack/roomXlsx.js';   // 엑셀은 워커에서(26회차 R26L-1)
 import { isIPv6 } from 'node:net';
 import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
@@ -290,18 +290,27 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
   };
   // 순서: ① IP 리터럴 낱말을 **원문 낱말에서 먼저** 토큰으로 ② 그다음 등록 주소를 글 속에서 치환.
   //   반대면 등록 IP '10.20.30.4' 가 다른 IP '10.20.30.45' 의 앞부분만 가려 '(주소 가림)5' 가 남는다(3회차 점검 2).
+  // 56회차 R56S-2(S 재현 · 51회차 허용 목록부터): 등록 주소 찾기는 **토큰으로 바꾸지 않은 낱말이 이어진 구간 통째**(사이 공백째)에서 한다 — 전에는 숫자가 든 글을
+  //   낱말마다 찾아, 눈이 허용 목록 밖 글자(태국 · 아랍 …)를 공백으로 바꾼 등록 주소('idrac-ab.   .example' — 공백 든 바늘)가 숫자 든 글(모델 'U12 console …' ·
+  //   이력 'bmc … → K U3')에서 걸리지 않았다(50회차 판은 가렸다 · 숫자 없는 글은 그때도 통째로 찾았다). 토큰으로 바꾼 낱말은 다시 훑지 않는다(토큰의 16진 글자를 짧은 주소가 건드리지 않게).
+  // 56회차 R56S-1(S 재현 · 11-26 부터): **칸 값 통째가 낱말 하나**면 숫자가 없어도 이름 칸(`name`)과 같은 통째 판정(`ipWord` — 등록 주소와 같은가) — 전에는 랙 이름 'db' 는
+  //   가리고 줄 · 용도 · 모델 · 이력의 'db' 는 원문이었다(가림 집계는 '가려져 보이는 글' 로 셌다). 여러 낱말 글 속의 3자 미만 주소는 그대로 찾지 않는다([m20] 11-27 결정 —
+  //   짧은 이름 과잉 가림 방지 · 타협으로 rack.md 56). 통째 값의 숫자 없는 주소도 숫자 든 주소처럼 토큰이 된다(같은 주소는 어느 칸에서나 같은 토큰).
   const addr = (s) => {
     const f = matchFold(s);   // 같은 길이(53회차) — 낱말 자리는 f 로 찾고 글자는 s 에서 자른다
-    if (!/[\d:]/.test(f)) return replaceNeedles(s, hostIdx, HIDDEN_ADDR);   // 숫자 · 콜론이 없으면 IP 리터럴도 없다
-    // 낱말마다: IP 리터럴이면 토큰, 아니면 그 낱말 안의 등록 주소를 치환(토큰으로 바꾼 낱말은 다시 훑지 않는다 — 토큰의 16진 글자를 짧은 등록 주소가 건드리지 않게).
-    let out = '';
+    const one = !/\s/.test(f.trim());   // 칸 값 통째가 낱말 하나
+    let out = ''; let from = -1;
+    const flush = (to) => { if (from >= 0) { out += replaceNeedles(s.slice(from, to), hostIdx, HIDDEN_ADDR); from = -1; } };
     for (const m of f.matchAll(/\s+|\S+/g)) {
-      const fw = m[0]; const w = s.slice(m.index, m.index + fw.length);
-      if (/^\s/.test(fw)) out += w;
-      else if (!/[\d:]/.test(fw)) out += replaceNeedles(w, hostIdx, HIDDEN_ADDR);
-      else if (fw.length > 300) out += textToken(fw.slice(0, 300));   // 이렇게 긴 낱말은 살피지 않고 통째로(숫자 · 콜론이 든 것만)
-      else out += ipWord(fw) ? maskWord(w, fw) : replaceNeedles(w, hostIdx, HIDDEN_ADDR);
+      const fw = m[0]; const at = m.index;
+      let hit = null;
+      if (!/^\s/.test(fw)) {
+        if (fw.length > 300) { if (/[\d:]/.test(fw)) hit = textToken(fw.slice(0, 300)); }
+        else if (/[\d:]/.test(fw) ? ipWord(fw) : one && ipWord(fw)) hit = maskWord(s.slice(at, at + fw.length), fw);
+      }
+      if (hit == null) { if (from < 0) from = at; } else { flush(at); out += hit; }
     }
+    flush(s.length);
     return out;
   };
   // 그 행 · 그 장비의 시리얼(own)과 함대 · 법인 색인을 **한 번에** 훑는다(따로 훑으면 짧은 own 이 다른 장비의 긴 시리얼을 깨뜨려 꼬리가 남는다 — 3회차 점검 정확성 1).
@@ -931,17 +940,7 @@ async function maskCensus(req, corpIds) {
   //   경합 때 다른 등록부의 수가 짝지어져 화면이 '한 곳만 꺼서는 풀리지 않습니다' 를 틀리게 단정했다. 응답 short 와 다르면 화면이 스스로 유보한다.
   const sourcesFor = { h: Number(got.shortBy?.h) || 0, t: Number(got.shortBy?.t) || 0 };
   const sources = await materialSources(mat, st, pause, sourcesFor);
-  const firstLabels = new Set();
-  let n = 0;
-  for (const h0 of [...st.hosts, ...st.overHosts]) {
-    const e0 = currentEyeHost(h0);   // 옛 눈으로 남은 기록도 지금 눈으로(54회차 R54S-2) — 흡수와 같은 관문을 지난 꼴만(55회차 R55S-2 · 색인 `material.js withCurrentEye` 와 같은 함수)
-    for (const v of (e0 ? [h0, e0] : [h0]).flatMap((h) => hostVariants(h))) {
-      if (v.includes('/') || v.includes(':')) continue;
-      const i = v.indexOf('.');
-      if (i >= 4 && !/^[0-9.]+$/.test(v)) firstLabels.add(v.slice(0, i).toLowerCase());
-    }
-    if ((++n & 1023) === 0) await pause();
-  }
+  const firstLabels = await firstLabelsOf([...st.hosts, ...st.overHosts], pause);   // 16개마다 양보(56회차 R56L-1 — 1,024개 묶음은 2,000자 한글 주소 4천 개에 0.35초 한 덩어리)
   const labelIdx = await needleIndexOfAsync([...firstLabels], { min: 4 }, pause);
   const blank = () => ({ total: 0, addr: 0, tag: 0, firstLabel: 0, altIp: 0 });
   const fields = Object.fromEntries(CENSUS_FIELDS.map((f) => [f, blank()]));

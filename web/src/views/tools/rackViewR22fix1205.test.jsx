@@ -115,7 +115,8 @@ describe('R22W-4(WM1~3): 전산실 본문 배선 — 그 자리에 조건 없이
     expect(TOOL.split('<RoomTiles ').length - 1).toBe(1);
   });
   it('데모 안내 줄은 목록 오류 줄 바로 다음(주석 사이) — 전산실 화면 여부와 무관하게', () => {
-    expect(TOOL).toMatch(/\n {6}\{treeErr && tree \? <StaleBanner [^\n]*\n(?: {6}\{\/\*[^\n]*\*\/\}\n)* {6}<DemoNoticeBar notice=\{demoNotice\} busy=\{busy\} onAccept=\{acceptDemo\} \/>\n {6}\{\/\*/);
+    // 56회차 R56W-1: 목록 띠는 `ListStaleBanner` 한 줄
+    expect(TOOL).toMatch(/\n {6}<ListStaleBanner what="목록을" data=\{tree\} [^\n]*\n(?: {6}\{\/\*[^\n]*\*\/\}\n)* {6}<DemoNoticeBar notice=\{demoNotice\} busy=\{busy\} onAccept=\{acceptDemo\} \/>\n {6}\{\/\*/);
     expect(TOOL.split('<DemoNoticeBar ').length - 1).toBe(1);
   });
 });

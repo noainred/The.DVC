@@ -25,6 +25,7 @@
  */
 import { lowSameLen, TAG_MASK_MIN } from '../util/ruleName.js';
 import { isKeySep } from '../insights/serialKey.js';
+import { VALUE_SLICE } from '../util/timeSlice.js';
 import { unshownCp, foldCode, matchFold } from './layout.js';
 
 // 50회차 R50S-2(재현): 빈 글리프 글자는 눈에 공백인데 구분자가 아니어서 'bmc SVQ<U+2800>0005' 가 범위 계정에 그대로 나갔다(ASCII 공백 꼴은 가린다) — 사영에서 구분자로 본다.
@@ -130,13 +131,13 @@ export function tagIndexOf(tags) {
   return { set, lens: lensOf(set), shapes, ...headsOf(set) };
 }
 /**
- * `tagIndexOf` 와 같은 색인을 조각으로 나눠 만든다 — `pause`(util/timeSlice.js createYielder)를 512개마다 부른다.
+ * `tagIndexOf` 와 같은 색인을 조각으로 나눠 만든다 — `pause`(util/timeSlice.js createYielder)를 16개마다 부른다(`VALUE_SLICE` — 56회차 R56L-1: 값 하나의 꼴 비용이 길이에 비례).
  * 가림 재료 전체(함대 태그 · 기록 — 수만 개)로 만드는 색인은 이것으로(2026-11-27 성능 축: 20만 개에서 한 번에 1.6초 정지).
  */
 export async function tagIndexOfAsync(tags, pause) {
   const set = new Set(); const shapes = new Map();
   let i = 0;
-  for (const t of tags || []) { tagIndexAdd(set, shapes, t); if ((++i & 511) === 0 && pause) await pause(); }
+  for (const t of tags || []) { tagIndexAdd(set, shapes, t); if ((++i & VALUE_SLICE) === 0 && pause) await pause(); }
   if (!pause) return { set, lens: lensOf(set), shapes, ...headsOf(set) };
   await pause();
   const { lens, heads, headLen } = await lensHeadsAsync(set, pause);
@@ -241,7 +242,7 @@ export async function needleIndexOfAsync(strings, { min = 1, max = 255 } = {}, p
   for (const v of strings || []) {
     const s = needleForm(v);
     if (s.length >= min && s.length <= max) set.add(s);
-    if ((++i & 511) === 0 && pause) await pause();
+    if ((++i & VALUE_SLICE) === 0 && pause) await pause();
   }
   if (!pause) return { set, lens: lensOf(set), ...headsOf(set) };
   await pause();

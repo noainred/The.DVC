@@ -21,6 +21,7 @@ const RI = await import(`${S}/collector/remoteInventory.js`);
 const RT = await import(`${S}/routes/api/rack.js`);
 const R = await import(`${S}/rack/db.js`);
 const M = await import(`${S}/rack/material.js`);
+const { VALUE_SLICE } = await import(`${S}/util/timeSlice.js`);   // 56회차 R56L-1: 모으기는 16대마다 양보(전에는 1,024)
 const P = await import(`${S}/rack/project.js`);
 const T = await import(`${S}/rack/textMask.js`);
 after(() => R._closeForTest());
@@ -313,16 +314,16 @@ test('P9-1 · S9-1 라우트: 범위 관리자 — 자기 범위 등록 주소�
 });
 
 // ── S9-3 · P9-3 ──
-test('S9-3 · P9-3: 흡수는 등록부 읽기 · 모으기(1,024대마다) · 기록 대조 사이에서 양보한다 — 결과는 동기 판과 같다', async () => {
+test('S9-3 · P9-3: 흡수는 등록부 읽기 · 모으기(`VALUE_SLICE` 마다 — 56회차 전 1,024대) · 기록 대조 사이에서 양보한다 — 결과는 동기 판과 같다', async () => {
   const all = Array.from({ length: 3000 }, (_, i) => ({ id: `y${i}`, host: `yield-${i}.mgmt.example`, serviceTag: `YLD${String(i).padStart(5, '0')}` }));
   const a = M.fleetMaterial(all, { invTags: true });
   let n = 0;
   const b = await M.fleetMaterialAsync(all, { invTags: true }, async () => { n += 1; });
   assert.deepEqual(b, a);
-  assert.equal(n, Math.floor(all.length / 1024), '모으기 조각');
+  assert.equal(n, Math.floor(all.length / (VALUE_SLICE + 1)), '모으기 조각');
   let k = 0;
   await M.absorbFleet(all, { pause: async () => { k += 1; } });
-  assert.equal(k, Math.floor(all.length / 1024) + 1, '모으기 조각 · 대조 앞(읽기 바로 뒤는 루프 한 바퀴 — 아래 시험)');
+  assert.equal(k, Math.floor(all.length / (VALUE_SLICE + 1)) + 1, '모으기 조각 · 대조 앞(읽기 바로 뒤는 루프 한 바퀴 — 아래 시험)');
   // 11회차 구조 재설계: 운영 흡수는 재료 차례 안에서 등록부를 읽는다(null) — 양보기는 그 차례가 읽기 전에 만든다
   const src = fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8');
   const v = src.slice(src.indexOf('async function viewerOf('), src.indexOf('function linkView('));

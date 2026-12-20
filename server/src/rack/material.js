@@ -18,7 +18,7 @@ import { isIP } from 'node:net';
 import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer, collectorDcMaps, remoteServersResolved } from '../insights/analysisServers.js';
 import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
 import { hostVariants, trimTrailingDots, urlHostStem } from '../auth/addressMask.js';
-import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
+import { createYielder, nextLoopTurn, VALUE_SLICE } from '../util/timeSlice.js';
 import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
 import { isPullTarget } from '../collector/pullTarget.js';
@@ -268,12 +268,32 @@ function hostOfServer(s) {
   if (typeof s.host === 'string' && s.host) { const h = cleanTag(s.host.replace(URL_TAB_NL, '')); if (h && HOST_BODY_HAS_ADDR(h)) return h; }
   // host 없이 올라온 원격 서버는 id 가 관리 주소일 수 있다(2회차 점검 6) — 주소처럼 보이는 id(점 · 콜론이 든 것)만 넣는다.
   //   서비스 태그 같은 id 까지 '주소' 로 넣으면 시리얼을 볼 수 있는 계정에게도 그 태그가 가려진다(3회차 점검 5).
-  if (s.id != null && /[.:]/.test(String(s.id))) return cleanTag(String(s.id));
+  //   56회차 R56L-2(L 재현 · 6회차 id 갈래부터): id 갈래에도 host 갈래와 같은 관문(`HOST_BODY_HAS_ADDR`) — host 가 비었거나 자리표시('N/A')인 엣지 서버의 id
+  //   '1-2:443' · 'none.' · 'unknown:0' 이 관문 없이 재료가 되어 변형 '1-2' · 'none' · 'unknown' 이 바늘로(공개 이름 가림 · 전체 범위 관리자의 시리얼 '1-2' 400 — 18회차 M18-1 · 15/16회차 M15-1 과 같은 증상).
+  if (s.id != null && /[.:]/.test(String(s.id))) { const h = cleanTag(String(s.id)); if (h && HOST_BODY_HAS_ADDR(h)) return h; }
   return '';
 }
+/**
+ * 서버 하나의 주소 재료 전부 — 정리한 host(`hostOfServer`)에, 눈이 host 의 글자를 바꿨으면 **URL 이 실제로 읽는 이름**(`urlHostStem` — 퓨니코드 · 이체 마침표를 읽은 꼴)을 더한다.
+ * 56회차 R56S-2(S 재현 · 51회차 허용 목록부터): 허용 목록 밖 문자 체계(태국 · 아랍 · 히브리 …)가 든 host 는 눈이 그 글자를 공백으로 바꿔 'https://idrac-ab.   .example' 이 되고,
+ *   공백 든 글은 URL 로 읽히지 않아 변형(`hostVariants`)에서 수집이 실제로 붙는 이름 'idrac-ab.xn--o3cw4h.example' 이 빠졌다(50회차 판은 가렸다). 원문 host 로 읽어 함께 넣는다.
+ */
+function hostsOfServer(s) {
+  const h = hostOfServer(s);
+  if (!h) return [];
+  if (typeof s.host === 'string' && s.host) {
+    const raw = s.host.replace(URL_TAB_NL, '');
+    if (raw.trim() !== h) {   // 눈이 바꾼 것이 없으면 `hostVariants(h)` 가 같은 이름을 이미 준다
+      const c = cleanTag(urlHostStem(raw));
+      if (c && c !== h && HOST_BODY_HAS_ADDR(c) && !hostVariants(h).includes(c)) return [h, c];
+    }
+  }
+  return [h];
+}
+export const _hostsOfServerForTest = (s) => hostsOfServer(s);
 /** 서버 하나의 재료를 목록에 더한다(`fleetMaterial` · `fleetMaterialAsync` 공용). */
 function addMaterialOf(s, invTags, hosts, tags) {
-  const h = hostOfServer(s); if (h) hosts.push(h);
+  for (const h of hostsOfServer(s)) hosts.push(h);
   const reg = tagTextOf(s.serviceTag);   // 태그 글은 연결 쪽(`corpServers`)과 같은 함수로(R24S-1)
   if (reg) { const t = cleanTag(reg); if (t) tags.push(t); }
   if (invTags) {   // 등록부 칸이 있어도 인벤토리 값이 다를 수 있다(손으로 적은 태그 ≠ 장비가 답한 태그) — 둘 다 재료로
@@ -291,7 +311,7 @@ export function fleetMaterial(all, { invTags = false } = {}) {
   return { hosts, tags };
 }
 /**
- * `fleetMaterial` 과 같은 결과를 조각으로(1,024대마다 `pause`) — 요청 경로의 흡수가 쓴다.
+ * `fleetMaterial` 과 같은 결과를 조각으로(16대마다 `pause` — `VALUE_SLICE` · 56회차 R56L-1) — 요청 경로의 흡수가 쓴다.
  * 9회차 S9-3 · P9-3: 랙 요청 앞의 흡수(등록부 읽기 → 재료 모으기 → 기록 대조)가 한 덩어리 동기라 6만 대 엣지 홍수에서 포화 503 한 건이 이벤트 루프를 0.13~0.19초 막았다 —
  *   모으기를 조각으로 나누고 단계 사이에 양보해 가장 긴 정지를 단계 하나 크기로 줄인다(합한 일은 같다 — '타협한 것' 은 rack.md 9회차 절).
  */
@@ -299,7 +319,7 @@ export async function fleetMaterialAsync(all, { invTags = false } = {}, pause = 
   _matPasses.async += 1;
   const hosts = []; const tags = [];
   let i = 0;
-  for (const s of all || []) { addMaterialOf(s, invTags, hosts, tags); if ((++i & 1023) === 0 && pause) await pause(); }
+  for (const s of all || []) { addMaterialOf(s, invTags, hosts, tags); if ((++i & VALUE_SLICE) === 0 && pause) await pause(); }
   return { hosts, tags };
 }
 
@@ -388,7 +408,7 @@ function awaitTurn(job, { cancel = false } = {}) {
  *   `out` 에 그 흡수의 결과를 싣는다: `short` · `shortBy`(메모리 상한 때문에 담지 못한 지금 값의 수 — 종류별 · 라우트가 조회 계정에 503) ·
  *   `all`(그 흡수가 읽은 등록부 — 부르는 쪽은 이것을 쓴다: 등록부를 다시 읽지 않고 · 가림 색인과 같은 때의 목록) ·
  *   `mat`(그 흡수가 재료를 모은 서버 — `all` + 합치기로 빠진 원격 서버 · 12회차 X12-1. 재료 · '지금 값' 판정은 이것으로) · `gen`.
- *   `pause` = 배열 차례의 양보기(시험). 운영 차례는 늘 양보한다(등록부 읽기 바로 뒤 루프 한 바퀴 · 모으기 1,024대마다 · 대조 앞).
+ *   `pause` = 배열 차례의 양보기(시험). 운영 차례는 늘 양보한다(등록부 읽기 바로 뒤 루프 한 바퀴 · 모으기 16대마다 · 대조 앞).
  * @returns {Promise<number>} 세대
  */
 export async function absorbFleet(all = null, { forceInv = false, out = null, pause = null, index = null, atEnd = null } = {}) {
@@ -459,7 +479,7 @@ export function currentMaterialSets(mat) {
   return { h: new Set(m.hosts), t: new Set(m.tags) };
 }
 /**
- * 위와 같은 집합을 조각으로(1,024대마다 `pause`) — 기록 지우기 차례가 쓴다(41회차 R41L-1: 6만 대 한 덩어리 0.08~0.13초 · 기억이 빈 뒤 약 1초를 루프를 막지 않고).
+ * 위와 같은 집합을 조각으로(16대마다 `pause`) — 기록 지우기 차례가 쓴다(41회차 R41L-1: 6만 대 한 덩어리 0.08~0.13초 · 기억이 빈 뒤 약 1초를 루프를 막지 않고).
  * 재료를 모으는 서버 목록(`mat`)은 부르는 쪽이 이미 읽은 사본이다 — 조각 사이에 등록부가 바뀌어도 이 집합은 그 읽기의 것이다(흡수 `fleetMaterialAsync` 와 같은 규칙).
  */
 export async function currentMaterialSetsAsync(mat, pause) {
@@ -566,7 +586,7 @@ export async function withCurrentEye(list, pause, eyeOf) {
     const e = eyeOf(v);
     if (e) out.push(e);
     // 16개마다 시간 기준 양보(55회차 L: 1,024개마다면 2,000자 안팎 한글 주소 4천 개가 0.6초 한 덩어리였다 — 값 하나의 눈 비용이 길이에 비례)
-    if ((++i & 15) === 0) await pause();
+    if ((++i & VALUE_SLICE) === 0) await pause();
   }
   return out;
 }
@@ -579,6 +599,25 @@ export function currentEyeHost(v) {
   const e = cleanTag(String(v ?? '').replace(URL_TAB_NL, ''));
   return e && e !== v && HOST_BODY_HAS_ADDR(e) ? e : null;
 }
+/**
+ * 집계(`GET /tools/rack/mask-census`)의 '등록 주소의 첫 마디' 후보 — 주소 기록 값(옛 눈으로 남은 기록은 지금 눈 꼴도 — 54회차 R54S-2 · 흡수와 같은 관문 `currentEyeHost` — 55회차 R55S-2)의
+ * 변형(`hostVariants`)에서 경로 · 포트 꼴을 빼고 점 앞 4자 이상 마디(IPv4 꼴 제외)를 소문자로. 16개마다 양보(`VALUE_SLICE` — 56회차 R56L-1: 값 하나의 눈 · 변형 비용이 길이에 비례).
+ * @param {Iterable<string>} hosts  @param {Function} pause  `createYielder`
+ */
+export async function firstLabelsOf(hosts, pause) {
+  const out = new Set();
+  let n = 0;
+  for (const h0 of hosts) {
+    const e0 = currentEyeHost(h0);
+    for (const v of (e0 ? [h0, e0] : [h0]).flatMap((h) => hostVariants(h))) {
+      if (v.includes('/') || v.includes(':')) continue;
+      const i = v.indexOf('.');
+      if (i >= 4 && !/^[0-9.]+$/.test(v)) out.add(v.slice(0, i).toLowerCase());
+    }
+    if ((++n & VALUE_SLICE) === 0) await pause();
+  }
+  return out;
+}
 /** 태그 기록 값의 지금 눈 꼴(같으면 null) — 태그는 색인에서 `usableTag` 가 거른다. */
 const currentEyeTag = (v) => { const e = cleanTag(v); return e && e !== v ? e : null; };
 async function buildIndex(gen, hosts0, tags0) {
@@ -586,7 +625,7 @@ async function buildIndex(gen, hosts0, tags0) {
   const hosts = await withCurrentEye(hosts0, pause, currentEyeHost); const tags = await withCurrentEye(tags0, pause, currentEyeTag);
   const { addrSet, hostIdx } = await hostIndexOfAsync(hosts, pause);
   const usable = []; let i = 0;
-  for (const t of tags) { if (usableTag(t)) usable.push(t); if ((++i & 1023) === 0) await pause(); }
+  for (const t of tags) { if (usableTag(t)) usable.push(t); if ((++i & VALUE_SLICE) === 0) await pause(); }
   const fleetTagIdx = await tagIndexOfAsync(usable, pause);
   return { gen, addrSet, hostIdx, fleetTagIdx, hosts: hosts0.length, tags: tags0.length };
 }
@@ -601,7 +640,7 @@ export function hostIndexOf(hosts) {
   return { addrSet, hostIdx: needleIndexOf(variants, HOST_NEEDLE) };
 }
 /**
- * 같은 색인을 조각으로(512개마다 · 색인 꼬리까지 양보) — 세대 색인(`materialIndex`)이 쓴다.
+ * 같은 색인을 조각으로(16개마다 — 56회차 R56L-1 · 색인 꼬리까지 양보) — 세대 색인(`materialIndex`)이 쓴다.
  * 8회차 S8-4: 시리얼 칸 입력 검사가 동기 판(`hostIndexOf`)으로 쓰기마다 만들어 7,000대 32~65ms · 엣지 홍수(6만 대 · 256자) 1.7~2.6초 동안 이벤트 루프를 막았다
  *   (9회차에 그 검사는 색인을 만들지 않게 바꿨다 — 아래 `scopedSerialHostHit`).
  */
@@ -610,7 +649,7 @@ export async function hostIndexOfAsync(hosts, pause) {
   let i = 0;
   for (const h of hosts || []) {
     for (const v of hostVariants(h)) { addrSet.add(matchLow(v)); variants.push(v); }
-    if ((++i & 511) === 0) await pause();
+    if ((++i & VALUE_SLICE) === 0) await pause();
   }
   return { addrSet, hostIdx: await needleIndexOfAsync(variants, HOST_NEEDLE, pause) };
 }
@@ -644,8 +683,7 @@ export async function scopedSerialHostHit(texts, servers, pause = null, stats = 
   let looked = 0; let i = 0;
   const done = (hit) => { if (stats) { stats.looked = looked; stats.maxLen = maxLen; stats.subs = subs.size; } return hit; };
   for (const s of servers || []) {
-    const h = hostOfServer(s);
-    if (h) {
+    for (const h of hostsOfServer(s)) {
       for (const v of hostVariants(h)) {
         if (v.length <= eqMax && eq.has(matchLow(v))) return done(true);   // matchLow 는 길이를 바꾸지 않는다 — 더 긴 변형은 같을 수 없다
         const t = v.trim();
@@ -655,7 +693,7 @@ export async function scopedSerialHostHit(texts, servers, pause = null, stats = 
         if (g) for (let j = 0; j < g.length; j += 3) if (accepts[g[j]](g[j + 1], g[j + 2])) return done(true);
       }
     }
-    if ((++i & 1023) === 0 && pause) await pause();
+    if ((++i & VALUE_SLICE) === 0 && pause) await pause();
   }
   return done(false);
 }
@@ -689,7 +727,7 @@ export async function materialSources(all, st, pause, short = null) {
     const { hosts, tags } = fleetMaterial([s], { invTags: true });
     for (const h of hosts) if (!st.hosts.has(h)) note(by.h, h, n);
     for (const t of tags) if (!st.tags.has(t) && tagKeyLength(t) <= TAG_KEY_MAX) note(by.t, t, n);   // 키가 64자를 넘는 태그는 재료가 아니다(흡수하지 않는다)
-    if ((++i & 1023) === 0 && pause) await pause();
+    if ((++i & VALUE_SLICE) === 0 && pause) await pause();
   }
   // 종류별로도 센다(11회차 W11-1 — 재현: 화면이 주소 + 태그 합을 종류별 '담지 못한 수' 와 견줘, 주소가 막혔는데 태그만 많이 보내는 정상 수집 서버를 '그곳 하나만 꺼도 풀린다' 고 했다.
   //   상한 · 담지 못한 수는 종류마다 따로다 — 한 곳을 꺼서 풀리려면 막힌 종류마다 그곳만 보내는 수 ≥ 담지 못한 수).
@@ -723,7 +761,7 @@ export const corpTagIndexOf = (serials) => tagIndexOf(realTags(serials));
 /** 같은 색인을 조각으로(가림 집계처럼 법인 원장 전부를 훑는 긴 작업 — 7회차 P7-5). 결과는 `corpTagIndexOf` 와 같다. */
 export async function corpTagIndexOfAsync(serials, pause) {
   const usable = []; let i = 0;
-  for (const s of serials || []) { const t = cleanTag(s); if (usableTag(t)) usable.push(t); if ((++i & 1023) === 0) await pause(); }
+  for (const s of serials || []) { const t = cleanTag(s); if (usableTag(t)) usable.push(t); if ((++i & VALUE_SLICE) === 0) await pause(); }
   return tagIndexOfAsync(usable, pause);
 }
 /**

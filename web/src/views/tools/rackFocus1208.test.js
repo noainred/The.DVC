@@ -530,7 +530,7 @@ describe('33회차 R33W-1 · 2 · 3: 32회차 초점 규칙이 만든 것', () =
     expect(FOCUS).not.toMatch(/useCallback|useRef/);
   });
   it('R33W-1 배선 — 배너 · 알림 · 본문을 감싼 자리(뿌리와 같은 세로 묶음) · 창은 그 밖', () => {
-    const open = '<div data-focus-rescue="" style={{ display: \'flex\', flexDirection: \'column\', gap: 12, minWidth: 0 }}>\n      {treeErr && tree ? <StaleBanner';
+    const open = '<div data-focus-rescue="" style={{ display: \'flex\', flexDirection: \'column\', gap: 12, minWidth: 0 }}>\n      <ListStaleBanner what="목록을" data={tree}';   // 56회차 R56W-1: 목록 띠는 `ListStaleBanner`
     expect(TOOL).toContain(open);
     const i = TOOL.indexOf(open);
     const seg = TOOL.slice(i, TOOL.indexOf("{modal?.kind === 'place' ? (", i));

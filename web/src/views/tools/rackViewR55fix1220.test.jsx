@@ -43,17 +43,19 @@ describe('R55W-1 낡은 화면 띠의 잠금', () => {
     expect(locked).toContain(LOCK);
   });
   it('배선 — 전산실 띠는 판정의 잠금 · 목록 · 판 목록 띠는 잠금 없음 · 랙 종류 창 띠는 종류 목록 잠금', () => {
-    expect(src).toMatch(/const \{ canEdit, staleLocked: roomStaleLocked \} = roomEditState\(view\);/);
+    // 56회차 R56W-1: 전산실 띠 · 목록 띠(판 목록 · 본문 목록)를 컴포넌트(RoomStaleBanner · ListStaleBanner)로 뗐다 — 그리는 조건 · 사유 · 다시 시도는 rackViewR56fix1221 이 렌더로 본다
+    expect(src).toMatch(/const \{ canEdit \} = roomEditState\(view\);/);
     expect(src).not.toMatch(/const canEdit = /);
-    expect(bannerOf('전산실을')).toContain('locked={roomStaleLocked}');
-    expect(bannerOf('판 목록을')).not.toContain('locked');
-    // '목록을' 띠는 둘 — 본문(목록 · 잠금 없음) · 랙 종류 창(내 쓰기 뒤 목록을 못 그렸으면 잠금)
+    expect(bannerOf('전산실을')).toContain('locked={roomEditState(view).staleLocked}');
+    expect(src).toMatch(/export function ListStaleBanner\(\{ what, data, error, onRetry \}\) \{\n  return error && data \? <StaleBanner what=\{what\} error=\{error\} onRetry=\{onRetry\} \/> : null;/);   // 목록 띠는 잠금 없음
+    // '목록을' 띠는 둘 — 본문(목록 · 잠금 없음 — ListStaleBanner) · 랙 종류 창(내 쓰기 뒤 목록을 못 그렸으면 잠금)
     const lists = [...src.matchAll(/<StaleBanner what="목록을"[^]*?\/>/g)].map((m) => m[0]);
-    expect(lists).toHaveLength(2);
-    expect(lists.filter((b) => b.includes('locked={staleLocked}'))).toHaveLength(1);
-    expect(lists.filter((b) => !b.includes('locked'))).toHaveLength(1);
+    expect(lists).toHaveLength(1);
+    expect(lists[0]).toContain('locked={staleLocked}');
+    expect(src.match(/<ListStaleBanner what="목록을" /g)).toHaveLength(1);
+    expect(src.match(/<ListStaleBanner what="판 목록을" /g)).toHaveLength(1);
     expect(src).toMatch(/export function StaleBanner\(\{ what, error, onRetry, locked = false \}\)/);
-    expect(src.match(/<StaleBanner /g)).toHaveLength(4);
+    expect(src.match(/<StaleBanner /g)).toHaveLength(3);
   });
 });
 
@@ -91,7 +93,7 @@ describe('R55W-2 미배치 서버 놓기의 처음 값 — placeInitOf 하나', 
   });
   it('배선 — 두 입구 모두 placeInitOf · 처음 값을 컴포넌트 안에서 따로 만들지 않는다', () => {
     expect(src).toContain("setModal({ kind: 'place', init: placeInitOf(d, rack.id, c.uStart) });");
-    expect(src).toContain("setModal({ kind: 'place', init: placeInitOf(u, racks[0].id) });");
+    expect(src).toContain("setModal({ kind: 'place', init: placeInitOf(u, racks[0].id) })");
     expect(src).not.toMatch(/init: \{ rackId: [^}\n]*kind: 'server'/);
     expect(src).not.toContain('defaultLabelOf');
   });
