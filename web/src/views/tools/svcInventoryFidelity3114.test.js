@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { stripComments } from '../../test/_stripComments.js';
-import { SETTINGS_SECTIONS, svcInvHashOf, svcInvRouteOf, svcInvPanelHashOf, panelUrlStep, scrollPlanKind, heldOfCorp, svcHostsOf } from './svcInventoryText.js';
+import { SETTINGS_SECTIONS, svcInvHashOf, svcInvRouteOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, scrollPlanKind, heldOfCorp, svcHostsOf } from './svcInventoryText.js';
 
 const read = (p) => stripComments(fs.readFileSync(new URL(p, import.meta.url), 'utf8'));
 const main = read('./SvcInventory.jsx');
@@ -90,12 +90,15 @@ describe('본 화면(시안 A_Corp · A_Narrow · A_Todo)', () => {
   });
   it('판을 연 상태는 주소(…/svc/<id>)가 정본 — 예전 기록 칸 장치(drawerHist · popstate)는 없다(반증 2 재설계 · 반증 4 에서 스크롤 뒤쫓기 popstate 도 걷음)', () => {
     expect(main).not.toContain('drawerHist');
-    expect(main).not.toContain('popstate');
+    // popstate 는 뒤로 · 앞으로의 떠나기 직전 자리를 **적기만** 한다(등록 · 해제 한 쌍) — 거기서 스크롤을 고치거나 판 상태를 바꾸지 않는다(반증 4 에서 걷은 뒤쫓기 금지)
+    expect(main.match(/'popstate'/g)).toHaveLength(2);
+    expect(main).toContain('const onPop = () => { try { travRef.current = { hash: window.location.hash, y: window.scrollY }; } catch { travRef.current = null; } };');
+    expect(main).toMatch(/window\.addEventListener\('popstate', onPop\);\s*return \(\) => \{ window\.removeEventListener\('hashchange', on\); window\.removeEventListener\('popstate', onPop\); \};/);
     expect(main).not.toContain('requestAnimationFrame(() => { const a');
     expect(main).toContain("const [attrFor, setAttrFor] = useState(() => readRoute().panel || '');");
     // 동기화 효과는 판정 코어(panelUrlStep)만 따른다
     expect(main).toMatch(/const step = panelUrlStep\(r\.panel, attrFor, !!\(st && st\.sviPanel\)\);/);
-    expect(main).toMatch(/if \(step\.kind === 'push'\) window\.history\.pushState\(\{ sviPanel: 1 \}, '', step\.hash\);\s*else if \(step\.kind === 'replace'\) window\.history\.replaceState\(st, '', step\.hash\);\s*else window\.history\.back\(\);/);
+    expect(main).toMatch(/if \(step\.kind === 'push'\) window\.history\.pushState\(\{ sviPanel: 1 \}, '', step\.hash\);\s*else if \(step\.kind === 'replace'\) window\.history\.replaceState\(st, '', step\.hash\);\s*else \{ backPendingRef\.current = true; window\.history\.back\(\); \}/);
     // ← · ✕ · 지움 · 전역 링크는 상태만 닫는다(주소는 위 효과가)
     expect(main).toContain("onClose={(id) => { if (attrRef.current === id) planScroll(id, ''); setAttrFor((cur) => (cur === id ? '' : cur)); }}");
     expect(main.match(/window\.history\.back\(\)/g)).toHaveLength(1);   // 뒤로는 동기화 효과 한 곳(판을 닫는 다른 길은 상태만 바꾼다)
@@ -271,16 +274,50 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(main).toContain("onClick={() => { if (panelLeaveOk()) onBack(); }}>특수 기능</button>");
   });
   it('해시 듣기: 판이 바뀌는 이동(뒤로 · 앞으로 · 설정)은 저장 안 한 편집을 묻고, 머물면 판 주소를 다시 넣는다 · 링크에서 물은 이동은 다시 묻지 않는다', () => {
-    const h = main.slice(main.indexOf("window.addEventListener('hashchange', on);") - 2600, main.indexOf("window.addEventListener('hashchange', on);"));
+    const h = main.slice(main.indexOf('    const on = () => {\n      const h = window.location.hash;'), main.indexOf("window.addEventListener('hashchange', on);"));
+    expect(h.length).toBeGreaterThan(500);
     expect(h).toContain('if (!isUnderBase(h, SVCINV_BASE)) return;');   // 다른 도구로 가는 이동은 묻지 않는다(거짓 확인창 금지 — 반증 2 결함 2)
     expect(h).toMatch(/const approved = approvedHashRef\.current && approvedHashRef\.current === h;\s*approvedHashRef\.current = '';/);
     expect(h).toMatch(/const next = r\.view === 'main' \? \(r\.panel \|\| ''\) : '';/);
-    expect(h).toMatch(/if \(cur && next !== cur && !approved && closeRef\.current && !closeRef\.current\(\)\) \{/);
+    // 판정은 코어 하나(panelNavStep) — 떠나기 직전 자리 · 이 화면이 부른 뒤로 가기 표지는 한 번 읽고 지운다
+    expect(h).toMatch(/const trav = travRef\.current && travRef\.current\.hash === h \? travRef\.current : null;\s*travRef\.current = null;/);
+    expect(h).toMatch(/const ownBack = backPendingRef\.current;\s*backPendingRef\.current = false;/);
+    expect(h).toContain("if (panelNavStep({ cur, next, approved, ownBack, leaveOk: closeRef.current }) === 'stay') {");
+    // 머물기: 판 주소를 다시 넣고 · 그 칸을 manual 로 · 브라우저가 굴린 자리를 되돌린 뒤 끝낸다(판 상태를 바꾸지 않는다)
+    const stay = h.slice(h.indexOf("=== 'stay') {"), h.indexOf('routeRef.current = r;'));
+    expect(stay).toMatch(/pushState\(\{ sviPanel: 1 \}, '', svcInvPanelHashOf\(cur\)\);[^]*setScrollRestore\('main'\);[^]*if \(trav\) \{ try \{ window\.scrollTo\(0, trav\.y\); \}[^]*routeRef\.current = keep;\s*setRoute\(keep\);\s*return;/);
+    expect(stay).not.toContain('setAttrFor');
+    // 판을 닫는 뒤로 가기는 부르기 직전에 표지를 세운다(실패하면 내린다)
+    expect(main).toContain('else { backPendingRef.current = true; window.history.back(); }');
+    expect(main).toContain('} catch { backPendingRef.current = false;');
     expect(h).toMatch(/window\.history\.pushState\(\{ sviPanel: 1 \}, '', svcInvPanelHashOf\(cur\)\);/);
     expect(h).toMatch(/if \(next !== cur\) \{ if \(viewChange\) scrollPlanRef\.current = null; else planScroll\(cur, next\); setAttrFor\(next\); setPin\(null\); \}/);   // 판이 바뀌면 판에서 연 고정 창도 닫는다(반증 3 결함 3)
   });
-  it('스크롤은 이 화면이 정한다 — 떠 있는 동안 scrollRestoration manual · 떠나면 늘 auto(반증 3 · 4 구조 교체 · 반증 5 결함 1)', () => {
-    expect(main).toMatch(/useEffect\(\(\) => \{\s*try \{ window\.history\.scrollRestoration = 'manual'; \}/);
+  it('해시 듣기의 판 이동 판정 코어(panelNavStep) — 묻기는 필요할 때만 · 이 화면이 부른 뒤로 가기보다 먼저 다시 연 판은 묻지 않고 지킨다(반증 6 결함 C)', () => {
+    let asked = 0;
+    const ok = () => { asked++; return true; }; const no = () => { asked++; return false; };
+    const k = (x) => panelNavStep(x);
+    expect(k({ cur: '', next: 'A', leaveOk: no })).toBe('go');                 // 열린 판 없음
+    expect(k({ cur: 'A', next: 'A', leaveOk: no })).toBe('go');                // 같은 판
+    expect(asked).toBe(0);                                                     // 물을 일이 없으면 묻지 않는다(거짓 확인창 금지)
+    expect(k({ cur: 'A', next: '', leaveOk: ok })).toBe('go');
+    expect(k({ cur: 'A', next: 'B', leaveOk: no })).toBe('stay');              // 저장 안 한 편집 — 거절
+    expect(asked).toBe(2);
+    expect(k({ cur: 'A', next: '', approved: true, leaveOk: no })).toBe('go'); // 링크에서 이미 물음 — 다시 묻지 않는다
+    expect(asked).toBe(2);
+    expect(k({ cur: 'A', next: '', ownBack: true, leaveOk: ok })).toBe('stay'); // 닫으며 부른 뒤로 가기가 늦게 도착 — 다시 연 판을 지킨다 · 묻지 않는다
+    expect(k({ cur: 'A', next: 'B', ownBack: true, approved: true })).toBe('stay');
+    expect(asked).toBe(2);
+    expect(k({ cur: '', next: '', ownBack: true, leaveOk: no })).toBe('go');   // 평소의 닫기(다시 열지 않음) — 그대로 닫힌다
+    expect(k({ cur: 'A', next: '' })).toBe('go');                              // 판이 확인 함수를 아직 건네지 않았으면 막지 않는다
+    expect(k({ cur: 'A', next: '', leaveOk: null })).toBe('go');
+    expect(k()).toBe('go');
+  });
+  it('스크롤은 이 화면이 정한다 — 본 화면 칸만 scrollRestoration manual · 설정 칸은 auto · 떠나면 늘 auto(반증 3 · 4 구조 교체 · 반증 5 결함 1 · 반증 6 결함 B)', () => {
+    // 맡는 범위 = 본 화면 칸(목록 · 판). 설정 칸까지 manual 이면 설정에서 굴린 자리로 뒤로 돌아오던 옛 동작(v3.113)을 잃는다
+    expect(fnBody(main, 'setScrollRestore')).toContain("window.history.scrollRestoration = view === 'main' ? 'manual' : 'auto';");
+    expect(main).toMatch(/useEffect\(\(\) => \{\s*setScrollRestore\(routeRef\.current\.view\);/);
+    expect(main).toMatch(/routeRef\.current = r;\s*setRoute\(r\);\s*setScrollRestore\(r\.view\);/);   // 칸의 방식은 그 칸에 있을 때만 바꿀 수 있다 — 도착할 때마다
     expect(main).toMatch(/return \(\) => \{ try \{ window\.history\.scrollRestoration = 'auto'; \}/);
     // 들어올 때 지금 칸의 값을 읽어 되돌리지 않는다 — 다시 들어온 칸은 이 화면이 남긴 manual 이라 다른 도구 칸으로 샜다
     expect(main).not.toMatch(/=\s*window\.history\.scrollRestoration/);
@@ -319,6 +356,13 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(anc).toContain('if (!id || id === exceptId) continue;');
     expect(anc).toContain('const seen = (r) => r.bottom > top0 + 8 && r.top < window.innerHeight - 8;');
     expect(main).toContain("const ANCHOR_CARDS = '.svi .svi-cards .svi-card[data-sid]';");
+    // 셸 치수는 :root 가 아니라 .app-body 에 있다 — 도구 뿌리에서 상속으로 읽는다(:root 에서 읽으면 늘 기본값 — 좁은 화면 상단 바 95px 를 56 으로 봤다 · 반증 6 결함 A)
+    const shell = fnBody(main, 'shellPx');
+    expect(shell).toContain("const el = document.querySelector('.svi') || document.querySelector('.app-body') || document.documentElement;");
+    expect(shell).toContain('return Number.isFinite(v) && v > 0 ? v : fallback;');
+    expect(main).toContain("const topBarH = () => shellPx('--topbar-h', 56);");
+    expect(main).not.toMatch(/getComputedStyle\(document\.documentElement\)\.getPropertyValue\('--(?:topbar|statusbar)-h'\)/);
+    expect(read('../../App.jsx')).toMatch(/<div className="app-body" style=\{\{ '--topbar-h': `\$\{shellH\.top\}px`, '--statusbar-h': `\$\{shellH\.bottom\}px` \}\}>/);
     expect(app).toContain("[...document.querySelectorAll(`${ANCHOR_ROWS}, ${ANCHOR_CARDS}`)].find((x) => x.getAttribute('data-sid') === p.id)");
     const card = fnBody(main, 'ServiceCard');
     expect(card).toContain('<div className="svi-card un" data-sid={s.id} ');
@@ -343,6 +387,7 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(fit).toContain("if (!attrFor || narrow) return undefined;");
     expect(fit).toContain("rootRef.current.querySelector('.svi-docked > .svi-panel')");
     expect(fit).toContain('Math.max(240, Math.floor(window.innerHeight - sb - 8 - Math.max(0, p.getBoundingClientRect().top)))');
+    expect(fit).toContain("const sb = shellPx('--statusbar-h', 34);");
     expect(fit).toContain("window.addEventListener('scroll', on, { passive: true });");
     expect(fit).toContain("window.addEventListener('resize', on);");
     expect(fit).toContain('ro = new ResizeObserver(on);');

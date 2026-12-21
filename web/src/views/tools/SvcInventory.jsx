@@ -27,7 +27,7 @@ import SvcInvSettings from './svcInventory/Settings.jsx';
 import { MoreMenu } from './svcInventory/parts.jsx';
 import {
   folderTreeOf, opErrorText, csvNameOf, FAULT_REASON, filterServices, writeResultNote, staleAfterWrite, heldText, reloadFailText, withEmptyStats, kpiHostsOf, partialText,
-  SVCINV_BASE, svcInvRouteOf, svcInvHashOf, svcInvPanelHashOf, panelUrlStep, scrollPlanKind, heldOfCorp, svcHostsOf, todoSummary, noticeItems, narrowOptions, narrowIndexOf, liveSel, selAfterRename,
+  SVCINV_BASE, svcInvRouteOf, svcInvHashOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, scrollPlanKind, heldOfCorp, svcHostsOf, todoSummary, noticeItems, narrowOptions, narrowIndexOf, liveSel, selAfterRename,
   srcLine, memberSrcText, folderText, memberCountText, usagePairText, faultsView, backupFailOf, pctText,
 } from './svcInventoryText.js';
 import { pressable } from '../../components/pressable.js';
@@ -102,6 +102,8 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   const attrRef = useRef(attrFor);    // 해시 듣기(한 번 등록)가 읽는 지금 판
   attrRef.current = attrFor;
   const approvedHashRef = useRef(''); // 링크 가로채기에서 이미 물은 이동(같은 이동을 해시 듣기가 다시 묻지 않게)
+  const travRef = useRef(null);       // 뒤로 · 앞으로의 떠나기 직전 자리 { hash, y } — popstate 가 적고 그 주소의 hashchange 가 한 번 쓴다
+  const backPendingRef = useRef(false);   // 판을 닫으며 이 화면이 부른 history.back() 이 아직 도착하지 않음
   // 서비스별 판 초안(편집 상태 · 입력값) — 판이 다시 그려져도(넓은 ↔ 좁은 화면 전환은 판의 부모가 바뀐다) 고치던 값이 남게(v3.114 반증 1).
   //   새로 열 때(openDrawer — 다른 서비스) · 판이 닫히면(attrFor 가 바뀜) 지운다.
   const draftsRef = useRef(new Map());
@@ -118,15 +120,26 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       approvedHashRef.current = '';
       const cur = attrRef.current;
       const next = r.view === 'main' ? (r.panel || '') : '';
-      if (cur && next !== cur && !approved && closeRef.current && !closeRef.current()) {
+      // 이 이동이 뒤로 · 앞으로였다면 떠나기 직전 자리(아래 popstate 가 적음 — 그 주소일 때만) · 판을 닫으며 이 화면이 부른 뒤로 가기인가
+      const trav = travRef.current && travRef.current.hash === h ? travRef.current : null;
+      travRef.current = null;
+      const ownBack = backPendingRef.current;
+      backPendingRef.current = false;
+      // 판정은 코어(panelNavStep) 하나 — 머물기: 저장 안 한 편집을 묻고 거절 · 판을 닫으며 부른 뒤로 가기가 도착하기 전에 판을 다시 연 경우
+      //   (느린 PC 에서 Esc 직후 Enter — 반증 6 결함 C: 늦게 온 주소로 새 판을 닫지 않는다 · 묻지 않는다). 머물면 판 주소를 다시 넣는다.
+      if (panelNavStep({ cur, next, approved, ownBack, leaveOk: closeRef.current }) === 'stay') {
         const keep = { view: 'main', section: '', corp: '', panel: cur };
         try { window.history.pushState({ sviPanel: 1 }, '', svcInvPanelHashOf(cur)); } catch { /* 주소를 못 되돌려도 판은 그대로 */ }
+        setScrollRestore('main');   // 새 칸은 도착했던 칸(설정이면 'auto')의 방식을 물려받는다
+        // 설정 칸('auto')으로 가는 뒤로 · 앞으로는 브라우저가 그 칸의 자리로 먼저 굴린다 — 머물면 보던 자리로 되돌린다
+        if (trav) { try { window.scrollTo(0, trav.y); } catch { /* 스크롤 못 해도 판은 그대로 */ } }
         routeRef.current = keep;
         setRoute(keep);
         return;
       }
       routeRef.current = r;
       setRoute(r);
+      setScrollRestore(r.view);
       // 보기가 바뀌는 이동(본 화면 ↔ 설정)은 판 스크롤 계획을 적지 않는다 — 아래 '맨 위로' 가 정한다. 적으면 설정의 자리를 목록 자리로 썼다(반증 5 결함 2:
       //   설정에서 굴린 자리로 판이 뜨고 · 판에서 설정으로 가면 목록 자리에서 설정이 열리고 · 설정에서 판으로 오면 설정 자리를 목록 자리로 적었다).
       const viewChange = prev.view !== r.view;
@@ -138,8 +151,12 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       //   설정에서 판 없는 본 화면으로 오면 목록이 맨 위에서 다시 시작하니 좁은 화면이 적어 둔 목록 자리도 버린다(판 주소로 돌아오면 그대로 — 닫으면 판을 열기 전 자리).
       if (viewChange) { if (r.view === 'main' && !next) listYRef.current = null; try { window.scrollTo(0, 0); } catch { /* 스크롤 못 해도 화면은 그대로 */ } }
     };
+    // 뒤로 · 앞으로의 떠나기 직전 자리 — popstate 는 브라우저가 스크롤을 되돌리기 전에 온다(HTML 표준 순서: popstate → 복원 → hashchange).
+    //   적기만 한다(여기서 스크롤을 고치지 않는다 — 반증 4 에서 걷은 '뒤쫓기' 가 아니다). 쓰는 곳은 위 머물기 한 곳, 그 주소의 hashchange 한 번뿐.
+    const onPop = () => { try { travRef.current = { hash: window.location.hash, y: window.scrollY }; } catch { travRef.current = null; } };
     window.addEventListener('hashchange', on);
-    return () => window.removeEventListener('hashchange', on);
+    window.addEventListener('popstate', onPop);
+    return () => { window.removeEventListener('hashchange', on); window.removeEventListener('popstate', onPop); };
   }, []);
 
   // load → 'ok'(이 응답을 화면에 실음) · 'stale'(늦게 와서 버림 — 2차 반증 2) · 'fail'(읽지 못함 — 보던 값은 그대로 두고 띠로 알린다 · 8차 보강 W1).
@@ -262,8 +279,8 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   const peek = useMembersPeek(peekQuery, mainReloadKey);
   // 판 → 주소(v3.114 반증 2 재설계 — 예전 '좁은 화면에서만 같은 주소에 기록 한 칸' 장치를 대체). 판을 열면 '…/svc/<id>' 를 한 칸 넣고(다른 판으로 바꾸면 그 칸을 바꿔 쓴다),
   //   판을 닫으면 이 화면이 넣은 칸이면 뒤로(기록에 죽은 칸이 남지 않게), 아니면(딥링크 · 새로고침) 본 화면 주소로 바꿔 쓴다. 넓은 · 좁은 화면이 같은 규칙이다.
-  //   pushState · replaceState 는 hashchange 를 내지 않는다 — routeRef 를 여기서 맞춘다. history.back() 은 비동기라, 닫자마자(같은 순간) 다른 판을 열면
-  //   뒤로 가기가 새 칸에 걸릴 수 있다(사람 손으로는 닿지 않는 간격 — 해시 듣기가 다시 맞춘다).
+  //   pushState · replaceState 는 hashchange 를 내지 않는다 — routeRef 를 여기서 맞춘다. history.back() 은 비동기라 느린 PC 에서는 닫자마자 다시 연 판보다
+  //   늦게 도착한다(반증 6 결함 C — 'Esc 직후 Enter' 로 닿았다). 이 화면이 부른 뒤로 가기임을 적어 두고(backPendingRef), 해시 듣기가 그 도착을 알아본다.
   useEffect(() => {
     const r = routeRef.current;
     if (r.view !== 'main') return;
@@ -274,8 +291,8 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     try {
       if (step.kind === 'push') window.history.pushState({ sviPanel: 1 }, '', step.hash);
       else if (step.kind === 'replace') window.history.replaceState(st, '', step.hash);
-      else window.history.back();
-    } catch { /* 주소를 못 바꿔도 판은 열리고 닫힌다 */ }
+      else { backPendingRef.current = true; window.history.back(); }
+    } catch { backPendingRef.current = false; /* 주소를 못 바꿔도 판은 열리고 닫힌다 */ }
   }, [attrFor]);
   // 스크롤은 이 화면이 정한다(v3.114 반증 3 · 4 — 구조 교체). 떠 있는 동안 history.scrollRestoration = 'manual':
   //   브라우저 복원은 판을 닫는 뒤로 가기마다 판을 열던 자리로 튀었고(반증 3 결함 1), 그것을 popstate · rAF 로 뒤쫓으면 확인창 시간 · 느린 CPU 순서에서
@@ -305,8 +322,10 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   }, [attrFor]);
   // 떠날 때는 늘 'auto'(브라우저 기본)로 — 들어올 때 지금 칸의 값을 읽어 되돌리면, 뒤로 · 앞으로 · 새로고침으로 다시 들어온 칸은 이 화면이 남긴
   //   'manual' 이라 떠난 뒤 다른 도구 칸까지 manual 을 물려받아 그 도구들의 뒤로 가기 자리가 사라졌다(반증 5 결함 1). 포탈에서 이 값을 바꾸는 곳은 여기뿐이다(시험이 고정).
+  // 맡는 범위는 **본 화면 칸(목록 · 판)** 뿐이다 — 설정 칸은 'auto'(브라우저 복원)로 둔다. 도구 전체를 manual 로 두면 설정에서 굴린 뒤 본 화면에 갔다가
+  //   뒤로 왔을 때 설정의 자리를 잃었다(v3.113 은 그 자리로 돌아왔다 — 반증 6 결함 B). 칸의 방식은 그 칸에 있을 때만 바꿀 수 있어 도착할 때마다 맞춘다(해시 듣기).
   useEffect(() => {
-    try { window.history.scrollRestoration = 'manual'; } catch { /* 못 바꿔도 화면은 동작 */ }
+    setScrollRestore(routeRef.current.view);
     return () => { try { window.history.scrollRestoration = 'auto'; } catch { /* 못 바꿔도 다음 화면은 동작 */ } };
   }, []);
   // 붙은 판의 높이 = 판의 지금 위치부터 상태 줄 위까지(반증 4 — 3차에 '남김' 으로 적었던 결함 9 철회: 스크롤 0 에서 판 아래 끝이 상태 줄 밑으로 가
@@ -319,8 +338,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       raf = 0;
       const p = rootRef.current ? rootRef.current.querySelector('.svi-docked > .svi-panel') : null;
       if (!p) return;
-      let sb = 34;
-      try { sb = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--statusbar-h')) || 34; } catch { /* 기본 34 */ }
+      const sb = shellPx('--statusbar-h', 34);
       const v = `${Math.max(240, Math.floor(window.innerHeight - sb - 8 - Math.max(0, p.getBoundingClientRect().top)))}px`;
       if (p !== el || v !== last) { el = p; last = v; p.style.maxHeight = v; }
     };
@@ -741,8 +759,19 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
 const ANCHOR_ROWS = '.svi table.svi-t tbody tr.svi-row[data-sid]';
 // 좁은 화면 목록 카드 — 적어 둔 목록 자리 없이 닫을 때(넓은 화면에서 열고 좁혀서 닫음 · 딥링크) 닫는 서비스 카드를 상단 바 아래에 둔다(반증 5 결함 3 덧붙임).
 const ANCHOR_CARDS = '.svi .svi-cards .svi-card[data-sid]';
-function topBarH() {
-  try { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 56; } catch { return 56; }
+// 셸 치수(--topbar-h · --statusbar-h)는 :root 가 아니라 .app-body 에 있다(App.jsx 가 잰 값을 인라인으로) — 도구 뿌리에서 상속으로 읽는다.
+//   :root 에서 읽으면 늘 빈 값이라 기본값만 썼다: 좁은 화면 상단 바는 95 ~ 101px 인데 56 으로 보고 닫는 카드를 바 밑에 뒀다(반증 6 결함 A).
+function shellPx(name, fallback) {
+  try {
+    const el = document.querySelector('.svi') || document.querySelector('.app-body') || document.documentElement;
+    const v = parseFloat(getComputedStyle(el).getPropertyValue(name));
+    return Number.isFinite(v) && v > 0 ? v : fallback;
+  } catch { return fallback; }
+}
+const topBarH = () => shellPx('--topbar-h', 56);
+// 이 화면이 스크롤을 맡는 칸(본 화면)은 'manual', 설정 칸은 브라우저 복원('auto').
+function setScrollRestore(view) {
+  try { window.history.scrollRestoration = view === 'main' ? 'manual' : 'auto'; } catch { /* 못 바꿔도 화면은 동작 */ }
 }
 function scrollAnchorOf(prefer, exceptId) {
   const y = window.scrollY;

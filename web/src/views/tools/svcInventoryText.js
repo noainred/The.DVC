@@ -450,6 +450,21 @@ export function panelUrlStep(cur, want, pushed) {
   return pushed ? { kind: 'back', hash: '' } : { kind: 'replace', hash: svcInvHashOf('main') };
 }
 /**
+ * 주소가 바뀌어 도착했을 때(해시 듣기) 열린 판을 어떻게 할지(순수) — 'go'(주소를 따른다) · 'stay'(판을 지키고 판 주소를 다시 넣는다).
+ *   - 열린 판이 없거나 같은 판이면 'go'.
+ *   - ownBack: 판을 닫으며 이 화면이 부른 history.back() 이 도착했는데 그 사이 판이 다시 열려 있다 → 묻지 않고 'stay'
+ *     (느린 PC 에서 Esc 직후 Enter — 늦게 온 주소가 새로 연 판을 닫았다 · v3.114 반증 6 결함 C).
+ *   - approved: 링크 가로채기에서 이미 물은 이동 → 다시 묻지 않고 'go'.
+ *   - 그 밖에는 판에 묻는다(leaveOk — 저장 안 한 편집이면 확인창). 필요할 때만 부른다. 거절하면 'stay'.
+ */
+export function panelNavStep({ cur, next, approved, ownBack, leaveOk } = {}) {
+  const c = cur || ''; const n = next || '';
+  if (!c || c === n) return 'go';
+  if (ownBack) return 'stay';
+  if (approved) return 'go';
+  return typeof leaveOk === 'function' && !leaveOk() ? 'stay' : 'go';
+}
+/**
  * 보류 법인(첫 수집 전 · 수집 꺼짐 — 서버 corps[].held)의 표지. 그 법인 서비스의 VM 수 · 호스트 수는 0 이 아니라 모름이다(v3.114 반증 2 — 표 행만 가리고
  *   판 개요 · 좁은 화면 카드는 0 을 그대로 보였다). 판정 코어는 이것 하나 — 표 행 · 카드 · 판이 같이 쓴다.
  */
