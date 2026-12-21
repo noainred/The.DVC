@@ -156,7 +156,7 @@ describe('쓰기 추적표 — 판정 하나', () => {
     s = writesReducer(s, { type: 'end', id: 2, changed: false, at: 5 });
     expect(s.done).toEqual({});
     s = writesReducer(s, { type: 'end', id: 1, changed: true, at: 6 });
-    expect(s).toEqual({ inflight: [], done: { 'room:r1': 6 } });
+    expect(s).toEqual({ inflight: [], done: { 'room:r1': 6 }, doubt: {} });   // 61회차: 결과 모름 끝(`doubt`)은 따로 — 이 끝은 결과를 안다
     s = writesReducer(writesReducer(s, { type: 'begin', id: 7, scope: { room: 'r1' } }), { type: 'end', id: 7, changed: true, at: 3 });
     expect(s.done['room:r1']).toBe(6);   // 순번은 줄지 않는다
     expect(WRITES_IDLE.inflight).toEqual([]);
@@ -209,10 +209,10 @@ describe('R47W-1 · R47W-2 배선 — 이 화면의 원장 쓰기는 모두 쓰�
     const view = fs.readFileSync(path.join(here, 'rackView.js'), 'utf8');
     const at = view.indexOf('export async function roomWriteRun(');
     const body = view.slice(at, view.indexOf('\n}\n', at) + 2);
-    expect(body).toMatch(/\n {2}let unknown = false;\n {2}try \{\n {4}const out = await io\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
-    // 59회차 R59W-3: 결과 모름 뒤 다시 읽기만 추적표 밖(끝난 뒤) · 60회차 R60W-1: 저장 잠금은 그 다시 읽기까지(밖의 finally) — 다른 것은 모두 몸통 안
-    const tail = body.slice(body.lastIndexOf('    });\n    if (unknown) {'));
-    expect(tail).toMatch(/^ {4}\}\);\n {4}if \(unknown\) \{\n {6}io\.setBusyModal\(null\);\n {6}try \{ await Promise\.all\(\[io\.loadRoom\(\), \(reloadTree \|\| io\.loadTree\)\(\)\]\); \} catch \{ \/\* [^\n]* \*\/ \}\n {4}\}\n {4}return out;\n {2}\} finally \{ io\.setBusy\(false\); io\.setBusyModal\(null\); \}\n\}$/);
+    expect(body).toMatch(/\n {2}let unknown = false;\n {2}let out = null;\n {2}try \{\n {4}out = await io\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
+    // 59회차 R59W-3: 결과 모름 뒤 다시 읽기만 추적표 밖(끝난 뒤) · 61회차: 저장 잠금은 쓰기 요청 동안만(track 을 감싼 finally) · 다시 읽기는 그 뒤 — 다른 것은 모두 몸통 안
+    const tail = body.slice(body.lastIndexOf('    });\n  } finally {'));
+    expect(tail).toMatch(/^ {4}\}\);\n {2}\} finally \{ io\.setBusy\(false\); io\.setBusyModal\(null\); \}[^\n]*\n {2}if \(unknown\) \{\n {4}\/\/[^\n]*\n {4}quietly\(io\.loadRoom\);\n {4}await quietly\(reloadTree \|\| io\.loadTree\);\n {2}\}\n {2}return out;\n\}$/);
     expect(body).toContain('const fresh = await io.loadRoom();');
     expect(body).toContain('const r = await post(body, { applied });');
     expect(body.indexOf('const r = await post(')).toBeLessThan(body.indexOf('const fresh = await io.loadRoom('));

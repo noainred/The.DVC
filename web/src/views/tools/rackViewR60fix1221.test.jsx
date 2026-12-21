@@ -58,38 +58,44 @@ function harness({ modal = { kind: 'place' }, room = null, tree = null } = {}) {
 }
 const reply = (p) => ({ __p: p, op: 'place.update', rev: 5 });
 
-describe('R60W-1 전산실 쓰기 — 결과 모름이면 저장 잠금은 다시 읽기가 끝날 때까지', () => {
-  it('커밋 뒤 502: 결과 모름 글 · 추적표가 끝난 뒤 다시 읽기 · 그동안 바쁨 그대로(창 단추는 저장 중이 아님) · 다 읽은 뒤 풀림 · 고치기 창도 풀림', async () => {
+// 61회차 구조 재설계(R61W-1 · R61W-2): 60회차의 '저장 잠금은 다시 읽기가 끝날 때까지' 는 잠금 끝을 요청의 끝에 묶어 양쪽으로 어긋났다 —
+//   저장 잠금(busy)은 쓰기 요청 동안만 · 옛 rev 로 나가지 않게 하는 일은 '화면 자료가 그 쓰기를 담았는가'(`roomRevDoubt`)가 맡는다. 아래 두 시험은 그 계약으로 고쳤다.
+//   행동 · 갈래 전부는 rackViewR61fix1221.
+describe('R60W-1 전산실 쓰기 — 결과 모름이면 화면 자료가 그 쓰기를 담을 때까지 저장을 잠근다(61회차: 판정은 roomRevDoubt)', () => {
+  it('커밋 뒤 502: 결과 모름 글 · 추적표가 끝난 뒤 다시 읽기 · 저장 잠금은 그 전에 풀리고 rev 잠금이 쥔다 · 다 읽은 뒤 풀림 · 고치기 창도 풀림', async () => {
     const g = gate();
     const h = harness({ room: () => g.p });
     const e = await thrownBy(502, { ok: false, reason: '게이트웨이 오류' });
     const run = V.roomWriteRun(reply(Promise.reject(e)), { roomId: 'r1' }, h.io);
     await tick(); await tick();
-    // 다시 읽기는 추적표가 끝난 뒤(가는 쓰기 0) — 그 동안 저장 잠금은 쥔 채(R60W-1)
+    // 다시 읽기는 추적표가 끝난 뒤(가는 쓰기 0) · 저장 잠금은 그 전에 풀렸다(61회차) — 옛 rev 로 나가지 않게 하는 일은 rev 잠금
     expect(h.s.calls[0]?.[0]).toBe('room');
     expect(h.s.calls[0][1]).toBe(0);
-    expect(h.s.busy).toBe(true);
-    expect(h.s.busyModal).toBe(null);   // 창 단추는 '앞 저장을 기다리는 중…'(저장 중 아님)
-    expect(h.s.modalErr).toBe(V.writeUnknownText('게이트웨이 오류'));
-    expect(h.s.calls.map((c) => c[0])).toEqual(['room', 'tree']);
-    g.open({ room: { id: 'r1' }, rev: 6 });
-    expect(await run).toBe(null);
     expect(h.s.busy).toBe(false);
     expect(h.s.busyLog).toEqual([true, false]);
+    expect(V.roomRevDoubt(h.s.view, h.st())).toBe(true);
+    expect(h.s.modalErr).toBe(V.writeUnknownText('게이트웨이 오류'));
+    expect(h.s.calls.map((c) => c[0])).toEqual(['room', 'tree']);
+    expect(await run).toBe(null);   // 전산실 읽기는 기다리지 않는다(목록 읽기만)
+    expect(V.roomRevDoubt(h.s.view, h.st())).toBe(true);
+    g.open({ room: { id: 'r1' }, rev: 6 });
+    await tick();
     expect(h.s.view.rev).toBe(6);
+    expect(V.roomRevDoubt(h.s.view, h.st())).toBe(false);
     expect(V.editOpenBlocked(h.s.view, h.st())).toBe(false);
   });
-  it('상태 없는 던짐(끊김) · 504 · 코드 없는 503 · maskPartial 도 같다 — 다시 읽기가 끝나기 전엔 바쁨', async () => {
+  it('상태 없는 던짐(끊김) · 504 · 코드 없는 503 · maskPartial 도 같다 — 다시 읽기가 실패하면 rev 잠금은 그대로(R61W-1)', async () => {
     for (const mkErr of [async () => new TypeError('Failed to fetch'), () => thrownBy(504, { ok: false }), () => thrownBy(503, { ok: false, reason: '잠시 뒤' }), () => thrownBy(503, { ok: false, reason: '일부만', code: 'maskPartial' })]) {
       const g = gate();
       const h = harness({ room: () => g.p });
       const err = await mkErr();
       const run = V.roomWriteRun(reply(Promise.reject(err)), { roomId: 'r1' }, h.io);
       await tick(); await tick();
-      expect(h.s.busy, String(err?.message)).toBe(true);
+      expect(V.roomRevDoubt(h.s.view, h.st()), String(err?.message)).toBe(true);
       g.open(null);   // 다시 읽기 실패(로더가 낡은 화면 띠를 단다)
-      await run;
+      await run; await tick();
       expect(h.s.busy).toBe(false);
+      expect(V.roomRevDoubt(h.s.view, h.st()), String(err?.message)).toBe(true);
     }
   });
   it('다시 읽기가 던져도 잠금은 풀리고 쓰기는 null 로 끝난다(던지지 않는다 — 끌어 놓기 처리기에서 처리되지 않은 거절이 되지 않게)', async () => {
@@ -206,8 +212,8 @@ describe('배선 — RackTool 은 roomWriteRun 에 넘기기만', () => {
     expect(src.split('reloadTree: reloadAfterTypes').length - 1).toBe(2);
     expect(src).toMatch(/run\(\{ op: 'type\.add', name, heightU \}, \{ okText: '랙 종류를 추가했습니다\.', closeModal: false, reloadTree: reloadAfterTypes \}\)/);
     expect(src).toMatch(/run\(\{ op: 'type\.remove', id \}, \{ okText: '랙 종류를 지웠습니다\.', closeModal: false, reloadTree: reloadAfterTypes \}\)/);
-    // 끌어 놓기는 저장 잠금 동안 거절한다(R60W-1 의 끌어 놓기 갈래 — 잠금이 다시 읽기까지 이어지므로 그동안 놓기도 막힌다)
-    expect(src).toMatch(/if \(busy\) \{ say\('warn', '앞 변경을 저장하는 중입니다 — 끝난 뒤 다시 놓으세요\.'\); return; \}/);
+    // 끌어 놓기는 저장 잠금 · rev 잠금 동안 거절한다(61회차 — 글 · 판정은 rackView.js dropBlockText · 행동은 rackViewR61fix1221)
+    expect(src).toMatch(/const blocked = dropBlockText\(busy, revHold\);[^\n]*\n {4}if \(blocked\) \{ say\('warn', blocked\); return; \}/);
     // 화면이 상태를 따로 가르지 않는다(판정은 rackView.js 하나)
     expect(src).not.toMatch(/writeThrowOutcome|failReasonText|\.status\s*(?:===|>=|<)/);
   });

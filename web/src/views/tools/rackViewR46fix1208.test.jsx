@@ -104,8 +104,9 @@ describe('R46W-1 · R46W-2 배선(47회차 쓰기 추적표로)', () => {
     // 60회차 R60W-1: 몸통은 rackView.js roomWriteRun — 저장 잠금은 결과 모름 뒤 다시 읽기가 끝날 때까지(밖의 finally) · 행동은 rackViewR60fix1221 이 그 함수로 본다
     expect(src).toContain('const run = useCallback((body, opts = {}) => roomWriteRun(body, opts, {\n    track: (scope, fn) => wt.current.track(scope, fn),');
     const view = fs.readFileSync(path.join(here, 'rackView.js'), 'utf8');
-    expect(view).toMatch(/\{\n {2}let unknown = false;\n {2}try \{\n {4}const out = await io\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
-    expect(view).toMatch(/\n {4}if \(unknown\) \{\n {6}io\.setBusyModal\(null\);\n {6}try \{ await Promise\.all\(\[io\.loadRoom\(\), \(reloadTree \|\| io\.loadTree\)\(\)\]\); \} catch \{ \/\* [^\n]* \*\/ \}\n {4}\}\n {4}return out;\n {2}\} finally \{ io\.setBusy\(false\); io\.setBusyModal\(null\); \}\n\}/);
+    // 61회차 구조 재설계: 저장 잠금은 쓰기 요청 동안만(track 을 감싼 finally) · 결과 모름 뒤 다시 읽기는 잠금 밖(전산실은 기다리지 않고 목록만) — rev 잠금은 roomRevDoubt
+    expect(view).toMatch(/\{\n {2}let unknown = false;\n {2}let out = null;\n {2}try \{\n {4}out = await io\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
+    expect(view).toMatch(/\n {4}\}\);\n {2}\} finally \{ io\.setBusy\(false\); io\.setBusyModal\(null\); \}[^\n]*\n {2}if \(unknown\) \{\n {4}\/\/[^\n]*\n {4}quietly\(io\.loadRoom\);\n {4}await quietly\(reloadTree \|\| io\.loadTree\);\n {2}\}\n {2}return out;\n\}/);
     expect(src).toMatch(/const editLock = editOpenBlocked\(view, writes\);/);
     expect(src.split('editOpenBlocked(').length - 1).toBe(1);   // 다른 자리에서 따로 판정하지 않는다
   });

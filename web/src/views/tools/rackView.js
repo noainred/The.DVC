@@ -863,7 +863,11 @@ export function viewAfterWrite(view, roomId, baseRev, newRev) {
  */
 export const opChanged = (r, applied = false) => !!r && r.ok !== false && !r.unchanged && !applied;
 const scopeKeys = (sc) => [sc?.room ? `room:${sc.room}` : '', sc?.corp ? `corp:${sc.corp}` : ''].filter(Boolean);
-export const WRITES_IDLE = Object.freeze({ inflight: Object.freeze([]), done: Object.freeze({}) });
+export const WRITES_IDLE = Object.freeze({ inflight: Object.freeze([]), done: Object.freeze({}), doubt: Object.freeze({}) });
+/**
+ * 61회차 — 끝난 순번(`done`) 옆에 **결과를 모르는 쓰기**(던졌고 `writeThrowOutcome` 이 'unknown' — 끊김 · 시한 · 502 · 504)의 끝난 순번(`doubt`)을 따로 남긴다.
+ *   성공한 전산실 쓰기는 새 rev 를 화면 자료에 바로 반영하지만(`viewAfterWrite`) 결과를 모르는 쓰기는 rev 를 모른다 — 저장 잠금(`roomRevDoubt`)은 이것을 본다.
+ */
 export function writesReducer(s, a) {
   if (a?.type === 'begin') return { ...s, inflight: [...s.inflight, { id: a.id, keys: scopeKeys(a.scope) }] };
   if (a?.type !== 'end') return s;
@@ -873,7 +877,10 @@ export function writesReducer(s, a) {
   if (!a.changed || !w.keys.length) return { ...s, inflight };
   const done = { ...s.done };
   for (const k of w.keys) done[k] = Math.max(done[k] ?? -1, a.at);
-  return { inflight, done };
+  if (!a.doubt) return { ...s, inflight, done };
+  const doubt = { ...(s.doubt || {}) };
+  for (const k of w.keys) doubt[k] = Math.max(doubt[k] ?? -1, a.at);
+  return { ...s, inflight, done, doubt };
 }
 /** 추적표 하나 — post(body) 는 실제로 원장에 보내는 함수 · dispatch 는 writesReducer 로 가는 함수(React useReducer). 순번은 렌더와 무관하게 이 안에서 바로 오른다. */
 export function writeTracker(post, dispatch) {
@@ -884,21 +891,24 @@ export function writeTracker(post, dispatch) {
       const id = ++seq;
       dispatch({ type: 'begin', id, scope });
       let changed = false;
+      let doubt = false;   // 61회차: 결과를 모르는 쓰기 — rev 도 모른다(저장 잠금 `roomRevDoubt`)
       try {
         return await fn(async (body, { applied = false } = {}) => {
           let r;
           // 59회차 R59W-2(W 재현 · 47회차부터): 던진 쓰기도 결과를 모르면(끊김 · 시한 · 502 · 504) '바꿨을 수 있음' 으로 센다 — 예전엔 값을 바꾸지 않은 것으로 세어
           //   서버가 커밋한 뒤 응답만 잃으면 다시 불러오는 동안 고치기 창이 옛 값으로 열렸다. 거절(`writeThrowOutcome` — 4xx · 쓰기 전에 멈췄다고 밝힌 503)은 그대로 세지 않는다.
           //   화면에 먼저 반영한 쓰기(`applied`)라도 던졌으면 화면은 옛 값이다(반영은 응답을 받은 뒤 — RackTool 끌어 놓기).
-          try { r = await post(body); } catch (e) { if (writeThrowOutcome(e) === 'unknown') changed = true; throw e; }
+          try { r = await post(body); } catch (e) { if (writeThrowOutcome(e) === 'unknown') { changed = true; doubt = true; } throw e; }
           if (opChanged(r, applied)) changed = true;
           return r;
         });
-      } finally { dispatch({ type: 'end', id, changed, at: ++seq }); }
+      } finally { dispatch({ type: 'end', id, changed, doubt, at: ++seq }); }
     },
   };
 }
 
+/** 부르고 던짐 · 거절을 삼킨다(결과 모름 뒤 다시 읽기 — 실패는 로더가 화면에 적는다). */
+const quietly = (f) => { try { return Promise.resolve(f()).catch(() => null); } catch { return Promise.resolve(null); } };
 /**
  * 전산실 쓰기 하나 — `RackTool.jsx run` 의 몸통(60회차 구조 재설계: 컴포넌트 안에 있어 시험이 사본 모형으로만 보던 것을 여기로 옮겨 시험이 이 함수를 부른다 — 59 ⑤가 덜 고친 것을 모형이 못 봤다).
  *   ① 몸통 전체가 쓰기 추적표의 한 쓰기(`io.track` — 충돌 뒤 다시 불러오기까지 그 전산실의 쓰기는 '가는 중' · 47회차 R47W-2) · 보내기는 추적표의 post 로만.
@@ -906,11 +916,14 @@ export function writeTracker(post, dispatch) {
  *      응답이 왔을 때 그 쓰기를 시작한 창 · 자리를 보고 있을 때만 창 문구 · 알림(1회차 점검 성능 축 · 2회차 반증 C5).
  *   ③ 던졌으면 판정 하나(`writeThrowOutcome`): 거절은 사유만 · 결과 모름은 `writeUnknownText` 로 적고 **추적표가 끝난 뒤** 전산실 · 트리를 다시 읽는다
  *      (몸통 안에서 읽으면 그 조회의 순번이 끝난 순번보다 작아 고치기 창이 잠긴 채 남는다 — 59회차 R59W-3).
- *   ④ 60회차 R60W-1(W 재현 · 59 ⑤가 덜 고침): 저장 잠금(`setBusy`)은 결과 모름 뒤 다시 읽기가 **끝날 때까지** — 59회차 판은 몸통 끝에서 풀어, 다시 읽는 동안 옛 rev 로
- *      다시 저장 · 끌어 놓기가 나가 자기 저장 때문에 409 '다른 사람이 이 전산실을 먼저 바꿨습니다' 가 떴다(49회차 교훈 '잠금은 뒤따르는 다시 불러오기까지').
- *      다시 읽는 동안 창 단추는 저장 중이 아니라 '앞 저장을 기다리는 중…'(`setBusyModal(null)`).
+ *   ④ 61회차 구조 재설계(60회차 R60W-1 고침이 양쪽으로 어긋났다 — R61W-1 · R61W-2): 저장 잠금(`setBusy`)은 **쓰기 요청 동안만**(추적표가 그 쓰기를 끝낼 때 푼다).
+ *      결과를 모르는 쓰기 뒤 옛 rev 로 저장 · 끌어 놓기가 나가지 않게 하는 일은 '요청이 끝났는가' 가 아니라 **'화면 자료가 그 쓰기를 담았는가'** 하나로 판정한다
+ *      (`roomRevDoubt` — 추적표의 `doubt` 와 화면 자료의 `readAt`). 60회차 판은 잠금을 다시 읽기 요청의 끝에 묶어 ⓐ 전산실 다시 읽기가 실패하면 잠금이 풀려
+ *      열린 창의 저장이 옛 rev 로 나가 자기 저장 때문에 409 가 떴고(R61W-1) ⓑ 화면 자료는 새것인데 목록 읽기가 걸려 있으면 20초 넘게 잠겼다(R61W-2).
+ *      다시 읽기는 잠금 밖에서 — 전산실은 기다리지 않고(잠금은 상태가 판정한다) 목록만 기다린다(⑤).
  *   ⑤ 60회차 R60W-2(W 재현 · 그 전부터): 결과 모름 뒤 트리 다시 읽기는 부르는 쪽이 고른다(`reloadTree` — 랙 종류 동작은 53회차 창 잠금을 거는 `typesReloadHold`) —
- *      보통 읽기만 하면 그 읽기가 실패했을 때 랙 종류 창이 쓰기 전 목록으로 지우기 · 추가를 열었다(같은 이름 추가 409).
+ *      보통 읽기만 하면 그 읽기가 실패했을 때 랙 종류 창이 쓰기 전 목록으로 지우기 · 추가를 열었다(같은 이름 추가 409). 이 함수는 그 목록 읽기가 끝날 때 돌아온다
+ *      (랙 종류 동작의 잠금 `pendingRun` 이 그때까지) — 전산실 읽기는 기다리지 않는다(걸린 전산실 읽기가 랙 종류 창을 잠그지 않게 — 61회차).
  * @param {object} body  보낼 연산
  * @param {{ okText?:string, closeModal?:boolean, roomId?:string, siteId?:string, corpId?:string, applied?:boolean, reloadTree?:(() => Promise<any>)|null }} opts
  * @param {{ track:(scope:object, fn:Function) => Promise<any>, modal:() => any, spot:() => ({ room:string, site:string, corp:string }),
@@ -920,8 +933,9 @@ export function writeTracker(post, dispatch) {
  */
 export async function roomWriteRun(body, { okText = '저장했습니다.', closeModal = true, roomId: writeRoom = '', siteId: writeSite = '', corpId: writeCorp = '', applied = false, reloadTree = null } = {}, io) {
   let unknown = false;
+  let out = null;
   try {
-    const out = await io.track({ room: writeRoom }, async (post) => {
+    out = await io.track({ room: writeRoom }, async (post) => {
       const modalAtStart = io.modal();
       const sameModal = () => io.modal() === modalAtStart;
       const sameRoom = () => spotVisible({ room: writeRoom, site: writeSite, corp: writeCorp }, io.spot());
@@ -957,12 +971,13 @@ export async function roomWriteRun(body, { okText = '저장했습니다.', close
         return null;
       }
     });
-    if (unknown) {
-      io.setBusyModal(null);
-      try { await Promise.all([io.loadRoom(), (reloadTree || io.loadTree)()]); } catch { /* 읽기 실패는 로더가 화면에 적는다(낡은 화면 띠 · 종류 창 잠금) — 쓰기 결과 글은 그대로 */ }
-    }
-    return out;
-  } finally { io.setBusy(false); io.setBusyModal(null); }
+  } finally { io.setBusy(false); io.setBusyModal(null); }   // 61회차 ④: 추적표가 그 쓰기를 끝낸(결과 모름이면 `doubt` 를 남긴) 뒤 — 다시 읽기 전에 푼다
+  if (unknown) {
+    // 읽기 실패는 로더가 화면에 적는다(낡은 화면 띠 · 종류 창 잠금) — 쓰기 결과 글은 그대로. 전산실 읽기는 기다리지 않는다(저장 잠금은 `roomRevDoubt` 가 판정).
+    quietly(io.loadRoom);
+    await quietly(reloadTree || io.loadTree);
+  }
+  return out;
 }
 /**
  * 고치기 창(창을 연 때의 값과 달라진 칸만 보내는 창 — 랙 고치기 · 장비 고치기)을 지금 열면 낡은 값으로 열리는가 — 그동안 두 단추를 잠근다(47회차 — 판정은 이것 하나).
@@ -976,6 +991,55 @@ export function editOpenBlocked(view, writes = WRITES_IDLE) {
   if ((writes?.inflight || []).some((w) => w.keys.some((k) => keys.includes(k)))) return true;
   const at = Number.isInteger(view.readAt) ? view.readAt : -1;
   return keys.some((k) => (writes?.done?.[k] ?? -1) > at);
+}
+/**
+ * 전산실 저장(rev 를 싣는 쓰기 — 장비 · 랙 창의 저장 · 빼기 · 지우기 · 끌어 놓기)을 지금 보내면 **화면 자료의 rev 가 낡았을 수 있는가**(61회차 구조 재설계 — 판정은 이것 하나).
+ *   ① 이 전산실 · 이 법인으로 가는 쓰기가 아직 가는 중(판 되돌리기는 저장 잠금 `busy` 를 쥐지 않는다)
+ *   ② 화면 자료를 읽으려고 보낸 뒤(`readAt`)에 **결과를 모르는** 쓰기가 끝났다(`doubt` — 서버가 커밋했으면 rev 가 바뀌었다)
+ *   ③ 화면 자료를 읽으려고 보낸 뒤에 이 법인 전체 쓰기(판 되돌리기)가 값을 바꿨다 — 되돌리기는 법인의 전산실 전부의 rev 를 바꾸는데 화면 자료에 반영하지 않는다
+ *   성공한 전산실 쓰기는 잠그지 않는다 — 새 rev 를 화면 자료에 바로 반영한다(`viewAfterWrite` · 점검 C19 — 다시 불러오기 전에 이어서 끌어 놓을 수 있다).
+ *   고치기 창 잠금(`editOpenBlocked` — 값이 낡았는가)과 다른 점이 그것이다. 풀림은 그 쓰기 뒤에 보낸 전산실 조회가 화면 자료를 바꿀 때 — 요청이 끝났는지가 아니라
+ *   **화면 자료가 그 쓰기를 담았는지**로 판정한다(60회차 판은 잠금을 다시 읽기 요청의 끝에 묶어 실패하면 일찍 풀리고(R61W-1) 목록 읽기가 걸리면 늦게 풀렸다(R61W-2)).
+ */
+export function roomRevDoubt(view, writes = WRITES_IDLE) {
+  if (!view) return false;
+  const keys = scopeKeys({ room: view.room?.id, corp: view.corp?.id });
+  if ((writes?.inflight || []).some((w) => w.keys.some((k) => keys.includes(k)))) return true;
+  const at = Number.isInteger(view.readAt) ? view.readAt : -1;
+  const corpKey = view.corp?.id ? `corp:${view.corp.id}` : '';
+  return keys.some((k) => (writes?.doubt?.[k] ?? -1) > at) || (!!corpKey && (writes?.done?.[corpKey] ?? -1) > at);
+}
+/**
+ * 그 잠금의 사유(순수 — 61회차): '' 잠그지 않음 · 'writing' 이 전산실 · 법인으로 가는 쓰기가 가는 중 · 'loading' 다시 불러오는 중(또는 곧 부른다) ·
+ * 'failed' 다시 불러오지 못했다(화면 자료의 `staleErr` · 지금 읽는 중이 아님 — 창 안에 사유와 '다시 시도').
+ * @param {object|null} view  @param {object} writes  @param {boolean} loading  전산실 조회가 가는 중인가(RackTool `loadingRoom`)
+ */
+export function roomRevHold(view, writes = WRITES_IDLE, loading = false) {
+  if (!roomRevDoubt(view, writes)) return '';
+  const keys = scopeKeys({ room: view.room?.id, corp: view.corp?.id });
+  if ((writes?.inflight || []).some((w) => w.keys.some((k) => keys.includes(k)))) return 'writing';
+  return view.staleErr && !loading ? 'failed' : 'loading';
+}
+/** 장비 · 랙 · 이름 창의 저장 단추 글(61회차 — 컴포넌트 안 글이던 것을 시험이 닿게 옮겼다): 이 창의 저장 · 다른 저장 · rev 를 모르는 동안(`roomRevHold`). */
+export function saveButtonText(busy, saving, hold = '') {
+  if (saving) return '저장 중…';
+  if (busy || hold === 'writing') return '앞 저장을 기다리는 중…';
+  if (hold === 'loading') return '다시 불러오는 중…';
+  if (hold === 'failed') return '다시 불러온 뒤 저장';
+  return '저장';
+}
+/** 장비 · 랙 창 안의 잠금 안내(61회차 R61W-1 — 본문의 낡은 띠는 창의 덮개 아래라 읽을 수 없었다). 'writing' 은 단추 글로 충분해 없다. */
+export function revHoldNoteText(hold, why = '') {
+  if (hold === 'loading') return '방금 바뀐 이 전산실을 다시 불러오는 중입니다 — 끝나면 저장할 수 있습니다.';
+  if (hold === 'failed') return `방금 바뀐 이 전산실을 다시 불러오지 못했습니다${why ? `(${why})` : ''} — 다시 불러온 뒤 저장할 수 있습니다.`;
+  return '';
+}
+/** 끌어 놓기를 받지 않을 때 알림 줄 글(61회차 — 저장 잠금 `busy` 와 rev 잠금을 한 곳에서). '' 이면 놓아도 된다. */
+export function dropBlockText(busy, hold = '') {
+  if (busy || hold === 'writing') return '앞 변경을 저장하는 중입니다 — 끝난 뒤 다시 놓으세요.';
+  if (hold === 'loading') return '방금 바뀐 이 전산실을 다시 불러오는 중입니다 — 끝난 뒤 다시 놓으세요.';
+  if (hold === 'failed') return '방금 바뀐 이 전산실을 다시 불러오지 못했습니다 — ‘다시 시도’ 로 불러온 뒤 다시 놓으세요.';
+  return '';
 }
 export const EDIT_PENDING_TEXT = '방금 저장한 변경을 반영하는 중입니다 — 끝나면 열 수 있습니다.';
 /** 고치기 단추의 속성 — 잠금(`lockedButtonProps`)과 잠금 사유(title)를 한 곳에서(46회차 R46W-2: '랙 고치기' 의 사유 title 은 지워도 잡는 시험이 없었다 — 두 단추가 이 함수를 쓴다). */

@@ -113,7 +113,8 @@ test('R60L-1: 기억이 실제로 쥔 힙 ≤ 무게(자식 프로세스 · gc) 
   for (const [name, x] of Object.entries(res)) {
     assert.ok(x.n[0] === 12000, `${name} ${JSON.stringify(x)}`);
     assert.ok(x.freed <= x.weight, `${name}: 기억이 무게보다 많은 힙을 쥔다 ${JSON.stringify(x)}`);
-    assert.ok(x.freed >= x.weight * 0.2, `${name}: 무게가 실제보다 지나치게 크다(상한이 거짓으로 넓다) ${JSON.stringify(x)}`);
+    // 61회차(W 관찰): 아래 끝은 거짓 상한을 잡는 거친 그물 — 돌림 홍수 꼴이 0.21 이라 0.2 는 여유가 5% 뿐이었다(Node 판 · gc 시점에 흔들린다) → 0.15
+    assert.ok(x.freed >= x.weight * 0.15, `${name}: 무게가 실제보다 지나치게 크다(상한이 거짓으로 넓다) ${JSON.stringify(x)}`);
   }
 });
 
@@ -243,7 +244,8 @@ test('R60L-1: 지금 눈 꼴(currentEyeHost)은 평탄한 새 글 — 랙 판 �
   assert.equal(r.status, 0, r.stderr);
   const x = JSON.parse(r.stdout.trim().split('\n').pop());
   assert.equal(x.bad, 0, JSON.stringify(x));
-  assert.ok(x.freed >= x.own, `재는 값이 제 글보다 작다(측정이 아무것도 놓지 않았다?) ${JSON.stringify(x)}`);
+  // 61회차(W 관찰): '제 글 이상' 은 여유가 0.15% 뿐이었다(448,680 대 448,000) — 이 아래 끝은 '측정이 아무것도 놓지 않음'(맨 위 틀이 붙잡으면 약 40B)만 잡으면 된다 → 절반
+  assert.ok(x.freed >= x.own * 0.5, `재는 값이 제 글보다 지나치게 작다(측정이 아무것도 놓지 않았다?) ${JSON.stringify(x)}`);
   // 배열 칸(8B) 몫까지 — 다듬기 조각이면 눈이 만든 글(약 300B)을 함께 놓아 그 몇 배가 돌아온다
   assert.ok(x.freed <= x.own + 8 * 8000 + 64 * 1024, `눈 꼴이 제 글보다 많은 힙을 쥔다(조각이 원문을 붙잡는다?) ${JSON.stringify(x)}`);
 });

@@ -22,6 +22,7 @@ import {
   viewAfterLoadFail, sameSpot, viewAfterMove, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText, staleBannerText, roomEditState, editAvailable, emptyRoomText, placeInitOf,
   typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, restoreFailNotice, roomWriteRun, restoreFailNoticeText, versionsReloadDue, versionsListLoad,
+  roomRevHold, saveButtonText, revHoldNoteText, dropBlockText,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -29,9 +30,9 @@ const btn = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid
 const btnPri = { ...btn, background: 'var(--accent)', borderColor: 'var(--accent)', color: '#04101f' };
 /** 잠긴 버튼의 모양(인라인 스타일에는 :disabled 가 없다 — 2회차 점검 화면 3: 잠긴 버튼이 평소와 똑같이 보였다). */
 const off = (st, d) => (d ? { ...st, opacity: 0.5, cursor: 'not-allowed' } : st);
-/** 저장 버튼 글자 — 이 창이 시작한 저장이면 '저장 중…', 다른 저장(끌어 놓기 등)을 기다리는 중이면 그렇게 말한다. */
+/** 저장 버튼 글자 — 이 창이 시작한 저장이면 '저장 중…', 다른 저장(끌어 놓기 등)을 기다리는 중이면 그렇게 말한다 · rev 를 모르는 동안(61회차 `roomRevHold`)도. 글은 rackView.js(시험). */
 const SLOW_SAVE_MS = 700;
-const saveText = (busy, saving) => (saving ? '저장 중…' : busy ? '앞 저장을 기다리는 중…' : '저장');
+const saveText = (busy, saving, hold = '') => saveButtonText(busy, saving, hold);
 const lab = { fontSize: 11, color: 'var(--text-dim)', fontWeight: 600 };
 const sel = { height: 32, padding: '0 8px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel-deep)', color: 'var(--text)', minWidth: 0 };
 const mono = { fontFamily: 'var(--mono)' };
@@ -304,9 +305,25 @@ export function Detail({ p, rack, onEdit, edit, canFix, locked = false }) {
   );
 }
 
+/**
+ * 장비 · 랙 창 안의 rev 잠금 안내(61회차 R61W-1 — 결과를 모르는 저장 뒤 전산실 다시 읽기가 실패하면 본문의 낡은 띠는 창의 덮개 아래라 읽을 수 없었고 잠금도 풀렸다).
+ * 다시 불러오는 중이면 그렇게 · 못 불러왔으면 사유와 '다시 시도'(그 전산실 다시 읽기). 'writing' · 잠그지 않음이면 그리지 않는다(단추 글이 말한다).
+ */
+export function RevHoldNote({ hold, error, onRetry }) {
+  const text = revHoldNoteText(hold, hold === 'failed' ? staleReasonText(error) : '');
+  if (!text) return null;
+  return (
+    <div role={hold === 'failed' ? 'alert' : 'status'} data-rev-hold={hold} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)', borderRadius: 8, padding: '8px 10px', minWidth: 0 }}>
+      <span style={{ flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>{text}</span>
+      {hold === 'failed' && onRetry ? <button type="button" style={{ ...btn, height: 26 }} onClick={onRetry}>다시 시도</button> : null}
+    </div>
+  );
+}
+
 const EMPTY_PLACE = { face: 'full', uStart: '', uSize: '', kind: 'server', label: '', model: '', serial: '', extraSerials: '', note: '', opW: '', ratedW: '', weightKg: '' };
 
-export function PlaceModal({ init, racks, onClose, onSave, onRemove, busy, saving, error }) {
+export function PlaceModal({ init, racks, onClose, onSave, onRemove, busy, saving, error, hold = '', holdErr = null, onRetry }) {
+  const locked = busy || !!hold;   // 61회차: rev 를 모르는 동안(`roomRevHold`)도 저장 · 빼기를 잠근다(옛 rev 로 나가 자기 저장 때문에 409)
   const [f0] = useState(() => ({ ...EMPTY_PLACE, ...init, extraSerials: Array.isArray(init.extraSerials) ? init.extraSerials.join(' / ') : (init.extraSerials || '') }));
   const [f, setF] = useState(f0);   // f0 = 창을 연 때의 값 — 고치기는 달라진 칸만 보낸다(onSave 가 대조)
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -340,19 +357,21 @@ export function PlaceModal({ init, racks, onClose, onSave, onRemove, busy, savin
           <label style={row}><span style={lab}>무게(kg)</span><input style={inp} inputMode="decimal" value={f.weightKg ?? ''} onChange={set('weightKg')} /></label>
         </div>
         <label style={{ ...row, flex: 'none' }}><span style={lab}>메모(관리자에게만 보입니다 — 주소 · 접속 방법은 여기에)</span><input style={inp} value={f.note} onChange={set('note')} /></label>
+        <RevHoldNote hold={hold} error={holdErr} onRetry={onRetry} />
         {error ? <div role="alert" style={{ fontSize: 12, color: '#fecaca', border: '1px solid var(--red)', background: 'rgba(239,68,68,.12)', borderRadius: 8, padding: '8px 10px' }}>{error}</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {init.id ? <button type="button" {...lockedButtonProps(busy, onRemove, { ...btn, color: '#fecaca' })}>장비 빼기</button> : null}
+          {init.id ? <button type="button" {...lockedButtonProps(locked, onRemove, { ...btn, color: '#fecaca' })}>장비 빼기</button> : null}
           <span style={{ flex: 1 }} />
           <button type="button" style={btn} onClick={onClose}>취소</button>
-          <button type="button" {...lockedButtonProps(busy, () => onSave(f, f0), btnPri)}>{saveText(busy, saving)}</button>
+          <button type="button" {...lockedButtonProps(locked, () => onSave(f, f0), btnPri)}>{saveText(busy, saving, hold)}</button>
         </div>
       </div>
     </Modal>
   );
 }
 
-export function RackModal({ init, types, onClose, onSave, onRemove, busy, saving, error }) {
+export function RackModal({ init, types, onClose, onSave, onRemove, busy, saving, error, hold = '', holdErr = null, onRetry }) {
+  const locked = busy || !!hold;   // 61회차: rev 를 모르는 동안도 저장 · 지우기를 잠근다(PlaceModal 과 같은 판정)
   const [f0] = useState(() => ({ name: '', row: '', role: '', typeId: '', heightU: 42, pduA: 2, pduB: 2, ...init }));
   const [f, setF] = useState(f0);   // f0 = 창을 연 때의 값 — 고치기는 달라진 칸만 보낸다
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -376,12 +395,13 @@ export function RackModal({ init, types, onClose, onSave, onRemove, busy, saving
           <label style={row}><span style={lab}>세로 PDU A 계통</span><input style={inp} inputMode="numeric" value={f.pduA} onChange={set('pduA')} /></label>
           <label style={row}><span style={lab}>세로 PDU B 계통</span><input style={inp} inputMode="numeric" value={f.pduB} onChange={set('pduB')} /></label>
         </div>
+        <RevHoldNote hold={hold} error={holdErr} onRetry={onRetry} />
         {error ? <div role="alert" style={{ fontSize: 12, color: '#fecaca', border: '1px solid var(--red)', background: 'rgba(239,68,68,.12)', borderRadius: 8, padding: '8px 10px' }}>{error}</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {init.id ? <button type="button" {...lockedButtonProps(busy, onRemove, { ...btn, color: '#fecaca' })}>랙 지우기(빈 랙만)</button> : null}
+          {init.id ? <button type="button" {...lockedButtonProps(locked, onRemove, { ...btn, color: '#fecaca' })}>랙 지우기(빈 랙만)</button> : null}
           <span style={{ flex: 1 }} />
           <button type="button" style={btn} onClick={onClose}>취소</button>
-          <button type="button" {...lockedButtonProps(busy, () => onSave(f, f0), btnPri)}>{saveText(busy, saving)}</button>
+          <button type="button" {...lockedButtonProps(locked, () => onSave(f, f0), btnPri)}>{saveText(busy, saving, hold)}</button>
         </div>
       </div>
     </Modal>
@@ -692,6 +712,8 @@ export default function RackTool() {
   const view = viewRaw && viewRaw.room?.id === roomId ? viewRaw : null;
   // 두 고치기 창(랙 · 장비)의 잠금 — 이 전산실 · 법인으로 가는 쓰기가 가는 동안 · 화면 자료를 읽으려고 보낸 뒤 끝난 쓰기가 값을 바꿨으면 다시 불러올 때까지(`editOpenBlocked` — 47회차)
   const editLock = editOpenBlocked(view, writes);
+  // 61회차 구조 재설계: 전산실 저장(rev 를 싣는 쓰기)의 잠금 — 화면 자료의 rev 가 낡았을 수 있는 동안(결과 모름 · 판 되돌리기 · 그 쓰기가 가는 중) · 사유는 창 안내와 끌어 놓기 알림이 쓴다
+  const revHold = roomRevHold(view, writes, loadingRoom);
 
   // 늦게 온 이전 응답은 버리고 가장 새 읽기를 기다린다(51회차 R51W-2 — 랙 종류 동작 잠금이 그 쓰기를 담은 목록이 올 때까지 · rackView.js latestLoader).
   const loadTree = useMemo(() => latestLoader(() => fetchJson('/tools/rack'), { ok: (t, my) => { treeSeqRef.current = my; setTreeSeq(my); setTree(t); setTreeErr(null); }, fail: (e) => setTreeErr(e) }), []);
@@ -766,7 +788,8 @@ export default function RackTool() {
   /**
    * 쓰기 연산 하나 — 몸통은 `rackView.js roomWriteRun`(60회차 구조 재설계 — 시험이 그 함수를 부른다 · 판정 · 순서는 그 머리말). 여기는 배선만:
    * `roomId` · `siteId` · `corpId` = 이 쓰기의 대상 자리(응답이 왔을 때 그 자리를 보고 있지 않으면 알림을 띄우지 않는다 — 2회차 반증 C5 · 3회차 점검 화면 2) ·
-   * 쓰기 추적표(`wt.current.track`)가 몸통 전체를 감싼다(47회차 R47W-2) · 결과 모름이면 추적표가 끝난 뒤 다시 읽고(59회차 R59W-3) 그동안 저장 잠금을 쥔다(60회차 R60W-1).
+   * 쓰기 추적표(`wt.current.track`)가 몸통 전체를 감싼다(47회차 R47W-2) · 결과 모름이면 추적표가 끝난 뒤 다시 읽는다(59회차 R59W-3) ·
+   * 저장 잠금(busy)은 쓰기 요청 동안만 — 그 뒤 rev 를 모르는 동안의 잠금은 `revHold`(61회차 구조 재설계 — 60회차 R60W-1 판은 다시 읽기 요청의 끝에 묶여 양쪽으로 어긋났다).
    */
   const run = useCallback((body, opts = {}) => roomWriteRun(body, opts, {
     track: (scope, fn) => wt.current.track(scope, fn),
@@ -820,7 +843,8 @@ export default function RackTool() {
     const d = mine ? dragInfo : null;
     drag.end();
     if (!c || !d) return;
-    if (busy) { say('warn', '앞 변경을 저장하는 중입니다 — 끝난 뒤 다시 놓으세요.'); return; }
+    const blocked = dropBlockText(busy, revHold);   // 61회차: 저장 중 · rev 를 모르는 동안(결과 모름 뒤 다시 읽는 중 · 판 되돌리기 뒤) — 옛 rev 로 옮기면 자기 쓰기 때문에 409
+    if (blocked) { say('warn', blocked); return; }
     if (!c.ok) { say('err', `${rack.name} U${c.uStart} 자리에는 놓을 수 없습니다(${c.reason}).`); return; }
     if (d.type === 'place') {
       if (!view) return;
@@ -1056,6 +1080,7 @@ export default function RackTool() {
 
       {modal?.kind === 'place' ? (
         <PlaceModal init={modal.init} racks={racks} busy={busy} saving={busy && busyModal === modal} error={roomChangedText || shownModalErr} onClose={closeModal} onSave={savePlace}
+          hold={revHold} holdErr={view?.staleErr} onRetry={() => loadRoom(roomIdRef.current)}
           onRemove={async () => {
             if (lostView()) return;
             if (!window.confirm(`‘${modal.init.label || modal.init.serial || '이름 없음'}’ 을(를) 랙에서 뺄까요? 판 기록에서 되돌릴 수 있습니다.`)) return;
@@ -1064,6 +1089,7 @@ export default function RackTool() {
       ) : null}
       {modal?.kind === 'rack' ? (
         <RackModal init={modal.init} types={types} busy={busy} saving={busy && busyModal === modal} error={roomChangedText || shownModalErr} onClose={closeModal}
+          hold={revHold} holdErr={view?.staleErr} onRetry={() => loadRoom(roomIdRef.current)}
           onSave={async (f, f0) => {
             if (lostView()) return;
             let r;

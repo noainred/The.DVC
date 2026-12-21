@@ -191,8 +191,8 @@ describe('R59W-3 전산실 쓰기(run) — 결과 모름이면 결과 모름 글
     const at = view.indexOf('export async function roomWriteRun(');
     const body = view.slice(at, view.indexOf('\n}\n', at) + 2);
     expect(body).toMatch(/\} catch \(e\) \{\s*const why = failReasonText\(e, '저장하지 못했습니다\.'\);\s*unknown = writeThrowOutcome\(e\) === 'unknown';\s*const text = unknown \? writeUnknownText\(why\) : why;\s*if \(sameModal\(\)\) io\.setModalErr\(text\);\s*if \(sameRoom\(\)\) io\.say\('err', text\);\s*return null;\s*\}\s*\}\);/);
-    const track = body.indexOf('const out = await io.track(');
-    const reload = body.indexOf('await Promise.all([io.loadRoom(), (reloadTree || io.loadTree)()]);');
+    const track = body.indexOf('out = await io.track(');
+    const reload = body.indexOf('quietly(io.loadRoom);');   // 61회차: 다시 읽기는 저장 잠금 밖(전산실은 기다리지 않는다 · 목록은 기다린다)
     expect(track).toBeGreaterThan(0);
     expect(reload).toBeGreaterThan(body.lastIndexOf('return null;'));
     expect(body.split('writeThrowOutcome(').length - 1).toBe(1);
@@ -203,7 +203,7 @@ describe('R59W-3 전산실 쓰기(run) — 결과 모름이면 결과 모름 글
     const restore = view.slice(view.indexOf('export async function versionRestoreRun('), view.indexOf('export function restoreUnknownText('));
     expect(restore).toMatch(/if \(writeThrowOutcome\(e\) === 'rejected'\) \{ setMsg\(why\); onFailed\?\.\(why, corpId\); return 'error'; \}/);
     const tracker = view.slice(view.indexOf('export function writeTracker('), view.indexOf('export function editOpenBlocked('));
-    expect(tracker).toMatch(/catch \(e\) \{ if \(writeThrowOutcome\(e\) === 'unknown'\) changed = true; throw e; \}/);
+    expect(tracker).toMatch(/catch \(e\) \{ if \(writeThrowOutcome\(e\) === 'unknown'\) \{ changed = true; doubt = true; \} throw e; \}/);   // 61회차: 결과 모름은 rev 도 모른다(doubt)
     expect(view.split('writeThrowOutcome(').length - 1).toBe(4);   // 정의 · 되돌리기 · 추적표 · 전산실 쓰기(60회차 roomWriteRun)
     expect(src).not.toMatch(/\.status\s*(?:===|>=|<)/);           // 화면이 상태를 따로 가르지 않는다
   });

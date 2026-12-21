@@ -120,15 +120,16 @@ describe('R31W-1: 배선 — disabled 는 잠그는 동안 누를 일이 없는 
     for (const s of [
       // 32회차: 잠금 모양도 같은 도우미의 세 번째 인자로(rackFocus1208 이 모든 호출 자리를 훑는다)
       '{...lockedButtonProps(busy, () => onAccept(notice.accept), { ...btn, height: 28 })}>실제 자료로 받아들이기</button>',
-      '{...lockedButtonProps(busy, onRemove, { ...btn, color: \'#fecaca\' })}>장비 빼기</button>',
-      '{...lockedButtonProps(busy, onRemove, { ...btn, color: \'#fecaca\' })}>랙 지우기(빈 랙만)</button>',
+      // 61회차: 장비 · 랙 창은 rev 를 모르는 동안도 잠근다(`locked = busy || !!hold` — rackViewR61fix1221)
+      '{...lockedButtonProps(locked, onRemove, { ...btn, color: \'#fecaca\' })}>장비 빼기</button>',
+      '{...lockedButtonProps(locked, onRemove, { ...btn, color: \'#fecaca\' })}>랙 지우기(빈 랙만)</button>',
       '{...lockedButtonProps(busy, onRemove, { ...btn, color: \'#fecaca\' })}>{removeLabel}</button>',
       '{...lockedButtonProps(busy || !v.trim(), () => onSave(v), btnPri)}>',
       '{...lockedButtonProps(busy, restore, { ...btnPri, background: \'var(--red)\', borderColor: \'var(--red)\', color: \'#ffffff\' })}>{busy ? \'되돌리는 중…\' : \'되돌리기 확인\'}</button>',
       '{...lockedButtonProps(!!exporting, exportXlsx, btn)}',
       "{...lockedButtonProps(locked || !name.trim(), add, btnPri)}>{typeButtonText('add', { busy, acting })}</button>",   // 48회차 R48W-1 → 49회차 R49W-2: 잠금은 동작 하나 전부(typesLocked)
     ]) expect(TOOL).toContain(s);
-    expect(TOOL.split('{...lockedButtonProps(busy, () => onSave(f, f0), btnPri)}>{saveText(busy, saving)}</button>')).toHaveLength(3);   // 장비 · 랙 저장 둘
+    expect(TOOL.split('{...lockedButtonProps(locked, () => onSave(f, f0), btnPri)}>{saveText(busy, saving, hold)}</button>')).toHaveLength(3);   // 장비 · 랙 저장 둘(61회차 rev 잠금)
   });
   it('가림 집계: 보이는 것 모두 고르기 하나뿐(누르면 고른 것만 바뀐다 — 26회차가 고정)', () => {
     const list = disabledButtons(CENSUS);

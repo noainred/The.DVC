@@ -81,7 +81,7 @@ describe('R45W-1 배선', () => {
     expect(view).toMatch(/if \(writeRoom\) io\.setView\(\(v\) => viewAfterWrite\(v, writeRoom, body\?\.rev, r\?\.rev\)\);/);
     expect(src).not.toMatch(/rev: r\.rev/);
     expect(src).not.toMatch(/\.valsPending|valsPending:/);   // 45회차 표시는 47회차에 쓰기 추적표로 옮겼다(주석의 이름은 남는다)
-    expect(view).toMatch(/corpId: writeCorp = '', applied = false, reloadTree = null \} = \{\}, io\) \{\n {2}let unknown = false;\n {2}try \{\n {4}const out = await io\.track\(/);   // 기본은 값을 먼저 반영하지 않은 쓰기(59회차: track 뒤에 다시 읽을 수 있게 async · 60회차: roomWriteRun)
+    expect(view).toMatch(/corpId: writeCorp = '', applied = false, reloadTree = null \} = \{\}, io\) \{\n {2}let unknown = false;\n {2}let out = null;\n {2}try \{\n {4}out = await io\.track\(/);   // 기본은 값을 먼저 반영하지 않은 쓰기(59회차: track 뒤에 다시 읽을 수 있게 async · 60회차: roomWriteRun · 61회차: 잠금은 track 밖 finally)
     expect(view).toMatch(/const r = await post\(body, \{ applied \}\);/);
     expect(src).toContain('const run = useCallback((body, opts = {}) => roomWriteRun(body, opts, {');
     expect(src.match(/applied: true/g)?.length).toBe(1);

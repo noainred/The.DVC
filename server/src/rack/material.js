@@ -306,7 +306,7 @@ const NO_FORMS = Object.freeze([]);
  */
 function twoGenMemo(max) {
   let cur = new Map(); let prev = new Map(); let bytes = 0;
-  const put = (k, e) => {   // e = { v, w } — 값과 그 무게(만들 때 한 번 잰다 · 옮길 때 다시 재지 않는다)
+  const put = (k, e) => {   // e = { v, w, k } — 값 · 그 무게(만들 때 한 번 잰다 · 옮길 때 다시 재지 않는다) · 처음 열쇠 객체
     if (cur.size >= max.n || bytes + e.w > max.bytes) return;
     cur.set(k, e); bytes += e.w;
   };
@@ -316,10 +316,13 @@ function twoGenMemo(max) {
       if (e !== undefined) return e.v;
       const p = prev.get(k);
       if (p === undefined) return undefined;
-      prev.delete(k); put(k, p);
+      // 61회차 R61L-1(L 재현 · 58회차부터 두 벌 · 60회차 바이트 무게에서 계약이 깨짐): 옮길 때 **처음 열쇠 객체**로 다시 넣는다 — 부른 쪽 열쇠(같은 글 · 다른 객체 —
+      //   중앙 등록부 `loadRegistry` 는 부를 때마다 structuredClone · 엣지는 push 마다 JSON.parse)로 넣으면 Map 열쇠만 새 객체가 되고 값 목록은 처음 열쇠를 가리켜
+      //   같은 host 글을 두 벌 쥐는데 무게(`memoWeigh` · `ownList` — 값이 열쇠와 같으면 세지 않는다)는 한 벌만 셌다(실제 힙 ÷ 무게 1.2~1.8 — 등록부 5천 대 · 2,048자).
+      prev.delete(k); put(p.k, p);
       return p.v;
     },
-    set(k, v, w) { put(k, { v, w }); },
+    set(k, v, w) { put(k, { v, w, k }); },
     turn() { prev = cur; cur = new Map(); bytes = 0; },
     clear() { prev = new Map(); cur = new Map(); bytes = 0; },
     sizes() { return { cur: cur.size, prev: prev.size, bytes }; },
@@ -333,7 +336,8 @@ function twoGenMemo(max) {
  * 이제 ㉠ 기억에 넣는 값 문자열은 열쇠 그 자체 · **평탄한 새 문자열**(`flatStr` — 원문을 붙잡지 않는다) · (랙 판 변형만) 열쇠나 같은 칸 값을 가리키는 조각이고 ㉡ 무게는 문자열마다 머리 + 글자 폭(한 바이트 · 두 바이트) +
  *   칸 머리(`MEMO_ENTRY_BYTES` — 실측) ㉢ 상한은 기억마다 바이트로(`MEMO_GEN_DEFAULT` — 산수는 시험 rackR60fix1221 이 실제 함수로 잰다 · 무게가 실제 힙보다 작지 않은지도 잰다).
  * 열쇠는 함대 · 기록이 쥔 글 그대로다(엣지 정제 `remoteStr` · 기록 `db.js ownStr` 은 평탄 · 지금 눈 꼴은 `currentEyeHost` 가 평탄하게 · 함대 host 갈래 값은 이 기억이 평탄하게) —
- *   무게는 열쇠 바이트도 센다(함대 · 기록이 함께 쥐는 동안은 겹쳐 센다 — 상한 쪽으로 틀린다).
+ *   무게는 열쇠 바이트도 센다(함대 · 기록이 함께 쥐는 동안은 겹쳐 센다 — 상한 쪽으로 틀린다). 기억이 쥐는 열쇠는 처음 열쇠 객체 한 벌이다 — 지난 세대에서 옮길 때도
+ *   그 객체로 넣는다(61회차 R61L-1 — 60회차 판은 부른 쪽 새 객체로 바꿔 끼워 두 벌을 쥐고 한 벌만 셌다 · 새 객체 둘째 바퀴는 시험 rackR61fix1221 이 잰다).
  */
 const TWO_BYTE = /[^\x00-\xff]/;   // 한 글자라도 Latin-1 밖이면 V8 은 두 바이트로 둔다(평탄화한 문자열은 글자대로 — 60회차 실측)
 /** 문자열 하나의 힙 바이트(평탄한 연속 문자열 — 머리 · 여유 24 + 글자 폭 · 8 바이트 맞춤). 13자 미만은 평탄화하지 않으므로(V8 이 복사한다) 두 바이트로 센다. */
@@ -369,7 +373,7 @@ function ownList(k, list) {
   });
   return { out, w };
 }
-// 한 세대의 상한(기억마다) — 칸 수 · 바이트. **상주 상한은 두 세대 × 두 기억 = 336MiB**(무게 기준 — 실제 힙은 무게 이하 · 시험 rackR60fix1221 이 잰다).
+// 한 세대의 상한(기억마다) — 칸 수 · 바이트. **상주 상한은 두 세대 × 두 기억 = 336MiB**(무게 기준 — 실제 힙은 무게 이하 · 시험 rackR60fix1221 · 새 객체 둘째 바퀴는 rackR61fix1221 이 잰다).
 //   실제 상주는 지난 두 바퀴에 쓴 값까지다(평문 주소 함대는 칸당 약 300B · 랙 판 변형은 사람 꼴이 있는 host 만 담는다).
 //   담는 기준(60회차 R60L-2 — 산수는 시험이 실제 함수로 잰다): 한 세대가 함대 6만 대 × 기준 꼴의 가장 무거운 칸을 담는다 — 기준 꼴은 엣지 상한(256자) 안의
 //   소문자 등록 IDN(59회차 L 측정 꼴 넷 · 돌림 홍수 꼴 · 같은 글자를 이어 붙인 255자 태국/한글 이름 · 사용자 · 포트 — host 갈래 칸 최대 약 1.4KB · 랙 판 변형 약 1.2KB).
