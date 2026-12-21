@@ -127,12 +127,16 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       }
       routeRef.current = r;
       setRoute(r);
-      if (next !== cur) { planScroll(cur, next); setAttrFor(next); setPin(null); }   // 판이 바뀌면 판에서 연 '한 대씩 고정' 창도 닫는다(뒤로 가기로 판이 닫혀도 창이 남았다 — 반증 3 결함 3) · 스크롤 계획은 확인창 뒤에 적는다(반증 4 결함 2)
+      // 보기가 바뀌는 이동(본 화면 ↔ 설정)은 판 스크롤 계획을 적지 않는다 — 아래 '맨 위로' 가 정한다. 적으면 설정의 자리를 목록 자리로 썼다(반증 5 결함 2:
+      //   설정에서 굴린 자리로 판이 뜨고 · 판에서 설정으로 가면 목록 자리에서 설정이 열리고 · 설정에서 판으로 오면 설정 자리를 목록 자리로 적었다).
+      const viewChange = prev.view !== r.view;
+      if (next !== cur) { if (viewChange) scrollPlanRef.current = null; else planScroll(cur, next); setAttrFor(next); setPin(null); }   // 판이 바뀌면 판에서 연 '한 대씩 고정' 창도 닫는다(뒤로 가기로 판이 닫혀도 창이 남았다 — 반증 3 결함 3) · 스크롤 계획은 확인창 뒤에 적는다(반증 4 결함 2)
       if (next && next !== cur) { setDrawerTab('overview'); setDrawerEdit(0); }   // 주소로 여는 판은 개요부터(읽기 상태) — 초안이 남아 있으면 초안을 따른다
       if (r.view === 'settings') { setPin(null); setAdding(false); }   // 설정으로 가면 드로어 · 고정 창은 닫는다(돌아왔을 때 저장 안 한 편집이 말없이 다시 뜨지 않게)
       // 보기가 바뀌면 맨 위로 — 아래쪽 링크(서비스 판 '소속 근거')로 오면 새 화면 중간이 보였다(400 실측).
       // 설정 안에서 절만 바뀌면(v3.114 한 쪽 5절) 설정 화면이 그 절로 스크롤한다(Settings.jsx) — 여기서 맨 위로 올리지 않는다.
-      if (prev.view !== r.view) { try { window.scrollTo(0, 0); } catch { /* 스크롤 못 해도 화면은 그대로 */ } }
+      //   설정에서 판 없는 본 화면으로 오면 목록이 맨 위에서 다시 시작하니 좁은 화면이 적어 둔 목록 자리도 버린다(판 주소로 돌아오면 그대로 — 닫으면 판을 열기 전 자리).
+      if (viewChange) { if (r.view === 'main' && !next) listYRef.current = null; try { window.scrollTo(0, 0); } catch { /* 스크롤 못 해도 화면은 그대로 */ } }
     };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
@@ -286,10 +290,12 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     const k = scrollPlanKind(cur, next, narrowRef.current);
     let p = null;
     try {
-      if (k.saveList) listYRef.current = window.scrollY;
+      if (k.list === 'save') listYRef.current = window.scrollY;
+      const listY = listYRef.current;
+      if (k.list === 'take' || k.list === 'drop') listYRef.current = null;
       if (k.kind === 'anchor') p = scrollAnchorOf(k.prefer, exceptId);
       else if (k.kind === 'top') p = { id: '', top: 0, y: 0 };
-      else if (k.kind === 'list') { p = { id: '', top: 0, y: listYRef.current ?? 0 }; listYRef.current = null; }
+      else if (k.kind === 'list') p = listY != null ? { id: '', top: 0, y: listY } : { id: k.prefer === exceptId ? '' : k.prefer, top: topBarH() + 8, y: 0 };
     } catch { p = null; }
     scrollPlanRef.current = p ? { ...p, for: next || '', at: Date.now() } : null;
   };
@@ -297,10 +303,11 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     const p = scrollPlanRef.current; scrollPlanRef.current = null;
     if (p && p.for === attrFor && Date.now() - p.at < 1000) applyScrollPlan(p);
   }, [attrFor]);
+  // 떠날 때는 늘 'auto'(브라우저 기본)로 — 들어올 때 지금 칸의 값을 읽어 되돌리면, 뒤로 · 앞으로 · 새로고침으로 다시 들어온 칸은 이 화면이 남긴
+  //   'manual' 이라 떠난 뒤 다른 도구 칸까지 manual 을 물려받아 그 도구들의 뒤로 가기 자리가 사라졌다(반증 5 결함 1). 포탈에서 이 값을 바꾸는 곳은 여기뿐이다(시험이 고정).
   useEffect(() => {
-    let prev = 'auto';
-    try { prev = window.history.scrollRestoration || 'auto'; window.history.scrollRestoration = 'manual'; } catch { /* 못 바꿔도 화면은 동작 */ }
-    return () => { try { window.history.scrollRestoration = prev; } catch { /* 못 바꿔도 다음 화면은 동작 */ } };
+    try { window.history.scrollRestoration = 'manual'; } catch { /* 못 바꿔도 화면은 동작 */ }
+    return () => { try { window.history.scrollRestoration = 'auto'; } catch { /* 못 바꿔도 다음 화면은 동작 */ } };
   }, []);
   // 붙은 판의 높이 = 판의 지금 위치부터 상태 줄 위까지(반증 4 — 3차에 '남김' 으로 적었던 결함 9 철회: 스크롤 0 에서 판 아래 끝이 상태 줄 밑으로 가
   //   1366×657 · 1536×753 에서 '저장' 을 누를 수 없었다). CSS 는 위에 붙은 때(sticky) 값만 안다 — 판의 위치는 스크롤 · 창 크기 · 위쪽 내용(알림 띠)에 따라 바뀐다.
@@ -321,8 +328,13 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     fit();
     window.addEventListener('scroll', on, { passive: true });
     window.addEventListener('resize', on);
+    // 뿌리 크기 + 본문(main.content) 크기 — 도구 위에 끼는 포탈 알림 띠(런타임 불일치)는 뿌리 크기를 바꾸지 않고 위치만 밀어
+    //   판 아래 끝이 상태 줄 밑으로 57px 들어갔다(반증 5 결함 4). 본문은 띠만큼 길어지고 줄어드니 그 변화로 다시 잰다.
     let ro = null;
-    try { ro = new ResizeObserver(on); if (rootRef.current) ro.observe(rootRef.current); } catch { ro = null; }
+    try {
+      ro = new ResizeObserver(on);
+      if (rootRef.current) { ro.observe(rootRef.current); const host = rootRef.current.closest('main') || rootRef.current.parentElement; if (host) ro.observe(host); }
+    } catch { ro = null; }
     return () => {
       window.removeEventListener('scroll', on); window.removeEventListener('resize', on);
       if (ro) ro.disconnect();
@@ -727,10 +739,14 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
    prefer(연 · 닫는 서비스) 행이 화면에 있으면 그 행, 아니면 상단 바 아래로 처음 보이는 행. 지우는 서비스(exceptId)는 고르지 않는다(곧 사라진다).
    본 표가 아닌 보기(정리할 것)는 행이 없으니 자리(픽셀)로. */
 const ANCHOR_ROWS = '.svi table.svi-t tbody tr.svi-row[data-sid]';
+// 좁은 화면 목록 카드 — 적어 둔 목록 자리 없이 닫을 때(넓은 화면에서 열고 좁혀서 닫음 · 딥링크) 닫는 서비스 카드를 상단 바 아래에 둔다(반증 5 결함 3 덧붙임).
+const ANCHOR_CARDS = '.svi .svi-cards .svi-card[data-sid]';
+function topBarH() {
+  try { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 56; } catch { return 56; }
+}
 function scrollAnchorOf(prefer, exceptId) {
   const y = window.scrollY;
-  let top0 = 56;
-  try { top0 = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 56; } catch { /* 기본 56 */ }
+  const top0 = topBarH();
   const seen = (r) => r.bottom > top0 + 8 && r.top < window.innerHeight - 8;
   const rows = [...document.querySelectorAll(ANCHOR_ROWS)];
   if (prefer && prefer !== exceptId) {
@@ -748,7 +764,7 @@ function scrollAnchorOf(prefer, exceptId) {
 }
 function applyScrollPlan(p) {
   try {
-    const tr = p.id ? [...document.querySelectorAll(ANCHOR_ROWS)].find((x) => x.getAttribute('data-sid') === p.id) : null;
+    const tr = p.id ? [...document.querySelectorAll(`${ANCHOR_ROWS}, ${ANCHOR_CARDS}`)].find((x) => x.getAttribute('data-sid') === p.id) : null;
     if (tr) window.scrollBy(0, tr.getBoundingClientRect().top - p.top);
     else window.scrollTo(0, p.y);
   } catch { /* 스크롤을 못 맞춰도 화면은 그대로 */ }
@@ -842,7 +858,7 @@ function ServiceCard({ s, d, corpName, showCorp, on, onClick, editLabel, onEdit 
   const st = s.stat;
   if (s.unassigned) {
     return (
-      <div className="svi-card un" {...pressable(onClick)}>
+      <div className="svi-card un" data-sid={s.id} {...pressable(onClick)}>
         <div className="svi-card-h"><b>(미지정){showCorp ? ` · ${corpName(s.corp).replace(/^vcenter-/, '')}` : ''}</b><span className="svi-amber" style={{ fontSize: 12 }}>{(numOrNull(st.n.total) || 0).toLocaleString()}대</span></div>
         <div className="svi-sub">어느 규칙에도 안 걸린 구성원 → 정리할 것</div>
       </div>
@@ -855,7 +871,7 @@ function ServiceCard({ s, d, corpName, showCorp, on, onClick, editLabel, onEdit 
   const src = srcLine(st.src);
   const editText = editLabel(s.corp);
   return (
-    <div className={`svi-card${on ? ' on' : ''}`} {...pressable(onClick)} aria-expanded={on}>
+    <div className={`svi-card${on ? ' on' : ''}`} data-sid={s.id} {...pressable(onClick)} aria-expanded={on}>
       <div className="svi-card-h"><b>{s.name}</b>{s.tier ? <span className={`svi-tier t${s.tier}`}>등급 {s.tier}</span> : null}</div>
       <div className="svi-sub">{subText(s, corpName, showCorp)}</div>
       <div className="svi-card-m">{[memberCountText(st.n), hosts != null ? `호스트 ${hosts.toLocaleString()}` : '', held ? heldText(held) : '', `CPU ${pctText(st.usage?.cpu)}`, `메모리 ${pctText(st.usage?.mem)}${miss ? '?' : ''}`].filter(Boolean).join(' · ')}</div>

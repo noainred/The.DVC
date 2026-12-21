@@ -456,13 +456,16 @@ export function panelUrlStep(cur, want, pushed) {
 // 판이 열리고 닫힐 때 스크롤을 어떻게 둘지(v3.114 반증 4 — 이 화면이 스크롤을 직접 정한다: 떠 있는 동안 history.scrollRestoration = 'manual').
 //   넓은 화면: 열기 · 닫기 = 'anchor'(보던 행을 같은 높이로 — 판이 붙고 걷히면 표 폭이 바뀌어 행 높이가 달라진다. 열 때는 연 서비스 행,
 //   닫을 때는 닫는 서비스 행이 화면에 있으면 그 행을 먼저) · 판 바꾸기 = 'none'(붙은 판 폭이 같다).
-//   좁은 화면(판이 화면 전체): 목록에서 열기 = 'top' + 목록 자리 적기(saveList) · 판 바꾸기 = 'top' · 닫기 = 'list'(적어 둔 목록 자리로).
+//   좁은 화면(판이 화면 전체): 목록에서 열기 = 'top' + 목록 자리 적기 · 판 바꾸기 = 'top' · 닫기 = 'list'(적어 둔 목록 자리로 —
+//   적은 자리가 없으면(넓은 화면에서 열고 좁혀서 닫음 · 딥링크) 닫는 서비스 카드를 위에).
+//   list(적어 둔 목록 자리를 어떻게): 'save' 지금 자리를 적는다 · 'take' 쓰고 지운다 · 'drop' 지운다(넓은 화면 — 목록이 보이므로 옛 자리는 낡았다:
+//   좁게 열고 넓혀서 닫은 뒤 다른 판을 좁혀서 닫으면 첫 판의 자리로 갔다 — 반증 5 결함 3) · 'keep' 그대로.
 export function scrollPlanKind(cur, next, narrow) {
   const c = cur || ''; const n = next || '';
-  if (c === n) return { kind: 'none', prefer: '', saveList: false };
-  if (narrow) return n ? { kind: 'top', prefer: '', saveList: !c } : { kind: 'list', prefer: '', saveList: false };
-  if (c && n) return { kind: 'none', prefer: '', saveList: false };
-  return { kind: 'anchor', prefer: n || c, saveList: false };
+  if (c === n) return { kind: 'none', prefer: '', list: 'keep' };
+  if (narrow) return n ? { kind: 'top', prefer: '', list: c ? 'keep' : 'save' } : { kind: 'list', prefer: c, list: 'take' };
+  if (c && n) return { kind: 'none', prefer: '', list: 'drop' };
+  return { kind: 'anchor', prefer: n || c, list: 'drop' };
 }
 export const heldOfCorp = (corps, vc) => (Array.isArray(corps) ? corps.find((c) => c && c.vcenterId === vc)?.held : null) || null;
 /** 서비스 영향 호스트 수 — 보류 법인이면 null(모름), 아니면 수(못 읽은 값은 null). */

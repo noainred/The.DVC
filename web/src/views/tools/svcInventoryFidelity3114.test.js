@@ -277,11 +277,20 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(h).toMatch(/const next = r\.view === 'main' \? \(r\.panel \|\| ''\) : '';/);
     expect(h).toMatch(/if \(cur && next !== cur && !approved && closeRef\.current && !closeRef\.current\(\)\) \{/);
     expect(h).toMatch(/window\.history\.pushState\(\{ sviPanel: 1 \}, '', svcInvPanelHashOf\(cur\)\);/);
-    expect(h).toMatch(/if \(next !== cur\) \{ planScroll\(cur, next\); setAttrFor\(next\); setPin\(null\); \}/);   // 판이 바뀌면 판에서 연 고정 창도 닫는다(반증 3 결함 3)
+    expect(h).toMatch(/if \(next !== cur\) \{ if \(viewChange\) scrollPlanRef\.current = null; else planScroll\(cur, next\); setAttrFor\(next\); setPin\(null\); \}/);   // 판이 바뀌면 판에서 연 고정 창도 닫는다(반증 3 결함 3)
   });
-  it('스크롤은 이 화면이 정한다 — 떠 있는 동안 scrollRestoration manual · 떠나면 되돌림(반증 3 · 4 구조 교체)', () => {
-    expect(main).toMatch(/prev = window\.history\.scrollRestoration \|\| 'auto'; window\.history\.scrollRestoration = 'manual';/);
-    expect(main).toMatch(/return \(\) => \{ try \{ window\.history\.scrollRestoration = prev; \}/);
+  it('스크롤은 이 화면이 정한다 — 떠 있는 동안 scrollRestoration manual · 떠나면 늘 auto(반증 3 · 4 구조 교체 · 반증 5 결함 1)', () => {
+    expect(main).toMatch(/useEffect\(\(\) => \{\s*try \{ window\.history\.scrollRestoration = 'manual'; \}/);
+    expect(main).toMatch(/return \(\) => \{ try \{ window\.history\.scrollRestoration = 'auto'; \}/);
+    // 들어올 때 지금 칸의 값을 읽어 되돌리지 않는다 — 다시 들어온 칸은 이 화면이 남긴 manual 이라 다른 도구 칸으로 샜다
+    expect(main).not.toMatch(/=\s*window\.history\.scrollRestoration/);
+    // 포탈에서 이 값을 바꾸는 곳은 이 화면뿐이다(그래서 떠날 때 'auto' 가 곧 원래 값) — 새로 바꾸는 곳이 생기면 이 되돌림을 다시 설계할 것
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+    const root = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+    const setters = walk(root).filter((f) => /\.(jsx?|tsx?)$/.test(f) && !/\.test\./.test(f))
+      .filter((f) => /scrollRestoration\s*=(?!=)/.test(stripComments(fs.readFileSync(f, 'utf8'))))
+      .map((f) => f.slice(root.length + 1));
+    expect(setters).toEqual(['views/tools/SvcInventory.jsx']);
   });
   it('판이 바뀌기 직전에 스크롤 계획을 적고 판이 그려진 직후(그리기 전) 한 번 쓴다 — 누른 곳 · 해시 듣기(확인창 뒤) · 삭제는 지운 행을 빼고', () => {
     // 계획을 적는 곳: 열기(openDrawer) · ✕/Esc/←(onClose) · 삭제(onDeleted — 지운 행 제외) · 주소(해시 듣기 — 확인창 뒤)
@@ -292,10 +301,12 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     // 계획: 판정 코어 → 기준 행 · 맨 위 · 목록 자리. 좁은 화면 목록 자리는 열 때 적고 닫을 때 한 번 쓴다
     const plan = main.slice(main.indexOf('const planScroll = (cur, next, exceptId = \'\') => {'), main.indexOf('useLayoutEffect(() => {'));
     expect(plan).toContain('const k = scrollPlanKind(cur, next, narrowRef.current);');
-    expect(plan).toContain('if (k.saveList) listYRef.current = window.scrollY;');
+    expect(plan).toContain("if (k.list === 'save') listYRef.current = window.scrollY;");
+    expect(plan).toMatch(/const listY = listYRef\.current;\s*if \(k\.list === 'take' \|\| k\.list === 'drop'\) listYRef\.current = null;/);
     expect(plan).toContain("if (k.kind === 'anchor') p = scrollAnchorOf(k.prefer, exceptId);");
     expect(plan).toContain("else if (k.kind === 'top') p = { id: '', top: 0, y: 0 };");
-    expect(plan).toContain("else if (k.kind === 'list') { p = { id: '', top: 0, y: listYRef.current ?? 0 }; listYRef.current = null; }");
+    // 좁은 닫기: 적은 목록 자리 · 없으면 닫는 서비스 카드를 상단 바 아래에(지운 서비스는 고르지 않는다 → 맨 위)
+    expect(plan).toContain("else if (k.kind === 'list') p = listY != null ? { id: '', top: 0, y: listY } : { id: k.prefer === exceptId ? '' : k.prefer, top: topBarH() + 8, y: 0 };");
     expect(plan).toContain("scrollPlanRef.current = p ? { ...p, for: next || '', at: Date.now() } : null;");
     // 쓰기: 그 판으로 바뀐 그리기에서만 · 1초 넘은 계획은 버린다 · 한 번 쓰면 지운다
     expect(main).toMatch(/useLayoutEffect\(\(\) => \{\s*const p = scrollPlanRef\.current; scrollPlanRef\.current = null;\s*if \(p && p\.for === attrFor && Date\.now\(\) - p\.at < 1000\) applyScrollPlan\(p\);\s*\}, \[attrFor\]\);/);
@@ -307,20 +318,25 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(anc).toContain('if (r && seen(r)) return { id: prefer, top: r.top, y };');
     expect(anc).toContain('if (!id || id === exceptId) continue;');
     expect(anc).toContain('const seen = (r) => r.bottom > top0 + 8 && r.top < window.innerHeight - 8;');
+    expect(main).toContain("const ANCHOR_CARDS = '.svi .svi-cards .svi-card[data-sid]';");
+    expect(app).toContain("[...document.querySelectorAll(`${ANCHOR_ROWS}, ${ANCHOR_CARDS}`)].find((x) => x.getAttribute('data-sid') === p.id)");
+    const card = fnBody(main, 'ServiceCard');
+    expect(card).toContain('<div className="svi-card un" data-sid={s.id} ');
+    expect(card).toContain("<div className={`svi-card${on ? ' on' : ''}`} data-sid={s.id} ");
     expect(app).toContain('if (tr) window.scrollBy(0, tr.getBoundingClientRect().top - p.top);');
     expect(app).toContain('else window.scrollTo(0, p.y);');
   });
   it('스크롤 계획 판정 코어(scrollPlanKind) — 넓은 화면 열기 · 닫기는 기준 행, 판 바꾸기는 그대로 · 좁은 화면은 맨 위 / 목록 자리', () => {
-    const k = (c, n, nw) => { const x = scrollPlanKind(c, n, nw); return `${x.kind}|${x.prefer}|${x.saveList ? 1 : 0}`; };
-    expect(k('', '', false)).toBe('none||0');
-    expect(k('A', 'A', true)).toBe('none||0');
-    expect(k('', 'A', false)).toBe('anchor|A|0');    // 열기 — 연 서비스 행을 먼저
-    expect(k('A', '', false)).toBe('anchor|A|0');    // 닫기 — 닫는 서비스 행을 먼저
-    expect(k('A', 'B', false)).toBe('none||0');      // 판 바꾸기 — 붙은 판 폭이 같다
-    expect(k('', 'A', true)).toBe('top||1');         // 좁은: 목록에서 열기 — 목록 자리를 적고 맨 위
-    expect(k('A', 'B', true)).toBe('top||0');        // 좁은: 판 바꾸기 — 목록 자리는 그대로
-    expect(k('A', '', true)).toBe('list||0');        // 좁은: 닫기 — 목록 자리로
-    expect(k(null, undefined, false)).toBe('none||0');
+    const k = (c, n, nw) => { const x = scrollPlanKind(c, n, nw); return `${x.kind}|${x.prefer}|${x.list}`; };
+    expect(k('', '', false)).toBe('none||keep');
+    expect(k('A', 'A', true)).toBe('none||keep');
+    expect(k('', 'A', false)).toBe('anchor|A|drop');    // 열기 — 연 서비스 행을 먼저 · 넓은 화면은 좁은 화면이 적은 목록 자리를 버린다(반증 5 결함 3)
+    expect(k('A', '', false)).toBe('anchor|A|drop');    // 닫기 — 닫는 서비스 행을 먼저
+    expect(k('A', 'B', false)).toBe('none||drop');      // 판 바꾸기 — 붙은 판 폭이 같다
+    expect(k('', 'A', true)).toBe('top||save');         // 좁은: 목록에서 열기 — 목록 자리를 적고 맨 위
+    expect(k('A', 'B', true)).toBe('top||keep');        // 좁은: 판 바꾸기 — 목록 자리는 그대로
+    expect(k('A', '', true)).toBe('list|A|take');       // 좁은: 닫기 — 목록 자리로(쓰고 지운다) · 없으면 닫는 서비스 카드
+    expect(k(null, undefined, false)).toBe('none||keep');
   });
   it('붙은 판의 높이는 판의 지금 위치부터 상태 줄 위까지(반증 4 — 3차 결함 9 철회) · 스크롤 · 창 크기 · 위쪽 내용이 바뀌면 다시 잰다', () => {
     const fit = main.slice(main.indexOf('const rootRef = useRef(null);'), main.indexOf('const deletedRef = useRef'));
@@ -329,7 +345,9 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(fit).toContain('Math.max(240, Math.floor(window.innerHeight - sb - 8 - Math.max(0, p.getBoundingClientRect().top)))');
     expect(fit).toContain("window.addEventListener('scroll', on, { passive: true });");
     expect(fit).toContain("window.addEventListener('resize', on);");
-    expect(fit).toContain('ro = new ResizeObserver(on); if (rootRef.current) ro.observe(rootRef.current);');
+    expect(fit).toContain('ro = new ResizeObserver(on);');
+    // 뿌리와 본문(main) 둘 다 — 도구 위 알림 띠는 뿌리 크기를 바꾸지 않고 위치만 민다(반증 5 결함 4)
+    expect(fit).toContain("if (rootRef.current) { ro.observe(rootRef.current); const host = rootRef.current.closest('main') || rootRef.current.parentElement; if (host) ro.observe(host); }");
     expect(fit).toContain("if (el) el.style.maxHeight = '';");
     expect(fit).toMatch(/\}, \[attrFor, narrow\]\);/);
     expect(main).toContain('<div ref={rootRef} className={`svi${narrow ? \' narrow\' : \'\'}`} onClickCapture={onLinkCapture}>');

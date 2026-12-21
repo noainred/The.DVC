@@ -312,8 +312,9 @@ describe('화면 배선(소스)', () => {
   });
   it('설정으로 가면 드로어 · 고정 창을 닫고 · 보기가 바뀌면 맨 위로', () => {
     expect(main).toContain("if (r.view === 'settings') { setPin(null); setAdding(false); }");
-    expect(main).toContain('if (next !== cur) { planScroll(cur, next); setAttrFor(next); setPin(null); }');
-    expect(main).toMatch(/if \(prev\.view !== r\.view\) \{ try \{ window\.scrollTo\(0, 0\);/);   // 설정 안에서 절만 바뀌면 설정이 그 절로 스크롤(맨 위로 올리지 않는다)
+    expect(main).toContain('if (next !== cur) { if (viewChange) scrollPlanRef.current = null; else planScroll(cur, next); setAttrFor(next); setPin(null); }');
+    expect(main).toContain('const viewChange = prev.view !== r.view;');
+    expect(main).toMatch(/if \(viewChange\) \{ if \(r\.view === 'main' && !next\) listYRef\.current = null; try \{ window\.scrollTo\(0, 0\);/);   // 설정 안에서 절만 바뀌면 설정이 그 절로 스크롤(맨 위로 올리지 않는다)
     expect(settings).toMatch(/if \(first && section === SETTINGS_SECTIONS\[0\]\[0\]\) return;\s*scrollToSec\(section\);/);
     expect(settings).toContain('if (sec !== section) quietRef.current = true;');   // 법인 고르기로 주소가 바뀐 것은 스크롤하지 않는다
   });
