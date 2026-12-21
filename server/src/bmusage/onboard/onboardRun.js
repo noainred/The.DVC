@@ -221,6 +221,9 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
       if (!r.ok) return fail('idrac', r.reason);
       applied.idrac = r.added + r.updated;
       if (r.skipped?.length) applied.idracSkipped = r.skipped.length;
+      // 68회차 R68W-2: 접속처가 바뀌어 저장 비밀번호를 버린 항목 수 — 예전에는 버려 화면이 '적용했습니다' 만 말했다(폴러는 '비밀번호 미저장' 으로 조용히 뺀다).
+      const credDropped = (r.droppedSecrets || []).filter((d) => Array.isArray(d?.keys) && d.keys.includes('password')).length;
+      if (credDropped) applied.idracCredDropped = credDropped;
       // 반증 F15 · 감사 L-8: 비밀번호 사본을 둔 항목을 공통 계정 사용처로 남긴다(삭제 · 비밀번호 변경 때 '다시 적용할 대상' 이 보이게).
       for (const [accId, ids] of copies) { try { D.KS.noteAccountCopies(accId, ids, { now }); } catch { /* 사용처 기록 실패는 적용을 되돌리지 않는다 */ } }
     }

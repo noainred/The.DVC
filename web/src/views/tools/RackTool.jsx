@@ -12,7 +12,7 @@ import { Loading, ErrorBox, SearchBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { downloadFailText } from '../downloadFailText.js';
-import { idracLinks } from './bmFolders/hwText.js';
+import { idracLinks, ipv4Noncanon, IPV4_NONCANON_NOTE } from './bmFolders/hwText.js';
 import RackMaskCensus from './RackMaskCensus.jsx';
 import { useFocusRescue, openerOf, restoreFocusAfterClose } from './rackFocus.js';
 import {
@@ -289,6 +289,8 @@ export function Detail({ p, rack, onEdit, edit, canFix, locked = false }) {
               </div>
               {/* 19회차 W19-6: 주소는 공용 idracLinks 로 — IPv6 는 괄호로 감싸고, 형식이 아니면 링크를 만들지 않는다(괄호 없는 IPv6 를 그대로 붙인 주소는 열리지 않았다) */}
               {idracLinks(l.mgmtHost)?.web ? <a href={idracLinks(l.mgmtHost).web} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: '#93c5fd' }}>iDRAC 웹 콘솔 열기 ↗</a> : null}
+              {/* 68회차 R68W-1: 비정규 IPv4 관리 주소는 링크를 만들지 않는다(다른 장비로 붙는다) — 왜 없는지 말한다 */}
+              {l.mgmtHost && ipv4Noncanon(l.mgmtHost) ? <span style={{ fontSize: 11, color: 'var(--amber)' }}>{IPV4_NONCANON_NOTE}</span> : null}
             </>
           ) : null}
         </div>

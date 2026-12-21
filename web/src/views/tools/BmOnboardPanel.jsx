@@ -16,7 +16,7 @@ import { downloadBlob } from './bmCapture.js';
 import { missingView, facetOptions, clampPageSize, readPageSize, writePageSize, nodeOf, corpOf, PAGE_SIZE_MIN, PAGE_SIZE_MAX } from './bmMissingView.js';
 import {
   ACTION_TEXT, ACTION_TONE, BUCKET_TEXT, BUCKET_ORDER, MISS_REASON_TEXT, KEY_STATUS_TEXT, ACCOUNT_KIND_TEXT,
-  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText,
+  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText, applyResultText,
 } from './bmOnboardText.js';
 import './bmOps.css';
 import './bmOnboard.css';
@@ -238,8 +238,8 @@ function ImportSection({ onApplied }) {
       const r = await postJson('/tools/bm-usage/onboard/apply', { fileName: file.name, data: file.data, sig: r0.sig, ...(needOtp ? { otp } : {}) }, { timeoutMs: 180_000 });
       setOtp('');   // 1회용 — 실패해도 비운다
       if (r?.ok === false) { setAp({ busy: false, msg: r.code === 'analysis-changed' ? r.reason : `적용하지 못했습니다 — ${r.reason || r.code}`, tone: 'bad' }); return; }
-      const a = r.applied || {};
-      setAp({ busy: false, msg: r.nothing ? `적용할 행이 없습니다${a.blocked ? `(쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked})` : ''}.` : `적용했습니다 — OS ${a.os} · iDRAC ${a.idrac} · 엣지 배포 ${a.edge} · 중앙에서 뺌 ${a.removed}${a.tags ? ` · 태그 ${a.tags}` : ''}${a.blocked ? ` · 쓸 수 없는 값과 겹쳐 막은 행 ${a.blocked}` : ''}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).`, tone: a.blocked ? 'warn' : 'ok' });
+      const done = applyResultText(r);   // 68회차 R68W-2: 버린 iDRAC 비밀번호 · 받지 않은 행도 말한다
+      setAp({ busy: false, msg: done.text, tone: done.tone });
       setAn({ busy: false, resp: null, err: null }); setFile(null); onApplied?.();
     } catch (e) { setOtp(''); setAp({ busy: false, msg: `적용하지 못했습니다 — ${errText(e)}${e?.body?.partial ? ` · 부분 적용(${e.body.step}) — 스냅샷으로 되돌릴 수 있습니다` : ''}`, tone: 'bad' }); }
   };

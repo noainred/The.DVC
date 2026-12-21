@@ -186,7 +186,7 @@ export function matchKeys(entry) {
 }
 
 // iDRAC 주소 꼴은 `./hostForm.js canonIdracHost` 하나(65 · 66회차 — 규칙 · 까닭은 그 파일 머리말). 등록부 밖(온보딩 분석 — 순수 모듈)도 같은 함수를 쓰게 떼어 냈다(66회차 R66W-2).
-export { canonIdracHost, canonIdracForm, idracHostStages, QUERY_REASON, SCHEME_LIKE_REASON, SPACE_REASON, ORPHAN_MARK_REASON, READ_DIFF_REASON, EMPTY_PART_REASON, NONCANON_IP_REASON, NAME_LONG_REASON } from './hostForm.js';
+export { canonIdracHost, canonIdracForm, idracHostStages, QUERY_REASON, SCHEME_LIKE_REASON, SPACE_REASON, ORPHAN_MARK_REASON, READ_DIFF_REASON, EMPTY_PART_REASON, EMPTY_NAME_REASON, NONCANON_IP_REASON, NAME_LONG_REASON, MARK_RUN_REASON, HOST_LONG_REASON, HOST_JUDGE_MAX } from './hostForm.js';
 
 /** Validate + normalize an incoming server payload. Returns [entry, error]. */
 /** 155회차: 등록 · 연결 테스트가 받는 host 길이 상한(스킴 · 포트 · 경로 포함 — horizon · 수집 서버 URL 과 같은 2,048자). */
@@ -270,8 +270,10 @@ function normalize(body, existing = null) {
  * 정규화한 host 도 돌려준다(분석이 기존 항목과 주소를 대조할 때 저장과 같은 꼴로 본다).
  */
 export function idracInputIssue(body = {}, existing = null) {
-  const [entry, err] = normalize(body, existing);
-  return err ? { issue: err, host: '' } : { issue: null, host: entry.host };
+  const [entry, err, dropped] = normalize(body, existing);
+  // 68회차 R68W-2(W 재현 · 7b 온보딩부터): 저장과 같은 판정으로 '이 값으로 저장하면 저장 비밀번호를 버리는가'(접속처 이동 — 본문에 비밀번호가 없을 때)도 돌려준다.
+  //   분석이 '기존 계정을 그대로 둡니다' 라고 말한 뒤 적용(merge)이 비밀번호를 조용히 버렸다.
+  return err ? { issue: err, host: '' } : { issue: null, host: entry.host, ...(Array.isArray(dropped) && dropped.includes('password') ? { dropsSecret: true } : {}) };
 }
 
 export function addServer(body) {

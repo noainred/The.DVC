@@ -10,7 +10,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { can } from '../../../api.js';
 import { VmRemoteButton } from '../../../components/VmRemote.jsx';
-import { idracLinks, SSH_USER_KEY } from './hwText.js';
+import { idracLinks, ipv4Noncanon, IPV4_NONCANON_NOTE, SSH_USER_KEY } from './hwText.js';
 import { copyText as copyToClipboard } from '../../../util/copyText.js';   // v3.10.6: HTTP 포탈에서도 복사(Clipboard API → execCommand 폴백 · 실패는 false)
 
 const readUser = () => { try { return localStorage.getItem(SSH_USER_KEY) || 'root'; } catch { return 'root'; } };
@@ -39,7 +39,7 @@ export function IdracConnect({ addr, name, corp, small = false, button = false }
   }, [open]);
   if (!addr) return null;
   // v3.44(물리서버 상세 드로어 단추 줄): button 이면 주소 글자 대신 'iDRAC 접속' 단추로 같은 상자를 연다. 주소가 접속 형식이 아니면 단추를 그리지 않는다(주소는 값 줄에 그대로 보인다).
-  if (!links) return button ? null : <span className="mono muted" style={{ fontSize: small ? 11 : 12 }} title="접속 주소 형식이 아닙니다">{addr}</span>;
+  if (!links) return button ? null : <span className="mono muted" style={{ fontSize: small ? 11 : 12 }} title={ipv4Noncanon(addr) ? IPV4_NONCANON_NOTE : '접속 주소 형식이 아닙니다'}>{addr}</span>;   // 68회차 R68W-1: 비정규 IPv4 는 까닭을 말한다
   const toggle = () => {
     if (open) { setPos(null); return; }
     setNote('');

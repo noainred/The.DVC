@@ -117,6 +117,27 @@ export function rotateResultText(r = {}) {
   return warn ? { text: `${base} 주의: ${warn}`, tone: 'warn' } : { text: base, tone: 'ok' };
 }
 
+/**
+ * 적용 결과 한 줄(68회차 R68W-2 — 화면에서 뗐다). 서버 `onboardRun.applyOnboard` 의 applied 를 그대로 잇는다:
+ *   · `idracCredDropped` — iDRAC 주소가 바뀌어 저장 비밀번호를 버린 항목 수(예전에는 응답에 없고 화면도 '적용했습니다' 만 말했다 — 폴러는 조용히 뺀다)
+ *   · `idracSkipped` — 등록부가 받지 않은 iDRAC 행 수(예전에도 응답에는 있었지만 화면에 나오지 않았다)
+ *   둘 중 하나라도 있으면 주의 색이다.
+ */
+export function applyResultText(r = {}) {
+  const a = r && typeof r.applied === 'object' && r.applied ? r.applied : {};
+  const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+  if (r?.nothing) return { text: `적용할 행이 없습니다${n(a.blocked) ? `(쓸 수 없는 값과 겹쳐 막은 행 ${n(a.blocked)})` : ''}.`, tone: n(a.blocked) ? 'warn' : 'ok' };
+  const extra = [
+    n(a.blocked) ? `쓸 수 없는 값과 겹쳐 막은 행 ${n(a.blocked)}` : '',
+    n(a.idracSkipped) ? `iDRAC 등록부가 받지 않은 행 ${n(a.idracSkipped)}` : '',
+  ].filter(Boolean).map((x) => ` · ${x}`).join('');
+  const dropped = n(a.idracCredDropped)
+    ? ` 주의: iDRAC 주소가 바뀐 ${n(a.idracCredDropped)}대는 저장된 iDRAC 비밀번호를 잇지 않았습니다 — iDRAC 서버 설정에서 비밀번호를 다시 넣어야 수집합니다.`
+    : '';
+  const text = `적용했습니다 — OS ${numOr(a.os)} · iDRAC ${numOr(a.idrac)} · 엣지 배포 ${numOr(a.edge)} · 중앙에서 뺌 ${numOr(a.removed)}${n(a.tags) ? ` · 태그 ${n(a.tags)}` : ''}${extra}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).${dropped}`;
+  return { text, tone: n(a.blocked) || n(a.idracSkipped) || n(a.idracCredDropped) ? 'warn' : 'ok' };
+}
+
 /** 분석 행의 사유 · 경고 한 칸(서버 문구 그대로). */
 export function rowNote(r = {}) {
   if (r.action === 'reject') return r.reason || '거부';

@@ -163,7 +163,8 @@ test('R67L-1 ⑥ 배선 — 지름길은 저장값 비교 둘이 같이 쓴다 �
   const hf = stripComments(fs.readFileSync(new URL('../src/idrac/hostForm.js', import.meta.url), 'utf8'));
   assert.match(hf, /export function savedHostMoves\(saved\) \{\s*const raw = String\(saved \?\? ''\)\.trim\(\)\.slice\(0, 2048\);\s*return hostMovesOf\(raw, canonIdracCore\(raw\)\.host\);\s*\}/);
   assert.match(hf, /export function savedCarryKey\(saved\) \{\s*const raw = String\(saved \?\? ''\)\.trim\(\)\.slice\(0, 2048\);\s*const form = canonIdracCore\(raw\)\.host;\s*return hostMovesOf\(raw, form\) \? String\(saved \?\? ''\) : form;\s*\}/);
-  assert.match(hf, /if \(c\.issue\) return c;\s*if \(nameTooLong\(c\.host\)\) return \{ \.\.\.c, issue: NAME_LONG_REASON \};\s*const name = urlNameOf\(c\.host\);/);
+  // 68회차 R68L-1: ⑨ 뒤에 판정 글 길이(⑩) — 그다음 URL 읽기(권한부까지만)
+  assert.match(hf, /if \(c\.issue\) return c;\s*if \(nameTooLong\(c\.host\)\) return \{ \.\.\.c, issue: NAME_LONG_REASON \};\s*const plain = [^\n]*\n\s*if \(plain\.length > HOST_JUDGE_MAX \|\| c\.host\.length > HOST_JUDGE_MAX\) return \{ \.\.\.c, issue: HOST_LONG_REASON \};\s*const name = urlNameHead\(c\.host\);/);
   assert.match(hf, /export function canonIdracForm\(raw\) \{ return canonIdracCore\(raw\); \}/);
   const reg = stripComments(fs.readFileSync(new URL('../src/idrac/registry.js', import.meta.url), 'utf8'));
   assert.match(reg, /const testHostKey = \(h\) => canonIdracForm\(String\(h \?\? ''\)\.trim\(\)\.slice\(0, 2048\)\)\.host;/);

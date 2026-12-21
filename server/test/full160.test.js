@@ -233,7 +233,7 @@ test('R1 학습 계정 ‘__proto__’ 를 지우면 다른 계정처럼 지운 
 
 /* ───────────────────────── R2 155 F2 반증 — 저장되는 꼴의 길이 ───────────────────────── */
 
-test('R2 iDRAC 등록 — 등록된 서버는 언제나 다시 고칠 수 있다(스킴을 붙인 저장값도 2,048자 안)', async () => {
+test('R2 iDRAC 등록 — 등록된 서버는 언제나 다시 고칠 수 있다(스킴을 붙인 저장값도 상한 안 — 68회차부터 판정 글 · 저장 꼴 300자)', async () => {
   const R = await import('../src/idrac/registry.js');
   const base = { name: 'x', username: 'root', password: 'p' };
   // 스킴 없는 n자 host — 2026-12-21 랙 67회차 R67L-1 ⑨(이름 부분은 DNS 최대 253자)부터 길이는 **경로** 로 채운다(예전 꼴 'aaa…a.example' 은 이름 2천 자라 ⑨ 가 거절 —
@@ -244,12 +244,17 @@ test('R2 iDRAC 등록 — 등록된 서버는 언제나 다시 고칠 수 있다
   assert.equal(over.ok, false, '저장되는 꼴이 상한을 넘으면 등록하지 않는다');
   assert.match(over.reason, /너무 깁니다/);
   assert.equal(R.idracInputIssue({ ...base, id: 'r2-over', host: hostOf(2041) }).host, '', '2,041자도 스킴을 붙이면 2,049자');
-  // 스킴 없는 2,040자(저장 2,048자) · 스킴 있는 2,048자 — 등록되고, 그 뒤 이름 · 사용 여부 수정이 된다
-  for (const [id, host] of [['r2-a', hostOf(2040)], ['r2-b', `https://${hostOf(2040)}`]]) {
+  // 2026-12-21 랙 68회차 R68L-1 ⑩: 판정하는 글 · 저장하는 꼴은 300자 상한이 따로 있다 — 이 시험이 지키는 불변식('저장된 값은 다시 고칠 수 있다')의 경계를 그 상한으로 옮긴다
+  //   (68회차 첫 판은 넣은 글만 재서 스킴 없는 293~300자를 받고 301~308자로 저장한 뒤 갱신을 모두 거절했다 — 이 시험의 옛 경계(2,040자)가 그것을 잡았다)
+  const late = R.addServer({ ...base, id: 'r2-late', host: hostOf(293) });
+  assert.equal(late.ok, false, '스킴 없는 293자 — 저장하면 301자');
+  assert.equal(late.reason, R.HOST_LONG_REASON);
+  // 스킴 없는 292자(저장 300자) · 스킴 있는 300자 — 등록되고, 그 뒤 이름 · 사용 여부 수정이 된다
+  for (const [id, host] of [['r2-a', hostOf(292)], ['r2-b', `https://${hostOf(292)}`]]) {
     const add = R.addServer({ ...base, id, host });
     assert.equal(add.ok, true, `${id}: ${add.reason || ''}`);
     const stored = R.loadRegistry().find((s) => s.id === id).host;
-    assert.equal(stored.length, 2048, id);
+    assert.equal(stored.length, 300, id);
     const up = R.updateServer(id, { enabled: false });
     assert.equal(up.ok, true, `${id}: 등록된 서버는 고칠 수 있다 — ${up.reason || ''}`);
     assert.equal(R.updateServer(id, { name: 'renamed' }).ok, true, id);

@@ -52,7 +52,7 @@ test('R67W-2 온보딩 주소 키 — 기본 포트(:443) · 대소문자만 다
     return { action: r.action, owner: (r.warnings || []).map((w) => w.code || w).includes('needs-owner') };
   };
   for (const h of ['idrac-op1.mgmt.example:443', 'https://IDRAC-OP1.mgmt.example:443', 'https://idrac-op1.mgmt.example:443/']) {
-    assert.deepEqual(await row(h), { action: 'update', owner: false }, h);   // 주소 글자만 다르다(같은 서버 · 저장 비밀 그대로)
+    assert.deepEqual(await row(h), { action: 'update', owner: false }, h);   // 주소 글자만 다르다(같은 서버 · 공통 계정을 고른 행이라 계정 비밀번호를 싣는다 — 68회차 정정: 계정 없는 행은 ':443' 만 달라도 저장 비밀번호를 잇지 않는다 · rackR68W2fix1221)
   }
   assert.deepEqual(await row('https://idrac-op1.mgmt.example'), { action: 'unchanged', owner: false });
 });

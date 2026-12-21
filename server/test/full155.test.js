@@ -185,7 +185,11 @@ test('F2 iDRAC 등록 — host 는 2,048자까지 · 넘으면 정규식 전에 
   // 예전 동작 보존 — 끝 '/' 여러 개 · 스킴 붙이기 · 가운데 '/' 는 그대로
   assert.equal(R.idracInputIssue({ ...base, host: '10.0.0.5///' }).host, 'https://10.0.0.5');
   assert.equal(R.idracInputIssue({ ...base, host: 'http://10.0.0.5:8443/redfish//' }).host, 'http://10.0.0.5:8443/redfish');
-  assert.equal(R.idracInputIssue({ ...base, host: `10.0.0.5/${'a'.repeat(2030)}` }).issue, null, '상한 안(2,039자)은 받는다');
+  // 2026-12-21 랙 68회차 R68L-1 ⑩: 판정하는 글 · 저장하는 꼴은 따로 300자 상한이 있다(정규식 전 2,048자 상한은 그대로 — 문구가 다르다).
+  //   예전 줄 '상한 안(2,039자)은 받는다' 는 2,048자 상한의 경계를 본 것이라 경계를 ⑩ 으로 옮긴다.
+  assert.equal(R.idracInputIssue({ ...base, host: `10.0.0.5/${'a'.repeat(2030)}` }).issue, R.HOST_LONG_REASON, '2,039자는 ⑩ 사유');
+  assert.equal(R.idracInputIssue({ ...base, host: `10.0.0.5/${'a'.repeat(283)}` }).issue, null, '저장 꼴 300자는 받는다');
+  assert.equal(R.idracInputIssue({ ...base, host: `10.0.0.5/${'a'.repeat(284)}` }).issue, R.HOST_LONG_REASON, '저장 꼴 301자는 ⑩');
 });
 
 test('F2 iDRAC 연결 테스트 — 긴 host 는 접속 · SSRF 판정 전에 길이로 거절한다', async () => {

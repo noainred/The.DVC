@@ -135,13 +135,32 @@ export function splitHost(addr) {
   if (colons === 1) { const [h, p] = a.split(':'); return h && NAME_RE.test(h) && portOk(p) ? { host: h, port: p } : null; }
   return NAME_RE.test(a) ? { host: a, port: '' } : null;
 }
+const IPV4_DOTTED = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+/**
+ * 68회차 R68W-1(W 재현 · 관리 주소 링크가 생긴 때부터): URL 이 IPv4 로 읽는 주소인데 적은 글자가 그 정규형과 다르면 참 — 선행 0('192.168.001.010' — URL · ssh(inet_aton)는
+ *   8진으로 192.168.1.8) · 16진 · 짧은 표기 · 숫자 하나. 링크(웹 · ssh)는 사람이 적은 것과 **다른 장비**로 붙는다. 서버 `idrac/hostForm.js` ⑧(`NONCANON_IP_REASON`)과 같은 판단
+ *   (이름 부분 · 소문자 · 끝 점 하나는 같은 주소 — 시험이 같은 입력으로 대조). 67회차 이후 새 등록은 서버가 거절하므로 옛 저장값에서만 나온다.
+ */
+export function ipv4Noncanon(addr) {
+  const h = splitHost(addr);
+  if (!h || h.host.startsWith('[')) return false;
+  let x; try { x = new URL(`https://${h.host}/`); } catch { return false; }
+  if (!IPV4_DOTTED.test(x.hostname)) return false;
+  let typed = h.host.toLowerCase();
+  if (typed.endsWith('.')) typed = typed.slice(0, -1);
+  return typed !== x.hostname;
+}
+/** 비정규 IPv4 관리 주소의 안내(링크를 만들지 않는 까닭 — 랙 · 서버 목록이 같은 문구). */
+export const IPV4_NONCANON_NOTE = '이 관리 주소는 IPv4 를 정규 표기와 다르게 적었습니다(선행 0 · 16진 · 짧은 표기) — 브라우저 · ssh 는 다른 주소로 읽어 링크를 만들지 않습니다. iDRAC 서버 설정에서 ‘https://10.0.0.5’ 처럼 고쳐 주세요.';
 /**
  * 접속 주소 — 웹은 등록 주소 그대로(포트 포함 · https), SSH 는 포트를 뗀 호스트(22). 계정이 형식이 아니면 root.
+ *   68회차 R68W-1: 비정규 IPv4(`ipv4Noncanon`)는 null — 링크가 다른 장비로 붙는다.
  * @returns {{ web:string, ssh:string, cmd:string, sshHost:string, user:string } | null}
  */
 export function idracLinks(addr, user = 'root') {
   const h = splitHost(addr);
   if (!h) return null;
+  if (ipv4Noncanon(addr)) return null;
   const u = USER_RE.test(String(user || '')) ? String(user) : 'root';
   const web = `https://${h.host}${h.port ? `:${h.port}` : ''}/`;
   try { const x = new URL(web); if (x.protocol !== 'https:') return null; } catch { return null; }

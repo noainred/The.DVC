@@ -101,6 +101,8 @@ export const WARN = Object.freeze({
   'needs-owner': '공통 계정 · SSH 키를 이 주소에 묶습니다 — 적용 때 본인 OTP 를 묻습니다(설정 소유자).',
   'edge-names': '공통 계정 · 키 이름은 엣지가 자기 저장소에서 찾습니다(중앙은 이름 꼴만 확인 — 키는 법인 밖으로 나가지 않음).',
   'idrac-cred-kept': 'idrac_cred 가 비어 기존 iDRAC 계정을 그대로 둡니다.',
+  // 68회차 R68W-2: 주소가 바뀌면(등록부와 같은 판정 — 스킴 · 포트 · 이름) 저장 비밀번호를 잇지 않는다 — '그대로 둡니다' 대신 이 경고(적용 결과에도 버린 수가 실린다).
+  'idrac-cred-dropped': 'iDRAC 주소가 바뀌어 저장된 iDRAC 비밀번호를 잇지 않습니다(접속처가 바뀌면 비밀을 넘기지 않습니다) — idrac_cred 로 공통 계정을 고르거나, 적용 뒤 iDRAC 서버 설정에서 비밀번호를 다시 넣어 주세요(그 전까지 iDRAC 수집이 멈춥니다).',
   'os-cred-kept': 'os_cred 가 비어 기존 OS 계정을 그대로 둡니다.',
   // 4회차 점검 D1(메인 결정 — 기능 제한은 의도일 수 있어 거부가 아니라 경고): 연결 시험은 허용 기능을 보지 않아 통과한다.
   'key-feature': 'SSH 키의 ‘쓸 수 있는 기능’ 에 없는 수집은 이 키로 접속하지 않습니다(연결 시험은 이 제한을 보지 않아 통과합니다) — 의도한 제한이 아니면 설정 › 보안 › 서버 접속(SSH · Windows) › 키 폴더에서 기능을 넓히세요.',
@@ -386,6 +388,13 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
         : { issue: null, host: idracHost };
       if (r.issue) { res.action = 'reject'; res.code = 'idrac-invalid'; res.reason = `idrac_host: ${r.issue}`; done(); continue; }
       idrHostNorm = r.host;
+      // 68회차 R68W-2: 계정을 고르지 않은 행(비밀번호를 싣지 않는다)이 접속처를 옮기면 적용이 저장 비밀번호를 버린다 — 저장과 같은 판정(r.dropsSecret)으로 미리 말한다.
+      //   엣지 배포 행은 엣지가 자기 등록부 · 계정 이름으로 등록한다(중앙 항목의 비밀을 잇지 않는다 — 이 판정의 대상이 아니다).
+      if (r.dropsSecret === true && !idracAcc && exIdr && where !== 'edge') {
+        const w = { code: 'idrac-cred-dropped', text: WARN['idrac-cred-dropped'] };
+        const at = res.warnings.findIndex((x) => x.code === 'idrac-cred-kept');
+        if (at >= 0) res.warnings[at] = w; else res.warnings.push(w);
+      }
     }
     // ⑧ 분류 · 용도 · 역할 · 스위치(형식)
     const cls = lc(c.class);
