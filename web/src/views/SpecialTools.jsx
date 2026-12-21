@@ -589,7 +589,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
     <>
       {/* v2.909 가상화 서버 허브: VM 도구 6개는 '서버 › 가상화 서버' 의 탭이기도 하다 — 같은 탭 줄을 위에 둔다(도구 키·주소는 그대로). */}
       {HUB_TOOL_KEYS.includes(tool) && <div style={{ marginBottom: 10 }}><VmHubTabs active={tool} /></div>}
-      {/* v3.114: 서비스 인벤토리는 시안(docs/design/svc-inventory-simplify A_Corp)대로 자기 머리(경로 '특수 기능 › 서비스 인벤토리' · 제목)를 그린다 — 셸 머리를 겹쳐 그리지 않는다 */}
+      {/* v3.116: 서비스 인벤토리는 시안(docs/design/svc-inventory-simplify A_Corp)대로 자기 머리(경로 '특수 기능 › 서비스 인벤토리' · 제목)를 그린다 — 셸 머리를 겹쳐 그리지 않는다 */}
       {OWN_HEADER_TOOLS.includes(tool) ? null : (
       <div className="flex wrap" style={{ marginBottom: 12, alignItems: 'center', gap: 12 }}>
         <button className="tab" onClick={onBack}>← 특수 기능</button>

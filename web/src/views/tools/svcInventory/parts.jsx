@@ -76,10 +76,10 @@ const backupMember = (b) => {
 /** 법인 열의 짧은 이름(법인 표와 같은 규칙 — 'vcenter-' 접두를 뗀다 · 전체 이름은 title). */
 const shortCorpName = (n) => String(n || '').replace(/^vcenter-/, '');   // 칸이 좁으면 줄을 바꾼다(전역 tbody td nowrap 을 이 칸만 푼다 — 1440 에서 표 안 가로 스크롤이 생겼다)
 /** corpName 을 주면 법인 열을 보인다(전 법인 보기 — 여러 법인이 한 표에 섞일 때).
- *  compact(서비스 판 — v3.114 판 폭 420 · 안쪽 약 348px 에 맞춰 최소 폭 330 · 440 이면 사용률 · 장애 · 백업 열이 가로 스크롤 뒤로 숨었다(반증 7)): vCPU·메모리 · 호스트 · IP · 소속 근거 열을 빼고 호스트 · 소속 근거는 이름 아래 줄로, 호스트 표는 CPU · 메모리 막대를 뺀다
+ *  compact(서비스 판 — v3.116 판 폭 420 · 안쪽 약 348px 에 맞춰 최소 폭 330 · 440 이면 사용률 · 장애 · 백업 열이 가로 스크롤 뒤로 숨었다(반증 7)): vCPU·메모리 · 호스트 · IP · 소속 근거 열을 빼고 호스트 · 소속 근거는 이름 아래 줄로, 호스트 표는 CPU · 메모리 막대를 뺀다
  *  (표 안 가로 스크롤 방지 — 1440 실측: 소속 근거 열이 있으면 부품 장애 · 백업 열이 드로어 밖으로 밀렸다). */
 // 판(compact) 안 이름 칸은 줄을 바꾼다 — 전역 `tbody td { white-space: nowrap }` 와 이름 아래 줄(경로 · 호스트 · IP)의 nowrap 이 칸을 252px 로 넓혀
-//   판 안쪽(약 348px)에서 사용률 · 장애 · 백업 열이 가로 스크롤 뒤로 숨었다(v3.114 반증 7 — 실측 503px).
+//   판 안쪽(약 348px)에서 사용률 · 장애 · 백업 열이 가로 스크롤 뒤로 숨었다(v3.116 반증 7 — 실측 503px).
 const WRAP_CELL = Object.freeze({ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 96 });
 const WRAP_SUB = Object.freeze({ whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: 'none' });
 export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = false, selected, onSelect, corpName = null, showReason = false, emptyText = '구성원이 없습니다.', compact = false }) {
@@ -154,7 +154,7 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
   );
 }
 
-/** 펼침 메뉴 — 머리글의 '새로고침 ▾'(제안 3 — 새로고침 · 입력 다시 읽기 · 입력 읽은 시각). 바깥을 누르거나 Esc 면 닫힌다(FocusMonTool 의 펼침과 같은 방식). 설정 › 소속 규칙의 '＋ 규칙 ▾' 도 같은 것(v3.114 — SvcInventory.jsx 에서 옮김).
+/** 펼침 메뉴 — 머리글의 '새로고침 ▾'(제안 3 — 새로고침 · 입력 다시 읽기 · 입력 읽은 시각). 바깥을 누르거나 Esc 면 닫힌다(FocusMonTool 의 펼침과 같은 방식). 설정 › 소속 규칙의 '＋ 규칙 ▾' 도 같은 것(v3.116 — SvcInventory.jsx 에서 옮김).
  */
 export function MoreMenu({ label, items, className = 'svi-btn' }) {
   const [open, setOpen] = useState(false);
@@ -175,7 +175,7 @@ export function MoreMenu({ label, items, className = 'svi-btn' }) {
   useEffect(() => {
     if (!open) return undefined;
     const off = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    // Esc 는 이 메뉴가 먹는다(preventDefault) — 열린 서비스 판(window 에서 듣는다)이 같은 Esc 로 함께 닫히지 않게(v3.114 반증 8)
+    // Esc 는 이 메뉴가 먹는다(preventDefault) — 열린 서비스 판(window 에서 듣는다)이 같은 Esc 로 함께 닫히지 않게(v3.116 반증 8)
     const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); try { btnRef.current?.focus(); } catch { /* 사라진 단추 */ } } };
     document.addEventListener('mousedown', off); document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc); };

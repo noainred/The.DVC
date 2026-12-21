@@ -4,7 +4,7 @@
  * v3.101(메뉴 단순화 — docs/design/svc-inventory-simplify · A안): 세 탭(미지정 · 매핑 안 된 값 · 검토)을 '정리할 것' 한 보기(TodoView)로 합쳤다 —
  *   큐는 **한 번만** 읽어 절마다 나눠 준다(예전처럼 탭마다 따로 읽으면 한 화면에서 세 번 묻는다). 0건인 종류는 맨 아래 한 줄로 접는다.
  *   소속 규칙(RulesView)은 설정 화면(Settings.jsx)으로 옮겼고 전역 태그 카테고리는 설정의 따로 된 절이다.
- * v3.114(시안 충실 — A_Todo): 절 모양 · 문구를 시안대로(머리 줄 = 굵은 제목 + 건수 + 흐린 설명 · 표 = 출처 | 대수 | 예 | 연결할 서비스).
+ * v3.116(시안 충실 — A_Todo): 절 모양 · 문구를 시안대로(머리 줄 = 굵은 제목 + 건수 + 흐린 설명 · 표 = 출처 | 대수 | 예 | 연결할 서비스).
  *   순서는 시안의 '사람이 고를 것 → 정리하면 끝나는 것'(미지정 · 매핑 안 된 값 · 드리프트 · 태그 모호 · 규칙 겹침 → 불필요한 고정 · 법인 바뀜 · 없는 서비스 고정 · 유령 키 · 옛 키 고정).
  *   0건 묶음은 접힌 details 한 줄('0건인 묶음 N개 — …')이고 펼치면 뜻 한 줄과 '0건'. 맨 아래는 소속 규칙으로 가는 안내 카드.
  *   시안이 그린 세 절(미지정 · 드리프트 · 불필요한 고정) 밖의 카드는 시안 주석대로 예전 문구 · 버튼을 그대로 옮기고 모양만 같은 절로 맞췄다.
@@ -49,7 +49,7 @@ function QSec({ title, count, tone = '', desc, action, flat = false, children })
 const ReadOnly = () => <span className="svi-q-ex">조회 전용</span>;
 
 /**
- * '정리할 것'(v3.101 · v3.114 시안 A_Todo) — 큐를 한 번 읽어 건수가 있는 묶음만 절로 펼치고, 0건 묶음은 맨 아래 접힌 한 줄로.
+ * '정리할 것'(v3.101 · v3.116 시안 A_Todo) — 큐를 한 번 읽어 건수가 있는 묶음만 절로 펼치고, 0건 묶음은 맨 아래 접힌 한 줄로.
  * all = 전체 법인 보기 — 행마다 법인 이름을 아래 줄에(제안 7).
  */
 export function TodoView({ corp, nocorp = false, reloadKey, servicesOf, svcName, writableOf, op, busy, onPinGroup, corpName, canFleet = false, docked = false }) {
@@ -57,7 +57,7 @@ export function TodoView({ corp, nocorp = false, reloadKey, servicesOf, svcName,
   if (err) return <section className="svi-q" style={{ padding: 12 }}><ErrorBox error={err} /></section>;
   if (!q) return <section className="svi-q"><Loading /></section>;
   const empty = emptyKindsOf(q);
-  // 서비스 판이 옆에 붙으면(docked — 1440 · 사이드바 펼침에서 절 폭 722px) 넓은 표의 최소 폭을 줄인다 — 760 이면 '연결' 단추가 가로 스크롤 뒤로 숨었다(v3.114 반증 7)
+  // 서비스 판이 옆에 붙으면(docked — 1440 · 사이드바 펼침에서 절 폭 722px) 넓은 표의 최소 폭을 줄인다 — 760 이면 '연결' 단추가 가로 스크롤 뒤로 숨었다(v3.116 반증 7)
   const p = { q, svcName, writableOf, op, busy, corpName, all: !corp && !nocorp, tw: docked ? 680 : 760 };
   // 규칙 안내 카드의 예 — 미지정 묶음 중 첫 vCenter 폴더(시안 '예: /Sandbox 폴더 전체를 한 서비스로'). 없으면 예를 빼고 안내만.
   const ex = (q.unassigned || []).find((g) => g.kind === 'folder' && g.value && g.value !== '/');
@@ -484,7 +484,7 @@ function RedundantCard({ q, svcName, writableOf, op, busy, corpName }) {
 
 /**
  * v2.987 물리서버 폴더 규칙 추가 — 폴더 · 서비스를 고르면 **먼저 미리보기**(그 폴더 베어메탈이 지금 어느 서비스에 있는지 · 고정 여부)를 보이고 사람이 확인해 만든다.
- * 늦게 온 미리보기 응답은 버린다(그 사이 다른 폴더를 골랐으면). v3.114: 설정 › 소속 규칙의 '＋ 규칙 ▾' 아래 입력 줄(시안 Settings).
+ * 늦게 온 미리보기 응답은 버린다(그 사이 다른 폴더를 골랐으면). v3.116: 설정 › 소속 규칙의 '＋ 규칙 ▾' 아래 입력 줄(시안 Settings).
  */
 function BmRuleAdd({ corp, folders, svcs, nameOf, op, busy, onDone }) {
   const [v, setV] = useState({ prefix: '', svc: '' });

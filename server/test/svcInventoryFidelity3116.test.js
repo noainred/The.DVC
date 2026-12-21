@@ -1,4 +1,4 @@
-// 서비스 인벤토리 시안 충실(v3.114 — 사용자 '28건 모두 시안대로' · 서버 2곳 추가 승인): KPI '영향 호스트'(법인 단위 중복 없는 호스트 수) ·
+// 서비스 인벤토리 시안 충실(v3.116 — 사용자 '28건 모두 시안대로' · 서버 2곳 추가 승인): KPI '영향 호스트'(법인 단위 중복 없는 호스트 수) ·
 //   판 '구성원 CSV'(CSV ?service=). 구현 기록 docs/design/svc-inventory-simplify/README.md §6.
 import './_isolateConfig.js';
 import { test, after } from 'node:test';
@@ -12,7 +12,7 @@ const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), pre
 const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더 */ } } };
 after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
 
-const tmp = tmpDir('svcinv-f3114-');
+const tmp = tmpDir('svcinv-f3116-');
 process.env.CONFIG_DIR = tmp;
 
 const { buildInventory } = await import('../src/servicemap/build.js');
@@ -72,7 +72,7 @@ test('영향 호스트: 법인 행 hosts 는 VM 이 놓인 호스트를 중복 �
     const sumSvc = body.services.filter((s) => s.corp === 'vc-a').reduce((n, s) => n + (s.stat?.hosts || 0), 0);
     assert.equal(sumSvc, 3, '서비스별 합(ERP 2 + DB 1)은 겹친 호스트를 두 번 센다 — 그래서 법인 칸이 따로 필요하다');
     // 범위 계정은 자기 법인 행만
-    const scoped = (await call('GET /tools/svc-inventory', { user: { username: 'f3114s', role: 'admin', scope: { vcenters: ['vc-b'], regions: [], writeVcenters: [] } } })).body;
+    const scoped = (await call('GET /tools/svc-inventory', { user: { username: 'f3116s', role: 'admin', scope: { vcenters: ['vc-b'], regions: [], writeVcenters: [] } } })).body;
     assert.deepEqual(scoped.corps.map((c) => [c.vcenterId, c.hosts]), [['vc-b', 1]]);
   } finally { store.snapshot = prev; }
 });
@@ -95,7 +95,7 @@ test('영향 호스트(폴더): folderHosts 는 폴더(하위 포함) 서비스 
   } finally { store.snapshot = prev; }
 });
 
-test('영향 호스트: 첫 수집 전 · 꺼진 법인(보류)은 hosts · folderHosts 가 null — 0 이 아니라 모름(v3.114 5축 1-1) · 못 읽는 법인(stale)은 마지막 값', () => {
+test('영향 호스트: 첫 수집 전 · 꺼진 법인(보류)은 hosts · folderHosts 가 null — 0 이 아니라 모름(v3.116 5축 1-1) · 못 읽는 법인(stale)은 마지막 값', () => {
   const map = { globals: [], settings: {}, corps: {
     A: corpOf({ folders: ['업무'], services: [S('sa', 'ERP', { path: '업무' })], folderRules: [{ prefix: '/ERP', serviceId: 'sa' }] }),
     B: corpOf({ folders: ['업무'], services: [S('sb', 'ERP', { path: '업무' })], folderRules: [{ prefix: '/ERP', serviceId: 'sb' }] }),
@@ -137,7 +137,7 @@ test('CSV ?service=: 그 서비스 구성원만 · 없는 서비스 · 범위 �
     assert.match(all.headers['Content-Disposition'], /filename="svc-inventory-\d+/);
     const none = await call('GET /tools/svc-inventory.csv', { query: { service: 'nope' } });
     assert.equal(none.statusCode, 404);
-    const scopedUser = { username: 'f3114c', role: 'admin', scope: { vcenters: ['vc-b'], regions: [], writeVcenters: [] } };
+    const scopedUser = { username: 'f3116c', role: 'admin', scope: { vcenters: ['vc-b'], regions: [], writeVcenters: [] } };
     const outside = await call('GET /tools/svc-inventory.csv', { user: scopedUser, query: { service: 's1' } });
     assert.equal(outside.statusCode, 404, '범위 밖 서비스는 있는지도 흘리지 않는다');
     const inside = await call('GET /tools/svc-inventory.csv', { user: scopedUser, query: { service: 's3' } });

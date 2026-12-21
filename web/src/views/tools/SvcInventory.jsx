@@ -2,7 +2,7 @@
  * 특수 기능 › 서비스 인벤토리(도구 키 svc-inventory, v2.887) — VM + 베어메탈을 서비스 단위로 통합 관리.
  *   설계: docs/design/service-map/README.md · 사용자 선택 '시안 2'(서비스별 전 법인 · 카탈로그 + 커버리지 매트릭스) + 1·2단계 전부.
  *   v3.101 메뉴 단순화: docs/design/svc-inventory-simplify(사용자 컨펌 'A안 + 드로어').
- *   v3.114 시안 충실(사용자 '28건 모두 시안대로' — 2026-12-21): A_Corp · A_Narrow · A_Todo 판을 그대로 — 머리(경로 · 제목 · 새로고침 ▾ · CSV · ⚙ 설정) ·
+ *   v3.116 시안 충실(사용자 '28건 모두 시안대로' — 2026-12-21): A_Corp · A_Narrow · A_Todo 판을 그대로 — 머리(경로 · 제목 · 새로고침 ▾ · CSV · ⚙ 설정) ·
  *   '확인할 것' 띠 · 보는 방식 줄(보는 방식 · 찾기 · 등급 1만 · 담당자 없음 · ＋ 서비스 · 한 대씩 고정) · KPI 3 · 트리(서비스 노드 없음) + 서비스 표(펼친 행) ·
  *   좁은 화면은 고르기 상자 + 카드. 서비스 판(B_Main 오른쪽 판)은 열면 트리를 접고 [표 | 판 420px] — 좁은 화면은 전체 화면 판(← · 뒤로 가기).
  *   시안이 말하지 않는 것(사용자 승인 '제안대로 모두')과 시안과 다른 점은 docs/design/svc-inventory-simplify/README.md §6.
@@ -81,7 +81,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   const [fv, setFv] = useState({});
   const [pin, setPin] = useState(null);
   // 서비스 판 — 연 서비스 id · 탭 · 편집으로 열었는가(제안 13 · 14: 행 '편집' 은 속성 탭 편집 상태로)
-  const [attrFor, setAttrFor] = useState(() => readRoute().panel || '');   // v3.114 반증 2: 주소('…/svc/<id>')가 판의 정본 — 새로고침 · 뒤로 · 앞으로가 그대로 맞는다
+  const [attrFor, setAttrFor] = useState(() => readRoute().panel || '');   // v3.116 반증 2: 주소('…/svc/<id>')가 판의 정본 — 새로고침 · 뒤로 · 앞으로가 그대로 맞는다
   const [drawerTab, setDrawerTab] = useState('overview');
   const [drawerEdit, setDrawerEdit] = useState(0);
   const [gsel, setGsel] = useState('');
@@ -104,7 +104,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   const approvedHashRef = useRef(''); // 링크 가로채기에서 이미 물은 이동(같은 이동을 해시 듣기가 다시 묻지 않게)
   const travRef = useRef(null);       // 뒤로 · 앞으로의 떠나기 직전 자리 { hash, y } — popstate 가 적고 그 주소의 hashchange 가 한 번 쓴다
   const backPendingRef = useRef(false);   // 판을 닫으며 이 화면이 부른 history.back() 이 아직 도착하지 않음
-  // 서비스별 판 초안(편집 상태 · 입력값) — 판이 다시 그려져도(넓은 ↔ 좁은 화면 전환은 판의 부모가 바뀐다) 고치던 값이 남게(v3.114 반증 1).
+  // 서비스별 판 초안(편집 상태 · 입력값) — 판이 다시 그려져도(넓은 ↔ 좁은 화면 전환은 판의 부모가 바뀐다) 고치던 값이 남게(v3.116 반증 1).
   //   새로 열 때(openDrawer — 다른 서비스) · 판이 닫히면(attrFor 가 바뀜) 지운다.
   const draftsRef = useRef(new Map());
   const draftOf = (id) => { let x = draftsRef.current.get(id); if (!x) draftsRef.current.set(id, (x = {})); return x; };
@@ -147,7 +147,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       if (next && next !== cur) { setDrawerTab('overview'); setDrawerEdit(0); }   // 주소로 여는 판은 개요부터(읽기 상태) — 초안이 남아 있으면 초안을 따른다
       if (r.view === 'settings') { setPin(null); setAdding(false); }   // 설정으로 가면 드로어 · 고정 창은 닫는다(돌아왔을 때 저장 안 한 편집이 말없이 다시 뜨지 않게)
       // 보기가 바뀌면 맨 위로 — 아래쪽 링크(서비스 판 '소속 근거')로 오면 새 화면 중간이 보였다(400 실측).
-      // 설정 안에서 절만 바뀌면(v3.114 한 쪽 5절) 설정 화면이 그 절로 스크롤한다(Settings.jsx) — 여기서 맨 위로 올리지 않는다.
+      // 설정 안에서 절만 바뀌면(v3.116 한 쪽 5절) 설정 화면이 그 절로 스크롤한다(Settings.jsx) — 여기서 맨 위로 올리지 않는다.
       //   설정에서 판 없는 본 화면으로 오면 목록이 맨 위에서 다시 시작하니 좁은 화면이 적어 둔 목록 자리도 버린다(판 주소로 돌아오면 그대로 — 닫으면 판을 열기 전 자리).
       if (viewChange) { if (r.view === 'main' && !next) listYRef.current = null; try { window.scrollTo(0, 0); } catch { /* 스크롤 못 해도 화면은 그대로 */ } }
     };
@@ -277,7 +277,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   // 펼친 행의 구성원 앞 몇 대 — 서비스 · (미지정). '(법인 미지정)' 은 법인 귀속이 없는 구성원만(corp:'' 로 보내면 빈 값이 빠져 전 법인 미지정이 나왔다 — 6차 6)
   const peekQuery = selRow && !narrow ? (selRow.startsWith('un:') ? (selRow.slice(3) ? { corp: selRow.slice(3), unassigned: '1' } : { nocorp: '1' }) : { service: selRow }) : null;
   const peek = useMembersPeek(peekQuery, mainReloadKey);
-  // 판 → 주소(v3.114 반증 2 재설계 — 예전 '좁은 화면에서만 같은 주소에 기록 한 칸' 장치를 대체). 판을 열면 '…/svc/<id>' 를 한 칸 넣고(다른 판으로 바꾸면 그 칸을 바꿔 쓴다),
+  // 판 → 주소(v3.116 반증 2 재설계 — 예전 '좁은 화면에서만 같은 주소에 기록 한 칸' 장치를 대체). 판을 열면 '…/svc/<id>' 를 한 칸 넣고(다른 판으로 바꾸면 그 칸을 바꿔 쓴다),
   //   판을 닫으면 이 화면이 넣은 칸이면 뒤로(기록에 죽은 칸이 남지 않게), 아니면(딥링크 · 새로고침) 본 화면 주소로 바꿔 쓴다. 넓은 · 좁은 화면이 같은 규칙이다.
   //   pushState · replaceState 는 hashchange 를 내지 않는다 — routeRef 를 여기서 맞춘다. history.back() 은 비동기라 느린 PC 에서는 닫자마자 다시 연 판보다
   //   늦게 도착한다(반증 6 결함 C — 'Esc 직후 Enter' 로 닿았다). 이 화면이 부른 뒤로 가기임을 적어 두고(backPendingRef), 해시 듣기가 그 도착을 알아본다.
@@ -294,7 +294,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       else { backPendingRef.current = true; window.history.back(); }
     } catch { backPendingRef.current = false; /* 주소를 못 바꿔도 판은 열리고 닫힌다 */ }
   }, [attrFor]);
-  // 스크롤은 이 화면이 정한다(v3.114 반증 3 · 4 — 구조 교체). 떠 있는 동안 history.scrollRestoration = 'manual':
+  // 스크롤은 이 화면이 정한다(v3.116 반증 3 · 4 — 구조 교체). 떠 있는 동안 history.scrollRestoration = 'manual':
   //   브라우저 복원은 판을 닫는 뒤로 가기마다 판을 열던 자리로 튀었고(반증 3 결함 1), 그것을 popstate · rAF 로 뒤쫓으면 확인창 시간 · 느린 CPU 순서에서
   //   다시 어긋났다(반증 4 결함 2 · 3). 좁은 화면은 판을 여는 순간 목록이 가려져 브라우저가 목록 자리를 0 으로 적었다(반증 4 결함 1).
   //   그래서 판이 바뀌기 **직전**(누른 곳 · 해시 듣기 — 확인창 뒤)에 계획(scrollPlanKind)을 적고, 판이 그려진 직후 · 그리기 전(레이아웃 효과)에 한 번 쓴다.
@@ -361,7 +361,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     };
   }, [attrFor, narrow]);
   // 보던 서비스가 다시 읽은 목록에서 사라지면(다른 사람이 지움 · 범위가 바뀜) 판 상태를 닫는다 — 판만 말없이 사라지고 attrFor 가 남아
-  //   다음 뒤로 가기 한 번을 먹었다(v3.114 반증). 닫으면 판 주소도 위 동기화가 걷는다. 이 화면이 지운 경우(onDeleted)는 이미 성공 문구가 있다.
+  //   다음 뒤로 가기 한 번을 먹었다(v3.116 반증). 닫으면 판 주소도 위 동기화가 걷는다. 이 화면이 지운 경우(onDeleted)는 이미 성공 문구가 있다.
   const deletedRef = useRef('');   // 이 화면이 지운 서비스 id(onDeleted) — 사라짐 알림을 내지 않는다
   const vanished = !!(attrFor && d && !services.some((x) => x.id === attrFor));
   useEffect(() => {
@@ -617,7 +617,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   const rowProps = { d, corpName, showCorp: sel.type === 'all', orphanOf, editLabel, onEdit: openDrawer, peek, onTodo: toTodo };
   const emptyHere = !shown.length && sel.type !== 'all' && !selCorpRow?.unassigned;
   const table = emptyHere ? <div className="svi-empty">서비스가 없습니다{canWriteHere ? ' — ＋ 서비스로 만듭니다' : ''}.</div> : (
-    <STable className="svi-t" minWidth={drawerSvc && !narrow ? 680 : 760}>{/* 판이 붙으면 표 칸이 좁다(1440 · 사이드바 펼침 722px) — 760 이면 행 끝 '편집' 이 가로 스크롤 뒤로 숨었다(v3.114 반증 7) */}
+    <STable className="svi-t" minWidth={drawerSvc && !narrow ? 680 : 760}>{/* 판이 붙으면 표 칸이 좁다(1440 · 사이드바 펼침 722px) — 760 이면 행 끝 '편집' 이 가로 스크롤 뒤로 숨었다(v3.116 반증 7) */}
       <thead><tr><th>서비스</th><th>등급</th><th>구성원</th><th>CPU · 메모리</th><th>장애 · 백업 24h</th><th>소속 근거</th><th className="svi-act" data-nosort><span className="svi-sr">동작</span></th></tr></thead>
       <tbody>
         {[...listed, ...unRows].map((s) => <React.Fragment key={s.id}>{serviceRowOf({ s, ...rowProps, on: selRow === s.id, onClick: () => setSelRow(selRow === s.id ? '' : s.id) })}</React.Fragment>)}
@@ -670,7 +670,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     );
   } else {
     // 넓은 화면 — 서비스(A_Corp) · 정리할 것(A_Todo) 두 보기가 **같은 뼈대**를 쓴다: 판(drawer)이 늘 같은 부모의 같은 자리(붙는 줄의 셋째 칸)에 있어
-    //   탭을 바꿔도 판이 다시 그려지지 않는다(v3.114 반증 1 — 예전에는 두 보기의 판 자리가 달라 탭만 바꿔도 판이 새로 그려져 고치던 값이 말없이 사라졌다).
+    //   탭을 바꿔도 판이 다시 그려지지 않는다(v3.116 반증 1 — 예전에는 두 보기의 판 자리가 달라 탭만 바꿔도 판이 새로 그려져 고치던 값이 말없이 사라졌다).
     const svcView = view !== 'todo';
     corpBody = (
       <>
@@ -712,7 +712,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     );
   }
 
-  // 이 도구 화면 안의 해시 링크(머리 '설정' · 정리할 것의 링크 · 판 안 '규칙은 설정' 등)는 판의 저장 안 한 편집을 먼저 묻는다 — 뿌리에서 한 번(v3.114 5축 4-3 · 반증 2).
+  // 이 도구 화면 안의 해시 링크(머리 '설정' · 정리할 것의 링크 · 판 안 '규칙은 설정' 등)는 판의 저장 안 한 편집을 먼저 묻는다 — 뿌리에서 한 번(v3.116 5축 4-3 · 반증 2).
   //   물은 이동은 해시 듣기가 다시 묻지 않게 그 주소를 적어 둔다(브라우저가 고친 표기와 맞추려고 URL 로 한 번 푼다). 판이 스스로 다루는 링크는 data-svi-nav="own".
   const onLinkCapture = (e) => {
     if (!attrFor || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -822,7 +822,7 @@ function subText(s, corpName, showCorp) {
 
 /**
  * 서비스 표의 한 행(+ 펼친 구성원 줄) — **컴포넌트가 아니라 함수로 부른다**: STable 은 tbody 자식에서 tr 을 찾아 정렬하는데,
- * 컴포넌트 엘리먼트(<ServiceRow>)는 안을 볼 수 없어 모든 열 정렬이 헛돌았다(v3.114 5축 4-1 — 머리에 ↕ 만 붙고 순서가 그대로). 훅을 쓰지 않는다.
+ * 컴포넌트 엘리먼트(<ServiceRow>)는 안을 볼 수 없어 모든 열 정렬이 헛돌았다(v3.116 5축 4-1 — 머리에 ↕ 만 붙고 순서가 그대로). 훅을 쓰지 않는다.
  */
 function serviceRowOf({ s, d, corpName, showCorp, on, onClick, orphanOf, editLabel, onEdit, peek, onTodo }) {
   const st = s.stat;

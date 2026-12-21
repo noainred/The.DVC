@@ -117,7 +117,7 @@ function* buildInventoryGen({ members = [], map, pins = {}, hostByKey = new Map(
   const scoped = members.filter((m) => inScope(m.corp));
   // 8차 보강 D7: 범위 안 '확인 안 됨' 구성원의 원인별 수 — 오류 원문(sourceErrors)을 받지 않는 계정도 화면 띠로 이유를 안다
   const uncheckedBy = {};
-  // 시안 충실 v3.114: KPI '영향 호스트' — 법인마다 VM 이 놓인 호스트를 **중복 없이** 센다(서비스별 hosts 를 더하면 여러 서비스를 떠받치는 호스트를 여러 번 센다).
+  // 시안 충실 v3.116: KPI '영향 호스트' — 법인마다 VM 이 놓인 호스트를 **중복 없이** 센다(서비스별 hosts 를 더하면 여러 서비스를 떠받치는 호스트를 여러 번 센다).
   //   미지정 구성원도 넣는다(KPI 구성원 수와 같은 기준). 호스트 키는 법인을 품어 법인 사이에서 겹치지 않는다 — 전 법인 합 = 법인별 합.
   //   폴더를 고르면 그 폴더(하위 포함) 서비스 구성원의 호스트를 같은 방식으로 센다(folderHosts — 서비스 hosts 를 더하면 겹친다 · 시안에 없는 경우를 채운 것).
   const corpHosts = new Map();
@@ -156,7 +156,7 @@ function* buildInventoryGen({ members = [], map, pins = {}, hostByKey = new Map(
       folderRules: c.folderRules, aliases: c.aliases, nameRules: sortNameRules(c.nameRules || []).map((r, i) => ({ ...r, order: i + 1 })),
       bmFolderRules: c.bmFolderRules || [],
       unassigned: unStat.has(vc) ? finishStat(unStat.get(vc), hostByKey) : null,
-      // v3.114 5축 1-1: 보류 법인(첫 수집 전 · 꺼짐)은 호스트를 센 적이 없다 — 0 이 아니라 모름(null). 화면은 '—' · 전체 합에는 '?' 표지
+      // v3.116 5축 1-1: 보류 법인(첫 수집 전 · 꺼짐)은 호스트를 센 적이 없다 — 0 이 아니라 모름(null). 화면은 '—' · 전체 합에는 '?' 표지
       hosts: corpHold.has(vc) ? null : (corpHosts.get(vc)?.size || 0),
       folderHosts: corpHold.has(vc) ? null : Object.fromEntries([...(folderHosts.get(vc) || new Map())].map(([p, hs]) => [p, hs.size])),
       stale: unreadCorps.has(vc),

@@ -1,5 +1,5 @@
-// 서비스 인벤토리 시안 충실(v3.114 — 사용자 '28건 모두 시안대로' · 시안 docs/design/svc-inventory-simplify · 제안 17건 '제안대로 모두').
-// 화면 배선(소스 — DOM 이 없다 · Chromium 1440/400 으로 실측함). 3101 시험이 고정하는 것과 겹치지 않는 v3.114 새 결정만 둔다.
+// 서비스 인벤토리 시안 충실(v3.116 — 사용자 '28건 모두 시안대로' · 시안 docs/design/svc-inventory-simplify · 제안 17건 '제안대로 모두').
+// 화면 배선(소스 — DOM 이 없다 · Chromium 1440/400 으로 실측함). 3101 시험이 고정하는 것과 겹치지 않는 v3.116 새 결정만 둔다.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { stripComments } from '../../test/_stripComments.js';
@@ -135,7 +135,7 @@ describe('스타일 — 시안 색 토큰은 .svi 안에만 · 대문자 변환 
   });
 });
 
-// ───────── 5축 점검 · 반증(v3.114) 수정 고정 ─────────
+// ───────── 5축 점검 · 반증(v3.116) 수정 고정 ─────────
 describe('순수 함수 — 시안 글자(5축 5-1)', () => {
   it('memberCountText: 0 인 쪽은 빼고 둘 다 0 이면 0 · 못 읽은 값은 0 으로 세지 않는다(빠진다)', async () => {
     const { memberCountText } = await import('./svcInventoryText.js');

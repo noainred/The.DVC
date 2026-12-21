@@ -1,6 +1,6 @@
 # 설계: 특수 기능 › 서비스 인벤토리 — 하위 서비스
 
-작성 2026-12-21 (브랜치 `claude/affectionate-ramanujan-vlkyl5` 작업 트리 기준 — 서비스 인벤토리 v3.114.0 시안 충실 구현 위) · 상태 **컨펌 전** ·
+작성 2026-12-21 (브랜치 `claude/affectionate-ramanujan-vlkyl5` 작업 트리 기준 — 서비스 인벤토리 v3.116.0 시안 충실 구현 위) · 상태 **컨펌 전** ·
 시안: Claude Design 캔버스 https://claude.ai/artifact/1edrUGqXV9oYvHpCMTJTpF
 (아트보드 10장 — 이 폴더의 `*.dc.html` · `canvas.json` 이 같은 내용의 레퍼런스다. 지금 화면 캡처 1장은 캔버스에만 있다.)
 
@@ -210,7 +210,7 @@ B안에서 바뀌지 않는 것: 트리 전체 · 좁은 화면 고르기 상자
 | 전역 축 `build.js:175–213` | 서비스의 `globalId` | '적용되는 전역'(A: 자기 것 → 없으면 가까운 상위 것 / B: 맨 위 것). 구성원마다 한 번 더하는 구조라 이중 계산은 없다. `?global=` 구성원 조회(`:899`) · '전역 연결이 없는 서비스' 목록(`:213`)도 같은 기준 |
 | 데모 `server/src/mock/demo/svcinv.js` | 하위 없음 | 하위 서비스 예시를 시드에 넣어야 데모 · Chromium 검증에서 보인다. `server/test/demoSvcInv3310.test.js` 가 시드를 고정하는지는 확인하지 못했다 |
 | 엣지 | — | `server/src/agent/` 에 `servicemap` 을 불러오는 파일이 없다(grep). 서비스 맵은 중앙 저장소만 쓰는 것으로 보이며 엣지 정제 목록에 더할 칸은 없다(추정 — import 기준으로만 확인) |
-| 테스트 | — | 바뀌는 단언: `web/src/views/tools/svcInventorySimplify3101.test.js:136`('서비스는 넣지 않는다' — A19). 회귀 기준: `server/test/svcInventoryReview5c.test.js`(판정 순서 변이 — A안은 그대로 통과해야 한다) · `web/src/views/tools/svcInventoryFidelity3114.test.js` |
+| 테스트 | — | 바뀌는 단언: `web/src/views/tools/svcInventorySimplify3101.test.js:136`('서비스는 넣지 않는다' — A19). 회귀 기준: `server/test/svcInventoryReview5c.test.js`(판정 순서 변이 — A안은 그대로 통과해야 한다) · `web/src/views/tools/svcInventoryFidelity3116.test.js` |
 
 ### 7-2. A안 — 옮기기(마이그레이션) 없음
 

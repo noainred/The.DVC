@@ -64,7 +64,7 @@ describe('정리할 것 — 미지정 · 매핑 안 된 값 · 검토를 한 수
     expect(todoSummary({})).toMatchObject({ n: 0, unassigned: 0, unmapped: 0, meta: '정리할 것 없음' });
     expect(todoSummary()).toMatchObject({ n: 0 });
   });
-  it('수 = 정리할 것 탭에 카드로 보이는 묶음의 합(v3.114 제안 10 — 시안 A_Corp KPI 부제 · 탭 수) · 부제에 종류마다 나눠 적는다', () => {
+  it('수 = 정리할 것 탭에 카드로 보이는 묶음의 합(v3.116 제안 10 — 시안 A_Corp KPI 부제 · 탭 수) · 부제에 종류마다 나눠 적는다', () => {
     const q = { unassigned: 5, unmapped: 2, drift: 1, ghosts: 2, ghostsHeld: 3, redundant: 9, aliasPins: 4 };
     const t = todoSummary(q);
     expect(t.review.n).toBe(reviewSummary(q).n);
@@ -102,7 +102,7 @@ describe('확인할 것 — 예전 띠 4장을 한 줄로(noticeItems)', () => {
     const meta = { bmFoldersUnread: true, unreadCorps: ['a', 'b', 'c', 'd', 'e', 'f'], heldCorps: [{ vc: 'h', why: 'corp-pending' }], uncheckedBy: { tag: 4, scan: 2 } };
     const xs = noticeItems(meta, name);
     expect(xs.map((x) => x.key)).toEqual(['bmf', 'unread', 'held', 'unchecked']);
-    expect(xs.map((x) => x.short)).toEqual(['물리서버 폴더 못 읽음', '못 읽는 법인 6', '첫 수집 전 1', '확인 안 됨 6']);   // v3.114 시안 A_Corp 띠의 짧은 말
+    expect(xs.map((x) => x.short)).toEqual(['물리서버 폴더 못 읽음', '못 읽는 법인 6', '첫 수집 전 1', '확인 안 됨 6']);   // v3.116 시안 A_Corp 띠의 짧은 말
     expect(xs.map((x) => x.mid)).toEqual(['물리서버 폴더를 읽지 못함(베어메탈 일부 확인 안 됨)', '지금 읽지 못하는 법인 6곳(이름-a, 이름-b, 이름-c 외 — 사용률이 ‘오래됨’)', '첫 수집 전 법인 1곳(구성원을 모름)', '자동 판정을 확인 못 한 구성원 6대']);
     expect(xs[1].text).toContain('이름-a, 이름-b, 이름-c, 이름-d, 이름-e)');   // 다섯 곳까지만 이름
     expect(xs[1].text).not.toContain('이름-f');
@@ -110,7 +110,7 @@ describe('확인할 것 — 예전 띠 4장을 한 줄로(noticeItems)', () => {
     expect(xs[3].text).toBe(uncheckedBannerText(meta.uncheckedBy));
     expect(xs[0].text).toContain('Bare Metal Server');
   });
-  it('v3.114 제안 4: 범위 계정 안내 · 장애 칸이 꺼진 이유도 띠의 항목(끝에) · 없으면 넣지 않는다', () => {
+  it('v3.116 제안 4: 범위 계정 안내 · 장애 칸이 꺼진 이유도 띠의 항목(끝에) · 없으면 넣지 않는다', () => {
     const xs = noticeItems({ unreadCorps: ['a'] }, name, { scoped: true, faultsOff: '부품 장애 원장을 읽지 못함' });
     expect(xs.map((x) => x.key)).toEqual(['unread', 'scoped', 'faults']);
     expect(xs[2].text).toBe('장애 칸을 지금 판정하지 못합니다 — 부품 장애 원장을 읽지 못함');
@@ -207,7 +207,7 @@ describe('선택 보정(liveSel) · 이름 바꾸기 따라가기(selAfterRename
     expect(opBody.indexOf('follow(e.body.result);')).toBeLessThan(opBody.lastIndexOf('const st = await reload();'));
     expect(settings).toContain("op({ op: 'folder.rename', corp, path: ch.path, name: form.v }");   // 따라가기에 쓰는 corp · path 를 보낸다
     expect(main).toMatch(/if \(r\.view === 'settings'\) \{ setPin\(null\); setAdding\(false\); \}/);
-    expect(main).toMatch(/const next = r\.view === 'main' \? \(r\.panel \|\| ''\) : '';/);   // 설정에는 판이 없다 — 판은 next('')로 닫힌다(v3.114 판 주소)
+    expect(main).toMatch(/const next = r\.view === 'main' \? \(r\.panel \|\| ''\) : '';/);   // 설정에는 판이 없다 — 판은 next('')로 닫힌다(v3.116 판 주소)
   });
   it('＋ 서비스 폴더 칸 — 보낼 값이 선택지에 없으면 그 값을 그대로 보인다(‘(루트)’ 로 보이고 옛 경로를 보내지 않게)', () => {
     expect(main).toMatch(/const fvExtra = fv\.path && !folderOptions\.includes\(fv\.path\)/);
@@ -302,9 +302,9 @@ describe('화면 배선(소스)', () => {
     expect(main).toContain("setDrawerTab(canEdit(s.corp) ? 'attr' : 'overview')");
     expect(main).toContain('const canEdit = (vc) => writableOf(vc) && !orphanOf(vc);');
     expect(main).toMatch(/<SvcDrawer [^>]*writable=\{canEdit\(drawerSvc\.corp\)\}/);
-    // Esc 닫기는 판이 직접 듣는다(v3.114 반증 8 — 판 밖 입력 · 메뉴의 Esc 를 가로채지 않게 EscClose 대신)
+    // Esc 닫기는 판이 직접 듣는다(v3.116 반증 8 — 판 밖 입력 · 메뉴의 Esc 를 가로채지 않게 EscClose 대신)
     expect(drawer).toContain("window.addEventListener('keydown', onKey);");
-    // v3.114 시안 B_Main: 판은 표 옆에 붙는 패널(모달 아님 — 덮개 · 포커스 가두기 없음) · 좁은 화면은 화면 전체(B_Narrow)
+    // v3.116 시안 B_Main: 판은 표 옆에 붙는 패널(모달 아님 — 덮개 · 포커스 가두기 없음) · 좁은 화면은 화면 전체(B_Narrow)
     expect(drawer).not.toContain('aria-modal');
     expect(drawer).toMatch(/<aside ref=\{rootRef\} className=\{`svi-panel\$\{narrow \? ' narrow' : ''\}`\} aria-label=\{`서비스 상세 — \$\{s\.name\}`\} tabIndex=\{-1\}>/);
     expect(drawer).toMatch(/writable && onPin \?/);   // 조회 전용 계정에는 '한 대씩 고정' 이 없다
@@ -330,17 +330,17 @@ describe('화면 배선(소스)', () => {
     expect(main).toContain('{onSettings ? <SvcInvSettings d={d} route={route} op={op} busy={busy} corpName={corpName} writableOf={writableOf} servicesOf={servicesOf} onBack={onBack} title={title}>{banners}</SvcInvSettings> : null}');
     // 재반증 3: 가려 둔 본 화면은 설정에 있는 동안 다시 읽지 않는다(숨은 정리할 것 · 구성원 패널의 /queues)
     expect(main).toContain("if (route.view !== 'settings') mainKeyRef.current = reloadKey;");
-    expect([...main.matchAll(/reloadKey=\{mainReloadKey\}/g)]).toHaveLength(2);   // 정리할 것 · 전역 축(v3.114 '목록' 보기 삭제 — 제안 16)
+    expect([...main.matchAll(/reloadKey=\{mainReloadKey\}/g)]).toHaveLength(2);   // 정리할 것 · 전역 축(v3.116 '목록' 보기 삭제 — 제안 16)
     expect(main).toContain('const peek = useMembersPeek(peekQuery, mainReloadKey);');   // 펼친 행 구성원도 같은 키
     expect(main).toMatch(/<TodoView [^>]*reloadKey=\{mainReloadKey\}/);
     expect(settings).toMatch(/\{children\}/);
   });
-  it('구성원 패널의 좁은 표시(v3.114 판 폭 420)는 넓은 열을 뺀다', () => {
+  it('구성원 패널의 좁은 표시(v3.116 판 폭 420)는 넓은 열을 뺀다', () => {
     expect(drawer).toMatch(/<MembersPanel [^>]*compact/);
     expect(parts).toContain("{compact ? null : <th>소속 근거</th>}");
-    expect(parts).toMatch(/minWidth=\{compact \? 330 :/);   // v3.114 반증 7 — 440 이면 판 안쪽(약 348px)에서 열이 가로 스크롤 뒤로 숨었다
+    expect(parts).toMatch(/minWidth=\{compact \? 330 :/);   // v3.116 반증 7 — 440 이면 판 안쪽(약 348px)에서 열이 가로 스크롤 뒤로 숨었다
   });
-  it('글자 링크는 이 화면 링크 색(전역 링크 색이 없다 — v3.114 은 .svi 안의 a 전부에 시안 링크 색) · 공용 드로어 폭은 스크롤 막대를 뺀 폭', () => {
+  it('글자 링크는 이 화면 링크 색(전역 링크 색이 없다 — v3.116 은 .svi 안의 a 전부에 시안 링크 색) · 공용 드로어 폭은 스크롤 막대를 뺀 폭', () => {
     expect(css).toContain('.svi a { color: var(--svi-link); }');
     expect(css).toMatch(/\.svi \{ --svi-text2: #c8d6e8;[^}]*--svi-link: #7fb2ff;/);
     expect(main).toMatch(/<div (?:ref=\{rootRef\} )?className=\{`svi\$\{narrow \? ' narrow' : ''\}`\} onClickCapture=\{onLinkCapture\}>/);   // 설정 · 판 · 정리할 것 · 전역 축이 모두 이 안에 그려진다
@@ -351,10 +351,10 @@ describe('화면 배선(소스)', () => {
   });
   it('좁은 화면 기준 폭(1100px) · 설정 절 클래스는 본 화면 절(svi-sec)과 이름이 겹치지 않는다', () => {
     expect(main).toContain("const NARROW_Q = '(max-width: 1099px)'");
-    // Chromium 실측(v3.114): 설정 절을 svi-sec 로 지었더니 본 화면의 '.svi-sec { flex: 999 1 640px }' 이 세로 칸에서 높이 640px 로 늘렸다
+    // Chromium 실측(v3.116): 설정 절을 svi-sec 로 지었더니 본 화면의 '.svi-sec { flex: 999 1 640px }' 이 세로 칸에서 높이 640px 로 늘렸다
     expect(settings).not.toMatch(/className="svi-sec[" -]/);
     expect(fnBody(queues, 'RulesView')).not.toMatch(/svi-sec[" -]/);
-    const at = css.indexOf('/* v3.114 설정 한 쪽 5절');
+    const at = css.indexOf('/* v3.116 설정 한 쪽 5절');
     expect(at).toBeGreaterThan(0);
     expect(css.slice(at, css.indexOf('.svi-stag {', at))).not.toMatch(/\.svi-sec\b/);
     expect(css).toContain('.svi-order > ol > li {');   // 칩 모양이 '각 단계 자세히' 목록(ul li)에 번지지 않게(Chromium 실측)
@@ -396,7 +396,7 @@ describe('설정 절의 권한 표지 = 서버 연산 표(시안 5절 — 구현
     // 전역 서비스 절의 '연결'(service.update)은 서버에서 법인 쓰기 연산이지만 이 절은 전체 범위 관리자 절이라
     // 화면이 d.canFleet **그리고** 그 법인 쓰기 범위일 때만 연다(시안 Settings › 전역 연결이 없는 법인 서비스 — 법인 쓰기 범위는 판의 '편집' 에서 연결한다).
     const gs = fnBody(settings, 'GlobalsSection');
-    expect(gs).toContain('const can = fleet && writableOf(u.corp) && !orphan;');   // v3.114 5축 2-1 — 등록 해제 법인은 서버가 쓰기를 막는다
+    expect(gs).toContain('const can = fleet && writableOf(u.corp) && !orphan;');   // v3.116 5축 2-1 — 등록 해제 법인은 서버가 쓰기를 막는다
     expect(gs.slice(gs.indexOf('const can = fleet && writableOf(u.corp) && !orphan;'))).toMatch(/\{can && globals\.length \? \([\s\S]*op: 'service\.update'/);
     const fleetGated = { globals: new Set(['service.update']) };
     for (const [k, , who] of SETTINGS_SECTIONS) {
@@ -426,7 +426,7 @@ describe('드로어 — 편집 보존 · 닫기 확인 · 포커스(반증 4 · 
     expect(main).toContain("if (attrFor && attrFor !== s.id && !panelLeaveOk()) return;");
     expect(main).toMatch(/const setAxis = \(a\) => \{\s*if \(a === axisShown && a === axis\) return;[\s\S]{0,260}if \(!panelLeaveOk\(\)\) return;/);
     expect(main).toMatch(/onGlobal=\{\(gid\) => \{ if \(!panelLeaveOk\(\)\) return;/);
-    // 판 안 '규칙은 설정' 링크의 확인은 본 화면 뿌리의 링크 가로채기 하나가 한다(v3.114 — 머리 '설정' · 정리할 것 링크와 같은 확인 · 두 번 묻지 않게)
+    // 판 안 '규칙은 설정' 링크의 확인은 본 화면 뿌리의 링크 가로채기 하나가 한다(v3.116 — 머리 '설정' · 정리할 것 링크와 같은 확인 · 두 번 묻지 않게)
     expect(drawer).toContain("<a href={svcInvHashOf('settings', 'rules', s.corp)}>규칙은 설정 › 소속 규칙에서 →</a>");
     expect(main).toContain('onClickCapture={onLinkCapture}');
     expect(drawer).not.toMatch(/onClick=\{\(\) => onClose\(s\.id\)\}/);
@@ -437,7 +437,7 @@ describe('드로어 — 편집 보존 · 닫기 확인 · 포커스(반증 4 · 
     expect(drawer).not.toMatch(/onClose\?\.\(s\.id\)/);
   });
   it('판은 모달이 아니다 — Tab 을 가두지 않는다(표 · 트리로 나갈 수 있다) · 처리 중에 닫으면 처리 중이라고 말한다', () => {
-    // v3.114 시안 B_Main: 표 옆에 붙는 패널 — 예전 모달 드로어의 Tab 가두기(onTrap)를 걷었다
+    // v3.116 시안 B_Main: 표 옆에 붙는 패널 — 예전 모달 드로어의 Tab 가두기(onTrap)를 걷었다
     expect(drawer).not.toContain('onTrap');
     expect(drawer).not.toMatch(/key !== 'Tab'/);
     // 처리 중 문구는 '저장하지 않은' 이라 단정하지 않는다(보낸 처리는 계속 · 보내지 않은 편집만 사라진다 — 반증 3회차 4)

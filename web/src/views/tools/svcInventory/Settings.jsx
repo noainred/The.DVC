@@ -1,5 +1,5 @@
 /**
- * 서비스 인벤토리 설정(v3.101 신설 · v3.114 시안 충실 — docs/design/svc-inventory-simplify/Settings.dc.html · 사용자 컨펌 'A안 + 드로어').
+ * 서비스 인벤토리 설정(v3.101 신설 · v3.116 시안 충실 — docs/design/svc-inventory-simplify/Settings.dc.html · 사용자 컨펌 'A안 + 드로어').
  *   주소 '#/tools/svc-inventory/settings/<절>[/<법인>]'. 시안대로 **한 쪽에 5절**(소속 규칙 · 전역 서비스 · 폴더 · 태그 카테고리 · 유지 관리)을 모두 그리고,
  *   왼쪽 메뉴 · 옛 '/settings/<절>' 주소는 그 절로 스크롤한다(제안 12 — 사용자 컨펌 '제안대로 모두'). 두 절(소속 규칙 · 폴더)의 법인 고르기는 같은 값 하나를 쓰고 주소에 싣는다.
  * ⚠ 권한 판정은 서버가 한다(op 가 403 · 404 를 돌려준다). 화면은 서버가 준 표지(법인 writable · canFleet)로 단추를 열고 닫기만 한다 —
@@ -150,7 +150,7 @@ function GlobalsSection({ d, op, busy, corpName, writableOf }) {
       {!unlinked.length ? <div className="svi-ul svi-dim">없습니다.</div> : (
         <div className="svi-ul">
           {unlinked.slice(0, 200).map((u) => {
-            // 등록 해제된 vCenter 의 서비스는 서버가 쓰기를 막는다(본 화면 '＋ 서비스' 와 같은 판정) — 연결 단추를 열지 않는다(v3.114 5축 2-1)
+            // 등록 해제된 vCenter 의 서비스는 서버가 쓰기를 막는다(본 화면 '＋ 서비스' 와 같은 판정) — 연결 단추를 열지 않는다(v3.116 5축 2-1)
             const orphan = !!(d.corps || []).find((c) => c.vcenterId === u.corp)?.orphan;
             const can = fleet && writableOf(u.corp) && !orphan;
             const k = u.id; const v = linkPick[k] ?? (u.suggest || '');

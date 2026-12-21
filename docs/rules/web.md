@@ -1123,7 +1123,7 @@
   ② **공용 드로어(`.vmh-drawer` — `views/vms/vmHub.css`) 폭은 `100%` 기준**이다 — `100vw` 는 세로 스크롤 막대 폭을 포함해 400px 에서 드로어 왼쪽 약 15px 이 화면 밖으로 잘렸다.
   드로어에 표를 넣을 때는 640px 안에 들어가는 좁은 표시(예 `MembersPanel compact` — 넓은 열은 이름 칸 아래 줄로)를 따로 둔다. 하위 경로 설정 화면(`#/tools/<k>/settings/<절>`)은 해시 변경 시 맨 위로 스크롤한다(아래쪽 링크로 들어오면 중간부터 보인다).
   테스트 `views/tools/svcInventorySimplify3101.test.js`.
-- **v3.114.0 — 서비스 인벤토리 시안 충실(‘28건 모두 시안대로’ · 시안 `docs/design/svc-inventory-simplify/` 6절)에서 확인한 규약 8건**:
+- **v3.116.0 — 서비스 인벤토리 시안 충실(‘28건 모두 시안대로’ · 시안 `docs/design/svc-inventory-simplify/` 6절)에서 확인한 규약 8건**:
   ① **한 화면에 새 클래스 블록을 더할 때는 접두를 기존 블록과 겹치지 않게 먼저 grep 한다** — 설정 절을 `.svi-sec` 로 지었더니 본 화면의 `.svi-sec { flex: 999 1 640px }` 이 세로 칸에서 절마다 높이 640px 로 늘렸다(Chromium 실측). 설정은 `.svi-ss*` 로 갈랐다.
   같은 이유로 칩 목록(`ol li`)의 모양은 자식 선택자(`.svi-order > ol > li`)로 — 그 아래 펼침 목록(`ul li`)이 알약 모양으로 번졌다.
   ② **두 줄 머리 표도 정렬을 살릴 수 있다** — `STable` 은 마지막 머리 줄로 열을 세므로, rowSpan 을 쓰지 말고 마지막 줄에 모든 열을 두고 묶음 이름(colSpan)만 위 줄에 둔다(전역 매트릭스 지역 펼침).
@@ -1146,4 +1146,4 @@
   다시 재는 계기는 스크롤 · 창 크기 · 뿌리 크기에 **본문(main) 크기**까지 — 도구 위에 끼는 포탈 알림 띠는 뿌리 크기를 바꾸지 않고 위치만 민다(반증 5).
   셸 치수 `--topbar-h` · `--statusbar-h` 는 `:root` 가 아니라 `.app-body` 에 있다(App.jsx 가 잰 값을 인라인으로) — `getComputedStyle(document.documentElement)` 로 읽으면 늘 빈 값이라 기본값만 쓴다. 도구 뿌리에서 상속으로 읽을 것(좁은 화면 상단 바는 95 ~ 101px — 반증 6).
   `history.back()` 은 비동기다 — 닫자마자 다시 여는 입력(Esc 직후 Enter)이 느린 PC 에서는 뒤로 가기보다 먼저 처리된다. 화면이 부른 뒤로 가기는 표지를 세우고 도착을 알아본다(반증 6).
-  테스트 `views/tools/svcInventoryFidelity3114.test.js` · `svcInventorySimplify3101.test.js`.
+  테스트 `views/tools/svcInventoryFidelity3116.test.js` · `svcInventorySimplify3101.test.js`.
