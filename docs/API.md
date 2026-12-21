@@ -22,11 +22,11 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1832개** |
+| 엔드포인트 | **1834개** |
 | 마운트 그룹 | 15개 |
 | 라우트 파일 | 181개 |
-| GET | 959개 |
-| POST | 595개 |
+| GET | 960개 |
+| POST | 596개 |
 | PUT | 182개 |
 | PATCH | 3개 |
 | DELETE | 93개 |
@@ -46,7 +46,7 @@
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
 | [`/api/v1`](#apiv1) | 21 | **외부 포탈용 공개 조회 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증하고 조회 전용이다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
-| [`/api`](#api) | 1068 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
+| [`/api`](#api) | 1070 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
 | [`/dl`](#dl) | 2 | 중앙 업그레이드 소스(`versions.json` + 번들). **공개**다. |
 
 ---
@@ -146,7 +146,7 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 
 | 메서드 | 경로 | 게이트(공통 제외) | 소스 |
 |---|---|---|---|
-| POST | `/agent-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:294](../server/src/routes/central/opsRoutes.js#L294) |
+| POST | `/agent-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:295](../server/src/routes/central/opsRoutes.js#L295) |
 | GET | `/assignment` | `requireCentral` | [server/src/routes/central.js:523](../server/src/routes/central.js#L523) |
 | POST | `/audit-report` | `requireCentral` | [server/src/routes/central.js:687](../server/src/routes/central.js#L687) |
 | GET | `/bareos-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:180](../server/src/routes/central/opsRoutes.js#L180) |
@@ -155,12 +155,12 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/bm-folders` | `requireCentral` | [server/src/routes/central/storageRoutes.js:300](../server/src/routes/central/storageRoutes.js#L300) |
 | GET | `/bm-maint` | `requireCentral` | [server/src/routes/central/storageRoutes.js:283](../server/src/routes/central/storageRoutes.js#L283) |
 | GET | `/bm-onboard` | `requireCentral` | [server/src/routes/central/storageRoutes.js:262](../server/src/routes/central/storageRoutes.js#L262) |
-| GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:406](../server/src/routes/central/opsRoutes.js#L406) |
-| POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:411](../server/src/routes/central/opsRoutes.js#L411) |
+| GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:407](../server/src/routes/central/opsRoutes.js#L407) |
+| POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:412](../server/src/routes/central/opsRoutes.js#L412) |
 | GET | `/bmusage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:237](../server/src/routes/central/storageRoutes.js#L237) |
 | POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:764](../server/src/routes/central.js#L764) |
-| GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:357](../server/src/routes/central/opsRoutes.js#L357) |
-| POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:362](../server/src/routes/central/opsRoutes.js#L362) |
+| GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:358](../server/src/routes/central/opsRoutes.js#L358) |
+| POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:363](../server/src/routes/central/opsRoutes.js#L363) |
 | POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1530](../server/src/routes/central.js#L1530) |
 | GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1630](../server/src/routes/central.js#L1630) |
 | POST | `/cvp-cfg` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:82](../server/src/routes/central/cvpIsiduRoutes.js#L82) |
@@ -177,21 +177,21 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:1942](../server/src/routes/central.js#L1942) |
 | POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1859](../server/src/routes/central.js#L1859) |
 | POST | `/guest-disk` | `requireCentral` | [server/src/routes/central.js:1272](../server/src/routes/central.js#L1272) |
-| GET | `/health-probe` | `requireCentral` | [server/src/routes/central/opsRoutes.js:529](../server/src/routes/central/opsRoutes.js#L529) |
+| GET | `/health-probe` | `requireCentral` | [server/src/routes/central/opsRoutes.js:530](../server/src/routes/central/opsRoutes.js#L530) |
 | GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1779](../server/src/routes/central.js#L1779) |
 | POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1789](../server/src/routes/central.js#L1789) |
 | POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1801](../server/src/routes/central.js#L1801) |
 | POST | `/inv-live` | `requireCentral` | [server/src/routes/central.js:1348](../server/src/routes/central.js#L1348) |
 | POST | `/inventory` | `requireCentral` | [server/src/routes/central.js:1112](../server/src/routes/central.js#L1112) |
-| GET | `/ip-scan-assignment` | `requireCentral` | [server/src/routes/central/opsRoutes.js:435](../server/src/routes/central/opsRoutes.js#L435) |
-| POST | `/ip-scan-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:454](../server/src/routes/central/opsRoutes.js#L454) |
+| GET | `/ip-scan-assignment` | `requireCentral` | [server/src/routes/central/opsRoutes.js:436](../server/src/routes/central/opsRoutes.js#L436) |
+| POST | `/ip-scan-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:455](../server/src/routes/central/opsRoutes.js#L455) |
 | GET | `/isidu-config` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:270](../server/src/routes/central/cvpIsiduRoutes.js#L270) |
 | POST | `/isidu-data` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:292](../server/src/routes/central/cvpIsiduRoutes.js#L292) |
-| POST | `/link-check` | `requireCentral` | [server/src/routes/central/opsRoutes.js:543](../server/src/routes/central/opsRoutes.js#L543) |
-| GET | `/link-check-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:574](../server/src/routes/central/opsRoutes.js#L574) |
-| GET | `/log-queries` | `requireCentral` | [server/src/routes/central/opsRoutes.js:329](../server/src/routes/central/opsRoutes.js#L329) |
-| POST | `/log-query-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:337](../server/src/routes/central/opsRoutes.js#L337) |
-| POST | `/onefs-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:229](../server/src/routes/central/opsRoutes.js#L229) |
+| POST | `/link-check` | `requireCentral` | [server/src/routes/central/opsRoutes.js:544](../server/src/routes/central/opsRoutes.js#L544) |
+| GET | `/link-check-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:575](../server/src/routes/central/opsRoutes.js#L575) |
+| GET | `/log-queries` | `requireCentral` | [server/src/routes/central/opsRoutes.js:330](../server/src/routes/central/opsRoutes.js#L330) |
+| POST | `/log-query-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:338](../server/src/routes/central/opsRoutes.js#L338) |
+| POST | `/onefs-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:230](../server/src/routes/central/opsRoutes.js#L230) |
 | GET | `/onefs-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:221](../server/src/routes/central/opsRoutes.js#L221) |
 | POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1667](../server/src/routes/central.js#L1667) |
 | GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1656](../server/src/routes/central.js#L1656) |
@@ -199,10 +199,10 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/partfault-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:226](../server/src/routes/central/storageRoutes.js#L226) |
 | GET | `/pdu-config` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:39](../server/src/routes/central/pduSanRoutes.js#L39) |
 | POST | `/pdu-data` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:70](../server/src/routes/central/pduSanRoutes.js#L70) |
-| GET | `/ping-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:267](../server/src/routes/central/opsRoutes.js#L267) |
-| POST | `/ping-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:275](../server/src/routes/central/opsRoutes.js#L275) |
-| GET | `/pwrotate-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:249](../server/src/routes/central/opsRoutes.js#L249) |
-| POST | `/pwrotate-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:256](../server/src/routes/central/opsRoutes.js#L256) |
+| GET | `/ping-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:268](../server/src/routes/central/opsRoutes.js#L268) |
+| POST | `/ping-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:276](../server/src/routes/central/opsRoutes.js#L276) |
+| GET | `/pwrotate-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:250](../server/src/routes/central/opsRoutes.js#L250) |
+| POST | `/pwrotate-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:257](../server/src/routes/central/opsRoutes.js#L257) |
 | POST | `/register-collector` | `requireCentral` | [server/src/routes/central.js:536](../server/src/routes/central.js#L536) |
 | POST | `/result` | `requireCentral` | [server/src/routes/central.js:618](../server/src/routes/central.js#L618) |
 | POST | `/rma-credential` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:307](../server/src/routes/central/pduSanRoutes.js#L307) |
@@ -215,8 +215,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/sanswitch-test-result` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:200](../server/src/routes/central/pduSanRoutes.js#L200) |
 | GET | `/storage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:91](../server/src/routes/central/storageRoutes.js#L91) |
 | POST | `/storage-data` | `requireCentral` | [server/src/routes/central/storageRoutes.js:316](../server/src/routes/central/storageRoutes.js#L316) |
-| POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:638](../server/src/routes/central/opsRoutes.js#L638) |
-| GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:619](../server/src/routes/central/opsRoutes.js#L619) |
+| POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:639](../server/src/routes/central/opsRoutes.js#L639) |
+| GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:620](../server/src/routes/central/opsRoutes.js#L620) |
 | GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:807](../server/src/routes/central.js#L807) |
 | POST | `/svcmon-config-ack` | `requireCentral` | [server/src/routes/central.js:824](../server/src/routes/central.js#L824) |
 | POST | `/svcmon-report` | `requireCentral` | [server/src/routes/central.js:642](../server/src/routes/central.js#L642) |
@@ -226,8 +226,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/veeam-data` | `requireCentral` | [server/src/routes/central/opsRoutes.js:114](../server/src/routes/central/opsRoutes.js#L114) |
 | GET | `/veeam-run-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:160](../server/src/routes/central/opsRoutes.js#L160) |
 | POST | `/veeam-run-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:170](../server/src/routes/central/opsRoutes.js#L170) |
-| POST | `/vm-clone-report` | `requireCentral` | [server/src/routes/central/opsRoutes.js:393](../server/src/routes/central/opsRoutes.js#L393) |
-| GET | `/vm-clone-sync` | `requireCentral` | [server/src/routes/central/opsRoutes.js:377](../server/src/routes/central/opsRoutes.js#L377) |
+| POST | `/vm-clone-report` | `requireCentral` | [server/src/routes/central/opsRoutes.js:394](../server/src/routes/central/opsRoutes.js#L394) |
+| GET | `/vm-clone-sync` | `requireCentral` | [server/src/routes/central/opsRoutes.js:378](../server/src/routes/central/opsRoutes.js#L378) |
 | POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1470](../server/src/routes/central.js#L1470) |
 | GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1691](../server/src/routes/central.js#L1691) |
 
@@ -1554,10 +1554,12 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/isilon-dirusage/test` | 역할 `admin` · `fullScopeOnly` · `requireSuperAdmin` | [server/src/routes/api/isilonDirUsage.js:310](../server/src/routes/api/isilonDirUsage.js#L310) |
 | GET | `/tools/isilon-dirusage/trend` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonDirUsage.js:180](../server/src/routes/api/isilonDirUsage.js#L180) |
 | GET | `/tools/isilon-dirusage/users` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonDirUsage.js:169](../server/src/routes/api/isilonDirUsage.js#L169) |
-| POST | `/tools/isilon-onefs/:id/change` | 역할 `admin` · `fullScopeOnly` · `requireSuperAdmin` | [server/src/routes/api/isilonOnefs.js:93](../server/src/routes/api/isilonOnefs.js#L93) |
-| GET | `/tools/isilon-onefs/:id/read` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:81](../server/src/routes/api/isilonOnefs.js#L81) |
-| GET | `/tools/isilon-onefs/catalog` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:71](../server/src/routes/api/isilonOnefs.js#L71) |
-| GET | `/tools/isilon-onefs/devices` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:75](../server/src/routes/api/isilonOnefs.js#L75) |
+| POST | `/tools/isilon-onefs/:id/change` | 역할 `admin` · `fullScopeOnly` · `requireSuperAdmin` | [server/src/routes/api/isilonOnefs.js:125](../server/src/routes/api/isilonOnefs.js#L125) |
+| POST | `/tools/isilon-onefs/:id/preview` | 역할 `admin` · `fullScopeOnly` · `requireSuperAdmin` | [server/src/routes/api/isilonOnefs.js:112](../server/src/routes/api/isilonOnefs.js#L112) |
+| GET | `/tools/isilon-onefs/:id/read` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:99](../server/src/routes/api/isilonOnefs.js#L99) |
+| GET | `/tools/isilon-onefs/:id/summary` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:87](../server/src/routes/api/isilonOnefs.js#L87) |
+| GET | `/tools/isilon-onefs/catalog` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:76](../server/src/routes/api/isilonOnefs.js#L76) |
+| GET | `/tools/isilon-onefs/devices` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/isilonOnefs.js:80](../server/src/routes/api/isilonOnefs.js#L80) |
 | GET | `/tools/license-expiry` | 권한 `tools` | [server/src/routes/api/toolsInfo.js:229](../server/src/routes/api/toolsInfo.js#L229) |
 | GET | `/tools/licenses` | 권한 `tools` | [server/src/routes/api/toolsInfo.js:156](../server/src/routes/api/toolsInfo.js#L156) |
 | GET | `/tools/link-check` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/linkCheck.js:55](../server/src/routes/api/linkCheck.js#L55) |
@@ -1779,11 +1781,11 @@ Prometheus/OTel 익스포터(선택 토큰).
 | PUT | `/tools/snapshots/holds` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/vcTools.js:270](../server/src/routes/api/vcTools.js#L270) |
 | POST | `/tools/snapshots/holds/release` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/vcTools.js:305](../server/src/routes/api/vcTools.js#L305) |
 | GET | `/tools/solutions` | 권한 `tools` | [server/src/routes/api/vcTools.js:106](../server/src/routes/api/vcTools.js#L106) |
-| GET | `/tools/storage` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:146](../server/src/routes/api/storageMon.js#L146) |
-| GET | `/tools/storage-growth` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:1051](../server/src/routes/api/storageMon.js#L1051) |
-| GET | `/tools/storage-growth/:id/daily` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:1126](../server/src/routes/api/storageMon.js#L1126) |
-| GET | `/tools/storage-growth/settings` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:1138](../server/src/routes/api/storageMon.js#L1138) |
-| POST | `/tools/storage-growth/settings` | 역할 `admin` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/storageMon.js:1146](../server/src/routes/api/storageMon.js#L1146) |
+| GET | `/tools/storage` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:166](../server/src/routes/api/storageMon.js#L166) |
+| GET | `/tools/storage-growth` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:1057](../server/src/routes/api/storageMon.js#L1057) |
+| GET | `/tools/storage-growth/:id/daily` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:1132](../server/src/routes/api/storageMon.js#L1132) |
+| GET | `/tools/storage-growth/settings` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:1144](../server/src/routes/api/storageMon.js#L1144) |
+| POST | `/tools/storage-growth/settings` | 역할 `admin` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/storageMon.js:1152](../server/src/routes/api/storageMon.js#L1152) |
 | GET | `/tools/storage-paths` | 권한 `tools` | [server/src/routes/api/storagePaths.js:36](../server/src/routes/api/storagePaths.js#L36) |
 | GET | `/tools/storage-paths.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/storagePaths.js:55](../server/src/routes/api/storagePaths.js#L55) |
 | GET | `/tools/storage-usage` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageUsage.js:35](../server/src/routes/api/storageUsage.js#L35) |
@@ -1792,32 +1794,32 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/storage-usage/mail/preview` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageUsage.js:104](../server/src/routes/api/storageUsage.js#L104) |
 | POST | `/tools/storage-usage/mail/send-now` | 역할 `admin` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/storageUsage.js:96](../server/src/routes/api/storageUsage.js#L96) |
 | GET | `/tools/storage-usage/xlsx` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageUsage.js:53](../server/src/routes/api/storageUsage.js#L53) |
-| GET | `/tools/storage/activity` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:331](../server/src/routes/api/storageMon.js#L331) |
-| POST | `/tools/storage/collect-all` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:344](../server/src/routes/api/storageMon.js#L344) |
-| GET | `/tools/storage/collect-mail` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:486](../server/src/routes/api/storageMon.js#L486) |
-| PUT | `/tools/storage/collect-mail` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:489](../server/src/routes/api/storageMon.js#L489) |
-| POST | `/tools/storage/devices` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:279](../server/src/routes/api/storageMon.js#L279) |
-| DELETE | `/tools/storage/devices/:id` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:316](../server/src/routes/api/storageMon.js#L316) |
-| GET | `/tools/storage/devices/:id/areas` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:749](../server/src/routes/api/storageMon.js#L749) |
-| GET | `/tools/storage/devices/:id/areas/json` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:755](../server/src/routes/api/storageMon.js#L755) |
-| GET | `/tools/storage/devices/:id/client-dist` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:997](../server/src/routes/api/storageMon.js#L997) |
-| POST | `/tools/storage/devices/:id/collect` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:384](../server/src/routes/api/storageMon.js#L384) |
-| GET | `/tools/storage/devices/:id/history` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:792](../server/src/routes/api/storageMon.js#L792) |
-| GET | `/tools/storage/devices/:id/ifaces` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:922](../server/src/routes/api/storageMon.js#L922) |
-| GET | `/tools/storage/devices/:id/node-clients` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:960](../server/src/routes/api/storageMon.js#L960) |
-| GET | `/tools/storage/devices/:id/node-load` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:824](../server/src/routes/api/storageMon.js#L824) |
-| GET | `/tools/storage/devices/export.csv` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:540](../server/src/routes/api/storageMon.js#L540) |
-| GET | `/tools/storage/devices/export.txt` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:564](../server/src/routes/api/storageMon.js#L564) |
-| POST | `/tools/storage/devices/import` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` · `textFields` | [server/src/routes/api/storageMon.js:587](../server/src/routes/api/storageMon.js#L587) |
-| POST | `/tools/storage/devices/import/test` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` · `textFields` | [server/src/routes/api/storageMon.js:675](../server/src/routes/api/storageMon.js#L675) |
-| GET | `/tools/storage/devices/import/test/:id` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:735](../server/src/routes/api/storageMon.js#L735) |
-| GET | `/tools/storage/devices/sample.csv` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:555](../server/src/routes/api/storageMon.js#L555) |
-| GET | `/tools/storage/devices/sample.txt` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:572](../server/src/routes/api/storageMon.js#L572) |
-| GET | `/tools/storage/history` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:1160](../server/src/routes/api/storageMon.js#L1160) |
-| GET | `/tools/storage/ifaces` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:903](../server/src/routes/api/storageMon.js#L903) |
-| GET | `/tools/storage/intervals` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:417](../server/src/routes/api/storageMon.js#L417) |
-| PUT | `/tools/storage/intervals` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:439](../server/src/routes/api/storageMon.js#L439) |
-| POST | `/tools/storage/test` | 역할 `admin` · `fullScopeOnly` · `textFields` | [server/src/routes/api/storageMon.js:221](../server/src/routes/api/storageMon.js#L221) |
+| GET | `/tools/storage/activity` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:337](../server/src/routes/api/storageMon.js#L337) |
+| POST | `/tools/storage/collect-all` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:350](../server/src/routes/api/storageMon.js#L350) |
+| GET | `/tools/storage/collect-mail` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:492](../server/src/routes/api/storageMon.js#L492) |
+| PUT | `/tools/storage/collect-mail` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:495](../server/src/routes/api/storageMon.js#L495) |
+| POST | `/tools/storage/devices` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:285](../server/src/routes/api/storageMon.js#L285) |
+| DELETE | `/tools/storage/devices/:id` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:322](../server/src/routes/api/storageMon.js#L322) |
+| GET | `/tools/storage/devices/:id/areas` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:755](../server/src/routes/api/storageMon.js#L755) |
+| GET | `/tools/storage/devices/:id/areas/json` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:761](../server/src/routes/api/storageMon.js#L761) |
+| GET | `/tools/storage/devices/:id/client-dist` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:1003](../server/src/routes/api/storageMon.js#L1003) |
+| POST | `/tools/storage/devices/:id/collect` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:390](../server/src/routes/api/storageMon.js#L390) |
+| GET | `/tools/storage/devices/:id/history` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:798](../server/src/routes/api/storageMon.js#L798) |
+| GET | `/tools/storage/devices/:id/ifaces` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:928](../server/src/routes/api/storageMon.js#L928) |
+| GET | `/tools/storage/devices/:id/node-clients` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:966](../server/src/routes/api/storageMon.js#L966) |
+| GET | `/tools/storage/devices/:id/node-load` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:830](../server/src/routes/api/storageMon.js#L830) |
+| GET | `/tools/storage/devices/export.csv` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:546](../server/src/routes/api/storageMon.js#L546) |
+| GET | `/tools/storage/devices/export.txt` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:570](../server/src/routes/api/storageMon.js#L570) |
+| POST | `/tools/storage/devices/import` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` · `textFields` | [server/src/routes/api/storageMon.js:593](../server/src/routes/api/storageMon.js#L593) |
+| POST | `/tools/storage/devices/import/test` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` · `textFields` | [server/src/routes/api/storageMon.js:681](../server/src/routes/api/storageMon.js#L681) |
+| GET | `/tools/storage/devices/import/test/:id` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:741](../server/src/routes/api/storageMon.js#L741) |
+| GET | `/tools/storage/devices/sample.csv` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:561](../server/src/routes/api/storageMon.js#L561) |
+| GET | `/tools/storage/devices/sample.txt` | 역할 `admin` · 권한 `data.csv` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:578](../server/src/routes/api/storageMon.js#L578) |
+| GET | `/tools/storage/history` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:1166](../server/src/routes/api/storageMon.js#L1166) |
+| GET | `/tools/storage/ifaces` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:909](../server/src/routes/api/storageMon.js#L909) |
+| GET | `/tools/storage/intervals` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:423](../server/src/routes/api/storageMon.js#L423) |
+| PUT | `/tools/storage/intervals` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:445](../server/src/routes/api/storageMon.js#L445) |
+| POST | `/tools/storage/test` | 역할 `admin` · `fullScopeOnly` · `textFields` | [server/src/routes/api/storageMon.js:227](../server/src/routes/api/storageMon.js#L227) |
 | GET | `/tools/svc-inventory` | 권한 `tools` | [server/src/routes/api/svcInventory.js:821](../server/src/routes/api/svcInventory.js#L821) |
 | GET | `/tools/svc-inventory.csv` | 권한 `tools`, `data.csv` | [server/src/routes/api/svcInventory.js:1019](../server/src/routes/api/svcInventory.js#L1019) |
 | GET | `/tools/svc-inventory/candidates` | 권한 `tools` | [server/src/routes/api/svcInventory.js:998](../server/src/routes/api/svcInventory.js#L998) |
@@ -2012,7 +2014,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 
 | 이름 | 붙은 라우트 | 뜻 |
 |---|---:|---|
-| `fullScopeOnly` | 411 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
+| `fullScopeOnly` | 413 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
 | `fleetOnly` | 263 | **전체 범위 계정만**(v2.607 AUTHZ2607-04·07 — 중앙 IPAM 스캔·중앙 인벤토리·감사 로그처럼 전 법인에 걸친 데이터·동작). 범위 제한 계정은 403. |
 | `requireSettingsOwner` | 138 | **설정 소유 계정**(`settings-owners.txt`·`SETTINGS_OWNERS`·중앙 배포 admin). admin 이라도 소유자가 아니면 403. 그리고 **소유자이면서 전체 범위(vCenter 제한 없음) 계정만** 통과한다 — 범위가 지정된 소유자는 403(v2.744 AUTHZ-02). 백업 아카이브·중앙 토큰 배달 등 **비밀을 다루는 경로**에 붙는다. |
 | `textFields` | 132 | 본문 모양 검사(163회차 — `util/coercionTrap.js`): 이름을 준 칸이 객체 · 배열이면 **400**(code `not-text`) — `String()` · `Number()` · `.trim()` 이 던져 500 이던 자리. 권한 게이트가 아니다(빠진 값 · 글자 · 수 · 불리언은 그대로 통과). |
@@ -2027,9 +2029,9 @@ Prometheus/OTel 익스포터(선택 토큰).
 | `fullWriteOnly` | 24 | **쓰기 범위도 무제한인 계정만**(v2.823 Bareos 설정 쓰기). 조회는 무제한이어도 수정 가능 vCenter(writeVcenters)가 지정된 계정은 403 — 전 법인 공용 쓰기라 쓰기 범위와 교집합할 수 없다. |
 | `requireOwnOtp` | 23 | **본인 OTP 재인증**(1회용·실패 잠금). 호스트 접근 제어 적용·확정처럼 되돌리기 어려운 동작에 붙는다. |
 | `guarded` | 19 | 공개 API 전용 래퍼 — 허용 목록 검사 + 스냅샷 준비 + async throw 안전 처리. 미들웨어가 아니라 핸들러를 감싼 것이다. |
+| `requireSuperAdmin` | 15 | **super_admin 전용**(v2.726 좌측 메뉴 배포·철회 · v2.740 아이실론 디렉터리 사용량 수집 대상 설정 — 조회·저장·일괄 변경·연결 시험·메일·SSH 키). 저장 역할이 super_admin 인 계정만(`req.user.superAdmin`). 역할 admin 은 403 `super-admin-only`(`requiredRole: ['super_admin']`). |
 | `fullReadWriteScopeOnlyWith` | 14 | **조회 · 쓰기 모두 전체 범위인 계정만**(v2.935 — `routes/admin/shared.js` · `auth/scope.js isFullReadWriteScope`). 조회 범위 또는 쓰기 범위(writeVcenters)를 지정한 계정은 403 — 스위치 설정을 바꾸는 라우트(SAN 플로우 모니터)가 쓴다. |
 | `adminDetail` | 14 | **관리자 판본만**(v3.60 CVP 설정 백업 — `routes/api/cvpCfg.js`): `isAdminDetailUser`(역할 admin · 데모 계정 아님)가 아니면 403. 가린 설정 판이라도 규칙이 놓친 값이 있을 수 있어 관리자에게만 보인다. |
-| `requireSuperAdmin` | 14 | **super_admin 전용**(v2.726 좌측 메뉴 배포·철회 · v2.740 아이실론 디렉터리 사용량 수집 대상 설정 — 조회·저장·일괄 변경·연결 시험·메일·SSH 키). 저장 역할이 super_admin 인 계정만(`req.user.superAdmin`). 역할 admin 은 403 `super-admin-only`(`requiredRole: ['super_admin']`). |
 | `express.json` | 13 | 본문 파서(대용량 JSON 한도). ⚠ 게이트가 아니다 — 이 자리에 있는 이유는 **인증보다 먼저 파싱하지 않기 위해** 라우트 단위로 붙였기 때문이다(`util/bigJsonGate.js` 규약). |
 | `fleetReadOnly` | 10 | **전체 범위 계정만**(v2.621 SEC-03 — 폴더 사용량 조회. 응답이 RMA 엣지 IP·호스트명·마운트 경로를 싣는다 · v2.622 SEC-03 — GPU 게스트 엣지 배포 설정·엣지 배포 사용자·수집 진단 조회). 범위 제한 계정은 403. |
 | `issueSettingsFleetOnly` | 10 | **전체 범위 계정만**(v2.871 — 이슈 설정: 자동 할당 규칙 · 알림 · 사람별 메일 주소. 전 법인 공용 설정이다). 범위 제한 계정은 403 · 핸들러가 관리자 판본(데모 제외)을 한 번 더 본다. |

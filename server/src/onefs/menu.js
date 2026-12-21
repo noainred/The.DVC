@@ -40,6 +40,9 @@ const C = (f, l, fmt) => (fmt ? { f, l, fmt } : { f, l });
 const editRow = (tab, path, label = '수정', more = {}) => ({ key: `${tab}.edit`, label, tab, kind: 'edit', row: true, method: 'PUT', path, ...more });
 const delRow = (tab, path, label = '삭제', more = {}) => ({ key: `${tab}.delete`, label, tab, kind: 'delete', row: true, method: 'DELETE', path, ...more });
 const settings = (tab, path, label = '설정 수정', more = {}) => ({ key: `${tab}.settings`, label, tab, kind: 'settings', method: 'PUT', path, ...more });
+// v3.114.0(사용자 결정 2026-12-21 '권한 칸 모두 8진수'): 일반 수정 양식(행 수정 · 설정 수정)에서 8진수로 보이고 받는 권한 칸 — 이름 규칙으로 짐작하지 않고 동작마다 적는다.
+//   웹은 '0644' 를 정수 420 으로 바꿔 보내고, plan 은 이 칸이 0 ~ 0o7777 정수인지 본다(글자 · 범위 밖 거부).
+const SMB_PERM_OCTAL = Object.freeze(['directory_create_mask', 'directory_create_mode', 'file_create_mask', 'file_create_mode']);
 
 /**
  * 필드: { k:'본문 키(점 경로 가능)', l:'라벨', t:'text'|'path'|'int'|'bool'|'select'|'list'|'secret'|'json', req?, opts?, ph?, def? }
@@ -53,23 +56,26 @@ export const MENUS = Object.freeze([
   {
     key: 'overview', group: 'dashboard', label: '클러스터 개요', area: 'cluster',
     tabs: [
-      T('nodes', '노드', ['/platform/3/cluster/nodes'], { list: 'nodes', id: 'lnn',
+      // v3.108.0(시안 대조): 첫 탭 '노드 상태' 는 화면이 스토리지 수집 스냅샷(/summary)으로 그린다(시안 표 — 사용량 · HDD · SSD · In/Out · CPU).
+      T('nodes', '노드 상태', ['/platform/3/cluster/nodes'], { list: 'nodes', id: 'lnn',
         columns: [C('lnn', '노드'), C('id', 'ID'), C('status.batterystatus.status', '배터리'), C('hardware.model', '모델'), C('hardware.serial_number', '시리얼'), C('state.readonly.status', '읽기 전용')] }),
       T('statfs', '용량', ['/platform/1/cluster/statfs']),
       T('config', '클러스터 정보', ['/platform/1/cluster/config']),
-      T('identity', '식별 · 로그인 문구', ['/platform/3/cluster/identity']),
+      // 숨은 탭(버튼 없음) — 클러스터 개요 카드 '연결 SMB · NFS'. 키 이름은 OneFS 9.x 통계 키에 대한 기억(실장비 미확인).
+      T('clients', '연결 수', ['/platform/1/statistics/current?keys=node.clientstats.connected.smb,node.clientstats.connected.nfs&devid=all'], { list: 'stats', hidden: true,
+        columns: [C('devid', '노드'), C('key', '키'), C('value', '값')] }),
     ],
-    actions: [
-      settings('identity', '/platform/3/cluster/identity', '이름 · 로그인 문구 수정'),
-    ],
+    actions: [],
   },
   {
     key: 'events', group: 'dashboard', label: '이벤트 · 알림', area: 'events',
     tabs: [
       T('open', '미해결 이벤트', ['/platform/3/event/eventgroup-occurrences?resolved=false&limit=500', '/platform/1/event/eventgroup-occurrences?resolved=false&limit=500'],
         { list: 'eventgroups', columns: [C('id', 'ID'), C('severity', '심각도'), C('message', '내용'), C('time_noticed', '처음 본 때', 'epoch'), C('events', '건수'), C('ignore', '무시')] }),
-      T('alerts', '알림 규칙', ['/platform/3/event/alert-conditions'], { list: 'alert_conditions', columns: [C('name', '이름'), C('condition', '조건'), C('categories', '분류'), C('channels', '채널')], id: 'name' }),
+      T('history', '이력', ['/platform/3/event/eventgroup-occurrences?resolved=true&limit=500', '/platform/1/event/eventgroup-occurrences?resolved=true&limit=500'],
+        { list: 'eventgroups', columns: [C('id', 'ID'), C('severity', '심각도'), C('message', '내용'), C('time_noticed', '처음 본 때', 'epoch'), C('resolve_time', '해결한 때', 'epoch'), C('events', '건수')] }),
       T('channels', '알림 채널', ['/platform/3/event/channels'], { list: 'channels', columns: [C('name', '이름'), C('type', '종류'), C('enabled', '켜짐'), C('allowed_nodes', '노드')], id: 'name' }),
+      T('alerts', '알림 규칙', ['/platform/3/event/alert-conditions'], { list: 'alert_conditions', columns: [C('name', '이름'), C('condition', '조건'), C('categories', '분류'), C('channels', '채널')], id: 'name' }),
       T('settings', '이벤트 설정', ['/platform/3/event/settings']),
     ],
     actions: [
@@ -90,9 +96,9 @@ export const MENUS = Object.freeze([
   {
     key: 'hardware', group: 'cluster', label: '하드웨어 구성', area: 'hardware',
     tabs: [
+      T('nodes', '노드 하드웨어', ['/platform/3/cluster/nodes'], { list: 'nodes', id: 'lnn', columns: [C('lnn', '노드'), C('hardware.model', '모델'), C('hardware.serial_number', '시리얼'), C('hardware.ram', '메모리', 'bytes')] }),
       T('drives', '드라이브', ['/platform/3/cluster/nodes/all/drives', '/platform/1/cluster/nodes/all/drives'], { list: 'nodes', flatten: 'drives', id: 'baynum',
         columns: [C('@lnn', '노드'), C('baynum', '베이'), C('lnum', 'LNUM'), C('ui_state', '상태'), C('media_type', '매체'), C('model', '모델'), C('serial', '시리얼'), C('firmware.current_firmware', '펌웨어')] }),
-      T('nodes', '노드 하드웨어', ['/platform/3/cluster/nodes'], { list: 'nodes', id: 'lnn', columns: [C('lnn', '노드'), C('hardware.model', '모델'), C('hardware.serial_number', '시리얼'), C('hardware.ram', '메모리', 'bytes')] }),
     ],
     actions: [
       { key: 'drives.smartfail', label: '스마트페일', tab: 'drives', kind: 'command', row: true, risk: 'danger', method: 'POST', path: '/platform/3/cluster/nodes/{@lnn}/drives/{baynum}/smartfail', body: {},
@@ -108,10 +114,10 @@ export const MENUS = Object.freeze([
   {
     key: 'network', group: 'cluster', label: '네트워크 구성', area: 'network',
     tabs: [
+      T('groupnets', '그룹넷', ['/platform/4/network/groupnets', '/platform/3/network/groupnets'], { list: 'groupnets', id: 'name', columns: [C('name', '이름'), C('dns_servers', 'DNS 서버'), C('dns_search', 'DNS 검색')] }),
+      T('subnets', '서브넷', ['/platform/4/network/subnets', '/platform/3/network/subnets'], { list: 'subnets', columns: [C('id', 'ID'), C('groupnet', '그룹넷'), C('name', '이름'), C('prefixlen', '프리픽스'), C('gateway', '게이트웨이'), C('mtu', 'MTU')] }),
       T('pools', 'IP 풀 (SmartConnect)', ['/platform/4/network/pools', '/platform/3/network/pools'], { list: 'pools',
         columns: [C('id', 'ID'), C('groupnet', '그룹넷'), C('subnet', '서브넷'), C('name', '이름'), C('ranges', '범위', 'ranges'), C('sc_dns_zone', 'DNS 존'), C('access_zone', '액세스 존'), C('ifaces', '인터페이스', 'ifaces')] }),
-      T('subnets', '서브넷', ['/platform/4/network/subnets', '/platform/3/network/subnets'], { list: 'subnets', columns: [C('id', 'ID'), C('groupnet', '그룹넷'), C('name', '이름'), C('prefixlen', '프리픽스'), C('gateway', '게이트웨이'), C('mtu', 'MTU')] }),
-      T('groupnets', '그룹넷', ['/platform/4/network/groupnets', '/platform/3/network/groupnets'], { list: 'groupnets', id: 'name', columns: [C('name', '이름'), C('dns_servers', 'DNS 서버'), C('dns_search', 'DNS 검색')] }),
       T('interfaces', '인터페이스', ['/platform/4/network/interfaces', '/platform/3/network/interfaces'], { list: 'interfaces', columns: [C('lnn', '노드'), C('name', '이름'), C('status', '상태'), C('type', '종류'), C('ip_addrs', 'IP')] }),
       T('dns', 'DNS 캐시 설정', ['/platform/3/network/dnscache']),
       T('external', '외부 네트워크 설정', ['/platform/3/network/external']),
@@ -180,9 +186,9 @@ export const MENUS = Object.freeze([
   {
     key: 'healthcheck', group: 'cluster', label: '헬스체크', area: 'healthcheck',
     tabs: [
+      T('checklists', '체크리스트', ['/platform/7/healthcheck/checklists', '/platform/3/healthcheck/checklists'], { list: 'checklists', columns: [C('id', 'ID'), C('description', '설명')] }),
       T('evaluations', '최근 평가', ['/platform/7/healthcheck/evaluations?limit=50', '/platform/3/healthcheck/evaluations?limit=50'], { list: 'evaluations',
         columns: [C('id', 'ID'), C('checklist_id', '체크리스트'), C('run_status', '실행'), C('overall_status', '결과'), C('start_time', '시작', 'epoch')] }),
-      T('checklists', '체크리스트', ['/platform/7/healthcheck/checklists', '/platform/3/healthcheck/checklists'], { list: 'checklists', columns: [C('id', 'ID'), C('description', '설명')] }),
       T('schedules', '일정', ['/platform/7/healthcheck/schedules'], { list: 'schedules', columns: [C('id', 'ID'), C('name', '이름'), C('checklist', '체크리스트'), C('schedule', '일정'), C('enabled', '켜짐')] }),
     ],
     actions: [
@@ -194,6 +200,7 @@ export const MENUS = Object.freeze([
   {
     key: 'general', group: 'cluster', label: '일반 설정', area: null,
     tabs: [
+      T('identity', '클러스터 이름 · 로그인 문구', ['/platform/3/cluster/identity']),
       T('time', '시각', ['/platform/3/cluster/time']),
       T('timezone', '시간대', ['/platform/3/cluster/timezone']),
       T('ntp', 'NTP 서버', ['/platform/3/protocols/ntp/servers'], { list: 'servers', columns: [C('id', 'ID'), C('name', '서버'), C('key', '키')] }),
@@ -202,6 +209,7 @@ export const MENUS = Object.freeze([
       T('snmp', 'SNMP', ['/platform/5/protocols/snmp/settings', '/platform/3/protocols/snmp/settings']),
     ],
     actions: [
+      settings('identity', '/platform/3/cluster/identity', '이름 · 로그인 문구 수정'),
       { key: 'ntp.create', label: 'NTP 서버 추가', tab: 'ntp', kind: 'create', method: 'POST', path: '/platform/3/protocols/ntp/servers', fields: [{ k: 'name', l: '서버 주소', t: 'text', req: true }] },
       delRow('ntp', '/platform/3/protocols/ntp/servers/{id}'),
       settings('ntpset', '/platform/3/protocols/ntp/settings', 'NTP 설정 수정'),
@@ -390,10 +398,10 @@ export const MENUS = Object.freeze([
   {
     key: 'ndmp', group: 'protect', label: 'NDMP 백업', area: null,
     tabs: [
-      T('settings', 'NDMP 설정', ['/platform/3/protocols/ndmp/settings/global']),
       T('sessions', '세션', ['/platform/4/protocols/ndmp/sessions', '/platform/3/protocols/ndmp/sessions'], { list: 'sessions', columns: [C('id', 'ID'), C('data_state', '데이터'), C('mover_state', '이동'), C('client_ip', '클라이언트'), C('data_bytes_moved', '옮긴 양', 'bytes')] }),
-      T('users', 'NDMP 사용자', ['/platform/3/protocols/ndmp/users'], { list: 'users', id: 'name', columns: [C('name', '이름'), C('id', 'ID')] }),
       T('devices', '백업 장치', ['/platform/3/protocols/ndmp/diagnostics', '/platform/3/protocols/ndmp/contexts/backup'], { list: 'contexts', columns: [C('id', 'ID'), C('filesystem', '파일 시스템'), C('level', '레벨')] }),
+      T('settings', 'NDMP 설정', ['/platform/3/protocols/ndmp/settings/global']),
+      T('users', 'NDMP 사용자', ['/platform/3/protocols/ndmp/users'], { list: 'users', id: 'name', columns: [C('name', '이름'), C('id', 'ID')] }),
     ],
     actions: [
       settings('settings', '/platform/3/protocols/ndmp/settings/global', 'NDMP 설정 수정'),
@@ -456,6 +464,7 @@ export const MENUS = Object.freeze([
       T('ads', 'Active Directory', ['/platform/3/auth/providers/ads', '/platform/1/auth/providers/ads'], { list: 'ads', columns: [C('id', 'ID'), C('name', '도메인'), C('status', '상태'), C('machine_account', '컴퓨터 계정'), C('site', '사이트')] }),
       T('ldap', 'LDAP', ['/platform/3/auth/providers/ldap', '/platform/1/auth/providers/ldap'], { list: 'ldap', columns: [C('id', 'ID'), C('name', '이름'), C('server_uris', '서버'), C('base_dn', 'Base DN'), C('status', '상태')] }),
       T('local', '로컬', ['/platform/1/auth/providers/local'], { list: 'local', columns: [C('id', 'ID'), C('name', '이름'), C('zone_name', '존')] }),
+      T('file', '파일', ['/platform/1/auth/providers/file'], { list: 'file', columns: [C('id', 'ID'), C('name', '이름'), C('status', '상태'), C('password_file', '암호 파일'), C('group_file', '그룹 파일')] }),
       T('global', '인증 전역 설정', ['/platform/1/auth/settings/global']),
     ],
     actions: [
@@ -503,21 +512,27 @@ export const MENUS = Object.freeze([
     tabs: [
       T('shares', '공유', ['/platform/1/protocols/smb/shares?limit=1000'], { list: 'shares', zone: true,
         columns: [C('name', '공유 이름'), C('path', '경로'), C('description', '설명'), C('permissions', '권한', 'smbperms'), C('access_based_enumeration', 'ABE'), C('browsable', '목록 표시')] }),
+      T('global', '전역 설정', ['/platform/1/protocols/smb/settings/global']),
       T('sessions', '연결', ['/platform/1/protocols/smb/sessions?limit=1000'], { list: 'sessions', columns: [C('computer', '컴퓨터'), C('user', '사용자'), C('client_type', '클라이언트'), C('active_time', '연결 시간(초)'), C('openfiles', '연 파일')] }),
       T('openfiles', '열린 파일', ['/platform/1/protocols/smb/openfiles?limit=1000'], { list: 'openfiles', columns: [C('id', 'ID'), C('file', '파일'), C('user', '사용자'), C('permissions', '권한'), C('locks', '잠금')] }),
-      T('global', '전역 설정', ['/platform/1/protocols/smb/settings/global']),
       T('defaults', '공유 기본값', ['/platform/1/protocols/smb/settings/share']),
     ],
     actions: [
       { key: 'shares.create', label: '공유 만들기', tab: 'shares', kind: 'create', method: 'POST', path: '/platform/1/protocols/smb/shares',
-        fields: [ZONE_FIELD, { k: 'name', l: '공유 이름', t: 'text', req: true }, { k: 'path', l: '경로', t: 'path', req: true }, { k: 'create_path', l: '경로에 폴더가 없으면 만든다', t: 'bool', def: false },
-          { k: 'description', l: '설명', t: 'text' }, { k: 'permissions', l: '권한(JSON 배열)', t: 'json', ph: '[{"permission":"full","permission_type":"allow","trustee":{"name":"Everyone","type":"wellknown"}}]' },
-          { k: 'browsable', l: '목록 표시', t: 'bool', def: true }, { k: 'access_based_enumeration', l: '권한 기준 목록(ABE)', t: 'bool', def: false }] },
-      editRow('shares', '/platform/1/protocols/smb/shares/{id}'), delRow('shares', '/platform/1/protocols/smb/shares/{id}'),
+        // v3.108.0 시안 ②(Change.dc.html) 순서: 이름 · 경로 · 폴더 만들기(켬) · 설명 · 존 · 권한(사용자 · 그룹 목록 편집기) — 고급은 접어 둔다(건드리지 않으면 보내지 않음).
+        fields: [{ k: 'name', l: '공유 이름', t: 'text', req: true }, { k: 'path', l: '경로', t: 'path', req: true }, { k: 'create_path', l: '경로에 폴더가 없으면 만든다', t: 'bool', def: true },
+          { k: 'description', l: '설명', t: 'text' }, ZONE_FIELD,
+          { k: 'permissions', l: '권한', t: 'json', ui: 'smbperms', ph: '[{"permission":"full","permission_type":"allow","trustee":{"name":"Everyone","type":"wellknown"}}]' },
+          // 시안 ② '고급 설정(디렉터리 생성 마스크 · 호스트 제한 · 오플록 등)' — 그 순서로 앞에 둔다(마스크는 8진수 글자 '0700' 으로 받아 OneFS API 가 받는 정수 448 로 보낸다 — plan 'octal' · 웹 수정 양식도 8진수)
+          { k: 'directory_create_mask', l: '디렉터리 생성 마스크', t: 'octal', ph: '0700 (8진수)', adv: true },
+          { k: 'host_acl', l: '호스트 제한', t: 'list', ph: 'allow:10.0.0.0/8\ndeny:ALL', adv: true },
+          { k: 'oplocks', l: '오플록', t: 'bool', def: true, adv: true },
+          { k: 'browsable', l: '목록 표시', t: 'bool', def: true, adv: true }, { k: 'access_based_enumeration', l: '권한 기준 목록(ABE)', t: 'bool', def: false, adv: true }] },
+      editRow('shares', '/platform/1/protocols/smb/shares/{id}', '수정', { octal: SMB_PERM_OCTAL }), delRow('shares', '/platform/1/protocols/smb/shares/{id}'),
       delRow('sessions', '/platform/1/protocols/smb/sessions/{computer}/{user}', '연결 끊기'),
       delRow('openfiles', '/platform/1/protocols/smb/openfiles/{id}', '파일 닫기'),
       settings('global', '/platform/1/protocols/smb/settings/global', '전역 설정 수정'),
-      settings('defaults', '/platform/1/protocols/smb/settings/share', '공유 기본값 수정'),
+      settings('defaults', '/platform/1/protocols/smb/settings/share', '공유 기본값 수정', { octal: SMB_PERM_OCTAL }),
     ],
   },
   {
@@ -553,7 +568,7 @@ export const MENUS = Object.freeze([
         fields: [ZONE_FIELD, { k: 'name', l: '이름', t: 'text', req: true }, { k: 'path', l: '경로', t: 'path', req: true }, { k: 'owner', l: '소유자', t: 'text', req: true }, { k: 'create_path', l: '경로가 없으면 만든다', t: 'bool', def: false }] },
       editRow('buckets', '/platform/10/protocols/s3/buckets/{id}'), delRow('buckets', '/platform/10/protocols/s3/buckets/{id}'),
       settings('global', '/platform/10/protocols/s3/settings/global', '전역 설정 수정'),
-      settings('zone', '/platform/10/protocols/s3/settings/zone', '존 설정 수정'),
+      settings('zone', '/platform/10/protocols/s3/settings/zone', '존 설정 수정', { octal: ['bucket_directory_create_mode'] }),
     ],
   },
   {
@@ -580,7 +595,9 @@ export const MENUS = Object.freeze([
       T('http', 'HTTP 설정', ['/platform/3/protocols/http/settings', '/platform/1/protocols/http/settings']),
     ],
     actions: [
-      settings('ftp', '/platform/3/protocols/ftp/settings', 'FTP 설정 수정'),
+      // 사용자 결정(2026-12-21 반증 4차 D3 'FTP umask 도 8진수'): umask 두 칸도 8진수로 보이고 받는다.
+      //   정직 기록 — 칸 이름은 OneFS 9.x 에 대한 기억이고 실장비 · 문서로 확인하지 못했다(이름이 다르면 효과가 없을 뿐 — 그 칸은 예전처럼 수 칸).
+      settings('ftp', '/platform/3/protocols/ftp/settings', 'FTP 설정 수정', { octal: ['local_umask', 'anon_umask'] }),
       settings('http', '/platform/3/protocols/http/settings', 'HTTP 설정 수정', { risk: 'danger', note: 'HTTP 서비스 설정이 웹 관리 화면 접속에 닿을 수 있습니다.' }),
     ],
   },
@@ -597,10 +614,11 @@ export function catalogView() {
     groups: GROUPS.map((g) => ({ ...g })),
     menus: MENUS.map((m) => ({
       key: m.key, group: m.group, label: m.label, area: m.area || null,
-      tabs: m.tabs.map((t) => ({ key: t.key, label: t.label, list: t.list || null, columns: t.columns || null, id: t.id || 'id', zone: !!t.zone, ask: t.ask || null, flatten: t.flatten || null })),
+      tabs: m.tabs.map((t) => ({ key: t.key, label: t.label, list: t.list || null, columns: t.columns || null, id: t.id || 'id', zone: !!t.zone, ask: t.ask || null, flatten: t.flatten || null, hidden: !!t.hidden })),
       actions: m.actions.map((a) => ({
         key: a.key, label: a.label, tab: a.tab, kind: a.kind, row: !!a.row, risk: a.risk === 'danger' ? 'danger' : 'normal', note: a.note || null,
-        fields: (a.fields || []).map((f) => ({ k: f.k, l: f.l, t: f.t, req: !!f.req, opts: f.opts || null, ph: f.ph || null, def: f.def ?? null, pathOnly: !!f.pathOnly })),
+        octal: Array.isArray(a.octal) ? [...a.octal] : null,
+        fields: (a.fields || []).map((f) => ({ k: f.k, l: f.l, t: f.t, req: !!f.req, opts: f.opts || null, ph: f.ph || null, def: f.def ?? null, pathOnly: !!f.pathOnly, ui: f.ui || null, adv: !!f.adv, q: f.q || null })),
       })),
     })),
   };

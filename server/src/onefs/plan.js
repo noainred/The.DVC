@@ -11,6 +11,7 @@
  *  · 일반 수정(edit · settings)은 **스칼라 칸과 문자열 배열만**, 이름은 영문 · 숫자 · 밑줄만이다(중첩 객체는 만들기 양식의 JSON 칸으로).
  *  · 제어 문자는 어느 칸에도 받지 않는다(헤더 · 로그 오염 — storage/registry.js 비밀번호 규칙과 같은 판단).
  */
+import crypto from 'node:crypto';
 import { menuByKey, tabOf, actionOf } from './menu.js';
 
 export const LIMITS = Object.freeze({
@@ -85,6 +86,13 @@ export function fieldValue(f, raw) {
       const n = typeof raw === 'number' ? raw : (typeof raw === 'string' && /^-?\d{1,16}$/.test(raw.trim()) ? Number(raw.trim()) : NaN);
       if (!Number.isSafeInteger(n) || n < 0) bad(`'${f.l}' 은 0 이상의 정수여야 합니다.`, f.k);
       return n;
+    }
+    case 'octal': {
+      // v3.114.0(사용자 결정 '8진수로 받기'): 권한 마스크는 관리자가 아는 8진수('0700')로 받아 OneFS API 가 받는 정수(448)로 보낸다.
+      //   숫자형(448)은 10진 · 8진 어느 쪽인지 모호하므로 받지 않는다(글자만).
+      const s = typeof raw === 'string' ? raw.trim() : '';
+      if (!/^0?[0-7]{1,4}$/.test(s)) bad(`'${f.l}' 은 8진수(예: 0700)로 입력하세요.`, f.k);
+      return parseInt(s, 8);
     }
     case 'bool': {
       if (raw === true || raw === false) return raw;
@@ -236,6 +244,12 @@ export function planChange(menuKey, actionKey, input = {}) {
   }
   if (a.kind === 'edit' || a.kind === 'settings') {
     const ch = cleanChanges(input.changes);
+    // 사용자 결정 '권한 칸 모두 8진수': 카탈로그가 8진수로 적은 칸은 0 ~ 0o7777 정수만(화면이 '0644' 를 420 으로 바꿔 보낸다 — 글자 · 범위 밖은 잘못 바꾼 값)
+    for (const k of Array.isArray(a.octal) ? a.octal : []) {
+      if (!Object.prototype.hasOwnProperty.call(ch, k)) continue;
+      const v = ch[k];
+      if (!Number.isInteger(v) || v < 0 || v > 0o7777) bad(`'${k}' 은 0 ~ 7777(8진수) 범위의 권한 값이어야 합니다.`, k);
+    }
     changedKeys = Object.keys(ch);
     body = ch;
   }
@@ -250,6 +264,31 @@ export function planChange(menuKey, actionKey, input = {}) {
     menu: menu.key, action: a.key, label: a.label, kind: a.kind, risk: a.risk === 'danger' ? 'danger' : 'normal',
     method: a.method, path, body: a.method === 'GET' ? null : body, headers: a.headers ? { ...a.headers } : null, secretKeys, changedKeys,
   };
+}
+
+/** 키를 정렬한 JSON(판이 달라도 같은 내용이면 같은 글자). */
+function stableJson(v) {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(',')}}`;
+  return JSON.stringify(v ?? null);
+}
+/**
+ * v3.114.0(반증 14 — 중앙 · 엣지 판 차이): 요청 지문 — 방법 · 경로 · 본문(비밀 칸은 값 대신 표식). 중앙이 작업에 실어 보내고,
+ * 엣지는 자기 카탈로그로 다시 조립한 요청의 지문과 대조해 다르면 장비에 보내지 않는다(미리 보기에 보인 칸을 옛 엣지가 조용히 버리지 않게).
+ * 비밀 값은 지문에 들어가지 않는다.
+ */
+export function planFingerprint(plan) {
+  const body = plan?.body && typeof plan.body === 'object' ? JSON.parse(JSON.stringify(plan.body)) : (plan?.body ?? null);
+  if (body && typeof body === 'object') for (const k of plan.secretKeys || []) if (k in body) body[k] = '(secret)';
+  return crypto.createHash('sha256').update(stableJson({ m: plan?.method || '', p: plan?.path || '', b: body })).digest('hex');
+}
+
+/** 요청 경로에 실린 액세스 존(없으면 null) — 데모 합성이 화면 값(b.zone) 대신 실제로 나갈 존을 쓰게(반증 1). */
+export function planZone(plan) {
+  const q = String(plan?.path || '').split('?')[1] || '';
+  const m = /(?:^|&)zone=([^&]+)/.exec(q);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]); } catch { return null; }
 }
 
 /** 감사 · 로그용 한 줄(비밀 · 본문 값 없이 — 경로의 쿼리도 존만 남긴다). */
