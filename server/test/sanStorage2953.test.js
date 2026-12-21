@@ -145,9 +145,11 @@ test('④ 실제 라우트 — baseline · growth · 알림 · 보고서 · ⑤ 
     { d: devA.id, p: 1, ts: now, name: nm('FA-1D', 4), wwn: '50:00:09:73:00:00:29:01', speed: '32G', type: 'F' }, { d: devB.id, p: 1, ts: now, name: nm('FA-1D', 5), wwn: '50:00:09:73:00:00:29:02', speed: '32G', type: 'F' },
     { d: devA.id, p: 2, ts: now, name: nm('FA-2D', 4), wwn: '50:00:09:73:00:00:29:03', speed: '32G', type: 'F' }, { d: devB.id, p: 2, ts: now, name: nm('FA-2D', 5), wwn: '50:00:09:73:00:00:29:04', speed: '32G', type: 'F' },
   ];
-  // 5주 1시간 표본(기준선 4주 + 창) · 최근 1시간 1분 — 월요일 09시 칸은 3배(기준선이 그 칸을 '평소' 로 배운다)
+  // 5주 1시간 표본(기준선 4주 + 창) · 최근 1시간 1분 — 12시간 전 칸(요일 · 시)은 매주 3배(기준선이 그 칸을 '평소' 로 배운다 · 창 24시간 안에서 늘 비교된다)
+  //   2026-12-21: 3배 칸을 '월요일 09시' 로 박아 두면 지금이 월요일 09시(포탈 시각)인 한 시간 동안 최근 1분 표본(1배)이 그 칸에 들어 '다른 칸' 2 로 실패했다 — 지금 · 한 시간 전 칸과 겹치지 않는 칸으로
   const rows = [];
-  for (let k = 5 * 7 * 24; k >= 1; k--) { const ts = now - k * HOUR; const c = B.cellOf(ts); const mult = c.day === 0 && c.hour === 9 ? 3 : 1; for (const m of meta) rows.push({ d: m.d, ts, p: m.p, b: 100e6 * mult }); }
+  const hot = B.cellOf(now - 12 * HOUR);
+  for (let k = 5 * 7 * 24; k >= 1; k--) { const ts = now - k * HOUR; const c = B.cellOf(ts); const mult = c.idx === hot.idx ? 3 : 1; for (const m of meta) rows.push({ d: m.d, ts, p: m.p, b: 100e6 * mult }); }
   for (let k = 60; k >= 0; k--) for (const m of meta) rows.push({ d: m.d, ts: now - k * MIN, p: m.p, b: 100e6 });
   await importSamples(rows, meta, 90);
   invalidatePerfQueries();
