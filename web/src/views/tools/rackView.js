@@ -102,7 +102,10 @@ export function noteAfterXlsxStart(note, job) {
 /**
  * 판 목록 창의 '되돌리기' 한 번 — 창의 restore 몸통을 통째로 여기서(29회차 R29W-1 — 재현: 충돌 뒤 고른 판의 미리 보기를 다시 읽는 줄(점검 C14)을 지워도
  *   시험이 모두 통과했고, Chromium 에서는 목록에 새 판이 보이는데 미리 보기는 낡은 채로 다시 확인을 누를 수 있었다). 창은 setter 만 넘기고 시험은 창과 같은 순서의 모형으로 본다.
- *   성공: 목록 다시 읽기 → 고른 판 풀기 → 부모 알림. 실패: 사유 글 + 부모 알림(되돌리는 중 창을 닫았어도 보이게 — 2회차 반증 B-4).
+ *   성공: 부모 알림(부모가 본문을 다시 읽는다) → 목록 다시 읽기 → 고른 판 풀기. 실패: 사유 글 + 부모 알림(되돌리는 중 창을 닫았어도 보이게 — 2회차 반증 B-4).
+ *   62회차 R62W-2(W 재현 · Chromium — 61회차 저장 잠금이 드러냄): 성공 갈래만 목록 다시 읽기 **뒤에** 부모에 알려, 판 목록 GET 이 붙잡히면 부모의 전산실 다시 읽기가
+ *   나가지 않은 채 저장 잠금(`roomRevDoubt` ③ — 복원 성공 `done` > 화면 `readAt`)이 약 61초 '다시 불러오는 중' 이었다(전산실 GET 0건). 본문을 바꿨을 수 있는 갈래는
+ *   모두 부모 알림을 목록 다시 읽기 앞에 둔다(충돌 · 결과 모름 갈래의 `onFailed` 와 같은 순서 — 잠금의 끝은 화면 자료가 정하고, 그 자료를 부르는 길이 다른 읽기를 기다리지 않게).
  *   충돌(versionConflict): 목록 다시 읽기 → 확인 끄기 → 고른 판의 미리 보기 다시 읽기 → 목록을 받았으면 그렇게 밝힌다(restoreConflictText).
  *   던짐 — 판정은 `writeThrowOutcome` 하나(59회차 R59W-1 — 전산실 쓰기 · 쓰기 추적표와 같은 것):
  *     서버 거절(4xx · 쓰기 전에 멈췄다고 코드로 밝힌 503 — `postJson` 은 409 밖 실패 상태를 던진다): 사유 글 + 부모 알림(결과 모름 표시 없음) · 되돌린 것이 없으니 다시 읽지 않는다.
@@ -130,9 +133,9 @@ export async function versionRestoreRun({ corpId, versionId, latestId, types }, 
       if (fresh) setMsg(restoreConflictText(r.why));
       return 'conflict';
     }
+    onRestored(`판 #${r.restoredFrom} 상태로 되돌렸습니다(되돌린 결과는 새 판 #${r.latestId} — 다시 되돌릴 수 있습니다).`, corpId);   // 62회차 R62W-2 — 목록 다시 읽기 앞에서
     await reload();
     clearPick();
-    onRestored(`판 #${r.restoredFrom} 상태로 되돌렸습니다(되돌린 결과는 새 판 #${r.latestId} — 다시 되돌릴 수 있습니다).`, corpId);
     return 'ok';
   } catch (e) {
     const why = failReasonText(e, '되돌리지 못했습니다.');

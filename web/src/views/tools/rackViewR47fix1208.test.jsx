@@ -56,12 +56,15 @@ describe('R47W-1: 판 되돌리기도 쓰기 추적표를 지난다 — 되돌�
     reply.open({ ok: true, restoredFrom: 7, latestId: 10 });
     await tick();
     expect(w.st().inflight).toEqual([]);
-    expect(s.restored).toEqual([]);   // 아직 판 목록을 다시 읽는 중 — 부모는 아직 전산실을 다시 부르지 않았다
-    expect(editOpenBlocked(view, w.st())).toBe(true);   // 응답 뒤 다시 불러오기 전(W 재현 ①)
+    // 62회차 R62W-2: 부모는 판 목록을 다시 읽기 **전에** 알림을 받아 전산실을 다시 부른다(예전엔 목록 GET 이 걸리면 부모가 부르지도 않아 잠금이 약 61초 갔다)
+    expect(s.restored).toEqual(['seoul']);
+    expect(s.busy).toBe(true);   // 창은 아직 판 목록을 다시 읽는 중
+    expect(editOpenBlocked(view, w.st())).toBe(true);   // 응답 뒤 다시 불러오기 응답 전 — 화면은 아직 옛 자료(W 재현 ①)
+    view = { ...room('r1', 'seoul', reloadReadAt), racks: [{ id: 'k1', role: 'P' }] };
+    expect(editOpenBlocked(view, w.st())).toBe(false);   // 판 목록이 아직 오지 않아도 부모의 다시 불러오기가 오면 풀린다
     listGate.open(); await run;
     expect(s.restored).toEqual(['seoul']);
-    expect(editOpenBlocked(view, w.st())).toBe(true);   // 다시 불러오기 응답 전 — 화면은 아직 옛 자료
-    view = { ...room('r1', 'seoul', reloadReadAt), racks: [{ id: 'k1', role: 'P' }] };
+    expect(s.busy).toBe(false);
     expect(editOpenBlocked(view, w.st())).toBe(false);
     expect(editOpenBlocked(other, w.st())).toBe(false);
   });
