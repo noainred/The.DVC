@@ -6,11 +6,13 @@ import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { fmtTs } from './pwText.js';
-import { ActMsg, Badge, Kpi, Note, boxStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Kpi, Note, StaleNote, boxStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
 const CLS_TONE = { 'root-direct': 'green', 'admin-escalate': 'green', 'custom-escalate': 'green', 'win-admin': 'green', 'no-escalation': 'amber', 'win-not-admin': 'amber', 'no-login': 'red', unknown: 'gray' };
 const yn = (v) => (v == null ? '모름' : v ? '예' : '아니오');
+// 도메인 가입 — 서버가 예/아니오(boolean)로 준다. 못 읽은 값(null)은 적지 않는다('아니오' 로 단정하지 않는다). 옛 기록의 글자 값은 그대로 보인다.
+const domainText = (d) => (d === true ? ' · 도메인 가입: 예' : d === false ? ' · 도메인 가입: 아니오' : typeof d === 'string' && d ? ` · 도메인 ${d}` : '');
 
 export default function PwSurvey({ status, go }) {
   const labels = status.labels;
@@ -48,6 +50,7 @@ export default function PwSurvey({ status, go }) {
   const count = (k) => rows.filter((r) => r.cls === k).length;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <StaleNote error={err} />
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
         <Kpi label="조사한 서버" value={rows.length.toLocaleString()} onClick={() => setCls('')} on={!cls} />
         {Object.entries(labels.survey).filter(([k]) => count(k) > 0).map(([k, label]) => (
@@ -74,7 +77,7 @@ export default function PwSurvey({ status, go }) {
                 <td style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}</td>
                 <td><Badge tone={CLS_TONE[r.cls] || 'gray'}>{r.clsLabel || r.cls}</Badge></td>
                 <td>{r.account || '—'}</td>
-                <td>{r.family === 'windows' ? `관리자: ${yn(r.isAdmin)}${r.isDc ? ' · 도메인 컨트롤러' : ''}${r.domain ? ` · 도메인 ${r.domain}` : ''}` : (r.escalationLabel || '—')}</td>
+                <td>{r.family === 'windows' ? `관리자: ${yn(r.isAdmin)}${r.isDc ? ' · 도메인 컨트롤러' : ''}${domainText(r.domain)}` : (r.escalationLabel || '—')}</td>
                 <td style={{ overflowWrap: 'anywhere' }}>{(r.change || []).join(', ') || '—'}</td>
                 <td style={{ overflowWrap: 'anywhere' }}>{(r.skipped || []).map((x) => (typeof x === 'string' ? x : (x.why ? `${x.account}(${x.why})` : x.account))).join(', ') || '—'}</td>
                 <td style={{ overflowWrap: 'anywhere', maxWidth: 240 }}>{r.reasonText || '—'}</td>

@@ -4,8 +4,8 @@ import Select from '../../../components/Select.jsx';
 import { fetchJson } from '../../../api.js';
 import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
-import { findFolder, fmtTs, folderCounts, folderRows, folderTree, rowStatus } from './pwText.js';
-import { Badge, Note, boxStyle, rowStyle } from './pwCommon.jsx';
+import { findFolder, fmtTs, folderCounts, folderRows, folderTree, reasonLabel, rowStatus } from './pwText.js';
+import { Badge, Note, StaleNote, boxStyle, rowStyle } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
 
@@ -59,6 +59,7 @@ export default function PwFolder({ status, onNew }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <StaleNote error={err} />
       <div style={{ ...rowStyle, justifyContent: 'space-between' }}>
         <label className="muted" style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}>법인(vCenter)
           <Select className="input" value={curVc} onChange={(e) => { setVc(e.target.value); setSel(''); setOpen(new Set([''])); }} style={{ maxWidth: '100%', minWidth: 0 }}>
@@ -87,7 +88,7 @@ export default function PwFolder({ status, onNew }) {
                   <tr key={r.key}>
                     <td style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td>{r.ip || '—'}</td><td>{labels.kind[r.kind] || r.kind}</td>
                     <td>{r.channel === 'none' ? <span title={r.noChannelText} style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : '켜짐 · 동작'}</td>
-                    <td data-sort={st.k}><Badge tone={st.tone} title={r.op?.reason ? (labels.reason[r.op.reason] || r.op.reason) : ''}>{st.label}</Badge></td>
+                    <td data-sort={st.k}><Badge tone={st.tone} title={reasonLabel(labels.reason, r.op?.reason)}>{st.label}</Badge></td>
                     <td style={{ overflowWrap: 'anywhere' }}>{r.op?.campaign || r.ledger?.campaign || '—'}</td>
                     <td data-sort={r.ledger?.changedAt ?? ''}>{fmtTs(r.ledger?.changedAt)}</td>
                     <td style={{ overflowWrap: 'anywhere' }}>{r.vmFolder || '—'}</td>

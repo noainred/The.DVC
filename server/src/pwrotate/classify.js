@@ -52,6 +52,7 @@ export const REASONS = Object.freeze({
   laps: 'LAPS 가 값을 다시 덮어쓰는 서버',
   'in-other-op': '다른 회차가 잡고 있음',
   'duplicate-address': '같은 주소로 먼저 등록된 서버가 있음 — 그 서버 쪽에서 바꿉니다',
+  'idrac-plain-http': 'iDRAC 주소가 http:// 로 등록돼 있습니다 — 평문으로는 보내지 않습니다',   // v3.116 점검 C2 — 웹 `REASON_EXTRA` · `views.js VIEW_REASONS` 와 같은 문구
   'not-surveyed': '사전 점검 결과가 없음',
   'unknown-local': '로컬 계정 여부를 읽지 못함',
   'unknown-dc': '도메인 컨트롤러 여부를 읽지 못함',
@@ -73,6 +74,7 @@ export const REASONS = Object.freeze({
   'nologin-hash': '로그인할 수 없는 계정(nologin 셸) — 로그인 대신 새 값의 해시가 shadow 와 같은 것으로 확인',
   'nologin-changed': '로그인할 수 없는 계정(nologin 셸) — 값은 확인하지 못함 · 변경 명령 성공과 shadow 해시가 바뀐 것으로 판정',
   'verify-reject': '새 값으로 인증 거부',
+  'verify-unknown': '새 값을 확인하지 못함(맞는지 거부인지 가리지 못함) — 검증을 다시 돌리세요',   // v3.116 점검 C3: 예전에는 '접속 실패' 로 찍혔다
   'old-unknown': '이전 값을 몰라 되돌릴 수 없음',
   'plan-missing': '변경 예정 값을 읽지 못함',
   window: '허용 시간 창 밖',
@@ -117,12 +119,12 @@ export function discoveryState({ rejects = 0, last = '' } = {}) {
 
 /* ── 서버 종류 ─────────────────────────────────────────────────────────── */
 
-/** vCenter 게스트 OS 이름 → 'windows' | 'linux' | null(모름 — Linux 로 넘겨짚지 않는다). */
+/** vCenter 게스트 OS 이름 → 'windows' | 'linux' | null(모름 — Linux 로 넘겨짚지 않는다). ‘Oracle Linux’ 는 linux 글자로 잡힌다 — 'oracle' 만으로는 Oracle Solaris 가 Linux 가 된다(v3.116). */
 export function osFamilyOf(guestOS) {
   const s = String(guestOS || '').trim();
   if (!s || /^unknown$/i.test(s) || /^other\b/i.test(s) && !/linux/i.test(s)) return null;
   if (/windows|microsoft/i.test(s)) return 'windows';
-  if (/linux|red ?hat|rhel|centos|rocky|alma|oracle|ubuntu|debian|suse|sles|fedora|photon|amazon|kylin|asianux|coreos/i.test(s)) return 'linux';
+  if (/linux|red ?hat|rhel|centos|rocky|alma|ubuntu|debian|suse|sles|fedora|photon|amazon|kylin|asianux|coreos/i.test(s)) return 'linux';
   return null;
 }
 

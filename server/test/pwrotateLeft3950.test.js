@@ -127,6 +127,7 @@ test('게스트 공용 계정 — 검증 직후 VM 전용 항목 만들기: Wind
   G.saveGpuGuestSettings({ vcenters: { vcW: { winUsername: 'Administrator', winPassword: 'Old#W' } } });
   r = await C.syncStored(win, 'Administrator', 'New#W');
   assert.deepEqual(r.updated, ['gpu-guest']);
+  C.flushGuestCopies();   // v3.116(B1): 자기 설정도 모아서 쓴다 — 비운 뒤에 파일에 있다
   assert.equal(G.loadGpuGuestSettings().vcenters.vcW.vms['vcW:vm-1'].password, 'New#W');
 });
 
