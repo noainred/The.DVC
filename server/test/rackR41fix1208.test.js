@@ -43,8 +43,16 @@ setDataSource('live');
 dc.addDatacenter({ id: 'kr', name: 'KR' }); dc.setVcenterDatacenter('vc-a', 'kr');
 registry.importServers([
   { id: 's-a', name: 'srv-a', host: 'https://idrac-r41a.mgmt.example', username: 'root', password: 'x', serviceTag: 'SVR41A1', vcenterId: 'vc-a' },
-  { id: 's-b', name: 'srv-b', host: 'https://idrac-r41b.mgmt.example?x', username: 'root', password: 'x', serviceTag: '', vcenterId: 'vc-a' },
+  { id: 's-b', name: 'srv-b', host: 'https://idrac-r41b.mgmt.example', username: 'root', password: 'x', serviceTag: '', vcenterId: 'vc-a' },
 ]);
+// 66회차 R66S-1: 등록부가 '?' · '#' 든 주소를 거절한다 — 옛 판이 저장한 'URL 꼴 host' 는 남아 있으므로 파일에 직접 넣는다(재료 · 기록 관리는 그 값을 그대로 다룬다)
+const putLegacyHosts = (map) => {
+  const file = path.join(tmp, 'idrac.json'); const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const s of j.servers) if (map[s.id]) s.host = map[s.id];
+  fs.writeFileSync(file, JSON.stringify(j)); const t = new Date(Date.now() + 5000); fs.utimesSync(file, t, t);
+  for (const [id, h] of Object.entries(map)) assert.equal(registry.loadRegistry().find((s) => s.id === id)?.host, h, `옛 저장값 ${id}`);
+};
+putLegacyHosts({ 's-b': 'https://idrac-r41b.mgmt.example?x' });
 invCache.setInventory('s-b', { system: { serviceTag: 'INVR41B', model: 'R650', hostName: 'h-b' }, collectedAt: Date.now() });
 const passes = () => { const p = M._materialPassesForTest(); return p; };
 const delta = (a, b) => ({ sync: b.sync - a.sync, async: b.async - a.async });
@@ -117,8 +125,9 @@ test('R41L-1 ③ 기록 관리는 흡수가 모은 재료를 그대로 — 재�
 test('R41L-1 ④ 기록 지우기 차례는 지금 값을 조각으로 모은다(한 덩어리 0) · 지금 값은 여전히 건너뛴다', async () => {
   registry.importServers([
     { id: 's-a', name: 'srv-a', host: 'https://idrac-r41a.mgmt.example', username: 'root', password: 'x', serviceTag: 'SVR41A1', vcenterId: 'vc-a' },
-    { id: 's-b', name: 'srv-b', host: 'https://idrac-r41b.mgmt.example?x', username: 'root', password: 'x', serviceTag: '', vcenterId: 'vc-a' },
+    { id: 's-b', name: 'srv-b', host: 'https://idrac-r41b.mgmt.example', username: 'root', password: 'x', serviceTag: '', vcenterId: 'vc-a' },
   ], 'replace');
+  putLegacyHosts({ 's-b': 'https://idrac-r41b.mgmt.example?x' });
   invCache.setInventory('s-b', { system: { serviceTag: 'INVR41B', model: 'R650', hostName: 'h-b' }, collectedAt: Date.now() });   // 앞 시험이 등록부에서 뺄 때 인벤토리도 비었다
   await call('GET /tools/rack/mask-seen', { user: ADMIN });
   const p0 = passes();

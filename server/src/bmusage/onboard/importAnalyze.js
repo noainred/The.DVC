@@ -19,6 +19,7 @@ import { cellLooksSecret } from './keyParse.js';
 import { NAME_RE } from './keyStore.js';
 import { addrKey, bindDecision, bindOfWrite, entryTokens } from './bindRule.js';
 import { keyWriteIssue, featureLabels, accountCorpOk } from './placement.js';
+import { canonIdracHost, savedCarryKey } from '../../idrac/hostForm.js';   // 66회차 R66W-2: iDRAC 주소 꼴 하나(순수 모듈)
 
 const t = (v) => String(v ?? '').trim();
 const lc = (v) => t(v).toLowerCase();
@@ -110,6 +111,13 @@ const listOf = (v) => t(v).split(/[;,\n]/).map((x) => x.trim()).filter(Boolean);
 /** 끝 '/' 들을 선형으로 뗀다(감사 L-10 — 앵커 끝 무제한 반복 정규식 금지). */
 const trimSlashes = (x) => { let e = x.length; while (e > 0 && x.charCodeAt(e - 1) === 47) e -= 1; return x.slice(0, e); };
 const hostKeyOf = (h) => trimSlashes(lc(h).slice(0, 300).replace(/^[a-z][a-z0-9+.-]*:\/\//, '')).replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+/**
+ * iDRAC 주소 키 — 등록부가 저장하는 꼴(`idrac/hostForm.js canonIdracHost` — 등록 · 연결 시험과 같은 함수)에서 만든다.
+ *   66회차 R66W-2(W 재현 · 65회차가 만든 어긋남): `hostKeyOf` 만 쓰면 'https:\\x' · 'Https:/x' · 'https:///x' 가 이미 등록된 'https://x' 와 다른 주소로 보여
+ *   '신규' 가 되고 적용하면 같은 host 항목이 둘 생겼다(파일 안 중복 · 묶음 판정도 같은 어긋남). 거절되는 꼴도 그 꼴의 키(입력 판정 `idracIssue` 가 따로 거절한다).
+ *   길이는 등록부 상한(2,048)으로 먼저 자른다(`testHostKey` 와 같다).
+ */
+const idracKeyOf = (h) => hostKeyOf(canonIdracHost(t(h).slice(0, 2048)).host);
 
 /**
  * @param {object[]} rows  parseOnboardFile 의 rows
@@ -153,7 +161,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
   const idrByTag = new Map(); const idrByHost = new Map(); const idrByName = new Map();
   for (const e of idr) {
     if (t(e.serviceTag)) idrByTag.set(lc(e.serviceTag), e);
-    if (t(e.host)) idrByHost.set(hostKeyOf(e.host), e);
+    if (t(e.host)) idrByHost.set(idracKeyOf(e.host), e);
     if (t(e.name)) idrByName.set(lc(e.name), e);
   }
   const osByHost = new Map(); const osByName = new Map();
@@ -212,7 +220,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     const tag = t(c.service_tag);
     const dupOf = (map, k, code) => { if (!k) return false; const prev = map.get(k); if (prev) { reject(code, `(${prev}행)`); return true; } map.set(k, row.line); return false; };
     const osPort = t(c.os_port) ? Number(c.os_port) : 22;
-    if (dupOf(seen.name, lc(name), 'dup-name') || dupOf(seen.tag, lc(tag), 'dup-tag') || dupOf(seen.idrac, idracHost ? hostKeyOf(idracHost) : '', 'dup-idrac')
+    if (dupOf(seen.name, lc(name), 'dup-name') || dupOf(seen.tag, lc(tag), 'dup-tag') || dupOf(seen.idrac, idracHost ? idracKeyOf(idracHost) : '', 'dup-idrac')
       || dupOf(seen.os, osHost ? `${hostKeyOf(osHost)}:${osPort}` : '', 'dup-os')) { done(); continue; }
     // ④ 수집 경로
     let via = lc(c.collect_via);
@@ -245,7 +253,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     //   반증 F16: iDRAC 은 **id 충돌**도 기존 항목이다(새 행 id = service_tag 또는 name — 그 값이 남의 항목 id 면 merge 가 덮어쓴다).
     let hidden = false;
     const vis = (e) => { if (!e) return null; if (hiddenEx(t(e.vcenterId))) { hidden = true; return null; } return e; };
-    const idrCands = [tag && idrByTag.get(lc(tag)), idracHost && idrByHost.get(hostKeyOf(idracHost)), idrByName.get(lc(name)), idracHost && idrById.get(tag || name)].map(vis).filter(Boolean);
+    const idrCands = [tag && idrByTag.get(lc(tag)), idracHost && idrByHost.get(idracKeyOf(idracHost)), idrByName.get(lc(name)), idracHost && idrById.get(tag || name)].map(vis).filter(Boolean);
     if (idrCands.some((e) => e.id !== idrCands[0].id)) { reject('existing-conflict', '(iDRAC 등록부)'); done(); continue; }
     const exIdr = idrCands[0] || null;
     const osCands = [osHost && osByHost.get(`${hostKeyOf(osHost)}:${osPort}`), osByName.get(lc(name))].map(vis).filter(Boolean);
@@ -541,9 +549,13 @@ function bindNameDecision(o) {
   }
   let idrBinds = false;
   if (idracHost) {
+    // 66회차 R66W-2: 중앙 등록부 항목 — 지금 주소는 **저장값의 키** · 새 주소는 등록이 저장할 꼴의 키(`idracKeyOf` — 'https:\\x' 는 'https://x' 와 같은 주소).
+    //   바른 꼴로 저장된 값(65회차 뒤 등록)은 두 키가 같다 · 옛 판이 깨진 꼴로 저장한 항목('https://HTTPS://x' — 지금 접속처 'https')을 고치면 접속처가 실제로 바뀌므로 묶음(본인 OTP).
+    //   66회차 R66W-3: 저장값의 키는 `savedCarryKey`(등록 저장 · 연결 시험과 같은 함수) — 겉모양만 다른 옛 저장값(경로 역빗금)은 지금 꼴이라 묶지 않는다.
+    //   엣지 배포 행은 사람이 적은 원문이고 엣지가 저장한 꼴은 엣지 판에 달렸다 — 예전처럼 원문 키끼리(꼴만 달라도 묶음 · 엄격한 쪽).
     const ex = remote ? (exEdge && t(exEdge.idracHost) ? { addr: hostKeyOf(exEdge.idracHost), cred: lc(exEdge.idracCred) } : null)
-      : (exIdr ? { addr: hostKeyOf(exIdr.host), cred: lc(idrCopyName(exIdr.id)) } : null);
-    idrBinds = bindDecision(ex, { addr: hostKeyOf(idracHost), cred: usesIdracAcc ? lc(idracCredRaw) : (idracCredRaw ? '' : undefined) }).binds;
+      : (exIdr ? { addr: hostKeyOf(savedCarryKey(exIdr.host)), cred: lc(idrCopyName(exIdr.id)) } : null);
+    idrBinds = bindDecision(ex, { addr: remote ? hostKeyOf(idracHost) : idracKeyOf(idracHost), cred: usesIdracAcc ? lc(idracCredRaw) : (idracCredRaw ? '' : undefined) }).binds;
   }
   return osBinds || idrBinds;
 }

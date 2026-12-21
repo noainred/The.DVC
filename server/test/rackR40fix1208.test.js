@@ -95,7 +95,7 @@ test('무작위 대조 — 등록부가 받는 어떤 주소든 수집이 붙는
   let seed = 0x9e3779b1;
   const rnd = (n) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed % n; };
   const pick = (a) => a[rnd(a.length)];
-  let checked = 0; let ipv4 = 0; let material = 0;
+  let checked = 0; let ipv4 = 0; let material = 0; let nestedPlaceholder = 0;
   for (let i = 0; i < 20000; i += 1) {
     let host = pick(pre);
     const labels = 1 + rnd(4);
@@ -119,10 +119,14 @@ test('무작위 대조 — 등록부가 받는 어떤 주소든 수집이 붙는
     if (mh) {
       material += 1;
       const mv = AM.hostVariants(mh).map((v) => v.toLowerCase());
+      // 66회차 R66S-1: 스킴 흉내가 겹친 옛 값('https://http@s://x' — URL 이름 's')은 재료에 안쪽 이름을 더한다. 수집 이름이 자리표시(그 이름만 넣으면 재료가 아님)면
+      //   그 값의 재료는 예전에도 비었다 — 그때만 건너뛰고 센다(자리표시 판정은 재료 함수 자신으로)
+      if (registry.canonIdracHost(h).nested >= 2 && !M._hostOfServerForTest({ id: 'x', host: want })) { nestedPlaceholder += 1; continue; }
       assert.ok(mv.includes(want), `랙 재료 ${JSON.stringify(mh)} → ‘${want}’ 가 ${JSON.stringify(mv)} 에 없다`);
     }
   }
   assert.ok(checked > 5000 && material > 4000 && ipv4 > 10, `대조 수가 너무 적다: ${checked} · 재료 ${material} · IPv4 ${ipv4}`);
+  assert.ok(nestedPlaceholder < 50, `건너뛴 겹친 스킴 자리표시 ${nestedPlaceholder}`);
 });
 
 let roomId; let rackId; let rev = 0;
@@ -131,11 +135,18 @@ const op = (body, user = ADMIN) => call('POST /tools/rack/op', { user, body });
 test('준비 — 빈 포트 · ? · # 등록 주소 · 대조(정상 등록)', async () => {
   for (const s of [
     { id: 's-k1', name: 'idrac-k1.mgmt.example', host: 'idrac-k1.mgmt.example:', serviceTag: 'TGK0001' },
-    { id: 's-k2', name: 'srv-k2', host: 'https://idrac-k2.mgmt.example?x', serviceTag: 'TGK0002' },
-    { id: 's-k3', name: 'srv-k3', host: 'https://IDRAC-K3.Mgmt.Example#frag', serviceTag: 'TGK0003' },
+    { id: 's-k2', name: 'srv-k2', host: 'https://idrac-k2.mgmt.example', serviceTag: 'TGK0002' },
+    { id: 's-k3', name: 'srv-k3', host: 'https://IDRAC-K3.Mgmt.Example', serviceTag: 'TGK0003' },
     { id: 's-k9', name: 'srv-k9', host: 'idrac-k9.mgmt.example', serviceTag: 'TGK0009' },
   ]) assert.equal(registry.addServer({ ...s, username: 'root', password: 'x', vcenterId: 'vc-a' }).ok, true, s.id);
   assert.equal(registry.listRegistry().find((s) => s.id === 's-k1').host, 'https://idrac-k1.mgmt.example:', '등록부가 저장하는 꼴(재현 전제)');
+  // 66회차 R66S-1: 등록부가 이제 '?' · '#' 든 주소를 거절한다(수집이 뒤에 Redfish 경로를 잇는다 — 한 번도 수집되지 않는 값) — 옛 판이 저장한 값은 남으므로 파일에 직접
+  for (const h of ['https://idrac-k2.mgmt.example?x', 'https://IDRAC-K3.Mgmt.Example#frag']) assert.equal(registry.addServer({ id: 's-kq', name: 'q', host: h, username: 'root', password: 'x', vcenterId: 'vc-a' }).ok, false, h);
+  const file = path.join(tmp, 'idrac.json'); const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const OLD = { 's-k2': 'https://idrac-k2.mgmt.example?x', 's-k3': 'https://IDRAC-K3.Mgmt.Example#frag' };
+  for (const s of j.servers) if (OLD[s.id]) s.host = OLD[s.id];
+  fs.writeFileSync(file, JSON.stringify(j)); const t = new Date(Date.now() + 5000); fs.utimesSync(file, t, t);
+  for (const [id, h] of Object.entries(OLD)) assert.equal(registry.listRegistry().find((s) => s.id === id)?.host, h, `옛 저장값 ${id}`);
   const site = await op({ op: 'site.add', corpId: 'kr', name: 'DC idrac-k2.mgmt.example' });
   assert.equal(site.statusCode, 200, JSON.stringify(site.body));
   const room = await op({ op: 'room.add', siteId: site.body.id, name: 'Room idrac-k1.mgmt.example' });

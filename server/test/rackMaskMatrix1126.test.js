@@ -42,7 +42,7 @@ registry.importServers([
   { id: 's-half', name: 'srv-half', host: 'idrac-f1.mgmt.example｡', username: 'root', password: 'x', serviceTag: 'SVF0001', vcenterId: 'vc-a' },
   // 40회차 R40S-1: 빈 포트 · '?' · 스킴 뒤 '/' 가 더 붙은 등록 — URL 이 'idrac-g1.mgmt.example' 등으로 읽어 같은 장비에 붙는다
   { id: 's-colon', name: 'srv-colon', host: 'idrac-g1.mgmt.example:', username: 'root', password: 'x', serviceTag: 'SVG0001', vcenterId: 'vc-a' },
-  { id: 's-query', name: 'srv-query', host: 'https://IDRAC-H1.Mgmt.Example?x', username: 'root', password: 'x', serviceTag: 'SVH0001', vcenterId: 'vc-a' },
+  { id: 's-query', name: 'srv-query', host: 'https://IDRAC-H1.Mgmt.Example', username: 'root', password: 'x', serviceTag: 'SVH0001', vcenterId: 'vc-a' },   // '?x' 는 아래에서 옛 판 저장값으로
   { id: 's-slash', name: 'srv-slash', host: 'https:///idrac-l1.mgmt.example', username: 'root', password: 'x', serviceTag: 'SVL0001', vcenterId: 'vc-a' },
   // 40회차 R40L-1: 기호뿐인 host('—' — URL 은 'xn--8ug' 로 읽는다)는 주소가 아니다 — id 의 FQDN 이 재료(14회차 M14-2)
   { id: 'idrac-m1.mgmt.example', name: 'srv-dash', host: '—', username: 'root', password: 'x', serviceTag: 'SVM0001', vcenterId: 'vc-a' },
@@ -51,6 +51,13 @@ registry.importServers([
   { id: 's-esx', name: 'srv-esx', host: 'esx-07', username: 'root', password: 'x', serviceTag: 'None', vcenterId: 'vc-b' },
   { id: 's-bm9', name: 'srv-bm9', host: 'bm9x', username: 'root', password: 'x', serviceTag: 'Default string', vcenterId: 'vc-b' },
 ]);
+// 66회차 R66S-1: 등록부가 '?' · '#' 든 주소를 거절한다(수집이 뒤에 Redfish 경로를 잇는다) — 옛 판이 저장한 값은 남아 있으므로 파일에 직접 넣어 가림을 그대로 본다
+{
+  const file = path.join(tmp, 'idrac.json'); const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const s of j.servers) if (s.id === 's-query') s.host = 'https://IDRAC-H1.Mgmt.Example?x';
+  fs.writeFileSync(file, JSON.stringify(j)); const t = new Date(Date.now() + 5000); fs.utimesSync(file, t, t);
+  assert.equal(registry.loadRegistry().find((s) => s.id === 's-query')?.host, 'https://IDRAC-H1.Mgmt.Example?x', '옛 저장값 그대로');
+}
 // host 없이 올라온 원격 서버 — id 가 서비스 태그(주소 아님)
 remoteInv.setCollectorServers('edge-kr', 'kr', [{ id: 'EDG2222', name: 'edge-two', serviceTag: 'EDG2222', datacenterId: 'kr', vcenterId: 'vc-a' }]);
 const op = (body) => call('POST /tools/rack/op', { user: ADMIN, body });

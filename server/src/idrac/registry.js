@@ -27,7 +27,7 @@ import { clearSensorSeries } from './sensorStore.js';
 import { parseCsvRows } from '../util/csv.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
 import { logAudit } from '../audit.js'; // v2.770(점검 R5-E4-01): 스캔 교체로 지운 등록을 감사 로그에 남긴다
-import { trimTrailingSlashes } from '../util/trimSlashes.js'; // 155회차: 끝 '/' 제거는 선형으로(정규식 /\/+$/ 는 O(n²))
+import { canonIdracHost, savedCarryKey, savedHostMoves } from './hostForm.js'; // 66회차 R66W-2: 주소 꼴 하나(순수 모듈 — 끝 '/' 제거(155회차 선형)도 그쪽)
 
 // 삭제된 서버의 파생 캐시 정리 — 안 하면 인벤토리(디스크 영속)와 센서 시계열(메모리, 서버당
 // 최대 1440샘플×64센서)이 프로세스 수명 내내 남아 서버 등록/삭제 반복 시 무한 증식한다.
@@ -93,9 +93,14 @@ let _regCache = null; // { mtimeMs, size, servers }
  *   풀리는 때: 저장이 성공했을 때(saveRegistry) · 다시 나타난 파일을 정상으로 읽었을 때(사람이 보존본을 되돌린 경우).
  */
 const loadErr = makeLoadError({ label: 'iDRAC 등록부', file: FILE });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
-/** @returns {null|{at:number, reason:string}} 못 읽었으면 사유. 판정 비용: 파일이 있으면 loadRegistry 캐시, 없으면 설정 폴더 목록 1회. */
+/**
+ * @returns {null|{at:number, reason:string}} 못 읽었으면 사유. 판정 비용: 파일이 있으면 stat 1회(캐시가 맞으면 복제 없음), 없으면 설정 폴더 목록 1회.
+ * 66회차(45회차 관찰 ② — 20회차부터 '다음 점검 후보'): 예전에는 loadRegistry() 를 불러 등록부 전체를 structuredClone 하고 버렸다 —
+ *   랙 흡수(material.js fleetSourceGaps) · 랙 라우트가 loadRegistry 바로 뒤에 이것을 불러 한 동기 덩어리에서 등록부를 두 번 복제했다
+ *   (6만 대 실측: 이 함수 81~156ms · 흡수 한 덩어리 196~349ms → 복제 없는 읽기로 121~200ms). 판정에 필요한 것은 캐시 · 오류 상태 갱신뿐이다.
+ */
 export function registryLoadError() {
-  loadRegistry();
+  readRegistryShared();
   loadErr.checkCorruptOnly(FILE); // 오류가 이미 있거나 파일이 있으면 아무것도 하지 않는다
   return loadErr.get();
 }
@@ -113,7 +118,11 @@ export function isIdracPollTarget(s) {
 // 결정(78 남긴 것 ①): parse 실패(형식 · 복호 포함 — 예전 try 블록과 같은 범위)만 손상이다.
 const parseServers = (text) => { const parsed = JSON.parse(text); return openSecretsDeep(Array.isArray(parsed?.servers) ? parsed.servers : []); }; // 캐시는 평문 보관(v2.296) — 소비 코드 무변경
 const WHAT = 'iDRAC 등록부(idrac.json)';
-export function loadRegistry() {
+/**
+ * 66회차: 캐시 · 오류 상태를 갱신하고 **공유 배열**(캐시 그 자체)을 돌려준다 — 모듈 안 전용. 밖으로 내보내는 길은 loadRegistry(복제)뿐이다.
+ *   ⚠ 돌려받은 값을 고치거나 모듈 밖으로 넘기지 말 것(캐시가 바뀐다). 판정만 하는 registryLoadError · registryWriteRefusal 이 쓴다.
+ */
+function readRegistryShared() {
   // ⚠ 파일이 없을 때의 corruptOnlyReason 판정(설정 폴더 목록)은 여기서 하지 않는다 — loadRegistry 는 요청·폴러마다 불리고,
   //   iDRAC 등록이 없는 엣지는 파일이 없는 것이 정상이다. 판정은 registryLoadError() 가 한다(export 라우트가 부른다).
   let st = null;
@@ -121,20 +130,24 @@ export function loadRegistry() {
     if (e?.code === 'ENOENT') { _regCache = null; return []; }
     // 그 밖의 stat 실패(상위 폴더 권한 등)는 아래 읽기가 읽기 오류로 판정한다
   }
-  if (st && _regCache && !loadErr.readPending() && _regCache.mtimeMs === st.mtimeMs && _regCache.size === st.size) return structuredClone(_regCache.servers);
+  if (st && _regCache && !loadErr.readPending() && _regCache.mtimeMs === st.mtimeMs && _regCache.size === st.size) return _regCache.servers;
   // v2.322: 파싱 실패 시 손상본 보존(빈 목록 반환이 다음 저장으로 전 자격증명 소거 방지 — loadErr.read 가 preserveCorrupt) · v2.743(EDGE-01): 조용한 빈 목록 금지(export 503).
   // 결정(78 남긴 것 ①): 읽기 오류(EACCES · EIO · EISDIR)는 손상이 아니다 — 원본을 그대로 두고 · 캐시하지 않고(30초마다 다시 읽음) · 저장을 거절한다(saveRegistry).
   const r = loadErr.read(FILE, parseServers);
   if (r.kind === 'ok') {
     _regCache = st ? { mtimeMs: st.mtimeMs, size: st.size, servers: r.value } : null;
     loadErr.clear(); // v2.743(EDGE-01): 파일을 정상으로 읽었다(보존본을 되돌린 경우 포함)
-    return structuredClone(r.value);
+    return r.value;
   }
   _regCache = null;
   return [];
 }
-/** 결정(78 남긴 것 ①): 읽기 오류 중의 쓰기 거절(409) 또는 null — 로드를 먼저 한다. 손상(보존본)은 예전처럼 관리자 저장을 막지 않는다. */
-export function registryWriteRefusal() { loadRegistry(); return loadErr.writeRefusal(WHAT); }
+/** 등록 목록의 **복사본**(호출부가 자유롭게 고친 뒤 저장해도 캐시와 섞이지 않는다 — copy-on-read). */
+export function loadRegistry() {
+  return structuredClone(readRegistryShared());
+}
+/** 결정(78 남긴 것 ①): 읽기 오류 중의 쓰기 거절(409) 또는 null — 로드를 먼저 한다(66회차: 복제 없이). 손상(보존본)은 예전처럼 관리자 저장을 막지 않는다. */
+export function registryWriteRefusal() { readRegistryShared(); return loadErr.writeRefusal(WHAT); }
 
 function saveRegistry(list) {
   loadErr.assertWritable(WHAT); // 결정(78 남긴 것 ①): 마지막 방어선 — 어느 경로도 읽기 오류 중에 원본을 보존본도 없이 덮지 않는다(던진다)
@@ -172,34 +185,8 @@ export function matchKeys(entry) {
   return [...keys];
 }
 
-/**
- * 65회차 R65S-1(S 관찰 · 메인 재현 — 이 등록부가 생긴 때부터): 등록 · 연결 시험이 받는 iDRAC 주소의 꼴은 이 함수 하나로 정한다.
- *   예전 판은 스킴을 `/^https?:\/\//` 로(대소문자 · 역빗금 구분) 보아, 엑셀이 첫 글자를 대문자로 바꾼 CSV 'Https://idrac-01.example' · 'HTTPS://…' · 'https:\\…' 를
- *   스킴 없는 값으로 읽고 'https://' 를 한 번 더 붙여 저장했다('https://HTTPS://idrac-01.example' — URL 이 읽는 이름은 'https'). 수집은 'https' 로 붙다 실패하고,
- *   랙 가림 재료는 그 'https' 를 주소로 삼아 운영자 화면에 의도한 FQDN 을 원문으로 보이고 낱말 'https' 를 가렸다. 'ssh://…' 처럼 다른 스킴도 같은 꼴로 저장됐다.
- * 규칙: 스킴은 대소문자 무시 · 스킴 뒤 빗금 · 역빗금 묶음과 경로의 역빗금은 URL 이 http · https 에서 읽는 대로 빗금 · 겹친 스킴(옛 판이 저장한 'https://HTTPS://x')은 **안쪽 스킴**(사람이 적은 것)으로 ·
- *   http · https 밖의 스킴은 `issue` · 스킴이 없으면 https · 끝 '/' 제거. `host` 는 issue 가 있어도 그 꼴로 돌려준다(랙 가림 재료가 옛 저장값에서 의도한 이름을 찾게 —
- *   접속에는 쓰지 않는다: 접속처는 관리자가 다시 저장할 때만 바뀐다(`util/secretCarry.js` — 저장 비밀번호를 새 접속처로 옮기지 않는다)).
- *   `nested` — 떼어 낸 스킴 수(2 이상이면 옛 판이 겹쳐 저장한 값). 외부 입력 정규식은 앵커 + 짧은 상한(스킴 32자) · 겹침은 8번까지 — 길이 상한은 부르는 쪽이 먼저 자른다(155회차).
- */
-const HTTP_SCHEME = /^(https?):[/\\]+/i;                       // URL 이 http · https 에서 읽는 꼴 — 스킴 뒤 빗금 · 역빗금 묶음
-const OTHER_SCHEME = /^([A-Za-z][A-Za-z0-9+.-]{0,31}):[/\\]{2}/;   // 그 밖의 스킴('ssh://' · 'ftp:\\')
-export function canonIdracHost(raw) {
-  let s = String(raw ?? '').trim();
-  let scheme = 'https';
-  let issue = null;
-  let nested = 0;
-  for (let i = 0; i < 8; i++) {
-    const m = HTTP_SCHEME.exec(s) || OTHER_SCHEME.exec(s);
-    if (!m) break;
-    const sc = m[1].toLowerCase();
-    if (sc !== 'http' && sc !== 'https') issue = issue || `iDRAC 주소는 http · https 주소만 넣을 수 있습니다(받은 스킴 ‘${sc}’).`;
-    scheme = sc; s = s.slice(m[0].length); nested++;
-  }
-  if (HTTP_SCHEME.test(s) || OTHER_SCHEME.test(s)) issue = issue || 'iDRAC 주소의 스킴이 너무 여러 번 겹쳤습니다.';
-  if (s.includes('\\')) s = s.replaceAll('\\', '/');   // 경로의 역빗금 — URL 이 http · https 에서 빗금으로 읽는다
-  return { host: trimTrailingSlashes(`${scheme}://${s}`), issue, nested };
-}
+// iDRAC 주소 꼴은 `./hostForm.js canonIdracHost` 하나(65 · 66회차 — 규칙 · 까닭은 그 파일 머리말). 등록부 밖(온보딩 분석 — 순수 모듈)도 같은 함수를 쓰게 떼어 냈다(66회차 R66W-2).
+export { canonIdracHost, QUERY_REASON, SCHEME_LIKE_REASON, SPACE_REASON, ORPHAN_MARK_REASON, READ_DIFF_REASON } from './hostForm.js';
 
 /** Validate + normalize an incoming server payload. Returns [entry, error]. */
 /** 155회차: 등록 · 연결 테스트가 받는 host 길이 상한(스킴 · 포트 · 경로 포함 — horizon · 수집 서버 URL 과 같은 2,048자). */
@@ -272,7 +259,8 @@ function normalize(body, existing = null) {
   // 버린 키는 호출부가 `droppedSecrets` 로 받아 '비밀번호를 다시 입력하세요' 를 안내한다.
   // v2.770(점검 R5-E4-02): 비교는 **정규화한 값**으로 한다 — 예전에는 원문 body.host('10.0.0.5')를 저장값('https://10.0.0.5')과 비교해
   //   같은 주소를 스킴 없이 보낸 병합 가져오기·수정이 '이동' 으로 판정돼 비밀번호가 지워졌다. 스킴은 여전히 비교한다(http↔https 는 이동).
-  const droppedSecrets = existing && accessMoved(existing, { host, username }, ['host', 'username'])
+  // 66회차 R66W-3: 저장값 쪽도 같은 꼴로(`savedCarryKey` — 겉모양만 다른 옛 저장값은 지금 꼴 · 옛 판이 겹쳐 저장해 접속처가 바뀌는 값은 원문이라 늘 '이동').
+  const droppedSecrets = existing && accessMoved({ ...existing, host: savedCarryKey(existing.host) }, { host, username }, ['host', 'username'])
     ? dropCarriedSecrets(entry, body, ['password']) : [];
   return [entry, null, droppedSecrets];
 }
@@ -579,6 +567,8 @@ export function parseCsv(text) {
 }
 
 const CARRY_MOVED_REASON = '접속 주소나 계정이 저장값과 달라 저장된 비밀번호를 쓰지 않습니다 — 비밀번호를 입력해 주세요.';   // 91회차 ⓐ — vcenter/registry.js 와 같은 문구
+// 66회차 R66W-3: 옛 판이 겹쳐 저장한 주소는 수집이 다른 이름('https' 등)으로 붙는다 — 저장 비밀로 지금 꼴(사람이 적은 이름)에 붙어 보지 않는다(65회차 원칙 · 사실인 문구).
+export const LEGACY_HOST_REASON = '저장된 iDRAC 주소가 옛 판이 겹쳐 저장한 꼴이라 수집이 다른 이름으로 읽습니다 — 저장된 비밀번호로는 시험하지 않습니다. 주소를 다시 저장하거나 비밀번호를 입력해 주세요.';
 /** 저장(normalize)과 같은 host 꼴 — 스킴 없으면 https · 끝 / 제거(비교용). 길이를 먼저 자른다(외부 입력 정규식). */
 const testHostKey = (h) => canonIdracHost(String(h ?? '').trim().slice(0, 2048)).host;   // 65회차: 저장과 같은 꼴 하나
 /** Test connectivity + read current power for a server (uses stored pw if blank). */
@@ -587,7 +577,10 @@ export async function testServer(body) {
   if (!entry.password && entry.id) {
     const saved = loadRegistry().find((s) => s.id === entry.id);
     // 91회차 ⓐ: 저장 경로(normalize — **정규화한** host · username 이 바뀌면 비밀을 버린다, v2.770)와 같은 판정 — 다른 계정명 · 주소로 저장 비밀번호를 보내지 않는다.
-    if (saved && accessMoved(saved, { host: body.host !== undefined ? testHostKey(body.host) : undefined, username: body.username !== undefined ? String(body.username).trim() : undefined }, ['host', 'username'])) {
+    // 66회차 R66W-3(65회차가 만든 어긋남): 65회차는 새 값만 지금 꼴(testHostKey)로 바꾸고 저장값은 원문으로 비교해 ① 옛 항목을 저장값 그대로 시험해도 '주소가 다름'(거짓 문구)
+    //   ② 주소 없이 시험하면 저장 비밀을 수집이 쓰지 않는 접속처(지금 꼴)로 보냈다(64 판은 수집과 같은 'https' 로 붙었다). 접속처가 바뀌는 옛 값은 따로 사실대로 거절하고, 나머지는 같은 꼴끼리 비교한다.
+    if (saved && savedHostMoves(saved.host)) return { ok: false, reason: LEGACY_HOST_REASON };
+    if (saved && accessMoved({ ...saved, host: savedCarryKey(saved.host) }, { host: body.host !== undefined ? testHostKey(body.host) : undefined, username: body.username !== undefined ? String(body.username).trim() : undefined }, ['host', 'username'])) {
       return { ok: false, reason: CARRY_MOVED_REASON };
     }
     if (saved) entry = { ...saved, ...body, password: saved.password, host: saved.host }; // v2.480(3차 감사 S6): 저장 비밀번호를 물려받는 테스트는 host 도 저장값으로 고정 — body.host 만 공격자 IP 로 바꿔 평문 비밀번호를 받는 경로 차단(PDU S-1 과 같은 규칙)

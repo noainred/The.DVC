@@ -413,6 +413,8 @@ function hostFormsOf(host) {
   //   등록부의 주소 꼴(`canonIdracHost` 하나)로 읽은 이름을 **더한다** — 수집이 실제로 붙는 이름('https')은 그대로 둔다(40회차 불변식 '수집이 붙는 이름은 가림 변형에 있다' —
   //   관리자가 다시 저장하면 바른 꼴이 되어 사라진다). 스킴이 겹치지 않은 값(정상 저장값 · 엣지 원문 — 거의 전부)은 예전 그대로.
   //   등록부 상한(`HOST_MAX_LEN`)을 넘는 값은 정규식 앞에서 그대로 둔다(155회차).
+  //   66회차 R66S-1: 탭 · 줄바꿈이 낀 스킴('https://HTTPS:<탭>//x')과 숨은 글자 · 전각 · 빠진 콜론으로 흉내 낸 스킴('https://<ZWSP>https://x' · 'https://ｈｔｔｐｓ://x' ·
+  //   'https://https//x')도 등록부 함수가 겹침(`nested ≥ 2`)과 안쪽 이름으로 돌려준다 — 여기는 그대로.
   const c = host.length <= HOST_MAX_LEN ? canonIdracHost(host) : null;
   if (!c || c.nested < 2) return base;
   const more = hostFormsOne(c.host);
