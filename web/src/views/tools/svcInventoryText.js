@@ -465,19 +465,61 @@ export function panelNavStep({ cur, next, approved, ownBack, leaveOk } = {}) {
   return typeof leaveOk === 'function' && !leaveOk() ? 'stay' : 'go';
 }
 /**
- * 머물기에서 떠나온 판 칸으로 되돌아가도 되는가(순수) — true 면 그 칸의 key 로 간다(navigation.traverseTo). false 면 모른다(판 주소를 다시 넣는 옛 방식으로).
- *   navFrom = 내비게이션 API 의 currententrychange 가 적은 { from: 떠나온 칸 순번, at: 도착한 칸 순번, hash: 떠나온 칸의 해시, key: 떠나온 칸의 key }.
- *   떠나온 칸이 지금 판의 칸(wantHash)이고 · 그 기록이 지금 칸(curIndex)의 것이고 · 그 칸이 기록에 남아 있을 때(순번 0 이상 · key 있음)만 믿는다.
- *   예전에는 늘 도착한 칸 위에 판 주소를 다시 넣었다: 주소 입력 · '앞으로' 를 거절하면 거절한 칸이 판 칸의 앞에 남아, 판을 닫는 뒤로 가기가
- *   목록이 아니라 거절했던 곳(설정 · 다른 판)으로 갔다(v3.117 반증 7 결함 2). 되돌아가면 기록이 떠나기 전 그대로다.
- *   순번 차이(history.go)가 아니라 key 로 가는 까닭: 되돌아가기는 비동기라 그 사이 다른 이동이 끼면 순번 차이는 엉뚱한 칸에 닿는다.
+ * 머물기(거절한 이동)에서 판 주소를 도착한 칸 위에 다시 넣을 때 그 칸에 실을 기록 상태(순수) — arrived = 도착한 주소의 해석(svcInvRouteOf).
+ *   도착한 칸이 이 화면의 목록(본 화면 · 판 없음)이면 { sviPanel: 1 } — '이 화면이 넣은 칸' 이라 닫을 때 뒤로 가고, 그 밑이 목록이다
+ *   (뒤로 가기를 거절한 경우 · 목록 주소 입력 · 판을 닫으며 부른 뒤로 가기가 늦게 온 경우).
+ *   아니면(설정 · 다른 판 — 주소 입력 · '앞으로' 로 닿은 곳) null — 닫을 때 그 칸의 주소를 목록으로 바꿔 쓴다(panelUrlStep 의 replace).
+ *   예전에는 늘 표지를 실어, 주소 입력 · '앞으로' 를 거절한 뒤 판을 닫으면 뒤로 가기가 거절했던 곳(설정 · 다른 판)에 닿았다(v3.117 반증 7 결함 2).
+ *   떠나온 칸으로 되돌아가는 방식(navigation.traverseTo)은 비동기 틈에 한 이동을 삼켜 걷었다(반증 8 결함 A) — 여기는 넣는 자리에서 끝나는 판정이다.
  */
-export function stayReturnOk(navFrom, curIndex, wantHash) {
-  const f = navFrom && Number.isInteger(navFrom.from) ? navFrom.from : -1;
-  const a = navFrom && Number.isInteger(navFrom.at) ? navFrom.at : -1;
-  if (f < 0 || a < 0 || !Number.isInteger(curIndex) || curIndex !== a || f === a) return false;
-  if (typeof navFrom.key !== 'string' || !navFrom.key) return false;
-  return !!wantHash && navFrom.hash === wantHash;
+export function stayPushState(arrived) {
+  return arrived && arrived.view === 'main' && !arrived.panel ? { sviPanel: 1 } : null;
+}
+/**
+ * 판을 닫으며 이 화면이 부른 뒤로 가기가 도착했을 때, 그 사이에 사용자가 가려던 주소(순수) — 없으면 ''. newURL = 지금 처리하는 hashchange 이벤트의
+ * newURL(그 이벤트를 만든 이동의 목적지), nowHash = 지금 주소의 해시.
+ *   history.back() 은 비동기다. 부른 뒤 도착하기 전(실측 1배속 14 ~ 38ms · CPU 4배 감속 약 70ms)에 사용자가 다른 곳으로 가면 늦게 온 뒤로 가기가 그 이동을
+ *   덮어 목록에 남았다(느린 PC 에서는 화면을 다시 그리는 동안 밀린 클릭이 바로 그 틈에 처리된다 — 닫자마자 누른 '설정' · 사이드바가 먹히지 않았다).
+ *   덮인 이동이 만든 이벤트는 뒤로 가기가 도착한 뒤에 온다 — 그 목적지가 지금 주소와 다르면 덮인 것이다. 조건은 좁게 잡는다:
+ *   - 지금 주소가 이 화면의 목록(판을 닫는 뒤로 가기가 닿는 곳)일 때만. 다른 곳이면 이 화면의 뒤로 가기가 덮은 것이 아니다.
+ *   - 이 화면의 목록으로 가려던 이동은 되살릴 것이 없다(이미 목록) — 사용자의 이동이 이기는 브라우저에서 뒤로 가기 자신의 이벤트를 '덮인 이동' 으로 읽지 않게.
+ *   돌려준 주소는 부르는 쪽이 그 자리에서 다시 넣는다(동기). 떠나온 칸으로 되돌아가는 방식(비동기)은 쓰지 않는다 — stayPushState 주석.
+ */
+export function lostNavHash(newURL, nowHash) {
+  if (typeof newURL !== 'string' || newURL.length > 4096 || typeof nowHash !== 'string') return '';
+  const here = segsOf(nowHash);
+  if (here[0] !== SVCINV_BASE[0] || here[1] !== SVCINV_BASE[1]) return '';
+  const now = svcInvRouteOf(nowHash);
+  if (now.view !== 'main' || now.panel) return '';
+  const i = newURL.indexOf('#');
+  const want = i >= 0 ? newURL.slice(i) : '';
+  if (want.length < 2 || want === nowHash) return '';
+  const s = segsOf(want);
+  if (s[0] === SVCINV_BASE[0] && s[1] === SVCINV_BASE[1]) { const to = svcInvRouteOf(want); if (to.view === 'main' && !to.panel) return ''; }
+  return want;
+}
+/**
+ * 화면이 내려간 뒤에 도착하는 '판을 닫으며 부른 뒤로 가기' 가 덮은 이동을 되살리는, 한 번만 듣는 해시 듣기(win = window — 시험은 흉내를 넣는다).
+ *   닫자마자 사이드바로 떠나면 셸이 화면을 곧바로 바꿔 이 화면의 해시 듣기가 먼저 내려간다 — 그 뒤에 온 뒤로 가기가 떠난 이동을 덮고 이 화면으로 되돌린다.
+ *   첫 hashchange 에서 스스로 떼어 낸다(무엇이 오든 한 번). 시한(ttlMs)이 지나서 온 이벤트는 보지 않는다 — 뒤로 가기는 실측 1초 안에 닿는다(CPU 12배 감속
+ *   0.4초). 판정은 lostNavHash 하나(지금 주소가 이 화면의 목록이고 그 이벤트의 목적지가 다른 곳일 때만) — 넣을 때는 그 자리에서(동기).
+ */
+export const REGAIN_TTL_MS = 5000;
+export function regainLostNavOnce(win, { ttlMs = REGAIN_TTL_MS, now = Date.now } = {}) {
+  if (!win || typeof win.addEventListener !== 'function' || typeof win.removeEventListener !== 'function') return false;
+  const at = now();
+  const once = (e) => {
+    try { win.removeEventListener('hashchange', once); } catch { /* 떼지 못해도 아래 판정은 한 번뿐이다(done) */ }
+    if (once.done) return;
+    once.done = true;
+    if (now() - at > ttlMs) return;
+    let h = '';
+    try { h = win.location.hash; } catch { return; }
+    const lost = lostNavHash(e && e.newURL, h);
+    if (lost) { try { win.location.hash = lost; } catch { /* 주소를 못 바꿔도 화면은 그대로 */ } }
+  };
+  try { win.addEventListener('hashchange', once); } catch { return false; }
+  return true;
 }
 /**
  * 보류 법인(첫 수집 전 · 수집 꺼짐 — 서버 corps[].held)의 표지. 그 법인 서비스의 VM 수 · 호스트 수는 0 이 아니라 모름이다(v3.117 반증 2 — 표 행만 가리고
