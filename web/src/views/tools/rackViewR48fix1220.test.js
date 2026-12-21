@@ -85,12 +85,16 @@ describe('48회차 R48W-1: 랙 종류 창 — 누른 단추만 …중', () => {
 
 describe('48회차 R48W-3: 되돌리기 응답은 그 법인을 보고 있을 때만 판 기록 창을 닫고 알린다', () => {
   it('배선: 닫기 · 알림 모두 spotVisible(법인) 아래', () => {
-    const at = src.indexOf('onRestored={async (text, forCorp, from) => {');   // 57회차 R57W-1 — 되돌린 창의 표지(from)도 받는다
-    const body = strip(src.slice(at, src.indexOf('onFailed={', at)));
-    expect(body).toMatch(/const here = spotVisible\(\{ corp: forCorp \}, \{ corp: corpIdRef\.current \}\);/);
-    expect(body).toMatch(/if \(here && modalRef\.current === modal\) setModal\(null\);/);
-    expect(body).toMatch(/if \(here\) say\('ok', text\);/);
-    expect(body).not.toMatch(/if \(modalRef\.current === modal\) setModal\(null\);/);
+    // 63회차 R63W-1: 부모 몸통은 rackView.js restoredParentRun(행동은 rackViewR63fix1221) — 창 객체 · 지금 법인은 배선(restoreIo)이 넘긴다
+    const tool = strip(src);
+    expect(tool).toContain('onRestored={(text, forCorp, from) => restoredParentRun({ text, forCorp, from }, restoreIo(modal))}');   // 57회차 R57W-1 — 되돌린 창의 표지(from)도 받는다
+    expect(tool).toContain('closeIfOpen: () => { if (modalRef.current === shown) setModal(null); },');
+    expect(tool).toContain('corpNow: () => corpIdRef.current,');
+    const view = strip(fs.readFileSync(path.join(here, 'rackView.js'), 'utf8'));
+    const body = view.slice(view.indexOf('export async function restoredParentRun('), view.indexOf('export async function restoreFailedParentRun('));
+    expect(body).toMatch(/if \(spotVisible\(\{ corp: forCorp \}, \{ corp: io\.corpNow\(\) \}\)\) \{ io\.closeIfOpen\(\); io\.say\('ok', text\); \}/);
+    expect(body.match(/io\.closeIfOpen\(\)/g)?.length).toBe(1);   // 법인 판정 밖에서 닫지 않는다
+    expect(body.match(/io\.say\(/g)?.length).toBe(1);
   });
   it('spotVisible: 다른 법인이면 거짓 · 같은 법인이면 참', () => {
     expect(V.spotVisible({ corp: 'ashburn' }, { corp: 'atlanta' })).toBe(false);

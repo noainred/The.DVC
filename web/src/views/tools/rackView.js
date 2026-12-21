@@ -983,6 +983,70 @@ export async function roomWriteRun(body, { okText = '저장했습니다.', close
   return out;
 }
 /**
+ * 쓰기가 성공한 뒤 무엇을 다시 읽는가 — **연산마다 하나**(63회차 R63W-1 구조: RackTool 의 쓰기 갈래마다 손으로 적던 다시 읽기를 이 표 하나로).
+ *   'room' = 전산실 + 목록(전산실 · 랙 · 장비 · 전산실 이름 · 데모 받아들이기 — 고치기 창 · 저장 잠금(`editOpenBlocked` · `roomRevHold`)을 푸는 읽기가 전산실이다) ·
+ *   'tree' = 목록만(데이터센터 · 전산실 추가 · 이름 · 지우기 — 전산실 자료의 rev 를 바꾸지 않는다).
+ *   랙 종류(type.*)는 따로(`typesReloadHold` — 51 · 52 · 53회차 창 잠금) · 판 되돌리기는 부모 몸통(`restoredParentRun`)이 'room' 과 같은 다시 읽기를 부른다.
+ */
+export const RELOAD_AFTER_OP = Object.freeze({
+  'place.add': 'room', 'place.update': 'room', 'place.remove': 'room', 'rack.add': 'room', 'rack.update': 'room', 'rack.remove': 'room', 'room.rename': 'room', 'demo.accept': 'room',
+  'site.add': 'tree', 'site.rename': 'tree', 'site.remove': 'tree', 'room.add': 'tree', 'room.remove': 'tree',
+});
+/**
+ * 쓰기 뒤 다시 읽기 — 전산실 읽기를 **먼저 띄우고 목록 읽기를 기다리지 않는다**(잠금을 푸는 읽기가 다른 읽기 뒤에 줄 서지 않게 — 61회차 R61W-2 · 62회차 R62W-2 · 63회차 R63W-1:
+ *   W 변이 — RackTool 의 `afterRoomWrite` 를 '목록 다음 전산실' 로 바꾸거나 갈래에서 빼도 웹 시험 전량이 통과했고, Chromium 에서 목록 GET 을 붙잡으면 저장 뒤 45초 넘게 잠겼다).
+ *   둘 다 끝나면 돌아온다(목록 뒤에 할 일 — 새 항목 고르기 — 이 기다린다). 읽기 실패는 로더가 화면에 적는다(던지지 않는다).
+ * @param {'room'|'tree'} kind
+ * @param {{ loadRoom:() => Promise<any>, loadTree:() => Promise<any> }} io
+ */
+export function reloadAfter(kind, io) {
+  const room = kind === 'room' ? quietly(io.loadRoom) : null;
+  const tree = quietly(io.loadTree);
+  return Promise.all([room, tree]);
+}
+/**
+ * 쓰기 하나 + 성공 뒤 다시 읽기 — RackTool 의 랙 종류 밖 모든 쓰기가 지난다(63회차 R63W-1 — 시험이 이 함수를 부르고, 배선 시험이 RackTool 에 다른 길이 없음을 본다).
+ *   다시 읽기는 연산 표(`RELOAD_AFTER_OP`)가 정한다 — 표에 없는 연산은 보내지 않고 던진다(새 연산이 다시 읽기 없이 들어오지 않게).
+ *   `before(r)` — 다시 읽기 앞(내 쓰기를 화면에 먼저 반영 · 선택 옮기기 — 다시 읽은 자료 위에 옛 반영이 얹히지 않게) · `after(r)` — 다시 읽기 뒤(새 항목 고르기 — 목록이 그것을 담은 뒤).
+ *   실패 · 거절 · 결과 모름이면(`run` 이 null) 다시 읽지 않는다 — 결과 모름 뒤 다시 읽기는 `roomWriteRun` 이 한다(59회차 R59W-3).
+ * @param {object} body
+ * @param {object} opts  `roomWriteRun` 의 opts 그대로
+ * @param {{ before?:((r:any) => void)|null, after?:((r:any) => void)|null }} steps
+ * @param {{ run:(body:object, opts:object) => Promise<any>, loadRoom:() => Promise<any>, loadTree:() => Promise<any> }} io
+ */
+export async function writeThenReload(body, opts, { before = null, after = null } = {}, io) {
+  const kind = RELOAD_AFTER_OP[body?.op];
+  if (!kind) throw new Error(`다시 읽기 표에 없는 연산입니다: ${String(body?.op)}`);
+  const r = await io.run(body, opts);
+  if (!r) return r;
+  if (before) before(r);
+  await reloadAfter(kind, io);
+  if (after) after(r);
+  return r;
+}
+/**
+ * 판 되돌리기 성공의 부모 몸통(판 기록 창 `onRestored` — 63회차 R63W-1: RackTool 안에 있어 시험이 글자 확인만 했고 그 앞에 '목록 다시 읽기' 를 끼운 변이(R62W-2 와 같은 꼴)가 살아남았다).
+ *   ① 신호(그 사이 다시 연 판 기록 창도 목록을 다시 읽게 — 49회차 R49W-3 ② · 되돌린 창 자신은 빼고 — 57회차 R57W-1)
+ *   ② 그 법인을 보고 있으면(48회차 R48W-3) 연 창이 아직 그 창이면 닫고 알린다 ③ 본문 다시 읽기('room' — 전산실을 먼저 · 목록을 기다리지 않음).
+ * @param {{ text:string, forCorp:string, from:any }} a
+ * @param {{ signal:(corp:string, from:any) => void, corpNow:() => string, closeIfOpen:() => void, say:Function, loadRoom:() => Promise<any>, loadTree:() => Promise<any> }} io
+ */
+export async function restoredParentRun({ text, forCorp, from }, io) {
+  io.signal(forCorp, from);
+  if (spotVisible({ corp: forCorp }, { corp: io.corpNow() })) { io.closeIfOpen(); io.say('ok', text); }
+  await reloadAfter('room', io);
+}
+/**
+ * 판 되돌리기 실패의 부모 몸통(`onFailed`) — 신호 · 시작한 창이 사라졌고 그 법인을 보고 있을 때만 알림 줄(49회차 R49W-3) ·
+ * 결과를 모르는 실패면 본문도 다시 읽는다(58회차 — 서버는 되돌렸을 수 있다 · 'room' 같은 순서).
+ * @param {{ text:string, forCorp:string, alive:boolean, from:any, unknown:boolean }} a
+ */
+export async function restoreFailedParentRun({ text, forCorp, alive, from, unknown }, io) {
+  io.signal(forCorp, from);
+  if (restoreFailNotice(alive, forCorp, io.corpNow())) io.say('err', restoreFailNoticeText(text, unknown));
+  if (unknown) await reloadAfter('room', io);
+}
+/**
  * 고치기 창(창을 연 때의 값과 달라진 칸만 보내는 창 — 랙 고치기 · 장비 고치기)을 지금 열면 낡은 값으로 열리는가 — 그동안 두 단추를 잠근다(47회차 — 판정은 이것 하나).
  *   ① 이 전산실 · 이 법인으로 가는 쓰기가 아직 가는 중(저장 중 창을 닫고(2회차 점검 화면 3 — 허용) 다시 열 수 있다 — 46회차 R46W-1)
  *   ② 화면 자료를 읽으려고 보낸 뒤(`readAt`)에 끝난 쓰기가 값을 바꿨다(다시 불러오기 전 — 45회차 R45W-1 · 판 되돌리기 — 47회차 R47W-1)

@@ -479,6 +479,9 @@ export function _setAfterViewerForTest(fn = null) { _afterViewerForTest = fn; }
 let _beforeProjectForTest = null;
 /** 시험 전용 — 전산실 조회의 한 시점 읽기가 끝나고 투영을 시작하기 바로 앞에 끼울 일(그 틈의 쓰기가 다시 읽기 · 503 을 부르지 않는지 — 48회차 R48L-2). 없으면 null. */
 export function _setBeforeProjectForTest(fn = null) { _beforeProjectForTest = fn; }
+let _censusRoomPauseForTest = null;
+/** 시험 전용 — 가림 집계가 법인 하나를 읽는 틈에 끼울 일(`fn(corpId, try, where)` — where 'index' = 색인을 만든 뒤 글을 읽기 앞 · 'room' = 전산실마다의 양보 틈 · 63회차 R63L-1). 없으면 null. */
+export function _setCensusRoomPauseForTest(fn = null) { _censusRoomPauseForTest = fn; }
 let _beforeDemoMarksForTest = null;
 /** 시험 전용 — 전산실 · 목록 응답의 데모 표시를 읽기 직전(21회차: 표시도 한 시점 읽기 안에서 읽는다 · 목록이면 인자 'tree', 전산실이면 그 응답). */
 export function _setBeforeDemoMarksForTest(fn = null) { _beforeDemoMarksForTest = fn; }
@@ -950,6 +953,30 @@ const CENSUS_FIELDS = Object.freeze(['label', 'model', 'rackName', 'rackRow', 'r
  *  · 폭을 넓히면: firstLabel = 등록 주소(FQDN)의 첫 마디가 낱말로 든 글 · altIp = 구분자를 바꿔 적은 IPv4 — 지금은 둘 다 그대로 보인다
  * 가림 재료(등록 주소 · 태그)의 **값은 싣지 않는다** — 개수만. 표본에는 원장의 글(관리자가 이미 보는 값)과 걸린 종류만.
  */
+/**
+ * 가림 집계의 법인 하나 읽기 — 그 법인 글과 전 법인 시리얼 색인을 **한 시점**에서(63회차 R63L-1 · L 추정 → 메인 재현 · 집계 도입부터).
+ *   `corpTexts` 는 전산실마다 읽고 양보한다(6회차 성능 5 — 통째로 읽으면 장비 5만 대 법인에서 0.4초 정지). 그 틈의 쓰기가 앞 전산실은 옛 원장 · 뒤 전산실은 새 원장으로
+ *   섞인 수를 만들었다(재현: 메모가 있는 장비 1대를 전산실 A 에서 B 로 옮기면 '메모가 있는 장비 2 · 장비 2' — 옮기기 앞에도 뒤에도 1대). 색인도 집계 처음에 한 번 만들어,
+ *   집계 도중 그 법인에 새로 적힌 시리얼이 든 글은 '글은 새 원장 · 색인은 옛 원장' 이었다.
+ *   전산실 조회(`stableRead` · 조회 계정 판본)와 같은 규칙: 읽기 앞에 원장 표식 → 합친 색인(바뀌지 않은 법인은 캐시) → 법인 글 → 그 법인 번호가 표식 그대로면 끝,
+ *   바뀌었으면 **그 법인만** 다시 읽는다(`STABLE_TRIES` 번 · 끊긴 요청은 다시 읽지 않음 · 넘으면 503 ledgerBusy — 섞인 수를 내지 않는다).
+ *   법인끼리는 제 시점이다 — 원장은 법인마다 따로고(장비가 법인을 넘어 옮겨지지 않는다 · 되돌리기는 다른 법인 id 와 겹치면 거절) 집계 전체를 한 시점으로 묶으면 어느 법인
+ *   쓰기 하나가 전체를 다시 읽게 한다. 다른 법인에 집계 도중 새로 적힌 시리얼은 그 집계 한 번은 재료에 없을 수 있다(전산실 조회와 같은 한계 — 13회차 L13-1).
+ */
+const CENSUS_BUSY_REASON = '세는 동안 랙 원장이 계속 바뀌어 한 시점으로 세지 못했습니다 — 잠시 뒤 다시 세기를 누르세요.';
+async function censusCorpRead(req, corpId, pause) {
+  for (let i = 0; i < STABLE_TRIES; i += 1) {
+    if (i > 0 && requestGone(req)) break;   // 받을 쪽이 없다 — 다시 읽지 않는다(17회차 K17-1)
+    const mark = R.ledgerMark();   // 색인 · 글을 읽기 **앞** — 그 뒤의 이 법인 쓰기는 모두 아래 대조에 걸린다
+    const ids = await R.ledgerCorpIds();
+    const corpIdx = await ledgerSerialIndex(ids, { pause, keep: new Set(ids.map((x) => String(x || ''))) });
+    const hook = _censusRoomPauseForTest;
+    if (hook) await hook(corpId, i, 'index');
+    const t = await R.corpTexts(corpId, { pause: hook ? async () => { await hook(corpId, i, 'room'); await pause(); } : pause });
+    if (!R.ledgerChanged(mark, [corpId])) return { t, corpIdx };
+  }
+  throw new R.RackError(503, CENSUS_BUSY_REASON, { code: 'ledgerBusy' });   // 화면(재시도 0 · 180초 시한)은 이 사유를 그대로 보인다
+}
 async function maskCensus(req, corpIds) {
   // 집계 앞에서 지금 재료를 기록에 흡수한다(인벤토리 태그까지) — 집계는 **원장을 바꾸지 않지만** 이 흡수로 가림 재료 기록(rack_mask_seen)에는 쓸 수 있다.
   const got = {};
@@ -970,9 +997,11 @@ async function maskCensus(req, corpIds) {
   const fields = Object.fromEntries(CENSUS_FIELDS.map((f) => [f, blank()]));
   const samples = []; let sampleOmitted = 0; let notes = 0; let places = 0; let racks = 0;
   // 시리얼 가림은 조회 계정 판본과 같은 재료 — 전 법인 원장 시리얼 하나(19회차 반증 S19-2). 읽기 · 만들기는 전산실마다 · 조각으로(7회차 P7-5).
-  const tagMask = textMaskOf({ admin: false, showSerial: false, ix, corpIdx: await ledgerSerialIndex(await R.ledgerCorpIds(), { pause }) });
+  //   그 색인과 법인 글은 **법인마다 한 시점**에서(`censusCorpRead` — 63회차 R63L-1). 색인이 앞 법인과 같은 것이면 가림을 다시 만들지 않는다.
+  let tagMask = null; let tagIdx = null;
   for (const corpId of corpIds) {
-    const t = await R.corpTexts(corpId, { pause });
+    const { t, corpIdx } = await censusCorpRead(req, corpId, pause);
+    if (corpIdx !== tagIdx) { tagIdx = corpIdx; tagMask = textMaskOf({ admin: false, showSerial: false, ix, corpIdx }); }
     notes += t.notes; places += t.places; racks += t.racks;
     const seen = new Set();
     for (const x of t.texts) {

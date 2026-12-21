@@ -91,11 +91,11 @@ describe('R58W-1 되돌리기 요청이 던짐 — 되돌린 창도 목록을 �
   it('배선: 창은 결과 모름을 넘기고 · 부모는 결과 모름이면 본문(트리 · 전산실)을 다시 읽는다', () => {
     const vm = src.slice(src.indexOf('function VersionsModal('), src.indexOf('const versions = list?.versions'));
     expect(vm).toContain('onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),');
-    const fail = src.slice(src.indexOf('onFailed={async (text, forCorp, alive, from, unknown) => {'));
-    expect(fail.length).toBeLessThan(src.length);
-    const body = fail.slice(0, fail.indexOf('}} />'));
-    expect(body).toContain('if (unknown) await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);');
+    // 63회차 R63W-1: 부모 몸통은 rackView.js restoreFailedParentRun — 결과 모름이면 'room' 다시 읽기(전산실을 먼저 · 행동은 rackViewR63fix1221)
+    expect(src).toContain('onFailed={(text, forCorp, alive, from, unknown) => restoreFailedParentRun({ text, forCorp, alive, from, unknown }, restoreIo(modal))}');
     const view = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8');
+    const body = stripComments(view.slice(view.indexOf('export async function restoreFailedParentRun('), view.indexOf('\n}\n', view.indexOf('export async function restoreFailedParentRun('))));
+    expect(body).toContain("if (unknown) await reloadAfter('room', io);");
     const run = stripComments(view.slice(view.indexOf('export async function versionRestoreRun('), view.indexOf('export function restoreConflictText(')));
     expect(run).toMatch(/setMsg\(restoreUnknownText\(why\)\); onFailed\?\.\(why, corpId, true\);\s*try \{ await reload\(\); \} catch \{\s*\}\s*setConfirm\(false\);\s*refreshDetail\(\);\s*return 'error';/);
   });
@@ -109,19 +109,21 @@ describe('58회차(W 관찰 · 그 전부터) 결과를 모르는 실패의 알�
     expect(V.restoreFailNoticeText('x', true)).not.toMatch(/되돌리기를 하지 못했습니다/);
   });
   it('배선: 부모의 알림 줄은 이 함수로(결과 모름을 넘긴다)', () => {
-    const fail = src.slice(src.indexOf('onFailed={async (text, forCorp, alive, from, unknown) => {'));
-    expect(fail.slice(0, fail.indexOf('}} />'))).toContain("if (restoreFailNotice(alive, forCorp, corpIdRef.current)) say('err', restoreFailNoticeText(text, unknown));");
+    expect(src).toContain('onFailed={(text, forCorp, alive, from, unknown) => restoreFailedParentRun({ text, forCorp, alive, from, unknown }, restoreIo(modal))}');   // 63회차 R63W-1: 몸통은 rackView.js
+    const view = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8'));
+    expect(view).toContain("if (restoreFailNotice(alive, forCorp, io.corpNow())) io.say('err', restoreFailNoticeText(text, unknown));");
     expect(src).not.toContain('판 되돌리기를 하지 못했습니다');
   });
 });
 
 describe('R58W-2 되돌리기 성공 — 부모가 본문을 다시 읽는다', () => {
   it('배선: onRestored 몸통 안(다음 속성 onFailed 앞)에 본문 다시 읽기', () => {
-    const at = src.indexOf('onRestored={async (text, forCorp, from) => {');
-    expect(at).toBeGreaterThan(0);
-    const body = src.slice(at, src.indexOf('onFailed={async (text, forCorp, alive, from, unknown) => {', at));
-    expect(body).toContain('await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);');
-    expect(body).toContain("if (here) say('ok', text);");
+    // 63회차 R63W-1: 부모 몸통은 rackView.js restoredParentRun(행동 — 목록 GET 을 붙잡아도 전산실을 곧바로 — rackViewR63fix1221)
+    expect(src).toContain('onRestored={(text, forCorp, from) => restoredParentRun({ text, forCorp, from }, restoreIo(modal))}');
+    const view = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8'));
+    const body = view.slice(view.indexOf('export async function restoredParentRun('), view.indexOf('export async function restoreFailedParentRun('));
+    expect(body).toContain("await reloadAfter('room', io);");
+    expect(body).toContain("io.say('ok', text);");
   });
 });
 

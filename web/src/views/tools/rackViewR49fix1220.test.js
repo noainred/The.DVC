@@ -171,11 +171,13 @@ describe('R49W-3 판 기록 창 — 실패 알림은 시작한 창이 사라졌�
     expect(vm).toMatch(/const due = versionsReloadDue\(reloadSignal, seenSignal\.current, corpId, self\.current\);\s*seenSignal\.current = reloadSignal\?\.n \|\| 0;\s*if \(due\) load\(\);\s*\}, \[reloadSignal, corpId, load\]\);/);
     expect(vm).toContain('onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),');   // 57회차 R57W-1 — 이 창의 표지도 · 58회차 R58W-1 — 결과 모름(던짐)
     expect(src).toMatch(/<VersionsModal key=\{corpId\}[^\n]*reloadSignal=\{verSignal\}/);
-    const ok = src.slice(src.indexOf('onRestored={async (text, forCorp, from) => {'), src.indexOf('onFailed={async (text, forCorp, alive, from, unknown) => {'));
-    expect(ok).toContain('setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));');
-    const fail = src.slice(src.indexOf('onFailed={async (text, forCorp, alive, from, unknown) => {'));
-    expect(fail.slice(0, 600)).toContain('setVerSignal((v) => ({ corp: forCorp, n: v.n + 1, from }));');
-    expect(fail.slice(0, 600)).toContain("if (restoreFailNotice(alive, forCorp, corpIdRef.current)) say('err',");
+    // 63회차 R63W-1: 부모 몸통은 rackView.js restoredParentRun · restoreFailedParentRun — 둘 다 신호를 먼저 · 실패 알림 판정은 restoreFailNotice(행동은 rackViewR63fix1221)
+    expect(src).toContain('onRestored={(text, forCorp, from) => restoredParentRun({ text, forCorp, from }, restoreIo(modal))}');
+    expect(src).toContain('onFailed={(text, forCorp, alive, from, unknown) => restoreFailedParentRun({ text, forCorp, alive, from, unknown }, restoreIo(modal))}');
+    expect(src).toContain('signal: (corp, from) => setVerSignal((v) => ({ corp, n: v.n + 1, from })),');
+    const view = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8'));
+    expect(view).toMatch(/export async function restoredParentRun\(\{ text, forCorp, from \}, io\) \{\n {2}io\.signal\(forCorp, from\);/);
+    expect(view).toMatch(/export async function restoreFailedParentRun\(\{ text, forCorp, alive, from, unknown \}, io\) \{\n {2}io\.signal\(forCorp, from\);\n {2}if \(restoreFailNotice\(alive, forCorp, io\.corpNow\(\)\)\) io\.say\('err',/);
     expect(src).not.toMatch(/modalRef\.current !== modal && spotVisible/);
   });
 });

@@ -119,7 +119,7 @@ describe('R46W-1 · R46W-2 배선(47회차 쓰기 추적표로)', () => {
   it('끌어 놓기 · 창 저장은 대상 전산실을 run 에 넘긴다(보내는 동안 잠금의 근거)', () => {
     const drag = src.slice(src.indexOf("op: 'place.update', id: d.id"), src.indexOf('viewAfterMove(v, writeRoom'));
     expect(drag).toMatch(/roomId: writeRoom, applied: true/);
-    expect(src).toMatch(/run\(\{ op: 'place\.update', id: modal\.init\.id, [^\n]*\{ roomId: view\.room\.id \}\)/);
-    expect(src).toMatch(/run\(\{ op: 'rack\.update', id: modal\.init\.id, rev: view\.rev, rack \}, \{ roomId: view\.room\.id \}\)/);
+    expect(src).toMatch(/write\(\{ op: 'place\.update', id: modal\.init\.id, [^\n]*\{ roomId: view\.room\.id \}, pick\)/);   // 63회차 R63W-1: 쓰기는 write 하나
+    expect(src).toMatch(/write\(\{ op: 'rack\.update', id: modal\.init\.id, rev: view\.rev, rack \}, \{ roomId: view\.room\.id \}\)/);
   });
 });

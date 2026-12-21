@@ -61,8 +61,9 @@ describe('R20W-1 · R20W-6: 남은 데모 안내 — 법인마다 그 법인 권
     expect(TOOL).toContain('<DemoNoticeBar notice={demoNotice} busy={busy} onAccept={acceptDemo} />');
     expect(TOOL).toContain('if (!window.confirm(demoAcceptConfirmText(a.name))) return;');
     // 21회차 R21W-2(WM1 이 살아남았다): 옵션 전체 — 알림 대상 법인(corpId)이 빠지면 요청 중 다른 법인으로 옮겨도 그 화면에 성공 알림이 떴다
-    expect(TOOL).toContain("const r = await run({ op: 'demo.accept', corpId: a.corpId }, { okText: demoAcceptDoneText(a.name), closeModal: false, corpId: a.corpId });");
-    expect(TOOL).toContain('if (r) await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);');
+    //   63회차 R63W-1: 쓰기는 write 하나(rackView.js writeThenReload) — 끝나면 다시 읽기는 연산 표(받아들이기 = 전산실 + 목록)
+    expect(TOOL).toContain("await write({ op: 'demo.accept', corpId: a.corpId }, { okText: demoAcceptDoneText(a.name), closeModal: false, corpId: a.corpId });");
+    expect(V.RELOAD_AFTER_OP['demo.accept']).toBe('room');
   });
 });
 
