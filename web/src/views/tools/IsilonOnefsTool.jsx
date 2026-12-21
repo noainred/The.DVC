@@ -27,7 +27,7 @@ import { backdropClose } from '../../components/backdropClose.js';
 import { hashSegments } from '../../hooks/hashTab.js';
 import {
   rowsOf, pickColumns, getPath, cellText, sortValue, objectOf, objectRows, editFields, diffChanges, initialForm, octalKeys, changeOutcome,
-  resultTitle, waitMs, WRITE_WINDOW_MS,
+  resultTitle, waitMs, WRITE_WINDOW_MS, OCTAL_PH,
 } from './onefsText.js';
 import * as V from './onefsView.js';
 import './isilonOnefs.css';
@@ -870,7 +870,7 @@ function ChangePanel({ a, row, zone, dev, menu, tab, cat, zoneList, crumb, write
                   <label key={f.k} className="ofs-fld"><span className="ofs-mono">{f.k}</span>
                     {f.kind === 'bool' ? <input type="checkbox" checked={!!gform[f.k]} onChange={(e) => setGform({ ...gform, [f.k]: e.target.checked })} style={{ width: 16, height: 16, accentColor: '#3b82f6' }} />
                       : f.kind === 'list' ? <textarea className="ofs-in" rows={3} value={gform[f.k] ?? ''} onChange={(e) => setGform({ ...gform, [f.k]: e.target.value })} />
-                        : <input className="ofs-in" value={gform[f.k] ?? ''} onChange={(e) => setGform({ ...gform, [f.k]: e.target.value })} />}
+                        : <input className="ofs-in" placeholder={f.kind === 'octal' ? OCTAL_PH : undefined} value={gform[f.k] ?? ''} onChange={(e) => setGform({ ...gform, [f.k]: e.target.value })} />}
                   </label>
                 ))}
                 {!gfields.length ? <div className="ofs-muted">일반 수정으로 바꿀 수 있는 칸(글자 · 수 · 예/아니오 · 글자 목록)이 없습니다.</div> : null}

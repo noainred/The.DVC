@@ -79,10 +79,14 @@ describe('일반 수정 양식 — 서버 plan.cleanChanges 와 같은 범위', 
     expect(one(-1)).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '-1' });
     expect(one(null)).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '' });
     expect(one('0755')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '0755' });
-    expect(one(' 755 ')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '0755' });
+    expect(one('00755')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '0755' });
+    // 반증 5차 E2: 앞에 0 이 없는 숫자 글자는 10진일 수도 있어 8진수로 바꿔 보이지 않는다(원문 그대로 — 읽기 표와 같다)
+    expect(one(' 755 ')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: ' 755 ' });
+    expect(one('420')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '420' });
+    expect(one('448')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '448' });
     expect(one('abc')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: 'abc' });
     expect(one(true).kind).toBe('bool');   // 수 · 글자 · null 이 아니면 예전 그대로
-    for (const v of [4096, 1.5, -1, null, '0755', 'abc']) {
+    for (const v of [4096, 1.5, -1, null, '0755', 'abc', ' abc ', ' ', 'abc ', '420', ' 755 ']) {
       const ff = [one(v)];
       expect(diffChanges(ff, { directory_create_mask: ff[0].initial }).changes, String(v)).toEqual({});        // 그대로 두면 보내지 않음
       expect(diffChanges(ff, { directory_create_mask: '0644' }).changes, String(v)).toEqual({ directory_create_mask: 420 });   // 고치면 8진수로만
@@ -90,6 +94,11 @@ describe('일반 수정 양식 — 서버 plan.cleanChanges 와 같은 범위', 
     }
     expect(diffChanges([one(null)], { directory_create_mask: '' }).changes).toEqual({});
     expect(diffChanges([one('0755')], { directory_create_mask: '755' }).changes).toEqual({});
+    // 반증 5차 E1(재현): 처음 값이 앞뒤 공백 붙은 원문이어도 손대지 않은 칸은 보내지 않고 다른 칸을 막지 않는다
+    const ws = editFields({ browsable: true, directory_create_mask: ' abc ' }, { octal });
+    expect(diffChanges(ws, { browsable: false, directory_create_mask: ' abc ' })).toEqual({ changes: { browsable: false }, error: null });
+    expect(diffChanges(ws, { browsable: false, directory_create_mask: 'abc' })).toEqual({ changes: { browsable: false }, error: null });
+    expect(diffChanges([one(' 755 ')], { directory_create_mask: '755' }).changes).toEqual({});
     expect(editFields({ directory_create_mask: 4095 }, { octal: ['directory_create_mask'] }).find((x) => x.k === 'directory_create_mask').initial).toBe('07777');
     expect(octalText(0)).toBe('0000');
     expect(octalText(7)).toBe('0007');

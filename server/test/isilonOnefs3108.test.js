@@ -444,7 +444,7 @@ test('⑧ 8진수 판정 — 웹 수정 양식(onefsText parseOctal)과 서버(p
   assert.deepEqual(W.diffChanges(f, { directory_create_mask: '0755' }).changes, { directory_create_mask: 493 });
   // 반증 4차 D1 · D2(재현): 장비 값이 null · 글자 · 범위 밖이어도 웹이 보내는 값을 서버가 받는다(웹 → 서버 왕복)
   //   — 예전엔 null · 글자는 글자 '0755' 로 나가 서버가 거부했고(영영 못 바꿈), 4096 은 10진 칸이라 '0644' 가 644 로 나갔다.
-  for (const v of [null, '0755', 'abc', 4096, -1, 1.5]) {
+  for (const v of [null, '0755', 'abc', ' abc ', '420', 4096, -1, 1.5]) {
     const ff = W.editFields({ name: 's', file_create_mode: v }, { octal: W.octalKeys(smb, defAct) });
     const { changes } = W.diffChanges(ff, { file_create_mode: '0644' });
     assert.deepEqual(changes, { file_create_mode: 420 }, String(v));
@@ -531,6 +531,14 @@ test('⑧ 화면 배선 — 일반 수정 양식에 8진수 칸 · 변경은 상
   const ui = stripComments(fs.readFileSync(path.join(HERE, '../../web/src/views/tools/IsilonOnefsTool.jsx'), 'utf8'));
   assert.match(ui, /const octKeys = useMemo\(\(\) => octalKeys\(menu, a\), \[menu, a\]\);/);
   assert.match(ui, /editFields\(genericBase, \{ octal: octKeys \}\)/);
+  // 사용자 결정(2026-12-21 반증 5차 E3 '빈 칸 안내 넣기'): 일반 수정 양식의 8진수 칸에 만들기 양식과 같은 빈 칸 안내
+  assert.match(ui, /placeholder=\{f\.kind === 'octal' \? OCTAL_PH : undefined\}/);
+  {
+    const Wt = await import('../../web/src/views/tools/onefsText.js');
+    const Mm = await import('../src/onefs/menu.js');
+    const smbCreate = Mm.catalogView().menus.find((m) => m.key === 'smb').actions.find((a) => a.key === 'shares.create');
+    assert.equal(Wt.OCTAL_PH, smbCreate.fields.find((f) => f.k === 'directory_create_mask').ph, '만들기 양식과 같은 글자');
+  }
   assert.match(ui, /V\.previewLines\(pv\?\.v, \{ octal: octKeys \}\)/);
   assert.match(ui, /r = changeOutcome\(await sendJsonStatus\(`\/tools\/isilon-onefs\/\$\{enc\(dev\.id\)\}\/change`/);
   assert.match(ui, /catch \(e\) \{ r = changeOutcome\(null, e\); \}/);
