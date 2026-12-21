@@ -1,0 +1,130 @@
+<div class="shell {{ rootCls }}">
+<sc-if value="{{ showSide }}" hint-placeholder-val="{{ true }}">
+<div class="side" aria-hidden="true"><span>Overview</span><span>Summary</span><span>서버</span><span>스토리지</span><span>네트워크</span><span>자원관리</span><span>자원 최적화</span><span class="on">특수 기능</span><span>이슈</span><span>위키</span><span>게시판</span><span>설정</span></div>
+</sc-if>
+<div class="page">
+<div class="top" aria-hidden="true"><b>The Davinci</b><span>포탈 상단 막대(그대로)</span></div>
+<div class="content">
+<div class="bc"><span>← 특수 기능</span><b>서비스 인벤토리</b><span class="vtag">{{ vtag }}</span></div>
+<sc-if value="{{ isStates }}" hint-placeholder-val="{{ false }}">
+<div class="sti">A안 트리의 상태별 모습입니다. ①~④ 는 지금 서버가 주는 값으로 그대로 그릴 수 있고, ⑤ · ⑥ 은 <b>넣을지 결정이 필요한 선택 제안</b>입니다. 법인 이름과 숫자는 전부 가상입니다.</div>
+</sc-if>
+<sc-if value="{{ isApp }}" hint-placeholder-val="{{ true }}">
+<div class="card topc">
+<div class="row">
+<sc-if value="{{ showAxis }}" hint-placeholder-val="{{ false }}">
+<div class="tabs"><sc-for list="{{ axisTabs }}" as="ax" hint-placeholder-count="2"><button type="button" class="tab {{ ax.cls }}" onClick="{{ ax.pick }}">{{ ax.l }}</button></sc-for></div>
+</sc-if>
+<sc-if value="{{ hideAxis }}" hint-placeholder-val="{{ true }}">
+<b style="font-size: 14px">서비스 인벤토리</b><span class="hsub">VM + 베어메탈 · 서비스 단위</span>
+</sc-if>
+<span class="sp"></span>
+<button type="button" class="btn">새로고침</button><button type="button" class="btn">입력 다시 읽기</button><button type="button" class="btn">CSV</button>
+</div>
+<div style="line-height: 1.55">VM(vCenter)과 베어메탈(iDRAC)을 <b>서비스 단위</b>로 묶어 봅니다. ESXi 호스트는 구성원이 아니라 <b>그 서비스 VM 이 올라간 호스트로 파생</b>됩니다. 소속은 <b>고정 → vCenter 폴더 규칙 → 스캔 엔트리 라벨 → 태그(선택) → 이름 규칙(선택)</b> 순이고, 어디에도 안 걸리면 <b>(미지정)</b> 으로 따로 셉니다. 서비스는 사람이 만들고 자동 규칙은 기존 서비스에만 붙습니다.</div>
+<div class="hsub" style="line-height: 1.5">입력 읽은 시각 오후 2:02:11 · 인벤토리 스냅샷 오후 2:01:58. 쓰기 범위가 있는 법인만 바꿀 수 있습니다. 전역 서비스·태그 카테고리는 전체 범위 관리자가 정합니다. 못 읽은 값은 ‘—’ 이고 합계에서 빠집니다.</div>
+</div>
+<sc-if value="{{ hasKpisTop }}" hint-placeholder-val="{{ false }}">
+<div class="kpis"><sc-for list="{{ kpisTop }}" as="kp" hint-placeholder-count="5"><button type="button" class="card kpi {{ kp.cls }}" onClick="{{ kp.pick }}"><span class="l">{{ kp.l }}</span><span class="v">{{ kp.v }}</span><span class="m">{{ kp.m }}</span></button></sc-for></div>
+</sc-if>
+<sc-if value="{{ navShow }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="card navb" onClick="{{ navPick }}" aria-label="탐색 트리 열기·닫기"><sc-if value="{{ navClosed }}" hint-placeholder-val="{{ true }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></sc-if><sc-if value="{{ navOpen }}" hint-placeholder-val="{{ false }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></sc-if><span>{{ navLabel }}</span><small>탐색</small></button>
+</sc-if>
+</sc-if>
+<div class="lay {{ layCls }}">
+<sc-for list="{{ panels }}" as="p" hint-placeholder-count="1">
+<div class="pcol">
+<sc-if value="{{ p.cap }}" hint-placeholder-val="{{ false }}"><div class="cap"><b>{{ p.cap }}</b><span>{{ p.note }}</span></div></sc-if>
+<div class="card tree">
+<div class="th"><b>{{ p.title }}</b></div>
+<sc-if value="{{ p.search }}" hint-placeholder-val="{{ true }}">
+<div class="tq">
+<input class="input" type="search" value="{{ p.q }}" onChange="{{ p.onQ }}" placeholder="법인 · 서비스 찾기" aria-label="트리 찾기">
+<sc-if value="{{ p.toggle }}" hint-placeholder-val="{{ true }}">
+<div class="swrow"><button type="button" class="sw {{ p.mineCls }}" role="switch" aria-checked="{{ p.mineStr }}" aria-label="내 쓰기 범위만" onClick="{{ p.onMine }}"><i></i></button><span>내 쓰기 범위만</span></div>
+</sc-if>
+</div>
+</sc-if>
+<div class="tb">
+<sc-for list="{{ p.rows }}" as="row" hint-placeholder-count="14">
+<button type="button" class="tn {{ row.cls }}" title="{{ row.title }}" onClick="{{ row.pick }}">
+<span class="gd" style="width: {{ row.gw }}px"></span>
+<span class="ct"><sc-if value="{{ row.cr }}" hint-placeholder-val="{{ true }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></sc-if><sc-if value="{{ row.cd }}" hint-placeholder-val="{{ false }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></sc-if></span>
+<span class="ic"><!--ICONS--></span>
+<span class="nm">{{ row.name }}<sc-if value="{{ row.sub }}" hint-placeholder-val="{{ false }}"><small> · {{ row.sub }}</small></sc-if></span>
+<sc-if value="{{ row.tier }}" hint-placeholder-val="{{ false }}"><span class="tier {{ row.tierCls }}">{{ row.tier }}</span></sc-if>
+<sc-if value="{{ row.tag }}" hint-placeholder-val="{{ false }}"><span class="badge gray">{{ row.tag }}</span></sc-if>
+<sc-if value="{{ row.hasCnt }}" hint-placeholder-val="{{ true }}"><span class="cnt">{{ row.cnt }}</span></sc-if>
+</button>
+</sc-for>
+<sc-if value="{{ p.empty }}" hint-placeholder-val="{{ false }}"><div class="tempty">맞는 법인·서비스가 없습니다.</div></sc-if>
+</div>
+<sc-if value="{{ p.add }}" hint-placeholder-val="{{ false }}"><div class="tf"><button type="button" class="btn">＋ 전역 서비스</button></div></sc-if>
+<sc-if value="{{ p.foot }}" hint-placeholder-val="{{ false }}"><div class="tf">{{ p.foot }}</div></sc-if>
+</div>
+</div>
+</sc-for>
+<sc-if value="{{ isApp }}" hint-placeholder-val="{{ true }}">
+<div class="main">
+<div class="card">
+<div class="hd nb">
+<div class="cbs"><sc-for list="{{ crumb }}" as="cb" hint-placeholder-count="2"><span class="cb {{ cb.cls }}">{{ cb.t }}</span></sc-for></div>
+<span class="sp"></span>
+<sc-if value="{{ hasHeadTabs }}" hint-placeholder-val="{{ false }}">
+<div class="tabs"><sc-for list="{{ headTabs }}" as="ht" hint-placeholder-count="5"><button type="button" class="tab {{ ht.cls }}" onClick="{{ ht.pick }}">{{ ht.l }}</button></sc-for></div>
+</sc-if>
+</div>
+<sc-if value="{{ hasToolRow }}" hint-placeholder-val="{{ true }}">
+<div class="hd nb" style="padding-top: 0">
+<sc-for list="{{ tools }}" as="tl" hint-placeholder-count="3"><button type="button" class="btn {{ tl.cls }}">{{ tl.l }}</button></sc-for>
+<span class="hsub">{{ toolNote }}</span>
+</div>
+</sc-if>
+</div>
+<sc-if value="{{ hasKpisIn }}" hint-placeholder-val="{{ true }}">
+<div class="kpis"><sc-for list="{{ kpisIn }}" as="kp" hint-placeholder-count="5"><button type="button" class="card kpi {{ kp.cls }}" onClick="{{ kp.pick }}"><span class="l">{{ kp.l }}</span><span class="v">{{ kp.v }}</span><span class="m">{{ kp.m }}</span></button></sc-for></div>
+</sc-if>
+<sc-for list="{{ sections }}" as="sec" hint-placeholder-count="1">
+<div class="card">
+<div class="hd"><b>{{ sec.title }}</b><span class="hsub">{{ sec.sub }}</span></div>
+<sc-if value="{{ sec.hasChips }}" hint-placeholder-val="{{ false }}">
+<div class="hd"><div class="tabs"><sc-for list="{{ sec.chips }}" as="ch" hint-placeholder-count="4"><button type="button" class="tab {{ ch.cls }}">{{ ch.l }}</button></sc-for></div></div>
+</sc-if>
+<sc-if value="{{ sec.filter }}" hint-placeholder-val="{{ false }}">
+<div class="hd nb"><input class="input fi" type="search" placeholder="서비스 · 폴더 · 담당자 · 법인 찾기" aria-label="서비스 찾기"><label class="ck"><input type="checkbox"> 등급 1만</label><label class="ck"><input type="checkbox"> 담당자 미지정만</label></div>
+</sc-if>
+<sc-if value="{{ sec.hasForm }}" hint-placeholder-val="{{ false }}">
+<div class="form"><sc-for list="{{ sec.form }}" as="fd" hint-placeholder-count="6"><span class="muted">{{ fd.l }}</span><span class="fv">{{ fd.v }}</span></sc-for></div>
+<div class="row" style="padding: 0 14px 12px"><sc-for list="{{ sec.formBtns }}" as="fb" hint-placeholder-count="2"><button type="button" class="btn {{ fb.cls }}">{{ fb.l }}</button></sc-for></div>
+</sc-if>
+<sc-if value="{{ sec.hasSteps }}" hint-placeholder-val="{{ false }}">
+<div><sc-for list="{{ sec.steps }}" as="st" hint-placeholder-count="3"><div class="step"><b>{{ st.h }}</b><span>{{ st.p }}</span></div></sc-for></div>
+</sc-if>
+<sc-if value="{{ sec.hasTable }}" hint-placeholder-val="{{ true }}">
+<div class="tw"><table class="t {{ sec.tcls }}">
+<thead><tr><sc-for list="{{ sec.cols }}" as="col" hint-placeholder-count="6"><th scope="col">{{ col }}</th></sc-for></tr></thead>
+<tbody><sc-for list="{{ sec.rows }}" as="r" hint-placeholder-count="6"><tr class="{{ r.cls }}"><sc-for list="{{ r.cells }}" as="c" hint-placeholder-count="6"><td>
+<div class="cl">
+<sc-if value="{{ c.tier }}" hint-placeholder-val="{{ false }}"><span class="tier {{ c.tierCls }}">{{ c.tier }}</span></sc-if>
+<sc-if value="{{ c.lnk }}" hint-placeholder-val="{{ false }}"><button type="button" class="lnk" onClick="{{ c.pick }}">{{ c.lnk }}</button></sc-if>
+<sc-for list="{{ c.badges }}" as="bd" hint-placeholder-count="1"><span class="badge {{ bd.tone }}">{{ bd.t }}</span></sc-for>
+<sc-if value="{{ c.b }}" hint-placeholder-val="{{ false }}"><b class="{{ c.cls }}">{{ c.b }}</b></sc-if>
+<sc-if value="{{ c.t }}" hint-placeholder-val="{{ true }}"><span class="{{ c.cls }}">{{ c.t }}</span></sc-if>
+<sc-if value="{{ c.sel }}" hint-placeholder-val="{{ false }}"><span class="selx">{{ c.sel }} ▾</span></sc-if>
+<sc-if value="{{ c.btn }}" hint-placeholder-val="{{ false }}"><button type="button" class="btn">{{ c.btn }}</button></sc-if>
+<sc-if value="{{ c.btn2 }}" hint-placeholder-val="{{ false }}"><button type="button" class="btn">{{ c.btn2 }}</button></sc-if>
+</div>
+<sc-for list="{{ c.bars }}" as="br" hint-placeholder-count="0"><div class="brow"><span class="muted bl">{{ br.l }}</span><span class="bar"><i style="width: {{ br.w }}"></i></span><span>{{ br.v }}</span></div></sc-for>
+<sc-if value="{{ c.sub }}" hint-placeholder-val="{{ false }}"><div class="sub">{{ c.sub }}</div></sc-if>
+</td></sc-for></tr></sc-for></tbody>
+</table></div>
+</sc-if>
+<sc-if value="{{ sec.note }}" hint-placeholder-val="{{ false }}"><div class="ft">{{ sec.note }}</div></sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</div>
+</div>
+</div>

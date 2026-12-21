@@ -1,0 +1,122 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-21T07:42:29Z"
+ },
+ "title": "서비스 인벤토리 — 폴더 트리 탐색 시안",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 1300,
+   "title": "A안 — 탐색 전체를 한 트리로 (1440)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "OptionB.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 1340,
+   "title": "B안 — 지금 구조 유지 · 트리 모양만 (1440)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "States.dc.html": {
+   "x": 1520,
+   "y": 1460,
+   "w": 1440,
+   "h": 1930,
+   "title": "A안 트리 — 상태 · 선택 제안",
+   "expand": "fill"
+  },
+  "NarrowA.dc.html": {
+   "x": 3520,
+   "y": 1460,
+   "w": 400,
+   "h": 1650,
+   "title": "A안 400px — 탐색은 접힌 막대",
+   "is_interactive": true
+  },
+  "NarrowAOpen.dc.html": {
+   "x": 4000,
+   "y": 1460,
+   "w": 400,
+   "h": 2220,
+   "title": "A안 400px — 탐색을 펼친 모습",
+   "is_interactive": true
+  },
+  "NarrowB.dc.html": {
+   "x": 4480,
+   "y": 1460,
+   "w": 400,
+   "h": 2230,
+   "title": "B안 400px — 트리가 위에 쌓임(지금과 같음)",
+   "is_interactive": true
+  },
+  "Current.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1220,
+   "title": "⓪ 지금 화면 — 법인별 인프라 (v2.914.0 · 1440)"
+  },
+  "CurrentSvc.dc.html": {
+   "x": 0,
+   "y": 1460,
+   "w": 1440,
+   "h": 1045,
+   "title": "⓪ 지금 화면 — 서비스별(전 법인) (1440)"
+  },
+  "CurrentNarrow.dc.html": {
+   "x": 3040,
+   "y": 1460,
+   "w": 400,
+   "h": 2605,
+   "title": "⓪ 지금 화면 — 법인별 인프라 (400)"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "OptionB.dc.html",
+  "States.dc.html",
+  "NarrowA.dc.html",
+  "NarrowAOpen.dc.html",
+  "NarrowB.dc.html",
+  "Current.dc.html",
+  "CurrentSvc.dc.html",
+  "CurrentNarrow.dc.html"
+ ],
+ "notes": {
+  "head": {
+   "x": 0,
+   "y": -300,
+   "text": "서비스 인벤토리 — 폴더 트리 탐색 시안 (지금 · A안 · B안)",
+   "kind": "title1",
+   "maxW": 4480
+  },
+  "how": {
+   "x": -620,
+   "y": 0,
+   "w": 520,
+   "size": "m",
+   "fill": "blue",
+   "text": "보는 법\n\n· 왼쪽부터 지금 화면 → A안 → B안입니다. 아랫줄은 서비스 축의 지금 화면, A안 트리의 상태 6가지, 400px 폭 넷입니다.\n· A안 · B안 · 400px 은 눌러 볼 수 있습니다(재생). 트리 노드를 누르면 오른쪽 내용이 바뀌고, 같은 노드를 다시 누르면 접힙니다. 찾기 칸과 ‘내 쓰기 범위만’ 토글도 동작합니다.\n· A안 아트보드의 조정(Tweaks)에 ‘지역으로 묶기’ 스위치가 있습니다.\n· 법인 이름과 숫자는 전부 가상입니다. 지금 화면 캡처는 목(mock) 서버의 시드 데이터입니다."
+  },
+  "ask": {
+   "x": -620,
+   "y": 760,
+   "w": 520,
+   "size": "m",
+   "fill": "orange",
+   "text": "결정이 필요한 것\n\n① A안(탐색 전체를 한 트리로)과 B안(지금 구조 유지 · 트리 모양만) 중 어느 쪽으로 갈지\n② ‘내 쓰기 범위만’ 토글을 넣을지(스크린샷의 My Teams 자리)\n③ 법인 28곳을 ‘지역으로 묶기’ 를 넣을지 — 넣는다면 기본이 켬인지 끔인지\n\n본문(표 · 카드 · 큐)은 두 안 모두 지금 것 그대로이고, 새 API 는 필요하지 않습니다."
+  }
+ },
+ "designSystems": []
+}
