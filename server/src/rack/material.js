@@ -19,6 +19,7 @@ import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForS
 import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
 import { hostVariants, hostForms, trimTrailingDots, urlHostStem } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn, VALUE_SLICE } from '../util/timeSlice.js';
+import { flatStr } from '../util/capStr.js';
 import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
 import { isPullTarget } from '../collector/pullTarget.js';
@@ -280,7 +281,7 @@ function hostsOfServer(s) {
   let m = null;
   if (typeof s.host === 'string' && s.host) {
     m = formsMemo.get(s.host);
-    if (m === undefined) { m = hostFormsOf(s.host); formsMemo.set(s.host, m); }
+    if (m === undefined) { m = hostFormsOf(s.host); formsMemo.set(s.host, m, memoWeigh(s.host, m.f)); }
     if (m.ok) return m.f;   // 정리한 host 가 관문을 지났다 — id 갈래는 보지 않는다(예전 그대로)
   }
   const idh = s.id != null && /[.:]/.test(String(s.id)) ? cleanTag(String(s.id)) : '';
@@ -299,45 +300,99 @@ const NO_FORMS = Object.freeze([]);
  *   지금 세대를 지난 세대로 돌리고, 지난 세대에서 찾은 값은 지금 세대로 옮긴다 — 두 바퀴 동안 쓰지 않은 열쇠는 버려진다. 바퀴는 기억마다 그 값을 전부 훑는 일이다:
  *   host 갈래(`formsMemo`)는 함대 재료 한 바퀴(흡수 · 지금 값 집합 — `memoTurn`) · 랙 판 변형(`rackMemo`)은 세대 색인 빌드(`buildIndex` — 기록 값 전부).
  *   (랙 판 변형을 흡수마다 돌리면 색인을 다시 만들지 않는 요청 두 번에 기억이 비어 다음 색인 빌드가 처음부터 계산했다 — 메인 측정 · 퓨니코드 6만 1.0~1.2초.)
- *   한 세대는 칸 수 · 글자 수(열쇠 + 값) 상한까지만 담는다 — 넘치면 그 바퀴의 나머지는 계산만 하고 담지 않는다(상주는 두 세대 상한 · 긴 host 도 글자 수로 막힌다).
+ *   한 세대는 칸 수 · 바이트(무게 — 60회차 · 아래) 상한까지만 담는다 — 넘치면 그 바퀴의 나머지는 계산만 하고 담지 않는다(상주는 두 세대 상한 · 긴 host 도 바이트로 막힌다).
  *   (넘칠 때 그 자리에서 돌리면 한 바퀴가 상한보다 큰 기록 집합에서 다음 바퀴가 앞쪽을 모두 놓쳐 매번 처음부터 계산했다 — 담지 않으면 앞쪽 상한만큼은 계속 맞는다.)
  *   지난 세대에서 찾아 옮긴 값은 지난 세대에서 지운다(지난 세대에는 이번 바퀴가 아직 쓰지 않은 값만 남는다). 값은 열쇠 글자로만 정해진다(눈 · 관문은 코드 상수).
  */
-function twoGenMemo(weigh) {
-  let cur = new Map(); let prev = new Map(); let chars = 0;
-  const put = (k, v) => {
-    const w = weigh(k, v);
-    if (cur.size >= MEMO_GEN_MAX.n || chars + w > MEMO_GEN_MAX.chars) return;
-    cur.set(k, v); chars += w;
+function twoGenMemo(max) {
+  let cur = new Map(); let prev = new Map(); let bytes = 0;
+  const put = (k, e) => {   // e = { v, w } — 값과 그 무게(만들 때 한 번 잰다 · 옮길 때 다시 재지 않는다)
+    if (cur.size >= max.n || bytes + e.w > max.bytes) return;
+    cur.set(k, e); bytes += e.w;
   };
   return {
     get(k) {
-      const v = cur.get(k);
-      if (v !== undefined) return v;
+      const e = cur.get(k);
+      if (e !== undefined) return e.v;
       const p = prev.get(k);
-      if (p !== undefined) { prev.delete(k); put(k, p); }
-      return p;
+      if (p === undefined) return undefined;
+      prev.delete(k); put(k, p);
+      return p.v;
     },
-    set: put,
-    turn() { prev = cur; cur = new Map(); chars = 0; },
-    clear() { prev = new Map(); cur = new Map(); chars = 0; },
-    sizes() { return { cur: cur.size, prev: prev.size, chars }; },
+    set(k, v, w) { put(k, { v, w }); },
+    turn() { prev = cur; cur = new Map(); bytes = 0; },
+    clear() { prev = new Map(); cur = new Map(); bytes = 0; },
+    sizes() { return { cur: cur.size, prev: prev.size, bytes }; },
   };
 }
-// 한 세대의 상한 — 26만 칸 · 1억 3,422만 글자(상주 상한은 두 배 · 실제 상주는 지난 두 바퀴에 쓴 값까지).
-//   59회차 R59L-1(L 재현 · 58회차 고침 ④가 만듦): 58회차 1,678만 글자는 긴 host(256자 · 태국 글자 — 칸당 약 700~1,000자)의 6만 대 함대 한 바퀴를 담지 못했다
-//   (6만 중 2만 3천 칸만 — 요청 1.9~2.3초 · 시리얼 검사 3.1~3.5초 · 다시 만들기 4.1초, 57회차 0.2~0.45초 · 1.3~1.6초). 한 세대는 정당한 한 바퀴를 다 담아야 한다:
-//   함대 6만 × 가장 무거운 칸(산수는 시험 rackR59fix1221 이 실제 함수로 잰다) · 기록 한 바퀴 25만 값(MASK_SEEN_MAX 20만 + MASK_OVER_MAX 5만 — 칸 수).
-//   상한은 안전망이다 — 세대를 돌리면(바퀴마다) 두 바퀴 동안 쓰지 않은 값은 버려지므로 상주는 입력 상한이 묶는다(돌림 홍수 202MB · 58회차 188 · 57회차 452 — L 실측).
-const MEMO_GEN_DEFAULT = Object.freeze({ n: 1 << 18, chars: 1 << 27 });
-const MEMO_GEN_MAX = { ...MEMO_GEN_DEFAULT };
-const weighList = (k, v) => v.reduce((a, x) => a + x.length, k.length);
-const formsMemo = twoGenMemo((k, v) => weighList(k, v.f));
+/**
+ * 60회차 R60L-1 · R60L-2(L 재현 · 59회차 고침 ④가 드러냄 — 57회차부터): 무게는 **힙 바이트**로 잰다 — 59회차 판은 글자 수만 세어
+ *   ① 값 문자열이 다듬기(`trim`) 조각이라 눈 꼴 원문(두 바이트 · 256자)을 붙잡았고(칸 하나 570B 를 50 으로 셈 — 돌림 홍수 상주 916MB · 58회차 187 · 57회차 184)
+ *   ② 두 바이트 글자(태국 글자 — 한 글자 2B)와 칸 머리(Map 칸 · 값 객체 · 배열)를 세지 않아 상한 2^27 '글자' 가 실제로는 약 2.7배 바이트였고
+ *   ③ 랙 판 변형 기억은 무거운 기록 값(칸당 약 800자)을 16만 9천 칸에서 멈춰 '기록 한 바퀴 25만 값을 담는다'(59회차 주석 · 시험 이름)가 거짓이었다(시험은 칸 수만 셌다).
+ * 이제 ㉠ 기억에 넣는 값 문자열은 열쇠 그 자체 · **평탄한 새 문자열**(`flatStr` — 원문을 붙잡지 않는다) · (랙 판 변형만) 열쇠나 같은 칸 값을 가리키는 조각이고 ㉡ 무게는 문자열마다 머리 + 글자 폭(한 바이트 · 두 바이트) +
+ *   칸 머리(`MEMO_ENTRY_BYTES` — 실측) ㉢ 상한은 기억마다 바이트로(`MEMO_GEN_DEFAULT` — 산수는 시험 rackR60fix1221 이 실제 함수로 잰다 · 무게가 실제 힙보다 작지 않은지도 잰다).
+ * 열쇠는 함대 · 기록이 쥔 글 그대로다(엣지 정제 `remoteStr` · 기록 `db.js ownStr` 은 평탄 · 지금 눈 꼴은 `currentEyeHost` 가 평탄하게 · 함대 host 갈래 값은 이 기억이 평탄하게) —
+ *   무게는 열쇠 바이트도 센다(함대 · 기록이 함께 쥐는 동안은 겹쳐 센다 — 상한 쪽으로 틀린다).
+ */
+const TWO_BYTE = /[^\x00-\xff]/;   // 한 글자라도 Latin-1 밖이면 V8 은 두 바이트로 둔다(평탄화한 문자열은 글자대로 — 60회차 실측)
+/** 문자열 하나의 힙 바이트(평탄한 연속 문자열 — 머리 · 여유 24 + 글자 폭 · 8 바이트 맞춤). 13자 미만은 평탄화하지 않으므로(V8 이 복사한다) 두 바이트로 센다. */
+export function strBytes(s) { return 24 + ((s.length * (s.length < 13 || TWO_BYTE.test(s) ? 2 : 1) + 7) & ~7); }
+// 칸 하나의 머리 — Map 칸(늘어날 때 두 배 · 지운 자리 포함) · { v, w } · 값 객체 · 얼린 배열 머리(값 문자열 칸은 8B 씩 따로). 실측은 시험이 한다(무게 ≥ 실제 힙).
+const MEMO_ENTRY_BYTES = 256;
+/** 기억 칸의 무게 — 열쇠 + 값 문자열(열쇠와 같은 객체면 세지 않는다) + 칸 머리. */
+function memoWeigh(k, list) {
+  let w = strBytes(k) + MEMO_ENTRY_BYTES + 8 * list.length;
+  for (const x of list) if (x !== k) w += strBytes(x);
+  return w;
+}
+/** host 갈래 값 문자열 — 열쇠와 같으면 열쇠 객체를, 아니면 평탄한 새 문자열을(다듬기 조각이 눈 꼴 원문을 붙잡지 않게 · 60회차 R60L-1).
+ *   이 값은 다른 곳(랙 판 변형 기억 · 시리얼 칸 검사)의 열쇠가 되므로 조각으로 두지 않는다 — 조각 열쇠는 그 기억이 세지 않는 원문(host)을 붙잡는다. */
+const ownOf = (k) => (x) => (x === k ? k : flatStr(x));
+// 조각 문자열 하나의 바이트(V8 SlicedString — 머리 · 부모 · 시작 32 + 여유 8). 13자 미만은 V8 이 조각을 만들지 않고 복사한다(`util/capStr.js`).
+const SLICE_BYTES = 40; const SLICED_MIN = 13;
+/**
+ * 랙 판 변형 값 목록(60회차 R60L-1) — 열쇠와 같으면 열쇠 객체 · 열쇠나 앞서 담은 값의 **부분 문자열이면 그것을 가리키는 조각**(스킴 · 경로 · 포트 · 끝 점을 뗀 몸 —
+ *   'https://idrac-1.관리.example' 의 'idrac-1.관리.example' · 소문자 꼴의 몸 — 부모는 이 칸이 이미 쥔다) · 아니면 평탄한 새 문자열(사람 꼴 · URL 이름 · 눈 꼴 — 다듬기 조각이
+ *   기억이 세지 않는 원문을 붙잡지 않게). 무게(바이트)를 함께 돌려준다 — 조각은 머리만, 나머지는 `strBytes`.
+ *   (전부 평탄화하면 스킴이 붙은 등록 꼴마다 몸을 한 벌 더 복사했다 — 255자 한글 IDN 칸 1.6KB · 조각이면 약 1.1KB.)
+ */
+function ownList(k, list) {
+  const held = [k];
+  let w = strBytes(k) + MEMO_ENTRY_BYTES + 8 * list.length;
+  // `map` — 배열 칸이 값 수와 같다(빈 배열에 `push` 하면 V8 이 17칸을 잡고 얼려도 줄지 않는다 — 칸당 약 130B 더 · 60회차 실측)
+  const out = list.map((x) => {
+    if (x === k) return k;
+    if (x.length >= SLICED_MIN) for (const p of held) { const i = p.indexOf(x); if (i >= 0) { w += SLICE_BYTES; return p.slice(i, i + x.length); } }
+    const y = flatStr(x); held.push(y); w += strBytes(y);
+    return y;
+  });
+  return { out, w };
+}
+// 한 세대의 상한(기억마다) — 칸 수 · 바이트. **상주 상한은 두 세대 × 두 기억 = 336MiB**(무게 기준 — 실제 힙은 무게 이하 · 시험 rackR60fix1221 이 잰다).
+//   실제 상주는 지난 두 바퀴에 쓴 값까지다(평문 주소 함대는 칸당 약 300B · 랙 판 변형은 사람 꼴이 있는 host 만 담는다).
+//   담는 기준(60회차 R60L-2 — 산수는 시험이 실제 함수로 잰다): 한 세대가 함대 6만 대 × 기준 꼴의 가장 무거운 칸을 담는다 — 기준 꼴은 엣지 상한(256자) 안의
+//   소문자 등록 IDN(59회차 L 측정 꼴 넷 · 돌림 홍수 꼴 · 같은 글자를 이어 붙인 255자 태국/한글 이름 · 사용자 · 포트 — host 갈래 칸 최대 약 1.4KB · 랙 판 변형 약 1.2KB).
+//   그보다 무거운 칸은 앞쪽 상한만큼만 담고 나머지는 매번 계산한다(60회차 타협 — 바이트는 상한을 넘지 않는다): 무작위 글자 · 섞인 문자 체계 IDN(퓨니코드가 길어진다 —
+//   host 갈래 최대 약 1.9KB) · 대문자 · 사용자 · 포트 · 끝 점이 한꺼번에 붙은 IDN(소문자 꼴이 한 벌 더 — 랙 판 변형 최대 약 2.7KB) · 관리자 등록부의 긴 host(2,048자 — 경로) ·
+//   기록 한 바퀴(25만 값)가 모두 무거운 IDN 일 때(59회차 '기록 한 바퀴를 담는다' 는 칸 수만 본 거짓이었다 — 60회차 정정).
+const MEMO_GEN_DEFAULT = Object.freeze({
+  forms: Object.freeze({ n: 1 << 18, bytes: 88 * 1024 * 1024 }),
+  rack: Object.freeze({ n: 1 << 18, bytes: 80 * 1024 * 1024 }),
+});
+const MEMO_GEN_MAX = { forms: { ...MEMO_GEN_DEFAULT.forms }, rack: { ...MEMO_GEN_DEFAULT.rack } };
+const formsMemo = twoGenMemo(MEMO_GEN_MAX.forms);
 /** 함대 재료 한 바퀴의 시작 — host 갈래 기억을 한 세대 돌린다(랙 판 변형 기억은 세대 색인 빌드가 돌린다). */
 function memoTurn() { formsMemo.turn(); }
-export const _formsMemoForTest = () => ({ forms: formsMemo.sizes(), rack: rackMemo.sizes(), max: { ...MEMO_GEN_MAX }, defaults: { ...MEMO_GEN_DEFAULT } });
-export const _setFormsMemoMaxForTest = (n = MEMO_GEN_DEFAULT.n, chars = MEMO_GEN_DEFAULT.chars) => { MEMO_GEN_MAX.n = n; MEMO_GEN_MAX.chars = chars; formsMemo.clear(); rackMemo.clear(); };
+const maxCopy = () => ({ forms: { ...MEMO_GEN_MAX.forms }, rack: { ...MEMO_GEN_MAX.rack } });
+export const _formsMemoForTest = () => ({ forms: formsMemo.sizes(), rack: rackMemo.sizes(), max: maxCopy(), defaults: { forms: { ...MEMO_GEN_DEFAULT.forms }, rack: { ...MEMO_GEN_DEFAULT.rack } } });
+/** 시험용 — 두 기억의 한 세대 상한(칸 수 · 바이트)을 바꾸고 비운다. 인자 없이 부르면 기본값으로. 바이트를 주지 않으면 기억마다 기본 바이트. */
+export const _setFormsMemoMaxForTest = (n, bytes) => {
+  for (const m of ['forms', 'rack']) { MEMO_GEN_MAX[m].n = n ?? MEMO_GEN_DEFAULT[m].n; MEMO_GEN_MAX[m].bytes = bytes ?? MEMO_GEN_DEFAULT[m].bytes; }
+  formsMemo.clear(); rackMemo.clear();
+};
 export const _memoTurnForTest = () => { memoTurn(); rackMemo.turn(); };
+export const _memoWeighForTest = (k, list) => memoWeigh(k, list);
 /**
  * host 갈래 — 정리한 host(관문을 지나면)와, 눈이 host 의 글자를 바꿨으면 **URL 이 실제로 읽는 이름**(`urlHostStem` — 퓨니코드 · 이체 마침표를 읽은 꼴 · 관문을 지나면).
  * 52회차: URL 은 탭 · 줄바꿈(U+0009 · 000A · 000D)을 어디서나 지우고 읽는다(WHATWG URL — 수집이 붙는 이름) — 눈(`seenText`)은 그 글자를 정리와 같이 공백으로 보므로
@@ -357,7 +412,8 @@ function hostFormsOf(host) {
     // 원문 host 도 관문을 지나야 한다(40회차 R40L-1 — 입력한 몸에 글자 · 숫자가 없는 기호뿐인 등록 '—' 을 URL 이 'xn--8ug' 로 읽어도 주소가 아니다 · id 갈래로)
     if (c && c !== h && HOST_BODY_HAS_ADDR(c) && HOST_BODY_HAS_ADDR(raw) && !(ok && hostVariants(h).includes(c))) out.push(c);
   }
-  return Object.freeze({ f: Object.freeze(out), ok });   // ok — 정리한 host 가 관문을 지났는가(아니면 `hostsOfServer` 가 id 갈래를 앞에 둔다 · 58회차)
+  // 60회차 R60L-1: 값은 열쇠(host) 객체이거나 평탄한 새 문자열 — 눈 꼴(`cleanTag` 의 다듬기 조각)이 눈 꼴 원문을 붙잡지 않게(기억 무게가 실제 힙을 센다)
+  return Object.freeze({ f: Object.freeze(out.map(ownOf(host))), ok });   // ok — 정리한 host 가 관문을 지났는가(아니면 `hostsOfServer` 가 id 갈래를 앞에 둔다 · 58회차)
 }
 /**
  * 랙이 쓰는 주소 변형 — `hostVariants` 에, 사람 꼴 이름(`hostForms(...).human` — 퓨니코드를 푼 유니코드)을 **지금 눈**으로 본 꼴을 더한다(관문을 지나면 · 다르면).
@@ -371,24 +427,29 @@ export function rackVariants(h) {
   const { list, human } = hostForms(h);
   if (!human) return list;   // 사람 꼴이 없으면 예전 목록 그대로(기억하지 않는다 — `hostVariants` 와 같은 값 · 같은 비용)
   // 58회차 R58S-2(S 재현 · 57회차 고침 ①이 만듦): 눈이 사람 꼴의 **가장자리**를 지우면(첫 · 끝 마디의 허용 목록 밖 글자 — 'ไทย.corp.example' → '   .corp.example')
-  //   다듬은 눈 꼴은 남은 조각('.corp.example' · 'idrac-01.' · 'bmc.')이라 그 도메인의 공개 이름을 모두 가렸다 — 그 글에서 눈이 지운 마디는 이미 보이지 않으므로 더하지 않는다.
+  //   다듬은 눈 꼴은 남은 조각('.corp.example' · 'idrac-01.' · 'bmc.')이라 그 도메인의 공개 이름을 모두 가렸다 — 남은 조각은 허용 문자뿐이라 눈에서 공개 이름과 구별되지 않으므로 더하지 않는다.
+  //   (60회차 정정 — S 관찰: 58회차 주석의 '그 글에서 눈이 지운 마디는 이미 보이지 않으므로' 는 마디 일부만 지운 꼴('ไทยidrac-01.…')에서 틀린 이유였다 — 남은 글자 'idrac-01' 은 보인다.)
   //   눈이 안쪽만 바꾼 꼴('idrac-ab.   .example')은 그대로 바늘(57회차 R57S-1).
   // 59회차 R59S-1(S 재현 · 58회차 고침 ②가 만듦): 가장자리를 잃었어도 다듬은 꼴에 **안쪽 공백 묶음**이 남으면 바늘로 둔다('ไทย.idrac-ab.ไทย.example' → '.idrac-ab.   .example' ·
   //   'ไทยidrac-01.ไทย.example' → 'idrac-01.   .example') — 58회차 판은 이 꼴까지 빼서 식별 마디가 조회 계정에 원문으로 나갔다(57회차 판은 가렸다).
-  //   안쪽 공백 묶음은 눈이 허용 목록 밖 글자를 지운 자리라 같은 눈 모양의 IDN 글에만 맞는다(허용 문자 공개 이름과는 겹치지 않는다 — 넘침은 눈에서 이미 구별되지 않는 이름뿐 · 유니코드 등록 길과 같은 답).
+  //   안쪽 공백 묶음은 눈이 허용 목록 밖 글자를 지운 자리다. 60회차 정정(S 관찰 · 메인 재현): 59회차 주석의 '같은 눈 모양의 IDN 글에만 맞는다(허용 문자 공개 이름과는 겹치지 않는다)' 는 틀렸다 —
+  //   점 없는 한 칸 바늘(한 마디 안에서 허용 문자와 섞인 IDN — 사람 꼴 'ไdellไr740' → 'dell r740')은 ASCII 자유 글('Dell R740' · 'DELL R740 (2U)' · 'Row A1')에도 맞아 가린다.
+  //   가리는 쪽(보수)으로 틀리고 57회차 판부터 같다(안쪽만 바뀐 꼴 — 그런 등록 꼴은 현실 등록에서 찾지 못했다 · rack.md §60 타협). 유니코드 등록 길과 같은 답이다.
   //   빼는 것은 가장자리를 잃고 안쪽 공백도 없는 조각(허용 문자만 남아 공개 이름과 겹치는 꼴 — R58S-2)뿐이다.
   const v = seenText(human);
   const c = v.trim();
   const e = c && (c === v || INNER_SPACE.test(c)) && c !== human && HOST_BODY_HAS_ADDR(c) ? c : '';
   // 58회차 R58L-2(L 재현 · 57회차 고침 ①이 만듦): 눈이 바꾸는 사람 꼴 자체는 랙 글(늘 눈을 거친다)에서 맞을 수 없는 바늘이다 — 목록에 사람 꼴 몫으로만 들어왔으면 뺀다
   //   (사람 꼴은 `hostForms` 목록의 맨 끝 · 다른 꼴과 같으면 그 자리라 원래 목록의 값이니 둔다). 결과는 host 글자별로 두 세대 기억(색인을 세대마다 다시 만들 때 다시 계산하지 않게).
-  const out = v !== human && list[list.length - 1] === human && list.indexOf(human) === list.length - 1 ? list.slice(0, -1) : list.slice();
-  if (e && !out.includes(e)) out.push(e);
+  // 60회차 R60L-1: 값은 열쇠(h) 객체 · 열쇠(나 앞 값)의 조각 · 평탄한 새 문자열(`ownList` — 눈 꼴 `e` 는 다듬기 조각이라 사람 꼴의 눈 꼴 원문을 붙잡았다).
+  const vals = v !== human && list[list.length - 1] === human && list.indexOf(human) === list.length - 1 ? list.slice(0, -1) : list.slice();
+  if (e && !vals.includes(e)) vals.push(e);
+  const { out, w } = ownList(h, vals);
   Object.freeze(out);
-  rackMemo.set(h, out);
+  rackMemo.set(h, out, w);
   return out;
 }
-const rackMemo = twoGenMemo(weighList);
+const rackMemo = twoGenMemo(MEMO_GEN_MAX.rack);
 const INNER_SPACE = /\S\s+\S/;   // 다듬은 꼴의 안쪽 공백 묶음(59회차 — 색인의 `SPACED` 와 같은 판정)
 export const _hostsOfServerForTest = (s) => hostsOfServer(s);
 /** 서버 하나의 재료를 목록에 더한다(`fleetMaterial` · `fleetMaterialAsync` 공용). */
@@ -700,7 +761,8 @@ export async function withCurrentEye(list, pause, eyeOf) {
  */
 export function currentEyeHost(v) {
   const e = cleanTag(String(v ?? '').replace(URL_TAB_NL, ''));
-  return e && e !== v && HOST_BODY_HAS_ADDR(e) ? e : null;
+  // 60회차 R60L-1: 평탄한 새 문자열로 — 이 꼴이 랙 판 변형 기억의 열쇠가 된다(다듬기 조각이면 눈 꼴 원문을 붙잡는다)
+  return e && e !== v && HOST_BODY_HAS_ADDR(e) ? flatStr(e) : null;
 }
 /**
  * 집계(`GET /tools/rack/mask-census`)의 '등록 주소의 첫 마디' 후보 — 주소 기록 값(옛 눈으로 남은 기록은 지금 눈 꼴도 — 54회차 R54S-2 · 흡수와 같은 관문 `currentEyeHost` — 55회차 R55S-2)의

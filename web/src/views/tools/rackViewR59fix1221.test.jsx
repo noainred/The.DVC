@@ -147,7 +147,7 @@ describe('R59W-2 쓰기 추적표 — 결과를 모르는 던짐은 바꿨을 �
 });
 
 describe('R59W-3 전산실 쓰기(run) — 결과 모름이면 결과 모름 글 · 추적표가 끝난 뒤 다시 읽는다', () => {
-  // RackTool run 과 같은 짜임(아래 배선 시험이 소스를 대조한다): 몸통은 추적표 안 · 결과 모름 뒤 다시 읽기는 밖
+  // 60회차: run 몸통은 rackView.js roomWriteRun — 모형(사본) 대신 그 함수를 부른다(59회차 모형은 저장 잠금을 빼고 베껴 R60W-1 을 못 봤다)
   const mk = () => {
     let st = V.WRITES_IDLE;
     const t = V.writeTracker((b) => b.__p, (a) => { st = V.writesReducer(st, a); });
@@ -155,18 +155,16 @@ describe('R59W-3 전산실 쓰기(run) — 결과 모름이면 결과 모름 글
   };
   const runLike = async (w, reply, { reloadInside = false } = {}) => {
     const out = { msg: '', readAt: null };
-    let unknown = false;
-    const reload = () => { out.readAt = w.t.now(); };
-    await w.t.track({ room: 'r1' }, async (post) => {
-      try { return await post({ __p: reply }); } catch (e) {
-        const why = V.failReasonText(e, '저장하지 못했습니다.');
-        unknown = V.writeThrowOutcome(e) === 'unknown';
-        out.msg = unknown ? V.writeUnknownText(why) : why;
-        if (unknown && reloadInside) reload();
-        return null;
-      }
+    const reload = async () => { out.readAt = w.t.now(); return null; };
+    // reloadInside(변이 모형): 몸통 안에서 다시 읽는 판 — 추적표가 끝나기 전에 읽으므로 그 조회의 순번이 작다
+    const track = reloadInside
+      ? (scope, fn) => w.t.track(scope, async (post) => { const r = await fn(post); if (r === null && out.msg.includes('확인하지 못했습니다')) await reload(); return r; })
+      : (scope, fn) => w.t.track(scope, fn);
+    await V.roomWriteRun({ __p: reply }, { roomId: 'r1' }, {
+      track, modal: () => null, spot: () => ({ room: 'r1', site: '', corp: '' }),
+      setBusy() {}, setBusyModal() {}, setModalErr() {}, say: (tone, text) => { if (tone === 'err') out.msg = text; }, setView() {}, setModal() {},
+      loadRoom: reloadInside ? async () => null : reload, loadTree: async () => null, lastRoomErr: () => null,
     });
-    if (unknown && !reloadInside) reload();
     return out;
   };
   it('커밋 뒤 502: 결과 모름 글 · 끝난 뒤 다시 읽은 화면으로 고치기 창이 풀린다', async () => {
@@ -188,15 +186,17 @@ describe('R59W-3 전산실 쓰기(run) — 결과 모름이면 결과 모름 글
     expect(out).toEqual({ msg: '시작 U 는 1 이상의 정수입니다.', readAt: null });
     expect(V.editOpenBlocked({ room: { id: 'r1' }, corp: { id: 'seoul' }, readAt: 0 }, w.st())).toBe(false);
   });
-  it('배선: run 의 catch 는 이 판정 · 이 글로 · 결과 모름이면 추적표가 끝난 뒤 전산실 · 트리를 다시 읽는다', () => {
-    const at = src.indexOf('const run = useCallback(');
-    const body = src.slice(at, src.indexOf('}, [loadRoom, loadTree, setModal]);', at));
-    expect(body).toMatch(/\} catch \(e\) \{\s*const why = failReasonText\(e, '저장하지 못했습니다\.'\);\s*unknown = writeThrowOutcome\(e\) === 'unknown';\s*const text = unknown \? writeUnknownText\(why\) : why;\s*if \(sameModal\(\)\) setModalErr\(text\);\s*if \(sameRoom\(\)\) say\('err', text\);\s*return null;\s*\} finally/);
-    const track = body.indexOf('const out = await wt.current.track(');
-    const reload = body.indexOf('if (unknown) await Promise.all([loadRoom(roomIdRef.current), loadTree()]);');
+  it('배선: run 의 catch 는 이 판정 · 이 글로 · 결과 모름이면 추적표가 끝난 뒤 전산실 · 트리를 다시 읽는다(60회차: 몸통은 rackView.js roomWriteRun)', () => {
+    const view = stripComments(fs.readFileSync(path.join(here, 'rackView.js'), 'utf8'));
+    const at = view.indexOf('export async function roomWriteRun(');
+    const body = view.slice(at, view.indexOf('\n}\n', at) + 2);
+    expect(body).toMatch(/\} catch \(e\) \{\s*const why = failReasonText\(e, '저장하지 못했습니다\.'\);\s*unknown = writeThrowOutcome\(e\) === 'unknown';\s*const text = unknown \? writeUnknownText\(why\) : why;\s*if \(sameModal\(\)\) io\.setModalErr\(text\);\s*if \(sameRoom\(\)\) io\.say\('err', text\);\s*return null;\s*\}\s*\}\);/);
+    const track = body.indexOf('const out = await io.track(');
+    const reload = body.indexOf('await Promise.all([io.loadRoom(), (reloadTree || io.loadTree)()]);');
     expect(track).toBeGreaterThan(0);
-    expect(reload).toBeGreaterThan(body.lastIndexOf('} finally { setBusy(false); setBusyModal(null); }'));
+    expect(reload).toBeGreaterThan(body.lastIndexOf('return null;'));
     expect(body.split('writeThrowOutcome(').length - 1).toBe(1);
+    expect(src).toContain('const run = useCallback((body, opts = {}) => roomWriteRun(body, opts, {');
   });
   it('배선: 되돌리기 · 추적표도 같은 판정 하나를 쓴다(다른 자리에서 상태를 따로 가르지 않는다)', () => {
     const view = stripComments(fs.readFileSync(path.join(here, 'rackView.js'), 'utf8'));
@@ -204,7 +204,7 @@ describe('R59W-3 전산실 쓰기(run) — 결과 모름이면 결과 모름 글
     expect(restore).toMatch(/if \(writeThrowOutcome\(e\) === 'rejected'\) \{ setMsg\(why\); onFailed\?\.\(why, corpId\); return 'error'; \}/);
     const tracker = view.slice(view.indexOf('export function writeTracker('), view.indexOf('export function editOpenBlocked('));
     expect(tracker).toMatch(/catch \(e\) \{ if \(writeThrowOutcome\(e\) === 'unknown'\) changed = true; throw e; \}/);
-    expect(view.split('writeThrowOutcome(').length - 1).toBe(3);   // 정의 · 되돌리기 · 추적표
+    expect(view.split('writeThrowOutcome(').length - 1).toBe(4);   // 정의 · 되돌리기 · 추적표 · 전산실 쓰기(60회차 roomWriteRun)
     expect(src).not.toMatch(/\.status\s*(?:===|>=|<)/);           // 화면이 상태를 따로 가르지 않는다
   });
 });
@@ -236,7 +236,7 @@ describe('R59M-1(메인 재현 · 그 전부터) 실패 사유 — 상태가 있
     const view = stripComments(fs.readFileSync(path.join(here, 'rackView.js'), 'utf8'));
     expect(src).not.toMatch(/serverReason/);
     expect(view.split('serverReason').length - 1).toBe(1);   // failReasonText 안 한 곳(상태 없는 오류의 예전 순서)
-    expect(view.split('failReasonText(').length - 1).toBe(4);   // 정의 · 판 상세 · 되돌리기 · 낡은 화면 띠
-    expect(src.split('failReasonText(').length - 1).toBe(1);    // 전산실 쓰기
+    expect(view.split('failReasonText(').length - 1).toBe(5);   // 정의 · 판 상세 · 되돌리기 · 낡은 화면 띠 · 전산실 쓰기(60회차 roomWriteRun)
+    expect(src.split('failReasonText(').length - 1).toBe(0);
   });
 });

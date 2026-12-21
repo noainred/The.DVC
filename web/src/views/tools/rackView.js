@@ -898,6 +898,72 @@ export function writeTracker(post, dispatch) {
     },
   };
 }
+
+/**
+ * 전산실 쓰기 하나 — `RackTool.jsx run` 의 몸통(60회차 구조 재설계: 컴포넌트 안에 있어 시험이 사본 모형으로만 보던 것을 여기로 옮겨 시험이 이 함수를 부른다 — 59 ⑤가 덜 고친 것을 모형이 못 봤다).
+ *   ① 몸통 전체가 쓰기 추적표의 한 쓰기(`io.track` — 충돌 뒤 다시 불러오기까지 그 전산실의 쓰기는 '가는 중' · 47회차 R47W-2) · 보내기는 추적표의 post 로만.
+ *   ② 409 충돌은 최신을 불러와 창을 닫지 않고 갈래 문구(`conflictHint` — 점검 C20 · 2회차 점검 화면 5) · 그 밖의 서버 거절(본문)은 사유만 · 성공은 새 rev 를 바로(점검 C19 · `viewAfterWrite`).
+ *      응답이 왔을 때 그 쓰기를 시작한 창 · 자리를 보고 있을 때만 창 문구 · 알림(1회차 점검 성능 축 · 2회차 반증 C5).
+ *   ③ 던졌으면 판정 하나(`writeThrowOutcome`): 거절은 사유만 · 결과 모름은 `writeUnknownText` 로 적고 **추적표가 끝난 뒤** 전산실 · 트리를 다시 읽는다
+ *      (몸통 안에서 읽으면 그 조회의 순번이 끝난 순번보다 작아 고치기 창이 잠긴 채 남는다 — 59회차 R59W-3).
+ *   ④ 60회차 R60W-1(W 재현 · 59 ⑤가 덜 고침): 저장 잠금(`setBusy`)은 결과 모름 뒤 다시 읽기가 **끝날 때까지** — 59회차 판은 몸통 끝에서 풀어, 다시 읽는 동안 옛 rev 로
+ *      다시 저장 · 끌어 놓기가 나가 자기 저장 때문에 409 '다른 사람이 이 전산실을 먼저 바꿨습니다' 가 떴다(49회차 교훈 '잠금은 뒤따르는 다시 불러오기까지').
+ *      다시 읽는 동안 창 단추는 저장 중이 아니라 '앞 저장을 기다리는 중…'(`setBusyModal(null)`).
+ *   ⑤ 60회차 R60W-2(W 재현 · 그 전부터): 결과 모름 뒤 트리 다시 읽기는 부르는 쪽이 고른다(`reloadTree` — 랙 종류 동작은 53회차 창 잠금을 거는 `typesReloadHold`) —
+ *      보통 읽기만 하면 그 읽기가 실패했을 때 랙 종류 창이 쓰기 전 목록으로 지우기 · 추가를 열었다(같은 이름 추가 409).
+ * @param {object} body  보낼 연산
+ * @param {{ okText?:string, closeModal?:boolean, roomId?:string, siteId?:string, corpId?:string, applied?:boolean, reloadTree?:(() => Promise<any>)|null }} opts
+ * @param {{ track:(scope:object, fn:Function) => Promise<any>, modal:() => any, spot:() => ({ room:string, site:string, corp:string }),
+ *           setBusy:Function, setBusyModal:Function, setModalErr:Function, say:Function, setView:Function, setModal:Function,
+ *           loadRoom:() => Promise<any>, loadTree:() => Promise<any>, lastRoomErr:() => any }} io
+ * @returns {Promise<any>} 성공한 응답(거절 · 실패 · 결과 모름이면 null)
+ */
+export async function roomWriteRun(body, { okText = '저장했습니다.', closeModal = true, roomId: writeRoom = '', siteId: writeSite = '', corpId: writeCorp = '', applied = false, reloadTree = null } = {}, io) {
+  let unknown = false;
+  try {
+    const out = await io.track({ room: writeRoom }, async (post) => {
+      const modalAtStart = io.modal();
+      const sameModal = () => io.modal() === modalAtStart;
+      const sameRoom = () => spotVisible({ room: writeRoom, site: writeSite, corp: writeCorp }, io.spot());
+      io.setBusy(true); io.setBusyModal(modalAtStart); io.setModalErr('');
+      try {
+        const r = await post(body, { applied });
+        if (r?.ok === false) {
+          const why = r.reason || '저장하지 못했습니다.';
+          if (r.code === 'revConflict') {
+            const fresh = await io.loadRoom();
+            // 창을 닫지 않는다(입력 유지 — 점검 C20). 최신 배치를 못 불러왔으면 그렇게 말한다(불러온 것처럼 '다시 저장하면 반영' 이라 하지 않는다 — 2회차 점검 화면 5).
+            //   전산실이 없어졌거나 권한이 없어졌으면(404 · 403) 다시 저장해도 되지 않는다 — 처음부터 닫고 새로 고치라고 말한다.
+            const hint = conflictHint(fresh, io.lastRoomErr());
+            if (sameModal()) io.setModalErr(hint === 'fresh' ? `${why} 고친 칸은 그대로 두었습니다 — 다시 저장하면 고친 칸만 반영합니다.` : hint === 'gone' ? `${why} 그런데 이 전산실을 더 불러올 수 없습니다 — 창을 닫고 새로 고친 뒤 다시 하세요.` : `${why} 그런데 최신 배치를 불러오지 못했습니다 — 잠시 뒤 다시 저장하세요(고친 칸은 그대로 두었습니다).`);
+            if (sameRoom()) io.say('warn', why);
+            return null;
+          }
+          if (sameModal()) io.setModalErr(why);
+          if (sameRoom()) io.say('err', why);
+          return null;
+        }
+        // 이 화면의 rev 로 쓴 변경이 성공했으면 새 rev 를 바로 반영한다(점검 C19) · 값이 옛것인 동안의 잠금은 쓰기 추적표가 맡는다(47회차).
+        if (writeRoom) io.setView((v) => viewAfterWrite(v, writeRoom, body?.rev, r?.rev));
+        if (closeModal && sameModal()) io.setModal(null);
+        if (sameRoom()) io.say('ok', r?.unchanged ? '바뀐 것이 없어 저장하지 않았습니다.' : okText);
+        return r;
+      } catch (e) {
+        const why = failReasonText(e, '저장하지 못했습니다.');
+        unknown = writeThrowOutcome(e) === 'unknown';
+        const text = unknown ? writeUnknownText(why) : why;
+        if (sameModal()) io.setModalErr(text);
+        if (sameRoom()) io.say('err', text);
+        return null;
+      }
+    });
+    if (unknown) {
+      io.setBusyModal(null);
+      try { await Promise.all([io.loadRoom(), (reloadTree || io.loadTree)()]); } catch { /* 읽기 실패는 로더가 화면에 적는다(낡은 화면 띠 · 종류 창 잠금) — 쓰기 결과 글은 그대로 */ }
+    }
+    return out;
+  } finally { io.setBusy(false); io.setBusyModal(null); }
+}
 /**
  * 고치기 창(창을 연 때의 값과 달라진 칸만 보내는 창 — 랙 고치기 · 장비 고치기)을 지금 열면 낡은 값으로 열리는가 — 그동안 두 단추를 잠근다(47회차 — 판정은 이것 하나).
  *   ① 이 전산실 · 이 법인으로 가는 쓰기가 아직 가는 중(저장 중 창을 닫고(2회차 점검 화면 3 — 허용) 다시 열 수 있다 — 46회차 R46W-1)

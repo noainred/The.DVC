@@ -34,7 +34,10 @@ describe('RackTool.jsx 배선(5회차) — 주석을 뺀 소스에서 본다', (
     expect(src).not.toMatch(/4회차 점검 화면 제안/);   // 주석에만 있는 글자
   });
   it('J06: 알림 판정(sameRoom)은 쓰기 대상을 **지금 자리**(ref 의 현재 값)와 견준다', () => {
-    expect(src).toContain('const sameRoom = () => spotVisible({ room: writeRoom, site: writeSite, corp: writeCorp }, { room: roomIdRef.current, site: siteIdRef.current, corp: corpIdRef.current });');
+    // 60회차: 몸통은 rackView.js roomWriteRun — 지금 자리는 RackTool 이 ref 의 현재 값으로 넘긴다(io.spot)
+    const view = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8');
+    expect(view).toContain('const sameRoom = () => spotVisible({ room: writeRoom, site: writeSite, corp: writeCorp }, io.spot());');
+    expect(src).toContain('spot: () => ({ room: roomIdRef.current, site: siteIdRef.current, corp: corpIdRef.current }),');
   });
   it('J08 · J09: 저장 전 확인 4곳이 주석이 아닌 코드이고, lostView 는 까닭이 있으면 참을 돌려준다', () => {
     expect(count(/if \(lostView\(\)\) return;/g)).toBe(4);
@@ -65,7 +68,8 @@ describe('RackTool.jsx 배선(5회차) — 주석을 뺀 소스에서 본다', (
     expect(src).toContain('s={sum.usedStale ? sum.staleNote :');
   });
   it('J19: 충돌 안내의 세 갈래 — fresh 만 다시 저장을 권하고, gone 은 닫고 새로 고침', () => {
-    expect(src).toMatch(/setModalErr\(hint === 'fresh' \? `[^`]*다시 저장하면 고친 칸만 반영합니다\.` : hint === 'gone' \? `[^`]*창을 닫고 새로 고친 뒤 다시 하세요\.` : `[^`]*잠시 뒤 다시 저장하세요/);
+    const view = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8');   // 60회차: 몸통은 rackView.js roomWriteRun
+    expect(view).toMatch(/io\.setModalErr\(hint === 'fresh' \? `[^`]*다시 저장하면 고친 칸만 반영합니다\.` : hint === 'gone' \? `[^`]*창을 닫고 새로 고친 뒤 다시 하세요\.` : `[^`]*잠시 뒤 다시 저장하세요/);
   });
   it('J20: 추가 창의 대상은 nameTarget 의 결과 그대로(지금 고른 항목으로 덮지 않는다)', () => {
     expect(src).toContain('const at = whereNow(); const target = nameTarget(modal, at).corpId;');

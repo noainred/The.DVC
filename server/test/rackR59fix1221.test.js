@@ -159,7 +159,9 @@ const TH_SHAPES = [   // DNS 이름 길이(253자) 안의 무거운 꼴 — 태�
   (i) => `https://root@idrac-${i}.${TH.repeat(60)}.example:443/`,
   (i) => `https://idrac-${i}.${puny(TH.repeat(55))}.example`,
 ];
-test('R59L-1: 상한 산수 — 한 세대가 6만 대 함대의 가장 무거운 꼴 한 바퀴 · 기록 한 바퀴(25만 값)를 담는다', () => {
+// 60회차 정정(R60L-2 · L 재현): 이 시험의 59회차 판 이름 '… 기록 한 바퀴(25만 값)를 담는다' 는 칸 수만 본 거짓이었다(무거운 기록 값은 16만 9천 칸에서 멈췄다) —
+//   글자 수 산수는 바이트 산수(rackR60fix1221 — 무게가 실제 힙 이상인지 · 담지 않는 것까지)로 바꿨다. 여기는 59회차 L 측정 꼴 넷의 함대 몫만 남긴다.
+test('R59L-1: 상한 산수(바이트 — 60회차) — 한 세대가 6만 대 함대의 L 측정 꼴 넷 한 바퀴를 담는다', () => {
   const { max, defaults } = M._formsMemoForTest();
   assert.deepEqual(max, defaults);
   let wForms = 0; let wRack = 0;
@@ -167,17 +169,15 @@ test('R59L-1: 상한 산수 — 한 세대가 6만 대 함대의 가장 무거�
     for (let i = 0; i < 4; i += 1) {
       const h = f(900_000 + k * 10 + i);
       assert.ok(h.length <= 'https://root@'.length + 253 + ':443/'.length, h.length);
-      const a = M._formsMemoForTest().forms.chars; M._hostsOfServerForTest({ id: `w${k}-${i}`, host: h }); wForms = Math.max(wForms, M._formsMemoForTest().forms.chars - a);
-      const b = M._formsMemoForTest().rack.chars; M.rackVariants(h); wRack = Math.max(wRack, M._formsMemoForTest().rack.chars - b);
+      const a = M._formsMemoForTest().forms.bytes; const fv = M._hostsOfServerForTest({ id: `w${k}-${i}`, host: h }); wForms = Math.max(wForms, M._formsMemoForTest().forms.bytes - a);
+      for (const x of fv) { const b = M._formsMemoForTest().rack.bytes; M.rackVariants(x); wRack = Math.max(wRack, M._formsMemoForTest().rack.bytes - b); }   // 랙 열쇠는 host 갈래 값
     }
   }
-  assert.ok(wForms > 600 && wRack > 1000, JSON.stringify({ wForms, wRack }));   // 시험 꼴이 실제로 무겁다(58회차 상한으로는 2만 3천 칸 남짓)
+  assert.ok(wForms > 1000 && wRack > 500, JSON.stringify({ wForms, wRack }));   // 시험 꼴이 실제로 무겁다(58회차 상한으로는 2만 3천 칸 남짓)
   const FLEET = 60_000;
-  assert.ok(max.chars >= FLEET * Math.max(wForms, wRack), JSON.stringify({ max, wForms, wRack, need: FLEET * Math.max(wForms, wRack) }));
-  const dbSrc = fs.readFileSync(new URL('../src/rack/db.js', import.meta.url), 'utf8');
-  const num = (name) => Number(dbSrc.match(new RegExp(`const ${name} = ([\\d_]+);`))[1].replaceAll('_', ''));
-  assert.ok(max.n >= num('MASK_SEEN_MAX') + num('MASK_OVER_MAX'), JSON.stringify(max));   // 기록 한 바퀴의 값 수
-  assert.ok(max.n >= 2 * FLEET);                                                         // 함대 + 등록부 이름
+  assert.ok(max.forms.bytes >= FLEET * wForms, JSON.stringify({ max, wForms, need: FLEET * wForms }));
+  assert.ok(max.rack.bytes >= FLEET * wRack, JSON.stringify({ max, wRack, need: FLEET * wRack }));
+  assert.ok(max.forms.n >= 2 * FLEET && max.rack.n >= 2 * FLEET, JSON.stringify(max));   // 함대 + 등록부 이름
 });
 test('R59L-1: 긴 host 3만 대 한 바퀴를 다 담고 · 다음 바퀴는 하나도 다시 계산하지 않는다(58회차 상한은 약 2만 3천 칸에서 멈췄다)', () => {
   M._setFormsMemoMaxForTest();   // 기본값 · 기억 비우기

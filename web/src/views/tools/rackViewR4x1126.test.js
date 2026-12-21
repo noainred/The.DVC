@@ -105,8 +105,10 @@ describe('RackTool.jsx 배선 — 컴포넌트가 위 판정을 실제로 쓴다
     expect(src).toMatch(/if \(unmoved\(at\)\) setSiteId\(r\.id\)/); expect(src).toMatch(/if \(unmoved\(at\)\) setRoomId\(r\.id\)/);
     expect(src).not.toMatch(/await loadTree\(\); set(?:Site|Room)Id\(r\.id\)/);
     expect(src).toMatch(/const unmoved = \(at\) => sameSpot\(at, whereNow\(\)\)/);
-    expect(src).toMatch(/const sameRoom = \(\) => spotVisible\(\{ room: writeRoom, site: writeSite, corp: writeCorp \}/);
-    expect(src).toMatch(/lostViewReason\(view, modal\)/); expect(src).toMatch(/conflictHint\(fresh, lastRoomErr\.current\)/);
+    const view = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8');   // 60회차: 쓰기 몸통은 rackView.js roomWriteRun
+    expect(view).toMatch(/const sameRoom = \(\) => spotVisible\(\{ room: writeRoom, site: writeSite, corp: writeCorp \}, io\.spot\(\)\)/);
+    expect(src).toMatch(/lostViewReason\(view, modal\)/); expect(view).toMatch(/conflictHint\(fresh, io\.lastRoomErr\(\)\)/);
+    expect(src).toContain('lastRoomErr: () => lastRoomErr.current,');
     expect(src.match(/if \(lostView\(\)\) return;/g)?.length).toBe(4);   // 장비 저장(savePlace) · 장비 빼기 · 랙 저장 · 랙 지우기
   });
   it('낡은 화면은 편집을 잠근다 · 조회 실패 · 끌어 놓기 반영은 순수 함수로 · 되돌리기 실패를 부모가 받는다', () => {

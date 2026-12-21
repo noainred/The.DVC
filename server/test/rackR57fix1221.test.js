@@ -269,8 +269,8 @@ test('R57L-1: host 갈래는 host 글자별로 기억 — 같은 host 를 다시
     for (let i = 0; i < 120; i += 1) M.rackVariants(`https://idrac-${i}.${TH}.example`);
     const e = M._formsMemoForTest().rack;   // 58회차: 사람 꼴이 있는 host 의 랙 판 변형 기억(눈 꼴 기억을 대신한다)
     assert.ok(e.cur >= 1 && e.cur <= 50 && e.prev <= 50, JSON.stringify(e));
-  } finally { M._setFormsMemoMaxForTest(old.n, old.chars); }
-  assert.deepEqual(old, M._formsMemoForTest().defaults);   // 59회차: 상한 값 자체는 rackR59fix1221 이 산수로 고정한다(R59L-1)
+  } finally { M._setFormsMemoMaxForTest(); }
+  assert.deepEqual(old, M._formsMemoForTest().defaults);   // 상한 값 자체는 rackR60fix1221 이 바이트 산수로 고정한다(60회차 R60L-2 — 59회차 글자 수 산수를 대체)
   // 사람 꼴 이름 기억(`urlHumanName` — 공용 · urlHostStem 과 같은 상한 10만)도 넘으면 비운다 — 풀 수 없는 'xn--' 이름('' 로 기억)도 센다
   for (let i = 0; i <= 100000; i += 1) AM.urlHumanName(`h${i}.xn--zz`);
   const hs = AM._humanMemoSizeForTest();

@@ -101,8 +101,11 @@ describe('R46W-1 · R46W-2 배선(47회차 쓰기 추적표로)', () => {
   it('run 은 몸통 전체가 쓰기 추적표의 한 쓰기(대상 = 그 전산실) · 잠금 값은 그 표와 화면 자료로 한 번 계산', () => {
     expect(src).not.toMatch(/setBusyRoom|useState\(''\);   \/\/ 지금 가고 있는 저장의 대상/);   // 46회차 상태는 47회차에 쓰기 추적표로 옮겼다(주석의 이름은 남는다)
     // 59회차 R59W-3: 결과를 모르는 throw 뒤 다시 읽기는 추적표가 끝난 뒤(몸통 밖) — 그래서 run 은 async 이고 track 의 결과를 받아 돌려준다
-    expect(src).toMatch(/const run = useCallback\(async \(body, \{[^\n]*\} = \{\}\) => \{\n {4}let unknown = false;\n {4}const out = await wt\.current\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
-    expect(src).toMatch(/\} finally \{ setBusy\(false\); setBusyModal\(null\); \}\n {4}\}\);\n {4}if \(unknown\) await Promise\.all\(\[loadRoom\(roomIdRef\.current\), loadTree\(\)\]\);\n {4}return out;\n {2}\}, \[loadRoom, loadTree, setModal\]\);/);
+    // 60회차 R60W-1: 몸통은 rackView.js roomWriteRun — 저장 잠금은 결과 모름 뒤 다시 읽기가 끝날 때까지(밖의 finally) · 행동은 rackViewR60fix1221 이 그 함수로 본다
+    expect(src).toContain('const run = useCallback((body, opts = {}) => roomWriteRun(body, opts, {\n    track: (scope, fn) => wt.current.track(scope, fn),');
+    const view = fs.readFileSync(path.join(here, 'rackView.js'), 'utf8');
+    expect(view).toMatch(/\{\n {2}let unknown = false;\n {2}try \{\n {4}const out = await io\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
+    expect(view).toMatch(/\n {4}if \(unknown\) \{\n {6}io\.setBusyModal\(null\);\n {6}try \{ await Promise\.all\(\[io\.loadRoom\(\), \(reloadTree \|\| io\.loadTree\)\(\)\]\); \} catch \{ \/\* [^\n]* \*\/ \}\n {4}\}\n {4}return out;\n {2}\} finally \{ io\.setBusy\(false\); io\.setBusyModal\(null\); \}\n\}/);
     expect(src).toMatch(/const editLock = editOpenBlocked\(view, writes\);/);
     expect(src.split('editOpenBlocked(').length - 1).toBe(1);   // 다른 자리에서 따로 판정하지 않는다
   });

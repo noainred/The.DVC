@@ -130,8 +130,11 @@ describe('R56W-4 창 열기 — 앞 창의 저장 실패 사유는 여는 길 �
     expect(src.indexOf("const [modalErr, setModalErr] = useState('');")).toBeLessThan(i);
   });
   it('입구는 setModal 만 부른다 — 입구마다 따로 비우지 않는다(비우는 곳은 여는 길 · 저장 시작 둘)', () => {
-    expect(count(src, "setModalErr('')")).toBe(2);
-    expect(src).toMatch(/setBusy\(true\); setBusyModal\(modalAtStart\); setModalErr\(''\);/);   // 저장 시작(run)
+    expect(count(src, "setModalErr('')")).toBe(1);   // 여는 길(60회차: 저장 시작은 rackView.js roomWriteRun 으로 옮겼다)
+    const view = fs.readFileSync(path.join(here, 'rackView.js'), 'utf8');
+    expect(count(view, "setModalErr('')")).toBe(1);
+    expect(view).toMatch(/io\.setBusy\(true\); io\.setBusyModal\(modalAtStart\); io\.setModalErr\(''\);/);   // 저장 시작(roomWriteRun)
+    expect(src).toMatch(/setBusy, setBusyModal, setModalErr, say, setView, setModal,/);
     expect(src).toContain('onOpen={setModal} />');   // 편집 띠의 데이터센터 · 전산실 · 랙 · 수동 장비 창
     for (const entry of ["setModal({ kind: 'types' })", "setModal({ kind: 'rack', init: r })", "setModal({ kind: 'place', init: { ...selected } })",
       "setModal({ kind: 'place', init: placeInitOf(u, racks[0].id) })", "setModal({ kind: 'place', init: placeInitOf(d, rack.id, c.uStart) })", "setModal({ kind: 'versions' })", "setModal({ kind: 'census' })"]) {

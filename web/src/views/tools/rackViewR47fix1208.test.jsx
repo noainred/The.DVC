@@ -203,16 +203,20 @@ describe('R47W-1 · R47W-2 배선 — 이 화면의 원장 쓰기는 모두 쓰�
     expect(src).toMatch(/const \[writes, dispatchWrites\] = useReducer\(writesReducer, WRITES_IDLE\);/);
   });
   it('run — 몸통 전체가 한 쓰기(충돌 뒤 다시 불러오기도 그 안) · 보내기는 추적표의 post 로만', () => {
-    const at = src.indexOf('const run = useCallback(');
-    const body = src.slice(at, src.indexOf('}, [loadRoom, loadTree, setModal]);', at));
-    expect(body).toMatch(/^const run = useCallback\(async \(body, \{[^\n]*\} = \{\}\) => \{\n {4}let unknown = false;\n {4}const out = await wt\.current\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
-    // 59회차 R59W-3: 결과 모름 뒤 다시 읽기만 추적표 밖(끝난 뒤) — 다른 것은 모두 몸통 안
-    const tail = body.slice(body.lastIndexOf('} finally { setBusy(false); setBusyModal(null); }'));
-    expect(tail).toMatch(/^\} finally \{ setBusy\(false\); setBusyModal\(null\); \}\n {4}\}\);\n {4}if \(unknown\) await Promise\.all\(\[loadRoom\(roomIdRef\.current\), loadTree\(\)\]\);\n {4}return out;\n {2}$/);
-    expect(body).toContain('const fresh = await loadRoom(roomIdRef.current);');
+    // 60회차: 몸통은 rackView.js roomWriteRun(시험이 그 함수를 부른다 — rackViewR60fix1221) · RackTool 은 추적표 · 지금 자리 · 로더를 넘기는 배선만
+    expect(src).toContain('const run = useCallback((body, opts = {}) => roomWriteRun(body, opts, {\n    track: (scope, fn) => wt.current.track(scope, fn),');
+    expect(src).toContain('loadRoom: () => loadRoom(roomIdRef.current), loadTree, lastRoomErr: () => lastRoomErr.current,');
+    const view = fs.readFileSync(path.join(here, 'rackView.js'), 'utf8');
+    const at = view.indexOf('export async function roomWriteRun(');
+    const body = view.slice(at, view.indexOf('\n}\n', at) + 2);
+    expect(body).toMatch(/\n {2}let unknown = false;\n {2}try \{\n {4}const out = await io\.track\(\{ room: writeRoom \}, async \(post\) => \{/);
+    // 59회차 R59W-3: 결과 모름 뒤 다시 읽기만 추적표 밖(끝난 뒤) · 60회차 R60W-1: 저장 잠금은 그 다시 읽기까지(밖의 finally) — 다른 것은 모두 몸통 안
+    const tail = body.slice(body.lastIndexOf('    });\n    if (unknown) {'));
+    expect(tail).toMatch(/^ {4}\}\);\n {4}if \(unknown\) \{\n {6}io\.setBusyModal\(null\);\n {6}try \{ await Promise\.all\(\[io\.loadRoom\(\), \(reloadTree \|\| io\.loadTree\)\(\)\]\); \} catch \{ \/\* [^\n]* \*\/ \}\n {4}\}\n {4}return out;\n {2}\} finally \{ io\.setBusy\(false\); io\.setBusyModal\(null\); \}\n\}$/);
+    expect(body).toContain('const fresh = await io.loadRoom();');
     expect(body).toContain('const r = await post(body, { applied });');
-    expect(body.indexOf('const r = await post(')).toBeLessThan(body.indexOf('const fresh = await loadRoom('));
-    expect(body).not.toMatch(/postJson|wt\.current\.track\(.*wt\.current\.track\(/s);
+    expect(body.indexOf('const r = await post(')).toBeLessThan(body.indexOf('const fresh = await io.loadRoom('));
+    expect(body).not.toMatch(/postJson|fetchJson|io\.track\(.*io\.track\(/s);
   });
   it('loadRoom — 조회를 보내기 전에 읽은 순번을 잡아 화면 자료에 붙인다', () => {
     const at = src.indexOf('const loadRoom = useCallback(');

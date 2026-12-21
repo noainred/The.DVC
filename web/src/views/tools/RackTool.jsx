@@ -19,9 +19,9 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, viewAfterWrite, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  viewAfterLoadFail, sameSpot, viewAfterMove, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, spotVisible, lostViewReason, modalWithRoom, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText, staleBannerText, roomEditState, editAvailable, emptyRoomText, placeInitOf,
-  typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, restoreFailNotice, writeThrowOutcome, writeUnknownText, failReasonText, restoreFailNoticeText, versionsReloadDue, versionsListLoad,
+  typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, restoreFailNotice, roomWriteRun, restoreFailNoticeText, versionsReloadDue, versionsListLoad,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -764,56 +764,17 @@ export default function RackTool() {
   const unmoved = (at) => sameSpot(at, whereNow());
 
   /**
-   * 쓰기 연산 하나 — 409(충돌 · 겹침)는 사유를 그대로 보여 주고, 판이 바뀌었으면 최신을 다시 불러온다.
-   * `roomId` · `siteId` · `corpId` = 이 쓰기의 대상 자리. 응답이 왔을 때 그 자리를 보고 있지 않으면 알림을 띄우지 않는다
-   * (저장 중에도 창을 닫을 수 있어, 닫고 다른 법인 · 전산실로 간 화면에 ‘추가했습니다’ 가 떴다 — 2회차 반증 C5 · 3회차 점검 화면 2).
+   * 쓰기 연산 하나 — 몸통은 `rackView.js roomWriteRun`(60회차 구조 재설계 — 시험이 그 함수를 부른다 · 판정 · 순서는 그 머리말). 여기는 배선만:
+   * `roomId` · `siteId` · `corpId` = 이 쓰기의 대상 자리(응답이 왔을 때 그 자리를 보고 있지 않으면 알림을 띄우지 않는다 — 2회차 반증 C5 · 3회차 점검 화면 2) ·
+   * 쓰기 추적표(`wt.current.track`)가 몸통 전체를 감싼다(47회차 R47W-2) · 결과 모름이면 추적표가 끝난 뒤 다시 읽고(59회차 R59W-3) 그동안 저장 잠금을 쥔다(60회차 R60W-1).
    */
-  //   쓰기 추적표(`wt.current.track`)가 몸통 전체를 감싼다 — 충돌 뒤 다시 불러오기까지 그 전산실의 쓰기는 '가는 중' 이다(47회차 R47W-2) · 보내기는 추적표의 post 로만.
-  //   59회차 R59W-3(W 재현 · 그 전부터): 요청이 던지고 결과를 모르면(`writeThrowOutcome` — 끊김 · 시한 · 502 · 504) 그렇게 적고 전산실 · 트리를 다시 읽는다 —
-  //   예전엔 실패로 단정해 다시 읽지 않아, 서버가 커밋한 뒤 응답만 잃으면 화면은 옛 값이고 다시 저장하면 자기 저장 때문에 '다른 사람이 먼저 바꿨습니다' 가 떴다.
-  //   다시 읽기는 쓰기가 **끝난 뒤**(추적표가 '바꿨을 수 있음' 을 남긴 뒤 — R59W-2)에 보낸다: 몸통 안에서 보내면 그 조회의 순번이 끝난 순번보다 작아 고치기 창이 잠긴 채 남는다.
-  const run = useCallback(async (body, { okText = '저장했습니다.', closeModal = true, roomId: writeRoom = '', siteId: writeSite = '', corpId: writeCorp = '', applied = false } = {}) => {
-    let unknown = false;
-    const out = await wt.current.track({ room: writeRoom }, async (post) => {
-      // 1회차 점검 성능 축: 응답이 늦는 동안 전산실을 바꾸거나 다른 창을 열 수 있다 — 이 쓰기를 시작한 전산실 · 창일 때만 rev 반영 · 창 닫기 · 알림을 한다.
-      const modalAtStart = modalRef.current;
-      const sameModal = () => modalRef.current === modalAtStart;
-      const sameRoom = () => spotVisible({ room: writeRoom, site: writeSite, corp: writeCorp }, { room: roomIdRef.current, site: siteIdRef.current, corp: corpIdRef.current });
-      setBusy(true); setBusyModal(modalAtStart); setModalErr('');
-      try {
-        const r = await post(body, { applied });
-        if (r?.ok === false) {
-          const why = r.reason || '저장하지 못했습니다.';
-          if (r.code === 'revConflict') {
-            const fresh = await loadRoom(roomIdRef.current);
-            // 창을 닫지 않는다(입력 유지 — 점검 C20). 최신 배치를 못 불러왔으면 그렇게 말한다(불러온 것처럼 '다시 저장하면 반영' 이라 하지 않는다 — 2회차 점검 화면 5).
-            //   전산실이 없어졌거나 권한이 없어졌으면(404 · 403) 다시 저장해도 되지 않는다 — 처음부터 닫고 새로 고치라고 말한다.
-            const hint = conflictHint(fresh, lastRoomErr.current);
-            if (sameModal()) setModalErr(hint === 'fresh' ? `${why} 고친 칸은 그대로 두었습니다 — 다시 저장하면 고친 칸만 반영합니다.` : hint === 'gone' ? `${why} 그런데 이 전산실을 더 불러올 수 없습니다 — 창을 닫고 새로 고친 뒤 다시 하세요.` : `${why} 그런데 최신 배치를 불러오지 못했습니다 — 잠시 뒤 다시 저장하세요(고친 칸은 그대로 두었습니다).`);
-            if (sameRoom()) say('warn', why);
-            return null;
-          }
-          if (sameModal()) setModalErr(why);
-          if (sameRoom()) say('err', why);
-          return null;
-        }
-        // 이 화면의 rev 로 쓴 변경이 성공했으면 새 rev 를 바로 반영한다(점검 C19 · `viewAfterWrite`) · 값이 옛것인 동안의 잠금은 쓰기 추적표가 맡는다(47회차).
-        if (writeRoom) setView((v) => viewAfterWrite(v, writeRoom, body?.rev, r?.rev));
-        if (closeModal && sameModal()) setModal(null);
-        if (sameRoom()) say('ok', r?.unchanged ? '바뀐 것이 없어 저장하지 않았습니다.' : okText);
-        return r;
-      } catch (e) {
-        const why = failReasonText(e, '저장하지 못했습니다.');
-        unknown = writeThrowOutcome(e) === 'unknown';
-        const text = unknown ? writeUnknownText(why) : why;
-        if (sameModal()) setModalErr(text);
-        if (sameRoom()) say('err', text);
-        return null;
-      } finally { setBusy(false); setBusyModal(null); }
-    });
-    if (unknown) await Promise.all([loadRoom(roomIdRef.current), loadTree()]);
-    return out;
-  }, [loadRoom, loadTree, setModal]);
+  const run = useCallback((body, opts = {}) => roomWriteRun(body, opts, {
+    track: (scope, fn) => wt.current.track(scope, fn),
+    modal: () => modalRef.current,
+    spot: () => ({ room: roomIdRef.current, site: siteIdRef.current, corp: corpIdRef.current }),
+    setBusy, setBusyModal, setModalErr, say, setView, setModal,
+    loadRoom: () => loadRoom(roomIdRef.current), loadTree, lastRoomErr: () => lastRoomErr.current,
+  }), [loadRoom, loadTree, setModal]);
 
   // 쓰기 뒤 다시 불러올 전산실은 **그때 고른 전산실**(쓰는 동안 전산실을 바꿨으면 옛 전산실로 화면이 돌아가지 않게 — 점검 C2).
   const afterRoomWrite = async (r) => { if (r) await Promise.all([loadRoom(roomIdRef.current), loadTree()]); return r; };
@@ -1178,8 +1139,8 @@ export default function RackTool() {
       {modal?.kind === 'types' ? (
         <TypesModal types={types} busy={busy || typesPending > 0} error={modalErr} onClose={closeModal}
           stale={treeErr} staleLocked={typesListStale(typesNeed, treeSeq)} onRetry={() => { loadTree(); }}
-          onAdd={(name, heightU) => typesRun(async () => { const r = await run({ op: 'type.add', name, heightU }, { okText: '랙 종류를 추가했습니다.', closeModal: false }); if (r) await reloadAfterTypes(); return !!r; })}
-          onRemove={(id) => { if (!window.confirm(`랙 종류 ‘${types.find((t) => t.id === id)?.name || ''}’ 을(를) 지울까요?`)) return false; return typesRun(async () => { const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false }); if (r) await reloadAfterTypes(); return !!r; }); }} />
+          onAdd={(name, heightU) => typesRun(async () => { const r = await run({ op: 'type.add', name, heightU }, { okText: '랙 종류를 추가했습니다.', closeModal: false, reloadTree: reloadAfterTypes }); if (r) await reloadAfterTypes(); return !!r; })}
+          onRemove={(id) => { if (!window.confirm(`랙 종류 ‘${types.find((t) => t.id === id)?.name || ''}’ 을(를) 지울까요?`)) return false; return typesRun(async () => { const r = await run({ op: 'type.remove', id }, { okText: '랙 종류를 지웠습니다.', closeModal: false, reloadTree: reloadAfterTypes }); if (r) await reloadAfterTypes(); return !!r; }); }} />
       ) : null}
     </div>
   );

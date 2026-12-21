@@ -173,7 +173,7 @@ test('R58L-1: 두 세대 — 두 바퀴 쓰지 않은 host 는 버리고 · 옮�
     assert.equal(miss(A), 0);                        // 같은 바퀴 — 기억
     M._memoTurnForTest();
     assert.equal(miss(B), 40);
-    assert.deepEqual(M._formsMemoForTest().forms, { cur: 40, prev: 40, chars: M._formsMemoForTest().forms.chars });
+    assert.deepEqual(M._formsMemoForTest().forms, { cur: 40, prev: 40, bytes: M._formsMemoForTest().forms.bytes });
     assert.equal(miss(A.slice(0, 10)), 0);           // 지난 세대에서 찾으면 지금 세대로 옮기고 지난 세대에서 지운다
     assert.equal(M._formsMemoForTest().forms.prev, 30);
     assert.equal(M._formsMemoForTest().forms.cur, 50);
@@ -189,11 +189,11 @@ test('R58L-1: 두 세대 — 두 바퀴 쓰지 않은 host 는 버리고 · 옮�
     M._memoTurnForTest();
     assert.equal(miss(C), 70, '상한을 넘친 바퀴에서 그 자리에서 돌리면 다음 바퀴가 앞쪽을 모두 놓친다');
     assert.equal(miss(C), 70);
-    // 글자 수 상한(열쇠 + 값)
-    M._setFormsMemoMaxForTest(1000, 200);
+    // 바이트 상한(열쇠 + 값 + 칸 머리 — 60회차 R60L-1 이 글자 수를 바이트로 바꿨다 · 산수는 rackR60fix1221)
+    M._setFormsMemoMaxForTest(1000, 1200);
     miss(hs('gd', 20));
     const f = M._formsMemoForTest().forms;
-    assert.ok(f.chars <= 200 && f.cur >= 1 && f.cur <= 4, JSON.stringify(f));
+    assert.ok(f.bytes <= 1200 && f.cur >= 1 && f.cur <= 4, JSON.stringify(f));
     // 랙 판 변형 기억도 같은 장치
     M._setFormsMemoMaxForTest(30);
     for (let i = 0; i < 80; i += 1) M.rackVariants(`https://idrac-${i}.xn--o3cw4h.example`);
@@ -202,8 +202,8 @@ test('R58L-1: 두 세대 — 두 바퀴 쓰지 않은 host 는 버리고 · 옮�
     for (let i = 0; i < 10; i += 1) M.rackVariants(`https://idrac-${i}.xn--o3cw4h.example`);
     assert.deepEqual([M._formsMemoForTest().rack.cur, M._formsMemoForTest().rack.prev], [10, 20]);
     assert.ok(M.rackVariants('https://idrac-3.xn--o3cw4h.example').includes('idrac-3.   .example'));
-  } finally { M._setFormsMemoMaxForTest(old.n, old.chars); }
-  assert.deepEqual(M._formsMemoForTest().max, old);   // 59회차: 상한 값 자체는 rackR59fix1221 이 산수로 고정한다(R59L-1 — 58회차 1<<24 는 작았다)
+  } finally { M._setFormsMemoMaxForTest(); }
+  assert.deepEqual(M._formsMemoForTest().max, old);   // 상한 값 자체는 rackR60fix1221 이 바이트 산수로 고정한다(60회차 R60L-2 · 59회차 R59L-1 — 58회차 1<<24 글자는 작았다)
 });
 
 // R58L-2(L 재현 · 57회차가 드러냄): 눈 꼴 'idrac-1.   .example' 을 관문이 이름마다 URL 로 읽어 예외 비용이 컸다 → 호스트 자리에 공백이 있으면 URL 을 부르지 않고 ''.
