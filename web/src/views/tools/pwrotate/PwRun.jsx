@@ -5,8 +5,8 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, waveName } from './pwText.js';
-import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, StateBadge, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, reasonLabel, waveName } from './pwText.js';
+import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, StaleNote, StateBadge, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
 const SHOW_LIMIT = 100;
@@ -112,7 +112,7 @@ function OpPanel({ id, status }) {
   const facets = useMemo(() => facetState({
     rows: (rows || []).filter((r) => !stateSel || r.state === stateSel).map((r) => ({ ...r, datacenterId: r.corpName })), dcSel, typeSel, query: q,
     dcName: (x) => (x ? String(x) : '(법인 미지정)'), typeLabel: (t) => labels.kind[t] || t,
-    hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], labels.state[r.state], labels.reason[r.reason], r.loginAccount],
+    hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], labels.state[r.state], reasonLabel(labels.reason, r.reason), r.loginAccount],
   }), [rows, stateSel, dcSel, typeSel, q, labels]);
 
   if (error && !op) return <ErrorBox message={error} />;
@@ -148,6 +148,7 @@ function OpPanel({ id, status }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <StaleNote error={error} />
       <div style={boxStyle}>
         <div style={{ ...rowStyle, justifyContent: 'space-between' }}>
           <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
@@ -297,8 +298,9 @@ function OpPanel({ id, status }) {
           <div style={{ fontWeight: 700 }}>서버별 상태{stateSel ? ` — ${labels.state[stateSel] || stateSel}` : ''}</div>
           <button type="button" className="btn" onClick={() => setTick((n) => n + 1)}>목록 새로고침</button>
         </div>
-        {rowsErr ? <ErrorBox message={rowsErr} /> : rows == null ? <div className="muted">읽는 중…</div> : (
+        {rowsErr && rows == null ? <ErrorBox message={rowsErr} /> : rows == null ? <div className="muted">읽는 중…</div> : (
           <>
+            <StaleNote error={rowsErr} />
             <DeviceFacetBar dcChips={facets.dcChips} typeChips={facets.typeChips} dcSel={dcSel} typeSel={typeSel}
               onToggleDc={(v) => setDcSel((p) => toggleIn(p, v))} onToggleType={(v) => setTypeSel((p) => toggleIn(p, v))}
               onClear={() => { setDcSel(new Set()); setTypeSel(new Set()); setQ(''); }} query={q} onQuery={setQ} typeLabel={(t) => labels.kind[t] || t} placeholder="서버 이름 · 주소 · 사유" />
@@ -308,13 +310,13 @@ function OpPanel({ id, status }) {
               <tbody>
                 {facets.shown.map((r) => (
                   <tr key={r.key}>
-                    <td>{pickable(r) || !r.prechecked ? <input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /> : null}</td>
+                    <td>{pickable(r) || (r.rawState === 'pending' && !r.prechecked) ? <input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /> : null}</td>
                     <td style={{ overflowWrap: 'anywhere' }}>{r.name}{r.pilot ? <span className="muted"> · 시험</span> : null}</td>
                     <td>{r.ip || '—'}</td>
                     <td>{r.corpName}</td>
                     <td>{labels.kind[r.kind] || r.kind}</td>
                     <td><StateBadge state={r.state} labels={labels.state} /></td>
-                    <td style={{ overflowWrap: 'anywhere', maxWidth: 260 }}>{r.reason ? (labels.reason[r.reason] || r.reason) : '—'}</td>
+                    <td style={{ overflowWrap: 'anywhere', maxWidth: 260 }}>{r.reason ? reasonLabel(labels.reason, r.reason) : '—'}</td>
                     <td>{r.loginAccount ? `${r.loginAccount}${r.escalation ? ` → ${labels.escalation[r.escalation] || r.escalation}` : ''}` : '—'}</td>
                     <td style={{ overflowWrap: 'anywhere' }}>{(r.accounts || []).map((a) => (typeof a === 'string' ? a : `${a.account}: ${labels.state[a.state] || a.state || '대기'}`)).join(' · ') || '—'}</td>
                     <td data-sort={r.wave}>{waveName(r.wave, op.lastWave)}</td>

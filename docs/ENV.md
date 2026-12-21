@@ -1,9 +1,9 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **811개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **812개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-19)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-21)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -705,7 +705,7 @@
 | `RELAYTOPO_CONCURRENCY` | `4` | ✅ | relaytopo/ops.js |
 | `RELAYTOPO_SSH_TIMEOUT_MS` | `45000` | ✅ | relaytopo/ops.js |
 
-## 중앙(위임 수집) (61)
+## 중앙(위임 수집) (62)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -761,6 +761,7 @@
 | `PORTAL_ENV_FILE` |  |  | central/token.js |
 | `PORTALCHECK_PULL_STALE_MS` | `1800000` |  | central/tokenCheckPull.js |
 | `PORTALCHECK_PULL_TIMEOUT_MS` | `20000` |  | central/tokenCheckPull.js |
+| `STORAGE_EDGE_NUDGE_TIMEOUT_MS` | `45000` |  | central/storageRemote.js |
 | `SVCMON_EDGE_MAX_AGENTS` | `64` |  | central/svcmonEdge.js |
 | `SVCMON_EDGE_MAX_ROWS` | `20000` |  | central/svcmonEdge.js |
 | `SVCMON_EDGE_META_ALERT_HOLD_MS` | `180000` |  | central/svcmonEdge.js |
@@ -1000,4 +1001,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 88 / 811
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 88 / 812

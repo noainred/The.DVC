@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { readJsonFile } from '../util/jsonFileRead.js';
-import { normalizeComplexity, DEFAULT_COMPLEXITY, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT } from './policy.js';
+import { normalizeComplexity, minLenGiven, MIN_LEN_FLOOR, MAX_LEN_CEIL, DEFAULT_COMPLEXITY, directoryAccountsIn, DIRECTORY_ACCOUNT_TEXT } from './policy.js';
 import { ACCOUNT_RE } from './linux.js';
 import { WIN_ACCOUNT_RE } from './windows.js';
 
@@ -19,6 +19,7 @@ const FILE = () => path.join(config.configDir, 'pwrotate-settings.json');
 export const LIMITS = Object.freeze({
   batchSize: [1, 10], perAccountTries: [1, 3], perTargetTries: [1, 5], tryWindowMin: [15, 1440], concurrency: [1, 8], revealSeconds: [10, 120],
   pilotMax: 200, waves: 6, accounts: 6, winrmPort: [1, 65535],
+  minLen: [MIN_LEN_FLOOR, MAX_LEN_CEIL], reverifyHours: [0, 168], breaker: Object.freeze({ consecutive: [2, 20], sameReason: [2, 50], minSample: [5, 200], failPct: [5, 90] }),   // v3.116: 화면이 이 범위를 읽는다(웹에 같은 숫자를 박지 않는다)
   pilotSharePct: 10, pilotFloor: 5,   // 2인 승인이 켜진 회차의 시험 대수 상한 — 대상의 10%(적어도 5대)까지(v3.93)
 });
 export const DEFAULTS = Object.freeze({
@@ -43,6 +44,17 @@ const validTz = (tz) => { if (typeof tz !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\
 /** 법인의 시간대(설정에 없으면 기본 시간대). */
 export const tzOfCorp = (win, corp) => win?.tzByCorp?.[corp] || win?.tz || 'Asia/Seoul';
 const HHMM = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+/**
+ * 새 값 기준의 부분 입력 — **값이 온 칸만**(v3.116 점검 D3). 최소 길이가 '' · null · boolean 이면 지금 값을 유지한다(예전에는 하한 8자로 내려갔다 —
+ * 약화 판정(`complexity-weaker`)은 걸렸지만 단독 소유자 설치는 그대로 적용됐다). 문자 종류는 boolean 일 때만.
+ */
+function complexityPatch(c) {
+  const out = {};
+  if (!c) return out;
+  if (minLenGiven(c.minLen)) out.minLen = c.minLen;
+  for (const k of ['upper', 'lower', 'digit', 'special']) if (typeof c[k] === 'boolean') out[k] = c[k];
+  return out;
+}
 
 /**
  * 입력 → 정규화(순수). 모르는 키는 버리고, 범위를 벗어나면 상한 · 하한으로.
@@ -79,12 +91,12 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
       tz: validTz(w.tz) ? w.tz : validTz(bw.tz) ? bw.tz : DEFAULTS.window.tz,
       tzByCorp: tzMap(obj(w.tzByCorp) ? w.tzByCorp : bw.tzByCorp),   // 지도는 통째로 바꾼다(법인 하나를 지우려면 지도를 다시 보낸다) — 안 주면 유지
     },
-    reverifyHours: clampInt(o.reverifyHours, [0, 168], base.reverifyHours),
+    reverifyHours: clampInt(o.reverifyHours, LIMITS.reverifyHours, base.reverifyHours),
     breaker: {
-      consecutive: clampInt(b.consecutive, [2, 20], clampInt(bb.consecutive, [2, 20], DEFAULTS.breaker.consecutive)), sameReason: clampInt(b.sameReason, [2, 50], clampInt(bb.sameReason, [2, 50], DEFAULTS.breaker.sameReason)),
-      minSample: clampInt(b.minSample, [5, 200], clampInt(bb.minSample, [5, 200], DEFAULTS.breaker.minSample)), failPct: clampInt(b.failPct, [5, 90], clampInt(bb.failPct, [5, 90], DEFAULTS.breaker.failPct)),
+      consecutive: clampInt(b.consecutive, LIMITS.breaker.consecutive, clampInt(bb.consecutive, LIMITS.breaker.consecutive, DEFAULTS.breaker.consecutive)), sameReason: clampInt(b.sameReason, LIMITS.breaker.sameReason, clampInt(bb.sameReason, LIMITS.breaker.sameReason, DEFAULTS.breaker.sameReason)),
+      minSample: clampInt(b.minSample, LIMITS.breaker.minSample, clampInt(bb.minSample, LIMITS.breaker.minSample, DEFAULTS.breaker.minSample)), failPct: clampInt(b.failPct, LIMITS.breaker.failPct, clampInt(bb.failPct, LIMITS.breaker.failPct, DEFAULTS.breaker.failPct)),
     },
-    complexity: normalizeComplexity({ ...(obj(base.complexity) || {}), ...(obj(o.complexity) || {}) }),
+    complexity: normalizeComplexity({ ...(obj(base.complexity) || {}), ...complexityPatch(obj(o.complexity)) }),
     linuxLogin: keep(linuxLogin, base.linuxLogin) || [...DEFAULTS.linuxLogin],
     winLogin: keep(winLogin, base.winLogin) || [...DEFAULTS.winLogin],
     revealSeconds: clampInt(o.revealSeconds, LIMITS.revealSeconds, base.revealSeconds),

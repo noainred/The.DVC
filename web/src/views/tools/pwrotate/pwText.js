@@ -20,6 +20,22 @@ export const CHANNEL_LABEL = { guest: 'VM 게스트 작업', ssh: 'SSH', winrm: 
 export const ALT_LABEL = { 'vc-console': 'vCenter 콘솔', idrac: '등록된 iDRAC', none: '찾지 못함', unknown: '확인 못 함' };
 export const altTone = (alt) => (alt === 'none' ? 'amber' : alt === 'vc-console' || alt === 'idrac' ? 'green' : 'gray');
 export const ALT_HELP = '비밀번호를 바꾸다 잠겼을 때 들어갈 다른 길입니다 — VM 은 vCenter 콘솔, 물리 서버 · ESXi 는 포탈에 등록된 iDRAC 입니다. ‘찾지 못함’ 은 포탈 등록부에 이름이 맞는 iDRAC 이 없다는 뜻이고(장비에 iDRAC 이 없다는 뜻이 아닙니다), iDRAC 은 등록 여부만 봅니다(가상 콘솔이 실제로 열리는지는 확인하지 않습니다). 표시일 뿐 변경을 막지 않습니다.';
+/** 서버 사유 표(status.labels.reason)에 아직 없는 사유 — 서버 `pwrotate/views.js VIEW_REASONS` 와 같은 표(시험이 대조). 모르는 코드는 그대로 보인다(지어내지 않는다). */
+export const REASON_EXTRA = { 'idrac-plain-http': 'iDRAC 주소가 http:// 로 등록돼 있습니다 — 평문으로는 보내지 않습니다' };
+export const reasonLabel = (labels, code) => (code ? ((labels && labels[code]) || REASON_EXTRA[code] || code) : '');
+
+/** 원장 이력의 사건 이름(서버 `ledger.js` 가 ledger_hist.event 에 쓰는 값 전부 — 시험이 소스와 대조한다). 표에 없는 사건은 영문 코드 대신 '기타 기록'. */
+export const HIST_EVENT = {
+  planned: '변경 예정 기록', sent: '서버로 보냄', 'not-sent': '보내지 않음(보냄 표시 되돌림)', verified: '검증됨(현재 값이 됨)', check: '확인 필요', 'verify-pending': '검증 대기',
+  unchanged: '예정 값 버림(미변경)', 'manual-unchanged': '사람이 미변경으로 정리', reverted: '예정 값 버림(이전 값으로 되돌림)', closed: '예정 값 버림(회차를 닫음)',
+  'viewed-cur': '현재 값 열람', 'viewed-prev': '이전 값 열람', 'viewed-plan': '변경 예정 값 열람', 'viewed-dropped': '버린 예정 값 열람',
+  'viewed-cur-failed': '현재 값 열람 실패', 'viewed-prev-failed': '이전 값 열람 실패', 'viewed-plan-failed': '변경 예정 값 열람 실패', 'viewed-dropped-failed': '버린 예정 값 열람 실패',
+  'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'reverify-reject': '재검증에서 현재 값이 거부됨',
+  'cur-replaced': '현재 값을 로그인에 실제 쓴 값으로 바꿈(밀려난 값은 이력에 봉인돼 있으나 화면에서 열람하지 못함)',
+  'cur-reject': '원장의 현재 값이 서버에서 거부됨(거부 표지를 남김)',
+};
+export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
+
 export const EXEC_LABEL = { local: '중앙', none: '담당 없음', conflict: '담당 충돌' };
 
 const TONE = {
@@ -160,7 +176,7 @@ export function parseExtraLines(text, corp = '') {
     const cols = line.split(',').map((x) => x.trim());
     if (!cols[0]) continue;
     const kind = /win/i.test(cols[2] || '') ? 'bm-windows' : 'bm-linux';
-    out.push({ host: cols[0], name: cols[1] || cols[0], kind, port: cols[3] || (kind === 'bm-linux' ? 22 : ''), corp });
+    out.push({ host: cols[0], name: cols[1] || cols[0], kind, port: kind === 'bm-linux' ? (cols[3] || 22) : '', corp });   // 물리 Windows 는 WinRM(포트는 설정 탭) — 여기 포트를 보내지 않는다
   }
   return out;
 }

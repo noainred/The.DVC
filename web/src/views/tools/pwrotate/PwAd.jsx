@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import { Modal } from '../../../components/Modal.jsx';
 import { fmtTs } from './pwText.js';
-import { ActMsg, Badge, Note, OtpField, SecretInput, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Note, OtpField, SecretInput, StaleNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 function EditModal({ vc, link, status, onClose, onSaved }) {
   const [url, setUrl] = useState(link?.url || 'ldaps://');
@@ -14,11 +14,12 @@ function EditModal({ vc, link, status, onClose, onSaved }) {
   const [domain, setDomain] = useState(link?.domain || '');
   const [password, setPassword] = useState('');
   const [caPem, setCaPem] = useState('');
+  const [dropCa, setDropCa] = useState(false);   // 저장된 사설 CA 지우기(v3.116 — 서버는 빈 caPem 을 '지움' 으로 받는데 화면에 길이 없었다)
   const [otp, setOtp] = useState('');
   const act = useAct();
   const save = async () => {
-    const r = await act.run('save', () => putJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}`, { otp, url: url.trim(), baseDn: baseDn.trim(), bindDn: bindDn.trim(), domain: domain.trim(), ...(password ? { password } : {}), ...(caPem.trim() ? { caPem } : {}) }),
-      (x) => (x.droppedPassword ? '저장했습니다 — 주소나 계정이 바뀌어 저장돼 있던 비밀번호는 버렸습니다. 다시 넣어 저장하세요.' : '저장했습니다.'));
+    const r = await act.run('save', () => putJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}`, { otp, url: url.trim(), baseDn: baseDn.trim(), bindDn: bindDn.trim(), domain: domain.trim(), ...(password ? { password } : {}), ...(caPem.trim() ? { caPem } : dropCa ? { caPem: '' } : {}) }),
+      (x) => (x.droppedPassword ? '저장했습니다 — 주소 · 계정 · 인증서(CA)가 바뀌어 저장돼 있던 비밀번호는 버렸습니다. 다시 넣어 저장하세요.' : '저장했습니다.'));
     setOtp('');
     if (r?.ok) { setPassword(''); onSaved(); if (!r.droppedPassword) onClose(); }
   };
@@ -31,6 +32,7 @@ function EditModal({ vc, link, status, onClose, onSaved }) {
         <label className="muted" style={fieldStyle}>도메인 이름(표시용 · 선택)<input className="input" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="corp.example.com" style={{ minWidth: 0 }} /></label>
         <label className="muted" style={fieldStyle}>비밀번호{link?.hasPassword ? '(저장돼 있음 — 바꿀 때만 넣으세요)' : ''}<SecretInput value={password} onChange={setPassword} ariaLabel="AD 읽기 전용 계정 비밀번호" /></label>
         <label className="muted" style={fieldStyle}>사설 CA 인증서(PEM · 선택{link?.hasCa ? ' · 저장돼 있음' : ''})<textarea className="input" rows={3} value={caPem} onChange={(e) => setCaPem(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" style={{ minWidth: 0, fontFamily: 'monospace', fontSize: 11 }} /></label>
+        {link?.hasCa && !caPem.trim() ? <label style={{ fontSize: 12.5, display: 'flex', gap: 6, alignItems: 'flex-start' }}><input type="checkbox" checked={dropCa} onChange={(e) => setDropCa(e.target.checked)} /><span>저장된 사설 CA 를 지운다(공인 인증서로 확인합니다 — 신뢰 재료가 바뀌므로 저장된 비밀번호는 물려받지 않습니다)</span></label> : null}
         <Note>이 계정은 컴퓨터 목록을 읽는 데만 씁니다 — 도메인 계정의 비밀번호는 이 도구가 바꾸지 않습니다. 주소나 계정을 바꾸면 저장된 비밀번호를 물려받지 않습니다(다른 서버로 값이 나가지 않게).</Note>
         <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
           <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} />
@@ -92,6 +94,7 @@ export default function PwAd({ status }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <StaleNote error={err} />
       <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <Note>법인마다 도메인이 다릅니다(vCenter 하나에 도메인 하나). 법인의 AD 에서 컴퓨터 목록을 읽어 서버 이름과 맞춰 ‘AD 가입 / 미가입’ 을 정합니다. 목록을 끝까지 읽지 못한 법인은 미가입이라고 단정하지 않고 ‘모름’ 으로 둡니다. 엣지가 맡은 법인은 그 법인 엣지가 로컬 AD 에 붙어 읽습니다.</Note>
         <div style={{ ...rowStyle, alignItems: 'flex-end' }}>

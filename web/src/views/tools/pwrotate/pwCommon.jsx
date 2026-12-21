@@ -51,6 +51,15 @@ export function ActMsg({ msg }) {
   return <div role="status" style={{ fontSize: 12.5, color: msg.ok ? 'var(--green)' : 'var(--red)', overflowWrap: 'anywhere' }}>{msg.text}</div>;
 }
 
+/**
+ * 갱신 실패 줄 — 처음 읽기는 됐는데 새로고침 · 폴링이 실패했을 때, 남아 있는 옛 표 위에 보인다(v3.116 점검 D5 · D6 재현: 오류가 어디에도 안 보이고 옛 값이 지금 값처럼 남았다).
+ *   데이터가 없을 때의 오류는 각 화면이 ErrorBox 로 따로 보인다 — 이것은 '데이터는 있는데 낡았다' 만 말한다.
+ */
+export function StaleNote({ error }) {
+  if (!error) return null;
+  return <div role="alert" data-pw-stale="" className="error-box" style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>갱신 실패 — 마지막으로 읽은 값입니다(지금 상태와 다를 수 있습니다). {String(error)}</div>;
+}
+
 export function Kpi({ label, value, tone, meta, onClick, on }) {
   const color = tone === 'green' ? 'var(--green)' : tone === 'red' ? 'var(--red)' : tone === 'amber' ? 'var(--amber)' : tone === 'blue' ? 'var(--accent)' : 'var(--text)';
   return (

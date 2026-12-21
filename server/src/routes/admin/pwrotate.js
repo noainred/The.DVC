@@ -42,16 +42,23 @@ const gateOtp = [...gate, requireOwnOtp];
 const who = (req) => req.user?.username || '';
 const audit = (req, action, target = '', detail = '') => logAudit({ user: who(req), action, target: String(target).slice(0, 120), detail: String(detail).slice(0, 300), ip: req.ip || '' });
 
+/** 지속 503 의 응답 code — `util/persistent503.js persistent503Body`(웹 `serviceDownText.js` 와 같은 규칙)가 '다시 보내지 않는다 · 서버 사유를 보인다' 로 읽는 꼴. */
+export const DB_503 = 'pwrotate-db-unreadable';
+export const VAULT_503 = 'vault-unreadable';
+
 /** 오류 → 응답. 내부 오류의 원문은 싣지 않는다(원격 출력 · 파일 조각이 섞일 수 있다). */
-function fail(res, e) {
+export function fail(res, e) {
   const status = Number(e?.status) || 500;
-  if (e?.expose || e?.code === 'PWROTATE_DB_UNAVAILABLE') {
+  // v3.116 점검 D4(재현): 저장소를 못 여는 503 · 키 문제 503 은 **다시 보내도 같은 상태**다 — 응답 code 를 지속 503 규칙(`util/persistent503.js` — `-unreadable` 로 끝남)에 맞춘다.
+  //   예전 code(PWROTATE_DB_UNAVAILABLE · vault)는 규칙 밖이라 웹이 GET 을 세 번 보내고 '일시적으로 연결할 수 없습니다 · 5분 후' 카드로 실제 사유를 가렸다.
+  if (e?.code === 'PWROTATE_DB_UNAVAILABLE') return res.status(503).json({ ok: false, reason: e.message, code: DB_503 });
+  if (e?.expose) {
     const { needAck, attention, errors, code } = e;
-    return res.status(status).json({ ok: false, reason: e.message, ...(needAck ? { needAck, attention } : {}), ...(errors ? { errors } : {}), ...(code ? { code } : {}) });
+    return res.status(status).json({ ok: false, reason: e.message, ...(needAck ? { needAck, attention } : {}), ...(errors ? { errors } : {}), ...(code ? { code: status === 503 && code === 'PW_VAULT' ? VAULT_503 : code } : {}) });
   }
-  if (e?.code === 'PW_VAULT') { const needEnc = e.vaultCode === 'passwords-need-encryption'; return res.status(needEnc ? 409 : 503).json({ ok: false, reason: e.message, code: needEnc ? 'passwords-need-encryption' : 'vault' }); }   // 저장 방식 · 키 판정(ledger.vaultOk) — 고정 문구라 그대로 싣는다
+  if (e?.code === 'PW_VAULT') { const needEnc = e.vaultCode === 'passwords-need-encryption'; return res.status(needEnc ? 409 : 503).json({ ok: false, reason: e.message, code: needEnc ? 'passwords-need-encryption' : VAULT_503 }); }   // 저장 방식 · 키 판정(ledger.vaultOk) — 고정 문구라 그대로 싣는다
   if (e?.code === 'PW_PLAN_BLOCKED') return res.status(409).json({ ok: false, reason: e.message });
-  if (e?.name === 'VaultError' || String(e?.code || '').startsWith('PW_')) return res.status(503).json({ ok: false, reason: '비밀 저장소(암호화 키)를 쓸 수 없어 중단했습니다 — 설정 › 비밀 저장 상태를 확인하세요.', code: 'vault' });
+  if (e?.name === 'VaultError' || String(e?.code || '').startsWith('PW_')) return res.status(503).json({ ok: false, reason: '비밀 저장소(암호화 키)를 쓸 수 없어 중단했습니다 — 설정 › 비밀 저장 상태를 확인하세요.', code: VAULT_503 });
   if (e?.code === 'registryUnreadable') return res.status(503).json({ ok: false, reason: e.message, registryUnreadable: true, code: 'registryUnreadable' });
   console.warn(`[pwrotate] 요청 실패: ${String(e?.code || e?.name || 'error').slice(0, 60)}`);
   return res.status(status >= 400 && status < 600 ? status : 500).json({ ok: false, reason: '처리하지 못했습니다(서버 로그 확인).' });
@@ -78,9 +85,23 @@ export function otherApprovers(me) {
   return n;
 }
 
-const pwSafe = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { fail(res, e); } };
+// 이 기능의 응답은 전부 no-store(v3.116 — 대상 · 계정 이름 · AD 계정 DN 이 실리는 목록 응답에 머리가 없었다. 값을 싣는 응답은 원래부터).
+const pwSafe = (fn) => async (req, res) => { try { res.set('Cache-Control', 'no-store'); await fn(req, res); } catch (e) { fail(res, e); } };
 const idOf = (req) => String(req.params.id || '').slice(0, 64);
-const strs = (v, max = 20_000) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, max) : null);
+const bad = (reason) => Object.assign(new Error(reason), { status: 400, expose: true });
+/**
+ * 본문의 목록 칸(keys · corps). **칸이 없으면 null(= 지정 안 함)** · 왔는데 배열이 아니거나 글자가 아닌 것이 섞였으면 400.
+ * v3.116 점검 D2(재현): 예전에는 배열이 아닌 값을 null 로 바꿔 러너가 '전부' 로 읽었다 — `precheck {keys:{a:1}}` 가 회차의 전 대상(4,541대)에 후보 로그인 시도를 보냈다.
+ *   글자가 아닌 항목을 말없이 거르지도 않는다(고른 것보다 적게 도는 것도 '고른 대로' 가 아니다).
+ */
+export function strs(v, max = 20_000, name = '서버 목록(keys)') {
+  if (v === undefined || v === null) return null;
+  if (!Array.isArray(v)) throw bad(`${name}은 목록(배열)이어야 합니다 — 실행하지 않았습니다`);
+  if (v.length > max) throw bad(`${name}이 너무 깁니다(최대 ${max.toLocaleString()}개)`);
+  if (v.some((x) => typeof x !== 'string' || !x)) throw bad(`${name}에 글자가 아닌 항목이 있습니다 — 실행하지 않았습니다`);
+  return v;
+}
+const CORPS = '법인 목록(corps)';
 
 /** 값을 기록해도 되는가 — 판정은 `ledger.vaultOk` 하나(러너도 같은 함수). */
 async function vaultState(write) { const { vaultOk } = await import('../../pwrotate/ledger.js'); return vaultOk(write); }
@@ -105,9 +126,10 @@ export function registerPwRotate(adminRouter) {
   adminRouter.put('/pwrotate/settings', ...gateOtp, pwSafe(async (req, res) => {
     const S = await import('../../pwrotate/settings.js');
     const before = S.loadSettings();
+    { const st = req.body?.settings; if (!st || typeof st !== 'object' || Array.isArray(st)) throw bad('설정 값(settings)이 없거나 형식이 아닙니다 — 저장하지 않았습니다'); }   // v3.116 D12: 글자 · 배열 · 없음에도 200 '저장' + 감사가 남았다
     // v3.94(사용자 결정 '권장안'): 안전장치를 약화하는 변경(2인 승인 끔 · 단계 줄임/비율 올림 · 시도 상한 올림 · 차단기 완화 · 허용 시간 창 끔)은 **다른 설정 소유자의 승인** 뒤에만 적용한다.
     //   강화 · 무관한 변경은 지금처럼 즉시. 승인할 다른 소유자가 없는 설치(단독 소유자)는 잠기지 않게 적용하되 감사 · 응답에 남긴다.
-    const r = S.proposeSettings(req.body?.settings || {}, { by: who(req), approvers: otherApprovers(who(req)) });
+    const r = S.proposeSettings(req.body.settings, { by: who(req), approvers: otherApprovers(who(req)) });
     if (!r.applied) {
       audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 요청', 'pwrotate', `${r.pending.weak.map((w) => w.text).join(' · ')} · 아무것도 적용하지 않음`);
       return res.json({ ok: true, applied: false, needApproval: true, pending: r.pending, settings: before, reason: '안전장치를 약화하는 변경이라 다른 설정 소유자의 승인이 필요합니다 — 승인 전에는 아무것도 적용되지 않습니다(시한은 화면의 유효 시각).' });
@@ -148,6 +170,7 @@ export function registerPwRotate(adminRouter) {
   adminRouter.delete('/pwrotate/extra-targets/:id', ...gateOtp, pwSafe(async (req, res) => {
     const V = await import('../../pwrotate/views.js');
     const r = await V.removeExtra(idOf(req));
+    if (!r.removed) return res.status(404).json({ ok: false, reason: '없는 추가 대상입니다 — 지운 것이 없습니다' });   // v3.116 D11: 없는 id 에도 200 + '삭제' 감사가 남았다
     audit(req, '비밀번호 변경 대상(물리 서버) 삭제', idOf(req));
     res.json({ ok: true, ...r });
   }));
@@ -163,7 +186,7 @@ export function registerPwRotate(adminRouter) {
     const O = await import('../../pwrotate/ops.js');
     // OTP 는 이미 썼다(gateOtp) — 화면은 status 의 key 로 이 상태를 미리 알고 만들기 버튼을 잠근다
     const k = await vaultState(true);
-    if (!k.ok) return res.status(k.code === 'passwords-need-encryption' ? 409 : 503).json({ ok: false, reason: k.reason || '암호화 키가 준비되지 않아 회차를 만들 수 없습니다(새 값을 안전하게 기록할 수 없습니다).', code: k.code || 'vault' });
+    if (!k.ok) return res.status(k.code === 'passwords-need-encryption' ? 409 : 503).json({ ok: false, reason: k.reason || '암호화 키가 준비되지 않아 회차를 만들 수 없습니다(새 값을 안전하게 기록할 수 없습니다).', code: k.code === 'passwords-need-encryption' ? k.code : VAULT_503 });
     const b = req.body || {};
     const r = await O.createOp({ campaign: b.campaign, kind: b.kind, title: b.title, scope: b.scope, method: b.method, rule: b.rule, singleScope: b.singleScope, accounts: b.accounts, candidates: b.candidates, pilotCount: b.pilotCount }, { by: who(req) });
     audit(req, '비밀번호 일괄 변경 회차 만들기', r.id, `대상 ${r.targets}대 · 후보 ${r.candidates}개 · 방식 ${String(b.method).slice(0, 10)} · 작전 ${String(b.campaign || '').slice(0, 60)}`);
@@ -195,14 +218,14 @@ export function registerPwRotate(adminRouter) {
   }));
   adminRouter.get('/pwrotate/ops/:id/wave-preview', ...gate, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
-    const pv = await R.previewWave(idOf(req), { corps: strs(req.query.corps ? String(req.query.corps).split(',') : null, 200) });
+    const pv = await R.previewWave(idOf(req), { corps: strs(req.query.corps ? String(req.query.corps).split(',').filter(Boolean) : null, 200, CORPS) });
     const byCorp = {};
     for (const t of pv.rows) byCorp[t.corp] = (byCorp[t.corp] || 0) + 1;
     res.json({ ok: true, wave: pv.wave, resume: pv.resume, isLast: pv.isLast, lastWave: pv.lastWave, count: pv.rows.length, behind: pv.behind || 0, byCorp, keys: pv.rows.slice(0, 500).map((t) => t.key), needApproval: pv.isLast && !pv.resume && pv.op.cfg.settings.twoPerson !== false });
   }));
   adminRouter.post('/pwrotate/ops/:id/wave', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
-    const r = await R.startWave(idOf(req), { by: who(req), corps: strs(req.body?.corps, 200), keys: strs(req.body?.keys), ackAttention: req.body?.ackAttention === true });
+    const r = await R.startWave(idOf(req), { by: who(req), corps: strs(req.body?.corps, 200, CORPS), keys: strs(req.body?.keys), ackAttention: req.body?.ackAttention === true });
     audit(req, r.needApproval ? '비밀번호 변경 전체 단계 승인 요청' : '비밀번호 변경 단계 시작', idOf(req), `단계 ${r.wave} · ${r.needApproval ? r.count : r.started}대`);
     res.json({ ok: true, needApproval: !!r.needApproval, wave: r.wave, count: r.needApproval ? r.count : r.started });
   }));
@@ -348,12 +371,15 @@ export function registerPwRotate(adminRouter) {
   adminRouter.put('/pwrotate/ad/:id', ...gateOtp, pwSafe(async (req, res) => {
     const A = await import('../../pwrotate/ad.js');
     const b = req.body || {};
+    // v3.116 D11: 법인은 등록부에 있는 vCenter id 만 — 없는 법인의 연결(읽기 계정 비밀번호 포함)이 저장됐다. 이미 있는 연결의 수정은 막지 않는다(등록부에서 빠진 법인의 연결을 고쳐 쓸 수 있게).
+    if (!(await A.listLinks()).some((l) => l.corp === idOf(req))) await (await import('../../pwrotate/views.js')).assertCorp(idOf(req));
     const r = await A.saveLink(idOf(req), { url: b.url, baseDn: b.baseDn, bindDn: b.bindDn, domain: b.domain, password: b.password, ...('caPem' in b ? { caPem: b.caPem } : {}) });
     audit(req, 'AD 컴퓨터 목록 연결 저장', idOf(req), `${String(b.url || '').slice(0, 120)}${r.droppedPassword ? ' · 주소 · 계정 · 인증서(CA)가 바뀌어 저장 비밀번호를 버림' : ''}`);
     res.json(r);
   }));
   adminRouter.delete('/pwrotate/ad/:id', ...gateOtp, pwSafe(async (req, res) => {
     const A = await import('../../pwrotate/ad.js');
+    if (!(await A.listLinks()).some((l) => l.corp === idOf(req))) return res.status(404).json({ ok: false, reason: '이 법인의 AD 연결이 없습니다 — 지운 것이 없습니다' });   // v3.116 D11
     await A.removeLink(idOf(req));
     audit(req, 'AD 컴퓨터 목록 연결 삭제', idOf(req));
     res.json({ ok: true });

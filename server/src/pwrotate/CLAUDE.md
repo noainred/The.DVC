@@ -84,5 +84,6 @@
 - 엣지 등록부 갱신은 SSH 면 **포트까지** 대조 · 줄 선 엣지 묶음은 인출 직전에 멈춤 · 허용 시간을 다시 보고(`guard`) 멈추면 거둔다(`cancelQueuedEdgeJobs`).
 - 엣지: 인출은 재시도 없음 · 앞 묶음 실행 중에는 인출 대기 시한이 멈춘다(상한 `HOLD_MAX_MS`) · AD 조회는 시한 + gzip 회신 · 정제 형식 검사는 글자일 때만 · 사유 문구는 고정.
 - 인증이 꺼진 포탈은 409 `auth-required` · 설정 파일 읽기 오류 중 저장은 503 `settings-unreadable` · 추가 대상 · AD 주소는 `ssrfBlockReason` · iDRAC 연속 401 뒤의 401 은 `lockout`(거부로 세지 않는다).
-- **v3.95**(회귀 `pwrotateLeft3950` · 풀이는 설계 README '규칙 기록 v3.95'): 공통 값 갱신에 게스트 공용 계정(쓰는 VM 은 **꺼진 VM 까지 전부** · 엣지 위임은 중앙 배포 사본) · 게스트 조사 작업 계정(`setGuestScanPassword` 로만) · iDRAC 공통 계정(`saveIdracCommonAccount` — OS 계정 금지) · 대상 행 `alt`(표시만 · `none` 은 찾지 못함) · 도는 회차 · 엣지 묶음은 `inflight.js` 에 적고 끝에서 반드시 지운다(업그레이드 대기).
+- **v3.95**(`pwrotateLeft3950` · 설계 README '규칙 기록 v3.95'): 공통 값 갱신 3곳(게스트 공용 · 조사 작업 `setGuestScanPassword` · iDRAC 공통 `saveIdracCommonAccount`) · 대상 행 `alt`(표시만) · 도는 회차는 `inflight.js` 에 적고 끝에서 지운다.
+- **v3.116**(`pwrotateHunt3116a~e` · README '규칙 기록 v3.116'): 진입 함수는 첫 await 전 `claim` · 계정 목록은 `mergeAccounts` 로만 · VM 전용 항목은 모아 쓰기(`opId`) · iDRAC 은 https 만 · 503 코드는 `-unreadable`.
 - **알고 남긴 것 · 병합 뒤 남긴 것 · v3.93 미확정**은 `docs/design/admin-password-rotation/README.md` '알고 남긴 것' 절로 옮겼다(크기 상한) — 다음 점검의 첫 후보다.

@@ -33,12 +33,48 @@ export function normHost(v) {
 
 const execOf = (tg) => (!tg ? 'none' : tg.where === 'local' ? 'local' : tg.where === 'edge' ? `edge:${tg.agent}` : tg.where === 'conflict' ? 'conflict' : 'none');
 
-/** AD 가입 판정(순수). adCorp: { complete:boolean, names:Map<짧은이름, {dc, laps, disabled}> } | undefined */
-export function adStateOf(name, adCorp) {
-  if (!adCorp || !adCorp.complete) return { ad: 'unknown', dc: null, laps: null };
-  const hit = adCorp.names.get(shortName(name));
+/** 호스트 이름 꼴(마디마다 글자 · 숫자 · - · _) — 표시 이름('DB 서버 1호(db01)')이나 빈 값은 아니다. 길이를 먼저 자른다. */
+const HOSTNAME_RE = /^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63}){0,10}$/;
+/**
+ * AD 가입 판정(순수). adCorp: { complete:boolean, names:Map<짧은이름, {dc, laps, disabled}>, dns?:Map<dNSHostName 전체|첫 마디, 같은 행> } | undefined
+ *  · 목록을 끝까지 읽지 못했으면 모름.
+ *  · **대조할 이름을 모르면 '미가입' 이라고 하지 않는다**(v3.116 점검 C4): 이름 없음 · 주소 꼴 이름 · 호스트 이름 꼴이 아닌 표시 이름, 그리고 부른 쪽이
+ *    '이 이름은 그 서버가 스스로 답한 이름이 아니다'(`guess` — VM 표시 이름으로 내려간 경우)라고 알린 이름은 목록에서 찾았을 때만 '가입' 이고, 못 찾으면 모름이다.
+ *    예전에는 그런 서버가 전부 unjoined(dc · laps 아님)로 나와, '미가입만' 회차에 가입 서버가 들어가고 DC · LAPS 제외가 걸리지 않았다.
+ *  · 대조 열쇠: 컴퓨터 이름(name) → dNSHostName(전체 · 첫 마디) → 15자에서 잘린 이름(가입 도구가 긴 이름을 15자로 자르는 경우).
+ * @param {string} name @param {object} [adCorp] @param {{guess?:boolean}} [o]
+ */
+export function adStateOf(name, adCorp, { guess = false } = {}) {
+  const unknown = { ad: 'unknown', dc: null, laps: null };
+  if (!adCorp || !adCorp.complete) return unknown;
+  const full = lc(name).slice(0, 255).replace(/\.$/, '');
+  const usable = !!full && !IPV4.test(full) && !full.includes(':') && HOSTNAME_RE.test(full);
   const b = (v) => (v == null ? null : !!v);   // 못 읽은 표지는 '아님' 이 아니라 모름
-  return hit ? { ad: 'joined', dc: b(hit.dc), laps: b(hit.laps) } : { ad: 'unjoined', dc: false, laps: false };
+  if (!usable) return unknown;
+  const short = full.split('.')[0];
+  let hit = adCorp.names.get(short) || adCorp.dns?.get(full) || adCorp.dns?.get(short);
+  if (!hit && short.length > 15) {
+    // 15자 앞머리가 같은 행: 그 행의 dNSHostName 이 **다른 서버**를 가리키면 이 서버의 가입 기록이 아니다(반증 F3 — 앞 15자가 같은 미가입 서버가 '가입 · DC' 가 됐다). 가입도 미가입도 단정하지 않는다.
+    const cut = adCorp.names.get(short.slice(0, 15));
+    if (cut) { const d = lc(cut.dns).replace(/\.$/, ''); if (d && d !== full && d.split('.')[0] !== short) return unknown; hit = cut; }
+  }
+  if (hit) return { ad: 'joined', dc: b(hit.dc), laps: b(hit.laps) };
+  return guess ? unknown : { ad: 'unjoined', dc: false, laps: false };
+}
+
+/**
+ * iDRAC 등록값(`https://10.0.0.5` · `10.0.0.5:8443` · `http://…`) → { addr, port, plain }(순수 · 길이를 먼저 자른다). 못 읽으면 null.
+ * 같은 장비 판정은 **주소 + 포트**로 한다(v3.116 점검 C8: 스킴 · 기본 포트가 붙은 등록값을 글자 그대로 견줘 `https://h` 와 `https://h:443` 이 별도 대상이었다).
+ * plain = http:// 로 등록됨(C2 — 이 통로로는 보내지 않는다).
+ */
+export function idracAddr(host) {
+  const h = s(host, 2048);
+  if (!h) return null;
+  try {
+    const u = new URL(/^https?:\/\//i.test(h) ? h : `https://${h}`);
+    const plain = u.protocol === 'http:';
+    return { addr: normHost(u.hostname), port: Number(u.port) || (plain ? 80 : 443), plain };
+  } catch { return null; }
 }
 
 /* ── 다른 접근 경로(안정성 5번 · v3.95) ────────────────────────────────────
@@ -147,8 +183,9 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       else if (vm.toolsStatus !== 'RUNNING') { channel = 'none'; noChannel = 'tools-off'; }
       else if (exec === 'none' || exec === 'conflict') { channel = 'none'; noChannel = 'no-channel'; }
       const moref = String(vm.id).startsWith(`${vm.vcenterId}:`) ? String(vm.id).slice(String(vm.vcenterId).length + 1) : '';
-      const name = s(vm.guestHostName || vm.dns?.stack?.hostName || vm.name);
-      const a = fam === 'windows' || fam === 'linux' ? adStateOf(name, ad.get(String(vm.vcenterId))) : { ad: 'unknown', dc: null, laps: null };
+      const own = s(vm.guestHostName || vm.dns?.stack?.hostName);   // 게스트가 스스로 답한 이름 — 없으면 표시 이름으로 내려간다(그 이름으로는 '미가입' 을 단정하지 않는다)
+      const name = own || s(vm.name);
+      const a = fam === 'windows' || fam === 'linux' ? adStateOf(name, ad.get(String(vm.vcenterId)), { guess: !own }) : { ad: 'unknown', dc: null, laps: null };
       rows.push(base({ key, kind: k, family: fam, channel, noChannel, name: s(vm.name), hostName: name, ip: IPV4.test(s(vm.ipAddress)) ? s(vm.ipAddress) : '', vcenterId: String(vm.vcenterId), exec,
         moref: /^vm-[0-9]{1,12}$/.test(moref) ? moref : '', esxHost: s(vm.host), folderPath: typeof vm.folderPath === 'string' ? vm.folderPath : null, vmFolder: s(vm.folder), power: s(vm.powerState, 20), tools: s(vm.toolsStatus, 20), ad: a.ad, adDc: a.dc, laps: a.laps, alt: altVm(String(vm.vcenterId), !!vm.template) }));
     }
@@ -185,10 +222,13 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const vcenterId = s(d.vcenterId, 128);
       const tg = vcenterId ? execMap.get(vcenterId) : null;
       const exec = tg ? execOf(tg) : 'local';
-      const ok = !!s(d.host) && exec !== 'none' && exec !== 'conflict';
+      const at = idracAddr(d.host);
+      // 평문(http://)으로 등록된 iDRAC 은 통로 없음(v3.116 점검 C2) — 후보 값(Basic) · 새 값(PATCH)을 평문으로 보내지 않는다. 사유는 따로(등록값을 https 로 고치면 된다).
+      const plain = at?.plain === true;
+      const ok = !!s(d.host) && !!at && !plain && exec !== 'none' && exec !== 'conflict';
       const key = `idrac:${d.id}`;
-      const dup = ok ? claim('idrac', exec, d.host, 0, key, s(d.name || d.host)) : null;   // iDRAC 등록부에 같은 주소가 두 번 있어도 한 번만 바꾼다
-      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
+      const dup = ok ? claim('idrac', exec, at.addr, at.port, key, s(d.name || d.host)) : null;   // iDRAC 등록부에 같은 주소(+포트)가 두 번 있어도 한 번만 바꾼다
+      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : plain ? 'idrac-plain-http' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
     }
   }
   return rows;
@@ -229,8 +269,13 @@ export async function loadTargets(kind = 'os') {
   const db = await pwDb();
   const marks = new Map(db.all('SELECT key, kind, laps FROM marks').map((m) => [m.key, m]));
   const ad = new Map();
-  for (const l of db.all('SELECT corp, complete FROM ad_links')) ad.set(l.corp, { complete: l.complete === 1, names: new Map() });
-  for (const c of db.all('SELECT corp, name, dc, laps, disabled FROM ad_computers')) ad.get(c.corp)?.names.set(c.name, c);
+  for (const l of db.all('SELECT corp, complete FROM ad_links')) ad.set(l.corp, { complete: l.complete === 1, names: new Map(), dns: new Map() });
+  for (const c of db.all('SELECT corp, name, dns, dc, laps, disabled FROM ad_computers')) {
+    const a = ad.get(c.corp); if (!a) continue;
+    a.names.set(c.name, c);
+    // dNSHostName 도 대조 열쇠로(전체 · 첫 마디) — 컴퓨터 이름이 15자로 잘린 서버를 긴 이름으로 찾는다. 먼저 넣은 것을 덮지 않는다.
+    const d = lc(c.dns); if (d) { if (!a.dns.has(d)) a.dns.set(d, c); const h = d.split('.')[0]; if (h && !a.dns.has(h)) a.dns.set(h, c); }
+  }
   let bm = []; let idrac = []; let extra = [];
   if (kind === 'os') {
     const B = await import('../bmstor/registry.js');

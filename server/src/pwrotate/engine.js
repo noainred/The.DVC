@@ -60,7 +60,9 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     const survey = { login: 'ok', family: t.family, account: login.account, fp: login.fp, escalation: null, isAdmin: null, isDc: null, isLocal: {}, builtinAdmin: '', domain: null };
     let loginPw = login.value; let rootPw = ''; let rootFp = '';
     if (gone()) return cut({ survey: { ...survey, login: 'timeout' } });   // 시한으로 끊긴 점검을 '내부 오류 · 제외' 로 적지 않는다
-    if (!probe) { survey.cls = 'unknown'; return out(mode === 'precheck' ? 'pending' : 'excluded', 'internal', { survey }); }
+    // 점검 결과를 못 읽었다 — 사전 점검에서도 '통과(대기)' 로 두지 않는다(v3.116 점검 A4 — 재현: 바꿀 계정을 모르는 서버가 통과로 남아 단계 분모에 들어가고 영영 대기였다).
+    //   못 읽음은 통과가 아니다: 사전 점검이면 '닿지 못함 · 내부 오류'(미변경 · 다시 점검하면 된다), 변경이면 예전대로 제외.
+    if (!probe) { survey.cls = 'unknown'; return out(mode === 'precheck' ? 'unreachable' : 'excluded', 'internal', { survey }); }
     if (t.family === 'linux') {
       survey.isLocal = probe.accounts || {}; survey.uses = probe.uses || {};
       let esc = probe.escalation === 'root' ? 'root' : probe.escalation === 'sudo-nopasswd' ? 'sudo-nopasswd' : 'none';
@@ -155,7 +157,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       } catch (e) { v = classifyLoginError(e, ch.errorKinds || {}); }
       if (gone() && v !== 'ok') v = 'timeout';           // 시한에 끊긴 확인의 결과(거부처럼 보여도)는 판정이 아니다
       let state = verifyState(v === 'unknown' ? 'error' : v);
-      let reason = state === 'check' ? 'verify-reject' : state === 'verify-pending' ? (STOP_REASON[v] || 'network') : how;
+      let reason = state === 'check' ? 'verify-reject' : state === 'verify-pending' ? (v === 'unknown' ? 'verify-unknown' : STOP_REASON[v] || 'network') : how;
       // 변경 결과를 모르는데 확인도 시한에 끊겼다 — '변경함 · 검증 대기' 라고 하지 않는다(변경 보냄 · 결과 모름 — exec.js 의 시한 처리와 같은 답)
       if (ch1.unknown && gone()) { unsure = { account: a, reason: 'timeout' }; break; }
       if (state === 'changed') { if (self) { loginPw = newValue; session.rekey?.(newValue); } if (a === 'root' && rootPw) rootPw = newValue; }
@@ -204,6 +206,7 @@ export async function verifyTarget(ch, t, hooks = {}) {
   const signal = hooks.signal;
   const accounts = [];
   const gone = () => signal?.aborted === true;
+  const openIsAuth = ch?.openIsAuth !== false;
   let via = null;   // 직접 로그인이 안 되는 계정(예: SSH 로 못 들어가는 root)은 로그인 계정으로 들어가 su 로 확인한다
   let viaProbe;     // 경유 세션의 점검 결과(셸 종류 · 승격) — nologin 계정을 만났을 때 한 번만 읽는다
   const viaSession = async () => {
@@ -237,7 +240,9 @@ export async function verifyTarget(ch, t, hooks = {}) {
           if (s.login !== 'ok') login = s.login === 'reject' ? 'error' : s.login;
           else login = await ch.validate(t, v.account, v.value, { signal });
         } else if (v.direct || t.family !== 'linux' || !t.via) {
-          const r = v.direct ? await ch.open(t, v.account, v.value, { signal }) : { login: await ch.validate(t, v.account, v.value, { signal }) };
+          // 통로 '열기' 가 그 계정의 인증이 아닌 통로(관리자를 거치는 ESXi — `openIsAuth: false`)는 열기 성공을 로그인 확인으로 쓰지 않는다(v3.116 점검 C1 — 재현:
+          //   vCenter 에 '호스트 연결됨' 만 묻고 '변경됨' 을 확정했다). 그 계정으로 직접 로그인하는 길(validate)만 쓰고, 못 하면 '검증 대기' 로 남는다.
+          const r = v.direct && openIsAuth ? await ch.open(t, v.account, v.value, { signal }) : { login: await ch.validate(t, v.account, v.value, { signal }) };
           if (r.session) await r.session.close?.();
           login = r.login;
         } else {

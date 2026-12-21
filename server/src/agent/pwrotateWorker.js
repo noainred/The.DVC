@@ -56,6 +56,8 @@ export async function runPwRotateJob(job, { receivedAt = Date.now(), _runBatch =
     if (job.kind === 'ad') {
       const fetchComputers = _fetchComputers || (await import('../pwrotate/ad.js')).fetchComputers;
       const c = args.cfg && typeof args.cfg === 'object' ? args.cfg : {};
+      // v3.116 점검 C9: 중앙이 준 주소도 다시 본다 — ldaps:// 가 아니면 읽기 계정 비밀번호를 내보내지 않는다(조회 함수도 스스로 거절한다 — 이중)
+      if (!/^ldaps:\/\//i.test(String(c.url || '').slice(0, 16))) return { ok: false, reason: 'AD 주소가 ldaps:// 가 아니어서 조회하지 않았습니다' };
       // 시한(v3.94): 예전에는 AD 조회에 signal 을 넘기지 않아 중앙이 준 시한이 지나도 읽기가 끝나지 않았다(그동안 이 엣지는 다른 묶음을 받지 못한다)
       return await fetchComputers({ url: String(c.url || ''), baseDn: String(c.baseDn || ''), bindDn: String(c.bindDn || ''), caPem: typeof c.caPem === 'string' ? c.caPem : '' }, String(secret.password || ''), { signal, deadlineMs: Math.max(1_000, deadlineAt - Date.now()) });
     }

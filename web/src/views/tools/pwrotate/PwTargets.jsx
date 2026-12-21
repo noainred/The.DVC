@@ -7,7 +7,7 @@ import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { AD_LABEL, ALT_HELP, ALT_LABEL, CHANNEL_LABEL, altTone, OP_KINDS, execLabel, fmtTs, parseExtraLines, rowStatus } from './pwText.js';
-import { ActMsg, Badge, Kpi, Note, OtpField, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Kpi, Note, OtpField, StaleNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
 
@@ -20,9 +20,9 @@ export default function PwTargets({ status, onNew }) {
   const [tick, setTick] = useState(0);
   const seq = useRef(0);
   useEffect(() => {
-    const my = ++seq.current; setErr('');
+    const my = ++seq.current;
     Promise.all([fetchJson('/admin/pwrotate/targets', { kind }), fetchJson('/admin/pwrotate/extra-targets')])
-      .then(([t, x]) => { if (my === seq.current) { setData(t); setExtra(x.rows || []); } }).catch((e) => { if (my === seq.current) setErr(e.message || '대상 목록을 읽지 못했습니다'); });
+      .then(([t, x]) => { if (my === seq.current) { setData(t); setExtra(x.rows || []); setErr(''); } }).catch((e) => { if (my === seq.current) setErr(e.message || '대상 목록을 읽지 못했습니다'); });
   }, [kind, tick]);
   const [dcSel, setDcSel] = useState(() => new Set());
   const [typeSel, setTypeSel] = useState(() => new Set());
@@ -45,7 +45,7 @@ export default function PwTargets({ status, onNew }) {
   const all = data.rows || [];
   const n = (f) => all.filter(f).length;
   const reload = () => setTick((x) => x + 1);
-  const mark = (key, k) => act.run('mark', () => postJson('/admin/pwrotate/marks', { otp, key, kind: k }), '종류를 지정했습니다.').then(() => { setOtp(''); reload(); });
+  const mark = (key, k) => act.run('mark', () => postJson('/admin/pwrotate/marks', { otp, key, kind: k }), k ? '종류를 지정했습니다.' : '종류 지정을 풀었습니다.').then(() => { setOtp(''); reload(); });
   const addExtra = async () => {
     const servers = parseExtraLines(lines, corp);
     const r = await act.run('extra', () => postJson('/admin/pwrotate/extra-targets', { otp, servers }), (x) => `${x.added}대를 넣었습니다.`);
@@ -54,6 +54,7 @@ export default function PwTargets({ status, onNew }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <StaleNote error={err} />
       <div style={{ ...rowStyle, justifyContent: 'space-between' }}>
         <div style={rowStyle}>{OP_KINDS.map(([k, label]) => <button key={k} type="button" className={`tab${kind === k ? ' active' : ''}`} onClick={() => { setKind(k); setData(null); setTypeSel(new Set()); setPicked(new Set()); setOnly(''); }}>{label}</button>)}</div>
         <div style={rowStyle}>
@@ -87,14 +88,16 @@ export default function PwTargets({ status, onNew }) {
               return (
                 <tr key={r.key}>
                   <td><input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /></td>
-                  <td style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}</td>
+                  <td style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
                   <td style={{ maxWidth: 190, overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
                   <td>{AD_LABEL[r.ad] || '모름'}{r.adDc ? ' · DC' : ''}{r.laps ? ' · LAPS' : ''}</td>
                   <td>{execLabel(r.exec)}</td>
                   <td data-sort={st.k}><Badge tone={st.tone}>{st.label}</Badge></td>
                   <td data-sort={r.alt || ''}>{r.alt ? <Badge tone={altTone(r.alt)}>{ALT_LABEL[r.alt] || r.alt}</Badge> : '—'}</td>
                   <td data-sort={r.ledger?.changedAt ?? ''}>{fmtTs(r.ledger?.changedAt)}</td>
-                  <td>{/unknown$/.test(r.kind) ? (
+                  <td>{r.marked ? (
+                    <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} title="사람이 지정한 종류를 지웁니다 — 읽은 값(또는 ‘종류 모름’)으로 돌아갑니다" onClick={() => mark(r.key, '')}>지정 풀기</button>
+                  ) : /unknown$/.test(r.kind) ? (
                     <span style={rowStyle}>
                       <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => mark(r.key, 'linux')}>Linux</button>
                       <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => mark(r.key, 'windows')}>Windows</button>
@@ -113,7 +116,7 @@ export default function PwTargets({ status, onNew }) {
       {kind === 'os' ? (
         <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <b>추가 물리 서버({extra.length}대)</b>
-          <Note>베어메탈 스토리지 점검 등록부에 없는 물리 Linux 서버를 넣습니다. 한 줄에 ‘주소, 이름, 종류(linux · windows), 포트’ — 이름부터는 생략할 수 있습니다. 계정 · 비밀번호는 여기 넣지 않습니다(회차의 후보로 로그인합니다). SSH 는 호스트 키를 처음 한 번 승인해야 합니다.</Note>
+          <Note>베어메탈 스토리지 점검 등록부에 없는 물리 서버(Linux · Windows)를 넣습니다. 한 줄에 ‘주소, 이름, 종류(linux · windows), 포트’ — 이름부터는 생략할 수 있습니다. 포트는 Linux(SSH)에만 쓰고, Windows 는 WinRM 으로 접속합니다(포트는 설정 탭). 계정 · 비밀번호는 여기 넣지 않습니다(회차의 후보로 로그인합니다). SSH 는 호스트 키를, WinRM 은 인증서를 처음 한 번 승인해야 합니다.</Note>
           <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
             <label className="muted" style={{ ...fieldStyle, flex: '2 1 280px' }}>서버 목록
               <textarea className="input" rows={3} value={lines} onChange={(e) => setLines(e.target.value)} placeholder={'10.10.1.21, db-phys-01, linux\n10.10.1.22'} style={{ minWidth: 0, fontFamily: 'monospace' }} /></label>
@@ -126,7 +129,7 @@ export default function PwTargets({ status, onNew }) {
             <STable minWidth={560} limit={100}>
               <thead><tr><th>이름</th><th>주소</th><th>종류</th><th>법인</th><th data-nosort="">삭제</th></tr></thead>
               <tbody>{extra.map((x) => (
-                <tr key={x.id}><td>{x.name}</td><td>{x.host}{x.port ? `:${x.port}` : ''}</td><td>{labels.kind[x.kind] || x.kind}</td><td>{(data.vcenters || []).find((v) => v.id === x.corp)?.name || x.corp || '—'}</td>
+                <tr key={x.id}><td>{x.name}</td><td>{x.kind === 'bm-windows' ? `${x.host} · WinRM` : `${x.host}${x.port ? `:${x.port}` : ''}`}</td><td>{labels.kind[x.kind] || x.kind}</td><td>{(data.vcenters || []).find((v) => v.id === x.corp)?.name || x.corp || '—'}</td>
                   <td><button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => act.run('del', () => sendJson(`/admin/pwrotate/extra-targets/${x.id}`, 'DELETE', { otp }), '삭제했습니다.').then(() => { setOtp(''); reload(); })}>삭제</button></td></tr>
               ))}</tbody>
             </STable>
