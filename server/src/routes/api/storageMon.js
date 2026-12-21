@@ -5,12 +5,13 @@ import { fullScopeOnlyWith } from '../admin/shared.js';
 import { requireRole, requirePerm } from '../../auth/auth.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
+import { capStr } from '../../util/capStr.js';
 import { auditChangeFields, withSecretChanges } from '../../auditChange.js';   // v3.111 A1 · A2 — 등록부 전 · 후 값(비밀은 '바뀜' 만)
 import { STORAGE_TYPES, collectMethodsFor, normalizeCollectMethod } from '../../storage/types.js';
 import { listDevices, listDevicesWithSecrets, saveDevice, deleteDevice, deviceInputIssue, getDeviceWithSecret, registryLoadError, storageAccessMoved, registryWriteRefusal } from '../../storage/registry.js';
 import { requireSettingsOwner } from '../admin/shared.js';
 import { localSnapshots, dropSnapshot } from '../../storage/store.js';
-import { collectDeviceNow, storagePollerStatus, pollStorageOnce, testDeviceConnection } from '../../storage/poller.js';
+import { collectDeviceNow, storagePollerStatus, pollStorageOnce, testDeviceConnection, inFlightMaxMsFor } from '../../storage/poller.js';
 import { edgeStorageSnapshots, edgeStorageReports, edgeStoragePollMsOf } from '../../central/storageEdge.js';
 import { listActivity } from '../../storage/activityLog.js';
 import { areaSummary, areaJson, capacityHistory, capacityHistoryAll, dbAvailable,
@@ -29,7 +30,8 @@ import { devicesToCsv, sampleCsv, parseDevicesCsv, analyzeImport, methodChangeHi
   devicesToText, sampleText, parseDevicesText, TEXT_FIELDS } from '../../storage/csv.js';
 import { enrichAdvice, selectRows, fillBlankFromSaved } from '../../util/bulkImport.js';
 import { startBulkTest, publicRun, passedLines } from '../../util/bulkRun.js';
-import { requestCollect, hasPendingRequest, recentCollectDrops } from '../../storage/collectRequests.js';
+import { requestCollect, hasPendingRequest, recentCollectDrops, requestState, TAKE_MAX } from '../../storage/collectRequests.js';
+import { nudgeStorageEdge, nudgeStorageEdges, nudgeWithin, publicNudge, edgeCollectText, edgeRefreshText, MIN_STORAGE_RUN_EDGE_VERSION } from '../../central/storageRemote.js';   // v3.114 바로 수집
 import { INTERVAL_SPEC, loadIntervalConfig, saveIntervalConfig, intervalsForAgent,
   envIntervals, runtimeIntervalSource, applyOwnIntervals, storageIntervalsWriteRefusal, storageIntervalsLoadError } from '../../storage/intervals.js';
 
@@ -113,6 +115,45 @@ export function edgeIntervalsInfo() {
 async function storageLinkFor() {
   if (config.agent?.centralUrl) return null;
   try { return await (await import('../../svcstatus/service.js')).storageLinkStates(); } catch { return null; }
+}
+
+/**
+ * v3.114(사용자 신고 2026-12-21 — 엣지 장비 비밀번호 수정 · 수집 버튼이 다음 설정 pull 까지 반응 없음): 엣지의 설정 pull 간격 — 화면 문구용(숫자를 박지 않는다).
+ * 중앙이 그 엣지(또는 전역)에 지정했으면 그 값, 아니면 사양 기본값. 엣지가 portal.env 로 잡은 현장 값은 중앙이 모른다 — 출처를 함께 준다.
+ */
+export function configPullOf(agent) {
+  try { const v = Number(intervalsForAgent(agent)?.configPullMs); if (Number.isFinite(v) && v > 0) return { ms: v, source: 'central' }; } catch { /* 주기 파일을 못 읽으면 기본값 */ }
+  return { ms: INTERVAL_SPEC.find((x) => x.key === 'configPullMs')?.def ?? null, source: 'default' };
+}
+
+/**
+ * v3.114: 엣지 위임 장비 한 대를 **바로** 수집시킨다 — 큐에 요청을 남기고(전달이 실패해도 다음 pull 이 가져간다) 그 엣지에 곧바로 알린다
+ * (엣지가 설정 — 새 비밀번호 포함 — 을 지금 다시 받고 요청을 꺼내 수집 · push). 전달 직후 큐 상태로 '엣지가 정말 가져갔는가' 를 말한다.
+ * 수집 결과는 기다리지 않는다(장비 시한만큼 걸린다 — 결과는 push 로 오고 화면 목록 갱신이 보여 준다). 던지지 않는다.
+ */
+export async function edgeCollectNow(dev, { nudge = nudgeStorageEdge, replyWaitMs } = {}) {
+  requestCollect(dev.id, dev.agent);
+  // 반증 C: 닿지 않는 엣지면 연결 시한까지 화면이 붙잡힌다 — 응답 상한(NUDGE_REPLY_WAIT_MS)을 넘기면 '알리는 중' 으로 먼저 답한다(전달은 뒤에서 마저).
+  const n = await nudgeWithin((async () => nudge(dev.agent))(), replyWaitMs);
+  const st = requestState(dev.id);
+  const state = st ? st.state : null;
+  return { nudge: publicNudge(n), requestState: state, text: edgeCollectText({ agent: dev.agent, nudge: n, state, pull: configPullOf(dev.agent), takeMax: TAKE_MAX }) };
+}
+
+/**
+ * v3.114(사용자 선택 '자격증명 바뀔 때만 자동'): 장비 **수정** 저장 뒤 바로 수집할 것인가 — 비밀번호를 새로 저장했거나(등록부가 실제로 저장한 키 —
+ * changedSecrets) 접속처(주소 · 계정 · SSH 포트 — storageAccessMoved 하나)가 바뀐 수정만. 새 등록 · 표시명 · 법인만 바꾼 저장 · 비활성 ·
+ * 비밀번호가 없는 장비(접속처를 바꾸고 새 비밀번호를 주지 않아 버린 경우)는 수집하지 않는다(계정 잠금 위험을 늘리지 않는다 — 사람이 누른 저장 1회당 1회).
+ * @returns {string[]} 바뀐 것(감사 · 응답용). 빈 배열이면 수집하지 않는다.
+ */
+export function autoCollectReasons(prev, input, saved, changedSecrets = []) {
+  if (!prev || !saved || saved.enabled === false || !saved.hasPassword) return [];
+  const why = [];
+  if ((changedSecrets || []).includes('password')) why.push('password');
+  let moved = false;
+  try { moved = storageAccessMoved(prev, { ...(input || {}), type: saved.type, host: saved.host, username: saved.username }); } catch { moved = false; }
+  if (moved) why.push('access');
+  return why;
 }
 
 export function registerStorageMon(api) {
@@ -241,16 +282,41 @@ api.post('/tools/storage/test', adminOnly, fullScopeOnly, textFields('type'), as
 
 // v3.111 A1 · A2: 등록부 레코드의 전 값(못 읽으면 null — 그때는 전 값 없이 후 값만)
 const storageDevRecOf = (id) => { if (!id) return null; try { return listDevices().find((d) => d.id === String(id)) || null; } catch { return null; } };
-api.post('/tools/storage/devices', adminOnly, fullScopeOnly, (req, res) => {
+api.post('/tools/storage/devices', adminOnly, fullScopeOnly, async (req, res) => {
+  let saved; let prevDev = null;
   try {
-    const prevDev = storageDevRecOf((req.body || {}).id);
+    prevDev = storageDevRecOf((req.body || {}).id);
     // v3.111 3차 반증 3: 비밀 '(바뀜)' 은 등록부가 실제로 저장한 키(changedSecrets)만 — 요청 본문 추정 금지. 목록은 응답에 싣지 않는다.
     const { changedSecrets = [], ...d } = saveDevice(req.body || {});
-    logAudit({ user: req.user?.username, action: '스토리지 장비 저장', target: `${d.type}/${d.name}`, detail: `${d.host} · 수집=${d.agent || '중앙'}`, ...withSecretChanges(auditChangeFields(prevDev, d), {}, [], [...changedSecrets, ...(d.droppedSecrets || [])]) });
-    res.status(201).json({ ok: true, device: d });
+    saved = { d, changedSecrets };
+  } catch (e) {
     // v2.522: 중복 거부는 **충돌 장비를 함께** 내려준다 — 화면이 '그 장비 보기'로 필터를 풀고
     // 데려간다(사유만 주면 13개 법인·42대에서 사용자가 찾을 수 없다는 실제 신고).
-  } catch (e) { res.status(e?.status === 409 ? 409 : 400).json({ ok: false, reason: e.message, conflict: e.conflict || null, ...(e?.readError ? { code: e.code, readError: true } : {}) }); }   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
+    return res.status(e?.status === 409 ? 409 : 400).json({ ok: false, reason: e.message, conflict: e.conflict || null, ...(e?.readError ? { code: e.code, readError: true } : {}) });   // 결정(78 남긴 것 ①): 등록부 읽기 오류는 409
+  }
+  const { d, changedSecrets } = saved;
+  // v3.114(사용자 신고 — 엣지 아이실론 비밀번호를 고쳐도 반영이 안 됨 · 선택 '자격증명 바뀔 때만 자동'): 비밀번호 · 접속처를 바꾼 **수정**이면 저장 직후 1회 바로 수집한다.
+  //   엣지 장비는 그 엣지에 곧바로 알려 새 설정을 지금 받게 하고(다음 설정 pull 을 기다리지 않는다), 중앙 장비는 지금 수집을 뒤에서 시작한다(응답은 기다리지 않는다).
+  //   데모 계정은 사람이 등록한 장비에 접속하지 않는다(v2.720 B2-04 와 같은 규칙).
+  const why = isDemoGuest(req.user) && !isDemoId(d.id) ? [] : autoCollectReasons(prevDev, req.body || {}, d, changedSecrets);
+  const isEdgeDev = !!(d.agent || '').trim();
+  // 반증 E: 감사 기록은 저장 직후에 남긴다(전달을 기다리는 동안 프로세스가 끝나도 '저장' 기록은 남게) — 전달 결과는 응답이 말한다.
+  const autoText = why.length ? ` · 저장 뒤 바로 수집(${why.join('+')} · ${isEdgeDev ? '엣지에 알림' : '중앙'})` : '';
+  logAudit({ user: req.user?.username, action: '스토리지 장비 저장', target: `${d.type}/${d.name}`, detail: `${d.host} · 수집=${d.agent || '중앙'}${autoText}`, ...withSecretChanges(auditChangeFields(prevDev, d), {}, [], [...changedSecrets, ...(d.droppedSecrets || [])]) });
+  let autoCollect = null;
+  if (why.length) {
+    if (isEdgeDev) {
+      const r = await edgeCollectNow(d);
+      autoCollect = { mode: 'edge', agent: d.agent, why, ...r };
+    } else {
+      // 반증 1(중앙 변형): 주기 수집이 옛 정보로 이 장비를 잡고 있으면 끝나기를 기다렸다 새 정보로 한 번 더(같은 정보면 그 결과로 대신).
+      let waitStaleMs = 0;
+      try { const full = getDeviceWithSecret(d.id); waitStaleMs = full ? inFlightMaxMsFor(full) : 0; } catch { waitStaleMs = 0; }
+      collectDeviceNow(d.id, { waitStaleMs }).catch((e) => console.warn(`[storage] 저장 뒤 바로 수집 실패(${d.id}): ${String(e?.message || e).slice(0, 200)}`));
+      autoCollect = { mode: 'central', why, text: '중앙이 이 장비를 지금 새 설정으로 수집합니다(옛 설정으로 수집하던 중이면 그것이 끝난 뒤) — 끝나면 표에 반영됩니다.' };
+    }
+  }
+  res.status(201).json({ ok: true, device: d, ...(autoCollect ? { autoCollect } : {}) });
 });
 
 api.delete('/tools/storage/devices/:id', adminOnly, fullScopeOnly, (req, res) => {
@@ -279,7 +345,7 @@ api.get('/tools/storage/activity', toolsPerm, fullScopeOnly, (req, res) => {
 /**
  * 전체 새로고침(v2.315, 사용자 요구) — 중앙 직접(agent 빈) 장비를 즉시 재수집한다.
  * pollStorageOnce 를 재사용해 폴러의 재진입 가드·병렬 3개 제한을 그대로 탄다(부하 평탄화).
- * 엣지 위임 장비는 원격에서 강제할 수 없어 수를 세어 '다음 주기 반영'으로 안내만 한다(정직).
+ * 엣지 위임 장비는 재수집 요청을 남기고(v2.582) 그 엣지들에 바로 알린다(v3.114 — 엣지마다 한 번 · 동시 4 · 전달 결과를 엣지별로 싣는다).
  */
 api.post('/tools/storage/collect-all', adminOnly, fullScopeOnly, async (req, res) => {
   try {
@@ -289,24 +355,37 @@ api.post('/tools/storage/collect-all', adminOnly, fullScopeOnly, async (req, res
     const edgeDevs = all.filter((d) => (d.agent || '').trim());
     const edge = edgeDevs.length;
     const central = all.length - edge;
-    const result = await pollStorageOnce({ demoOnly }); // { ok, fail } 또는 { skipped:true }(이미 진행 중)
     // v2.582 BUG-2: 엣지 위임 장비는 '다음 주기' 로 안내만 했다 — 형제 도구(SAN 스위치 v2.516)는 재수집 요청을
     // 등록해 엣지가 다음 설정 pull 때 즉시 수집·push 한다. 같은 큐(collectRequests)를 쓰고 연타는 hasPendingRequest 가 막는다.
+    // v3.114(반증 C): 엣지 요청 · 알림을 중앙 장비 수집보다 **먼저** 시작한다 — 예전 순서면 '바로' 가 중앙 수집 시간만큼 늦었다.
     let requested = 0; let alreadyQueued = 0;
     for (const d of edgeDevs) {
       if (hasPendingRequest(d.id)) { alreadyQueued++; continue; }
       try { requestCollect(d.id, d.agent); requested++; } catch { /* 한 대 실패가 전체를 막지 않게 */ }
     }
+    // 요청을 남긴 엣지마다 한 번씩 바로 알린다(엣지마다 응답 상한 — 닿지 않는 엣지가 전체를 붙잡지 않게). 실패한 엣지는 큐의 요청을 다음 pull 이 가져간다.
+    const nudgeP = edgeDevs.length
+      ? nudgeStorageEdges(edgeDevs.map((d) => d.agent), { nudge: (a) => nudgeWithin(nudgeStorageEdge(a)) })
+      : Promise.resolve([]);
+    const result = await pollStorageOnce({ demoOnly }); // { ok, fail } 또는 { skipped:true }(이미 진행 중)
+    // 반증 2: 전달 직후 그 엣지 몫 중 엣지가 가져가지 않은 요청(pending) 수 — 단건 문구와 같은 판정으로 말한다. 반증 D: 주기는 엣지마다.
+    const nudged = (await nudgeP).map((n) => ({
+      agent: n.agent, ...publicNudge(n),
+      notTaken: edgeDevs.filter((d) => String(d.agent).trim().toLowerCase() === String(n.agent).toLowerCase() && requestState(d.id)?.state === 'pending').length,
+      pull: configPullOf(n.agent),
+    }));
+    const edgeText = edgeRefreshText({ edge, requested, alreadyQueued, nudged, takeMax: TAKE_MAX });
     logAudit({ user: req.user?.username, action: '스토리지 전체 새로고침',
-      detail: `중앙 ${central}대 재수집(${result.skipped ? '이미 진행중' : `성공 ${result.ok}·실패 ${result.fail}`}) · 엣지 ${edge}대 중 요청 ${requested}(대기중 ${alreadyQueued})` });
-    res.json({ ok: true, central, edge, requested, alreadyQueued, result });
+      detail: `중앙 ${central}대 재수집(${result.skipped ? '이미 진행중' : `성공 ${result.ok}·실패 ${result.fail}`}) · 엣지 ${edge}대 중 요청 ${requested}(대기중 ${alreadyQueued}) · 바로 전달 ${nudged.filter((n) => n.ok).length}/${nudged.length}곳${nudged.some((n) => n.waiting) ? `(응답 대기 ${nudged.filter((n) => n.waiting).length})` : ''}` });
+    res.json({ ok: true, central, edge, requested, alreadyQueued, result, nudged, edgeText, minEdgeVersion: MIN_STORAGE_RUN_EDGE_VERSION });
   } catch (e) { res.status(502).json({ ok: false, reason: e.message }); }
 });
 
 /**
- * 지금 수집(연결 테스트 겸) — 중앙 수집 장비는 즉시, 엣지 위임 장비는 **재수집 요청 등록**.
+ * 지금 수집(연결 테스트 겸) — 중앙 수집 장비는 즉시, 엣지 위임 장비는 **재수집 요청 등록 + 그 엣지에 바로 전달**(v3.114).
  * v2.316(사용자 버그 신고): 과거엔 엣지 장비에 안내 메시지만 반환하고 아무것도 하지 않았다 —
  * collectRequests 큐에 요청을 남기면 엣지가 다음 config pull(≤5분) 때 즉시 수집 + 즉시 push 한다.
+ * v3.114: 그 '다음 pull' 을 기다리지 않는다 — central/storageRemote.js 가 엣지의 /api/collector/storage-run 을 부른다(전달 실패면 예전처럼 큐가 가져간다).
  */
 api.post('/tools/storage/devices/:id/collect', adminOnly, fullScopeOnly, async (req, res) => {
   try {
@@ -315,18 +394,21 @@ api.post('/tools/storage/devices/:id/collect', adminOnly, fullScopeOnly, async (
     // v2.720(감사 B2-04): 데모 계정은 데모 장비만 수집할 수 있다(사람이 등록한 장비 접속·엣지 요청 금지).
     if (isDemoGuest(req.user) && !isDemoId(dev.id)) return res.status(403).json({ ok: false, error: 'forbidden', demoGuest: true, reason: '데모 계정은 데모 장비만 수집할 수 있습니다.' });
     if ((dev.agent || '').trim()) {
-      const dup = hasPendingRequest(dev.id);
-      requestCollect(dev.id, dev.agent);
-      logAudit({ user: req.user?.username, action: '스토리지 재수집 요청(엣지)', target: `${dev.name}(${dev.id})`, detail: `엣지 ${dev.agent}` });
-      return res.status(202).json({ ok: true, requested: true,
-        reason: dup
-          ? `이미 재수집 요청이 대기 중입니다 — 엣지 '${dev.agent}' 의 다음 pull(≤5분) 시 즉시 수집·push 됩니다.`
-          : `재수집 요청 등록 — 엣지 '${dev.agent}' 가 다음 pull(≤5분) 시 즉시 수집하고 바로 push 합니다.` });
+      // v3.114(사용자 신고 '수집 버튼을 눌러도 반응이 없어'): 예전에는 큐에 남기기만 하고 엣지의 다음 설정 pull(기본 5분)을 기다렸다 — 화면은 그 202 를
+      //   '수집 완료 — 갱신됨' 으로 그렸다. 이제 그 엣지에 곧바로 알리고(엣지가 설정을 지금 받아 수집 · push), 전달 결과를 그대로 말한다.
+      const r = await edgeCollectNow(dev);
+      logAudit({ user: req.user?.username, action: '스토리지 재수집 요청(엣지)', target: `${dev.name}(${dev.id})`, detail: `엣지 ${dev.agent} · 바로 전달 ${r.nudge?.ok ? '성공' : r.nudge?.waiting ? '응답 대기' : `실패(${r.nudge?.kind || ''})`}${r.requestState ? ` · 요청 ${r.requestState}` : ''}` });
+      return res.status(202).json({ ok: true, requested: true, nudge: r.nudge, requestState: r.requestState, reason: r.text, minEdgeVersion: MIN_STORAGE_RUN_EDGE_VERSION });
     }
     // v2.591 L1: 이미 수집 중이면 새 세션을 열지 않는다 — '됐다' 고 말하지 않고 409 로 그 사실을 알린다.
+    const t0 = Date.now();
     if (!(await collectDeviceNow(req.params.id))) return res.status(409).json({ ok: false, busy: true, reason: '이 장비는 지금 수집 중입니다 — 끝나면 결과가 표에 반영됩니다(같은 장비에 세션을 두 개 열지 않습니다).' });
-    logAudit({ user: req.user?.username, action: '스토리지 즉시 수집', target: req.params.id });
-    res.json({ ok: true });
+    // v3.114(Chromium 확인에서 드러남): 수집이 **끝났다** 와 **성공했다** 는 다르다 — 예전에는 장비가 응답하지 않아도(EHOSTUNREACH · 인증 실패) '수집 완료 — 갱신됨' 이었다.
+    //   이번 실행이 남긴 스냅샷에 오류가 있으면 그 사유를 함께 준다(관리자 전용 라우트 — 표가 이미 같은 사유를 보인다).
+    const snap = localSnapshots().find((x) => x?.deviceId === dev.id && Number(x?.collectedAt) >= t0 - 1000) || null;
+    const err = snap && typeof snap.error === 'string' && snap.error.trim() ? capStr(snap.error.trim(), 300) : '';
+    logAudit({ user: req.user?.username, action: '스토리지 즉시 수집', target: req.params.id, ...(err ? { detail: '수집 실패' } : {}) });
+    res.json(err ? { ok: true, collected: true, failed: true, reason: `수집했지만 장비 응답이 실패했습니다 — ${err}` } : { ok: true, collected: true });
   } catch (e) { res.status(502).json({ ok: false, reason: e.message }); }
 });
 

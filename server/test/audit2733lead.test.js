@@ -87,7 +87,8 @@ test('③ SAN 단건 수집은 flush 인자를 받는다 — flush:false 면 스
   // v3.80: SAN 은 비동기 판(flushSnapshotsAsync — 주 스레드를 멈추지 않는다)으로 쓴다 — 'flush 일 때만' 은 그대로.
   assert.match(m[2], /if\s*\(\s*flush\s*\)\s*\{?\s*(?:try\s*\{\s*)?(?:await\s+)?flushSnapshots(?:Now|Async)\(\)/, 'flush 일 때만 쓴다');
   const pull = stripComments(fsMod.readFileSync(new URL('../src/agent/storageConfigPull.js', import.meta.url), 'utf8'));
-  assert.match(pull, /collectDeviceNow\(String\(id\),\s*\{\s*flush:\s*false\s*\}\)/, '스토리지 재수집 묶음은 flush:false');
+  // v3.114: 낡은 수집 대기 상한(waitStaleMs)이 함께 실린다 — flush:false 는 그대로.
+  assert.match(pull, /collectDeviceNow\(String\(id\),\s*\{\s*flush:\s*false\s*(?:,\s*waitStaleMs\s*)?\}\)/, '스토리지 재수집 묶음은 flush:false');
   assert.match(pull, /flushSnapshots(?:Now|Queued)\(\)/, '묶음 끝에 한 번 쓴다(v3.80 3차: 대기열 판 — 주 스레드가 fsync 를 기다리지 않는다)');
 });
 

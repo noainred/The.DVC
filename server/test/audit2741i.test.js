@@ -190,6 +190,7 @@ test('EDGE-02·03 라우터 단독 — 토큰 없는 깨진 본문은 403(본문
   // 토큰보다 본문 해석이 먼저면 깨진 JSON 은 400 이다 — 토큰 없는 요청이 파서 비용을 쓰게 하지 않는다.
   assert.equal((await post('/set-password', '{bad', '')).status, 403);
   assert.equal((await post('/isidu-run', '{bad', 'nope')).status, 403);
+  assert.equal((await post('/storage-run', '{bad', 'nope')).status, 403);   // v3.114 스토리지 바로 수집 — 같은 규칙
   // EDGE-03: null 원소 하나가 요청 전체를 500 으로 만들지 않는다 — 빼고 개수를 밝힌다.
   const r = await post('/bmstor-collect', JSON.stringify({ servers: [null, 'x', { id: 'a', host: '127.0.0.1', mounts: [] }] }));
   assert.equal(r.status, 200);

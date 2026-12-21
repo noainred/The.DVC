@@ -145,9 +145,13 @@ test('④ 실제 라우트 — baseline · growth · 알림 · 보고서 · ⑤ 
     { d: devA.id, p: 1, ts: now, name: nm('FA-1D', 4), wwn: '50:00:09:73:00:00:29:01', speed: '32G', type: 'F' }, { d: devB.id, p: 1, ts: now, name: nm('FA-1D', 5), wwn: '50:00:09:73:00:00:29:02', speed: '32G', type: 'F' },
     { d: devA.id, p: 2, ts: now, name: nm('FA-2D', 4), wwn: '50:00:09:73:00:00:29:03', speed: '32G', type: 'F' }, { d: devB.id, p: 2, ts: now, name: nm('FA-2D', 5), wwn: '50:00:09:73:00:00:29:04', speed: '32G', type: 'F' },
   ];
-  // 5주 1시간 표본(기준선 4주 + 창) · 최근 1시간 1분 — 월요일 09시 칸은 3배(기준선이 그 칸을 '평소' 로 배운다)
+  // 5주 1시간 표본(기준선 4주 + 창) · 최근 1시간 1분 — '지금부터 12시간 뒤' 의 요일·시 칸은 3배(기준선이 그 칸을 '평소' 로 배운다)
+  // 2026-12-21(CI 실패 — 월 10:04 KST): 예전에는 그 칸을 '월요일 09시' 로 박아 두었다. 라우트는 실제 시각을 쓰므로 월 09~11시에 돌면
+  //   최근 1시간 1분 표본(1배)이 그 칸에 섞여 창 값이 기준의 약 1/2~1/3 이 돼 offCount 4 로 실패했다(로컬 재현 3/3). 3배 칸을 지금에서
+  //   12시간 떨어진 칸으로 잡아 1분 표본과 겹치지 않게 한다 — 판정('창 = 평소면 다른 칸이 없다')은 그대로다.
+  const hot = B.cellOf(now + 12 * HOUR).idx;
   const rows = [];
-  for (let k = 5 * 7 * 24; k >= 1; k--) { const ts = now - k * HOUR; const c = B.cellOf(ts); const mult = c.day === 0 && c.hour === 9 ? 3 : 1; for (const m of meta) rows.push({ d: m.d, ts, p: m.p, b: 100e6 * mult }); }
+  for (let k = 5 * 7 * 24; k >= 1; k--) { const ts = now - k * HOUR; const mult = B.cellOf(ts).idx === hot ? 3 : 1; for (const m of meta) rows.push({ d: m.d, ts, p: m.p, b: 100e6 * mult }); }
   for (let k = 60; k >= 0; k--) for (const m of meta) rows.push({ d: m.d, ts: now - k * MIN, p: m.p, b: 100e6 });
   await importSamples(rows, meta, 90);
   invalidatePerfQueries();

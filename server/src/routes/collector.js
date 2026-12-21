@@ -26,6 +26,7 @@ import { checkpointConfigDbs } from '../upgrade/dbCheckpoint.js';
 import { wrapAsyncRouter } from '../util/asyncRoute.js';
 import { getCollectorDenyStats, _resetCollectorDenyStats, logCollectorDeny } from '../collector/denyLog.js'; // v2.579
 import { edgeIsiduNudge, edgeIsiduTest } from '../isidu/edgeOps.js'; // v2.736 — 정적 import(엣지 로그 표가 부팅 모듈만 읽는다)
+import { edgeStorageNudge } from '../storage/edgeOps.js'; // v3.114 — 스토리지 '바로 수집'(같은 이유로 정적 import)
 import { wakeFocusMon } from '../agent/focusMonWorker.js'; // v2.976 집중 모니터링 — 중앙이 수집 시작 때 한 번 깨운다
 
 export const collectorRouter = Router();
@@ -627,6 +628,13 @@ collectorRouter.post('/isidu-run', tokenFirst('isidu-run'), express.json({ limit
 collectorRouter.post('/isidu-test', tokenFirst('isidu-test'), express.json({ limit: '16kb' }), async (req, res) => {
   const r = await edgeIsiduTest(req.body || {});
   res.status(r.status).json(r.body);
+});
+
+// v3.114 스토리지 '바로 수집'(사용자 신고 2026-12-21 — 엣지 장비의 비밀번호 수정 · 수집 버튼이 다음 설정 pull(기본 5분)까지 반응하지 않았다).
+//   storage-run: 중앙 설정(장비 목록 — 새 비밀번호 포함 · '지금 수집' 요청)을 **지금** 다시 받는다. 요청된 장비는 그 pull 이 곧바로 수집 · push 한다.
+//   본문은 읽지 않는다(대상 id 를 믿지 않는다 — 무엇을 수집할지는 중앙 큐가 정한다). 응답은 pull 의 결과(실패면 사유)다.
+collectorRouter.post('/storage-run', tokenFirst('storage-run'), express.json({ limit: '4kb' }), async (_req, res) => {
+  res.json(await edgeStorageNudge());
 });
 
 let bmstorPushRunning = false; // v2.612 EDGE2612-01: /bmstor-collect 단일 비행
