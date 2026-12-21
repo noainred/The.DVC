@@ -7,7 +7,7 @@ import { numOrNull } from '../../numOrNull.js';
 import { dayStamp } from '../../dayStamp.js';
 
 export const SRC_LABEL = Object.freeze({ pin: '고정', folder: 'vCenter 폴더 규칙', bmfolder: '물리서버 폴더 규칙', scan: '스캔 엔트리', tag: 'vSphere 태그', rule: '이름 규칙', none: '미지정' });
-// v3.116 시안 충실(A_Corp '소속 근거' 열 · B_Main 판): '폴더 규칙 38 · 고정 4' · '물리서버 폴더 11' · '이름 규칙 2' — 규칙 종류를 먼저, 고정을 끝에 적는다(SRC_ORDER).
+// v3.117 시안 충실(A_Corp '소속 근거' 열 · B_Main 판): '폴더 규칙 38 · 고정 4' · '물리서버 폴더 11' · '이름 규칙 2' — 규칙 종류를 먼저, 고정을 끝에 적는다(SRC_ORDER).
 export const SRC_SHORT = Object.freeze({ pin: '고정', folder: '폴더 규칙', bmfolder: '물리서버 폴더', scan: '스캔 라벨', tag: '태그', rule: '이름 규칙' });
 export const SRC_ORDER = Object.freeze(['folder', 'bmfolder', 'scan', 'tag', 'rule', 'pin']);
 export const SRC_BADGE = Object.freeze({ pin: 'purple', folder: 'blue', bmfolder: 'blue', scan: 'teal', tag: 'blue', rule: 'gray', none: 'amber' });
@@ -240,7 +240,7 @@ export const MATRIX_MODES = Object.freeze([['n', '구성원 수'], ['faults', '�
 // 반증 8: 못 읽는 법인은 마지막으로 읽은 값이 합계에 **들어 있다**(지금 값이 아님) · 첫 수집 전 · 꺼진 법인은 VM 이 빠진다 — 둘을 같은 말로 쓰지 않는다
 export const partialText = (p) => [n0(p?.stale) ? `지금 못 읽는 법인 ${n0(p.stale)}곳(마지막으로 읽은 값)` : '', n0(p?.held) ? `첫 수집 전 · 꺼진 법인 ${n0(p.held)}곳(VM 이 합계에 없음)` : ''].filter(Boolean).join(' · ');
 /**
- * KPI '영향 호스트'(v3.116 시안 A_Corp 구성원 부제) — 서버가 법인마다 중복 없이 센 수(corps[].hosts · corps[].folderHosts)만 쓴다
+ * KPI '영향 호스트'(v3.117 시안 A_Corp 구성원 부제) — 서버가 법인마다 중복 없이 센 수(corps[].hosts · corps[].folderHosts)만 쓴다
  * (서비스 합을 더하지 않는다 — 호스트 하나에 서비스 여럿). 첫 수집 전 · 꺼진 법인은 서버가 null(모름 — 0 이 아니다 · 5축 1-1).
  * 전체 법인이면 아는 법인만 더하고 partial 로 표지(화면 '?' + partialText title), 한 법인 · 폴더 · 서비스가 보류면 n=null('—').
  * (미지정) 고르기에는 해당 없음(applies=false — 부제에서 뺀다).
@@ -283,7 +283,7 @@ export function matrixCellValue(c, mode, faultsOn) {
   }
   if (mode === 'cpu') { const p = c.stale ? null : numOrNull(c.usage?.cpu); return { v: p, text: p == null ? '—' : `${Math.round(p)}%` }; }
   if (mode === 'vcpu') { const x = c.empty ? 0 : numOrNull(c.alloc?.vcpu); return { v: x, text: x == null ? '—' : Math.round(x).toLocaleString() }; }   // 빈 칸(구성원 0 — 짧은 형태)은 0
-  return { v: n0(c.n), text: n0(c.n).toLocaleString() };   // v3.116 시안 A_Global: 천 단위 구분('1,238')
+  return { v: n0(c.n), text: n0(c.n).toLocaleString() };   // v3.117 시안 A_Global: 천 단위 구분('1,238')
 }
 /**
  * 지역을 접었을 때 한 칸(5차 M9) — 구성원·장애·vCPU 는 합, CPU 는 Σ사용÷Σ용량(서버가 준 cpuUsed·cpuTotal — 법인 평균을 다시 평균하지 않는다).
@@ -341,7 +341,7 @@ export function opErrorText(e) {
 }
 
 /** 미지정 묶음에서 누를 수 있는 연결 동작(순수 — 버튼 문구와 서버 연산 이름). */
-// v3.116 시안 충실(A_Todo): 단추는 '연결' 하나 — 예전 '‘이름’ 서비스로 만들기'(service.createLinked)는 미지정 묶음에서 뺐다(제안 15 · ＋ 서비스로 만든 뒤 연결).
+// v3.117 시안 충실(A_Todo): 단추는 '연결' 하나 — 예전 '‘이름’ 서비스로 만들기'(service.createLinked)는 미지정 묶음에서 뺐다(제안 15 · ＋ 서비스로 만든 뒤 연결).
 export function groupActions(g) {
   if (g.kind === 'folder') return { link: '연결', op: 'rule.add' };
   if (g.kind === 'tag') return { link: '연결', op: 'alias.add', aliasKind: 'tag' };
@@ -406,7 +406,7 @@ const SECTION_KEYS = SETTINGS_SECTIONS.map(([k]) => k);
 const segsOf = (hash) => String(hash || '').replace(/^#\/?/, '').split('/').filter(Boolean);
 /**
  * 해시 → { view: 'main', panel } | { view: 'settings', section, corp }. 모르는 절은 첫 절 · 다른 도구 주소 · 깨진 인코딩은 본 화면(딥링크로 화면이 깨지지 않게).
- * v3.116 반증 2: 서비스 판을 연 상태도 주소에 싣는다('…/svc/<서비스 id>') — 뒤로 가기 = 판 닫기(시안 B_Narrow)를 같은 주소에 기록 칸을 덧넣어
+ * v3.117 반증 2: 서비스 판을 연 상태도 주소에 싣는다('…/svc/<서비스 id>') — 뒤로 가기 = 판 닫기(시안 B_Narrow)를 같은 주소에 기록 칸을 덧넣어
  *   흉내 내던 방식은 포탈 사이드바 이동 · 좁음↔넓음 전환에서 거짓 확인창 · 죽은 기록 칸을 남겼다. 주소가 판의 정본이면 뒤로 · 앞으로 · 새로고침이 그대로 맞는다.
  */
 export function svcInvRouteOf(hash) {
@@ -453,7 +453,7 @@ export function panelUrlStep(cur, want, pushed) {
  * 주소가 바뀌어 도착했을 때(해시 듣기) 열린 판을 어떻게 할지(순수) — 'go'(주소를 따른다) · 'stay'(판을 지키고 판 주소를 다시 넣는다).
  *   - 열린 판이 없거나 같은 판이면 'go'.
  *   - ownBack: 판을 닫으며 이 화면이 부른 history.back() 이 도착했는데 그 사이 판이 다시 열려 있다 → 묻지 않고 'stay'
- *     (느린 PC 에서 Esc 직후 Enter — 늦게 온 주소가 새로 연 판을 닫았다 · v3.116 반증 6 결함 C).
+ *     (느린 PC 에서 Esc 직후 Enter — 늦게 온 주소가 새로 연 판을 닫았다 · v3.117 반증 6 결함 C).
  *   - approved: 링크 가로채기에서 이미 물은 이동 → 다시 묻지 않고 'go'.
  *   - 그 밖에는 판에 묻는다(leaveOk — 저장 안 한 편집이면 확인창). 필요할 때만 부른다. 거절하면 'stay'.
  */
@@ -465,10 +465,25 @@ export function panelNavStep({ cur, next, approved, ownBack, leaveOk } = {}) {
   return typeof leaveOk === 'function' && !leaveOk() ? 'stay' : 'go';
 }
 /**
- * 보류 법인(첫 수집 전 · 수집 꺼짐 — 서버 corps[].held)의 표지. 그 법인 서비스의 VM 수 · 호스트 수는 0 이 아니라 모름이다(v3.116 반증 2 — 표 행만 가리고
+ * 머물기에서 떠나온 판 칸으로 되돌아가도 되는가(순수) — true 면 그 칸의 key 로 간다(navigation.traverseTo). false 면 모른다(판 주소를 다시 넣는 옛 방식으로).
+ *   navFrom = 내비게이션 API 의 currententrychange 가 적은 { from: 떠나온 칸 순번, at: 도착한 칸 순번, hash: 떠나온 칸의 해시, key: 떠나온 칸의 key }.
+ *   떠나온 칸이 지금 판의 칸(wantHash)이고 · 그 기록이 지금 칸(curIndex)의 것이고 · 그 칸이 기록에 남아 있을 때(순번 0 이상 · key 있음)만 믿는다.
+ *   예전에는 늘 도착한 칸 위에 판 주소를 다시 넣었다: 주소 입력 · '앞으로' 를 거절하면 거절한 칸이 판 칸의 앞에 남아, 판을 닫는 뒤로 가기가
+ *   목록이 아니라 거절했던 곳(설정 · 다른 판)으로 갔다(v3.117 반증 7 결함 2). 되돌아가면 기록이 떠나기 전 그대로다.
+ *   순번 차이(history.go)가 아니라 key 로 가는 까닭: 되돌아가기는 비동기라 그 사이 다른 이동이 끼면 순번 차이는 엉뚱한 칸에 닿는다.
+ */
+export function stayReturnOk(navFrom, curIndex, wantHash) {
+  const f = navFrom && Number.isInteger(navFrom.from) ? navFrom.from : -1;
+  const a = navFrom && Number.isInteger(navFrom.at) ? navFrom.at : -1;
+  if (f < 0 || a < 0 || !Number.isInteger(curIndex) || curIndex !== a || f === a) return false;
+  if (typeof navFrom.key !== 'string' || !navFrom.key) return false;
+  return !!wantHash && navFrom.hash === wantHash;
+}
+/**
+ * 보류 법인(첫 수집 전 · 수집 꺼짐 — 서버 corps[].held)의 표지. 그 법인 서비스의 VM 수 · 호스트 수는 0 이 아니라 모름이다(v3.117 반증 2 — 표 행만 가리고
  *   판 개요 · 좁은 화면 카드는 0 을 그대로 보였다). 판정 코어는 이것 하나 — 표 행 · 카드 · 판이 같이 쓴다.
  */
-// 판이 열리고 닫힐 때 스크롤을 어떻게 둘지(v3.116 반증 4 — 이 화면이 스크롤을 직접 정한다: 떠 있는 동안 history.scrollRestoration = 'manual').
+// 판이 열리고 닫힐 때 스크롤을 어떻게 둘지(v3.117 반증 4 — 이 화면이 스크롤을 직접 정한다: 떠 있는 동안 history.scrollRestoration = 'manual').
 //   넓은 화면: 열기 · 닫기 = 'anchor'(보던 행을 같은 높이로 — 판이 붙고 걷히면 표 폭이 바뀌어 행 높이가 달라진다. 열 때는 연 서비스 행,
 //   닫을 때는 닫는 서비스 행이 화면에 있으면 그 행을 먼저) · 판 바꾸기 = 'none'(붙은 판 폭이 같다).
 //   좁은 화면(판이 화면 전체): 목록에서 열기 = 'top' + 목록 자리 적기 · 판 바꾸기 = 'top' · 닫기 = 'list'(적어 둔 목록 자리로 —
@@ -488,9 +503,9 @@ export const svcHostsOf = (st, held) => (held ? null : numOrNull(st?.hosts));
 
 /**
  * '정리할 것' — 미지정(대) · 매핑 안 된 값(건) · 검토(건, reviewSummary 와 같은 것) · 불필요한 고정 · 옛 키 고정을 한 수로(예전 KPI 3장 · 탭 3개를 합친 것).
- * 단위가 섞이므로 부제에 종류마다 나눠 적는다(v3.116 전까지는 불필요한 고정 · 옛 키 고정을 수에서 뺐다 — 아래 v3.116 주석).
+ * 단위가 섞이므로 부제에 종류마다 나눠 적는다(v3.117 전까지는 불필요한 고정 · 옛 키 고정을 수에서 뺐다 — 아래 v3.117 주석).
  */
-// v3.116 시안 충실(A_Corp KPI 부제 '미지정 9 · 드리프트 2 · 불필요한 고정 1' · 탭 '정리할 것 12'): 수 = 정리할 것 탭에 **카드로 보이는 묶음의 합**이다 —
+// v3.117 시안 충실(A_Corp KPI 부제 '미지정 9 · 드리프트 2 · 불필요한 고정 1' · 탭 '정리할 것 12'): 수 = 정리할 것 탭에 **카드로 보이는 묶음의 합**이다 —
 // 미지정(대) + 매핑 안 된 값 + 검토(드리프트 · 법인 바뀜 · 유령 · 태그 모호 · 규칙 겹침 · 없는 서비스 고정) + 불필요한 고정 + 옛 키 고정(제안 10).
 // 판정 보류(ghostsHeld)는 사람이 지금 할 일이 아니어서, 등록 해제 법인 고정(orphaned)은 전체 범위 관리자의 정리여서 수에 넣지 않고 꼬리에 적는다.
 export function todoSummary(q = {}) {
@@ -521,7 +536,7 @@ export function noticeItems(meta = {}, corpName = (x) => x, extra = {}) {
     const total = Object.values(meta.uncheckedBy).reduce((a, n) => a + n0(n), 0);
     out.push({ key: 'unchecked', short: `확인 안 됨 ${total}`, mid: `자동 판정을 확인 못 한 구성원 ${total}대`, text: un });
   }
-  // v3.116 제안 4: 범위 계정 안내 · 장애 칸이 꺼진 이유도 이 띠의 항목으로(예전에는 따로 줄이었다).
+  // v3.117 제안 4: 범위 계정 안내 · 장애 칸이 꺼진 이유도 이 띠의 항목으로(예전에는 따로 줄이었다).
   if (extra?.scoped) out.push({ key: 'scoped', short: '내 범위만', mid: '내 범위의 법인만 보입니다', text: '범위가 지정된 계정이라 내 범위의 법인만 보입니다 — 법인 미지정 구성원 · 베어메탈 서비스태그 · 스캔 대역은 싣지 않습니다.' });
   if (extra?.faultsOff) out.push({ key: 'faults', short: '장애 칸 꺼짐', mid: '장애 칸을 지금 판정하지 못함', text: `장애 칸을 지금 판정하지 못합니다 — ${extra.faultsOff}` });
   return out;
@@ -615,7 +630,7 @@ export function rulesForService(corpRow, serviceId) {
  */
 export function emptyKindsOf(q = {}) {
   const len = (x) => (Array.isArray(x) ? x.length : 0);
-  // v3.116 시안 충실(A_Todo '0건인 묶음 7개 — 매핑 안 된 값 · 유령 키 · 법인 바뀜 · 없는 서비스 고정 · 태그 모호 · 옛 키 고정 · 규칙 겹침'): 이름 · 순서를 시안대로.
+  // v3.117 시안 충실(A_Todo '0건인 묶음 7개 — 매핑 안 된 값 · 유령 키 · 법인 바뀜 · 없는 서비스 고정 · 태그 모호 · 옛 키 고정 · 규칙 겹침'): 이름 · 순서를 시안대로.
   const kinds = [
     ['미지정', len(q.unassigned)],
     ['드리프트', q.driftN ?? len(q.drift)],

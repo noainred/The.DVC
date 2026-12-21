@@ -2,7 +2,7 @@
  * 특수 기능 › 서비스 인벤토리(도구 키 svc-inventory, v2.887) — VM + 베어메탈을 서비스 단위로 통합 관리.
  *   설계: docs/design/service-map/README.md · 사용자 선택 '시안 2'(서비스별 전 법인 · 카탈로그 + 커버리지 매트릭스) + 1·2단계 전부.
  *   v3.101 메뉴 단순화: docs/design/svc-inventory-simplify(사용자 컨펌 'A안 + 드로어').
- *   v3.116 시안 충실(사용자 '28건 모두 시안대로' — 2026-12-21): A_Corp · A_Narrow · A_Todo 판을 그대로 — 머리(경로 · 제목 · 새로고침 ▾ · CSV · ⚙ 설정) ·
+ *   v3.117 시안 충실(사용자 '28건 모두 시안대로' — 2026-12-21): A_Corp · A_Narrow · A_Todo 판을 그대로 — 머리(경로 · 제목 · 새로고침 ▾ · CSV · ⚙ 설정) ·
  *   '확인할 것' 띠 · 보는 방식 줄(보는 방식 · 찾기 · 등급 1만 · 담당자 없음 · ＋ 서비스 · 한 대씩 고정) · KPI 3 · 트리(서비스 노드 없음) + 서비스 표(펼친 행) ·
  *   좁은 화면은 고르기 상자 + 카드. 서비스 판(B_Main 오른쪽 판)은 열면 트리를 접고 [표 | 판 420px] — 좁은 화면은 전체 화면 판(← · 뒤로 가기).
  *   시안이 말하지 않는 것(사용자 승인 '제안대로 모두')과 시안과 다른 점은 docs/design/svc-inventory-simplify/README.md §6.
@@ -27,7 +27,7 @@ import SvcInvSettings from './svcInventory/Settings.jsx';
 import { MoreMenu } from './svcInventory/parts.jsx';
 import {
   folderTreeOf, opErrorText, csvNameOf, FAULT_REASON, filterServices, writeResultNote, staleAfterWrite, heldText, reloadFailText, withEmptyStats, kpiHostsOf, partialText,
-  SVCINV_BASE, svcInvRouteOf, svcInvHashOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, scrollPlanKind, heldOfCorp, svcHostsOf, todoSummary, noticeItems, narrowOptions, narrowIndexOf, liveSel, selAfterRename,
+  SVCINV_BASE, svcInvRouteOf, svcInvHashOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, stayReturnOk, scrollPlanKind, heldOfCorp, svcHostsOf, todoSummary, noticeItems, narrowOptions, narrowIndexOf, liveSel, selAfterRename,
   srcLine, memberSrcText, folderText, memberCountText, usagePairText, faultsView, backupFailOf, pctText,
 } from './svcInventoryText.js';
 import { pressable } from '../../components/pressable.js';
@@ -81,7 +81,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   const [fv, setFv] = useState({});
   const [pin, setPin] = useState(null);
   // 서비스 판 — 연 서비스 id · 탭 · 편집으로 열었는가(제안 13 · 14: 행 '편집' 은 속성 탭 편집 상태로)
-  const [attrFor, setAttrFor] = useState(() => readRoute().panel || '');   // v3.116 반증 2: 주소('…/svc/<id>')가 판의 정본 — 새로고침 · 뒤로 · 앞으로가 그대로 맞는다
+  const [attrFor, setAttrFor] = useState(() => readRoute().panel || '');   // v3.117 반증 2: 주소('…/svc/<id>')가 판의 정본 — 새로고침 · 뒤로 · 앞으로가 그대로 맞는다
   const [drawerTab, setDrawerTab] = useState('overview');
   const [drawerEdit, setDrawerEdit] = useState(0);
   const [gsel, setGsel] = useState('');
@@ -104,13 +104,48 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   const approvedHashRef = useRef(''); // 링크 가로채기에서 이미 물은 이동(같은 이동을 해시 듣기가 다시 묻지 않게)
   const travRef = useRef(null);       // 뒤로 · 앞으로의 떠나기 직전 자리 { hash, y } — popstate 가 적고 그 주소의 hashchange 가 한 번 쓴다
   const backPendingRef = useRef(false);   // 판을 닫으며 이 화면이 부른 history.back() 이 아직 도착하지 않음
-  // 서비스별 판 초안(편집 상태 · 입력값) — 판이 다시 그려져도(넓은 ↔ 좁은 화면 전환은 판의 부모가 바뀐다) 고치던 값이 남게(v3.116 반증 1).
+  const navFromRef = useRef(null);    // 방금 이동이 떠나온 기록 칸 { from, at, hash, key } — 내비게이션 API(currententrychange)가 적는다. 없는 브라우저는 늘 null
+  const stayGoRef = useRef(null);     // 머물기로 떠나온 판 칸에 되돌아가는 중 { want: 판 해시, y } — 그 도착(hashchange) 한 번이 쓴다. 그동안 주소 동기화는 미룬다
+  // 서비스별 판 초안(편집 상태 · 입력값) — 판이 다시 그려져도(넓은 ↔ 좁은 화면 전환은 판의 부모가 바뀐다) 고치던 값이 남게(v3.117 반증 1).
   //   새로 열 때(openDrawer — 다른 서비스) · 판이 닫히면(attrFor 가 바뀜) 지운다.
   const draftsRef = useRef(new Map());
   const draftOf = (id) => { let x = draftsRef.current.get(id); if (!x) draftsRef.current.set(id, (x = {})); return x; };
+  // 판 상태 → 주소(판정 코어 panelUrlStep — 아래 동기화 효과와 '머물기로 되돌아온 도착' 이 같이 쓴다). ref 와 순수 함수만 읽어 한 번 등록한 듣기에서 불러도 된다.
+  //   pushState · replaceState 는 hashchange 를 내지 않는다 — routeRef 를 여기서 맞춘다. 판을 닫는 뒤로 가기는 표지(backPendingRef)를 세운다(반증 6 결함 C).
+  const syncPanelUrl = (want) => {
+    const r = routeRef.current;
+    if (r.view !== 'main') return;
+    let st = null; try { st = window.history.state; } catch { st = null; }
+    const step = panelUrlStep(r.panel, want, !!(st && st.sviPanel));
+    if (step.kind === 'none') return;
+    routeRef.current = { ...r, panel: want };
+    try {
+      if (step.kind === 'push') window.history.pushState({ sviPanel: 1 }, '', step.hash);
+      else if (step.kind === 'replace') window.history.replaceState(st, '', step.hash);
+      else { backPendingRef.current = true; window.history.back(); }
+    } catch { backPendingRef.current = false; /* 주소를 못 바꿔도 판은 열리고 닫힌다 */ }
+  };
+  // 지금 칸 위에 판 주소를 다시 넣는다(머물기의 옛 방식 · 되돌아가지 못했을 때의 정리). 판이 없으면(그 사이 닫힘) 본 화면 주소를 넣는다.
+  const pushPanelUrl = (id) => {
+    const a = id || '';
+    try { window.history.pushState(a ? { sviPanel: 1 } : null, '', svcInvPanelHashOf(a)); } catch { /* 주소를 못 되돌려도 판은 그대로 */ }
+    setScrollRestore('main');   // 새 칸은 도착했던 칸(설정이면 'auto')의 방식을 물려받는다
+    routeRef.current = { view: 'main', section: '', corp: '', panel: a };
+  };
   useEffect(() => {
     const on = () => {
       const h = window.location.hash;
+      // 머물기로 떠나온 판 칸에 되돌아온 도착 — 칸의 방식을 맞추고, 판이 그대로면 보던 자리로 되돌리고 끝낸다(다른 주소에 닿았으면 평소대로 판정한다).
+      //   되돌아오는 사이 판이 닫혔거나 바뀌었으면(동기화 효과가 미뤄 둔 일) 여기서 주소를 판 상태에 맞춘다 — 그냥 끝내면 주소는 판인데 화면에는 판이 없다.
+      const sg = stayGoRef.current;
+      stayGoRef.current = null;
+      if (sg && h === sg.want) {
+        travRef.current = null;
+        setScrollRestore('main');
+        if (attrRef.current === routeRef.current.panel) { if (sg.y != null) { try { window.scrollTo(0, sg.y); } catch { /* 스크롤 못 해도 판은 그대로 */ } } }
+        else syncPanelUrl(attrRef.current);
+        return;
+      }
       if (!isUnderBase(h, SVCINV_BASE)) return;
       const r = svcInvRouteOf(h);
       const prev = routeRef.current;
@@ -129,8 +164,20 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       //   (느린 PC 에서 Esc 직후 Enter — 반증 6 결함 C: 늦게 온 주소로 새 판을 닫지 않는다 · 묻지 않는다). 머물면 판 주소를 다시 넣는다.
       if (panelNavStep({ cur, next, approved, ownBack, leaveOk: closeRef.current }) === 'stay') {
         const keep = { view: 'main', section: '', corp: '', panel: cur };
-        try { window.history.pushState({ sviPanel: 1 }, '', svcInvPanelHashOf(cur)); } catch { /* 주소를 못 되돌려도 판은 그대로 */ }
-        setScrollRestore('main');   // 새 칸은 도착했던 칸(설정이면 'auto')의 방식을 물려받는다
+        const want = svcInvPanelHashOf(cur);
+        // 거절한 이동은 떠나온 판 칸으로 되돌아간다(기록이 떠나기 전 그대로 — 닫으면 목록 · 거절한 칸은 '앞으로' 에 남는다). 예전처럼 도착한 칸 위에 판 주소를
+        //   다시 넣으면 주소 입력 · '앞으로' 를 거절한 뒤 판을 닫을 때 거절했던 곳(설정 · 다른 판)으로 갔다(반증 7 결함 2). 떠나온 칸을 모르면(내비게이션 API 없음)
+        //   옛 방식. 판을 닫으며 부른 뒤로 가기(ownBack)는 목록 칸에 닿은 것이라 그 위에 다시 넣는 것이 맞다.
+        //   되돌아가기는 비동기다 — 도착할 때까지 표지(stayGoRef)를 세워 주소 동기화를 미루고(그 사이 주소는 거절한 칸이다), 도착한 쪽이 정리한다.
+        //   가지 못했으면(약속 거절 — 칸이 사라짐 · 다른 이동이 끊음) 표지가 아직 이 건의 것일 때만 옛 방식으로 정리한다(표지가 남아 동기화가 멈추지 않게).
+        const from = ownBack ? null : navFromRef.current;
+        const going = from && stayReturnOk(from, navIndexNow(), want) ? navTraverseTo(from.key) : null;
+        if (going) {
+          let y = null; try { y = trav ? trav.y : window.scrollY; } catch { y = null; }
+          const token = { want, y };
+          stayGoRef.current = token;
+          going.then(null, () => { if (stayGoRef.current === token) { stayGoRef.current = null; pushPanelUrl(attrRef.current); } });
+        } else pushPanelUrl(cur);
         // 설정 칸('auto')으로 가는 뒤로 · 앞으로는 브라우저가 그 칸의 자리로 먼저 굴린다 — 머물면 보던 자리로 되돌린다
         if (trav) { try { window.scrollTo(0, trav.y); } catch { /* 스크롤 못 해도 판은 그대로 */ } }
         routeRef.current = keep;
@@ -147,16 +194,21 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       if (next && next !== cur) { setDrawerTab('overview'); setDrawerEdit(0); }   // 주소로 여는 판은 개요부터(읽기 상태) — 초안이 남아 있으면 초안을 따른다
       if (r.view === 'settings') { setPin(null); setAdding(false); }   // 설정으로 가면 드로어 · 고정 창은 닫는다(돌아왔을 때 저장 안 한 편집이 말없이 다시 뜨지 않게)
       // 보기가 바뀌면 맨 위로 — 아래쪽 링크(서비스 판 '소속 근거')로 오면 새 화면 중간이 보였다(400 실측).
-      // 설정 안에서 절만 바뀌면(v3.116 한 쪽 5절) 설정 화면이 그 절로 스크롤한다(Settings.jsx) — 여기서 맨 위로 올리지 않는다.
+      // 설정 안에서 절만 바뀌면(v3.117 한 쪽 5절) 설정 화면이 그 절로 스크롤한다(Settings.jsx) — 여기서 맨 위로 올리지 않는다.
       //   설정에서 판 없는 본 화면으로 오면 목록이 맨 위에서 다시 시작하니 좁은 화면이 적어 둔 목록 자리도 버린다(판 주소로 돌아오면 그대로 — 닫으면 판을 열기 전 자리).
       if (viewChange) { if (r.view === 'main' && !next) listYRef.current = null; try { window.scrollTo(0, 0); } catch { /* 스크롤 못 해도 화면은 그대로 */ } }
     };
     // 뒤로 · 앞으로의 떠나기 직전 자리 — popstate 는 브라우저가 스크롤을 되돌리기 전에 온다(HTML 표준 순서: popstate → 복원 → hashchange).
     //   적기만 한다(여기서 스크롤을 고치지 않는다 — 반증 4 에서 걷은 '뒤쫓기' 가 아니다). 쓰는 곳은 위 머물기 한 곳, 그 주소의 hashchange 한 번뿐.
     const onPop = () => { try { travRef.current = { hash: window.location.hash, y: window.scrollY }; } catch { travRef.current = null; } };
+    // 방금 이동이 떠나온 기록 칸 — 내비게이션 API 가 줄 때만 적는다(적기만 한다 · 쓰는 곳은 위 머물기 한 곳). hashchange 보다 먼저 온다.
+    const nav = navApi();
+    const onEntry = (e) => { navFromRef.current = navFromOf(e, nav); };
     window.addEventListener('hashchange', on);
     window.addEventListener('popstate', onPop);
-    return () => { window.removeEventListener('hashchange', on); window.removeEventListener('popstate', onPop); };
+    if (nav) nav.addEventListener('currententrychange', onEntry);
+    // 떠날 때 되돌아가는 중 표지도 내린다 — 주소가 바뀌지 않고 화면이 내려가면(세션 만료 등) 뒤늦은 '되돌아가기 실패' 정리가 떠난 화면에서 주소를 넣는다.
+    return () => { stayGoRef.current = null; window.removeEventListener('hashchange', on); window.removeEventListener('popstate', onPop); if (nav) nav.removeEventListener('currententrychange', onEntry); };
   }, []);
 
   // load → 'ok'(이 응답을 화면에 실음) · 'stale'(늦게 와서 버림 — 2차 반증 2) · 'fail'(읽지 못함 — 보던 값은 그대로 두고 띠로 알린다 · 8차 보강 W1).
@@ -277,24 +329,17 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   // 펼친 행의 구성원 앞 몇 대 — 서비스 · (미지정). '(법인 미지정)' 은 법인 귀속이 없는 구성원만(corp:'' 로 보내면 빈 값이 빠져 전 법인 미지정이 나왔다 — 6차 6)
   const peekQuery = selRow && !narrow ? (selRow.startsWith('un:') ? (selRow.slice(3) ? { corp: selRow.slice(3), unassigned: '1' } : { nocorp: '1' }) : { service: selRow }) : null;
   const peek = useMembersPeek(peekQuery, mainReloadKey);
-  // 판 → 주소(v3.116 반증 2 재설계 — 예전 '좁은 화면에서만 같은 주소에 기록 한 칸' 장치를 대체). 판을 열면 '…/svc/<id>' 를 한 칸 넣고(다른 판으로 바꾸면 그 칸을 바꿔 쓴다),
+  // 판 → 주소(v3.117 반증 2 재설계 — 예전 '좁은 화면에서만 같은 주소에 기록 한 칸' 장치를 대체). 판을 열면 '…/svc/<id>' 를 한 칸 넣고(다른 판으로 바꾸면 그 칸을 바꿔 쓴다),
   //   판을 닫으면 이 화면이 넣은 칸이면 뒤로(기록에 죽은 칸이 남지 않게), 아니면(딥링크 · 새로고침) 본 화면 주소로 바꿔 쓴다. 넓은 · 좁은 화면이 같은 규칙이다.
-  //   pushState · replaceState 는 hashchange 를 내지 않는다 — routeRef 를 여기서 맞춘다. history.back() 은 비동기라 느린 PC 에서는 닫자마자 다시 연 판보다
-  //   늦게 도착한다(반증 6 결함 C — 'Esc 직후 Enter' 로 닿았다). 이 화면이 부른 뒤로 가기임을 적어 두고(backPendingRef), 해시 듣기가 그 도착을 알아본다.
+  //   history.back() 은 비동기라 느린 PC 에서는 닫자마자 다시 연 판보다 늦게 도착한다(반증 6 결함 C — 'Esc 직후 Enter' 로 닿았다). 이 화면이 부른 뒤로 가기임을
+  //   적어 두고(backPendingRef), 해시 듣기가 그 도착을 알아본다. 실제 동작은 위 syncPanelUrl.
+  //   머물기로 판 칸에 되돌아가는 중(stayGoRef)에는 **기록을 건드리지 않는다** — 그 순간의 주소는 거절한 칸이라, 여기서 바꿔 쓰면 그 칸이 변질되고
+  //   곧 도착하는 판 칸과 화면이 어긋난다(주소는 판인데 판이 없음). 도착한 쪽(해시 듣기) · 가지 못한 쪽(약속 거절)이 판 상태에 맞춘다.
   useEffect(() => {
-    const r = routeRef.current;
-    if (r.view !== 'main') return;
-    let st = null; try { st = window.history.state; } catch { st = null; }
-    const step = panelUrlStep(r.panel, attrFor, !!(st && st.sviPanel));
-    if (step.kind === 'none') return;
-    routeRef.current = { ...r, panel: attrFor };
-    try {
-      if (step.kind === 'push') window.history.pushState({ sviPanel: 1 }, '', step.hash);
-      else if (step.kind === 'replace') window.history.replaceState(st, '', step.hash);
-      else { backPendingRef.current = true; window.history.back(); }
-    } catch { backPendingRef.current = false; /* 주소를 못 바꿔도 판은 열리고 닫힌다 */ }
+    if (stayGoRef.current) return;
+    syncPanelUrl(attrFor);
   }, [attrFor]);
-  // 스크롤은 이 화면이 정한다(v3.116 반증 3 · 4 — 구조 교체). 떠 있는 동안 history.scrollRestoration = 'manual':
+  // 스크롤은 이 화면이 정한다(v3.117 반증 3 · 4 — 구조 교체). 떠 있는 동안 history.scrollRestoration = 'manual':
   //   브라우저 복원은 판을 닫는 뒤로 가기마다 판을 열던 자리로 튀었고(반증 3 결함 1), 그것을 popstate · rAF 로 뒤쫓으면 확인창 시간 · 느린 CPU 순서에서
   //   다시 어긋났다(반증 4 결함 2 · 3). 좁은 화면은 판을 여는 순간 목록이 가려져 브라우저가 목록 자리를 0 으로 적었다(반증 4 결함 1).
   //   그래서 판이 바뀌기 **직전**(누른 곳 · 해시 듣기 — 확인창 뒤)에 계획(scrollPlanKind)을 적고, 판이 그려진 직후 · 그리기 전(레이아웃 효과)에 한 번 쓴다.
@@ -361,7 +406,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     };
   }, [attrFor, narrow]);
   // 보던 서비스가 다시 읽은 목록에서 사라지면(다른 사람이 지움 · 범위가 바뀜) 판 상태를 닫는다 — 판만 말없이 사라지고 attrFor 가 남아
-  //   다음 뒤로 가기 한 번을 먹었다(v3.116 반증). 닫으면 판 주소도 위 동기화가 걷는다. 이 화면이 지운 경우(onDeleted)는 이미 성공 문구가 있다.
+  //   다음 뒤로 가기 한 번을 먹었다(v3.117 반증). 닫으면 판 주소도 위 동기화가 걷는다. 이 화면이 지운 경우(onDeleted)는 이미 성공 문구가 있다.
   const deletedRef = useRef('');   // 이 화면이 지운 서비스 id(onDeleted) — 사라짐 알림을 내지 않는다
   const vanished = !!(attrFor && d && !services.some((x) => x.id === attrFor));
   useEffect(() => {
@@ -617,7 +662,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   const rowProps = { d, corpName, showCorp: sel.type === 'all', orphanOf, editLabel, onEdit: openDrawer, peek, onTodo: toTodo };
   const emptyHere = !shown.length && sel.type !== 'all' && !selCorpRow?.unassigned;
   const table = emptyHere ? <div className="svi-empty">서비스가 없습니다{canWriteHere ? ' — ＋ 서비스로 만듭니다' : ''}.</div> : (
-    <STable className="svi-t" minWidth={drawerSvc && !narrow ? 680 : 760}>{/* 판이 붙으면 표 칸이 좁다(1440 · 사이드바 펼침 722px) — 760 이면 행 끝 '편집' 이 가로 스크롤 뒤로 숨었다(v3.116 반증 7) */}
+    <STable className="svi-t" minWidth={drawerSvc && !narrow ? 680 : 760}>{/* 판이 붙으면 표 칸이 좁다(1440 · 사이드바 펼침 722px) — 760 이면 행 끝 '편집' 이 가로 스크롤 뒤로 숨었다(v3.117 반증 7) */}
       <thead><tr><th>서비스</th><th>등급</th><th>구성원</th><th>CPU · 메모리</th><th>장애 · 백업 24h</th><th>소속 근거</th><th className="svi-act" data-nosort><span className="svi-sr">동작</span></th></tr></thead>
       <tbody>
         {[...listed, ...unRows].map((s) => <React.Fragment key={s.id}>{serviceRowOf({ s, ...rowProps, on: selRow === s.id, onClick: () => setSelRow(selRow === s.id ? '' : s.id) })}</React.Fragment>)}
@@ -670,7 +715,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     );
   } else {
     // 넓은 화면 — 서비스(A_Corp) · 정리할 것(A_Todo) 두 보기가 **같은 뼈대**를 쓴다: 판(drawer)이 늘 같은 부모의 같은 자리(붙는 줄의 셋째 칸)에 있어
-    //   탭을 바꿔도 판이 다시 그려지지 않는다(v3.116 반증 1 — 예전에는 두 보기의 판 자리가 달라 탭만 바꿔도 판이 새로 그려져 고치던 값이 말없이 사라졌다).
+    //   탭을 바꿔도 판이 다시 그려지지 않는다(v3.117 반증 1 — 예전에는 두 보기의 판 자리가 달라 탭만 바꿔도 판이 새로 그려져 고치던 값이 말없이 사라졌다).
     const svcView = view !== 'todo';
     corpBody = (
       <>
@@ -712,7 +757,7 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     );
   }
 
-  // 이 도구 화면 안의 해시 링크(머리 '설정' · 정리할 것의 링크 · 판 안 '규칙은 설정' 등)는 판의 저장 안 한 편집을 먼저 묻는다 — 뿌리에서 한 번(v3.116 5축 4-3 · 반증 2).
+  // 이 도구 화면 안의 해시 링크(머리 '설정' · 정리할 것의 링크 · 판 안 '규칙은 설정' 등)는 판의 저장 안 한 편집을 먼저 묻는다 — 뿌리에서 한 번(v3.117 5축 4-3 · 반증 2).
   //   물은 이동은 해시 듣기가 다시 묻지 않게 그 주소를 적어 둔다(브라우저가 고친 표기와 맞추려고 URL 로 한 번 푼다). 판이 스스로 다루는 링크는 data-svi-nav="own".
   const onLinkCapture = (e) => {
     if (!attrFor || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -773,10 +818,40 @@ const topBarH = () => shellPx('--topbar-h', 56);
 function setScrollRestore(view) {
   try { window.history.scrollRestoration = view === 'main' ? 'manual' : 'auto'; } catch { /* 못 바꿔도 화면은 동작 */ }
 }
+// 내비게이션 API(기록 칸의 순번을 준다) — 없는 브라우저는 null · 지금 칸 순번은 -1.
+function navApi() {
+  try { const n = window.navigation; return n && typeof n.addEventListener === 'function' && n.currentEntry ? n : null; } catch { return null; }
+}
+function navIndexNow() {
+  try { const i = navApi()?.currentEntry?.index; return Number.isInteger(i) ? i : -1; } catch { return -1; }
+}
+// currententrychange 한 건 → { from: 떠나온 칸 순번, at: 도착한 칸 순번, hash: 떠나온 칸의 해시, key: 떠나온 칸의 key }. 못 읽으면 null(머물기는 옛 방식으로 간다).
+function navFromOf(e, nav) {
+  try {
+    const from = e && e.from ? e.from : null;
+    if (!from || !nav || !nav.currentEntry) return null;
+    return { from: from.index, at: nav.currentEntry.index, hash: new URL(from.url).hash, key: from.key };
+  } catch { return null; }
+}
+// 기록 칸(key)으로 되돌아간다 — 갔는지 알려 주는 약속(committed)을 돌려준다. 갈 수 없으면 null. 약속 둘 다 거절을 받아 둔다(중단되면 '처리 안 한 거절' 이 콘솔에 남는다).
+function navTraverseTo(key) {
+  try {
+    const nav = navApi();
+    if (!nav || typeof nav.traverseTo !== 'function') return null;
+    const res = nav.traverseTo(key);
+    if (!res || !res.committed || typeof res.committed.then !== 'function') return null;
+    if (res.finished && typeof res.finished.then === 'function') res.finished.then(null, () => {});
+    return res.committed;
+  } catch { return null; }
+}
+// 기준 행으로 치는 '보이는 몫' 의 아래 한계(px) — 글 한 줄 높이. 판을 여닫으면 표 폭이 바뀌어 행 높이가 17 ~ 18px 달라지므로(실측), 그보다 적게 보이는
+//   행을 기준으로 삼으면 그 행은 바 밑으로 사라지고 사용자가 보던 다음 행의 윗줄이 가려진다. 반증 4 ~ 6 이 잰 값이 19 다(그때는 상단 바를 대체값 56 으로
+//   읽어 실제 45 + 8 + 11 이 우연히 그 값이었다 — 셸 치수를 실제 값으로 읽게 고치며 8 로 줄어 거의 가려진 행이 뽑혔다 · 반증 7 결함 1).
+const ANCHOR_MIN_SEEN = 19;
 function scrollAnchorOf(prefer, exceptId) {
   const y = window.scrollY;
   const top0 = topBarH();
-  const seen = (r) => r.bottom > top0 + 8 && r.top < window.innerHeight - 8;
+  const seen = (r) => r.bottom > top0 + ANCHOR_MIN_SEEN && r.top < window.innerHeight - 8;
   const rows = [...document.querySelectorAll(ANCHOR_ROWS)];
   if (prefer && prefer !== exceptId) {
     const tr = rows.find((x) => x.getAttribute('data-sid') === prefer);
@@ -822,7 +897,7 @@ function subText(s, corpName, showCorp) {
 
 /**
  * 서비스 표의 한 행(+ 펼친 구성원 줄) — **컴포넌트가 아니라 함수로 부른다**: STable 은 tbody 자식에서 tr 을 찾아 정렬하는데,
- * 컴포넌트 엘리먼트(<ServiceRow>)는 안을 볼 수 없어 모든 열 정렬이 헛돌았다(v3.116 5축 4-1 — 머리에 ↕ 만 붙고 순서가 그대로). 훅을 쓰지 않는다.
+ * 컴포넌트 엘리먼트(<ServiceRow>)는 안을 볼 수 없어 모든 열 정렬이 헛돌았다(v3.117 5축 4-1 — 머리에 ↕ 만 붙고 순서가 그대로). 훅을 쓰지 않는다.
  */
 function serviceRowOf({ s, d, corpName, showCorp, on, onClick, orphanOf, editLabel, onEdit, peek, onTodo }) {
   const st = s.stat;

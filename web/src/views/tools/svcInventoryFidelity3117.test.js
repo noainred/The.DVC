@@ -1,9 +1,9 @@
-// 서비스 인벤토리 시안 충실(v3.116 — 사용자 '28건 모두 시안대로' · 시안 docs/design/svc-inventory-simplify · 제안 17건 '제안대로 모두').
-// 화면 배선(소스 — DOM 이 없다 · Chromium 1440/400 으로 실측함). 3101 시험이 고정하는 것과 겹치지 않는 v3.116 새 결정만 둔다.
+// 서비스 인벤토리 시안 충실(v3.117 — 사용자 '28건 모두 시안대로' · 시안 docs/design/svc-inventory-simplify · 제안 17건 '제안대로 모두').
+// 화면 배선(소스 — DOM 이 없다 · Chromium 1440/400 으로 실측함). 3101 시험이 고정하는 것과 겹치지 않는 v3.117 새 결정만 둔다.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { stripComments } from '../../test/_stripComments.js';
-import { SETTINGS_SECTIONS, svcInvHashOf, svcInvRouteOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, scrollPlanKind, heldOfCorp, svcHostsOf } from './svcInventoryText.js';
+import { SETTINGS_SECTIONS, svcInvHashOf, svcInvRouteOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, stayReturnOk, scrollPlanKind, heldOfCorp, svcHostsOf } from './svcInventoryText.js';
 
 const read = (p) => stripComments(fs.readFileSync(new URL(p, import.meta.url), 'utf8'));
 const main = read('./SvcInventory.jsx');
@@ -93,12 +93,19 @@ describe('본 화면(시안 A_Corp · A_Narrow · A_Todo)', () => {
     // popstate 는 뒤로 · 앞으로의 떠나기 직전 자리를 **적기만** 한다(등록 · 해제 한 쌍) — 거기서 스크롤을 고치거나 판 상태를 바꾸지 않는다(반증 4 에서 걷은 뒤쫓기 금지)
     expect(main.match(/'popstate'/g)).toHaveLength(2);
     expect(main).toContain('const onPop = () => { try { travRef.current = { hash: window.location.hash, y: window.scrollY }; } catch { travRef.current = null; } };');
-    expect(main).toMatch(/window\.addEventListener\('popstate', onPop\);\s*return \(\) => \{ window\.removeEventListener\('hashchange', on\); window\.removeEventListener\('popstate', onPop\); \};/);
+    expect(main).toMatch(/window\.addEventListener\('popstate', onPop\);\s*if \(nav\) nav\.addEventListener\('currententrychange', onEntry\);\s*return \(\) => \{ stayGoRef\.current = null; window\.removeEventListener\('hashchange', on\); window\.removeEventListener\('popstate', onPop\); if \(nav\) nav\.removeEventListener\('currententrychange', onEntry\); \};/);
     expect(main).not.toContain('requestAnimationFrame(() => { const a');
     expect(main).toContain("const [attrFor, setAttrFor] = useState(() => readRoute().panel || '');");
-    // 동기화 효과는 판정 코어(panelUrlStep)만 따른다
-    expect(main).toMatch(/const step = panelUrlStep\(r\.panel, attrFor, !!\(st && st\.sviPanel\)\);/);
-    expect(main).toMatch(/if \(step\.kind === 'push'\) window\.history\.pushState\(\{ sviPanel: 1 \}, '', step\.hash\);\s*else if \(step\.kind === 'replace'\) window\.history\.replaceState\(st, '', step\.hash\);\s*else \{ backPendingRef\.current = true; window\.history\.back\(\); \}/);
+    // 판 상태 → 주소는 판정 코어(panelUrlStep)만 따른다 — 동기화 효과와 '머물기로 되돌아온 도착' 이 같은 함수(syncPanelUrl)를 쓴다
+    const sync = main.slice(main.indexOf('const syncPanelUrl = (want) => {'), main.indexOf('const pushPanelUrl = (id) => {'));
+    expect(sync.length).toBeGreaterThan(300);
+    expect(sync).toMatch(/const r = routeRef\.current;\s*if \(r\.view !== 'main'\) return;/);
+    expect(sync).toMatch(/const step = panelUrlStep\(r\.panel, want, !!\(st && st\.sviPanel\)\);\s*if \(step\.kind === 'none'\) return;\s*routeRef\.current = \{ \.\.\.r, panel: want \};/);
+    expect(sync).toMatch(/if \(step\.kind === 'push'\) window\.history\.pushState\(\{ sviPanel: 1 \}, '', step\.hash\);\s*else if \(step\.kind === 'replace'\) window\.history\.replaceState\(st, '', step\.hash\);\s*else \{ backPendingRef\.current = true; window\.history\.back\(\); \}/);
+    // 효과: 머물기로 판 칸에 되돌아가는 중에는 기록을 건드리지 않는다(그 순간 주소는 거절한 칸 — 바꿔 쓰면 그 칸이 변질되고 도착한 판 칸과 화면이 어긋난다)
+    expect(main).toMatch(/useEffect\(\(\) => \{\s*if \(stayGoRef\.current\) return;\s*syncPanelUrl\(attrFor\);\s*\}, \[attrFor\]\);/);
+    expect(main.match(/syncPanelUrl\(/g)).toHaveLength(2);   // 부르는 곳은 효과 · 되돌아온 도착 둘
+    expect(main).not.toMatch(/panelUrlStep\(r\.panel, attrFor/);
     // ← · ✕ · 지움 · 전역 링크는 상태만 닫는다(주소는 위 효과가)
     expect(main).toContain("onClose={(id) => { if (attrRef.current === id) planScroll(id, ''); setAttrFor((cur) => (cur === id ? '' : cur)); }}");
     expect(main.match(/window\.history\.back\(\)/g)).toHaveLength(1);   // 뒤로는 동기화 효과 한 곳(판을 닫는 다른 길은 상태만 바꾼다)
@@ -135,7 +142,7 @@ describe('스타일 — 시안 색 토큰은 .svi 안에만 · 대문자 변환 
   });
 });
 
-// ───────── 5축 점검 · 반증(v3.116) 수정 고정 ─────────
+// ───────── 5축 점검 · 반증(v3.117) 수정 고정 ─────────
 describe('순수 함수 — 시안 글자(5축 5-1)', () => {
   it('memberCountText: 0 인 쪽은 빼고 둘 다 0 이면 0 · 못 읽은 값은 0 으로 세지 않는다(빠진다)', async () => {
     const { memberCountText } = await import('./svcInventoryText.js');
@@ -283,15 +290,75 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(h).toMatch(/const trav = travRef\.current && travRef\.current\.hash === h \? travRef\.current : null;\s*travRef\.current = null;/);
     expect(h).toMatch(/const ownBack = backPendingRef\.current;\s*backPendingRef\.current = false;/);
     expect(h).toContain("if (panelNavStep({ cur, next, approved, ownBack, leaveOk: closeRef.current }) === 'stay') {");
-    // 머물기: 판 주소를 다시 넣고 · 그 칸을 manual 로 · 브라우저가 굴린 자리를 되돌린 뒤 끝낸다(판 상태를 바꾸지 않는다)
+    // 머물기: 떠나온 판 칸으로 되돌아간다(내비게이션 API 가 그 칸을 줄 때 — 반증 7 결함 2) · 모르면 판 주소를 다시 넣고 그 칸을 manual 로 ·
+    //   브라우저가 굴린 자리를 되돌린 뒤 끝낸다(판 상태를 바꾸지 않는다). 판을 닫으며 부른 뒤로 가기(ownBack)는 되돌아가지 않는다(목록 칸 위에 넣는 것이 맞다).
     const stay = h.slice(h.indexOf("=== 'stay') {"), h.indexOf('routeRef.current = r;'));
-    expect(stay).toMatch(/pushState\(\{ sviPanel: 1 \}, '', svcInvPanelHashOf\(cur\)\);[^]*setScrollRestore\('main'\);[^]*if \(trav\) \{ try \{ window\.scrollTo\(0, trav\.y\); \}[^]*routeRef\.current = keep;\s*setRoute\(keep\);\s*return;/);
+    expect(stay).toContain('const want = svcInvPanelHashOf(cur);');
+    //   되돌아가기는 칸의 key 로(순번 차이로 가면 그 사이 끼어든 이동만큼 엉뚱한 칸) · 비동기라 표지(token)를 세우고 · 가지 못하면(약속 거절) 표지가 아직
+    //   이 건의 것일 때만 옛 방식으로 정리한다(표지가 남아 주소 동기화가 멈추지 않게).
+    expect(stay).toContain('const from = ownBack ? null : navFromRef.current;');
+    expect(stay).toContain('const going = from && stayReturnOk(from, navIndexNow(), want) ? navTraverseTo(from.key) : null;');
+    expect(stay).toMatch(/if \(going\) \{\s*let y = null; try \{ y = trav \? trav\.y : window\.scrollY; \} catch \{ y = null; \}\s*const token = \{ want, y \};\s*stayGoRef\.current = token;\s*going\.then\(null, \(\) => \{ if \(stayGoRef\.current === token\) \{ stayGoRef\.current = null; pushPanelUrl\(attrRef\.current\); \} \}\);\s*\} else pushPanelUrl\(cur\);\s*if \(trav\) \{ try \{ window\.scrollTo\(0, trav\.y\); \}[^]*routeRef\.current = keep;\s*setRoute\(keep\);\s*return;/);
     expect(stay).not.toContain('setAttrFor');
+    expect(main).not.toMatch(/window\.history\.go\(/);
+    // 옛 방식(지금 칸 위에 판 주소를 다시 넣기) — 그 칸을 manual 로 · 판이 없으면(그 사이 닫힘) 본 화면 주소
+    const push = main.slice(main.indexOf('const pushPanelUrl = (id) => {'), main.indexOf('    const on = () => {\n      const h = window.location.hash;'));
+    expect(push).toMatch(/const a = id \|\| '';\s*try \{ window\.history\.pushState\(a \? \{ sviPanel: 1 \} : null, '', svcInvPanelHashOf\(a\)\); \}[^]*setScrollRestore\('main'\);\s*routeRef\.current = \{ view: 'main', section: '', corp: '', panel: a \};/);
+    expect(main.match(/pushPanelUrl\(/g)).toHaveLength(2);
+    // 되돌아온 도착: 표지를 한 번 읽고 지운 뒤, 그 판 주소일 때만 칸의 방식을 맞추고 — 판이 그대로면 보던 자리로, 그 사이 판이 닫혔거나 바뀌었으면
+    //   주소를 판 상태에 맞춘다(그냥 끝내면 주소는 판인데 화면에 판이 없다). 판정 · 판 상태에는 닿지 않는다. 다른 주소면 평소대로.
+    const arrive = h.slice(0, h.indexOf('if (!isUnderBase(h, SVCINV_BASE)) return;'));
+    expect(arrive).toMatch(/const sg = stayGoRef\.current;\s*stayGoRef\.current = null;\s*if \(sg && h === sg\.want\) \{\s*travRef\.current = null;\s*setScrollRestore\('main'\);\s*if \(attrRef\.current === routeRef\.current\.panel\) \{ if \(sg\.y != null\) \{ try \{ window\.scrollTo\(0, sg\.y\); \}[^]*\} \}\s*else syncPanelUrl\(attrRef\.current\);\s*return;\s*\}/);
+    expect(arrive).not.toMatch(/setAttrFor|setRoute|panelNavStep/);
+    // 떠나온 칸은 내비게이션 API 가 적는다(적기만 — 쓰는 곳은 머물기 한 곳). 없는 브라우저는 등록하지 않는다
+    expect(main).toMatch(/const nav = navApi\(\);\s*const onEntry = \(e\) => \{ navFromRef\.current = navFromOf\(e, nav\); \};/);
+    expect(main.match(/navFromRef\.current/g)).toHaveLength(2);
+    expect(main.match(/stayGoRef\.current/g)).toHaveLength(7);   // 세움 1 · 도착 읽기 · 지움 2 · 실패 정리 2 · 동기화 미룸 1 · 떠날 때 내림 1
+    expect(fnBody(main, 'navApi')).toContain("try { const n = window.navigation; return n && typeof n.addEventListener === 'function' && n.currentEntry ? n : null; } catch { return null; }");
+    expect(fnBody(main, 'navIndexNow')).toContain('try { const i = navApi()?.currentEntry?.index; return Number.isInteger(i) ? i : -1; } catch { return -1; }');
+    const nf = fnBody(main, 'navFromOf');
+    expect(nf).toContain('if (!from || !nav || !nav.currentEntry) return null;');
+    expect(nf).toContain('return { from: from.index, at: nav.currentEntry.index, hash: new URL(from.url).hash, key: from.key };');
+    const nt = fnBody(main, 'navTraverseTo');
+    expect(nt).toContain("if (!nav || typeof nav.traverseTo !== 'function') return null;");
+    expect(nt).toContain('const res = nav.traverseTo(key);');
+    expect(nt).toContain("if (!res || !res.committed || typeof res.committed.then !== 'function') return null;");
+    expect(nt).toContain("if (res.finished && typeof res.finished.then === 'function') res.finished.then(null, () => {});");
+    expect(nt).toContain('return res.committed;');
     // 판을 닫는 뒤로 가기는 부르기 직전에 표지를 세운다(실패하면 내린다)
     expect(main).toContain('else { backPendingRef.current = true; window.history.back(); }');
     expect(main).toContain('} catch { backPendingRef.current = false;');
-    expect(h).toMatch(/window\.history\.pushState\(\{ sviPanel: 1 \}, '', svcInvPanelHashOf\(cur\)\);/);
     expect(h).toMatch(/if \(next !== cur\) \{ if \(viewChange\) scrollPlanRef\.current = null; else planScroll\(cur, next\); setAttrFor\(next\); setPin\(null\); \}/);   // 판이 바뀌면 판에서 연 고정 창도 닫는다(반증 3 결함 3)
+  });
+  it('머물기에서 떠나온 판 칸으로 되돌아가도 되는가(stayReturnOk) — 떠나온 칸이 지금 판의 칸 · 지금 칸의 기록 · 그 칸이 남아 있을 때만(아니면 옛 방식)(반증 7 결함 2)', () => {
+    const P = '#/tools/svc-inventory/svc/s1';
+    const ok = (nf, cur, want = P) => stayReturnOk(nf, cur, want);
+    expect(ok({ from: 5, at: 6, hash: P, key: 'k5' }, 6)).toBe(true);    // 주소 입력 · 앞으로
+    expect(ok({ from: 5, at: 4, hash: P, key: 'k5' }, 4)).toBe(true);    // 뒤로
+    expect(ok({ from: 3, at: 7, hash: P, key: 'k3' }, 7)).toBe(true);    // 여러 칸 건너뛴 이동도
+    expect(ok({ from: 7, at: 2, hash: P, key: 'k7' }, 2)).toBe(true);
+    expect(ok({ from: 0, at: 1, hash: P, key: 'k0' }, 1)).toBe(true);    // 순번 0 은 있는 칸이다
+    expect(ok(null, 6)).toBe(false);                                     // 내비게이션 API 없음
+    expect(ok(undefined, 6)).toBe(false);
+    expect(ok({ from: -1, at: 6, hash: P, key: 'k' }, 6)).toBe(false);   // 떠나온 칸이 사라짐(바꿔 쓴 칸)
+    expect(ok({ from: 5, at: -1, hash: P, key: 'k' }, -1)).toBe(false);
+    expect(ok({ from: 5, at: 6, hash: P, key: 'k' }, 7)).toBe(false);    // 그 기록이 지금 칸의 것이 아님(다른 이동의 것)
+    expect(ok({ from: 5, at: 6, hash: P, key: 'k' }, -1)).toBe(false);
+    expect(ok({ from: 5, at: 6, hash: P, key: 'k' }, undefined)).toBe(false);
+    expect(ok({ from: 6, at: 6, hash: P, key: 'k' }, 6)).toBe(false);    // 같은 칸
+    expect(ok({ from: 5, at: 6, hash: '#/tools/svc-inventory/svc/s2', key: 'k' }, 6)).toBe(false);   // 떠나온 칸이 지금 판의 칸이 아님
+    expect(ok({ from: 5, at: 6, hash: '#/tools/svc-inventory/settings', key: 'k' }, 6)).toBe(false);
+    expect(ok({ from: 5, at: 6, hash: P, key: 'k' }, 6, '')).toBe(false);
+    expect(ok({ from: 5, at: 6, hash: '', key: 'k' }, 6, '')).toBe(false);   // 판 주소가 비면(판 없음) 떠나온 칸 주소가 같아도 되돌아가지 않는다
+    expect(stayReturnOk({ from: 5, at: 6, key: 'k' }, 6, undefined)).toBe(false);
+    expect(ok({ from: 5, at: 6, key: 'k' }, 6)).toBe(false);
+    expect(ok({ from: '5', at: 6, hash: P, key: 'k' }, 6)).toBe(false);   // 수가 아닌 순번은 믿지 않는다
+    expect(ok({ from: 5.5, at: 6, hash: P, key: 'k' }, 6)).toBe(false);
+    expect(ok({ from: 5, at: '6', hash: P, key: 'k' }, 6)).toBe(false);
+    expect(ok({ from: 5, at: 6, hash: P }, 6)).toBe(false);              // key 를 모르면 갈 수 없다
+    expect(ok({ from: 5, at: 6, hash: P, key: '' }, 6)).toBe(false);
+    expect(ok({ from: 5, at: 6, hash: P, key: 5 }, 6)).toBe(false);
+    expect(ok({ from: 5, at: 6, hash: P, key: null }, 6)).toBe(false);
   });
   it('해시 듣기의 판 이동 판정 코어(panelNavStep) — 묻기는 필요할 때만 · 이 화면이 부른 뒤로 가기보다 먼저 다시 연 판은 묻지 않고 지킨다(반증 6 결함 C)', () => {
     let asked = 0;
@@ -354,7 +421,10 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(anc).toContain('if (prefer && prefer !== exceptId) {');
     expect(anc).toContain('if (r && seen(r)) return { id: prefer, top: r.top, y };');
     expect(anc).toContain('if (!id || id === exceptId) continue;');
-    expect(anc).toContain('const seen = (r) => r.bottom > top0 + 8 && r.top < window.innerHeight - 8;');
+    // 보이는 몫이 글 한 줄(19px)보다 적은 행은 기준으로 삼지 않는다 — 판을 여닫을 때 행 높이가 17 ~ 18px 달라져 그 행이 바 밑으로 사라진다(반증 7 결함 1)
+    expect(main).toContain('const ANCHOR_MIN_SEEN = 19;');
+    expect(anc).toContain('const seen = (r) => r.bottom > top0 + ANCHOR_MIN_SEEN && r.top < window.innerHeight - 8;');
+    expect(anc).not.toMatch(/top0 \+ \d/);
     expect(main).toContain("const ANCHOR_CARDS = '.svi .svi-cards .svi-card[data-sid]';");
     // 셸 치수는 :root 가 아니라 .app-body 에 있다 — 도구 뿌리에서 상속으로 읽는다(:root 에서 읽으면 늘 기본값 — 좁은 화면 상단 바 95px 를 56 으로 봤다 · 반증 6 결함 A)
     const shell = fnBody(main, 'shellPx');

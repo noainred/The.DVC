@@ -1024,7 +1024,7 @@ export function registerSvcInventory(api) {
       const snap = store.get();
       const { g, inv, members, allowed, admin } = await inventoryFor(req, snap);
       const svcById = new Map(inv.services.map((s) => [s.id, s]));
-      // 시안 충실 v3.116(판 '구성원 CSV'): ?service=<id> 면 그 서비스 구성원만 — inv.services 는 이미 범위 안 법인만이라 범위 밖 · 없는 서비스는 404(구성원 API 와 같은 응답).
+      // 시안 충실 v3.117(판 '구성원 CSV'): ?service=<id> 면 그 서비스 구성원만 — inv.services 는 이미 범위 안 법인만이라 범위 밖 · 없는 서비스는 404(구성원 API 와 같은 응답).
       //   열 · 가림 · 내보내기 잠금은 전체 CSV 와 같은 경로를 탄다(따로 만들지 않는다).
       const onlySvc = t(req.query.service);
       if (onlySvc && !svcById.has(onlySvc)) return res.status(404).json({ ok: false, reason: '서비스를 찾지 못했습니다.' });
