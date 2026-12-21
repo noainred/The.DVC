@@ -3222,10 +3222,8 @@ body.wiki-print { background: #fff; color: #111; padding: 24px; }
 .md-macro-prio { font-size: 11px; font-weight: 700; color: var(--text-dim); }
 .md-macro-prio.p-p0 { color: var(--red); }
 .md-macro-prio.p-p1 { color: var(--amber); }
-/* v2.887 서비스 인벤토리 — 좌 목록(트리·전역 서비스) + 우 내용. 1100px 미만은 세로로 쌓는다(그리드 자식 min-width:0). */
-.svcinv-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; align-items: start; }
-.svcinv-layout > * { min-width: 0; }
-@media (min-width: 1100px) { .svcinv-layout { grid-template-columns: 228px minmax(0, 1fr); } }
+/* v2.887 서비스 인벤토리(옛 .svcinv-*) — v3.117 에 쓰지 않는 배치 · 트리 상자 · 매트릭스 고정 열 · 설정 좌측 항목 · 글자 단추 규칙을 지웠다(새 화면은 .svi-* · 5축 5-2).
+   남은 것: 표 여백(.svcinv-t — 구성원 패널 · 전역 상세) · 트리 노드(.svcinv-tn — 물리서버 폴더 트리도 쓴다) · 펼침 메뉴(.svcinv-more) · 글자 링크(.svcinv-a). */
 /* 이 화면의 표는 열이 많다 — 셀 여백을 좁혀 1440px(좌측 메뉴 펼침)에서 열이 가로 스크롤 뒤로 숨지 않게 한다(실측 기준). */
 table.svcinv-t thead th, table.svcinv-t tbody td { padding: 7px 6px; }
 .svcinv-sub { font-size: 11px; color: var(--text-dim); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3234,28 +3232,9 @@ table.svcinv-t thead th, table.svcinv-t tbody td { padding: 7px 6px; }
 .svcinv-tn.on { background: rgba(59, 130, 246, .18); outline: 1px solid var(--accent); }
 .svcinv-tn .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .svcinv-tn .cnt { font-size: 11px; color: var(--text-dim); background: rgba(139, 155, 180, .14); padding: 0 6px; border-radius: 999px; flex: none; }
-/* 8차 보강 W9: 트리 노드 키보드 포커스 테두리(.svcinv-tn 은 물리서버 폴더 트리도 쓴다). 트리 상자는 1100px 이상에서만 그린다 — 그 아래는 트리 대신 고르기 상자(v3.101 · 예전 34vh 규칙은 지웠다) */
+/* 8차 보강 W9: 트리 노드 키보드 포커스 테두리(.svcinv-tn 은 물리서버 폴더 트리도 쓴다) */
 .svcinv-tn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.svcinv-tree-box { padding: 6px 2px; max-height: 70vh; overflow-y: auto; }
-/* 서비스 인벤토리 매트릭스 — 법인 열이 많아 가로 스크롤할 때 서비스명 열을 붙잡아 둔다(28법인 ≈ 2,200px). */
-table.svcinv-t .svcinv-stick { position: sticky; left: 0; z-index: 1; background: var(--panel); }
-/* 8차 보강 반증 2: 공백 없는 긴 서비스 이름 하나가 고정 열을 616px 로 넓혀 400 에서 데이터 열이 전부 가려졌다 — 폭 상한 · 줄바꿈 */
-table.svcinv-t .svcinv-stick { min-width: min(30vw, 170px); max-width: min(40vw, 220px); white-space: normal; overflow-wrap: anywhere; }   /* 최소 폭 — 없으면 글자 단위로 꺾여 26px 로 줄었다(실측) */
-/* v3.101 메뉴 단순화(docs/design/svc-inventory-simplify A안 + 드로어) — 설정 화면(좌 항목 · 우 내용 — 1100px 미만은 항목이 위로 접힌다) · 머리글 '더 보기' 펼침 · 글자 단추 */
-.svcinv-set { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; align-items: start; }
-.svcinv-set > * { min-width: 0; }
-@media (min-width: 1100px) { .svcinv-set { grid-template-columns: 228px minmax(0, 1fr); } }
-.svcinv-set-nav { display: flex; flex-direction: column; gap: 2px; padding: 6px; min-width: 0; }
-.svcinv-set-item { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 6px; color: inherit; text-decoration: none; min-width: 0; }
-.svcinv-set-item:hover { background: var(--hover); }
-.svcinv-set-item.on { background: rgba(59, 130, 246, .18); outline: 1px solid var(--accent); }
-.svcinv-set-item b { font-size: 13px; }
-.svcinv-set-item span { font-size: 11px; color: var(--text-dim); overflow-wrap: anywhere; text-wrap: balance; }   /* 한 글자만 다음 줄로 떨어지지 않게(1440 실측 '…법인 쓰기 범 / 위') */
-@media (max-width: 1099px) {
-  .svcinv-set-nav { flex-direction: row; flex-wrap: wrap; }
-  .svcinv-set-item { flex: 1 1 140px; }
-  .svcinv-set-item span { display: none; }   /* 바꿀 수 있는 사람은 각 절 머리에 다시 적혀 있다 */
-}
+/* 머리글 '더 보기' 펼침 메뉴(새로고침 ▾ · 소속 규칙 머리의 메뉴) */
 .svcinv-more { position: relative; flex: none; }
 .svcinv-more-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; width: 320px; max-width: calc(100vw - 24px); box-sizing: border-box;
   background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 8px 24px rgba(0, 0, 0, .28); }
@@ -3264,11 +3243,291 @@ table.svcinv-t .svcinv-stick { min-width: min(30vw, 170px); max-width: min(40vw,
 .svcinv-more-item:disabled { opacity: .5; cursor: default; }
 .svcinv-more-item b { font-size: 13px; }
 .svcinv-more-item span { font-size: 11.5px; color: var(--text-dim); white-space: normal; overflow-wrap: anywhere; }
-.svcinv-linkbtn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
-.svcinv-abtn { text-decoration: none; display: inline-flex; align-items: center; }
 /* 이 앱에는 전역 링크 색이 없다(브라우저 기본 진한 파랑은 어두운 배경에서 읽히지 않는다 — 1440 실측) — 이 화면의 글자 링크 */
 .svcinv-a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .svcinv-a:hover { color: var(--text); }
+/* v3.117 서비스 인벤토리 시안 충실(docs/design/svc-inventory-simplify — A_Corp · A_Narrow · A_Todo · A_Global · Settings · B_Main · B_Narrow 판을 그대로).
+   시안 색은 포탈 변수와 같은 값이다(#0a0e17=--bg · #111726=--bg-soft · #141b2d=--panel · #1a2236=--panel-2 · #243049=--border · #1f2a40=--border-soft ·
+   #0f1626=--panel-deep · #8b9bb4=--text-dim · #e6edf6=--text · #3b82f6=--accent). 변수가 없는 시안 색 다섯은 이 블록 안에서만 쓴다(--svi-*). 대문자 변환 금지. */
+.svi { --svi-text2: #c8d6e8; --svi-amber: #f5b544; --svi-amber-line: #4a3a16; --svi-red: #fca5a5; --svi-t2: #fcd34d; --svi-link: #7fb2ff; --svi-off: #5d6b85; font-size: 14px; color: var(--text); min-width: 0; }
+.svi a { color: var(--svi-link); }
+.svi a:hover { color: #b3d1ff; }
+.svi-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.svi-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.svi-crumb { font-size: 12px; color: var(--text-dim); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+.svi-crumb-a { background: none; border: 0; padding: 0; font: inherit; color: var(--text-dim); cursor: pointer; }
+.svi-crumb-a:hover { color: var(--text); text-decoration: underline; }
+.svi-h1row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; min-width: 0; }
+.svi-h1row h1 { margin: 0; font-size: 20px; font-weight: 700; }
+.svi-h1sub { font-size: 13px; color: var(--text-dim); flex: 1 1 320px; min-width: 0; }
+.svi-btns { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.svi-btn { padding: 7px 12px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; text-decoration: none; display: inline-flex; gap: 6px; align-items: center; box-sizing: border-box; }
+.svi a.svi-btn, .svi a.svi-btn:hover { color: var(--text); }
+.svi-btn:disabled { opacity: .5; cursor: not-allowed; }
+.svi-btn.blue-line { border-color: var(--accent); }
+.svi-btn.primary { padding: 7px 14px; background: var(--accent); color: #fff; border: 0; font-weight: 600; }
+.svi-help { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 13px; min-width: 0; }
+.svi-strip { background: var(--panel); border: 1px solid var(--svi-amber-line); border-radius: 10px; padding: 8px 12px; font-size: 13px; min-width: 0; }
+.svi-strip-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; min-width: 0; }
+.svi-strip-h { color: var(--svi-amber); font-weight: 600; }
+.svi-strip-t { color: var(--svi-text2); flex: 1 1 300px; min-width: 0; }
+.svi-strip ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--svi-text2); }
+.svi-sbtn { padding: 4px 10px; background: transparent; color: var(--text-dim); border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer; }
+.svi-axis { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; min-width: 0; }
+.svi-seg { display: inline-flex; background: var(--panel-deep); border: 1px solid var(--border); border-radius: 9px; padding: 3px; min-width: 0; }
+.svi-seg button { padding: 6px 12px; background: transparent; color: var(--text-dim); border: 0; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
+.svi-seg button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 600; }
+.svi-search { flex: 1 1 240px; max-width: 340px; min-width: 0; }
+.svi-input { width: 100%; box-sizing: border-box; padding: 7px 10px; background: var(--bg-soft); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 13px; }
+.svi-chip { padding: 5px 10px; background: transparent; color: var(--svi-text2); border: 1px solid var(--border); border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer; }
+.svi-chip[aria-pressed="true"] { background: rgba(59, 130, 246, .16); border-color: var(--accent); color: var(--text); }
+.svi-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; min-width: 0; }
+.svi-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; min-width: 0; }
+.svi-kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; text-align: left; color: var(--text); font: inherit; min-width: 0; }
+button.svi-kpi { cursor: pointer; }
+.svi-kpi .l { font-size: 12px; color: var(--text-dim); }
+.svi-kpi .v { font-size: 26px; font-weight: 700; }
+.svi-kpi .v.amber { color: var(--svi-amber); }
+.svi-kpi .s { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.svi-main { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; min-width: 0; }
+.svi-docked { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 12px; align-items: start; min-width: 0; }
+.svi-docked > * { min-width: 0; }
+/* 붙은 판은 화면에 붙어 따라온다 — 표 맨 위에 붙어 있어서 아래쪽 행(예: 233행 중 61번째)의 '편집' 을 누르면 판이 화면 밖에 생겼다(v3.117 5축 4-2 · 반증 6).
+   높이는 보이는 영역 안으로 · 넘치면 판 안에서 스크롤(머리 · 상태 줄 높이는 앱 변수 — 없으면 기본값). */
+.svi-docked > .svi-panel { position: sticky; top: calc(var(--topbar-h, 56px) + 8px); max-height: calc(100vh - var(--topbar-h, 56px) - var(--statusbar-h, 34px) - 16px); overflow: hidden; }
+/* v3.117 반증 2 결함 7: 판 전체가 스크롤하면 구성원 탭을 내릴 때 머리(이름 · ✕ · 편집 · 탭)가 함께 사라졌다 — 머리 · 탭은 두고 본문만 스크롤 */
+.svi-docked > .svi-panel > .svi-ph, .svi-docked > .svi-panel > .svi-ptabs { flex: none; }
+.svi-docked > .svi-panel > .svi-pb { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.svi-nav { flex: 1 1 240px; max-width: 280px; min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; box-sizing: border-box; }
+.svi-nav .svi-input { margin-bottom: 6px; padding: 6px 9px; font-size: 12px; border-radius: 7px; }
+.svi-tn { display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--svi-text2); cursor: pointer; min-width: 0; }
+.svi-tn > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svi-tn .n { color: var(--text-dim); flex: none; font-weight: 400; }
+.svi-tn:hover { background: var(--hover); }
+.svi-tn.on { background: rgba(59, 130, 246, .16); color: var(--text); font-weight: 600; }
+.svi-tn.f { padding: 5px 8px 5px 24px; }
+.svi-tn.un, .svi-tn.un .n { color: var(--svi-amber); }
+.svi-tn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.svi-tn-empty { padding: 6px 8px; color: var(--text-dim); font-size: 12px; }
+.svi-sec { flex: 999 1 640px; min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.svi-sec-h { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border-soft); min-width: 0; }
+.svi-sec-crumb { font-size: 13px; color: var(--text-dim); min-width: 0; overflow-wrap: anywhere; }
+.svi-sec-crumb b { color: var(--text); }
+.svi-tabs { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.svi-tab { padding: 6px 12px; background: transparent; color: var(--svi-text2); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer; }
+.svi-tab b { color: var(--svi-amber); }
+.svi-tab[aria-selected="true"] { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+.svi-tab[aria-selected="true"] b { color: #fff; }
+.svi-foot { padding: 8px 14px; font-size: 12px; color: var(--text-dim); border-top: 1px solid var(--border-soft); }
+.svi-empty { padding: 16px 14px; color: var(--text-dim); font-size: 13px; }
+/* 표 — 전역 thead th(대문자 간격 · 패널 2 배경) · tbody td(nowrap)를 이 표에서만 시안 값으로 덮는다 */
+table.svi-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.svi-t thead tr { background: var(--panel-deep); }
+table.svi-t thead th { padding: 9px 12px; background: var(--panel-deep); color: var(--text-dim); font-size: 12px; font-weight: 600; letter-spacing: 0; text-align: left; border-bottom: 0; position: static; }
+table.svi-t tbody td { padding: 9px 12px; border-bottom: 0; white-space: normal; vertical-align: top; }
+table.svi-t tbody tr { border-top: 1px solid var(--border-soft); }
+table.svi-t tbody tr.svi-row { cursor: pointer; }
+table.svi-t tbody tr.svi-row:hover { background: rgba(59, 130, 246, .06); }
+table.svi-t tbody tr.svi-row.on { background: rgba(59, 130, 246, .10); }
+table.svi-t tbody tr.svi-row.un { background: rgba(245, 158, 11, .05); }
+table.svi-t tbody tr.svi-exp { border-top: 0; background: var(--bg-soft); }
+table.svi-t tbody tr.svi-exp:hover { background: var(--bg-soft); }
+table.svi-t tbody tr.svi-exp > td { padding: 10px 14px 12px; }
+/* v3.117 반증 2 결함 1: 판을 붙였거나 사이드바를 편 1100 ~ 1439px 에서는 표(최소 680 · 760px)가 절보다 넓어 가로로 스크롤한다 — 행 끝 동작 열(편집 · 연결 · 고르기)은
+   오른쪽에 붙여 늘 보이게. 행 색(가리킴 · 펼침 · 미지정)은 불투명 바탕 위에 같은 색을 겹쳐 그대로 보인다 — 가리킴은 모든 행(정리할 것 표 행에는 svi-row 가 없다 — 반증 3 결함 5).
+   좁은 화면(.svi.narrow)에는 붙이지 않는다 — 400px 에서 동작 열이 보이는 폭의 69% 를 덮었다(반증 3 결함 7). 좁은 화면 표는 칸 안에서 그냥 가로로 스크롤한다. */
+.svi:not(.narrow) table.svi-t th.svi-act, .svi:not(.narrow) table.svi-t td.svi-act { position: sticky; right: 0; z-index: 1; background: var(--panel); }
+.svi:not(.narrow) table.svi-t thead th.svi-act { background: var(--panel-deep); }
+.svi:not(.narrow) table.svi-t tbody tr:hover > td.svi-act { background: linear-gradient(rgba(59, 130, 246, .06), rgba(59, 130, 246, .06)), var(--panel); }
+.svi:not(.narrow) table.svi-t tbody tr.svi-row.on > td.svi-act { background: linear-gradient(rgba(59, 130, 246, .10), rgba(59, 130, 246, .10)), var(--panel); }
+.svi:not(.narrow) table.svi-t tbody tr.svi-row.un > td.svi-act { background: linear-gradient(rgba(245, 158, 11, .05), rgba(245, 158, 11, .05)), var(--panel); }
+/* v3.117 정리할 것(시안 A_Todo) — 절: 굵은 제목 · 건수 · 흐린 설명 · 표(출처 | 대수 | 예 | 연결할 서비스) · 0건 접힌 줄 · 규칙 안내 카드 */
+.svi-qs { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.svi-q { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; min-width: 0; }
+.svi-q-h { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding: 11px 16px; border-bottom: 1px solid var(--border-soft); min-width: 0; }
+.svi-q-h.flat { align-items: center; border-bottom: 0; }
+.svi-q-n { font-weight: 700; }
+.svi-q-n.amber { color: var(--svi-amber); }
+.svi-q-n.red { color: var(--svi-red); }
+.svi-q-d { font-size: 12px; color: var(--text-dim); flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
+.svi-q table.svi-t thead th { padding: 8px 12px; }
+.svi-q-btn { padding: 5px 10px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer; flex: none; }
+.svi-q-btn.primary { background: var(--accent); color: #fff; border: 0; }
+.svi-q-btn:disabled { opacity: .5; cursor: not-allowed; }
+.svi-q-sel { padding: 5px 8px; background: var(--bg-soft); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 12px; max-width: 220px; min-width: 0; }
+.svi-q-acts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+.svi-q-ex { font-size: 12px; color: var(--text-dim); }
+.svi-q-mono { font-family: var(--mono); }
+.svi-q-path { font-family: var(--mono); color: var(--svi-text2); }
+.svi-q-note { font-size: 12px; color: var(--text-dim); }
+.svi-q-zero { background: var(--bg-soft); border: 1px dashed var(--border); border-radius: 12px; padding: 10px 16px; font-size: 13px; color: var(--text-dim); min-width: 0; }
+.svi-q-zero summary { cursor: pointer; overflow-wrap: anywhere; }
+.svi-q-zero > div { padding-top: 8px; line-height: 1.6; }
+.svi-q-rule { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 11px 16px; font-size: 13px; color: var(--svi-text2); display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; min-width: 0; }
+.svi-q-rule > span { flex: 1 1 360px; min-width: 0; }
+.svi-q-rule .svi-q-mono { font-family: var(--mono); }
+/* v3.117 전역 축(시안 A_Global) — 보는 방식 줄 · 범례 줄 · 매트릭스(지역 접힘 기본 · 오른쪽 정렬 · 합계 오른쪽 선) */
+.svi-gsearch { flex: 1 1 220px; max-width: 300px; }
+.svi-gmode { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text-dim); }
+.svi-gsel { padding: 6px 8px; background: var(--bg-soft); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 13px; }
+.svi-gbtn { padding: 6px 10px; background: transparent; color: var(--svi-text2); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer; }
+.svi-gcount { font-size: 12px; color: var(--text-dim); min-width: 0; overflow-wrap: anywhere; }
+.svi-glegend { padding: 10px 16px; border-bottom: 1px solid var(--border-soft); font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+table.svi-gt thead th, table.svi-gt tbody td { padding: 8px 10px; }
+table.svi-gt tbody td { white-space: nowrap; vertical-align: middle; }
+table.svi-gt .r { text-align: right; }
+table.svi-gt .svi-gsum { border-right: 1px solid var(--border); }
+table.svi-gt .svi-stick { position: sticky; left: 0; z-index: 1; background: var(--panel); white-space: normal; min-width: min(30vw, 150px); overflow-wrap: anywhere; }
+table.svi-gt thead .svi-stick { background: var(--panel-deep); }
+.svi-greg { background: none; border: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; padding: 0; white-space: nowrap; }
+/* v3.117 설정 한 쪽 5절(시안 Settings.dc.html — 메뉴 · 절 · 판정 순서 칩 · 동작 단추 · 꺼진 글자색 --svi-off 은 위 .svi 토큰에 함께) */
+.svi-set { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; min-width: 0; }
+.svi-set-nav { flex: 1 1 220px; max-width: 240px; min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; box-sizing: border-box; }
+.svi .svi-set-nav a { padding: 8px 10px; border-radius: 7px; color: var(--svi-text2); text-decoration: none; overflow-wrap: anywhere; }
+.svi .svi-set-nav a:hover { color: var(--text); }
+.svi .svi-set-nav a.on { background: rgba(59, 130, 246, .16); color: var(--text); font-weight: 600; }
+.svi-set-nav a > div { font-size: 11px; color: var(--text-dim); font-weight: 400; }
+.svi-set-body { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.svi-ss { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; min-width: 0; scroll-margin-top: 12px; }
+.svi-ss-h { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 11px 16px; border-bottom: 1px solid var(--border-soft); min-width: 0; }
+.svi-ss-sp { flex: 1; }
+.svi-ss-d { font-size: 12px; color: var(--text-dim); min-width: 0; overflow-wrap: anywhere; }
+.svi-ss-corp { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text-dim); min-width: 0; max-width: 100%; }
+.svi-ss-sel { padding: 5px 8px; background: var(--bg-soft); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 13px; max-width: 260px; min-width: 0; }
+.svi-ss-chk { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-dim); }
+.svi-ss-add { padding: 6px 12px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer; flex: none; }
+.svi-ss-add.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+.svi-ss-add:disabled { opacity: .5; cursor: not-allowed; }
+.svi-sb { padding: 4px 10px; background: transparent; color: var(--svi-text2); border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer; flex: none; }
+.svi-sb.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.svi-sb.red { color: var(--svi-red); }
+.svi-sb:disabled { color: var(--svi-off); cursor: not-allowed; }
+.svi-sb.primary:disabled { background: transparent; border-color: var(--border); }
+.svi-sacts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+.svi-order { padding: 12px 16px; border-bottom: 1px solid var(--border-soft); min-width: 0; }
+.svi-order-l { font-size: 12px; color: var(--text-dim); margin-bottom: 8px; overflow-wrap: anywhere; }
+.svi-order > ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.svi-order > ol > li { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-soft); }
+.svi-order > ol > li.un { border-style: dashed; border-color: var(--svi-amber-line); background: transparent; color: var(--svi-amber); }
+.svi-order-x { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-dim); }
+.svi-order-x b { color: var(--text); font-weight: 600; }
+.svi-ss table.svi-t thead th, .svi-ss table.svi-t tbody td { padding: 8px 12px; }
+.svi-srow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--border-soft); font-size: 13px; min-width: 0; }
+.svi-srow:last-child { border-bottom: 0; }
+.svi-srow > .l { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.svi-srow.wide { gap: 8px 12px; padding: 10px 16px; }
+.svi-srow.wide > .l { flex-basis: 360px; }
+.svi-sform { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: var(--panel-2); border-top: 1px solid var(--border-soft); font-size: 13px; min-width: 0; }
+.svi-sform.warn { border-left: 3px solid var(--svi-amber); }
+.svi-sform > .l { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.svi-sin { padding: 6px 9px; background: var(--bg-soft); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 13px; min-width: 0; box-sizing: border-box; }
+.svi-sin:disabled { color: var(--text-dim); }
+.svi-ulh { padding: 10px 16px; border-top: 1px solid var(--border-soft); font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; min-width: 0; }
+.svi-ul { padding: 0 16px 12px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13px; min-width: 0; }
+.svi-ul-i { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; max-width: 100%; }
+.svi-ul-i > span { min-width: 0; overflow-wrap: anywhere; }
+.svi-ul-sel { padding: 4px 8px; background: var(--bg-soft); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 12px; max-width: 200px; min-width: 0; }
+.svi-stag { padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; min-width: 0; }
+.svi-name { font-weight: 700; overflow-wrap: anywhere; }
+.svi-sub { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.svi-tier { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.svi-tier.t1 { background: rgba(239, 68, 68, .18); color: var(--svi-red); }
+.svi-tier.t2 { background: rgba(245, 158, 11, .18); color: var(--svi-t2); }
+.svi-tier.t3 { background: rgba(139, 155, 180, .18); color: var(--svi-text2); }
+.svi-red { color: var(--svi-red); }
+.svi-amber { color: var(--svi-amber); }
+.svi-dim { color: var(--text-dim); }
+.svi-src { font-size: 12px; color: var(--svi-text2); }
+.svi-rbtn { padding: 4px 10px; background: transparent; color: var(--svi-link); border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.svi-exp-h { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--text-dim); margin-bottom: 8px; align-items: baseline; }
+.svi-exp-h b { color: var(--text); font-size: 13px; }
+.svi-exp-a { background: none; border: 0; padding: 0; font: inherit; color: var(--svi-link); cursor: pointer; }
+.svi-exp-a:hover { color: #b3d1ff; text-decoration: underline; }
+.svi-exp-g { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 16px; font-size: 12px; }
+.svi-exp-g > span { min-width: 0; overflow-wrap: anywhere; }
+/* 좁은 화면(A_Narrow — 1099px 이하) */
+.svi.narrow .svi-col { gap: 12px; }
+.svi.narrow .svi-h1row { gap: 8px; }
+.svi.narrow .svi-h1row h1 { font-size: 18px; flex: 1 1 auto; }
+.svi.narrow .svi-btn { min-height: 40px; padding: 6px 10px; }
+.svi-nsub { font-size: 12px; color: var(--text-dim); min-width: 0; }
+.svi.narrow .svi-strip { padding: 8px 10px; font-size: 12px; }
+.svi-strip-n { display: flex; gap: 8px; align-items: center; width: 100%; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.svi-strip-n .svi-strip-t { flex: 1; }
+.svi.narrow .svi-seg { display: flex; }
+.svi.narrow .svi-seg button { flex: 1; min-height: 38px; }
+.svi-nlabel { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-dim); min-width: 0; }
+.svi-nlabel select { min-height: 40px; padding: 6px 8px; background: var(--bg-soft); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 14px; min-width: 0; max-width: 100%; }
+.svi.narrow .svi-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.svi.narrow .svi-kpi { border-radius: 10px; padding: 8px 10px; }
+.svi.narrow .svi-kpi .l { font-size: 11px; }
+.svi.narrow .svi-kpi .v { font-size: 20px; }
+.svi-ntabs { display: flex; gap: 6px; }
+.svi-ntabs .svi-tab { flex: 1; min-height: 40px; border-radius: 8px; }
+.svi-nrow { display: flex; gap: 6px; min-width: 0; }
+.svi-nrow .svi-input { flex: 1; min-width: 0; min-height: 40px; padding: 6px 10px; font-size: 14px; }
+.svi-nrow .svi-btn.primary { min-height: 40px; padding: 6px 12px; }
+.svi-cards { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.svi-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; min-width: 0; }
+.svi-card.on { border-color: var(--accent); }
+.svi-card.un { border-color: var(--svi-amber-line); }
+.svi-card-h { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.svi-card-h b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.svi-card-m { font-size: 13px; overflow-wrap: anywhere; }
+.svi-card-btns { display: flex; gap: 6px; margin-top: 4px; }
+.svi-card-btns button { flex: 1; min-height: 38px; background: transparent; color: var(--svi-link); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer; }
+/* 서비스 판(시안 B_Main 오른쪽 판 420px · B_Narrow 전체 화면 판) */
+.svi-panel { background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; display: flex; flex-direction: column; box-shadow: -8px 0 24px rgba(0, 0, 0, .35); min-width: 0; outline: none; }
+.svi-ph { padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--border); min-width: 0; }
+.svi-ph-t { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.svi-ph-t b { font-size: 17px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.svi-ph-t .svi-tier { padding: 1px 8px; }
+.svi-x { width: 30px; height: 30px; background: transparent; color: var(--text-dim); border: 1px solid var(--border); border-radius: 6px; font: inherit; cursor: pointer; flex: none; }
+.svi-ph-s { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.svi-ph-b { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.svi-ph-b button { padding: 6px 12px; background: transparent; color: var(--svi-text2); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer; }
+.svi-ph-b button.primary { background: var(--accent); color: #fff; border: 0; font-weight: 600; }
+.svi-ph-b button:disabled { opacity: .5; cursor: not-allowed; }
+.svi-ptabs { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--border); }
+.svi-ptabs button { padding: 8px 12px; background: transparent; color: var(--text-dim); border: 0; border-bottom: 2px solid transparent; font: inherit; font-size: 13px; cursor: pointer; }
+.svi-ptabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.svi-pb { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; font-size: 13px; min-width: 0; }
+.svi-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.svi-tile { background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.svi-tile .l { font-size: 11px; color: var(--text-dim); }
+.svi-tile .v { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.svi-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 10px; min-width: 0; }
+.svi-kv > span:nth-child(odd) { color: var(--text-dim); }
+.svi-kv > span { min-width: 0; overflow-wrap: anywhere; }
+.svi-why { border-top: 1px solid var(--border-soft); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.svi-why-h { font-weight: 600; font-size: 13px; }
+.svi-why-r { display: flex; gap: 8px; align-items: baseline; }
+.svi-why-r > span:first-child { font-size: 12px; color: var(--svi-text2); flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.svi-why-r > span.mono { font-family: var(--mono); }
+.svi-why a { font-size: 12px; }
+.svi-attr { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.svi-attr-f { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 10px; align-items: center; min-width: 0; }
+.svi-attr-f > span { color: var(--text-dim); }
+.svi-attr-f .input, .svi-attr-f .select { width: 100%; box-sizing: border-box; min-width: 0; }
+.svi-attr-del { border-top: 1px solid var(--border-soft); padding-top: 10px; }
+.svi-attr-del button { background: transparent; border: 1px solid var(--border); border-radius: 7px; padding: 6px 12px; color: var(--svi-red); font: inherit; font-size: 13px; cursor: pointer; }
+.svi-panel.narrow { border-radius: 14px; box-shadow: none; overflow: hidden; }
+.svi-panel.narrow .svi-ph { padding: 0; gap: 0; border-bottom: 0; }
+.svi-panel.narrow .svi-ph-t { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.svi-panel.narrow .svi-ph-t b { font-size: 16px; }
+.svi-back { min-width: 40px; min-height: 40px; background: transparent; color: var(--svi-text2); border: 1px solid var(--border); border-radius: 8px; font: inherit; cursor: pointer; flex: none; }
+.svi-panel.narrow .svi-ph-s { padding: 8px 14px 0; }
+.svi-panel.narrow .svi-ph-b { padding: 8px 14px; margin-top: 0; flex-wrap: nowrap; }
+.svi-panel.narrow .svi-ph-b button { flex: 1; min-height: 40px; border-radius: 8px; }
+.svi-panel.narrow .svi-ptabs { padding: 0 8px; gap: 0; }
+.svi-panel.narrow .svi-ptabs button { flex: 1; min-height: 40px; }
+.svi-panel.narrow .svi-pb { padding: 12px 14px 16px; gap: 10px; }
+/* 판 안 구성원 · 영향 호스트 묶음 — 판이 이미 틀이라 카드(여백 16·18px)를 겹치지 않는다(카드 안 카드 · 표 폭 36px 손실 — v3.117 반증 7) */
+.svi-mp { border-top: 1px solid var(--border); min-width: 0; }
+.svi-panel.narrow .svi-tiles { gap: 6px; }
+.svi-panel.narrow .svi-tile { padding: 6px 8px; }
+.svi-panel.narrow .svi-tile .v { font-size: 16px; }
+.svi-panel.narrow .svi-kv, .svi-panel.narrow .svi-attr-f { grid-template-columns: 84px minmax(0, 1fr); }
 /* v2.984 물리서버 폴더(시안 docs/design/bm-folders) — 좌 트리(법인 › 폴더) + 우 내용. 1100px 미만은 세로로 쌓는다. 트리 노드는 .svcinv-tn 을 그대로 쓴다. */
 .bmf-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; align-items: start; }
 .bmf-layout > * { min-width: 0; }
