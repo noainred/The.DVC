@@ -87,7 +87,7 @@ describe('48회차 R48W-3: 되돌리기 응답은 그 법인을 보고 있을 �
   it('배선: 닫기 · 알림 모두 spotVisible(법인) 아래', () => {
     // 63회차 R63W-1: 부모 몸통은 rackView.js restoredParentRun(행동은 rackViewR63fix1221) — 창 객체 · 지금 법인은 배선(restoreIo)이 넘긴다
     const tool = strip(src);
-    expect(tool).toContain('onRestored={(text, forCorp, from) => restoredParentRun({ text, forCorp, from }, restoreIo(modal))}');   // 57회차 R57W-1 — 되돌린 창의 표지(from)도 받는다
+    expect(tool).toContain('onRestored={(text, forCorp, from, changed) => restoredParentRun({ text, forCorp, from, changed }, restoreIo(modal))}');   // 57회차 R57W-1 — 되돌린 창의 표지(from)도 받는다
     expect(tool).toContain('closeIfOpen: () => { if (modalRef.current === shown) setModal(null); },');
     expect(tool).toContain('corpNow: () => corpIdRef.current,');
     const view = strip(fs.readFileSync(path.join(here, 'rackView.js'), 'utf8'));

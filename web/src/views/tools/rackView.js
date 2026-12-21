@@ -133,7 +133,8 @@ export async function versionRestoreRun({ corpId, versionId, latestId, types }, 
       if (fresh) setMsg(restoreConflictText(r.why));
       return 'conflict';
     }
-    onRestored(`판 #${r.restoredFrom} 상태로 되돌렸습니다(되돌린 결과는 새 판 #${r.latestId} — 다시 되돌릴 수 있습니다).`, corpId);   // 62회차 R62W-2 — 목록 다시 읽기 앞에서
+    onRestored(`판 #${r.restoredFrom} 상태로 되돌렸습니다(되돌린 결과는 새 판 #${r.latestId} — 다시 되돌릴 수 있습니다).`, corpId,   // 62회차 R62W-2 — 목록 다시 읽기 앞에서
+      { removedIds: r.removedIds, revivedIds: r.revivedIds });   // 65회차 R65W-1 — 없앤 · 되살린 데이터센터 · 전산실(부모가 숨김을 맞춘다)
     await reload();
     clearPick();
     return 'ok';
@@ -1047,6 +1048,20 @@ export function goneHidden(g, shown) {
   for (const [k, n] of g || []) if (typesListStale(n, shown)) s.add(k);
   return s;
 }
+/**
+ * 판 되돌리기 성공의 숨김(65회차 R65W-1 — W 재현 · 판 되돌리기 도입(11-20)부터): 되돌리기도 데이터센터 · 전산실을 없애고 되살리는 쓰기다 — 64회차는 지우기 두 연산만 숨겨
+ *   되돌리기가 없앤 데이터센터가 목록 읽기 실패 동안 골라진 채 남고 '+ 전산실' 이 404 였다. 서버가 실은 `removedIds` 는 내 쓰기 뒤 읽기(`need`)까지 숨기고,
+ *   `revivedIds` 는 숨김에서 뺀다(앞서 지워 숨긴 전산실을 되돌리기가 되살리면 목록 실패 동안에도 보이게 — W 관찰). 글자 id 만 · 개수는 법인 원장 상한까지.
+ */
+const GONE_IDS_MAX = 6000;   // 서버 법인 원장 상한(데이터센터 1,000 + 전산실 5,000 — versions.js SNAP_CAPS)
+const idList = (a) => (Array.isArray(a) ? a.slice(0, GONE_IDS_MAX).filter((x) => typeof x === 'string' && x) : []);
+export function goneRestore(g, { removedIds, revivedIds } = {}, need, shown) {
+  const m = new Map();
+  for (const [k, n] of g || []) if (n > shown) m.set(k, n);
+  for (const id of idList(revivedIds)) m.delete(id);
+  for (const id of idList(removedIds)) m.set(id, need);
+  return m;
+}
 /** 새 항목을 고르는 연산 — 다시 읽은 목록이 그 항목을 담았을 때만 `after`(64회차 R64W-1). */
 const NEW_ITEM_LIST = Object.freeze({ 'site.add': 'sites', 'room.add': 'rooms' });
 /**
@@ -1080,14 +1095,18 @@ export async function writeThenReload(body, opts, { before = null, after = null 
 /**
  * 판 되돌리기 성공의 부모 몸통(판 기록 창 `onRestored` — 63회차 R63W-1: RackTool 안에 있어 시험이 글자 확인만 했고 그 앞에 '목록 다시 읽기' 를 끼운 변이(R62W-2 와 같은 꼴)가 살아남았다).
  *   ① 신호(그 사이 다시 연 판 기록 창도 목록을 다시 읽게 — 49회차 R49W-3 ② · 되돌린 창 자신은 빼고 — 57회차 R57W-1)
- *   ② 그 법인을 보고 있으면(48회차 R48W-3) 연 창이 아직 그 창이면 닫고 알린다 ③ 본문 다시 읽기('room' — 전산실을 먼저 · 목록을 기다리지 않음).
- * @param {{ text:string, forCorp:string, from:any }} a
- * @param {{ signal:(corp:string, from:any) => void, corpNow:() => string, closeIfOpen:() => void, say:Function, loadRoom:() => Promise<any>, loadTree:() => Promise<any> }} io
+ *   ② 그 법인을 보고 있으면(48회차 R48W-3) 연 창이 아직 그 창이면 닫고 알린다 ③ 본문 다시 읽기('room' — 전산실을 먼저 · 목록을 기다리지 않음)
+ *   ④ 되돌리기가 없앤 · 되살린 데이터센터 · 전산실의 숨김(`changed` — 서버 응답의 removedIds · revivedIds · 65회차 R65W-1) — 다시 읽기를 시작한 뒤의 목록 읽기 번호로.
+ * @param {{ text:string, forCorp:string, from:any, changed?:{ removedIds?:string[], revivedIds?:string[] }|null }} a
+ * @param {{ signal:(corp:string, from:any) => void, corpNow:() => string, closeIfOpen:() => void, say:Function, loadRoom:() => Promise<any>, loadTree:() => Promise<any>, regone:(changed:object, need:number) => void, treeSeqNow:() => number }} io
  */
-export async function restoredParentRun({ text, forCorp, from }, io) {
+export async function restoredParentRun({ text, forCorp, from, changed = null }, io) {
   io.signal(forCorp, from);
   if (spotVisible({ corp: forCorp }, { corp: io.corpNow() })) { io.closeIfOpen(); io.say('ok', text); }
-  await reloadAfter('room', io);
+  const reload = reloadAfter('room', io);
+  // 65회차 R65W-1: 되돌리기가 없앤 데이터센터 · 전산실은 이 다시 읽기(그 번호 — 다시 읽기를 시작한 뒤에 읽는다)가 그릴 때까지 숨기고 되살린 것은 숨김에서 뺀다(`goneRestore`)
+  if (changed) io.regone(changed, io.treeSeqNow());
+  await reload;
 }
 /**
  * 판 되돌리기 실패의 부모 몸통(`onFailed`) — 신호 · 시작한 창이 사라졌고 그 법인을 보고 있을 때만 알림 줄(49회차 R49W-3) ·

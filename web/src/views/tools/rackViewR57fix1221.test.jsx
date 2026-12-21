@@ -95,11 +95,11 @@ describe('R57W-1 판 되돌리기 충돌 — 문구와 목록이 서로 맞는�
     expect(vm).toContain('const self = useRef(null);');
     expect(vm).toContain('if (!self.current) self.current = {};');
     expect(vm).toContain('const due = versionsReloadDue(reloadSignal, seenSignal.current, corpId, self.current);');
-    expect(vm).toContain('onRestored: (text, c) => onRestored(text, c, self.current), onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),');
+    expect(vm).toContain('onRestored: (text, c, changed) => onRestored(text, c, self.current, changed), onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),');
     // 63회차 R63W-1: 신호는 배선(restoreIo) 하나에서 · 성공 · 실패 몸통(rackView.js)이 둘 다 표지(from)를 싣는다
     expect(count(src, 'signal: (corp, from) => setVerSignal((v) => ({ corp, n: v.n + 1, from })),')).toBe(1);
     expect(count(src, 'setVerSignal(')).toBe(1);
-    expect(src).toContain('onRestored={(text, forCorp, from) => restoredParentRun({ text, forCorp, from }, restoreIo(modal))}');
+    expect(src).toContain('onRestored={(text, forCorp, from, changed) => restoredParentRun({ text, forCorp, from, changed }, restoreIo(modal))}');
     expect(src).toContain('onFailed={(text, forCorp, alive, from, unknown) => restoreFailedParentRun({ text, forCorp, alive, from, unknown }, restoreIo(modal))}');
     const view = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8');
     expect(count(view, '  io.signal(forCorp, from);\n')).toBe(2);

@@ -119,10 +119,10 @@ describe('58회차(W 관찰 · 그 전부터) 결과를 모르는 실패의 알�
 describe('R58W-2 되돌리기 성공 — 부모가 본문을 다시 읽는다', () => {
   it('배선: onRestored 몸통 안(다음 속성 onFailed 앞)에 본문 다시 읽기', () => {
     // 63회차 R63W-1: 부모 몸통은 rackView.js restoredParentRun(행동 — 목록 GET 을 붙잡아도 전산실을 곧바로 — rackViewR63fix1221)
-    expect(src).toContain('onRestored={(text, forCorp, from) => restoredParentRun({ text, forCorp, from }, restoreIo(modal))}');
+    expect(src).toContain('onRestored={(text, forCorp, from, changed) => restoredParentRun({ text, forCorp, from, changed }, restoreIo(modal))}');
     const view = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8'));
     const body = view.slice(view.indexOf('export async function restoredParentRun('), view.indexOf('export async function restoreFailedParentRun('));
-    expect(body).toContain("await reloadAfter('room', io);");
+    expect(body).toContain("const reload = reloadAfter('room', io);"); expect(body).toContain('await reload;');   // 65회차: 다시 읽기를 띄운 뒤 숨김(regone) · 그다음 기다림
     expect(body).toContain("io.say('ok', text);");
   });
 });

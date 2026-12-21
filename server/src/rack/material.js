@@ -20,7 +20,7 @@ import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
 import { hostVariants, hostForms, trimTrailingDots, urlHostStem } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn, VALUE_SLICE } from '../util/timeSlice.js';
 import { flatStr } from '../util/capStr.js';
-import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
+import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError, canonIdracHost } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
 import { isPullTarget } from '../collector/pullTarget.js';
 import { hasCollectorServers, collectorServersDropped, remoteDedupKey } from '../collector/remoteInventory.js';
@@ -407,6 +407,20 @@ export const _memoWeighForTest = (k, list) => memoWeigh(k, list);
  *   그때 주소 꼴 id 가 있으면 `hostsOfServer` 가 id 갈래 값을 앞에 둔다(58회차 R58S-1 — 56회차 판 `[id, URL 이름]`) · host 갈래가 비면 id 갈래로.
  */
 function hostFormsOf(host) {
+  const base = hostFormsOne(host);
+  // 65회차 R65S-1(S 관찰 · 메인 재현 — iDRAC 등록부가 생긴 때부터): 옛 판 등록부가 대문자 · 역빗금 · 다른 스킴 앞에 'https://' 를 한 번 더 붙여 저장한 값
+  //   ('https://HTTPS://idrac-01.example' — URL 이 읽는 이름 'https')은 사람이 적은 이름('idrac-01.example')이 재료에서 빠져 운영자 화면에 원문으로 나갔다.
+  //   등록부의 주소 꼴(`canonIdracHost` 하나)로 읽은 이름을 **더한다** — 수집이 실제로 붙는 이름('https')은 그대로 둔다(40회차 불변식 '수집이 붙는 이름은 가림 변형에 있다' —
+  //   관리자가 다시 저장하면 바른 꼴이 되어 사라진다). 스킴이 겹치지 않은 값(정상 저장값 · 엣지 원문 — 거의 전부)은 예전 그대로.
+  //   등록부 상한(`HOST_MAX_LEN`)을 넘는 값은 정규식 앞에서 그대로 둔다(155회차).
+  const c = host.length <= HOST_MAX_LEN ? canonIdracHost(host) : null;
+  if (!c || c.nested < 2) return base;
+  const more = hostFormsOne(c.host);
+  const f = [...base.f];
+  for (const v of more.f) if (!f.includes(v)) f.push(v);
+  return Object.freeze({ f: Object.freeze(f.map(ownOf(host))), ok: base.ok || more.ok });
+}
+function hostFormsOne(host) {
   const raw = host.replace(URL_TAB_NL, '');
   const h = cleanTag(raw);
   const ok = !!h && HOST_BODY_HAS_ADDR(h);

@@ -3,6 +3,7 @@
 //          재료 개수는 집계 끝 · 법인 글의 대조 표식은 그 법인을 읽을 때 새로 잡아, 집계 도중 서버 등록 + 그 주소를 적은 이름이 '글 +1 · 주소 가림 +0'(어느 순간에도 없던 수) ·
 //          기록 지우기는 가림 수(앞)와 재료 개수(뒤)를 한 응답에 함께 냈다 — 이제 재료는 흡수 하나의 순간(차례 끝 갈고리의 세대 · 개수 · 같은 차례의 색인 · 다 센 뒤 세대 대조)이고
 //          법인 글은 그 흡수의 원장 표식으로 대조한다(`censusMaterial` · `censusCorpRead`).
+//   65회차 R65L-1: 그 표식 뒤 쓰기가 있었던 법인은 읽기 직전 새 표식으로 대조하고(재료를 다시 흡수하지 않는다) 다 센 뒤 재료 세대를 확인한다 — ③b · R64L-1 · ③e 의 기대값을 그 뜻으로 고쳤다.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -117,14 +118,14 @@ test('R64S-1 ③ 기록 지우기 + 그 법인 쓰기 — 그 법인은 지운 �
   assert.equal(log.filter((x) => x === 'kr:0:index').length, 2, log.join(' '));   // 재료가 바뀌어 처음 법인부터
 });
 
-test('R64S-1 ③b 재료는 그대로 · 그 법인 쓰기만 — 그 법인만 다시 읽는다(처음부터 다시 세지 않는다)', async () => {
+test('R64S-1 ③b 재료는 그대로 · 그 법인 쓰기만 — 그 법인은 읽기 순간의 글로 센다(처음부터 다시 세지 않는다 · 65회차 R65L-1: 다시 읽지 않고 다 센 뒤 재료 세대 확인)', async () => {
   const before = await census();
   let did = false;
   const { c, log } = await censusWith(async (corp, i, w) => {
     if (corp === 'kr' && i === 0 && w === 'room' && !did) { did = true; await addUs('plain us 4', 32); }
   });
   assert.equal(c.statusCode, 200); assert.ok(did);
-  assert.ok(log.includes('us:1:index'), log.join(' '));
+  assert.ok(!log.includes('us:1:index') && log.includes('null:0:final'), log.join(' '));   // 65회차 R65L-1: us 쓰기는 us 읽기 앞에 끝났다 — 읽기 직전 새 표식으로 그 순간의 글 · 다 센 뒤 재료 세대 확인
   assert.equal(log.filter((x) => x === 'kr:0:index').length, 1, log.join(' '));
   assert.ok(!log.some((x) => x.startsWith('kr:1:')), `kr 은 다른 법인 쓰기로 다시 읽지 않는다: ${log.join(' ')}`);   // 64회차 R64L-1(전 법인 번호로 대조하면 다시 읽는다)
   assert.equal(c.body.fields.label.total, before.body.fields.label.total + 1);
@@ -139,10 +140,10 @@ test('R64L-1 kr 을 읽는 틈마다 다른 법인(us)만 쓰면 kr 은 다시 �
   assert.equal(c.statusCode, 200, JSON.stringify(c.body).slice(0, 200));
   assert.ok(wrote >= 2, String(wrote));   // kr 전산실 둘 — 틈마다
   assert.ok(!log.some((x) => x.startsWith('kr:1:')), log.join(' '));
-  assert.ok(log.includes('us:1:index') && !log.includes('us:2:index'), log.join(' '));   // us 는 한 번만 다시(그 뒤 쓰기 없음)
+  assert.ok(!log.includes('us:1:index'), log.join(' '));   // us 는 다시 읽지 않는다(65회차 R65L-1 — 읽기 직전 새 표식 · 64회차 판은 재료 흡수 표식이라 한 번 다시 읽었다)
 });
 
-test('R64S-1 ③e 앞 법인을 다시 읽은 흡수의 표식으로 뒤 법인을 대조 — 그 흡수 앞에 끝난 뒤 법인 쓰기로는 뒤 법인을 다시 읽지 않는다', async () => {
+test('R64S-1 ③e 앞 법인을 읽는 동안 앞 · 뒤 법인 쓰기 — 앞 법인만 다시 읽고(재료는 다시 흡수하지 않음 — 65회차 R65L-1) 뒤 법인은 읽기 순간의 글', async () => {
   let did = false;
   const { c, log } = await censusWith(async (corp, i, w) => {
     if (corp === 'kr' && i === 0 && w === 'room' && !did) {
@@ -152,8 +153,9 @@ test('R64S-1 ③e 앞 법인을 다시 읽은 흡수의 표식으로 뒤 법인�
     }
   });
   assert.equal(c.statusCode, 200); assert.ok(did);
-  assert.ok(log.includes('kr:1:index'), log.join(' '));   // kr 은 다시(새 흡수 — 두 쓰기 뒤의 표식)
-  assert.ok(!log.includes('us:1:index'), `us 쓰기는 그 흡수 앞이라 다시 읽지 않는다: ${log.join(' ')}`);
+  assert.ok(log.includes('kr:1:index'), log.join(' '));   // kr 은 다시(읽기 직전 새 표식 — 두 쓰기 뒤)
+  assert.ok(!log.includes('us:1:index'), `us 쓰기는 us 읽기 앞이라 다시 읽지 않는다: ${log.join(' ')}`);
+  assert.deepEqual(log.filter((x) => x.endsWith(':material')), ['null:0:material'], log.join(' '));   // 65회차 R65L-1: 다시 읽어도 재료는 처음 흡수 그대로
   assert.equal(log.filter((x) => x === 'kr:0:index').length, 1, log.join(' '));   // 재료는 그대로 — 처음부터 다시 세지 않는다
 });
 

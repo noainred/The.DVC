@@ -119,7 +119,7 @@ describe('RackTool.jsx 배선 — 컴포넌트가 위 판정을 실제로 쓴다
     expect(src).toMatch(/setView\(\{ \.\.\.v, loadSeq: my, readAt \}\)/);   // 47회차: 읽은 순번(readAt)도 붙인다
     expect(src).toMatch(/onFailed=\{\(text, forCorp, alive, from, unknown\) => restoreFailedParentRun\(\{ text, forCorp, alive, from, unknown \}, restoreIo\(modal\)\)\}/);   // 49회차 R49W-3: 시작한 창이 살아 있는가 · 57회차 R57W-1: 시작한 창의 표지 · 58회차 R58W-1: 결과 모름이면 본문도 · 63회차 R63W-1: 몸통은 rackView.js
     // 29회차 R29W-1: 되돌리기 몸통이 rackView.js versionRestoreRun 으로 옮겨 갔다 — 창은 onFailed 를 넘기고, 실패 두 갈래(서버 거절 · 던짐)는 그 함수가 부모에 알린다(행동은 rackViewR29fix1208 이 본다)
-    expect(src).toMatch(/onRestored: \(text, c\) => onRestored\(text, c, self\.current\), onFailed: \(why, c, unknown\) => onFailed\?\.\(why, c, alive\.current, self\.current, unknown\),\s*\}\);/);   // 57회차 R57W-1: 시작한 창의 표지를 함께
+    expect(src).toMatch(/onRestored: \(text, c, changed\) => onRestored\(text, c, self\.current, changed\), onFailed: \(why, c, unknown\) => onFailed\?\.\(why, c, alive\.current, self\.current, unknown\),\s*\}\);/);   // 57회차 R57W-1: 시작한 창의 표지를 함께
     const view = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8');
     const run = view.slice(view.indexOf('export async function versionRestoreRun('), view.indexOf('export function restoreConflictText('));
     expect(run.match(/onFailed\?\.\(/g)?.length).toBe(3);   // 서버 거절(본문) · 던진 거절 · 결과 모름(59회차 R59W-1)

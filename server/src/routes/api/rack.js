@@ -961,9 +961,9 @@ const CENSUS_FIELDS = Object.freeze(['label', 'model', 'rackName', 'rackRow', 'r
  *   없던 수 · 그때 조회 계정은 가려 본다) · 집계 도중 기록 지우기는 가림 수(앞 기록)와 재료 개수(뒤 기록)를 한 응답에 함께 냈다.
  *   이제 재료는 흡수 하나의 순간이다: 세대 · 개수는 그 흡수 **차례 끝 갈고리**(`atEnd` — 그 차례에는 기록 지우기 · 다른 흡수가 끼지 못한다 · 기록 관리 45회차와 같은 장치)에서,
  *   가림 색인은 같은 차례에서 베낀 값(`got.ix` — 세대가 같아야 한다)이고, 첫 마디 · 출처는 그 뒤 기록을 읽어 세되 다 센 뒤 세대가 그대로일 때만 쓴다(바뀌었으면 흡수부터 다시 ·
- *   `STABLE_TRIES` 번 · 넘으면 503 — 25만 × 2 값을 차례 안에서 베끼면 수십 ms 정지라 베끼지 않는다). 법인 글은 그 흡수의 원장 표식(등록부를 읽기 바로 앞 — 조회 계정 판본
- *   `stableRead` 와 같은 표식)으로 대조한다(`censusCorpRead`) — 조회 계정이 그 흡수로 받았을 응답과 같은 규칙이다.
- *   모든 법인은 같은 재료 세대로 센다 — 법인을 다시 읽으려 흡수했는데 세대가 바뀌었으면 처음 법인부터 다시 센다(`censusCount` · 응답의 재료 개수가 모든 법인의 가림과 같은 재료).
+ *   `STABLE_TRIES` 번 · 넘으면 503 — 25만 × 2 값을 차례 안에서 베끼면 수십 ms 정지라 베끼지 않는다). 법인 글은 먼저 그 흡수의 원장 표식(등록부를 읽기 바로 앞 — 조회 계정 판본
+ *   `stableRead` 와 같은 표식)으로 대조한다(`censusCorpRead` — 조회 계정이 그 흡수로 받았을 응답과 같은 규칙) · 그 뒤 쓰기가 있었던 법인은 읽기 순간의 글로 세고 다 센 뒤 재료 세대를 확인한다(65회차 R65L-1).
+ *   모든 법인은 같은 재료로 센다 — 세대가 바뀌었으면 처음 법인부터 다시 센다(`censusCount` · 응답의 재료 개수가 모든 법인의 가림과 같은 재료).
  */
 const CENSUS_BUSY_REASON = '세는 동안 랙 원장이나 가림 재료가 계속 바뀌어 한 시점으로 세지 못했습니다 — 잠시 뒤 다시 세기를 누르세요.';
 async function censusMaterial(pause) {
@@ -995,61 +995,61 @@ async function censusMaterial(pause) {
   throw new R.RackError(503, CENSUS_BUSY_REASON, { code: 'ledgerBusy' });   // 화면(재시도 0 · 180초 시한)은 이 사유를 그대로 보인다
 }
 /**
- * 가림 집계의 법인 하나 읽기 — 그 법인 글과 전 법인 시리얼 색인을 재료(`censusMaterial`)와 **한 시점**에서(63회차 R63L-1 · 64회차 R64S-1).
+ * 가림 집계의 법인 하나 읽기 — 그 법인 글과 전 법인 시리얼 색인을 **한 시점**에서(63회차 R63L-1 · 64회차 R64S-1 · 65회차 R65L-1).
  *   `corpTexts` 는 전산실마다 읽고 양보한다(6회차 성능 5 — 통째로 읽으면 장비 5만 대 법인에서 0.4초 정지). 63회차 R63L-1(L 추정 → 메인 재현 · 집계 도입부터): 그 틈의 쓰기가 앞 전산실은 옛 원장 ·
  *   뒤 전산실은 새 원장으로 섞인 수를 만들었다(메모가 있는 장비 1대를 전산실 A 에서 B 로 옮기면 '메모가 있는 장비 2 · 장비 2'). 색인도 집계 처음에 한 번 만들어 집계 도중 새로 적힌 시리얼이 든 글을
- *   '글은 새 원장 · 색인은 옛 원장' 으로 셌다. 규칙(조회 계정 판본 `stableRead` 와 같다): 재료 흡수의 원장 표식 뒤에 **이 법인** 쓰기가 없으면 이 법인 글은 그 재료 순간의 글이다 —
- *   바뀌었으면 재료부터 다시 흡수해 이 법인만 다시 읽는다(`STABLE_TRIES` 번 · 끊긴 요청은 다시 읽지 않음 · 넘으면 503 ledgerBusy — 섞인 수를 내지 않는다).
+ *   '글은 새 원장 · 색인은 옛 원장' 으로 셌다.
+ *   그 글이 어느 순간의 글인가는 둘 중 하나로 정한다(앞 것부터):
+ *    · `at: 'material'` — 재료 흡수의 원장 표식(`M.mark` — 등록부를 읽기 바로 앞) 뒤에 **이 법인** 쓰기가 없다 → 그 재료 순간의 글(조회 계정 판본 `stableRead` 와 같은 규칙 · 64회차 R64S-1).
+ *    · `at: 'read'` — 그 뒤 쓰기는 있었지만 **이 읽기 직전의 새 표식** 뒤에는 없다 → 이 읽기 순간의 글(63회차 판의 창). 이 글은 재료 흡수 뒤의 글이라 그 사이 등록부가 바뀌었을 수 있다 —
+ *      집계가 모든 법인을 센 뒤 흡수 한 번으로 재료 세대를 확인한다(`censusCount` — 같으면 그 사이 기록이 바뀌지 않았고 이 글을 읽을 때 있던 등록부 값도 기록에 있었다 · 다르면 처음부터).
+ *   둘 다 아니면(읽는 동안 이 법인 쓰기) 이 법인만 다시 읽는다 — **재료는 다시 흡수하지 않는다**(65회차 R65L-1 — L 재현 · 64회차 수정이 만든 것: 64회차 판은 다시 읽을 때마다
+ *   재료 흡수 · 첫 마디 · 출처부터 다시 해 대조 창이 '흡수 + 파생 + 색인 + 읽기' 로 넓어져, 등록부 6만 · 조회 계정 동시 · 큰 법인에 사람 속도(약 2초) 쓰기에서 재료는 그대로인데 503 이 25/28 났다 · 63 판 0/28).
+ *   `STABLE_TRIES` 번 · 끊긴 요청은 다시 읽지 않음 · 넘으면 503 ledgerBusy — 섞인 수를 내지 않는다.
  *   법인끼리는 제 시점이다 — 원장은 법인마다 따로고(장비가 법인을 넘어 옮겨지지 않는다 · 되돌리기는 다른 법인 id 와 겹치면 거절) 집계 전체를 한 시점으로 묶으면 어느 법인
  *   쓰기 하나가 전체를 다시 읽게 한다. 전 법인 시리얼 색인은 읽을 때의 원장으로 만든다(조회 계정 판본과 같은 한계 — 13회차 L13-1: 다른 법인에 집계 도중 적힌 시리얼은 그 법인 글의 가림에 한 번 빠지거나 든다).
  */
-async function censusCorpRead(req, corpId, pause, mat) {
-  let M = mat;
+async function censusCorpRead(req, corpId, pause, M) {
   for (let i = 0; i < STABLE_TRIES; i += 1) {
-    if (i > 0) {
-      if (requestGone(req)) break;   // 받을 쪽이 없다 — 다시 읽지 않는다(17회차 K17-1)
-      M = await censusMaterial(pause);   // 다시 읽을 때는 재료부터(새 흡수 · 새 표식 — `stableRead` 가 시도마다 흡수하는 것과 같다)
-      if (M.gen !== mat.gen) return { restart: true, mat: M };   // 재료(기록)가 바뀌었다 — 앞 법인은 옛 재료로 셌다 · 집계를 새 재료로 처음부터(`maskCensus`)
-    }
+    if (i > 0 && requestGone(req)) break;   // 받을 쪽이 없다 — 다시 읽지 않는다(17회차 K17-1)
+    const mark = R.ledgerMark();   // 이 읽기 직전(`at: 'read'` 의 기준)
     const ids = await R.ledgerCorpIds();
     const corpIdx = await ledgerSerialIndex(ids, { pause, keep: new Set(ids.map((x) => String(x || ''))) });
     const hook = _censusRoomPauseForTest;
     if (hook) await hook(corpId, i, 'index');
     const t = await R.corpTexts(corpId, { pause: hook ? async () => { await hook(corpId, i, 'room'); await pause(); } : pause });
-    // 표식은 **그 재료 흡수가 등록부를 읽기 바로 앞**의 것 — 법인을 읽을 때 새로 잡으면(63회차 판) 흡수 뒤 · 이 법인 차례 전의 쓰기를 보지 못한다(R64S-1)
-    if (!R.ledgerChanged(M.mark, [corpId])) return { t, corpIdx, mat: M };
+    if (!R.ledgerChanged(M.mark, [corpId])) return { t, corpIdx, at: 'material' };
+    if (!R.ledgerChanged(mark, [corpId])) return { t, corpIdx, at: 'read' };
   }
   throw new R.RackError(503, CENSUS_BUSY_REASON, { code: 'ledgerBusy' });   // 화면(재시도 0 · 180초 시한)은 이 사유를 그대로 보인다
 }
 async function maskCensus(req, corpIds) {
   const pause = createYielder();
-  let M = await censusMaterial(pause);
   for (let round = 0; round < STABLE_TRIES; round += 1) {
     if (round > 0 && requestGone(req)) break;   // 받을 쪽이 없다 — 다시 세지 않는다(17회차 K17-1)
+    const M = await censusMaterial(pause);   // 회차마다 재료 한 순간(처음부터 다시 셀 때는 새 흡수 — 마지막 회차 뒤에는 흡수하지 않는다)
     const out = await censusCount(req, corpIds, pause, M);
     if (!out.restart) return out.body;
-    M = out.mat;   // 다시 흡수한 새 재료로 처음 법인부터(그 흡수의 표식으로 법인마다 대조)
   }
   throw new R.RackError(503, CENSUS_BUSY_REASON, { code: 'ledgerBusy' });   // 화면(재시도 0 · 180초 시한)은 이 사유를 그대로 보인다
 }
 /**
- * 가림 집계 한 회차 — 모든 법인을 **같은 재료 세대**(`M0.gen`)로 센다(64회차 R64S-1 보강). 법인 쓰기로 다시 흡수했는데 재료가 바뀌었으면(서버 등록 · 기록 지우기 · 새 태그)
- *   앞 법인은 옛 재료로 셌으므로 `{ restart }` 를 돌려 처음 법인부터 다시 센다 — 응답의 재료 개수(`material`)는 모든 법인을 센 그 재료의 것이다. 법인끼리 원장은 제 시점(63회차 R63L-1).
+ * 가림 집계 한 회차 — 모든 법인을 **같은 재료**(`M` — 흡수 하나의 순간)로 센다(64회차 R64S-1 보강). 법인 글이 재료 순간의 글이 아닌 법인(`at: 'read'`)이 있으면 다 센 뒤
+ *   흡수 한 번으로 재료 세대를 확인하고, 바뀌었으면(서버 등록 · 기록 지우기 · 새 태그) `{ restart }` 를 돌려 처음 법인부터 새 재료로 다시 센다(65회차 R65L-1 — 법인을 다시 읽을 때마다 흡수하지 않는다).
+ *   응답의 재료 개수(`material`)는 모든 법인을 센 그 재료의 것이다. 법인끼리 원장은 제 시점(63회차 R63L-1).
  */
-async function censusCount(req, corpIds, pause, M0) {
-  let M = M0;
+async function censusCount(req, corpIds, pause, M) {
   const blank = () => ({ total: 0, addr: 0, tag: 0, firstLabel: 0, altIp: 0 });
   const fields = Object.fromEntries(CENSUS_FIELDS.map((f) => [f, blank()]));
   const samples = []; let sampleOmitted = 0; let notes = 0; let places = 0; let racks = 0;
   // 시리얼 가림은 조회 계정 판본과 같은 재료 — 전 법인 원장 시리얼 하나(19회차 반증 S19-2). 읽기 · 만들기는 전산실마다 · 조각으로(7회차 P7-5).
   //   그 색인과 법인 글은 **법인마다 한 시점**에서(`censusCorpRead` — 63회차 R63L-1). 색인이 앞 법인과 같은 것이면 가림을 다시 만들지 않는다.
-  //   재료(주소 가림 · 첫 마디)는 모든 법인이 같은 세대(64회차 R64S-1) — 법인을 다시 읽으려 흡수했는데 세대가 바뀌었으면 처음 법인부터(`maskCensus`). 색인이 앞 법인과 같으면 가림을 다시 만들지 않는다.
+  //   재료(주소 가림 · 첫 마디)는 모든 법인이 같은 재료(64회차 R64S-1) — 읽기 순간의 글로 센 법인이 있으면 다 센 뒤 재료 세대를 확인하고 바뀌었으면 처음 법인부터(`maskCensus` · 65회차 R65L-1).
   let tagMask = null; let tagIdx = null;
+  let readMoment = false;   // 재료 순간이 아닌 읽기 순간의 글로 센 법인이 있다 — 다 센 뒤 재료 세대를 확인한다
   for (const corpId of corpIds) {
-    const got = await censusCorpRead(req, corpId, pause, M);
-    if (got.restart) return got;
-    const { t, corpIdx } = got;
-    M = got.mat;   // 같은 세대의 새 흡수(이 법인을 다시 읽었으면 그 표식) — 가림 색인 사본이 바뀌었을 수 있다
+    const { t, corpIdx, at } = await censusCorpRead(req, corpId, pause, M);
+    if (at === 'read') readMoment = true;
     if (corpIdx !== tagIdx) { tagIdx = corpIdx; tagMask = textMaskOf({ admin: false, showSerial: false, ix: M.ix, corpIdx }); }   // 가림 색인은 회차 안에서 같은 세대(같은 값)
     notes += t.notes; places += t.places; racks += t.racks;
     const seen = new Set();
@@ -1072,6 +1072,14 @@ async function censusCount(req, corpIds, pause, M0) {
       if (c.length <= 300 && parts.some((p) => altIpLike(p))) { f.altIp += 1; hits.push('altIp'); }
       if (hits.length) { if (samples.length < CENSUS_SAMPLE_MAX) samples.push({ corpId, field: x.field, where: x.where, text: x.text, hits }); else sampleOmitted += 1; }
     }
+  }
+  if (readMoment) {
+    // 65회차 R65L-1: 읽기 순간의 글은 재료 흡수 뒤의 글이다 — 다 센 뒤 흡수 한 번(인벤토리 태그까지 · 처음 재료와 같은 꼴)의 세대가 처음 재료와 같으면 그 사이 기록은 바뀌지 않았고
+    //   (세대는 오르기만 한다 · 기록을 바꾸는 길은 모두 세대를 올린다) 그 글을 읽을 때 있던 등록부 값도 기록에 있었다(지금 등록부에 남은 값이면 이 흡수가 담는다). 다르면 처음 법인부터 새 재료로.
+    //   한계(타협 — rack.md 65회차): 그 글을 읽은 뒤 · 이 흡수 앞에 등록됐다 빠진 서버는 이 흡수가 보지 못한다(그 사이 어느 흡수도 없었을 때만 — 조회 계정 요청 · 60초 주기가 흡수한다).
+    const hook = _censusRoomPauseForTest;
+    if (hook) await hook(null, 0, 'final');
+    if ((await absorbFleet(null, { forceInv: true })) !== M.gen) return { restart: true };
   }
   const sum = blank();
   for (const f of CENSUS_FIELDS) for (const k of Object.keys(sum)) sum[k] += fields[f][k];

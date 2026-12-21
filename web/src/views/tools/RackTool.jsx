@@ -21,7 +21,7 @@ import {
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, lostViewReason, modalWithRoom, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText, staleBannerText, roomEditState, editAvailable, emptyRoomText, placeInitOf,
-  typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, roomWriteRun, writeThenReload, goneAdd, goneHidden, restoredParentRun, restoreFailedParentRun, versionsReloadDue, versionsListLoad,
+  typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, roomWriteRun, writeThenReload, goneAdd, goneHidden, goneRestore, restoredParentRun, restoreFailedParentRun, versionsReloadDue, versionsListLoad,
   roomRevHold, saveButtonText, revHoldNoteText, dropBlockText,
 } from './rackView.js';
 
@@ -537,7 +537,7 @@ function VersionsModal({ corpId, corpName, isAdmin, postOp, onClose, onRestored,
     await versionRestoreRun({ corpId, versionId: selVid, latestId: Number.isInteger(detail?.restoreBase) ? detail.restoreBase : null, types: typeof detail?.restoreTypes === 'string' ? detail.restoreTypes : undefined }, {
       post: postOp, reload: load,   // 보내기는 부모의 쓰기 추적표로(47회차 R47W-1 — 되돌리는 동안 · 뒤 다시 불러오기 전 고치기 창 잠금)
       setBusy, setMsg, setConfirm, refreshDetail: retryDetail, clearPick: () => setSelVid(null),
-      onRestored: (text, c) => onRestored(text, c, self.current), onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),
+      onRestored: (text, c, changed) => onRestored(text, c, self.current, changed), onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),
     });
   };
   const versions = list?.versions || [];
@@ -812,6 +812,8 @@ export default function RackTool() {
   /** 판 되돌리기 부모 몸통의 배선 — `shown` = 그 판 기록 창을 그린 때의 창 객체(그 창이 아직 열려 있을 때만 닫는다). */
   const restoreIo = (shown) => ({
     ...reloadIo, say, corpNow: () => corpIdRef.current,
+    // 65회차 R65W-1: 되돌리기가 없앤 · 되살린 데이터센터 · 전산실의 숨김 — 지우기(`write` 의 hide)와 같은 표(`gone`)
+    treeSeqNow: () => loadTree.seq(), regone: (changed, need) => setGone((g) => goneRestore(g, changed, need, treeSeqRef.current)),
     signal: (corp, from) => setVerSignal((v) => ({ corp, n: v.n + 1, from })),
     closeIfOpen: () => { if (modalRef.current === shown) setModal(null); },
   });
@@ -1151,7 +1153,7 @@ export default function RackTool() {
           postOp={(body) => wt.current.track({ corp: body?.corpId }, (post) => post(body))}
           // 부모 몸통은 `rackView.js restoredParentRun` · `restoreFailedParentRun`(63회차 R63W-1 — 시험이 그 함수를 부른다 · 판정 · 순서는 그 머리말).
           //   창을 닫는 판정은 **이 창 객체**(그린 때의 modal)가 아직 열려 있을 때만 — 48회차 R48W-3 · 법인 판정은 지금 법인(49회차 R49W-3).
-          onRestored={(text, forCorp, from) => restoredParentRun({ text, forCorp, from }, restoreIo(modal))}
+          onRestored={(text, forCorp, from, changed) => restoredParentRun({ text, forCorp, from, changed }, restoreIo(modal))}
           onFailed={(text, forCorp, alive, from, unknown) => restoreFailedParentRun({ text, forCorp, alive, from, unknown }, restoreIo(modal))} />
       ) : null}
       {modal?.kind === 'census' ? <RackMaskCensus onClose={() => setModal(null)} /> : null}

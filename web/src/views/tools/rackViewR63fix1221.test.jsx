@@ -16,7 +16,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const src = stripComments(fs.readFileSync(path.join(here, 'RackTool.jsx'), 'utf8'));
 const gate = () => { let open; let fail; const p = new Promise((r, j) => { open = r; fail = j; }); return { p, open, fail }; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const W_OK = 'onRestored={(text, forCorp, from) => restoredParentRun({ text, forCorp, from }, restoreIo(modal))}';
+const W_OK = 'onRestored={(text, forCorp, from, changed) => restoredParentRun({ text, forCorp, from, changed }, restoreIo(modal))}';
 const W_FAIL = 'onFailed={(text, forCorp, alive, from, unknown) => restoreFailedParentRun({ text, forCorp, alive, from, unknown }, restoreIo(modal))}';
 
 /** 다시 읽기 흉내 — 부른 차례를 적고, 목록 읽기는 문(gate)이 열릴 때까지 붙잡는다. */

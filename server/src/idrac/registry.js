@@ -172,6 +172,35 @@ export function matchKeys(entry) {
   return [...keys];
 }
 
+/**
+ * 65회차 R65S-1(S 관찰 · 메인 재현 — 이 등록부가 생긴 때부터): 등록 · 연결 시험이 받는 iDRAC 주소의 꼴은 이 함수 하나로 정한다.
+ *   예전 판은 스킴을 `/^https?:\/\//` 로(대소문자 · 역빗금 구분) 보아, 엑셀이 첫 글자를 대문자로 바꾼 CSV 'Https://idrac-01.example' · 'HTTPS://…' · 'https:\\…' 를
+ *   스킴 없는 값으로 읽고 'https://' 를 한 번 더 붙여 저장했다('https://HTTPS://idrac-01.example' — URL 이 읽는 이름은 'https'). 수집은 'https' 로 붙다 실패하고,
+ *   랙 가림 재료는 그 'https' 를 주소로 삼아 운영자 화면에 의도한 FQDN 을 원문으로 보이고 낱말 'https' 를 가렸다. 'ssh://…' 처럼 다른 스킴도 같은 꼴로 저장됐다.
+ * 규칙: 스킴은 대소문자 무시 · 스킴 뒤 빗금 · 역빗금 묶음과 경로의 역빗금은 URL 이 http · https 에서 읽는 대로 빗금 · 겹친 스킴(옛 판이 저장한 'https://HTTPS://x')은 **안쪽 스킴**(사람이 적은 것)으로 ·
+ *   http · https 밖의 스킴은 `issue` · 스킴이 없으면 https · 끝 '/' 제거. `host` 는 issue 가 있어도 그 꼴로 돌려준다(랙 가림 재료가 옛 저장값에서 의도한 이름을 찾게 —
+ *   접속에는 쓰지 않는다: 접속처는 관리자가 다시 저장할 때만 바뀐다(`util/secretCarry.js` — 저장 비밀번호를 새 접속처로 옮기지 않는다)).
+ *   `nested` — 떼어 낸 스킴 수(2 이상이면 옛 판이 겹쳐 저장한 값). 외부 입력 정규식은 앵커 + 짧은 상한(스킴 32자) · 겹침은 8번까지 — 길이 상한은 부르는 쪽이 먼저 자른다(155회차).
+ */
+const HTTP_SCHEME = /^(https?):[/\\]+/i;                       // URL 이 http · https 에서 읽는 꼴 — 스킴 뒤 빗금 · 역빗금 묶음
+const OTHER_SCHEME = /^([A-Za-z][A-Za-z0-9+.-]{0,31}):[/\\]{2}/;   // 그 밖의 스킴('ssh://' · 'ftp:\\')
+export function canonIdracHost(raw) {
+  let s = String(raw ?? '').trim();
+  let scheme = 'https';
+  let issue = null;
+  let nested = 0;
+  for (let i = 0; i < 8; i++) {
+    const m = HTTP_SCHEME.exec(s) || OTHER_SCHEME.exec(s);
+    if (!m) break;
+    const sc = m[1].toLowerCase();
+    if (sc !== 'http' && sc !== 'https') issue = issue || `iDRAC 주소는 http · https 주소만 넣을 수 있습니다(받은 스킴 ‘${sc}’).`;
+    scheme = sc; s = s.slice(m[0].length); nested++;
+  }
+  if (HTTP_SCHEME.test(s) || OTHER_SCHEME.test(s)) issue = issue || 'iDRAC 주소의 스킴이 너무 여러 번 겹쳤습니다.';
+  if (s.includes('\\')) s = s.replaceAll('\\', '/');   // 경로의 역빗금 — URL 이 http · https 에서 빗금으로 읽는다
+  return { host: trimTrailingSlashes(`${scheme}://${s}`), issue, nested };
+}
+
 /** Validate + normalize an incoming server payload. Returns [entry, error]. */
 /** 155회차: 등록 · 연결 테스트가 받는 host 길이 상한(스킴 · 포트 · 경로 포함 — horizon · 수집 서버 URL 과 같은 2,048자). */
 export const HOST_MAX_LEN = 2048;
@@ -192,9 +221,8 @@ function normalize(body, existing = null) {
   // 155회차(실측): 길이를 **정규식보다 먼저** 자른다 — 예전에는 상한이 없고 끝 '/' 를 /\/+$/ 로 지워, '/' 가 길게 이어진 host 한 줄(관리자 등록 · CSV 칸 · 본문 1MB)이
   //   이벤트 루프를 막았다(4만 자 0.69초 · 8만 자 2.4초 — O(n²)) · 그 host 는 그대로 등록부에 저장됐다. 루트 규칙 ‘길이를 먼저 자르고 선형으로’.
   if (host.length > HOST_MAX_LEN) return [null, `host 가 너무 깁니다(최대 ${HOST_MAX_LEN.toLocaleString('en-US')}자).`];
-  // Accept a bare IP/hostname and normalize to https://host.
-  if (!/^https?:\/\//.test(host)) host = `https://${host}`;
-  host = trimTrailingSlashes(host);
+  // Accept a bare IP/hostname and normalize to https://host — 꼴은 `canonIdracHost` 하나(65회차 R65S-1 — 대소문자 · 역빗금 · 겹친 스킴 · 다른 스킴).
+  { const c = canonIdracHost(host); if (c.issue) return [null, c.issue]; host = c.host; }
   // 160회차(155 F2 반증 — 재현): 상한은 **저장되는 꼴**(스킴을 붙인 뒤)에도 건다 — 위 검사만으로는 스킴 없는 2,041~2,048자 host 가 등록은 되고
   //   ‘https://’ 가 붙어 2,049자 넘게 저장돼, 그 뒤의 모든 수정(이름 · 사용 여부 · 병합 가져오기)이 저장값을 다시 읽다 '너무 깁니다' 로 거절됐다(지우기만 가능).
   if (host.length > HOST_MAX_LEN) return [null, `host 가 너무 깁니다(최대 ${HOST_MAX_LEN.toLocaleString('en-US')}자 — 스킴 포함).`];
@@ -552,7 +580,7 @@ export function parseCsv(text) {
 
 const CARRY_MOVED_REASON = '접속 주소나 계정이 저장값과 달라 저장된 비밀번호를 쓰지 않습니다 — 비밀번호를 입력해 주세요.';   // 91회차 ⓐ — vcenter/registry.js 와 같은 문구
 /** 저장(normalize)과 같은 host 꼴 — 스킴 없으면 https · 끝 / 제거(비교용). 길이를 먼저 자른다(외부 입력 정규식). */
-const testHostKey = (h) => { let t = String(h ?? '').trim().slice(0, 2048); if (!/^https?:\/\//.test(t)) t = `https://${t}`; while (t.endsWith('/')) t = t.slice(0, -1); return t; };
+const testHostKey = (h) => canonIdracHost(String(h ?? '').trim().slice(0, 2048)).host;   // 65회차: 저장과 같은 꼴 하나
 /** Test connectivity + read current power for a server (uses stored pw if blank). */
 export async function testServer(body) {
   let entry = body;
@@ -570,8 +598,8 @@ export async function testServer(body) {
   // normalize host the same way as save
   let host = String(entry.host).trim();
   if (host.length > HOST_MAX_LEN) return { ok: false, reason: `host 가 너무 깁니다(최대 ${HOST_MAX_LEN.toLocaleString('en-US')}자).` };   // 155회차: 정규식보다 먼저(등록 normalize 와 같은 상한)
-  if (!/^https?:\/\//.test(host)) host = `https://${host}`;
-  const normalized = { ...entry, host: trimTrailingSlashes(host) };
+  { const c = canonIdracHost(host); if (c.issue) return { ok: false, reason: c.issue }; host = c.host; }   // 65회차: 저장(normalize)과 같은 꼴
+  const normalized = { ...entry, host };
   // 전체 점검 33회차 F1(재현): 등록(normalize)과 같은 SSRF 정적 가드 — 예전에는 연결 테스트만 루프백 · 링크로컬 · 우회 표기를 그대로 찔렀다
   //   (IP 리터럴은 dispatcher 의 ssrfLookup 을 타지 않는다). 저장 비밀을 물려받는 테스트는 host 가 저장값이라 등록 때 이미 지났다.
   { const ssrf = ssrfBlockReason(normalized.host); if (ssrf) return { ok: false, reason: `host 거부: ${ssrf}` }; }

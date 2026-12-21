@@ -2290,6 +2290,11 @@ export async function restoreVersion({ corpId, versionId, expectLatestId, expect
     for (const r of snap.rooms) log(db, { user, corpId, roomId: r.id, action: 'version.restore', detail, version: false });
     saveVersion(db, corpId, { user, action: 'version.restore', detail });
     const next = db.prepare('SELECT seq FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(corpId);
-    return { restoredFrom: v.seq, latestId: next.seq, counts: countsOf(snap) };
+    // 65회차 R65W-1(W 재현 · 판 되돌리기 도입(11-20)부터): 되돌리기도 데이터센터 · 전산실을 없애고 되살리는 쓰기다 — 화면이 지우기(64회차 R64W-1)처럼
+    //   없앤 항목을 내 쓰기 뒤 목록까지 숨기고 숨겼던 항목을 되살리게, 그 id 를 싣는다(관리자 ∧ 그 법인 쓰기 범위 응답 · 법인 원장 상한(SNAP_CAPS)만큼).
+    const snapSite = new Set(snap.sites.map((x) => x.id)); const snapRoom = new Set(snap.rooms.map((x) => x.id));
+    const removedIds = [...cur.sites.filter((x) => !snapSite.has(x.id)), ...cur.rooms.filter((x) => !snapRoom.has(x.id))].map((x) => x.id);
+    const revivedIds = [...snap.sites.filter((x) => !mine.site.has(x.id)), ...snap.rooms.filter((x) => !mine.room.has(x.id))].map((x) => x.id);
+    return { restoredFrom: v.seq, latestId: next.seq, counts: countsOf(snap), removedIds, revivedIds };
   });
 }

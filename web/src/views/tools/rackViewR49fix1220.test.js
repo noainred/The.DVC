@@ -172,11 +172,11 @@ describe('R49W-3 판 기록 창 — 실패 알림은 시작한 창이 사라졌�
     expect(vm).toContain('onFailed: (why, c, unknown) => onFailed?.(why, c, alive.current, self.current, unknown),');   // 57회차 R57W-1 — 이 창의 표지도 · 58회차 R58W-1 — 결과 모름(던짐)
     expect(src).toMatch(/<VersionsModal key=\{corpId\}[^\n]*reloadSignal=\{verSignal\}/);
     // 63회차 R63W-1: 부모 몸통은 rackView.js restoredParentRun · restoreFailedParentRun — 둘 다 신호를 먼저 · 실패 알림 판정은 restoreFailNotice(행동은 rackViewR63fix1221)
-    expect(src).toContain('onRestored={(text, forCorp, from) => restoredParentRun({ text, forCorp, from }, restoreIo(modal))}');
+    expect(src).toContain('onRestored={(text, forCorp, from, changed) => restoredParentRun({ text, forCorp, from, changed }, restoreIo(modal))}');
     expect(src).toContain('onFailed={(text, forCorp, alive, from, unknown) => restoreFailedParentRun({ text, forCorp, alive, from, unknown }, restoreIo(modal))}');
     expect(src).toContain('signal: (corp, from) => setVerSignal((v) => ({ corp, n: v.n + 1, from })),');
     const view = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'rackView.js'), 'utf8'));
-    expect(view).toMatch(/export async function restoredParentRun\(\{ text, forCorp, from \}, io\) \{\n {2}io\.signal\(forCorp, from\);/);
+    expect(view).toMatch(/export async function restoredParentRun\(\{ text, forCorp, from, changed = null \}, io\) \{\n {2}io\.signal\(forCorp, from\);/);   // 65회차: changed(없앤 · 되살린 항목) 인자
     expect(view).toMatch(/export async function restoreFailedParentRun\(\{ text, forCorp, alive, from, unknown \}, io\) \{\n {2}io\.signal\(forCorp, from\);\n {2}if \(restoreFailNotice\(alive, forCorp, io\.corpNow\(\)\)\) io\.say\('err',/);
     expect(src).not.toMatch(/modalRef\.current !== modal && spotVisible/);
   });
