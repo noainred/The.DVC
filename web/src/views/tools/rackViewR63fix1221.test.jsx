@@ -66,7 +66,8 @@ describe('R63W-1 writeThenReload — 쓰기 하나 + 성공 뒤 다시 읽기', 
 
   it('목록만 바꾸는 연산(데이터센터 추가)은 전산실을 읽지 않는다 · 새 항목 고르기(after)는 목록 뒤', async () => {
     const ev = [];
-    const io = { run: async () => ({ ok: true, id: 's9' }), ...reloads(ev) };
+    // 64회차 R64W-1: after 는 다시 읽은 목록이 새 항목을 담았을 때만 — 그 목록을 돌려준다
+    const io = { run: async () => ({ ok: true, id: 's9' }), ...reloads(ev), loadTree: () => { ev.push('loadTree'); return Promise.resolve({ sites: [{ id: 's9' }] }); } };
     await V.writeThenReload({ op: 'site.add', corpId: 'kr', name: 'S' }, {}, { after: (r) => ev.push(`after:${r.id}`) }, io);
     expect(ev).toEqual(['loadTree', 'after:s9']);
   });
@@ -74,7 +75,7 @@ describe('R63W-1 writeThenReload — 쓰기 하나 + 성공 뒤 다시 읽기', 
   it('실패 · 거절 · 결과 모름(run 이 null)이면 다시 읽지 않는다 — 결과 모름 뒤 다시 읽기는 roomWriteRun 이 한다', async () => {
     const ev = [];
     const io = { run: async () => null, ...reloads(ev) };
-    expect(await V.writeThenReload({ op: 'rack.remove', id: 'k1' }, {}, { before: () => ev.push('before'), after: () => ev.push('after') }, io)).toBe(null);
+    expect(await V.writeThenReload({ op: 'rack.remove', id: 'k1' }, { roomId: 'r1' }, { before: () => ev.push('before'), after: () => ev.push('after') }, io)).toBe(null);
     expect(ev).toEqual([]);
   });
 
@@ -150,7 +151,7 @@ describe('R63W-1 배선 — RackTool 에 다른 쓰기 · 다시 읽기 길이 �
     expect([...new Set(written)].sort()).toEqual(Object.keys(V.RELOAD_AFTER_OP).sort());
     expect(written.length).toBe(14);   // place.update 두 곳(끌어 놓기 · 장비 저장) + 나머지 열두 연산 한 곳씩
     expect(src).toContain('const reloadIo = { loadRoom: () => loadRoom(roomIdRef.current), loadTree };');
-    expect(src).toContain('const write = (body, opts, steps) => writeThenReload(body, opts, steps, { run, ...reloadIo });');
+    expect(src).toContain('const write = (body, opts, steps) => writeThenReload(body, opts, steps, {\n    run, ...reloadIo, treeSeqNow: () => loadTree.seq(), hide: (id, need) => setGone((g) => goneAdd(g, id, need, treeSeqRef.current)),\n  });');   // 64회차 R64W-1 숨김 배선
   });
   it('쓰기 뒤 다시 읽기를 손으로 적지 않는다 — Promise.all · await loadTree · await loadRoom · afterRoomWrite 없음', () => {
     expect(src).not.toContain('Promise.all(');

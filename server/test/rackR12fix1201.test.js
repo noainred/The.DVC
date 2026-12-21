@@ -210,8 +210,9 @@ test('X12-2 배선: 조회 경로(목록 · 전산실 · 엑셀 · 판 목록 ·
   const mk = sr.indexOf('const mark = v.admin ? R.ledgerMark() : (v.ledger || pre);');
   assert.ok(mk > sr.indexOf('await viewerOf(req)') && mk < sr.indexOf('await read(v)'), '관리자 표식은 흡수 뒤 · 읽기 앞');
   assert.ok(sr.includes('if (!R.ledgerChanged(mark, corpIds)) return out;') && !sr.includes('v.admin ||'), '관리자도 다시 읽기 판정');
-  const census = src.slice(src.indexOf('async function maskCensus('), src.indexOf('export function registerRack('));
-  assert.ok(census.includes('const sources = await materialSources(mat, st, pause, sourcesFor);') && census.includes('const mat = got.mat;'), 'X12-1: 가림 집계 출처도 재료 목록(합치기로 빠진 서버까지)');
+  // 64회차 R64S-1: 재료 읽기는 `censusMaterial`(흡수 하나의 순간)로 옮겼다 — 출처는 그 흡수의 재료 목록(got.mat)
+  const census = src.slice(src.indexOf('async function censusMaterial('), src.indexOf('export function registerRack('));
+  assert.ok(census.includes('const sources = await materialSources(got.mat, st, pause, sourcesFor);'), 'X12-1: 가림 집계 출처도 재료 목록(합치기로 빠진 서버까지)');
   const seenR = reg.slice(reg.indexOf("'/tools/rack/mask-seen'"), reg.indexOf("'/tools/rack/versions'"));
   // 41회차 R41L-1: '지금 값' 은 그 흡수가 재료 목록에서 모은 것 그대로(다시 모으면 조각으로 — 그것도 재료 목록) · 셈으로 보는 행동은 rackR41fix1208
   assert.ok(seenR.includes('materialSetsOf(got.material) || await currentMaterialSetsAsync(got.mat, createYielder(15))'), "X12-1: 기록 관리의 '지금 값' 도 재료 목록");

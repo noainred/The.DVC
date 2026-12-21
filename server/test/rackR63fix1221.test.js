@@ -60,7 +60,7 @@ test('R63L-1 쓰기 없음: 법인마다 한 번만 읽는다 · 수는 원장 �
     const c = await census();
     assert.equal(c.statusCode, 200);
     assert.equal(c.body.notes, 1); assert.equal(c.body.places, 2); assert.equal(c.body.racks, 3);
-    assert.deepEqual([...new Set(seen)].sort(), ['jp:0', 'kr:0']);   // 다시 읽기 없음
+    assert.deepEqual([...new Set(seen)].sort(), ['jp:0', 'kr:0', 'null:0']);   // 다시 읽기 없음 · 재료 흡수도 한 번(64회차 R64S-1 — 'null' = 재료 갈고리)
   } finally { RT._setCensusRoomPauseForTest(null); }
 });
 
@@ -117,7 +117,7 @@ test('R63L-1 계속 바뀌면 섞인 수 대신 503 ledgerBusy(다시 읽기 STA
     const c = await census();
     assert.equal(c.statusCode, 503);
     assert.equal(c.body.code, 'ledgerBusy');
-    assert.match(c.body.reason, /세는 동안 랙 원장이 계속 바뀌어/);   // 화면이 그대로 보이는 글(집계에 맞는 말 — 전산실 조회의 '화면' 글이 아니다)
+    assert.match(c.body.reason, /세는 동안 랙 원장이나 가림 재료가 계속 바뀌어/);   // 화면이 그대로 보이는 글(집계에 맞는 말 — 전산실 조회의 '화면' 글이 아니다)
     assert.equal(new Set(tries.filter((x) => x.startsWith('kr:'))).size, RT.STABLE_TRIES);
   } finally { RT._setCensusRoomPauseForTest(null); }
   if (!flip) await moveNote(false);   // 마지막이 B 로 옮긴 것이면 A 로 되돌린다

@@ -381,12 +381,12 @@ test('W13-4: 하나만 고쳐도 풀리는 곳은 순위와 무관하게 출처�
   const both = await M.materialSources([...tagged, ...solo], st, null, { h: 3, t: 2 });
   assert.ok(both.some((r) => r.source === 'collector:x'), '주소만 푸는 곳(x)도 싣는다');
   const rsrc = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
-  const cen = rsrc.slice(rsrc.indexOf('async function maskCensus('), rsrc.indexOf('export function registerRack('));
+  const cen = rsrc.slice(rsrc.indexOf('async function censusMaterial('), rsrc.indexOf('export function registerRack('));   // 64회차 R64S-1: 재료 읽기는 `censusMaterial` 로
   // 14회차 M14-1: 판정에 쓴 담지 못한 수는 출처를 고르는 **같은 흡수**(got)의 값 — 따로 읽은 전역 '마지막 흡수' 값(maskSeenCounts().short)이 아니다
   assert.ok(cen.includes('const sourcesFor = { h: Number(got.shortBy?.h) || 0, t: Number(got.shortBy?.t) || 0 };'), '같은 흡수의 값');
-  assert.ok(cen.indexOf('const sourcesFor =') < cen.indexOf('materialSources(mat, st, pause, sourcesFor)') && cen.indexOf('await absorbFleet(null, { forceInv: true, out: got') < cen.indexOf('const sourcesFor ='), '흡수 뒤 · 출처 고르기 앞');
-  assert.doesNotMatch(cen.slice(0, cen.indexOf('materialSources(mat, st, pause, sourcesFor)')), /maskSeenCounts\(\)/, '출처를 고르기 전에 전역 마지막 흡수 값을 읽지 않는다');
-  assert.ok(cen.includes('short: counts.short, sources, sourcesFor }'), '판정에 쓴 수를 그대로 싣는다');
+  assert.ok(cen.indexOf('const sourcesFor =') < cen.indexOf('materialSources(got.mat, st, pause, sourcesFor)') && cen.indexOf('await absorbFleet(null, { forceInv: true, out: got') < cen.indexOf('const sourcesFor ='), '흡수 뒤 · 출처 고르기 앞');
+  assert.doesNotMatch(cen.slice(0, cen.indexOf('materialSources(got.mat, st, pause, sourcesFor)')), /maskSeenCounts\(\)/, '출처를 고르기 전에 전역 마지막 흡수 값을 읽지 않는다');
+  assert.ok(cen.includes('short: c.short, sources, sourcesFor }'), '판정에 쓴 수를 그대로 싣는다');
   const census = await call('GET /tools/rack/mask-census', { user: ADMIN });
   assert.equal(census.statusCode, 200);
   assert.deepEqual(census.body.material.sourcesFor, { h: Number(census.body.material.short.h) || 0, t: Number(census.body.material.short.t) || 0 });

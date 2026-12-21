@@ -180,7 +180,7 @@ describe("R31W-4: 데모 받아들이기 글 — 이름 뒤 '법인' 을 덧붙�
     expect(V.demoAcceptDoneText(undefined)).toBe('이 법인의 데모 표시를 지웠습니다 — 실제 자료로 받아들였습니다.');
   });
   it('알림은 demoAcceptDoneText 를 쓴다(이름을 한 번만)', () => {
-    expect(TOOL).toContain('okText: demoAcceptDoneText(a.name), closeModal: false, corpId: a.corpId');
+    expect(TOOL).toContain('okText: demoAcceptDoneText(a.name), closeModal: false }');   // 대상 법인은 보낼 연산에서(64회차 R64W-2)
     expect(TOOL).not.toContain('법인의 데모 표시를 지웠습니다');
   });
 });

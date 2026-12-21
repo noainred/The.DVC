@@ -821,6 +821,17 @@ export function _dropMaskMemoryForTest({ flush = true } = {}) {
 export async function maskSeenCounts() {
   return maskCountsOf(await maskLoad());
 }
+/**
+ * 지금 기록 세대(동기) — 사본의 값은 세대가 같으면 바뀌지 않았다(흡수 · 지우기 · 다시 읽기는 바꾸면 세대를 올린다). 가림 집계가 재료를 다 센 뒤 그 사이에 바뀌지 않았는지 본다(64회차 R64S-1).
+ */
+export const maskGenNow = () => _matGen;
+/**
+ * 지금 세대와 기록 수를 한 덩어리로(동기 · 사본을 아직 읽지 않았으면 counts null) — 가림 집계가 흡수 **차례 끝 갈고리**(`absorbFleet` 의 `atEnd`)에서 부른다(64회차 R64S-1):
+ *   그 차례 안에서는 기록 지우기 · 다른 흡수가 끼지 못하므로 그 흡수의 가림 색인(같은 차례에서 베낀 값)과 같은 순간의 세대 · 개수다. 값은 베끼지 않는다(최대 25만 × 2 — 베끼면 수십 ms 정지).
+ */
+export function maskCountsNow() {
+  return { gen: _matGen, counts: _mat ? maskCountsOf(_mat) : null };
+}
 /** 사본 `m` 의 기록 수(위 `maskSeenCounts` 와 기록 관리 한 시점 `maskSeenSnap` 이 함께 쓴다 — 두 벌로 만들지 않는다). 동기. */
 function maskCountsOf(m) {
   return { hosts: m.h.size, tags: m.t.size, pending: _matPend.h.size + _matPend.t.size, overflow: m.over.h.size + m.over.t.size,

@@ -21,7 +21,7 @@ import {
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, typeButtonText, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, editOpenBlocked, writeTracker, writesReducer, WRITES_IDLE, editButtonProps, dragMarks, dragReducer, DRAG_IDLE, samePreview, markDragData, ownsDrag, attachPointerNet, noteAfterXlsxStart, diffShowsList, restorePane, lostViewReason, modalWithRoom, nameTarget, xlsxRetrying, roomRequests, versionDetailRefresh, versionPickAction, versionRestoreRun, focusOnce, confirmFocusStep, lockedButtonProps, xlsxTarget, xlsxButtonText, xlsxFailNotice, emptyCorpText, demoNoticeOf, demoAcceptConfirmText, demoAcceptDoneText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
   registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT, staleReasonText, staleBannerText, roomEditState, editAvailable, emptyRoomText, placeInitOf,
-  typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, roomWriteRun, writeThenReload, restoredParentRun, restoreFailedParentRun, versionsReloadDue, versionsListLoad,
+  typesLocked, typesActions, pendingRun, latestLoader, typesListStale, typesReloadHold, roomWriteRun, writeThenReload, goneAdd, goneHidden, restoredParentRun, restoreFailedParentRun, versionsReloadDue, versionsListLoad,
   roomRevHold, saveButtonText, revHoldNoteText, dropBlockText,
 } from './rackView.js';
 
@@ -673,6 +673,7 @@ export default function RackTool() {
   const [typesPending, setTypesPending] = useState(0);
   const [typesNeed, setTypesNeed] = useState(0);   // 53회차: 랙 종류 쓰기 뒤 다시 읽기의 번호(그보다 앞 읽기의 목록이면 창을 잠근다)
   const [treeSeq, setTreeSeq] = useState(0); const treeSeqRef = useRef(0);   // 화면 목록을 그린 읽기의 번호(latestLoader 가 넘긴다)
+  const [gone, setGone] = useState(null);   // 64회차 R64W-1: 지운 데이터센터 · 전산실 → 그 쓰기 뒤 목록 읽기 번호(그 번호를 그릴 때까지 목록에서 숨긴다 — rackView.js goneHidden)
   const typesRun = useMemo(() => pendingRun(setTypesPending), []);
   // 쓰기 추적표 — 이 화면에서 원장으로 가는 쓰기는 모두 이것을 지난다(run · 판 되돌리기 — rackView.js writeTracker · 47회차 R47W-1 구조 재설계).
   //   두 고치기 창의 잠금은 이 표와 화면 자료의 읽은 순번(readAt)으로 한 번 판정한다(`editOpenBlocked` — 45회차 `valsPending` · 46회차 `busyRoom` 을 대신한다).
@@ -747,8 +748,9 @@ export default function RackTool() {
   useEffect(() => { loadTree(); }, [loadTree]);
 
   // 고른 법인 · 데이터센터 · 전산실이 목록에서 사라졌으면 첫 항목으로(목록이 바뀔 때만).
-  const sites = useMemo(() => (tree?.sites || []).filter((s) => s.corpId === corpId), [tree, corpId]);
-  const rooms = useMemo(() => (tree?.rooms || []).filter((r) => r.siteId === siteId), [tree, siteId]);
+  const hidden = useMemo(() => goneHidden(gone, treeSeq), [gone, treeSeq]);
+  const sites = useMemo(() => (tree?.sites || []).filter((s) => s.corpId === corpId && !hidden.has(s.id)), [tree, corpId, hidden]);
+  const rooms = useMemo(() => (tree?.rooms || []).filter((r) => r.siteId === siteId && !hidden.has(r.id)), [tree, siteId, hidden]);
   useEffect(() => {
     if (!tree) return;
     const corps = tree.corps || [];
@@ -803,7 +805,10 @@ export default function RackTool() {
   //   랙 종류 밖 모든 쓰기는 `write` 하나로(63회차 R63W-1 구조 — 갈래마다 손으로 적던 다시 읽기가 시험에 닿지 않아 '목록 다음 전산실' · 빼기 변이가 살아남았다):
   //   무엇을 다시 읽는지는 `rackView.js RELOAD_AFTER_OP` 표 · 전산실을 먼저 띄우고 목록을 기다리지 않는다(`reloadAfter`). 판 되돌리기의 부모 몸통도 같은 다시 읽기.
   const reloadIo = { loadRoom: () => loadRoom(roomIdRef.current), loadTree };
-  const write = (body, opts, steps) => writeThenReload(body, opts, steps, { run, ...reloadIo });
+  // 대상 자리(opts 의 roomId · siteId · corpId)는 `writeTargetOpts` 표가 보낼 연산에서 읽는다 — 전산실이 없는 연산(장비 · 랙 고치기 · 빼기)만 그 rev 를 읽은 화면의 전산실을 준다(64회차 R64W-2)
+  const write = (body, opts, steps) => writeThenReload(body, opts, steps, {
+    run, ...reloadIo, treeSeqNow: () => loadTree.seq(), hide: (id, need) => setGone((g) => goneAdd(g, id, need, treeSeqRef.current)),
+  });
   /** 판 되돌리기 부모 몸통의 배선 — `shown` = 그 판 기록 창을 그린 때의 창 객체(그 창이 아직 열려 있을 때만 닫는다). */
   const restoreIo = (shown) => ({
     ...reloadIo, say, corpNow: () => corpIdRef.current,
@@ -904,7 +909,7 @@ export default function RackTool() {
   const acceptDemo = async (a) => {
     if (!a || busy) return;
     if (!window.confirm(demoAcceptConfirmText(a.name))) return;
-    await write({ op: 'demo.accept', corpId: a.corpId }, { okText: demoAcceptDoneText(a.name), closeModal: false, corpId: a.corpId });
+    await write({ op: 'demo.accept', corpId: a.corpId }, { okText: demoAcceptDoneText(a.name), closeModal: false });
   };
 
   const exportXlsx = async () => {
@@ -1105,7 +1110,7 @@ export default function RackTool() {
               await write({ op: 'rack.update', id: modal.init.id, rev: view.rev, rack }, { roomId: view.room.id });
             } else {
               const rack = { name: f.name, row: f.row, role: f.role, pduA: f.pduA, pduB: f.pduB, typeId: f.typeId, ...(f.typeId ? {} : { heightU: f.heightU }) };
-              await write({ op: 'rack.add', roomId: view.room.id, rev: view.rev, rack }, { okText: '랙을 추가했습니다.', roomId: view.room.id });
+              await write({ op: 'rack.add', roomId: view.room.id, rev: view.rev, rack }, { okText: '랙을 추가했습니다.' });
             }
           }}
           onRemove={async () => {
@@ -1120,25 +1125,25 @@ export default function RackTool() {
         <NameModal title={`데이터센터 추가 — ${(corps.find((c) => c.id === modal.corpId) || corp)?.name || ''}`} busy={busy} saving={busy && busyModal === modal} error={modalErr} onClose={closeModal}
           onSave={async (name) => {
             const at = whereNow(); const target = nameTarget(modal, at).corpId;
-            await write({ op: 'site.add', corpId: target, name }, { okText: '데이터센터를 추가했습니다.', corpId: target }, { after: (r) => { if (unmoved(at)) setSiteId(r.id); } });
+            await write({ op: 'site.add', corpId: target, name }, { okText: '데이터센터를 추가했습니다.' }, { after: (r) => { if (unmoved(at)) setSiteId(r.id); } });
           }} />
       ) : null}
       {modal?.kind === 'site-edit' ? (
         <NameModal title={`데이터센터 이름 · 삭제 — ${modal.name || ''}`} init={modal.name || ''} busy={busy} saving={busy && busyModal === modal} error={modalErr} onClose={closeModal}
-          onSave={async (name) => { const { id } = nameTarget(modal); await write({ op: 'site.rename', id, name }, { siteId: id }); }}
-          onRemove={async () => { const { id } = nameTarget(modal); if (!window.confirm(`데이터센터 ‘${modal.name || ''}’ 을(를) 지울까요? 판 기록에서 되돌릴 수 있습니다.`)) return; await write({ op: 'site.remove', id }, { okText: '데이터센터를 지웠습니다.', siteId: id }); }} removeLabel="데이터센터 지우기(전산실이 없을 때만)" />
+          onSave={async (name) => { const { id } = nameTarget(modal); await write({ op: 'site.rename', id, name }, {}); }}
+          onRemove={async () => { const { id } = nameTarget(modal); if (!window.confirm(`데이터센터 ‘${modal.name || ''}’ 을(를) 지울까요? 판 기록에서 되돌릴 수 있습니다.`)) return; await write({ op: 'site.remove', id }, { okText: '데이터센터를 지웠습니다.' }); }} removeLabel="데이터센터 지우기(전산실이 없을 때만)" />
       ) : null}
       {modal?.kind === 'room' ? (
         <NameModal title={`전산실 추가${modal.siteName ? ` — ${modal.siteName}` : ''}`} busy={busy} saving={busy && busyModal === modal} error={modalErr} onClose={closeModal}
           onSave={async (name) => {
             const at = whereNow(); const target = nameTarget(modal, at).siteId;
-            await write({ op: 'room.add', siteId: target, name }, { okText: '전산실을 추가했습니다.', siteId: target }, { after: (r) => { if (unmoved(at)) setRoomId(r.id); } });
+            await write({ op: 'room.add', siteId: target, name }, { okText: '전산실을 추가했습니다.' }, { after: (r) => { if (unmoved(at)) setRoomId(r.id); } });
           }} />
       ) : null}
       {modal?.kind === 'room-edit' ? (
         <NameModal title={`전산실 이름 · 삭제 — ${modal.name || ''}`} init={modal.name || ''} busy={busy} saving={busy && busyModal === modal} error={modalErr} onClose={closeModal}
-          onSave={async (name) => { const { id } = nameTarget(modal); await write({ op: 'room.rename', id, name }, { roomId: id }); }}
-          onRemove={async () => { const { id } = nameTarget(modal); if (!window.confirm(`전산실 ‘${modal.name || ''}’ 을(를) 지울까요? 판 기록에서 되돌릴 수 있습니다.`)) return; await write({ op: 'room.remove', id }, { okText: '전산실을 지웠습니다.', roomId: id }); }} removeLabel="전산실 지우기(랙이 없을 때만)" />
+          onSave={async (name) => { const { id } = nameTarget(modal); await write({ op: 'room.rename', id, name }, {}); }}
+          onRemove={async () => { const { id } = nameTarget(modal); if (!window.confirm(`전산실 ‘${modal.name || ''}’ 을(를) 지울까요? 판 기록에서 되돌릴 수 있습니다.`)) return; await write({ op: 'room.remove', id }, { okText: '전산실을 지웠습니다.' }); }} removeLabel="전산실 지우기(랙이 없을 때만)" />
       ) : null}
       {modal?.kind === 'versions' ? (
         // 20회차: 판 번호는 법인별 순번(19회차 S19-3)이라 창이 열린 채 법인이 바뀌면 고른 번호가 다른 법인의 같은 번호 판을 가리킨다 — 법인마다 창 상태를 새로(key)

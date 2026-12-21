@@ -1005,23 +1005,76 @@ export function reloadAfter(kind, io) {
   return Promise.all([room, tree]);
 }
 /**
+ * 쓰기의 **대상 자리** — 연산마다 하나(64회차 R64W-2 — W 변이 · 47회차부터의 시험 공백: RackTool 이 호출마다 손으로 적던 opts 의 `roomId` · `siteId` · `corpId` 를
+ *   10곳에서 빼도 웹 시험 전량이 통과했다 — 그 값이 `roomWriteRun` 의 ① 추적표 대상(`editOpenBlocked` · `roomRevHold` 잠금) ② 새 rev 바로 반영(`viewAfterWrite` — 점검 C19)
+ *   ③ 알림 자리 대조(`spotVisible` — 2회차 반증 C5)를 정한다. 빼면 C19 자기 409 · 잠금 풀림 · 다른 자리 알림이 다시 난다(W Chromium: 랙 추가 뒤 끌어 놓기 409)).
+ *   [열쇠, 보낼 연산에서 읽을 칸] — 읽을 칸이 있으면 그 값이 대상이고(부르는 쪽이 다른 값을 주면 보내기 전에 던짐), 없으면(장비 · 랙 고치기 · 빼기 — 보낼 연산에 전산실이 없다)
+ *   부르는 쪽이 그 rev 를 읽은 화면의 전산실을 준다 — 없으면 보내기 전에 던진다.
+ */
+export const WRITE_TARGET_OP = Object.freeze({
+  'place.add': Object.freeze(['roomId', null]), 'place.update': Object.freeze(['roomId', null]), 'place.remove': Object.freeze(['roomId', null]),
+  'rack.update': Object.freeze(['roomId', null]), 'rack.remove': Object.freeze(['roomId', null]), 'rack.add': Object.freeze(['roomId', 'roomId']),
+  'room.rename': Object.freeze(['roomId', 'id']), 'room.remove': Object.freeze(['roomId', 'id']), 'demo.accept': Object.freeze(['corpId', 'corpId']),
+  'site.add': Object.freeze(['corpId', 'corpId']), 'site.rename': Object.freeze(['siteId', 'id']), 'site.remove': Object.freeze(['siteId', 'id']), 'room.add': Object.freeze(['siteId', 'siteId']),
+});
+/** 대상 자리를 채운 opts(새 객체) — 표에 없거나 · 대상이 비었거나 · 부르는 쪽 값이 보낼 연산과 다르면 던진다(보내기 전). */
+export function writeTargetOpts(body, opts) {
+  const t = WRITE_TARGET_OP[body?.op];
+  if (!t) throw new Error(`대상 자리 표에 없는 연산입니다: ${String(body?.op)}`);
+  const [key, from] = t;
+  const given = opts?.[key] == null ? '' : String(opts[key]);
+  const own = from ? String(body?.[from] ?? '') : given;
+  if (from && given && given !== own) throw new Error(`대상 자리가 보낼 연산과 다릅니다: ${body.op} ${key}`);
+  if (!own) throw new Error(`대상 자리 없이 보내지 않습니다: ${body.op} ${key}`);
+  return { ...(opts || {}), [key]: own };
+}
+/**
+ * 지우기가 성공한 뒤 그 항목을 목록에서 **내 쓰기 뒤 읽기를 그릴 때까지** 숨긴다(64회차 R64W-1 — W Chromium 재현 · 1차(11-20)부터: 지운 뒤 목록 읽기가 실패하면
+ *   지운 전산실이 골라진 채 '+ 랙' · '전산실 이름 · 삭제' 가 열려 있었다 — 저장하면 404 · '다시 시도' 를 누를 때까지). 숨기면 고른 것이 목록에 없어 다음 항목으로 옮겨진다(성공 때와 같은 자리).
+ *   기준은 읽기 번호(`latestLoader`) — 실패 뒤 그려지는 밀린 읽기(52회차 R52W-3 `spare` — 쓰기 전에 시작한 읽기)의 목록에서도 숨긴다. 되돌리기로 되살아나면 그 뒤 읽기에서 보인다.
+ */
+export const HIDE_AFTER_OP = Object.freeze({ 'site.remove': true, 'room.remove': true });
+/** 숨김 표(Map: id → 그 쓰기 뒤 읽기 번호)에 하나 더한 새 표 — 이미 그린 번호(`shown`) 이하인 옛 줄은 버린다. */
+export function goneAdd(g, id, need, shown) {
+  const m = new Map();
+  for (const [k, n] of g || []) if (n > shown) m.set(k, n);
+  m.set(String(id), need);
+  return m;
+}
+/** 지금 숨길 id 집합 — 그 쓰기 뒤 읽기(`need`)보다 앞 읽기의 목록을 그리고 있을 때만. */
+export function goneHidden(g, shown) {
+  const s = new Set();
+  for (const [k, n] of g || []) if (typesListStale(n, shown)) s.add(k);
+  return s;
+}
+/** 새 항목을 고르는 연산 — 다시 읽은 목록이 그 항목을 담았을 때만 `after`(64회차 R64W-1). */
+const NEW_ITEM_LIST = Object.freeze({ 'site.add': 'sites', 'room.add': 'rooms' });
+/**
  * 쓰기 하나 + 성공 뒤 다시 읽기 — RackTool 의 랙 종류 밖 모든 쓰기가 지난다(63회차 R63W-1 — 시험이 이 함수를 부르고, 배선 시험이 RackTool 에 다른 길이 없음을 본다).
  *   다시 읽기는 연산 표(`RELOAD_AFTER_OP`)가 정한다 — 표에 없는 연산은 보내지 않고 던진다(새 연산이 다시 읽기 없이 들어오지 않게).
- *   `before(r)` — 다시 읽기 앞(내 쓰기를 화면에 먼저 반영 · 선택 옮기기 — 다시 읽은 자료 위에 옛 반영이 얹히지 않게) · `after(r)` — 다시 읽기 뒤(새 항목 고르기 — 목록이 그것을 담은 뒤).
+ *   `before(r)` — 다시 읽기 앞(내 쓰기를 화면에 먼저 반영 · 선택 옮기기 — 다시 읽은 자료 위에 옛 반영이 얹히지 않게) · `after(r, tree)` — 다시 읽기 뒤(새 항목 고르기 —
+ *   **목록 읽기가 성공하고 그 목록이 새 항목을 담았을 때만** · 64회차 R64W-1). 대상 자리는 `writeTargetOpts`(64회차 R64W-2) · 지우기는 `io.hide`(그 항목을 내 쓰기 뒤 목록까지 숨김).
  *   실패 · 거절 · 결과 모름이면(`run` 이 null) 다시 읽지 않는다 — 결과 모름 뒤 다시 읽기는 `roomWriteRun` 이 한다(59회차 R59W-3).
  * @param {object} body
  * @param {object} opts  `roomWriteRun` 의 opts 그대로
- * @param {{ before?:((r:any) => void)|null, after?:((r:any) => void)|null }} steps
- * @param {{ run:(body:object, opts:object) => Promise<any>, loadRoom:() => Promise<any>, loadTree:() => Promise<any> }} io
+ * @param {{ before?:((r:any) => void)|null, after?:((r:any, tree:any) => void)|null }} steps
+ * @param {{ run:(body:object, opts:object) => Promise<any>, loadRoom:() => Promise<any>, loadTree:() => Promise<any>, hide?:(id:string, need:number) => void, treeSeqNow?:() => number }} io
  */
 export async function writeThenReload(body, opts, { before = null, after = null } = {}, io) {
   const kind = RELOAD_AFTER_OP[body?.op];
   if (!kind) throw new Error(`다시 읽기 표에 없는 연산입니다: ${String(body?.op)}`);
-  const r = await io.run(body, opts);
+  const o = writeTargetOpts(body, opts);   // 대상 자리(64회차 R64W-2) — 보내기 전에 던진다
+  const hide = !!HIDE_AFTER_OP[body.op];
+  if (hide && (typeof io.hide !== 'function' || typeof io.treeSeqNow !== 'function')) throw new Error(`지운 항목을 숨길 배선이 없습니다: ${body.op}`);
+  const r = await io.run(body, o);
   if (!r) return r;
   if (before) before(r);
-  await reloadAfter(kind, io);
-  if (after) after(r);
+  const reload = reloadAfter(kind, io);
+  if (hide) io.hide(String(body.id), io.treeSeqNow());   // 방금 띄운 목록 읽기의 번호 — 그 읽기(또는 그 뒤)를 그릴 때까지 숨긴다(64회차 R64W-1)
+  const [, tree] = await reload;
+  // 목록 읽기가 실패했거나(null) 새 항목을 담지 않았으면 고르지 않는다 — 옛 목록에는 새 항목이 없어 선택이 관계없는 첫 항목으로 튀었다(64회차 R64W-1)
+  const list = NEW_ITEM_LIST[body.op];
+  if (after && tree && (!list || (tree[list] || []).some((x) => x?.id === r.id))) after(r, tree);
   return r;
 }
 /**
