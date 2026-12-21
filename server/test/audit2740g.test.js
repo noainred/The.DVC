@@ -192,6 +192,18 @@ function bigSnap(n = 30_000) {
   }
   return { generatedAt: `g-big-${++gen}`, vcenters: [{ id: 'vc1', name: 'SEOUL' }, { id: 'vc2', name: 'TOKYO' }], vms, hosts: [], datastores: [], networks: [], alarms: [] };
 }
+/** 양보판 요청의 정지 바닥 — 양보 조각(timeSlice 15ms) + 조각 하나를 넘기는 작업 · 응답 직렬화. 실측 21.7~26.8ms(크기 무관). */
+const STALL_FLOOR_MS = 30;
+/** 비교 기준(동기 재구성) 목표 — 바닥의 4배. 동기로 되돌아가면 정지 중앙값이 이 이상이 돼 '절반 미만' 이 반드시 깨진다. */
+const REF_TARGET_MS = 4 * STALL_FLOOR_MS;
+const BIG_N_MAX = 240_000;
+/** 3만 대 원장의 동기 재구성 시간을 재(최솟값 — GC 한 번에 흔들리지 않게) 목표에 닿도록 VM 수를 비례로 키운다(줄이지는 않는다 · 상한). */
+function calibrateBigN(base = 30_000) {
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) { const ts = performance.now(); led.buildIpamRows(bigSnap(base), '', null); best = Math.min(best, performance.now() - ts); }
+  if (!(best > 0) || best >= REF_TARGET_MS) return base;
+  return Math.min(BIG_N_MAX, Math.ceil((base * REF_TARGET_MS * 1.25) / best / 1000) * 1000);
+}
 /** 요청 하나 동안의 이벤트 루프 최장 정지(2ms 간격 타이머의 최대 지연). */
 async function getWithLag(p) {
   let maxLag = 0; let last = performance.now();
@@ -206,8 +218,13 @@ async function getWithLag(p) {
 test('F-06 ④ live 재현 — store 가 원장을 건너뛴 새 세대에서 검색·시트 요청은 원장을 동기로 만들지 않는다(양보판 · 결과 동일)', async (t) => {
   const S = st.store;
   st._setLedgerAsyncMinForTest(1e9); // store 는 동기 경로(커밋을 기다리기 쉽게)
+  // 2026-12-21(CI 흔들림): 원장 크기를 이 기계의 속도에 맞춘다 — 양보판의 정지는 기계와 크기에 관계없이 양보 조각(15ms)+α 로 거의 일정한데(실측 21.7~26.8ms ·
+  //   VM 1.5만 · 3만 · 6만 같음), 비교 기준(동기 재구성)은 CPU 가 빠를수록 줄어 빠른 CI 러너에서 3만 대 기준이 45.6ms 까지 내려가 0.51 로 실패했다(PR #1275).
+  //   그래서 기준이 정지 바닥의 몇 배가 되도록 VM 수를 키운다 — 동기로 되돌아가면 정지가 기준만큼 커지므로 판정의 뜻은 그대로다.
+  const n = calibrateBigN();
+  t.diagnostic(`원장 VM ${n}대(기준 재구성 목표 ${REF_TARGET_MS}ms 이상)`);
   try {
-    S.snapshot = bigSnap();
+    S.snapshot = bigSnap(n);
     const t0 = Date.now();
     S._ledgerFullAt = 0;
     S.syncLedger();
@@ -216,7 +233,7 @@ test('F-06 ④ live 재현 — store 가 원장을 건너뛴 새 세대에서 �
     const lags = []; const ref = [];
     for (const p of ['/tools/ipam?q=10.100.5', '/tools/ipam/sheet?base=10.100.7', '/tools/ipam?q=10.101.']) {
       const skips = S.ledgerInputSkips || 0;
-      S.snapshot = bigSnap(); // 같은 내용 · 새 세대 — store 는 입력 지문이 같아 원장을 만들지 않는다
+      S.snapshot = bigSnap(n); // 같은 내용 · 새 세대 — store 는 입력 지문이 같아 원장을 만들지 않는다
       S.syncLedger();
       assert.equal(S.ledgerInputSkips, skips + 1, '테스트 전제: store 가 원장 재구성을 건너뛴다');
       const before = led._ledgerCacheStats();
@@ -245,7 +262,7 @@ test('F-06 ④ live 재현 — store 가 원장을 건너뛴 새 세대에서 �
     const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
     const lagMed = med(lags); const refMed = med(ref);
     t.diagnostic(`요청 중 최장 정지 ${lags.map((x) => x.toFixed(1)).join('·')}ms · 동기 재구성 ${ref.map((x) => x.toFixed(1)).join('·')}ms`);
-    assert.ok(refMed > 40, `비교 기준이 너무 작다(${refMed.toFixed(1)}ms) — 표본을 키울 것`);
+    assert.ok(refMed > 2 * STALL_FLOOR_MS, `비교 기준이 너무 작다(${refMed.toFixed(1)}ms) — 정지 바닥 ${STALL_FLOOR_MS}ms 의 두 배를 넘어야 비율이 뜻을 가진다(calibrateBigN 확인)`);
     assert.ok(lagMed < refMed / 2, `요청 중 정지 중앙값 ${lagMed.toFixed(1)}ms 가 동기 재구성 ${refMed.toFixed(1)}ms 의 절반 이상이다 — 원장을 동기로 만든다`);
   } finally {
     st._setLedgerAsyncMinForTest(NaN);
