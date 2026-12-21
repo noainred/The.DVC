@@ -36,6 +36,9 @@ import { roleToolsDenied, userToolAllowed, effectiveToolAccess } from './permiss
  */
 export const TOOL_PATH_KEYS = Object.freeze({
   'bm-storage': 'bm-storage',
+  'server-info': 'server-info',   // v3.25 서버 정보(서버 접속 2단계 — /tools/server-info · /tools/server-info/read)
+  'server-cmd': 'server-cmd',     // v3.30 서버 명령 실행(프리셋 — /tools/server-cmd · preview · output · run)
+  'os-security': 'os-security',   // v3.78 OS 보안 점검(/tools/os-security · checks · check · targets · target · runs · service · settings · run)
   capacity: 'capacity',
   // ⚠ v2.506 수정: 예전에는 이 세그먼트를 `'capacity-forecast'` 키로 매핑했는데, `/tools/capacity-forecast`
   // 를 실제로 부르는 화면은 **`forecast`**(용량 추세/예측, CapacityTools.jsx:102)다. UI 키
@@ -44,6 +47,7 @@ export const TOOL_PATH_KEYS = Object.freeze({
   'capacity-forecast': 'forecast',
   credentials: 'credentials',
   cvp: 'cvp',                        // CvpTool.jsx 전용(v2.608) — Arista CloudVision 네트워크 스위치
+  'net-path': 'net-path',            // NetPathTool.jsx 전용(v3.88) — 통신 경로 점검(서버 → 통신 상대 → 경로 홉 드롭 · 법인 현황 · 세그먼트 = 키)
   curuser: 'curuser',                // '현재 사용자'(v2.520) — CurrentUsers.jsx 전용 엔드포인트
   // v2.613(CATALOG2613-03): 같은 화면(CurrentUsers.jsx — '전체(합집합)'·'VDI' 탭)이 쓰는 형제 경로 둘이 매핑에 없어
   //   `curuser` 를 거부해도 세 탭 중 둘이 그대로 동작했다(관리 화면은 '서버 집행' 이라 말했다). 둘 다 CurrentUsers 전용임을
@@ -72,27 +76,37 @@ export const TOOL_PATH_KEYS = Object.freeze({
   // 한 도구에 묶으면 그 엔드포인트를 쓰는 **다른 화면이 같이 막힌다**(가장 위험한 실수).
   'orphan-vmdk': 'orphanvmdk',       // OrphanVmdk.jsx 전용(v2.505)
   'part-faults': 'part-faults',      // PartFaults.jsx 전용(v2.547) — 물리 부품 장애 기록·알림
+  'disk-bad': 'disk-bad',            // DiskBadTool.jsx · iDRAC 상세 '디스크 이력' 탭 전용(v3.8.0) — 디스크 배드 섹터 이력
   'edge-log': 'edge-log',            // EdgeLog.jsx 전용(v2.549) — 엣지 로그·진행상태(adminOnly)
   'edge-log-local': 'edge-log',      // 〃 이 포탈 자신의 로그(경로를 `/:agent` 와 섞지 않기 위해 분리)
   'bm-usage': 'bm-usage',            // BmUsage.jsx 전용(v2.550) — 베어메탈 사용률
   'corp-usage': 'corp-usage',
   'svc-inventory': 'svc-inventory', // SvcInventory.jsx 전용(v2.887) — 서비스 인벤토리(조회·쓰기 연산·CSV)
+  'bm-folders': 'bm-folders',        // BmFolders.jsx 전용(v2.984) — 물리서버 폴더(조회·찾기·쓰기 연산·CSV)
   'power-total': 'power-total',      // PowerTotal.jsx 전용(v2.664) — 전체 소비 전력(서버·네트워크·스토리지)        // CorpUsage.jsx 전용(v2.625) — 법인별 서버 사용량(전체·물리·가상화)
   'link-check': 'link-check',        // LinkCheck.jsx 전용(v2.552) — 중앙↔엣지·vCenter 통신 점검(adminOnly)
   'portal-check': 'portal-check',    // PortalCheck.jsx 전용(v2.560) — 토큰 점검(adminOnly+fullScope)
   'comm-map': 'comm-map',            // CommMap.jsx 전용(v2.584) — 통신 지도(중앙↔엣지 시각화, adminOnly+fullScope)
+  'svc-status': 'svc-status',        // SvcStatusTool.jsx 전용(v3.54) — 포탈 서비스 상태 모니터링(adminOnly+fullScope · 등록부 주소:포트 TCP 감시)
   'xfer-speed': 'xfer-speed',        // XferSpeedTool.jsx 전용(v2.735) — 법인 간 전송 속도(adminOnly+fullScope)
+  'isilon-onefs': 'isilon-onefs',       // IsilonOnefsTool.jsx 전용(v3.89.0) — 아이실론 OneFS 내장 메뉴(adminOnly+fullScope · 변경은 super_admin)
+  'focus-mon': 'focus-mon',          // FocusMonTool.jsx 전용(v2.976) — 집중 모니터링(adminOnly+fullScope · 쓰기는 조회·쓰기 전체 범위)
   'isilon-dirusage': 'isilon-dirusage', // IsilonDirUsageTool.jsx 전용(v2.736) — 아이실론 디렉터리 사용량(adminOnly+fullScope)
   'data-flow': 'data-flow',          // DataFlow.jsx 전용(v2.587) — 데이터 흐름 지도(포탈 사이 전 경로, adminOnly+fullScope)
   'device-flow': 'device-flow',      // DeviceFlow.jsx 전용(v2.588) — 3단 지도(장비 → 엣지 → 메인, adminOnly+fullScope)
   'service-check': 'davinci-svc',    // DavinciChecks.jsx ServiceCheck 전용
   'vmware-config': 'vmware-backup',  // DavinciChecks.jsx VmwareConfigBackup 전용
   pdu: 'pdu',
+  rack: 'rack',                      // 랙 실장도(RackTool.jsx 전용 — 세그먼트 = 키 · 설계 docs/design/rack-elevation)
   relaycheck: 'relaycheck',
   relaytopo: 'relaytopo',
   rightsize: 'rightsizing',
   rma: 'rma',
   sanswitch: 'san-switch',
+  'san-flow': 'san-flow',            // v2.935(C-②) SAN 플로우 모니터(SanFlowTool.jsx 전용 — 세그먼트 = 키)
+  'san-storage': 'san-storage',      // v2.948 SAN 스토리지 성능(SanStorageTool.jsx 전용 — 세그먼트 = 키 · 설계 docs/design/san-storage-perf)
+  'ps-inspect': 'ps-inspect',        // v2.965 PowerScale 장비 점검(PsInspectTool.jsx 전용 — 세그먼트 = 키 · 설계 docs/design/powerscale-inspection)
+  'periodic-report': 'periodic-report', // v3.32 정기 점검 보고(PeriodicReport.jsx 전용 — 세그먼트 = 키 · 설계 docs/design/periodic-report)
   'secret-scan': 'secret-scan',
   'serial-lookup': 'serial-lookup',
   snapshots: 'snapshots',
@@ -103,6 +117,8 @@ export const TOOL_PATH_KEYS = Object.freeze({
   'storage-growth': 'storage-growth',
   // v2.789: 스토리지 사용량 보고서(일간·주간·월간 표 · 비교 · 예약 메일) — 증가량과 따로 막을 수 있게 전용 키.
   'storage-usage': 'storage-usage',
+  'asset-mail': 'asset-mail',       // 인프라 자산 주간 메일(AssetMailTool.jsx 전용 — adminOnly + 전체 범위)
+  'offline-export': 'offline-export', // v3.86 오프라인 포함 전체 내보내기(OfflineExportTool.jsx 전용 — adminOnly · 범위 계정은 자기 vCenter 만)
   'thin-vms': 'thinvms',
   threats: 'threats',
   'vm-clone': 'vm-clone',
@@ -349,6 +365,7 @@ export const TOOL_ENFORCEMENT_NOTES = Object.freeze({
   // aisearch·explore 는 v2.506 검증에서 **게이트가 없는 것으로 확인**되어 TOOL_EXACT_PATHS 로
   // 실제 집행 대상이 됐다(위 표 주석) — 여기에 사유를 남기지 않는다(남기면 거짓 선언이 된다).
   'codex-check': [ENFORCE_OTHER_ROUTER, '/api/admin/codex-check(adminOnly)'],
+  pwrotate: [ENFORCE_OTHER_ROUTER, '/api/admin/pwrotate/*(adminOnly · 전체 범위 · 설정 소유자 등급 · 상태 변경과 값 열람은 본인 OTP)'],
   'edge-tokens': [ENFORCE_OTHER_ROUTER, '/api/admin/collectors · /api/admin/central/agent-tokens* · /api/admin/central/token-apply/*(adminOnly·fleetOnly · 적용·회수는 requireSettingsOwner) — v2.827 설정 하위 탭에서 독립 도구로'],
   // ⚠ v2.506 검증 정정: 예전 사유는 '/api/datastores(inv.datastores)' 였는데 `inv:datastores` 는
   //   memoJson **캐시 이름**이고(routes/api/inventory.js:305) 그 라우트에는 requirePerm 이 없다.
@@ -361,6 +378,7 @@ export const TOOL_ENFORCEMENT_NOTES = Object.freeze({
   powermap: [ENFORCE_OTHER_ROUTER, '/api/insights/power-breakdown(insights 권한)'],
   'idrac-trend': [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/trend/* · /api/admin/idrac/:id/trend(adminOnly · CSV 는 data.csv)'], // v2.660
   serveranalysis: [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/* · /api/admin/datacenters(adminOnly)'],
+  'physical-servers': [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/physical-board · /detail(adminOnly · 범위 절단 — v3.100 물리서버 관리)'],
   fleet: [ENFORCE_OTHER_ROUTER, '/api/insights/fleet(insights 권한)'],
   'nic-speed': [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/nic-speed(adminOnly)'],
   'nic-models': [ENFORCE_OTHER_ROUTER, '/api/admin/idrac/nic-models(adminOnly)'],

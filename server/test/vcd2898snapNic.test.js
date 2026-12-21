@@ -3,8 +3,10 @@
  * 엣지 수신 정제(central sanitizeInventoryList → sanitizeSnapTree · sanitizeVmDev). 새 vCenter 호출 없이 이미 받던 XML 을 넓혀 읽는다.
  * 시간 비율 테스트는 docs/rules/common.md 규칙대로 8배 크기 · 기준 24배 · 번갈아 5회 최솟값.
  */
+import './_isolateConfig.js';   // 기본 설정 폴더 격리 — 직접 실행(--import 없이)에도 실제 server/config 에 쓰지 않는다(첫 import 여야 한다)
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cpuRatio } from './_cpuRatio.js';
 import { snapshotInfo, snapshotTreeNodes, sanitizeSnapTree, SNAP_TREE_MAX } from '../src/vcenter/soapParse.js';
 import { parseVmDeviceHygiene, sanitizeVmDev } from '../src/vmcfg/parse.js';
 import { sanitizeInventoryList } from '../src/routes/central.js';
@@ -50,20 +52,15 @@ test(`스냅샷 트리 — 상한 ${SNAP_TREE_MAX}개 · 이름 80자 · 설명 
   assert.equal(t[0].desc.length, 200);
 });
 
-function pairMinTimes(fnSmall, fnBig, rounds = 5) {
-  let a = Infinity; let b = Infinity;
-  for (let i = 0; i < rounds; i++) {
-    let t = process.hrtime.bigint(); fnSmall(); a = Math.min(a, Number(process.hrtime.bigint() - t) / 1e6);
-    t = process.hrtime.bigint(); fnBig(); b = Math.min(b, Number(process.hrtime.bigint() - t) / 1e6);
-  }
-  return { a: Math.max(a, 0.05), b };
-}
-
-test('스냅샷 트리 — 닫는 > 없는 열기 태그 반복 · 긴 텍스트에서 선형(8배 크기 · 기준 24배)', () => {
-  const mk = (n) => '<rootSnapshotList '.repeat(n) + '<currentSnapshot '.repeat(n) + '<name>' + 'x'.repeat(n * 10);
-  const s = mk(6_000); const b = mk(48_000);
-  const { a, b: tb } = pairMinTimes(() => snapshotTreeNodes(s), () => snapshotTreeNodes(b));
-  assert.ok(tb / a < 24, `비율 ${(tb / a).toFixed(1)} (작은 ${a.toFixed(2)}ms · 큰 ${tb.toFixed(2)}ms)`);
+test('스냅샷 트리 — 닫는 > 없는 열기 태그 반복 · 긴 텍스트에서 선형(8배 크기 · 기준 24배 · CPU 시간 · 셋 중 둘)', () => {
+  // 예전 판은 6천 → 4만 8천(큰 쪽 약 216만 자)이라 파서의 100만 자 자르기에 걸려 실제 크기 차이가 약 3.7배였다(잰 비율 약 4.1) · 한 번씩 · 벽시계(vcinfo2898 ⑤ 와 같은 꼴).
+  //   지금 1천 → 8천(큰 쪽 약 36만 자 — 자르기 아래) · 4번 반복(작은 쪽 약 4ms) · test/_cpuRatio.js.
+  //   '<name>' + 긴 텍스트를 **앞에** 둔다 — 예전 순서(열기 태그 뒤에 '<name>')면 그 '>' 가 무제한 속성 칸([^>]*) 변이의 첫 매치를 끝까지 먹여 선형이 된다
+  //   (잰 값: 그 순서 · 새 크기에서 변이 2.4배로 통과 — 예전 판은 자르기가 '<name>' 을 잘라 낸 덕에 우연히 잡았다). 지금 순서: 원본 8.0~8.1배 · 변이 62.7~64.2배.
+  const mk = (n) => '<name>' + 'x'.repeat(n * 10) + '<rootSnapshotList '.repeat(n) + '<currentSnapshot '.repeat(n);
+  assert.ok(mk(8_000).length < 1_000_000, '큰 쪽이 스냅샷 트리 입력 자르기(100만 자) 아래여야 8배 크기가 실제로 8배다');
+  const m = cpuRatio(snapshotTreeNodes, mk(1_000), mk(8_000), 4);
+  assert.ok(!m.over, `8배 크기에 세 번 중 두 번 이상 24배 이상(제곱이면 약 64배) — ${m.text}`);
 });
 
 test('엣지 정제 — 아는 키만 · 형식 밖 값은 null · 배열이 아니면 null · 상한', () => {

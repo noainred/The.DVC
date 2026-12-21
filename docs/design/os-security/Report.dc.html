@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>침해 점검 보고서 — 폴란드 법인</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#ffffff;color:#111827;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#1d4ed8}a:hover{color:#1e3a8a}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.sm{font-size:11.5px;color:#4b5563}
+h2{margin:0;font-size:15px;font-weight:800;padding-bottom:6px;border-bottom:2px solid #111827}
+table{border-collapse:collapse;width:100%}
+th{font-size:11.5px;font-weight:700;color:#374151;text-align:left;padding:7px 8px;background:#f3f4f6;border:1px solid #d1d5db}
+td{padding:7px 8px;border:1px solid #d1d5db;vertical-align:top;font-size:12px}
+.v{display:inline-block;padding:1px 8px;border-radius:4px;font-size:11.5px;font-weight:800;white-space:nowrap}
+.v.bad{background:#fee2e2;color:#991b1b}.v.warn{background:#fef3c7;color:#854d0e}.v.ok{background:#dcfce7;color:#166534}.v.unk{background:#e5e7eb;color:#374151}
+.box{border:1px solid #d1d5db;border-radius:6px;padding:10px 12px}
+</style>
+</helmet>
+<div style="width:880px;height:1400px;box-sizing:border-box;padding:48px 56px;display:flex;flex-direction:column;gap:18px;background:#ffffff">
+
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px">
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <span class="sm">VMware Global Monitoring Portal · OS 보안 점검</span>
+      <h1 style="margin:0;font-size:24px;font-weight:800">침해 점검 보고서</h1>
+      <span style="font-size:14px;font-weight:700">폴란드 법인 · 점검 기간 2026-11-25 ~ 2026-12-02</span>
+    </div>
+    <div class="sm" style="text-align:right">작성 2026-12-02 09:10 KST<br>작성자 [담당자] · 문서 번호 [자동 번호]</div>
+  </div>
+
+  <div class="box" style="display:flex;flex-direction:column;gap:6px;border-color:#991b1b;border-width:2px">
+    <span style="font-weight:800;font-size:14px">결론 — 침해가 의심되는 대상이 1대 있습니다.</span>
+    <span>pl-file-01 에서 외부 주소의 암호 대입 뒤 로그인 성공, 관리자 계정 생성, 서비스 설치, 백신 끄기가 이어서 기록됐습니다. 같은 출발지의 로그인 성공이 pl-ad-01 에도 있어 확인이 필요합니다.</span>
+    <span class="sm">이 보고서는 대상에서 읽은 기록에 근거한 것이며, 침해 여부의 최종 판정과 원인 조사는 포함하지 않습니다.</span>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <h2>1. 점검 범위와 결과</h2>
+    <table>
+      <thead><tr><th>구분</th><th>대상</th><th>침해 의심</th><th>확인 필요</th><th>흔적 없음</th><th>못 읽음</th></tr></thead>
+      <tbody>
+        <tr><td>VM</td><td>398</td><td><span class="v bad">1</span></td><td><span class="v warn">6</span></td><td>352</td><td>39</td></tr>
+        <tr><td>베어메탈</td><td>14</td><td>0</td><td><span class="v warn">1</span></td><td>11</td><td>2</td></tr>
+        <tr><td style="font-weight:800">합계</td><td style="font-weight:800">412</td><td style="font-weight:800">1</td><td style="font-weight:800">7</td><td style="font-weight:800">363</td><td style="font-weight:800">41</td></tr>
+      </tbody>
+    </table>
+    <span class="sm">못 읽은 41대(게스트 계정 없음 27 · VMware Tools 응답 없음 12 · SSH 접속 불가 2)는 이 보고서의 판정 범위 밖입니다. ‘흔적 없음’ 은 점검한 항목에서 발견이 없었다는 뜻입니다.</span>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <h2>2. 침해 의심 — pl-file-01 (Windows Server 2016 · 192.0.2.58)</h2>
+    <table>
+      <thead><tr><th style="width:150px">시각(현지 UTC+1)</th><th>기록</th><th style="width:150px">근거</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">11-30 22:41 ~ 02:50</td><td>원격 로그인 실패 2,140회 — 출발지 203.0.113.77 · 계정 14개</td><td class="mono">보안 로그 4625</td></tr>
+        <tr><td class="mono">12-01 02:51</td><td>같은 출발지에서 원격 데스크톱 로그인 성공 — 계정 svc_backup</td><td class="mono">보안 로그 4624</td></tr>
+        <tr><td class="mono">12-01 03:14</td><td>로컬 계정 support$ 생성 · Administrators 그룹에 추가</td><td class="mono">4720 · 4732</td></tr>
+        <tr><td class="mono">12-01 03:20</td><td>서비스 WinUpdateHelper 설치 — C:\ProgramData\wuh.exe · 서명 없음 · SHA-256 [파일 해시]</td><td class="mono">시스템 로그 7045</td></tr>
+        <tr><td class="mono">12-01 03:22</td><td>백신 실시간 보호 꺼짐 — 점검 시점에도 꺼져 있음</td><td class="mono">Defender 로그 5001</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <h2>3. 확인 필요 7건</h2>
+    <table>
+      <thead><tr><th style="width:120px">대상</th><th>발견</th><th style="width:110px">처음 본 시각</th><th style="width:110px">처리</th></tr></thead>
+      <tbody>
+        <tr><td>pl-ad-01</td><td>출발지 203.0.113.77 의 로그인 성공 뒤 Administrators 구성원 추가</td><td class="mono">12-01 03:36</td><td><span class="v warn">처리 안 됨</span></td></tr>
+        <tr><td>pl-hpc-bm-03</td><td>root 접속 키 1개 추가(베어메탈)</td><td class="mono">11-27 14:02</td><td><span class="v warn">처리 안 됨</span></td></tr>
+        <tr><td>pl-web-04</td><td>새 리슨 포트 8443 — 패키지에 속하지 않은 실행 파일</td><td class="mono">11-28 09:30</td><td><span class="v warn">처리 안 됨</span></td></tr>
+        <tr><td colspan="4" class="sm">나머지 4건은 붙임 표(Excel)에 있습니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <h2>4. 조치 현황과 권고</h2>
+    <table>
+      <thead><tr><th>권고</th><th style="width:150px">상태</th></tr></thead>
+      <tbody>
+        <tr><td>pl-file-01 네트워크 격리 · 메모리 포함 스냅샷으로 상태 보존</td><td>[진행 상태]</td></tr>
+        <tr><td>svc_backup 암호 변경 · support$ 사용 안 함 처리</td><td>[진행 상태]</td></tr>
+        <tr><td>출발지 203.0.113.77 을 경계 방화벽에서 차단하고, 원격 데스크톱이 외부에 열려 있는지 확인</td><td>[진행 상태]</td></tr>
+        <tr><td>보안 점검에서 함께 드러난 설정 — 계정 잠금 임계값 없음 · RDP 네트워크 수준 인증 꺼짐 — 을 고침</td><td>[진행 상태]</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:6px">
+    <h2>5. 이 점검의 한계</h2>
+    <span>· 대상 안의 기록을 읽는 방식이라, 기록이 지워졌거나 커널 수준에서 숨긴 침해는 드러나지 않습니다.</span>
+    <span>· 주 1회 점검 사이에 생겼다가 사라진 프로세스 · 연결은 보이지 않습니다.</span>
+    <span>· 파일 본문 · 메모리는 분석하지 않습니다. 악성 여부 판정은 별도 분석이 필요합니다.</span>
+  </div>
+
+  <div style="margin-top:auto;display:flex;justify-content:space-between;gap:16px;padding-top:12px;border-top:1px solid #d1d5db" class="sm">
+    <span>붙임: 발견 목록 · 타임라인 원본(Excel)</span>
+    <span>작성 [담당자] · 검토 [검토자]</span>
+    <span>1 / 1</span>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":1400}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

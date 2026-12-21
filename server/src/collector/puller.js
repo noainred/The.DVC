@@ -9,8 +9,9 @@ import { readJsonCapped, EDGE_EXPORT_MAX_BYTES } from '../util/readCapped.js'; /
 import { config } from '../config.js';
 import { loadCollectors, registryLoadError } from './registry.js';
 import { isMockMode } from '../mock/demo/flags.js';
-import { isDemoCollector } from '../mock/demo/edge.js';
 import { demoEdgeTick } from '../mock/demo/edgeSeed.js'; // v2.708: 데모 엣지(mock- · .demo.invalid)는 접속하지 않는다
+import { isPullTarget } from './pullTarget.js';   // v3.74.1: pull 대상 판정 하나(판정 증거와 공유)
+import { notePowerSender, prunePowerSenders } from './powerSenders.js';   // v3.74.1(반증 4회차 F): '전력을 보내는가' 를 재시작 뒤에도
 import { setRemoteHost, clearCollectorHosts, setCollectorStatus, getCollectorStatus, clearStaleRemote, hostsOfOtherCollectors, remoteSeriesKey } from './state.js';
 import { setCollectorServers, sanitizeEdgeExport, sensorDetailCursorOf } from './remoteInventory.js';
 import { getDb } from '../idrac/db.js';
@@ -178,7 +179,8 @@ async function pullOne(c, { retries = 2, signal = null } = {}) {
     if (prevTs != null && sTs <= prevTs) { dupSkipped++; continue; }
     samples.push({ serverId, watts, ts: sTs });
   }
-  try { if (db.insertMany) db.insertMany(samples); else for (const sm of samples) db.insert(sm.serverId, sm.watts, sm.ts); }
+  // v3.80 2차: 쓰기 차례를 기다리는 비동기판 먼저(idrac/db.js insertManyAsync).
+  try { if (db.insertManyAsync) await db.insertManyAsync(samples); else if (db.insertMany) db.insertMany(samples); else for (const sm of samples) db.insert(sm.serverId, sm.watts, sm.ts); }
   catch (e) { console.warn(`[collector] ${c.id} 원격 전력 적재 실패:`, e.message); }
   // 서버 분석용 인벤토리 병합: 엣지가 보낸 서버 목록(자격증명 없음)을 그 수집기 것으로 교체
   // 저장한다. 위임 법인 서버가 중앙 '서버 분석'에 나타난다. 구버전 엣지는 servers가 없어 빈 배열.
@@ -298,6 +300,9 @@ export function _resetPullerForTest() {
 /** 테스트 전용 — 주기 시작 시각을 과거로 돌린다(상한 경과 재현). */
 export function _ageCycleForTest(ms) { cycleStartedAt -= ms; }
 
+// v3.74.1: pull 대상 판정 하나(collector/pullTarget.js — 서비스 점검 '전력 수집' 행의 판정 증거와 같은 함수). 예전 import 경로를 위해 다시 내보낸다.
+export { isPullTarget };
+
 /**
  * 특정 에이전트(수집 서버)만 즉시 1회 당긴다 — 위임/PUSH 스캔이 엣지에 서버를 현지 등록한
  * 직후 호출하면, 다음 주기(기본 60초)를 기다리지 않고 바로 중앙 인벤토리·전력에 반영된다.
@@ -307,7 +312,7 @@ export function _ageCycleForTest(ms) { cycleStartedAt -= ms; }
 export async function pullCollectorByAgent(agentName) {
   const key = String(agentName || '').trim().toLowerCase();
   if (!key) return false;
-  const c = loadCollectors().find((x) => x.enabled !== false && x.url && !isDemoCollector(x)
+  const c = loadCollectors().find((x) => isPullTarget(x)
     && (String(x.id || '').toLowerCase() === key || String(x.name || '').toLowerCase() === key));
   if (!c) return false;
   if (pulling || inflight.has(c.id) || cycleBusy.has(c.id)) return false; // 주기 폴/중복과 겹치지 않게
@@ -318,6 +323,7 @@ export async function pullCollectorByAgent(agentName) {
     const r = await pullTagged(c, pullOptionsFor(fails.get(c.id) || 0));
     fails.set(c.id, 0);
     setCollectorStatus(c.id, withUpgradeKept(c.id, statusFromPull(r)));
+    if (!r.skipped) notePowerSender(c.id, r.hosts);   // v3.74.1(반증 4회차 F): 재시작 뒤에도 '전력을 보내던 곳' 을 안다
     return true;
   } catch (err) {
     // 실패해도 다음 주기 폴러가 재시도 — 여기선 조용히 로그만(즉시 반영은 best-effort).
@@ -332,7 +338,7 @@ async function pullNowInner(signal = null) {
   if (isMockMode()) demoEdgeTick().catch((e) => console.warn(`[collector] 데모 엣지 틱 실패: ${e?.message || e}`));
   // 즉시 당김이 진행 중인 수집기는 이번 주기에서 건너뛴다(같은 수집기 pullOne 교차 실행 방지).
   // v2.620(EDGE2620-02): 직전 실패 엣지는 큐 뒤로(아래 주석).
-  const enabled = loadCollectors().filter((c) => c.enabled !== false && c.url && !inflight.has(c.id) && !isDemoCollector(c));
+  const enabled = loadCollectors().filter((c) => isPullTarget(c) && !inflight.has(c.id));
   // v2.693: 버려진 주기가 아직 붙잡고 있는 수집 서버는 건너뛴다(같은 수집 서버 pullOne 교차 실행 방지) — 개수는 상태에 남긴다.
   //   단 그 pull 마저 상한의 2배를 넘겼으면 영영 끝나지 않는 것으로 보고 놓아준다 — 놓지 않으면 그 수집 서버는 다시는 pull 되지 않는다.
   const nowMs = Date.now(); const maxMs = pullCycleMaxMs();
@@ -353,7 +359,11 @@ async function pullNowInner(signal = null) {
     pullerStats.registryUnreadableAt = regErr.at || Date.now();
   } else {
     pullerStats.registryUnreadableAt = null;
-    try { clearStaleRemote(new Set(loadCollectors().map((c) => c.id))); } catch { /* 정리 실패는 폴링에 영향 없음 */ }
+    try {
+      const ids = new Set(loadCollectors().map((c) => c.id));
+      clearStaleRemote(ids);
+      prunePowerSenders(new Set([...ids].map(String)));   // v3.74.1: 삭제된 수집 서버의 '전력을 보내는가' 기록도(등록부를 읽었을 때만)
+    } catch { /* 정리 실패는 폴링에 영향 없음 */ }
   }
   // v2.617: 동시 개수 제한(config.collector.pullConcurrency, 기본 4) — 예전 Promise.all 은 엣지 전부의 응답 사본이
   //   한 순간에 힙에 살았다. fn 이 스스로 catch 하므로 poolRun(첫 rejection 을 올리는 쪽)이 맞다.
@@ -377,6 +387,7 @@ async function pullNowInner(signal = null) {
       const r = await pullTagged(c, { ...pullOptionsFor(fails.get(c.id) || 0), signal });
       fails.set(c.id, 0);
       setCollectorStatus(c.id, withUpgradeKept(c.id, statusFromPull(r)));
+      if (!r.skipped) notePowerSender(c.id, r.hosts);   // v3.74.1(반증 4회차 F): 재시작 뒤에도 '전력을 보내던 곳' 을 안다(값이 바뀔 때만 쓴다)
     } catch (err) {
       const d = describeError(err);
       const isAuth = /인증 실패|토큰/.test(d.message);

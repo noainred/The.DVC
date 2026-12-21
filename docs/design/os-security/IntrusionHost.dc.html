@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>OS 보안 점검 — 침해 의심 대상 타임라인</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.sm{font-size:11.5px;color:#8b9bb4}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 13px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;text-decoration:none}
+.btn.pri{background:#3b82f6;border-color:#3b82f6;color:#ffffff}
+.btn.dng{border-color:rgba(239,68,68,.6);color:#fca5a5}
+.tag{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.bad{background:rgba(239,68,68,.16);color:#fca5a5}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}.tag.info{background:rgba(59,130,246,.16);color:#93c5fd}
+.sect{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 16px;border-bottom:1px solid #243049}
+.sect h2{margin:0;font-size:15px;font-weight:800}
+.ev{display:grid;grid-template-columns:118px 16px minmax(0,1fr);gap:0 12px;padding:0 16px}
+.ev .t{padding:12px 0;text-align:right;font-size:12px;color:#aebbd0;white-space:nowrap}
+.ev .ln{position:relative;display:flex;justify-content:center}
+.ev .ln::before{content:"";position:absolute;top:0;bottom:0;width:2px;background:#243049}
+.ev .ln i{position:relative;margin-top:15px;width:12px;height:12px;border-radius:50%;border:2px solid #141b2d;box-sizing:border-box}
+.ev .b{padding:10px 0 14px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.r{background:#f87171}.a{background:#fbbf24}.u{background:#64748b}
+.code{display:block;padding:8px 10px;border-radius:8px;background:#0a0e17;border:1px solid #243049;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#cbd5e1}
+.step{display:flex;gap:10px;padding:10px 16px;border-bottom:1px solid #1f2a40;white-space:normal}
+.step .no{flex:0 0 22px;height:22px;border-radius:50%;background:#1f2a40;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;color:#aebbd0}
+.tabsep{align-self:center;width:1px;height:18px;background:#243049;margin:0 6px}
+.xev table{border-collapse:collapse;width:100%}
+.xev th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 10px;background:#0c1220;border-bottom:1px solid #243049;white-space:nowrap}
+.xev td{padding:10px 10px;border-bottom:1px solid #1f2a40;vertical-align:top;font-size:12px}
+.xev td.nw{white-space:nowrap}
+.xline{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px;line-height:1.6;background:#0c1220;border:1px solid #243049;border-radius:8px;padding:10px 12px;white-space:pre-wrap;word-break:break-all;color:#c9d5e6}
+.xhl{background:rgba(245,158,11,.28);color:#fde68a;border-radius:3px;padding:0 2px}
+.xmut{color:#8b9bb4}
+.xgrid{display:grid;gap:3px;align-items:center;font-size:11.5px}
+.xc{height:22px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800}
+.xc.same{background:#1a2a3f;color:#5d7396}.xc.diff{background:rgba(239,68,68,.30);color:#fecaca}.xc.expl{background:rgba(59,130,246,.22);color:#bfdbfe}.xc.unk{background:repeating-linear-gradient(45deg,#1a2236,#1a2236 4px,#222c44 4px,#222c44 8px);color:#8b9bb4}
+.xbars{display:flex;align-items:flex-end;gap:3px;height:70px}
+.xbars i{flex:1;min-width:0;background:#3b82f6;border-radius:2px 2px 0 0;display:block}
+.xbars i.hi{background:#f87171}
+.xfld{display:flex;flex-direction:column;gap:4px;min-width:0}
+.xfld label{font-size:11.5px;color:#aebbd0;font-weight:600}
+.xin{min-height:34px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid #2f3d5c;background:#0c1220;color:#e6edf6;font-size:12.5px;display:flex;align-items:center;min-width:0}
+</style>
+</helmet>
+<div style="min-height:100vh;box-sizing:border-box;padding:20px 24px 32px">
+<div style="max-width:1400px;margin:0 auto;display:flex;flex-direction:column;gap:14px">
+
+  <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px">
+    <div style="display:flex;flex-direction:column;gap:5px;flex:1 1 460px;min-width:0">
+      <a href="Intrusion.dc.html" class="sm" style="text-decoration:none;min-height:24px;display:inline-flex;align-items:center">← 침해 흔적 목록</a>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <h1 style="margin:0;font-size:22px;font-weight:800">pl-file-01</h1>
+        <span class="tag bad">침해 의심</span>
+        <span class="tag bad">새 발견</span>
+      </div>
+      <span class="sm">폴란드 · VM · Windows Server 2016 · <span class="mono">192.0.2.58</span> · 점검 12-02 03:14 · 보안 점수 46</span>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      <button class="btn" type="button">담당 지정</button>
+      <button class="btn" type="button">정상으로 확인(사유)</button>
+      <button class="btn dng" type="button">침해로 확인</button>
+      <a href="Report.dc.html" class="btn pri">보고서 만들기</a>
+    </div>
+  </div>
+
+  <div class="card" style="padding:12px 16px;display:flex;flex-direction:column;gap:6px;border-color:rgba(239,68,68,.55)">
+    <span style="font-weight:800;font-size:14px">왜 의심하나</span>
+    <span style="white-space:normal">같은 출발지 주소에서 로그인 실패가 4시간 동안 2,140회 이어진 뒤 성공했고, 그 뒤 31분 안에 관리자 계정 생성 · 서비스 설치 · 백신 실시간 보호 끄기가 차례로 기록됐습니다. 서로 다른 종류의 흔적 5개가 한 흐름으로 이어집니다.</span>
+    <span class="sm" style="white-space:normal">이것은 기록을 근거로 한 추정입니다. 관리자가 한 정상 작업일 수 있습니다 — 아래 근거를 보고 판정해 주세요.</span>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start">
+
+    <div class="card" style="flex:999 1 640px">
+      <div class="sect"><h2>타임라인</h2><span class="sm">게스트 현지 시각(UTC+1) · 오래된 것부터</span><span style="flex:1"></span><button class="btn" type="button">Excel</button></div>
+
+      <div class="ev"><span class="t">11-30 22:41<br>~ 12-01 02:50</span><span class="ln"><i class="a"></i></span>
+        <div class="b"><span style="font-weight:700">원격 로그인 실패 2,140회</span>
+        <span class="sm" style="white-space:normal">출발지 <span class="mono">203.0.113.77</span> · 시도한 계정 14개(administrator · admin · svc_backup …) · 이벤트 4625</span></div></div>
+
+      <div class="ev"><span class="t">12-01 02:51</span><span class="ln"><i class="r"></i></span>
+        <div class="b"><span style="font-weight:700">원격 데스크톱 로그인 성공 — 실패가 몰린 것과 같은 출발지</span>
+        <span class="sm" style="white-space:normal">계정 <span class="mono">svc_backup</span> · 출발지 <span class="mono">203.0.113.77</span> · 이벤트 4624(원격 대화형)</span>
+        <span class="sm" style="white-space:normal">이 계정이 이 출발지에서 로그인한 기록은 지난 90일 동안 없었습니다.</span></div></div>
+
+      <div class="ev"><span class="t">12-01 03:14</span><span class="ln"><i class="r"></i></span>
+        <div class="b"><span style="font-weight:700">새 로컬 계정 생성 → 곧바로 Administrators 그룹에 추가</span>
+        <span class="sm" style="white-space:normal">새 계정 <span class="mono">support$</span> · 만든 계정 <span class="mono">svc_backup</span> · 이벤트 4720 · 4732</span></div></div>
+
+      <div class="ev"><span class="t">12-01 03:20</span><span class="ln"><i class="r"></i></span>
+        <div class="b"><span style="font-weight:700">새 서비스 설치 — 자동 시작</span>
+        <span class="code">이름     WinUpdateHelper
+실행 파일 C:\ProgramData\wuh.exe
+SHA-256  [파일 해시 — 64자]
+서명     없음</span>
+        <span class="sm" style="white-space:normal">이벤트 7045 · 파일 본문은 가져오지 않고 해시와 서명 여부만 읽습니다.</span></div></div>
+
+      <div class="ev"><span class="t">12-01 03:22</span><span class="ln"><i class="r"></i></span>
+        <div class="b"><span style="font-weight:700">백신 실시간 보호 꺼짐</span>
+        <span class="sm" style="white-space:normal">Microsoft Defender · 이벤트 5001 · 지금도 꺼져 있음(보안 점검 항목 W-SC-01 실패)</span></div></div>
+
+      <div class="ev"><span class="t">12-01 03:23<br>이후</span><span class="ln"><i class="u"></i></span>
+        <div class="b"><span style="font-weight:700;color:#aebbd0">이후 기록 없음</span>
+        <span class="sm" style="white-space:normal">보안 로그는 지워지지 않았습니다(1102 없음). 그 뒤 무엇을 했는지는 이 점검이 읽는 기록에 없습니다.</span></div></div>
+
+      <div class="sm" style="padding:10px 16px;border-top:1px solid #243049;white-space:normal">게스트 밖으로 가져온 것: 이벤트 번호 · 시각 · 계정 이름 · 출발지 주소 · 파일 경로 · 해시. 원본 로그와 파일은 대상 안에 그대로 있습니다 — 증거 보존은 아래 순서대로 사람이 합니다.</div>
+    </div>
+
+    <div style="flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:14px">
+
+      <div class="card">
+        <div class="sect"><h2>같은 흔적이 있는 다른 대상</h2><span class="sm">출발지 · 계정 · 파일 해시로 전 법인 검색</span></div>
+        <div style="display:flex;flex-direction:column">
+          <a href="Intrusion.dc.html" style="display:flex;gap:10px;align-items:center;padding:11px 16px;border-bottom:1px solid #1f2a40;text-decoration:none;color:#e6edf6;min-height:44px">
+            <span style="flex:1;min-width:0;white-space:normal"><span style="font-weight:700">pl-ad-01</span> <span class="sm">폴란드 · Windows 2019</span><br><span class="sm">같은 출발지 <span class="mono">203.0.113.77</span> 의 로그인 성공 · 12-01 03:36</span></span>
+            <span class="tag warn">확인 필요</span>
+          </a>
+          <a href="Intrusion.dc.html" style="display:flex;gap:10px;align-items:center;padding:11px 16px;border-bottom:1px solid #1f2a40;text-decoration:none;color:#e6edf6;min-height:44px">
+            <span style="flex:1;min-width:0;white-space:normal"><span style="font-weight:700">pl-print-02</span> <span class="sm">폴란드 · Windows 2016</span><br><span class="sm">같은 계정 <span class="mono">svc_backup</span> 의 로그인 실패 311회 — 성공 없음</span></span>
+            <span class="tag unk">흔적 없음</span>
+          </a>
+          <div class="sm" style="padding:10px 16px;white-space:normal">같은 파일 해시는 다른 대상에서 발견되지 않았습니다(점검된 5,096대 기준 — 못 읽은 966대는 모릅니다).</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="sect"><h2>먼저 할 일</h2><span class="sm">안내문입니다 — 포탈이 실행하지 않습니다</span></div>
+        <div class="step"><span class="no">1</span><span><b>끄지 말고 격리</b> — 전원을 끄면 메모리의 흔적이 사라집니다. 네트워크를 격리 포트그룹으로 옮기세요.</span></div>
+        <div class="step"><span class="no">2</span><span><b>상태 보존</b> — 메모리를 포함한 스냅샷을 찍고, 지우지 않도록 표시해 두세요.</span></div>
+        <div class="step"><span class="no">3</span><span><b>계정 차단</b> — <span class="mono">svc_backup</span> 암호를 바꾸고 <span class="mono">support$</span> 를 사용 안 함으로 두세요(삭제는 조사 뒤).</span></div>
+        <div class="step"><span class="no">4</span><span><b>범위 확인</b> — 위 ‘같은 흔적이 있는 다른 대상’ 을 같은 방법으로 봅니다.</span></div>
+        <div class="step" style="border-bottom:0"><span class="no">5</span><span><b>보고</b> — ‘보고서 만들기’ 로 지금까지의 근거를 문서로 남깁니다.</span></div>
+      </div>
+
+      <div class="card">
+        <div class="sect"><h2>처리 기록</h2></div>
+        <div style="padding:12px 16px;display:flex;flex-direction:column;gap:8px">
+          <span class="sm">12-02 03:14 · 점검이 발견 — 메일 발송(폴란드 담당 · 보안 담당)</span>
+          <span class="sm">아직 담당자가 없습니다.</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+
+  <div class="card xev">
+    <div class="sect"><h2>근거 자료</h2><span class="sm">pl-file-01 의 판정이 무엇을 보고 나왔나</span><span style="flex:1"></span><button class="btn" type="button">근거 Excel</button></div>
+    <div style="overflow-x:auto">
+      <table style="min-width:900px">
+        <thead><tr><th>근거</th><th>어디서 · 어떻게 읽었나</th><th>읽은 시각</th><th>범위 · 건수</th><th>상태</th></tr></thead>
+        <tbody>
+          <tr><td style="font-weight:700">보안 이벤트 로그</td><td style="white-space:normal">게스트 안에서 이벤트 번호 4624 · 4625 · 4720 · 4732 · 1102 만 골라 읽음(VMware Tools 게스트 작업)</td><td class="nw">12-02 03:14</td><td style="white-space:normal">11-25 ~ 12-02 · 4625 2,140건 · 4624 1건 · 4720 1건 · 4732 1건</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">시스템 이벤트 로그</td><td style="white-space:normal">이벤트 번호 7045(서비스 설치)</td><td class="nw">12-02 03:14</td><td style="white-space:normal">1건 — WinUpdateHelper</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">백신 기록</td><td style="white-space:normal">Microsoft Defender 운영 로그의 5001 과 지금 상태</td><td class="nw">12-02 03:14</td><td style="white-space:normal">5001 1건 · 지금 꺼짐</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">파일</td><td style="white-space:normal">C:\ProgramData\wuh.exe 의 SHA-256 · 서명 여부 · 만든 시각 — 본문은 읽지 않음</td><td class="nw">12-02 03:14</td><td style="white-space:normal">[파일 해시 — 64자] · 서명 없음</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">이 계정의 지난 로그인</td><td style="white-space:normal">법인 쪽 저장소의 지난 90일 로그인 성공 기록</td><td class="nw">12-02 03:14</td><td style="white-space:normal">svc_backup 성공 212회 · 이 출발지 0회</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">다른 대상 검색</td><td style="white-space:normal">저장된 결과에서 출발지 · 계정 · 해시로 검색 — 대상을 다시 건드리지 않음</td><td class="nw">12-02 03:15</td><td style="white-space:normal">5,096대 · 못 읽은 966대는 모름</td><td class="nw"><span class="tag warn">966대 못 봄</span></td></tr>
+          <tr><td style="font-weight:700">판정 규칙</td><td style="white-space:normal">규칙표 R-INTR 판 2026.12.02-1 — 실패 몰림 뒤 같은 출발지의 성공 + 지속성 + 방어 끄기</td><td class="nw">—</td><td style="white-space:normal">—</td><td class="nw"><span class="tag info">판 2026.12.02-1</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="sm" style="padding:10px 16px;white-space:normal">근거를 읽지 못한 대상은 판정에 넣지 않았습니다. 값의 원본(로그 줄 · 파일)은 대상 안에 그대로 있고, 포탈이 가진 것은 위 표의 요약과 걸린 줄의 발췌입니다 — ‘원본 열기’ 는 그 법인 엣지에 물어 보여 줍니다(관리자만).</div>
+  </div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

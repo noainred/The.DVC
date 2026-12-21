@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>아이실론 OneFS — 포탈 안의 OneFS 메뉴</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#7dd3fc}a:hover{color:#bae6fd}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.muted{color:#8b9bb4}.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#ffffff}
+.btn.locked{background:#0f1626;border-style:dashed;color:#8b9bb4;cursor:not-allowed}
+.lnk{background:none;border:none;padding:4px 6px;font:inherit;font-size:12.5px;font-weight:600;color:#7dd3fc;cursor:pointer}
+.lnk.locked{color:#8b9bb4;cursor:not-allowed}
+.grp{min-height:44px;padding:0 14px;border:none;border-bottom:3px solid transparent;background:none;color:#8b9bb4;font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}
+.grp.on{color:#e6edf6;font-weight:800;border-bottom-color:#3b82f6}
+.nav{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:0 12px;border:none;border-radius:8px;background:none;color:#c7d2e3;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.nav:hover{background:rgba(59,130,246,.10)}
+.nav.on{background:#3b82f6;color:#ffffff;font-weight:700}
+.seg{min-height:30px;padding:0 12px;border:none;border-radius:7px;background:none;color:#8b9bb4;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+.seg.on{background:#3b82f6;color:#ffffff}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.bad{background:rgba(239,68,68,.16);color:#fca5a5}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}.tag.info{background:rgba(59,130,246,.18);color:#93c5fd}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 12px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+.t td{padding:10px 12px;border-bottom:1px solid #1f2a40;vertical-align:middle;font-size:13px}
+.t tbody tr:last-child td{border-bottom:none}
+.bar{display:block;height:6px;border-radius:3px;background:#1a2236;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px}
+.kpi{display:flex;flex-direction:column;gap:5px;padding:14px 16px}
+.kpi b{font-size:24px;font-weight:800;line-height:1.15}
+.sect{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:12px 16px;border-bottom:1px solid #1f2a40}
+.sect h2{margin:0;font-size:14px;font-weight:800}
+.scroll{overflow-x:auto}
+</style>
+</helmet>
+<div style="width:100%;max-width:1440px;margin:0 auto;box-sizing:border-box;padding:18px 24px 28px;display:flex;flex-direction:column;gap:14px">
+
+  <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px">
+    <div style="min-width:0;flex:1 1 420px">
+      <div class="muted" style="font-size:12px">스토리지 › 아이실론 OneFS</div>
+      <h1 style="margin:2px 0 0;font-size:22px;font-weight:800">아이실론 OneFS</h1>
+      <div class="muted" style="font-size:13px">OneFS 웹 관리 화면에 들어가지 않고, 같은 메뉴를 포탈 안에서 봅니다. 값은 법인 엣지가 그 법인의 클러스터에서 읽어 온 것입니다.</div>
+    </div>
+    <div role="group" aria-label="작업 방식" style="display:inline-flex;gap:3px;background:#0f1626;border:1px solid #243049;border-radius:10px;padding:3px">
+      <button type="button" class="{{segRead}}" onClick="{{setRead}}">조회 전용</button>
+      <button type="button" class="{{segWrite}}" onClick="{{setWrite}}">변경 작업 열기</button>
+    </div>
+  </div>
+
+  <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px 14px">
+    <label style="display:flex;align-items:center;gap:8px;font-size:12px" class="muted">법인
+      <select class="btn" aria-label="법인"><option>폴란드 법인</option><option>미국 동부 법인</option><option>한국 본사</option></select></label>
+    <label style="display:flex;align-items:center;gap:8px;font-size:12px" class="muted">클러스터
+      <select class="btn" aria-label="클러스터"><option>PL-ISILON-01</option><option>PL-ISILON-02</option></select></label>
+    <span class="tag ok">연결 정상</span>
+    <span class="muted" style="font-size:12px">OneFS <b class="mono" style="color:#e6edf6">9.5.0.8</b> · 노드 8 · 수집 <b style="color:#e6edf6">법인 엣지 → 로컬 클러스터</b> · 기준 12-13 14:40</span>
+    <div style="margin-left:auto;display:flex;flex-wrap:wrap;gap:8px">
+      <button type="button" class="btn">이 화면 다시 읽기</button>
+    </div>
+  </div>
+
+  <sc-if value="{{ writeOn }}" hint-placeholder-val="{{ false }}">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.08);border-radius:10px;font-size:12.5px;color:#fcd34d">
+      <b>변경 작업이 열려 있습니다</b>
+      <span style="color:#e6edf6">만들기 · 수정 · 삭제는 슈퍼 관리자만, 클러스터 이름을 입력해 확인한 뒤 법인 엣지에서 실행하고 감사 로그에 남깁니다. 15분 뒤 자동으로 조회 전용으로 돌아갑니다.</span>
+    </div>
+  </sc-if>
+
+  <nav aria-label="OneFS 메뉴" class="card" style="display:flex;flex-direction:column">
+    <div style="display:flex;flex-wrap:wrap;gap:2px;padding:0 8px;border-bottom:1px solid #1f2a40">
+      <sc-for list="{{ groups }}" as="g" hint-placeholder-count="6">
+        <button type="button" class="{{ g.cls }}" onClick="{{ g.pick }}">{{ g.label }}</button>
+      </sc-for>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px;padding:8px">
+      <sc-for list="{{ items }}" as="it" hint-placeholder-count="5">
+        <button type="button" class="{{ it.cls }}" onClick="{{ it.pick }}"><span>{{ it.label }}</span><span class="{{ it.markCls }}">{{ it.mark }}</span></button>
+      </sc-for>
+    </div>
+  </nav>
+
+  <div style="display:flex;flex-direction:column;gap:14px">
+
+
+      <sc-if value="{{ isDash }}" hint-placeholder-val="{{ true }}">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:12px">
+          <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">용량</span><b>612.4 <span style="font-size:14px">/ 864.0 TiB</span></b><span class="bar"><i style="width:71%;background:#fbbf24"></i></span><span class="muted" style="font-size:12px">71% 사용 · HDD 598.1 · SSD 14.3 TiB</span></div>
+          <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">노드</span><b>8</b><span style="font-size:12px"><span class="tag ok">정상 7</span> <span class="tag warn">주의 1</span></span><span class="muted" style="font-size:12px">드라이브 288 중 교체 필요 1</span></div>
+          <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">미해결 이벤트</span><b>4</b><span style="font-size:12px"><span class="tag bad">위급 1</span> <span class="tag warn">경고 3</span></span><span class="muted" style="font-size:12px">가장 최근 12-13 11:02</span></div>
+          <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">처리량(외부 네트워크)</span><b>1.84 <span style="font-size:14px">Gb/s</span></b><span class="muted" style="font-size:12px">In 0.71 · Out 1.13 Gb/s</span><span class="muted" style="font-size:12px">연결 SMB 412 · NFS 96</span></div>
+        </div>
+        <div class="card">
+          <div class="sect"><h2>노드 상태</h2><span class="muted" style="font-size:12px">대시보드 › 클러스터 개요</span></div>
+          <div class="scroll">
+          <table class="t" style="min-width:760px">
+            <thead><tr><th scope="col" style="width:9%">노드</th><th scope="col" style="width:13%">상태</th><th scope="col" style="width:22%">사용량</th><th scope="col" style="width:16%">HDD</th><th scope="col" style="width:12%">SSD</th><th scope="col" style="width:14%">In / Out</th><th scope="col" style="width:14%">CPU</th></tr></thead>
+            <tbody>
+              <tr><th scope="row" style="background:none;color:#e6edf6;font-size:13px;border-bottom:1px solid #1f2a40">1</th><td><span class="tag ok">정상</span></td><td><span class="bar"><i style="width:70%;background:#60a5fa"></i></span></td><td class="mono">75.6 / 108 TiB</td><td class="mono">1.8 TiB</td><td class="mono">92 / 141 Mb/s</td><td class="mono">18%</td></tr>
+              <tr><th scope="row" style="background:none;color:#e6edf6;font-size:13px;border-bottom:1px solid #1f2a40">2</th><td><span class="tag ok">정상</span></td><td><span class="bar"><i style="width:72%;background:#60a5fa"></i></span></td><td class="mono">77.8 / 108 TiB</td><td class="mono">1.8 TiB</td><td class="mono">88 / 150 Mb/s</td><td class="mono">21%</td></tr>
+              <tr><th scope="row" style="background:none;color:#e6edf6;font-size:13px;border-bottom:1px solid #1f2a40">3</th><td><span class="tag warn">주의 — 드라이브 1</span></td><td><span class="bar"><i style="width:74%;background:#fbbf24"></i></span></td><td class="mono">79.9 / 108 TiB</td><td class="mono">1.8 TiB</td><td class="mono">85 / 133 Mb/s</td><td class="mono">24%</td></tr>
+              <tr><th scope="row" style="background:none;color:#e6edf6;font-size:13px;border-bottom:none">4 ~ 8</th><td><span class="tag ok">정상 5</span></td><td><span class="bar"><i style="width:70%;background:#60a5fa"></i></span></td><td class="muted">노드마다 한 줄</td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td></tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isSmb }}" hint-placeholder-val="{{ false }}">
+        <div class="card">
+          <div class="sect"><h2>Windows 공유 (SMB)</h2><span class="muted" style="font-size:12px">프로토콜 › Windows 공유 · 공유 4개</span>
+            <div style="margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+              <select class="btn" aria-label="액세스 존"><option>액세스 존: System</option><option>액세스 존: research</option></select>
+              <input aria-label="공유 검색" placeholder="이름 · 경로 검색" style="min-height:32px;box-sizing:border-box;padding:0 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;font:inherit;font-size:12.5px;width:170px">
+              <sc-if value="{{ writeOn }}" hint-placeholder-val="{{ false }}"><a class="btn primary" href="Change.dc.html">공유 만들기</a></sc-if>
+              <sc-if value="{{ writeOff }}" hint-placeholder-val="{{ true }}"><button type="button" class="btn locked" aria-disabled="true" title="변경 작업을 열어야 누를 수 있습니다">공유 만들기 · 잠김</button></sc-if>
+            </div>
+          </div>
+          <div class="scroll">
+          <table class="t" style="min-width:820px">
+            <thead><tr><th scope="col" style="width:16%">공유 이름</th><th scope="col" style="width:28%">경로</th><th scope="col" style="width:16%">설명</th><th scope="col" style="width:22%">권한</th><th scope="col" style="width:18%">동작</th></tr></thead>
+            <tbody>
+              <tr><th scope="row" style="background:none;color:#e6edf6;font-size:13px;border-bottom:1px solid #1f2a40">design</th><td class="mono">/ifs/data/design</td><td>설계 도면</td><td>DOM\design-rw 전체 · Everyone 읽기</td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">수정</button><button type="button" class="{{ wLnk }}">삭제</button></td></tr>
+              <tr><th scope="row" style="background:none;color:#e6edf6;font-size:13px;border-bottom:1px solid #1f2a40">home</th><td class="mono">/ifs/home/%U</td><td>개인 폴더</td><td>본인 전체</td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">수정</button><button type="button" class="{{ wLnk }}">삭제</button></td></tr>
+              <tr><th scope="row" style="background:none;color:#e6edf6;font-size:13px;border-bottom:1px solid #1f2a40">qa-logs</th><td class="mono">/ifs/data/qa/logs</td><td class="muted">—</td><td>DOM\qa 변경</td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">수정</button><button type="button" class="{{ wLnk }}">삭제</button></td></tr>
+              <tr><th scope="row" style="background:none;color:#e6edf6;font-size:13px;border-bottom:none">scan$</th><td class="mono">/ifs/data/scan</td><td>복합기 스캔</td><td>svc-scan 변경</td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">수정</button><button type="button" class="{{ wLnk }}">삭제</button></td></tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+        <div class="muted" style="font-size:12px">‘보기’ 는 공유 한 건의 전체 속성(권한 목록 · 호스트 제한 · 고급 설정)을 오른쪽 패널로 엽니다. SMB 전역 설정은 같은 메뉴의 두 번째 탭입니다.</div>
+      </sc-if>
+
+      <sc-if value="{{ isQuota }}" hint-placeholder-val="{{ false }}">
+        <div class="card">
+          <div class="sect"><h2>SmartQuotas</h2><span class="muted" style="font-size:12px">파일 시스템 › SmartQuotas · 쿼터 214개 중 한도 초과 2</span>
+            <div style="margin-left:auto;display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn" aria-pressed="true" style="border-color:#3b82f6;color:#93c5fd">쿼터와 사용량</button><button type="button" class="btn">보고서</button><button type="button" class="btn">설정</button><button type="button" class="{{ wBtn }}">쿼터 만들기{{ lockTail }}</button></div>
+          </div>
+          <div class="scroll">
+          <table class="t" style="min-width:860px">
+            <thead><tr><th scope="col" style="width:10%">유형</th><th scope="col" style="width:26%">경로</th><th scope="col" style="width:12%">사용량</th><th scope="col" style="width:12%">하드 한도</th><th scope="col" style="width:16%">사용률</th><th scope="col" style="width:12%">상태</th><th scope="col" style="width:12%">동작</th></tr></thead>
+            <tbody>
+              <tr><td>디렉터리</td><td class="mono">/ifs/data/design</td><td class="mono">46.2 TiB</td><td class="mono">50 TiB</td><td><span class="bar"><i style="width:92%;background:#fbbf24"></i></span></td><td><span class="tag warn">권고 초과</span></td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">수정</button></td></tr>
+              <tr><td>디렉터리</td><td class="mono">/ifs/data/qa/logs</td><td class="mono">10.0 TiB</td><td class="mono">10 TiB</td><td><span class="bar"><i style="width:100%;background:#f87171"></i></span></td><td><span class="tag bad">하드 한도 도달</span></td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">수정</button></td></tr>
+              <tr><td>사용자</td><td class="mono">/ifs/home · DOM\kim.j</td><td class="mono">182 GiB</td><td class="mono">500 GiB</td><td><span class="bar"><i style="width:36%;background:#60a5fa"></i></span></td><td><span class="tag ok">정상</span></td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">수정</button></td></tr>
+              <tr><td>디렉터리</td><td class="mono">/ifs/data/scan</td><td class="mono">0.8 TiB</td><td class="muted">한도 없음(집계만)</td><td class="muted">—</td><td><span class="tag unk">집계</span></td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">수정</button></td></tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isSnap }}" hint-placeholder-val="{{ false }}">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:12px">
+          <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">스냅샷</span><b>1,284</b><span class="muted" style="font-size:12px">예약 7개가 만든 것 1,279 · 수동 5</span></div>
+          <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">차지하는 용량</span><b>38.6 <span style="font-size:14px">TiB</span></b><span class="muted" style="font-size:12px">클러스터 용량의 4.5%</span></div>
+          <div class="card kpi"><span class="muted" style="font-size:12px;font-weight:600">7일 안에 만료</span><b>312</b><span class="muted" style="font-size:12px">만료 없는 스냅샷 5</span></div>
+        </div>
+        <div class="card">
+          <div class="sect"><h2>SnapshotIQ</h2><span class="muted" style="font-size:12px">데이터 보호 › SnapshotIQ</span>
+            <div style="margin-left:auto;display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn" aria-pressed="true" style="border-color:#3b82f6;color:#93c5fd">스냅샷</button><button type="button" class="btn">예약</button><button type="button" class="btn">설정</button><button type="button" class="{{ wBtn }}">스냅샷 만들기{{ lockTail }}</button></div>
+          </div>
+          <div class="scroll">
+          <table class="t" style="min-width:820px">
+            <thead><tr><th scope="col" style="width:30%">이름</th><th scope="col" style="width:22%">경로</th><th scope="col" style="width:14%">만든 때</th><th scope="col" style="width:12%">만료</th><th scope="col" style="width:10%">크기</th><th scope="col" style="width:12%">동작</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">daily_design_2026-12-13</td><td class="mono">/ifs/data/design</td><td>12-13 01:00</td><td>12-27</td><td class="mono">212 GiB</td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">삭제</button></td></tr>
+              <tr><td class="mono">daily_design_2026-12-12</td><td class="mono">/ifs/data/design</td><td>12-12 01:00</td><td>12-26</td><td class="mono">198 GiB</td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">삭제</button></td></tr>
+              <tr><td class="mono">before-migration</td><td class="mono">/ifs/data/qa</td><td>11-02 18:20</td><td><span class="tag warn">만료 없음</span></td><td class="mono">1.9 TiB</td><td><button type="button" class="lnk">보기</button><button type="button" class="{{ wLnk }}">삭제</button></td></tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isOther }}" hint-placeholder-val="{{ false }}">
+        <div class="card">
+          <div class="sect"><h2>{{ cur.label }}</h2><span class="muted" style="font-size:12px">{{ cur.path }}</span><span class="{{ cur.haveCls }}" style="margin-left:auto">{{ cur.have }}</span></div>
+          <div style="display:flex;flex-direction:column;gap:14px;padding:16px">
+            <div><div class="muted" style="font-size:12px;font-weight:700">이 메뉴에서 보는 것</div><div style="font-size:13.5px;line-height:1.6;margin-top:4px">{{ cur.what }}</div></div>
+            <div><div class="muted" style="font-size:12px;font-weight:700">읽어 오는 OneFS API 영역</div><div class="mono" style="font-size:12.5px;line-height:1.6;margin-top:4px;overflow-wrap:anywhere">{{ cur.api }}</div></div>
+            <div><div class="muted" style="font-size:12px;font-weight:700">변경 작업</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+                <sc-for list="{{ cur.acts }}" as="a" hint-placeholder-count="3"><span class="{{ a.cls }}">{{ a.label }}</span></sc-for>
+              </div>
+            </div>
+            <div class="muted" style="font-size:12px">이 시안은 대표 화면 네 개(클러스터 개요 · Windows 공유 · SmartQuotas · SnapshotIQ)만 표까지 그렸습니다. 나머지 메뉴는 같은 틀(위 제목 줄 · 탭 · 표 · 오른쪽 상세 패널)로 만듭니다.</div>
+          </div>
+        </div>
+      </sc-if>
+
+      <div class="muted" style="font-size:12px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center">
+        <span>메뉴 옆 표시</span><span>표시 없음 = 지금도 포탈이 이 영역을 읽고 있음</span><span><span class="tag info">새 수집</span> 새로 읽어야 함</span><span><span class="tag unk">요청 시</span> 누를 때만 읽음</span>
+      </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { grp: 0, cur: 'dash', write: false }; }
+  renderVals() {
+    const S = this.state;
+    const R = '만들기', U = '수정', D = '삭제';
+    const raw = [
+      ['대시보드', [
+        ['dash', '클러스터 개요', 'have', '', '', []],
+        ['events', '이벤트 · 알림', 'have', '미해결 이벤트 그룹과 발생 이력, 알림 채널(메일 · SNMP) 설정을 봅니다.', 'events — /platform/3/event/eventgroup-occurrences', ['해결 처리', '무시(조용히)', '알림 채널 ' + U]],
+      ]],
+      ['클러스터 관리', [
+        ['hw', '하드웨어 구성', 'have', '노드 · 드라이브 · 전원 · 배터리 상태와 펌웨어를 봅니다.', 'node · hardware — /platform/3/cluster/nodes, …/nodes/all/drives', ['!드라이브 추가 · 스마트페일은 조회만(위험 작업)']],
+        ['net', '네트워크 구성', 'have', '그룹넷 · 서브넷 · IP 풀(SmartConnect) · 인터페이스를 봅니다.', 'network · smartconnect — /platform/4/network/groupnets, /pools, /platform/3/network/interfaces', ['!IP 풀 · 서브넷 변경은 조회만(접속이 끊길 수 있음)']],
+        ['job', '작업 운영 (Job Engine)', 'have', '실행 중 · 대기 중 작업과 작업 종류별 일정 · 영향 정책을 봅니다.', 'job — /platform/1/job/jobs, /job/types', ['작업 시작', '일시 정지 · 다시 시작', '취소']],
+        ['lic', '라이선스', 'have', '기능별 라이선스 상태와 만료일을 봅니다.', 'license — /platform/5/license/licenses', []],
+        ['upg', '업그레이드', 'have', 'OneFS · 펌웨어 업그레이드 진행 상태와 노드별 버전을 봅니다.', 'upgrade — /platform/3/upgrade/cluster', ['!업그레이드 실행은 조회만(위험 작업)']],
+        ['hc', '헬스체크', 'have', '체크리스트별 최근 평가 결과와 실패 항목을 봅니다.', 'healthcheck — /platform/7/healthcheck/evaluations, /checklists', ['평가 실행']],
+        ['gen', '일반 설정', 'new', '클러스터 이름 · 시각(NTP) · 메일 · SNMP 설정을 봅니다.', 'cluster(이름 · 시각은 수집 중) + NTP · 메일 · SNMP 는 새 영역', ['NTP · 메일 · SNMP ' + U]],
+        ['audit', '감사', 'have', '프로토콜 · 설정 변경 감사가 켜져 있는지, 대상 존과 전달처를 봅니다.', 'audit — /platform/3/audit/settings/global', ['감사 설정 ' + U]],
+        ['cert', '인증서 · 키 관리', 'have', '서버 인증서 만료일과 KMIP 서버 연결을 봅니다.', 'certificate · keymanager — /platform/4/certificate/server', ['인증서 교체']],
+        ['hard', '보안 강화 · IPMI', 'have', 'STIG 강화 적용 상태와 IPMI 설정을 봅니다.', 'hardening · ipmi — /platform/6/hardening/state, /platform/10/ipmi/settings', []],
+      ]],
+      ['파일 시스템', [
+        ['pools', '스토리지 풀', 'have', '노드 풀 · 티어 · 파일 풀 정책 · CloudPools 를 봅니다.', 'capacity · filepool · cloudpools — /platform/1/storagepool/nodepools, /filepool/policies', ['파일 풀 정책 ' + R + ' · ' + U + ' · ' + D]],
+        ['quota', 'SmartQuotas', 'have', '', '', []],
+        ['fsx', '파일 시스템 탐색기', 'ask', '/ifs 아래 폴더를 한 단계씩 열어 크기 · 소유자 · 권한을 봅니다. 폴더를 열 때만 그 경로를 읽습니다.', 'file — /namespace/ifs/… (경로를 줘야 하는 API 라 주기 수집 대상이 아님)', ['폴더 ' + R, '권한 ' + U, '!삭제는 넣지 않음']],
+        ['dedupe', '중복 제거', 'have', '중복 제거 대상 경로와 절감량 보고서를 봅니다.', 'dedupe — /platform/1/dedupe/settings, /reports', ['대상 경로 ' + U]],
+        ['fsset', '파일 시스템 설정', 'have', '접근 시각 추적 · 문자 인코딩 · FSA 설정을 봅니다.', 'filesystem — /platform/1/filesystem/settings', ['설정 ' + U]],
+      ]],
+      ['데이터 보호', [
+        ['snap', 'SnapshotIQ', 'have', '', '', []],
+        ['sync', 'SyncIQ', 'have', '복제 정책 · 최근 실행 보고서 · 로컬 대상을 봅니다.', 'synciq — /platform/1/sync/policies, /reports', ['정책 ' + R + ' · ' + U, '지금 실행', '!장애 조치(failover)는 조회만']],
+        ['ndmp', 'NDMP 백업', 'new', 'NDMP 세션 · 백업 장치 · 설정을 봅니다.', 'ndmp — 지금 수집 목록에 없는 새 영역', ['설정 ' + U]],
+        ['av', '안티바이러스', 'have', '검사 서버 연결과 검사 정책 · 격리 파일을 봅니다.', 'antivirus — /platform/3/antivirus/settings, /servers', ['정책 ' + R + ' · ' + U]],
+        ['worm', 'SmartLock', 'have', 'WORM 도메인과 보존 기간 설정을 봅니다.', 'worm — /platform/1/worm/domains', ['!도메인 변경은 조회만(되돌릴 수 없음)']],
+      ]],
+      ['액세스', [
+        ['zones', '액세스 존', 'have', '존 목록과 존마다의 기본 경로 · 인증 공급자를 봅니다.', 'zones — /platform/1/zones', ['존 ' + R + ' · ' + U]],
+        ['authp', '인증 공급자', 'have', 'Active Directory · LDAP · 로컬 · 파일 공급자 연결 상태를 봅니다.', 'auth — /platform/1/auth/providers/summary', ['!도메인 가입 · 탈퇴는 조회만']],
+        ['users', '사용자 · 그룹 · 역할', 'have', '로컬 사용자 · 그룹과 관리 역할(RBAC) 구성원을 봅니다.', 'users · rbac — /platform/1/auth/users, /groups, /roles', ['로컬 사용자 ' + R + ' · ' + U, '역할 구성원 ' + U]],
+      ]],
+      ['프로토콜', [
+        ['smb', 'Windows 공유 (SMB)', 'have', '', '', []],
+        ['nfs', 'UNIX 공유 (NFS)', 'have', '내보내기 목록과 클라이언트 · 루트 매핑 · 전역 설정을 봅니다.', 'nfs — /platform/1/protocols/nfs/exports', ['내보내기 ' + R + ' · ' + U + ' · ' + D]],
+        ['s3', '객체 스토리지 (S3)', 'have', '버킷 목록과 소유자 · 전역 설정을 봅니다.', 's3 — /platform/10/protocols/s3/buckets', ['버킷 ' + R + ' · ' + D]],
+        ['hdfs', 'Hadoop (HDFS)', 'have', '존별 HDFS 설정과 랙 · 프록시 사용자를 봅니다.', 'hdfs — /platform/1/protocols/hdfs/settings', ['설정 ' + U]],
+        ['ftp', 'FTP · HTTP', 'new', 'FTP · HTTP 서비스가 켜져 있는지와 설정을 봅니다.', 'ftp · http — 지금 수집 목록에 없는 새 영역', ['서비스 켜기 · 끄기']],
+      ]],
+    ];
+    const HAVE = { have: ['수집 중', 'tag ok'], new: ['새 수집', 'tag info'], ask: ['요청 시', 'tag unk'] };
+    let cur = null;
+    const gi = S.grp;
+    const groups = raw.map((g, i) => ({ label: g[0], cls: i === gi ? 'grp on' : 'grp', pick: () => this.setState({ grp: i, cur: g[1][0][0] }) }));
+    const g = raw[gi];
+    const items = g[1].map((x) => {
+      const on = x[0] === S.cur;
+      if (on) cur = { label: x[1], path: g[0] + ' › ' + x[1], what: x[3], api: x[4], have: HAVE[x[2]][0], haveCls: HAVE[x[2]][1],
+        acts: x[5].length ? x[5].map((a) => (a[0] === '!' ? { label: a.slice(1), cls: 'tag unk' } : { label: a, cls: 'tag warn' })) : [{ label: '없음 — 조회만 있는 메뉴', cls: 'tag unk' }] };
+      return { label: x[1], cls: on ? 'nav on' : 'nav', mark: x[2] === 'have' ? '' : HAVE[x[2]][0], markCls: x[2] === 'have' ? '' : HAVE[x[2]][1], pick: () => this.setState({ cur: x[0] }) };
+    });
+    const full = ['dash', 'smb', 'quota', 'snap'];
+    return {
+      groups, items, cur: cur || {},
+      isDash: S.cur === 'dash', isSmb: S.cur === 'smb', isQuota: S.cur === 'quota', isSnap: S.cur === 'snap', isOther: full.indexOf(S.cur) < 0,
+      writeOn: S.write, writeOff: !S.write,
+      segRead: S.write ? 'seg' : 'seg on', segWrite: S.write ? 'seg on' : 'seg',
+      setRead: () => this.setState({ write: false }), setWrite: () => this.setState({ write: true }),
+      wBtn: S.write ? 'btn primary' : 'btn locked', wLnk: S.write ? 'lnk' : 'lnk locked', lockTail: S.write ? '' : ' · 잠김',
+    };
+  }
+}
+</script>
+</body>
+</html>

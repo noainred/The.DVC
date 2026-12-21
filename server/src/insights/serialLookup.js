@@ -16,6 +16,8 @@
  *    다시 만들 수 없다.
  */
 
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11h: 기억 캐시 시한(시계 역행)
+import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { analysisServersWithRemote, invForServer } from './analysisServers.js'; // v2.579: ARCH-04
 import { allOmeDevices, dbKey as omeDbKey } from '../idrac/omeCache.js';
 import { store } from '../store.js';
@@ -39,7 +41,7 @@ export const KINDS = [
   { key: 'bm-edge', label: '엣지 베어메탈', icon: '💽' },
 ];
 
-const CACHE_MS = Math.max(5_000, Number(process.env.SERIAL_INDEX_CACHE_MS) || 30_000);
+const CACHE_MS = Math.max(5_000, envPositive(process.env.SERIAL_INDEX_CACHE_MS, 30_000));
 const REFRESH_MIN_MS = 10_000; // ?refresh=1 최소 간격
 let _cache = null; // { at, rows }
 
@@ -48,7 +50,8 @@ let _cache = null; // { at, rows }
  * WWN 을 `10:00:00:05` 로 적힌 대로만 찾게 하면, 사람이 자산대장에서 복사한
  * `1000000517` 이나 대시 표기가 안 걸린다. 표시용 원문은 그대로 두고 **검색 키만** 정규화한다.
  */
-export const normKey = (v) => String(v ?? '').toLowerCase().replace(/[\s:_.-]/g, '');
+import { normKey } from './serialKey.js';
+export { normKey };
 
 /** 한 행 만들기. serial 이 비면 null 을 돌려 호출부가 건너뛴다(빈 시리얼 행을 만들지 않는다). */
 function row(kind, serial, fields) {
@@ -255,10 +258,10 @@ export function buildSerialIndex(req, { includeSfp = true } = {}) {
 
 /** 캐시된 인덱스(짧은 TTL — 매 타이핑마다 수만 행을 다시 만들지 않기 위해). */
 export function serialIndex(req, { force = false } = {}) {
-  if (!force && _cache && Date.now() - _cache.at < CACHE_MS) return _cache;
+  if (!force && _cache && inRetryWindow(Date.now(), _cache.at + CACHE_MS, CACHE_MS)) return _cache;   // 반증 11h 참고 4: 역행해도 곧바로 다시 만든다
   // 강제 재구축은 최소 간격(REFRESH_MIN_MS)으로 스로틀 — 누구나 ?refresh=1 로 매 요청 전량 재구축을
   // 강제해 이벤트 루프를 잡는 것 방지(v2.416 감사 L-2).
-  if (force && _cache && Date.now() - _cache.at < REFRESH_MIN_MS) return _cache;
+  if (force && _cache && inRetryWindow(Date.now(), _cache.at + REFRESH_MIN_MS, REFRESH_MIN_MS)) return _cache;   // 역행한 만큼 ?refresh=1 이 막히지 않게(창 안만)
   // ⚠ 요청 필터(vcenterId/datacenterId/baremetal)를 인덱스에 반영하지 않는다 — 전역 캐시 1개를 여러 사용자가
   //   공유하므로, 한 요청의 필터로 축소된 인덱스가 30초 동안 다른 사용자에게 결손으로 보인다(L-2).
   void req;

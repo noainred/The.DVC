@@ -389,7 +389,9 @@ test('INJPKG-03 유닛 값은 글롭으로 펼치지 않는다 · RMA 줄이 없
   // install.sh 의 순서 — chown -R 전에 읽는다 · 예전 grep 파이프가 남아 있지 않다
   const s = INSTALL.replace(/^\s*#.*$/gm, '');
   assert.ok(s.indexOf('vp_rma_env_request "$CONFIG_DIR/portal.env"') > 0);
-  assert.ok(s.indexOf('vp_rma_env_request "$CONFIG_DIR/portal.env"') < s.indexOf('chown -R "$SERVICE_USER:$SERVICE_USER" "$PREFIX"'), 'chown -R 전에 소유자를 본다');
+  // dbg10 I L1: 설치 폴더의 소유 변경은 작업 폴더(.vp-install.*)를 빼는 vp_chown_install_tree(고정한 설치 폴더 안 '.')
+  assert.ok(s.indexOf('vp_chown_install_tree "$SERVICE_USER:$SERVICE_USER"') > 0, '설치 폴더 소유 변경 줄');
+  assert.ok(s.indexOf('vp_rma_env_request "$CONFIG_DIR/portal.env"') < s.indexOf('vp_chown_install_tree "$SERVICE_USER:$SERVICE_USER"'), 'chown -R 전에 소유자를 본다(dbg4: 고정한 설치 폴더 안에서 \'.\')');
   assert.doesNotMatch(s, /grep -E '\^RMA_SERVICE_UNITS='/);
   assert.match(s, /vp_rma_sudoers "\$SERVICE_USER" "\$VP_RMA_ENV_ROOT" "\$VP_RMA_UNITS" "\$VP_RMA_REBOOT" \/etc\/sudoers\.d\/vmware-portal-rma > "\$SUDO_TMP"/);
   assert.match(s, /RMA_INSTANCES="\$\(grep -E '\^RMA_INSTANCES='[^\n]*\|\| true\)"/, 'RMA_INSTANCES 줄이 없어도 계속한다');
@@ -454,8 +456,12 @@ test('LEFT-07 install.sh·uninstall.sh 의 --user 형식 검사는 같은 함수
 });
 
 test('LEFT-07 uninstall --purge 는 uid 0 계정을 지우지 않는다', () => {
-  const fn = shellFn(rd('packaging/offline/uninstall.sh'), 'vp_purge_user');
-  assert.ok(fn, 'uninstall.sh vp_purge_user');
+  // 반증 11회차 I L3: uid 0 판정 · 문구는 vp_purge_keep_uid0 하나(vp_purge_marked_user 맨 앞 · vp_purge_user 방어가 함께 쓴다) — 떼어 돌릴 때 그 정의를 붙인다
+  const keep = shellFn(rd('packaging/offline/uninstall.sh'), 'vp_purge_keep_uid0');
+  assert.ok(keep, 'uninstall.sh vp_purge_keep_uid0');
+  const purge = shellFn(rd('packaging/offline/uninstall.sh'), 'vp_purge_user');
+  assert.ok(purge, 'uninstall.sh vp_purge_user');
+  const fn = `${keep}\n${purge}`;
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2742a-userdel-'));
   cleanup.push(d);
   const log = path.join(d, 'calls');

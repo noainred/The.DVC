@@ -10,7 +10,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'backup2784-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const DIR = tmpDir('backup2784-');
 process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'live';
 const VC = 'apac:vc01';   // Veeam 연결
@@ -115,7 +122,13 @@ test('B 라우트 — 권한·범위·소속 검사 · 감사 · 저장 즉시 �
     assert.equal(r.status, 200);
     const det = await (await fetch(`${base}/tools/backup-detail?vcenterId=${encodeURIComponent(VC)}`)).json();
     const db = det.vms.find((v) => v.name === 'db01');
-    assert.deepEqual([db.m.crit, db.m.need, db.m.memo, db.m.by], ['high', true, '매일 22시 전체 백업', 'op1']);
+    // 보안 잔여 11-27 G7 후속(반증 S-1): 표시를 고친 포탈 계정(m.by)은 관리자 판본만(v2.901 S3 '계정 이름은 관리자 판본만') — operator 판본은 빈 칸(화면 '—') · 원장에는 그대로
+    assert.deepEqual([db.m.crit, db.m.need, db.m.memo, db.m.by], ['high', true, '매일 22시 전체 백업', '']);
+    assert.equal(BM.getMarks()[`${VC}:vm-2`].by, 'op1', '원장의 by 는 그대로');
+    { const u0 = user; user = { username: 'a', role: 'admin' };
+      const da = await (await fetch(`${base}/tools/backup-detail?vcenterId=${encodeURIComponent(VC)}`)).json();
+      assert.equal(da.vms.find((v) => v.name === 'db01').m.by, 'op1', '관리자 판본은 계정 그대로(캐시 열쇠에 판본)');
+      user = u0; }
     assert.equal(det.vms.find((v) => v.name === 'web01').m.memo, '');
     // 연동 없는 vCenter 는 Veeam '없음' 확정 — 백업 필요 표시는 모두 미백업
     assert.equal((await put({ vcenterId: SN, vmIds: [`${SN}:vm-1`], need: true })).status, 200);

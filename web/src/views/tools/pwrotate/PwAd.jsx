@@ -1,0 +1,134 @@
+/** AD 연결 — 법인(vCenter)마다 도메인 하나. 읽기 전용 계정으로 컴퓨터 목록을 읽어 'AD 가입 여부' 를 채운다(v3.92). */
+import React, { useEffect, useRef, useState } from 'react';
+import { fetchJson, postJson, putJson, sendJson } from '../../../api.js';
+import { ErrorBox } from '../../../components/ui.jsx';
+import { STable } from '../../../components/STable.jsx';
+import { Modal } from '../../../components/Modal.jsx';
+import { fmtTs } from './pwText.js';
+import { ActMsg, Badge, Note, OtpField, SecretInput, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+
+function EditModal({ vc, link, status, onClose, onSaved }) {
+  const [url, setUrl] = useState(link?.url || 'ldaps://');
+  const [baseDn, setBaseDn] = useState(link?.baseDn || '');
+  const [bindDn, setBindDn] = useState(link?.bindDn || '');
+  const [domain, setDomain] = useState(link?.domain || '');
+  const [password, setPassword] = useState('');
+  const [caPem, setCaPem] = useState('');
+  const [otp, setOtp] = useState('');
+  const act = useAct();
+  const save = async () => {
+    const r = await act.run('save', () => putJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}`, { otp, url: url.trim(), baseDn: baseDn.trim(), bindDn: bindDn.trim(), domain: domain.trim(), ...(password ? { password } : {}), ...(caPem.trim() ? { caPem } : {}) }),
+      (x) => (x.droppedPassword ? '저장했습니다 — 주소나 계정이 바뀌어 저장돼 있던 비밀번호는 버렸습니다. 다시 넣어 저장하세요.' : '저장했습니다.'));
+    setOtp('');
+    if (r?.ok) { setPassword(''); onSaved(); if (!r.droppedPassword) onClose(); }
+  };
+  return (
+    <Modal title={`AD 연결 — ${vc.name}`} onClose={onClose} width={560}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <label className="muted" style={fieldStyle}>AD 주소(암호화 연결만)<input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="ldaps://dc01.corp.example.com:636" style={{ minWidth: 0 }} /></label>
+        <label className="muted" style={fieldStyle}>검색 기준 DN<input className="input" value={baseDn} onChange={(e) => setBaseDn(e.target.value)} placeholder="DC=corp,DC=example,DC=com" style={{ minWidth: 0 }} /></label>
+        <label className="muted" style={fieldStyle}>읽기 전용 계정(DN 또는 계정@도메인)<input className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-portal-read@corp.example.com" style={{ minWidth: 0 }} /></label>
+        <label className="muted" style={fieldStyle}>도메인 이름(표시용 · 선택)<input className="input" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="corp.example.com" style={{ minWidth: 0 }} /></label>
+        <label className="muted" style={fieldStyle}>비밀번호{link?.hasPassword ? '(저장돼 있음 — 바꿀 때만 넣으세요)' : ''}<SecretInput value={password} onChange={setPassword} ariaLabel="AD 읽기 전용 계정 비밀번호" /></label>
+        <label className="muted" style={fieldStyle}>사설 CA 인증서(PEM · 선택{link?.hasCa ? ' · 저장돼 있음' : ''})<textarea className="input" rows={3} value={caPem} onChange={(e) => setCaPem(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" style={{ minWidth: 0, fontFamily: 'monospace', fontSize: 11 }} /></label>
+        <Note>이 계정은 컴퓨터 목록을 읽는 데만 씁니다 — 도메인 계정의 비밀번호는 이 도구가 바꾸지 않습니다. 주소나 계정을 바꾸면 저장된 비밀번호를 물려받지 않습니다(다른 서버로 값이 나가지 않게).</Note>
+        <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
+          <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} />
+          <button type="button" className="login-btn" disabled={!!act.busy} onClick={save} style={{ minHeight: 36, width: 'auto', padding: '0 16px' }}>저장</button>
+        </div>
+        <ActMsg msg={act.msg} />
+      </div>
+    </Modal>
+  );
+}
+
+function ComputersModal({ vc, onClose }) {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let live = true;
+    fetchJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}/computers`).then((r) => { if (live) setRows(r.rows || []); }).catch((e) => { if (live) setErr(e.message || '목록을 읽지 못했습니다'); });
+    return () => { live = false; };
+  }, [vc.id]);
+  const yn = (v) => (v == null ? '모름' : v ? '예' : '아니오');
+  return (
+    <Modal title={`AD 컴퓨터 목록 — ${vc.name}`} onClose={onClose} width={820}>
+      {err ? <ErrorBox message={err} /> : !rows ? <div className="muted">읽는 중…</div> : (
+        <>
+          <STable minWidth={640} limit={500}>
+            <thead><tr><th>이름</th><th>DNS 이름</th><th>운영체제</th><th>도메인 컨트롤러</th><th>LAPS</th><th>사용 안 함</th><th>마지막 로그온</th></tr></thead>
+            <tbody>{rows.map((c) => <tr key={c.name}><td>{c.name}</td><td style={{ overflowWrap: 'anywhere' }}>{c.dns || '—'}</td><td>{c.os || '—'}</td><td>{yn(c.dc)}</td><td>{yn(c.laps)}</td><td>{yn(c.disabled)}</td><td data-sort={c.lastLogon ?? ''}>{fmtTs(c.lastLogon)}</td></tr>)}</tbody>
+          </STable>
+          {rows.length > 500 ? <Note>{rows.length.toLocaleString()}대 가운데 앞 500대만 보입니다.</Note> : null}
+          {!rows.length ? <Note>읽은 컴퓨터가 없습니다.</Note> : null}
+        </>
+      )}
+    </Modal>
+  );
+}
+
+export default function PwAd({ status }) {
+  const [links, setLinks] = useState(null);
+  const [vcs, setVcs] = useState([]);
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
+  const seq = useRef(0);
+  useEffect(() => {
+    const my = ++seq.current;
+    Promise.all([fetchJson('/admin/pwrotate/ad'), fetchJson('/admin/pwrotate/targets', { kind: 'esxi' })])
+      .then(([a, t]) => { if (my === seq.current) { setLinks(a.links || []); setVcs(t.vcenters || []); setErr(''); } }).catch((e) => { if (my === seq.current) setErr(e.message || 'AD 연결을 읽지 못했습니다'); });
+  }, [tick]);
+  const [edit, setEdit] = useState(null);
+  const [list, setList] = useState(null);
+  const [otp, setOtp] = useState('');
+  const act = useAct();
+
+  if (err && !links) return <ErrorBox message={err} />;
+  if (!links) return <div className="card muted">AD 연결을 읽는 중…</div>;
+  const byCorp = new Map(links.map((l) => [l.corp, l]));
+  const all = [...vcs, ...links.filter((l) => !vcs.some((v) => v.id === l.corp)).map((l) => ({ id: l.corp, name: `${l.corp}(등록부에 없음)` }))];
+  const reload = () => setTick((x) => x + 1);
+  const sync = async (vc) => { await act.run(`sync:${vc.id}`, () => postJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}/sync`, { otp }), (x) => `${vc.name}: 컴퓨터 ${x.count}대를 읽었습니다${x.complete ? '' : ' — 끝까지 읽지 못해 가입 여부를 단정하지 않습니다'}.`); setOtp(''); reload(); };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <Note>법인마다 도메인이 다릅니다(vCenter 하나에 도메인 하나). 법인의 AD 에서 컴퓨터 목록을 읽어 서버 이름과 맞춰 ‘AD 가입 / 미가입’ 을 정합니다. 목록을 끝까지 읽지 못한 법인은 미가입이라고 단정하지 않고 ‘모름’ 으로 둡니다. 엣지가 맡은 법인은 그 법인 엣지가 로컬 AD 에 붙어 읽습니다.</Note>
+        <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
+          <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(목록 읽기 · 연결 삭제 · 동작마다 새 코드)" />
+          <button type="button" className="btn" onClick={reload}>새로고침</button>
+        </div>
+        <ActMsg msg={act.msg} />
+        <STable minWidth={920}>
+          <thead><tr><th>법인(vCenter)</th><th>도메인</th><th>AD 주소</th><th>읽기 계정</th><th>비밀번호</th><th>마지막 읽기</th><th>결과</th><th>컴퓨터</th><th data-nosort="">동작</th></tr></thead>
+          <tbody>
+            {all.map((vc) => {
+              const l = byCorp.get(vc.id);
+              return (
+                <tr key={vc.id}>
+                  <td style={{ overflowWrap: 'anywhere' }}>{vc.name}</td>
+                  <td>{l?.domain || '—'}</td><td style={{ overflowWrap: 'anywhere' }}>{l?.url || '—'}</td><td style={{ overflowWrap: 'anywhere' }}>{l?.bindDn || '—'}</td>
+                  <td>{l ? (l.hasPassword ? '저장됨' : <span style={{ color: 'var(--amber)' }}>없음</span>) : '—'}</td>
+                  <td data-sort={l?.lastAt ?? ''}>{fmtTs(l?.lastAt)}</td>
+                  <td style={{ maxWidth: 240, overflowWrap: 'anywhere' }}>{!l ? <Badge>연결 없음</Badge> : l.lastOk == null ? <Badge>아직 안 읽음</Badge> : l.lastOk ? <Badge tone={l.complete ? 'green' : 'amber'}>{l.complete ? '읽음' : '일부만 읽음'}</Badge> : <span style={{ color: 'var(--red)' }}>{l.lastReason || '실패'}</span>}</td>
+                  <td data-sort={l?.count ?? ''}>{l?.count != null ? l.count.toLocaleString() : '—'}</td>
+                  <td>
+                    <span style={rowStyle}>
+                      <button type="button" className="btn" style={{ fontSize: 11 }} onClick={() => setEdit(vc)}>{l ? '수정' : '연결'}</button>
+                      {l ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy || !l.hasPassword} onClick={() => sync(vc)}>{act.busy === `sync:${vc.id}` ? '읽는 중…' : '목록 읽기'}</button> : null}
+                      {l?.count ? <button type="button" className="btn" style={{ fontSize: 11 }} onClick={() => setList(vc)}>목록 보기</button> : null}
+                      {l ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} onClick={() => act.run('del', () => sendJson(`/admin/pwrotate/ad/${encodeURIComponent(vc.id)}`, 'DELETE', { otp }), '연결을 지웠습니다(읽어 둔 목록도 함께).').then(() => { setOtp(''); reload(); })}>삭제</button> : null}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </STable>
+        {!all.length ? <Note>등록된 vCenter 가 없습니다.</Note> : null}
+      </div>
+      {edit ? <EditModal vc={edit} link={byCorp.get(edit.id)} status={status} onClose={() => setEdit(null)} onSaved={reload} /> : null}
+      {list ? <ComputersModal vc={list} onClose={() => setList(null)} /> : null}
+    </div>
+  );
+}

@@ -14,13 +14,20 @@ import { promisify } from 'node:util';
 import { config, currentVersion } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { createYielder } from '../util/timeSlice.js';
-import { redactEnvSecrets, mergeRedactedEnv, pinHostSecurityEnv } from '../util/envRedact.js'; // v2.538: 번들의 .env 에서 키·토큰 제거
+import { redactEnvSecrets, mergeRedactedEnv, pinHostSecurityEnv } from '../util/envRedact.js';
+import { KEY_FILE_NAME, redactKeyStoreText, mergeRedactedKeyStore } from '../bmusage/onboard/keyBundle.js'; // 7b: 번들의 SSH 키 저장소 가림 · 복원 병합 // v2.538: 번들의 .env 에서 키·토큰 제거
 import { getAllAgentConfigs } from '../central/agentConfig.js';
 import { isRegisteredStateFile } from '../util/stateFiles.js'; // v2.613 PERSIST2613-01·08: 헬퍼가 만든 상태 파일은 스스로 등록한다
 import { DATA_FILE_NAMES, RESTORE_EXCLUDE, stageRestore, stagedNameIssue, reconcileAgentTokensText } from './stagedRestore.js'; // v2.768(점검 R3-C5-02): 복원은 예약 → 기동 시 적용
 import { issuesMaxBytes } from '../issues/store.js';   // v2.901(점검 P1) 사용자 문서 파일의 백업 상한
 import { boardMaxBytes } from '../bulletin/store.js';
 import { wikiMaxBytes } from '../wiki/store.js';
+import { casesMaxBytes, ledgerMaxBytes } from '../bmcheck/store.js';   // v3.52 디버깅 1회차 성능 P8 — 물리서버 제조사 케이스 기록도 그 저장소 상한까지 담는다
+import { countUnopenableSealed, USER_SECRET_FIELDS, KEY_LOST_GUIDE } from '../security/secretVault.js';   // 보안 잔여 11-27 M3: 번들 OTP 키를 이 호스트 키로 열 수 있는가
+import { isAdminTier } from '../auth/roles.js';
+import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
+import { AUDIT_RETENTION_DAYS } from '../audit.js';   // v3.111 A14: 작업 기록 사본의 보관 기간(하한 3년)
 
 /** 백업 아카이브(gzip JSON) 해제 출력 상한 — 설정 디렉터리 전체가 들어가도 수 MB 다(실측 2KB). */
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
@@ -45,7 +52,7 @@ const FILE_SIZE_CAP = 8 * 1024 * 1024; // 파일당 8MB 상한(대용량 데이�
  *   env 로 더 올릴 수 있다)이 파일당 8MB 이상이라, 가득 차면 그 파일이 백업에서 빠졌다(건너뜀 목록에만 남고, 그 백업으로 복원하면 이슈 · 글이 사라진다).
  *   이 세 파일은 '그 저장소 상한 × 1.25 + 1MB'(감싸는 글자 · 이스케이프 여유) 와 8MB 중 큰 값까지 담는다. 상한 함수는 그 저장소의 것 하나를 쓴다.
  */
-export const USER_DOC_FILES = Object.freeze({ 'issues.json': issuesMaxBytes, 'board.json': boardMaxBytes, 'wiki.json': wikiMaxBytes });
+export const USER_DOC_FILES = Object.freeze({ 'issues.json': issuesMaxBytes, 'board.json': boardMaxBytes, 'wiki.json': wikiMaxBytes, 'bm-cases.json': casesMaxBytes, 'bm-assets.json': ledgerMaxBytes, 'bm-fw-baseline.json': ledgerMaxBytes });
 export function fileCapFor(name) {
   const f = USER_DOC_FILES[name];
   if (!f) return FILE_SIZE_CAP;
@@ -62,12 +69,20 @@ export function fileCapFor(name) {
  * 백업 **내용**은 바꾸지 않는다(복원 의미 유지) — 트리거와 중복 판정에서만 뺀다.
  */
 export const RUNTIME_STATE_NAMES = new Set([
+  'storage-collect-mail-state.json', // v3.90.0 스토리지 수집 실패 메일 — 장비별 연속 실패 · 알린 커서(registerStateFile 과 이중 안전망)
+  'secfeed-state.json', // v3.79 보안 자료 꾸러미 — 지금 · 앞 판 · 보류 목록 · 마지막 확인(registerStateFile 과 이중 안전망)
+  'diskbad-cursors.json', 'diskbad-auth-stops.json', // v3.8.0 디스크 배드 섹터 — 서버별 마지막 읽은 로그 항목 · 인증 실패 정지(registerStateFile 과 이중 안전망)
+  'focusmon-sessions.json', 'focusmon-keys.json', 'focusmon-auth-stops.json', 'focusmon-audit.json', 'focusmon-alert-state.json', // v2.976 집중 모니터링 계속 수집 정의 · 엣지 공개키 기록 · 인증 정지 · v3.11.0 디스크 점검 작업 · 준비 상태(registerStateFile 과 이중 안전망)
+  'storage-inspect-runs.json', 'storage-inspect-ring.json', 'storage-inspect-state.json', // v2.965 PowerScale 점검 이력 · 엣지 미전송 고리 · 회차 기록(registerStateFile 과 이중 안전망)
+  'audit-push-cursor.json', // v3.106 엣지 작업 기록 중앙 보내기 커서(agent/auditPush.js — 1분마다 쓴다 · registerStateFile 과 이중 안전망)
   'issue-notify-state.json', // v2.871 이슈 기한 알림 기록(issues/notify.js — registerStateFile 과 이중 안전망)
+  'ipam-changes.json', 'ipam-change-baseline.json', // v3.1.0 IP 변화 기록 · 대역 줄 기준선(ipam/changeLog.js · scanStore.js — registerStateFile 과 이중 안전망)
   'issue-filter-mail-state.json', // v2.883 저장 필터 주간 메일 기록(issues/notify.js — 같은 이중 안전망)
   'issue-inbox.json', // v2.908 포탈 알림함(issues/inbox.js — 같은 이중 안전망)
   'backup.json', 'central-agent-config.json', 'central-inventory.json', 'central-fleet.json', 'central-pdu.json',
   'central-agent-storage.json', 'central-agent-sanswitch.json', 'central-agent-sanswitch-perf.json',
   'central-agent-gpu-guest.json', 'central-unsupported-servers.json', 'agent-results.json',
+  'edge-vc-registry.json', // v3.107 엣지 vCenter 등록 요약(엣지 push 마다 수신 시각이 바뀐다 — 법인 전환 1단계)
   'active-sessions.json', 'sanswitch-perf-push.json', 'ipam-scan-history.json', 'ipam-scan-results.json',
   'bmusage-central.json', // v2.627: 엣지가 받은 중앙 배포 사본(상태 — 원본은 중앙의 bmusage-settings.json)
   // v2.613 PERSIST2613-01(재현): v2.608 CVP 의 상태 파일 2개가 빠져 있었다 — 중앙은 CVP 엣지 push 마다, 엣지는 표본이 있는 push(5분)
@@ -75,6 +90,7 @@ export const RUNTIME_STATE_NAMES = new Set([
   //   만드는 헬퍼(createDebouncedWriter · cvp/push.js saveCursor)가 이제 util/stateFiles.js 에 **스스로 등록**하지만, 확정된 이름은
   //   여기에도 적는다(이중 안전망 — 헬퍼 모듈이 아직 로드되지 않은 시점의 판정까지 같게).
   'central-agent-cvp.json', 'cvp-push.json',
+  'cvp-cfgbak-state.json', // v3.60 CVP 설정 백업 실행 기록(worker.js 도 스스로 등록한다)
   'ipam-vcrange-migration.json', // v2.691: vCenter 별 스캔 대역 → 에이전트 1회 이전 기록(ipam/vcRangeMigrate.js 도 스스로 등록한다)
   'veeam-portal-vms.json', // v2.819: 포탈로 백업한 VM 목록(veeam/run/portalVms.js — 실행 결과마다 쓴다 · 스스로도 등록한다)
   'upgrade-signature-override.json', // v2.810: 업그레이드 서명 확인 시한부 끄기 — 엣지 push·백업 복원으로 다른 포탈에 퍼지거나 되살아나지 않게(signatureOverride.js 도 스스로 등록)
@@ -129,7 +145,9 @@ export const MIXED_STATE_FILES = new Set(['capture-monitors.json', 'os-scan.json
   //   필드 이름이 last* 가 아니라 아래 MIXED_EXTRA_RUN_FIELDS 로 따로 지정한다(이름을 바꾸면 화면·엣지 계약이 바뀐다).
   'central-svcmon-assign.json',
   // 2026-10-09 검토 S-01·S-02: 장비 지문 신뢰(peer-trust.json)는 승인·정책(설정)과 연결마다 바뀌는 lastSeen·lastSeenCount(실행)를 한 파일에 둔다.
-  'peer-trust.json']);
+  'peer-trust.json',
+  // v2.935(C-②): SAN 플로우 모니터 기록 — 플로우 정의(설정)와 15분마다 바뀌는 카운터 · 권한 점검 결과(실행)를 한 파일에 둔다.
+  'san-flows.json']);
 // 실행 필드 — last* 와 사용 횟수(useCount). 설정이 아니다.
 const RUN_FIELD_RE = /^(last[A-Z]|useCount$)/;
 /**
@@ -158,6 +176,12 @@ export const MIXED_EXTRA_RUN_FIELDS = new Map([
   }],
   // v2.830: 백업 그룹의 실행 상태 — 보내는 중 표지(sending)·놓친 회차(missed). lastKey·lastFire 는 last* 규칙이 뺀다.
   //   그룹 정의(이름·VM·스케줄·스토리지·anchorAt·고친 사람)만 남긴다 — 예약 회차마다 change 백업이 생기지 않게.
+  // v2.935(C-②): 플로우 카운터 · 직전 카운터 · 활성 여부 · 권한 점검 결과는 실행 — 15분 카운터 주기마다 change 백업이 생기지 않게.
+  ['san-flows.json', (obj) => {
+    if (!obj || typeof obj !== 'object') return obj;
+    const FLOW_RUN = new Set(['counters', 'prevCounters', 'prevAt', 'active', 'rawSample']);   // v2.940 rawSample(못 읽은 출력 원문)도 실행 값
+    return { flows: Array.isArray(obj.flows) ? obj.flows.map((f) => (f && typeof f === 'object' ? Object.fromEntries(Object.entries(f).filter(([k]) => !FLOW_RUN.has(k))) : f)) : obj.flows };
+  }],
   ['bareos-groups.json', (obj) => {
     if (!obj || typeof obj !== 'object' || !Array.isArray(obj.groups)) return obj;
     const GROUP_RUN = new Set(['sending', 'missed', 'fires']);   // v2.831 fires = 실행 이력(실행 상태) · lastPrune 은 last* 로 빠진다
@@ -200,7 +224,15 @@ function fingerprintContent(name, content) {
  */
 // v2.785(검토 R-B1): v2.784 의 백업 표시(`backup-marks.json` — VM 별 업무 중요도·백업 필요·메모, 사용자가 누를 때마다 쓴다)도 같은 성격이다 —
 //   빠져 있어 표시를 바꿀 때마다 change 백업이 생겨 자동 보관 슬롯(10)의 실제 설정 변경 백업을 밀어냈다(재현: 표시만 바꿔도 지문이 달라짐).
-export const CHANGE_WATCH_EXCLUDE = new Set(['board.json', 'notices.json', 'backup-marks.json', 'issues.json', 'wiki.json', 'issue-sprints.json', 'issue-filters.json', 'wiki-user.json', 'attachments.json', 'service-map-pins.json']); // v2.889 첨부 목록(올릴 때마다 바뀐다 — 본체는 백업에 넣지 않는다)
+export const CHANGE_WATCH_EXCLUDE = new Set(['board.json', 'notices.json', 'backup-marks.json', 'issues.json', 'wiki.json', 'issue-sprints.json', 'issue-filters.json', 'wiki-user.json', 'attachments.json', 'service-map-pins.json',
+  // v2.915 Monitoring 설정 연동 상태 — 5분 감지가 일별 요약·연동 키(known)를 쓴다(설정 변경 아님). 번들에는 들어간다.
+  'svcmon-settings-sync.json',
+  // v2.960 시험 점검 엣지 대기(시작 · 판정 때마다 바뀌는 판정 상태 — 설정 변경 아님). 번들에는 들어간다.
+  'svcmon-trial.json',
+  // v2.984 물리서버 폴더 등록(서버를 폴더에 넣고 옮길 때마다 바뀐다 — service-map-pins.json 과 같은 이유. 폴더 구조 bm-folders.json 은 설정이라 감시 대상). 번들에는 들어간다.
+  'bm-folders-assign.json',
+  // v2.996 엣지의 중앙 물리서버 폴더 사본(10분마다 받는 읽기 전용 사본 — 설정 변경 아님). 번들에는 들어간다.
+  'bm-folders-central.json']); // v2.889 첨부 목록(올릴 때마다 바뀐다 — 본체는 백업에 넣지 않는다)
 // 서비스 인벤토리 고정(한 대씩 고정·검토·유령 정리 때마다 바뀐다 — 5차 검토 R1: 고정 한 번이 '설정 변경' 백업 939KB 를 만들었다. 서비스·규칙(service-map.json)은 설정이라 감시 대상 그대로)
 // v2.888 위키 즐겨찾기 · 조회 수(문서를 열 때마다 바뀐다) · v2.864: 이슈 트래커 · v2.881 위키 · v2.882 스프린트 · 저장 필터도 같은 성질(사용자 데이터)
 export function isChangeWatchExcluded(name) { return CHANGE_WATCH_EXCLUDE.has(path.basename(String(name || ''))); }
@@ -243,6 +275,13 @@ function putCollected(out, name, content) {
     const r = redactEnvSecrets(content);
     content = r.text;
     if (r.redacted) (out[REDACTED_META] ||= {})[name] = r.keys;
+  }
+  // 7b: SSH 키 저장소는 번들(백업 · 엣지 설정 push)에 **지문 · 공개키 · 이름만** — 개인키 · passphrase · 공통 계정 비밀번호는 가린다
+  //   (봉인돼 있어도 싣지 않는다: 엣지 push 는 법인 밖으로 나가고, 백업은 다른 곳에 보관된다). 복원은 지금 파일의 같은 키로 되살린다.
+  if (name === KEY_FILE_NAME) {
+    const r = redactKeyStoreText(content);
+    content = r.text;
+    if (r.redacted) (out[REDACTED_META] ||= {})[name] = ['privateKey', 'passphrase', 'password'];
   }
   out[name] = content;
 }
@@ -347,9 +386,105 @@ async function createBackupInner(reason, { retention = 30, skipIfUnchanged = fal
   atomicWriteFileSync(path.join(BACKUP_DIR, name), gz, { mode: 0o600 });
   _lastFingerprint = fp;
   pruneBackups(retention);
+  // v3.111(A14): 작업 기록(감사) 파일 사본 — 번들(설정 · 64MB 해제 상한)에 넣을 수 없는 크기라 백업 폴더 안 사본 폴더로 따로 둔다. 실패는 백업을 실패로 만들지 않고 경고로 밝힌다.
+  //   반증 v3.111-8: 사본 만들기는 백업 사슬 **밖에서** 돈다(동시 1건 · 응답을 기다리지 않음) — 첫 사본(3년치 · 엣지 기록)이 백업 · 복원 줄을 오래 붙잡았다.
+  //   결과에는 이번에 시작했는지와 **지난 사본 결과**를 싣는다(지난 실패는 경고로).
+  const started = startAuditMirror();
+  const audit = { ...auditMirrorStatus(), started };
+  if (audit.last && audit.last.errors && audit.last.errors.length) warnings.push(`지난 작업 기록 사본 중 ${audit.last.errors.length}개를 만들지 못했습니다(${audit.last.errors.slice(0, 3).join(' · ')}) — 백업 폴더(backups/audit)의 디스크 · 권한을 확인하십시오.`);
   const edgeAgents = Object.keys(edges);
   const redacted = redactedMeta ? Object.values(redactedMeta).reduce((n, ks) => n + ks.length, 0) : 0;
-  return { name, size: gz.length, createdAt: archive.createdAt, reason, centralFiles: Object.keys(central.files).length, edges: edgeAgents.length, edgeAgents, redacted, skipped: skippedFiles, sizeCapBytes: FILE_SIZE_CAP, edgesOmitted, warnings };
+  return { name, size: gz.length, createdAt: archive.createdAt, reason, centralFiles: Object.keys(central.files).length, edges: edgeAgents.length, edgeAgents, redacted, skipped: skippedFiles, sizeCapBytes: FILE_SIZE_CAP, edgesOmitted, warnings, audit };
+}
+
+/**
+ * v3.111(작업 기록 설계 정렬 A14 — 결정 D12 '보관 3년' · 설계 '법인 관리자도 지우지 못함'): 작업 기록 파일 사본.
+ *   대상: 이 포탈의 `audit.ndjson`(지금 파일) · `audit-archive/audit-YYYY-MM.ndjson`(달별 보관) · 중앙이면 `edge-audit/<엣지>/audit-YYYY-MM.ndjson` · `edge-audit/agents.json`.
+ *   예전에는 셋 다 백업 밖이었다(번들은 CONFIG_DIR 의 .json · .env 만 · 파일당 8MB · 해제 64MB 상한 — 3년치 기록은 들어가지 않는다).
+ *   · 위치: `backups/audit/` 아래 같은 상대 경로 + `.gz`(번들 목록 · 정리 · 복원과 섞이지 않는다 — listBackups 는 portal-backup-*.json.gz 만 본다).
+ *   · 바뀐 파일만(크기 · 수정 시각이 사본 목록과 다를 때) 스트림으로 압축해 임시 파일 → 이름 바꾸기(반쯤 쓴 사본을 남기지 않는다). 시간 기준 양보.
+ *   · **원본이 지워져도 사본은 지우지 않는다** — 사본은 원본이 지워진 경우를 위한 것이다. 사본은 이름의 달이 보관 기간(하한 3년)을 지난 것만 지운다
+ *     (지금 파일 사본은 덮어쓴다). 사본 목록(manifest.json)에 원본 크기 · sha256 · 복사 시각을 적는다.
+ *   · **복원하지 않는다** — 작업 기록은 추가 전용이라 옛 사본으로 덮으면 그 뒤의 기록이 사라진다(되돌릴 설정이 아니다). 사람이 사본을 내려받아 대조한다.
+ */
+// path.resolve(path.join 아님): 설정 파일 목록 생성기(scripts/config-doc.mjs)가 이 사본 경로를 CONFIG_DIR 의 파일로 잘못 세지 않게.
+export const AUDIT_COPY_DIR = () => path.resolve(BACKUP_DIR, 'audit');
+const AUDIT_MONTH_FILE_RE = /^audit-(\d{4})-(0[1-9]|1[0-2])\.ndjson$/;
+const EDGE_KEY_RE = /^a-[0-9a-f]{16}$/;
+async function listAuditSources() {
+  const out = [];
+  const add = (abs, rel) => out.push({ abs, rel });
+  add(path.resolve(CONFIG_DIR, 'audit.ndjson'), 'current/audit.ndjson');
+  try { for (const n of await fs.promises.readdir(path.resolve(CONFIG_DIR, 'audit-archive'))) if (AUDIT_MONTH_FILE_RE.test(n)) add(path.resolve(CONFIG_DIR, 'audit-archive', n), `archive/${n}`); } catch { /* 없음 */ }
+  const edgeDir = path.resolve(CONFIG_DIR, 'edge-audit');
+  let keys = [];
+  try { keys = (await fs.promises.readdir(edgeDir)).filter((k) => EDGE_KEY_RE.test(k)); } catch { keys = []; }
+  if (keys.length) add(path.resolve(edgeDir, 'agents.json'), 'edge-audit/agents.json');
+  for (const k of keys) {
+    try { for (const n of await fs.promises.readdir(path.resolve(edgeDir, k))) if (AUDIT_MONTH_FILE_RE.test(n)) add(path.resolve(edgeDir, k, n), `edge-audit/${k}/${n}`); } catch { /* 그 엣지만 건너뜀 */ }
+  }
+  return out;
+}
+let _mirrorRun = null;
+let _mirrorLast = null;
+/** 사본 만들기를 백업 사슬 밖에서 시작한다(이미 돌고 있으면 새로 시작하지 않는다). 시작했으면 true. */
+export function startAuditMirror() {
+  if (_mirrorRun) return false;
+  _mirrorRun = mirrorAuditFiles()
+    .then((r) => { _mirrorLast = { ...r, at: Date.now() }; if (r.errors?.length) console.warn(`[backup] 작업 기록 사본 ${r.errors.length}개를 만들지 못했습니다: ${r.errors.slice(0, 3).join(' · ')}`); })
+    .catch((e) => { _mirrorLast = { ok: false, errors: [String(e?.code || e?.message || e).slice(0, 120)], at: Date.now() }; })
+    .finally(() => { _mirrorRun = null; });
+  return true;
+}
+/** 사본 만들기 상태 — 돌고 있는지 · 지난 결과. */
+export function auditMirrorStatus() { return { running: !!_mirrorRun, last: _mirrorLast }; }
+/** 시험용 — 돌고 있는 사본 만들기가 끝나기를 기다린다. */
+export function _awaitAuditMirrorForTest() { return _mirrorRun || Promise.resolve(); }
+export async function mirrorAuditFiles({ now = Date.now(), retentionDays = AUDIT_RETENTION_DAYS } = {}) {
+  const dir = AUDIT_COPY_DIR();
+  const manPath = path.resolve(dir, 'manifest.json');
+  let man = { files: {} };
+  try { const j = JSON.parse(await fs.promises.readFile(manPath, 'utf8')); if (j && typeof j === 'object' && j.files && typeof j.files === 'object') man = { files: j.files }; } catch { /* 처음 · 손상 — 전부 다시 복사 */ }
+  const maybeYield = createYielder(15);
+  const res = { ok: true, copied: 0, unchanged: 0, files: 0, bytes: 0, errors: [], removed: 0 };
+  const cut = now - Math.max(1095, Number(retentionDays) || 1095) * 86_400_000;
+  const pastRetention = (rel) => { const m = /audit-(\d{4})-(0[1-9]|1[0-2])\.ndjson$/.exec(rel); return !!m && Date.UTC(Number(m[1]), Number(m[2]), 1) <= cut; };
+  for (const { abs, rel } of await listAuditSources()) {
+    if (pastRetention(rel)) continue;   // 보관 기간이 지난 달은 복사하지 않는다(곧 원본도 정리된다 — 아래에서 사본도 지운다)
+    let st;
+    try { st = await fs.promises.stat(abs); } catch (e) { if (e?.code !== 'ENOENT') res.errors.push(`${rel}: ${e?.code || 'stat'}`); continue; }
+    if (!st.isFile()) continue;
+    res.files += 1; res.bytes += st.size;
+    const prev = man.files[rel];
+    const target = path.resolve(dir, `${rel}.gz`);
+    let exists = false;
+    try { exists = (await fs.promises.stat(target)).isFile(); } catch { exists = false; }
+    if (exists && prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs) { res.unchanged += 1; continue; }
+    const tmp = `${target}.tmp-${process.pid}`;
+    try {
+      await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+      // 압축하면서 같은 바이트로 sha256 을 낸다(파일을 두 번 읽지 않는다 · 읽는 사이 자란 줄과 해시가 어긋나지 않는다).
+      const h = crypto.createHash('sha256');
+      // 반증 2차-6: stat 때의 크기까지만 읽는다(자라는 지금 파일 — 사본 목록의 크기 · 해시가 같은 바이트를 가리키게).
+      await pipeline(st.size > 0 ? fs.createReadStream(abs, { end: st.size - 1 }) : Readable.from([]), async function* (src) { for await (const c of src) { h.update(c); yield c; } }, zlib.createGzip(), fs.createWriteStream(tmp, { mode: 0o600 }));
+      await fs.promises.rename(tmp, target);
+      man.files[rel] = { size: st.size, mtimeMs: st.mtimeMs, sha256: h.digest('hex'), copiedAt: now };
+      res.copied += 1;
+    } catch (e) {
+      try { await fs.promises.rm(tmp, { force: true }); } catch { /* */ }
+      res.errors.push(`${rel}: ${String(e?.code || 'copy').slice(0, 40)}`);
+    }
+    await maybeYield();
+  }
+  // 보관 기간이 지난 달의 사본만 지운다(원본이 없어도 기간 안이면 남긴다 — 위 머리말).
+  for (const rel of Object.keys(man.files)) {
+    if (!pastRetention(rel)) continue;
+    try { await fs.promises.rm(path.resolve(dir, `${rel}.gz`), { force: true }); delete man.files[rel]; res.removed += 1; } catch { /* 다음에 */ }
+  }
+  try { await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 }); atomicWriteFileSync(manPath, JSON.stringify({ v: 1, at: now, files: man.files }), { mode: 0o600 }); }
+  catch (e) { res.errors.push(`manifest.json: ${String(e?.code || 'write').slice(0, 40)}`); }
+  res.ok = res.errors.length === 0;
+  return res;
 }
 
 /** 보관 개수 초과분(오래된 것)을 삭제. */
@@ -454,7 +589,7 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
   const excluded = []; // [{file, reason}] — 복원하지 않는 파일(v2.768)
   const toStage = {};
   const envWrites = [];
-  let envRestored = 0; const envDropped = []; const envPinned = [];
+  let envRestored = 0; const envDropped = []; const envPinned = []; const keysKept = [];
   let dirIssue = null;
   try { fs.accessSync(CONFIG_DIR, fs.constants.W_OK); } catch (e) { dirIssue = String(e?.code || e?.message || e).slice(0, 200); }
   for (const [name, content0] of Object.entries(archive.central.files)) {
@@ -466,7 +601,12 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
     // v2.538: 번들의 .env 는 키·토큰이 가려져 있다 — 현재 파일의 값으로 되살리고, 없으면 그 줄을 버린다
     // (빈 값으로 덮어써 AUTH_SECRET 을 지우면 전 세션이 무효가 된다).
     if (path.extname(base).toLowerCase() === '.env') {
-      let cur = ''; try { cur = fs.readFileSync(path.join(CONFIG_DIR, base), 'utf8'); } catch { /* 없음 */ }
+      let cur = ''; let curErr = '';
+      try { cur = fs.readFileSync(path.join(CONFIG_DIR, base), 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') curErr = String(e?.code || 'read-error').slice(0, 32); }
+      // 87회차 R1(재현 — 84 F3 의 형제 경로): 지금 파일의 **읽기 오류**(EACCES · EIO — install.sh 가 안내하는 root 소유 portal.env)를 '없음' 으로 보고 합쳐,
+      //   번들에서 가려진 AUTH_SECRET · CENTRAL_TOKEN 줄을 전부 버리고 호스트에만 있는 보안 스위치 줄도 잃은 파일로 덮었다(failed 0 — 조용히).
+      //   읽기 오류면 이 파일은 복원하지 않는다(지금 파일 그대로 — 79회차 R1 의 SSH 키 저장소와 같은 규칙).
+      if (curErr) { failed.push({ file: base, reason: `지금 ${base} 를 읽지 못해(${curErr}) 복원하지 않았습니다 — 번들에는 키 · 토큰이 가려져 있어 지금 파일과 합쳐야 합니다. 파일 권한 · 소유자를 확인한 뒤 다시 복원하세요(지금 파일은 그대로입니다).` }); continue; }
       const m = mergeRedactedEnv(String(content0), cur);
       content = m.text; envRestored += m.restored; envDropped.push(...m.dropped.map((k) => `${base}:${k}`));
       // 2026-10-09 검토 S-10: 보안 스위치(서명 정책·TLS 예외·인증)는 호스트 값을 유지한다 — 복원이 보호를 약하게 만들지 못하게.
@@ -474,6 +614,18 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
       content = p.text; envPinned.push(...p.pinned.map((k) => `${base}:${k}`));
       envWrites.push([base, String(content)]);
       continue;
+    }
+    // 7b: 번들의 SSH 키 저장소는 개인키 · 비밀번호가 가려져 있다 — 지금 파일의 같은 키(지문) · 같은 계정(id)으로 되살리고, 못 살리는 키는 뺀다.
+    if (base === KEY_FILE_NAME) {
+      let cur = ''; let curErr = '';
+      try { cur = fs.readFileSync(path.join(CONFIG_DIR, base), 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') curErr = String(e?.code || 'read-error').slice(0, 32); }
+      // 79회차 반증(재현): 지금 파일의 **읽기 오류**(EACCES · EIO)를 '없음' 으로 보고 합쳐, 번들의 키(개인키가 가려진)를 전부 빼고 지금 봉인본(유일한 사본) 자리에 빈 저장소를 예약했다.
+      //   읽기 오류면 이 파일은 복원하지 않는다(지금 파일 그대로) — 권한 · 디스크를 바로잡은 뒤 다시 복원하면 된다.
+      if (curErr) { failed.push({ file: base, reason: `지금 SSH 키 저장소를 읽지 못해(${curErr}) 복원하지 않았습니다 — 번들에는 개인키가 없어 지금 파일(봉인본 — 유일한 사본)과 합쳐야 합니다. 파일 권한 · 소유자 · 디스크를 확인한 뒤 다시 복원하세요.` }); continue; }
+      const m = mergeRedactedKeyStore(String(content0), cur);   // 저장된 값(봉인 그대로)을 옮겨 붙인다 — 복호 · 재봉인 없음
+      content = m.text;
+      envDropped.push(...m.dropped.slice(0, 64).map((d) => `${base}:${d}`));   // 되살리지 못한 키 · 계정 비밀(.env 키를 못 살렸을 때와 같은 칸)
+      keysKept.push(...(m.kept || []).slice(0, 64));   // 7b 반증 F13: 백업 뒤 등록한 키 · 계정은 지우지 않고 남겼다(번들에 개인키가 없어 되살릴 수 없으므로)
     }
     // v2.769(점검 R4-D1-3): 예약 복원이 받지 않는 이름(공백·'+'·'@'·선행 '.' 등 — 백업 수집은 확장자만 본다)은 예약에서 조용히 빠졌다.
     //   지금 failed 에 사유와 함께 싣는다(v2.689 G2 B4 '실패를 삼키지 않는다').
@@ -504,6 +656,20 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
     if (pv.revived.length) warnings.push({ file: 'central-agent-tokens.json', reason: `재시작 때 백업에만 있는 엣지 토큰 ${pv.revived.length}개(${pv.revived.slice(0, 10).join(', ')}${pv.revived.length > 10 ? ' …' : ''})가 되살아납니다 — 같은 엣지의 현재 토큰은 유지됩니다. 백업 이후 폐기한 토큰이면 재시작 뒤 다시 폐기하세요.` });
   }
   if (toStage['users.json'] != null) warnings.push({ file: 'users.json', reason: '재시작 때 모든 계정의 세션 버전을 올립니다 — 백업 이후 폐기한 세션이 되살아나지 않게 모든 사용자가 다시 로그인해야 합니다.' });
+  // 보안 잔여 11-27 M3(반증 S-5): 봉인된 OTP 키는 그 키(secrets-key · SECRETS_KEY — 번들 밖)로만 열린다. 다른 호스트 · 다른 키로 복원하면 재시작 뒤 그 계정은
+  //   OTP 로 로그인하지 못한다(관리자 전원이면 웹 관리자 접근 불가 — 콘솔 도구로만 복구). 막지 않고 지금 알린다(판정은 부작용 없음 — 키를 만들지 않는다).
+  if (toStage['users.json'] != null) {
+    let un = null;
+    try { un = countUnopenableSealed(toStage['users.json'], USER_SECRET_FIELDS); } catch { un = null; }
+    if (un?.unopenable) {
+      const admins = un.records.filter((r) => r.role && (isAdminTier(r.role) || r.role === 'operator')).length;
+      // 반증 1회차 M-3: 이 호스트에 키가 **없으면** 콘솔 도구도 같은 사유로 거절한다(도구는 키를 만들지 않는다) — 그때의 탈출구(KEY_LOST_GUIDE)를 정확히 싣는다.
+      const next = un.keyUsable
+        ? '원래 키(secrets-key · SECRETS_KEY)를 함께 옮기거나, 재시작 뒤 콘솔 도구(sudo vmware-portal-otp <계정>)로 이 포탈의 키로 다시 등록하세요.'
+        : `이 포탈에는 자격증명 암호화 키가 없어 재시작 뒤 콘솔 도구로도 다시 등록할 수 없습니다 — 원래 키(secrets-key · SECRETS_KEY)를 함께 옮기세요. ${KEY_LOST_GUIDE}`;
+      warnings.push({ file: 'users.json', reason: `번들의 OTP 키 ${un.unopenable}개(고권한 계정 ${admins}개)를 이 포탈의 암호화 키로 열 수 없습니다 — 재시작 뒤 그 계정은 OTP 로 로그인하지 못합니다. ${next}` });
+    }
+  }
   for (const w of warnings) console.warn(`[backup] 복원 경고 — ${w.file}: ${w.reason}`);
   // 원자적 쓰기 — 복원 도중 정전/디스크풀이면 핵심 설정이 부분기록으로 손상된 채 남는다. tmp+rename으로 온전본만 남긴다.
   for (const [base, content] of envWrites) {
@@ -515,7 +681,7 @@ export async function restoreCentral(archive, { retention = 30, source = null } 
     restored, failed, excluded, warnings,
     staged: stage ? stage.files : [], stagedReplaced: !!stage?.replaced, pendingRestart: !!stage,
     envWritten: envWrites.length,
-    edges: Object.keys(archive.edges || {}).length, envKeysRestored: envRestored, envKeysDropped: envDropped, envKeysPinned: envPinned,
+    edges: Object.keys(archive.edges || {}).length, envKeysRestored: envRestored, envKeysDropped: envDropped, envKeysPinned: envPinned, sshKeysKept: keysKept,
   };
 }
 

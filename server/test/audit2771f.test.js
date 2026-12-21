@@ -18,7 +18,14 @@ import path from 'node:path';
 import http from 'node:http';
 import { stripComments } from './_stripComments.js';
 
-const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2771f-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const CFG = tmpDir('audit2771f-');
 process.env.CONFIG_DIR = CFG;
 process.env.CENTRAL_TOKEN = 'shared-token-for-2771f-test-1234567890';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
@@ -88,11 +95,13 @@ test('F4-1: pull 한 번이 상한 안에서만 적재한다(insertMany 표본 �
   const idb = await (await import('../src/idrac/db.js')).getDb();
   const seen = [];
   const orig = idb.insertMany;
+  const origA = idb.insertManyAsync;   // v3.80 2차: puller 는 쓰기 차례를 기다리는 비동기판을 먼저 쓴다 — 두 판 모두 센다
   idb.insertMany = (s) => { seen.push(s.length); return orig.call(idb, s); };
+  if (origA) idb.insertManyAsync = async (s) => { seen.push(s.length); return origA.call(idb, s); };
   try {
     const ok = await puller.pullCollectorByAgent('edge-x');
     assert.ok(ok, 'pull 성공');
-  } finally { idb.insertMany = orig; }
+  } finally { idb.insertMany = orig; if (origA) idb.insertManyAsync = origA; }
   assert.equal(seen.length, 1);
   assert.ok(seen[0] <= MAX, `insertMany 표본 ${seen[0]} ≤ 상한 ${MAX}`);
   const mine = state.remotePowerEntries().filter((v) => v.collectorId === 'edge-x');

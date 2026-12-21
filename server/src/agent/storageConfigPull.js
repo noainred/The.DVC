@@ -13,10 +13,12 @@ import { resilientFetch } from '../util/resilientFetch.js';
 import { applyPulledDevices, getDeviceWithSecret, registryLoadError } from '../storage/registry.js';
 import { pullRecoveryNote } from '../util/registryCore.js'; // v2.744(감사 EDGE-03)
 import { dropSnapshot } from '../storage/store.js';
-import { collectDeviceNow } from '../storage/poller.js';
-import { flushSnapshotsNow } from '../storage/store.js'; // v2.733(C4-03): 재수집 묶음 끝에 한 번 쓴다
+import { collectDeviceNow, collectKeyOf, inFlightKeyOf, inFlightMaxMsFor } from '../storage/poller.js';
+import { flushSnapshotsQueued } from '../storage/store.js'; // v2.733(C4-03): 재수집 묶음 끝에 한 번 쓴다 · v3.80 3차: 대기열 원자 쓰기
 import { pushStorageNow } from '../storage/push.js';
 import { runtimeIntervals, applyCentralIntervals, startAdaptiveTimer } from '../storage/intervals.js';
+import { markFirstConfigPullSettled } from '../storage/firstPullGate.js';
+import { readJsonCapped, EDGE_RESPONSE_MAX_BYTES } from '../util/readCapped.js'; // 87회차 ⓓ(85 E3 — 권장안): 중앙 응답은 상한 읽기(형제 pull 과 같게 — 상한 없는 res.json() 금지)
 
 // v2.409: 주기는 중앙 배포값(storage/intervals.js)을 매번 조회 — 모듈 로드 시 상수로 굳히지 않는다.
 // ⚠ 이 pull 주기 자체도 중앙이 지정할 수 있다. 길게 잡아 두면 '주기를 줄이라'는 지시도 그만큼
@@ -47,13 +49,25 @@ let _collectCurrent = null;
 let _collectRun = null;
 let _collectDone = null;   // 진행 중 작업의 프라미스(테스트·진단이 끝을 기다릴 때)
 
+/** v3.114: 진행 중인 수집이 지금 등록부와 다른 접속 정보로 시작했는가(모르면 false — 예전처럼 그 결과로 대신). */
+function staleInFlight(id) {
+  const k = inFlightKeyOf(id);
+  if (k == null) return false;
+  let dev = null;
+  try { dev = getDeviceWithSecret(id); } catch { dev = null; }
+  return !!dev && k !== collectKeyOf(dev);
+}
+
 /** 대기열에 더하고 작업이 없으면 띄운다. @returns {{queued:number, already:number, dropped:number}} */
 function enqueueCollect(ids) {
   let queued = 0; let already = 0; let dropped = 0;
   for (const raw of ids) {
     const id = typeof raw === 'string' ? raw : (raw == null ? '' : String(raw));
     if (!id) continue;
-    if (id === _collectCurrent || _collectQueue.includes(id)) { already++; continue; }
+    if (_collectQueue.includes(id)) { already++; continue; }   // 아직 시작 전 — 시작할 때 등록부의 지금 값을 읽는다
+    // v3.114(반증 1 — 재현): 지금 수집 중인 장비라도 **옛 접속 정보**(옛 비밀번호 등)로 시작한 것이면 끝난 뒤 한 번 더 돈다 —
+    //   '그 결과로 대신' 하면 옛 비밀번호의 인증 실패가 새 비밀번호의 결과로 보이고 중앙 요청도 그 결과로 완료된다(사용자 신고 증상의 재발).
+    if (id === _collectCurrent && !staleInFlight(id)) { already++; continue; }
     if (_collectQueue.length >= COLLECT_QUEUE_MAX) { dropped++; continue; }
     _collectQueue.push(id); queued++;
   }
@@ -78,14 +92,18 @@ async function runCollectJob() {
         try {
           // v2.591 L1: false = 이미 수집 중(주기 수집) — 그 결과가 곧 push 되므로 새 세션을 열지 않는다.
           // v2.733(C4-03): 장비마다 스냅샷 파일을 쓰지 않는다 — 묶음 끝에 한 번(아래).
-          if (await collectDeviceNow(String(id), { flush: false })) collected++;
+          // v3.114(반증 1): 주기 수집이 **옛 접속 정보로** 같은 장비를 잡고 있으면 끝나기를 기다렸다 새 정보로 한 번 더(상한 = 그 장비가 붙잡을 수 있는 시간).
+          //   같은 정보면 예전처럼 false(그 결과로 대신 — 세션을 두 개 열지 않는다).
+          let waitStaleMs = 0;
+          try { const d = getDeviceWithSecret(String(id)); waitStaleMs = d ? inFlightMaxMsFor(d) : 0; } catch { waitStaleMs = 0; }
+          if (await collectDeviceNow(String(id), { flush: false, waitStaleMs })) collected++;
           else { busy++; console.log(`[storage-config] ${id} 는 이미 수집 중 — 그 결과로 대신합니다`); }
           if (!getDeviceWithSecret(id)) { try { dropSnapshot(id); } catch { /* */ } }
         } catch (e) { failed++; console.warn(`[storage-config] 재수집 실패(${id}): ${e.message}`); } // 실패 스냅샷도 push 로 전달됨
         finally { _collectCurrent = null; }
       }
-      // v2.733(C4-03): 묶음 끝에 스냅샷 파일을 한 번 쓴다 — flushSnapshotsNow 는 던지지 않는다(실패는 store 가 콘솔·상태에 남긴다).
-      try { flushSnapshotsNow(); } catch { /* store 가 남긴다 */ }
+      // v2.733(C4-03): 묶음 끝에 스냅샷 파일을 한 번 쓴다 — 던지지 않는다(실패는 store 가 콘솔·상태에 남긴다). v3.80 3차: 대기열 원자 쓰기.
+      try { flushSnapshotsQueued(); } catch { /* store 가 남긴다 */ }
       if (batch) {
         // v2.612 EDGE2612-02: 반환값을 본다 — pushStorageNow 는 실패를 {ok:false} 로 돌려주고(던지지 않는다) 상태 전용 push 실패는
         //   statusSent:false 다. withheld(보류)는 실패가 아니다. 결과를 push 주기(≤5분)까지 기다리지 않게 바로 보낸다.
@@ -111,16 +129,22 @@ async function runCollectJob() {
 let running = false;
 
 export async function pullStorageConfigNow(...args) {
-  if (running) return { ok: false, reason: '이전 pull 진행 중(겹침 방지)' };
+  // v3.114: busy 표지 — 메인의 '바로 수집'(storage/edgeOps.js)이 '겹침' 과 '실패' 를 가려, 진행 중인 pull 이 끝난 뒤 한 번 더 받는다.
+  if (running) return { ok: false, busy: true, reason: '이전 pull 진행 중(겹침 방지)' };
   running = true;
-  try { return await _pullStorageConfigNow(...args); } finally { running = false; }
+  // v3.41.1(점검 2회차): 첫 시도가 끝났음을 폴러에 알린다(성공·실패 무관) — 엣지의 첫 수집이 중앙 값(PowerScale SSH 명령 대기)을 받은 뒤에 돌게.
+  //   가드를 푸는 줄(`finally { running = false; }`)의 모양은 그대로 둔다 — 소스 스윕(엣지 폴러 재진입 가드)이 그 모양을 고정한다.
+  try { return await _pullStorageConfigNow(...args).finally(markFirstConfigPullSettled); } finally { running = false; }
 }
 
-async function _pullStorageConfigNow() {
+/** 주기 pull 의 중앙 요청 예산(시도마다 시한 · 재시도) — 메인의 '바로 수집'(storage/edgeOps.js)은 더 짧은 예산을 넘긴다(중앙이 기다리는 시한 안에 답하게 — v3.114 반증 B). */
+export const PULL_FETCH = Object.freeze({ timeoutMs: 20_000, retries: 2 });
+
+async function _pullStorageConfigNow({ timeoutMs = PULL_FETCH.timeoutMs, retries = PULL_FETCH.retries } = {}) {
   if (!config.agent.centralUrl || !config.agent.centralToken) return { ok: false, reason: 'pull 비활성화(CENTRAL_URL/TOKEN 미설정)' };
   try {
     const url = `${config.agent.centralUrl}/api/central/storage-config?agent=${encodeURIComponent(config.agent.name || '')}&intervalsHold=1`;
-    const res = await resilientFetch(url, { method: 'GET', headers: { 'X-Central-Token': config.agent.centralToken }, timeoutMs: 20_000, retries: 2 });
+    const res = await resilientFetch(url, { method: 'GET', headers: { 'X-Central-Token': config.agent.centralToken }, timeoutMs, retries });
     // v2.613 DEPS2613-06·EDGE2613-06: 404 본문을 읽어 '중앙이 central 을 끔' / '거절' / '엔드포인트 없음(구버전·주소 오류)' 을 가르고
     //   상태·콘솔에 남긴다(curUser·sanSwitch 등 형제 5벌과 같은 규칙 — 예전에는 `<- 404` 만 남아 조치를 고를 수 없었다).
     if (res.status === 404) {
@@ -130,7 +154,7 @@ async function _pullStorageConfigNow() {
       return { ok: false, kind: c.kind, reason: c.reason };
     }
     if (!res.ok) throw new Error(`storage-config <- ${res.status}`);
-    const body = await res.json();
+    const body = await readJsonCapped(res, EDGE_RESPONSE_MAX_BYTES, '중앙 응답');
     // 수집 주기 배포(v2.409) — 장비 목록보다 먼저 적용한다. 중앙이 값을 안 주면 빈 객체가 되어
     // 엣지가 자기 portal.env 값으로 되돌아간다('중앙 미설정 = 로컬 유지' 계약, intervals.js).
     // 이 호출이 타이머 재무장까지 트리거하므로, 새 주기는 다음 틱을 기다리지 않고 바로 먹는다.
@@ -163,14 +187,22 @@ async function _pullStorageConfigNow() {
     // 무관하게 **매 pull 마다** 처리해야 한다(구성은 안 바뀌어도 재수집 요청은 흔함) — 그래서
     // 조기 return 이던 unchanged 분기를 없앴다.
     // v2.741(LEFT-02): pull 이 수집을 기다리지 않는다 — 단일비행 작업(runCollectJob)이 한 대씩 수집하고 끝나면 바로 push 한다.
+    // v2.965: PowerScale 점검 요청(inspectNow) — 수집과 따로, 기다리지 않는다(점검 실행기가 재진입 가드 · 대기열을 가진다). 결과는 다음 storage push 의 inspectRuns.
+    //   아는 장비(이 엣지 몫 아이실론)만 — 실행기가 inspectTargets 로 다시 거른다. id 는 글자 · 수만(상한 10).
+    const inspectWants = Array.isArray(body?.inspectNow) ? body.inspectNow.slice(0, 10).filter((x) => typeof x === 'string' || typeof x === 'number').map((x) => String(x).slice(0, 128)) : [];
+    if (inspectWants.length) {
+      console.log(`[storage-config] 중앙 점검 요청 ${inspectWants.length}건 수신 — 점검 실행기에 넣습니다`);
+      import('../storage/inspect/runner.js').then((m) => m.runInspectOnce({ ids: inspectWants, reason: 'central-request' })).catch((e) => console.warn(`[storage-config] 점검 요청 처리 실패: ${String(e?.message || e).slice(0, 160)}`));
+    }
     const wants = Array.isArray(body?.collectNow) ? body.collectNow.slice(0, 20) : [];
     if (wants.length) console.log(`[storage-config] 중앙 재수집 요청 ${wants.length}건 수신 — 수집 작업에 넣습니다`);
     const enq = wants.length ? enqueueCollect(wants) : null;
     const collectQueued = enq ? enq.queued : 0;
-    _last = { at: Date.now(), applied, count: devices.length, collectRequested: wants.length, collectQueued,
+    _last = { at: Date.now(), applied, count: devices.length, collectRequested: wants.length, collectQueued, ...(inspectWants.length ? { inspectRequested: inspectWants.length } : {}),
       ...(enq?.already ? { collectAlready: enq.already } : {}), ...(enq?.dropped ? { collectDropped: enq.dropped } : {}),
       intervals: runtimeIntervals(), intervalsApplied: !!intervalsApplied.applied, ...(intervalsUnreadable ? { intervalsUnreadable } : {}) };
     return { ok: true, applied, unchanged: !applied, count: devices.length, collectRequested: wants.length, collectQueued,
+      collectAlready: enq ? enq.already : 0,   // v3.114: 같은 정보로 이미 수집 중이라 그 결과로 대신하는 요청 수(메인의 바로 수집 문구가 쓴다)
       intervals: runtimeIntervals(), intervalsApplied: !!intervalsApplied.applied };
   } catch (e) {
     _last = { at: Date.now(), error: e.message };

@@ -7,10 +7,10 @@
  */
 import { config } from '../config.js';
 // v2.528: 인증 실패(401) 장비는 주기 수집을 멈춘다(계정 잠금 방지) + 자격증명 지문 표시.
-import { isAuthFailure, markAuthStopped, clearAuthStop, authStopFor } from './authGuard.js';
+import { isAuthFailure, markAuthStopped, clearAuthStop, authStopFor, credHashOf } from './authGuard.js';
 import { credFingerprintParts } from '../util/credFingerprint.js';
 import { devicesForThisNode, getDeviceWithSecret, registryLoadError } from './registry.js';
-import { putSnapshot, flushSnapshotsNow, snapshotStoreStatus } from './store.js';
+import { putSnapshot, flushSnapshotsQueued, snapshotStoreStatus } from './store.js';
 import { emptySnapshot } from './types.js';
 import * as isilon from './collectors/isilon.js';
 import * as powerstore from './collectors/powerstore.js'; // v2.309
@@ -21,19 +21,38 @@ import * as vplex from './collectors/vplex.js';           // v2.311(vplex·metro
 import { collectAreasOnce } from './areasCollector.js';
 import { areasExtraFields } from './onefsAreaSummary.js'; // v2.730 검토 I-03
 import { enabledAreas, ONEFS_AREAS } from './onefsCatalog.js';
-import { saveCapacityPoint, saveAreaResults } from './db.js';
+import { saveCapacityPoint, saveAreaResults, saveNodeLoadPoint, saveIfaceState } from './db.js';
 import { recordActivity } from './activityLog.js';
 import { runtimeIntervals, runtimeIntervalSource, centralIntervalsInfo, startAdaptiveTimer, applyOwnIntervals } from './intervals.js';
 
+import { whenFirstConfigPullSettled } from './firstPullGate.js'; // v3.41.1 — 엣지의 첫 수집은 첫 설정 pull 뒤
+import { isiDeviceTimeoutFor } from './isiTimeouts.js'; // v3.39.0 — Isilon SSH 장비 시한(명령 대기 설정값에서 계산)
 import { withDeadline, deadlineMs } from '../proxy/sshExec.js';
 import { poolRun } from '../util/pool.js'; // v2.575 IMP-08 — 동시성 풀 단일 소스
 // v2.708 데모(mock): 등록부 시드·이력 백필·타입별 합성 스냅샷. live 에서는 mock- 장비를 건너뛴다.
 import { isMockMode, ensureStorageDemo, demoStorageSnapshot, isDemoId, demoIsilonAreas } from '../mock/demo/storage.js';
+import { envPositive, ENV_INT_MAX } from '../util/envNumber.js'; // 결정(56~75 남긴 것) 57 · 58: 시한 · 개수 env 의 Infinity · 2^31 초과 · 음수는 기본값(예전 `Math.max(하한, Number(env) || 기본)` 은 Infinity · 3e9 를 통과시켜 setTimeout 이 1ms 로 바꿨다 · 개수는 무제한)
 /** 장비당 수집 타임아웃 — 느린 어레이 1대가 전체 주기를 막지 않게(기본 3분, 하한 30초). */
-const DEVICE_TIMEOUT_MS = Math.max(30_000, Number(process.env.STORAGE_DEVICE_TIMEOUT_MS) || 180_000);
+const DEVICE_TIMEOUT_MS = Math.max(30_000, envPositive(process.env.STORAGE_DEVICE_TIMEOUT_MS, 180_000, { max: ENV_INT_MAX }));
+/**
+ * 엣지의 첫 수집이 첫 설정 pull 을 기다리는 상한(v3.41.1 — `storage/firstPullGate.js`). 첫 수집은 예전처럼 기동 15초 뒤에 시작하고, 그때 첫 pull
+ * (기동 10초 뒤 시작 · 한 번의 시한 20초)이 아직 안 끝났으면 그 끝이나 이 상한까지만 기다린다. 15초 + 이 값 ≥ 10초 + 20초 여야 한 번의 시한을 덮는다.
+ */
+export const EDGE_FIRST_PULL_WAIT_MS = 25_000;
+/**
+ * v3.39.0: 장비별 수집 시한. **Isilon SSH 장비만** 설정값(PowerScale SSH 명령 대기 — 설정 › 수집 주기·임계 › 스토리지 수집 주기)에서 계산한다
+ * (`isiTimeouts.js` — max(위 시한, 명령 대기 + 2분)). 명령 대기만 늘리고 이 시한을 그대로 두면 `withDeadline` 이 먼저 끊어 이미 받은
+ * `isi status` 까지 버린다(v2.528 Unity 회귀와 같은 유형). 조건은 수집기 분기(`collectors/isilon.js` — `collectMethod !== 'api'`)와 같아야 한다.
+ * 상수가 아니라 **매번 계산**한다 — 중앙이 값을 바꾸면 다음 수집부터 먹는다.
+ */
+export function deviceTimeoutMsFor(dev) {
+  return dev?.type === 'isilon' && dev?.collectMethod !== 'api'
+    ? isiDeviceTimeoutFor(runtimeIntervals().isiCmdTimeoutMs, DEVICE_TIMEOUT_MS)
+    : DEVICE_TIMEOUT_MS;
+}
 // v2.598 T2598-01: OneFS 영역 수집(66 엔드포인트 직렬)의 시한 — 예전엔 없어서 응답 없는 장비 하나가 최대 약 16.5분
 // 동안 폴러의 재진입 가드를 붙잡았다. 장비 수집 시한과 따로 둔다(고RTT 현장의 정상 영역 수집이 3분을 넘을 수 있다).
-const AREAS_TIMEOUT_MS = Math.max(60_000, Number(process.env.STORAGE_AREAS_TIMEOUT_MS) || 300_000);
+const AREAS_TIMEOUT_MS = Math.max(60_000, envPositive(process.env.STORAGE_AREAS_TIMEOUT_MS, 300_000, { max: ENV_INT_MAX }));
 const COLLECTORS = { isilon: isilon.collect, powerstore: powerstore.collect, unity480: unity.collect,
   xtremio: xtremio.collect, vmax: powermax.collect, powermax: powermax.collect,
   vplex: vplex.collect, metronode: vplex.collect };
@@ -60,6 +79,21 @@ let _last = { at: 0, collected: 0, failed: 0 };
 // 진행중(in-flight) 장비 — 화면 '작업 로그'의 '진행중' 구획이 이걸 읽는다(deviceId → {id,name,at}).
 // collectOne 시작에 추가하고 finally 에서 제거해, 수집이 죽어도 유령으로 남지 않게 한다.
 const _inFlight = new Map();
+/** v3.114: 진행 중 항목 → { key, done } — 항목 객체에 싣지 않는다(상태 응답 `inFlight` 가 항목을 그대로 내보낸다 · 자격 지문 · 주소가 새면 안 된다). */
+const _flightMeta = new WeakMap();
+/**
+ * v3.114(반증 1 — 재현): 수집이 **어떤 접속 정보로 시작했는가**(자격 지문 + 주소 · 포트 · 수집 방식 — 평문 없음).
+ *   엣지가 옛 비밀번호로 수집하는 도중에 새 비밀번호가 도착하면, '이미 수집 중 — 그 결과로 대신' 은 옛 비밀번호의 인증 실패를
+ *   새 비밀번호의 결과처럼 보이게 한다(사용자 신고 증상의 재발). 진행 중 항목의 이 값과 지금 등록부 값이 다르면 그 수집은 '낡은' 것이다.
+ */
+export function collectKeyOf(dev) {
+  if (!dev) return '';
+  return [credHashOf(dev), String(dev.host || ''), String(dev.sshPort || ''), String(dev.collectMethod || ''), String(dev.type || '')].join('|');
+}
+/** 진행 중 수집의 접속 키(없으면 null) — 엣지 '지금 수집' 대기열이 낡은 수집인지 가릴 때 쓴다. */
+export function inFlightKeyOf(id) { const e = _inFlight.get(String(id)); return e ? (_flightMeta.get(e)?.key ?? null) : null; }
+/** 한 장비 수집이 붙잡을 수 있는 가장 긴 시간(장비 시한 + 영역 수집 시한) — 낡은 수집을 기다리는 상한. */
+export function inFlightMaxMsFor(dev) { return deviceTimeoutMsFor(dev) + AREAS_TIMEOUT_MS; }
 /**
  * v2.770(점검 R5-E2-04): 같은 장비가 이미 수집 중이면(수동 '지금 수집'·엣지 재수집 묶음) collectOne 은 시작하지 않고 이 값을 돌린다.
  *   예전에는 수동 쪽(collectDeviceNow)만 확인해 주기 수집이 같은 어레이에 세션을 하나 더 열었고(Unity 세션 최대 150초), 먼저 끝난 쪽의
@@ -67,6 +101,22 @@ const _inFlight = new Map();
  *   주기 쪽은 이것을 실패가 아니라 `inFlightSkipped` 로 따로 센다(인증 정지 null 과 같은 취급 — 새 장애처럼 보이지 않게).
  */
 export const IN_FLIGHT_BUSY = Symbol('storage-in-flight');
+/*
+ * v2.932(2차 ⑨): 경량 표본 폴러(nodeLoadPoller.js)와 장비 점유를 나눈다 — 같은 장비에 세션을 둘 열지 않는다(Unity 세션 상한·SSH 로그인 수).
+ *  · 표본은 **수집 주기가 그 장비를 잡고 있으면 건너뛴다**(IN_FLIGHT_BUSY — 1시간 수집이 우선).
+ *  · 수집 주기가 시작될 때 표본이 진행 중이면 **그 표본이 끝날 때까지 기다린다**(표본 시한 60초가 상한) — 표본 때문에 1시간 수집이
+ *    한 주기 빠지는 쪽이 더 나쁘다(그 장비의 용량·영역·노드 상태가 2시간 묵는다). 기다린 뒤 다시 점유를 확인한다(같은 틱).
+ */
+const _sampleFlight = new Map(); // deviceId → Promise(진행 중 표본)
+/** 표본 폴러 전용 — 점유 중이면 IN_FLIGHT_BUSY(시작하지 않는다), 아니면 fn 의 결과. */
+export function runSampleExclusive(dev, fn) {
+  const id = dev?.id;
+  if (id == null || _inFlight.has(id) || _sampleFlight.has(id)) return Promise.resolve(IN_FLIGHT_BUSY);
+  const p = Promise.resolve().then(fn).finally(() => { if (_sampleFlight.get(id) === p) _sampleFlight.delete(id); });
+  _sampleFlight.set(id, p);
+  return p;
+}
+export function sampleInFlightIds() { return [..._sampleFlight.keys()]; }
 
 async function collectOne(dev, { periodic = false } = {}) {
   // v2.528: **주기 수집만** 인증 실패 장비를 건너뛴다. 수동 실행('지금 수집'·연결 테스트)은
@@ -75,15 +125,25 @@ async function collectOne(dev, { periodic = false } = {}) {
     const stop = authStopFor(dev);
     if (stop) return null;
   }
+  const sp = _sampleFlight.get(dev.id);
+  if (sp) await sp.catch(() => {}); // v2.932 — 진행 중인 5분 표본이 끝날 때까지(≤ 표본 시한). 실패해도 상관없다 — 점유만 본다.
   if (_inFlight.has(dev.id)) return IN_FLIGHT_BUSY; // v2.770(R5-E2-04) — 확인과 등록 사이에 await 가 없다(같은 틱)
   const startedAt = Date.now();
+  // v3.114: key(접속 키) · done(끝 신호) — 낡은 수집을 기다렸다 새 정보로 다시 도는 '지금 수집'(collectDeviceNow waitStaleMs)이 쓴다.
+  let markDone;
+  const done = new Promise((r) => { markDone = r; });
+  //   ⚠ 키는 **비밀을 연** 레코드로 만든다 — 주기 수집이 넘기는 레코드(등록부 원본)는 봉인된 비밀번호라 지문이 달라 늘 '낡음' 으로 읽힌다(그러면 같은 정보로 두 번 로그인).
+  let keyDev = dev;
+  try { keyDev = getDeviceWithSecret(dev.id) || dev; } catch { keyDev = dev; }
   const entry = { id: dev.id, name: dev.name || dev.id, at: startedAt };
+  _flightMeta.set(entry, { key: collectKeyOf(keyDev), done });
   _inFlight.set(dev.id, entry);
   try {
     return await collectOneInner(dev, startedAt);
   } finally {
     // v2.770(R5-E2-04): 자기 항목일 때만 지운다(소유 대조) — 다른 실행이 넣은 항목을 지워 '진행중' 에서 사라지게 하지 않는다.
     if (_inFlight.get(dev.id) === entry) _inFlight.delete(dev.id);
+    markDone();
   }
 }
 
@@ -122,7 +182,7 @@ async function collectOneInner(dev, startedAt) {
     // 장비당 타임아웃(v2.417) — 예전에는 없었다(CLAUDE.md 'per-vCenter 타임아웃' 규약 위반). SSH 계열
     // 수집기는 device._signal 을 withSsh creds 로 넘겨 기한 만료 시 세션을 실제로 끊는다.
     // v2.425: SSH 계열은 device._signal, REST 계열은 opts.signal 을 읽는다 — 양쪽에 넘겨야 어느 수집기든 실제로 끊긴다(리뷰 #4).
-    try { snap = await withDeadline(DEVICE_TIMEOUT_MS, (signal) => fn({ ...full, _signal: signal }, { signal }), '수집 타임아웃'); }
+    try { snap = await withDeadline(deviceTimeoutMsFor(full), (signal) => fn({ ...full, _signal: signal }, { signal }), '수집 타임아웃'); }
     catch (e) { snap = emptySnapshot(full); snap.error = e.message; }
   }
   // ⚠ 스냅샷 저장(회귀 수정 — v2.310 적대적 검증에서 확정): v2.308 리팩터가 이 무조건
@@ -133,6 +193,10 @@ async function collectOneInner(dev, startedAt) {
   putSnapshot(snap);
   // 용량 시계열(v2.308) — 성공 수집마다 1점 적재(추이 그래프/DB 저장 요구).
   try { await saveCapacityPoint(snap); } catch { /* DB 비활성 환경 — 스냅샷 경로는 계속 */ }
+  // v2.926 — 노드 부하(네트워크·디스크·CPU) 시계열. 노드 값이 없는 타입은 nodeLoadRowsOf 가 'no-load' 로 건너뛴다(던지지 않는다).
+  try { await saveNodeLoadPoint(snap); } catch { /* DB 비활성 — 스냅샷 경로는 계속 */ }
+  // v3.35.0 — Unity 인터페이스 상태 · 속도/링크 변화(포트가 없거나 다른 타입이면 'no-ports' 로 건너뛴다 — 던지지 않는다).
+  try { await saveIfaceState(snap); } catch { /* DB 비활성 — 스냅샷 경로는 계속 */ }
   // OneFS API 전 영역 수집(v2.308, 40개 표) — 스냅샷보다 무거워 별도 주기(기본 60분)로.
   // mock 모드는 요약만 시뮬레이션. 실패는 영역별 요약에 그대로 남는다(은폐 금지).
   if (snap.ok && dev.type === 'isilon') {
@@ -234,8 +298,8 @@ export async function pollStorageOnce({ demoOnly = false } = {}) {
     return { ok, fail, authStopped, ...extra, ...(demoOnly ? { demoOnly: true, skippedNonDemo } : {}) };
   } finally {
     // v2.733(감사 C4-03): 장비마다 파일 전체를 다시 쓰지 않고 **주기 끝에 한 번** 쓴다(store.js 머리말 — SAN v2.732 B6-02 와 같은 구조).
-    //   flushSnapshotsNow 는 던지지 않는다 — 쓰기 실패는 store 가 콘솔·상태(snapshotSave)에 남기고 다음 기회에 다시 쓴다.
-    flushSnapshotsNow();
+    //   던지지 않는다 — 쓰기 실패는 store 가 콘솔·상태(snapshotSave)에 남기고 다음 기회에 다시 쓴다. v3.80 3차: 대기열 원자 쓰기(주 스레드는 fsync 를 기다리지 않는다).
+    flushSnapshotsQueued();
     _busy = false;
   }
 }
@@ -261,13 +325,26 @@ function noteDeviceError(dev, e) {
  *   PDU 와 같은 규약. 예전 주석은 '1대 한정이라 안전' 이라 적었지만 같은 어레이에 세션이 2개 열리고(Unity 는 세션당 최대 150초),
  *   늦게 끝난 옛 결과가 최신 스냅샷을 덮고, 먼저 끝난 쪽이 in-flight 를 지워 화면 '진행중' 에서 사라졌다(재현: 동시 요청 2개).
  */
-export async function collectDeviceNow(id, { flush = true } = {}) {
-  const dev = getDeviceWithSecret(id);
+export async function collectDeviceNow(id, { flush = true, waitStaleMs = 0 } = {}) {
+  let dev = getDeviceWithSecret(id);
   if (!dev) throw new Error('장비를 찾을 수 없습니다.');
-  if (_inFlight.has(dev.id)) return false;
+  const cur = _inFlight.get(dev.id);
+  if (cur) {
+    // v3.114(반증 1 — 재현): 진행 중인 수집이 **지금 등록부와 다른 접속 정보**(옛 비밀번호 등)로 시작했으면 '그 결과로 대신' 하지 않는다 —
+    //   끝나기를 기다렸다(상한 waitStaleMs) 새 정보로 한 번 더 돈다. 같은 정보면 예전처럼 false(세션을 두 개 열지 않는다 · 그 결과가 곧 답).
+    //   기다리는 동안 세션은 하나뿐이다(옛 수집이 끝난 뒤 시작). 상한을 넘기면 false — 호출부는 '이미 수집 중' 으로 센다.
+    const meta = _flightMeta.get(cur);
+    if (!(Number(waitStaleMs) > 0) || !meta || meta.key === collectKeyOf(dev)) return false;
+    let t;
+    await Promise.race([meta.done, new Promise((r) => { t = setTimeout(r, Number(waitStaleMs)); t.unref?.(); })]);
+    clearTimeout(t);
+    if (_inFlight.has(dev.id)) return false;
+    dev = getDeviceWithSecret(id);
+    if (!dev) throw new Error('장비를 찾을 수 없습니다.');
+  }
   // v2.733(감사 C4-03): 단건은 끝나면 바로 쓴다(주기 끝 flush 를 기다리지 않게 — SAN v2.732 와 같다).
-  //   `flush:false` 는 여러 장비를 차례로 수집하는 호출부(엣지 재수집 요청 묶음)가 묶음 끝에 flushSnapshotsNow 를 한 번 부를 때 쓴다.
-  try { await collectOne(dev); } finally { if (flush) flushSnapshotsNow(); }
+  //   `flush:false` 는 여러 장비를 차례로 수집하는 호출부(엣지 재수집 요청 묶음)가 묶음 끝에 flushSnapshotsQueued 를 한 번 부를 때 쓴다.
+  try { await collectOne(dev); } finally { if (flush) flushSnapshotsQueued(); }
   return true;
 }
 
@@ -294,9 +371,9 @@ export async function testDeviceConnection(device, { timeoutMs = 60_000 } = {}) 
   const timer = setTimeout(() => ac.abort(), effMs);
   try {
     const snap = await Promise.race([
-      // `_test` 는 수집기가 '연결 테스트' 를 구분하는 표시다 — v2.525: Unity SSH 는 이때만
-      // 전 명령의 원문(cliRaw)을 담는다(주기 수집에서는 실패한 명령만 — 대역폭).
-      fn({ ...device, _signal: ac.signal, _test: true }, { signal: ac.signal }),
+      // `_test` 는 수집기가 '연결 테스트' 를 구분하는 표시다. 지금 읽는 곳은 `collectors/isilon.js` 하나다(SSH 방식 — 부가 명령의 짧은 시한 + 바깥 시한에
+      //   맞춘 예산, v3.41.1). 예전 주석의 'Unity SSH 는 이때만 전 명령의 원문(cliRaw)을 담는다' 는 지금 코드와 맞지 않는다(Unity 수집기는 이 표시를 읽지 않는다).
+      fn({ ...device, _signal: ac.signal, _test: true, _testTimeoutMs: effMs }, { signal: ac.signal }),   // v3.41.1: 바깥 시한을 알려 준다(Isilon SSH 가 예산을 그 안으로 잡는다)
       new Promise((_, reject) => ac.signal.addEventListener('abort', () => reject(new Error(`테스트 시간 초과(${Math.round(effMs / 1000)}초) — 방화벽/포트 또는 장비 응답 지연을 확인하세요.`)), { once: true })),
     ]);
     return { ...snap, ms: Date.now() - startedAt };
@@ -318,10 +395,20 @@ export function startStoragePoller() {
   try { applyOwnIntervals(); } catch (e) { console.warn(`[storage] 수집 주기 설정 로드 실패(기본값 사용): ${e.message}`); }
   // 기동 15초 후 첫 수집, 이후 매 회 현재 주기로 재무장(setInterval 은 생성 시 간격에 묶여
   // 중앙 배포를 못 받는다). 재진입 가드(_busy)는 그대로 — 수동 실행과 공유한다.
-  _timer = startAdaptiveTimer(pollMs, () => pollStorageOnce(), { firstDelayMs: 15_000, name: '장비 수집' });
+  // v3.41.1(점검 1 · 2회차): **엣지**의 첫 수집은 첫 설정 pull 이 끝난 뒤에 돈다 — 중앙이 배포한 값은 엣지 메모리에만 있어 재시작 직후에는
+  //   env·기본값이다. 주기는 늦게 먹어도 탈이 없지만, 시한(PowerScale SSH 명령 대기)은 중앙이 5분으로 올려 둔 느린 클러스터가 첫 수집을 기본 3분으로
+  //   돌아 '실패' 로 남는다(다음 수집 주기까지). 첫 수집 시각(15초)은 그대로 두고 **pull 이 아직 안 끝났을 때만** 기다린다(상한 EDGE_FIRST_PULL_WAIT_MS) —
+  //   통째로 40초로 미루면 첫 push(45초)·첫 노드 부하 표본(40초)과 순서가 뒤집힌다(2회차 N1·N2). pull 이 재시도로 상한보다 늦으면 기본값으로 돈다(한계).
+  const isEdgeNode = !!(config.agent?.centralUrl && config.agent?.centralToken);
+  let firstTick = true;
+  const tick = async () => {
+    if (firstTick) { firstTick = false; if (isEdgeNode) await whenFirstConfigPullSettled(EDGE_FIRST_PULL_WAIT_MS); }
+    return pollStorageOnce();
+  };
+  _timer = startAdaptiveTimer(pollMs, tick, { firstDelayMs: 15_000, name: '장비 수집' });
 }
 export function storagePollerStatus() {
   // v2.733(감사 C4-03): snapshotSave — 스냅샷 파일 저장 상태(대기·쓰기·실패 횟수·마지막 오류 코드. 경로·원문 없음).
-  return { ..._last, intervalMs: pollMs(), areasMs: areasEveryMs(), busy: _busy, inFlight: [..._inFlight.values()],
+  return { ..._last, intervalMs: pollMs(), areasMs: areasEveryMs(), busy: _busy, inFlight: [..._inFlight.values()].map(({ id, name, at }) => ({ id, name, at })), sampleInFlight: sampleInFlightIds(),
     intervals: runtimeIntervalSource(), intervalsCentral: centralIntervalsInfo(), snapshotSave: snapshotStoreStatus() };
 }

@@ -22,6 +22,11 @@ npm run verify
 처리: `/sandbox` 로 `localhost`/`127.0.0.1` 을 허용하거나, **이 검증 명령에 한해 샌드박스를 해제**해
 실행한다. 해제로 통과하면 실패는 환경 아티팩트이지 코드 결함이 아니다.
 
+**git worktree 는 `/tmp` 아래에 만들지 말 것 — `/home/user/<이름>` 아래에 만든다**(2026-11-11 v2.969 verify 실측).
+`/tmp/claude-0/…`(스크래치패드)는 root 전용 700 이라, 비 root 계정으로 스크립트를 읽는 테스트
+(`server/test/audit2744vb.test.js` VERIFY-04 ⑧ — `release-verify-lib.sh: Permission denied` · rc=127)가 그 경로에서만 실패한다.
+저장소 폴더에서는 통과한다(코드 결함 아님). worktree 의 node_modules 는 원본을 symlink 로 잇고, 끝나면 symlink · worktree 를 지운다.
+
 ## 진단 요령
 verify 가 오래 걸리면 단계를 분리해 어디서 멈추는지 본다(파일로 스트리밍 — `| tail` 은 버퍼링돼
 타임아웃 시 아무것도 안 보인다):
@@ -39,7 +44,7 @@ vitest 파일/케이스 수, 빌드 성공)를 요약한다. exit 0 이 아니�
 ## 시간이 어디서 나가는지 (추정 기준값)
 - 실측(v2.513): `npm test` 전량 115초(당시 1,910건). 지금은 서버 테스트 파일 799개·웹 363개로 늘어 더 길다(미측정).
   CI 한 번(서버 테스트 + 웹 빌드)은 약 10.5분(2026-10-20 실측 3회).
-- 개발 중에는 바꾼 모듈의 테스트만 돌린다(`node --test server/test/<파일>` ≈ 2초). 전량은 커밋 직전 1회이거나 CI 에 맡긴다 — 맡겼으면 보고에 적는다.
+- 개발 중에는 바꾼 모듈의 테스트만 돌린다(`cd server && node --test --import ./test/_isolateConfig.js --experimental-sqlite test/<파일>` ≈ 2초 — `--import` 를 붙여야 `npm test` 와 같은 조건이다. 빼고 돌려도 기본 설정 폴더에 쓰는 시험은 첫 import `./_isolateConfig.js` 로 스스로 격리한다(2026-11-28 — 선언 없이 쓰면 전량 실행이 그 파일을 실패시킨다 · `docs/rules/common.md`). 전량은 커밋 직전 1회이거나 CI 에 맡긴다 — 맡겼으면 보고에 적는다.
 - `npm run build`(vite) 약 20초. Chromium 검증은 `web/dist` 를 서빙하므로 웹 코드를 고칠 때마다 다시 빌드해야 한다.
 - Chromium 1라운드 1~2분. 라운드를 나누지 말고 한 번에 몰아서 본다. 변경 전 커밋으로 되돌린 A/B 재빌드는 약 2분(넘침·깨짐을 발견했을 때만).
 - 시한(60초)을 기다려야 하는 실제 연결 확인은 진행 표시까지만 보고 끊는다.
@@ -57,6 +62,8 @@ vitest 파일/케이스 수, 빌드 성공)를 요약한다. exit 0 이 아니�
   Playwright 는 전역 설치분을 `createRequire('/opt/node22/lib/node_modules/playwright/package.json')` 로 불러오고
   `chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'] })`. `playwright install` 은 하지 말 것.
   스크린샷 경로는 절대 경로(스크래치패드)로 — 상대 경로면 저장소에 png 가 떨어진다.
+  ⚠ 표 · 가로 넘침을 잴 때는 `ignoreDefaultArgs: ['--hide-scrollbars']` 를 더한다 — 기본은 세로 스크롤 막대를 숨겨 Windows(막대 15px)보다 15px 넓게 잰다(v3.63.1 반증: '1280 맞음' 이 막대가 보이면 12px 넘침).
+    표의 '최소 내용 폭'(줄을 최대로 바꿨을 때)과 극단값 주입 측정의 예는 `scripts/ui-fit/realOsTables.cjs`.
 - 볼 것: ① `pageerror`·console error 0 ② `scrollWidth - clientWidth` 가로 넘침 ③ 1440px·400px 두 폭 ④ 실제 클릭으로 화면이 열리는지
   ⑤ 스크린샷을 **직접 읽어** 확인(수치만 보면 잘린 텍스트를 놓친다).
 - 내가 만든 결함인지는 A/B 로 확정한다(변경 전 코드로 되돌려 재빌드해 같은 수치가 나오는지). 확인 없이 내 탓·남의 탓으로 적는 것 둘 다 거짓 보고다.

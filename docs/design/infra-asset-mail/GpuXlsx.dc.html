@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>GPU 할당 엑셀 목업</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#1d4ed8}a:hover{color:#1e40af}
+button{font-family:inherit}
+.hd{background:#1e3a5f;color:#fff;font-weight:600;font-size:12px;padding:8px;border-right:1px solid #2c4a70;white-space:normal;line-height:1.3}
+.c{font-size:12px;padding:6px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#111827}
+.st{font-size:13px;font-weight:700;color:#0f172a;margin:16px 0 6px}
+.st span{font-size:11px;font-weight:400;color:#64748b;margin-left:10px}
+.kv{display:grid;grid-template-columns:150px 1fr;border-left:1px solid #d4d8de;border-top:1px solid #d4d8de}
+</style>
+</helmet>
+<div style="width: 1640px; height: 820px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 24px 28px; display: flex; flex-direction: column; gap: 12px;">
+  <div style="display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;">
+    <h1 style="margin: 0; font-size: 19px; font-weight: 700;">infra-assets_poland_20261207.xlsx — GPU 할당 부분</h1>
+    <span style="font-size: 12px; color: #9fb0c9;">‘GPU 할당율’ 엑셀의 계층 표 · 평면 표를 법인 하나로 좁힌 목업 · 아래 탭을 눌러 봅니다 · 값은 가상</span>
+  </div>
+  <div style="flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; border-radius: 10px; overflow: hidden; color: #111827;">
+    <div style="flex: 1; min-height: 0; overflow: auto;">
+
+      <sc-if value="{{ is0 }}" hint-placeholder-val="{{ true }}">
+      <div>
+        <div style="padding: 12px 14px 8px;"><b style="font-size: 15px; color: #0f172a;">vcenter-eu-central-01 — GPU 할당 · 계층 표</b><div style="color: #475569; font-size: 12px; margin-top: 2px;">법인 › 데이터센터 › 클러스터 › 호스트 › GPU › VM · 왼쪽 단추로 단계까지 접고 펼칩니다 · 윗줄 = 아래 줄의 합</div></div>
+        <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 220px)); gap: 0; padding: 0 14px 12px;">
+          <sc-for list="{{ gk }}" as="k" hint-placeholder-count="5"><div style="{{ k.box }}"><div style="font-size: 11px; color: #475569;">{{ k.l }}</div><div style="{{ k.val }}">{{ k.v }}</div><div style="font-size: 11px; color: #64748b;">{{ k.s }}</div></div></sc-for>
+        </div>
+        <div style="display: grid; grid-template-columns: {{ tree.tpl }}; width: max-content; min-width: 100%;">
+        <sc-for list="{{ tree.band }}" as="b" hint-placeholder-count="6"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ tree.head }}" as="h" hint-placeholder-count="20"><div class="hd">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ tree.cells }}" as="c" hint-placeholder-count="80"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </div>
+      </sc-if>
+      <sc-if value="{{ is1 }}" hint-placeholder-val="{{ false }}">
+      <div>
+        <div style="padding: 12px 14px 8px;"><b style="font-size: 15px; color: #0f172a;">vcenter-eu-central-01 — GPU 할당 · 평면 표</b><div style="color: #475569; font-size: 12px; margin-top: 2px;">한 줄 = GPU 한 장에 붙은 VM 1대(빈 GPU 는 VM 칸이 빈 한 줄) · 필터 · 피벗용 · 25열</div></div>
+        <div style="display: grid; grid-template-columns: {{ flat.tpl }}; width: max-content; min-width: 100%;">
+        <sc-for list="{{ flat.band }}" as="b" hint-placeholder-count="6"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ flat.head }}" as="h" hint-placeholder-count="20"><div class="hd">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ flat.cells }}" as="c" hint-placeholder-count="80"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </div>
+      </sc-if>
+
+    </div>
+    <div style="flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: #e5e7eb; border-top: 1px solid #d1d5db; overflow-x: auto;">
+      <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.pick }}" style="{{ t.s }}">{{ t.name }}</button></sc-for>
+      <span style="padding: 0 14px; min-height: 36px; display: inline-flex; align-items: center; font-size: 12px; color: #4b5563; white-space: nowrap;">GPU 호스트가 없는 법인은 이 두 시트를 만들지 않고 요약에 ‘GPU 호스트 없음’ 으로 적습니다</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1640,"height":820}}'>
+class Component extends DCLogic {
+renderVals() {
+  const M = '—';
+  const mk = (cols, rows, bands) => {
+    const band = (bands || []).map((b) => ({ v: b[0], s: 'grid-column:span ' + b[1] + ';background:' + b[2] + ';color:' + b[3] + ';font-size:11px;font-weight:700;padding:5px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;' }));
+    const cells = [];
+    rows.forEach((r, n) => { const sty = r._s || {}; (r.v || r).forEach((v, k) => {
+      let s = (r._bg ? 'background:' + r._bg + ';' : n % 2 ? 'background:#f6f8fb;' : '') + (sty[k] || '');
+      if (r._b) s += 'font-weight:700;';
+      if (k === 0 && r._in) s += 'padding-left:' + (8 + r._in * 18) + 'px;';
+      if (v === '연결됨' || v === '켜짐' || v === '켬') s += 'color:#15803d;font-weight:700;';
+      if (v === '꺼짐') s += 'color:#64748b;';
+      if (v === '유지보수') s += 'color:#b45309;font-weight:700;';
+      if (v === M) s += 'color:#94a3b8;';
+      if (typeof v === 'number' || /^[≥ ]*[\d,]+(\.\d+)?%?$/.test(String(v))) s += 'text-align:right;';
+      cells.push({ v: v === '' ? ' ' : String(v), s });
+    }); });
+    return { tpl: cols.map((c) => c[1] + 'px').join(' '), head: cols.map((c) => ({ v: c[0] })), band, cells };
+  };
+  const tabsOf = (names, i, self) => names.map((name, k) => ({ name, pick: () => self.setState({ i: k }),
+    s: 'min-height:44px;padding:0 16px;border:1px solid #d1d5db;border-bottom:none;border-radius:6px 6px 0 0;font-size:12.5px;font-weight:600;white-space:nowrap;' + (k === i ? 'background:#fff;color:#111827;' : 'background:#d1d5db;color:#374151;') }));
+  const kpiOf = (kp) => kp.map((k) => ({ l: k[0], v: k[1], s: k[2] || ' ', box: 'border:1px solid #d4d8de;border-top:4px solid ' + k[3] + ';padding:8px 10px;min-width:0;', val: 'font-size:19px;font-weight:700;margin:2px 0;white-space:nowrap;color:' + k[3] + ';' }));
+
+  const i = this.state?.i ?? 0;
+  const L = ['#d6e2f0', '#e3ebf5', '#edf2f8', '#f5f8fb'];
+  const row = (d, bold, v) => ({ v, _in: d, _b: bold, _bg: d < 4 ? L[d] : (d === 4 ? '#ffffff' : '#fbfcfe') });
+  const tree = mk([['법인 › … › 호스트 › GPU › VM', 330], ['GPU 모델', 130], ['방식', 90], ['GPU', 50], ['전체(GB)', 80], ['할당(GB)', 80], ['예비(GB)', 80], ['할당률', 170], ['프로파일 · 슬롯', 190], ['전원', 60], ['vCPU', 55], ['메모리(GB)', 85], ['비고', 200]], [
+    row(0, true, ['vcenter-eu-central-01', '', '', 10, '800', '560', '240', '██████████████░░░░░░ 70%', '', '', '', '', '']),
+    row(1, true, ['Warsaw-DC1', '', '', 10, '800', '560', '240', '██████████████░░░░░░ 70%', '', '', '', '', '']),
+    row(2, true, ['PL-GPU', '', '', 10, '800', '560', '240', '██████████████░░░░░░ 70%', '', '', '', '', '']),
+    row(3, true, ['pl-gpu-01', 'NVIDIA H100', 'vGPU', 8, '640', '480', '160', '███████████████░░░░░ 75%', '', '', '', '', '코어 96 · CPU 57% · 메모리 71%']),
+    row(4, false, ['GPU 0', 'NVIDIA H100', 'vGPU', '', '80', '80', '0', '████████████████████ 100%', 'nvidia_h100xm-80c · 1/1 슬롯', '', '', '', '']),
+    row(5, false, ['pl-ai-train-01', '', '', '', '', '80', '', '', 'nvidia_h100xm-80c', '켜짐', 32, 256, '']),
+    row(4, false, ['GPU 1', 'NVIDIA H100', 'vGPU', '', '80', '40', '40', '██████████░░░░░░░░░░ 50%', 'nvidia_h100xm-20c · 2/4 슬롯', '', '', '', '']),
+    row(5, false, ['pl-ai-note-03', '', '', '', '', '20', '', '', 'nvidia_h100xm-20c', '켜짐', 8, 64, '']),
+    row(5, false, ['pl-ai-note-04', '', '', '', '', '20', '', '', 'nvidia_h100xm-20c', '꺼짐', 8, 64, '꺼져 있어도 슬롯은 잡혀 있음']),
+    row(4, false, ['GPU 2', 'NVIDIA H100', 'vGPU', '', '80', '0', '80', '░░░░░░░░░░░░░░░░░░░░ 0%', '비어 있음', '', '', '', '']),
+    row(3, true, ['pl-gpu-02', 'NVIDIA H100', '패스스루', 2, '160', '80', '80', '██████████░░░░░░░░░░ 50%', '', '', '', '', '코어 96 · CPU 44% · 메모리 52%']),
+    row(4, false, ['GPU 0', 'NVIDIA H100', '패스스루', '', '80', '80', '0', '████████████████████ 100%', '패스스루 · 1장 할당', '', '', '', '']),
+    row(5, false, ['pl-ai-infer-02', '', '', '', '', '80', '', '', '', '켜짐', 32, 256, '']),
+    row(4, false, ['GPU 1', 'NVIDIA H100', '패스스루', '', '80', '0', '80', '░░░░░░░░░░░░░░░░░░░░ 0%', '패스스루 · 미할당', '', '', '', '']),
+  ]);
+  tree.cells.forEach((c, n) => { if (n % 13 === 7) c.s += "font-family:'JetBrains Mono',monospace;font-size:11px;color:#166534;"; });
+  const F = ['법인(vCenter)', '위치', '데이터센터', '클러스터', '호스트', 'GPU#', 'GPU 모델', '방식', 'GPU 용량(GB)', 'GPU 할당(GB)', 'GPU 예비(GB)', '슬롯(사용/전체)', 'VM', '전원', '프로파일', 'VM 할당(GB)', '호스트 코어', '호스트 CPU(%)', '호스트 메모리(GB)', '호스트 메모리(%)', 'VM vCPU', 'VM CPU(%)', 'VM 메모리(GB)', 'VM 메모리(%)', '비고'];
+  const W = [170, 110, 100, 80, 90, 55, 110, 80, 90, 90, 90, 130, 130, 60, 150, 90, 80, 90, 110, 110, 70, 80, 100, 100, 160];
+  const b = ['vcenter-eu-central-01', 'Warsaw · Poland', 'Warsaw-DC1', 'PL-GPU'];
+  const flat = mk(F.map((f, k) => [f, W[k]]), [
+    [...b, 'pl-gpu-01', 0, 'NVIDIA H100', 'vGPU', 80, 80, 0, '사용 1 / 전체 1', 'pl-ai-train-01', '켜짐', 'nvidia_h100xm-80c', 80, 96, 57, '2,048', 71, 32, 64, 256, 48, ''],
+    [...b, 'pl-gpu-01', 1, 'NVIDIA H100', 'vGPU', 80, 40, 40, '사용 2 / 전체 4', 'pl-ai-note-03', '켜짐', 'nvidia_h100xm-20c', 20, 96, 57, '2,048', 71, 8, 12, 64, 31, ''],
+    [...b, 'pl-gpu-01', 1, 'NVIDIA H100', 'vGPU', 80, 40, 40, '사용 2 / 전체 4', 'pl-ai-note-04', '꺼짐', 'nvidia_h100xm-20c', 20, 96, 57, '2,048', 71, 8, M, 64, M, ''],
+    [...b, 'pl-gpu-01', 2, 'NVIDIA H100', 'vGPU', 80, 0, 80, '', '', '', '', '', 96, 57, '2,048', 71, '', '', '', '', '비어 있음'],
+    [...b, 'pl-gpu-02', 0, 'NVIDIA H100', '패스스루', 80, 80, 0, '', 'pl-ai-infer-02', '켜짐', '', 80, 96, 44, '2,048', 52, 32, 71, 256, 66, ''],
+    [...b, 'pl-gpu-02', 1, 'NVIDIA H100', '패스스루', 80, 0, 80, '', '', '', '', '', 96, 44, '2,048', 52, '', '', '', '', '패스스루 · 미할당'],
+  ]);
+  const gk = kpiOf([['GPU', '10', '호스트 2대', '#1e3a5f'], ['전체', '800 GB', '', '#5b21b6'], ['할당', '560 GB', 'VM 5대', '#92400e'], ['예비', '240 GB', '', '#166534'], ['할당률', '70%', '90% 이상이면 탭이 주황', '#166534']]);
+  return { tabs: tabsOf(['GPU 계층 표', 'GPU 평면 표'], i, this), tree, flat, gk, is0: i === 0, is1: i === 1 };
+}
+}
+</script>
+</body>
+</html>

@@ -2,7 +2,9 @@
 // 핵심: (1) 경로에서 쿼리·식별자가 빠진다(검색어·id 유출 방지), (2) 로딩 문구가 단계별로 정직해지고
 // 대기 요청이 없으면 그 사실을 자백한다, (3) 쿨다운·시간당 상한으로 보고가 폭주하지 않는다.
 import { describe, it, expect } from 'vitest';
-import { normPath, normView, loadingText, allowReport, newReportState, stallPayload } from '../perfClientLogic.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { normPath, normView, loadingText, loadingView, allowReport, newReportState, stallPayload } from '../perfClientLogic.js';
 
 describe('경로·화면 정규화', () => {
   it('쿼리·해시를 버리고 식별자 세그먼트를 마스킹한다', () => {
@@ -26,6 +28,16 @@ describe('로딩 문구 — 단계별로 정직해진다(v2.501: 문턱 3초)', 
     expect(t.detail).toBe('');
     expect(t.tasks).toEqual([]);
     expect(t.suggestReload).toBe(false);
+  });
+  it('문턱 직전(2.5~3초 미만)은 반올림해도 문턱 전 — 대기 요청 목록을 받기 전에 \'응답은 모두 받았다\' 고 말하지 않는다(랙 22회차)', () => {
+    // 화면(Loading)은 경과 ≥ 문턱일 때만 대기 요청 목록을 떠서 넘긴다 — 그 전 구간에 빈 목록으로 '그리는 중' 이라고 하면 거짓이다.
+    for (const sec of [2.5, 2.74, 2.99]) {
+      const t = loadingText({ elapsedSec: sec, inflight: [] });
+      expect(t.text).toBe('불러오는 중…');
+      expect(t.detail).toBe('');
+    }
+    expect(loadingText({ elapsedSec: 59.6, inflight: [], stuckSec: 60 }).suggestReload).toBe(false);
+    expect(loadingText({ elapsedSec: 3, inflight: [] }).detail).toContain('화면을 그리는 중');
   });
   it('3초부터 경과 초와 **무슨 작업인지**를 함께 보여준다', () => {
     const t = loadingText({ elapsedSec: 4, inflight: [{ path: '/tools/waste?vcenterId=vc-1', ms: 4_000 }] });
@@ -73,6 +85,68 @@ describe('로딩 문구 — 단계별로 정직해진다(v2.501: 문턱 3초)', 
     expect(t.tasks[0].ms).toBe(50_000);
     expect(t.tasks[0].known).toBe(false);
     expect(t.detail).toContain('50초');
+  });
+});
+
+describe('화면이 부르는 하나 — loadingView(랙 23회차 R23W-4: 목록을 뜰지와 문구를 같은 경과 · 같은 문턱으로)', () => {
+  const spy = (rows) => { const f = () => { f.calls += 1; return rows; }; f.calls = 0; return f; };
+  it('문턱 전(반올림하면 3초인 2.5~3초 미만 포함)에는 목록을 뜨지 않고 \'응답은 모두 받았다\' 고 말하지 않는다', () => {
+    for (const sec of [0, 2, 2.5, 2.74, 2.99]) {
+      const snap = spy([]);
+      const t = loadingView({ sec, detailSec: 3, stuckSec: 60, snapshot: snap });
+      expect(snap.calls).toBe(0);
+      expect(t.text).toBe('불러오는 중…');
+      expect(t.detail).toBe('');
+    }
+  });
+  it('문턱부터 목록을 한 번 뜨고 그 목록으로 문구를 만든다', () => {
+    const none = spy([]);
+    expect(loadingView({ sec: 3, detailSec: 3, snapshot: none }).detail).toContain('화면을 그리는 중');
+    expect(none.calls).toBe(1);
+    const one = spy([{ path: '/tools/waste?vcenterId=vc-1', ms: 4_000 }]);
+    const t = loadingView({ sec: 4, detailSec: 3, snapshot: one });
+    expect(one.calls).toBe(1);
+    expect(t.text).toBe('불러오는 중… (4초째)');
+    expect(t.tasks[0].label).toBe('Optimization 분석');
+  });
+  it('서버 문턱이 3초가 아니어도 목록 · 문구가 같은 문턱을 쓴다(문턱 10초 — 4초에는 둘 다 조용 · 10초에는 둘 다)', () => {
+    const a = spy([]);
+    const t4 = loadingView({ sec: 4, detailSec: 10, snapshot: a });
+    expect(a.calls).toBe(0);
+    expect(t4.detail).toBe('');
+    expect(t4.text).toBe('불러오는 중…');
+    const b = spy([{ path: '/a', ms: 10_000 }]);
+    const t10 = loadingView({ sec: 10, detailSec: 10, snapshot: b });
+    expect(b.calls).toBe(1);
+    expect(t10.tasks).toHaveLength(1);
+    // 문턱을 주지 않으면 둘 다 기본값(3초)
+    const c = spy([]);
+    expect(loadingView({ sec: 4, snapshot: c }).detail).toContain('화면을 그리는 중');
+    expect(c.calls).toBe(1);
+  });
+  it('멈춤 문턱 · 이름표를 그대로 넘긴다', () => {
+    expect(loadingView({ sec: 59.6, detailSec: 3, stuckSec: 60, snapshot: () => [] }).suggestReload).toBe(false);
+    expect(loadingView({ sec: 61, detailSec: 3, stuckSec: 60, snapshot: () => [] }).suggestReload).toBe(true);
+    // 서버 멈춤 문턱이 기본(60초)이 아니어도 그 값으로 — 120초면 61초에는 권하지 않는다
+    expect(loadingView({ sec: 61, detailSec: 3, stuckSec: 120, snapshot: () => [] }).suggestReload).toBe(false);
+    expect(loadingView({ sec: 121, detailSec: 3, stuckSec: 120, snapshot: () => [] }).suggestReload).toBe(true);
+    expect(loadingView({ sec: 7, label: '포탈 시작', snapshot: () => [] }).text).toBe('포탈 시작… (7초째)');
+  });
+  it('배선 — 공용 Loading 은 반올림 전 경과 · 서버 문턱 · 스냅샷을 loadingView 하나에 넘긴다(따로 가르지 않는다)', () => {
+    const prim = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'components', 'primitives.jsx'), 'utf8');
+    const body = prim.slice(prim.indexOf('export function Loading('), prim.indexOf('\n}\n', prim.indexOf('export function Loading(')));
+    expect(body).toMatch(/const t = loadingView\(\{\n\s+sec, label, detailSec: detailThresholdMs\(\) \/ 1000, stuckSec: stuckThresholdMs\(\) \/ 1000,\n\s+snapshot: \(\) => inflightSnapshot\(10\),\n\s+\}\);/);
+    expect(prim).not.toMatch(/loadingText\(/);
+    expect(body).not.toMatch(/sec >= /);
+  });
+  it('배선 — 공용 Loading 은 서버 문턱(clientDetailMs · clientStuckMs · 멈춤 보고 끄기)을 받아 오는 호출을 마운트 효과에서 한 번 부른다(랙 24회차 R24W-3 — 지워도 시험이 통과했다)', () => {
+    const prim = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'components', 'primitives.jsx'), 'utf8');
+    const code = prim.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
+    const body = code.slice(code.indexOf('export function Loading('), code.indexOf('\n}\n', code.indexOf('export function Loading(')));
+    expect(body).toMatch(/useEffect\(\(\) => \{\n\s+const t0 = Date\.now\(\);\n\s+ensurePerfClientConfig\(\);\s*\n\s+const id = setInterval\(/);
+    expect((body.match(/ensurePerfClientConfig\(/g) || []).length).toBe(1);
+    expect(body).toMatch(/\}, 500\);\n\s+return \(\) => clearInterval\(id\);\n\s+\}, \[\]\);/);   // 마운트 한 번(의존 없음)
+    expect(code).toMatch(/import \{[^}]*\bensurePerfClientConfig\b[^}]*\} from '\.\.\/api\.js'/);
   });
 });
 

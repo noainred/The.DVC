@@ -14,7 +14,7 @@ import { withDeadline, deadlineMs } from '../util/deadline.js';
 import { poolSettled } from '../util/pool.js';
 import { createAuthGuard, authStopView } from '../util/authGuard.js';
 import { createChangeLogger } from '../util/logThrottle.js';
-import { serversForThisNode, getServerWithSecret, listServers, registryLoadError, accessFingerprint } from './registry.js';
+import { serversForThisNode, getServerWithSecret, listServers, registryLoadError, accessFingerprint, isDemoVeeamServerId } from './registry.js';
 import { collectVeeamServer } from './client.js';
 import { putResult, pruneExcept } from './store.js';
 
@@ -34,14 +34,14 @@ export function onVeeamCollected(fn) { _listeners.add(fn); return () => _listene
 
 /**
  * 서버 1대 수집 → 결과 객체(실패도 결과다). 인증 정지 판정·기록은 여기서 한다.
- * v2.762(G2): 등록부 원소는 saveServer 가 제자리에서 바꾸고 엣지 pull 은 통째로 바꾼다 — 시작 시점의 **사본**과 접속처 지문으로 끝까지 읽고,
+ * v2.762(G2): 등록부 원소는 saveServer 가 바꾸고(94회차부터는 쓰기 성공 뒤 사본으로 교체) 엣지 pull 은 통째로 바꾼다 — 시작 시점의 **사본**과 접속처 지문으로 끝까지 읽고,
  *   끝났을 때 등록부 항목이 없거나 지문이 다르면(수집 도중 접속처 변경) 결과·인증 정지 해제·정지 기록을 모두 버린다({discarded:true}).
  *   그러지 않으면 B4 가 지운 옛 접속처 결과가 되살아나고, 옛 host 의 401 이 새 host 의 주기 수집을 멈춘다(credHash 는 계정·비밀번호만 본다).
  */
 export async function collectOne(server, { manual = false } = {}) {
   const cur = getServerWithSecret(server.id);
   const full = { ...(cur || server) };
-  if (String(full.id).startsWith('mock-')) return null;
+  if (isDemoVeeamServerId(full.id)) return null;   // 데모 서버 판정은 registry.js 하나(백업 실행 데모 판본과 같은 규칙)
   const target = accessFingerprint(full);
   // 시작 때 등록부에 있던 서버만 대조한다(등록부 밖 원소로 부른 호출은 예전 그대로).
   const moved = () => { if (!cur) return false; const now = getServerWithSecret(full.id); return !now || accessFingerprint(now) !== target; };

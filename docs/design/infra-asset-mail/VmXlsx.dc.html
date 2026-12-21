@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>VM 엑셀 목업</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#1d4ed8}a:hover{color:#1e40af}
+button{font-family:inherit}
+.hd{background:#1e3a5f;color:#fff;font-weight:600;font-size:12px;padding:8px;border-right:1px solid #2c4a70;white-space:nowrap}
+.c{font-size:12px;padding:6px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#111827}
+.sec{font-size:14px;font-weight:700;color:#0f172a;margin:18px 0 6px}
+.sec span{font-size:11px;font-weight:400;color:#64748b;margin-left:10px}
+.bar{font-family:'JetBrains Mono',monospace;font-size:11px;color:#166534}
+</style>
+</helmet>
+<div style="width: 1640px; height: 1040px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 24px 28px; display: flex; flex-direction: column; gap: 12px;">
+  <div style="display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;">
+    <h1 style="margin: 0; font-size: 19px; font-weight: 700;">infra-assets_poland_20261207.xlsx — VM 부분</h1>
+    <span style="font-size: 12px; color: #9fb0c9;">‘VM 전체 정보 내보내기’ 엑셀의 시트 구성·색을 그대로 옮긴 목업 · 아래 탭을 눌러 봅니다 · 값은 가상</span>
+  </div>
+  <div style="flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; border-radius: 10px; overflow: hidden; color: #111827;">
+    <div style="flex: 1; min-height: 0; overflow: auto;">
+
+      <sc-if value="{{ isSum }}" hint-placeholder-val="{{ false }}">
+      <div style="padding: 22px 26px; min-width: 1500px;">
+        <div style="font-size: 20px; font-weight: 700; color: #0f172a;">vcenter-eu-central-01 — VM 전체 정보 요약</div>
+        <div style="color: #475569; margin-top: 4px;">기준 2026-12-07 08:00 KST · 대상 전체 214대 · 고른 항목 85개 · 실시간 보강 성공</div>
+        <div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin-top: 16px;">
+          <sc-for list="{{ kpis }}" as="k" hint-placeholder-count="7">
+            <div style="{{ k.box }}"><div style="font-size: 11px; color: #475569;">{{ k.l }}</div><div style="{{ k.val }}">{{ k.v }}</div><div style="font-size: 11px; color: #64748b;">{{ k.s }}</div></div>
+          </sc-for>
+        </div>
+        <div style="display: flex; gap: 28px; align-items: flex-start;">
+          <div style="flex: 3; min-width: 0;">
+            <div class="sec">클러스터별<span>막대 = 그 클러스터 VM 수 / 전체</span></div>
+            <div style="display: grid; grid-template-columns: 1.4fr .6fr .6fr .7fr 1fr 1.1fr 2fr; border-left: 1px solid #d4d8de;">
+              <div class="hd">클러스터</div><div class="hd">VM</div><div class="hd">켜짐</div><div class="hd">vCPU</div><div class="hd">메모리(GB)</div><div class="hd">프로비저닝(GB)</div><div class="hd">VM 비율</div>
+              <div class="c"><b>PL-PROD</b></div><div class="c">148</div><div class="c">141</div><div class="c">1,096</div><div class="c">5,312</div><div class="c">61,840.5</div><div class="c bar">██████████████░░░░░░ 69%</div>
+              <div class="c" style="background: #f6f8fb;"><b>PL-DEV</b></div><div class="c" style="background: #f6f8fb;">52</div><div class="c" style="background: #f6f8fb;">31</div><div class="c" style="background: #f6f8fb;">198</div><div class="c" style="background: #f6f8fb;">672</div><div class="c" style="background: #f6f8fb;">9,410.0</div><div class="c bar" style="background: #f6f8fb;">█████░░░░░░░░░░░░░░░ 24%</div>
+              <div class="c"><b>PL-GPU</b></div><div class="c">14</div><div class="c">14</div><div class="c">224</div><div class="c">1,792</div><div class="c">≥ 7,200.0 (값 있음 13/14)</div><div class="c bar">█░░░░░░░░░░░░░░░░░░░ 7%</div>
+            </div>
+            <div class="sec">확인할 것<span>‘VM 데이터’ 시트에서 그 열로 필터하면 해당 VM 만 보입니다</span></div>
+            <div style="display: grid; grid-template-columns: 1.6fr .6fr 2.2fr 1.8fr; border-left: 1px solid #d4d8de;">
+              <div class="hd">항목</div><div class="hd">VM 수</div><div class="hd">기준</div><div class="hd">데이터 시트 열</div>
+              <div class="c" style="background: #fef3c7;"><b>30일 넘은 스냅샷</b></div><div class="c" style="background: #fef3c7; color: #92400e; font-weight: 700; text-align: right;">4</div><div class="c" style="color: #475569;">스냅샷 있는 VM 11대 중</div><div class="c" style="color: #475569;">가장 오래된 스냅샷 경과 일수</div>
+              <div class="c" style="background: #fef3c7;"><b>Tools 미실행(켜진 VM)</b></div><div class="c" style="background: #fef3c7; color: #92400e; font-weight: 700; text-align: right;">3</div><div class="c" style="color: #475569;">켜진 VM(템플릿 제외)</div><div class="c" style="color: #475569;">Tools 상태</div>
+              <div class="c"><b>디스크 통합 필요</b></div><div class="c" style="color: #15803d; font-weight: 700; text-align: right;">0</div><div class="c" style="color: #475569;">구성 캐시 214대 기준</div><div class="c" style="color: #475569;">디스크 통합 필요</div>
+              <div class="c" style="background: #fef3c7;"><b>CD-ROM 연결</b></div><div class="c" style="background: #fef3c7; color: #92400e; font-weight: 700; text-align: right;">6</div><div class="c" style="color: #475569;">장치 캐시 214대 기준</div><div class="c" style="color: #475569;">CD-ROM 연결(ISO 경로)</div>
+              <div class="c" style="background: #fef3c7;"><b>최근 1일 Veeam 백업 없음</b></div><div class="c" style="background: #fef3c7; color: #92400e; font-weight: 700; text-align: right;">9</div><div class="c" style="color: #475569;">모름 2대는 넣지 않음</div><div class="c" style="color: #475569;">최근 1일 Veeam 백업</div>
+              <div class="c"><b>응답 대기 질문</b></div><div class="c" style="color: #15803d; font-weight: 700; text-align: right;">0</div><div class="c" style="color: #475569;">구성 캐시 214대 기준</div><div class="c" style="color: #475569;">응답 대기 질문</div>
+            </div>
+          </div>
+          <div style="flex: 2; min-width: 0;">
+            <div class="sec">Guest OS 상위 5<span>인벤토리의 Guest OS(구성 값)</span></div>
+            <div style="display: grid; grid-template-columns: 1.6fr .5fr 1.8fr; border-left: 1px solid #d4d8de;">
+              <div class="hd">Guest OS</div><div class="hd">VM</div><div class="hd">비율</div>
+              <div class="c">Rocky Linux 9 (64-bit)</div><div class="c">96</div><div class="c bar" style="color: #1e3a5f;">█████████░░░░░░░░░░░ 45%</div>
+              <div class="c" style="background: #f6f8fb;">Windows Server 2022</div><div class="c" style="background: #f6f8fb;">58</div><div class="c bar" style="background: #f6f8fb; color: #1e3a5f;">█████░░░░░░░░░░░░░░░ 27%</div>
+              <div class="c">Ubuntu Linux (64-bit)</div><div class="c">33</div><div class="c bar" style="color: #1e3a5f;">███░░░░░░░░░░░░░░░░░ 15%</div>
+              <div class="c" style="background: #f6f8fb;">Windows Server 2019</div><div class="c" style="background: #f6f8fb;">19</div><div class="c bar" style="background: #f6f8fb; color: #1e3a5f;">██░░░░░░░░░░░░░░░░░░ 9%</div>
+              <div class="c">CentOS 7 (64-bit)</div><div class="c">8</div><div class="c bar" style="color: #1e3a5f;">█░░░░░░░░░░░░░░░░░░░ 4%</div>
+            </div>
+            <div style="margin-top: 18px; border: 1px solid #f0c36d; background: #fff8e6; border-radius: 8px; padding: 10px 12px; color: #6b4a00; font-size: 12px; line-height: 1.6;">
+              <b>주간 메일에서 달라지는 점</b> — 지금 엑셀은 사람이 고른 항목만 담지만, 메일 첨부는 관리자가 정한 저장값(기본 ‘전체’ 85항목)을 씁니다. 시트 이름은 법인 파일 안에서 겹치지 않게 ‘VM 요약 · VM 폴더 트리 · VM 데이터’ 로 바꿉니다.
+            </div>
+          </div>
+        </div>
+      </div>
+      </sc-if>
+
+      <sc-if value="{{ isTree }}" hint-placeholder-val="{{ false }}">
+      <div style="min-width: 1560px;">
+        <div style="padding: 12px 14px 8px;"><b style="font-size: 15px; color: #0f172a;">vcenter-eu-central-01 — VM 전체 정보 · 폴더 트리</b><div style="color: #475569; font-size: 12px; margin-top: 2px;">기준 2026-12-07 08:00 KST · 전체 214대 · 왼쪽 위 1~4 단추로 단계까지 접고 펼칩니다 · 폴더 줄 = 하위 VM 의 셈 · 합</div></div>
+        <div style="display: grid; grid-template-columns: 300px 80px 70px 90px 150px 80px 120px 110px 110px 110px 240px;">
+          <div class="hd">폴더 / VM</div><div class="hd">전원</div><div class="hd">vCPU</div><div class="hd">메모리(GB)</div><div class="hd">GPU</div><div class="hd">디스크 수</div><div class="hd">프로비저닝(GB)</div><div class="hd">게스트 총량(GB)</div><div class="hd">게스트 사용(GB)</div><div class="hd">게스트 여유(GB)</div><div class="hd">게스트 파티션 상세</div>
+          <sc-for list="{{ tree }}" as="c" hint-placeholder-count="60"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+        </div>
+      </div>
+      </sc-if>
+
+      <sc-if value="{{ isData }}" hint-placeholder-val="{{ true }}">
+      <div style="display: grid; grid-template-columns: {{ dataTpl }}; width: max-content;">
+        <sc-for list="{{ band }}" as="b" hint-placeholder-count="6"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ dhead }}" as="h" hint-placeholder-count="24"><div class="hd" style="white-space: normal; line-height: 1.3;">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ dcells }}" as="c" hint-placeholder-count="96"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </sc-if>
+
+      <sc-if value="{{ isGuide }}" hint-placeholder-val="{{ false }}">
+      <div style="padding: 22px 26px; max-width: 1100px; line-height: 1.7; font-size: 13px;">
+        <div style="font-size: 17px; font-weight: 700; color: #0f172a;">읽는 법</div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 2.4fr; margin-top: 12px; border-left: 1px solid #d4d8de;">
+          <div class="hd">묶음</div><div class="hd">값을 읽는 곳</div><div class="hd">알아 둘 것</div>
+          <div class="c">기본 · CPU · 메모리 · GPU</div><div class="c">인벤토리(30초)</div><div class="c" style="white-space: normal;">GPU 는 ‘종류 x장수 (프로파일)’ 한 칸. 어느 호스트의 어느 GPU 인지는 ‘GPU 할당’ 시트.</div>
+          <div class="c" style="background: #f6f8fb;">가상 디스크 · 스토리지</div><div class="c" style="background: #f6f8fb;">실시간 → 없으면 구성 캐시</div><div class="c" style="white-space: normal; background: #f6f8fb;">디스크 1~7 은 슬롯마다 5열(용량 · 타입 · 모드 · 데이터스토어 · 파일). 8번째부터는 요약 한 칸.</div>
+          <div class="c">게스트 파티션</div><div class="c">실시간 → 없으면 게스트 디스크 수집</div><div class="c" style="white-space: normal;">VMware Tools 가 도는 VM 만 값이 있다. 상세 칸은 ‘경로 사용/용량GB’ 를 ; 로 이은 것.</div>
+          <div class="c" style="background: #f6f8fb;">식별 · NIC</div><div class="c" style="background: #f6f8fb;">실시간(내보낼 때)</div><div class="c" style="white-space: normal; background: #f6f8fb;">엣지 위임 vCenter 는 얻지 못해 ‘수집 안 됨’ 으로 적힌다.</div>
+          <div class="c">태그 · Veeam</div><div class="c">주기 수집 캐시</div><div class="c" style="white-space: normal;">첫 수집 전에는 ‘수집 안 됨’.</div>
+        </div>
+        <div style="margin-top: 14px; color: #334155;">
+          · <span style="color: #94a3b8; font-style: italic;">수집 안 됨</span> — 그 값을 아직 읽지 못했다는 뜻입니다. 0 이나 ‘없음’ 이 아닙니다.<br>
+          · <b>≥ 7,200.0 (값 있음 13/14)</b> — 일부 VM 의 값을 못 읽은 부분 합입니다.<br>
+          · 전원 <b style="color: #15803d;">켜짐</b> · <span style="color: #64748b;">꺼짐</span> · <b style="color: #b45309;">일시 중지</b> · Tools 문제는 <b style="color: #b45309;">주황</b>.
+        </div>
+      </div>
+      </sc-if>
+    </div>
+    <div style="flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: #e5e7eb; border-top: 1px solid #d1d5db; overflow-x: auto;">
+      <span style="padding: 0 14px; min-height: 36px; display: inline-flex; align-items: center; font-size: 12px; color: #4b5563; white-space: nowrap;">요약</span>
+      <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="4"><button onClick="{{ t.pick }}" style="{{ t.s }}">{{ t.name }}</button></sc-for>
+      <span style="padding: 0 14px; min-height: 36px; display: inline-flex; align-items: center; font-size: 12px; color: #4b5563; white-space: nowrap;">가상화 호스트 · 베어메탈 · 물리 서버 전체 · IP 스캔 · IP 대장 (다른 시안)</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1640,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+  const i = this.state?.i ?? 2;
+  const names = ['VM 요약', 'VM 폴더 트리', 'VM 데이터', '읽는 법'];
+  const tabs = names.map((name, k) => ({ name, pick: () => this.setState({ i: k }),
+    s: 'min-height:44px;padding:0 16px;border:1px solid #d1d5db;border-bottom:none;border-radius:6px 6px 0 0;font-size:12.5px;font-weight:600;white-space:nowrap;' + (k === i ? 'background:#fff;color:#111827;' : 'background:#d1d5db;color:#374151;') }));
+  const kp = [['VM', '214', '켜짐 186 · 꺼짐 28', '#1e3a5f'], ['vCPU 합', '1,518', '', '#5b21b6'], ['메모리 합(GB)', '7,776', '7.6 TB', '#5b21b6'], ['프로비저닝(GB)', '≥ 78,450.5', '사용 41,206.3 GB', '#92400e'], ['스냅샷 있는 VM', '11', '30일 넘은 것 4대', '#3730a3'], ['Tools 문제(켜진 VM)', '3', 'Tools 가 돌지 않는 켜진 VM', '#9a3412'], ['최근 1일 Veeam 백업', '95%', '없음 9대 · 모름 2대', '#166534']];
+  const kpis = kp.map((k) => ({ l: k[0], v: k[1], s: k[2] || ' ', box: 'border:1px solid #d4d8de;border-top:4px solid ' + k[3] + ';padding:8px 10px;min-width:0;', val: 'font-size:22px;font-weight:700;margin:2px 0;color:' + k[3] + ';' }));
+  // 폴더 트리
+  const tint = ['#d6e2f0', '#e3ebf5', '#edf2f8'];
+  const T = [
+    ['f', 0, '▾ vcenter-eu-central-01 / vm  (214)', '켜짐 186 / 214', '1,518', '7,776', '', '402', '≥ 78,450.5', '≥ 52,310.0', '≥ 31,870.4', '≥ 20,439.6', ''],
+    ['f', 1, '▾ PROD  (148)', '켜짐 141 / 148', '1,096', '5,312', '', '297', '61,840.5', '41,220.0', '26,410.2', '14,809.8', ''],
+    ['f', 2, '▾ app  (3)', '켜짐 3 / 3', '32', '128', '', '6', '1,400.0', '1,380.0', '612.4', '767.6', ''],
+    ['v', 3, 'pl-app-031', '켜짐', '8', '32', '', '2', '600.0', '590.0', '241.7', '348.3', '/ 18.2/50GB; /data 223.5/540GB'],
+    ['v', 3, 'pl-app-032', '켜짐', '8', '32', '', '2', '600.0', '590.0', '250.1', '339.9', '/ 17.9/50GB; /data 232.2/540GB'],
+    ['v', 3, 'pl-app-win01', '켜짐', '16', '64', '', '2', '200.0', '200.0', '120.6', '79.4', 'C:\\ 61.3/100GB; D:\\ 59.3/100GB'],
+    ['f', 2, '▾ gpu  (2)', '켜짐 2 / 2', '64', '512', '', '4', '≥ 2,100.0', '≥ 1,000.0', '≥ 640.2', '≥ 359.8', ''],
+    ['v', 3, 'pl-ai-train-01', '켜짐', '32', '256', 'vGPU x2 (nvidia_h100xm-80c)', '2', '2,100.0', '1,000.0', '640.2', '359.8', '/ 40.2/100GB; /scratch 600.0/900GB'],
+    ['v', 3, 'pl-ai-infer-02', '켜짐', '32', '256', 'Passthrough x1', '2', '수집 안 됨', '수집 안 됨', '수집 안 됨', '수집 안 됨', '수집 안 됨'],
+    ['f', 1, '▾ DEV  (52)', '켜짐 31 / 52', '198', '672', '', '71', '9,410.0', '≥ 6,900.0', '≥ 2,950.0', '≥ 3,950.0', ''],
+    ['v', 2, 'pl-old-test', '꺼짐', '2', '4', '', '1', '40.0', '수집 안 됨', '수집 안 됨', '수집 안 됨', '수집 안 됨'],
+  ];
+  const tree = [];
+  T.forEach((r, n) => r.slice(2).forEach((v, k) => {
+    let s = '';
+    if (r[0] === 'f') s = 'background:' + tint[Math.min(2, r[1])] + ';font-weight:700;color:#1f2937;';
+    else if (n % 2) s = 'background:#f6f8fb;';
+    if (k === 0) s += 'padding-left:' + (8 + r[1] * 18) + 'px;';
+    if (r[0] === 'v' && k === 1) s += v === '켜짐' ? 'color:#15803d;font-weight:700;' : 'color:#64748b;';
+    if (v === '수집 안 됨') s += 'color:#94a3b8;font-style:italic;';
+    if (k >= 2 && k <= 9 && k !== 4) s += 'text-align:right;';
+    tree.push({ v: v === '' ? ' ' : v, s });
+  }));
+  // 데이터
+  const G = { base: ['#dbe5f1', '#1e3a5f', '기본'], cpu: ['#ede9fe', '#5b21b6', 'CPU · 메모리'], net: ['#dcfce7', '#166534', '네트워크'], disk: ['#fef3c7', '#92400e', '가상 디스크 · 스토리지'], part: ['#ffedd5', '#9a3412', '게스트 파티션'], snap: ['#e0e7ff', '#3730a3', '스냅샷'] };
+  const C = [['base', 'vCenter', 170], ['base', 'VM 이름', 150], ['base', '전원', 70], ['base', '클러스터', 90], ['base', '호스트(ESXi)', 100], ['base', '폴더', 110],
+    ['cpu', 'vCPU', 60], ['cpu', '메모리(GB)', 80], ['cpu', 'GPU', 210],
+    ['net', '대표 IP', 110],
+    ['disk', '디스크 수', 70], ['disk', '디스크 프로비저닝 합계(GB)', 110], ['disk', '디스크1 용량(GB)', 90], ['disk', '디스크1 타입', 90], ['disk', '디스크1 모드', 100], ['disk', '디스크1 데이터스토어', 130], ['disk', '디스크2 용량(GB)', 90], ['disk', '스토리지 사용(GB, committed)', 120],
+    ['part', '게스트 파티션 수', 80], ['part', '게스트 디스크 총량(GB)', 100], ['part', '게스트 사용량(GB)', 100], ['part', '게스트 여유(GB)', 90], ['part', '게스트 파티션 상세', 270], ['part', '파일 시스템 종류', 100],
+    ['snap', '스냅샷 수', 70]];
+  const M = '수집 안 됨';
+  const R = [
+    ['vcenter-eu-central-01', 'pl-app-031', '켜짐', 'PL-PROD', 'pl-esx-04', 'PROD/app', 8, 32, '', '10.48.12.31', 2, '600.0', '60.0', 'Thin', 'persistent', 'PL-DS-01', '540.0', '248.3', 2, '590.0', '241.7', '348.3', '/ 18.2/50GB; /data 223.5/540GB', 'xfs', 0],
+    ['vcenter-eu-central-01', 'pl-app-032', '켜짐', 'PL-PROD', 'pl-esx-05', 'PROD/app', 8, 32, '', '10.48.12.32', 2, '600.0', '60.0', 'Thin', 'persistent', 'PL-DS-01', '540.0', '256.0', 2, '590.0', '250.1', '339.9', '/ 17.9/50GB; /data 232.2/540GB', 'xfs', 0],
+    ['vcenter-eu-central-01', 'pl-app-win01', '켜짐', 'PL-PROD', 'pl-esx-04', 'PROD/app', 16, 64, '', '10.48.12.40', 2, '200.0', '100.0', 'Thick', 'persistent', 'PL-DS-02', '100.0', '200.0', 2, '200.0', '120.6', '79.4', 'C:\\ 61.3/100GB; D:\\ 59.3/100GB', 'NTFS', 1],
+    ['vcenter-eu-central-01', 'pl-ai-train-01', '켜짐', 'PL-GPU', 'pl-gpu-01', 'PROD/gpu', 32, 256, 'vGPU x2 (nvidia_h100xm-80c)', '10.48.20.11', 2, '2,100.0', '100.0', 'Thin', 'persistent', 'PL-DS-NVME', '2,000.0', '702.5', 2, '1,000.0', '640.2', '359.8', '/ 40.2/100GB; /scratch 600.0/900GB', 'ext4', 0],
+    ['vcenter-eu-central-01', 'pl-ai-infer-02', '켜짐', 'PL-GPU', 'pl-gpu-02', 'PROD/gpu', 32, 256, 'Passthrough x1', '10.48.20.12', M, M, M, M, M, M, M, '311.0', M, M, M, M, M, M, 0],
+    ['vcenter-eu-central-01', 'pl-db-009', '켜짐', 'PL-PROD', 'pl-esx-07', 'PROD/db', 16, 128, '', '10.48.14.9', 3, '2,100.0', '100.0', 'Thick', 'independent_persistent', 'PL-DS-03', '1,000.0', '2,100.0', 3, '2,080.0', '1,490.3', '589.7', '/ 22.0/80GB; /pgdata 1,010.1/1,000GB; /pgwal 458.2/1,000GB', 'xfs', 1],
+    ['vcenter-eu-central-01', 'pl-old-test', '꺼짐', 'PL-DEV', 'pl-esx-02', 'DEV', 2, 4, '', '', 1, '40.0', '40.0', 'Thin', 'persistent', 'PL-DS-DEV', '', '12.4', M, M, M, M, M, M, 0],
+  ];
+  const band = []; let a = 0;
+  while (a < C.length) { let b = a; while (b + 1 < C.length && C[b + 1][0] === C[a][0]) b++; const g = G[C[a][0]];
+    band.push({ v: g[2], s: 'grid-column:span ' + (b - a + 1) + ';background:' + g[0] + ';color:' + g[1] + ';font-size:11px;font-weight:700;padding:5px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;' }); a = b + 1; }
+  const dcells = [];
+  R.forEach((r, n) => r.forEach((v, k) => {
+    let s = n % 2 ? 'background:#f6f8fb;' : '';
+    if (k === 1) s += 'font-weight:600;';
+    if (k === 2) s += v === '켜짐' ? 'color:#15803d;font-weight:700;' : 'color:#64748b;';
+    if (v === M) s += 'color:#94a3b8;font-style:italic;';
+    else if (typeof v === 'number' || /^[\d,]+\.\d$/.test(String(v))) s += 'text-align:right;';
+    dcells.push({ v: v === '' ? ' ' : String(v), s });
+  }));
+  return { tabs, kpis, tree, band, dhead: C.map((c) => ({ v: c[1] })), dcells, dataTpl: C.map((c) => c[2] + 'px').join(' '),
+    isSum: i === 0, isTree: i === 1, isData: i === 2, isGuide: i === 3 };
+}
+}
+</script>
+</body>
+</html>

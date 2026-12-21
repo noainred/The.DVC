@@ -20,6 +20,8 @@ const DAY = 24 * H;
 const T0 = Math.floor(Date.now() / H) * H;   // 정시 경계로 고정(규칙)
 const CURSOR = path.join(TMP, 'vcenter-logs-cursor.json');
 const P = await import('../src/logs/poller.js');
+// v3.80 3차: 커서 파일은 대기열 원자 쓰기(스레드 풀) — 파일을 읽거나 손대기 전에 줄이 빌 때까지 기다린다(디스크에 실제로 닿은 본문을 본다).
+const { queuedIdle } = await import('../src/util/queuedWrite.js');
 const { saveLogSettings } = await import('../src/logs/settings.js');
 const { getLogsDb, resetLogsDb } = await import('../src/logs/db.js');
 
@@ -152,6 +154,7 @@ test('A2-01 — 실행 중 저장 경로 변경: 새 DB 가 첫 7일을 채우�
     assert.equal(path.dirname(db2.path), newDir);
     assert.ok(state.begins.at(-1) <= now - 6 * DAY, `새 DB 는 최근 7일부터 읽는다(예전: 옛 DB 의 커서 ${new Date(state.begins.at(-1)).toISOString()})`);
     assert.equal(await countOf('mv'), 144, '새 DB 에 6일치 전부(예전: 1건)');
+    await queuedIdle();
     const cur = JSON.parse(fs.readFileSync(CURSOR, 'utf8'));
     assert.equal(cur.db.path, db2.path, '커서 파일은 새 DB 키로 저장');
     // 재시작 흉내 — 파일을 다시 읽어도 새 DB 의 커서다(같은 DB 라 무시되지 않는다)

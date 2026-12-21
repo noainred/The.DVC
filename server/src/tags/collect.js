@@ -2,6 +2,7 @@
 // 캐시는 인메모리다(재시작 뒤 첫 주기에 다시 읽는다). 실패는 격리한다(인벤토리 수집은 성공) — 실패하면 직전 값을 유지하고
 // 오류를 싣는다(조용히 비우지 않는다). 태그는 REST 세션을 따로 연다 — 그 로그인 거부는 '태그 오류' 로만 남기고
 // 주기 정지(authGuard)로 올리지 않는다(같은 계정의 SOAP 로그인이 방금 성공했다 — 401 이면 vAPI 권한·SSO 문제다).
+import { mergeWorkerRows } from '../collectWorker/sideRows.js';   // 수집 작업자가 수집한 vCenter 의 상태 줄(포탈 자신의 줄이 없을 때만 붙는다)
 import { config } from '../config.js';
 import { VCenterClient } from '../vcenter/restClient.js';
 import { poolSettled } from '../util/pool.js';
@@ -12,9 +13,15 @@ export const TAG_BUDGET_MS = 45_000;
 const ASSOC_CHUNK = 100;
 
 export function getTagInv(vcId) { return _byVc.get(vcId) || null; }
+/** 태그를 읽을 때 있던 VM moref 목록(상한 · 형식은 sanitizeTagInv 와 같다). */
+export const TAG_VMS_MAX = 50_000;
+export function tagVmsOf(vmRefs) {
+  return (Array.isArray(vmRefs) ? vmRefs : []).filter((r) => typeof r === 'string' && r && r.length <= 64).slice(0, TAG_VMS_MAX);
+}
 export function tagInvStatus() {
   const out = [];
   for (const [vcId, t] of _byVc) out.push({ vcenterId: vcId, at: t.at, tagsAt: t.tagsAt, customAt: t.customAt, tagsError: t.tagsError, customError: t.customError, tags: t.tags ? t.tags.length : null, retryAt: t.retryAt ?? null, tagsKeptPrev: !!t.tagsKeptPrev });
+  mergeWorkerRows('tags', out);
   return { vcenters: out.slice(0, 64), omitted: Math.max(0, out.length - 64) };
 }
 /** v2.720(감사 S1-01): 그 vCenter 의 캐시를 통째로 버린다 — 삭제됐거나 접속처가 바뀌었다(hostcfg/cache.js syncVcConfigCaches). */
@@ -121,6 +128,11 @@ export async function refreshTagInv(c, vc, vmRefs, { now = Date.now(), signal = 
     } else {
       next.categories = t.categories; next.tags = t.tags; next.vmTags = t.vmTags; next.hostTags = t.hostTags;
       next.tagsAt = now; next.truncated.tags = t.cut + t.dropped; next.partialTags = !!t.partial;
+      // 서비스 인벤토리 8차 보강 D9: 이 태그 연결을 읽을 때 있던 VM(moref) — 목록에 없는 VM(그 뒤에 생김)의 빈 태그는 '태그 없음' 이 아니라 모름이다.
+      //   vmTags 는 태그가 붙은 VM 만 싣는다. 시각 비교(처음 본 시각)는 요청 빈도 · 키 전환 · 끄고 켜기에 흔들려 쓰지 않는다(반증 1).
+      next.tagVms = tagVmsOf(vmRefs);
+      // 반증 2회차 3: 상한에서 잘렸으면 목록에 없는 VM 을 '그 뒤에 생김' 으로 단정하지 않게 표시한다(tagVmKnown → null)
+      if (Array.isArray(vmRefs) && vmRefs.length > next.tagVms.length && next.tagVms.length >= TAG_VMS_MAX) next.tagVmsTruncated = true; else delete next.tagVmsTruncated;
     }
   } catch (err) {
     if (err?.status === 404) { next.tagsUnsupported = true; next.tagsError = 'vAPI 태그 경로가 없습니다(vSphere 7.0 U2 미만으로 추정)'; }

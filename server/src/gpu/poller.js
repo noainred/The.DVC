@@ -12,8 +12,10 @@ import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜
 import { store } from '../store.js';
 import { loadGpuGuestSettings, resolveVmCreds, resolveVmIp, resolveCollectMethod } from './settings.js';
 import { setGuestGpu, pruneGuestGpu, guestGpuCounts } from './store.js';
-import { collectVmGpu, VimSoapClient } from './guestops.js';
-import { collectVmGpuSsh, guestIps, gpuAuthGuard, gpuStopView, isGpuAuthError, pinnedIpCheck } from './sshCollect.js';
+import { collectVmGpu, VimSoapClient, validateGuestCreds, guestManagerRefs, guestLogonAccepted } from './guestops.js';
+import { collectVmGpuSsh, guestIps, gpuAuthGuard, gpuStopView, isGpuAuthError, pinnedIpCheck, guestAccountStopDev, gpuSshStopDev } from './sshCollect.js';
+// 13회차(사용자 결정 1 '심층 검색 · GPU 게스트 수집도 계정 장부에'): 같은 게스트 계정으로 로그온하는 도구라 포탈 전체 장부 · 정지 기록 · 대상 준비를 같이 쓴다
+import { createAcctRun, planAccounts, makeVcRelogin, isSystemVm, guestCredsOf, shuffleTargets, vmStopOf, COOL_MIN } from '../ossec/acctGate.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { isStopped } from '../security/emergencyStop.js';
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스(util/pool.js) — 손으로 쓴 사본 제거
@@ -56,6 +58,20 @@ let lastRun = null;
 let lastDiag = null; // { at, mode, vcenters:[{vcId, stage, counts, results, error}] }
 let running = false;
 const learnedMethod = new Map(); // vmId -> 'ssh'|'guestops' : auto 모드에서 직전에 성공한 수집 방식(다음 주기 우선)
+/** 13회차: 이 VM 에 쓸 게스트 계정 — 세 도구 공용 규칙(acctGate guestCredsOf: Windows VM 에 Linux 공용 계정을 쓰지 않는다 · 없으면 null). */
+const gpuCredsOf = (s, vcId, v) => { const isWindows = /windows/i.test(v?.guestOS || ''); return guestCredsOf(resolveVmCreds(s, vcId, v.id, isWindows), isWindows); };
+/** 14회차 R14-M1 ②: SSH 폴백 전용 기록(ssh|)이 있어 SSH 로 넘어가지 않은 VM 의 사유(진단 결과 행). */
+export const SSH_HELD_TEXT = '이 VM 에서 게스트 작업은 계정을 받아들였는데 SSH 가 그 계정을 거부한 기록이 있어 SSH 로 넘어가지 않았습니다(sshd 의 허용 계정 · PAM 설정 확인 — 계정 · 비밀번호를 고치면 자동 재개)';
+/** 13회차: 계정 판정의 시계(식힘 30분 · 다시 시도 시각) — 시험이 '30분 뒤' 를 만든다. */
+let acctClock = () => Date.now();
+/** 시험 전용. */
+export function _setGpuAcctClockForTest(fn = null) { acctClock = typeof fn === 'function' ? fn : () => Date.now(); }
+/** 13회차: vCenter 안 대상 차례를 섞는 난수(acctGate shuffleTargets) — 시험이 차례를 고정한다. */
+let targetRandom = Math.random;
+/** 시험 전용. */
+export function _setGpuTargetRandomForTest(fn = null) { targetRandom = typeof fn === 'function' ? fn : Math.random; }
+/** 계정 단위 식힘(디스크)을 볼 vCenter id — 등록부 전체(못 읽으면 빈 목록 — 메모리 장부 · 그 vCenter 기록은 그대로 본다). */
+const registryIds = () => { try { return (loadVcenterConfig().vcenters || []).map((x) => x?.id).filter((x) => typeof x === 'string'); } catch { return []; } };
 
 // 간단한 동시성 제한 실행기.
 
@@ -157,7 +173,9 @@ async function pollLive(snap, vc, s) {
   const method = s.collectMethod || 'auto';
   const onTools = gpuVms.filter((v) => v.powerState === 'POWERED_ON'
     && (v.toolsStatus === 'RUNNING' || (method !== 'guestops' && guestIps(v).length > 0)));
-  const cands = onTools.filter((v) => resolveVmCreds(s, vc.id, v.id, /windows/i.test(v.guestOS || ''))).slice(0, s.maxVmsPerVcenter || 1000);
+  // 13회차(사용자 결정 1 — 대상 준비 공용): vSphere 시스템 VM(vCLS)은 빼고 · Windows VM 에 Linux 공용 계정을 쓰지 않는다(그 계정으로 Windows 에 로그온하면 실패 로그온만 쌓인다 —
+  //   예전에는 Windows 공용 계정이 없으면 Linux 공용 계정으로 넘어가 시도했다) · vCenter 안 차례를 회차마다 섞는다(OS 보안 점검 · OS 판별 · 게스트 조사와 같은 acctGate 규칙)
+  const cands = shuffleTargets(onTools.filter((v) => !isSystemVm(v) && gpuCredsOf(s, vc.id, v)).slice(0, s.maxVmsPerVcenter || 1000), targetRandom);
   const counts = { gpuHosts: hostNames.size, vmsOnHost: onHost.length, gpuVms: gpuVms.length, onTools: onTools.length, candidates: cands.length };
   console.log(`[gpu-guest] ${vc.id} 선별: GPU호스트=${counts.gpuHosts} · 호스트위VM=${counts.vmsOnHost} · GPU할당VM=${counts.gpuVms} · On+Tools=${counts.onTools} · 계정있음(수집대상)=${counts.candidates}`);
   const diag = { vcId: vc.id, at: Date.now(), stage: '선별', counts, results: [], error: null };
@@ -193,11 +211,58 @@ async function pollLive(snap, vc, s) {
   console.log(`[gpu-guest] ${vc.id} vCenter 로그인 OK → ${cands.length}개 VM 수집 시작(동시 ${s.concurrency}, 타임아웃 ${Math.round((s.timeoutMs || 20000) / 1000)}s)`);
   const vms = [];
   const byHost = new Map();
+  /*
+   * 13회차(사용자 결정 1): 계정 판정은 OS 보안 점검 · OS 판별 · 게스트 조사 · 심층 검색(14회차부터 게스트 테스트 · 게스트 계정 추가도)과 같은 **포탈 전체 장부**(acctGate createAcctRun — 이 vCenter 의 이번 폴이 주기 실행 하나 ·
+   *   끝나면 close). 예전에는 VM 단위 정지만 있어 틀린 공용 계정이면 GPU VM 마다 1번씩 거부가 쌓였고(계정 단위 상한 없음) 다른 도구가 낸 계정 끊김도 보지 않았다.
+   *   이제: 어디서도 통하지 않는 계정은 포탈 전체 4 에서 끊김 · 끊긴 뒤 식힘(30분) 안 · 굳은 끊김이 이어지는 동안 그 계정의 VM 은 건너뜀 · 그 vCenter 만 멈춤 ·
+   *   soft 기록은 30분 뒤 한 번 다시 · 통했던 VM 으로 확인 · 계정 단위 기록(세 도구가 본다). 건너뛴 VM 은 진단 결과에 사유와 함께(조용히 빼지 않는다).
+   *   SSH 로 수집해도 같은 게스트 계정 로그온이라 같은 장부에 센다. 게스트가 계정을 받아들였으면(결과가 왔거나 수락 뒤 오류) 통함이다.
+   *   14회차(반증 R14-M1 · M2): SSH 의 거부는 **비밀번호가 실제로 서버에 닿아 거부됐을 때만**(sshd 가 비밀번호 로그인을 받지 않으면 그 VM 의 SSH 수집 실패 — 계정 거부가 아니다) ·
+   *   SSH 비밀번호는 로그인 한 번에 한 번만(sshCollect.js singlePasswordAttempt) · 공용 VM 단위 기록은 어느 방식도 받아들이지 않았을 때만.
+   */
+  const managers = new Map();
+  const acct = createAcctRun({
+    concurrency: s.concurrency, guard: gpuAuthGuard, stopDev: guestAccountStopDev, now: () => acctClock(),
+    validate: (sc, m, cr, o) => validateGuestCreds(sc, m, cr, o),
+    sessionOf: (id) => (id === vc.id ? c : null), managersOf: (id) => managers.get(id) || null,
+    relogin: makeVcRelogin({ loadVcenterConfig, newClient: (x) => new VimSoapClient(x), vcAuthGuard, isVcAuthError, skipReason: directCollectSkipReason, managersOf: (id) => managers.get(id) || null }),
+    planned: planAccounts(cands.map((v) => ({ vcenterId: vc.id, v })), (t) => gpuCredsOf(s, vc.id, t.v)),
+    regIds: registryIds(),
+    hooks: {
+      onCut: (kind, id, k, o = {}) => { if (o.own !== false) (diag.acctCut = diag.acctCut || []).push({ vcenterId: id, kind }); console.warn(`[gpu-guest] ${String(id).slice(0, 60)}: 같은 게스트 계정 거부가 이어져 그 계정을 끊었습니다(${kind}${o.own === false ? ' — 같은 계정을 쓰는 다른 실행의 거부' : ''}) — 계정 단위 정지 기록(포탈 전체 장부)`); },
+      onVcStop: (id, k, o = {}) => { if (o.own !== false) diag.vcAcctStopped = true; console.warn(`[gpu-guest] ${String(id).slice(0, 60)}: 그 vCenter 에서 게스트 계정 거부(서로 다른 VM)가 이어져 그 vCenter 만 멈춥니다`); },
+    },
+  });
+  /** 계정 판정으로 건너뛴 VM — 진단 결과에 사유 한 줄(diag.acctSkippedVms 로 센다). */
+  const acctSkip = (v, isWindows, creds, text, { unread = false } = {}) => {
+    if (unread) diag.acctUnread = (diag.acctUnread || 0) + 1;   // 14회차 R14-L7: 못 읽음은 따로 센다(계정 판정의 건너뜀 수에 넣지 않음 — 화면 글이 둘을 따로 말한다)
+    else diag.acctSkippedVms = (diag.acctSkippedVms || 0) + 1;
+    if (diag.results.length < 200) diag.results.push({ vm: v.name, host: v.host, vcenterId: vc.id, os: isWindows ? 'Windows' : 'Linux', account: `${creds.username}(${creds.source})`, ok: false, acctSkipped: true, error: text });
+  };
   try {
+    managers.set(vc.id, await guestManagerRefs(c));
     await poolSettled(cands, s.concurrency, async (v) => {
       const isWindows = /windows/i.test(v.guestOS || '');
-      const creds = resolveVmCreds(s, vc.id, v.id, isWindows);
+      const creds = gpuCredsOf(s, vc.id, v);
       if (!creds) return;
+      acct.periodic(vc.id, creds);   // 다시 시도하는 vCenter 면 첫 통함까지 한 번에 하나(줄)
+      const g = acct.gateOf(creds);
+      const release = await acct.acquire(g, vc.id);
+      try {
+      const pv = acct.periodic(vc.id, creds);
+      if (pv.skip) {
+        if (pv.unread) { diag.acctUnread = (diag.acctUnread || 0) + 1; return; }   // 정지 기록 파일을 못 읽음 — 인증 실패가 아니다(VM 단위 탐침이 판정)
+        acctSkip(v, isWindows, creds, pv.kind === 'account' ? '같은 게스트 계정이 계정 단위로 멈춰(확인해도 거부 · 어디서도 통하지 않음) 주기 수집을 건너뜁니다 — 계정을 고치면 자동 재개합니다'
+          : `같은 게스트 계정이 이 vCenter 에서 멈춰 주기 수집을 건너뜁니다${pv.spent ? '(다시 시도해도 거부 — 계정을 고친 뒤 확인하세요)' : `(멈춘 지 ${COOL_MIN}분 뒤 한 번 다시 시도합니다)`}`);
+        return;
+      }
+      const bw = acct.blockedWhy(g, vc.id, creds);
+      if (bw) {
+        acctSkip(v, isWindows, creds, bw.why === 'vc-stopped' || bw.why === 'vc-cool' ? `같은 게스트 계정이 이 vCenter 의 서로 다른 VM 에서 거부돼 그 vCenter 만 멈췄습니다 — 이번 수집을 건너뜁니다(멈춘 지 ${COOL_MIN}분이 지나면 다시)`
+          : bw.why === 'acct-cool' ? `같은 게스트 계정이 앞서 거부돼 멈춘 지 ${COOL_MIN}분이 안 되어 이번 수집을 건너뜁니다(같은 계정을 쓰는 다른 실행 · 도구가 멈췄을 수 있습니다)`
+            : '같은 게스트 계정의 거부가 이어져 그 계정을 멈췄습니다 — 계정을 고치면 자동 재개합니다');
+        return;
+      }
       const moref = morefOf(v.id, vc.id);
       const dlHosts = dlByHost.get(v.host) || [];
       // Windows는 기본적으로 OpenSSH 서버가 없어 SSH 단독('ssh')이면 수집이 실패한다. Windows VM은
@@ -208,8 +273,12 @@ async function pollLive(snap, vc, s) {
       //   전용이다 — 수동 확인은 설정 화면의 '게스트 테스트'). 비밀번호를 고치면 credHash 가 바뀌어 자동 재개.
       const guestAuthId = `vm|${vc.id}|${v.id}`;
       const credDev = { id: guestAuthId, username: creds.username, password: creds.password };
-      const gStop = gpuAuthGuard.authStopFor(credDev);
-      if (gStop) {
+      // 14회차 R14-L7: VM 단위 정지는 공용 판정(acctGate vmStopOf — 세 도구와 같은 갈래). 정지 기록 파일을 못 읽는 동안의 정지는 인증 실패가 아니다 —
+      //   예전에는 그것을 '인증 실패로 주기 수집 정지(0회)' 로 말하고 authStoppedVms 에 셌다(진단 acctUnread 는 닿지 않는 줄이었다).
+      const vs = vmStopOf(gpuAuthGuard, credDev);
+      if (vs?.unread) { acctSkip(v, isWindows, creds, '정지 기록 파일을 읽지 못해 이번 수집을 건너뜁니다 — 인증 실패가 확인된 것이 아닙니다(다음 수집이 다시 봅니다)', { unread: true }); return; }
+      if (vs) {
+        const gStop = vs.rec;
         if (diag.results.length < 200) diag.results.push({ vm: v.name, host: v.host, vcenterId: vc.id, os: isWindows ? 'Windows' : 'Linux', account: `${creds.username}(${creds.source})`, ok: false, authStopped: gpuStopView(gStop), error: `인증 실패로 주기 수집 정지(${gStop.attempts}회) — 비밀번호를 고치면 자동 재개합니다` });
         diag.authStoppedVms = (diag.authStoppedVms || 0) + 1;
         return;
@@ -225,22 +294,37 @@ async function pollLive(snap, vc, s) {
         diag.pinRejected = (diag.pinRejected || 0) + 1;
         console.warn(`[gpu-guest]   ${v.name}: 고정 IP 가 이 VM 의 알려진 IP(${pin.known.join(', ') || '없음'})가 아니라 쓰지 않습니다(저장 자격증명 보호)`);
       }
-      const viaSsh = () => collectVmGpuSsh(v, creds, { timeoutMs: s.timeoutMs, port: s.sshPort, preferIp: pin.ip });
-      const viaGuestops = () => collectVmGpu(c, moref, creds, { isWindows, timeoutMs: s.timeoutMs, dlHosts });
+      // 13회차: 게스트가 계정을 받아들였나(결과가 왔거나 수락 뒤 오류 — 장부의 '통함') — 방식마다 본다.
+      // 14회차: 방식을 나눠 든다 — R14-L2 확인 후보(ValidateCredentialsInGuest — VMware Tools 로 묻는다)는 게스트 작업으로 받아들인 VM 만(SSH 로만 되는 VM 은 확인이 판정 못 함으로 기운다).
+      //   ⚠ SSH 는 결과가 왔을 때만 받아들임으로 센다(R14-L3 'SSH 로그인 뒤 결과 없음' 은 그대로 — 그것까지 통함으로 세면 auto 의 SSH 먼저 차례에서 SSH 가 받아들이고
+      //   게스트 작업이 거부하는 대상이 생겨 공용 VM 기록 규칙(②)이 다시 갈린다 — 남긴 것).
+      let gAcc = false; let sAcc = false;
+      const took = (via) => { if (via === 'ssh') sAcc = true; else gAcc = true; };
+      const accepted = (via) => (x) => { if (x) took(via); return x; };
+      const failed = (via) => (e) => { if (via !== 'ssh' && guestLogonAccepted(e)) took(via); return null; };
+      const sshDev = gpuSshStopDev(vc.id, v.id, creds);
+      const viaSsh = () => collectVmGpuSsh(v, creds, { timeoutMs: s.timeoutMs, port: s.sshPort, preferIp: pin.ip }).then(accepted('ssh'));
+      const viaGuestops = () => collectVmGpu(c, moref, creds, { isWindows, timeoutMs: s.timeoutMs, dlHosts }).then(accepted('guestops'));
+      const gen0 = acct.begin(g, vc.id, creds);   // 이 대상을 시작할 때의 거부 세대 · 안에 있는 대상 +1(end 는 아래 finally)
+      try {
       let r = null, usedMethod = method;
+      let sshAuthFail = false;   // 이번 거부가 SSH 의 계정 거부인가(14회차 ② — 게스트 작업이 받아들인 뒤면 SSH 폴백 전용 기록)
       if (method === 'ssh') {
-        r = await viaSsh().catch((e) => { err = e.message; if (isGpuAuthError(e)) authFail = e; return null; });
+        r = await viaSsh().catch((e) => { err = e.message; if (isGpuAuthError(e)) { authFail = e; sshAuthFail = true; } return failed('ssh')(e); });
       } else if (method === 'auto') {
         // 직전 성공 방식을 먼저(학습). 처음엔 게스트작업 → 실패하면 SSH 폴백. 추가 설정 없이 자동 수집.
         // Windows는 SSH 폴백이 대개 무의미(무sshd)하므로 항상 게스트작업 우선(학습된 ssh 무시).
-        const order = (!isWindows && learnedMethod.get(v.id) === 'ssh') ? ['ssh', 'guestops'] : ['guestops', 'ssh'];
+        // 14회차 R14-M1 ②: 이 VM 에서 게스트 작업은 계정을 받아들였는데 SSH 만 거부한 기록(ssh| — 이 계정 · 비밀번호)이 있으면 SSH 로 넘어가지 않는다(폴마다 SSH 실패 로그온이 쌓이지 않게).
+        //   정지 기록 파일을 못 읽는 동안은 넘어가지 않는 쪽(못 읽음은 막음 — 보기만 · 탐침을 주지 않는다).
+        const sshHeld = !!vmStopOf(gpuAuthGuard, sshDev, { grant: false });
+        const order = ((!isWindows && learnedMethod.get(v.id) === 'ssh') ? ['ssh', 'guestops'] : ['guestops', 'ssh']).filter((m) => !(sshHeld && m === 'ssh'));
         // v2.583: 시도마다 사유를 따로 모은다. 예전에는 err 하나를 덮어써 **마지막 시도(대개 SSH 폴백)의
         // 사유만** 남았다 — Windows VM 은 sshd 가 없어 항상 'SSH 타임아웃' 이 찍히고, 정작 실패한
         // 게스트 작업(VMware Tools)의 원인이 로그·진단 어디에도 남지 않았다(중앙 저널 판독에서 확인).
         const tried = [];
         for (const m of order) {
           let mErr = '';
-          r = await (m === 'ssh' ? viaSsh() : viaGuestops()).catch((e) => { mErr = e.message; if (isGpuAuthError(e)) authFail = e; return null; });
+          r = await (m === 'ssh' ? viaSsh() : viaGuestops()).catch((e) => { mErr = e.message; if (isGpuAuthError(e)) { authFail = e; sshAuthFail = m === 'ssh'; } return failed(m)(e); });
           if (!(r && r.utilPct != null)) tried.push(`${m === 'ssh' ? 'SSH' : '게스트작업'}: ${mErr || 'nvidia-smi 결과 없음'}`);
           if (r && r.utilPct != null) {
             // 삭제된 VM의 키가 무한 누적되지 않도록 상한 — 넘으면 비우고 다시 학습(무해).
@@ -251,23 +335,36 @@ async function pollLive(snap, vc, s) {
           //   결과가 같고, 폴백하면 실패 로그인이 주기마다 두 배가 된다(공용 계정이면 VM 50대 법인에서 1분에 100회).
           if (authFail) break;
         }
+        if (!(r && r.utilPct != null) && sshHeld) tried.push(`SSH: ${SSH_HELD_TEXT}`);
         if (!(r && r.utilPct != null) && tried.length) err = tried.join(' / ');
       } else {
-        r = await viaGuestops().catch((e) => { err = e.message; if (isGpuAuthError(e)) authFail = e; return null; });
+        r = await viaGuestops().catch((e) => { err = e.message; if (isGpuAuthError(e)) authFail = e; return failed('guestops')(e); });
       }
       if (!(r && r.utilPct != null) && err) console.warn(`[gpu-guest]   ✗ ${v.name}: ${err}`);
+      const logonOk = gAcc || sAcc;
       // v2.590: 자격증명 거부 → 이 VM 의 주기 수집을 멈춘다(조용히 멈추지 않는다 — 진단 결과에 `authStopped`).
+      // 14회차 R14-M1 ②(반증 §B — 재현): 공용 VM 단위 기록(vm| — 다섯 도구가 읽는다)은 **같은 대상에서 어느 방식도 계정을 받아들이지 않았을 때만**.
+      //   게스트 작업이 받아들인 뒤 SSH 만 거부했으면 계정은 맞다 — 예전에는 그 기록으로 OS 보안 점검 · OS 판별 · 게스트 조사의 주기가 그 VM 을 건너뛰었다.
+      //   그때는 SSH 폴백 전용 기록(ssh| — GPU 게스트 수집 · 게스트 테스트만 본다)만 남겨 다음 폴이 그 VM 에서 SSH 로 넘어가지 않게 한다.
       let authRec = null;
-      if (authFail && !(r && r.utilPct != null)) {
+      if (authFail && !logonOk) {
         authRec = gpuAuthGuard.markAuthStopped(guestAuthId, credDev, err || authFail.message);
         diag.authStoppedVms = (diag.authStoppedVms || 0) + 1;
         console.warn(`[gpu-guest]   ${v.name}: 인증 실패로 주기 수집 정지(${authRec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
-      } else if (r && r.utilPct != null) {
+      } else if (authFail && sshAuthFail) {
+        const rec = gpuAuthGuard.markAuthStopped(sshDev.id, sshDev, authFail.message);
+        console.warn(`[gpu-guest]   ${v.name}: 게스트 작업은 계정을 받아들였는데 SSH 가 거부해 이 VM 은 SSH 로 넘어가지 않습니다(${rec.attempts}회) — 계정 · 비밀번호를 고치면 자동 재개합니다`);
+      } else if (logonOk) {
         gpuAuthGuard.clearAuthStop(guestAuthId);
       }
+      if (sAcc) gpuAuthGuard.clearAuthStop(sshDev.id);   // SSH 로 통했다(기록이 없으면 쓰지 않는다)
+      // 13회차: 포탈 전체 장부 — 받아들였으면 통함(근거 · 깨끗한 통함은 세대 규칙대로) · 아니고 계정 거부면 거부(서로 다른 VM 셈 · 문 · 확인 · 끊김)
+      //   14회차 R14-L2: 확인 후보는 게스트 작업으로 받아들인 VM 만 — SSH 로만 통한 VM 은 통함(근거 없음 지우기 · 문)에는 쓰되 후보에는 넣지 않는다
+      if (logonOk) acct.succeed(g, vc.id, gen0, creds, gAcc ? { vcId: vc.id, moref, creds, vmId: v.id } : null);
+      else if (authFail) await acct.reject(g, vc.id, err || authFail.message, v.id);
       // 진단에 시도한 OS/계정·실제 사용 방식도 남긴다(인증 실패 시 식별 — 비번 제외).
       const osLabel = isWindows ? 'Windows' : 'Linux';
-      const acct = `${creds.username}(${creds.source})·${usedMethod}`;
+      const acctLabel = `${creds.username}(${creds.source})·${usedMethod}`;
       if (r && r.utilPct != null) {
         console.log(`[gpu-guest]   ✓ ${v.name}: util=${r.utilNA ? 'N/A(MIG)' : `${r.utilPct}%`} mem=${r.memUsedPct ?? '-'}% temp=${r.tempC ?? '-'}C gpus=${r.count}${r.gpuErrors > 0 ? ` · 응답 없음 ${r.gpuErrors}장` : ''}`);
         // v2.593(감사 DATA-02): MIG 모드로 GPU 단위 사용률이 없으면(utilNA) 파서가 0 을 채운다 — 그 0 을 그대로 저장하면
@@ -278,12 +375,16 @@ async function pollLive(snap, vc, s) {
         const gpuErrors = Number.isFinite(r.gpuErrors) && r.gpuErrors > 0 ? Math.floor(r.gpuErrors) : 0;
         vms.push({ vmId: v.id, host: v.host, vcenterId: vc.id, utilPct: r.utilNA ? null : r.utilPct, utilNA: !!r.utilNA, memUsedPct: r.memUsedPct, memUsedMB: r.memUsedMB ?? null, memTotalMB: r.memTotalMB ?? null, tempC: r.tempC ?? null, gpus: r.count, gpuErrors });
         if (!r.utilNA) { const arr = byHost.get(v.host) || []; arr.push(r.utilPct); byHost.set(v.host, arr); }
-        if (diag.results.length < 200) diag.results.push({ vm: v.name, host: v.host, vcenterId: vc.id, os: osLabel, account: acct, ok: true, util: r.utilNA ? null : r.utilPct, utilNA: !!r.utilNA, mem: r.memUsedPct ?? null, temp: r.tempC ?? null, gpus: r.count, gpuErrors });
+        if (diag.results.length < 200) diag.results.push({ vm: v.name, host: v.host, vcenterId: vc.id, os: osLabel, account: acctLabel, ok: true, util: r.utilNA ? null : r.utilPct, utilNA: !!r.utilNA, mem: r.memUsedPct ?? null, temp: r.tempC ?? null, gpus: r.count, gpuErrors });
       } else if (diag.results.length < 200) {
-        diag.results.push({ vm: v.name, host: v.host, vcenterId: vc.id, os: osLabel, account: acct, ok: false, error: err || 'nvidia-smi 결과 없음(stdout 비어있음)', ...(authRec ? { authStopped: gpuStopView(authRec) } : {}) });
+        diag.results.push({ vm: v.name, host: v.host, vcenterId: vc.id, os: osLabel, account: acctLabel, ok: false, error: err || 'nvidia-smi 결과 없음(stdout 비어있음)', ...(authRec ? { authStopped: gpuStopView(authRec) } : {}) });
       }
+      } finally {
+        try { await acct.end(g, vc.id); } catch (e2) { console.warn('[gpu-guest] 계정 상태 끝 처리 실패:', e2?.message || e2); }
+      }
+      } finally { release(); }
     });
-  } finally { await c.logout().catch(() => {}); }
+  } finally { acct.close(); await c.logout().catch(() => {}); }
   // 호스트 사용률 = 그 호스트 GPU VM들의 최댓값(대표).
   const hosts = [];
   for (const h of snap.hosts || []) {
@@ -350,6 +451,8 @@ async function pollOnce() {
     pruneGuestGpu(s.pollIntervalMs * 3 + 30_000, { localOnly: true });
     // v2.590: 인증 실패로 주기 수집이 멈춘 VM·vCenter 수를 함께 싣는다(설정 화면이 '멈췄다' 를 말한다).
     const authStoppedVms = diags.reduce((a, d) => a + (d.authStoppedVms || 0), 0);
+    // 13회차(사용자 결정 1): 포탈 전체 장부(같은 계정의 끊김 · 그 vCenter 멈춤 · 식힘 · 계정 기록)로 건너뛴 VM 수 — 0 이면 싣지 않는다(예전 상태 모양 그대로)
+    const acctSkippedVms = diags.reduce((a, d) => a + (d.acctSkippedVms || 0), 0);
     const vcAuthStopped = diags.filter((d) => d.authStopped).map((d) => d.vcId);
     // v2.733(C4-01): 건너뛴 vCenter 는 개수·사유를 상태에 싣고, 콘솔에는 그 집합이 바뀔 때(또는 10분에 한 번)만 남긴다.
     //   담당 엣지 이름은 진단(전체 범위 전용 라우트)·콘솔에만 — 상태(lastRun)는 설정 화면이 범위 계정에도 주므로 싣지 않는다.
@@ -359,7 +462,7 @@ async function pollOnce() {
       const line = skippedVcenters.map((x) => `${x.vcId}(${x.why === 'site' ? `엣지 위임 → ${x.remoteAgent || '담당 엣지 미지정'}` : x.why === 'disabled' ? '비활성' : x.why === 'maintenance' ? '점검중' : x.why})`).join(', ');
       if (_skipLog('skipped', line)) console.log(`[gpu-guest] 직접 수집 대상이 아닌 vCenter ${skippedVcenters.length}곳은 로그인하지 않습니다: ${line}`);
     }
-    lastRun = { at: Date.now(), mode: mock ? 'mock' : 'live', vcenters: enabledIds.length, hosts: collectedHosts, vms: collectedVms, errors, overlay: guestGpuCounts(), authStoppedVms, ...(vcAuthStopped.length ? { vcAuthStopped } : {}), unreadVcenters, skippedVcenters: skippedVcenters.slice(0, 64).map(({ vcId, why }) => ({ vcId, why })), skippedCounts };
+    lastRun = { at: Date.now(), mode: mock ? 'mock' : 'live', vcenters: enabledIds.length, hosts: collectedHosts, vms: collectedVms, errors, overlay: guestGpuCounts(), authStoppedVms, ...(acctSkippedVms ? { acctSkippedVms } : {}), ...(vcAuthStopped.length ? { vcAuthStopped } : {}), unreadVcenters, skippedVcenters: skippedVcenters.slice(0, 64).map(({ vcId, why }) => ({ vcId, why })), skippedCounts };
     lastDiag = { at: Date.now(), mode: mock ? 'mock' : 'live', vcenters: diags };
   } finally { running = false; }
 }

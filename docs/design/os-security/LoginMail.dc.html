@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>낯선 로그인 알림 메일</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#eef1f5;color:#111827;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13.5px}
+a{color:#1d4ed8}a:hover{color:#1e3a8a}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.sm{font-size:12px;color:#4b5563}
+table{border-collapse:collapse;width:100%}
+td{padding:8px 10px;border:1px solid #d1d5db;vertical-align:top;font-size:13px}
+td.k{width:120px;background:#f3f4f6;font-weight:700;color:#374151}
+.v{display:inline-block;padding:1px 8px;border-radius:4px;font-size:12px;font-weight:800;background:#fee2e2;color:#991b1b}
+</style>
+</helmet>
+<div style="width:680px;height:980px;box-sizing:border-box;padding:24px;display:flex;flex-direction:column;gap:12px;background:#eef1f5">
+
+  <div style="background:#ffffff;border:1px solid #d1d5db;border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:4px">
+    <span class="sm">보낸 사람 VMware Portal 알림 · 받는 사람 미국 동부 담당, 보안 담당</span>
+    <span style="font-weight:800;font-size:15px">[낯선 로그인] vCenter 미국 동부 · administrator@vsphere.local · 198.51.100.61</span>
+    <span class="sm">2026-12-04 08:24 KST</span>
+  </div>
+
+  <div style="background:#ffffff;border:1px solid #d1d5db;border-radius:8px;padding:20px;display:flex;flex-direction:column;gap:14px;flex:1">
+
+    <div style="border-left:4px solid #991b1b;padding:2px 0 2px 12px;display:flex;flex-direction:column;gap:4px">
+      <span style="font-weight:800;font-size:16px">평소에 들어오지 않던 곳에서 로그인이 성공했습니다.</span>
+      <span>본인이 한 로그인인지 확인해 주세요. 아니라면 아래 ‘먼저 할 일’ 을 따라 주세요.</span>
+    </div>
+
+    <table>
+      <tbody>
+        <tr><td class="k">어디에</td><td><b>vCenter 미국 동부</b> (vCenter 로그인)</td></tr>
+        <tr><td class="k">계정</td><td class="mono">administrator@vsphere.local</td></tr>
+        <tr><td class="k">어디서</td><td><span class="mono">198.51.100.61</span> <span class="v">등록되지 않은 대역 · 공인 주소</span></td></tr>
+        <tr><td class="k">로그인 시각</td><td>2026-12-04 08:22 KST <span class="sm">(현지 12-03 18:22 EST)</span></td></tr>
+        <tr><td class="k">알린 시각</td><td>08:24 KST <span class="sm">— 로그인 2분 뒤(vCenter 이벤트를 가져오는 주기만큼 늦습니다)</span></td></tr>
+      </tbody>
+    </table>
+
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <span style="font-weight:800">왜 낯선가</span>
+      <span>이 계정은 지난 30일 동안 아래 2곳에서만 이 vCenter 에 들어왔습니다. 이번 주소는 어느 법인 대역에도 없습니다.</span>
+      <table>
+        <tbody>
+          <tr><td class="k">평소 출발지</td><td>한국 본사 관리망 <span class="sm">— 41회 · 마지막 12-03</span><br>미국 동부 관리망 <span class="sm">— 12회 · 마지막 11-28</span></td></tr>
+          <tr><td class="k">함께 본 것</td><td>바로 앞 1시간 동안 같은 주소의 로그인 실패 0회 <span class="sm">(암호를 이미 알고 들어온 것으로 보입니다)</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <span style="font-weight:800">먼저 할 일</span>
+      <span>1. 계정 주인에게 본인이 했는지 확인합니다.</span>
+      <span>2. 본인이 아니면 — 이 계정의 암호를 바꾸고, vCenter 에서 이 주소의 세션을 끊습니다.</span>
+      <span>3. 포탈에서 이 건을 ‘침해 흔적으로’ 보내 이후 한 일을 추적합니다.</span>
+      <span>4. 본인이 맞으면 — 포탈에서 ‘아는 곳으로 등록’ 하면(사유 필수) 다시 알리지 않습니다.</span>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:10px">
+      <a href="Logins.dc.html" style="display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:6px;background:#1d4ed8;color:#ffffff;font-weight:800;text-decoration:none">포탈에서 이 건 열기</a>
+    </div>
+
+    <div class="sm" style="margin-top:auto;padding-top:12px;border-top:1px solid #d1d5db;display:flex;flex-direction:column;gap:3px">
+      <span>이 메일은 포탈의 ‘낯선 로그인’ 알림입니다. 처리(등록 · 침해 흔적으로 보내기)는 메일이 아니라 포탈에 로그인해서 합니다.</span>
+      <span>받는 사람은 설정 › 메일 › 종류 ‘낯선 로그인’ 에서 바꿉니다. 같은 계정 · 같은 출발지는 한 번만 알립니다.</span>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":680,"height":980}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

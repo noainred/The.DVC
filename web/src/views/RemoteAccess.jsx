@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { openRemoteSession } from '../remote/sessions.js';
 import { fetchJson, postJson, delJson, usePolling, downloadFile } from '../api.js';
+import { requireChanged } from './changeResult.js';   // 112회차: delJson 은 409 · 400 을 던지지 않고 본문을 준다 — 거절(등록부 읽기 오류 · 사용 중)을 삭제 성공으로 읽지 않는다
 import { downloadFailText } from './downloadFailText.js';
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import { ProxyEditor, HealthDot } from './ProxySettings.jsx';
+import { MAPPING_STATUS_LABEL, MAPPING_TEARDOWN_TITLE } from './proxyDeployCmdText.js';
 import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
 
 const PROTOCOLS = [['ssh', 'SSH'], ['rdp', 'RDP']];
-const STATUS_BADGE = { active: 'green', manual: 'amber', pending: 'gray', error: 'red' };
+const STATUS_BADGE = { active: 'green', manual: 'amber', pending: 'gray', error: 'red', 'teardown-pending': 'amber' };
 
 /** 특수기능 → 원격 접속: 매핑 생성 + SSH/RDP 브라우저 접속. (중계서버 구성은 설정 → 중계 서버) */
 export default function RemoteAccess() {
@@ -44,12 +46,13 @@ export default function RemoteAccess() {
 
   const saveProxy = async (p) => {
     const r = await postJson('/remote/proxies', p).catch((e) => ({ ok: false, reason: e.message }));
-    if (r.ok) { setEditProxy(null); await load(); flash(true, '중계 서버를 저장했습니다.'); } else flash(false, r.reason);
+    if (r.ok) { setEditProxy(null); await load(); flash(true, '중계 서버를 저장했습니다.'); }
+    return r;   // 보안 잔여 11-27 M1 후속: 실패 사유는 편집 창(ProxyEditor)이 창 안에 보인다 — 화면 위 배너는 모달에 가렸다
   };
   const removeProxy = async (p) => {
     if (!window.confirm(`중계 서버 '${p.name}'을(를) 삭제할까요?`)) return;
     // v2.611 WEB2611-08: 삭제 실패를 삼키지 않는다(목록이 그대로 남은 이유를 말한다).
-    try { await delJson(`/remote/proxies/${p.id}`); } catch (e) { flash(false, `중계 서버 삭제 실패: ${e?.message || e}`); }
+    try { requireChanged(await delJson(`/remote/proxies/${p.id}`)); } catch (e) { flash(false, `중계 서버 삭제 실패: ${e?.message || e}`); }
     await load();
   };
 
@@ -65,7 +68,8 @@ export default function RemoteAccess() {
   };
   const remove = async (m) => {
     if (!window.confirm(`'${m.name}' 매핑을 삭제할까요? (HAProxy 설정에서도 제거)`)) return;
-    try { await delJson(`/remote/mappings/${m.id}`); } catch (e) { flash(false, `매핑 삭제 실패: ${e?.message || e}`); }
+    // 보안 잔여 11-27 M1: delJson 은 409(철거 보류)를 던지지 않고 본문을 준다 — 삭제 성공으로 읽지 않는다
+    try { requireChanged(await delJson(`/remote/mappings/${m.id}`)); } catch (e) { flash(false, `매핑 삭제 실패: ${e?.message || e}`); }
     await load();
   };
   const reapply = async (m) => {
@@ -157,7 +161,7 @@ export default function RemoteAccess() {
           <div className="flex between wrap" style={{ alignItems: 'center', marginBottom: 6 }}>
             <b style={{ fontSize: 14 }}>중계 서버(프록시) 목록</b>
             <button className="login-btn" style={{ flex: 'none', padding: '7px 14px' }}
-              onClick={() => setEditProxy({ name: '', proxyHost: '', publicPortBase: 20000, vcenterIds: [], dataplane: { enabled: false, url: '', basePath: '/v3', username: '', password: '' }, deploy: { enabled: false, host: '', port: 22, username: '', password: '', haproxyConfigPath: '/etc/haproxy/haproxy.cfg', reloadCmd: 'systemctl reload haproxy', validateCmd: 'haproxy -c -f {file}' }, guacd: { host: '', port: 4822 } })}>+ 중계 서버 추가</button>
+              onClick={() => setEditProxy({ name: '', proxyHost: '', publicPortBase: 20000, vcenterIds: [], dataplane: { enabled: false, url: '', basePath: '/v3', username: '', password: '' }, deploy: { enabled: false, host: '', port: 22, username: '', password: '', haproxyConfigPath: '/etc/haproxy/haproxy.cfg' }, guacd: { host: '', port: 4822 } })}>+ 중계 서버 추가</button>
           </div>
           <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>현재 설정된 중계 서버(HAProxy)입니다. 자세한 구성은 설정 → 중계 서버에서도 가능합니다.</div>
           <div className="table-wrap">
@@ -188,11 +192,12 @@ export default function RemoteAccess() {
       )}
 
       <div className="section-title" style={{ marginTop: 0 }}>접속 대상</div>
+      {data.registryReadError && <div className="error-box" style={{ marginBottom: 10 }}>{data.registryReadError}</div>}
       <div className="table-wrap">
         <STable minWidth={820} wrap={false}>
           <thead><tr><th>이름</th><th>프로토콜</th><th>대상</th><th>프록시</th><th>공개 포트</th><th>상태</th><th style={{ textAlign: 'right' }}>접속</th></tr></thead>
           <tbody>
-            {data.mappings.length === 0 && <tr><td colSpan={7} className="center muted" style={{ padding: 26 }}>등록된 대상이 없습니다.</td></tr>}
+            {data.mappings.length === 0 && <tr><td colSpan={7} className="center muted" style={{ padding: 26 }}>{data.registryReadError ? '설정 파일을 읽지 못해 목록을 알 수 없습니다.' : '등록된 대상이 없습니다.'}</td></tr>}
             {data.mappings.map((m) => (
               <tr key={m.id}>
                 <td><b>{m.name}</b>{m.vcenterId && <span className="muted" style={{ fontSize: 11 }}> · {m.vcenterId}</span>}
@@ -201,11 +206,11 @@ export default function RemoteAccess() {
                 </td>
                 <td><span className="badge blue">{m.protocol.toUpperCase()}</span></td>
                 <td>{m.targetHost}:{m.targetPort}</td>
-                <td className="muted" style={{ fontSize: 12 }}>{m.proxyName || '기본'}</td>
-                <td>{m.proxyHost ? `${m.proxyHost}:${m.publicPort}` : m.publicPort}</td>
-                <td><span className={`badge ${STATUS_BADGE[m.status] || 'gray'}`}>{m.status}</span></td>
+                <td className="muted" style={{ fontSize: 12 }}>{m.proxyGone ? '중계 서버 삭제됨' : (m.proxyName || '기본')}</td>
+                <td>{m.proxyGone ? '—' : (m.proxyHost ? `${m.proxyHost}:${m.publicPort}` : m.publicPort)}</td>
+                <td><span className={`badge ${STATUS_BADGE[m.status] || 'gray'}`} title={m.status === 'teardown-pending' ? MAPPING_TEARDOWN_TITLE : undefined}>{MAPPING_STATUS_LABEL[m.status] || m.status}</span></td>
                 <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  {m.protocol === 'ssh'
+                  {m.status === 'teardown-pending' ? <span className="muted" style={{ fontSize: 12 }} title={MAPPING_TEARDOWN_TITLE}>접속 불가(철거 대기)</span> : m.protocol === 'ssh'
                     ? <button className="login-btn" style={{ flex: 'none', padding: '6px 12px' }} onClick={() => openRemoteSession({ kind: 'ssh', mapping: m })}>SSH 터미널</button>
                     : (m.guacdConfigured
                         ? <><button className="login-btn" style={{ flex: 'none', padding: '6px 12px' }} onClick={() => openRemoteSession({ kind: 'rdp', mapping: m })}>웹 RDP</button>{' '}<button className="logout-btn" style={{ padding: '6px 10px' }} onClick={() => downloadRdp(m)}>.rdp</button></>

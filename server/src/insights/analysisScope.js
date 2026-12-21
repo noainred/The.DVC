@@ -16,7 +16,7 @@ export function serverInScope(server, scope = {}, assign = {}) {
   const datacenterId = String(scope.datacenterId || '').trim();
   const baremetal = scope.baremetal === true || String(scope.baremetal || '') === '1';
   const effVc = String(s.vcenterId || s.mappedVcenterId || '').trim(); // 명시 또는 서비스태그 매핑 vCenter
-  const dcOf = String(s.datacenterId || assign[effVc] || '');
+  const dcOf = String(s.datacenterId || (assign && Object.hasOwn(assign, effVc) ? assign[effVc] : '') || '');   // 자기 키만(24회차 R24S-2)
   if (vcenterId) { if (vcenterId === '__unmapped__' ? !!effVc : effVc !== vcenterId) return false; }
   if (datacenterId) { if (dcOf !== (datacenterId === '__unmapped__' ? '' : datacenterId)) return false; }
   if (baremetal && effVc) return false;

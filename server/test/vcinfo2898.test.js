@@ -4,13 +4,14 @@
  *  ② 수집: 읽기 전용 호출만 · 종류별 주기 · 실패하면 직전 값 유지 + 오류 · 권한 부족 vCenter 에 매 주기 묻지 않는다 · 작업 버퍼 24시간
  *  ③ 엣지 정제(sanitizeVcInfo) · 중앙 수신이 vcenter 객체에서 vcInfo 를 지우고 캐시에만 넣는다(/vcenters 로 권한 목록이 새지 않는다)
  *  ④ 라우트: 범위 밖 · 없는 vCenter 404 → 권한 목록은 관리자 판본만(403) → 작업 시작 사용자 · 알람 확인자는 관리자 판본만
- *  ⑤ 선형 시간(8배 크기 · 기준 24배 · 번갈아 5회 최솟값 — docs/rules/common.md)
+ *  ⑤ 선형 시간(8배 크기 · 기준 24배 · CPU 시간 · 일은 반복 · 셋 중 둘 — test/_cpuRatio.js · docs/rules/common.md)
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { cpuRatio } from './_cpuRatio.js';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vcinfo2898-'));
 process.env.CONFIG_DIR = DIR;
@@ -215,7 +216,9 @@ async function serve(user) {
 test('④ 라우트 — 범위 밖 · 없는 vCenter 404 · 권한 목록 관리자만 · 사용자 이름은 관리자 판본만 · 아직 읽지 않음은 따로 말한다', async () => {
   await seedSnapshot({ vcenters: [{ id: 'vcA', name: 'A', status: 'connected' }, { id: 'vcB', name: 'B', status: 'connected' }] });
   C._resetVcInfo();
-  await C.refreshVcInfo(fakeClient(), { id: 'vcA' }, { now: Date.now() });
+  // v2.915 정정: 예전 `now: Date.now()` 는 고정 날짜 작업 기록(TASK_INFO 2026-11-05)이 보관 기한(TASK_KEEP_MS 24시간)을 넘는 날부터
+  //   mergeTasks 가 전부 버려 items[0] 이 없었다(시한폭탄 — 2026-11-06 기준 커밋에서도 실패). 기준 시각을 기록과 같은 날로 고정한다.
+  await C.refreshVcInfo(fakeClient(), { id: 'vcA' }, { now: Date.parse('2026-11-05T03:00:00Z') });
   const admin = await serve({ username: 'adm', role: 'admin', scope: null });
   const viewer = await serve({ username: 'v', role: 'viewer', scope: null });
   const scoped = await serve({ username: 's', role: 'admin', scope: { vcenters: ['vcB'] } });
@@ -256,24 +259,22 @@ test('④ /vcenters 응답(롤업 sites)에 vcinfo 값이 실리지 않는다 �
   assert.equal(vcInfoBody('perms', 'x', null).notCollected.length > 0, true);
 });
 
-function pairMinTimes(fnSmall, fnBig, rounds = 5) {
-  let a = Infinity; let b = Infinity;
-  for (let i = 0; i < rounds; i++) {
-    let t = process.hrtime.bigint(); fnSmall(); a = Math.min(a, Number(process.hrtime.bigint() - t) / 1e6);
-    t = process.hrtime.bigint(); fnBig(); b = Math.min(b, Number(process.hrtime.bigint() - t) / 1e6);
-  }
-  return { a: Math.max(a, 0.05), b };
-}
-test('⑤ 선형 시간 — 닫히지 않은 원소 반복 · 긴 텍스트(8배 · 기준 24배)', () => {
-  const mk = (n) => '<returnval '.repeat(n) + '<AlarmState '.repeat(n) + '<entity type="'.repeat(n) + '<key>' + 'k'.repeat(n * 10);
-  const s = mk(5_000); const b = mk(40_000);
-  for (const fn of [P.parsePermissions, (x) => P.parseTriggeredAlarms(x), P.parseRoleList]) {
-    const { a, b: tb } = pairMinTimes(() => fn(s), () => fn(b));
-    assert.ok(tb / a < 24, `비율 ${(tb / a).toFixed(1)} (작은 ${a.toFixed(2)}ms · 큰 ${tb.toFixed(2)}ms)`);
-  }
+test('⑤ 선형 시간 — 닫히지 않은 원소 반복 · 긴 텍스트(8배 · 기준 24배 · CPU 시간 · 셋 중 둘)', () => {
+  // 비율 시험 틀(docs/rules/common.md '크기는 작게 · 일은 반복' · '세 번 중 두 번'). 예전 판은 5천 → 4만 · 한 번씩 · 벽시계라 작은 쪽이 0.1~0.4ms 였고
+  //   main CI(50441210439)에서 31.2배(작은 0.37 · 큰 11.61ms)로 실패했다 — CPU 부하 8개 + nice 19 에서 20회 중 21건(파서 4종 합)이 24배를 넘었다(큰 쪽만 선점을 맞는다 · 부하 조건마다 다르다 — 반증 재측정은 docs/rules/common.md).
+  //   또 작업 입력은 큰 쪽(약 46만 자)이 parseTaskInfo 의 20만 자 자르기에 걸려 실제 크기 차이가 약 3.4배였다(작업 between 제곱 변이도 16.0배라 못 잡았다 — 반증 실측 · 처음 '약 12배 추정' 을 정정).
+  //   지금: 500 → 4천(작업 입력 큰 쪽 약 11.6만 자 — 자르기 아래) · 일은 REPS 번 반복(작은 쪽 약 3~4ms) · 이 프로세스의 CPU 시간 · 데우기 · 번갈아 5회 최솟값 ·
+  //   세 번 중 두 번이 24배 이상이면 실패. 역할 목록이 실제로 원소를 나누게 '<AuthorizationRole ' 를 넣었다(예전 입력엔 없어 나누기만 쟀다).
+  //   잰 값: 평시 7.2~9.7배 · 같은 부하(8개 + nice 19) 4회 6.9~9.6배. 제곱 변이 — 권한 split → 닫는 태그까지 게으른 정규식 62배 · 블록(알람 · 역할) 같은 꼴 65~67배 ·
+  //   속성 칸 상한 {0,200} 제거 54배(알람) · 작업 between → 게으른 정규식 64배.
+  const mk = (n) => '<returnval '.repeat(n) + '<AlarmState '.repeat(n) + '<AuthorizationRole '.repeat(n) + '<entity type="'.repeat(n) + '<key>' + 'k'.repeat(n * 10);
   const t = (n) => '<key>t</key>' + '<error '.repeat(n) + '<reason '.repeat(n) + '<entity type="'.repeat(n);
-  const { a, b: tb } = pairMinTimes(() => P.parseTaskInfo(t(2_000)), () => P.parseTaskInfo(t(16_000)));
-  assert.ok(tb / a < 24, `작업 비율 ${(tb / a).toFixed(1)}`);
+  assert.ok(t(4_000).length < 200_000, '작업 입력 큰 쪽이 parseTaskInfo 의 자르기(20만 자) 아래여야 8배 크기가 실제로 8배다');
+  const cases = [['권한', P.parsePermissions, mk, 130], ['알람', (x) => P.parseTriggeredAlarms(x), mk, 10], ['역할', P.parseRoleList, mk, 35], ['작업', P.parseTaskInfo, t, 100]];
+  for (const [name, fn, gen, reps] of cases) {
+    const m = cpuRatio(fn, gen(500), gen(4_000), reps);
+    assert.ok(!m.over, `${name}: 8배 크기에 세 번 중 두 번 이상 24배 이상(제곱이면 약 64배) — ${m.text}`);
+  }
 });
 
 // ════════════════════════════ ④ REST: Linked Mode · 업데이트 · vLCM ════════════════════════════
@@ -411,10 +412,11 @@ test('반증 중-1 — 중앙이 vcInfo 를 모르는 버전(또는 미상)이�
 
 test('반증 중-2 — 한 번도 읽지 못한 상태는 0건이 아니라 아직 읽지 않음(오류와 함께)', async () => {
   const { vcInfoBody } = await import('../src/routes/api/vcInfo.js');
-  const b = vcInfoBody('tasks', 'v', { at: null, items: [], error: 'NoPermission' }, { admin: true });
+  // 결정(56~75 남긴 것) 69 ③: 오류 원문은 전체 범위 관리자(rawErrors)만 — 이 시험은 원문 문장을 보므로 rawErrors 를 넘긴다(가린 판본은 decideG1a)
+  const b = vcInfoBody('tasks', 'v', { at: null, items: [], error: 'NoPermission' }, { admin: true, rawErrors: true });
   assert.equal(b.at, null);
   assert.match(b.notCollected, /아직 한 번도 읽지 못했습니다 — NoPermission/);
-  assert.match(vcInfoBody('vlcm', 'v', { at: null, error: 'REST 로그인 실패 — 권한 없음(401)' }).notCollected, /REST 로그인 실패/);
+  assert.match(vcInfoBody('vlcm', 'v', { at: null, error: 'REST 로그인 실패 — 권한 없음(401)' }, { rawErrors: true }).notCollected, /REST 로그인 실패/);
   assert.match(vcInfoBody('perms', 'v', { at: null, items: [], retryAt: 5 }).notCollected, /아직 읽지 않았습니다/);
   assert.equal(vcInfoBody('tasks', 'v', { at: 1, items: [] }).notCollected, undefined, '읽었는데 0건이면 0건이다');
   assert.deepEqual(vcInfoBody('tasks', 'v', null).limits, { max: P.VCINFO_LIMITS.tasks, keepMs: P.TASK_KEEP_MS }, '상한 · 보관 기간은 API 값으로');
@@ -433,9 +435,10 @@ test('반증 하-2 · 하-3 · 하-4 — fault 안의 reason · 사라진 실행
   const m = P.mergeTasks([{ key: 'r', state: 'running', progress: 40, started: now - 60_000 }, { key: 'q', state: 'queued', queued: now - 1000 }, { key: 'old', state: 'running', started: now - 25 * 3_600_000 }], [{ key: 'q', state: 'success', started: now - 900, completed: now - 100 }], { now });
   assert.deepEqual(m.map((x) => [x.key, x.state, x.lost ?? false]), [['q', 'success', false], ['r', null, true]], '사라진 실행 중 작업은 상태 모름 · 24시간 넘은 것은 끝나지 않았어도 버린다');
   assert.deepEqual([...C.taskRefsOf('<ManagedObjectReference type="Task">task-1</ManagedObjectReference><ManagedObjectReference xsi:type="ManagedObjectReference" type="Task">task-2</ManagedObjectReference><ManagedObjectReference type="VirtualMachine">vm-1</ManagedObjectReference>')], ['task-1', 'task-2']);
+  // 비율은 ⑤ 와 같은 틀(cpuRatio) — 예전 판은 한 번씩 · 벽시계(작은 쪽 약 1.2ms)라 ⑤ 와 같은 흔들림 꼴이었다(깨진 기록은 없음 · 함께 바꿈).
   const mk = (n) => '<ManagedObjectReference '.repeat(n) + ' type="Task"'.repeat(n);
-  const { a, b } = pairMinTimes(() => C.taskRefsOf(mk(3_000)), () => C.taskRefsOf(mk(24_000)));
-  assert.ok(b / a < 24, `비율 ${(b / a).toFixed(1)}`);
+  const tr = cpuRatio((x) => C.taskRefsOf(x), mk(3_000), mk(24_000), 3);
+  assert.ok(!tr.over, `작업 참조: 8배 크기에 세 번 중 두 번 이상 24배 이상 — ${tr.text}`);
 });
 
 test('반증 하-5 ① — 등록부에 없는 vCenter 의 vcinfo 항목은 등록부 동기화가 지운다', async () => {

@@ -201,9 +201,9 @@ test('하루 경계는 한국 시각(UTC+9) 기준이다 — UTC 로 자르면 �
   assert.equal(dayIndex(Date.parse('2026-09-17T00:30:00+09:00')), a + 1);
 });
 
-test('★ 스토리지 수집 기본 주기는 1시간이다(사용자 지시)', () => {
+test('★ 스토리지 수집 기본 주기는 10분이다(사용자 지시 — v2.531 의 1시간을 v3.90.0 "수집은 10분마다" 가 바꿨다)', () => {
   const poll = INTERVAL_SPEC.find((s) => s.key === 'pollMs');
-  assert.equal(poll.def, 60 * 60_000);
+  assert.equal(poll.def, 10 * 60_000);
   assert.ok(poll.min <= poll.def, '하한이 기본값보다 크면 저장이 불가능해진다');
 });
 

@@ -3,6 +3,9 @@ import { fetchJson, postJson, putJson, delJson } from '../api.js';
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
+import { loadErrorText } from './loadErrorText.js'; // 결정(56~75 남긴 것) 73 ①: 등록부 파일을 못 읽은 동안의 표지
+import { demoOmitNote } from './demoOmitText.js';   // 보안 잔여 11-27 G7 반증 6회차: 데모 계정 판본에서 비운 법인 메모 안내
+import DeviceSiteCard from './DeviceSiteCard.jsx';   // 결정 D4 2단계: 장비(스토리지 · SAN · PDU) → 데이터센터(물리)
 
 /**
  * DataCenter(법인) 관리 — vCenter의 상위 개념.
@@ -16,15 +19,23 @@ export default function DatacenterAdmin() {
   const [vcs, setVcs] = useState([]);        // [{id,name}]
   const [vcErr, setVcErr] = useState(null);  // v2.630 WEB2630-06: vCenter 목록 조회 실패(개수를 0 으로 보이지 않는다)
   const [err, setErr] = useState(null);
+  const [loadError, setLoadError] = useState(null);   // 73 ①: 서버가 datacenters.json 을 못 읽었으면 { reason, readError }
+  const [demoNote, setDemoNote] = useState(null);     // 보안 잔여 11-27 G7 반증 6회차: 데모 계정 판본은 법인 메모를 비운다(뺀 수 안내)
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(null);    // { id, name, region, note, isNew } | null
   const [dirty, setDirty] = useState({});    // 변경된 vcenterId -> datacenterId (저장 전)
   const [sort, setSort] = useState({ key: 'name', dir: 'asc' }); // 기본: 이름 오름차순(자동정렬)
+  // 결정 D4(법인 · 데이터센터 단계 분리): 물리 데이터센터 = 랙 실장도 원장의 사이트. 조회 실패(범위 계정 403 · 원장 503)는 따로 들고 저장을 막는다.
+  const [sites, setSites] = useState(null);       // { sites:[{id,corpId,name}], siteAssign:{vc:site}, stale:{vc:site} }
+  const [sitesErr, setSitesErr] = useState(null);
+  const [siteDirty, setSiteDirty] = useState({}); // vcenterId -> siteId(저장 전)
 
-  const loadDcs = () => fetchJson('/admin/datacenters').then((d) => { setDcs(d.datacenters || []); setAssign(d.assign || {}); setErr(null); }).catch((e) => setErr(e.message));
+  const loadDcs = () => fetchJson('/admin/datacenters').then((d) => { setDcs(d.datacenters || []); setAssign(d.assign || {}); setLoadError(d.loadError || null); setDemoNote([demoOmitNote(d, 'notes'), demoOmitNote(d, 'regions')].filter(Boolean).join(' ') || null); setErr(null); }).catch((e) => setErr(e.message));
+  const loadSites = () => fetchJson('/admin/datacenters/sites').then((d) => { setSites(d); setSitesErr(null); }).catch((e) => { setSites(null); setSitesErr(e?.message || '조회 실패'); });
   useEffect(() => {
     loadDcs();
+    loadSites();
     fetchJson('/admin/vcenters').then((d) => { setVcs(d.vcenters || d || []); setVcErr(null); })
       .catch(() => fetchJson('/vcenters').then((d) => { setVcs(d || []); setVcErr(null); })
         .catch((e) => setVcErr(e?.message || String(e || '조회 실패'))));
@@ -62,8 +73,29 @@ export default function DatacenterAdmin() {
     setBusy(true);
     const r = await putJson('/admin/datacenters/assign', { entries }).catch((e) => ({ ok: false, reason: e.message }));
     setBusy(false);
-    if (r.ok) { setDirty({}); await loadDcs(); flash(true, `vCenter 할당 ${r.changed}건 저장됨`); }
+    if (r.ok) {
+      // D4 반증 2: 법인이 바뀐 vCenter 는 서버가 데이터센터 연결을 지웠다 — 목록을 다시 읽고 그 vCenter 의 고르던 값도 버린다.
+      const moved = new Set(entries.map(([vc]) => vc));
+      setDirty({}); setSiteDirty((d) => Object.fromEntries(Object.entries(d).filter(([vc]) => !moved.has(vc))));
+      await Promise.all([loadDcs(), loadSites()]);
+      flash(true, `vCenter 할당 ${r.changed}건 저장됨`);
+    }
     else flash(false, r.reason || '저장 실패');
+  };
+
+  const curSite = (vcId) => (vcId in siteDirty ? siteDirty[vcId] : (sites?.siteAssign?.[vcId] || ''));
+  // 반증(D4 2단계) 2: '연결이 풀림'(stale) 항목에서 '(미지정)' 을 고르면 저장 대상이다 — 화면 값('')과 유효값('')이 같아도 저장값은 남아 있어 법인이 돌아오면 되살아났다.
+  const siteDirtyList = Object.keys(siteDirty).filter((vc) => (siteDirty[vc] || '') !== (sites?.siteAssign?.[vc] || '') || (!siteDirty[vc] && sites?.stale?.[vc] != null));
+  const saveSites = async () => {
+    if (!siteDirtyList.length) return;
+    setBusy(true);
+    const r = await putJson('/admin/datacenters/site-assign', { entries: siteDirtyList.map((vc) => ({ vcenterId: vc, siteId: siteDirty[vc] || '' })) }).catch((e) => ({ ok: false, reason: e.message }));
+    setBusy(false);
+    if (r.ok) {
+      setSiteDirty({}); await loadSites();
+      const skipped = (r.corpMismatch || 0) + (r.noCorp || 0) + (r.unknownSite || 0) + (r.malformed || 0);
+      flash(!skipped, `데이터센터 연결 ${r.changed}건 저장됨${skipped ? ` · ${skipped}건은 법인이 맞지 않거나 데이터센터가 없어 건너뜀` : ''}`);
+    } else flash(false, r.reason || '저장 실패');
   };
 
   if (err) return <ErrorBox message={err} />;
@@ -96,6 +128,8 @@ export default function DatacenterAdmin() {
         법인 안의 물리 서버 정보는 <b>iDRAC 서버 등록 › 법인별 iDRAC 장비 스캔</b>에서 수집합니다.
       </div>
       {msg && <div className="card" style={{ padding: '8px 12px', marginBottom: 12, borderLeft: `3px solid var(--${msg.ok ? 'green' : 'red'})`, fontSize: 13 }}>{msg.ok ? '✓' : '⚠'} {msg.text}</div>}
+      {demoNote && <div className="muted" data-demo-omit="" style={{ fontSize: 12, marginBottom: 12 }}>{demoNote}</div>}
+      {loadError && <div className="banner" style={{ marginBottom: 12 }}>⚠ {loadErrorText('DataCenter(법인) 목록 · 할당(datacenters.json)', loadError, '그동안 법인 목록과 할당이 비어 보입니다.')}</div>}
       {vcErr && <div className="banner" style={{ marginBottom: 12 }}>⚠ vCenter 목록을 읽지 못했습니다({vcErr}) — 법인별 vCenter 수는 ‘—’ 로 두었고 할당 표는 비어 있습니다. 새로고침으로 다시 시도하세요.</div>}
 
       {/* 1) DataCenter 종류 정의 */}
@@ -153,9 +187,9 @@ export default function DatacenterAdmin() {
       </div>
       <div className="table-wrap">
         <STable>
-          <thead><tr><th>vCenter</th><th>현재 소속 DataCenter</th></tr></thead>
+          <thead><tr><th>vCenter</th><th>현재 소속 DataCenter</th><th>데이터센터(물리)</th></tr></thead>
           <tbody>
-            {vcs.length === 0 && <tr><td colSpan={2} className="center muted" style={{ padding: 24 }}>{vcErr ? 'vCenter 목록을 읽지 못해 할당 표를 그리지 못했습니다(등록된 vCenter 가 없다는 뜻이 아닙니다).' : '등록된 vCenter가 없습니다.'}</td></tr>}
+            {vcs.length === 0 && <tr><td colSpan={3} className="center muted" style={{ padding: 24 }}>{vcErr ? 'vCenter 목록을 읽지 못해 할당 표를 그리지 못했습니다(등록된 vCenter 가 없다는 뜻이 아닙니다).' : '등록된 vCenter가 없습니다.'}</td></tr>}
             {vcs.map((v) => {
               const cur = curDc(v.id);
               const changed = (cur || '') !== (assign[v.id] || '');
@@ -169,6 +203,7 @@ export default function DatacenterAdmin() {
                     </Select>
                     {changed && <span className="badge blue" style={{ marginLeft: 8, fontSize: 11 }}>변경됨</span>}
                   </td>
+                  <td><SiteCell vcId={v.id} corp={assign[v.id] || ''} corpChanged={changed} sites={sites} sitesErr={sitesErr} value={curSite(v.id)} onChange={(siteId) => setSiteDirty((d) => ({ ...d, [v.id]: siteId }))} /></td>
                 </tr>
               );
             })}
@@ -176,7 +211,37 @@ export default function DatacenterAdmin() {
         </STable>
       </div>
       {dcs.length === 0 && <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>먼저 위에서 DataCenter를 1개 이상 정의해야 vCenter를 할당할 수 있습니다.</div>}
+      <div className="flex between wrap gap" style={{ alignItems: 'center', marginTop: 10 }}>
+        <span className="muted" style={{ fontSize: 12, minWidth: 0 }}>
+          데이터센터(물리)는 법인 아래의 실제 데이터센터입니다. 목록은 <a href="#/tools/rack" style={{ color: 'var(--accent)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>랙 실장도</a>의 데이터센터를 그대로 씁니다(추가 · 이름 변경은 랙 실장도에서). 법인을 바꾸면 연결이 풀립니다.
+          {sitesErr ? <> · <span style={{ color: 'var(--amber, #f59e0b)' }}>데이터센터 목록을 읽지 못했습니다({sitesErr}) — 연결을 바꿀 수 없습니다.</span></> : ''}
+        </span>
+        <button className="login-btn" style={{ flex: 'none', padding: '8px 14px', opacity: siteDirtyList.length ? 1 : 0.5 }} disabled={busy || !siteDirtyList.length || !!sitesErr} onClick={saveSites}>데이터센터 연결 저장{siteDirtyList.length ? ` (${siteDirtyList.length})` : ''}</button>
+      </div>
+      <DeviceSiteCard dcs={dcs} />
     </>
+  );
+}
+
+/**
+ * 결정 D4: vCenter 한 줄의 데이터센터(물리) 칸. 고를 수 있는 것은 **저장된 법인**의 사이트뿐(법인을 바꾸는 중이면 저장 뒤에).
+ * 저장값이 지워진 사이트 · 다른 법인 사이트면 '연결이 풀림' 으로 밝힌다(값을 지어내지 않는다).
+ */
+function SiteCell({ vcId, corp, corpChanged, sites, sitesErr, value, onChange }) {
+  if (sitesErr) return <span className="muted" style={{ fontSize: 12 }}>—</span>;
+  if (!sites) return <span className="muted" style={{ fontSize: 12 }}>읽는 중…</span>;
+  if (!corp) return <span className="muted" style={{ fontSize: 12 }}>법인을 먼저 지정</span>;
+  if (corpChanged) return <span className="muted" style={{ fontSize: 12 }}>법인 저장 뒤에 고를 수 있습니다</span>;
+  const mine = (sites.sites || []).filter((x) => String(x.corpId).toLowerCase() === String(corp).toLowerCase());   // 서버 sameCorp 와 같은 기준(대소문자 무시)
+  const stale = sites.stale?.[vcId];
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+      <Select className="select" aria-label="데이터센터(물리)" value={value} onChange={(e) => onChange(e.target.value)} style={{ minWidth: 180 }} disabled={mine.length === 0}>
+        <option value="">{mine.length ? '(미지정)' : '(이 법인의 데이터센터 없음)'}</option>
+        {mine.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      </Select>
+      {stale && !value ? <span className="badge amber" style={{ fontSize: 11 }} title="저장된 데이터센터가 지워졌거나 다른 법인의 데이터센터입니다">연결이 풀림</span> : null}
+    </span>
   );
 }
 

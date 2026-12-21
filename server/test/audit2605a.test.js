@@ -13,7 +13,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-2605a-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+test.after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const CFG = tmpDir('dvc-2605a-');
 Object.assign(process.env, {
   CONFIG_DIR: CFG, CENTRAL_TOKEN: 'shared-2605a', DATA_SOURCE: 'live', AUTH_ENABLED: 'true',
   IPAM_WRITE_WORKER: '0', SSRF_ALLOW_LOOPBACK: 'true', CENTRAL_EDGE_MAX_AGENTS: '8', PRUNE_CHUNK_ROWS: '500',
@@ -39,18 +46,18 @@ test('CEN2605-01: /inventory 의 글자 수치는 수로, 수가 아닌 값은 n
   const body = {
     agent: 'edge-inv', vcenterId: 'vc-2605a', vcenter: { name: 'vc-2605a', status: 'ok' },
     hosts: [
-      { id: 'h1', name: 'esx-a', cpuCores: 16, cpuTotalMhz: 40000, cpuUsageMhz: 10000, memTotalMB: 256000, memUsageMB: 1000 },
-      { id: 'h2', name: 'esx-b', cpuCores: '16', cpuTotalMhz: '40000', cpuUsageMhz: '10000', memTotalMB: { toString: 1 }, memUsageMB: 'abc' },
+      { id: 'vc-2605a:h1', name: 'esx-a', cpuCores: 16, cpuTotalMhz: 40000, cpuUsageMhz: 10000, memTotalMB: 256000, memUsageMB: 1000 },
+      { id: 'vc-2605a:h2', name: 'esx-b', cpuCores: '16', cpuTotalMhz: '40000', cpuUsageMhz: '10000', memTotalMB: { toString: 1 }, memUsageMB: 'abc' },
     ],
-    datastores: [{ id: 'ds1', name: 'ds1', capacityGB: '1000', freeGB: '400' }],
-    vms: [{ id: 'vm1', name: 'vm1', cpuCount: '4', memMB: [8] }],
+    datastores: [{ id: 'vc-2605a:ds1', name: 'ds1', capacityGB: '1000', freeGB: '400' }],
+    vms: [{ id: 'vc-2605a:vm1', name: 'vm1', cpuCount: '4', memMB: [8] }],
   };
   const r = await fetch(`${base}/inventory`, { method: 'POST', headers: H, body: JSON.stringify(body) });
   const j = await r.json();
   assert.equal(r.status, 200, JSON.stringify(j));
   const { getInventory } = await import('../src/central/inventory.js');
   const inv = getInventory('vc-2605a').data;
-  const h2 = inv.hosts.find((h) => h.id === 'h2');
+  const h2 = inv.hosts.find((h) => h.id === 'vc-2605a:h2');
   assert.equal(h2.cpuCores, 16);
   assert.equal(h2.cpuTotalMhz, 40000);
   assert.equal(h2.memTotalMB, null);
