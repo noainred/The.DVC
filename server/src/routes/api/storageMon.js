@@ -5,6 +5,7 @@ import { fullScopeOnlyWith } from '../admin/shared.js';
 import { requireRole, requirePerm } from '../../auth/auth.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
+import { capStr } from '../../util/capStr.js';
 import { auditChangeFields, withSecretChanges } from '../../auditChange.js';   // v3.111 A1 · A2 — 등록부 전 · 후 값(비밀은 '바뀜' 만)
 import { STORAGE_TYPES, collectMethodsFor, normalizeCollectMethod } from '../../storage/types.js';
 import { listDevices, listDevicesWithSecrets, saveDevice, deleteDevice, deviceInputIssue, getDeviceWithSecret, registryLoadError, storageAccessMoved, registryWriteRefusal } from '../../storage/registry.js';
@@ -394,9 +395,14 @@ api.post('/tools/storage/devices/:id/collect', adminOnly, fullScopeOnly, async (
       return res.status(202).json({ ok: true, requested: true, nudge: r.nudge, requestState: r.requestState, reason: r.text, minEdgeVersion: MIN_STORAGE_RUN_EDGE_VERSION });
     }
     // v2.591 L1: 이미 수집 중이면 새 세션을 열지 않는다 — '됐다' 고 말하지 않고 409 로 그 사실을 알린다.
+    const t0 = Date.now();
     if (!(await collectDeviceNow(req.params.id))) return res.status(409).json({ ok: false, busy: true, reason: '이 장비는 지금 수집 중입니다 — 끝나면 결과가 표에 반영됩니다(같은 장비에 세션을 두 개 열지 않습니다).' });
-    logAudit({ user: req.user?.username, action: '스토리지 즉시 수집', target: req.params.id });
-    res.json({ ok: true });
+    // v3.114(Chromium 확인에서 드러남): 수집이 **끝났다** 와 **성공했다** 는 다르다 — 예전에는 장비가 응답하지 않아도(EHOSTUNREACH · 인증 실패) '수집 완료 — 갱신됨' 이었다.
+    //   이번 실행이 남긴 스냅샷에 오류가 있으면 그 사유를 함께 준다(관리자 전용 라우트 — 표가 이미 같은 사유를 보인다).
+    const snap = localSnapshots().find((x) => x?.deviceId === dev.id && Number(x?.collectedAt) >= t0 - 1000) || null;
+    const err = snap && typeof snap.error === 'string' && snap.error.trim() ? capStr(snap.error.trim(), 300) : '';
+    logAudit({ user: req.user?.username, action: '스토리지 즉시 수집', target: req.params.id, ...(err ? { detail: '수집 실패' } : {}) });
+    res.json(err ? { ok: true, collected: true, failed: true, reason: `수집했지만 장비 응답이 실패했습니다 — ${err}` } : { ok: true, collected: true });
   } catch (e) { res.status(502).json({ ok: false, reason: e.message }); }
 });
 

@@ -9,6 +9,9 @@ describe('storageCollectText(v3.114 — 엣지 장비 수집 버튼이 거짓 �
   });
   it('중앙 장비 성공 · 실패', () => {
     expect(collectResultText({ ok: true })).toBe('수집 완료 — 갱신됨');
+    // 수집은 끝났지만 장비 응답 실패 — '완료 — 갱신됨' 이라고 하지 않는다(Chromium 확인에서 드러남)
+    expect(collectResultText({ ok: true, collected: true, failed: true, reason: '수집했지만 장비 응답이 실패했습니다 — EHOSTUNREACH' })).toBe('수집했지만 장비 응답이 실패했습니다 — EHOSTUNREACH');
+    expect(collectResultText({ ok: true, failed: true }, { done: '수집 완료 — 최신 상태로 갱신됨' })).not.toMatch(/완료/);
     expect(collectResultText({ ok: true }, { done: '수집 완료 — 최신 상태로 갱신됨' })).toBe('수집 완료 — 최신 상태로 갱신됨');
     expect(collectResultText({ ok: false, reason: '이 장비는 지금 수집 중입니다' })).toBe('이 장비는 지금 수집 중입니다');
     expect(collectResultText(null)).toBe('수집 실패');

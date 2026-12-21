@@ -465,3 +465,17 @@ test('⑭ 전체 새로고침 — 엣지가 한 번에 다 가져가지 못한 �
     });
   } finally { for (const d of made) { try { reg.deleteDevice(d.id); } catch { /* */ } } }
 });
+
+test('⑮ 중앙 장비 수집 버튼 — 수집이 끝났어도 장비 응답이 실패면 "수집 완료" 가 아니라 그 사유(Chromium 확인에서 드러남)', async () => {
+  const qw = console.warn; console.warn = () => {};
+  const DEVF = { type: 'isilon', name: 'ISI-FAIL', host: '127.0.0.1', username: 'root', agent: '', datacenterId: '', collectMethod: 'api' };
+  freeLoopback();
+  const d0 = reg.saveDevice({ ...DEVF, password: 'wrong-15' });
+  try {
+    const r = await call(ADMIN, 'POST', `/tools/storage/devices/${encodeURIComponent(d0.id)}/collect`, {});
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.failed, true, `가짜 장비는 401 — 실패로 알려야 한다: ${r.text}`);
+    assert.match(r.body.reason, /^수집했지만 장비 응답이 실패했습니다 — ./);
+    assert.ok(!r.body.reason.includes('wrong-15'), '비밀번호를 싣지 않는다');
+  } finally { console.warn = qw; }
+});

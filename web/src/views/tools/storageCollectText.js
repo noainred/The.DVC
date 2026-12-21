@@ -7,10 +7,12 @@
  *     문구 판정을 화면에 한 벌 더 두지 않는다(판정 코어는 서버 central/storageRemote.js 하나).
  */
 
-/** 장비 한 대 '수집' 결과 — 202 요청 등록(엣지)은 서버 사유를 그대로, 중앙 장비는 끝난 수집. */
+/** 장비 한 대 '수집' 결과 — 202 요청 등록(엣지)은 서버 사유를 그대로, 중앙 장비는 끝난 수집(실패했으면 그 사유). */
 export function collectResultText(r, { done = '수집 완료 — 갱신됨' } = {}) {
   if (!r || typeof r !== 'object') return '수집 실패';
   if (r.requested) return String(r.reason || '재수집 요청을 등록했습니다 — 엣지가 수집하면 표에 반영됩니다.');
+  // 수집은 끝났지만 장비 응답이 실패(주소 · 인증 등) — '완료 — 갱신됨' 이라고 하지 않는다(서버 사유 그대로)
+  if (r.failed) return String(r.reason || '수집했지만 장비 응답이 실패했습니다');
   if (r.ok) return done;
   return String(r.reason || '수집 실패');
 }
