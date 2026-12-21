@@ -169,7 +169,11 @@ export function diffChanges(fields, form) {
       if (String(cur).trim() === String(f.initial).trim()) continue;
       const n = parseOctal(String(cur));
       if (n === null) return { changes: null, error: { field: f.k, reason: `'${f.k}' 은 8진수(예: 0700)로 입력하세요.` } };
-      if (n !== parseOctal(String(f.initial))) changes[f.k] = n;   // '700' 과 '0700' 은 같은 값 — 안 바뀜
+      // 반증 6차 F1(재현): 원문으로 둔 처음 값('420' — 10진일 수도 있다)을 8진수로 읽어 비교하면 '0420' 을 '안 바뀜' 으로 조용히 빼먹었다.
+      //   정규화한 처음 값('0700' 꼴 — editFields 가 octalText 로 만든 것)만 수로 비교하고, 원문 처음 값은 다듬은 글자가 다르면 보낸다(위에서 이미 비교).
+      const base = parseOctal(String(f.initial));
+      const normalized = base !== null && octalText(base) === String(f.initial);
+      if (!normalized || n !== base) changes[f.k] = n;   // '700' 과 '0700' 은 같은 값 — 안 바뀜
       continue;
     }
     if (f.kind === 'num') {

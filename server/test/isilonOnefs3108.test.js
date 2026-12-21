@@ -450,6 +450,13 @@ test('⑧ 8진수 판정 — 웹 수정 양식(onefsText parseOctal)과 서버(p
     assert.deepEqual(changes, { file_create_mode: 420 }, String(v));
     assert.equal(P.planChange('smb', 'defaults.settings', { changes }).body.file_create_mode, 420, String(v));
   }
+  // 반증 6차 F1(재현): 원문 '420' 칸에 '0420' 을 넣으면 272 로 나가고 서버가 받는다('안 바뀜' 으로 빼먹지 않음)
+  {
+    const ff = W.editFields({ file_create_mask: '420' }, { octal: W.octalKeys(smb, defAct) });
+    const { changes } = W.diffChanges(ff, { file_create_mask: '0420' });
+    assert.deepEqual(changes, { file_create_mask: 272 });
+    assert.equal(P.planChange('smb', 'defaults.settings', { changes }).body.file_create_mask, 272);
+  }
 });
 
 test('⑧ 엣지 워커 — 지문이 다르면 장비에 보내지 않는다(not-sent) · 같으면 보낸다', async () => {

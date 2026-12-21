@@ -99,6 +99,14 @@ describe('일반 수정 양식 — 서버 plan.cleanChanges 와 같은 범위', 
     expect(diffChanges(ws, { browsable: false, directory_create_mask: ' abc ' })).toEqual({ changes: { browsable: false }, error: null });
     expect(diffChanges(ws, { browsable: false, directory_create_mask: 'abc' })).toEqual({ changes: { browsable: false }, error: null });
     expect(diffChanges([one(' 755 ')], { directory_create_mask: '755' }).changes).toEqual({});
+    // 반증 6차 F1(재현): 원문으로 둔 숫자 글자는 8진수로 읽어 '같은 값' 이라 단정하지 않는다 — 다듬은 글자가 다르면 보낸다
+    expect(diffChanges([one('420')], { directory_create_mask: '0420' }).changes).toEqual({ directory_create_mask: 272 });
+    expect(diffChanges([one('7')], { directory_create_mask: '0007' }).changes).toEqual({ directory_create_mask: 7 });
+    expect(diffChanges([one(' 755 ')], { directory_create_mask: '0755' }).changes).toEqual({ directory_create_mask: 493 });
+    expect(diffChanges([one('420')], { directory_create_mask: ' 420 ' }).changes).toEqual({});
+    // 정규화한 처음 값('0700' 꼴)은 지금처럼 수로 비교('700' = '0700' = '00700' — 안 바뀜)
+    expect(diffChanges([one(448)], { directory_create_mask: '00700' }).changes).toEqual({});
+    expect(diffChanges([one('0755')], { directory_create_mask: '00755' }).changes).toEqual({});
     expect(editFields({ directory_create_mask: 4095 }, { octal: ['directory_create_mask'] }).find((x) => x.k === 'directory_create_mask').initial).toBe('07777');
     expect(octalText(0)).toBe('0000');
     expect(octalText(7)).toBe('0007');
