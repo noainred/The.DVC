@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>A안 — 폴더 편집 흐름</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{padding:8px 10px;text-align:left;vertical-align:top}
+.t tbody th,.t tbody td{border-top:1px solid #1f2a40}
+.t thead th{background:#0f1626;color:#8b9bb4;font-size:12px;font-weight:600}
+.s{font-size:12px;color:#8b9bb4;line-height:1.55}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.tn{display:flex;gap:6px;align-items:center;border-radius:6px;color:#c8d6e8;min-height:30px}
+.tn .g{color:#5b6b85;cursor:grab;font-size:12px;letter-spacing:-2px}
+.tn .nm{flex:1 1 auto;min-width:0}
+.tn .n{color:#8b9bb4}
+.ib{width:26px;height:24px;padding:0;background:#1a2236;color:#e6edf6;border:1px solid #243049;border-radius:6px;font-size:10px;line-height:1;flex:0 0 26px}
+.b1,.b2{white-space:nowrap}
+.er{font-size:12px;color:#fca5a5;line-height:1.55}
+.pt{padding:0 6px;border-radius:999px;background:rgba(45,212,191,.16);color:#5eead4;font-size:10px;font-weight:600;white-space:nowrap}
+.pn{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.pn h2{margin:0;font-size:14px;font-weight:700;display:flex;gap:8px;align-items:center}
+.dlg{background:#0f1626;border:1px solid #2f3d5c;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.in{padding:6px 9px;background:#111726;color:#e6edf6;border:1px solid #3b82f6;border-radius:7px;font-size:13px;font-family:inherit;min-width:0}
+.b1{padding:6px 12px;background:#3b82f6;color:#fff;border:0;border-radius:7px;font-size:13px;font-weight:600}
+.b2{padding:6px 12px;background:#1a2236;color:#e6edf6;border:1px solid #243049;border-radius:7px;font-size:13px}
+</style>
+</helmet>
+<div style="min-height: 1860px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">서비스 인벤토리</h1>
+<span style="font-size: 13px; color: #8b9bb4; flex: 1 1 320px; min-width: 0">폴더 편집을 켠 모습</span>
+<button type="button" class="b2" style="color: #5eead4">바꾼 곳 10</button>
+<button type="button" aria-pressed="true" style="padding: 7px 14px; background: #1a2236; color: #e6edf6; border: 1px solid #3b82f6; border-radius: 8px; font-size: 13px; font-weight: 600">폴더 편집 끝내기</button>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+<nav aria-label="법인 · 폴더(편집 중)" style="flex: 1 1 280px; max-width: 340px; min-width: 0; background: #141b2d; border: 1px solid #3b82f6; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px">
+<div class="tn" style="padding: 2px 6px; font-weight: 600; color: #e6edf6"><span class="nm">▾ ap-south-01</span><button type="button" class="ib" aria-label="맨 위에 폴더 만들기">＋</button><span class="n" style="font-weight: 400">217</span></div>
+<div class="tn" style="padding: 2px 6px 2px 20px"><span class="g" aria-hidden="true">⋮⋮</span><span class="nm">DMZ</span><button type="button" class="ib" aria-label="‘DMZ’ 아래에 폴더 만들기">＋</button><button type="button" class="ib" aria-label="‘DMZ’ 더 보기">•••</button><span class="n">23</span></div>
+<div class="tn" style="padding: 2px 6px 2px 20px"><span class="g" aria-hidden="true">⋮⋮</span><span class="nm">▸ Infrastructure</span><button type="button" class="ib" aria-label="‘Infrastructure’ 아래에 폴더 만들기">＋</button><button type="button" class="ib" aria-label="‘Infrastructure’ 더 보기">•••</button><span class="n">48</span></div>
+<div class="tn" style="padding: 2px 6px 2px 20px"><span class="g" aria-hidden="true">⋮⋮</span><span class="nm">▾ Production</span><span class="an">1</span><button type="button" class="ib" aria-label="‘Production’ 아래에 폴더 만들기" style="border-color: #3b82f6">＋</button><button type="button" class="ib" aria-label="‘Production’ 더 보기">•••</button><span class="n">74</span></div>
+<div class="tn" style="padding: 2px 6px 2px 40px"><label style="position: absolute; left: -9999px" for="nf">새 폴더 이름</label><input id="nf" class="in" value="MES" style="flex: 1 1 60px; width: 0"><button type="button" class="b1" style="padding: 5px 10px">만들기</button><button type="button" class="b2" style="padding: 5px 10px">취소</button></div>
+<div class="tn" style="padding: 2px 6px 2px 40px"><span class="g" aria-hidden="true">⋮⋮</span><span class="nm">App</span><button type="button" class="ib" aria-label="‘App’ 아래에 폴더 만들기">＋</button><button type="button" class="ib" aria-label="‘App’ 더 보기">•••</button><span class="n">14</span></div>
+<div class="tn" style="padding: 2px 6px 2px 40px; background: rgba(59,130,246,.16)"><span class="g" aria-hidden="true">⋮⋮</span><span class="nm">DB</span><button type="button" class="ib" aria-label="‘DB’ 아래에 폴더 만들기">＋</button><span class="an">2</span><button type="button" class="ib" aria-label="‘DB’ 더 보기" aria-expanded="true" style="border-color: #3b82f6">•••</button><span class="n">27</span></div>
+<div role="menu" aria-label="‘DB’ 더 보기" style="margin: 2px 6px 4px 90px; background: #0f1626; border: 1px solid #2f3d5c; border-radius: 9px; padding: 4px; display: flex; flex-direction: column">
+<button type="button" role="menuitem" style="text-align: left; padding: 7px 10px; background: transparent; color: #e6edf6; border: 0; border-radius: 6px; font-size: 13px">이름 바꾸기</button>
+<button type="button" role="menuitem" style="text-align: left; padding: 7px 10px; background: transparent; color: #e6edf6; border: 0; border-radius: 6px; font-size: 13px">옮길 곳 고르기</button>
+<button type="button" role="menuitem" style="text-align: left; padding: 7px 10px; background: transparent; color: #e6edf6; border: 0; border-radius: 6px; font-size: 13px">속성(등급 · 담당자)</button>
+<button type="button" role="menuitem" style="text-align: left; padding: 7px 10px; background: transparent; color: #e6edf6; border: 0; border-radius: 6px; font-size: 13px">물리 서버 넣기</button>
+<button type="button" role="menuitem" style="text-align: left; padding: 7px 10px; background: transparent; color: #fca5a5; border: 0; border-radius: 6px; font-size: 13px">숨기기</button>
+</div>
+<div class="tn" style="padding: 2px 6px 2px 40px"><span class="g" aria-hidden="true">⋮⋮</span><span class="nm" style="display: inline-flex; gap: 6px; align-items: center">ERP <span class="pt">포탈</span></span><button type="button" class="ib" aria-label="‘ERP’ 아래에 폴더 만들기">＋</button><button type="button" class="ib" aria-label="‘ERP’ 더 보기">•••</button><span class="n">10</span></div>
+<div class="tn" style="padding: 2px 6px 2px 40px"><span class="g" aria-hidden="true">⋮⋮</span><span class="nm">Web</span><button type="button" class="ib" aria-label="‘Web’ 아래에 폴더 만들기">＋</button><button type="button" class="ib" aria-label="‘Web’ 더 보기">•••</button><span class="n">23</span></div>
+<div class="tn" style="padding: 2px 6px 2px 20px"><span class="g" aria-hidden="true">⋮⋮</span><span class="nm">▸ Test</span><button type="button" class="ib" aria-label="‘Test’ 아래에 폴더 만들기">＋</button><button type="button" class="ib" aria-label="‘Test’ 더 보기">•••</button><span class="n">23</span></div>
+<div class="s" style="padding: 6px">… Dev · 자동 발견 · 폴더 없는 물리 서버 줄은 줄였습니다</div>
+</nav>
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div style="background: rgba(59,130,246,.10); border: 1px solid #3b82f6; border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.6"><b>편집 중</b> — 바꾸면 바로 저장됩니다. vCenter 는 바뀌지 않고 포탈에만 적용됩니다. 편집은 ‘법인별’ 보기에서, 쓰기 권한이 있는 법인에만 됩니다.</div>
+<div role="status" style="align-self: flex-start; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: #1a2236; border: 1px solid #2f3d5c; border-radius: 10px; padding: 9px 14px; font-size: 13px"><span>‘App’ 의 VM 8대를 ‘ERP’ 로 옮겼습니다</span><button type="button" class="b2" style="padding: 4px 10px">되돌리기</button><span class="an">3</span></div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<table class="t" style="width: 100%; font-size: 13px">
+<thead><tr><th scope="col" style="width: 26%">줄에 보이는 것</th><th scope="col" style="width: 74%">하는 일</th></tr></thead>
+<tbody>
+<tr><th scope="row" style="font-weight: 600">⋮⋮ 손잡이</th><td>폴더를 끌어 다른 폴더 위에 놓으면 그 아래로 옮깁니다. 같은 법인 안에서만, 자기 하위 폴더로는 옮기지 못합니다.</td></tr>
+<tr><th scope="row" style="font-weight: 600">＋</th><td>그 폴더 아래에 새 폴더를 만듭니다. 줄 바로 아래에 이름 칸이 열립니다. 법인 줄의 ＋ 는 맨 위에 만듭니다.</td></tr>
+<tr><th scope="row" style="font-weight: 600">•••</th><td>이름 바꾸기 · 옮길 곳 고르기 · 속성 · 물리 서버 넣기 · 숨기기(포탈에서 만든 폴더는 ‘지우기’). 포탈에서 바꾼 폴더에는 ‘원래대로’ 가 하나 더 보입니다.</td></tr>
+<tr><th scope="row" style="font-weight: 600">되돌리기 알림</th><td>편집 한 번마다 아래쪽에 뜹니다. 다음 편집을 하거나 닫으면 사라지고, 그 뒤에는 ‘바꾼 곳’ 에서 돌립니다.</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 14px">
+
+<section class="pn">
+<h2><span class="an">4</span>이름 바꾸기</h2>
+<div class="tn" style="padding: 2px 0"><label style="position: absolute; left: -9999px" for="rn">폴더 이름</label><input id="rn" class="in" value="자동 발견" style="flex: 1 1 auto"><button type="button" class="b1" style="padding: 5px 10px">저장</button><button type="button" class="b2" style="padding: 5px 10px">취소</button></div>
+<div class="s">줄에서 바로 고칩니다. vCenter 의 이름 ‘Discovered virtual machine’ 은 그대로이고, 줄에 ‘이름 바꿈’ 딱지가 붙습니다.</div>
+<div class="s" style="padding-top: 6px">같은 폴더 안에 같은 이름이 있을 때(폴더를 만들 때도 같습니다)</div>
+<div class="tn" style="padding: 2px 0"><label style="position: absolute; left: -9999px" for="rn2">폴더 이름</label><input id="rn2" class="in" value="DB" aria-invalid="true" style="flex: 1 1 auto; border-color: #ef4444"><button type="button" class="b1" style="padding: 5px 10px">저장</button><button type="button" class="b2" style="padding: 5px 10px">취소</button></div>
+<div class="er" role="alert">‘Production’ 안에 이미 ‘DB’ 가 있습니다. 다른 이름을 적어 주세요.</div>
+<div class="s">이름은 비울 수 없고 ‘/’ 를 쓸 수 없습니다. 저장되지 않은 이유는 늘 칸 바로 아래에 적습니다.</div>
+</section>
+
+<section class="pn">
+<h2><span class="an">5</span>폴더 옮기기</h2>
+<div class="dlg" role="dialog" aria-label="옮길 곳 고르기">
+<b style="font-size: 13px">‘Storage’ 를 어디로 옮길까요?</b>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 13px"><input type="radio" name="mv"> vcenter-ap-south-01 맨 위</label>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 13px"><input type="radio" name="mv"> DMZ</label>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 13px; color: #5b6b85"><input type="radio" name="mv" disabled> Infrastructure — 지금 있는 곳</label>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 13px"><input type="radio" name="mv" checked> Production</label>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 13px; padding-left: 22px"><input type="radio" name="mv"> Production › DB</label>
+<div class="s">VM 22 · 물리 서버 3 이 함께 갑니다</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" class="b1">옮기기</button></div>
+</div>
+<div class="s">끌어다 놓기와 같은 결과입니다. 키보드와 좁은 화면에서는 이 창으로 옮깁니다. 옮긴 폴더에는 ‘옮김’ 딱지와 vCenter 위치가 함께 보입니다.</div>
+</section>
+
+<section class="pn">
+<h2><span class="an">6</span>폴더 지우기</h2>
+<div class="dlg" role="alertdialog" aria-label="폴더 숨기기 확인">
+<b style="font-size: 13px">‘Storage’ 를 숨길까요?</b>
+<div style="font-size: 13px; line-height: 1.6">vCenter 폴더라 지워지지 않고 포탈에서만 숨깁니다. 안에 있던 것은 한 단계 위 ‘Infrastructure’ 로 올라갑니다.</div>
+<div style="font-size: 13px">VM <b>22</b> · 물리 서버 <b>3</b> · 하위 폴더 <b>0</b></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" style="padding: 6px 12px; background: #b91c1c; color: #fff; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600">숨기기</button></div>
+</div>
+<div class="s">포탈에서 만든 폴더는 버튼이 ‘지우기’ 이고 정말 지워집니다. 어느 쪽이든 내용물은 한 단계 위로 올라가며, VM 을 vCenter 폴더 자리로 보내려면 ‘원래대로’ 를 씁니다. 숨긴 폴더는 ‘바꾼 곳’ 에서 다시 보이게 합니다.</div>
+</section>
+
+<section class="pn">
+<h2><span class="an">7</span>VM 옮기기</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: rgba(59,130,246,.10); border: 1px solid #3b82f6; border-radius: 8px; padding: 7px 10px; font-size: 13px"><b>3대 고름</b><span style="flex: 1"></span><button type="button" class="b1" style="padding: 4px 10px">다른 폴더로 옮기기</button><button type="button" class="b2" style="padding: 4px 10px">고름 풀기</button></div>
+<div style="overflow-x: auto">
+<table class="t" style="width: 100%; min-width: 360px; font-size: 13px">
+<thead><tr><th scope="col" style="width: 10%"><span style="position: absolute; left: -9999px">고르기</span></th><th scope="col" style="width: 44%">VM</th><th scope="col" style="width: 14%">vCPU</th><th scope="col" style="width: 16%">메모리</th><th scope="col" style="width: 16%">디스크</th></tr></thead>
+<tbody>
+<tr><td><input type="checkbox" checked aria-label="monitor-ap-0019 고르기"></td><th scope="row" style="font-weight: 400">monitor-ap-0019</th><td>8</td><td>16 GB</td><td>80 GB</td></tr>
+<tr><td><input type="checkbox" checked aria-label="dns-ap-0028 고르기"></td><th scope="row" style="font-weight: 400">dns-ap-0028</th><td>16</td><td>16 GB</td><td>200 GB</td></tr>
+<tr><td><input type="checkbox" aria-label="cache-ap-0037 고르기"></td><th scope="row" style="font-weight: 400">cache-ap-0037</th><td>8</td><td>8 GB</td><td>1,024 GB</td></tr>
+<tr><td><input type="checkbox" checked aria-label="web-ap-0046 고르기"></td><th scope="row" style="font-weight: 400">web-ap-0046</th><td>16</td><td>16 GB</td><td>500 GB</td></tr>
+</tbody>
+</table>
+</div>
+<div class="s">‘VM’ 탭에서 고른 뒤 옮길 곳을 ⑤ 와 같은 창에서 정합니다. 옮긴 VM 은 새 폴더에서 ‘옮김’ 딱지와 vCenter 폴더(‘Production/App’)를 함께 보입니다. 같은 법인 안에서만 옮깁니다.</div>
+</section>
+
+<section class="pn">
+<h2><span class="an">8</span>물리 서버 넣기</h2>
+<div class="dlg" role="dialog" aria-label="물리 서버 넣기">
+<b style="font-size: 13px">‘Production › DB’ 에 물리 서버 넣기</b>
+<div class="s">물리서버 폴더 연결 — 그 폴더에 서버가 늘면 여기도 따라 늡니다</div>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 13px"><input type="checkbox" checked> 운영 DB 장비 <span class="s">4대</span></label>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 13px"><input type="checkbox"> 백업 장비 <span class="s">3대</span></label>
+<div class="s">서버를 골라 직접 넣기</div>
+<label style="position: absolute; left: -9999px" for="bs">물리 서버 찾기</label><input id="bs" type="search" placeholder="이름 · 서비스 태그로 찾기" style="padding: 6px 9px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" class="b1">넣기</button></div>
+</div>
+<div class="s">한 서버는 한 폴더에만 들어갑니다. 이미 다른 폴더에 있는 서버를 고르면 어디서 옮겨 오는지 확인하고 옮깁니다.</div>
+</section>
+
+<section class="pn">
+<h2><span class="an">9</span>폴더 속성</h2>
+<div class="dlg" role="dialog" aria-label="폴더 속성">
+<b style="font-size: 13px">‘Production › DB’ 속성</b>
+<div style="display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px 10px; align-items: center; font-size: 13px">
+<label for="p1">등급</label><select id="p1" style="padding: 6px 9px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px"><option>상위를 따름(1)</option></select>
+<label for="p2">담당자</label><input id="p2" value="데이터팀" style="padding: 6px 9px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px; min-width: 0">
+<label for="p4">메모</label><input id="p4" style="padding: 6px 9px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px; min-width: 0">
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" class="b1">저장</button></div>
+</div>
+<div class="s">등급 · 담당자를 비워 두면 가까운 상위 폴더의 값을 따르고 표에 흐리게 보입니다. 위의 ‘상위를 따름(1)’ 은 상위 ‘Production’ 의 등급 1 을 따르는 모습입니다. 메모는 폴더 줄에 마우스를 올리면 보입니다.</div>
+</section>
+
+</div>
+
+<section style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="padding: 10px 14px; border-bottom: 1px solid #1f2a40; display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span class="an">10</span><h2 style="margin: 0; font-size: 14px; font-weight: 700">바꾼 곳 10 — vcenter-ap-south-01</h2><span class="s" style="flex: 1 1 200px">포탈에서 손댄 것만 모아 봅니다(A안에만 있는 화면)</span><button type="button" class="b2">고른 것 원래대로</button></div>
+<div style="overflow-x: auto">
+<table class="t" style="width: 100%; min-width: 820px; font-size: 13px">
+<thead><tr><th scope="col" style="width: 5%"><span style="position: absolute; left: -9999px">고르기</span></th><th scope="col" style="width: 15%">바꾼 것 ↕</th><th scope="col" style="width: 24%">포탈에서는 ↕</th><th scope="col" style="width: 26%">vCenter 에서는 ↕</th><th scope="col" style="width: 18%">언제 · 누가 ↕</th><th scope="col" style="width: 12%"><span style="position: absolute; left: -9999px">동작</span></th></tr></thead>
+<tbody>
+<tr><td><input type="checkbox" aria-label="‘ERP’ 폴더 만듦 고르기"></td><th scope="row" style="font-weight: 400">폴더 만듦</th><td>Production › ERP</td><td class="s">없음</td><td>12-18 14:02 · admin</td><td><button type="button" class="b2" style="padding: 4px 10px">지우기</button></td></tr>
+<tr><td><input type="checkbox" aria-label="‘자동 발견’ 이름 바꿈 고르기"></td><th scope="row" style="font-weight: 400">이름 바꿈</th><td>자동 발견</td><td>Discovered virtual machine</td><td>12-18 14:05 · admin</td><td><button type="button" class="b2" style="padding: 4px 10px">원래대로</button></td></tr>
+<tr><td><input type="checkbox" aria-label="VM 8대 옮김 고르기"></td><th scope="row" style="font-weight: 400">VM 옮김 <b>8대</b> ▸</th><td>Production › ERP</td><td>Production › App</td><td>12-18 14:10 · admin</td><td><button type="button" class="b2" style="padding: 4px 10px">원래대로</button></td></tr>
+</tbody>
+</table>
+</div>
+<div class="s" style="padding: 8px 14px; border-top: 1px solid #1f2a40">같은 곳에서 같은 곳으로 옮긴 VM 은 한 줄로 묶고 ▸ 로 펼칩니다. vCenter 에서 폴더 · VM 이 지워지면 거기 걸린 편집은 ‘대상 없음’ 으로 남고 저절로 지우지 않습니다(여기서 지웁니다). 숨긴 폴더도 이 표에 ‘숨김’ 으로 나옵니다.</div>
+</section>
+
+<div class="anbox" style="padding: 12px 16px; font-size: 12px; line-height: 1.6; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 20px">
+<div style="display: flex; gap: 8px"><span class="an">1</span><span><b>폴더 추가</b> — ＋ 를 누르면 그 폴더 바로 아래 줄에 이름 칸이 열립니다. 포탈에만 생기는 폴더라 ‘포탈’ 딱지가 붙습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span><b>••• 차림표</b> — 고른 줄 아래에 열린 모습. 실제로는 줄 위에 떠서 열립니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">3</span><span><b>되돌리기 알림</b> — 화면 아래쪽에 뜹니다(여기서는 자리만 옮겨 그렸습니다).</span></div>
+<div style="display: flex; gap: 8px"><span class="an">4</span><span>~ <span class="an">9</span> 는 각각 따로 열리는 상태입니다. 한 화면에 함께 뜨지 않습니다. 물리서버 폴더 이름 · 날짜 · 계정은 예시입니다.</span></div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1860}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

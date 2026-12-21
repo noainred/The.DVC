@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>개요 — 두 안 비교와 결정 표</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{padding:10px 14px;text-align:left;vertical-align:top;line-height:1.55}
+.t tbody th,.t tbody td{border-top:1px solid #1f2a40}
+.t thead th{background:#0f1626;color:#8b9bb4;font-size:12px;font-weight:600}
+.t tbody th{font-weight:600;color:#e6edf6}
+.rec{display:inline-block;padding:1px 8px;border-radius:999px;background:rgba(59,130,246,.22);color:#b3d1ff;font-size:11px;font-weight:600}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.card ul{margin:8px 0 0;padding-left:18px;line-height:1.7;color:#c8d6e8}
+</style>
+</helmet>
+<div style="min-height: 1730px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 28px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+
+<div>
+<div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리 · 시안</div>
+<h1 style="margin: 4px 0 6px; font-size: 24px; font-weight: 700">서비스 인벤토리 폴더 개편</h1>
+<p style="margin: 0; max-width: 980px; color: #c8d6e8; line-height: 1.6">vCenter 에서 이미 서비스 단위로 나눠 두신 VM 폴더를 그대로 서비스 트리로 씁니다. 폴더는 포탈에서 더하고, 이름을 바꾸고, 옮기고, 지울 수 있고, 폴더마다 할당된 인프라의 합계를 봅니다. 규칙과 고정으로 서비스를 정의하던 지금 화면을 대신합니다.</p>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px">
+<div class="card" style="padding: 14px 18px">
+<div style="font-size: 12px; color: #fca5a5; font-weight: 600">없어지는 것</div>
+<ul>
+<li>소속 규칙(태그 · 이름 · 스캔 표지 · 폴더 규칙)</li>
+<li>한 대씩 고정</li>
+<li>‘정리할 것’ 대기열</li>
+<li>전역 서비스 목록과 연결표</li>
+<li>서비스 판(옆에서 열리던 상세) — 오른쪽 영역이 대신</li>
+</ul>
+</div>
+<div class="card" style="padding: 14px 18px">
+<div style="font-size: 12px; color: #8b9bb4; font-weight: 600">그대로 남는 것</div>
+<ul>
+<li>주소(도구 키 svc-inventory)와 메뉴 자리</li>
+<li>물리 서버 포함</li>
+<li>장애 · 백업 24h 칸</li>
+<li>등급 · 담당자</li>
+<li>전 법인 묶어 보기 · CSV · 범위 계정 가림</li>
+</ul>
+</div>
+<div class="card" style="padding: 14px 18px; border-color: #3b82f6">
+<div style="font-size: 12px; color: #7fb2ff; font-weight: 600">새로 생기는 것</div>
+<ul>
+<li>vCenter VM 폴더 트리(깊이 그대로)</li>
+<li>폴더 편집 — 추가 · 이름 바꾸기 · 이동 · 삭제 · VM 옮기기</li>
+<li>폴더별 인프라 합계 — VM · vCPU · 메모리 · 디스크 · 물리 서버 · 호스트</li>
+<li>상위 폴더 합계 = 하위 폴더 포함</li>
+</ul>
+</div>
+</div>
+
+<section class="card" style="overflow: hidden">
+<div style="padding: 12px 16px; border-bottom: 1px solid #1f2a40; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline">
+<h2 style="margin: 0; font-size: 16px; font-weight: 700">두 안 비교</h2>
+<span style="font-size: 12px; color: #8b9bb4">본 화면의 모양 · 합계 열 · 편집 동작은 두 안이 같습니다. 다른 것은 ‘트리의 원본이 어디인가’ 입니다.</span>
+</div>
+<div style="overflow-x: auto">
+<table class="t" style="width: 100%; min-width: 900px; font-size: 13px">
+<thead><tr>
+<th scope="col" style="width: 18%">항목</th>
+<th scope="col" style="width: 41%">A안 — vCenter 폴더를 계속 따라감 <span class="rec">권장</span></th>
+<th scope="col" style="width: 41%">B안 — 한 번 가져와 포탈이 가짐</th>
+</tr></thead>
+<tbody>
+<tr><th scope="row">트리의 원본</th><td>vCenter. 포탈에서 한 편집은 그 위에 덧씌웁니다.</td><td>포탈. vCenter 폴더는 처음 한 번 복사합니다.</td></tr>
+<tr><th scope="row">vCenter 에서 폴더를 정리하면</th><td>다음 수집 때 그대로 반영됩니다. 포탈에서 손댄 폴더 · VM 만 포탈 값을 지킵니다.</td><td>반영되지 않습니다. ‘다시 맞추기’ 에서 차이를 보고 골라서 반영합니다.</td></tr>
+<tr><th scope="row">새로 만든 VM</th><td>vCenter 폴더 자리에 바로 나타나고 합계에 들어갑니다.</td><td>‘새로 들어온 VM’ 에 모입니다. 넣을 폴더를 정해야 폴더 합계에 들어갑니다(법인 합계에는 바로).</td></tr>
+<tr><th scope="row">포탈에서 바꾼 곳 표시</th><td>있습니다 — ‘포탈’ · ‘이름 바꿈’ · ‘옮김’ 딱지와 ‘원래대로’.</td><td>없습니다. 포탈 트리가 곧 정답입니다.</td></tr>
+<tr><th scope="row">폴더 지우기</th><td>포탈에서 만든 폴더는 삭제, vCenter 폴더는 숨김(내용물은 한 단계 위로). 숨긴 폴더는 ‘바꾼 곳’ 에서 되살립니다.</td><td>삭제(내용물은 한 단계 위로).</td></tr>
+<tr><th scope="row">되돌리기</th><td>폴더 · VM 마다 ‘원래대로’ — vCenter 값으로 돌아갑니다.</td><td>방금 한 일 되돌리기만. vCenter 값으로는 ‘다시 맞추기’ 에서.</td></tr>
+<tr><th scope="row">손이 가는 일</th><td>적습니다 — 손댄 곳만 관리합니다.</td><td>많습니다 — vCenter 와 포탈 두 곳을 따로 관리합니다.</td></tr>
+<tr><th scope="row">수집 쪽 변경</th><td>폴더 식별자를 수집에 더합니다(지금은 경로 글자만 — vCenter 에서 이름을 바꾸면 덧씌움이 끊기지 않게).</td><td>같습니다(‘다시 맞추기’ 가 같은 식별자를 씁니다).</td></tr>
+<tr><th scope="row">권하는 이유</th><td>이미 vCenter 에서 서비스 단위로 나눠 두셨고 앞으로도 거기서 정리하실 것이므로, 두 곳을 따로 관리하지 않는 쪽입니다.</td><td>vCenter 폴더를 앞으로 손대지 않고 포탈에서만 정리하실 때 맞습니다.</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="card" style="overflow: hidden">
+<div style="padding: 12px 16px; border-bottom: 1px solid #1f2a40; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline">
+<h2 style="margin: 0; font-size: 16px; font-weight: 700">결정 표</h2>
+<span style="font-size: 12px; color: #8b9bb4">‘기본값’ 대로 그렸습니다. 컨펌하시면 기본값 그대로 구현하고, 바꾸실 항목만 말씀해 주시면 됩니다.</span>
+</div>
+<div style="overflow-x: auto">
+<table class="t" style="width: 100%; min-width: 900px; font-size: 13px">
+<thead><tr>
+<th scope="col" style="width: 5%">#</th>
+<th scope="col" style="width: 21%">정할 것</th>
+<th scope="col" style="width: 42%">기본값(이대로 그렸습니다)</th>
+<th scope="col" style="width: 32%">다른 선택</th>
+</tr></thead>
+<tbody>
+<tr><td>1</td><th scope="row">안</th><td>A안 — vCenter 폴더를 계속 따라감</td><td>B안 — 한 번 가져와 포탈이 가짐</td></tr>
+<tr><td>2</td><th scope="row">폴더 편집이 닿는 곳</th><td>포탈에만. vCenter 는 읽기만 하고 쓰지 않습니다.</td><td>vCenter 폴더도 함께 바꿈(쓰기 권한이 필요하고 되돌리기 어려워 권하지 않습니다)</td></tr>
+<tr><td>3</td><th scope="row">편집 방식</th><td>‘폴더 편집’ 을 켰을 때만 손잡이와 버튼이 보입니다. 바꾸면 바로 저장되고 ‘방금 한 일 되돌리기’ 가 뜹니다.</td><td>늘 켜 둠 / 모아서 한 번에 저장</td></tr>
+<tr><td>4</td><th scope="row">폴더를 지울 때 내용물</th><td>한 단계 위 폴더로 올립니다(올라갈 폴더 · VM · 물리 서버 수를 확인한 뒤).</td><td>비어 있을 때만 지울 수 있음</td></tr>
+<tr><td>5</td><th scope="row">물리 서버를 넣는 법</th><td>이미 있는 ‘물리서버 폴더’ 를 서비스 폴더에 연결 + 서버를 골라 직접 넣기.</td><td>직접 넣기만</td></tr>
+<tr><td>6</td><th scope="row">등급 · 담당자</th><td>폴더 속성. 비워 두면 가까운 상위 폴더의 값을 따르고 흐리게 보입니다.</td><td>폴더마다 따로(따르지 않음)</td></tr>
+<tr><td>7</td><th scope="row">전 법인 묶어 보기의 기준</th><td>보이는 경로가 같은 폴더끼리(대소문자 무시). 법인마다 이름이 다르면 포탈에서 이름을 바꿔 맞춥니다.</td><td>폴더 속성에 ‘묶음 이름’ 을 따로 두고 그것으로 묶음</td></tr>
+<tr><td>8</td><th scope="row">합계에 넣는 VM</th><td>템플릿 제외(지금과 같음), 꺼진 VM 포함 — 켜진 수를 함께 적습니다.</td><td>꺼진 VM 제외</td></tr>
+<tr><td>9</td><th scope="row">지금 있는 서비스 정의</th><td>개편 릴리스에서 화면에서 뺍니다. 저장된 규칙 · 고정 · 전역 목록 파일은 지우지 않고 남깁니다(되돌릴 수 있게).</td><td>등급 · 담당자를 이름이 같은 폴더로 옮겨 줌</td></tr>
+<tr><td>10</td><th scope="row">서비스 판(옆 상세)</th><td>없앱니다. 폴더를 고르면 오른쪽이 그 폴더의 합계 · 하위 폴더 · VM · 물리 서버입니다.</td><td>남김</td></tr>
+<tr><td>11</td><th scope="row">폴더가 없는 것</th><td>vCenter 맨 위(폴더 밖)에 있는 VM 과 폴더에 넣지 않은 물리 서버는 법인 아래 ‘폴더 없음’ 두 줄로 따로 보입니다.</td><td>법인 합계에만 넣고 줄은 만들지 않음</td></tr>
+<tr><td>12</td><th scope="row">설정 화면</th><td>없앱니다. 규칙과 전역 목록이 없어지면 담을 것이 남지 않습니다. 옛 주소로 들어오면 본 화면으로 보냅니다.</td><td>남김</td></tr>
+<tr><td>13</td><th scope="row">vCenter 하나에 데이터센터가 여럿일 때</th><td>하나면 단계를 만들지 않습니다(그린 모습). 둘 이상이면 법인 아래에 데이터센터 단계를 하나 둡니다. 이 모습은 그리지 않았습니다.</td><td>단계 없이 합침(이름이 같은 폴더는 한 줄)</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1730}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
