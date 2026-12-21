@@ -244,6 +244,12 @@ export function planChange(menuKey, actionKey, input = {}) {
   }
   if (a.kind === 'edit' || a.kind === 'settings') {
     const ch = cleanChanges(input.changes);
+    // 사용자 결정 '권한 칸 모두 8진수': 카탈로그가 8진수로 적은 칸은 0 ~ 0o7777 정수만(화면이 '0644' 를 420 으로 바꿔 보낸다 — 글자 · 범위 밖은 잘못 바꾼 값)
+    for (const k of Array.isArray(a.octal) ? a.octal : []) {
+      if (!Object.prototype.hasOwnProperty.call(ch, k)) continue;
+      const v = ch[k];
+      if (!Number.isInteger(v) || v < 0 || v > 0o7777) bad(`'${k}' 은 0 ~ 7777(8진수) 범위의 권한 값이어야 합니다.`, k);
+    }
     changedKeys = Object.keys(ch);
     body = ch;
   }

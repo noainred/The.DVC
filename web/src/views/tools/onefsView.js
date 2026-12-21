@@ -520,13 +520,29 @@ export function whereText(dev) {
   return dev.agent ? `${corp}엣지 → 로컬 클러스터 (중앙은 작업만 보냄)` : '중앙 → 클러스터 (이 법인에는 엣지가 없어 중앙이 직접 보냄)';
 }
 /** 미리보기(POST /preview 응답) → 요청 상자 줄들. 권한 칸은 시안처럼 한 줄로. */
-export function previewLines(pv) {
+/** 8진수 칸 — 서버 plan.fieldValue 'octal' 과 같은 형식(server/test 가 같은 입력으로 대조한다). */
+export const OCTAL_RE = /^0?[0-7]{1,4}$/;
+export const OCTAL_MAX = 0o7777;
+/** 정수 → '0700' 꼴(앞에 0 을 붙인 8진수 · 세 자리 미만은 0 으로 채움 — 0 → '0000' · 7 → '0007'). */
+export function octalText(n) { return `0${n.toString(8).padStart(3, '0')}`; }
+/** 8진수 글자 → 정수 | null(형식이 아니면). */
+export function parseOctal(s) {
+  const t = typeof s === 'string' ? s.trim() : '';
+  return OCTAL_RE.test(t) ? parseInt(t, 8) : null;
+}
+
+/**
+ * ② 확인 단계 '클러스터에 보낼 요청' 줄. 8진수 칸(opts.octal)은 보낼 정수 뒤에 8진수를 함께 적는다(사용자 결정 2026-12-21 '병기' — 보내는 값은 정수 그대로).
+ */
+export function previewLines(pv, opts = {}) {
   if (!pv || !pv.ok) return [];
+  const octal = opts.octal instanceof Set ? opts.octal : new Set(opts.octal || []);
   const lines = [`${pv.method} ${pv.path}`];
   const body = pv.body;
   if (body && typeof body === 'object' && !Array.isArray(body)) {
     for (const [k, v] of Object.entries(body)) {
       if (k === 'permissions' && Array.isArray(v)) lines.push(`${k}: ${permsWire(v)}`);
+      else if (octal.has(k) && Number.isInteger(v) && v >= 0 && v <= OCTAL_MAX) lines.push(`${k}: ${v} (8진수 ${octalText(v)})`);
       else lines.push(`${k}: ${v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)}`);
     }
   } else if (body !== undefined && body !== null) lines.push(JSON.stringify(body));
@@ -559,6 +575,12 @@ export function timelineSteps({ dev, kind, sentAt, r, verify }) {
   //   '작업 접수 — 보냄' 으로 그리지 않는다. 응답 자체를 받지 못한 경우(연결 · 시한 — code 'unknown')는 보냈을 수 있으므로 여기에 넣지 않는다.
   if (r && !r.ok && !r.timeline && r.code !== 'unknown') {
     steps.push({ title: '보내지 않음', time: clockTime(sentAt), tone: 'bad', sub: '포탈이 클러스터에 보내기 전에 멈췄습니다 — 클러스터는 바뀌지 않았습니다' });
+    return steps;
+  }
+  // v3.114.0 반증 3차 R2 · 사용자 결정 2026-12-21 '노란 응답 없음 한 줄': 포탈의 답 자체를 받지 못했으면(진행 기록 없음 — 연결 끊김 · 앞단 5xx) 접수 · 보냄을 단정하지 않는다.
+  //   시안의 '결과 모름'(접수는 확실하고 엣지가 시한 안에 답하지 않음 — 진행 기록 있음)은 아래 그대로 그린다.
+  if (r && !r.ok && !r.timeline && r.code === 'unknown') {
+    steps.push({ title: '포탈에 요청 보냄 — 응답 없음', time: clockTime(sentAt), tone: 'warn', sub: '포탈이 클러스터에 보냈는지 알 수 없습니다' });
     return steps;
   }
   steps.push({ title: '작업 접수', time: clockTime(tl.queuedAt || sentAt), tone: 'done',

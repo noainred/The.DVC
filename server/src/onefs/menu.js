@@ -40,6 +40,9 @@ const C = (f, l, fmt) => (fmt ? { f, l, fmt } : { f, l });
 const editRow = (tab, path, label = '수정', more = {}) => ({ key: `${tab}.edit`, label, tab, kind: 'edit', row: true, method: 'PUT', path, ...more });
 const delRow = (tab, path, label = '삭제', more = {}) => ({ key: `${tab}.delete`, label, tab, kind: 'delete', row: true, method: 'DELETE', path, ...more });
 const settings = (tab, path, label = '설정 수정', more = {}) => ({ key: `${tab}.settings`, label, tab, kind: 'settings', method: 'PUT', path, ...more });
+// v3.114.0(사용자 결정 2026-12-21 '권한 칸 모두 8진수'): 일반 수정 양식(행 수정 · 설정 수정)에서 8진수로 보이고 받는 권한 칸 — 이름 규칙으로 짐작하지 않고 동작마다 적는다.
+//   웹은 '0644' 를 정수 420 으로 바꿔 보내고, plan 은 이 칸이 0 ~ 0o7777 정수인지 본다(글자 · 범위 밖 거부).
+const SMB_PERM_OCTAL = Object.freeze(['directory_create_mask', 'directory_create_mode', 'file_create_mask', 'file_create_mode']);
 
 /**
  * 필드: { k:'본문 키(점 경로 가능)', l:'라벨', t:'text'|'path'|'int'|'bool'|'select'|'list'|'secret'|'json', req?, opts?, ph?, def? }
@@ -525,11 +528,11 @@ export const MENUS = Object.freeze([
           { k: 'host_acl', l: '호스트 제한', t: 'list', ph: 'allow:10.0.0.0/8\ndeny:ALL', adv: true },
           { k: 'oplocks', l: '오플록', t: 'bool', def: true, adv: true },
           { k: 'browsable', l: '목록 표시', t: 'bool', def: true, adv: true }, { k: 'access_based_enumeration', l: '권한 기준 목록(ABE)', t: 'bool', def: false, adv: true }] },
-      editRow('shares', '/platform/1/protocols/smb/shares/{id}'), delRow('shares', '/platform/1/protocols/smb/shares/{id}'),
+      editRow('shares', '/platform/1/protocols/smb/shares/{id}', '수정', { octal: SMB_PERM_OCTAL }), delRow('shares', '/platform/1/protocols/smb/shares/{id}'),
       delRow('sessions', '/platform/1/protocols/smb/sessions/{computer}/{user}', '연결 끊기'),
       delRow('openfiles', '/platform/1/protocols/smb/openfiles/{id}', '파일 닫기'),
       settings('global', '/platform/1/protocols/smb/settings/global', '전역 설정 수정'),
-      settings('defaults', '/platform/1/protocols/smb/settings/share', '공유 기본값 수정'),
+      settings('defaults', '/platform/1/protocols/smb/settings/share', '공유 기본값 수정', { octal: SMB_PERM_OCTAL }),
     ],
   },
   {
@@ -565,7 +568,7 @@ export const MENUS = Object.freeze([
         fields: [ZONE_FIELD, { k: 'name', l: '이름', t: 'text', req: true }, { k: 'path', l: '경로', t: 'path', req: true }, { k: 'owner', l: '소유자', t: 'text', req: true }, { k: 'create_path', l: '경로가 없으면 만든다', t: 'bool', def: false }] },
       editRow('buckets', '/platform/10/protocols/s3/buckets/{id}'), delRow('buckets', '/platform/10/protocols/s3/buckets/{id}'),
       settings('global', '/platform/10/protocols/s3/settings/global', '전역 설정 수정'),
-      settings('zone', '/platform/10/protocols/s3/settings/zone', '존 설정 수정'),
+      settings('zone', '/platform/10/protocols/s3/settings/zone', '존 설정 수정', { octal: ['bucket_directory_create_mode'] }),
     ],
   },
   {
@@ -612,6 +615,7 @@ export function catalogView() {
       tabs: m.tabs.map((t) => ({ key: t.key, label: t.label, list: t.list || null, columns: t.columns || null, id: t.id || 'id', zone: !!t.zone, ask: t.ask || null, flatten: t.flatten || null, hidden: !!t.hidden })),
       actions: m.actions.map((a) => ({
         key: a.key, label: a.label, tab: a.tab, kind: a.kind, row: !!a.row, risk: a.risk === 'danger' ? 'danger' : 'normal', note: a.note || null,
+        octal: Array.isArray(a.octal) ? [...a.octal] : null,
         fields: (a.fields || []).map((f) => ({ k: f.k, l: f.l, t: f.t, req: !!f.req, opts: f.opts || null, ph: f.ph || null, def: f.def ?? null, pathOnly: !!f.pathOnly, ui: f.ui || null, adv: !!f.adv, q: f.q || null })),
       })),
     })),

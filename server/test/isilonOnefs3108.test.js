@@ -399,9 +399,33 @@ test('⑧ 8진수 판정 — 웹 수정 양식(onefsText parseOctal)과 서버(p
   assert.deepEqual([...W.octalKeys(smb)], ['directory_create_mask']);
   // 공유 기본값(설정 탭 · 칸 정의 없음)도 같은 칸을 8진수로 — 데모 견본 응답 → 화면 객체(objectOf) → 수정 칸
   const D = await import('../src/onefs/demoData.js');
-  const defs = W.editFields(W.objectOf(D.demoFixture('smb', 'defaults', { name: 'x', nodes: 3, now: 1_800_000_000 })), { octal: W.octalKeys(smb) });
+  const defAct = smb.actions.find((a) => a.key === 'defaults.settings');
+  const defs = W.editFields(W.objectOf(D.demoFixture('smb', 'defaults', { name: 'x', nodes: 3, now: 1_800_000_000 })), { octal: W.octalKeys(smb, defAct) });
   assert.deepEqual(defs.find((x) => x.k === 'directory_create_mask'), { k: 'directory_create_mask', kind: 'octal', initial: '0700' });
-  assert.equal(defs.find((x) => x.k === 'file_create_mask')?.kind, 'num', '사용자가 정한 칸(디렉터리 생성 마스크)만 — 다른 마스크는 예전 그대로 수 칸');
+  // 사용자 결정 2026-12-21 '권한 칸 모두 8진수' — 위아래 마스크 칸이 같은 모양(반증 3차 R1: 448 옆 0700 이라 '0644' 가 10진 644 로 나갔다)
+  assert.deepEqual(defs.find((x) => x.k === 'file_create_mask'), { k: 'file_create_mask', kind: 'octal', initial: '0700' });
+  assert.equal(defs.find((x) => x.k === 'oplocks')?.kind, 'bool', '권한 칸이 아닌 칸은 그대로');
+  // 카탈로그가 동작마다 적는다(이름 규칙으로 짐작하지 않는다) — SMB 공유 수정 · 공유 기본값 수정 · S3 존 설정 수정
+  const perm = ['directory_create_mask', 'directory_create_mode', 'file_create_mask', 'file_create_mode'];
+  assert.deepEqual(smb.actions.find((a) => a.key === 'shares.edit').octal, perm);
+  assert.deepEqual(defAct.octal, perm);
+  const s3 = cat.menus.find((m) => m.key === 's3');
+  const zoneAct = s3.actions.find((a) => a.key === 'zone.settings');
+  assert.deepEqual(zoneAct.octal, ['bucket_directory_create_mode']);
+  const zf = W.editFields(W.objectOf(D.demoFixture('s3', 'zone', { name: 'x', nodes: 3, now: 1_800_000_000 })), { octal: W.octalKeys(s3, zoneAct) });
+  assert.deepEqual(zf.find((x) => x.k === 'bucket_directory_create_mode'), { k: 'bucket_directory_create_mode', kind: 'octal', initial: '0755' });
+  assert.deepEqual(W.diffChanges(zf, { bucket_directory_create_mode: '0750' }).changes, { bucket_directory_create_mode: 488 });
+  // 다른 동작에는 적지 않는다(8진수 칸이 없는 메뉴 · 동작은 null)
+  assert.equal(smb.actions.find((a) => a.key === 'global.settings').octal, null);
+  // 서버 판정: 8진수로 적은 칸은 0 ~ 0o7777 정수만 — 글자 · 범위 밖 · 소수는 거부, 적지 않은 칸은 예전처럼 어떤 수든
+  const ed = (changes) => P.planChange('smb', 'shares.edit', { row: { id: 'design' }, changes });
+  assert.equal(ed({ file_create_mask: 420 }).body.file_create_mask, 420);
+  assert.equal(ed({ directory_create_mode: 0 }).body.directory_create_mode, 0);
+  assert.equal(ed({ file_create_mode: 0o7777 }).body.file_create_mode, 4095);
+  for (const bad of ['0644', 4096, -1, 1.5]) assert.throws(() => ed({ file_create_mask: bad }), /0 ~ 7777\(8진수\)/, String(bad));
+  assert.equal(ed({ description: 'x', oplocks: false }).body.oplocks, false);
+  assert.throws(() => P.planChange('s3', 'zone.settings', { changes: { bucket_directory_create_mode: 9999 } }), /8진수/);
+  assert.equal(P.planChange('s3', 'zone.settings', { changes: { bucket_directory_create_mode: 488 } }).body.bucket_directory_create_mode, 488);
   const f = W.editFields({ name: 's', directory_create_mask: 448 }, { octal: W.octalKeys(smb) });
   assert.deepEqual(f.find((x) => x.k === 'directory_create_mask'), { k: 'directory_create_mask', kind: 'octal', initial: '0700' });
   assert.deepEqual(W.diffChanges(f, { directory_create_mask: '0755' }).changes, { directory_create_mask: 493 });
@@ -484,7 +508,9 @@ test('⑧ 엣지 인출에 판(proto)을 싣고 · 중앙은 그 값을 그대�
 test('⑧ 화면 배선 — 일반 수정 양식에 8진수 칸 · 변경은 상태를 버리지 않는 쓰기 + 판정 하나 · 연결 태그는 자기 시계(반증 재확인 1 · 4 · 8)', async () => {
   const { stripComments } = await import('./_stripComments.js');
   const ui = stripComments(fs.readFileSync(path.join(HERE, '../../web/src/views/tools/IsilonOnefsTool.jsx'), 'utf8'));
-  assert.match(ui, /editFields\(genericBase, \{ octal: octalKeys\(menu\) \}\)/);
+  assert.match(ui, /const octKeys = useMemo\(\(\) => octalKeys\(menu, a\), \[menu, a\]\);/);
+  assert.match(ui, /editFields\(genericBase, \{ octal: octKeys \}\)/);
+  assert.match(ui, /V\.previewLines\(pv\?\.v, \{ octal: octKeys \}\)/);
   assert.match(ui, /r = changeOutcome\(await sendJsonStatus\(`\/tools\/isilon-onefs\/\$\{enc\(dev\.id\)\}\/change`/);
   assert.match(ui, /catch \(e\) \{ r = changeOutcome\(null, e\); \}/);
   assert.doesNotMatch(ui, /sendJson\(`\/tools\/isilon-onefs\/\$\{enc\(dev\.id\)\}\/change`/, '변경은 sendJson(4xx 를 던져 상태를 잃는다)으로 보내지 않는다');

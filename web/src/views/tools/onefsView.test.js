@@ -416,10 +416,24 @@ describe('변경 흐름(시안 ②)', () => {
       expect(s[0].tone).toBe('bad');
       expect(s[0].sub).toMatch(/클러스터는 바뀌지 않았습니다/);
     }
-    // 응답을 못 받은 경우(연결 · 시한 — unknown)는 보냈을 수 있으므로 접수 줄부터 그대로
-    const u = timelineSteps({ dev, kind: 'create', sentAt: 1, r: { ok: false, code: 'unknown', reason: '응답 없음' } });
-    expect(u[0].title).toBe('작업 접수');
-    expect(u[u.length - 1].title).toBe('클러스터 응답 — 결과 모름');
+    // 포탈의 답 자체를 못 받은 경우(진행 기록 없음 — 연결 끊김 · 앞단 5xx): 접수 · 보냄을 단정하지 않는 노란 한 줄(사용자 결정 2026-12-21 · 반증 3차 R2)
+    for (const d of [dev, { ...dev, agent: 'pl-edge' }, { ...dev, demo: true }]) {
+      const u = timelineSteps({ dev: d, kind: 'create', sentAt: 1, r: { ok: false, code: 'unknown', unknown: true, reason: '응답 없음' } });
+      expect(u).toEqual([{ title: '포탈에 요청 보냄 — 응답 없음', time: u[0].time, tone: 'warn', sub: '포탈이 클러스터에 보냈는지 알 수 없습니다' }]);
+    }
+    // 시안의 '결과 모름' — 접수는 확실(진행 기록 있음)하고 엣지가 시한 안에 답하지 않음: 접수 줄부터 시안 그대로
+    const t = timelineSteps({ dev: { ...dev, agent: 'pl-edge', datacenter: '폴란드 법인' }, kind: 'create', sentAt: 1, r: { ok: false, code: 'unknown', reason: '시한', timeline: { via: 'edge', queuedAt: 1, pickedAt: 3, doneAt: null } } });
+    expect(t[0]).toMatchObject({ title: '작업 접수', tone: 'done', sub: '중앙이 작업 1건을 폴란드 법인 엣지 앞으로 올림' });
+    expect(t[t.length - 1]).toMatchObject({ title: '클러스터 응답 — 결과 모름', tone: 'warn' });
+  });
+  it('② 확인 단계 — 8진수 칸은 보낼 정수 뒤에 8진수를 함께(사용자 결정 \'병기\') · 범위 밖 · 글자 · 다른 칸은 그대로', () => {
+    const pv = { ok: true, method: 'PUT', path: '/platform/1/protocols/smb/shares/design?zone=System', body: { directory_create_mask: 493, file_create_mode: 0, x: 448, directory_create_mode: 4096, file_create_mask: '0644' } };
+    expect(previewLines(pv, { octal: new Set(['directory_create_mask', 'file_create_mode', 'directory_create_mode', 'file_create_mask']) })).toEqual([
+      'PUT /platform/1/protocols/smb/shares/design?zone=System',
+      'directory_create_mask: 493 (8진수 0755)', 'file_create_mode: 0 (8진수 0000)', 'x: 448', 'directory_create_mode: 4096', 'file_create_mask: 0644',
+    ]);
+    expect(previewLines(pv)[1]).toBe('directory_create_mask: 493');
+    expect(previewLines(pv, { octal: ['x'] })[3]).toBe('x: 448 (8진수 0700)');
   });
   it('진행 줄 — 엣지가 보내지 않음(옛 판 · 판 불일치) · 가져갔는지에 따라 문구가 다르다', () => {
     const notPicked = timelineSteps({ dev, kind: 'create', sentAt: 1, r: { ok: false, code: 'not-sent', reason: '옛 판', timeline: { via: 'edge', queuedAt: 1, doneAt: 9 } } });

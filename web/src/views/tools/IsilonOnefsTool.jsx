@@ -741,7 +741,8 @@ function ChangePanel({ a, row, zone, dev, menu, tab, cat, zoneList, crumb, write
       .then((r) => { if (!dead) setGenericBase(r.ok ? objectOf(r.value?.data) || {} : { __err: r.reason || '현재 값을 읽지 못했습니다' }); });
     return () => { dead = true; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const gfields = useMemo(() => (genericBase && !genericBase.__err ? editFields(genericBase, { octal: octalKeys(menu) }) : []), [genericBase]); // eslint-disable-line react-hooks/exhaustive-deps
+  const octKeys = useMemo(() => octalKeys(menu, a), [menu, a]);
+  const gfields = useMemo(() => (genericBase && !genericBase.__err ? editFields(genericBase, { octal: octKeys }) : []), [genericBase]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (gfields.length) setGform(Object.fromEntries(gfields.map((f) => [f.k, f.initial]))); }, [gfields]);
 
   const setField = (k, v) => { setForm((f) => ({ ...f, [k]: v })); setTouched((t) => new Set(t).add(k)); };
@@ -913,7 +914,7 @@ function ChangePanel({ a, row, zone, dev, menu, tab, cat, zoneList, crumb, write
             <div className="ofs-muted" style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>클러스터에 보낼 요청</div>
             {pv?.loading ? <div className="ofs-code">요청을 만드는 중…</div>
               : pv?.err ? <div className="ofs-err">요청을 만들지 못했습니다 — {pv.err}</div>
-                : <pre className="ofs-code">{V.previewLines(pv?.v).join('\n')}</pre>}
+                : <pre className="ofs-code">{V.previewLines(pv?.v, { octal: octKeys }).join('\n')}</pre>}
           </div>
           <label className="ofs-fld">계속하려면 클러스터 이름을 입력하세요
             <input className="ofs-in ofs-mono" placeholder={dev.name} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" />

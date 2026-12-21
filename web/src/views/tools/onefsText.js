@@ -8,7 +8,7 @@
  *  · 일반 수정 양식은 스칼라 칸(글자 · 수 · 예/아니오)과 문자열 배열만 — 서버 plan.cleanChanges 와 같은 범위.
  */
 import { numOrNull } from '../../numOrNull.js';
-import { permsText } from './onefsView.js';
+import { permsText, OCTAL_RE, OCTAL_MAX, octalText, parseOctal } from './onefsView.js';
 
 export const MAX_AUTO_COLS = 7;
 
@@ -126,23 +126,17 @@ export function editFields(obj, opts = {}) {
   });
 }
 
-/** 8진수 칸 — 서버 plan.fieldValue 'octal' 과 같은 형식(server/test 가 같은 입력으로 대조한다). */
-export const OCTAL_RE = /^0?[0-7]{1,4}$/;
-const OCTAL_MAX = 0o7777;
-/** 정수 → '0700' 꼴(앞에 0 을 붙인 8진수 · 세 자리 미만은 0 으로 채움 — 0 → '0000' · 7 → '0007'). */
-export function octalText(n) { return `0${n.toString(8).padStart(3, '0')}`; }
-/** 8진수 글자 → 정수 | null(형식이 아니면). */
-export function parseOctal(s) {
-  const t = typeof s === 'string' ? s.trim() : '';
-  return OCTAL_RE.test(t) ? parseInt(t, 8) : null;
-}
+/** 8진수 칸 판정은 onefsView 에 하나(확인 단계 병기도 같은 것을 쓴다) — 여기서는 다시 내보낸다(서버 시험이 이 모듈에서 가져간다). */
+export { OCTAL_RE, octalText, parseOctal };
 /**
- * 메뉴의 액션 칸 중 8진수 칸 이름 — 일반 수정 양식(행 수정 · 설정 수정)에 건넨다. 탭이 아니라 메뉴 전체에서 모은다:
- *   같은 프로토콜의 같은 칸 이름은 같은 뜻이다(SMB 공유의 directory_create_mask = 공유 기본값의 directory_create_mask — 한쪽만 8진수면 같은 값이 448 · 0700 두 모양으로 보인다).
+ * 일반 수정 양식(행 수정 · 설정 수정)에서 8진수로 보이고 받는 칸 이름.
+ *  · 메뉴 전체의 만들기 칸 중 t:'octal'(같은 프로토콜의 같은 칸 이름은 같은 뜻 — SMB 공유의 directory_create_mask = 공유 기본값의 그것)
+ *  · 그 동작이 카탈로그에 적은 `octal`(사용자 결정 2026-12-21 '권한 칸 모두 8진수' — 이름 규칙으로 짐작하지 않는다)
  */
-export function octalKeys(menu) {
+export function octalKeys(menu, action) {
   const out = new Set();
   for (const x of menu?.actions || []) for (const f of x.fields || []) if (f.t === 'octal') out.add(f.k);
+  for (const k of Array.isArray(action?.octal) ? action.octal : []) if (typeof k === 'string' && k) out.add(k);
   return out;
 }
 /**

@@ -57,6 +57,9 @@ describe('일반 수정 양식 — 서버 plan.cleanChanges 와 같은 범위', 
     expect([...octalKeys(menu)]).toEqual(['directory_create_mask', 'file_create_mask']);
     expect([...octalKeys(null)]).toEqual([]);
     expect([...octalKeys({ actions: [{ tab: 'x' }, { tab: 'y', fields: [{ k: 'n', t: 'int' }] }] })]).toEqual([]);
+    // 동작이 카탈로그에 적은 8진수 칸(사용자 결정 '권한 칸 모두 8진수') — 그 동작에만 더한다
+    expect([...octalKeys(menu, { octal: ['file_create_mode', '', 3] })]).toEqual(['directory_create_mask', 'file_create_mask', 'file_create_mode']);
+    expect([...octalKeys(menu, { octal: null })]).toEqual(['directory_create_mask', 'file_create_mask']);
     const octal = octalKeys(menu);
     const f = editFields({ name: 's', directory_create_mask: 448 }, { octal });
     expect(f.find((x) => x.k === 'directory_create_mask')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '0700' });
