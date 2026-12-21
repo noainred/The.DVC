@@ -436,7 +436,7 @@ test('6 이전 값을 봉인하지 못했거나 다른 키로 봉인했으면 �
   // (가) 도는 중에 키가 바뀜 — 값은 남기되 다른 키로 봉인됐다는 흔적
   const r1 = childRun(dir, commit(['x:s1', 'x:s2']), { SECRETS_KEY: KB });
   assert.deepEqual(r1.c, { ok: true, prevIssue: 'other-key', hasPrevious: true });
-  assert.deepEqual(r1.m, { ok: true, prevIssue: 'other-key', hasCurrent: true });
+  assert.deepEqual(r1.m, { ok: true, prevIssue: 'other-key', hasCurrent: true, replacedCurrent: false });
   assert.deepEqual(r1.h.slice(-2), ['prev-other-key', 'verified'], '흔적은 본 사건보다 먼저 — 계정의 마지막 이력은 verified 그대로');
   assert.deepEqual(r1.hm.slice(-2), ['prev-other-key', 'check']);
   assert.deepEqual(r1.rows, [['x:s1', 'verified', true, true], ['x:s2', 'check', true, false]]);

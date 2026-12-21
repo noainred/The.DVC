@@ -29,7 +29,11 @@ const SPECIAL = '!@#$^*_-+=.,?~';
 /** 사람이 넣은 값(단일 · 고정 문구 · 회차 문구)에 허용하는 문자 — 이 밖의 문자가 있으면 거부한다. */
 const ALLOWED_RE = /^[A-Za-z0-9!@#$^*_\-+=.,?~:;()[\]{}]+$/;
 
-/** 장비 종류별 규칙. 길이 상한은 장비 문서 기준의 보수적인 기본값이고 실기에서 확인하지 않았다 — 설정으로 바꿀 수 있다. */
+/**
+ * 장비 종류별 규칙. 길이 상한은 장비 문서 기준의 보수적인 기본값이고 실기에서 확인하지 않았다.
+ * 설정으로 바꾸는 길은 **없다**(v3.116 정정 — 예전 주석은 '설정으로 바꿀 수 있다' 고 했지만 `deviceRules` 인자를 넘기는 호출부가 없다 · 설정 파일에도 그 칸이 없다).
+ * 인자를 살리려면 계획(`runner.makePlan`)과 재계산(`rederivePassword`)에 **같이** 넘길 것 — 한쪽만 넘기면 씨앗 파생 값의 길이가 갈려 재계산이 다른 값을 낸다.
+ */
 export const DEVICE_RULES = Object.freeze({
   'vm-linux': { maxLen: 64, forbid: '' },
   'bm-linux': { maxLen: 64, forbid: '' },
@@ -40,11 +44,20 @@ export const DEVICE_RULES = Object.freeze({
 });
 
 export const DEFAULT_COMPLEXITY = Object.freeze({ minLen: 14, upper: true, lower: true, digit: true, special: true });
-const MIN_LEN_FLOOR = 8;
-const MAX_LEN_CEIL = 64;
+export const MIN_LEN_FLOOR = 8;
+export const MAX_LEN_CEIL = 64;
+
+/**
+ * 최소 길이 칸에 **값이 왔는가**(순수) — 수이거나 숫자 글자일 때만. '' · null · boolean · 배열은 '안 줌' 이다
+ * (v3.116 점검 D3: `Number('') === 0` · `Number(null) === 0` · `Number(true) === 1` 이 하한 8자로 내려가 새 값 기준이 말없이 낮아졌다 — settings.js clampInt 와 같은 뜻).
+ */
+export function minLenGiven(v) {
+  if (typeof v === 'number') return Number.isFinite(v);
+  return typeof v === 'string' && v.length <= 8 && /^\s*[0-9]{1,4}\s*$/.test(v);
+}
 
 export function normalizeComplexity(c = {}) {
-  const n = Math.floor(Number(c.minLen));
+  const n = minLenGiven(c?.minLen) ? Math.floor(Number(c.minLen)) : NaN;
   return {
     minLen: Number.isFinite(n) ? Math.min(MAX_LEN_CEIL, Math.max(MIN_LEN_FLOOR, n)) : DEFAULT_COMPLEXITY.minLen,
     upper: c.upper !== false, lower: c.lower !== false, digit: c.digit !== false, special: c.special !== false,
@@ -69,8 +82,9 @@ export function checkPassword(pw, { complexity = DEFAULT_COMPLEXITY, kind = 'vm-
   const c = normalizeComplexity(complexity);
   const d = deviceRule(kind, deviceRules);
   if (!ALLOWED_RE.test(pw)) issues.push('charset');
-  if (pw.length < c.minLen) issues.push('short');
-  if (pw.length > d.maxLen) issues.push('long');
+  // v3.116(점검 B9): 설정의 최소 길이가 이 장비 종류의 상한보다 크면 어떤 값도 둘을 함께 맞출 수 없다 — 예전에는 만든 값이 전부 '짧다' 로만 떨어져 원인(설정)을 알 수 없었다
+  if (c.minLen > d.maxLen) issues.push('min-over-device');
+  else { if (pw.length < c.minLen) issues.push('short'); if (pw.length > d.maxLen) issues.push('long'); }
   if (c.upper && !/[A-Z]/.test(pw)) issues.push('upper');
   if (c.lower && !/[a-z]/.test(pw)) issues.push('lower');
   if (c.digit && !/[0-9]/.test(pw)) issues.push('digit');
@@ -84,6 +98,7 @@ export const ISSUE_TEXT = Object.freeze({
   empty: '값이 없습니다', charset: '허용하지 않는 문자가 있습니다', short: '최소 길이보다 짧습니다', long: '이 장비 종류의 길이 상한을 넘습니다',
   upper: '대문자가 없습니다', lower: '소문자가 없습니다', digit: '숫자가 없습니다', special: '특수문자가 없습니다',
   'device-char': '이 장비 종류에서 쓸 수 없는 문자가 있습니다', 'same-as-old': '기존 후보와 같은 값입니다',
+  'min-over-device': '설정의 최소 길이가 이 장비 종류의 길이 상한보다 큽니다 — 새 값 기준의 최소 길이를 낮추세요',
   'no-host': '서버 이름을 읽지 못했습니다', 'host-short': '서버 이름이 규칙의 글자 수보다 짧습니다', 'ip-short': '주소의 숫자가 규칙의 자릿수보다 적습니다', 'no-ip': '주소를 읽지 못했습니다', 'no-secret': '회차 비밀 문구가 없습니다',
   'no-single': '이 범위에 넣은 단일 비밀번호가 없습니다', 'no-seed': '비밀 씨앗이 없습니다', 'no-key': '서버 고유 번호가 없습니다', 'derive-version': '이 판이 모르는 파생 판본입니다',
 });

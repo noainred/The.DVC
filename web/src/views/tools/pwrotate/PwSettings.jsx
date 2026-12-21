@@ -36,6 +36,9 @@ const SETTING_LABEL = {
 
 export default function PwSettings({ status }) {
   const L = status.limits;
+  // 차단기 · 재검증 범위 — 서버가 limits 로 주면 그 값(아직 주지 않는 판에서는 서버 정규화와 같은 값으로 대신한다)
+  const BR = { consecutive: [2, 20], sameReason: [2, 50], failPct: [5, 90], minSample: [5, 200], ...(L.breaker || {}) };
+  const RH = L.reverifyHours || [0, 168];
   const [s, setS] = useState(() => JSON.parse(JSON.stringify(status.settings)));
   const [waves, setWaves] = useState((status.settings.waves || []).join(', '));
   const [linuxLogin, setLinuxLogin] = useState((status.settings.linuxLogin || []).join(', '));
@@ -90,10 +93,10 @@ export default function PwSettings({ status }) {
           <Note>서버의 잠금 정책(예: 5번 틀리면 잠금)보다 낮게 두세요. 한 번 거부된 값은 그 서버 · 계정에 다시 넣지 않고, 실패한 서버를 자동으로 다시 시도하지 않습니다. admin 으로 들어가 su 로 root 값을 넣는 서버는 root 에 대한 시도가 계정당 상한의 두 배까지 될 수 있습니다(직접 로그인 시도와 su 시도를 따로 셉니다).</Note>
           <b>차단기</b>
           <div style={rowStyle}>
-            <N label="연속 실패" value={s.breaker?.consecutive} onChange={(v) => sub('breaker', { consecutive: v })} range={[2, 20]} unit="대" />
-            <N label="같은 사유" value={s.breaker?.sameReason} onChange={(v) => sub('breaker', { sameReason: v })} range={[2, 50]} unit="대" />
-            <N label="실패율" value={s.breaker?.failPct} onChange={(v) => sub('breaker', { failPct: v })} range={[5, 90]} unit="%" />
-            <N label="실패율 최소 표본" value={s.breaker?.minSample} onChange={(v) => sub('breaker', { minSample: v })} range={[5, 200]} unit="대" />
+            <N label="연속 실패" value={s.breaker?.consecutive} onChange={(v) => sub('breaker', { consecutive: v })} range={BR.consecutive} unit="대" />
+            <N label="같은 사유" value={s.breaker?.sameReason} onChange={(v) => sub('breaker', { sameReason: v })} range={BR.sameReason} unit="대" />
+            <N label="실패율" value={s.breaker?.failPct} onChange={(v) => sub('breaker', { failPct: v })} range={BR.failPct} unit="%" />
+            <N label="실패율 최소 표본" value={s.breaker?.minSample} onChange={(v) => sub('breaker', { minSample: v })} range={BR.minSample} unit="대" />
           </div>
           <Note>어느 하나에 닿으면 그 단계를 멈추고 사람이 볼 때까지 새 묶음을 보내지 않습니다.</Note>
         </div>
@@ -107,7 +110,7 @@ export default function PwSettings({ status }) {
               <option value="reset">재설정(관리자 권한으로 덮어씀 — 그 계정의 암호화 파일을 잃을 수 있음)</option>
             </Select></label>
           <N label="물리 Windows 서버 WinRM 포트" value={s.winrmPort} onChange={(v) => set({ winrmPort: v })} range={L.winrmPort} unit="HTTPS · NTLM" />
-          <N label="자동 재검증(바꾼 뒤)" value={s.reverifyHours} onChange={(v) => set({ reverifyHours: v })} range={[0, 168]} unit="시간 뒤(0 = 안 함)" />
+          <N label="자동 재검증(바꾼 뒤)" value={s.reverifyHours} onChange={(v) => set({ reverifyHours: v })} range={RH} unit="시간 뒤(0 = 안 함)" />
           <N label="열람한 값 가리기" value={s.revealSeconds} onChange={(v) => set({ revealSeconds: v })} range={L.revealSeconds} unit="초 뒤" />
         </div>
         <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -121,7 +124,7 @@ export default function PwSettings({ status }) {
           <Note>법인마다 현지 시각이 다릅니다 — 법인별 시간대를 따로 정하지 않은 법인은 기본 시간대로 계산합니다.</Note>
           <b>새 값 기준</b>
           <div style={rowStyle}>
-            <N label="최소 길이" value={s.complexity?.minLen} onChange={(v) => sub('complexity', { minLen: v })} unit="자" />
+            <N label="최소 길이" value={s.complexity?.minLen} onChange={(v) => sub('complexity', { minLen: v })} range={L.minLen} unit="자" />
             {[['upper', '대문자'], ['lower', '소문자'], ['digit', '숫자'], ['special', '특수문자']].map(([k, label]) => <C key={k} label={label} checked={s.complexity?.[k]} onChange={(v) => sub('complexity', { [k]: v })} />)}
           </div>
           <b>기본 로그인 계정</b>

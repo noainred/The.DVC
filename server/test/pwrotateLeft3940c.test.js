@@ -194,7 +194,7 @@ test('A5 새 값 복잡도 — 단일 · 씨앗 파생 · 규칙 조합 · 무�
   // 씨앗 파생 — 장비 길이 상한이 최소 길이보다 짧으면 약한 값을 만들지 않고 실패
   const seed = 'seed-seed-seed-seed-1234';
   assert.equal(P.planPasswords({ method: 'derive', targets: [tg('a')], secrets: { seed }, complexity: cx }).ok, true);
-  assert.deepEqual(issues(P.planPasswords({ method: 'derive', targets: [tg('a', 'idrac')], secrets: { seed }, complexity: { ...cx, minLen: 24 } })), ['short']);
+  assert.deepEqual(issues(P.planPasswords({ method: 'derive', targets: [tg('a', 'idrac')], secrets: { seed }, complexity: { ...cx, minLen: 24 } })), ['min-over-device']);   // v3.116(B9): 원인을 말하는 사유(예전 'short' — 설정을 낮추라는 뜻이 없었다)
   // 규칙 조합
   const rule = { tokens: [{ type: 'host', from: 'tail', n: 2 }, { type: 'secret' }] };
   assert.ok(issues(P.planPasswords({ method: 'compose', rule, targets: [tg('a')], secrets: { secret: 'abcdef' }, complexity: cx })).includes('short'));

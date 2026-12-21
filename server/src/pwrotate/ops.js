@@ -32,17 +32,39 @@ export { opError };
 
 /* ── 만들기 ─────────────────────────────────────────────────────────────── */
 
-function normalizeScope(input = {}, kind) {
-  const arr = (v, max, re) => (Array.isArray(v) ? [...new Set(v.map((x) => s(x, 300)).filter((x) => x && (!re || re.test(x))))].slice(0, max) : []);
+/**
+ * 범위 정제. **지정하지 않은 칸(없음 · undefined · null)만 '전체'** 다 — 칸이 왔는데 형이 틀리거나 일부가 정제에서 떨어지면 거절한다(v3.116 점검 D1).
+ * 예전에는 그런 칸이 말없이 빈 목록이 되어 '범위 없음 = 전 대상' 으로 회차가 만들어졌다(고른 서버 목록의 형이 틀리면 전 대상 회차).
+ *  · 목록 칸(vcenterIds · kinds · keys): 배열이어야 하고, 항목은 전부 빈칸 아닌 글자 · 형식 · 상한 안이어야 한다(하나라도 떨어지면 400 — 일부만으로 만들지 않는다).
+ *    빈 배열은 vcenterIds · kinds 에서는 '가리지 않음'(화면이 그렇게 보낸다), **keys 에서는 '고른 서버 없음' 이라 거절**한다.
+ *  · kinds 는 OS 회차에서만(다른 종류의 회차에 값이 오면 거절) · ad 는 any · joined · unjoined · folder 는 { vcenterId, path } 글자.
+ */
+const KEY_RE = /^[A-Za-z]{1,8}:[^\s]{1,280}$/;
+function normalizeScope(input, kind) {
+  const bad = (what) => opError(400, `범위의 ${what} 값이 올바르지 않습니다 — 회차를 만들지 않았습니다(범위를 다시 고르세요)`, { code: 'bad-scope' });
+  if (input == null) input = {};
+  if (typeof input !== 'object' || Array.isArray(input)) throw bad('형식');
+  const given = (v) => v !== undefined && v !== null;
+  const arr = (v, what, max, ok) => {
+    if (!given(v)) return [];
+    if (!Array.isArray(v) || v.length > max) throw bad(what);
+    for (const x of v) if (typeof x !== 'string' || !x.trim() || x.length > 300 || (ok && !ok(x.trim()))) throw bad(what);
+    return [...new Set(v.map((x) => x.trim()))];
+  };
+  if (given(input.keys) && Array.isArray(input.keys) && !input.keys.length) throw opError(400, '고른 서버가 없습니다 — 회차를 만들지 않았습니다', { code: 'bad-scope' });
+  if (kind !== 'os' && given(input.kinds) && (!Array.isArray(input.kinds) || input.kinds.length)) throw bad('서버 종류(kinds — OS 회차에서만 씁니다)');
+  if (given(input.ad) && !['any', 'joined', 'unjoined'].includes(input.ad)) throw bad('AD 가입 여부(ad)');
   const scope = {
-    vcenterIds: arr(input.vcenterIds, 200),
-    kinds: kind === 'os' ? arr(input.kinds, 4).filter((k) => OS_KINDS.includes(k)) : [],
-    keys: arr(input.keys, MAX_TARGETS, /^[A-Za-z]{1,8}:[^\s]{1,280}$/),
+    vcenterIds: arr(input.vcenterIds, '법인(vcenterIds)', 200),
+    kinds: kind === 'os' ? arr(input.kinds, '서버 종류(kinds)', 4, (k) => OS_KINDS.includes(k)) : [],
+    keys: arr(input.keys, '서버 목록(keys)', MAX_TARGETS, (k) => KEY_RE.test(k)),
     ad: input.ad === 'joined' || input.ad === 'unjoined' ? input.ad : 'any',
     folder: null,
   };
-  if (input.folder && typeof input.folder === 'object' && typeof input.folder.path === 'string' && input.folder.vcenterId) {
-    scope.folder = { vcenterId: s(input.folder.vcenterId, 128), path: String(input.folder.path).slice(0, 1024) };
+  if (given(input.folder)) {
+    const f = input.folder;
+    if (typeof f !== 'object' || Array.isArray(f) || typeof f.path !== 'string' || f.path.length > 1024 || typeof f.vcenterId !== 'string' || !f.vcenterId.trim() || f.vcenterId.length > 128) throw bad('폴더(folder)');
+    scope.folder = { vcenterId: f.vcenterId.trim(), path: f.path };
   }
   return scope;
 }
@@ -52,6 +74,10 @@ function normalizeScope(input = {}, kind) {
  * @param {object} input { campaign, kind, title, scope, method, rule, singleScope, accounts:{linuxLogin, winLogin, root, loginSelf, extra}, candidates:[string], pilotCount }
  */
 export async function createOp(input = {}, { by = '', _targets = null } = {}) {
+  // 글자 칸에 배열 · 객체가 오면 글자로 바꿔 받지 않는다(v3.116 점검 D12 — `String(['a'])` 는 'a' 다)
+  for (const [k, label] of [['campaign', '작전 이름'], ['title', '제목'], ['kind', '회차 종류'], ['method', '새 비밀번호 방식'], ['singleScope', '단일 비밀번호 범위']]) {
+    if (input[k] != null && typeof input[k] !== 'string') throw opError(400, `${label} 칸의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
+  }
   const kind = OP_KINDS.includes(input.kind) ? input.kind : null;
   if (!kind) throw opError(400, '회차 종류(os · esxi · idrac)를 고르지 않았습니다');
   const campaign = s(input.campaign, 80);
@@ -73,9 +99,18 @@ export async function createOp(input = {}, { by = '', _targets = null } = {}) {
     extra: Array.isArray(a.extra) ? [...new Set(a.extra.map((x) => s(x, 40)).filter((x) => ACCOUNT_RE.test(x) || WIN_ACCOUNT_RE.test(x)))].slice(0, LIMITS.accounts) : [],
     device: ACCOUNT_RE.test(s(a.device, 40)) ? s(a.device, 40) : 'root',
   };
-  const rawCands = (Array.isArray(input.candidates) ? input.candidates : []).filter((c) => typeof c === 'string' && c.length > 0 && c.length <= 256 && !/[\r\n\0]/.test(c));
+  // 후보는 말없이 빼지 않는다(v3.116 점검 D12 — 256자 넘는 후보 · 줄바꿈이 든 후보가 조용히 빠져, 사람은 넣었다고 아는 값이 시도되지 않았다). 빈 칸만 건너뛴다. 문구에 값은 싣지 않는다.
+  if (input.candidates != null && !Array.isArray(input.candidates)) throw opError(400, '기존 비밀번호 후보의 형식이 올바르지 않습니다(목록이어야 합니다)', { code: 'bad-input' });
   if (Array.isArray(input.candidates) && input.candidates.length > MAX_CANDS) throw opError(400, `기존 비밀번호 후보는 ${MAX_CANDS}개까지입니다`);
-  const scope = normalizeScope(input.scope || {}, kind);
+  const rawCands = [];
+  for (const [i, c] of (input.candidates || []).entries()) {
+    if (c === '' || c == null) continue;
+    if (typeof c !== 'string') throw opError(400, `기존 비밀번호 후보 ${i + 1}번의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
+    if (c.length > 256) throw opError(400, `기존 비밀번호 후보 ${i + 1}번이 너무 깁니다(256자까지) — 회차를 만들지 않았습니다`, { code: 'bad-input' });
+    if (/[\r\n\0]/.test(c)) throw opError(400, `기존 비밀번호 후보 ${i + 1}번에 줄바꿈 · 제어 문자가 있습니다 — 회차를 만들지 않았습니다`, { code: 'bad-input' });
+    rawCands.push(c);
+  }
+  const scope = normalizeScope(input.scope, kind);
   let pilotCount = Math.min(LIMITS.pilotMax, Math.max(1, Math.floor(Number(input.pilotCount)) || 5));
 
   const loaded = _targets || await loadTargets(kind);

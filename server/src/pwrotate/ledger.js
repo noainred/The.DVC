@@ -162,7 +162,7 @@ export async function commitVerified(opId, campaign, key, account, { oldValue = 
 
 /**
  * 확인 필요 · 검증 대기 — 이전 · 새 값 둘 다 보존한다(예정 값을 지우지 않는다).
- * @returns {Promise<false|{ok:true, prevIssue:''|'seal-failed'|'other-key', hasCurrent:boolean}>} 이 회차의 예정이 아니면 false
+ * @returns {Promise<false|{ok:true, prevIssue:''|'seal-failed'|'other-key', hasCurrent:boolean, replacedCurrent:boolean}>} 이 회차의 예정이 아니면 false
  */
 export async function markCheck(opId, key, account, { oldValue = null, event = 'check' } = {}) {
   const db = await pwDb();
@@ -172,10 +172,25 @@ export async function markCheck(opId, key, account, { oldValue = null, event = '
     if (!row || row.plan_op !== opId) return false;
     if (issue) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, OLD_ISSUE_EVENT[issue], '');
     // 원장에 현재 값이 없던 서버면 이번에 로그인에 쓴 값을 현재 값 자리에 남긴다(둘 중 무엇이 맞는지 사람이 가릴 수 있게).
+    let replaced = false;
     if (!row.cur && sealedOld) db.run('UPDATE ledger SET cur = ? WHERE key = ? AND account = ?', sealedOld, key, account);
+    else if (row.cur && sealedOld && !issue) {
+      // v3.116(점검 B3 — 재현): 원장의 현재 값(V1)이 거부되고 사람이 넣은 후보(X)로 로그인한 서버 — 예전에는 X 를 어디에도 적지 않아, 뒤늦게 검증되면 이전 값 칸에 낡은 V1 이 남고
+      //   회차를 닫으면 후보도 지워져 **서버에 실제로 있던 값 X 가 포탈에서 사라졌다**(바로 '변경됨' 이 된 경로는 X 를 이전 값으로 남긴다 — 두 경로가 어긋났다).
+      //   로그인에 실제 쓴 값이 원장의 현재 값과 다르면 X 를 현재 값 자리에 두고, V1 은 값 있는 이력(cur-replaced)으로 내린다. 예정 값은 그대로다.
+      //   작전 · 변경 · 검증 시각은 V1 의 것이라 비운다 — X 는 이 포탈이 바꾸고 검증한 값이 아니다('끝난 서버' 질의에 걸리지 않게 · B4).
+      //   못 연 현재 값은 건드리지 않는다(E4 — 견줄 수 없다).
+      const o = openStrict(row.cur);
+      if (o.ok && o.value !== oldValue) {
+        db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', now(), key, account, opId, 'cur-replaced', row.cur, '');
+        db.run('UPDATE ledger SET cur = ?, campaign = NULL, changed_at = NULL, verified_at = NULL WHERE key = ? AND account = ?', sealedOld, key, account);
+        db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account);   // 거부 표지는 V1 의 것이다 — X 는 방금 로그인됐다
+        replaced = true;
+      }
+    }
     db.run("UPDATE ledger SET phase = 'check', updated_at = ? WHERE key = ? AND account = ?", now(), key, account);
     db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId, t(event, 24), '');
-    return { ok: true, prevIssue: issue, hasCurrent: !!(row.cur || sealedOld) };
+    return { ok: true, prevIssue: issue, hasCurrent: !!(row.cur || sealedOld), replacedCurrent: replaced };
   });
 }
 
@@ -295,11 +310,36 @@ export async function revealDropped(key, account, { by = '', histId = null } = {
 
 /* ── 시도 기록(예산 — 설계 §4-1 H4) ────────────────────────────────────── */
 
-/** 로그인 시도 결과를 남긴다. result: 'ok' | 'reject'. */
+/**
+ * 로그인 시도 결과를 남긴다. result: 'ok' | 'reject'.
+ * v3.116(점검 B4): **원장의 현재 값이 거부된 시도**면 그 계정에 '거부 표지'(ledger_stale — 재검증 거부와 같은 표)를 남긴다. 예전에는 거부가 시도 기록에만 남아,
+ *   사람이 '미변경' 으로 정리한 뒤에도 그 값이 phase='verified' · 표지 없음으로 '끝난 서버' 질의(같은 작전 건너뛰기 · 공통 값 갱신)에 걸렸다.
+ *   지우는 길은 그대로 새 값 검증 하나다. `su:root` 로 넣은 값은 root 의 값이다. 거부 수는 서버당 시도 상한 안이라 조회도 그만큼뿐이다.
+ */
 export async function recordAttempts(opId, rows) {
   if (!rows?.length) return 0;
   const db = await pwDb();
   db.tx(() => { for (const r of rows) db.run('INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,?,?)', Number(r.ts) || now(), r.key, t(r.account, 64), t(r.fp, 40), r.result === 'ok' ? 'ok' : 'reject', opId); });
+  const seen = new Set();
+  for (const r of rows) {
+    if (r.result === 'ok' || typeof r.fp !== 'string' || !r.fp || typeof r.account !== 'string') continue;
+    const account = r.account.startsWith('su:') ? r.account.slice(3) : r.account;
+    const id = `${r.key}\n${account}\n${r.fp}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    try {
+      const row = db.get('SELECT cur FROM ledger WHERE key = ? AND account = ?', r.key, account);
+      if (!row?.cur) continue;
+      const o = openStrict(row.cur);
+      if (!o.ok || (await fingerprint(o.value)) !== r.fp) continue;
+      db.tx(() => {
+        if (db.get('SELECT 1 AS x FROM ledger_stale WHERE key = ? AND account = ?', r.key, account)) return;
+        db.run('INSERT OR REPLACE INTO ledger_stale (key, account, ts, op_id) VALUES (?,?,?,?)', r.key, account, now(), opId || null);
+        // 이력에는 회차 번호를 싣지 않는다 — `runner.settleRunning` 이 '이 회차의 마지막 이력' 으로 보냄 여부를 가린다(이 사건이 끼면 '변경 보냄' 이 대기로 읽힌다). 회차는 표지 행(op_id)에 있다.
+        db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), r.key, account, null, 'cur-reject', '');
+      });
+    } catch { /* 표지는 덤이다 — 못 남겨도 시도 기록은 이미 남았다(지문 열쇠를 못 연 설치 포함) */ }
+  }
   return rows.length;
 }
 

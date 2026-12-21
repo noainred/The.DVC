@@ -17,45 +17,113 @@
  */
 import { CREDSYNC_REASONS } from './sanitize.js';
 import { noteRunStart, noteRunEnd } from './inflight.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from '../config.js';
 import { createYielder } from '../util/timeSlice.js';
+import { registerExitFlush } from '../util/exitFlush.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
-/* ── 엣지 배포 사본에 적을 VM 전용 항목 모아 쓰기(v3.95 반증 2회차 N1 — 실측) ──
- * `setAssignedGpuGuest` 는 **모든 엣지의 사본을 한 파일로** 다시 봉인 · fsync 한다(675KB 에서 건당 23~31ms 동기). 검증 한 건마다 부르면 8,000대 회차에서
- * 이벤트 루프가 수 분 막히고, 쓸 때마다 사본 시각이 바뀌어 엣지가 회차 내내 사본 전체를 다시 받는다. 잠깐 모아 엣지마다 한 번에 쓴다.
- *  · 값은 그동안 메모리에만 있다(파일 · 로그 없음). 시한 안에 프로세스가 죽으면 그 항목은 사본에 없다 — 서버의 값은 원장에 있고 중앙 자기 설정은 이미 썼다.
- *  · 회차를 닫을 때(`syncSharedForOp`)는 먼저 비운다 — 공용 값 판정이 최신 사본을 보게.
- *  · 실패는 수만 남긴다(값 · 계정 이름 없음) — 닫기 요약의 오류 `edge-copy-failed`.
+/* ── 게스트 계정의 VM 전용 항목 모아 쓰기(v3.95 반증 2회차 N1 — 엣지 배포 사본 · v3.116 점검 B1 — 중앙 자기 설정 · 엣지 로컬 설정까지) ──
+ * 게스트 설정 저장소는 **파일 하나를 통째로** 읽고 · 다시 봉인해 fsync 한다. 검증 한 건마다 쓰면:
+ *  · 엣지 배포 사본(`setAssignedGpuGuest` — 모든 엣지의 사본이 한 파일): 675KB 에서 건당 23~31ms 동기(N1 실측) + 쓸 때마다 엣지가 사본 전체를 다시 받는다.
+ *  · 중앙 자기 설정 · 엣지 로컬 설정(`saveGpuGuestSettings`): 공용 값이 대부분 갱신되지 않아 전용 항목이 지워지지 않고 쌓인다 — 건당 평균 8ms(빈 파일) → 145ms(2,000개)
+ *    → 327ms(8,000개). VM 8,000대 회차면 이벤트 루프가 누적 수십 분 막힌다(B1 실측 — 'v3.95 알고 남긴 것' 의 기준선은 빈 파일이었다).
+ * 그래서 **저장소마다** 잠깐 모아 한 번에 쓴다(저장소 = 이 포탈의 게스트 설정 'local' · 엣지별 배포 사본 'edge:<agent>').
+ *  · 넣을 때의 판정(계정 이름이 같다 · Windows VM 이 Linux 공용 계정으로 풀린 조합이 아니다)은 그대로이고, **쓸 때 방금 읽은 설정으로 한 번 더** 본다
+ *    (모으는 사이 사람이 그 VM · vCenter 의 계정을 바꿨으면 적지 않는다 — 옛 이름 · 새 값으로 덮지 않는다).
+ *  · 값은 그동안 메모리에만 있다(파일 · 로그 없음). 정상 종료는 `exitFlush` 가 먼저 쓴다. SIGKILL · 정전이면 그 항목은 저장소에 없다 — 서버의 값은 원장에 있다.
+ *  · 기다리는 동안은 업그레이드 대기 목록에 있다(`edge-copy` — 자동 재시작이 끼어들어 항목을 잃지 않게).
+ *  · 회차를 닫을 때(`syncSharedForOp`) · 엣지 워커가 묶음을 끝낼 때(`syncEdgeStored`)는 먼저 비운다.
+ *  · **쓰기 실패**(B5): 그 저장소의 묶음을 다음 비우기에 다시 넣는다(시도 `FLUSH_TRIES` 회 — 넘으면 버리고 센다). 실패 수는 **회차별로** 세어 그 회차의 닫기 요약에만 싣는다
+ *    (예전의 전역 수는 먼저 닫힌 무관한 회차 요약에 실렸다). 회차를 모르는 항목('' — 호출부가 opId 를 주지 않았다)은 다음에 닫는 OS 회차가 가져간다. 값 · 계정 이름은 세지 않는다.
  */
-const EDGE_FLUSH_MS = 1500;
-const EDGE_NOTE = 'edge-copy';
-const edgePending = new Map();   // agent → { AG, vcenters: { vcId: { vms: { vmId: {username, password} } } } }
-let edgeTimer = null; let edgeFlushFailed = 0;
-function queueEdgeGuestVm(AG, agent, vcId, vmId, entry) {
-  let p = edgePending.get(agent);
-  if (!p) { p = { AG, vcenters: Object.create(null) }; edgePending.set(agent, p); }
-  if (!p.vcenters[vcId]) p.vcenters[vcId] = { vms: Object.create(null) };
-  p.vcenters[vcId].vms[vmId] = entry;
-  // 3회차 S-1: 쓰기를 기다리는 동안은 업그레이드 대기 목록에 있다(자동 재시작이 그 사이에 끼어들어 항목을 잃지 않게)
-  if (!edgeTimer) { noteRunStart(EDGE_NOTE, 'copy'); edgeTimer = setTimeout(() => { flushEdgeGuestCopies(); }, EDGE_FLUSH_MS); edgeTimer.unref?.(); }
+const FLUSH_MS = 1500;
+const FLUSH_TRIES = 3;
+const FLUSH_NOTE = 'edge-copy';
+const LOCAL = 'local';
+const pendingStores = new Map();   // 저장소 id → { kind:'local'|'edge', agent, mod, resolve, tries, vcenters: { vcId: { vmId: { account, value, isWin, opId } } } }
+const copyFailed = new Map();      // 회차 id('' = 모름) → { local:number, edge:number }
+let flushTimer = null;
+const armFlush = () => { if (flushTimer) return; noteRunStart(FLUSH_NOTE, 'copy'); flushTimer = setTimeout(() => { flushGuestCopies(); }, FLUSH_MS); flushTimer.unref?.(); };
+function queueGuestVm(id, store, vcId, vmId, item) {
+  let p = pendingStores.get(id);
+  if (!p) { p = { ...store, tries: 0, vcenters: Object.create(null) }; pendingStores.set(id, p); }
+  if (!p.vcenters[vcId]) p.vcenters[vcId] = Object.create(null);
+  p.vcenters[vcId][vmId] = item;
+  armFlush();
 }
-/** 모아 둔 항목을 엣지마다 한 번에 쓴다. 던지지 않는다. @returns {number} 쓴 엣지 수 */
-export function flushEdgeGuestCopies() {
-  if (edgeTimer) { clearTimeout(edgeTimer); edgeTimer = null; }
-  noteRunEnd(EDGE_NOTE);
-  let n = 0;
-  for (const [agent, p] of [...edgePending]) {
-    edgePending.delete(agent);
-    try {
-      // 모으는 사이 사본에서 그 vCenter 가 빠졌으면 적지 않는다(빈 vCenter 항목을 만들지 않는다)
-      const copy = p.AG.getAssignedGpuGuest(agent);
-      const vcenters = {};
-      for (const [vcId, v] of Object.entries(p.vcenters)) if (copy?.vcenters?.[vcId]) vcenters[vcId] = { vms: { ...v.vms } };
-      if (Object.keys(vcenters).length) { p.AG.setAssignedGpuGuest(agent, { vcenters }); n += 1; }
-    } catch { edgeFlushFailed += 1; console.warn('[pwrotate] 엣지 배포 사본의 게스트 계정 항목을 쓰지 못했습니다(값은 원장에 있습니다)'); }
+const pendingCount = (p) => { let n = 0; for (const vms of Object.values(p.vcenters)) n += Object.keys(vms).length; return n; };
+/** 저장소 하나를 쓴다. 쓴 항목 수(0 = 쓸 것이 없었다). 못 읽은 저장소 · 쓰기 실패는 던진다. */
+function writeStore(p) {
+  const cur = p.kind === LOCAL ? p.mod.loadGpuGuestSettings() : p.mod.getAssignedGpuGuest(p.agent);
+  const le = p.kind === LOCAL ? p.mod.gpuGuestSettingsLoadError?.() : p.mod.gpuGuestConfigLoadError?.();   // 로컬은 방금 읽은 결과의 상태다(읽은 뒤에 묻는다)
+  if (le) throw Object.assign(new Error('unreadable'), { code: 'settings-unreadable' });   // 못 읽은 설정을 '그 vCenter 가 없다' 로 읽고 버리지 않는다
+  const vcenters = {}; let n = 0;
+  for (const [vcId, vms] of Object.entries(p.vcenters)) {
+    if (!cur?.vcenters?.[vcId]) continue;   // 모으는 사이 그 vCenter 가 빠졌으면 적지 않는다(빈 vCenter 항목을 만들지 않는다)
+    const out = {};
+    for (const [vmId, it] of Object.entries(vms)) {
+      const c = p.resolve(cur, vcId, vmId, it.isWin);
+      if (!c || (it.isWin && c.source === 'vc') || lc(c.username) !== lc(it.account)) continue;   // 넣을 때와 같은 판정을 방금 읽은 설정으로
+      out[vmId] = { username: c.username, password: it.value }; n += 1;
+    }
+    if (Object.keys(out).length) vcenters[vcId] = { vms: out };
   }
+  if (!n) return 0;
+  if (p.kind === LOCAL) p.mod.saveGpuGuestSettings({ vcenters }); else p.mod.setAssignedGpuGuest(p.agent, { vcenters });
   return n;
+}
+/** 한 번 비운다. @returns {{written:number, failed:Set<string>}} written = 쓴 저장소 수 · failed = 이번에 쓰지 못한 저장소 id */
+function flushOnce() {
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+  const batch = [...pendingStores]; pendingStores.clear();
+  localMemo = null;
+  let written = 0; const failed = new Set();
+  for (const [id, p] of batch) {
+    try { if (writeStore(p) > 0) written += 1; }
+    catch {
+      failed.add(id); p.tries += 1;
+      if (p.tries < FLUSH_TRIES) {
+        // 다음 비우기에 다시 — 그 사이 같은 VM 에 새로 넣은 항목이 이긴다
+        const q = pendingStores.get(id);
+        if (!q) pendingStores.set(id, p);
+        else { q.tries = Math.max(q.tries, p.tries); for (const [vcId, vms] of Object.entries(p.vcenters)) { if (!q.vcenters[vcId]) q.vcenters[vcId] = Object.create(null); for (const [vmId, it] of Object.entries(vms)) if (!q.vcenters[vcId][vmId]) q.vcenters[vcId][vmId] = it; } }
+      } else {
+        for (const vms of Object.values(p.vcenters)) for (const it of Object.values(vms)) { const k = String(it.opId || ''); const c = copyFailed.get(k) || { local: 0, edge: 0 }; c[p.kind === LOCAL ? 'local' : 'edge'] += 1; copyFailed.set(k, c); }
+        console.warn(`[pwrotate] 게스트 계정의 VM 전용 항목 ${pendingCount(p)}건을 ${p.kind === LOCAL ? '게스트 설정' : '엣지 배포 사본'}에 쓰지 못했습니다(${FLUSH_TRIES}회 시도 — 값은 원장에 있습니다)`);
+      }
+    }
+  }
+  if (pendingStores.size) armFlush(); else noteRunEnd(FLUSH_NOTE);
+  return { written, failed };
+}
+/** 모아 둔 항목을 저장소마다 한 번에 쓴다. 던지지 않는다. @returns {number} 쓴 저장소 수 */
+export function flushGuestCopies() { return flushOnce().written; }
+/** 예전 이름(v3.95 — 엣지 배포 사본만 모으던 때). 같은 함수다. */
+export const flushEdgeGuestCopies = flushGuestCopies;
+/** 남김없이 비운다 — 실패한 묶음은 시도 상한까지 이어서 다시 써 보고, 그래도 안 되면 버리고 센다(회차 닫기용). */
+function flushGuestCopiesFinal() { for (let i = 0; i < FLUSH_TRIES && pendingStores.size; i += 1) flushOnce(); }
+/** 이 회차의 쓰기 실패 수를 가져간다(가져가면 지운다). */
+function takeCopyFailed(opId) { const k = String(opId || ''); const c = copyFailed.get(k); copyFailed.delete(k); return c || { local: 0, edge: 0 }; }
+registerExitFlush('pwrotate-guest-copies', () => { flushOnce(); });   // 정상 종료 · 수동 업그레이드에서 모아 둔 항목을 잃지 않는다(쓰기는 전부 동기)
+export function _resetGuestCopyQueueForTest() { if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; } pendingStores.clear(); copyFailed.clear(); localMemo = null; noteRunEnd(FLUSH_NOTE); }
+
+/* 이 포탈의 게스트 설정을 넣을 때마다 다시 읽지 않는다(B1 — 읽기도 파일 전체 복호다). 파일이 바뀌면(원자적 쓰기 = 새 inode · 시각 · 크기) 다시 읽고,
+ * 비울 때 · 잠깐 뒤에 잊는다(평문 계정을 오래 들고 있지 않는다). 파일 이름은 gpu/settings.js 의 것 — 상태만 본다(읽기 · 쓰기는 그 모듈의 함수로만). */
+let localMemo = null; let memoTimer = null;
+const GUEST_FILE = () => path.join(config.configDir, 'gpu-guest.json');
+function localGuestSettings(G) {
+  let key;
+  try { const st = fs.statSync(GUEST_FILE()); key = `${st.ino}:${st.mtimeMs}:${st.size}`; } catch (e) { key = e?.code === 'ENOENT' ? 'none' : null; }
+  if (key == null) { localMemo = null; return G.loadGpuGuestSettings(); }   // 상태를 못 읽으면 기억하지 않는다
+  if (!localMemo || localMemo.key !== key) {
+    localMemo = { key, settings: G.loadGpuGuestSettings() };
+    if (memoTimer) clearTimeout(memoTimer);
+    memoTimer = setTimeout(() => { memoTimer = null; if (!flushTimer) localMemo = null; }, FLUSH_MS); memoTimer.unref?.();
+  }
+  return localMemo.settings;
 }
 
 const SHARED_TEXT = Object.freeze({
@@ -162,20 +230,22 @@ function pick(list, row, prefix, match) {
  * @param {{match?:'key'|'host'}} [o] 'host' = 법인 엣지가 자기 등록부에서 주소로 찾는다(찾지 못함 · 계정 다름도 건너뜀 사유로 돌려준다)
  * @returns {Promise<{updated:string[], failed:Array<{where:string, reason:string, code:string}>, skipped:Array<{where:string, reason:string, code:string}>}>}
  */
-export async function syncStored(row, account, newValue, { match = 'key' } = {}) {
+export async function syncStored(row, account, newValue, { match = 'key', opId = '' } = {}) {
   const updated = []; const failed = []; const skipped = [];
   const byHost = match === 'host';
   const fail = (where, e, code = 'write-failed') => failed.push({ where, reason: String(e?.reason || e?.message || e || '').slice(0, 120), code });
   const skip = (where, code) => skipped.push({ where, reason: SHARED_TEXT[code] || CREDSYNC_REASONS[code] || code, code });
   const key = String(row?.key || '');
   if (key.startsWith('vm:')) {
+    const vmId = key.slice(3); const isWin = row.family === 'windows';
+    const item = { account, value: newValue, isWin, opId: String(opId || '').slice(0, 64) };
+    // v3.116(B1): 쓰기는 모아서 한다(위 '모아 쓰기') — 여기서는 판정하고 줄에 넣는다. 'gpu-guest' 는 '쓸 줄에 넣었다' 는 뜻이다(쓰기 실패는 닫기 요약 · 엣지 회신의 수로 간다).
     try {
-      const { loadGpuGuestSettings, resolveVmCreds, saveGpuGuestSettings } = await import('../gpu/settings.js');
-      const vmId = key.slice(3);
-      const c = resolveVmCreds(loadGpuGuestSettings(), row.vcenterId, vmId, row.family === 'windows');
+      const G = await import('../gpu/settings.js');
+      const c = G.resolveVmCreds(localGuestSettings(G), row.vcenterId, vmId, isWin);
       // v3.95: Windows VM 이 Linux 공용 계정(source 'vc')으로 풀린 것은 도구들이 쓰지 않는 조합이다(acctGate guestCredsOf) — 전용 항목을 만들면 그 계정이 그 VM 에 쓰이기 시작한다
-      const unused = c && row.family === 'windows' && c.source === 'vc';
-      if (c && !unused && lc(c.username) === lc(account)) { saveGpuGuestSettings({ vcenters: { [row.vcenterId]: { vms: { [vmId]: { username: c.username, password: newValue } } } } }); updated.push('gpu-guest'); }
+      const unused = c && isWin && c.source === 'vc';
+      if (c && !unused && lc(c.username) === lc(account)) { queueGuestVm(LOCAL, { kind: LOCAL, agent: '', mod: G, resolve: G.resolveVmCreds }, row.vcenterId, vmId, item); updated.push('gpu-guest'); }
       else if (byHost) skip('gpu-guest', c && !unused ? 'other-account' : 'not-found');
     } catch (e) { fail('gpu-guest', e); }
     // v3.95(반증 C1 — 재현): 엣지 위임 vCenter 의 게스트 계정 **원본은 중앙의 배포 사본**이다. 엣지 워커가 자기 로컬 설정에 만든 VM 전용 항목은 사본에 없어서,
@@ -184,13 +254,12 @@ export async function syncStored(row, account, newValue, { match = 'key' } = {})
       try {
         const [AG, { resolveVmCreds }] = await Promise.all([import('../central/agentGpuGuestConfig.js'), import('../gpu/settings.js')]);
         if (!AG.gpuGuestConfigLoadError()) {
-          const vmId = key.slice(3);
           for (const a of AG.listAssignedGpuGuestAgents()) {
             const copy = AG.getAssignedGpuGuest(a.agent);
             if (!copy?.vcenters?.[row.vcenterId]) continue;
-            const c = resolveVmCreds(copy, row.vcenterId, vmId, row.family === 'windows');
-            if (!c || (row.family === 'windows' && c.source === 'vc') || lc(c.username) !== lc(account)) continue;
-            queueEdgeGuestVm(AG, a.agent, row.vcenterId, vmId, { username: c.username, password: newValue }); updated.push('gpu-guest-edge');
+            const c = resolveVmCreds(copy, row.vcenterId, vmId, isWin);
+            if (!c || (isWin && c.source === 'vc') || lc(c.username) !== lc(account)) continue;
+            queueGuestVm(`edge:${lc(a.agent)}`, { kind: 'edge', agent: a.agent, mod: AG, resolve: resolveVmCreds }, row.vcenterId, vmId, item); updated.push('gpu-guest-edge');
           }
         }
       } catch (e) { fail('gpu-guest-edge', e); }
@@ -252,6 +321,10 @@ export async function syncEdgeStored({ mode, targets = [], results = [], secrets
       for (const f of s.failed) { out.failed += 1; why(f.code); }
     }
   }
+  // v3.116(B1): 이 묶음이 넣은 VM 전용 항목을 **한 번에** 쓴다(엣지 로컬 설정 — 예전에는 VM 마다 파일 전체를 다시 썼다). 끝내 못 쓴 것은 갱신이 아니라 실패로 회신한다.
+  flushGuestCopiesFinal();
+  const lost = takeCopyFailed(''); const n = Math.min(out.updated, lost.local + lost.edge);
+  if (n > 0) { out.updated -= n; out.failed += n; out.reasons['write-failed'] = (out.reasons['write-failed'] || 0) + n; }
   return out;
 }
 
@@ -283,9 +356,13 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     if (op.cfg?.settings?.credSync === false) return { ...out, why: 'disabled' };
     out.ran = true;
     noted = `shared:${op.id}`; noteRunStart(noted, 'shared');
-    flushEdgeGuestCopies();   // N1: 모아 둔 VM 전용 항목을 먼저 쓴다(아래 판정이 최신 사본을 본다)
-    if (op.kind === 'os' && edgeFlushFailed) { edgeFlushFailed = 0;   // 3회차 L1: 게스트 계정을 다루는 OS 회차의 요약에만 싣는다
-      out.errors.push('edge-copy-failed'); }   // 반증 C6: 여러 저장소를 쓰는 동안 업그레이드 재시작이 끼어들지 않게(끝에서 반드시 지운다)
+    // 반증 C6: 여러 저장소를 쓰는 동안 업그레이드 재시작이 끼어들지 않게(noted — 끝에서 반드시 지운다)
+    flushGuestCopiesFinal();   // N1: 모아 둔 VM 전용 항목을 먼저 쓴다(아래 판정이 최신 저장소를 본다) · B5: 실패한 묶음은 시도 상한까지 다시 써 본다
+    if (op.kind === 'os') {   // 3회차 L1: 게스트 계정을 다루는 OS 회차의 요약에만 · B5: **이 회차의** 실패만(회차를 모르는 항목 '' 은 호출부가 opId 를 주기 전까지 여기서 함께 가져간다)
+      const mine = takeCopyFailed(op.id); const anon = takeCopyFailed('');
+      if (mine.edge + anon.edge) out.errors.push('edge-copy-failed');
+      if (mine.local + anon.local) out.errors.push('guest-copy-failed');
+    }
     const single = op.cfg?.method === 'single';
     const db = await pwDb();
     // 이 회차가 검증했고 지금도 원장의 현재 값인 (서버, 계정) — 대상 수만큼 SQL 을 돌리지 않는다(한 문장)
@@ -338,6 +415,9 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           if (verdict === 'none') continue;
           if (verdict === 'stale') { out.accounts.stale += 1; continue; }
           // 쓰기는 서버 접속 화면과 같은 길 — 그 계정을 쓰는 서버 한 대(계정과 OS 가 같은 서버)로 새 값 로그인을 먼저 본다(실패하면 저장하지 않는다)
+          // v3.116: 판정이 양보하는 사이 그 계정이 바뀌었으면(이름 · 값 · 종류) 쓰지 않는다 — 새 값이 바뀐 계정에 적히지 않게(게스트 공용 계정의 S-2 와 같은 규칙)
+          const now = KS.accountById(accId);
+          if (!now || now.kind !== acc.kind || now.username !== acc.username || now.password !== acc.password || now.logon !== acc.logon) { out.accounts.stale += 1; continue; }
           const fam = KS.accountFamily(acc);
           const probe = list.find((s) => !(s.os === 'linux' || s.os === 'windows') || s.os === fam);
           let r;
@@ -364,6 +444,8 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           const { verdict, value } = await judge(keys, e.username);
           if (verdict === 'none') continue;
           if (verdict === 'stale') { out.scanRanges.stale += 1; continue; }
+          const now = SR.getScanRangeRaw(row.id);   // v3.116: 쓰기 직전에 다시 읽어 계정 이름 · 값이 그대로일 때만
+          if (!now || now.username !== e.username || now.password !== e.password) { out.scanRanges.stale += 1; continue; }
           let r;
           try { r = SR.saveScanRanges({ id: e.id, datacenterId: e.datacenterId, password: value }); } catch { r = { ok: false }; }
           if (r?.ok && !(r.droppedSecrets || []).length) out.scanRanges.updated += 1; else { out.scanRanges.failed += 1; out.scanRanges.stale += 1; }
@@ -382,6 +464,8 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
             const { verdict, value } = await judge(keys, acc.username);
             if (verdict === 'none') continue;
             if (verdict === 'stale') { out.idracAccounts.stale += 1; continue; }
+            const now = KS.listAccountsRaw().find((x) => x && x.id === acc.id);   // v3.116: 쓰기 직전에 다시 읽어 계정 이름 · 값이 그대로일 때만
+            if (!now || now.kind !== 'idrac' || now.username !== acc.username || now.password !== acc.password) { out.idracAccounts.stale += 1; continue; }
             let r;
             try { r = saveIdracCommonAccount(KS, acc, value, by); } catch { r = { ok: false }; }
             if (r?.ok && !(r.droppedSecrets || []).length) out.idracAccounts.updated += 1; else { out.idracAccounts.failed += 1; out.idracAccounts.stale += 1; }
@@ -490,6 +574,9 @@ async function syncGuestShared({ D, out, judge, touched }) {
         const { verdict, value } = await judge(users.map((v) => `vm:${v.id}`), j.guestUser);
         if (verdict === 'none') continue;
         if (verdict === 'stale') { out.guestScans.stale += 1; continue; }
+        // v3.116: 쓰기 직전에 다시 읽어 그 작업이 그대로일 때만(계정 이름 · vCenter · OS — 저장된 값을 읽는 함수는 그 모듈에 없어 값은 대조하지 못한다. 이름은 쓰는 함수도 한 번 더 본다)
+        const now = GS.guestScanCredJobs().find((x) => x && x.id === j.id);
+        if (!now || now.guestUser !== j.guestUser || now.vcenterId !== j.vcenterId || now.os !== j.os) { out.guestScans.stale += 1; continue; }
         let r;
         try { r = GS.setGuestScanPassword(j.id, j.guestUser, value); } catch { r = { ok: false }; }
         if (r?.ok) out.guestScans.updated += 1; else { out.guestScans.failed += 1; out.guestScans.stale += 1; }
@@ -506,6 +593,7 @@ async function touchedVcenters(db, opId, verified) {
   return (vcId) => set.has(String(vcId));
 }
 
+const OTHER_ERR_TEXT = '등록부 · 인벤토리를 읽지 못해 일부를 확인하지 못함';
 /** 요약 → 감사 · 응답용 한 줄(값 없음). 건드린 것이 없으면 ''. */
 export function sharedSyncNote(r) {
   if (!r?.ran) return '';
@@ -516,6 +604,11 @@ export function sharedSyncNote(r) {
     const x = r[k];
     if (x && (x.updated || x.stale || x.failed)) parts.push(`${label} — 갱신 ${x.updated} · 낡음 ${x.stale}${x.failed ? ` · 실패 ${x.failed}` : ''}`);
   }
-  if (r.errors.length) parts.push(r.errors.every((e) => e === 'inventory-unavailable') ? 'vCenter 인벤토리가 없거나 오래돼 게스트 계정 일부를 확인하지 못함' : r.errors.every((e) => e === 'edge-copy-failed') ? '엣지 배포 사본의 게스트 계정 항목 일부를 쓰지 못함' : '등록부 · 인벤토리를 읽지 못해 일부를 확인하지 못함');
+  // v3.116(B5): 오류 종류마다 따로 적는다 — 예전에는 종류가 둘 이상이면 전부 '등록부 · 인벤토리를 읽지 못해 …' 한 줄이 되어 쓰기 실패가 가려졌다
+  const kinds = new Set(r.errors);
+  if (kinds.delete('inventory-unavailable')) parts.push('vCenter 인벤토리가 없거나 오래돼 게스트 계정 일부를 확인하지 못함');
+  if (kinds.delete('edge-copy-failed')) parts.push('엣지 배포 사본의 게스트 계정 항목 일부를 쓰지 못함');
+  if (kinds.delete('guest-copy-failed')) parts.push('게스트 설정의 VM 전용 항목 일부를 쓰지 못함');
+  if (kinds.size) parts.push(OTHER_ERR_TEXT);
   return parts.join(' · ');
 }
