@@ -7,7 +7,7 @@
  */
 import { config } from '../config.js';
 // v2.528: 인증 실패(401) 장비는 주기 수집을 멈춘다(계정 잠금 방지) + 자격증명 지문 표시.
-import { isAuthFailure, markAuthStopped, clearAuthStop, authStopFor } from './authGuard.js';
+import { isAuthFailure, markAuthStopped, clearAuthStop, authStopFor, credHashOf } from './authGuard.js';
 import { credFingerprintParts } from '../util/credFingerprint.js';
 import { devicesForThisNode, getDeviceWithSecret, registryLoadError } from './registry.js';
 import { putSnapshot, flushSnapshotsQueued, snapshotStoreStatus } from './store.js';
@@ -79,6 +79,21 @@ let _last = { at: 0, collected: 0, failed: 0 };
 // 진행중(in-flight) 장비 — 화면 '작업 로그'의 '진행중' 구획이 이걸 읽는다(deviceId → {id,name,at}).
 // collectOne 시작에 추가하고 finally 에서 제거해, 수집이 죽어도 유령으로 남지 않게 한다.
 const _inFlight = new Map();
+/** v3.114: 진행 중 항목 → { key, done } — 항목 객체에 싣지 않는다(상태 응답 `inFlight` 가 항목을 그대로 내보낸다 · 자격 지문 · 주소가 새면 안 된다). */
+const _flightMeta = new WeakMap();
+/**
+ * v3.114(반증 1 — 재현): 수집이 **어떤 접속 정보로 시작했는가**(자격 지문 + 주소 · 포트 · 수집 방식 — 평문 없음).
+ *   엣지가 옛 비밀번호로 수집하는 도중에 새 비밀번호가 도착하면, '이미 수집 중 — 그 결과로 대신' 은 옛 비밀번호의 인증 실패를
+ *   새 비밀번호의 결과처럼 보이게 한다(사용자 신고 증상의 재발). 진행 중 항목의 이 값과 지금 등록부 값이 다르면 그 수집은 '낡은' 것이다.
+ */
+export function collectKeyOf(dev) {
+  if (!dev) return '';
+  return [credHashOf(dev), String(dev.host || ''), String(dev.sshPort || ''), String(dev.collectMethod || ''), String(dev.type || '')].join('|');
+}
+/** 진행 중 수집의 접속 키(없으면 null) — 엣지 '지금 수집' 대기열이 낡은 수집인지 가릴 때 쓴다. */
+export function inFlightKeyOf(id) { const e = _inFlight.get(String(id)); return e ? (_flightMeta.get(e)?.key ?? null) : null; }
+/** 한 장비 수집이 붙잡을 수 있는 가장 긴 시간(장비 시한 + 영역 수집 시한) — 낡은 수집을 기다리는 상한. */
+export function inFlightMaxMsFor(dev) { return deviceTimeoutMsFor(dev) + AREAS_TIMEOUT_MS; }
 /**
  * v2.770(점검 R5-E2-04): 같은 장비가 이미 수집 중이면(수동 '지금 수집'·엣지 재수집 묶음) collectOne 은 시작하지 않고 이 값을 돌린다.
  *   예전에는 수동 쪽(collectDeviceNow)만 확인해 주기 수집이 같은 어레이에 세션을 하나 더 열었고(Unity 세션 최대 150초), 먼저 끝난 쪽의
@@ -114,13 +129,21 @@ async function collectOne(dev, { periodic = false } = {}) {
   if (sp) await sp.catch(() => {}); // v2.932 — 진행 중인 5분 표본이 끝날 때까지(≤ 표본 시한). 실패해도 상관없다 — 점유만 본다.
   if (_inFlight.has(dev.id)) return IN_FLIGHT_BUSY; // v2.770(R5-E2-04) — 확인과 등록 사이에 await 가 없다(같은 틱)
   const startedAt = Date.now();
+  // v3.114: key(접속 키) · done(끝 신호) — 낡은 수집을 기다렸다 새 정보로 다시 도는 '지금 수집'(collectDeviceNow waitStaleMs)이 쓴다.
+  let markDone;
+  const done = new Promise((r) => { markDone = r; });
+  //   ⚠ 키는 **비밀을 연** 레코드로 만든다 — 주기 수집이 넘기는 레코드(등록부 원본)는 봉인된 비밀번호라 지문이 달라 늘 '낡음' 으로 읽힌다(그러면 같은 정보로 두 번 로그인).
+  let keyDev = dev;
+  try { keyDev = getDeviceWithSecret(dev.id) || dev; } catch { keyDev = dev; }
   const entry = { id: dev.id, name: dev.name || dev.id, at: startedAt };
+  _flightMeta.set(entry, { key: collectKeyOf(keyDev), done });
   _inFlight.set(dev.id, entry);
   try {
     return await collectOneInner(dev, startedAt);
   } finally {
     // v2.770(R5-E2-04): 자기 항목일 때만 지운다(소유 대조) — 다른 실행이 넣은 항목을 지워 '진행중' 에서 사라지게 하지 않는다.
     if (_inFlight.get(dev.id) === entry) _inFlight.delete(dev.id);
+    markDone();
   }
 }
 
@@ -302,10 +325,23 @@ function noteDeviceError(dev, e) {
  *   PDU 와 같은 규약. 예전 주석은 '1대 한정이라 안전' 이라 적었지만 같은 어레이에 세션이 2개 열리고(Unity 는 세션당 최대 150초),
  *   늦게 끝난 옛 결과가 최신 스냅샷을 덮고, 먼저 끝난 쪽이 in-flight 를 지워 화면 '진행중' 에서 사라졌다(재현: 동시 요청 2개).
  */
-export async function collectDeviceNow(id, { flush = true } = {}) {
-  const dev = getDeviceWithSecret(id);
+export async function collectDeviceNow(id, { flush = true, waitStaleMs = 0 } = {}) {
+  let dev = getDeviceWithSecret(id);
   if (!dev) throw new Error('장비를 찾을 수 없습니다.');
-  if (_inFlight.has(dev.id)) return false;
+  const cur = _inFlight.get(dev.id);
+  if (cur) {
+    // v3.114(반증 1 — 재현): 진행 중인 수집이 **지금 등록부와 다른 접속 정보**(옛 비밀번호 등)로 시작했으면 '그 결과로 대신' 하지 않는다 —
+    //   끝나기를 기다렸다(상한 waitStaleMs) 새 정보로 한 번 더 돈다. 같은 정보면 예전처럼 false(세션을 두 개 열지 않는다 · 그 결과가 곧 답).
+    //   기다리는 동안 세션은 하나뿐이다(옛 수집이 끝난 뒤 시작). 상한을 넘기면 false — 호출부는 '이미 수집 중' 으로 센다.
+    const meta = _flightMeta.get(cur);
+    if (!(Number(waitStaleMs) > 0) || !meta || meta.key === collectKeyOf(dev)) return false;
+    let t;
+    await Promise.race([meta.done, new Promise((r) => { t = setTimeout(r, Number(waitStaleMs)); t.unref?.(); })]);
+    clearTimeout(t);
+    if (_inFlight.has(dev.id)) return false;
+    dev = getDeviceWithSecret(id);
+    if (!dev) throw new Error('장비를 찾을 수 없습니다.');
+  }
   // v2.733(감사 C4-03): 단건은 끝나면 바로 쓴다(주기 끝 flush 를 기다리지 않게 — SAN v2.732 와 같다).
   //   `flush:false` 는 여러 장비를 차례로 수집하는 호출부(엣지 재수집 요청 묶음)가 묶음 끝에 flushSnapshotsQueued 를 한 번 부를 때 쓴다.
   try { await collectOne(dev); } finally { if (flush) flushSnapshotsQueued(); }
@@ -373,6 +409,6 @@ export function startStoragePoller() {
 }
 export function storagePollerStatus() {
   // v2.733(감사 C4-03): snapshotSave — 스냅샷 파일 저장 상태(대기·쓰기·실패 횟수·마지막 오류 코드. 경로·원문 없음).
-  return { ..._last, intervalMs: pollMs(), areasMs: areasEveryMs(), busy: _busy, inFlight: [..._inFlight.values()], sampleInFlight: sampleInFlightIds(),
+  return { ..._last, intervalMs: pollMs(), areasMs: areasEveryMs(), busy: _busy, inFlight: [..._inFlight.values()].map(({ id, name, at }) => ({ id, name, at })), sampleInFlight: sampleInFlightIds(),
     intervals: runtimeIntervalSource(), intervalsCentral: centralIntervalsInfo(), snapshotSave: snapshotStoreStatus() };
 }

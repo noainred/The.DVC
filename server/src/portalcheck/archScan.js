@@ -228,6 +228,7 @@ export const BIG_JSON_SMALL = Object.freeze({
   'collector:/idrac-scan': '스캔 요청 — 대역 문자열·스캔 계정(라우트 파서 1MB 상한)',
   'collector:/bmstor-collect': '수집 요청 — 서버 목록·SSH 자격증명·마운트(라우트 파서 1MB 상한 · v2.741 정정: 대상 id 만 싣는 것이 아니다)',
   'collector:/isidu-run': '아이실론 du 원격 실행 요청 — 본문 없음(라우트 파서 4KB 상한)',
+  'collector:/storage-run': '스토리지 바로 수집 요청 — 본문 없음(라우트 파서 4KB 상한 · v3.114)',
   'collector:/isidu-test': '아이실론 du 연결 시험 — 대상 하나(비밀 없음 · 라우트 파서 16KB 상한)',
   'collector:/upgrade': '본문 파서가 express.raw(번들 바이너리) — JSON 한도와 무관',
   'collector:/xfer-test': '전송 속도 측정 — 본문을 파서 없이 스트림으로 세고 버린다(octet-stream · XFER_TEST_MAX_BYTES 상한) — JSON 한도와 무관',

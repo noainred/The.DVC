@@ -85,6 +85,7 @@ export const STATUS_SPEC = Object.freeze([
   // v2.741(LEFT-02): 스토리지·PDU·SAN 설정 pull 상태에는 '지금 수집' 작업(collectJob 진행 · collectRun 마지막 결과)이 함께 실린다 —
   //   pull 이 수집을 기다리지 않게 된 뒤로 수집 결과는 이 두 필드만 말한다(별도 행을 두지 않는다 — 같은 모듈의 같은 상태).
   { key: 'pull.storage', label: '스토리지 설정', group: 'pull', mod: '../agent/storageConfigPull.js', fn: 'storageConfigPullStatus' },
+  { key: 'pull.storageRemote', label: '스토리지 바로 수집 요청(메인 → 이 엣지)', group: 'pull', mod: '../storage/edgeOps.js', fn: 'storageEdgeOpsStatus' }, // v3.114 — 메인이 바로 수집을 시킨 마지막 기록
   { key: 'pull.sanswitch', label: 'SAN 스위치 설정', group: 'pull', mod: '../agent/sanSwitchConfigPull.js', fn: 'sanSwitchConfigPullStatus' },
   { key: 'pull.cvp', label: 'CVP 설정', group: 'pull', mod: '../agent/cvpConfigPull.js', fn: 'cvpConfigPullStatus' },
   { key: 'pull.isidu', label: '아이실론 디렉터리 사용량 대상', group: 'pull', mod: '../agent/isiduConfigPull.js', fn: 'isiduConfigPullStatus' }, // v2.736
