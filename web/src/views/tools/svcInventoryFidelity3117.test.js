@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { stripComments } from '../../test/_stripComments.js';
-import { SETTINGS_SECTIONS, svcInvHashOf, svcInvRouteOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, stayPushState, lostNavHash, regainLostNavOnce, REGAIN_TTL_MS, scrollPlanKind, heldOfCorp, svcHostsOf } from './svcInventoryText.js';
+import { SETTINGS_SECTIONS, svcInvHashOf, svcInvRouteOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, stayPushState, navIndexOf, closeGapStart, closeGapLive, closeGapStep, closeGapOnPop, followCloseGap, CLOSE_GAP_TTL_MS, scrollPlanKind, heldOfCorp, svcHostsOf } from './svcInventoryText.js';
 
 const read = (p) => stripComments(fs.readFileSync(new URL(p, import.meta.url), 'utf8'));
 const main = read('./SvcInventory.jsx');
@@ -90,15 +90,19 @@ describe('본 화면(시안 A_Corp · A_Narrow · A_Todo)', () => {
   });
   it('판을 연 상태는 주소(…/svc/<id>)가 정본 — 예전 기록 칸 장치(drawerHist · popstate)는 없다(반증 2 재설계 · 반증 4 에서 스크롤 뒤쫓기 popstate 도 걷음)', () => {
     expect(main).not.toContain('drawerHist');
-    // popstate 는 뒤로 · 앞으로의 떠나기 직전 자리를 **적기만** 한다(등록 · 해제 한 쌍) — 거기서 스크롤을 고치거나 판 상태를 바꾸지 않는다(반증 4 에서 걷은 뒤쫓기 금지)
+    // popstate 듣기는 하나(등록 · 해제 한 쌍) — 뒤로 · 앞으로의 떠나기 직전 자리를 **적고** 닫기 틈을 따라간다(아래 '닫기 틈 배선' 시험).
+    //   거기서 스크롤을 고치지 않는다(반증 4 에서 걷은 뒤쫓기 금지)
     expect(main.match(/'popstate'/g)).toHaveLength(2);
-    expect(main).toContain('const onPop = () => { try { travRef.current = { hash: window.location.hash, y: window.scrollY }; } catch { travRef.current = null; } };');
+    expect(main).toContain('try { travRef.current = { hash: window.location.hash, y: window.scrollY }; } catch { travRef.current = null; }');
+    const pop = main.slice(main.indexOf('    const onPop = () => {'), main.indexOf("    window.addEventListener('hashchange', on);"));
+    expect(pop.length).toBeGreaterThan(200);
+    expect(pop).not.toMatch(/scrollTo|scrollRestoration|setAttrFor|setRoute|requestAnimationFrame|setTimeout/);
     expect(main).toMatch(/window\.addEventListener\('popstate', onPop\);\s*return \(\) => \{\s*window\.removeEventListener\('hashchange', on\); window\.removeEventListener\('popstate', onPop\);/);
     expect(main).not.toContain('requestAnimationFrame(() => { const a');
     expect(main).toContain("const [attrFor, setAttrFor] = useState(() => readRoute().panel || '');");
     // 동기화 효과는 판정 코어(panelUrlStep)만 따른다
     expect(main).toMatch(/const step = panelUrlStep\(r\.panel, attrFor, !!\(st && st\.sviPanel\)\);/);
-    expect(main).toMatch(/if \(step\.kind === 'push'\) window\.history\.pushState\(\{ sviPanel: 1 \}, '', step\.hash\);\s*else if \(step\.kind === 'replace'\) window\.history\.replaceState\(st, '', step\.hash\);\s*else \{ backPendingRef\.current = true; window\.history\.back\(\); \}/);
+    expect(main).toMatch(/if \(step\.kind === 'push'\) window\.history\.pushState\(\{ sviPanel: 1 \}, '', step\.hash\);\s*else if \(step\.kind === 'replace'\) window\.history\.replaceState\(st, '', step\.hash\);\s*else if \(!gap\) \{ gapRef\.current = closeGapStart\(navIndexOf\(window\), Date\.now\(\)\); window\.history\.back\(\); \}/);
     // ← · ✕ · 지움 · 전역 링크는 상태만 닫는다(주소는 위 효과가)
     expect(main).toContain("onClose={(id) => { if (attrRef.current === id) planScroll(id, ''); setAttrFor((cur) => (cur === id ? '' : cur)); }}");
     expect(main.match(/window\.history\.back\(\)/g)).toHaveLength(1);   // 뒤로는 동기화 효과 한 곳(판을 닫는 다른 길은 상태만 바꾼다)
@@ -274,39 +278,29 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(main).toContain("onClick={() => { if (panelLeaveOk()) onBack(); }}>특수 기능</button>");
   });
   it('해시 듣기: 판이 바뀌는 이동(뒤로 · 앞으로 · 설정)은 저장 안 한 편집을 묻고, 머물면 판 주소를 다시 넣는다 · 링크에서 물은 이동은 다시 묻지 않는다', () => {
-    const h = main.slice(main.indexOf('    const on = (e) => {\n      const h = window.location.hash;'), main.indexOf("window.addEventListener('hashchange', on);"));
+    const h = main.slice(main.indexOf('    const on = () => {\n      const h = window.location.hash;'), main.indexOf('    const onPop = () => {'));
     expect(h.length).toBeGreaterThan(500);
     expect(h).toContain('if (!isUnderBase(h, SVCINV_BASE)) return;');   // 다른 도구로 가는 이동은 묻지 않는다(거짓 확인창 금지 — 반증 2 결함 2)
     expect(h).toMatch(/const approved = approvedHashRef\.current && approvedHashRef\.current === h;\s*approvedHashRef\.current = '';/);
     expect(h).toMatch(/const next = r\.view === 'main' \? \(r\.panel \|\| ''\) : '';/);
     // 판정은 코어 하나(panelNavStep) — 떠나기 직전 자리 · 이 화면이 부른 뒤로 가기 표지는 한 번 읽고 지운다
     expect(h).toMatch(/const trav = travRef\.current && travRef\.current\.hash === h \? travRef\.current : null;\s*travRef\.current = null;/);
-    expect(h).toMatch(/const ownBack = backPendingRef\.current;\s*backPendingRef\.current = false;/);
+    expect(h).toMatch(/const ownBack = ownBackRef\.current;\s*ownBackRef\.current = false;/);
     expect(h).toContain("if (panelNavStep({ cur, next, approved, ownBack, leaveOk: closeRef.current }) === 'stay') {");
     // 머물기: 판 주소를 그 자리에서 다시 넣고(표지는 판정 코어 stayPushState — 도착한 칸이 목록일 때만) · 그 칸을 manual 로 · 브라우저가 굴린 자리를 되돌린 뒤
     //   끝낸다(판 상태를 바꾸지 않는다). 비동기 되돌아가기(내비게이션 API)는 쓰지 않는다 — 그 틈에 한 이동이 사라졌다(반증 8 결함 A).
     const stay = h.slice(h.indexOf("=== 'stay') {"), h.indexOf('routeRef.current = r;'));
-    expect(stay).toMatch(/try \{ window\.history\.pushState\(stayPushState\(r\), '', svcInvPanelHashOf\(cur\)\); \}[^]*setScrollRestore\('main'\);[^]*if \(trav\) \{ try \{ window\.scrollTo\(0, trav\.y\); \}[^]*routeRef\.current = keep;\s*setRoute\(keep\);\s*regain\(\);\s*return;/);
+    expect(stay).toMatch(/try \{ window\.history\.pushState\(stayPushState\(r\), '', svcInvPanelHashOf\(cur\)\); \}[^]*setScrollRestore\('main'\);[^]*if \(trav\) \{ try \{ window\.scrollTo\(0, trav\.y\); \}[^]*routeRef\.current = keep;\s*setRoute\(keep\);\s*return;/);
     expect(stay).not.toMatch(/pushState\(\{ sviPanel: 1 \}/);   // 표지를 늘 싣지 않는다(반증 7 결함 2)
     expect(stay).not.toMatch(/\.then\(|await |setTimeout|requestAnimationFrame/);   // 머물기는 그 자리에서 끝난다 — 미뤄 둔 뒷일이 없다
     expect(main).not.toMatch(/traverseTo|currententrychange|window\.navigation|history\.go\(|history\.forward\(/);
     expect(main.match(/window\.history\.back\(\)/g)).toHaveLength(1);   // 이 화면이 부르는 비동기 이동은 판을 닫는 뒤로 가기 하나
     expect(main.match(/stayPushState\(/g)).toHaveLength(1);
-    // 닫기 틈: 판을 닫으며 부른 뒤로 가기일 때만 · 이 이벤트의 목적지와 지금 주소로 판정 코어에 묻고 · 처리 끝(머물기 · 따르기 둘 다)에서 그 자리에서 다시 넣는다
-    expect(main).toMatch(/const on = \(e\) => \{\s*const h = window\.location\.hash;\s*if \(!isUnderBase\(h, SVCINV_BASE\)\) return;/);
-    expect(main).toMatch(/const ownBack = backPendingRef\.current;\s*backPendingRef\.current = false;\s*const lost = ownBack \? lostNavHash\(e && e\.newURL, h\) : '';\s*const regain = \(\) => \{ if \(lost\) \{ try \{ window\.location\.hash = lost; \} catch \{[^}]*\} \} \};/);
-    expect(stay).toMatch(/setRoute\(keep\);\s*regain\(\);\s*return;/);
-    expect(main).toMatch(/if \(viewChange\) \{[^\n]*\}\s*regain\(\);\s*\};\s*const onPop = /);
-    expect(main.match(/regain\(\)/g)).toHaveLength(2);
-    expect(main.match(/window\.location\.hash = /g)).toHaveLength(1);   // 이 화면이 주소를 직접 바꾸는 곳은 이 하나
-    expect(main.match(/lostNavHash\(/g)).toHaveLength(1);
-    // 화면이 내려갈 때 뒤로 가기가 아직 오는 중이면 한 번만 듣는 듣기를 남긴다(닫자마자 사이드바) — 표지는 내린다 · 오는 중이 아니면 남기지 않는다
-    expect(main).toMatch(/return \(\) => \{\s*window\.removeEventListener\('hashchange', on\); window\.removeEventListener\('popstate', onPop\);\s*if \(backPendingRef\.current\) \{ backPendingRef\.current = false; regainLostNavOnce\(window\); \}\s*\};\s*\}, \[\]\);/);
-    expect(main.match(/regainLostNavOnce\(/g)).toHaveLength(1);
+    // 해시 듣기는 주소를 직접 바꾸지 않는다 · 이벤트의 목적지(newURL)를 읽지 않는다 — hashchange 는 뒤로 가기 도착보다 먼저도 뒤에도 온다(순서가 고정이 아님)
+    expect(main).toMatch(/const on = \(\) => \{\s*const h = window\.location\.hash;\s*if \(!isUnderBase\(h, SVCINV_BASE\)\) return;/);
+    expect(main).not.toMatch(/window\.location\.hash = |newURL|oldURL|backPendingRef|lostNavHash|regainLostNavOnce/);
+    expect(h).not.toMatch(/gapRef|closeGap/);
     expect(stay).not.toContain('setAttrFor');
-    // 판을 닫는 뒤로 가기는 부르기 직전에 표지를 세운다(실패하면 내린다)
-    expect(main).toContain('else { backPendingRef.current = true; window.history.back(); }');
-    expect(main).toContain('} catch { backPendingRef.current = false;');
     expect(h).toMatch(/if \(next !== cur\) \{ if \(viewChange\) scrollPlanRef\.current = null; else planScroll\(cur, next\); setAttrFor\(next\); setPin\(null\); \}/);   // 판이 바뀌면 판에서 연 고정 창도 닫는다(반증 3 결함 3)
   });
   it('머물기로 다시 넣는 칸의 표지(stayPushState) — 도착한 칸이 이 화면의 목록일 때만 { sviPanel: 1 }(닫으면 뒤로) · 아니면 null(닫으면 그 칸을 목록으로)(반증 7 결함 2 · 반증 8)', () => {
@@ -365,111 +359,201 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     g.stack[g.at] = [panelUrlStep('s1', 's3', false).hash, cur(g)[1]];
     expect(close(g)).toBe('replace'); expect(cur(g)[0]).toBe('#/tools/svc-inventory');
   });
-  it('판을 닫으며 부른 뒤로 가기가 덮은 이동(lostNavHash) — 지금이 이 화면의 목록이고 이벤트의 목적지가 다른 곳(목록 아님)일 때만 그 주소(자체 측정 — 닫기 틈)', () => {
-    const L = '#/tools/svc-inventory'; const O = 'http://127.0.0.1:18113/';
-    // 덮인 이동: 뒤로 가기가 목록에 닿았는데 이 이벤트는 설정 · 다른 도구 · 판으로 가던 이동이 만든 것
-    expect(lostNavHash(O + '#/tools/svc-inventory/settings', L)).toBe('#/tools/svc-inventory/settings');
-    expect(lostNavHash(O + '#/tools/svc-inventory/settings/rules/vc-a', L)).toBe('#/tools/svc-inventory/settings/rules/vc-a');
-    expect(lostNavHash(O + '#/overview', L)).toBe('#/overview');
-    expect(lostNavHash(O + '#/tools', L)).toBe('#/tools');
-    expect(lostNavHash(O + '#/tools/svc-status/settings', L)).toBe('#/tools/svc-status/settings');
-    expect(lostNavHash(O + '#/tools/svc-inventory/svc/s2', L)).toBe('#/tools/svc-inventory/svc/s2');
-    expect(lostNavHash(O + '#/overview', L + '/')).toBe('#/overview');
-    // 뒤로 가기만 있었다(이벤트의 목적지 = 지금 주소) → 없음
-    expect(lostNavHash(O + L, L)).toBe('');
-    // 목록으로 가려던 이동은 되살리지 않는다(이미 목록 · 사용자의 이동이 이긴 브라우저에서 뒤로 가기 자신의 이벤트)
-    expect(lostNavHash(O + L + '/', L)).toBe('');
-    expect(lostNavHash(O + L, L + '/')).toBe('');
-    expect(lostNavHash(O + '#/tools/svc-inventory/svc/%E0%A4%A', L)).toBe('');   // 깨진 판 주소는 목록으로 읽힌다
-    // 지금 주소가 이 화면의 목록이 아니면(설정 · 판 · 다른 도구) 이 화면의 뒤로 가기가 덮은 것이 아니다
-    expect(lostNavHash(O + '#/overview', '#/tools/svc-inventory/settings')).toBe('');
-    expect(lostNavHash(O + '#/overview', '#/tools/svc-inventory/svc/s1')).toBe('');
-    expect(lostNavHash(O + '#/tools/svc-inventory/settings', '#/overview')).toBe('');
-    expect(lostNavHash(O + '#/tools/svc-inventory/settings', '#/tools/svc-status')).toBe('');
-    expect(lostNavHash(O + '#/tools/svc-inventory/settings', '')).toBe('');
-    // 해시 없는 주소 · 이상한 입력
-    expect(lostNavHash(O, L)).toBe('');
-    expect(lostNavHash(O + '#', L)).toBe('');
-    expect(lostNavHash('', L)).toBe('');
-    expect(lostNavHash(undefined, L)).toBe('');
-    expect(lostNavHash(null, L)).toBe('');
-    expect(lostNavHash(42, L)).toBe('');
-    expect(lostNavHash(O + '#/overview', undefined)).toBe('');
-    expect(lostNavHash(O + '#/overview', null)).toBe('');
-    expect(lostNavHash(O + '#/' + 'x'.repeat(5000), L)).toBe('');   // 길이 상한
-    // 주소 안의 '#' 은 첫 것부터가 해시다
-    expect(lostNavHash(O + '#/overview#x', L)).toBe('#/overview#x');
+  it('닫기 틈 배선(화면): 닫는 자리에서 틈을 열고 · popstate 가 도착을 알아보고 · 틈에 또 닫으면 뒤로 가기를 다시 부르지 않는다 · 화면이 내려가면 틈을 넘긴다(반증 9 · 자체 측정)', () => {
+    // 판 → 주소 효과: 틈이 열려 있으면 사용자의 이동 기록(last)을 지우고(이 화면의 주소 쓰기가 더 나중 일) · 표지를 내리고 · 닫기는 틈이 없을 때만 뒤로 가기를 부른다
+    expect(main).toMatch(/routeRef\.current = \{ \.\.\.r, panel: attrFor \};\s*const gap = closeGapLive\(gapRef\.current, Date\.now\(\)\) \? gapRef\.current : null;\s*ownBackRef\.current = false;\s*if \(gap\) gap\.last = '';\s*try \{\s*if \(step\.kind === 'push'\)[^\n]*\s*else if \(step\.kind === 'replace'\)[^\n]*\s*else if \(!gap\) \{ gapRef\.current = closeGapStart\(navIndexOf\(window\), Date\.now\(\)\); window\.history\.back\(\); \}\s*\} catch \{ if \(!gap\) gapRef\.current = null;/);
+    // popstate 듣기: 표지를 먼저 내리고 · 자리를 적고 · 틈이 있으면 코어에 묻는다. 더 기다림이면 끝 · 아니면 틈을 닫고 · 도착(되살릴 이동 없음)이면 표지를 세우고
+    //   판이 다시 열려 있으면 그 자리에서 해시 듣기를 부른다(머물기 — 판 주소를 다시 넣는다)
+    expect(main).toMatch(/const onPop = \(\) => \{\s*ownBackRef\.current = false;\s*try \{ travRef\.current = \{ hash: window\.location\.hash, y: window\.scrollY \}; \} catch \{ travRef\.current = null; \}\s*const gap = gapRef\.current;\s*if \(!gap\) return;\s*const out = closeGapOnPop\(window, gap\);\s*if \(out === 'wait'\) return;\s*gapRef\.current = null;\s*if \(out !== 'arrive'\) return;\s*ownBackRef\.current = true;\s*if \(attrRef\.current\) on\(\);\s*\};/);
+    // 화면이 내려갈 때 틈이 열려 있으면 그대로 넘긴다(닫자마자 사이드바) — 없으면 넘기지 않는다
+    expect(main).toMatch(/return \(\) => \{\s*window\.removeEventListener\('hashchange', on\); window\.removeEventListener\('popstate', onPop\);\s*const gap = gapRef\.current;\s*gapRef\.current = null;\s*if \(gap\) followCloseGap\(window, gap\);\s*\};\s*\}, \[\]\);/);
+    for (const k of ['closeGapOnPop(', 'followCloseGap(', 'closeGapStart(', 'window.history.back()']) expect(main.split(k)).toHaveLength(2);
+    expect(main.match(/ownBackRef\.current = true/g)).toHaveLength(1);
   });
-  it('기록 흉내(닫기 틈): 닫으며 부른 뒤로 가기 도착 전에 설정 · 다른 도구로 가면 그 이동이 덮였다가 되살아난다 — 틈이 없었으면 아무것도 하지 않는다', () => {
-    const O = 'http://x/'; const L = '#/tools/svc-inventory'; const P = '#/tools/svc-inventory/svc/s1';
-    // Chromium 실측 순서: back() 의 목적지는 부른 때 정해진다(판 칸 2 → 목록 칸 1) · 그 사이 주소 이동은 새 칸(3)을 넣고 · 뒤로 가기가 3 → 1 로 닿은 뒤
-    //   이동의 이벤트(newURL = 가려던 곳) → 뒤로 가기의 이벤트(newURL = 목록) 순으로 온다.
-    const run = (target) => {
-      const st = { stack: ['#/tools', L, P], at: 2 };
-      const backTo = st.at - 1;                                          // 닫기: back() — 목적지 칸이 정해짐
-      const events = [];
-      if (target) { st.stack = st.stack.slice(0, st.at + 1).concat([target]); st.at += 1; events.push(O + target); }   // 틈에 한 이동
-      events.push(O + st.stack[backTo]); st.at = backTo;                 // 뒤로 가기 도착
-      let ownBack = true; const replays = [];
-      for (const newURL of events) {
-        const h = st.stack[st.at];
-        const lost = ownBack ? lostNavHash(newURL, h) : ''; ownBack = false;
-        if (lost) { st.stack = st.stack.slice(0, st.at + 1).concat([lost]); st.at += 1; replays.push(lost); }   // 그 자리에서 다시 넣는다
-      }
-      return { now: st.stack[st.at], stack: st.stack, replays };
-    };
-    expect(run('')).toEqual({ now: L, stack: ['#/tools', L, P], replays: [] });   // 틈 없음: 뒤로 가기만 — 판 칸은 앞쪽 기록으로 남는다(지금과 같다)
-    const a = run('#/tools/svc-inventory/settings');
-    expect(a.now).toBe('#/tools/svc-inventory/settings'); expect(a.stack).toEqual(['#/tools', L, '#/tools/svc-inventory/settings']); expect(a.replays).toHaveLength(1);
-    const b = run('#/overview');
-    expect(b.now).toBe('#/overview'); expect(b.stack).toEqual(['#/tools', L, '#/overview']); expect(b.replays).toHaveLength(1);
-    const c = run(L + '/');   // 틈에 목록 주소로 — 되살릴 것 없음
-    expect(c.now).toBe(L); expect(c.replays).toHaveLength(0);
+  it('기록 번호(navIndexOf) · 틈 열기(closeGapStart) — 못 읽으면 null(추정하지 않는다)', () => {
+    expect(navIndexOf({ navigation: { currentEntry: { index: 3 } } })).toBe(3);
+    expect(navIndexOf({ navigation: { currentEntry: { index: 0 } } })).toBe(0);
+    for (const w of [null, undefined, {}, { navigation: null }, { navigation: {} }, { navigation: { currentEntry: null } }, { navigation: { currentEntry: { index: -1 } } },
+      { navigation: { currentEntry: { index: 1.5 } } }, { navigation: { currentEntry: { index: '3' } } }, { navigation: { get currentEntry() { throw new Error('x'); } } }]) expect(navIndexOf(w)).toBe(null);
+    expect(closeGapStart(2, 1000)).toEqual({ idx: 2, last: '', at: 1000, done: false });
+    for (const i of [null, undefined, '2', 2.5, NaN]) expect(closeGapStart(i, 5).idx).toBe(null);
+    expect(CLOSE_GAP_TTL_MS).toBe(5000);
+    // 살아 있는 틈: 끝나지 않았고 시한 안(딱 시한까지) — 없는 틈 · 끝난 틈 · 시한 지남 · 이상한 시각은 죽은 것
+    const live = closeGapStart(2, 1000);
+    expect(closeGapLive(live, 1000)).toBe(true); expect(closeGapLive(live, 1000 + CLOSE_GAP_TTL_MS)).toBe(true); expect(closeGapLive(live, 1000 + CLOSE_GAP_TTL_MS + 1)).toBe(false);
+    expect(closeGapLive({ ...live, done: true }, 1000)).toBe(false); expect(closeGapLive(null, 1000)).toBe(false); expect(closeGapLive(undefined, 1000)).toBe(false);
+    expect(closeGapLive(live, NaN)).toBe(false); expect(closeGapLive(live, undefined)).toBe(false);
   });
-  it('화면이 내려간 뒤의 되살리기(regainLostNavOnce) — 한 번만 듣고 스스로 뗀다 · 시한 뒤의 이벤트는 보지 않는다 · 판정은 lostNavHash(닫자마자 사이드바로 떠난 경우 — 자체 측정)', () => {
-    const L = '#/tools/svc-inventory'; const O = 'http://x/';
-    const mk = (hash) => {
-      const w = { ls: [], sets: [], location: {} };
-      let cur = hash;
-      Object.defineProperty(w.location, 'hash', { configurable: true, get: () => cur, set: (v) => { cur = v; w.sets.push(v); } });
-      w.addEventListener = (t, f) => { if (t === 'hashchange') w.ls.push(f); };
-      w.removeEventListener = (t, f) => { w.ls = w.ls.filter((x) => x !== f); };
-      w.fire = (newURL) => { for (const f of [...w.ls]) f({ newURL }); };
-      w.go = (h) => { cur = h; };
-      return w;
+  it('닫기 틈의 popstate 판정(closeGapStep) — 도착은 닫은 칸 바로 밑 번호 · 틈의 이동은 닫은 칸보다 뒤 번호만 적는다(마지막이 이긴다) · 번호가 없으면 적지 않는다', () => {
+    const L = '#/tools/svc-inventory'; const SET = '#/tools/svc-inventory/settings';
+    const g = (over = {}) => ({ ...closeGapStart(2, 1000), ...over });
+    const k = (gap, hash, idx, now = 1010) => closeGapStep(gap, { hash, idx, now });
+    // 틈이 없거나 끝났다
+    expect(k(null, L, 1)).toEqual({ kind: 'none' }); expect(k(undefined, L, 1)).toEqual({ kind: 'none' }); expect(k(g({ done: true }), L, 1)).toEqual({ kind: 'none' });
+    expect(closeGapStep(g())).toEqual({ kind: 'drop' });   // 이벤트 정보가 없으면(시각 모름) 버린다
+    // 시한: 딱 시한까지는 본다 · 넘으면 버린다 · 시각이 이상하면 버린다
+    expect(k(g(), L, 1, 1000 + CLOSE_GAP_TTL_MS).kind).toBe('arrive');
+    expect(k(g(), L, 1, 1000 + CLOSE_GAP_TTL_MS + 1)).toEqual({ kind: 'drop' });
+    expect(k(g(), L, 1, NaN)).toEqual({ kind: 'drop' }); expect(closeGapStep(g(), { hash: L, idx: 1 })).toEqual({ kind: 'drop' });
+    expect(k(g({ last: SET }), '#/overview', 3, 1000 + CLOSE_GAP_TTL_MS + 1)).toEqual({ kind: 'drop' });   // 시한 뒤에는 적지도 않는다
+    // 도착(번호): 닫은 칸(2) 바로 밑(1) — 되살릴 주소는 틈에 마지막으로 간 곳 · 없으면 ''
+    expect(k(g(), L, 1)).toEqual({ kind: 'arrive', regain: '' });
+    expect(k(g({ last: SET }), L, 1)).toEqual({ kind: 'arrive', regain: SET });
+    expect(k(g({ last: '#/overview' }), L, 1)).toEqual({ kind: 'arrive', regain: '#/overview' });
+    expect(k(g({ last: L + '/svc/s2' }), L, 1)).toEqual({ kind: 'arrive', regain: L + '/svc/s2' });
+    // 틈에 마지막으로 간 곳이 이 화면의 목록이면 되살릴 것이 없다(이미 목록 — 같은 칸을 하나 더 넣지 않는다)
+    for (const last of [L, L + '/', '#tools/svc-inventory', L + '/svc/%E0%A4%A']) expect(k(g({ last }), L, 1)).toEqual({ kind: 'arrive', regain: '' });
+    // 번호를 알면 주소로 도착을 가리지 않는다: 목록 주소라도 뒤 번호면 사용자가 목록으로 간 것(적는다) · 밑 번호면 주소가 무엇이든 도착
+    expect(k(g({ last: '#/overview' }), L, 4)).toEqual({ kind: 'note', last: L });   // 떠났다가 곧바로 돌아옴 — 되살릴 곳이 목록으로 바뀐다
+    expect(k(g(), '#/x', 1).kind).toBe('arrive');
+    // 틈의 이동: 닫은 칸보다 뒤 번호만 적는다 · 그 밖의 번호(남의 뒤로 · 앞으로)는 적지 않고 기다린다
+    expect(k(g(), SET, 3)).toEqual({ kind: 'note', last: SET });
+    expect(k(g({ last: SET }), '#/overview', 4)).toEqual({ kind: 'note', last: '#/overview' });
+    expect(k(g(), SET, 2)).toEqual({ kind: 'skip' }); expect(k(g(), '#/tools', 0)).toEqual({ kind: 'skip' });
+    // 적을 수 없는 주소: 빈 것 · '#' 하나 · 문자열 아님 · 너무 긴 것(딱 상한까지는 적는다)
+    for (const hash of ['', '#', undefined, null, 42]) expect(k(g(), hash, 3)).toEqual({ kind: 'skip' });
+    expect(k(g(), '#/' + 'x'.repeat(4094), 3).kind).toBe('note'); expect(k(g(), '#/' + 'x'.repeat(4095), 3)).toEqual({ kind: 'skip' });
+    // 번호를 모르면(틈 쪽 · 이벤트 쪽 어느 하나라도): 이 화면의 목록 주소가 도착 · 다른 주소는 적지 않는다(도착과 '목록으로 간 이동' 을 가릴 수 없다)
+    for (const [gap, idx] of [[g({ idx: null }), 1], [g(), null], [g({ idx: null }), null], [g(), undefined], [g(), '1']]) {
+      expect(k(gap, L, idx)).toEqual({ kind: 'arrive', regain: '' });
+      expect(k(gap, L + '/', idx).kind).toBe('arrive');
+      expect(k(gap, SET, idx)).toEqual({ kind: 'skip' }); expect(k(gap, '#/overview', idx)).toEqual({ kind: 'skip' }); expect(k(gap, L + '/svc/s1', idx)).toEqual({ kind: 'skip' });
+    }
+  });
+  // 브라우저 기록 흉내 — Chromium 실측(앱 없는 시험 · scratchpad r10/probe_hist.cjs)대로: 주소 이동(location.hash =)은 새 칸을 넣고 popstate 를 그 자리에서(동기)
+  //   내고 hashchange 는 줄에 세운다 · history.back() 은 부른 때 목적지 칸을 정하고 나중에 도착한다(popstate → hashchange) · 새 칸은 지금 칸의 스크롤 방식을 물려받는다.
+  const fakeWin = ({ nav = true, stack = ['#/tools', '#/tools/svc-inventory', '#/tools/svc-inventory/svc/s1'], at = 2 } = {}) => {
+    const w = { stack: stack.map((hash) => ({ hash, sr: /svc-inventory(\/svc\/|$)/.test(hash) ? 'manual' : 'auto' })), at, pending: [], hcq: [], ls: { popstate: [], hashchange: [] }, sets: [] };
+    const fire = (t, e) => { for (const f of [...w.ls[t]]) f(e); };
+    w.addEventListener = (t, f) => { if (w.ls[t]) w.ls[t].push(f); };
+    w.removeEventListener = (t, f) => { if (w.ls[t]) w.ls[t] = w.ls[t].filter((x) => x !== f); };
+    w.location = {};
+    Object.defineProperty(w.location, 'hash', { configurable: true, get: () => w.stack[w.at].hash, set: (v) => {
+      if (v === w.stack[w.at].hash) return;
+      const old = w.stack[w.at]; w.stack = w.stack.slice(0, w.at + 1).concat([{ hash: v, sr: old.sr }]); w.at += 1; w.sets.push(v);
+      fire('popstate', {}); w.hcq.push({ oldURL: old.hash, newURL: v });
+    } });
+    w.history = { back: () => { w.pending.push(w.at - 1); }, replaceState: (st, _t, url) => { w.reps.push([w.at, st, url]); w.stack[w.at].st = st; }, get state() { return w.stack[w.at].st === undefined ? null : w.stack[w.at].st; } };
+    w.reps = [];
+    Object.defineProperty(w.history, 'scrollRestoration', { configurable: true, get: () => w.stack[w.at].sr, set: (v) => { w.stack[w.at].sr = v; } });
+    if (nav) w.navigation = { get currentEntry() { return { index: w.at }; } };
+    w.arrive = () => { const to = w.pending.shift(); const old = w.stack[w.at]; w.at = to; fire('popstate', {}); if (old.hash !== w.stack[to].hash) w.hcq.push({ oldURL: old.hash, newURL: w.stack[to].hash }); };
+    w.flush = () => { const q = w.hcq; w.hcq = []; for (const e of q) fire('hashchange', e); };
+    w.hashes = () => w.stack.map((x) => x.hash);
+    return w;
+  };
+  it('닫기 틈 처리(closeGapOnPop) — 뒤로 가기가 도착한 popstate 안에서 틈의 마지막 이동을 되살린다: hashchange 순서(앞 · 뒤)와 무관 · 이동이 둘이면 마지막 · 밖으로 가는 칸은 auto(반증 9 R1 · R2 · 자체 측정 순서 B)', () => {
+    const L = '#/tools/svc-inventory'; const SET = L + '/settings';
+    // 화면이 하는 대로 붙인다: popstate 마다 코어에 묻고 결과를 적는다 · 해시 듣기는 그때의 주소만 적는다
+    const run = (moves, { order = 'A', nav = true, now } = {}) => {
+      const w = fakeWin({ nav }); const outs = []; const seen = [];
+      const gap = closeGapStart(navIndexOf(w), 1000);
+      w.addEventListener('popstate', () => { outs.push(closeGapOnPop(w, gap, now || (() => 1010))); });
+      w.addEventListener('hashchange', () => { seen.push(w.location.hash); });
+      w.history.back();
+      for (const m of moves) { w.location.hash = m; if (order === 'B') w.flush(); }   // B: 주 스레드가 한가해 이동의 hashchange 가 도착보다 먼저 처리된다
+      w.arrive(); w.flush();
+      return { w, gap, outs, seen, now: w.location.hash, stack: w.hashes(), sr: w.history.scrollRestoration };
     };
-    // ① 닫자마자 사이드바: 뒤로 가기가 목록에 닿았고 첫 이벤트는 떠나던 이동의 것 → 그 주소를 다시 넣는다 · 듣기는 떼어진다 · 다음 이벤트는 보지 않는다
-    const a = mk('#/overview');
-    expect(regainLostNavOnce(a)).toBe(true); expect(a.ls).toHaveLength(1);
-    a.go(L); a.fire(O + '#/overview');
-    expect(a.sets).toEqual(['#/overview']); expect(a.ls).toHaveLength(0);
-    a.go(L); a.fire(O + '#/summary'); expect(a.sets).toEqual(['#/overview']);
-    // ② 틈이 없었다(뒤로 가기만 — 이벤트의 목적지 = 지금 주소) → 아무것도 넣지 않고 떼어진다
-    const b = mk(L); regainLostNavOnce(b); b.fire(O + L);
-    expect(b.sets).toEqual([]); expect(b.ls).toHaveLength(0);
-    // ③ 사용자의 이동이 이긴 경우(지금 주소가 떠난 곳) → 넣지 않는다
-    const c = mk('#/overview'); regainLostNavOnce(c); c.fire(O + L);
-    expect(c.sets).toEqual([]); expect(c.ls).toHaveLength(0);
-    // ④ 시한: 딱 시한까지는 본다 · 넘으면 보지 않는다(그래도 떼어진다)
+    for (const order of ['A', 'B']) {
+      // 틈에 한 일이 없다 — 목록에 닿고 아무것도 넣지 않는다(판 칸은 앞쪽 기록으로 남는다)
+      const a = run([], { order });
+      expect(a.outs).toEqual(['arrive']); expect(a.now).toBe(L); expect(a.stack).toEqual(['#/tools', L, L + '/svc/s1']); expect(a.w.sets).toEqual([]); expect(a.gap.done).toBe(true);
+      // 닫자마자 '설정' — 되살아난다 · 기록은 목록 위에 설정 한 칸 · 이 화면 안이라 스크롤 방식은 코어가 건드리지 않는다(화면의 해시 듣기가 정한다)
+      const b = run([SET], { order });
+      expect(b.now).toBe(SET); expect(b.stack).toEqual(['#/tools', L, SET]); expect(b.outs[b.outs.length - 1]).toBe('regain'); expect(b.sr).toBe('manual');
+      expect(b.seen[b.seen.length - 1]).toBe(SET);
+      // 닫자마자 다른 화면 — 되살아나고 그 칸은 auto(목록 칸의 manual 을 물려받은 채 두지 않는다) · 목록 칸은 그대로 manual
+      const c = run(['#/overview'], { order });
+      expect(c.now).toBe('#/overview'); expect(c.stack).toEqual(['#/tools', L, '#/overview']); expect(c.sr).toBe('auto'); expect(c.w.stack[1].sr).toBe('manual');
+      // 틈에 이동이 둘 — 마지막 것(첫 것이 아니다)
+      const d = run(['#/overview', '#/tools'], { order });
+      expect(d.now).toBe('#/tools'); expect(d.stack).toEqual(['#/tools', L, '#/tools']); expect(d.sr).toBe('auto');
+      const e = run([SET, '#/overview'], { order });
+      expect(e.now).toBe('#/overview'); expect(e.sr).toBe('auto');
+      const f = run(['#/overview', SET], { order });
+      expect(f.now).toBe(SET); expect(f.sr).toBe('manual');
+      // 떠났다가 곧바로 목록으로 돌아옴 — 마지막 뜻이 목록이다(떠났던 곳으로 되돌리지 않는다)
+      const h = run(['#/overview', L], { order });
+      expect(h.now).toBe(L); expect(h.w.at).toBe(1); expect(h.outs[h.outs.length - 1]).toBe('arrive');
+      // 닫자마자 다른 판 주소 — 되살아나고, 그 칸에 '이 화면이 넣은 칸' 표지가 실린다(닫으면 뒤로 = 목록 · 반증 10 D3) · 주소는 그대로 · 목록 칸에는 싣지 않는다
+      const pn = run([L + '/svc/s2'], { order });
+      expect(pn.now).toBe(L + '/svc/s2'); expect(pn.stack).toEqual(['#/tools', L, L + '/svc/s2']); expect(pn.w.history.state).toEqual({ sviPanel: 1 });
+      expect(pn.w.reps).toEqual([[2, { sviPanel: 1 }, undefined]]);   // 주소 인자 없이(그 칸의 주소를 바꾸지 않는다) expect(pn.w.stack[1].st).toBeUndefined(); expect(pn.sr).toBe('manual');
+      expect(panelUrlStep('s2', '', !!pn.w.history.state.sviPanel).kind).toBe('back'); expect(panelUrlStep('s2', '', false).kind).toBe('replace');   // 그 판을 닫으면 뒤로 간다(주소 바꿔 쓰기가 아니다)
+      // 판이 아닌 곳(설정 · 다른 화면 · 목록)을 되살릴 때는 표지를 싣지 않는다
+      for (const r of [b, c, d, e, f, h, a]) { expect(r.w.reps).toEqual([]); expect(r.w.history.state).toBe(null); }
+      // 한가한 순서(B)에서 해시 듣기는 목록 주소를 한 번도 보지 않는다 — 되살리기가 도착한 popstate 안에서 끝난다
+      if (order === 'B') { expect(b.seen).not.toContain(L); expect(c.seen).not.toContain(L); expect(d.seen).not.toContain(L); }
+      // 어느 순서든 되살린 뒤의 hashchange 는 모두 되살린 주소를 본다(목록을 보는 hashchange 가 없다)
+      if (order === 'A') { expect(new Set(b.seen)).toEqual(new Set([SET])); expect(new Set(d.seen)).toEqual(new Set(['#/tools'])); }
+    }
+    // 기록 번호가 없는 브라우저: 적지 않는다 → 되살리지 않는다(목록에 남는다 — 예전과 같다) · 도착은 목록 주소로 알아본다
+    const n = run([SET], { nav: false });
+    expect(n.now).toBe(L); expect(n.outs).toEqual(['wait', 'arrive']); expect(n.w.sets).toEqual([SET]);
+    // 시한이 지난 도착 — 되살리지 않고 틈을 버린다
+    let t = 1010; const late = run(['#/overview'], { now: () => t });
+    expect(late.now).toBe('#/overview');   // (시한 안)
+    t = 1000 + CLOSE_GAP_TTL_MS + 1; const w2 = fakeWin(); const g2 = closeGapStart(2, 1000); g2.last = '#/overview';
+    w2.history.back(); w2.arrive();
+    expect(closeGapOnPop(w2, g2, () => t)).toBe('drop'); expect(w2.sets).toEqual([]); expect(g2.done).toBe(true);
+    // 끝난 틈은 다시 처리하지 않는다 — 되살리며 난 popstate(같은 듣기가 다시 불린다) · 그 뒤의 도착처럼 보이는 popstate
+    expect(b0()).toBe(true);
+    function b0() { const r = run([SET]); const before = r.w.sets.length; r.w.pending.push(1); r.w.arrive(); return r.w.sets.length === before && r.outs[r.outs.length - 1] === 'drop'; }
+    // 주소를 못 읽으면 버리고 · 못 넣으면 목록에 남고(도착) · 스크롤 방식을 못 바꿔도 이동은 됐다 — 던지지 않는다
+    const x1 = fakeWin(); const gx1 = closeGapStart(2, 1000); Object.defineProperty(x1, 'location', { get: () => { throw new Error('x'); } });
+    expect(closeGapOnPop(x1, gx1, () => 1010)).toBe('drop'); expect(gx1.done).toBe(true);
+    const x2 = fakeWin(); const gx2 = closeGapStart(2, 1000); gx2.last = '#/overview'; x2.at = 1; Object.defineProperty(x2.location, 'hash', { get: () => L, set: () => { throw new Error('x'); } });
+    expect(closeGapOnPop(x2, gx2, () => 1010)).toBe('arrive'); expect(gx2.done).toBe(true); expect(x2.history.scrollRestoration).toBe('manual');
+    const x3 = fakeWin(); const gx3 = closeGapStart(2, 1000); gx3.last = '#/overview'; x3.at = 1; Object.defineProperty(x3.history, 'scrollRestoration', { get: () => 'manual', set: () => { throw new Error('x'); } });
+    expect(closeGapOnPop(x3, gx3, () => 1010)).toBe('regain'); expect(x3.location.hash).toBe('#/overview');
+    // 표지를 못 실어도(replaceState 가 던짐) 되살린 것은 그대로 · 주소가 조용히 안 들어갔으면(지금 주소가 넣은 주소와 다름) 목록 칸에 표지를 싣지 않는다
+    const x5 = fakeWin(); const gx5 = closeGapStart(2, 1000); gx5.last = L + '/svc/s2'; x5.at = 1; x5.history.replaceState = () => { throw new Error('x'); };
+    expect(closeGapOnPop(x5, gx5, () => 1010)).toBe('regain'); expect(x5.location.hash).toBe(L + '/svc/s2');
+    const x6 = fakeWin(); const gx6 = closeGapStart(2, 1000); gx6.last = L + '/svc/s2'; x6.at = 1; Object.defineProperty(x6.location, 'hash', { get: () => L, set: () => {} });
+    expect(closeGapOnPop(x6, gx6, () => 1010)).toBe('regain'); expect(x6.reps).toEqual([]);
+    const x7 = fakeWin(); const gx7 = closeGapStart(2, 1000); gx7.last = L + '/svc/s2'; x7.at = 1; let reads = 0;
+    Object.defineProperty(x7.location, 'hash', { get: () => { reads += 1; if (reads > 1) throw new Error('x'); return L; }, set: () => {} });
+    expect(closeGapOnPop(x7, gx7, () => 1010)).toBe('regain'); expect(x7.reps).toEqual([]);
+    expect(closeGapOnPop(fakeWin(), null, () => 1010)).toBe('drop');
+    // 기본 시계(Date.now)로도 돈다
+    const x4 = fakeWin(); const gx4 = closeGapStart(2, Date.now()); x4.at = 1; expect(closeGapOnPop(x4, gx4)).toBe('arrive');
+  });
+  it('화면이 내려간 뒤의 닫기 틈(followCloseGap) — 틈을 이어받아 끝까지 따라가고 스스로 뗀다: 내려가기 전에 적힌 이동 · 내려간 뒤의 이동 모두 · 끝난 틈은 다시 처리하지 않는다', () => {
+    const L = '#/tools/svc-inventory';
+    // ① 닫자마자 사이드바: 떠난 이동은 화면이 내려가기 전에 적혔다(popstate 는 동기) → 도착하면 그 주소를 다시 넣고 떼어진다
+    const a = fakeWin(); const ga = closeGapStart(2, Date.now()); a.history.back(); a.location.hash = '#/overview'; ga.last = '#/overview';
+    expect(followCloseGap(a, ga)).toBe(true); expect(a.ls.popstate).toHaveLength(1);
+    a.arrive(); a.flush();
+    expect(a.location.hash).toBe('#/overview'); expect(a.hashes()).toEqual(['#/tools', L, '#/overview']); expect(a.history.scrollRestoration).toBe('auto'); expect(a.ls.popstate).toHaveLength(0);
+    // ② 내려간 뒤에 한 이동도 적는다(셸이 화면을 먼저 바꾸고 주소를 나중에 바꾸는 경우 · 틈에 한 번 더 이동) — 기다리는 동안은 붙어 있고 마지막 것이 이긴다
+    const b = fakeWin(); const gb = closeGapStart(2, Date.now()); b.history.back(); followCloseGap(b, gb);
+    b.location.hash = '#/overview'; expect(b.ls.popstate).toHaveLength(1); b.location.hash = '#/tools'; expect(gb.last).toBe('#/tools');
+    b.arrive(); b.flush();
+    expect(b.location.hash).toBe('#/tools'); expect(b.history.scrollRestoration).toBe('auto'); expect(b.ls.popstate).toHaveLength(0);
+    // ③ 틈에 한 일이 없으면(화면만 내려감) 넣지 않고 떼어진다
+    const c = fakeWin(); const gc = closeGapStart(2, Date.now()); c.history.back(); followCloseGap(c, gc); c.arrive();
+    expect(c.sets).toEqual([]); expect(c.location.hash).toBe(L); expect(c.ls.popstate).toHaveLength(0);
+    // ④ 시한이 지나서 온 popstate — 넣지 않고 떼어진다(딱 시한까지는 본다)
     let t = 1000; const clock = () => t;
-    const d = mk('#/overview'); regainLostNavOnce(d, { now: clock }); t = 1000 + REGAIN_TTL_MS; d.go(L); d.fire(O + '#/overview');
-    expect(d.sets).toEqual(['#/overview']);
-    t = 1000; const e2 = mk('#/overview'); regainLostNavOnce(e2, { now: clock }); t = 1000 + REGAIN_TTL_MS + 1; e2.go(L); e2.fire(O + '#/overview');
-    expect(e2.sets).toEqual([]); expect(e2.ls).toHaveLength(0);
-    expect(REGAIN_TTL_MS).toBe(5000);
-    // ⑤ 같은 이벤트가 두 번 불려도(떼기가 안 먹은 환경) 한 번만
-    const f = mk('#/overview'); f.removeEventListener = () => {}; regainLostNavOnce(f); f.go(L); f.fire(O + '#/overview'); f.go(L); f.fire(O + '#/overview');
-    expect(f.sets).toEqual(['#/overview']);
-    // ⑥ 주소를 못 읽거나 · 못 넣거나 · 창이 없어도 던지지 않는다
-    const g = mk(L); Object.defineProperty(g, 'location', { configurable: true, get: () => { throw new Error('x'); } }); regainLostNavOnce(g); expect(() => g.fire(O + '#/overview')).not.toThrow();
-    const h = mk(L); Object.defineProperty(h.location, 'hash', { get: () => L, set: () => { throw new Error('x'); } }); regainLostNavOnce(h); expect(() => h.fire(O + '#/overview')).not.toThrow();
-    expect(regainLostNavOnce(null)).toBe(false); expect(regainLostNavOnce({})).toBe(false); expect(regainLostNavOnce(undefined)).toBe(false);
-    const i = mk(L); i.addEventListener = () => { throw new Error('x'); }; expect(regainLostNavOnce(i)).toBe(false);
-    // 뗄 수 없는 창에는 붙이지 않는다(붙이면 듣기가 영영 남는다) — 붙이기를 부르지도 않는다
-    let added = 0; expect(regainLostNavOnce({ addEventListener: () => { added++; }, location: { hash: L } })).toBe(false); expect(added).toBe(0);
-    expect(regainLostNavOnce({ removeEventListener: () => {}, location: { hash: L } })).toBe(false);
-    // ⑦ 이벤트가 이상해도(없음 · newURL 없음) 넣지 않고 떼어진다
-    const j = mk(L); regainLostNavOnce(j); for (const fn of [...j.ls]) fn(undefined); expect(j.sets).toEqual([]); expect(j.ls).toHaveLength(0);
+    const d = fakeWin(); const gd = closeGapStart(2, 1000); d.history.back(); d.location.hash = '#/overview'; gd.last = '#/overview'; followCloseGap(d, gd, { now: clock });
+    t = 1000 + CLOSE_GAP_TTL_MS; d.arrive(); expect(d.location.hash).toBe('#/overview');
+    t = 1000; const e = fakeWin(); const ge = closeGapStart(2, 1000); e.history.back(); e.location.hash = '#/overview'; ge.last = '#/overview'; followCloseGap(e, ge, { now: clock });
+    t = 1000 + CLOSE_GAP_TTL_MS + 1; e.arrive(); expect(e.location.hash).toBe(L); expect(e.ls.popstate).toHaveLength(0);
+    // ⑤ 떼기가 안 먹어도(같은 듣기가 다시 불려도) 한 번만 — 끝난 틈(done)
+    const f = fakeWin(); const gf = closeGapStart(2, Date.now()); f.history.back(); f.location.hash = '#/overview'; gf.last = '#/overview'; f.removeEventListener = () => {}; followCloseGap(f, gf);
+    f.arrive(); const n1 = f.sets.length; f.pending.push(1); f.arrive();
+    expect(f.sets.length).toBe(n1); expect(f.location.hash).toBe(L);
+    // ⑥ 붙이지 않는 경우: 틈 없음 · 끝난 틈 · 창 없음 · 뗄 수 없는 창(붙이기를 부르지도 않는다) · 붙일 수 없는 창 · 붙이다 던짐
+    const ok = closeGapStart(2, 1);
+    expect(followCloseGap(fakeWin(), null)).toBe(false); expect(followCloseGap(fakeWin(), { ...ok, done: true })).toBe(false);
+    expect(followCloseGap(null, ok)).toBe(false); expect(followCloseGap(undefined, ok)).toBe(false); expect(followCloseGap({}, ok)).toBe(false);
+    let added = 0; expect(followCloseGap({ addEventListener: () => { added++; } }, ok)).toBe(false); expect(added).toBe(0);
+    expect(followCloseGap({ removeEventListener: () => {} }, ok)).toBe(false);
+    const g = fakeWin(); g.addEventListener = () => { throw new Error('x'); }; expect(followCloseGap(g, ok)).toBe(false);
+    // ⑦ 떼다가 던져도 밖으로 던지지 않는다
+    const h = fakeWin(); const gh = closeGapStart(2, Date.now()); h.history.back(); followCloseGap(h, gh); h.removeEventListener = () => { throw new Error('x'); };
+    expect(() => h.arrive()).not.toThrow();
   });
   it('해시 듣기의 판 이동 판정 코어(panelNavStep) — 묻기는 필요할 때만 · 이 화면이 부른 뒤로 가기보다 먼저 다시 연 판은 묻지 않고 지킨다(반증 6 결함 C)', () => {
     let asked = 0;
@@ -499,13 +583,16 @@ describe('판 밖 이동 · 기록 칸 · Esc(반증 2 · 3 · 8 · 5축 4-3 · 
     expect(main).toMatch(/return \(\) => \{ try \{ window\.history\.scrollRestoration = 'auto'; \}/);
     // 들어올 때 지금 칸의 값을 읽어 되돌리지 않는다 — 다시 들어온 칸은 이 화면이 남긴 manual 이라 다른 도구 칸으로 샜다
     expect(main).not.toMatch(/=\s*window\.history\.scrollRestoration/);
-    // 포탈에서 이 값을 바꾸는 곳은 이 화면뿐이다(그래서 떠날 때 'auto' 가 곧 원래 값) — 새로 바꾸는 곳이 생기면 이 되돌림을 다시 설계할 것
+    // 포탈에서 이 값을 바꾸는 곳은 이 화면과 그 판정 코어(닫기 틈 — 이 화면 밖으로 되살린 칸을 'auto' 로 되돌리는 한 곳)뿐이다(그래서 떠날 때 'auto' 가
+    //   곧 원래 값) — 새로 바꾸는 곳이 생기면 이 되돌림을 다시 설계할 것. 코어는 'manual' 을 쓰지 않는다
     const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
     const root = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
     const setters = walk(root).filter((f) => /\.(jsx?|tsx?)$/.test(f) && !/\.test\./.test(f))
       .filter((f) => /scrollRestoration\s*=(?!=)/.test(stripComments(fs.readFileSync(f, 'utf8'))))
       .map((f) => f.slice(root.length + 1));
-    expect(setters).toEqual(['views/tools/SvcInventory.jsx']);
+    expect(setters.sort()).toEqual(['views/tools/SvcInventory.jsx', 'views/tools/svcInventoryText.js']);
+    const core = stripComments(fs.readFileSync(new URL('./svcInventoryText.js', import.meta.url), 'utf8'));
+    expect(core.match(/scrollRestoration\s*=(?!=)[^;]*;/g)).toEqual(["scrollRestoration = 'auto';"]);
   });
   it('판이 바뀌기 직전에 스크롤 계획을 적고 판이 그려진 직후(그리기 전) 한 번 쓴다 — 누른 곳 · 해시 듣기(확인창 뒤) · 삭제는 지운 행을 빼고', () => {
     // 계획을 적는 곳: 열기(openDrawer) · ✕/Esc/←(onClose) · 삭제(onDeleted — 지운 행 제외) · 주소(해시 듣기 — 확인창 뒤)

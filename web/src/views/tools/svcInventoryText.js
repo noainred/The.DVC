@@ -453,7 +453,7 @@ export function panelUrlStep(cur, want, pushed) {
  * 주소가 바뀌어 도착했을 때(해시 듣기) 열린 판을 어떻게 할지(순수) — 'go'(주소를 따른다) · 'stay'(판을 지키고 판 주소를 다시 넣는다).
  *   - 열린 판이 없거나 같은 판이면 'go'.
  *   - ownBack: 판을 닫으며 이 화면이 부른 history.back() 이 도착했는데 그 사이 판이 다시 열려 있다 → 묻지 않고 'stay'
- *     (느린 PC 에서 Esc 직후 Enter — 늦게 온 주소가 새로 연 판을 닫았다 · v3.117 반증 6 결함 C).
+ *     (느린 PC 에서 Esc 직후 Enter — 늦게 온 주소가 새로 연 판을 닫았다 · v3.117 반증 6 결함 C). 도착은 popstate 가 알아본다(closeGapStep).
  *   - approved: 링크 가로채기에서 이미 물은 이동 → 다시 묻지 않고 'go'.
  *   - 그 밖에는 판에 묻는다(leaveOk — 저장 안 한 편집이면 확인창). 필요할 때만 부른다. 거절하면 'stay'.
  */
@@ -476,49 +476,91 @@ export function stayPushState(arrived) {
   return arrived && arrived.view === 'main' && !arrived.panel ? { sviPanel: 1 } : null;
 }
 /**
- * 판을 닫으며 이 화면이 부른 뒤로 가기가 도착했을 때, 그 사이에 사용자가 가려던 주소(순수) — 없으면 ''. newURL = 지금 처리하는 hashchange 이벤트의
- * newURL(그 이벤트를 만든 이동의 목적지), nowHash = 지금 주소의 해시.
- *   history.back() 은 비동기다. 부른 뒤 도착하기 전(실측 1배속 14 ~ 38ms · CPU 4배 감속 약 70ms)에 사용자가 다른 곳으로 가면 늦게 온 뒤로 가기가 그 이동을
- *   덮어 목록에 남았다(느린 PC 에서는 화면을 다시 그리는 동안 밀린 클릭이 바로 그 틈에 처리된다 — 닫자마자 누른 '설정' · 사이드바가 먹히지 않았다).
- *   덮인 이동이 만든 이벤트는 뒤로 가기가 도착한 뒤에 온다 — 그 목적지가 지금 주소와 다르면 덮인 것이다. 조건은 좁게 잡는다:
- *   - 지금 주소가 이 화면의 목록(판을 닫는 뒤로 가기가 닿는 곳)일 때만. 다른 곳이면 이 화면의 뒤로 가기가 덮은 것이 아니다.
- *   - 이 화면의 목록으로 가려던 이동은 되살릴 것이 없다(이미 목록) — 사용자의 이동이 이기는 브라우저에서 뒤로 가기 자신의 이벤트를 '덮인 이동' 으로 읽지 않게.
- *   돌려준 주소는 부르는 쪽이 그 자리에서 다시 넣는다(동기). 떠나온 칸으로 되돌아가는 방식(비동기)은 쓰지 않는다 — stayPushState 주석.
+ * 닫기 틈 — 판을 닫으며 이 화면이 부른 history.back() 과 그 도착 사이(실측 1배속 10 ~ 38ms · CPU 8배 감속 133 ~ 263ms · 브라우저 프로세스가 늦으면 더 길다).
+ *   뒤로 가기의 목적지는 부른 때 정해진다(판 칸 → 그 밑 목록 칸). 그 사이에 사용자가 한 일은 늦게 온 뒤로 가기에 덮인다:
+ *   - 주소 이동(닫자마자 '설정' · 사이드바)은 새 칸을 넣지만 뒤로 가기가 그 칸을 지나 목록에 닿는다 — 누른 것이 먹히지 않았다.
+ *   - 다시 연 판은 주소가 목록으로 바뀌며 닫혔다(반증 6 결함 C) · 그 판을 또 닫으며 뒤로 가기를 한 번 더 부르면 닫은 판 칸에 닿아 그 판이 다시 열렸다(반증 9).
+ *   틈은 **popstate** 로 따라간다. popstate 는 주소 이동마다 그 자리에서(동기) 오고 뒤로 가기가 도착할 때 한 번 온다 — 순서가 정해져 있다.
+ *   hashchange 는 주 스레드가 한가하면 뒤로 가기 도착보다 먼저, 바쁘면 뒤에 온다(실측 — 순서가 고정이 아니다). 앞선 판본은 hashchange 의 목적지(newURL)로
+ *   덮인 이동을 알아봤는데, 한가한 순서에서는 놓쳤고(자체 측정 2/2) 틈에 이동이 둘이면 첫 이동을 되살렸다(반증 9 R1 · R2). 그 장치는 걷었다.
+ *   기록 번호(내비게이션 API 의 currentEntry.index)를 알 때만 사용자의 이동을 적는다 — 번호가 없으면 '목록 주소의 popstate' 가 도착인지 사용자가 목록으로
+ *   간 것인지 가릴 수 없다(틀린 곳으로 되돌릴 수 있다). 번호가 없는 브라우저에서는 되살리지 않는다(예전과 같다 — 닫자마자 한 이동이 묻힐 수 있다).
  */
-export function lostNavHash(newURL, nowHash) {
-  if (typeof newURL !== 'string' || newURL.length > 4096 || typeof nowHash !== 'string') return '';
-  const here = segsOf(nowHash);
-  if (here[0] !== SVCINV_BASE[0] || here[1] !== SVCINV_BASE[1]) return '';
-  const now = svcInvRouteOf(nowHash);
-  if (now.view !== 'main' || now.panel) return '';
-  const i = newURL.indexOf('#');
-  const want = i >= 0 ? newURL.slice(i) : '';
-  if (want.length < 2 || want === nowHash) return '';
-  const s = segsOf(want);
-  if (s[0] === SVCINV_BASE[0] && s[1] === SVCINV_BASE[1]) { const to = svcInvRouteOf(want); if (to.view === 'main' && !to.panel) return ''; }
-  return want;
+export const CLOSE_GAP_TTL_MS = 5000;   // 이 시간이 지나도록 도착하지 않은 뒤로 가기는 기다리지 않는다(실측 최장 0.3초 — 넉넉히)
+/** 기록 번호(내비게이션 API) — 없거나 못 읽으면 null. */
+export function navIndexOf(win) {
+  try { const i = win.navigation.currentEntry.index; return Number.isInteger(i) && i >= 0 ? i : null; } catch { return null; }
+}
+/** 이 주소가 이 화면의 목록(본 화면 · 판 없음)인가 — 판을 닫는 뒤로 가기가 닿는 곳. */
+function isSvcInvListHash(hash) {
+  const s = segsOf(hash);
+  if (s[0] !== SVCINV_BASE[0] || s[1] !== SVCINV_BASE[1]) return false;
+  const r = svcInvRouteOf(hash);
+  return r.view === 'main' && !r.panel;
+}
+/** 닫기 틈을 연다(순수) — idx = 닫는 판 칸의 기록 번호(navIndexOf · 모르면 null), now = 부른 시각(ms). last = 틈에 사용자가 마지막으로 간 주소. */
+export function closeGapStart(idx, now) {
+  return { idx: Number.isInteger(idx) ? idx : null, last: '', at: now, done: false };
+}
+/** 틈이 아직 살아 있는가(순수) — 끝나지 않았고 시한 안. 시각이 이상하면(NaN) 죽은 것으로 본다. */
+export function closeGapLive(gap, now) {
+  return !!gap && !gap.done && now - gap.at <= CLOSE_GAP_TTL_MS;
 }
 /**
- * 화면이 내려간 뒤에 도착하는 '판을 닫으며 부른 뒤로 가기' 가 덮은 이동을 되살리는, 한 번만 듣는 해시 듣기(win = window — 시험은 흉내를 넣는다).
- *   닫자마자 사이드바로 떠나면 셸이 화면을 곧바로 바꿔 이 화면의 해시 듣기가 먼저 내려간다 — 그 뒤에 온 뒤로 가기가 떠난 이동을 덮고 이 화면으로 되돌린다.
- *   첫 hashchange 에서 스스로 떼어 낸다(무엇이 오든 한 번). 시한(ttlMs)이 지나서 온 이벤트는 보지 않는다 — 뒤로 가기는 실측 1초 안에 닿는다(CPU 12배 감속
- *   0.4초). 판정은 lostNavHash 하나(지금 주소가 이 화면의 목록이고 그 이벤트의 목적지가 다른 곳일 때만) — 넣을 때는 그 자리에서(동기).
+ * 닫기 틈 동안 온 popstate 하나의 뜻(순수) — gap = closeGapStart 가 준 것, ev = { hash, idx, now }(그 popstate 때의 주소 · 기록 번호 · 시각).
+ *   - 'none'   : 틈이 없다(또는 이미 끝났다).
+ *   - 'drop'   : 시한이 지났다 — 이 popstate 는 틈과 무관하다(틈을 버린다).
+ *   - 'arrive' : 뒤로 가기가 도착했다. regain = 틈에 사용자가 마지막으로 간 주소('' = 되살릴 것 없음 — 간 곳이 없거나 이 화면의 목록).
+ *                번호를 알면 '닫은 칸 바로 밑 칸', 모르면 '이 화면의 목록 주소' 로 알아본다.
+ *   - 'note'   : 틈에 사용자가 새 칸으로 갔다(닫은 칸보다 뒤 번호) — last 를 적는다(마지막 것이 이긴다). 번호를 알 때만.
+ *   - 'skip'   : 그 밖(남의 뒤로 · 앞으로 · 번호를 모르는 브라우저의 이동 · 너무 긴 주소) — 적지 않고 계속 기다린다.
  */
-export const REGAIN_TTL_MS = 5000;
-export function regainLostNavOnce(win, { ttlMs = REGAIN_TTL_MS, now = Date.now } = {}) {
-  if (!win || typeof win.addEventListener !== 'function' || typeof win.removeEventListener !== 'function') return false;
-  const at = now();
-  const once = (e) => {
-    try { win.removeEventListener('hashchange', once); } catch { /* 떼지 못해도 아래 판정은 한 번뿐이다(done) */ }
-    if (once.done) return;
-    once.done = true;
-    if (now() - at > ttlMs) return;
-    let h = '';
-    try { h = win.location.hash; } catch { return; }
-    const lost = lostNavHash(e && e.newURL, h);
-    if (lost) { try { win.location.hash = lost; } catch { /* 주소를 못 바꿔도 화면은 그대로 */ } }
+export function closeGapStep(gap, { hash, idx, now } = {}) {
+  if (!gap || gap.done) return { kind: 'none' };
+  if (!closeGapLive(gap, now)) return { kind: 'drop' };
+  const h = typeof hash === 'string' ? hash : '';
+  const byIdx = Number.isInteger(gap.idx) && Number.isInteger(idx);
+  if (byIdx ? idx === gap.idx - 1 : isSvcInvListHash(h)) return { kind: 'arrive', regain: gap.last && !isSvcInvListHash(gap.last) ? gap.last : '' };
+  if (byIdx && idx > gap.idx && h.length > 1 && h.length <= 4096) return { kind: 'note', last: h };
+  return { kind: 'skip' };
+}
+/**
+ * popstate 하나를 닫기 틈으로 처리한다(win = window — 시험은 흉내를 넣는다). 화면이 떠 있을 때(SvcInventory 의 popstate 듣기)와 내려간 뒤
+ * (followCloseGap)가 같이 쓴다 → 'wait'(더 기다린다) · 'arrive'(도착 — 되살릴 이동 없음) · 'regain'(도착 — 사용자가 가려던 주소를 다시 넣었다) · 'drop'.
+ *   되살리기는 도착한 그 popstate 안에서(동기) 한다 — 어떤 hashchange 도 '목록에 닿은 주소' 를 보기 전에 끝나고, 새로 기다릴 이동을 만들지 않는다.
+ *   새 칸은 도착한 칸(이 화면의 목록 — 'manual')의 스크롤 방식을 물려받는다. 이 화면 밖으로 가는 칸은 'auto' 로 되돌린다(반증 9 R1 — 다른 화면 칸에
+ *   'manual' 이 남았다). 이 화면 안이면 화면의 해시 듣기가 정한다. 끝난 틈은 done 으로 닫는다 — 되살리며 난 popstate 가 같은 틈을 다시 읽지 않게.
+ */
+export function closeGapOnPop(win, gap, now = Date.now) {
+  let hash = '';
+  try { hash = win.location.hash; } catch { if (gap) gap.done = true; return 'drop'; }
+  const step = closeGapStep(gap, { hash, idx: navIndexOf(win), now: now() });
+  if (step.kind === 'note') { gap.last = step.last; return 'wait'; }
+  if (step.kind === 'skip') return 'wait';
+  if (gap) gap.done = true;
+  if (step.kind !== 'arrive') return 'drop';
+  if (!step.regain) return 'arrive';
+  try { win.location.hash = step.regain; } catch { return 'arrive'; }
+  const s = segsOf(step.regain);
+  if (s[0] !== SVCINV_BASE[0] || s[1] !== SVCINV_BASE[1]) { try { win.history.scrollRestoration = 'auto'; } catch { /* 못 바꿔도 이동은 됐다 */ } }
+  // 되살린 곳이 이 화면의 판이면 그 칸에 '이 화면이 넣은 칸' 표지를 싣는다 — 도착한 칸은 이 화면의 목록이고(표지가 있던 판 칸의 밑) 그 위에 넣은 판 칸이라
+  //   닫기 = 뒤로 가기가 목록에 닿는다. 표지가 없으면 닫을 때 그 칸의 주소를 목록으로 바꿔 써 목록 칸이 둘이 됐다(반증 10 D3). 넣은 주소가 그대로일 때만(못 넣었으면 목록 칸에 싣지 않는다).
+  else if (svcInvRouteOf(step.regain).panel) { try { if (win.location.hash === step.regain) win.history.replaceState({ sviPanel: 1 }, ''); } catch { /* 표지를 못 실어도 판은 열린다(닫으면 주소 바꿔 쓰기) */ } }
+  return 'regain';
+}
+/**
+ * 화면이 내려간 뒤에도 닫기 틈을 끝까지 따라가는 popstate 듣기 — 닫자마자 사이드바로 떠나면 셸이 화면을 곧바로 바꿔 이 화면의 듣기가 먼저 내려간다.
+ *   그 뒤에 온 뒤로 가기가 떠난 이동을 덮고 이 화면으로 되돌렸다(자체 측정). 화면이 적던 틈(gap — 떠난 이동이 이미 적혀 있을 수 있다)을 그대로 이어받아
+ *   같은 처리(closeGapOnPop)를 하고, 틈이 끝나면(도착 · 시한) 스스로 떼어 낸다. 듣기를 붙였으면 true.
+ */
+export function followCloseGap(win, gap, { now = Date.now } = {}) {
+  // 뗄 수 없는 창에는 붙이지 않는다(붙이면 듣기가 영영 남는다). 붙일 수 없는 창은 아래 try 가 걸러 낸다.
+  if (!gap || gap.done || !win || typeof win.removeEventListener !== 'function') return false;
+  const on = () => {
+    if (closeGapOnPop(win, gap, now) === 'wait') return;
+    try { win.removeEventListener('popstate', on); } catch { /* 떼지 못해도 끝난 틈(done)은 다시 처리하지 않는다 */ }
   };
-  try { win.addEventListener('hashchange', once); } catch { return false; }
+  try { win.addEventListener('popstate', on); } catch { return false; }
   return true;
 }
 /**

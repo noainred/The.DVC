@@ -27,7 +27,7 @@ import SvcInvSettings from './svcInventory/Settings.jsx';
 import { MoreMenu } from './svcInventory/parts.jsx';
 import {
   folderTreeOf, opErrorText, csvNameOf, FAULT_REASON, filterServices, writeResultNote, staleAfterWrite, heldText, reloadFailText, withEmptyStats, kpiHostsOf, partialText,
-  SVCINV_BASE, svcInvRouteOf, svcInvHashOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, stayPushState, lostNavHash, regainLostNavOnce, scrollPlanKind, heldOfCorp, svcHostsOf, todoSummary, noticeItems, narrowOptions, narrowIndexOf, liveSel, selAfterRename,
+  SVCINV_BASE, svcInvRouteOf, svcInvHashOf, svcInvPanelHashOf, panelUrlStep, panelNavStep, stayPushState, navIndexOf, closeGapStart, closeGapLive, closeGapOnPop, followCloseGap, scrollPlanKind, heldOfCorp, svcHostsOf, todoSummary, noticeItems, narrowOptions, narrowIndexOf, liveSel, selAfterRename,
   srcLine, memberSrcText, folderText, memberCountText, usagePairText, faultsView, backupFailOf, pctText,
 } from './svcInventoryText.js';
 import { pressable } from '../../components/pressable.js';
@@ -103,13 +103,14 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   attrRef.current = attrFor;
   const approvedHashRef = useRef(''); // 링크 가로채기에서 이미 물은 이동(같은 이동을 해시 듣기가 다시 묻지 않게)
   const travRef = useRef(null);       // 뒤로 · 앞으로의 떠나기 직전 자리 { hash, y } — popstate 가 적고 그 주소의 hashchange 가 한 번 쓴다
-  const backPendingRef = useRef(false);   // 판을 닫으며 이 화면이 부른 history.back() 이 아직 도착하지 않음
+  const gapRef = useRef(null);        // 닫기 틈 — 판을 닫으며 이 화면이 부른 history.back() 이 아직 도착하지 않음(closeGapStart 가 준 것 · 도착하면 null)
+  const ownBackRef = useRef(false);   // 방금 도착한 popstate 가 그 뒤로 가기였다(되살릴 이동 없음) — 뒤따르는 hashchange 한 번이 읽는다
   // 서비스별 판 초안(편집 상태 · 입력값) — 판이 다시 그려져도(넓은 ↔ 좁은 화면 전환은 판의 부모가 바뀐다) 고치던 값이 남게(v3.117 반증 1).
   //   새로 열 때(openDrawer — 다른 서비스) · 판이 닫히면(attrFor 가 바뀜) 지운다.
   const draftsRef = useRef(new Map());
   const draftOf = (id) => { let x = draftsRef.current.get(id); if (!x) draftsRef.current.set(id, (x = {})); return x; };
   useEffect(() => {
-    const on = (e) => {
+    const on = () => {
       const h = window.location.hash;
       if (!isUnderBase(h, SVCINV_BASE)) return;
       const r = svcInvRouteOf(h);
@@ -123,13 +124,9 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       // 이 이동이 뒤로 · 앞으로였다면 떠나기 직전 자리(아래 popstate 가 적음 — 그 주소일 때만) · 판을 닫으며 이 화면이 부른 뒤로 가기인가
       const trav = travRef.current && travRef.current.hash === h ? travRef.current : null;
       travRef.current = null;
-      const ownBack = backPendingRef.current;
-      backPendingRef.current = false;
-      // 판을 닫으며 부른 뒤로 가기는 비동기다 — 도착하기 전에 사용자가 다른 곳으로 갔으면(닫자마자 '설정' · 사이드바 — 느린 PC 에서는 화면을 다시 그리는 동안
-      //   밀린 클릭이 바로 그 틈에 처리된다) 늦게 온 뒤로 가기가 그 이동을 덮고 목록에 남았다(자체 측정 — 반증 9 앞). 덮인 이동은 판정 코어(lostNavHash)가
-      //   이 이벤트의 목적지(newURL)와 지금 주소를 견줘 알아본다. 아래 처리가 끝난 뒤 그 주소를 그 자리에서 다시 넣는다(동기 — 새로 기다릴 이동을 만들지 않는다).
-      const lost = ownBack ? lostNavHash(e && e.newURL, h) : '';
-      const regain = () => { if (lost) { try { window.location.hash = lost; } catch { /* 주소를 못 바꿔도 화면은 그대로 */ } } };
+      // 판을 닫으며 부른 뒤로 가기의 도착은 아래 popstate 듣기가 알아보고 표지(ownBackRef)를 세운다 — 여기서 한 번 읽고 내린다.
+      const ownBack = ownBackRef.current;
+      ownBackRef.current = false;
       // 판정은 코어(panelNavStep) 하나 — 머물기: 저장 안 한 편집을 묻고 거절 · 판을 닫으며 부른 뒤로 가기가 도착하기 전에 판을 다시 연 경우
       //   (느린 PC 에서 Esc 직후 Enter — 반증 6 결함 C: 늦게 온 주소로 새 판을 닫지 않는다 · 묻지 않는다). 머물면 판 주소를 다시 넣는다.
       if (panelNavStep({ cur, next, approved, ownBack, leaveOk: closeRef.current }) === 'stay') {
@@ -145,7 +142,6 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
         if (trav) { try { window.scrollTo(0, trav.y); } catch { /* 스크롤 못 해도 판은 그대로 */ } }
         routeRef.current = keep;
         setRoute(keep);
-        regain();
         return;
       }
       routeRef.current = r;
@@ -161,18 +157,34 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
       // 설정 안에서 절만 바뀌면(v3.117 한 쪽 5절) 설정 화면이 그 절로 스크롤한다(Settings.jsx) — 여기서 맨 위로 올리지 않는다.
       //   설정에서 판 없는 본 화면으로 오면 목록이 맨 위에서 다시 시작하니 좁은 화면이 적어 둔 목록 자리도 버린다(판 주소로 돌아오면 그대로 — 닫으면 판을 열기 전 자리).
       if (viewChange) { if (r.view === 'main' && !next) listYRef.current = null; try { window.scrollTo(0, 0); } catch { /* 스크롤 못 해도 화면은 그대로 */ } }
-      regain();
     };
-    // 뒤로 · 앞으로의 떠나기 직전 자리 — popstate 는 브라우저가 스크롤을 되돌리기 전에 온다(HTML 표준 순서: popstate → 복원 → hashchange).
-    //   적기만 한다(여기서 스크롤을 고치지 않는다 — 반증 4 에서 걷은 '뒤쫓기' 가 아니다). 쓰는 곳은 위 머물기 한 곳, 그 주소의 hashchange 한 번뿐.
-    const onPop = () => { try { travRef.current = { hash: window.location.hash, y: window.scrollY }; } catch { travRef.current = null; } };
+    // popstate — ① 뒤로 · 앞으로의 떠나기 직전 자리를 적는다(브라우저가 스크롤을 되돌리기 전에 온다 — HTML 표준 순서: popstate → 복원 → hashchange.
+    //   적기만 한다 — 반증 4 에서 걷은 '뒤쫓기' 가 아니다. 쓰는 곳은 위 머물기 한 곳, 그 주소의 hashchange 한 번뿐).
+    //   ② 닫기 틈(판을 닫으며 부른 뒤로 가기가 아직 오는 중)을 따라간다 — 판정 · 되살리기는 코어(closeGapOnPop). 뒤로 가기가 도착한 이 자리에서 끝낸다:
+    //   틈에 사용자가 다른 곳으로 갔으면 코어가 그 주소를 다시 넣었고('regain'), 아니면('arrive') 표지를 세워 뒤따르는 hashchange 가 알아보게 한다.
+    //   틈에 판을 다시 열었으면 hashchange 를 기다리지 않고 지금 머물기로 처리한다(판 주소를 다시 넣는다) — 틈에 누른 브라우저의 뒤로 가기가 뒤따라
+    //   닫은 판 칸에 닿기 전에(반증 9 — 닫은 판이 다시 열렸다). 표지는 popstate 마다 먼저 내린다(뒤따르는 hashchange 가 없던 도착의 표지가 남지 않게).
+    const onPop = () => {
+      ownBackRef.current = false;
+      try { travRef.current = { hash: window.location.hash, y: window.scrollY }; } catch { travRef.current = null; }
+      const gap = gapRef.current;
+      if (!gap) return;
+      const out = closeGapOnPop(window, gap);
+      if (out === 'wait') return;
+      gapRef.current = null;
+      if (out !== 'arrive') return;
+      ownBackRef.current = true;
+      if (attrRef.current) on();
+    };
     window.addEventListener('hashchange', on);
     window.addEventListener('popstate', onPop);
     return () => {
       window.removeEventListener('hashchange', on); window.removeEventListener('popstate', onPop);
-      // 판을 닫으며 부른 뒤로 가기가 아직 오는 중에 이 화면이 내려갔다(닫자마자 사이드바로 떠남 — 셸이 화면을 곧바로 바꾼다). 늦게 온 뒤로 가기가 떠난 이동을 덮어
-      //   다시 이 화면으로 데려온다(실측). 한 번만 듣는 듣기를 남겨 같은 판정(lostNavHash)으로 되살린다 — 첫 이벤트에서 스스로 떼고 시한이 있다.
-      if (backPendingRef.current) { backPendingRef.current = false; regainLostNavOnce(window); }
+      // 닫기 틈이 아직 열려 있는데 이 화면이 내려갔다(닫자마자 사이드바로 떠남 — 셸이 화면을 곧바로 바꾼다). 늦게 온 뒤로 가기가 떠난 이동을 덮어
+      //   다시 이 화면으로 데려온다(실측). 틈을 그대로 넘겨 끝까지 따라가게 한다(followCloseGap — 틈이 끝나면 스스로 뗀다).
+      const gap = gapRef.current;
+      gapRef.current = null;
+      if (gap) followCloseGap(window, gap);
     };
   }, []);
 
@@ -297,7 +309,10 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
   // 판 → 주소(v3.117 반증 2 재설계 — 예전 '좁은 화면에서만 같은 주소에 기록 한 칸' 장치를 대체). 판을 열면 '…/svc/<id>' 를 한 칸 넣고(다른 판으로 바꾸면 그 칸을 바꿔 쓴다),
   //   판을 닫으면 이 화면이 넣은 칸이면 뒤로(기록에 죽은 칸이 남지 않게), 아니면(딥링크 · 새로고침) 본 화면 주소로 바꿔 쓴다. 넓은 · 좁은 화면이 같은 규칙이다.
   //   pushState · replaceState 는 hashchange 를 내지 않는다 — routeRef 를 여기서 맞춘다. history.back() 은 비동기라 느린 PC 에서는 닫자마자 다시 연 판보다
-  //   늦게 도착한다(반증 6 결함 C — 'Esc 직후 Enter' 로 닿았다). 이 화면이 부른 뒤로 가기임을 적어 두고(backPendingRef), 해시 듣기가 그 도착을 알아본다.
+  //   늦게 도착한다(반증 6 결함 C — 'Esc 직후 Enter' 로 닿았다). 부르는 자리에서 닫기 틈을 열고(gapRef), popstate 듣기가 그 도착을 알아본다.
+  //   틈이 열려 있는 동안 또 닫으면 뒤로 가기를 다시 부르지 않는다 — 오는 중인 하나가 목록에 닿는다(둘째는 다시 넣은 판 칸 기준이라 닫은 판 칸에 닿았다 ·
+  //   반증 9: Esc → Enter → Esc · ✕A → B → ✕B 에서 닫은 판이 다시 열렸다). 틈에 이 화면이 주소를 다시 쓰면(다시 열기 · 다른 판 · 또 닫기) 앞서 적힌
+  //   사용자의 이동(last)은 지운다 — 그보다 나중 일이다. 표지(ownBackRef)도 내린다 — 주소가 지금 화면과 다시 맞았다.
   useEffect(() => {
     const r = routeRef.current;
     if (r.view !== 'main') return;
@@ -305,11 +320,14 @@ export default function SvcInventory({ onBack = null, title = '서비스 인벤�
     const step = panelUrlStep(r.panel, attrFor, !!(st && st.sviPanel));
     if (step.kind === 'none') return;
     routeRef.current = { ...r, panel: attrFor };
+    const gap = closeGapLive(gapRef.current, Date.now()) ? gapRef.current : null;   // 시한이 지나도록 오지 않은 뒤로 가기는 기다리지 않는다(닫기가 주소를 못 바꾼 채 남지 않게)
+    ownBackRef.current = false;
+    if (gap) gap.last = '';
     try {
       if (step.kind === 'push') window.history.pushState({ sviPanel: 1 }, '', step.hash);
       else if (step.kind === 'replace') window.history.replaceState(st, '', step.hash);
-      else { backPendingRef.current = true; window.history.back(); }
-    } catch { backPendingRef.current = false; /* 주소를 못 바꿔도 판은 열리고 닫힌다 */ }
+      else if (!gap) { gapRef.current = closeGapStart(navIndexOf(window), Date.now()); window.history.back(); }
+    } catch { if (!gap) gapRef.current = null; /* 주소를 못 바꿔도 판은 열리고 닫힌다 */ }
   }, [attrFor]);
   // 스크롤은 이 화면이 정한다(v3.117 반증 3 · 4 — 구조 교체). 떠 있는 동안 history.scrollRestoration = 'manual':
   //   브라우저 복원은 판을 닫는 뒤로 가기마다 판을 열던 자리로 튀었고(반증 3 결함 1), 그것을 popstate · rAF 로 뒤쫓으면 확인창 시간 · 느린 CPU 순서에서
