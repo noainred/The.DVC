@@ -992,3 +992,30 @@
   글의 주소는 공용 `addressMask.makeScrubber` + 글자 속 IPv4(호스트명 등록 장비의 해석된 IP · IPv6 리터럴은 가리지 않는다) · 데모 계정 `READ_DENY` 에 `/api/tools/storage/collect-mail`.
   **남긴 것**: 엣지가 통째로 끊긴 경우의 메일은 svcstatus '못 잼' 메일(기본 30분 뒤 — `alerts.unknownMin`)이고, 엣지 포탈 자체의 TCP 끊김은 svcstatus `collector` 대상이 3분 안에 알린다 ·
   기준점이 실패인 장비(업그레이드 전부터 실패)는 수집 실패 메일을 받지 않는다(화면 '실패' 는 그대로) · 관제 콘솔 표의 상태 열은 1440px 에서 가로 스크롤 뒤에 있다(예전과 같다).
+- **v3.114.0 — 엣지 위임 스토리지 '바로 수집'(메인 → 엣지 storage-run)**(사용자 신고 2026-12-21 "스토리지 현황에서 아이실론 노드의 패스워드가 변경되었을 때 수정 메뉴로 고쳐도 업데이트가 안 된다" ·
+  "수집 버튼을 눌러도 반응이 없어 · 엣지에 연결된 스토리지들" · 요청 "다음 수집주기까지 기다리지 않고 바로 수집하는 기능" · 선택 '전체 검증' · '자격증명 바뀔 때만 자동'). 회귀 `server/test/storageRun3114.test.js`
+  (한 프로세스가 실제 centralRouter · collectorRouter · api 라우터를 맡아 저장 → 엣지 pull → 수집 작업까지 · 변이 16건 — 1차에 3건(대기열 `waitStaleMs` 전달 · 기다린 뒤 등록부 다시 읽기 · `notTaken`)이 살아남아 ⑫~⑭를 더해 모두 잡힘) · web `views/tools/storageCollectText.test.js`.
+  ① **원인(코드)**: 엣지 위임 장비는 새 비밀번호도 '지금 수집' 요청도 엣지의 **다음 설정 pull**(기본 5분 · `configPullMs`)로만 닿았고, 수집 버튼의 202(`requested:true` — 큐 등록뿐)를
+  화면이 `r.ok` 만 보고 '수집 완료 — 갱신됨' 으로 그렸다(거짓 성공 — 표는 옛 인증 실패 스냅샷 그대로). 수집 주기 자체는 main 기본 10분(v3.90.0 · 옛 엣지 1시간).
+  ② **경로**: 아이실론 du 의 `isidu-run` 과 같은 길 — `central/storageRemote.js nudgeStorageEdge` 가 수집 서버 등록부 URL + 토큰으로 `POST {엣지}/api/collector/storage-run`
+  (`edgePull.pullFromEdge` · **재시도 0** · 401 = 구버전 `missing401` · 시한 `STORAGE_EDGE_NUDGE_TIMEOUT_MS` 기본 45초) → 엣지 `storage/edgeOps.js edgeStorageNudge` 가
+  `pullStorageConfigNow()` 를 **지금** 돌린다(새 비밀번호 적용 + 큐 요청 인출 → 단일비행 수집 작업 → push). **본문의 장비 id 를 믿지 않는다**(무엇을 수집할지는 중앙 큐 claim→ack) ·
+  라우트는 `tokenFirst` + 4KB 파서 · 겹친 pull 은 가드가 `{busy:true}` 를 돌려주고 nudge 가 400ms 간격 최대 15초 기다렸다 한 번 더 받는다(요청이 큐에 들어가기 전에 시작한 pull 일 수 있다 · 끝내 busy 면 kind `edge-busy` — 실패가 아니다) ·
+  pull 실패(중앙 거절 · 등록부 쓰기 실패 등)는 **사유째** 중앙으로 돌아간다(kind `edge-pull` — 예전에는 엣지 콘솔에만 남았다). 엣지 로그 표 `pull.storageRemote` · archScan · dataflow 등재.
+  ③ **쓰는 곳**: 수집 버튼(엣지 장비 — 요청 등록 + 바로 전달 + 큐 상태 `requestState` 로 문구: taken = 수집 중 · null = 결과 도착 · pending = 엣지가 안 가져감(TAKE_MAX 초과면 차례 문제,
+  아니면 AGENT_NAME 대조 안내)) · 전체 새로고침(요청을 남긴 엣지마다 한 번 · 동시 4 · 대소문자 무시) · **장비 수정 저장**(`autoCollectReasons` — 비밀번호를 실제로 새로 저장했거나
+  (`changedSecrets`) 접속처(`storageAccessMoved`)가 바뀐 **수정**만 · 활성 · 비밀번호 보유일 때만 · 저장 1회당 1회 — 새 등록 · 이름 · 법인만 바꾼 저장은 수집하지 않는다. 중앙 장비는
+  `collectDeviceNow` 를 기다리지 않고 시작). 화면은 서버 문장(`reason` · `edgeText` · `autoCollect.text`)을 그대로 보인다(`storageCollectText.js` — 판정을 웹에 한 벌 더 두지 않는다).
+  ④ 실패 문구 사전 `NUDGE_FAIL_TEXT` 는 `EDGE_PULL_KINDS` + `edge-pull` + `demo-edge` 와 1:1(시험 대조) · 주기 숫자는 `configPullOf`(중앙 지정 / 사양 기본 — 출처를 밝힌다 · 모르면 숫자 없음).
+  **남긴 것**: 엣지를 v3.114.0 으로 올리기 전에는 바로 전달이 'old-version' 으로 실패하고 예전처럼 다음 설정 pull 때 수집된다 · 엣지가 portal.env 로 잡은 pull 주기는 중앙이 모른다(문구는 '기본 N분') ·
+  수집 결과(성공 · 인증 실패)는 기다리지 않는다 — push 로 오면 표(30초 갱신)가 보여 준다 · 새 등록은 자동 수집하지 않는다(사용자 선택 범위) ·
+  저장 응답은 전달을 최대 12초(`NUDGE_REPLY_WAIT_MS`)만 기다린다 — 넘으면 '알리는 중' 으로 답하고 전달은 뒤에서 계속된다(결과는 화면이 다음 조회로 본다).
+  **반증 1인에서 고친 것**(같은 판 · 시험 ⑨~⑪): ① **낡은 진행 중 수집**(중간 — 재현): 엣지가 옛 비밀번호로 그 장비를 수집하는 도중 새 비밀번호가 오면 '이미 수집 중 — 그 결과로 대신' 이
+  옛 비밀번호의 인증 실패를 새 결과처럼 남겼다. 진행 중 항목마다 **접속 키**(`poller.collectKeyOf` — 자격 지문 · 주소 · 포트 · 방식 · 타입, 평문 없음 · 비밀을 연 레코드로)를 두고,
+  키가 다르면 엣지 대기열이 다시 넣고(`enqueueCollect` · `staleInFlight`) `collectDeviceNow(id, { waitStaleMs })` 가 옛 수집이 끝나기를(상한 = 장비 시한 + 영역 시한) 기다렸다
+  새 정보로 한 번 더 돈다(세션은 늘 하나). 같은 키면 예전처럼 false. 중앙 장비도 같은 길. ⚠ 그 키는 **항목 객체에 싣지 않는다**(`_flightMeta` WeakMap) — 처음 판은 항목에 실어
+  `/tools/storage` 의 `poller.inFlight` 로 자격 지문 · 주소가 새었다(`audit2604b` 가 잡음 · 시험 ⑪이 응답 키를 `id·name·at` 로 고정).
+  ② 전체 새로고침이 요청을 가져가지 않은 엣지까지 '수집 중' 이라 했다 → `notTaken`(전달 직후 그 엣지 몫 pending 수) + 단건과 같은 판정 `notTakenWhy` ·
+  ③ 구분자 두 번(' ·  · ') → 서버 문구는 구분자 없이, 화면이 붙인다 · ④ 저장 화면의 '버린 비밀' 안내가 자동 수집 문구를 가렸다 → 함께 보인다 ·
+  A busy 를 'edge-pull' 로 → 'edge-busy' · B 시한 산수(엣지 대기 15초 + pull 15초(재시도 0) + 여유 5초 ≤ 중앙 45초 — 시험 고정) · C 응답 상한 12초(`nudgeWithin`) ·
+  전체 새로고침은 전달을 수집보다 먼저 시작 · D 실패 문구의 pull 주기를 엣지마다 · E 저장 감사를 전달 전에(시험이 소스 순서 고정).
