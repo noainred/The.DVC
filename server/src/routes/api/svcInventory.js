@@ -1024,6 +1024,10 @@ export function registerSvcInventory(api) {
       const snap = store.get();
       const { g, inv, members, allowed, admin } = await inventoryFor(req, snap);
       const svcById = new Map(inv.services.map((s) => [s.id, s]));
+      // 시안 충실 v3.114(판 '구성원 CSV'): ?service=<id> 면 그 서비스 구성원만 — inv.services 는 이미 범위 안 법인만이라 범위 밖 · 없는 서비스는 404(구성원 API 와 같은 응답).
+      //   열 · 가림 · 내보내기 잠금은 전체 CSV 와 같은 경로를 탄다(따로 만들지 않는다).
+      const onlySvc = t(req.query.service);
+      if (onlySvc && !svcById.has(onlySvc)) return res.status(404).json({ ok: false, reason: '서비스를 찾지 못했습니다.' });
       const SRC = { pin: '고정', folder: 'vCenter 폴더 규칙', bmfolder: '물리서버 폴더 규칙', scan: '스캔 엔트리', tag: '태그', rule: '이름 규칙', none: '미지정' };
       // 5차 M11·R19: 전역 서비스·등급·담당자 · 드리프트 · 키 종류 · 백업은 화면과 같은 말(영문 코드 금지)
       const BACKUP = { ok: '성공', fail: '실패·지연', never: '백업 전', off: '잡 꺼짐', cancel: '취소', none: '잡 없음' };   // 8차 보강 D1(Bareos 분류)
@@ -1033,7 +1037,9 @@ export function registerSvcInventory(api) {
       for (const m of members) {   // 가린 판본은 보이는 순서(v2.990)
         if (allowed && !allowed.has(m.corp)) continue;
         if (!m.corp && allowed) continue;
-        const r = inv.resolved.get(m.key); const s = r.serviceId ? svcById.get(r.serviceId) : null;
+        const r = inv.resolved.get(m.key);
+        if (onlySvc && r.serviceId !== onlySvc) continue;
+        const s = r.serviceId ? svcById.get(r.serviceId) : null;
         const gl = s?.globalId ? globalById.get(s.globalId) : null;
         // 드리프트 칸 — 고정한 구성원만 뜻이 있다. 자동 판정을 모르면(태그 못 읽음) '없음' 과 구별해 적는다(3차 반증 9)
         const drift = r.src !== 'pin' ? '' : r.drift ? `고정과 다름(자동: ${svcById.get(r.auto?.serviceId)?.name || r.auto?.serviceId || '—'})`
@@ -1047,7 +1053,9 @@ export function registerSvcInventory(api) {
           m.faults == null ? '' : m.faults, m.kind !== 'vm' ? '' : m.backup === undefined ? '해당 없음' : (m.backup === null ? '모름' : (Object.hasOwn(BACKUP, m.backup) ? BACKUP[m.backup] : '모름')), m.host || '', m.kind === 'vm' ? m.ip : '']));
       }
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="svc-inventory-${todayStamp()}.csv"`);
+      // 파일 이름에는 서비스 id 의 안전한 글자만(이름은 한글 · 따옴표가 들어갈 수 있어 싣지 않는다)
+      const svcTag = onlySvc ? `-${onlySvc.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'svc'}` : '';
+      res.setHeader('Content-Disposition', `attachment; filename="svc-inventory${svcTag}-${todayStamp()}.csv"`);
       res.send(lines.join('\r\n'));
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
     finally { lock.release(); }

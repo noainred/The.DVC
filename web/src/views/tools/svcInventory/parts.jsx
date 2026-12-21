@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import { Loading, ErrorBox } from '../../../components/ui.jsx';
-import { SRC_LABEL, SRC_SHORT, SRC_BADGE, REASON_TEXT, pctText, numText, faultsView, backupView, BACKUP_KINDS, BACKUP_MEMBER, BACKUP_UNKNOWN_TITLE, backupUnknownTitle, srcSummary, FAULT_REASON, UNCHECKED_BY, uncheckedText } from '../svcInventoryText.js';
+import { SRC_LABEL, SRC_SHORT, SRC_BADGE, REASON_TEXT, pctText, numText, backupView, BACKUP_KINDS, BACKUP_MEMBER, BACKUP_UNKNOWN_TITLE, backupUnknownTitle, UNCHECKED_BY, uncheckedText } from '../svcInventoryText.js';
 
 export function UsageBar({ v, w = 56 }) {
   if (v == null) return <span className="muted">—</span>;
@@ -30,35 +30,6 @@ export function UsagePair({ cpu, mem, missing = 0 }) {
     </span>
   );
 }
-/** 구성원 수 한 칸 — 'VM 21 · BM 1' + '호스트 20 · 켜짐 19/22'. */
-export function MemberCount({ st }) {
-  const known = (st.power?.on || 0) + (st.power?.off || 0);
-  return (
-    <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2, whiteSpace: 'nowrap' }}>
-      <span><b>VM {st.n.vm}</b><span className="muted"> · </span><b>BM {st.n.bm}</b></span>
-      <span className="muted" style={{ fontSize: 11 }} title={`호스트 = 구성원 VM 이 올라간 ESXi 호스트 수(파생) · 켜짐 = 켜짐/전원을 아는 구성원${st.power?.unknown ? ` · 전원 모름 ${st.power.unknown}` : ''}`}>호스트 {st.hosts} · 켜짐 {st.power?.on || 0}/{known}{st.power?.unknown ? '*' : ''}</span>
-    </span>
-  );
-}
-
-export function TierBadge({ tier }) {
-  const cls = tier === 1 ? 'red' : tier === 3 ? 'gray' : 'amber';
-  return <span className={`badge ${cls}`} title={`등급 ${tier}`} style={{ minWidth: 18, justifyContent: 'center' }}>{tier}</span>;
-}
-
-/** 부품 장애 칸 — 구성원 장애 + (영향 호스트 장애, 공유). 기능 꺼짐·못 읽음이면 '—'. */
-export function FaultCell({ f, meta, stale }) {
-  const v = faultsView(f, meta?.available);
-  if (stale) return <span className="muted" title="엣지 보고가 오래되어 장애 수를 모릅니다">—</span>;
-  if (!v) return <span className="muted" title={FAULT_REASON[meta?.reason] || '장애 수를 모릅니다'}>—</span>;
-  return (
-    <span style={{ whiteSpace: 'nowrap' }} title={`구성원 장애 ${v.member} · 영향 호스트 장애 ${v.host}(다른 서비스와 공유)${v.unknown ? ` · 모름 ${v.unknown}` : ''}`}>
-      {v.member ? <span className="badge red">{v.member}</span> : <span className="muted">0</span>}
-      {v.host ? <span className="muted" style={{ marginLeft: 4, fontSize: 11 }}>+{v.host}h</span> : null}
-    </span>
-  );
-}
-
 export function BackupCell({ b, meta }) {
   const v = backupView(b, meta);
   if (!v) return <span className="muted" title="Bareos 백업을 쓰지 않습니다">해당 없음</span>;
@@ -71,18 +42,6 @@ export function BackupCell({ b, meta }) {
       {['never', 'off', 'cancel', 'none'].map((k) => (v[k] ? <span key={k} className={`badge ${BACKUP_MEMBER[k].badge}`} title={BACKUP_MEMBER[k].title}>{BACKUP_MEMBER[k].text} {v[k]}</span> : null))}
       {v.unknown ? <span className="muted" title={backupUnknownTitle(meta)}>모름 {v.unknown}</span> : null}
       {!any ? (v.na ? <span className="muted" title="이 법인은 Bareos 를 쓰지 않습니다(Director 매핑 없음)">해당 없음</span> : <span className="muted">—</span>) : null}
-    </span>
-  );
-}
-
-export function SrcCell({ src }) {
-  const list = srcSummary(src);
-  if (!list.length) return <span className="muted">—</span>;
-  return (
-    // 항목('폴더 23')만 줄바꿈을 막고 항목 사이는 줄바꿈된다 — 표 칸은 전역 `tbody td { white-space: nowrap }` 이라 여기서 normal 로 연다.
-    //   출처가 셋 이상이면 칸 전체 nowrap 이 1440px '전체 법인' 표를 넘쳤다(6차 10 — 실측 27px · 구분자는 nowrap 밖에 둬야 줄바꿈 자리가 생긴다)
-    <span style={{ fontSize: 12, whiteSpace: 'normal' }}>
-      {list.map((x, i) => <React.Fragment key={x.k}>{i ? <span className="muted"> · </span> : null}<span title={SRC_LABEL[x.k]} style={{ whiteSpace: 'nowrap' }}>{x.label} <b>{x.n}</b></span></React.Fragment>)}
     </span>
   );
 }
@@ -117,8 +76,12 @@ const backupMember = (b) => {
 /** 법인 열의 짧은 이름(법인 표와 같은 규칙 — 'vcenter-' 접두를 뗀다 · 전체 이름은 title). */
 const shortCorpName = (n) => String(n || '').replace(/^vcenter-/, '');   // 칸이 좁으면 줄을 바꾼다(전역 tbody td nowrap 을 이 칸만 푼다 — 1440 에서 표 안 가로 스크롤이 생겼다)
 /** corpName 을 주면 법인 열을 보인다(전 법인 보기 — 여러 법인이 한 표에 섞일 때).
- *  compact(v3.101 서비스 상세 드로어 — 폭 640): vCPU·메모리 · 호스트 · IP · 소속 근거 열을 빼고 호스트 · 소속 근거는 이름 아래 줄로, 호스트 표는 CPU · 메모리 막대를 뺀다
+ *  compact(서비스 판 — v3.114 판 폭 420 · 안쪽 약 348px 에 맞춰 최소 폭 330 · 440 이면 사용률 · 장애 · 백업 열이 가로 스크롤 뒤로 숨었다(반증 7)): vCPU·메모리 · 호스트 · IP · 소속 근거 열을 빼고 호스트 · 소속 근거는 이름 아래 줄로, 호스트 표는 CPU · 메모리 막대를 뺀다
  *  (표 안 가로 스크롤 방지 — 1440 실측: 소속 근거 열이 있으면 부품 장애 · 백업 열이 드로어 밖으로 밀렸다). */
+// 판(compact) 안 이름 칸은 줄을 바꾼다 — 전역 `tbody td { white-space: nowrap }` 와 이름 아래 줄(경로 · 호스트 · IP)의 nowrap 이 칸을 252px 로 넓혀
+//   판 안쪽(약 348px)에서 사용률 · 장애 · 백업 열이 가로 스크롤 뒤로 숨었다(v3.114 반증 7 — 실측 503px).
+const WRAP_CELL = Object.freeze({ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 96 });
+const WRAP_SUB = Object.freeze({ whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: 'none' });
 export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = false, selected, onSelect, corpName = null, showReason = false, emptyText = '구성원이 없습니다.', compact = false }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
@@ -135,12 +98,12 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
   const hosts = d?.hosts || [];
   return (
     <>
-      <div className="card" style={{ minWidth: 0 }}>
+      <div className={compact ? 'svi-mp' : 'card'} style={{ minWidth: 0 }}>
         <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
           <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{title}</b><span className="muted" style={{ fontSize: 12 }}>{sub}{d ? ` · ${ms.length}대${d.omitted ? ` (상한으로 ${d.omitted}대 생략)` : ''}` : ''}</span>
         </div>
         {err ? <div style={{ padding: 12 }}><ErrorBox error={err} /></div> : !d ? <Loading /> : !ms.length ? <div className="muted" style={{ padding: 16 }}>{emptyText}</div> : (
-          <STable className="table svcinv-t" minWidth={compact ? 440 : (selectable ? 820 : 780) + (corpName ? 80 : 0) + (showReason ? 60 : 0)}>{/* 8차 보강 W12: 이유 칸은 줄을 바꾼다 — +180 이면 1440 에서 '호스트 · IP' 열이 표 안 스크롤 뒤로 숨었다(실측 97px) */}
+          <STable className="table svcinv-t" minWidth={compact ? 330 : (selectable ? 820 : 780) + (corpName ? 80 : 0) + (showReason ? 60 : 0)}>{/* 8차 보강 W12: 이유 칸은 줄을 바꾼다 — +180 이면 1440 에서 '호스트 · IP' 열이 표 안 스크롤 뒤로 숨었다(실측 97px) */}
             <thead><tr>
               {selectable ? <th data-nosort /> : null}
               <th>이름</th>{corpName ? <th>법인</th> : null}{compact ? null : <th>소속 근거</th>}{showReason ? <th title="왜 서비스에 들어가지 않았는가 — 미지정 묶음 제목과 같은 문구">이유</th> : null}<th>사용률</th>{compact ? null : <th title="VM 은 vCPU·할당 메모리, 베어메탈은 코어·설치 메모리">vCPU·메모리</th>}<th>부품 장애</th><th>백업</th>{compact ? null : <th>호스트 · IP</th>}
@@ -148,10 +111,10 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
             <tbody>{ms.map((m) => (
               <tr key={m.key}>
                 {selectable ? <td><input type="checkbox" checked={!!selected?.has(m.key)} onChange={(e) => onSelect?.(m.key, e.target.checked)} aria-label={`${m.name} 선택`} /></td> : null}
-                <td data-sort={m.name} title={`키 ${m.key}`}>
-                  <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', whiteSpace: 'nowrap' }}>{powerDot(m.powered)}<span className={`badge ${m.kind === 'vm' ? 'blue' : 'amber'}`}>{m.kind === 'vm' ? 'VM' : 'BM'}</span><b>{m.name}</b></span>
-                  <div className="svcinv-sub">{m.kind === 'vm' ? (m.folderPath == null ? '위치 모름' : m.folderPath) : (m.serviceTag ? `서비스태그 ${m.serviceTag}` : (m.source || ''))}</div>
-                  {compact && m.kind === 'vm' && (m.host || m.ip) ? <div className="svcinv-sub" style={{ fontFamily: 'var(--mono)' }}>{[m.host, m.ip].filter(Boolean).join(' · ')}</div> : null}
+                <td data-sort={m.name} title={`키 ${m.key}`} style={compact ? WRAP_CELL : undefined}>
+                  <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', whiteSpace: compact ? 'normal' : 'nowrap', flexWrap: compact ? 'wrap' : undefined }}>{powerDot(m.powered)}<span className={`badge ${m.kind === 'vm' ? 'blue' : 'amber'}`}>{m.kind === 'vm' ? 'VM' : 'BM'}</span><b>{m.name}</b></span>
+                  <div className="svcinv-sub" style={compact ? WRAP_SUB : undefined}>{m.kind === 'vm' ? (m.folderPath == null ? '위치 모름' : m.folderPath) : (m.serviceTag ? `서비스태그 ${m.serviceTag}` : (m.source || ''))}</div>
+                  {compact && m.kind === 'vm' && (m.host || m.ip) ? <div className="svcinv-sub" style={{ ...WRAP_SUB, fontFamily: 'var(--mono)' }}>{[m.host, m.ip].filter(Boolean).join(' · ')}</div> : null}
                   {compact ? <div style={{ marginTop: 2 }}>{memberSrc(m)}</div> : null}
                 </td>
                 {corpName ? <td data-sort={corpName(m.corp)} title={corpName(m.corp)} style={{ fontSize: 12, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 64 }}>{shortCorpName(corpName(m.corp))}</td> : null}
@@ -168,11 +131,11 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
         )}
       </div>
       {d && hosts.length ? (
-        <div className="card" style={{ minWidth: 0 }}>
+        <div className={compact ? 'svi-mp' : 'card'} style={{ minWidth: 0 }}>
           <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
             <b>영향 호스트(파생)</b><span className="muted" style={{ fontSize: 12 }}>{hosts.length}대 · 이 VM 들이 올라간 ESXi 호스트와 그 호스트가 함께 떠받치는 서비스</span>
           </div>
-          <STable className="table svcinv-t" minWidth={compact ? 460 : 680 + (corpName ? 80 : 0)}>
+          <STable className="table svcinv-t" minWidth={compact ? 330 : 680 + (corpName ? 80 : 0)}>
             <thead><tr><th>호스트</th>{corpName ? <th>법인</th> : null}<th>이 목록 VM</th>{compact ? null : <><th>CPU</th><th>메모리</th></>}<th>부품 장애</th><th>함께 떠받치는 서비스</th></tr></thead>
             <tbody>{hosts.map((h) => (
               <tr key={`${h.corp}|${h.name}`}>
@@ -188,5 +151,48 @@ export function MembersPanel({ title, sub, query, reloadKey = 0, selectable = fa
         </div>
       ) : null}
     </>
+  );
+}
+
+/** 펼침 메뉴 — 머리글의 '새로고침 ▾'(제안 3 — 새로고침 · 입력 다시 읽기 · 입력 읽은 시각). 바깥을 누르거나 Esc 면 닫힌다(FocusMonTool 의 펼침과 같은 방식). 설정 › 소속 규칙의 '＋ 규칙 ▾' 도 같은 것(v3.114 — SvcInventory.jsx 에서 옮김).
+ */
+export function MoreMenu({ label, items, className = 'svi-btn' }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);   // 펼침 칸의 왼쪽 위치 — 단추가 줄바꿈으로 왼쪽에 오면 오른쪽 맞춤이 화면 밖으로 나간다(400px)
+  const ref = useRef(null);
+  const btnRef = useRef(null);
+  const toggle = () => {
+    if (open) { setOpen(false); return; }
+    let p = null;
+    try {
+      const r = ref.current.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth || window.innerWidth || 0;
+      const w = Math.max(200, Math.min(320, vw - 24));
+      p = { left: Math.round(Math.min(Math.max(r.right - w, 12), vw - 12 - w) - r.left), right: 'auto', width: w };
+    } catch { p = null; }
+    setPos(p); setOpen(true);
+  };
+  useEffect(() => {
+    if (!open) return undefined;
+    const off = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    // Esc 는 이 메뉴가 먹는다(preventDefault) — 열린 서비스 판(window 에서 듣는다)이 같은 Esc 로 함께 닫히지 않게(v3.114 반증 8)
+    const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); try { btnRef.current?.focus(); } catch { /* 사라진 단추 */ } } };
+    document.addEventListener('mousedown', off); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  if (!items.length) return null;
+  return (
+    <div className="svcinv-more" ref={ref}>
+      <button ref={btnRef} type="button" className={className} aria-expanded={open} onClick={toggle}>{label}</button>
+      {open ? (
+        <div className="svcinv-more-pop" role="group" aria-label={label} style={pos || undefined}>
+          {items.map((it) => (it.info ? <div key={it.key} className="svcinv-more-item" style={{ cursor: 'default' }}><span>{it.info}</span></div> : (
+            <button key={it.key} type="button" className="svcinv-more-item" disabled={!!it.disabled} title={it.title} onClick={() => { setOpen(false); it.onClick(); }}>
+              <b>{it.label}</b>{it.sub ? <span>{it.sub}</span> : null}
+            </button>
+          )))}
+        </div>
+      ) : null}
+    </div>
   );
 }

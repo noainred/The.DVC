@@ -557,6 +557,8 @@ function renderToolCard(t, sectionId, { countOf, externalUrls, openTool, cfg, ca
   );
 }
 
+// 자기 머리(경로 · 제목)를 그리는 도구 — 셸의 '← 특수 기능 · 제목' 줄을 그리지 않는다(시안이 그 머리를 정한 화면만).
+const OWN_HEADER_TOOLS = Object.freeze(['svc-inventory']);
 function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
   // v2.679: 제목도 관리자가 바꾼 표시 이름을 쓴다(키·링크는 그대로).
   const meta = applyOverrides(TOOLS.filter((t) => t.k === tool), cfg)[0] || TOOLS.find((t) => t.k === tool);
@@ -587,6 +589,8 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
     <>
       {/* v2.909 가상화 서버 허브: VM 도구 6개는 '서버 › 가상화 서버' 의 탭이기도 하다 — 같은 탭 줄을 위에 둔다(도구 키·주소는 그대로). */}
       {HUB_TOOL_KEYS.includes(tool) && <div style={{ marginBottom: 10 }}><VmHubTabs active={tool} /></div>}
+      {/* v3.114: 서비스 인벤토리는 시안(docs/design/svc-inventory-simplify A_Corp)대로 자기 머리(경로 '특수 기능 › 서비스 인벤토리' · 제목)를 그린다 — 셸 머리를 겹쳐 그리지 않는다 */}
+      {OWN_HEADER_TOOLS.includes(tool) ? null : (
       <div className="flex wrap" style={{ marginBottom: 12, alignItems: 'center', gap: 12 }}>
         <button className="tab" onClick={onBack}>← 특수 기능</button>
         <div className="section-title" style={{ margin: 0 }}>{meta.icon} {displayLabel(cfg, meta)}</div>
@@ -622,6 +626,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
           </label>
         )}
       </div>
+      )}
       {/* v2.593(감사 UI-2593-01): '준비 중' 도구(diskadd·backup·massdeploy)를 주소로 열면 본문이 비어 있었다 — 무엇도
           말하지 않는 빈 화면은 '고장' 으로 읽힌다. 카드 목록과 같은 사실(아직 없다)을 말한다. */}
       {TOOLS.find((t) => t.k === tool)?.comingSoon && (
@@ -652,7 +657,7 @@ function ToolPanel({ tool, onBack, isAdmin, defaultScope = '', cfg = null }) {
       {tool === 'bm-usage' && <BmUsage />}
       {tool === 'focus-mon' && <FocusMonTool />}
       {tool === 'corp-usage' && <CorpUsage scope={scope} />}
-      {tool === 'svc-inventory' && <SvcInventory />}
+      {tool === 'svc-inventory' && <SvcInventory onBack={onBack} title={displayLabel(cfg, meta)} />}
       {tool === 'bm-folders' && <BmFolders />}
       {tool === 'power-total' && <PowerTotal />}
       {tool === 'rack' && <RackTool />}
