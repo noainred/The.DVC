@@ -21,12 +21,12 @@ for (const b of boards) {
   if (miss.length) { console.log(b.file, 'MISSING top keys', miss); bad++; }
   // 2) 반복 항목의 필드 대조(템플릿이 쓰는 필드가 undefined 인 행)
   const need = {}; for (const h of holes) { const [a, f] = h.split('.'); if (loopVars.has(a) && f) (need[a] ||= new Set()).add(f); }
-  const lists = { p: v.panels, kp: [...(v.kpisTop || []), ...(v.kpisIn || [])], ax: v.axisTabs, cb: v.crumb, ht: v.headTabs, tl: v.tools, sec: v.sections };
+  const lists = { p: v.panels, kp: [...(v.kpisTop || []), ...(v.kpisIn || [])], ax: v.axisTabs, cb: v.crumb, ht: v.headTabs, tl: v.tools, sec: v.sections, no: v.navOpts };
   lists.row = (v.panels || []).flatMap((p) => p.rows || []);
   lists.r = (v.sections || []).flatMap((s) => s.rows || []); lists.c = lists.r.flatMap((r) => r.cells || []);
-  lists.ch = (v.sections || []).flatMap((s) => s.chips || []); lists.st = (v.sections || []).flatMap((s) => s.steps || []);
-  lists.fd = (v.sections || []).flatMap((s) => s.form || []); lists.fb = (v.sections || []).flatMap((s) => s.formBtns || []);
-  lists.bd = lists.c.flatMap((c) => c.badges || []); lists.br = lists.c.flatMap((c) => c.bars || []);
+  lists.st = (v.sections || []).flatMap((s) => s.steps || []); lists.sb = (v.sections || []).flatMap((s) => s.btns || []);
+  lists.it = (v.sections || []).flatMap((s) => s.items || []); lists.gp = (v.sections || []).flatMap((s) => s.groups || []);
+  lists.bd = lists.c.flatMap((c) => c.badges || []); lists.br = lists.c.flatMap((c) => c.bars || []); lists.fo = lists.c.flatMap((c) => c.foot || []);
   const und = {};
   for (const [a, fs2] of Object.entries(need)) for (const it of (lists[a] || [])) for (const f of fs2) if (it[f] === undefined) (und[a + '.' + f] = (und[a + '.' + f] || 0) + 1);
   // 3) 트리 행 전부 눌러 보기
@@ -38,7 +38,10 @@ for (const b of boards) {
   }
   // 머리 탭 · KPI · 축 탭 · 본문 링크
   let extra = 0;
-  for (const k of ['headTabs', 'kpisIn', 'kpisTop', 'axisTabs']) for (let i = 0; i < 8; i++) { const it = (c.renderVals()[k] || [])[i]; if (!it || typeof it.pick !== 'function') continue; try { it.pick(); c.renderVals(); extra++; } catch (e) { thrown++; console.log(b.file, k, 'THROW', e.message); } }
+  for (const k of ['headTabs', 'kpisIn', 'kpisTop', 'axisTabs', 'navOpts']) for (let i = 0; i < 8; i++) { const it = (c.renderVals()[k] || [])[i]; if (!it || typeof it.pick !== 'function') continue; try { it.pick(); c.renderVals(); extra++; } catch (e) { thrown++; console.log(b.file, k, 'THROW', e.message); } }
+  if (c.renderVals().navShow) { c.renderVals().navPick(); const os = c.renderVals().navOpts || []; if (!os.length) { console.log(b.file, 'navOpts EMPTY'); bad++; } for (const o of os) { try { o.pick(); c.renderVals(); extra++; } catch (e) { thrown++; console.log(b.file, 'nav THROW', o.id, e.message); } } }
+  // 매트릭스 탭 · 지역 접기 · 뒤로
+  try { c.setState({ sel: 'g', gtab: 'matrix', mfold: false }); let vv = c.renderVals(); for (const t of vv.headTabs) { t.pick(); c.renderVals(); extra++; } c.setState({ gtab: 'matrix' }); vv = c.renderVals(); vv.sections[0].ctrlPick(); vv = c.renderVals(); if (vv.sections[0].groups.some((g) => g.span !== 1 && g.t)) { console.log(b.file, 'matrix fold FAIL'); bad++; } c.setState({ sel: 'g:0' }); vv = c.renderVals(); if (!vv.hasBack) { console.log(b.file, 'no back'); bad++; } vv.backPick(); extra += 3; } catch (e) { if (b.interactive) { thrown++; console.log(b.file, 'global THROW', e.message); } }
   const links = (c.renderVals().sections || []).flatMap((s) => s.rows || []).flatMap((r) => r.cells || []).filter((x) => typeof x.pick === 'function');
   for (const l of links.slice(0, 12)) { try { l.pick(); c.renderVals(); extra++; } catch (e) { thrown++; console.log(b.file, 'link THROW', e.message); } }
   bad += thrown;
