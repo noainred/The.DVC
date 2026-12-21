@@ -33,9 +33,15 @@ test('F1: iDRAC · NSX 연결 테스트는 루프백 등 SSRF 거부 대상에 �
     const r2 = await nsx.testConnection({ host: `https://127.0.0.1:${srv.address().port}`, username: 'admin', password: 'x' });
     assert.equal(r2.ok, false);
     assert.match(r2.reason, /^host 거부/);
-    for (const h of ['https://169.254.169.254', 'https://0x7f000001']) {
+    for (const h of ['https://169.254.169.254', 'https://127.0.0.1']) {
       const r = await idrac.testServer({ host: h, username: 'u', password: 'p' });
       assert.match(r.reason, /^host 거부/, h);
+    }
+    // 2026-12-21 랙 67회차 R67S-3: 비정규 IPv4 표기('0x7f000001' — URL 이 127.0.0.1 로 읽는다)는 그 앞의 꼴 판정 ⑧ 이 먼저 거절한다(사유는 '정규 표기가 아님' — 요청 없음은 같다)
+    const { NONCANON_IP_REASON } = await import('../src/idrac/hostForm.js');
+    for (const h of ['https://0x7f000001', 'https://0177.0.0.1', 'https://2130706433']) {
+      const r = await idrac.testServer({ host: h, username: 'u', password: 'p' });
+      assert.equal(r.ok, false, h); assert.equal(r.reason, NONCANON_IP_REASON, h);
     }
     assert.equal(hits.length, 0, '루프백 서버에 요청이 가지 않는다');
   } finally { srv.close(); }

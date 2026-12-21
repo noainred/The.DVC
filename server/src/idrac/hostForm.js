@@ -28,10 +28,38 @@ import { trimTrailingSlashes } from '../util/trimSlashes.js'; // 155회차: 끝 
  *      이름 안의 무시 글자('idrac<ZWSP>.example')는 두 읽기가 같아 받는다(URL 이 지우고 읽는다).
  *   ⑥ 안쪽 공백 글자(`White_Space` — 끝은 다듬고 탭 · 줄바꿈은 ①)는 거절 — URL 이름에는 들 수 없고 경로의 공백('ssh/ /x' — URL 이 'ssh' 를 읽는다)은 iDRAC 주소에 쓸 일이 없다.
  *   ⑦ 글자 · 숫자에 붙지 않은 결합 문자(빗금 · 콜론 · 처음 뒤의 `\p{M}` — 'ssh/<U+0301>/x' 는 사람에게 빗금 둘로 보인다)는 거절 — IDNA 도 낱말 첫 결합 문자를 받지 않는다(정당한 이름은 글자 뒤에만).
+ * 67회차 R67S-1(S 재현 · 66회차 ② 가 만든 것): ② 는 권한부가 무엇이든 떼어 겹침으로 셌다 — 옛 판 · 엣지가 저장한 'https://idrac-p1.example//redfish' ·
+ *   'https://10.77.2.2:/console' · 'https://HTTPS://idrac-kr71.mgmt.example//console' 에서 경로 첫 마디('redfish' · 'console')를 안쪽 이름으로 읽어, 랙 재료가 공개 낱말을 가리고
+ *   사람이 적은 이름(idrac-kr71…)을 잃어 원문으로 내보냈다 · 연결 시험은 수집과 같은 이름인데 '옛 판이 겹쳐 저장한 꼴' 이라는 거짓 문구를 냈다.
+ *   이제 **떼는 것은 앞부분이 스킴 낱말 꼴일 때만**(`SCHEME_WORD` — 뼈대가 글자뿐(+ '+') · 끝 콜론 하나 · 비어도 된다): 점 · 숫자 · 포트 · '@' · 괄호가 든 앞부분(이름 · IP · 포트 ·
+ *   userinfo — URL 이 접속처로 읽는 권한부)은 떼지 않고 `EMPTY_PART_REASON` 으로 거절만 한다(새 입력은 여전히 받지 않는다 — 수집이 그 뒤에 Redfish 경로를 붙여 읽지 못한다).
+ *   글자뿐인 한 마디 이름('idrac//redfish')은 스킴과 꼴이 같아 뗀다 — 대신 랙 재료는 떼는 단계마다 나온 꼴을 모두 더한다(`idracHostStages` — 더하기만 · 40회차 불변식).
+ * 67회차 R67S-2(S 재현 · 66회차 ⑤ 가 만든 것): 뼈대가 ZWNJ · ZWJ(U+200C · U+200D)까지 지워, URL(UTS46 · 문맥 규칙)이 이름에 남기는 정당한 국제화 이름
+ *   ('idrac.می<ZWNJ>خواهم.example' · 'idrac.क्<ZWJ>ष.example')을 '다른 주소로 읽힌다' 로 거절했다. 이제 **글자 · 결합 문자 바로 뒤의 ZWNJ · ZWJ 는 뼈대에 남긴다**
+ *   (`BONE_DROP` — 지워서 구조(빗금 · 콜론 · 점)가 붙는 것은 앞 글자가 구조 글자일 때뿐이다 · 문맥이 틀린 이름은 URL 이 읽지 못해 형식 검사가 거절한다).
+ *   구조 글자 뒤의 것은 예전처럼 지운다('ssh/<ZWNJ>/x' — 사람에게 'ssh//x' 로 보인다).
+ * 67회차 R67S-3(S 재현 · 범위 경계 · v2.611 이 일괄 추가만 고친 것): ⑧ URL 이 IPv4 로 읽는 이름은 **적은 글자가 그 정규형과 같을 때만** 받는다 — 선행 0('010.010.010.010' — URL 은
+ *   8진 8.8.8.8) · 16진 · 짧은 표기 · 숫자 하나는 사람이 적은 것과 다른 주소로 접속한다(v2.589 '접속 대상은 비정규 거부' · `iprange.js` 와 같은 판단 — 추측하지 않고 거절 · 끝 점 하나는 같은 주소라 받는다).
+ * 67회차 R67L-1(L 재현 · 66회차 ④ ⑤ · R66W-3 이 만든 것 · 낮음): 키 · 재료와 저장값 쪽 비교가 등록부 **전 항목** 마다 판정 함수(URL 읽기 · 정규화 두 읽기)와 URL 읽기 서너 번을 돌렸다 —
+ *   URL 읽기는 긴 비 ASCII 이름에서 길이 제곱(IDNA 퓨니코드 — 2KB 한자 3.6ms)이라 그런 주소 5천 개에서 온보딩 분석 하나가 이벤트 루프를 약 20초 막았다(65 판 1~1.5초).
+ *   이제 ① 키 · 재료 · 연결 시험의 새 값 키는 `canonIdracForm`(판정 없는 꼴 — host · nested 는 `canonIdracHost` 와 같다) ② 저장값 비교는 같은 글 · 같은 접속처 글이면 URL 을 읽지 않는다(`hostMovesOf`)
+ *   ③ ⑨ 이름 부분이 DNS 최대(253자)보다 길면 URL 을 읽기 전에 거절(`NAME_LONG_REASON`) ④ 스킴 낱말 판정은 숨은 글자를 뺀 앞부분이 `WORD_VIS_MAX` 보다 길면 정규화하지 않는다(판정은 같다).
  */
 const HTTP_SCHEME = /^(https?):[/\\]+/i;                       // URL 이 http · https 에서 읽는 꼴 — 스킴 뒤 빗금 · 역빗금 묶음
 const OTHER_SCHEME = /^([A-Za-z][A-Za-z0-9+.-]{0,31}):[/\\]{2}/;   // 그 밖의 스킴('ssh://' · 'ftp:\\')
-const SCHEME_LIKE = /^[^/\\?#]*(?::[/\\]+|[/\\]{2,})(?=[^/\\])/;   // 66회차: 스킴 흉내 — 권한부 바로 뒤 ':' + 빗금 · 빗금 둘, 그 뒤에 글이 있을 때(끝 빗금은 아래에서 지운다 · 앵커 · 선형)
+const SCHEME_LIKE = /^([^/\\?#]*)(?::[/\\]+|[/\\]{2,})(?=[^/\\])/;   // 66회차: 스킴 흉내 — 권한부 바로 뒤 ':' + 빗금 · 빗금 둘, 그 뒤에 글이 있을 때(끝 빗금은 아래에서 지운다 · 앵커 · 선형)
+const SCHEME_WORD = /^(?:\p{L}[\p{L}\p{M}+]{0,31})?:?$/u;          // 67회차 R67S-1: 떼어도 되는 앞부분(뼈대) — 스킴 낱말 꼴(글자뿐 · 끝 콜론 하나 · 비어도). 점 · 숫자 · 포트 · '@' 는 권한부다
+export const EMPTY_PART_REASON = 'iDRAC 주소의 이름 뒤에 빈 포트(‘:/’)나 빈 경로 마디(‘//’)가 있습니다 — 수집이 그 뒤에 Redfish 경로를 붙여 읽지 못합니다. ‘https://주소’ 꼴로 다시 넣어 주세요.';
+export const NONCANON_IP_REASON = 'iDRAC 주소의 IP 가 정규 표기가 아닙니다(선행 0 은 8진수 · 0x 는 16진수로 읽혀 적은 것과 다른 주소로 접속할 수 있습니다) — ‘10.0.0.5’ 꼴로 적어 주세요.';
+const IPV4_NAME = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+// 67회차 R67L-1: 이름 부분 글자 수 상한 — DNS 이름 최대 길이(ASCII 꼴 253자). 적은 이름이 이보다 길면 ASCII 꼴은 더 길다(퓨니코드는 글자마다 1자 이상) —
+//   예외는 URL 이 지우거나 합치는 글자(무른 하이픈 · 분해형 한글)로만 253자를 넘긴 이름뿐이고 그런 값도 거절한다(입력 글자 수 상한 — rack.md 67회차 '타협한 것').
+const NAME_MAX = 253;
+// 67회차 R67L-1: 스킴 낱말 판정(SCHEME_WORD — 33 코드 포인트 이하)이 참일 수 있는 앞부분의 숨은 글자를 뺀 UTF-16 길이 상한 — 이보다 길면 정규화(NFKC — 결합 문자 2천 자에 1.2ms)를 하지 않는다.
+//   NFKC 는 숨은 글자가 아닌 글자를 없애지 않고(전 글자 실측 0) 합성은 최대 4 코드 포인트를 1로 합친다(NFC 안정 글자의 NFD 길이 최대 4 — U+1F82) → 33 × 4 × 2(서로게이트) = 264.
+//   두 근거는 `rackR67Lfix1221.test.js` 가 전 글자로 다시 잰다(ICU 가 바뀌어도 상한이 판정을 바꾸지 않는다).
+const WORD_VIS_MAX = 264;
+export const NAME_LONG_REASON = 'iDRAC 주소의 이름이 너무 깁니다(DNS 이름은 최대 253자) — 주소를 확인해 주세요.';
 const URL_TAB_NL = /[\t\n\r]/g;                                  // WHATWG URL 이 입력 어디서나 지우는 글자 — 수집(`new URL`)이 읽는 대로
 export const QUERY_REASON = 'iDRAC 주소에는 ‘?’ · ‘#’ 를 넣을 수 없습니다 — 수집이 주소 뒤에 Redfish 경로를 붙여 읽습니다.';
 export const SCHEME_LIKE_REASON = 'iDRAC 주소 앞부분에 스킴을 흉내 낸 글이 겹쳐 있습니다(보이지 않는 글자 · 전각 글자 · 빠진 콜론 · 빗금 둘 등) — ‘https://주소’ 꼴로 다시 넣어 주세요.';
@@ -41,6 +69,9 @@ export const ORPHAN_MARK_REASON = 'iDRAC 주소에 글자에 붙지 않은 결�
 const ORPHAN_MARK = /(?:^|[^\p{L}\p{N}\p{M}])\p{M}/u;
 export const READ_DIFF_REASON = 'iDRAC 주소가 보이지 않는 글자 · 전각 글자 때문에 다른 주소로 읽힙니다 — 그 글자를 지우고 ‘https://주소’ 꼴로 다시 넣어 주세요.';
 const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
+// 67회차 R67S-2: ⑤ 뼈대에서 지우는 글자 — 기본 무시 글자 전부, 단 글자 · 결합 문자 바로 뒤의 ZWNJ · ZWJ 는 남긴다(URL 이 문맥 규칙(비라마 뒤 · 아랍 잇기)으로 이름에 남기는 자리 —
+//   지우면 빗금 · 콜론 · 점이 붙는 것은 앞이 구조 글자일 때뿐이라 구조를 숨기지 못한다 · 'क्<ZWJ>.example' 처럼 마디 끝 비라마 뒤도 URL 이 받는다 — 67회차 메인 변이 S11)
+const BONE_DROP = /(?<![\p{L}\p{M}])[\u200C\u200D]|(?![\u200C\u200D])\p{Default_Ignorable_Code_Point}/gu;
 const urlNameOf = (host) => { try { return new URL(host).hostname; } catch { return null; } };   // 형식 오류(null)는 부르는 쪽(등록 · 연결 시험)이 따로 거절한다
 const urlOriginOf = (h) => { try { const u = new URL(h); return `${u.protocol}//${u.host}`; } catch { return null; } };   // 수집(`redfish.js` — new URL)이 실제로 붙는 곳
 
@@ -52,7 +83,19 @@ const urlOriginOf = (h) => { try { const u = new URL(h); return `${u.protocol}//
  */
 export function savedHostMoves(saved) {
   const raw = String(saved ?? '').trim().slice(0, 2048);
-  return urlOriginOf(raw) !== urlOriginOf(canonIdracHost(raw).host);
+  return hostMovesOf(raw, canonIdracCore(raw).host);
+}
+/**
+ * 67회차 R67L-1(L 재현 · 66회차가 만든 것): 저장값 쪽 비교는 등록부 · 병합 행마다 돈다 — URL 읽기(IDNA · 퓨니코드는 긴 비 ASCII 이름에서 길이 제곱 — 2KB 한자 3.6ms)를
+ *   원문 · 꼴에 한 번씩 하면 무거운 옛 값 5천 개 위 병합이 88초였다. 같은 글이거나 스킴 + 권한부 글이 같으면 URL 도 같은 접속처로 읽는다(읽지 않는다) ·
+ *   이름이 DNS 최대보다 길면 읽지 않고 '이동'(비밀을 따라 보내지 않는 쪽 — 그런 값은 등록 판정 ⑨ 가 거절한다).
+ */
+function hostMovesOf(raw, form) {
+  if (form === raw) return false;
+  const a = authorityOf(raw);
+  if (a !== null && a === authorityOf(form)) return false;
+  if (nameTooLong(raw) || nameTooLong(form)) return true;
+  return urlOriginOf(raw) !== urlOriginOf(form);
 }
 /**
  * 비밀 승계 · 결속 비교에 쓰는 **저장값 쪽 키**(새 값 쪽은 canonIdracHost(새 값).host): 접속처가 그대로면 지금 꼴(겉모양 차이는 이동이 아니다),
@@ -60,25 +103,88 @@ export function savedHostMoves(saved) {
  *   등록 저장(`registry.js normalize`) · 연결 시험(`testServer`) · 온보딩 결속(`importAnalyze.js bindNameDecision`)이 이 함수 하나를 쓴다.
  */
 export function savedCarryKey(saved) {
-  return savedHostMoves(saved) ? String(saved ?? '') : canonIdracHost(String(saved ?? '').trim().slice(0, 2048)).host;
+  const raw = String(saved ?? '').trim().slice(0, 2048);
+  const form = canonIdracCore(raw).host;
+  return hostMovesOf(raw, form) ? String(saved ?? '') : form;
 }
+/**
+ * 꼴만(67회차 R67L-1) — `canonIdracHost` 와 같은 host · nested 를 판정(URL · 정규화 두 읽기 · 공백 · 결합 문자 · IPv4 · 길이) 없이 돌려준다.
+ *   키 · 재료(온보딩 분석 색인 · 랙 가림 재료 · 연결 시험의 새 값 키)는 판정이 필요 없다 — 등록부 전 항목에 비싼 읽기를 돌리지 않는다(`canonIdracHost(x).host === canonIdracForm(x).host`).
+ */
+export function canonIdracForm(raw) { return canonIdracCore(raw); }
 
 export function canonIdracHost(raw) {
   const c = canonIdracCore(raw);
   if (c.issue) return c;
+  if (nameTooLong(c.host)) return { ...c, issue: NAME_LONG_REASON };   // ⑨(67회차 R67L-1) — URL 읽기(IDNA) 전에
   const name = urlNameOf(c.host);
   if (name === 'http' || name === 'https') return { ...c, issue: SCHEME_LIKE_REASON };   // ④
   const plain = String(raw ?? '').trim().replace(URL_TAB_NL, '');
   if (WHITE_SPACE.test(plain)) return { ...c, issue: SPACE_REASON };   // ⑥
   if (ORPHAN_MARK.test(plain)) return { ...c, issue: ORPHAN_MARK_REASON };   // ⑦
-  const bone = plain.normalize('NFKC').replace(DEFAULT_IGNORABLE, '');
+  const bone = plain.normalize('NFKC').replace(BONE_DROP, '');
   if (name !== null && bone !== plain) {   // ⑤ 뼈대가 다를 때만(거의 모든 값은 ASCII — 한 번 비교)
     const k = canonIdracCore(bone);
     if (k.issue || urlNameOf(k.host) !== name) return { ...c, issue: READ_DIFF_REASON };
   }
+  if (name !== null && IPV4_NAME.test(name) && typedHostOf(c.host) !== name) return { ...c, issue: NONCANON_IP_REASON };   // ⑧(67회차 R67S-3)
   return c;
 }
-function canonIdracCore(raw) {
+/** 적은 글자의 이름 부분(⑧ 대조용) — 스킴 뒤 첫 '/' 앞에서 userinfo('@' 앞) · 포트(마지막 ':' 뒤) · 끝 점 하나를 뗀다(URL 이 IPv4 로 읽은 값이라 IPv6 괄호는 없다 · 선형). */
+function typedHostOf(host) {
+  let a = namePartOf(host);
+  if (a.endsWith('.')) a = a.slice(0, -1);   // 끝 점 하나(FQDN 표기)는 URL 도 같은 주소로 읽는다 — 예전처럼 받는다
+  return a.toLowerCase();
+}
+/** 권한부 글 — 스킴('://') 뒤(없으면 처음)부터 URL 이 권한부를 끝내는 글자(특수 스킴: '/' · '\\' · '?' · '#') 앞까지에서 userinfo(마지막 '@' 앞까지)를 뗀 것(선형). */
+function hostTextOf(h) {
+  const i = h.indexOf('://');
+  const rest = i < 0 ? h : h.slice(i + 3);
+  let end = rest.length;
+  for (let k = 0; k < rest.length; k++) { const ch = rest[k]; if (ch === '/' || ch === '\\' || ch === '?' || ch === '#') { end = k; break; } }
+  const a = rest.slice(0, end);
+  return a.slice(a.lastIndexOf('@') + 1);
+}
+/**
+ * 접속처 글(지름길 비교용) — 스킴(소문자) + 권한부 글. 둘이 같으면 URL 도 같은 이름 · 포트로 읽는다(같은 글을 같은 규칙으로 읽는다).
+ *   null(비교하지 않고 URL 로) = 스킴이 없거나 http · https 가 아니다 · 권한부가 비었다(특수 스킴은 '://' 뒤 빗금을 더 건너뛴다) · 제어 글자 · 공백이 있다(URL 이 입력 앞뒤에서 떼어 같은 글도 달리 읽힐 수 있다).
+ */
+function authorityOf(h) {
+  const i = h.indexOf('://');
+  if (i < 0) return null;
+  const sc = h.slice(0, i).toLowerCase();
+  if (sc !== 'https' && sc !== 'http') return null;   // 역빗금이 권한부를 끝내는 것은 특수 스킴뿐('ssh://a\\b' 는 URL 이 한 덩어리로 읽는다 — 67회차 메인 시험 ②)
+  const a = hostTextOf(h);
+  return a === '' || /[\x00-\x20]/.test(a) ? null : `${sc}://${a}`;
+}
+/**
+ * 이름 부분 — 권한부 글에서 첫 ':'(포트) 앞까지(URL 이 이름으로 읽는 글 — IPv6 괄호 안의 ':' 에서 끊겨도 IPv6 는 짧고 퓨니코드를 타지 않는다 · 길이 상한에만 쓴다).
+ *   포트 칸이 엉망('a:bbb…:443')이어도 이름 길이는 이름만 센다(사유가 사실이게 — 67회차 메인 변이 L17 · 그런 값은 형식 검사가 거절).
+ */
+function namePartOf(h) {
+  const a = hostTextOf(h);
+  const colon = a.indexOf(':');
+  return colon >= 0 ? a.slice(0, colon) : a;
+}
+const nameTooLong = (h) => namePartOf(h).length > NAME_MAX;
+/**
+ * 67회차 R67S-1: 떼는 단계마다 나온 꼴(겹친 스킴 · 스킴 흉내를 하나씩 뗄 때마다) — 랙 가림 재료(`rack/material.js hostFormsOf`)가 **모두 더한다**
+ *   (글자뿐인 한 마디 이름 + 빈 포트 · 빈 마디는 스킴 흉내와 꼴이 같아 떼므로, 사람이 적은 이름이 중간 단계에 있을 수 있다 — 더하기만 · 빼지 않는다).
+ *   마지막 꼴(= `canonIdracHost(raw).host`)은 늘 싣고, 중간 꼴은 URL 이 읽는 이름이 원문 · 마지막 꼴과 다를 때만(같은 이름이면 원문 · 마지막 꼴이 이미 준다 — 재료를 불리지 않는다).
+ */
+export function idracHostStages(raw) {
+  const stages = [];
+  canonIdracCore(raw, stages);
+  if (stages.length < 2) return stages;
+  const last = stages[stages.length - 1];
+  const nameOf = (h) => (nameTooLong(h) ? null : urlNameOf(h));   // 67회차 R67L-1: DNS 최대보다 긴 이름은 읽지 않는다(이름일 수 없다)
+  const skip = new Set([nameOf(String(raw ?? '').trim().replace(URL_TAB_NL, '')), nameOf(last), null]);
+  const out = [];
+  for (let i = 0; i < stages.length - 1; i++) { const n = nameOf(stages[i]); if (!skip.has(n)) { skip.add(n); out.push(stages[i]); } }
+  out.push(last);
+  return out;
+}
+function canonIdracCore(raw, stages = null) {
   let s = String(raw ?? '').trim().replace(URL_TAB_NL, '');
   let scheme = 'https';
   let issue = null;
@@ -89,15 +195,20 @@ function canonIdracCore(raw) {
       const sc = m[1].toLowerCase();
       if (sc !== 'http' && sc !== 'https') issue = issue || `iDRAC 주소는 http · https 주소만 넣을 수 있습니다(받은 스킴 ‘${sc}’).`;
       scheme = sc; s = s.slice(m[0].length); nested++;
+      if (stages) stages.push(stageOf(scheme, s));
       continue;
     }
     const d = SCHEME_LIKE.exec(s);   // 알아보는 스킴이 아닌데 스킴 꼴(66회차) — 거절하고 떼어 안쪽 이름을 본다
     if (!d) break;
+    // 67회차 R67S-1: 앞부분이 스킴 낱말 꼴(뼈대 — 숨은 글자를 지우고 전각을 접은 꼴)이 아니면 권한부(이름 · IP · 포트 · userinfo)다 — 떼지 않고 거절만
+    if (d[1].replace(DEFAULT_IGNORABLE, '').length > WORD_VIS_MAX || !SCHEME_WORD.test(d[1].normalize('NFKC').replace(DEFAULT_IGNORABLE, ''))) { issue = issue || EMPTY_PART_REASON; break; }
     issue = issue || SCHEME_LIKE_REASON;
     s = s.slice(d[0].length); nested++;
+    if (stages) stages.push(stageOf(scheme, s));
   }
   if (HTTP_SCHEME.test(s) || OTHER_SCHEME.test(s) || SCHEME_LIKE.test(s)) issue = issue || 'iDRAC 주소의 스킴이 너무 여러 번 겹쳤습니다.';
   if (s.includes('\\')) s = s.replaceAll('\\', '/');   // 경로의 역빗금 — URL 이 http · https 에서 빗금으로 읽는다
   if (!issue && (s.includes('?') || s.includes('#'))) issue = QUERY_REASON;
   return { host: trimTrailingSlashes(`${scheme}://${s}`), issue, nested };
 }
+const stageOf = (scheme, s) => trimTrailingSlashes(`${scheme}://${s.includes('\\') ? s.replaceAll('\\', '/') : s}`);

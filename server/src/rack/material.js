@@ -20,7 +20,7 @@ import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
 import { hostVariants, hostForms, trimTrailingDots, urlHostStem } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn, VALUE_SLICE } from '../util/timeSlice.js';
 import { flatStr } from '../util/capStr.js';
-import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError, canonIdracHost } from '../idrac/registry.js';
+import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError, canonIdracForm, idracHostStages } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
 import { isPullTarget } from '../collector/pullTarget.js';
 import { hasCollectorServers, collectorServersDropped, remoteDedupKey } from '../collector/remoteInventory.js';
@@ -415,12 +415,19 @@ function hostFormsOf(host) {
   //   등록부 상한(`HOST_MAX_LEN`)을 넘는 값은 정규식 앞에서 그대로 둔다(155회차).
   //   66회차 R66S-1: 탭 · 줄바꿈이 낀 스킴('https://HTTPS:<탭>//x')과 숨은 글자 · 전각 · 빠진 콜론으로 흉내 낸 스킴('https://<ZWSP>https://x' · 'https://ｈｔｔｐｓ://x' ·
   //   'https://https//x')도 등록부 함수가 겹침(`nested ≥ 2`)과 안쪽 이름으로 돌려준다 — 여기는 그대로.
-  const c = host.length <= HOST_MAX_LEN ? canonIdracHost(host) : null;
+  //   67회차 R67S-1(S 재현 · 66회차가 만든 것): 66 판은 권한부 뒤 '//' · ':/' 를 앞부분이 무엇이든 스킴 흉내로 떼어, 옛 · 엣지 저장값의 경로 첫 마디('redfish' · 'console')를
+  //   주소로 더하고(공개 낱말 가림) 마지막 꼴만 더해 사람이 적은 이름('https://HTTPS://idrac-kr71…//console' 의 idrac-kr71…)을 잃었다(원문 누출). 등록부 함수는 이제 스킴 낱말 꼴만 떼고,
+  //   여기는 **떼는 단계마다 나온 꼴을 모두** 더한다(`idracHostStages` — 글자뿐인 한 마디 이름은 스킴과 꼴이 같아 떼므로 사람이 적은 이름이 중간에 있을 수 있다 · 더하기만).
+  const c = host.length <= HOST_MAX_LEN ? canonIdracForm(host) : null;   // 67회차 R67L-1: 꼴만(판정 없이 — 같은 host · nested)
   if (!c || c.nested < 2) return base;
-  const more = hostFormsOne(c.host);
   const f = [...base.f];
-  for (const v of more.f) if (!f.includes(v)) f.push(v);
-  return Object.freeze({ f: Object.freeze(f.map(ownOf(host))), ok: base.ok || more.ok });
+  let ok = base.ok;
+  for (const st of idracHostStages(host)) {
+    const more = hostFormsOne(st);
+    for (const v of more.f) if (!f.includes(v)) f.push(v);
+    ok = ok || more.ok;
+  }
+  return Object.freeze({ f: Object.freeze(f.map(ownOf(host))), ok });
 }
 function hostFormsOne(host) {
   const raw = host.replace(URL_TAB_NL, '');

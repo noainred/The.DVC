@@ -60,7 +60,8 @@ test('R66W-3 ① 꼴 표 — 지금 꼴로 읽으면 접속처가 바뀌는 저�
     ['https://IDRAC-A.example', false],
     ['https://idrac-a.example', false],
     ['https://[fd00::9]:8443', false],
-    ['https://idrac-p.example:1443//idrac-p.example:2443', true],   // 이름은 같고 포트가 바뀐다(접속처 = 스킴 + 이름 + 포트)
+    ['https://https//https:2443', true],                            // 이름은 같고('https') 포트가 바뀐다(접속처 = 스킴 + 이름 + 포트)
+    ['https://idrac-p.example:1443//idrac-p.example:2443', false],  // 67회차 R67S-1: 권한부(이름 + 포트) 뒤의 빈 마디는 떼지 않는다 — 수집과 같은 접속처
     ['https://idrac-a.example\u00A0', false],                       // 저장 때처럼 다듬는다(String.trim — URL 은 NBSP 를 다듬지 않는다)
     ['http://10.0.0.9', false],
     ['', false],
@@ -80,7 +81,7 @@ test('R66W-3 ② 연결 시험(저장 비밀) — 접속처가 바뀌는 옛 값
   // 옛 판이 겹쳐 저장한 값 — 저장값 그대로 · 주소 없이 · 사람이 적은 이름 모두 '옛 꼴'(예전: 거짓 '주소 다름' · 주소 없이는 저장 비밀을 127.0.0.3 으로)
   assert.equal(await T({ id: 'LG1', host: 'https://HTTPS://127.0.0.3', username: 'root' }), LEG);
   assert.equal(await T({ id: 'LG1' }), LEG);
-  assert.equal(await T({ id: 'LG6' }), LEG, '포트만 바뀌어도 다른 접속처');
+  assert.equal(await T({ id: 'LG6' }), IDR.EMPTY_PART_REASON, '67회차 R67S-1: 권한부 뒤 빈 마디는 접속처가 바뀌지 않는다 — 꼴 사유(사실)로 거절(66 판: 거짓 \'옛 판이 겹쳐 저장\')');
   assert.equal(await T({ id: 'LG1', host: 'https://127.0.0.3', username: 'root' }), LEG);
   assert.match(await T({ id: 'LG1', host: 'https://127.0.0.3', username: 'root', password: 'typed' }), SSRF, '비밀번호를 새로 주면 저장 비밀과 무관 — 지금 꼴로 시험');
   // 겉모양만 다른 옛 값 — 같은 주소(예전: '주소 다름')
@@ -139,7 +140,7 @@ test('R66W-3 ④ 온보딩 결속(본인 OTP) — 겉모양만 다른 옛 값을
 
 test('R66W-3 ⑤ 배선 — 저장값 쪽 키는 savedCarryKey 하나(등록 저장 · 연결 시험 · 온보딩) · 원문 저장값으로 비교하는 곳 없음', () => {
   const reg = stripComments(fs.readFileSync(new URL('../src/idrac/registry.js', import.meta.url), 'utf8'));
-  assert.match(reg, /import \{ canonIdracHost, savedCarryKey, savedHostMoves \} from '\.\/hostForm\.js';/);
+  assert.match(reg, /import \{ canonIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, NAME_LONG_REASON \} from '\.\/hostForm\.js';/);
   assert.match(reg, /accessMoved\(\{ \.\.\.existing, host: savedCarryKey\(existing\.host\) \}, \{ host, username \}/);
   assert.match(reg, /if \(saved && savedHostMoves\(saved\.host\)\) return \{ ok: false, reason: LEGACY_HOST_REASON \};\s*if \(saved && accessMoved\(\{ \.\.\.saved, host: savedCarryKey\(saved\.host\) \}/);
   assert.equal((reg.match(/accessMoved\(/g) || []).length, 2, '등록부의 승계 판정은 두 곳뿐');

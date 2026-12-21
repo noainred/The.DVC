@@ -182,11 +182,11 @@ test('R66S-1 ⑤ 연결 시험 · 비밀 승계 비교 · 랙 재료가 같은 �
   const r = await registry.testServer({ host: '\u200Bhttps://idrac-x.example', username: 'u', password: 'p' });
   assert.equal(r.ok, false); assert.equal(r.reason, R);
   const src = stripComments(fs.readFileSync(new URL('../src/idrac/registry.js', import.meta.url), 'utf8'));
-  assert.match(src, /const testHostKey = \(h\) => canonIdracHost\(/);
+  assert.match(src, /const testHostKey = \(h\) => canonIdracForm\(/);   // 67회차 R67L-1: 꼴만(host 는 canonIdracHost 와 같다)
   const hf = stripComments(fs.readFileSync(new URL('../src/idrac/hostForm.js', import.meta.url), 'utf8')); // R66W-2 — 판정 코어는 hostForm.js 로 옮겼다
   assert.match(hf, /let s = String\(raw \?\? ''\)\.trim\(\)\.replace\(URL_TAB_NL, ''\);/, '탭 · 줄바꿈을 스킴 판정 전에 지운다');
   const mat = stripComments(fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8'));
-  assert.match(mat, /const c = host\.length <= HOST_MAX_LEN \? canonIdracHost\(host\) : null;\s*if \(!c \|\| c\.nested < 2\) return base;/);
+  assert.match(mat, /const c = host\.length <= HOST_MAX_LEN \? canonIdracForm\(host\) : null;\s*if \(!c \|\| c\.nested < 2\) return base;/);
   // ReDoS — 권한부 · 빗금 · 콜론 연속의 최악 꼴(2,048자 상한 안)에서 길이를 두 배로 해도 비용이 제곱으로 늘지 않는다(비율)
   const C = registry.canonIdracHost;
   const shapes = [(k) => 'a:'.repeat(k), (k) => ':'.repeat(k), (k) => 'a' + '/'.repeat(k) + ':', (k) => 'x'.repeat(k) + ':' + '/'.repeat(k), (k) => ('ｈ' + '\u200b').repeat(k) + '//'];

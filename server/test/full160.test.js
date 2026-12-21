@@ -236,7 +236,9 @@ test('R1 학습 계정 ‘__proto__’ 를 지우면 다른 계정처럼 지운 
 test('R2 iDRAC 등록 — 등록된 서버는 언제나 다시 고칠 수 있다(스킴을 붙인 저장값도 2,048자 안)', async () => {
   const R = await import('../src/idrac/registry.js');
   const base = { name: 'x', username: 'root', password: 'p' };
-  const hostOf = (n) => `${'a'.repeat(n - 8)}.example`;   // 스킴 없는 n자 host
+  // 스킴 없는 n자 host — 2026-12-21 랙 67회차 R67L-1 ⑨(이름 부분은 DNS 최대 253자)부터 길이는 **경로** 로 채운다(예전 꼴 'aaa…a.example' 은 이름 2천 자라 ⑨ 가 거절 —
+  //   이 시험이 지키는 것은 '저장되는 꼴의 길이 상한' 이고 이름 길이가 아니다)
+  const hostOf = (n) => `idrac.example/${'a'.repeat(n - 14)}`;
   // 스킴 없는 2,048자 — 수정 전: 등록되고(저장 2,056자) 그 뒤 수정이 전부 ‘너무 깁니다’
   const over = R.addServer({ ...base, id: 'r2-over', host: hostOf(2048) });
   assert.equal(over.ok, false, '저장되는 꼴이 상한을 넘으면 등록하지 않는다');

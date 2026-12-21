@@ -27,7 +27,7 @@ import { clearSensorSeries } from './sensorStore.js';
 import { parseCsvRows } from '../util/csv.js';
 import { accessMoved, dropCarriedSecrets } from '../util/secretCarry.js'; // v2.503: 접속처 변경 시 저장 비밀 폐기(공용 판정)
 import { logAudit } from '../audit.js'; // v2.770(점검 R5-E4-01): 스캔 교체로 지운 등록을 감사 로그에 남긴다
-import { canonIdracHost, savedCarryKey, savedHostMoves } from './hostForm.js'; // 66회차 R66W-2: 주소 꼴 하나(순수 모듈 — 끝 '/' 제거(155회차 선형)도 그쪽)
+import { canonIdracHost, canonIdracForm, savedCarryKey, savedHostMoves, NAME_LONG_REASON } from './hostForm.js'; // 66회차 R66W-2: 주소 꼴 하나(순수 모듈 — 끝 '/' 제거(155회차 선형)도 그쪽)
 
 // 삭제된 서버의 파생 캐시 정리 — 안 하면 인벤토리(디스크 영속)와 센서 시계열(메모리, 서버당
 // 최대 1440샘플×64센서)이 프로세스 수명 내내 남아 서버 등록/삭제 반복 시 무한 증식한다.
@@ -186,7 +186,7 @@ export function matchKeys(entry) {
 }
 
 // iDRAC 주소 꼴은 `./hostForm.js canonIdracHost` 하나(65 · 66회차 — 규칙 · 까닭은 그 파일 머리말). 등록부 밖(온보딩 분석 — 순수 모듈)도 같은 함수를 쓰게 떼어 냈다(66회차 R66W-2).
-export { canonIdracHost, QUERY_REASON, SCHEME_LIKE_REASON, SPACE_REASON, ORPHAN_MARK_REASON, READ_DIFF_REASON } from './hostForm.js';
+export { canonIdracHost, canonIdracForm, idracHostStages, QUERY_REASON, SCHEME_LIKE_REASON, SPACE_REASON, ORPHAN_MARK_REASON, READ_DIFF_REASON, EMPTY_PART_REASON, NONCANON_IP_REASON, NAME_LONG_REASON } from './hostForm.js';
 
 /** Validate + normalize an incoming server payload. Returns [entry, error]. */
 /** 155회차: 등록 · 연결 테스트가 받는 host 길이 상한(스킴 · 포트 · 경로 포함 — horizon · 수집 서버 URL 과 같은 2,048자). */
@@ -570,7 +570,7 @@ const CARRY_MOVED_REASON = '접속 주소나 계정이 저장값과 달라 저�
 // 66회차 R66W-3: 옛 판이 겹쳐 저장한 주소는 수집이 다른 이름('https' 등)으로 붙는다 — 저장 비밀로 지금 꼴(사람이 적은 이름)에 붙어 보지 않는다(65회차 원칙 · 사실인 문구).
 export const LEGACY_HOST_REASON = '저장된 iDRAC 주소가 옛 판이 겹쳐 저장한 꼴이라 수집이 다른 이름으로 읽습니다 — 저장된 비밀번호로는 시험하지 않습니다. 주소를 다시 저장하거나 비밀번호를 입력해 주세요.';
 /** 저장(normalize)과 같은 host 꼴 — 스킴 없으면 https · 끝 / 제거(비교용). 길이를 먼저 자른다(외부 입력 정규식). */
-const testHostKey = (h) => canonIdracHost(String(h ?? '').trim().slice(0, 2048)).host;   // 65회차: 저장과 같은 꼴 하나
+const testHostKey = (h) => canonIdracForm(String(h ?? '').trim().slice(0, 2048)).host;   // 65회차: 저장과 같은 꼴 하나(67회차: 꼴만 — 판정은 아래 canonIdracHost)
 /** Test connectivity + read current power for a server (uses stored pw if blank). */
 export async function testServer(body) {
   let entry = body;
@@ -579,6 +579,8 @@ export async function testServer(body) {
     // 91회차 ⓐ: 저장 경로(normalize — **정규화한** host · username 이 바뀌면 비밀을 버린다, v2.770)와 같은 판정 — 다른 계정명 · 주소로 저장 비밀번호를 보내지 않는다.
     // 66회차 R66W-3(65회차가 만든 어긋남): 65회차는 새 값만 지금 꼴(testHostKey)로 바꾸고 저장값은 원문으로 비교해 ① 옛 항목을 저장값 그대로 시험해도 '주소가 다름'(거짓 문구)
     //   ② 주소 없이 시험하면 저장 비밀을 수집이 쓰지 않는 접속처(지금 꼴)로 보냈다(64 판은 수집과 같은 'https' 로 붙었다). 접속처가 바뀌는 옛 값은 따로 사실대로 거절하고, 나머지는 같은 꼴끼리 비교한다.
+    // 67회차 R67L-1: 이름이 DNS 최대보다 긴 저장값은 비교가 URL 없이 '이동' 으로 본다 — 사유는 사실대로 ⑨('옛 판이 겹쳐 저장' 이 아닐 수 있다 — 'https:\\\\긴 이름')
+    if (saved && canonIdracHost(saved.host).issue === NAME_LONG_REASON) return { ok: false, reason: NAME_LONG_REASON };
     if (saved && savedHostMoves(saved.host)) return { ok: false, reason: LEGACY_HOST_REASON };
     if (saved && accessMoved({ ...saved, host: savedCarryKey(saved.host) }, { host: body.host !== undefined ? testHostKey(body.host) : undefined, username: body.username !== undefined ? String(body.username).trim() : undefined }, ['host', 'username'])) {
       return { ok: false, reason: CARRY_MOVED_REASON };

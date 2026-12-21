@@ -103,8 +103,8 @@ test('R66W-2 ⑤ 배선 — 주소 꼴 함수는 하나(순수 모듈) · 분석
   const reg = stripComments(fs.readFileSync(new URL('../src/idrac/registry.js', import.meta.url), 'utf8'));
   assert.doesNotMatch(reg, /function canonIdracCore|const HTTP_SCHEME|const SCHEME_LIKE/, '등록부에 사본이 없다');
   const an = stripComments(fs.readFileSync(new URL('../src/bmusage/onboard/importAnalyze.js', import.meta.url), 'utf8'));
-  assert.match(an, /import \{ canonIdracHost, savedCarryKey \} from '\.\.\/\.\.\/idrac\/hostForm\.js';/);   // R66W-3: 저장값 쪽 키(savedCarryKey)도 같은 모듈
-  assert.match(an, /const idracKeyOf = \(h\) => hostKeyOf\(canonIdracHost\(t\(h\)\.slice\(0, 2048\)\)\.host\);/);
+  assert.match(an, /import \{ canonIdracForm, savedCarryKey \} from '\.\.\/\.\.\/idrac\/hostForm\.js';/);   // 67회차 R67L-1: 키는 꼴만(판정 없이)   // R66W-3: 저장값 쪽 키(savedCarryKey)도 같은 모듈
+  assert.match(an, /const idracKeyOf = \(h\) => hostKeyOf\(canonIdracForm\(t\(h\)\.slice\(0, 2048\)\)\.host\);/);
   assert.equal((an.match(/hostKeyOf\((?:idracHost|exIdr\.host|exEdge\.idracHost)\)/g) || []).length, 2, 'iDRAC 주소를 hostKeyOf 로 바로 보는 곳은 엣지 묶음 판정의 원문 둘뿐(지금 저장값은 R66W-3 savedCarryKey 를 거친다)');
   assert.match(an, /idrByHost\.set\(idracKeyOf\(e\.host\), e\)/);
   assert.match(an, /dupOf\(seen\.idrac, idracHost \? idracKeyOf\(idracHost\) : '', 'dup-idrac'\)/);

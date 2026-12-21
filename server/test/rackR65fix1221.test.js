@@ -70,7 +70,7 @@ test('R65S-1 ② 연결 시험 — 저장과 같은 꼴(다른 스킴 거절 · 
   // 같은 주소를 대문자 스킴으로 적어도 '접속처가 바뀌었다' 로 보지 않는다(저장 비밀 승계 비교가 저장 꼴과 같다)
   registry.importServers([srv(31, 'https://idrac-31.example')]);
   const src = stripComments(fs.readFileSync(new URL('../src/idrac/registry.js', import.meta.url), 'utf8'));
-  assert.match(src, /const testHostKey = \(h\) => canonIdracHost\(/, '비밀 승계 비교 꼴은 canonIdracHost');
+  assert.match(src, /const testHostKey = \(h\) => canonIdracForm\(/, '비밀 승계 비교 꼴은 등록 꼴(67회차 R67L-1: 판정 없는 canonIdracForm — host 는 canonIdracHost 와 같다 · rackR67Lfix1221 ①)');
   assert.equal((src.match(/\/\^https\?:\\\/\\\/\/\.test/g) || []).length, 0, '대소문자를 가리는 스킴 판정이 남지 않는다');
   registry.removeServer('q31');
 });
@@ -117,8 +117,9 @@ test('R65S-1 ③ 옛 판이 겹쳐 저장한 등록 — 운영자 화면에 사�
 
 test('R65S-1 ④ 배선 — 랙 재료는 겹친 스킴(nested > 1)일 때만 등록부 꼴의 이름을 더한다 · 상한을 넘는 값은 정규식 앞에서 그대로', () => {
   const src = stripComments(fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8'));
-  assert.match(src, /canonIdracHost \} from '\.\.\/idrac\/registry\.js'/);
-  assert.match(src, /function hostFormsOf\(host\) \{\s*const base = hostFormsOne\(host\);\s*const c = host\.length <= HOST_MAX_LEN \? canonIdracHost\(host\) : null;\s*if \(!c \|\| c\.nested < 2\) return base;\s*const more = hostFormsOne\(c\.host\);/);
+  assert.match(src, /canonIdracForm, idracHostStages \} from '\.\.\/idrac\/registry\.js'/);   // 67회차 R67L-1: 꼴만(판정 없이)
+  // 67회차 R67S-1: 마지막 꼴 하나가 아니라 떼는 단계마다 나온 꼴(`idracHostStages` — 마지막은 늘 · 중간은 새 이름일 때만)을 더한다
+  assert.match(src, /function hostFormsOf\(host\) \{\s*const base = hostFormsOne\(host\);\s*const c = host\.length <= HOST_MAX_LEN \? canonIdracForm\(host\) : null;\s*if \(!c \|\| c\.nested < 2\) return base;[\s\S]{0,80}for \(const st of idracHostStages\(host\)\) \{\s*const more = hostFormsOne\(st\);/);
 });
 
 test('R65W-1 서버 — 되돌리기 성공 응답에 없앤 · 되살린 데이터센터 · 전산실 id(그 법인 것만 · 랙 · 장비는 싣지 않음)', async () => {

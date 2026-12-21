@@ -19,7 +19,7 @@ import { cellLooksSecret } from './keyParse.js';
 import { NAME_RE } from './keyStore.js';
 import { addrKey, bindDecision, bindOfWrite, entryTokens } from './bindRule.js';
 import { keyWriteIssue, featureLabels, accountCorpOk } from './placement.js';
-import { canonIdracHost, savedCarryKey } from '../../idrac/hostForm.js';   // 66회차 R66W-2: iDRAC 주소 꼴 하나(순수 모듈)
+import { canonIdracForm, savedCarryKey } from '../../idrac/hostForm.js';   // 66회차 R66W-2: iDRAC 주소 꼴 하나(순수 모듈)
 
 const t = (v) => String(v ?? '').trim();
 const lc = (v) => t(v).toLowerCase();
@@ -112,12 +112,14 @@ const listOf = (v) => t(v).split(/[;,\n]/).map((x) => x.trim()).filter(Boolean);
 const trimSlashes = (x) => { let e = x.length; while (e > 0 && x.charCodeAt(e - 1) === 47) e -= 1; return x.slice(0, e); };
 const hostKeyOf = (h) => trimSlashes(lc(h).slice(0, 300).replace(/^[a-z][a-z0-9+.-]*:\/\//, '')).replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
 /**
- * iDRAC 주소 키 — 등록부가 저장하는 꼴(`idrac/hostForm.js canonIdracHost` — 등록 · 연결 시험과 같은 함수)에서 만든다.
+ * iDRAC 주소 키 — 등록부가 저장하는 꼴(`idrac/hostForm.js` — 등록 · 연결 시험과 같은 꼴 · 67회차부터 판정 없는 `canonIdracForm`)에서 만든다.
  *   66회차 R66W-2(W 재현 · 65회차가 만든 어긋남): `hostKeyOf` 만 쓰면 'https:\\x' · 'Https:/x' · 'https:///x' 가 이미 등록된 'https://x' 와 다른 주소로 보여
  *   '신규' 가 되고 적용하면 같은 host 항목이 둘 생겼다(파일 안 중복 · 묶음 판정도 같은 어긋남). 거절되는 꼴도 그 꼴의 키(입력 판정 `idracIssue` 가 따로 거절한다).
  *   길이는 등록부 상한(2,048)으로 먼저 자른다(`testHostKey` 와 같다).
  */
-const idracKeyOf = (h) => hostKeyOf(canonIdracHost(t(h).slice(0, 2048)).host);
+// 67회차 R67L-1(L 재현 · 66회차가 만든 것): 색인은 분석 요청마다 등록부 전 항목의 키를 만든다 — 판정까지 하는 `canonIdracHost`(URL · 정규화 두 읽기)를 쓰면
+//   긴 비 ASCII 주소 5천 개에서 요청 하나가 이벤트 루프를 약 20초 막았다(65 판 1~1.5초). 키는 꼴만(`canonIdracForm` — 같은 host) — 입력 행의 판정은 등록 입력 판정이 따로 한다.
+const idracKeyOf = (h) => hostKeyOf(canonIdracForm(t(h).slice(0, 2048)).host);
 
 /**
  * @param {object[]} rows  parseOnboardFile 의 rows
