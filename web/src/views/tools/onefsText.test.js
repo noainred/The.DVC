@@ -69,10 +69,27 @@ describe('일반 수정 양식 — 서버 plan.cleanChanges 와 같은 범위', 
     for (const bad of ['448', '0800', '9', '', 'abc', '07777777']) {
       expect(diffChanges(f, { directory_create_mask: bad }).error, bad).toEqual({ field: 'directory_create_mask', reason: "'directory_create_mask' 은 8진수(예: 0700)로 입력하세요." });
     }
-    // 8진수 목록에 없으면 예전 그대로 수 칸 · 장비 값이 정수 범위 밖이면 지어내지 않고 수 칸
+    // 8진수 목록에 없으면 예전 그대로 수 칸
     expect(editFields({ directory_create_mask: 448 }).find((x) => x.k === 'directory_create_mask').kind).toBe('num');
-    expect(editFields({ directory_create_mask: 4096 }, { octal }).find((x) => x.k === 'directory_create_mask').kind).toBe('num');
-    expect(editFields({ directory_create_mask: 1.5 }, { octal }).find((x) => x.k === 'directory_create_mask').kind).toBe('num');
+    // 반증 4차 D1 · D2(재현): 8진수로 정한 칸은 장비 값 모양과 관계없이 늘 8진수 칸 — 범위 밖 수가 10진 칸으로 떨어져 '0644' 가 644 로 나갔고,
+    //   null · 글자 값은 글자 칸이라 '0755' 가 글자로 나가 서버가 거부해 그 칸을 영영 못 바꿨다.
+    const one = (v) => editFields({ directory_create_mask: v }, { octal }).find((x) => x.k === 'directory_create_mask');
+    expect(one(4096)).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '4096' });   // 장비 값 원문 그대로(지어내지 않음)
+    expect(one(1.5)).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '1.5' });
+    expect(one(-1)).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '-1' });
+    expect(one(null)).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '' });
+    expect(one('0755')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '0755' });
+    expect(one(' 755 ')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: '0755' });
+    expect(one('abc')).toEqual({ k: 'directory_create_mask', kind: 'octal', initial: 'abc' });
+    expect(one(true).kind).toBe('bool');   // 수 · 글자 · null 이 아니면 예전 그대로
+    for (const v of [4096, 1.5, -1, null, '0755', 'abc']) {
+      const ff = [one(v)];
+      expect(diffChanges(ff, { directory_create_mask: ff[0].initial }).changes, String(v)).toEqual({});        // 그대로 두면 보내지 않음
+      expect(diffChanges(ff, { directory_create_mask: '0644' }).changes, String(v)).toEqual({ directory_create_mask: 420 });   // 고치면 8진수로만
+      expect(diffChanges(ff, { directory_create_mask: '644x' }).error?.field, String(v)).toBe('directory_create_mask');
+    }
+    expect(diffChanges([one(null)], { directory_create_mask: '' }).changes).toEqual({});
+    expect(diffChanges([one('0755')], { directory_create_mask: '755' }).changes).toEqual({});
     expect(editFields({ directory_create_mask: 4095 }, { octal: ['directory_create_mask'] }).find((x) => x.k === 'directory_create_mask').initial).toBe('07777');
     expect(octalText(0)).toBe('0000');
     expect(octalText(7)).toBe('0007');

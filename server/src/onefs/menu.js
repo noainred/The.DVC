@@ -595,7 +595,9 @@ export const MENUS = Object.freeze([
       T('http', 'HTTP 설정', ['/platform/3/protocols/http/settings', '/platform/1/protocols/http/settings']),
     ],
     actions: [
-      settings('ftp', '/platform/3/protocols/ftp/settings', 'FTP 설정 수정'),
+      // 사용자 결정(2026-12-21 반증 4차 D3 'FTP umask 도 8진수'): umask 두 칸도 8진수로 보이고 받는다.
+      //   정직 기록 — 칸 이름은 OneFS 9.x 에 대한 기억이고 실장비 · 문서로 확인하지 못했다(이름이 다르면 효과가 없을 뿐 — 그 칸은 예전처럼 수 칸).
+      settings('ftp', '/platform/3/protocols/ftp/settings', 'FTP 설정 수정', { octal: ['local_umask', 'anon_umask'] }),
       settings('http', '/platform/3/protocols/http/settings', 'HTTP 설정 수정', { risk: 'danger', note: 'HTTP 서비스 설정이 웹 관리 화면 접속에 닿을 수 있습니다.' }),
     ],
   },

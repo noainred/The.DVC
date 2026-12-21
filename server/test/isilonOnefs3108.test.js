@@ -415,6 +415,19 @@ test('⑧ 8진수 판정 — 웹 수정 양식(onefsText parseOctal)과 서버(p
   const zf = W.editFields(W.objectOf(D.demoFixture('s3', 'zone', { name: 'x', nodes: 3, now: 1_800_000_000 })), { octal: W.octalKeys(s3, zoneAct) });
   assert.deepEqual(zf.find((x) => x.k === 'bucket_directory_create_mode'), { k: 'bucket_directory_create_mode', kind: 'octal', initial: '0755' });
   assert.deepEqual(W.diffChanges(zf, { bucket_directory_create_mode: '0750' }).changes, { bucket_directory_create_mode: 488 });
+  // 사용자 결정(2026-12-21 반증 4차 D3 'FTP umask 도 8진수') — FTP 설정 수정의 umask 두 칸(이름은 기억 · 실장비 미확인)
+  const ftp = cat.menus.find((m) => m.key === 'ftphttp');
+  const ftpAct = ftp.actions.find((a) => a.key === 'ftp.settings');
+  assert.deepEqual(ftpAct.octal, ['local_umask', 'anon_umask']);
+  const ftf = W.editFields({ service: true, local_umask: 18, anon_umask: 63, accept_timeout: 60 }, { octal: W.octalKeys(ftp, ftpAct) });
+  assert.deepEqual(ftf.find((x) => x.k === 'local_umask'), { k: 'local_umask', kind: 'octal', initial: '0022' });
+  assert.deepEqual(ftf.find((x) => x.k === 'anon_umask'), { k: 'anon_umask', kind: 'octal', initial: '0077' });
+  assert.equal(ftf.find((x) => x.k === 'accept_timeout').kind, 'num', '권한 칸이 아닌 수 칸은 그대로');
+  const ftc = W.diffChanges(ftf, { local_umask: '027' }).changes;
+  assert.deepEqual(ftc, { local_umask: 23 });
+  assert.equal(P.planChange('ftphttp', 'ftp.settings', { changes: ftc }).body.local_umask, 23);
+  assert.throws(() => P.planChange('ftphttp', 'ftp.settings', { changes: { anon_umask: '022' } }), /0 ~ 7777\(8진수\)/);
+  assert.equal(ftp.actions.find((a) => a.key === 'http.settings').octal, null);
   // 다른 동작에는 적지 않는다(8진수 칸이 없는 메뉴 · 동작은 null)
   assert.equal(smb.actions.find((a) => a.key === 'global.settings').octal, null);
   // 서버 판정: 8진수로 적은 칸은 0 ~ 0o7777 정수만 — 글자 · 범위 밖 · 소수는 거부, 적지 않은 칸은 예전처럼 어떤 수든
@@ -429,6 +442,14 @@ test('⑧ 8진수 판정 — 웹 수정 양식(onefsText parseOctal)과 서버(p
   const f = W.editFields({ name: 's', directory_create_mask: 448 }, { octal: W.octalKeys(smb) });
   assert.deepEqual(f.find((x) => x.k === 'directory_create_mask'), { k: 'directory_create_mask', kind: 'octal', initial: '0700' });
   assert.deepEqual(W.diffChanges(f, { directory_create_mask: '0755' }).changes, { directory_create_mask: 493 });
+  // 반증 4차 D1 · D2(재현): 장비 값이 null · 글자 · 범위 밖이어도 웹이 보내는 값을 서버가 받는다(웹 → 서버 왕복)
+  //   — 예전엔 null · 글자는 글자 '0755' 로 나가 서버가 거부했고(영영 못 바꿈), 4096 은 10진 칸이라 '0644' 가 644 로 나갔다.
+  for (const v of [null, '0755', 'abc', 4096, -1, 1.5]) {
+    const ff = W.editFields({ name: 's', file_create_mode: v }, { octal: W.octalKeys(smb, defAct) });
+    const { changes } = W.diffChanges(ff, { file_create_mode: '0644' });
+    assert.deepEqual(changes, { file_create_mode: 420 }, String(v));
+    assert.equal(P.planChange('smb', 'defaults.settings', { changes }).body.file_create_mode, 420, String(v));
+  }
 });
 
 test('⑧ 엣지 워커 — 지문이 다르면 장비에 보내지 않는다(not-sent) · 같으면 보낸다', async () => {

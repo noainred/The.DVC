@@ -519,7 +519,6 @@ export function whereText(dev) {
   const corp = dev.datacenter ? `${dev.datacenter} ` : '';
   return dev.agent ? `${corp}엣지 → 로컬 클러스터 (중앙은 작업만 보냄)` : '중앙 → 클러스터 (이 법인에는 엣지가 없어 중앙이 직접 보냄)';
 }
-/** 미리보기(POST /preview 응답) → 요청 상자 줄들. 권한 칸은 시안처럼 한 줄로. */
 /** 8진수 칸 — 서버 plan.fieldValue 'octal' 과 같은 형식(server/test 가 같은 입력으로 대조한다). */
 export const OCTAL_RE = /^0?[0-7]{1,4}$/;
 export const OCTAL_MAX = 0o7777;
@@ -532,7 +531,7 @@ export function parseOctal(s) {
 }
 
 /**
- * ② 확인 단계 '클러스터에 보낼 요청' 줄. 8진수 칸(opts.octal)은 보낼 정수 뒤에 8진수를 함께 적는다(사용자 결정 2026-12-21 '병기' — 보내는 값은 정수 그대로).
+ * 미리 보기(POST /preview 응답) → ② 확인 단계 '클러스터에 보낼 요청' 상자 줄들. 권한 칸은 시안처럼 한 줄로. 8진수 칸(opts.octal)은 보낼 정수 뒤에 8진수를 함께 적는다(사용자 결정 2026-12-21 '병기' — 보내는 값은 정수 그대로).
  */
 export function previewLines(pv, opts = {}) {
   if (!pv || !pv.ok) return [];

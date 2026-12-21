@@ -117,8 +117,18 @@ export function editFields(obj, opts = {}) {
   const octal = opts.octal instanceof Set ? opts.octal : new Set(opts.octal || []);
   return objectRows(obj).filter((r) => r.editable).map((r) => {
     // v3.114.0 반증 재확인 1: 카탈로그가 8진수(t:'octal')로 정한 칸(권한 마스크)은 수정 양식에서도 8진수로 보이고 받는다.
-    //   장비 값이 0~0o7777 정수가 아니면(모양이 다르면) 지어내지 않고 일반 수 칸으로 둔다.
-    if (octal.has(r.k) && Number.isInteger(r.v) && r.v >= 0 && r.v <= OCTAL_MAX) return { k: r.k, kind: 'octal', initial: octalText(r.v) };
+    // 반증 4차 D1 · D2(재현): 장비 값이 정수 범위 밖 · null · 글자면 수 · 글자 칸으로 떨어져 '0644' 가 10진 644 로 나가거나
+    //   (서버가 8진수 칸에 글자를 거부해) 그 칸을 영영 못 바꿨다 → 8진수로 정한 칸은 값 모양과 관계없이 늘 8진수 칸.
+    //   처음 값: 0~0o7777 정수는 '0700' 꼴 · null 은 빈 칸 · 8진수 꼴 글자는 같은 꼴로 · 그 밖은 장비 값 원문 그대로(지어내지 않는다 —
+    //   그대로 두면 보내지 않고, 고치면 8진수로만 받는다).
+    if (octal.has(r.k) && (r.v === null || typeof r.v === 'number' || typeof r.v === 'string')) {
+      let initial;
+      if (Number.isInteger(r.v) && r.v >= 0 && r.v <= OCTAL_MAX) initial = octalText(r.v);
+      else if (r.v === null) initial = '';
+      else if (typeof r.v === 'string' && parseOctal(r.v) !== null) initial = octalText(parseOctal(r.v));
+      else initial = String(r.v);
+      return { k: r.k, kind: 'octal', initial };
+    }
     return {
       k: r.k, kind: typeof r.v === 'boolean' ? 'bool' : typeof r.v === 'number' ? 'num' : Array.isArray(r.v) ? 'list' : 'text',
       initial: Array.isArray(r.v) ? r.v.join('\n') : r.v === null ? '' : r.v,
