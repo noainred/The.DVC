@@ -1,0 +1,76 @@
+/*
+ * 특수 기능 '아이실론 OneFS'(v3.108.0 — 시안 docs/design/isilon-onefs/Main.dc.html · Change.dc.html 그대로).
+ * 시안의 클래스(.card .btn .lnk .grp .nav .seg .tag .t .bar .kpi .sect …)를 같은 값으로 옮기되 전부 `.ofs` 아래로만 둔다(전역 클래스를 바꾸지 않는다).
+ * 색은 :root 토큰(--panel · --border · --text-dim …)과 시안의 태그 · 막대 색 그대로. text-transform 은 쓰지 않는다.
+ */
+.ofs { display: flex; flex-direction: column; gap: 14px; min-width: 0; font-size: 13px; color: var(--text); }
+.ofs .ofs-muted { color: var(--text-dim); }
+.ofs .ofs-mono { font-family: var(--mono); }
+.ofs .ofs-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+.ofs .ofs-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; text-decoration: none; box-sizing: border-box; }
+.ofs .ofs-btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.ofs .ofs-btn.locked, .ofs .ofs-btn.off { background: var(--panel-deep); border-style: dashed; color: var(--text-dim); cursor: not-allowed; }
+.ofs .ofs-btn.pressed { border-color: var(--accent); color: #93c5fd; }
+.ofs .ofs-btn:disabled { cursor: not-allowed; }
+.ofs select.ofs-btn { padding-right: 28px; max-width: 100%; }
+.ofs .ofs-lnk { background: none; border: none; padding: 4px 6px; font: inherit; font-size: 12.5px; font-weight: 600; color: #7dd3fc; cursor: pointer; white-space: nowrap; }
+.ofs .ofs-lnk.locked { color: var(--text-dim); cursor: not-allowed; }
+.ofs .ofs-lnk:hover:not(.locked) { color: #bae6fd; }
+.ofs .ofs-grp { min-height: 44px; padding: 0 14px; border: none; border-bottom: 3px solid transparent; background: none; color: var(--text-dim); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.ofs .ofs-grp.on { color: var(--text); font-weight: 800; border-bottom-color: var(--accent); }
+.ofs .ofs-nav { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; border: none; border-radius: 8px; background: none; color: #c7d2e3; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.ofs .ofs-nav:hover { background: rgba(59, 130, 246, 0.10); }
+.ofs .ofs-nav.on { background: var(--accent); color: #ffffff; font-weight: 700; }
+.ofs .ofs-seg { min-height: 30px; padding: 0 12px; border: none; border-radius: 7px; background: none; color: var(--text-dim); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ofs .ofs-seg.on { background: var(--accent); color: #ffffff; }
+.ofs .ofs-seg:disabled { cursor: not-allowed; opacity: 0.55; }
+.ofs .ofs-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.ofs .ofs-tag.ok { background: rgba(34, 197, 94, 0.16); color: #86efac; }
+.ofs .ofs-tag.warn { background: rgba(245, 158, 11, 0.16); color: #fcd34d; }
+.ofs .ofs-tag.bad { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
+.ofs .ofs-tag.unk { background: rgba(139, 155, 180, 0.14); color: #aebbd0; }
+.ofs .ofs-tag.info { background: rgba(59, 130, 246, 0.18); color: #93c5fd; }
+.ofs .ofs-t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: clip; }
+.ofs .ofs-t th { font-size: 12px; font-weight: 600; color: var(--text-dim); text-align: left; padding: 9px 12px; background: var(--panel-deep); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.ofs .ofs-t td { padding: 10px 12px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; font-size: 13px; overflow-wrap: anywhere; }
+.ofs .ofs-t tbody th { background: none; color: var(--text); font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--border-soft); white-space: normal; overflow-wrap: anywhere; }
+.ofs .ofs-t tbody tr:last-child td, .ofs .ofs-t tbody tr:last-child th { border-bottom: none; }
+.ofs .ofs-t td.ofs-act { white-space: nowrap; }
+.ofs .ofs-bar { display: block; height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; min-width: 60px; }
+.ofs .ofs-bar i { display: block; height: 100%; border-radius: 3px; }
+.ofs .ofs-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.ofs .ofs-kpi { display: flex; flex-direction: column; gap: 5px; padding: 14px 16px; }
+.ofs .ofs-kpi > b { font-size: 24px; font-weight: 800; line-height: 1.15; }
+.ofs .ofs-kpi > b span { font-size: 14px; }
+.ofs .ofs-sect { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 16px; border-bottom: 1px solid var(--border-soft); }
+.ofs .ofs-sect h2 { margin: 0; font-size: 14px; font-weight: 800; }
+.ofs .ofs-sect-r { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ofs .ofs-input { min-height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-deep); color: var(--text); font: inherit; font-size: 12.5px; }
+.ofs .ofs-note { font-size: 12px; color: var(--text-dim); line-height: 1.55; }
+.ofs .ofs-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border: 1px solid rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.08); border-radius: 10px; font-size: 12.5px; color: #fcd34d; }
+
+/* 오른쪽 패널(보기 · 변경 흐름) — 시안 ② "화면은 오른쪽에서 열리는 패널 하나" */
+.ofs-panel-back { position: fixed; inset: 0; background: rgba(5, 8, 15, 0.55); z-index: 1200; display: flex; justify-content: flex-end; }
+.ofs-panel { width: min(560px, 100vw); height: 100%; box-sizing: border-box; background: var(--panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0; color: var(--text); font-size: 13px; box-shadow: var(--shadow); }
+.ofs-panel .ofs-ph { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border-soft); }
+.ofs-panel .ofs-ph b { font-size: 14px; font-weight: 800; min-width: 0; overflow-wrap: anywhere; }
+.ofs-panel .ofs-pbody { flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; min-width: 0; }
+.ofs-panel .ofs-num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #ffffff; font-weight: 800; font-size: 12px; flex: none; }
+.ofs-panel .ofs-num.done { background: var(--panel-2); color: var(--text-dim); }
+.ofs-panel .ofs-stephd { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }   /* 시안 ② .hd — 번호 · 단계 이름 · 부제 */
+.ofs-panel .ofs-in { min-height: 34px; box-sizing: border-box; width: 100%; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-deep); color: var(--text); font: inherit; font-size: 13px; }
+.ofs-panel textarea.ofs-in { padding: 8px 10px; min-height: 72px; resize: vertical; }
+.ofs-panel .ofs-fld { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-dim); font-weight: 600; min-width: 0; }
+.ofs-panel .ofs-row { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.5; }
+.ofs-panel .ofs-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex: none; }
+.ofs-panel .ofs-kv { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
+.ofs-panel .ofs-kv > span:first-child { flex: 0 0 96px; color: var(--text-dim); }
+.ofs-panel .ofs-kv > :last-child { min-width: 0; overflow-wrap: anywhere; }   /* 시안 .kv — 값이 옆에 안 들어가면 다음 줄로(flex-wrap) */
+.ofs-panel .ofs-code { font-family: var(--mono); font-size: 12px; line-height: 1.6; background: var(--panel-deep); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
+.ofs-panel .ofs-foot { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.ofs-panel .ofs-err { color: #fca5a5; font-size: 12.5px; overflow-wrap: anywhere; }
+.ofs-panel .ofs-dl { display: grid; grid-template-columns: minmax(110px, 38%) 1fr; gap: 0; border: 1px solid var(--border-soft); border-radius: 8px; overflow: hidden; }
+.ofs-panel .ofs-dl > div { padding: 7px 10px; border-bottom: 1px solid var(--border-soft); min-width: 0; overflow-wrap: anywhere; }
+.ofs-panel .ofs-dl > div:nth-child(odd) { color: var(--text-dim); font-family: var(--mono); font-size: 12px; background: var(--panel-deep); }
+.ofs-panel .ofs-dl > div:nth-last-child(-n + 2) { border-bottom: none; }
+

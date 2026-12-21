@@ -81,7 +81,8 @@ export async function runChange(device, plan, { signal, request = apiRequest } =
 
 /** 던진 오류 → 화면 봉투(비밀 없음 — 장비 문구 · 경로만). */
 export function failEnvelope(e) {
-  let code = typeof e?.code === 'string' ? e.code : (isCredReject(e) ? 'auth' : 'error');
+  // v3.108.0 시안 ③ '거부 — 클러스터가 거절함': 장비가 HTTP 오류로 답한 변경은 'http-<상태>'(읽기 runRead 와 같은 모양) — 'error' 로 뭉치면 화면이 거부와 그 밖의 실패를 가르지 못한다.
+  let code = typeof e?.code === 'string' ? e.code : (isCredReject(e) ? 'auth' : (Number.isInteger(e?.status) && e.status >= 400 && e.status <= 599 ? `http-${e.status}` : 'error'));
   if (isCredReject(e)) code = e?.account === 'write' ? 'auth-write' : 'auth';
   return { ok: false, code, ...(code === 'unknown' ? { unknown: true } : {}), reason: String(e?.message || e).slice(0, 1800), ...(Array.isArray(e?.tried) ? { tried: e.tried.slice(0, 10) } : {}), ...(e?.field ? { field: String(e.field).slice(0, 64) } : {}) };
 }

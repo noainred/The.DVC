@@ -75,7 +75,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 | `docs/rules/security-api.md` (26항목) | 보안·라우트·외부 API·감사 로그·라이선스 — server/src/routes/ · publicapi · auth · 압축 해제 · CSP |
 | `docs/rules/web.md` (53항목) | 웹 화면·메뉴·표·문구 규약 — web/src/ 전반(메뉴·사이드바·표·문구·드롭다운·게시판) |
 | `docs/rules/edge.md` (21항목) | 중앙↔엣지 통신·엣지 로그·통신 점검·토큰 점검·지도·전송 속도·스캔 재개·VM 백업 법인 위임 — server/src/{agent,central,collector,linkcheck,edgelog,portalcheck,commmap,dataflow,devflow,xferspeed,vmclone}/ |
-| `docs/rules/storage.md` (40항목) | 스토리지 모니터링·증가량·Unity/PowerMax·전력·시리얼 — server/src/storage/ · web/src/views/tools/Storage* · bmstor |
+| `docs/rules/storage.md` (41항목) | 스토리지 모니터링·증가량·Unity/PowerMax·전력·시리얼 — server/src/storage/ · web/src/views/tools/Storage* · bmstor |
 | `docs/rules/sanswitch.md` (22항목) | SAN 스위치(수집·조닝·사용량·월간 점검) — server/src/sanswitch/ · web/src/views/tools/SanSwitch*·san* |
 | `docs/rules/idrac-server.md` (29항목) | iDRAC·베어메탈 사용률·파트 장애·서버 온도·전력·Overview 서버 수량 — server/src/{idrac,bmusage,partfault,corpusage,power}/ · Overview |
 | `docs/rules/vcenter.md` (33항목) | vCenter 점검 기능(VM 구성·호스트·DS·클러스터·라이선스·태그·이벤트·증분 수집·스파이크) — server/src/{vcenter,vcinfo,vmcfg,vmhygiene,hostcfg,dscfg,clustercfg,corelicense,tags,vmchanges,vmlife,contention,availability,cost,migration,vmseries,vmtrack}/ |
@@ -115,8 +115,7 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
 - **단계별 모델**(2026-10-27 사용자 지시 '기억해줘'): 시안 = **Fable**(`model: 'fable'`) · 구현·테스트·문서 수정·커밋·푸시 = **Opus**(메인) ·
   전량 verify · Chromium · 내보내기 파일 확인 · PR/CI/머지/릴리스 · `versions.json` 확인 = **Sonnet**. 작업 현황 표의 `실행` 열도 이대로 적는다.
   **설계 요청은 무조건 Fable + 클로드 디자인**(2026-11-03 사용자 '기억해'): 사용자가 설계·시안을 요청하면 Fable(메인 `/model`)로 Claude Design 아티팩트(`docs/design/<주제>/` 레퍼런스 동봉)를
-  만들어 보여 주고, **컨펌을 받은 뒤에만** Opus 로 구현한다. ★ **컨펌한 시안은 그대로 구현 — 임의 변경 금지**(2026-12-19 사용자 '절대'):
-  다르게 만들 이유(기술 제약 포함)가 생기면 구현 전에 묻고 컨펌받는다. 구현 기록의 '시안과 다른 점' 표는 사후 보고일 뿐 승인이 아니다. Opus 로 돌고 있으면 조사만 하고 `/model` Fable 전환을 요청한다(Opus 로 시안을 대신 만들지 않는다).
+  만들어 보여 주고, **컨펌을 받은 뒤에만** Opus 로 구현한다. ★★ **구현은 컨펌한 시안 그대로 — 임의 변경 · 누락 금지**(2026-12-19 사용자 '절대' · '꼭 기억해' — OneFS 실례): 다르게 만들 이유(기술 제약 포함)가 생기면 구현 전에 묻고 재컨펌한다 · 구현 기록의 '시안과 다른 점' 표는 사후 보고일 뿐 승인이 아니다 · 화면 검증에 시안 나란히 대조. Opus 로 돌고 있으면 조사만 하고 `/model` Fable 전환을 요청한다(Opus 로 시안을 대신 만들지 않는다).
   효율 규칙(2026-10-27 사용자 승인 — 실측: 하위 에이전트는 시작만으로 약 90k 토큰):
   ① 시안은 사용자에게 `/model` Fable 전환을 요청해 메인에서 만든다(대화 맥락 유지 — 하위 에이전트는 지시문만 안다) ·
   ② 수정 뒤 재확인은 새 에이전트 대신 **같은 에이전트에 SendMessage** 로 이어 보낸다 ·
