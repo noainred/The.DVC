@@ -25,6 +25,8 @@ const st = { lastWriteAt: 0, lastWriteRows: 0, lastWriteMs: null, maxWriteMs: 0,
 /** 한 줄의 기록 바이트(본문 — 색인 · 쪽 머리는 빠진다: 아래쪽 추정). v2.983 수집 부하의 'DB 쓰기'. */
 const rowBytes = (r) => (r?.data == null ? 0 : typeof r.data === 'string' ? r.data.length : (r.data.byteLength ?? r.data.length ?? 0)) + String(r?.target ?? '').length + 16;
 
+const WRITE_BATCHES = 10; // 한 틱(10초)에 쓰는 묶음 수 상한 — 400줄 × 10
+
 let freeSpaceOverride = null; // 시험 전용 — 실행 환경의 디스크 여유(컨테이너 5% 경계)에 시험 결과가 흔들리지 않게
 /** @internal 시험 전용: 여유 공간 판정을 고정한다(null 이면 실제 판정). */
 export function _setFreeSpaceForTest(fn) { freeSpaceOverride = typeof fn === 'function' ? fn : null; }
@@ -53,14 +55,17 @@ export async function recordTick(now = Date.now()) {
       store.drainWrites(100_000); // 쌓아 두면 메모리만 는다 — 그 구간은 기록되지 않는다(화면이 말한다)
     } else {
       st.paused = false; st.pauseReason = '';
-      const rows = store.drainWrites(400);
-      if (rows.length) {
+      // 대상 수에 상한이 없다(v3.118.0) — 한 틱에 400줄 한 묶음이면 분당 2,400줄(서버당 분당 3 ~ 4줄이라 600대 안팎)에서 대기열이 밀린다. 밀린 만큼 묶음을 더 쓰되 사이마다 양보한다.
+      for (let k = 0; k < WRITE_BATCHES; k++) {
+        if (k) await yieldTurn();
+        const rows = store.drainWrites(400);
+        if (!rows.length) break;
         const r = await db.writeBlocks(rows);
         if (r.ok) { for (const x of rows) if (x.kind === 's1') markDirty(x.target, x.minute); } // v3.13.0 ⑭ 1시간 요약 할 일
         // v3.57.0 반증 SD-4: 합쳐 쓴 분 — 메모리 묶음을 합친 것으로 · 조회 기억을 버린다(화면이 DB 와 같은 값을 본다)
         if (r.ok) for (const x of r.merged || []) { try { store.adoptMerged(x.target, x.minute, x.block); forgetCached(x.target, x.minute); } catch { /* 화면 보조 */ } }
         if (r.ok) { st.bytesWritten += rows.reduce((a, x) => a + rowBytes(x), 0); st.lastWriteAt = now; st.lastWriteRows = rows.length; st.lastWriteMs = Math.round(r.ms * 100) / 100; st.maxWriteMs = Math.max(st.maxWriteMs, r.ms); st.writes += 1; st.lastError = ''; }
-        else { st.errors += 1; st.lastError = r.error || ''; }
+        else { st.errors += 1; st.lastError = r.error || ''; break; } // 쓰기가 실패하는 동안 대기열을 더 비우지 않는다
       }
     }
     tick += 1;

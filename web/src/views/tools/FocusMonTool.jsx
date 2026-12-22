@@ -1,5 +1,5 @@
 /**
- * 특수 기능 ‘집중 모니터링’(v2.976) — 리눅스 서버 최대 20대의 CPU · 메모리 · 네트워크(본딩 · 인터페이스별) · 디스크(디스크 · 파티션별 iostat 13칸) ·
+ * 특수 기능 ‘집중 모니터링’(v2.976) — 리눅스 서버의 CPU · 메모리 · 네트워크(본딩 · 인터페이스별) · 디스크(디스크 · 파티션별 iostat 13칸) ·
  * CPU 상위 30 프로세스를 실시간으로 보고 비교한다. 수집 · 판정은 서버(`/tools/focus-mon/*`), 화면은 문구(focusMonText.js) · 좌표(focusMonChart.js)만.
  * 시안 docs/design/focus-mon(아트보드 9장 — 사용자 컨펌 2026-11-11).
  *
@@ -22,7 +22,7 @@ import {
   levelOf, awaitLevel, cardBadge, windowCaption, sessionPill, shouldStopPolling, PIN_COLORS, REST_COLOR, RX_COLOR, TX_COLOR, bulkLine, needsRetry, AUTH_HINT, nameTitle,
   atOptions, atCaption, normAt, editFormOf, editChanges, editNotes, editResultText,
   procDescOf, PROC_STATE_TEXT, procKey, procCoverText, procIoNote, procWaitNote, procThreadNote, PROC_NET_NOTE, PROC_ARGS_NOTE, mbsText, mbText,
-  GROUP_NONE, groupLabel, groupSections, groupChips, filterByGroup, groupChipOn, groupSummary, groupStartPlan, groupStartText, groupSuggestions, suggestionText,
+  GROUP_NONE, groupLabel, groupSections, groupChips, filterByGroup, groupChipOn, groupSummary, groupSuggestions, suggestionText,
   CARD_LINE_ITEMS, CARD_LINE_MAX, normCardLine, toggleCardLine, cardLineCells,
   fsLevel, fillText, kbText, fsHeadText, EXT_CARDS, extNow, extTone, extSub, reclaimText, winText, isLongWin,
 } from './focusMonText.js';
@@ -1151,8 +1151,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
     if (s.mode === 'record' && !window.confirm(`${t.name} 의 계속 수집을 끝낼까요? 수집한 기록은 보관 기간 동안 남습니다.`)) return;
     run('stop1', async () => { const r = await delJson(`/tools/focus-mon/sessions/${encodeURIComponent(s.id)}/targets/${encodeURIComponent(t.id)}`); if (r?.ok === false) return r; return { ok: true, reason: `${t.name} 수집을 끝냈습니다${r?.ended ? ' — 그 수집의 마지막 서버라 수집도 끝났습니다' : ''}.` }; });
   };
-  const toggle = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= L.maxPerSession ? p : [...p, id]));
-  const full = picked.length >= L.maxPerSession;
+  const toggle = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const nodeCount = new Map();
   for (const t of main.targets) nodeCount.set(t.agent || '', (nodeCount.get(t.agent || '') || 0) + 1);
   const nodes = [['all', `전체 ${main.targets.length}`], ...[...nodeCount.entries()].sort((a, b) => (a[0] === '' ? -1 : b[0] === '' ? 1 : a[0].localeCompare(b[0]))).map(([a, c]) => [a, `${a ? `엣지 ${a}` : '중앙'} ${c}`])];
@@ -1273,7 +1272,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
     return (
       <React.Fragment key={t.id}>
       <tr className={ed ? 'fm-editing' : undefined}>
-        <td><input type="checkbox" checked={on} disabled={!on && full} aria-label={on ? '선택' : full ? '선택할 수 없음 — 상한' : '선택'} onChange={() => toggle(t.id)} /></td>
+        <td><input type="checkbox" checked={on} aria-label="선택" onChange={() => toggle(t.id)} /></td>
         <td data-sort={t.name} style={{ fontWeight: 600 }}>{t.name}{gview === 'list' && t.group ? <span className="fm-badge off" title="그룹">{t.group}</span> : null}{gview === 'list' && !wr ? <span className="fm-badge warn" title={ACL_NO_WRITE}>쓰기 제한</span> : null}{t.demo ? <span className="fm-badge off">데모</span> : null}{sIdx.has(t.id) ? <span className="fm-badge ok" title={sessionLabel(sIdx.get(t.id), Date.now())}>수집 중 · {MODE_TEXT[sIdx.get(t.id).mode]}</span> : null}</td>
         <td data-sort={t.host}><span className="fm-st"><span className="fm-mono fm-num">{t.host}:{t.port}</span><small className="fm-mono">{t.username}</small></span></td>
         <td data-sort={t.agent || ''}>{t.agent ? `엣지 ${t.agent}` : '중앙'}{t.agent && t.edgeOnline === false && !t.demo ? <span className="fm-badge warn">엣지 응답 없음</span> : null}</td>
@@ -1300,7 +1299,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
         <div><b>1</b><span>서버를 맡은 노드(중앙 또는 엣지)의 <strong>공개키</strong>를 대상 서버 계정의 authorized_keys 에 넣습니다 — 손으로, 또는 등록한 뒤 아래 <strong>접속 자동 준비</strong>로.</span></div>
         <div><b>2</b><span>서버를 <strong>IP 로 등록</strong>합니다 — 포트 · 계정 · 담당 노드. 비밀번호는 받지 않습니다.</span></div>
         <div><b>3</b><span><strong>연결 시험</strong>으로 키 로그인과 OS 를 확인합니다(리눅스 · RHEL 7.8 기준).</span></div>
-        <div><b>4</b><span>최대 <strong>{L.maxPerSession}대</strong>를 골라 시작합니다. 수집한 값은 DB 에 남아 시간 띠로 다시 볼 수 있습니다.</span></div>
+        <div><b>4</b><span>모니터링할 서버를 골라 시작합니다(<strong>대수 제한 없음</strong>). 수집한 값은 DB 에 남아 시간 띠로 다시 볼 수 있습니다.</span></div>
       </div>
       {msg ? <div className={`fm-ban ${msg.tone === 'bad' ? 'w' : ''}`}>{msg.text}</div> : null}
       {bulk ? <div className={`fm-ban ${bulk.tone === 'warn' ? 'w' : ''}`} role="status">{bulk.text}</div> : null}
@@ -1309,7 +1308,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
         <div className="fm-card fm-flush">
           <div className="fm-row fm-between fm-pad"><h3 className="fm-h3">모니터링 대상 서버 — {main.targets.length}대 등록</h3>
             <div className="fm-row">
-              <span className="fm-num" style={{ fontWeight: 600 }}>{picked.length} / {L.maxPerSession}대 선택</span>{full ? <span className="fm-dim">상한에 닿아 더 고를 수 없습니다</span> : null}
+              <span className="fm-num" style={{ fontWeight: 600 }}>{picked.length}대 선택</span>
               <span className="fm-lbl">주기</span><Seg label="수집 주기" value={interval} onChange={setIv} options={L.intervals.map((v) => [v, `${v}초`])} />
               <span className="fm-lbl">방식</span><Seg label="수집 방식" value={mode} onChange={setMode} options={[['watch', `잠깐 보기 · ${L.watchMin}분`], ['record', '계속 수집']]} />
               <button type="button" className="fm-btn pri" disabled={!picked.length || !!busy || pickedBlocked.length > 0} title={blockedText(pickedBlocked) || undefined} onClick={() => run('start', async () => { const r = await postJson('/tools/focus-mon/sessions', { targets: picked, interval, mode }); if (r?.ok) onWatch(picked); return r?.ok ? { ok: true, reason: joinResultText(r) } : r; })}>모니터링 시작</button>
@@ -1322,7 +1321,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
                 {main.sessions.map((s) => <option key={s.id} value={s.id}>{sessionLabel(s, Date.now())}</option>)}
               </Select>
               <button type="button" className="fm-btn" disabled={!picked.length || !joinSel || !!busy || pickedBlocked.length > 0} title={blockedText(pickedBlocked) || undefined} onClick={() => run('join', async () => { const r = await postJson(`/tools/focus-mon/sessions/${encodeURIComponent(joinSel.id)}/targets`, { targets: picked }); if (r?.ok) onWatch(r.session.targets); return r?.ok ? { ok: true, reason: joinResultText(r, { verb: '진행 중인 수집에 더했습니다' }) } : r; })}>고른 서버 더하기</button>
-              <span className="fm-dim">새 수집을 만들지 않고 그 수집의 주기 · 방식으로 함께 수집합니다(동시 수집은 {L.maxSessions}건까지).</span>
+              <span className="fm-dim">새 수집을 만들지 않고 그 수집의 주기 · 방식으로 함께 수집합니다.</span>
             </div>
           ) : null}
           {note ? <div className="fm-ban fm-pad-x">{note}</div> : null}
@@ -1354,7 +1353,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
             <button type="button" className="fm-btn" disabled={!picked.length || !!busy || pickedBlocked.length > 0} title={blockedText(pickedBlocked) || undefined} onClick={() => bulkTest(picked, '고른 서버')}>고른 서버 연결 시험</button>
             {(() => { const ok = targets.filter((t) => canWriteTarget(gacl, t, blockedSet)); const skip = targets.length - ok.length;   // 반증 acl-5: 바꿀 수 있는 서버만 보낸다(예전엔 하나라도 있으면 전체가 403)
               return <button type="button" className="fm-btn" disabled={!ok.length || !!busy} title={skip ? `쓰기 제한 그룹의 서버 ${skip}대는 뺍니다` : undefined} onClick={() => bulkTest(ok.map((t) => t.id), node === 'all' ? '목록의 서버' : `${node ? `엣지 ${node}` : '중앙'} 서버`)}>이 목록 모두 시험 · {ok.length}대{skip ? ` (제한 ${skip}대 뺌)` : ''}</button>; })()}
-            {main.ended?.[0] ? <button type="button" className="fm-btn" onClick={() => setPicked(main.ended[0].targets.slice(0, L.maxPerSession))}>지난번 {main.ended[0].targets.length}대 다시 고르기</button> : null}</div>
+            {main.ended?.[0] ? <button type="button" className="fm-btn" onClick={() => setPicked(main.ended[0].targets.slice())}>지난번 {main.ended[0].targets.length}대 다시 고르기</button> : null}</div>
           {gview === 'group' ? groupSections(targets, groupList).map((sec) => {
             // v2.982 그룹별로 묶기 — 그룹마다 머리(접기 · 대수 · 수집 중 · 키 로그인 실패 · 노드 · 그룹 고르기 · 연결 시험 · 시작) + 표(그 안에서 정렬)
             const ids = sec.targets.map((t) => t.id);
@@ -1363,7 +1362,6 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
             const live = sec.targets.filter((t) => sIdx.has(t.id)).length;
             const bad = sec.targets.filter((t) => needsRetry(t)).length;
             const nodeCnt = new Map(); for (const t of sec.targets) { const k = t.agent ? `엣지 ${t.agent}` : '중앙'; nodeCnt.set(k, (nodeCnt.get(k) || 0) + 1); }
-            const plan = groupStartPlan(ids, L.maxPerSession);
             const ai = aclInfo(gacl, sec.key); const ab = aclBadge(ai);   // v3.83.0 그룹별 쓰기 권한
             const gBlocked = blockedNames(gacl, ids, byIdAll, blockedSet);   // 이 그룹 안이라도 같은 기계가 다른 제한 그룹에 있으면 잠긴다(서버 판정)
             const gNoW = gBlocked.length ? (ai.canWrite ? blockedText(gBlocked) : ACL_NO_WRITE) : undefined;
@@ -1377,9 +1375,9 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
                   {ab ? <span className={`fm-badge ${ab.tone}`} title={ab.title}>{ab.text}</span> : null}
                   <span className="fm-dim fm-ell" title={[...nodeCnt.entries()].map(([k, v]) => `${k} ${v}`).join(' · ')}>{[...nodeCnt.entries()].map(([k, v]) => `${k} ${v}`).join(' · ')}</span>
                   <span className="fm-row fm-gacts">
-                    <button type="button" className="fm-btn sm" disabled={!!busy} onClick={() => setPicked((p) => (allOn ? p.filter((x) => !ids.includes(x)) : [...new Set([...p, ...ids])].slice(0, L.maxPerSession)))}>{allOn ? '그룹 고르기 풀기' : '그룹 전체 고르기'}</button>
+                    <button type="button" className="fm-btn sm" disabled={!!busy} onClick={() => setPicked((p) => (allOn ? p.filter((x) => !ids.includes(x)) : [...new Set([...p, ...ids])]))}>{allOn ? '그룹 고르기 풀기' : '그룹 전체 고르기'}</button>
                     <button type="button" className="fm-btn sm" disabled={!!busy || !!gNoW} title={gNoW} onClick={() => bulkTest(ids, `${sec.label} 그룹`)}>이 그룹 연결 시험</button>
-                    <button type="button" className="fm-btn sm pri" disabled={!!busy || !!gNoW} title={gNoW || (plan.rest.length ? groupStartText(sec.key, plan, L.maxPerSession) : '')} onClick={() => run('start', async () => { const r = await postJson('/tools/focus-mon/sessions', { targets: plan.start, interval, mode }); if (r?.ok === false) return r; if (r?.ok) onWatch(plan.start); return r?.ok ? { ok: true, reason: `${joinResultText(r)}${plan.rest.length ? ` ${groupStartText(sec.key, plan, L.maxPerSession)}` : ''}` } : r; })}>이 그룹 모니터링 시작 · {plan.start.length}대</button>
+                    <button type="button" className="fm-btn sm pri" disabled={!!busy || !!gNoW} title={gNoW} onClick={() => run('start', async () => { const r = await postJson('/tools/focus-mon/sessions', { targets: ids, interval, mode }); if (r?.ok === false) return r; if (r?.ok) onWatch(ids); return r?.ok ? { ok: true, reason: joinResultText(r) } : r; })}>이 그룹 모니터링 시작 · {ids.length}대</button>
                   </span>
                 </div>
                 {open ? (
@@ -1496,13 +1494,12 @@ export default function FocusMonTool() {
   const sessions = useMemo(() => main?.sessions || [], [main?.sessions]);
   const active = sessions.slice().sort((a, b) => b.startedAt - a.startedAt)[0] || null;
   // 따로 고른 서버가 없으면 **진행 중인 모든 수집의 서버**(v2.979 — 예전에는 가장 최근 수집만 보여 새 수집을 시작하면 먼저 돌던 서버가 화면에서 사라졌다:
-  //   사용자 '기존 모니터링 돌고 있는데 추가하면 잘 안 돼'). 서버는 수집 하나에만 있으므로 합쳐도 겹치지 않는다 · 상한은 포탈 전체 동시 수집 대수.
+  //   사용자 '기존 모니터링 돌고 있는데 추가하면 잘 안 돼'). 서버는 수집 하나에만 있으므로 합쳐도 겹치지 않는다.
   const ids = useMemo(() => {
     const v = viewIds.filter((x) => known.has(x));
-    if (v.length) return v.slice(0, main?.limits?.maxPerSession || 20);
-    const all = [...new Set(sessions.flatMap((s) => s.targets))].filter((x) => known.has(x));
-    return all.slice(0, main?.limits?.maxTotal || 40);
-  }, [viewIds, known, sessions, main?.limits?.maxPerSession, main?.limits?.maxTotal]);
+    if (v.length) return v;
+    return [...new Set(sessions.flatMap((s) => s.targets))].filter((x) => known.has(x));
+  }, [viewIds, known, sessions]);
   // v2.982 그룹 단추(개요 · 비교 · 프로세스) — 보고 있는 서버(ids)를 그룹으로 거른다. 고른 그룹은 브라우저가 기억한다(시안 ⑫ 컨펌 ⑤).
   const [vgroup, setVgroupRaw] = useState(() => lsGet('fm.view.group', 'all'));
   const setVgroup = useCallback((g) => { setVgroupRaw(g); lsSet('fm.view.group', g); }, []);
