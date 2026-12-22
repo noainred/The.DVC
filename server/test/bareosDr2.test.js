@@ -106,6 +106,7 @@ before(async () => {
   srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   base = `http://127.0.0.1:${srv.address().port}/api/tools/bareos-backup`;
 });
+after(async () => { try { srv?.close(); } catch { /* */ } await fd?.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 
 async function call(u, method, p, body) {
   const r = await fetch(base + p, { method, headers: { 'x-u': u, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -115,6 +116,12 @@ async function call(u, method, p, body) {
 }
 
 const ID = {};
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const RN = await import('../src/bareos/drRunner.js');
+const PLAN = await import('../src/bareos/drPlan.js');
+const RS = await import('../src/bareos/restore.js');
+const WEB = await import('../../web/src/views/tools/bareosDrText.js');
+
 test('준비: Director · 매핑 · 대상 3대(vc-a 2 · vc-b 1)', async () => {
   let r = await call('admin', 'POST', '/settings/directors', { name: '한국', host: '127.0.0.1', port: fd.port, consoleName: 'portal', password: 'pw-1', timeoutMs: 5000 });
   assert.equal(r.s, 201, r.t);
@@ -140,8 +147,6 @@ const job = (k) => registry.getJob(ID[k]);
 const H = (k, j) => (OFF.get(job(k).bareosJob) ?? 0) + j;
 
 
-
-const RN = await import('../src/bareos/drRunner.js');
 // 시작 라우트가 첫 걸음을 바로 띄운다(drTick — 재진입 가드) — 그 걸음이 끝날 때까지 기다린 뒤 한 걸음 더
 const tick = async () => { for (let i = 0; i < 200; i++) { const r = await RN.drTick(); if (r !== null) return r; await new Promise((res) => setTimeout(res, 25)); } throw new Error('tick busy'); };
 
@@ -408,10 +413,6 @@ test('⑩ 반증 F5 · F9 · F11 — 진행 중 회차는 보관 상한에서 �
 });
 
 /* ───────────── 버그 점검(재해 복구 1·2차 · 5축 + 반증 1인) 회귀 ───────────── */
-const PLAN = await import('../src/bareos/drPlan.js');
-const RS = await import('../src/bareos/restore.js');
-const WEB = await import('../../web/src/views/tools/bareosDrText.js');
-after(async () => { try { srv?.close(); } catch { /* */ } await fd?.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 const stateFile = () => path.join(tmp, 'bareos-dr-runs.json');
 const latestRun = (vc = 'vc-a') => RN.drRunsView().runs.filter((r) => r.vcenterId === vc).sort((a, b) => b.at - a.at)[0];
 

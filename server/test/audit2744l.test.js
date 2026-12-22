@@ -52,6 +52,7 @@ async function fakeServer() {
     });
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  srv.unref();   // 닫는 훅은 FB-3 절의 늦은 await 뒤에 등록한다(tmpCleanup3188 ③) — 그 await 가 던지면 훅이 없으므로, 이 서버가 프로세스를 시한까지 붙잡지 않게 한다
   closers.push(() => new Promise((r) => { srv.closeAllConnections?.(); srv.close(() => r()); }));
   return { base: `http://127.0.0.1:${srv.address().port}`, hits };
 }

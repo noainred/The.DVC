@@ -55,6 +55,7 @@ app.use('/api/admin', auth.authMiddleware, auth.requireEnrolled, adminRouter);
 app.use('/api', auth.authMiddleware, auth.requireEnrolled, api);
 app.use((err, _req, res, _n) => res.status(500).json({ err: String(err?.message || err) }));
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+test.after(() => { try { srv.closeAllConnections?.(); srv.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const base = `http://127.0.0.1:${srv.address().port}`;
 const call = async (who, method, p, body) => {
   const r = await fetch(base + p, { method, headers: { authorization: `Bearer ${TOK[who]}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30_000) });
@@ -82,6 +83,12 @@ const INLINE_OWNER_GETS = [
   '/api/admin/collectors/export.csv?tokens=1', '/api/tools/cvp/bulk/servers/export.csv?secrets=1', '/api/tools/storage/devices/export.csv?passwords=1',
   '/api/tools/pdu/csv/export?passwords=1', '/api/tools/bm-storage/export.csv?secrets=1',
 ];
+
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const J = await import('../src/bmusage/maint/judge.js');
+const SC = await import('../src/bmusage/maint/schedule.js');
+const ST = await import('../src/bmusage/maint/store.js');
+const R = await import('../src/bmusage/maint/runtime.js');
 
 /* ── ① ─────────────────────────────────────────────────────────────────── */
 test('① 소유자 GET 전수 — 쓰기 일부 소유자는 403(쓰기 범위 사유) · 조회 범위 소유자 · 비소유자도 403 · 전체 범위 소유자는 통과', async () => {
@@ -145,11 +152,6 @@ test('① 재확인 N2 — 세션 보안 소유자 경고가 게이트와 같은
 });
 
 /* ── ② ─────────────────────────────────────────────────────────────────── */
-const J = await import('../src/bmusage/maint/judge.js');
-const SC = await import('../src/bmusage/maint/schedule.js');
-const ST = await import('../src/bmusage/maint/store.js');
-const R = await import('../src/bmusage/maint/runtime.js');
-test.after(() => { try { srv.closeAllConnections?.(); srv.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const TARGET = { key: 'K1', vcenterId: 'vcA' };
 const hhmm = (ms) => SC.fmtLocal('Asia/Seoul', ms).slice(11, 16);
 const ymdhm = (ms) => SC.fmtLocal('Asia/Seoul', ms).replace(' ', 'T');

@@ -47,6 +47,11 @@ process.env.CENTRAL_TOKEN = 'test-central-token';
 process.env.AGENT_NAME = 'edge-test';
 
 const servers = [];
+after(async () => {
+  try { central.closeAllConnections?.(); central.close(); } catch { /* */ }
+  for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* */ } }
+  try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ }
+});
 
 const { getLogsDb, COUNT_CAP } = await import('../src/logs/db.js');
 const db = await getLogsDb();
@@ -64,6 +69,9 @@ async function immediatesDuring(fn) {
   setImmediate(spin);
   try { const r = await fn(); return { r, ticks }; } finally { on = false; }
 }
+
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const { analyzeLogsForIssues, _resetLogIssuesMemo } = await import('../src/net/logIssues.js');
 
 // ───────────────────────────── DB-01
 test('DB-01 엣지 연합 조회 워커 — 검색어·심각도면 searchAsync(정확 COUNT 0회) · totalCapped 를 싣는다 · 필터 없음은 예전 그대로', async () => {
@@ -110,12 +118,6 @@ test('DB-01 엣지 연합 조회 워커 — 검색어·심각도면 searchAsync(
 });
 
 // ───────────────────────────── DB-02
-const { analyzeLogsForIssues, _resetLogIssuesMemo } = await import('../src/net/logIssues.js');
-after(async () => {
-  try { central.closeAllConnections?.(); central.close(); } catch { /* */ }
-  for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* */ } }
-  try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ }
-});
 {
   const r = [];
   const types = ['HostConnectionLostEvent', 'BadUsernameSessionEvent', 'DatastoreFullEvent', 'TaskEvent'];

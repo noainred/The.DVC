@@ -45,6 +45,7 @@ app.use('/api/collector', collectorRouter);
 app.use(express.json({ limit: '8mb' }));
 app.use('/api/central', centralRouter);
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+srv.unref();   // 닫는 훅은 EDGE-03 절의 늦은 await(가짜 서버 listen) 뒤에 등록한다(tmpCleanup3188 ③) — 그 await 가 던지면 훅이 없으므로, 이 서버가 프로세스를 시한까지 붙잡지 않게 한다
 const BASE = `http://127.0.0.1:${srv.address().port}`;
 const H = { 'Content-Type': 'application/json', 'X-Central-Token': 'shared-2742c' };
 

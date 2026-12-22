@@ -93,6 +93,7 @@ before(async () => {
   srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   base = `http://127.0.0.1:${srv.address().port}/api/tools/bareos-backup`;
 });
+after(async () => { try { srv?.close(); } catch { /* */ } await fd?.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 
 async function call(u, method, p, body) {
   const r = await fetch(base + p, { method, headers: { 'x-u': u, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -102,6 +103,10 @@ async function call(u, method, p, body) {
 }
 
 const ID = {};
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const { restorePlan } = await import('../src/bareos/restore.js');
+const { drItemIssue, drCheckView, drTrialIssue, drGateBlock, DR_TRIAL_MS } = await import('../src/bareos/drPlan.js');
+
 test('준비: Director · 매핑 · 대상 3대(vc-a 2 · vc-b 1)', async () => {
   let r = await call('admin', 'POST', '/settings/directors', { name: '한국', host: '127.0.0.1', port: fd.port, consoleName: 'portal', password: 'pw-1', timeoutMs: 5000 });
   assert.equal(r.s, 201, r.t);
@@ -126,11 +131,6 @@ test('준비: Director · 매핑 · 대상 3대(vc-a 2 · vc-b 1)', async () => 
 const job = (k) => registry.getJob(ID[k]);
 const H = (k, j) => (OFF.get(job(k).bareosJob) ?? 0) + j;
 
-
-
-const { restorePlan } = await import('../src/bareos/restore.js');
-const { drItemIssue, drCheckView, drTrialIssue, drGateBlock, DR_TRIAL_MS } = await import('../src/bareos/drPlan.js');
-after(async () => { try { srv?.close(); } catch { /* */ } await fd?.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 
 test('① 새 VM 데이터센터 바꾸기 — 인벤토리 이름만 · 클러스터는 그 데이터센터 안 · 폴더는 백업 때 경로', () => {
   const job = { vcenterId: 'vc-a', vmId: 'vc-a:vm-old', vmName: 'web-01', dc: 'DC-OLD', folder: '/web' };

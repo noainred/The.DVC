@@ -294,18 +294,23 @@ test('⑤ 판정 자체 — 맨 것 · finally 뿐인 것 · 앞 try 가 닫힌 
 // ───────────────────────── ⑥ 임시 폴더 지우기는 어디서든 감싼다(2026-12-22) ─────────────────────────
 // ⑤ 가 남긴 것(시험 본문 · finally · 도우미의 맨 폴더 지우기 504곳 · 231개 파일)을 **지우는 대상**으로 갈랐다:
 //   · 임시 폴더(mkdtemp 로 만든 것)를 버리는 자리 227곳 · 113개 파일 → try · catch 로 감쌌다(던지면 그 시험이 실패했다 — 지우기는 시험하려던 것이 아니다).
-//   · 나머지 277곳은 **그대로 맨 채 둔다** — 설정 파일을 폴더로 바꿔 놓았다가 되돌리기 · 다음 시험을 위한 초기화 · '없을 때' 를 시험하려고 지우는 자리다.
+//     그 뒤 4곳을 더 감쌌다(그날 main 에 들어온 focusMonBench3121 1곳 · 반증이 짚은 isMainModule 도우미 1곳 · ossecDbg2R 2곳) — 모두 231곳 · 115개 파일.
+//   · 나머지 274곳은 **그대로 맨 채 둔다** — 설정 파일을 폴더로 바꿔 놓았다가 되돌리기 · 다음 시험을 위한 초기화 · '없을 때' 를 시험하려고 지우는 자리다.
 //     지운 결과에 뒤 코드가 기대므로, 못 지웠으면 그 자리에서 실패해야 한다(감싸면 뒤 시험이 엉뚱한 이유로 깨진다).
-//   위치(finally 인가 · 시험의 끝인가)로 가르지 않는다 — finally 198곳 가운데 75곳이 되돌리기였다(2026-12-22 전수).
+//   위치(finally 인가 · 시험의 끝인가)로 가르지 않는다 — 맨 finally 199곳 가운데 60곳이 되돌리기 · 초기화였다(2026-12-22 전수 · 처음 적은 '198곳 가운데 75곳' 은 틀렸다 — 반증이 다시 세어 정정).
 // 판정: 대상이 **이름 하나**이고, 그 이름이 보이는 범위의 가장 가까운 묶기(선언 · 대입)가 mkdtempSync(…) 이거나 '임시 폴더를 만들어 돌려주는 그 파일의 함수'(몸통에
 //   mkdtempSync 가 있거나 그런 함수를 부르는 함수)의 호출이면 임시 폴더다. 지운 뒤 같은 함수 안에서 그 이름을 **또 쓰면**(다시 만들기 · 없음을 확인) 시나리오로 보고 넘긴다.
+//   '같은 함수' 는 몸통이 식 하나인 화살표면 그 식까지이고(한 줄짜리 훅 `afterEach(() => fs.rmSync(dir, …))` 은 뒤 시험이 dir 을 써도 정리다), 그 이름을 묶은 블록을 넘지 않는다(형제 블록의 같은 이름은 다른 변수).
+//   나중에 불리는 화살표 안의 지우기는 바깥 try 가 감싼 것이 아니다(`try { process.once('exit', () => fs.rmSync(d, …)); } catch {}` — 등록만 감싼다). 셋 다 2026-12-22 반증이 찾은 사각이다.
 //   그 밖의 시나리오(지운 결과를 이름 없이 시험하는 자리)는 그 줄에 `// 시나리오: …` 주석을 단다.
 // 이 판정이 보지 않는 것(감싸는 것이 맞지만 강제하지 못한다 — 이번에 손으로 감싼 14곳): 대상이 이름 하나가 아닌 것(e.base · path.join(dir, 'x') · 템플릿) ·
 //   for-of 로 도는 목록(for (const p of [dir, side]) …) · 조건식으로 만든 것(c ? mkdtempSync(…) : null) · 다른 파일에서 가져온 만드는 함수 · rmSync 별칭 · fs.promises.rm ·
-//   옵션을 변수로 준 호출 · 구조 분해는 `const { a, b } = 만드는함수()` 꼴만.
+//   옵션을 변수로 준 호출 · 구조 분해는 `const { a, b } = 만드는함수()` 꼴만 · 인자로 받은 폴더를 지우는 도우미(`(d) => fs.rmSync(d, …)` — 무엇인지 모른다) · `dir ??= mkdtempSync(…)` · 메서드 · 함수식으로 쓴 만드는 함수.
+// 넓게 보는 것(잘못 잡을 수 있다 — 지금 잘못 감싼 자리는 0): '만드는 함수' 는 몸통에 mkdtempSync 가 있기만 하면 그렇게 본다(폴더를 돌려주지 않는 함수 포함). 잘못 잡혀도 감싸거나 `// 시나리오:` 를 달면 된다.
+// 글자 읽기의 한계(전 파일에서 어긋난 곳 0 — '⑥ codeOnly' 가 괄호 짝으로 지킨다): 나눗셈과 정규식을 앞 글자로 가르므로 `n++ / 2, s = '/'` · 줄 머리의 정규식 · `if (ok) /…/.test(s)` 뒤를 잘못 읽을 수 있다.
 // 상자 밖(공유 임시 폴더 · /dev/shm)에 만드는 임시 폴더는 지우기가 실패하면 남는다(전과 같다 — 전에는 시험도 실패했다). 상자 안(os.tmpdir())은 _isolateConfig 가 종료 때 통째로 지운다.
 const CTL = new Set(['if', 'for', 'while', 'switch', 'with', 'catch']);
-const MK = /^(?:await\s+)?(?:fs\.)?(?:promises\.)?mkdtemp(?:Sync)?\(/;
+const MK = /^(?:await\s+)?(?:(?:[\w$]+\.)*realpathSync(?:\.native)?\(\s*)?(?:await\s+)?(?:[\w$]+\.)*mkdtemp(?:Sync)?\(/;   // fs.realpathSync(fs.mkdtempSync(…)) · await fsp.mkdtemp(…) 도
 const ID = /^[\w$]+$/;
 const matchEnd = (s, i, open, close) => { let d = 0; for (let j = i; j < s.length; j++) { if (s[j] === open) d++; else if (s[j] === close && --d === 0) return j; } return s.length; };
 
@@ -388,6 +393,10 @@ export function rmSites(src) {
   const root = { t: '{', kind: 'root', vars: new Map(), at: -1, end: s.length };
   const st = [root]; const out = []; let lastParen = null; let lastParenEnd = -1;
   const braces = () => st.filter((f) => f.t === '{');
+  // 몸통이 식 하나인 화살표(=> 뒤가 { 가 아니다) — 그 식이 끝나는 자리(같은 깊이의 , · ; · 바깥 괄호가 닫히는 자리 · 문장이 끝나는 개행)까지가 그 함수다
+  const arrows = []; let sq = 0;   // sq = 대괄호 깊이(배열 안의 쉼표는 식의 끝이 아니다)
+  const closeArrows = (i, c) => { while (arrows.length && arrows[arrows.length - 1].depth === st.length && (c === ']' ? sq < arrows[arrows.length - 1].sq : sq <= arrows[arrows.length - 1].sq)) arrows.pop().end = i; };
+  const stmtEndsAt = (i) => { const a = arrows[arrows.length - 1]; return /\S/.test(s.slice(a.at + 2, i)) && !/^\s*[.?:&|+\-*/%<>=,)\]}([]/.test(s.slice(i + 1, i + 200)) && !/(?:=>|[,(\[{?:&|+\-*/%<>=!])\s*$/.test(s.slice(Math.max(0, i - 80), i)); };
   for (let i = 0; i < s.length; i++) {
     const b = binds.get(i);
     if (b) { const fr = braces(); for (const n of b.names) { const own = b.decl ? fr[fr.length - 1] : ([...fr].reverse().find((f) => f.vars.has(n)) || root); own.vars.set(n, b.kind); } }
@@ -396,19 +405,24 @@ export function rmSites(src) {
       const j = matchEnd(s, i + 6, '(', ')'); const call = s.slice(i, j + 1);
       if (/recursive/.test(call)) {
         let d = 0; let k = i + 7; for (; k < j; k++) { const ch = s[k]; if ('([{'.includes(ch)) d++; else if (')]}'.includes(ch)) d--; else if (ch === ',' && d === 0) break; }
-        const target = s.slice(i + 7, k).trim(); const fr = braces(); let fn = null; const trys = [];
+        const target = s.slice(i + 7, k).trim(); const fr = braces(); let fn = null; let trys = [];
         for (let q = fr.length - 1; q >= 1 && !fn; q--) { if (fr[q].kind === 'try') trys.push(fr[q]); if (fr[q].kind === 'fn') fn = fr[q]; }
-        let kind = 'expr';
+        const af = arrows.length ? arrows[arrows.length - 1] : null;
+        if (af && af.at > (fn ? fn.at : -1)) { fn = af; trys = trys.filter((t) => t.at > af.at); }   // 식 하나짜리 화살표 안 — 바깥 try 는 그 함수의 것이 아니다(나중에 불린다)
+        let kind = 'expr'; let own = null;
         if (ID.test(target)) {
-          const own = [...fr].reverse().find((f) => f.vars.has(target)); kind = own ? own.vars.get(target) : 'unknown';
+          own = [...fr].reverse().find((f) => f.vars.has(target)); kind = own ? own.vars.get(target) : 'unknown';
           // 몸통이 식 하나인 화살표 함수의 인자 — (d) => fs.rmSync(d, …)
           let a = i; while (a > 0 && /[\w$.]/.test(s[a - 1])) a--;
           const ar = /(?:\(([^()]*)\)|([\w$]+))\s*=>\s*$/.exec(s.slice(Math.max(0, a - 200), a));
           if (ar && (ar[1] ?? ar[2]).split(',').map((x) => x.split('=')[0].trim()).includes(target)) kind = 'param';
         }
-        out.push({ at: i, end: j, line: s.slice(0, i).split('\n').length, target, kind, trys, fn });
+        out.push({ at: i, end: j, line: s.slice(0, i).split('\n').length, target, kind, trys, fn, own });
       }
     }
+    if (c === '[') sq += 1; else if (c === ']') sq -= 1;
+    if (arrows.length && (c === ',' || c === ';' || c === ')' || c === '}' || c === ']' || (c === '\n' && arrows[arrows.length - 1].depth === st.length && sq <= arrows[arrows.length - 1].sq && stmtEndsAt(i)))) closeArrows(i, c);
+    if (c === '=' && s[i + 1] === '>' && !/^\s*\{/.test(s.slice(i + 2, i + 200))) arrows.push({ kind: 'fn', at: i, end: s.length, depth: st.length, sq });
     if (c === '(') { const mm = /([\w$.]+)\s*$/.exec(s.slice(Math.max(0, i - 60), i)); st.push({ t: '(', name: mm ? mm[1] : '', at: i }); }
     else if (c === ')') { if (st.length > 1 && st[st.length - 1].t === '(') { lastParen = st.pop(); lastParenEnd = i; } }
     else if (c === '{') {
@@ -425,7 +439,8 @@ export function rmSites(src) {
   }
   const balanced = st.length === 1;
   return out.map((o) => {
-    const stop = o.fn ? o.fn.end : s.length;
+    // '또 쓴다' 는 그 함수(식 하나짜리 화살표면 그 식) 안에서만, 그리고 그 이름을 묶은 블록 안에서만 본다 — 형제 블록의 같은 이름은 다른 변수다
+    const stop = Math.min(o.fn ? o.fn.end : s.length, o.own ? o.own.end : s.length);
     const again = ID.test(o.target) && new RegExp(`(?<![\\w$.])${o.target.replace(/\$/g, '\\$')}(?![\\w$])`).test(s.slice(o.end + 1, stop));
     return { line: o.line, target: o.target, kind: o.kind, wrapped: o.trys.some((t) => t.ok), again, marked: /\/[/*].*시나리오/.test(raw[o.line - 1] || ''), balanced };
   });
@@ -468,6 +483,17 @@ test('⑥ 판정 자체 — 임시 폴더만 잡는다(설정 파일 · 인자 �
   assert.deepEqual(bad(`const dir = path.join(CFG, 'store');\ntest('t', () => {\n  const dir = ${MK};\n  ${RM('dir')};\n});\ntest('u', () => { try { go(); } finally { ${RM('dir')}; } });\n`), [4]);
   assert.deepEqual(bad(`const dir = ${MK};\nconst rm = (dir) => ${RM('dir')};\nconst rm2 = dir => ${RM('dir')};\n`), [], '식 하나짜리 화살표의 인자가 바깥의 같은 이름을 가린다');
   assert.deepEqual(bad(`const dir = ${MK};\ntest('t', () => {\n  for (const dir of others()) { ${RM('dir')}; }\n});\n`), [], 'for-of 변수가 바깥의 같은 이름을 가린다(목록의 원소는 무엇인지 모른다)');
+  // '또 쓴다' 의 범위(2026-12-22 반증) — 식 하나짜리 화살표는 그 식까지 · 형제 블록의 같은 이름은 다른 변수 · 나중에 불리는 화살표는 바깥 try 가 감싸지 않는다
+  assert.deepEqual(bad(`const dir = ${MK};\nafterEach(() => ${RM('dir')});\ntest('t', () => { use(dir); });\n`), [2], '뒤 시험이 그 이름을 써도 한 줄짜리 훅의 지우기는 정리다');
+  assert.deepEqual(bad(`const DIR = ${MK};\nconst rmTmp = () => ${RM('DIR')};\nafter(rmTmp);\ntest('t', () => { use(DIR); });\n`), [2]);
+  assert.deepEqual(bad(`test('t', () => {\n  { const d = ${MK}; go(d); ${RM('d')}; }\n  { const d = ${MK}; go(d); try { ${RM('d')}; } catch { /* */ } }\n});\n`), [2], '형제 블록의 같은 이름');
+  assert.deepEqual(bad(`const d = ${MK};\ntry { process.once('exit', () => ${RM('d')}); } catch { /* */ }\ntest('t', () => { use(d); });\n`), [2], '종료 때 불리는 화살표 — 바깥 try 는 등록만 감싼다');
+  assert.deepEqual(bad(`const DIR = ${MK};\nconst reset = () => (${RM('DIR')}, fs.mkdirSync(DIR));\nconst wipe = () => [${RM('DIR')}, fs.mkdirSync(DIR)];\n`), [], '식 안에서 다시 만든다 — 시나리오');
+  assert.deepEqual(bad(`const DIR = ${MK};\n${RM('DIR')};\nfs.mkdirSync(DIR);\n`), [], '함수 밖 문장 — 파일 끝까지 본다');
+  assert.deepEqual(bad(`const dir = ${MK}\nconst rm = () => ${RM('dir')}\nafter(rm)\ntest('t', () => { use(dir) })\n`), [2], '세미콜론 없는 꼴 — 문장이 끝나는 개행까지');
+  assert.deepEqual(bad(`const dir = ${MK};\nconst rm = () =>\n  ok()\n    .then(() => ${RM('dir')});\ntest('t', () => { use(dir); });\n`), [4], '여러 줄 식');
+  assert.deepEqual(bad(`const dir = ${MK};\nconst rm = () => ok()\n  && ${RM('dir')};\nconst rm2 = () => ok() &&\n  ${RM('dir')};\ntest('t', () => { use(dir); });\n`), [3, 5], '여러 줄 식 — 다음 줄 머리 · 앞줄 끝의 연산자로 이어진다');
+  assert.deepEqual(bad(`const d = fs.realpathSync(${MK});\nconst e = await fsp.mkdtemp(p);\ntest('t', () => { ${RM('d')}; });\ntest('u', () => { ${RM('e')}; });\n`), [3, 4], 'realpathSync 로 감싼 것 · fsp.mkdtemp 도 임시 폴더다');
   // 바깥 try 는 그 함수의 것이 아니다 · catch 없는 try 는 감싼 것이 아니다
   assert.deepEqual(bad(`const dir = ${MK};\ntry {\n  test('t', () => { ${RM('dir')}; });\n} catch { /* */ }\n`), [3]);
   assert.deepEqual(bad(`test('t', () => {\n  const dir = ${MK};\n  try { ${RM('dir')}; } finally { x(); }\n});\n`), [3]);
@@ -500,12 +526,37 @@ export function lateAwaitHooks(src) {
   return { await: la + 1, early, hooks, testsAfter };
 }
 
+/** ③ 판정(열린 서버) — 마지막 늦은 최상위 await 보다 **앞 문장**에서 연 파일 수명 서버 가운데 unref() 하지 않은 문장의 줄(1부터).
+ *  파일 수명 서버 = 0열에서 시작하는 문장의 `.listen(`(루트 before 훅 포함). 도우미 함수 정의 · 시험 등록 · after 훅은 뺀다(그 안의 서버는 부른 시험이 닫는다).
+ *  여는 문장이 곧 마지막 늦은 await 이면(`const srv = await new Promise(… listen …)`) 앞이 아니다 — 그 뒤에는 던질 await 가 없다. */
+export function openBeforeLateAwait(src) {
+  const la = lastTopAwaitAfterFirstTest(src); if (la < 0) return [];
+  const lines = codeOnly(src).split('\n'); const out = [];
+  const SKIP = /^(?:export\s+)?(?:async\s+)?function\b|^(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*=\s*(?:async\s*)?(?:\([^()]*\)|[\w$]+)\s*=>|^(?:await\s+)?(?:test|it|describe|suite)(?:\.(?:skip|only|todo))?\(|^(?:test\.)?(?:after|afterEach|beforeEach)\(|^class\b/;
+  for (let i = 0; i < la; i++) {
+    if (!/^[\w$]/.test(lines[i])) continue;   // 0열에서 시작하는 문장만
+    let d = 0; let e = i;
+    for (; e < lines.length; e++) { for (const ch of lines[e]) { if ('([{'.includes(ch)) d++; else if (')]}'.includes(ch)) d--; } if (d <= 0 && !/^[ \t]+\S/.test(lines[e + 1] || '')) break; }   // 들여 쓴 다음 줄은 같은 문장이 이어지는 것이다
+    const text = lines.slice(i, e + 1).join('\n');
+    if (e < la && !SKIP.test(lines[i]) && /\.listen\(/.test(text) && !/\.unref\(\)/.test(text) && !/^[\w$.]+\.unref\(\)/.test(lines[e + 1] || '')) out.push(i + 1);
+    i = e;
+  }
+  return out;
+}
+
 // 2026-12-22 작은 재현(node 22.23.5): 루트 after 훅은 '등록된 시험이 처음 모두 끝났을 때' **한 번** 돈다.
 //   · 훅이 늦은 최상위 await 앞이면 — await 동안 앞 시험이 끝나 훅이 먼저 돈다(뒤 시험은 지워진 폴더 · 닫힌 서버를 만난다). 두 await 사이에 둬도 같다(마지막 await 뒤여야 한다).
 //   · 훅을 마지막 await 뒤로 옮겼는데 **그 뒤에 시험이 없으면** — 훅이 돌지 않는다(서버를 닫는 훅이면 프로세스가 끝나지 않는다).
 //   · 앞 시험이 await 보다 오래 돌면 드러나지 않는다 — 그래서 폴더 정리 훅 30개 파일(0열 await 28 + 0열이 아닌 await 2)이 그 꼴인 채로 통과하고 있었다(타이밍에 달린 흔들림).
-//     폴더를 지우지 않는 훅(서버 닫기 · 시계 되돌리기) 6곳도 같은 꼴이었다 — 훅 35개(33개 파일)를 옮기고, 1개 파일(audit2629d)은 await 를 첫 시험 앞으로 올렸다.
+//     폴더를 지우지 않는 훅(서버 닫기 · 시계 되돌리기) 6곳도 같은 꼴이었다 — 12개 파일은 await 를 첫 시험 앞으로 올리고, 훅 24개(23개 파일)는 마지막 늦은 await 뒤로 옮겼다.
+//   이 판정의 한계(전 파일에서 어긋난 곳 0): 훅 · 시험 등록은 0열 줄만 본다(`if (…) { after(…) }` · for 안에서 등록 · 별칭은 못 본다) · 세미콜론 없는 꼴 · `c ? () => 1 : await g()` 의 await 는 놓칠 수 있다.
 //   그래서 전 파일에 고정한다: 늦은 최상위 await 가 있는 파일의 루트 after 훅은 **모두** 마지막 늦은 await 뒤에 등록하고, 그 뒤에 시험이 하나 이상 있다.
+// 2026-12-22 반증(같은 날): 훅을 await 뒤로 옮기기만 하면 **다른 실패 꼴**이 생긴다 — 최상위 await 가 던지면 node:test 가 그 거부를 루트 진단으로만 남기고 프로세스를 끝내지 않는데,
+//   닫는 훅은 아직 등록 전이라 앞에서 연 서버가 이벤트 루프를 붙잡는다: 파일이 시한(120초)까지 멈추고 원인 오류 문구가 `test timed out` 에 묻힌다(13개 파일 실측 — 기준판은 0~11초 + 오류 문구).
+//   고치는 순서: ① 늦은 await 를 **첫 시험 앞으로 올린다**(import 는 대개 그대로 올라간다 — 11개 파일. 그러면 늦은 await 가 없어 훅을 자원 만든 자리 바로 뒤에 둘 수 있고 두 실패 꼴이 모두 사라진다)
+//   ② 올릴 수 없으면(앞 시험이 그 준비 전 상태에 기댄다) 훅은 마지막 늦은 await 뒤에 두고, 그 앞에서 연 서버는 여는 자리에서 `unref()` 한다(2개 파일) ③ 여는 것과 기다리는 것은 한 문장으로(rackR32fix1208).
+//   전 파일 확인(변이): 늦은 await 가 남은 40개 파일의 마지막 늦은 await 앞에 `await Promise.reject(…)` 를 넣어 전부 '오류 문구와 함께 실패' 하는지 본다(멈춘 파일 0 · 느린 2개 파일은 긴 시한으로).
+//   아래 '열린 서버' 검사가 보는 것은 0열 문장(루트 before 훅 포함)에서 연 서버뿐이다 — 도우미가 열고 루트 훅이 닫는 꼴(closers · 4개 파일이 이 꼴이었다)은 못 본다(위 변이로만 확인).
 test('③ 전 파일 — 늦은 최상위 await 가 있으면 루트 after 훅은 마지막 await 뒤에 등록하고, 그 뒤에 시험이 있다', () => {
   const early = []; const dead = [];
   for (const f of fs.readdirSync(HERE).filter((x) => x.endsWith('.test.js'))) {
@@ -514,8 +565,37 @@ test('③ 전 파일 — 늦은 최상위 await 가 있으면 루트 after 훅�
     if (r.early.length) early.push(`${f}(훅 ${r.early.join(',')}행 < await ${r.await}행)`);
     if (!r.testsAfter) dead.push(`${f}(await ${r.await}행)`);
   }
-  assert.deepEqual(early, [], `루트 after 훅이 늦은 최상위 await 보다 앞이다(앞 시험이 끝나면 훅이 먼저 돈다 — 마지막 늦은 await 바로 뒤로 옮길 것): ${early.join(', ')}`);
+  assert.deepEqual(early, [], `루트 after 훅이 늦은 최상위 await 보다 앞이다(앞 시험이 끝나면 훅이 먼저 돈다) — 늦은 await 를 첫 시험 앞으로 올릴 것(권장). 올릴 수 없으면 훅을 마지막 늦은 await 바로 뒤로 옮기고 그 앞에서 연 서버는 unref(): ${early.join(', ')}`);
   assert.deepEqual(dead, [], `마지막 늦은 최상위 await 뒤에 시험이 없다(그 뒤에 등록한 훅은 돌지 않고, 앞에 두면 먼저 돈다 — await 를 시험 앞으로 올릴 것): ${dead.join(', ')}`);
+});
+
+test('③ 전 파일 — 늦은 최상위 await 앞에서 연 서버는 unref 한다(그 await 가 던지면 닫는 훅이 등록 전이라 파일이 시한까지 멈춘다)', () => {
+  const open = [];
+  for (const f of fs.readdirSync(HERE).filter((x) => x.endsWith('.test.js'))) {
+    const o = openBeforeLateAwait(fs.readFileSync(path.join(HERE, f), 'utf8'));
+    if (o.length) open.push(`${f}(${o.join(',')}행)`);
+  }
+  assert.deepEqual(open, [], `늦은 최상위 await 앞에서 연 서버를 unref 하지 않았다 — 늦은 await 를 첫 시험 앞으로 올리거나(권장 · 닫는 훅은 여는 자리 바로 뒤에), 여는 문장 다음 줄에 srv.unref(): ${open.join(', ')}`);
+});
+
+test('③ 열린 서버 판정 자체 — 0열 문장 · 루트 before 훅에서 연 서버를 잡고, 도우미 · 시험 몸통 · unref 한 것 · 여는 문장이 곧 마지막 await 인 것은 넘긴다', () => {
+  const T1 = "test('a', () => {});\n"; const AW = "const m = await import('x');\n"; const HK = "after(() => srv.close());\n";
+  const L1 = "const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });\n";
+  assert.deepEqual(openBeforeLateAwait(`${L1}${T1}${AW}${HK}${T1}`), [1], '첫 시험 앞에서 열고 늦은 await 뒤에 훅');
+  assert.deepEqual(openBeforeLateAwait(`const srv = app.listen(0, '127.0.0.1');\n${T1}${AW}${T1}`), [1], 'await 없이 연 것');
+  assert.deepEqual(openBeforeLateAwait(`const srv = await new Promise((r) => {\n  const s = app.listen(0, () => r(s));\n});\n${T1}${AW}${T1}`), [1], '여러 줄 문장');
+  assert.deepEqual(openBeforeLateAwait(`let srv;\nbefore(async () => {\n  srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });\n});\n${T1}${AW}${HK}${T1}`), [2], '루트 before 훅');
+  assert.deepEqual(openBeforeLateAwait(`${T1}${L1}${AW}${HK}${T1}`), [2], '늦게 열었어도 그 뒤에 await 가 또 있다');
+  assert.deepEqual(openBeforeLateAwait(`const srv = http.createServer(app)\n  .listen(0, '127.0.0.1');\n${T1}${AW}${T1}`), [1], '들여 쓴 다음 줄로 이어지는 문장');
+  // 넘긴다
+  assert.deepEqual(openBeforeLateAwait(`${L1}srv.unref();   // 설명\n${T1}${AW}${HK}${T1}`), [], '다음 줄에서 unref');
+  assert.deepEqual(openBeforeLateAwait(`const srv = app.listen(0).unref();\n${T1}${AW}${T1}`), [], '같은 문장에서 unref');
+  assert.deepEqual(openBeforeLateAwait(`${AW}${L1}${HK}${T1}${T1}`), [], '늦은 await 가 없다(첫 시험 앞으로 올린 꼴)');
+  assert.deepEqual(openBeforeLateAwait(`${T1}${AW}${L1}${HK}${T1}`), [], '여는 문장이 곧 마지막 늦은 await');
+  assert.deepEqual(openBeforeLateAwait(`${T1}${AW}const srv =\n  await new Promise((r) => { const s = app.listen(0, () => r(s)); });\n${HK}${T1}`), [], '여는 문장이 곧 마지막 늦은 await — await 가 둘째 줄');
+  assert.deepEqual(openBeforeLateAwait(`const mk = async () => { const s = http.createServer(); await new Promise((r) => s.listen(0, r)); return s; };\nasync function mk2() {\n  const s = app.listen(0);\n  return s;\n}\n${T1}${AW}${T1}`), [], '도우미 정의');
+  assert.deepEqual(openBeforeLateAwait(`test('a', async () => {\n  const s = app.listen(0);\n  s.close();\n});\n${AW}${T1}`), [], '시험 몸통');
+  assert.deepEqual(openBeforeLateAwait(`// app.listen(0);\nconst s = 'x.listen(';\n${T1}${AW}${T1}`), [], '주석 · 문자열');
 });
 
 test('③ 전 파일 판정 자체 — 앞선 훅 · 두 await 사이의 훅 · 뒤에 시험이 없는 꼴을 잡는다', () => {

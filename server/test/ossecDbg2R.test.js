@@ -103,7 +103,7 @@ test('H1 실행 줄 — 출력 폴더 이름에 무엇이든 미리 있으면 11
         assert.equal(fs.readFileSync(o.out, 'utf8'), 'out\n'); assert.equal(fs.readFileSync(o.err, 'utf8'), 'err\n');
         assert.equal(fs.statSync(o.out).mode & 0o777, 0o600, '출력 파일 0600');
         assert.equal(fs.statSync(o.err).mode & 0o777, 0o600);
-      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
     }
     for (const [kind, plant] of Object.entries(PLANTS)) {
       if (!isRoot && (kind === 'emptyDir' || kind === 'dirWithContent')) continue;   // 남의 소유 폴더를 만들 수 없다
@@ -144,7 +144,7 @@ test('F-A 실행 줄(made) — 폴더가 없음 · 파일 · 링크 · FIFO · �
         assert.equal(lstatKind(o.out), 'file', '남이 넣은 FIFO 는 지우고 일반 파일로');
         assert.equal(fs.readFileSync(o.out, 'utf8'), 'out\n'); assert.equal(fs.readFileSync(o.err, 'utf8'), 'err\n');
         assert.equal(fs.statSync(o.out).mode & 0o777, 0o600); assert.equal(fs.statSync(o.err).mode & 0o777, 0o600);
-      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
     }
     const cases = {
       none: () => {},

@@ -48,6 +48,7 @@ const H = 3_600_000; const DAY = 24 * H;
 const NOW = Math.floor(Date.now() / H) * H - 30 * 60_000;
 
 const closers = [];
+after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 const quiet = async (fn) => {
   const w = console.warn; const l = console.log; const e = console.error;
@@ -87,6 +88,13 @@ const seriesCells = (out, withHum = false) => {
   }
   return m;
 };
+
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const TH = await import('../src/pdu/thresholds.js');
+const idb = await import('../src/isidu/db.js');
+const N = await import('../src/isidu/notify.js');
+const { parseDuOutput } = await import('../src/isidu/parse.js');
+const R = await import('../src/isidu/report.js');
 
 test('D4-01 조각 판본의 결과가 예전 한 문장과 같다(데이지체인 합산·부분 합 제외·partialSamples·센서별 온습도 · 장비 지정/전체 · 여러 버킷 폭)', async () => {
   pdb._resetForTest();
@@ -189,7 +197,6 @@ test('D4-01 dbStats — 집계 함수는 한 문장에 하나씩(COUNT·MIN·MAX
 
 /* ═══════════════════════════ D4-02 PDU 임계치 배포 ═══════════════════════════ */
 
-const TH = await import('../src/pdu/thresholds.js');
 
 test('D4-02 applyCentralThresholds — 알려진 키·유한수·불리언만, 객체가 아니면 직전 값 유지 · 실효 = 중앙 > 파일 > 기본', () => {
   TH._resetForTest();
@@ -301,9 +308,6 @@ test('D4-02 중앙은 엣지 스냅샷을 평가하지 않는다(이중 발송 �
 
 /* ═══════════════════════════ D4-03 isidu 메일 '변화 없으면 생략' ═══════════════════════════ */
 
-const idb = await import('../src/isidu/db.js');
-const N = await import('../src/isidu/notify.js');
-const { parseDuOutput } = await import('../src/isidu/parse.js');
 
 function fakeSmtp() {
   const st = { mails: 0, reject: false };
@@ -364,8 +368,6 @@ test('D4-03 조사마다 du -h 한 칸씩 자라는 폴더 — 마지막으로 �
 
 /* ═══════════════════════════ D4-04 isidu 추이 ═══════════════════════════ */
 
-const R = await import('../src/isidu/report.js');
-after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* */ } });
 
 test('D4-04 추이 365일 — 스캔이 5,000 을 넘어도 최신 점이 들어가고, 기간 전체에 고르게 솎은 사실을 밝힌다', async () => {
   const N1 = 5600;

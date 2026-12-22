@@ -189,8 +189,8 @@ rackApp.use((req, _res, next) => { req.user = ADMIN; next(); });
 const api = express.Router();
 RT.registerRack(api);
 rackApp.use('/api', api);
-const rackSrv = rackApp.listen(0, '127.0.0.1');
-await new Promise((r) => { rackSrv.once('listening', r); });
+// 여는 것과 기다리는 것을 한 문장으로 — 닫는 훅을 등록하기 전에 '열린 채 다음 await 를 기다리는' 틈을 두지 않는다(tmpCleanup3188 ③).
+const rackSrv = await new Promise((r) => { const s = rackApp.listen(0, '127.0.0.1', () => r(s)); });
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 rackSrv.keepAliveTimeout = 5000;
 after(async () => { rackSrv.closeAllConnections?.(); await new Promise((r) => { rackSrv.close(r); }); });

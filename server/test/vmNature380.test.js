@@ -80,6 +80,7 @@ app.use('/api', api);
 app.use((err, _req, res, _next) => res.status(Number(err?.status) || 500).json({ ok: false, error: 'internal error' }));
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const PORT = srv.address().port;
+test.after(() => { srv.close(); });
 
 function send(user, method, url, body) {
   return new Promise((resolve, reject) => {
@@ -97,6 +98,9 @@ const FILE = path.join(DIR, NM.NATURE_FILE_NAME);
 function reset() { try { fs.rmSync(FILE, { recursive: true, force: true }); } catch { /* 없음 */ } NM._resetNaturesForTest(); store.snapshot = SNAP(); }
 const revOf = (k) => { const e = NM.natureLookup().map.get(k); return e ? NM.natureRev(e) : null; };
 const URL = '/api/tools/guest-os/nature';
+
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const { scopedOsProbe } = await import('../src/routes/admin/opsSettings.js');
 
 test('N1 판정 한 벌 — 자동 판정(제품 정보) · 수동 지정이 앞섬(양방향) · 모르는 성격은 없는 것 · 고유 ID 규칙', () => {
   assert.deepEqual([decideNature(null, null).appliance, decideNature(PROD, null).appliance], [false, true]);
@@ -371,8 +375,6 @@ test('N2c 판 — 손으로 고친 파일의 미래 시각 하나가 다른 지�
 });
 
 /* ───────────── 5축 점검 · 반증 E 반영(v3.80 구현 2회차) ───────────── */
-const { scopedOsProbe } = await import('../src/routes/admin/opsSettings.js');
-test.after(() => { srv.close(); });
 const R9 = (v) => D('Rocky Linux', `9.${v}`, `Rocky Linux 9.${v} (Blue Onyx)`);
 
 test('F1(5축 H1 · 반증 A1) VM 목록의 성격 필터 — 일반 VM 만 · 어플라이언스 · 시스템 VM 만 이 실제로 거른다 · 칩 수 = Summary', () => {

@@ -43,6 +43,7 @@ fs.readFileSync = (f, ...a) => {
 };
 let srv = null;
 const rmTmp = () => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ } };
+after(() => { fs.readFileSync = realRead; RD._setJsonFileLoadClockForTest(); try { srv?.close(); } catch { /* */ } rmTmp(); process.once('exit', rmTmp); });
 const quiet = async (fn) => { const w = console.warn; const e = console.error; const l = console.log; console.warn = () => {}; console.error = () => {}; console.log = () => {}; try { return await fn(); } finally { console.warn = w; console.error = e; console.log = l; } };
 
 // 등록부는 모듈을 올리기 전에 둔다. 표시 순서의 **앞**이 이 포탈이 수집하지 않는 대상이다(엣지 위임 vCenter · 비활성 NSX 매니저).
@@ -79,6 +80,9 @@ const base = async () => {
   return `http://127.0.0.1:${srv.address().port}`;
 };
 const get = async (p) => { const r = await fetch(`${await base()}/api/admin${p}`); return { status: r.status, body: await r.json().catch(() => null) }; };
+
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const alerts = await import('../src/alerts.js');
 
 /* ── R1 ─────────────────────────────────────────────────────────────────── */
 test('R1 설정 › vCenter 목록(실제 라우트)은 못 읽는 창에서 탐침을 받아 가지 않는다 — 직접 수집 vCenter 가 그 지문의 탐침을 받는다 · 못 읽음 표지를 떨구지 않는다', () => quiet(async () => {
@@ -217,8 +221,6 @@ test('R3 거부를 분류하지 못하는 수집기(결과 없음)의 산수 —
 }));
 
 /* ── R4 ─────────────────────────────────────────────────────────────────── */
-const alerts = await import('../src/alerts.js');
-after(() => { fs.readFileSync = realRead; RD._setJsonFileLoadClockForTest(); try { srv?.close(); } catch { /* */ } rmTmp(); process.once('exit', rmTmp); });
 const hostOf = (vc) => ({ id: `${vc}-h1`, name: 'esx1', vcenterId: vc, cluster: 'cl1', connectionState: 'CONNECTED', cpuCores: 10, cpuTotalMhz: 20000, memTotalMB: 102400 });
 const vmsOf = (vc, n = 10) => Array.from({ length: n }, (_, i) => ({ id: `${vc}-vm${i}`, vcenterId: vc, cluster: 'cl1', powerState: 'POWERED_ON', cpuCount: 8, memMB: 20480 }));
 const A_CFG = { cooldownMin: 60, channels: {}, rules: { ramOvercommitPct: { enabled: true, threshold: 120 }, vcpuPerCore: { enabled: true, threshold: 5 } } };

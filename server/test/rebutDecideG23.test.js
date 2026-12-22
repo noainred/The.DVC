@@ -21,6 +21,10 @@ process.env.DATA_DIR = TMP;
 process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
 const closers = [];
+after(async () => {
+  for (const c of closers) { try { await c(); } catch { /* */ } }
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ }
+});
 const writeJson = (name, obj) => fs.writeFileSync(path.join(TMP, name), JSON.stringify(obj, null, 2));
 const express = (await import('express')).default;
 const FULL = { username: 'root', role: 'admin', scope: null };
@@ -61,6 +65,9 @@ async function fakeSmtp() {
   closers.push(() => new Promise((r) => srv.close(() => r())));
   return { st, port };
 }
+
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const J3 = await import('../src/util/jsonFileLoad.js');
 
 /* ── R1 73 ③: 발송 이력의 수신자 주소도 가린다 ─────────────────────── */
 test('R1 73 ③: GET /admin/mail — 쓰기 범위만 제한된 관리자에게 발송 이력(status.history)의 수신자 주소도 싣지 않는다 · 전체 범위는 원문', async () => {
@@ -152,11 +159,6 @@ test('R3 74 ②: 작업 목록 직렬화는 예전과 같은 바이트이고, �
 });
 
 /* ── 후속 ③ 공용 로더: 손상 상태 캐시 — 보존본을 되돌리면 30초 안에 재시작 없이 풀린다(모듈마다 회복 경로 하나) ─────── */
-const J3 = await import('../src/util/jsonFileLoad.js');
-after(async () => {
-  for (const c of closers) { try { await c(); } catch { /* */ } }
-  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ }
-});
 let clock3 = Math.floor(Date.now() / 3_600_000) * 3_600_000;
 const tick3 = () => { clock3 += J3.READ_RETRY_MS + 1_000; };
 const F3 = (n) => path.join(TMP, n);
