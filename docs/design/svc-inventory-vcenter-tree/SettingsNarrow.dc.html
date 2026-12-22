@@ -37,7 +37,7 @@ input{font-family:inherit}
 .sw i{display:block;width:20px;height:20px;border-radius:999px;background:#e6edf6}
 </style>
 </helmet>
-<div style="min-height: 1978px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif; -webkit-font-smoothing: antialiased; font-size: 14px; padding: 16px 16px 32px">
+<div style="min-height: 1960px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif; -webkit-font-smoothing: antialiased; font-size: 14px; padding: 16px 16px 32px">
 <div style="display: flex; flex-direction: column; gap: 12px">
 
 <div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리 › 설정</div>
@@ -85,30 +85,26 @@ input{font-family:inherit}
 <div class="li"><span style="flex: 1 1 150px; min-width: 0">bm-us-bk-02 <span class="s">PowerEdge R750xd</span></span><button type="button" class="b2" style="padding: 8px 11px; font-size: 12px">폴더에서 빼기</button></div>
 <div><button type="button" class="b1">물리 서버 넣기…</button></div>
 </div>
-<div class="fr"><div class="lb">VM 4</div><div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-size: 13px; flex: 1 1 120px">바로 아래 VM 4대</span><button type="button" class="b2">VM 골라 옮기기…</button></div></div>
+<div class="fr"><div class="lb">VM 4</div><div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-size: 13px; flex: 1 1 120px">바로 아래 VM 4대</span><button type="button" class="b1">VM 찾아 넣기…</button><button type="button" class="b2">VM 골라 옮기기…</button></div></div>
 <div class="fr"><div class="lb">화면에서 빼기</div><div style="display: flex; gap: 10px; align-items: center"><button type="button" role="switch" aria-checked="false" aria-label="화면에서 빼기" class="sw"><i></i></button><span style="font-size: 13px">꺼짐 — 본 화면에 보입니다</span></div><div class="s" style="line-height: 1.5">켜면 이 폴더와 안의 VM 4대 · 물리 서버 2대가 본 화면 · 합계 · 찾기에 나오지 않습니다.</div></div>
 <div class="fr"><div class="lb">폴더만 없애기</div><div><button type="button" class="b3">폴더만 없애기…</button></div><div class="s" style="line-height: 1.5">안의 것은 한 단계 위(A.Platform)로 올라갑니다.</div></div>
 </div>
 
 <div class="cd" style="display: flex; flex-direction: column; gap: 10px">
-<div style="display: flex; gap: 8px; align-items: center"><h3 style="margin: 0; font-size: 14px">물리 서버 넣기</h3><span class="an">2</span></div>
-<label><span style="position: absolute; left: -9999px">서버 찾기</span><input type="search" class="in" value="bm-us" style="width: 100%"></label>
-<div>
-<label class="li" style="border-bottom: 1px solid #1f2a40"><input type="checkbox" checked> <span style="flex: 1 1 200px; min-width: 0">bm-us-bk-03 <span class="s">R750xd · 폴더 없음</span></span></label>
-<label class="li"><input type="checkbox" checked> <span style="flex: 1 1 200px; min-width: 0">bm-us-db-01 <span class="s">R760 · 지금 B.Business › 02.DB</span></span></label>
-</div>
-<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" class="b1">2대 넣기</button></div>
+<div style="display: flex; gap: 8px; align-items: center"><h3 style="margin: 0; font-size: 14px">물리 서버 넣기 · VM 찾아 넣기</h3><span class="an">2</span></div>
+<div style="font-size: 13px; line-height: 1.5">찾아서 넣는 창이 화면 폭을 다 쓰며 열립니다. iDRAC 주소 · 호스트 이름 · 서비스 IP(VM 은 이름 · 호스트 이름 · IP)로 찾고, 이 폴더가 속한 법인의 장비만 나옵니다.</div>
+<div class="s">창은 ‘화면 7 — 찾아서 넣기’ 의 오른쪽 그림입니다.</div>
 </div>
 
 <div class="anbox" style="padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5">
 <div style="display: flex; gap: 8px"><span class="an">1</span><span>좁은 화면에서는 폴더 구조 아래에 고른 폴더 칸이 이어집니다. 폴더가 많으면 폴더 구조는 그 칸 안에서만 스크롤되고(화면 4 와 같은 방식), 폴더를 고르면 화면이 이 칸으로 내려갑니다. 내용 · 순서는 화면 3 과 같습니다.</span></div>
-<div style="display: flex; gap: 8px"><span class="an">2</span><span>옮기기 · 물리 서버 넣기 · VM 골라 옮기기 · 없애기 확인은 좁은 화면에서 화면 폭을 다 쓰는 창으로 엽니다. 내용은 화면 3 과 같습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span>옮기기 · 물리 서버 넣기 · VM 찾아 넣기 · VM 골라 옮기기 · 없애기 확인은 좁은 화면에서 화면 폭을 다 쓰는 창으로 엽니다. 내용은 화면 3 과 같고, 찾아서 넣는 창은 화면 7 의 오른쪽 그림입니다.</span></div>
 </div>
 
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":1978}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":1960}}'>
 class Component extends DCLogic {
 renderVals() {
 return {};

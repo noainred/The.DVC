@@ -41,7 +41,7 @@ input{font-family:inherit}
 .er{color:#fca5a5;font-size:12px}
 </style>
 </helmet>
-<div style="min-height: 1850px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif; -webkit-font-smoothing: antialiased; font-size: 14px; padding: 24px 24px 40px">
+<div style="min-height: 1873px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif; -webkit-font-smoothing: antialiased; font-size: 14px; padding: 24px 24px 40px">
 <div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
 
 <div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리 › 설정</div>
@@ -106,10 +106,10 @@ input{font-family:inherit}
 <div class="fr"><div class="lb">물리 서버 2</div><div class="ct">
 <div class="li" style="border-bottom: 1px solid #1f2a40"><span style="flex: 1 1 150px; min-width: 0">bm-us-bk-01</span><span class="s" style="flex: 1 1 130px">PowerEdge R750xd</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">폴더에서 빼기</button></div>
 <div class="li"><span style="flex: 1 1 150px; min-width: 0">bm-us-bk-02</span><span class="s" style="flex: 1 1 130px">PowerEdge R750xd</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">폴더에서 빼기</button></div>
-<div><button type="button" class="b1">물리 서버 넣기…</button></div>
+<div style="display: flex; gap: 8px; align-items: center"><button type="button" class="b1">물리 서버 넣기…</button><span class="an">5</span></div>
 </div></div>
 
-<div class="fr"><div class="lb">VM 4</div><div class="ct"><div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-size: 13px">이 폴더 바로 아래 VM 4대</span><button type="button" class="b2">VM 골라 옮기기…</button></div></div></div>
+<div class="fr"><div class="lb">VM 4</div><div class="ct"><div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-size: 13px">이 폴더 바로 아래 VM 4대</span><button type="button" class="b1">VM 찾아 넣기…</button><button type="button" class="b2">VM 골라 옮기기…</button></div></div></div>
 
 <div class="fr"><div class="lb">화면에서 빼기</div><div class="ct"><div style="display: flex; gap: 10px; align-items: center"><button type="button" role="switch" aria-checked="false" aria-label="화면에서 빼기" class="sw"><i></i></button><span style="font-size: 13px">꺼짐 — 본 화면에 보입니다</span></div><div class="s">켜면 이 폴더와 안의 VM 4대 · 물리 서버 2대가 본 화면 · 합계 · 찾기에 나오지 않습니다. 여기서 다시 끌 수 있습니다.</div></div></div>
 
@@ -139,16 +139,9 @@ input{font-family:inherit}
 </div>
 
 <div class="cd" style="display: flex; flex-direction: column; gap: 10px">
-<h3 style="margin: 0; font-size: 14px">물리 서버 넣기</h3>
-<div class="s">‘10.Backup’ 에 넣을 서버를 고릅니다. ‘Bare Metal Server’ 에 보이는 서버입니다.</div>
-<label><span style="position: absolute; left: -9999px">서버 찾기</span><input type="search" class="in" value="bm-us" style="width: 100%"></label>
-<div>
-<label class="li" style="border-bottom: 1px solid #1f2a40"><input type="checkbox" checked> <span style="flex: 1 1 120px; min-width: 0">bm-us-bk-03</span><span class="s" style="flex: 1 1 150px">PowerEdge R750xd · 폴더 없음</span></label>
-<label class="li" style="border-bottom: 1px solid #1f2a40"><input type="checkbox" checked> <span style="flex: 1 1 120px; min-width: 0">bm-us-db-01</span><span class="s" style="flex: 1 1 150px">PowerEdge R760 · 지금 B.Business › 02.DB</span></label>
-<label class="li"><input type="checkbox"> <span style="flex: 1 1 120px; min-width: 0">bm-us-gpu-02</span><span class="s" style="flex: 1 1 150px">PowerEdge XE9680 · 폴더 없음</span></label>
-</div>
-<div class="s">다른 폴더에 든 서버를 고르면 그쪽에서 빠지고 이리로 옵니다(한 서버는 한 폴더). 다른 vCenter 의 서버는 나오지 않습니다.</div>
-<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" class="b1">2대 넣기</button></div>
+<div style="display: flex; gap: 8px; align-items: center"><h3 style="margin: 0; font-size: 14px">물리 서버 넣기 · VM 찾아 넣기</h3><span class="an">5</span></div>
+<div style="font-size: 13px; line-height: 1.5">찾아서 넣는 창이 열립니다. 물리 서버는 iDRAC 주소 · 호스트 이름 · 서비스 IP 로, VM 은 VM 이름 · 호스트 이름 · IP 로 찾아 여러 대를 한 번에 넣습니다.</div>
+<div class="s">이 폴더가 속한 법인의 장비만 나옵니다. 창은 ‘화면 7 — 찾아서 넣기’ 에 크게 그렸습니다.</div>
 </div>
 
 <div class="cd" style="display: flex; flex-direction: column; gap: 10px">
@@ -207,13 +200,14 @@ input{font-family:inherit}
 <div style="display: flex; gap: 8px"><span class="an">2</span><span>뺀 폴더는 설정에서는 흐리게 남습니다. 고르면 ‘화면에서 빼기’ 가 켜져 있고, 끄면 다시 보입니다. ‘뺀 폴더 1’ 을 누르면 뺀 것만 추립니다.</span></div>
 <div style="display: flex; gap: 8px"><span class="an">3</span><span>vCenter 와 다르게 해 둔 폴더에는 표시가 붙습니다 — ‘이름 바꿈’ · ‘옮김’ · ‘뺌’, 포탈에서 만든 폴더는 ‘포탈’.</span></div>
 <div style="display: flex; gap: 8px"><span class="an">4</span><span>뿌리 줄(vCenter)을 고르면 ‘하위 폴더 추가’ 만 나옵니다. 이름 · 위치 · 빼기 · 없애기는 없습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">5</span><span>‘물리 서버 넣기…’ · ‘VM 찾아 넣기…’ 는 찾아서 넣는 창을 엽니다 — iDRAC 주소 · 호스트 이름 · 서비스 IP 등으로 찾고, 이 폴더가 속한 법인의 장비만 나옵니다(화면 7 · 결정 35 ~ 42).</span></div>
 <div style="display: flex; gap: 8px"><span class="an" style="background: transparent; color: #f9a8d4">·</span><span>vCenter 쪽에서 폴더가 바뀌면 — 포탈에서 손대지 않은 곳은 그대로 따라갑니다(새 VM · 새 폴더 · 이름). 포탈에서 손댄 곳(이름 · 자리 · 옮긴 VM)은 포탈 것을 지키고 ‘바꾼 곳’ 에 남습니다(결정 17).</span></div>
 </div>
 
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1850}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1873}}'>
 class Component extends DCLogic {
 renderVals() {
 return {};
