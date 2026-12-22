@@ -65,5 +65,7 @@ export async function unsavedCount(db, opId) {
   const n = db.get('SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND unsaved IS NOT NULL', opId).n;
   return n ? `${HEAD} ${n}대(‘사유’ 칸)` : '';
 }
+/** 회차 메모에서 다른 메모의 글을 뺀다(순수) — 점검 · 검증이 남긴 글은 다음 점검 · 검증이 거둔다(`runner.background`). */
+export const noteWithout = (note, other) => { const drop = new Set(String(other || '').split(' · ')); return String(note || '').split(' · ').filter((x) => x && !drop.has(x)).join(' · '); };
 /** 회차 메모에 지금 대수를 얹는다(순수) — 앞 대수는 빼고 · 같은 글은 한 번. */
 export const noteWithCount = (note, count) => [...new Set([...String(note || '').split(' · ').filter((x) => x && !x.startsWith(HEAD)), count])].filter(Boolean).join(' · ');

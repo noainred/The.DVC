@@ -33,7 +33,7 @@ test('R74M-1 회차를 만든 뒤 주소 · 장비가 바뀌거나 등록이 지
   await pre(op); await pre(op2); const t = await targets(op);
   assert.deepEqual([a, b, c, d].map((k) => [t.get(k).state, t.get(k).reason]), [['excluded', 'endpoint-moved'], ['excluded', 'endpoint-moved'], ['excluded', 'target-gone'], ['pending', '']]);
   for (const h of ['10.61.0.1', '10.61.0.2', '10.61.0.3', '10.61.0.5', '10.61.0.91']) assert.deepEqual(got(h), [], h); assert.equal(got('10.61.0.4').length, 1, '그대로인 서버는 예전처럼');
-  assert.match(t.get(a).detail, /^점검 안 함 — 회차를 만든 뒤 서버의 접속 주소가 바뀌었습니다/); assert.match(t.get(b).detail, /^점검 안 함 — 회차를 만든 뒤 다른 장비로 바뀐 서버입니다/); assert.match(t.get(c).detail, /^점검 안 함 — 지금 대상 목록에 없는 서버입니다/);
+  assert.match(t.get(a).detail, /^점검 안 함 — 회차를 만든 뒤 서버의 접속 주소가 바뀌었습니다/); assert.match(t.get(b).detail, /^점검 안 함 — 회차를 만들 때와 장비 번호\(서비스 태그나 VM 고유 번호\)가 다릅니다/); assert.match(t.get(c).detail, /^점검 안 함 — 지금 대상 목록에 없는 서버입니다/);
   assert.equal((await one(op2, o)).reason, 'endpoint-moved');
   move('A1', '10.61.0.1', await cur(a)); await pre(op, { all: true }); const again = await one(op, a); assert.deepEqual([again.state, again.detail || ''], ['pending', ''], '되돌리면 까닭도 사라진다'); for (const x of [op, op2]) await R.closeOp(x, { cancel: true });
 });
@@ -42,7 +42,7 @@ test('R74M-1 점검한 뒤 바뀐 서버에는 실행이 보내지 않는다 —
   const a = addI('W1', '10.61.1.1'); fleet.set('10.61.1.2', { root: 'OLD-1' }); const b = scan('10.61.1.2', 'TAGW2', 'vcC'); const c = addI('W3', '10.61.1.3'); const d = addI('W4', '10.61.1.4'); let n = 0;
   const op = await run('wave', [a, b, c, d], { between: () => { move('W1', '10.61.1.91'); scan('10.61.1.2', 'TAGW9', 'vcC', 'NEWBOX'); IDR.removeServer('W3'); n = sent.length; } }); const t = await targets(op);
   assert.deepEqual([a, b, c, d].map((k) => [t.get(k).state, t.get(k).reason]), [['excluded', 'endpoint-moved'], ['excluded', 'endpoint-moved'], ['excluded', 'target-gone'], ['changed', '']]); assert.deepEqual([...new Set(sent.slice(n).map((x) => x[0]))], ['10.61.1.4']);
-  assert.match(t.get(b).detail, /^변경 안 함 — 회차를 만든 뒤 다른 장비로/); assert.equal(await count(op), 0, '바꾸지 않았으니 저장하지 못한 것도 없다');
+  assert.match(t.get(b).detail, /^변경 안 함 — 회차를 만들 때와 장비 번호/); assert.equal(await count(op), 0, '바꾸지 않았으니 저장하지 못한 것도 없다');
   const left = async () => (await db()).all("SELECT key FROM ledger WHERE plan IS NOT NULL AND key IN ('idrac:W1','idrac:10.61.1.2','idrac:W3')").length; assert.equal(await left(), 3); await close(op); assert.equal(await left(), 0);
 });
 
@@ -71,7 +71,7 @@ test('R74M-1 결과를 모르는 서버의 검증 · 엣지로 옮기는 중인 
 test('R74M-1 줄을 선 뒤 바뀐 서버 — 엣지로는 인출 직전에, 이 포탈에서는 접속 직전에 다시 본다', async () => {
   const a = addI('Q1', '10.61.4.1', { vcenterId: 'vcE' }); const op = (await mk('que', [a])).id; assert.equal((await one(op, a)).exec, 'edge:Edge-A'); Q._resetForTest();
   const go = await R.startPrecheck(op); for (let i = 0; i < 200 && !Q._peekForTest().length; i += 1) await new Promise((r) => { setTimeout(r, 5); }); assert.equal(Q._peekForTest().length, 1);
-  move('Q1', '10.61.4.9'); assert.deepEqual(Q.takeEdgeJobs('Edge-A', { startAck: true }).jobs ?? Q.takeEdgeJobs('Edge-A', { startAck: true }), []); await go.done; assert.match(await note(op), /주소 · 장비가 바뀌었거나 등록에서 빠진 서버가 있습니다/); assert.equal((await one(op, a)).state, 'pending'); await R.closeOp(op, { cancel: true });
+  move('Q1', '10.61.4.9'); assert.deepEqual(Q.takeEdgeJobs('Edge-A', { startAck: true }).jobs ?? Q.takeEdgeJobs('Edge-A', { startAck: true }), []); await go.done; assert.match(await note(op), /주소 · 장비 · 맡은 곳이 바뀌었거나 등록에서 빠진 서버가 있습니다/); assert.equal((await one(op, a)).state, 'pending'); await R.closeOp(op, { cancel: true });
   // 이 포탈: 앞 서버에 접속하는 동안 뒤 서버가 바뀌었다(동시 1대)
   const b = addI('Q2', '10.61.4.2'); const c = addI('Q3', '10.61.4.3'); const St = G.St; const old = St.loadSettings().concurrency; St.saveSettings({ ...St.loadSettings(), concurrency: 1 }); const op2 = (await mk('que', [b, c])).id; St.saveSettings({ ...St.loadSettings(), concurrency: old }); sent.length = 0;
   G.hook.login = (h) => { G.hook.login = null; move(h === '10.61.4.2' ? 'Q3' : 'Q2', '10.61.4.99'); return null; }; await pre(op2); assert.equal(new Set(sent.map((x) => x[0])).size, 1); assert.deepEqual([(await one(op2, b)).reason, (await one(op2, c)).reason].sort(), ['', 'endpoint-moved']); await R.closeOp(op2, { cancel: true });
@@ -120,10 +120,10 @@ test('R74M-1 묶음이 도는 사이 등록부를 못 읽으면 — 바뀐 서�
   } finally { G.St.saveSettings(st); }
 });
 
-test('R74M-1 지금 맡은 자리 — 정할 수 없으면(담당 엣지를 모름 · 등록과 다른 엣지가 올림) 답하지 않는다 · 추가 대상은 적힌 엣지', async () => {
+test('R74M-1 지금 맡은 자리 — 정할 수 없으면(담당 엣지를 모름 · 등록과 다른 엣지가 올림) 그렇다고 답한다(75회차 — 예전에는 빈 답이라 회차를 만들 때의 자리로 그대로 보냈다) · 추가 대상은 적힌 엣지', async () => {
   const F = path.join(tmp, 'vcenters.json'); const keep = fs.readFileSync(F, 'utf8'); const j = JSON.parse(keep); const k = addI('X2', '10.61.5.2', { vcenterId: 'vcE' }); const d = await db(); const at = async (key) => (await N.nowIndex(d)).exec({ key });
-  assert.equal(await at(k), 'edge:Edge-A'); INVC.setInventory('vcE', { hosts: [], vms: [] }, 'Edge-Z', Date.now()); try { assert.equal(await at(k), ''); } finally { INVC.dropInventory('vcE'); }
-  try { fs.writeFileSync(F, JSON.stringify({ vcenters: j.vcenters.map((v) => (v.id === 'vcE' ? { ...v, remoteAgent: '' } : v)) })); assert.equal(await at(k), ''); } finally { fs.writeFileSync(F, keep); }
+  assert.equal(await at(k), 'edge:Edge-A'); INVC.setInventory('vcE', { hosts: [], vms: [] }, 'Edge-Z', Date.now()); try { assert.equal(await at(k), 'conflict'); } finally { INVC.dropInventory('vcE'); }
+  try { fs.writeFileSync(F, JSON.stringify({ vcenters: j.vcenters.map((v) => (v.id === 'vcE' ? { ...v, remoteAgent: '' } : v)) })); assert.equal(await at(k), 'none'); } finally { fs.writeFileSync(F, keep); }
   for (const [id, agent] of [['e1', 'edge-a'], ['e2', '']]) d.run('INSERT INTO extra_targets (id, corp, kind, name, host, port, agent, note, created_at) VALUES (?,?,?,?,?,?,?,?,?)', id, 'vcC', 'linux', id, '10.61.5.9', 22, agent, '', 1);
   assert.deepEqual([await at('x:e1'), await at('x:e2'), await at('x:none')], ['edge:edge-a', 'local', '']); d.run('DELETE FROM extra_targets');
 });
@@ -194,7 +194,7 @@ test('R74S-3 도는 사이 엣지로 옮기는 중이 된 iDRAC — 보관할 �
 test('R74S-3 주소만으로 등록한 iDRAC 의 장비 교체 — 대상 목록 · 재검증 · 저장 계정 갱신이 함께 알아본다', async () => {
   const ip = '10.61.9.1'; const bulk = (pw) => assert.equal(IDR.bulkAddByIps({ ips: ip, username: 'root', password: pw, vcenterId: 'vcC' }).ok, true); bulk('OLD-1'); fleet.set(ip, { root: 'OLD-1' }); inv(ip, 'BULKA'); const k = `idrac:${ip}`;
   const op = await run('bulk', [k]); await close(op); assert.equal((await epOf(k)).u, 'bulka'); fleet.set(ip, { root: 'NEWBOX' }); bulk('NEWBOX'); inv(ip, 'BULKB');
-  const rows = (await T.loadTargets('idrac')).rows; assert.equal(rows.find((r) => r.key === k).uuid, 'bulkb'); sent.length = 0; assert.match((await reverify(op)).err, /재검증할 서버가 없습니다/); assert.deepEqual(got(ip), []); assert.match((await one(op, k)).detail, /다른 장비로 바뀐/);
+  const rows = (await T.loadTargets('idrac')).rows; assert.equal(rows.find((r) => r.key === k).uuid, 'bulkb'); sent.length = 0; assert.match((await reverify(op)).err, /재검증할 서버가 없습니다/); assert.deepEqual(got(ip), []); assert.match((await one(op, k)).detail, /장비 번호\(서비스 태그나 VM 고유 번호\)가 다릅니다/);
   // 회차가 도는 사이 바뀐 장비 — 앞 장비의 새 비밀번호를 새 장비의 항목에 저장하지 않는다
   const op2 = await run('bulk2', [k], { candidates: ['NEWBOX'], during: () => { inv(ip, 'BULKC'); } }); assert.equal((await one(op2, k)).state, 'changed'); assert.equal(idracOf(k).password, 'NEWBOX'); assert.equal(await count(op2), 1); await close(op2);
 });

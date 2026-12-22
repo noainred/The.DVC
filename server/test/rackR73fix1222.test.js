@@ -69,7 +69,7 @@ test('R73S-3 재검증 — 지운 등록의 주소로 보내지 않는다 · 엣
 
 test('R73S-3 재검증 — 같은 주소의 장비만 바뀌었으면 까닭도 장비라고 말한다', async () => {
   const ip = '10.31.0.8'; fleet.set(ip, { root: 'OLD-1' }); const key = scan(ip, 'TAGDEV1', 'vcC'); const op = await run('dev', [key]); await close(op); scan(ip, 'TAGDEV2', 'vcC', 'X-2'); sent.length = 0;
-  assert.ok((await reverify(op)).err); assert.deepEqual(got(ip), []); assert.match((await targets(op)).get(key).detail, /재검증 안 함 — 회차를 만든 뒤 다른 장비로 바뀐 서버입니다/);
+  assert.ok((await reverify(op)).err); assert.deepEqual(got(ip), []); assert.match((await targets(op)).get(key).detail, /재검증 안 함 — 회차를 만들 때와 장비 번호\(서비스 태그나 VM 고유 번호\)가 다릅니다/);
 });
 
 test('R73S-4 볼 수 없는 법인의 같은 이름 · 주소 — 자기 서버의 이름을 바꿀 수 있고, 자기 서버를 남의 것이라고 하지 않는다', async () => {

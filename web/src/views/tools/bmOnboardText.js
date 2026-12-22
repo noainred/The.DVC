@@ -24,7 +24,7 @@ export const MISS_REASON_TEXT = Object.freeze({
   'no-idrac-cred': 'iDRAC 계정 없음',
   'no-os-cred': 'OS 계정 없음',
   'both-off': 'iDRAC · OS 수집이 모두 꺼짐',
-  'os-ambiguous': 'OS 등록을 하나로 못 정함(같은 이름 · 주소 등록이 여럿이거나 법인 미지정) — CSV 로 그 서버의 corp(법인)를 적어 올리면 풀립니다',   // 2차 재확인 G3
+  'os-ambiguous': 'OS 등록을 하나로 못 정함(같은 이름 · 주소 등록이 여럿이거나 법인 미지정) — 법인 미지정이면 CSV 로 그 서버의 corp(법인)를 적어 올리고, 같은 법인에 이름이 같은 등록이 여럿이면 베어메탈 스토리지에서 한쪽을 지우거나 이름을 바꾸면 풀립니다',   // 2차 재확인 G3
   'os-foreign': 'OS 등록이 다른 법인으로 지정돼 있어 쓰지 않음 — 법인이 잘못 적혔으면 CSV 로 맞는 corp 를 적어 올립니다',
   // 1회차 점검 D3 · D4
   'idrac-disabled': 'iDRAC 등록이 ‘사용 안 함’ 이라 쓰지 않음 — CSV 로 그 서버의 enabled=true 를 적어 올리면 풀립니다',
@@ -78,12 +78,14 @@ export function restoredText(name, r = {}) {
 
 /**
  * 이동을 취소해 **저절로** 되살린 서버들의 결과(74회차 R74W-5 — 예전에는 손으로 되살릴 때만 말했다: 이미 등록되어 넣지 않은 것 · 이름이 겹친 것이 화면 어디에도 없었다).
- * 문장은 손으로 되살릴 때와 같은 함수(`restoredText`). 새것부터 max 줄까지.
+ * 문장은 손으로 되살릴 때와 같은 함수(`restoredText`). **사람이 할 일이 있는 것부터**(넣지 않음 · 이름 겹침 · 다시 승인), 같은 무리 안에서는 새것부터 max 줄까지(75회차 R75W-1 — 예전에는 뒤에 있으면
+ * 수로만 말했다). 나머지는 감사 로그에 서버마다 이름이 남는다(`routes/central/storageRoutes.js` — 20대씩).
  */
 export function autoRestoredLines(list = [], now = Date.now(), max = 5) {
-  const l = Array.isArray(list) ? list : [];
+  const todo = (x) => !!(x?.skipped || x?.twins || x?.inheritAsleep); const all = Array.isArray(list) ? list : []; const l = [...all.filter(todo), ...all.filter((x) => !todo(x))];
+  const more = l.slice(max).filter(todo).length;
   const lines = l.slice(0, max).map((x) => `${agoText(x.at, now)}${x.agent ? ` · ${x.agent}` : ''} — ${restoredText(x.name, x)}`);
-  return l.length > max ? [...lines, `그 밖에 ${numOr(l.length - max)}대(모두 감사 로그에 있습니다)`] : lines;
+  return l.length > max ? [...lines, `그 밖에 ${numOr(l.length - max)}대(${more ? `그중 확인할 것 ${numOr(more)}대 — ` : ''}모두 감사 로그에 있습니다)`] : lines;
 }
 
 /** 요청 실패의 까닭 한 줄 — 서버가 준 사유가 먼저. */

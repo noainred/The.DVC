@@ -397,6 +397,9 @@ export function hasCollectorServers(collectorId) {
   return byCollector.has(String(collectorId || '').trim());
 }
 
+/** 그 수집 서버가 올린 지금 목록(읽기 전용 공유본 — 당길 때마다 통째로 새 배열이다 · 받은 적이 없으면 null). 대상마다 묻는 자리에서 전체를 복사하지 않게(랙 75회차). */
+export function collectorServersShared(collectorId) { return byCollector.get(String(collectorId || '').trim())?.servers || null; }
+
 /**
  * 그 수집 서버의 지금 목록을 만들 때 버린 원소 수(상한 초과 · 객체 아님 · id 오류 — 33회차 R33L-1). 목록을 받지 못했으면 0(받지 못함은 `hasCollectorServers` 가 따로 본다).
  * 버린 것이 있으면 그 목록은 **일부**다 — 랙 실장도가 그 목록으로 '없음' 을 단정하지 않는다.

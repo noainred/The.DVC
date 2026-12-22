@@ -210,7 +210,8 @@ export default function IdracAdmin() {
         <div className="card" data-auth-stop-summary style={{ marginBottom: 10, padding: '10px 14px', fontSize: 13, borderColor: authStopSummaryUnreadOnly(authStops) ? 'var(--amber)' : 'var(--red)' }}>
           <BoldText text={authStopSummary(authStops, { unit: '대', what: 'iDRAC 서버' })} />
           <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
-            계정·비밀번호는 아래 스캔 대역에서 고치고 다시 스캔하면(등록 정보가 갱신되면) 그 서버부터 자동으로 재개합니다.
+            대역 스캔으로 등록한 서버는 아래 스캔 대역에서 계정·비밀번호를 고치고 다시 스캔하면(등록 정보가 갱신되면) 그 서버부터 자동으로 재개합니다.
+            CSV · Excel 로 등록한 서버는 스캔하면 같은 장비가 하나 더 등록되니, 특수 기능 › 베어메탈 사용률 › 설정 › CSV · Excel 로 서버 등록에서 그 서버의 행에 맞는 idrac_cred(공통 계정)를 적어 올리세요.
             ‘지금 1회 수집’ 은 정지와 무관하게 전 서버를 1회 시도합니다 — 성공한 서버는 정지가 풀립니다.
           </div>
           <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12 }}>

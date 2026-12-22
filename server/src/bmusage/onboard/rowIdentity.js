@@ -14,6 +14,8 @@
  *     등록되어 있으면 다른 화이트박스의 행이 그 서버를 자기 것으로 덮어썼다).
  *  6. **배포 행 · 보관은 이름으로 구분하므로, 이 행의 서버와 이름만 같은 다른 서버의 것일 수 있다**(74회차 R74L-1 · `apart`) — 이 행이 가리키는 중앙 등록이 따로 있고 그것과 태그(모르면 주소)가 다르면 두 서버다.
  *     예전에는 법인이 같다는 것만으로 이 행의 것으로 봐, 엣지에 있던 앞 서버가 배포 목록과 보관에서 말없이 사라졌다(재현 — 따로 바꾼 비밀번호까지). 따로 등록된 것이 없으면 그 이름을 이어받은 새 장비다(규칙 1).
+ *  7. **짝을 이름으로 잇는 것도 규칙 4 를 따른다**(75회차 R75L-4) — 그 OS 등록의 이름을 쓰는 iDRAC 이 같은 법인에 둘이면 누구의 OS 인지 모른다: 주소가 맞지 않으면 이 서버의 것으로 치지 않는다(이름을
+ *     바꾸는 행은 새 OS 등록 · 이름이 그대로면 가려내지 못한 것 — 71회차부터 다른 서버의 OS 등록을 말없이 가져갔다).
  * 볼 수 없는 등록(범위 계정)은 없는 것과 같은 꼴로 다루고 `hidden` 만 세운다(적용이 막는다).
  */
 import { deviceTagOf } from '../commonTag.js';
@@ -68,12 +70,14 @@ export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = f
   /** 짝(iDRAC)이 엣지에 있는 OS 등록 — 이 행의 태그(없으면 iDRAC 주소)와 같으면 이 서버라 짝이 아니다(반증: iDRAC 만 엣지로 옮긴 서버의 OS 주소를 적은 다른 서버가 그 등록을 가져갔다). */
   const mateX = (o, tg, ik) => { const e = inCorp(nameX.get(lc(o.name)), corpOf(o)).e; return e && !(tg && tagOf(e) ? tagOf(e) === tg : ik && idracKeyOf(e.host) === ik) ? e : null; };
   const mateO = (i, strong) => inCorp(nameO.get(lc(i.name)), corpOf(i), strong);
+  /** 이름만으로는 어느 iDRAC 의 것인지 모르는 OS 등록인가(규칙 7). own = 주소로 확인한 이 서버의 OS 등록. */
+  const loose = (o, own) => !!o && o !== own && mateI(o).many;
 
   /**
    * 행 하나의 답.
    * @param {{name:string, vc:string, tag:string, ik:string, oh:string, port:(number|null)}} q  ik = iDRAC 주소 키 · oh = OS 주소 키('' = 그 쪽을 쓰지 않는 행) · port = 적은 포트(null = 빈칸 · 읽을 수 없는 값은 NaN 그대로 — 저장 규칙이 거부한다)
    * @returns {object} exIdr · exOs = 이 행이 고칠 등록(없으면 null) · sIdr · sOs = 근거의 세기 · others = 함께 맞았는데 다른 등록([{part, e, mate}]) · box = 그 주소에 이미 있는 다른 서버([{part, e}]) ·
-   *   mate = OS 주소로 찾은 항목의 짝(iDRAC) · osPrev = 이 서버의 앞 OS 등록 · osPort · osNow · osHere · many = 가려내지 못한 쪽('' 이면 없음) · viaMate = 짝으로만 이은 OS · hidden
+   *   mate = OS 주소로 찾은 항목의 짝(iDRAC) · osPrev = 이 서버의 앞 OS 등록 · unsure = 이름이 같지만 어느 iDRAC 의 것인지 몰라 건드리지 않는 OS 등록(규칙 7) · osPort · osNow · osHere · many = 가려내지 못한 쪽('' 이면 없음 · 'pair' = OS 등록은 하나인데 그 이름의 iDRAC 이 여럿 — 규칙 7) · viaMate = 짝으로만 이은 OS · hidden
    */
   const of = ({ name, vc, tag, ik = '', oh = '', port = null }) => {
     const nm = lc(name); const tg = deviceTagOf(tag);
@@ -113,18 +117,19 @@ export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = f
       mate = m0 && (clash ? vis(m0) : hiddenEntry(m0) ? null : m0);
       if (mate && clash) { box.push({ part: 'os', e: osAt }); osOwn = null; }
     }
-    const pv = exIdr ? mateO(exIdr, [osOwn]) : NONE;
+    const pv0 = exIdr ? mateO(exIdr, [osOwn]) : NONE; const pv = loose(pv0.e, osOwn) ? NONE : pv0;
     const prev0 = pv.e && !(canUse && !canUse(pv.e, 'os', { name, tag })) ? pv.e : null;   // 엣지: 손으로 둔 항목은 건드리지 않는다(F8)
     const osPrev = prev0 && (oh ? vis(prev0) : hiddenEntry(prev0) ? null : prev0);
     const nO = inCorp(nameO.get(nm), vc, [osOwn, osPrev].filter(Boolean));
-    const nameEo = vis(nO.e);
+    const nameEo0 = vis(nO.e); const lost = exIdr && loose(nameEo0, osOwn) ? nameEo0 : null; const nameEo = lost ? null : nameEo0;
     const sMate = exIdr ? candI.find(([e]) => e === exIdr)[1] : 0;
     const candO = strongest([[oh ? osPrev : null, sMate], [nameEo, nameOnly && nameEo !== osOwn ? WEAK : NAME], [osOwn, osOwn && byAddr(osOwn)], [nameEo || osOwn ? null : osMoved, MOVE]]);
     const exOs = candO[0]?.[0] || null;
     const others = [...new Set(candI.map(([e]) => e))].filter((e) => e !== exIdr).map((e) => ({ part: 'idrac', e }));
     for (const e of new Set(candO.map(([x]) => x))) if (e !== exOs) others.push({ part: 'os', e, mate: e === osPrev && e !== osOwn && e !== nameEo });
-    return { exIdr, exOs, sIdr: candI[0]?.[1] || 0, sOs: candO[0]?.[1] || 0, others, box, mate, osPrev, osPort, osNow, osHere, hidden,
-      many: ik && nI.many && !exIdr ? 'idrac' : oh && !exOs && (nO.many || pv.many) ? 'os' : '', viaMate: !!exOs && exOs === osPrev && exOs !== osOwn && exOs !== nameEo };
+    if (lost && exOs) others.push({ part: 'os', e: lost, mate: false });
+    return { exIdr, exOs, sIdr: candI[0]?.[1] || 0, sOs: candO[0]?.[1] || 0, others, box, mate, osPrev, unsure: pv0.e && pv === NONE && pv0.e !== exOs && !hiddenEntry(pv0.e) ? pv0.e : null, osPort, osNow, osHere, hidden,
+      many: ik && nI.many && !exIdr ? 'idrac' : oh && !exOs && lost ? 'pair' : oh && !exOs && (nO.many || pv.many) ? 'os' : '', viaMate: !!exOs && exOs === osPrev && exOs !== osOwn && exOs !== nameEo };
   };
 
   const claims = { idrac: new Map(), os: new Map() };

@@ -307,7 +307,7 @@ export async function opView(id) {
   return {
     id: op.id, campaign: op.campaign, kind: op.kind, sharedStore: SHARED_STORE_KINDS.includes(op.kind), sharedRejudge: REJUDGE_KINDS.includes(op.kind), scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
     createdBy: op.created_by || '', createdAt: op.created_at, updatedAt: op.updated_at, finishedAt: op.finished_at ?? null,
-    cfg: { ...cfgRest, secretFp: undefined, singleFps: undefined, hasSecretFp: !!op.cfg.secretFp },
+    cfg: { ...cfgRest, secretFp: undefined, singleFps: undefined, readNote: undefined, hasSecretFp: !!op.cfg.secretFp },
     settings: { twoPerson: settings?.twoPerson !== false, waves, batchSize: settings?.batchSize, perAccountTries: settings?.perAccountTries, perTargetTries: settings?.perTargetTries, tryWindowMin: settings?.tryWindowMin, winMode: settings?.winMode, window: settings?.window, revert: settings?.revert !== false },
     waveCount: waves.length + 1, lastWave: waves.length,
     candidates: db.get('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id).n,

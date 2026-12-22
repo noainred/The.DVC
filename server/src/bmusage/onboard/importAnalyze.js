@@ -120,6 +120,7 @@ export const WARN = Object.freeze({
   'edge-enabled-mixed': '이 서버의 iDRAC · OS 등록 중 하나만 켜져 있습니다 — 엣지 배포는 서버마다 한 값이라 둘 다 켠 채로 보냅니다(끄려면 enabled 칸에 false).',
   'renames': '이미 등록된 서버의 이름을 바꿉니다(다른 서버면 적용하지 말고 앞 서버의 등록을 먼저 정리하세요):',
   'corp-moves': '다른 법인에 등록된 서버를 이 법인으로 옮깁니다(다른 서버면 적용하지 말고 service_tag 를 적거나 이름을 다르게 하세요). 지금 법인:',
+  'pair-unsure': '앞 이름의 iDRAC 이 이 법인에 둘 이상이라 그 이름의 OS 등록이 어느 서버의 것인지 모릅니다 — 그대로 둡니다(이 서버의 것이면 지금 등록된 OS 주소를 적으세요):',
   'pair-left': '이 서버의 다른 쪽 등록은 앞 이름 · 법인 그대로 남습니다(이름이나 법인이 다르면 다른 서버로 봅니다) — 함께 바꾸려면 그 쪽 주소도 적으세요:',
   'edge-move': '중앙 등록은 빼서 보관합니다 — 엣지가 이 배포를 거부 0건으로 반영하면 지우고, 거부가 있으면 지우지 않습니다(엣지 배포 목록에서 확인 · 배포에서 빼면 중앙 등록으로 되살립니다). 중앙에 저장된 비밀번호는 엣지로 보내지 않습니다.',
   // 70회차 R70M-3: 사설 주소는 법인끼리 겹친다 — 다른 법인의 같은 주소는 다른 서버로 본다(예전에는 그 등록을 이 서버로 바꿔 앞 서버가 사라졌다)
@@ -368,6 +369,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     const no = who.box[0]?.part === 'idrac' ? '(그 iDRAC 주소에 이름 · 서비스 태그가 다른 서버가 등록되어 있습니다 — 바뀐 서버면 앞 서버의 등록을 먼저 지우세요)'
       : who.box[0] ? '(그 OS 주소에 이름이 다른 서버가 iDRAC 과 함께 등록되어 있습니다 — 같은 서버면 service_tag 나 지금 iDRAC 주소를 함께 적고, 바뀐 서버면 앞 서버의 등록을 먼저 지우세요)'
         : who.others[0] ? `(${who.others[0].part === 'idrac' ? 'iDRAC 등록부' : 'OS 계정 등록부'} — ${[...new Set([who.others[0].part === 'idrac' ? exIdr : exOs, who.others[0].e].map(nameOfEx))].join(' · ')})`
+          : who.many === 'pair' ? `(이 법인에 이름이 ‘${name}’ 인 iDRAC 이 둘 이상이라 등록된 OS 계정이 어느 서버의 것인지 모릅니다 — 지금 등록된 OS 주소로 적거나, 한쪽의 이름을 바꾼 뒤 다시 올리세요)`
           : who.many ? `(이 법인에 같은 이름의 ${who.many === 'idrac' ? 'iDRAC' : 'OS'} 등록이 둘 이상이라 어느 서버인지 모릅니다 — ${who.many === 'idrac' ? '지금 주소나 service_tag 를 적거나' : '지금 등록된 OS 주소로 적거나(OS 등록은 service_tag 로 가리지 못합니다)'}, 한쪽의 이름을 바꾼 뒤 다시 올리세요)`
             : mateBy ? `(${mateBy}행이 같은 서버 ${nameOfEx(exOs)} 의 OS 등록을 고칩니다 — 같은 서버면 한 행에 적고, 다른 서버면 그 행에 iDRAC 주소도 적으세요)`
               : twin ? `(옮겨 갈 법인에 같은 ${twin.what} 주소의 서버 ${nameOfEx(twin.e)} 이(가) 이미 있습니다 — 같은 서버면 그 등록을 먼저 지우고, 다른 서버면 주소를 확인하세요)` : '';
@@ -638,6 +640,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     if (from.length && !ctx.isEdge) warn('corp-moves', from.map((v) => corps.find((x) => x.id === v)?.name || v).join(' · '));
     //   72회차: 법인을 옮기는 행도 — 짝은 이름과 법인으로 잇는다
     const leftBehind = (e) => !!e && (lc(e.name) !== lc(name) || (!ctx.isEdge && t(e.vcenterId) !== '' && t(e.vcenterId) !== vc));
+    if (idracHost && leftBehind(who.unsure)) warn('pair-unsure', `OS ‘${t(who.unsure.name)}’`);
     if (idracHost && !osHost && leftBehind(osPrev)) warn('pair-left', `OS ‘${t(osPrev.name)}’`);
     else if (osHost && !idracHost) { const left = [exIdr, mate].find(leftBehind); if (left) warn('pair-left', `iDRAC ‘${t(left.name)}’`); }
     if (where === 'edge') warn('edge-deploy', `(${agent})`);

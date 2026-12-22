@@ -74,6 +74,11 @@ const oneJob = (agent, kind = 'change') => E.enqueueEdgeJob(agent, kind, { targe
 /* ── 실제 중앙 라우터 + 유실 주입 ── */
 // drop[<경로 끝>] = 'request'(요청이 중앙에 닿지 않는다) | 'response'(중앙은 처리했지만 응답이 엣지에 닿지 않는다). 한 번 쓰면 지운다.
 const drop = {};
+/** 엣지의 회신 두 번(기존 회신 규칙 — 한 번 더 시도)을 모두 버린다. 첫 회신이 닿은 것을 **보고** 다시 건다 — 바퀴 수로 기다리면 부하에서 첫 회신이 늦을 때 둘째가 그대로 닿았다(랙 75회차 — 전량 실행에서 한 번 실패). */
+async function dropBothReplies() {
+  const end = Date.now() + 10_000; const got = () => seenPaths.filter((x) => x === 'POST pwrotate-result').length;
+  for (let want = 1; want <= 2; want += 1) { drop['pwrotate-result'] = 'request'; while (got() < want && Date.now() < end) await new Promise((r) => setImmediate(r)); }
+}
 let beforeHook = null;   // 요청이 라우터에 닿기 직전에 부른다(경합 재현용)
 const seenPaths = [];
 const express = (await import('express')).default;
@@ -330,7 +335,7 @@ test('유실표 — 시작 요청도 "시작하지 않았다" 회신도 유실: 
     drop['pwrotate-start'] = 'request';
     const run = asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
     // 회신 두 번(기존 회신 규칙 — 한 번 더 시도)을 모두 버린다
-    for (let i = 0; i < 2; i += 1) { drop['pwrotate-result'] = 'request'; const want = i + 1; for (let k = 0; k < 2_000 && seenPaths.filter((x) => x === 'POST pwrotate-result').length < want; k += 1) await new Promise((r) => setImmediate(r)); }
+    await dropBothReplies();
     const last = await run;
     assert.equal(last.notStarted, true);
     assert.equal(s.v, null); assert.equal(E._peekForTest()[0].status, 'taken');
@@ -358,7 +363,7 @@ test('유실표 — 승인 응답 유실: 중앙은 "시작함" · 엣지는 실
     s = state(precheckJob('edge-a', 'x:w5'));
     drop['pwrotate-start'] = 'response';
     const run = asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
-    for (let i = 0; i < 2; i += 1) { drop['pwrotate-result'] = 'request'; const want = i + 1; for (let k = 0; k < 2_000 && seenPaths.filter((x) => x === 'POST pwrotate-result').length < want; k += 1) await new Promise((res) => setImmediate(res)); }
+    await dropBothReplies();
     last = await run;
     assert.equal(last.notStarted, true);
     assert.equal(E._peekForTest()[0].status, 'dispatched', '중앙은 시작한 것으로 안다');
@@ -378,7 +383,7 @@ test('유실표 — 결과 회신 유실: 실행은 한 번 · 회신만 한 번
   try {
     s = state(precheckJob('edge-a', 'x:w6'));
     const run = asEdge('edge-a', tokA, () => W.runPwRotateWorkerOnce());
-    for (let i = 0; i < 2; i += 1) { drop['pwrotate-result'] = 'request'; const want = i + 1; for (let k = 0; k < 4_000 && seenPaths.filter((x) => x === 'POST pwrotate-result').length < want; k += 1) await new Promise((res) => setImmediate(res)); }
+    await dropBothReplies();
     const last = await run;
     assert.equal(last.ok, false); assert.match(last.error, /회신 실패/);
     assert.equal(s.v, null);

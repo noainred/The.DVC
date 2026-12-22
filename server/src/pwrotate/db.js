@@ -119,9 +119,10 @@ async function fillEndpoints(q, conn) {
  *  · op_targets.hint        — 대상 행의 표지(v3.118: 'twin' = '같은 서버의 다른 통로에서 이미 변경됨' 메모가 붙은 불일치 · 화면 배지와 차단기 중립이 이 칸만 본다)
  *  · op_targets.reason_prev — 사유를 잠깐 덮을 때(검증의 `via-rejected`) 덮기 전 사유(풀리면 되돌린다)
  *  · op_targets.unsaved     — 새 비밀번호를 포탈에 저장하지 못한 계정 · 저장처 · 까닭(랙 73회차 — 꼴 · 규칙은 `unsaved.js` · 값 없음)
+ *  · op_targets.rev_at      — 재검증이 그 서버를 마지막으로 본(또는 보지 않기로 정한) 시각(랙 75회차 — 못 본 서버만 다시 본다 · `runner.settleReverify`)
  *  · ledger.cur_ep          — 현재 값을 확인한 접속처(랙 72회차 — 옛 행은 `fillEndpoints` 가 채운다)
  */
-const ADDED_COLUMNS = Object.freeze([['op_targets', 'hint', 'TEXT'], ['op_targets', 'reason_prev', 'TEXT'], ['op_targets', 'unsaved', 'TEXT'], ['ledger', 'cur_ep', 'TEXT']]);
+const ADDED_COLUMNS = Object.freeze([['op_targets', 'hint', 'TEXT'], ['op_targets', 'reason_prev', 'TEXT'], ['op_targets', 'unsaved', 'TEXT'], ['op_targets', 'rev_at', 'INTEGER'], ['ledger', 'cur_ep', 'TEXT']]);
 function addColumns(conn) {
   const have = new Map();
   for (const [table, col, type] of ADDED_COLUMNS) {

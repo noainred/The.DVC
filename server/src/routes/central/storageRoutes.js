@@ -276,10 +276,13 @@ export function registerStorageRoutes(centralRouter, deps) {
         const { defaultOnboardDeps } = await import('../../bmusage/onboard/onboardRun.js');
         const r = HOLD.settleHold(agent, { appliedSig: String(req.query.applied || '').slice(0, 64), rejected: num(req.query.rej) }, await defaultOnboardDeps());
         const say = HOLD.settleText(r); if (say) console.log(`[bm-onboard] ${agent.slice(0, 64)} 반영 확인 — ${say}`);
-        if (say) {   // 74회차 R74W-5 — 저절로 한 일도 남긴다(전 · 후 값은 손으로 되살릴 때와 같은 칸 · 서버마다)
-          const each = r.each || []; const head = each.slice(0, 20); const more = each.length > head.length ? ` · 이름은 앞 ${head.length}대만(모두 ${each.length}대)` : '';
-          logAudit({ user: `edge:${agent.slice(0, 64)}`, action: 'bm-usage.onboard.held-settle', target: head.map((x) => x.name).join(', ').slice(0, 400) || agent.slice(0, 64), detail: `${say}${more}`.slice(0, 400), ip: req.ip || '',
-            ...(head.length ? auditChangeFields({ held: head.map((x) => x.name) }, { held: [], registered: Object.fromEntries(head.map((x) => [x.name, { os: x.os > 0, idrac: x.idrac > 0 }])) }) : {}) });
+        if (say) {   // 74회차 R74W-5 — 저절로 한 일도 남긴다(전 · 후 값은 손으로 되살릴 때와 같은 칸 · 서버마다). 75회차 R75W-1: 20대씩 나눠 **모든** 이름을 남긴다(화면이 '모두 감사 로그에 있습니다' 라고 말한다)
+          const each = r.each || [];
+          for (let i = 0; i < Math.max(1, each.length); i += 20) {
+            const part = each.slice(i, i + 20); const nth = each.length > 20 ? ` · ${i + 1}~${i + part.length}번째(모두 ${each.length}대)` : '';
+            logAudit({ user: `edge:${agent.slice(0, 64)}`, action: 'bm-usage.onboard.held-settle', target: part.map((x) => x.name).join(', ').slice(0, 400) || agent.slice(0, 64), detail: `${say.slice(0, 340)}${nth}`, ip: req.ip || '',
+              ...(part.length ? auditChangeFields({ held: part.map((x) => x.name) }, { held: [], registered: Object.fromEntries(part.map((x) => [x.name, { os: x.os > 0, idrac: x.idrac > 0, ...(x.twins ? { sameName: true } : {}), ...(x.inheritAsleep ? { reapprove: true } : {}) }])) }) : {}) });
+          }
         }
       } catch (e) { console.warn(`[bm-onboard] 중앙 항목 보관 정리 실패(다음 인출에 다시): ${String(e?.code || e?.message || e).slice(0, 120)}`); }
     }

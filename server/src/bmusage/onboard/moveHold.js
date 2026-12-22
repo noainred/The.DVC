@@ -217,7 +217,7 @@ export function settleHold(agent, { appliedSig = '', rejected = null } = {}, { E
   const r = giveBack(back, { BM, IDR });
   if (!r.ok) return { ok: false, dropped, restored: 0, code: r.code };
   noteRecent(a, r.each);
-  return { ok: true, dropped, restored: r.servers, skipped: r.skipped, ...(r.twins ? { twins: r.twins } : {}), ...(r.inheritAsleep ? { inheritAsleep: r.inheritAsleep } : {}), each: r.each.map((x) => ({ name: x.name, os: x.os, idrac: x.idrac })) };
+  return { ok: true, dropped, restored: r.servers, skipped: r.skipped, ...(r.twins ? { twins: r.twins } : {}), ...(r.inheritAsleep ? { inheritAsleep: r.inheritAsleep } : {}), each: r.each.map(({ corps: _c, ...x }) => x) };
 }
 
 /** 정리 결과 한 줄(콘솔 · 감사) — 한 일이 없으면 ''. 넣지 않은 것만 있어도 말한다(보관이 지워졌다). */

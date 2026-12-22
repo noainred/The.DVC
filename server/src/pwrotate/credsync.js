@@ -26,9 +26,8 @@ import { config } from '../config.js';
 import { createYielder } from '../util/timeSlice.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 import { hostKey, endpointOf, sameEndpoint, endpointChange } from './endpoint.js';
-import { idracTagNow } from '../idrac/deviceTag.js';
 import { SHARED_TEXT, bmSharedReason, ownEntryCode } from './ownEntry.js';
-import { nowIndex } from './nowAt.js';
+import { nowIndex, nowhere } from './nowAt.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
@@ -203,18 +202,18 @@ function endpointMoved(prefix, row, sv, tag = '') {
 /**
  * 같은 장비를 가리키는 **다른 등록들**(74회차 R74M-4 — 재현: 파일로 등록한 서버를 대역 스캔이 한 번 더 등록하면 id 가 달라 두 줄이 된다. 회차는 앞 등록 하나로 비밀번호를 바꾸고 뒤 등록은
  *   '같은 주소' 라 빼는데(`targets.js` duplicate-address), 뒤 등록에는 옛 비밀번호가 남아 수집이 그것으로 계속 로그인했다). 무엇이 같은 장비인지는 빼는 규칙과 같다: 통로 · 실행 위치 · 접속처.
- * 답은 부르는 쪽이 양보 없이 바로 쓴다(이 함수가 등록부를 마지막에 다시 읽는다). list 는 읽기 전용 공유본(등록부 전체를 복사하지 않는다) — 항목을 고치지 않는다.
+ *   실행 위치의 규칙도 하나다(`targets.execAt` · 75회차 R75S-1 — 등록에서 지운 vCenter 의 iDRAC 을 목록은 이 포탈의 것으로 빼고 여기서는 '모름' 으로 봐, 둘째 등록에 옛 비밀번호가 말없이 남았다).
+ *   지금 맡은 곳을 정할 수 없거나 모를 때는 같은 법인의 것 · 장비 번호까지 같은 것만 같은 자리다.
+ * 동기 — 답은 부르는 쪽이 양보 없이 바로 쓴다. list 는 읽기 전용 공유본(등록부 전체를 복사하지 않는다) — 항목을 고치지 않는다.
  */
-async function sameBoxEntries(prefix, row, first, list) {
+function sameBoxEntries(prefix, row, first, list, idx) {
   const win = row.channel === 'winrm'; const winOf = (x) => lc(x.os) === 'windows';
-  const same = () => list().filter((x) => x && x.id !== first.id && x.type !== 'ome' && (prefix !== 'bm' || winOf(x) === win) && !endpointMoved(prefix, row, x, prefix === 'idrac' ? idracTagNow(x) : ''));
-  if (!same().length) return [];
-  const idx = await nowIndex(null);
-  const at = (x) => idx.exec({ key: `${prefix}:${x.id}` }); const here = at(first);
-  return here ? same().filter((x) => at(x) === here) : [];
+  const near = list().filter((x) => x && x.id !== first.id && x.type !== 'ome' && (prefix !== 'bm' || winOf(x) === win) && !endpointMoved(prefix, row, x)); if (!near.length) return [];
+  idx.again();
+  const at = (x) => { try { const p = idx.exec({ key: `${prefix}:${x.id}` }); return nowhere(p) ? '' : p; } catch { return ''; } };
+  const here = at(first); const corp = (x) => (prefix === 'bm' ? lc(x.agent) : String(x.vcenterId || ''));
+  return near.filter((x) => { const tag = prefix === 'idrac' ? idx.device(x) : ''; return !endpointMoved(prefix, row, x, tag) && (corp(x) === corp(first) || (here && at(x) === here) || (tag && tag === lc(row.uuid))); });
 }
-/** 등록부에서 지금 읽은 iDRAC 항목(보관 포함)이 어느 장비인가 — 보관한 것은 보관할 때 적어 둔 태그(74회차 R74S-3). */
-const idracTag = (H, sv) => (H?.heldEntries('idrac').includes(sv) ? H.heldTagOf(sv) : idracTagNow(sv));
 let vmSnap = { vms: null, uuid: new Map() };   // 스냅샷이 바뀌면 다시 만든다(대상 수만큼 목록을 돌지 않게)
 /** 그 번호(moref)가 지금 **다른 VM** 을 가리키는가(vCenter 를 다시 지음 — instanceUuid 가 양쪽에 있고 다를 때만). 그 VM 의 전용 계정으로 앞 VM 의 비밀번호를 적지 않는다(73회차 S 의 추정 — 재현해 고침). */
 async function otherVmNow(vmId, uuid) {
@@ -274,7 +273,7 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
       const { listBmServersRaw, listBmServersShared, saveBmServer, inheritActive, registryLoadError } = await import('../bmstor/registry.js');
       if (registryLoadError()) {   // 등록부를 못 읽은 상태(손상 포함 — 74회차 R74S-2: 쓰기 거절만 보면 손상된 빈 목록이 통과했다) — '저장한 곳 없음' 이 아니라 실패로 남긴다
         fail('bmstor', { reason: '서버 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
-      const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js');   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
+      const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js'); const idx = byHost ? null : await nowIndex(null);   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
       const found = pick(listBmServersRaw(), row, 'bm', match);
       const H = found.sv ? null : HM;
       if (H?.holdLoadError()) { fail('bmstor', { reason: H.HOLD_UNREADABLE }, 'registry-unreadable'); return { updated, failed, skipped }; }
@@ -286,21 +285,21 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
       //   (공통 계정) 승인 · 주소만 표지가 지워진다. 건너뛰고 사유를 남긴다(공통 계정은 회차를 닫을 때 syncSharedForOp 이 '전부 검증됨' 일 때만 갱신한다).
       if (!code) { const r = held ? H.editHeld('os', (x) => (x.id === held.id ? { ...x, password: newValue } : x)) : saveBmServer({ ...sv, password: newValue }); if (r?.ok === false) fail('bmstor', r); else updated.push(held ? 'bmstor-hold' : 'bmstor'); }
       else if (byHost || (code !== 'not-found' && code !== 'other-account')) skip('bmstor', code);   // 중앙: 등록부에 없거나 다른 계정이면 '저장한 곳 없음'(예전 그대로 — 메모를 남기지 않는다)
-      if (!byHost && sv) for (const x of await sameBoxEntries('bm', row, sv, listBmServersShared)) if (!ownEntryCode(x, account, { inheritActive, defaultUser: 'root' })) { const r = saveBmServer({ ...x, password: newValue }); if (r?.ok === false) sameBoxFail('bmstor', x); }
+      if (!byHost && sv) for (const x of sameBoxEntries('bm', row, sv, listBmServersShared, idx)) if (!ownEntryCode(x, account, { inheritActive, defaultUser: 'root' })) { const r = saveBmServer({ ...x, password: newValue }); if (r?.ok === false) sameBoxFail('bmstor', x); }
     } catch (e) { fail('bmstor', e); }
   } else if (key.startsWith('idrac:')) {
     try {
       const { loadRegistry, loadRegistryShared, updateServer, registryLoadError, withPassword } = await import('../idrac/registry.js');
-      const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js');   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
+      const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js'); const idx = byHost ? null : await nowIndex(null);   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
       if (registryLoadError()) { fail('idrac', { reason: 'iDRAC 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
       const found = pick(byHost ? loadRegistry().filter((x) => x && x.type !== 'ome') : loadRegistry(), row, 'idrac', match);
       const H = found.sv ? null : HM;
       if (H?.holdLoadError()) { fail('idrac', { reason: H.HOLD_UNREADABLE }, 'registry-unreadable'); return { updated, failed, skipped }; }
       const held = H ? heldOf(H, 'idrac', key) : null; const sv = found.sv || held;
-      const code = found.code || ownEntryCode(sv, account, { shared: false }) || (!byHost && sv && endpointMoved('idrac', row, sv, idracTag(H, sv)) ? 'endpoint-moved' : '');
+      const code = found.code || ownEntryCode(sv, account, { shared: false }) || (!byHost && sv && endpointMoved('idrac', row, sv, idx.device(sv)) ? 'endpoint-moved' : '');
       if (!code) { const r = held ? H.editHeld('idrac', (x) => (x.id === held.id ? withPassword(x, newValue) : x)) : updateServer(sv.id, { password: newValue }, { sameDevice: true }); if (r?.ok === false) fail('idrac', r); else updated.push(held ? 'idrac-hold' : 'idrac'); }
       else if (byHost || (code !== 'not-found' && code !== 'other-account')) skip('idrac', code);
-      if (!byHost && sv) for (const x of await sameBoxEntries('idrac', row, sv, loadRegistryShared)) if (!ownEntryCode(x, account, { shared: false })) { const r = updateServer(x.id, { password: newValue }, { sameDevice: true }); if (r?.ok === false) sameBoxFail('idrac', x); }
+      if (!byHost && sv) for (const x of sameBoxEntries('idrac', row, sv, loadRegistryShared, idx)) if (!ownEntryCode(x, account, { shared: false })) { const r = updateServer(x.id, { password: newValue }, { sameDevice: true }); if (r?.ok === false) sameBoxFail('idrac', x); }
     } catch (e) { fail('idrac', e); }
   }
   return { updated, failed, skipped };
@@ -434,7 +433,7 @@ async function sharedPass(out, { db, L, kind, campaign, single, ownOp = null, by
     if (!own.size && !okHere.size) return;
     // 71 · 72회차: 원장의 값을 **확인한 접속처**(`ledger.cur_ep`)와 항목의 지금 주소가 다르면 그 항목은 검증된 것이 아니다(R71S-1 — 같은 작전의 다른 회차가 검증한 서버도 같은 규칙) ·
     //   엣지로 옮기는 중인 보관 항목도 쓰는 서버다(R71S-2). 접속처를 모르는 값도 검증된 것으로 치지 않는다(저장하지 않는 쪽).
-    const H = (_deps || {}).hold || await import('../bmusage/onboard/moveHold.js');
+    const H = (_deps || {}).hold || await import('../bmusage/onboard/moveHold.js'); const idx = await nowIndex(db);
     const movedFrom = new Map();   // **주소만** 바뀌어 검증된 것이 아닌 열쇠 → 원래 열쇠('이 회차가 직접 검증했다' 는 원래 열쇠로 본다 — 닫기 전에 주소가 바뀐 서버를 말없이 넘기지 않게 · 장비가 바뀐 것은 이 회차의 서버가 아니다)
     const at = (prefix, id, acct, here) => {
       const key = `${prefix}:${id}`;
@@ -443,7 +442,7 @@ async function sharedPass(out, { db, L, kind, campaign, single, ownOp = null, by
       if (endpointChange(ep, now) === 'addr' && !(ep.u && now.u && ep.u !== now.u)) movedFrom.set(`${prefix}-moved:${id}`, key);
       return `${prefix}-moved:${id}`;
     };
-    const userKey = (prefix, s, acct) => at(prefix, s.id, acct, { host: s.host, port: s.port, uuid: prefix === 'idrac' ? idracTag(H, s) : '' });
+    const userKey = (prefix, s, acct) => at(prefix, s.id, acct, { host: s.host, port: s.port, uuid: prefix === 'idrac' ? idx.device(s) : '' });
     const vmKey = (v, acct) => at('vm', v.id, acct, { uuid: v.instanceUuid });
     const memo = new Map();
     const pause = createYielder();

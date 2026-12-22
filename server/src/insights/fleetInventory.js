@@ -345,8 +345,8 @@ async function buildServerUniverse(hosts, vcSkip = {}) {
   const universeDupes = [];
   const seenIds = new Set(measured.map((s) => String(s.serverId ?? '')));
   const ownerByKey = new Map();
-  const names = createNameClaims();   // 이름이 같아도 서비스 태그가 다르면 다른 장비다(73회차 R73L-3 은 표시 이름만 · 74회차 R74L-2 부터 호스트명도 — 판정은 idrac/sameBox.js 하나)
-  const own = (srv, keys) => { for (const k of keys) { if (!k) continue; if (!ownerByKey.has(k)) ownerByKey.set(k, srv); names.add(k, srv); } };
+  const names = createNameClaims([...measured, ...registry.filter((s) => s.type !== 'ome').map((s) => ({ source: 'idrac', serviceTag: getInventory(s.id)?.system?.serviceTag || s.serviceTag }))]);   // 이름이 같아도 서비스 태그가 다르면 다른 장비다(73회차 R73L-3 은 표시 이름만 · 74회차 R74L-2 부터 호스트명도 — 판정은 idrac/sameBox.js 하나)
+  const own = (srv, all) => { const keys = all.filter(Boolean); for (const k of keys) if (!ownerByKey.has(k)) ownerByKey.set(k, srv); names.add(keys, srv); };
   for (const m of measured) own(m, [norm(m.serviceTag), ...(m.hostNames || []).map(norm)]);
   const noteUniverse = (s, why, k, serviceTag = s.serviceTag) => {
     if (seenIds.has(String(s.id))) return;
@@ -360,8 +360,8 @@ async function buildServerUniverse(hosts, vcSkip = {}) {
     const inv = getInventory(s.id);
     const serviceTag = (inv?.system?.serviceTag || s.serviceTag || '').trim();   // 장비가 알린 값이 먼저(allMeasuredPower 의 serverIdentity 와 같다)
     const tag = norm(serviceTag);
+    const hit = names.same(matchKeys(s), { source: 'idrac', serviceTag, vcenterId: s.vcenterId });   // 태그로 겹친 것도 장부에 남긴다(sameBox.js) — 먼저 부른다
     if (tag && seenTag.has(tag)) { noteUniverse(s, 'tag', tag, serviceTag); continue; }
-    const hit = matchKeys(s).find((k) => names.taken(k, { source: 'idrac', serviceTag, vcenterId: s.vcenterId }));
     if (hit) { noteUniverse(s, 'host', hit, serviceTag); continue; }
     const hostNames = [...new Set([...(s.hostNames || []).map(norm), tag].filter(Boolean))];
     extras.push({
@@ -614,17 +614,17 @@ export async function getFleetInventory(snap) {
     try {
       // 로컬/원격으로 이미 잡힌 물리 서버는 제외하고 병합(서비스태그/호스트명 사전 dedup → 이중계산 방지).
       const seenTag = new Set(servers.map((s) => norm(s.serviceTag)).filter(Boolean));
-      const names = createNameClaims();   // 서비스태그가 있어도 호스트명 충돌을 함께 검사(서비스태그 없는 로컬 행과의 이중계산 방지) — 태그가 다른 다른 법인의 같은 이름은 다른 장비(sameBox.js)
+      const edgeServers = getEdgeFleetServers(); const names = createNameClaims([...servers, ...edgeServers]);   // 서비스태그가 있어도 호스트명 충돌을 함께 검사(서비스태그 없는 로컬 행과의 이중계산 방지) — 태그가 다른 다른 법인의 같은 이름은 다른 장비(sameBox.js)
       const keysOf = (s) => [...new Set((s.hostNames || []).map(norm).filter(Boolean))];
-      for (const s of servers) for (const k of keysOf(s)) names.add(k, s);
+      for (const s of servers) names.add(keysOf(s), s);
       const seenUntagged = new Set();   // 같은 엣지가 '태그가 없었을 때의 id' 를 같게 보낸 둘은 예전처럼 하나로 — 서비스 인벤토리의 옛 고정이 두 서버에 걸리지 않는다는 전제(svcInventoryReview6 '남긴 것 ①')
-      for (const e of getEdgeFleetServers()) {
+      for (const e of edgeServers) {
         const t = norm(e.serviceTag); const keys = keysOf(e);
-        if ((t && seenTag.has(t)) || keys.some((k) => names.taken(k, e)) || (e.untaggedServerId && seenUntagged.has(e.untaggedServerId))) continue;
+        if (names.same(keys, e) || (t && seenTag.has(t)) || (e.untaggedServerId && seenUntagged.has(e.untaggedServerId))) continue;
         servers.push(e);
         if (e.untaggedServerId) seenUntagged.add(e.untaggedServerId);
         if (t) seenTag.add(t);
-        for (const k of keys) names.add(k, e);
+        names.add(keys, e);
       }
     } catch { /* 엣지 데이터 없음 무시 */ }
   }

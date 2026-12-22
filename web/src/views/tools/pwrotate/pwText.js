@@ -93,6 +93,8 @@ const TONE = {
 };
 export const stateTone = (state) => TONE[state] || 'gray';
 export const ledgerTone = (phase) => (phase === 'verified' ? 'green' : phase === 'planned' ? 'blue' : phase === 'sent' || phase === 'check' ? 'red' : 'gray');
+/** ‘다시 대기로’ 를 고를 수 있는 행 — 서버 `runner.retryTargets` 와 같은 조건. 단계가 뺀 서버도 된다: 주소를 되돌렸으면 이 회차에서 이어 한다(75회차 R75L-2). */
+export const canRetry = (r) => ['unreachable', 'failed', 'mismatch'].includes(r.rawState) || (r.rawState === 'pending' && ['unreachable', 'mismatch'].includes(r.state)) || (r.rawState === 'excluded' && ['endpoint-moved', 'target-gone'].includes(r.reason));
 export const execLabel = (exec) => (EXEC_LABEL[exec] || (String(exec || '').startsWith('edge:') ? `법인 엣지 ${String(exec).slice(5)}` : String(exec || '—')));
 
 /** 시각 — 값이 없으면 '—'(0 으로 읽지 않는다). */
@@ -139,8 +141,11 @@ export function opSteps(op) {
   ];
 }
 
-/** 지금 할 일 한 줄(값이 없는 이유를 단정하지 않는다 — 상태만 말한다). */
-export function nextHint(op) {
+/**
+ * 지금 할 일 한 줄(값이 없는 이유를 단정하지 않는다 — 상태만 말한다).
+ *  noneReady = 대기 서버는 있는데 지금 넣을 수 있는 서버가 없다(75회차 R75M-2 — ‘다시 대기로’ 돌린 서버는 다시 점검하고 새 값을 만들어야 들어가는데 '다음 단계를 시작할 수 있습니다' 라고 했다).
+ */
+export function nextHint(op, noneReady = false) {
   if (!op) return '';
   if (op.status === 'done') return '닫은 회차입니다.';
   if (op.status === 'cancelled') return '취소한 회차입니다.';
@@ -150,6 +155,7 @@ export function nextHint(op) {
   if (op.phase === 'prechecked') return '새 값을 만드세요 — 원장에 먼저 기록한 뒤에만 서버로 보냅니다.';
   if (op.phase === 'planned') return '시험 변경을 시작하세요 — 지정한 대수만 바꾸고 검증합니다.';
   const s = op.summary || { by: {} };
+  if ((s.by?.pending || 0) > 0 && noneReady) return '대기 서버가 있지만 지금 넣을 수 있는 서버는 없습니다 — ② 사전 점검을 통과하고 ③ 새 값이 만들어진 서버만 들어갑니다.';
   if ((s.by?.pending || 0) > 0) return '다음 단계를 시작할 수 있습니다 — 확인 필요 서버가 있으면 먼저 살펴보세요.';
   if ((s.attention || 0) > 0) return '대기 서버는 없습니다 — 확인 필요 서버를 정리한 뒤 닫으세요.';
   return '모든 서버를 처리했습니다 — 회차를 닫으세요.';

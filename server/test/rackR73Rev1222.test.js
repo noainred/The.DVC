@@ -12,7 +12,7 @@ const { R, DB, IDR, addI, store, fleet, sent, targets, run, close, reverify, tmp
 after(G.done);
 const got = (host) => [...new Set(sent.filter(([h]) => h === host).map((x) => x[2]))]; const DAY = 86_400_000;
 /** 그 회차의 재검증 시각을 ago 밀리초 전으로 · 재검증을 마쳤다고 적힌 시각 · 주기 확인 한 번(그 회차가 끝날 때까지) */
-const due = async (id, ago) => (await DB.pwDb()).run("UPDATE ops SET cfg = json_set(cfg, '$.reverifyAt', ?, '$.reverifiedAt', NULL) WHERE id = ?", Date.now() - ago, id);
+const due = async (id, ago) => { const db = await DB.pwDb(); db.run('UPDATE op_targets SET rev_at = NULL WHERE op_id = ?', id); db.run("UPDATE ops SET cfg = json_set(cfg, '$.reverifyAt', ?, '$.reverifiedAt', NULL) WHERE id = ?", Date.now() - ago, id); };   // 새 차례 — 앞 차례에 본 시각도 지운다(75회차)
 const doneAt = async (id) => JSON.parse((await DB.pwDb()).get('SELECT cfg FROM ops WHERE id = ?', id).cfg).reverifiedAt;
 const tick = async (id) => { await R.tick(); for (let i = 0; i < 300 && R.isRunning(id); i += 1) await new Promise((r) => { setTimeout(r, 10); }); };
 

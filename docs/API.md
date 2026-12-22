@@ -152,8 +152,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/bareos-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:180](../server/src/routes/central/opsRoutes.js#L180) |
 | POST | `/bareos-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:202](../server/src/routes/central/opsRoutes.js#L202) |
 | GET | `/bareos-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:192](../server/src/routes/central/opsRoutes.js#L192) |
-| GET | `/bm-folders` | `requireCentral` | [server/src/routes/central/storageRoutes.js:314](../server/src/routes/central/storageRoutes.js#L314) |
-| GET | `/bm-maint` | `requireCentral` | [server/src/routes/central/storageRoutes.js:297](../server/src/routes/central/storageRoutes.js#L297) |
+| GET | `/bm-folders` | `requireCentral` | [server/src/routes/central/storageRoutes.js:317](../server/src/routes/central/storageRoutes.js#L317) |
+| GET | `/bm-maint` | `requireCentral` | [server/src/routes/central/storageRoutes.js:300](../server/src/routes/central/storageRoutes.js#L300) |
 | GET | `/bm-onboard` | `requireCentral` | [server/src/routes/central/storageRoutes.js:264](../server/src/routes/central/storageRoutes.js#L264) |
 | GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:420](../server/src/routes/central/opsRoutes.js#L420) |
 | POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:425](../server/src/routes/central/opsRoutes.js#L425) |
@@ -215,7 +215,7 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/sanswitch-perf` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:141](../server/src/routes/central/pduSanRoutes.js#L141) |
 | POST | `/sanswitch-test-result` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:200](../server/src/routes/central/pduSanRoutes.js#L200) |
 | GET | `/storage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:93](../server/src/routes/central/storageRoutes.js#L93) |
-| POST | `/storage-data` | `requireCentral` | [server/src/routes/central/storageRoutes.js:330](../server/src/routes/central/storageRoutes.js#L330) |
+| POST | `/storage-data` | `requireCentral` | [server/src/routes/central/storageRoutes.js:333](../server/src/routes/central/storageRoutes.js#L333) |
 | POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:652](../server/src/routes/central/opsRoutes.js#L652) |
 | GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:633](../server/src/routes/central/opsRoutes.js#L633) |
 | GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:808](../server/src/routes/central.js#L808) |

@@ -45,6 +45,14 @@ test('R74M-3 배포에서 뺀 서버를 되살아나기 전에 다시 등록하�
   assert.equal(HOLD.settleHold('edge-a', { appliedSig: sig, rejected: 0 }, { ED, BM, IDR }).restored, 1); assert.deepEqual(reg('db5'), [['KR0901', 'vcC', 'OWN-5']]);
 });
 
+test('75회차 시험 공백 — 되살아날 서버를 그 사이 다른 화면에서 이미 등록했으면 그 등록을 고치는 행이다(막지 않는다) · 두 엣지의 제거 대기 중 하나라도 이 서버의 것이면 되살리지 않는다', async () => {
+  await put('db9', 'KR-CENTRAL', '10.51.11.1', 'KR0911', '10.51.12.1', 'central'); await put('db9', 'KR-EDGE', '10.51.11.1', 'KR0911', '10.51.12.1', 'edge'); drop('db9'); ED.settlePending('edge-a', ED.deployFor('edge-a', { verified: true }).sig); assert.equal(code(await one('db9', 'KR-CENTRAL', '10.51.11.1', 'KR0911', '10.51.12.1', 'central')), 'reject:edge-to-central');
+  addI('KR0911', '10.51.11.1', { name: 'db9', serviceTag: 'KR0911' }); const r = await one('db9', 'KR-CENTRAL', '10.51.11.1', 'KR0911', '10.51.12.1', 'central'); assert.deepEqual([r.action, r.idrac === 'new', r.os], ['new', false, 'new'], JSON.stringify(r)); settle();
+  const o = { edgeOf: (vc) => (vc === 'vcE' ? { agent: 'edge-a', online: true } : vc === 'vcD' ? { agent: 'edge-b', online: true } : null) }; const go = async (...x) => { const { ap } = await up(line(...x), o); assert.equal(ap.ok, true, JSON.stringify(ap)); };
+  await go('dc1', 'DE', '10.52.13.9', 'DE0913', '10.52.14.9', 'edge'); drop('dc1', 'edge-b'); await go('dc1', 'KR-CENTRAL', '10.51.13.1', 'KR0913', '10.51.14.1', 'central'); await go('dc1', 'KR-EDGE', '10.51.13.1', 'KR0913', '10.51.14.1', 'edge'); drop('dc1');
+  assert.deepEqual(ED.allPendingRemovals().filter((r) => r.name === 'dc1').map((r) => r.serviceTag), ['KR0913', 'DE0913'], '이 서버의 대기가 앞에 있다'); const { sig } = ED.deployFor('edge-b', { verified: true }); assert.equal(HOLD.settleHold('edge-b', { appliedSig: sig, rejected: 0 }, { ED, BM, IDR }).restored, 0, 'edge-a 가 아직 반영하지 않았다'); assert.equal(settle().restored, 1); settle('edge-b');
+});
+
 test('R74M-3 답하지 않는 다른 엣지의 같은 이름 때문에 되살아나지 못하지 않는다 — 태그를 모르거나 같으면 기다린다 · 두 엣지의 제거 대기를 다 본다', async () => {
   const edgeOf = (vc) => (vc === 'vcE' ? { agent: 'edge-a', online: true } : vc === 'vcD' ? { agent: 'edge-b', online: true } : null); const o = { edgeOf }; const go = async (...x) => { const { ap } = await up(line(...x), o); assert.equal(ap.ok, true, JSON.stringify(ap)); };
   const both = async (n, x, tag2) => { await go(n, 'DE', `10.53.${x}.9`, tag2, `10.54.${x}.9`, 'edge'); drop(n, 'edge-b'); await go(n, 'KR-CENTRAL', `10.53.${x}.1`, `KRX${x}1`, `10.54.${x}.1`, 'central'); await go(n, 'KR-EDGE', `10.53.${x}.1`, `KRX${x}1`, `10.54.${x}.1`, 'edge'); drop(n, 'edge-a'); };
@@ -62,6 +70,10 @@ test('옮기는 중인 서버의 주소를 태그 없이 바꾼 행 — 그 서�
 test('옮기는 중인 서버의 OS 주소는 포트까지 견준다 — 같은 주소의 다른 포트(NAT)는 다른 서버다', async () => {
   const mv = (n, port, vc, via) => up(`${n},${vc},https://10.56.5.1,ci,KRNAT1,10.56.6.1,${port},co,${via}`); await mv('nat1', 2222, 'KR-CENTRAL', 'central'); assert.equal((await mv('nat1', 2222, 'KR-EDGE', 'edge')).ap.ok, true); assert.equal(HOLD.heldAddrs().find((h) => h.name === 'nat1').osPort, 2222); drop('nat1');
   const at = async (port) => code((await look(`nat2,KR-CENTRAL,,,,10.56.6.1,${port},co,central`)).rows[0]); assert.deepEqual([await at(2222), await at(22)], ['reject:existing-conflict', 'new']);
+});
+
+test('75회차 시험 공백 — 배포한 서버에 OS 를 더하는 행: 적은 포트로 견준다(같은 주소의 다른 포트에 등록된 중앙 서버는 다른 서버다)', async () => {
+  await put('nt1', 'KR-EDGE', '10.56.7.9', '', '10.56.8.5', 'edge'); G.addB('nt9', '10.56.8.1', { vcenterId: 'vcE' }); const at = async (port) => (await look(`nt1,KR-EDGE,,,,10.56.8.1,${port},co,edge`)).rows[0]; const r = await at(2222); assert.equal(code(r), 'update', JSON.stringify(r)); assert.equal((await at(22)).action, 'reject');
 });
 
 test('두 엣지가 아직 여는 같은 이름 — 어느 쪽 서버의 행이든 막는다(중앙에 보관이 없는 서버)', async () => {
@@ -103,7 +115,7 @@ test('이름이 같은 두 서버를 같은 장비로 볼 것인가(sameBox) —
   const { createNameClaims } = await import(`${S}/idrac/sameBox.js`); const idr = (serviceTag, vcenterId = 'vcC') => ({ source: 'idrac', serviceTag, vcenterId }); const ed = (remoteAgent, serviceTag, vcenterId) => ({ source: 'edge', remoteAgent, serviceTag, vcenterId }); const rm = (collectorId, serviceTag, vcenterId) => ({ source: 'remote', collectorId, serviceTag, vcenterId });
   const T = [['한 등록부의 두 항목', idr('TAGA'), idr('TAGB'), false], ['태그를 모르는 앞 서버', idr(''), idr('TAGB'), true], ['태그를 모르는 뒤 서버', idr('TAGA'), idr(''), true], ['공장 기본 태그', idr('0000000'), idr('TAGB'), true], ['중앙과 엣지 · 다른 법인', idr('TAGA', 'vcC'), ed('e1', 'TAGB', 'vcD'), false], ['중앙과 엣지 · 같은 법인', idr('TAGA', 'vcD'), ed('e1', 'TAGB', 'vcD'), true],
     ['중앙과 엣지 · 법인을 모름', idr('TAGA', ''), ed('e1', 'TAGB', 'vcD'), true], ['뒤 서버의 법인을 모름', idr('TAGA', 'vcC'), ed('e1', 'TAGB', ''), true], ['같은 엣지', ed('e1', 'TAGA', 'vcD'), ed('e1', 'TAGB', 'vcD'), false], ['다른 엣지 · 같은 법인', ed('e1', 'TAGA', 'vcD'), ed('e2', 'TAGB', 'vcD'), true], ['같은 원격 수집기', rm('c1', 'TAGA', 'vcD'), rm('c1', 'TAGB', 'vcD'), false], ['다른 원격 수집기 · 같은 법인', rm('c1', 'TAGA', 'vcD'), rm('c2', 'TAGB', 'vcD'), true], ['OME', idr('TAGA'), { source: 'ome', serviceTag: 'TAGB', vcenterId: 'vcD' }, true]];
-  for (const [name, first, second, want] of T) { const c = createNameClaims(); assert.equal(c.taken('n', second), false); c.add('n', first); assert.equal(c.taken('n', second), want, name); assert.equal(c.taken('other', second), false); }
+  for (const [name, first, second, want] of T) { const c = createNameClaims(); assert.equal(c.same(['n'], second), ''); c.add(['n'], first); assert.equal(c.same(['other'], second), ''); assert.equal(c.same(['n'], second), want ? 'n' : '', name); }
 });
 
 test('보관은 그 iDRAC 이 답한 태그를 함께 적는다 — 파일을 다시 읽어도 · 태그가 없던 예전 보관은 등록할 때의 태그', async () => {

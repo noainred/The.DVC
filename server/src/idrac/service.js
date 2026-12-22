@@ -173,19 +173,21 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   const out = [];
   // serverId 또는 물리 식별자(서비스태그/호스트)가 이미 집계됐으면 false — 같은 물리 서버가 여러 소스(iDRAC/OME/원격)로
   // 중복 집계되어 서버 수·전력 합이 부풀려지는 것을 방지.
+  const reg = loadRegistryShared(); const remote = remotePowerEntries();
+  const known = [...reg.filter((s) => s.type !== 'ome').map((s) => ({ source: 'idrac', serviceTag: serverIdentity(s.id, s).serviceTag })), ...remote.map((r) => ({ source: 'remote', collectorId: r.collectorId, serviceTag: r.serviceTag }))];
   const dedupTracker = () => {
     const seen = new Set();        // serverId 중복 방지
     const seenTag = new Set();     // 물리 식별자 중복 방지 — 서비스 태그
-    const names = createNameClaims();   // 이름(호스트명 · 주소) — 태그가 다른 두 서버는 이름이 같아도 다른 장비다(sameBox.js)
+    const names = createNameClaims(known);   // 이름(호스트명 · 주소) — 태그가 다른 두 서버는 이름이 같아도 다른 장비다(sameBox.js). 값을 보내지 않은 서버의 태그도 알려 준다(누가 값을 보내느냐로 대수가 바뀌지 않게)
     return (entry, serviceTag, hostNames) => {
       if (seen.has(entry.serverId)) return false;
       const st = norm(serviceTag);
       const hosts = [...new Set((hostNames || []).map(norm).filter(Boolean))];
       const who = { ...entry, serviceTag };
-      if ((st && seenTag.has(st)) || hosts.some((h) => names.taken(h, who))) return false; // 다른 소스로 이미 집계된 동일 서버
+      if (names.same(hosts, who) || (st && seenTag.has(st))) return false; // 다른 소스로 이미 집계된 동일 서버
       seen.add(entry.serverId);
       if (st) seenTag.add(st);
-      hosts.forEach((h) => names.add(h, who));
+      names.add(hosts, who);
       return true;
     };
   };
@@ -212,8 +214,7 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   const POWER_STALE_MS = envPositive(process.env.POWER_CURRENT_STALE_MS, 2 * 3_600_000);
   const nowTs = Date.now();
   // 물리 실측 소스(iDRAC 직접 + OME 장비 + 원격 수집기).
-  // v3.80(2026-12-04 멈춤 프로파일 기동 94~96초): 등록부를 세 번 통째로 복사했다(데모 한 번 약 20~35ms) — 이 함수는 항목을 읽기만 하므로 얼린 공유본 하나.
-  const reg = loadRegistryShared();
+  // v3.80(2026-12-04 멈춤 프로파일 기동 94~96초): 등록부를 세 번 통째로 복사했다(데모 한 번 약 20~35ms) — 이 함수는 항목을 읽기만 하므로 얼린 공유본 하나(위 reg).
   // v3.80 3차(2026-12-04 멈춤 표본 — 데모 31.8초 identKeys · tryAddPhysical 안에서 209~251ms): 등록부 · OME 디바이스 · 원격 항목 · vCenter 호스트를
   //   한 동기 덩어리로 돌았다. 항목 사이에 시간 기준으로 양보한다 — 입력은 모두 이 호출이 잡은 사본(얼린 등록부 · latestAll 새 Map · allOmeDevices 배열 ·
   //   remotePowerEntries 배열 · 충돌 목록)이라 양보 중 바뀌어도 결과는 같다(중복 제거 순서도 그대로).
@@ -257,7 +258,7 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
     // v2.605(CEN2605-03): 법인별 항목을 전부 본다 — 같은 호스트명을 두 법인이 보고하면 **둘 다** 다른 서버다. 그 호스트는
     //   호스트명으로 중복 제거하지 않는다(h:esx01 로 묶으면 한 법인 서버가 다시 빠진다) — 서비스태그로만 묶는다.
     const conflictHosts = new Set(remoteHostConflicts({ now: nowTs, staleMs: POWER_STALE_MS }).map((x) => x.host)); // v2.606 RECENT2606-02: 신선한 항목끼리만
-    for (const r of remotePowerEntries()) {
+    for (const r of remote) {
       await y();
       const host = r.host;
       if (r.watts == null || !Number.isFinite(r.watts)) continue;

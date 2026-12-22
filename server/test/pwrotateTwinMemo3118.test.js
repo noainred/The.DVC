@@ -827,7 +827,7 @@ test('5차 3번 — 재검증의 섞인 서버(흐름 그대로: 다음 작전�
       const t = row(op.id, b.key);
       if (!restored) assert.deepEqual([t.state, t.reason], ['check', 'verify-reject']);
       else {
-        assert.equal(t.state, 'changed'); assert.equal(t.detail || '', detail0, 'root 를 확인하지 못했다 — 재검증 통과로 적지 않는다');
+        assert.equal(t.state, 'changed'); assert.equal(detail0, ''); assert.equal(t.detail, '재검증 못 함 — 원장의 값이 맞는지 판정하지 못했습니다', 'root 를 확인하지 못했다 — 재검증 통과로 적지 않는다(75회차부터는 말한다)');
         // admin 이 통했다(그 거부 기록이 풀린다) → 다음 주기에는 경유로 root 까지 확인한다
         assert.deepEqual(await reverify(), ['login|admin|ok', 'su|root|ok'], tag);
         assert.match(row(op.id, b.key).detail || '', /^재검증 통과/);

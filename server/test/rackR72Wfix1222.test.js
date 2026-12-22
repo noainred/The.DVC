@@ -75,9 +75,12 @@ async function realOp(name, ids, during) {
   await R.closeOp(op.id, {}); return out;
 }
 
-
 const { store } = await import(`${S}/store.js`); store.snapshot = { ...store.get(), vcenters: [{ id: 'vcC', name: 'KR-CENTRAL' }, { id: 'vcF', name: 'KR-FAB' }] };   // 폴더의 법인은 지금 화면의 목록에서 찾는다
 const mkKey = (name, o = {}) => { const r = KS.addKey({ name, privateKey: ed25519Key().pem, ...o }, { by: 't' }); assert.equal(r.ok, true, JSON.stringify(r)); return r.key.id; };
+
+const RUN = await import(`${S}/bmusage/onboard/onboardRun.js`); const D = await RUN.defaultOnboardDeps();
+const look = async (rows, o) => (await RUN.analyzeUpload(Buffer.from(`${HDR}\r\n${rows.map(line).join('\r\n')}\r\n`, 'utf8'), { ctx: ctxOf(o) })).rows;
+const put = async (rows) => { const r = await look(rows); const a = RUN.applyOnboard(r, { D, by: 'x' }); assert.equal(a.ok, true, JSON.stringify(a)); return r; };
 
 test('R72W-2 풀 수 없는 길을 시키지 않는다 — 막은 곳이 엣지로 옮기는 중인 서버면 되살리거나 반영을 기다리라고 말하고, 섞여 있으면 몇 대인지 말한다(키 회전 · 키 폴더 · 계정 삭제 · 계정 저장)', async () => {
   const [k1, k3] = [mkKey('w-old'), mkKey('w-dir')]; assert.equal(KS.updateKeyPlacement(k3, { folderCorp: 'vcF' }).ok, true); const lin = acct('w-lin', 'os', 'P'); const dev = acct('w-idr', 'idrac', 'P');
@@ -125,16 +128,12 @@ test('R72W-4 회차의 메모 — 저장하지 못한 서버를 회차가 센다
 });
 
 /* ── 온보딩 판정 · 적용 ── */
-const RUN = await import(`${S}/bmusage/onboard/onboardRun.js`); const D = await RUN.defaultOnboardDeps();
 const CORPS = [{ id: 'vcC', name: 'KR' }, { id: 'vcE', name: 'EDGE' }]; const HDR = 'name,corp,idrac_host,idrac_cred,service_tag,os_host,os_port,os_cred,collect_via';
 const ctxOf = (o = {}) => RUN.buildOnboardCtx({ D, corps: CORPS, isEdge: false, myCorps: [], edgeOf: (vc) => (vc === 'vcE' ? { agent: 'edge-a', online: true } : null), rttOf: () => null, canView: () => true, canWrite: () => true, fullScope: true, ownerTier: true, ...o }).ctx;
 const ip = (h) => (h ? `https://${h}` : '');
 /** [이름, 태그, iDRAC, OS, {법인 · 포트 · 수집 · iDRAC 계정}] → CSV 행 */
 const line = ([n, tag, i, o, x = {}]) => `${n},${x.corp || 'KR'},${ip(i)},${i ? x.cred || 'c-idr' : ''},${tag},${o},${o ? x.port ?? '22' : ''},${o ? 'c-os' : ''},${x.via || 'central'}`;
-const look = async (rows, o) => (await RUN.analyzeUpload(Buffer.from(`${HDR}\r\n${rows.map(line).join('\r\n')}\r\n`, 'utf8'), { ctx: ctxOf(o) })).rows;
-const put = async (rows) => { const r = await look(rows); const a = RUN.applyOnboard(r, { D, by: 'x' }); assert.equal(a.ok, true, JSON.stringify(a)); return r; };
 const oss = (h) => BM.listBmServersRaw().filter((x) => x.host.startsWith(h)).map((x) => [x.name, x.host, x.id]); const says = (r, c) => r.warnings.find((w) => w.code === c)?.text || '';
-
 
 test('R72W-5 온보딩 — iDRAC 칸만 적은 갱신에 거짓 "OS 등록이 남는다" 를 말하지 않는다 · 포트를 적은 두 행의 같은 주소는 표기가 달라도 겹친다', async () => {
   acct('c-idr', 'idrac', 'P1'); acct('c-os', 'os', 'O1'); await put([['v1', 'TV1', '10.85.1.1', '10.85.2.1']]);

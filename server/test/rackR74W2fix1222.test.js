@@ -42,7 +42,7 @@ test('R74W-5 이동을 취소해 저절로 되살린 서버 — 이름 · 겹침
   assert.deepEqual((await rows('full')).restored.map((x) => [x.name, x.os + x.idrac, x.skipped]), [['au2', 0, 2], ['au1', 2, 0]], '새것부터');
   assert.deepEqual((await rows('cadm')).restored.length, 2); assert.deepEqual((await rows('dadm')).restored, [], '다른 법인 관리자에게는 없다');
   const a = audits(); assert.equal(a.length, 2); const by = Object.fromEntries(a.map((x) => [x.target, x])); assert.match(by.au1.detail, /1대 되살림.*이름이 같은 다른 서버/); assert.match(by.au2.detail, /넣지 않은 등록 2건/); assert.match(by.au1.user, /^edge:Edge-A$/i);
-  assert.deepEqual([JSON.parse(by.au1.before), JSON.parse(by.au1.after)], [{ held: ['au1'] }, { held: [], registered: { au1: { os: true, idrac: true } } }]); assert.deepEqual(JSON.parse(by.au2.after).registered, { au2: { os: false, idrac: false } }); assert.doesNotMatch(JSON.stringify(a), /10\.95|common/, '주소 · 비밀 없음');
+  assert.deepEqual([JSON.parse(by.au1.before), JSON.parse(by.au1.after)], [{ held: ['au1'] }, { held: [], registered: { au1: { os: true, idrac: true, sameName: true } } }]); assert.deepEqual(JSON.parse(by.au2.after).registered, { au2: { os: false, idrac: false } }); assert.doesNotMatch(JSON.stringify(a), /10\.95|common/, '주소 · 비밀 없음');
   await pull(); assert.equal(audits().length, 2, '같은 인출이 되풀이되어도 한 번만');
 });
 
@@ -82,4 +82,10 @@ test('되살리기 — OS 등록의 짝: 같은 법인 같은 이름의 iDRAC �
 test('누락 점검 — 이름은 대소문자를 가리지 않는다 · 대상에서 빠진 서버의 OS 등록을 따로 떠 있는 등록이라고 하지 않는다', async () => {
   const M = await import(`${S}/bmusage/onboard/missing.js`); assert.equal(M.fleetNames([{ name: 'DB9', vcenterId: 'vcC' }])('db9', 'vcC'), true); assert.equal(M.fleetNames([{ name: 'db9', vcenterId: 'vcC' }])('DB9', 'vcC'), true);
   const m = M.missingCheck({ targets: [], skipped: [{ name: 'sk1', vcenterId: 'vcC', reason: 'corp-off' }], osRegistry: [{ name: 'sk1', vcenterId: 'vcC', id: 'o1', enabled: true, host: '10.0.0.9' }] }).rows; assert.deepEqual(m.filter((x) => x.name === 'sk1').map((x) => x.bucket), ['none']);
+});
+
+test('R75W-1 되살린 서버가 많아도 감사 로그에 이름이 모두 있다 — 20대씩 나눠 남긴다', async () => {
+  const names = Array.from({ length: 25 }, (_, i) => `many-${i + 1}`); names.forEach((n, i) => { const k = addB(n, `10.97.1.${i + 1}`); if (i === 3) assert.equal(BM.setBmServerInherit(k.slice(3), { on: true, clearOwn: true, by: 't' }).ok, true); hold(n, { os: k }); }); addB('many-25', '10.97.2.1'); const before = audits().length; await pull();
+  const a = audits().slice(0, audits().length - before); assert.equal(a.length, 2); assert.deepEqual(a.flatMap((x) => x.target.split(', ')).sort(), [...names].sort()); assert.deepEqual(a.map((x) => / · (\d+~\d+번째\(모두 25대\))$/.exec(x.detail)?.[1]).sort(), ['1~20번째(모두 25대)', '21~25번째(모두 25대)']);
+  const reg = Object.assign({}, ...a.map((x) => JSON.parse(x.after).registered)); assert.deepEqual([reg['many-25'], reg['many-4'], reg['many-5']], [{ os: false, idrac: false }, { os: true, idrac: false, reapprove: true }, { os: true, idrac: false }], '이미 등록되어 넣지 않은 서버 · 다시 승인해야 접속하는 서버');
 });

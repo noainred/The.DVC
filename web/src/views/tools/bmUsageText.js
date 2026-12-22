@@ -195,7 +195,7 @@ export function missingFootnotes(rows = []) {
   if (kinds.has('no-os-cred')) out.push('**OS 계정 없음** — 그 서버는 CPU·메모리만(iDRAC 텔레메트리) 읽습니다. 디스크·네트워크·HBA 를 보려면 특수 기능 › 베어메탈 스토리지에 그 호스트를 등록하세요(같은 계정을 두 번 등록하지 않도록 그 등록부를 재사용합니다).');
   if (kinds.has('no-idrac')) out.push('**iDRAC 등록 없음** — 수동 태그로 베어메탈이 된 ESXi 호스트일 수 있습니다. OS 계정만 있으면 다섯 지표를 모두 읽습니다.');
   if (kinds.has('no-idrac-cred')) out.push('**iDRAC 계정 없음** — 이 화면 ‘설정’ 의 **CSV · Excel 로 서버 등록**에서 그 서버의 행에 idrac_cred(공통 계정 이름)를 적어 올리세요.');
-  if (kinds.has('os-ambiguous')) out.push('**OS 등록 모호** — 같은 이름 · 주소의 OS 등록이 여럿(주소가 다름)이거나, ‘수집에 추가’ 한 서버에 법인이 지정되지 않은 등록뿐입니다. 어느 장비인지 몰라 OS 로 접속하지 않습니다 — 이 화면 ‘설정’ 의 **CSV · Excel 로 서버 등록**에서 그 서버의 행에 corp(법인)를 적어 올리세요.');
+  if (kinds.has('os-ambiguous')) out.push('**OS 등록 모호** — 같은 이름 · 주소의 OS 등록이 여럿(주소가 다름)이거나, ‘수집에 추가’ 한 서버에 법인이 지정되지 않은 등록뿐입니다. 어느 장비인지 몰라 OS 로 접속하지 않습니다 — 법인이 비어 있으면 이 화면 ‘설정’ 의 **CSV · Excel 로 서버 등록**에서 그 서버의 행에 corp(법인)를 적어 올리고, 같은 법인에 이름이 같은 등록이 여럿이면 특수 기능 › 베어메탈 스토리지에서 이 서버의 것이 아닌 등록을 지우거나 이름을 바꾸세요.');
   if (kinds.has('os-foreign')) out.push('**OS 등록 다른 법인** — 이름 · 주소가 맞는 OS 등록이 다른 법인으로 지정돼 있어 쓰지 않습니다(다른 법인 서버의 주소 · 계정으로 접속하지 않게). 법인이 잘못 적혔으면 이 화면 ‘설정’ 의 **CSV · Excel 로 서버 등록**에서 맞는 corp(법인)를 적어 올리세요.');
   if (kinds.has('idrac-disabled')) out.push('**iDRAC 등록 꺼짐** — 그 iDRAC 등록이 ‘사용 안 함’ 이라 그 계정으로 로그인하지 않습니다. 이 화면 ‘설정’ 의 **CSV · Excel 로 서버 등록**에서 그 서버의 행에 enabled=true 를 적어 올리면 다음 주기부터 읽습니다.');
   if (kinds.has('os-disabled')) out.push('**OS 등록 꺼짐** — 그 OS 계정 등록이 ‘사용 안 함’ 이라 SSH 하지 않습니다. 특수 기능 › 베어메탈 스토리지에서 켜면 다음 주기부터 디스크·네트워크·HBA 까지 읽습니다.');

@@ -81,6 +81,10 @@ async function realOp(name, ids, during) {
   await R.closeOp(op.id, {}); return out;
 }
 
+const RUN = await import(`${S}/bmusage/onboard/onboardRun.js`); const D = await RUN.defaultOnboardDeps();
+const look = async (rows, o) => (await RUN.analyzeUpload(Buffer.from(`${HDR}\r\n${rows.map(line).join('\r\n')}\r\n`, 'utf8'), { ctx: ctxOf(o) })).rows;
+const put = async (rows) => { const r = await look(rows); const a = RUN.applyOnboard(r, { D, by: 'x' }); assert.equal(a.ok, true, JSON.stringify(a)); return r; };
+
 test('R71S-1 · R71S-3 실제 회차 — 도는 사이 주소가 바뀐 항목에는 새 비밀번호를 저장하지 않고 말한다 · 엣지로 옮기는 중이 된 항목은 보관에 저장하고 말한다 · 그대로인 항목은 예전대로', async () => {
   for (const [id, h] of [['r1', '10.90.1.1'], ['r2', '10.90.1.2'], ['r3', '10.90.1.3']]) { addI(id, `https://${h}`); devices.set(h, 'OLD-1'); }
   const out = await realOp('실제 회차', ['r1', 'r2', 'r3'], () => { assert.deepEqual(IDR.updateServer('r1', { host: 'https://10.66.6.6' }).droppedSecrets, ['password']); move({ idrac: 'r2' }); });
@@ -162,14 +166,11 @@ test('같은 뿌리 — 키 회전은 옮기는 중인 서버의 키 참조도 �
 });
 
 /* ── 온보딩 판정 · 적용 ── */
-const RUN = await import(`${S}/bmusage/onboard/onboardRun.js`); const D = await RUN.defaultOnboardDeps();
 const CORPS = [{ id: 'vcC', name: 'KR' }, { id: 'vcE', name: 'EDGE' }]; const HDR = 'name,corp,idrac_host,idrac_cred,service_tag,os_host,os_port,os_cred,collect_via';
 const ctxOf = (o = {}) => RUN.buildOnboardCtx({ D, corps: CORPS, isEdge: false, myCorps: [], edgeOf: (vc) => (vc === 'vcE' ? { agent: 'edge-a', online: true } : null), rttOf: () => null, canView: () => true, canWrite: () => true, fullScope: true, ownerTier: true, ...o }).ctx;
 const ip = (h) => (h ? `https://${h}` : '');
 /** [이름, 태그, iDRAC, OS, {법인 · 포트 · 수집 · iDRAC 계정}] → CSV 행 */
 const line = ([n, tag, i, o, x = {}]) => `${n},${x.corp || 'KR'},${ip(i)},${i ? x.cred || 'c-idr' : ''},${tag},${o},${o ? x.port ?? '22' : ''},${o ? 'c-os' : ''},${x.via || 'central'}`;
-const look = async (rows, o) => (await RUN.analyzeUpload(Buffer.from(`${HDR}\r\n${rows.map(line).join('\r\n')}\r\n`, 'utf8'), { ctx: ctxOf(o) })).rows;
-const put = async (rows) => { const r = await look(rows); const a = RUN.applyOnboard(r, { D, by: 'x' }); assert.equal(a.ok, true, JSON.stringify(a)); return r; };
 const oss = (h) => BM.listBmServersRaw().filter((x) => x.host.startsWith(h)).map((x) => [x.name, x.host, x.id]); const says = (r, c) => r.warnings.find((w) => w.code === c)?.text || '';
 
 test('R71L-3 OS 주소만 이어받은 다른 서버 — 거부하고 앞 서버의 OS 등록은 그대로 · 엣지로 보내는 행도 · 같은 서버라는 근거(태그 · iDRAC 주소 · 이름)가 있으면 예전대로', async () => {

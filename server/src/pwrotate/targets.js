@@ -7,6 +7,7 @@
  *  · AD 가입 여부는 그 법인의 AD 목록을 **끝까지 읽었을 때만** 가입 · 미가입을 말한다. 못 읽었거나 덜 읽었으면 '모름'.
  *  · 실행 위치(local | edge:<이름>)는 그 법인 vCenter 의 담당(vmclone/dispatch.js execTargets)과 같다 — 법인 서버는 법인 엣지가 바꾼다.
  */
+import path from 'node:path';
 import { osFamilyOf } from './classify.js';
 import { loadSettings } from './settings.js';
 
@@ -75,6 +76,17 @@ export function twinIndex(rows) {
 }
 
 export const execOf = (tg) => (!tg ? 'none' : tg.where === 'local' ? 'local' : tg.where === 'edge' ? `edge:${tg.agent}` : tg.where === 'conflict' ? 'conflict' : 'none');
+/**
+ * 이 서버의 비밀번호를 **어디에서** 다루는가 — 규칙은 여기 하나다. 대상 목록(composeTargets)과 보내기 직전의 물음(nowAt.js)이 함께 쓴다(75회차 R75L-1 — 재현: 74회차가 nowAt.js 에 따로 적은 규칙이
+ *   서버 등록의 엣지 위임(agent)을 몰라, 엣지에 맡긴 물리 서버로 갈 비밀번호가 중앙에서 나갔다 — 중앙 망의 같은 사설 주소 장비가 바뀌고 '변경됨' 이 됐다).
+ *  · 물리 서버(bm · x)는 등록에 적힌 엣지 · iDRAC 은 그 법인을 맡은 곳(법인이 없거나 vCenter 목록에 없는 법인이면 이 포탈) · VM · ESXi 는 그 vCenter 를 맡은 곳.
+ * @returns {string} 'local' | 'edge:<이름>' | 'none' | 'conflict'
+ */
+export function execAt(kind, { agent = '', vcenterId = '' } = {}, execMap) {
+  if (kind === 'bm' || kind === 'x') return s(agent, 64) ? `edge:${s(agent, 64)}` : 'local';
+  const tg = s(vcenterId, 128) ? execMap.get(s(vcenterId, 128)) : null;
+  return kind === 'idrac' && !tg ? 'local' : execOf(tg);
+}
 
 /** 호스트 이름 꼴(마디마다 글자 · 숫자 · - · _) — 표시 이름('DB 서버 1호(db01)')이나 빈 값은 아니다. 길이를 먼저 자른다. */
 const HOSTNAME_RE = /^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63}){0,10}$/;
@@ -217,8 +229,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const mark = marks.get(key);
       const fam = (mark?.kind === 'linux' || mark?.kind === 'windows') ? mark.kind : osFamilyOf(vm.guestOS);
       const k = fam ? `vm-${fam}` : 'vm-unknown';
-      const tg = execMap.get(String(vm.vcenterId));
-      const exec = execOf(tg);
+      const exec = execAt('vm', vm, execMap);
       let channel = 'guest'; let noChannel = '';
       if (vm.template) { channel = 'none'; noChannel = 'template'; }
       else if (!fam) { channel = 'none'; noChannel = 'kind-unknown'; }
@@ -237,7 +248,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const fam = (mark?.kind === 'linux' || mark?.kind === 'windows') ? mark.kind : (o.kind === 'bm-linux' ? 'linux' : o.kind === 'bm-windows' ? 'windows' : null);
       const agent = s(o.agent, 64);
       const vcenterId = s(o.corp, 128) || (agent ? (agentVc.get(lc(agent)) || '') : '');
-      const exec = agent ? `edge:${agent}` : 'local';
+      const exec = execAt('bm', o, execMap);
       let channel = 'ssh'; let noChannel = '';
       if (!fam) { channel = 'none'; noChannel = 'kind-unknown'; }
       else if (!s(o.host)) { channel = 'none'; noChannel = 'no-channel'; }
@@ -254,7 +265,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
   } else if (kind === 'esxi') {
     for (const h of hosts) {
       if (!h?.id || h.vcenterId == null) continue;
-      const tg = execMap.get(String(h.vcenterId)); const exec = execOf(tg);
+      const exec = execAt('esxi', h, execMap);
       const moref = String(h.id).startsWith(`${h.vcenterId}:`) ? String(h.id).slice(String(h.vcenterId).length + 1) : '';
       const ok = (demo ? !!moref : /^host-[0-9]{1,12}$/.test(moref)) && exec !== 'none' && exec !== 'conflict';
       rows.push(base({ key: `esxi:${h.id}`, kind: 'esxi', family: 'device', channel: ok ? 'esxi' : 'none', noChannel: ok ? '' : 'no-channel', name: s(h.name), hostName: s(h.name), ip: s(h.mgmtIp || h.name, 255), vcenterId: String(h.vcenterId), exec, moref, uuid: s(h.serviceTag, 64), ad: 'unknown', adDc: null, alt: altIdrac(String(h.vcenterId), [h.name], h.serviceTag, exec) }));
@@ -263,8 +274,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
     for (const d of idrac) {
       if (!d?.id) continue;
       const vcenterId = s(d.vcenterId, 128);
-      const tg = vcenterId ? execMap.get(vcenterId) : null;
-      const exec = tg ? execOf(tg) : 'local';
+      const exec = execAt('idrac', d, execMap);
       const at = idracAddr(d.host);
       // 평문(http://)으로 등록된 iDRAC 은 통로 없음(v3.116 점검 C2) — 후보 값(Basic) · 새 값(PATCH)을 평문으로 보내지 않는다. 사유는 따로(등록값을 https 로 고치면 된다).
       const plain = at?.plain === true;
@@ -303,7 +313,7 @@ export async function loadTargets(kind = 'os') {
     import('../store.js'), import('../config.js'), import('../central/inventory.js'), import('../vmclone/dispatch.js'), import('../mock/demo/flags.js'), import('./db.js'),
     import('../datacenter/store.js').catch(() => null),
   ]);
-  const path = await import('node:path'); const { fileMissing } = await import('../util/fileMissing.js');   // 134회차: '정말 없는가' 는 ENOENT 만 — 확인 못 함은 '있다' 로 보고 던진다
+  const { fileMissing } = await import('../util/fileMissing.js');   // 134회차: '정말 없는가' 는 ENOENT 만 — 확인 못 함은 '있다' 로 보고 던진다
   const cfg = loadVcenterConfig();
   if (!cfg.file && !fileMissing(path.join(config.configDir, 'vcenters.json'))) throw Object.assign(new Error('vCenter 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
   // 데모(mock)는 등록부 파일이 비어 있다 — 복제 작업과 같은 조립(targetsNow)으로 수집 스냅샷의 vCenter 를 채운다.
@@ -333,8 +343,8 @@ export async function loadTargets(kind = 'os') {
   } else if (kind === 'idrac') {
     const R = await import('../idrac/registry.js');
     if (R.registryLoadError?.()) throw Object.assign(new Error('iDRAC 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });
-    const { idracTagNow } = await import('../idrac/deviceTag.js');
-    idrac = R.loadRegistry().map(({ password: _p, ...r }) => ({ ...r, deviceTag: idracTagNow(r) }));   // 장비가 스스로 답한 태그(74회차 R74S-3 — 등록부의 태그는 비었거나 앞 장비의 것일 수 있다)
+    const { deviceReader } = await import('./deviceNow.js'); const tagOf = deviceReader();
+    idrac = R.loadRegistry().map(({ password: _p, ...r }) => ({ ...r, deviceTag: tagOf(r, execAt('idrac', r, execMap)) }));   // 장비가 스스로 답한 태그(74회차 R74S-3 — 등록부의 태그는 비었거나 앞 장비의 것일 수 있다)
   }
   // 다른 접근 경로(v3.95) — OS · ESXi 회차는 iDRAC 등록부를 읽어 '등록된 iDRAC 이 있는가' 를 본다. 못 읽어도 대상 목록은 만든다(그 칸만 '확인 못 함').
   let idracAlt = null;

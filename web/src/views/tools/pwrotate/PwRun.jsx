@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, stageText, uncomparedText, waveName } from './pwText.js';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, canRetry, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, stageText, uncomparedText, waveName } from './pwText.js';
 import { ActMsg, Badge, ConfirmModal, Kpi, KvList, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
@@ -281,7 +281,6 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const singleKeys = op.cfg.method !== 'single' ? [] : op.cfg.singleScope === 'all' ? [['*', '전부']]
     : op.cfg.singleScope === 'corp' ? op.corps.map((c) => [c.corp, c.corpName])
       : [...new Set((rows || []).map((r) => r.kind))].map((k) => [k, labels.kind[k] || k]);
-  const pickable = (r) => ['unreachable', 'failed', 'mismatch'].includes(r.rawState) || (r.rawState === 'pending' && ['unreachable', 'mismatch'].includes(r.state));
   const pickedKeys = [...picked];
 
   const doPlan = async () => {
@@ -326,7 +325,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
 
   // 재검증 — 열린 회차의 ⑥ 상자와 닫힌 회차의 상자가 **같은 단추 · 같은 요청**을 쓴다(3차 F3: 닫은 뒤 문구가 '재검증으로 확인하세요' 인데 닫힌 회차에는 단추가 없었다.
   //   서버 `POST /ops/:id/verify {re:true}` 는 닫힌 회차도 받는다 — 회차 상태는 닫힌 채로 둔다). OTP 는 그 상자의 OTP 칸(본인 OTP · 동작마다 새 코드).
-  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.${x.moved ? ` 주소 · 장비가 바뀌었거나 목록에 없는 ${x.moved}대는 하지 않습니다(사유 칸).` : ''}`)}>변경된 서버 재검증</button>;
+  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.${x.moved ? ` 주소 · 장비가 바뀌었거나 목록에 없거나 맡은 곳을 정할 수 없는 ${x.moved}대는 하지 않습니다(사유 칸).` : ''}`)}>변경된 서버 재검증</button>;
   const stopBtn = running ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => act.run('stop', () => postJson(`/admin/pwrotate/ops/${id}/stop`, {}), '멈춤을 요청했습니다 — 새 묶음을 보내지 않습니다.').then(after)} style={{ borderColor: 'var(--red)', color: 'var(--red)', minHeight: 36 }}>멈춤(OTP 없이)</button> : null;
 
   return (
@@ -348,7 +347,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
             </span>
           ))}
         </div>
-        <Note>{nextHint(op)} 지금 단계: <b>{stageText(op)}</b></Note>
+        <Note>{nextHint(op, !!preview && !preview.error && !preview.count && !corpSel.size)} 지금 단계: <b>{stageText(op)}</b></Note>
         {op.note ? <Note tone="amber">{op.note}</Note> : null}
       </div>
 
@@ -441,7 +440,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
                 <div style={rowStyle}>
                   <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('verify', 'verify', {}, (x) => `${x.started}대를 검증합니다(다시 보내지 않음).`)}>결과 모르는 서버 검증</button>
                   {reverifyBtn}
-                  <button type="button" className="btn" disabled={!!act.busy || !pickedKeys.length} title="닿지 못함 · 변경 거절 · 후보 불일치 서버를 표에서 고른 뒤" onClick={() => post('retry', 'retry', { keys: pickedKeys }, (x) => `${x.reset}대를 다시 대기로 돌렸습니다.`).then(() => setPicked(new Set()))}>고른 {pickedKeys.length}대 다시 대기로</button>
+                  <button type="button" className="btn" disabled={!!act.busy || !pickedKeys.length} title="닿지 못함 · 변경 거절 · 후보 불일치, 또는 주소 · 장비가 바뀌거나 목록에 없어 뺀 서버를 표에서 고른 뒤" onClick={() => post('retry', 'retry', { keys: pickedKeys }, (x) => `${x.reset}대를 다시 대기로 돌렸습니다.`).then(() => setPicked(new Set()))}>고른 {pickedKeys.length}대 다시 대기로</button>
                 </div>
                 <div style={rowStyle}>
                   <button type="button" className="btn" disabled={!!act.busy} onClick={() => openConfirm({ type: 'close', cancel: false })}>회차 닫기…</button>
@@ -526,7 +525,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
               <tbody>
                 {facets.shown.map((r) => (
                   <tr key={r.key}>
-                    <td>{pickable(r) || (r.rawState === 'pending' && !r.prechecked) ? <input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /> : null}</td>
+                    <td>{canRetry(r) || (r.rawState === 'pending' && !r.prechecked) ? <input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /> : null}</td>
                     <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}{r.pilot ? <span className="muted"> · 시험</span> : null}<TwinNote twin={r.twin} /></td>
                     <td>{r.ip || '—'}</td>
                     <td>{r.corpName}</td>

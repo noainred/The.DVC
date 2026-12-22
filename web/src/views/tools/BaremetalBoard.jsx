@@ -124,7 +124,7 @@ export default function BaremetalBoard({ vc, onServer, bm = false, dcLabel = '' 
           <div className="bmb-sub muted">
             <span>인벤토리 최신 수집 <b>{ageText(board.newestAt, now)}</b></span>
             <span>판정 기준 <b>iDRAC 부품 상태</b> — 못 읽은 장비·부품은 정상에도 장애에도 넣지 않고 따로 셉니다</span>
-            {board.authStopped > 0 && <span className="badge amber" title="인증 실패로 주기 수집을 멈춘 서버 — 베어메탈 사용률 › 설정 › CSV · Excel 로 서버 등록에서 idrac_cred(공통 계정)를 고쳐 올리거나 설정 › iDRAC 서버 등록에서 맞는 계정으로 다시 스캔하면 수집을 다시 시작합니다">인증 실패로 수집 정지 {board.authStopped}</span>}
+            {board.authStopped > 0 && <span className="badge amber" title="인증 실패로 주기 수집을 멈춘 서버 — CSV · Excel 로 등록한 서버는 베어메탈 사용률 › 설정 › CSV · Excel 로 서버 등록에서 idrac_cred(공통 계정)를 고쳐 올리고, 대역 스캔으로 등록한 서버는 설정 › iDRAC 서버 등록에서 맞는 계정으로 다시 스캔하면 수집을 다시 시작합니다">인증 실패로 수집 정지 {board.authStopped}</span>}
           </div>
         </div>
         <div className="bmb-tools">
