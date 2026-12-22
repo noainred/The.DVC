@@ -28,7 +28,7 @@ const sub = (setup, code) => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: d, DATA_DIR: d }, encoding: 'utf8' });
     const line = r.stdout.trim().split('\n').pop();
     try { return { out: JSON.parse(line), dir: d, files: fs.readdirSync(d) }; } catch { throw new Error(`${r.stdout}\n${r.stderr}`); }
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 };
 
 test('F-1 — 조회 무제한 + 쓰기 vcA 관리자는 전역 목록 · vcB 무시 대역을 바꾸지 못한다', async () => {

@@ -54,5 +54,5 @@ test('③ AUDIT_MAX=-5 여도 감사 로그 정리가 기록을 지우지 않는
     const code = `const m = await import(${JSON.stringify(mod)}); for (let i = 0; i < 10; i++) m.logAudit({ user: 'u', action: 'a' + i }); console.log(m.listAudit({ limit: 100 }).total);`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: dir, DATA_SOURCE: 'mock', AUDIT_MAX: '-5' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     assert.equal(Number(out.trim().split('\n').pop()), 10, '감사 기록이 지워졌다');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });

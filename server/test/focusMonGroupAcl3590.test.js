@@ -59,6 +59,11 @@ const FILE = path.join(DIR, 'focusmon-targets.json');
 const reset = () => { fs.rmSync(FILE, { force: true }); registry._resetForTest(); };
 const add = (name, host, group = '', agent = '') => registry.addTarget({ name, host, port: 22, username: 'dvcmon', agent, group }, { agents: agent ? [agent] : [] }).target;
 
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const { store: mainStore } = await import('../src/store.js');
+const W = await import('../../web/src/views/tools/focusMonAclText.js');   // 이름 공간으로(옛 판본에 없는 이름이어도 이 파일 전체가 깨지지 않게)
+const { stripComments } = await import('./_stripComments.js');
+
 test('① 순수 — 저장 목록 정리 · 막는 판정 · 화면 보기', () => {
   const acl = GA.normAcl({ DB: ['b', 'b', 'bad name', 'c'], Gone: ['b'], WAS: [], X: 'b', __proto__: ['b'] }, ['DB', 'WAS', 'X']);
   assert.deepEqual({ ...acl }, { DB: ['b', 'c'] }, '없는 그룹 · 빈 목록 · 배열 아닌 값 · 이름 규칙 밖은 버린다');
@@ -346,7 +351,6 @@ test('④ 변이 3회차 — 표시 이름 근거는 별칭이 아니다 · 제�
 });
 
 /* ── 반증 3차 다시 설계(acl3-1 ~ 3-6) — 같은 서버(별칭)는 등록부의 주소 + 담당 노드 하나(결정적 근거) ───────────────────────────── */
-const { store: mainStore } = await import('../src/store.js');
 /** 중앙 스냅샷을 잠깐 바꾼다(인벤토리 VM 근거 재현 — 끝나면 원래 get 으로). */
 const withSnapshot = async (snap, fn) => { mainStore.get = () => snap; try { return await fn(); } finally { delete mainStore.get; } };
 const hello = (t, hostname) => store.putTestResult(t.id, { ok: true, kind: 'ok', hello: { hostname } });
@@ -509,8 +513,6 @@ test('⑤ 반증 3차 acl3-3 — CSV 가 줄마다 문을 불러도 주소 표�
 });
 
 /* ── 반증 4차(acl4-1) — 화면 잠금(그룹 카드의 이름 바꾸기 · 지우기)과 서버 판정을 같은 입력으로 대조 ─────────────────────────────────── */
-const W = await import('../../web/src/views/tools/focusMonAclText.js');   // 이름 공간으로(옛 판본에 없는 이름이어도 이 파일 전체가 깨지지 않게)
-const { stripComments } = await import('./_stripComments.js');
 
 test('⑥ 반증 4차 acl4-1 — 그룹 카드의 이름 바꾸기 · 지우기 잠금이 서버 renameGroup · deleteGroup 응답과 같다(계정 3 · 그룹 8)', async () => {
   seed3();   // DB(db-31 · 제한 b) · OPS(db-31-ops — db-31 의 별칭) · H(빈 그룹)

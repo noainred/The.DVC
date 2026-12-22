@@ -46,7 +46,7 @@ test('표지별 메모 · 폴백 · 5단계 함수와 같은 동작', () => {
     fs.writeFileSync(f, '{ broken');
     _resetFeatureMinEdgeVersionForTest();
     assert.equal(featureMinEdgeVersion(STAGE6_TITLE_RE, { notesFile: f, fallback: () => '2.970.0' }), '2.970.0', '노트를 못 읽으면 지금 번호');
-  } finally { _resetFeatureMinEdgeVersionForTest(); _resetPerfOpsMinEdgeVersionForTest(); fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { _resetFeatureMinEdgeVersionForTest(); _resetPerfOpsMinEdgeVersionForTest(); try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('6단계 엣지 경로 모듈은 최소 버전을 숫자로 박지 않는다', async () => {

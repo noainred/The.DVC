@@ -130,7 +130,7 @@ test('Store: 추가/수정/삭제 + 자격증명 redact + 빈 비밀번호는 �
 
     assert.equal(s2.removeTarget(t.id), true);
     assert.equal(s2.targets.length, 0);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('Store: 손상된 설정 파일은 .corrupt 보존 후 빈 값으로 시작(원본 덮어쓰기 방지)', () => {
@@ -141,7 +141,7 @@ test('Store: 손상된 설정 파일은 .corrupt 보존 후 빈 값으로 시작
     assert.equal(s.targets.length, 0);
     const preserved = fs.readdirSync(dir).filter((f) => f.startsWith('uag-config.json.corrupt.'));
     assert.equal(preserved.length, 1, '손상본이 보존되어야 함');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ------------------------------ Auth ------------------------------ */
@@ -202,7 +202,7 @@ test('서버 --port 0: 임의 포트로 열고 UAGMON_LISTENING 으로 실제 �
     assert.equal(meta.authRequired, false, '로컬 바인딩은 인증 없음(데스크톱 앱 모드)');
   } finally {
     child.kill();
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 

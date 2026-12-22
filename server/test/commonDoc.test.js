@@ -48,7 +48,7 @@ test('--check 는 낡음을 종료코드 1 로 알린다(CI 경고 단계가 기
     fs.writeFileSync(path.join(tmp, 'a.md'), md);
     assert.equal(fs.readFileSync(path.join(tmp, 'a.md'), 'utf8') === md, true);
     assert.equal(`${md}x` === md, false);
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   const r = spawnSync(process.execPath, ['scripts/common-doc.mjs', '--check'], { cwd: ROOT, encoding: 'utf8' });
   assert.ok(r.status === 0 || r.status === 1, `--check 종료코드 ${r.status}: ${r.stderr}`);
   if (r.status === 1) assert.match(r.stderr, /node scripts\/common-doc\.mjs/, '낡았으면 다시 만드는 명령을 알려 준다');
@@ -288,6 +288,6 @@ test('못 읽으면 실패한다 — 풀리지 않는 import · 빈 공용 위�
     const ok = cat.scopes[0].modules.find((m) => m.file === 'server/src/util/ok.js');
     assert.deepEqual([ok.users, ok.areas, ok.tests, ok.summary], [1, 1, 1, '정상 모듈']);
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });

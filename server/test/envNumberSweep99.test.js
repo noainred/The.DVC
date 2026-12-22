@@ -233,7 +233,7 @@ function readConstants(envOverrides) {
     const m = /@@(.*)@@/s.exec(r.stdout || '');
     assert.ok(m, `자식 프로세스 실패(${r.status}): ${(r.stderr || '').slice(-800)}`);
     return JSON.parse(m[1]);
-  } finally { fs.rmSync(cfg, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(cfg, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 
 test('99 ② 실제 모듈 — Infinity · −5 · 1e400 · 숫자 아님(시한은 3e9 도)은 기본값과 같다', { timeout: 300_000 }, () => {

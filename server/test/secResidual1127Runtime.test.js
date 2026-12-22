@@ -201,7 +201,7 @@ test('T4 build-package.sh --node-tarball — 저장소 고정값과 다른 압�
     const r5 = run(path.join(ROOT, BUILD), ['--offline', '--node-tarball', tar, '--out', out], { env: { NODE_SHA256: h } });
     assert.notEqual(r5.code, 0);
     assert.match(r5.err, /저장소 고정값/);
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('T4 build-package.sh --node-tarball — 고정값과 맞으면 통과(이름이 아니라 NODE_VERSION 의 줄로) · 고정되지 않은 버전은 실패', () => {
@@ -231,9 +231,9 @@ test('T4 build-package.sh --node-tarball — 고정값과 맞으면 통과(이�
     const r4 = run(path.join(repo2, BUILD), ['--offline', '--node-tarball', tar, '--out', path.join(d, 'o')]);
     assert.notEqual(r4.code, 0);
     assert.match(r4.err, /고정값 파일\(packaging\/node-runtime\.sha256\)을 읽지 못했습니다/);
-    fs.rmSync(repo, { recursive: true, force: true });
-    fs.rmSync(repo2, { recursive: true, force: true });
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+    try { fs.rmSync(repo, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
+    try { fs.rmSync(repo2, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('T4 build-package.sh 온라인 분기(가짜 curl) — SHASUMS 는 통과해도 저장소 고정값과 다르면 풀지 않는다', () => {
@@ -271,8 +271,8 @@ test('T4 build-package.sh 온라인 분기(가짜 curl) — SHASUMS 는 통과�
     const r3 = run(path.join(repo, BUILD), ['--out', path.join(d, 'o3')], { env, pathPrefix: bin });
     assert.notEqual(r3.code, 0);
     assert.doesNotMatch(r3.out, /checksum OK/);
-    fs.rmSync(repo, { recursive: true, force: true });
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+    try { fs.rmSync(repo, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('T4 build-collector-win.sh — 고정값에 없는 zip 은 도구 검사 · unzip · 웹 빌드 전에 막힌다(해시로 조회)', () => {
@@ -305,9 +305,9 @@ test('T4 build-collector-win.sh — 고정값에 없는 zip 은 도구 검사 ·
     const r6 = run(path.join(ROOT, WIN), ['--node-zip', zip, '--node-sha256', 'c'.repeat(64), '--out', path.join(d, 'o')]);
     assert.notEqual(r6.code, 0);
     assert.match(r6.err, /--node-sha256 명시값과 다릅니다/);
-    fs.rmSync(repo, { recursive: true, force: true });
-    fs.rmSync(repo2, { recursive: true, force: true });
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+    try { fs.rmSync(repo, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
+    try { fs.rmSync(repo2, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 // ── T5 판정 · 노출 ─────────────────────────────────────────────────────────────

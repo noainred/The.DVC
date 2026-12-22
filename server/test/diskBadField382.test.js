@@ -30,8 +30,6 @@ const P = await import('../src/diskbad/probe.js');
 const SC = await import('../src/diskbad/scan.js');
 const CU = await import('../src/diskbad/cursors.js');
 
-after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
-
 const MGR = '/redfish/v1/Managers/iDRAC.Embedded.1';
 const BASE = `${MGR}/LogServices/Lclog/Entries`;
 const mgrs = { Members: [{ '@odata.id': MGR }] };
@@ -431,6 +429,7 @@ test('#12 장비 진단 상한은 UTF-8 바이트 · 건수를 못 읽은 상위
 
 // ── iDRAC 가 지금 알리는 디스크 상태(사용자 'iDRAC 정보만 가지고 판단하는 로직에 집중') ─────────────
 const V = await import('../src/diskbad/verdict.js');
+after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const bay = (n, extra = {}) => ({ id: `Disk.Bay.${n}:Enclosure.Internal.0-1:RAID.Integrated.1-1`, name: `Disk ${n}`, model: 'MZ7KH480', serial: `S${n}`, media: 'SSD', health: 'OK', state: 'Enabled', predictive: false, inVolume: true, ...extra });
 
 test('지금 상태: 판정은 파트 장애 코어 하나(주의 · 이상) · 못 읽은 값 · 빈 슬롯 · 모르는 값은 경고가 아니다', () => {

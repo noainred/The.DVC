@@ -630,7 +630,7 @@ test('⑱ 키 용도 분리(A1-03) — --add-to 대상 · 릴리스 서명 사�
     const r = spawnSync(process.execPath, [path.join(ROOT, script), '--out-dir', out, '--add-to', path.join(out, target)], { encoding: 'utf8' });
     assert.equal(r.status, 1, `${script}: ${r.stdout}${r.stderr}`);
     assert.deepEqual(fs.readdirSync(out), [], '키를 만들지 않았다');
-    fs.rmSync(out, { recursive: true, force: true });
+    try { fs.rmSync(out, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
   // 릴리스 서명 사전 점검 — 릴리스 키가 꾸러미 목록에 있으면 거부 · 목록이 없으면(ENOENT) 통과 · 깨졌으면 확인 못 함
   const R = mkKey();

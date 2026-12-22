@@ -141,7 +141,7 @@ function runLinuxBlocks({ shell = ['sh'], files = {}, dirs = [], links = {}, pre
     const last = blocks.pop();
     assert.equal(last, '', '마지막 덩어리 뒤에 내보내지 않은 줄이 없다');
     return { plain: plain.out, err: plain.err, blocks, rejoined: blocks.join('') };
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 const judgeLinux = (text) => new Map(JDG.judgeTarget(PAR.parseOutput(text, { os: 'linux', nonce: NONCE }), { os: 'linux', now: Date.UTC(2026, 11, 7, 12, 0) }).map((x) => [x.id, x]));
 const F = 'auth required pam_faillock.so preauth silent';
@@ -201,7 +201,7 @@ test('D1 쓰기 — strace 로 본 표준 출력 write 중 OSSEC1 를 실은 것
       const writes = fs.readFileSync(stF, 'utf8').split('\n').filter((l) => /write\(1, "OSSEC1 /.test(l));
       const blocks = runLinuxBlocks({ shell, files }).blocks.length;
       assert.equal(writes.length, blocks, `${label}: write ${writes.length} · 덩어리 ${blocks}`);
-    } finally { fs.rmSync(d, { recursive: true, force: true }); }
+    } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   }
 });
 

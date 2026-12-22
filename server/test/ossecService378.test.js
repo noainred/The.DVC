@@ -176,7 +176,7 @@ function realLinuxOutput(nonce) {
   const f = path.join(d, 's.sh');
   fs.writeFileSync(f, lockForTest(SCR.buildLinuxScript({ nonce }), d));
   const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 60_000 });
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   return { stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -242,7 +242,7 @@ test('③-4 통로를 가로챈 쪽 — 토큰을 받지 못하고 응답을 위
   mode.v = 'drop'; got = '';
   await assert.rejects(RPC.callService({ socketPath: sockPath, token: tok, call: 'health' }), (e) => CLI.UNAVAILABLE_CODES.includes(e.code), '받기 전에 끊기면 응답 없음 — 500 으로 새지 않는다(반증 4ⓑ)');
   await new Promise((r) => srv.close(r));
-  fs.rmSync(d2, { recursive: true, force: true });
+  try { fs.rmSync(d2, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('③-5 격리 단위(다른 계정) — OSSEC_DIR · 그룹 공유 권한(폴더 0750 · 소켓 0660 · 토큰 0640 · DB 0600)', { skip: process.platform === 'win32' }, async () => {
@@ -256,7 +256,7 @@ test('③-5 격리 단위(다른 계정) — OSSEC_DIR · 그룹 공유 권한(�
     assert.equal(fs.statSync(sv.socketPath).mode & 0o777, 0o660);
     assert.equal(fs.statSync(RPC.tokenPathFor(path.join(d2, 'state'))).mode & 0o777, 0o640);
     assert.equal(fs.statSync(path.join(d2, 'state', 'ossec.db')).mode & 0o777, 0o600, '보안 기록은 그 계정만');
-  } finally { await sv.close(); fs.rmSync(d2, { recursive: true, force: true }); }
+  } finally { await sv.close(); try { fs.rmSync(d2, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('③-3 남은 소켓 — 살아 있으면 두 번째 시작을 거부, 소켓이 아닌 파일은 지우지 않음', { skip: process.platform === 'win32' }, async () => {
@@ -413,7 +413,7 @@ test('⑤ 실제 자식 프로세스 — 띄우고 health · SIGTERM 으로 끝�
       child.kill('SIGKILL');
       await gone;
     }
-    fs.rmSync(d, { recursive: true, force: true });
+    try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 
@@ -445,7 +445,7 @@ test('⑥-2 실제 모듈 그래프 — 보안 서비스 프로세스가 평가 
   assert.ok(loaded.includes(path.join('ossec', 'service', 'handlers.js')), '훅이 그래프를 센다');
   const BAD = /^(config\.js|store\.js|security\/|auth\/|vcenter\/|gpu\/|bmstor\/|sshaccess\/|winrm\/|serverinfo\/)/;
   assert.deepEqual(loaded.filter((f) => BAD.test(f.split(path.sep).join('/'))), [], '보안 서비스가 불러오면 안 되는 모듈');
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('⑦-2 부모 감시 — 포탈이 사라지면 자식이 스스로 끝난다(반증 7 — SIGKILL 된 포탈의 자식이 고아로 남았다)', async () => {
@@ -465,7 +465,7 @@ test('⑦-2 부모 감시 — 포탈이 사라지면 자식이 스스로 끝난�
   const child = spawn(process.execPath, ['--experimental-sqlite', path.join(SRC, 'ossec', 'service', 'main.js')], { env: { PATH: process.env.PATH, CONFIG_DIR: d, OSSEC_PARENT_PID: String(dead) }, stdio: 'ignore' });
   const code = await new Promise((r) => { const t = setTimeout(() => { child.kill('SIGKILL'); r('timeout'); }, 15_000); child.once('exit', (c) => { clearTimeout(t); r(c); }); });
   assert.equal(code, 0, '부모가 없으면 정상 종료');
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('⑥ 소스 경계 — 보안 서비스는 계정 저장소를 모르고, 포탈 코드는 보안 DB 를 열지 않는다', () => {

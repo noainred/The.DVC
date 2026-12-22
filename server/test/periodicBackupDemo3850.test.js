@@ -1631,7 +1631,7 @@ test('R20 · R21 반증 20 · 21회차 — 옛 키 하나를 VM 여럿이 나눠
     const fd = fs.openSync(f, 'r+'); fs.writeSync(fd, Buffer.alloc(ps, 0xA5), 0, ps, (leaves[Math.floor(leaves.length / 2)] - 1) * ps); fs.closeSync(fd); }
   const g2 = probe(broken);
   assert.deepEqual([g2.err, g2.runs], [undefined, 0], `표 쪽 하나가 손상된 원장도 열린다: ${JSON.stringify(g2)}`);
-  for (const dir of [fresh, broken]) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of [fresh, broken]) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 
   // ③ 옛 키 하나를 VM N 이 나눠 쓰고 그 키의 옛 줄이 이력 HIST 일 — 다음 날 새 실행 N 건(규칙 ① · ② 모두 그 키로 찾는다)
   const day = D + 7; const N = 2_000; const HIST = 5;

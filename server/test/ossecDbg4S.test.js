@@ -49,7 +49,7 @@ async function mk() {
   const setTable = (table) => h.config({ op: 'lifecycle', table, meta: META });
   const idle = () => until(() => h.health().lifecycleRejudge.state === 'idle');
   const q = (view, params) => h.query({ view, scope: { vcenters: null }, detail: true, params });
-  const close = () => { try { db.close(); } catch { /* */ } fs.rmSync(d, { recursive: true, force: true }); };
+  const close = () => { try { db.close(); } catch { /* */ } try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } };
   h.run({ phase: 'begin', id: 'r1', trigger: 'manual', actor: 'admin', planned: 1 });
   return { db, h, clock, ingest, row, pt, setTable, idle, q, close };
 }

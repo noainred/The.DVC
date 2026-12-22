@@ -229,13 +229,12 @@ test('EDGE2601-01: applyPulledGpuGuestSettings 가 디스크에 반영한다', (
   assert.equal(s.vcenters.vc1.password, 'p');
 });
 
-test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* 무시 */ } });
-
 // ── 연결 검증(코디네이터 요청): 실제 pull 경로 · fosSsh 스냅샷 ──
 const http = await import('node:http');
 const { config } = await import('../src/config.js');
 const { pullGpuGuestConfigNow, gpuGuestConfigPullStatus } = await import('../src/agent/gpuGuestConfigPull.js');
 const { buildSnapshot } = await import('../src/sanswitch/collectors/fosSsh.js');
+test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* 무시 */ } });
 
 test('EDGE2601-01: 실제 pull 경로(목 중앙)가 중앙에서 지운 VM 자격증명·IP 를 엣지 파일에서 지운다', async () => {
   saveGpuGuestSettings({ enabled: true, vcenters: {

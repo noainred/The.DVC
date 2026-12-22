@@ -217,7 +217,7 @@ test('④ F5 · L-5 — 봉인을 못 푸는 동안(SECRETS_KEY 불일치) 키 �
   assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'ssh-keys.json'), 'utf8')).keys[0].privateKey, sealed, '봉인본이 그대로');
   const r3 = run(KA, `const k = KS.keyByName('prod-key'); console.log(JSON.stringify({ ok: KS.keyMaterial(k.id).ok }));`);
   assert.equal(r3.ok, true, '원래 키로 되돌리면 산다');
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('⑤ F6 · F7 · F8 · F9 · L-9 — 이동은 배포 목록 먼저(실패면 중앙 항목 그대로) · 엣지 중간 실패도 만든 항목 기록 · 손으로 둔 항목 안 덮음 · 수집 법인이 비면 적용 · 서명 기록 안 함', async () => {

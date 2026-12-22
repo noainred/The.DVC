@@ -96,7 +96,7 @@ test('C5-02 — 예약 적용은 config.js 보다 먼저 돈다(db-location.json
     const res = JSON.parse(line.slice(7));
     assert.equal(res.configDir, d);
     assert.equal(res.dbDir, dbDir, `config.js 가 예약 적용 전에 평가됐다: ${line}`);
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('C5-02 — index.js: logbuffer 다음 두 번째 import 가 예약 적용 · 적용 모듈의 import 는 무의존 leaf 뿐', async () => {
@@ -166,7 +166,7 @@ test('C5-02 — 중단 흔적이 있으면 다시 적용하지 않고 · 손상 
     assert.equal(SR.cancelStagedRestore({ configDir: d }).had, true);
     assert.equal(SR.stagedRestoreStatus({ configDir: d }).pending, null);
     assert.equal(SR.applyStagedRestore({ configDir: d }), null);
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 // ── C5-01 ───────────────────────────────────────────────────────────────────

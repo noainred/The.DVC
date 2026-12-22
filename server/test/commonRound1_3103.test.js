@@ -102,7 +102,7 @@ test('④ atomicWrite — 같은 ms 에 두 번 써도 임시 이름이 겹치�
     atomicWriteFileSync(f, new Uint8Array([4, 5]));
     assert.deepEqual([...fs.readFileSync(f)], [4, 5]);
     assert.deepEqual(fs.readdirSync(dir), ['a.json'], '임시 파일이 남지 않는다');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('⑤ withDeadline — 시한 오류가 원래 오류를 cause 로 남긴다', async () => {

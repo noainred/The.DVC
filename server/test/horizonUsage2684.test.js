@@ -147,7 +147,7 @@ test('★ DB: 일별 누적 — 같은 ts 재적재는 관측 횟수를 늘리�
     assert.ok(after.pairs.every((p) => p.firstTs >= NOW - 31 * DAY_MS), '보존일 밖 행이 남아 있다');
     assert.ok(after.pairs.length >= 2, '보존일 안의 행까지 지우면 안 된다');
     assert.equal(fs.statSync(process.env.HZSESS_DB_PATH).mode & 0o777, 0o600);
-  } finally { db._resetForTest(); delete process.env.HZSESS_DB_PATH; fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { db._resetForTest(); delete process.env.HZSESS_DB_PATH; try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('DB: 예전 스키마(latest 에 services 열 없음)를 열면 열을 더하고 그대로 쓴다', async () => {
@@ -169,7 +169,7 @@ test('DB: 예전 스키마(latest 에 services 열 없음)를 열면 열을 더�
     const rows = await db.hzLatestRecords();
     assert.deepEqual(rows[0].services, []);
     assert.deepEqual(rows[0].usageMeta, {});
-  } finally { db._resetForTest(); delete process.env.HZSESS_DB_PATH; fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { db._resetForTest(); delete process.env.HZSESS_DB_PATH; try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ─── ④ 보고서 ────────────────────────────────────────────────────────── */

@@ -110,7 +110,7 @@ test('② 사전 점검 스크립트 @@own 을 실제 bash 로 — 표지 · 남
     assert.ok(!JSON.stringify(r).includes('TopSecretAdminPw'), '파일 내용은 결과에 없다');
     assert.ok(!r.items.some((x) => x.key === 'output'), '출력이 끝까지 왔다(@@end)');
     assert.ok(!script.includes(SSH_PW));
-  } finally { A._setDepsForTest(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { A._setDepsForTest(); try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('③ 2단계가 사람이 만든 콘솔에 막히면: 아무것도 쓰지 않고 \'만들 콘솔 이름\' 을 포탈 전용 이름으로 바꾸라고 말한다', async () => {

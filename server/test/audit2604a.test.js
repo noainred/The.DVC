@@ -41,6 +41,9 @@ const closedPort = await new Promise((r) => { const s = app.listen(0, '127.0.0.1
 
 const J = { 'Content-Type': 'application/json' };
 
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const { stripComments } = await import('./_stripComments.js');
+
 test('RECENT2604-01: 토큰 이름과 스캔 설정 키가 대소문자만 달라도 배정과 결과가 같은 설정을 본다', async () => {
   const { issueAgentToken } = await import('../src/central/agentTokens.js');
   const ss = await import('../src/ipam/scanStore.js');
@@ -243,7 +246,6 @@ test('EDGE2604-02: vCenter 0개로 조기 반환해도 인벤토리·게스트 �
 
 // ── v2.604 후속(오케스트레이터 지시 ①②④) ─────────────────────────────────────────────
 
-const { stripComments } = await import('./_stripComments.js');
 const SRC = path.resolve(import.meta.dirname, '../src');
 function walk(d) { return fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : [])); }
 

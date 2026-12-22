@@ -20,7 +20,6 @@ import { EventEmitter } from 'node:events';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr31-'));
-after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 process.env.CONFIG_DIR = tmp;
 process.env.RACK_DB = path.join(tmp, 'rack.db');
 
@@ -114,6 +113,7 @@ const RT = await import(`${S}/routes/api/rack.js`);
 const R = await import(`${S}/rack/db.js`);
 const X = await import(`${S}/rack/roomXlsx.js`);
 const AU = await import(`${S}/audit.js`);
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 const routes = new Map();
 RT.registerRack({ get: (p, ...h) => routes.set(`GET ${p}`, h), post: (p, ...h) => routes.set(`POST ${p}`, h) });
 /** 가짜 응답 — 'close' 처리기는 받아 두기만 한다(줄 선 파이프라인 응답처럼 res close 가 오지 않는다). */

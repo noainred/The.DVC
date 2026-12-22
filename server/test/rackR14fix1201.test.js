@@ -391,7 +391,7 @@ test('T16-1 · F3 · F18-5: 훑기는 소비처의 code 버림 · 깃발 바꾸�
     const hits = unmarkedPersistent503(dir);
     for (const k of Object.keys(BAD)) assert.ok(hits.some((h) => h.startsWith(`${k}.js:`)), `잡아야 한다: ${k} — ${JSON.stringify(hits)}`);
     for (const k of Object.keys(GOOD)) assert.ok(!hits.some((h) => h.startsWith(`${k}.js:`)), `통과해야 한다: ${k} — ${JSON.stringify(hits)}`);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('F18-5: 상태 식 값 계산 — X.status 자리에 503 · 숫자와 연산자만 계산 · 그 밖은 판정 못 함(임의 코드 실행 없음)', async () => {

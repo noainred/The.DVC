@@ -414,7 +414,7 @@ test('S17 종료 직전 저장 — 디바운스 중에 process.exit 해도 DB �
   const db = new DatabaseSync(path.join(dir, 'os-inventory.db'));
   const row = db.prepare("SELECT os, vkey FROM vm_os_guest WHERE vm_id='vc:e1'").get();
   db.close();
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(row?.os, 'Rocky Linux 9.5', '종료 직전 저장이 DB 에 쓰지 않았다');
   assert.equal(row.vkey, 'ue1');
 });

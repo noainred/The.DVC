@@ -46,7 +46,7 @@ test('#5 — 저장이 실패하면(키 없음) 메모리 · 이 노드 수집 �
       console.log(JSON.stringify({ e1, e2, hosts: R.listDevices().map((x) => x.host) }));`], { env: { ...env0, CONFIG_DIR: d, DATA_DIR: d }, encoding: 'utf8' }); return JSON.parse(r.stdout.trim().split('\n').pop()); })();
     assert.ok(out.e1 && out.e2, '키 없음 → 저장 실패(전제)');
     assert.deepEqual(out.hosts, ['10.9.9.1'], '메모리는 그대로(수정 전: 10.9.9.77 · 10.9.9.2)');
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('#4 — 포트 사용량 설정 손상: 정리 보류(held) · PUT · 정리 409 · GET loadError', async () => {
@@ -58,7 +58,7 @@ test('#4 — 포트 사용량 설정 손상: 정리 보류(held) · PUT · 정�
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: d, DATA_DIR: d }, encoding: 'utf8' });
     const out = JSON.parse(r.stdout.trim().split('\n').pop());
     if (!out.unavailable) assert.equal(out.held, true, `손상 중 정리 보류(수정 전: 집계 24행 삭제) ${JSON.stringify(out)}`);
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   const src = rd('routes/api/sanSwitch.js');
   assert.equal((src.match(/if \(perfSettingsLoadError\(\)\) return res\.status\(409\)/g) || []).length, 2, 'PUT · 정리');
   assert.match(src, /loadError: \{ reason: String\(le\.reason \|\| ''\)\.slice\(0, 200\), readError: le\.readError === true \}/);   // 112회차: readError 를 함께 싣는다(화면이 읽기 오류 · 손상을 가른다)

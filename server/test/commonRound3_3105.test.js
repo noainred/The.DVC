@@ -66,5 +66,5 @@ test('② staticGzip — 파일이 바뀌면 옛 판본을 버리고 새 판본�
     const b = await call();
     assert.equal(b.gz, true);
     assert.notEqual(a.len, 0);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });

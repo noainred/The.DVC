@@ -951,8 +951,8 @@ test('메인 — 설치 안내: /home · /root · /run/user · /tmp · /var/tmp 
       assert.equal(sh.length, inputs.length);
       for (const [i, p] of inputs.entries()) assert.equal(MODE.installPrefixUnitVisible(p), sh[i], `규칙이 갈린다: ${JSON.stringify(p)} (install.sh ${sh[i]})`);
       if (link) assert.equal(MODE.installPrefixUnitVisible(path.join(link, 'vp')), false, '링크를 푼 경로가 /tmp 아래면 거부');
-    } finally { if (shm) fs.rmSync(shm, { recursive: true, force: true }); }
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    } finally { if (shm) try { fs.rmSync(shm, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
+  } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   const h = MODE.installHint({ configDir: '/etc/vmware-portal', here: '/home/ops/vp/app/server/src/ossec/mode.js', user: 'vmportal', version: '3.87.4', port: '4000' });
   assert.equal(h.why, 'prefix-hidden'); assert.equal(h.command, null); assert.equal(h.standard, false);
   const ok = MODE.installHint({ configDir: '/etc/vmware-portal', here: '/data/vp/app/server/src/ossec/mode.js', user: 'vmportal', version: '3.87.4', port: '4000' });

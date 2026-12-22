@@ -182,5 +182,5 @@ test('라우트 수준 — 범위 operator 에게 폴러 합계·DB 경로·동�
   if (bm.status) assert.ok(!('enterpriseAckBy' in bm.status));
   assert.ok(o.admLast && o.admLast.includes('offVms'), `off-check 가 실제로 돌아 전 법인 합계가 있어야 이 검사가 의미가 있다: ${o.admLast}`);
   assert.equal(o.out['/tools/waste/off-check'].b.lastResult?.scoped, true, 'off-check 범위 축약');
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

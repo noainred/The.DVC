@@ -56,7 +56,7 @@ test('D2-01 ① preflight 는 install.sh 와 같은 화이트리스트 — ; 공
     // 개행 거부(dbLocation2451.test.js:96)와 정상 경로는 그대로
     assert.ok(DL.preflight('/data/db\nrm -rf /').reasons.some((r) => /제어문자/.test(r)));
     assert.equal(DL.preflight(`${base}/vmware-portal.db_1`).ok, true);
-  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('D2-01 ② README 의 모든 경로(특히 원본 삭제 줄)는 인용된다 — 기존 설치의 기묘한 dbDir 도 명령이 되지 않는다', () => {
@@ -105,7 +105,7 @@ test('D2-02 ① 시스템 디렉터리 자체·가상 파일시스템·공용(st
     const link = path.join(DIR, 'tmplink');
     fs.symlinkSync('/tmp', link);
     assert.equal(DL.preflight(link).ok, false, '링크 → /tmp 거부');
-  } finally { fs.rmSync(ww, { recursive: true, force: true }); fs.rmSync(sticky, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(ww, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(sticky, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('D2-02 ② /tmp 아래 새 디렉터리·비어 있는 기존 디렉터리는 허용, 파일이 있는 기존 디렉터리는 서비스 계정 소유일 때만', () => {
@@ -127,7 +127,7 @@ test('D2-02 ② /tmp 아래 새 디렉터리·비어 있는 기존 디렉터리�
       const st = fs.statSync(full);
       assert.ok(DL.existingDirIssue(full, { ...st, mode: st.mode, uid: uid + 1 }), '다른 계정 소유는 거부');
     }
-  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('D2-02 ③ 생성 스크립트도 실행 시점에 공용 디렉터리면 chown 전에 중단한다', () => {
@@ -227,7 +227,7 @@ test('D1-2 ① 예약 복원 적용: users.json 은 계정별 tokenVersion = max
     const tv = Object.fromEntries(got.map((u) => [u.username, u.tokenVersion]));
     assert.deepEqual(tv, { alice: 6, bob: 5, carol: 1 }, '백업 시점 tv 로 되돌리면 그 뒤 폐기한 토큰이 통과한다');
     assert.equal(got.find((u) => u.username === 'alice').role, 'admin', '다른 필드는 백업 그대로');
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('D1-2 ② central-agent-tokens.json 은 현재 파일 우선 병합 — 백업에만 있는 항목은 되살리되 경고, 재해 복구(현재 없음)는 전부', () => {
@@ -253,7 +253,7 @@ test('D1-2 ② central-agent-tokens.json 은 현재 파일 우선 병합 — 백
     assert.match(r2.warnings[0].reason, /없거나 읽지 못했습니다/);
     assert.equal(SR.stagedNameIssue('central-agent-tokens.json'), null, '제외 목록에 넣지 않는다');
     assert.equal(SR.stagedNameIssue('users.json'), null);
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── D1-3 + D1-2 응답 ─────────────────────────────────────────────── */

@@ -84,6 +84,12 @@ const INLINE_OWNER_GETS = [
   '/api/tools/pdu/csv/export?passwords=1', '/api/tools/bm-storage/export.csv?secrets=1',
 ];
 
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 모듈도 첫 시험 앞에서 불러 온다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const J = await import('../src/bmusage/maint/judge.js');
+const SC = await import('../src/bmusage/maint/schedule.js');
+const ST = await import('../src/bmusage/maint/store.js');
+const R = await import('../src/bmusage/maint/runtime.js');
+
 /* ── ① ─────────────────────────────────────────────────────────────────── */
 test('① 소유자 GET 전수 — 쓰기 일부 소유자는 403(쓰기 범위 사유) · 조회 범위 소유자 · 비소유자도 403 · 전체 범위 소유자는 통과', async () => {
   const routes = await ownerGetRoutes();
@@ -146,10 +152,6 @@ test('① 재확인 N2 — 세션 보안 소유자 경고가 게이트와 같은
 });
 
 /* ── ② ─────────────────────────────────────────────────────────────────── */
-const J = await import('../src/bmusage/maint/judge.js');
-const SC = await import('../src/bmusage/maint/schedule.js');
-const ST = await import('../src/bmusage/maint/store.js');
-const R = await import('../src/bmusage/maint/runtime.js');
 const TARGET = { key: 'K1', vcenterId: 'vcA' };
 const hhmm = (ms) => SC.fmtLocal('Asia/Seoul', ms).slice(11, 16);
 const ymdhm = (ms) => SC.fmtLocal('Asia/Seoul', ms).replace(' ', 'T');

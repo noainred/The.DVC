@@ -355,7 +355,7 @@ function runChild(env) {
     const line = String(r.stdout || '').split('\n').find((l) => l.startsWith('@@'));
     assert.ok(line, `자식 출력 없음: ${String(r.stderr || '').slice(0, 600)}`);
     return JSON.parse(line.slice(2));
-  } finally { fs.rmSync(cfg, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(cfg, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 
 test('D5 ② 실제 collectOsUsage — 주 명령 exec 시한 → timeout(예전 not-linux) · 채널 오류 → ssh-error · 오류 원문(명령 전문)은 싣지 않는다', { timeout: 120_000 }, async (t) => {
