@@ -15,9 +15,15 @@
  *    변경을 보내기 **전**이면 '닿지 못함 · 시한'(미변경), 보낸 **뒤**면 '변경 보냄 · 결과 모름'(sentAccounts) 으로 끝낸다. 시한 뒤에는 검증 · 되돌리기를 새로 시작하지 않는다.
  *    (시한과 무관하게 변경 결과를 모르고 확인도 판정이 안 난 경우는 예전대로 '변경함 · 검증 대기' 다 — `pwrotateHunt3930` ③-1 이 고정한다.)
  *  · **짝(같은 서버의 다른 통로 — `t.twin`, v3.118 · 2차 점검 뒤 재설계)**: '같은 서버' 판정은 주소가 같다는 것뿐이다 — 잘못 이어진 짝에서도 최악이
- *    **'거부 1회 기록 + 예전처럼 바꿈'** 으로 묶이게, 짝 값은 **후보 맨 앞**과 **변경 전 확인** 두 곳에서만 쓴다.
- *    (a) 후보 맨 앞 — 로그인 후보(`twin.login`)와, 승격에 root 비밀번호가 필요할 때의 su 후보(`twin.check` 의 root). 일반 후보와 **똑같이** 한 번씩만 넣고
- *        맞음 · 거부를 지문과 함께 시도 기록에 남긴다(넣을 수는 부르는 쪽이 시도 예산으로 정한다 — 옛 후보를 덜어 자리를 만든다).
+ *    짝 값은 **후보 뒤**와 **변경 전 확인** 두 곳에서만 쓴다. 불변식(v3.118 3차 점검 뒤 — 사용자 승인): **짝이 있을 때의 결과와 거부 수는 짝이 없을 때보다 나쁘지 않다.**
+ *    (a) 후보 **뒤** — 로그인 후보(`twin.login`)와, 승격에 root 비밀번호가 필요할 때의 su 후보(`twin.check` 의 root). 사전 점검이 확인한 후보(`tries` · `rootTries`)를
+ *        **먼저 · 하나도 덜지 않고** 넣은 뒤에 한 번씩만 넣고, 맞음 · 거부를 지문과 함께 시도 기록에 남긴다.
+ *        **남은 자리**(`twin.left` — 부르는 쪽이 준 '이 서버 · 이 계정이 창 안에서 더 받아도 되는 거부 수')에서 **이 실행이 실제로 만든 거부**를 뺀 것이 1 이상일 때만 넣는다
+ *        (짝 값의 시도 · 확인 전부 — `twinRoom`). `left` 가 없으면 짝 값으로는 인증을 한 번도 보내지 않는다.
+ *        3차 점검 T1 · T2(재현): 직전 판은 '맨 앞' 이라 잘못 이어진 짝의 값이 거부 1회를 먼저 만들었고, 그 자리를 내려고 부르는 쪽이 맞는 후보를 덜어 서버가 '불일치' 로 끝났다.
+ *        **옛 후보로 들어갔으면 그 계정의 짝 값은 이 서버의 값이 아니다**(한 계정의 값은 하나다) — 로그인 계정의 짝 값이 그렇게 반증되면 이 실행에서는 다른 계정의 짝 값 확인도
+ *        보내지 않는다(짝이 잘못 이어졌거나 서버가 되돌려졌다 — 예전대로 바꾼다). 옛 root 후보로 su 가 됐으면 root 의 짝 값도 확인하지 않는다.
+ *        반대로 **짝 값으로 로그인됐으면**(이 서버에서 그 짝이 증명됐다) root 의 짝 값을 옛 root 후보보다 **먼저** 넣는다 — su 시도의 합은 옛 후보 수(또는 남은 자리)를 넘지 않는다.
  *    (b) 변경 전 확인 — **거부를 분명히 말하는 확인 수단**(`session.confirmStrict` — 통로가 명시한다. 비밀번호를 명시해 su 하는 길)이 있을 때만.
  *        맞으면 **다시 바꾸지 않고** `changed` + 사유 `twin-changed`(onSent 를 부르지 않는다 — 보낸 것이 없다). 거부면 시도 기록에 남기고 예전대로 자기 예정 값으로 바꾼다(`twinMiss`).
  *        수단이 없으면(Windows · nologin 계정 · 관리자 경유 — `ch.validate` 는 거부를 '모름' 으로 돌려준다) **인증 시도를 보내지 않고** 예전대로 바꾼다.
@@ -35,7 +41,7 @@ const worst = (states) => RANK.find((s) => states.includes(s)) || 'changed';
 
 /**
  * @param {object} ch 통로 — { open(t, account, password, {signal}) → {login, session?}, validate(t, account, password, {signal}) → login|'unknown' }
- * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value}], twin?:{values:{[account]:string}, fps:{[account]:string}, login:string[], check:string[]},
+ * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value}], twin?:{values:{[account]:string}, fps:{[account]:string}, login:string[], check:string[], left?:{target:number, accounts:{[name:string]:number}}},
  *                           probeAccounts:[], want:{root, login, extra:[]}, plan:{[account]:newValue}, opts:{winMode, revert} }
  * @param {'precheck'|'change'} mode
  * @param {{onSent?:(account:string)=>Promise<void>|void, signal?:AbortSignal}} [hooks]
@@ -54,26 +60,38 @@ export async function runTarget(ch, t, mode, hooks = {}) {
   const twinOf = (a) => (tw && Object.prototype.hasOwnProperty.call(tw.values, a) && typeof tw.values[a] === 'string' && tw.values[a] ? tw.values[a] : null);
   const twinFp = (a) => (tw && tw.fps && typeof tw.fps[a] === 'string' ? tw.fps[a] : '');
   const twinCheck = new Set(tw && Array.isArray(tw.check) ? tw.check : []);
+  // 남은 자리(값 없음 — 수만): 이 서버 · 계정이 시도 창 안에서 더 받아도 되는 거부 수. 짝 값의 시도 · 확인은 '이 실행이 만든 거부 + 1' 이 그 안일 때만 보낸다.
+  const left = tw && tw.left && typeof tw.left === 'object' ? tw.left : null;
+  const leftOf = (name) => { const n = Number(left?.accounts && Object.prototype.hasOwnProperty.call(left.accounts, name) ? left.accounts[name] : 0); return Number.isFinite(n) ? n : 0; };
+  let runRej = 0; const runRejBy = new Map();   // 이 실행이 만든 인증 거부(옛 후보 · 짝 값 · 확인 전부)
+  const noteRej = (name) => { runRej += 1; runRejBy.set(name, (runRejBy.get(name) || 0) + 1); };
+  const twinRoom = (name) => !!left && Number.isFinite(Number(left.target)) && runRej + 1 <= Number(left.target) && (runRejBy.get(name) || 0) + 1 <= leftOf(name);
   const suName = (a) => (t.family === 'linux' && a === 'root' ? 'su:root' : a);   // 시도 기록의 계정 이름(su 로 넣은 root 값은 따로 센다)
   const twinRejected = new Set();   // 이 실행에서 짝 값이 거부된 시도 이름 — 같은 값을 다시 넣지 않는다
   const twinMiss = [];              // 짝 값이 **거부된** 계정 가운데 이 통로가 예전대로 바꾸러 간 것(이름만 — 메모용)
   const twinUnsure = [];            // 짝 값 확인이 판정 불가였던 계정 — 그 계정부터 보내지 않았다
-  const twinTries = (tw && Array.isArray(tw.login) ? tw.login : []).filter((a) => typeof a === 'string' && twinOf(a)).map((a) => ({ account: a, fp: twinFp(a), value: twinOf(a), twin: true }));
-  const tries = [...twinTries, ...(Array.isArray(t.tries) ? t.tries : [])];
+  // 짝 값은 사전 점검이 확인한 후보 **뒤**에 붙인다(같은 값의 후보가 이미 있으면 붙이지 않는다) — 옛 후보로 들어가면 짝 값은 넣지 않는다(첫 성공에서 멈춘다)
+  const baseTries = Array.isArray(t.tries) ? t.tries : [];
+  const twinTries = (tw && Array.isArray(tw.login) ? tw.login : []).filter((a) => typeof a === 'string' && twinOf(a) && !baseTries.some((x) => x?.account === a && x.value === twinOf(a)))
+    .map((a) => ({ account: a, fp: twinFp(a), value: twinOf(a), twin: true }));
+  const tries = [...baseTries, ...twinTries];
+  const sameAsTwin = (a, tr) => !!tr && (tr.twin === true || (!!twinOf(a) && tr.value === twinOf(a)) || (!!twinFp(a) && !!tr.fp && tr.fp === twinFp(a)));
 
   // 1) 기존 값 찾기
-  let session = null; let login = null; let rejects = 0; let last = tries.length ? '' : 'no-candidate';
+  let session = null; let login = null; let rejects = 0; let tried = 0; let last = tries.length ? '' : 'no-candidate';
   for (const tr of tries) {
     if (gone()) return cut({ survey: { login: 'timeout' } });   // 시한 뒤에는 다음 후보를 넣지 않는다(끊긴 통로에 넣으면 시도 기록만 틀어진다)
-    let r;
+    if (tr.twin && !twinRoom(tr.account)) continue;            // 짝 값을 넣을 자리가 없다 — 넣지 않는다(짝이 없던 때와 같다)
+    let r; tried += 1;
     try { r = await ch.open(t, tr.account, tr.value, { signal }); }
     catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
     last = r.login;
     if (r.login === 'ok') { if (tr.fp) attempts.push({ account: tr.account, fp: tr.fp, result: 'ok' }); session = r.session; login = tr; break; }
-    if (r.login === 'reject') { attempts.push({ account: tr.account, fp: tr.fp, result: 'reject' }); rejects += 1; if (tr.twin) twinRejected.add(tr.account); continue; }
+    if (r.login === 'reject') { attempts.push({ account: tr.account, fp: tr.fp, result: 'reject' }); rejects += 1; noteRej(tr.account); if (sameAsTwin(tr.account, tr)) twinRejected.add(tr.account); continue; }
     if (STOP.has(r.login)) return out('unreachable', STOP_REASON[r.login] || 'network', { survey: { login: r.login } });
   }
-  if (!session) return out(discoveryState({ rejects, last }), t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (tries.length ? 'network' : 'no-candidate'), { survey: { login: rejects ? 'reject' : 'unknown' } });
+  // 한 번도 넣지 않았다(후보가 없거나 짝 값뿐인데 자리가 없었다) — '넣을 후보 없음' 이다(접속 실패가 아니다)
+  if (!session) return out(discoveryState({ rejects, last: tried ? last : 'no-candidate' }), t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (tried ? 'network' : 'no-candidate'), { survey: { login: rejects ? 'reject' : 'unknown' } });
 
   try {
     if (gone()) return cut({ survey: { login: 'timeout' } });
@@ -82,6 +100,11 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     const probe = await session.probe(probeAccounts).catch(() => null);
     const survey = { login: 'ok', family: t.family, account: login.account, fp: login.fp, escalation: null, isAdmin: null, isDc: null, isLocal: {}, builtinAdmin: '', domain: null };
     let loginPw = login.value; let rootPw = ''; let rootFp = '';
+    // 로그인 계정의 짝 값이 반증됐다(옛 후보로 들어갔는데 짝이 그 계정에 다른 값을 갖고 있다) — 이 실행에서는 짝 값을 어디에도 넣지 않는다(확인 포함)
+    //   짝이 그 계정의 값을 갖고 있는지는 지문(`twin.fps` — 값을 싣지 않은 계정도 지문은 온다)으로 본다.
+    const twinHas = !!twinOf(login.account) || !!twinFp(login.account);
+    const twinProven = twinHas && sameAsTwin(login.account, login);   // 짝 값으로 들어갔다 — 이 서버에서 그 짝이 증명됐다
+    const twinOff = twinHas && !twinProven;
     if (gone()) return cut({ survey: { ...survey, login: 'timeout' } });   // 시한으로 끊긴 점검을 '내부 오류 · 제외' 로 적지 않는다
     // 점검 결과를 못 읽었다 — 사전 점검에서도 '통과(대기)' 로 두지 않는다(v3.116 점검 A4 — 재현: 바꿀 계정을 모르는 서버가 통과로 남아 단계 분모에 들어가고 영영 대기였다).
     //   못 읽음은 통과가 아니다: 사전 점검이면 '닿지 못함 · 내부 오류'(미변경 · 다시 점검하면 된다), 변경이면 예전대로 제외.
@@ -94,14 +117,19 @@ export async function runTarget(ch, t, mode, hooks = {}) {
         if (s === 'ok') esc = 'sudo';
       }
       if (esc === 'none') {
-        // 짝이 검증한 root 값이 있으면 옛 root 후보보다 먼저 넣는다(같은 지문의 옛 후보는 뺀다)
-        const twinRoot = twinCheck.has('root') && twinOf('root') ? [{ fp: twinFp('root'), value: twinOf('root'), twin: true }] : [];
-        for (const rt of [...twinRoot, ...(t.rootTries || []).filter((x) => !twinRoot.length || x?.fp !== twinRoot[0].fp)]) {           // root 후보 — 이것도 시도 예산 안의 목록이다
+        // 짝이 검증한 root 값은 옛 root 후보 **뒤**에 넣는다(같은 값의 옛 후보가 있으면 따로 넣지 않는다) — 옛 후보는 받은 대로 전부 먼저 넣는다(덜지 않는다).
+        //   **짝 값으로 로그인된 서버**(이 서버에서 그 짝이 증명됐다)이고 짝이 root 의 값도 갖고 있을 때만 순서가 바뀐다: 짝의 root 값을 먼저 넣고, 옛 root 후보는
+        //   남은 자리가 있을 때만 넣는다 — 그 서버의 root 는 짝이 바꾼 값이지 옛 후보가 아니다(옛 후보를 그대로 넣으면 올바른 짝에서 거부가 짝이 없을 때보다 1회 는다).
+        const baseRoot = Array.isArray(t.rootTries) ? t.rootTries : [];
+        const twinRoot = !twinOff && twinCheck.has('root') && twinOf('root') && !baseRoot.some((x) => x?.value === twinOf('root')) ? [{ fp: twinFp('root'), value: twinOf('root'), twin: true }] : [];
+        const provenRoot = twinProven && !!twinFp('root');
+        for (const rt of provenRoot ? [...twinRoot, ...baseRoot] : [...baseRoot, ...twinRoot]) {           // root 후보 — 이것도 시도 예산 안의 목록이다
           if (gone()) break;
+          if ((rt.twin || (provenRoot && rt.value !== twinOf('root'))) && !twinRoom('su:root')) continue;
           const s = await session.trySu('root', rt.value).catch(() => 'error');
           // su 로 넣은 root 값은 'su:root' 로 따로 적는다 — SSH 의 root 로그인 거부(PermitRootLogin no)는 값이 틀렸다는 뜻이 아니어서 섞으면 안 된다
           if (s === 'ok') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'ok' }); esc = 'su'; rootPw = rt.value; rootFp = rt.fp; break; }
-          if (s === 'reject') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'reject' }); if (rt.twin) twinRejected.add('su:root'); continue; }
+          if (s === 'reject') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'reject' }); noteRej('su:root'); if (rt.twin || (twinOf('root') && rt.value === twinOf('root'))) twinRejected.add('su:root'); continue; }
           break;                                         // 판정 못 함 — 더 넣지 않는다
         }
       }
@@ -168,6 +196,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       else v = await ch.validate(t, a, value, { signal });
       return { v, how };
     };
+    // 알고 남긴 한계(3차 점검 T8): 비밀번호 없이 su 가 통과하는 서버(pam 설정 등)에서는 confirmStrict 가 틀린 짝 값에도 'ok' 를 돌려준다 — 여기서 가릴 수단이 없다(고치지 않았다).
     // 짝 값의 변경 전 확인에 쓸 수 있는가 — 통로가 '거부를 분명히 말한다' 고 명시한 수단(session.confirmStrict)이 있고, 그 수단이 통하는 계정일 때만.
     //   nologin 셸 계정은 맞는 값이어도 su 가 실패한다(거부를 말하지 못한다) · 관리자 경유 통로는 그 계정으로 인증하는 길이 아니다.
     const strictOk = (a) => typeof session.confirmStrict === 'function' && !session.viaManager && !(t.family === 'linux' && probe.shells?.[a] === 'nologin');
@@ -180,17 +209,20 @@ export async function runTarget(ch, t, mode, hooks = {}) {
       if (tv) {
         let hit = false;
         if (self) hit = login.value === tv;                              // 방금 그 값으로 로그인했다
-        else if (a === 'root' && rootPw && rootPw === tv) hit = true;   // 방금 그 값으로 su 가 됐다
-        else if (twinCheck.has(a) && !twinRejected.has(suName(a)) && strictOk(a)) {
+        else if (a === 'root' && rootPw) hit = rootPw === tv;           // 방금 su 가 된 값이 root 의 값이다 — 같으면 이미 바뀐 것이고, 다르면 짝 값은 이 서버의 값이 아니다(확인을 보내지 않는다)
+        else if (!twinOff && twinCheck.has(a) && !twinRejected.has(suName(a)) && strictOk(a) && twinRoom(suName(a))) {
           // 거부를 분명히 말하는 수단으로만 확인한다(통로가 명시 — confirmStrict). 없으면 확인 자체를 보내지 않는다(아래에서 예전대로 바꾼다).
           let c;
           try { c = await session.confirmStrict(a, tv, { root: probe.uid === 0 }); } catch { c = 'error'; }
-          if (gone() && c !== 'ok') break;                               // 시한에 끊긴 확인은 판정이 아니다 — 이 계정부터는 보내지 않는다
+          // 3차 점검 T6(재현): 예전에는 시한을 **먼저** 봐서, 확인이 거부를 돌려준 순간 시한이 지나면 그 거부가 시도 기록에서 빠졌다(서버는 인증 실패를 이미 셌다).
+          //   결과(맞음 · 거부 · 판정 불가)를 먼저 기록하고 그 뒤에 시한을 본다. 시한에 끊긴 '판정 불가' 도 남긴다 — 확인이 매번 시한까지 걸리는 서버가 영영 멈추지 않게.
+          const late = gone();
           if (c === 'ok') { hit = true; if (twinFp(a)) attempts.push({ account: suName(a), fp: twinFp(a), result: 'ok' }); }
-          else if (c === 'reject') { attempts.push({ account: suName(a), fp: twinFp(a), result: 'reject' }); twinRejected.add(suName(a)); }
+          else if (c === 'reject') { attempts.push({ account: suName(a), fp: twinFp(a), result: 'reject' }); twinRejected.add(suName(a)); noteRej(suName(a)); }
           // 맞는지 거부인지 가리지 못했다 — '맞지 않음' 으로 넘겨짚어 다시 바꾸지 않는다(이미 다른 통로가 바꾼 값일 수 있다). 이 계정부터 멈춘다.
           //   시도 기록에 'unsure' 를 남긴다 — 부르는 쪽이 다음 실행에서 이 (계정, 지문)의 확인을 빼고 예전대로 바꾼다(영구 정지 없음).
-          else { if (twinFp(a)) attempts.push({ account: suName(a), fp: twinFp(a), result: 'unsure' }); twinUnsure.push(a); break; }
+          else { if (twinFp(a)) attempts.push({ account: suName(a), fp: twinFp(a), result: 'unsure' }); if (!late) twinUnsure.push(a); break; }
+          if (late && c !== 'ok') break;                                 // 시한에 끊긴 확인은 판정이 아니다 — 이 계정부터는 보내지 않는다(멈춘 까닭은 시한이다)
         }
         if (hit) { results.push({ account: a, state: 'changed', reason: 'twin-changed', oldFp: null }); continue; }
         if (twinRejected.has(suName(a)) || (self && twinRejected.has(a))) twinMiss.push(a);

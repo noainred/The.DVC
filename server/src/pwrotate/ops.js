@@ -26,6 +26,12 @@ export const OP_KINDS = Object.freeze(['os', 'esxi', 'idrac']);
  *   화면은 `opView().sharedStore` 로만 '공통 계정 다시 판정…' 을 연다(종류 이름을 화면에 박지 않는다).
  */
 export const SHARED_STORE_KINDS = Object.freeze(['os', 'idrac']);
+/**
+ * 그 가운데 **작전 단위 다시 판정(`credsync.rejudgeShared`)으로 실제 갱신될 수 있는** 종류(v3.118 3차 F5) — 다시 판정은 '닫는 회차' 가 없어 로그인 확인 없이 쓰는 저장처를
+ *   전부 건너뛴다(`credsync` 의 `blindOk` — iDRAC 스캔 대역 · iDRAC 공통 계정 · 게스트 공용 값). 로그인 확인을 거쳐 쓰는 저장처(OS 공통 계정 — `saveAccountChecked`)가 있는 종류만 여기 든다.
+ *   iDRAC 회차에 '다시 판정…' 단추를 보이면 눌러도 늘 '건너뜀' 이다 — 화면은 `opView().sharedRejudge` 로만 단추를 연다(시험이 credsync 소스의 판정과 대조한다).
+ */
+export const REJUDGE_KINDS = Object.freeze(['os']);
 export const MAX_CANDS = 5;
 export const MAX_TARGETS = 20_000;
 export const APPROVAL_TTL_MS = 30 * 60_000;
@@ -305,7 +311,7 @@ export async function opView(id) {
   const stage = stageView(rows, waves);
   const { settings, ...cfgRest } = op.cfg;
   return {
-    id: op.id, campaign: op.campaign, kind: op.kind, sharedStore: SHARED_STORE_KINDS.includes(op.kind), scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
+    id: op.id, campaign: op.campaign, kind: op.kind, sharedStore: SHARED_STORE_KINDS.includes(op.kind), sharedRejudge: REJUDGE_KINDS.includes(op.kind), scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
     createdBy: op.created_by || '', createdAt: op.created_at, updatedAt: op.updated_at, finishedAt: op.finished_at ?? null,
     cfg: { ...cfgRest, secretFp: undefined, singleFps: undefined, hasSecretFp: !!op.cfg.secretFp },
     settings: { twoPerson: settings?.twoPerson !== false, waves, batchSize: settings?.batchSize, perAccountTries: settings?.perAccountTries, perTargetTries: settings?.perTargetTries, tryWindowMin: settings?.tryWindowMin, winMode: settings?.winMode, window: settings?.window, revert: settings?.revert !== false },
@@ -337,7 +343,7 @@ export const CLOSE_CHECK_STATES = Object.freeze(['check', 'reverted']);
  *  · attentionLeft = 닫은 뒤에도 '변경 보냄 · 확인 필요 · 검증 대기 · 되돌림' 으로 남는 서버 수(그 값은 원장에 그대로 남는다) = unknownLeft + checkLeft
  *  · candidates = 지울 기존 값 후보 수. **집계 함수는 문장마다 하나**(perf-db 규약 — 한 문장에 COUNT 둘을 넣지 않는다). 서버 이름 · 계정 이름 · 값 · 지문은 싣지 않는다.
  */
-export const CLOSE_STALE_SQL = "SELECT COUNT(*) AS n FROM op_targets t WHERE t.op_id = ? AND t.state = 'changed' AND EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = t.key)";
+export const CLOSE_STALE_SQL = "SELECT COUNT(*) AS n FROM op_targets t WHERE t.op_id = ? AND t.state = 'changed' AND EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = t.key AND EXISTS (SELECT 1 FROM ledger_hist h WHERE h.op_id = t.op_id AND h.key = st.key AND h.account = st.account AND h.event = 'verified'))";
 export async function closePreview(id) {
   const op = await opRow(id);
   const db = await pwDb();
@@ -358,6 +364,19 @@ export async function closePreview(id) {
     staleLeft: one(CLOSE_STALE_SQL, op.id),
     candidates: one('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id),
   };
+}
+
+/**
+ * '새 값이 지금 값과 같아 거절' 화면의 요약 줄에 쓰는 수(v3.118 3차 D1 — 시안 ⑫ `Twin.dc.html`: '비교하지 못한 서버 N대(원장에 현재 값이 없음 — 처음 바꾸는 서버)').
+ *   새 값을 만들 차례인 서버(대기 · 사전 점검 통과 · 이 회차의 예정 값이 아직 없음 — `runner.makePlan` 이 고르는 것과 같은 조건) 가운데 **원장에 현재 값이 한 칸도 없는** 서버 수.
+ *   거절은 아무것도 기록하지 않으므로 거절 직후에 세어도 판정 때와 같은 집합이다. 값 · 지문 · 이름 없이 수만 · 대상 수만큼 조회하지 않는다(한 문장 · 집계 함수 하나).
+ */
+export async function planCompareTally(id) {
+  const db = await pwDb();
+  const n = db.get(`SELECT COUNT(*) AS n FROM op_targets ot WHERE ot.op_id = ? AND ot.state = 'pending' AND ot.pre_state = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM ledger p WHERE p.key = ot.key AND p.plan_op = ot.op_id)
+      AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.key = ot.key AND l.cur IS NOT NULL)`, String(id)).n;
+  return { noCurrentServers: n };
 }
 
 /** 목록용 — 회차 cfg 의 단계 수(못 읽으면 null: 화면은 이름을 지어내지 않는다). */

@@ -160,7 +160,7 @@ test('X2 엔진 — 짝 값 확인이 판정 불가(오류 값 · 던짐)면 그
     const vals = { admin: 'A0', root: 'R0' };
     const { ch, log } = unitCh(vals, su);
     const sent = [];
-    const r = await runTarget(ch, unitTarget({ twin: { values: { root: 'TW' }, fps: { root: 'fpTwinRoot0001' }, login: [], check: ['root'] } }), 'change', { onSent: (a) => { sent.push(a); } });
+    const r = await runTarget(ch, unitTarget({ twin: { values: { root: 'TW' }, fps: { root: 'fpTwinRoot0001' }, login: [], check: ['root'], left: { target: 3, accounts: { admin: 2, 'su:root': 2, svc: 2, ops: 2, localadm: 2 } } } }), 'change', { onSent: (a) => { sent.push(a); } });
     assert.equal(r.state, 'failed'); assert.equal(r.reason, 'twin-unknown');
     assert.deepEqual(r.twinUnsure, ['root']); assert.equal(r.twinMiss, undefined, '거부가 아니다 — 맞지 않음 칸에 넣지 않는다');
     assert.equal(r.accounts, undefined, '손댄 계정이 없다(러너가 미변경으로 읽는다)');
@@ -175,14 +175,14 @@ test('X2 엔진 — 거부가 분명하면 예전대로 다시 바꾼다(twinMis
   // 대조: 거부
   let vals = { admin: 'A0', root: 'R0' };
   let u = unitCh(vals, async (a, pw) => (vals[a] === pw ? 'ok' : 'reject'));
-  let r = await runTarget(u.ch, unitTarget({ twin: { values: { root: 'TW' }, fps: { root: 'fpTwinRoot0001' }, login: [], check: ['root'] } }), 'change');
+  let r = await runTarget(u.ch, unitTarget({ twin: { values: { root: 'TW' }, fps: { root: 'fpTwinRoot0001' }, login: [], check: ['root'], left: { target: 3, accounts: { admin: 2, 'su:root': 2, svc: 2, ops: 2, localadm: 2 } } } }), 'change');
   assert.equal(r.state, 'changed'); assert.deepEqual(r.twinMiss, ['root']); assert.equal(r.twinUnsure, undefined);
   assert.deepEqual(u.log.filter((x) => x.startsWith('change:')), ['change:root', 'change:admin']);
   assert.deepEqual(r.attempts.filter((a) => a.result === 'reject'), [{ account: 'su:root', fp: 'fpTwinRoot0001', result: 'reject' }]);
   // 앞 계정(root)은 바뀌고 확인됐고, 다음 계정(svc)의 짝 값 확인이 판정 불가
   vals = { admin: 'A0', root: 'R0', svc: 'S0' };
   u = unitCh(vals, async (a, pw) => (a === 'svc' ? 'error' : (vals[a] === pw ? 'ok' : 'reject')));
-  r = await runTarget(u.ch, unitTarget({ want: { root: true, login: true, extra: ['svc'] }, plan: { root: 'NR', admin: 'NA', svc: 'NS' }, twin: { values: { svc: 'TWS' }, fps: { svc: 'fpTwinSvc00001' }, login: [], check: ['svc'] } }), 'change');
+  r = await runTarget(u.ch, unitTarget({ want: { root: true, login: true, extra: ['svc'] }, plan: { root: 'NR', admin: 'NA', svc: 'NS' }, twin: { values: { svc: 'TWS' }, fps: { svc: 'fpTwinSvc00001' }, login: [], check: ['svc'], left: { target: 3, accounts: { admin: 2, 'su:root': 2, svc: 2, ops: 2, localadm: 2 } } } }), 'change');
   assert.equal(r.state, 'failed'); assert.equal(r.reason, 'partial-left'); assert.deepEqual(r.twinUnsure, ['svc']);
   assert.deepEqual(r.accounts.map((a) => `${a.account}:${a.state}`), ['root:changed', 'svc:pending', 'admin:pending']);
   assert.deepEqual(u.log.filter((x) => x.startsWith('change:')), ['change:root']); assert.equal(vals.svc, 'S0');
@@ -224,7 +224,7 @@ test('X2 종단 — 짝 값 확인이 한 번 오류로 끝나면 뒤 통로는 
   assert.deepEqual(staleOf(a.key), []);
   assert.match(tb.detail, /다시 대기로 돌리면 그 확인을 건너뛰고 이 통로에서 바꿉니다/);
   assert.deepEqual(db.all("SELECT account, result FROM attempts WHERE key = ? AND result = 'unsure'", b.key).map((r) => `${r.account}:${r.result}`), ['su:root:unsure'], '판정 불가는 시도 기록에 unsure 로(거부 수에 들지 않는다)');
-  assert.deepEqual(rejectsOf(b.key), []);
+  assert.deepEqual(rejectsOf(b.key), ['admin'], 'v3.118 3차: 사전 점검에서 맞았던 옛 후보를 먼저 넣는다(거부 1회) — 판정 불가는 거부가 아니다');
   // 사람이 다시 대기로 → v3.118 2차(의도 변경): 한 번 판정 불가였던 (계정, 지문)은 **다시 확인하지 않고** 예전대로 이 통로에서 바꾼다.
   //   (직전 판은 '다시 확인' 이었다 — 확인 수단이 계속 판정 불가면 그 서버는 영원히 바뀌지 않았다.) 로그인 계정은 짝 값으로 들어갔으므로 그대로 '이미 변경됨'.
   assert.equal((await R.retryTargets(op.id, [b.key])).reset, 1);
@@ -574,7 +574,8 @@ test('X7 — 로그인 계정이 짝 값으로 들어간 서버가 결과 모름
     return r;
   } };
   X._setChannelsForTest(() => ({ ssh: wrapped, guest: chan() }));
-  const op2 = await mk(CAMP, [b]);
+  // v3.118 3차: 사전 점검의 짝 값은 옛 후보 뒤 · 남은 자리가 있을 때만 — 후보를 하나로 두어(계정당 상한 2) 자리를 남긴다
+  const op2 = await mk(CAMP, [b], { candidates: [OLD_ROOT] });
   linkRef(op2.id, b.key, { key: a.key, name: a.name });
   await ready(op2);
   const twinFp = (await Lg.twinValues(CAMP, a.key)).find((x) => x.account === 'admin').fp;
@@ -591,7 +592,7 @@ test('X7 — 로그인 계정이 짝 값으로 들어간 서버가 결과 모름
   assert.equal(await curOf(b.key, 'root'), sv.root);
   const t = row(op2.id, b.key);
   assert.equal(t.state, 'failed'); assert.equal(t.reason, 'partial-left', 'root 는 확인됐고 보내지 않은 admin 만 남았다');
-  assert.deepEqual(rejectsOf(b.key), []);
+  assert.deepEqual(rejectsOf(b.key), ['admin'], '사전 점검의 옛 후보 1회뿐 — 변경 · 검증은 거부를 더하지 않는다');
   await R.closeOp(op2.id);
 });
 
@@ -629,7 +630,7 @@ test('X7 — 사전 점검 뒤에 짝이 로그인 계정을 바꾼 서버: 검�
   await R.closeOp(op1.id); await R.closeOp(op2.id);
 });
 
-test('X7 — 잘못 이어진 짝(주소만 같은 다른 서버): 이 서버에서 이미 거부된 짝 값은 경유 값으로 쓰지 않는다(사전 점검의 조합으로)', async () => {
+test('X7 — 잘못 이어진 짝(주소만 같은 다른 서버): 짝 값은 경유 값으로 쓰지 않는다(이 서버에서 통한 값 — 사전 점검의 조합으로)', async () => {
   reset(); setSettings(BASE);
   const CAMP = 'X7 다른 서버';
   const a = vmRow('fg3', '10.7.7.3'); const b = bmRow('fg3', '10.7.7.3');
@@ -641,12 +642,12 @@ test('X7 — 잘못 이어진 짝(주소만 같은 다른 서버): 이 서버에
   await startW(op1.id);
   X._setChannelsForTest(() => ({ ssh: brokenRootChange(b.key), guest: chan() }));
   await startW(op2.id);
-  assert.deepEqual(rejectsOf(b.key), ['admin'], '변경 실행이 짝 값을 먼저 넣어 거부 1회(그 뒤 옛 후보로 들어갔다)');
+  assert.deepEqual(rejectsOf(b.key), [], 'v3.118 3차(의도 변경): 옛 후보로 들어가면 짝 값을 넣지 않는다 — 거부 없음(직전 판: 짝 값을 먼저 넣어 거부 1회)');
   assert.equal(row(op2.id, b.key).state, 'verify-pending');
   X._setChannelsForTest(fakeCh); svB._logins = [];
   const v = await R.startVerify(op2.id); await v.done;
   assert.deepEqual(svB._logins, [`${b.key}|admin|ok`], '거부된 짝 값을 다시 넣지 않는다');
-  assert.deepEqual(rejectsOf(b.key), ['admin']); assert.equal(await curOf(b.key, 'root'), svB.root);
+  assert.deepEqual(rejectsOf(b.key), []); assert.equal(await curOf(b.key, 'root'), svB.root);
   await R.closeOp(op1.id); await R.closeOp(op2.id);
 });
 

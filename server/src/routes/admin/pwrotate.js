@@ -67,13 +67,47 @@ function auditFormatReject(req, e) {
 }
 
 /**
- * 설정 저장 · 승인 요청 · 승인 감사 상세 — `앞 줄 · 표지(단독 소유자 · 약화 사유) · 바뀐 칸 이름` 순서로 300자 안에.
- *   **바뀐 칸 목록이 맨 뒤**다(v3.118 2차 R7 — 재현: 표지를 맨 뒤에 두면 긴 칸 목록 뒤에서 `audit()` 의 300자 절단에 '단독 소유자 — 승인 없이 적용' 이 잘렸다).
- *   칸 목록은 남는 자리만큼만 쓴다(앞 줄과 표지가 먼저 자리를 잡는다). `mark` 는 ' · ' 로 시작하는 글이거나 빈 글.
+ * 설정 저장 · 승인 요청 · 승인 감사 상세 — `앞 줄 · 표지 머리(단독 소유자) · 바뀐 칸 이름 · 약화 사유` 순서로 **300자 안에**(`audit()` 가 자르는 길이 — 여기서 먼저 맞춘다).
+ *   자리 순서(v3.118 3차 F6 — 재현: 약화 사유가 많으면 사유가 자리를 다 써서 **바뀐 칸 목록이 통째로 잘렸다**): 앞 줄과 표지 머리(`mark` — 짧은 고정 글)가 먼저,
+ *   그다음 **바뀐 칸 목록**(사유의 '몇 건' 꼴만큼만 남기고 전부), 약화 사유(`reasons`)는 남는 자리에 들어가는 만큼 + '외 N건'(하나도 못 들어가면 '약화 사유 N건').
+ *   표지 머리는 잘리지 않는다(2차 R7 — '단독 소유자 — 승인 없이 적용' 이 잘린 적이 있다). `mark` 는 ' · ' 로 시작하는 글이거나 빈 글 · 값은 싣지 않는다(칸 이름 · 고정 문구뿐).
  */
-export function settingsAuditDetail(head, changedKeysText, before, next, mark = '') {
-  const room = Math.max(40, 300 - head.length - mark.length - 3);
-  return `${head}${mark} · ${changedKeysText(before, next, room)}`;
+export const AUDIT_DETAIL_MAX = 300;
+export function settingsAuditDetail(head, changedKeysText, before, next, mark = '', reasons = []) {
+  const list = (Array.isArray(reasons) ? reasons : []).map((r) => String(r ?? '')).filter(Boolean);
+  const countOnly = list.length ? ` · 약화 사유 ${list.length}건` : '';
+  const base = `${head}${mark}`;
+  const out = `${base} · ${changedKeysText(before, next, Math.max(40, AUDIT_DETAIL_MAX - base.length - 3 - countOnly.length))}`;
+  if (!list.length) return out;
+  const lead = ' · 약화: ';
+  const shown = [];
+  for (const r of list) {
+    const rest = list.length - shown.length - 1;
+    if (out.length + lead.length + [...shown, r].join(' · ').length + (rest > 0 ? ` 외 ${rest}건`.length : 0) > AUDIT_DETAIL_MAX) break;
+    shown.push(r);
+  }
+  const left = list.length - shown.length;
+  return shown.length ? `${out}${lead}${shown.join(' · ')}${left > 0 ? ` 외 ${left}건` : ''}` : `${out}${countOnly}`;
+}
+
+/**
+ * '새 값 만들기' 거절 응답을 화면 꼴로(순수 — v3.118 3차 D1 · 시안 ⑫ `Twin.dc.html` '④ 새 값 만들기 — 지금 값과 같으면 거절').
+ *   **지금 값과 같아 거절**(실패한 칸이 전부 `sameText` 사유 하나)이면 `sameValue` 를 붙인다 — 화면이 표(서버 · 계정 · 이유)와 요약 줄을 그리는 표지이자 수:
+ *     values = 같은 값인 (서버, 계정) 수 · servers = 같은 값인 서버 수(러너가 `sameServers` 를 주면 그 수, 아니면 목록이 잘리지 않았을 때만 목록에서 센다 — 잘렸으면 null: 지어내지 않는다) ·
+ *     noCurrentServers = 원장에 현재 값이 없어 견줄 것이 없던 서버 수(`ops.planCompareTally` — 못 읽었으면 null).
+ *   값 · 지문은 싣지 않는다(수와 서버 · 계정 · 사유 문구뿐). 그 밖의 기준 미달 거절은 예전 꼴 그대로.
+ */
+export const PLAN_SAME_REASON = '새 값이 지금 값과 같은 서버가 있습니다 — 이 회차의 새 값을 기록하지 않았습니다';
+export function planFailView(r, sameText, tally = null) {
+  if (!r || r.ok !== false) return r;
+  const fails = Array.isArray(r.failures) ? r.failures : [];
+  const errors = Array.isArray(r.errors) ? r.errors : [];
+  const same = !!sameText && !errors.length && fails.length > 0 && fails.every((f) => Array.isArray(f?.issues) && f.issues.length === 1 && f.issues[0] === sameText);
+  if (!same) return { ...r, reason: errors[0] || `새 값이 기준에 못 미치는 서버가 ${r.failureCount}대 있어 하나도 기록하지 않았습니다` };
+  const int = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+  const values = int(r.failureCount) ?? fails.length;
+  const servers = int(r.sameServers) ?? (values <= fails.length ? new Set(fails.map((f) => String(f.key))).size : null);
+  return { ...r, sameValue: { values, servers, noCurrentServers: int(tally?.noCurrentServers) }, reason: PLAN_SAME_REASON };
 }
 
 /** 지속 503 의 응답 code — `util/persistent503.js persistent503Body`(웹 `serviceDownText.js` 와 같은 규칙)가 '다시 보내지 않는다 · 서버 사유를 보인다' 로 읽는 꼴. */
@@ -296,14 +330,14 @@ export function registerPwRotate(adminRouter) {
     //   강화 · 무관한 변경은 지금처럼 즉시. 승인할 다른 소유자가 없는 설치(단독 소유자)는 잠기지 않게 적용하되 감사 · 응답에 남긴다.
     const r = S.proposeSettings(input, { by: who(req), approvers: otherApprovers(who(req)) });
     if (!r.applied) {
-      audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 요청', 'pwrotate', settingsAuditDetail('아무것도 적용하지 않음', S.changedKeysText, before, r.pending.settings, ` · ${r.pending.weak.map((w) => w.text).join(' · ')}`));
+      audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 요청', 'pwrotate', settingsAuditDetail('아무것도 적용하지 않음', S.changedKeysText, before, r.pending.settings, '', r.pending.weak.map((w) => w.text)));
       return res.json({ ok: true, applied: false, needApproval: true, pending: r.pending, settings: before, reason: '안전장치를 약화하는 변경이라 다른 설정 소유자의 승인이 필요합니다 — 승인 전에는 아무것도 적용되지 않습니다(시한은 화면의 유효 시각).' });
     }
     const next = r.settings;
-    const sole = r.soleOwner ? ` · 단독 소유자 — 승인 없이 적용(${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')})` : '';
+    const sole = r.soleOwner ? ' · 단독 소유자 — 승인 없이 적용' : '';   // 표지 머리(잘리지 않는다) — 약화 사유는 바뀐 칸 목록 뒤의 남는 자리에(F6)
     // 감사 상세(300자)에 **바뀐 칸 이름**을 싣는다(v3.118 결함 8 — 허용 창 · 시간대 · 차단기만 바꾼 저장이 무엇을 바꿨는지 없이 남았다). 값은 싣지 않는다 · 앞의 고정 줄과 단독 소유자 표지를 뺀 자리만큼 **맨 뒤에**.
     const head = `2인 승인 ${before.twoPerson ? '켬' : '끔'}→${next.twoPerson ? '켬' : '끔'} · 시도 상한 계정 ${next.perAccountTries}/서버 ${next.perTargetTries} · 단계 ${next.waves.join('/')}`;
-    audit(req, r.soleOwner ? '비밀번호 일괄 변경 설정 저장(약화 · 단독 소유자 — 승인 없이 적용)' : '비밀번호 일괄 변경 설정 저장', 'pwrotate', settingsAuditDetail(head, S.changedKeysText, before, next, sole));
+    audit(req, r.soleOwner ? '비밀번호 일괄 변경 설정 저장(약화 · 단독 소유자 — 승인 없이 적용)' : '비밀번호 일괄 변경 설정 저장', 'pwrotate', settingsAuditDetail(head, S.changedKeysText, before, next, sole, r.soleOwner ? r.weak.map((c) => S.WEAKEN_TEXT[c] || c) : []));
     res.json({ ok: true, applied: true, settings: next, ...(r.soleOwner ? { soleOwner: true, note: '단독 소유자 — 승인 없이 적용', weak: r.weak.map((code) => ({ code, text: S.WEAKEN_TEXT[code] || code })) } : {}) });
   }));
   adminRouter.post('/pwrotate/settings/approve', ...gateOtp, pwSafe(async (req, res) => {
@@ -311,7 +345,7 @@ export function registerPwRotate(adminRouter) {
     const { digest } = PRE_OTP['post /pwrotate/settings/approve'](req);
     const before = S.loadSettings();
     const r = S.approveSettings({ by: who(req), digest });
-    audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 · 적용', 'pwrotate', settingsAuditDetail(`요청 ${String(r.requestedBy).slice(0, 64)} · 2인 승인 ${before.twoPerson ? '켬' : '끔'}→${r.settings.twoPerson ? '켬' : '끔'}`, S.changedKeysText, before, r.settings, ` · ${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')}`));
+    audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 · 적용', 'pwrotate', settingsAuditDetail(`요청 ${String(r.requestedBy).slice(0, 64)} · 2인 승인 ${before.twoPerson ? '켬' : '끔'}→${r.settings.twoPerson ? '켬' : '끔'}`, S.changedKeysText, before, r.settings, '', r.weak.map((c) => S.WEAKEN_TEXT[c] || c)));
     res.json({ ok: true, applied: true, settings: r.settings });
   }));
   // 취소도 본인 OTP(멈추는 방향이지만 라우트 규약 — OTP 없는 쓰기를 늘리지 않는다). 승인할 사람이 다른 사람의 요청을 거절하는 길이기도 하다.
@@ -390,8 +424,18 @@ export function registerPwRotate(adminRouter) {
     const R = await import('../../pwrotate/runner.js');
     const f = PRE_OTP['post /pwrotate/ops/:id/plan'](req);
     const r = await R.makePlan(idOf(req), { secret: f.secret, seed: f.seed, single: f.single }, { by: who(req) });
-    audit(req, r.ok ? '비밀번호 변경 새 값 만들기(원장 선기록)' : '비밀번호 변경 새 값 만들기 실패(기준 미달)', idOf(req), r.ok ? `서버 ${r.servers}대 · 값 ${r.values}개 · 길이 ${r.lengths.min}~${r.lengths.max}` : `기준 미달 ${r.failureCount || 0}건`);
-    res.status(r.ok ? 200 : 400).json(r.ok ? r : { ...r, reason: r.errors?.[0] || `새 값이 기준에 못 미치는 서버가 ${r.failureCount}대 있어 하나도 기록하지 않았습니다` });
+    // 거절이면 화면 꼴로(D1 — 지금 값과 같아 거절이면 요약 줄의 수를 붙인다. 수를 못 읽어도 거절 응답은 그대로 나간다 — null 은 화면이 '—' 로)
+    let out = r;
+    if (!r.ok) {
+      const [P, O] = await Promise.all([import('../../pwrotate/policy.js'), import('../../pwrotate/ops.js')]);
+      const sameKind = planFailView(r, P.ISSUE_TEXT['same-as-current']).sameValue;
+      let tally = null;
+      if (sameKind) { try { tally = await O.planCompareTally(idOf(req)); } catch { tally = null; } }
+      out = planFailView(r, P.ISSUE_TEXT['same-as-current'], tally);
+    }
+    audit(req, r.ok ? '비밀번호 변경 새 값 만들기(원장 선기록)' : out.sameValue ? '비밀번호 변경 새 값 만들기 거절(지금 값과 같음)' : '비밀번호 변경 새 값 만들기 실패(기준 미달)', idOf(req),
+      r.ok ? `서버 ${r.servers}대 · 값 ${r.values}개 · 길이 ${r.lengths.min}~${r.lengths.max}` : out.sameValue ? `지금 값과 같음 ${out.sameValue.values}건 · 아무것도 기록하지 않음` : `기준 미달 ${r.failureCount || 0}건`);
+    res.status(r.ok ? 200 : 400).json(out);
   }));
   adminRouter.get('/pwrotate/ops/:id/wave-preview', ...gate, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');

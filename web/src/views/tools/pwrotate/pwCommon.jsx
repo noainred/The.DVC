@@ -14,13 +14,16 @@ export function StateBadge({ state, labels = {}, title }) {
   return <Badge tone={stateTone(state)} title={title}>{labels[state] || state || '—'}</Badge>;
 }
 
-/** OTP 입력 — 상태를 바꾸는 동작과 값 열람마다 본인 OTP 를 다시 받는다(1회용이라 동작마다 새 코드). */
+/**
+ * OTP 입력 — 상태를 바꾸는 동작과 값 열람마다 본인 OTP 를 다시 받는다(1회용이라 동작마다 새 코드).
+ *   칸 너비에는 `minWidth: 0` 을 함께 준다(v3.118 3차 D2 — 전역 `.input{min-width:220px}` 가 width 를 이겨 확인 창의 `OTP · 돌아가기 · 실행` 이 두 줄로 내려갔다).
+ */
 export function OtpField({ value, onChange, authEnabled = true, label = 'OTP 코드' }) {
   if (!authEnabled) return <span className="muted" style={{ fontSize: 12 }}>인증이 꺼진 포탈(데모)이라 OTP 를 묻지 않습니다.</span>;
   return (
     <label className="muted" style={{ ...fieldStyle, flex: '0 0 auto' }}>{label}
       <input className="input" inputMode="numeric" autoComplete="one-time-code" value={value} placeholder="6자리"
-        onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 8))} style={{ width: 120 }} />
+        onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 8))} style={{ width: 120, minWidth: 0 }} />
     </label>
   );
 }
@@ -126,7 +129,7 @@ export function ConfirmModal({ title, onClose, onConfirm, confirmLabel = '실행
           {!setOtp ? null : !authEnabled ? <span className="muted" style={{ fontSize: 12 }}>인증이 꺼진 포탈(데모)이라 OTP 를 묻지 않습니다.</span> : (
             <>
               <span className="muted">본인 OTP</span>
-              <input className="input" aria-label="OTP" inputMode="numeric" autoComplete="one-time-code" value={otp} placeholder="6자리" onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 8))} style={{ width: 110, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }} />
+              <input className="input" aria-label="OTP" inputMode="numeric" autoComplete="one-time-code" value={otp} placeholder="6자리" onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 8))} style={{ width: 110, minWidth: 0, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }} />
             </>
           )}
           <button type="button" className="btn" onClick={onClose}>돌아가기</button>

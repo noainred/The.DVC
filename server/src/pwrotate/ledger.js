@@ -233,6 +233,8 @@ export const STALE_EVENTS = Object.freeze(['reverify-reject', 'cur-reject', 'twi
  * 짝의 원장이 그 사이 달라졌으면(검증 상태가 아님 · 예정 값이 걸림) 표지를 남기지 않는다(false).
  */
 export const markTwinStale = (opId, twinKey, account) => markStale(opId, String(twinKey), account, { event: 'twin-reject', histOp: null });
+/** 그 계정의 원장 값에 낡음(거부) 표지가 있는가. */
+export async function isStale(key, account) { const db = await pwDb(); return !!db.get('SELECT 1 AS x FROM ledger_stale WHERE key = ? AND account = ?', key, account); }
 export async function clearStale(key, account) { const db = await pwDb(); return db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account).changes > 0; }
 /** 질의 조각 — '재검증 거부 표지가 없는' 원장 행(별칭 a). 끝난 서버 · 끝난 계정을 묻는 곳은 전부 이것을 붙인다. */
 export const NOT_STALE = (a = 'ledger') => `NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = ${a}.key AND st.account = ${a}.account)`;
@@ -468,18 +470,19 @@ export async function recordAttempts(opId, rows) {
  * 한 서버의 시도 기록 요약 — 창 안의 거부 수(계정별 · 서버 합)와 지금까지 거부된 (계정, 지문) 집합.
  * `unsure` = 짝 값 확인이 판정 불가였던 (계정, 지문) 집합(그 뒤 같은 조합의 맞음 · 거부가 오면 빠진다 — 판정이 났다). 거부 수에는 들어가지 않는다.
  * `lastOk` = 계정별로 **가장 최근에 맞은** 값의 지문(이 서버에서 그 계정으로 실제로 통한 값의 근거 — 검증의 경유 값을 고를 때 쓴다 · `runner.verifyInput`).
- * @returns {Promise<{rejectsByAccount:Map<string,number>, rejectsTotal:number, rejected:Set<string>, unsure:Set<string>, lastOk:Map<string,string>}>}
+ * `rejectedRecent` = `rejected` 가운데 **마지막 거부가 시도 창 안**인 것(v3.118 3차 T3 — 사람이 누른 검증의 경유 값은 창이 지나면 한 번 다시 넣을 수 있다 · `runner.verifyInput`).
+ * @returns {Promise<{rejectsByAccount:Map<string,number>, rejectsTotal:number, rejected:Set<string>, rejectedRecent:Set<string>, unsure:Set<string>, lastOk:Map<string,string>}>}
  */
 export async function attemptState(key, { windowMs = 3_600_000, at = now() } = {}) {
   const db = await pwDb();
   const rows = db.all('SELECT ts, account, fp, result FROM attempts WHERE key = ? ORDER BY ts', key);
-  const rejectsByAccount = new Map(); let rejectsTotal = 0; const rejected = new Set(); const unsure = new Set(); const lastOk = new Map();
+  const rejectsByAccount = new Map(); let rejectsTotal = 0; const rejected = new Set(); const rejectedRecent = new Set(); const unsure = new Set(); const lastOk = new Map();
   for (const r of rows) {
     if (r.result === 'unsure') { unsure.add(`${r.account}\n${r.fp}`); continue; }   // 판정 불가 — 맞음도 거부도 아니다(거부 집합을 건드리지 않는다)
     unsure.delete(`${r.account}\n${r.fp}`);
-    if (r.result !== 'reject') { rejected.delete(`${r.account}\n${r.fp}`); if (r.fp) lastOk.set(r.account, r.fp); continue; }   // 나중에 그 조합이 맞았으면 '거부됨' 에서 뺀다(비밀번호가 그 값으로 바뀐 경우)
+    if (r.result !== 'reject') { rejected.delete(`${r.account}\n${r.fp}`); rejectedRecent.delete(`${r.account}\n${r.fp}`); if (r.fp) lastOk.set(r.account, r.fp); continue; }   // 나중에 그 조합이 맞았으면 '거부됨' 에서 뺀다(비밀번호가 그 값으로 바뀐 경우)
     rejected.add(`${r.account}\n${r.fp}`);
-    if (r.ts >= at - windowMs) { rejectsByAccount.set(r.account, (rejectsByAccount.get(r.account) || 0) + 1); rejectsTotal += 1; }
+    if (r.ts >= at - windowMs) { rejectsByAccount.set(r.account, (rejectsByAccount.get(r.account) || 0) + 1); rejectsTotal += 1; rejectedRecent.add(`${r.account}\n${r.fp}`); }
   }
-  return { rejectsByAccount, rejectsTotal, rejected, unsure, lastOk };
+  return { rejectsByAccount, rejectsTotal, rejected, rejectedRecent, unsure, lastOk };
 }

@@ -70,9 +70,11 @@ test('Q1 화면 배선 — 확인 창을 여는 순간 그 회차를 고정하�
   const parent = run.slice(run.indexOf('export default function PwRun('), run.indexOf('function TargetMemo('));
   const panel = run.slice(run.indexOf('function OpPanel('));
   assert.match(parent, /const cur = pickOp\(sel, ops\);/);
-  assert.match(parent, /const \[notes, setNotes\] = useState\(\{\}\);/);
+  // v3.118 3차 F2: 선택 · 결과 문구의 주인은 도구(PwRotateTool) — 부모가 주지 않을 때만 이 안의 상태(회귀는 pwrotateFix3118s3)
+  assert.match(parent, /const \[notes, setNotes\] = setNotesIn \? \[notesIn \|\| \{\}, setNotesIn\] : ownNotes;/);
   assert.match(parent, /const pin = \(id\) => setSel\(id\);/);
-  assert.match(parent, /const setNote = \(id, note\) => \{ setSel\(id\); setNotes\(\(p\) => \(\{ \.\.\.p, \[id\]: note \}\)\); \};/);
+  // v3.118 3차 F1: 응답 때는 선택을 바꾸지 않는다(창을 열 때의 고정으로 충분 — 요청 중 다른 회차를 고른 사람을 끌고 가지 않는다)
+  assert.match(parent, /const setNote = \(id, note\) => setNotes\(\(p\) => \(\{ \.\.\.p, \[id\]: note \}\)\);/);
   assert.match(parent, /<OpPanel key=\{cur\} id=\{cur\} status=\{status\} closeNote=\{notes\[cur\] \|\| null\} onPin=\{pin\} onNote=\{setNote\} \/>/);
   // 상자는 결과 문구를 자기 state 로 갖지 않는다(새로 만들어지면 사라진다) — 부모로 올린다
   assert.equal(/useState\([^)]*\);\s*\/\/[^\n]*closeNote|\[closeNote, setCloseNote\] = useState/.test(run), false);
@@ -134,8 +136,9 @@ test('Q4 · Q5 화면 — 다시 판정 단추는 sharedStore 일 때만 · 안�
   const run = web('PwRun.jsx');
   const at = run.indexOf('<div data-pw-closed=""');
   const box = run.slice(at, run.indexOf('{op.corps.length > 1 ?', at));
-  const yes = box.slice(box.indexOf('{op.sharedStore ? ('), box.indexOf(') : <Note>'));
-  const no = box.slice(box.indexOf(') : <Note>'));
+  // v3.118 3차 F5: 단추는 저장처가 있고(sharedStore) 다시 판정으로 실제 갱신될 수 있는 종류(sharedRejudge)일 때만 — 그 밖은 사실대로 한 줄
+  const yes = box.slice(box.indexOf('{op.sharedStore && op.sharedRejudge ? ('), box.indexOf(') : op.sharedStore ? <Note>'));
+  const no = box.slice(box.indexOf(') : op.sharedStore ? <Note>'));
   assert.ok(yes.length > 100);
   assert.match(yes, /공통 계정 다시 판정…/);
   assert.equal(/다시 판정…|openConfirm/.test(no), false, '저장처가 없는 종류에는 단추가 없다');
@@ -162,7 +165,7 @@ test("Q6 다시 판정 결과 — 화면 · 감사의 합계 낱말은 '갱신 �
 
 /* ══ Q7 (R7) — 감사 상세의 표지가 앞 ══ */
 
-test('Q7 감사 상세 — 단독 소유자 표지 · 약화 사유가 앞, 바뀐 칸 목록이 맨 뒤(300자 절단에 표지가 남는다)', () => {
+test('Q7 감사 상세 — 단독 소유자 표지가 앞(300자 절단에 표지가 남는다 · 3차 F6: 약화 사유는 바뀐 칸 목록 뒤의 남는 자리)', () => {
   const a = St.normalizeSettings({});
   const b = St.normalizeSettings({ ...a, batchSize: a.batchSize - 1, concurrency: a.concurrency === 4 ? 3 : 4, revert: !a.revert, credSync: !a.credSync, twoPerson: !a.twoPerson, tryWindowMin: a.tryWindowMin + 5, perAccountTries: a.perAccountTries === 1 ? 2 : 1 });
   const head = '2인 승인 켬→끔 · 시도 상한 계정 2/서버 5 · 단계 1/10/50/100';
@@ -185,10 +188,10 @@ test('Q7 감사 상세 — 단독 소유자 표지 · 약화 사유가 앞, 바�
   assert.ok(d2.startsWith(`${head} · 단독 소유자 — 승인 없이 적용(`));
   // 표지가 없으면 예전처럼 앞 줄 · 바뀐 칸
   assert.ok(RT.settingsAuditDetail(head, St.changedKeysText, a, b).startsWith(`${head} · 바뀐 칸 `));
-  // 승인 요청 · 승인 감사도 같은 함수(약화 사유가 앞)
+  // 승인 요청 · 승인 감사도 같은 함수(약화 사유는 따로 넘긴다 — 3차 F6)
   const r = src('routes', 'admin', 'pwrotate.js');
-  assert.match(r, /settingsAuditDetail\('아무것도 적용하지 않음', S\.changedKeysText, before, r\.pending\.settings, ` · \$\{r\.pending\.weak\.map/);
-  assert.match(r, /settingsAuditDetail\(`요청 \$\{String\(r\.requestedBy\)\.slice\(0, 64\)\}[^)]*`, S\.changedKeysText, before, r\.settings, ` · \$\{r\.weak\.map/);
+  assert.match(r, /settingsAuditDetail\('아무것도 적용하지 않음', S\.changedKeysText, before, r\.pending\.settings, '', r\.pending\.weak\.map/);
+  assert.match(r, /settingsAuditDetail\(`요청 \$\{String\(r\.requestedBy\)\.slice\(0, 64\)\}[^)]*`, S\.changedKeysText, before, r\.settings, '', r\.weak\.map/);
   assert.equal(/S\.changedKeysText\(/.test(r), false, '라우트가 칸 목록을 직접 이어 붙이지 않는다');
 });
 
@@ -339,6 +342,10 @@ test('배선 3 닫기 — 낡음 표지가 남은 서버 수: 미리보기와 �
   const row = Object.fromEntries(cols.map((c) => [c.name, c.name === 'key' ? 'w3:a' : c.name === 'account' ? 'root' : /at|ts/.test(c.name) ? 1000 : 'x']));
   db.run(`INSERT INTO ledger_stale (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`, ...Object.values(row));
   db.run(`INSERT INTO ledger_stale (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`, ...Object.values({ ...row, key: 'w3:c' }));   // '변경됨' 이 아닌 서버의 표지는 세지 않는다
+  // v3.118 3차 F4(의도 변경): **이 회차가 바꾼 계정**(이 회차의 '검증됨' 이력이 있는 계정)의 표지만 센다 — 이력이 없으면 0(이 회차가 손대지 않은 계정의 표지다)
+  assert.equal((await O.closePreview(r.id)).staleLeft, 0, '이 회차가 바꾸지 않은 계정의 표지는 세지 않는다');
+  for (const k of ['w3:a', 'w3:c']) db.run("INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,'verified','')", 1000, k, 'root', r.id);
+  db.run("INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,'verified','')", 1000, 'w3:b', 'admin', r.id);   // 표지 없는 계정
   const pv = await O.closePreview(r.id);
   assert.equal(pv.staleLeft, 1);
   // 러너의 닫기와 같은 문장(그 파일은 이 그룹이 고치지 않는다 — 소스 대조) · 집계 함수 하나

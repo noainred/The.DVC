@@ -304,7 +304,8 @@ test('Y1 설정 — 허용 시간 창 상자는 전체 폭 · 표는 시안 ⑩ 
 
 test('Y8 닫기 · 취소 결과 문구 — 동작 상자가 사라진 뒤에도 닫힌 회차 상자에 남는다', () => {
   const run = web('PwRun.jsx');
-  assert.match(run, /if \(r\?\.ok\) \{ setCloseNote\(\{ ok: true, text: text\(r\) \}\); setConfirm\(null\); \}/);
+  // v3.118 3차: 동작 문구(act.msg)는 비운다 — 닫힌 상자의 재검증 결과 줄(F3)에 같은 글이 두 번 보이지 않게
+  assert.match(run, /if \(r\?\.ok\) \{ setCloseNote\(\{ ok: true, text: text\(r\) \}\); setConfirm\(null\); act\.setMsg\(null\); \}/);
   const at = run.indexOf('<div data-pw-closed=""');
   const box = run.slice(at, run.indexOf('{op.corps.length > 1 ?', at));
   assert.match(run.slice(at - 40, at), /\{closed \? \(\s*$/, '닫힌 회차일 때만');

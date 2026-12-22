@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, waveName } from './pwText.js';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, waveName } from './pwText.js';
 import { ActMsg, Badge, ConfirmModal, Kpi, KvList, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
@@ -107,14 +107,61 @@ function RejudgeConfirm({ op, status, otp, setOtp, busy, msg, onClose, onConfirm
   );
 }
 
-export default function PwRun({ status, go, openOp, onOpened }) {
+/**
+ * 고른 회차(`sel`)와 결과 문구(`notes`)는 부모(`PwRotateTool`)가 갖는다(v3.118 3차 F2 — 다른 탭을 다녀와도 남는다). 부모가 주지 않으면(단독 사용 · 시험) 이 안의 상태를 쓴다.
+ */
+/**
+ * 새 값이 지금 값과 같아 거절된 결과(v3.118 3차 D1 — 시안 ⑫ `docs/design/admin-password-rotation/Twin.dc.html` '④ 새 값 만들기 — 지금 값과 같으면 거절' 그대로):
+ *   주황 상자(테두리 #78350f · 배경 #2a1e08 · 글 #fde68a) + 표(서버 · 계정 · 이유) + 요약 줄. 판정은 서버가 준 `sameValue`(수 · 표지)로만 — 사유 문구를 파싱하지 않는다.
+ *   수가 없으면(null) 단위를 붙이지 않는다. 값 · 지문은 응답에도 화면에도 없다.
+ */
+const PLAN_SAME_LIMIT = 50;
+function PlanSameBox({ fail }) {
+  const sv = fail.sameValue || {};
+  const rows = fail.failures || [];
+  const num = (v) => (Number.isInteger(v) && v >= 0 ? v.toLocaleString() : null);
+  const servers = num(sv.servers); const values = num(sv.values); const noCur = num(sv.noCurrentServers);
+  return (
+    <div data-pw-plan-same="" style={{ ...boxStyle, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 700 }}>③ 새 값 만들기 — 지금 값과 같으면 거절</div>
+      <div data-pw-plan-same-head="" role="alert" style={{ border: '1px solid #78350f', background: '#2a1e08', color: '#fde68a', borderRadius: 10, padding: '10px 12px', marginBottom: 10, fontSize: 13, lineHeight: 1.5, overflowWrap: 'anywhere', minWidth: 0 }}>
+        <b>새 값이 지금 값과 같은 서버가 있습니다 — 이 회차의 새 값을 기록하지 않았습니다.</b><br />패턴의 비밀 문구(또는 단일 값)를 바꾼 뒤 다시 만드세요.
+      </div>
+      {/* 표 테두리 · 둥근 모서리와 '서버' 열만 정렬은 시안의 표(.t) 그대로 */}
+      <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', minWidth: 0 }}>
+      <STable minWidth={620} limit={PLAN_SAME_LIMIT}>
+        <thead><tr><th style={{ width: '34%' }}>서버</th><th data-nosort="" style={{ width: '18%' }}>계정</th><th data-nosort="">이유</th></tr></thead>
+        <tbody>
+          {rows.map((f) => (
+            <tr key={`${f.key}|${f.account}`}>
+              <td data-sort={f.name || f.key || ''} style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{f.name || f.key || '—'}</td>
+              <td style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12, overflowWrap: 'anywhere' }}>{f.account || '—'}</td>
+              <td>{PLAN_SAME_ROW}</td>
+            </tr>
+          ))}
+        </tbody>
+      </STable>
+      </div>
+      <div className="muted" data-pw-plan-same-sum="" style={{ marginTop: 8, fontSize: 13, overflowWrap: 'anywhere' }}>
+        {servers != null ? `같은 서버 ${servers}대` : values != null ? `같은 값 ${values}개(서버 수는 세지 못했습니다)` : '같은 서버 —'} · 비교하지 못한 서버 {noCur != null ? `${noCur}대` : '—'}(원장에 현재 값이 없음 — 처음 바꾸는 서버). 값 자체는 화면 · 로그 어디에도 싣지 않습니다.
+      </div>
+      {Number.isInteger(sv.values) && sv.values > Math.min(rows.length, PLAN_SAME_LIMIT) ? <Note>같은 값 {sv.values.toLocaleString()}개 가운데 정렬 기준 앞 {Math.min(rows.length, PLAN_SAME_LIMIT)}개만 보입니다.</Note> : null}
+      {fail.uncompared > 0 ? <Note>원장의 현재 값을 읽지 못해 지금 값과 같은지 견주지 못한 값이 {fail.uncompared}개 있습니다.</Note> : null}
+    </div>
+  );
+}
+
+export default function PwRun({ status, go, openOp, onOpened, sel: selIn, setSel: setSelIn, notes: notesIn, setNotes: setNotesIn }) {
   const ops = status.ops || [];
-  const [sel, setSel] = useState('');
+  const own = useState('');
+  const ownNotes = useState({});
+  const [sel, setSel] = setSelIn ? [selIn || '', setSelIn] : own;
   // 닫기 · 취소 · 다시 판정의 결과 문구 — **회차 id 별로 여기(부모)에** 둔다(v3.118 2차 R1). 예전에는 OpPanel 안에 있어서, 줄을 누르지 않은 기본 선택 상태에서 닫으면
   //   기본 선택이 '닫히지 않은 다음 회차' 로 넘어가며 OpPanel 이 새로 만들어져 결과 문구와 닫힌 회차의 상자가 사라졌다.
-  const [notes, setNotes] = useState({});   // { [회차 id]: { ok, text } }
+  const [notes, setNotes] = setNotesIn ? [notesIn || {}, setNotesIn] : ownNotes;   // { [회차 id]: { ok, text } }
   const pin = (id) => setSel(id);           // 확인 창을 여는 순간 그 회차를 선택으로 고정한다(기본 선택이 목록 갱신으로 넘어가지 않게)
-  const setNote = (id, note) => { setSel(id); setNotes((p) => ({ ...p, [id]: note })); };
+  // 응답이 왔을 때는 **선택을 바꾸지 않는다**(3차 F1 — 요청이 도는 사이 다른 회차를 고른 사람이 응답과 함께 끌려갔다). 문구는 회차 id 별 보관이라 그 회차로 돌아가면 보인다.
+  const setNote = (id, note) => setNotes((p) => ({ ...p, [id]: note }));
   useEffect(() => { if (openOp) { setSel(openOp); onOpened?.(); } }, [openOp]);   // eslint-disable-line react-hooks/exhaustive-deps
   const cur = pickOp(sel, ops);
 
@@ -246,7 +293,11 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
     setPlanFail(null);
     const sec = op.cfg.method === 'compose' ? { secret } : op.cfg.method === 'derive' ? { seed: secret } : op.cfg.method === 'single' ? { single: { values: singles } } : {};
     const r = await act.run('plan', () => postJson(`/admin/pwrotate/ops/${id}/plan`, body(sec)), (x) => `서버 ${x.servers}대 · 값 ${x.values}개를 원장에 기록했습니다(길이 ${x.lengths.min}~${x.lengths.max}자).${x.skipped ? ` 같은 작전에서 이미 다 바뀐 ${x.skipped}대는 건너뜁니다.` : ''}${x.sameValue ? ` 규칙 조합의 재료(이름 끝 · 주소 끝)가 같아 다른 서버와 같은 값이 된 서버가 ${x.sameValue}대 있습니다.` : ''}${x.uncompared > 0 ? ` 원장의 현재 값을 읽지 못해 지금 값과 같은지 견주지 못한 값이 ${x.uncompared}개 있습니다(견주지 못한 값은 그대로 기록했습니다).` : ''}`);
-    if (r && r.ok === false && r.failures) setPlanFail(r);
+    if (r && r.ok === false && r.failures) {
+      setPlanFail(r);
+      // 같은 값 거절은 아래 주황 상자의 첫 문장이 같은 글이다 — 맨 위 빨간 결과 문구로 한 번 더 보이지 않게 비운다
+      if (r.sameValue) act.setMsg(null);
+    }
     if (r?.ok) { setSecret(''); setSingles({}); }
     after();
   };
@@ -257,14 +308,15 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
     const cancel = confirm?.cancel === true;
     const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${Number(x.staleLeft) > 0 ? ` 변경된 서버 가운데 ${x.staleLeft}대는 원장의 현재 값에 거부 표지(원장 탭의 ‘재검증 거부’)가 남아 있습니다 — 재검증으로 확인하세요.` : ''}${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
     const r = await post('close', 'close', cancel ? { cancel: true } : {}, text);
-    if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); }
+    // 결과는 닫힌 회차 상자의 고정 문구(closeNote)로 남는다 — 동작 문구(act.msg)는 비운다(닫힌 상자의 재검증 결과 줄에 같은 글이 두 번 보이지 않게)
+    if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); act.setMsg(null); }
   };
   const doRejudge = async () => {
     const count = (v) => (Number.isFinite(Number(v)) && v != null ? Number(v).toLocaleString() : '—');
     const text = (x) => `공통 계정을 다시 판정했습니다 — 갱신 ${count(x.updated)} · 건너뜀 ${count(x.skipped)} · 실패 ${count(x.failed)}.${x.note ? ` ${x.note}` : ''}`;
     const r = await act.run('rejudge', () => postJson('/admin/pwrotate/campaigns/rejudge', body({ campaign: op.campaign })), text);
     setOtp('');
-    if (r?.ok) { setCloseNote({ ok: Number(r.failed) > 0 ? false : true, text: text(r) }); setConfirm(null); }
+    if (r?.ok) { setCloseNote({ ok: Number(r.failed) > 0 ? false : true, text: text(r) }); setConfirm(null); act.setMsg(null); }
   };
   const doResolve = async () => {
     const r = await post('resolve', 'resolve', { key: confirm.row.key, confirmed: true }, '미변경으로 정리했습니다.');
@@ -276,6 +328,11 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
     if (r && r.ok === false && r.needAck) setNeedAck(r.attention || 1); else { setNeedAck(0); setAck(false); }
     after();
   };
+
+  // 재검증 — 열린 회차의 ⑥ 상자와 닫힌 회차의 상자가 **같은 단추 · 같은 요청**을 쓴다(3차 F3: 닫은 뒤 문구가 '재검증으로 확인하세요' 인데 닫힌 회차에는 단추가 없었다.
+  //   서버 `POST /ops/:id/verify {re:true}` 는 닫힌 회차도 받는다 — 회차 상태는 닫힌 채로 둔다). OTP 는 그 상자의 OTP 칸(본인 OTP · 동작마다 새 코드).
+  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.`)}>변경된 서버 재검증</button>;
+  const stopBtn = running ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => act.run('stop', () => postJson(`/admin/pwrotate/ops/${id}/stop`, {}), '멈춤을 요청했습니다 — 새 묶음을 보내지 않습니다.').then(after)} style={{ borderColor: 'var(--red)', color: 'var(--red)', minHeight: 36 }}>멈춤(OTP 없이)</button> : null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
@@ -312,10 +369,11 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
         <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
             <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(동작마다 새 코드)" />
-            {running ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => act.run('stop', () => postJson(`/admin/pwrotate/ops/${id}/stop`, {}), '멈춤을 요청했습니다 — 새 묶음을 보내지 않습니다.').then(after)} style={{ borderColor: 'var(--red)', color: 'var(--red)', minHeight: 36 }}>멈춤(OTP 없이)</button> : null}
+            {stopBtn}
           </div>
           <ActMsg msg={act.msg} />
 
+          {idle && !pending && planFail?.sameValue ? <PlanSameBox fail={planFail} /> : null}
           {idle && !pending ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
               <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -339,7 +397,8 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
                 ))}
                 {op.cfg.method === 'random' ? <Note>무작위 방식은 넣을 값이 없습니다.</Note> : null}
                 <div><button type="button" className="login-btn" disabled={!!act.busy || op.phase === 'created'} title={op.phase === 'created' ? '사전 점검을 먼저 돌리세요' : ''} onClick={doPlan} style={{ minHeight: 36, width: 'auto', padding: '0 14px' }}>새 값 만들기</button></div>
-                {planFail ? (
+                {/* 기준 미달(정책 실패)은 여기 · 지금 값과 같아 거절은 위의 넓은 상자(PlanSameBox — 시안 ⑫) */}
+                {planFail && !planFail.sameValue ? (
                   <div style={{ fontSize: 12, color: 'var(--red)' }}>
                     {(planFail.errors || []).map((e) => <div key={e}>{e}</div>)}
                     {(planFail.failures || []).slice(0, 8).map((f) => <div key={`${f.key}|${f.account}`} style={{ overflowWrap: 'anywhere' }}>{f.name} · {f.account}: {(f.issues || []).map((i) => labels.issue[i] || labels.reason?.[i] || i).join(' · ')}</div>)}
@@ -386,7 +445,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
                 <Note>검증은 서버에 값을 다시 보내지 않고, 새 값으로 로그인되는지만 봅니다.</Note>
                 <div style={rowStyle}>
                   <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('verify', 'verify', {}, (x) => `${x.started}대를 검증합니다(다시 보내지 않음).`)}>결과 모르는 서버 검증</button>
-                  <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.`)}>변경된 서버 재검증</button>
+                  {reverifyBtn}
                   <button type="button" className="btn" disabled={!!act.busy || !pickedKeys.length} title="닿지 못함 · 변경 거절 · 후보 불일치 서버를 표에서 고른 뒤" onClick={() => post('retry', 'retry', { keys: pickedKeys }, (x) => `${x.reset}대를 다시 대기로 돌렸습니다.`).then(() => setPicked(new Set()))}>고른 {pickedKeys.length}대 다시 대기로</button>
                 </div>
                 <div style={rowStyle}>
@@ -414,15 +473,29 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
         <div data-pw-closed="" style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <b>{op.status === 'cancelled' ? '취소한 회차' : '닫은 회차'}</b>
           {closeNote ? <div role="status" data-pw-close-note="" style={{ fontSize: 12.5, color: closeNote.ok ? 'var(--green)' : 'var(--red)', overflowWrap: 'anywhere' }}>{closeNote.text}</div> : null}
-          {/* 저장처가 있는 종류(서버가 준 `sharedStore`)의 회차에서만 다시 판정을 연다(2차 R4 — ESXi 회차는 저장하는 곳이 없어 눌러도 늘 거절이었다) · 안내는 실제 조건대로(R5) */}
-          {op.sharedStore ? (
+          {/* 닫은 회차의 재검증(F3) — 취소한 회차에는 바뀐 서버가 없다. OTP 칸 · 단추 · 결과 문구는 열린 회차의 것과 한 벌 */}
+          {op.status === 'done' ? (
+            <>
+              <Note>검증은 서버에 값을 다시 보내지 않고, 새 값으로 로그인되는지만 봅니다. 닫은 회차도 변경된 서버를 재검증할 수 있습니다 — 회차는 닫힌 채로 둡니다.</Note>
+              <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
+                <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(동작마다 새 코드)" />
+                {reverifyBtn}
+                {stopBtn}
+              </div>
+              {confirm ? null : <ActMsg msg={act.msg} />}
+            </>
+          ) : null}
+          {/* 저장처가 있는 종류(서버가 준 `sharedStore`)의 회차에서만 다시 판정을 연다(2차 R4 — ESXi 회차는 저장하는 곳이 없어 눌러도 늘 거절이었다) · 안내는 실제 조건대로(R5).
+              다시 판정으로 **실제 갱신될 수 있는** 종류(서버가 준 `sharedRejudge`)일 때만 단추(3차 F5 — iDRAC 회차는 다시 판정이 저장처를 늘 건너뛴다). 종류 이름을 여기 박지 않는다. */}
+          {op.sharedStore && op.sharedRejudge ? (
             <>
               <Note>포탈에 저장된 공통 계정은 회차를 닫을 때 <b>같은 작전의 회차 전체</b>를 놓고 판정합니다 — 그 계정을 쓰는 서버가 모두 검증됐을 때만 갱신하고, 닫는 회차가 직접 검증한 서버가 하나는 있는 계정만 봅니다. 닫은 뒤에 같은 작전의 다른 서버가 검증됐다면, 그 작전의 회차를 모두 닫은 뒤 다시 판정할 수 있습니다(다시 판정은 ‘닫는 회차가 직접 검증’ 조건 없이 작전 전체를 봅니다). 다시 판정은 로그인 확인이 되는 저장 계정(OS 공통 계정)만 갱신합니다 — 그 밖의 저장처는 회차를 닫을 때만 갱신합니다.</Note>
               <div style={rowStyle}>
-                <button type="button" className="btn" disabled={!!act.busy} onClick={() => openConfirm({ type: 'rejudge' })}>공통 계정 다시 판정…</button>
+                <button type="button" className="btn" disabled={!!act.busy || running} onClick={() => openConfirm({ type: 'rejudge' })}>공통 계정 다시 판정…</button>
               </div>
             </>
-          ) : <Note>이 종류의 회차는 포탈에 저장된 공통 계정이 없어 다시 판정할 것이 없습니다.</Note>}
+          ) : op.sharedStore ? <Note><span data-pw-rejudge-none="">이 종류의 공통 계정은 회차를 닫을 때만 갱신합니다 — 닫은 뒤의 다시 판정으로는 갱신되지 않습니다.</span></Note>
+            : <Note>이 종류의 회차는 포탈에 저장된 공통 계정이 없어 다시 판정할 것이 없습니다.</Note>}
         </div>
       ) : null}
 

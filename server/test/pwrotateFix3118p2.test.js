@@ -140,7 +140,9 @@ test('P1 구조 — 엔진의 변경 전 짝 확인은 통로가 명시한 confi
   const eng = stripComments(read('pwrotate/engine.js'));
   assert.match(eng, /session\.confirmStrict\(a, tv, \{ root: probe\.uid === 0 \}\)/);
   assert.equal(/confirmValue\(a, tv/.test(eng), false, '수정 전: 변경 뒤 검증과 같은 길(validate 포함)로 짝 값을 확인했다');
-  assert.equal((eng.match(/twinOf\(/g) || []).length, 5, '짝 값을 꺼내는 곳: 정의 1 · 로그인 후보 2(걸러내기 · 값) · su 후보 1 · 변경 전 확인 1 — 늘리려면 이 시험과 러너 머리말을 함께');
+  // v3.118 3차(의도 변경): 짝 값은 후보 '뒤' 로 가고, '옛 후보로 들어감 = 짝 값 반증' · '같은 값의 옛 후보는 한 번만' 판정이 생겨 꺼내는 곳이 늘었다 — 인증을 내보내는 곳은 그대로 셋(로그인 후보 · su 후보 · 변경 전 확인)
+  assert.equal((eng.match(/twinOf\(/g) || []).length, 13, '짝 값을 꺼내는 곳 — 늘리려면 이 시험과 러너 머리말을 함께');
+  assert.equal((eng.match(/twinRoom\(/g) || []).length, 3, '짝 값으로 인증을 내보내는 곳은 전부 남은 자리(twinRoom)를 본다: 로그인 후보 1 · su 후보 1(짝 값 · 증명된 짝 뒤의 옛 후보) · 변경 전 확인 1');
   assert.match(stripComments(read('pwrotate/chSsh.js')), /confirmStrict: \(a, pw, \{ root = false \} = \{\}\) => \(root \? trySuDropped\(sh, a, pw\) : trySu\(sh, a, pw\)\)/);
   assert.match(stripComments(read('pwrotate/chGuest.js')), /isWindows \? \{\} : \{[^}]*confirmStrict:/);
   for (const f of ['chWinrm.js', 'chIdrac.js', 'chEsxi.js']) assert.equal(/confirmStrict/.test(stripComments(read(`pwrotate/${f}`))), false, `${f} — 거부를 '모름' 으로 돌려주는 통로에는 두지 않는다`);
@@ -163,7 +165,7 @@ function winCh(vals) {
   } };
 }
 const winTarget = (twinValue) => ({ key: 'w:1', family: 'windows', tries: [{ account: 'opsadmin', fp: 'fpOpsOld000001', value: 'A0' }], want: { extra: ['localadm'] }, probeAccounts: ['localadm'], plan: { opsadmin: 'NA', localadm: 'NL' }, opts: {},
-  twin: { values: { localadm: twinValue }, fps: { localadm: 'fpTwinLocal0001' }, login: [], check: ['localadm'] } });
+  twin: { values: { localadm: twinValue }, fps: { localadm: 'fpTwinLocal0001' }, login: [], check: ['localadm'], left: { target: 3, accounts: { admin: 2, 'su:root': 2, svc: 2, ops: 2, localadm: 2 } } } });
 
 test('P1 winTwin(2차 점검 재현) — 거부를 말 못 하는 통로(Windows)에서는 짝 값 확인을 보내지 않고 예전대로 바꾼다(영구 정지 없음 · 기록 밖 인증 없음)', async () => {
   const vals = { opsadmin: 'A0', localadm: 'L0' };
@@ -202,7 +204,7 @@ function unitCh(vals, su, { strict = true } = {}) {
   } };
 }
 const unitTarget = (o = {}) => ({ key: 'u:1', family: 'linux', tries: [{ account: 'admin', fp: 'fpAdminOld0001', value: 'A0' }], want: { root: true, login: true, extra: [] }, plan: { root: 'NR', admin: 'NA' }, opts: {}, ...o });
-const rootTwin = { values: { root: 'TW' }, fps: { root: 'fpTwinRoot0001' }, login: [], check: ['root'] };
+const rootTwin = { values: { root: 'TW' }, fps: { root: 'fpTwinRoot0001' }, login: [], check: ['root'], left: { target: 3, accounts: { admin: 2, 'su:root': 2, svc: 2, ops: 2, localadm: 2 } } };
 
 test('P1 엔진 — 확인 수단의 세 답: 맞음(다시 바꾸지 않음 · ok 기록) · 거부(reject 기록 + 예전대로 바꿈) · 판정 불가(unsure 기록 + 그 계정부터 멈춤)', async () => {
   // 맞음
@@ -242,7 +244,7 @@ test('P1 엔진 — 확인 수단이 없거나(칸 없음) 통하지 않는 계�
   // nologin 셸 계정: su 는 맞는 값이어도 실패한다 — 확인 수단으로 쓰지 않는다
   vals = { admin: 'A0', root: 'R0', svc: 'S0', _shells: { svc: 'nologin' } };
   u = unitCh(vals, async (a, pw) => (vals[a] === pw ? 'ok' : 'reject'));
-  r = await runTarget(u.ch, unitTarget({ want: { root: false, login: false, extra: ['svc'] }, plan: { svc: 'NS' }, twin: { values: { svc: 'TWS' }, fps: { svc: 'fpTwinSvc00001' }, login: [], check: ['svc'] } }), 'change');
+  r = await runTarget(u.ch, unitTarget({ want: { root: false, login: false, extra: ['svc'] }, plan: { svc: 'NS' }, twin: { values: { svc: 'TWS' }, fps: { svc: 'fpTwinSvc00001' }, login: [], check: ['svc'], left: { target: 3, accounts: { admin: 2, 'su:root': 2, svc: 2, ops: 2, localadm: 2 } } } }), 'change');
   assert.deepEqual(u.log.filter((x) => x.startsWith('strict:')), []); assert.equal(vals.svc, 'NS'); assert.equal(r.attempts.some((a) => a.result === 'reject'), false);
 });
 
@@ -293,11 +295,11 @@ test('P1 종단 — 확인 수단이 계속 판정 불가여도 영구 정지는
   assert.deepEqual(acctsOf(op.id, b.key), ['admin:changed:twin-changed:-', 'root:changed:-:miss']);
   assert.match(row(op.id, b.key).detail, /값을 확인하지 않고 이 통로에서 바꿈\(root\)/);
   assert.equal(await curOf(b.key, 'root'), sv.root); assert.deepEqual(staleOf(a.key), ['root']);
-  assert.deepEqual(rejectsOf(b.key), [], '거부는 한 번도 없었다');
+  assert.deepEqual(rejectsOf(b.key), ['admin'], '거부는 사전 점검에서 맞았던 옛 후보 1회뿐(3차 — 옛 후보를 먼저 넣고 짝 값은 그 뒤) · 판정 불가는 거부로 세지 않는다');
   await R.closeOp(op.id);
 });
 
-test('P1 최악(잘못 이어진 짝 — 주소만 같은 다른 서버) — 계정마다 거부 1회 기록 + 예전처럼 바꿈 · 짝 대상에는 낡음 표지 · 메모(상태는 변경됨) · 재검증하면 지워진다(재검증 주기 0 이어도)', async () => {
+test('P1 최악(잘못 이어진 짝 — 주소만 같은 다른 서버) — 3차: 거부 0회(옛 후보로 들어가면 짝 값을 넣지 않는다) + 예전처럼 바꿈 · 짝 대상에는 낡음 표지 · 메모(상태는 변경됨) · 재검증하면 지워진다(재검증 주기 0 이어도)', async () => {
   reset(); setSettings(BASE);
   assert.equal(BASE.reverifyHours, 0);
   const CAMP = 'P1 최악 작전';
@@ -313,13 +315,13 @@ test('P1 최악(잘못 이어진 짝 — 주소만 같은 다른 서버) — 계
   const tb = row(op2.id, b.key);
   assert.equal(tb.state, 'changed', '예전처럼 자기 예정 값으로 바꿨다');
   assert.deepEqual(changesBy(svB, b.key), [`${b.key}|root`, `${b.key}|admin`]);
-  // 인증 시도 수 = 기록 수: 로그인 계정에 짝 값 1회(거부) · root 에 짝 값 su 1회(거부) — 그 밖의 거부는 없다
-  assert.deepEqual(svB._logins.filter((x) => x.endsWith('reject')), [`${b.key}|admin|reject`]);
-  assert.deepEqual(svB._strict, [`${b.key}|root|reject`]);
+  // v3.118 3차(의도 변경 — 불변식 '짝이 있을 때의 거부 수 ≤ 없을 때'): 옛 후보로 들어갔으므로 로그인 계정의 짝 값은 넣지 않고, 그 짝 값이 반증됐으므로 root 의 확인도 보내지 않는다
+  assert.deepEqual(svB._logins.filter((x) => x.endsWith('reject')), []);
+  assert.deepEqual(svB._strict || [], []);
   assert.deepEqual(svB._validate || [], [], '거부를 말 못 하는 수단으로는 짝 값을 넣지 않는다');
-  assert.deepEqual(rejectsOf(b.key), ['admin', 'su:root'], '거부 2건이 전부 시도 기록에 있다(계정마다 1회)');
+  assert.deepEqual(rejectsOf(b.key), [], '거부가 없다(직전 판: 계정마다 1회)');
   assert.deepEqual(acctsOf(op2.id, b.key), ['admin:changed:-:miss', 'root:changed:-:miss']);
-  assert.match(tb.detail, /값이 맞지 않아 이 통로에서 바꿈\(root, admin\)/);
+  assert.match(tb.detail, /값을 확인하지 않고 이 통로에서 바꿈\(root, admin\)/);
   assert.equal(await curOf(b.key, 'root'), svB.root); assert.equal(await curOf(b.key, 'admin'), svB.admin);
   // 짝 대상(a — 실제로는 다른 서버라 원장 값이 그대로 맞다)에는 거짓 낡음 표지가 남는다: 상태는 '변경됨' 그대로 · 메모 · 계정 표지
   assert.deepEqual(staleOf(a.key), ['admin', 'root']);
@@ -355,7 +357,7 @@ test('P1 확인 수단 없는 통로의 진짜 짝 — 값이 다르면(무작�
   assert.match(row(op.id, b.key).detail, /값을 확인하지 않고 이 통로에서 바꿈\(root\)/); assert.doesNotMatch(row(op.id, b.key).detail, /값이 맞지 않아/);
   assert.deepEqual(staleOf(a.key), ['root']); assert.equal(await curOf(b.key, 'root'), sv.root); assert.notEqual(await curOf(a.key, 'root'), sv.root);
   assert.deepEqual(acctsOf(op.id, a.key), ['admin:changed:-:-', 'root:changed:-:stale']);
-  assert.deepEqual(rejectsOf(b.key), []);
+  assert.deepEqual(rejectsOf(b.key), ['admin'], '옛 후보 1회 거부 뒤 짝 값으로 들어갔다(3차)');
   await R.closeOp(op.id);
   // ② 단일 비밀번호 방식: 두 통로가 같은 값을 넣는다 — 짝 원장 값은 여전히 서버 값이다
   ({ a, b, sv } = pair('pn2', '10.8.3.2', { sv: { _noStrict: true } }));
@@ -462,7 +464,7 @@ test('P1 뒤늦은 검증 — 검증 단계에서 확정된 계정도 이 통로
   X._setChannelsForTest(fakeCh); sv._logins = []; sv._su = [];
   const v = await R.startVerify(op2.id); await v.done;
   assert.deepEqual(sv._logins, [`${b.key}|admin|ok`], '사전 점검의 조합(옛 값)이 아니라 변경 실행이 실제로 들어간 값으로 경유한다 — 거부 없음');
-  assert.deepEqual(rejectsOf(b.key), []);
+  assert.deepEqual(rejectsOf(b.key), ['admin'], '변경 실행의 옛 후보 1회뿐 — 검증의 경유는 거부가 없다');
   assert.equal(await curOf(b.key, 'root'), sv.root);
   assert.deepEqual(staleOf(a.key), ['root'], '뒤늦게 확정된 계정의 짝 원장에도 낡음 표지');
   assert.match(row(op2.id, b.key).detail, /값을 확인하지 않고 이 통로에서 바꿈\(root\)/);
