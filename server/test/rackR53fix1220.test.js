@@ -161,7 +161,8 @@ test('R53S-1 · R53S-2: 실제 라우트 — 결합 문자가 합쳐진 주소 �
   for (const [i, [l]] of OLD.entries()) d.prepare('UPDATE rack_place SET label = ? WHERE id = ?').run(l, oldIds[i]);
   await R._resyncForTest();
   const views = { op: await room(rid, OP_ALL), 'op-a': await room(rid, OP_A), guest: await room(rid, GUEST) };
-  const lab = (v, id) => v.places.find((p) => p.id === id)?.label;
+  // 가린 표지(masked-<16진 12자리>)는 무작위라 'abc' 같은 짧은 16진 낱말이 우연히 들 수 있다(71회차 — 한 번 실패: 'masked-66527abc7bad') → 표지의 16진은 빼고 본다
+  const lab = (v, id) => String(v.places.find((p) => p.id === id)?.label).replace(/masked-[0-9a-f]{12}/g, 'masked-#');
   for (const [who, v] of Object.entries(views)) {
     for (const [i, [l, words, tagOnly]] of NEW.entries()) {
       if (tagOnly && who !== 'op-a') continue;   // 전체 범위 계정(op · guest)은 시리얼을 본다(태그 가림 대상 아님)

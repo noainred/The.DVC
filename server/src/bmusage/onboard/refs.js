@@ -13,12 +13,12 @@ import { sshKdfRoundsIssue } from '../../util/sshKeyKdf.js';   // 21회차 L-6
 import crypto from 'node:crypto';
 import ssh2 from 'ssh2';
 import { listBmServersRaw, registryLoadError, bmServerRefCounts, replaceBmServerKeyRefs, inheritActive, hasOwnCred } from '../../bmstor/registry.js';
-import { loadRegistry as loadIdracRegistry, loadRegistryShared as idracShared, registryLoadError as idracLoadError, markCredCopies } from '../../idrac/registry.js';
+import { loadRegistry as loadIdracRegistry, loadRegistryShared as idracShared, registryLoadError as idracLoadError, markCredCopies, copyMarker } from '../../idrac/registry.js';
 import * as KS from './keyStore.js';
 import { stopMatch, assignFor, accountStopFor, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
 import { SAME_CRED_TEXT } from '../../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문 문구(정의는 하나 — 엣지 수집 bmstor/collect.js 도 쓴다)
 import { addrKey } from './bindRule.js';
-import { heldOsRefs, heldRefs, holdLoadError } from './moveHold.js';
+import { heldOsRefs, heldRefs, heldEntries, editHeld, holdLoadError, HOLD_UNREADABLE } from './moveHold.js';
 import { parsePrivateKey } from './keyParse.js';
 import { sshHostKeyFingerprint } from '../../proxy/sshExec.js';
 import { keyPlacementIssue, lostFeatures, featureLabels, keyShape, keyWriteIssue, accountCorpOk } from './placement.js';
@@ -119,28 +119,32 @@ export function rotateKey(fromId, toId, { now = Date.now() } = {}) {
   if (unread) return { ok: false, code: 'registry-unreadable', status: 503, reason: 'SSH 키 저장소를 읽지 못해 회전하지 않았습니다.' };
   // v3.9.0(점검 B-4): 새 키의 폴더가 옛 키를 쓰는 서버 · 공통 계정을 덮는지 — 아니면 회전 뒤 수집이 key-folder 로 끊긴다. 쓰기 전에 거절한다.
   const conflicts = placementConflicts(to, { serversUsing: (s) => t(s.keyRef) === from.id, accountsUsing: (a) => a.keyRef === from.id });
-  if (conflicts === null) return { ok: false, code: 'usage-unknown', status: 503, reason: 'OS 계정 등록부를 읽지 못해 회전하지 않았습니다.' };
+  if (conflicts === null) return { ok: false, code: 'usage-unknown', status: 503, reason: `${registryLoadError() ? 'OS 계정 등록부를' : '엣지로 옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을'} 읽지 못해 회전하지 않았습니다.` };
   if (conflicts.length) return { ok: false, code: 'folder-conflict', status: 409, reason: `새 키의 폴더 밖인 곳 ${conflicts.length}개가 옛 키를 씁니다 — 새 키의 폴더를 맞춘 뒤 회전하세요.`, conflicts: conflicts.slice(0, 50) };
   const r1 = replaceBmServerKeyRefs(from.id, to.id);
   if (!r1.ok) return { ...r1, status: 503 };
+  // 71회차(R71S-2 와 같은 뿌리): 엣지로 옮기는 중인 서버의 참조도 옮긴다 — 두고 퇴역하면 되살린 서버가 퇴역한 키를 가리켜 접속하지 못했다.
+  let held;
+  try { held = editHeld('os', (s) => (t(s.keyRef) === from.id ? { ...s, keyRef: to.id } : s)); } catch (e) { held = { ok: false, code: 'write-failed', status: 500, reason: `엣지로 옮기는 중인 중앙 항목 보관을 고치지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` }; }
+  if (!held.ok) return { ...held, partial: { servers: r1.ids } };
   const r2 = KS.replaceAccountKeyRefs(from.id, to.id, { now });
   if (!r2.ok) return { ...r2, partial: { servers: r1.ids } };
   const r3 = KS.markKeyRetired(from.id, { now });
   if (!r3.ok) return { ...r3, partial: { servers: r1.ids, accounts: r2.changed } };
   // 4회차 점검 D1(메인 결정): 옛 키로 되던 수집 기능이 새 키의 ‘쓸 수 있는 기능’ 에 없으면 **경고**(기능 제한은 의도일 수 있다 — 회전은 막지 않는다).
   //   연결 시험(conn-test)은 허용 기능을 보지 않아 화면이 권하는 ‘전 서버 재시험’ 이 통과한다 — 그 차이를 결과가 말한다. 판정은 placement.lostFeatures(= keyPlacementIssue).
-  const lost = (r1.ids.length || r2.changed) ? lostFeatures(from, to) : [];
+  const lost = (r1.ids.length || held.changed || r2.changed) ? lostFeatures(from, to) : [];
   const warnings = lost.length ? [{ code: 'key-feature', features: lost, text: `새 키의 ‘쓸 수 있는 기능’ 에 ${featureLabels(lost)} 이(가) 없어 그 수집은 회전 뒤 이 키로 접속하지 않습니다(연결 시험은 이 제한을 보지 않아 통과합니다) — 의도한 제한이 아니면 설정 › 보안 › 서버 접속(SSH · Windows) › 키 폴더에서 새 키의 기능을 넓히세요.` }] : [];
-  return { ok: true, servers: r1.ids, accounts: r2.changed || 0, ...(warnings.length ? { warnings } : {}) };
+  return { ok: true, servers: r1.ids, accounts: r2.changed || 0, ...(held.changed ? { moving: held.changed } : {}), ...(warnings.length ? { warnings } : {}) };
 }
 
 /**
- * 키 `key`(폴더)가 지금 쓰는 곳을 덮는가 — 덮지 못하는 서버 · 공통 계정 목록. 등록부를 못 읽으면 null(모름).
+ * 키 `key`(폴더)가 지금 쓰는 곳을 덮는가 — 덮지 못하는 서버(엣지로 옮기는 중인 것 포함) · 공통 계정 목록. 등록부 · 보관을 못 읽으면 null(모름).
  * 판정은 keyPlacementIssue 하나(기능은 보지 않는다 — 폴더만). 서버별 폴더 키는 공통 계정의 기본 키가 될 수 없다.
  */
 export function placementConflicts(key, { serversUsing = () => false, accountsUsing = () => false } = {}) {
   let servers;
-  try { if (registryLoadError()) return null; servers = listBmServersRaw(); } catch { return null; }
+  try { if (registryLoadError() || holdLoadError()) return null; servers = listBmServersRaw().concat(heldEntries('os')); } catch { return null; }
   const probe = { folderCorp: key.folderCorp || '', folderServer: key.folderServer || '', features: null };
   const out = [];
   for (const s of servers) if (serversUsing(s) && keyPlacementIssue(probe, s, 'conn-test')) out.push({ kind: 'server', name: s.name || s.host, corp: t(s.vcenterId) });
@@ -188,22 +192,33 @@ export function legacyAccountWriteIssue(before, input = {}) {
 const idracPw = (input) => (typeof input.password === 'string' && input.password !== '' && input.password !== '********' ? input.password : null);
 const touchesCopies = (before, input) => !!before && before.kind === 'idrac' && (before.copies || []).length > 0
   && (idracPw(input) !== null || (input.username !== undefined && t(input.username) !== before.username));
+/** 그 계정의 사본인 iDRAC 항목 — 등록부 + 엣지로 옮기는 중인 보관(R71S-4: 보관을 빼면 되살린 사본이 '이 서버만 따로 바꾼 값' 이 됐다). */
+const copiesOf = (acc) => { const mine = new Set((acc.copies || []).map(String)); return [...idracShared(), ...heldEntries('idrac')].filter((x) => mine.has(String(x.id))); };
+/** 사본 표지를 고친다 — 등록부와 보관 둘 다. 던지지 않는다. */
+export function markIdracCopies({ accountId = '', set = [], clear = [] } = {}) {
+  if (holdLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: `${HOLD_UNREADABLE} 사본 표지를 고치지 않았습니다.` };
+  try {
+    const r = markCredCopies({ accountId, set, clear }); if (!r.ok) return r;
+    const h = editHeld('idrac', copyMarker({ accountId, set, clear }));
+    return h.ok ? { ok: true, changed: r.changed + h.changed } : h;
+  } catch (e) { return { ok: false, code: 'write-failed', status: 500, reason: `사본 표지를 적지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` }; }
+}
 export function idracAccountIssue(before, input = {}) {
-  return touchesCopies(before, input) && idracLoadError()
-    ? { ok: false, code: 'registry-unreadable', status: 503, reason: 'iDRAC 등록부를 읽지 못해 이 계정을 복사해 둔 서버를 모릅니다 — 저장하지 않았습니다.' } : null;
+  if (!touchesCopies(before, input)) return null;
+  const what = idracLoadError() ? 'iDRAC 등록부를' : (holdLoadError() ? '엣지로 옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을' : '');
+  return what ? { ok: false, code: 'registry-unreadable', status: 503, reason: `${what} 읽지 못해 이 계정을 복사해 둔 서버를 모릅니다 — 저장하지 않았습니다.` } : null;
 }
 export function markBeforeIdracSave(before, input = {}) {
   if (!touchesCopies(before, input)) return { ok: true, changed: 0 };
   const all = idracPw(input) === before.password && (input.username === undefined || t(input.username) === before.username);
-  const mine = new Set(before.copies);
-  const set = idracShared().filter((x) => mine.has(String(x.id)) && (all || KS.idracCopyStateOf(before, x, true) === 'fresh')).map((x) => String(x.id));
-  try { return markCredCopies({ accountId: before.id, set }); }
-  catch (e) { return { ok: false, code: 'write-failed', status: 500, reason: `iDRAC 등록부에 사본 표지를 적지 못해 계정을 저장하지 않았습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` }; }
+  const set = copiesOf(before).filter((x) => all || KS.idracCopyStateOf(before, x, true) === 'fresh').map((x) => String(x.id));
+  const r = markIdracCopies({ accountId: before.id, set });
+  return r.ok ? r : { ...r, reason: `${r.reason} 공통 계정은 저장하지 않았습니다.` };
 }
 export function idracCopyCounts(accountId) {
   const a = KS.accountById(accountId); if (!a || a.kind !== 'idrac') return {};
-  const mine = new Set(a.copies || []); const n = { stale: 0, own: 0 };
-  for (const x of idracShared()) if (mine.has(String(x.id))) { const st = KS.idracCopyStateOf(a, x, true); if (st !== 'fresh') n[st] += 1; }
+  const n = { stale: 0, own: 0 };
+  for (const x of copiesOf(a)) { const st = KS.idracCopyStateOf(a, x, true); if (st !== 'fresh') n[st] += 1; }
   return { ...(n.stale ? { copiesStale: n.stale } : {}), ...(n.own ? { copiesOwn: n.own } : {}) };
 }
 

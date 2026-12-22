@@ -72,6 +72,9 @@ describe('bmOnboardText', () => {
     expect(T.rotateResultText({ ok: true, servers: [], accounts: 0, retestAdvised: false })).toEqual({ text: '회전했습니다 — 서버 0대 · 공통 계정 0개가 새 키를 씁니다.', tone: 'ok' });
     expect(T.rotateResultText({ ...base, accounts: undefined, warnings: [{ code: 'x' }] }).text).toMatch(/공통 계정 —개/);   // 모르는 수는 — · 문구 없는 경고는 붙이지 않는다
     expect(T.rotateResultText({ ...base, warnings: [{ code: 'x' }] }).tone).toBe('ok');
+    // 71회차: 엣지로 옮기는 중(보관)인 서버의 키도 바꿨으면 그 수를 말한다 — 없거나 0 이면 말하지 않는다
+    expect(T.rotateResultText({ ...base, moving: 3 }).text).toMatch(/새 키를 씁니다\. 엣지로 옮기는 중인 서버 3대의 보관 항목도 새 키로 바꿨습니다\. 서버마다/);
+    for (const moving of [undefined, null, 0, 'x']) expect(T.rotateResultText({ ...base, moving }).text).toBe(T.rotateResultText(base).text);
   });
   it('6회차 B4 — bm-storage 인증 목록: 서버 selectable 그대로(웹 판정 없음) · 지금 설정은 남김 · 뺀 수 · 법인 귀속 없음 안내 · 못 읽으면 비움', () => {
     const r = { ok: true, corpless: true, keys: [{ id: 'a', name: 'k-vcA', selectable: false, issue: 'key-folder' }, { id: 'g', name: 'k-global', selectable: true }, { id: 'b', name: 'k-vcB', selectable: false, current: true }],

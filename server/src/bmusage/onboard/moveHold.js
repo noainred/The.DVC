@@ -11,6 +11,9 @@
  *  등록부 안에 '사용 안 함' 으로 남기지 않는 까닭: 등록부와 엣지 서버 목록을 합치는 화면 · 집계가 서른 곳이 넘어, 꺼 둔 항목이 엣지의 산 서버를 가리거나(같은 id) 같은 장비를
  *   두 대로 세었다(랙 실장도는 시리얼 겹침으로 잇지 않는다).
  *
+ *  보관 항목도 **포탈에 저장된 등록이다**(71회차 — 같은 뿌리가 R69W-1 · R70S-4 · R71S-2~4 로 다섯 번 나왔다): 등록부의 참조 · 비밀번호를 바꾸거나 세는 자리는 보관도 본다 —
+ *   `heldEntries`(읽기) · `editHeld`(고치기). 지금 보는 자리: refs.js(사용처 수 · 키 회전 · 키 폴더 충돌 · 공통 계정 저장 · iDRAC 사본 표지) · pwrotate/credsync.js(검증된 새 비밀번호 · 회차 닫기).
+ *
  *  파일 `CONFIG_DIR/bm-onboard-hold.json`(0600 · 원자적 쓰기 · secretVault 봉인 — `SECRET_FILES` 등재 · 손상 보존 + 쓰기 거절):
  *   { items: [{ name, corp, agent, at, by, os: OS 등록부 항목|null, idrac: iDRAC 등록부 항목|null }] }. 비밀은 응답 · 로그 · 엣지로 나가지 않는다(`holdSummary` 가 유일한 출구).
  */
@@ -22,6 +25,7 @@ import { makeLoadError } from '../../util/registryCore.js';
 import { makeJsonFileReader } from '../../util/jsonFileLoad.js';
 import { parseJsonObject } from '../../util/jsonObject.js';
 import { openSecretsDeep, sealSecretsDeep } from '../../security/secretVault.js';
+import { carryCopies } from './keyStore.js';
 
 export const HOLD_FILE_NAME = 'bm-onboard-hold.json';
 const FILE = path.join(config.configDir, 'bm-onboard-hold.json');   // = HOLD_FILE_NAME(문서 생성기가 글자 그대로 찾는다)
@@ -71,6 +75,22 @@ function save(items) {
   atomicWriteFileSync(FILE, JSON.stringify(sealSecretsDeep({ items }), null, 2), { mode: 0o600 });
   cache = { items };
 }
+
+/** 서버 안에서만 — 보관한 항목 **원본**(비밀 · 주소 포함 · 고치지 말 것). 응답 · 로그 · 엣지로 내보내지 않는다(그쪽은 holdSummary). side = 'os' | 'idrac'. 못 읽었는지는 holdLoadError. */
+export function heldEntries(side) { return load().items.map((x) => x[side]).filter(Boolean); }
+/**
+ * 보관 항목의 한쪽을 고친다 — `fn(항목)` 이 **새 객체**를 돌려주면 바꾸고, 같은 객체면 그대로. 바뀐 것이 있을 때만 한 번 쓴다. 파일을 못 읽었으면 쓰지 않는다.
+ * @returns {{ok:true, changed:number}|{ok:false, code:string, reason:string}}
+ */
+export function editHeld(side, fn) {
+  load();
+  if (loadErr.get()) return { ok: false, code: 'registry-unreadable', status: 503, reason: HOLD_UNREADABLE };
+  let changed = 0;
+  const items = cache.items.map((x) => { const v = x[side] ? fn(x[side]) : null; if (!v || v === x[side]) return x; changed += 1; return { ...x, [side]: v }; });
+  if (changed) save(items);
+  return { ok: true, changed };
+}
+export const HOLD_UNREADABLE = `엣지로 옮기는 중인 중앙 항목 보관(${HOLD_FILE_NAME})을 읽지 못했습니다.`;
 
 /** 화면 · 감사용 — 비밀 · 주소 없음. */
 export function holdSummary() {
@@ -130,6 +150,7 @@ function giveBack(items, { BM, IDR }) {
     if (!list.length) continue;
     const r = reg.restoreServersRaw(list);
     if (!r.ok) return { ok: false, code: r.code, reason: r.reason, ...out };
+    if (r.renamed?.length && k === 'idrac') carryCopies(r.renamed);   // 공통 계정의 사본 기록(항목 id)을 새 id 로도 — 실패해도 되살리기는 되돌리지 않는다
     const not = new Set(r.skipped.map(String));
     for (const x of items) if (x[k] && !not.has(String(x[k].id))) put.add(lc(x.name));
     out[k] = r.restored.length; out.skipped += r.skipped.length; out.inheritAsleep += r.inheritAsleep || 0;

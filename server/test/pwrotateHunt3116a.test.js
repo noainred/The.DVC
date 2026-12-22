@@ -382,16 +382,20 @@ test('B8 — 뒤늦은 검증(검증 단계)에서도 저장 계정 갱신 결�
   const B = await import('../src/bmstor/registry.js');
   assert.equal(B.saveBmServer({ host: '10.9.7.1', username: 'root', password: OLD, mounts: ['/'] }).ok, true);
   assert.equal(B.saveBmServer({ host: '10.9.7.2', username: 'root', addrOnly: true, mounts: ['/'] }).ok, true);
+  // 71회차 R71S-1: 회차가 접속한 주소 · 포트 · 통로를 그대로 견준다 — 포트가 22 가 아닌 서버 · WinRM(대상의 포트는 등록부 값이 아니다)도 예전처럼 갱신된다
+  assert.equal(B.saveBmServer({ host: '10.9.7.3', port: 2222, username: 'root', password: OLD, mounts: ['/'] }).ok, true); assert.equal(B.saveBmServer({ host: '10.9.7.4', username: 'root', password: OLD, mounts: ['/'] }).ok, true);
+  X._setChannelsForTest(() => { const c = fakeCh(); return { ...c, winrm: c.ssh }; });
   const idOf = (h) => B.listBmServersRaw().find((x) => x.host === h).id;
-  const keys = [`bm:${idOf('10.9.7.1')}`, `bm:${idOf('10.9.7.2')}`];
+  const keys = [1, 2, 3, 4].map((i) => `bm:${idOf(`10.9.7.${i}`)}`); const port = [22, 22, 2222, 5986]; const channel = ['ssh', 'ssh', 'ssh', 'winrm'];
   // 변경 직후의 새 값 확인(로그인)이 한 번 닿지 않는다 → '변경함 · 검증 대기'
-  const rows = fleet(2, 'bm', { key: (i) => keys[i], sv: () => ({ root: OLD, _openDownAfterChange: 1 }) });
-  const op = await mk('B8 뒤늦은 검증', rows, { pilotCount: 2 }); await ready(op); await startW(op.id);
+  const rows = fleet(4, 'bm', { key: (i) => keys[i], sv: () => ({ root: OLD, _openDownAfterChange: 1 }) }).map((r, i) => ({ ...r, ip: `10.9.7.${i + 1}`, port: port[i], channel: channel[i] }));
+  const op = await mk('B8 뒤늦은 검증', rows, { pilotCount: 4 }); await ready(op); await startW(op.id);
   for (const k of keys) { assert.equal(row(op.id, k).state, 'verify-pending'); assert.doesNotMatch(row(op.id, k).detail || '', /저장 계정 갱신/); }
   const v = await R.startVerify(op.id); await v.done;
   assert.equal(row(op.id, keys[0]).state, 'changed'); assert.equal(row(op.id, keys[1]).state, 'changed');
   assert.match(row(op.id, keys[0]).detail || '', /저장 계정 갱신\(bmstor\)/, '예전에는 반환값을 버려 메모가 비었다');
   assert.match(row(op.id, keys[1]).detail || '', /저장 계정 갱신 안 함\(/, '건너뛴 사유도 남는다');
+  for (const k of keys.slice(2)) assert.match(row(op.id, k).detail || '', /저장 계정 갱신\(bmstor\)/);
   await R.closeOp(op.id);
 });
 

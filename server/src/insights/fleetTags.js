@@ -129,6 +129,9 @@ export function fleetPurposeOf(key) {
   const p = loadFleetPurposes();
   return Object.hasOwn(p, k) ? p[k] : null;
 }
+/** 한 서버의 지금 용도 — 읽기 순서와 같이 쌍 행(`<법인>|<키>`) 먼저. 일괄 저장(빈칸 = 그대로)과 온보딩 분석(바뀌는가)이 같이 쓴다. */
+const purposeAt = (all, key, pair) => { const at = (x) => { const k = String(x || '').trim().toLowerCase(); return k && Object.hasOwn(all, k) ? all[k] : null; }; return at(pair) || at(key); };
+export function fleetPurposeNow(key, pair = '') { return purposeAt(loadFleetPurposes(), key, pair); }
 const PURPOSE_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
 /**
  * 용도 태그 지정/해제(v2.923). value 가 null 이면 해제(자동 감지로 복귀). apps 는 알려진 기능 프로파일 id 만(호출부가 knownApps 로 넘긴다) ·
@@ -188,8 +191,7 @@ export function setFleetTagsBatch(items = [], { by = '', knownApps = [], knownRo
       const role = it.purpose.role ? String(it.purpose.role) : '';
       if (role && !knownRoles.includes(role)) return { ok: false, reason: '모르는 역할', index: i };
       // 69회차 R69M-1: 역할만 적은 행이 지금 용도를(용도만 적은 행이 지금 역할을) 지웠다 — CSV 의 빈칸은 '그대로' 다
-      const pair = String(it.purposePair || '').trim().toLowerCase();
-      const cur = (pair && Object.hasOwn(purposes, pair) ? purposes[pair] : null) || (Object.hasOwn(purposes, k) ? purposes[k] : null) || {};
+      const cur = purposeAt(purposes, k, it.purposePair) || {};
       const apps1 = apps || (cur.apps?.length ? cur.apps : null); const role1 = role || cur.role || '';
       if (apps || role) { purposes[k] = { ...(apps1 ? { apps: apps1 } : {}), ...(role1 ? { role: role1 } : {}), by: String(by || '').slice(0, 64), at: Date.now() }; np += 1; }
     }

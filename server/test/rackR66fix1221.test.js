@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripComments } from './_stripComments.js';
+import { cpuRatio } from './_cpuRatio.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr66fix-'));
@@ -190,10 +191,6 @@ test('R66S-1 ⑤ 연결 시험 · 비밀 승계 비교 · 랙 재료가 같은 �
   // ReDoS — 권한부 · 빗금 · 콜론 연속의 최악 꼴(2,048자 상한 안)에서 길이를 두 배로 해도 비용이 제곱으로 늘지 않는다(비율)
   const C = registry.canonIdracHost;
   const shapes = [(k) => 'a:'.repeat(k), (k) => ':'.repeat(k), (k) => 'a' + '/'.repeat(k) + ':', (k) => 'x'.repeat(k) + ':' + '/'.repeat(k), (k) => ('ｈ' + '\u200b').repeat(k) + '//'];
-  const time = (f, k) => { const s = f(k); const t0 = process.hrtime.bigint(); for (let i = 0; i < 200; i++) C(s); return Number(process.hrtime.bigint() - t0); };
-  for (const f of shapes) {
-    time(f, 256);
-    const a = Math.min(time(f, 512), time(f, 512)); const b = Math.min(time(f, 1024), time(f, 1024));
-    assert.ok(b / a < 3.5, `두 배 길이 비용 비 ${(b / a).toFixed(2)} — ${f(4)}`);
-  }
+  // 71회차: 벽시계로 두 번씩 재던 판은 다른 시험과 함께 돌 때 한 번 넘쳤다 → 이 프로세스의 CPU 시간 · 셋 중 둘(공용 틀 `_cpuRatio.js`)
+  for (const f of shapes) { const r = cpuRatio(C, f(512), f(1024), 200, 3.5); assert.ok(!r.over, `두 배 길이 비용 ${r.text} — ${f(4)}`); }
 });

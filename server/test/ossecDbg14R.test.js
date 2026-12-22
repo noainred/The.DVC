@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { ed25519Key } from './_sshKeyFixtures.js';
 
 process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
@@ -93,7 +94,7 @@ const LOCAL_IP = (() => { for (const v of Object.values(os.networkInterfaces()))
 const NO_IP = LOCAL_IP ? false : '이 기계에 루프백이 아닌 IPv4 가 없어 SSH 장면을 건너뜀(폴러는 루프백을 SSH 대상으로 받지 않는다)';
 const sd = { mode: 'pubkey', goodPw: '', nvOut: '', seen: [], pwHits: 0, logins: 0 };
 const sdReset = (mode = 'pubkey', goodPw = '', nvOut = '') => { Object.assign(sd, { mode, goodPw, nvOut, seen: [], pwHits: 0, logins: 0 }); };
-const hostKey = ssh2.utils.generateKeyPairSync('ed25519').private;
+const hostKey = ed25519Key().pem;   // ssh2 의 utils.generateKeyPairSync('ed25519') 는 0.4% 로 자기가 못 읽는 키를 만든다(v2.590 · 랙 71회차에 이 파일이 그렇게 한 번 실패했다)
 const sshd = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
   client.on('authentication', (ctx) => {
     sd.seen.push(ctx.method);
@@ -252,7 +253,7 @@ test('M1 ① SSH 방식 · sshd 가 publickey 만 — 장부 · 계정 기록 ·
 
 test('M1 ① 대조 — 개인키 로그인이 거부되면 그 키가 판정된 것(계정 거부 표지) · 비밀번호 길의 \'받지 않음\' 과 가른다(빠른 SSH 테스트 · 개인키)', { skip: NO_IP }, async () => {
   sdReset('pubkey');
-  const key = ssh2.utils.generateKeyPairSync('ed25519').private;
+  const key = ed25519Key().pem;
   const r = await SC.testVmGuestSsh({ ipAddresses: [LOCAL_IP] }, { username: 'u', password: '', privateKey: key }, { timeoutMs: 5000, port: SSH_PORT });
   assert.equal(r.login, false);
   assert.equal(r.authFailed, true, JSON.stringify(r));

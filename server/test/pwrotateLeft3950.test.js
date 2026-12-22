@@ -180,9 +180,10 @@ test('iDRAC 공통 계정 — 사본을 둔 장비(지금 등록부에 있는 De
   const saved = []; const marks = [];
   const deps = (over = {}) => ({
     scanRanges: { scanRangesLoadError: () => null, listScanRanges: () => [], getScanRangeRaw: () => null, saveScanRanges: () => ({ ok: true }) },
-    idrac: { registryLoadError: () => null, loadRegistry: () => structuredClone(devs), isHpeEntry: (s) => s.vendor === 'hpe', makeScanReplaceScope: () => () => false, markCredCopies: (o) => { marks.push(o); return { ok: true }; } },
+    idrac: { registryLoadError: () => null, loadRegistry: () => structuredClone(devs), isHpeEntry: (s) => s.vendor === 'hpe', makeScanReplaceScope: () => () => false },
+    refs: { markIdracCopies: (o) => { marks.push(o); return { ok: true }; } },
     keyStore: { keyStoreLoadError: () => null, listAccountsRaw: () => structuredClone(accounts), saveAccount: (b, o) => { saved.push([b, o]); return { ok: true, copiesStale: 2 }; }, ...over } });
-  const op = await O.createOp({ campaign: '계정 단일', kind: 'idrac', method: 'single', singleScope: 'all', candidates: ['Old#Pass1'], pilotCount: 5 }, { by: 'alice', _targets: { rows: rowsOf(devs.map((d) => `idrac:${d.id}`), { kind: 'idrac', channel: 'idrac' }) } });
+  const op = await O.createOp({ campaign: '계정 단일', kind: 'idrac', method: 'single', singleScope: 'all', candidates: ['Old#Pass1'], pilotCount: 5 }, { by: 'alice', _targets: { rows: rowsOf(devs.map((d) => `idrac:${d.id}`), { kind: 'idrac', channel: 'idrac' }).map((r, i) => ({ ...r, ip: devs[i].host })) } });
   for (const k of ['idrac:d1', 'idrac:d2', 'idrac:d3']) await verifyInLedger(op, '계정 단일', k, 'root', NEW);
   await verifyInLedger(op, '계정 단일', 'idrac:d5', 'other', NEW);
   let r = await C.syncSharedForOp(op.id, { by: 'alice', _deps: deps() });

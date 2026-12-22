@@ -9,13 +9,13 @@
  */
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
-/** @returns {{ add:object[], same:any[] }} add = 넣을 항목(사본 · id 는 겹치지 않게) · same = 이미 등록되어 넣지 않는 항목의 id */
+/** @returns {{ add:object[], same:any[], renamed:string[][] }} add = 넣을 항목(사본 · id 는 겹치지 않게) · same = 이미 등록되어 넣지 않는 항목의 id · renamed = id 가 바뀐 항목([앞 id, 새 id]) */
 export function planRestore(list, entries, { addrOf, isStub = () => false } = {}) {
   const by = { id: new Map(), tag: new Map(), name: new Map(), addr: new Map() };
   const put = (m, k, e) => { if (!k) return; const l = m.get(k); if (l) l.push(e); else m.set(k, [e]); };
   const index = (e) => { by.id.set(String(e.id ?? ''), e); if (isStub(e)) return; put(by.tag, lc(e.serviceTag), e); put(by.name, lc(e.name), e); put(by.addr, addrOf(e), e); };
   for (const e of list) index(e);
-  const add = []; const same = [];
+  const add = []; const same = []; const renamed = [];
   for (const e of Array.isArray(entries) ? entries : []) {
     const vc = lc(e.vcenterId); const tag = lc(e.serviceTag); const name = lc(e.name);
     const twin = by.id.get(String(e.id ?? ''));
@@ -24,7 +24,8 @@ export function planRestore(list, entries, { addrOf, isStub = () => false } = {}
       || (vc && (by.addr.get(addrOf(e)) || []).some((x) => lc(x.vcenterId) === vc))) { same.push(e.id); continue; }
     const s = structuredClone(e);
     for (let n = 2; by.id.has(String(s.id ?? '')); n += 1) s.id = `${String(e.id).slice(0, 120)}-${n}`;
+    if (s.id !== e.id) renamed.push([String(e.id), s.id]);
     add.push(s); index(s);
   }
-  return { add, same };
+  return { add, same, renamed };
 }

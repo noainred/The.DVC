@@ -163,17 +163,30 @@ export function suggestCsv(rows = []) {
 export function rotateResultText(r = {}) {
   const servers = Array.isArray(r.servers) ? r.servers.length : 0;
   const warn = (Array.isArray(r.warnings) ? r.warnings : []).map((w) => (typeof w?.text === 'string' ? w.text : '')).filter(Boolean).join(' ');
-  const base = `회전했습니다 — 서버 ${servers}대 · 공통 계정 ${numOr(r.accounts)}개가 새 키를 씁니다.${r.retestAdvised ? ' 서버마다 ‘연결 시험’ 을 다시 하세요(자동 재시험 없음).' : ''}`;
+  const base = `회전했습니다 — 서버 ${servers}대 · 공통 계정 ${numOr(r.accounts)}개가 새 키를 씁니다.${Number.isFinite(r.moving) && r.moving > 0 ? ` 엣지로 옮기는 중인 서버 ${numOr(r.moving)}대의 보관 항목도 새 키로 바꿨습니다.` : ''}${r.retestAdvised ? ' 서버마다 ‘연결 시험’ 을 다시 하세요(자동 재시험 없음).' : ''}`;
   return warn ? { text: `${base} 주의: ${warn}`, tone: 'warn' } : { text: base, tone: 'ok' };
+}
+
+/**
+ * 공통 계정 저장 결과 한 줄(71회차 R71W-6 — 화면에서 뗐다. 화면 안에 있어 사본 대수 문구에 시험이 없었다). 대수는 서버가 센다(refs.idracCopyCounts):
+ *   `copiesStale` — 이 계정과 다른 비밀번호 사본(다시 적용해야 들어간다 — 주의 색) · `copiesOwn` — 그 서버만 따로 바꾼 비밀번호(그대로 둔다 — 알리기만).
+ */
+export function accountSavedText(r = {}) {
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const dropped = Array.isArray(r.droppedSecrets) ? r.droppedSecrets : [];
+  const text = `저장했습니다 — ${r.account?.name || ''}${dropped.length ? ` (법인 · 계정명이 바뀌어 ${dropped.join(' · ')} 를 잇지 않았습니다 — 다시 입력하세요)` : ''}`
+    + `${n(r.copiesStale) ? ` · iDRAC ${n(r.copiesStale)}대에 이 계정과 다른 비밀번호 사본이 있습니다 — 이 포탈에 같은 CSV 를 다시 적용해야 이 비밀번호가 들어갑니다(설정 소유자)` : ''}`
+    + `${n(r.copiesOwn) ? ` · iDRAC ${n(r.copiesOwn)}대는 이 계정과 따로 바꾼 비밀번호라 그대로 둡니다` : ''}`;
+  return { text, tone: dropped.length || n(r.copiesStale) ? 'warn' : 'ok' };
 }
 
 /**
  * 적용 결과 한 줄(68회차 R68W-2 — 화면에서 뗐다). 서버 `onboardRun.applyOnboard` 의 applied 를 그대로 잇는다:
  *   · `idracCredDropped` — iDRAC 주소가 바뀌어 저장 비밀번호를 버린 항목 수(예전에는 응답에 없고 화면도 '적용했습니다' 만 말했다 — 폴러는 조용히 뺀다)
  *   · `idracSkipped` — 등록부가 받지 않은 iDRAC 행 수(예전에도 응답에는 있었지만 화면에 나오지 않았다)
- *   둘 중 하나라도 있으면 주의 색이다.
+ *   둘 중 하나라도 있으면 주의 색이다. 어느 파일의 결과인지도 말한다(71회차 R71W-5).
  */
-export function applyResultText(r = {}) {
+export function applyResultText(r = {}, fileName = '') {
   const a = r && typeof r.applied === 'object' && r.applied ? r.applied : {};
   const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
   if (r?.nothing) return { text: `적용할 행이 없습니다${n(a.blocked) ? `(쓸 수 없는 값과 겹쳐 막은 행 ${n(a.blocked)})` : ''}.`, tone: n(a.blocked) ? 'warn' : 'ok' };
@@ -190,7 +203,7 @@ export function applyResultText(r = {}) {
     : '';
   // 69회차 R69W-1: 엣지로 옮긴 중앙 항목은 지우지 않고 보관한다(엣지 배포 목록에서 확인)
   const held = n(a.held) ? ` 엣지로 옮긴 ${n(a.held)}대의 중앙 등록은 보관 중입니다 — 엣지가 거부 0건으로 반영하면 지웁니다(엣지 배포 목록에서 확인).` : '';
-  const text = `적용했습니다 — OS ${numOr(a.os)} · iDRAC ${numOr(a.idrac)} · 엣지 배포 ${numOr(a.edge)} · 중앙에서 뺌 ${numOr(a.removed)}${n(a.tags) ? ` · 태그 ${n(a.tags)}` : ''}${extra}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).${dropped}${osDropped}${held}`;
+  const text = `적용했습니다${fileName ? `(${fileName})` : ''} — OS ${numOr(a.os)} · iDRAC ${numOr(a.idrac)} · 엣지 배포 ${numOr(a.edge)} · 중앙에서 뺌 ${numOr(a.removed)}${n(a.tags) ? ` · 태그 ${n(a.tags)}` : ''}${extra}(직전 등록부 스냅샷: 설정 폴더 onboard-prev).${dropped}${osDropped}${held}`;
   return { text, tone: n(a.blocked) || n(a.idracSkipped) || n(a.idracCredDropped) || n(a.osCredDropped) ? 'warn' : 'ok' };
 }
 

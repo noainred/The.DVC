@@ -83,6 +83,6 @@ describe('68회차 R68W-2 — 온보딩 적용 결과', () => {
   });
   it('④ 화면이 이 함수를 쓴다(배선)', () => {
     const src = read('./BmOnboardPanel.jsx');
-    expect(src).toMatch(/const done = applyResultText\(r\);[^\n]*\n\s*setAp\(\{ busy: false, msg: done\.text, tone: done\.tone \}\);/);
+    expect(src).toMatch(/const done = applyResultText\(r, file\.name\);[^\n]*\n\s*setAp\(\{ busy: false, msg: done\.text, tone: done\.tone \}\);/);
   });
 });

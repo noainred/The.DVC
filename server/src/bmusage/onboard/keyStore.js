@@ -32,6 +32,7 @@ export { KEY_FILE_NAME };
 const FILE = path.join(config.configDir, 'ssh-keys.json');   // = KEY_FILE_NAME(문서 생성기가 글자 그대로 찾는다)
 export const MAX_KEYS = 200;
 export const MAX_ACCOUNTS = 500;
+const MAX_COPIES = 5000;   // 공통 iDRAC 계정 하나의 사본 기록 상한
 /** 이름 규칙 — CSV os_key · os_cred · idrac_cred 칸이 이 이름으로 가리킨다(셸 · CSV 에 안전한 글자만). */
 export const NAME_RE = /^[A-Za-z0-9가-힣][A-Za-z0-9가-힣._-]{0,63}$/;
 /** CSV 에서 다른 뜻으로 쓰는 낱말 — 키 · 계정 이름으로 쓰지 않는다. */
@@ -136,7 +137,7 @@ function normAccount(a) {
     createdBy: t(a.createdBy, 64), createdAt: Number(a.createdAt) > 0 ? Number(a.createdAt) : 0,
     updatedAt: Number(a.updatedAt) > 0 ? Number(a.updatedAt) : 0,
     // iDRAC 공통 계정은 적용 때 비밀번호가 iDRAC 항목에 **복사**된다 — 그 항목 id 를 남겨 사용처로 센다(7b 반증 F15).
-    copies: a.kind === 'idrac' && Array.isArray(a.copies) ? [...new Set(a.copies.map((x) => t(x, 128)).filter(Boolean))].slice(0, 5000) : [],
+    copies: a.kind === 'idrac' && Array.isArray(a.copies) ? [...new Set(a.copies.map((x) => t(x, 128)).filter(Boolean))].slice(-MAX_COPIES) : [],
     ...accountExtras(a),
   };
 }
@@ -280,20 +281,35 @@ export function publicAccountView(a, { usage = null, now = Date.now() } = {}) {
 
 /** iDRAC 공통 계정 사본 기록(적용이 비밀번호를 복사한 iDRAC 항목 id). 한 번 쓰기. */
 export function noteAccountCopies(accountId, ids = [], { now = Date.now() } = {}) {
+  const k = t(accountId, 32); const r = noteCopies([[k, ids]], { now });
+  return r.ok && r.missing.length ? { ok: false, code: 'not-found', status: 404, reason: '공통 계정을 찾을 수 없습니다.' } : r;
+}
+/**
+ * 여러 공통 계정의 사본 기록을 **한 번의 쓰기**로(71회차 — 계정마다 쓰면 계정 200개가 섞인 파일 하나의 적용이 이벤트 루프를 2초 넘게 막았다). `pairs` = [[계정 id, 항목 id[]], …].
+ *   없는 계정(그 사이 지워짐)은 건너뛰고 `missing` 으로 알린다. 상한을 넘으면 **오래된** 기록부터 뺀다(예전에는 방금 복사한 것이 빠졌다).
+ */
+export function noteCopies(pairs = [], { now = Date.now() } = {}) {
   const u = unreadable(); if (u) return u;
   const d = draft();
-  const a = d.accounts.find((x) => x.id === t(accountId, 32));
-  if (!a || a.kind !== 'idrac') return { ok: false, code: 'not-found', status: 404, reason: '공통 계정을 찾을 수 없습니다.' };
-  const before = a.copies.length;
-  const got = new Set(ids.map((x) => t(x, 128)).filter(Boolean));
-  a.copies = [...new Set([...a.copies, ...got])].slice(0, 5000);
-  // 69회차 R69M-5: 이제 이 계정의 사본이다 — 앞 계정의 기록에서 뺀다(예전에는 두 계정에 남아 앞 계정의 '쓰는 서버' 수가 줄지 않고 지울 수도 없었다)
-  let moved = 0;
-  for (const o of d.accounts) if (o !== a && Array.isArray(o.copies) && o.copies.some((x) => got.has(x))) { o.copies = o.copies.filter((x) => !got.has(x)); moved += 1; }
-  if (a.copies.length === before && !moved) return { ok: true, changed: 0 };
-  a.updatedAt = now;
+  const byId = new Map(d.accounts.filter((a) => a.kind === 'idrac').map((a) => [a.id, a]));
+  const owner = new Map(); const missing = [];
+  for (const [id, ids] of pairs) { if (!byId.has(id)) { missing.push(id); continue; } for (const x of ids) if (t(x, 128)) owner.set(t(x, 128), id); }
+  let changed = 0; let touched = false;
+  for (const a of byId.values()) {
+    const had = new Set(a.copies); const fresh = [...owner].filter(([x, id]) => id === a.id && !had.has(x)).map(([x]) => x);
+    // 69회차 R69M-5: 다른 계정의 사본이 된 것은 앞 계정의 기록에서 뺀다(예전에는 두 계정에 남아 앞 계정의 '쓰는 서버' 수가 줄지 않고 지울 수도 없었다)
+    const kept = a.copies.filter((x) => !owner.has(x) || owner.get(x) === a.id);
+    if (!fresh.length && kept.length === a.copies.length) continue;
+    a.copies = [...kept, ...fresh].slice(-MAX_COPIES); a.updatedAt = now; touched = true; changed += fresh.length;
+  }
+  if (!touched) return { ok: true, changed: 0, missing };
   const c = commit(d); if (!c.ok) return c;
-  return { ok: true, changed: a.copies.length - before };
+  return { ok: true, changed, missing };
+}
+/** 되살리면서 등록 id 가 바뀐 항목([[앞 id, 새 id], …] — restorePlan.js)도 그 계정의 사본이다. 앞 id 는 지금 다른 서버의 것이라 건드리지 않는다. */
+export function carryCopies(renamed = [], { now = Date.now() } = {}) {
+  const accs = load().accounts.filter((a) => a.kind === 'idrac');
+  return noteCopies(renamed.map(([from, to]) => [accs.find((a) => a.copies.includes(from))?.id, [to]]).filter(([id]) => id), { now });
 }
 
 /* ── 조회 ─────────────────────────────────────────────────────────────── */

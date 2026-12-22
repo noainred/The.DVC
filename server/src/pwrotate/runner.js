@@ -87,7 +87,8 @@ function claim(opId, text = BUSY_TEXT) {
 }
 export function stopOp(opId) { const r = _runs.get(opId); if (r) { r.stop = true; r.note = r.note || '사람이 멈췄습니다 — 보낸 묶음은 끝까지 받습니다'; cancelQueuedEdgeJobs(opId, '회차를 멈췄습니다'); } return !!r; }
 
-const lightRow = (t) => { const ref = jparse(t.ref, {}); return { key: t.key, vcenterId: ref.vcenterId, family: ref.family }; };
+/** 저장 계정 갱신이 볼 대상 — **회차가 접속한** 주소 · 포트까지(71회차 R71S-1: 빼고 넘기면 그 사이 주소가 바뀐 항목에 새 비밀번호를 저장했다). */
+const lightRow = (t) => { const ref = jparse(t.ref, {}); return { key: t.key, channel: t.channel, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, family: ref.family }; };
 
 /* ── 결과 반영 ──────────────────────────────────────────────────────────── */
 
@@ -155,7 +156,7 @@ export function reverifyAccounts(text) {
 function syncNotes(s) {
   const notes = [];
   for (const f of s?.failed || []) notes.push(`저장 계정 갱신 실패(${f.where})`);
-  for (const u of s?.updated || []) notes.push(u === 'gpu-guest-edge' ? '엣지 배포 사본 갱신 예약(gpu-guest-edge)' : `저장 계정 갱신(${u})`);
+  for (const u of s?.updated || []) notes.push(u === 'gpu-guest-edge' ? '엣지 배포 사본 갱신 예약(gpu-guest-edge)' : String(u).endsWith('-hold') ? `엣지로 옮기는 중 — 보관한 중앙 항목만 갱신, 엣지의 저장 값은 그대로(${u.slice(0, -5)})` : `저장 계정 갱신(${u})`);
   for (const k of s?.skipped || []) notes.push(`저장 계정 갱신 안 함(${k.where} — ${k.reason})`);
   return notes;
 }

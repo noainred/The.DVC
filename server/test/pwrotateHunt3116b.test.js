@@ -181,12 +181,13 @@ test('공통 값 쓰기 직전 다시 읽기 — 판정하는 사이 계정 이�
   C._resetGuestCopyQueueForTest();
   const NEW = 'New#Shared-Recheck-1';
   // OS 공통 계정
-  const op = await mkOp('재확인 회차', rowsOf(['bm:s1'], { corp: 'c1', kind: 'bm-linux' }), { accounts: { linuxLogin: ['root'] } });
+  const [BM_ROW] = rowsOf(['bm:s1'], { corp: 'c1', kind: 'bm-linux' });
+  const op = await mkOp('재확인 회차', [BM_ROW], { accounts: { linuxLogin: ['root'] } });
   await verifyInLedger(op, '재확인 회차', 'bm:s1', 'root', NEW);
   await R.closeOp(op.id, {});
   let reads = 0; const saved = [];
   const acc = { id: 'acc1', kind: 'os', username: 'root', password: 'Old#Common-1' };
-  const mk = (second) => ({ ...deps, bmstor: { registryLoadError: () => null, listBmServersRaw: () => [{ id: 's1', os: 'linux' }] }, refs: { effectiveAccountOf: () => ({ accountId: 'acc1', source: 'os' }) },
+  const mk = (second) => ({ ...deps, bmstor: { registryLoadError: () => null, listBmServersRaw: () => [{ id: 's1', os: 'linux', host: BM_ROW.ip, port: BM_ROW.port }] }, refs: { effectiveAccountOf: () => ({ accountId: 'acc1', source: 'os' }) },
     keyStore: { ...OS_BASE.keyStore, accountById: () => { reads += 1; return reads === 1 ? { ...acc } : second; } }, saveAccountChecked: async (a) => { saved.push(a.input.id); return { ok: true }; } });
   let r = await C.syncSharedForOp(op.id, { _deps: mk({ ...acc, username: 'admin' }) });
   assert.deepEqual(r.accounts, { updated: 0, stale: 1, failed: 0 }); assert.equal(saved.length, 0, '바뀐 계정에 새 값을 적지 않는다');
@@ -224,7 +225,7 @@ test('공통 값 쓰기 직전 다시 읽기 — iDRAC 스캔 대역 계정 · i
   const savedR = []; const savedA = [];
   const mk = (range2, acc2) => { let a = 0; return {
     scanRanges: { scanRangesLoadError: () => null, listScanRanges: () => [{ id: 'r1' }], getScanRangeRaw: (() => { let n = 0; return () => { n += 1; return n === 1 ? { ...range } : range2; }; })(), saveScanRanges: (p) => { savedR.push(p.id); return { ok: true }; } },
-    idrac: { registryLoadError: () => null, loadRegistry: () => [{ id: 'd1', username: 'root', type: 'idrac' }], makeScanReplaceScope: () => () => true, isHpeEntry: () => false },
+    idrac: { registryLoadError: () => null, loadRegistry: () => [{ id: 'd1', username: 'root', type: 'idrac', host: rows[0].ip }], makeScanReplaceScope: () => () => true, isHpeEntry: () => false },
     keyStore: { keyStoreLoadError: () => null, listAccountsRaw: () => { a += 1; return a === 1 ? [{ ...acc }] : (acc2 ? [acc2] : []); }, saveAccount: (p) => { savedA.push(p.id); return { ok: true }; } },
   }; };
   let r = await C.syncSharedForOp(op.id, { _deps: mk({ ...range, username: 'admin' }, { ...acc, password: 'Someone#Changed-9' }) });

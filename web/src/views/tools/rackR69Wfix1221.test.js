@@ -73,7 +73,7 @@ describe('69회차 R69W-1 · R69W-2 — 온보딩 적용 결과 · 보관 목록
   });
   it('④ 배선 — 화면이 보관 목록 · 되살리기 라우트 · 못 읽음 안내를 그린다', () => {
     const s = src('BmOnboardPanel.jsx');
-    expect(s).toMatch(/heldStateText\(h, agents\)/); expect(s).toMatch(/restoreHeldFlow\(name, \{ ask: \(q\) => window\.confirm\(q\), post: \(n\) => postJson\('\/tools\/bm-usage\/onboard\/held\/restore', \{ name: n \}\) \}\)/); expect(s).toMatch(/<HeldList held=\{held\} agents=\{agents\} onRestore=\{restore\} \/>/); expect(s).toMatch(/window\.confirm\(edgeRemoveAsk\(agent, name, held\)\)/); expect(s).toMatch(/st\.resp\?\.heldUnreadable/);
+    expect(s).toMatch(/heldStateText\(h, agents\)/); expect(s).toMatch(/restoreHeldFlow\(name, \{ ask: \(q\) => window\.confirm\(q\), post: \(n\) => postJson\('\/tools\/bm-usage\/onboard\/held\/restore', \{ name: n \}\) \}\)/); expect(s).toMatch(/<HeldList held=\{held\} agents=\{agents\} onRestore=\{restore\} busy=\{busy\} \/>/); expect(s).toMatch(/window\.confirm\(edgeRemoveAsk\(agent, name, held\)\)/); expect(s).toMatch(/st\.resp\?\.heldUnreadable/);
     // 그리드 자식이라 min-width 가 없으면 640px 표가 400px 화면을 298px 넘치게 한다(Chromium 실측)
     expect(s).toMatch(/className="bmob-held"/); expect(src('bmOnboard.css')).toMatch(/\.bmob-held\s*\{\s*min-width:\s*0;/);
   });

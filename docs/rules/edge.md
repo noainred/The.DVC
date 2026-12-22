@@ -934,6 +934,8 @@
     **같은 서버의 규칙(70회차 R70M-1~3)**: 태그는 장비 하나(법인 무관) · 주소는 중앙에서 이름이 같거나 같은 법인일 때만(사설 주소는 법인끼리 겹친다) · 엣지는 한 네트워크라 주소만으로 · 등록부 항목 하나는 한 행만 고친다 · iDRAC 등록 id 가 같은 것은 같은 서버의 근거가 아니다.
     빈칸의 예외: collect_via 빈칸은 auto · os_port 빈칸은 이름 · 배포 행 · iDRAC 쪽으로 이어진 서버면 지금 포트, 아니면 22(다른 포트로 있으면 `os-port-other`).
     이 규칙들은 순서에 걸린다 — 고치면 이동 · 취소 · 다른 엣지 · 일부 칸 · 이름 바꿈을 섞은 순서로 확인할 것. 회귀 `rackR69Mfix1221` · `rackR69M3fix1221` · `rackR70{S,L,W}fix1222` · `rackR70Edgefix1222`.
+    **71회차**: OS 주소로 찾은 항목에 iDRAC 짝이 있고 이 행이 다른 iDRAC · 태그를 말하면 다른 서버다 — 거부(R71L-3) · 법인을 옮기는 행은 옮겨 갈 법인의 같은 주소 서버와 겹치면 거부(R71W-2) · 끊긴 적용의 복구는 '새로 만들기로 한' 이름의 id 를 늘 새 항목으로 바꿔 적는다(R71W-8) ·
+    보관 항목은 비밀번호 일괄 변경 · 키 회전 · 사본 표지도 함께 고친다(`moveHold.editHeld`) · 이 서버만 따로 바꾼 iDRAC 비밀번호는 엣지로 가지 않는다고 말한다(`edge-cred-own`). 회귀 `rackR71fix1222` · `rackR71Wfix1222`.
 
 - ⚠⚠ **리눅스 성능 8a단계 — 정비 창 배포(중앙 → 엣지) · 봉투 `maint` · `capacity` · 용량 상세 대행**
   (`bmusage/maint/deploy.js` · `routes/central.js GET /bm-maint` · `agent/bmMaintPull.js` · `central/bmMaintCapSanitize.js` · `central/bmCapacityPull.js` · `routes/collector.js /bm-usage/capacity` ·

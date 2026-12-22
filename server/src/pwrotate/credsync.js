@@ -22,6 +22,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { createYielder } from '../util/timeSlice.js';
 import { registerExitFlush } from '../util/exitFlush.js';
+import { idracEndpointMoves } from '../idrac/hostForm.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
@@ -132,6 +133,7 @@ const SHARED_TEXT = Object.freeze({
   inherit: '계층 지정 계정을 물려받는 서버 — 물려받는 계정의 저장 값은 바꾸지 않았습니다',
   'addr-only': '주소만 등록한 서버 — 저장 비밀번호가 없습니다',
   'no-password': '저장 비밀번호가 없는 서버',
+  'endpoint-moved': '회차를 만든 뒤 접속 주소가 바뀐 항목 — 새 비밀번호를 그 주소에 저장하지 않았습니다(값은 원장에 있습니다)',
 });
 
 /** 서버 등록부 항목이 '이 서버만의 저장 비밀번호' 가 아닌 사유 **코드**(없으면 ''). 순수 — 중앙 · 엣지가 같은 판정을 쓴다. */
@@ -225,8 +227,23 @@ function pick(list, row, prefix, match) {
 }
 
 /**
+ * 이 항목이 지금 가리키는 곳이 회차가 **실제로 접속한 곳**(대상 기록의 주소 · 포트)과 다른가(71회차 R71S-1 — 재현: 회차가 도는 사이 주소만 바꾼 항목에 앞 장비의 새 비밀번호가
+ *   저장되고 다음 수집이 새 주소로 보냈다). 무엇이 '다른 곳' 인지는 각 등록부가 저장 비밀번호를 버리는 규칙과 같다 — iDRAC 은 스킴 · 주소 · 포트(idrac/hostForm.js) ·
+ *   서버 등록부는 주소 · SSH 포트(WinRM 대상의 포트는 등록부 값이 아니라 설정값이라 견주지 않는다). 접속한 주소를 모르면 다른 곳으로 본다(저장하지 않는 쪽).
+ *   ⚠ 동기 — 이 판정과 저장 사이에 양보(await)를 넣지 않는다(그 사이 주소가 바뀌면 판정이 옛것이 된다).
+ */
+function endpointMoved(prefix, row, sv) {
+  const was = String(row.host ?? '').trim(); const now = String(sv.host ?? '').trim().slice(0, 255);   // 대상 기록은 주소를 255자까지 담는다(targets.js)
+  if (!was) return true;
+  if (prefix === 'idrac') return was !== now && idracEndpointMoves(was, now);
+  return hostKey(was) !== hostKey(now) || (row.channel !== 'winrm' && (Number(row.port) || 22) !== (Number(sv.port) || 22));
+}
+/** 엣지로 옮기는 중이라 등록부에서 빼 둔 항목(moveHold.js) — 그것도 포탈의 저장 계정이다(R71S-3: 새 값이 적히지 않아 되살리면 옛 비밀번호였다). */
+const heldOf = (H, prefix, key) => H.heldEntries(prefix === 'bm' ? 'os' : 'idrac').find((x) => `${prefix}:${x.id}` === key) || null;
+
+/**
  * 검증된 새 값을 포탈 저장 계정에 반영한다.
- * @param {{key:string, vcenterId?:string, family?:string, host?:string}} row
+ * @param {{key:string, vcenterId?:string, family?:string, host?:string, port?:number, channel?:string}} row  중앙('key')도 host 가 있어야 저장한다 — 회차가 접속한 주소와 항목의 지금 주소를 견준다(endpointMoved)
  * @param {{match?:'key'|'host'}} [o] 'host' = 법인 엣지가 자기 등록부에서 주소로 찾는다(찾지 못함 · 계정 다름도 건너뜀 사유로 돌려준다)
  * @returns {Promise<{updated:string[], failed:Array<{where:string, reason:string, code:string}>, skipped:Array<{where:string, reason:string, code:string}>}>}
  */
@@ -269,21 +286,29 @@ export async function syncStored(row, account, newValue, { match = 'key', opId =
       const { listBmServersRaw, saveBmServer, inheritActive, registryWriteRefusal } = await import('../bmstor/registry.js');
       const refusal = registryWriteRefusal();   // 등록부를 못 읽은 상태 — '저장한 곳 없음' 이 아니라 실패로 남긴다
       if (refusal) { fail('bmstor', { reason: '서버 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
+      const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js');   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
       const found = pick(listBmServersRaw(), row, 'bm', match);
-      const code = found.code || ownEntryCode(found.sv, account, { inheritActive, defaultUser: 'root' });
+      const H = found.sv ? null : HM;
+      if (H?.holdLoadError()) { fail('bmstor', { reason: H.HOLD_UNREADABLE }, 'registry-unreadable'); return { updated, failed, skipped }; }
+      const held = H ? heldOf(H, 'bm', key) : null; const sv = found.sv || held;
+      const code = found.code || (!byHost && sv && endpointMoved('bm', row, sv) ? 'endpoint-moved' : '') || ownEntryCode(sv, account, { inheritActive, defaultUser: 'root' });
       // 병합 반증 A6: 공통 계정 · SSH 키 · 계층 지정 · 주소만 등록한 서버는 **이 서버만의 저장 비밀번호가 아니다** — 건드리면 다른 서버가 쓰는 값이 바뀌거나
       //   (공통 계정) 승인 · 주소만 표지가 지워진다. 건너뛰고 사유를 남긴다(공통 계정은 회차를 닫을 때 syncSharedForOp 이 '전부 검증됨' 일 때만 갱신한다).
-      if (!code) { const r = saveBmServer({ ...found.sv, password: newValue }); if (r?.ok === false) fail('bmstor', r); else updated.push('bmstor'); }
+      if (!code) { const r = held ? H.editHeld('os', (x) => (x.id === held.id ? { ...x, password: newValue } : x)) : saveBmServer({ ...sv, password: newValue }); if (r?.ok === false) fail('bmstor', r); else updated.push(held ? 'bmstor-hold' : 'bmstor'); }
       else if (byHost || (code !== 'not-found' && code !== 'other-account')) skip('bmstor', code);   // 중앙: 등록부에 없거나 다른 계정이면 '저장한 곳 없음'(예전 그대로 — 메모를 남기지 않는다)
     } catch (e) { fail('bmstor', e); }
   } else if (key.startsWith('idrac:')) {
     try {
-      const { loadRegistry, updateServer, registryWriteRefusal } = await import('../idrac/registry.js');
-      if (byHost && registryWriteRefusal?.()) { fail('idrac', { reason: 'iDRAC 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
+      const { loadRegistry, updateServer, registryWriteRefusal, withPassword } = await import('../idrac/registry.js');
+      const HM = byHost ? null : await import('../bmusage/onboard/moveHold.js');   // ⚠ 여기부터 저장까지 양보하지 않는다(endpointMoved)
+      if (registryWriteRefusal()) { fail('idrac', { reason: 'iDRAC 등록부를 읽지 못해 갱신하지 않았습니다' }, 'registry-unreadable'); return { updated, failed, skipped }; }
       const found = pick(byHost ? loadRegistry().filter((x) => x && x.type !== 'ome') : loadRegistry(), row, 'idrac', match);
-      const code = found.code || ownEntryCode(found.sv, account, { shared: false });
-      if (!code) { const r = updateServer(found.sv.id, { password: newValue }); if (r?.ok === false) fail('idrac', r); else updated.push('idrac'); }
-      else if (byHost) skip('idrac', code);
+      const H = found.sv ? null : HM;
+      if (H?.holdLoadError()) { fail('idrac', { reason: H.HOLD_UNREADABLE }, 'registry-unreadable'); return { updated, failed, skipped }; }
+      const held = H ? heldOf(H, 'idrac', key) : null; const sv = found.sv || held;
+      const code = found.code || (!byHost && sv && endpointMoved('idrac', row, sv) ? 'endpoint-moved' : '') || ownEntryCode(sv, account, { shared: false });
+      if (!code) { const r = held ? H.editHeld('idrac', (x) => (x.id === held.id ? withPassword(x, newValue) : x)) : updateServer(sv.id, { password: newValue }); if (r?.ok === false) fail('idrac', r); else updated.push(held ? 'idrac-hold' : 'idrac'); }
+      else if (byHost || (code !== 'not-found' && code !== 'other-account')) skip('idrac', code);
     } catch (e) { fail('idrac', e); }
   }
   return { updated, failed, skipped };
@@ -372,6 +397,10 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
       verified.get(r.key).set(lc(r.account), r.account);
     }
     if (!verified.size) return out;
+    // 71회차: 이 회차가 그 서버에 **실제로 접속한 곳**(대상 기록)과 항목의 지금 주소가 다르면 그 항목은 검증된 것이 아니다(R71S-1) · 엣지로 옮기는 중인 보관 항목도 쓰는 서버다(R71S-2)
+    const H = (_deps || {}).hold || await import('../bmusage/onboard/moveHold.js');
+    const refOf = (key) => { const t = db.get('SELECT channel, ref FROM op_targets WHERE op_id = ? AND key = ?', op.id, key); let ref = {}; try { ref = JSON.parse(t?.ref || '{}') || {}; } catch { /* 못 읽으면 접속한 곳을 모른다 */ } return { key, channel: t?.channel, host: ref.host, port: ref.port }; };
+    const userKey = (prefix, s) => { const key = `${prefix}:${s.id}`; return verified.has(key) && endpointMoved(prefix, refOf(key), s) ? `${prefix}-moved:${s.id}` : key; };
     const memo = new Map();
     const pause = createYielder();
     const valueOf = async (key, acct) => {   // 값은 이 함수 안에서만 — 밖으로는 지문과(갱신할 때) 값 하나만 나간다
@@ -398,10 +427,10 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     if (op.kind === 'os') {
       const D = _deps || {};
       const [B, KS, REFS] = await Promise.all([D.bmstor || import('../bmstor/registry.js'), D.keyStore || import('../bmusage/onboard/keyStore.js'), D.refs || import('../bmusage/onboard/refs.js')]);
-      if (B.registryLoadError?.() || KS.keyStoreLoadError?.()) out.errors.push('registry-unreadable');
+      if (B.registryLoadError?.() || KS.keyStoreLoadError?.() || H.holdLoadError()) out.errors.push('registry-unreadable');
       else {
         const users = new Map();   // 공통 계정 id → 그 계정으로 접속하는 서버(중앙 등록부 · 엣지 위임 서버는 중앙 공통 계정을 쓰지 않는다)
-        for (const s of B.listBmServersRaw()) {
+        for (const s of [...B.listBmServersRaw(), ...H.heldEntries('os')]) {
           if (String(s.agent || '').trim()) continue;
           const ea = REFS.effectiveAccountOf(s);
           if (!ea?.accountId || !['own', 'os', 'corp'].includes(ea.source)) continue;
@@ -411,7 +440,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
         for (const [accId, list] of users) {
           const acc = KS.accountById(accId);
           if (!acc || acc.kind !== 'os' || !acc.password || acc.logon === 'ad') continue;   // 비밀번호가 없는(키) 계정 · 디렉터리 계정은 대상이 아니다
-          const { verdict, value } = await judge(list.map((s) => `bm:${s.id}`), acc.username);
+          const { verdict, value } = await judge(list.map((s) => userKey('bm', s)), acc.username);
           if (verdict === 'none') continue;
           if (verdict === 'stale') { out.accounts.stale += 1; continue; }
           // 쓰기는 서버 접속 화면과 같은 길 — 그 계정을 쓰는 서버 한 대(계정과 OS 가 같은 서버)로 새 값 로그인을 먼저 본다(실패하면 저장하지 않는다)
@@ -430,9 +459,9 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     } else if (op.kind === 'idrac') {
       const D = _deps || {};
       const [SR, R] = await Promise.all([D.scanRanges || import('../idrac/scanRanges.js'), D.idrac || import('../idrac/registry.js')]);
-      if (SR.scanRangesLoadError?.() || R.registryLoadError?.()) out.errors.push('registry-unreadable');
+      if (SR.scanRangesLoadError?.() || R.registryLoadError?.() || H.holdLoadError()) out.errors.push('registry-unreadable');
       else {
-        const devices = R.loadRegistry().filter((s) => s && s.type !== 'ome');
+        const devices = [...R.loadRegistry(), ...H.heldEntries('idrac')].filter((s) => s && s.type !== 'ome');
         for (const row of SR.listScanRanges()) {
           const e = SR.getScanRangeRaw(row.id);
           if (!e || !e.username || !e.password) continue;
@@ -440,7 +469,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           const mine = devices.filter((s) => inScope(s) && !R.isHpeEntry(s));   // 그 대역이 등록한 Dell 장비 전부(HPE 는 iLO 계정이 따로다)
           if (!mine.length) continue;
           // 장비에 저장된 계정 이름이 대역 계정과 다르면 그 장비는 이 값으로 검증된 것이 아니다(검증 안 됨으로 본다)
-          const keys = mine.map((s) => (lc(s.username) === lc(e.username) ? `idrac:${s.id}` : `idrac-other:${s.id}`));
+          const keys = mine.map((s) => (lc(s.username) === lc(e.username) ? userKey('idrac', s) : `idrac-other:${s.id}`));
           const { verdict, value } = await judge(keys, e.username);
           if (verdict === 'none') continue;
           if (verdict === 'stale') { out.scanRanges.stale += 1; continue; }
@@ -460,7 +489,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
             if (!acc || acc.kind !== 'idrac' || !acc.username || !acc.password) continue;
             const mine = [...new Set((acc.copies || []).map(String))].map((id) => byId.get(id)).filter((s) => s && !R.isHpeEntry(s));
             if (!mine.length) continue;
-            const keys = mine.map((s) => (lc(s.username) === lc(acc.username) ? `idrac:${s.id}` : `idrac-other:${s.id}`));
+            const keys = mine.map((s) => (lc(s.username) === lc(acc.username) ? userKey('idrac', s) : `idrac-other:${s.id}`));
             const { verdict, value } = await judge(keys, acc.username);
             if (verdict === 'none') continue;
             if (verdict === 'stale') { out.idracAccounts.stale += 1; continue; }
@@ -472,7 +501,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
               out.idracAccounts.updated += 1;
               // 2026-12-22(온보딩 사본 표지 credCopy): 이 회차가 바꾸지 않은 사본(HPE 등)은 옛 값 그대로가 맞다 — 표지를 지워 온보딩 적용이 '계정이 바뀌었다' 로 보고 새 값으로 덮지 않게 한다.
               const done = new Set(mine.map((s) => String(s.id)));
-              try { R.markCredCopies?.({ clear: (acc.copies || []).map(String).filter((id) => !done.has(id)) }); } catch { /* 표지 실패는 갱신을 되돌리지 않는다 */ }
+              (D.refs || await import('../bmusage/onboard/refs.js')).markIdracCopies({ clear: (acc.copies || []).map(String).filter((id) => !done.has(id)) });   // 던지지 않는다 — 표지 실패는 갱신을 되돌리지 않는다
             } else { out.idracAccounts.failed += 1; out.idracAccounts.stale += 1; }
           }
         }

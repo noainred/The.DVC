@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { cpuRatio } from './_cpuRatio.js';
 
 const S = '../src';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rackr54fix-'));
@@ -40,8 +41,6 @@ dc.addDatacenter({ id: 'kr', name: 'KR' }); dc.setVcenterDatacenter('vc-a', 'kr'
 registry.importServers([{ id: 'n2', name: 'srv-n2', host: 'https://idrac-n2.mgmt.example', username: 'root', password: 'x', serviceTag: 'SVN0002', vcenterId: 'vc-a' }]);
 const op = (body) => call('POST /tools/rack/op', { user: ADMIN, body });
 const room = async (id, user = ADMIN) => (await call('GET /tools/rack/room/:id', { user, params: { id } })).body;
-/** 가장 짧은 시간(ms) — 기계가 바쁠 때 튀는 값을 덜 본다. */
-const fastest = (fn, k = 5) => { let best = Infinity; for (let i = 0; i < k; i += 1) { const t = performance.now(); fn(); best = Math.min(best, performance.now() - t); } return best; };
 
 let rid; let rackId; let rev; let u = 0;
 const add = async (label) => {
@@ -160,9 +159,9 @@ test('R54L-1: 눈 · 정리 · 자리표시 판정 — 30자 안팎 결합 문�
   for (const k of [29, 30, 31]) {
     const hard = mk(k);
     for (const [name, fn] of [['seenText', L.seenText], ['cleanText', (x) => L.cleanText(x, n)], ['cleanTag', M.cleanTag], ['usableTag', (x) => M.usableTag(`T${x}`)], ['capMarkRuns', L.capMarkRuns]]) {
-      fn(hard); fn(base); fn(one);   // 데우기
-      const r = fastest(() => fn(hard)) / Math.max(0.05, fastest(() => fn(base)), fastest(() => fn(one)));
-      assert.ok(r < 4, `${name} 연속 ${k}자: ×${r.toFixed(2)}`);
+      // 71회차: 벽시계로 따로 재던 판은 다른 시험과 함께 돌 때 한 번 ×4.85 로 넘쳤다 → CPU 시간 · 번갈아 · 셋 중 둘(공용 틀 `_cpuRatio.js`). 두 기준 모두보다 4배 이상일 때만 실패(= 큰 쪽 기준)
+      const r1 = cpuRatio(fn, one, hard, 3, 4); const r2 = r1.over ? cpuRatio(fn, base, hard, 3, 4) : null;
+      assert.ok(!r2?.over, `${name} 연속 ${k}자: 섞인 글 대비 ${r1.text} · 폭 없는 공백 글 대비 ${r2?.text}`);
     }
   }
   // 자르기 결과는 그대로(뒤 보기는 맞추는 자리만 바꾼다): 30자 넘는 연속만 30자로

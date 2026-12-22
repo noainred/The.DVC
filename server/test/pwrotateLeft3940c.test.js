@@ -601,7 +601,7 @@ test('B12 iDRAC 스캔 대역 계정 — 그 대역이 등록한 장비가 전�
     scanRanges: { scanRangesLoadError: () => null, listScanRanges: () => Object.values(ranges).map(({ password: _p, ...x }) => x), getScanRangeRaw: (id) => (ranges[id] ? { ...ranges[id] } : null), saveScanRanges: (b) => { saved.push(b); return { ok: true }; } },
     idrac: { registryLoadError: () => null, loadRegistry: () => structuredClone(devs), isHpeEntry: (s) => s.vendor === 'hpe', makeScanReplaceScope: ({ scanRangeId }) => (s) => s.scanRangeId === scanRangeId },
   };
-  const op = await O.createOp({ campaign: '대역 단일', kind: 'idrac', method: 'single', singleScope: 'all', candidates: ['Old#Pass1'], pilotCount: 5 }, { by: 'alice', _targets: { rows: rowsOf(devs.map((d) => `idrac:${d.id}`), { kind: 'idrac', channel: 'idrac' }) } });
+  const op = await O.createOp({ campaign: '대역 단일', kind: 'idrac', method: 'single', singleScope: 'all', candidates: ['Old#Pass1'], pilotCount: 5 }, { by: 'alice', _targets: { rows: rowsOf(devs.map((d) => `idrac:${d.id}`), { kind: 'idrac', channel: 'idrac' }).map((r, i) => ({ ...r, ip: devs[i].host })) } });
   // r1: Dell 두 대 모두 검증(HPE 는 iLO 계정이 따로라 세지 않는다) → 갱신 · r2: 한 대만 → 낡음 · r3: 장비의 계정 이름이 대역 계정과 다르다 → 낡음(그 장비가 검증됐어도)
   for (const k of ['idrac:d1', 'idrac:d2', 'idrac:d3']) await verifyInLedger(op, '대역 단일', k, 'root', NEW);
   await verifyInLedger(op, '대역 단일', 'idrac:d5', 'admin', NEW);

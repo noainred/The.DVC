@@ -339,22 +339,31 @@ export function restoreServersRaw(entries = []) {
   if (loadErr.get()) return { ok: false, code: 'registry-unreadable', reason: 'iDRAC 등록부를 읽지 못해 되살리지 않았습니다.' };
   const p = planRestore(list, entries, { addrOf: (s) => canonIdracForm(String(s.host ?? '').slice(0, HOST_MAX_LEN)).host.toLowerCase() });
   if (p.add.length) saveRegistry([...list, ...p.add]);
-  return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same };
+  return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same, renamed: p.renamed };
 }
 
+/** 표지 고치기 하나(순수) — 항목 → 새 항목(바뀔 것이 없으면 같은 객체). 등록부와 이동 보관(moveHold.js)이 같은 규칙을 쓴다. */
+export function copyMarker({ accountId = '', set = [], clear = [] } = {}) {
+  const on = new Set(accountId ? set.map(String) : []); const off = new Set(clear.map(String));
+  return (s) => {
+    const { credCopy = '', ...rest } = s; const want = on.has(String(s.id)) ? String(accountId) : (off.has(String(s.id)) ? '' : credCopy);
+    return want === credCopy ? s : (want ? { ...rest, credCopy: want } : rest);
+  };
+}
+/** 보관 중인 항목의 비밀번호만 바꾼 새 항목(순수) — 다른 값이 되면 사본 표지도 지운다(normalize 와 같은 규칙). */
+export function withPassword(entry, password) {
+  const { credCopy, ...rest } = entry;
+  return { ...rest, password, ...(credCopy && entry.password === password ? { credCopy } : {}) };
+}
 /**
  * 사본 표지를 고친다(값은 그대로) — `set`(id 목록)에는 그 공통 계정의 표지를, `clear`(id 목록)에서는 지운다. 바뀐 것이 있을 때만 한 번 쓴다.
  *   공통 계정을 바꾸기 직전(`onboard/refs.js`)과 비밀번호 일괄 변경이 공통 계정을 새 값으로 바꾼 뒤(`pwrotate/credsync.js`)에 부른다.
  */
 export function markCredCopies({ accountId = '', set = [], clear = [] } = {}) {
   const refused = registryWriteRefusal(); if (refused) return refused;
-  const on = new Set(accountId ? set.map(String) : []); const off = new Set(clear.map(String));
+  const mark = copyMarker({ accountId, set, clear });
   let changed = 0;
-  const next = _loadFrozen().map((s) => {
-    const { credCopy = '', ...rest } = s; const want = on.has(String(s.id)) ? String(accountId) : (off.has(String(s.id)) ? '' : credCopy);
-    if (want === credCopy) return s;
-    changed += 1; return want ? { ...rest, credCopy: want } : rest;
-  });
+  const next = _loadFrozen().map((s) => { const m = mark(s); if (m !== s) changed += 1; return m; });
   if (changed) saveRegistry(next);
   return { ok: true, changed };
 }

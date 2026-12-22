@@ -59,16 +59,16 @@
 
 - AD 연결(`ad.js`)은 `ldaps://` 만. 주소 · 계정이 바뀌면 저장 비밀번호를 승계하지 않는다. 목록을 끝까지 못 읽은 법인은 '미가입' 으로 단정하지 않는다(모름).
 - 포탈 수집 계정 갱신(`credsync.js`)은 **검증이 끝난 뒤** · **계정 이름이 같은 저장 항목만**. 서버 등록부(bmstor)는 **그 서버만의 저장 비밀번호일 때만**(`bmSharedReason` — 공통 계정 credRef ·
-  SSH 키 keyRef · 계층 지정 inherit · 주소만 addrOnly 는 건너뛰고 사유를 대상 메모에 남긴다. 병합 반증 A6 — 건드리면 다른 서버가 쓰는 값이 바뀌거나 승인 · 표지가 지워진다).
+  SSH 키 keyRef · 계층 지정 inherit · 주소만 addrOnly 는 건너뛰고 사유를 대상 메모에 남긴다. A6 — 건드리면 다른 서버의 값이 바뀌거나 승인 · 표지가 지워진다).
 - 서버 등록부의 Windows 서버(`os:'windows'`)는 `bm-windows` · 법인은 그 서버의 `vcenterId`(A7). SSH 는 `singlePasswordAttempt: true`(A8 — k-i 로 같은 값을 한 번 더 보내면 시도 예산이 틀어진다).
 - 파일 유무는 `fileMissing` · 곧바로 읽어 ENOENT 만 없음(A3). 라우트 오류 래퍼는 `pwSafe`(미들웨어가 아니다 — `scripts/api-doc.mjs` GUARD_NOTE · A4).
 - 대상 목록(`targets.loadTargets`)은 등록부를 못 읽으면 503 — 빈 목록으로 답하지 않는다. 2만 대 기준: 대상 수만큼 SQL 을 돌리지 말 것(집합으로).
-- 정직한 한계: 물리 Windows(WinRM 통로 — v3.93)의 표준 입력 · 스크립트는 **실제 Windows 로 확인하지 못했다**(가짜 WinRM 서버뿐) · iDRAC · ESXi · Windows 게스트 · AD(LDAP)는 실기 없이 가짜 통로 테스트만 했다(v3.92 시점) ·
-  SSH 대상은 호스트 키를 한 번 승인해야 한다(`peerTrust`) · 키 파일이 같은 호스트에 있어 at-rest 보호이며 호스트 완전 장악은 못 막는다(포탈 밖 사본을 둘 것).
+- 정직한 한계: 물리 Windows(WinRM 통로 — v3.93)의 표준 입력 · 스크립트는 **실제 Windows 로 확인하지 못했다**(가짜 WinRM 서버뿐) · iDRAC · ESXi · Windows 게스트 · AD(LDAP)는 가짜 통로 테스트만 했다 ·
+  SSH 대상은 호스트 키를 한 번 승인(`peerTrust`) · 키 파일이 같은 호스트에 있어 호스트 완전 장악은 못 막는다(포탈 밖 사본을 둘 것).
 
-## v3.93 · v3.94 — 요약(풀이 · 근거는 `docs/design/admin-password-rotation/README.md` '규칙 기록 v3.93' · '규칙 기록 v3.94')
+## v3.93 · v3.94 — 요약(근거는 `docs/design/admin-password-rotation/README.md` '규칙 기록 v3.93 · v3.94')
 
-회귀 `pwrotateWinrm3930` · `pwrotateHunt3930` · `pwrotateLeft3940{a,b,c,d,e}`.
+회귀 `pwrotate{Winrm,Hunt}3930` · `pwrotateLeft3940{a~e}`.
 - **WinRM 통로(`chWinrm.js`)**: 물리 Windows · HTTPS + NTLMv2 · 포트는 설정 `winrmPort` · 값은 표준 입력(Send)으로만 · 인증서 미승인은 `hostkey` · 로그인 계정이 아닌 계정의 확인은 열린 로그인 안에서(`validateNeedsLogin` — 그 계정으로 직접 로그인하지 않는다).
 - **단계는 법인마다 유도**(`ops.stageTally` · `corpStage`) · 시험은 회차에 한 번 · 남은 서버 전부는 전체 단계(2인 승인) · 시험 대수 상한(`pilotCap`). `ops.wave` 로 다음 단계를 계산하지 말 것(화면은 `opView.stages`).
 - **검증은 보낸 계정만 · 보낸 값으로만**(`verifyInput`) · 보낸 계정이 없는 '변경 보냄' 은 원장으로 판정 · 잠긴 Linux 계정은 바꾸지 않고(`rootChangeSh`) 예정 값을 버리며 메모를 남긴다.
@@ -79,9 +79,9 @@
 - **이력 정리(`prune.js`)**: 진행 중 회차의 이력 · 시도 기록과 계정별 가장 최근 값 행은 지우지 않는다 · `ledger` 표는 지우지 않는다 · 6시간 스로틀(기동 첫 틱 금지).
 - **같은 작전의 다음 회차**는 바꿀 계정이 전부 검증된 서버만 건너뛴다(`campaignDone`) · 같은 통로 · 실행 위치 · 주소 · 포트의 중복 등록은 뒤의 것을 제외(`duplicate-address`) · 차단기는 집계로 읽는다(`breakerInput` — `classify.breakerVerdict` 와 대조 시험).
 - **디렉터리 계정 꼴(`DOMAIN\user` · `user@domain`)은 거절**(회차 만들기 · 설정 — 말없이 거르지 않는다).
-- **저장 계정 갱신**: 서버만의 값은 검증 뒤(중앙 `credsync` · 엣지는 자기 등록부를 그 묶음이 받은 값으로) · 공통 계정 · iDRAC 스캔 대역은 **단일 비밀번호 회차에서 그 계정을 쓰는 서버가 전부 같은 새 값으로 검증됐을 때만**(회차를 닫을 때 `syncSharedForOp`).
+- **저장 계정 갱신**: 서버만의 값은 검증 뒤(중앙 `credsync` · 엣지는 자기 등록부를 그 묶음이 받은 값으로 — SSH 면 **포트까지** 대조) · **회차가 접속한 곳 = 항목의 지금 접속처일 때만**(`endpointMoved`) · 등록부에 없으면 **이동 보관 항목**(`moveHold.heldEntries`)에 · 공통 계정 · iDRAC 스캔 대역은 **단일 비밀번호 회차에서 그 계정을 쓰는 서버가 전부(보관 포함) 같은 새 값으로 검증됐을 때만**(`syncSharedForOp`).
 - **재검증에서 거부된 계정**은 `ledger_stale` 표지(`markStale`) — '끝난 서버 · 끝난 계정' 을 묻는 질의는 전부 `NOT_STALE` 을 붙인다(지우는 길은 새 값 검증 하나 — 거부된 서버는 '확인 필요' 가 되어 다시 재검증되지 않는다).
-- 엣지 등록부 갱신은 SSH 면 **포트까지** 대조 · 줄 선 엣지 묶음은 인출 직전에 멈춤 · 허용 시간을 다시 보고(`guard`) 멈추면 거둔다(`cancelQueuedEdgeJobs`).
+- 줄 선 엣지 묶음은 인출 직전에 멈춤 · 허용 시간을 다시 보고(`guard`) 멈추면 거둔다(`cancelQueuedEdgeJobs`).
 - 엣지: 인출은 재시도 없음 · 앞 묶음 실행 중에는 인출 대기 시한이 멈춘다(상한 `HOLD_MAX_MS`) · AD 조회는 시한 + gzip 회신 · 정제 형식 검사는 글자일 때만 · 사유 문구는 고정.
 - 인증이 꺼진 포탈은 409 `auth-required` · 설정 파일 읽기 오류 중 저장은 503 `settings-unreadable` · 추가 대상 · AD 주소는 `ssrfBlockReason` · iDRAC 연속 401 뒤의 401 은 `lockout`(거부로 세지 않는다).
 - **v3.95**(`pwrotateLeft3950` · 설계 README '규칙 기록 v3.95'): 공통 값 갱신 3곳(게스트 공용 · 조사 작업 `setGuestScanPassword` · iDRAC 공통 `saveIdracCommonAccount`) · 대상 행 `alt`(표시만) · 도는 회차는 `inflight.js` 에 적고 끝에서 지운다.

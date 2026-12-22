@@ -604,14 +604,14 @@ test('A6 — 저장 계정 갱신은 그 서버만의 저장 비밀번호일 때
   const own = B.saveBmServer({ host: '10.9.0.1', username: 'root', password: 'Old-Own-1!', mounts: ['/'] }); assert.equal(own.ok, true);
   const bare = B.saveBmServer({ host: '10.9.0.2', username: 'root', addrOnly: true, mounts: ['/'] }); assert.equal(bare.ok, true);
   const idOf = (h) => B.listBmServersRaw().find((x) => x.host === h).id;
-  const r1 = await CS.syncStored({ key: `bm:${idOf('10.9.0.1')}` }, 'root', 'New-Own-22!x');
+  const r1 = await CS.syncStored({ key: `bm:${idOf('10.9.0.1')}`, host: '10.9.0.1' }, 'root', 'New-Own-22!x');
   assert.deepEqual(r1.updated, ['bmstor']); assert.deepEqual(r1.skipped, []);
   assert.equal(B.listBmServersRaw().find((x) => x.host === '10.9.0.1').password, 'New-Own-22!x');
-  const r2 = await CS.syncStored({ key: `bm:${idOf('10.9.0.2')}` }, 'root', 'New-Bare-22!x');
+  const r2 = await CS.syncStored({ key: `bm:${idOf('10.9.0.2')}`, host: '10.9.0.2' }, 'root', 'New-Bare-22!x');
   assert.deepEqual(r2.updated, []); assert.equal(r2.skipped.length, 1);
   const after = B.listBmServersRaw().find((x) => x.host === '10.9.0.2');
   assert.equal(after.addrOnly, true, '주소만 표지를 지우지 않는다'); assert.equal(after.password || '', '', '비밀번호를 심지 않는다');
-  const r3 = await CS.syncStored({ key: `bm:${idOf('10.9.0.1')}` }, 'admin', 'Other-Acct-22!x');
+  const r3 = await CS.syncStored({ key: `bm:${idOf('10.9.0.1')}`, host: '10.9.0.1' }, 'admin', 'Other-Acct-22!x');
   assert.deepEqual(r3.updated, [], '계정 이름이 다르면 건드리지 않는다');
 });
 

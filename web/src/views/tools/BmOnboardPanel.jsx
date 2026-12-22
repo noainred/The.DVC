@@ -17,7 +17,7 @@ import { downloadBlob } from './bmCapture.js';
 import { missingView, facetOptions, clampPageSize, readPageSize, writePageSize, nodeOf, corpOf, PAGE_SIZE_MIN, PAGE_SIZE_MAX } from './bmMissingView.js';
 import {
   ACTION_TEXT, ACTION_TONE, BUCKET_TEXT, BUCKET_ORDER, MISS_REASON_TEXT, KEY_STATUS_TEXT, ACCOUNT_KIND_TEXT,
-  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, edgeReceivedText, heldStateText, restoreHeldFlow, edgeRemoveAsk, errText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText, applyResultText,
+  numOr, summaryChips, applicable, edgeSyncText, edgeCredText, edgeReceivedText, heldStateText, restoreHeldFlow, edgeRemoveAsk, errText, shortFp, ymd, bufToBase64, suggestCsv, rowNote, canManageKeys, HOSTKEY_OBSERVE_NOTE, rotateResultText, applyResultText, accountSavedText,
 } from './bmOnboardText.js';
 import './bmOps.css';
 import './bmOnboard.css';
@@ -148,7 +148,7 @@ function AccountsSection({ manage, vcenters, keysRev }) {
       const body = { ...f, ...(f.id ? {} : { id: undefined }), password: f.password || undefined };
       const r = await postJson('/tools/bm-usage/accounts', body);
       if (r?.ok === false) { setMsg({ text: `저장하지 못했습니다 — ${r.reason || r.code}`, tone: 'bad' }); return; }
-      setMsg({ text: `저장했습니다 — ${r.account.name}${r.droppedSecrets?.length ? ` (법인 · 계정명이 바뀌어 ${r.droppedSecrets.join(' · ')} 를 잇지 않았습니다 — 다시 입력하세요)` : ''}${r.copiesStale ? ` · iDRAC ${r.copiesStale}대에 이 계정과 다른 비밀번호 사본이 있습니다 — 이 포탈에 같은 CSV 를 다시 적용해야 이 비밀번호가 들어갑니다(설정 소유자)` : ''}${r.copiesOwn ? ` · iDRAC ${r.copiesOwn}대는 이 계정과 따로 바꾼 비밀번호라 그대로 둡니다` : ''}`, tone: r.droppedSecrets?.length || r.copiesStale ? 'warn' : 'ok' });
+      setMsg(accountSavedText(r));
       setF(blank); load();
     } catch (e) { setMsg({ text: `저장하지 못했습니다 — ${errText(e)}`, tone: 'bad' }); setF((x) => ({ ...x, otp: '' })); }
     finally { setBusy(false); }
@@ -203,6 +203,17 @@ function AccountsSection({ manage, vcenters, keysRev }) {
   );
 }
 
+/** 파일 고르기 줄 — 적용하는 동안은 잠근다(71회차 R71W-5: 적용 중에 다른 파일을 고르면, 늦게 온 앞 파일의 결과가 새 파일의 분석을 지우고 '적용했습니다' 로 덮었다). */
+export function PickBar({ file = null, busy = false, onPick }) {
+  return (
+    <div className="bmob-acts">
+      <button className="btn" type="button" onClick={() => downloadFile('/tools/bm-usage/onboard/template.csv', 'bm-onboard-template.csv').catch(() => {})}>템플릿 내려받기(CSV)</button>
+      <label className={`btn btn-primary bmob-file${busy ? ' bmob-off' : ''}`}>파일 고르기(CSV · .xlsx)<input type="file" accept=".csv,.tsv,.txt,.xlsx" disabled={busy} onChange={onPick} /></label>
+      {file && <span className="bmo-sub">{file.name}</span>}
+    </div>
+  );
+}
+
 /* ── CSV/Excel 등록 ───────────────────────────────────────────────── */
 function ImportSection({ onApplied }) {
   const csvOk = canCsv();   // v2.643: CSV · 엑셀 가져오기/내보내기는 'data.csv' 권한(서버 csvPerm 이 다시 막는다)
@@ -212,9 +223,10 @@ function ImportSection({ onApplied }) {
   const [only, setOnly] = useState('');
   const [otp, setOtp] = useState('');
   const gen = useRef(0);
+  const applying = useRef(false);
   const pick = async (ev) => {
     const fl = ev.target.files?.[0]; ev.target.value = '';
-    if (!fl) return;
+    if (!fl || applying.current) return;   // 고르는 창을 열어 둔 채 적용을 눌러도 — 적용 중인 파일의 화면을 바꾸지 않는다
     const g = ++gen.current;
     setAn({ busy: true, resp: null, err: null }); setAp({ busy: false, msg: '', tone: 'muted' });
     try {
@@ -232,16 +244,17 @@ function ImportSection({ onApplied }) {
     const r0 = an.resp;
     if (!r0 || !file) return;
     if (!window.confirm(`신규 ${r0.summary.new} · 갱신 ${r0.summary.update} 행을 적용합니다(거부 ${r0.summary.reject} 행은 적용하지 않습니다). 직전 등록부를 스냅샷으로 남깁니다.`)) return;
-    setAp({ busy: true, msg: '', tone: 'muted' });
+    applying.current = true; setAp({ busy: true, msg: '', tone: 'muted' });
     try {
       const needOtp = Number(r0.summary?.needOwner) > 0;
       const r = await postJson('/tools/bm-usage/onboard/apply', { fileName: file.name, data: file.data, sig: r0.sig, ...(needOtp ? { otp } : {}) }, { timeoutMs: 180_000 });
       setOtp('');   // 1회용 — 실패해도 비운다
-      if (r?.ok === false) { setAp({ busy: false, msg: r.code === 'analysis-changed' ? r.reason : `적용하지 못했습니다 — ${r.reason || r.code}`, tone: 'bad' }); return; }
-      const done = applyResultText(r);   // 68회차 R68W-2: 버린 iDRAC 비밀번호 · 받지 않은 행도 말한다
+      if (r?.ok === false) { setAp({ busy: false, msg: r.code === 'analysis-changed' ? r.reason : `적용하지 못했습니다(${file.name}) — ${r.reason || r.code}`, tone: 'bad' }); return; }
+      const done = applyResultText(r, file.name);   // 68회차 R68W-2: 버린 iDRAC 비밀번호 · 받지 않은 행도 말한다
       setAp({ busy: false, msg: done.text, tone: done.tone });
       setAn({ busy: false, resp: null, err: null }); setFile(null); onApplied?.();
-    } catch (e) { setOtp(''); setAp({ busy: false, msg: `적용하지 못했습니다 — ${errText(e)}${e?.body?.partial ? ` · 부분 적용(${e.body.step}) — 스냅샷으로 되돌릴 수 있습니다` : ''}`, tone: 'bad' }); }
+    } catch (e) { setOtp(''); setAp({ busy: false, msg: `적용하지 못했습니다(${file.name}) — ${errText(e)}${e?.body?.partial ? ` · 부분 적용(${e.body.step}) — 스냅샷으로 되돌릴 수 있습니다` : ''}`, tone: 'bad' }); }
+    finally { applying.current = false; }
   };
   const rows = an.resp?.rows || [];
   const shown = only ? rows.filter((r) => (only === 'warn' ? r.action !== 'reject' && r.warnings?.length : r.action === only)) : rows;
@@ -249,13 +262,7 @@ function ImportSection({ onApplied }) {
     <section className="bmob-sec">
       <h4>CSV · Excel 로 서버 등록</h4>
       <p className="bmo-note"><BoldText text={'한 장의 표가 iDRAC 등록부 · OS 계정 등록부 · 분류 태그로 나뉘어 들어갑니다(새 등록부 없음). **비밀번호 · 키 내용이 든 행은 거부**합니다 — 자격 칸에는 공통 계정 · SSH 키 **이름**만 적습니다. 이미 등록된 서버를 다시 올리면 **빈칸은 지금 값 그대로**입니다(비워서 지우지 않습니다). 파일은 서버에 보관하지 않습니다. 적용 전에 판정을 전부 보여 주고, 적용은 같은 파일을 서버가 다시 분석해 판정이 같을 때만 합니다.'} /></p>
-      {csvOk ? (
-        <div className="bmob-acts">
-          <button className="btn" type="button" onClick={() => downloadFile('/tools/bm-usage/onboard/template.csv', 'bm-onboard-template.csv').catch(() => {})}>템플릿 내려받기(CSV)</button>
-          <label className="btn btn-primary bmob-file">파일 고르기(CSV · .xlsx)<input type="file" accept=".csv,.tsv,.txt,.xlsx" onChange={pick} /></label>
-          {file && <span className="bmo-sub">{file.name}</span>}
-        </div>
-      ) : <p className="bmo-note">CSV · 엑셀 가져오기 권한(data.csv)이 없는 계정입니다.</p>}
+      {csvOk ? <PickBar file={file} busy={ap.busy} onPick={pick} /> : <p className="bmo-note">CSV · 엑셀 가져오기 권한(data.csv)이 없는 계정입니다.</p>}
       {an.busy && <p className="bmo-note">분석 중…</p>}
       {an.err && <ErrorBox error={an.err} />}
       {an.resp && (
@@ -308,7 +315,7 @@ export function EdgeReceived({ r }) {
       {v.prev && <p className="bmo-note">{v.prev} · {agoText(r.at)}</p>}
       {rejects.length > 0 && (
         <div className="bmob-held">
-          <p className="bmo-note">거부한 행은 등록하지 않았습니다. 까닭(공통 계정 · 키 · 수집 법인 등)을 이 포탈에서 고치면 다음 인출 때 그 행만 다시 봅니다.</p>
+          <p className="bmo-note">거부한 행은 등록 · 갱신하지 않았습니다(전에 받은 등록이 있으면 그대로입니다). 까닭(공통 계정 · 키 · 수집 법인 등)을 이 포탈에서 고치면 다음 인출 때 그 행만 다시 봅니다.</p>
           <STable minWidth={480} limit={500} className="bmo-t" style={{ fontSize: 12 }}>
             <thead><tr><th>name</th><th>법인</th><th>까닭</th></tr></thead>
             <tbody>{rejects.map((x, i) => (
@@ -333,7 +340,7 @@ export function EdgeReceived({ r }) {
 }
 
 /** 엣지로 옮기는 중인 중앙 등록(보관) 목록 — 배포에서 뺀 서버만 '중앙으로 되살리기' 를 누를 수 있다(판정은 heldStateText). */
-export function HeldList({ held = [], agents = [], onRestore }) {
+export function HeldList({ held = [], agents = [], onRestore, busy = '' }) {
   if (!held.length) return null;
   return (
     <div className="bmob-held">
@@ -347,7 +354,7 @@ export function HeldList({ held = [], agents = [], onRestore }) {
               <td data-sort={`${h.idrac ? 1 : 0}${h.os ? 1 : 0}`}>{[h.idrac && 'iDRAC', h.os && 'OS'].filter(Boolean).join(' + ') || '—'}</td>
               <td data-sort={h.at || ''} style={{ whiteSpace: 'nowrap' }}>{h.at ? agoText(h.at) : '—'}</td>
               <td data-sort={v.text} style={{ color: toneVar(v.tone), whiteSpace: 'normal' }}>{v.text}</td>
-              <td data-nosort>{v.canRestore ? <button type="button" className="btn btn-sm" onClick={() => onRestore(h.name)}>중앙으로 되살리기</button> : '—'}</td></tr>
+              <td data-nosort>{v.canRestore ? <button type="button" className="btn btn-sm" disabled={busy === h.name} onClick={() => onRestore(h.name)}>중앙으로 되살리기</button> : '—'}</td></tr>
           );
         })}</tbody>
       </STable>
@@ -359,6 +366,7 @@ function EdgeRowsSection({ rev }) {
   const [st, load] = useLoad('/tools/bm-usage/onboard/edge-rows');
   useEffect(() => { if (rev) load(); }, [rev]);   // eslint-disable-line react-hooks/exhaustive-deps -- 적용 뒤 신호에만 다시 읽는다
   const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState('');   // 되살리는 중인 이름 — 두 번 눌러 '되살리지 못했습니다' 가 마지막 말이 되지 않게
   const agents = st.resp?.agents || [];
   if (st.resp?.edge) return <EdgeReceived r={st.resp.received} />;
   const remove = async (agent, name) => {
@@ -369,7 +377,9 @@ function EdgeRowsSection({ rev }) {
   // 69회차 R69W-1: 엣지로 옮기는 중인 중앙 항목(보관) — 엣지가 답하지 않으면 배포에서 뺀 뒤 여기서 되살린다
   const held = st.resp?.held || [];
   const restore = async (name) => {
+    setBusy(name);
     const m = await restoreHeldFlow(name, { ask: (q) => window.confirm(q), post: (n) => postJson('/tools/bm-usage/onboard/held/restore', { name: n }) });
+    setBusy('');
     if (m) { setMsg(m); load(); }
   };
   if (st.err) return <section className="bmob-sec"><h4>엣지 배포 목록</h4><ErrorBox error={st.err} /></section>;
@@ -395,7 +405,7 @@ function EdgeRowsSection({ rev }) {
         );
       })}
       {st.resp?.heldUnreadable && <p className="bmo-note" style={{ color: toneVar('bad') }}>옮기는 중인 중앙 항목 보관(bm-onboard-hold.json)을 읽지 못했습니다 — 몇 대인지 모릅니다(권한 · 디스크 확인).</p>}
-      <HeldList held={held} agents={agents} onRestore={restore} />
+      <HeldList held={held} agents={agents} onRestore={restore} busy={busy} />
       {msg && <p className="bmo-note" role="status">{msg}</p>}
     </section>
   );

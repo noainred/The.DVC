@@ -145,7 +145,7 @@ test('R71M-1 ⑧ 표지를 적지 못하면(등록부 쓰기 실패) 계정도 �
   const real = fs.renameSync; let r;
   fs.renameSync = (a, b) => { if (String(b).endsWith('idrac.json')) throw Object.assign(new Error('EACCES: x'), { code: 'EACCES' }); return real(a, b); };
   try { r = await post({ id, password: 'S9b' }); } finally { fs.renameSync = real; }
-  assert.deepEqual([r.s, r.j.code, KS.accountById(id).password], [500, 'write-failed', 'S9']); assert.match(r.j.reason, /표지를 적지 못해 계정을 저장하지 않았습니다\(EACCES\)/);
+  assert.deepEqual([r.s, r.j.code, KS.accountById(id).password], [500, 'write-failed', 'S9']); assert.match(r.j.reason, /사본 표지를 적지 못했습니다\(EACCES\)\. 공통 계정은 저장하지 않았습니다/);
 });
 
 // 읽기 오류 뒤 30초 동안 다시 읽지 않는다(jsonFileRead) — 이 파일의 마지막 시험으로 둔다

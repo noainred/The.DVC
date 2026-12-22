@@ -63,6 +63,9 @@ export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = 
   const ctx = {
     corps, canView, canWrite, fullScope, isEdge, myCorps, edgeOf, rttOf, ownerTier, tagTarget, fleetHas, canUpdateExisting,
     accountNameById: (id) => accs.find((a) => a.id === id)?.name || '',
+    accountById: (id) => pubAcc(accs.find((a) => a.id === id)),   // 이 행이 적지 않았는데 이어지는 공통 계정(법인 · 비밀번호 유무 — 비밀 없음)
+    /** 지금 분류 · 용도 · 역할(일괄 저장과 같은 자리). */
+    tagsNow: ({ tag, key, pair }) => ({ cls: D.FT.loadFleetTags()[String(tag).toLowerCase()], ...D.FT.fleetPurposeNow(key, pair) }),
     keyNameById: (id) => (id ? D.KS.keyById(id)?.name || '' : ''),
     idracCopyName: (id) => copyName.get(String(id)) || '',
     /** 저장된 iDRAC 항목의 사본 상태('fresh' · 'stale' · 'own' — keyStore.idracCopyStateOf). 값은 내보내지 않는다. 소유자 등급 행에만 묻는다(importAnalyze). */
@@ -217,6 +220,7 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
   }
   const snapshot = snap ? snapshotRegistries({ by, now, fileSha }) : null;
   const applied = { os: 0, idrac: 0, tags: 0, edge: 0, removed: 0, blocked };
+  let copyFail = null;
   const fail = (step, reason, code = 'write-failed') => ({ ok: false, code, status: 500, partial: true, step, reason, applied, snapshot });
   try {
     // 반증 F6: 중앙 → 엣지 이동은 **엣지 배포 목록을 먼저** 쓴다 — 실패하면 중앙 항목을 하나도 지우지 않는다(어디에도 없는 서버를 만들지 않는다).
@@ -247,7 +251,8 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
       const credDropped = (r.droppedSecrets || []).filter((d) => Array.isArray(d?.keys) && d.keys.includes('password')).length;
       if (credDropped) applied.idracCredDropped = credDropped;
       // 반증 F15 · 감사 L-8: 비밀번호 사본을 둔 항목을 공통 계정 사용처로 남긴다(삭제 · 비밀번호 변경 때 '다시 적용할 대상' 이 보이게).
-      for (const [accId, ids] of copies) { try { D.KS.noteAccountCopies(accId, ids, { now }); } catch { /* 사용처 기록 실패는 적용을 되돌리지 않는다 */ } }
+      //   71회차 R71L-5: 실패를 삼키면 — 적용은 '성공' 이고, 그 서버의 비밀번호를 따로 바꾼 뒤 같은 파일을 올리면 사본인 줄 몰라 공통 계정 값으로 덮었다. 나머지 단계는 마저 하고 끝에서 실패로 말한다(같은 파일을 다시 적용하면 기록된다).
+      if (copies.size) { const c = D.KS.noteCopies([...copies], { now }); if (!c.ok) copyFail = c; }
     }
     if (idrRemove.length) {   // 감사 L-6: 한 번 쓰기
       const r = typeof D.IDR.removeServersBatch === 'function' ? D.IDR.removeServersBatch(idrRemove) : { ok: false, reason: 'removeServersBatch 없음' };
@@ -263,6 +268,7 @@ export function applyOnboard(rows = [], { D, by = '', now = Date.now(), isEdge =
     if (e?.code === 'SECRETS_POLICY_UNAVAILABLE') return fail('seal', e.message, 'SECRETS_POLICY_UNAVAILABLE');
     return fail('write', String(e?.message || e).slice(0, 200));
   }
+  if (copyFail) return fail('idrac-copies', `등록은 저장했지만 공통 iDRAC 계정의 사용처 기록을 쓰지 못했습니다 — 같은 파일을 다시 적용하세요. ${copyFail.reason}`.slice(0, 400), copyFail.code);
   return { ok: true, applied, snapshot, ...(skippedNames.length ? { skippedNames } : {}) };
 }
 

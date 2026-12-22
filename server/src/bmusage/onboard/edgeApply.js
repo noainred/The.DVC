@@ -212,7 +212,8 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
   const created = prev.ok ? { ...st.created } : {};
   const putCreated = (name, part, id) => { created[name] = { ...(created[name] || {}), [part]: id, [`${part}Row`]: true }; };   // 만든 행이 그 쪽을 담았다
   // 앞 적용이 등록부를 쓰다 멈췄으면(죽음 · 상태 파일 쓰기 실패) 그때 새로 만들기로 적어 둔 이름의 항목은 이 배포가 만든 것이다
-  if (st.busy && !unreadOf()) for (const p of PARTS) { const made = new Set(st.busy[p]); for (const e of regOf(p, Dx)) if (made.has(lc(e.name)) && !created[lc(e.name)]?.[p]) putCreated(lc(e.name), p, e.id); }
+  //   71회차 R71W-8: 그 이름에 앞서 적어 둔 id 가 있어도 새 항목으로 바꿔 적는다(엣지에서 손으로 지웠거나 이름을 바꿔 다시 만든 것이다 — 끝까지 간 적용과 같다). 예전에는 옛 id 가 남아, 배포에서 빼도 그 항목이 남는데 '반영됨' 이라고 보고했다
+  if (st.busy && !unreadOf()) for (const p of PARTS) { const made = new Set(st.busy[p]); for (const e of regOf(p, Dx)) if (made.has(lc(e.name))) putCreated(lc(e.name), p, e.id); }
   const unsure = { os: [...st.unsure.os], idrac: [...st.unsure.idrac] };
   const lostList = !prev.ok || st.lost === true;   // 만든 항목 목록을 잃은 채다
   const gonePending = new Set((Array.isArray(pending) ? pending : []).slice(0, 5000).map((x) => lc(typeof x === 'string' ? x : x?.name)));
