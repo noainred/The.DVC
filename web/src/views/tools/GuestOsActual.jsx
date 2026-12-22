@@ -7,7 +7,7 @@ import { Loading, ErrorBox } from '../../components/ui.jsx';
 import Select from '../../components/Select.jsx';
 import { WRAP_CELL, WRAP_NUM, versionSortKey } from './realOsProbeText.js';
 import { BreakText, NameText } from './realOsCells.jsx';
-import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText, rowKey, pickBlock, natureUnreadText, natureCorruptText, natureFileIssueText, NATURE_EDGE_TEXT } from './guestOsActualText.js';
+import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText, rowKey, pickBlock, natureFileBanners, NATURE_EDGE_TEXT } from './guestOsActualText.js';
 import { NaturePanel, NatureList } from './GuestOsNature.jsx';   // v3.80 VM 성격 수동 지정
 
 /** 표 최소 폭 — 칸 최소 폭 합(VM 150 · vCenter 90 · OS 130 · 커널 190 · 상태 130 · 설정값 170 · 성격 110). 넘으면 표 안 가로 스크롤. */
@@ -31,6 +31,7 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
   const [v, setV] = useState(0);
   const [resync, setResync] = useState(false);
   const [notice, setNotice] = useState(null);
+  const [kindNames, setKindNames] = useState(() => ({}));   // 본 적 있는 종류 이름 — 고른 종류가 다른 조건 때문에 선택지에서 빠져도 드롭다운이 그 종류를 보이게(디버깅 1회차 — '종류 전체' 로 보이는데 그 종류로 걸러졌다)
   useEffect(() => { const t = setTimeout(() => setQ(qIn), 300); return () => clearTimeout(t); }, [qIn]);
   const params = { ...(scope ? { vcenterId: scope } : {}), ...(chip !== 'all' && chip !== 'manual' ? { chip } : {}), ...(kind ? { kind } : {}), ...(nature !== 'all' ? { nature } : {}), ...(q.trim() ? { q: q.trim() } : {}) };
   const filterKey = JSON.stringify(params);
@@ -41,6 +42,10 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
   // 지정 목록 보기에서는 이름 · 종류 · 성격 필터를 빼고 센다(그 입력이 보이지 않는다 — 5축 L5 ①)
   const { loading, data: fresh, error } = useTool('/tools/guest-os/actual-vms', listMode ? { ...params, ...(v ? { v } : {}) } : { ...(scope ? { vcenterId: scope } : {}), ...(v ? { v } : {}), limit: 1 });
   useEffect(() => { if (fresh && listMode) { setLast(fresh); setResync(false); } }, [fresh, listMode]);
+  useEffect(() => {
+    const ks = fresh && Array.isArray(fresh.kinds) ? fresh.kinds.filter((k) => k?.kind) : [];
+    if (ks.length) setKindNames((m) => (ks.every((k) => m[k.kind] === (k.name || k.kind)) ? m : { ...m, ...Object.fromEntries(ks.map((k) => [k.kind, k.name || k.kind])) }));
+  }, [fresh]);
   // 다시 받기가 실패해도 저장 잠금을 푼다(옛 판으로 보내면 서버가 409 로 막는다 — 5축 L4 · 보류 r3770o 와 같은 규칙)
   useEffect(() => { if (error) setResync(false); }, [error]);
   const data = listMode ? (fresh || last) : last;
@@ -49,10 +54,13 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
   if (listMode && error && !data) return <ErrorBox message={error} />;
   if (!data && listMode) return null;
   const chips = chipSrc ? actualChips({ ...chipSrc, chip }) : [];
+  const kindOpts = data && Array.isArray(data.kinds) ? data.kinds : [];
+  const kindMissing = !!kind && !kindOpts.some((k) => k.kind === kind);
   const items = data && Array.isArray(data.items) ? data.items : [];
   const canPick = !!data?.canDesignate;
   const picked = items.filter((r) => sel.has(rowKey(r)) && !pickBlock(r));
   const pickAll = items.filter((r) => !pickBlock(r));
+  const panelShown = canPick && panel && picked.length > 0;
   const toggle = (r) => setSel((x) => { const y = new Set(x); if (y.has(rowKey(r))) y.delete(rowKey(r)); else y.add(rowKey(r)); return y; });
   return (
     <div>
@@ -67,7 +75,8 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
       <div className="flex gap wrap" style={{ marginBottom: 10, alignItems: 'center' }}>
         <Select sort={false} className="select" value={kind} onChange={(e) => setKind(e.target.value)} style={{ fontSize: 12 }} aria-label="실제 OS 종류">
           <option value="">종류 전체</option>
-          {(data.kinds || []).map((k) => <option key={k.kind} value={k.kind}>{k.name} ({k.count.toLocaleString('en-US')})</option>)}
+          {kindOpts.map((k) => <option key={k.kind} value={k.kind}>{k.name} ({k.count.toLocaleString('en-US')})</option>)}
+          {kindMissing && <option value={kind}>{kindNames[kind] || kind} (0)</option>}
         </Select>
         <Select sort={false} className="select" value={nature} onChange={(e) => setNature(e.target.value)} style={{ fontSize: 12 }} aria-label="성격">
           <option value="all">성격 전체</option>
@@ -85,13 +94,13 @@ export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
         )}
       </div>
       {data.natureEdge && <div className="banner" role="note" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{NATURE_EDGE_TEXT}</div>}
-      {data.natureUnreadable && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureUnreadText(data)}</div>}
-      {data.natureCorrupt && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureCorruptText(data)}</div>}
-      {natureFileIssueText(data).map((t) => <div key={t} className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{t}</div>)}
-      {notice && <div className={`banner ${notice.ok ? '' : 'warn'}`} role={notice.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal' }}>{notice.text}</div>}
-      {canPick && panel && picked.length > 0 && (
+      {natureFileBanners(data).map((t) => <div key={t} className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{t}</div>)}
+      {/* 받지 않은 거절은 지정 칸 안에 적는다 — 칸이 닫혔으면(목록을 다시 받아 고른 줄이 모두 잠김 — 403 쓰기 범위 밖) 여기에(디버깅 1회차: 칸과 함께 사유가 사라졌다) */}
+      {notice && !(notice.refused && panelShown) && <div className={`banner ${notice.ok ? '' : 'warn'}`} role={notice.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{notice.text}</div>}
+      {panelShown && (
         <NaturePanel key={[...sel].sort().join('|')} rows={picked} limits={data.natureLimits || null} unreadable={!!data.natureUnreadable} resync={resync}
-          onCancel={() => setPanel(false)} onSubmit={() => setNotice(null)}
+          onCancel={() => { setPanel(false); setNotice((x) => (x?.refused ? null : x)); }} onSubmit={() => setNotice(null)}
+          onRefused={(text) => setNotice({ ok: false, refused: true, text })}
           onDone={(text) => { setNotice({ ok: true, text }); setPanel(false); setSel(new Set()); setResync(true); setV((x) => x + 1); }}
           onStale={(text) => { setNotice({ ok: false, text }); setResync(true); setV((x) => x + 1); }}
           onRefresh={() => setV((x) => x + 1)} />

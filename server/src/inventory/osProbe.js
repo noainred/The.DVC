@@ -29,7 +29,7 @@ import { osKind } from './osKind.js';   // 설정된 OS 계열 — 판정 하나
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
 // 17: v3.62(실제 OS 2단계) — otherBreakdown(보고 없음 '원인 미상' 을 vCenter · ESXi 판 · Tools 판 · 하드웨어 판 · 설정 OS 계열로 — 같은 칸의 보고 있음과 나란히)
 //     · classify(판정 코어 종류 · 버전 행 · 지원 상태 · 설정값과 다름 · 분류하지 못한 이름).
-// 18: v3.80(VM 성격 수동 지정) — natureManual(확인된 VM 가운데 수동 지정 수 — 어플라이언스로 · 일반 VM 으로) · classify 의 어플라이언스는 수동 지정을 더한 판정(vmNature.js).
+// 18: v3.80(VM 성격 수동 지정) — natureManual(확인된 VM 가운데 판정을 바꾼 수동 지정 수 — 어플라이언스로 · 일반 VM 으로 · 자동 판정과 같은 지정은 빼고) · classify 의 어플라이언스는 수동 지정을 더한 판정(vmNature.js).
 //     VM 이름 · 사유 · 지정자는 싣지 않는다(설계 docs/design/real-os-nature §3). samples[].appliance 는 그대로 '제품 정보가 있는 VM'(수집 원문 칸).
 export const PROBE_SCHEMA = 18;
 const SAMPLE_MAX = 300;
@@ -312,7 +312,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       // 반증 D11: 오래된 보고(읽은 지 7일 넘음)와 시각 미상은 따로 센다 — 판정에는 넣되 수를 밝힌다(둘을 섞지 않는다 · C2-2).
       // v3.80: 성격은 Summary 합계 · VM 목록과 같은 판정(vmNature.natureOfVm — 제품 정보 + 수동 지정) — 세 화면의 어플라이언스 수가 어긋나지 않게
       const nat = id ? natureOfVm(vm, g.vapp, natures, natureDup) : null;
-      if (nat?.manual) natureManual[nat.manual] += 1;
+      if (nat?.manual && !nat.same) natureManual[nat.manual] += 1;   // 판정을 바꾼 지정만(Summary support.manual 과 같은 규칙 · 디버깅 1회차)
       if (id) idEntries.push({ id, on, template: !!vm.template, appliance: nat.appliance, managed: !!(mb && (mb.extensionKey || mb.type)), old: age != null && age >= 7 * 86_400_000, ageUnknown: age == null, diff: configDiffers(id, cfgKind()) });
     } else {
       why = noDetailReason(vm);

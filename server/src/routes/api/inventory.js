@@ -19,10 +19,12 @@ import { parseSignalQuery, filterVmsBySignal, signalCounts, signalContext, vmSig
 import { vmTotals } from '../../inventory/vmTotals.js';
 import { buildOsActual, pickMemoFor } from '../../inventory/osActual.js';   // v3.71 실제 OS 4단계 — Summary 실제 설치 OS 합계
 import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 살아 있는 보고가 없거나 확실하지 않을 때 저장소 기준점(osRowKeyOf 규칙)
-import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
+import { guestOsOf, pruneScopeOf, registryVcIds } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
 import { natureState, natureFlagsOf, natureGenKey } from '../../inventory/natureManual.js';
-import { natureBaseOf } from '../../inventory/vmNature.js';
-import { NATURE_REVIEW_AFTER_MS } from '../../inventory/natureView.js';   // v3.80 VM 성격 수동 지정
+import { natureBaseOf, natureKey } from '../../inventory/vmNature.js';
+import { NATURE_REVIEW_AFTER_MS, NATURE_CLEANUP_WHY, natureVmIndex, naturePresenceOf } from '../../inventory/natureView.js';   // v3.80 VM 성격 수동 지정(지정 목록과 같은 정리 판정)
+import { samplingUnreadReasons } from '../../metrics/sampler.js';
+import { restCollected } from '../../inventory/vcSource.js';
 import { vmByVcenter } from '../../inventory/vmByVcenter.js';
 import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
 import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
@@ -380,10 +382,11 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
   const fleetVms = allowed ? snap.vms.filter((v) => allowed.has(v.vcenterId)) : snap.vms;
   const latestOf = osLatestBatch();
   const nl = natureState();   // 목록 · 표지를 같은 읽기에서(반증 E 3회차 R-2)
+  const natureSame = new Set();   // 자동 판정과 같은 지정(정리 대상) — '다시 확인' 수에서 뺀다(지정 목록과 같은 판정 — 디버깅 1회차)
   const out = buildOsActual(vms, vcenters, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters,
-    natures: nl.map });   // v3.80 VM 성격 수동 지정(VM 목록 · 점검 카드와 같은 판정)
+    natures: nl.map, natureSameOut: natureSame });   // v3.80 VM 성격 수동 지정(VM 목록 · 점검 카드와 같은 판정)
   // 지정 파일을 못 읽음 · 손상 — 수에 지정이 빠졌을 수 있다(조용히 세지 않는다 — 5축 M1 · 반증 E A3 · C2). 열쇠에 상태가 들어가 캐시에 남지 않는다(natureGenKey)
-  Object.assign(out, natureFlagsOf(nl));
+  Object.assign(out, natureFlagsOf(nl, allowed));   // 범위 계정에는 범위 안 항목 문제 수만(디버깅 1회차)
   // 기동 뒤 한 번도 못 읽음 — 지정 수는 모른다(0 이 아니다 · 3회차 화면 확인): 수동 지정 수 · 다시 확인 수를 싣지 않는다
   if (nl.neverRead) { if (out.support) out.support.manual = null; } else {
     // 5축 2회차(결정 ③ 의 통제가 첫 화면에도): 이 범위의 지정 수 · 지정(확인)한 지 기한을 넘긴 수 — 메모리의 지정 시각만 센다(DB 조회 없음 · O(지정 수)). 'OS 가 바뀜' 은 지정 목록에만.
@@ -392,10 +395,21 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
     //   (빠진 vCenter 는 지역 · 이름을 모른다). 좁혔는지는 **요청 쿼리로** 본다(4회차 S-1: vCenter 수 비교는 '지금 있는 vCenter 전부' 를 고른 요청을 좁히지 않은 것으로 봤다).
     const pick = vcenterPickOf(req.query, snap);
     const byPresent = !!(req.query.region || req.query.q);
-    const now = Date.now(); let total = 0; let old = 0;
+    //   '다시 확인' 은 지정 목록의 상태와 같은 판정 — 정리 대상(자동 판정과 같아짐 · VM 없음 · vCenter 빠짐)이 먼저다(디버깅 1회차: Summary '다시 확인 1' 을 따라간 목록은 '다시 확인 0').
+    //   기한을 넘긴 지정이 있을 때만 VM 색인 · 정리 범위를 만든다(대부분 요청은 O(지정 수) 그대로).
+    const now = Date.now(); let total = 0; let old = 0; let ctx = null;
     for (const e of nl.map.values()) {
       if ((allowed && !allowed.has(e.vcenterId)) || (pick && !pick.has(e.vcenterId)) || (byPresent && !vcIds.has(e.vcenterId))) continue;
-      total += 1; if (now - natureBaseOf(e) > NATURE_REVIEW_AFTER_MS) old += 1;
+      total += 1;
+      if (!(now - natureBaseOf(e) > NATURE_REVIEW_AFTER_MS)) continue;
+      if (!ctx) {
+        const idx = natureVmIndex(snap, restCollected);
+        let scope = null;
+        try { scope = pruneScopeOf(snap, { registryIds: registryVcIds(), unread: samplingUnreadReasons(snap) }); } catch { scope = null; }
+        ctx = { vmByKey: idx.byKey, vmById: idx.byId, dupKeys: idx.dup, scope, restVc: idx.rest };
+      }
+      const pr = naturePresenceOf(e, { ...ctx, sameOf: () => natureSame.has(natureKey(String(e.vcenterId), e.uuid)) });
+      if (!pr.why.some((w) => NATURE_CLEANUP_WHY.includes(w))) old += 1;
     }
     out.natureReview = { total, old, afterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000) };
   }

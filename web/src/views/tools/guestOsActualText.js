@@ -47,7 +47,8 @@ export function natureText(r) {
     const name = productText(r.product);
     return { badge: '어플라이언스', text: name || (manual ? '제품 이름 없음' : '제품 정보'), manual, sub: who || null };
   }
-  if (r?.nature === 'system') return { badge: '시스템 VM', text: '', manual, sub: who || null };
+  // 시스템 VM(확장이 관리) 표시는 성격 지정과 다른 축이라 그대로 두되, 지정한 성격은 말한다(디버깅 1회차: '시스템 VM · 수동 지정' 만 보여 무엇으로 지정했는지 몰랐다)
+  if (r?.nature === 'system') return { badge: '시스템 VM', text: manual ? `${NATURE_TO[r.manual] || ''} 지정` : '', manual, sub: who || null };
   const autoSub = manual && r.auto === 'appliance' ? `자동 판정은 어플라이언스${productText(r.autoProduct) ? `(${productText(r.autoProduct)})` : ''}` : '';
   return { badge: null, text: '일반 VM', manual, sub: [autoSub, who].filter(Boolean).join(' · ') || null };
 }
@@ -56,6 +57,8 @@ export function natureText(r) {
 
 /** 쓰기 결과 코드(서버 inventory/natureManual.js · routes/api/guestOsNature.js) — writeOutcome.js 에 넘긴다. */
 export const NATURE_CODES = Object.freeze({ changed: 'nature-changed', unreadable: 'natureUnreadable' });
+/** 받지 않은 거절 가운데 목록을 다시 받아야 하는 코드 — VM id 가 다른 VM 을 가리킴(서버 사유를 그대로 보인다 · 디버깅 1회차) · 고유 ID 없음 · 겹침. */
+export const NATURE_REFRESH_CODES = Object.freeze(['nature-vm-changed', 'no-key', 'dup-key']);
 export const NATURE_LABEL = Object.freeze({ appliance: '어플라이언스', general: '일반 VM', auto: '자동 판정으로 되돌리기' });
 /** 조사까지 붙인 성격(‘(으)로’ 를 쓰지 않는다) — 단추 · 결과 글. */
 export const NATURE_TO = Object.freeze({ appliance: '어플라이언스로', general: '일반 VM 으로' });
@@ -147,17 +150,33 @@ export function natureFileIssueText(d) {
   // 바꿔 읽은 항목(반증 E 5회차 T-1) — 저장은 막지 않는다(글 · 확인 시각 같은 부가 칸뿐) · 다음 저장 때 파일도 그렇게 바뀌므로 알린다
   const altered = numOrNull(d?.natureAltered ?? d?.altered);
   if (altered > 0) out.push(`VM 성격 지정 파일의 항목 ${altered.toLocaleString('en-US')}건을 규칙에 맞게 고쳐 읽었습니다(긴 글 자름 · 지정보다 앞선 확인 시각 · 모르는 칸) — 다음 저장 때 파일도 그렇게 바뀝니다.`);
+  // 범위 계정 — 범위 밖 항목의 수는 받지 않는다(서버가 빼고 보낸다). 저장이 막힌 이유만(디버깅 1회차)
+  if (d?.natureIssueElsewhere || d?.issueElsewhere) out.push('VM 성격 지정 파일에 이 계정 범위 밖의 고쳐야 할 항목이 있어 지금은 저장할 수 없습니다 — 전체 범위 관리자에게 파일을 고쳐 달라고 알리세요.');
+  // 법인 엣지 — 지정은 중앙에서만 받으므로 엣지에 남은 지정 파일은 판정에 쓰지 않는다(서버 natureState · 디버깅 1회차)
+  const edge = numOrNull(d?.natureEdgeIgnored ?? d?.edgeIgnored);
+  if (edge > 0) out.push(`이 엣지 포탈에 VM 성격 지정 파일(vm-nature-manual.json)이 있지만 그 지정 ${edge.toLocaleString('en-US')}건은 판정에 쓰지 않습니다 — 지정은 중앙 포탈에서 합니다(필요 없으면 파일을 지워도 됩니다).`);
   return out;
 }
 /**
  * 손상 배너 글 — 서버가 준 가장 새 보존 파일(natureCorruptFile · 지정 목록은 corruptFile — { name, at })의 이름 · 날짜를 보인다(지울 파일을 알게 · 반증 E 3회차 R-3).
- *   보존 파일을 지우거나 새로 저장하면 풀린다. 지정 파일이 없고 옛 보존 파일만 남은 경우도 같은 글이다('수동 지정이 빠졌을 수 있다').
+ *   보존 파일이 남아 있는 동안 켜져 있다 — 새로 저장해도 풀리지 않는다(디버깅 1회차: 저장이 표지를 지워 앞의 지정이 사라진 사실이 어디에도 남지 않았다).
  */
 export function natureCorruptText(d) {
   const f = d?.natureCorruptFile || d?.corruptFile;
   const name = f && typeof f.name === 'string' && f.name ? f.name.slice(0, 120) : 'vm-nature-manual.json.corrupt.*';
   const day = f && Number.isFinite(f.at) ? dayStamp(f.at) : '';
-  return `VM 성격 지정 파일이 손상돼 옆에 보존된 파일(${name}${day ? ` · ${day}` : ''})이 있고 지금 지정 목록은 비어 있습니다 — 그 전의 수동 지정이 판정에 빠졌을 수 있습니다. 보존 파일을 확인한 뒤 지우거나 새로 저장하면 이 알림이 사라집니다.`;
+  return `VM 성격 지정 파일이 손상돼 옆에 보존된 파일(${name}${day ? ` · ${day}` : ''})이 있습니다 — 손상 전의 수동 지정이 판정에서 빠졌을 수 있습니다(보존 파일에서 확인해 다시 지정하세요). 보존 파일을 확인한 뒤 지우면 이 알림이 사라집니다.`;
+}
+/**
+ * 지정 파일 배너 한 벌(Summary · 점검 카드 · VM 목록 · 지정 목록 — 디버깅 1회차: Summary · 점검 카드는 못 읽음 · 손상 가운데 하나만 그려 '저장하면 풀린다' 와 저장 503 이 엇갈렸다).
+ *   list — 지정 목록 응답(칸 이름이 unreadable · corrupt · neverRead). 못 읽음 → 손상 → 항목 문제 순.
+ * @returns {string[]}
+ */
+export function natureFileBanners(d, { list = false } = {}) {
+  const out = [];
+  if (list ? d?.unreadable : d?.natureUnreadable) out.push(list ? natureListUnreadText(d) : natureUnreadText(d));
+  if (list ? d?.corrupt : d?.natureCorrupt) out.push(natureCorruptText(d));
+  return out.concat(natureFileIssueText(d));
 }
 /** 지정 목록 상태 글(서버 inventory/natureView.js state). */
 export const NATURE_STATE_TEXT = Object.freeze({ review: '다시 확인', cleanup: '정리 대상', unknown: '확인 못 함', ok: '정상' });
@@ -188,7 +207,9 @@ export function natureWhyText(row, reviewAfterDays) {
 export function natureKpis(rows) {
   const k = { appliance: 0, general: 0, review: 0, osChanged: 0, old: 0, cleanup: 0, sameAsAuto: 0, missing: 0 };
   for (const r of Array.isArray(rows) ? rows : []) {
-    if (r?.nature === 'appliance') k.appliance += 1; else if (r?.nature === 'general') k.general += 1;
+    // 지정한 성격 두 칸은 판정을 **바꾼** 지정만(자동 판정이 있고 지정과 다름) — 칸 설명('경고에서 뺀 VM' · '경고에 다시 넣은 VM')이 그 수의 말이고,
+    //   Summary · 점검 카드의 수동 지정 수와 같은 셈이다(디버깅 1회차: 원래 일반 VM 을 일반 VM 으로 지정한 것까지 '다시 넣은 VM' 으로 셌다 · 자동 판정과 같은 지정은 정리 대상 칸에)
+    if (r?.auto && r.auto !== r.nature) { if (r.nature === 'appliance') k.appliance += 1; else if (r.nature === 'general') k.general += 1; }
     const why = Array.isArray(r?.why) ? r.why : [];
     if (r?.state === 'review') { k.review += 1; if (why.includes('osChanged')) k.osChanged += 1; if (why.includes('old')) k.old += 1; }
     if (r?.state === 'cleanup') { k.cleanup += 1; if (why.includes('sameAsAuto')) k.sameAsAuto += 1; if (why.includes('missing') || why.includes('vcRemoved')) k.missing += 1; }

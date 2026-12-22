@@ -107,8 +107,10 @@ export function pickVmOs(vm, vi, { latestOf = null, guestOf = null, identify = i
  * @param {{ now?:number, latestOf?:(vm:object)=>object|null, guestOf?:(vm:object)=>object|null, power?:string, kind?:string, nature?:string, fleetVms?:object[] }} [opt]
  *   fleetVms · fleetVcenters — 함대 최신 마이너를 볼 VM 과 그 vCenter(사용자 범위 전체 · 요청 필터 전 — VM 목록과 같은 집합). 주지 않으면 vms 전체(전원 · 종류 · 성격 필터 전).
  */
-export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf = null, guestOf = null, power = 'all', kind = 'all', nature = 'all', fleetVms = null, fleetVcenters = [], memo = null, natures = null } = {}) {
+export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf = null, guestOf = null, power = 'all', kind = 'all', nature = 'all', fleetVms = null, fleetVcenters = [], memo = null, natures = null, natureSameOut = null } = {}) {
   const f = { power: pick(power, POWER), kind: pick(kind, KIND), nature: pick(nature, NATURE) };
+  // natureSameOut(Set) — 자동 판정과 같은 지정의 열쇠(VM 이 함대에 있는 것만 · 필터 전). Summary 의 '다시 확인' 수가 정리 대상을 빼게(지정 목록과 같은 판정 — 디버깅 1회차)
+  const noteSame = (nat) => { if (natureSameOut instanceof Set && nat?.same && nat.entry) natureSameOut.add(natureKey(String(nat.entry.vcenterId), nat.entry.uuid)); };
   const vcInfo = new Map();
   for (const vc of Array.isArray(vcenters) ? vcenters : []) {
     if (!vc || vc.id == null) continue;
@@ -143,7 +145,8 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
       const vi = vcInfo.get(String(vm.vcenterId ?? '')) || fvi.get(String(vm.vcenterId ?? ''));
       if (!vi || vi.mock) continue;
       const p = choose(vm, vi);
-      if (p.id) fleet.push({ id: p.id, template: !!vm.template, appliance: natureOfVm(vm, p.product, natures, dupKeys).appliance });
+      const fn = natureOfVm(vm, p.product, natures, dupKeys); noteSame(fn);
+      if (p.id) fleet.push({ id: p.id, template: !!vm.template, appliance: fn.appliance });
     }
   }
   for (const vm of Array.isArray(vms) ? vms : []) {
@@ -155,6 +158,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
     // 함대 집합은 전원 · 종류 · 성격 필터 전(필터가 '최신 마이너 아님' 판정을 바꾸지 않게 — v3.71 반증 B)
     const picked = choose(vm, vi);
     const nat = natureOfVm(vm, picked.product, natures, dupKeys);   // v3.80: 수동 지정을 더한 성격(합계 · 목록 · 점검 카드 같은 판정)
+    if (!fleetVms) noteSame(nat);
     if (!fleetVms && picked.id) fleet.push({ id: picked.id, template: !!vm.template, appliance: nat.appliance });
     if (f.power === 'on' && !on) continue;
     if (f.power === 'off' && on) continue;
@@ -180,7 +184,8 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
     if (src === 'stored' && !uncertain) source.storedSure += 1;   // 반증 3회차: 저장소의 **확실한** 판정(기준점)만 — 불확실한 저장 원문은 '확실하지 않은 판정' 에만 센다(두 번 세지 않게)
     // 미래 시각(엣지 · vCenter 시계가 앞섬)은 나이를 모른다(점검 카드 29회차 규칙 'at <= now' 와 같다 — v3.71 반증 B S6)
     const age = at != null && at <= now ? now - at : null;
-    if (nat.manual === 'appliance') manualCount.appliance += 1; else if (nat.manual === 'general') manualCount.general += 1;
+    // 판정을 **바꾼** 지정만 센다(자동 판정과 같은 지정은 정리 대상 — 수에 넣으면 '제품 정보로 판정 N' 이 줄고 '제품 정보가 있지만 넣음' 이 거짓이 됐다 · 디버깅 1회차)
+    if (nat.manual && !nat.same) manualCount[nat.manual] += 1;
     entries.push({ id, on, template: !!vm.template, appliance, managed, old: age != null && age >= WEEK_MS, ageUnknown: age == null,
       diff: configDiffers(id, configKindOf(vm.guestOS)), alloc: allocOfVm(vm) });
   }

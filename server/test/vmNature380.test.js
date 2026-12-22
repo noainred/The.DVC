@@ -440,12 +440,19 @@ test('F3(5축 M1 · 반증 A3 · C2) 지정 파일을 못 읽음 · 손상 — S
   assert.equal(scopedOsProbe(USERS.fadm, store.get(), { now: NOW }).natureNeverRead, undefined);
   fs.rmSync(FILE, { recursive: true });
   fs.writeFileSync(FILE, '{ 깨짐'); NM._resetNaturesForTest();
+  NM._setNaturesRacyMsForTest(0);   // 막 쓴 파일로 보지 않는다(쓰는 중인 파일은 손상으로 옮기지 않는다 — G2 · ctime 은 utimes 로 되돌릴 수 없다)
   assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, true, '손상 표지');
+  NM._setNaturesRacyMsForTest();
   assert.equal((await send('fadm', 'GET', URL)).body.corrupt, true);
   NM._resetNaturesForTest();   // 재시작 — 원본은 .corrupt.* 로 옮겨져 이제 '없음' 이다
   assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, true, '재시작 뒤에도 보존 파일이 있으면 손상 표지(5축 2회차 N3)');
   assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 5).ok, true);
-  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, undefined, '저장하면 풀린다');
+  // 디버깅 1회차: 손상 위에 저장해도 보존 파일이 남아 있는 동안 표지는 남는다(예전에는 저장이 표지를 지워 앞의 지정이 사라진 사실이 어디에도 남지 않았다) · 지우면 풀린다
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, true, '저장해도 보존 파일이 있으면 남는다');
+  const dir = path.dirname(FILE);
+  for (const n of fs.readdirSync(dir)) if (n.startsWith(`${path.basename(FILE)}.corrupt`)) fs.rmSync(path.join(dir, n), { recursive: true });
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }], { nature: 'general', reason: 'r' }, 'fadm', NOW + 6).ok, true);
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, undefined, '보존 파일을 지우면 풀린다');
 });
 
 test('F4(5축 L2) 응답 캐시 · 배선 — Summary 는 같은 스냅샷에서도 지정 직후 바뀐다 · 점검 카드가 지정 목록을 받는다', async () => {
@@ -478,7 +485,7 @@ test('F6(반증 B2) 화면이 본 VM 과 지금 그 VM id 의 VM 이 다르면 �
   // 그 사이 vc-1:a 가 다른 VM 이 됐다
   store.snapshot = { ...SNAP(), vms: SNAP().vms.map((x) => (x.id === 'vc-1:a' ? { ...x, name: 'NEW-db', instanceUuid: 'uu-brand-new' } : x)) };
   const r = await send('fadm', 'PUT', URL, { nature: 'appliance', reason: 'r', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:a', uuid: 'uu-vc1a', expectRev: null }] });
-  assert.deepEqual([r.status, r.body.code], [409, 'nature-changed']);
+  assert.deepEqual([r.status, r.body.code], [409, 'nature-vm-changed'], 'VM id 재사용은 다른 코드(화면이 서버 사유를 그대로 보인다 — 디버깅 1회차)');
   assert.equal(NM.natureLookup().map.size, 0);
   store.snapshot = SNAP();
 });
@@ -765,4 +772,227 @@ test('G1(디버깅 2026-12-08) 사유 · 제품 이름은 길면 자르지 않�
     assert.deepEqual([v.natureEdge, v.canDesignate], [true, false]);
     assert.equal((await send('fadm', 'GET', `${URL}?edge=1`)).body.central, false);
   } finally { config.agent.centralUrl = prev.centralUrl; config.agent.centralToken = prev.centralToken; }
+});
+
+test('G2(디버깅 1회차) 막 바뀐 파일의 파싱 실패는 손상으로 옮기지 않는다(쓰는 중) — 창이 지나도 깨져 있으면 그때 보존', async () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  const dir = path.dirname(FILE); const base = path.basename(FILE);
+  const sibs = () => fs.readdirSync(dir).filter((n) => n.startsWith(`${base}.corrupt`));
+  for (const n of sibs()) fs.rmSync(path.join(dir, n), { recursive: true });
+  // 제자리에서 반쯤 쓴 글(포탈이 그 사이 읽음)
+  const full = fs.readFileSync(FILE, 'utf8');
+  fs.writeFileSync(FILE, full.slice(0, Math.floor(full.length / 2)));
+  let st = NM.natureState();
+  assert.deepEqual([st.unreadable, st.corrupt, sibs().length, st.map.size], [true, false, 0, 1], '못 읽음(직전 목록 그대로) · 손상 아님 · 원본을 옮기지 않음');
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 1).status, 503, '그동안 쓰기는 거절(반쯤 쓴 파일을 덮지 않는다)');
+  // 다 씀 — 다음 읽기에 정상
+  fs.writeFileSync(FILE, full);
+  st = NM.natureState();
+  assert.deepEqual([st.unreadable, st.corrupt, st.map.size], [false, false, 1]);
+  // 창이 지나도 깨져 있으면 그때 손상으로 보존
+  fs.writeFileSync(FILE, '{ 정말 깨짐');
+  st = NM.natureState();
+  assert.deepEqual([st.unreadable, st.corrupt, sibs().length], [true, false, 0], '아직 창 안 — 옮기지 않는다');
+  NM._setNaturesRacyMsForTest(0);   // 창이 지남
+  try { st = NM.natureState(); } finally { NM._setNaturesRacyMsForTest(); }
+  assert.deepEqual([st.unreadable, st.corrupt, sibs().length], [false, true, 1]);
+  for (const n of sibs()) fs.rmSync(path.join(dir, n), { recursive: true });
+});
+
+// ───────────── 디버깅 반복 1회차(2026-12-23 · '버그 안나올때까지 디버깅') — 서버 쪽 확정 결함 고정 ─────────────
+const { hasVisibleText, hasControlChar } = await import('../src/util/visibleText.js');
+const WEB_VT = await import('../../web/src/visibleText.js');
+const { dayKey } = await import('../src/util/dayKey.js');
+
+test('G1(#13) 보이는 글자 판정 — 서버 · 웹 두 벌이 같은 입력에 같은 답(번들 경계) · 사유 · 제품 이름 400', async () => {
+  const corpus = ['', ' ', '사유', ' a ', 'é', '😀', '-', '\u200b', '\u200b\u200d', '\u0000', 'a\u0000', 'a\tb', '\u0301\u0301', '\u3164', '\u115F\u1160', '\uFFA0', '\u2800', '\u202E', '\u202Ex', '\u00A0\u2003', 'ㄱ', '1', '\uFEFF', null, 5, undefined];
+  for (const v of corpus) {
+    assert.equal(WEB_VT.hasVisibleText(v), hasVisibleText(v), `hasVisibleText ${JSON.stringify(v)}`);
+    assert.equal(WEB_VT.hasControlChar(v), hasControlChar(v), `hasControlChar ${JSON.stringify(v)}`);
+  }
+  assert.deepEqual(['사유', '\u200b\u200d', '\u0301', '\u3164', 'a'].map(hasVisibleText), [true, false, false, false, true]);
+  reset();
+  const put = (body) => send('fadm', 'PUT', URL, { targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:a', expectRev: null }], ...body });
+  for (const reason of ['\u200b\u200d', '\u0301\u0301', '\u3164', '   ']) {
+    const r = await put({ nature: 'appliance', reason });
+    assert.deepEqual([r.status, r.body.field], [400, 'reason'], JSON.stringify(reason));
+  }
+  for (const reason of ['a\u0000b', 'a\tb', '줄\n바꿈']) assert.deepEqual([(await put({ nature: 'appliance', reason })).status], [400], JSON.stringify(reason));
+  assert.deepEqual([(await put({ nature: 'appliance', reason: '보안 장비', product: '\u200b' })).body.field], ['product']);
+  assert.deepEqual([(await put({ nature: 'appliance', reason: '보안 장비', product: 'a\u0007' })).body.field], ['product']);
+  assert.equal(NM.natureLookup().map.size, 0, '하나도 저장하지 않았다');
+  assert.equal((await put({ nature: 'appliance', reason: '보안 장비', product: '' })).status, 200, '빈 제품 이름은 된다');
+});
+
+test('G3(#2 · #14 · #15) 감사 날짜는 포탈의 하루 기준(KST) · 대상 이름은 지금 인벤토리 이름(지정 때 이름이 다르면 덧붙인다) · 다시 확인이 이름을 새로 적는다', async () => {
+  reset();
+  // UTC 로는 전날인 시각(KST 00~09시) — 예전에는 UTC 날짜가 적혔다
+  const at = Date.UTC(2026, 11, 20, 16, 30);   // KST 2026-12-21 01:30
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', vmId: 'vc-1:a', vmName: 'old-name', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'kim', at).ok, true);
+  assert.equal(NM.natureLookup().map.get(KEY_A).vmName, 'old-name');
+  const before = listAudit({ limit: 500 }).items.filter((a) => a.action === 'os.nature').length;
+  const r = await send('fadm', 'POST', `${URL}/review`, { targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }] });
+  assert.equal(r.status, 200);
+  const lines = listAudit({ limit: 500 }).items.filter((a) => a.action === 'os.nature');
+  assert.equal(lines.length, before + 1);
+  const ln = lines.find((a) => /다시 확인함/.test(a.detail));
+  assert.equal(dayKey(at), '2026-12-21');
+  assert.match(ln.detail, /지정 2026-12-21/, 'KST 날짜');
+  assert.equal(ln.target, 'vc-1/sec-proxy-01', '지금 인벤토리 이름');
+  assert.match(ln.detail, /지정 때 이름 old-name/);
+  assert.equal(NM.natureLookup().map.get(KEY_A).vmName, 'sec-proxy-01', '다시 확인이 지금 이름을 적는다');
+  // 되돌리기(지운 뒤 항목 없음) — 지정 때 이름이 아니라 지금 이름이 대상
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', vmId: 'vc-1:b', vmName: 'b-old', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'kim', at).ok, true);
+  const rv = await send('fadm', 'PUT', URL, { nature: 'auto', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:b', expectRev: revOf(natureKey('vc-1', 'uu-vc1b')) }] });
+  assert.equal(rv.status, 200);
+  const del = listAudit({ limit: 500 }).items.filter((a) => a.action === 'os.nature' && /지움/.test(a.detail) && /지정 때 이름 b-old/.test(a.detail));
+  assert.equal(del.length, 1);
+  assert.equal(del[0].target, 'vc-1/sec-proxy-02', '되돌리기도 지금 이름');
+});
+
+test('G4(#16) 판 전제는 판으로 받을 수 있는 값만 — 0 · 소수 · 2^52 이상은 400(거짓 충돌 409 가 아니다)', async () => {
+  reset();
+  for (const expectRev of [0, 1.5, 2 ** 52, -1, '5']) {
+    const r = await send('fadm', 'PUT', URL, { nature: 'appliance', reason: 'r', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:a', expectRev }] });
+    assert.equal(r.status, 400, JSON.stringify(expectRev));
+  }
+});
+
+test('G5(#19) 손으로 적은 큰 판에 한 번 쓴 뒤 파일을 바로잡으면 재시작 없이 다시 쓸 수 있다', () => {
+  reset();
+  const big = 2 ** 52 - 2;   // 한 번 쓰면 2^52 - 1(마지막 판) — 그다음 판은 상한
+  fs.writeFileSync(FILE, JSON.stringify({ lastRev: big, items: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'appliance', reason: 'r', by: 'x', at: NOW - DAY, rev: big }] }));
+  NM._resetNaturesForTest();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true, '판 상한 아래 — 한 번은 된다');
+  // 관리자가 파일을 바로잡음(판을 작게)
+  const fixed = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+  fixed.lastRev = NOW - DAY; for (const it of fixed.items) it.rev = NOW - DAY;
+  fs.writeFileSync(FILE, JSON.stringify(fixed));
+  NM._setNaturesRacyMsForTest(0);
+  try {
+    NM.natureState();
+    const r = NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1c', expectRev: null }], { nature: 'general', reason: 'r' }, 'fadm', NOW + 1);
+    assert.deepEqual([r.ok, r.code], [true, undefined], '예전에는 재시작 전까지 nature-rev-exhausted');
+  } finally { NM._setNaturesRacyMsForTest(); }
+});
+
+test('G6(#10) 범위 계정 — 범위 밖 항목 문제의 수는 싣지 않고 \'다른 범위\' 표지만 · 저장 거절 사유도 수 없이', async () => {
+  reset();
+  fs.writeFileSync(FILE, JSON.stringify({ items: [
+    { vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'appliance', reason: 'r', by: 'x', at: NOW - DAY },
+    { vcenterId: 'vc-2', uuid: 'uu-vc2e', nature: 'bogus', reason: 'r', by: 'x', at: NOW - DAY },   // 읽을 수 없는 항목(범위 밖 vc-2)
+    { vcenterId: 'vc-2', uuid: 'uu-vc2f', nature: 'general', reason: 'r', by: 'x', at: NOW - DAY },
+    { vcenterId: 'vc-2', uuid: 'uu-vc2f', nature: 'general', reason: 'r2', by: 'x', at: NOW - DAY },   // 같은 열쇠 두 번(범위 밖)
+  ] }));
+  NM._resetNaturesForTest();
+  const full = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+  assert.deepEqual([full.natureDropped, full.natureIssueElsewhere], [2, undefined], '전체 범위 — 수 그대로');
+  const sc = (await send('sadm', 'GET', '/api/summary/os-actual')).body;
+  assert.deepEqual([sc.natureDropped, sc.natureIssueElsewhere], [undefined, true], '범위 계정 — 범위 밖 수는 싣지 않는다');
+  const av = (await send('sadm', 'GET', '/api/tools/guest-os/actual-vms')).body;
+  assert.deepEqual([av.natureDropped, av.natureIssueElsewhere], [undefined, true]);
+  const list = (await send('sadm', 'GET', URL)).body;
+  assert.deepEqual([list.dropped, list.issueElsewhere], [undefined, true]);
+  const w = await send('sadm', 'PUT', URL, { nature: 'appliance', reason: 'r', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:b', expectRev: null }] });
+  assert.equal(w.status, 409);
+  assert.doesNotMatch(w.body.reason, /\d+건/, '범위 밖 수를 말하지 않는다');
+  assert.match(w.body.reason, /전체 범위 관리자/);
+  assert.match((await send('fadm', 'PUT', URL, { nature: 'appliance', reason: 'r', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:b', expectRev: null }] })).body.reason, /2건/, '전체 범위 — 수 그대로');
+});
+
+test('G7(#17) 법인 엣지 — 남은 지정 파일은 판정에 쓰지 않고 수만 알린다', async () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }, { vcenterId: 'vc-1', uuid: 'uu-vc1c', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  const central = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+  assert.equal(central.support.manual.appliance, 1, '중앙 — 판정을 바꾼 지정 1(c 는 제품 정보로 이미 어플라이언스)');
+  const prev = { ...config.agent };
+  config.agent.centralUrl = 'https://central.example'; config.agent.centralToken = 't';
+  try {
+    store.snapshot = SNAP();
+    const st = NM.natureState();
+    assert.deepEqual([st.map.size, st.edgeIgnored], [0, 2]);
+    const s = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+    assert.deepEqual([s.support.manual, s.natureEdgeIgnored, s.support.appliance], [{ appliance: 0, general: 0 }, 2, central.support.appliance - 1]);
+    const av = (await send('fadm', 'GET', '/api/tools/guest-os/actual-vms')).body;
+    assert.deepEqual([av.natureEdge, av.natureEdgeIgnored, av.items.filter((r) => r.manual).length], [true, 2, 0]);
+  } finally { config.agent.centralUrl = prev.centralUrl; config.agent.centralToken = prev.centralToken; store.snapshot = SNAP(); }
+});
+
+test('G8(#20 · #24) 손상 보존 파일이 심볼릭 링크여도 표지 · 보존 파일이 있는 동안 표지(정상 읽기 · 저장 뒤에도)', async () => {
+  reset();
+  const dir = path.dirname(FILE); const base = path.basename(FILE);
+  for (const n of fs.readdirSync(dir)) if (n.startsWith(`${base}.corrupt`)) fs.rmSync(path.join(dir, n), { recursive: true });
+  const target = path.join(dir, 'kept-elsewhere.json'); fs.writeFileSync(target, '{ 깨짐');
+  const link = path.join(dir, `${base}.corrupt.${NOW}`); fs.symlinkSync(target, link);
+  try {
+    let st = NM.natureState();
+    assert.deepEqual([st.corrupt, st.corruptFile?.name], [true, `${base}.corrupt.${NOW}`], '링크도 보존 파일이다');
+    NM._setNaturesRacyMsForTest(0);   // 저장 직후 다시 읽지 않는 경로(막 바뀐 파일 창 없음) — 저장 자체가 표지를 지우지 않는지
+    try {
+      assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+      st = NM.natureState();
+      assert.equal(st.corrupt, true, '저장해도 보존 파일이 있으면 남는다');
+    } finally { NM._setNaturesRacyMsForTest(); }
+    const dirOnly = path.join(dir, `${base}.corrupt.${NOW + 1}`); fs.mkdirSync(dirOnly);
+    fs.rmSync(link);
+    NM._resetNaturesForTest(); st = NM.natureState();
+    assert.equal(st.corrupt, false, '폴더는 보존 파일이 아니다 · 링크를 지우면 풀린다');
+    fs.rmSync(dirOnly, { recursive: true });
+  } finally { try { fs.rmSync(link); } catch { /* */ } fs.rmSync(target, { force: true }); }
+  // 감시기 계약 — 저장(commit) 직후(다시 읽기 전)에도 보존 파일이 있으면 표지(응답 캐시 열쇠 natureGenKey 는 다시 읽지 않고 이 값을 본다)
+  const { makeWatchedJsonFile } = await import('../src/util/watchedJsonFile.js');
+  const f2 = path.join(dir, 'wjf-g8.json'); const sib = `${f2}.corrupt.${NOW}`; fs.writeFileSync(sib, '{ 깨짐');
+  try {
+    const w = makeWatchedJsonFile(() => f2, { parse: JSON.parse, normalize: (v) => v, tag: 'g8', corruptSibling: true });
+    w.load(); assert.equal(w.corrupt(), true, '없음 + 보존 파일');
+    w.commit('{}', {}); assert.equal(w.corrupt(), true, '저장 직후에도');
+    fs.rmSync(sib); w.commit('{"a":1}', { a: 1 }); assert.equal(w.corrupt(), false, '보존 파일을 지우면 저장이 푼다');
+  } finally { fs.rmSync(sib, { force: true }); fs.rmSync(f2, { force: true }); }
+});
+
+test('G9(#25) 주 버전은 종류의 판 단위로 — Windows 10 · 11 기능 업데이트는 같은 판 · 서버 판 이름 전체 · 옛 윈도 판 이름 전체', () => {
+  const cases = [
+    ['windows-10|21H2|Pro', 'windows-10|22H2|Pro', false], ['windows-11|22H2|', 'windows-11|23H2|', false],
+    ['windows-10|21H2|', 'windows-10|LTSC 2021|', true], ['windows-10|LTSC 2019|', 'windows-10|LTSC 2021|', true], ['windows-10|21H2|', 'windows-11|23H2|', true],
+    ['windows-server|2012|', 'windows-server|2012 R2|', true], ['windows-server|SAC 1909|', 'windows-server|SAC 2004|', true], ['windows-server|2019|Std', 'windows-server|2019|DC', false],
+    ['windows-legacy|8|', 'windows-legacy|8.1|', true], ['rocky|9.3|', 'rocky|9.4|', false], ['rocky|8.9|', 'rocky|9.4|', true], ['sles|15 SP4|', 'sles|15 SP5|', false],
+    ['?Foo|3.1|', '?Foo|4.0|', true], ['windows-10||', 'windows-10|22H2|', false],
+  ];
+  for (const [a, b, want] of cases) assert.equal(majorChanged(a, b), want, `${a} → ${b}`);
+});
+
+test('G10(#29) Summary · 점검 카드의 수동 지정 수는 판정을 바꾼 지정만(자동 판정과 같은 지정은 정리 대상 — 수에 넣지 않는다)', () => {
+  reset();
+  // c 는 제품 정보로 이미 어플라이언스 — 어플라이언스 지정은 판정을 바꾸지 않는다 · a 는 바꾼다 · b(제품 정보 없음)를 일반 VM 으로 — 바꾸지 않는다
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }, { vcenterId: 'vc-1', uuid: 'uu-vc1c', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'general', reason: 'r' }, 'fadm', NOW + 1).ok, true);
+  const natures = NM.natureLookup().map;
+  const snap = SNAP();
+  const vcs = snap.vcenters.filter((v) => v.id !== 'vc-3'); const vms = snap.vms.filter((v) => v.vcenterId !== 'vc-3');
+  const sum = buildOsActual(vms, vcs, { now: NOW, natures });
+  const probe = buildOsProbe(vms, vcs, [], { now: NOW, natures });
+  assert.deepEqual(sum.support.manual, { appliance: 1, general: 0 });
+  assert.deepEqual(probe.natureManual, { appliance: 1, general: 0 });
+  assert.equal(sum.support.appliance - sum.support.manual.appliance, 1, '제품 정보로 판정 1(c) — 예전에는 0 으로 보였다');
+});
+
+test('G11(#1 · #26) Summary \'다시 확인\' 수 = 지정 목록의 \'다시 확인 · 기한 넘음\' 수(정리 대상은 빼고 — 같은 판정 naturePresenceOf)', async () => {
+  reset();
+  const old = NOW - 400 * DAY;
+  fs.writeFileSync(FILE, JSON.stringify({ items: [
+    { vcenterId: 'vc-1', uuid: 'uu-vc1a', vmId: 'vc-1:a', nature: 'appliance', reason: 'r', by: 'x', at: old },      // 판정을 바꿈 · 기한 넘음 → 다시 확인
+    { vcenterId: 'vc-1', uuid: 'uu-vc1c', vmId: 'vc-1:c', nature: 'appliance', reason: 'r', by: 'x', at: old },      // 제품 정보로 이미 어플라이언스 → 정리 대상(자동 판정과 같음)
+    { vcenterId: 'vc-1', uuid: 'uu-vc1b', vmId: 'vc-1:b', nature: 'general', reason: 'r', by: 'x', at: old },        // 원래 일반 VM → 정리 대상
+    { vcenterId: 'vc-2', uuid: 'uu-vc2f', vmId: 'vc-2:f', nature: 'appliance', reason: 'r', by: 'x', at: NOW - DAY }, // 기한 안 → 정상
+  ] }));
+  NM._resetNaturesForTest();
+  const s = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+  const list = (await send('fadm', 'GET', URL)).body;
+  const reviewOld = list.rows.filter((r) => r.state === 'review' && r.why.includes('old')).length;
+  assert.deepEqual(list.rows.map((r) => [r.vmName, r.state]).sort(), [['rocky-01', 'ok'], ['sec-proxy-01', 'review'], ['sec-proxy-02', 'cleanup'], ['web-ubuntu-031', 'cleanup']]);
+  assert.deepEqual([s.natureReview.total, s.natureReview.old, reviewOld], [4, 1, 1], 'Summary 다시 확인 = 목록 다시 확인 · 기한 넘음(예전에는 3)');
+  // 같은 셈 — 범위 계정
+  const ss = (await send('sadm', 'GET', '/api/summary/os-actual')).body;
+  assert.deepEqual([ss.natureReview.total, ss.natureReview.old], [3, 1]);
 });

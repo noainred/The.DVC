@@ -59,9 +59,10 @@ export function makeJsonFileReader(fileOf, { parse = parseJsonObject, preserve =
   const head = () => `[${tag || 'jsonFileLoad'}] ${path.basename(String(fileOf() || ''))}`;
   return {
     /** @returns 위 readJsonFile 결과 + read-error 이면 `deferred`(간격 안 — 디스크를 보지 않았다) · `retryAt` */
-    read() {
+    read(opts) {
       if (lastError && inRetryWindow(_now(), retryAt, retryMs)) return { kind: 'read-error', error: lastError, deferred: true, retryAt };
-      const r = readJsonFile(fileOf(), { parse, preserve });
+      // opts.preserve — 이번 한 번만 손상 보존을 끈다(막 바뀐 파일 — 쓰는 중일 수 있다 · watchedJsonFile). 넘기지 않으면 만들 때 값
+      const r = readJsonFile(fileOf(), { parse, preserve: opts && typeof opts.preserve === 'boolean' ? opts.preserve : preserve });
       if (r.kind === 'read-error') {
         if (!lastError) console.warn(`${head()} 읽기 오류(${codeOf(r.error)}) — 손상이 아니라 원본은 그대로 둡니다 · 그동안 저장은 거절하고 ${Math.round(retryMs / 1000)}초마다 다시 읽습니다`);
         lastError = r.error; retryAt = _now() + retryMs;

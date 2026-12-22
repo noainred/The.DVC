@@ -17,6 +17,8 @@ import { config } from '../config.js';
 import { makeWatchedJsonFile } from '../util/watchedJsonFile.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { MANUAL_NATURES, natureKey, natureRevOf, natureRevNum, NATURE_REV_MAX } from './vmNature.js';
+import { hasVisibleText, hasControlChar } from '../util/visibleText.js';
+import { osOnEdge } from './osRecorder.js';   // 법인 엣지 판정 한 벌(지정은 중앙에서만 — 엣지의 지정 파일은 판정에 쓰지 않는다)
 
 export const NATURE_FILE_NAME = 'vm-nature-manual.json';
 const FILE = () => path.join(config.configDir, NATURE_FILE_NAME);
@@ -76,22 +78,30 @@ function normNatureDetail(raw) {
 // _dropped — 읽을 수 없는 항목(모양 · 시각 상한 밖) · 같은 열쇠 두 번째 항목 수. 상한 넘침과 같이 그동안 쓰기를 거절한다 — 저장하면 그 항목이 파일에서 지워진다
 //   (반증 E 4회차 S-4: 손으로 적은 항목이 경고 없이 빠지고 다음 아무 쓰기에서 소실됐다)
 // _altered — 읽기는 했지만 값을 버리거나 자른 항목 수(쓰기는 막지 않는다 — 다음 저장 때 파일도 그렇게 바뀌므로 알린다 · 반증 E 5회차 T-1)
-let _overLimit = 0; let _dropped = 0; let _altered = 0; let _fileLastRev = 0; let _lastWarnKey = '0|0|0';
+// _issues — 문제 항목마다 { kind:'dropped'|'over'|'altered', vc } (vc 는 그 항목의 vCenter id — 읽을 수 없는 항목은 모를 수 있어 null).
+//   범위 계정에는 범위 안 수만 싣고, 범위 밖 · 귀속 모름의 **저장을 막는** 문제는 '다른 범위' 표지로만(디버깅 1회차: 범위 밖 항목의 수 · '파일을 고치세요' 가 범위 관리자에게 나갔다)
+let _overLimit = 0; let _dropped = 0; let _altered = 0; let _fileLastRev = 0; let _lastWarnKey = '0|0|0'; let _issues = [];
+const vcOfRaw = (raw) => (isObj(raw) && typeof raw.vcenterId === 'string' && raw.vcenterId.trim() ? raw.vcenterId.trim() : null);
 function normalizeList(v) {
-  _overLimit = 0; _dropped = 0; _altered = 0;
+  _overLimit = 0; _dropped = 0; _altered = 0; _issues = [];
   _fileLastRev = (v && natureRevNum(v.lastRev)) || 0;
   if (!v) { _lastWarnKey = '0|0|0'; return []; }   // 없음 · 손상 — 같은 문제로 돌아오면 다시 알린다(반증 E 7회차 V-1)
   const seen = new Set(); const out = []; const where = [];   // where — 문제 항목의 자리(수가 같아도 다른 항목이면 다시 알린다)
+  let maxRev = _fileLastRev;
   for (let i = 0; i < v.items.length; i += 1) {
     const raw = v.items[i];
     const d = normNatureDetail(raw); const e = d.entry;
-    if (!e) { _dropped += 1; if (where.length < 50) where.push(`d${i}`); continue; }
-    const k = natureKey(e.vcenterId, e.uuid); if (seen.has(k)) { _dropped += 1; if (where.length < 50) where.push(`d${i}`); continue; }
+    if (!e) { _dropped += 1; _issues.push({ kind: 'dropped', vc: vcOfRaw(raw) }); if (where.length < 50) where.push(`d${i}`); continue; }
+    const k = natureKey(e.vcenterId, e.uuid); if (seen.has(k)) { _dropped += 1; _issues.push({ kind: 'dropped', vc: e.vcenterId }); if (where.length < 50) where.push(`d${i}`); continue; }
     seen.add(k);
-    if (out.length >= NATURE_MAX) { _overLimit += 1; continue; }
-    if (d.altered) { _altered += 1; if (where.length < 50) where.push(`a${i}`); }
+    if (out.length >= NATURE_MAX) { _overLimit += 1; _issues.push({ kind: 'over', vc: e.vcenterId }); continue; }
+    if (d.altered) { _altered += 1; _issues.push({ kind: 'altered', vc: e.vcenterId }); if (where.length < 50) where.push(`a${i}`); }
+    const r = natureRevOf(e); if (r != null && r > maxRev) maxRev = r;
     out.push(e);
   }
+  // 이 프로세스가 낸 마지막 판을 지금 파일에 맞춘다 — 손으로 적은 큰 판에 한 번 쓴 뒤 파일을 바로잡아도 재시작 전까지 모든 쓰기가 '판 상한' 으로 막혔다(디버깅 1회차).
+  //   내리기만 한다(같은 밀리초 두 번 · 시계 되감기 보호는 그대로 — 새 판은 늘 지금 · 파일의 판 · 대상 판보다 크다). 우리가 쓴 뒤 다시 읽으면 같은 값이다
+  if (_lastIssued > maxRev) _lastIssued = maxRev;
   // 경고는 상태가 바뀔 때만(반증 E 6회차 U-2: 같은 파일을 30초 재확인마다 다시 읽어 같은 줄을 계속 찍었다)
   const warnKey = `${_overLimit}|${_dropped}|${_altered}${where.length ? `|${where.join(',')}` : ''}`;
   if (warnKey === _lastWarnKey) return out;
@@ -106,7 +116,8 @@ const _file = makeWatchedJsonFile(FILE, {
   parse: (t) => { const p = JSON.parse(t); if (!isObj(p) || !Array.isArray(p.items)) throw new Error('items 배열이 아닙니다'); return p; },
   normalize: normalizeList,
   tag: 'vm-nature',
-  corruptSibling: true,   // 파일이 없으면 옆의 보존 파일로 손상 표지 · 이름 · 시각(재시작 뒤에도 · 지우면 풀림 — 반증 E 2회차 N2 · 3회차 R-3)
+  corruptSibling: true,   // 보존 파일이 남아 있는 동안 손상 표지 · 이름 · 시각(재시작 · 저장 뒤에도 · 지우면 풀림 — 반증 E 2회차 N2 · 3회차 R-3 · 디버깅 1회차)
+  racyParse: true,        // 막 바뀐 파일의 파싱 실패는 손상으로 옮기지 않고 창이 지난 뒤 다시 본다(제자리에서 쓰는 중 — 디버깅 1회차)
 });
 
 /** 세대 — 응답 캐시 열쇠(genKey)에 넣는다(저장 즉시 반영 · 파일이 밖에서 바뀐 것도 따라간다 — util/watchedJsonFile.js). */
@@ -132,21 +143,43 @@ export function natureState() {
     _map = new Map(r.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
     _mapGen = r.gen; _mapUnreadable = r.unreadable;
   }
-  // 아래 값은 모두 방금 본(또는 그대로인) 같은 읽기의 상태다 — 이 함수 안에서는 다시 읽지 않는다
-  return { map: _map, gen: _mapGen, unreadable: _mapUnreadable, neverRead: _mapUnreadable && !_file.everRead(), corrupt: _file.corrupt(), corruptFile: _file.corruptFile(), overLimit: _overLimit, dropped: _dropped, altered: _altered };
+  // 아래 값은 모두 방금 본(또는 그대로인) 같은 읽기의 상태다 — 이 함수 안에서는 다시 읽지 않는다.
+  //   법인 엣지: 지정은 중앙에서만 받으므로(설계 §6) 엣지에 남은 지정 파일은 판정에 쓰지 않고 수만 알린다(디버깅 1회차: 엣지가 로컬 파일을 그대로 적용하면서 배너는 '반영되지 않음' 이라고 말했다)
+  const edge = osOnEdge();
+  return { map: edge ? EMPTY_MAP : _map, gen: _mapGen, unreadable: _mapUnreadable, neverRead: _mapUnreadable && !_file.everRead(), corrupt: _file.corrupt(), corruptFile: _file.corruptFile(),
+    overLimit: _overLimit, dropped: _dropped, altered: _altered, issues: _issues, edgeIgnored: edge ? _map.size : 0 };
 }
+const EMPTY_MAP = Object.freeze(new Map());
 /**
  * 응답 표지 한 벌(Summary · VM 목록 · 점검 카드 — 라우트마다 복제하지 않는다). natureState 의 같은 읽기에서 만든다.
  *   기동 뒤 한 번도 못 읽음(natureNeverRead)이면 부르는 쪽이 지정 수를 싣지 않는다(모른다 — 0 이 아니다).
  */
-export function natureFlagsOf(st) {
+export function natureFlagsOf(st, allowed = null) {
+  const c = issueCountsOf(st, allowed);
   return {
     ...(st.unreadable ? { natureUnreadable: true, ...(st.neverRead ? { natureNeverRead: true } : {}) } : {}),
     ...(st.corrupt ? { natureCorrupt: true, ...(st.corruptFile ? { natureCorruptFile: st.corruptFile } : {}) } : {}),
-    ...(st.overLimit ? { natureOverLimit: st.overLimit } : {}),
-    ...(st.dropped ? { natureDropped: st.dropped } : {}),
-    ...(st.altered ? { natureAltered: st.altered } : {}),
+    ...(c.over ? { natureOverLimit: c.over } : {}),
+    ...(c.dropped ? { natureDropped: c.dropped } : {}),
+    ...(c.altered ? { natureAltered: c.altered } : {}),
+    ...(c.elsewhere ? { natureIssueElsewhere: true } : {}),
+    ...(st.edgeIgnored ? { natureEdgeIgnored: st.edgeIgnored } : {}),
   };
+}
+/**
+ * 항목 문제 수 — 범위 계정(allowed: Set)에는 범위 안 항목만 센다. 저장을 막는 문제(읽을 수 없음 · 겹침 · 상한 넘침)가 범위 밖 · 귀속 모름에 있으면 elsewhere
+ *   (그 계정은 고칠 수 없지만 저장이 막혀 있다 — 이유는 알려야 한다). 바꿔 읽은 항목(altered)은 저장을 막지 않으므로 범위 밖은 말하지 않는다.
+ */
+export function issueCountsOf(st, allowed = null) {
+  const list = Array.isArray(st?.issues) ? st.issues : [];
+  if (!allowed) return { over: st?.overLimit || 0, dropped: st?.dropped || 0, altered: st?.altered || 0, elsewhere: false };
+  const out = { over: 0, dropped: 0, altered: 0, elsewhere: false };
+  for (const it of list) {
+    const inside = it.vc != null && allowed.has(it.vc);
+    if (inside) out[it.kind] += 1;
+    else if (it.kind !== 'altered') out.elsewhere = true;
+  }
+  return out;
 }
 /** 판정용 Map 만(미리 보기 · 대상 해석) — natureState 와 같은 읽기. */
 export function natureLookup() { const st = natureState(); return { map: st.map, gen: st.gen, unreadable: st.unreadable }; }
@@ -155,7 +188,8 @@ const UNREADABLE = Object.freeze({ ok: false, status: 503, code: 'natureUnreadab
 const OVER_LIMIT = () => ({ ok: false, status: 409, code: 'nature-over-limit', reason: `지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있어 저장하지 않습니다(넘친 ${_overLimit}건이 지워지지 않게) — 파일을 줄인 뒤 다시 시도하세요.` });
 const DROPPED = () => ({ ok: false, status: 409, code: 'nature-dropped-items', reason: `지정 파일에 읽을 수 없거나 같은 VM 을 두 번 적은 항목 ${_dropped}건이 있어 저장하지 않습니다(저장하면 그 항목이 지워지므로) — 파일을 고치세요.` });
 const CHANGED = (n) => ({ ok: false, status: 409, code: 'nature-changed', reason: `그 사이 다른 사람이 ${n}대의 지정을 바꿨습니다 — 목록을 다시 받은 뒤 다시 시도하세요.` });
-const isRevLike = (v) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
+// 판으로 받을 수 있는 값만(vmNature.natureRevNum — 0 · 소수 · 2^52 이상은 어떤 판과도 맞을 수 없어 '그 사이 다른 사람이 바꿨습니다' 라는 거짓 충돌로 답했다 · 디버깅 1회차)
+const isRevLike = (v) => v === null || natureRevNum(v) != null;
 /**
  * 이 쓰기의 판(시각이 아니다 — 지정 시각은 늘 지금). 판이 겹치면 옛 화면의 판 전제가 새 지정을 통과한다(같은 밀리초에 지우고 다시 지정 — ABA) — 그래서
  *   ① 이 프로세스가 마지막으로 낸 판보다 크게(같은 밀리초 두 번 · 벽시계가 뒤로 감) ② 파일의 lastRev 보다 크게(재시작 뒤 — 반증 E B4)
@@ -180,7 +214,7 @@ export function natureTargetsIssue(targets) {
   const seen = new Set();
   for (const t of targets) {
     if (!isObj(t) || typeof t.vcenterId !== 'string' || !t.vcenterId || typeof t.uuid !== 'string' || !UUID_RE.test(t.uuid) || t.uuid.startsWith('vm:')) return 'VM 을 알 수 없습니다.';
-    if (!isRevLike(t.expectRev)) return '‘expectRev’ 는 수 또는 null 이어야 합니다.';
+    if (!isRevLike(t.expectRev)) return '‘expectRev’ 는 화면이 본 판(양의 정수) 또는 null 이어야 합니다.';
     const k = natureKey(t.vcenterId, t.uuid); if (seen.has(k)) return '같은 VM 이 두 번 들어 있습니다.';
     seen.add(k);
   }
@@ -208,8 +242,12 @@ export function setNatures(targets, what, user, now = Date.now()) {
   // 길이를 넘으면 자르지 않고 거절한다(디버깅 2026-12-08: API 로 250자를 보내면 200 으로 받고 200자로 잘라 저장 · 감사 기록에도 잘린 사유가 남았다 — 화면은 입력 칸 상한이 있다)
   if (nature !== 'auto' && typeof what?.reason === 'string' && what.reason.trim().length > NATURE_REASON_MAX) return { ok: false, status: 400, reason: `사유는 ${NATURE_REASON_MAX}자까지입니다.`, field: 'reason' };
   if (nature === 'appliance' && typeof what?.product === 'string' && what.product.trim().length > NATURE_PRODUCT_MAX) return { ok: false, status: 400, reason: `제품 이름은 ${NATURE_PRODUCT_MAX}자까지입니다.`, field: 'product' };
+  // 보이는 글자가 있어야 사유다 · 줄바꿈 · 제어 문자는 받지 않는다(감사 한 줄 · CSV 한 칸 — 디버깅 1회차: 0폭 문자 · NUL · 결합 문자만으로 된 사유가 200 으로 저장돼 빈칸으로 보였다)
+  if (nature !== 'auto' && hasControlChar(what?.reason)) return { ok: false, status: 400, reason: '사유에 줄바꿈 · 제어 문자를 넣을 수 없습니다.', field: 'reason' };
+  if (nature === 'appliance' && hasControlChar(what?.product)) return { ok: false, status: 400, reason: '제품 이름에 줄바꿈 · 제어 문자를 넣을 수 없습니다.', field: 'product' };
+  if (nature === 'appliance' && typeof what?.product === 'string' && what.product.trim() && !hasVisibleText(what.product)) return { ok: false, status: 400, reason: '제품 이름에 보이는 글자가 없습니다 — 비우거나 이름을 적어 주세요.', field: 'product' };
   const reason = txt(what?.reason, NATURE_REASON_MAX);
-  if (nature !== 'auto' && !reason) return { ok: false, status: 400, reason: '지정 사유를 적어 주세요(감사 기록에 남습니다).', field: 'reason' };
+  if (nature !== 'auto' && !hasVisibleText(reason)) return { ok: false, status: 400, reason: '지정 사유를 적어 주세요(감사 기록에 남습니다).', field: 'reason' };
   const cur = _file.load();
   if (cur.unreadable) return UNREADABLE;
   if (_overLimit) return OVER_LIMIT();
@@ -266,7 +304,8 @@ export function reviewNatures(targets, user, now = Date.now()) {
     const before = byKey.get(key);
     // 확인 시각 = 지금 — 벽시계가 지정 시각보다 뒤면 지정 시각(확인이 지정보다 앞설 수 없다 · normNature 가 버린다).
     //   지정과 같은 정규화를 거친다(반증 E 6회차 U-1: 확인자 이름을 자르지 않고 써서 다음 읽기에 '고쳐 읽음' 거짓 표지가 났다)
-    const after = normNature({ ...before, rev, reviewedAt: Math.max(Math.trunc(now), Number(before.at) || 0), reviewedBy: user || null });
+    // VM id · 이름은 지금 인벤토리 값으로(라우트가 대상에 싣는다) — 다시 확인 뒤에도 지정 때 이름이 남아 감사 · 목록이 두 이름으로 갈렸다(디버깅 1회차)
+    const after = normNature({ ...before, ...(t.vmId ? { vmId: t.vmId } : {}), ...(t.vmName ? { vmName: t.vmName } : {}), rev, reviewedAt: Math.max(Math.trunc(now), Number(before.at) || 0), reviewedBy: user || null });
     if (!after) return { ok: false, status: 400, reason: 'VM 을 알 수 없습니다.' };
     byKey.set(key, after); changed.push({ key, before, after, target: t });
   }

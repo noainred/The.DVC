@@ -76,6 +76,7 @@ export function natureReviewLine(d) {
   const total = numOrNull(r?.total); const old = numOrNull(r?.old);
   if (!(total > 0)) return '';
   // 기한은 마지막 판(지정 또는 '다시 확인함') 기준이다(서버 natureRevOf) — '지정한 지' 로만 말하지 않는다
+  //   old 는 서버가 지정 목록과 같은 판정으로 센 '다시 확인 · 기한 넘음' 수다(정리 대상을 뺀다 — 디버깅 1회차 · natureView.naturePresenceOf). 글은 시안 그대로
   return `수동 지정 ${n(total)}건${old > 0 ? ` · 다시 확인 ${n(old)}건(지정하거나 확인한 지 ${reviewAfterText(numOrNull(r?.afterDays))} 넘음)` : ''}`;
 }
 /**

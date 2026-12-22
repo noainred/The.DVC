@@ -130,7 +130,8 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     expect(T.natureWhyText({ why: ['old', 'dupKey'], present: null, at: 1 }, 365)).toEqual(['지정한 지 1년이 넘음', '같은 vCenter 에 고유 ID 가 겹친 VM 이 있어 이 지정을 판정에 쓰지 않음']);
     expect(T.natureWhyText(rows[1])).toEqual(['VM 이 인벤토리에 없음 — 마지막으로 본 날 2026-10-30']);
     expect(T.natureWhyText(rows[2])).toEqual(['vCenter 를 다 읽지 못해 VM 이 있는지 모름', 'OS 저장소를 읽지 못해 지정 뒤 OS 가 바뀌었는지 확인하지 못함']);
-    expect(T.natureKpis(rows)).toEqual({ appliance: 2, general: 1, review: 1, osChanged: 1, old: 1, cleanup: 1, sameAsAuto: 0, missing: 1 });
+    // 디버깅 1회차: 지정한 성격 두 칸은 판정을 바꾼 지정만(자동 판정이 있고 다름) — VM 이 없는 줄(auto 없음)은 세지 않는다
+    expect(T.natureKpis(rows)).toEqual({ appliance: rows.filter((r) => r.auto && r.auto !== r.nature && r.nature === 'appliance').length, general: rows.filter((r) => r.auto && r.auto !== r.nature && r.nature === 'general').length, review: 1, osChanged: 1, old: 1, cleanup: 1, sameAsAuto: 0, missing: 1 });
     const csv = T.natureCsv(rows);
     expect(csv.startsWith('﻿vm,vcenter,uuid,')).toBe(true);
     expect(csv).toMatch(/\r\n'=cmd\|x,vc-1,u1,/);
@@ -148,7 +149,9 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     expect(T.natureCorruptText({ corrupt: true, corruptFile: { name: 'x.corrupt.1', at } })).toMatch(/\(x\.corrupt\.1 · 2026-12-05\)/);
     expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/\(vm-nature-manual\.json\.corrupt\.\*\)/);
     expect(T.natureCorruptText({ natureCorrupt: true, natureCorruptFile: { name: 'x.corrupt.7', at: null } })).toMatch(/보존된 파일\(x\.corrupt\.7\)이/, '보존 때 시계가 틀림 — 날짜 없이 이름만(반증 E 6회차 U-3)');
-    expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/지우거나 새로 저장하면 이 알림이 사라집니다/);
+    // 디버깅 1회차: 보존 파일이 남아 있는 동안 표지가 켜져 있다 — 새로 저장해도 풀리지 않으므로 그렇게 말하지 않는다
+    expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/보존 파일을 확인한 뒤 지우면 이 알림이 사라집니다\.$/);
+    expect(T.natureCorruptText({ natureCorrupt: true })).not.toMatch(/새로 저장하면|지정 목록은 비어 있습니다/);
     // 항목 문제(상한 넘침 · 읽을 수 없거나 겹친 항목) — 네 화면 한 벌(반증 E 4회차 S-4 · S-5)
     expect(T.natureFileIssueText({ natureOverLimit: 2, natureDropped: 1 })).toEqual([
       'VM 성격 지정 파일에 상한보다 많은 지정이 있어 앞의 것만 판정에 쓰고 저장을 막았습니다(넘친 2건이 지워지지 않게) — 파일을 줄이세요.',

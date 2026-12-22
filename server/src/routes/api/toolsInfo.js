@@ -115,7 +115,7 @@ api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJs
   // 지정 수(범위 안 · 고른 vCenter) — 칩은 이 수로 · 지정한 VM 이 지금 인벤토리에 없어도 센다(반증 E A4: VM 이 모두 사라지면 칩이 숨어 지정 목록에 갈 길이 없었다)
   out.natureTotal = [...nl.map.values()].filter((e) => (!allowed || allowed.has(e.vcenterId)) && (!vcenterId || e.vcenterId === vcenterId)).length;
   // 기동 뒤 한 번도 못 읽음 — 지정 수는 모른다(0 이 아니다 · 3회차 화면 확인): natureTotal 을 싣지 않고 표지만
-  Object.assign(out, natureFlagsOf(nl));
+  Object.assign(out, natureFlagsOf(nl, allowed));   // 범위 계정에는 범위 안 항목 문제 수만(디버깅 1회차)
   if (nl.neverRead) delete out.natureTotal;
   if (out.canDesignate) out.natureLimits = { batchMax: NATURE_BATCH_MAX, reasonMax: NATURE_REASON_MAX, productMax: NATURE_PRODUCT_MAX };   // 화면이 상한을 박지 않게(API 값)
   if (out.canDesignate) {

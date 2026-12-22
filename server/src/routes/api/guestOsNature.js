@@ -22,11 +22,12 @@ import { guestOsOf, pruneScopeOf, registryVcIds } from '../../inventory/osStore.
 import { samplingUnreadReasons } from '../../metrics/sampler.js';
 import { restCollected } from '../../inventory/vcSource.js';
 import { natureUuidOf, natureKey, MANUAL_NATURES } from '../../inventory/vmNature.js';
-import { natureLookup, natureState, natureGenKey, setNatures, reviewNatures, natureTargetsIssue, natureRev, NATURE_MAX, NATURE_BATCH_MAX, NATURE_REASON_MAX, NATURE_PRODUCT_MAX } from '../../inventory/natureManual.js';
-import { natureRows, NATURE_REVIEW_AFTER_MS } from '../../inventory/natureView.js';
+import { natureLookup, natureState, issueCountsOf, natureGenKey, setNatures, reviewNatures, natureTargetsIssue, natureRev, NATURE_MAX, NATURE_BATCH_MAX, NATURE_REASON_MAX, NATURE_PRODUCT_MAX } from '../../inventory/natureManual.js';
+import { natureRows, natureVmIndex, NATURE_REVIEW_AFTER_MS } from '../../inventory/natureView.js';
 import { memoJson, scopeKey } from './shared.js';
 import { scopeSig } from '../../util/scopeSig.js';
 import { codeOf503 } from '../../util/persistent503.js';
+import { dayKey } from '../../util/dayKey.js';   // 감사 줄의 날짜도 포탈의 하루 기준(기본 KST) — 화면 · CSV 와 같은 날(디버깅 1회차: UTC 날짜라 KST 00~09시 지정이 하루 앞으로 적혔다)
 
 const NATURE_TEXT = Object.freeze({ appliance: '어플라이언스', general: '일반 VM', auto: '자동 판정으로 되돌리기' });
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -36,19 +37,7 @@ const NOT_FOUND = Object.freeze({ ok: false, reason: '찾을 수 없습니다.' 
 const OUT_OF_WRITE = Object.freeze({ ok: false, reason: '쓰기 범위 밖 vCenter 의 VM 이 들어 있습니다 — 아무것도 바꾸지 않았습니다.' });
 
 /** 스냅샷의 (vCenter, VM id) → VM · (vCenter, 고유 ID) → VM — 요청 하나에서 한 번. */
-function vmIndex(snap) {
-  const byId = new Map(); const byKey = new Map(); const dup = new Set();
-  const rest = new Set((snap?.vcenters || []).filter((vc) => vc && vc.id != null && restCollected(vc)).map((vc) => String(vc.id)));
-  for (const vm of snap?.vms || []) {
-    if (!vm || vm.vcenterId == null || vm.id == null) continue;
-    byId.set(`${vm.vcenterId}\n${vm.id}`, vm);
-    const u = rest.has(String(vm.vcenterId)) ? null : natureUuidOf(vm);
-    if (!u) continue;
-    const k = natureKey(String(vm.vcenterId), u);
-    if (byKey.has(k)) dup.add(k); else byKey.set(k, vm);
-  }
-  return { byId, byKey, rest, dup };
-}
+function vmIndex(snap) { return natureVmIndex(snap, restCollected); }   // 지정 목록 · Summary 한 벌(natureView.natureVmIndex)
 
 /**
  * 요청의 대상 → { vcenterId, uuid, vmId, vmName, expectRev } — VM id 로 오면 스냅샷에서 고유 ID 를 찾는다(지정 · 되돌리기), 고유 ID 로 오면(지정 목록 — VM 이 없어도) 그대로.
@@ -87,7 +76,8 @@ function resolveTargets(req, snap, raw, { allowMissing, forWrite = true, allowDu
       expectRev: Object.hasOwn(t, 'expectRev') ? t.expectRev : undefined });
   }
   if (outOfWrite) return { ok: false, status: 403, body: OUT_OF_WRITE };
-  if (swapped) return { ok: false, status: 409, body: { ok: false, code: 'nature-changed', reason: `그 사이 VM ${swapped}대가 바뀌었습니다(같은 VM id 가 다른 VM 을 가리킵니다) — 아무것도 바꾸지 않았습니다. 목록을 다시 받은 뒤 다시 시도하세요.` } };
+  // VM id 재사용은 '다른 사람이 바꿈' 과 다른 코드 — 화면이 서버 사유를 그대로 보이고 목록을 다시 받는다(디버깅 1회차: 'nature-changed' 로 묶여 '그 사이 다른 사람이 지정을 바꿨습니다' 로 바뀌어 보였다)
+  if (swapped) return { ok: false, status: 409, body: { ok: false, code: 'nature-vm-changed', reason: `그 사이 VM ${swapped}대가 바뀌었습니다(같은 VM id 가 다른 VM 을 가리킵니다) — 아무것도 바꾸지 않았습니다. 목록을 다시 받은 뒤 다시 시도하세요.` } };
   if (noKey) return { ok: false, status: 400, body: { ok: false, code: 'no-key', reason: `VM 고유 ID 를 읽지 못한 VM ${noKey}대는 지정할 수 없습니다 — 아무것도 바꾸지 않았습니다.` } };
   if (dupKey) return { ok: false, status: 400, body: { ok: false, code: 'dup-key', reason: `같은 vCenter 에서 고유 ID 가 겹친 VM ${dupKey}대는 지정할 수 없습니다 — 아무것도 바꾸지 않았습니다.` } };
   return { ok: true, targets: out };
@@ -102,13 +92,16 @@ function rawTargets(b) {
   return { raw };
 }
 
-const day = (ms) => { const d = new Date(ms); return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : '—'; };
+const day = (ms) => (Number.isFinite(Number(ms)) && Number(ms) > 0 ? dayKey(Number(ms)) : '—');
 const natureText = (n) => NATURE_TEXT[n] || n || '—';
 function auditLines(changed, { user, ip, what, review }) {
   const n = changed.length;
   return changed.map((c, i) => {
-    const vm = c.after?.vmName || c.before?.vmName || c.target?.vmName || c.target?.uuid;
-    const of = n > 1 ? `(여러 건 ${n}건 중 ${i + 1})` : '';
+    // 대상 이름은 지금 인벤토리 이름(라우트가 대상에 싣는다)이 먼저 — 지정 때 적어 둔 이름이 다르면 덧붙인다(디버깅 1회차: 다시 확인 · 되돌리기 감사가 옛 이름으로 남아 같은 VM 의 기록이 두 이름으로 갈렸다)
+    const now = c.target?.vmName || ''; const saved = c.before?.vmName || '';
+    const vm = now || c.after?.vmName || saved || c.target?.uuid;
+    const was = now && saved && saved !== now ? ` · 지정 때 이름 ${saved}` : '';
+    const of = n > 1 ? `(여러 건 ${n}건 중 ${i + 1})${was}` : was;
     const detail = review
       ? `성격 지정 다시 확인함${of} — ${natureText(c.before?.nature)} · 지정 ${day(c.before?.at)} · 사유: ${c.before?.reason || '—'}`
       : what.nature === 'auto'
@@ -116,6 +109,17 @@ function auditLines(changed, { user, ip, what, review }) {
         : `성격 지정 ${natureText(what.nature)}${c.after?.product ? `(${c.after.product})` : ''}${of}${c.before ? ` · 앞 지정: ${natureText(c.before.nature)}` : ''} · 사유: ${c.after?.reason || '—'}`;
     return { user, ip, action: 'os.nature', target: `${c.target?.vcenterId}/${vm}`, detail };
   });
+}
+
+/** 지정 목록 응답의 항목 문제 칸 — 범위 계정은 범위 안 수만 · 저장을 막는 범위 밖 문제는 issueElsewhere(디버깅 1회차). */
+const issueFields = (c) => ({ ...(c.over ? { overLimit: c.over } : {}), ...(c.dropped ? { dropped: c.dropped } : {}), ...(c.altered ? { altered: c.altered } : {}), ...(c.elsewhere ? { issueElsewhere: true } : {}) });
+/**
+ * 저장 거절 사유 — 파일 전체의 항목 문제(상한 넘침 · 읽을 수 없음)로 막힌 쓰기는 범위 계정에 범위 밖 수를 말하지 않는다(그 계정은 고칠 수 없다 — 전체 범위 관리자에게 알리게).
+ */
+function refusalBody(out, allowed) {
+  const scopedIssue = allowed && (out.code === 'nature-over-limit' || out.code === 'nature-dropped-items');
+  const reason = scopedIssue ? '지정 파일에 고쳐야 할 항목이 있어 저장하지 않습니다(그 항목이 지워지지 않게) — 전체 범위 관리자에게 파일을 고쳐 달라고 알리세요.' : out.reason;
+  return { ok: false, reason, ...(out.field ? { field: out.field } : {}), ...(out.code && out.status !== 503 ? { code: out.code } : {}), ...codeOf503(out) };
 }
 
 export function registerGuestOsNature(api) {
@@ -144,7 +148,7 @@ export function registerGuestOsNature(api) {
     return { ok: true, rows, unreadable, canDesignate: admin && !osOnEdge(), detail: admin, central: !osOnEdge(), max: NATURE_MAX, batchMax: NATURE_BATCH_MAX, reasonMax: NATURE_REASON_MAX,
       productMax: NATURE_PRODUCT_MAX, reviewAfterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000),   // 화면이 '1년' 을 박지 않게(API 값 — 5축 L6)
       // 처음부터 못 읽음(neverRead) — 지정 수를 모른다(0 이 아니다 · 3회차 화면 확인)
-      total: allowed || fs0.neverRead ? null : map.size, ...(fs0.neverRead ? { neverRead: true } : {}), ...(fs0.corrupt ? { corrupt: true, ...(fs0.corruptFile ? { corruptFile: fs0.corruptFile } : {}) } : {}), ...(fs0.overLimit ? { overLimit: fs0.overLimit } : {}), ...(fs0.dropped ? { dropped: fs0.dropped } : {}), ...(fs0.altered ? { altered: fs0.altered } : {}),
+      total: allowed || fs0.neverRead ? null : map.size, ...(fs0.neverRead ? { neverRead: true } : {}), ...(fs0.corrupt ? { corrupt: true, ...(fs0.corruptFile ? { corruptFile: fs0.corruptFile } : {}) } : {}), ...issueFields(issueCountsOf(fs0, allowed)), ...(fs0.edgeIgnored ? { edgeIgnored: fs0.edgeIgnored } : {}),
       ...(latestOf ? {} : { storeUnavailable: true, __noStore: true }) };
   }, { extraKey: `${scopeKey(req.user, store.get())}|${isAdminDetailUser(req.user) ? `a${scopeSig(writeScopedVcenterIds(req.user, store.get()))}` : 'u'}|${osOnEdge() ? 'e' : 'c'}`,
     genKey: natureGenKey() }));
@@ -196,7 +200,7 @@ export function registerGuestOsNature(api) {
     if (issue) return res.status(400).json({ ok: false, reason: issue });
     const what = { nature, product: typeof b.product === 'string' ? b.product : '', reason: typeof b.reason === 'string' ? b.reason : '' };
     const out = setNatures(r.targets, what, req.user?.username);
-    if (!out.ok) return res.status(out.status).json({ ok: false, reason: out.reason, ...(out.field ? { field: out.field } : {}), ...(out.code && out.status !== 503 ? { code: out.code } : {}), ...codeOf503(out) });
+    if (!out.ok) return res.status(out.status).json(refusalBody(out, scopedVcenterIds(req.user, snap)));
     if (out.changed.length) logAuditMany(auditLines(out.changed, { user: req.user?.username, ip: req.ip, what }));
     res.json({ ok: true, changed: out.changed.length, items: out.changed.map((c) => ({ vcenterId: c.target.vcenterId, uuid: c.target.uuid, rev: c.after ? natureRev(c.after) : null })) });
   });
@@ -212,7 +216,7 @@ export function registerGuestOsNature(api) {
     if (!r.ok) return res.status(r.status).json(r.body);
     if (r.targets.some((t) => t.expectRev === undefined || t.expectRev === null)) return res.status(400).json({ ok: false, reason: '‘expectRev’(화면이 본 판)가 필요합니다.', field: 'expectRev' });
     const out = reviewNatures(r.targets, req.user?.username);
-    if (!out.ok) return res.status(out.status).json({ ok: false, reason: out.reason, ...(out.code && out.status !== 503 ? { code: out.code } : {}), ...codeOf503(out) });
+    if (!out.ok) return res.status(out.status).json(refusalBody(out, scopedVcenterIds(req.user, snap)));
     logAuditMany(auditLines(out.changed, { user: req.user?.username, ip: req.ip, review: true }));
     res.json({ ok: true, changed: out.changed.length, items: out.changed.map((c) => ({ vcenterId: c.target.vcenterId, uuid: c.target.uuid, rev: natureRev(c.after) })) });
   });

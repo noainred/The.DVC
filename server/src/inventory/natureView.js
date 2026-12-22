@@ -11,15 +11,29 @@
  * 못 읽은 값(저장소를 못 여는 중 — latestOf · changesOf 가 undefined)은 '바뀌지 않음' 이 아니다 — osChangeUnread 로 따로 알린다.
  */
 import { natureKey, natureRevOf, natureBaseOf, natureUuidOf } from './vmNature.js';
+import { OS_KINDS } from './osIdentity.js';
 
 export const NATURE_REVIEW_AFTER_MS = 365 * 86_400_000;
 
-/** 이력 판정 열쇠(osRecorder.idLabel — '종류|버전 행|에디션' · 모르는 종류는 '?이름|주.부|') → 종류 · 주 버전. */
+/**
+ * 이력 판정 열쇠(osRecorder.idLabel — '종류|버전 행|에디션' · 모르는 종류는 '?이름|주.부|') → 종류 · 주 버전.
+ *   주 버전은 종류의 판 단위(osIdentity OS_KINDS.unit)로 — 디버깅 1회차: Windows 10 · 11 의 기능 업데이트(21H2 → 22H2)를 '주 버전 바뀜' 으로 읽어
+ *   해마다 모든 윈도 클라이언트 지정이 '다시 확인' 으로 갔다. 그리고 판이 이름 하나인 종류(서버 '2012 R2' · 'SAC 1909' · 옛 윈도 '8.1')는 첫 낱말만 보면 다른 판을 같게 읽었다.
+ *   · feature(Windows 10 · 11): 기능 업데이트는 같은 판 — 채널(LTSC · LTSB 판)이 바뀔 때만 · 옛 윈도(7 · 8 · 8.1 · XP · Vista)는 판 이름 전체
+ *   · release(Windows Server): 판 이름 전체('2012' ≠ '2012 R2' · 'SAC 1909' ≠ 'SAC 2004')
+ *   · 그 밖(리눅스 · 모르는 종류): 첫 낱말의 첫 마디('9.4' → '9' · '15 SP5' → '15')
+ */
 export function labelMajor(label) {
   if (typeof label !== 'string' || !label) return null;
   const [kind = '', ver = ''] = label.split('|');
   if (!kind) return null;
-  const major = String(ver).trim().split(/[.\s]/)[0] || '';
+  const v = String(ver).trim();
+  if (!v) return { kind, major: '' };
+  const unit = OS_KINDS[kind]?.unit;
+  let major;
+  if (kind === 'windows-legacy' || unit === 'release') major = v;
+  else if (unit === 'feature') major = /^LTS[BC]\b/i.test(v) ? v : 'GA';
+  else major = v.split(/[.\s]/)[0] || '';
   return { kind, major };
 }
 /** 두 판정 열쇠의 종류 또는 주 버전이 다른가(마이너 · 서비스 팩 · 패치는 지정을 낡게 하지 않는다 — 결정 ③ '종류 · 주 버전'). 하나라도 못 읽으면 false. */
@@ -27,6 +41,53 @@ export function majorChanged(fromLabel, toLabel) {
   const a = labelMajor(fromLabel); const b = labelMajor(toLabel);
   if (!a || !b) return false;
   return a.kind !== b.kind || (a.major !== '' && b.major !== '' && a.major !== b.major);
+}
+
+/** 정리 대상 사유(지워도 판정이 같다) — 상태가 '다시 확인' 보다 먼저다. */
+export const NATURE_CLEANUP_WHY = Object.freeze(['missing', 'vcRemoved', 'sameAsAuto']);
+
+/**
+ * 스냅샷의 VM 색인 — VM id · 고유 ID 열쇠 · 겹친 열쇠 · REST 로 받는 vCenter(지정 목록 · Summary · 대상 해석 한 벌). isRest(vc) — vcSource.restCollected(부르는 쪽이 넘긴다 · 이 모듈은 순수).
+ *   REST 로 받는 vCenter 의 VM 은 고유 ID 가 없어 열쇠를 만들지 않는다.
+ */
+export function natureVmIndex(snap, isRest = () => false) {
+  const byId = new Map(); const byKey = new Map(); const dup = new Set();
+  const rest = new Set((snap?.vcenters || []).filter((vc) => vc && vc.id != null && isRest(vc)).map((vc) => String(vc.id)));
+  for (const vm of snap?.vms || []) {
+    if (!vm || vm.vcenterId == null || vm.id == null) continue;
+    byId.set(`${vm.vcenterId}\n${vm.id}`, vm);
+    const u = rest.has(String(vm.vcenterId)) ? null : natureUuidOf(vm);
+    if (!u) continue;
+    const k = natureKey(String(vm.vcenterId), u);
+    if (byKey.has(k)) dup.add(k); else byKey.set(k, vm);
+  }
+  return { byId, byKey, rest, dup };
+}
+
+/**
+ * 지정 하나가 지금 VM 과 어떻게 이어지는가 — 지정 목록(natureRows) · Summary 의 '다시 확인' 수가 **같은 판정**을 쓴다
+ *   (디버깅 1회차: Summary 는 정리 대상을 빼지 않아 링크를 따라간 목록의 '다시 확인' 수와 달랐다).
+ * @param {{ vmByKey:Map, vmById?:Map, dupKeys?:Set|null, scope:object|null, restVc:Set, sameOf:(vm:object)=>boolean }} ctx  sameOf — 그 VM 의 자동 판정이 지정과 같은가
+ * @returns {{ vm:object|null, present:boolean|null, why:string[] }} why — dupKey · uuidUnread · vcRemoved · missing · sameAsAuto 가운데 하나 이하
+ */
+export function naturePresenceOf(e, { vmByKey, vmById = new Map(), dupKeys = null, scope, restVc, sameOf }) {
+  const key = natureKey(e.vcenterId, e.uuid);
+  const vm = vmByKey.get(key) || null;
+  const why = []; let present = true;
+  // 5축 2회차 N2: 같은 vCenter 에 같은 고유 ID 의 VM 이 둘이면 판정에 이 지정을 쓰지 않는다(vmNature.natureOfVm) — 목록도 '정상' 이라 하지 않고 모른다고 말한다
+  if (dupKeys && dupKeys.has(key)) { present = null; why.push('dupKey'); }
+  else if (!vm) {
+    const vc = String(e.vcenterId);
+    // 5축 L1: 지정에 적힌 VM id 의 VM 이 있는데 이번 수집에서 고유 ID 를 읽지 못했으면(접근 불가 등) '없음' 이 아니다 — 모른다.
+    //   그 VM 이 **다른** 고유 ID 를 말하면 moref 를 다시 받은 다른 VM 이다(그때는 아래 판정 그대로).
+    const byId = e.vmId ? vmById.get(`${vc}\n${e.vmId}`) : null;
+    const byIdUuid = byId ? natureUuidOf(byId) : null;
+    if (byId && !byIdUuid && !restVc.has(vc)) { present = null; why.push('uuidUnread'); }
+    else if (scope && scope.registryKnown && !scope.known.has(vc)) { present = false; why.push('vcRemoved'); }
+    else if (scope && scope.complete.has(vc) && !restVc.has(vc)) { present = false; why.push('missing'); }
+    else present = null;   // 다 읽지 못한 vCenter — 모른다
+  } else if (sameOf(vm)) why.push('sameAsAuto');
+  return { vm, present, why };
 }
 
 /**
@@ -54,23 +115,14 @@ export function natureRows(entries, { vmByKey, vmById = new Map(), dupKeys = nul
       if (hit) { why.push('osChanged'); osChange = { from: hit.from_text || null, to: hit.to_text || null, at: Number(hit.at) || null }; }
     }
     if (now - base > NATURE_REVIEW_AFTER_MS) why.push('old');
-    let present = true;
-    // 5축 2회차 N2: 같은 vCenter 에 같은 고유 ID 의 VM 이 둘이면 판정에 이 지정을 쓰지 않는다(vmNature.natureOfVm) — 목록도 '정상' 이라 하지 않고 모른다고 말한다
-    if (dupKeys && dupKeys.has(key)) { present = null; why.push('dupKey'); }
-    else if (!vm) {
-      const vc = String(e.vcenterId);
-      // 5축 L1: 지정에 적힌 VM id 의 VM 이 있는데 이번 수집에서 고유 ID 를 읽지 못했으면(접근 불가 등) '없음' 이 아니다 — 모른다.
-      //   그 VM 이 **다른** 고유 ID 를 말하면 moref 를 다시 받은 다른 VM 이다(그때는 아래 판정 그대로).
-      const byId = e.vmId ? vmById.get(`${vc}\n${e.vmId}`) : null;
-      const byIdUuid = byId ? natureUuidOf(byId) : null;
-      if (byId && !byIdUuid && !restVc.has(vc)) { present = null; why.push('uuidUnread'); }
-      else if (scope && scope.registryKnown && !scope.known.has(vc)) { present = false; why.push('vcRemoved'); }
-      else if (scope && scope.complete.has(vc) && !restVc.has(vc)) { present = false; why.push('missing'); }
-      else present = null;   // 다 읽지 못한 vCenter — 모른다
+    // 있음 · 정리 판정은 Summary 와 한 벌(naturePresenceOf) — 자동 판정과 같음은 VM 목록 줄의 판정(같은 판정 함수 natureOfVm)으로
+    const pr = naturePresenceOf(e, { vmByKey, vmById, dupKeys, scope, restVc, sameOf: () => !!(row && row.manual && row.auto === row.manual) });
+    const { present } = pr; why.push(...pr.why);
+    if (!vm && !(dupKeys && dupKeys.has(key))) {
       const lr = latestOf(e.vcenterId, e.uuid);
       lastSeenAt = lr && Number.isFinite(Number(lr.observed_at)) ? Number(lr.observed_at) : null;
-    } else if (row && row.manual && row.auto === row.manual) why.push('sameAsAuto');
-    const state = why.some((w) => w === 'missing' || w === 'vcRemoved' || w === 'sameAsAuto') ? 'cleanup'
+    }
+    const state = why.some((w) => NATURE_CLEANUP_WHY.includes(w)) ? 'cleanup'
       : why.some((w) => w === 'osChanged' || w === 'old') ? 'review' : present === null ? 'unknown' : 'ok';
     out.push({
       vcenterId: e.vcenterId, vcenterName: vcNames.get(String(e.vcenterId)) || null, uuid: e.uuid,
