@@ -259,7 +259,7 @@ export async function writeRun(run) {
   const db = await getDb();
   if (!db) return false;
   db.prepare('INSERT OR REPLACE INTO fm_run (id, started, ended, by, mode, interval, targets) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(String(run.id), run.started, run.ended ?? null, String(run.by || '').slice(0, 64), String(run.mode || ''), run.interval | 0, JSON.stringify((run.targets || []).slice(0, 40)));
+    .run(String(run.id), run.started, run.ended ?? null, String(run.by || '').slice(0, 64), String(run.mode || ''), run.interval | 0, JSON.stringify(run.targets || []));
   return true;
 }
 export async function listRuns(sinceTs, limit = 200) {

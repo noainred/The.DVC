@@ -9,7 +9,8 @@
  * ── 수집(세션) ──────────────────────────────────────────────────────────────────────────────────────────
  *  · 방식 두 가지(사용자 결정 2026-11-11 ‘DB 에 저장 · 30일’ — 30일 뒤로 가려면 그때도 수집 중이어야 해서 ‘계속 수집’ 을 둔다):
  *    `watch`(잠깐 보기 — 15분 · 연장 · 최대 2시간 · 보는 화면이 60초 없으면 끝) · `record`(계속 수집 — 끌 때까지 · 재시작 뒤 스스로 재개).
- *  · 상한: 수집 3건 · 한 수집 20대 · 전체 서로 다른 대상 40대 · 계속 수집 대상 20대.
+ *  · 수집 건수 · 대수 상한은 없다(v3.118.0 — 2026-12-22 사용자 '동시 수행 갯수 무제한'). 예전 상한: 수집 3건 · 수집당 20대 · 전체 40대 · 계속 수집 20대.
+ *    남는 천장은 등록부(registry.MAX_TARGETS)와, 운영자가 직접 건 노드 상한(FOCUSMON_MAX_STREAMS)뿐이다.
  *  · 계속 수집 중이고 보는 화면이 없으면 그 대상의 주기를 10초로 낮춘다(대상 · 회선 · DB 부담 약 1/5).
  *  · 끝나는 시각이 반드시 있다(잠깐 보기) — 시한 없는 것은 사람이 일부러 켠 계속 수집뿐.
  * 계속 수집 정의는 `focusmon-sessions.json`(상태 파일 — 비밀 없음 · 원자적 쓰기).
@@ -29,10 +30,6 @@ import { BOOT_ID_RE } from './parse.js'; // v3.16.0 ⑯ 반증 M5 — 부팅 식
 export const RECENT_MIN = 31;
 export const GRACE_MS = 15_000;
 export const LATE_MAX_MS = 5 * 60_000;
-export const MAX_SESSIONS = 3;
-export const MAX_PER_SESSION = 20;
-export const MAX_TOTAL_TARGETS = 40;
-export const MAX_RECORD_TARGETS = 20;
 export const WATCH_MIN = 15;
 export const WATCH_MAX_MIN = 120;
 export const VIEWER_TTL_MS = 60_000;
@@ -336,7 +333,7 @@ function loadSessions() {
     const j = rr.kind === 'ok' ? JSON.parse(rr.value) : null;
     for (const x of Array.isArray(j?.sessions) ? j.sessions : []) {
       if (!x || typeof x !== 'object' || x.mode !== 'record' || !/^fs-[a-f0-9]{8,16}$/.test(String(x.id))) continue;
-      const targets = (Array.isArray(x.targets) ? x.targets : []).map(String).filter((t) => /^fm-[a-z0-9]{6,20}$/.test(t) && !busy.has(t)).slice(0, MAX_PER_SESSION);
+      const targets = (Array.isArray(x.targets) ? x.targets : []).map(String).filter((t) => /^fm-[a-z0-9]{6,20}$/.test(t) && !busy.has(t));
       if (!targets.length || S.has(x.id)) continue;
       if (late) for (const t of targets) for (const w of S.values()) if (w.mode === 'watch' && w.targets.includes(t)) { took.push(t); break; }
       S.set(x.id, { id: x.id, mode: 'record', by: String(x.by || '').slice(0, 64), targets, interval: normInterval(x.interval), startedAt: Number(x.startedAt) || Date.now(), until: null, lastViewAt: 0, resumed: true });
@@ -421,15 +418,6 @@ function applyMoves(moved, now) {
     if (!s.targets.length) stopSession(s.id, 'moved', now);
   }
 }
-/** 포탈 전체 한도(전체 · 계속 수집) — 이 대상들을 mode 로 더했을 때. */
-function totalsIssue(add, mode) {
-  const all = new Set(); const rec = new Set();
-  for (const x of S.values()) for (const t of x.targets) { all.add(t); if (x.mode === 'record') rec.add(t); }
-  for (const t of add) { all.add(t); if (mode === 'record') rec.add(t); }
-  if (all.size > MAX_TOTAL_TARGETS) return { ok: false, code: 'too-many-total', reason: `포탈 전체에서 동시에 ${MAX_TOTAL_TARGETS}대까지 수집합니다.` };
-  if (rec.size > MAX_RECORD_TARGETS) return { ok: false, code: 'too-many-record', reason: `계속 수집은 포탈 전체 ${MAX_RECORD_TARGETS}대까지입니다.` };
-  return null;
-}
 const alreadyReason = (n) => `고른 서버 ${n}대는 모두 이미 수집 중입니다 — 위 ‘진행 중인 수집’ 에서 보거나 끝낼 수 있습니다.`;
 
 /**
@@ -443,12 +431,6 @@ export function startSession({ targets = [], interval, mode = 'watch', by = '' }
   if (mode !== 'watch' && mode !== 'record') return { ok: false, code: 'bad-mode', reason: '방식은 잠깐 보기 또는 계속 수집입니다.' };
   const { add: ids, skipped, moved } = planJoin(ids0, mode);
   if (!ids.length) return { ok: false, code: 'already', reason: alreadyReason(skipped.length), skipped };
-  if (ids.length > MAX_PER_SESSION) return { ok: false, code: 'too-many', reason: `한 번에 ${MAX_PER_SESSION}대까지 고를 수 있습니다.` };
-  // 넘겨받아 비게 되는 잠깐 보기는 자리를 비운다
-  const movedSet = new Set(moved);
-  const freed = [...S.values()].filter((s) => s.mode === 'watch' && s.targets.length && s.targets.every((t) => movedSet.has(t))).length;
-  if (S.size - freed >= MAX_SESSIONS) return { ok: false, code: 'too-many-sessions', reason: `동시에 ${MAX_SESSIONS}건까지 수집합니다 — 진행 중인 수집에 추가하거나, 끝낸 뒤 시작하세요.` };
-  const lim = totalsIssue(ids, mode); if (lim) return lim;
   const s = { id: `fs-${crypto.randomBytes(5).toString('hex')}`, mode, by: String(by || '').slice(0, 64), targets: ids, interval: normInterval(interval), startedAt: now,
     until: mode === 'watch' ? now + WATCH_MIN * 60_000 : null, lastViewAt: now };
   applyMoves(moved, now);
@@ -471,8 +453,6 @@ export function addToSession(id, targets = [], now = Date.now()) {
   if (!ids0.length) return { ok: false, code: 'no-targets', reason: '더할 서버를 하나 이상 고르세요.' };
   const { add, skipped, moved } = planJoin(ids0, s.mode, s.id);
   if (!add.length) return { ok: false, code: 'already', reason: alreadyReason(skipped.length), skipped };
-  if (s.targets.length + add.length > MAX_PER_SESSION) return { ok: false, code: 'too-many', reason: `수집 하나는 ${MAX_PER_SESSION}대까지입니다 — 이 수집에는 ${Math.max(0, MAX_PER_SESSION - s.targets.length)}대를 더 넣을 수 있습니다.` };
-  const lim = totalsIssue(add, s.mode); if (lim) return lim;
   applyMoves(moved, now);
   s.targets = [...s.targets, ...add];
   for (const t of add) lastView.set(t, now);
