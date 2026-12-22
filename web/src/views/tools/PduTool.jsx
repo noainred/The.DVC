@@ -3,7 +3,9 @@ import { downloadFailText } from '../downloadFailText.js'; // v2.618 WEB-6
 import { pduTotals, pduTotalNote, pduPowerMark } from './pduTotals.js';
 import { STable } from '../../components/STable.jsx';
 import { useHashTab } from '../../hooks/useHashTab.js';
-import { fetchJson, postJson, delJson, downloadFile, usePolling, canCsv } from '../../api.js';
+import { fetchJson, postJson, putJson, delJson, downloadFile, usePolling, canCsv } from '../../api.js';
+import DeviceSiteField from '../DeviceSiteField.jsx';   // 발견 D5
+import { saveDeviceSiteAfter } from '../deviceSiteText.js';
 import { droppedSecretNote } from '../droppedSecretText.js';
 import { Loading, ErrorBox, SearchBox } from '../../components/ui.jsx';
 import EscClose from '../../components/EscClose.jsx';
@@ -39,6 +41,7 @@ const fmtA = (a) => (a == null ? '—' : `${Number(a).toFixed(1)} A`);
 
 export default function PduTool() {
   const [form, setForm] = useState(null);
+  const [siteSel, setSiteSel] = useState(null);   // 발견 D5: 등록 폼의 데이터센터(null = 건드리지 않음)
   const [test, setTest] = useState(null);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -83,8 +86,8 @@ export default function PduTool() {
   if (error && !data) return <ErrorBox message={error} />;
   if (!data) return <Loading />;
 
-  const openAdd = () => { setForm(structuredClone(EMPTY)); setTest(null); setMsg(null); };
-  const openEdit = (d) => { setForm({ ...structuredClone(EMPTY), ...d, password: '' }); setTest(null); setMsg(null); };
+  const openAdd = () => { setForm(structuredClone(EMPTY)); setSiteSel(null); setTest(null); setMsg(null); };
+  const openEdit = (d) => { setForm({ ...structuredClone(EMPTY), ...d, password: '' }); setSiteSel(null); setTest(null); setMsg(null); };
   const close = () => { setForm(null); setTest(null); setMsg(null); };
   const setF = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -93,7 +96,8 @@ export default function PduTool() {
     try {
       const r = await postJson('/tools/pdu/devices', form);
       const dropNote = r.ok ? droppedSecretNote(r) : ''; // v2.607 WEB2607-03
-      if (r.ok && dropNote) { await load(); setMsg({ ok: false, text: dropNote }); }
+      const siteNote = r.ok ? await saveDeviceSiteAfter(putJson, 'pdu', r.device?.id, siteSel) : '';   // 발견 D5
+      if (r.ok && (dropNote || siteNote)) { if (r.device?.id) setForm((f) => ({ ...f, id: r.device.id })); setSiteSel(null); await load(); setMsg({ ok: false, text: [dropNote, siteNote].filter(Boolean).join(' ') }); }
       else if (r.ok) { await load(); close(); } else setMsg({ ok: false, text: r.reason });
     } catch (e) { setMsg({ ok: false, text: e.message }); } finally { setBusy(false); }
   };
@@ -272,7 +276,7 @@ export default function PduTool() {
         <div className="muted" style={{ fontSize: 12, marginTop: 8, whiteSpace: 'normal' }}>⏱ {edgeClockFootnote(devices.map((d) => d.snapshot), 'PDU')}</div>
       )}
 
-      {form && <DeviceModal {...{ form, setF, setForm, close, save, runTest, busy, testing, test, msg, data }} />}
+      {form && <DeviceModal {...{ form, setF, setForm, close, save, runTest, busy, testing, test, msg, data }}  siteSel={siteSel} setSiteSel={setSiteSel} />}
       {canCsv() && csvOpen && <CsvModal onClose={() => { setCsvOpen(false); load(); }} />}
       {ivOpen && <IntervalModal data={data} onClose={() => { setIvOpen(false); load(); }} />}
       {thOpen && <ThresholdModal data={data} onClose={() => { setThOpen(false); load(); }} />}
@@ -363,7 +367,7 @@ function Detail({ snap }) {
   );
 }
 
-function DeviceModal({ form, setF, setForm, close, save, runTest, busy, testing, test, msg, data }) {
+function DeviceModal({ form, setF, setForm, close, save, runTest, busy, testing, test, msg, data, siteSel, setSiteSel }) {
   return (
     <>
       <EscClose onClose={close} />
@@ -386,6 +390,9 @@ function DeviceModal({ form, setF, setForm, close, save, runTest, busy, testing,
               {(() => { const m = missingChoice((data.datacenters || []).map((d) => d.id), form.datacenterId); return m ? <option value={m.value}>{m.label}</option> : null; })()}
               {(data.datacenters || []).map((d) => <option key={d.id} value={d.id}>{d.name || d.id}</option>)}
             </Select>
+          </F>
+          <F label="데이터센터">
+            <DeviceSiteField kind="pdu" deviceId={form.id} corp={form.datacenterId} value={siteSel} onChange={setSiteSel} className="input" />
           </F>
           <F label="수집 주체">
             <Select className="input" value={form.agent} onChange={setF('agent')}>

@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchJson, postJson } from '../api.js';
 import { Loading, ErrorBox } from '../components/ui.jsx';
 import { STable } from '../components/STable.jsx';
+import { fmtTime } from '../util/fmt.js';
 import Select from '../components/Select.jsx';
-import { acceptNotes, agoText, CENTRAL, resultText, sourceKeyOf } from './edgeMoveText.js';
+import { acceptNotes, agoText, CENTRAL, historyResultText, resultText, sourceKeyOf } from './edgeMoveText.js';
 
 /**
  * 설정 › 엣지 › 담당 엣지 이관(결정 D7 · 2026-12-19 사용자 '법인별 엣지 수는 유동적' · 카드 답 '엣지 이관 화면 하나').
@@ -24,6 +25,15 @@ export default function EdgeMove() {
   const seq = useRef(0);
   const dataRef = useRef(null);   // 옮긴 뒤 다시 읽기가 실패해도 결과 카드를 오류 상자로 덮지 않는다(반증 L5)
   const [reloadErr, setReloadErr] = useState(null);
+  const [hist, setHist] = useState(null);       // 결정 D7: 지난 이관(작업 기록) — null = 읽는 중
+  const [histErr, setHistErr] = useState(null);
+  const hseq = useRef(0);
+  const loadHist = () => {
+    const my = ++hseq.current;
+    return fetchJson('/admin/edge-move/history')
+      .then((d) => { if (my === hseq.current) { setHist(d); setHistErr(null); } })
+      .catch((e) => { if (my === hseq.current) setHistErr(e?.message || '읽기 실패'); });
+  };
 
   const load = () => {
     const my = ++seq.current;
@@ -31,7 +41,7 @@ export default function EdgeMove() {
       .then((d) => { if (my === seq.current) { dataRef.current = d; setData(d); setErr(null); setReloadErr(null); } })
       .catch((e) => { if (my === seq.current) { if (dataRef.current) setReloadErr(e?.message || '다시 읽기 실패'); else setErr(e); } });
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); loadHist(); }, []);
 
   const kindLabel = useMemo(() => Object.fromEntries((data?.kinds || []).map((k) => [k.key, k.label])), [data]);
   const rows = useMemo(() => {
@@ -72,6 +82,7 @@ export default function EdgeMove() {
     setResult({ ...r, toText });
     setPicked(new Set());
     await load();
+    loadHist();
   };
 
   return (
@@ -175,6 +186,33 @@ export default function EdgeMove() {
           {(resultText(result) || []).map((line, i) => <div key={i} style={{ fontSize: 13 }}>{line}</div>)}
         </div>
       )}
+
+      <div className="flex between wrap gap" style={{ alignItems: 'center', margin: '22px 0 6px' }}>
+        <b style={{ fontSize: 14 }}>지난 이관 <span className="muted" style={{ fontWeight: 400 }}>· 작업 기록에서 최신 {hist?.limit || ''}줄까지</span></b>
+        <button className="tab" onClick={loadHist}>다시 읽기</button>
+      </div>
+      {histErr && <div style={{ fontSize: 12, color: 'var(--amber)' }}>이관 기록을 읽지 못했습니다({histErr}).</div>}
+      {!histErr && !hist && <Loading />}
+      {hist && (
+        <div className="table-wrap">
+          <STable minWidth={640}>
+            <thead><tr><th>시각</th><th>사용자</th><th>결과</th><th>장비</th><th>내용</th></tr></thead>
+            <tbody>
+              {(hist.items || []).length === 0 && <tr><td colSpan={5} className="center muted" style={{ padding: 16 }}>기록된 이관이 없습니다.</td></tr>}
+              {(hist.items || []).map((e, i) => (
+                <tr key={`${e.at}-${i}`}>
+                  <td className="tabular" data-sort={e.at}>{fmtTime(e.at)}</td>
+                  <td>{e.user}</td>
+                  <td>{historyResultText(e.action)}</td>
+                  <td style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{e.target || '—'}</td>
+                  <td className="muted" style={{ fontSize: 12, minWidth: 0, overflowWrap: 'anywhere' }}>{e.detail || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </STable>
+        </div>
+      )}
+      {hist?.partial && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>오래된 보관 파일은 읽기 상한 때문에 다 보지 못했습니다 — 더 오래된 이관은 설정 › 작업 기록의 기간 조회로 찾으세요.</div>}
     </div>
   );
 }
