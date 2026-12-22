@@ -7,7 +7,7 @@ import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { AD_LABEL, ALT_HELP, ALT_LABEL, CHANNEL_LABEL, altTone, OP_KINDS, execLabel, fmtTs, parseExtraLines, rowStatus } from './pwText.js';
-import { ActMsg, Badge, Kpi, Note, OtpField, StaleNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Kpi, Note, OtpField, StaleNote, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
 
@@ -37,7 +37,7 @@ export default function PwTargets({ status, onNew }) {
   const facets = useMemo(() => facetState({
     rows: (data?.rows || []).filter((r) => (only === 'nochannel' ? r.channel === 'none' : only === 'ok' ? r.channel !== 'none' : only === 'joined' ? r.ad === 'joined' : only === 'unjoined' ? r.ad === 'unjoined' : only === 'noalt' ? (r.channel !== 'none' && r.alt === 'none') : true)).map((r) => ({ ...r, datacenterId: r.corpName })),
     dcSel, typeSel, query: q, dcName: (x) => (x ? String(x) : '(법인 미지정)'), typeLabel: (t) => labels.kind[t] || t,
-    hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], r.noChannelText, r.vmFolder, r.adDc],
+    hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], r.noChannelText, r.vmFolder, r.adDc, r.twin?.name],
   }), [data, only, dcSel, typeSel, q, labels]);
 
   if (err && !data) return <ErrorBox message={err} />;
@@ -88,7 +88,7 @@ export default function PwTargets({ status, onNew }) {
               return (
                 <tr key={r.key}>
                   <td><input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /></td>
-                  <td style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
+                  <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}<TwinNote twin={r.twin} /></td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
                   <td style={{ maxWidth: 190, overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
                   <td>{AD_LABEL[r.ad] || '모름'}{r.adDc ? ' · DC' : ''}{r.laps ? ' · LAPS' : ''}</td>
                   <td>{execLabel(r.exec)}</td>

@@ -239,6 +239,84 @@ export async function currentValue(key, account) {
   return openStrict(row.cur);
 }
 
+/* ── 같은 서버의 다른 통로(짝 — v3.118) ────────────────────────────────── */
+
+/**
+ * 짝(같은 서버의 다른 통로 대상)이 **이 작전에서 검증한** 현재 값(메모리에서만 쓴다 — 실행 입력). 거부 표지가 있거나 못 연 값은 싣지 않는다(모르는 값을 넣지 않는다).
+ * 다른 작전의 값 · 예정 값이 걸린 계정은 '방금 바꾼 값' 이 아니다 — 싣지 않는다.
+ * @returns {Promise<Array<{account:string, value:string, fp:string}>>}
+ */
+export async function twinValues(campaign, twinKey) {
+  if (!campaign || !twinKey) return [];
+  const db = await pwDb();
+  const out = [];
+  for (const r of db.all(`SELECT account, cur FROM ledger WHERE key = ? AND campaign = ? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND ${NOT_STALE()}`, String(twinKey), campaign)) {
+    const o = openStrict(r.cur);
+    if (o.ok && typeof o.value === 'string' && o.value) out.push({ account: r.account, value: o.value, fp: await fingerprint(o.value) });
+  }
+  return out;
+}
+
+/** 이 서버에서 이 작전이 검증까지 끝낸 계정 이름(거부 표지 없는 것만 · 값 없음). */
+export async function campaignVerifiedAccounts(campaign, key) {
+  const db = await pwDb();
+  return db.all(`SELECT account FROM ledger WHERE key = ? AND campaign = ? AND phase = 'verified' AND plan IS NULL AND ${NOT_STALE()}`, key, campaign).map((r) => r.account);
+}
+
+/**
+ * 짝의 값이 이 대상에서도 맞는 것으로 확인됐다(다른 통로에서 이미 변경됨) — **자기 예정 값은 버리고**(이력 `unchanged` 에 값이 남는다 — 이 서버에 넣지 않은 값이다)
+ * 짝의 현재 값을 이 대상의 현재 값으로 적는다. `commitVerified` 와 같은 모양으로 닫는다: `campaign` = 이 회차의 작전 · `phase='verified'` · `plan NULL` ·
+ * 이 회차 op_id 의 값 있는 `verified` 이력(마지막 이력 — `runner.settleRunning` · 공통 값 갱신 · 같은 작전 건너뛰기가 이것을 본다) · 거부 표지 지움.
+ * 짝의 값이 그 사이 달라졌으면(지문이 다름 · 작전이 다름 · 거부 표지) 적지 않는다.
+ * @param {{twinKey:string, fp:string}} o fp = 엔진이 이 대상에서 확인한 값의 지문
+ * @returns {Promise<{ok:true, hasPrevious:boolean}|{ok:false, reason:string}>}
+ */
+export async function adoptTwin(opId, campaign, key, account, { twinKey = '', fp = '' } = {}) {
+  const db = await pwDb();
+  const sel = `SELECT cur, changed_at FROM ledger WHERE key = ? AND account = ? AND campaign = ? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND ${NOT_STALE()}`;
+  const seen = db.get(sel, String(twinKey), account, campaign);
+  if (!seen) return { ok: false, reason: 'twin-missing' };
+  const o = openStrict(seen.cur);
+  if (!o.ok || !fp || (await fingerprint(o.value)) !== fp) return { ok: false, reason: 'twin-moved' };
+  return db.tx(() => {
+    const tw = db.get(sel, String(twinKey), account, campaign);
+    if (!tw || tw.cur !== seen.cur) return { ok: false, reason: 'twin-moved' };
+    const row = db.get('SELECT cur, plan, plan_op FROM ledger WHERE key = ? AND account = ?', key, account);
+    if (!row?.plan || row.plan_op !== opId) return { ok: false, reason: 'plan-missing' };
+    const ts = now();
+    db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', ts, key, account, opId, 'unchanged', row.plan, '');   // 버린 자기 예정 값
+    db.run("UPDATE ledger SET prev = ?, cur = ?, plan = NULL, plan_op = NULL, phase = 'verified', campaign = ?, changed_at = ?, verified_at = ?, updated_at = ? WHERE key = ? AND account = ?",
+      row.cur || null, assertSealed(tw.cur), t(campaign, 80), tw.changed_at ?? ts, ts, ts, key, account);
+    db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, value, by) VALUES (?,?,?,?,?,?,?)', ts, key, account, opId, 'verified', tw.cur, '');
+    db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account);
+    return { ok: true, hasPrevious: !!row.cur };
+  });
+}
+
+/**
+ * 새로 만든 값이 그 (서버, 계정)의 **원장 현재 값과 같은가**(v3.118 — 사용자 결정 '거절': 같은 값이 다시 만들어지면 '변경됨' 으로 기록되지만 실제로는 바뀌지 않는다).
+ * 대상 수만큼 조회하지 않는다 — 이 회차의 대기 대상에 걸린 현재 값을 한 문장으로 읽고, 풀어서 견주는 동안 `pause` 로 양보한다. 값은 메모리에서만 견준다(지문 · 값을 돌려주지 않는다).
+ * 현재 값을 못 여는 칸(다른 키로 봉인됨 등)은 견주지 못한 수로 센다 — 같다고도 다르다고도 하지 않는다.
+ * @param {Array<{key:string, account:string, value:string}>} items @param {{pause?:()=>Promise<void>|void}} [o]
+ * @returns {Promise<{same:Array<{key:string, account:string}>, uncompared:number}>}
+ */
+export async function sameAsCurrent(opId, items, { pause = null } = {}) {
+  const db = await pwDb();
+  const want = new Map();
+  for (const it of items) want.set(`${it.key}\n${it.account}`, it);
+  const same = []; let uncompared = 0;
+  const rows = db.all("SELECT l.key AS key, l.account AS account, l.cur AS cur FROM ledger l JOIN op_targets ot ON ot.key = l.key WHERE ot.op_id = ? AND ot.state = 'pending' AND l.cur IS NOT NULL", opId);
+  for (const r of rows) {
+    const it = want.get(`${r.key}\n${r.account}`);
+    if (!it) continue;
+    const o = openStrict(r.cur);
+    if (!o.ok) uncompared += 1;
+    else if (o.value === it.value) same.push({ key: r.key, account: r.account });
+    if (pause) await pause();
+  }
+  return { same, uncompared };
+}
+
 const pubRow = (r) => ({
   key: r.key, account: r.account, name: r.name || '', ip: r.ip || '', corp: r.corp || '', kind: r.kind || '',
   phase: r.phase, campaign: r.campaign || '', hasCurrent: !!r.cur, hasPrevious: !!r.prev, hasPlan: !!r.plan, planOp: r.plan_op || '',

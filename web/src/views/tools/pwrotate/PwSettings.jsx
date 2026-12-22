@@ -1,9 +1,11 @@
 /** 설정 — 2인 승인 · 단계 비율 · 시도 상한(잠금 방지) · 허용 시간 창 · 차단기 · 복잡도 · 기본 계정(v3.92). 저장은 본인 OTP. */
 import React, { useEffect, useState } from 'react';
 import Select from '../../../components/Select.jsx';
-import { postJson, putJson } from '../../../api.js';
-import { fmtTs } from './pwText.js';
-import { ActMsg, Note, OtpField, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import DataList from '../../../components/DataList.jsx';
+import { STable } from '../../../components/STable.jsx';
+import { fetchJson, postJson, putJson } from '../../../api.js';
+import { clockInWindow, fmtTs, tzClock, tzKnown, tzNames, tzRows } from './pwText.js';
+import { ActMsg, Badge, Note, OtpField, StaleNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const numField = { width: 90 };
 
@@ -21,6 +23,64 @@ function C({ label, checked, onChange, hint }) {
   return (
     <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
       <span>{label}{hint ? <span className="muted" style={{ display: 'block', fontSize: 12 }}>{hint}</span> : null}</span></label>
+  );
+}
+
+/** 그 시간대의 지금 시각 + 허용 창 안 · 밖(창을 쓸 때만). 모르는 시간대는 그렇게 말한다(시각을 지어내지 않는다). */
+function TzNow({ tz, win, now }) {
+  if (!tz) return <span className="muted">—</span>;
+  const hm = tzClock(tz, now);
+  if (!hm) return <span style={{ color: 'var(--amber)' }}>이 브라우저가 모르는 시간대 이름</span>;
+  const inside = win?.enabled ? clockInWindow(win, hm) : null;
+  return <span style={rowStyle}><span>{hm}</span>{inside == null ? null : <Badge tone={inside ? 'green' : 'gray'}>{inside ? '지금 창 안' : '지금 창 밖'}</Badge>}</span>;
+}
+
+/**
+ * 법인별 시간대 표(v3.118) — 허용 시간 창을 법인의 현지 시각으로 계산하게 한다. 서버는 지도(법인 id → IANA 시간대)를 **통째로** 받는다(줄을 지우려면 그 줄 없이 저장).
+ *   법인은 대상 · AD 연결 탭과 같은 법인(vCenter) 목록에서 고른다. 시간대 이름이 틀리면 서버가 저장을 거절한다(400 — OTP 를 쓰기 전에 본다).
+ */
+function TzByCorp({ win, vcs, vcErr, max, now, onChange }) {
+  const [corp, setCorp] = useState('');
+  const [tz, setTz] = useState('');
+  const map = win?.tzByCorp && typeof win.tzByCorp === 'object' ? win.tzByCorp : {};
+  const rows = tzRows(map, vcs || []);
+  const free = (vcs || []).filter((v) => !(v.id in map));
+  const full = max != null && rows.length >= max;
+  const put = (id, v) => onChange({ ...map, [id]: v });
+  const del = (id) => { const next = { ...map }; delete next[id]; onChange(next); };
+  const add = () => { if (!corp || !tz.trim()) return; put(corp, tz.trim()); setCorp(''); setTz(''); };
+  return (
+    <div data-pw-tzcorp="" style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+      <b>법인별 시간대{rows.length ? ` (${rows.length}곳)` : ''}</b>
+      <DataList id="pw-tz-names">{tzNames().map((n) => <option key={n} value={n} />)}</DataList>
+      {rows.length ? (
+        <STable minWidth={520}>
+          <thead><tr><th>법인</th><th data-nosort="">시간대(IANA 이름)</th><th data-nosort="">지금 현지 시각</th><th data-nosort="">삭제</th></tr></thead>
+          <tbody>{rows.map((r) => (
+            <tr key={r.corp}>
+              <td style={{ overflowWrap: 'anywhere' }}>{r.name}{r.known || !vcs ? null : <span title="법인(vCenter) 목록에 없는 값입니다 — 어느 법인에도 적용되지 않습니다. 지우세요."> <Badge tone="amber">목록에 없음</Badge></span>}</td>
+              <td><input className="input" aria-label={`${r.name} 시간대`} list="pw-tz-names" value={r.tz} onChange={(e) => put(r.corp, e.target.value)} placeholder="Europe/Warsaw" style={{ width: 190, maxWidth: '100%', minWidth: 0, borderColor: r.tz && !tzKnown(r.tz) ? 'var(--amber)' : undefined }} /></td>
+              <td><TzNow tz={r.tz} win={win} now={now} /></td>
+              <td><button type="button" className="btn" style={{ fontSize: 11 }} onClick={() => del(r.corp)}>삭제</button></td>
+            </tr>
+          ))}</tbody>
+        </STable>
+      ) : <Note>따로 정한 법인이 없습니다 — 모든 법인을 기본 시간대로 계산합니다.</Note>}
+      <StaleNote error={vcErr} />
+      <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
+        <label className="muted" style={{ ...fieldStyle, flex: '1 1 160px' }}>법인(vCenter)
+          <Select className="input" value={corp} onChange={(e) => setCorp(e.target.value)} disabled={!vcs || full} style={{ minWidth: 0 }}>
+            <option value="">{!vcs ? (vcErr ? '(법인 목록을 읽지 못함)' : '(법인 목록을 읽는 중…)') : '선택…'}</option>
+            {free.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </Select></label>
+        <label className="muted" style={{ ...fieldStyle, flex: '1 1 160px' }}>시간대(IANA 이름)
+          <input className="input" list="pw-tz-names" value={tz} onChange={(e) => setTz(e.target.value)} placeholder="America/New_York" disabled={full} style={{ minWidth: 0 }} /></label>
+        <button type="button" className="btn" disabled={!corp || !tz.trim() || full} onClick={add}>추가</button>
+      </div>
+      {tz.trim() ? <div style={{ fontSize: 12 }}><TzNow tz={tz.trim()} win={win} now={now} /></div> : null}
+      {full ? <Note tone="amber">법인별 시간대는 {max}곳까지 둘 수 있습니다.</Note> : null}
+      <Note>추가 · 수정 · 삭제는 아래 ‘설정 저장’ 을 눌러야 적용됩니다. 시간대는 IANA 이름(예: Asia/Seoul · Europe/Warsaw · America/New_York)으로 넣습니다 — 서버가 모르는 이름이면 저장을 거절하고 무엇이 틀렸는지 알려 줍니다(OTP 는 쓰이지 않습니다).</Note>
+    </div>
   );
 }
 
@@ -45,6 +105,16 @@ export default function PwSettings({ status }) {
   const [winLogin, setWinLogin] = useState((status.settings.winLogin || []).join(', '));
   const [otp, setOtp] = useState('');
   const act = useAct();
+  // 법인(vCenter) 목록 — 법인별 시간대의 법인 선택 · 이름 표시(대상 · AD 연결 탭과 같은 출처). 들어올 때 한 번만 읽는다.
+  const [vcs, setVcs] = useState(null);
+  const [vcErr, setVcErr] = useState('');
+  useEffect(() => {
+    let live = true;
+    fetchJson('/admin/pwrotate/targets', { kind: 'esxi' }).then((r) => { if (live) { setVcs(r.vcenters || []); setVcErr(''); } }).catch((e) => { if (live) setVcErr(`법인 목록을 읽지 못했습니다 — 새 법인은 추가할 수 없습니다(있는 줄의 수정 · 삭제는 됩니다). ${e.message || ''}`); });
+    return () => { live = false; };
+  }, []);
+  // 현지 시각 표시의 기준 — 그릴 때의 시각(분 단위 표시). 따로 시계를 돌리지 않는다: 이 탭은 상태 폴링 · 입력마다 다시 그려진다.
+  const now = Date.now();
   // 약화하는 변경은 다른 설정 소유자가 승인해야 적용된다 — 대기 중인 요청(상태 응답 · 방금 한 저장의 응답 가운데 최신)
   const [pending, setPending] = useState(undefined);
   const pend = pending !== undefined ? pending : status.settingsPending || null;
@@ -121,7 +191,10 @@ export default function PwSettings({ status }) {
             <label className="muted" style={fieldStyle}>끝<input className="input" value={s.window?.end || ''} onChange={(e) => sub('window', { end: e.target.value })} placeholder="06:00" style={numField} /></label>
             <label className="muted" style={{ ...fieldStyle, flex: '1 1 160px' }}>기본 시간대<input className="input" value={s.window?.tz || ''} onChange={(e) => sub('window', { tz: e.target.value })} placeholder="Asia/Seoul" style={{ minWidth: 0 }} /></label>
           </div>
-          <Note>법인마다 현지 시각이 다릅니다 — 법인별 시간대를 따로 정하지 않은 법인은 기본 시간대로 계산합니다.</Note>
+          <div style={{ fontSize: 12 }}><span className="muted">기본 시간대의 지금 시각: </span><TzNow tz={s.window?.tz || ''} win={s.window} now={now} /></div>
+          <Note>법인마다 현지 시각이 다릅니다 — 아래 표에서 법인별 시간대를 따로 정하지 않은 법인은 기본 시간대로 계산합니다.</Note>
+          <TzByCorp win={s.window} vcs={vcs} vcErr={vcErr} max={L.tzByCorp ?? null} now={now} onChange={(m) => sub('window', { tzByCorp: m })} />
+          {status.settings.window?.enabled ? <Note tone="amber">허용 시간 창을 쓰는 중에 시간대(기본 · 법인별 — 추가 · 수정 · 삭제)를 바꾸면 보호를 약하게 하는 변경으로 봅니다{status.weakenText?.['window-moved'] ? `: ${status.weakenText['window-moved']}` : ''}. {status.settingsApprovers === 0 ? '지금은 승인할 다른 설정 소유자가 없어 바로 적용됩니다(감사 로그에 남습니다).' : '다른 설정 소유자가 승인해야 적용됩니다.'}</Note> : null}
           <b>새 값 기준</b>
           <div style={rowStyle}>
             <N label="최소 길이" value={s.complexity?.minLen} onChange={(v) => sub('complexity', { minLen: v })} range={L.minLen} unit="자" />
@@ -141,7 +214,7 @@ export default function PwSettings({ status }) {
             <div style={{ fontSize: 12.5, minWidth: 0 }}>
               <div className="muted" style={{ marginBottom: 4 }}>바뀌는 값 전부(약화가 아닌 칸도 함께 적용됩니다)</div>
               <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {pend.changes.map((c) => <li key={c.key} style={{ overflowWrap: 'anywhere' }}><b>{SETTING_LABEL[c.key] || (c.key.startsWith('window.tzByCorp.') ? `법인 시간대 · ${c.key.slice(16)}` : c.key)}</b>: {c.before} → {c.after}</li>)}
+                {pend.changes.map((c) => <li key={c.key} style={{ overflowWrap: 'anywhere' }}><b>{SETTING_LABEL[c.key] || (c.key.startsWith('window.tzByCorp.') ? `법인 시간대 · ${(vcs || []).find((v) => v.id === c.key.slice(16))?.name || c.key.slice(16)}` : c.key)}</b>: {c.before} → {c.after}</li>)}
               </ul>
             </div>
           ) : null}

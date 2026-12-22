@@ -1,5 +1,6 @@
 /** 서버 관리자 비밀번호 일괄 변경 — 탭들이 함께 쓰는 작은 조각(v3.92). */
 import React, { useCallback, useRef, useState } from 'react';
+import { Modal } from '../../../components/Modal.jsx';
 import { stateTone } from './pwText.js';
 
 export const boxStyle = { border: '1px solid var(--border)', borderRadius: 10, padding: 14, background: 'var(--panel)', minWidth: 0 };
@@ -81,4 +82,29 @@ export function SecretInput({ value, onChange, placeholder = '', width = 260, ar
 
 export function Note({ children, tone }) {
   return <div className="muted" style={{ fontSize: 12, lineHeight: 1.6, color: tone === 'amber' ? 'var(--amber)' : tone === 'red' ? 'var(--red)' : undefined, overflowWrap: 'anywhere' }}>{children}</div>;
+}
+
+/**
+ * 확인 창(v3.118 — 공용 `Modal` 위에 얹은 것. `window.confirm` 을 쓰지 않는다): 본문(무엇이 일어나는지 · 수)을 보인 뒤 **한 번 더 눌러야** 실행한다.
+ *   `ready` 가 거짓이면 실행 버튼이 잠긴다(읽는 중 · 읽기 실패 · 확인 체크 전). 닫기 · 배경 · ESC 는 아무것도 하지 않고 닫는다.
+ */
+export function ConfirmModal({ title, onClose, onConfirm, confirmLabel = '실행', ready = true, busy = false, danger = false, msg = null, children }) {
+  return (
+    <Modal title={title} onClose={onClose} width={520}>
+      <div data-pw-confirm="" style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+        {children}
+        <ActMsg msg={msg} />
+        <div style={{ ...rowStyle, justifyContent: 'flex-end' }}>
+          <button type="button" className="btn" onClick={onClose}>그만두기</button>
+          <button type="button" className="btn" disabled={!ready || busy} onClick={onConfirm} style={danger ? { borderColor: 'var(--red)', color: 'var(--red)' } : undefined}>{confirmLabel}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** 같은 서버의 다른 통로 대상(v3.118 — 서버가 `twin: { key, name }` 을 줄 때만. 없으면 아무것도 그리지 않는다). */
+export function TwinNote({ twin }) {
+  if (!twin || typeof twin !== 'object' || !twin.key) return null;
+  return <div className="muted" data-pw-twin="" title="같은 서버가 다른 통로(VM 게스트 작업 · 서버 등록부의 SSH/WinRM)로도 대상에 있습니다 — 둘 다 변경을 시도하고, 한쪽에서 이미 바뀐 계정은 다시 바꾸지 않고 메모를 남깁니다." style={{ fontSize: 11, overflowWrap: 'anywhere' }}>같은 서버: {twin.name || twin.key}</div>;
 }

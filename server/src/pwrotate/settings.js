@@ -21,6 +21,7 @@ export const LIMITS = Object.freeze({
   pilotMax: 200, waves: 6, accounts: 6, winrmPort: [1, 65535],
   minLen: [MIN_LEN_FLOOR, MAX_LEN_CEIL], reverifyHours: [0, 168], breaker: Object.freeze({ consecutive: [2, 20], sameReason: [2, 50], minSample: [5, 200], failPct: [5, 90] }),   // v3.116: 화면이 이 범위를 읽는다(웹에 같은 숫자를 박지 않는다)
   pilotSharePct: 10, pilotFloor: 5,   // 2인 승인이 켜진 회차의 시험 대수 상한 — 대상의 10%(적어도 5대)까지(v3.93)
+  tzByCorp: 100,                      // 법인별 시간대 지도의 법인 수 상한(v3.118 — 화면이 이 값을 읽는다)
 });
 export const DEFAULTS = Object.freeze({
   twoPerson: true,                    // 마지막(전체) 단계 2인 승인 — 기본 켬(2026-12-16 사용자 결정)
@@ -40,7 +41,7 @@ export const DEFAULTS = Object.freeze({
 });
 
 const clampInt = (v, [lo, hi], d) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && typeof v !== 'boolean' && v !== '' && v != null ? Math.min(hi, Math.max(lo, n)) : d; };
-const validTz = (tz) => { if (typeof tz !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/.test(tz)) return false; try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } };
+export const validTz = (tz) => { if (typeof tz !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/.test(tz)) return false; try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } };
 /** 법인의 시간대(설정에 없으면 기본 시간대). */
 export const tzOfCorp = (win, corp) => win?.tzByCorp?.[corp] || win?.tz || 'Asia/Seoul';
 const HHMM = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
@@ -69,7 +70,7 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
   const accts = (arr, re, d) => (Array.isArray(arr) ? [...new Set(arr.map((a) => String(a ?? '').trim()).filter((a) => re.test(a)))].slice(0, LIMITS.accounts) : [...d]);
   const bw = obj(base.window) || DEFAULTS.window; const w = obj(o.window) || {};
   const bb = obj(base.breaker) || DEFAULTS.breaker; const b = obj(o.breaker) || {};
-  const tzMap = (m) => Object.fromEntries(Object.entries(obj(m) || {}).filter(([k, v]) => k.length <= 128 && validTz(v)).slice(0, 100));
+  const tzMap = (m) => Object.fromEntries(Object.entries(obj(m) || {}).filter(([k, v]) => k.length <= 128 && validTz(v)).slice(0, LIMITS.tzByCorp));
   const linuxLogin = accts(o.linuxLogin, ACCOUNT_RE, base.linuxLogin);
   const winLogin = accts(o.winLogin, WIN_ACCOUNT_RE, base.winLogin);
   const keep = (arr, d) => (arr.length ? arr : (Array.isArray(d) && d.length ? [...d] : null));
@@ -104,6 +105,33 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
   };
 }
 
+/**
+ * 저장 요청의 **형식 검사**(순수 — 파일 · 원장 · 등록부를 읽지 않는다. v3.118). 문제가 있으면 400 오류 객체, 없으면 null.
+ *   라우트가 OTP 확인 **앞**에서 부르고(형식이 틀린 요청에 1회용 OTP 를 쓰지 않게), `proposeSettings` · `saveSettings` 도 같은 함수를 지난다(판정 하나).
+ *  · 디렉터리(도메인) 계정 꼴 — 말없이 걸러 기본 계정으로 바꾸지 않는다(v3.94).
+ *  · 시간대(기본 · 법인별) — 예전에는 틀린 IANA 이름을 말없이 걸렀다: 법인 줄이 저장되지 않은 채 '저장했습니다' 로 답했고 그 법인은 기본 시간대로 돌았다.
+ *    칸이 **왔을 때만** 본다(안 준 칸은 지금 값 유지 — normalizeSettings 규칙 그대로). 법인이 등록부에 있는지는 여기서 보지 않는다(등록부를 읽는 검사 — 라우트가 OTP 뒤에).
+ */
+export function settingsFormatIssue(input) {
+  const err = (reason, code) => Object.assign(new Error(reason), { status: 400, expose: true, code });
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return err('설정 값(settings)이 없거나 형식이 아닙니다 — 저장하지 않았습니다', 'bad-input');
+  { const bad = [...directoryAccountsIn(input.linuxLogin), ...directoryAccountsIn(input.winLogin)]; if (bad.length) return err(DIRECTORY_ACCOUNT_TEXT, 'directory-account'); }
+  const w = input.window;
+  if (w == null) return null;
+  if (typeof w !== 'object' || Array.isArray(w)) return err('허용 시간 창(window)의 형식이 올바르지 않습니다 — 저장하지 않았습니다', 'bad-input');
+  const show = (v) => (typeof v === 'string' ? v.slice(0, 40) : '글자가 아님');
+  if (w.tz != null && w.tz !== '' && !validTz(w.tz)) return err(`기본 시간대를 알 수 없습니다(${show(w.tz)}) — IANA 이름으로 넣으세요(예: Asia/Seoul). 저장하지 않았습니다`, 'bad-timezone');
+  if (w.tzByCorp == null) return null;
+  if (typeof w.tzByCorp !== 'object' || Array.isArray(w.tzByCorp)) return err('법인별 시간대(tzByCorp)의 형식이 올바르지 않습니다 — 저장하지 않았습니다', 'bad-input');
+  const entries = Object.entries(w.tzByCorp);
+  if (entries.length > LIMITS.tzByCorp) return err(`법인별 시간대는 ${LIMITS.tzByCorp}곳까지입니다 — 저장하지 않았습니다`, 'bad-input');
+  for (const [corp, tz] of entries) {
+    if (!corp || corp.length > 128) return err('법인별 시간대에 법인 값이 비었거나 너무 깁니다 — 저장하지 않았습니다', 'bad-input');
+    if (!validTz(tz)) return err(`법인별 시간대를 알 수 없습니다(${corp.slice(0, 60)}: ${show(tz)}) — IANA 이름으로 넣으세요(예: Europe/Warsaw). 저장하지 않았습니다`, 'bad-timezone');
+  }
+  return null;
+}
+
 let _loadError = null;
 export const settingsLoadError = () => _loadError;
 
@@ -123,7 +151,8 @@ export function saveSettings(input) {
   // 읽기 오류(권한 · I/O)로 못 읽은 원본을 기본값 위에 덮어쓰지 않는다(반증 v3.93-3 — 화면은 버튼만 잠갔다). 손상본은 이미 옆에 보존돼 새로 저장해도 된다.
   { const r = readJsonFile(FILE()); if (r.kind !== 'ok' && r.kind !== 'missing' && r.kind !== 'corrupt') throw Object.assign(new Error('설정 파일을 읽지 못해 저장하지 않습니다 — 원본을 덮어쓰지 않도록 파일 권한 · 상태를 먼저 확인하세요'), { status: 503, code: 'settings-unreadable' }); }
   // 디렉터리(도메인) 계정 꼴은 말없이 걸러 기본 계정으로 바꾸지 않고 거절한다(v3.94 — 사람이 넣은 줄 알게)
-  { const bad = [...directoryAccountsIn(input?.linuxLogin), ...directoryAccountsIn(input?.winLogin)]; if (bad.length) throw Object.assign(new Error(DIRECTORY_ACCOUNT_TEXT), { status: 400, expose: true, code: 'directory-account' }); }
+  // 시간대(기본 · 법인별)도 같다(v3.118 — 판정은 settingsFormatIssue 하나)
+  { const issue = settingsFormatIssue(input ?? {}); if (issue) throw issue; }
   const next = normalizeSettings(input, loadSettings());
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });
   _loadError = null;
@@ -233,7 +262,7 @@ export function pendingSettings(at = Date.now()) {
 export function proposeSettings(input, { by = '', approvers = 0, at = Date.now() } = {}) {
   const before = loadSettings();
   { const r = readJsonFile(FILE()); if (r.kind !== 'ok' && r.kind !== 'missing' && r.kind !== 'corrupt') throw settingsError(503, '설정 파일을 읽지 못해 저장하지 않습니다 — 원본을 덮어쓰지 않도록 파일 권한 · 상태를 먼저 확인하세요', 'settings-unreadable'); }
-  { const bad = [...directoryAccountsIn(input?.linuxLogin), ...directoryAccountsIn(input?.winLogin)]; if (bad.length) throw settingsError(400, DIRECTORY_ACCOUNT_TEXT, 'directory-account'); }
+  { const issue = settingsFormatIssue(input ?? {}); if (issue) throw issue; }
   const next = normalizeSettings(input, before);
   const weak = weakenings(before, next);
   if (!weak.length || !(approvers > 0)) {

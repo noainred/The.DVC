@@ -9,6 +9,8 @@
  *  · **공통 계정**(여러 서버가 함께 쓰는 저장 값 — 법인 공통 credRef · 계층 지정 · iDRAC 스캔 대역 계정)은 서버 한 대의 검증으로 바꾸지 않는다. 회차를 닫을 때
  *    `syncSharedForOp` 이 본다(v3.94 — 사용자 결정 '권장안'): 회차가 **단일 비밀번호** 방식이고, 그 계정을 쓰는 서버가 **전부** 이 회차에서 검증됐고(같은 계정 이름),
  *    그 새 값이 전부 같을 때만 갱신한다. 하나라도 다르거나 검증되지 않았으면 건드리지 않고 '낡게 된 공통 계정' 으로 센다(값 · 지문은 싣지 않는다).
+ *    v3.118(사용자 결정 '작전 단위로'): '검증됐다' 는 **같은 작전 이름(campaign)의 회차 전체**로 본다 — 같은 작전을 법인별 회차로 나눠도 마지막 회차를 닫을 때 갱신된다.
+ *    닫는 회차가 그 계정을 쓰는 서버를 **하나라도 직접 검증했을 때만** 본다(아래 `syncSharedForOp` 의 주석).
  *    OS 공통 계정의 쓰기는 서버 접속 화면과 **같은 길**(sshaccess `saveAccountChecked` — 그 계정을 쓰는 서버 한 대로 먼저 로그인 · 판 · 정지 풀기)로만 한다 —
  *    서버 쪽 승인 · 표지(inherit · credRef · addrOnly)는 건드리지 않는다. 스캔 대역은 `saveScanRanges`(대역 · 엣지 · 계정이 그대로라 실행 이력이 남는다).
  *  · **법인 엣지의 등록부**(v3.94): 위임 실행(edge:<agent>) 대상이 검증되면 엣지 워커가 `syncEdgeStored` 로 **자기 등록부의 같은 주소 항목**을 갱신한다 — 판정은 중앙과
@@ -311,7 +313,9 @@ export async function syncEdgeStored({ mode, targets = [], results = [], secrets
     const sec = secrets && typeof secrets === 'object' ? secrets[t.key] : null;
     for (const a of Array.isArray(r.accounts) ? r.accounts : []) {
       if (!a || a.state !== 'changed' || typeof a.account !== 'string') continue;   // 검증된 계정만 — 결과 모름 · 검증 대기는 건드리지 않는다
-      const v = mode === 'change' ? sec?.plan?.[a.account] : (Array.isArray(sec?.verify) ? sec.verify.find((x) => x && x.account === a.account)?.value : null);
+      // v3.118(항목 1): '다른 통로에서 이미 변경됨' 으로 닫힌 계정의 서버 값은 **짝 값**이다 — 자기 예정 값(plan)은 서버에 넣은 적이 없다(그것을 등록부에 적으면 수집이 틀린 값으로 로그인한다)
+      const twinV = mode === 'change' && a.reason === 'twin-changed';
+      const v = twinV ? sec?.twin?.values?.[a.account] : mode === 'change' ? sec?.plan?.[a.account] : (Array.isArray(sec?.verify) ? sec.verify.find((x) => x && x.account === a.account)?.value : null);
       if (!(typeof v === 'string' && v !== '')) { out.skipped += 1; why('no-value'); continue; }
       let s;
       try { s = await _sync({ key: t.key, vcenterId: t.vcenterId, family: t.family, host: t.host, channel: t.channel, port: t.port }, a.account, v, { match: 'host' }); }
@@ -331,9 +335,9 @@ export async function syncEdgeStored({ mode, targets = [], results = [], secrets
 /* ── 공통 계정 · iDRAC 스캔 대역(회차 단위 — v3.94) ─────────────────────── */
 
 /**
- * 공통 값 하나를 갱신해도 되는가(순수) — 그 값을 쓰는 서버가 **전부** 이 회차에서 검증됐고 새 값이 전부 같을 때만.
- * @param {string[]} userKeys 그 공통 값을 쓰는 서버의 대상 key 전부 · @param {(key:string)=>string|null} fpOf 이 회차가 그 서버 · 그 계정에 검증한 새 값의 지문(검증되지 않았으면 null)
- * @returns {'none'|'update'|'stale'} none = 이 회차가 그 서버들을 건드리지 않았다 · stale = 일부만 바뀌었거나 값이 갈린다(건드리지 않는다 — 저장 값이 낡았다)
+ * 공통 값 하나를 갱신해도 되는가(순수) — 그 값을 쓰는 서버가 **전부** 이 작전(v3.118 — 같은 작전 이름의 회차 전체)에서 검증됐고 새 값이 전부 같을 때만.
+ * @param {string[]} userKeys 그 공통 값을 쓰는 서버의 대상 key 전부 · @param {(key:string)=>string|null} fpOf 이 작전이 그 서버 · 그 계정에 검증한 새 값의 지문(검증되지 않았으면 null)
+ * @returns {'none'|'update'|'stale'} none = 이 작전이 그 서버들을 건드리지 않았다 · stale = 일부만 바뀌었거나 값이 갈린다(건드리지 않는다 — 저장 값이 낡았다)
  */
 export function sharedVerdict(userKeys, fpOf, { single = false } = {}) {
   const fps = userKeys.map((k) => fpOf(k));
@@ -365,13 +369,24 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     }
     const single = op.cfg?.method === 'single';
     const db = await pwDb();
-    // 이 회차가 검증했고 지금도 원장의 현재 값인 (서버, 계정) — 대상 수만큼 SQL 을 돌리지 않는다(한 문장)
-    const verified = new Map();   // key → Map<계정 소문자, 원장의 계정 이름>
-    for (const r of db.all("SELECT DISTINCT h.key AS key, h.account AS account FROM ledger_hist h JOIN ledger l ON l.key = h.key AND l.account = h.account WHERE h.op_id = ? AND h.event = 'verified' AND l.phase = 'verified' AND l.plan IS NULL AND l.cur IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account)", op.id)) {
+    // v3.118(사용자 결정 '작전 단위로' — 재현: 같은 작전을 법인별 회차 둘로 나누면 어느 회차도 '전부' 를 채우지 못해 공통 값이 영영 낡은 채였다):
+    //   **같은 작전 이름(campaign)의 어느 회차에서든** 검증됐고 지금도 원장의 현재 값인 (서버, 계정). 원장 행의 campaign 은 그 현재 값을 검증한 회차의 작전 이름이다
+    //   (`commitVerified` 가 적고, 포탈이 검증하지 않은 값이 현재 값 자리에 오면 `markCheck` 가 비운다) — 닫힌 회차 · 이력이 정리된 회차의 것도 원장에 남아 있다.
+    //   예정 값이 걸려 있거나(다른 회차가 바꾸는 중 · 결과 모름) 거부 표지가 있는 계정은 들어오지 않는다. 대상 수만큼 SQL 을 돌리지 않는다(한 문장 · mine = 이 회차가 직접 검증했다).
+    //   · 종류(OS · iDRAC)는 아래 분기가 보는 대상 key 의 접두(bm: · vm: · idrac:)로 갈린다 — 같은 작전 이름의 OS 회차와 iDRAC 회차는 서로의 서버를 세지 않는다.
+    //   · **닫는 회차가 그 공통 값을 쓰는 서버를 하나도 직접 검증하지 않았으면 보지 않는다**(`own` — 'none'): 이 회차와 무관한 공통 값을 닫을 때마다 다시 쓰지 않고
+    //     (실패한 저장의 자동 재시도가 되지 않게), 같은 이름을 다시 쓴 옛 작전의 서버만으로는 갱신이 일어나지 않는다.
+    //   · 같은 이름의 **옛 작전**은 원장에서 구별되지 않는다(작전은 이름뿐이다 — 다음 회차가 끝난 서버를 건너뛰는 `campaignDoneKeys` 와 같은 기준). 섞여도 갱신은
+    //     '쓰는 서버 전부의 **원장 현재 값**(거부 표지 없음)이 한 값' 일 때뿐이라, 옛 값이 다르면 낡음으로 남는다(틀린 값을 쓰지 않는다 — 안전 방향).
+    const verified = new Map();   // key → Map<계정 소문자, 원장의 계정 이름> — 이 작전 전체
+    const own = new Set();        // `${key}\n${계정 소문자}` — 그중 이 회차가 직접 검증한 것
+    const ownKeys = new Set();
+    for (const r of db.all("SELECT l.key AS key, l.account AS account, EXISTS (SELECT 1 FROM ledger_hist h WHERE h.op_id = ? AND h.key = l.key AND h.account = l.account AND h.event = 'verified') AS mine FROM ledger l WHERE l.campaign = ? AND l.phase = 'verified' AND l.plan IS NULL AND l.cur IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account)", op.id, String(op.campaign ?? ''))) {
       if (!verified.has(r.key)) verified.set(r.key, new Map());
       verified.get(r.key).set(lc(r.account), r.account);
+      if (r.mine) { own.add(`${r.key}\n${lc(r.account)}`); ownKeys.add(r.key); }
     }
-    if (!verified.size) return out;
+    if (!own.size) return out;
     const memo = new Map();
     const pause = createYielder();
     const valueOf = async (key, acct) => {   // 값은 이 함수 안에서만 — 밖으로는 지문과(갱신할 때) 값 하나만 나간다
@@ -383,8 +398,9 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     };
     const judge = async (keys, acct) => {
       // v3.95: 쓰는 대상이 수천(VM)일 수 있다 — 전부 검증된 것이 아니면 값을 다 풀지 않는다(하나라도 읽히면 낡음 · 판정은 sharedVerdict 와 같다)
-      const mine = keys.filter((k) => verified.get(k)?.has(lc(acct)));
-      if (!mine.length) return { verdict: 'none', value: null };
+      const a = lc(acct);
+      if (!keys.some((k) => own.has(`${k}\n${a}`))) return { verdict: 'none', value: null };   // v3.118: 이 회차가 직접 검증한 서버가 하나는 있어야 본다
+      const mine = keys.filter((k) => verified.get(k)?.has(a));
       if (!single || mine.length < keys.length) {
         for (const k of mine) if (await valueOf(k, acct)) return { verdict: 'stale', value: null };
         return { verdict: 'none', value: null };
@@ -426,7 +442,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           if (r?.ok) out.accounts.updated += 1; else { out.accounts.failed += 1; out.accounts.stale += 1; }
         }
       }
-      await syncGuestShared({ D, out, judge, touched: await touchedVcenters(db, op.id, verified) });
+      await syncGuestShared({ D, out, judge, touched: await touchedVcenters(db, op.id, ownKeys) });
     } else if (op.kind === 'idrac') {
       const D = _deps || {};
       const [SR, R] = await Promise.all([D.scanRanges || import('../idrac/scanRanges.js'), D.idrac || import('../idrac/registry.js')]);
@@ -587,9 +603,9 @@ async function syncGuestShared({ D, out, judge, touched }) {
 }
 
 /** 이 회차가 VM 을 검증한 vCenter — 대상 행의 vcenterId 로 센다(반증 2회차 N2-b: vCenter id 에 콜론이 있을 수 있어 키 접두로 가르면 'vc' 와 'vc:x' 가 섞인다). 한 문장. */
-async function touchedVcenters(db, opId, verified) {
+async function touchedVcenters(db, opId, ownKeys) {
   const set = new Set();
-  for (const r of db.all("SELECT key, corp FROM op_targets WHERE op_id = ? AND key LIKE 'vm:%'", opId)) if (r.corp && verified.has(r.key)) set.add(String(r.corp));   // VM 행의 corp = vcenterId
+  for (const r of db.all("SELECT key, corp FROM op_targets WHERE op_id = ? AND key LIKE 'vm:%'", opId)) if (r.corp && ownKeys.has(r.key)) set.add(String(r.corp));   // VM 행의 corp = vcenterId
   return (vcId) => set.has(String(vcId));
 }
 

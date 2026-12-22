@@ -27,6 +27,7 @@ import { pruneTick } from './prune.js';
 import { poolRun } from '../util/pool.js';
 import { pushAll } from '../util/pushAll.js';
 import { createYielder } from '../util/timeSlice.js';
+import { sameServerKey, twinIndex } from './targets.js';
 
 const now = () => Date.now();
 const _runs = new Map();   // opId → { stop, note, mode }
@@ -67,6 +68,89 @@ function settleRunning(db, opId) {
 }
 
 export const isRunning = (opId) => _runs.has(opId);
+
+/* ── 같은 서버의 두 통로(짝 — v3.118) ──────────────────────────────────── */
+
+/**
+ * 같은 서버 잠금(메모리 · 프로세스 전역 — 회차를 가리지 않는다). 같은 서버(`targets.sameServerKey` — 실행 위치 · 종류 · 주소)의 대상은 **어느 회차의 어느 묶음에서든 한 번에 하나만** 돈다.
+ * VM 게스트 통로와 서버 등록부(SSH · WinRM)가 같은 서버를 동시에 바꾸면 둘 다 옛 값으로 들어가 서로 다른 새 값을 넣고, 한쪽 검증이 거부돼 되돌리기가 다른 쪽 값을 덮는다.
+ * 잡지 못한 대상은 그 묶음에서 빼 뒤로 미룬다(잡은 채로 기다리지 않는다 — 교착이 없다). 재시작하면 잠금도 실행도 함께 사라진다.
+ */
+const _serverBusy = new Map();   // 열쇠 → 풀릴 때 끝나는 Promise
+export const SERVER_WAIT_POLL_MS = 1000;
+const serverKeyOf = (t) => { const ref = jparse(t.ref, {}); return sameServerKey({ channel: t.channel, exec: t.exec, family: ref.family, ip: ref.host }); };
+function lockServers(chunk) {
+  const take = []; const later = []; const mine = [];
+  for (const t of chunk) {
+    const k = serverKeyOf(t);
+    if (k && _serverBusy.has(k)) { later.push(t); continue; }   // 다른 묶음(다른 회차 포함)이나 이 묶음의 앞 대상이 그 서버를 잡고 있다
+    if (k) { let done; _serverBusy.set(k, new Promise((r) => { done = r; })); mine.push([k, done]); }
+    take.push(t);
+  }
+  return { take, later, release: () => { for (const [k, done] of mine.splice(0)) { _serverBusy.delete(k); done(); } } };
+}
+/** 미룬 대상의 서버가 하나라도 풀릴 때까지(또는 잠깐) 기다린다 — 멈춤(run.stop)은 부르는 쪽이 돌 때마다 다시 본다. 아무것도 잡지 않은 채로만 부른다. */
+async function waitServers(rows) {
+  const ps = rows.map((t) => _serverBusy.get(serverKeyOf(t))).filter(Boolean);
+  if (!ps.length) return;
+  let timer; const tick = new Promise((r) => { timer = setTimeout(r, SERVER_WAIT_POLL_MS); timer.unref?.(); });
+  try { await Promise.race([...ps, tick]); } finally { clearTimeout(timer); }
+}
+
+/**
+ * 이 회차 대상의 짝(key → { key, name }). 회차를 만들 때 굳힌 `ref.twin`(전체 대상 목록에서 판정 — 짝이 다른 회차에 있어도 안다)이 있으면 그것만 쓰고,
+ * 그 칸이 없는 회차(v3.118 전에 만든 회차)는 **이 회차의 대상끼리** 같은 판정(`targets.twinIndex`)으로 찾는다. OS 회차만.
+ */
+function twinMapOf(db, op) {
+  const out = new Map();
+  if (op.kind !== 'os') return out;
+  const legacy = [];
+  for (const r of db.all('SELECT key, exec, corp, channel, name, ref FROM op_targets WHERE op_id = ?', op.id)) {
+    const ref = jparse(r.ref, {});
+    if (Object.prototype.hasOwnProperty.call(ref, 'twin')) { const tw = ref.twin; if (tw && typeof tw.key === 'string' && tw.key && tw.key !== r.key) out.set(r.key, { key: tw.key, name: String(tw.name ?? '').slice(0, 80) }); }
+    else legacy.push({ key: r.key, channel: r.channel, exec: r.exec, family: ref.family, ip: ref.host, corp: r.corp, name: r.name });
+  }
+  for (const [k, v] of twinIndex(legacy)) out.set(k, v);
+  return out;
+}
+
+/**
+ * 짝이 **이 작전에서 검증한** 값을 이 대상의 실행 입력에 붙인다(값은 메모리에서만 — 엣지에는 묶음 비밀로). 엔진이 그 값을 옛 후보보다 먼저 넣고, 맞으면 다시 바꾸지 않는다.
+ *  · 이 대상의 원장에 이미 이 작전의 검증 값이 있는 계정은 붙이지 않는다(자기 원장이 더 새 사실이다).
+ *  · 시도 예산 안에서만: 이 서버에서 이미 거부된 (계정, 지문)은 다시 넣지 않고, 짝 값이 들어갈 자리는 **옛 후보를 뒤에서 덜어** 만든다(상한을 넘기지 않는다).
+ */
+async function attachTwin(op, t, input, twin) {
+  const vals = await L.twinValues(op.campaign, twin.key);
+  if (!vals.length) return;
+  const own = new Set(await L.campaignVerifiedAccounts(op.campaign, t.key));
+  const use = vals.filter((v) => !own.has(v.account));
+  if (!use.length) return;
+  const ref = jparse(t.ref, {}); const set = op.cfg.settings; const acc = op.cfg.accounts;
+  const st = await L.attemptState(t.key, { windowMs: set.tryWindowMin * 60_000 });
+  const rej = (n, fp) => st.rejected.has(`${n}\n${fp}`); const rejBy = (n) => st.rejectsByAccount.get(n) || 0;
+  const byAcct = new Map(use.map((v) => [v.account, v]));
+  const suName = (a) => (ref.family === 'linux' && a === 'root' ? 'su:root' : a);
+  const login = [];
+  for (const a of (ref.family === 'windows' ? acc.winLogin : acc.linuxLogin) || []) { const v = byAcct.get(a); if (v && !rej(a, v.fp) && rejBy(a) < set.perAccountTries) login.push(a); }
+  while (login.length && st.rejectsTotal + login.length > set.perTargetTries) login.pop();
+  const check = use.filter((v) => !rej(suName(v.account), v.fp) && rejBy(suName(v.account)) < set.perAccountTries).map((v) => v.account);
+  if (!login.length && !check.length) return;
+  const inLogin = new Set(login);
+  const tries = (Array.isArray(input.tries) ? input.tries : []).filter((x) => !(inLogin.has(x.account) && byAcct.get(x.account).fp === x.fp));   // 같은 값의 옛 후보는 한 번만
+  let budgetHit = false;
+  for (const a of login) while (rejBy(a) + 1 + tries.filter((x) => x.account === a).length > set.perAccountTries) { tries.splice(tries.map((x) => x.account).lastIndexOf(a), 1); budgetHit = true; }
+  while (tries.length && st.rejectsTotal + login.length + tries.length > set.perTargetTries) { tries.pop(); budgetHit = true; }
+  if (check.includes('root') && Array.isArray(input.rootTries)) {
+    const rt = input.rootTries.filter((x) => x.fp !== byAcct.get('root').fp);
+    while (rt.length && rejBy('su:root') + 1 + rt.length > set.perAccountTries) { rt.pop(); budgetHit = true; }
+    input.rootTries = rt;
+  }
+  const used = use.filter((v) => inLogin.has(v.account) || check.includes(v.account));
+  input.tries = tries;
+  if (budgetHit) input.budgetHit = true;
+  input.twin = { values: Object.fromEntries(used.map((v) => [v.account, v.value])), fps: Object.fromEntries(used.map((v) => [v.account, v.fp])), login, check };
+  input._twin = { key: twin.key, name: twin.name };   // 결과 반영용(밖으로 내보내지 않는다)
+}
 
 /**
  * 회차 선점(v3.116 점검 S1 — 재현: 같은 틱에 단계 시작을 두 번 부르면 둘 다 '돌고 있지 않음' 을 보고 같은 서버에 변경 명령을 두 번 보냈다).
@@ -167,6 +251,8 @@ async function applyChange(op, t, input, res, { edge }) {
   const fpValue = input._fpValue || new Map();
   const notes = [];
   const light = lightRow(t);
+  const twinDone = []; let distrust = false;
+  const twinName = String(input._twin?.name || input._twin?.key || '').slice(0, 60);
   const untouched = ['unreachable', 'mismatch', 'excluded'].includes(res.state) || (res.state === 'failed' && !res.accounts.length);
   if (untouched) {
     for (const a of planned) await L.unmarkSent(op.id, t.key, a);
@@ -175,7 +261,24 @@ async function applyChange(op, t, input, res, { edge }) {
     for (const a of res.accounts) {
       seen.add(a.account);
       const oldValue = a.oldFp ? (fpValue.get(a.oldFp) ?? null) : null;
-      if (a.state === 'changed') {
+      if (a.state === 'changed' && a.reason === 'twin-changed') {
+        // 다른 통로(짝)에서 이미 바뀐 값이 이 대상에서도 확인됐다 — 자기 예정 값은 버리고 짝의 값을 이 대상의 현재 값으로 적는다(이 서버에는 아무것도 보내지 않았다).
+        const fp = input.twin?.fps?.[a.account];
+        if (!input._twin || !fp) {
+          // 짝 값을 준 적이 없는 계정에 '이미 변경됨' 이 왔다(엣지 회신) — 믿지 않는다. 예정 값을 올리지도 버리지도 않고 사람이 보게 한다.
+          await L.markCheck(op.id, t.key, a.account, {});
+          a.state = 'check'; a.reason = 'internal'; distrust = true;
+          notes.push(`${a.account}: 보내지 않은 짝 값으로 닫힌 회신 — 서버에서 확인하세요`);
+          continue;
+        }
+        const c = await L.adoptTwin(op.id, op.campaign, t.key, a.account, { twinKey: input._twin.key, fp });
+        if (!c.ok) { await L.unmarkSent(op.id, t.key, a.account); notes.push(`${a.account}: 원장 반영 실패(다른 통로의 값이 그 사이 달라짐 — 그 통로의 원장을 확인하세요)`); continue; }
+        twinDone.push(a.account);
+        if (op.cfg.settings.credSync !== false) {
+          const nv = await L.currentValue(t.key, a.account);
+          if (nv.ok) pushAll(notes, syncNotes(await syncStored(light, a.account, nv.value, { opId: op.id })));
+        }
+      } else if (a.state === 'changed') {
         const c = await L.commitVerified(op.id, op.campaign, t.key, a.account, { oldValue });
         if (!c.ok) { notes.push(`${a.account}: 원장 반영 실패`); continue; }
         if (c.prevIssue) notes.push(`${a.account}: ${L.OLD_ISSUE_TEXT[c.prevIssue]}${c.prevIssue === 'seal-failed' && c.hasPrevious ? ' — 원장의 직전 현재 값이 이전 값으로 남았습니다' : ''}`);
@@ -201,6 +304,13 @@ async function applyChange(op, t, input, res, { edge }) {
     for (const a of lockedSkip) { await L.unmarkSent(op.id, t.key, a); await L.dropPlan(op.id, t.key, a, 'unchanged'); }
     if (lockedSkip.length) notes.push(`잠긴 계정은 바꾸지 않음(${lockedSkip.slice(0, 5).join(', ')})`);
   }
+  // 짝(다른 통로) 메모(값 없음 — 사용자 결정 "변경되었으면 이미 변경 되었다고 메모에"): 이미 바뀌어 다시 바꾸지 않은 계정 · 짝 값이 맞지 않아 이 통로에서 다시 바꾼 계정
+  if (twinDone.length) notes.unshift(`다른 통로(${twinName})에서 이미 변경됨(${twinDone.slice(0, 5).join(', ')})`);
+  if (input._twin && !untouched) {
+    const miss = (res.twinMiss || []).filter((a) => res.accounts.some((r) => r.account === a && r.state === 'changed' && r.reason !== 'twin-changed'));
+    if (miss.length) notes.push(`다른 통로(${twinName})의 값이 맞지 않아 이 통로에서 바꿈(${miss.slice(0, 5).join(', ')}) — 그 통로의 원장 값을 확인하세요`);
+  }
+  if (distrust && res.state === 'changed') { res.state = 'check'; res.reason = 'internal'; }
   db.run('UPDATE op_targets SET state = ?, reason = ?, detail = ?, accounts = ?, done_at = ?, ms = ? WHERE op_id = ? AND key = ?',
     res.state, res.reason || '', notes.join(' · ').slice(0, 300), JSON.stringify(mergeAccounts(t.accounts, res, lockedSkip)), now(), res.ms, op.id, t.key);
   if (res.survey) await saveSurvey(db, op, t, res.survey, res.state, res.reason);
@@ -287,6 +397,9 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   for (const t of chunk) {
     if (mode === 'verify') { inputs.push({ t, input: await verifyInput(op, t, opts, cands) }); continue; }
     const input = await buildTargetInput(op, t, cands);
+    // 같은 서버의 다른 통로(짝)가 이 작전에서 검증한 값이 있으면 먼저 확인하게 붙인다(사전 점검 · 변경 — 옛 후보로 거부를 쌓지 않는다)
+    const twin = run.twins?.get(t.key);
+    if (twin) await attachTwin(op, t, input, twin);
     if (mode === 'change') {
       input.plan = {};
       for (const r of await L.plannedAccounts(op.id, t.key)) { const p = await L.plannedValue(op.id, t.key, r.account); if (p.ok) input.plan[r.account] = p.value; }
@@ -299,7 +412,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
     inputs.push({ t, input });
   }
   // 넣을 조합이 없는 서버(후보 소진 · 시도 상한)는 접속하지 않고 그 자리에서 판정한다
-  const direct = inputs.filter((x) => mode !== 'verify' && !x.input.tries?.length);
+  const direct = inputs.filter((x) => mode !== 'verify' && !x.input.tries?.length && !x.input.twin?.login?.length);
   const send = inputs.filter((x) => !direct.includes(x) && (mode !== 'verify' || x.input.verify.length));
   const results = [];
   for (const x of direct) results.push(await runTarget({}, x.input, mode));
@@ -317,7 +430,7 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
       const agent = exec.slice(5);
       if (mode === 'change') for (const x of send) { for (const a of Object.keys(x.input.plan)) await L.markSent(op.id, x.t.key, a); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, x.t.key); }
       const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, want: input.want, opts: input.opts, budgetHit: input.budgetHit, done: input.done }));
-      const secret = { targets: Object.fromEntries(send.map(({ input }) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via }])) };
+      const secret = { targets: Object.fromEntries(send.map(({ input }) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via, ...(input.twin ? { twin: input.twin } : {}) }])) };
       // 엣지가 자기 등록부로 수집하는 법인: 검증된 서버의 저장 값은 엣지가 그 묶음이 이미 받은 값으로 갱신한다(새 값을 따로 내려보내지 않는다 — B13)
       const r = await enqueueEdgeJob(agent, mode, { targets: pub, credSync: set.credSync !== false }, secret, {
         concurrency: set.concurrency, tag: op.id,
@@ -410,6 +523,7 @@ async function execute(op, mode, rows, run, opts = {}) {
   const set = op.cfg.settings;
   // 검증도 후보를 연다(경유 계정의 옛 값 — 점검 ③-1). 닫힌 회차는 후보가 지워져 빈 목록이다. 열지 못하면 검증은 후보 없이 간다(변경 · 점검은 던진다).
   const cands = mode === 'verify' ? (opts.re ? [] : await openCandidates(op.id).catch(() => [])) : await openCandidates(op.id);
+  if (mode !== 'verify') run.twins = twinMapOf(db, op);
   const groups = new Map();
   for (const t of rows) { if (!groups.has(t.exec)) groups.set(t.exec, []); groups.get(t.exec).push(t); }
   // v3.93 점검 ①-4(재현): 한 그룹이 던지면 poolRun 이 바로 거부돼 회차는 '멈춤' 으로 닫히는데 **다른 그룹은 계속 변경했다**(그 틈에 이어 하기 · 닫기가 열렸다).
@@ -417,9 +531,11 @@ async function execute(op, mode, rows, run, opts = {}) {
   let firstError = null;
   await poolRun([...groups.entries()], GROUP_PARALLEL, async ([exec, list]) => {
    try {
-    for (let i = 0; i < list.length; i += set.batchSize) {
+    // 같은 서버의 대상(짝)은 한 번에 하나만 — 잡지 못한 대상은 줄 끝으로 미룬다(앞쪽이 끝난 뒤에 돈다 · 다른 회차가 잡고 있으면 풀릴 때까지 기다린다)
+    const queue = list.slice();
+    while (queue.length) {
       if (run.stop) break;
-      let chunk = list.slice(i, i + set.batchSize);
+      let chunk = queue.splice(0, set.batchSize);
       if (mode === 'change' && set.window?.enabled) {
         const out = chunk.filter((t) => !inWindow(set.window, tzOfCorp(set.window, t.corp)));
         if (out.length) {
@@ -429,6 +545,11 @@ async function execute(op, mode, rows, run, opts = {}) {
         }
       }
       if (!chunk.length) continue;
+      const lock = lockServers(chunk);
+      if (lock.later.length) pushAll(queue, lock.later);
+      if (!lock.take.length) { await waitServers(lock.later); continue; }
+      chunk = lock.take;
+     try {
       if (mode === 'change') {
         // 반증 3회차(재현): 도는 중에 저장 방식이 평문으로 바뀌거나 키가 바뀌면 변경은 나가는데 원장 반영이 실패했다 — 묶음을 보내기 전에 멈춘다
         const vs = await L.vaultOk(false);
@@ -445,6 +566,7 @@ async function execute(op, mode, rows, run, opts = {}) {
           run.note = v.why === 'consecutive' ? `차단기: 연속 ${v.n}대 실패 — 멈췄습니다` : v.why === 'same-reason' ? `차단기: 같은 원인(${v.reason}) ${v.n}대 — 멈췄습니다` : v.why === 'rate' ? `차단기: 실패 ${v.n}/${v.of}대 — 멈췄습니다` : `차단기: 닿지 못함 ${v.n}/${v.of}대 — 통로 · 망을 확인하세요`;
         }
       }
+     } finally { lock.release(); }
     }
    } catch (e) { run.stop = true; if (!firstError) firstError = e; }
   });
@@ -570,7 +692,7 @@ async function makePlanInner(opId, secrets, { by }) {
   // 사전 점검으로 보니 바꿀 계정이 전부 이 작전에서 이미 검증된 서버 — 건너뜀으로 닫는다(새 값이 없어 영영 대기로 남지 않게)
   if (allDone.length) { db.tx(() => { for (const t of allDone) db.run("UPDATE op_targets SET state = 'skipped', reason = '', done_at = ? WHERE op_id = ? AND key = ? AND state = 'pending'", now(), op.id, t.key); }); rows = rows.filter((t) => !allDone.includes(t)); }
   if (!items.length) {
-    if (allDone.length) return { ok: true, servers: 0, values: 0, lengths: { min: 0, max: 0 }, excluded: hit.length, sameValue: 0, skipped: allDone.length };
+    if (allDone.length) return { ok: true, servers: 0, values: 0, lengths: { min: 0, max: 0 }, excluded: hit.length, sameValue: 0, skipped: allDone.length, uncompared: 0 };
     throw opError(400, '바꿀 계정이 없습니다');
   }
   const pause = createYielder();
@@ -580,6 +702,14 @@ async function makePlanInner(opId, secrets, { by }) {
   if (!r.ok) {
     const byKey = new Map(items.map((i) => [i.key, i]));
     return { ok: false, errors: r.errors || [], failures: (r.failures || []).slice(0, 200).map((f) => ({ key: byKey.get(f.key)?.tkey || '', name: byKey.get(f.key)?.name || '', account: byKey.get(f.key)?.account || '', corp: byKey.get(f.key)?.corp || '', issues: f.issues.map((c) => ISSUE_TEXT[c] || c) })), failureCount: (r.failures || []).length };
+  }
+  // v3.118(사용자 결정 '거절'): 만든 값이 그 (서버, 계정)의 원장 현재 값과 같으면 **아무 값도 기록하지 않고** 거절한다 — 같은 비밀 문구 · 같은 단일 값을 다시 넣으면
+  //   '변경됨' 으로 기록되지만 실제로는 바뀌지 않는다. 현재 값을 못 여는 칸은 견주지 못한 수(uncompared)로 알리고 통과시킨다(같다고 넘겨짚지 않는다).
+  //   짝의 값을 현재 값으로 적은 대상(다른 통로에서 이미 변경됨)도 같은 규칙이다 — 그 값이 그 서버의 현재 값이다.
+  const cmp = await L.sameAsCurrent(op.id, items.map((it) => ({ key: it.tkey, account: it.account, value: r.values.get(it.key) })), { pause });
+  if (cmp.same.length) {
+    const byId = new Map(items.map((i) => [i.key, i]));
+    return { ok: false, errors: [], failures: cmp.same.slice(0, 200).map((f) => { const i = byId.get(`${f.key}\n${f.account}`); return { key: f.key, name: i?.name || '', account: f.account, corp: i?.corp || '', issues: [ISSUE_TEXT['same-as-current']] }; }), failureCount: cmp.same.length, uncompared: cmp.uncompared };
   }
   // v3.116 점검 A3(실측 — 8,000대 × 계정 2 에서 1.1초 한 덩어리): 값의 봉인 · 기록을 서버 경계에서 자른 묶음으로 나눠 쓰고 묶음 사이에 양보한다.
   //   묶음 하나는 한 트랜잭션이다(한 서버의 계정들은 같은 묶음 — 서버가 '값이 반만 있는' 채로 남지 않는다). 이 회차는 선점돼 있어(claim) 양보하는 동안 시작 · 닫기가 끼어들지 못한다.
@@ -609,7 +739,7 @@ async function makePlanInner(opId, secrets, { by }) {
   for (const v of r.values.values()) { min = Math.min(min, v.length); max = Math.max(max, v.length); }
   await saveCfg();
   // servers = **값을 만든** 서버 수(v3.116 점검 A4 — 예전에는 사전 점검을 통과한 행 수라, 바꿀 계정이 없어 값을 못 받은 서버까지 셌다)
-  return { ok: true, servers: planned.size, values: items.length, lengths: { min, max }, excluded: hit.length, sameValue: r.sameValue || 0, skipped: allDone.length };
+  return { ok: true, servers: planned.size, values: items.length, lengths: { min, max }, excluded: hit.length, sameValue: r.sameValue || 0, skipped: allDone.length, uncompared: cmp.uncompared };
 }
 
 /* ── 단계 실행 ──────────────────────────────────────────────────────────── */
@@ -829,4 +959,4 @@ export async function tick() {
   }
 }
 
-export function _resetRunnerForTest() { _runs.clear(); _claims.clear(); _pausedBy.clear(); _recovered = null; }
+export function _resetRunnerForTest() { _runs.clear(); _claims.clear(); _pausedBy.clear(); _serverBusy.clear(); _recovered = null; }

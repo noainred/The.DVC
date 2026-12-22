@@ -223,6 +223,15 @@ export async function opRow(id) {
 export const effState = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? t.pre_state : t.state);
 const effReason = (t) => (t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? (t.pre_reason || '') : (t.reason || ''));
 
+/**
+ * 같은 서버의 다른 통로 대상(v3.118 — 표시만 · 값 없음): `{ key, name } | null`. 대상 목록(`views.targetsWithStatus`) · 회차 대상(`publicTarget`)이 `twin` 을 화면에 싣기 전에
+ * 이 꼴로만 추린다(모르는 칸을 그대로 넘기지 않는다). 칸이 없거나 꼴이 다르면 null — 화면은 아무것도 보이지 않는다.
+ */
+export function twinView(t) {
+  if (!t || typeof t !== 'object' || typeof t.key !== 'string' || !t.key) return null;
+  return { key: t.key.slice(0, 300), name: typeof t.name === 'string' ? t.name.slice(0, 200) : '' };
+}
+
 export function publicTarget(t) {
   const ref = jparse(t.ref, {});
   return {
@@ -230,6 +239,7 @@ export function publicTarget(t) {
     ad: t.ad || 'unknown', wave: t.wave, pilot: t.pilot === 1, state: effState(t), rawState: t.state, reason: effReason(t), detail: t.detail || '',
     prechecked: t.pre_at != null, preState: t.pre_state || '', loginAccount: t.login_account || '', escalation: t.escalation || '', accounts: jparse(t.accounts, []),
     folderPath: ref.folderPath ?? null, vcenterId: ref.vcenterId || '', alt: ref.alt || '',
+    twin: twinView(ref.twin),   // 같은 서버의 다른 통로 대상(v3.118 — 표시만 · 없으면 null)
     startedAt: t.started_at ?? null, sentAt: t.sent_at ?? null, doneAt: t.done_at ?? null, ms: t.ms ?? null,
   };
 }
@@ -267,6 +277,28 @@ export async function opView(id) {
     stages: stage.stages,
     corps: [...byCorp.values()].map((c) => ({ corp: c.corp, corpName: c.corpName, summary: summarize(c.rows), stage: stage.byCorp.get(c.corp) || null })).sort((x, y) => x.corpName.localeCompare(y.corpName)),
     approval: op.approvals ? { wave: op.approvals.wave, requestedBy: op.approvals.requestedBy || '', requestedAt: op.approvals.requestedAt ?? null, approvedBy: op.approvals.approvedBy || '', approvedAt: op.approvals.approvedAt ?? null } : null,
+  };
+}
+
+/** 닫기 · 취소 뒤에 '결과 모름 · 확인 필요' 로 남는 대상 상태(`runner.closeOp` 의 attentionLeft 와 같은 집합 — 시험이 소스와 대조한다). */
+export const CLOSE_LEFT_STATES = Object.freeze(['sent', 'check', 'verify-pending', 'reverted']);
+/**
+ * 회차를 닫거나 취소하면 무엇이 일어나는지(v3.118 — 확인 창이 보이는 수 · 값 없음 · 아무것도 바꾸지 않는다).
+ *  · dropValues / dropServers = 거둘 예정 값 수 · 그 서버 수(`runner.closeOp` 이 거두는 것과 같은 조건 — 이 회차가 만든 값 가운데 아직 '변경 예정' 인 것)
+ *  · attentionLeft = 닫은 뒤에도 '변경 보냄 · 확인 필요 · 검증 대기 · 되돌림' 으로 남는 서버 수(그 값은 원장에 그대로 남는다)
+ *  · candidates = 지울 기존 값 후보 수. 집계 함수는 문장마다 하나.
+ */
+export async function closePreview(id) {
+  const op = await opRow(id);
+  const db = await pwDb();
+  const closed = op.status === 'done' || op.status === 'cancelled';
+  const one = (sql, ...a) => db.get(sql, ...a).n;
+  return {
+    id: op.id, status: op.status, closed, started: op.wave >= 0,
+    dropValues: closed ? 0 : one("SELECT COUNT(*) AS n FROM ledger WHERE plan_op = ? AND phase = 'planned'", op.id),
+    dropServers: closed ? 0 : one("SELECT COUNT(DISTINCT key) AS n FROM ledger WHERE plan_op = ? AND phase = 'planned'", op.id),
+    attentionLeft: one(`SELECT COUNT(*) AS n FROM op_targets WHERE op_id = ? AND state IN (${CLOSE_LEFT_STATES.map(() => '?').join(',')})`, op.id, ...CLOSE_LEFT_STATES),
+    candidates: one('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id),
   };
 }
 

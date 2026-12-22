@@ -61,6 +61,8 @@ export function sanitizeResults(mode, results, keys) {
     out.set(r.key, {
       key: r.key, state, reason: reasonOf(r.reason), attempts, ms, survey: cleanSurvey(r.survey), accounts,
       sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [],
+      // v3.118 — 짝(다른 통로)의 값을 확인했지만 맞지 않은 계정(이름만 · 값 없음). 메모에만 쓴다
+      twinMiss: Array.isArray(r.twinMiss) ? r.twinMiss.filter(isAcct).slice(0, 8) : [],
     });
   }
   return out;

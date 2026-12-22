@@ -23,7 +23,16 @@ const csvPerm = requireCsvPerm('data.csv');
 const fleetOnly = fullScopeOnlyWith('서버 관리자 비밀번호 일괄 변경은 전 법인 동작이라 전체 범위(vCenter 제한 없는) 계정만 쓸 수 있습니다.');
 const gate = [adminOnly, fleetOnly, requireSettingsOwner];
 
+/**
+ * 본인 OTP 게이트. **형식 검사를 먼저** 한다(v3.118 — 사용자 결정 '6번 ③ OTP 순서'): OTP 는 1회용이라, 칸이 빠졌거나 꼴이 틀린 요청에 써 버리면 다음 30초 코드를 기다려야 했다.
+ *   먼저 하는 것은 **요청 본문만 보는 검사**(`PRE_OTP` — 필수 칸 · 목록 꼴 · 범위 꼴)뿐이다. 원장 · 금고 · 대상 목록 · 설정 파일 · 등록부를 읽는 검사는 전부 OTP 뒤(핸들러)에 둔다 —
+ *   OTP 없이 서버 상태를 캐묻는 통로를 만들지 않는다. 권한(`gate`)은 여전히 이 함수보다 앞이다.
+ */
 function requireOwnOtp(req, res, next) {
+  const check = PRE_OTP[routeKey(req)];
+  Promise.resolve().then(() => (check ? check(req) : null)).then(() => checkOwnOtp(req, res, next)).catch((e) => { res.set('Cache-Control', 'no-store'); fail(res, e); });
+}
+function checkOwnOtp(req, res, next) {
   // v3.93 점검 ④-2(재현): 인증을 끈 포탈(AUTH_ENABLED=false)에서는 누구인지 모르는 요청이 원장 값을 열고 사본을 받고 변경을 시작했다(2인 승인도 요청자 = 승인자 = 이름 없음이라 성립하지 않는다).
   //   본인 OTP 가 필요한 동작은 인증이 켜진 포탈에서만 한다. 데모(mock)는 실제 서버 · 실제 값이 없어 그대로 둔다.
   if (!config.auth.enabled) {
@@ -102,6 +111,124 @@ export function strs(v, max = 20_000, name = '서버 목록(keys)') {
   return v;
 }
 const CORPS = '법인 목록(corps)';
+/** 본문의 참 · 거짓 칸 — 없으면 거짓, 왔는데 참 · 거짓이 아니면 400(`cancel:'true'` 를 '닫기' 로, `re:1` 을 '검증' 으로 읽어 요청과 다른 동작을 하지 않는다 — v3.118). */
+export function flag(v, name) {
+  if (v === undefined || v === null) return false;
+  if (typeof v !== 'boolean') throw bad(`${name} 칸은 참 · 거짓이어야 합니다 — 실행하지 않았습니다`);
+  return v;
+}
+/** 본문의 필수 글자 칸 — 없거나 글자가 아니면 400. 값은 문구에 싣지 않는다. */
+function need(v, max, name) {
+  if (typeof v !== 'string' || !v) throw bad(`${name} 칸이 없거나 형식이 아닙니다 — 실행하지 않았습니다`);
+  return v.slice(0, max);
+}
+/** 있을 때만 글자인지 본다(비밀 칸 — 없으면 빈 글자). 값은 문구에 싣지 않는다. */
+function optText(v, name) {
+  if (v === undefined || v === null) return '';
+  if (typeof v !== 'string') throw bad(`${name} 칸의 형식이 올바르지 않습니다(글자여야 합니다) — 실행하지 않았습니다`);
+  return v;
+}
+const REVEAL_WHICH = ['cur', 'prev', 'plan', 'dropped'];
+const routeKey = (req) => `${String(req.method || '').toLowerCase()} ${req.route?.path || ''}`;
+
+/**
+ * 회차 만들기 본문의 형식 검사(순수 — 대상 목록 · 설정 · 금고를 읽지 않는다. v3.118). `ops.createOp` 의 앞부분과 **같은 순서 · 같은 문구**다(시험이 같은 입력으로 대조한다) —
+ *   createOp 은 이 뒤에 설정 · 대상 목록을 읽고 후보를 봉인한다. 값(후보)은 문구에 싣지 않는다.
+ */
+export async function createOpFormat(b = {}) {
+  const [O, P] = await Promise.all([import('../../pwrotate/ops.js'), import('../../pwrotate/policy.js')]);
+  const fmt = (reason, extra = {}) => Object.assign(bad(reason), extra);
+  for (const [k, label] of [['campaign', '작전 이름'], ['title', '제목'], ['kind', '회차 종류'], ['method', '새 비밀번호 방식'], ['singleScope', '단일 비밀번호 범위']]) {
+    if (b[k] != null && typeof b[k] !== 'string') throw fmt(`${label} 칸의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
+  }
+  if (!O.OP_KINDS.includes(b.kind)) throw fmt('회차 종류(os · esxi · idrac)를 고르지 않았습니다');
+  if (!/^[^\s][^\r\n\t]{1,79}$/.test(String(b.campaign ?? '').trim().slice(0, 80))) throw fmt('작전 이름은 2~80자여야 합니다');
+  if (!P.METHODS.includes(b.method)) throw fmt('새 비밀번호 방식을 고르지 않았습니다');
+  if (b.method === 'compose') { const n = P.normalizeRule(b.rule || {}); if (!n.ok) throw fmt(n.errors[0], { errors: n.errors }); }
+  const a = b.accounts && typeof b.accounts === 'object' ? b.accounts : {};
+  if ([a.linuxLogin, a.winLogin, a.extra].some((l) => P.directoryAccountsIn(l).length)) throw fmt(P.DIRECTORY_ACCOUNT_TEXT);
+  if (b.candidates != null && !Array.isArray(b.candidates)) throw fmt('기존 비밀번호 후보의 형식이 올바르지 않습니다(목록이어야 합니다)', { code: 'bad-input' });
+  if (Array.isArray(b.candidates) && b.candidates.length > O.MAX_CANDS) throw fmt(`기존 비밀번호 후보는 ${O.MAX_CANDS}개까지입니다`);
+  for (const [i, c] of (b.candidates || []).entries()) {
+    if (c === '' || c == null) continue;
+    if (typeof c !== 'string') throw fmt(`기존 비밀번호 후보 ${i + 1}번의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
+    if (c.length > 256) throw fmt(`기존 비밀번호 후보 ${i + 1}번이 너무 깁니다(256자까지) — 회차를 만들지 않았습니다`, { code: 'bad-input' });
+    if (/[\r\n\0]/.test(c)) throw fmt(`기존 비밀번호 후보 ${i + 1}번에 줄바꿈 · 제어 문자가 있습니다 — 회차를 만들지 않았습니다`, { code: 'bad-input' });
+  }
+  return b;
+}
+
+/**
+ * **OTP 확인 앞에서 하는 형식 검사 표**(v3.118 — 본인 OTP 를 받는 라우트 전부. 열쇠 = `메서드 경로`). 여기 넣는 것은 요청(본문 · 경로 칸)만 보는 순수한 검사뿐이다:
+ *   원장 · 금고 · 대상 목록 · 설정 파일 · 등록부를 읽으면 안 된다(시험이 소스를 훑는다). 핸들러도 **같은 함수**를 불러 정리한 값을 받는다(판정 하나 — 게이트 없이 핸들러만 부르는 시험도 같은 답).
+ *   OTP 를 받는 라우트를 더하면 여기에도 줄을 더한다(검사할 것이 없으면 `noFormat` — 빠지면 시험이 실패한다).
+ */
+const noFormat = () => null;
+const body = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
+export const PRE_OTP = Object.freeze({
+  'put /pwrotate/settings': async (req) => {
+    const S = await import('../../pwrotate/settings.js');
+    const issue = S.settingsFormatIssue(body(req).settings);   // 글자 · 배열 · 없음(v3.116 D12) · 디렉터리 계정 꼴 · 시간대 이름(기본 · 법인별)
+    if (issue) throw issue;
+    return { settings: body(req).settings };
+  },
+  'post /pwrotate/settings/approve': (req) => ({ digest: need(body(req).digest, 64, '요청 표지(digest)') }),
+  'post /pwrotate/settings/approval-cancel': noFormat,
+  'post /pwrotate/extra-targets': async (req) => { const V = await import('../../pwrotate/views.js'); V.parseExtra(body(req).servers); return null; },
+  'delete /pwrotate/extra-targets/:id': (req) => ({ id: need(idOf(req), 64, '추가 대상 번호') }),
+  'post /pwrotate/marks': async (req) => { const V = await import('../../pwrotate/views.js'); V.markFormat(body(req).key, { kind: body(req).kind, laps: body(req).laps }); return null; },
+  'post /pwrotate/ops': (req) => createOpFormat(body(req)),
+  'post /pwrotate/ops/:id/precheck': (req) => ({ keys: strs(body(req).keys), all: flag(body(req).all, '전체(all)') }),
+  'post /pwrotate/ops/:id/plan': (req) => {
+    const b = body(req);
+    const single = b.single;
+    if (single != null && (typeof single !== 'object' || Array.isArray(single))) throw bad('단일 비밀번호(single) 칸의 형식이 올바르지 않습니다 — 기록하지 않았습니다');
+    const values = single?.values;
+    if (values != null && (typeof values !== 'object' || Array.isArray(values) || Object.values(values).some((v) => v != null && typeof v !== 'string'))) throw bad('단일 비밀번호 값(single.values)의 형식이 올바르지 않습니다 — 기록하지 않았습니다');
+    return { secret: optText(b.secret, '회차 비밀 문구(secret)'), seed: optText(b.seed, '비밀 씨앗(seed)'), single };
+  },
+  'post /pwrotate/ops/:id/wave': (req) => ({ corps: strs(body(req).corps, 200, CORPS), keys: strs(body(req).keys), ackAttention: flag(body(req).ackAttention, '확인(ackAttention)') }),
+  'post /pwrotate/ops/:id/approve': noFormat,
+  'post /pwrotate/ops/:id/verify': (req) => ({ re: flag(body(req).re, '재검증(re)'), keys: strs(body(req).keys) }),
+  'post /pwrotate/ops/:id/retry': (req) => ({ keys: strs(body(req).keys) || [] }),
+  // 미변경으로 정리 — 사람이 서버에서 직접 확인했다는 표지(confirmed:true)가 있어야 한다(v3.118 사용자 결정 '6번 ②' — 화면의 체크 상자. 변경 예정 값을 버리는 동작이라 한 번의 잘못 누름으로 일어나지 않게)
+  'post /pwrotate/ops/:id/resolve': (req) => {
+    const key = need(body(req).key, 300, '서버(key)');
+    if (body(req).confirmed !== true) throw bad('서버에서 직접 확인했다는 표시(confirmed)가 없습니다 — 정리하지 않았습니다');
+    return { key };
+  },
+  'post /pwrotate/ops/:id/close': (req) => ({ cancel: flag(body(req).cancel, '취소(cancel)') }),
+  'post /pwrotate/ledger/reveal': (req) => {
+    const b = body(req);
+    if (b.which != null && !REVEAL_WHICH.includes(b.which)) throw bad('열람할 칸(which)을 알 수 없습니다 — 열지 않았습니다');   // 예전에는 모르는 값을 '현재 값' 으로 읽었다(요청과 다른 칸을 열었다)
+    return { key: need(b.key, 300, '서버(key)'), account: need(b.account, 64, '계정(account)'), which: b.which || 'cur' };
+  },
+  'post /pwrotate/ledger/rederive': async (req) => {
+    const b = body(req);
+    const key = need(b.key, 300, '서버(key)'); const account = need(b.account, 64, '계정(account)');
+    if (b.opId != null && typeof b.opId !== 'string') throw bad('회차(opId) 칸의 형식이 올바르지 않습니다 — 계산하지 않았습니다');
+    const seed = typeof b.seed === 'string' ? b.seed : '';   // 자르지 않는다 — 회차는 씨앗을 자르지 않고 썼다(자르면 긴 씨앗은 늘 '불일치' · 본문 크기는 전역 파서가 막는다)
+    if (seed.length < 16) { const P = await import('../../pwrotate/policy.js'); throw bad(P.ISSUE_TEXT['no-seed']); }
+    return { key, account, seed, opId: typeof b.opId === 'string' ? b.opId.slice(0, 64) : '' };
+  },
+  'post /pwrotate/ledger/offsite': async (req) => {
+    const F = await import('../../pwrotate/offsite.js');
+    const issue = F.passphraseIssue(body(req).passphrase);
+    if (issue) throw bad(issue);
+    return null;
+  },
+  'put /pwrotate/ad/:id': async (req) => {
+    const A = await import('../../pwrotate/ad.js');
+    need(idOf(req), 64, '법인');
+    const b = body(req);
+    const n = A.normalizeLink({ url: b.url, baseDn: b.baseDn, bindDn: b.bindDn, domain: b.domain, ...('caPem' in b ? { caPem: b.caPem } : {}) });
+    if (!n.ok) throw bad(n.reason);
+    optText(b.password, '비밀번호');
+    return null;
+  },
+  'delete /pwrotate/ad/:id': (req) => ({ id: need(idOf(req), 64, '법인') }),
+  'post /pwrotate/ad/:id/sync': (req) => ({ id: need(idOf(req), 64, '법인') }),
+});
 
 /** 값을 기록해도 되는가 — 판정은 `ledger.vaultOk` 하나(러너도 같은 함수). */
 async function vaultState(write) { const { vaultOk } = await import('../../pwrotate/ledger.js'); return vaultOk(write); }
@@ -125,11 +252,14 @@ export function registerPwRotate(adminRouter) {
   }));
   adminRouter.put('/pwrotate/settings', ...gateOtp, pwSafe(async (req, res) => {
     const S = await import('../../pwrotate/settings.js');
+    const { settings: input } = await PRE_OTP['put /pwrotate/settings'](req);   // v3.116 D12: 글자 · 배열 · 없음에도 200 '저장' + 감사가 남았다 · v3.118: 틀린 시간대 이름도 400(말없이 거르지 않는다)
     const before = S.loadSettings();
-    { const st = req.body?.settings; if (!st || typeof st !== 'object' || Array.isArray(st)) throw bad('설정 값(settings)이 없거나 형식이 아닙니다 — 저장하지 않았습니다'); }   // v3.116 D12: 글자 · 배열 · 없음에도 200 '저장' + 감사가 남았다
+    // 법인별 시간대에 **새로 넣는** 법인은 등록부에 있는 vCenter id 여야 한다(v3.118 — 틀린 id 의 줄은 어느 법인에도 적용되지 않는 채 남는다). 이미 있던 줄은 막지 않는다(등록부에서 빠진 법인의 줄을 지울 수 있게).
+    //   등록부를 읽는 검사라 OTP 뒤(여기)에 둔다.
+    { const add = Object.keys(input.window?.tzByCorp || {}).filter((c) => !(c in (before.window?.tzByCorp || {}))); if (add.length) await (await import('../../pwrotate/views.js')).assertCorps(add); }
     // v3.94(사용자 결정 '권장안'): 안전장치를 약화하는 변경(2인 승인 끔 · 단계 줄임/비율 올림 · 시도 상한 올림 · 차단기 완화 · 허용 시간 창 끔)은 **다른 설정 소유자의 승인** 뒤에만 적용한다.
     //   강화 · 무관한 변경은 지금처럼 즉시. 승인할 다른 소유자가 없는 설치(단독 소유자)는 잠기지 않게 적용하되 감사 · 응답에 남긴다.
-    const r = S.proposeSettings(req.body.settings, { by: who(req), approvers: otherApprovers(who(req)) });
+    const r = S.proposeSettings(input, { by: who(req), approvers: otherApprovers(who(req)) });
     if (!r.applied) {
       audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 요청', 'pwrotate', `${r.pending.weak.map((w) => w.text).join(' · ')} · 아무것도 적용하지 않음`);
       return res.json({ ok: true, applied: false, needApproval: true, pending: r.pending, settings: before, reason: '안전장치를 약화하는 변경이라 다른 설정 소유자의 승인이 필요합니다 — 승인 전에는 아무것도 적용되지 않습니다(시한은 화면의 유효 시각).' });
@@ -141,8 +271,9 @@ export function registerPwRotate(adminRouter) {
   }));
   adminRouter.post('/pwrotate/settings/approve', ...gateOtp, pwSafe(async (req, res) => {
     const S = await import('../../pwrotate/settings.js');
+    const { digest } = PRE_OTP['post /pwrotate/settings/approve'](req);
     const before = S.loadSettings();
-    const r = S.approveSettings({ by: who(req), digest: typeof req.body?.digest === 'string' ? req.body.digest.slice(0, 64) : '' });
+    const r = S.approveSettings({ by: who(req), digest });
     audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 · 적용', 'pwrotate', `요청 ${String(r.requestedBy).slice(0, 64)} · ${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')} · 2인 승인 ${before.twoPerson ? '켬' : '끔'}→${r.settings.twoPerson ? '켬' : '끔'}`);
     res.json({ ok: true, applied: true, settings: r.settings });
   }));
@@ -163,6 +294,7 @@ export function registerPwRotate(adminRouter) {
   adminRouter.get('/pwrotate/extra-targets', ...gate, pwSafe(async (req, res) => { const V = await import('../../pwrotate/views.js'); res.json({ ok: true, rows: await V.listExtra() }); }));
   adminRouter.post('/pwrotate/extra-targets', ...gateOtp, pwSafe(async (req, res) => {
     const V = await import('../../pwrotate/views.js');
+    await PRE_OTP['post /pwrotate/extra-targets'](req);
     const r = await V.addExtra(req.body?.servers);
     audit(req, '비밀번호 변경 대상(물리 서버) 추가', 'pwrotate', `${r.added}대`);
     res.json({ ok: true, ...r });
@@ -176,6 +308,7 @@ export function registerPwRotate(adminRouter) {
   }));
   adminRouter.post('/pwrotate/marks', ...gateOtp, pwSafe(async (req, res) => {
     const V = await import('../../pwrotate/views.js');
+    await PRE_OTP['post /pwrotate/marks'](req);
     const r = await V.setMark(req.body?.key, { kind: req.body?.kind, laps: req.body?.laps, by: who(req) });
     audit(req, '비밀번호 변경 대상 종류 지정', String(req.body?.key || '').slice(0, 120), `종류 ${String(req.body?.kind || '-').slice(0, 10)}`);
     res.json(r);
@@ -184,6 +317,7 @@ export function registerPwRotate(adminRouter) {
   /* ── 회차 ── */
   adminRouter.post('/pwrotate/ops', ...gateOtp, pwSafe(async (req, res) => {
     const O = await import('../../pwrotate/ops.js');
+    await PRE_OTP['post /pwrotate/ops'](req);   // 형식(v3.118 — OTP 앞에서도 같은 검사). 금고 · 대상 목록을 읽는 검사는 아래(OTP 뒤)
     // OTP 는 이미 썼다(gateOtp) — 화면은 status 의 key 로 이 상태를 미리 알고 만들기 버튼을 잠근다
     const k = await vaultState(true);
     if (!k.ok) return res.status(k.code === 'passwords-need-encryption' ? 409 : 503).json({ ok: false, reason: k.reason || '암호화 키가 준비되지 않아 회차를 만들 수 없습니다(새 값을 안전하게 기록할 수 없습니다).', code: k.code === 'passwords-need-encryption' ? k.code : VAULT_503 });
@@ -203,16 +337,22 @@ export function registerPwRotate(adminRouter) {
     await O.opRow(idOf(req));
     res.json({ ok: true, rows: await O.listOpTargets(idOf(req)) });
   }));
+  // 닫기 · 취소 확인 창이 보이는 수(v3.118) — 거둘 예정 값 · 결과 모름/확인 필요로 남는 서버. 값 · 지문 · 계정 이름 없음 · 아무것도 바꾸지 않는다(조회).
+  adminRouter.get('/pwrotate/ops/:id/close-preview', ...gate, pwSafe(async (req, res) => {
+    const O = await import('../../pwrotate/ops.js');
+    res.json({ ok: true, ...(await O.closePreview(idOf(req))) });
+  }));
   adminRouter.post('/pwrotate/ops/:id/precheck', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
-    const r = await R.startPrecheck(idOf(req), { keys: strs(req.body?.keys), all: req.body?.all === true });
+    const f = PRE_OTP['post /pwrotate/ops/:id/precheck'](req);
+    const r = await R.startPrecheck(idOf(req), { keys: f.keys, all: f.all });
     audit(req, '비밀번호 변경 사전 점검 시작', idOf(req), `${r.started}대(읽기 전용)`);
     res.json({ ok: true, started: r.started });
   }));
   adminRouter.post('/pwrotate/ops/:id/plan', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
-    const b = req.body || {};
-    const r = await R.makePlan(idOf(req), { secret: b.secret, seed: b.seed, single: b.single }, { by: who(req) });
+    const f = PRE_OTP['post /pwrotate/ops/:id/plan'](req);
+    const r = await R.makePlan(idOf(req), { secret: f.secret, seed: f.seed, single: f.single }, { by: who(req) });
     audit(req, r.ok ? '비밀번호 변경 새 값 만들기(원장 선기록)' : '비밀번호 변경 새 값 만들기 실패(기준 미달)', idOf(req), r.ok ? `서버 ${r.servers}대 · 값 ${r.values}개 · 길이 ${r.lengths.min}~${r.lengths.max}` : `기준 미달 ${r.failureCount || 0}건`);
     res.status(r.ok ? 200 : 400).json(r.ok ? r : { ...r, reason: r.errors?.[0] || `새 값이 기준에 못 미치는 서버가 ${r.failureCount}대 있어 하나도 기록하지 않았습니다` });
   }));
@@ -225,7 +365,8 @@ export function registerPwRotate(adminRouter) {
   }));
   adminRouter.post('/pwrotate/ops/:id/wave', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
-    const r = await R.startWave(idOf(req), { by: who(req), corps: strs(req.body?.corps, 200, CORPS), keys: strs(req.body?.keys), ackAttention: req.body?.ackAttention === true });
+    const f = PRE_OTP['post /pwrotate/ops/:id/wave'](req);
+    const r = await R.startWave(idOf(req), { by: who(req), corps: f.corps, keys: f.keys, ackAttention: f.ackAttention });
     audit(req, r.needApproval ? '비밀번호 변경 전체 단계 승인 요청' : '비밀번호 변경 단계 시작', idOf(req), `단계 ${r.wave} · ${r.needApproval ? r.count : r.started}대`);
     res.json({ ok: true, needApproval: !!r.needApproval, wave: r.wave, count: r.needApproval ? r.count : r.started });
   }));
@@ -249,34 +390,37 @@ export function registerPwRotate(adminRouter) {
   }));
   adminRouter.post('/pwrotate/ops/:id/verify', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
-    const r = await R.startVerify(idOf(req), { re: req.body?.re === true, keys: strs(req.body?.keys) });
-    audit(req, req.body?.re === true ? '비밀번호 변경 재검증 시작' : '비밀번호 변경 검증 시작(다시 보내지 않음)', idOf(req), `${r.started}대`);
+    const f = PRE_OTP['post /pwrotate/ops/:id/verify'](req);
+    const r = await R.startVerify(idOf(req), { re: f.re, keys: f.keys });
+    audit(req, f.re ? '비밀번호 변경 재검증 시작' : '비밀번호 변경 검증 시작(다시 보내지 않음)', idOf(req), `${r.started}대`);
     res.json({ ok: true, started: r.started });
   }));
   adminRouter.post('/pwrotate/ops/:id/retry', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
-    const r = await R.retryTargets(idOf(req), strs(req.body?.keys) || []);
+    const r = await R.retryTargets(idOf(req), PRE_OTP['post /pwrotate/ops/:id/retry'](req).keys);
     audit(req, '비밀번호 변경 미변경 서버 다시 대기로', idOf(req), `${r.reset}대`);
     res.json({ ok: true, ...r });
   }));
   adminRouter.post('/pwrotate/ops/:id/resolve', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
-    await R.resolveUnchanged(idOf(req), String(req.body?.key || '').slice(0, 300));
-    audit(req, '비밀번호 변경 서버를 미변경으로 정리(사람 확인)', idOf(req), String(req.body?.key || '').slice(0, 120));
+    const { key } = PRE_OTP['post /pwrotate/ops/:id/resolve'](req);
+    await R.resolveUnchanged(idOf(req), key);
+    audit(req, '비밀번호 변경 서버를 미변경으로 정리(사람 확인 — 서버에서 직접 확인했다고 표시)', idOf(req), key.slice(0, 120));
     res.json({ ok: true });
   }));
   adminRouter.post('/pwrotate/ops/:id/close', ...gateOtp, pwSafe(async (req, res) => {
     const R = await import('../../pwrotate/runner.js');
-    const r = await R.closeOp(idOf(req), { cancel: req.body?.cancel === true });
+    const { cancel } = PRE_OTP['post /pwrotate/ops/:id/close'](req);
+    const r = await R.closeOp(idOf(req), { cancel });
     // v3.94: 닫을 때(취소 제외) 공통 계정 · iDRAC 스캔 대역 계정을 본다 — 단일 비밀번호 회차이고 그 계정을 쓰는 서버가 전부 같은 새 값으로 검증됐을 때만 갱신,
     //   아니면 건드리지 않고 낡게 된 수만 남긴다(값 · 지문 · 계정 이름 없음). 던지지 않는다(회차는 이미 닫혔다).
     let shared = null;
-    if (req.body?.cancel !== true && r?.ok !== false && r?.attentionLeft != null) {   // 이미 닫힌 회차를 다시 닫는 요청(attentionLeft 없음)에는 다시 돌리지 않는다
+    if (!cancel && r?.ok !== false && r?.attentionLeft != null) {   // 이미 닫힌 회차를 다시 닫는 요청(attentionLeft 없음)에는 다시 돌리지 않는다
       const C = await import('../../pwrotate/credsync.js');
       shared = await C.syncSharedForOp(idOf(req), { by: who(req) });
       shared = { ...shared, note: C.sharedSyncNote(shared) };
     }
-    audit(req, req.body?.cancel === true ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${shared?.note ? ` · ${shared.note}` : ''}`);
+    audit(req, cancel ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${shared?.note ? ` · ${shared.note}` : ''}`);
     res.json({ ...r, ...(shared ? { sharedSync: shared } : {}) });
   }));
 
@@ -293,8 +437,7 @@ export function registerPwRotate(adminRouter) {
   }));
   adminRouter.post('/pwrotate/ledger/reveal', ...gateOtp, pwSafe(async (req, res) => {
     const [L, S] = await Promise.all([import('../../pwrotate/ledger.js'), import('../../pwrotate/settings.js')]);
-    const key = String(req.body?.key || '').slice(0, 300); const account = String(req.body?.account || '').slice(0, 64);
-    const which = ['cur', 'prev', 'plan', 'dropped'].includes(req.body?.which) ? req.body.which : 'cur';
+    const { key, account, which } = PRE_OTP['post /pwrotate/ledger/reveal'](req);
     // 'dropped' = 사람이 '미변경' 으로 정리했거나 회차를 닫으며 버린 예정 값(가장 최근 한 건) — 실제로는 서버에 들어가 있었던 경우의 복구 길. 같은 게이트 · 같은 감사.
     const r = which === 'dropped' ? await L.revealDropped(key, account, { by: who(req) }) : await L.revealValue(key, account, which, { by: who(req) });
     audit(req, r.ok ? '서버 비밀번호 열람(한 대)' : '서버 비밀번호 열람 실패', key, `계정 ${account} · ${which === 'cur' ? '현재 값' : which === 'prev' ? '이전 값' : which === 'dropped' ? '버린 예정 값' : '변경 예정 값'}`);
@@ -309,12 +452,12 @@ export function registerPwRotate(adminRouter) {
    */
   adminRouter.post('/pwrotate/ledger/rederive', ...gateOtp, pwSafe(async (req, res) => {
     const [P, O, L, D] = await Promise.all([import('../../pwrotate/policy.js'), import('../../pwrotate/ops.js'), import('../../pwrotate/ledger.js'), import('../../pwrotate/db.js')]);
-    const key = String(req.body?.key || '').slice(0, 300); const account = String(req.body?.account || '').slice(0, 64);
-    const seed = typeof req.body?.seed === 'string' ? req.body.seed : '';   // 자르지 않는다 — 회차는 씨앗을 자르지 않고 썼다(자르면 긴 씨앗은 늘 '불일치' · 본문 크기는 전역 파서가 막는다)
     res.set('Cache-Control', 'no-store');
+    const f = await PRE_OTP['post /pwrotate/ledger/rederive'](req);   // 필수 칸 · 씨앗 길이(v3.118 — OTP 앞에서도 같은 검사). 회차 · 대상 · 지문을 읽는 검사는 아래(OTP 뒤)
+    const { key, account, seed } = f;
     const db = await D.pwDb();
     // 회차: 본문이 주면 그것, 아니면 이 서버 · 계정의 예정 값을 만든 회차 → 마지막으로 검증한 회차
-    let opId = typeof req.body?.opId === 'string' ? req.body.opId.slice(0, 64) : '';
+    let opId = f.opId;
     if (!opId) opId = db.get('SELECT plan_op FROM ledger WHERE key = ? AND account = ? AND plan IS NOT NULL', key, account)?.plan_op
       || db.get("SELECT op_id FROM ledger_hist WHERE key = ? AND account = ? AND event = 'verified' AND op_id IS NOT NULL ORDER BY ts DESC, id DESC LIMIT 1", key, account)?.op_id || '';
     const deny = (status, reason, why) => { audit(req, '서버 비밀번호 재계산 실패(씨앗 파생)', key, `계정 ${account} · ${why}`); return res.status(status).json({ ok: false, reason }); };
@@ -323,7 +466,6 @@ export function registerPwRotate(adminRouter) {
     if (op.cfg?.method !== 'derive') return deny(409, '씨앗 파생 방식으로 만든 회차가 아닙니다', '방식 다름');
     const t = db.get('SELECT kind FROM op_targets WHERE op_id = ? AND key = ?', op.id, key);
     if (!t) return deny(404, '그 회차의 대상이 아닌 서버입니다', '대상 아님');
-    if (seed.length < 16) return deny(400, P.ISSUE_TEXT['no-seed'], '씨앗 없음');
     // 씨앗 대조 — 회차가 처음 받은 씨앗의 지문(풀 수 없다). 지문이 없는 회차(새 값을 만들기 전)는 대조할 것이 없어 거절한다
     //   지문 열쇠(meta.fpKey)는 볼트 키로 봉인돼 있다 — **키를 잃으면 대조할 수 없다**(반증 v3.94-5 재현: 이 기능이 약속한 바로 그 상황에서 던졌다).
     //   그때는 대조 없이 계산하고 `seedChecked:false` 로 알린다: 답은 본문의 씨앗과 비밀이 아닌 재료만으로 나오므로 틀린 씨앗은 틀린 값을 낼 뿐 원장의 무엇도 새지 않는다.
@@ -340,6 +482,7 @@ export function registerPwRotate(adminRouter) {
   }));
   adminRouter.post('/pwrotate/ledger/offsite', ...gateOtp, pwSafe(async (req, res) => {
     const F = await import('../../pwrotate/offsite.js');
+    await PRE_OTP['post /pwrotate/ledger/offsite'](req);
     const r = await F.exportLedger(req.body?.passphrase, { by: who(req) });
     audit(req, '비밀번호 원장 포탈 밖 사본 만들기(문구 봉인)', 'pwrotate', `${r.count}줄 · 못 연 값 ${r.unreadable}개`);
     res.set('Cache-Control', 'no-store');
@@ -371,6 +514,7 @@ export function registerPwRotate(adminRouter) {
   adminRouter.put('/pwrotate/ad/:id', ...gateOtp, pwSafe(async (req, res) => {
     const A = await import('../../pwrotate/ad.js');
     const b = req.body || {};
+    await PRE_OTP['put /pwrotate/ad/:id'](req);
     // v3.116 D11: 법인은 등록부에 있는 vCenter id 만 — 없는 법인의 연결(읽기 계정 비밀번호 포함)이 저장됐다. 이미 있는 연결의 수정은 막지 않는다(등록부에서 빠진 법인의 연결을 고쳐 쓸 수 있게).
     if (!(await A.listLinks()).some((l) => l.corp === idOf(req))) await (await import('../../pwrotate/views.js')).assertCorp(idOf(req));
     const r = await A.saveLink(idOf(req), { url: b.url, baseDn: b.baseDn, bindDn: b.bindDn, domain: b.domain, password: b.password, ...('caPem' in b ? { caPem: b.caPem } : {}) });

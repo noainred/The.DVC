@@ -73,6 +73,7 @@ export const REASONS = Object.freeze({
   'account-locked': '잠긴 계정 — 바꾸지 않음(바꾸면 잠금이 풀린다)',
   'nologin-hash': '로그인할 수 없는 계정(nologin 셸) — 로그인 대신 새 값의 해시가 shadow 와 같은 것으로 확인',
   'nologin-changed': '로그인할 수 없는 계정(nologin 셸) — 값은 확인하지 못함 · 변경 명령 성공과 shadow 해시가 바뀐 것으로 판정',
+  'twin-changed': '다른 통로에서 이미 변경됨 — 이 통로에서는 다시 바꾸지 않고 그 값을 확인해 원장에 적음',   // v3.118 — 같은 서버의 두 통로(짝 이름은 대상 메모에)
   'verify-reject': '새 값으로 인증 거부',
   'verify-unknown': '새 값을 확인하지 못함(맞는지 거부인지 가리지 못함) — 검증을 다시 돌리세요',   // v3.116 점검 C3: 예전에는 '접속 실패' 로 찍혔다
   'old-unknown': '이전 값을 몰라 되돌릴 수 없음',

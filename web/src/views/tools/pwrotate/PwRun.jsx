@@ -6,7 +6,7 @@ import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { ALT_HELP, ALT_LABEL, METHOD_LABEL, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, reasonLabel, waveName } from './pwText.js';
-import { ActMsg, Badge, Kpi, Note, OtpField, SecretInput, StaleNote, StateBadge, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, ConfirmModal, Kpi, Note, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
 const SHOW_LIMIT = 100;
@@ -17,6 +17,64 @@ function stageText(op) {
   if (!st || st.max == null) return waveName(op.wave, op.lastWave, op.settings.waves);
   const name = (w) => waveName(w, op.lastWave, op.settings.waves);
   return st.mixed && st.min !== st.max ? `${name(st.min)} ~ ${name(st.max)}(법인마다 다름)` : name(st.max);
+}
+
+/**
+ * 회차 닫기 · 취소 확인 창(v3.118 — 사용자 결정 '6번 ①'): 무엇이 일어나는지(거둘 예정 값 · 결과 모름/확인 필요로 남는 서버 · 지울 후보)를 서버에서 읽어 보인 뒤 한 번 더 눌러야 실행한다.
+ *   수를 읽지 못하면 실행 버튼을 열지 않는다(모르는 채로 닫지 않는다 — ‘다시 읽기’). 수는 창을 열 때의 값이다(값 · 계정 이름 없음).
+ */
+function CloseConfirm({ id, cancel, status, otp, setOtp, busy, msg, onClose, onConfirm }) {
+  const [pv, setPv] = useState(null);
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setPv(null); setErr('');
+    fetchJson(`/admin/pwrotate/ops/${id}/close-preview`).then((r) => { if (live) setPv(r); }).catch((e) => { if (live) setErr(e.message || '닫을 때 일어나는 일을 읽지 못했습니다'); });
+    return () => { live = false; };
+  }, [id, tick]);
+  const n = (v) => (Number.isFinite(Number(v)) && v != null ? Number(v).toLocaleString() : '—');
+  return (
+    <ConfirmModal title={cancel ? '회차 취소 — 확인' : '회차 닫기 — 확인'} onClose={onClose} onConfirm={onConfirm} confirmLabel={cancel ? '회차 취소' : '회차 닫기'} ready={!!pv && !err} busy={busy} danger msg={msg}>
+      {err ? (
+        <>
+          <div className="error-box" role="alert" style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>{err}</div>
+          <div><button type="button" className="btn" onClick={() => setTick((x) => x + 1)}>다시 읽기</button></div>
+        </>
+      ) : !pv ? <div className="muted">닫을 때 일어나는 일을 읽는 중…</div> : (
+        <ul data-pw-close-preview="" style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.7 }}>
+          <li>거둘 예정 값 <b>{n(pv.dropValues)}개</b>(서버 {n(pv.dropServers)}대) — 아직 서버로 보내지 않은 값입니다. 원장의 이력에는 남습니다.</li>
+          <li style={{ color: pv.attentionLeft > 0 ? 'var(--red)' : undefined }}>결과 모름 · 확인 필요로 남는 서버 <b>{n(pv.attentionLeft)}대</b>{pv.attentionLeft > 0 ? ' — 닫아도 정리되지 않습니다. 그 서버의 값은 원장에 그대로 남고, 이 회차에서는 더 검증 · 정리할 수 없게 됩니다.' : ''}</li>
+          <li>기존 값 후보 <b>{n(pv.candidates)}개</b>를 지웁니다.</li>
+        </ul>
+      )}
+      <Note>{cancel ? '취소한 회차는 다시 열 수 없습니다.' : '닫은 회차는 다시 열 수 없습니다 — 남은 서버는 새 회차로 바꿉니다.'}</Note>
+      <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(동작마다 새 코드)" />
+    </ConfirmModal>
+  );
+}
+
+/**
+ * ‘미변경으로 정리’ 확인 창(v3.118 — 사용자 결정 '6번 ②'): 서버 이름을 보이고 ‘서버에서 직접 확인했습니다’ 를 체크한 뒤에만 실행한다.
+ *   이 동작은 변경 예정 값을 버린다 — 실제로는 바뀌어 있던 서버라면 그 값을 원장의 ‘버린 예정 값’ 열람으로만 되찾을 수 있다.
+ */
+function ResolveConfirm({ row, labels, status, otp, setOtp, busy, msg, onClose, onConfirm }) {
+  const [checked, setChecked] = useState(false);
+  return (
+    <ConfirmModal title="미변경으로 정리 — 확인" onClose={onClose} onConfirm={onConfirm} confirmLabel="미변경으로 정리" ready={checked} busy={busy} danger msg={msg}>
+      <div data-pw-resolve="" style={{ fontSize: 13, lineHeight: 1.7, overflowWrap: 'anywhere' }}>
+        <div>서버: <b>{row.name || row.key}</b>{row.ip ? ` · ${row.ip}` : ''}{row.corpName ? ` · ${row.corpName}` : ''}</div>
+        <div>지금 상태: <StateBadge state={row.state} labels={labels.state} />{row.reason ? <span className="muted"> · {reasonLabel(labels.reason, row.reason)}</span> : null}</div>
+        <TwinNote twin={row.twin} />
+      </div>
+      <Note tone="amber">이 서버의 변경 예정 값을 버리고 ‘변경 실패(사람이 정리)’ 로 닫습니다. 새 값이 실제로는 들어가 있었다면 원장은 옛 값을 현재 값으로 알게 됩니다 — 서버에서 새 값으로 로그인되지 않는 것을 직접 확인한 뒤에만 정리하세요.</Note>
+      <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+        <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+        <span>서버에서 직접 확인했습니다 — 이 서버의 비밀번호는 바뀌지 않았습니다.</span>
+      </label>
+      <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(동작마다 새 코드)" />
+    </ConfirmModal>
+  );
 }
 
 export default function PwRun({ status, go, openOp, onOpened }) {
@@ -99,6 +157,7 @@ function OpPanel({ id, status }) {
   const [typeSel, setTypeSel] = useState(() => new Set());
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState(() => new Set());
+  const [confirm, setConfirm] = useState(null);   // 확인 창 — { type:'close', cancel } | { type:'resolve', row }
 
   const canWave = !!op && !running && (op.status === 'idle' || op.status === 'paused') && (op.phase === 'planned' || op.phase === 'wave');
   const corpsKey = [...corpSel].sort().join(',');
@@ -112,7 +171,7 @@ function OpPanel({ id, status }) {
   const facets = useMemo(() => facetState({
     rows: (rows || []).filter((r) => !stateSel || r.state === stateSel).map((r) => ({ ...r, datacenterId: r.corpName })), dcSel, typeSel, query: q,
     dcName: (x) => (x ? String(x) : '(법인 미지정)'), typeLabel: (t) => labels.kind[t] || t,
-    hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], labels.state[r.state], reasonLabel(labels.reason, r.reason), r.loginAccount],
+    hay: (r) => [r.name, r.ip, r.corpName, labels.kind[r.kind], labels.state[r.state], reasonLabel(labels.reason, r.reason), r.loginAccount, r.detail, r.twin?.name],
   }), [rows, stateSel, dcSel, typeSel, q, labels]);
 
   if (error && !op) return <ErrorBox message={error} />;
@@ -134,10 +193,22 @@ function OpPanel({ id, status }) {
   const doPlan = async () => {
     setPlanFail(null);
     const sec = op.cfg.method === 'compose' ? { secret } : op.cfg.method === 'derive' ? { seed: secret } : op.cfg.method === 'single' ? { single: { values: singles } } : {};
-    const r = await act.run('plan', () => postJson(`/admin/pwrotate/ops/${id}/plan`, body(sec)), (x) => `서버 ${x.servers}대 · 값 ${x.values}개를 원장에 기록했습니다(길이 ${x.lengths.min}~${x.lengths.max}자).${x.skipped ? ` 같은 작전에서 이미 다 바뀐 ${x.skipped}대는 건너뜁니다.` : ''}${x.sameValue ? ` 규칙 조합의 재료(이름 끝 · 주소 끝)가 같아 다른 서버와 같은 값이 된 서버가 ${x.sameValue}대 있습니다.` : ''}`);
+    const r = await act.run('plan', () => postJson(`/admin/pwrotate/ops/${id}/plan`, body(sec)), (x) => `서버 ${x.servers}대 · 값 ${x.values}개를 원장에 기록했습니다(길이 ${x.lengths.min}~${x.lengths.max}자).${x.skipped ? ` 같은 작전에서 이미 다 바뀐 ${x.skipped}대는 건너뜁니다.` : ''}${x.sameValue ? ` 규칙 조합의 재료(이름 끝 · 주소 끝)가 같아 다른 서버와 같은 값이 된 서버가 ${x.sameValue}대 있습니다.` : ''}${x.uncompared > 0 ? ` 원장의 현재 값을 읽지 못해 지금 값과 같은지 견주지 못한 값이 ${x.uncompared}개 있습니다(견주지 못한 값은 그대로 기록했습니다).` : ''}`);
     if (r && r.ok === false && r.failures) setPlanFail(r);
     if (r?.ok) { setSecret(''); setSingles({}); }
     after();
+  };
+  // 확인 창에서 실행 — 성공하면 창을 닫고, 실패하면(OTP 틀림 · 409 등) 창을 연 채 사유를 보인다
+  const openConfirm = (c) => { act.setMsg(null); setConfirm(c); };
+  const doClose = async () => {
+    const cancel = confirm?.cancel === true;
+    const r = await post('close', 'close', cancel ? { cancel: true } : {}, cancel ? '회차를 취소했습니다.'
+      : (x) => `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
+    if (r?.ok) setConfirm(null);
+  };
+  const doResolve = async () => {
+    const r = await post('resolve', 'resolve', { key: confirm.row.key, confirmed: true }, '미변경으로 정리했습니다.');
+    if (r?.ok) setConfirm(null);
   };
   const doWave = async () => {
     const r = await act.run('wave', () => postJson(`/admin/pwrotate/ops/${id}/wave`, body({ corps: corpSel.size ? [...corpSel] : undefined, ackAttention: ack })),
@@ -211,8 +282,9 @@ function OpPanel({ id, status }) {
                 {planFail ? (
                   <div style={{ fontSize: 12, color: 'var(--red)' }}>
                     {(planFail.errors || []).map((e) => <div key={e}>{e}</div>)}
-                    {(planFail.failures || []).slice(0, 8).map((f) => <div key={`${f.key}|${f.account}`} style={{ overflowWrap: 'anywhere' }}>{f.name} · {f.account}: {(f.issues || []).map((i) => labels.issue[i] || i).join(' · ')}</div>)}
+                    {(planFail.failures || []).slice(0, 8).map((f) => <div key={`${f.key}|${f.account}`} style={{ overflowWrap: 'anywhere' }}>{f.name} · {f.account}: {(f.issues || []).map((i) => labels.issue[i] || labels.reason?.[i] || i).join(' · ')}</div>)}
                     {planFail.failureCount > 8 ? <div>그 밖 {planFail.failureCount - 8}건</div> : null}
+                    {planFail.uncompared > 0 ? <div>원장의 현재 값을 읽지 못해 지금 값과 같은지 견주지 못한 값이 {planFail.uncompared}개 있습니다.</div> : null}
                   </div>
                 ) : null}
               </div>
@@ -258,8 +330,8 @@ function OpPanel({ id, status }) {
                   <button type="button" className="btn" disabled={!!act.busy || !pickedKeys.length} title="닿지 못함 · 변경 거절 · 후보 불일치 서버를 표에서 고른 뒤" onClick={() => post('retry', 'retry', { keys: pickedKeys }, (x) => `${x.reset}대를 다시 대기로 돌렸습니다.`).then(() => setPicked(new Set()))}>고른 {pickedKeys.length}대 다시 대기로</button>
                 </div>
                 <div style={rowStyle}>
-                  <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('close', 'close', {}, (x) => `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`)}>회차 닫기</button>
-                  {op.wave < 0 ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => post('close', 'close', { cancel: true }, '회차를 취소했습니다.')}>회차 취소</button> : null}
+                  <button type="button" className="btn" disabled={!!act.busy} onClick={() => openConfirm({ type: 'close', cancel: false })}>회차 닫기…</button>
+                  {op.wave < 0 ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => openConfirm({ type: 'close', cancel: true })}>회차 취소…</button> : null}
                 </div>
               </div>
             </div>
@@ -311,20 +383,20 @@ function OpPanel({ id, status }) {
                 {facets.shown.map((r) => (
                   <tr key={r.key}>
                     <td>{pickable(r) || (r.rawState === 'pending' && !r.prechecked) ? <input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /> : null}</td>
-                    <td style={{ overflowWrap: 'anywhere' }}>{r.name}{r.pilot ? <span className="muted"> · 시험</span> : null}</td>
+                    <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}{r.pilot ? <span className="muted"> · 시험</span> : null}<TwinNote twin={r.twin} /></td>
                     <td>{r.ip || '—'}</td>
                     <td>{r.corpName}</td>
                     <td>{labels.kind[r.kind] || r.kind}</td>
                     <td><StateBadge state={r.state} labels={labels.state} /></td>
-                    <td style={{ overflowWrap: 'anywhere', maxWidth: 260 }}>{r.reason ? reasonLabel(labels.reason, r.reason) : '—'}</td>
+                    <td style={{ overflowWrap: 'anywhere', maxWidth: 260 }}>{r.reason ? reasonLabel(labels.reason, r.reason) : '—'}{r.detail ? <div className="muted" data-pw-detail="" style={{ fontSize: 11 }}>{r.detail}</div> : null}</td>
                     <td>{r.loginAccount ? `${r.loginAccount}${r.escalation ? ` → ${labels.escalation[r.escalation] || r.escalation}` : ''}` : '—'}</td>
-                    <td style={{ overflowWrap: 'anywhere' }}>{(r.accounts || []).map((a) => (typeof a === 'string' ? a : `${a.account}: ${labels.state[a.state] || a.state || '대기'}`)).join(' · ') || '—'}</td>
+                    <td style={{ overflowWrap: 'anywhere' }}>{(r.accounts || []).map((a) => (typeof a === 'string' ? a : `${a.account}: ${labels.state[a.state] || a.state || '대기'}${a.reason && labels.reason?.[a.reason] ? `(${labels.reason[a.reason]})` : ''}`)).join(' · ') || '—'}</td>
                     <td data-sort={r.wave}>{waveName(r.wave, op.lastWave)}</td>
                     <td data-sort={r.alt || ''}>{r.alt ? <Badge tone={altTone(r.alt)}>{ALT_LABEL[r.alt] || r.alt}</Badge> : '—'}</td>
                     <td>{execLabel(r.exec)}</td>
                     <td data-sort={r.doneAt ?? ''}>{fmtTs(r.doneAt)}</td>
                     <td>{idle && ['sent', 'check', 'verify-pending', 'reverted'].includes(r.rawState)
-                      ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} title="사람이 서버에서 직접 확인해 ‘바뀌지 않았다’ 고 판단했을 때만 — 변경 예정 값을 버립니다" onClick={() => post('resolve', 'resolve', { key: r.key }, '미변경으로 정리했습니다.')}>미변경으로</button> : null}</td>
+                      ? <button type="button" className="btn" style={{ fontSize: 11 }} disabled={!!act.busy} title="사람이 서버에서 직접 확인해 ‘바뀌지 않았다’ 고 판단했을 때만 — 변경 예정 값을 버립니다" onClick={() => openConfirm({ type: 'resolve', row: r })}>미변경으로…</button> : null}</td>
                   </tr>
                 ))}
               </tbody>
@@ -334,6 +406,8 @@ function OpPanel({ id, status }) {
           </>
         )}
       </div>
+      {confirm?.type === 'close' ? <CloseConfirm id={id} cancel={confirm.cancel} status={status} otp={otp} setOtp={setOtp} busy={!!act.busy} msg={act.msg} onClose={() => setConfirm(null)} onConfirm={doClose} /> : null}
+      {confirm?.type === 'resolve' ? <ResolveConfirm row={confirm.row} labels={labels} status={status} otp={otp} setOtp={setOtp} busy={!!act.busy} msg={act.msg} onClose={() => setConfirm(null)} onConfirm={doResolve} /> : null}
     </div>
   );
 }

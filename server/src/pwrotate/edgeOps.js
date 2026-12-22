@@ -13,6 +13,21 @@
  *    끝나면(회신 · 회신 시한) 처음부터 다시 센다. 예전에는 넣은 때부터 120초라, 120초보다 오래 도는 묶음 뒤의 묶음이 '가져가지 않음' 으로 돌아왔다.
  *    그래도 보류에는 끝이 있다 — 넣은 때부터 HOLD_MAX_MS 가 지나면 무조건 닫는다(notSent · 비밀도 그때 지운다).
  *    산수(시험이 고정): SECRET_TTL_MS ≤ PICKUP_MS ≤ HOLD_MAX_MS · 기본 동시 실행의 가장 긴 묶음 회신 시한 + PICKUP_MS ≤ HOLD_MAX_MS.
+ *  · **시작 확인(v3.118)**: 인출 때 '시작 확인을 안다'(`startAck`)고 밝힌 엣지에게는 묶음을 **가져감(taken)** 으로만 내주고(응답에 `needStart: true`),
+ *    엣지가 `POST /api/central/pwrotate-start` 로 시작을 알려 **승인 응답(`go: true`)을 받은 뒤에만** 실행한다. 회신 시한은 승인한 때부터 센다.
+ *      queued ──인출(startAck)──▶ taken ──시작 승인──▶ dispatched ──회신──▶ 닫힘
+ *                                  └─ START_MS 안에 시작 신호 없음 · 멈춤 · 허용 시간 지남 ─▶ notSent(대기로 복귀 — 엣지는 승인 없이는 실행하지 않는다)
+ *    유실 위치별 결과(시험이 고정 — `pwrotateNext3118c`):
+ *      인출 응답 유실   → 엣지는 묶음을 모른다 · 중앙은 START_MS 뒤 notSent(예전에는 회신 시한 뒤 '결과 모름')
+ *      시작 요청 유실   → 엣지는 실행하지 않고 비밀을 버린다(재시도 없음) · 중앙은 START_MS 뒤(또는 엣지의 '시작 안 함' 회신으로 곧바로) notSent
+ *      승인 응답 유실   → 중앙은 '시작함' 으로 안다 · 엣지는 실행하지 않는다 → 엣지의 '시작 안 함' 회신이 닿으면 notSent, 그것도 유실되면 회신 시한 뒤 '결과 모름'
+ *                         (실제로는 아무것도 보내지 않았지만 중앙은 알 수 없다 — 다시 보내지 않고 검증이 확정한다. 지금과 같은 안전 방향)
+ *      결과 회신 유실   → 회신 시한 뒤 '결과 모름'(예전과 같다 — 다시 보내지 않는다)
+ *    승인은 묶음마다 **한 번만** 한다(이미 시작한 묶음 · 닫힌 묶음 · 인출 전 묶음의 시작 요청은 거절 — 거절받은 엣지는 실행하지 않는다).
+ *    시작 승인 직전에도 부른 쪽 조건(`guard` — 멈춤 · 허용 시간 창)을 다시 본다. 사람이 멈추면 taken 묶음도 거둔다(아직 실행 전이다).
+ *    판본 혼재: 표지 없이 인출하는 옛 엣지는 예전 그대로(인출 = 시작 · 승인 단계 없음) · 옛 중앙은 `needStart` 를 싣지 않으므로 새 엣지도 예전 방식으로 실행한다.
+ *    산수(시험이 고정): 엣지 인출 시한 + 엣지 시작 요청 시한 < START_MS ≤ min(PICKUP_MS, SECRET_TTL_MS) · START_MS + 가장 긴 묶음 회신 시한 + PICKUP_MS ≤ HOLD_MAX_MS.
+ *    적용 범위: 큐의 네 종류 전부(precheck · change · verify · ad) — 점검 · 검증도 시도 예산을 쓰고 AD 조회는 읽기 계정 비밀번호를 싣는다.
  */
 import crypto from 'node:crypto';
 import { batchBudgetMs } from './exec.js';
@@ -24,6 +39,11 @@ export const MARGIN_MS = 60_000;
 export const EDGE_KINDS = Object.freeze(['precheck', 'change', 'verify', 'ad']);
 /** 줄 선 묶음을 붙잡아 두는 절대 상한(넣은 때부터) — 앞 묶음이 아무리 길어도 이보다 오래 비밀을 메모리에 두지 않는다. */
 export const HOLD_MAX_MS = 15 * 60_000;
+/**
+ * 시작 확인 시한 — 엣지가 묶음을 가져간 뒤 이 안에 시작을 알리지 않으면 '가져가지 않음' 으로 닫는다(보류에는 시한).
+ * 엣지 쪽 시한(agent/pwrotateWorker.js FETCH_TIMEOUT_MS + START_TIMEOUT_MS)의 합보다 길어야 한다 — 인출 응답을 제때 받고 시작 요청을 제때 보낸 엣지가 거절당하지 않게.
+ */
+export const START_MS = 30_000;
 const AD_RESULT_MS = 240_000;
 const MAX_PER_AGENT = 20;
 const _jobs = new Map();
@@ -35,7 +55,9 @@ const lc = (v) => String(v ?? '').trim().toLowerCase();
 export function resultMs(kind, n, concurrency) { return kind === 'ad' ? AD_RESULT_MS : batchBudgetMs(kind, n, concurrency) + MARGIN_MS; }
 
 const mineOf = (agent) => [..._jobs.values()].filter((j) => lc(j.agent) === lc(agent));
-const agentBusy = (agent) => mineOf(agent).some((j) => j.status === 'dispatched');
+/** 엣지가 붙잡고 있는 묶음 — 가져가 시작 확인을 기다리는 것(taken)과 실행 중인 것(dispatched). */
+const held = (j) => j.status === 'dispatched' || j.status === 'taken';
+const agentBusy = (agent) => mineOf(agent).some(held);
 const idleMs = () => Math.min(PICKUP_MS, SECRET_TTL_MS);
 
 /** 줄 선 묶음의 시한을 건다 — 엣지가 쉬고 있으면 인출 대기 시한(처음부터), 앞 묶음을 실행 중이면 절대 상한까지만. 어느 쪽이든 넣은 때 + HOLD_MAX_MS 를 넘지 않는다. */
@@ -55,7 +77,7 @@ const rearmQueued = (agent) => { for (const j of mineOf(agent)) armQueued(j); };
 
 function finish(job, result) {
   if (job.done) return;
-  const wasDispatched = job.status === 'dispatched';
+  const wasDispatched = held(job);
   job.done = true; clearTimeout(job.timer); job.secret = null; _jobs.delete(job.id);
   if (wasDispatched) rearmQueued(job.agent);   // 앞 묶음이 끝났다 — 줄 선 묶음의 인출 대기 시한을 이제부터 센다
   job.resolve(result);
@@ -81,11 +103,11 @@ export function enqueueEdgeJob(agent, kind, args = {}, secret = null, { concurre
 }
 
 /** 이 엣지 몫을 꺼낸다 — 한 번에 하나. 이미 가져가 돌리는 묶음이 있으면 주지 않는다. */
-export function takeEdgeJobs(agentName) {
+export function takeEdgeJobs(agentName, { startAck = false } = {}) {
   const me = lc(agentName);
   if (!me) return [];
   const mine = [..._jobs.values()].filter((j) => lc(j.agent) === me);
-  if (mine.some((j) => j.status === 'dispatched')) return [];
+  if (mine.some(held)) return [];
   // 인출 직전에 부른 쪽의 조건(멈춤 · 허용 시간 창)을 **다시** 본다(반증 v3.94-6) — 줄 선 묶음은 넣은 때의 판정으로 최대 HOLD_MAX_MS 뒤에 나갈 수 있었다.
   //   조건이 깨졌거나 판정이 던지면 보내지 않고 닫는다(서버에는 아무것도 가지 않았다 — 부른 쪽이 대기로 되돌린다).
   let job = null;
@@ -96,16 +118,55 @@ export function takeEdgeJobs(agentName) {
     job = j; break;
   }
   if (!job) return [];
-  job.status = 'dispatched'; clearTimeout(job.timer);
+  clearTimeout(job.timer);
   const ms = resultMs(job.kind, job.n, job.concurrency);
+  const needStart = startAck === true;
+  if (needStart) {
+    // 시작 확인을 아는 엣지 — 아직 실행이 아니다. START_MS 안에 시작을 알리지 않으면 '가져가지 않음' 으로 닫는다(그 뒤의 시작 요청은 거절 → 엣지는 실행하지 않는다).
+    job.status = 'taken'; job.ack = true;
+    job.timer = setTimeout(() => finish(job, { ok: false, notSent: true, reason: `법인 엣지 ‘${job.agent}’ 가 요청을 가져간 뒤 ${Math.round(START_MS / 1000)}초 안에 시작을 알리지 않았습니다 — 엣지는 중앙의 승인 없이는 실행하지 않습니다. 서버에는 아무것도 보내지 않았습니다(다시 시작하면 이어서 합니다).` }), START_MS);
+    job.timer.unref?.();
+  } else {
+    job.status = 'dispatched';   // 옛 엣지(표지 없는 인출) — 예전 그대로 인출이 곧 시작이다
+    armResult(job, ms);
+  }
+  rearmQueued(job.agent);   // 이 엣지는 이제 묶음을 붙잡고 있다 — 줄 선 묶음의 인출 대기 시한을 멈춘다(절대 상한만 남는다)
+  const secret = job.secret; job.secret = null;   // 인출 응답 한 번에만
+  return [{ id: job.id, kind: job.kind, args: job.args, ttlMs: ms - MARGIN_MS, concurrency: job.concurrency, ...(needStart ? { needStart: true, startMs: START_MS } : {}), ...(secret ? { secretArgs: secret } : {}) }];
+}
+
+/** 회신 시한을 건다(실행이 시작된 때부터). 변경 묶음이 회신하지 않으면 '결과 모름' — 다시 보내지 않는다. */
+function armResult(job, ms) {
+  clearTimeout(job.timer);
   const mutating = job.kind === 'change';
   job.timer = setTimeout(() => finish(job, mutating
     ? { ok: false, unknown: true, reason: `법인 엣지 ‘${job.agent}’ 가 요청을 가져갔지만 ${Math.round(ms / 1000)}초 안에 결과를 보내지 않았습니다 — 바뀌었는지 알 수 없습니다(다시 보내지 않습니다 · 검증으로 확인하세요)` }
     : { ok: false, reason: `법인 엣지 ‘${job.agent}’ 가 요청을 가져갔지만 ${Math.round(ms / 1000)}초 안에 결과를 보내지 않았습니다` }), ms);
   job.timer.unref?.();
-  rearmQueued(job.agent);   // 이 엣지는 이제 실행 중 — 줄 선 묶음의 인출 대기 시한을 멈춘다(절대 상한만 남는다)
-  const secret = job.secret; job.secret = null;   // 인출 응답 한 번에만
-  return [{ id: job.id, kind: job.kind, args: job.args, ttlMs: ms - MARGIN_MS, concurrency: job.concurrency, ...(secret ? { secretArgs: secret } : {}) }];
+}
+
+/**
+ * 엣지의 시작 신호(v3.118) — 가져간(taken) 묶음을 그 대상 엣지가 시작하겠다고 알린다. **승인(`go: true`)은 묶음마다 한 번만** 나간다.
+ * 승인하면 그때부터 회신 시한을 센다. 닫힌 묶음(시작 시한 지남 · 멈춤) · 이미 시작한 묶음 · 인출 전 묶음은 거절한다 — 거절받은 엣지는 실행하지 않고 비밀을 버린다.
+ * 승인 직전에 부른 쪽 조건(guard)을 다시 본다 — 깨졌으면 보내지 않은 것으로 닫고 거절한다.
+ * @returns {{ok:true, go:true, ttlMs:number}|{ok:false, go:false, status:number, reason:string}}
+ */
+export function startEdgeJob(id, agentName) {
+  const no = (status, reason) => ({ ok: false, go: false, status, reason });
+  const job = _jobs.get(String(id ?? ''));
+  if (!job) return no(409, '이미 닫힌 작업입니다 — 실행하지 마세요.');
+  if (lc(job.agent) !== lc(agentName)) return no(403, '이 작업의 대상 엣지가 아닙니다.');
+  if (job.status !== 'taken') return no(409, job.status === 'queued' ? '아직 인출되지 않은 작업입니다.' : '이미 시작을 승인한 작업입니다 — 다시 실행하지 마세요.');
+  let why = null;
+  if (job.guard) { try { why = job.guard(); } catch { why = '보내기 전 확인에 실패했습니다'; } }
+  if (why) {
+    finish(job, { ok: false, notSent: true, reason: `${String(why).slice(0, 200)} — 서버에는 아무것도 보내지 않았습니다.` });
+    return no(409, '시작이 취소됐습니다 — 실행하지 마세요.');
+  }
+  const ms = resultMs(job.kind, job.n, job.concurrency);
+  job.status = 'dispatched'; job.startedAt = Date.now();
+  armResult(job, ms);
+  return { ok: true, go: true, ttlMs: ms - MARGIN_MS };
 }
 
 /** 엣지 회신 — agent 가 그 작업의 대상 엣지여야 한다. 늦은 회신(이미 닫힘)은 반영하지 않는다(부른 쪽은 이미 '결과 모름' 으로 남겼다 — 검증이 확정한다). */
@@ -113,7 +174,14 @@ export function completeEdgeJob(id, agentName, result) {
   const job = _jobs.get(String(id ?? ''));
   if (!job) return { ok: true, stale: true };
   if (lc(job.agent) !== lc(agentName)) return { ok: false, status: 403, reason: '이 작업의 대상 엣지가 아닙니다.' };
-  if (job.status !== 'dispatched') return { ok: false, status: 409, reason: '아직 인출되지 않은 작업입니다.' };
+  // 시작 확인을 아는 엣지가 '시작하지 않았다' 고 알린 경우(시작 요청 실패 · 승인 응답 유실 · 시한 지남) — 엣지는 승인 없이는 실행하지 않으므로 보내지 않은 것으로 닫는다.
+  //   사유는 중앙의 고정 문구만(엣지가 보낸 문구는 싣지 않는다). 옛 방식 묶음(job.ack 아님)의 notStarted 는 예전 그대로 부른 쪽이 가린다.
+  const edgeNotStarted = job.ack && result && typeof result === 'object' && !Array.isArray(result) && result.ok === false && result.notStarted === true;
+  if (edgeNotStarted) {
+    finish(job, { ok: false, notSent: true, reason: `법인 엣지 ‘${job.agent}’ 가 중앙의 시작 승인을 받지 못했거나 시한이 지나 실행하지 않았다고 알렸습니다 — 서버에는 아무것도 보내지 않았습니다(다시 시작하면 이어서 합니다).` });
+    return { ok: true };
+  }
+  if (job.status !== 'dispatched') return { ok: false, status: 409, reason: job.status === 'taken' ? '시작 승인을 받지 않은 작업의 결과는 받지 않습니다.' : '아직 인출되지 않은 작업입니다.' };
   // 엣지가 자기 등록부를 갱신한 요약(v3.94)은 여기서 정제한다 — 아는 칸 · 수 · 사유 코드만. 부른 쪽(runner)은 정제된 것만 본다.
   let clean = result;
   if (result && typeof result === 'object' && !Array.isArray(result)) {
@@ -126,12 +194,15 @@ export function completeEdgeJob(id, agentName, result) {
   return { ok: true };
 }
 
-/** 아직 인출되지 않은(줄 선) 묶음을 표지(회차 id)로 거둔다 — 사람이 회차를 멈췄을 때. 이미 가져간 묶음은 건드리지 않는다(끝까지 받는다). @returns {number} 거둔 수 */
+/**
+ * 아직 실행을 시작하지 않은 묶음(줄 선 것 + 가져갔지만 시작 승인 전인 것)을 표지(회차 id)로 거둔다 — 사람이 회차를 멈췄을 때.
+ * 시작을 승인한(옛 엣지는 인출한) 묶음은 건드리지 않는다(끝까지 받는다). taken 묶음은 거둔 뒤의 시작 요청이 거절되므로 엣지가 실행하지 않는다. @returns {number} 거둔 수
+ */
 export function cancelQueuedEdgeJobs(tag, reason = '사람이 멈춰 보내지 않았습니다') {
   const t = String(tag || '');
   if (!t) return 0;
   let n = 0;
-  for (const j of [..._jobs.values()]) if (j.tag === t && j.status === 'queued' && !j.done) { finish(j, { ok: false, notSent: true, reason: `${reason} — 서버에는 아무것도 보내지 않았습니다.` }); n += 1; }
+  for (const j of [..._jobs.values()]) if (j.tag === t && (j.status === 'queued' || j.status === 'taken') && !j.done) { finish(j, { ok: false, notSent: true, reason: `${reason} — 서버에는 아무것도 보내지 않았습니다.` }); n += 1; }
   return n;
 }
 

@@ -31,6 +31,49 @@ export function normHost(v) {
   return h;
 }
 
+/* ── 같은 서버의 두 통로(v3.118 — 사용자 결정 "둘다 변경시도를 하고, 변경되었으면 이미 변경 되었다고 메모") ─────────────
+ * VM 게스트 통로의 대상과 서버 등록부(SSH · WinRM) 대상이 **같은 서버**일 수 있다. 판정은 이 두 함수 하나씩(대상 목록 · 실행기가 같이 쓴다).
+ *  · 열쇠 = 실행 위치 + 종류(linux · windows) + 정규화한 주소. 실행 위치를 함께 보는 이유는 중복 등록 판정과 같다(법인마다 사설 대역이 겹친다).
+ *    **이름만 같은 것은 같은 서버로 보지 않는다**(DNS 조회 없음 — 주소가 글자 그대로 같을 때만).
+ *  · 같은 열쇠의 대상은 **동시에 돌리지 않는다**(실행기의 서버 잠금 — 셋 이상이어도 · 다른 회차끼리도).
+ *  · 짝(`twin`)은 그 열쇠에 **VM 대상 하나 + 등록부 대상 하나**뿐이고 법인이 어긋나지 않을 때만 말한다. 셋 이상(같은 주소의 VM 둘 · 포트만 다른 등록 둘)이나
+ *    법인이 양쪽에 다 있는데 다르면 어느 것이 그 서버인지 모른다 — 짝으로 단정하지 않는다(값을 넘겨 쓰지 않는다 · 순서만 지킨다).
+ */
+const TWIN_CHANNELS = new Set(['guest', 'ssh', 'winrm']);
+/** 같은 서버 판정 열쇠(순수) — 해당 없으면 ''. @param {{channel?:string, exec?:string, family?:string|null, ip?:string}} r */
+export function sameServerKey(r) {
+  if (!r || !TWIN_CHANNELS.has(r.channel) || (r.family !== 'linux' && r.family !== 'windows')) return '';
+  const exec = s(r.exec, 80);
+  if (!exec || exec === 'none' || exec === 'conflict') return '';
+  const h = normHost(r.ip);
+  if (!h || (r.channel === 'guest' && !IPV4.test(h))) return '';
+  return `${exec}\n${r.family}\n${h}`;
+}
+/**
+ * 대상 목록의 짝 찾기(순수 · O(n)). @param {Array<{key:string, channel:string, exec:string, family:string|null, ip:string, corp?:string, name?:string}>} rows
+ * @returns {Map<string, {key:string, name:string}>} key → 짝(짝이 있는 대상만)
+ */
+export function twinIndex(rows) {
+  const by = new Map();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || typeof r.key !== 'string') continue;
+    const k = sameServerKey(r); if (!k) continue;
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(r);
+  }
+  const out = new Map();
+  for (const g of by.values()) {
+    if (g.length !== 2) continue;                                    // 혼자이거나 셋 이상 — 짝으로 단정하지 않는다
+    const [a, b] = g;
+    if ((a.channel === 'guest') === (b.channel === 'guest')) continue;   // VM 하나 + 등록부 하나일 때만
+    const ca = s(a.corp, 128); const cb = s(b.corp, 128);
+    if (ca && cb && ca !== cb) continue;                             // 법인이 양쪽에 다 있고 다르다 — 다른 서버로 둔다
+    out.set(a.key, { key: b.key, name: s(b.name, 80) });
+    out.set(b.key, { key: a.key, name: s(a.name, 80) });
+  }
+  return out;
+}
+
 const execOf = (tg) => (!tg ? 'none' : tg.where === 'local' ? 'local' : tg.where === 'edge' ? `edge:${tg.agent}` : tg.where === 'conflict' ? 'conflict' : 'none');
 
 /** 호스트 이름 꼴(마디마다 글자 · 숫자 · - · _) — 표시 이름('DB 서버 1호(db01)')이나 빈 값은 아니다. 길이를 먼저 자른다. */
@@ -231,6 +274,9 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : plain ? 'idrac-plain-http' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
     }
   }
+  // 같은 서버의 두 통로(v3.118) — 대상 행에 짝을 싣는다(`twin: { key, name } | null` · 표시와 회차의 ref 가 쓴다). 통로 없는 대상(중복 등록 포함)은 짝이 아니다.
+  const twins = kind === 'os' ? twinIndex(rows) : new Map();
+  for (const r of rows) r.twin = twins.get(r.key) || null;
   return rows;
 }
 

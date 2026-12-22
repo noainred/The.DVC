@@ -36,6 +36,39 @@ export const HIST_EVENT = {
 };
 export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
 
+/* ── 허용 시간 창 · 법인별 시간대(v3.118 — 설정 탭의 표시용. 저장 판정은 서버 `pwrotate/settings.js` 가 한다) ── */
+
+/** 시간대 이름을 이 브라우저가 아는가 — 서버 `validTz` 와 같은 규칙(이름 꼴 + Intl · 시험이 같은 입력으로 대조). 저장을 막는 데 쓰지 않는다(브라우저와 서버의 시간대 자료가 다를 수 있다 — 표시만). */
+export function tzKnown(tz) {
+  if (typeof tz !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/.test(tz)) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
+}
+/** 그 시간대의 지금 시각 'HH:MM'(24시간). 모르는 시간대면 빈 글자(지어내지 않는다). */
+export function tzClock(tz, at = Date.now()) {
+  if (!tzKnown(tz)) return '';
+  try { const hm = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(at)); return /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(hm) ? hm : ''; } catch { return ''; }
+}
+/**
+ * 'HH:MM' 이 허용 창 안인가 — 서버 `inWindow` 와 같은 규칙(시작 ≤ 끝이면 [시작, 끝) · 아니면 자정을 넘는다 · 시험이 대조).
+ * @returns {boolean|null} 시각 · 창을 읽지 못하면 null(안이라고도 밖이라고도 하지 않는다)
+ */
+export function clockInWindow(win, hm) {
+  const ok = (t) => typeof t === 'string' && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(t);
+  if (!ok(hm) || !ok(win?.start) || !ok(win?.end)) return null;
+  return win.start <= win.end ? (hm >= win.start && hm < win.end) : (hm >= win.start || hm < win.end);
+}
+/** 법인별 시간대 표의 줄 — 지도(법인 id → 시간대) + 법인 목록(이름). 등록부에 없는 법인의 줄도 보인다(지울 수 있게 · known:false). 이름 순. */
+export function tzRows(map, vcenters = []) {
+  const name = new Map((vcenters || []).map((v) => [String(v.id), v.name || String(v.id)]));
+  return Object.entries(map && typeof map === 'object' && !Array.isArray(map) ? map : {})
+    .map(([corp, tz]) => ({ corp, tz: typeof tz === 'string' ? tz : '', name: name.get(corp) || corp, known: name.has(corp) }))
+    .sort((x, y) => x.name.localeCompare(y.name));
+}
+/** 브라우저가 아는 시간대 이름 목록(자동완성용 — 없으면 빈 목록: 직접 입력은 그대로 된다). */
+export function tzNames() {
+  try { return typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []; } catch { return []; }
+}
+
 export const EXEC_LABEL = { local: '중앙', none: '담당 없음', conflict: '담당 충돌' };
 
 const TONE = {

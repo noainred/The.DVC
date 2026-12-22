@@ -14,6 +14,10 @@
  *  · **시한(`hooks.signal`)이 지나면 다음 걸음을 떼지 않는다**(v3.94 — 게스트 · ESXi 통로는 접속이 끊겨도 스스로 던지지 않는다): 걸음마다 신호를 보고,
  *    변경을 보내기 **전**이면 '닿지 못함 · 시한'(미변경), 보낸 **뒤**면 '변경 보냄 · 결과 모름'(sentAccounts) 으로 끝낸다. 시한 뒤에는 검증 · 되돌리기를 새로 시작하지 않는다.
  *    (시한과 무관하게 변경 결과를 모르고 확인도 판정이 안 난 경우는 예전대로 '변경함 · 검증 대기' 다 — `pwrotateHunt3930` ③-1 이 고정한다.)
+ *  · **짝(같은 서버의 다른 통로 — `t.twin`, v3.118)**: 부르는 쪽이 짝이 이 작전에서 검증한 값을 주면, 로그인은 그 값을 **옛 후보보다 먼저** 넣고(`twin.login`),
+ *    바꿀 계정마다 변경 전에 그 값이 이미 맞는지 본다(`twin.check`). 맞으면 **다시 바꾸지 않고** `changed` + 사유 `twin-changed` 로 닫는다(onSent 를 부르지 않는다 — 보낸 것이 없다).
+ *    맞지 않으면 예전대로 자기 예정 값으로 바꾸고 그 계정을 `twinMiss` 에 싣는다. 짝 값의 거부도 시도 기록에 남는다(같은 값을 한 실행에서 두 번 넣지 않는다).
+ *    짝 값은 `tries` 와 따로 온다 — 이 규칙을 모르는 옛 엣지는 짝 값을 받지 못해 예전 그대로 돈다(짝 값으로 들어가 다시 바꿔 버리는 일이 없다).
  */
 import { classifyLoginError, verifyState, discoveryState, surveyClass, surveyChangeable } from './classify.js';
 
@@ -24,7 +28,7 @@ const worst = (states) => RANK.find((s) => states.includes(s)) || 'changed';
 
 /**
  * @param {object} ch 통로 — { open(t, account, password, {signal}) → {login, session?}, validate(t, account, password, {signal}) → login|'unknown' }
- * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value}],
+ * @param {object} t 대상 — { key, family:'linux'|'windows'|'device', tries:[{account, fp, value}], rootTries?:[{fp, value}], twin?:{values:{[account]:string}, fps:{[account]:string}, login:string[], check:string[]},
  *                           probeAccounts:[], want:{root, login, extra:[]}, plan:{[account]:newValue}, opts:{winMode, revert} }
  * @param {'precheck'|'change'} mode
  * @param {{onSent?:(account:string)=>Promise<void>|void, signal?:AbortSignal}} [hooks]
@@ -38,19 +42,30 @@ export async function runTarget(ch, t, mode, hooks = {}) {
   // 시한에 걸려 '판정 못 함' 으로 끝난 걸음 — 보내기 전이다(미변경). '내부 오류 · 제외' 로 적지 않는다.
   const cut = (extra = {}) => out('unreachable', 'timeout', extra);
 
+  // 짝(같은 서버의 다른 통로)이 이 작전에서 검증한 값 — 없으면 아무것도 달라지지 않는다
+  const tw = t.twin && typeof t.twin === 'object' && t.twin.values && typeof t.twin.values === 'object' ? t.twin : null;
+  const twinOf = (a) => (tw && Object.prototype.hasOwnProperty.call(tw.values, a) && typeof tw.values[a] === 'string' && tw.values[a] ? tw.values[a] : null);
+  const twinFp = (a) => (tw && tw.fps && typeof tw.fps[a] === 'string' ? tw.fps[a] : '');
+  const twinCheck = new Set(tw && Array.isArray(tw.check) ? tw.check : []);
+  const suName = (a) => (t.family === 'linux' && a === 'root' ? 'su:root' : a);   // 시도 기록의 계정 이름(su 로 넣은 root 값은 따로 센다)
+  const twinRejected = new Set();   // 이 실행에서 짝 값이 거부된 시도 이름 — 같은 값을 다시 넣지 않는다
+  const twinMiss = [];
+  const twinTries = (tw && Array.isArray(tw.login) ? tw.login : []).filter((a) => typeof a === 'string' && twinOf(a)).map((a) => ({ account: a, fp: twinFp(a), value: twinOf(a), twin: true }));
+  const tries = [...twinTries, ...(Array.isArray(t.tries) ? t.tries : [])];
+
   // 1) 기존 값 찾기
-  let session = null; let login = null; let rejects = 0; let last = t.tries?.length ? '' : 'no-candidate';
-  for (const tr of t.tries || []) {
+  let session = null; let login = null; let rejects = 0; let last = tries.length ? '' : 'no-candidate';
+  for (const tr of tries) {
     if (gone()) return cut({ survey: { login: 'timeout' } });   // 시한 뒤에는 다음 후보를 넣지 않는다(끊긴 통로에 넣으면 시도 기록만 틀어진다)
     let r;
     try { r = await ch.open(t, tr.account, tr.value, { signal }); }
     catch (e) { r = { login: classifyLoginError(e, ch.errorKinds || {}) }; }
     last = r.login;
     if (r.login === 'ok') { if (tr.fp) attempts.push({ account: tr.account, fp: tr.fp, result: 'ok' }); session = r.session; login = tr; break; }
-    if (r.login === 'reject') { attempts.push({ account: tr.account, fp: tr.fp, result: 'reject' }); rejects += 1; continue; }
+    if (r.login === 'reject') { attempts.push({ account: tr.account, fp: tr.fp, result: 'reject' }); rejects += 1; if (tr.twin) twinRejected.add(tr.account); continue; }
     if (STOP.has(r.login)) return out('unreachable', STOP_REASON[r.login] || 'network', { survey: { login: r.login } });
   }
-  if (!session) return out(discoveryState({ rejects, last }), t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (t.tries?.length ? 'network' : 'no-candidate'), { survey: { login: rejects ? 'reject' : 'unknown' } });
+  if (!session) return out(discoveryState({ rejects, last }), t.budgetHit ? 'budget' : rejects ? 'auth-reject' : (tries.length ? 'network' : 'no-candidate'), { survey: { login: rejects ? 'reject' : 'unknown' } });
 
   try {
     if (gone()) return cut({ survey: { login: 'timeout' } });
@@ -71,12 +86,14 @@ export async function runTarget(ch, t, mode, hooks = {}) {
         if (s === 'ok') esc = 'sudo';
       }
       if (esc === 'none') {
-        for (const rt of t.rootTries || []) {           // root 후보 — 이것도 시도 예산 안의 목록이다
+        // 짝이 검증한 root 값이 있으면 옛 root 후보보다 먼저 넣는다(같은 지문의 옛 후보는 뺀다)
+        const twinRoot = twinCheck.has('root') && twinOf('root') ? [{ fp: twinFp('root'), value: twinOf('root'), twin: true }] : [];
+        for (const rt of [...twinRoot, ...(t.rootTries || []).filter((x) => !twinRoot.length || x?.fp !== twinRoot[0].fp)]) {           // root 후보 — 이것도 시도 예산 안의 목록이다
           if (gone()) break;
           const s = await session.trySu('root', rt.value).catch(() => 'error');
           // su 로 넣은 root 값은 'su:root' 로 따로 적는다 — SSH 의 root 로그인 거부(PermitRootLogin no)는 값이 틀렸다는 뜻이 아니어서 섞으면 안 된다
           if (s === 'ok') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'ok' }); esc = 'su'; rootPw = rt.value; rootFp = rt.fp; break; }
-          if (s === 'reject') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'reject' }); continue; }
+          if (s === 'reject') { attempts.push({ account: 'su:root', fp: rt.fp, result: 'reject' }); if (rt.twin) twinRejected.add('su:root'); continue; }
           break;                                         // 판정 못 함 — 더 넣지 않는다
         }
       }
@@ -121,10 +138,47 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     for (const a of order) if (typeof t.plan?.[a] !== 'string' || !t.plan[a]) return out('failed', 'plan-missing', { survey });
     const results = []; const locked = new Set();
     let unsure = null;   // 보냈는데 결과를 모르는 계정 — { account, reason }
+    /**
+     * 그 계정에 그 값이 들어 있는지 확인한다(로그인 경로에 맞춰 — H5). 변경 뒤의 검증과 변경 전의 짝 값 확인이 같은 길을 쓴다. 던질 수 있다(부르는 쪽이 분류).
+     * @param {object|null} ch1 방금 보낸 변경 명령의 결과(변경 전 확인이면 null — '변경 명령 성공' 을 근거로 삼는 길은 쓰지 않는다)
+     * @returns {Promise<{v:string, how:string}>}
+     */
+    const confirmValue = async (a, value, self, ch1) => {
+      let v; let how = '';
+      if (session.viaManager) v = await ch.validate(t, a, value, { signal });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
+      else if (self) { const r = await ch.open(t, a, value, { signal }); v = r.login; if (r.session) { await r.session.close?.().catch?.(() => {}); } }
+      else if (t.family === 'linux' && probe.shells?.[a] === 'nologin' && typeof session.verifyHash === 'function') {
+        // 로그인할 수 없는 계정(nologin · false 셸) — su 는 맞는 값이어도 실패한다(인증 뒤 셸이 곧바로 끝난다). 값은 shadow 해시 대조로 확인하고(root 권한 ·
+        //   값은 표준 입력), 대조 도구가 없으면 '변경 명령 성공 + 이 명령이 해시를 바꿈' 을 근거로 삼는다 — 어느 쪽인지 사유에 남긴다(로그인 확인이 아니다).
+        v = await session.verifyHash({ escalation: survey.escalation, loginPw, rootPw, account: a, value });
+        if (v === 'ok') how = 'nologin-hash';
+        else if (v !== 'reject' && ch1?.ok && ch1.hashChanged === true && !gone()) { v = 'ok'; how = 'nologin-changed'; }
+      }
+      else if (t.family === 'linux' && probe.uid !== 0) v = await session.trySu(a, value);
+      else if (t.family === 'linux' && session.trySuDropped) v = await session.trySuDropped(a, value);   // root 세션 — 권한을 내려서 확인
+      else v = await ch.validate(t, a, value, { signal });
+      return { v, how };
+    };
     for (const a of order) {
       if (gone()) break;                                 // 시한 — 이 계정부터는 보내지 않는다(아래에서 '손대지 않음' 으로 남는다)
       const self = a === login.account;
       const newValue = t.plan[a];
+      // 짝(다른 통로)이 이 작전에서 검증한 값이 이미 들어 있는가 — 맞으면 다시 바꾸지 않는다(보내지 않았으므로 onSent 도 부르지 않는다)
+      const tv = twinOf(a);
+      if (tv) {
+        let hit = false;
+        if (self) hit = login.value === tv;                              // 방금 그 값으로 로그인했다
+        else if (a === 'root' && rootPw && rootPw === tv) hit = true;   // 방금 그 값으로 su 가 됐다
+        else if (twinCheck.has(a) && !twinRejected.has(suName(a))) {
+          let c;
+          try { c = (await confirmValue(a, tv, false, null)).v; } catch (e) { c = classifyLoginError(e, ch.errorKinds || {}); }
+          if (gone() && c !== 'ok') break;                               // 시한에 끊긴 확인은 판정이 아니다 — 이 계정부터는 보내지 않는다
+          if (c === 'ok') hit = true;
+          else if (c === 'reject') { attempts.push({ account: suName(a), fp: twinFp(a), result: 'reject' }); twinRejected.add(suName(a)); }
+        }
+        if (hit) { results.push({ account: a, state: 'changed', reason: 'twin-changed', oldFp: null }); continue; }
+        twinMiss.push(a);
+      }
       const oldValue = session.viaManager ? null : self ? loginPw : (a === 'root' && rootPw ? rootPw : null);
       const oldFp = self ? login.fp : (a === 'root' && rootFp ? rootFp : null);
       await hooks.onSent?.(a);
@@ -141,20 +195,8 @@ export async function runTarget(ch, t, mode, hooks = {}) {
 
       // 5) 검증(로그인 경로에 맞춰 — H5)
       let v; let how = '';
-      try {
-        if (session.viaManager) v = await ch.validate(t, a, newValue, { signal });   // 관리자 경유 재설정(ESXi) — 로그인 계정이라는 개념이 없다
-        else if (self) { const r = await ch.open(t, a, newValue, { signal }); v = r.login; if (r.session) { await r.session.close?.().catch?.(() => {}); } }
-        else if (t.family === 'linux' && probe.shells?.[a] === 'nologin' && typeof session.verifyHash === 'function') {
-          // 로그인할 수 없는 계정(nologin · false 셸) — su 는 맞는 값이어도 실패한다(인증 뒤 셸이 곧바로 끝난다). 값은 shadow 해시 대조로 확인하고(root 권한 ·
-          //   값은 표준 입력), 대조 도구가 없으면 '변경 명령 성공 + 이 명령이 해시를 바꿈' 을 근거로 삼는다 — 어느 쪽인지 사유에 남긴다(로그인 확인이 아니다).
-          v = await session.verifyHash({ escalation: survey.escalation, loginPw, rootPw, account: a, value: newValue });
-          if (v === 'ok') how = 'nologin-hash';
-          else if (v !== 'reject' && ch1.ok && ch1.hashChanged === true && !gone()) { v = 'ok'; how = 'nologin-changed'; }
-        }
-        else if (t.family === 'linux' && probe.uid !== 0) v = await session.trySu(a, newValue);
-        else if (t.family === 'linux' && session.trySuDropped) v = await session.trySuDropped(a, newValue);   // root 세션 — 권한을 내려서 확인
-        else v = await ch.validate(t, a, newValue, { signal });
-      } catch (e) { v = classifyLoginError(e, ch.errorKinds || {}); }
+      try { ({ v, how } = await confirmValue(a, newValue, self, ch1)); }
+      catch (e) { v = classifyLoginError(e, ch.errorKinds || {}); }
       if (gone() && v !== 'ok') v = 'timeout';           // 시한에 끊긴 확인의 결과(거부처럼 보여도)는 판정이 아니다
       let state = verifyState(v === 'unknown' ? 'error' : v);
       let reason = state === 'check' ? 'verify-reject' : state === 'verify-pending' ? (v === 'unknown' ? 'verify-unknown' : STOP_REASON[v] || 'network') : how;
@@ -176,7 +218,8 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     }
     if (locked.size) survey.accounts = accounts.filter((a) => !locked.has(a));
     // 보냈는데 결과를 모른다 — 확정된 계정(전부 '변경됨')은 그대로 싣고, 모르는 계정은 sentAccounts 로(원장의 예정 값을 지우지 않는다 — 검증 단계가 확정한다)
-    if (unsure) return out('sent', unsure.reason || 'timeout', { survey, accounts: results, sentAccounts: [unsure.account] });
+    const tm = twinMiss.length ? { twinMiss } : {};
+    if (unsure) return out('sent', unsure.reason || 'timeout', { survey, accounts: results, sentAccounts: [unsure.account], ...tm });
     // 시한이 지났고 아무것도 보내지 않았다 — 미변경
     if (gone() && !results.length) return cut({ survey });
     const done = new Set(results.map((r) => r.account));
@@ -186,12 +229,12 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     const state = worst(touched.map((r) => r.state));
     const partial = results.some((r) => r.state === 'pending') || touched.some((r) => r.state !== 'changed');
     // 시한 때문에 뒤 계정을 보내지 못했다(앞 계정은 바뀌고 확인됨) — '확인 필요(새 값 거부)' 가 아니라 '일부만 바뀜' 이다(다시 대기로 돌리면 남은 계정만 바꾼다)
-    if (gone() && state === 'changed' && partial) return out('failed', 'partial-left', { survey, accounts: results });
+    if (gone() && state === 'changed' && partial) return out('failed', 'partial-left', { survey, accounts: results, ...tm });
     // '변경됨' 인데 사람이 알아야 할 것이 있으면 사유로 남긴다(값 없음): 로그인으로 확인하지 못한 계정(nologin) · 건너뛴 잠긴 계정. 계정별 내용은 accounts · survey.skippedAccounts.
     const memo = state === 'changed' && !partial
-      ? (touched.some((r) => r.reason === 'nologin-changed') ? 'nologin-changed' : locked.size ? 'account-locked' : touched.some((r) => r.reason === 'nologin-hash') ? 'nologin-hash' : '')
+      ? (touched.some((r) => r.reason === 'nologin-changed') ? 'nologin-changed' : locked.size ? 'account-locked' : touched.some((r) => r.reason === 'twin-changed') ? 'twin-changed' : touched.some((r) => r.reason === 'nologin-hash') ? 'nologin-hash' : '')
       : '';
-    return out(state === 'changed' && partial ? 'check' : state, memo || (state === 'changed' ? '' : touched.find((r) => r.state === state)?.reason) || '', { survey, accounts: results });
+    return out(state === 'changed' && partial ? 'check' : state, memo || (state === 'changed' ? '' : touched.find((r) => r.state === state)?.reason) || '', { survey, accounts: results, ...tm });
   } finally {
     try { await session.close?.(); } catch { /* 이미 닫힘 */ }
   }
