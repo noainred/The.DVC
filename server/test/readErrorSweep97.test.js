@@ -489,6 +489,7 @@ const ALLOW = {
   'central/agentConfig.js': ['split', '107회차 — 공용 읽기 · 읽기 단계 분리(기동 1회 읽기 → 30초 재읽기 · 그동안 받은 사본은 메모리에만 · 읽히면 합침)'],
   'diskbad/settings.js': ['split', '107회차 — 공용 읽기 · 읽기 단계 분리'],
   'focusmon/audit/service.js': ['split', '107회차 — 공용 읽기 · 읽기 단계 분리(그동안 상태 파일을 쓰지 않음 · 메모리가 바뀌지 않았으면 읽힐 때 파일 상태로)'],
+  'focusmon/bench/service.js': ['split', '디스크 속도 측정 — 공용 읽기 · 읽기 단계 분리(그동안 접수 거절 · 동기화는 빈 답 · 상태 파일을 쓰지 않음)'],
   'focusmon/store.js': ['split', '107회차 — 공용 읽기 · 읽기 단계 분리(계속 수집 정의 · 엣지 키 — 읽히면 합침)'],
   'guestpart/settings.js': ['split', '107회차 — 공용 읽기 · 읽기 단계 분리'],
   'hostaccess/settings.js': ['split', '107회차 — 공용 읽기 · 읽기 단계 분리(적용 · 확정 대기 상태 — 초안 · 적용 · 확정 503)'],

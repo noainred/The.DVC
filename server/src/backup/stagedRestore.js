@@ -109,7 +109,7 @@ export const RESTORE_KEEP_CURRENT = new Map([
   ].map((n) => [n, KEEP_LEDGER]),
   // 예약 실행 회차 · 실행 기록(작업 원장)
   ...['bareos-rehearsal-state.json', 'storage-inspect-state.json', 'xfer-speed-schedule-state.json', 'ipscan-agent-state.json', 'periodic-report-state.json',
-    'bareos-install-jobs.json', 'provision-runs.json', 'veeam-backup-runs.json', 'storage-inspect-runs.json', 'ipam-scan-runs.json', 'focusmon-audit.json',
+    'bareos-install-jobs.json', 'provision-runs.json', 'veeam-backup-runs.json', 'storage-inspect-runs.json', 'ipam-scan-runs.json', 'focusmon-audit.json', 'focusmon-bench.json',
     'upgrade-status.json', 'upgrade-kept-bundles.json', 'upgrade-signature-log.json', 'edge-token-apply-log.json',
     'cvp-cfgbak-state.json',   // v3.60 CVP 설정 백업 — 오늘 받았는가 · 메일 보낸 날
     'asset-mail-run-state.json',     // v3.85 인프라 자산 주간 메일 — 진행 표지 · 미룬 회차(되돌리면 끝난 회차를 '중단' 으로 · 보낸 회차를 다시 보낸다)

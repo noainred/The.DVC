@@ -11,6 +11,7 @@ import { postJson, putJson } from '../../api.js';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { Seg } from './FocusMonBulk.jsx';
+import { BenchInstall } from './FocusMonBenchInstall.jsx';
 import { DASH, nodeText, corpText, rowStatus, whenText } from './focusMonAuditText.js';
 import { dirIssue, DIR_ISSUE_TEXT, pathsPreview, dirLabel, credText, SRC_TEXT, installRowState, installAtText, skipReason, lastActionOf, uninstallRowState, uninstallTargetText, uninstallTargetDrift, movesText } from './focusMonAuditInstallText.js';
 
@@ -74,6 +75,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
   const [picked, setPicked] = useState([]);
   const [picks, setPicks] = useState({});
   const [confirm, setConfirm] = useState(false);
+  const [what, setWhat] = useState('audit');   // 무엇을 설치할까요 — 디스크 점검 · 디스크 속도 측정
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
   const [unPick, setUnPick] = useState(null);   // v3.83.0 ⑨ 제거 확인 창 { id, target } — target 은 창을 연 때 본 지울 곳(통합 반증 integ-1: 다시 읽기가 글과 보내는 값을 조용히 바꿨다)
@@ -134,7 +136,9 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
         </div>
       </div>
       <div className="fm-card fm-col">
-        <div className="fm-row fm-between fm-pad-x fm-pad-t">
+        <div className="fm-row fm-pad-x fm-pad-t"><span className="fm-dim">무엇을 설치할까요</span><Seg label="설치할 프로그램" value={what} onChange={setWhat} options={[['audit', '디스크 점검'], ['bench', '디스크 속도 측정']]} /></div>
+        {what === 'bench' ? <><div className="fm-pad-x"><h3 className="fm-h3">자동 설치</h3></div><BenchInstall setMsg={setMsg} /></> : <>
+        <div className="fm-row fm-between fm-pad-x">
           <div className="fm-row"><h3 className="fm-h3">자동 설치</h3><span className="fm-dim">설치 디렉터리 <span className="fm-mono">{dirLabel(dir)}</span> · 노드마다 한 번에 {d.limits.installConcurrency}대 · 서버당 {d.limits.installTimeoutSec}초</span></div>
           <div className="fm-row">
             <span className="fm-lbl">고른 서버 {picked.length}대</span>
@@ -220,6 +224,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
         ) : null}
         {(() => { const bad = [...new Set(rows.map((r) => credOf(r).state).filter((x) => x !== 'ok'))]; return bad.length ? <ul className="fm-list fm-pad-x">{bad.map((x) => <li key={x}><b>{credText({ state: x }).label}</b> — {credText({ state: x }).hint || '—'}</li>)}</ul> : null; })()}
         <span className="fm-dim fm-pad">설치는 맡은 노드가 설치 계정의 키로 접속 → 비밀번호 없는 sudo 확인 → 설치 파일(‘설치 파일 받기’ 와 같은 내용)을 설치 계정 홈에 잠깐 올려 root 로 한 번 실행 → 올린 파일 지움 → 수집 계정으로 준비 확인 순서입니다. 점검 실행은 자동으로 하지 않습니다. 서버가 돌려준 글은 남기지 않고 정해 둔 까닭 이름만 남깁니다.</span>
+        </>}
       </div>
     </>
   );

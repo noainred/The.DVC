@@ -27,7 +27,8 @@ import {
   fsLevel, fillText, kbText, fsHeadText, EXT_CARDS, extNow, extTone, extSub, reclaimText, winText, isLongWin,
 } from './focusMonText.js';
 import { pollMsFor, rawOnlyText, axisTime, parseLinkSeg, CMP_TEXT } from './focusMonHistoryText.js'; // v3.13.0 ⑭ 긴 구간
-import { CpuHistoryLayers, CmpSeg, EventsCard, ChangesCard, LinkCopy } from './FocusMonHistory.jsx';
+import { BenchTab } from './FocusMonBench.jsx'; // 디스크 속도 측정
+import { SpanBands, CpuHistoryLayers, CmpSeg, EventsCard, ChangesCard, LinkCopy } from './FocusMonHistory.jsx';
 import { AppsView } from './FocusMonApps.jsx'; // v3.14.0 ⑮ 앱 단위 묶음
 import { AlertsTab } from './FocusMonAlerts.jsx'; // v3.16.0 ⑯ 알림 · OOM · 자동 조절
 import { niceMax, yScale, yTicks, linePath, areaPath, stackedAreas, spreadLabels, heatColor, cellShade, seriesMax, indexAtFrac, valueAtFrac, timeAtIndex, xAtIndex, tipRows } from './focusMonChart.js';
@@ -659,6 +660,7 @@ function ServerDetail({ main, id, tb, now, onBack }) {
               <svg viewBox="0 0 640 214" role="img" aria-label="CPU 사용률 구성 추이 — 사용자 · 시스템 · I/O 대기 · steal 을 쌓은 면" className="fm-chart">
                 {[0, 25, 50, 75, 100].map((v) => <g key={v}><line x1={X0} x2={X1} y1={yc(v)} y2={yc(v)} stroke="var(--fm-grid)" /><text x={X0 - 6} y={yc(v) + 4} className="fm-axis" textAnchor="end">{v}</text></g>)}
                 {layers.map((p, i) => <path key={i} d={p} fill={LC[i]} fillOpacity="0.32" stroke={LC[i]} strokeWidth="1" />)}
+                <SpanBands d={d} x0={X0} x1={X1} top={10} bottom={190} />
                 <CpuHistoryLayers d={d} x0={X0} x1={X1} y={yc} top={10} bottom={190} showBand={tb.long} />
                 <text x={X0} y={209} className="fm-axis">{axisTime(d.from, tb.win)}</text><text x={X1} y={209} className="fm-axis" textAnchor="end">{tb.end == null ? '지금' : axisTime(d.to, tb.win)}</text>
                 <HoverMarks f={hCpu} plot={cpuPlot} y={yc} series={[{ key: 'tot', vals: cpuTot, color: RX_COLOR }]} />
@@ -751,11 +753,11 @@ function ServerDetail({ main, id, tb, now, onBack }) {
             {devC ? (
               <div className="fm-two fm-pad">
                 <div className="fm-sub-card"><div className="fm-row fm-between"><b>{devC.n} — 읽기 · 쓰기 처리량 <span className="fm-dim">MB/s</span></b><span className="fm-row"><span className="fm-lg"><i style={{ background: RX_COLOR }} />읽기</span><span className="fm-lg"><i style={{ background: TX_COLOR }} />쓰기</span></span></div>
-                  <div className="fm-chart-box"><svg viewBox="0 0 640 200" role="img" aria-label={`${devC.n} 읽기 · 쓰기 처리량 추이`} className="fm-chart"><path d={linePath(devC.rMB, { x0: X0, x1: X1, y: yt })} fill="none" stroke={RX_COLOR} strokeWidth="2" /><path d={linePath(devC.wMB, { x0: X0, x1: X1, y: yt })} fill="none" stroke={TX_COLOR} strokeWidth="2" /><line x1={X0} x2={X1} y1={176} y2={176} stroke="var(--fm-grid)" />
+                  <div className="fm-chart-box"><svg viewBox="0 0 640 200" role="img" aria-label={`${devC.n} 읽기 · 쓰기 처리량 추이`} className="fm-chart"><SpanBands d={d} x0={X0} x1={X1} top={10} bottom={176} /><path d={linePath(devC.rMB, { x0: X0, x1: X1, y: yt })} fill="none" stroke={RX_COLOR} strokeWidth="2" /><path d={linePath(devC.wMB, { x0: X0, x1: X1, y: yt })} fill="none" stroke={TX_COLOR} strokeWidth="2" /><line x1={X0} x2={X1} y1={176} y2={176} stroke="var(--fm-grid)" />
                     <HoverMarks f={hT} plot={devPlot} y={yt} series={[{ key: 'r', vals: devC.rMB, color: RX_COLOR }, { key: 'w', vals: devC.wMB, color: TX_COLOR }]} /><HoverRect plot={devPlot} onFrac={setHT} /></svg>
                     <HoverTip f={hT} vbw={640} plot={devPlot} time={hoverTime(hT, [devC.rMB, devC.wMB], d.from, d.to)} rows={[{ key: 'r', label: '읽기 MB/s', color: RX_COLOR, value: iostatText('rMB', valueAtFrac(devC.rMB, hT)) }, { key: 'w', label: '쓰기 MB/s', color: TX_COLOR, value: iostatText('wMB', valueAtFrac(devC.wMB, hT)) }]} /></div></div>
                 <div className="fm-sub-card"><div className="fm-row fm-between"><b>{devC.n} — 읽기 · 쓰기 지연 <span className="fm-dim">ms · 최고 눈금 {Math.round(ylMax)}</span></b><span className="fm-row"><span className="fm-lg"><i style={{ background: RX_COLOR }} />읽기</span><span className="fm-lg"><i style={{ background: TX_COLOR }} />쓰기</span></span></div>
-                  <div className="fm-chart-box"><svg viewBox="0 0 640 200" role="img" aria-label={`${devC.n} 읽기 · 쓰기 지연 추이`} className="fm-chart"><path d={linePath(devC.rAwait, { x0: X0, x1: X1, y: yl })} fill="none" stroke={RX_COLOR} strokeWidth="2" /><path d={linePath(devC.wAwait, { x0: X0, x1: X1, y: yl })} fill="none" stroke={TX_COLOR} strokeWidth="2" /><line x1={X0} x2={X1} y1={176} y2={176} stroke="var(--fm-grid)" />
+                  <div className="fm-chart-box"><svg viewBox="0 0 640 200" role="img" aria-label={`${devC.n} 읽기 · 쓰기 지연 추이`} className="fm-chart"><SpanBands d={d} x0={X0} x1={X1} top={10} bottom={176} /><path d={linePath(devC.rAwait, { x0: X0, x1: X1, y: yl })} fill="none" stroke={RX_COLOR} strokeWidth="2" /><path d={linePath(devC.wAwait, { x0: X0, x1: X1, y: yl })} fill="none" stroke={TX_COLOR} strokeWidth="2" /><line x1={X0} x2={X1} y1={176} y2={176} stroke="var(--fm-grid)" />
                     <HoverMarks f={hL} plot={devPlot} y={yl} series={[{ key: 'r', vals: devC.rAwait, color: RX_COLOR }, { key: 'w', vals: devC.wAwait, color: TX_COLOR }]} /><HoverRect plot={devPlot} onFrac={setHL} /></svg>
                     <HoverTip f={hL} vbw={640} plot={devPlot} time={hoverTime(hL, [devC.rAwait, devC.wAwait], d.from, d.to)} rows={[{ key: 'r', label: '읽기 지연', color: RX_COLOR, value: msText(valueAtFrac(devC.rAwait, hL)) }, { key: 'w', label: '쓰기 지연', color: TX_COLOR, value: msText(valueAtFrac(devC.wAwait, hL)) }]} /></div></div>
               </div>
@@ -1563,7 +1565,7 @@ export default function FocusMonTool() {
           ))}
         </div>
       ) : null}
-      {!active && lastEnded && route.tab !== 'targets' && route.tab !== 'audit' && route.tab !== 'alerts' ? <div className="fm-ban">수집이 끝났습니다({ENDED_TEXT[lastEnded.why] || lastEnded.why}). 수집한 값은 DB 에 {main.settings.retentionDays}일 남아 시간 띠로 다시 볼 수 있습니다.</div> : null}
+      {!active && lastEnded && route.tab !== 'targets' && route.tab !== 'bench' && route.tab !== 'audit' && route.tab !== 'alerts' ? <div className="fm-ban">수집이 끝났습니다({ENDED_TEXT[lastEnded.why] || lastEnded.why}). 수집한 값은 DB 에 {main.settings.retentionDays}일 남아 시간 띠로 다시 볼 수 있습니다.</div> : null}
       {active?.mode === 'watch' && active.remainMs != null && active.remainMs < 2 * 60_000 ? <div className="fm-ban">남은 시간 {remainText(active.remainMs)} — 그 뒤 수집이 스스로 멈춥니다.</div> : null}
       {['overview', 'compare', 'procs'].includes(route.tab) && viewChips.length > 2 ? (
         <div className="fm-row" role="group" aria-label="그룹으로 거르기"><span className="fm-lbl">그룹</span>
@@ -1571,9 +1573,10 @@ export default function FocusMonTool() {
           <span className="fm-dim">보고 있는 서버 {ids.length}대 가운데 · 그룹은 ‘대상 · 키’ 탭에서 정합니다</span>
         </div>
       ) : null}
-      {route.tab === 'load' || route.tab === 'server' || (route.tab !== 'targets' && route.tab !== 'audit' && route.tab !== 'alerts' && ids.length) ? <TimeBar tb={tb} now={now} coverage={route.tab === 'load' ? null : cov.data} oldestMinute={main.db.oldestMinute} route={route} /> : null}
+      {route.tab === 'load' || route.tab === 'server' || (route.tab !== 'targets' && route.tab !== 'bench' && route.tab !== 'audit' && route.tab !== 'alerts' && ids.length) ? <TimeBar tb={tb} now={now} coverage={route.tab === 'load' ? null : cov.data} oldestMinute={main.db.oldestMinute} route={route} /> : null}
       {route.tab === 'load' ? (tb.long ? <div className="fm-card fm-empty">{rawOnlyText('수집 부하', tb.windows)}</div> : <LoadTab main={main} tb={tb} />) : null}
       {route.tab === 'audit' ? <AuditTab setMsg={setMsg} /> : null}
+      {route.tab === 'bench' ? <BenchTab setMsg={setMsg} /> : null}
       {route.tab === 'alerts' ? <AlertsTab main={main} setMsg={setMsg} reloadMain={mainQ.reload} /> : null}
       {route.tab === 'overview' ? <Overview main={main} ids={shownIds} tb={tb} now={now} onOpen={onOpen} /> : null}
       {route.tab === 'compare' ? (

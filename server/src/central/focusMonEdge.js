@@ -24,7 +24,8 @@ import { okMount, BOOT_ID_RE } from '../focusmon/parse.js'; // v3.12.0 ⑬ 파�
 import { FS_ROWS_MAX } from '../focusmon/codec.js';
 import { INTERVALS, PROC_EVERY_CHOICES } from '../focusmon/script.js';
 import { cleanHello, LOGIN_KINDS } from '../focusmon/hello.js';
-import { handleEdgeAudit, endpointKey } from '../focusmon/audit/service.js'; // v3.11.0 디스크 점검 — 작업 배달 · 원문 결과 받기(중앙이 다시 해석)
+import { handleEdgeBench } from '../focusmon/bench/service.js'; // 디스크 속도 측정(별도 칸 — 옛 엣지는 모른다)
+import { handleEdgeAudit, endpointKey, KNOWN_MAX } from '../focusmon/audit/service.js'; // v3.11.0 디스크 점검 — 작업 배달 · 원문 결과 받기(중앙이 다시 해석)
 
 export const VALID_MS = 30_000;
 export const MAX_SAMPLES = 6000;
@@ -345,6 +346,9 @@ export function handleEdgeSync(agent, body, now = Date.now()) {
 
   // v3.11.0 디스크 점검 — 그 엣지가 맡은 대상의 작업만 · 결과는 원문으로 받아 중앙이 해석한다(audit/service cleanEdgeResult · analyzeRun)
   const audit = handleEdgeAudit(key, mine, b.audit, now);
+  const bench = handleEdgeBench(key, mine, b.bench, now);
+  // 측정 도구 자동 설치도 root 작업이다 — 엣지가 '맡은 서버 목록에 있는 대상' 만 돌리므로 그 목록을 함께 싣는다
+  if (bench?.jobs.some((j) => j.mode === 'install') && !audit.known) audit.known = [...mine.values()].slice(0, KNOWN_MAX).map((t) => ({ id: t.id, name: t.name, host: t.host, port: t.port, username: t.username }));
   const desired = store.desiredFor(key, (id) => mine.get(id) || null, now);
   const tests = store.pendingTestsFor(key, now, { busy: diag ? diag.testsBusy : null }).filter((id) => mine.has(id)).map((id) => { const t = mine.get(id); return { id, host: t.host, port: t.port, username: t.username, ep: endpointKey(t) }; });
   store.edgeFenceSynced([...mine.keys()]); // 옛 엣지 울타리 — 이 엣지의 동기화 한 번을 마쳤다(본문은 위에서 거름)
@@ -357,6 +361,7 @@ export function handleEdgeSync(agent, body, now = Date.now()) {
     ...(() => { const ids = store.takeEdgeRetries(key, now).filter((id) => mine.has(id)); return { retries: ids, retryTargets: ids.map((id) => { const t = mine.get(id); return { id, host: t.host, port: t.port, username: t.username }; }) }; })(),
     tests,
     ...(audit.jobs.length || audit.ack.length || audit.cancel.length || audit.known ? { audit } : {}),
+    ...(bench && (bench.jobs.length || bench.ack.length || bench.cancel.length || bench.stop.length) ? { bench } : {}),
     ensureKey: mine.size > 0,
     // v2.978 시작 지연 줄이기: 맡은 서버가 있는 엣지는 쉬는 동안에도 이 주기로 조회한다(깨우기가 닿지 않는 중계 엣지 — 예전 30초 고정).
     // 맡은 서버가 없으면 싣지 않는다(엣지 기본 30초). 옛 판 엣지는 이 칸을 모르고 30초를 쓴다.
