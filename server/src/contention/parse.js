@@ -7,7 +7,8 @@
  *
  * 모양(vm.perfc / host.perfc — 없으면 아직 읽지 않았다 = '미수집', 판정하지 않는다):
  *   vm.perfc   = { at, samples, readyPct:{avg,max}|null, costopPct:{avg,max}|null, latencyPct:{avg,max}|null,
- *                  readMs:{avg,max}|null, writeMs:{avg,max}|null, disk:'scsi0:1'|null }
+ *                  readMs:{avg,max}|null, writeMs:{avg,max}|null, disk:'scsi0:1'|null,
+ *                  diskKBps:{avg,max}|null, netKBps:{avg,max}|null }   (속도 두 칸은 구버전 엣지에 없다 = 모름)
  *   host.perfc = { at, samples, diskMaxMs:{avg,max}|null, ds:[{uuid, readMs:{avg,max}|null, writeMs:{avg,max}|null}] }
  *  - 못 읽은 값은 null(0 이 아니다 — 0 은 '경합 없음' 이라는 값이다).
  */
@@ -20,6 +21,12 @@ export const VM_COUNTERS = Object.freeze({
   latency: 'cpu.latency.average',
   read: 'virtualDisk.totalReadLatency.average',
   write: 'virtualDisk.totalWriteLatency.average',
+  // 서비스 인벤토리 '추가 자료'(KB/s) — 같은 QueryPerf 한 번이라 왕복은 늘지 않는다. 디스크는 가상 디스크마다의 읽기 · 쓰기를 더한다: VM 전체 값인
+  //   disk.usage 는 블록 저장소(LUN) 기준이라 NFS · vSAN 위의 VM 은 비거나 0 이다. 가상 디스크 카운터가 카탈로그에 없을 때만 disk.usage 를 쓴다.
+  diskRd: 'virtualDisk.read.average',
+  diskWr: 'virtualDisk.write.average',
+  diskUse: 'disk.usage.average',
+  netUse: 'net.usage.average',
 });
 export const HOST_COUNTERS = Object.freeze({
   diskMax: 'disk.maxTotalLatency.latest',
@@ -105,7 +112,15 @@ export function summarizeVm(byCounter, ids, numCpu, at = Date.now()) {
     latencyPct: avgMax(lat, (x) => x / 100),
     readMs: worstOf('read'), writeMs: worstOf('write'),
     disk: worst ? worst.inst.slice(0, 32) : null,
+    diskKBps: ids.diskRd && ids.diskWr ? sumInst(get('diskRd'), get('diskWr')) : avgMax(agg('diskUse')), netKBps: avgMax(agg('netUse')),
   };
+}
+
+/** 인스턴스(가상 디스크)마다의 읽기 · 쓰기 표본을 시각별로 더한다 → {avg,max}. 표본이 빈 계열이 하나라도 있거나 읽기 · 쓰기 한쪽이 없으면 null(부분 합은 거짓이다). */
+function sumInst(...maps) {
+  const all = []; for (const m of maps) { const l = m ? [...m].filter(([inst]) => inst).map(([, vals]) => vals) : []; if (!l.length || l.some((vals) => !vals.length)) return null; for (const vals of l) all.push(vals); }
+  const len = Math.min(...all.map((v) => v.length));   // 결측(-1)을 버려 길이가 다를 수 있다 — 뒤(최근)에서 맞춘다
+  return avgMax(Array.from({ length: len }, (_, i) => all.reduce((a, v) => a + v[v.length - len + i], 0)));
 }
 
 /** 호스트 하나 요약 — 최대 디스크 지연(집계) + 데이터스토어별 읽기·쓰기 지연(인스턴스 = 데이터스토어 UUID). */
@@ -181,6 +196,7 @@ export function sanitizeVmPerfc(v, now = Date.now()) {
     ...clampAt(v, now), samples: Math.max(0, Math.min(1000, intOr(v.samples) ?? 0)),
     readyPct: am(v.readyPct), costopPct: am(v.costopPct), latencyPct: am(v.latencyPct), readMs: am(v.readMs), writeMs: am(v.writeMs),
     disk: typeof v.disk === 'string' && /^[\w:.-]{1,32}$/.test(v.disk) ? v.disk : null,
+    diskKBps: am(v.diskKBps), netKBps: am(v.netKBps),
   };
 }
 export function sanitizeHostPerfc(v, now = Date.now()) {

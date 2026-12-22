@@ -484,13 +484,13 @@ describe('그 밖의 점검 반영(5축 6 · 7 · 8 · 9 · 반증 5)', () => {
     expect(parts).toMatch(/if \(e\.key === 'Escape'\) \{ e\.preventDefault\(\); setOpen\(false\); try \{ btnRef\.current\?\.focus\(\);/);
     expect(parts).toContain('aria-expanded={open}');
   });
-  it('없어진 ‘소속 규칙’ 탭 대신 설정 경로를 안내한다(서버 409 · 물리서버 폴더 문구)', () => {
+  it('없어진 ‘소속 규칙’ 탭으로 안내하지 않는다 — 그 규칙은 접어 둔 앞 화면의 것이라고 말한다(서버 409 · 물리서버 폴더 문구)', () => {
     const rd = (p2) => stripComments(fs.readFileSync(new URL(p2, import.meta.url), 'utf8'));
     expect(rd('../../../../server/src/servicemap/ops.js')).not.toContain('소속 규칙 탭에서');
     for (const f of ['../../../../server/src/routes/api/bmFolders.js', './BmFolders.jsx', './bmFoldersText.js', './bmFolders/folderMove.js']) {
       const src = rd(f);
-      expect(src, f).not.toMatch(/서비스 인벤토리 › 소속 규칙/);
-      expect(src, f).toContain('서비스 인벤토리 › 설정 › 소속 규칙에서');
+      expect(src, f).not.toMatch(/서비스 인벤토리 › (설정 › )?소속 규칙/);
+      expect(src, f).toContain('접어 둔 앞 서비스 인벤토리의 물리서버 폴더 규칙');
     }
   });
   it('죽은 34vh 트리 규칙을 지웠다(1100px 미만은 트리를 그리지 않는다)', () => {

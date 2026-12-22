@@ -446,6 +446,7 @@ const ALLOW = {
   'xferspeed/settings.js': ['own', '읽기 오류는 직전 값 · transient(v2.740)'],
   'bmfolders/store.js': ['admin', '관리자 손상 초기화 라우트에서만 보존'],
   'servicemap/store.js': ['admin', '관리자 손상 초기화 라우트에서만 보존'],
+  'svctree/store.js': ['admin', '서비스 트리 — 관리자 손상 초기화에서만 보존(읽기 오류면 resetCorrupt 가 옮기지 않고 거절 · 30초마다 다시 읽음)'],
   'bareos/install/job.js': ['cache', '설치 작업 기록(최근 n건)'],
   'bareos/notify.js': ['cache', '메일 발송 상태'],
   'bmfolders/edgeCopy.js': ['cache', '중앙 사본(다음 배포가 다시 씀)'],

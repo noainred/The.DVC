@@ -126,9 +126,9 @@ export function isWholeDisk(name, present = new Set()) {
   if (!n) return false;
   if (/^(loop|ram|zram|sr)\d*$/.test(n)) return false;
   if (/^dm-\d+$/.test(n) || /^md\d+$/.test(n) || /^nbd\d+$/.test(n)) return true;
-  // nvme0n1p1 → 부모 nvme0n1 이 목록에 있으면 파티션이다.
-  const nvme = /^(nvme\d+n\d+)p\d+$/.exec(n);
-  if (nvme) return !present.has(nvme[1]);
+  // nvme0n1p1 · mmcblk0p1 · nbd0p1 · zd0p1 · cciss/c0d0p1 → 'p<번호>' 를 떼어낸 이름(숫자로 끝난다)이 목록에 있으면 파티션이다.
+  const np = /^(.{1,60}\d)p\d{1,4}$/.exec(n);
+  if (np && present.has(np[1])) return false;
   // sda1 / vdb2 → 숫자를 떼어낸 이름이 목록에 있으면 파티션이다.
   const part = /^([a-z]+)\d+$/.exec(n);
   if (part) return !present.has(part[1]);

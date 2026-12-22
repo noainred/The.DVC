@@ -134,6 +134,12 @@ export function ownedRowOf(key, owner, rowsByKey, rowsByAgentKey) {
 }
 
 /**
+ * 신선한 행의 디스크 · 네트워크 속도(bytes/s) — 서비스 인벤토리 '추가 자료' 가 쓴다. 못 읽은 값은 null(0 이 아니다).
+ *   디스크 = 서버 전체 읽기 + 쓰기(`disk_bps` — 이 칸을 보내지 않는 구버전 엣지는 null) · 네트워크 = 가장 바쁜 인터페이스의 받음 + 보냄(`net_bps`).
+ */
+const ioOfRow = (row) => { const f = (v) => { const n = numOrNull(v); return n != null && n >= 0 ? n : null; }; return { diskBps: f(row?.disk_bps), netBps: f(row?.net_bps) }; };
+
+/**
  * 서버 한 대의 판정(순수).
  * @returns {{state:'ok'|'unread'|'stale', cpuPct, memPct, src, at}}
  */
@@ -163,7 +169,7 @@ export function judgeServer({ role, row = null, host = null, now, freshMs, vcUnr
     const by = srcByOfRow(row);
     // v2.993(출처 색): 지표별 출처 — vCenter 로 채운 지표는 'vcenter'. 행에 칸이 없으면(구버전 엣지 · 칸 추가 전 행) srcBy 를 싣지 않는다(화면은 행 출처로).
     const srcBy = by ? { cpu: rowCpu == null && hc != null ? 'vcenter' : by.cpu, mem: rowMem == null && hm != null ? 'vcenter' : by.mem } : null;
-    return { state: 'ok', cpuPct, memPct, src: srcOfRow(row), ...(srcBy ? { srcBy } : {}), at: rowAt, ...(filled.length ? { filledFromVcenter: filled } : {}) };
+    return { state: 'ok', cpuPct, memPct, src: srcOfRow(row), ...(srcBy ? { srcBy } : {}), at: rowAt, ...(filled.length ? { filledFromVcenter: filled } : {}), io: ioOfRow(row) };
   }
   if (hc != null || hm != null) return { state: 'ok', cpuPct: hc, memPct: hm, src: 'vcenter', at: null };
   if (hasRow) return { state: 'stale', cpuPct: null, memPct: null, src: srcOfRow(row), at: rowAt };
