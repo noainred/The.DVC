@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>개요 — vCenter 폴더 그대로 쓰는 서비스 인벤토리</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{padding:9px 10px;text-align:left;vertical-align:top}
+.t tbody td{border-top:1px solid #1f2a40}
+.t thead th{background:#0f1626;color:#8b9bb4;font-size:12px;font-weight:600;white-space:nowrap}
+.s{font-size:12px;color:#8b9bb4}
+.q{color:#c8d6e8;border-left:2px solid #3b82f6;padding-left:10px}
+.u{padding:1px 8px;border-radius:999px;background:rgba(59,130,246,.18);color:#93c5fd;font-size:11px;font-weight:600;white-space:nowrap}
+.m{padding:1px 8px;border-radius:999px;background:rgba(245,181,68,.16);color:#f5b544;font-size:11px;font-weight:600;white-space:nowrap}
+.cd{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px 18px}
+.cd h2{margin:0 0 8px;font-size:15px}
+.cd ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;color:#c8d6e8;font-size:13px;line-height:1.5}
+</style>
+</helmet>
+<div style="min-height: 2240px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; line-height: 1.5; padding: 28px 28px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center">
+<h1 style="margin: 0; font-size: 24px; font-weight: 700">서비스 인벤토리 — vCenter 폴더 그대로</h1>
+<span class="m">컨펌 전 · 2026-12-22</span>
+</div>
+<p style="margin: 0; max-width: 980px; color: #c8d6e8">vCenter 의 VM 폴더가 이미 서비스 분류입니다. 그 폴더 구조를 그대로 가져와 서비스 트리로 쓰고, 폴더마다 들어간 인프라를 더해 보여 줍니다. 앞서 만든 구성(규칙 · 고정 · 서비스 판)과 A/B 두 안은 접어 둡니다.</p>
+
+<div class="cd">
+<h2>말씀하신 것 → 시안에서 찾을 곳</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 10px 22px; font-size: 13px">
+<div><div class="q">“vCenter 의 이 구조를 그대로 가지고 와서 업데이트 하자”</div><div class="s" style="margin-top: 3px">폴더 구조(이름 · 위아래 · 깊이)를 그대로 가져옵니다 — 화면 1</div></div>
+<div><div class="q">“깊이는 사용자가 지정한 만큼 내려갈 수 있다”</div><div class="s" style="margin-top: 3px">깊이 제한을 두지 않습니다 — 화면 1 · 3</div></div>
+<div><div class="q">“템플릿 폴더를 포함한, 사용자가 지정한 폴더는 수정하거나 뺄 수있다. 뺀 폴더는 해당 서버가 화면에 보이지 않도록”</div><div class="s" style="margin-top: 3px">설정의 ‘화면에서 빼기’ — 화면 3</div></div>
+<div><div class="q">“폴더 구조에 물리서버를 추가 … 물리서버만 보기/VM 만 보기/모두 보기”</div><div class="s" style="margin-top: 3px">설정의 ‘물리 서버 넣기’ + 본 화면의 보기 옵션 — 화면 1 · 2 · 3</div></div>
+<div><div class="q">“화면에 설정 버튼을 만들어서 복합한 설정은 설정 메뉴 … UI 구성은 최대한 단순화”</div><div class="s" style="margin-top: 3px">본 화면에는 트리 · 합계 · 고른 서비스만, 정리하는 일은 모두 설정 — 화면 1 · 3</div></div>
+<div><div class="q">“서비스를 선택하면 화면 하단에 지금 그 서비스에 투입된 모든 인프라 자원이 보여지게”</div><div class="s" style="margin-top: 3px">아래에 붙는 ‘고른 서비스’ 칸 — 화면 1</div></div>
+<div><div class="q">“추가로 보면 좋은 자료, 예를들면 백업 여부 등의 자료를 서비스 인벤토리에서 볼 수 있도록 옵션”</div><div class="s" style="margin-top: 3px">본 화면의 ‘추가 자료’ 버튼 — 화면 6</div></div>
+<div><div class="q">“실시간 장비 cpu/memory/disk/network/gpu 사용량을 볼 수있는 옵션”</div><div class="s" style="margin-top: 3px">‘추가 자료’ 의 사용량 다섯 가지 — 화면 6</div></div>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px">
+<div class="cd">
+<h2>그대로 가져오는 것</h2>
+<ul>
+<li>vCenter 의 VM 폴더 구조 — 이름 · 위아래 관계 · 깊이</li>
+<li>폴더 아이콘 · ▸ ▾ 로 접고 펴기 · 이름 순서</li>
+<li>세는 법 — 폴더의 수는 하위 폴더까지 전부(vCenter 화면과 같은 수)</li>
+<li>‘꺼진 VM 포함’ 체크</li>
+<li>VM 을 누르면 지금의 VM 상세 창</li>
+</ul>
+</div>
+<div class="cd">
+<h2>더하는 것</h2>
+<ul>
+<li>폴더 줄 오른쪽의 합계 칸 — VM · 물리 서버 · vCPU · 메모리 · 디스크</li>
+<li>보기 옵션 — 모두 / VM 만 / 물리 서버만</li>
+<li>아래 ‘고른 서비스’ 칸 — 그 서비스에 든 VM · 물리 서버 전부</li>
+<li>‘설정’ 화면 — 폴더 추가 · 이름 · 옮기기 · 빼기 · 없애기 · 물리 서버 넣기 · VM 옮기기</li>
+<li>‘추가 자료’ — 사용량(CPU · 메모리 · 디스크 · 네트워크 · GPU) · 백업을 켜고 끄는 칸</li>
+</ul>
+</div>
+<div class="cd">
+<h2>접어 두는 것</h2>
+<ul>
+<li>지금의 서비스 정의(규칙 · 고정) · 서비스 판 · 정리할 것 · 전역 축</li>
+<li>등급 · 담당자 · 전 법인 묶어 보기(백업 · 장애는 ‘추가 자료’ 로 다시 봅니다)</li>
+<li>vCenter 화면의 ‘이 폴더 백업’ 버튼 · Veeam 표시 · 사용률 막대(사용률은 ‘추가 자료’ 의 숫자로)</li>
+<li>앞서 만든 A/B 두 안(왼쪽 트리 + 오른쪽 표)</li>
+</ul>
+<div class="s" style="margin-top: 8px">화면에서만 뺍니다. 파일 · 코드는 지우지 않습니다(결정 16).</div>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px">
+<div class="cd">
+<h2>vCenter 화면과 다른 점</h2>
+<ul>
+<li>트리에는 폴더만 둡니다. VM 줄은 폴더를 고르면 아래 칸에 나옵니다(결정 7).</li>
+<li>폴더 이름 옆의 ‘64 VM’ 글자는 오른쪽 ‘VM’ 칸으로 옮겼습니다.</li>
+<li>‘이 폴더 백업’ 버튼은 두지 않습니다 — 백업은 vCenter 화면에서 그대로 합니다.</li>
+<li>vCenter 여러 곳이 한 화면에 뿌리 줄로 나옵니다(결정 15).</li>
+</ul>
+</div>
+<div class="cd">
+<h2>세는 법</h2>
+<ul>
+<li>폴더의 수 = 그 폴더와 하위 폴더에 든 것 전부. 폴더 바로 아래 놓인 VM 도 그 폴더에 셉니다.</li>
+<li>vCPU · 메모리 · 디스크 = VM 에 할당한 값의 합. 물리 서버는 대수만 셉니다.</li>
+<li>뺀 폴더는 위 폴더와 전체 합계에서도 빠집니다(결정 5).</li>
+<li>호스트 수는 겹치지 않게 센 수라 위아래로 더해지지 않습니다.</li>
+<li>읽지 못한 값은 0 으로 치지 않습니다 — ‘—’ 로 두고 ‘N대 값 없음’ 을 따로 적습니다.</li>
+</ul>
+</div>
+</div>
+
+<div class="cd" style="padding: 0; overflow: hidden">
+<div style="padding: 14px 18px 10px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center">
+<h2 style="margin: 0">결정 표</h2>
+<span class="s"><span class="u">말씀</span> 말씀하신 대로 넣은 것 6줄 · <span class="m">제안</span> 말씀에 없어 제가 정한 것 20줄 — 바꾸라고 하시면 바꿉니다</span>
+</div>
+<div style="overflow-x: auto">
+<table class="t" style="width: 100%; min-width: 980px; font-size: 13px">
+<thead><tr><th style="width: 4%">#</th><th style="width: 17%">정할 것</th><th style="width: 37%">기본값</th><th style="width: 34%">다른 선택</th><th style="width: 8%">구분</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>폴더 구조</td><td>vCenter 의 VM 폴더 그대로 · 깊이 제한 없음</td><td class="s">—</td><td><span class="u">말씀</span></td></tr>
+<tr><td>2</td><td>본 화면 구성</td><td>위에 서비스 트리, 아래에 고른 서비스의 자원, 오른쪽 위에 ‘설정’ 버튼</td><td class="s">—</td><td><span class="u">말씀</span></td></tr>
+<tr><td>3</td><td>보기 옵션</td><td>모두 / VM 만 / 물리 서버만 — 트리의 칸과 아래 칸이 함께 바뀜</td><td class="s">—</td><td><span class="u">말씀</span></td></tr>
+<tr><td>4</td><td>폴더 빼기</td><td>어떤 폴더든(Templates 포함) 뺄 수 있고, 뺀 폴더와 그 안의 서버는 본 화면에 보이지 않음</td><td class="s">—</td><td><span class="u">말씀</span></td></tr>
+<tr><td>5</td><td>뺀 폴더와 합계</td><td>트리 · 찾기뿐 아니라 위 폴더와 전체 합계에서도 뺌. 뿌리 줄에 ‘뺀 폴더 1 · VM 21’ 로 표시</td><td>화면에서만 숨기고 합계에는 넣음</td><td><span class="m">제안</span></td></tr>
+<tr><td>6</td><td>뺀 폴더 되돌리기</td><td>설정의 폴더 구조에 흐리게 남고, 거기서 ‘다시 보이기’</td><td>‘뺀 폴더’ 목록을 따로 둠</td><td><span class="m">제안</span></td></tr>
+<tr><td>7</td><td>트리에 VM 줄</td><td>트리에는 폴더만. VM · 물리 서버는 폴더를 고르면 아래 칸에</td><td>vCenter 처럼 트리 안에도 VM 줄을 둠(트리가 길어짐)</td><td><span class="m">제안</span></td></tr>
+<tr><td>8</td><td>편집하는 곳</td><td>폴더 추가 · 이름 · 옮기기 · 빼기 · 없애기 · 물리 서버 넣기는 모두 설정 화면에서</td><td>본 화면에서 ‘편집’ 을 켜서 바로 고침</td><td><span class="m">제안</span></td></tr>
+<tr><td>9</td><td>편집 저장</td><td>포탈에만 저장(vCenter 의 폴더는 바꾸지 않음) · 바로 저장 + ‘되돌리기’</td><td>—</td><td><span class="m">제안</span></td></tr>
+<tr><td>10</td><td>‘삭제’ 두 가지</td><td>‘화면에서 빼기’(안의 것까지 숨김 · 되돌릴 수 있음)와 ‘폴더만 없애기’(안의 것은 한 단계 위로)</td><td>하나만 둠</td><td><span class="m">제안</span></td></tr>
+<tr><td>11</td><td>물리 서버 넣기</td><td>‘Bare Metal Server’ 에 보이는 서버에서 골라 넣음 · 한 서버는 한 폴더에만</td><td>한 서버를 여러 폴더에 넣을 수 있게</td><td><span class="m">제안</span></td></tr>
+<tr><td>12</td><td>합계 칸</td><td>VM · 물리 서버 · vCPU · 메모리 · 디스크(할당) 5칸</td><td>호스트 · 디스크 사용량 칸을 더함</td><td><span class="m">제안</span></td></tr>
+<tr><td>13</td><td>고른 서비스 칸</td><td>하위 폴더 포함 · 요약 6개 + VM 표 + 물리 서버 표 · 호스트는 수만</td><td>호스트 · 데이터스토어 목록까지 보임</td><td><span class="m">제안</span></td></tr>
+<tr><td>14</td><td>템플릿</td><td>vCenter 화면과 같은 수로 셈(템플릿도 셈). 빼려면 그 폴더를 ‘빼기’</td><td>템플릿 표시가 붙은 VM 은 자동으로 뺌(지금 서비스 인벤토리의 방식)</td><td><span class="m">제안</span></td></tr>
+<tr><td>15</td><td>vCenter 여러 곳</td><td>한 화면에 vCenter 마다 뿌리 줄(닫힌 채 시작) + 맨 위 ‘전체’ 줄</td><td>vCenter 를 하나씩 골라 봄</td><td><span class="m">제안</span></td></tr>
+<tr><td>16</td><td>접어 두는 것</td><td>규칙 · 고정 · 서비스 판 · 전역 축 · 등급 · 담당자는 화면에서 빼고 파일 · 코드는 남김. 백업 · 장애는 ‘추가 자료’ 로 다시 봄(결정 22)</td><td>일부를 되살림(말씀하시는 것만)</td><td><span class="m">제안</span></td></tr>
+<tr><td>17</td><td>vCenter 에서 폴더가 바뀌면</td><td>포탈에서 손대지 않은 곳은 vCenter 를 따라감. 손댄 곳은 포탈 것을 지키고 설정의 ‘바꾼 곳’ 에 표시</td><td>—</td><td><span class="m">제안</span></td></tr>
+<tr><td>18</td><td>설정을 여는 사람</td><td>쓰기 권한이 있는 계정만(범위 계정은 자기 vCenter 만). 그 밖의 계정에는 ‘설정’ 버튼이 없음</td><td>관리자만</td><td><span class="m">제안</span></td></tr>
+<tr><td>19</td><td>추가 자료 옵션</td><td>본 화면에 ‘추가 자료’ 버튼 하나. 켠 것만 트리와 ‘고른 서비스’ 칸에 칸이 생김</td><td class="s">—</td><td><span class="u">말씀</span></td></tr>
+<tr><td>20</td><td>사용량 다섯 가지</td><td>CPU · 메모리 · 디스크 · 네트워크 · GPU 를 장비(VM · 물리 서버)마다, 그리고 폴더 줄에</td><td class="s">—</td><td><span class="u">말씀</span></td></tr>
+<tr><td>21</td><td>처음 상태 · 기억</td><td>모두 꺼짐(화면 1 그대로). 고른 것은 이 브라우저에 기억</td><td>설정 화면에서 모두에게 적용할 기본값을 정함</td><td><span class="m">제안</span></td></tr>
+<tr><td>22</td><td>사용량 말고 넣을 자료</td><td>백업 · 장애 두 가지(지금 서비스 인벤토리에 이미 있는 자료)</td><td>IP 주소 · 스냅샷 · 전력 · 온도 등 — 말씀하시는 것을 더함</td><td><span class="m">제안</span></td></tr>
+<tr><td>23</td><td>폴더 줄의 사용량</td><td>CPU · 메모리 · GPU 는 그 폴더에서 가장 높은 장비의 값, 디스크 · 네트워크는 합</td><td>평균으로 보임</td><td><span class="m">제안</span></td></tr>
+<tr><td>24</td><td>‘실시간’ 의 뜻 · 갱신</td><td>가장 최근 수집값 + 수집 시각. 화면을 열 때 한 번 받고 ‘새로 고침’ 으로 다시 받음</td><td>켜 둔 동안 자동으로 다시 받음(주기는 설정에서)</td><td><span class="m">제안</span></td></tr>
+<tr><td>25</td><td>디스크 사용량의 뜻</td><td>읽기 · 쓰기 속도. 공간은 이미 ‘디스크’ 칸과 ‘사용 730 GB’ 로 보임</td><td>공간 사용률(%)로 보임</td><td><span class="m">제안</span></td></tr>
+<tr><td>26</td><td>수집되지 않는 값</td><td>‘—’ 로 두고 합 · 최고에 넣지 않음. VM 의 디스크 · 네트워크는 최근값을 남기는 구현을 더하고, 물리 서버의 디스크 · 네트워크는 구현 전에 수집 여부를 확인해 보고</td><td>수집되는 값만 먼저 내고 나머지는 뒤에</td><td><span class="m">제안</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+
+<div class="s" style="max-width: 980px">이름 · 수치는 모두 예시입니다. 이 저장소가 공개여서 보내 주신 사진의 실제 서버 · 폴더 이름은 쓰지 않았고, 모양(4단계 깊이 · 번호 붙은 이름 · 폴더 바로 아래 놓인 VM · Templates 폴더)만 따랐습니다.</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2240}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

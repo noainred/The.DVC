@@ -1,0 +1,105 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-21T23:42:00Z"
+  },
+  "title": "서비스 인벤토리 — vCenter 폴더 그대로",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 2240,
+      "title": "개요 · 결정 표",
+      "expand": "fill"
+    },
+    "Tree.dc.html": {
+      "x": 0,
+      "y": 2800,
+      "w": 1440,
+      "h": 1600,
+      "title": "1. 본 화면 — 서비스 트리와 고른 서비스",
+      "expand": "fill"
+    },
+    "View.dc.html": {
+      "x": 1520,
+      "y": 2800,
+      "w": 1440,
+      "h": 950,
+      "title": "2. 보기 옵션 — VM 만 · 물리 서버만",
+      "expand": "fill"
+    },
+    "Settings.dc.html": {
+      "x": 3040,
+      "y": 2800,
+      "w": 1440,
+      "h": 1890,
+      "title": "3. 설정 — 폴더 정리 · 빼기 · 물리 서버 넣기",
+      "expand": "fill"
+    },
+    "Narrow.dc.html": {
+      "x": 4560,
+      "y": 2800,
+      "w": 400,
+      "h": 1780,
+      "title": "4. 본 화면 400px",
+      "expand": "fill"
+    },
+    "SettingsNarrow.dc.html": {
+      "x": 5040,
+      "y": 2800,
+      "w": 400,
+      "h": 1980,
+      "title": "5. 설정 400px",
+      "expand": "fill"
+    },
+    "Extra.dc.html": {
+      "x": 5520,
+      "y": 2800,
+      "w": 1440,
+      "h": 2220,
+      "title": "6. 추가 자료 — 사용량 · 백업 켜기",
+      "expand": "fill"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Tree.dc.html",
+    "View.dc.html",
+    "Settings.dc.html",
+    "Narrow.dc.html",
+    "SettingsNarrow.dc.html",
+    "Extra.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": 2380,
+      "text": "화면 6장 — 본 화면 · 보기 옵션 · 설정 · 400px · 추가 자료",
+      "kind": "title1",
+      "maxW": 6960
+    },
+    "nRead": {
+      "x": 1520,
+      "y": 0,
+      "w": 420,
+      "fill": "blue",
+      "size": "m",
+      "text": "읽는 순서\n\n1) 개요 · 결정 표(왼쪽)\n2) 아래 줄의 화면 6장\n\n분홍 점선 · 번호는 설명용 주석입니다. 구현하지 않습니다.\n\n이름 · 수치는 모두 예시입니다(실제 서버 · 폴더 이름은 쓰지 않았습니다)."
+    },
+    "nAsk": {
+      "x": 1520,
+      "y": 620,
+      "w": 420,
+      "fill": "pink",
+      "size": "m",
+      "text": "컨펌 전입니다.\n\n결정 표에서 ‘제가 정한 것’ 20줄은 바꾸라고 하시면 바꿉니다. 컨펌하신 뒤에는 이 시안 그대로 구현합니다."
+    }
+  },
+  "designSystems": []
+}

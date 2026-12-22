@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>추가 자료 — 사용량 · 백업 켜기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{padding:8px 10px;text-align:left;vertical-align:top;white-space:nowrap}
+.t tbody td{border-top:1px solid #1f2a40}
+.t thead th{background:#0f1626;color:#8b9bb4;font-size:12px;font-weight:600}
+.t .x{background:rgba(59,130,246,.07)}
+.w td,.w th{white-space:normal}
+.s{font-size:12px;color:#8b9bb4}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.r{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;font-size:13px;white-space:nowrap;color:#e6edf6;text-decoration:none;border-top:1px solid #1a2438}
+.r:hover{background:rgba(59,130,246,.08);color:#e6edf6}
+.r .nm{font-weight:600;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r .c{flex:0 0 78px;text-align:right;font-variant-numeric:tabular-nums;color:#c8d6e8}
+.r .z{color:#5d6b85}
+.r .gap{flex:0 0 8px}
+.r .grp{text-align:center;border-bottom:1px solid #243049;padding-bottom:3px}
+.hb{background:none;border:0;padding:0;font-size:12px;font-weight:600;color:#8b9bb4}
+.ca{display:inline-block;width:14px;color:#8b9bb4;text-align:center;flex:none;font-size:15px;line-height:1}
+.ch{margin-left:16px;border-left:1px solid rgba(36,48,73,.6);padding-left:6px}
+.fi{flex:none;fill:#f5b544}
+.bg{padding:2px 9px;border-radius:20px;font-size:11px;font-weight:600;background:rgba(34,197,94,.15);color:#4ade80}
+.b-red{background:rgba(239,68,68,.16);color:#fca5a5}.b-amb{background:rgba(245,181,68,.16);color:#f5b544}.b-gry{background:rgba(139,155,180,.15);color:#c8d6e8}
+.kp{background:#0f1626;border:1px solid #243049;border-radius:10px;padding:9px 12px;min-width:0}
+.kp b{display:block;font-size:20px;font-weight:700}
+.kx{border-color:rgba(59,130,246,.45)}
+</style>
+</helmet>
+<div style="min-height: 2220px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">서비스 인벤토리</h1>
+<span style="font-size: 13px; color: #8b9bb4; flex: 1 1 320px; min-width: 0">vCenter 의 VM 폴더를 서비스로 봅니다. 폴더를 고르면 아래에 그 서비스에 든 자원이 나옵니다.</span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #c8d6e8; border: 1px solid #243049; border-radius: 8px; font-size: 13px">CSV</button>
+<button type="button" style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px; font-weight: 600"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>설정</button>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center">
+<label style="flex: 1 1 260px; max-width: 380px; min-width: 0"><span style="position: absolute; left: -9999px">찾기</span><input type="search" placeholder="서비스 · VM · 서버 이름 찾기" style="width: 100%; box-sizing: border-box; padding: 7px 10px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px"></label>
+<div role="group" aria-label="보기" style="display: inline-flex; background: #0f1626; border: 1px solid #243049; border-radius: 9px; padding: 3px">
+<button type="button" aria-pressed="true" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 6px; font-size: 13px; font-weight: 600">모두</button>
+<button type="button" aria-pressed="false" style="padding: 6px 12px; background: transparent; color: #8b9bb4; border: 0; border-radius: 6px; font-size: 13px">VM 만</button>
+<button type="button" aria-pressed="false" style="padding: 6px 12px; background: transparent; color: #8b9bb4; border: 0; border-radius: 6px; font-size: 13px">물리 서버만</button>
+</div>
+<label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #c8d6e8"><input type="checkbox" checked> 꺼진 VM 포함</label>
+<button type="button" aria-expanded="true" style="display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; background: rgba(59,130,246,.16); color: #e6edf6; border: 1px solid #3b82f6; border-radius: 8px; font-size: 13px; font-weight: 600">추가 자료 <span style="padding: 0 7px; border-radius: 999px; background: #3b82f6; color: #fff; font-size: 11px">6</span> <span style="font-size: 11px; color: #93c5fd">▾</span></button>
+<span class="an">1</span>
+</div>
+
+<div style="align-self: flex-start; width: 100%; max-width: 640px; box-sizing: border-box; background: #1a2236; border: 1px solid #3b82f6; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.45)">
+<div style="display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline"><b style="font-size: 14px">추가 자료</b><span class="s">켠 것만 트리와 아래 ‘고른 서비스’ 칸에 칸이 생깁니다. 처음에는 모두 꺼져 있습니다.</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><div class="s" style="font-weight: 600">사용량 — 가장 최근 수집값</div><div style="display: flex; flex-wrap: wrap; gap: 8px 18px"><label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #e6edf6"><input type="checkbox" checked> CPU</label><label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #e6edf6"><input type="checkbox" checked> 메모리</label><label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #e6edf6"><input type="checkbox" checked> 디스크</label><label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #e6edf6"><input type="checkbox" checked> 네트워크</label><label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #e6edf6"><input type="checkbox" checked> GPU</label></div></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><div class="s" style="font-weight: 600">상태</div><div style="display: flex; flex-wrap: wrap; gap: 8px 18px"><label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #e6edf6"><input type="checkbox" checked> 백업</label><label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #e6edf6"><input type="checkbox"> 장애</label></div></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between"><span class="s">고른 것은 이 브라우저에 기억합니다.</span><div style="display: flex; gap: 8px"><button type="button" style="padding: 6px 12px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 8px; font-size: 12px">모두 끄기</button><button type="button" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 8px; font-size: 12px; font-weight: 600">닫기</button></div></div>
+</div>
+
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 10px 12px; overflow-x: auto">
+<div style="min-width: 1280px">
+<div class="r" style="border-top: 0; padding-bottom: 0; color: #8b9bb4; font-size: 11px"><span class="ca"></span><span class="nm"></span><span class="grp" style="flex: 0 0 414px">들어간 자원</span><span class="gap"></span><span class="grp" style="flex: 0 0 414px; color: #93c5fd; border-color: rgba(59,130,246,.5)">사용량 — 가장 최근 수집값 <span class="an" style="display: inline-flex; vertical-align: middle; margin-left: 4px">2</span></span><span class="gap"></span><span class="grp" style="flex: 0 0 78px; color: #93c5fd; border-color: rgba(59,130,246,.5)">상태</span></div>
+<div class="r" style="border-top: 0; background: #0f1626; color: #8b9bb4; font-size: 12px"><span class="ca"></span><span class="nm">서비스(폴더)</span><button type="button" class="c hb">VM</button><button type="button" class="c hb">물리 서버</button><button type="button" class="c hb">vCPU</button><button type="button" class="c hb">메모리</button><button type="button" class="c hb">디스크</button><span class="gap"></span><button type="button" class="c hb">CPU</button><button type="button" class="c hb">메모리</button><button type="button" class="c hb">디스크</button><button type="button" class="c hb">네트워크</button><button type="button" class="c hb">GPU</button><span class="gap"></span><button type="button" class="c hb">백업</button></div>
+<div class="r" style="border-top: 0; font-weight: 700"><span class="ca"></span><span class="nm" style="font-weight: 700">전체 <span class="s" style="font-weight: 400">vCenter 3곳</span></span><span class="c">685</span><span class="c">47</span><span class="c">3,868</span><span class="c">13,782 GB</span><span class="c">218.9 TB</span><span class="gap"></span><span class="c" style="color: #fca5a5">96%</span><span class="c" style="color: #fca5a5">97%</span><span class="c">1.4 GB/s</span><span class="c">10.3 Gbps</span><span class="c" style="color: #fca5a5">94%</span><span class="gap"></span><span class="c" style="color: #fbbf24">640 / 685</span></div>
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-us-east-01 / vm</span><span class="c">164</span><span class="c">12</span><span class="c">1,052</span><span class="c">3,688 GB</span><span class="c">59.7 TB</span><span class="gap"></span><span class="c" style="color: #fca5a5">91%</span><span class="c" style="color: #fca5a5">93%</span><span class="c">349 MB/s</span><span class="c">2.4 Gbps</span><span class="c" style="color: #fca5a5">94%</span><span class="gap"></span><span class="c" style="color: #fbbf24">158 / 164</span></a>
+<div class="ch">
+<a href="#" class="r"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">A.Platform</span><span class="c">64</span><span class="c">3</span><span class="c">376</span><span class="c">1,248 GB</span><span class="c">17.8 TB</span><span class="gap"></span><span class="c" style="color: #fbbf24">87%</span><span class="c" style="color: #fca5a5">93%</span><span class="c">131 MB/s</span><span class="c">512 Mbps</span><span class="c" style="color: #c8d6e8">62%</span><span class="gap"></span><span class="c" style="color: #fbbf24">62 / 64</span></a>
+<div class="ch">
+<a href="#" class="r" aria-current="true" style="background: rgba(59,130,246,.18)"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">00.Access</span><span class="c">6</span><span class="c">1</span><span class="c">44</span><span class="c">120 GB</span><span class="c">1.2 TB</span><span class="gap"></span><span class="c" style="color: #fbbf24">87%</span><span class="c" style="color: #c8d6e8">71%</span><span class="c">4.2 MB/s</span><span class="c">24 Mbps</span><span class="c z">—</span><span class="gap"></span><span class="c" style="color: #4ade80">6 / 6</span></a>
+<div class="ch">
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">Jump_Host</span><span class="c">4</span><span class="c">1</span><span class="c">28</span><span class="c">88 GB</span><span class="c">800 GB</span><span class="gap"></span><span class="c" style="color: #fbbf24">87%</span><span class="c" style="color: #c8d6e8">71%</span><span class="c">3.1 MB/s</span><span class="c">18 Mbps</span><span class="c z">—</span><span class="gap"></span><span class="c" style="color: #4ade80">4 / 4</span></a>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">Dev_Workspace</span><span class="c">2</span><span class="c z">0</span><span class="c">16</span><span class="c">32 GB</span><span class="c">400 GB</span><span class="gap"></span><span class="c" style="color: #c8d6e8">41%</span><span class="c" style="color: #c8d6e8">52%</span><span class="c">1.1 MB/s</span><span class="c">6 Mbps</span><span class="c z">—</span><span class="gap"></span><span class="c" style="color: #4ade80">2 / 2</span></a>
+</div>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">01.Directory</span><span class="c">3</span><span class="c z">0</span><span class="c">16</span><span class="c">32 GB</span><span class="c">400 GB</span><span class="gap"></span><span class="c" style="color: #c8d6e8">22%</span><span class="c" style="color: #c8d6e8">48%</span><span class="c">0.4 MB/s</span><span class="c">3 Mbps</span><span class="c z">—</span><span class="gap"></span><span class="c" style="color: #4ade80">3 / 3</span></a>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">06.Source</span><span class="an">3</span><span class="c">8</span><span class="c z">0</span><span class="c">32</span><span class="c">96 GB</span><span class="c">1.8 TB</span><span class="gap"></span><span class="c" style="color: #c8d6e8">64%</span><span class="c" style="color: #fca5a5">93%</span><span class="c">12.6 MB/s</span><span class="c">42 Mbps</span><span class="c z">—</span><span class="gap"></span><span class="c" style="color: #fbbf24">7 / 8</span></a>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">10.Backup</span><span class="c">4</span><span class="c">2</span><span class="c">32</span><span class="c">128 GB</span><span class="c">6.3 TB</span><span class="gap"></span><span class="c" style="color: #c8d6e8">58%</span><span class="c" style="color: #c8d6e8">66%</span><span class="c">86.0 MB/s</span><span class="c">310 Mbps</span><span class="c z">—</span><span class="gap"></span><span class="c" style="color: #4ade80">4 / 4</span></a>
+<a href="#" class="r"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">26.Automation</span><span class="c">17</span><span class="c z">0</span><span class="c">152</span><span class="c">608 GB</span><span class="c">5.6 TB</span><span class="gap"></span><span class="c" style="color: #c8d6e8">73%</span><span class="c" style="color: #fbbf24">81%</span><span class="c">9.8 MB/s</span><span class="c">55 Mbps</span><span class="c" style="color: #c8d6e8">62%</span><span class="gap"></span><span class="c" style="color: #fbbf24">16 / 17</span></a>
+<div class="r s" style="font-size: 12px"><span class="ca"></span>(그림에서만 줄임 — 폴더 8개 더)</div>
+</div>
+<a href="#" class="r"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">B.Business</span><span class="c">88</span><span class="c">9</span><span class="c">624</span><span class="c">2,304 GB</span><span class="c">40.0 TB</span><span class="gap"></span><span class="c" style="color: #fca5a5">91%</span><span class="c" style="color: #fbbf24">88%</span><span class="c">212 MB/s</span><span class="c">1.9 Gbps</span><span class="c" style="color: #fca5a5">94%</span><span class="gap"></span><span class="c" style="color: #fbbf24">84 / 88</span></a>
+<a href="#" class="r"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">C.Lab</span><span class="c">12</span><span class="c z">0</span><span class="c">52</span><span class="c">136 GB</span><span class="c">1.9 TB</span><span class="gap"></span><span class="c" style="color: #c8d6e8">35%</span><span class="c" style="color: #c8d6e8">44%</span><span class="c">6.0 MB/s</span><span class="c">21 Mbps</span><span class="c z">—</span><span class="gap"></span><span class="c" style="color: #4ade80">12 / 12</span></a>
+</div>
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-ap-south-01 / vm</span><span class="c">203</span><span class="c">14</span><span class="c">1,112</span><span class="c">3,974 GB</span><span class="c">62.8 TB</span><span class="gap"></span><span class="c" style="color: #fbbf24">78%</span><span class="c" style="color: #fbbf24">84%</span><span class="c">402 MB/s</span><span class="c">3.1 Gbps</span><span class="c z">—</span><span class="gap"></span><span class="c" style="color: #fbbf24">196 / 203</span></a>
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-eu-central-01 / vm</span><span class="c">318</span><span class="c">21</span><span class="c">1,704</span><span class="c">6,120 GB</span><span class="c">96.4 TB</span><span class="gap"></span><span class="c" style="color: #fca5a5">96%</span><span class="c" style="color: #fca5a5">97%</span><span class="c">688 MB/s</span><span class="c">4.8 Gbps</span><span class="c" style="color: #fbbf24">88%</span><span class="gap"></span><span class="c" style="color: #fbbf24">286 / 318</span></a>
+</div>
+</div>
+
+<section aria-label="고른 서비스" style="background: #141b2d; border: 1px solid #3b82f6; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center">
+<svg aria-hidden="true" class="fi" width="18" height="18" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg>
+<h2 style="margin: 0; font-size: 16px; font-weight: 700">00.Access</h2>
+<span class="s" style="flex: 1 1 260px; min-width: 0">vcenter-us-east-01 › A.Platform › 00.Access · 하위 폴더 2개 포함</span>
+<button type="button" style="padding: 5px 11px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 8px; font-size: 12px">접기</button>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px">
+<div class="kp"><span class="s">VM</span><b>6</b><span class="s">켜짐 6</span></div>
+<div class="kp"><span class="s">물리 서버</span><b>1</b><span class="s">Jump_Host 에 1</span></div>
+<div class="kp"><span class="s">vCPU</span><b>44</b><span class="s">VM 할당 합계</span></div>
+<div class="kp"><span class="s">메모리</span><b>120 GB</b><span class="s">VM 할당 합계</span></div>
+<div class="kp"><span class="s">디스크</span><b>1.2 TB</b><span class="s">사용 730 GB</span></div>
+<div class="kp"><span class="s">호스트</span><b>3</b><span class="s">이 VM 들이 올라간 ESXi</span></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center">
+<span style="font-size: 13px; font-weight: 600; color: #93c5fd">추가 자료</span><span class="an">4</span>
+<span class="s" style="flex: 1 1 200px; min-width: 0">12:41:20 에 수집한 값</span>
+<button type="button" style="padding: 5px 11px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 8px; font-size: 12px">새로 고침</button>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px">
+<div class="kp kx"><span class="s">CPU 최고</span><b style="color: #fbbf24">87%</b><span class="s">jump-us-0003</span></div>
+<div class="kp kx"><span class="s">메모리 최고</span><b>71%</b><span class="s">jump-us-0003</span></div>
+<div class="kp kx"><span class="s">디스크</span><b>4.2 MB/s</b><span class="s">읽기 · 쓰기 합 · 물리 1대 값 없음</span></div>
+<div class="kp kx"><span class="s">네트워크</span><b>24 Mbps</b><span class="s">보냄 · 받음 합 · 물리 1대 값 없음</span></div>
+<div class="kp kx"><span class="s">GPU</span><b style="color: #5d6b85">—</b><span class="s">GPU 가 달린 장비 없음</span></div>
+<div class="kp kx"><span class="s">백업</span><b style="color: #4ade80">6 / 6</b><span class="s">24시간 안 성공 / VM</span></div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+<div style="display: flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 600">VM 6 <span class="an">5</span></div>
+<div style="overflow-x: auto; border: 1px solid #243049; border-radius: 10px">
+<table class="t" style="width: 100%; min-width: 1240px; font-size: 13px">
+<thead><tr><th style="width: 10%">이름</th><th style="width: 5%">상태</th><th style="width: 10%">폴더</th><th style="width: 13%">OS</th><th style="width: 5%; text-align: right">vCPU</th><th style="width: 6%; text-align: right">메모리</th><th style="width: 6%; text-align: right">디스크</th><th style="width: 9%">호스트</th><th class="x" style="width: 6%; text-align: right">CPU</th><th class="x" style="width: 6%; text-align: right">메모리</th><th class="x" style="width: 7%; text-align: right">디스크</th><th class="x" style="width: 7%; text-align: right">네트워크</th><th class="x" style="width: 5%; text-align: right">GPU</th><th class="x" style="width: 5%">백업</th></tr></thead>
+<tbody>
+<tr><td><a href="#">jump-us-0001</a></td><td><span class="bg">On</span></td><td>Jump_Host</td><td>Windows Server 2022</td><td style="text-align: right">4</td><td style="text-align: right">8 GB</td><td style="text-align: right">100 GB</td><td>esx-us-e-07</td><td style="text-align: right; color: #e6edf6">12%</td><td style="text-align: right; color: #e6edf6">48%</td><td style="text-align: right">0.3 MB/s</td><td style="text-align: right">2 Mbps</td><td style="text-align: right; color: #5d6b85">—</td><td><span class="bg">성공</span></td></tr>
+<tr><td><a href="#">jump-us-0002</a></td><td><span class="bg">On</span></td><td>Jump_Host</td><td>Windows Server 2022</td><td style="text-align: right">4</td><td style="text-align: right">8 GB</td><td style="text-align: right">100 GB</td><td>esx-us-e-07</td><td style="text-align: right; color: #e6edf6">9%</td><td style="text-align: right; color: #e6edf6">44%</td><td style="text-align: right">0.2 MB/s</td><td style="text-align: right">1 Mbps</td><td style="text-align: right; color: #5d6b85">—</td><td><span class="bg">성공</span></td></tr>
+<tr><td><a href="#">jump-us-0003</a></td><td><span class="bg">On</span></td><td>Jump_Host</td><td>Windows Server 2022</td><td style="text-align: right">16</td><td style="text-align: right">64 GB</td><td style="text-align: right">500 GB</td><td>esx-us-e-11</td><td style="text-align: right; color: #fbbf24">87%</td><td style="text-align: right; color: #e6edf6">71%</td><td style="text-align: right">2.4 MB/s</td><td style="text-align: right">14 Mbps</td><td style="text-align: right; color: #5d6b85">—</td><td><span class="bg">성공</span></td></tr>
+<tr><td><a href="#">jump-us-0004</a></td><td><span class="bg">On</span></td><td>Jump_Host</td><td>Windows Server 2022</td><td style="text-align: right">4</td><td style="text-align: right">8 GB</td><td style="text-align: right">100 GB</td><td>esx-us-e-12</td><td style="text-align: right; color: #e6edf6">15%</td><td style="text-align: right; color: #e6edf6">52%</td><td style="text-align: right">0.2 MB/s</td><td style="text-align: right">1 Mbps</td><td style="text-align: right; color: #5d6b85">—</td><td><span class="bg">성공</span></td></tr>
+<tr><td><a href="#">dev-us-0001</a></td><td><span class="bg">On</span></td><td>Dev_Workspace</td><td>Ubuntu Server 22.04</td><td style="text-align: right">8</td><td style="text-align: right">16 GB</td><td style="text-align: right">200 GB</td><td>esx-us-e-11</td><td style="text-align: right; color: #e6edf6">41%</td><td style="text-align: right; color: #e6edf6">52%</td><td style="text-align: right">0.8 MB/s</td><td style="text-align: right">4 Mbps</td><td style="text-align: right; color: #5d6b85">—</td><td><span class="bg">성공</span></td></tr>
+<tr><td><a href="#">dev-us-0002</a></td><td><span class="bg">On</span></td><td>Dev_Workspace</td><td>Ubuntu Server 22.04</td><td style="text-align: right">8</td><td style="text-align: right">16 GB</td><td style="text-align: right">200 GB</td><td>esx-us-e-12</td><td style="text-align: right; color: #e6edf6">23%</td><td style="text-align: right; color: #e6edf6">39%</td><td style="text-align: right">0.3 MB/s</td><td style="text-align: right">2 Mbps</td><td style="text-align: right; color: #5d6b85">—</td><td><span class="bg">성공</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+<div style="font-size: 13px; font-weight: 600">물리 서버 1</div>
+<div style="overflow-x: auto; border: 1px solid #243049; border-radius: 10px">
+<table class="t" style="width: 100%; min-width: 900px; font-size: 13px">
+<thead><tr><th style="width: 16%">이름</th><th style="width: 8%">상태</th><th style="width: 14%">폴더</th><th style="width: 18%">모델</th><th class="x" style="width: 8%; text-align: right">CPU</th><th class="x" style="width: 8%; text-align: right">메모리</th><th class="x" style="width: 10%; text-align: right">디스크</th><th class="x" style="width: 10%; text-align: right">네트워크</th><th class="x" style="width: 8%; text-align: right">GPU</th></tr></thead>
+<tbody>
+<tr><td>bm-us-kvm-01</td><td><span class="bg">정상</span></td><td>Jump_Host</td><td>PowerEdge R650</td><td style="text-align: right">34%</td><td style="text-align: right">58%</td><td style="text-align: right; color: #5d6b85">—</td><td style="text-align: right; color: #5d6b85">—</td><td style="text-align: right; color: #5d6b85">—</td></tr>
+</tbody>
+</table>
+</div>
+<div class="s">물리 서버에는 백업 칸이 없습니다(백업은 VM 단위). 값이 없는 칸은 ‘—’ 로 두고, 마우스를 올리면 까닭이 나옵니다.</div>
+</div>
+</section>
+
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 13px; font-weight: 600">백업 칸에 나오는 글자 <span class="s" style="font-weight: 400">지금 서비스 인벤토리의 백업 분류를 그대로 씁니다</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; color: #c8d6e8; align-items: center">
+<span><span class="bg">성공</span> 24시간 안에 성공</span>
+<span><span class="bg b-red">실패·지연</span> 마지막 실행 실패 · 24시간 넘게 성공 없음</span>
+<span><span class="bg b-amb">백업 전</span> 아직 한 번도 성공 없음</span>
+<span><span class="bg b-gry">잡 꺼짐</span></span>
+<span><span class="bg b-gry">취소</span></span>
+<span><span class="bg b-gry">잡 없음</span> 백업 잡이 없는 VM</span>
+<span><span class="bg b-gry">모름</span> 결과를 읽지 못함</span>
+<span class="s">해당 없음 — Bareos 를 쓰지 않는 법인</span>
+</div>
+</div>
+
+<div class="anbox" style="padding: 12px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5">
+<div style="display: flex; gap: 8px"><span class="an">1</span><span>‘추가 자료’ 버튼 하나만 본 화면에 더합니다. 누르면 작은 창이 버튼 아래에 뜹니다(그림에서는 자리를 차지하게 그렸습니다). 켠 수가 버튼에 적힙니다. 모두 끄면 화면 1 과 똑같습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span>폴더 줄의 사용량 — CPU · 메모리 · GPU 는 그 폴더(하위 포함)에서 <b>가장 높은 장비의 값</b>, 디스크 · 네트워크는 <b>합</b>입니다. 평균은 바쁜 장비 하나를 가리기 때문입니다(결정 23). 높은 값은 글자색이 바뀝니다 — 색 기준은 포탈의 지금 사용률 색 규칙을 그대로 씁니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">3</span><span>백업은 ‘24시간 안 성공 / VM 수’ 입니다. 다 성공이면 초록, 아니면 노랑입니다(06.Source 는 7 / 8). 줄을 고르면 아래 표에서 어느 VM 인지 보입니다. 결과를 읽지 못한 VM 은 성공으로도 실패로도 세지 않고 ‘모름 N’ 을 따로 붙입니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">4</span><span>‘실시간’ 은 <b>가장 최근에 수집한 값</b>입니다. 수집한 시각을 적고, 화면을 열 때 한 번 받아 오며 ‘새로 고침’ 으로 다시 받습니다(결정 24). 수집 주기는 서버 설정을 따릅니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">5</span><span>추가 자료를 켜면 표에 칸이 늘어, VM 표와 물리 서버 표가 위아래로 놓입니다. 파란 바탕 칸이 추가 자료입니다. 칸 제목을 누르면 정렬됩니다(가장 바쁜 VM 을 위로).</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px; margin-top: 4px">
+<div style="font-weight: 600">값이 어디서 오나 — 코드에서 확인한 것(이 표는 화면에 그리지 않습니다)</div>
+<div style="overflow-x: auto; border: 1px dashed rgba(244,114,182,.5); border-radius: 8px">
+<table class="t w" style="width: 100%; min-width: 900px; font-size: 12px; color: #f9a8d4">
+<thead><tr><th style="width: 12%; background: transparent; color: #f9a8d4">자료</th><th style="width: 34%; background: transparent; color: #f9a8d4">VM</th><th style="width: 34%; background: transparent; color: #f9a8d4">물리 서버</th><th style="width: 20%; background: transparent; color: #f9a8d4">지금 바로 되나</th></tr></thead>
+<tbody>
+<tr><td>CPU · 메모리</td><td>있음 — vCenter 에서 주기마다 받는 사용률</td><td>있음 — 물리 서버 사용률 수집값</td><td>됨</td></tr>
+<tr><td>디스크 · 네트워크</td><td>20초 표본을 받지만 지금은 급증한 순간만 저장합니다 — 최근값을 남기는 일이 더 필요</td><td>확인하지 못했습니다 — 수집되는 서버에만 값, 나머지는 ‘—’</td><td>VM 은 구현 추가 · 물리 서버는 구현 전에 다시 보고</td></tr>
+<tr><td>GPU</td><td>GPU 가 달린 VM 중 값이 읽히는 것만</td><td>GPU 서버로 등록된 것만</td><td>있는 장비만 값, 나머지는 ‘—’</td></tr>
+<tr><td>백업</td><td>Bareos 원장 — 지금 서비스 인벤토리의 백업 칸과 같은 판정</td><td>칸 없음(백업은 VM 단위)</td><td>됨</td></tr>
+<tr><td>장애(꺼 둠)</td><td>VM 이 올라간 호스트의 부품 장애</td><td>그 서버의 부품 장애</td><td>됨 — 지금 서비스 인벤토리의 장애 칸</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2220}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

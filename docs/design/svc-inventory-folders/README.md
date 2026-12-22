@@ -1,6 +1,7 @@
 # 설계: 특수 기능 › 서비스 인벤토리 — 폴더 개편(vCenter VM 폴더 = 서비스)
 
-작성 2026-12-22 (main `4390c973e` — v3.117.0 기준) · 상태 **컨펌 전** ·
+작성 2026-12-22 (main `4390c973e` — v3.117.0 기준) · 상태 **접어 둠**(2026-12-22 사용자 "기존에 만들었던 구성을 잠시 접어두고" — 대신하는 시안은
+`docs/design/svc-inventory-vcenter-tree/`. 이 폴더의 A/B 두 안은 구현하지 않는다) ·
 시안: Claude Design 캔버스 https://claude.ai/artifact/S5KSgvY1pSu3LKHxoEq1VY
 (아트보드 8장 — 이 폴더의 `*.dc.html` · `canvas.json` 이 같은 내용의 레퍼런스다.)
 

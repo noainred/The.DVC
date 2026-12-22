@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>설정 — 폴더 정리 · 빼기 · 물리 서버 넣기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+input{font-family:inherit}
+.s{font-size:12px;color:#8b9bb4}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.r{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;font-size:13px;white-space:nowrap;color:#e6edf6;text-decoration:none}
+.r:hover{background:rgba(59,130,246,.08);color:#e6edf6}
+.r .nm{font-weight:600;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r .n{margin-left:auto;color:#8b9bb4;font-size:12px}
+.ca{display:inline-block;width:14px;color:#8b9bb4;text-align:center;flex:none;font-size:15px;line-height:1}
+.ch{margin-left:16px;border-left:1px solid rgba(36,48,73,.6);padding-left:6px}
+.fi{flex:none;fill:#f5b544}
+.pt{padding:0 7px;border-radius:999px;background:rgba(45,212,191,.16);color:#5eead4;font-size:11px;font-weight:600}
+.gy{padding:0 7px;border-radius:999px;background:rgba(139,155,180,.18);color:#c8d6e8;font-size:11px;font-weight:600}
+.cd{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:14px 16px;min-width:0}
+.in{box-sizing:border-box;padding:7px 10px;background:#111726;color:#e6edf6;border:1px solid #243049;border-radius:8px;font-size:13px;min-width:0}
+.b1{padding:7px 13px;background:#3b82f6;color:#fff;border:0;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap}
+.b2{padding:7px 13px;background:#1a2236;color:#e6edf6;border:1px solid #243049;border-radius:8px;font-size:13px;white-space:nowrap}
+.b3{padding:7px 13px;background:transparent;color:#fca5a5;border:1px solid rgba(252,165,165,.45);border-radius:8px;font-size:13px;white-space:nowrap}
+.fr{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-start;padding:12px 0;border-top:1px solid #1f2a40}
+.fr .lb{flex:0 0 104px;font-size:13px;font-weight:600;padding-top:6px}
+.fr .ct{flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:6px}
+.li{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 0;font-size:13px}
+.sw{display:inline-flex;align-items:center;width:38px;height:22px;border-radius:999px;border:0;padding:2px;background:#33415c;flex:none}
+.sw i{display:block;width:18px;height:18px;border-radius:999px;background:#e6edf6}
+.sw[aria-checked="true"]{background:#3b82f6;justify-content:flex-end}
+.er{color:#fca5a5;font-size:12px}
+</style>
+</helmet>
+<div style="min-height: 1890px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리 › 설정</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">서비스 인벤토리 설정</h1>
+<a href="Tree.dc.html" style="font-size: 13px">← 서비스 인벤토리로</a>
+</div>
+<div style="background: rgba(59,130,246,.10); border: 1px solid rgba(59,130,246,.35); border-radius: 10px; padding: 10px 14px; font-size: 13px; color: #c8d6e8; line-height: 1.5">여기서 바꾼 것은 포탈에만 저장됩니다. vCenter 의 폴더는 바뀌지 않습니다. 바꾸는 즉시 저장되고, 바로 앞의 것은 ‘되돌리기’ 로 무를 수 있습니다.</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+
+<div class="cd" style="flex: 1 1 400px; max-width: 520px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; gap: 8px; align-items: center"><h2 style="margin: 0; font-size: 15px">폴더 구조</h2><span class="an">1</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<label style="flex: 1 1 160px; min-width: 0"><span style="position: absolute; left: -9999px">폴더 찾기</span><input type="search" class="in" placeholder="폴더 찾기" style="width: 100%"></label>
+<button type="button" class="b2" style="padding: 5px 10px; font-size: 12px; border-radius: 999px">바꾼 곳 5</button>
+<button type="button" class="b2" style="padding: 5px 10px; font-size: 12px; border-radius: 999px">뺀 폴더 1</button>
+</div>
+<div style="overflow-x: auto">
+<div style="min-width: 320px">
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-us-east-01 / vm</span><span class="an">4</span><span class="n">164</span></a>
+<div class="ch">
+<a href="#" class="r"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">A.Platform</span><span class="n">64</span></a>
+<div class="ch">
+<a href="#" class="r"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">00.Access</span><span class="n">6</span></a>
+<div class="ch">
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">Jump_Host</span><span class="n">4</span></a>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">Dev_Workspace</span><span class="n">2</span></a>
+</div>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">01.Directory</span><span class="n">3</span></a>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">07.Proxy</span><span class="n">5</span></a>
+<a href="#" class="r" aria-current="true" style="background: rgba(59,130,246,.18)"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">10.Backup</span><span class="n" style="color: #e6edf6">4</span></a>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">11.Storage</span><span class="n">4</span></a>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">23.Network</span><span class="gy">이름 바꿈</span><span class="an">3</span><span class="n">3</span></a>
+<div class="r s" style="font-size: 12px">(그림에서만 줄임 — 폴더 8개 더)</div>
+</div>
+<a href="#" class="r"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">B.Business</span><span class="n">88</span></a>
+<a href="#" class="r"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">C.Lab</span><span class="n">12</span></a>
+<a href="#" class="r" style="opacity: .62"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">Templates</span><span class="gy">뺌</span><span class="an">2</span><span class="n">21</span></a>
+</div>
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-ap-south-01 / vm</span><span class="n">203</span></a>
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-eu-central-01 / vm</span><span class="n">318</span></a>
+</div>
+</div>
+<div class="s">오른쪽 수는 그 폴더의 VM 수입니다.</div>
+</div>
+
+<div class="cd" style="flex: 2 1 560px; display: flex; flex-direction: column">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding-bottom: 12px">
+<svg aria-hidden="true" class="fi" width="18" height="18" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg>
+<h2 style="margin: 0; font-size: 16px">10.Backup</h2>
+<span class="gy">vCenter 에서 온 폴더</span>
+<span class="s" style="flex: 1 1 220px; min-width: 0">vcenter-us-east-01 › A.Platform › 10.Backup</span>
+</div>
+
+<div class="fr"><div class="lb">이름</div><div class="ct"><div style="display: flex; flex-wrap: wrap; gap: 8px"><label style="flex: 1 1 200px; max-width: 320px; min-width: 0"><span style="position: absolute; left: -9999px">폴더 이름</span><input type="text" class="in" value="10.Backup" style="width: 100%"></label><button type="button" class="b2">이름 저장</button></div><div class="s">vCenter 에서의 이름: 10.Backup</div></div></div>
+
+<div class="fr"><div class="lb">위치</div><div class="ct"><div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-size: 13px">A.Platform 아래</span><button type="button" class="b2">옮기기…</button></div></div></div>
+
+<div class="fr"><div class="lb">하위 폴더</div><div class="ct"><div style="display: flex; flex-wrap: wrap; gap: 8px"><label style="flex: 1 1 200px; max-width: 320px; min-width: 0"><span style="position: absolute; left: -9999px">새 하위 폴더 이름</span><input type="text" class="in" placeholder="새 하위 폴더 이름" style="width: 100%"></label><button type="button" class="b2">추가</button></div><div class="s">지금 하위 폴더 없음 · 몇 단계든 만들 수 있습니다.</div></div></div>
+
+<div class="fr"><div class="lb">물리 서버 2</div><div class="ct">
+<div class="li" style="border-bottom: 1px solid #1f2a40"><span style="flex: 1 1 150px; min-width: 0">bm-us-bk-01</span><span class="s" style="flex: 1 1 130px">PowerEdge R750xd</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">폴더에서 빼기</button></div>
+<div class="li"><span style="flex: 1 1 150px; min-width: 0">bm-us-bk-02</span><span class="s" style="flex: 1 1 130px">PowerEdge R750xd</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">폴더에서 빼기</button></div>
+<div><button type="button" class="b1">물리 서버 넣기…</button></div>
+</div></div>
+
+<div class="fr"><div class="lb">VM 4</div><div class="ct"><div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-size: 13px">이 폴더 바로 아래 VM 4대</span><button type="button" class="b2">VM 골라 옮기기…</button></div></div></div>
+
+<div class="fr"><div class="lb">화면에서 빼기</div><div class="ct"><div style="display: flex; gap: 10px; align-items: center"><button type="button" role="switch" aria-checked="false" aria-label="화면에서 빼기" class="sw"><i></i></button><span style="font-size: 13px">꺼짐 — 본 화면에 보입니다</span></div><div class="s">켜면 이 폴더와 안의 VM 4대 · 물리 서버 2대가 본 화면 · 합계 · 찾기에 나오지 않습니다. 여기서 다시 끌 수 있습니다.</div></div></div>
+
+<div class="fr"><div class="lb">폴더만 없애기</div><div class="ct"><div><button type="button" class="b3">폴더만 없애기…</button></div><div class="s">폴더 줄만 없어집니다. 안의 VM 4대 · 물리 서버 2대는 한 단계 위(A.Platform)로 올라갑니다.</div></div></div>
+</div>
+
+</div>
+
+<div style="display: flex; gap: 8px; align-items: center; margin-top: 6px"><h2 style="margin: 0; font-size: 15px">단추를 눌렀을 때</h2><span class="s">위 화면에서 열리는 창과 상태입니다.</span></div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; align-items: start">
+
+<div class="cd" style="display: flex; flex-direction: column; gap: 10px">
+<h3 style="margin: 0; font-size: 14px">옮기기 — 옮길 곳 고르기</h3>
+<div class="s">‘10.Backup’ 을 어디 아래로 옮길까요?</div>
+<label><span style="position: absolute; left: -9999px">옮길 곳 찾기</span><input type="search" class="in" placeholder="폴더 찾기" style="width: 100%"></label>
+<div>
+<label class="r"><input type="radio" name="mv"> <span class="nm">vcenter-us-east-01 / vm</span><span class="n">맨 위</span></label>
+<div class="ch">
+<label class="r" style="opacity: .5"><input type="radio" name="mv" disabled> <span class="nm">A.Platform</span><span class="n">지금 자리</span></label>
+<label class="r" style="background: rgba(59,130,246,.18)"><input type="radio" name="mv" checked> <span class="nm">B.Business</span></label>
+<label class="r"><input type="radio" name="mv"> <span class="nm">C.Lab</span></label>
+</div>
+</div>
+<div class="s">자기 자신과 그 하위 폴더 · 다른 vCenter 는 고를 수 없습니다.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" class="b1">B.Business 아래로 옮기기</button></div>
+</div>
+
+<div class="cd" style="display: flex; flex-direction: column; gap: 10px">
+<h3 style="margin: 0; font-size: 14px">물리 서버 넣기</h3>
+<div class="s">‘10.Backup’ 에 넣을 서버를 고릅니다. ‘Bare Metal Server’ 에 보이는 서버입니다.</div>
+<label><span style="position: absolute; left: -9999px">서버 찾기</span><input type="search" class="in" value="bm-us" style="width: 100%"></label>
+<div>
+<label class="li" style="border-bottom: 1px solid #1f2a40"><input type="checkbox" checked> <span style="flex: 1 1 120px; min-width: 0">bm-us-bk-03</span><span class="s" style="flex: 1 1 150px">PowerEdge R750xd · 폴더 없음</span></label>
+<label class="li" style="border-bottom: 1px solid #1f2a40"><input type="checkbox" checked> <span style="flex: 1 1 120px; min-width: 0">bm-us-db-01</span><span class="s" style="flex: 1 1 150px">PowerEdge R760 · 지금 B.Business › 02.DB</span></label>
+<label class="li"><input type="checkbox"> <span style="flex: 1 1 120px; min-width: 0">bm-us-gpu-02</span><span class="s" style="flex: 1 1 150px">PowerEdge XE9680 · 폴더 없음</span></label>
+</div>
+<div class="s">다른 폴더에 든 서버를 고르면 그쪽에서 빠지고 이리로 옵니다(한 서버는 한 폴더). 다른 vCenter 의 서버는 나오지 않습니다.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" class="b1">2대 넣기</button></div>
+</div>
+
+<div class="cd" style="display: flex; flex-direction: column; gap: 10px">
+<h3 style="margin: 0; font-size: 14px">VM 골라 옮기기</h3>
+<div class="s">‘10.Backup’ 바로 아래 VM 4대 중에서 고릅니다.</div>
+<div>
+<label class="li" style="border-bottom: 1px solid #1f2a40"><input type="checkbox" checked> <span style="flex: 1 1 120px; min-width: 0">backup-us-0001</span><span class="s" style="flex: 1 1 150px">Rocky Linux 9 · 8vCPU · 32GB</span></label>
+<label class="li" style="border-bottom: 1px solid #1f2a40"><input type="checkbox" checked> <span style="flex: 1 1 120px; min-width: 0">backup-us-0002</span><span class="s" style="flex: 1 1 150px">Rocky Linux 9 · 8vCPU · 32GB</span></label>
+<label class="li" style="border-bottom: 1px solid #1f2a40"><input type="checkbox"> <span style="flex: 1 1 120px; min-width: 0">backup-us-0003</span><span class="s" style="flex: 1 1 150px">Rocky Linux 9 · 8vCPU · 32GB</span></label>
+<label class="li"><input type="checkbox"> <span style="flex: 1 1 120px; min-width: 0">backup-us-0004</span><span class="s" style="flex: 1 1 150px">Rocky Linux 9 · 8vCPU · 32GB</span></label>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px"><span>옮길 곳: A.Platform › 11.Storage</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">바꾸기</button></div>
+<div class="s">옮긴 VM 은 vCenter 에서 폴더가 바뀌어도 포탈의 자리를 지킵니다(‘바꾼 곳’ 에 남음).</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" class="b1">2대 옮기기</button></div>
+</div>
+
+<div class="cd" style="display: flex; flex-direction: column; gap: 10px">
+<h3 style="margin: 0; font-size: 14px">이름이 겹칠 때</h3>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><label style="flex: 1 1 180px; min-width: 0"><span style="position: absolute; left: -9999px">폴더 이름</span><input type="text" class="in" value="07.Proxy" aria-invalid="true" style="width: 100%; border-color: #fca5a5"></label><button type="button" class="b2">이름 저장</button></div>
+<div class="er">‘A.Platform’ 안에 이미 ‘07.Proxy’ 가 있습니다. 다른 이름을 적어 주세요.</div>
+<div class="s">빈 이름 · ‘/’ 가 든 이름도 같은 자리에 까닭을 적고 저장하지 않습니다.</div>
+</div>
+
+<div class="cd" style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; gap: 8px; align-items: center"><h3 style="margin: 0; font-size: 14px">뺀 폴더를 골랐을 때 — Templates</h3><span class="an">2</span></div>
+<div style="display: flex; gap: 10px; align-items: center"><button type="button" role="switch" aria-checked="true" aria-label="화면에서 빼기" class="sw"><i></i></button><span style="font-size: 13px">켜짐 — 본 화면에서 빠져 있습니다</span></div>
+<div class="s">Templates 와 안의 VM 21대가 본 화면 · 합계 · 찾기에 나오지 않습니다. 끄면 바로 다시 보입니다.</div>
+<div class="s">빼 둔 동안 vCenter 에서 이 폴더에 새로 생긴 VM 도 함께 빠집니다.</div>
+</div>
+
+<div class="cd" style="display: flex; flex-direction: column; gap: 10px">
+<h3 style="margin: 0; font-size: 14px">폴더만 없애기 — 확인</h3>
+<div style="font-size: 13px; line-height: 1.5">‘10.Backup’ 폴더를 없앱니다. 안의 VM 4대 · 물리 서버 2대는 ‘A.Platform’ 바로 아래로 올라갑니다. vCenter 의 폴더는 그대로입니다.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end"><button type="button" class="b2">취소</button><button type="button" class="b3">폴더만 없애기</button></div>
+</div>
+
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+<div class="cd" style="flex: 2 1 520px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center"><h2 style="margin: 0; font-size: 15px">바꾼 곳 5</h2><span class="s" style="flex: 1 1 200px">vCenter 와 다르게 해 둔 것입니다 · vcenter-us-east-01</span><button type="button" class="b3" style="padding: 5px 10px; font-size: 12px">모두 vCenter 모양으로…</button></div>
+<div class="li" style="border-bottom: 1px solid #1f2a40"><span class="gy">뺌</span><span style="flex: 1 1 240px; min-width: 0">Templates <span class="s">VM 21</span></span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">되돌리기</button></div>
+<div class="li" style="border-bottom: 1px solid #1f2a40"><span class="gy">이름 바꿈</span><span style="flex: 1 1 240px; min-width: 0">23.Net → 23.Network</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">되돌리기</button></div>
+<div class="li" style="border-bottom: 1px solid #1f2a40"><span class="pt">물리 서버</span><span style="flex: 1 1 240px; min-width: 0">bm-us-kvm-01 → 00.Access › Jump_Host</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">되돌리기</button></div>
+<div class="li" style="border-bottom: 1px solid #1f2a40"><span class="pt">물리 서버</span><span style="flex: 1 1 240px; min-width: 0">bm-us-bk-01 → 10.Backup</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">되돌리기</button></div>
+<div class="li"><span class="pt">물리 서버</span><span style="flex: 1 1 240px; min-width: 0">bm-us-bk-02 → 10.Backup</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">되돌리기</button></div>
+</div>
+<div style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<div role="status" style="background: #1a2236; border: 1px solid #243049; border-radius: 10px; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 13px"><span style="flex: 1 1 200px; min-width: 0">‘23.Net’ 의 이름을 ‘23.Network’ 로 바꿨습니다.</span><button type="button" class="b2" style="padding: 4px 10px; font-size: 12px">되돌리기</button></div>
+<div class="s">바꿀 때마다 화면 아래에 잠깐 나오는 알림입니다.</div>
+</div>
+</div>
+
+<div class="anbox" style="padding: 12px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5">
+<div style="display: flex; gap: 8px"><span class="an">1</span><span>왼쪽에서 폴더를 고르면 오른쪽에 그 폴더에 할 수 있는 일이 모두 나옵니다. 메뉴 안에 숨겨 두지 않았습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span>뺀 폴더는 설정에서는 흐리게 남습니다. 고르면 ‘화면에서 빼기’ 가 켜져 있고, 끄면 다시 보입니다. ‘뺀 폴더 1’ 을 누르면 뺀 것만 추립니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">3</span><span>vCenter 와 다르게 해 둔 폴더에는 표시가 붙습니다 — ‘이름 바꿈’ · ‘옮김’ · ‘뺌’, 포탈에서 만든 폴더는 ‘포탈’.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">4</span><span>뿌리 줄(vCenter)을 고르면 ‘하위 폴더 추가’ 만 나옵니다. 이름 · 위치 · 빼기 · 없애기는 없습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an" style="background: transparent; color: #f9a8d4">·</span><span>vCenter 쪽에서 폴더가 바뀌면 — 포탈에서 손대지 않은 곳은 그대로 따라갑니다(새 VM · 새 폴더 · 이름). 포탈에서 손댄 곳(이름 · 자리 · 옮긴 VM)은 포탈 것을 지키고 ‘바꾼 곳’ 에 남습니다(결정 17).</span></div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1890}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

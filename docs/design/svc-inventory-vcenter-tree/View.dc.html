@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>보기 옵션 — VM 만 · 물리 서버만</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{padding:8px 10px;text-align:left;vertical-align:top;white-space:nowrap}
+.t tbody td{border-top:1px solid #1f2a40}
+.t thead th{background:#0f1626;color:#8b9bb4;font-size:12px;font-weight:600}
+.s{font-size:12px;color:#8b9bb4}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.r{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;font-size:13px;white-space:nowrap;color:#e6edf6;text-decoration:none;border-top:1px solid #1a2438}
+.r:hover{background:rgba(59,130,246,.08);color:#e6edf6}
+.r .nm{font-weight:600;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r .c{flex:0 0 84px;text-align:right;font-variant-numeric:tabular-nums;color:#c8d6e8}
+.hb{background:none;border:0;padding:0;font-size:12px;font-weight:600;color:#8b9bb4}
+.ca{display:inline-block;width:14px;color:#8b9bb4;text-align:center;flex:none;font-size:15px;line-height:1}
+.ch{margin-left:16px;border-left:1px solid rgba(36,48,73,.6);padding-left:6px}
+.fi{flex:none;fill:#f5b544}
+.bg{padding:2px 9px;border-radius:20px;font-size:11px;font-weight:600;background:rgba(34,197,94,.15);color:#4ade80}
+.kp{background:#0f1626;border:1px solid #243049;border-radius:10px;padding:9px 12px;min-width:0}
+.kp b{display:block;font-size:20px;font-weight:700}
+.sg{display:inline-flex;background:#0f1626;border:1px solid #243049;border-radius:9px;padding:3px}
+.sg button{padding:6px 12px;background:transparent;color:#8b9bb4;border:0;border-radius:6px;font-size:13px}
+.sg button[aria-pressed="true"]{background:#3b82f6;color:#fff;font-weight:600}
+</style>
+</helmet>
+<div style="min-height: 950px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">보기 옵션</h1>
+<span style="font-size: 13px; color: #8b9bb4">같은 화면에서 ‘보기’ 만 바꾼 두 모습입니다. ‘모두’ 는 화면 1 입니다. 줄을 줄여 그렸습니다.</span>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+
+<div style="flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<div role="group" aria-label="보기" class="sg"><button type="button" aria-pressed="false">모두</button><button type="button" aria-pressed="true">VM 만</button><button type="button" aria-pressed="false">물리 서버만</button></div>
+<span class="an">1</span>
+<label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #c8d6e8"><input type="checkbox" checked> 꺼진 VM 포함</label>
+</div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 10px 12px; overflow-x: auto">
+<div style="min-width: 560px">
+<div class="r" style="border-top: 0; background: #0f1626; color: #8b9bb4; font-size: 12px"><span class="ca"></span><span class="nm">서비스(폴더)</span><button type="button" class="c hb">VM</button><button type="button" class="c hb">vCPU</button><button type="button" class="c hb">메모리</button><button type="button" class="c hb">디스크</button></div>
+<div class="r" style="border-top: 0"><span class="ca"></span><span class="nm" style="font-weight: 700">전체 <span class="s" style="font-weight: 400">vCenter 3곳</span></span><span class="c">685</span><span class="c">3,868</span><span class="c">13,782 GB</span><span class="c">218.9 TB</span></div>
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-us-east-01 / vm</span><span class="c">164</span><span class="c">1,052</span><span class="c">3,688 GB</span><span class="c">59.7 TB</span></a>
+<div class="ch">
+<a href="#" class="r"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">A.Platform</span><span class="c">64</span><span class="c">376</span><span class="c">1,248 GB</span><span class="c">17.8 TB</span></a>
+<div class="ch">
+<a href="#" class="r" aria-current="true" style="background: rgba(59,130,246,.18)"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">00.Access</span><span class="c" style="color: #e6edf6">6</span><span class="c" style="color: #e6edf6">44</span><span class="c" style="color: #e6edf6">120 GB</span><span class="c" style="color: #e6edf6">1.2 TB</span></a>
+<div class="ch">
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">Jump_Host</span><span class="c">4</span><span class="c">28</span><span class="c">88 GB</span><span class="c">800 GB</span></a>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">Dev_Workspace</span><span class="c">2</span><span class="c">16</span><span class="c">32 GB</span><span class="c">400 GB</span></a>
+</div>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">01.Directory</span><span class="c">3</span><span class="c">16</span><span class="c">32 GB</span><span class="c">400 GB</span></a>
+<div class="r s" style="font-size: 12px">(그림에서만 줄임 — 폴더 11개 더)</div>
+</div>
+<a href="#" class="r"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">B.Business</span><span class="c">88</span><span class="c">624</span><span class="c">2,304 GB</span><span class="c">40.0 TB</span></a>
+<a href="#" class="r"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">C.Lab</span><span class="c">12</span><span class="c">52</span><span class="c">136 GB</span><span class="c">1.9 TB</span></a>
+</div>
+</div>
+</div>
+<section aria-label="고른 서비스 — VM 만" style="background: #141b2d; border: 1px solid #3b82f6; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center">
+<svg aria-hidden="true" class="fi" width="18" height="18" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg>
+<h2 style="margin: 0; font-size: 16px; font-weight: 700">00.Access</h2>
+<span class="s" style="flex: 1 1 200px; min-width: 0">vcenter-us-east-01 › A.Platform › 00.Access · 하위 폴더 2개 포함</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px">
+<div class="kp"><span class="s">VM</span><b>6</b><span class="s">켜짐 6</span></div>
+<div class="kp"><span class="s">vCPU</span><b>44</b></div>
+<div class="kp"><span class="s">메모리</span><b>120 GB</b></div>
+<div class="kp"><span class="s">디스크</span><b>1.2 TB</b><span class="s">사용 730 GB</span></div>
+<div class="kp"><span class="s">호스트</span><b>3</b></div>
+</div>
+<div style="overflow-x: auto; border: 1px solid #243049; border-radius: 10px">
+<table class="t" style="width: 100%; min-width: 560px; font-size: 13px">
+<thead><tr><th style="width: 24%">이름</th><th style="width: 11%">상태</th><th style="width: 21%">폴더</th><th style="width: 14%; text-align: right">vCPU</th><th style="width: 15%; text-align: right">메모리</th><th style="width: 15%; text-align: right">디스크</th></tr></thead>
+<tbody>
+<tr><td><a href="#">jump-us-0001</a></td><td><span class="bg">On</span></td><td>Jump_Host</td><td style="text-align: right">4</td><td style="text-align: right">8 GB</td><td style="text-align: right">100 GB</td></tr>
+<tr><td><a href="#">jump-us-0002</a></td><td><span class="bg">On</span></td><td>Jump_Host</td><td style="text-align: right">4</td><td style="text-align: right">8 GB</td><td style="text-align: right">100 GB</td></tr>
+<tr><td class="s">(그림에서만 줄임 — 4줄 더)</td><td></td><td></td><td></td><td></td><td></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+
+<div style="flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<div role="group" aria-label="보기" class="sg"><button type="button" aria-pressed="false">모두</button><button type="button" aria-pressed="false">VM 만</button><button type="button" aria-pressed="true">물리 서버만</button></div>
+<span class="an">2</span>
+</div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 10px 12px; overflow-x: auto">
+<div style="min-width: 360px">
+<div class="r" style="border-top: 0; background: #0f1626; color: #8b9bb4; font-size: 12px"><span class="ca"></span><span class="nm">서비스(폴더)</span><button type="button" class="c hb">물리 서버</button></div>
+<div class="r" style="border-top: 0"><span class="ca"></span><span class="nm" style="font-weight: 700">전체 <span class="s" style="font-weight: 400">vCenter 3곳</span></span><span class="c">47</span></div>
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-us-east-01 / vm</span><span class="c">12</span></a>
+<div class="ch">
+<a href="#" class="r"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">A.Platform</span><span class="c">3</span></a>
+<div class="ch">
+<a href="#" class="r" aria-current="true" style="background: rgba(59,130,246,.18)"><span class="ca">▾</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">00.Access</span><span class="c" style="color: #e6edf6">1</span></a>
+<div class="ch">
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">Jump_Host</span><span class="c">1</span></a>
+</div>
+<a href="#" class="r"><span class="ca"></span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">10.Backup</span><span class="c">2</span></a>
+</div>
+<a href="#" class="r"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm">B.Business</span><span class="c">9</span></a>
+</div>
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-ap-south-01 / vm</span><span class="c">14</span></a>
+<a href="#" class="r" style="font-size: 14px"><span class="ca">▸</span><svg aria-hidden="true" class="fi" width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg><span class="nm" style="font-weight: 700">vcenter-eu-central-01 / vm</span><span class="c">21</span></a>
+</div>
+</div>
+<section aria-label="고른 서비스 — 물리 서버만" style="background: #141b2d; border: 1px solid #3b82f6; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center">
+<svg aria-hidden="true" class="fi" width="18" height="18" viewBox="0 0 16 16"><path d="M1.5 4.3c0-.7.5-1.3 1.2-1.3h3l1.4 1.5h6.2c.7 0 1.2.6 1.2 1.3v6.4c0 .7-.5 1.3-1.2 1.3H2.7c-.7 0-1.2-.6-1.2-1.3z"/></svg>
+<h2 style="margin: 0; font-size: 16px; font-weight: 700">00.Access</h2>
+<span class="s" style="flex: 1 1 200px; min-width: 0">vcenter-us-east-01 › A.Platform › 00.Access · 하위 폴더 2개 포함</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px">
+<div class="kp"><span class="s">물리 서버</span><b>1</b><span class="s">Jump_Host 에 1</span></div>
+</div>
+<div style="overflow-x: auto; border: 1px solid #243049; border-radius: 10px">
+<table class="t" style="width: 100%; min-width: 360px; font-size: 13px">
+<thead><tr><th style="width: 32%">이름</th><th style="width: 16%">상태</th><th style="width: 24%">폴더</th><th style="width: 28%">모델</th></tr></thead>
+<tbody>
+<tr><td>bm-us-kvm-01</td><td><span class="bg">정상</span></td><td>Jump_Host</td><td>PowerEdge R650</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+
+</div>
+
+<div class="anbox" style="padding: 12px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5">
+<div style="display: flex; gap: 8px"><span class="an">1</span><span>VM 만 — ‘물리 서버’ 칸과 물리 서버 표가 빠집니다. VM 의 수 · 합계는 ‘모두’ 와 같습니다. VM 표의 칸은 화면 1 과 같습니다 — 이 그림은 반 폭이라 OS · 호스트 칸을 줄여 그렸습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span>물리 서버만 — 칸은 ‘물리 서버’ 하나입니다. 물리 서버가 든 폴더와 그 위 폴더만 나옵니다(C.Lab 은 없어서 빠짐). ‘꺼진 VM 포함’ 체크는 이 보기에서 숨깁니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an" style="background: transparent; color: #f9a8d4">·</span><span>고른 보기는 이 브라우저에 기억해 다음에 열 때 그대로 둡니다. 고른 서비스는 보기를 바꿔도 그대로입니다.</span></div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":950}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
