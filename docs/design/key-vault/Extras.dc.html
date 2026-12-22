@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>키볼트 — 추가하면 좋은 기능</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./kv.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#60a5fa}a:hover{color:#93c5fd}
+</style>
+</helmet>
+<div class="pg" style="min-height: 1390px; padding: 28px 32px 44px; display: flex; flex-direction: column; gap: 18px">
+
+  <div style="display: flex; flex-direction: column; gap: 4px; max-width: 1120px">
+    <div class="crumb">키볼트 · 제안</div>
+    <h1>추가하면 좋은 기능 — 12가지, 권장 순</h1>
+    <p class="soft">‘근거’ 칸은 지금 코드나 운영 규모에서 확인한 것만 적었습니다. 넣을 것을 번호로 골라 주시면 시안과 구현 범위에 반영합니다.</p>
+  </div>
+
+  <div class="tw">
+    <table class="t" style="min-width: 1300px">
+      <thead>
+        <tr>
+          <th scope="col" style="width: 4%">번호</th>
+          <th scope="col" style="width: 15%">제안</th>
+          <th scope="col" style="width: 26%">무엇을 하나</th>
+          <th scope="col" style="width: 25%">근거</th>
+          <th scope="col" style="width: 19%">비용 · 위험</th>
+          <th scope="col" style="width: 11%">권장</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>E1</td><th scope="row">누락 · 고아 점검</th>
+          <td>계정 없는 서버, 서버가 사라져 남은 계정, 멈춘 계정을 숫자와 필터로 보여 줍니다.</td>
+          <td>물리 서버 약 2,000대 규모 — 빠진 서버를 눈으로 찾을 수 없습니다. ② 화면의 숫자 줄이 이것입니다.</td>
+          <td>작음. 등록부와 키볼트를 대조하는 읽기뿐.</td>
+          <td><span class="chip c-ok">1차에 같이</span></td>
+        </tr>
+        <tr>
+          <td>E2</td><th scope="row">비밀번호 일괄 변경 결과 자동 반영</th>
+          <td>일괄 변경이 검증을 마친 새 값을 키볼트 항목에 바로 씁니다.</td>
+          <td>지금도 일괄 변경이 저장 계정을 갱신합니다(<span class="mono">pwrotate/credsync.js</span> — 등록부마다 따로). 키볼트가 생기고 이것이 빠지면 변경 직후 수집이 옛 값으로 거부됩니다.</td>
+          <td>보통. 반영 규칙(전부 검증됐을 때만)은 지금 것을 그대로.</td>
+          <td><span class="chip c-ok">1차에 같이</span><br><span class="dim">빠지면 결함</span></td>
+        </tr>
+        <tr>
+          <td>E3</td><th scope="row">변경 이력(값 제외)</th>
+          <td>항목마다 누가 · 언제 · 무엇을(추가 · 값 바꿈 · 허용 기능 · 지움) 했는지 줄로 봅니다.</td>
+          <td>감사 기록은 어차피 남깁니다. 항목 화면에서 바로 보이게만 더합니다.</td>
+          <td>작음.</td>
+          <td><span class="chip c-ok">1차에 같이</span></td>
+        </tr>
+        <tr>
+          <td>E4</td><th scope="row">허용 기능 묶음</th>
+          <td>‘수집 전용’ · ‘점검(서버 정보 · 명령 실행)’ 같은 묶음으로 허용 기능을 한 번에 고릅니다. 가져오기 파일의 features 칸에도 묶음 이름을 씁니다.</td>
+          <td>허용 기능이 지금 7종(<span class="mono">keyStore.js KEY_FEATURES</span>)이고 계속 늘고 있습니다. 수백 행에 일일이 적으면 오타가 납니다.</td>
+          <td>작음.</td>
+          <td><span class="chip c-ok">1차에 같이</span></td>
+        </tr>
+        <tr>
+          <td>E5</td><th scope="row">값 나이 · 오래된 값 알림</th>
+          <td>값을 바꾼 지 며칠인지 열로 보이고, 정한 날수를 넘으면 목록 · 메일로 알립니다.</td>
+          <td>키볼트가 ‘값 바꾼 날’ 을 갖게 되면 계산만 하면 됩니다.</td>
+          <td>열 표시는 작음. 메일은 기준 날수 · 받는 사람 설정이 더 필요.</td>
+          <td><span class="chip c-ok">열은 1차</span><br><span class="chip c-mut">메일은 2차</span></td>
+        </tr>
+        <tr>
+          <td>E6</td><th scope="row">같은 값을 쓰는 서버 묶음</th>
+          <td>값 자체는 보이지 않고 ‘같은 비밀번호를 쓰는 서버가 몇 대인지’ 만 묶어 보여 줍니다. 한 대가 뚫렸을 때 같이 바꿔야 할 범위입니다.</td>
+          <td>SSH 키는 이미 지문으로 사용처를 모읍니다(<span class="mono">sshaccess/usage.js</span>). 비밀번호에는 없습니다.</td>
+          <td>보통. ‘같다’ 는 사실 자체가 정보라 관리자에게만 보여야 합니다.</td>
+          <td><span class="chip c-mut">2차</span></td>
+        </tr>
+        <tr>
+          <td>E7</td><th scope="row">봉인 사본 내보내기</th>
+          <td>키볼트 전체를 사람이 정한 문구로 봉인한 파일로 내려받아 포탈 밖에 둡니다. 포탈 서버를 잃었을 때 되살리는 길입니다.</td>
+          <td>비밀번호 원장에 같은 기능이 있습니다(<span class="mono">/pwrotate/ledger/offsite</span>). 포탈 백업이 키볼트 파일과 암호화 키를 어떻게 다루는지는 확인하지 못했습니다.</td>
+          <td>보통. 사본이 새면 문구 강도에 달립니다.</td>
+          <td><span class="chip c-mut">2차</span></td>
+        </tr>
+        <tr>
+          <td>E8</td><th scope="row">붙여넣기로 가져오기</th>
+          <td>Excel 에서 복사한 칸을 화면 표에 바로 붙여 넣습니다. 따로 저장한 파일이 생기지 않습니다.</td>
+          <td>가져오기의 남는 위험이 ‘PC 에 남는 평문 파일’ 입니다(③ 참고).</td>
+          <td>작음~보통. 원본 Excel 이 이미 있으면 효과가 줄어듭니다.</td>
+          <td><span class="chip c-mut">2차</span></td>
+        </tr>
+        <tr>
+          <td>E9</td><th scope="row">긴급 열람</th>
+          <td>저장된 값을 한 건만 화면에 보여 줍니다 — 본인 OTP · 사유 입력 · 감사 기록 · 잠시 뒤 자동 가림.</td>
+          <td>콘솔로 직접 들어가야 할 때 필요합니다. 비밀번호 원장은 이미 이렇게 엽니다(<span class="mono">/pwrotate/ledger/reveal</span> — 한 대 · 한 칸).</td>
+          <td>큼. 값을 꺼내는 길이 하나 생깁니다. 지금 공통 계정 · 서버 계정은 꺼내는 길이 없습니다.</td>
+          <td><span class="chip c-part">정해 주실 것 D5</span></td>
+        </tr>
+        <tr>
+          <td>E10</td><th scope="row">법인 엣지 금고</th>
+          <td>엣지가 수집하는 서버의 계정은 그 법인 엣지 포탈의 키볼트에 두고, 중앙은 상태(있음 · 확인됨 · 멈춤)만 모아 봅니다.</td>
+          <td>운영 원칙이 ‘실행은 법인 로컬, 현황은 중앙’ 입니다. 지금은 서버 전용 계정을 중앙이 수집 작업에 실어 엣지로 보냅니다(<span class="mono">agent/bmstorWorker.js</span> 머리말).</td>
+          <td>큼. 엣지마다 화면 · 가져오기가 필요하고, 중앙에서 한 번에 넣는 편의가 줄어듭니다.</td>
+          <td><span class="chip c-part">정해 주실 것 D7</span></td>
+        </tr>
+        <tr>
+          <td>E11</td><th scope="row">외부 금고 연동</th>
+          <td>값 보관을 전용 금고 제품(HashiCorp Vault · CyberArk 등)에 맡기고 포탈은 받아 쓰기만 합니다.</td>
+          <td>‘포탈 서버가 통째로 장악되면 값도 같이 나간다’ 는 한계를 줄이는 방법입니다(① 끝의 한계).</td>
+          <td>큼. 외부 의존이 생기고, 오프라인 설치(Rocky Linux 9 패키지) 환경에서는 금고부터 따로 세워야 합니다.</td>
+          <td><span class="chip c-no">지금은 하지 않기를 권함</span><br><span class="dim">저장 층만 갈아 끼울 수 있게</span></td>
+        </tr>
+        <tr>
+          <td>E12</td><th scope="row">주기 자동 로그인 검증</th>
+          <td>수집에 쓰이지 않는 계정도 정해진 주기로 로그인해 값이 아직 맞는지 봅니다.</td>
+          <td>수집에 쓰는 계정은 수집 성공이 곧 검증이라 필요 없습니다. 안 쓰는 계정(관리자 계정)만 해당합니다.</td>
+          <td>큼. 로그인 시도가 늘어 계정 잠금 · 보안 장비 경보를 부릅니다. 지금 규칙(자동 재시도 금지)과도 방향이 반대입니다.</td>
+          <td><span class="chip c-no">하지 않기를 권함</span><br><span class="dim">수동 ‘접속 시험’ 만</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+    <div class="card hi sec">
+      <div><span class="chip c-ok">권장 — 1차에 같이</span></div>
+      <h3>E1 · E2 · E3 · E4 · E5(열)</h3>
+      <p class="soft">전부 저장소가 생기면 적은 비용으로 따라오는 것들입니다. E2 는 선택이 아니라, 빠지면 비밀번호 일괄 변경 직후 수집이 끊기는 결함이 됩니다.</p>
+    </div>
+    <div class="card sec">
+      <div><span class="chip c-mut">2차로 미루기를 권함</span></div>
+      <h3>E5(메일) · E6 · E7 · E8</h3>
+      <p class="soft">쓸모는 분명하지만 1차의 핵심(한 곳에 저장 · 기능이 받아 씀 · 가져오기)이 안정된 뒤에 얹는 편이 안전합니다.</p>
+    </div>
+    <div class="card sec">
+      <div><span class="chip c-part">먼저 정하셔야 함</span></div>
+      <h3>E9 · E10</h3>
+      <p class="soft">둘 다 ‘값이 어디까지 나갈 수 있나’ 를 바꾸는 결정입니다. ⑤ 의 D5 · D7 에 권장 기본값과 이유를 적었습니다.</p>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1390}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

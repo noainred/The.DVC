@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>키볼트 — CSV · Excel 가져오기</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./kv.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#60a5fa}a:hover{color:#93c5fd}
+</style>
+</helmet>
+<div class="pg" style="min-height: 1940px; padding: 28px 32px 44px; display: flex; flex-direction: column; gap: 18px">
+
+  <div style="display: flex; flex-direction: column; gap: 4px; max-width: 1120px">
+    <div class="crumb">설정 › 보안 › 키볼트 › 가져오기</div>
+    <h1>계정 가져오기 — CSV · Excel</h1>
+    <p class="soft">서버별 접속 계정을 파일로 한꺼번에 넣습니다. 올린 파일은 포탈 서버의 메모리에서만 읽고 디스크에 남기지 않습니다. 이 화면의 이름 · 숫자는 예시입니다.</p>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 10px">
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">1</span><h3>양식 받기</h3></div><p class="dim">빈 양식 또는 계정 없는 서버를 채운 양식</p></div>
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">2</span><h3>파일 올리기</h3></div><p class="dim">.csv · .tsv · .xlsx(첫 시트)</p></div>
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">3</span><h3>미리보기</h3></div><p class="dim">행마다 판정 — 아직 아무것도 저장하지 않음</p></div>
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">4</span><h3>적용</h3></div><p class="dim">설정 소유자 등급 + 본인 OTP · 전부 넣거나 전부 안 넣거나</p></div>
+    <div class="step n"><div style="display: flex; gap: 8px; align-items: center"><span class="num">5</span><h3>접속 시험</h3></div><p class="dim">원할 때만 · 서버당 한 번 · 천천히</p></div>
+  </div>
+
+  <div class="sec">
+    <h2>① 양식</h2>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px">
+      <button class="btn" type="button">빈 양식(CSV)</button>
+      <button class="btn" type="button">빈 양식(Excel)</button>
+      <button class="btn p" type="button">계정 없는 서버 158대를 채운 양식(Excel)</button>
+    </div>
+    <p class="dim">채운 양식은 법인 · 서버 · 주소 · 포트 · 통로가 이미 들어 있어 계정 이름과 비밀번호만 적으면 됩니다 — 서버 이름 오타로 건너뛰는 행이 줄어듭니다.</p>
+    <div class="tw">
+      <table class="t" style="min-width: 1180px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 11%">열 이름</th>
+            <th scope="col" style="width: 13%">한글 머리글</th>
+            <th scope="col" style="width: 8%">필수</th>
+            <th scope="col" style="width: 46%">뜻</th>
+            <th scope="col" style="width: 22%">예</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row" class="mono">corp</th><td>법인</td><td>필수</td><td>법인 이름. 이름이 같은 서버가 다른 법인에 있을 때 구분합니다.</td><td class="mono">한국</td></tr>
+          <tr><th scope="row" class="mono">server</th><td>서버</td><td>둘 중 하나</td><td>등록된 서버 이름. 등록부에 없는 이름이면 그 행은 건너뜁니다.</td><td class="mono">kr-gpu-007</td></tr>
+          <tr><th scope="row" class="mono">host</th><td>주소</td><td>둘 중 하나</td><td>서버 주소. server 와 같이 적으면 둘이 같은 서버를 가리켜야 합니다.</td><td class="mono">192.0.2.7</td></tr>
+          <tr><th scope="row" class="mono">protocol</th><td>통로</td><td>선택</td><td>ssh 또는 winrm. 비우면 서버의 OS 종류를 따릅니다.</td><td class="mono">ssh</td></tr>
+          <tr><th scope="row" class="mono">username</th><td>계정</td><td>필수</td><td>계정 이름. Windows 도메인 계정은 도메인을 붙여 적습니다.</td><td class="mono">svc_mon</td></tr>
+          <tr><th scope="row" class="mono">password</th><td>비밀번호</td><td>둘 중 하나</td><td>비밀번호. 앞뒤 공백도 값으로 봅니다(자르지 않음 — 미리보기에 ‘앞뒤 공백’ 표시).</td><td class="dim">(값)</td></tr>
+          <tr><th scope="row" class="mono">key</th><td>SSH 키</td><td>둘 중 하나</td><td>키볼트에 이미 저장된 SSH 키의 이름. 키 본문은 파일로 받지 않습니다.</td><td class="mono">pl-collect-2026</td></tr>
+          <tr><th scope="row" class="mono">features</th><td>허용 기능</td><td>선택</td><td>이 계정을 쓸 기능. 비우면 올릴 때 고른 기본값을 씁니다.</td><td class="mono">bm-usage, bm-storage</td></tr>
+          <tr><th scope="row" class="mono">note</th><td>메모</td><td>선택</td><td>용도 · 담당.</td><td>DB 팀</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+    <div class="card sec">
+      <h2>② 파일 올리기</h2>
+      <div style="border: 1px dashed #3a4a6b; border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; background: #0f1626">
+        <b>accounts-2026-12.xlsx</b>
+        <span class="dim">첫 시트 · 412행 · 9열 — 파일을 끌어 놓거나 눌러서 고릅니다</span>
+        <button class="btn" type="button">다른 파일 고르기</button>
+      </div>
+      <span class="lbl" style="margin: 4px 0 0">허용 기능 칸이 빈 행의 기본값</span>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px 14px" class="soft">
+        <label><input type="checkbox" checked> 베어메탈 사용률</label>
+        <label><input type="checkbox" checked> 베어메탈 스토리지</label>
+        <label><input type="checkbox"> 서버 정보</label>
+        <label><input type="checkbox"> 서버 명령 실행</label>
+      </div>
+      <label class="soft" style="display: flex; align-items: flex-start; gap: 8px"><input type="checkbox" style="margin-top: 3px"> <span>이미 키볼트에 있는 계정의 값도 파일 값으로 바꿉니다 <span class="dim">(기본 꺼짐 — 꺼 두면 그 행은 ‘그대로’)</span></span></label>
+      <p class="dim">상한: 파일 4MB · 5,000행 · 한 칸 1,024자 · 64열(지금 서버 온보딩 가져오기와 같은 값). 옛 형식 .xls 는 받지 않습니다. CSV 글자 인코딩은 UTF-8 과 EUC-KR 을 알아봅니다.</p>
+    </div>
+    <div class="card sec">
+      <h2>파일이 지나는 길</h2>
+      <ul class="ul">
+        <li><i></i><span>브라우저 → 포탈(HTTPS) → 메모리에서 해석. 파일도 해석한 값도 디스크 · 로그 · 감사 기록에 쓰지 않습니다.</span></li>
+        <li><i></i><span>미리보기 응답에는 값이 없습니다. 비밀번호 칸은 ‘있음 · 없음 · 앞뒤 공백’ 만 돌아옵니다.</span></li>
+        <li><i></i><span>미리보기와 적용 사이에 서버는 값을 들고 있지 않습니다. 적용을 누르면 브라우저가 같은 파일을 다시 보내고, 서버는 미리보기 때와 같은 파일인지 확인합니다.</span></li>
+        <li><i></i><span>적용은 한 번의 저장으로 묶습니다. 중간에 실패하면 한 건도 들어가지 않습니다.</span></li>
+        <li><i></i><span>가져오기 이력에는 누가 · 언제 · 파일 이름 · 건수만 남습니다.</span></li>
+      </ul>
+      <div class="note w"><b>막지 못하는 것</b> — 비밀번호가 평문으로 적힌 파일은 올린 사람의 PC 에 그대로 남습니다. 포탈은 그 파일을 지울 수 없습니다. 적용이 끝나면 파일을 지우고, 메일 · 메신저로 주고받지 않는 것은 운영 규칙으로 지켜야 합니다.</div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>③ 미리보기 — 아직 저장하지 않았습니다</h2>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <span class="chip c-ok">새로 넣음 371</span>
+      <span class="chip c-mut">그대로 18</span>
+      <span class="chip c-part">확인 필요 4</span>
+      <span class="chip c-no">건너뜀 19</span>
+      <span class="dim">합 412행 · 건너뛴 행만 CSV 로 내려받기(값 제외)</span>
+    </div>
+    <div class="tw">
+      <table class="t" style="min-width: 1280px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 5%">행</th>
+            <th scope="col" style="width: 8%">법인</th>
+            <th scope="col" style="width: 13%">서버</th>
+            <th scope="col" style="width: 7%">통로</th>
+            <th scope="col" style="width: 11%">계정</th>
+            <th scope="col" style="width: 10%">비밀번호</th>
+            <th scope="col" style="width: 13%">허용 기능</th>
+            <th scope="col" style="width: 10%">판정</th>
+            <th scope="col" style="width: 23%">사유</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>2</td><td>한국</td><th scope="row">kr-gpu-007</th><td>SSH</td><td class="mono">svc_mon</td><td>있음</td><td>사용률 · 스토리지</td><td><span class="chip c-ok">새로 넣음</span></td><td class="dim">—</td></tr>
+          <tr><td>3</td><td>한국</td><th scope="row">kr-db-014</th><td>SSH</td><td class="mono">svc_mon</td><td>있음</td><td>사용률 · 스토리지</td><td><span class="chip c-mut">그대로</span></td><td>이미 있는 계정 — ‘값도 바꿉니다’ 가 꺼져 있음</td></tr>
+          <tr><td>4</td><td>독일</td><th scope="row">de-bm-113</th><td>SSH</td><td class="mono">svc_mon</td><td>있음 · 앞뒤 공백</td><td>사용률 · 스토리지</td><td><span class="chip c-part">확인 필요</span></td><td>비밀번호 끝에 공백이 있습니다 — 맞으면 체크해서 넣기</td></tr>
+          <tr><td>5</td><td>독일</td><th scope="row">de-bm-114</th><td>SSH</td><td class="mono">svc_mon</td><td>숫자 칸</td><td>사용률 · 스토리지</td><td><span class="chip c-no">건너뜀</span></td><td>Excel 숫자 칸 — 앞자리 0 이 사라졌을 수 있어 받지 않습니다. 텍스트 칸으로 바꿔 주세요</td></tr>
+          <tr><td>6</td><td>폴란드</td><th scope="row">pl-app-999</th><td>SSH</td><td class="mono">monitor</td><td>있음</td><td>사용률</td><td><span class="chip c-no">건너뜀</span></td><td>등록되지 않은 서버 — 서버 등록은 서버 온보딩 가져오기에서</td></tr>
+          <tr><td>7</td><td>미국 동부</td><th scope="row">us-win-040</th><td>WinRM</td><td class="mono">CORP\svc_inv</td><td>없음</td><td>사용률</td><td><span class="chip c-no">건너뜀</span></td><td>비밀번호와 SSH 키가 모두 비어 있음</td></tr>
+          <tr><td>8</td><td>한국</td><th scope="row">kr-gpu-007</th><td>SSH</td><td class="mono">svc_mon</td><td>있음</td><td>사용률</td><td><span class="chip c-no">건너뜀</span></td><td>2행과 같은 서버 · 같은 계정 — 파일 안 중복</td></tr>
+          <tr><td>9</td><td>한국</td><th scope="row">kr-web-021</th><td>SSH</td><td class="mono">ops</td><td>있음</td><td>사용률</td><td><span class="chip c-no">건너뜀</span></td><td>이 서버의 ‘사용률’ 은 이미 계정 svc_mon 에 켜져 있음</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+    <div class="card hi sec">
+      <h2>④ 적용</h2>
+      <p class="soft">새로 넣음 371건을 키볼트에 저장합니다. 건너뜀 19건 · 그대로 18건은 바뀌지 않습니다. 확인 필요 4건은 체크한 것만 들어갑니다.</p>
+      <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+        <div style="flex: 0 1 160px; min-width: 0"><label class="lbl" for="i-otp">본인 OTP</label><input class="inp" id="i-otp" type="text" inputmode="numeric" placeholder="6자리"></div>
+        <button class="btn p" type="button">371건 적용</button>
+        <button class="btn" type="button">취소</button>
+      </div>
+      <p class="dim">자격증명 저장 방식이 ‘암호화’ 가 아니면 이 버튼은 열리지 않고, 설정 › 보안 › 자격증명 저장 방식으로 가는 안내가 나옵니다.</p>
+    </div>
+    <div class="card sec">
+      <h2>⑤ 적용 뒤 — 접속 시험(원할 때만)</h2>
+      <p class="soft">들어간 계정은 ‘미확인’ 으로 시작합니다. 다음 주기 수집이 성공하면 저절로 ‘확인됨’ 이 됩니다. 바로 확인하려면 시험을 돌립니다.</p>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+        <button class="btn" type="button">미확인 371건 접속 시험</button>
+        <span class="dim">진행 0 / 371</span>
+      </div>
+      <ul class="ul">
+        <li><i></i><span>서버당 로그인 한 번 · 동시에 몇 대씩만. 거부된 계정은 멈추고 다시 넣지 않습니다.</span></li>
+        <li><i></i><span>같은 계정 이름이 여러 서버에서 잇따라 거부되면 남은 서버에는 보내지 않고 멈춥니다(도메인 계정 잠금 방지).</span></li>
+      </ul>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1940}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

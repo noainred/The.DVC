@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>키볼트 — 개요 · 지금 상태 · 구조</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./kv.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#60a5fa}a:hover{color:#93c5fd}
+</style>
+</helmet>
+<div class="pg" style="min-height: 1780px; padding: 28px 32px 44px; display: flex; flex-direction: column; gap: 20px">
+
+  <div style="display: flex; flex-direction: column; gap: 6px; max-width: 1120px">
+    <div class="crumb">키볼트 · 개요</div>
+    <h1>키볼트 — 서버 접속 계정은 한 곳에 두고, 기능은 받아서 쓴다</h1>
+    <p class="soft" style="font-size: 14px">시안입니다. 컨펌을 주시기 전에는 구현하지 않습니다. 아래 ‘지금 저장된 곳’ 은 main v3.118.0 코드를 읽어 확인한 사실이고, 그 밖은 제안입니다.</p>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+    <div class="card hi" style="display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: center; gap: 8px"><span class="num">1</span><h2>한 곳에 저장</h2></div>
+      <p class="soft">서버마다 접속 계정(계정 이름 · 비밀번호 또는 SSH 키 · 접속 통로)을 키볼트 한 곳에 둡니다. 서버 한 대만 쓰는 계정과 여러 서버가 같이 쓰는 공통 계정을 둘 다 담습니다.</p>
+    </div>
+    <div class="card hi" style="display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: center; gap: 8px"><span class="num">2</span><h2>기능은 값을 갖지 않는다</h2></div>
+      <p class="soft">기능은 ‘이 서버에 이 기능으로 붙겠다’ 고만 청합니다. 키볼트가 계정을 고르고, 써도 되는지 판정한 뒤, 접속 직전에 메모리로만 건넵니다. 결과(성공 · 거부)도 키볼트가 기록합니다.</p>
+    </div>
+    <div class="card hi" style="display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: center; gap: 8px"><span class="num">3</span><h2>지금 있는 것 위에 올린다</h2></div>
+      <p class="soft">‘서버 접속(SSH · Windows)’ 설정이 이미 가진 공통 계정 · SSH 키 · 계층 지정 · 승인 · 계정 잠금 방지를 버리지 않습니다. 여기에 서버별 계정 항목 · 가져오기 · 한눈에 보는 화면을 더해 키볼트로 넓힙니다.</p>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>지금 접속 계정이 저장된 곳 — 코드로 확인한 사실</h2>
+    <p class="dim">비밀을 봉인해 저장하는 함수를 부르는 서버 모듈이 40개입니다(함수 이름 검색 기준 · 봉인 모듈 자신 포함). 그 가운데 서버 · 장비 접속 계정과 관련된 것을 묶으면 아래 여섯 갈래입니다.</p>
+    <div class="tw">
+      <table class="t" style="min-width: 1280px">
+        <thead>
+          <tr>
+            <th scope="col" style="width: 17%">저장하는 곳</th>
+            <th scope="col" style="width: 27%">무엇을 담나</th>
+            <th scope="col" style="width: 20%">쓰는 기능</th>
+            <th scope="col" style="width: 12%">단위</th>
+            <th scope="col" style="width: 24%">키볼트에서(제안)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">서버 등록부<br><span class="mono dim" style="font-weight: 400">bmstor/registry.js</span></th>
+            <td>서버마다 계정 이름 · 비밀번호 한 벌, 또는 참조(공통 계정 · SSH 키 · 계층 승인)</td>
+            <td>베어메탈 사용률 · 스토리지 사용량 · 집중 모니터링 · 서버 정보 · 서버 명령 실행</td>
+            <td>서버 한 대에 계정 하나</td>
+            <td><span class="chip c-new">1차</span> 계정 칸을 키볼트 항목으로 옮기고 등록부에는 서버 정보만 남김</td>
+          </tr>
+          <tr>
+            <th scope="row">공통 계정 · SSH 키<br><span class="mono dim" style="font-weight: 400">onboard/keyStore.js</span></th>
+            <td>법인 공통 계정(Linux · Windows) 최대 500개 · SSH 키 최대 200개 · 허용 기능 목록</td>
+            <td>위와 같음</td>
+            <td>법인 · OS 종류</td>
+            <td><span class="chip c-new">1차</span> 그대로 키볼트의 ‘공통 계정’ · ‘SSH 키’ 가 됨</td>
+          </tr>
+          <tr>
+            <th scope="row">계층 지정 · 승인 · 정지<br><span class="mono dim" style="font-weight: 400">sshaccess/</span></th>
+            <td>법인 › OS 종류 › 서버 지정 · 서버별 승인 · 계정 단위 정지 · 같은 계정 탐침</td>
+            <td>위와 같음</td>
+            <td>판정 규칙</td>
+            <td><span class="chip c-new">1차</span> 그대로 키볼트의 판정이 됨(지난달 4회차 점검을 거친 부분 — 다시 짜지 않음)</td>
+          </tr>
+          <tr>
+            <th scope="row">관리자 비밀번호 원장<br><span class="mono dim" style="font-weight: 400">pwrotate/ · pwrotate.db</span></th>
+            <td>일괄 변경이 바꾼 값(지금 · 이전 · 예정) · 값은 칸마다 항상 암호화 · 한 건씩 OTP 로 열람</td>
+            <td>서버 관리자 비밀번호 일괄 변경</td>
+            <td>서버 × 계정</td>
+            <td><span class="chip c-new">1차</span> 연결 — 검증된 새 값을 키볼트 항목에 반영(지금은 등록부마다 따로 갱신)</td>
+          </tr>
+          <tr>
+            <th scope="row">통합 계정 관리<br><span class="mono dim" style="font-weight: 400">security/credentialStore.js</span></th>
+            <td>원격 명령 에이전트가 법인 망 안 서버에 SSH 할 때 쓰는 계정 최대 500개 · 엣지가 실행 직전에 받아 감</td>
+            <td>원격 명령 에이전트</td>
+            <td>계정(허용 엣지 · 허용 대상)</td>
+            <td><span class="chip c-mut">2차</span> 합칠지 정함(⑤ D10)</td>
+          </tr>
+          <tr>
+            <th scope="row">장비 · 관리 서버 등록부</th>
+            <td>iDRAC · 스토리지 · SAN 스위치 · 네트워크(CVP) · PDU · VM 게스트 · vCenter · NSX · Horizon · Veeam · Bareos 계정을 기능마다 따로</td>
+            <td>각 수집 · 관리 기능</td>
+            <td>장비 한 대 또는 대역</td>
+            <td><span class="chip c-mut">2차 · 3차</span> 이번 시안의 화면에는 넣지 않음(⑤ D1)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>기능이 계정을 받아 접속하는 흐름</h2>
+    <div style="display: flex; flex-wrap: wrap; gap: 10px">
+      <div class="step">
+        <h3>① 기능이 청함</h3>
+        <p class="soft">‘이 서버에 · 이 통로(SSH · WinRM)로 · 이 기능으로 붙겠다’. 기능은 계정 이름도 값도 모릅니다.</p>
+        <p class="dim">베어메탈 사용률 · 스토리지 · 집중 모니터링 · 서버 정보 · 서버 명령 실행</p>
+      </div>
+      <svg class="arr" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h13M11 5l5 5-5 5"/></svg>
+      <div class="step n">
+        <h3>② 키볼트가 고름</h3>
+        <p class="soft">그 서버의 계정 항목을 찾습니다. 서버 전용 계정 → OS 종류에 정한 공통 계정 → 법인에 정한 공통 계정 순서입니다.</p>
+        <p class="dim">항목이 없으면 붙지 않습니다(root + 빈 비밀번호 같은 기본값 없음).</p>
+      </div>
+      <svg class="arr" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h13M11 5l5 5-5 5"/></svg>
+      <div class="step n">
+        <h3>③ 써도 되는지 판정</h3>
+        <p class="soft">이 기능에 허용된 계정인가 · 정지된 계정이 아닌가 · 법인 사용 중지가 아닌가 · 같은 계정으로 방금 거부된 적이 없는가.</p>
+        <p class="dim">하나라도 걸리면 비밀번호를 보내지 않고 사유를 돌려줍니다.</p>
+      </div>
+      <svg class="arr" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h13M11 5l5 5-5 5"/></svg>
+      <div class="step">
+        <h3>④ 접속</h3>
+        <p class="soft">값은 접속 직전에 메모리로만 건넵니다. 로그인은 한 번만 시도합니다(자동 재시도 없음).</p>
+        <p class="dim">응답 · 로그 · 감사 기록에는 값이 실리지 않습니다.</p>
+      </div>
+      <svg class="arr" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h13M11 5l5 5-5 5"/></svg>
+      <div class="step n">
+        <h3>⑤ 결과를 기록</h3>
+        <p class="soft">성공이면 ‘마지막 성공’ 을, 로그인 거부면 그 계정을 멈춥니다(같은 계정을 쓰는 다른 서버에 더 보내지 않게).</p>
+        <p class="dim">사용 기록: 어느 기능이 · 어느 서버에 · 언제 · 결과.</p>
+      </div>
+    </div>
+    <div class="note">②~⑤ 는 SSH · WinRM 에 대해 지금도 이렇게 돕니다(서버 접속 코어). 키볼트는 이것을 <b>공식 창구 하나</b>로 만들고, 서버 전용 계정까지 같은 저장소 · 같은 판정을 타게 하는 일입니다. 새로 발명하는 부분은 저장소(서버별 항목) · 화면 · 가져오기입니다.</div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+    <div class="card sec">
+      <h2>키볼트에 담는 항목 한 건</h2>
+      <ul class="ul">
+        <li><i></i><span><b>대상</b> — 법인 · 서버(이름 · 주소 · 포트), 또는 범위(법인 전체 · 법인의 OS 종류)</span></li>
+        <li><i></i><span><b>통로</b> — SSH(Linux) · WinRM(Windows). 2차부터 iDRAC · VM 게스트 등</span></li>
+        <li><i></i><span><b>계정</b> — 계정 이름(Windows AD 는 도메인 포함)</span></li>
+        <li><i></i><span><b>인증</b> — 비밀번호 또는 저장된 SSH 키. 값은 칸마다 암호화해 저장</span></li>
+        <li><i></i><span><b>허용 기능</b> — 이 계정을 써도 되는 기능 목록(서버 명령 실행처럼 출력이 나오는 기능은 직접 켠 것만)</span></li>
+        <li><i></i><span><b>상태</b> — 확인됨(마지막 성공 시각) · 미확인 · 정지(사유) · 값 바꾼 지 며칠</span></li>
+        <li><i></i><span><b>출처</b> — 직접 입력 · 가져오기 · 비밀번호 일괄 변경 회차</span></li>
+      </ul>
+      <p class="dim">서버 한 대에 계정을 여러 개 둘 수 있습니다(예: 수집용 계정과 관리자 계정). 지금 서버 등록부는 한 대에 하나입니다.</p>
+    </div>
+    <div class="card sec">
+      <h2>바꾸지 않는 규칙 — 지금 코드의 규칙 그대로</h2>
+      <ul class="ul">
+        <li><i></i><span>비밀 값은 응답 · 화면 목록 · 감사 기록 · 로그 · 내보내기에 싣지 않습니다.</span></li>
+        <li><i></i><span>저장된 비밀을 서버 주소에 묶는 쓰기(추가 · 가져오기 · 지정)는 설정 소유자 등급 + 본인 OTP 입니다.</span></li>
+        <li><i></i><span>한 서버에 계정을 차례로 넣어 보지 않습니다. 자동 재시도도 없습니다(계정 잠금 방지).</span></li>
+        <li><i></i><span>서버의 주소 · 포트 · OS 가 바뀌면 그 서버에 묶였던 비밀을 승계하지 않습니다.</span></li>
+        <li><i></i><span>저장소나 상태 파일을 읽지 못하면 붙지 않습니다(빈 값으로 넘어가지 않음).</span></li>
+        <li><i></i><span>포탈의 자격증명 저장 방식이 ‘암호화’ 일 때만 저장합니다(공통 계정 · SSH 키 · 비밀번호 원장이 지금 쓰는 규칙).</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>단계(안) — 한 번에 다 옮기지 않습니다</h2>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+      <div class="card hi sec">
+        <div><span class="chip c-new">1차 · 이번 시안</span></div>
+        <h3>물리 서버의 OS 계정</h3>
+        <p class="soft">Linux(SSH) · Windows(WinRM). 저장소 · 키볼트 화면 · CSV / Excel 가져오기 · 접속 코어 연결 · 비밀번호 일괄 변경과 연결. 쓰는 기능 다섯 개는 이미 같은 코어를 타므로 기능 쪽 코드는 거의 바뀌지 않습니다.</p>
+      </div>
+      <div class="card sec">
+        <div><span class="chip c-mut">2차</span></div>
+        <h3>장비 관리 계정 · 게스트</h3>
+        <p class="soft">iDRAC · VM 게스트 계정 · 통합 계정 관리(원격 명령 에이전트). 저장 위치를 키볼트로 바꾸고 각 수집기는 키볼트에서 받게 합니다.</p>
+      </div>
+      <div class="card sec">
+        <div><span class="chip c-mut">3차</span></div>
+        <h3>나머지 장비 · 관리 서버</h3>
+        <p class="soft">스토리지 · SAN 스위치 · 네트워크 · PDU · vCenter · NSX · Horizon · Veeam · Bareos. 수집 전체에 닿는 계정이라 가장 마지막에, 기능 하나씩 옮깁니다.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="note w">
+    <b>알고 가야 할 한계</b> — 계정을 한 곳에 모으면 관리는 쉬워지지만 그 한 곳이 뚫렸을 때 잃는 것도 커집니다. 저장 암호화의 키 파일은 지금 구조에서 포탈 서버에 같이 있어, 파일 사본 · 백업이 새는 경우는 막지만 포탈 서버가 통째로 장악되는 경우는 막지 못합니다. 그래서 이 시안은 값을 다시 꺼내 보는 길을 기본으로 두지 않고(⑤ D5), 가져오기와 값 저장에 설정 소유자 등급 + 본인 OTP 를 겁니다.
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1780}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
