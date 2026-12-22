@@ -1,0 +1,208 @@
+// 키볼트 단계 1 — 대상 전용 계정의 비밀 값 저장소(server/src/keyvault/{db,own}.js)와 베어메탈 등록부(bmstor/registry.js)의 이음새.
+//   설계 docs/design/key-vault/README.md §4 · D2 · D9 · D10 · D13. 등록부를 `?n=` 로 새로 불러와 ‘재시작’ 을 흉내 낸다.
+import './_isolateConfig.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kvown-'));
+process.env.CONFIG_DIR = tmp;
+delete process.env.DATA_SOURCE;
+const REG = path.join(tmp, 'bm-storage.json'); const DB = path.join(tmp, 'keyvault.db');
+const setPolicy = (mode) => { for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode, level: 1 })); SV._resetSecretsPolicyCache(); };
+for (const f of ['secrets-policy.json', 'secrets-policy.trusted.json']) fs.writeFileSync(path.join(tmp, f), JSON.stringify({ mode: 'encrypted', level: 1 }));
+const { config } = await import('../src/config.js');
+const SV = await import('../src/security/secretVault.js');
+const KDB = await import('../src/keyvault/db.js');
+const OWN = await import('../src/keyvault/own.js');
+const REFS = await import('../src/bmusage/onboard/refs.js');
+const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+
+let seq = 0;
+/** 재시작 — 등록부 · 키볼트 상태를 새로 읽는다(DB 손잡이도 닫는다). */
+async function boot() { KDB._resetVaultDbForTest(); seq += 1; return import(`../src/bmstor/registry.js?n=${seq}`); }
+const wipe = () => { KDB._resetVaultDbForTest(); for (const f of [REG, DB, `${DB}-wal`, `${DB}-shm`]) fs.rmSync(f, { force: true, recursive: true }); for (const f of fs.readdirSync(tmp)) if (f.startsWith('bm-storage.json.corrupt')) fs.rmSync(path.join(tmp, f)); };
+const srv = (id, password, extra = {}) => ({ id, name: `srv-${id}`, host: `10.9.0.${id.length + id.charCodeAt(id.length - 1) % 200}`, port: 22, username: 'root', password, groups: [], mounts: ['/'], enabled: true, agent: '', ...extra });
+const writeReg = (servers, settings = {}) => fs.writeFileSync(REG, JSON.stringify(SV.sealSecretsDeep({ servers, settings })));
+const readReg = () => JSON.parse(fs.readFileSync(REG, 'utf8'));
+const pwOf = (R, id) => R.listBmServersRaw().find((s) => s.id === id)?.password;
+const rows = () => { const d = new DatabaseSync(DB, { readOnly: true }); try { return d.prepare('SELECT * FROM own_cred ORDER BY target').all(); } finally { d.close(); } };
+const hist = () => { const d = new DatabaseSync(DB, { readOnly: true }); try { return d.prepare('SELECT target, event FROM hist ORDER BY id').all().map((r) => `${r.target}:${r.event}`); } finally { d.close(); } };
+const body = (s, over = {}) => ({ id: s.id, name: s.name, host: s.host, port: s.port, username: s.username, mounts: s.mounts, ...over });
+
+test('평문 저장 방식 — 키볼트를 만들지도 읽지도 않는다(예전 그대로 · D10)', async () => {
+  wipe(); setPolicy('plain'); writeReg([srv('a', 'Plain#1')]);
+  const R = await boot();
+  assert.equal(pwOf(R, 'a'), 'Plain#1'); assert.equal(R.bmVaultOn(), false); assert.equal(R.bmVaultStatus().mode, 'off');
+  assert.equal(R.saveBmServer(body(srv('a'), { password: 'Plain#2' })).ok, true);
+  assert.equal(pwOf(R, 'a'), 'Plain#2'); assert.equal(readReg().servers[0].password, 'Plain#2');
+  assert.equal(fs.existsSync(DB), false); assert.equal(fs.existsSync(path.join(tmp, 'secrets-key')), false, '키 파일도 만들지 않는다(S-07 흔적)');
+});
+
+test('암호화 — 처음 읽을 때 옮기고 · 두 곳 모두 암호문 · 결과(옮김 수)를 남긴다', async () => {
+  wipe(); setPolicy('encrypted'); writeReg([srv('a', 'Own#A1'), srv('b', ''), srv('c', 'Own#C1', { keyRef: 'k_0123456789ab' })]);
+  const before = fs.readFileSync(REG, 'utf8');
+  const R = await boot();
+  assert.equal(pwOf(R, 'a'), 'Own#A1'); assert.equal(pwOf(R, 'b'), ''); assert.equal(pwOf(R, 'c'), 'Own#C1');
+  assert.equal(fs.readFileSync(REG, 'utf8'), before, '옮기기는 등록부 파일을 건드리지 않는다(되돌리기 · 백업)');
+  const rs = rows(); assert.deepEqual(rs.map((r) => [r.target, r.src]), [['bm:a', 'moved'], ['bm:c', 'moved']]);
+  for (const r of rs) assert.ok(SV.isSealed(r.sealed));
+  assert.equal(fs.readFileSync(DB).includes('Own#A1'), false); assert.equal(fs.statSync(DB).mode & 0o777, 0o600);
+  const st = R.bmVaultStatus(); assert.equal(st.mode, 'on'); assert.equal(st.first.moved, 2); assert.equal(st.held, 2); assert.equal(st.shadowed, 1, '키가 먼저라 지금 안 쓰이는 비밀번호'); assert.equal(st.pending, null);
+  assert.equal(JSON.stringify(st).includes('Own#'), false); assert.equal(R.listBmServers().find((s) => s.id === 'a').hasPassword, true); assert.equal(R.listBmServers().find((s) => s.id === 'b').hasPassword, false);
+  // 다시 시작해도 다시 옮기지 않는다
+  const R2 = await boot(); assert.equal(pwOf(R2, 'a'), 'Own#A1'); assert.deepEqual(hist(), ['bm:a:moved', 'bm:c:moved']); assert.equal(R2.bmVaultStatus().first.moved, 2);
+});
+
+test('저장 · 바꿈 · 비움(주소 바뀜) · 삭제가 두 곳에 함께 — 삭제하면 전용 계정도 지운다(D13)', async () => {
+  wipe(); writeReg([srv('a', 'Own#A1'), srv('b', 'Own#B1')]);
+  const R = await boot(); assert.equal(pwOf(R, 'a'), 'Own#A1');
+  assert.equal(R.saveBmServer(body(srv('a'), { password: 'Own#A2' })).ok, true);
+  assert.equal(pwOf(R, 'a'), 'Own#A2'); assert.equal(SV.openSecret(readReg().servers.find((s) => s.id === 'a').password), 'Own#A2'); assert.equal(SV.openSecret(rows()[0].sealed), 'Own#A2');
+  assert.ok(rows()[0].changed_at > 0, '바꾼 때를 적는다(값 나이)');
+  const n0 = rows().map((r) => r.updated_at); R.saveBmSettings({ intervalMinutes: 7 }); assert.deepEqual(rows().map((r) => r.updated_at), n0, '비밀이 달라지지 않는 저장은 저장소를 건드리지 않는다');
+  const moved = R.saveBmServer(body(srv('a'), { host: '10.9.9.9' })); assert.equal(moved.ok, true); assert.equal(pwOf(R, 'a'), '', '접속처가 바뀌면 승계하지 않는다');
+  assert.deepEqual(rows().map((r) => r.target), ['bm:b']);
+  assert.equal(R.removeBmServer('b').ok, true); assert.deepEqual(rows(), []);
+  assert.deepEqual(hist().slice(2), ['bm:a:changed', 'bm:a:cleared', 'bm:b:removed']);
+  const R2 = await boot(); assert.equal(pwOf(R2, 'a'), ''); assert.equal(R2.listBmServersRaw().length, 1);
+});
+
+test('등록부가 이긴다 — 백업 복원 · 이전 판에서 바꾼 값 · 지운 서버를 다음 시작 때 맞춘다', async () => {
+  wipe(); writeReg([srv('a', 'Own#A1'), srv('b', 'Own#B1'), srv('c', 'Own#C1')]);
+  await boot().then((R) => R.listBmServersRaw());
+  writeReg([srv('a', 'Restored#A'), srv('b', '')]);   // 파일만 바뀜(키볼트는 옛 값)
+  const R = await boot();
+  assert.equal(pwOf(R, 'a'), 'Restored#A'); assert.equal(pwOf(R, 'b'), ''); assert.equal(SV.openSecret(rows()[0].sealed), 'Restored#A'); assert.equal(rows().length, 1);
+  assert.deepEqual(hist().slice(3).sort(), ['bm:a:resynced', 'bm:b:cleared', 'bm:c:removed']);
+  const l = R.bmVaultStatus().last; assert.deepEqual([l.resynced, l.cleared, l.moved, l.lost], [1, 1, 0, 0]);
+});
+
+test('등록부 파일이 손상돼 비었을 때는 저장소의 값을 지우지 않는다', async () => {
+  wipe(); writeReg([srv('a', 'Own#A1')]); await boot().then((R) => R.listBmServersRaw());
+  fs.writeFileSync(REG, '{broken');
+  const R = await boot(); assert.deepEqual(R.listBmServersRaw(), []); assert.equal(rows().length, 1);
+});
+
+test('저장소를 못 읽으면 — 붙지 않는다 · 옛 칸으로 넘어가지 않는다 · 비밀이 바뀌는 저장만 거절한다', async () => {
+  wipe(); writeReg([srv('a', 'Own#A1'), srv('b', '')]); await boot().then((R) => R.listBmServersRaw());
+  KDB._resetVaultDbForTest(); for (const f of [`${DB}-wal`, `${DB}-shm`]) fs.rmSync(f, { force: true }); fs.writeFileSync(DB, 'not a database at all, just bytes'.repeat(200));
+  const R = await boot();
+  const a = R.listBmServersRaw().find((s) => s.id === 'a'); assert.equal(a.password, ''); assert.equal(a.vaultIssue, 'vault-unreadable');
+  assert.equal(R.listBmServersRaw().find((s) => s.id === 'b').vaultIssue, undefined, '비밀번호가 없던 서버에는 표지를 달지 않는다');
+  assert.equal(R.hasOwnCred(a), true, '못 읽음은 ‘따로 정한 계정 없음’ 이 아니다(위 단계 계정으로 가지 않게)');
+  const w = REFS.withResolvedAuth([a], { feature: 'bm-usage' })[0]; assert.equal(w.authErrorCode, 'vault-unreadable'); assert.equal(w.password, '');
+  assert.equal(REFS.resolveOsAuth(a, { feature: 'bm-usage' }).code, 'vault-unreadable');
+  assert.equal(R.bmVaultStatus().mode, 'unreadable'); assert.equal(R.listBmServers()[0].hasPassword, true);
+  assert.equal(R.saveBmServer(body(srv('a'), { name: '이름만' })).ok, true, '비밀이 바뀌지 않는 저장은 된다');
+  assert.throws(() => R.saveBmServer(body(srv('a'), { password: 'New#1' })), (e) => e instanceof OWN.KeyvaultError && e.code === 'keyvault-unreadable' && e.status === 503 && !e.message.includes('New#1'));
+  assert.equal(SV.openSecret(readReg().servers[0].password), 'Own#A1'); assert.equal(R.listBmServers()[0].name, '이름만', '거절된 저장은 메모리도 되돌린다');
+  assert.equal(R.saveBmServer({ name: 'n', host: '10.9.3.3', username: 'root', mounts: ['/'] }).ok, true, '비밀번호 없는 새 서버는 넣을 수 있다');
+  // 파일을 치우면(안내 문구대로) 등록부 값으로 다시 만든다
+  fs.rmSync(DB); const R2 = await boot(); assert.equal(pwOf(R2, 'a'), 'Own#A1'); assert.equal(rows().length, 1);
+});
+
+test('저장소를 못 읽는 상태는 같은 프로세스에서 풀린다(파일이 없어지면 곧바로 · 손상은 1분마다 다시)', () => {
+  wipe();
+  fs.writeFileSync(DB, 'garbage'.repeat(1000)); let t = 1_700_000_000_000;
+  const K = OWN.createOwnVault({ prefix: 't:', what: '시험' }); const items = [{ id: 'x', password: 'X#1' }];
+  assert.equal(K.ensure(items, { now: t }).mode, 'unreadable'); assert.deepEqual(K.take(items[0]), { issue: 'vault-unreadable' });
+  fs.rmSync(DB); assert.equal(K.ensure(items, { now: t + 1000 }).mode, 'unreadable', '1분 안에는 다시 열지 않는다');
+  t += 61_000; assert.equal(K.ensure(items, { now: t }).mode, 'on'); assert.deepEqual(K.take(items[0]), { value: 'X#1' });
+});
+
+test('저장 실패 — 커밋이 실패하면 등록부 파일 · 메모리 · 저장소가 모두 예전 값이다', async () => {
+  wipe(); writeReg([srv('a', 'Own#A1')]); const R = await boot(); assert.equal(pwOf(R, 'a'), 'Own#A1');
+  const o = KDB.openVaultDb(); const exec = o.db.conn.exec.bind(o.db.conn); const regBefore = readReg();
+  o.db.conn.exec = (sql) => { if (sql === 'COMMIT') { const e = new Error('disk full'); e.code = 'ERR_SQLITE_ERROR'; e.errcode = 13; throw e; } return exec(sql); };
+  assert.throws(() => R.saveBmServer(body(srv('a'), { password: 'Own#A2' })), (e) => e.code === 'keyvault-write-failed');
+  o.db.conn.exec = exec;
+  assert.equal(pwOf(R, 'a'), 'Own#A1'); assert.deepEqual(readReg(), regBefore); assert.equal(SV.openSecret(rows()[0].sealed), 'Own#A1');
+  assert.equal(R.saveBmServer(body(srv('a'), { password: 'Own#A3' })).ok, true); assert.equal(pwOf(R, 'a'), 'Own#A3');
+});
+
+test('저장 실패 — 등록부 파일을 못 쓰면 저장소도 되돌린다', async () => {
+  wipe(); writeReg([srv('a', 'Own#A1')]); const R = await boot(); assert.equal(pwOf(R, 'a'), 'Own#A1');
+  const ren = fs.renameSync; fs.renameSync = function (a, b) { if (String(b) === REG) { const e = new Error('EIO'); e.code = 'EIO'; throw e; } return ren.call(this, a, b); };
+  try { assert.throws(() => R.saveBmServer(body(srv('a'), { password: 'Own#A2' }))); assert.throws(() => R.removeBmServer('a')); } finally { fs.renameSync = ren; }
+  assert.equal(pwOf(R, 'a'), 'Own#A1'); assert.equal(SV.openSecret(rows()[0].sealed), 'Own#A1'); assert.equal(SV.openSecret(readReg().servers[0].password), 'Own#A1');
+});
+
+test('처음 만들지 못하면(디스크 · 폴더) — 접속은 이어지고 · 저장은 되고 · 나중에 옮긴다(접속을 멈추지 않는다)', () => {
+  wipe(); fs.mkdirSync(DB); let t = 1_700_000_000_000;   // 폴더가 그 이름을 차지 → size>0 이라 ‘있는데 못 읽음’ — 아래에서 따로 본다
+  const K0 = OWN.createOwnVault({ prefix: 't:', what: '시험' }); assert.equal(K0.ensure([{ id: 'x', password: 'X#1' }], { now: t }).mode, 'unreadable'); fs.rmSync(DB, { recursive: true });
+  KDB._resetVaultDbForTest(); const keepDb = config.dbDir; config.dbDir = path.join(tmp, 'no-such-folder');
+  const K = OWN.createOwnVault({ prefix: 't:', what: '시험' }); const items = [{ id: 'x', password: 'X#1' }];
+  try {
+    assert.equal(K.ensure(items, { now: t }).mode, 'on'); assert.deepEqual(K.take(items[0]), { value: 'X#1' }); assert.ok(K.status(items).pending);
+    items[0].password = 'X#2'; let wrote = 0; K.commit(items, { write: () => { wrote += 1; }, keep: () => () => {} }, { now: t }); assert.equal(wrote, 1); assert.deepEqual(K.take(items[0]), { value: 'X#2' });
+    fs.mkdirSync(config.dbDir); t += 61_000; KDB._resetVaultDbForTest(); K.ensure(items, { now: t });
+    assert.equal(K.status(items).pending, null); const d = new DatabaseSync(path.join(config.dbDir, 'keyvault.db'), { readOnly: true }); assert.equal(SV.openSecret(d.prepare('SELECT sealed FROM own_cred').get().sealed), 'X#2'); d.close();
+  } finally { config.dbDir = keepDb; KDB._resetVaultDbForTest(); }
+});
+
+test('등록부의 암호를 못 풀면(키 분실) — 원래 암호문을 지우지 않고 · 붙지 않고 · 이름만 고친 저장도 암호문을 지킨다', async () => {
+  wipe(); writeReg([srv('a', 'Own#A1'), srv('b', 'Own#B1')]);
+  const j = readReg(); const bad = j.servers[0].password.slice(0, -6) + (j.servers[0].password.endsWith('AAAAAA') ? 'BBBBBB' : 'AAAAAA'); j.servers[0].password = bad; fs.writeFileSync(REG, JSON.stringify(j));
+  const R = await boot(); const a = R.listBmServersRaw().find((s) => s.id === 'a');
+  assert.equal(a.vaultIssue, 'vault-value-lost'); assert.equal(a.password, ''); assert.equal(pwOf(R, 'b'), 'Own#B1');
+  assert.deepEqual(R.bmVaultStatus().lost.map((x) => x.name), ['srv-a']);
+  assert.equal(R.saveBmServer(body(srv('a'), { name: '이름만' })).ok, true); assert.equal(readReg().servers.find((s) => s.id === 'a').password, bad);
+  assert.equal(R.saveBmServer(body(srv('a'), { password: 'Again#1' })).ok, true); assert.equal(pwOf(R, 'a'), 'Again#1');
+});
+
+test('등록부 쪽만 못 풀고 저장소에는 있으면 저장소 값을 쓰고 등록부를 고친다(다음 저장)', async () => {
+  wipe(); writeReg([srv('a', 'Own#A1')]); await boot().then((R) => R.listBmServersRaw());
+  const j = readReg(); j.servers[0].password = j.servers[0].password.slice(0, -6) + 'AAAAAA'; fs.writeFileSync(REG, JSON.stringify(j));
+  const R = await boot(); assert.equal(pwOf(R, 'a'), 'Own#A1'); assert.equal(R.bmVaultStatus().lost.length, 0);
+  R.saveBmSettings({ intervalMinutes: 9 }); assert.equal(SV.openSecret(readReg().servers[0].password), 'Own#A1');
+});
+
+test('봉인한 프로세스(salt)가 상한을 넘으면 한 번에 다시 봉인한다 — 값 · 바꾼 때는 그대로', async () => {
+  wipe(); const items = Array.from({ length: OWN.SALT_CAP + 2 }, (_, i) => ({ id: `s${i}`, password: `S#${i}` }));
+  const K = OWN.createOwnVault({ prefix: 't:', what: '시험' }); K.ensure(items);
+  const salts = () => new Set(KDB.openVaultDb().db.all('SELECT sealed FROM own_cred').map((r) => r.sealed.split('$')[4]));
+  assert.equal(salts().size, 1);
+  const o = KDB.openVaultDb(); let i = 0;
+  for (const s of items) { const V = await import(`../src/security/secretVault.js?salt=${i}`); o.db.run('UPDATE own_cred SET sealed = ? WHERE target = ?', V.sealSecret(s.password, { mode: 'encrypted', level: 2 }), `t:s${i}`); i += 1; }
+  assert.ok(salts().size > OWN.SALT_CAP);
+  const K2 = OWN.createOwnVault({ prefix: 't:', what: '시험' }); K2.ensure(items); assert.equal(salts().size, 1); for (const s of items) assert.deepEqual(K2.take(s), { value: s.password });
+  assert.equal(KDB.openVaultDb().db.get('SELECT COUNT(*) AS n FROM hist').n, items.length, '다시 봉인은 이력에 적지 않는다');
+});
+
+test('저장 방식을 바꾸면 — 평문으로는 꺼지고(등록부 값) · 다시 암호화로 바꾸면 등록부 값으로 맞춘다', async () => {
+  wipe(); setPolicy('encrypted'); writeReg([srv('a', 'Own#A1')]); const R = await boot(); assert.equal(pwOf(R, 'a'), 'Own#A1'); assert.equal(R.bmVaultOn(), true);
+  setPolicy('plain'); assert.equal(R.bmVaultOn(), false); assert.equal(pwOf(R, 'a'), 'Own#A1');
+  assert.equal(R.saveBmServer(body(srv('a'), { password: 'Own#P2' })).ok, true); assert.equal(pwOf(R, 'a'), 'Own#P2');
+  setPolicy('encrypted'); assert.equal(pwOf(R, 'a'), 'Own#P2'); assert.equal(R.bmVaultOn(), true); assert.equal(SV.openSecret(rows()[0].sealed), 'Own#P2');
+});
+
+test('정책을 못 읽으면(잠금) 있던 저장소는 읽고 새로 만들지는 않는다', async () => {
+  wipe(); setPolicy('encrypted'); writeReg([srv('a', 'Own#A1')]); await boot().then((R) => R.listBmServersRaw());
+  const lock = () => { fs.writeFileSync(path.join(tmp, 'secrets-policy.json'), '{"mode":"weird"}'); fs.rmSync(path.join(tmp, 'secrets-policy.trusted.json'), { force: true }); };
+  const { execFileSync } = await import('node:child_process');
+  const run = () => JSON.parse(execFileSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e', `
+    const R = await import(${JSON.stringify(new URL('../src/bmstor/registry.js', import.meta.url).href)});
+    const l = console.log; console.log = () => {}; console.warn = () => {}; console.error = () => {};
+    const s = R.listBmServersRaw()[0]; let threw = ''; try { R.saveBmServer({ ...s, password: 'New#1' }); } catch (e) { threw = e.code; }
+    l('@@' + JSON.stringify({ on: R.bmVaultOn(), pw: s.password, issue: s.vaultIssue || '', threw }));`], { env: { ...process.env, CONFIG_DIR: tmp }, encoding: 'utf8' }).split('@@')[1]);
+  KDB._resetVaultDbForTest(); lock();
+  assert.deepEqual(run(), { on: true, pw: 'Own#A1', issue: '', threw: 'SECRETS_POLICY_UNAVAILABLE' });
+  for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) fs.rmSync(f, { force: true });
+  const r = run(); assert.equal(r.on, false); assert.equal(r.pw, 'Own#A1'); assert.equal(fs.existsSync(DB), false);
+  for (const f of fs.readdirSync(tmp)) if (f.startsWith('secrets-policy.json.corrupt')) fs.rmSync(path.join(tmp, f));
+  setPolicy('encrypted');
+});
+
+test('여러 대 한 번에(온보딩) · 연속 저장 — 실패하면 전부 되돌린다', async () => {
+  wipe(); writeReg([srv('a', 'Own#A1')]); const R = await boot(); assert.equal(pwOf(R, 'a'), 'Own#A1');
+  const o = KDB.openVaultDb(); const run = o.db.run; let n = 0;
+  o.db.run = (sql, ...a) => { if (sql.startsWith('INSERT INTO own_cred') && ++n === 2) { const e = new Error('x'); e.code = 'ERR_SQLITE_ERROR'; throw e; } return run(sql, ...a); };
+  const add = [1, 2, 3].map((i) => ({ name: `n${i}`, host: `10.8.0.${i}`, username: 'root', password: `N#${i}`, mounts: ['/'] }));
+  assert.throws(() => R.applyBmServerBatch(add), (e) => e.code === 'keyvault-write-failed'); o.db.run = run;
+  assert.equal(R.listBmServersRaw().length, 1); assert.equal(readReg().servers.length, 1); assert.equal(rows().length, 1);
+  assert.equal(R.applyBmServerBatch(add).ok, true); assert.equal(rows().length, 4); assert.deepEqual(R.listBmServersRaw().slice(1).map((s) => s.password), ['N#1', 'N#2', 'N#3']);
+});

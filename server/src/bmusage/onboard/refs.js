@@ -243,6 +243,9 @@ export const AUTH_ERROR = Object.freeze({
   // v3.31(점검 1회차 T3 — 재현): 승인됐지만 물려받을 계정이 없는 서버 · 비밀이 없는 계정 — 빈 비밀번호(root)로 붙지 않는다
   'not-configured': '이 서버에 정한 계정이 없습니다(따로 정함 · 물려받기 승인 모두 없음 — 주소 · OS · 법인이 바뀌어 승인이 풀렸을 수 있음) — 붙지 않습니다. 설정 › 보안 › 서버 접속에서 정하세요.',
   'no-account': '물려받기를 승인한 서버인데 그 법인 · OS 종류 단계에 지정된 공통 계정이 없습니다 — 붙지 않습니다. 설정 › 보안 › 서버 접속에서 지정하세요.',
+  // 키볼트 단계 1(설계 docs/design/key-vault §4 ‘바꾸지 않는 규칙’): 못 읽은 값은 ‘없음’ 이 아니다 — 옛 칸 · 위 단계 계정으로 넘어가지 않고 붙지 않는다
+  'vault-unreadable': '키볼트 저장소를 읽지 못해 이 서버의 비밀번호를 모릅니다 — 붙지 않습니다(다른 계정으로 넘어가지 않음). 설정 › 보안 › 키볼트에서 상태를 확인하세요.',
+  'vault-value-lost': '이 서버의 저장된 비밀번호를 풀지 못했습니다(암호화 키가 바뀌었을 수 있음) — 붙지 않습니다. 원래 암호화 키를 되돌리거나 비밀번호를 다시 넣으세요(설정 › 보안 › 키볼트).',
   'account-no-secret': '물려받은 공통 계정에 키 · 비밀번호가 없습니다 — 붙지 않습니다. 설정 › 보안 › 서버 접속에서 계정의 비밀번호나 키를 정하세요.',
 });
 
@@ -320,6 +323,11 @@ function integrityOk(m, parsed) {
   return true;
 }
 
+/** 키볼트: 등록부가 ‘비밀번호를 못 읽음’ 으로 표시한 서버(registry.listBmServersRaw 의 vaultIssue) → 접속하지 않는 사유. 모르는 코드는 저장소 쪽으로 본다. */
+function vaultIssueOf(server) {
+  const code = Object.hasOwn(AUTH_ERROR, server.vaultIssue) ? server.vaultIssue : 'vault-unreadable';
+  return { code, error: AUTH_ERROR[code] };
+}
 /**
  * OS 등록 항목 → 접속 자격(폴러 · 연결 시험 공용). 원본(비밀 포함)을 받아 원본을 돌려준다 — **응답에 싣지 말 것**.
  * @returns {{ok:true, username:string, password:string, privateKey?:string, passphrase?:string, authKind:'key'|'password'|'none', keyFingerprint?:string, keyName?:string}
@@ -396,6 +404,7 @@ export function resolveOsAuth(server = {}, { feature = '', ignoreAccountStop = f
   //   (승인 때 addrOnly 를 지우므로 ‘계정 없이 붙지 않기’ 를 막던 targets 의 거름도 지난다). 자격이 없으면 붙지 않는다 — 호출부는 authError 로 거른다.
   if (inherited) return { ok: false, code: 'account-no-secret', error: AUTH_ERROR['account-no-secret'], ...accMeta };
   if (!keyRef && !credRef && !hasOwnCred(server) && inheritActive(server)) return { ok: false, code: 'no-account', error: AUTH_ERROR['no-account'] };
+  if (server.vaultIssue) return { ok: false, ...vaultIssueOf(server) };
   const pw = typeof server.password === 'string' ? server.password : '';
   return { ok: true, username, password: pw, authKind: pw ? 'password' : 'none' };
 }
@@ -443,6 +452,8 @@ export function withResolvedAuth(list = [], { feature = '', winrm = false } = {}
     if (!t(s.keyRef) && !t(s.credRef) && !hasOwnCred(s) && !inheritActive(s) && !t(s.agent)) {
       return { ...s, password: '', authError: AUTH_ERROR['not-configured'], authErrorCode: 'not-configured' };
     }
+    // 키볼트: 서버 단독 비밀번호를 못 읽었으면 붙지 않는다(엣지 위임 서버도 — 호출부가 잡에서 뺀다)
+    if (!t(s.keyRef) && !t(s.credRef) && s.vaultIssue) { const v = vaultIssueOf(s); return { ...s, password: '', authError: v.error, authErrorCode: v.code }; }
     if (!t(s.keyRef) && !t(s.credRef) && (hasOwnCred(s) || !inheritActive(s))) return s;
     const a = resolveOsAuth(s, { feature, winrm });
     // v3.24: 공통 계정 출처(계정 id · 이름 · 비밀번호 판)를 싣는다 — 수집 결과를 본 곳이 계정 사용 기록 · 계정 단위 정지에 쓴다(sshaccess/outcome.js). 비밀은 아니다.
@@ -457,5 +468,5 @@ export function withResolvedAuth(list = [], { feature = '', winrm = false } = {}
 export function authLabelOf(server = {}) {
   if (t(server.keyRef)) { const k = KS.keyById(server.keyRef); return { kind: 'key', name: k ? k.name : '', fingerprint: k ? k.fingerprint : '', missing: !k }; }
   if (t(server.credRef)) { const a = KS.accountById(server.credRef); return { kind: 'account', name: a ? a.name : '', missing: !a, keyName: a && a.keyRef ? (KS.keyById(a.keyRef)?.name || '') : '' }; }
-  return { kind: server.password || server.hasPassword ? 'password' : 'none' };
+  return { kind: server.password || server.hasPassword || server.vaultIssue ? 'password' : 'none' };
 }

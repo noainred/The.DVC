@@ -177,6 +177,7 @@ export function serverStatus(s, { tampered = [], stop = false } = {}) {
   if (s.placementIssue) return { label: ISSUE_TEXT[s.placementIssue] || s.placementIssue, tone: 'bad' };
   if (s.keyStatus === 'retired') return { label: '퇴역 키', tone: 'bad' };
   if (s.keyMode === 'none') return { label: '인증 수단 없음', tone: 'bad' };
+  if (s.keyMode === 'password' && s.vaultIssue) return { label: '비밀번호를 못 읽음', tone: 'bad', title: '키볼트에서 이 서버의 비밀번호를 읽지 못해 접속하지 않습니다 — 설정 › 보안 › 키볼트를 확인하세요.' };
   if (s.keyMode === 'password') return { label: '비밀번호', tone: 'warn' };
   if (Array.isArray(s.keyFeatures) && !COLLECT_FEATURES.some((f) => s.keyFeatures.includes(f))) return { label: '수집 기능 미허용', tone: 'warn', title: '이 키의 ‘쓸 수 있는 기능’ 에 베어메탈 사용률 · 스토리지가 없습니다 — 주기 수집이 이 키로 접속하지 않습니다.' };
   return { label: '키', tone: 'ok' };

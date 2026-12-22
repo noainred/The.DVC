@@ -70,6 +70,7 @@ describe('SSH 공용 접속 — 서버 상태 칸(접속을 막는 사유 먼저
     expect(serverStatus({ ...base, keyMissing: true }).tone).toBe('bad');
     expect(serverStatus(base, { stop: true }).label).toBe('키 사용 중지');
     expect(serverStatus({ keyMode: 'password' }, { stop: true }).label).toBe('비밀번호');
+    expect(serverStatus({ keyMode: 'password', vaultIssue: 'vault-unreadable' })).toMatchObject({ label: '비밀번호를 못 읽음', tone: 'bad' });
     expect(serverStatus(base, { tampered: ['k1'] }).tone).toBe('bad');
     expect(serverStatus({ ...base, placementIssue: 'key-folder' }).tone).toBe('bad');
     expect(serverStatus({ ...base, keyStatus: 'retired' }).label).toBe('퇴역 키');

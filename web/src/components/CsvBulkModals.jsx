@@ -28,9 +28,9 @@ function CsvDeniedModal({ title, onClose }) {
 
 /**
  * 내보내기 모달. exportPath 로 다운로드하고, secrets 체크 시 `?secrets=1`(또는 secretsQuery)을
- * 붙인다 — 서버가 설정 소유자 게이트 + 감사로그를 강제한다.
+ * 붙인다 — 서버가 설정 소유자 게이트 + 감사로그를 강제한다. noSecretsNote 를 주면 체크 칸 대신 그 안내만 보인다(키볼트 — 저장한 값을 다시 꺼내지 않는다).
  */
-export function CsvExportModal({ title, description, exportPath, secretsQuery = 'secrets=1', secretsLabel, onClose }) {
+export function CsvExportModal({ title, description, exportPath, secretsQuery = 'secrets=1', secretsLabel, noSecretsNote = '', onClose }) {
   const [withSecrets, setWithSecrets] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -47,10 +47,10 @@ export function CsvExportModal({ title, description, exportPath, secretsQuery = 
       <div className="modal card" style={{ maxWidth: 540 }}>
         <h3 style={{ marginTop: 0 }}>{title}</h3>
         <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.7 }}>{description}</div>
-        <label className="muted flex gap" style={{ alignItems: 'center', fontSize: 12.5, margin: '12px 0', cursor: 'pointer' }}>
+        {noSecretsNote ? <p className="muted" style={{ fontSize: 12.5, margin: '12px 0' }}>{noSecretsNote}</p> : <label className="muted flex gap" style={{ alignItems: 'center', fontSize: 12.5, margin: '12px 0', cursor: 'pointer' }}>
           <input type="checkbox" checked={withSecrets} onChange={(e) => setWithSecrets(e.target.checked)} />
           <span>{secretsLabel} — <b style={{ color: 'var(--amber)' }}>자격증명 평문 덤프</b>(설정 소유자만 가능 · 감사로그 기록 · 파일을 자격증명과 동급으로 보관)</span>
-        </label>
+        </label>}
         {err && <div style={{ color: 'var(--red)', fontSize: 12.5, marginBottom: 8 }}>⚠ {err}</div>}
         <div className="flex gap" style={{ justifyContent: 'flex-end' }}>
           <button className="tab" style={{ padding: '8px 16px' }} onClick={onClose}>닫기</button>
@@ -76,6 +76,7 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+  const [otp, setOtp] = useState('');   // 서버가 검증 응답에 needsOwnerOtp 를 준 파일만(키볼트 — 비밀번호 칸이 채워진 행)
   const onFile = (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
@@ -94,12 +95,13 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
   const run = async () => {
     setBusy(true); setErr(null); setResult(null);
     try {
-      const r = await postJson(importPath, { csv: text, overwrite: allowOverwrite });
+      const r = await postJson(importPath, { csv: text, overwrite: allowOverwrite, ...(needOtp ? { otp } : {}) });
       if (r.ok === false) setErr(r.reason);
       else setResult(r);
-    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    } catch (e) { setErr(e?.body?.reason || e.message); } finally { setBusy(false); setOtp(''); }
   };
   const verified = check && checkedText === text; // 검증 후 내용이 바뀌면 재검증 요구
+  const needOtp = !!check?.needsOwnerOtp;
   const actLabel = { add: '추가', overwrite: '덮어쓰기', error: '오류' };
   if (!canCsv()) return <CsvDeniedModal title={title} onClose={onClose} />; // 훅은 모두 위에(React #310)
   return (
@@ -147,6 +149,12 @@ export function CsvImportModal({ title, description, importPath, samplePath, col
               <label className="flex gap" style={{ alignItems: 'center', fontSize: 12.5, marginTop: 8, cursor: 'pointer', color: 'var(--amber)' }}>
                 <input type="checkbox" checked={allowOverwrite} onChange={(e) => setAllowOverwrite(e.target.checked)} />
                 <span>{overwriteLabel(check.summary.overwrite)}</span>
+              </label>
+            )}
+            {verified && needOtp && !result && (
+              <label className="flex gap" style={{ alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, marginTop: 8 }}>
+                <span>비밀번호가 든 행 {check.passwordRows}건 — 설정 소유자의 <b>본인 OTP</b> 가 필요합니다</span>
+                <input className="input" style={{ width: 120 }} inputMode="numeric" maxLength={8} value={otp} onChange={(e) => setOtp(e.target.value)} autoComplete="one-time-code" aria-label="본인 OTP" />
               </label>
             )}
           </div>

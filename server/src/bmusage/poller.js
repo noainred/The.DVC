@@ -508,6 +508,7 @@ export async function withholdUnreadBareMetal(snap, bareMetal = [], registered =
  */
 function authDev(target) {
   if (!target.osHost) return null;
+  if (target.osHost.vaultIssue) return null;   // 키볼트: 비밀번호를 못 읽음 — 빈 비밀번호 지문으로 물으면 정지 기록이 ‘자격이 바뀜’ 으로 풀린다(접속은 authError 가 막는다)
   return {
     id: `${config.agent?.name || 'central'}|os|${target.key}`,
     // 7b: 키 인증은 키 지문을 자격 지문으로 — 키를 바꾸면(회전) 정지가 풀리는 신호가 된다(bmstor 폴러와 같은 refs.authCredOf 하나).

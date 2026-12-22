@@ -144,6 +144,7 @@ export function bmSharedCode(sv, inheritActive) {
   if (String(sv.keyRef || '').trim()) return 'ssh-key';
   if (inheritActive(sv)) return 'inherit';
   if (sv.addrOnly === true) return 'addr-only';
+  if (sv.vaultIssue) return '';   // 키볼트: 값을 못 읽었을 뿐 이 서버만의 비밀번호다 — 갱신을 시도한다(저장소를 못 읽으면 저장이 거절되어 ‘실패’ 로 남는다 · ‘없음’ 으로 건너뛰지 않는다)
   if (!(typeof sv.password === 'string' && sv.password !== '')) return 'no-password';
   return '';
 }

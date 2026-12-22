@@ -199,7 +199,8 @@ export function applyBmstorResults(agent, results) {
     // v2.590: 엣지 회신의 자격증명 거부도 정지 기록에 반영한다(중앙이 다음 주기의 잡 대상에서 뺀다).
     if (!byId) { try { byId = new Map(listBmServersRaw().map((s) => [String(s.id), s])); } catch { byId = new Map(); } }
     const srv = byId.get(String(r.id));
-    latest.set(String(r.id), noteAuth(srv, row));
+    // 키볼트를 못 읽는 동안 온 회신은 정지 기록에 쓰지 않는다 — 빈 비밀번호를 지문으로 남기면 다음 주기에 ‘비밀번호가 바뀜’ 으로 읽혀 거부된 비밀번호를 다시 보낸다.
+    latest.set(String(r.id), srv?.vaultIssue ? row : noteAuth(srv, row));
     ioEntries.push({ id: String(r.id), result: row, name: srv?.name || srv?.host || '' });
     applied++;
   }
@@ -281,6 +282,8 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
       // 3회차 보안 R3S-1(재현): 공통 계정 비밀번호 서버는 **계정 단위 정지 하나**가 판정한다(accountGate · state.accountStops) — 서버별 정지를 더 보면
       //   사람이 ‘한 대로 다시 확인’ · ‘정지 풀기’ 로 계정을 풀어도 탐침이었던 그 서버만 ‘비밀번호를 고치면 재개’ 로 계속 빠졌다(비밀번호는 맞다).
       if (s.credAccountId && s.credVersion != null && !s.keyFingerprint) return true;
+      // 키볼트: 비밀번호를 못 읽은 서버는 접속하지 않는다(아래 · 수집 함수) — 정지 판정에 넣으면 빈 비밀번호 지문이 정지 기록을 풀어 버린다.
+      if (s.vaultIssue && s.authErrorCode) return true;
       const stop = authGuard.authStopFor(authCredOf(s));
       if (!stop) return true;
       authStopped++;
@@ -301,10 +304,11 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     const pollByAgent = new Map(); // 에이전트 폴링 — NAT 뒤 엣지(iDRAC/IP스캔과 동일, v2.341)
     // 7b: 키 · 공통 계정으로 인증하는 서버는 엣지 잡 · 엣지 PUSH 에 싣지 않는다 — 개인키를 법인 밖(중앙 → 엣지)으로 보내지 않고,
     //   빈 비밀번호로 엣지가 시도해 계정을 잠그지 않게. 그 서버는 사유를 남긴다(엣지 포탈에 등록하면 엣지가 자기 키로 읽는다).
-    const keyDelegated = [];
+    const keyDelegated = []; const noSecret = [];
     for (const s of realServers) {
       const a = String(s.agent || '').trim();
       if (!a) continue;
+      if (s.vaultIssue && s.authError) { noSecret.push(s); continue; }   // 키볼트: 비밀번호를 못 읽음 — 빈 비밀번호 잡을 보내지 않는다(사유를 남긴다)
       if (String(s.keyRef || '').trim() || String(s.credRef || '').trim()) { keyDelegated.push(s); continue; }
       const map = s.dispatch === 'push' ? pushByAgent : pollByAgent; // 기본 poll(엣지 표준 경로)
       if (!map.has(a)) map.set(a, []);
@@ -319,6 +323,10 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
     for (const s of keyDelegated) {
       const prev = latest.get(s.id);
       latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: 'SSH 키 · 공통 계정 인증 서버는 엣지 위임 잡으로 보내지 않습니다(키는 법인 밖으로 나가지 않음) — 이 서버를 그 엣지 포탈에 등록하세요.', at: Date.now(), agent: s.agent || '' });
+    }
+    for (const s of noSecret) {
+      const prev = latest.get(s.id);
+      latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: s.authError, at: Date.now(), agent: s.agent || '' });
     }
     const [centralResults, ...edgeResults] = await Promise.all([
       (async () => [...demoBmResults(demoServers), ...(central.length ? await collectMany(central, { collect: gatedCollect }) : [])])(),
