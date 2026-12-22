@@ -1642,7 +1642,8 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
   const [testing, setTesting] = useState(false);
   const edit = (patch) => { setTest(null); setForm({ ...form, ...patch }); };
   const [siteSel, setSiteSel] = useState(null);   // 발견 D5: null = 데이터센터 연결을 건드리지 않음
-  useEffect(() => { setSiteSel(null); }, [form.id]);   // 다른 장비를 열면 고른 값을 버린다
+  const savedIdRef = useRef('');   // 방금 저장해 받은 id — 모달을 남길 때 고른 값을 버리지 않는다(반증 1: 저장된 값이 옛 값으로 되돌아가 보였다)
+  useEffect(() => { if (form.id && form.id === savedIdRef.current) return; setSiteSel(null); }, [form.id]);   // 다른 장비를 열면 고른 값을 버린다
   // 현재 타입이 지원하는 수집 방식(서버 카탈로그). 알 수 없는 타입이면 API 단일로 본다.
   const typeEntry = (d.types || []).find((t) => t.type === form.type);
   const methods = (typeEntry?.methods?.length ? typeEntry.methods : [{ value: 'api', label: 'REST API' }]);
@@ -1660,7 +1661,7 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
       const r = await postJson('/tools/storage/devices', form);
       const dropNote = r.ok === false ? '' : droppedSecretNote(r); // v2.607 WEB2607-03: 접속처 변경으로 저장 비밀번호 폐기 — 모달 유지
       const siteNote = r.ok === false ? '' : await saveDeviceSiteAfter(putJson, 'storage', r.device?.id, siteSel);
-      if (r.ok !== false && r.device?.id && (dropNote || siteNote)) { setForm((f) => ({ ...f, id: r.device.id })); setSiteSel(null); }   // 모달을 남기면 다음 저장이 새 등록이 되지 않게
+      if (r.ok !== false && r.device?.id && (dropNote || siteNote)) { savedIdRef.current = r.device.id; setForm((f) => ({ ...f, id: r.device.id })); }   // 모달을 남기면 다음 저장이 새 등록이 되지 않게
       if (r.ok === false) { setErr(r.reason); setConflict(r.conflict || null); }
       // v3.114 반증 4: 비밀 폐기 안내로 모달을 유지할 때도 '저장 뒤 바로 수집' 을 시작했으면 그 사실을 함께 말한다(수집은 이미 돌고 있다).
       else if (dropNote || siteNote) setErr([dropNote, siteNote, savedCollectText(r)].filter(Boolean).join(' '));

@@ -97,7 +97,7 @@ export default function PduTool() {
       const r = await postJson('/tools/pdu/devices', form);
       const dropNote = r.ok ? droppedSecretNote(r) : ''; // v2.607 WEB2607-03
       const siteNote = r.ok ? await saveDeviceSiteAfter(putJson, 'pdu', r.device?.id, siteSel) : '';   // 발견 D5
-      if (r.ok && (dropNote || siteNote)) { if (r.device?.id) setForm((f) => ({ ...f, id: r.device.id })); setSiteSel(null); await load(); setMsg({ ok: false, text: [dropNote, siteNote].filter(Boolean).join(' ') }); }
+      if (r.ok && (dropNote || siteNote)) { if (r.device?.id) setForm((f) => ({ ...f, id: r.device.id })); await load(); setMsg({ ok: false, text: [dropNote, siteNote].filter(Boolean).join(' ') }); }
       else if (r.ok) { await load(); close(); } else setMsg({ ok: false, text: r.reason });
     } catch (e) { setMsg({ ok: false, text: e.message }); } finally { setBusy(false); }
   };

@@ -188,7 +188,7 @@ export default function EdgeMove() {
       )}
 
       <div className="flex between wrap gap" style={{ alignItems: 'center', margin: '22px 0 6px' }}>
-        <b style={{ fontSize: 14 }}>지난 이관 <span className="muted" style={{ fontWeight: 400 }}>· 작업 기록에서 최신 {hist?.limit || ''}줄까지</span></b>
+        <b style={{ fontSize: 14 }}>지난 이관 <span className="muted" style={{ fontWeight: 400 }}>· 작업 기록에서{hist?.limit ? ` 최신 ${hist.limit}줄까지` : ''}</span></b>
         <button className="tab" onClick={loadHist}>다시 읽기</button>
       </div>
       {histErr && <div style={{ fontSize: 12, color: 'var(--amber)' }}>이관 기록을 읽지 못했습니다({histErr}).</div>}

@@ -163,7 +163,7 @@ export default function SanSwitchTool() {
       const r = requireChanged(await postJson('/tools/sanswitch/devices', form));
       const dropNote = droppedSecretNote(r); // v2.607 WEB2607-03: 접속처 변경으로 저장 비밀번호 폐기 — 폼 유지
       const siteNote = await saveDeviceSiteAfter(putJson, 'sanswitch', r.device?.id, siteSel);   // 발견 D5
-      if (dropNote || siteNote) { setForm((f) => ({ ...f, password: '', ...(r.device?.id ? { id: r.device.id } : {}) })); setSiteSel(null); await load(); setFormNote([dropNote, siteNote].filter(Boolean).join(' ')); }
+      if (dropNote || siteNote) { setForm((f) => ({ ...f, password: '', ...(r.device?.id ? { id: r.device.id } : {}) })); await load(); setFormNote([dropNote, siteNote].filter(Boolean).join(' ')); }
       else { setForm(null); setFormNote(null); await load(); setMsg('저장되었습니다.'); }
     }
     // 릴리스 전 Chromium 검증(119~131회차 묶음): 거절 사유를 창 **밖**(목록 위 한 줄)에만 적어, 창이 열린 동안에는 저장을 눌러도 아무 일도 없는 것처럼 보였다
@@ -497,7 +497,7 @@ function DeviceForm({ form, setForm, data, save, busy, runTest, test, setTest, s
           </Select>
         </label>
         <label style={FL}>데이터센터
-          <DeviceSiteField kind="sanswitch" deviceId={form.id} corp={form.datacenterId} value={siteSel} onChange={setSiteSel} className="input" />
+          <DeviceSiteField kind="sanswitch" deviceId={form.id} corp={form.datacenterId} value={siteSel} onChange={setSiteSel} className="input" style={FI} />
         </label>
         <label style={FL}>수집 주체
           <Select className="input" style={FI} value={form.agent} onChange={set('agent')}
