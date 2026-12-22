@@ -26,17 +26,23 @@ function C({ label, checked, onChange, hint }) {
   );
 }
 
-/** 그 시간대의 지금 시각 + 허용 창 안 · 밖(창을 쓸 때만). 모르는 시간대는 그렇게 말한다(시각을 지어내지 않는다). */
-function TzNow({ tz, win, now }) {
+/**
+ * 그 시간대에서 지금이 허용 창 안인가(시안 ⑩ 의 '지금 창' 칸) — 배지 + 한마디. 창을 쓰지 않으면 '—'(안이라고도 밖이라고도 하지 않는다).
+ *   모르는 시간대 이름은 빨간 배지로 그렇게 말한다(시각을 지어내지 않는다). 화면에서 계산한 참고 값이다 — 실제 판정은 서버가 한다.
+ */
+function TzWindow({ tz, win, now, brief = false }) {
   if (!tz) return <span className="muted">—</span>;
   const hm = tzClock(tz, now);
-  if (!hm) return <span style={{ color: 'var(--amber)' }}>이 브라우저가 모르는 시간대 이름</span>;
+  if (!hm) return <Badge tone="red">모르는 시간대 이름</Badge>;
   const inside = win?.enabled ? clockInWindow(win, hm) : null;
-  return <span style={rowStyle}><span>{hm}</span>{inside == null ? null : <Badge tone={inside ? 'green' : 'gray'}>{inside ? '지금 창 안' : '지금 창 밖'}</Badge>}</span>;
+  if (inside == null) return <span className="muted" title={win?.enabled ? '창의 시작 · 끝 시각을 읽지 못했습니다' : '허용 시간 창을 쓰지 않습니다 — 언제든 변경을 보냅니다'}>—</span>;
+  return <span style={rowStyle}><Badge tone={inside ? 'green' : 'gray'}>{inside ? '창 안' : '창 밖'}</Badge>{brief ? null : <span className="muted">{inside ? '변경을 보냄' : '기다림'}</span>}</span>;
 }
+const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12 };
 
 /**
- * 법인별 시간대 표(v3.118) — 허용 시간 창을 법인의 현지 시각으로 계산하게 한다. 서버는 지도(법인 id → IANA 시간대)를 **통째로** 받는다(줄을 지우려면 그 줄 없이 저장).
+ * 법인별 시간대 표(v3.118 · 시안 ⑩ `docs/design/admin-password-rotation/Window.dc.html`) — 허용 시간 창을 법인의 현지 시각으로 계산하게 한다.
+ *   열: 법인 · 시간대(IANA 이름) · 지금 현지 시각 · 지금 창 · 삭제. 서버는 지도(법인 id → IANA 시간대)를 **통째로** 받는다(줄을 지우려면 그 줄 없이 저장).
  *   법인은 대상 · AD 연결 탭과 같은 법인(vCenter) 목록에서 고른다. 시간대 이름이 틀리면 서버가 저장을 거절한다(400 — OTP 를 쓰기 전에 본다).
  */
 function TzByCorp({ win, vcs, vcErr, max, now, onChange }) {
@@ -44,42 +50,43 @@ function TzByCorp({ win, vcs, vcErr, max, now, onChange }) {
   const [tz, setTz] = useState('');
   const map = win?.tzByCorp && typeof win.tzByCorp === 'object' ? win.tzByCorp : {};
   const rows = tzRows(map, vcs || []);
-  const free = (vcs || []).filter((v) => !(v.id in map));
+  const free = (vcs || []).filter((v) => !Object.hasOwn(map, v.id));
   const full = max != null && rows.length >= max;
   const put = (id, v) => onChange({ ...map, [id]: v });
   const del = (id) => { const next = { ...map }; delete next[id]; onChange(next); };
   const add = () => { if (!corp || !tz.trim()) return; put(corp, tz.trim()); setCorp(''); setTz(''); };
   return (
-    <div data-pw-tzcorp="" style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+    <div data-pw-tzcorp="" style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
       <b>법인별 시간대{rows.length ? ` (${rows.length}곳)` : ''}</b>
       <DataList id="pw-tz-names">{tzNames().map((n) => <option key={n} value={n} />)}</DataList>
       {rows.length ? (
-        <STable minWidth={520}>
-          <thead><tr><th>법인</th><th data-nosort="">시간대(IANA 이름)</th><th data-nosort="">지금 현지 시각</th><th data-nosort="">삭제</th></tr></thead>
+        <STable minWidth={760}>
+          <thead><tr><th style={{ width: '26%' }}>법인</th><th data-nosort="" style={{ width: '26%' }}>시간대(IANA 이름)</th><th data-nosort="" style={{ width: '14%' }}>지금 현지 시각</th><th data-nosort="" style={{ width: '24%' }}>지금 창</th><th data-nosort="" style={{ width: '10%' }}>삭제</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.corp}>
-              <td style={{ overflowWrap: 'anywhere' }}>{r.name}{r.known || !vcs ? null : <span title="법인(vCenter) 목록에 없는 값입니다 — 어느 법인에도 적용되지 않습니다. 지우세요."> <Badge tone="amber">목록에 없음</Badge></span>}</td>
-              <td><input className="input" aria-label={`${r.name} 시간대`} list="pw-tz-names" value={r.tz} onChange={(e) => put(r.corp, e.target.value)} placeholder="Europe/Warsaw" style={{ width: 190, maxWidth: '100%', minWidth: 0, borderColor: r.tz && !tzKnown(r.tz) ? 'var(--amber)' : undefined }} /></td>
-              <td><TzNow tz={r.tz} win={win} now={now} /></td>
+              <td data-sort={r.name} style={{ overflowWrap: 'anywhere' }}><b>{r.name}</b>{r.known || !vcs ? null : <span title="법인(vCenter) 목록에 없는 값입니다 — 어느 법인에도 적용되지 않습니다. 지우세요."> <Badge tone="amber">목록에 없음</Badge></span>}
+                {r.name !== r.corp ? <div className="muted" style={mono}>{r.corp}</div> : null}</td>
+              <td><input className="input" aria-label={`${r.name} 시간대`} list="pw-tz-names" value={r.tz} onChange={(e) => put(r.corp, e.target.value)} placeholder="Europe/Warsaw" style={{ ...mono, width: 190, maxWidth: '100%', minWidth: 0, borderColor: r.tz && !tzKnown(r.tz) ? 'var(--red)' : undefined }} /></td>
+              <td style={mono}>{tzClock(r.tz, now) || '—'}</td>
+              <td><TzWindow tz={r.tz} win={win} now={now} /></td>
               <td><button type="button" className="btn" style={{ fontSize: 11 }} onClick={() => del(r.corp)}>삭제</button></td>
             </tr>
           ))}</tbody>
         </STable>
       ) : <Note>따로 정한 법인이 없습니다 — 모든 법인을 기본 시간대로 계산합니다.</Note>}
       <StaleNote error={vcErr} />
-      <div style={{ ...rowStyle, alignItems: 'flex-end' }}>
-        <label className="muted" style={{ ...fieldStyle, flex: '1 1 160px' }}>법인(vCenter)
+      <div style={{ ...rowStyle, gap: 10, alignItems: 'flex-end' }}>
+        <label className="muted" style={{ ...fieldStyle, flex: '1 1 200px' }}>법인
           <Select className="input" value={corp} onChange={(e) => setCorp(e.target.value)} disabled={!vcs || full} style={{ minWidth: 0 }}>
-            <option value="">{!vcs ? (vcErr ? '(법인 목록을 읽지 못함)' : '(법인 목록을 읽는 중…)') : '선택…'}</option>
+            <option value="">{!vcs ? (vcErr ? '(법인 목록을 읽지 못함)' : '(법인 목록을 읽는 중…)') : '법인 선택'}</option>
             {free.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </Select></label>
-        <label className="muted" style={{ ...fieldStyle, flex: '1 1 160px' }}>시간대(IANA 이름)
-          <input className="input" list="pw-tz-names" value={tz} onChange={(e) => setTz(e.target.value)} placeholder="America/New_York" disabled={full} style={{ minWidth: 0 }} /></label>
+        <label className="muted" style={{ ...fieldStyle, flex: '1 1 180px' }}>시간대(IANA 이름)
+          <input className="input" list="pw-tz-names" value={tz} onChange={(e) => setTz(e.target.value)} placeholder="Europe/Warsaw" disabled={full} style={{ ...mono, minWidth: 0 }} /></label>
         <button type="button" className="btn" disabled={!corp || !tz.trim() || full} onClick={add}>추가</button>
       </div>
-      {tz.trim() ? <div style={{ fontSize: 12 }}><TzNow tz={tz.trim()} win={win} now={now} /></div> : null}
       {full ? <Note tone="amber">법인별 시간대는 {max}곳까지 둘 수 있습니다.</Note> : null}
-      <Note>추가 · 수정 · 삭제는 아래 ‘설정 저장’ 을 눌러야 적용됩니다. 시간대는 IANA 이름(예: Asia/Seoul · Europe/Warsaw · America/New_York)으로 넣습니다 — 서버가 모르는 이름이면 저장을 거절하고 무엇이 틀렸는지 알려 줍니다(OTP 는 쓰이지 않습니다).</Note>
+      <Note>추가 · 수정 · 삭제는 아래 ‘설정 저장’ 을 눌러야 적용됩니다. 서버가 모르는 시간대 이름이면 저장을 거절하고, 이 확인은 OTP 를 쓰기 전에 합니다.</Note>
     </div>
   );
 }
@@ -184,17 +191,6 @@ export default function PwSettings({ status }) {
           <N label="열람한 값 가리기" value={s.revealSeconds} onChange={(v) => set({ revealSeconds: v })} range={L.revealSeconds} unit="초 뒤" />
         </div>
         <div style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <b>허용 시간 창</b>
-          <C label="정한 시간에만 변경을 보낸다" checked={s.window?.enabled} onChange={(v) => sub('window', { enabled: v })} hint="창 밖에서는 새 묶음을 보내지 않고 기다립니다(사전 점검 · 검증은 창과 무관)." />
-          <div style={rowStyle}>
-            <label className="muted" style={fieldStyle}>시작<input className="input" value={s.window?.start || ''} onChange={(e) => sub('window', { start: e.target.value })} placeholder="22:00" style={numField} /></label>
-            <label className="muted" style={fieldStyle}>끝<input className="input" value={s.window?.end || ''} onChange={(e) => sub('window', { end: e.target.value })} placeholder="06:00" style={numField} /></label>
-            <label className="muted" style={{ ...fieldStyle, flex: '1 1 160px' }}>기본 시간대<input className="input" value={s.window?.tz || ''} onChange={(e) => sub('window', { tz: e.target.value })} placeholder="Asia/Seoul" style={{ minWidth: 0 }} /></label>
-          </div>
-          <div style={{ fontSize: 12 }}><span className="muted">기본 시간대의 지금 시각: </span><TzNow tz={s.window?.tz || ''} win={s.window} now={now} /></div>
-          <Note>법인마다 현지 시각이 다릅니다 — 아래 표에서 법인별 시간대를 따로 정하지 않은 법인은 기본 시간대로 계산합니다.</Note>
-          <TzByCorp win={s.window} vcs={vcs} vcErr={vcErr} max={L.tzByCorp ?? null} now={now} onChange={(m) => sub('window', { tzByCorp: m })} />
-          {status.settings.window?.enabled ? <Note tone="amber">허용 시간 창을 쓰는 중에 시간대(기본 · 법인별 — 추가 · 수정 · 삭제)를 바꾸면 보호를 약하게 하는 변경으로 봅니다{status.weakenText?.['window-moved'] ? `: ${status.weakenText['window-moved']}` : ''}. {status.settingsApprovers === 0 ? '지금은 승인할 다른 설정 소유자가 없어 바로 적용됩니다(감사 로그에 남습니다).' : '다른 설정 소유자가 승인해야 적용됩니다.'}</Note> : null}
           <b>새 값 기준</b>
           <div style={rowStyle}>
             <N label="최소 길이" value={s.complexity?.minLen} onChange={(v) => sub('complexity', { minLen: v })} range={L.minLen} unit="자" />
@@ -203,6 +199,19 @@ export default function PwSettings({ status }) {
           <b>기본 로그인 계정</b>
           <label className="muted" style={fieldStyle}>Linux(순서대로 시도)<input className="input" value={linuxLogin} onChange={(e) => setLinuxLogin(e.target.value)} style={{ minWidth: 0 }} /></label>
           <label className="muted" style={fieldStyle}>Windows<input className="input" value={winLogin} onChange={(e) => setWinLogin(e.target.value)} style={{ minWidth: 0 }} /></label>
+        </div>
+        {/* 허용 시간 창(시안 ⑩) — 격자 **전체 폭**: 법인별 시간대 표의 다섯 열(법인 · 시간대 · 지금 현지 시각 · 지금 창 · 삭제)이 1440 에서 가로 스크롤 없이 보이게(좁은 칸에서는 삭제 열이 잘려 보이지 않았다) */}
+        <div data-pw-window="" style={{ ...boxStyle, gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <b style={{ fontSize: 15 }}>허용 시간 창</b>
+          <C label={<b>정한 시간에만 변경을 보낸다</b>} checked={s.window?.enabled} onChange={(v) => sub('window', { enabled: v })} hint="창 밖에서는 새 묶음을 보내지 않고 기다립니다(사전 점검 · 검증은 창과 무관)." />
+          <div style={{ ...rowStyle, gap: 10, alignItems: 'flex-end' }}>
+            <label className="muted" style={{ ...fieldStyle, flex: '0 1 110px' }}>시작<input className="input" value={s.window?.start || ''} onChange={(e) => sub('window', { start: e.target.value })} placeholder="22:00" style={{ ...mono, minWidth: 0 }} /></label>
+            <label className="muted" style={{ ...fieldStyle, flex: '0 1 110px' }}>끝<input className="input" value={s.window?.end || ''} onChange={(e) => sub('window', { end: e.target.value })} placeholder="06:00" style={{ ...mono, minWidth: 0 }} /></label>
+            <label className="muted" style={{ ...fieldStyle, flex: '1 1 180px' }}>기본 시간대<input className="input" value={s.window?.tz || ''} onChange={(e) => sub('window', { tz: e.target.value })} placeholder="Asia/Seoul" style={{ ...mono, minWidth: 0 }} /></label>
+          </div>
+          <div style={rowStyle}><span className="muted">기본 시간대의 지금 시각</span><span style={mono}>{tzClock(s.window?.tz || '', now) || '—'}</span><TzWindow tz={s.window?.tz || ''} win={s.window} now={now} brief /></div>
+          <TzByCorp win={s.window} vcs={vcs} vcErr={vcErr} max={L.tzByCorp ?? null} now={now} onChange={(m) => sub('window', { tzByCorp: m })} />
+          {status.settings.window?.enabled ? <Note tone="amber">허용 시간 창을 쓰는 중에 시간대(기본 · 법인별 — 추가 · 수정 · 삭제)를 바꾸면 보호를 약하게 하는 변경으로 봅니다{status.weakenText?.['window-moved'] ? `: ${status.weakenText['window-moved']}` : ''}. {status.settingsApprovers === 0 ? '지금은 승인할 다른 설정 소유자가 없어 바로 적용됩니다(감사 로그에 남습니다).' : '다른 설정 소유자가 승인해야 적용됩니다.'}</Note> : null}
         </div>
       </div>
       {pend ? (

@@ -16,7 +16,9 @@
  *    (시한과 무관하게 변경 결과를 모르고 확인도 판정이 안 난 경우는 예전대로 '변경함 · 검증 대기' 다 — `pwrotateHunt3930` ③-1 이 고정한다.)
  *  · **짝(같은 서버의 다른 통로 — `t.twin`, v3.118)**: 부르는 쪽이 짝이 이 작전에서 검증한 값을 주면, 로그인은 그 값을 **옛 후보보다 먼저** 넣고(`twin.login`),
  *    바꿀 계정마다 변경 전에 그 값이 이미 맞는지 본다(`twin.check`). 맞으면 **다시 바꾸지 않고** `changed` + 사유 `twin-changed` 로 닫는다(onSent 를 부르지 않는다 — 보낸 것이 없다).
- *    맞지 않으면 예전대로 자기 예정 값으로 바꾸고 그 계정을 `twinMiss` 에 싣는다. 짝 값의 거부도 시도 기록에 남는다(같은 값을 한 실행에서 두 번 넣지 않는다).
+ *    맞지 않으면(**거부가 분명할 때만**) 예전대로 자기 예정 값으로 바꾸고 그 계정을 `twinMiss` 에 싣는다. 짝 값의 거부도 시도 기록에 남는다(같은 값을 한 실행에서 두 번 넣지 않는다).
+ *    확인이 **판정 불가**(오류 · 닿지 못함 — 맞는지 거부인지 모른다)면 그 계정부터 **바꾸지 않고 멈춘다**(`twinUnsure` · 사유 `twin-unknown` — v3.118 점검 결함4:
+ *    예전에는 판정 불가도 '맞지 않음' 으로 보고 다시 바꿔, 앞 통로의 원장이 틀린 값으로 남았다). 보낸 것이 없으므로 onSent 도 부르지 않는다.
  *    짝 값은 `tries` 와 따로 온다 — 이 규칙을 모르는 옛 엣지는 짝 값을 받지 못해 예전 그대로 돈다(짝 값으로 들어가 다시 바꿔 버리는 일이 없다).
  */
 import { classifyLoginError, verifyState, discoveryState, surveyClass, surveyChangeable } from './classify.js';
@@ -50,6 +52,7 @@ export async function runTarget(ch, t, mode, hooks = {}) {
   const suName = (a) => (t.family === 'linux' && a === 'root' ? 'su:root' : a);   // 시도 기록의 계정 이름(su 로 넣은 root 값은 따로 센다)
   const twinRejected = new Set();   // 이 실행에서 짝 값이 거부된 시도 이름 — 같은 값을 다시 넣지 않는다
   const twinMiss = [];
+  const twinUnsure = [];            // 짝 값 확인이 판정 불가였던 계정 — 그 계정부터 보내지 않았다
   const twinTries = (tw && Array.isArray(tw.login) ? tw.login : []).filter((a) => typeof a === 'string' && twinOf(a)).map((a) => ({ account: a, fp: twinFp(a), value: twinOf(a), twin: true }));
   const tries = [...twinTries, ...(Array.isArray(t.tries) ? t.tries : [])];
 
@@ -175,6 +178,8 @@ export async function runTarget(ch, t, mode, hooks = {}) {
           if (gone() && c !== 'ok') break;                               // 시한에 끊긴 확인은 판정이 아니다 — 이 계정부터는 보내지 않는다
           if (c === 'ok') hit = true;
           else if (c === 'reject') { attempts.push({ account: suName(a), fp: twinFp(a), result: 'reject' }); twinRejected.add(suName(a)); }
+          // 맞는지 거부인지 가리지 못했다 — '맞지 않음' 으로 넘겨짚어 다시 바꾸지 않는다(이미 다른 통로가 바꾼 값일 수 있다). 이 계정부터 멈춘다.
+          else { twinUnsure.push(a); break; }
         }
         if (hit) { results.push({ account: a, state: 'changed', reason: 'twin-changed', oldFp: null }); continue; }
         twinMiss.push(a);
@@ -218,10 +223,12 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     }
     if (locked.size) survey.accounts = accounts.filter((a) => !locked.has(a));
     // 보냈는데 결과를 모른다 — 확정된 계정(전부 '변경됨')은 그대로 싣고, 모르는 계정은 sentAccounts 로(원장의 예정 값을 지우지 않는다 — 검증 단계가 확정한다)
-    const tm = twinMiss.length ? { twinMiss } : {};
+    const tm = { ...(twinMiss.length ? { twinMiss } : {}), ...(twinUnsure.length ? { twinUnsure } : {}) };
     if (unsure) return out('sent', unsure.reason || 'timeout', { survey, accounts: results, sentAccounts: [unsure.account], ...tm });
     // 시한이 지났고 아무것도 보내지 않았다 — 미변경
     if (gone() && !results.length) return cut({ survey });
+    // 짝 값을 확인하지 못해 첫 계정부터 멈췄다 — 이 서버에는 아무것도 보내지 않았다(미변경 · 예정 값은 그대로 — 다시 대기로 돌리면 다시 확인한다)
+    if (twinUnsure.length && !results.length) return out('failed', 'twin-unknown', { survey, ...tm });
     const done = new Set(results.map((r) => r.account));
     for (const a of order) if (!done.has(a) && !locked.has(a)) results.push({ account: a, state: 'pending', reason: '', oldFp: null });   // 손대지 않은 계정
     if (!results.length && locked.size) return out('excluded', 'account-locked', { survey });   // 바꿀 계정이 전부 잠겨 있다
@@ -229,7 +236,8 @@ export async function runTarget(ch, t, mode, hooks = {}) {
     const state = worst(touched.map((r) => r.state));
     const partial = results.some((r) => r.state === 'pending') || touched.some((r) => r.state !== 'changed');
     // 시한 때문에 뒤 계정을 보내지 못했다(앞 계정은 바뀌고 확인됨) — '확인 필요(새 값 거부)' 가 아니라 '일부만 바뀜' 이다(다시 대기로 돌리면 남은 계정만 바꾼다)
-    if (gone() && state === 'changed' && partial) return out('failed', 'partial-left', { survey, accounts: results, ...tm });
+    //   짝 값을 확인하지 못해 뒤 계정을 보내지 않은 경우도 같다(앞 계정은 바뀌고 확인됨 · 남은 계정은 손대지 않음).
+    if ((gone() || twinUnsure.length) && state === 'changed' && partial) return out('failed', 'partial-left', { survey, accounts: results, ...tm });
     // '변경됨' 인데 사람이 알아야 할 것이 있으면 사유로 남긴다(값 없음): 로그인으로 확인하지 못한 계정(nologin) · 건너뛴 잠긴 계정. 계정별 내용은 accounts · survey.skippedAccounts.
     const memo = state === 'changed' && !partial
       ? (touched.some((r) => r.reason === 'nologin-changed') ? 'nologin-changed' : locked.size ? 'account-locked' : touched.some((r) => r.reason === 'twin-changed') ? 'twin-changed' : touched.some((r) => r.reason === 'nologin-hash') ? 'nologin-hash' : '')

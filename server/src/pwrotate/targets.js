@@ -327,6 +327,8 @@ export async function loadTargets(kind = 'os') {
     const B = await import('../bmstor/registry.js');
     bm = B.listBmServersRaw().map(({ password: _p, ...r }) => r);
     extra = db.all('SELECT id, corp, kind, name, host, port, agent FROM extra_targets');
+    // 데모(mock) 표시용 — '같은 서버' 짝 한 쌍이 보이게 켜진 Linux VM 하나와 같은 주소의 등록 서버 줄을 더한다(v3.118 · 메모리만 · 실제 설치에서는 타지 않는다)
+    if (isMockMode()) { const M = await import('../mock/demo/pwrotate.js'); extra = extra.concat(M.demoTwinExtras(snap.vms || [], execMap)); }
   } else if (kind === 'idrac') {
     const R = await import('../idrac/registry.js');
     if (R.registryLoadError?.()) throw Object.assign(new Error('iDRAC 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });

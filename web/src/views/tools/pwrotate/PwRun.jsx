@@ -6,7 +6,7 @@ import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { ALT_HELP, ALT_LABEL, METHOD_LABEL, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, reasonLabel, waveName } from './pwText.js';
-import { ActMsg, Badge, ConfirmModal, Kpi, Note, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, ConfirmModal, Kpi, KvList, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
 const SHOW_LIMIT = 100;
@@ -20,10 +20,11 @@ function stageText(op) {
 }
 
 /**
- * 회차 닫기 · 취소 확인 창(v3.118 — 사용자 결정 '6번 ①'): 무엇이 일어나는지(거둘 예정 값 · 결과 모름/확인 필요로 남는 서버 · 지울 후보)를 서버에서 읽어 보인 뒤 한 번 더 눌러야 실행한다.
+ * 회차 닫기 · 취소 확인 창(v3.118 — 사용자 결정 '6번 ①' · 시안 ⑪ `docs/design/admin-password-rotation/Confirm.dc.html`): 무엇이 일어나는지를 서버에서 읽어 보인 뒤 한 번 더 눌러야 실행한다.
+ *   닫기는 **다섯 줄**(변경 · 검증됨 / 거두는 예정 값 / 결과 모름으로 남는 서버 / 확인 필요로 남는 서버 / 지우는 기존 후보), 취소는 네 줄(서버에 보낸 변경 / 거두는 예정 값 / 지우는 기존 후보 / 사전 점검 결과).
  *   수를 읽지 못하면 실행 버튼을 열지 않는다(모르는 채로 닫지 않는다 — ‘다시 읽기’). 수는 창을 열 때의 값이다(값 · 계정 이름 없음).
  */
-function CloseConfirm({ id, cancel, status, otp, setOtp, busy, msg, onClose, onConfirm }) {
+function CloseConfirm({ id, op, cancel, status, otp, setOtp, busy, msg, onClose, onConfirm }) {
   const [pv, setPv] = useState(null);
   const [err, setErr] = useState('');
   const [tick, setTick] = useState(0);
@@ -33,46 +34,71 @@ function CloseConfirm({ id, cancel, status, otp, setOtp, busy, msg, onClose, onC
     fetchJson(`/admin/pwrotate/ops/${id}/close-preview`).then((r) => { if (live) setPv(r); }).catch((e) => { if (live) setErr(e.message || '닫을 때 일어나는 일을 읽지 못했습니다'); });
     return () => { live = false; };
   }, [id, tick]);
-  const n = (v) => (Number.isFinite(Number(v)) && v != null ? Number(v).toLocaleString() : '—');
+  const n = (v) => (Number.isFinite(Number(v)) && v != null && v !== '' ? Number(v).toLocaleString() : '—');
+  const each = (v) => (n(v) === '—' ? '—' : `${n(v)}개`);
+  const rows = !pv ? [] : cancel ? [
+    { k: 'sent', label: '서버에 보낸 변경', hint: '취소는 변경을 시작하기 전의 회차에만 열립니다', value: n(pv.sentChanges) },
+    { k: 'drop', label: '거두는 예정 값', hint: '만들어 둔 새 값을 모두 지웁니다', value: n(pv.dropValues), tone: 'amber' },
+    { k: 'cands', label: '지우는 기존 후보', hint: '이 회차에 넣은 후보 값', value: each(pv.candidates) },
+    { k: 'survey', label: '사전 점검 결과', hint: '로그인 정보 종합에서 계속 볼 수 있습니다', value: '남김' },
+  ] : [
+    { k: 'changed', label: '변경 · 검증됨', hint: '원장에 현재 값으로 남습니다', value: n(pv.changed), tone: 'green' },
+    { k: 'drop', label: '거두는 예정 값', hint: '아직 바꾸지 않은 서버의 새 값 — 지우면 다시 볼 수 없습니다', value: n(pv.dropValues), tone: 'amber' },
+    { k: 'unknown', label: '결과 모름으로 남는 서버', hint: '닫은 뒤에도 사람이 확인해야 합니다', value: n(pv.unknownLeft), tone: 'red' },
+    { k: 'check', label: '확인 필요로 남는 서버', hint: '변경했으나 검증 실패', value: n(pv.checkLeft), tone: 'red' },
+    { k: 'cands', label: '지우는 기존 후보', hint: '이 회차에 넣은 후보 값', value: each(pv.candidates) },
+  ];
   return (
-    <ConfirmModal title={cancel ? '회차 취소 — 확인' : '회차 닫기 — 확인'} onClose={onClose} onConfirm={onConfirm} confirmLabel={cancel ? '회차 취소' : '회차 닫기'} ready={!!pv && !err} busy={busy} danger msg={msg}>
+    <ConfirmModal title={cancel ? '회차 취소 — 확인' : '회차 닫기 — 확인'} onClose={onClose} onConfirm={onConfirm} confirmLabel={cancel ? '회차 취소' : '회차 닫기'} ready={!!pv && !err} busy={busy} danger msg={msg}
+      otp={otp} setOtp={setOtp} authEnabled={status.authEnabled}>
+      <div className="muted" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>회차 <b style={{ color: 'var(--text)' }}>{op.campaign}{op.title ? ` · ${op.title}` : ''}</b> · 대상 {n(pv ? pv.total : null)}대{cancel ? ' · 아직 변경을 시작하지 않음' : ''}</div>
       {err ? (
         <>
           <div className="error-box" role="alert" style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>{err}</div>
           <div><button type="button" className="btn" onClick={() => setTick((x) => x + 1)}>다시 읽기</button></div>
         </>
-      ) : !pv ? <div className="muted">닫을 때 일어나는 일을 읽는 중…</div> : (
-        <ul data-pw-close-preview="" style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.7 }}>
-          <li>거둘 예정 값 <b>{n(pv.dropValues)}개</b>(서버 {n(pv.dropServers)}대) — 아직 서버로 보내지 않은 값입니다. 원장의 이력에는 남습니다.</li>
-          <li style={{ color: pv.attentionLeft > 0 ? 'var(--red)' : undefined }}>결과 모름 · 확인 필요로 남는 서버 <b>{n(pv.attentionLeft)}대</b>{pv.attentionLeft > 0 ? ' — 닫아도 정리되지 않습니다. 그 서버의 값은 원장에 그대로 남고, 이 회차에서는 더 검증 · 정리할 수 없게 됩니다.' : ''}</li>
-          <li>기존 값 후보 <b>{n(pv.candidates)}개</b>를 지웁니다.</li>
-        </ul>
-      )}
-      <Note>{cancel ? '취소한 회차는 다시 열 수 없습니다.' : '닫은 회차는 다시 열 수 없습니다 — 남은 서버는 새 회차로 바꿉니다.'}</Note>
-      <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(동작마다 새 코드)" />
+      ) : !pv ? <div className="muted">닫을 때 일어나는 일을 읽는 중…</div> : <KvList data-pw-close-preview="" rows={rows} />}
+      {cancel ? null : <NoteBox>저장 계정 갱신은 <b style={{ color: 'var(--text)' }}>같은 작전의 회차 전체</b>에서 그 계정이 모두 검증됐을 때만 합니다.</NoteBox>}
+      <NoteBox>{cancel ? '취소한 회차는 다시 열 수 없습니다.' : '닫은 회차는 다시 열 수 없습니다 — 남은 서버는 새 회차로 바꿉니다.'}</NoteBox>
     </ConfirmModal>
   );
 }
 
 /**
- * ‘미변경으로 정리’ 확인 창(v3.118 — 사용자 결정 '6번 ②'): 서버 이름을 보이고 ‘서버에서 직접 확인했습니다’ 를 체크한 뒤에만 실행한다.
+ * ‘미변경으로 정리’ 확인 창(v3.118 — 사용자 결정 '6번 ②' · 시안 ⑪): 서버 이름 · 상태를 보이고 ‘서버에서 직접 확인했습니다’ 를 체크한 뒤에만 실행한다.
  *   이 동작은 변경 예정 값을 버린다 — 실제로는 바뀌어 있던 서버라면 그 값을 원장의 ‘버린 예정 값’ 열람으로만 되찾을 수 있다.
  */
 function ResolveConfirm({ row, labels, status, otp, setOtp, busy, msg, onClose, onConfirm }) {
   const [checked, setChecked] = useState(false);
+  const facts = [row.ip, labels.kind?.[row.kind] || row.kind, row.loginAccount ? `계정 ${row.loginAccount}` : '', row.corpName].filter(Boolean);
   return (
-    <ConfirmModal title="미변경으로 정리 — 확인" onClose={onClose} onConfirm={onConfirm} confirmLabel="미변경으로 정리" ready={checked} busy={busy} danger msg={msg}>
-      <div data-pw-resolve="" style={{ fontSize: 13, lineHeight: 1.7, overflowWrap: 'anywhere' }}>
-        <div>서버: <b>{row.name || row.key}</b>{row.ip ? ` · ${row.ip}` : ''}{row.corpName ? ` · ${row.corpName}` : ''}</div>
-        <div>지금 상태: <StateBadge state={row.state} labels={labels.state} />{row.reason ? <span className="muted"> · {reasonLabel(labels.reason, row.reason)}</span> : null}</div>
+    <ConfirmModal title="미변경으로 정리 — 확인" onClose={onClose} onConfirm={onConfirm} confirmLabel="미변경으로 정리" ready={checked} busy={busy} danger msg={msg}
+      otp={otp} setOtp={setOtp} authEnabled={status.authEnabled}>
+      <div data-pw-resolve="" style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px', background: 'var(--panel-2)', fontSize: 13, lineHeight: 1.6, overflowWrap: 'anywhere', minWidth: 0 }}>
+        <div style={{ fontWeight: 700 }}>{row.name || row.key} <StateBadge state={row.state} labels={labels.state} /></div>
+        {facts.length ? <div className="muted" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12 }}>{facts.join(' · ')}</div> : null}
+        {row.reason || row.sentAt || row.doneAt ? <div className="muted" style={{ marginTop: 4 }}>{row.reason ? reasonLabel(labels.reason, row.reason) : ''}{row.sentAt || row.doneAt ? `${row.reason ? ' ' : ''}(${fmtTs(row.sentAt || row.doneAt)})` : ''}</div> : null}
         <TwinNote twin={row.twin} />
       </div>
-      <Note tone="amber">이 서버의 변경 예정 값을 버리고 ‘변경 실패(사람이 정리)’ 로 닫습니다. 새 값이 실제로는 들어가 있었다면 원장은 옛 값을 현재 값으로 알게 됩니다 — 서버에서 새 값으로 로그인되지 않는 것을 직접 확인한 뒤에만 정리하세요.</Note>
-      <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-        <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
-        <span>서버에서 직접 확인했습니다 — 이 서버의 비밀번호는 바뀌지 않았습니다.</span>
+      <div className="muted" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>정리하면: 원장의 현재 값을 그대로 두고, 이 서버의 예정 값을 버립니다. 서버가 실제로는 바뀌어 있었다면 원장과 서버가 어긋납니다.</div>
+      <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start', border: '1px solid var(--amber)', background: 'var(--panel-2)', borderRadius: 10, padding: '10px 12px', color: 'var(--amber)' }}>
+        <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} style={{ marginTop: 3 }} />
+        <span><b>서버에서 직접 확인했습니다</b><br />예전 비밀번호로 로그인되는 것을 봤습니다.</span>
       </label>
-      <OtpField value={otp} onChange={setOtp} authEnabled={status.authEnabled} label="OTP 코드(동작마다 새 코드)" />
+      <div className="muted" style={{ fontSize: 12, textAlign: 'right' }}>체크하기 전에는 실행 버튼이 열리지 않습니다.</div>
+    </ConfirmModal>
+  );
+}
+
+/**
+ * ‘공통 계정 다시 판정’ 확인 창(v3.118 한계 12) — 닫힌 · 취소된 회차의 상자에서 연다. 작전 단위로 공통 계정 · 스캔 대역 계정을 다시 판정한다(그 작전의 회차가 전부 닫힌 뒤에만 — 서버가 거절한다).
+ */
+function RejudgeConfirm({ op, status, otp, setOtp, busy, msg, onClose, onConfirm }) {
+  return (
+    <ConfirmModal title="공통 계정 다시 판정 — 확인" onClose={onClose} onConfirm={onConfirm} confirmLabel="다시 판정" busy={busy} msg={msg} otp={otp} setOtp={setOtp} authEnabled={status.authEnabled}>
+      <div className="muted" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>작전 <b style={{ color: 'var(--text)' }}>{op.campaign}</b></div>
+      <div style={{ fontSize: 13, lineHeight: 1.7, overflowWrap: 'anywhere' }}>이 작전의 회차 전체를 놓고 포탈에 저장된 공통 계정을 다시 판정합니다. 그 계정을 쓰는 서버가 모두 같은 새 값으로 검증됐을 때만 저장 값을 갱신하고, 아니면 건드리지 않습니다.</div>
+      <NoteBox>이 작전에 아직 닫지 않은 회차가 있으면 판정하지 않습니다. 결과는 수만 보입니다(값 · 계정 이름 없음).</NoteBox>
     </ConfirmModal>
   );
 }
@@ -124,6 +150,20 @@ export default function PwRun({ status, go, openOp, onOpened }) {
   );
 }
 
+/**
+ * 사유 칸 아래의 메모(시안 ⑫ — 사용자 결정 '사유 칸 아래 + 배지'). 배지는 **서버가 준 칸**(`twinMemo` — 계정 결과에서 만든 표지)으로만 단다 — 메모 문구를 파싱하지 않는다:
+ *   done = 다른 통로에서 이미 바뀌어 다시 바꾸지 않음 → 파란 배지 ‘이미 변경됨’ · check = 짝 값이 맞지 않아 이 통로에서 바꿨거나 확인하지 못해 바꾸지 않음 → 주황 배지 ‘확인’(글도 주황).
+ */
+function TargetMemo({ row }) {
+  const m = row.twinMemo && typeof row.twinMemo === 'object' ? row.twinMemo : null;
+  if (!row.detail && !m?.done && !m?.check) return null;
+  return (
+    <div className={m?.check ? undefined : 'muted'} data-pw-detail="" style={{ fontSize: 12, marginTop: 3, color: m?.check ? 'var(--amber)' : undefined }}>
+      {m?.done ? <><Badge tone="blue">이미 변경됨</Badge>{' '}</> : null}{m?.check ? <><Badge tone="amber">확인</Badge>{' '}</> : null}{row.detail}
+    </div>
+  );
+}
+
 function OpPanel({ id, status }) {
   const { data, error } = usePolling(`/admin/pwrotate/ops/${id}`, {}, 4000);
   const op = data?.op || null;
@@ -157,7 +197,9 @@ function OpPanel({ id, status }) {
   const [typeSel, setTypeSel] = useState(() => new Set());
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState(() => new Set());
-  const [confirm, setConfirm] = useState(null);   // 확인 창 — { type:'close', cancel } | { type:'resolve', row }
+  const [confirm, setConfirm] = useState(null);   // 확인 창 — { type:'close', cancel } | { type:'resolve', row } | { type:'rejudge' }
+  // 닫기 · 취소 · 다시 판정의 결과 문구 — 회차가 '닫음' 이 된 뒤에도 남긴다(v3.118 점검 결함 9: 동작 상자가 사라지면서 '확인 필요 N대 · 공통 계정 갱신' 문구도 함께 사라졌다)
+  const [closeNote, setCloseNote] = useState(null);   // { ok, text }
 
   const canWave = !!op && !running && (op.status === 'idle' || op.status === 'paused') && (op.phase === 'planned' || op.phase === 'wave');
   const corpsKey = [...corpSel].sort().join(',');
@@ -202,9 +244,16 @@ function OpPanel({ id, status }) {
   const openConfirm = (c) => { act.setMsg(null); setConfirm(c); };
   const doClose = async () => {
     const cancel = confirm?.cancel === true;
-    const r = await post('close', 'close', cancel ? { cancel: true } : {}, cancel ? '회차를 취소했습니다.'
-      : (x) => `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
-    if (r?.ok) setConfirm(null);
+    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
+    const r = await post('close', 'close', cancel ? { cancel: true } : {}, text);
+    if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); }
+  };
+  const doRejudge = async () => {
+    const count = (v) => (Number.isFinite(Number(v)) && v != null ? Number(v).toLocaleString() : '—');
+    const text = (x) => `공통 계정을 다시 판정했습니다 — 갱신 ${count(x.updated)} · 건너뜀 ${count(x.skipped)} · 실패 ${count(x.failed)}.${x.note ? ` ${x.note}` : ''}`;
+    const r = await act.run('rejudge', () => postJson('/admin/pwrotate/campaigns/rejudge', body({ campaign: op.campaign })), text);
+    setOtp('');
+    if (r?.ok) { setCloseNote({ ok: Number(r.failed) > 0 ? false : true, text: text(r) }); setConfirm(null); }
   };
   const doResolve = async () => {
     const r = await post('resolve', 'resolve', { key: confirm.row.key, confirmed: true }, '미변경으로 정리했습니다.');
@@ -350,6 +399,17 @@ function OpPanel({ id, status }) {
         </div>
       ) : null}
 
+      {closed ? (
+        <div data-pw-closed="" style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <b>{op.status === 'cancelled' ? '취소한 회차' : '닫은 회차'}</b>
+          {closeNote ? <div role="status" data-pw-close-note="" style={{ fontSize: 12.5, color: closeNote.ok ? 'var(--green)' : 'var(--red)', overflowWrap: 'anywhere' }}>{closeNote.text}</div> : null}
+          <Note>포탈에 저장된 공통 계정은 회차를 닫을 때 그 회차만 보고 판정합니다 — 작전을 회차 여럿으로 나눠 돌렸다면, 회차를 모두 닫은 뒤 작전 전체를 놓고 다시 판정할 수 있습니다.</Note>
+          <div style={rowStyle}>
+            <button type="button" className="btn" disabled={!!act.busy} onClick={() => openConfirm({ type: 'rejudge' })}>공통 계정 다시 판정…</button>
+          </div>
+        </div>
+      ) : null}
+
       {op.corps.length > 1 ? (
         <div style={boxStyle}>
           <div style={{ fontWeight: 700, marginBottom: 8 }}>법인별 진행</div>
@@ -388,7 +448,7 @@ function OpPanel({ id, status }) {
                     <td>{r.corpName}</td>
                     <td>{labels.kind[r.kind] || r.kind}</td>
                     <td><StateBadge state={r.state} labels={labels.state} /></td>
-                    <td style={{ overflowWrap: 'anywhere', maxWidth: 260 }}>{r.reason ? reasonLabel(labels.reason, r.reason) : '—'}{r.detail ? <div className="muted" data-pw-detail="" style={{ fontSize: 11 }}>{r.detail}</div> : null}</td>
+                    <td style={{ minWidth: 200, maxWidth: 320, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.reason ? reasonLabel(labels.reason, r.reason) : <span className="muted">—</span>}<TargetMemo row={r} /></td>
                     <td>{r.loginAccount ? `${r.loginAccount}${r.escalation ? ` → ${labels.escalation[r.escalation] || r.escalation}` : ''}` : '—'}</td>
                     <td style={{ overflowWrap: 'anywhere' }}>{(r.accounts || []).map((a) => (typeof a === 'string' ? a : `${a.account}: ${labels.state[a.state] || a.state || '대기'}${a.reason && labels.reason?.[a.reason] ? `(${labels.reason[a.reason]})` : ''}`)).join(' · ') || '—'}</td>
                     <td data-sort={r.wave}>{waveName(r.wave, op.lastWave)}</td>
@@ -406,7 +466,8 @@ function OpPanel({ id, status }) {
           </>
         )}
       </div>
-      {confirm?.type === 'close' ? <CloseConfirm id={id} cancel={confirm.cancel} status={status} otp={otp} setOtp={setOtp} busy={!!act.busy} msg={act.msg} onClose={() => setConfirm(null)} onConfirm={doClose} /> : null}
+      {confirm?.type === 'rejudge' ? <RejudgeConfirm op={op} status={status} otp={otp} setOtp={setOtp} busy={!!act.busy} msg={act.msg} onClose={() => setConfirm(null)} onConfirm={doRejudge} /> : null}
+      {confirm?.type === 'close' ? <CloseConfirm id={id} op={op} cancel={confirm.cancel} status={status} otp={otp} setOtp={setOtp} busy={!!act.busy} msg={act.msg} onClose={() => setConfirm(null)} onConfirm={doClose} /> : null}
       {confirm?.type === 'resolve' ? <ResolveConfirm row={confirm.row} labels={labels} status={status} otp={otp} setOtp={setOtp} busy={!!act.busy} msg={act.msg} onClose={() => setConfirm(null)} onConfirm={doResolve} /> : null}
     </div>
   );

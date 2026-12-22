@@ -66,7 +66,9 @@ function pair(id, ip, { split = false, sv = {}, o = {} } = {}) {
   const s1 = mkServer(sv); servers.set(a.key, s1); servers.set(b.key, split ? mkServer(sv) : s1);
   return { a, b, sv: s1, svB: servers.get(b.key) };
 }
-const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD, OLD_ROOT], accounts: { linuxLogin: ['admin'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows } });
+/** 대상 행에는 대상 목록(`composeTargets`)처럼 `twin` 을 싣는다 — `ops.createOp` 가 그 칸을 회차의 ref 에 굳힌다(v3.118 수정 Y10: 칸은 항상 있다 · 짝이 없으면 null). */
+const withTwin = (rows) => { const tw = T.twinIndex(rows); return rows.map((r) => (Object.hasOwn(r, 'twin') ? r : { ...r, twin: tw.get(r.key) || null })); };
+const mk = (name, rows, extra = {}) => O.createOp({ campaign: name, kind: 'os', method: 'random', candidates: [OLD, OLD_ROOT], accounts: { linuxLogin: ['admin'] }, pilotCount: 5, ...extra }, { by: 'alice', _targets: { rows: withTwin(rows) } });
 async function ready(op, secrets = {}) { const r = await R.startPrecheck(op.id); await r.done; const p = await R.makePlan(op.id, secrets, { by: 'alice' }); assert.equal(p.ok, true, JSON.stringify(p.failures || p.errors || '')); return p; }
 async function startW(id, o = {}) { let w = await R.startWave(id, { by: 'alice', ackAttention: true, ...o }); if (w.needApproval) w = await R.approveWave(id, { by: 'bob' }); await w.done; return w; }
 const setSettings = (patch) => St.saveSettings({ ...St.loadSettings(), ...patch });
@@ -77,10 +79,10 @@ const led = (key, account) => db.get('SELECT cur, prev, plan, plan_op, phase, ca
 const curOf = async (key, account) => { const c = await Lg.currentValue(key, account); return c.ok ? c.value : null; };
 const rejectsOf = (key) => db.all("SELECT account FROM attempts WHERE key = ? AND result = 'reject' ORDER BY ts, rowid", key).map((r) => r.account);
 const histOf = (key, account, opId) => db.all('SELECT event, value IS NOT NULL AS hv FROM ledger_hist WHERE key = ? AND account = ? AND op_id = ? ORDER BY ts, id', key, account, opId).map((r) => `${r.event}${r.hv ? '+' : ''}`);
-/** 회차를 만들 때 굳히는 `ref.twin` 을 흉내 낸다(ops.createOp 가 대상 행의 twin 을 ref 에 싣는 배선은 그룹 밖 — 이미 실려 있으면 그대로 둔다). */
+/** 다른 회차에 있는 짝 — 전체 대상 목록에서 판정된 `twin` 이 이 회차의 ref 에 굳은 모습을 만든다(이 시험의 대상 행은 그 회차의 것뿐이라 짝이 목록에 없다). null = 짝 없음. */
 function linkRef(opId, key, twin) {
   const ref = JSON.parse(row(opId, key).ref);
-  if (!Object.prototype.hasOwnProperty.call(ref, 'twin')) db.run('UPDATE op_targets SET ref = ? WHERE op_id = ? AND key = ?', JSON.stringify({ ...ref, twin }), opId, key);
+  db.run('UPDATE op_targets SET ref = ? WHERE op_id = ? AND key = ?', JSON.stringify({ ...ref, twin }), opId, key);
 }
 const DEF = St.loadSettings();
 const BASE = { twoPerson: false, waves: [100], reverifyHours: 0, batchSize: 10, concurrency: 4, perAccountTries: DEF.perAccountTries, perTargetTries: DEF.perTargetTries };

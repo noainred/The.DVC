@@ -7,7 +7,7 @@ import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
 import { AD_LABEL, ALT_HELP, ALT_LABEL, CHANNEL_LABEL, altTone, OP_KINDS, execLabel, fmtTs, parseExtraLines, rowStatus } from './pwText.js';
-import { ActMsg, Badge, Kpi, Note, OtpField, StaleNote, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Kpi, Note, OtpField, StaleNote, TWIN_HELP, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const SHOW_LIMIT = 100;
 
@@ -80,16 +80,18 @@ export default function PwTargets({ status, onNew }) {
           <button type="button" className="btn" disabled={!picked.size} onClick={() => setPicked(new Set())}>고르기 비우기</button>
           <ActMsg msg={act.msg} />
         </div>
-        <STable minWidth={1140} limit={SHOW_LIMIT}>
-          <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>통로</th><th>AD</th><th>실행 위치</th><th>비밀번호 상태</th><th title={ALT_HELP}>다른 경로</th><th>마지막 변경</th><th data-nosort="">종류 지정</th></tr></thead>
+        <STable minWidth={1280} limit={SHOW_LIMIT}>
+          <thead><tr><th data-nosort="">선택</th><th>서버</th><th>주소</th><th>법인</th><th>종류</th><th>통로</th>{kind === 'os' ? <th title={TWIN_HELP}>같은 서버</th> : null}<th>AD</th><th>실행 위치</th><th>비밀번호 상태</th><th title={ALT_HELP}>다른 경로</th><th>마지막 변경</th><th data-nosort="">종류 지정</th></tr></thead>
           <tbody>
             {facets.shown.map((r) => {
               const st = rowStatus(r, labels.state);
               return (
                 <tr key={r.key}>
                   <td><input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /></td>
-                  <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}<TwinNote twin={r.twin} /></td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
+                  <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
                   <td style={{ maxWidth: 190, overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
+                  {/* 같은 서버(시안 ⑫ — 사용자 결정 '별도 열'): 짝이 있으면 배지 + 짝 이름, 없으면 '—'(정렬에서 항상 뒤) */}
+                  {kind === 'os' ? <td data-pw-twin="" data-sort={r.twin?.key ? (r.twin.name || r.twin.key) : ''} style={{ minWidth: 200, maxWidth: 260, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.twin?.key ? <><Badge tone="blue" title={TWIN_HELP}>같은 서버</Badge> {r.twin.name || r.twin.key}</> : <span className="muted">—</span>}</td> : null}
                   <td>{AD_LABEL[r.ad] || '모름'}{r.adDc ? ' · DC' : ''}{r.laps ? ' · LAPS' : ''}</td>
                   <td>{execLabel(r.exec)}</td>
                   <td data-sort={st.k}><Badge tone={st.tone}>{st.label}</Badge></td>
@@ -110,6 +112,7 @@ export default function PwTargets({ status, onNew }) {
         </STable>
         {facets.shown.length > SHOW_LIMIT ? <Note>{facets.shown.length.toLocaleString()}대 가운데 앞 {SHOW_LIMIT}대만 보입니다 — 법인 · 종류 · 검색으로 좁히세요.</Note> : null}
         {!facets.shown.length ? <Note>조건에 맞는 서버가 없습니다.</Note> : null}
+        {kind === 'os' ? <Note>‘같은 서버’ 는 두 줄 모두 대상으로 둡니다. 실행할 때 먼저 닿은 통로가 바꾸고, 나중 통로는 그 값이 맞는지만 확인합니다.</Note> : null}
         <Note>VM 은 vCenter 의 게스트 작업(VMware Tools)으로, 물리 Linux 는 SSH 로, ESXi 는 vCenter 를 거쳐, iDRAC 은 Redfish 로 바꿉니다. 물리 Windows 는 WinRM(HTTPS · NTLM — 포트는 설정 탭)으로 바꿉니다. 서버의 WinRM 인증서를 먼저 승인해야 하고, HTTPS 리스너가 없거나 NTLM 을 막은 서버는 접속되지 않습니다.</Note>
       </div>
 

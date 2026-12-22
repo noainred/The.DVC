@@ -103,7 +103,11 @@ test('③ 본인 OTP 를 받는 라우트는 전부 형식 검사 표(PRE_OTP)�
   assert.match(own, /verifyUserOtp\(name, req\.body\?\.otp\)/);
   // 표 · 회차 만들기 형식 검사는 요청만 본다 — 원장 · 금고 · 대상 목록 · 설정 파일 · 등록부를 읽는 호출이 없다(OTP 없이 서버 상태를 캐묻는 통로 금지)
   const table = src.slice(src.indexOf('export const PRE_OTP'), src.indexOf('async function vaultState'));
-  const fmt = src.slice(src.indexOf('export async function createOpFormat'), src.indexOf('const noFormat'));
+  // 회차 만들기 형식 검사는 ops.js 의 한 벌이다(v3.118 수정 Y10 — 라우트는 그 함수를 부르는 얇은 길 · createOp 도 같은 함수를 첫 줄에서 부른다)
+  const opsSrc = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'ops.js'), 'utf8'));
+  const fmt = opsSrc.slice(opsSrc.indexOf('export function createOpFormat'), opsSrc.indexOf('export async function createOp('));
+  assert.match(src.slice(src.indexOf('export async function createOpFormat'), src.indexOf('const noFormat')), /O\.createOpFormat\(b\)/, '라우트는 ops.createOpFormat 을 부른다(두 벌이 아니다)');
+  assert.match(opsSrc.slice(opsSrc.indexOf('export async function createOp('), opsSrc.indexOf('const settings = loadSettings()')), /createOpFormat\(input\)/, 'createOp 도 같은 함수를 설정 · 대상 목록을 읽기 전에 부른다');
   for (const [name, seg] of [['PRE_OTP', table], ['createOpFormat', fmt]]) {
     assert.ok(seg.length > 200, name);
     assert.equal(/loadSettings|pendingSettings|pwDb|loadTargets|vaultOk|vaultState|keyReady|listLinks|listExtra|opRow|opView|assertCorp|corpNames|currentValue|listLedger|readJsonFile|fingerprint|recover\(|ledger\.js|db\.js|targets\.js|runner\.js|fs\./.test(seg), false, `${name} 는 서버 상태를 읽지 않는다`);
@@ -168,6 +172,7 @@ test('③ 형식 검사 표 — 라우트마다 틀린 본문은 400, 맞는 본
     ['post /pwrotate/ledger/reveal', {}, [{}, { key: 'x:1' }, { account: 'root' }, { key: 'x:1', account: 'root', which: 'all' }, { key: 7, account: 'root' }], [{ key: 'x:1', account: 'root' }, { key: 'x:1', account: 'root', which: 'dropped' }]],
     ['post /pwrotate/ledger/rederive', {}, [{ seed: 'long-enough-seed-0001' }, { key: 'x:1', account: 'root' }, { key: 'x:1', account: 'root', seed: 'short' }, { key: 'x:1', account: 'root', seed: 'long-enough-seed-0001', opId: 7 }], [{ key: 'x:1', account: 'root', seed: 'long-enough-seed-0001' }]],
     ['post /pwrotate/ledger/offsite', {}, [{}, { passphrase: 'short' }, { passphrase: 'alllowercaseletters-only' }], [{ passphrase: 'Long-Enough#Phrase-01' }]],
+    ['post /pwrotate/campaigns/rejudge', {}, [{}, { campaign: 7 }, { campaign: '' }, { campaign: ['a'] }], [{ campaign: '2026-12 긴급' }]],
     ['put /pwrotate/ad/:id', { id: 'vc1' }, [{}, { ...link, url: 'ldap://dc1.corp.example' }, { ...link, url: 'ldaps://127.0.0.1' }, { ...link, baseDn: '' }, { ...link, password: 7 }], [link, { ...link, password: 'Reader#Pw1' }]],
   ];
   const seen = new Set();
@@ -221,7 +226,7 @@ test('① 닫기 · 취소 확인 창의 수 — 거둘 예정 값 · 남는 서
   db.run("UPDATE op_targets SET state = 'check' WHERE op_id = ? AND key = 'c:1'", op.id); db.run("UPDATE ledger SET phase = 'check' WHERE plan_op = ? AND key = 'c:1'", op.id);
   const r = await call('get /pwrotate/ops/:id/close-preview', { params: { id: op.id } });
   assert.equal(r.code, 200); assert.equal(r.headers['Cache-Control'], 'no-store');
-  assert.deepEqual(Object.keys(r.body).sort(), ['attentionLeft', 'candidates', 'closed', 'dropServers', 'dropValues', 'id', 'ok', 'started', 'status'], '수와 상태뿐 — 값 · 지문 · 계정 이름 · 서버 이름 없음');
+  assert.deepEqual(Object.keys(r.body).sort(), ['attentionLeft', 'candidates', 'changed', 'checkLeft', 'closed', 'dropServers', 'dropValues', 'id', 'ok', 'sentChanges', 'started', 'status', 'total', 'unknownLeft'], '수와 상태뿐 — 값 · 지문 · 계정 이름 · 서버 이름 없음');
   assert.equal(r.body.dropValues, plan.values - 2); assert.equal(r.body.dropServers, 2); assert.equal(r.body.attentionLeft, 2);
   const text = JSON.stringify(r.body);
   assert.equal(/Old#Pass1|root|srv-|c:0/.test(text), false);
@@ -455,7 +460,7 @@ test('화면 — 닫기 · 취소 · 미변경 정리는 확인 창을 거친다
   assert.match(run, /openConfirm\(\{ type: 'close', cancel: false \}\)/); assert.match(run, /openConfirm\(\{ type: 'close', cancel: true \}\)/);
   assert.match(run, /fetchJson\(`\/admin\/pwrotate\/ops\/\$\{id\}\/close-preview`\)/, '수는 서버가 준다');
   assert.match(run, /ready=\{!!pv && !err\}/, '수를 읽지 못하면 실행을 열지 않는다');
-  assert.match(run, /pv\.dropValues/); assert.match(run, /pv\.attentionLeft/);
+  assert.match(run, /pv\.dropValues/); assert.match(run, /pv\.unknownLeft/); assert.match(run, /pv\.checkLeft/);   // 시안 ⑪ 5줄 — 남는 서버를 '결과 모름' · '확인 필요' 두 줄로(v3.118 수정 Y4)
   // 미변경 정리 — 체크한 뒤에만 · 확인 표지를 보낸다
   assert.equal((run.match(/post\('resolve', 'resolve'/g) || []).length, 1);
   assert.match(run, /post\('resolve', 'resolve', \{ key: confirm\.row\.key, confirmed: true \}/);
@@ -463,14 +468,14 @@ test('화면 — 닫기 · 취소 · 미변경 정리는 확인 창을 거친다
   assert.match(run, /서버에서 직접 확인했습니다/); assert.match(run, /openConfirm\(\{ type: 'resolve', row: r \}\)/);
   // twin — 없으면 아무것도 그리지 않는다 · 대상 탭 · 진행 탭
   assert.match(common, /export function TwinNote\(\{ twin \}\) \{\s*if \(!twin \|\| typeof twin !== 'object' \|\| !twin\.key\) return null;/);
-  assert.match(run, /<TwinNote twin=\{r\.twin\} \/>/); assert.match(targets, /<TwinNote twin=\{r\.twin\} \/>/);
+  assert.match(run, /<TwinNote twin=\{r\.twin\} \/>/); assert.match(targets, /r\.twin\?\.key \?/, '대상 탭은 별도 열(시안 ⑫ — v3.118 수정 Y2)'); assert.equal(/<TwinNote/.test(targets), false);
   // 새 값 만들기 — 견주지 못한 수 · 새 사유 문구는 서버 표(labels)에서
   assert.match(run, /x\.uncompared > 0/); assert.match(run, /planFail\.uncompared > 0/);
   assert.match(run, /labels\.issue\[i\] \|\| labels\.reason\?\.\[i\] \|\| i/);
   const text = read('pwText.js');
   assert.equal(/twin-changed|same-as-current/.test(text + run + common + targets), false, '새 사유 문구를 웹에 두 벌로 두지 않는다(서버 labels)');
   // 설정 — 법인별 시간대 표: 공용 Select · STable · 상한은 API 값
-  assert.match(settings, /function TzByCorp\(/); assert.match(settings, /<Select className="input" value=\{corp\}/); assert.match(settings, /<STable minWidth=\{520\}>/);
+  assert.match(settings, /function TzByCorp\(/); assert.match(settings, /<Select className="input" value=\{corp\}/); assert.match(settings, /<STable minWidth=\{760\}>/);
   assert.match(settings, /max=\{L\.tzByCorp \?\? null\}/, '상한 숫자를 화면에 박지 않는다');
   assert.match(settings, /sub\('window', \{ tzByCorp: m \}\)/, '지도를 통째로 보낸다');
   assert.match(settings, /status\.weakenText\?\.\['window-moved'\]/, '약화 문구는 서버 값');

@@ -18,8 +18,9 @@
  *  · 정직한 한계: 포탈 **밖**에서 그 계정을 쓰는 곳(백업 · 모니터링 · 스크립트)은 찾지 못한다.
  */
 import { CREDSYNC_REASONS } from './sanitize.js';
-import { noteRunStart, noteRunEnd } from './inflight.js';
+import { noteRunStart, noteRunEnd, runningPwrotateWork } from './inflight.js';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { config } from '../config.js';
 import { createYielder } from '../util/timeSlice.js';
@@ -367,8 +368,21 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
       if (mine.edge + anon.edge) out.errors.push('edge-copy-failed');
       if (mine.local + anon.local) out.errors.push('guest-copy-failed');
     }
-    const single = op.cfg?.method === 'single';
-    const db = await pwDb();
+    await sharedPass(out, { db: await pwDb(), L, kind: op.kind, campaign: String(op.campaign ?? ''), single: op.cfg?.method === 'single', ownOp: op.id, by, _deps });
+  } catch (e) {
+    out.errors.push(String(e?.code || 'internal').slice(0, 40));
+  } finally { if (noted) noteRunEnd(noted); }
+  return out;
+}
+
+/**
+ * 공통 값 판정 · 갱신의 본체 — 회차를 닫을 때(`syncSharedForOp` · `ownOp` = 닫는 회차)와 작전 단위 다시 판정(`rejudgeShared` · `ownOp` = null)이 **같은 코드**를 돈다.
+ * 다른 점은 하나: `ownOp` 가 있으면 그 회차가 직접 검증한 서버가 하나는 있는 공통 값만 보고, 없으면(사람이 고른 다시 판정) 이 작전이 검증한 서버가 하나라도 있는 공통 값을 본다.
+ * 갱신 조건(쓰는 서버 **전부**가 이 작전에서 검증됐고 원장의 현재 값이 한 값 · 단일 비밀번호 방식)은 같다. 던질 수 있다(부르는 쪽이 요약의 errors 로 받는다).
+ */
+async function sharedPass(out, { db, L, kind, campaign, single, ownOp = null, by = '', _deps = null }) {
+  {
+    const op = { id: ownOp, kind, campaign };
     // v3.118(사용자 결정 '작전 단위로' — 재현: 같은 작전을 법인별 회차 둘로 나누면 어느 회차도 '전부' 를 채우지 못해 공통 값이 영영 낡은 채였다):
     //   **같은 작전 이름(campaign)의 어느 회차에서든** 검증됐고 지금도 원장의 현재 값인 (서버, 계정). 원장 행의 campaign 은 그 현재 값을 검증한 회차의 작전 이름이다
     //   (`commitVerified` 가 적고, 포탈이 검증하지 않은 값이 현재 값 자리에 오면 `markCheck` 가 비운다) — 닫힌 회차 · 이력이 정리된 회차의 것도 원장에 남아 있다.
@@ -381,12 +395,16 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
     const verified = new Map();   // key → Map<계정 소문자, 원장의 계정 이름> — 이 작전 전체
     const own = new Set();        // `${key}\n${계정 소문자}` — 그중 이 회차가 직접 검증한 것
     const ownKeys = new Set();
-    for (const r of db.all("SELECT l.key AS key, l.account AS account, EXISTS (SELECT 1 FROM ledger_hist h WHERE h.op_id = ? AND h.key = l.key AND h.account = l.account AND h.event = 'verified') AS mine FROM ledger l WHERE l.campaign = ? AND l.phase = 'verified' AND l.plan IS NULL AND l.cur IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account)", op.id, String(op.campaign ?? ''))) {
+    const DONE_SQL = "FROM ledger l WHERE l.campaign = ? AND l.phase = 'verified' AND l.plan IS NULL AND l.cur IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account)";
+    // 작전 단위 다시 판정(ownOp 없음)은 '직접 검증한 회차' 조건이 없다 — 전부 mine. 어느 쪽이든 한 문장이다.
+    const doneRows = db.all(`SELECT l.key AS key, l.account AS account, ${ownOp ? "EXISTS (SELECT 1 FROM ledger_hist h WHERE h.op_id = ? AND h.key = l.key AND h.account = l.account AND h.event = 'verified')" : '1'} AS mine ${DONE_SQL}`,
+      ...(ownOp ? [op.id] : []), String(op.campaign ?? ''));
+    for (const r of doneRows) {
       if (!verified.has(r.key)) verified.set(r.key, new Map());
       verified.get(r.key).set(lc(r.account), r.account);
       if (r.mine) { own.add(`${r.key}\n${lc(r.account)}`); ownKeys.add(r.key); }
     }
-    if (!own.size) return out;
+    if (!own.size) return;
     const memo = new Map();
     const pause = createYielder();
     const valueOf = async (key, acct) => {   // 값은 이 함수 안에서만 — 밖으로는 지문과(갱신할 때) 값 하나만 나간다
@@ -442,7 +460,7 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
           if (r?.ok) out.accounts.updated += 1; else { out.accounts.failed += 1; out.accounts.stale += 1; }
         }
       }
-      await syncGuestShared({ D, out, judge, touched: await touchedVcenters(db, op.id, ownKeys) });
+      await syncGuestShared({ D, out, judge, touched: await touchedVcenters(db, { opId: ownOp, campaign: op.campaign }, ownKeys) });
     } else if (op.kind === 'idrac') {
       const D = _deps || {};
       const [SR, R] = await Promise.all([D.scanRanges || import('../idrac/scanRanges.js'), D.idrac || import('../idrac/registry.js')]);
@@ -489,10 +507,84 @@ export async function syncSharedForOp(opId, { by = '', _deps = null } = {}) {
         }
       }
     }
+  }
+}
+
+/** 다시 판정이 도는 작전(이름) — 같은 작전을 두 번 겹쳐 돌리지 않는다(메모리). */
+const _rejudging = new Set();
+/** 다시 판정을 거절하는 사유 코드(고정 문구 — 값 · 계정 이름 없음). */
+export const REJUDGE_CODES = Object.freeze({
+  'bad-campaign': '작전 이름이 없습니다',
+  'not-found': '그 이름의 작전(회차)이 없습니다',
+  'op-open': '이 작전에 닫히지 않은 회차가 있습니다 — 회차를 전부 닫거나 취소한 뒤에 다시 판정하세요',
+  running: '이 작전의 회차가 돌고 있습니다(검증 · 재검증 · 닫기 뒤 갱신) — 끝난 뒤에 다시 판정하세요',
+  busy: '이 작전의 다시 판정이 이미 돌고 있습니다',
+  disabled: '이 작전의 회차는 전부 저장 계정 자동 갱신을 꺼 두었습니다',
+  internal: '내부 오류',
+});
+
+/**
+ * 공통 계정의 **작전 단위 다시 판정**(v3.118 점검 한계12 — 사람이 고른다 · 라우트가 본인 OTP · 감사를 건다).
+ * 회차를 닫을 때의 갱신(`syncSharedForOp`)은 '닫는 회차가 직접 검증한 서버가 하나는 있는' 공통 값만 본다 — 그 회차를 닫은 **뒤에** 같은 작전의 다른 서버가 뒤늦게 검증되면
+ * (닫힌 회차의 뒤늦은 검증 · 짝 값 반영) 그 공통 값은 다시 볼 기회가 없었다. 이 함수는 그 조건 없이 작전 전체로 다시 본다. 갱신 조건 자체는 같다(`sharedPass`).
+ *  · **그 작전의 회차가 전부 닫힘 · 취소 상태일 때만** — 열린 회차가 있으면 `op-open`, 닫힌 회차의 검증 · 닫기 뒤 갱신이 돌고 있으면 `running`(거절 — 아무것도 쓰지 않는다).
+ *  · 저장 계정 자동 갱신을 꺼 둔 회차뿐인 종류(OS · iDRAC)는 보지 않는다. 단일 비밀번호 방식은 그 종류의 (갱신을 켠) 회차가 **전부** 단일일 때만으로 본다
+ *    (하나라도 다른 방식이면 예전처럼 '낡음' 으로만 센다 — 값이 전부 같아도 쓰지 않는다 · 안전 방향).
+ *  · 반환은 `syncSharedForOp` 의 요약(ran · accounts · scanRanges · guestShared · guestScans · idracAccounts · errors)에 `ok` · `code` · 합계(`updated` · `skipped` = 낡음 ·
+ *    `failed` · `reasons` = 오류 코드별 수) · `note`(`sharedSyncNote` 한 줄)를 더한 것이다. **값 · 지문 · 계정 이름은 없다**(수와 코드만). 던지지 않는다.
+ * @param {string} campaign 작전 이름(회차의 campaign 과 글자 그대로 같아야 한다)
+ * @returns {Promise<{ok:boolean, code?:string, updated:number, skipped:number, failed:number, reasons:Record<string, number>, note:string, ran:boolean,
+ *   accounts:{updated:number, stale:number, failed:number}, scanRanges:object, guestShared:object, guestScans:object, idracAccounts:object, errors:string[]}>}
+ */
+export async function rejudgeShared(campaign, { by = '', _deps = null } = {}) {
+  const tally = () => ({ updated: 0, stale: 0, failed: 0 });
+  const out = { ran: false, accounts: tally(), scanRanges: tally(), guestShared: tally(), guestScans: tally(), idracAccounts: tally(), errors: [] };
+  const done = (ok, code) => {
+    let updated = 0; let skipped = 0; let failed = 0; const reasons = {};
+    for (const k of ['accounts', 'scanRanges', 'guestShared', 'guestScans', 'idracAccounts']) { updated += out[k].updated; skipped += out[k].stale; failed += out[k].failed; }
+    for (const e of out.errors) reasons[e] = (reasons[e] || 0) + 1;
+    const note = ok ? sharedSyncNote(out) : (REJUDGE_CODES[code] || REJUDGE_CODES.internal);
+    return { ok, ...(code ? { code } : {}), updated, skipped, failed, reasons, note, ...out };
+  };
+  const name = typeof campaign === 'string' ? campaign : '';
+  if (!name) return done(false, 'bad-campaign');
+  if (_rejudging.has(name)) return done(false, 'busy');
+  _rejudging.add(name);
+  let noted = '';
+  try {
+    const [L, { pwDb }] = await Promise.all([import('./ledger.js'), import('./db.js')]);
+    const db = await pwDb();
+    const ops = db.all('SELECT id, status, kind, cfg FROM ops WHERE campaign = ?', name);
+    if (!ops.length) return done(false, 'not-found');
+    if (ops.some((o) => o.status !== 'done' && o.status !== 'cancelled')) return done(false, 'op-open');
+    // 닫힌 회차도 검증 · 재검증 · 닫기 뒤 갱신은 돈다(상태는 '닫음' 그대로) — 도는 중이면 원장이 움직인다. 업그레이드 대기 목록(inflight)이 그 사실을 안다.
+    const live = new Set(runningPwrotateWork().map((w) => w.key));
+    if (ops.some((o) => live.has(`pwrotate:run:${o.id}`) || live.has(`pwrotate:run:shared:${o.id}`))) return done(false, 'running');
+    const byKind = new Map();
+    for (const o of ops) {
+      let cfg = null; try { cfg = JSON.parse(o.cfg); } catch { cfg = null; }
+      if (!cfg || typeof cfg !== 'object' || cfg.settings?.credSync === false) continue;   // 갱신을 꺼 둔 회차 · 설정을 못 읽은 회차는 근거로 삼지 않는다
+      if (o.kind !== 'os' && o.kind !== 'idrac') continue;                                   // 공통 값이 있는 종류만(ESXi 는 저장하는 곳이 없다)
+      const k = byKind.get(o.kind) || { single: true, ids: [] };
+      if (cfg.method !== 'single') k.single = false;
+      k.ids.push(o.id); byKind.set(o.kind, k);
+    }
+    if (!byKind.size) return done(false, 'disabled');
+    out.ran = true;
+    noted = `shared:campaign:${crypto.createHash('sha256').update(name).digest('hex').slice(0, 24)}`; noteRunStart(noted, 'shared');   // 쓰는 동안 업그레이드 재시작이 끼어들지 않게(이름 원문은 싣지 않는다)
+    flushGuestCopiesFinal();
+    if (byKind.has('os')) {
+      let edge = 0; let local = 0;
+      for (const id of [...byKind.get('os').ids, '']) { const c = takeCopyFailed(id); edge += c.edge; local += c.local; }
+      if (edge) out.errors.push('edge-copy-failed');
+      if (local) out.errors.push('guest-copy-failed');
+    }
+    for (const [kind, k] of byKind) await sharedPass(out, { db, L, kind, campaign: name, single: k.single, ownOp: null, by, _deps });
+    return done(true);
   } catch (e) {
     out.errors.push(String(e?.code || 'internal').slice(0, 40));
-  } finally { if (noted) noteRunEnd(noted); }
-  return out;
+    return done(false, 'internal');
+  } finally { if (noted) noteRunEnd(noted); _rejudging.delete(name); }
 }
 
 /**
@@ -603,9 +695,13 @@ async function syncGuestShared({ D, out, judge, touched }) {
 }
 
 /** 이 회차가 VM 을 검증한 vCenter — 대상 행의 vcenterId 로 센다(반증 2회차 N2-b: vCenter id 에 콜론이 있을 수 있어 키 접두로 가르면 'vc' 와 'vc:x' 가 섞인다). 한 문장. */
-async function touchedVcenters(db, opId, ownKeys) {
+async function touchedVcenters(db, { opId = null, campaign = '' }, ownKeys) {
   const set = new Set();
-  for (const r of db.all("SELECT key, corp FROM op_targets WHERE op_id = ? AND key LIKE 'vm:%'", opId)) if (r.corp && ownKeys.has(r.key)) set.add(String(r.corp));   // VM 행의 corp = vcenterId
+  // 작전 단위 다시 판정(opId 없음)은 그 작전의 회차 전체의 VM 행을 한 문장으로 읽는다
+  const rows = opId
+    ? db.all("SELECT key, corp FROM op_targets WHERE op_id = ? AND key LIKE 'vm:%'", opId)
+    : db.all("SELECT t.key AS key, t.corp AS corp FROM op_targets t JOIN ops o ON o.id = t.op_id WHERE o.campaign = ? AND t.key LIKE 'vm:%'", String(campaign ?? ''));
+  for (const r of rows) if (r.corp && ownKeys.has(r.key)) set.add(String(r.corp));   // VM 행의 corp = vcenterId
   return (vcId) => set.has(String(vcId));
 }
 

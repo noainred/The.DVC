@@ -42,8 +42,18 @@ export const DEFAULTS = Object.freeze({
 
 const clampInt = (v, [lo, hi], d) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && typeof v !== 'boolean' && v !== '' && v != null ? Math.min(hi, Math.max(lo, n)) : d; };
 export const validTz = (tz) => { if (typeof tz !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/.test(tz)) return false; try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } };
-/** 법인의 시간대(설정에 없으면 기본 시간대). */
-export const tzOfCorp = (win, corp) => win?.tzByCorp?.[corp] || win?.tz || 'Asia/Seoul';
+/**
+ * 법인별 시간대 지도의 열쇠로 쓸 수 없는 이름(v3.118 점검 결함 7 — 재현): 지도는 평범한 객체라 `__proto__` · `constructor` · `prototype` 을 열쇠로 읽으면
+ * 그 법인의 줄이 아니라 객체의 원형 쪽 값이 나온다(`'constructor' in map` 은 늘 참 — 새로 넣는 법인 검사를 건너뛰었다). 앞뒤 공백이 붙은 열쇠는 어느 법인 id 와도 맞지 않는 채 남는다.
+ */
+const TZ_KEY_FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
+export const tzCorpKeyOk = (k) => typeof k === 'string' && !!k && k.length <= 128 && k === k.trim() && !TZ_KEY_FORBIDDEN.has(k);
+/** 법인의 시간대(설정에 없으면 기본 시간대). **자기 칸만** 본다(`Object.hasOwn` — 원형의 `constructor` 같은 이름을 그 법인의 시간대로 읽지 않는다). */
+export const tzOfCorp = (win, corp) => {
+  const m = win?.tzByCorp;
+  const own = m && typeof m === 'object' && typeof corp === 'string' && Object.hasOwn(m, corp) && typeof m[corp] === 'string' ? m[corp] : '';
+  return own || win?.tz || 'Asia/Seoul';
+};
 const HHMM = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 /**
  * 새 값 기준의 부분 입력 — **값이 온 칸만**(v3.116 점검 D3). 최소 길이가 '' · null · boolean 이면 지금 값을 유지한다(예전에는 하한 8자로 내려갔다 —
@@ -70,7 +80,7 @@ export function normalizeSettings(input = {}, base = DEFAULTS) {
   const accts = (arr, re, d) => (Array.isArray(arr) ? [...new Set(arr.map((a) => String(a ?? '').trim()).filter((a) => re.test(a)))].slice(0, LIMITS.accounts) : [...d]);
   const bw = obj(base.window) || DEFAULTS.window; const w = obj(o.window) || {};
   const bb = obj(base.breaker) || DEFAULTS.breaker; const b = obj(o.breaker) || {};
-  const tzMap = (m) => Object.fromEntries(Object.entries(obj(m) || {}).filter(([k, v]) => k.length <= 128 && validTz(v)).slice(0, LIMITS.tzByCorp));
+  const tzMap = (m) => Object.fromEntries(Object.entries(obj(m) || {}).filter(([k, v]) => tzCorpKeyOk(k) && validTz(v)).slice(0, LIMITS.tzByCorp));
   const linuxLogin = accts(o.linuxLogin, ACCOUNT_RE, base.linuxLogin);
   const winLogin = accts(o.winLogin, WIN_ACCOUNT_RE, base.winLogin);
   const keep = (arr, d) => (arr.length ? arr : (Array.isArray(d) && d.length ? [...d] : null));
@@ -121,12 +131,17 @@ export function settingsFormatIssue(input) {
   if (typeof w !== 'object' || Array.isArray(w)) return err('허용 시간 창(window)의 형식이 올바르지 않습니다 — 저장하지 않았습니다', 'bad-input');
   const show = (v) => (typeof v === 'string' ? v.slice(0, 40) : '글자가 아님');
   if (w.tz != null && w.tz !== '' && !validTz(w.tz)) return err(`기본 시간대를 알 수 없습니다(${show(w.tz)}) — IANA 이름으로 넣으세요(예: Asia/Seoul). 저장하지 않았습니다`, 'bad-timezone');
+  // 창의 시작 · 끝(결함 10 — 재현): 예전에는 HH:MM 이 아닌 값을 말없이 버리고 지금 값을 유지한 채 '저장했습니다' 로 답했다. 칸이 **왔을 때만** 본다(없음 · null = 지금 값 유지).
+  for (const [k, label] of [['start', '시작'], ['end', '끝']]) {
+    if (w[k] != null && !(typeof w[k] === 'string' && HHMM.test(w[k]))) return err(`허용 시간 창의 ${label} 시각이 올바르지 않습니다(${show(w[k]) || '빈 값'}) — 24시간 HH:MM 으로 넣으세요(예: 22:00). 저장하지 않았습니다`, 'bad-time');
+  }
   if (w.tzByCorp == null) return null;
   if (typeof w.tzByCorp !== 'object' || Array.isArray(w.tzByCorp)) return err('법인별 시간대(tzByCorp)의 형식이 올바르지 않습니다 — 저장하지 않았습니다', 'bad-input');
   const entries = Object.entries(w.tzByCorp);
   if (entries.length > LIMITS.tzByCorp) return err(`법인별 시간대는 ${LIMITS.tzByCorp}곳까지입니다 — 저장하지 않았습니다`, 'bad-input');
   for (const [corp, tz] of entries) {
     if (!corp || corp.length > 128) return err('법인별 시간대에 법인 값이 비었거나 너무 깁니다 — 저장하지 않았습니다', 'bad-input');
+    if (!tzCorpKeyOk(corp)) return err('법인별 시간대의 법인 값이 올바르지 않습니다(앞뒤 공백 · 쓸 수 없는 이름) — 저장하지 않았습니다', 'bad-input');
     if (!validTz(tz)) return err(`법인별 시간대를 알 수 없습니다(${corp.slice(0, 60)}: ${show(tz)}) — IANA 이름으로 넣으세요(예: Europe/Warsaw). 저장하지 않았습니다`, 'bad-timezone');
   }
   return null;
@@ -206,6 +221,26 @@ export function settingsDiff(before, next) {
   };
   walk(before, next, '', true);
   return out;
+}
+
+/**
+ * 감사 기록용 — 바뀐 칸의 **이름 목록**(v3.118 결함 8: 저장 감사가 2인 승인 · 시도 상한 · 단계만 적어, 허용 창 · 시간대 · 차단기가 바뀐 저장이 '무엇이 바뀌었는지' 없이 남았다).
+ *   값은 싣지 않는다(이름만 — 설정에는 비밀이 없지만 감사 상세는 300자라 값까지 적으면 뒤가 잘린다). `room` 글자 안에서 자르고, 넘치면 '외 N개'.
+ * @param {object} before @param {object} next 둘 다 normalizeSettings 를 지난 값 @param {number} [room] 쓸 수 있는 글자 수
+ */
+export function changedKeysText(before, next, room = 200) {
+  const keys = settingsDiff(before, next).map((c) => String(c.key).slice(0, 80));
+  if (!keys.length) return '바뀐 칸 없음';
+  const head = `바뀐 칸 ${keys.length}개: `;
+  const out = [];
+  for (const k of keys) {
+    const rest = keys.length - out.length - 1;
+    const tail = rest > 0 ? ` 외 ${rest}개` : '';
+    if (head.length + [...out, k].join(', ').length + tail.length > room) break;
+    out.push(k);
+  }
+  const left = keys.length - out.length;
+  return (out.length ? `${head}${out.join(', ')}${left > 0 ? ` 외 ${left}개` : ''}` : `바뀐 칸 ${keys.length}개`).slice(0, Math.max(0, room));
 }
 
 /**

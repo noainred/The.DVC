@@ -209,16 +209,20 @@ async function applyPrecheck(op, t, res) {
  *  · 기존 목록에 없던 계정은 뒤에 붙인다. **계정 이름이 목록에서 사라지는 길은 없다**(바꿀 계정을 다시 정하는 것은 사전 점검뿐이다).
  * @param {string|null} prevText op_targets.accounts @param {{accounts?:Array<{account:string, state:string, reason?:string}>, sentAccounts?:string[]}} res
  */
+const TWIN_MARKS = Object.freeze(['miss', 'unknown']);
 export function mergeAccounts(prevText, res, lockedSkip = []) {
   const out = []; const at = new Map();
   const put = (name, v) => { if (typeof name !== 'string' || !name) return; if (at.has(name)) { if (v !== undefined) out[at.get(name)] = v; } else { at.set(name, out.length); out.push(v === undefined ? name : v); } };
+  // 짝 값 확인의 표지(v3.118 점검 — 화면의 배지 재료 · 값 없음): 'miss' = 짝 값이 거부돼 이 통로에서 바꿈 · 'unknown' = 확인하지 못해 바꾸지 않음. 러너만 단다(`applyChange` — 정제 뒤).
+  //   그 계정의 새 결과가 오면 항목째 바뀐다(표지도 그 결과의 것 — 다시 돌려 풀린 '확인 못 함' 이 남지 않는다). 결과가 없으면 앞의 표지를 그대로 둔다.
+  const mark = (a) => (TWIN_MARKS.includes(a?.twin) ? { twin: a.twin } : {});
   const prev = jparse(prevText, []);
   for (const a of Array.isArray(prev) ? prev : []) {
     if (typeof a === 'string') put(a);
-    else if (a && typeof a.account === 'string') put(a.account, { account: a.account, state: a.state, reason: a.reason });
+    else if (a && typeof a.account === 'string') put(a.account, { account: a.account, state: a.state, reason: a.reason, ...mark(a) });
   }
   const seen = new Set();
-  for (const a of Array.isArray(res?.accounts) ? res.accounts : []) { if (typeof a?.account !== 'string') continue; seen.add(a.account); put(a.account, { account: a.account, state: a.state, reason: a.reason }); }
+  for (const a of Array.isArray(res?.accounts) ? res.accounts : []) { if (typeof a?.account !== 'string') continue; seen.add(a.account); put(a.account, { account: a.account, state: a.state, reason: a.reason, ...mark(a) }); }
   for (const a of Array.isArray(res?.sentAccounts) ? res.sentAccounts : []) if (typeof a === 'string' && !seen.has(a)) put(a, { account: a, state: 'sent', reason: '' });
   // 잠겨 있어 건너뛴 계정(반증 F1 — 재현): 이름만 남기면 주기 재검증이 '이 회차가 바꾼 계정' 으로 읽어 잠긴 계정에 로그인을 넣고 서버를 '확인 필요' 로 뒤집었다. 건너뜀을 적는다.
   for (const a of Array.isArray(lockedSkip) ? lockedSkip : []) if (typeof a === 'string' && !seen.has(a)) put(a, { account: a, state: 'skipped', reason: 'account-locked' });
@@ -244,14 +248,14 @@ function syncNotes(s) {
   return notes;
 }
 
-async function applyChange(op, t, input, res, { edge }) {
+async function applyChange(op, t, input, res, { edge, memo = '' }) {
   const db = await pwDb();
   if (res.attempts.length) await L.recordAttempts(op.id, res.attempts.map((a) => ({ key: t.key, ...a })));
   const planned = (await L.plannedAccounts(op.id, t.key)).map((r) => r.account);
   const fpValue = input._fpValue || new Map();
   const notes = [];
   const light = lightRow(t);
-  const twinDone = []; let distrust = false;
+  const twinDone = []; let distrust = false; let adoptFailed = false;
   const twinName = String(input._twin?.name || input._twin?.key || '').slice(0, 60);
   const untouched = ['unreachable', 'mismatch', 'excluded'].includes(res.state) || (res.state === 'failed' && !res.accounts.length);
   if (untouched) {
@@ -272,7 +276,14 @@ async function applyChange(op, t, input, res, { edge }) {
           continue;
         }
         const c = await L.adoptTwin(op.id, op.campaign, t.key, a.account, { twinKey: input._twin.key, fp });
-        if (!c.ok) { await L.unmarkSent(op.id, t.key, a.account); notes.push(`${a.account}: 원장 반영 실패(다른 통로의 값이 그 사이 달라짐 — 그 통로의 원장을 확인하세요)`); continue; }
+        if (!c.ok) {
+          // v3.118 점검 결함5(재현): 예전에는 메모만 남기고 대상은 '변경 · 검증됨' 으로 닫혔다 — 원장은 옛 값 · 쓰지 않은 예정 값인데 화면은 끝난 서버였고, 회차를 닫을 때 '확인 필요' 수에도 잡히지 않았다.
+          //   이 서버에는 아무것도 보내지 않았다(예정 값은 '보냄' 이 아니다 — 닫을 때 거둔다). 원장에 적지 못한 계정은 '확인 필요 · 내부 오류' 로 내려 사람이 보게 한다.
+          await L.unmarkSent(op.id, t.key, a.account);
+          a.state = 'check'; a.reason = 'internal'; adoptFailed = true;
+          notes.push(`${a.account}: 원장 반영 실패(다른 통로의 값이 그 사이 달라짐 — 그 통로의 원장을 확인하세요)`);
+          continue;
+        }
         twinDone.push(a.account);
         if (op.cfg.settings.credSync !== false) {
           const nv = await L.currentValue(t.key, a.account);
@@ -309,8 +320,19 @@ async function applyChange(op, t, input, res, { edge }) {
   if (input._twin && !untouched) {
     const miss = (res.twinMiss || []).filter((a) => res.accounts.some((r) => r.account === a && r.state === 'changed' && r.reason !== 'twin-changed'));
     if (miss.length) notes.push(`다른 통로(${twinName})의 값이 맞지 않아 이 통로에서 바꿈(${miss.slice(0, 5).join(', ')}) — 그 통로의 원장 값을 확인하세요`);
+    // v3.118 점검 결함4: 이 통로가 다시 바꿨으므로 **짝 통로의 원장 값은 이제 서버 값이 아니다** — 낡음 표지를 남긴다(그 값이 '끝난 계정' 으로 읽혀 다음 회차가 건너뛰거나
+    //   공통 값 갱신 · 다른 짝 확인에 쓰이지 않게). 짝 값을 실제로 준 계정만(엣지 회신의 이름만 믿고 남의 원장에 표지를 달지 않는다). 못 남겨도 본 반영은 이미 끝났다.
+    for (const a of miss) if (input.twin?.fps?.[a]) { try { await L.markTwinStale(op.id, input._twin.key, a); } catch { /* 표지는 덤이다 */ } }
+    for (const r of res.accounts) if (miss.includes(r.account)) r.twin = 'miss';   // 대상 행의 계정 목록에 남긴다(화면이 메모 문구를 파싱하지 않게)
   }
-  if (distrust && res.state === 'changed') { res.state = 'check'; res.reason = 'internal'; }
+  // 짝 값을 확인하지 못해(판정 불가) 바꾸지 않은 계정 — 미변경이어도 남긴다(왜 멈췄는지 사람이 알게)
+  if (input._twin) {
+    const unsure = (res.twinUnsure || []).filter((a) => planned.includes(a) && !res.accounts.some((r) => r.account === a && r.state !== 'pending'));
+    if (unsure.length) notes.push(`다른 통로(${twinName})의 값을 확인하지 못해 바꾸지 않음(${unsure.slice(0, 5).join(', ')}) — 다시 대기로 돌리면 다시 확인합니다`);
+    for (const r of res.accounts) if (unsure.includes(r.account)) r.twin = 'unknown';   // 손댄 계정이 하나도 없으면 계정 결과가 없다 — 그때는 대상의 사유(twin-unknown)가 말한다
+  }
+  if (memo) notes.unshift(memo);
+  if ((distrust || adoptFailed) && res.state === 'changed') { res.state = 'check'; res.reason = 'internal'; }
   db.run('UPDATE op_targets SET state = ?, reason = ?, detail = ?, accounts = ?, done_at = ?, ms = ? WHERE op_id = ? AND key = ?',
     res.state, res.reason || '', notes.join(' · ').slice(0, 300), JSON.stringify(mergeAccounts(t.accounts, res, lockedSkip)), now(), res.ms, op.id, t.key);
   if (res.survey) await saveSurvey(db, op, t, res.survey, res.state, res.reason);
@@ -365,7 +387,7 @@ async function applyVerify(op, t, res, { re = false } = {}, input = null) {
  *  · 검증하는 계정 = 이 회차가 **보낸** 계정만(원장 단계 sent · check). 예정 값을 열지 못하면 그 계정은 건너뛴다(옛 값으로 대신 확인하지 않는다 — 옛 값 로그인 성공이 '검증됨' 이 되면 안 된다).
  *  · 경유(로그인) 계정의 값 = 그 계정을 보냈으면 예정 값, 아니면 원장의 현재 값, 그것도 없으면 사전 점검에서 맞은 후보(combo).
  */
-async function verifyInput(op, t, { re = false } = {}, cands = []) {
+async function verifyInput(op, t, { re = false } = {}, cands = [], twin = null) {
   const ref = jparse(t.ref, {});
   const base = { key: t.key, channel: t.channel, family: ref.family, host: ref.host, port: ref.port, vcenterId: ref.vcenterId, moref: ref.moref, esxHost: ref.esxHost };
   const login = t.login_account || '';
@@ -384,18 +406,35 @@ async function verifyInput(op, t, { re = false } = {}, cands = []) {
     else if (live.has(login)) viaValue = await valueOf(login);
     else {
       viaValue = await cur(login);
-      if (!viaValue) { const combo = jparse(t.combo, null); if (combo?.a === login && combo.fp) viaValue = cands.find((c) => c.fp === combo.fp)?.value || null; }
+      if (!viaValue) {
+        const combo = jparse(t.combo, null);
+        const comboFp = combo?.a === login && typeof combo.fp === 'string' ? combo.fp : '';
+        // v3.118 점검(추정 → 재현): 로그인 계정이 **짝(다른 통로)의 값**으로 들어간 서버 — 그 값은 이 대상의 원장에도 후보에도 없어 경유 값을 못 찾았고,
+        //   경유 없이 다른 계정(root)을 직접 확인하러 갔다. 짝이 이 작전에서 검증한 그 계정의 값을 쓴다: 사전 점검이 그 값으로 들어갔거나(지문이 같다),
+        //   사전 점검 **뒤에** 짝이 그 계정을 바꿨을 때(사전 점검의 조합은 낡았다). 이 서버에서 이미 거부된 짝 값은 쓰지 않는다(잘못 이어진 짝).
+        let tv = null;
+        if (twin?.key) {
+          tv = (await L.twinValues(op.campaign, twin.key)).find((x) => x.account === login) || null;
+          if (tv && (await L.attemptState(t.key)).rejected.has(`${login}\n${tv.fp}`)) tv = null;
+        }
+        const cand = comboFp ? (cands.find((c) => c.fp === comboFp)?.value || null) : null;
+        if (tv && (comboFp === tv.fp || !cand || (Number(tv.at) || 0) > (Number(t.pre_at) || 0))) viaValue = tv.value;
+        else viaValue = cand;
+      }
     }
   }
   return { ...base, verify, via: login && viaValue ? { account: login, value: viaValue } : null, _fps: fps };
 }
+
+/** 승인 뒤 '시작 안 함' 회신을 받은 대상의 메모(고정 문구 — 엣지가 보낸 문구는 싣지 않는다). */
+export const AFTER_GO_MEMO = '엣지가 시작 승인 뒤 시작 안 함을 알림 — 다음 변경 전에 검증';
 
 async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   const db = await pwDb();
   const set = op.cfg.settings;
   const inputs = [];
   for (const t of chunk) {
-    if (mode === 'verify') { inputs.push({ t, input: await verifyInput(op, t, opts, cands) }); continue; }
+    if (mode === 'verify') { inputs.push({ t, input: await verifyInput(op, t, opts, cands, run.twins?.get(t.key) || null) }); continue; }
     const input = await buildTargetInput(op, t, cands);
     // 같은 서버의 다른 통로(짝)가 이 작전에서 검증한 값이 있으면 먼저 확인하게 붙인다(사전 점검 · 변경 — 옛 후보로 거부를 쌓지 않는다)
     const twin = run.twins?.get(t.key);
@@ -421,14 +460,22 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
   if (mode === 'verify' && !opts?.re) for (const x of inputs) if (!x.input.verify.length) await applyVerify(op, x.t, { accounts: [] }, opts, x.input);
   if (mode === 'change' && send.length) db.tx(() => { for (const x of send) db.run("UPDATE op_targets SET state = 'running', started_at = ? WHERE op_id = ? AND key = ?", now(), op.id, x.t.key); });
 
-  let edgeUnknown = false; let ok = true;
+  let edgeUnknown = false; let ok = true; let afterGo = false;
   if (send.length) {
     if (exec === 'local') {
       const r = await runBatch({ mode, targets: send.map((x) => x.input) }, { concurrency: set.concurrency, onSent: async (key, account) => { await L.markSent(op.id, key, account); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, key); } });
       pushAll(results, r);
     } else {
       const agent = exec.slice(5);
-      if (mode === 'change') for (const x of send) { for (const a of Object.keys(x.input.plan)) await L.markSent(op.id, x.t.key, a); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', now(), op.id, x.t.key); }
+      // v3.118 점검 한계13: '보냄' 표시는 큐에 넣을 때가 아니라 **실행이 시작되는 그 순간**(시작 확인 묶음 = 승인 직전 · 옛 엣지 = 인출 직전)에 남긴다 — edgeOps 가 같은 틱에서
+      //   `표시 → 승인` 순서로 부른다(동기 · 한 트랜잭션). 표시가 던지면 승인이 나가지 않는다. 예전에는 넣을 때 표시해, 줄 서 있는 동안 중앙이 재시작하면
+      //   한 번도 나가지 않은 서버가 '변경 보냄 · 결과 모름' 이 됐다. 표시 전의 대상 행은 '진행 중' + 원장 '예정' 이다(재시작 복구 `settleRunning` 이 대기로 돌린다).
+      const markStarted = mode !== 'change' ? null : () => {
+        db.tx(() => {
+          const ts = now();
+          for (const x of send) { for (const a of Object.keys(x.input.plan)) L.markSentSync(db, op.id, x.t.key, a); db.run('UPDATE op_targets SET sent_at = ? WHERE op_id = ? AND key = ?', ts, op.id, x.t.key); }
+        });
+      };
       const pub = send.map(({ input }) => ({ key: input.key, channel: input.channel, family: input.family, host: input.host, port: input.port, vcenterId: input.vcenterId, moref: input.moref, esxHost: input.esxHost, want: input.want, opts: input.opts, budgetHit: input.budgetHit, done: input.done }));
       const secret = { targets: Object.fromEntries(send.map(({ input }) => [input.key, { tries: input.tries, rootTries: input.rootTries, plan: input.plan, verify: input.verify, via: input.via, ...(input.twin ? { twin: input.twin } : {}) }])) };
       // 엣지가 자기 등록부로 수집하는 법인: 검증된 서버의 저장 값은 엣지가 그 묶음이 이미 받은 값으로 갱신한다(새 값을 따로 내려보내지 않는다 — B13)
@@ -436,13 +483,20 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
         concurrency: set.concurrency, tag: op.id,
         // 줄 서 있다가 나가는 묶음: 인출 직전에 멈춤 · 허용 시간 창을 다시 본다(넣을 때의 판정으로 최대 15분 뒤에 나가지 않게)
         guard: () => (run.stop ? '회차를 멈췄습니다' : (mode === 'change' && send.some((x) => !inWindow(set.window, tzOfCorp(set.window, x.t.corp)))) ? '변경 허용 시간이 지났습니다' : null),
+        beforeStart: markStarted,
       });
       if (r.ok && r.result?.credsync) { const n = credSyncNote(r.result.credsync); if (n) run.edgeNotes.push(n); }
       // 엣지가 '실행하지 않았다'(시한 지남) · '실행 중 오류' 로 회신한 경우를 성공 회신과 구분한다(반증 D3 — 예전에는 전 대상이 사유 없이 '변경 보냄' 으로 남았다).
       const edgeRefused = r.ok && r.result && r.result.ok === false;
-      const notSent = (!r.ok && r.notSent) || (edgeRefused && r.result.notStarted === true);
+      // v3.118 점검 한계11: **시작 승인이 나간 뒤**에 엣지가 '시작하지 않았다' 고 알린 변경 묶음 — 승인이 나갔으므로 '보내지 않음(대기)' 으로 되돌리지 않는다.
+      //   '변경 보냄 · 결과 모름' 으로 남겨(원장의 보냄 표시 · 예정 값 그대로) 기존 검증 · 사람 확인 흐름을 타게 한다 — 그 대상은 검증이 확정하기 전에는 다시 바뀌지 않는다.
+      afterGo = mode === 'change' && !r.ok && r.notSent === true && r.afterGo === true;
+      const notSent = !afterGo && ((!r.ok && r.notSent) || (edgeRefused && r.result.notStarted === true));
       if (r.ok && !edgeRefused) pushAll(results, Array.isArray(r.result?.results) ? r.result.results : []);
-      else if (notSent) {
+      else if (afterGo) {
+        edgeUnknown = true;
+        run.edgeNotes.push('엣지가 시작 승인 뒤 시작하지 않았다고 알렸습니다 — 그 서버는 검증으로 확인하세요');
+      } else if (notSent) {
         ok = false;
         if (mode === 'change') {
           for (const x of send) for (const a of Object.keys(x.input.plan)) await L.unmarkSent(op.id, x.t.key, a);
@@ -462,18 +516,18 @@ async function runChunk(op, mode, exec, chunk, cands, run, opts) {
     if (!res) {
       if (!send.includes(x) || !ok) continue;                         // 보내지 않았다
       if (mode !== 'change') continue;                                // 점검 · 검증은 결과가 없으면 그대로 둔다(지어내지 않는다)
-      res = { key: x.t.key, state: 'sent', reason: edgeUnknown ? 'edge-unknown' : 'internal', attempts: [], ms: null, survey: null, accounts: [], sentAccounts: [] };
+      res = { key: x.t.key, state: 'sent', reason: afterGo ? 'edge-after-go' : edgeUnknown ? 'edge-unknown' : 'internal', attempts: [], ms: null, survey: null, accounts: [], sentAccounts: [] };
     }
     try {
       if (mode === 'precheck') await applyPrecheck(op, x.t, res);
-      else if (mode === 'change') await applyChange(op, x.t, x.input, res, { edge: exec !== 'local' });
+      else if (mode === 'change') await applyChange(op, x.t, x.input, res, { edge: exec !== 'local', memo: afterGo ? AFTER_GO_MEMO : '' });
       else await applyVerify(op, x.t, res, opts, x.input);
     } catch (e) {
       console.warn(`[pwrotate] 결과 반영 실패(${mode}): ${String(e?.code || e?.message || e).slice(0, 120)}`);
       if (mode === 'change') db.run("UPDATE op_targets SET state = 'sent', reason = 'internal', done_at = ? WHERE op_id = ? AND key = ? AND state = 'running'", now(), op.id, x.t.key);
     }
   }
-  return ok;
+  return ok && !afterGo;   // 승인 뒤 '시작 안 함' — 이 법인 엣지와의 통신이 어긋났다. 이 법인은 여기서 멈춘다(다음 묶음을 잇지 않는다)
 }
 
 /** 차단기가 끝에서부터 읽는 건수의 여유 — 연속 실패 문구의 대수는 (연속 기준 + 이 값)에서 멈춘다(그 전에 이미 선다). */
@@ -523,7 +577,7 @@ async function execute(op, mode, rows, run, opts = {}) {
   const set = op.cfg.settings;
   // 검증도 후보를 연다(경유 계정의 옛 값 — 점검 ③-1). 닫힌 회차는 후보가 지워져 빈 목록이다. 열지 못하면 검증은 후보 없이 간다(변경 · 점검은 던진다).
   const cands = mode === 'verify' ? (opts.re ? [] : await openCandidates(op.id).catch(() => [])) : await openCandidates(op.id);
-  if (mode !== 'verify') run.twins = twinMapOf(db, op);
+  if (mode !== 'verify' || !opts.re) run.twins = twinMapOf(db, op);   // 검증도 짝을 안다(경유 계정이 짝 값으로 들어간 서버 — verifyInput). 재검증은 원장의 현재 값만 쓴다
   const groups = new Map();
   for (const t of rows) { if (!groups.has(t.exec)) groups.set(t.exec, []); groups.get(t.exec).push(t); }
   // v3.93 점검 ①-4(재현): 한 그룹이 던지면 poolRun 이 바로 거부돼 회차는 '멈춤' 으로 닫히는데 **다른 그룹은 계속 변경했다**(그 틈에 이어 하기 · 닫기가 열렸다).

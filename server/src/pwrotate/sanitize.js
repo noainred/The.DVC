@@ -63,6 +63,8 @@ export function sanitizeResults(mode, results, keys) {
       sentAccounts: Array.isArray(r.sentAccounts) ? r.sentAccounts.filter(isAcct).slice(0, 8) : [],
       // v3.118 — 짝(다른 통로)의 값을 확인했지만 맞지 않은 계정(이름만 · 값 없음). 메모에만 쓴다
       twinMiss: Array.isArray(r.twinMiss) ? r.twinMiss.filter(isAcct).slice(0, 8) : [],
+      // 짝 값을 확인하지 **못한**(맞는지 거부인지 가리지 못한) 계정 — 그 계정부터 바꾸지 않고 멈췄다(이름만 · 값 없음). twinMiss(거부가 분명해 다시 바꿈)와 다른 칸이다
+      twinUnsure: Array.isArray(r.twinUnsure) ? r.twinUnsure.filter(isAcct).slice(0, 8) : [],
     });
   }
   return out;

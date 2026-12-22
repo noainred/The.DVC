@@ -84,27 +84,60 @@ export function Note({ children, tone }) {
   return <div className="muted" style={{ fontSize: 12, lineHeight: 1.6, color: tone === 'amber' ? 'var(--amber)' : tone === 'red' ? 'var(--red)' : undefined, overflowWrap: 'anywhere' }}>{children}</div>;
 }
 
+/** 테두리 있는 안내 상자(시안 ⑪ 확인 창의 안내 줄 — 본문과 구별되게). tone 'amber' 는 주의. */
+export function NoteBox({ children, tone }) {
+  const amber = tone === 'amber';
+  return <div style={{ border: `1px solid ${amber ? 'var(--amber)' : 'var(--border)'}`, background: 'var(--panel-2)', borderRadius: 10, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.6, color: amber ? 'var(--amber)' : 'var(--text-dim)', overflowWrap: 'anywhere', minWidth: 0 }}>{children}</div>;
+}
+
 /**
- * 확인 창(v3.118 — 공용 `Modal` 위에 얹은 것. `window.confirm` 을 쓰지 않는다): 본문(무엇이 일어나는지 · 수)을 보인 뒤 **한 번 더 눌러야** 실행한다.
- *   `ready` 가 거짓이면 실행 버튼이 잠긴다(읽는 중 · 읽기 실패 · 확인 체크 전). 닫기 · 배경 · ESC 는 아무것도 하지 않고 닫는다.
+ * 확인 창의 숫자 줄(시안 ⑪) — 왼쪽에 이름 + 한 줄 풀이, 오른쪽에 수. rows: [{ k, label, hint, value, tone }]. 값이 없으면 '—'(0 으로 읽지 않는다).
  */
-export function ConfirmModal({ title, onClose, onConfirm, confirmLabel = '실행', ready = true, busy = false, danger = false, msg = null, children }) {
+const KV_TONE = { green: 'var(--green)', amber: 'var(--amber)', red: 'var(--red)' };
+export function KvList({ rows = [], ...rest }) {
+  return (
+    <div {...rest} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '6px 14px', alignItems: 'baseline', fontSize: 13 }}>
+      {rows.map((r) => (
+        <React.Fragment key={r.k}>
+          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{r.label}{r.hint ? <div className="muted" style={{ fontSize: 12 }}>{r.hint}</div> : null}</div>
+          <div data-pw-kv={r.k} style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 15, fontWeight: 700, color: KV_TONE[r.tone] || 'var(--text-dim)', whiteSpace: 'nowrap' }}>{r.value}</div>
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 확인 창(v3.118 · 시안 ⑪ `docs/design/admin-password-rotation/Confirm.dc.html` — 공용 `Modal` 위에 얹은 것. `window.confirm` 을 쓰지 않는다):
+ *   본문(무엇이 일어나는지 · 수)을 보인 뒤 **한 번 더 눌러야** 실행한다. 아래 줄은 시안대로 `본인 OTP [칸] [돌아가기] [실행]`.
+ *   `ready` 가 거짓이면 실행 버튼이 잠긴다(읽는 중 · 읽기 실패 · 확인 체크 전). 돌아가기 · 닫기 · 배경 · ESC 는 아무것도 하지 않고 닫는다.
+ *   `setOtp` 를 주면 OTP 칸을 아래 줄에 둔다(인증이 꺼진 데모 포탈은 묻지 않는다는 한 줄).
+ */
+export function ConfirmModal({ title, onClose, onConfirm, confirmLabel = '실행', ready = true, busy = false, danger = false, msg = null, otp = '', setOtp = null, authEnabled = true, children }) {
+  const off = !ready || busy;
   return (
     <Modal title={title} onClose={onClose} width={520}>
-      <div data-pw-confirm="" style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+      <div data-pw-confirm="" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
         {children}
         <ActMsg msg={msg} />
         <div style={{ ...rowStyle, justifyContent: 'flex-end' }}>
-          <button type="button" className="btn" onClick={onClose}>그만두기</button>
-          <button type="button" className="btn" disabled={!ready || busy} onClick={onConfirm} style={danger ? { borderColor: 'var(--red)', color: 'var(--red)' } : undefined}>{confirmLabel}</button>
+          {!setOtp ? null : !authEnabled ? <span className="muted" style={{ fontSize: 12 }}>인증이 꺼진 포탈(데모)이라 OTP 를 묻지 않습니다.</span> : (
+            <>
+              <span className="muted">본인 OTP</span>
+              <input className="input" aria-label="OTP" inputMode="numeric" autoComplete="one-time-code" value={otp} placeholder="6자리" onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 8))} style={{ width: 110, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }} />
+            </>
+          )}
+          <button type="button" className="btn" onClick={onClose}>돌아가기</button>
+          <button type="button" className="btn" disabled={!ready || busy} onClick={onConfirm} style={danger ? { background: '#7f1d1d', borderColor: '#b91c1c', color: '#fff', fontWeight: 600, opacity: off ? 0.45 : 1 } : undefined}>{confirmLabel}</button>
         </div>
       </div>
     </Modal>
   );
 }
 
-/** 같은 서버의 다른 통로 대상(v3.118 — 서버가 `twin: { key, name }` 을 줄 때만. 없으면 아무것도 그리지 않는다). */
+/** 같은 서버의 다른 통로 대상(v3.118 — 서버가 `twin: { key, name }` 을 줄 때만. 없으면 아무것도 그리지 않는다). 진행 탭의 서버 이름 아래 한 줄. */
+export const TWIN_HELP = '같은 서버가 다른 통로(VM 게스트 작업 · 서버 등록부의 SSH/WinRM)로도 대상에 있습니다 — 둘 다 변경을 시도하고, 한쪽에서 이미 바뀐 계정은 다시 바꾸지 않고 메모를 남깁니다.';
 export function TwinNote({ twin }) {
   if (!twin || typeof twin !== 'object' || !twin.key) return null;
-  return <div className="muted" data-pw-twin="" title="같은 서버가 다른 통로(VM 게스트 작업 · 서버 등록부의 SSH/WinRM)로도 대상에 있습니다 — 둘 다 변경을 시도하고, 한쪽에서 이미 바뀐 계정은 다시 바꾸지 않고 메모를 남깁니다." style={{ fontSize: 11, overflowWrap: 'anywhere' }}>같은 서버: {twin.name || twin.key}</div>;
+  return <div className="muted" data-pw-twin="" title={TWIN_HELP} style={{ fontSize: 11, overflowWrap: 'anywhere' }}>같은 서버: {twin.name || twin.key}</div>;
 }

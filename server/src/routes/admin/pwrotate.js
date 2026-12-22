@@ -30,7 +30,7 @@ const gate = [adminOnly, fleetOnly, requireSettingsOwner];
  */
 function requireOwnOtp(req, res, next) {
   const check = PRE_OTP[routeKey(req)];
-  Promise.resolve().then(() => (check ? check(req) : null)).then(() => checkOwnOtp(req, res, next)).catch((e) => { res.set('Cache-Control', 'no-store'); fail(res, e); });
+  Promise.resolve().then(() => (check ? check(req) : null)).then(() => checkOwnOtp(req, res, next)).catch((e) => { auditFormatReject(req, e); res.set('Cache-Control', 'no-store'); fail(res, e); });
 }
 function checkOwnOtp(req, res, next) {
   // v3.93 점검 ④-2(재현): 인증을 끈 포탈(AUTH_ENABLED=false)에서는 누구인지 모르는 요청이 원장 값을 열고 사본을 받고 변경을 시작했다(2인 승인도 요청자 = 승인자 = 이름 없음이라 성립하지 않는다).
@@ -50,6 +50,27 @@ const gateOtp = [...gate, requireOwnOtp];
 
 const who = (req) => req.user?.username || '';
 const audit = (req, action, target = '', detail = '') => logAudit({ user: who(req), action, target: String(target).slice(0, 120), detail: String(detail).slice(0, 300), ip: req.ip || '' });
+/**
+ * **값을 싣는 응답 셋**(열람 · 재계산 · 포탈 밖 사본)이 OTP 앞의 형식 검사에서 거절되면 감사 한 줄을 남긴다(v3.118 점검 결함 6 — 재현):
+ *   형식 검사를 OTP 앞으로 옮긴 뒤로, 권한을 가진 세션이 이 라우트를 두드린 흔적이 형식 오류일 때는 어디에도 남지 않았다(핸들러의 실패 감사는 OTP 뒤에만 있다).
+ *   남기는 것은 **라우트 · 사용자 · 사유 문구가 아닌 고정 글**뿐이다 — 본문(서버 번호 · 계정 · 씨앗 · 사본 문구)은 싣지 않는다. 형식 오류(400)가 아닌 실패는 여기서 적지 않는다.
+ */
+export const VALUE_ROUTE_LABEL = Object.freeze({
+  'post /pwrotate/ledger/reveal': '서버 비밀번호 열람',
+  'post /pwrotate/ledger/rederive': '서버 비밀번호 재계산(씨앗 파생)',
+  'post /pwrotate/ledger/offsite': '비밀번호 원장 포탈 밖 사본 만들기',
+});
+function auditFormatReject(req, e) {
+  const label = VALUE_ROUTE_LABEL[routeKey(req)];
+  if (!label || Number(e?.status) !== 400) return;
+  try { audit(req, `${label} — 형식 오류로 거절`, 'pwrotate', 'OTP 확인 전 · 요청 형식이 올바르지 않음(본문 값은 기록하지 않음)'); } catch { /* 감사 기록 실패가 응답을 막지 않는다 */ }
+}
+
+/** 설정 저장 감사 상세 — `앞 줄 · 바뀐 칸 이름 · 단독 소유자 표지` 를 300자 안에(바뀐 칸 목록이 남는 자리만큼 줄어든다 — 앞 줄과 표지는 잘리지 않게). */
+export function settingsAuditDetail(head, changedKeysText, before, next, sole = '') {
+  const room = Math.max(40, 300 - head.length - sole.length - 3);
+  return `${head} · ${changedKeysText(before, next, room)}${sole}`;
+}
 
 /** 지속 503 의 응답 code — `util/persistent503.js persistent503Body`(웹 `serviceDownText.js` 와 같은 규칙)가 '다시 보내지 않는다 · 서버 사유를 보인다' 로 읽는 꼴. */
 export const DB_503 = 'pwrotate-db-unreadable';
@@ -132,29 +153,12 @@ const REVEAL_WHICH = ['cur', 'prev', 'plan', 'dropped'];
 const routeKey = (req) => `${String(req.method || '').toLowerCase()} ${req.route?.path || ''}`;
 
 /**
- * 회차 만들기 본문의 형식 검사(순수 — 대상 목록 · 설정 · 금고를 읽지 않는다. v3.118). `ops.createOp` 의 앞부분과 **같은 순서 · 같은 문구**다(시험이 같은 입력으로 대조한다) —
- *   createOp 은 이 뒤에 설정 · 대상 목록을 읽고 후보를 봉인한다. 값(후보)은 문구에 싣지 않는다.
+ * 회차 만들기 본문의 형식 검사 — 판정은 **`ops.createOpFormat` 하나**다(v3.118: 예전에는 같은 검사가 이 파일과 `ops.createOp` 에 두 벌 있었다). 여기는 그 함수를 부르는 얇은 길뿐이다
+ *   (라우트 파일은 pwrotate 모듈을 동적으로만 읽는다 — 같은 모듈을 정적 · 동적으로 이중 import 하지 않는다). `createOp` 도 첫 줄에서 같은 함수를 부른다.
  */
 export async function createOpFormat(b = {}) {
-  const [O, P] = await Promise.all([import('../../pwrotate/ops.js'), import('../../pwrotate/policy.js')]);
-  const fmt = (reason, extra = {}) => Object.assign(bad(reason), extra);
-  for (const [k, label] of [['campaign', '작전 이름'], ['title', '제목'], ['kind', '회차 종류'], ['method', '새 비밀번호 방식'], ['singleScope', '단일 비밀번호 범위']]) {
-    if (b[k] != null && typeof b[k] !== 'string') throw fmt(`${label} 칸의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
-  }
-  if (!O.OP_KINDS.includes(b.kind)) throw fmt('회차 종류(os · esxi · idrac)를 고르지 않았습니다');
-  if (!/^[^\s][^\r\n\t]{1,79}$/.test(String(b.campaign ?? '').trim().slice(0, 80))) throw fmt('작전 이름은 2~80자여야 합니다');
-  if (!P.METHODS.includes(b.method)) throw fmt('새 비밀번호 방식을 고르지 않았습니다');
-  if (b.method === 'compose') { const n = P.normalizeRule(b.rule || {}); if (!n.ok) throw fmt(n.errors[0], { errors: n.errors }); }
-  const a = b.accounts && typeof b.accounts === 'object' ? b.accounts : {};
-  if ([a.linuxLogin, a.winLogin, a.extra].some((l) => P.directoryAccountsIn(l).length)) throw fmt(P.DIRECTORY_ACCOUNT_TEXT);
-  if (b.candidates != null && !Array.isArray(b.candidates)) throw fmt('기존 비밀번호 후보의 형식이 올바르지 않습니다(목록이어야 합니다)', { code: 'bad-input' });
-  if (Array.isArray(b.candidates) && b.candidates.length > O.MAX_CANDS) throw fmt(`기존 비밀번호 후보는 ${O.MAX_CANDS}개까지입니다`);
-  for (const [i, c] of (b.candidates || []).entries()) {
-    if (c === '' || c == null) continue;
-    if (typeof c !== 'string') throw fmt(`기존 비밀번호 후보 ${i + 1}번의 형식이 올바르지 않습니다(글자여야 합니다)`, { code: 'bad-input' });
-    if (c.length > 256) throw fmt(`기존 비밀번호 후보 ${i + 1}번이 너무 깁니다(256자까지) — 회차를 만들지 않았습니다`, { code: 'bad-input' });
-    if (/[\r\n\0]/.test(c)) throw fmt(`기존 비밀번호 후보 ${i + 1}번에 줄바꿈 · 제어 문자가 있습니다 — 회차를 만들지 않았습니다`, { code: 'bad-input' });
-  }
+  const O = await import('../../pwrotate/ops.js');
+  O.createOpFormat(b);
   return b;
 }
 
@@ -217,11 +221,13 @@ export const PRE_OTP = Object.freeze({
     if (issue) throw bad(issue);
     return null;
   },
+  // 공통 계정 다시 판정(작전 단위 — v3.118 한계 12). 작전 이름만 받는다(회차 상태 · 원장을 읽는 판정은 OTP 뒤 — credsync.rejudgeShared)
+  'post /pwrotate/campaigns/rejudge': (req) => ({ campaign: need(body(req).campaign, 80, '작전 이름(campaign)') }),
   'put /pwrotate/ad/:id': async (req) => {
     const A = await import('../../pwrotate/ad.js');
     need(idOf(req), 64, '법인');
     const b = body(req);
-    const n = A.normalizeLink({ url: b.url, baseDn: b.baseDn, bindDn: b.bindDn, domain: b.domain, ...('caPem' in b ? { caPem: b.caPem } : {}) });
+    const n = A.normalizeLink({ url: b.url, baseDn: b.baseDn, bindDn: b.bindDn, domain: b.domain, ...(Object.hasOwn(b, 'caPem') ? { caPem: b.caPem } : {}) });
     if (!n.ok) throw bad(n.reason);
     optText(b.password, '비밀번호');
     return null;
@@ -229,6 +235,23 @@ export const PRE_OTP = Object.freeze({
   'delete /pwrotate/ad/:id': (req) => ({ id: need(idOf(req), 64, '법인') }),
   'post /pwrotate/ad/:id/sync': (req) => ({ id: need(idOf(req), 64, '법인') }),
 });
+
+/**
+ * 다시 판정 결과를 응답 꼴로 추린다(순수) — **수와 코드만**: 판정 쪽이 다른 칸을 더해도 값 · 지문 · 계정 이름이 응답으로 새지 않게 아는 칸만 고른다.
+ *   reasons 는 `코드 → 수` 만(코드 꼴이 아닌 열쇠 · 수가 아닌 값은 버린다). note 는 판정 쪽의 고정 문구(300자).
+ */
+export function rejudgeView(r) {
+  const n = (v) => (Number.isFinite(Number(v)) && typeof v !== 'boolean' && v != null && v !== '' ? Math.max(0, Math.floor(Number(v))) : 0);
+  const reasons = {};
+  if (r?.reasons && typeof r.reasons === 'object' && !Array.isArray(r.reasons)) {
+    for (const [k, v] of Object.entries(r.reasons).slice(0, 40)) if (/^[a-z][a-z0-9-]{0,40}$/.test(k) && Number.isFinite(Number(v)) && typeof v !== 'boolean') reasons[k] = n(v);
+  }
+  return {
+    ok: r?.ok === true, ...(typeof r?.code === 'string' && /^[a-z][a-z0-9-]{0,40}$/.test(r.code) ? { code: r.code } : {}),
+    updated: n(r?.updated), skipped: n(r?.skipped), failed: n(r?.failed), reasons,
+    ...(typeof r?.note === 'string' && r.note ? { note: r.note.slice(0, 300) } : {}),
+  };
+}
 
 /** 값을 기록해도 되는가 — 판정은 `ledger.vaultOk` 하나(러너도 같은 함수). */
 async function vaultState(write) { const { vaultOk } = await import('../../pwrotate/ledger.js'); return vaultOk(write); }
@@ -256,17 +279,19 @@ export function registerPwRotate(adminRouter) {
     const before = S.loadSettings();
     // 법인별 시간대에 **새로 넣는** 법인은 등록부에 있는 vCenter id 여야 한다(v3.118 — 틀린 id 의 줄은 어느 법인에도 적용되지 않는 채 남는다). 이미 있던 줄은 막지 않는다(등록부에서 빠진 법인의 줄을 지울 수 있게).
     //   등록부를 읽는 검사라 OTP 뒤(여기)에 둔다.
-    { const add = Object.keys(input.window?.tzByCorp || {}).filter((c) => !(c in (before.window?.tzByCorp || {}))); if (add.length) await (await import('../../pwrotate/views.js')).assertCorps(add); }
+    { const add = Object.keys(input.window?.tzByCorp || {}).filter((c) => !Object.hasOwn(before.window?.tzByCorp || {}, c)); if (add.length) await (await import('../../pwrotate/views.js')).assertCorps(add); }
     // v3.94(사용자 결정 '권장안'): 안전장치를 약화하는 변경(2인 승인 끔 · 단계 줄임/비율 올림 · 시도 상한 올림 · 차단기 완화 · 허용 시간 창 끔)은 **다른 설정 소유자의 승인** 뒤에만 적용한다.
     //   강화 · 무관한 변경은 지금처럼 즉시. 승인할 다른 소유자가 없는 설치(단독 소유자)는 잠기지 않게 적용하되 감사 · 응답에 남긴다.
     const r = S.proposeSettings(input, { by: who(req), approvers: otherApprovers(who(req)) });
     if (!r.applied) {
-      audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 요청', 'pwrotate', `${r.pending.weak.map((w) => w.text).join(' · ')} · 아무것도 적용하지 않음`);
+      audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 요청', 'pwrotate', `아무것도 적용하지 않음 · ${S.changedKeysText(before, r.pending.settings, 120)} · ${r.pending.weak.map((w) => w.text).join(' · ')}`);
       return res.json({ ok: true, applied: false, needApproval: true, pending: r.pending, settings: before, reason: '안전장치를 약화하는 변경이라 다른 설정 소유자의 승인이 필요합니다 — 승인 전에는 아무것도 적용되지 않습니다(시한은 화면의 유효 시각).' });
     }
     const next = r.settings;
     const sole = r.soleOwner ? ` · 단독 소유자 — 승인 없이 적용(${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')})` : '';
-    audit(req, r.soleOwner ? '비밀번호 일괄 변경 설정 저장(약화 · 단독 소유자 — 승인 없이 적용)' : '비밀번호 일괄 변경 설정 저장', 'pwrotate', `2인 승인 ${before.twoPerson ? '켬' : '끔'}→${next.twoPerson ? '켬' : '끔'} · 시도 상한 계정 ${next.perAccountTries}/서버 ${next.perTargetTries} · 단계 ${next.waves.join('/')}${sole}`);
+    // 감사 상세(300자)에 **바뀐 칸 이름**을 싣는다(v3.118 결함 8 — 허용 창 · 시간대 · 차단기만 바꾼 저장이 무엇을 바꿨는지 없이 남았다). 값은 싣지 않는다 · 앞의 고정 줄과 단독 소유자 표지를 뺀 자리만큼.
+    const head = `2인 승인 ${before.twoPerson ? '켬' : '끔'}→${next.twoPerson ? '켬' : '끔'} · 시도 상한 계정 ${next.perAccountTries}/서버 ${next.perTargetTries} · 단계 ${next.waves.join('/')}`;
+    audit(req, r.soleOwner ? '비밀번호 일괄 변경 설정 저장(약화 · 단독 소유자 — 승인 없이 적용)' : '비밀번호 일괄 변경 설정 저장', 'pwrotate', settingsAuditDetail(head, S.changedKeysText, before, next, sole));
     res.json({ ok: true, applied: true, settings: next, ...(r.soleOwner ? { soleOwner: true, note: '단독 소유자 — 승인 없이 적용', weak: r.weak.map((code) => ({ code, text: S.WEAKEN_TEXT[code] || code })) } : {}) });
   }));
   adminRouter.post('/pwrotate/settings/approve', ...gateOtp, pwSafe(async (req, res) => {
@@ -274,7 +299,7 @@ export function registerPwRotate(adminRouter) {
     const { digest } = PRE_OTP['post /pwrotate/settings/approve'](req);
     const before = S.loadSettings();
     const r = S.approveSettings({ by: who(req), digest });
-    audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 · 적용', 'pwrotate', `요청 ${String(r.requestedBy).slice(0, 64)} · ${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')} · 2인 승인 ${before.twoPerson ? '켬' : '끔'}→${r.settings.twoPerson ? '켬' : '끔'}`);
+    audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 · 적용', 'pwrotate', `요청 ${String(r.requestedBy).slice(0, 64)} · 2인 승인 ${before.twoPerson ? '켬' : '끔'}→${r.settings.twoPerson ? '켬' : '끔'} · ${S.changedKeysText(before, r.settings, 120)} · ${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')}`);
     res.json({ ok: true, applied: true, settings: r.settings });
   }));
   // 취소도 본인 OTP(멈추는 방향이지만 라우트 규약 — OTP 없는 쓰기를 늘리지 않는다). 승인할 사람이 다른 사람의 요청을 거절하는 길이기도 하다.
@@ -424,6 +449,21 @@ export function registerPwRotate(adminRouter) {
     res.json({ ...r, ...(shared ? { sharedSync: shared } : {}) });
   }));
 
+  /**
+   * 공통 계정 다시 판정(v3.118 한계 12) — **작전 단위**: 닫을 때의 판정(`syncSharedForOp`)은 그 회차가 직접 검증한 서버만 본다. 작전을 회차 여럿으로 나눠 돌리면
+   *   마지막 회차를 닫을 때 앞 회차의 서버가 빠져 공통 계정이 갱신되지 않은 채 남을 수 있다 — 그 작전의 회차가 전부 닫힌 뒤 사람이 한 번 더 판정하게 한다.
+   *   도는 회차가 있으면 판정 쪽이 거절 코드를 준다(여기서 넘겨짚지 않는다). 응답은 **수와 코드만**(값 · 지문 · 계정 이름 없음) · 본인 OTP · 감사.
+   */
+  adminRouter.post('/pwrotate/campaigns/rejudge', ...gateOtp, pwSafe(async (req, res) => {
+    const C = await import('../../pwrotate/credsync.js');
+    const { campaign } = PRE_OTP['post /pwrotate/campaigns/rejudge'](req);
+    const r = rejudgeView(await C.rejudgeShared(campaign, { by: who(req) }));
+    audit(req, r.ok ? '비밀번호 변경 공통 계정 다시 판정(작전 단위)' : '비밀번호 변경 공통 계정 다시 판정 거절', campaign, r.ok ? `갱신 ${r.updated} · 건너뜀 ${r.skipped} · 실패 ${r.failed}${r.note ? ` · ${r.note}` : ''}` : `${r.code || '거절'}${r.note ? ` · ${r.note}` : ''}`);
+    // 거절 코드 → 상태: 없는 작전 404 · 작전 이름 꼴 400 · 그 밖(열린 회차 · 도는 중 · 갱신 꺼짐 · 겹친 요청 · 내부 오류)은 409. 문구는 판정 쪽의 고정 문구(note)
+    const status = r.ok ? 200 : r.code === 'not-found' ? 404 : r.code === 'bad-campaign' ? 400 : 409;
+    res.status(status).json(r.ok ? r : { ...r, reason: r.note || '공통 계정을 다시 판정하지 못했습니다 — 이 작전의 회차가 전부 닫힌(또는 취소된) 뒤에 하세요.' });
+  }));
+
   /* ── 원장 ── */
   adminRouter.get('/pwrotate/ledger', ...gate, pwSafe(async (req, res) => {
     const L = await import('../../pwrotate/ledger.js');
@@ -517,7 +557,7 @@ export function registerPwRotate(adminRouter) {
     await PRE_OTP['put /pwrotate/ad/:id'](req);
     // v3.116 D11: 법인은 등록부에 있는 vCenter id 만 — 없는 법인의 연결(읽기 계정 비밀번호 포함)이 저장됐다. 이미 있는 연결의 수정은 막지 않는다(등록부에서 빠진 법인의 연결을 고쳐 쓸 수 있게).
     if (!(await A.listLinks()).some((l) => l.corp === idOf(req))) await (await import('../../pwrotate/views.js')).assertCorp(idOf(req));
-    const r = await A.saveLink(idOf(req), { url: b.url, baseDn: b.baseDn, bindDn: b.bindDn, domain: b.domain, password: b.password, ...('caPem' in b ? { caPem: b.caPem } : {}) });
+    const r = await A.saveLink(idOf(req), { url: b.url, baseDn: b.baseDn, bindDn: b.bindDn, domain: b.domain, password: b.password, ...(Object.hasOwn(b, 'caPem') ? { caPem: b.caPem } : {}) });
     audit(req, 'AD 컴퓨터 목록 연결 저장', idOf(req), `${String(b.url || '').slice(0, 120)}${r.droppedPassword ? ' · 주소 · 계정 · 인증서(CA)가 바뀌어 저장 비밀번호를 버림' : ''}`);
     res.json(r);
   }));

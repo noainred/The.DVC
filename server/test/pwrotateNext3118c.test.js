@@ -194,7 +194,8 @@ test('큐 — 시작 확인 중에는 뒤 묶음의 인출 대기 시한이 멈�
   } finally { mock.timers.reset(); E._resetForTest(); }
 });
 
-test('큐 — "시작하지 않았다" 회신(시작 확인 묶음)은 가져간 뒤든 승인 뒤든 보내지 않은 것으로 닫는다 · 문구는 중앙의 고정 문구 · 옛 방식 묶음은 예전 그대로', async () => {
+// v3.118 점검(한계11) 뒤: 승인 **뒤**의 변경 묶음은 닫기는 하되 `afterGo` 를 싣는다(부른 쪽이 '결과 모름' 으로 남긴다 — pwrotateFix3118x). 점검 · 검증 묶음과 승인 전은 예전 그대로다.
+test('큐 — "시작하지 않았다" 회신(시작 확인 묶음)은 가져간 뒤든 승인 뒤든 닫는다(승인 뒤의 변경 묶음은 afterGo 표지) · 문구는 중앙의 고정 문구 · 옛 방식 묶음은 예전 그대로', async () => {
   E._resetForTest();
   for (const started of [false, true]) {
     const p = oneJob('edge-a');
@@ -204,7 +205,9 @@ test('큐 — "시작하지 않았다" 회신(시작 확인 묶음)은 가져간
     assert.deepEqual(E.completeEdgeJob(g[0].id, 'edge-a', { ok: false, notStarted: true, reason: `EDGE-TEXT ${SECRET}` }), { ok: true });
     const r = await p;
     assert.equal(r.ok, false); assert.equal(r.notSent, true); assert.equal(r.unknown, undefined);
-    assert.match(r.reason, /서버에는 아무것도 보내지 않았습니다/); assert.equal(JSON.stringify(r).includes('EDGE-TEXT'), false, '엣지가 보낸 문구는 싣지 않는다');
+    if (started) { assert.equal(r.afterGo, true, '승인이 나간 뒤 — 보내지 않았다고 단정하지 않는다'); assert.match(r.reason, /시작 승인 뒤에 시작하지 않았다고 알렸습니다/); assert.doesNotMatch(r.reason, /서버에는 아무것도 보내지 않았습니다/); }
+    else { assert.equal(r.afterGo, undefined); assert.match(r.reason, /서버에는 아무것도 보내지 않았습니다/); }
+    assert.equal(JSON.stringify(r).includes('EDGE-TEXT'), false, '엣지가 보낸 문구는 싣지 않는다');
     assert.equal(E._peekForTest().length, 0);
   }
   // 옛 방식(표지 없는 인출) — 회신은 그대로 부른 쪽에 간다(러너가 notStarted 를 가린다 — 반증 D3)

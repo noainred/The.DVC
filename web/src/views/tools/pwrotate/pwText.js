@@ -33,6 +33,7 @@ export const HIST_EVENT = {
   'offsite-export': '포탈 밖 사본 만들기', 'prev-seal-failed': '이전 값을 봉인하지 못함', 'prev-other-key': '이전 값을 다른 키로 봉인함', 'reverify-reject': '재검증에서 현재 값이 거부됨',
   'cur-replaced': '현재 값을 로그인에 실제 쓴 값으로 바꿈(밀려난 값은 이력에 봉인돼 있으나 화면에서 열람하지 못함)',
   'cur-reject': '원장의 현재 값이 서버에서 거부됨(거부 표지를 남김)',
+  'twin-reject': '같은 서버의 다른 통로가 이 값을 거부당해 다시 바꿈(거부 표지를 남김 — 재검증하세요)',   // v3.118
 };
 export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
 

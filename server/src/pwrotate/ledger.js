@@ -126,6 +126,19 @@ export async function markSent(opId, key, account) {
   return r.changes > 0;
 }
 
+/**
+ * '보냄' 표시의 **동기** 판본(v3.118 점검 한계13) — 엣지 묶음의 시작 승인(`edgeOps` 의 `beforeStart`)이 승인을 내주기 **직전에 같은 틱에서** 부른다.
+ * 부르는 쪽이 이미 연 db 를 넘기고 한 트랜잭션으로 묶는다. 표시하지 못한 계정(예정 값이 없다 · 다른 회차의 것)이 하나라도 있으면 **던진다** — 트랜잭션이 통째로 되돌려지고
+ * 부르는 쪽은 승인을 주지 않는다('나갔는데 안 나갔다고 믿는' 길을 만들지 않는다 — 표시가 먼저 · 승인이 나중).
+ */
+export function markSentSync(db, opId, key, account) {
+  const ts = now();
+  const r = db.run("UPDATE ledger SET phase = 'sent', updated_at = ? WHERE key = ? AND account = ? AND plan_op = ? AND plan IS NOT NULL", ts, key, account, opId);
+  if (!r.changes) throw Object.assign(new Error('보냄 표시를 남기지 못했습니다(예정 값이 없습니다)'), { code: 'PW_MARK_SENT' });
+  db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', ts, key, account, opId, 'sent', '');
+  return true;
+}
+
 /** 보내지 않은 것이 확실할 때(엣지가 가져가지 않음 · 변경 명령이 거절됨) — '보냄' 표시를 거두고 예정 값은 그대로 둔다(다음 시도에 같은 값을 쓴다). */
 export async function unmarkSent(opId, key, account) {
   const db = await pwDb();
@@ -198,16 +211,25 @@ export async function markCheck(opId, key, account, { oldValue = null, event = '
  * 재검증에서 원장의 현재 값이 **거부**됐다(반증 v3.94-7) — 원장 값은 그대로 두되(사람이 가린다) '끝난 서버' 판정에서 뺀다.
  * 표지는 따로 둔 표(ledger_stale)다: 다음 회차가 이 서버를 건너뛰지 않고, 공통 계정 갱신의 '전부 검증됨' 에도 들어가지 않는다. 지우는 길은 사실상 **새 값 검증(commitVerified)** 하나다 — 거부된 서버는 '확인 필요' 가 되어 다시 재검증 대상이 아니다(다음 회차가 다시 바꾼다 · 안전 방향).
  */
-export async function markStale(opId, key, account) {
+export async function markStale(opId, key, account, { event = 'reverify-reject', histOp = opId } = {}) {
   const db = await pwDb();
   return db.tx(() => {
     if (!db.get("SELECT 1 AS x FROM ledger WHERE key = ? AND account = ? AND phase = 'verified' AND plan IS NULL", key, account)) return false;
     const had = db.get('SELECT 1 AS x FROM ledger_stale WHERE key = ? AND account = ?', key, account);
     db.run('INSERT OR REPLACE INTO ledger_stale (key, account, ts, op_id) VALUES (?,?,?,?)', key, account, now(), opId || null);
-    if (!had) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, opId || null, 'reverify-reject', '');
+    if (!had) db.run('INSERT INTO ledger_hist (ts, key, account, op_id, event, by) VALUES (?,?,?,?,?,?)', now(), key, account, histOp || null, STALE_EVENTS.includes(event) ? event : 'reverify-reject', '');
     return true;
   });
 }
+/** 낡음 표지를 남긴 까닭의 이력 이름(값 없음): 재검증 거부 · 시도에서 현재 값 거부(`recordAttempts`) · 짝 통로가 그 값을 거부당하고 다시 바꿈(v3.118). */
+export const STALE_EVENTS = Object.freeze(['reverify-reject', 'cur-reject', 'twin-reject']);
+/**
+ * 짝(같은 서버의 다른 통로)의 원장 값이 **이제 서버 값이 아니다**(v3.118 점검 결함4): 다른 통로가 그 값을 넣어 보고 거부당한 뒤 자기 예정 값으로 다시 바꿨다.
+ * 짝 대상의 원장 값은 그대로 두되(사람이 가린다) `ledger_stale` 표지를 남겨 '끝난 서버 · 끝난 계정' 질의(같은 작전 건너뛰기 · 공통 값 갱신 · 짝 값 싣기)에서 뺀다.
+ * 이력에는 회차 번호를 싣지 않는다(`recordAttempts` 의 `cur-reject` 와 같은 까닭 — 짝이 같은 회차의 대상이면 '이 회차의 마지막 이력' 판정에 끼어든다). 회차는 표지 행에 있다.
+ * 짝의 원장이 그 사이 달라졌으면(검증 상태가 아님 · 예정 값이 걸림) 표지를 남기지 않는다(false).
+ */
+export const markTwinStale = (opId, twinKey, account) => markStale(opId, String(twinKey), account, { event: 'twin-reject', histOp: null });
 export async function clearStale(key, account) { const db = await pwDb(); return db.run('DELETE FROM ledger_stale WHERE key = ? AND account = ?', key, account).changes > 0; }
 /** 질의 조각 — '재검증 거부 표지가 없는' 원장 행(별칭 a). 끝난 서버 · 끝난 계정을 묻는 곳은 전부 이것을 붙인다. */
 export const NOT_STALE = (a = 'ledger') => `NOT EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = ${a}.key AND st.account = ${a}.account)`;
@@ -244,15 +266,16 @@ export async function currentValue(key, account) {
 /**
  * 짝(같은 서버의 다른 통로 대상)이 **이 작전에서 검증한** 현재 값(메모리에서만 쓴다 — 실행 입력). 거부 표지가 있거나 못 연 값은 싣지 않는다(모르는 값을 넣지 않는다).
  * 다른 작전의 값 · 예정 값이 걸린 계정은 '방금 바꾼 값' 이 아니다 — 싣지 않는다.
- * @returns {Promise<Array<{account:string, value:string, fp:string}>>}
+ * `at` = 그 값을 검증한 시각(verified_at — 검증 입력이 '사전 점검 뒤에 바뀐 값인가' 를 가릴 때 쓴다 · 없으면 null).
+ * @returns {Promise<Array<{account:string, value:string, fp:string, at:number|null}>>}
  */
 export async function twinValues(campaign, twinKey) {
   if (!campaign || !twinKey) return [];
   const db = await pwDb();
   const out = [];
-  for (const r of db.all(`SELECT account, cur FROM ledger WHERE key = ? AND campaign = ? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND ${NOT_STALE()}`, String(twinKey), campaign)) {
+  for (const r of db.all(`SELECT account, cur, verified_at FROM ledger WHERE key = ? AND campaign = ? AND phase = 'verified' AND plan IS NULL AND cur IS NOT NULL AND ${NOT_STALE()}`, String(twinKey), campaign)) {
     const o = openStrict(r.cur);
-    if (o.ok && typeof o.value === 'string' && o.value) out.push({ account: r.account, value: o.value, fp: await fingerprint(o.value) });
+    if (o.ok && typeof o.value === 'string' && o.value) out.push({ account: r.account, value: o.value, fp: await fingerprint(o.value), at: r.verified_at ?? null });
   }
   return out;
 }
@@ -305,13 +328,28 @@ export async function sameAsCurrent(opId, items, { pause = null } = {}) {
   const want = new Map();
   for (const it of items) want.set(`${it.key}\n${it.account}`, it);
   const same = []; let uncompared = 0;
-  const rows = db.all("SELECT l.key AS key, l.account AS account, l.cur AS cur FROM ledger l JOIN op_targets ot ON ot.key = l.key WHERE ot.op_id = ? AND ot.state = 'pending' AND l.cur IS NOT NULL", opId);
+  // v3.118 점검 결함1(재현): 원장의 현재 값이 **서버 값이 아님을 아는** 칸은 견주지 않는다 — 같다고 거절하면 그 서버를 원장 값으로 되돌릴 길이 막힌다(서버는 다른 값인데 '같은 값' 이라며 거절).
+  //   (a) 거부 표지(ledger_stale — 재검증 · 시도에서 그 값이 거부됨 · 짝 통로가 다시 바꿈)가 있는 계정 — `NOT_STALE` 과 같은 기준
+  //   (b) 이 회차의 사전 점검이 **다른 값으로** 그 계정에 들어간 경우(사전 점검이 남긴 조합 combo 의 지문 ≠ 현재 값의 지문 — 로그인 계정 a/fp · su 로 확인한 root 의 rfp)
+  //   둘 다 '견주지 못한 수' 로 센다(같다고도 다르다고도 하지 않는다). 대상 수만큼 조회하지 않는다 — 표지 · 조합을 같은 한 문장에서 읽는다.
+  const rows = db.all(`SELECT l.key AS key, l.account AS account, l.cur AS cur, ot.combo AS combo,
+      EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = l.key AND st.account = l.account) AS stale
+    FROM ledger l JOIN op_targets ot ON ot.key = l.key WHERE ot.op_id = ? AND ot.state = 'pending' AND l.cur IS NOT NULL`, opId);
   for (const r of rows) {
     const it = want.get(`${r.key}\n${r.account}`);
     if (!it) continue;
+    if (r.stale) { uncompared += 1; continue; }
     const o = openStrict(r.cur);
     if (!o.ok) uncompared += 1;
-    else if (o.value === it.value) same.push({ key: r.key, account: r.account });
+    else {
+      let seenFp = '';
+      if (typeof r.combo === 'string' && r.combo) {
+        let c = null; try { c = JSON.parse(r.combo); } catch { c = null; }
+        if (c && typeof c === 'object') seenFp = c.a === r.account && typeof c.fp === 'string' && c.fp ? c.fp : (r.account === 'root' && typeof c.rfp === 'string' && c.rfp ? c.rfp : '');
+      }
+      if (seenFp && (await fingerprint(o.value)) !== seenFp) uncompared += 1;
+      else if (o.value === it.value) same.push({ key: r.key, account: r.account });
+    }
     if (pause) await pause();
   }
   return { same, uncompared };

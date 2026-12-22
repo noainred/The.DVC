@@ -20,7 +20,8 @@
  *    유실 위치별 결과(시험이 고정 — `pwrotateNext3118c`):
  *      인출 응답 유실   → 엣지는 묶음을 모른다 · 중앙은 START_MS 뒤 notSent(예전에는 회신 시한 뒤 '결과 모름')
  *      시작 요청 유실   → 엣지는 실행하지 않고 비밀을 버린다(재시도 없음) · 중앙은 START_MS 뒤(또는 엣지의 '시작 안 함' 회신으로 곧바로) notSent
- *      승인 응답 유실   → 중앙은 '시작함' 으로 안다 · 엣지는 실행하지 않는다 → 엣지의 '시작 안 함' 회신이 닿으면 notSent, 그것도 유실되면 회신 시한 뒤 '결과 모름'
+ *      승인 응답 유실   → 중앙은 '시작함' 으로 안다 · 엣지는 실행하지 않는다 → 엣지의 '시작 안 함' 회신이 닿으면 닫는다: 점검 · 검증 · AD 는 notSent,
+ *                         **변경 묶음은 notSent + `afterGo`**(부른 쪽이 '결과 모름' 으로 남긴다 — 아래). 그 회신도 유실되면 회신 시한 뒤 '결과 모름'
  *                         (실제로는 아무것도 보내지 않았지만 중앙은 알 수 없다 — 다시 보내지 않고 검증이 확정한다. 지금과 같은 안전 방향)
  *      결과 회신 유실   → 회신 시한 뒤 '결과 모름'(예전과 같다 — 다시 보내지 않는다)
  *    승인은 묶음마다 **한 번만** 한다(이미 시작한 묶음 · 닫힌 묶음 · 인출 전 묶음의 시작 요청은 거절 — 거절받은 엣지는 실행하지 않는다).
@@ -28,6 +29,13 @@
  *    판본 혼재: 표지 없이 인출하는 옛 엣지는 예전 그대로(인출 = 시작 · 승인 단계 없음) · 옛 중앙은 `needStart` 를 싣지 않으므로 새 엣지도 예전 방식으로 실행한다.
  *    산수(시험이 고정): 엣지 인출 시한 + 엣지 시작 요청 시한 < START_MS ≤ min(PICKUP_MS, SECRET_TTL_MS) · START_MS + 가장 긴 묶음 회신 시한 + PICKUP_MS ≤ HOLD_MAX_MS.
  *    적용 범위: 큐의 네 종류 전부(precheck · change · verify · ad) — 점검 · 검증도 시도 예산을 쓰고 AD 조회는 읽기 계정 비밀번호를 싣는다.
+ *  · **'보냄' 표시는 실행이 시작되는 그 순간에**(v3.118 점검 한계13 — `beforeStart`): 부른 쪽(runner)이 준 **동기** 함수를 실행이 시작되는 두 곳에서만 부른다 —
+ *    시작 확인 묶음은 **승인을 내주기 직전**(`startEdgeJob`), 옛 엣지(표지 없는 인출)는 **인출해 내주기 직전**(`takeEdgeJobs`). 같은 틱 안에서 `표시 → 상태 바꿈 → 승인/비밀 반환` 순서다.
+ *    표시가 던지면 **승인하지 않고 · 비밀을 내주지 않고** '보내지 않음' 으로 닫는다. 그래서 '승인은 나갔는데 표시가 없다' 는 상태는 없고, 반대(표시는 됐는데 승인 응답이 유실)는
+ *    '결과 모름' 쪽이다(안전 방향). 줄 서 있거나 가져가기만 한(queued · taken) 묶음은 표시가 없다 — 그때 중앙이 재시작해도 그 서버는 '결과 모름' 이 아니라 대기로 돌아온다.
+ *    새로 실행을 시작시키는 곳을 더하면 반드시 `markStart` 를 먼저 지나게 할 것.
+ *  · **승인 뒤의 '시작 안 함' 회신**(v3.118 점검 한계11): 승인을 내준(dispatched) 변경 묶음에 엣지가 '시작하지 않았다' 고 알리면 닫기는 하되 `afterGo: true` 를 싣는다 —
+ *    승인이 이미 나갔으므로 부른 쪽은 '보내지 않음(대기)' 으로 되돌리지 않고 '결과 모름' 으로 남겨 검증이 확정하게 한다. 승인 전(taken)의 회신은 예전 그대로다(`afterGo` 없음).
  */
 import crypto from 'node:crypto';
 import { batchBudgetMs } from './exec.js';
@@ -88,19 +96,35 @@ function finish(job, result) {
  * @param {'precheck'|'change'|'verify'|'ad'} kind
  * @param {object} args 비밀이 아닌 인자(대상의 주소 · 고유 번호 등)
  * @param {object} secret 비밀 인자(인출 때 한 번 넘기고 지운다)
- * @returns {Promise<{ok:true, result:any}|{ok:false, notSent?:true, unknown?:true, reason:string}>}
+ * @param {{concurrency?:number, tag?:string, guard?:()=>string|null, beforeStart?:()=>void|false}} [o] beforeStart = 실행이 시작되기 직전의 내구 표시(**동기** · 던지면 시작하지 않는다)
+ * @returns {Promise<{ok:true, result:any}|{ok:false, notSent?:true, afterGo?:true, unknown?:true, reason:string}>}
  */
-export function enqueueEdgeJob(agent, kind, args = {}, secret = null, { concurrency = 4, tag = '', guard = null } = {}) {
+export function enqueueEdgeJob(agent, kind, args = {}, secret = null, { concurrency = 4, tag = '', guard = null, beforeStart = null } = {}) {
   const a = String(agent || '').trim();
   if (!a || !EDGE_KINDS.includes(kind)) return Promise.resolve({ ok: false, notSent: true, reason: '담당 엣지가 없거나 모르는 작업입니다' });
   if ([..._jobs.values()].filter((j) => lc(j.agent) === lc(a)).length >= MAX_PER_AGENT) return Promise.resolve({ ok: false, notSent: true, reason: `법인 엣지 ‘${a}’ 의 대기 작업이 ${MAX_PER_AGENT}개를 넘었습니다 — 엣지가 가져가지 않고 있습니다` });
   return new Promise((resolve) => {
     const n = Array.isArray(args?.targets) ? args.targets.length : 1;
-    const job = { id: crypto.randomBytes(12).toString('hex'), agent: a, kind, args, secret: secret && typeof secret === 'object' ? secret : null, status: 'queued', at: Date.now(), n, concurrency, resolve, done: false, timer: null, tag: String(tag || ''), guard: typeof guard === 'function' ? guard : null };
+    const job = { id: crypto.randomBytes(12).toString('hex'), agent: a, kind, args, secret: secret && typeof secret === 'object' ? secret : null, status: 'queued', at: Date.now(), n, concurrency, resolve, done: false, timer: null, tag: String(tag || ''), guard: typeof guard === 'function' ? guard : null, beforeStart: typeof beforeStart === 'function' ? beforeStart : null };
     _jobs.set(job.id, job);
     armQueued(job);
   });
 }
+
+/**
+ * 실행이 시작되기 직전의 내구 표시(부른 쪽의 `beforeStart` — 동기). 던지거나 Promise 를 돌려주면(동기가 아니다 — 표시가 끝났는지 알 수 없다) 실패다.
+ * 실패하면 부르는 쪽은 **승인하지 않고 · 비밀을 내주지 않는다**. 한 묶음에 한 번만 부른다(실행이 시작되는 곳은 묶음마다 한 곳이다).
+ * @returns {boolean} 표시가 끝났다(또는 표시할 것이 없다)
+ */
+function markStart(job) {
+  if (!job.beforeStart) return true;
+  try {
+    const r = job.beforeStart();
+    if (r && typeof r.then === 'function') { r.then(() => {}, () => {}); return false; }
+    return r !== false;
+  } catch { return false; }
+}
+const MARK_FAILED_TEXT = '보냄 표시를 기록하지 못해 시작하지 않았습니다 — 서버에는 아무것도 보내지 않았습니다.';
 
 /** 이 엣지 몫을 꺼낸다 — 한 번에 하나. 이미 가져가 돌리는 묶음이 있으면 주지 않는다. */
 export function takeEdgeJobs(agentName, { startAck = false } = {}) {
@@ -115,6 +139,8 @@ export function takeEdgeJobs(agentName, { startAck = false } = {}) {
     let why = null;
     if (j.guard) { try { why = j.guard(); } catch { why = '보내기 전 확인에 실패했습니다'; } }
     if (why) { finish(j, { ok: false, notSent: true, reason: `${String(why).slice(0, 200)} — 서버에는 아무것도 보내지 않았습니다.` }); continue; }
+    // 옛 엣지(표지 없는 인출)는 인출이 곧 시작이다 — 비밀을 내주기 **전에** '보냄' 을 기록한다. 기록하지 못하면 내주지 않는다.
+    if (startAck !== true && !markStart(j)) { finish(j, { ok: false, notSent: true, reason: MARK_FAILED_TEXT }); continue; }
     job = j; break;
   }
   if (!job) return [];
@@ -163,6 +189,11 @@ export function startEdgeJob(id, agentName) {
     finish(job, { ok: false, notSent: true, reason: `${String(why).slice(0, 200)} — 서버에는 아무것도 보내지 않았습니다.` });
     return no(409, '시작이 취소됐습니다 — 실행하지 마세요.');
   }
+  // 승인 직전 — '보냄' 을 먼저 기록한다(동기). 기록하지 못하면 승인하지 않는다(엣지는 승인 없이는 실행하지 않는다 — 보내지 않은 것으로 닫는다).
+  if (!markStart(job)) {
+    finish(job, { ok: false, notSent: true, reason: MARK_FAILED_TEXT });
+    return no(409, '시작이 취소됐습니다 — 실행하지 마세요.');
+  }
   const ms = resultMs(job.kind, job.n, job.concurrency);
   job.status = 'dispatched'; job.startedAt = Date.now();
   armResult(job, ms);
@@ -178,7 +209,11 @@ export function completeEdgeJob(id, agentName, result) {
   //   사유는 중앙의 고정 문구만(엣지가 보낸 문구는 싣지 않는다). 옛 방식 묶음(job.ack 아님)의 notStarted 는 예전 그대로 부른 쪽이 가린다.
   const edgeNotStarted = job.ack && result && typeof result === 'object' && !Array.isArray(result) && result.ok === false && result.notStarted === true;
   if (edgeNotStarted) {
-    finish(job, { ok: false, notSent: true, reason: `법인 엣지 ‘${job.agent}’ 가 중앙의 시작 승인을 받지 못했거나 시한이 지나 실행하지 않았다고 알렸습니다 — 서버에는 아무것도 보내지 않았습니다(다시 시작하면 이어서 합니다).` });
+    // 승인을 이미 내준(dispatched) 변경 묶음이면 `afterGo` 를 싣는다 — 부른 쪽이 '보내지 않음' 으로 단정하지 않게(승인이 나간 뒤의 일은 엣지의 말뿐이다).
+    const afterGo = job.status === 'dispatched' && job.kind === 'change';
+    finish(job, { ok: false, notSent: true, ...(afterGo ? { afterGo: true } : {}), reason: afterGo
+      ? `법인 엣지 ‘${job.agent}’ 가 중앙의 시작 승인 뒤에 시작하지 않았다고 알렸습니다 — 승인이 나간 뒤라 보내지 않았다고 단정하지 않습니다(검증으로 확인하세요).`
+      : `법인 엣지 ‘${job.agent}’ 가 중앙의 시작 승인을 받지 못했거나 시한이 지나 실행하지 않았다고 알렸습니다 — 서버에는 아무것도 보내지 않았습니다(다시 시작하면 이어서 합니다).` });
     return { ok: true };
   }
   if (job.status !== 'dispatched') return { ok: false, status: 409, reason: job.status === 'taken' ? '시작 승인을 받지 않은 작업의 결과는 받지 않습니다.' : '아직 인출되지 않은 작업입니다.' };

@@ -241,7 +241,8 @@ test('종류별 분기는 그대로 — 같은 작전 이름의 iDRAC 회차 둘
 
 test('규모 — 대상 수만큼 SQL 을 돌리지 않는다(한 문장) · 작전 전체 2,000대 판정이 이벤트 루프에 양보한다', async () => {
   const src = stripComments(fs.readFileSync(path.join(SRC, 'pwrotate', 'credsync.js'), 'utf8'));
-  const body = src.slice(src.indexOf('export async function syncSharedForOp'), src.indexOf('function saveIdracCommonAccount'));
+  // v3.118 점검(한계12): 판정 본체는 `sharedPass`(회차 닫기 · 작전 단위 다시 판정 공용)로 나왔다 — 그 둘(닫기 진입 + 본체)에서 판정 재료는 여전히 한 문장이다
+  const body = src.slice(src.indexOf('export async function syncSharedForOp'), src.indexOf('const _rejudging'));
   assert.equal((body.match(/db\.(all|get|run)\(/g) || []).length, 1, '판정 재료는 한 문장으로 읽는다');
   assert.match(body, /l\.campaign = \?/); assert.match(body, /h\.op_id = \?/);
   const CAMP = '큰 작전'; const N = 1000;
