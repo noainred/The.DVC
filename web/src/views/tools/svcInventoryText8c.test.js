@@ -113,18 +113,21 @@ describe('화면 배선(소스 — 컴포넌트를 두 번 그리는 시험은 D
   // v3.101: 서비스 속성 카드(AttrCard)는 서비스 상세 드로어의 '속성' 탭으로 옮겼다 — 카드 안 규칙은 그 파일에서 본다
   const drawer = stripComments(fs.readFileSync(new URL('./svcInventory/SvcDrawer.jsx', import.meta.url), 'utf8'));
   it('W3: 늦게 끝난 저장은 그 서비스 카드만 닫는다(함수형 갱신) · 삭제도 그 서비스가 골라져 있을 때만 선택을 옮긴다', () => {
-    expect(ui).toMatch(/onClose=\{\(id\) => setAttrFor\(\(cur\) => \(cur === id \? '' : cur\)\)\}/);
+    // v3.117 판(시안 B_Main 편입): 닫기는 그 서비스 판만(함수형 갱신) — 좁은 화면이 넣은 기록 칸도 같이 되돌린다
+    expect(ui).toMatch(/onClose=\{\(id\) => \{ (?:if \(attrRef\.current === id\) planScroll\(id, ''\); )?setAttrFor\(\(cur\) => \(cur === id \? '' : cur\)\);/);
     expect(ui).toMatch(/setSel\(\(cur\) => \(cur\.type === 'svc' && cur\.id === id \?/);
-    expect(drawer).toContain('onClose?.(s.id)');
+    expect(drawer).toContain('const requestClose = () => { if (leaveOk()) onClose(s.id); };');
     expect(ui).not.toMatch(/function AttrCard\b/);   // 한 벌만(드로어) — 옛 카드가 본 화면에 되살아나 두 벌이 되지 않게
   });
   it('W1: 쓰기 뒤 재조회가 실패하면 카드를 닫지 않는다 · 재조회 실패 띠는 데이터가 있어도 뜬다', () => {
-    expect(drawer).toMatch(/if \(r && !r\.reloadFailed\) onClose\?\.\(s\.id\)/);
+    // v3.117: 저장해도 판은 열린 채 읽기 상태로 돌아간다(시안 B_Main '편집' 상태) — 다시 읽기에 실패하면 편집 상태를 거두지 않는다(옛 값 화면으로 돌아가지 않게)
+    expect(drawer).toMatch(/if \(r && !r\.reloadFailed\) setEditing\(false\)/);
     expect(ui).toMatch(/if \(st === 'fail'\) \{ setNote\(staleAfterWrite\(n\)\); return \{ \.\.\.r, reloadFailed: true \}; \}/);
     expect(ui).toMatch(/\{err \? \(\s*<div className="card"/);
   });
   it('W4: 축을 바꾸면 카드를 닫고 · 같은 서비스를 다시 누르면 그대로 둔다', () => {
-    expect(ui).toMatch(/const setAxis = \(a\) => \{ setAxisState\(a\); setAttrFor\(''\);/);
+    // v3.117: 같은 축을 다시 누르면 그대로 · 저장 안 한 편집이 있으면 먼저 묻는다(판 닫기 확인 — closeRef)
+    expect(ui).toMatch(/const setAxis = \(a\) => \{\s*if \(a === axisShown && a === axis\) return;[\s\S]{0,260}if \(!panelLeaveOk\(\)\) return; setAxisState\(a\); setAttrFor\(''\);/);
     expect(ui).toMatch(/setAttrFor\(\(cur\) => \(x\.type === 'svc' && x\.id === cur \? cur : ''\)\)/);
   });
   it('반증 6 · 9: 속성 카드 안에도 재조회 실패 경고 · 모르는 칸을 누르면 \'없음\' 이 아니라 \'모름\'', () => {
@@ -134,15 +137,16 @@ describe('화면 배선(소스 — 컴포넌트를 두 번 그리는 시험은 D
     expect(ui).toMatch(/<SvcDrawer [^>]*loadedAt=\{loadedAt\}/);   // 본 화면 → 드로어 → 카드로 이어진다
     const ga = stripComments(fs.readFileSync(new URL('./svcInventory/GlobalAxis.jsx', import.meta.url), 'utf8'));
     expect(ga).toMatch(/emptyText=\{cellUnknown\(cells\[gcorp\]\)/);
-    expect(ga).toMatch(/c\.held \? <span className="muted"/);   // 베어메탈만 있는 보류 칸에도 '?'
+    expect(ga).toMatch(/\{c\.stale \|\| c\.held \? <span className="svi-dim">\?<\/span> : null\}/);   // 베어메탈만 있는 보류 칸에도 '?'(v3.117 시안 A_Global 칸 표지)
   });
   it('W9 · W11: 트리 노드는 키보드로 누른다 · 좁은 화면(트리가 세로로 쌓이는 폭)은 트리 대신 고르기 상자(v3.101)', () => {
-    expect(ui).toMatch(/className=\{`svcinv-tn[^`]*`\}[^>]*\{\.\.\.pressable\(/);
+    expect(ui).toMatch(/className=\{`svi-tn[^`]*`\}[^>]*\n?[^>]*\{\.\.\.pressable\(/);   // v3.117 시안 A_Corp 트리(svi-tn)
     expect(ui).toContain("const NARROW_Q = '(max-width: 1099px)'");
     expect(ui).toContain('useNarrowScreen(NARROW_Q)');
-    expect(ui).toMatch(/\{narrow \? null : \(\s*<CorpTree /);
-    const css = fs.readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
-    expect(css).toMatch(/@media \(min-width: 1100px\) \{ \.svcinv-layout/);   // 위 기준 폭과 같은 값
+    // v3.117 시안 A_Narrow: 좁은 화면은 따로 그린다(트리 대신 '법인 · 폴더' 고르기 상자) · 판을 열면 트리를 접는다(제안 — 사용자 컨펌 '열면 트리 접기')
+    expect(ui).toMatch(/if \(narrow\) \{\s*corpBody = \(\s*<>\s*<label className="svi-nlabel">법인 · 폴더/);
+    expect(ui).toContain('const panelWide = !!drawer && !narrow;');
+    expect(ui).toMatch(/\{svcView && !panelWide \? \(\s*<CorpTree /);
   });
 });
 

@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const FX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'bmlogs');
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bmlog7a-'));
-test.after(() => { try { execFileSync('chmod', ['-R', 'u+rwx', DIR]); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(() => { try { execFileSync('chmod', ['-R', 'u+rwx', DIR]); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const BIN = path.join(DIR, 'bin');
 fs.mkdirSync(BIN);
 // 가짜 journalctl: SYSLOG_IDENTIFIER= 인자가 있으면 JQFILE(보안 읽기), 없으면 JFILE. --after-cursor 의 i=(16진 = 이미 본 항목 수) 뒤만.
@@ -337,7 +337,8 @@ test('명령 조립 값 화이트리스트 — 위조한 상태는 명령에 들
   // 사용자 입력 경로 금지 — _paths 는 command.js 밖 src 어디에서도 넘기지 않는다
   const src = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
   const hits = [];
-  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith('.js') && fs.readFileSync(p, 'utf8').includes('_paths')) hits.push(path.relative(src, p)); } };
+  // 낱말 경계로 센다 — OneFS API 칸 이름 'assess_paths'(onefs/demoData.js · v3.114.0) 같은 다른 낱말 안의 글자는 이 옵션이 아니다
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith('.js') && /\b_paths\b/.test(fs.readFileSync(p, 'utf8'))) hits.push(path.relative(src, p)); } };
   walk(src);
   assert.deepEqual(hits, ['bmusage/logs/command.js']);
   // 상한: lineCap 은 LINE_CAP_RANGE 로 자른다(설정 범위와 같은 상수 — perfRules LIMITS.logs.lineCap)

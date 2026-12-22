@@ -20,7 +20,7 @@ process.env.SETTINGS_OWNERS = 'own,own2,sown';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 process.env.SSH_HOSTKEY_POLICY = 'observe';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const F = await import('./_sshKeyFixtures.js');
@@ -127,7 +127,7 @@ test('① 새 로그인 키는 암호화 정책에서만 — 평문 정책 409 k
   const d1 = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'sshacc-p-'));
   const o1 = JSON.parse(run(d1, `const r = KS.addKey({ name: 'a', privateKey: F.ed25519Key().pem }); console.log(JSON.stringify({ code: r.code, status: r.status, file: (await import('node:fs')).existsSync(${JSON.stringify(path.join(d1, 'ssh-keys.json'))}) }));`));
   assert.deepEqual(o1, { code: 'keys-need-encryption', status: 409, file: false }, '평문 정책(정책 파일 없음 = 신규 설치 평문)이면 받지 않고 쓰지 않는다');
-  fs.rmSync(d1, { recursive: true, force: true });
+  try { fs.rmSync(d1, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 
   const k = KS.addKey({ name: 'kr-common', privateKey: ED_A.pem, folderCorp: 'vcA', features: ['bm-usage', 'bm-storage', 'nope'] }, { by: 'own' });
   assert.ok(k.ok, JSON.stringify(k));
@@ -389,7 +389,7 @@ test('⑦ 받는 곳 — 폴더 이름(slug) · 찾은 파일은 내용 없이(�
   assert.equal(SVC.discardInbox({ relPath: 'vcA/servers/bm-a3/id_out', sha: shaOut, by: 'own' }).code, 'bad-path');
   assert.equal(fs.existsSync(path.join(outside, 'id_out')), true, '받는 곳 밖 파일을 지우지 않았다');
   fs.rmSync(path.join(INB.inboxDir(), 'vcA', 'servers', 'bm-a3'));
-  fs.rmSync(outside, { recursive: true, force: true });
+  try { fs.rmSync(outside, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   // 폴더 이름이 겹치는 두 서버(대소문자만 다름) — 어느 쪽인지 모르므로 읽지 않고 승인하지 않는다(점검 C-13 · A-5)
   BM.saveBmServer({ name: 'BM-DUP', host: '10.9.0.4', mounts: ['/'], vcenterId: 'vcA', password: 'x' });
   BM.saveBmServer({ name: 'bm-dup', host: '10.9.0.5', mounts: ['/'], vcenterId: 'vcA', password: 'x' });

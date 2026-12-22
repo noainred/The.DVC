@@ -163,6 +163,7 @@ test('A3 — 라우터 스택 순회: 감사 없는 마운트의 쓰기 경로�
     'POST /xfer-test': '전송 속도 측정 — 받은 바이트를 버린다(저장 0)',
     'POST /isidu-run': '지금 수집 요청 — 중앙 설정을 다시 받아 큐를 당긴다(대상은 중앙이 정한다)',
     'POST /isidu-test': '연결 시험 — ls -d 만(저장 0)',
+    'POST /storage-run': '지금 수집 요청(v3.114) — 중앙 설정을 다시 받아 큐를 당긴다(대상은 중앙이 정한다 · 본문 무시)',
   };
   assert.deepEqual([...writes.collectorRouter].sort(), Object.keys(COLLECTOR).sort(), '수집기 쓰기 경로가 바뀌었다 — 기록 판단을 적을 것');
   const csrc = stripComments(read('routes/collector.js'));
@@ -250,6 +251,7 @@ const NO_CHANGE_BASELINE = {
   'routes/api/edgeLog.js': 1,
   'routes/api/focusMon.js': 26,
   'routes/api/focusMonAudit.js': 8,
+  'routes/api/focusMonBench.js': 5,
   'routes/api/horizonSessions.js': 3,
   'routes/api/hostExport.js': 1,
   'routes/api/hostHygiene.js': 1,

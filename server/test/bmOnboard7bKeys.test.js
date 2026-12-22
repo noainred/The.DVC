@@ -17,7 +17,6 @@ process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
 process.env.SETTINGS_OWNERS = 'own,sown';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const F = await import('./_sshKeyFixtures.js');
@@ -225,7 +224,7 @@ test('⑦ 손상 · 정책 잠금 — 손상이면 보존본을 남기고 쓰기
   assert.equal(o2.n, 0, '메모리도 바뀌지 않는다');
   const written = fs.existsSync(path.join(d2, 'ssh-keys.json')) ? fs.readFileSync(path.join(d2, 'ssh-keys.json'), 'utf8') : '';
   assert.equal(leaks(written, [pem]), false, '평문으로 쓰지 않았다');
-  fs.rmSync(d1, { recursive: true, force: true }); fs.rmSync(d2, { recursive: true, force: true });
+  try { fs.rmSync(d1, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(d2, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('⑧ 백업 · 엣지 설정 push 번들 — 개인키 · passphrase · 비밀번호를 싣지 않는다(봉인본도) · 복원은 지금 파일의 같은 지문으로 되살리고 없는 키는 뺀다', async () => {
@@ -324,6 +323,7 @@ test('⑨ 실제 라우터 — 조회 관리자 · 관리 = 설정 소유자(전
 });
 
 const { stripComments } = await import('./_stripComments.js');
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 test('⑩ 소스 스윕 — 라우트는 원본 목록(listKeysRaw · listAccountsRaw · keyMaterial)을 응답에 쓰지 않는다 · 비밀 파일 등록 · .gitignore', () => {
   const route = stripComments(fs.readFileSync(path.join(HERE, '../src/routes/api/bmOnboard.js'), 'utf8'));
   for (const bad of ['listKeysRaw', 'listAccountsRaw', 'keyMaterial', 'resolveOsAuth', 'withResolvedAuth']) assert.equal(route.includes(bad), false, `라우트가 ${bad} 를 쓴다`);

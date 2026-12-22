@@ -74,7 +74,7 @@ export function parseWinPerf(text) {
   }
   mark('mem', !!mem);
 
-  // 디스크 — `DISK=<이름>|<busyPct>|<totalBytes>|<freeBytes>` (없는 값은 빈 칸)
+  // 디스크 — `DISK=<이름>|<busyPct>|<totalBytes>|<freeBytes>|<읽기+쓰기 bytes/s>` (없는 값은 빈 칸 · 마지막 칸은 옛 스크립트에 없다 → null)
   const disks = [];
   let busyOutOfRange = 0;
   for (const row of arr(kv.DISK)) {
@@ -92,6 +92,7 @@ export function parseWinPerf(text) {
       busyPct,
       totalBytes: total,
       freeBytes: free,
+      bytesPerSec: (() => { const v = num(f[4]); return v != null && v >= 0 ? v : null; })(),
       // ⚠ 여유 공간을 모르면 사용률도 **모른다** — 100% 라고 말하면 '오류 없이 틀린 값' 이다.
       usedPct: (total != null && free != null && total > 0)
         ? Math.round(((total - free) / total) * 1000) / 10 : null,

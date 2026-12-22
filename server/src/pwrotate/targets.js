@@ -31,14 +31,93 @@ export function normHost(v) {
   return h;
 }
 
+/* ── 같은 서버의 두 통로(v3.118 — 사용자 결정 "둘다 변경시도를 하고, 변경되었으면 이미 변경 되었다고 메모" · 4차: 짝 값은 쓰지 않고 메모만) ─────────────
+ * VM 게스트 통로의 대상과 서버 등록부(SSH · WinRM) 대상이 **같은 서버**일 수 있다. 판정은 이 두 함수 하나씩(대상 목록 · 실행기가 같이 쓴다).
+ *  · 열쇠 = 실행 위치 + 종류(linux · windows) + 정규화한 주소. 실행 위치를 함께 보는 이유는 중복 등록 판정과 같다(법인마다 사설 대역이 겹친다).
+ *    **이름만 같은 것은 같은 서버로 보지 않는다**(DNS 조회 없음 — 주소가 글자 그대로 같을 때만).
+ *  · 같은 열쇠의 대상은 **동시에 돌리지 않는다**(실행기의 서버 잠금 — 셋 이상이어도 · 다른 회차끼리도).
+ *  · 짝(`twin`)은 그 열쇠에 **VM 대상 하나 + 등록부 대상 하나**뿐이고 법인이 어긋나지 않을 때만 말한다. 셋 이상(같은 주소의 VM 둘 · 포트만 다른 등록 둘)이나
+ *    법인이 양쪽에 다 있는데 다르면 어느 것이 그 서버인지 모른다 — 짝으로 단정하지 않는다(메모를 붙이지 않는다 · 순서만 지킨다).
+ */
+const TWIN_CHANNELS = new Set(['guest', 'ssh', 'winrm']);
+/** 같은 서버 판정 열쇠(순수) — 해당 없으면 ''. @param {{channel?:string, exec?:string, family?:string|null, ip?:string}} r */
+export function sameServerKey(r) {
+  if (!r || !TWIN_CHANNELS.has(r.channel) || (r.family !== 'linux' && r.family !== 'windows')) return '';
+  const exec = s(r.exec, 80);
+  if (!exec || exec === 'none' || exec === 'conflict') return '';
+  const h = normHost(r.ip);
+  if (!h || (r.channel === 'guest' && !IPV4.test(h))) return '';
+  return `${exec}\n${r.family}\n${h}`;
+}
+/**
+ * 대상 목록의 짝 찾기(순수 · O(n)). @param {Array<{key:string, channel:string, exec:string, family:string|null, ip:string, corp?:string, name?:string}>} rows
+ * @returns {Map<string, {key:string, name:string}>} key → 짝(짝이 있는 대상만)
+ */
+export function twinIndex(rows) {
+  const by = new Map();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || typeof r.key !== 'string') continue;
+    const k = sameServerKey(r); if (!k) continue;
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(r);
+  }
+  const out = new Map();
+  for (const g of by.values()) {
+    if (g.length !== 2) continue;                                    // 혼자이거나 셋 이상 — 짝으로 단정하지 않는다
+    const [a, b] = g;
+    if ((a.channel === 'guest') === (b.channel === 'guest')) continue;   // VM 하나 + 등록부 하나일 때만
+    const ca = s(a.corp, 128); const cb = s(b.corp, 128);
+    if (ca && cb && ca !== cb) continue;                             // 법인이 양쪽에 다 있고 다르다 — 다른 서버로 둔다
+    out.set(a.key, { key: b.key, name: s(b.name, 80) });
+    out.set(b.key, { key: a.key, name: s(a.name, 80) });
+  }
+  return out;
+}
+
 const execOf = (tg) => (!tg ? 'none' : tg.where === 'local' ? 'local' : tg.where === 'edge' ? `edge:${tg.agent}` : tg.where === 'conflict' ? 'conflict' : 'none');
 
-/** AD 가입 판정(순수). adCorp: { complete:boolean, names:Map<짧은이름, {dc, laps, disabled}> } | undefined */
-export function adStateOf(name, adCorp) {
-  if (!adCorp || !adCorp.complete) return { ad: 'unknown', dc: null, laps: null };
-  const hit = adCorp.names.get(shortName(name));
+/** 호스트 이름 꼴(마디마다 글자 · 숫자 · - · _) — 표시 이름('DB 서버 1호(db01)')이나 빈 값은 아니다. 길이를 먼저 자른다. */
+const HOSTNAME_RE = /^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63}){0,10}$/;
+/**
+ * AD 가입 판정(순수). adCorp: { complete:boolean, names:Map<짧은이름, {dc, laps, disabled}>, dns?:Map<dNSHostName 전체|첫 마디, 같은 행> } | undefined
+ *  · 목록을 끝까지 읽지 못했으면 모름.
+ *  · **대조할 이름을 모르면 '미가입' 이라고 하지 않는다**(v3.116 점검 C4): 이름 없음 · 주소 꼴 이름 · 호스트 이름 꼴이 아닌 표시 이름, 그리고 부른 쪽이
+ *    '이 이름은 그 서버가 스스로 답한 이름이 아니다'(`guess` — VM 표시 이름으로 내려간 경우)라고 알린 이름은 목록에서 찾았을 때만 '가입' 이고, 못 찾으면 모름이다.
+ *    예전에는 그런 서버가 전부 unjoined(dc · laps 아님)로 나와, '미가입만' 회차에 가입 서버가 들어가고 DC · LAPS 제외가 걸리지 않았다.
+ *  · 대조 열쇠: 컴퓨터 이름(name) → dNSHostName(전체 · 첫 마디) → 15자에서 잘린 이름(가입 도구가 긴 이름을 15자로 자르는 경우).
+ * @param {string} name @param {object} [adCorp] @param {{guess?:boolean}} [o]
+ */
+export function adStateOf(name, adCorp, { guess = false } = {}) {
+  const unknown = { ad: 'unknown', dc: null, laps: null };
+  if (!adCorp || !adCorp.complete) return unknown;
+  const full = lc(name).slice(0, 255).replace(/\.$/, '');
+  const usable = !!full && !IPV4.test(full) && !full.includes(':') && HOSTNAME_RE.test(full);
   const b = (v) => (v == null ? null : !!v);   // 못 읽은 표지는 '아님' 이 아니라 모름
-  return hit ? { ad: 'joined', dc: b(hit.dc), laps: b(hit.laps) } : { ad: 'unjoined', dc: false, laps: false };
+  if (!usable) return unknown;
+  const short = full.split('.')[0];
+  let hit = adCorp.names.get(short) || adCorp.dns?.get(full) || adCorp.dns?.get(short);
+  if (!hit && short.length > 15) {
+    // 15자 앞머리가 같은 행: 그 행의 dNSHostName 이 **다른 서버**를 가리키면 이 서버의 가입 기록이 아니다(반증 F3 — 앞 15자가 같은 미가입 서버가 '가입 · DC' 가 됐다). 가입도 미가입도 단정하지 않는다.
+    const cut = adCorp.names.get(short.slice(0, 15));
+    if (cut) { const d = lc(cut.dns).replace(/\.$/, ''); if (d && d !== full && d.split('.')[0] !== short) return unknown; hit = cut; }
+  }
+  if (hit) return { ad: 'joined', dc: b(hit.dc), laps: b(hit.laps) };
+  return guess ? unknown : { ad: 'unjoined', dc: false, laps: false };
+}
+
+/**
+ * iDRAC 등록값(`https://10.0.0.5` · `10.0.0.5:8443` · `http://…`) → { addr, port, plain }(순수 · 길이를 먼저 자른다). 못 읽으면 null.
+ * 같은 장비 판정은 **주소 + 포트**로 한다(v3.116 점검 C8: 스킴 · 기본 포트가 붙은 등록값을 글자 그대로 견줘 `https://h` 와 `https://h:443` 이 별도 대상이었다).
+ * plain = http:// 로 등록됨(C2 — 이 통로로는 보내지 않는다).
+ */
+export function idracAddr(host) {
+  const h = s(host, 2048);
+  if (!h) return null;
+  try {
+    const u = new URL(/^https?:\/\//i.test(h) ? h : `https://${h}`);
+    const plain = u.protocol === 'http:';
+    return { addr: normHost(u.hostname), port: Number(u.port) || (plain ? 80 : 443), plain };
+  } catch { return null; }
 }
 
 /* ── 다른 접근 경로(안정성 5번 · v3.95) ────────────────────────────────────
@@ -147,8 +226,9 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       else if (vm.toolsStatus !== 'RUNNING') { channel = 'none'; noChannel = 'tools-off'; }
       else if (exec === 'none' || exec === 'conflict') { channel = 'none'; noChannel = 'no-channel'; }
       const moref = String(vm.id).startsWith(`${vm.vcenterId}:`) ? String(vm.id).slice(String(vm.vcenterId).length + 1) : '';
-      const name = s(vm.guestHostName || vm.dns?.stack?.hostName || vm.name);
-      const a = fam === 'windows' || fam === 'linux' ? adStateOf(name, ad.get(String(vm.vcenterId))) : { ad: 'unknown', dc: null, laps: null };
+      const own = s(vm.guestHostName || vm.dns?.stack?.hostName);   // 게스트가 스스로 답한 이름 — 없으면 표시 이름으로 내려간다(그 이름으로는 '미가입' 을 단정하지 않는다)
+      const name = own || s(vm.name);
+      const a = fam === 'windows' || fam === 'linux' ? adStateOf(name, ad.get(String(vm.vcenterId)), { guess: !own }) : { ad: 'unknown', dc: null, laps: null };
       rows.push(base({ key, kind: k, family: fam, channel, noChannel, name: s(vm.name), hostName: name, ip: IPV4.test(s(vm.ipAddress)) ? s(vm.ipAddress) : '', vcenterId: String(vm.vcenterId), exec,
         moref: /^vm-[0-9]{1,12}$/.test(moref) ? moref : '', esxHost: s(vm.host), folderPath: typeof vm.folderPath === 'string' ? vm.folderPath : null, vmFolder: s(vm.folder), power: s(vm.powerState, 20), tools: s(vm.toolsStatus, 20), ad: a.ad, adDc: a.dc, laps: a.laps, alt: altVm(String(vm.vcenterId), !!vm.template) }));
     }
@@ -185,12 +265,18 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const vcenterId = s(d.vcenterId, 128);
       const tg = vcenterId ? execMap.get(vcenterId) : null;
       const exec = tg ? execOf(tg) : 'local';
-      const ok = !!s(d.host) && exec !== 'none' && exec !== 'conflict';
+      const at = idracAddr(d.host);
+      // 평문(http://)으로 등록된 iDRAC 은 통로 없음(v3.116 점검 C2) — 후보 값(Basic) · 새 값(PATCH)을 평문으로 보내지 않는다. 사유는 따로(등록값을 https 로 고치면 된다).
+      const plain = at?.plain === true;
+      const ok = !!s(d.host) && !!at && !plain && exec !== 'none' && exec !== 'conflict';
       const key = `idrac:${d.id}`;
-      const dup = ok ? claim('idrac', exec, d.host, 0, key, s(d.name || d.host)) : null;   // iDRAC 등록부에 같은 주소가 두 번 있어도 한 번만 바꾼다
-      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
+      const dup = ok ? claim('idrac', exec, at.addr, at.port, key, s(d.name || d.host)) : null;   // iDRAC 등록부에 같은 주소(+포트)가 두 번 있어도 한 번만 바꾼다
+      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : plain ? 'idrac-plain-http' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
     }
   }
+  // 같은 서버의 두 통로(v3.118) — 대상 행에 짝을 싣는다(`twin: { key, name } | null` · 표시와 회차의 ref 가 쓴다). 통로 없는 대상(중복 등록 포함)은 짝이 아니다.
+  const twins = kind === 'os' ? twinIndex(rows) : new Map();
+  for (const r of rows) r.twin = twins.get(r.key) || null;
   return rows;
 }
 
@@ -229,13 +315,20 @@ export async function loadTargets(kind = 'os') {
   const db = await pwDb();
   const marks = new Map(db.all('SELECT key, kind, laps FROM marks').map((m) => [m.key, m]));
   const ad = new Map();
-  for (const l of db.all('SELECT corp, complete FROM ad_links')) ad.set(l.corp, { complete: l.complete === 1, names: new Map() });
-  for (const c of db.all('SELECT corp, name, dc, laps, disabled FROM ad_computers')) ad.get(c.corp)?.names.set(c.name, c);
+  for (const l of db.all('SELECT corp, complete FROM ad_links')) ad.set(l.corp, { complete: l.complete === 1, names: new Map(), dns: new Map() });
+  for (const c of db.all('SELECT corp, name, dns, dc, laps, disabled FROM ad_computers')) {
+    const a = ad.get(c.corp); if (!a) continue;
+    a.names.set(c.name, c);
+    // dNSHostName 도 대조 열쇠로(전체 · 첫 마디) — 컴퓨터 이름이 15자로 잘린 서버를 긴 이름으로 찾는다. 먼저 넣은 것을 덮지 않는다.
+    const d = lc(c.dns); if (d) { if (!a.dns.has(d)) a.dns.set(d, c); const h = d.split('.')[0]; if (h && !a.dns.has(h)) a.dns.set(h, c); }
+  }
   let bm = []; let idrac = []; let extra = [];
   if (kind === 'os') {
     const B = await import('../bmstor/registry.js');
     bm = B.listBmServersRaw().map(({ password: _p, ...r }) => r);
     extra = db.all('SELECT id, corp, kind, name, host, port, agent FROM extra_targets');
+    // 데모(mock) 표시용 — '같은 서버' 짝 한 쌍이 보이게 켜진 Linux VM 하나와 같은 주소의 등록 서버 줄을 더한다(v3.118 · 메모리만 · 실제 설치에서는 타지 않는다)
+    if (isMockMode()) { const M = await import('../mock/demo/pwrotate.js'); extra = extra.concat(M.demoTwinExtras(snap.vms || [], execMap)); }
   } else if (kind === 'idrac') {
     const R = await import('../idrac/registry.js');
     if (R.registryLoadError?.()) throw Object.assign(new Error('iDRAC 등록부를 읽지 못했습니다 — 대상 목록을 만들지 않습니다'), { status: 503, code: 'registryUnreadable' });

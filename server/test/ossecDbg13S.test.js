@@ -44,7 +44,7 @@ const mkTmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg
 let bigP = null;   // 3만 자료(아래 bigData) — 끝나면 연결을 닫은 뒤 폴더를 지운다
 test.after(async () => {
   if (bigP) { try { (await bigP).close(); } catch { /* 자료를 못 만든 시험 — 그 시험이 이미 실패로 알렸다 */ } }
-  for (const d of tmps) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of tmps) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 const HSRC = stripComments(fs.readFileSync(path.join(SRC, 'ossec', 'service', 'handlers.js'), 'utf8'));

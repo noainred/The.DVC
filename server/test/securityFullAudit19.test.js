@@ -25,7 +25,7 @@ const tmp = tmpDir('secfa19-');
 process.env.CONFIG_DIR = tmp;
 process.env.DATA_DIR = tmp;
 process.env.AUTH_ENABLED = 'true';
-test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, '../src');
 
@@ -67,7 +67,7 @@ test('A-3 — 권한 파일 손상 · 재시작 뒤 보존본만 · 읽기 오�
       const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: d, DATA_DIR: d }, encoding: 'utf8' });
       const line = r.stdout.trim().split('\n').pop();
       return { out: JSON.parse(line), files: fs.readdirSync(d) };
-    } finally { fs.rmSync(d, { recursive: true, force: true }); }
+    } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   };
   const corrupt = run((d) => fs.writeFileSync(path.join(d, 'permissions.json'), '{"schemaVersion":4,"matrix":{"operator":["dashboard"'));
   assert.deepEqual(corrupt.out.op, ['dashboard']); assert.deepEqual(corrupt.out.ad, ['data.csv']); assert.equal(corrupt.out.err, true);
@@ -90,7 +90,7 @@ test('A-4 — users.json 이 디렉터리(읽기 오류): 원본 유지 · 계�
         const u = a.loadUsers(); console.log(JSON.stringify({ n: u.length, err: a.usersReadError(), setup: a.setupState() }));`;
       const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: d, DATA_DIR: d, AUTH_ENABLED: 'true' }, encoding: 'utf8' });
       return { out: JSON.parse(r.stdout.trim().split('\n').pop()), files: fs.readdirSync(d) };
-    } finally { fs.rmSync(d, { recursive: true, force: true }); }
+    } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   };
   const dir = run((d) => fs.mkdirSync(path.join(d, 'users.json')));
   assert.equal(dir.out.n, 0, '계정을 만들지 않는다'); assert.equal(dir.out.err.code, 'EISDIR');

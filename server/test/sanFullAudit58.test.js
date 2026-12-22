@@ -35,7 +35,7 @@ const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(HERE, '../src');
 const { stripComments } = await import('./_stripComments.js');
 const rd = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const express = (await import('express')).default;
 const { api } = await import('../src/routes/api.js');

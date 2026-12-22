@@ -13,7 +13,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'svcfocus61-'));
 process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'mock';
 process.env.FOCUSMON_SSH_KEY = '';
-after(() => { fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const A = await import('../src/focusmon/audit/service.js');
 const STATE = path.join(DIR, 'focusmon-audit.json');

@@ -106,7 +106,7 @@ function historyViaRoute(queries) {
     env: { ...process.env, CONFIG_DIR: dir, TEMP_DB_PATH: path.join(dir, 'host-temp.db'), DATA_SOURCE: 'mock', AUTH_ENABLED: 'true' },
     encoding: 'utf8', cwd: path.resolve(SRC, '..'), timeout: 180_000,
   });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(r.status, 0, `자식 프로세스 실패: ${r.stderr?.slice(-800)}`);
   const line = r.stdout.split('\n').find((l) => l.startsWith('@@'));
   assert.ok(line, `출력에 결과가 없습니다: ${r.stdout.slice(-600)}`);
@@ -236,7 +236,7 @@ test('DATA-01 조사 스크립트 — 첫 줄은 게스트 오프셋, 저널이 
     write('journalctl', 'exit 0');
     const fb = run().trim().split('\n');
     assert.deepEqual(fb.slice(1), [S]);
-  } finally { fs.rmSync(bin, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(bin, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 /* ── DATA-02 ────────────────────────────────────────────────────────────── */
@@ -372,7 +372,7 @@ test('DATA-04 Dell 센서 분류는 그대로다', () => {
   for (const n of ['DIMM Temp', 'PSU1 Temp', 'System Board Temp', 'Diode Bay']) assert.equal(room.classifySensor(n), 'other', n);
 });
 
-test.after(() => { fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 // v3.18.8: 정리 훅은 파일 끝에서 등록한다 — 시험 사이에 최상위 await 가 있으면 앞 시험이 끝난 시점에 루트 after 가 먼저 돌아
 //   뒤 시험이 쓸 폴더를 지운다(node 22 실측 — audit2590 이 그렇게 깨졌다).

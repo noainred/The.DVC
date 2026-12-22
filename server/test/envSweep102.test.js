@@ -39,7 +39,7 @@ function runChild(script, env = {}, timeout = 90_000) {
     const r = spawnSync(process.execPath, ['--experimental-sqlite', file], { encoding: 'utf8', env: full, timeout });
     const m = /@@(.*)@@/s.exec(r.stdout || '');
     return { ok: !!m, json: m ? JSON.parse(m[1]) : null, status: r.status, signal: r.signal, stderr: (r.stderr || '').slice(-600) };
-  } finally { fs.rmSync(cfg, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(cfg, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 
 test('102 — envNonNegative: 0 은 값, 빈 값 · 음수 · 숫자 아님 · Infinity · 상한 밖은 기본값', () => {

@@ -14,14 +14,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bmloop4-'));
+// 정리(tmpCleanup3188 의 공용 꼴): 던지지 않고, 종료 때 한 번 더 지운다. 훅은 아래 최상위 await 뒤에서 건다(node 22 는 그 await 동안 루트 after 를 먼저 돌릴 수 있다).
+//   예전 맨 정리(rmSync 한 번)는 전량 실행에서 ENOTEMPTY 로 파일 전체를 실패시켰다(2026-12-22 한 번 · 단독과 20병렬 160회에서는 다시 나오지 않았다).
+//   늦게 쓰는 쪽은 WAL 체크포인트 워커 스레드로 **추정**한다: 이 폴더로 가는 주 스레드의 비동기 쓰기는 없고(전부 적어 확인), 마지막 시험이 bm-usage.db 를 연 지 약 0.1초 뒤에 정리하는데
+//   연 직후 뜨는 그 스레드는 '파일 있음' 을 본 뒤 여는 사이에 파일이 지워지면 빈 *.db 를 다시 만든다(따로 만든 재현에서 1,400번 중 4번 · 이 시험에서는 스레드를 늦춰도 재현하지 못했다).
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } } };
+const DIR = tmpDir('bmloop4-');
 process.env.CONFIG_DIR = DIR;
 process.env.DATA_DIR = DIR;
 process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
 process.env.SETTINGS_OWNERS = 'own';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 const HOUR = 3_600_000; const MIN = 60_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * MIN;
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
@@ -238,6 +244,7 @@ test('D1 ⑤ 판정 하나 — keyWriteIssue 는 keyPlacementIssue 그대로(폴
 /* ── D2 ─────────────────────────────────────────────────────────────────── */
 const T = await import('../src/bmusage/targets.js');
 const { missingCheck } = await import('../src/bmusage/onboard/missing.js');
+test.after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });   // 이 await 들보다 뒤에(위 머리말)
 const RC = { readable: true, names: new Map(), byId: new Map([['edge-pl-id', { id: 'edge-pl-id', name: 'edge-pl' }]]), byName: new Map([['edge-pl', { id: 'edge-pl-id', name: 'edge-pl' }]]), firstAlias: new Map(), urlById: new Map() };
 const BM1 = [{ serverId: 's-1', name: 'db01.corp.example', serviceTag: 'TAG01', vcenterId: 'vcA' }];
 const OSR = (o = {}) => [{ id: 'o-1', name: 'db01', host: 'db01.corp.example', username: 'mon', password: 'pw', vcenterId: 'vcA', ...o }];

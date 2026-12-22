@@ -261,7 +261,7 @@ test('④-c DB 파일 모드·MIGRATABLE·설정 파일 분류 — 실제 파일
   assert.deepEqual(by['db-not-migratable'].samples, ['mystery.db'], 'ipam.db 는 사유와 함께 제외');
   assert.equal(by['config-file-unclassified'].state, 'warn');
   assert.deepEqual(by['config-file-unclassified'].samples, ['unknown-thing.json'], '비밀·상태·PURPOSES·알려진 설정은 분류된다 · 예제 파일은 대상 아님');
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 /* ── ⑤ 코어 동일성 · 그래프 ─────────────────────────────────────────────────── */

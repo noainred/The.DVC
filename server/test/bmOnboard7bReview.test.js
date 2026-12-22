@@ -19,7 +19,7 @@ process.env.SETTINGS_OWNERS = 'own';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';      // 가짜 sshd(127.0.0.1)를 등록부가 받게 — 이 시험 전용
 process.env.SSH_HOSTKEY_POLICY = 'observe';    // 업그레이드 설치 기본(감사 H-1 의 성립 조건) — 이 정책에서도 권한 게이트가 막아야 한다
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const F = await import('./_sshKeyFixtures.js');
@@ -217,7 +217,7 @@ test('④ F5 · L-5 — 봉인을 못 푸는 동안(SECRETS_KEY 불일치) 키 �
   assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'ssh-keys.json'), 'utf8')).keys[0].privateKey, sealed, '봉인본이 그대로');
   const r3 = run(KA, `const k = KS.keyByName('prod-key'); console.log(JSON.stringify({ ok: KS.keyMaterial(k.id).ok }));`);
   assert.equal(r3.ok, true, '원래 키로 되돌리면 산다');
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('⑤ F6 · F7 · F8 · F9 · L-9 — 이동은 배포 목록 먼저(실패면 중앙 항목 그대로) · 엣지 중간 실패도 만든 항목 기록 · 손으로 둔 항목 안 덮음 · 수집 법인이 비면 적용 · 서명 기록 안 함', async () => {

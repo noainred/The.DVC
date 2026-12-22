@@ -13,7 +13,7 @@ import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bm2921rv-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const SRC_DIR = path.join(import.meta.dirname, '../src');
 const HOUR = 3_600_000; const DAY = 86_400_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR;
@@ -60,7 +60,7 @@ test('D1 실제 라우터 — port-map PUT/DELETE: 조회 무제한+쓰기 제�
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: { ...process.env, CONFIG_DIR: dir, AUTH_ENABLED: 'false', DATA_SOURCE: '' }, encoding: 'utf8', cwd: path.resolve(SRC_DIR, '..'), timeout: 180_000,
   });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(r.status, 0, r.stderr.slice(-2000));
   const o = JSON.parse(r.stdout.split('\n').find((l) => l.startsWith('@@')).slice(2));
   // 조회 무제한 + 쓰기 vcA 만: vcB 서버는 보이므로 404 가 아니라 403(쓰기 밖) — 31140f2a 는 여기서 200 이었다

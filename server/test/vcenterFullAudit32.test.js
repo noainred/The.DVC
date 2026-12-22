@@ -113,7 +113,7 @@ test('F2 · F1 · E1: 실제 라우터 — 범위 계정의 VM 구성 점검 본
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: { ...process.env, CONFIG_DIR: dir, DATA_SOURCE: 'mock', AUTH_ENABLED: 'true' }, encoding: 'utf8', cwd: path.resolve(SRC, '..'), timeout: 120_000,
   });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(r.status, 0, (r.stderr || '').slice(-2000));
   const line = r.stdout.split('\n').find((l) => l.startsWith('@@'));
   assert.ok(line, r.stdout.slice(-800));

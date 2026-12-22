@@ -1,145 +1,162 @@
 /**
  * 서비스별(전 법인) 축 — 사용자 선택 '시안 2: 정체성 A 카탈로그(globalId) × 첫 화면 A 커버리지 매트릭스'(v2.887).
  * v3.101 메뉴 단순화(시안 docs/design/svc-inventory-simplify A안): 왼쪽 열(전역 목록 · ＋ 전역 서비스 · 법인 전용 연결)을 없앴다 —
- *   목록은 매트릭스 행 · '목록' 보기와 같은 것이라 찾기 칸으로 대신하고, 만들기 · 연결 · 수정 · 삭제는 설정 › 전역 서비스로 옮겼다.
- *   칸 값 고르기는 탭 4개 대신 고르기 상자 하나.
- * 매트릭스(행 = 전역 서비스, 열 = 지역별 법인, 칸 = 구성원 수) — 칸·행을 누르면 그 서비스의 법인별 투입 자원 → 그 법인의 구성원.
+ *   만들기 · 연결 · 수정 · 삭제는 설정 › 전역 서비스로 옮겼다. 칸 값 고르기는 탭 4개 대신 고르기 상자 하나.
+ * v3.117 시안 충실(A_Global): 보는 방식 줄 하나에 [보는 방식][전역 서비스 찾기][칸 값][지역 펼치기] … '전역 N · 법인 N · 법인 전용 서비스 연결은 설정에서'.
+ *   지역은 처음에 접힌다(열 = 지역 · 머리를 누르면 그 지역 법인으로 펼침) · '목록' 보기는 없앴다(제안 16) · 칸을 누르는 것 = 행을 누르는 것(제안 17 — 서비스 상세) ·
+ *   숫자는 천 단위 구분 · ‘—’ = 그 지역(법인)에 없음 · ? = 지금 읽지 못한 법인 포함(첫 수집 전 · 꺼진 법인도 '모름' 이라 같은 표지 — 칸 풍선이 까닭을 말한다).
+ * 매트릭스(행 = 전역 서비스, 열 = 지역 · 펼치면 법인, 칸 = 고른 값) — 행을 누르면 그 서비스의 법인별 투입 자원 → 그 법인의 구성원.
  */
 import React, { useState } from 'react';
 import { pressable } from '../../../components/pressable.js';
 import { STable } from '../../../components/STable.jsx';
 import Select from '../../../components/Select.jsx';
 import { Card } from '../shared.jsx';
-import { TierBadge, UsagePair, BackupCell, MembersPanel } from './parts.jsx';
+import { UsagePair, BackupCell, MembersPanel } from './parts.jsx';
 import { matrixColumns, numText, gbText, faultsView, MATRIX_MODES, matrixCellValue, regionCell, cellUnknown, heldText, backupFailOf, partialText, allocUnknownText, svcInvHashOf } from '../svcInventoryText.js';
 
 const btn = { padding: '5px 10px', fontSize: 12, flex: 'none' };
 const shortCorp = (n) => String(n || '').replace(/^vcenter-/, '');
+const locale = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toLocaleString() : '—'; };
 
-function MatrixCell({ c, onClick, faultsOn, mode = 'n' }) {
-  if (!c) return <td className="muted" style={{ textAlign: 'center' }}>–</td>;
-  if (cellUnknown(c)) {   // 8차 보강 D2: 구성원이 없는데 그 법인을 못 읽음 · 보류 — 0 이 아니다
-    const why = c.held ? `이 법인은 ${heldText(c.held)}이라 구성원을 모릅니다` : '이 법인을 지금 읽지 못해 구성원을 모릅니다';
-    return <td className="muted" style={{ textAlign: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }} {...pressable(onClick)} data-sort="" title={why}>{c.held ? '…' : '?'}</td>;
+/**
+ * 펼친 지역의 법인 한 칸. 없으면 '—'(그 법인에 없음) · 모르면 '?' 하나 · 값 뒤 '?' = 지금 읽지 못함 · 보류(VM 빠짐). 누름은 행이 받는다(제안 17).
+ * ⚠ 컴포넌트(<MatrixCell/>)가 아니라 td 를 돌려주는 함수다 — STable 정렬은 행의 td/th 만 셀로 센다(td 와 컴포넌트가 섞이면 컴포넌트 칸이 빠져
+ *   펼친 법인 열 머리를 눌러도 순서가 그대로였다 — v3.117 반증 4). 본 화면 serviceRowOf 와 같은 이유.
+ */
+function matrixCellOf(key, { c, faultsOn, mode = 'n' }) {
+  if (!c) return <td key={key} className="r svi-dim" data-sort="">—</td>;
+  const x = matrixCellValue(c, mode, faultsOn);
+  const heldWhy = c.held ? `이 법인은 ${heldText(c.held)}이라 ` : '';
+  if (cellUnknown(c) || (x.v == null && (c.stale || c.held))) {   // 8차 보강 D2: 구성원이 없는데 그 법인을 못 읽음 · 보류 — 0 이 아니다
+    return <td key={key} className="r svi-dim" data-sort="" title={c.held ? `${heldWhy}구성원을 모릅니다` : '이 법인을 지금 읽지 못해 값을 모릅니다'}>?</td>;
   }
   const f = faultsOn && !c.stale ? (c.faults || 0) : null;
-  const x = matrixCellValue(c, mode, faultsOn);
   return (
-    <td style={{ textAlign: 'center', cursor: 'pointer', fontWeight: 700, whiteSpace: 'nowrap' }} {...pressable(onClick)} data-sort={x?.v ?? ''}
-      title={`VM ${c.vm} · 베어메탈 ${c.bm}${c.stale ? ' · 이 법인을 지금 읽지 못해 사용률·장애가 지금 값이 아닙니다' : ''}${f ? ` · 부품 장애 ${f}` : ''}${faultsOn && c.faultsUnknown ? ` · 장애를 못 읽은 서버 ${c.faultsUnknown}` : ''}`}>
-      {mode === 'faults' ? (x.v ? <span className="badge red">{x.text}</span> : <span className={x.v == null ? 'muted' : ''}>{x.text}</span>) : x.text}
-      {c.stale ? <span className="muted" title="지금 읽지 못함">?</span> : c.held ? <span className="muted" title={`이 법인은 ${heldText(c.held)}이라 VM 이 빠져 있습니다(베어메탈만 셈)`}>?</span> : null}
-      {mode === 'n' && f ? <span className="badge red" style={{ marginLeft: 4 }}>{f}</span> : null}
+    <td key={key} className="r" data-sort={x.v ?? ''}
+      title={`VM ${locale(c.vm)} · 베어메탈 ${locale(c.bm)}${c.stale ? ' · 이 법인을 지금 읽지 못해 사용률·장애가 지금 값이 아닙니다' : ''}${c.held ? ` · ${heldWhy}VM 이 빠져 있습니다(베어메탈만 셈)` : ''}${f ? ` · 부품 장애 ${f}` : ''}${faultsOn && c.faultsUnknown ? ` · 장애를 못 읽은 서버 ${c.faultsUnknown}` : ''}`}>
+      {mode === 'faults' && x.v ? <span className="svi-red">{x.text}</span> : x.text}
+      {c.stale || c.held ? <span className="svi-dim">?</span> : null}
     </td>
   );
 }
-/** 접은 지역 한 칸 — 법인 칸들을 모은 값(구성원·장애·vCPU 합 · CPU 는 Σ사용÷Σ용량). */
-function RegionCell({ list, mode, faultsOn }) {
+/** 접은 지역 한 칸 — 법인 칸들을 모은 값(구성원·장애·vCPU 합 · CPU 는 Σ사용÷Σ용량). 그 지역에 없으면 '—'. td 를 돌려주는 함수(위 matrixCellOf 와 같은 이유). */
+function regionCellOf(key, { list, mode, faultsOn }) {
   const x = regionCell(list, mode, faultsOn);
-  if (!x) return <td className="muted" style={{ textAlign: 'center', borderLeft: '1px solid var(--border)' }}>–</td>;
+  if (!x) return <td key={key} className="r svi-dim" data-sort="">—</td>;
+  const title = `지역 합계 · 법인 ${x.corps}곳${x.stale ? ` · 지금 읽지 못한 법인 ${x.stale}곳은 CPU·장애에서 뺐습니다` : ''}${x.held ? ` · 첫 수집 전 · 꺼진 법인 ${x.held}곳은 구성원을 모릅니다` : ''}${x.unknown ? ` · 장애를 못 읽은 서버 ${x.unknown}` : ''}`;
+  if (x.v == null && (x.stale || x.held)) return <td key={key} className="r svi-dim" data-sort="" title={title}>?</td>;
   return (
-    <td style={{ textAlign: 'center', fontWeight: 700, whiteSpace: 'nowrap', borderLeft: '1px solid var(--border)', background: 'var(--panel-2)' }} data-sort={x.v ?? ''}
-      title={`지역 합계 · 법인 ${x.corps}곳${x.stale ? ` · 지금 읽지 못한 법인 ${x.stale}곳은 CPU·장애에서 뺐습니다` : ''}${x.held ? ` · 첫 수집 전 · 꺼진 법인 ${x.held}곳은 구성원을 모릅니다` : ''}${x.unknown ? ` · 장애를 못 읽은 서버 ${x.unknown}` : ''}`}>
-      {mode === 'faults' && x.v ? <span className="badge red">{x.text}</span> : x.text}{x.stale || x.held ? <span className="muted">?</span> : null}
+    <td key={key} className="r" data-sort={x.v ?? ''} title={title}>
+      {mode === 'faults' && x.v ? <span className="svi-red">{x.text}</span> : x.text}{x.stale || x.held ? <span className="svi-dim">?</span> : null}
     </td>
   );
 }
-const MODE_LEGEND = { n: '칸 = 구성원 수(붉은 배지 = 열린 부품 장애)', faults: '칸 = 열린 부품 장애(구성원 + 영향 호스트 · ‘+?’ = 장애를 못 읽은 서버가 있음)', cpu: '칸 = CPU 가중 사용률(Σ사용÷Σ용량 · 꺼진 VM·못 읽은 서버 제외)', vcpu: '칸 = vCPU 할당 합(투입 자원)' };
 
 /** 전역 서비스 상세에서 '전 법인 구성원 모두 보기' 를 고른 상태(법인 id 와 겹치지 않는 표지 — 법인 행 선택은 그대로 둔다). */
 const ALL_CORPS = '*';
 /** 찾기 — 전역 서비스 이름 · 전역 담당자 · 연결된 법인 서비스 이름(대소문자 무시). */
 const matchGlobal = (g, needle) => !needle || [g.name, g.owner, ...(g.services || []).map((x) => x.name)].some((t) => String(t || '').toLowerCase().includes(needle));
 
-export default function GlobalAxis({ d, regionOf, corpName, gsel, setGsel, gcorp, setGcorp, reloadKey }) {
-  const [first, setFirst] = useState('matrix');
+export default function GlobalAxis({ d, seg = null, regionOf, corpName, gsel, setGsel, gcorp, setGcorp, reloadKey }) {
   const [mode, setMode] = useState('n');                      // 매트릭스 칸 모드(5차 M9)
-  const [folded, setFolded] = useState(() => new Set());     // 접은 지역 — 28열이면 1440px 에 다 안 보인다
+  const [expanded, setExpanded] = useState(() => new Set());  // 펼친 지역 — 처음에는 모두 접힘(시안 '지역은 처음에 접힌 채로 열어 표가 1440px 안에')
   const [gq, setGq] = useState('');
-  const fold = (r) => setFolded((s0) => { const n = new Set(s0); if (n.has(r)) n.delete(r); else n.add(r); return n; });
+  const toggle = (r) => setExpanded((s0) => { const n = new Set(s0); if (n.has(r)) n.delete(r); else n.add(r); return n; });
   const allGlobals = d.global?.globals || [];
   const needle = gq.trim().toLowerCase();
   const globals = needle ? allGlobals.filter((g) => matchGlobal(g, needle)) : allGlobals;
   const cells = d.global?.cells || {};
-  const unlinked = d.global?.unlinked || [];
   const faultsOn = !!d.meta?.faults?.available;
   const cols = matrixColumns(d.corps, regionOf);
+  const anyOpen = cols.some((g) => expanded.has(g.region));
+  const allOpen = cols.length > 0 && cols.every((g) => expanded.has(g.region));
   const sel = allGlobals.find((g) => g.id === gsel) || null;
   const pick = (gid, corp = '') => { setGsel(gid); setGcorp(corp); };
-  const setLink = <a className="svcinv-a" href={svcInvHashOf('settings', 'globals')}>설정 › 전역 서비스</a>;
+  const modeLabel = (MATRIX_MODES.find(([k]) => k === mode) || MATRIX_MODES[0])[1];
+
+  const axisRow = sel ? (
+    <div className="svi-axis">
+      {seg}
+      <span className="svi-sec-crumb">
+        <button type="button" className="svi-crumb-a" style={{ fontSize: 13 }} onClick={() => pick('')}>전역 서비스</button>
+        {' › '}{gcorp ? <><button type="button" className="svi-crumb-a" style={{ fontSize: 13 }} onClick={() => setGcorp('')}>{sel.name}</button>{' › '}<b>{gcorp === ALL_CORPS ? '전 법인 구성원' : corpName(gcorp)}</b></> : <b>{sel.name}</b>}
+      </span>
+    </div>
+  ) : (
+    <div className="svi-axis">
+      {seg}
+      <label className="svi-search svi-gsearch"><span className="svi-sr">전역 서비스 찾기</span><input className="svi-input" type="search" value={gq} onChange={(e) => setGq(e.target.value)} placeholder="전역 서비스 찾기" /></label>
+      <label className="svi-gmode">칸 값
+        <Select className="svi-gsel" sort={false} value={mode} onChange={(e) => setMode(e.target.value)}>
+          {MATRIX_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </Select>
+      </label>
+      {cols.length ? <button type="button" className="svi-gbtn" aria-pressed={allOpen} onClick={() => setExpanded(allOpen ? new Set() : new Set(cols.map((g) => g.region)))}>{allOpen ? '지역 접기' : '지역 펼치기'}</button> : null}
+      <span style={{ flex: 1 }} />
+      <span className="svi-gcount">전역 {locale(allGlobals.length)} · 법인 {locale((d.corps || []).length)} · <a href={svcInvHashOf('settings', 'globals')}>법인 전용 서비스 연결은 설정에서</a></span>
+    </div>
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-      <div className="card flex wrap gap" style={{ padding: '10px 14px', alignItems: 'center' }}>
-        <b>서비스별(전 법인)</b>{sel ? <><span className="muted">›</span><b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{sel.name}</b>{gcorp ? <><span className="muted">›</span><span>{gcorp === ALL_CORPS ? '전 법인 구성원' : corpName(gcorp)}</span></> : null}</> : (
-          <span className="muted" style={{ fontSize: 12 }}>전역 서비스 {allGlobals.length}개{unlinked.length ? <> · 법인 전용 {unlinked.length}개(전역 연결 없음 — {setLink}에서 연결)</> : null}</span>
-        )}
-        <span style={{ flex: 1 }} />
-        {!sel ? (
-          <>
-            {allGlobals.length > 1 ? <input className="input" type="search" value={gq} onChange={(e) => setGq(e.target.value)} placeholder="서비스 · 담당자 찾기" aria-label="전역 서비스 찾기" style={{ minWidth: 0, flex: '1 1 180px', maxWidth: 260 }} /> : null}
-            <div className="tabs" style={{ marginLeft: 0 }}>
-              <button type="button" className={`tab${first === 'matrix' ? ' active' : ''}`} onClick={() => setFirst('matrix')}>커버리지 매트릭스</button>
-              <button type="button" className={`tab${first === 'list' ? ' active' : ''}`} onClick={() => setFirst('list')}>목록</button>
-            </div>
-          </>
-        ) : <button type="button" className="logout-btn" style={btn} onClick={() => pick('')}>← 전체</button>}
-      </div>
-
+      {axisRow}
       {!sel && !allGlobals.length ? (
-        <div className="card muted" style={{ padding: 16, fontSize: 13 }}>전역 서비스가 아직 없습니다 — {d.canFleet ? <>{setLink}에서 만들고 법인 서비스를 연결하면 여기에 행이 생깁니다.</> : '전체 범위 관리자가 만듭니다.'}</div>
+        <section className="svi-q"><div className="svi-empty">전역 서비스가 아직 없습니다 — {d.canFleet ? <><a href={svcInvHashOf('settings', 'globals')}>설정 › 전역 서비스</a>에서 만들고 법인 서비스를 연결하면 여기에 행이 생깁니다.</> : '전체 범위 관리자가 만듭니다.'}</div></section>
       ) : null}
-      {!sel && allGlobals.length && !globals.length ? <div className="card muted" style={{ padding: 16, fontSize: 13 }}>‘{gq.trim()}’ 에 맞는 전역 서비스가 없습니다.</div> : null}
+      {!sel && allGlobals.length && !globals.length ? <section className="svi-q"><div className="svi-empty">‘{gq.trim()}’ 에 맞는 전역 서비스가 없습니다.</div></section> : null}
 
-      {!sel && first === 'matrix' && globals.length ? (
-        <div className="card" style={{ minWidth: 0 }}>
-          <div className="flex wrap gap" style={{ padding: '8px 14px', alignItems: 'center', borderBottom: '1px solid var(--border)' }}>
-            <span className="muted" style={{ fontSize: 12 }}>칸 값</span>
-            <Select className="select" sort={false} value={mode} onChange={(e) => setMode(e.target.value)} style={{ maxWidth: 160 }} aria-label="칸에 보일 값">
-              {MATRIX_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </Select>
-            {cols.length > 1 ? <button type="button" className="logout-btn" style={btn} onClick={() => setFolded(folded.size === cols.length ? new Set() : new Set(cols.map((g) => g.region)))}>{folded.size === cols.length ? '지역 모두 펼치기' : '지역 모두 접기'}</button> : null}
-          </div>
-          <div className="muted" style={{ padding: '6px 14px', fontSize: 12, borderBottom: '1px solid var(--border)' }}>행 = 전역 서비스 · 열 = 법인(지역별 — 지역 이름을 누르면 접어 합계 한 칸) · {MODE_LEGEND[mode]} · ? = 지금 읽지 못한 법인 · – = 없음 · 칸을 누르면 그 법인의 구성원</div>
-          <STable className="table svcinv-t" minWidth={Math.max(560, 200 + cols.reduce((a, g) => a + (folded.has(g.region) ? 1 : g.corps.length), 0) * 56)} sortable={false}>
+      {!sel && globals.length ? (
+        <section className="svi-q" aria-label="커버리지 매트릭스">
+          <div className="svi-glegend">행 = 전역 서비스 · 열 = 지역(누르면 그 지역 법인으로 펼침) · 칸 = {modeLabel} · ‘—’ = 그 지역에 없음 · ? = 지금 읽지 못한 법인 포함 · 행을 누르면 서비스 상세</div>
+          {/* 머리 줄의 마지막 줄에 모든 열을 둔다(STable 은 마지막 머리 줄로 열을 센다) — 펼친 지역이 있어도 정렬이 살아 있다(제안 8 '모든 열 정렬').
+              펼친 지역의 이름 · 접기 단추는 그 위 줄(colSpan)에, 접힌 지역 단추는 마지막 줄에 — 단추가 든 머리는 정렬하지 않는다(누르면 펼침 · 시안 '누르면 그 지역 법인으로 펼침'). */}
+          {/* key = 열 구성: STable 은 정렬을 열 번호로 기억한다 — 지역을 접고 펴면 열이 밀려 정렬이 다른 열(접힌 지역 단추 머리)로 옮겨 갔다(반증 2 결함 4).
+              열 구성이 바뀌면 정렬을 처음으로 되돌린다. */}
+          <STable key={cols.map((g) => `${g.region}${expanded.has(g.region) ? '+' : ''}`).join('|')} className="svi-t svi-gt" minWidth={Math.max(820, 420 + cols.reduce((a, g) => a + (expanded.has(g.region) ? g.corps.length : 1), 0) * 72)}>
             <thead>
-              {/* 법인 수·합계는 등급 바로 뒤 — 28열 매트릭스 끝에 두면 1440px 에서 가로 스크롤 뒤로 숨는다(실측). */}
-              <tr><th rowSpan={2} className="svcinv-stick">서비스</th><th rowSpan={2}>등급</th><th rowSpan={2} title="이 전역 서비스가 연결된 법인 수">법인</th><th rowSpan={2}>합계</th>{cols.map((g) => (
-                <th key={g.region} colSpan={folded.has(g.region) ? 1 : g.corps.length} style={{ textAlign: 'center', background: 'var(--panel-2)', padding: 0 }}>
-                  <button type="button" onClick={() => fold(g.region)} aria-expanded={!folded.has(g.region)} title={folded.has(g.region) ? '펼쳐 법인별로 봅니다' : '접어 지역 합계 한 칸으로 봅니다'}
-                    style={{ background: 'none', border: 0, color: 'inherit', font: 'inherit', fontWeight: 700, cursor: 'pointer', padding: '7px 6px', width: '100%' }}>{folded.has(g.region) ? '▸' : '▾'} {g.region}{folded.has(g.region) ? ` (${g.corps.length})` : ''}</button>
-                </th>))}</tr>
-              <tr>{cols.flatMap((g) => (folded.has(g.region) ? [<th key={`r:${g.region}`} style={{ textAlign: 'center', fontSize: 11 }}>합계</th>]
-                : g.corps.map((c) => <th key={c.vcenterId} title={c.name} style={{ textAlign: 'center', fontSize: 11 }}>{shortCorp(c.name).replace(/-0?1$/, '')}</th>)))}</tr>
-            </thead>
-            <tbody>{globals.map((g) => (
-              <tr key={g.id}>
-                <td className="svcinv-stick"><b style={{ cursor: 'pointer' }} {...pressable(() => pick(g.id))}>{g.name}</b></td><td><TierBadge tier={g.tier} /></td>
-                <td style={{ textAlign: 'center' }}>{g.corps.length}</td><td style={{ textAlign: 'center', borderRight: '1px solid var(--border)' }} title={partialText(g.partial) ? `${partialText(g.partial)} — 합계가 지금 값이 아니거나 빠진 법인이 있습니다` : undefined}><b>{g.stat.n.total}</b>{partialText(g.partial) ? <span className="muted">+?</span> : null}</td>
-                {cols.flatMap((col) => (folded.has(col.region)
-                  ? [<RegionCell key={`r:${col.region}`} list={col.corps.map((c) => cells[g.id]?.[c.vcenterId])} mode={mode} faultsOn={faultsOn} />]
-                  : col.corps.map((c) => <MatrixCell key={c.vcenterId} c={cells[g.id]?.[c.vcenterId]} faultsOn={faultsOn} mode={mode} onClick={() => pick(g.id, c.vcenterId)} />)))}
+              {anyOpen ? (
+                <tr>
+                  {/* 첫 칸만 붙박이(첫 열 폭) — 4열 폭 빈 칸을 붙박이로 두면 가로로 밀 때 펼친 지역 이름 · 접기 단추를 덮었다(v3.117 5축 4-8 · 반증 5) */}
+                  <th className="svi-stick" aria-hidden="true" />
+                  <th colSpan={3} aria-hidden="true" />
+                  {cols.map((g) => (expanded.has(g.region) ? (
+                    <th key={g.region} colSpan={g.corps.length} className="r">
+                      <button type="button" className="svi-greg" aria-expanded onClick={() => toggle(g.region)} title="접어 지역 합계 한 칸으로 봅니다">{g.region} ▾</button>
+                    </th>
+                  ) : <th key={g.region} aria-hidden="true" />))}
+                </tr>
+              ) : null}
+              <tr>
+                <th className="svi-stick">전역 서비스</th>
+                <th>등급</th>
+                <th className="r" title="이 전역 서비스가 연결된 법인 수">법인</th>
+                <th className="r svi-gsum">합계</th>
+                {cols.flatMap((g) => (expanded.has(g.region)
+                  ? g.corps.map((c) => <th key={c.vcenterId} className="r" title={`${g.region} › ${c.name}`}>{shortCorp(c.name).replace(/-0?1$/, '')}</th>)
+                  : [(
+                    <th key={g.region} className="r">
+                      <button type="button" className="svi-greg" aria-expanded={false} onClick={() => toggle(g.region)} title={`펼쳐 법인별로 봅니다(법인 ${g.corps.length}곳)`}>{g.region} ▸</button>
+                    </th>
+                  )]))}
               </tr>
-            ))}</tbody>
+            </thead>
+            <tbody>{globals.map((g) => {
+              const partial = partialText(g.partial);
+              return (
+                <tr key={g.id} className="svi-row" {...pressable(() => pick(g.id))} aria-label={`${g.name} 상세`}>
+                  <td className="svi-stick" data-sort={g.name}><b>{g.name}</b></td>
+                  <td data-sort={g.tier ?? 9}>{g.tier ? <span className={`svi-tier t${g.tier}`} title={`등급 ${g.tier}`}>{g.tier}</span> : <span className="svi-dim">—</span>}</td>
+                  <td className="r" data-sort={g.corps.length}>{locale(g.corps.length)}</td>
+                  <td className="r svi-gsum" data-sort={g.stat.n.total} title={partial ? `${partial} — 합계가 지금 값이 아니거나 빠진 법인이 있습니다` : undefined}><b>{locale(g.stat.n.total)}</b>{partial ? <span className="svi-dim">?</span> : null}</td>
+                  {cols.flatMap((col) => (expanded.has(col.region)
+                    ? col.corps.map((c) => matrixCellOf(c.vcenterId, { c: cells[g.id]?.[c.vcenterId], faultsOn, mode }))
+                    : [regionCellOf(`r:${col.region}`, { list: col.corps.map((c) => cells[g.id]?.[c.vcenterId]), mode, faultsOn })]))}
+                </tr>
+              );
+            })}</tbody>
           </STable>
-        </div>
-      ) : null}
-
-      {!sel && first === 'list' && globals.length ? (
-        <div className="card" style={{ minWidth: 0 }}>
-          <STable className="table svcinv-t" minWidth={760}>
-            <thead><tr><th>서비스</th><th>등급</th><th>법인</th><th>구성원</th><th>vCPU</th><th>VM 메모리</th><th>스토리지</th><th>BM 코어</th><th>부품 장애</th><th>못 읽음</th></tr></thead>
-            <tbody>{globals.map((g) => { const s = g.stat; const fv = faultsView(s.faults, faultsOn); return (
-              <tr key={g.id} {...pressable(() => pick(g.id))} style={{ cursor: 'pointer' }}>
-                <td data-sort={g.name}><b>{g.name}</b><div className="svcinv-sub">{g.owner ? `담당 ${g.owner}` : '전역 담당자 미지정'}</div></td><td data-sort={g.tier}><TierBadge tier={g.tier} /></td>
-                <td data-sort={g.corps.length}>{g.corps.length}</td><td data-sort={s.n.total} style={{ whiteSpace: 'nowrap' }}><b>{s.n.total}</b><div className="svcinv-sub">VM {s.n.vm} · BM {s.n.bm}</div></td>
-                <td data-sort={s.alloc.vcpu}>{numText(s.alloc.vcpu)}</td><td data-sort={s.alloc.vmMemGB}>{gbText(s.alloc.vmMemGB)}</td><td data-sort={s.alloc.storageGB}>{gbText(s.alloc.storageGB)}</td><td data-sort={s.alloc.bmCores}>{numText(s.alloc.bmCores)}</td>
-                <td data-sort={fv ? fv.total : ''}>{fv ? (fv.total ? <span className="badge red">{fv.total}</span> : <span className="muted">0</span>) : <span className="muted">—</span>}</td>
-                <td data-sort={s.usage.unread + s.usage.stale}>{s.usage.unread + s.usage.stale ? <span className="badge amber">{s.usage.unread + s.usage.stale}</span> : <span className="muted">0</span>}</td>
-              </tr>); })}</tbody>
-          </STable>
-          <div className="muted" style={{ padding: '8px 14px', fontSize: 12 }}>vCPU·메모리·스토리지 = 할당 합계(투입된 자원). 사용률을 못 읽은 서버도 할당에는 들어갑니다(할당은 스냅샷 값).</div>
-        </div>
+        </section>
       ) : null}
 
       {sel ? <GlobalDetail key={sel.id} g={sel} d={d} corpName={corpName} gcorp={gcorp} setGcorp={setGcorp} faultsOn={faultsOn} reloadKey={reloadKey} /> : null}

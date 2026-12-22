@@ -2,14 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLatest } from '../../hooks/useLatest.js';
 import { useHashTab } from '../../hooks/useHashTab.js';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
-import { fetchJson, postJson, delJson, downloadFile, canCsv } from '../../api.js';
+import { fetchJson, postJson, putJson, delJson, downloadFile, canCsv } from '../../api.js';
 import { requireChanged } from '../changeResult.js';   // 112회차: delJson 은 409 · 400 을 던지지 않고 본문을 준다 — 거절(등록부 읽기 오류 · 사용 중)을 삭제 성공으로 읽지 않는다
 import { droppedSecretNote } from '../droppedSecretText.js';
+import DeviceSiteField from '../DeviceSiteField.jsx';   // 발견 D5: 등록 때 데이터센터도 고른다
+import { saveDeviceSiteAfter } from '../deviceSiteText.js';
 import { Loading, ErrorBox, Kpi, UsageCell, Modal, SearchBox, usageColor } from '../../components/ui.jsx';
 import { columnsFor, cellValue, sortValue } from './storageColumns.js';
 import { UNIT_OPTIONS, formatBytes, loadUnit, saveUnit, capacityTotals, alertTotals } from './storageUnits.js';
 import { emptyListText, conflictText, edgeReportNotes, edgeIntervalText } from './storageListText.js';
 import { collectDropNote } from './collectDropText.js';
+import { collectResultText, refreshAllText, savedCollectText } from './storageCollectText.js';   // v3.114 엣지 장비 바로 수집 — 서버 문장 그대로(거짓 '수집 완료' 금지)
 import { agoText } from './relTime.js';
 import { edgeClockAheadMark, edgeClockFootnote } from './edgeLateText.js'; // v2.631 A6-2631-04: 엣지 시계 빠름 표지
 import { hostText, addressHiddenNote } from './addressHiddenText.js'; // v2.599 AUTHZ-2599-03
@@ -489,7 +492,7 @@ function Cell({ col, r, ctx }) {
           <button className="logout-btn" style={{ padding: '3px 8px', fontSize: 11.5 }} disabled={busy || busyId === r.id}
             onClick={() => collectNow(r.id)}
             title={busyId === r.id ? '이 장비를 수집하는 중입니다 — 끝나면 다시 누를 수 있습니다'
-              : busy ? '전체 작업이 진행 중입니다' : (r.agent ? '엣지 수집 장비 — 주기 반영 안내' : '지금 수집(연결 테스트)')}>
+              : busy ? '전체 작업이 진행 중입니다' : (r.agent ? '엣지 수집 장비 — 그 엣지에 지금 수집을 요청합니다(엣지가 새 설정을 받아 수집 · push)' : '지금 수집(연결 테스트)')}>
             {busyId === r.id ? '수집 중…' : '수집'}
           </button>
           {' '}<button className="logout-btn" style={{ padding: '3px 8px', fontSize: 11.5 }} onClick={() => setForm({ ...r, password: '' })}
@@ -709,29 +712,20 @@ export default function StorageMonTool() {
   const collectNow = async (id) => {
     // 전역 busy 를 켜지 않는다 — 한 장비 수집이 다른 장비의 수정·삭제를 막으면 안 된다(v2.529).
     setBusyId(id); setMsg(null);
-    try { const r = await postJson(`/tools/storage/devices/${encodeURIComponent(id)}/collect`, {}); setMsg(r.ok ? '수집 완료 — 갱신됨' : r.reason); await load(); }
+    try { const r = await postJson(`/tools/storage/devices/${encodeURIComponent(id)}/collect`, {}); setMsg(collectResultText(r)); await load(); }
     catch (e) { setMsg(`오류: ${e.message}`); } finally { setBusyId(null); }
   };
   const remove = async (r) => {
     if (!window.confirm(`'${r.name}' (${r.host}) 장비를 삭제할까요? (수집 이력 스냅샷도 화면에서 제거)`)) return;
     setBusy(true); try { requireChanged(await delJson(`/tools/storage/devices/${encodeURIComponent(r.id)}`)); await load(); } catch (e) { setMsg(`오류: ${e.message}`); } finally { setBusy(false); }
   };
-  // 전체 새로고침(v2.315) — 중앙 직접 장비 즉시 재수집 + 화면 갱신. 엣지 장비는 원격 강제 불가라
-  // '다음 주기 반영'으로 안내만 한다(서버 collect-all 이 수를 세어 돌려줌 — 과장 없이 정직하게).
+  // 전체 새로고침(v2.315) — 중앙 직접 장비 즉시 재수집 + 화면 갱신.
+  // v2.582 BUG-2: 엣지 위임 장비도 재수집 요청이 등록된다. v3.114: 서버가 그 엣지들에 바로 알리고 결과 문장(edgeText)을 준다 — 그대로 보인다.
   const refreshAll = async () => {
     setBusy(true); setMsg('전체 새로고침 중…');
     try {
       const r = await postJson('/tools/storage/collect-all', {});
-      if (r.ok) {
-        const res = r.result || {};
-        // v2.582 BUG-2: 엣지 위임 장비도 재수집 요청이 등록된다(SAN 스위치와 같은 규약) — '요청 N건' 으로 나눠 말한다.
-        const edgeText = r.edge
-          ? ` · 엣지 ${r.edge}대는 요청 등록 ${r.requested ?? 0}건${r.alreadyQueued ? `(이미 대기 ${r.alreadyQueued}건)` : ''} — 다음 설정 pull 때 수집·push`
-          : '';
-        setMsg(res.skipped
-          ? `이미 수집이 진행 중입니다 — 잠시 후 반영됩니다${edgeText}`
-          : `중앙 ${r.central}대 재수집 완료(성공 ${res.ok || 0}·실패 ${res.fail || 0})${edgeText}`);
-      } else setMsg(r.reason || '새로고침 실패');
+      setMsg(refreshAllText(r));
       await load();
     } catch (e) { setMsg(`오류: ${e.message}`); } finally { setBusy(false); }
   };
@@ -763,7 +757,7 @@ export default function StorageMonTool() {
         {/* 전체 새로고침(v2.315, 사용자 요구) — 중앙 직접 장비 즉시 재수집 + 화면 갱신(엣지는 다음 주기). */}
         <span style={{ width: 1, height: 22, background: 'var(--border)', margin: '0 2px' }} />
         <button className="tab" style={{ flex: 'none', padding: '7px 13px' }} disabled={busy}
-          title="중앙 직접 수집 장비를 지금 다시 수집하고 화면을 갱신합니다(엣지 위임 장비는 재수집 요청을 등록 — 다음 설정 pull 때 수집)"
+          title="중앙 직접 수집 장비를 지금 다시 수집하고 화면을 갱신합니다(엣지 위임 장비는 재수집 요청을 등록하고 그 엣지에 바로 알립니다 — 엣지가 수집해 push 하면 표에 반영)"
           onClick={refreshAll}>🔄 전체 새로고침</button>
         {/* 용량 단위(v2.406, 사용자 요구) — 자동(PB 접기)은 1.30→1.31 PB 처럼 소수 둘째 자리에서만
             움직여 하루치 증가(수 TB)가 묻힌다. TB/GB 로 고정하면 증가가 그대로 드러난다.
@@ -855,7 +849,7 @@ export default function StorageMonTool() {
             </div>
       )}
 
-      {form && <DeviceForm d={d} form={form} setForm={setForm} onSaved={() => { setForm(null); load(); }}
+      {form && <DeviceForm d={d} form={form} setForm={setForm} onSaved={(r) => { setForm(null); const t = savedCollectText(r); if (t) setMsg(t); load(); }}   /* v3.114: 자격증명을 바꾼 수정은 서버가 바로 수집을 시작한다 — 그 결과 문장 */
         /* v2.522: 중복으로 막혔을 때 그 장비를 실제로 보여준다 — 필터·찾기를 풀고(시야 밖이었던
            것이 원인) 그 host 로 좁힌 뒤 등록 폼을 닫는다. 'devices' 뷰로 되돌려야 표에 나온다. */
         onShowConflict={(c) => { clearFacets(); setDcQuery(c.host || ''); setView('devices'); setForm(null); }} />}
@@ -1110,7 +1104,7 @@ function DeviceDetail({ r, typeLabel, dcName, onClose, onRefresh, linkRules = nu
     setBusy(true); setMsg(null);
     try {
       const res = await onRefresh();
-      setMsg(res?.ok ? '수집 완료 — 최신 상태로 갱신됨' : (res?.reason || '수집 실패'));
+      setMsg(collectResultText(res, { done: '수집 완료 — 최신 상태로 갱신됨' }));   // v3.114: 202(엣지 요청)를 '수집 완료' 로 그리지 않는다
     } catch (e) { setMsg(`오류: ${e.message}`); }
     finally { setBusy(false); }
   };
@@ -1647,6 +1641,9 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
   const [test, setTest] = useState(null);
   const [testing, setTesting] = useState(false);
   const edit = (patch) => { setTest(null); setForm({ ...form, ...patch }); };
+  const [siteSel, setSiteSel] = useState(null);   // 발견 D5: null = 데이터센터 연결을 건드리지 않음
+  const savedIdRef = useRef('');   // 방금 저장해 받은 id — 모달을 남길 때 고른 값을 버리지 않는다(반증 1: 저장된 값이 옛 값으로 되돌아가 보였다)
+  useEffect(() => { if (form.id && form.id === savedIdRef.current) return; setSiteSel(null); }, [form.id]);   // 다른 장비를 열면 고른 값을 버린다
   // 현재 타입이 지원하는 수집 방식(서버 카탈로그). 알 수 없는 타입이면 API 단일로 본다.
   const typeEntry = (d.types || []).find((t) => t.type === form.type);
   const methods = (typeEntry?.methods?.length ? typeEntry.methods : [{ value: 'api', label: 'REST API' }]);
@@ -1663,7 +1660,12 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
     try {
       const r = await postJson('/tools/storage/devices', form);
       const dropNote = r.ok === false ? '' : droppedSecretNote(r); // v2.607 WEB2607-03: 접속처 변경으로 저장 비밀번호 폐기 — 모달 유지
-      if (r.ok === false) { setErr(r.reason); setConflict(r.conflict || null); } else if (dropNote) setErr(dropNote); else onSaved();
+      const siteNote = r.ok === false ? '' : await saveDeviceSiteAfter(putJson, 'storage', r.device?.id, siteSel);
+      if (r.ok !== false && r.device?.id && (dropNote || siteNote)) { savedIdRef.current = r.device.id; setForm((f) => ({ ...f, id: r.device.id })); }   // 모달을 남기면 다음 저장이 새 등록이 되지 않게
+      if (r.ok === false) { setErr(r.reason); setConflict(r.conflict || null); }
+      // v3.114 반증 4: 비밀 폐기 안내로 모달을 유지할 때도 '저장 뒤 바로 수집' 을 시작했으면 그 사실을 함께 말한다(수집은 이미 돌고 있다).
+      else if (dropNote || siteNote) setErr([dropNote, siteNote, savedCollectText(r)].filter(Boolean).join(' '));
+      else onSaved(r);
     } catch (e) {
       // ⚠ 400 은 api.js 가 HttpError 로 **던진다** — 여기서 conflict 를 읽지 않으면 사유
       //   한 줄만 남고 '어느 장비인지' 가 다시 사라진다(v2.522 실측으로 잡은 경로).
@@ -1741,6 +1743,9 @@ function DeviceForm({ d, form, setForm, onSaved, onShowConflict }) {
               ? <option value={form.datacenterId}>{form.datacenterId} — 법인 목록에 없는 값</option>
               : null}
           </Select>
+        </label>
+        <label style={{ fontSize: 12 }}>데이터센터<br />
+          <DeviceSiteField kind="storage" deviceId={form.id} corp={form.datacenterId} value={siteSel} onChange={setSiteSel} />
         </label>
         {/* 수집 주체(v2.312 개선): 알려진 엣지 목록을 제안하되 **직접 입력도 허용**(datalist).
             엣지가 아직 중앙에 한 번도 보고하지 않은 부트스트랩(토큰 미발급·최초 구성) 상황에서도

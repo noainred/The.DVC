@@ -26,7 +26,7 @@ const R = await import('../src/routes/api/diskBad.js');
 const { normalizeSettings } = await import('../src/diskbad/settings.js');
 const { dayKey, portalParts, portalMs } = await import('../src/util/dayKey.js');
 
-after(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const ID0 = 'Disk.Bay.0:Enclosure.Internal.0-1:RAID.Integrated.1-1';
 

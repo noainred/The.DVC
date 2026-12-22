@@ -1,0 +1,68 @@
+/* 키볼트 시안 공용 조각 — 색 · 글자는 포탈 토큰(web/src/styles.css :root) 그대로 · 서버 접속 · 서버 명령 실행 시안(sa.css · sc.css)과 같은 모양 */
+.pg{box-sizing:border-box;background:#0a0e17;color:#e6edf6;font-family:'Inter','Apple SD Gothic Neo','Noto Sans KR',sans-serif;font-size:13px;line-height:1.55}
+.pg h1{margin:2px 0 0;font-size:22px;font-weight:700;line-height:1.3}
+.pg h2{margin:0;font-size:15px;font-weight:700}
+.pg h3{margin:0;font-size:13px;font-weight:700}
+.pg p{margin:0}
+.crumb{font-size:12px;color:#8b9bb4}
+.dim{color:#8b9bb4}
+.soft{color:#c7d2e4}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{box-sizing:border-box;min-width:0;background:#141b2d;border:1px solid #243049;border-radius:12px;padding:14px 16px}
+.card.hi{border-color:#3b82f6}
+.sec{display:flex;flex-direction:column;gap:8px;min-width:0}
+.tw{overflow-x:auto;border:1px solid #243049;border-radius:12px;background:#141b2d}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12.5px}
+.t th{text-align:left;font-weight:600;color:#aebbd0;background:#0f1626;padding:8px 12px;border-bottom:1px solid #243049}
+.t thead th{white-space:nowrap}
+.t td,.t tbody th{padding:9px 12px;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t tbody th{background:transparent;color:#e6edf6;font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap;border:1px solid transparent;line-height:1.6}
+.c-ok{color:#6ee7b7;background:#0f2a22;border-color:#1f5a47}
+.c-new{color:#93c5fd;background:#12233f;border-color:#274b84}
+.c-part{color:#fcd34d;background:#2a2210;border-color:#5c4a17}
+.c-no{color:#fca5a5;background:#2c1517;border-color:#6b2a2e}
+.c-mut{color:#c7d2e4;background:#1a2236;border-color:#243049}
+.btn{font:inherit;font-size:12.5px;white-space:nowrap;padding:6px 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;cursor:pointer;min-height:32px}
+.btn.p{background:#2563eb;border-color:#2563eb;color:#ffffff;font-weight:600}
+.btn.d{border-color:#6b2a2e;color:#fca5a5}
+.inp{box-sizing:border-box;width:100%;font:inherit;font-size:12.5px;padding:7px 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;min-height:34px}
+.lbl{display:block;font-size:12px;color:#aebbd0;margin-bottom:4px}
+.note{padding:10px 14px;border-radius:8px;border:1px solid #243049;background:#111726;font-size:12.5px;line-height:1.6}
+.note.w{border-color:#5c4a17;background:#1d1a10}
+.num{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#12233f;border:1px solid #274b84;color:#93c5fd;font-size:12px;font-weight:700;flex:none}
+.ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:#c7d2e4}
+.ul li{display:flex;align-items:flex-start;gap:8px}
+.ul li i{width:6px;height:6px;border-radius:50%;flex:none;margin-top:7px;background:#3b82f6;display:inline-block}
+.code{margin:0;padding:12px 14px;border-radius:10px;border:1px solid #243049;background:#0f1626;color:#c7d2e4;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;line-height:1.6;overflow-x:auto;white-space:pre}
+.step{box-sizing:border-box;flex:1 1 200px;min-width:0;background:#141b2d;border:1px solid #243049;border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.step.n{background:#101a30;border-color:#274b84}
+.arr{flex:none;align-self:center;color:#5d6f8f}
+.kpi{box-sizing:border-box;flex:1 1 150px;min-width:0;background:#141b2d;border:1px solid #243049;border-radius:12px;padding:10px 14px}
+.kpi b{display:block;font-size:20px;font-weight:700;line-height:1.3}
+.tab{display:inline-block;padding:6px 12px;border-radius:8px;font-size:12.5px;color:#c7d2e4;white-space:nowrap}
+.tab.on{background:#2563eb;color:#ffffff;font-weight:600}
+.mask{letter-spacing:2px;color:#8b9bb4}
+/* 2판 추가 — 법인 목록 · 구분 탭 · 인증 방식 고르기 · 현황 칸 */
+.corp{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;box-sizing:border-box;font:inherit;font-size:12.5px;text-align:left;padding:8px 10px;border-radius:8px;border:1px solid transparent;background:transparent;color:#c7d2e4;cursor:pointer;min-height:36px}
+.corp.on{background:#12233f;border-color:#274b84;color:#ffffff;font-weight:600}
+.seg{display:inline-flex;flex-wrap:wrap;gap:0;border:1px solid #243049;border-radius:8px;overflow:hidden;background:#0f1626}
+.seg button{font:inherit;font-size:12.5px;padding:6px 12px;border:0;border-right:1px solid #243049;background:transparent;color:#c7d2e4;cursor:pointer;min-height:32px}
+.seg button:last-child{border-right:0}
+.seg button.on{background:#2563eb;color:#ffffff;font-weight:600}
+.cell{display:block;font-size:12px;line-height:1.5}
+.cell b{font-size:13px}
+.bar{display:block;height:4px;border-radius:2px;background:#1f2a40;margin-top:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:#34d399}
+.bar i.w{background:#fbbf24}
+.bar i.b{background:#f87171}
+.kind{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid #243049;background:#141b2d;color:#c7d2e4;font-size:12.5px;white-space:nowrap;font:inherit;cursor:pointer;min-height:32px}
+.kind.on{background:#2563eb;border-color:#2563eb;color:#ffffff;font-weight:600}
+.kind .dim{font-weight:400}
+.kind.on .dim{color:#dbeafe}
+.tag{display:inline-block;padding:0 6px;border-radius:4px;font-size:11px;font-weight:600;border:1px solid #3a4a6b;color:#aebbd0;line-height:1.6;white-space:nowrap}
+.cellbtn{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:12px;text-align:left;padding:4px 6px;border-radius:6px;border:1px solid transparent;background:transparent;color:#c7d2e4;cursor:pointer;min-height:40px}
+.cellbtn.on{border-color:#3b82f6;background:#12233f}
+.cellbtn b{font-size:13px;color:#e6edf6}
+.ta{box-sizing:border-box;width:100%;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11.5px;line-height:1.5;padding:8px 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#8b9bb4;min-height:76px;resize:vertical}

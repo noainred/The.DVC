@@ -12,7 +12,7 @@ import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'restorefa9-'));
 process.env.CONFIG_DIR = tmp;
-test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const R = await import('../src/backup/stagedRestore.js');
 const J = (o) => JSON.stringify(o);
 

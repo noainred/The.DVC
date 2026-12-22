@@ -34,7 +34,7 @@ before(async () => {
   DB = await import('../src/bmusage/db.js');
   P = await import('../src/bmusage/poller.js');
 });
-after(() => { fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('① EDGE2628-02: 수집이 꺼져 있어도 폴러 틱이 보존 정리를 집행한다(첫 틱은 아니다)', async () => {
   writeSettings({ enabled: true, rawRetentionDays: 7 });

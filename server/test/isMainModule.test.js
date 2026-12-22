@@ -31,7 +31,7 @@ const { isMainModule, isEntryPath } = await import(pathToFileURL(HELPER).href);
 const WIN = process.platform === 'win32';
 const NATIVE_MAIN = typeof import.meta.main === 'boolean';   // 22.18.0 부터(배포 런타임 22.23.5)
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'is-main-'));
-const rm = (d) => fs.rmSync(d, { recursive: true, force: true });
+const rm = (d) => { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } };
 
 /** real/sub/mod.js · real/sub/other.js · linkdir → real · linkfile.js → real/sub/mod.js */
 function fixture() {

@@ -147,11 +147,15 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
 
   return {
     kind: 'guest', errorKinds: guestErrorKinds, open,
-    /** 인증만 확인(게스트에서 아무것도 실행하지 않는다). 로컬 계정이면 SSH 설정과 무관하게 판정된다. */
+    /**
+     * 인증만 확인(게스트에서 아무것도 실행하지 않는다). **맞음만 단정한다**(v3.116 점검 C3): 이 함수는 로그인 계정이 아닌 계정의 확인에만 쓰인다
+     * (로그인 계정 자신은 엔진이 `open` 으로 확인한다). 그런 계정의 거부는 '값이 틀림' 일 수도 '그 계정의 로그인이 막힘'(사용 중지 · 로컬 로그온 거부)일 수도 있어
+     * 모름(검증 대기)으로 돌려준다 — SSH · WinRM 통로와 같다. 예전에는 거부를 그대로 돌려 변경이 성공한 서버가 '확인 필요' 로 멈췄다.
+     */
     async validate(t, account, password, { signal } = {}) {
       if (signal?.aborted) return 'timeout';
       try { const { c } = await clientFor(t.vcenterId, signal); await api.validateGuestCreds(c, t.moref, { username: account, password }); return 'ok'; }
-      catch (e) { return signal?.aborted ? 'timeout' : classifyLoginError(e, guestErrorKinds); }   // 시한에 끊긴 확인은 거부가 아니다
+      catch (e) { if (signal?.aborted) return 'timeout'; const k = classifyLoginError(e, guestErrorKinds); return k === 'reject' ? 'unknown' : k; }   // 시한에 끊긴 확인은 거부가 아니다
     },
   };
 }

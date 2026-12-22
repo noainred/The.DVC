@@ -176,7 +176,7 @@ test('⑦ 저장소 — 요약 줄과 예전 줄이 같은 식으로 묶인다(�
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, CONFIG_DIR: dir, OUT: path.join(dir, 'o.json') }, encoding: 'utf8', cwd: path.resolve(SRC, '..'), timeout: 60_000 });
   assert.equal(r.status, 0, r.stderr.slice(-1500));
   const o = JSON.parse(fs.readFileSync(path.join(dir, 'o.json'), 'utf8'));
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   assert.equal(o.kind, 'sqlite');
   const sum = (list, k) => list.reduce((x, b) => x + b[k], 0);
   assert.equal(sum(o.raw, 'n'), 122, '측정 수 = 1 + 1 + 60 + 60');
@@ -197,7 +197,7 @@ function settingsRun(env, body) {
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', body], { env: { ...process.env, CONFIG_DIR: dir, OUT: path.join(dir, 'o.json'), DATA_SOURCE: 'live', AUTH_ENABLED: 'true', ...env }, encoding: 'utf8', cwd: path.resolve(SRC, '..'), timeout: 60_000 });
   assert.equal(r.status, 0, r.stderr.slice(-1500));
   const o = JSON.parse(fs.readFileSync(path.join(dir, 'o.json'), 'utf8'));
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   return o;
 }
 

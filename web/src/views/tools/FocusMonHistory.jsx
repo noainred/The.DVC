@@ -13,12 +13,20 @@ import { STable } from '../../components/STable.jsx';
 import { bandPath, linePath } from './focusMonChart.js';
 import { DASH, clockText, winText } from './focusMonText.js';
 import {
-  CMP_TEXT, EVENT_KIND_TEXT, EVENT_SCOPE_TEXT, eventMarks, localInputValue, fromLocalInput,
+  CMP_TEXT, EVENT_KIND_TEXT, EVENT_SCOPE_TEXT, eventMarks, spanBands, localInputValue, fromLocalInput,
   changeValText, changeRatioText, overlapText, changesCaption, linkHash,
 } from './focusMonHistoryText.js';
 import { Seg, copyText } from './FocusMonBulk.jsx';
 
 const TONE_FILL = { warn: '#f59e0b', crit: '#ef4444', ok: '#22c55e', off: '#8b9bb4' };
+
+/** 디스크 속도 측정 구간 띠 — 부하를 건 동안의 값임을 알린다. */
+export function SpanBands({ d, x0, x1, top, bottom }) {
+  return spanBands(d?.spans, d?.from, d?.to).map((s, i) => {
+    const a = x0 + s.x0 * (x1 - x0); const w = Math.max(2, (s.x1 - s.x0) * (x1 - x0));
+    return <g key={i}><rect x={a} y={top} width={w} height={bottom - top} fill="#f59e0b" fillOpacity="0.13" stroke="#f59e0b" strokeOpacity="0.45" strokeDasharray="3 3"><title>디스크 속도 측정 구간</title></rect>{w >= 52 ? <text x={a + 5} y={bottom - 6} className="fm-axis">측정 구간</text> : null}</g>;
+  });
+}
 
 /** CPU 차트 위 겹 — 띠(긴 구간만) · 겹쳐 보기(점선) · 사건 번호(세로 점선 + 동그라미). svg 안에 둔다. */
 export function CpuHistoryLayers({ d, x0, x1, y, top, bottom, showBand }) {

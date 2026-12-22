@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bmtoprss-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const T = await import('../src/bmusage/topStore.js');
 
 const cand = (pid, rss, cpuS, comm = 'postgres') => ({ pid, start: pid * 10, cpu: 0.1, comm, user: 'gp', rssKb: rss, state: 'S', cpuS });

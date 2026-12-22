@@ -112,5 +112,5 @@ test('실제 api 라우터 /vms/:id/partitions — inv.vms 권한(viewer 도)·�
   assert.equal(o.scB[0], 404, '범위 밖 VM 은 존재도 알리지 않는다');
   assert.equal(o.scB[1].parts, undefined);
   assert.equal(o.none[0], 404);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

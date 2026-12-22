@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>A안 — 만들기 · 옮기기 · 지우기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.sq{display:inline-block;width:8px;height:8px;border-radius:2px;background:#7fb2ff;margin-right:6px}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.h2{margin:0;font-size:16px;font-weight:700}
+.cap{font-size:12px;color:#8b9bb4;line-height:1.6}
+.in{box-sizing:border-box;padding:7px 10px;background:#111726;color:#e6edf6;border:1px solid #243049;border-radius:8px;font-size:13px;min-width:0}
+.lock{color:#8b9bb4;background:#0f1626;border-style:dashed}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px 10px;font-size:13px;align-items:center}
+.kv>span:nth-child(odd){color:#8b9bb4}
+.opt{display:flex;justify-content:space-between;gap:10px;padding:6px 10px;font-size:13px;border-radius:6px}
+.opt.off{color:#5d6b84}
+.tr{display:flex;justify-content:space-between;gap:8px;padding:3px 8px;font-size:13px;color:#c8d6e8;border-radius:6px}
+.tr .n{color:#8b9bb4}
+.msg{padding:8px 12px;border-radius:8px;font-size:12px;line-height:1.6}
+</style>
+</helmet>
+<div style="min-height: 1310px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="font-size: 12px; color: #8b9bb4">A안 3 · 화면 조각만 그렸습니다(머리 · 축 줄 · KPI · 트리 · 표는 A안 1과 같음)</div>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline"><h2 class="h2">만들기</h2><span class="cap">들어가는 곳 세 군데 → 같은 입력 줄 하나(지금의 ‘＋ 서비스’ 줄에 칸 하나가 늘어납니다)</span></div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 10px">
+<div style="background: #0f1626; border: 1px solid #1f2a40; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+<div class="cap">가 · 트리의 서비스 줄 끝 ‘＋’</div>
+<div style="display: flex; gap: 8px; align-items: center; padding: 4px 8px; background: rgba(59,130,246,.16); border-radius: 6px; font-size: 13px; font-weight: 600"><span style="flex: 1 1 auto; min-width: 0">▾ <span class="sq" aria-hidden="true"></span>ERP</span><button type="button" aria-label="‘ERP’ 아래에 하위 서비스 만들기" style="width: 22px; height: 22px; padding: 0; background: #1a2236; color: #e6edf6; border: 1px solid #3b82f6; border-radius: 6px; font-size: 14px; line-height: 1">＋</button><span style="color: #8b9bb4; font-weight: 400">37</span></div>
+</div>
+<div style="background: #0f1626; border: 1px solid #1f2a40; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+<div class="cap">나 · 서비스 판 ‘하위 서비스’ 절의 단추</div>
+<div style="display: flex; gap: 8px; align-items: center"><b style="font-size: 13px">하위 서비스 2</b><span style="flex: 1"></span><button type="button" style="padding: 4px 10px; background: transparent; color: #7fb2ff; border: 1px solid #243049; border-radius: 6px; font-size: 12px">＋ 하위 서비스</button></div>
+</div>
+<div style="background: #0f1626; border: 1px solid #1f2a40; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+<div class="cap">다 · 축 줄의 ‘＋ 서비스’(지금 단추 그대로 — 입력 줄에서 상위를 고름)</div>
+<div><button type="button" style="padding: 7px 14px; background: #3b82f6; color: #fff; border: 0; border-radius: 8px; font-size: 13px; font-weight: 600">＋ 서비스</button></div>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; background: #0f1626; border: 1px solid #3b82f6; border-radius: 10px">
+<span style="font-size: 12px; color: #8b9bb4">새 서비스 · vcenter-ap-south-01</span>
+<select class="in lock" aria-label="폴더" disabled style="flex: 0 1 190px"><option>업무(상위를 따름)</option></select>
+<span class="an">2</span>
+<select class="in" aria-label="상위 서비스" style="flex: 0 1 190px; border-color: #f472b6"><option>상위: ERP</option></select>
+<span class="an">1</span>
+<input class="in" aria-label="서비스명" value="ERP 배치" style="flex: 0 1 170px">
+<select class="in" aria-label="등급" style="flex: 0 1 96px"><option>등급 1</option></select>
+<input class="in" aria-label="담당자" value="경영지원 IT" style="flex: 0 1 160px">
+<span class="an">3</span>
+<button type="button" style="padding: 7px 14px; background: #3b82f6; color: #fff; border: 0; border-radius: 8px; font-size: 13px; font-weight: 600">만들기</button>
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">취소</button>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; align-items: start">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div class="cap">‘상위 서비스’ 고르기 상자를 편 모습</div>
+<div style="background: #111726; border: 1px solid #243049; border-radius: 8px; padding: 4px; max-width: 320px">
+<div class="opt">(없음 — 맨 위 서비스)</div>
+<div class="opt" style="background: rgba(59,130,246,.16)">ERP<span style="color: #8b9bb4">업무</span></div>
+<div class="opt" style="padding-left: 26px">ERP 앱</div>
+<div class="opt" style="padding-left: 26px">ERP DB</div>
+<div class="opt off" style="padding-left: 42px">ERP DB 대기<span>3단계 — 더 못 내림</span></div>
+<div class="opt">데이터 플랫폼<span style="color: #8b9bb4">업무</span></div>
+<div class="opt" style="color: #8b9bb4">… 이 법인의 서비스 전부(폴더 순)</div>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div class="cap">끝난 뒤 · 막힐 때의 문구</div>
+<div class="msg" style="background: rgba(34,197,94,.12); color: #86efac">서비스 ‘ERP 배치’ 을 ‘ERP’ 아래에 만들었습니다 — ‘정리할 것’ 에서 폴더·엔트리를 연결하거나 한 대씩 고정합니다.</div>
+<div class="msg" style="background: rgba(239,68,68,.12); color: #fca5a5">‘ERP 앱’ 은(는) 이 법인에 이미 있습니다(법인 안에서 서비스명은 유일) <span style="color: #8b9bb4">— 지금 문구 그대로 · 다른 상위 아래여도 같은 이름은 안 됩니다</span></div>
+<div class="msg" style="background: rgba(239,68,68,.12); color: #fca5a5">‘ERP DB 대기’ 아래에는 만들 수 없습니다 — 하위 서비스는 3단계까지입니다 <span style="color: #8b9bb4">— 새 문구</span></div>
+</div>
+<div class="anbox" style="padding: 10px 14px; font-size: 12px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 8px"><span class="an">1</span><span><b>새 칸 ‘상위 서비스’</b> — 기본은 ‘(없음 — 맨 위 서비스)’ 라 지금과 똑같이 동작합니다. 가 · 나로 열면 그 서비스가 채워져 있습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span><b>폴더 칸은 잠깁니다</b> — 하위 서비스는 폴더를 따로 갖지 않고 맨 위 서비스의 폴더를 따릅니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">3</span><span><b>등급 · 담당자는 상위 값으로 미리 채움</b> — 고칠 수 있고, 만든 뒤에는 상위를 바꿔도 따라가지 않습니다.</span></div>
+</div>
+</div>
+</section>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); gap: 14px; align-items: start">
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline"><h2 class="h2">옮기기</h2><span class="cap">서비스 판 › 속성 › 편집 — ‘상위 서비스’ 줄을 바꾸고 저장</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+<div style="flex: 1 1 300px; max-width: 420px; min-width: 0; box-sizing: border-box; background: #141b2d; border: 1px solid #3b82f6; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; gap: 8px; align-items: center"><b style="font-size: 16px; flex: 1 1 auto; min-width: 0">ERP DB</b><span style="padding: 1px 8px; border-radius: 999px; background: rgba(239,68,68,.18); color: #fca5a5; font-size: 12px">등급 1</span></div>
+<div class="kv">
+<span>이름</span><input class="in" aria-label="서비스 이름" value="ERP DB">
+<span>등급</span><select class="in" aria-label="등급"><option>등급 1</option></select>
+<span>담당자</span><input class="in" aria-label="담당자" value="데이터팀">
+<span>메모</span><input class="in" aria-label="메모" placeholder="예: 2026-12 DB 서버 교체 예정">
+<span>폴더</span><select class="in lock" aria-label="폴더" disabled><option>업무(상위를 따름)</option></select>
+<span style="display: flex; gap: 6px; align-items: center">상위 서비스 <span class="an">4</span></span><select class="in" aria-label="상위 서비스" style="border-color: #f472b6"><option>ERP</option></select>
+<span>전역 서비스</span><select class="in" aria-label="전역 서비스"><option>(상위를 따름 — ERP)</option></select>
+</div>
+<div style="display: flex; gap: 8px"><button type="button" style="padding: 6px 14px; background: #3b82f6; color: #fff; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600">저장</button><button type="button" style="padding: 6px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px">취소</button></div>
+<div style="border-top: 1px solid #1f2a40; padding-top: 10px"><button type="button" style="padding: 6px 12px; background: transparent; color: #fca5a5; border: 1px solid #243049; border-radius: 7px; font-size: 13px">서비스 삭제…</button></div>
+</div>
+<div style="flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+<div class="cap">‘상위 서비스’ 고르기 상자(ERP DB 를 옮길 때)</div>
+<div style="background: #111726; border: 1px solid #243049; border-radius: 8px; padding: 4px">
+<div class="opt">(없음 — 맨 위 서비스로)</div>
+<div class="opt" style="background: rgba(59,130,246,.16)">ERP<span style="color: #8b9bb4">지금</span></div>
+<div class="opt off" style="padding-left: 26px">ERP 앱<span>3단계를 넘음</span></div>
+<div class="opt off" style="padding-left: 26px">ERP DB<span>자기 자신</span></div>
+<div class="opt off" style="padding-left: 42px">ERP DB 대기<span>자기 아래</span></div>
+<div class="opt">데이터 플랫폼</div>
+</div>
+<div class="msg" style="background: rgba(34,197,94,.12); color: #86efac; margin-top: 6px">‘ERP DB’ 을 ‘데이터 플랫폼’ 아래로 옮겼습니다(하위 서비스 1개 함께).</div>
+</div>
+</div>
+<div class="anbox" style="padding: 10px 14px; font-size: 12px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 8px"><span class="an">4</span><span><b>새 줄 ‘상위 서비스’</b>(읽기 상태에서는 ‘상위 서비스 — ERP’ 또는 ‘없음(맨 위 서비스)’). 옮기면 그 아래 하위도 함께 따라갑니다. 구성원 · 규칙 · 고정 · 별칭은 서비스 id 에 붙어 있어 그대로이고, 바뀌는 것은 위쪽 서비스들의 합계뿐입니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">5</span><span>고를 수 없는 줄(자기 자신 · 자기 아래 · 옮기면 3단계를 넘는 곳)은 흐리게 두고 이유를 적습니다. 서버도 같은 판정으로 막습니다(409). ‘(없음)’ 을 고르면 폴더 칸이 풀립니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">6</span><span>‘전역 서비스’ 의 첫 줄이 ‘(상위를 따름 — ERP)’ 로 늘어납니다. 다른 전역을 고르면 이 하위만 따로 연결됩니다(공통 아트보드).</span></div>
+</div>
+</section>
+
+<section class="card">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline"><h2 class="h2">지우기</h2><span class="cap">속성 › 편집 › ‘서비스 삭제…’ — 하위는 지우지 않고 한 단계 위로 올립니다</span></div>
+<div style="background: #1a2236; border: 1px solid #243049; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; max-width: 560px">
+<div class="cap">브라우저 확인 창(지금과 같은 방식 · 문구만 늘어남) <span class="an">7</span></div>
+<div style="font-size: 13px; line-height: 1.7">서비스 ‘ERP’ 을 지웁니다. <b>하위 서비스 2개(ERP 앱 · ERP DB)는 지우지 않고 한 단계 위(폴더 ‘업무’)로 올립니다.</b> 이 서비스를 가리키는 폴더 규칙·별칭·이름 규칙·고정도 함께 지워지고, <b>직접</b> 구성원 10대는 미지정(또는 다른 규칙)으로 돌아갑니다. 계속할까요?</div>
+<div style="display: flex; gap: 8px; justify-content: flex-end"><button type="button" style="padding: 6px 14px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 13px">취소</button><button type="button" style="padding: 6px 14px; background: #3b82f6; color: #fff; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600">확인</button></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px">
+<div style="background: #0f1626; border: 1px solid #1f2a40; border-radius: 10px; padding: 10px">
+<div class="cap" style="padding: 0 8px 4px">지우기 전</div>
+<div class="tr">▾ 업무<span class="n">66</span></div>
+<div class="tr" style="padding-left: 24px"><span>▾ <span class="sq" aria-hidden="true"></span>ERP</span><span class="n">37</span></div>
+<div class="tr" style="padding-left: 52px"><span><span class="sq" aria-hidden="true"></span>ERP 앱</span><span class="n">24</span></div>
+<div class="tr" style="padding-left: 40px"><span>▾ <span class="sq" aria-hidden="true"></span>ERP DB</span><span class="n">3</span></div>
+<div class="tr" style="padding-left: 68px"><span><span class="sq" aria-hidden="true"></span>ERP DB 대기</span><span class="n">1</span></div>
+<div class="tr" style="padding-left: 36px"><span><span class="sq" aria-hidden="true"></span>데이터 플랫폼</span><span class="n">29</span></div>
+<div class="tr" style="color: #f5b544">(미지정)<span>3</span></div>
+</div>
+<div style="background: #0f1626; border: 1px solid #1f2a40; border-radius: 10px; padding: 10px">
+<div class="cap" style="padding: 0 8px 4px">지운 뒤(예시)</div>
+<div class="tr">▾ 업무<span class="n">56</span></div>
+<div class="tr" style="padding-left: 36px"><span><span class="sq" aria-hidden="true"></span>ERP 앱</span><span class="n">24</span></div>
+<div class="tr" style="padding-left: 24px"><span>▾ <span class="sq" aria-hidden="true"></span>ERP DB</span><span class="n">3</span></div>
+<div class="tr" style="padding-left: 52px"><span><span class="sq" aria-hidden="true"></span>ERP DB 대기</span><span class="n">1</span></div>
+<div class="tr" style="padding-left: 36px"><span><span class="sq" aria-hidden="true"></span>데이터 플랫폼</span><span class="n">29</span></div>
+<div class="tr" style="color: #f5b544">(미지정)<span>13</span></div>
+</div>
+</div>
+<div class="msg" style="background: rgba(239,68,68,.12); color: #fca5a5">이 서비스 아래 하위 서비스 수가 화면과 다릅니다(지금 3개) — 새로 고쳐 다시 확인하십시오 <span style="color: #8b9bb4">— 그 사이 바뀌었을 때(409 · 폴더 걷어 내기와 같은 방식)</span></div>
+<div class="anbox" style="padding: 10px 14px; font-size: 12px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 8px"><span class="an">7</span><span><b>하위가 없는 서비스</b>는 확인 문구가 지금과 한 글자도 다르지 않습니다. 하위가 있으면 굵은 두 곳이 늘어납니다 — 올라갈 하위의 수 · 이름(3개까지)과 ‘직접’ 구성원 수.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">8</span><span>올라간 하위는 저마다의 구성원 · 규칙 · 고정을 그대로 갖습니다. 사라지는 것은 지운 서비스가 직접 갖던 것뿐이라, 예시에서 미지정이 3 → 13(직접 10대가 다른 규칙에 걸리지 않을 때)으로 늘어납니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">9</span><span>‘하위까지 함께 지우기’ 는 두지 않았습니다 — 규칙 · 고정이 한꺼번에 사라지는 연산이라 한 개씩 지우게 합니다.</span></div>
+</div>
+</section>
+
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1310}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -15,7 +15,7 @@ import path from 'node:path';
 import { stripComments } from './_stripComments.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'br104-'));
-after(() => { fs.rmSync(tmp, { recursive: true, force: true }); process.once('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 종료 중 */ } }); });
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } process.once('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 종료 중 */ } }); });
 process.env.CONFIG_DIR = tmp;
 process.env.DATA_SOURCE = 'mock';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';

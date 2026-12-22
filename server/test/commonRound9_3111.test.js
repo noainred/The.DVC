@@ -31,7 +31,7 @@ function run(body) {
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'runtime.json'), 'utf8'));
     const corrupt = fs.readdirSync(dir).filter((f) => f.startsWith('runtime.json.corrupt.'));
     return { res: JSON.parse(last), saved, corrupt };
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 
 for (const [name, body] of [['숫자', '5'], ['문자열', '"live"'], ['배열', '[]'], ['true', 'true']]) {

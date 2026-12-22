@@ -138,7 +138,7 @@ test('② 실제 셸 — needs-restarting 과 dnf history 는 한 주기에 함�
     'needs-restarting': `echo nr >> "${log}"; printf 'Reboot should not be necessary.\\n'`,
     date: '[ "$1" = "+%H%M" ] && { echo "$DHM"; exit 0; }; exec /bin/date "$@"',
   });
-  t.after(() => { fs.rmSync(bin, { recursive: true, force: true }); fs.rmSync(path.dirname(log), { recursive: true, force: true }); });
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(path.dirname(log), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const justBooted = os.uptime() < 1800;
   const realDnf = HAS('dnf');
   const runCase = (env) => {
@@ -220,7 +220,7 @@ function runChild(env, timeoutMs = 120_000) {
     const line = String(r.stdout || '').split('\n').find((l) => l.startsWith('@@'));
     assert.ok(line, `자식 출력 없음: ${String(r.stderr || '').slice(0, 600)}`);
     return JSON.parse(line.slice(2));
-  } finally { fs.rmSync(cfg, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(cfg, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 }
 
 test('③ 실제 collectOsUsage — 멈추는 명령이 다 시한까지 가도 주 표본은 살아남고 Top-N 은 같은 세션의 별도 exec(반증 r-f1)', { timeout: 150_000 }, async (t) => {
@@ -229,7 +229,7 @@ test('③ 실제 collectOsUsage — 멈추는 명령이 다 시한까지 가도 
   const bin = fakeBin({ systemctl: hang, chronyc: hang, dmesg: hang, 'needs-restarting': hang, dnf: hang, top: hang, df: hang,   // df — 1회차 점검 D2(멈춘 마운트)
     // 패키지 DB 가 방금 바뀐 것처럼(dnf 차례) · 매일 창(03:00 — needs-restarting 도 해당) → 배타 쌍의 최악
     find: 'case "$*" in *rpm*) echo /var/lib/rpm/rpmdb.sqlite;; esac; exit 0', date: '[ "$1" = "+%H%M" ] && { echo 0300; exit 0; }; exec /bin/date "$@"' });
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const r = runChild({ BUD_FAKEBIN: bin, BUD_OPTS: JSON.stringify({ top: true }) });
   assert.equal(r.ok, true, `주 표본이 살아남는다(예전: ok:false · 전 구획 유실) — ${r.error}`);
   assert.ok(r.cpu && r.mem && r.changes, `CPU · 메모리 · 변경 사실 구획이 있다(read ${r.read} · missing ${r.missing} · 버린 출력 ${r.dropped}B)`);
@@ -244,7 +244,7 @@ test('③ 실제 collectOsUsage — 멈추는 명령이 다 시한까지 가도 
   assert.ok(r.ms < OS.SESSION_BUDGET_MS, `세션 ${r.ms}ms < 예산`);
   // Top-N exec 이 실패해도 본 표본은 그대로 · top 만 missing(빠른 PATH — 멈춤 없음)
   const bin2 = fakeBin({ systemctl: 'exit 1', chronyc: 'exit 1', dmesg: 'exit 1' });
-  t.after(() => fs.rmSync(bin2, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin2, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const f = runChild({ BUD_FAKEBIN: bin2, BUD_FAIL_TOP: '1', BUD_OPTS: JSON.stringify({ top: true }) });
   assert.equal(f.ok, true); assert.ok(f.cpu && f.mem);
   assert.equal(f.top.missing, true); assert.match(String(f.top.error), /channel open failure/, 'Top-N 실패는 그 칸만');
@@ -266,7 +266,7 @@ test('③ 실제 collectOsUsage — 멈추는 명령이 다 시한까지 가도 
 test('④ 가짜 SSH 스트림 — spawn 직후 부모가 밀려나도 출력을 잃지 않는다(③ CI 간헐 실패의 원인)', { timeout: 60_000 }, (t) => {
   if (!fs.existsSync('/bin/dash')) return t.skip('dash 없음');
   const bin = fakeBin({ systemctl: 'exit 1', chronyc: 'exit 1', dmesg: 'exit 1' });
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const r = runChild({ BUD_FAKEBIN: bin, BUD_STALL_MS: '300', BUD_OPTS: JSON.stringify({}) });
   assert.equal(r.dropped, 0, `리스너 없이 버린 출력 ${r.dropped}B`);
   assert.equal(r.ok, true, r.error);

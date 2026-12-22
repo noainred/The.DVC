@@ -21,7 +21,7 @@ process.env.COLLECTOR_TOKEN = 'tok-2929-test';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';   // 구버전 엣지 흉내(127.0.0.1) 등록용
 fs.writeFileSync(path.join(DIR, 'permissions.json'), JSON.stringify({ schemaVersion: 2, matrix: { operator: ['dashboard', 'tools'], viewer: ['dashboard', 'tools'], toolsDenied: { operator: [], viewer: [] } } }));
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HOUR = 3_600_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR - 30 * 60_000;
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }

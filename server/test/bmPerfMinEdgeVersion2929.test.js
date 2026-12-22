@@ -36,5 +36,5 @@ test('읽기 규칙 — 표지 제목의 가장 낮은 번호 · 노트에 없�
     _resetPerfOpsMinEdgeVersionForTest();
     assert.equal(perfOpsMinEdgeVersion({ notesFile: f, fallback: () => '2.950.0' }), '2.950.0', '노트에 없으면 지금 번호');
     assert.ok(PERF_OPS_RELEASE_TITLE_RE.test('리눅스 통합 성능 모니터링 5단계'));
-  } finally { _resetPerfOpsMinEdgeVersionForTest(); fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { _resetPerfOpsMinEdgeVersionForTest(); try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });

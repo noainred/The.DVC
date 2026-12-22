@@ -16,7 +16,6 @@ const TRI = await import('../src/svcmon/trial.js');
 const TR = await import('../src/svcmon/transitions.js');
 const SS = await import('../src/svcmon/settingsSync.js');
 const AS = await import('../src/central/svcmonAssignSync.js');
-after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ } });
 
 const tcp = (name, port, extra = {}) => ({ name, type: 'tcp', port, intervalSec: 60, ...extra });
 function seed(rows) {
@@ -299,6 +298,7 @@ test('설정 카탈로그 — iDRAC · SAN 스위치가 등록부의 소속 법�
 /* ── 반증 1인(2026-11-10) 재현 → 회귀: H1 · M1 · M2 · M3 ── */
 const E = await import('../src/central/svcmonEdge.js');
 const A = await import('../src/central/svcmonAssign.js');
+after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ } });
 const okSync = (agents) => agents.map((agent) => ({ agent, ok: true }));
 const edgeDeps = { executes: false, assignments: [], sync: okSync };
 

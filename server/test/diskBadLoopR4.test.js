@@ -26,8 +26,6 @@ const ST = await import('../src/diskbad/settings.js');
 const R = await import('../src/routes/api/diskBad.js');
 const { portalParts, portalMs } = await import('../src/util/dayKey.js');
 
-after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { J._resetJobsForTest(); } catch { /* */ } fs.rmSync(TMP, { recursive: true, force: true }); });
-
 const MSG = 'A disk media error on Disk 2 in Backplane 1 of Integrated RAID Controller 1 was corrected during recovery.';
 const srv = (id, records, invAt = NOW, serial = 'SN-2') => ({ id, name: id, serviceTag: 'ST-R4', ok: true, reason: '', records,
   log: { order: 'desc', total: 10, read: 10, undated: 0, newestId: '9', newestCreated: NOW - DAY, oldestRead: NOW - 60 * DAY, reachedEnd: true, foundCursor: false, cursorUsed: false, stopped: '' },
@@ -160,6 +158,7 @@ test('F8 — 담당자 저장 보고는 빠진 이유를 나눠 센다(형식 ·
 
 // ── 5회차 반증이 찾은 이 회차(F4)의 결함 — 4회차를 내기 전에 고쳤다 ──────────────────────────────
 const I = await import('../src/diskbad/ingest.js');
+after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { J._resetJobsForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const VID = 'Disk.Bay.2:Enclosure.Internal.0-1:RAID.Integrated.1-1';
 const vals = (realloc) => ({ status: 'ok', telemetry: 'ok', metrics: '', reportAt: null, seen: [], drives: [{ id: VID, realloc, pending: 0, uncorrectable: 0, powerOnHours: 100, src: 'telemetry' }] });
 const selOf = (events) => ({ status: 'ok', read: events.length, total: events.length, pages: 1, stopped: '', oldest: null, newest: null, kinds: {}, events });

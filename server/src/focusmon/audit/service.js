@@ -33,6 +33,7 @@ import { prepExec, PREP_CODES, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from '
 import { putTestResult } from '../store.js'; // v3.18.0 — 준비 뒤 연결 시험 결과를 '키 로그인' 칸에(엣지 시험 결과와 같은 정제)
 import { cleanHello, LOGIN_KINDS } from '../hello.js';
 import { placesOf, notePlace, forgetPlace, forgetDoubt, dropLost, markKept, migratePlaces, uninstallTargetOf, cleanDirsOf, OLD_DIRS_MAX } from './places.js'; // 묶음 C 통합 반증 3차 — 포탈 파일이 있을 수 있는 곳 목록
+import { benchState } from '../bench/live.js'; // 디스크 속도 측정 중에는 점검하지 않는다(서로 값을 흐린다)
 import { sameMachinePeers, BASIS, STRONG_BASIS } from './sameMachine.js'; // v3.54.0 ⑤ 같은 서버 판정(주소 · 인벤토리 VM · 호스트 이름)
 
 const gzipAsync = promisify(zlib.gzip);
@@ -510,6 +511,7 @@ export function requestAudit(t, { mode = 'run', by = '', now = Date.now(), keys 
   const m = mode === 'check' ? 'check' : 'run';
   sweep(now);
   if (st.jobs.some((x) => x.tid === t.id)) return { ok: false, code: 'busy', reason: '이 서버는 이미 점검 · 확인 작업이 진행 중이거나 차례를 기다리고 있습니다.' };
+  if (benchState(t.id, t)?.busy) return { ok: false, code: 'bench-busy', reason: '이 서버는 디스크 속도 측정 작업이 진행 중입니다 — 끝난 뒤 다시 누르세요.' };
   if (st.jobs.length >= MAX_JOBS) return { ok: false, code: 'queue-full', reason: '대기 중인 작업이 너무 많습니다 — 잠시 뒤 다시 누르세요.' };
   const rec = st.ready[t.id] || {};
   if (m === 'run' && rec.lastExecAt && now - rec.lastExecAt < RUN_GAP_MS) {
@@ -618,6 +620,7 @@ export function requestInstall(t, { by = '', pick = null, corpVcs = [], now = Da
   const dir = installDir();
   if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `${installSettingsHead()} — 설치하지 않습니다. ${installSettingsNote()}.` };   // 조치는 오류 종류로(랙 17회차 F1) · 앞머리도(통합 반증 2차 new 7)
   if (st.jobs.some((x) => x.tid === t.id)) return { ok: false, code: 'busy', reason: '이 서버는 이미 점검 · 확인 · 설치 작업이 진행 중이거나 차례를 기다리고 있습니다.' };
+  if (benchState(t.id, t)?.busy) return { ok: false, code: 'bench-busy', reason: '이 서버는 디스크 속도 측정 작업이 진행 중입니다 — 끝난 뒤 다시 누르세요.' };
   // v3.54.0 ⑤: 같은 서버 = 같은 주소 + (machine 이 있으면) 같은 노드의 인벤토리 같은 VM · 같은 호스트 이름 — 넓게 잡는 쪽이 안전하다(자동 설치를 하지 않을 뿐)
   const same = sameMachinePeers(t, peers, machine);
   const other = same.filter((p) => String(p.username || '') !== String(t.username || ''));
@@ -658,6 +661,7 @@ export function requestUninstall(t, { by = '', pick = null, corpVcs = [], now = 
   const st = load();
   sweep(now);
   if (st.jobs.some((x) => x.tid === t.id)) return { ok: false, code: 'busy', reason: '이 서버는 이미 점검 · 확인 · 설치 · 제거 작업이 진행 중이거나 차례를 기다리고 있습니다.' };
+  if (benchState(t.id, t)?.busy) return { ok: false, code: 'bench-busy', reason: '이 서버는 디스크 속도 측정 작업이 진행 중입니다 — 끝난 뒤 다시 누르세요.' };
   const rec = st.ready[t.id] || {};
   // 반증 3차 uninstall3-1 · 3-3 · 통합 반증 3차: 확인된 곳 → 의심 곳 → 준비 상태의 위치 → 설정(판정 코어 하나 — places.uninstallTargetOf)
   const tg = uninstallTargetOf(rec, installDir());
@@ -697,6 +701,7 @@ export function requestUnprep(t, { by = '', pick = null, corpVcs = [], now = Dat
   sweep(now);
   if (String(t.username || '') === 'root') return { ok: false, code: 'acct-root', reason: '수집 계정이 root 입니다 — 되돌리지 않습니다.' };
   if (st.jobs.some((x) => x.tid === t.id)) return { ok: false, code: 'busy', reason: '이 서버는 이미 점검 · 확인 · 설치 · 준비 · 제거 작업이 진행 중이거나 차례를 기다리고 있습니다.' };
+  if (benchState(t.id, t)?.busy) return { ok: false, code: 'bench-busy', reason: '이 서버는 디스크 속도 측정 작업이 진행 중입니다 — 끝난 뒤 다시 누르세요.' };
   const same = sameMachinePeers(t, peers, machine);
   // 같은 서버 · 같은 수집 계정의 다른 항목이 있으면 그 항목도 이 키를 쓴다 — 계정 지우기는 거절(키만 거두는 것은 그 항목들에도 같은 결과라 막지 않는다)
   if (removeAccount && same.some((p) => String(p.username || '') === String(t.username || ''))) return { ok: false, code: 'host-shared', sharedWith: sharedWith(same), reason: `같은 서버로 보이는 다른 항목(${sharedText(same)})이 같은 수집 계정을 씁니다 — 계정은 지우지 않습니다(키만 거두려면 '계정도 지우기' 를 끄세요).` };
@@ -732,6 +737,7 @@ export function requestPrep(t, { by = '', pick = null, corpVcs = [], now = Date.
   sweep(now);
   if (String(t.username || '') === 'root') return { ok: false, code: 'acct-root', reason: '수집 계정이 root 입니다 — 일반 계정으로 등록을 고치세요(root 에는 넣지 않습니다).' };
   if (st.jobs.some((x) => x.tid === t.id)) return { ok: false, code: 'busy', reason: '이 서버는 이미 점검 · 확인 · 설치 · 준비 작업이 진행 중이거나 차례를 기다리고 있습니다.' };
+  if (benchState(t.id, t)?.busy) return { ok: false, code: 'bench-busy', reason: '이 서버는 디스크 속도 측정 작업이 진행 중입니다 — 끝난 뒤 다시 누르세요.' };
   const same = sameMachinePeers(t, peers, machine); // v3.54.0 ⑤
   const busy = hostBusy(st, same);
   if (busy) return busy;

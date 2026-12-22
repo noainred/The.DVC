@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>같은 서버 · 같은 값 · 시작 확인</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px;line-height:1.5}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #243049;border-radius:10px;background:#141b2d}
+.t th,.t td{padding:9px 12px;text-align:left;border-bottom:1px solid #1f2a40;vertical-align:top}
+.t thead th{background:#0f1626;color:#8b9bb4;font-weight:600;font-size:12px;white-space:nowrap}
+.t tbody th{font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
+.c{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:#0f3323;color:#4ade80}.wa{background:#3a2a08;color:#fbbf24}.ba{background:#3b1414;color:#fca5a5}.of{background:#1a2236;color:#aab8cf}.in{background:#132a4d;color:#93c5fd}
+.p{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:16px;min-width:0}
+.b{font:inherit;font-weight:600;color:#e6edf6;background:#1a2236;border:1px solid #243049;border-radius:8px;padding:8px 14px;min-height:36px}
+.bp{background:#2563eb;border-color:#3b82f6;color:#fff}.bd{background:#7f1d1d;border-color:#b91c1c;color:#fff}.bx{opacity:.45}
+.d{color:#8b9bb4}.h2{margin:0 0 10px;font-size:15px;font-weight:700}
+.i{font:inherit;color:#e6edf6;background:#0f1626;border:1px solid #243049;border-radius:8px;padding:7px 10px;min-height:36px;box-sizing:border-box;min-width:0}
+.n{border:1px solid #243049;background:#111726;border-radius:10px;padding:10px 12px;color:#aab8cf}
+.na{border-color:#78350f;background:#2a1e08;color:#fde68a}
+.dl{background:#141b2d;border:1px solid #33415e;border-radius:14px;padding:18px;box-shadow:0 18px 50px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:12px;min-width:0}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:baseline}
+.st{display:flex;flex-direction:column;gap:4px;flex:1 1 150px;min-width:0;border:1px solid #243049;border-radius:10px;padding:10px 12px;background:#111726}
+</style>
+</helmet>
+<div style="max-width: 1440px; margin: 0 auto; box-sizing: border-box; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+<div style="min-width: 0">
+<div class="d" style="font-size: 12px">관리자 비밀번호 일괄 변경 › 대상 · 진행</div>
+<h1 style="margin: 2px 0 4px; font-size: 22px; font-weight: 800">⑫ 같은 서버의 두 통로 · 같은 값 거절 · 엣지 시작 확인</h1>
+<div class="d">한 서버가 두 통로(예: vCenter 게스트 + SSH 등록 서버)로 대상에 들어온 경우와, 새 값이 지금 값과 같은 경우, 엣지에 맡긴 묶음의 시작 순서입니다.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><span class="c in">v3.118 추가분</span></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<div style="flex: 999 1 760px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div class="p" style="display: flex; flex-direction: column; gap: 10px">
+<div class="h2" style="margin: 0">대상 탭 — ‘같은 서버’ 표시</div>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 720px">
+<thead><tr><th scope="col" style="width: 24%">서버 ↕</th><th scope="col" style="width: 16%">종류 ↕</th><th scope="col" style="width: 18%">통로 ↕</th><th scope="col" style="width: 14%">주소</th><th scope="col">같은 서버</th></tr></thead>
+<tbody>
+<tr><th scope="row">pl-waw-app-12<div class="d" style="font-weight: 400">Warsaw 법인</div></th><td>VM · Linux</td><td>vCenter 게스트</td><td class="m">10.44.8.112</td><td><span class="c in">같은 서버</span> pl-waw-app-12.pl.corp</td></tr>
+<tr><th scope="row">pl-waw-app-12.pl.corp<div class="d" style="font-weight: 400">Warsaw 법인</div></th><td>등록 서버 · Linux</td><td>SSH</td><td class="m">10.44.8.112</td><td><span class="c in">같은 서버</span> pl-waw-app-12</td></tr>
+<tr><th scope="row">pl-waw-web-03<div class="d" style="font-weight: 400">Warsaw 법인</div></th><td>VM · Windows</td><td>vCenter 게스트</td><td class="m">10.44.8.63</td><td class="d">—</td></tr>
+</tbody>
+</table>
+</div>
+<div class="d">두 줄 모두 대상으로 둡니다. 두 통로를 동시에 바꾸지 않습니다 — 먼저 닿은 통로가 바꾸고, 나중 통로는 자기 기존 값 후보로만 들어가 봅니다(다른 통로의 값은 넘겨 쓰지 않습니다).</div>
+</div>
+
+<div class="p" style="display: flex; flex-direction: column; gap: 10px">
+<div class="h2" style="margin: 0">진행 탭 — 사유 칸 아래의 메모</div>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 720px">
+<thead><tr><th scope="col" style="width: 26%">서버 ↕</th><th scope="col" style="width: 18%">상태 ↕</th><th scope="col">사유 ↕</th></tr></thead>
+<tbody>
+<tr><th scope="row">pl-waw-app-12<div class="d" style="font-weight: 400">같은 서버: pl-waw-app-12.pl.corp</div></th><td><span class="c ok">변경 · 검증됨</span></td><td class="d">—</td></tr>
+<tr><th scope="row">pl-waw-app-12.pl.corp<div class="d" style="font-weight: 400">같은 서버: pl-waw-app-12</div></th><td><span class="c wa">후보 불일치</span></td><td>인증 거부<div class="d" style="font-size: 12px; margin-top: 3px"><span class="c in">다른 통로에서 변경됨</span> 같은 서버로 보이는 다른 통로(pl-waw-app-12)에서 이미 변경됨 — 이 통로의 불일치는 그 때문일 수 있습니다</div></td></tr>
+</tbody>
+</table>
+</div>
+<div class="d">나중 통로에는 다른 통로의 값을 넣지 않습니다. 기존 값 후보가 거부되면 상태 · 사유는 불일치 그대로 두고, 같은 작전에서 다른 통로가 이미 바꿔 검증했을 때만 사유 칸 아래에 메모와 배지를 답니다. 다시 실행해 결과가 달라지면 메모를 거둡니다.</div>
+</div>
+
+<div class="p">
+<div class="h2">④ 새 값 만들기 — 지금 값과 같으면 거절</div>
+<div class="n na" style="margin-bottom: 10px"><b>새 값이 지금 값과 같은 서버가 있습니다 — 이 회차의 새 값을 기록하지 않았습니다.</b><br>패턴의 비밀 문구(또는 단일 값)를 바꾼 뒤 다시 만드세요.</div>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 620px">
+<thead><tr><th scope="col" style="width: 34%">서버 ↕</th><th scope="col" style="width: 18%">계정</th><th scope="col">이유</th></tr></thead>
+<tbody>
+<tr><th scope="row">pl-waw-app-12</th><td class="m">root</td><td>지금 값(원장의 현재 값)과 같음</td></tr>
+<tr><th scope="row">pl-waw-app-14</th><td class="m">root</td><td>지금 값(원장의 현재 값)과 같음</td></tr>
+<tr><th scope="row">pl-waw-web-03</th><td class="m">Administrator</td><td>지금 값(원장의 현재 값)과 같음</td></tr>
+</tbody>
+</table>
+</div>
+<div class="d" style="margin-top: 8px">같은 서버 3대 · 비교하지 못한 서버 12대(원장에 현재 값이 없음 — 처음 바꾸는 서버). 값 자체는 화면 · 로그 어디에도 싣지 않습니다.</div>
+</div>
+</div>
+
+<div style="flex: 1 1 400px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div class="p">
+<div class="h2">같은 서버로 보는 기준</div>
+<div class="d">· 실행 위치(법인 엣지 또는 중앙) + 운영체제 종류 + 주소가 모두 같을 때만 같은 서버로 봅니다. 이름만 같은 것은 같은 서버로 보지 않습니다.<br>· 같은 서버의 통로끼리는 동시에 실행되지 않게만 합니다 — 다른 통로의 값은 어느 경우에도 넘겨 쓰지 않습니다.<br>· 회차가 달라도 같은 서버는 한 번에 한 통로만 실행합니다.<br>· 메모는 같은 작전에서 다른 통로가 변경 · 검증을 마쳤을 때만 붙습니다(추가 인증 없음).</div>
+</div>
+<div class="p">
+<div class="h2">엣지에 맡긴 묶음 — 시작 확인</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<div class="st" style="border-color: #243049"><div class="d" style="font-size: 12px">1</div><div style="font-weight: 700">중앙 대기</div><div class="d" style="font-size: 12px">묶음을 줄에 둠</div></div><div class="st" style="border-color: #243049"><div class="d" style="font-size: 12px">2</div><div style="font-weight: 700">엣지가 가져감</div><div class="d" style="font-size: 12px">아직 실행 안 함</div></div><div class="st" style="border-color: #3b82f6"><div class="d" style="font-size: 12px">3</div><div style="font-weight: 700">중앙이 시작 승인</div><div class="d" style="font-size: 12px">멈춤 · 시간 창을 다시 봄</div></div><div class="st" style="border-color: #166534"><div class="d" style="font-size: 12px">4</div><div style="font-weight: 700">엣지 실행</div><div class="d" style="font-size: 12px">승인을 읽은 뒤에만</div></div><div class="st" style="border-color: #243049"><div class="d" style="font-size: 12px">5</div><div style="font-weight: 700">결과 회신</div><div class="d" style="font-size: 12px">원장에 반영</div></div>
+</div>
+<div style="overflow-x: auto; margin-top: 10px">
+<table class="t" style="min-width: 360px">
+<thead><tr><th scope="col" style="width: 42%">통신이 끊긴 곳</th><th scope="col">결과</th></tr></thead>
+<tbody>
+<tr><th scope="row">가져가는 응답 · 시작 요청</th><td><span class="c of">대기로 복귀</span> 서버에 아무것도 보내지 않음</td></tr>
+<tr><th scope="row">시작 승인 응답</th><td><span class="c of">대기로 복귀</span> 엣지가 ‘시작 안 함’ 을 알리면. 그것도 끊기면 <span class="c ba">결과 모름</span></td></tr>
+<tr><th scope="row">결과 회신</th><td><span class="c ba">결과 모름</span> 사람이 확인</td></tr>
+</tbody>
+</table>
+</div>
+<div class="d" style="margin-top: 8px">어느 경우에도 자동으로 다시 보내지 않습니다(계정 잠금 방지). 옛 판본 엣지는 예전 방식 그대로 동작합니다. 이 단계는 화면에 새 버튼을 만들지 않습니다.</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1180}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

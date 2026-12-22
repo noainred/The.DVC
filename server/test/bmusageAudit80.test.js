@@ -104,7 +104,7 @@ test('F2 — 실제 셸: /proc/<pid>/io 읽기가 멈춰도(가짜 grep) 진단 
   const realGrep = execFileSync('/bin/sh', ['-c', 'command -v grep'], { encoding: 'utf8' }).trim();
   // /proc/…/io 를 읽는 grep 만 멈춘다(커널 exec 잠금 대기 흉내) — 나머지 grep 은 진짜로
   const bin = fakeBin({ grep: `case "$*" in *"/io"*) exec sleep 60;; esac; exec ${realGrep} "$@"` });
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   const t0 = Date.now();
   const out = execFileSync(DASH, ['-c', SNAP.SNAPSHOT_COMMAND], { encoding: 'utf8', timeout: 20_000, env, maxBuffer: 8 << 20 });
@@ -132,7 +132,7 @@ test('F3 — timeout 이 끊은 grep: 블록 버퍼는 마지막 줄을 숫자 �
   if (!/GNU grep/.test(grepV.stdout || '')) return t.skip('GNU grep 아님');
   // 가짜 /proc: 프로세스 300개 io + 마지막에 FIFO(읽기가 멈춘다 — exec 잠금 대기 흉내)
   const D = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-audit80-proc-'));
-  t.after(() => fs.rmSync(D, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(D, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   for (let i = 100; i < 400; i += 1) { fs.mkdirSync(path.join(D, String(i))); fs.writeFileSync(path.join(D, String(i), 'io'), `rchar: 1\nread_bytes: 123456789${i}\nwrite_bytes: 987654321${i}\n`); }
   fs.mkdirSync(path.join(D, '400')); execFileSync('mkfifo', [path.join(D, '400', 'io')]);
   const run = (lb) => spawnSync('/bin/sh', ['-c', `timeout 1 grep -s -H ${lb ? '--line-buffered ' : ''}-E '^(read_bytes|write_bytes):' ${D}/[0-9]*/io`], { encoding: 'utf8', timeout: 10_000 });

@@ -223,7 +223,8 @@ export function registerOpsRoutes(centralRouter, deps) {
     const { takeOnefsOps, TAKE_MAX } = await import('../../onefs/edgeOps.js');
     const max = /^[0-9]{1,2}$/.test(String(req.query.max ?? '')) ? Number(req.query.max) : TAKE_MAX;
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, ops: takeOnefsOps(req.centralAuth.agent, max) });
+    const proto = /^[0-9]{1,2}$/.test(String(req.query.proto ?? '')) ? Number(req.query.proto) : 0;   // v3.114.0 반증 14 — 변경은 지문 대조 엣지에만
+    res.json({ ok: true, ops: takeOnefsOps(req.centralAuth.agent, max, { proto }) });
   });
   // Body: { id, result }
   centralRouter.post('/onefs-op-result', requireCentral({ notFound: { ok: false } }), async (req, res) => {
@@ -239,6 +240,8 @@ export function registerOpsRoutes(centralRouter, deps) {
   /**
    * 관리자 비밀번호 일괄 변경 — 법인 엣지 위임(v3.92 · pwrotate/edgeOps.js · 틀은 위 bareos-ops 와 같다). **개별 토큰 전용**:
    *  · GET  /pwrotate-ops    — 자기 몫 묶음 인출(한 번에 하나). 기존 후보 값 · 새 값은 **이 응답 한 번에만** 싣고 중앙 메모리에서 지운다(no-store).
+   *  · POST /pwrotate-start  — 시작 확인(v3.118). 인출 때 `?startAck=1` 을 붙인 엣지는 이 응답의 `go: true` 를 받은 뒤에만 실행한다(묶음마다 한 번 · 거절은 409).
+   *      표지 없이 인출하는 옛 엣지는 예전 그대로(인출 = 시작). 응답에는 값이 없다(남은 실행 시한뿐).
    *  · POST /pwrotate-result — 회신(그 묶음의 대상 엣지만). 내용은 부른 쪽(pwrotate/runner.js)이 sanitize.js 로 정제한다 — 값이 들어올 자리가 없다.
    * 키는 req.centralAuth.agent 만(요청의 agent 값으로 고르지 않는다).
    */
@@ -250,7 +253,18 @@ export function registerOpsRoutes(centralRouter, deps) {
     if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
     const { takeEdgeJobs } = await import('../../pwrotate/edgeOps.js');
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent) });
+    res.json({ ok: true, ops: takeEdgeJobs(req.centralAuth.agent, { startAck: req.query.startAck === '1' }) });
+  });
+  // Body: { id } — 승인하면 { ok:true, go:true, ttlMs }. 그 밖은 전부 거절(엣지는 실행하지 않는다).
+  centralRouter.post('/pwrotate-start', requireCentral({ notFound: { ok: false } }), async (req, res) => {
+    if (req.centralAuth?.mode !== 'agent') return pwrotateAgentTokenOnly(res);
+    res.set('Cache-Control', 'no-store');
+    const id = typeof req.body?.id === 'string' ? req.body.id.slice(0, 64) : '';
+    if (!id) return res.status(400).json({ ok: false, go: false, reason: 'id 가 필요합니다(글자).' });
+    const { startEdgeJob } = await import('../../pwrotate/edgeOps.js');
+    const r = startEdgeJob(id, req.centralAuth.agent);
+    if (!r.ok) return res.status(r.status || 409).json({ ok: false, go: false, reason: r.reason, ...codeOf503(r) });
+    res.json({ ok: true, go: true, ttlMs: r.ttlMs });
   });
   // Body: { id, result }
   centralRouter.post('/pwrotate-result', requireCentral({ notFound: { ok: false } }), async (req, res) => {

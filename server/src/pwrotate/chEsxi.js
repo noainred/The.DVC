@@ -65,7 +65,7 @@ export function createEsxiChannel({ clientFor, directLogin }) {
     return { login: 'ok', session };
   };
   return {
-    kind: 'esxi', errorKinds: {}, open,
+    kind: 'esxi', errorKinds: {}, open, openIsAuth: false,   // 열기는 vCenter 에 호스트 연결만 묻는다 — 그 계정의 인증이 아니다(engine.verifyTarget 이 읽는다)
     async validate(t, account, password, { signal } = {}) {
       if (typeof directLogin !== 'function' || !t.host) return 'unknown';
       if (signal?.aborted) return 'timeout';

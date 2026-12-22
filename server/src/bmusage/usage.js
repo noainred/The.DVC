@@ -151,6 +151,9 @@ export function buildUsage({ target = {}, idrac = null, os = null, ent = null, p
     if (n(os.nicPctOutOfRange) > 0) notes.push(`NIC ${os.nicPctOutOfRange}개의 사용률이 100% 를 넘어(링크 속도 보고가 실제와 다를 수 있습니다) 비웠습니다(처리량은 그대로입니다).`);
     const used = maxOrNull((os.disks || []).map((d) => d.usedPct));
     if (used != null) { out.disk_used_pct = used; srcOf.diskUsed = 'os'; }
+    // 서버 전체 디스크 처리량 — 볼륨(고정 디스크)마다의 읽기 + 쓰기 합. 한 볼륨이라도 못 읽었으면 null(부분 합은 거짓이다).
+    const wdb = sumStrict((os.disks || []).map((d) => d.bytesPerSec));
+    if (wdb != null) out.disk_bps = Math.round(wdb);
     const np = maxOrNull((os.nics || []).map((x) => x.pct));
     if (np != null) { out.net_pct = np; srcOf.net = 'os'; }
     const nb = maxOrNull((os.nics || []).map((x) => x.bytesPerSec));
@@ -492,6 +495,31 @@ export function tuningCol(tuning) {
 const secState = (x) => (!x ? 'missing' : x.absent ? 'absent' : x.missing ? 'missing' : 'ok');
 
 /**
+ * 서버 전체 디스크 처리량(읽기 + 쓰기 bytes/s) — 서비스 인벤토리 '추가 자료'.
+ *   ⚠ dm-*(LVM · 다중 경로) · md*(소프트 RAID) · PowerPath(emcpower*) · HDLM(sddlm*) · DRBD · bcache · ZFS 볼륨(zd*) · Open CAS(cas*) · Veritas(VxDMP* · VxVM*)는 **밑의 디스크와
+ *     같은 I/O** 를 다시 센다 — 물리 장치만 더한다. 물리 장치가 하나도 없으면(이름을 못 가린 환경) 그 가운데 가장 큰 것 하나를 쓴다(더하면 층마다 겹친다). 한 장치라도 못 읽었으면 null(sumStrict — 부분 합은 거짓이다 · 첫 표본 · 새로 꽂은 디스크의 첫 주기).
+ *   NVMe 다중 경로는 한 이름공간이 앞 장치(nvme0n1)와 경로 장치(nvme0c0n1 · nvme0c1n1)로 함께 나온다 — 커널에 따라 앞 장치의 카운터가 0 에 머물러(경로에만 쌓인다)
+ *     앞 장치만 믿으면 바쁜 서버가 0 으로 보인다. 이름공간마다 '앞 장치' 와 '경로의 합' 가운데 큰 쪽을 쓴다.
+ * @param {{name:string, rBps:number|null, wBps:number|null}[]} disks 파티션을 뺀 장치
+ */
+export function diskTotalBps(disks = []) {
+  const one = (d) => sumStrict([d.rBps, d.wBps]);
+  const name = (d) => String(d?.name || '').slice(0, 64);
+  const layered = (d) => /^(?:(?:dm-|md|drbd|bcache|zd|cas)\d|md_|emcpower|sddlm[a-z]|Vx(?:DMP|VM)\d)/.test(name(d));
+  const vals = []; const nvme = new Map();
+  for (const d of disks) {
+    if (layered(d)) continue;
+    const m = /^nvme(\d+)(c\d+)?n(\d+)$/.exec(name(d)); if (!m) { vals.push(one(d)); continue; }
+    const k = `${m[1]}n${m[3]}`; if (!nvme.has(k)) nvme.set(k, { head: [], path: [] }); nvme.get(k)[m[2] ? 'path' : 'head'].push(one(d));
+  }
+  for (const { head, path } of nvme.values()) {
+    const both = [head, path].filter((l) => l.length).map(sumStrict);
+    vals.push(both.includes(null) ? null : Math.max(...both));
+  }
+  return vals.length ? sumStrict(vals) : maxOrNull(disks.map(one));
+}
+
+/**
  * 한 서버 한 주기의 새 지표(순수). Linux OS 경로를 읽었을 때만 부른다.
  * @returns {{cols:object, detail:object, tuning:object, streak:object, notes:string[]}}
  */
@@ -546,6 +574,7 @@ export function buildPerf({ os, pc = null, pAt = null, now, lim, prevStreak = nu
   });
   const disks = allDisks.filter((d) => !d.part).map(({ rIops: _a, wIops: _b, rBps: _c, wBps: _d, ...rest }) => rest);   // 대표값·detail 은 예전 모양(파티션 제외)
   cols.disk_iops = maxOrNull(disks.map((d) => d.iops));
+  cols.disk_bps = diskTotalBps(allDisks.filter((d) => !d.part));
   cols.disk_await_ms = maxOrNull(disks.map((d) => d.awaitMs));
   cols.disk_aqu = maxOrNull(disks.map((d) => d.aqu));
   cols.disk_inflight = maxOrNull(disks.map((d) => d.inFlight));

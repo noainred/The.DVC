@@ -30,7 +30,7 @@ before(async () => {
   db = await import('../src/bmstor/historyDb.js');
   sampler = await import('../src/bmstor/historySampler.js');
 });
-after(() => { db._resetBmHistoryDbForTest(); fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { db._resetBmHistoryDbForTest(); try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('① buildHistoryRows: 서버·그룹·합계 행 + 못 읽은 서버가 있으면 그 그룹·합계는 부분 합', () => {
   const servers = [srv('a', ['G1']), srv('b', ['G1', 'G2']), srv('c', ['G2']), srv('d', [], { enabled: false })];

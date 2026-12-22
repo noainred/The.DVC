@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { folderTreeOf, matrixColumns, faultsView, backupView, powerText, srcSummary, groupActions, GROUP_TITLE, REASON_TEXT, pctText, matrixCellValue, regionCell, filterServices, reviewSummary, keyText, isMaskedKey, writeResultNote } from './svcInventoryText.js';
+import { folderTreeOf, matrixColumns, faultsView, backupView, powerText, srcSummary, srcLine, groupActions, GROUP_TITLE, REASON_TEXT, pctText, matrixCellValue, regionCell, filterServices, reviewSummary, keyText, isMaskedKey, writeResultNote } from './svcInventoryText.js';
 
 const svc = (id, path, n) => ({ id, name: id, path, stat: { n: { total: n } } });
 
@@ -33,8 +33,13 @@ describe('svcInventoryText', () => {
     expect(pctText(null)).toBe('—');
   });
   it('소속 근거 요약과 묶음 동작 — 백틱 없는 문구', () => {
-    expect(srcSummary({ pin: 1, folder: 4, none: 3 }).map((x) => x.k)).toEqual(['pin', 'folder']);
-    expect(groupActions({ kind: 'folder', value: '/ERP/prod' }).createName).toBe('prod');
+    // v3.117 시안 충실(A_Corp '소속 근거' 열 '폴더 규칙 38 · 고정 4'): 규칙 종류를 먼저, 고정을 끝에 · 미지정(none)은 싣지 않는다
+    expect(srcSummary({ pin: 1, folder: 4, none: 3 }).map((x) => x.k)).toEqual(['folder', 'pin']);
+    expect(srcLine({ pin: 4, folder: 3800, none: 3 })).toBe(`폴더 규칙 ${(3800).toLocaleString()} · 고정 4`);
+    expect(srcLine({})).toBe('');
+    // v3.117 제안 15(사용자 컨펌 '제안대로 모두'): 미지정 묶음에는 '서비스로 만들기' 가 없다 — 연결만(시안 A_Todo '연결할 서비스')
+    expect(groupActions({ kind: 'folder', value: '/ERP/prod' })).toEqual({ link: '연결', op: 'rule.add' });
+    for (const kind of ['folder', 'tag', 'scan', 'entry']) expect(groupActions({ kind, value: 'x' }).createName, kind).toBeUndefined();
     expect(groupActions({ kind: 'entry', value: 'e1' }).op).toBe('scan.label');
     expect(groupActions({ kind: 'manual' }).pinOnly).toBe(true);
     for (const k of Object.keys(GROUP_TITLE)) expect(GROUP_TITLE[k]({ value: 'x', entry: {} }).includes('`')).toBe(false);

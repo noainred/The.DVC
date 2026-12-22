@@ -28,7 +28,7 @@ function cleanSurvey(sv) {
     login: oneOf(sv.login, [...LOGIN, 'unknown'], 'unknown'), family: oneOf(sv.family, ['linux', 'windows', 'device'], null),
     account: str(sv.account, ACCT), fp: str(sv.fp, FP), rootFp: str(sv.rootFp, FP),
     escalation: oneOf(sv.escalation, ESCALATIONS, null), cls: oneOf(sv.cls, SURVEY_CLASS, 'unknown'),
-    isAdmin: bool3(sv.isAdmin), isDc: bool3(sv.isDc), builtinAdmin: str(sv.builtinAdmin, ACCT), domain: typeof sv.domain === 'string' ? sv.domain.slice(0, 120).replace(/[^\w.-]/g, '') : null,
+    isAdmin: bool3(sv.isAdmin), isDc: bool3(sv.isDc), builtinAdmin: str(sv.builtinAdmin, ACCT), domain: bool3(sv.domain),   // v3.116 점검 C7: 엔진이 내는 값은 '도메인 가입 여부'(boolean|null)다 — 글자로만 받아 항상 버려졌다
     isLocal, uses,
     accounts: Array.isArray(sv.accounts) ? sv.accounts.filter(isAcct).slice(0, 8) : [],
     skippedAccounts: Array.isArray(sv.skippedAccounts) ? sv.skippedAccounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, why: reasonOf(a.why) })) : [],
@@ -51,7 +51,9 @@ export function sanitizeResults(mode, results, keys) {
     const ms = Number.isFinite(r.ms) && r.ms >= 0 ? Math.min(3_600_000, Math.round(r.ms)) : null;
     if (mode === 'verify') {
       const accounts = Array.isArray(r.accounts) ? r.accounts.filter((a) => a && isAcct(a.account)).slice(0, 8).map((a) => ({ account: a.account, login: oneOf(a.login, LOGIN, 'error'), state: oneOf(a.state, ['changed', 'check', 'verify-pending'], 'verify-pending') })) : [];
-      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ms });
+      // 경유 열기의 인증 결과(v3.118 2차 S4 — 시도 기록용): 계정 이름 형식 · 맞음/거부만. 그 밖(닿지 못함 등)은 시도가 아니다 — 싣지 않는다
+      const via = r.via && typeof r.via === 'object' && !Array.isArray(r.via) && isAcct(r.via.account) && (r.via.login === 'ok' || r.via.login === 'reject') ? { account: r.via.account, login: r.via.login } : null;
+      out.set(r.key, { key: r.key, state: oneOf(r.state, ['changed', 'check', 'verify-pending'], 'verify-pending'), accounts, ...(via ? { via } : {}), ms });
       continue;
     }
     const allowed = mode === 'precheck' ? ['pending', 'excluded', 'mismatch', 'unreachable'] : STATES.filter((s) => s !== 'running' && s !== 'skipped' && s !== 'pending');

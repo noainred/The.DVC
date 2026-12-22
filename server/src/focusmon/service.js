@@ -18,6 +18,7 @@ import { fileMissing } from '../util/fileMissing.js';
 import { recordTick, flushOnExit, recorderStatus } from './recorder.js';
 import { every } from '../util/longTimer.js';
 import { startAuditService } from './audit/service.js';
+import { startBenchService } from './bench/service.js';
 import { tuneTick, procEveryFor, forgetTune } from './tune.js'; // v3.16.0 ⑯ C3 수집 부하 자동 조절
 import { alertCycle, forgetTargetAlerts } from './alerts.js'; // v3.16.0 ⑯ C1 지속 시간 조건 알림
 import { maintStateForTarget } from './maintMatch.js'; // v3.16.0 ⑯ 반증 H2 — 법인(DataCenter) → vCenter 들로 정비 창 판정
@@ -100,7 +101,7 @@ export async function minuteTick(now = Date.now(), { send = null, maintJudge = n
 }
 /**
  * v3.57.0 묶음 B(29회차 남긴 것): 등록부에 없는 대상이 수집 정의에 남은 것(29회차 F5 전에 지운 서버 — 그 뒤로는 지울 때 뺀다)을 뺀다 —
- *   한도(계속 수집 20대)를 차지하고 그 서버의 '수집 종료' 가 404 였다. 등록부를 **읽었을 때만**(못 읽으면 minuteTick 이 먼저 돌아간다) · 10분에 한 번.
+ *   (예전 한도 — 계속 수집 20대 — 를 차지하고) 그 서버의 '수집 종료' 가 404 였다. 등록부를 **읽었을 때만**(못 읽으면 minuteTick 이 먼저 돌아간다) · 10분에 한 번.
  *   빼는 것은 '서버별 수집 종료' 와 같은 길(removeFromCollection — 실행 기록 · 마지막이면 그 수집이 끝난다).
  */
 export const ORPHAN_EVERY_MS = 10 * 60_000;
@@ -111,7 +112,7 @@ export function pruneOrphans(now = Date.now()) {
   orphanAt = now;
   let n = 0;
   for (const s of store.listSessions(now)) for (const id of [...s.targets]) if (!findTarget(id)) { const r = removeFromCollection(s.id, id); if (r.ok) n += 1; }
-  if (n) console.warn(`[focusmon] 등록부에 없는 서버 ${n}대를 수집 정의에서 뺐습니다(예전에 지운 서버 — 한도를 차지하던 것)`);
+  if (n) console.warn(`[focusmon] 등록부에 없는 서버 ${n}대를 수집 정의에서 뺐습니다(예전에 지운 서버)`);
   return n;
 }
 export function _resetOrphanForTest() { orphanAt = 0; }
@@ -226,6 +227,7 @@ export function startFocusMon() {
   if (timers.length) return;
   try { startRollup({ paused: () => !!recorderStatus().paused }); } catch (e) { console.warn(`[focusmon] 요약 표 시작 실패: ${String(e?.message || e).slice(0, 160)}`); } // v3.13.0 ⑭
   try { startAuditService({ keys: focusKeys, spaceLow: () => { const r = recorderStatus(); return !!(r.paused && r.pauseReason === 'disk-low'); } }); } catch (e) { console.warn(`[focusmon] 디스크 점검 시작 실패: ${String(e?.message || e).slice(0, 160)}`); }
+  try { startBenchService({ keys: focusKeys, spaceLow: () => { const r = recorderStatus(); return !!(r.paused && r.pauseReason === 'disk-low'); } }); } catch (e) { console.warn(`[focusmon] 디스크 속도 측정 시작 실패: ${String(e?.message || e).slice(0, 160)}`); }
   timers = [
     every(() => { try { tick1(); } catch (e) { console.warn(`[focusmon] 틱 실패: ${String(e?.message || e).slice(0, 160)}`); } }, 1_000),
     every(() => { recordTick().catch((e) => console.warn(`[focusmon] 기록 실패: ${String(e?.message || e).slice(0, 160)}`)); }, 10_000),

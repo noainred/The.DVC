@@ -994,3 +994,6 @@ root 로 도는 경우가 v3.17.0 의 '설치할 때 한 번' 에 이어 둘이 
   ⑤ 시안의 ‘비밀번호 만료가 키 로그인을 막는다(추정)’ 는 이 환경에서 재현해 확인했다(UsePAM yes · 'Password change required but no TTY available').
 - 상세 · 확인한 것 · 남은 것 `docs/rules/focusmon.md` v3.18.0 항목.
 
+## 23. 디스크 속도 측정 — 부하를 걸어 최대 읽기 · 쓰기 속도 재기 (시안 2026-12-22 · **컨펌 · 구현**)
+
+설계 · 아트보드는 `disk-bench/README.md`(캔버스 https://claude.ai/artifact/ESZktt8jUFwu6dYuxsS1ee). 디스크 점검(§20 · §21)의 고정 설치 · 실행기 틀을 다시 쓰고, sudoers 는 고정 인자 세 줄 · 쓰기 자리는 서버의 root 소유 설정 파일에만 둔다.

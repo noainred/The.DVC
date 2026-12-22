@@ -26,7 +26,7 @@ const FX = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures'
 const fx = (f) => JSON.parse(fs.readFileSync(path.join(FX, `${f}.json`), 'utf8'));
 const H = 3_600_000;
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 function fakeSession(map) {
   const sent = [];

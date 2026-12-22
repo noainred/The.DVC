@@ -97,7 +97,7 @@ test('#20 범위 계정 /overview·/health — 전 함대 합(global)·지역 �
   assert.equal(o.scRegion[0].hosts, o.mine.hosts, '지역 행도 허용 vCenter 만 합산');
   assert.deepEqual(o.hSc, [1, o.mine.hosts, o.mine.vms], '/health 헤더도 범위 기준');
   assert.equal(o.hFull[0], o.full.vcenters);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('#21 미보호 VM — 백업 이벤트를 (vCenter, 이름)으로 대조한다(다른 법인의 동명 VM 을 보호로 세지 않는다)', async () => {
@@ -158,7 +158,7 @@ test('#23 ipam 스캔 저장소 — 손상 파일은 .corrupt 로 보존하고 �
   const names = fs.readdirSync(dir);
   assert.ok(names.some((n) => n.startsWith('ipam-scan-history.json.corrupt.')), `보존본 없음: ${names.join(',')}`);
   assert.match(r.stderr + r.stdout, /ipam-scan-history\.json 파싱 실패/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('#35 로그 연합 조회 — 바인딩이 결과보다 먼저 만료되지 않는다 · 모르는 reqId 는 거부(fail-closed)', async (t) => {
@@ -213,7 +213,7 @@ test('#29 토큰 점검 — id 와 표시 이름이 다른 수집 서버가 유�
   const names = o.rows.map((x) => x.agent.toLowerCase());
   assert.ok(names.includes('col1'), JSON.stringify(o.rows));
   assert.ok(!names.includes('seoul edge'), `표시 이름으로 유령 행이 생기면 안 된다: ${JSON.stringify(o.rows)}`);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   // 프로브 토큰 조회·엣지 보고 저장 키도 id 를 쓴다(소스 고정)
   const pc = fs.readFileSync(new URL('../src/routes/api/portalCheck.js', import.meta.url), 'utf8');
   assert.match(pc, /const k = norm\(c\.id \|\| c\.name\)/);
@@ -263,7 +263,7 @@ test('#33·#34 엣지 push·위임 워커 — 실패를 상태에 남긴다(현�
   assert.equal(o.cp?.ok, false);
   assert.match(String(o.cp?.error), /403/);
   assert.match(r.stderr + r.stdout, /\[ipscan-agent\] 실패/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('#31·#32 수집 서버 상태 — 삭제된 수집기 상태 정리 · 미검증 자기등록이 직전 상태를 지우지 않는다', async () => {
@@ -333,7 +333,7 @@ test('#13 SAN·PDU push — 위임 0대면 빈 목록으로 중앙을 비우고,
   assert.equal(o2.b.statusSkipped, 'central-version-unknown', 'PDU: 같은 규칙');
   assert.match(o2.sa.reason, /위임 장비 1대/);
   assert.match(o2.pa.reason, /위임 PDU 1대/);
-  fs.rmSync(d1, { recursive: true, force: true }); fs.rmSync(d2, { recursive: true, force: true });
+  try { fs.rmSync(d1, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(d2, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('#25 시각 표기는 프로세스 TZ 가 아니라 포탈 오프셋(KST) — UTC 서버에서도 같은 값', async () => {
@@ -377,7 +377,7 @@ test('#26 프로비저닝 저장 작업 — 응답은 사본(compress 본문 캐
   assert.equal(o.aMemo, 'v1', '먼저 받은 사본은 뒤의 수정에 바뀌지 않는다');
   assert.equal(o.cMemo, 'v2');
   assert.equal(o.lMemo, 'v2');
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('#27 VM 내보내기 캐시 — TTL 은 완료 시각부터, 진행 중은 합류(소스 고정)', async () => {
@@ -406,7 +406,7 @@ test('카탈로그 N3 — iDRAC 스캔 대역 저장이 디스크에 못 쓰면 
   // 93회차 F3: 이 경로(CONFIG_DIR 가 일반 파일 아래)는 이제 **읽기**에서 먼저 ENOTDIR(읽기 오류)이라 쓰기 전에 409 로 거절한다 —
   //   '성공이라 말하지 않는다' 는 그대로(어느 쪽이든 ok:false + 사유). 읽기 오류 판정은 idracPartAudit93 F3 이 고정한다.
   assert.match(o.reason, /저장 실패|읽지 못한 상태라 저장하지 않았습니다/);
-  fs.rmSync(base, { recursive: true, force: true });
+  try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('무인증 거부 감사 로그 요약 — 게이트는 하나이고 로그인 실패·차단·API 키 거부가 같이 쓴다', async () => {

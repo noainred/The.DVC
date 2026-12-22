@@ -23,7 +23,7 @@ process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
 process.env.SETTINGS_OWNERS = 'own,wown,sown,own2,own3';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const F = await import('./_sshKeyFixtures.js');
@@ -206,7 +206,7 @@ test('A2 ③ 등록부를 못 읽으면 모름 — 503 · 저장하지 않는다
     console.log(JSON.stringify({ code: r && r.code, status: r && r.status }));
   `], { env: { ...process.env, CONFIG_DIR: d, DATA_DIR: d }, encoding: 'utf8' });
   assert.deepEqual(JSON.parse(out.trim().split('\n').pop()), { code: 'registry-unreadable', status: 503 });
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 /* ── B4 ─────────────────────────────────────────────────────────────────── */

@@ -14,7 +14,7 @@ process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'live';
 process.env.PORTAL_TZ_OFFSET_MIN = '330';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const HOUR = 3_600_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR - 20 * 60_000;
 const A = await import('../src/bmusage/powerAgg.js');

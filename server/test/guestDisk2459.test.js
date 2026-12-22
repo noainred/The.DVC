@@ -115,5 +115,5 @@ test('DB diff-저장 왕복 — 변화분만 series 에 남고 latest 는 교체
   // prune — 아주 짧은 보존이면 오래된 행 삭제.
   const pr = await db.prune(0.00001);
   assert.ok(pr.ok);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });

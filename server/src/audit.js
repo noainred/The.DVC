@@ -493,8 +493,14 @@ AUDIT_SKIP.add('POST /auth/extend');
  */
 const AUDIT_SELF_LOGGED = new Set(['POST /auth/login']);
 const pathKey = (method, urlPath) => `${method} ${String(urlPath || '').replace(/^\/api(?=\/)/, '')}`;
+/**
+ * v3.114.0(반증 9): 경로에 장비 id 가 들어 있어 위 정확 일치로는 못 거는 미리 보기 — 모양 전체를 앵커로 맞춘다(접두 매칭 금지 규칙 그대로 · id 조각 길이 상한).
+ *   OneFS 확인 단계 미리 보기: 실행과 같은 판정으로 요청 글자만 만든다 — 장비 · 엣지에 보내지 않고 저장 0(routes/api/isilonOnefs.js).
+ */
+const AUDIT_SKIP_SHAPES = [/^POST \/tools\/isilon-onefs\/[^/]{1,200}\/preview$/];
 export function auditSkipped(method, urlPath) {
-  return AUDIT_SKIP.has(pathKey(method, urlPath));
+  const key = pathKey(method, urlPath);
+  return AUDIT_SKIP.has(key) || (key.length <= 400 && AUDIT_SKIP_SHAPES.some((re) => re.test(key)));
 }
 export function auditSelfLogged(method, urlPath) { return AUDIT_SELF_LOGGED.has(pathKey(method, urlPath)); }
 

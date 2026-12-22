@@ -397,6 +397,6 @@ test('DB: 적재 → 최신 조회 → 추이 조회', async () => {
   assert.ok(s.span.first === ts);
   // prune 스로틀 — 첫 호출은 건너뛴다(기동 첫 틱에 보존 차액을 한 번에 지우지 않게)
   assert.equal((await db.pruneCurUser(180, { every: 6 })).skipped, true);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   delete process.env.CURUSER_DB_PATH;
 });

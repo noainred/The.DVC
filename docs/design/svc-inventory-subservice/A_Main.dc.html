@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>A안 — 본 화면(트리에 서비스와 하위 서비스)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t td,.t tbody th{border-top:1px solid #1f2a40;vertical-align:top}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.sq{display:inline-block;width:8px;height:8px;border-radius:2px;background:#7fb2ff;margin-right:6px}
+.tn{display:flex;justify-content:space-between;gap:8px;align-items:center;border-radius:6px;color:#c8d6e8;text-decoration:none}
+.tn .n{color:#8b9bb4}
+</style>
+</helmet>
+<div style="min-height: 1210px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">서비스 인벤토리</h1>
+<span style="font-size: 13px; color: #8b9bb4; flex: 1 1 320px; min-width: 0">VM 과 베어메탈을 서비스 단위로 묶어 봅니다 · <a href="#">읽는 법</a></span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">새로고침 ▾</button>
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">CSV</button>
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #3b82f6; border-radius: 8px; font-size: 13px">설정</button>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<div role="group" aria-label="보는 방식" style="display: inline-flex; background: #0f1626; border: 1px solid #243049; border-radius: 9px; padding: 3px">
+<button type="button" style="padding: 6px 12px; background: transparent; color: #8b9bb4; border: 0; border-radius: 6px; font-size: 13px">서비스별(전 법인)</button>
+<button type="button" aria-pressed="true" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 6px; font-size: 13px; font-weight: 600">법인별</button>
+</div>
+<label style="flex: 1 1 240px; max-width: 340px; min-width: 0"><span style="position: absolute; left: -9999px">서비스 찾기</span><input type="search" placeholder="서비스 · 폴더 · 담당자 찾기" style="width: 100%; box-sizing: border-box; padding: 7px 10px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px"></label>
+<button type="button" style="padding: 5px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 999px; font-size: 12px">등급 1만</button>
+<button type="button" style="padding: 5px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 999px; font-size: 12px">담당자 없음</button>
+<span style="flex: 1"></span>
+<button type="button" style="padding: 7px 14px; background: #3b82f6; color: #fff; border: 0; border-radius: 8px; font-size: 13px; font-weight: 600">＋ 서비스</button>
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">한 대씩 고정</button>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px">
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 12px 16px"><div style="font-size: 12px; color: #8b9bb4">서비스</div><div style="font-size: 26px; font-weight: 700">4</div><div style="font-size: 12px; color: #8b9bb4; display: flex; gap: 6px; align-items: center">등급 1 · 3 · 하위 3 <span class="an">5</span></div></div>
+<div style="background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 12px 16px"><div style="font-size: 12px; color: #8b9bb4">구성원</div><div style="font-size: 26px; font-weight: 700">37</div><div style="font-size: 12px; color: #8b9bb4">VM 32 · 베어메탈 5 · 영향 호스트 8</div></div>
+<button type="button" style="text-align: left; background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 12px 16px; color: #e6edf6"><div style="font-size: 12px; color: #8b9bb4">정리할 것</div><div style="font-size: 26px; font-weight: 700; color: #f5b544">3</div><div style="font-size: 12px; color: #8b9bb4">vcenter-ap-south-01 법인 기준 · 미지정 3</div></button>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+<nav aria-label="법인 · 폴더 · 서비스" style="flex: 1 1 240px; max-width: 280px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px">
+<input type="search" aria-label="법인 · 서비스 찾기" placeholder="법인 · 서비스 찾기" style="margin-bottom: 6px; padding: 6px 9px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 12px">
+<a href="#" class="tn" style="padding: 6px 8px">전체 법인<span class="n">6,180</span></a>
+<a href="#" class="tn" style="padding: 6px 8px">▸ ap-northeast-01<span class="n">606</span></a>
+<a href="#" class="tn" style="padding: 6px 8px; color: #e6edf6; font-weight: 600">▾ ap-south-01<span class="n" style="font-weight: 400">239</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px">▸ 개발<span class="n">45</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px">▸ 대외<span class="n">47</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px">▸ 생산<span class="n">16</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px">▾ 업무<span class="n">66</span></a>
+<div class="tn" style="padding: 4px 6px 4px 40px; background: rgba(59,130,246,.16); color: #e6edf6; font-weight: 600">
+<a href="#" style="color: inherit; text-decoration: none; min-width: 0; flex: 1 1 auto">▾ <span class="sq" aria-hidden="true"></span>ERP</a>
+<span class="an">1</span>
+<button type="button" aria-label="‘ERP’ 아래에 하위 서비스 만들기" title="하위 서비스 만들기" style="width: 22px; height: 22px; padding: 0; background: #1a2236; color: #e6edf6; border: 1px solid #3b82f6; border-radius: 6px; font-size: 14px; line-height: 1">＋</button>
+<span class="an">2</span>
+<span class="n" style="font-weight: 400">37</span>
+</div>
+<a href="#" class="tn" style="padding: 5px 8px 5px 68px"><span><span class="sq" aria-hidden="true"></span>ERP 앱</span><span class="n">24</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 56px"><span>▾ <span class="sq" aria-hidden="true"></span>ERP DB</span><span class="n">3</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 84px"><span><span class="sq" aria-hidden="true"></span>ERP DB 대기</span><span class="n">1</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 52px"><span><span class="sq" aria-hidden="true"></span>데이터 플랫폼</span><span class="n">29</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px">▸ 인프라<span class="n">59</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px">▸ 플랫폼<span class="n">3</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px; color: #f5b544">(미지정)<span>3</span></a>
+<a href="#" class="tn" style="padding: 6px 8px">▸ ap-southeast-01<span class="n">283</span></a>
+<a href="#" class="tn" style="padding: 6px 8px">▸ au-east-01<span class="n">175</span></a>
+<div style="padding: 6px 8px; color: #8b9bb4; font-size: 12px">… 법인 16곳 더</div>
+<a href="#" class="tn" style="padding: 6px 8px; color: #f5b544">(법인 미지정)<span>2</span></a>
+</nav>
+
+<section style="flex: 999 1 640px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid #1f2a40">
+<span style="font-size: 13px; color: #8b9bb4">전체 법인 › vcenter-ap-south-01 › 업무 › <b style="color: #e6edf6">ERP</b></span>
+<span style="flex: 1"></span>
+<div role="tablist" style="display: inline-flex; gap: 4px">
+<button type="button" role="tab" aria-selected="true" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600">서비스 4</button>
+<button type="button" role="tab" aria-selected="false" style="padding: 6px 12px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 7px; font-size: 13px">정리할 것 <b style="color: #f5b544">3</b></button>
+</div>
+</div>
+<div style="overflow-x: auto">
+<table class="t" style="width: 100%; min-width: 760px; font-size: 13px">
+<thead><tr style="background: #0f1626; color: #8b9bb4; text-align: left; font-size: 12px">
+<th scope="col" style="width: 27%; padding: 9px 12px; font-weight: 600">서비스 ↕</th>
+<th scope="col" style="width: 7%; padding: 9px 12px; font-weight: 600">등급 ↕</th>
+<th scope="col" style="width: 15%; padding: 9px 12px; font-weight: 600">구성원 ↕</th>
+<th scope="col" style="width: 12%; padding: 9px 12px; font-weight: 600">CPU · 메모리 ↕</th>
+<th scope="col" style="width: 13%; padding: 9px 12px; font-weight: 600">장애 · 백업 24h ↕</th>
+<th scope="col" style="width: 18%; padding: 9px 12px; font-weight: 600">소속 근거 ↕</th>
+<th scope="col" style="width: 8%; padding: 9px 12px; font-weight: 600"><span style="position: absolute; left: -9999px">동작</span></th>
+</tr></thead>
+<tbody>
+<tr style="background: rgba(59,130,246,.10)">
+<th scope="row" style="padding: 9px 12px; text-align: left; font-weight: 400"><div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center"><b>ERP</b><span style="padding: 1px 7px; border-radius: 999px; background: rgba(59,130,246,.22); color: #b3d1ff; font-size: 11px">고른 서비스</span><span class="an">3</span></div><div style="font-size: 12px; color: #8b9bb4">업무 · 경영지원 IT</div></th>
+<td style="padding: 9px 12px"><span style="padding: 1px 7px; border-radius: 999px; background: rgba(239,68,68,.18); color: #fca5a5; font-size: 12px">1</span></td>
+<td style="padding: 9px 12px">VM 32 · BM 5<div style="font-size: 12px; color: #8b9bb4">호스트 8</div><div style="font-size: 12px; color: #8b9bb4">직접 VM 10 · 하위 2</div></td>
+<td style="padding: 9px 12px">36% · 54%</td>
+<td style="padding: 9px 12px"><span style="color: #fca5a5">1</span> · 실패 0</td>
+<td style="padding: 9px 12px; font-size: 12px; color: #c8d6e8">폴더 규칙 22 · 태그 10 · 이름 규칙 5</td>
+<td style="padding: 9px 12px"><button type="button" style="padding: 4px 10px; background: transparent; color: #7fb2ff; border: 1px solid #243049; border-radius: 6px; font-size: 12px">편집</button></td>
+</tr>
+<tr>
+<th scope="row" style="padding: 9px 12px; text-align: left; font-weight: 400"><b>ERP 앱</b><div style="font-size: 12px; color: #8b9bb4">업무 › ERP · 경영지원 IT</div></th>
+<td style="padding: 9px 12px"><span style="padding: 1px 7px; border-radius: 999px; background: rgba(239,68,68,.18); color: #fca5a5; font-size: 12px">1</span></td>
+<td style="padding: 9px 12px">VM 22 · BM 2<div style="font-size: 12px; color: #8b9bb4">호스트 8</div></td>
+<td style="padding: 9px 12px">38% · 55%</td>
+<td style="padding: 9px 12px">0 · 실패 0</td>
+<td style="padding: 9px 12px; font-size: 12px; color: #c8d6e8">폴더 규칙 22 · 이름 규칙 2</td>
+<td style="padding: 9px 12px"><button type="button" style="padding: 4px 10px; background: transparent; color: #7fb2ff; border: 1px solid #243049; border-radius: 6px; font-size: 12px">편집</button></td>
+</tr>
+<tr>
+<th scope="row" style="padding: 9px 12px; text-align: left; font-weight: 400"><div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center"><b>ERP DB</b><button type="button" title="트리에서 ‘ERP DB’ 를 고릅니다" style="padding: 1px 7px; border-radius: 999px; background: rgba(139,155,180,.18); color: #c8d6e8; border: 0; font-size: 11px">하위 1 ▸</button><span class="an">4</span></div><div style="font-size: 12px; color: #8b9bb4">업무 › ERP · 데이터팀</div></th>
+<td style="padding: 9px 12px"><span style="padding: 1px 7px; border-radius: 999px; background: rgba(239,68,68,.18); color: #fca5a5; font-size: 12px">1</span></td>
+<td style="padding: 9px 12px">BM 3<div style="font-size: 12px; color: #8b9bb4">호스트 0</div><div style="font-size: 12px; color: #8b9bb4">직접 BM 2 · 하위 1</div></td>
+<td style="padding: 9px 12px">31% · 49%</td>
+<td style="padding: 9px 12px"><span style="color: #fca5a5">1</span> · 실패 0</td>
+<td style="padding: 9px 12px; font-size: 12px; color: #c8d6e8">이름 규칙 3</td>
+<td style="padding: 9px 12px"><button type="button" style="padding: 4px 10px; background: transparent; color: #7fb2ff; border: 1px solid #243049; border-radius: 6px; font-size: 12px">편집</button></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div style="padding: 8px 14px; font-size: 12px; color: #8b9bb4; border-top: 1px solid #1f2a40">CPU · 메모리 = 용량 가중 평균(꺼진 VM · 못 읽은 서버 빠짐) · 행을 누르면 구성원 · 하위가 있는 서비스의 수는 하위 포함(호스트는 중복 없이)</div>
+</section>
+</div>
+
+<div class="anbox" style="padding: 12px 16px; font-size: 12px; line-height: 1.6; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 20px">
+<div style="display: flex; gap: 8px"><span class="an">1</span><span><b>트리에 서비스 줄이 생깁니다</b> — 폴더를 펼치면 그 폴더의 서비스가, 서비스를 펼치면 하위 서비스가 나옵니다. 폴더 줄의 모양은 지금 그대로이고(서비스만 든 폴더도 펼칠 수 있게 되는 것만 다릅니다) 서비스 줄에만 파란 네모 점이 붙습니다. 오른쪽 수는 하위 포함 구성원 수.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span><b>＋ = 하위 서비스 만들기</b> — 고른(또는 가리킨) 서비스 줄 끝에만 보입니다. 누르면 표 위에 입력 줄이 열리고 ‘상위 서비스’ 가 ERP 로 채워져 있습니다(A안 3). 쓰기 권한이 없으면 보이지 않습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">3</span><span><b>고른 서비스는 표 맨 위에 고정</b> — 제목을 눌러 정렬해도 맨 위(공용 표의 고정은 지금 맨 아래뿐이라 맨 위 고정을 새로 더합니다). 큰 수는 하위 포함(VM 32 = 직접 10 + ERP 앱 22), 호스트 8은 합집합이라 더한 값이 아닙니다. 아래 줄 ‘직접 VM 10 · 하위 2’ 는 하위가 있는 서비스에만.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">4</span><span><b>‘하위 1 ▸’ 칩</b> — 누르면 트리에서 그 서비스를 골라 한 단계 내려갑니다. 표는 늘 한 단계만 보여 7열 · 정렬이 지금 그대로입니다. 법인이나 폴더를 고르면 맨 위 서비스만 나옵니다(하위는 합산).</span></div>
+<div style="display: flex; gap: 8px"><span class="an">5</span><span><b>KPI 는 고른 서비스 기준</b> — 서비스 4 = ERP + 그 아래 3. 서비스를 골랐을 때는 ‘폴더 N’ 자리에 ‘하위 N’. 구성원 37 · 영향 호스트 8은 하위 포함 · 중복 없이.</span></div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1210}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

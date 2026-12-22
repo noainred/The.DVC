@@ -465,7 +465,7 @@ async function gatherNowInner(snap, tagCategory) {
       key, keyKind, aliasKeys: bmAliasKeys(b, keyKind), kind: 'bm', corp: vc, name: t(b.name), nameIsAddr: isAddr(t(b.name)), serviceTag: t(b.serviceTag), source: t(b.source), remoteAgent: t(b.remoteAgent),
       ...(t(b.source) === 'edge' ? { edgeKey: edgeKeyOfRow(b) } : {}),   // v2.996(묶음 D): 엣지 쪽 키 — 물리서버 폴더 엣지 묶음만 쓴다(서비스 인벤토리 응답 memberRow 에는 싣지 않는다)
       scan, ...(scanWhy ? { scanWhy } : {}), ...(corpWhy ? { corpWhy } : {}), powered, cores: x?.cores ?? null, memGB: x?.memGB ?? null,
-      usage: x ? { state: x.state, cpuPct: x.cpuPct, memPct: x.memPct, src: x.src, ...(x.srcBy ? { srcBy: x.srcBy } : {}), ...(x.at ? { at: x.at } : {}) } : { state: 'unread' },
+      usage: x ? { state: x.state, cpuPct: x.cpuPct, memPct: x.memPct, src: x.src, ...(x.srcBy ? { srcBy: x.srcBy } : {}), ...(x.at ? { at: x.at } : {}), ...(x.io ? { io: x.io } : {}) } : { state: 'unread' },   // io = 디스크 · 네트워크 속도(서비스 트리 '추가 자료' 만 쓴다)
       faults: faultsOf(b.serviceTag, sid), corpRule: b.vcSource === 'corp-rule',
       // v2.984 물리서버 폴더(bmfolders)가 함께 쓰는 입력 — 서비스 인벤토리 응답에는 싣지 않는다(memberRow 가 고른다)
       model: t(b.model), watts: numOrNull(b.watts), collectorId: t(b.collectorId),
@@ -511,7 +511,7 @@ async function gatherNowInner(snap, tagCategory) {
   for (const v of vcenters) { const id = t(v?.id); if (!id) continue; if (v.status === 'pending') corpHold.set(id, 'corp-pending'); else if (v.status === 'disabled') corpHold.set(id, 'corp-disabled'); }
   const snapInitial = !snap || snap.initial === true;
   const bareosDirUnknown = new Set([...dirMemo].filter(([, v]) => !v.resultsKnown).map(([vc]) => vc));   // 8차 보강 D1: 결과를 모르는 법인(화면 안내)
-  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, bareosDirUnknown, sourceErrors, at: now };
+  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, bareosDirUnknown, sourceErrors, backupOfVm, at: now };   // backupOfVm — 서비스 트리(svcTree.js)가 템플릿까지 같은 판정으로 센다
 }
 
 // ───────── 권한 ─────────
@@ -541,7 +541,7 @@ function registryIds() {
  * ⚠ 스냅샷만 보면 안 된다(5차 1차 반증 1 — 재현): 등록 직후 스냅샷이 갱신되기 전(수 초~수십 초)과 mock 데이터 소스(등록부를 무시)에서
  *   등록된 vCenter 가 '등록 해제' 로 보이고 법인 항목 정리가 그 법인 서비스·규칙을 지웠다.
  */
-function knownCorpsOf(snap) {
+export function knownCorpsOf(snap) {
   const s = (snap?.vcenters || []).map((v) => t(v?.id)).filter(Boolean);
   const reg = registryIds();
   if (!s.length || !reg) return null;
@@ -1024,6 +1024,10 @@ export function registerSvcInventory(api) {
       const snap = store.get();
       const { g, inv, members, allowed, admin } = await inventoryFor(req, snap);
       const svcById = new Map(inv.services.map((s) => [s.id, s]));
+      // 시안 충실 v3.117(판 '구성원 CSV'): ?service=<id> 면 그 서비스 구성원만 — inv.services 는 이미 범위 안 법인만이라 범위 밖 · 없는 서비스는 404(구성원 API 와 같은 응답).
+      //   열 · 가림 · 내보내기 잠금은 전체 CSV 와 같은 경로를 탄다(따로 만들지 않는다).
+      const onlySvc = t(req.query.service);
+      if (onlySvc && !svcById.has(onlySvc)) return res.status(404).json({ ok: false, reason: '서비스를 찾지 못했습니다.' });
       const SRC = { pin: '고정', folder: 'vCenter 폴더 규칙', bmfolder: '물리서버 폴더 규칙', scan: '스캔 엔트리', tag: '태그', rule: '이름 규칙', none: '미지정' };
       // 5차 M11·R19: 전역 서비스·등급·담당자 · 드리프트 · 키 종류 · 백업은 화면과 같은 말(영문 코드 금지)
       const BACKUP = { ok: '성공', fail: '실패·지연', never: '백업 전', off: '잡 꺼짐', cancel: '취소', none: '잡 없음' };   // 8차 보강 D1(Bareos 분류)
@@ -1033,7 +1037,9 @@ export function registerSvcInventory(api) {
       for (const m of members) {   // 가린 판본은 보이는 순서(v2.990)
         if (allowed && !allowed.has(m.corp)) continue;
         if (!m.corp && allowed) continue;
-        const r = inv.resolved.get(m.key); const s = r.serviceId ? svcById.get(r.serviceId) : null;
+        const r = inv.resolved.get(m.key);
+        if (onlySvc && r.serviceId !== onlySvc) continue;
+        const s = r.serviceId ? svcById.get(r.serviceId) : null;
         const gl = s?.globalId ? globalById.get(s.globalId) : null;
         // 드리프트 칸 — 고정한 구성원만 뜻이 있다. 자동 판정을 모르면(태그 못 읽음) '없음' 과 구별해 적는다(3차 반증 9)
         const drift = r.src !== 'pin' ? '' : r.drift ? `고정과 다름(자동: ${svcById.get(r.auto?.serviceId)?.name || r.auto?.serviceId || '—'})`
@@ -1047,7 +1053,9 @@ export function registerSvcInventory(api) {
           m.faults == null ? '' : m.faults, m.kind !== 'vm' ? '' : m.backup === undefined ? '해당 없음' : (m.backup === null ? '모름' : (Object.hasOwn(BACKUP, m.backup) ? BACKUP[m.backup] : '모름')), m.host || '', m.kind === 'vm' ? m.ip : '']));
       }
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="svc-inventory-${todayStamp()}.csv"`);
+      // 파일 이름에는 서비스 id 의 안전한 글자만(이름은 한글 · 따옴표가 들어갈 수 있어 싣지 않는다)
+      const svcTag = onlySvc ? `-${onlySvc.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'svc'}` : '';
+      res.setHeader('Content-Disposition', `attachment; filename="svc-inventory${svcTag}-${todayStamp()}.csv"`);
       res.send(lines.join('\r\n'));
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
     finally { lock.release(); }

@@ -66,7 +66,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 ## 영역별 규칙 문서 — 그 영역을 고치기 전에 해당 파일을 읽을 것
 
 목록·목차는 `docs/rules/README.md`. 서버 모듈별 불변조건은 그 폴더의 CLAUDE.md 에도 있다(자동 로드):
-`server/src/{relaytopo,agent,rma,security,sanswitch,hostaccess,veeam/run,bareos,bareos/install,bareos/manage,servicemap,svcmon,ping,focusmon,bmfolders,bmcheck,sshaccess,serverinfo,winrm,servercmd,rack,svcstatus,ossec,secfeed,pwrotate,collectWorker}/CLAUDE.md`.
+`server/src/{relaytopo,agent,rma,security,sanswitch,hostaccess,veeam/run,bareos,bareos/install,bareos/manage,servicemap,svctree,svcmon,ping,focusmon,focusmon/bench,bmfolders,bmcheck,sshaccess,serverinfo,winrm,servercmd,rack,svcstatus,ossec,secfeed,pwrotate,collectWorker}/CLAUDE.md`.
 
 | 파일 | 다루는 것 · 언제 읽나 |
 |---|---|
@@ -75,7 +75,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 | `docs/rules/security-api.md` (26항목) | 보안·라우트·외부 API·감사 로그·라이선스 — server/src/routes/ · publicapi · auth · 압축 해제 · CSP |
 | `docs/rules/web.md` (53항목) | 웹 화면·메뉴·표·문구 규약 — web/src/ 전반(메뉴·사이드바·표·문구·드롭다운·게시판) |
 | `docs/rules/edge.md` (21항목) | 중앙↔엣지 통신·엣지 로그·통신 점검·토큰 점검·지도·전송 속도·스캔 재개·VM 백업 법인 위임 — server/src/{agent,central,collector,linkcheck,edgelog,portalcheck,commmap,dataflow,devflow,xferspeed,vmclone}/ |
-| `docs/rules/storage.md` (40항목) | 스토리지 모니터링·증가량·Unity/PowerMax·전력·시리얼 — server/src/storage/ · web/src/views/tools/Storage* · bmstor |
+| `docs/rules/storage.md` (41항목) | 스토리지 모니터링·증가량·Unity/PowerMax·전력·시리얼 — server/src/storage/ · web/src/views/tools/Storage* · bmstor |
 | `docs/rules/sanswitch.md` (22항목) | SAN 스위치(수집·조닝·사용량·월간 점검) — server/src/sanswitch/ · web/src/views/tools/SanSwitch*·san* |
 | `docs/rules/idrac-server.md` (29항목) | iDRAC·베어메탈 사용률·파트 장애·서버 온도·전력·Overview 서버 수량 — server/src/{idrac,bmusage,partfault,corpusage,power}/ · Overview |
 | `docs/rules/vcenter.md` (33항목) | vCenter 점검 기능(VM 구성·호스트·DS·클러스터·라이선스·태그·이벤트·증분 수집·스파이크) — server/src/{vcenter,vcinfo,vmcfg,vmhygiene,hostcfg,dscfg,clustercfg,corelicense,tags,vmchanges,vmlife,contention,availability,cost,migration,vmseries,vmtrack}/ |
@@ -86,7 +86,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 | `docs/rules/horizon-curuser.md` (6항목) | Horizon 세션·앱 사용·현재 사용자(Windows) — server/src/{horizon,curuser}/ · web/src/views/tools/Horizon*·CurrentUsers* |
 | `docs/rules/demo.md` (12항목) | 데모(mock) 모드·데모 계정 — server/src/mock/ · auth/demoGuest.js |
 | `docs/rules/audits.md` (87항목) | 회차별 점검 기록 v2.583~v3.87.3(전체 점검 1~135 · 새 코드 136~145 · 결정 반영 146~151 · 전체 소스(Fable) 152~162 · 결정 구현 163~165회차 · 보안 잔여 11-27 · 디버깅 v3.52 · v3.78 · v3.87 — 1.2MB · 통째로 읽지 말고 `grep -n` 으로 해당 절만) — 같은 영역을 다시 점검할 때 — 확정분·남긴 것·작업 방식 교훈 |
-| `docs/rules/focusmon.md` (16항목) | 서버 집중 모니터링 상세 기록(v2.976 반증 · v2.978 CSV · 일괄 시험 · 다시 연결 · v2.979 구간 평균 · v2.981 프로세스 세부 · v2.982 서버 그룹 · v2.983 수집 부하 · v2.992 카드 아래 줄 · v3.11.0 디스크 점검(배드 섹터 프로그램 · sudo 예외 · 묶어 보기) · v3.12.0 더할 지표 …) — server/src/focusmon/ · central/focusMonEdge.js · agent/focusMonWorker.js |
+| `docs/rules/focusmon.md` (17항목) | 서버 집중 모니터링 상세 기록(v2.976 반증 · v2.978 CSV · 일괄 시험 · 다시 연결 · v2.979 구간 평균 · v2.981 프로세스 세부 · v2.982 서버 그룹 · v2.983 수집 부하 · v2.992 카드 아래 줄 · v3.11.0 디스크 점검 · v3.122.0 디스크 속도 측정 · v3.12.0 더할 지표 …) — server/src/focusmon/ · central/focusMonEdge.js · agent/focusMonWorker.js |
 | `docs/rules/rack.md` (39항목) | 랙 실장도 점검 기록(1~39회차 — 비관리자 가림 · 재료 기록 · 한 시점 · 지속 503 · 못 읽음 · 데모 표시) — server/src/rack/ · routes/api/rack.js · RackTool.jsx·rackView.js |
 | `docs/rules/server-security-history.md` | 서버 보안 감사 조치 기록(2026-09-12 ~ 10-16 — SSRF lookup·큰 본문 게이트·비밀 가림·인증 정지·암호문 재사용·세션·장비 신뢰·관리자 판본) |
 
@@ -115,8 +115,7 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
 - **단계별 모델**(2026-10-27 사용자 지시 '기억해줘'): 시안 = **Fable**(`model: 'fable'`) · 구현·테스트·문서 수정·커밋·푸시 = **Opus**(메인) ·
   전량 verify · Chromium · 내보내기 파일 확인 · PR/CI/머지/릴리스 · `versions.json` 확인 = **Sonnet**. 작업 현황 표의 `실행` 열도 이대로 적는다.
   **설계 요청은 무조건 Fable + 클로드 디자인**(2026-11-03 사용자 '기억해'): 사용자가 설계·시안을 요청하면 Fable(메인 `/model`)로 Claude Design 아티팩트(`docs/design/<주제>/` 레퍼런스 동봉)를
-  만들어 보여 주고, **컨펌을 받은 뒤에만** Opus 로 구현한다. ★ **컨펌한 시안은 그대로 구현 — 임의 변경 금지**(2026-12-19 사용자 '절대'):
-  다르게 만들 이유(기술 제약 포함)가 생기면 구현 전에 묻고 컨펌받는다. 구현 기록의 '시안과 다른 점' 표는 사후 보고일 뿐 승인이 아니다. Opus 로 돌고 있으면 조사만 하고 `/model` Fable 전환을 요청한다(Opus 로 시안을 대신 만들지 않는다).
+  만들어 보여 주고, **컨펌을 받은 뒤에만** Opus 로 구현한다. ★★ **구현은 컨펌한 시안 그대로 — 임의 변경 · 누락 금지**(2026-12-19 사용자 '절대' · '꼭 기억해' — OneFS 실례): 다르게 만들 이유(기술 제약 포함)가 생기면 구현 전에 묻고 재컨펌한다 · 구현 기록의 '시안과 다른 점' 표는 사후 보고일 뿐 승인이 아니다 · 화면 검증에 시안 나란히 대조. Opus 로 돌고 있으면 조사만 하고 `/model` Fable 전환을 요청한다(Opus 로 시안을 대신 만들지 않는다).
   효율 규칙(2026-10-27 사용자 승인 — 실측: 하위 에이전트는 시작만으로 약 90k 토큰):
   ① 시안은 사용자에게 `/model` Fable 전환을 요청해 메인에서 만든다(대화 맥락 유지 — 하위 에이전트는 지시문만 안다) ·
   ② 수정 뒤 재확인은 새 에이전트 대신 **같은 에이전트에 SendMessage** 로 이어 보낸다 ·

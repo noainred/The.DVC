@@ -20,7 +20,7 @@ process.env.DATA_SOURCE = 'live';
 const P = await import('../src/vcinfo/parse.js');
 const C = await import('../src/vcinfo/collect.js');
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const ALARM_XML = '<val xsi:type="ArrayOfAlarmState">'
   + '<AlarmState><key>alarm-7.host-12</key><entity type="HostSystem">host-12</entity><alarm type="Alarm">alarm-7</alarm><overallStatus>red</overallStatus><time>2026-11-05T00:00:00Z</time><acknowledged>false</acknowledged><eventKey>1</eventKey></AlarmState>'

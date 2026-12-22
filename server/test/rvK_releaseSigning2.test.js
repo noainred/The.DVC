@@ -194,7 +194,7 @@ test('S-10 ⑭ release-keygen — 저장소 안에는 개인키를 쓰지 않고
   fs.mkdirSync(path.join(fakeRepo, '.git'));
   fs.mkdirSync(path.join(fakeRepo, 'a', 'b'), { recursive: true });
   assert.equal(kg.insideGitTree(path.join(fakeRepo, 'a', 'b')), fakeRepo, '저장소 안을 알아본다');
-  fs.rmSync(fakeRepo, { recursive: true, force: true });
+  try { fs.rmSync(fakeRepo, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   const outside = tmpDir('rvK-kg-');
   assert.equal(kg.insideGitTree(outside), null);
   const file = path.join(outside, 'keys.json');
@@ -205,7 +205,7 @@ test('S-10 ⑭ release-keygen — 저장소 안에는 개인키를 쓰지 않고
   assert.ok(!JSON.stringify(doc).includes('PRIVATE'), '공개키만');
   assert.throws(() => kg.addPublicKeyEntry(file, keyEntry(K1)), /이미 있는/);
   assert.throws(() => kg.addPublicKeyEntry(file, { keyId: kid(K1).replace(/.$/, (c) => (c === '0' ? '1' : '0')), publicKey: core.spkiBase64Of(K2.publicKey) }), /검사 실패/);
-  fs.rmSync(outside, { recursive: true, force: true });
+  try { fs.rmSync(outside, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 test('S-10 ⑮ 에이전트 원격 배포용 — 산출물 옆 manifest 를 찾고, 이름을 바꿔 올리면(pkg.tar.gz) 확인 도구가 거부한다', async () => {

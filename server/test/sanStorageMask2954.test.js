@@ -43,7 +43,7 @@ before(async () => {
   srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   base = `http://127.0.0.1:${srv.address().port}/api`;
 });
-after(() => { try { srv?.close(); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { srv?.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const get = async (u, p) => { const r = await fetch(base + p, { headers: { 'x-u': u } }); return { s: r.status, j: await r.json() }; };
 
 test('A-3: 월간 보고서 — 비관리자는 받는 사람 주소 대신 개수 · updatedBy 없음 · 기록 사유의 메일 주소 가림', async () => {

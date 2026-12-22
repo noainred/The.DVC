@@ -50,7 +50,7 @@ app.use((req, _r, n) => { req.user = { username: 'adm', role: 'admin', scope: nu
 app.use('/api/insights', insightsRouter);
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const base = `http://127.0.0.1:${srv.address().port}`;
-after(() => { srv.close(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { srv.close(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const prune = async (body) => {
   const r = await fetch(`${base}/api/insights/fleet/prune`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const text = await r.text();

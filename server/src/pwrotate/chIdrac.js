@@ -30,7 +30,9 @@ export function lockSign(r) {
   return /locked|lockout|blocked|penalty|too many/i.test(text);
 }
 
-const baseOf = (t) => { let b = String(t.host || '').trim(); if (!/^https?:\/\//.test(b)) b = `https://${b}`; return b.replace(/\/$/, ''); };
+const baseOf = (t) => { let b = String(t.host || '').trim().slice(0, 2048); if (!/^https?:\/\//i.test(b)) b = `https://${b}`; return b.replace(/\/$/, ''); };
+/** 평문(http://)으로 등록된 대상인가 — 이 통로는 후보 값(Basic) · 새 값(PATCH 본문)을 TLS 로만 보낸다(v3.116 점검 C2: 예전에는 등록값의 스킴을 그대로 썼다). */
+export const isPlainHttp = (t) => !/^https:\/\//i.test(baseOf(t));
 const basic = (u, p) => `Basic ${Buffer.from(`${u}:${p}`, 'utf8').toString('base64')}`;
 const sig = (signal) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(T_MS)]) : AbortSignal.timeout(T_MS));
 
@@ -42,6 +44,7 @@ function loginOf(e) {
 
 export function createIdracChannel({ _fetch = bmcFetch } = {}) {
   const call = async (t, auth, method, path, body, signal, extra = {}) => {
+    if (isPlainHttp(t)) throw Object.assign(new Error('평문 주소로는 보내지 않습니다'), { code: 'PW_PLAIN_HTTP' });   // 이중 방어 — open 이 먼저 막는다
     const res = await _fetch(`${baseOf(t)}${path}`, {
       method, signal: sig(signal),
       headers: { Authorization: auth, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra },
@@ -63,6 +66,7 @@ export function createIdracChannel({ _fetch = bmcFetch } = {}) {
 
   const open = async (t, account, password, { signal } = {}) => {
     if (!DEV_ACCOUNT_RE.test(String(account)) || !t.host) return { login: 'error' };
+    if (isPlainHttp(t)) return { login: 'error' };   // 아무것도 보내지 않는다(대상 목록이 먼저 '통로 없음' 으로 거른다 — targets.js idrac-plain-http)
     const cred = { auth: basic(account, password) };
     let list;
     try { list = await call(t, cred.auth, 'GET', '/redfish/v1/AccountService/Accounts', null, signal); }

@@ -34,7 +34,7 @@ const snap = { hosts: [{ id: 'vc-a:h1', vcenterId: 'vc-a', name: 'esx1', nics: [
 const m = await endpointMacsFor({ id: 'cvp-1', agent: 'edge-a', datacenterId: 'corp-a' }, normalizeSettings({ enabled: true }), { snap });
 console.log('MACS=' + JSON.stringify(m)); process.exit(0);`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, CONFIG_DIR: dir, AGENT_NAME: 'edge-a', CENTRAL_URL: 'https://central.invalid', CENTRAL_TOKEN: 'x' }, encoding: 'utf8', timeout: 60_000 });
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   const line = String(r.stdout).split('\n').find((l) => l.startsWith('MACS='));
   assert.ok(line, `출력 없음: ${r.stderr}`);
   assert.deepEqual(JSON.parse(line.slice(5)), ['b8599f000001'], '엣지에는 datacenters.json 이 없어도 자기 호스트 MAC 을 묻는다');

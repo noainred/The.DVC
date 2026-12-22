@@ -60,6 +60,41 @@ async function fakeServer() {
   return { base: `http://127.0.0.1:${srv.address().port}`, hits };
 }
 
+// 시험 사이에 최상위 await 를 두지 않는다(tmpCleanup3188 ③) — 뒤 절에서 쓰는 준비도 첫 시험 앞에서 한다. 닫는 훅은 서버를 여는 자리 바로 뒤에 둔다(늦은 await 가 던져도 닫힌다).
+const auth = await import('../src/auth/auth.js');
+const { store } = await import('../src/store.js');
+await store.refresh();
+const mk = (u) => auth.createUser(u, { trusted: true });
+mk({ username: 'sadm', role: 'admin', password: 'Passw0rd!long1', scope: { vcenters: ['vc-us-east'] } }); // 범위 관리자 + 소유자(SETTINGS_OWNERS)
+mk({ username: 'fadm', role: 'admin', password: 'Passw0rd!long1' });                                       // 전체 범위 소유자
+mk({ username: 'nadm', role: 'admin', password: 'Passw0rd!long1' });                                       // 전체 범위 admin(소유자 아님)
+const tok = (name) => {
+  const u = auth.getUser(name); const sid = `sid-${name}`; const exp = Math.floor(Date.now() / 1000) + 3600;
+  const t = auth.signToken({ sub: name, role: u.role, name: u.name || name, src: 'local', tv: u.tokenVersion || 0, sid }, { exp });
+  auth.noteIssuedSession({ sub: name, sid, exp });
+  return t;
+};
+const TOK = { sadm: tok('sadm'), fadm: tok('fadm'), nadm: tok('nadm'), demo: tok(auth.DEMO_USERNAME) };
+
+async function app() {
+  const express = (await import('express')).default;
+  const { authRouter } = await import('../src/routes/auth.js');
+  const { adminRouter } = await import('../src/routes/admin.js');
+  const a = express(); a.use(express.json({ limit: '1mb' }));
+  a.use('/api/auth', authRouter);
+  a.use('/api/admin', auth.authMiddleware, auth.requireEnrolled, adminRouter);
+  a.use((err, _req, res, _n) => res.status(500).json({ err: String(err?.message || err) }));
+  const srv = await new Promise((ok) => { const s = a.listen(0, '127.0.0.1', () => ok(s)); });
+  closers.push(() => new Promise((ok) => { srv.closeAllConnections?.(); srv.close(() => ok()); }));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  return async (who, method, p, body) => {
+    const r = await fetch(base + p, { method, headers: { ...(who ? { authorization: `Bearer ${TOK[who]}` } : {}), 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    let json = null; try { json = await r.json(); } catch { json = null; }
+    return { st: r.status, json };
+  };
+}
+const call = await app();
+
 test('FB-1 ① onRetry — 다시 보내기 직전에만 부른다(502 는 2번 · 503·마지막 시도는 부르지 않는다) · 콜백이 던져도 재시도는 그대로', async () => {
   const u = await import('../src/util/postNo503Retry.js');
   const { base, hits } = await fakeServer();
@@ -156,40 +191,6 @@ test('FB-2 ③ 화면 문구 — 관리 IP 로 센 호스트와 뺀 호스트를
 });
 
 /* ═══════════════ FB-3 · FB-4 — 실제 라우터 · 실제 resolveTokenUser ═══════════════ */
-
-const auth = await import('../src/auth/auth.js');
-const { store } = await import('../src/store.js');
-await store.refresh();
-const mk = (u) => auth.createUser(u, { trusted: true });
-mk({ username: 'sadm', role: 'admin', password: 'Passw0rd!long1', scope: { vcenters: ['vc-us-east'] } }); // 범위 관리자 + 소유자(SETTINGS_OWNERS)
-mk({ username: 'fadm', role: 'admin', password: 'Passw0rd!long1' });                                       // 전체 범위 소유자
-mk({ username: 'nadm', role: 'admin', password: 'Passw0rd!long1' });                                       // 전체 범위 admin(소유자 아님)
-const tok = (name) => {
-  const u = auth.getUser(name); const sid = `sid-${name}`; const exp = Math.floor(Date.now() / 1000) + 3600;
-  const t = auth.signToken({ sub: name, role: u.role, name: u.name || name, src: 'local', tv: u.tokenVersion || 0, sid }, { exp });
-  auth.noteIssuedSession({ sub: name, sid, exp });
-  return t;
-};
-const TOK = { sadm: tok('sadm'), fadm: tok('fadm'), nadm: tok('nadm'), demo: tok(auth.DEMO_USERNAME) };
-
-async function app() {
-  const express = (await import('express')).default;
-  const { authRouter } = await import('../src/routes/auth.js');
-  const { adminRouter } = await import('../src/routes/admin.js');
-  const a = express(); a.use(express.json({ limit: '1mb' }));
-  a.use('/api/auth', authRouter);
-  a.use('/api/admin', auth.authMiddleware, auth.requireEnrolled, adminRouter);
-  a.use((err, _req, res, _n) => res.status(500).json({ err: String(err?.message || err) }));
-  const srv = await new Promise((ok) => { const s = a.listen(0, '127.0.0.1', () => ok(s)); });
-  closers.push(() => new Promise((ok) => { srv.closeAllConnections?.(); srv.close(() => ok()); }));
-  const base = `http://127.0.0.1:${srv.address().port}`;
-  return async (who, method, p, body) => {
-    const r = await fetch(base + p, { method, headers: { ...(who ? { authorization: `Bearer ${TOK[who]}` } : {}), 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-    let json = null; try { json = await r.json(); } catch { json = null; }
-    return { st: r.status, json };
-  };
-}
-const call = await app();
 
 test('FB-3 ① /auth/me — settingsOwnerTier 는 소유자 등급 라우트의 실제 판정과 같다 · isSettingsOwner(설정 메뉴 노출)는 뜻이 그대로다', async () => {
   for (const [who, owner, tier] of [['sadm', true, false], ['fadm', true, true], ['nadm', false, false]]) {

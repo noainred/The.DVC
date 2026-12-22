@@ -77,7 +77,7 @@ test('③ 이 컨테이너에서 실제로 돈다(sh · bash · dash) · 덮어�
       fs.symlinkSync('/etc/passwd', path.join(d, 'l.txt'));
       assert.equal(spawnSync(sh, [OUT, '-o', path.join(d, 'l.txt')], { encoding: 'utf8' }).status, 73, '링크도 쓰지 않는다');
       for (const bad of [['-t', '2'], ['-t', '121'], ['-t', 'x'], ['-x'], ['-o']]) assert.equal(spawnSync(sh, [OUT, ...bad], { cwd: d, encoding: 'utf8' }).status, 64, `${sh} ${bad}`);
-    } finally { fs.rmSync(d, { recursive: true, force: true }); }
+    } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   }
 });
 
@@ -102,7 +102,7 @@ test('④ 변환기 — 호스트 이름 가림 · 해석기로 다시 읽음 ·
     assert.ok(Object.keys(j.keys).every((k) => C.KNOWN_KEYS.includes(k)), '아는 키만');
     assert.equal(spawnSync(process.execPath, [CONV, out, '--name', 'unit', '--out', fx], { encoding: 'utf8' }).status, 73, '덮어쓰지 않는다');
     assert.equal(spawnSync(process.execPath, [CONV, out, '--name', '../x', '--out', fx], { encoding: 'utf8' }).status, 64, '이름 규칙');
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
   // 남의 파일 — 모르는 키 · 규칙 밖 글자 · 첫 줄
   assert.throws(() => C.parseCheck('hello'), /결과 파일이 아닙니다/);
   const c = C.parseCheck('##CK 1 0123456789ab\n##CK meta\nk release Red Hat Enterprise Linux Server release 7.8 (Maipo)\nk evil x\nk kernel \u0007bad\n##CK collect 3\n##HELLO 1\nhost secret-db01\n##END\n##CK collect-rc 124\n##CK end');

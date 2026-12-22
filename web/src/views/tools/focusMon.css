@@ -376,3 +376,28 @@
 .fm-wrap .fm-confirm { border-top: 1px solid var(--border); gap: 10px; }
 .fm-wrap .fm-itable td { vertical-align: middle; }
 .fm-wrap .fm-path { word-break: normal; overflow-wrap: anywhere; max-width: 210px; display: inline-block; }
+
+/* 디스크 속도 측정(시안 docs/design/focus-mon/disk-bench) — .fm-audit 의 카드 여백을 함께 쓴다 */
+.fm-wrap .fm-bench { gap: 14px; }
+.fm-wrap .fm-bench .fm-pad-x { margin: 0; }
+.fm-wrap .fm-bench .fm-badge { margin-left: 0; }
+.fm-wrap .fm-bench .fm-table th, .fm-wrap .fm-bench .fm-table td { padding: 9px 10px; }
+.fm-wrap .fm-bench .fm-kpis { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+.fm-wrap .fm-bench .fm-live { color: #93c5fd; }
+.fm-wrap .fm-bench .fm-runcard { border-color: #2563eb; }
+.fm-wrap .fm-bench .fm-gap8 { gap: 8px; }
+.fm-wrap .fm-bench .fm-end { justify-content: flex-end; }
+.fm-wrap .fm-bench .fm-pad-b { padding-bottom: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.fm-wrap .fm-bench .fm-chks { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 10px; font-size: 12.5px; align-items: start; }
+.fm-wrap .fm-bench .fm-table th small { font-size: 11px; font-weight: 500; }
+.fm-wrap .fm-bench .fm-table th small::before { content: '\A'; white-space: pre; } /* 정렬 화살표가 셋째 줄로 밀리지 않게 줄바꿈만 넣는다 */
+.fm-wrap .fm-bench .fm-table td.fm-slow { color: #fcd34d; font-weight: 600; }
+.fm-wrap .fm-bench .fm-peer { display: flex; align-items: center; gap: 8px; }
+.fm-wrap .fm-bench .fm-peer > .fm-num { min-width: 96px; }
+.fm-wrap .fm-bench .fm-bbar { display: block; flex: 1; height: 8px; min-width: 60px; border-radius: 4px; background: #1b2a48; overflow: hidden; }
+.fm-wrap .fm-bench .fm-bbar.big { flex: none; height: 10px; }
+.fm-wrap .fm-bench .fm-bbar u { display: block; height: 100%; border-radius: 4px; background: #3987e5; }
+.fm-wrap .fm-bench .fm-bbar u.low { background: #f59e0b; }
+.fm-bench-st { max-width: 280px; }
+.fm-bench-st small { white-space: normal; overflow-wrap: anywhere; }
+.fm-wrap .fm-bench .fm-linkbtn.fm-mono { font-family: var(--mono); }

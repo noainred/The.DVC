@@ -25,7 +25,7 @@ import { mkKey, keysDoc, signFor, sampleDoc, gzOf, kev, eol, src, AT, kevJson, e
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'secfeed379-'));
-after(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const V = '1.20261204.7';
 const K = mkKey();

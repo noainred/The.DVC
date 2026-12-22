@@ -16,7 +16,7 @@ process.env.DATA_SOURCE = 'live';
 const POL = await import('../src/bareos/policy.js');
 const S = await import('../src/bareos/settings.js');
 const svc = await import('../src/bareos/service.js');
-after(() => { svc._setSessionFactoryForTest(null); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { svc._setSessionFactoryForTest(null); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test('B3 ① 전체 시한은 Director 수에서 유도한다(바닥 15분)', () => {

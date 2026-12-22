@@ -51,7 +51,7 @@ function realLinux(script) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-runner-'));
   const f = path.join(d, 's.sh'); fs.writeFileSync(f, lockForTest(script, d));
   const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 60_000 });
-  fs.rmSync(d, { recursive: true, force: true });
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   return r.stdout;
 }
 const calls = [];

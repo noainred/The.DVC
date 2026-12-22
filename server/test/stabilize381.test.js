@@ -87,7 +87,7 @@ test('② 엣지 — 쉬는 시간 건너뛰기가 직전 결과 보고 실패 �
     assert.equal(o.quietTick.phase, 'report');
     assert.ok(o.quietTick.quiet, "'쉬는 중' 표시는 더한다");
     assert.equal(o.status.error, o.first.error, '엣지 로그 상태에도 실패가 남는다');
-  } finally { srv.close(); fs.rmSync(cfg, { recursive: true, force: true }); }
+  } finally { srv.close(); try { fs.rmSync(cfg, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('③ 정기 보고 — 기준(prevOcc)은 이번에 법인 메일이 실제로 나간 법인만 갱신한다', () => {

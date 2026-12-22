@@ -207,4 +207,4 @@ test('TIMING-01 pdu/intervals — 같은 실효 주기의 재적용·재저장�
   });
 });
 
-test('정리', () => { fs.rmSync(TMP, { recursive: true, force: true }); });
+test('정리', () => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });

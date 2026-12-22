@@ -27,7 +27,7 @@ const S = await import('../src/diskbad/summary.js');
 const D = await import('../src/diskbad/db.js');
 const J = await import('../src/diskbad/jobs.js');
 
-after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } J._resetJobsForTest(); fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } J._resetJobsForTest(); try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const ID0 = 'Disk.Bay.0:Enclosure.Internal.0-1:RAID.Integrated.1-1';
 const drive0 = (serial) => ({ id: ID0, name: 'Physical Disk 0:1:0', model: 'M', serial, inVolume: true, health: 'OK', state: 'Enabled' });

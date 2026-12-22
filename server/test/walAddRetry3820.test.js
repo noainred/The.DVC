@@ -25,7 +25,7 @@ const W = await import('../src/util/walCheckpointer.js');
 const { openSqlite } = await import('../src/util/sqliteOpen.js');
 // WAL 반증 4 R-c: 실제 경로로 — 연결의 db.location() 은 심볼릭 링크를 풀어 돌려준다(임시 폴더가 링크면 등록 키 · /proc 핸들 비교가 어긋난다)
 const DIR = fs.realpathSync(fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'waladd-')));
-test.after(async () => { await W._resetWalCheckpointerForTest(); fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(async () => { await W._resetWalCheckpointerForTest(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 8_000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(20); } return false; };

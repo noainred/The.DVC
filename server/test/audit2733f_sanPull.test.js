@@ -40,7 +40,7 @@ async function hangSwitch(host, { st = { active: 0, max: 0, sessions: 0, order: 
 }
 
 const servers = [];
-after(() => { for (const s of servers) s.close(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { for (const s of servers) s.close(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /** 목 중앙 — 사건 순서(ev)를 기록한다. */
 async function mockCentral(payload) {

@@ -163,7 +163,7 @@ process.exit(0);
     const seen = JSON.parse(line.slice(7));
     assert.ok(seen && seen.snapRowsInBatch > 0, '합성 수집에 스냅샷 행이 있어야 시험이 성립한다');
     assert.equal(seen.snapDbRows, seen.snapRowsInBatch, '로그 DB 적재 전에 전용 DB 에 이미 들어 있다');
-  } finally { fs.rmSync(cdir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(cdir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('E-I1 — 엣지 payload 는 vCenter 사이에 이벤트 루프에 양보한다', async () => {

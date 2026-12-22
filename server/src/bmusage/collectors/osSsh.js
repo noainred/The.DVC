@@ -186,7 +186,7 @@ export const WIN_PS = [
   'try { $o=Get-CimInstance Win32_OperatingSystem; "MEM_TOTAL_KB=" + $o.TotalVisibleMemorySize; "MEM_FREE_KB=" + $o.FreePhysicalMemory } catch {}',
   // v2.605(COL2605-02): PercentDiskTime 은 '평균 대기열×100' 이라 100 을 넘는다(Linux %util 과 뜻이 다르다) →
   //   100 − PercentIdleTime 을 싣는다. 값이 없으면 빈 칸(PowerShell 에서 100-$null 은 100 이 되므로 먼저 검사한다).
-  'try { $p=@{}; Get-CimInstance Win32_PerfFormattedData_PerfDisk_LogicalDisk | ForEach-Object { if ($_.PercentIdleTime -ne $null) { $p[$_.Name]=100-$_.PercentIdleTime } }; Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object { "DISK=" + $_.DeviceID + "|" + $p[$_.DeviceID] + "|" + $_.Size + "|" + $_.FreeSpace } } catch {}',
+  'try { $p=@{}; $b=@{}; Get-CimInstance Win32_PerfFormattedData_PerfDisk_LogicalDisk | ForEach-Object { if ($_.PercentIdleTime -ne $null) { $p[$_.Name]=100-$_.PercentIdleTime }; $b[$_.Name]=$_.DiskBytesPersec }; Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object { "DISK=" + $_.DeviceID + "|" + $p[$_.DeviceID] + "|" + $_.Size + "|" + $_.FreeSpace + "|" + $b[$_.DeviceID] } } catch {}',
   "try { Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface | Where-Object { $_.Name -notmatch 'Loopback|isatap|Teredo|Pseudo' } | ForEach-Object { \"NIC=\" + $_.Name + \"|\" + $_.BytesTotalPersec + \"|\" + $_.CurrentBandwidth + \"|\" + $_.BytesReceivedPersec + \"|\" + $_.BytesSentPersec } } catch {}",
   "try { Get-CimInstance -Namespace 'root\\WMI' -ClassName MSFC_FibrePortHBAAttributes | ForEach-Object { \"HBA=\" + $_.InstanceName + \"|\" + $_.Attributes.PortState + \"|\" + $_.Attributes.PortSpeed } } catch {}",
 ].join('\n');

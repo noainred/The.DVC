@@ -24,7 +24,7 @@ for (const k of ['UPGRADE_SIGNATURE_POLICY', 'UPGRADE_ALLOW_UNVERIFIED', 'UPGRAD
 const servers = [];
 after(() => {
   for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* */ } }
-  fs.rmSync(CFG, { recursive: true, force: true });
+  try { fs.rmSync(CFG, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   process.once('exit', () => { try { fs.rmSync(CFG, { recursive: true, force: true }); } catch { /* 종료 중 */ } });
 });
 

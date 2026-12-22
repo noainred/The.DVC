@@ -286,7 +286,7 @@ test('② 상태 확인 도중 작업이 끝나도(rc 확인 → 생존 확인 �
     assert.equal(D.parseStatus((await localApi().exec(D.statusCommand(id))).stdout).state, 'gone');
   } finally {
     await localApi().exec(D.cleanupCommand(id));
-    fs.rmSync(bin, { recursive: true, force: true });
+    try { fs.rmSync(bin, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
   }
 });
 

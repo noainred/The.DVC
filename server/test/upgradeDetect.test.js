@@ -39,5 +39,5 @@ test('설치 경로 자동 감지: 앱 루트가 아닌 디렉터리는 근거�
     // os.tmpdir() 하위: 부모 쓰기 가능 + 경로 정책(허용 베이스) 통과 — 실패 사유가 섞이지 않는다.
     assert.equal(r.checks.find((c) => c.key === 'writable').ok, true);
     assert.equal(r.checks.find((c) => c.key === 'policy').ok, true);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });

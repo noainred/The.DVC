@@ -41,7 +41,7 @@ const T0 = Math.floor(Date.now() / HOUR) * HOUR - 30 * DAY + 30 * MIN;   // 정�
 const NONCE = 'a1b2c3d4e5f60718';
 const tmps = [];
 const mkTmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg12s-')); tmps.push(d); return d; };
-test.after(() => { for (const d of tmps) fs.rmSync(d, { recursive: true, force: true }); });
+test.after(() => { for (const d of tmps) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 async function mkHandlers({ startedAt = T0, readDb = false, sliceMs } = {}) {
   const d = mkTmp();

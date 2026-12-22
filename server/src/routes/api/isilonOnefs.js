@@ -25,12 +25,17 @@ import { logAudit } from '../../audit.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
 import { listDevices, getDeviceWithSecret, registryLoadError } from '../../storage/registry.js';
 import { listDatacenters } from '../../datacenter/store.js';
-import { useDemoSynth } from '../../storage/poller.js';
+import { useDemoSynth, storagePollerStatus } from '../../storage/poller.js';
+import { pollMsByAgentMap, edgeIntervalsInfo } from './storageMon.js';   // v3.114.0 반증 8 — 낡음 판정 재료(스토리지 현황과 같은 값)
 import { catalogView, menuByKey, actionOf } from '../../onefs/menu.js';
-import { planRead, planChange, planSummary, LIMITS } from '../../onefs/plan.js';
+import { planRead, planChange, planSummary, planFingerprint, planZone, LIMITS } from '../../onefs/plan.js';
 import { runRead, runChange, failEnvelope } from '../../onefs/exec.js';
 import { demoRead, demoChange } from '../../onefs/demo.js';
 import { enqueueOnefsOp, relayLimits } from '../../onefs/edgeOps.js';
+import { summaryOf } from '../../onefs/summary.js';
+import { localSnapshots } from '../../storage/store.js';
+import { edgeStorageSnapshots } from '../../central/storageEdge.js';
+import { latestMapByDevice } from '../../storage/latestSnapshots.js';
 
 const adminOnly = requireRole('admin');
 const fullScopeOnly = fullScopeOnlyWith('아이실론 OneFS 메뉴는 전체 범위(vCenter 제한 없는) 계정만 쓸 수 있습니다 — 아이실론은 vCenter 에 귀속되지 않습니다.');
@@ -77,6 +82,19 @@ export function registerIsilonOnefs(api) {
     res.json({ ok: true, devices: onefsDevices() });
   });
 
+  // v3.108.0(시안 대조): 상태 줄(연결 · OneFS 판 · 노드 수 · 기준 시각)과 클러스터 개요(용량 · 노드 · 처리량 · 노드 상태 표)는
+  //   스토리지 수집 스냅샷 — 장비에 새로 접속하지 않는다(엣지 수집 장비는 엣지가 올린 스냅샷).
+  api.get('/tools/isilon-onefs/:id/summary', adminOnly, fullScopeOnly, (req, res) => {
+    const dev = deviceOr404(req, res);
+    if (!dev) return;
+    let snap = null;
+    try { snap = latestMapByDevice([localSnapshots(), edgeStorageSnapshots()]).get(dev.id) || null; } catch { snap = null; }
+    // v3.114.0 반증 8: 낡은 스냅샷을 '연결 정상' 으로 보이지 않게 — 스토리지 현황과 같은 판정 재료(주기)를 싣는다. 판정은 웹 storageFaultText.isStaleSnap 하나.
+    let judge = null;
+    try { judge = { poller: { intervalMs: storagePollerStatus()?.intervalMs ?? null }, pollMsByAgent: pollMsByAgentMap(), edgeIntervals: edgeIntervalsInfo() }; } catch { judge = null; }
+    res.json({ ok: true, at: Date.now(), agent: t(dev.agent), summary: summaryOf(snap), judge });
+  });
+
   // 읽기 — GET(쿼리에 메뉴 · 탭 · 존 · 경로). 장비를 바꾸지 않는다. 공용 전체 범위 게이트가 POST 를 쓰기로 보므로(6회차 A1) 읽기는 GET 으로 둔다.
   api.get('/tools/isilon-onefs/:id/read', adminOnly, fullScopeOnly, async (req, res) => {
     const dev = deviceOr404(req, res);
@@ -87,6 +105,20 @@ export function registerIsilonOnefs(api) {
     try { planRead(args.menu, args.tab, args); } catch (e) { return res.status(400).json(failEnvelope(e)); }
     const r = await readVia(dev, args);
     res.json({ ...r, via: useDemoSynth(dev) ? 'demo' : (t(dev.agent) ? 'edge' : 'central'), agent: dev.agent || '' });
+  });
+
+  // v3.108.0 시안 ②(확인 단계 '클러스터에 보낼 요청'): 실행과 같은 판정(planChange)으로 만든 요청을 보여 준다 — 장비 · 엣지에 보내지 않고 감사도 남기지 않는다.
+  //   비밀 칸은 값 대신 '(가림)'. 변경과 같은 게이트(슈퍼 관리자 · 조회 · 쓰기 전체 범위) — 확인 단계는 그 계정만 연다.
+  api.post('/tools/isilon-onefs/:id/preview', adminOnly, fullScopeOnly, requireSuperAdmin, (req, res) => {
+    if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, code: 'demo', reason: '데모 계정은 장비를 바꿀 수 없습니다.' });
+    const dev = deviceOr404(req, res);
+    if (!dev) return;
+    const b = req.body || {};
+    let plan;
+    try { plan = planChange(t(b.menu), t(b.action), { params: b.params, row: b.row, changes: b.changes, zone: b.zone }); } catch (e) { return res.status(400).json(failEnvelope(e)); }
+    const body = plan.body && typeof plan.body === 'object' ? JSON.parse(JSON.stringify(plan.body)) : plan.body;
+    for (const k of plan.secretKeys) if (body && typeof body === 'object' && k in body) body[k] = '(가림)';
+    res.json({ ok: true, method: plan.method, path: plan.path, body, risk: plan.risk, label: plan.label, kind: plan.kind });
   });
 
   // 변경 — 슈퍼 관리자 · 전체 범위(조회 · 쓰기) · 이름 확인 · (위험이면) OTP.
@@ -122,17 +154,22 @@ export function registerIsilonOnefs(api) {
     _changing.add(dev.id);
     const summary = planSummary(plan);
     let r;
+    const queuedAt = Date.now();
     try {
-      if (demo) r = { ok: true, value: demoChange(dev.id, plan, { row: b.row, zone: b.zone }), synthesized: true };
+      if (demo) {
+        try { r = { ok: true, value: demoChange(dev.id, plan, { row: b.row, zone: planZone(plan) }), synthesized: true }; } catch (e) { r = { ...failEnvelope(e), synthesized: true }; }   // 데모 거절(같은 이름)도 장비 거절과 같은 봉투
+        r = { ...r, timeline: { queuedAt, pickedAt: null, doneAt: Date.now(), via: 'demo' } };
+      }
       else if (t(dev.agent)) {
         // 엣지 대행 — 비밀 칸은 secretArgs 로만(엣지가 인출하면 중앙에서 지운다). 엣지는 같은 카탈로그로 다시 조립한다.
         const params = { ...(b.params && typeof b.params === 'object' ? b.params : {}) };
         const secretArgs = {};
         for (const k of plan.secretKeys) { secretArgs[k] = params[k]; delete params[k]; }
-        r = await enqueueOnefsOp(dev, 'change', { menu: menuKey, action: actionKey, params, row: b.row ?? null, changes: b.changes ?? null, zone: b.zone ?? null },
+        r = await enqueueOnefsOp(dev, 'change', { menu: menuKey, action: actionKey, params, row: b.row ?? null, changes: b.changes ?? null, zone: b.zone ?? null, expect: planFingerprint(plan) },
           { secretArgs: plan.secretKeys.length ? secretArgs : null });
       } else {
         try { r = { ok: true, value: await runChange(dev, plan) }; } catch (e) { r = failEnvelope(e); }
+        r = { ...r, timeline: { queuedAt, pickedAt: null, doneAt: Date.now(), via: 'central' } };
       }
     } finally { _changing.delete(dev.id); }
     // 반증 S1: 장비 오류 문구가 입력값을 되풀이할 수 있다 — 비밀 칸 값은 응답 · 감사에서 가린다(엣지 경로는 엣지가 이미 가린다)
@@ -141,7 +178,9 @@ export function registerIsilonOnefs(api) {
     }
     logAudit({ user: name, action: 'onefs.change', target: `${dev.id} ${String(dev.name || '').slice(0, 64)}`,
       detail: `${summary} 위험=${plan.risk === 'danger' ? '예' : '아니오'} 경로=${demo ? '데모' : (t(dev.agent) ? `엣지 ${dev.agent}` : '중앙')} 결과=${r.ok ? `성공 ${r.value?.status ?? ''}` : `${r.code || 'error'} ${String(r.reason || '').slice(0, 200)}`}`, ip: req.ip });
-    res.status(r.ok ? 200 : (r.code === 'bad-input' ? 400 : 200)).json({ ...r, label: plan.label, risk: plan.risk });
+    // 시안 ③ 감사 로그 줄 — 방금 남긴 기록의 화면용 요약(비밀 · 본문 값 없음)
+    const audit = { at: Date.now(), user: name, device: String(dev.name || dev.id).slice(0, 64), label: plan.label, result: r.ok ? '성공' : String(r.code || 'error') };
+    res.status(r.ok ? 200 : (r.code === 'bad-input' ? 400 : 200)).json({ ...r, label: plan.label, risk: plan.risk, audit });
   });
 }
 

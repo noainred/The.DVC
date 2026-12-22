@@ -61,7 +61,7 @@ before(async () => {
   config.agent.name = 'edge-371';
   config.agent.pushOsScan = true;
 });
-after(() => { try { central?.close(); fake?.close(); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { central?.close(); fake?.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const T = Date.now();
 const vm = (vc, i, extra = {}) => ({ id: `${vc}:vm-${i}`, vcenterId: vc, name: `${vc}-n${i}`, host: 'esx1', cluster: 'cl', instanceUuid: `${vc}-u${i}`, guestOS: 'Rocky Linux (64-bit)', ...extra });

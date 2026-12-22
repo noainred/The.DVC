@@ -50,6 +50,8 @@ import { IOSTAT_COLS, IOSTAT_NAME } from '../../focusmon/rates.js';
 import { focusAuthGuard, authDevOf } from '../../focusmon/collector.js';
 import { registerFocusMonAudit } from './focusMonAudit.js'; // v3.11.0 디스크 점검(배드 섹터 점검 프로그램)
 import { corpResolver } from '../../focusmon/audit/corp.js';
+import { forgetTarget as benchForgetTarget, forgetReadiness as benchForgetReadiness, benchSpans } from '../../focusmon/bench/service.js'; // 디스크 속도 측정
+import { registerFocusMonBench } from './focusMonBench.js';
 import { forgetTarget as auditForgetTarget, forgetReadiness as auditForgetReadiness } from '../../focusmon/audit/service.js';
 import { textFields } from '../../util/coercionTrap.js';
 import { aclGate, aclDenied, isOwnerTierReq, aclBlockedIds } from './focusMonAcl.js'; // v3.83.0 묶음 C ⑨ 그룹별 쓰기 권한
@@ -145,10 +147,12 @@ function aclPayload(req) {
   if (owner && !usersReadError()) { try { aclCandidates = listUsers().filter((u) => !u.demo && isAdminTier(u.role)).map((u) => u.username).sort((a, b) => a.localeCompare(b)).slice(0, 200); } catch { aclCandidates = []; } }
   return { groupAcl, aclEdit: owner, aclCandidates, aclWritersMax: WRITERS_MAX, aclBlocked: aclBlockedIds(req, visibleTargets(req)) };   // 반증 acl2-4: 보이는 대상(데모 포함) 그대로
 }
-/** 쿼리 targets(쉼표) → 보이는 대상 id(최대 40 · 중복 제거). 없는 id 는 조용히 빼지 않고 missing 으로 센다. */
-function pickIds(req, max = 40) {
+/** 한 번에 받는 대상 수의 천장 — 등록부 상한 + 데모 대상(수집 상한이 아니다). */
+const PICK_MAX = registry.MAX_TARGETS + 20;
+/** 쿼리 targets(쉼표) → 보이는 대상 id(중복 제거 · 등록부 상한까지 — 수집 대수에 상한이 없으니 화면도 40대에서 자르지 않는다 v3.118.0). 없는 id 는 조용히 빼지 않고 missing 으로 센다. */
+function pickIds(req, max = PICK_MAX) {
   const vis = visibleById(req);
-  const raw = String(req.query.targets || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 200);
+  const raw = String(req.query.targets || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, PICK_MAX);
   const ids = []; let missing = 0;
   for (const x of raw) { if (vis.has(x)) { if (!ids.includes(x)) ids.push(x); } else missing += 1; }
   return { ids: ids.slice(0, max), missing, vis };
@@ -198,8 +202,7 @@ api.get('/tools/focus-mon', adminOnly, fullScopeOnly, async (req, res) => {
   const dbOk = await db.available();
   res.json({
     ok: true, now, mock: isMockMode(), admin: isAdminDetailUser(req.user),
-    limits: { maxPerSession: store.MAX_PER_SESSION, maxSessions: store.MAX_SESSIONS, maxTotal: store.MAX_TOTAL_TARGETS, maxRecord: store.MAX_RECORD_TARGETS,
-      intervals: INTERVALS, defaultInterval: DEFAULT_INTERVAL, windows: Q.WINDOWS, longWindows: Q.LONG_WINDOWS, watchMin: store.WATCH_MIN, watchMaxMin: store.WATCH_MAX_MIN,
+    limits: { intervals: INTERVALS, defaultInterval: DEFAULT_INTERVAL, windows: Q.WINDOWS, longWindows: Q.LONG_WINDOWS, watchMin: store.WATCH_MIN, watchMaxMin: store.WATCH_MAX_MIN,
       eventTextMax: EVENT_TEXT_MAX, eventScopes: EVENT_SCOPES, eventScopeMax: EVENT_SCOPE_MAX,
       viewerTtlMs: store.VIEWER_TTL_MS, idleInterval: store.IDLE_INTERVAL, maxTargets: registry.MAX_TARGETS },
     settings, settingRanges: registry.SETTING_RANGES, edgeMin, diagMin,
@@ -236,7 +239,7 @@ api.put('/tools/focus-mon/targets/:id', adminOnly, fullRwOnly, demoBlockWrite, (
   if (!r.ok) return res.status(r.status === 403 ? 403 : r.code === 'not-found' ? 404 : r.code === 'registry-unreadable' ? 503 : 400).json(r);
   if (!r.changes.length) return res.json({ ...r, cleared: false });
   // v2.980(사용자 '등록된 서버 수정하는 기능 추가'): 접속처가 바뀌면 바로 다시 맞추고 예전 접속처의 상태 · 시험 결과를 지운다.
-  if (r.moved) { targetEndpointChanged(r.before, r.target); auditForgetReadiness(r.target.id); } // v3.11.0 디스크 점검 준비 상태 · 진행 중 작업은 예전 접속처의 것
+  if (r.moved) { targetEndpointChanged(r.before, r.target); auditForgetReadiness(r.target.id); benchForgetReadiness(r.target.id); } // v3.11.0 디스크 점검 준비 상태 · 진행 중 작업은 예전 접속처의 것
   const named = r.changes.map((c) => (c.k === 'corp' ? { ...c, from: c.from ? (cr.name(c.from) || c.from) : '', to: c.to ? (cr.name(c.to) || c.to) : '' } : c));
   logAudit({ user: req.user?.username, action: 'focus-mon.target.update', target: r.target.name, detail: `${changesText(named)}${r.moved ? ' (접속처 바뀜)' : ''}`, ip: req.ip });
   res.json({ ok: true, target: r.target, moved: r.moved, changes: r.changes, cleared: r.moved });
@@ -250,6 +253,7 @@ api.delete('/tools/focus-mon/targets/:id', adminOnly, fullRwOnly, demoBlockWrite
   // 전체 점검 29회차 F5(재현): 수집 중인 서버를 지우면 수집 정의에 id 가 남아 한도를 차지하고(계속 수집 20대 중 1대를 지워도 새 서버 409) ·
   //   그 서버의 '수집 종료' 는 '없는 대상' 404 였다 — 지울 때 그 수집에서 뺀다(마지막이면 그 수집이 끝난다).
   { const sess = store.sessionOfTarget(String(req.params.id)); if (sess) removeFromCollection(sess.id, String(req.params.id)); }
+  benchForgetTarget(String(req.params.id));
   auditForgetTarget(String(req.params.id)); // v3.11.0 디스크 점검 준비 상태 · 진행 중 작업(결과 기록은 DB 보관 규칙대로)
   logAudit({ user: req.user?.username, action: 'focus-mon.target.remove', target: t?.name || req.params.id, ip: req.ip });
   res.json(r);
@@ -342,7 +346,7 @@ api.post('/tools/focus-mon/targets/import', adminOnly, fullRwOnly, csvPerm, demo
   if (!r.ok) return res.status(r.status === 403 ? 403 : r.code === 'registry-unreadable' ? 503 : 400).json(r);
   // 29회차 F3(재현): PUT 수정만 예전 접속처의 상태 · 시험 결과 · 부하 창을 지웠다 — CSV 갱신도 같은 함수(targetEndpointChanged)를 부른다.
   targetsEndpointChanged((r.moved || []).map((id) => [before.get(id) || null, registry.getTarget(id)]));
-  for (const id of r.moved || []) auditForgetReadiness(id); // v3.11.0 디스크 점검 — 접속처가 바뀐 대상의 작업 · 준비 상태(반증 F7)
+  for (const id of r.moved || []) { auditForgetReadiness(id); benchForgetReadiness(id); } // v3.11.0 디스크 점검 — 접속처가 바뀐 대상의 작업 · 준비 상태(반증 F7)
   logAudit({ user: req.user?.username, action: 'focus-mon.target.import', target: 'focus-mon', detail: `새로 ${r.added}대 · 갱신 ${r.updated}대 · 그대로 ${r.same}대 · 건너뜀 ${r.skipped}줄${r.moved.length ? ` · 접속처 바뀜 ${r.moved.length}대` : ''}`, ip: req.ip });
   res.json(r);
 });
@@ -402,7 +406,7 @@ api.post('/tools/focus-mon/targets/move', adminOnly, fullRwOnly, demoBlockWrite,
   if (!r.ok) return res.status(r.status === 403 ? 403 : r.code === 'registry-unreadable' ? 503 : 400).json(r);
   // 29회차 F3(재현): 담당 노드가 바뀌면 예전 노드의 상태 · 시험 결과가 새 노드의 것처럼 남았다 — PUT 과 같은 함수(예전 · 새 엣지 깨우기 포함).
   targetsEndpointChanged((r.moved || []).map((id) => [before.get(id) || null, registry.getTarget(id)]));
-  for (const id of r.moved || []) auditForgetReadiness(id); // v3.11.0 디스크 점검 — 담당 노드가 바뀐 대상의 작업 · 준비 상태(반증 F7 — 옛 노드로 고정된 작업은 아무에게도 배달되지 않는다)
+  for (const id of r.moved || []) { auditForgetReadiness(id); benchForgetReadiness(id); } // v3.11.0 디스크 점검 — 담당 노드가 바뀐 대상의 작업 · 준비 상태(반증 F7 — 옛 노드로 고정된 작업은 아무에게도 배달되지 않는다)
   if (r.moved.length) {
     logAudit({ user: req.user?.username, action: 'focus-mon.target.move', target: 'focus-mon', detail: `${String(b.from || '') || '중앙'} → ${String(b.to || '') || '중앙'} · ${r.moved.length}대${r.skipped ? ` · 겹쳐 건너뜀 ${r.skipped}대` : ''}`, ip: req.ip });
     // 받는 엣지 깨우기는 targetsEndpointChanged 가 한다(예전 · 새 엣지마다 한 번 — 29회차 F3)
@@ -504,7 +508,7 @@ api.post('/tools/focus-mon/sessions', adminOnly, fullRwOnly, demoBlockWrite, tex
   if (registryUnreadable(res)) return;   // 29회차 F7
   const b = req.body || {};
   const vis = visibleById(req);
-  const ids = (Array.isArray(b.targets) ? b.targets : []).map(String).slice(0, 200);
+  const ids = (Array.isArray(b.targets) ? b.targets : []).map(String).slice(0, PICK_MAX);
   const unknown = ids.filter((id) => !vis.has(id));
   if (unknown.length) return res.status(404).json({ ok: false, code: 'not-found', reason: `없는 대상이 ${unknown.length}대 있습니다.` });
   const disabled = ids.filter((id) => vis.get(id).enabled === false);
@@ -526,7 +530,7 @@ api.post('/tools/focus-mon/sessions', adminOnly, fullRwOnly, demoBlockWrite, tex
 api.post('/tools/focus-mon/sessions/:id/targets', adminOnly, fullRwOnly, demoBlockWrite, (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const vis = visibleById(req);
-  const ids = (Array.isArray(req.body?.targets) ? req.body.targets : []).map(String).slice(0, 200);
+  const ids = (Array.isArray(req.body?.targets) ? req.body.targets : []).map(String).slice(0, PICK_MAX);
   const unknown = ids.filter((id) => !vis.has(id));
   if (unknown.length) return res.status(404).json({ ok: false, code: 'not-found', reason: `없는 대상이 ${unknown.length}대 있습니다.` });
   const disabled = ids.filter((id) => vis.get(id).enabled === false);
@@ -583,7 +587,7 @@ api.get('/tools/focus-mon/data', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const view = String(req.query.view || 'overview');
   const w = Q.normWindow({ win: req.query.win, end: req.query.end }, Date.now(), { long: view !== 'iostat' });
-  const { ids, missing } = pickIds(req, view === 'server' ? 1 : 40);
+  const { ids, missing } = pickIds(req, view === 'server' ? 1 : PICK_MAX);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다(없는 대상이거나 고르지 않았습니다).' });
   if (!w.past) store.touchView(ids);
   const base = { ok: true, view, win: w.win, from: w.from, to: w.to, past: w.past, missing, now: Date.now(), longWin: w.long };
@@ -600,7 +604,7 @@ api.get('/tools/focus-mon/data', adminOnly, fullScopeOnly, async (req, res) => {
     const ev = await eventsFor(ids[0], w.from, w.to);
     // 반증 F3: 데모 계정에는 사람 이름 · 직접 적은 글을 싣지 않는다(목 모드에서 관리자가 데모 서버에 적은 운영 메모 · 시작한 계정 — 수집 목록의 demoMask 와 같은 규약)
     const events = isDemoGuest(req.user) ? ev.events.filter((e) => !e.user).map((e, i) => ({ ...e, n: i + 1, by: '' })) : ev.events;
-    return res.json({ ...base, ...r, cmp: cmp || null, events, eventsPartial: ev.partial, eventsCut: ev.cut || 0 });
+    return res.json({ ...base, ...r, cmp: cmp || null, spans: await benchSpans([ids[0]], w.from, w.to), events, eventsPartial: ev.partial, eventsCut: ev.cut || 0 });
   }
   if (view === 'iostat') {
     const pins = String(req.query.pins || '').split(',').filter(Boolean).slice(0, 4);
@@ -615,7 +619,7 @@ api.get('/tools/focus-mon/data', adminOnly, fullScopeOnly, async (req, res) => {
 api.get('/tools/focus-mon/changes', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const w = Q.normWindow({ win: req.query.win, end: req.query.end }, Date.now(), { long: true });
-  const { ids, missing, vis } = pickIds(req, 40);
+  const { ids, missing, vis } = pickIds(req);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다(없는 대상이거나 고르지 않았습니다).' });
   const r = await biggestChanges(ids.map((id) => ({ id, name: vis.get(id)?.name || id })), w);
   // 반증 F7: 앞 구간(4배)이 보관 기간 밖이면 견줄 수 없다 — 빈 결과를 '변한 것 없음' 으로 읽지 않게 밝힌다
@@ -676,7 +680,7 @@ api.get('/tools/focus-mon/load', adminOnly, fullScopeOnly, async (req, res) => {
   let dbOk = true;
   if (w.past) {
     const fm = Math.floor(w.from / 60_000); const tm = Math.floor(w.to / 60_000);
-    const [lr, nr] = await Promise.all([db.readLoads(fm, tm), db.readNodeLoads(fm, tm)]);
+    const [lr, nr] = await Promise.all([db.readLoads(fm, tm, Math.max(5000, (tm - fm + 1) * PICK_MAX)), db.readNodeLoads(fm, tm)]);
     if (lr == null || nr == null) dbOk = false;
     const byT = new Map(); for (const r of lr || []) { const a = byT.get(r.target) || []; a.push(r.v); byT.set(r.target, a); }
     for (const [id, list] of byT) loads.set(id, averageLoads(list));
@@ -737,7 +741,7 @@ api.get('/tools/focus-mon/load', adminOnly, fullScopeOnly, async (req, res) => {
 api.get('/tools/focus-mon/procs', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const w = Q.normWindow({ win: req.query.win, end: req.query.end });
-  const { ids, missing } = pickIds(req, 40);
+  const { ids, missing } = pickIds(req);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다.' });
   if (!w.past) store.touchView(ids);
   const admin = isAdminDetailUser(req.user);
@@ -838,7 +842,7 @@ api.post('/tools/focus-mon/alerts/preview', adminOnly, fullScopeOnly, textFields
 api.get('/tools/focus-mon/apps', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
   const w = Q.normWindow({ win: req.query.win, end: req.query.end });
-  const { ids, missing } = pickIds(req, 40);
+  const { ids, missing } = pickIds(req);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다.' });
   if (!w.past) store.touchView(ids);
   const admin = isAdminDetailUser(req.user);
@@ -871,7 +875,7 @@ api.get('/tools/focus-mon/proc', adminOnly, fullScopeOnly, async (req, res) => {
 /** 기록이 있는 시간 — 그 날(포탈 기준 날짜) 또는 최근 24시간. */
 api.get('/tools/focus-mon/coverage', adminOnly, fullScopeOnly, async (req, res) => {
   if (registryUnreadable(res)) return;   // 29회차 F7
-  const { ids } = pickIds(req, 40);
+  const { ids } = pickIds(req);
   if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다.' });
   const now = Date.now();
   const to = Number(req.query.to) > 0 ? Math.min(now, Number(req.query.to)) : now;
@@ -886,7 +890,7 @@ api.get('/tools/focus-mon/export.csv', adminOnly, fullScopeOnly, csvPerm, async 
   if (!lock.ok) return res.status(lock.status).json(lock.body);
   try {
     const w = Q.normWindow({ win: req.query.win, end: req.query.end }, Date.now(), { long: req.query.kind !== 'iostat' });
-    const { ids, vis } = pickIds(req, 40);
+    const { ids, vis } = pickIds(req);
     if (!ids.length) return res.status(404).json({ ok: false, code: 'not-found', reason: '볼 대상이 없습니다.' });
     const name = (id) => vis.get(id)?.name || id;
     const lines = [];
@@ -916,7 +920,7 @@ api.get('/tools/focus-mon/export.csv', adminOnly, fullScopeOnly, csvPerm, async 
   } finally { lock.release(); }
 });
 
-
 registerFocusMonAudit(api); // v3.11.0 디스크 점검 — 같은 도구 키(focus-mon) · 같은 문
+registerFocusMonBench(api); // 디스크 속도 측정 — 위와 같다
 
 }

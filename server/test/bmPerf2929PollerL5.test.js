@@ -14,7 +14,7 @@ process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'mock';
 process.env.AUTH_ENABLED = 'false';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
 const SERVERS = [{ id: 'mock-bmsrv-l5-db01', name: 'l5-db01', tag: 'L5TAG01' }, { id: 'mock-bmsrv-l5-db02', name: 'l5-db02', tag: 'L5TAG02' }];
 fs.writeFileSync(path.join(DIR, 'idrac.json'), JSON.stringify({ servers: SERVERS.map((x) => ({ id: x.id, name: x.name, host: '10.9.9.9', username: 'root', password: 'p' })) }));

@@ -35,7 +35,7 @@ test('① 래퍼가 넘긴 호출 형태로 다음 단계를 안내한다(없으
     assert.match(help, /sudo vmware-portal-otp admin --confirm 482913/);
     const bare = run(['admin'], { CONFIG_DIR: dir });
     assert.match(bare, /node server\/src\/tools\/otp-enroll\.js admin --confirm <6자리>/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('② 해제 뒤 재시작을 안내하고 서비스 이름은 래퍼가 넘긴 값을 쓴다', () => {
@@ -46,7 +46,7 @@ test('② 해제 뒤 재시작을 안내하고 서비스 이름은 래퍼가 넘
     assert.match(out, /OTP 를 해제했습니다/);
     assert.match(out, /sudo systemctl restart portal-edge/);
     assert.match(out, /재시작 전에는 이 변경을 모르고/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } }
 });
 
 test('③ 래퍼는 두 exec 경로 모두 SERVICE_NAME·OTP_ENROLL_CMD 를 넘긴다', () => {
