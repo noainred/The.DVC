@@ -92,6 +92,51 @@
       "w": 1440,
       "x": 1520,
       "y": 4020
+    },
+    "CorpMain.dc.html": {
+      "expand": "fill",
+      "h": 1968,
+      "page": "corp",
+      "title": "C0. 개요 · 결정 표",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "CorpTree.dc.html": {
+      "expand": "fill",
+      "h": 1957,
+      "page": "corp",
+      "title": "C1. 본 화면 — 법인으로 묶은 트리",
+      "w": 1440,
+      "x": 0,
+      "y": 2528
+    },
+    "CorpPick.dc.html": {
+      "expand": "fill",
+      "h": 2184,
+      "page": "corp",
+      "title": "C2. 법인 고르기 — 목록 · 고른 뒤",
+      "w": 1440,
+      "x": 1520,
+      "y": 2528
+    },
+    "CorpCases.dc.html": {
+      "expand": "fill",
+      "h": 2804,
+      "page": "corp",
+      "title": "C3. 법인 미지정 · 합친 줄 · 그 밖의 상태",
+      "w": 1440,
+      "x": 3040,
+      "y": 2528
+    },
+    "CorpNarrow.dc.html": {
+      "expand": "fill",
+      "h": 4052,
+      "page": "corp",
+      "title": "C4. 본 화면 400px",
+      "w": 400,
+      "x": 4560,
+      "y": 2528
     }
   },
   "createdOnFiles": {
@@ -100,7 +145,7 @@
   },
   "designSystems": [],
   "launch": {
-    "page": "base",
+    "page": "corp",
     "view": "canvas"
   },
   "noteOrder": [
@@ -109,7 +154,10 @@
     "nAsk",
     "tLook",
     "nLook",
-    "nNew"
+    "nNew",
+    "cRead",
+    "cAsk",
+    "cRow"
   ],
   "notes": {
     "nAsk": {
@@ -160,6 +208,33 @@
       "w": 240,
       "x": 0,
       "y": -330
+    },
+    "cRead": {
+      "fill": "blue",
+      "page": "corp",
+      "size": 24,
+      "w": 420,
+      "x": 1520,
+      "y": 0,
+      "text": "읽는 순서\n\n1) 개요 · 결정 표(왼쪽)\n2) 아래 줄의 그림 4장\n\n분홍 점선 · 번호는 설명용 주석입니다. 구현하지 않습니다.\n\n이름 · 수치는 모두 예시입니다(실제 서버 · 폴더 이름은 쓰지 않았습니다).\n\n컨펌하신 화면 1 ~ 7 은 첫 쪽(시안 2판)에 그대로 있습니다."
+    },
+    "cAsk": {
+      "fill": "pink",
+      "page": "corp",
+      "size": 24,
+      "w": 420,
+      "x": 1520,
+      "y": 760,
+      "text": "2판입니다. 컨펌 전입니다.\n\n정하신 것 둘(그림 C3)\n\n가) 법인에 넣지 않은 vCenter 는 ‘법인 미지정’ 으로 모읍니다.\n\n나) vCenter 가 하나뿐인 법인은 한 줄로 합칩니다.\n\n결정 표에서 ‘제안’ 11줄은 제가 정한 것이라 바꾸라고 하시면 바꿉니다.\n\n컨펌하신 뒤에는 이 시안 그대로 구현합니다."
+    },
+    "cRow": {
+      "kind": "title1",
+      "maxW": 4960,
+      "page": "corp",
+      "w": 240,
+      "x": 0,
+      "y": 2128,
+      "text": "법인별로 나눠 보기 — 본 화면 · 법인 고르기 · 그 밖의 상태 · 400px"
     }
   },
   "order": [
@@ -173,7 +248,12 @@
     "Narrow.dc.html",
     "SettingsNarrow.dc.html",
     "Extra.dc.html",
-    "Add.dc.html"
+    "Add.dc.html",
+    "CorpMain.dc.html",
+    "CorpTree.dc.html",
+    "CorpPick.dc.html",
+    "CorpCases.dc.html",
+    "CorpNarrow.dc.html"
   ],
   "pages": [
     {
@@ -183,6 +263,10 @@
     {
       "id": "look",
       "name": "모양 방향 3가지(방향 2 로 정함)"
+    },
+    {
+      "id": "corp",
+      "name": "법인별 보기 — 2판(컨펌 전)"
     }
   ],
   "title": "서비스 인벤토리 — vCenter 폴더 그대로"
