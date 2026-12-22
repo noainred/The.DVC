@@ -6,9 +6,19 @@
   },
   "title": "서비스 인벤토리 — vCenter 폴더 그대로",
   "launch": {
-    "view": "canvas"
+    "view": "canvas",
+    "page": "look"
   },
-  "pages": [],
+  "pages": [
+    {
+      "id": "base",
+      "name": "시안 1판 — 7장"
+    },
+    {
+      "id": "look",
+      "name": "모양 방향 3가지"
+    }
+  ],
   "boards": {
     "Main.dc.html": {
       "x": 0,
@@ -65,6 +75,33 @@
       "h": 2220,
       "title": "6. 추가 자료 — 사용량 · 백업 켜기",
       "expand": "fill"
+    },
+    "DirA.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 1310,
+      "title": "방향 1 — 관제판(조밀 · 가는 선 · 고정폭 숫자)",
+      "expand": "fill",
+      "page": "look"
+    },
+    "DirB.dc.html": {
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 1900,
+      "title": "방향 2 — 비중 막대(큰 숫자 · 상위에서 차지하는 비중)",
+      "expand": "fill",
+      "page": "look"
+    },
+    "DirC.dc.html": {
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 2110,
+      "title": "방향 3 — 카드(여유 · 요약 카드 · 알약 숫자)",
+      "expand": "fill",
+      "page": "look"
     }
   },
   "order": [
@@ -74,7 +111,10 @@
     "Settings.dc.html",
     "Narrow.dc.html",
     "SettingsNarrow.dc.html",
-    "Extra.dc.html"
+    "Extra.dc.html",
+    "DirA.dc.html",
+    "DirB.dc.html",
+    "DirC.dc.html"
   ],
   "notes": {
     "t1": {
@@ -99,6 +139,23 @@
       "fill": "pink",
       "size": "m",
       "text": "컨펌 전입니다.\n\n결정 표에서 ‘제가 정한 것’ 20줄은 바꾸라고 하시면 바꿉니다. 컨펌하신 뒤에는 이 시안 그대로 구현합니다."
+    },
+    "tLook": {
+      "x": 0,
+      "y": -330,
+      "text": "본 화면 모양 — 방향 3가지 중 하나를 골라 주세요",
+      "kind": "title1",
+      "maxW": 4480,
+      "page": "look"
+    },
+    "nLook": {
+      "x": -540,
+      "y": 0,
+      "w": 460,
+      "fill": "blue",
+      "size": "m",
+      "page": "look",
+      "text": "내용은 세 장이 같습니다(트리 · 합계 · 고른 서비스). 모양만 다릅니다.\n\n1 관제판 — 한 화면에 가장 많이 보입니다. 가는 선 · 고정폭 숫자.\n\n2 비중 막대 — 자원이 어디에 몰렸는지 막대로 보입니다. ‘상위에서 차지하는 비중’ 칸은 새로 더한 것입니다.\n\n3 카드 — 여유 있고 읽기 쉽습니다. 줄이 높아 한 화면에 덜 들어갑니다.\n\n고르시면 나머지 6장을 그 모양으로 다시 그립니다. 섞어도 됩니다(예: 1의 트리 + 2의 막대).\n\n이름 · 수치는 모두 예시입니다."
     }
   },
   "designSystems": []
