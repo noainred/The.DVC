@@ -76,7 +76,7 @@ async function realOp(name, ids, between) {
   const op = await O.createOp({ campaign: name, kind: 'idrac', method: 'random', candidates: ['OLD-1'], accounts: { device: 'root' }, pilotCount: ids.length, scope: { keys: ids.map((i) => `idrac:${i}`) } }, { by: 'alice' });
   let r = await R.startPrecheck(op.id); await r.done; await R.makePlan(op.id, {}, { by: 'alice' }); between();
   r = await R.startWave(op.id, { by: 'alice', ackAttention: true }); await r.done;
-  const db = await pwDb(); const out = Object.fromEntries(db.all('SELECT key, state, detail FROM op_targets WHERE op_id = ?', op.id).map((t) => [t.key.slice(6), t]));
+  const db = await pwDb(); const out = Object.fromEntries(db.all('SELECT * FROM op_targets WHERE op_id = ?', op.id).map((t) => [t.key.slice(6), { ...t, detail: O.publicTarget(t).detail }]));
   await R.closeOp(op.id, {}); return out;
 }
 
@@ -84,7 +84,7 @@ test('R71S-1 · R71S-3 실제 회차 — 도는 사이 주소가 바뀐 항목�
   for (const [id, h] of [['r1', '10.90.1.1'], ['r2', '10.90.1.2'], ['r3', '10.90.1.3']]) { addI(id, `https://${h}`); devices.set(h, 'OLD-1'); }
   const out = await realOp('실제 회차', ['r1', 'r2', 'r3'], () => { assert.deepEqual(IDR.updateServer('r1', { host: 'https://10.66.6.6' }).droppedSecrets, ['password']); move({ idrac: 'r2' }); });
   assert.deepEqual(['r1', 'r2', 'r3'].map((i) => out[i].state), ['changed', 'changed', 'changed']);
-  assert.match(out.r1.detail, /저장 계정 갱신 안 함\(iDRAC 계정 — 회차를 만든 뒤 접속 주소가 바뀐 항목/); assert.ok(!it('r1').password); assert.equal(IDR.isIdracPollTarget(it('r1')), false, '새 주소로 아무 비밀번호도 보내지 않는다');
+  assert.match(out.r1.detail, /저장 계정 갱신 안 함\(iDRAC 계정 — 회차를 만든 뒤 접속 주소나 장비가 바뀐 항목/); assert.ok(!it('r1').password); assert.equal(IDR.isIdracPollTarget(it('r1')), false, '새 주소로 아무 비밀번호도 보내지 않는다');
   assert.match(out.r2.detail, /엣지로 옮기는 중 — 보관한 중앙 항목만 갱신, 엣지의 저장 값은 그대로\(iDRAC 계정\)/); back('r2'); assert.equal(it('r2').password, devices.get('10.90.1.2'));
   assert.equal(out.r3.detail, '저장 계정 갱신(iDRAC 계정)'); assert.equal(it('r3').password, devices.get('10.90.1.3')); assert.notEqual(it('r3').password, 'OLD-1');
 });
@@ -226,7 +226,7 @@ test('R71L-5 사본 기록을 쓰지 못하면 적용이 실패로 말한다(등
 
 test('되살리면서 등록 id 가 바뀐 항목도 그 공통 계정의 사본으로 남는다(따로 바꾼 비밀번호를 다음 적용이 덮지 않는다)', async () => {
   const id = acct('c-re', 'idrac', 'PR'); await put([['h1', 'TH1', '10.26.1.1', '', { cred: 'c-re' }]]); IDR.updateServer('TH1', { password: 'OWN' }); move({ idrac: 'TH1' });
-  addI('TH1', 'https://10.26.1.9', { name: 'other', serviceTag: 'ZZ' }); back('h1'); const h = IDR.loadRegistry().find((x) => x.name === 'h1'); assert.deepEqual([h.id, h.password], ['TH1-2', 'OWN']); assert.deepEqual(KS.accountById(id).copies, ['TH1', 'TH1-2']);
+  addI('TH1', 'https://10.26.1.9', { name: 'other', serviceTag: 'ZZ1' }); back('h1'); const h = IDR.loadRegistry().find((x) => x.name === 'h1'); assert.deepEqual([h.id, h.password], ['TH1-2', 'OWN']); assert.deepEqual(KS.accountById(id).copies, ['TH1-2'], '73회차: 앞 id 는 이제 다른 서버의 것이라 기록에서 뺀다');
   const [r] = await look([['h1', 'TH1', '10.26.1.1', '', { cred: 'c-re' }]]); assert.deepEqual([r.action, !!says(r, 'idrac-cred-own')], ['unchanged', true]);
 });
 

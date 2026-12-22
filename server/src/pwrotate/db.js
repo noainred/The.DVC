@@ -13,7 +13,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen.js';
 import { createYielder } from '../util/timeSlice.js';
-import { endpointOf } from './endpoint.js';
+import { endpointOf, endpointDiffers } from './endpoint.js';
 
 export class PwDbUnavailable extends Error {
   constructor(reason) { super(`비밀번호 변경 저장소를 열 수 없습니다 — ${reason}`); this.code = 'PWROTATE_DB_UNAVAILABLE'; this.status = 503; }
@@ -39,7 +39,7 @@ const SCHEMA = `
     name TEXT, ip TEXT, ref TEXT, ad TEXT, wave INTEGER NOT NULL DEFAULT -1, pilot INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL, reason TEXT, detail TEXT, login_account TEXT, escalation TEXT, accounts TEXT, combo TEXT,
     pre_state TEXT, pre_reason TEXT, pre_at INTEGER,
-    started_at INTEGER, sent_at INTEGER, done_at INTEGER, ms INTEGER, hint TEXT, reason_prev TEXT,
+    started_at INTEGER, sent_at INTEGER, done_at INTEGER, ms INTEGER, hint TEXT, reason_prev TEXT, unsaved TEXT,
     PRIMARY KEY (op_id, key)
   );
   CREATE INDEX IF NOT EXISTS idx_opt_corp ON op_targets (op_id, corp, wave, state);
@@ -89,12 +89,13 @@ const SCHEMA = `
 
 /**
  * 현재 값을 확인한 접속처(`ledger.cur_ep` — 72회차 R72S-1)를 옛 행에 채운다. 그 칸이 생기기 전의 값이 어느 접속처에서 확인됐는지는 이력에 남아 있다:
- *   현재 값을 바꾼 마지막 사건(verified · cur-replaced)의 회차 → 그 회차의 대상 기록(op_targets.ref — 지우지 않는다). 그 사건이 없으면 현재 값을 처음 적은 사건(check · verify-pending).
+ *   현재 값을 바꾼 마지막 사건(verified · cur-replaced)의 회차 → 그 회차의 대상 기록(op_targets.ref — 지우지 않는다). 그 사건이 없으면 현재 값을 적은 사건(check · verify-pending) —
+ *   여럿인데 접속처가 서로 다르면 어느 것이 그 값을 적었는지 이력으로 알 수 없어 모름이다(73회차 — 첫 사건은 값을 못 남겼을 수 있다).
  *   찾지 못하면 ''(모름)로 적는다 — 모르는 값은 저절로 보내지 않는다(endpoint.js). 여는 중에 한 번 · 양보하며 돈다(끊기면 다음에 남은 행부터).
  */
 async function fillEndpoints(q, conn) {
   const LAST = q("SELECT t.channel AS channel, t.ref AS ref FROM ledger_hist h JOIN op_targets t ON t.op_id = h.op_id AND t.key = h.key WHERE h.key = ? AND h.account = ? AND h.event IN ('verified','cur-replaced') ORDER BY h.ts DESC, h.id DESC LIMIT 1");
-  const FIRST = q("SELECT t.channel AS channel, t.ref AS ref FROM ledger_hist h JOIN op_targets t ON t.op_id = h.op_id AND t.key = h.key WHERE h.key = ? AND h.account = ? AND h.event IN ('check','verify-pending') ORDER BY h.ts, h.id LIMIT 1");
+  const SEEN = q("SELECT t.channel AS channel, t.ref AS ref FROM ledger_hist h JOIN op_targets t ON t.op_id = h.op_id AND t.key = h.key WHERE h.key = ? AND h.account = ? AND h.event IN ('check','verify-pending') ORDER BY h.ts, h.id LIMIT 200");
   const put = q('UPDATE ledger SET cur_ep = ? WHERE key = ? AND account = ?');
   const pause = createYielder();
   for (;;) {
@@ -102,7 +103,11 @@ async function fillEndpoints(q, conn) {
     if (!rows.length) return;
     conn.exec('BEGIN IMMEDIATE');
     try {
-      for (const r of rows) { const t = LAST.get(r.key, r.account) || FIRST.get(r.key, r.account); put.run(t ? JSON.stringify(endpointOf(r.key, t.channel, jparse(t.ref, {}))) : '', r.key, r.account); }
+      for (const r of rows) {
+        const at = (t) => endpointOf(r.key, t.channel, jparse(t.ref, {})); const last = LAST.get(r.key, r.account);
+        const eps = last ? [at(last)] : SEEN.all(r.key, r.account).map(at);
+        put.run(eps.length && !eps.some((e) => endpointDiffers(eps[0], e) === true) ? JSON.stringify(eps[0]) : '', r.key, r.account);
+      }
       conn.exec('COMMIT');
     } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* 이미 되돌려짐 */ } throw e; }
     await pause();
@@ -113,9 +118,10 @@ async function fillEndpoints(q, conn) {
  * 나중에 더한 칸(이미 만들어진 DB 에는 `CREATE TABLE IF NOT EXISTS` 가 칸을 더해 주지 않는다) — 없을 때만 더한다. 옛 판은 이 칸들을 모르고도 그대로 돈다(이름 붙인 INSERT · SELECT *).
  *  · op_targets.hint        — 대상 행의 표지(v3.118: 'twin' = '같은 서버의 다른 통로에서 이미 변경됨' 메모가 붙은 불일치 · 화면 배지와 차단기 중립이 이 칸만 본다)
  *  · op_targets.reason_prev — 사유를 잠깐 덮을 때(검증의 `via-rejected`) 덮기 전 사유(풀리면 되돌린다)
+ *  · op_targets.unsaved     — 새 비밀번호를 포탈에 저장하지 못한 계정 · 저장처 · 까닭(랙 73회차 — 꼴 · 규칙은 `unsaved.js` · 값 없음)
  *  · ledger.cur_ep          — 현재 값을 확인한 접속처(랙 72회차 — 옛 행은 `fillEndpoints` 가 채운다)
  */
-const ADDED_COLUMNS = Object.freeze([['op_targets', 'hint', 'TEXT'], ['op_targets', 'reason_prev', 'TEXT'], ['ledger', 'cur_ep', 'TEXT']]);
+const ADDED_COLUMNS = Object.freeze([['op_targets', 'hint', 'TEXT'], ['op_targets', 'reason_prev', 'TEXT'], ['op_targets', 'unsaved', 'TEXT'], ['ledger', 'cur_ep', 'TEXT']]);
 function addColumns(conn) {
   const have = new Map();
   for (const [table, col, type] of ADDED_COLUMNS) {

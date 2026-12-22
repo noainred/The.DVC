@@ -39,6 +39,7 @@ import { remotePowerEntries, getCollectorStatus } from '../collector/state.js';
 import { allRemoteServers } from '../collector/remoteInventory.js';
 import { loadCollectors, registryLoadError as collectorsLoadError, normalizeCollectorUrl } from '../collector/registry.js';
 import { summarizeRegistryError, REGISTRY_ERROR_LABEL } from '../util/registryCore.js';
+import { deviceTagOf as deviceTag } from '../bmusage/commonTag.js';
 
 const norm = (s) => String(s || '').trim().toLowerCase();
 const round = (n) => (Number.isFinite(n) ? Math.round(n) : null);
@@ -344,7 +345,9 @@ async function buildServerUniverse(hosts, vcSkip = {}) {
   const universeDupes = [];
   const seenIds = new Set(measured.map((s) => String(s.serverId ?? '')));
   const ownerByKey = new Map();
-  for (const m of measured) { for (const k of [norm(m.serviceTag), ...(m.hostNames || []).map(norm)]) if (k && !ownerByKey.has(k)) ownerByKey.set(k, m); }
+  const untagged = new Set();   // iDRAC 등록이 아니거나(ESXi 호스트 · OME) 태그를 모르는 서버가 쓰는 키 — 그 키로는 '다른 장비' 라고 말할 수 없다
+  const own = (srv, tag, keys) => { for (const k of keys) { if (!k) continue; if (!ownerByKey.has(k)) ownerByKey.set(k, srv); if (!tag || srv.source !== 'idrac') untagged.add(k); } };
+  for (const m of measured) own(m, deviceTag(m.serviceTag), [norm(m.serviceTag), ...(m.hostNames || []).map(norm)]);
   const noteUniverse = (s, why, k, serviceTag = s.serviceTag) => {
     if (seenIds.has(String(s.id))) return;
     const o = ownerByKey.get(k) || null;
@@ -353,8 +356,12 @@ async function buildServerUniverse(hosts, vcSkip = {}) {
   };
   for (const s of registry) {
     if (s.type === 'ome') continue;
-    const keys = matchKeys(s);
     const regTag = norm(s.serviceTag);
+    // 73회차 R73L-3: 표시 이름은 법인 안에서만 뜻이 있다 — 그 이름을 쓰는 서버 전부와 **서비스 태그가 다르면**(양쪽 다 알 때만) 이름이 같다고 같은 장비로 보지 않는다
+    //   (재현: 다른 법인의 같은 이름 서버 하나가 통합 인벤토리 · 사용률 대상에서 빠졌다). 호스트명(hostNames) · 태그의 겹침은 예전 그대로다.
+    const nameKey = norm(s.name); const hosts = new Set((s.hostNames || []).map(norm));
+    const nameOnly = nameKey && !hosts.has(nameKey) && !seenIds.has(String(s.id)) && deviceTag(s.serviceTag) && nameKey !== regTag && !untagged.has(nameKey);
+    const keys = matchKeys(s).filter((k) => !(nameOnly && k === nameKey && !seenTag.has(regTag)));
     if ((regTag && seenTag.has(regTag)) || keys.some((k) => seenHost.has(k))) { // 1차 빠른 skip
       noteUniverse(s, regTag && seenTag.has(regTag) ? 'tag' : 'host', regTag && seenTag.has(regTag) ? regTag : keys.find((k) => seenHost.has(k)));
       continue;
@@ -369,9 +376,9 @@ async function buildServerUniverse(hosts, vcSkip = {}) {
       host: norm(s.host), hostNames, vcenterId: s.vcenterId || '', watts: null, source: 'idrac',
     });
     seenIds.add(String(s.id));
-    for (const k of [tag, ...keys]) if (k && !ownerByKey.has(k)) ownerByKey.set(k, extras[extras.length - 1]);
+    own(extras[extras.length - 1], deviceTag(tag), [tag, ...matchKeys(s)]);
     if (tag) seenTag.add(tag);
-    keys.forEach((k) => seenHost.add(k));
+    matchKeys(s).forEach((k) => seenHost.add(k));
   }
   for (const { entryId, device } of omeDevices) {
     const tag = norm(device.serviceTag);

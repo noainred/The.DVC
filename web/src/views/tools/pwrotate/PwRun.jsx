@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, waveName } from './pwText.js';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, PLAN_SAME_ROW, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, uncomparedText, waveName } from './pwText.js';
 import { ActMsg, Badge, ConfirmModal, Kpi, KvList, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
@@ -144,7 +144,7 @@ function PlanSameBox({ fail }) {
         {servers != null ? `같은 서버 ${servers}대` : values != null ? `같은 값 ${values}개(서버 수는 세지 못했습니다)` : '같은 서버 —'} · 비교하지 못한 서버 {noCur != null ? `${noCur}대` : '—'}(원장에 현재 값이 없음 — 처음 바꾸는 서버). 값 자체는 화면 · 로그 어디에도 싣지 않습니다.
       </div>
       {Number.isInteger(sv.values) && sv.values > Math.min(rows.length, PLAN_SAME_LIMIT) ? <Note>같은 값 {sv.values.toLocaleString()}개 가운데 정렬 기준 앞 {Math.min(rows.length, PLAN_SAME_LIMIT)}개만 보입니다.</Note> : null}
-      {fail.uncompared > 0 ? <Note>원장의 현재 값을 읽지 못해 지금 값과 같은지 견주지 못한 값이 {fail.uncompared}개 있습니다.</Note> : null}
+      {fail.uncompared > 0 ? <Note>{uncomparedText(fail.uncompared)}</Note> : null}
     </div>
   );
 }
@@ -295,7 +295,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const doPlan = async () => {
     setPlanFail(null);
     const sec = op.cfg.method === 'compose' ? { secret } : op.cfg.method === 'derive' ? { seed: secret } : op.cfg.method === 'single' ? { single: { values: singles } } : {};
-    const r = await act.run('plan', () => postJson(`/admin/pwrotate/ops/${id}/plan`, body(sec)), (x) => `서버 ${x.servers}대 · 값 ${x.values}개를 원장에 기록했습니다(길이 ${x.lengths.min}~${x.lengths.max}자).${x.skipped ? ` 같은 작전에서 이미 다 바뀐 ${x.skipped}대는 건너뜁니다.` : ''}${x.sameValue ? ` 규칙 조합의 재료(이름 끝 · 주소 끝)가 같아 다른 서버와 같은 값이 된 서버가 ${x.sameValue}대 있습니다.` : ''}${x.uncompared > 0 ? ` 원장의 현재 값을 읽지 못해 지금 값과 같은지 견주지 못한 값이 ${x.uncompared}개 있습니다(견주지 못한 값은 그대로 기록했습니다).` : ''}`);
+    const r = await act.run('plan', () => postJson(`/admin/pwrotate/ops/${id}/plan`, body(sec)), (x) => `서버 ${x.servers}대 · 값 ${x.values}개를 원장에 기록했습니다(길이 ${x.lengths.min}~${x.lengths.max}자).${x.skipped ? ` 같은 작전에서 이미 다 바뀐 ${x.skipped}대는 건너뜁니다.` : ''}${x.sameValue ? ` 규칙 조합의 재료(이름 끝 · 주소 끝)가 같아 다른 서버와 같은 값이 된 서버가 ${x.sameValue}대 있습니다.` : ''}${x.uncompared > 0 ? ` ${uncomparedText(x.uncompared)} 그 값은 그대로 기록했습니다.` : ''}`);
     if (r && r.ok === false && r.failures) {
       setPlanFail(r);
       // 같은 값 거절은 아래 주황 상자의 첫 문장이 같은 글이다 — 맨 위 빨간 결과 문구로 한 번 더 보이지 않게 비운다
@@ -334,7 +334,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
 
   // 재검증 — 열린 회차의 ⑥ 상자와 닫힌 회차의 상자가 **같은 단추 · 같은 요청**을 쓴다(3차 F3: 닫은 뒤 문구가 '재검증으로 확인하세요' 인데 닫힌 회차에는 단추가 없었다.
   //   서버 `POST /ops/:id/verify {re:true}` 는 닫힌 회차도 받는다 — 회차 상태는 닫힌 채로 둔다). OTP 는 그 상자의 OTP 칸(본인 OTP · 동작마다 새 코드).
-  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.${x.moved ? ` 주소가 바뀐 ${x.moved}대는 하지 않습니다(사유 칸).` : ''}`)}>변경된 서버 재검증</button>;
+  const reverifyBtn = <button type="button" className="btn" data-pw-reverify="" disabled={!!act.busy || running} onClick={() => post('verify', 'verify', { re: true }, (x) => `${x.started}대를 재검증합니다.${x.moved ? ` 주소 · 장비가 바뀌었거나 목록에 없는 ${x.moved}대는 하지 않습니다(사유 칸).` : ''}`)}>변경된 서버 재검증</button>;
   const stopBtn = running ? <button type="button" className="btn" disabled={!!act.busy} onClick={() => act.run('stop', () => postJson(`/admin/pwrotate/ops/${id}/stop`, {}), '멈춤을 요청했습니다 — 새 묶음을 보내지 않습니다.').then(after)} style={{ borderColor: 'var(--red)', color: 'var(--red)', minHeight: 36 }}>멈춤(OTP 없이)</button> : null;
 
   return (
@@ -406,7 +406,7 @@ function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
                     {(planFail.errors || []).map((e) => <div key={e}>{e}</div>)}
                     {(planFail.failures || []).slice(0, 8).map((f) => <div key={`${f.key}|${f.account}`} style={{ overflowWrap: 'anywhere' }}>{f.name} · {f.account}: {(f.issues || []).map((i) => labels.issue[i] || labels.reason?.[i] || i).join(' · ')}</div>)}
                     {planFail.failureCount > 8 ? <div>그 밖 {planFail.failureCount - 8}건</div> : null}
-                    {planFail.uncompared > 0 ? <div>원장의 현재 값을 읽지 못해 지금 값과 같은지 견주지 못한 값이 {planFail.uncompared}개 있습니다.</div> : null}
+                    {planFail.uncompared > 0 ? <div>{uncomparedText(planFail.uncompared)}</div> : null}
                   </div>
                 ) : null}
               </div>

@@ -57,6 +57,7 @@ export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = 
   const accs = D.KS.listAccountsRaw();
   const copyName = new Map();
   for (const a of accs) if (a.kind === 'idrac') for (const id of a.copies || []) copyName.set(String(id), a.name);
+  const others = isEdge ? new Set() : D.IDR.idsOfOtherServer(D.HOLD.heldEntries('idrac'));   // 73회차: 보관 중인 서버와 id 만 같은 다른 서버 — 그 id 의 사본 기록은 이 서버 것이 아니다(refs.js copiesOf 와 같은 기준)
   // 69회차 R69S-1: 등록부를 한 번 읽어 화면 · 분석용(비밀 없이)과 입력 판정용(저장 항목 그대로 — 결과는 사유 · 꼴 · 버림 표시뿐)을 같은 사본에서 만든다.
   const idrRaw = D.IDR.loadRegistry();
   const idrSavedById = new Map(idrRaw.map((x) => [String(x.id), x]));
@@ -71,7 +72,7 @@ export function buildOnboardCtx({ D, corps = [], canView, canWrite, fullScope = 
     /** 저장된 iDRAC 항목의 사본 상태('fresh' · 'stale' · 'own' — keyStore.idracCopyStateOf). 값은 내보내지 않는다. 소유자 등급 행에만 묻는다(importAnalyze). */
     idracCopyState: (id, accId) => {
       const x = idrSavedById.get(String(id)); const acc = accs.find((a) => a.id === accId);
-      return x && acc ? D.KS.idracCopyStateOf(acc, x, copyName.get(String(id)) === acc.name) : 'stale';
+      return x && acc ? D.KS.idracCopyStateOf(acc, x, copyName.get(String(id)) === acc.name && !others.has(String(id))) : 'stale';
     },
     edgePending: isEdge ? [] : (typeof D.ED.allPendingRemovals === 'function' ? D.ED.allPendingRemovals() : []),
     // 반증 F12: 등록부 세대(파일 mtime · 크기) — 분석과 적용 사이에 다른 쓰기가 끼면 서명이 달라져 409.

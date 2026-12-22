@@ -11,7 +11,7 @@
  */
 import crypto from 'node:crypto';
 import { pwDb, jparse } from './db.js';
-import { endpointOf, endpointDiffers, sameEndpoint, sameServer } from './endpoint.js';
+import { endpointOf, endpointChange, endpointDiffers, sameEndpoint, sameServer } from './endpoint.js';
 import { sealAlways, openStrict, assertSealed, keyReady } from './vault.js';
 
 const now = () => Date.now();
@@ -269,13 +269,14 @@ export async function currentValue(key, account) {
 /**
  * 그 접속처로 보낼 현재 값(다음 회차의 첫 후보 · 경유 로그인 · 재검증). 값을 확인한 곳이 지금 접속할 곳과 다르거나 모르면 주지 않는다(72회차 R72S-1).
  * @param {object} ep 지금 접속할 곳(endpoint.endpointOf)
- * @returns {Promise<{ok:true, value:string}|{ok:false, reason:'empty'|'endpoint-moved'|string, was?:string}>} was = 값을 확인했던 주소(모르면 '')
+ * @returns {Promise<{ok:true, value:string}|{ok:false, reason:'empty'|'endpoint-moved'|string, was?:string, by?:''|'addr'|'device'}>} was = 값을 확인했던 주소(모르면 '') · by = 무엇이 바뀌었나(endpointChange — '' = 모름)
  */
 export async function currentValueAt(key, account, ep) {
   const db = await pwDb();
   const row = db.get('SELECT cur, cur_ep FROM ledger WHERE key = ? AND account = ?', key, account);
   if (!row?.cur) return { ok: false, reason: 'empty' };
-  if (!sameEndpoint(jparse(row.cur_ep, null), ep)) return { ok: false, reason: 'endpoint-moved', was: String(jparse(row.cur_ep, null)?.h || '') };
+  const at = jparse(row.cur_ep, null);
+  if (!sameEndpoint(at, ep)) return { ok: false, reason: 'endpoint-moved', was: String(at?.h || ''), by: endpointChange(at, ep) || '' };
   return openStrict(row.cur);
 }
 

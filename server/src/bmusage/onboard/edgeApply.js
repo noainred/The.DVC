@@ -28,6 +28,7 @@ import { registerStateFile } from '../../util/stateFiles.js';
 import * as BM0 from '../../bmstor/registry.js';
 import * as IDR0 from '../../idrac/registry.js';
 import { analyzeOnboardRows, edgeRowFromPlan, ROW_CODE } from './importAnalyze.js';
+import { deviceTagOf, tagJudgeOf } from '../commonTag.js';
 import { buildOnboardCtx, applyOnboard, snapshotRegistries, defaultOnboardDeps, regGenOf } from './onboardRun.js';
 
 export const APPLIED_FILE_NAME = 'bm-onboard-applied.json';
@@ -139,9 +140,8 @@ async function edgeTagTargetOf(list, currentTargets) {
   let map; let judge;
   try {
     const tg = await (currentTargets || (async () => (await import('../poller.js')).currentTargets()))();
-    const CT = await import('../commonTag.js');
     const PK = await import('../purposeKey.js');
-    judge = CT.tagJudgeOf(tg, []);
+    judge = tagJudgeOf(tg, []);
     map = PK.tagTargetsOf([...(tg?.targets || []), ...(tg?.skipped || [])], judge);
   } catch { return () => null; }
   const rowTags = new Map();
@@ -202,7 +202,7 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
     if ((Number(st.result?.rejected) || 0) <= st.rejects.length) retry = new Set(st.rejects.map((x) => lc(x.name)));
   }
   // 반증 F9 · 감사 L-9: 이 엣지의 수집 법인(베어메탈 성능 설정 corps)이 비면 '모름' — 적용하지 않고 서명도 남기지 않는다(다음 인출에 다시).
-  if (!mine.length) return { ok: false, applied: 0, rejected: 0, removed: 0, noCorps: true, reason: '이 엣지의 수집 법인이 비어 있어(설정 › 베어메탈 성능) 서버 등록 배포를 적용하지 않았습니다' };
+  if (!mine.length) return { ok: false, applied: 0, rejected: 0, removed: 0, noCorps: true, reason: '이 엣지의 수집 법인이 비어 있어(특수 기능 › 베어메탈 사용률 › 설정) 서버 등록 배포를 적용하지 않았습니다' };
   // r3(R-N1): 행마다 중앙 승인(bindOk — 소유자 등급 + OTP 를 통과한 배포만 true)을 싣는다. 엣지 문맥은 이 값으로만 '소유자' 다 —
   //   승인 없는 행이 엣지 쪽 기존 항목의 공통 계정 · 키를 새 주소로 잇는(묶는) 것을 엣지 분석이 거부한다(bind-owner-only).
   const parsedRows = list.map((r, i) => ({ line: i + 1, cells: cellsOfEdgeRow(r), flags: { bindOk: r.bindOk === true } }));
@@ -229,7 +229,7 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
   for (let pass = 0; ; pass += 1) {
     const createdIds = new Set(Object.values(created).flatMap((x) => [x?.os, x?.idrac]).filter(Boolean).map(String));
     const owner = new Map(Object.entries(created).flatMap(([k, c]) => PARTS.filter((p) => c?.[p]).map((p) => [`${p}|${c[p]}`, k])));
-    const tagById = new Map(regOf('idrac', Dx).map((x) => [String(x.id), lc(x.serviceTag)]));
+    const tagById = new Map(regOf('idrac', Dx).map((x) => [String(x.id), deviceTagOf(x.serviceTag)]));
     const { ctx, unread } = buildOnboardCtx({ D: Dx, corps, isEdge: true, myCorps: mine, canView: () => true, canWrite: () => true, fullScope: true, tagTarget,
       ownerTier: (row) => row?.flags?.bindOk === true,
       // 반증 F8 · 감사 M-3: 기존 항목은 **이 배포가 만든 것** 또는 이 엣지 법인 귀속인 것만 갱신한다(손으로 둔 귀속 없음 · 다른 법인 항목은 이름이 같아도 거부).
@@ -239,9 +239,9 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
         const k = owner.get(`${part}|${ex.id}`); const n = lc(who?.name);
         if (k === undefined) return !!ex.vcenterId && mine.includes(String(ex.vcenterId));
         //   72회차 R72L-3: 태그가 같으면 이름을 바꾼 그 서버다 — 새 장비가 옛 이름을 이어받아도(그 이름의 행이 배포에 남아 있어도) 옛 장비의 항목(id · 비밀번호)은 옛 장비를 따라간다
-        const own = created[k].idrac ? tagById.get(String(created[k].idrac)) : created[k].tag;
-        if (own && lc(who?.tag) === own) return true;
-        return k === n || (!names.has(k) && !created[n] && !(created[k].tag && who.tag && created[k].tag !== lc(who.tag)));
+        const own = created[k].idrac ? tagById.get(String(created[k].idrac)) : deviceTagOf(created[k].tag); const mineTag = deviceTagOf(who?.tag);
+        if (own && mineTag === own) return true;
+        return k === n || (!names.has(k) && !created[n] && !(deviceTagOf(created[k].tag) && mineTag && deviceTagOf(created[k].tag) !== mineTag));
       } });
     if (unread.length) {
       const reason = `등록부를 읽지 못해 적용하지 않았습니다(${unread.join(', ')})`;
@@ -309,7 +309,7 @@ export async function applyEdgeDeployment(rows = [], { sig = '', D = null, corps
 function markRows(created, rowOf, inRow) {
   for (const [k, c] of Object.entries(created)) {
     if (!rowOf.has(k)) continue;
-    const tag = lc(rowOf.get(k).serviceTag);
+    const tag = deviceTagOf(rowOf.get(k).serviceTag);
     created[k] = { ...c, ...Object.fromEntries(PARTS.filter((p) => c[p] && inRow(k, p)).map((p) => [`${p}Row`, true])), ...(tag ? { tag } : {}) };
   }
 }

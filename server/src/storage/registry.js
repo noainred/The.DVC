@@ -195,7 +195,7 @@ export function saveDevice(input = {}) {
     const prevOp = existing?.opAccount || null;
     const opUser = input.opUsername === undefined ? (prevOp?.username || '') : String(input.opUsername).trim();
     const opPass = String(input.opPassword ?? '');
-    if (!opUser) { if (prevOp?.password) droppedSecrets.push('opPassword'); delete dev.opAccount; }
+    if (!opUser) delete dev.opAccount;   // 사람이 변경용 계정을 비운 것이다('비우면 조회 전용') — '접속처가 바뀌어 폐기했다' 고 알리지 않는다(랙 73회차 R73W-7)
     else {
       const hostMoved = !!existing && accessMoved({ host: existing.host }, { host }, ['host']);
       const opMoved = !!prevOp && (hostMoved || String(prevOp.username || '') !== opUser);

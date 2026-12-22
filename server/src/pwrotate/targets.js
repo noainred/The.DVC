@@ -271,7 +271,7 @@ export function composeTargets({ kind = 'os', vms = [], hosts = [], vcenters = [
       const ok = !!s(d.host) && !!at && !plain && exec !== 'none' && exec !== 'conflict';
       const key = `idrac:${d.id}`;
       const dup = ok ? claim('idrac', exec, at.addr, at.port, key, s(d.name || d.host)) : null;   // iDRAC 등록부에 같은 주소(+포트)가 두 번 있어도 한 번만 바꾼다
-      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : plain ? 'idrac-plain-http' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
+      rows.push(base({ key, kind: 'idrac', family: 'device', channel: ok && !dup ? 'idrac' : 'none', noChannel: dup ? 'duplicate-address' : ok ? '' : plain ? 'idrac-plain-http' : 'no-channel', name: s(d.name || d.host), hostName: s(d.name || d.host), ip: s(d.host, 255), vcenterId, exec, uuid: s(d.serviceTag, 64), account: s(d.username, 32), ad: 'unknown', adDc: null, ...(dup ? { dupOf: dup.key, dupName: dup.name } : {}) }));
     }
   }
   // 같은 서버의 두 통로(v3.118) — 대상 행에 짝을 싣는다(`twin: { key, name } | null` · 표시와 회차의 ref 가 쓴다). 통로 없는 대상(중복 등록 포함)은 짝이 아니다.
@@ -343,5 +343,7 @@ export async function loadTargets(kind = 'os') {
   }
   const vcState = new Map((snap.vcenters || []).filter((v) => v && v.id != null).map((v) => [String(v.id), { status: v.status, stale: v.stale === true }]));
   const rows = composeTargets({ kind, idracAlt, vcState, vms: snap.vms || [], hosts: snap.hosts || [], vcenters, execMap, bm, extra, idrac, marks, ad, winrmPort: winrmPortOf(), demo: isMockMode(), dcOf: (id) => { try { return dc?.datacenterOfVcenter?.(id) || ''; } catch { return ''; } } });
-  return { rows, vcenters: vcenters.map((v) => ({ id: String(v.id), name: s(v.name || v.id, 120) })), execMap };
+  // 등록은 있는데 지금 수집하지 못한 vCenter — 그 VM · 호스트가 목록에 없다고 '지워진 것' 이 아니다(재검증이 본다 — 랙 73회차)
+  const unreadVc = new Set(vcenters.map((v) => String(v.id)).filter((id) => { const st = vcState.get(id); return !st || st.stale || st.status !== 'connected'; }));
+  return { rows, vcenters: vcenters.map((v) => ({ id: String(v.id), name: s(v.name || v.id, 120) })), execMap, unreadVc };
 }

@@ -301,7 +301,7 @@ export default function BmFolders() {
                   onRenamed={(to) => setSel({ type: 'folder', corp: sel.corp, path: to })} moveFolder={moveFolder} />
                 {sel.type === 'name' ? <div className="muted" style={{ padding: '8px 14px', fontSize: 12 }}>같은 경로의 폴더를 법인을 넘어 합쳐 본 것입니다(읽기 전용 — 저장은 법인별 그대로). 바꾸려면 법인별 트리에서 고르십시오.</div> : null}
                 {sel.type === 'nocorp' ? <div className="muted" style={{ padding: '8px 14px', fontSize: 12 }}>어느 법인 서버인지 모르는 서버는 폴더에 넣을 수 없습니다 — 특수 기능 › 통합 서버 인벤토리에서 법인(vCenter)을 먼저 정하십시오.</div> : null}
-                {d.usageOff ? <div className="bmf-offbar" role="status"><b>베어메탈 사용률 수집이 꺼져 있습니다</b> — 이 포탈이 직접 수집하는 서버의 CPU · 메모리가 비어 있는 이유입니다(엣지가 수집하는 서버는 그 엣지 설정을 따릅니다). 설정 › 베어메탈 사용률에서 켜면 다음 주기부터 보입니다.</div> : null}
+                {d.usageOff ? <div className="bmf-offbar" role="status"><b>베어메탈 사용률 수집이 꺼져 있습니다</b> — 이 포탈이 직접 수집하는 서버의 CPU · 메모리가 비어 있는 이유입니다(엣지가 수집하는 서버는 그 엣지 설정을 따릅니다). 특수 기능 › 베어메탈 사용률 › 설정에서 켜면 다음 주기부터 보입니다.</div> : null}
                 <div className="bmf-tiles">
                   <div className="bmf-tile">
                     <span className="k">서버 {agg.n}대 — 상태</span>

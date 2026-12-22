@@ -27,8 +27,8 @@ export const MISS_REASON_TEXT = Object.freeze({
   'os-ambiguous': 'OS 등록을 하나로 못 정함(같은 이름 · 주소 등록이 여럿이거나 법인 미지정) — 등록에 법인을 지정하면 풀립니다',   // 2차 재확인 G3
   'os-foreign': 'OS 등록이 다른 법인으로 지정돼 있어 쓰지 않음',
   // 1회차 점검 D3 · D4
-  'idrac-disabled': 'iDRAC 등록이 ‘사용 안 함’ 이라 쓰지 않음 — 설정 › iDRAC 등록에서 켜면 풀립니다',
-  'os-disabled': 'OS 계정 등록이 ‘사용 안 함’ 이라 쓰지 않음 — 설정 › 베어메탈 스토리지에서 켜면 풀립니다',
+  'idrac-disabled': 'iDRAC 등록이 ‘사용 안 함’ 이라 쓰지 않음 — 설정 › iDRAC 서버 등록에서 켜면 풀립니다',
+  'os-disabled': 'OS 계정 등록이 ‘사용 안 함’ 이라 쓰지 않음 — 특수 기능 › 베어메탈 스토리지에서 켜면 풀립니다',
   'os-edge': 'OS 계정 등록이 엣지 지정이라 이 노드에서는 접속하지 않음 — 그 엣지 포탈에 OS 등록이 있어야 수집',
   'key-conflict': '식별 키가 이 노드의 다른 서버와 겹쳐 수집하지 않음(값이 섞이지 않게) — 서비스태그를 채우면 풀립니다',   // 다음 점검 ①
   'edge-name-clash': '엣지 이름이 다른 수집 서버의 id · 이름과 겹쳐 그 엣지 보관분을 이름으로 가릴 수 없음 — 모름(수집 서버 이름을 서로 다르게 바꾸면 풀립니다)',   // 재확인 R1
@@ -70,8 +70,9 @@ export function edgeSyncText(a = {}, now = Date.now()) {
 
 /** 중앙 등록 되살리기 결과 한 줄 — 넣지 않은 것 · 계층 승인을 다시 받아야 하는 것(70회차 R70S-5)을 함께 말한다. */
 export function restoredText(name, r = {}) {
-  if (r?.skipped && !r?.os && !r?.idrac) return `넣지 않았습니다 — ${name} 은(는) 이미 중앙에 등록되어 있습니다(지금 등록을 그대로 두고 보관만 지웠습니다)`;   // 70회차 R70W-1
-  const extra = [r?.skipped ? `이미 중앙에 등록된 ${numOr(r.skipped)}건은 넣지 않았습니다` : '', r?.inheritAsleep ? `계층 지정 키 · 계정으로 접속하던 ${numOr(r.inheritAsleep)}대는 서버 접속 화면에서 다시 승인해야 접속합니다` : ''].filter(Boolean);
+  if (r?.skipped && !r?.os && !r?.idrac) return `넣지 않았습니다 — ${name} 은(는) 이미 중앙에 등록되어 있습니다(같은 서버이거나 같은 법인의 같은 주소 — 지금 등록을 그대로 두고 보관만 지웠습니다)`;   // 70회차 R70W-1
+  const extra = [r?.skipped ? `이미 중앙에 등록된 ${numOr(r.skipped)}건은 넣지 않았습니다` : '', r?.inheritAsleep ? `계층 지정 키 · 계정으로 접속하던 ${numOr(r.inheritAsleep)}대는 서버 접속 화면에서 다시 승인해야 접속합니다` : '',
+    r?.twins ? '같은 법인에 이름이 같은 다른 서버가 이미 있습니다 — 한쪽의 이름을 바꾸세요' : ''].filter(Boolean);   // 73회차 R73L-2: 예전에는 앞 서버를 버리고 ‘이미 등록되어 있습니다’ 라고 했다
   return `되살렸습니다 — ${name}${extra.length ? `(${extra.join(' · ')})` : ''}`;
 }
 

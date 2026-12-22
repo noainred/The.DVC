@@ -13,7 +13,7 @@ import { sshKdfRoundsIssue } from '../../util/sshKeyKdf.js';   // 21회차 L-6
 import crypto from 'node:crypto';
 import ssh2 from 'ssh2';
 import { listBmServersRaw, registryLoadError, bmServerRefCounts, replaceBmServerKeyRefs, inheritActive, hasOwnCred } from '../../bmstor/registry.js';
-import { loadRegistry as loadIdracRegistry, loadRegistryShared as idracShared, registryLoadError as idracLoadError, markCredCopies, copyMarker } from '../../idrac/registry.js';
+import { loadRegistry as loadIdracRegistry, loadRegistryShared as idracShared, registryLoadError as idracLoadError, markCredCopies, copyMarker, idsOfOtherServer } from '../../idrac/registry.js';
 import * as KS from './keyStore.js';
 import { stopMatch, assignFor, accountStopFor, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
 import { SAME_CRED_TEXT } from '../../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문 문구(정의는 하나 — 엣지 수집 bmstor/collect.js 도 쓴다)
@@ -198,13 +198,22 @@ export function legacyAccountWriteIssue(before, input = {}) {
 const idracPw = (input) => (typeof input.password === 'string' && input.password !== '' && input.password !== '********' ? input.password : null);
 const touchesCopies = (before, input) => !!before && before.kind === 'idrac' && (before.copies || []).length > 0
   && (idracPw(input) !== null || (input.username !== undefined && t(input.username) !== before.username));
-/** 그 계정의 사본인 iDRAC 항목 — 등록부 + 엣지로 옮기는 중인 보관(R71S-4: 보관을 빼면 되살린 사본이 '이 서버만 따로 바꾼 값' 이 됐다). */
-const copiesOf = (acc) => { const mine = new Set((acc.copies || []).map(String)); return [...idracShared(), ...heldEntries('idrac')].filter((x) => mine.has(String(x.id))); };
+/**
+ * 그 계정의 사본인 iDRAC 항목 — 등록부 + 엣지로 옮기는 중인 보관(R71S-4: 보관을 빼면 되살린 사본이 '이 서버만 따로 바꾼 값' 이 됐다).
+ *   사본 기록은 **등록 id** 다. 보관한 항목과 id 만 같은 **다른 서버**(그 뒤에 등록 — `idsOfOtherServer`)는 값도 표지도 이 계정 것이 아니면 사본이 아니다(73회차).
+ */
+const copiesOf = (acc) => {
+  const mine = new Set((acc.copies || []).map(String)); const held = heldEntries('idrac').filter((x) => mine.has(String(x.id))); const other = foreignIds(acc, held);
+  return [...idracShared().filter((x) => mine.has(String(x.id)) && !other.has(String(x.id))), ...held];
+};
+/** 등록부 항목 가운데 보관한 사본과 id 만 같은 다른 서버의 id — 표지도 등록부 쪽에는 적지 않는다(같은 id 라 보관한 것과 함께 적혔다). */
+const foreignIds = (acc, held) => { const o = idsOfOtherServer(held); return o.size ? new Set(idracShared().filter((x) => o.has(String(x.id)) && KS.idracCopyStateOf(acc, x, true) === 'own').map((x) => String(x.id))) : o; };
 /** 사본 표지를 고친다 — 등록부와 보관 둘 다. 던지지 않는다. */
 export function markIdracCopies({ accountId = '', set = [], clear = [] } = {}) {
   if (holdLoadError()) return { ok: false, code: 'registry-unreadable', status: 503, reason: `${HOLD_UNREADABLE} 사본 표지를 고치지 않았습니다.` };
   try {
-    const r = markCredCopies({ accountId, set, clear }); if (!r.ok) return r;
+    const acc = KS.accountById(accountId); const ids = new Set([...set, ...clear].map(String)); const other = acc ? foreignIds(acc, heldEntries('idrac').filter((x) => ids.has(String(x.id)))) : new Set(); const reg = (l) => l.filter((id) => !other.has(String(id)));
+    const r = markCredCopies({ accountId, set: reg(set), clear: reg(clear) }); if (!r.ok) return r;
     const h = editHeld('idrac', copyMarker({ accountId, set, clear }));
     return h.ok ? { ok: true, changed: r.changed + h.changed } : h;
   } catch (e) { return { ok: false, code: 'write-failed', status: 500, reason: `사본 표지를 적지 못했습니다(${String(e?.code || e?.message || e).slice(0, 60)}).` }; }

@@ -83,7 +83,7 @@ test('R72L 법인 · 짝 · 세기의 모서리 — 엣지는 주소도 법인�
   const mv = rid([I('m1', 'C', '1.1', 'T1')], [O('m1', 'C', '1.2'), O('m1', 'F', '3.2')]); assert.deepEqual([ask(mv, { name: 'm1', vc: 'F', ik: '1.1', oh: '3.2' }), ask(rid([I('m1', 'C', '1.1', 'T1')], [O('m1', 'C', '1.2')]), { name: 'm1', vc: 'F', ik: '1.9', oh: '1.2' })], [A('T1', 'o-m1-F-22', { others: ['o-m1-C-22'] }), A('T1', 'o-m1-C-22')], 'iDRAC 주소까지 바꾸며 옮기는 행도 그 서버의 짝을 찾는다');
   assert.deepEqual(ask(rid([I('h', '', '1.1')], [O('h', 'C', '1.2')], { hiddenEntry: (e) => !e.vcenterId }), { name: 'z', vc: 'C', oh: '1.2' }), A('', 'o-h-C-22'));
   // 같은 이름이 둘이어도 적은 주소가 짝을 가려내고, 그 짝은 태그만큼 세다
-  const w = rid([I('w', 'C', '1.1', 'TA'), I('w', 'C', '1.2', 'TB')], [O('w', 'C', '2.1', 22), O('w', 'C', '2.2', 2200)]).of({ name: 'w2', vc: 'C', tag: 'TA', ik: '1.1', oh: '2.1', port: null }); assert.deepEqual([w.exIdr.id, w.exOs.id, w.sOs], ['TA', 'o-w-C-22', ROW.TAG]);
+  const w = rid([I('w', 'C', '1.1', 'TA1'), I('w', 'C', '1.2', 'TB1')], [O('w', 'C', '2.1', 22), O('w', 'C', '2.2', 2200)]).of({ name: 'w2', vc: 'C', tag: 'TA1', ik: '1.1', oh: '2.1', port: null }); assert.deepEqual([w.exIdr.id, w.exOs.id, w.sOs], ['TA1', 'o-w-C-22', ROW.TAG]);
   // 세기가 같으면 앞 행 · 적지 않은 쪽은 잡지 않는다
   const R = rid([I('a', 'C', '1.1', 'T1')], [O('a', 'C', '1.2')]); const q = { name: 'a', vc: 'C', tag: '', ik: '1.1', oh: '', port: null }; const x = R.of(q); R.claim(1, x, q); R.claim(2, x, q);
   assert.ok(x.exOs); assert.deepEqual([R.takenBy('idrac', x.exIdr, 2), R.takenBy('idrac', x.exIdr, 1), R.takenBy('os', x.exOs, 2)], [1, 0, 0]);

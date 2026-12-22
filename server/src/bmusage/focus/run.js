@@ -262,7 +262,7 @@ export async function startFocusLocal({ target, reason = '', by = '', trigger = 
   startTaken(takeStartable());
   if (trigger === 'manual') {
     const usedN = _manual.counts.get(vc) || 0;
-    if (usedN >= manualMax) return { ok: false, code: 'daily-cap', reason: `이 법인의 오늘 수동 집중 모니터링 상한(${manualMax}회)에 닿았습니다 — 설정 › 리눅스 성능 알림 규칙 › 하루 상한.` };
+    if (usedN >= manualMax) return { ok: false, code: 'daily-cap', reason: `이 법인의 오늘 수동 집중 모니터링 상한(${manualMax}회)에 닿았습니다 — 특수 기능 › 베어메탈 사용률 › 설정 › 리눅스 성능 알림 규칙 › 하루 상한.` };
     _manual.counts.set(vc, usedN + 1);
   }
   sess.corpMax = plan.corpMax;

@@ -103,7 +103,7 @@ test('R72W-5 보관 고치기 — 그 쪽이 없는 항목(OS 만 있는 보관)
   const s = addB('h1', '10.83.1.1'); move({ os: s }); let calls = 0; assert.deepEqual(HOLD.editHeld('idrac', (x) => { calls += 1; return { ...x, password: 'N' }; }), { ok: true, changed: 0 }); assert.equal(calls, 0);
   const dev = acct('h-idr', 'idrac', 'OLD-1'); addI('h2', 'https://10.83.1.2'); KS.noteAccountCopies(dev, ['h2']); assert.deepEqual(REFS.markBeforeIdracSave(KS.accountById(dev), { id: dev, password: 'NEW' }), { ok: true, changed: 1 }); back('h1');
   const lin = acct('h-lin', 'os', 'OLD-1'); const p = addB('h3', '10.83.1.3', { password: '', credRef: lin, port: 2222 }); const deps = { saveAccountChecked: async ({ input }) => KS.saveAccount(input, { by: 'a' }) };
-  for (const [port, want] of [[22, { updated: 0, stale: 0, failed: 0 }], [2222, { updated: 1, stale: 0, failed: 0 }]]) { const op = await verifiedOp(`포트 ${port}`, 'os', [rowB(p, '10.83.1.3', port)], 'NEW-9'); assert.deepEqual((await C.syncSharedForOp(op, { _deps: deps })).accounts, want, `${port}`); await R.closeOp(op, {}); }
+  for (const [port, want] of [[22, { updated: 0, stale: 1, failed: 0 }], [2222, { updated: 1, stale: 0, failed: 0 }]]) { const op = await verifiedOp(`포트 ${port}`, 'os', [rowB(p, '10.83.1.3', port)], 'NEW-9'); assert.deepEqual((await C.syncSharedForOp(op, { _deps: deps })).accounts, want, `${port}`); await R.closeOp(op, {}); }
 });
 
 test('R72W-4 회차의 메모 — 저장하지 못한 서버를 회차가 센다 · 화면 말은 저장 자리의 이름으로 · 공통 계정으로 접속하는 서버는 세지 않는다 · 재검증은 다른 메모를 지우지 않는다', async () => {
@@ -111,15 +111,15 @@ test('R72W-4 회차의 메모 — 저장하지 못한 서버를 회차가 센다
   St.saveSettings({ ...St.loadSettings(), reverifyHours: 24 });
   const op = await O.createOp({ campaign: '메모', kind: 'idrac', method: 'random', candidates: ['OLD-1'], accounts: { device: 'root' }, pilotCount: 3, scope: { keys: ['idrac:m1', 'idrac:m2', 'idrac:m3'] } }, { by: 'alice' });
   let r = await R.startPrecheck(op.id); await r.done; const db = await pwDb(); const note = () => db.get('SELECT note FROM ops WHERE id = ?', op.id).note || ''; assert.equal(note().includes('저장하지 못한'), false); await R.makePlan(op.id, {}, { by: 'alice' });
-  IDR.updateServer('m1', { host: 'https://10.84.9.9' }); r = await R.startWave(op.id, { by: 'alice', ackAttention: true }); await r.done; const of = (k) => db.get('SELECT state, detail FROM op_targets WHERE op_id = ? AND key = ?', op.id, `idrac:${k}`);
+  IDR.updateServer('m1', { host: 'https://10.84.9.9' }); r = await R.startWave(op.id, { by: 'alice', ackAttention: true }); await r.done; const of = (k) => { const t = db.get('SELECT * FROM op_targets WHERE op_id = ? AND key = ?', op.id, `idrac:${k}`); return { state: t.state, detail: O.publicTarget(t).detail }; };   // 화면이 받는 메모(저장하지 못한 것은 unsaved 칸에서 만든다)
   assert.match(note(), /새 비밀번호를 포탈에 저장하지 못한 서버 1대\(‘사유’ 칸\)/); assert.deepEqual([of('m1').state, of('m2').detail], ['changed', '저장 계정 갱신(iDRAC 계정)']); assert.equal(/\(idrac\)|\(bmstor\)/.test(of('m1').detail), false);
   // 재검증: 통과를 앞에 적고 저장 메모는 남긴다 · 다시 하면 앞 재검증의 말만 바뀐다 · 회차 메모의 대수도 다시 센다
   IDR.updateServer('m1', { host: 'https://10.84.1.1' }); const re = async () => { const v = await R.startVerify(op.id, { re: true }); await v.done; }; await re(); await re();
   assert.match(of('m1').detail, /^재검증 통과 \d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z · 저장 계정 갱신 안 함\(iDRAC 계정 — /); assert.equal(of('m1').detail.split('재검증').length, 2); assert.equal(note().split('저장하지 못한 서버').length, 2);
-  // 나머지 서버를 다시 점검해도 대수는 남는다 · 공통 계정으로 접속하는 서버는 세지 않는다(닫을 때 갱신한다) · 풀리면 말도 지운다
-  const mark = (k, detail) => db.run('UPDATE op_targets SET detail = ? WHERE op_id = ? AND key = ?', detail, op.id, `idrac:${k}`); const keep = of('m1').detail;
+  // 나머지 서버를 다시 점검해도 대수는 남는다 · 사람이 등록부를 원장의 값으로 고치면 다음 재검증에서 대수와 말이 함께 사라진다(73회차 R73W-4 — 예전 시험은 메모를 손으로 비워 '풀림' 을 흉내 내서, 실제로는 영영 남는 것을 못 잡았다)
   db.run("UPDATE op_targets SET state = 'pending' WHERE op_id = ? AND key = 'idrac:m3'", op.id); await (await R.startPrecheck(op.id, { all: true })).done; assert.match(note(), /저장하지 못한 서버 1대/, '점검 뒤');
-  db.run("UPDATE op_targets SET state = 'changed' WHERE op_id = ? AND key = 'idrac:m3'", op.id); mark('m3', `저장 계정 갱신 안 함(서버 등록부 — ${C.SHARED_TEXT['shared-cred']})`); await re(); assert.match(note(), /저장하지 못한 서버 1대/); mark('m1', ''); await re(); assert.equal(note().includes('저장하지 못한'), false, note()); mark('m1', keep); await re(); assert.match(note(), /저장하지 못한 서버 1대/);
+  db.run("UPDATE op_targets SET state = 'changed' WHERE op_id = ? AND key = 'idrac:m3'", op.id); await re(); assert.match(note(), /저장하지 못한 서버 1대/);
+  IDR.updateServer('m1', { password: (await Lg.currentValue('idrac:m1', 'root')).value }); await re(); assert.equal(note().includes('저장하지 못한'), false, note()); assert.match(of('m1').detail, /^재검증 통과 [^ ]+$/);
   devices.set('10.84.1.2', 'CHANGED-BY-HAND'); await re(); assert.match(of('m2').detail, /^재검증 거부 — 원장의 값이 맞지 않습니다\([^)]*\) · 저장 계정 갱신\(iDRAC 계정\)$/); assert.equal(of('m2').state, 'check'); await R.closeOp(op.id, {});
 });
 

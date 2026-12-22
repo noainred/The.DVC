@@ -10,12 +10,17 @@
  *     태그가 서로 다르거나, 그 법인의 그 이름이 이 파일에도 따로 적혀 있으면(두 서버다) 이름과 주소가 같아도 다른 법인의 다른 서버다.
  *  3. **등록 하나는 파일의 한 행만 고친다** — 근거가 가장 센 행(같으면 앞 행). 진 행은 '이긴 행을 반영한 뒤 다시' 다 — 이긴 행이 그 이름 · 주소를 비우기 때문이다(비우지 않으면 겹침으로 거부).
  *  4. 가려낼 수 없으면(같은 법인에 같은 이름이 둘 · 짝이 다른 서버) 고르지 않는다.
+ *  5. 서비스 태그는 **장비를 가리키는 값일 때만** 근거다 — 화이트박스 기본값(‘To Be Filled By O.E.M.’ · 0000000 — bmusage/commonTag.js)은 여러 서버에 같아 없는 것으로 본다(73회차: 그런 서버가 하나만
+ *     등록되어 있으면 다른 화이트박스의 행이 그 서버를 자기 것으로 덮어썼다).
  * 볼 수 없는 등록(범위 계정)은 없는 것과 같은 꼴로 다루고 `hidden` 만 세운다(적용이 막는다).
  */
+import { deviceTagOf } from '../commonTag.js';
+
 const t = (v) => String(v ?? '').trim();
 const lc = (v) => t(v).toLowerCase();
 const push = (m, k, v) => { if (!k) return; const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
 const corpOf = (e) => t(e?.vcenterId);
+const tagOf = (e) => deviceTagOf(e?.serviceTag);
 const portOf = (e) => Number(e?.port) || 22;
 const NONE = Object.freeze({ e: null, many: false });
 export const TAG = 3; export const NAME = 2; export const ADDR = 1; export const MOVE = 1.5; export const WEAK = 0.5;   // MOVE = 다른 법인의 같은 이름 · 같은 주소(법인을 옮기는 행)
@@ -33,7 +38,7 @@ const strongest = (list) => list.filter(([e]) => e).sort((a, b) => b[1] - a[1]);
 export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = false, idracKeyOf, hostKeyOf, hiddenEntry = () => false, inFile = () => false, canUse = null }) {
   const near = (a, b) => isEdge || !a || !b || a === b;
   const tagI = new Map(); const hostI = new Map(); const nameI = new Map(); const idI = new Map(); const hostO = new Map(); const portsO = new Map(); const nameO = new Map(); const nameX = new Map();
-  for (const e of idr) { idI.set(t(e.id), e); push(tagI, lc(e.serviceTag), e); if (t(e.host)) push(hostI, idracKeyOf(e.host), e); push(nameI, lc(e.name), e); }
+  for (const e of idr) { idI.set(t(e.id), e); push(tagI, tagOf(e), e); if (t(e.host)) push(hostI, idracKeyOf(e.host), e); push(nameI, lc(e.name), e); }
   for (const e of osr) { if (t(e.host)) { push(hostO, `${hostKeyOf(e.host)}:${portOf(e)}`, e); push(portsO, hostKeyOf(e.host), e); } push(nameO, lc(e.name), e); }
   for (const e of elsewhere) push(nameX, lc(e.name), e);
 
@@ -47,16 +52,19 @@ export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = f
     }
     return NONE;
   };
+  /** 다른 법인의 **볼 수 없는** 항목인가 — 이름 · 주소는 그 법인 안에서만 뜻이 있어, 이것이 이 행의 답을 바꾸면 안 된다(73회차 R73S-4 — 재현: 숨은 법인에 이름 · 주소가 같은 서버가 있으면 자기 서버의
+   *   이름을 바꾸지 못하고 자기 서버를 '다른 법인의 서버' 라고 들었다). 태그가 가리키는 것(장비 하나) · 미귀속 항목은 예전처럼 막는다. */
+  const unseen = (e, vc) => !near(corpOf(e), vc) && hiddenEntry(e);
   /** 같은 주소의 항목들에서 하나 — 이름이 같은 것(같은 법인 먼저 · 다른 법인 것은 하나뿐이고 다른 장비라는 근거가 없을 때만) › 같은 법인의 마지막. */
   const movable = (e, sameBox) => !inFile(lc(e.name), corpOf(e)) && sameBox(e);
   const atAddr = (list, vc, names, sameBox) => {
     if (!list) return null;
-    const named = list.filter((e) => names.includes(lc(e.name)));
+    const named = list.filter((e) => names.includes(lc(e.name)) && !unseen(e, vc));
     return named.find((e) => near(corpOf(e), vc)) || (named.length === 1 && movable(named[0], sameBox) ? named[0] : null) || list.findLast((e) => near(corpOf(e), vc)) || null;
   };
   const mateI = (o, strong) => inCorp(nameI.get(lc(o.name)), corpOf(o), strong);
   /** 짝(iDRAC)이 엣지에 있는 OS 등록 — 이 행의 태그(없으면 iDRAC 주소)와 같으면 이 서버라 짝이 아니다(반증: iDRAC 만 엣지로 옮긴 서버의 OS 주소를 적은 다른 서버가 그 등록을 가져갔다). */
-  const mateX = (o, tg, ik) => { const e = inCorp(nameX.get(lc(o.name)), corpOf(o)).e; return e && !(tg && t(e.serviceTag) ? lc(e.serviceTag) === tg : ik && idracKeyOf(e.host) === ik) ? e : null; };
+  const mateX = (o, tg, ik) => { const e = inCorp(nameX.get(lc(o.name)), corpOf(o)).e; return e && !(tg && tagOf(e) ? tagOf(e) === tg : ik && idracKeyOf(e.host) === ik) ? e : null; };
   const mateO = (i, strong) => inCorp(nameO.get(lc(i.name)), corpOf(i), strong);
 
   /**
@@ -66,14 +74,14 @@ export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = f
    *   mate = OS 주소로 찾은 항목의 짝(iDRAC) · osPrev = 이 서버의 앞 OS 등록 · osPort · osNow · osHere · many = 가려내지 못한 쪽('' 이면 없음) · viaMate = 짝으로만 이은 OS · hidden
    */
   const of = ({ name, vc, tag, ik = '', oh = '', port = null }) => {
-    const nm = lc(name); const tg = lc(tag);
+    const nm = lc(name); const tg = deviceTagOf(tag);
     let hidden = false;
     const vis = (e) => { if (!e) return null; if (hiddenEntry(e)) { hidden = true; return null; } return e; };
-    const otherTag = (e) => !!tg && !!t(e?.serviceTag) && lc(e.serviceTag) !== tg;
+    const otherTag = (e) => !!tg && !!tagOf(e) && tagOf(e) !== tg;
     // ── iDRAC
     const byTag = (tg && tagI.get(tg)) || [];
     const bare = !byTag.length && tg && ik ? idI.get(t(tag)) : null;   // id 가 이 태그인데 항목에 태그가 적혀 있지 않은 옛 등록(R70M-2)
-    const tagE = vis(byTag.length > 1 ? byTag.find((e) => lc(e.name) === nm && near(corpOf(e), vc)) || null : byTag[0] || (bare && !t(bare.serviceTag) ? bare : null));   // 여럿이 같은 태그(화이트박스 기본값)면 태그는 근거가 아니다
+    const tagE = vis(byTag.length > 1 ? byTag.find((e) => lc(e.name) === nm && near(corpOf(e), vc)) || null : byTag[0] || (bare && !t(bare.serviceTag) ? bare : null));   // 여럿이 같은 태그면 태그만으로는 고르지 않는다
     const hostE0 = ik ? vis(atAddr(hostI.get(ik), vc, [nm], (e) => !otherTag(e))) : null;
     const byAddr = (e) => (!near(corpOf(e), vc) ? MOVE : lc(e.name) === nm ? NAME : ADDR);
     const box = [];
@@ -91,7 +99,7 @@ export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = f
     const osPort = port !== null ? port : (osNow ? portOf(osNow) : 22);
     const osAt = oh ? vis(atAddr(hostO.get(`${oh}:${osPort}`), vc, names, (e) => !otherTag(mateI(e, [exIdr]).e))) : null;
     // 법인을 옮기는 행: 다른 법인의 같은 이름 · 같은 OS 주소(포트는 이 행이 바꿀 수 있다) 하나 — 그 짝(iDRAC)도 이 서버다
-    const far = oh ? (portsO.get(oh) || []).filter((e) => lc(e.name) === nm && !near(corpOf(e), vc)) : [];
+    const far = oh ? (portsO.get(oh) || []).filter((e) => lc(e.name) === nm && !near(corpOf(e), vc) && !hiddenEntry(e)) : [];
     const osMoved = far.length === 1 && movable(far[0], (e) => !otherTag(mateI(e).e)) ? vis(far[0]) : null;
     if (!exIdr && !nI.many && osMoved) { exIdr = vis(mateI(osMoved).e); if (exIdr) candI = [[exIdr, MOVE]]; }
     // 71회차 R71L-3: OS 주소로 찾은 항목의 짝이 이 행의 서버가 아니면 다른 서버다 — iDRAC 도 태그도 적지 않은 행은 모르므로 이름을 바꾸는 것으로 보고 말한다(renames · pair-left).
@@ -99,7 +107,7 @@ export function makeRowIdentity({ idr = [], osr = [], elsewhere = [], isEdge = f
     let mate = null; let osOwn = osAt;
     if (osAt && !names.includes(lc(osAt.name))) {
       const m = mateI(osAt); const m0 = m.e || (m.many ? nameI.get(lc(osAt.name))[0] : mateX(osAt, tg, ik));
-      const clash = m0 && (ik || exIdr || (tg && t(m0.serviceTag)));
+      const clash = m0 && (ik || exIdr || (tg && tagOf(m0)));
       mate = m0 && (clash ? vis(m0) : hiddenEntry(m0) ? null : m0);
       if (mate && clash) { box.push({ part: 'os', e: osAt }); osOwn = null; }
     }

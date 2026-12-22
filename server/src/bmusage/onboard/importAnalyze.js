@@ -21,6 +21,7 @@ import { addrKey, bindDecision, bindOfWrite, entryTokens } from './bindRule.js';
 import { keyWriteIssue, featureLabels, accountCorpOk } from './placement.js';
 import { accessMoved } from '../../util/secretCarry.js';
 import { makeRowIdentity, waitCycles } from './rowIdentity.js';
+import { deviceTagOf } from '../commonTag.js';
 import { canonIdracForm, savedCarryKey, idracEndpointMoves } from '../../idrac/hostForm.js';   // 66회차 R66W-2: iDRAC 주소 꼴 하나(순수 모듈)
 
 const t = (v) => String(v ?? '').trim();
@@ -221,7 +222,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
   const heldNow = heldAll.map((h) => { const d = edgeRowByName.get(lc(h.name)); return d ? { ...h, serviceTag: t(d.serviceTag) ? '' : h.serviceTag, idracHost: t(d.idracHost) ? '' : h.idracHost, osHost: t(d.osHost) ? '' : h.osHost } : h; });
   for (const r of [...heldNow, ...(Array.isArray(ctx.edgeRows) ? ctx.edgeRows : []), ...pendRows]) {
     const add = (m, k) => { if (k) pushTo(m, k, r); };
-    add(edgeBy.tag, lc(r.serviceTag)); add(edgeBy.idrac, t(r.idracHost) ? idracKeyOf(r.idracHost) : ''); add(edgeBy.os, t(r.osHost) ? `${hostKeyOf(r.osHost)}:${Number(r.osPort) || 22}` : '');
+    add(edgeBy.tag, deviceTagOf(r.serviceTag)); add(edgeBy.idrac, t(r.idracHost) ? idracKeyOf(r.idracHost) : ''); add(edgeBy.os, t(r.osHost) ? `${hostKeyOf(r.osHost)}:${Number(r.osPort) || 22}` : '');
     add(edgeBy.host, t(r.osHost) ? hostKeyOf(r.osHost) : '');
   }
   const seen = { name: new Map(), tag: new Map(), idrac: new Map(), os: new Map() };
@@ -233,15 +234,15 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     const vc = vcOfCell(cells.corp); const unassigned = vc === '';
     const typed = { ik: t(cells.idrac_host) ? idracKeyOf(cells.idrac_host) : '', oh: t(cells.os_host) ? hostKeyOf(cells.os_host) : '' };
     if (vc === null || (unassigned ? !ctx.fullScope : !canView(vc) || !canWrite(vc))) { ID.claimName(row.line, name, typed); continue; }
-    const tag = t(cells.service_tag);
+    const tag = deviceTagOf(cells.service_tag);
     /** 이름이 같은 배포 행 · 제거 대기 · 보관이 이 행의 서버인가 — 같은 법인이거나, 태그(없으면 주소)가 맞을 때(rowIdentity 규칙 2). */
-    const same = (x) => sameCorp(t(x.corp), vc) || (tag && t(x.serviceTag) ? lc(x.serviceTag) === lc(tag)
+    const same = (x) => sameCorp(t(x.corp), vc) || (tag && deviceTagOf(x.serviceTag) ? deviceTagOf(x.serviceTag) === tag
       : !inFile(x.name, t(x.corp)) && ((typed.ik !== '' && t(x.idracHost) !== '' && idracKeyOf(x.idracHost) === typed.ik) || (typed.oh !== '' && t(x.osHost) !== '' && hostKeyOf(x.osHost) === typed.oh)));
     // 69회차 R69M-1: 이미 배포한 서버의 행 — 빈칸은 지금 배포 행의 값 그대로(중앙 등록 갱신과 같은 뜻). 보이지 않는 행(범위 밖)은 잇지 않는다.
     const kept = ctx.isEdge ? null : edgeRowByName.get(lc(name)) || null;
     const carry = kept && same(kept) && !hiddenEx(t(kept.corp)) ? kept : null;
     const c = carry ? cellsKeepingEdgeRow(cells, carry) : cells;
-    const q = { name, vc, tag, ik: t(c.idrac_host) ? idracKeyOf(c.idrac_host) : '', oh: t(c.os_host) ? hostKeyOf(c.os_host) : '', port: t(c.os_port) ? Number(c.os_port) : null };
+    const q = { name, vc, tag: t(cells.service_tag), ik: t(c.idrac_host) ? idracKeyOf(c.idrac_host) : '', oh: t(c.os_host) ? hostKeyOf(c.os_host) : '', port: t(c.os_port) ? Number(c.os_port) : null };
     const who = ID.of(q);
     ID.claim(row.line, who, q);
     looks.set(row, { ...q, c, carry, same, who });
@@ -301,7 +302,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     const sameName = seen.name.get(lc(name)) || []; const dupName = sameName.find((x) => sameCorp(x.vc, vc));
     if (dupName) { reject('dup-name', `(${dupName.line}행)`); done(); continue; }
     const seenName = { line: row.line, vc, edge: false }; pushTo(seen.name, lc(name), seenName);
-    if (dupOf(seen.tag, lc(tag), 'dup-tag')) { done(); continue; }
+    if (dupOf(seen.tag, deviceTagOf(tag), 'dup-tag')) { done(); continue; }
     // ④ 수집 경로
     let via = lc(c.collect_via);
     if (!via) { via = 'auto'; warn('via-default'); }
@@ -362,14 +363,14 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     const no = who.box[0]?.part === 'idrac' ? '(그 iDRAC 주소에 이름 · 서비스 태그가 다른 서버가 등록되어 있습니다 — 바뀐 서버면 앞 서버의 등록을 먼저 지우세요)'
       : who.box[0] ? '(그 OS 주소에 이름이 다른 서버가 iDRAC 과 함께 등록되어 있습니다 — 같은 서버면 service_tag 나 지금 iDRAC 주소를 함께 적고, 바뀐 서버면 앞 서버의 등록을 먼저 지우세요)'
         : who.others[0] ? `(${who.others[0].part === 'idrac' ? 'iDRAC 등록부' : 'OS 계정 등록부'} — ${[...new Set([who.others[0].part === 'idrac' ? exIdr : exOs, who.others[0].e].map(nameOfEx))].join(' · ')})`
-          : who.many ? `(이 법인에 같은 이름의 ${who.many === 'idrac' ? 'iDRAC' : 'OS'} 등록이 둘 이상이라 어느 서버인지 모릅니다 — 지금 주소나 service_tag 를 적거나, 하나를 정리하세요)`
+          : who.many ? `(이 법인에 같은 이름의 ${who.many === 'idrac' ? 'iDRAC' : 'OS'} 등록이 둘 이상이라 어느 서버인지 모릅니다 — ${who.many === 'idrac' ? '지금 주소나 service_tag 를 적거나' : '지금 등록된 OS 주소로 적거나(OS 등록은 service_tag 로 가리지 못합니다)'}, 한쪽의 이름을 바꾼 뒤 다시 올리세요)`
             : mateBy ? `(${mateBy}행이 같은 서버 ${nameOfEx(exOs)} 의 OS 등록을 고칩니다 — 같은 서버면 한 행에 적고, 다른 서버면 그 행에 iDRAC 주소도 적으세요)`
               : twin ? `(옮겨 갈 법인에 같은 ${twin.what} 주소의 서버 ${nameOfEx(twin.e)} 이(가) 이미 있습니다 — 같은 서버면 그 등록을 먼저 지우고, 다른 서버면 주소를 확인하세요)` : '';
     if (no) { reject('existing-conflict', no); done(); continue; }
     if (where !== 'edge' && !ctx.isEdge) {
       // 이 행이 새로 쓰는 주소만(이미 그 주소인 항목의 갱신에는 다시 말하지 않는다)
       const other = [...(ik && !(exIdr && idracKeyOf(exIdr.host) === ik) ? ID.idracAt(ik) : []), ...(ok && !(exOs && osKeyOf(exOs.host, exOs.port) === ok) ? ID.osAt(ok) : [])]
-        .filter((e) => !hiddenEx(t(e.vcenterId)));
+        .filter((e) => t(e.vcenterId) !== vc && !hiddenEx(t(e.vcenterId)));
       if (other.length) warn('addr-other-corp', [...new Set(other.map((e) => t(e.name)))].slice(0, 5).join(' · '));
     }
     // 72회차 R72L-1: 이 법인에서 처음 쓰는 이름인데 다른 법인에 같은 이름이 있으면 말한다(예전에는 그 서버를 이 서버로 바꿨다)
@@ -389,7 +390,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     const exEdge = exEdge0 && hiddenEx(t(exEdge0.corp)) ? ((hidden = true), null) : exEdge0;
     if (where === 'edge') { const first = sameName.find((x) => x.edge); if (first) { reject('dup-name', `(${first.line}행 — 엣지로 배포하는 서버는 법인이 달라도 이름으로 구분합니다)`); done(); continue; } seenName.edge = true; }
     let edgeClash = '';
-    const byTag = new Set(!ctx.isEdge && tag ? edgeBy.tag.get(lc(tag)) || [] : []);   // 서비스 태그는 장비 하나다 — 법인 · 엣지가 달라도 같은 서버(70회차: 이름과 법인을 함께 바꾼 행이 두 엣지에 남았다)
+    const byTag = new Set(ctx.isEdge ? [] : edgeBy.tag.get(deviceTagOf(tag)) || []);   // 서비스 태그는 장비 하나다 — 법인 · 엣지가 달라도 같은 서버(70회차: 이름과 법인을 함께 바꾼 행이 두 엣지에 남았다)
     for (const x of ctx.isEdge ? [] : [...byTag, ...(idracHost ? edgeBy.idrac.get(idracKeyOf(idracHost)) || [] : []), ...(osHost ? edgeBy.os.get(`${hostKeyOf(osHost)}:${osPort}`) || [] : [])]) {
       if (lc(x.name) === lc(name) || (!byTag.has(x) && t(x.corp) !== vc && !(where === 'edge' && lc(x.agent) === lc(agent)))) continue;   // 사설 주소는 법인끼리 겹친다 — 같은 법인이거나 같은 엣지일 때만 같은 서버로 본다
       if (x.pending && where === 'edge' && lc(x.agent) === lc(agent)) continue;   // 같은 엣지면 그 엣지가 앞 이름의 항목을 갱신하거나 지우고 만든다(R69M-4)
@@ -507,7 +508,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
     }
     if (remote) warn('edge-names');
     // ⑦ 저장 규칙 검증(복제하지 않는다 — 등록부 함수)
-    const idrId = exIdr ? exIdr.id : (idracHost ? freeIdrId(tag || name) : '');
+    const idrId = exIdr ? exIdr.id : (idracHost ? freeIdrId(deviceTagOf(tag) ? tag : name) : '');
     const mountsIn = listOf(c.mounts);
     const sm = typeof ctx.sanitizeMounts === 'function' ? ctx.sanitizeMounts(mountsIn.length ? mountsIn : ['/']) : { mounts: mountsIn, errors: [] };
     if (osHost && !mountsIn.length && !exOs) warn('mounts-default');
@@ -608,7 +609,7 @@ export function analyzeOnboardRows(rows = [], ctx = {}) {
       else { purposeKey = t(tt.purposeKey); purposeClearPair = t(tt.clearPair); }
     }
     // 반증 F4: OS 만 등록한 행이 이 노드 함대(iDRAC · vCenter)에 없으면 성능 수집 대상이 아니다 — 결과가 말한다(대상 집합은 바꾸지 않는다).
-    if (osHost && !idracHost && where !== 'edge' && typeof ctx.fleetHas === 'function' && !ctx.fleetHas({ name, osHost, tag })) warn('os-only-untracked');
+    if (osHost && !idracHost && where !== 'edge' && typeof ctx.fleetHas === 'function' && !ctx.fleetHas({ name, vc, osHost, tag })) warn('os-only-untracked');
     const sw = t(c.switch_port);
     if (sw) {
       const parts = listOf(sw);

@@ -142,22 +142,27 @@ export function addHold(incoming = [], { by = '', now = Date.now() } = {}) {
   return { ok: true, added, undo: () => { if (added) save(prev); } };
 }
 
-/** 보관 항목을 중앙 등록부로 되살리고 보관에서 뺀다. 그 사이 같은 서버로 다시 등록된 것은 넣지 않는다(지금 등록부가 진실 — 판정 restorePlan.js). servers = 하나라도 넣은 서버 수. */
+/** 보관 항목을 중앙 등록부로 되살리고 보관에서 뺀다. 그 사이 같은 서버로 다시 등록된 것은 넣지 않는다(지금 등록부가 진실 — 판정 restorePlan.js). servers = 하나라도 넣은 서버 수 · twins = 넣었는데 그 법인에 이름이 같은 다른 서버(태그가 다르다)가 이미 있는 서버 수(R73L-2). */
 function giveBack(items, { BM, IDR }) {
   const os = items.map((x) => x.os).filter(Boolean); const idrac = items.map((x) => x.idrac).filter(Boolean);
-  const out = { os: 0, idrac: 0, skipped: 0, inheritAsleep: 0, servers: 0 }; const put = new Set();
+  const out = { os: 0, idrac: 0, skipped: 0, inheritAsleep: 0, servers: 0 }; const put = new Set(); const twin = new Set();
+  // OS 등록에는 태그가 없다 — 보관한 짝(iDRAC)의 태그 · 등록부는 같은 법인 같은 이름의 iDRAC 하나의 태그로 다른 서버인지 가린다(되살리기 **전** 등록부 기준)
+  const mates = new Map(); for (const e of os.length ? IDR.loadRegistry() : []) { const k = `${lc(e.vcenterId)}\n${lc(e.name)}`; mates.set(k, [...(mates.get(k) || []), t(e.serviceTag)]); }
+  const heldTag = new Map(items.filter((x) => x.os).map((x) => [x.os, t(x.idrac?.serviceTag)]));
+  const tagOf = (e) => { if (heldTag.has(e)) return heldTag.get(e); const l = mates.get(`${lc(e.vcenterId)}\n${lc(e.name)}`) || []; return l.every(Boolean) ? l.join(' ') : ''; };   // 여럿이면 어느 것의 짝인지 모른다 — 이어 적어 어느 태그와도 같지 않게(버리지 않는 쪽)
   for (const [k, list, reg] of [['os', os, BM], ['idrac', idrac, IDR]]) {
     if (!list.length) continue;
-    const r = reg.restoreServersRaw(list);
+    const r = k === 'os' ? reg.restoreServersRaw(list, { tagOf }) : reg.restoreServersRaw(list);
     if (!r.ok) return { ok: false, code: r.code, reason: r.reason, ...out };
-    if (r.renamed?.length && k === 'idrac') carryCopies(r.renamed);   // 공통 계정의 사본 기록(항목 id)을 새 id 로도 — 실패해도 되살리기는 되돌리지 않는다
+    if (r.renamed?.length && k === 'idrac') { const now = new Map(IDR.loadRegistry().map((e) => [String(e.id), e])); carryCopies(r.renamed, { entryOf: (id) => now.get(id) || null }); }   // 공통 계정의 사본 기록(항목 id)을 새 id 로 — 실패해도 되살리기는 되돌리지 않는다
     const not = new Set(r.skipped.map(String));
     for (const x of items) if (x[k] && !not.has(String(x[k].id))) put.add(lc(x.name));
+    const near = new Set((r.twins || []).map(String)); for (const x of items) if (x[k] && near.has(String(x[k].id))) twin.add(lc(x.name));
     out[k] = r.restored.length; out.skipped += r.skipped.length; out.inheritAsleep += r.inheritAsleep || 0;
   }
   const gone = new Set(items.map((x) => lc(x.name)));
   save(cache.items.filter((x) => !gone.has(lc(x.name))));
-  return { ok: true, ...out, servers: put.size };
+  return { ok: true, ...out, servers: put.size, ...(twin.size ? { twins: twin.size } : {}) };
 }
 
 /**
@@ -187,13 +192,13 @@ export function settleHold(agent, { appliedSig = '', rejected = null } = {}, { E
   if (cut) save([...keep, ...back]);
   if (!back.length) return { ok: true, dropped, restored: 0 };
   const r = giveBack(back, { BM, IDR });
-  return r.ok ? { ok: true, dropped, restored: r.servers, skipped: r.skipped } : { ok: false, dropped, restored: 0, code: r.code };
+  return r.ok ? { ok: true, dropped, restored: r.servers, skipped: r.skipped, ...(r.twins ? { twins: r.twins } : {}) } : { ok: false, dropped, restored: 0, code: r.code };
 }
 
 /** 정리 결과 한 줄(콘솔) — 한 일이 없으면 ''. 넣지 않은 것만 있어도 말한다(보관이 지워졌다). */
 export function settleText(r = {}) {
   if (!r.dropped && !r.restored && !r.skipped) return '';
-  return `옮긴 중앙 항목 ${r.dropped || 0}대 지움 · 이동 취소 ${r.restored || 0}대 되살림${r.skipped ? ` · 이미 중앙에 등록되어 넣지 않은 등록 ${r.skipped}건` : ''}`;
+  return `옮긴 중앙 항목 ${r.dropped || 0}대 지움 · 이동 취소 ${r.restored || 0}대 되살림${r.skipped ? ` · 이미 중앙에 등록되어 넣지 않은 등록 ${r.skipped}건` : ''}${r.twins ? ` · 같은 법인에 이름이 같은 다른 서버가 있음 ${r.twins}대(한쪽 이름을 바꾸세요)` : ''}`;
 }
 
 /** 관리자가 한 대를 되살린다(엣지가 답하지 않을 때). 배포 행이 남아 있으면 거절 — 먼저 빼야 두 곳이 같은 서버를 열지 않는다. */

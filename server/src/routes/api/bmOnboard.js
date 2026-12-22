@@ -200,7 +200,7 @@ export function registerBmOnboard(api, deps = {}) {
       } catch { judge = null; }
       const PK = await import('../../bmusage/purposeKey.js');
       const all = [...(tg.targets || []), ...(tg.skipped || [])];
-      names = new Set(all.filter((x) => x?.name).map((x) => String(x.name).toLowerCase()));
+      names = (await import('../../bmusage/onboard/missing.js')).fleetNames(all);
       tagMap = PK.tagTargetsOf(all, judge);   // 엣지 배포 적용(edgeApply.js)과 같은 함수(3차 재확인 H1)
     } catch { tagMap = null; names = null; }
     const ownerTier = await isOwnerTier(req);
@@ -208,7 +208,7 @@ export function registerBmOnboard(api, deps = {}) {
     return RUN.buildOnboardCtx({
       D, corps, isEdge, myCorps, edgeOf, rttOf, ownerTier,
       tagTarget: (tag) => (tagMap ? tagMap.get(String(tag).toLowerCase()) || null : null),   // G1: 대상을 못 읽으면 용도 · 역할은 적용하지 않는다(전역 태그로 쓰지 않게)
-      fleetHas: names ? ({ name }) => names.has(String(name).toLowerCase()) : null,
+      fleetHas: names ? ({ name, vc }) => names(name, vc) : null,
       canView: (vc) => inUserScope(req.user, snap, vc), canWrite: (vc) => inUserWriteScope(req.user, snap, vc), fullScope: isFullReadWriteScope(req.user, snap),
     });
   };
@@ -341,7 +341,7 @@ export function registerBmOnboard(api, deps = {}) {
     if (!heldInScope(it, (c) => inUserWriteScope(req.user, snap, c), isFullReadWriteScope(req.user, snap))) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인에 쓰기 권한이 없습니다(조회 전용).' });
     const D = await D0();
     const r = await RUN.serialOnboard(async () => HOLD.restoreHeld(it.name, D));
-    logAudit({ user: who(req), action: 'bm-usage.onboard.held-restore', target: it.name, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code, os: r.os, idrac: r.idrac, skipped: r.skipped, inheritAsleep: r.inheritAsleep }).slice(0, 200),
+    logAudit({ user: who(req), action: 'bm-usage.onboard.held-restore', target: it.name, ip: req.ip || '', detail: JSON.stringify({ ok: !!r.ok, code: r.code, os: r.os, idrac: r.idrac, skipped: r.skipped, inheritAsleep: r.inheritAsleep, twins: r.twins }).slice(0, 200),
       ...(r.ok ? auditChangeFields({ held: true, osRegistered: false, idracRegistered: false }, { held: false, osRegistered: r.os > 0, idracRegistered: r.idrac > 0 }) : {}) });
     send(res, r);
   });

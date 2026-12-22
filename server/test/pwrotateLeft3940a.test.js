@@ -27,6 +27,7 @@ const T = await import('../src/pwrotate/targets.js');
 const C = await import('../src/pwrotate/classify.js');
 const Pr = await import('../src/pwrotate/prune.js');
 const { pwDb } = await import('../src/pwrotate/db.js');
+(await import('./_pwTargets.js')).stillRegistered(R, pwDb);   // 재검증은 지금 등록된 서버에만 접속한다(73회차)
 
 /* ── 가짜 서버 · 통로 ── */
 const servers = new Map();   // key → { <account>: 값, _policyOnce, _changes, _onChange }

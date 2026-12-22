@@ -32,6 +32,7 @@ const W = await import('../src/agent/pwrotateWorker.js');
 const { runTarget } = await import('../src/pwrotate/engine.js');
 const { createGuestChannel } = await import('../src/pwrotate/chGuest.js');
 const { pwDb } = await import('../src/pwrotate/db.js');
+(await import('./_pwTargets.js')).stillRegistered(R, pwDb);   // 재검증은 지금 등록된 서버에만 접속한다(73회차)
 
 /* ── 가짜 서버 · 통로 ── */
 const servers = new Map();   // key → { <account>: 값, _login:'root'|…, _policy, _suErrorOnce, _locked:Set, _logins:[], _changes }

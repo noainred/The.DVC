@@ -58,8 +58,8 @@ test('같은 값 거절 — 앞 장비에서 확인한 값과 같다고 새 장�
 });
 
 test('짝 메모 — 짝이 그 값을 **다른 주소에서** 바꿨으면 이 서버를 바꾼 것이 아니다(메모 · 표지 없음 — 차단기에 센다) · 같은 주소에서 바꿨으면 붙는다', async () => {
-  for (let [id, was, hint] of [['tw1', '10.71.2.1', null], ['tw2', '10.71.2.9', 'twin'], ['tw3', '', null]]) {
-    const now = '10.71.2.9'; const unknown = !was; was ||= now; hosts.clear(); hosts.set(was, { admin: OLD }); hosts.set(now, was === now ? { admin: OLD } : { admin: 'Somebody#Else-1' });
+  for (let [id, was, hint, now = '10.71.2.9'] of [['tw1', '10.71.2.1', null], ['tw2', '10.71.2.9', 'twin'], ['tw3', '', null], ['tw4', '10.71.2.07', 'twin', '10.71.2.7']]) {   // tw4: 표기만 다른 같은 주소(73회차 R73W-8)
+    const unknown = !was; was ||= now; hosts.clear(); hosts.set(was, { admin: OLD }); hosts.set(now, was === now ? { admin: OLD } : { admin: 'Somebody#Else-1' });
     const camp = `짝 ${id}`; const op1 = await mk(camp, [bm(id, was)]); await run(op1); assert.equal(row(op1, `bm:${id}`).state, 'changed'); await R.closeOp(op1.id, {});
     if (unknown) db.run('UPDATE ledger SET cur_ep = ? WHERE key = ?', '', `bm:${id}`);   // 어디서 확인했는지 모르는 옛 값
     const rows = linked([vm(id, now), bm(id, now)]); assert.equal(rows[0].twin.key, `bm:${id}`, '대상 목록은 지금 주소로 짝을 짓는다');

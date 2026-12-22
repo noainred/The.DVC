@@ -28,6 +28,7 @@ const C = await import('../src/pwrotate/classify.js');
 const { sanitizeResults } = await import('../src/pwrotate/sanitize.js');
 const { runTarget } = await import('../src/pwrotate/engine.js');
 const { pwDb } = await import('../src/pwrotate/db.js');
+(await import('./_pwTargets.js')).stillRegistered(R, pwDb);   // 재검증은 지금 등록된 서버에만 접속한다(73회차)
 
 /* ── 가짜 서버 · 통로(대상 key → 서버 객체. 두 key 가 같은 객체면 같은 서버의 두 통로다) ── */
 const OLD = 'Old#Pass1-admin'; const OLD_ROOT = 'Old#Root1-root';

@@ -21,6 +21,7 @@ const E = await import('../src/pwrotate/edgeOps.js');
 const St = await import('../src/pwrotate/settings.js');
 const T = await import('../src/pwrotate/targets.js');
 const { pwDb } = await import('../src/pwrotate/db.js');
+(await import('./_pwTargets.js')).stillRegistered(R, pwDb);   // 재검증은 지금 등록된 서버에만 접속한다(73회차)
 
 const OLD = 'Old#Pass1';
 const servers = new Map();
@@ -152,7 +153,7 @@ test('F4 — 새 값 만들기가 묶음 도중 막히면 오류가 "앞 묶음�
 
 test('이음매 — 러너의 저장 계정 갱신 호출은 전부 회차 id 를 넘긴다(모아 쓰기 실패가 회차별로 세어진다) · 틱은 선점된 회차를 건너뛴다', () => {
   const src = stripComments(fs.readFileSync(new URL('../src/pwrotate/runner.js', import.meta.url), 'utf8'));
-  const calls = src.match(/syncStored\([^;]*?\)\)/g) || [];
+  const calls = src.match(/await syncStored\([^;]*;/g) || [];
   assert.ok(calls.length >= 2);
   for (const c of calls) assert.match(c, /\{ opId: op\.id \}/, c);
   assert.match(src, /_runs\.has\(o\.id\) \|\| _claims\.has\(o\.id\)/);

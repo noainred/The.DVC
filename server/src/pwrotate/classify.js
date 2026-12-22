@@ -60,7 +60,7 @@ export const REASONS = Object.freeze({
   'auth-reject': '인증 거부',
   budget: '시도 상한에 닿아 더 넣지 않음',
   'no-candidate': '넣을 후보가 없음',
-  'endpoint-moved': '주소가 바뀐 서버 — 원장의 비밀번호를 보내지 않음',   // 72회차 R72S-1
+  'endpoint-moved': '주소나 장비가 바뀐 서버 — 원장의 비밀번호를 보내지 않음',   // 72회차 R72S-1 · 73회차 R73S-1
   timeout: '시한 초과',
   network: '접속 실패',
   hostkey: '호스트 키 · 장비 인증서를 신뢰할 수 없음',

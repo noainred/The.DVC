@@ -47,7 +47,7 @@ export default function EdgeView({ d, reload }) {
         {msg ? <div style={{ fontSize: 12, marginTop: 4, color: msg.ok ? 'var(--green)' : 'var(--amber)' }} role="status">{msg.text}</div>
           : copyNote.warn ? <div style={{ fontSize: 12, marginTop: 4, color: 'var(--amber)' }}>{copyNote.warn}</div> : null}
       </div>
-      {d.usageOff ? <div className="bmf-offbar" role="status"><b>이 엣지의 베어메탈 사용률 수집이 꺼져 있습니다</b> — CPU · 메모리가 비어 있는 이유입니다(중앙 설정 › 베어메탈 사용률에서 이 엣지 법인을 켜면 다음 주기부터).</div> : null}
+      {d.usageOff ? <div className="bmf-offbar" role="status"><b>이 엣지의 베어메탈 사용률 수집이 꺼져 있습니다</b> — CPU · 메모리가 비어 있는 이유입니다(중앙의 특수 기능 › 베어메탈 사용률 › 설정에서 이 엣지 법인을 켜면 다음 주기부터).</div> : null}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 260px) minmax(0, 1fr)', gap: 12 }} className="bmf-edge-grid">
         <div className="card" style={{ minWidth: 0, padding: 8 }}>
           <button type="button" className={`bmf-tn${!sel.corp ? ' on' : ''}`} onClick={() => setSel({ corp: '', path: '' })}>전체 <span className="muted">{(d.servers || []).length}</span></button>

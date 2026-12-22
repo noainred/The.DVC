@@ -192,13 +192,13 @@ export function missingFootnotes(rows = []) {
   const kinds = new Set();
   for (const r of rows) for (const k of shownMissing(r)) kinds.add(k);
   const out = [];
-  if (kinds.has('no-os-cred')) out.push('**OS 계정 없음** — 그 서버는 CPU·메모리만(iDRAC 텔레메트리) 읽습니다. 디스크·네트워크·HBA 를 보려면 설정 › 베어메탈 스토리지에 그 호스트를 등록하세요(같은 계정을 두 번 등록하지 않도록 그 등록부를 재사용합니다).');
+  if (kinds.has('no-os-cred')) out.push('**OS 계정 없음** — 그 서버는 CPU·메모리만(iDRAC 텔레메트리) 읽습니다. 디스크·네트워크·HBA 를 보려면 특수 기능 › 베어메탈 스토리지에 그 호스트를 등록하세요(같은 계정을 두 번 등록하지 않도록 그 등록부를 재사용합니다).');
   if (kinds.has('no-idrac')) out.push('**iDRAC 등록 없음** — 수동 태그로 베어메탈이 된 ESXi 호스트일 수 있습니다. OS 계정만 있으면 다섯 지표를 모두 읽습니다.');
-  if (kinds.has('no-idrac-cred')) out.push('**iDRAC 계정 없음** — 설정 › iDRAC 등록에서 계정·비밀번호를 채우세요.');
-  if (kinds.has('os-ambiguous')) out.push('**OS 등록 모호** — 같은 이름 · 주소의 OS 등록이 여럿(주소가 다름)이거나, ‘수집에 추가’ 한 서버에 법인이 지정되지 않은 등록뿐입니다. 어느 장비인지 몰라 OS 로 접속하지 않습니다 — 설정 › 베어메탈 스토리지에서 그 등록에 법인을 지정하세요.');
+  if (kinds.has('no-idrac-cred')) out.push('**iDRAC 계정 없음** — 설정 › iDRAC 서버 등록에서 계정·비밀번호를 채우세요.');
+  if (kinds.has('os-ambiguous')) out.push('**OS 등록 모호** — 같은 이름 · 주소의 OS 등록이 여럿(주소가 다름)이거나, ‘수집에 추가’ 한 서버에 법인이 지정되지 않은 등록뿐입니다. 어느 장비인지 몰라 OS 로 접속하지 않습니다 — 특수 기능 › 베어메탈 스토리지에서 그 등록에 법인을 지정하세요.');
   if (kinds.has('os-foreign')) out.push('**OS 등록 다른 법인** — 이름 · 주소가 맞는 OS 등록이 다른 법인으로 지정돼 있어 쓰지 않습니다(다른 법인 서버의 주소 · 계정으로 접속하지 않게).');
-  if (kinds.has('idrac-disabled')) out.push('**iDRAC 등록 꺼짐** — 그 iDRAC 등록이 ‘사용 안 함’ 이라 그 계정으로 로그인하지 않습니다. 설정 › iDRAC 등록에서 켜면 다음 주기부터 읽습니다.');
-  if (kinds.has('os-disabled')) out.push('**OS 등록 꺼짐** — 그 OS 계정 등록이 ‘사용 안 함’ 이라 SSH 하지 않습니다. 설정 › 베어메탈 스토리지에서 켜면 다음 주기부터 디스크·네트워크·HBA 까지 읽습니다.');
+  if (kinds.has('idrac-disabled')) out.push('**iDRAC 등록 꺼짐** — 그 iDRAC 등록이 ‘사용 안 함’ 이라 그 계정으로 로그인하지 않습니다. 설정 › iDRAC 서버 등록에서 켜면 다음 주기부터 읽습니다.');
+  if (kinds.has('os-disabled')) out.push('**OS 등록 꺼짐** — 그 OS 계정 등록이 ‘사용 안 함’ 이라 SSH 하지 않습니다. 특수 기능 › 베어메탈 스토리지에서 켜면 다음 주기부터 디스크·네트워크·HBA 까지 읽습니다.');
   if (kinds.has('os-edge')) out.push('**OS 등록 엣지 지정** — 그 OS 계정 등록은 엣지 지정이라 이 노드에서는 그 주소 · 계정으로 접속하지 않습니다. 그 엣지 포탈에 이 서버의 OS 등록이 있어야 디스크·네트워크·HBA 를 수집합니다.');
   return out;
 }
@@ -359,7 +359,7 @@ export function detailNotes(detail = {}) {
   if ((detail.osAbsent || []).length) {
     const has = (x) => detail.osAbsent.includes(x);
     if (has('hba')) out.push('**FC HBA 가 없습니다**(또는 드라이버가 올라오지 않았습니다) — 이상이 아니라 그 서버에 해당 항목이 없는 것입니다.');
-    if (has('diskspace')) out.push('디스크 **사용 공간**은 측정할 마운트를 등록해야 나옵니다(설정 › 베어메탈 스토리지).');
+    if (has('diskspace')) out.push('디스크 **사용 공간**은 측정할 마운트를 등록해야 나옵니다(특수 기능 › 베어메탈 스토리지).');
   }
   if (t(detail.osError)) out.push(`OS 수집 실패: ${t(detail.osError)}`);
   // 응답 id 개수 — 서버 상세는 목록 대신 개수(idracSeenIdCount)를 싣는다(id 목록은 화면이 개수만 쓴다).
@@ -537,7 +537,7 @@ export function keyConflictNote(list = []) {
   return `**식별 키가 겹치는 서버 ${arr.length}대**(키 ${keys.length}건)가 있습니다 — ${shown.join(' / ')}${more}.`
     + ' 같은 키를 쓰면 **한 서버의 값이 다른 서버 것으로 보이고**(추이 · 최신값 · 인증 정지가 섞입니다) 오류도 나지 않아,'
     + ' 이 서버들은 **수집하지 않습니다**(대상이 아닌 서버 › 키 충돌). 서비스태그가 비어 이름·내부 id·IP 로 키가 정해진 경우가 대부분이니'
-    + ' 설정 › iDRAC 등록에서 **서비스태그를 채우면** 키가 갈려 다음 주기부터 수집합니다. 이미 쌓인 값은 섞여 있을 수 있습니다(지우지 않았습니다).';
+    + ' 설정 › iDRAC 서버 등록에서 **서비스태그를 채우면** 키가 갈려 다음 주기부터 수집합니다. 이미 쌓인 값은 섞여 있을 수 있습니다(지우지 않았습니다).';
 }
 
 /** 보존·행 수 안내 — 서버가 준 값으로만 만든다(숫자를 박지 않는다). */
@@ -884,7 +884,7 @@ export function unassignedNote(info = null) {
   const by = info.byCause || {};
   const items = [];
   if (by['registry-no-vc']) {
-    items.push(`**iDRAC 등록에 법인이 비어 있음 ${by['registry-no-vc']}대** — 설정 › iDRAC 등록에서 각 서버의 법인을 고르거나, Physical Server › 통합 인벤토리에서 **일괄 지정**하세요.`);
+    items.push(`**iDRAC 등록에 법인이 비어 있음 ${by['registry-no-vc']}대** — 설정 › iDRAC 서버 등록에서 각 서버의 법인을 고르거나, Physical Server › 통합 인벤토리에서 **일괄 지정**하세요.`);
   }
   if (by['assign-ghost']) {
     items.push(`**지금 없는 법인을 가리킴 ${by['assign-ghost']}대** — 수동 귀속이 삭제된 vCenter 를 가리킵니다. 다시 지정하면 해결됩니다.`);

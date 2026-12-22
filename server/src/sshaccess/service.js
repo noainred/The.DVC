@@ -787,7 +787,7 @@ export function setServersOs({ ids = [], os = '' } = {}) {
  * **그중 한 대(verifyServerId)로 저장 전에 로그인해 본다**(저장하지 않은 비밀번호로 — 실패하면 저장하지 않는다 · 다시 시도하지 않는다).
  * 판정(이름 · OS · 도메인 · 암호화 정책 · 쓰는 서버 · 계층 지정 충돌)은 keyStore.saveAccount(dryRun) · refs.accountUseIssue 그대로.
  */
-export async function saveAccountChecked({ input = {}, verifyServerId = '', by = '', dryRun = false } = {}) {
+export async function saveAccountChecked({ input = {}, verifyServerId = '', by = '', dryRun = false, mustVerify = false } = {}) {
   const si = storesIssue('저장하지 않았습니다'); if (si) return si;
   const dry = KS.saveAccount(input, { dryRun: true });
   if (!dry.ok) return dry;
@@ -804,6 +804,8 @@ export async function saveAccountChecked({ input = {}, verifyServerId = '', by =
     const famAfter = KS.accountFamily({ ...before, ...dry.next });
     const osOk = (s) => !(s.os === 'linux' || s.os === 'windows') || s.os === famAfter;
     const servers = listBmServersRaw().filter((s) => !t(s.agent) && osOk(s) && REFS.effectiveAccountOf(s).accountId === before.id && (REFS.effectiveAccountOf(s).source === 'own' || inheritActive(s)));
+    // mustVerify(비밀번호 일괄 변경의 '작전 단위 다시 판정' — 73회차 R73L-5): 들어가 볼 서버가 등록부에 없으면 저장하지 않는다(쓰는 서버가 전부 엣지로 옮기는 중이면 확인 없이 저장됐다)
+    if (!servers.length && mustVerify) return { ok: false, code: 'no-verify-server', status: 409, reason: '이 계정으로 들어가 볼 서버가 등록부에 없어 저장하지 않았습니다.' };
     if (servers.length) {
       const target = servers.find((s) => s.id === t(verifyServerId, 64));
       if (!target) return { ok: false, code: 'need-verify', status: 409, reason: `이 계정을 쓰는 서버 ${servers.length}대 중 한 대를 골라 새 비밀번호로 먼저 로그인해 보세요(저장 전 확인).`, candidates: servers.slice(0, 50).map((s) => ({ id: s.id, name: s.name || s.host })) };

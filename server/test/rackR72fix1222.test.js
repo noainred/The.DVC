@@ -107,11 +107,10 @@ test('R72S-1 재검증 — 회차 뒤 주소가 바뀐 서버의 옛 주소에�
   const a = await round('c1', 'v1', ['OLD-1']); const b = await round('c1', 'v2', ['OLD-1']); const c = await round('c1', 'v3', ['OLD-1']); assert.deepEqual([a.state, b.state, c.state], ['changed', 'changed', 'changed']);
   // v1: 장비를 새 주소로 옮기고 다음 회차까지 — 옛 주소에는 다른 장비가 있다
   devices.set('10.3.0.9', devices.get('10.3.0.1')); moveTo('v1', '10.3.0.9'); assert.equal((await round('c2', 'v1', [devices.get('10.3.0.9')])).state, 'changed'); devices.set('10.3.0.1', 'SOMEONE'); asked.length = 0;
-  await assert.rejects(R.startVerify(a.op, { re: true }), (e) => e.status === 400 && /접속 주소가 바뀐 1대는 옛 주소에/.test(e.message)); let t = await target(a.op, 'v1'); assert.deepEqual([t.state, /^재검증 안 함 — 이 회차 뒤에 서버의 접속 주소가 바뀌었습니다/.test(t.detail)], ['changed', true]); assert.deepEqual(asked, []); assert.equal((await pwDb()).get('SELECT COUNT(*) AS n FROM ledger_stale').n, 0);
+  await assert.rejects(R.startVerify(a.op, { re: true }), (e) => e.status === 400 && /주소 · 장비가 바뀌었거나 목록에 없는 1대는 비밀번호를 보내지 않으려고/.test(e.message)); let t = await target(a.op, 'v1'); assert.deepEqual([t.state, /^재검증 안 함 — 이 회차 뒤에 서버의 접속 주소가 바뀌었습니다/.test(t.detail)], ['changed', true]); assert.deepEqual(asked, []); assert.equal((await pwDb()).get('SELECT COUNT(*) AS n FROM ledger_stale').n, 0);
   // v2: 그대로 — 원장의 값으로 한 번 확인한다
   const rb = await R.startVerify(b.op, { re: true }); assert.deepEqual([rb.started, rb.moved], [1, 0]); await rb.done; assert.deepEqual(sentTo('10.3.0.2'), [devices.get('10.3.0.2')]); assert.equal((await target(b.op, 'v2')).state, 'changed');
-  // v3: 지금 목록에 없는 서버(엣지 등록부로 옮긴 서버 등) — 원장의 값이 그 뒤 다른 곳에서 확인된 것이면 보내지 않는다, 아니면 예전대로 확인한다
-  assert.equal(IDR.removeServer('v3').ok, true); asked.length = 0; await (await R.startVerify(c.op, { re: true })).done; assert.deepEqual(sentTo('10.3.0.3'), [devices.get('10.3.0.3')]);
+  // v3: 등록은 그대로인데 원장의 값이 다른 곳에서 확인된 것이면 보내지 않는다(목록에서 사라진 서버는 73회차부터 접속하지 않는다 — rackR73fix1222)
   (await pwDb()).run("UPDATE ledger SET cur_ep = ? WHERE key = 'idrac:v3'", JSON.stringify(E.endpointOf('idrac:v3', 'idrac', { host: 'https://10.3.0.77' }))); asked.length = 0; await (await R.startVerify(c.op, { re: true })).done; assert.deepEqual(asked, []); t = await target(c.op, 'v3'); assert.deepEqual([t.state, /^재검증 안 함/.test(t.detail)], ['changed', true]);
   // 그 사이 엣지가 맡게 된 서버 — 중앙이 직접 접속하지 않고 그 엣지에 시킨다
   addI('v4', '10.3.0.4'); devices.set('10.3.0.4', 'OLD-1'); const d = await round('c1', 'v4', ['OLD-1']); assert.equal(d.exec, 'local'); assert.equal(IDR.updateServer('v4', { vcenterId: 'vcE' }).ok, true); asked.length = 0; EDGE._resetForTest();
@@ -124,7 +123,7 @@ test('R72S-2 끝난 계정 · 거부된 조합은 그 접속처의 것만 — �
   assert.equal((await round('dd', 'd1', [])).state, 'skipped', '그대로인 서버는 같은 작전에서 건너뛴다');
   assert.equal((await V.targetsWithStatus('idrac')).rows.find((r) => r.key === 'idrac:d1').ledger.moved, undefined);
   moveTo('d1', '10.4.0.2'); devices.set('10.4.0.2', 'BAD-9');
-  const row = (await V.targetsWithStatus('idrac')).rows.find((r) => r.key === 'idrac:d1'); assert.deepEqual([row.ledger.phase, row.ledger.moved], ['verified', true]); assert.equal(JSON.stringify(row).includes('10.4.0.1'), false, '접속처 자체는 싣지 않는다');
+  const row = (await V.targetsWithStatus('idrac')).rows.find((r) => r.key === 'idrac:d1'); assert.deepEqual([row.ledger.phase, row.ledger.moved], ['verified', 'addr']); assert.equal(JSON.stringify(row).includes('10.4.0.1'), false, '접속처 자체는 싣지 않는다');
   const st = await L.attemptState('idrac:d1', { ep: E.endpointOf('idrac:d1', 'idrac', { host: 'https://10.4.0.2' }) }); assert.deepEqual([st.rejected.size, st.rejectsTotal], [0, 1]);
   const old = await L.attemptState('idrac:d1', { ep: E.endpointOf('idrac:d1', 'idrac', { host: 'https://10.4.0.1' }) }); assert.deepEqual([old.rejected.size, old.rejectsTotal], [1, 1]); assert.equal((await L.attemptState('idrac:d1')).rejected.size, 1);
   const t = await round('dd', 'd1', ['BAD-9']); assert.equal(t.state, 'changed', JSON.stringify(t)); assert.notEqual(devices.get('10.4.0.2'), 'BAD-9');
@@ -158,7 +157,7 @@ test('R72S-1 옛 저장소 — cur_ep 칸이 없던 원장을 여는 중에 채�
   db.conn.exec('ALTER TABLE ledger DROP COLUMN cur_ep'); assert.equal(cols().includes('cur_ep'), false); DB._closePwDbForTest(); db = await pwDb(); assert.equal(cols().includes('cur_ep'), true);
   const after_ = Object.fromEntries(db.all('SELECT key, cur_ep FROM ledger').map((r) => [r.key, r.cur_ep])); for (const r of before) assert.deepEqual([r.key, after_[r.key] && E.endpointDiffers(JSON.parse(after_[r.key]), JSON.parse(r.cur_ep))], [r.key, false]);
   assert.equal(after_['idrac:lost'], ''); assert.equal(JSON.parse(after_['idrac:two']).h, 'https://10.5.0.1'); assert.equal(JSON.parse(after_['idrac:seen']).h, 'https://10.5.0.2');
-  assert.deepEqual(await L.currentValueAt('idrac:lost', 'root', E.endpointOf('idrac:lost', 'idrac', { host: 'https://10.5.0.1' })), { ok: false, reason: 'endpoint-moved', was: '' });
+  assert.deepEqual(await L.currentValueAt('idrac:lost', 'root', E.endpointOf('idrac:lost', 'idrac', { host: 'https://10.5.0.1' })), { ok: false, reason: 'endpoint-moved', was: '', by: '' });
   assert.equal((await L.currentValueAt('idrac:o1', 'root', E.endpointOf('idrac:o1', 'idrac', { host: 'https://10.5.0.1' }))).value, p1); assert.deepEqual(await L.currentValueAt('idrac:none', 'root', null), { ok: false, reason: 'empty' });
   DB._closePwDbForTest(); db = await pwDb(); assert.equal(db.get("SELECT cur_ep FROM ledger WHERE key = 'idrac:lost'").cur_ep, '', '모름은 다시 찾지 않는다'); assert.equal((await round('e2', 'o1', [])).state, 'changed');
 });
@@ -168,9 +167,9 @@ test('R72S-1 대상 기록 — VM 은 고유 번호 · ESXi 는 서비스 태그
   const rowOf = (kind, key) => T.composeTargets({ kind, ...inv }).find((r) => r.key === key); assert.equal(rowOf('os', 'vm:vcC:vm-7').uuid, '5012-AB'); assert.equal(rowOf('esxi', 'esxi:vcC:host-3').uuid, 'TAG9');
   const op = await O.createOp({ campaign: 'f1', kind: 'os', method: 'random', candidates: ['OLD-1'], accounts: { linux: ['root'], linuxLogin: ['root'] }, pilotCount: 1 }, { by: 'alice', _targets: { rows: [{ ...rowOf('os', 'vm:vcC:vm-7'), channel: 'guest', noChannel: '', exec: 'local' }] } });
   assert.equal(JSON.parse((await pwDb()).get('SELECT ref FROM op_targets WHERE op_id = ?', op.id).ref).uuid, '5012-AB'); await R.closeOp(op.id, { cancel: true });
-  // currentValue(접속처를 보지 않는다)를 부르는 곳 — 방금 검증한 값을 저장 계정에 쓰는 두 곳(runner)과 견주는 한 곳(credsync)뿐이다. 늘리려면 서버로 보내는 값이 아닌지 먼저 본다.
+  // currentValue(접속처를 보지 않는다)를 부르는 곳 — 방금 검증한 값을 저장 계정에 쓰는 두 곳(runner)과 견주는 두 곳(credsync · unsaved — 등록부의 저장 값과)뿐이다. 늘리려면 서버로 보내는 값이 아닌지 먼저 본다.
   const calls = {}; const dir = new URL(`${S}/pwrotate/`, import.meta.url); for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) { const n = (stripComments(fs.readFileSync(new URL(f, dir), 'utf8')).match(/\bcurrentValue\(/g) || []).length; if (n) calls[f] = n; }
-  assert.deepEqual(calls, { 'credsync.js': 1, 'ledger.js': 1, 'runner.js': 2 });
+  assert.deepEqual(calls, { 'credsync.js': 1, 'ledger.js': 1, 'runner.js': 2, 'unsaved.js': 1 });
 });
 
 test('R72S-4 엣지가 실행한 대상의 메모 — 보관한 항목은 갱신하고, 엣지 등록부는 회차 메모를 보라고 한다(그대로라고 하지 않는다)', async () => {

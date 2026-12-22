@@ -148,7 +148,7 @@ const HELP = `받는 곳(ssh-keys-inbox)에 개인키를 놓는 도구 — 승�
   import --stdin   --corp <vCenter id> ...   (root 소유 런처가 키를 넘길 때)
 
   · 키 파일은 0600(남이 읽을 수 없음)이어야 합니다. root 키는 'sudo vmware-portal-keys import …' 로 넘기세요.
-  · 이 도구는 키 저장소를 바꾸지 않습니다 — 화면 '설정 › SSH 공용 접속 › 받는 곳' 에서 지문을 확인하고 승인하세요.`;
+  · 이 도구는 키 저장소를 바꾸지 않습니다 — 화면 '설정 › 보안 › 서버 접속(SSH · Windows) › 받는 곳' 에서 지문을 확인하고 승인하세요.`;
 
 export async function main(argv = process.argv.slice(2), { out = (s) => process.stdout.write(`${s}\n`), err = (s) => process.stderr.write(`${s}\n`), hostname = os.hostname(), now = Date.now(), stdinText = null } = {}) {
   // root 로는 root 소유 런처가 부를 때만(VP_LAUNCHER=1 — 서비스 계정이 root 인 설치본은 앱 트리도 root 소유다). 이 검사는 안내다 — 경계는 런처가 권한을 내리는 것.
@@ -175,7 +175,7 @@ export async function main(argv = process.argv.slice(2), { out = (s) => process.
   if (!r.ok) { err(`✖ ${r.message}`); return EXIT[r.code] || EXIT.io; }
   out(`✔ 받는 곳에 놓았습니다: ${r.path}`);
   out(r.encrypted ? '  passphrase 로 잠긴 키입니다 — 승인할 때 화면에서 passphrase 를 넣으세요(지문은 그때 보입니다).' : `  지문 ${r.fingerprint} · ${r.algo}${r.bits ? ` ${r.bits}비트` : ''}`);
-  out('  다음: 포탈 화면 › 설정 › SSH 공용 접속 › 받는 곳 — 이 지문을 확인하고 승인(OTP)하세요.');
+  out('  다음: 포탈 화면 › 설정 › 보안 › 서버 접속(SSH · Windows) › 받는 곳 — 이 지문을 확인하고 승인(OTP)하세요.');
   out('        집중 모니터링 접속 준비에 쓰려면 승인한 키의 허용 기능에 \'집중 모니터링 접속 준비\' 를 켜고 법인 공통 계정(root)의 키로 정하세요.');
   if (o.server) out(`  ⓘ 서버 폴더는 SSH 공용 접속에 등록된 서버 이름(대소문자 무시 · 그 법인)과 같아야 합니다 — 다르면 화면에 '알 수 없는 폴더' 로 보입니다.`);
   out('  ⓘ 원본 키 파일은 그대로 있습니다. 승인하면 받는 곳의 사본은 포탈이 지웁니다.');

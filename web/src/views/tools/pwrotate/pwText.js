@@ -190,6 +190,11 @@ export function folderRows(node, out = []) {
 }
 
 /**
+ * 새로 만든 값이 지금 값과 같은지 견주지 못한 수의 말(값 없음). 까닭은 여럿이다(서버 `ledger.sameAsCurrent`) — '읽지 못해' 하나로 단정하지 않는다(73회차 R73W-1: 원장에서 잘 열리는 값인데 읽지 못했다고 했다).
+ */
+export const uncomparedText = (n) => (n > 0 ? `지금 값과 같은지 견주지 못한 값이 ${n}개 있습니다 — 원장의 현재 값을 읽지 못했거나, 지금 그 서버의 값이라고 볼 수 없습니다(거부됨 · 다른 값으로 로그인함 · 확인한 뒤 주소나 장비가 바뀜).` : '');
+
+/**
  * 대상 한 줄의 '비밀번호 상태' — 돌고 있는 회차의 상태가 있으면 그것, 없으면 원장 단계.
  * @returns {{k:string, label:string, tone:string}}
  */
@@ -197,10 +202,10 @@ export function rowStatus(r, stateLabel = {}) {
   if (r?.op?.state && r.op.state !== 'excluded' && r.op.state !== 'skipped') {
     const st = r.op.state;
     if (st === 'pending') return r.ledger?.phase === 'verified' ? { k: 'queued', label: '다시 변경 대기', tone: 'blue' } : { k: 'queued', label: '변경 대기', tone: 'blue' };
-    return { k: st, label: stateLabel[st] || st, tone: stateTone(st) };
+    if (!(st === 'changed' && r.ledger?.phase === 'verified' && r.ledger.moved)) return { k: st, label: stateLabel[st] || st, tone: stateTone(st) };   // 회차가 열려 있어도 바꾼 뒤 주소 · 장비가 바뀌었으면 '변경됨' 이 아니다(73회차 R73W-5 — 닫아야 보였다)
   }
   const ph = r?.ledger?.phase;
-  if (ph === 'verified' && r.ledger.moved) return { k: 'none', label: '주소 바뀜 · 다시 확인', tone: 'amber' };   // 앞 주소에서 확인한 값이다(72회차 R72S-2)
+  if (ph === 'verified' && r.ledger.moved) return { k: 'none', label: `${r.ledger.moved === 'device' ? '서버' : '주소'} 바뀜 · 다시 확인`, tone: 'amber' };   // 앞 주소 · 앞 장비에서 확인한 값이다(72회차 R72S-2 · 73회차 R73S-1)
   if (ph === 'verified') return { k: 'changed', label: '변경 · 검증됨', tone: 'green' };
   if (ph === 'sent' || ph === 'check') return { k: 'check', label: LEDGER_PHASE[ph], tone: 'red' };
   if (ph === 'planned') return { k: 'queued', label: '변경 예정', tone: 'blue' };

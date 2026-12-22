@@ -34,6 +34,7 @@ const C = await import('../src/pwrotate/classify.js');
 const RT = await import('../src/routes/admin/pwrotate.js');
 const TX = await import('../../web/src/views/tools/pwrotate/pwText.js');
 const { pwDb } = await import('../src/pwrotate/db.js');
+(await import('./_pwTargets.js')).stillRegistered(R, pwDb);   // 재검증은 지금 등록된 서버에만 접속한다(73회차)
 const { stripComments } = await import('./_stripComments.js');
 const db = await pwDb();
 

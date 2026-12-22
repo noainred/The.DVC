@@ -68,6 +68,8 @@ test('R70W-1 ① 되살리기 판정 — 같은 서버(태그 · 같은 법인�
   const w = { ...e, id: 'web', name: 'web', serviceTag: '' }; const far = { id: 'web', name: 'web', serviceTag: '', vcenterId: 'vcP', host: 'h9' };
   assert.deepEqual([far, { ...far, serviceTag: 'X9' }, { ...far, name: 'z', host: 'h1' }, { ...far, host: 'h1' }, { ...far, vcenterId: '' }, { ...far, name: 'z', vcenterId: 'vcE' }, { ...far, name: 'z', vcenterId: '' }].map((x) => plan([x], w)), ['web-2', 'web-2', 'web-2', 'same', 'same', 'same', 'same']);
   assert.equal(plan([{ ...far, id: 'X9', serviceTag: 'X9' }], { ...w, id: 'X9' }), 'same', '한쪽의 태그가 그 id 다');
+  // 73회차 R73S-2: 주소에서 온 이름은 이름이 아니다 — id 가 태그여도 태그가 다르면 다른 장비다
+  const ip = { ...e, name: '10.1.1.1', host: 'https://10.1.1.1' }; assert.equal(plan([{ ...ip, serviceTag: 'NEW1', vcenterId: 'vcP' }], ip), 'T1-2'); assert.equal(plan([{ ...ip, name: 's1', serviceTag: 'NEW1', vcenterId: 'vcP' }], { ...ip, name: 's1' }), 'same');
   assert.equal(plan([], { ...e, vcenterId: '' }), 'T1'); assert.equal(plan([{ id: 'x', name: 'x9', vcenterId: 'vcE', host: 'h1' }], { ...e, vcenterId: '' }), 'T1');
   // 한 번에 여러 건 — 보관끼리도 겹치지 않는다 · 원본은 바꾸지 않는다
   const p = planRestore([], [e, { ...e, id: 'T9' }, { ...e, id: 'T7', name: 's7', serviceTag: 'T7' }], opt); assert.deepEqual([p.add.map((x) => x.id), p.same], [['T1'], ['T9', 'T7']]); assert.notEqual(p.add[0], e);

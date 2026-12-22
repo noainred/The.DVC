@@ -189,7 +189,7 @@ test('iDRAC 공통 계정 — 사본을 둔 장비(지금 등록부에 있는 De
   let r = await C.syncSharedForOp(op.id, { by: 'alice', _deps: deps() });
   // a1: d1 · d2 검증(HPE · OME · 지워진 id 는 세지 않는다) → 갱신 · a2: d4 미검증 → 낡음 · a3: 장비 계정이 다르다 → 이 값으로 검증된 장비가 없다(세지 않는다 — 스캔 대역과 같은 규칙) · a4: OS 계정 — 이 길로 쓰지 않는다 · a5: 남은 사본 없음
   assert.deepEqual(r.idracAccounts, { updated: 1, stale: 1, failed: 0 });
-  assert.deepEqual(saved, [[{ id: 'a1', password: NEW }, { by: 'alice' }]]); assert.deepEqual(marks, [{ clear: ['gone', 'd6', 'om'] }], '이 회차가 바꾸지 않은 사본(HPE 등)의 표지를 지운다 — 온보딩 적용이 새 값으로 덮지 않게(2026-12-22)');
+  assert.deepEqual(saved, [[{ id: 'a1', password: NEW }, { by: 'alice' }]]); assert.deepEqual(marks, [{ accountId: 'a1', clear: ['gone', 'd6', 'om'] }], '이 회차가 바꾸지 않은 사본(HPE 등)의 표지를 지운다 — 온보딩 적용이 새 값으로 덮지 않게(2026-12-22)');
   assert.match(C.sharedSyncNote(r), /iDRAC 공통 계정 — 갱신 1 · 건너뜀 1/); assert.equal(JSON.stringify(r).includes(NEW), false);
   r = await C.syncSharedForOp(op.id, { _deps: deps({ saveAccount: () => ({ ok: true, droppedSecrets: ['password'] }) }) });
   assert.deepEqual(r.idracAccounts, { updated: 0, stale: 2, failed: 1 }, '저장소가 비밀번호를 버렸다고 답하면 갱신이 아니다');

@@ -13,6 +13,17 @@ export const BUCKETS = Object.freeze(['both', 'os', 'idrac', 'none', 'unassigned
 const looksFqdn = (s) => /^[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))+$/i.test(s) && !/^\d+(\.\d+){3}$/.test(s);
 
 /**
+ * 함대에 그 이름의 서버가 있는가 — **같은 법인**의 것만(한쪽이 미귀속이면 같은 것으로). 이름은 법인 안에서만 뜻이 있다(rowIdentity.js): 다른 법인의 같은 이름 때문에 OS 만 등록한 서버가
+ * 누락 점검 · 올리기 경고에서 빠졌다(73회차 R73L-4). 누락 점검과 올리기 경고(routes/api/bmOnboard.js fleetHas)가 같은 판정을 쓴다.
+ * @returns {(name:string, vc:string)=>boolean}
+ */
+export function fleetNames(list = []) {
+  const by = new Map();
+  for (const x of list) { const n = t(x?.name).toLowerCase(); if (!n) continue; if (!by.has(n)) by.set(n, new Set()); by.get(n).add(t(x.vcenterId)); }
+  return (name, vc) => { const c = by.get(t(name).toLowerCase()); return !!c && (!t(vc) || c.has('') || c.has(t(vc))); };
+}
+
+/**
  * @param {object} p
  * @param {object[]} p.targets    이 노드 대상(resolveTargets.targets — publicTarget 이전이어도 osHost 는 읽지 않는다)
  * @param {object[]} p.skipped    resolveTargets.skipped
@@ -27,9 +38,9 @@ export function missingCheck({ targets = [], skipped = [], entryByKey = new Map(
     // 4회차 점검 D2: 경로로 쓰는 등록(osHost.id)뿐 아니라 **대상 해석이 이 함대 서버에 고른 등록**(osRegId — 꺼짐 · 엣지 지정 · 위임 · 법인 꺼짐 · 경로 없음 갈래)도
     //   ‘함대에 있음’ 이다(pickOsEntry 결과 그대로 — 새 대조 없음). 1회차 D3 · D4 뒤 그 등록이 경로에서 빠져, 이름이 함대와 다르면 여기 한 번 더 나왔다.
     const usedIds = new Set([...targets.flatMap((x) => [t(x.osHost?.id), t(x.osRegId)]), ...skipped.map((x) => t(x.osRegId))].filter(Boolean));
-    const names = new Set([...targets, ...skipped].map((x) => t(x.name).toLowerCase()).filter(Boolean));
+    const inFleet = fleetNames([...targets, ...skipped]);
     for (const e of osRegistry) {
-      if (!e || usedIds.has(t(e.id)) || names.has(t(e.name).toLowerCase())) continue;
+      if (!e || usedIds.has(t(e.id)) || inFleet(e.name, e.vcenterId)) continue;
       rows.push({ key: `os:${t(e.id)}`, name: t(e.name), serviceTag: '', vcenterId: t(e.vcenterId), via: 'local', paths: [], bucket: 'untracked', reason: 'registry-only', idracHost: '', osHost: t(e.host), missing: [] });
     }
   }

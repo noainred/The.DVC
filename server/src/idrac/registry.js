@@ -337,9 +337,20 @@ export function removeServersBatch(ids = []) {
 export function restoreServersRaw(entries = []) {
   const list = loadRegistry();
   if (loadErr.get()) return { ok: false, code: 'registry-unreadable', reason: 'iDRAC 등록부를 읽지 못해 되살리지 않았습니다.' };
-  const p = planRestore(list, entries, { addrOf: (s) => canonIdracForm(String(s.host ?? '').slice(0, HOST_MAX_LEN)).host.toLowerCase() });
+  const p = planRestore(list, entries, { addrOf: restoreAddr });
   if (p.add.length) saveRegistry([...list, ...p.add]);
-  return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same, renamed: p.renamed };
+  return { ok: true, restored: p.add.map((s) => s.id), skipped: p.same, renamed: p.renamed, twins: p.twins };
+}
+
+const restoreAddr = (s) => canonIdracForm(String(s.host ?? '').slice(0, HOST_MAX_LEN)).host.toLowerCase();
+/**
+ * 보관한 항목을 지금 되살리면 id 가 바뀌는 것의 (앞) id 들 — 그 id 의 등록 항목은 보관한 서버가 아니라 **다른 서버**다(같은 서버를 다시 등록한 것이면 들지 않는다 — 되살리기와 같은 판정).
+ *   공통 계정의 사본 기록은 등록 id 라, 이 판정이 없으면 그 다른 서버를 사본으로 읽는다(73회차). 쓰지 않는다.
+ */
+export function idsOfOtherServer(held = []) {
+  const ids = new Set(_loadFrozen().map((s) => String(s.id)));
+  if (!held.some((e) => ids.has(String(e.id)))) return new Set();
+  return new Set(planRestore(_loadFrozen(), held, { addrOf: restoreAddr }).renamed.map(([from]) => from));
 }
 
 /** 표지 고치기 하나(순수) — 항목 → 새 항목(바뀔 것이 없으면 같은 객체). 등록부와 이동 보관(moveHold.js)이 같은 규칙을 쓴다. */

@@ -14,7 +14,9 @@ import { pushAll } from '../util/pushAll.js';
 
 // 3차 재확인 보강: 전각 · 호환 문자는 NFKC 로 · 0폭 문자(ZWSP · ZWJ · BOM · 방향 표시)는 지운다 — ‘To Be Filled By O.E.M.’ 에 0폭 문자를 붙여 목록을 비켜 가지 않게.
 const ZW_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]/g;
-const norm = (v) => String(v ?? '').slice(0, 256).normalize('NFKC').replace(ZW_RE, '').trim().toLowerCase().slice(0, 128);
+const ASCII_RE = /^[\x20-\x7e]*$/;
+const nfkc = (s) => (ASCII_RE.test(s) ? s : s.normalize('NFKC').replace(ZW_RE, ''));   // 영문 · 숫자뿐이면 정규화해도 같은 글자다 — 등록부 전체(수천 항목)를 볼 때 부르지 않는다
+const norm = (v) => nfkc(String(v ?? '').slice(0, 256)).trim().toLowerCase().slice(0, 128);
 const alnumOf = (n) => n.replace(/[^a-z0-9]/g, '');
 
 /** 알려진 공통 기본값(소문자 · BIOS/IPMI/화이트박스가 채우는 자리표시). 꼴 판정(isPlaceholderTag)이 짧은 값 · 반복 · 연속 숫자를 따로 잡는다. */
@@ -39,6 +41,15 @@ export function isPlaceholderTag(tag) {
   if (/^(.)\1*$/.test(a)) return true;             // 길이 128 상한 · 앵커 — 선형
   return SEQ.some((s) => s.includes(a));
 }
+
+/**
+ * 두 등록이 같은 장비인지 견줄 때 쓸 태그(소문자 · 73회차) — 화이트박스 기본값이면 ''(같다 · 다르다 어느 쪽의 근거도 아니다). 온보딩의 신원 판정 · 이동 보관 되살리기 · 비밀번호 일괄 변경이 같이 쓴다.
+ *   짧은 값(세 글자 이하)은 글자와 숫자가 함께 있을 때만 태그로 본다 — ‘N/A’ · ‘-’ · ‘0’ 은 태그가 아니다.
+ */
+export const deviceTagOf = (v) => {
+  const x = String(v ?? '').slice(0, 256).trim().toLowerCase();
+  return (alnumOf(x).length < 4 ? /[a-z]/.test(x) && /[0-9]/.test(x) && !KNOWN.has(x) : !isPlaceholderTag(x)) ? x : '';
+};
 
 /**
  * 판정기(순수). rows = 서비스 태그 · 법인이 있는 행(대상 · 대상이 아닌 서버 · 엣지 보관분 대상) · overlapTags = 이 노드 겹침 목록의 태그 ·

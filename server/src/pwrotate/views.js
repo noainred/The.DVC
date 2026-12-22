@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { pwDb, jparse } from './db.js';
 import { SURVEY_LABEL, ESCALATION_LABEL, reasonText } from './classify.js';
 import { loadTargets, KIND_LABEL } from './targets.js';
-import { endpointOfRow, endpointDiffers, sameServer } from './endpoint.js';
+import { endpointOfRow, endpointChange, sameServer } from './endpoint.js';
 import { twinView } from './ops.js';
 
 const s = (v, n = 200) => String(v ?? '').trim().slice(0, n);
@@ -98,11 +98,13 @@ export async function targetsWithStatus(kind = 'os') {
     const st = t.state === 'pending' && t.pre_state && t.pre_state !== 'pending' ? t.pre_state : t.state;
     live.set(t.key, { opId: t.op_id, campaign: t.campaign, state: st, reason: (t.state === 'pending' ? t.pre_reason : t.reason) || '' });
   }
-  // 72회차 R72S-2: 값을 확인한 접속처가 지금 주소와 다르면 '변경 · 검증됨' 이 아니다 — 화면이 그렇게 말하지 않게 표시한다(계정 하나라도 · 접속처 자체는 싣지 않는다)
+  // 72회차 R72S-2: 값을 확인한 접속처가 지금 서버와 다르면 '변경 · 검증됨' 이 아니다 — 화면이 그렇게 말하지 않게 표시한다(계정 하나라도 · 접속처 자체는 싣지 않는다).
+  //   moved = 'addr'(주소가 바뀜) | 'device'(주소는 그대로인데 다른 장비 — 73회차 R73S-1)
   const ledOf = (r) => {
     const l = led.get(r.key); if (!l) return null;
     const here = endpointOfRow(r);
-    return [...(eps.get(r.key) || [])].some((x) => { const ep = jparse(x, null); return endpointDiffers(ep, here) === true && !sameServer(ep, here); }) ? { ...l, moved: true } : l;
+    const by = [...(eps.get(r.key) || [])].map((x) => { const ep = jparse(x, null); return sameServer(ep, here) ? '' : endpointChange(ep, here); }).filter(Boolean);
+    return by.length ? { ...l, moved: by.includes('addr') ? 'addr' : 'device' } : l;
   };
   return {
     vcenters,

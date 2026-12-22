@@ -20,6 +20,7 @@ import { WIN_ACCOUNT_RE } from './windows.js';
 import { TERMINAL, STATES, summarize } from './classify.js';
 import { loadSettings, LIMITS } from './settings.js';
 import { loadTargets, filterTargets, OS_KINDS } from './targets.js';
+import { unsavedNotes } from './unsaved.js';
 
 export const OP_KINDS = Object.freeze(['os', 'esxi', 'idrac']);
 /**
@@ -275,7 +276,7 @@ export function publicTarget(t) {
   const ref = jparse(t.ref, {});
   return {
     key: t.key, seq: t.seq, corp: t.corp, corpName: ref.corpName || t.corp, exec: t.exec, kind: t.kind, type: t.kind, channel: t.channel, name: t.name || '', ip: t.ip || '',
-    ad: t.ad || 'unknown', wave: t.wave, pilot: t.pilot === 1, state: effState(t), rawState: t.state, reason: effReason(t), detail: t.detail || '',
+    ad: t.ad || 'unknown', wave: t.wave, pilot: t.pilot === 1, state: effState(t), rawState: t.state, reason: effReason(t), detail: [t.detail || '', ...unsavedNotes(t.unsaved)].filter(Boolean).join(' · '),
     prechecked: t.pre_at != null, preState: t.pre_state || '', loginAccount: t.login_account || '', escalation: t.escalation || '', accounts: jparse(t.accounts, []),
     folderPath: ref.folderPath ?? null, vcenterId: ref.vcenterId || '', alt: ref.alt || '',
     twin: twinView(ref.twin),   // 같은 서버의 다른 통로 대상(v3.118 — 표시만 · 없으면 null)
@@ -449,7 +450,7 @@ export async function buildTargetInput(op, t, cands) {
   for (const a of new Set([...accounts, 'root'])) {   // 원장에 있는 현재 값이 첫 후보
     const cur = await currentValueAt(t.key, a, ep);
     if (cur.ok) values.push({ account: a, fp: await fingerprint(cur.value), value: cur.value });
-    else if (cur.reason === 'endpoint-moved') moved.push({ account: a, was: cur.was });
+    else if (cur.reason === 'endpoint-moved') moved.push({ account: a, was: cur.was, by: cur.by });
   }
   for (const c of cands) values.push({ account: null, fp: c.fp, value: c.value });
   const st = await attemptState(t.key, { windowMs: set.tryWindowMin * 60_000, ep });

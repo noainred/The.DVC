@@ -190,7 +190,7 @@ export default function PwNew({ status, preset, onClearPreset, onCreated }) {
             </div>
           ))}
           {cands.length < status.maxCandidates ? <div><button type="button" className="btn" onClick={() => setCands((p) => [...p, ''])}>후보 더하기</button></div> : null}
-          <Note>원장에 지난 회차의 값이 있는 서버는 그 값을 맨 먼저 넣습니다. 계정 잠금을 피하려고 계정당 {status.settings.perAccountTries}번 · 서버당 {status.settings.perTargetTries}번까지만 넣고, 한 번 거부된 값은 그 서버에 다시 넣지 않습니다. 후보는 암호화해 저장하고 회차를 닫으면 지웁니다.</Note>
+          <Note>원장에 지난 회차의 값이 있는 서버는 그 값을 맨 먼저 넣습니다(그 뒤로 주소 · 장비가 바뀐 서버에는 넣지 않습니다). 계정 잠금을 피하려고 계정당 {status.settings.perAccountTries}번 · 서버당 {status.settings.perTargetTries}번까지만 넣고, 한 번 거부된 값은 그 서버에 다시 넣지 않습니다. 후보는 암호화해 저장하고 회차를 닫으면 지웁니다.</Note>
         </div>
       </div>
 

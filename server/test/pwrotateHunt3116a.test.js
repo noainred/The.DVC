@@ -22,6 +22,7 @@ const St = await import('../src/pwrotate/settings.js');
 const { verifyTarget } = await import('../src/pwrotate/engine.js');
 const { createEsxiChannel } = await import('../src/pwrotate/chEsxi.js');
 const { pwDb } = await import('../src/pwrotate/db.js');
+(await import('./_pwTargets.js')).stillRegistered(R, pwDb);   // 재검증은 지금 등록된 서버에만 접속한다(73회차)
 
 /* ── 가짜 서버 · 통로 ── */
 const OLD = 'Old#Pass1'; const OLD_ROOT = 'Old#Root1';

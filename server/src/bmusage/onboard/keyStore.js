@@ -306,10 +306,21 @@ export function noteCopies(pairs = [], { now = Date.now() } = {}) {
   const c = commit(d); if (!c.ok) return c;
   return { ok: true, changed, missing };
 }
-/** 되살리면서 등록 id 가 바뀐 항목([[앞 id, 새 id], …] — restorePlan.js)도 그 계정의 사본이다. 앞 id 는 지금 다른 서버의 것이라 건드리지 않는다. */
-export function carryCopies(renamed = [], { now = Date.now() } = {}) {
-  const accs = load().accounts.filter((a) => a.kind === 'idrac');
-  return noteCopies(renamed.map(([from, to]) => [accs.find((a) => a.copies.includes(from))?.id, [to]]).filter(([id]) => id), { now });
+/**
+ * 되살리면서 등록 id 가 바뀐 항목([[앞 id, 새 id], …] — restorePlan.js)의 사본 기록을 새 id 로 옮긴다. 앞 id 는 지금 **다른 서버**의 것이라, 그 서버(`entryOf(앞 id)`)도 이 계정의 사본일 때만 남긴다
+ *   (73회차: 남겨 두면 한 번도 사본이 아니던 서버가 '이 서버만 따로 바꾼 값' 이 되어, 공통 계정을 지정해 올려도 그 비밀번호가 저장되지 않았다).
+ */
+export function carryCopies(renamed = [], { now = Date.now(), entryOf = () => null } = {}) {
+  const u = unreadable(); if (u) return u;
+  const d = draft(); let changed = 0;
+  for (const [from, to] of renamed) {
+    const a = d.accounts.find((x) => x.kind === 'idrac' && x.copies.includes(from)); if (!a) continue;
+    const e = entryOf(from); const keep = !!e && idracCopyStateOf(a, e, true) !== 'own';
+    for (const x of d.accounts) if (x !== a && x.kind === 'idrac' && x.copies.includes(to)) x.copies = x.copies.filter((id) => id !== to);   // 새 id 의 옛 기록(지운 서버)은 남기지 않는다 — noteCopies 와 같다
+    a.copies = [...a.copies.filter((x) => x !== to && (keep || x !== from)), to].slice(-MAX_COPIES); a.updatedAt = now; changed += 1;
+  }
+  if (!changed) return { ok: true, changed: 0 };
+  const c = commit(d); return c.ok ? { ok: true, changed } : c;
 }
 
 /* ── 조회 ─────────────────────────────────────────────────────────────── */

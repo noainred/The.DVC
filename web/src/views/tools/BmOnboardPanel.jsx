@@ -1,5 +1,5 @@
 /**
- * BmOnboardPanel.jsx — 7b단계 설정 › 베어메탈 성능 › 서버 등록(설계 PROFILES §18 · 아트보드 Onboard · Security).
+ * BmOnboardPanel.jsx — 7b단계 특수 기능 › 베어메탈 사용률 › 설정 › 서버 등록(설계 PROFILES §18 · 아트보드 Onboard · Security).
  * 순서: SSH 키 저장소 → 법인 공통 계정 → CSV/Excel 등록(파일 → 미리보기 · 검증 → 적용) → 엣지 배포 목록(중앙) → 누락 점검.
  *  · 판정은 서버가 한다(행 판정 · 사유 · 경고 · 누락 칸) — 화면은 그대로 그린다.
  *  · 키 · 공통 계정 관리는 설정 소유자 등급 + 본인 OTP(서버가 다시 막는다). 개인키 · passphrase · 비밀번호는 보내기만 하고 다시 받지 않는다.

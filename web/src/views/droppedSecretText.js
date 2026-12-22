@@ -45,6 +45,8 @@ export function droppedSecretNote(r) {
     .filter((x) => x && typeof x === 'object' && keys.includes(x.field) && typeof x.reason === 'string' && x.reason)
     .map((x) => x.reason);
   if (reasons.length) return `저장했습니다 — 단 ${[...new Set(reasons)].join(' ')}`;
+  // 변경용 비밀번호(아이실론)는 수집이 쓰지 않는다 — 그것만 버렸으면 '수집은 인증에 실패합니다' 가 틀린 말이다(랙 73회차 R73W-7)
+  if (keys.every((k) => k === 'opPassword')) return '저장했습니다 — 단 주소나 변경용 계정 이름이 바뀌어 저장된 변경용 비밀번호를 폐기했습니다. 다시 입력하기 전에는 이 장비를 바꾸는 작업을 할 수 없습니다(조회 · 수집은 그대로입니다).';
   const names = [...new Set(keys.map(keyLabel))].join('·');
   return `저장했습니다 — 단 접속처(주소·계정·대역·수행 엣지 등)가 바뀌어 저장된 ${names}을(를) 폐기했습니다. 다시 입력하고 저장하세요(그 전까지 수집·스캔은 인증에 실패합니다).`;
 }
