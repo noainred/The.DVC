@@ -335,12 +335,14 @@ test('⑩ 반증 1 재현 — 엣지가 옛 비밀번호로 수집하는 도중 
       assert.ok(c2.body.nudge.collectAlready >= 1);
       assert.match(c2.body.reason, /같은 설정으로 이미 수집하는 중/);
       // 그 사이 새 비밀번호 저장
-      const tSave = Date.now();
+      // '저장 뒤' 는 **순서**(그때까지 기록된 로그인 수)로 가른다 — 시각(ms)으로 가르면 옛 로그인과 기준 시각이 같은 ms 에 떨어질 때
+      // 옛 로그인이 '저장 뒤' 로 세어진다(a.t >= tSave). ⑪ 이 CI 에서 ["old-11","new-11"] 로 실패한 원인이다(2026-12-22).
+      const nSave = DEVICE.auths.length;
       const s = await call(ADMIN, 'POST', '/tools/storage/devices', { id: d0.id, ...DEVS, password: 'new-10' });
       assert.equal(s.status, 201, s.text);
       assert.equal(s.body.autoCollect.nudge.collectQueued, 1, `옛 정보로 도는 수집이면 끝난 뒤 한 번 더 돌도록 넣는다: ${JSON.stringify(s.body.autoCollect.nudge)}`);
       await pull.storageCollectJobSettled();
-      const after = DEVICE.auths.filter((a) => a.t >= tSave).map((a) => a.pw);
+      const after = DEVICE.auths.slice(nSave).map((a) => a.pw);
       assert.deepEqual(after, ['new-10'], `저장 뒤 장비 로그인은 새 비밀번호로 정확히 한 번: ${JSON.stringify(after)}`);
       assert.equal(DEVICE.auths.slice(n0).filter((a) => a.pw === 'old-10').length, 1, '옛 비밀번호 로그인은 처음 한 번뿐(같은 정보 재클릭은 세션을 늘리지 않았다)');
     });
@@ -373,13 +375,13 @@ test('⑪ 반증 1(중앙 변형) — 진행 중 수집이 옛 정보면 기다�
     const n1 = DEVICE.auths.length;
     const p2 = PL.collectDeviceNow(d0.id);
     for (let i = 0; i < 100 && DEVICE.auths.length === n1; i++) await new Promise((r) => setTimeout(r, 20));
-    const tSave = Date.now();
+    const nSave = DEVICE.auths.length; // 순서로 가른다(⑩ 의 설명) — 바로 위 루프가 옛 로그인을 본 직후라 같은 ms 가 실제로 난다
     const s = await call(ADMIN, 'POST', '/tools/storage/devices', { id: d0.id, ...DEVC, password: 'new-11' });
     assert.equal(s.status, 201, s.text);
     assert.equal(s.body.autoCollect.mode, 'central');
     await p2;
-    for (let i = 0; i < 200 && !DEVICE.auths.some((a) => a.t >= tSave && a.pw === 'new-11'); i++) await new Promise((r) => setTimeout(r, 20));
-    const after = DEVICE.auths.filter((a) => a.t >= tSave).map((a) => a.pw);
+    for (let i = 0; i < 200 && !DEVICE.auths.slice(nSave).some((a) => a.pw === 'new-11'); i++) await new Promise((r) => setTimeout(r, 20));
+    const after = DEVICE.auths.slice(nSave).map((a) => a.pw);
     assert.deepEqual(after, ['new-11'], `저장 뒤 로그인은 새 비밀번호로 한 번: ${JSON.stringify(after)}`);
     // 상한 안에 안 끝나면 false(세션을 겹쳐 열지 않는다)
     const p3 = PL.collectDeviceNow(d0.id);
@@ -407,13 +409,13 @@ test('⑫ 엣지: 주기 수집(작업 밖)이 옛 비밀번호로 잡고 있으
       const periodic = PL.collectDeviceNow(d0.id, { flush: false }).catch(() => {});
       for (let i = 0; i < 100 && DEVICE.auths.length === n0; i++) await new Promise((r) => setTimeout(r, 20));
       assert.equal(DEVICE.auths.at(-1)?.pw, 'old-12');
-      const tSave = Date.now();
+      const nSave = DEVICE.auths.length; // 순서로 가른다(⑩ 의 설명)
       const s = await call(ADMIN, 'POST', '/tools/storage/devices', { id: d0.id, ...DEVP, password: 'new-12' });
       assert.equal(s.status, 201, s.text);
       assert.equal(s.body.autoCollect.nudge.collectQueued, 1, JSON.stringify(s.body.autoCollect.nudge));
       await periodic;
       await pull.storageCollectJobSettled();
-      const after = DEVICE.auths.filter((a) => a.t >= tSave).map((a) => a.pw);
+      const after = DEVICE.auths.slice(nSave).map((a) => a.pw);
       assert.deepEqual(after, ['new-12'], `옛 수집이 끝난 뒤 새 비밀번호로 한 번: ${JSON.stringify(after)}`);
     });
   } finally { DEVICE.delayMs = 0; }
@@ -429,13 +431,13 @@ test('⑬ 기다리는 동안 비밀번호가 또 바뀌면 끝난 뒤 **가장 
     const n0 = DEVICE.auths.length;
     const p = PL.collectDeviceNow(d0.id);
     for (let i = 0; i < 100 && DEVICE.auths.length === n0; i++) await new Promise((r) => setTimeout(r, 20));
-    const tSave = Date.now();
+    const nSave = DEVICE.auths.length; // 순서로 가른다(⑩ 의 설명)
     reg.saveDevice({ id: d0.id, ...DEVN, password: 'new-13' });
     const w = PL.collectDeviceNow(d0.id, { waitStaleMs: 10_000 });
     reg.saveDevice({ id: d0.id, ...DEVN, password: 'newest-13' });
     await p;
     assert.equal(await w, true);
-    const after = DEVICE.auths.filter((a) => a.t >= tSave).map((a) => a.pw);
+    const after = DEVICE.auths.slice(nSave).map((a) => a.pw);
     assert.deepEqual(after, ['newest-13'], JSON.stringify(after));
     // 기다리는 동안 장비가 지워지면 수집하지 않는다(지운 장비에 로그인하거나 고아 스냅샷을 만들지 않는다)
     const n1 = DEVICE.auths.length;
