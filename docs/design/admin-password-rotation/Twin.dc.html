@@ -60,14 +60,14 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 </div>
 
 <div class="p" style="display: flex; flex-direction: column; gap: 10px">
-<div class="h2" style="margin: 0">진행 탭 — 서버별 상태의 메모</div>
+<div class="h2" style="margin: 0">진행 탭 — 사유 칸 아래의 메모</div>
 <div style="overflow-x: auto">
 <table class="t" style="min-width: 720px">
-<thead><tr><th scope="col" style="width: 26%">서버 ↕</th><th scope="col" style="width: 18%">상태 ↕</th><th scope="col">메모</th></tr></thead>
+<thead><tr><th scope="col" style="width: 26%">서버 ↕</th><th scope="col" style="width: 18%">상태 ↕</th><th scope="col">사유 ↕</th></tr></thead>
 <tbody>
-<tr><th scope="row">pl-waw-app-12</th><td><span class="c ok">변경 · 검증됨</span></td><td class="d">—</td></tr>
-<tr><th scope="row">pl-waw-app-12.pl.corp</th><td><span class="c ok">변경 · 검증됨</span></td><td><span class="c in">이미 변경됨</span> 다른 통로(pl-waw-app-12)에서 이미 변경됨(root)</td></tr>
-<tr><th scope="row">de-fra-db-02.de.corp</th><td><span class="c ok">변경 · 검증됨</span></td><td><span class="c wa">확인</span> 다른 통로(de-fra-db-02)의 값이 맞지 않아 이 통로에서 바꿈(root) — 그 통로의 원장 값을 확인하세요</td></tr>
+<tr><th scope="row">pl-waw-app-12<div class="d" style="font-weight: 400">같은 서버: pl-waw-app-12.pl.corp</div></th><td><span class="c ok">변경 · 검증됨</span></td><td class="d">—</td></tr>
+<tr><th scope="row">pl-waw-app-12.pl.corp<div class="d" style="font-weight: 400">같은 서버: pl-waw-app-12</div></th><td><span class="c ok">변경 · 검증됨</span></td><td>다른 통로에서 이미 변경됨<div class="d" style="font-size: 12px; margin-top: 3px"><span class="c in">이미 변경됨</span> 다른 통로(pl-waw-app-12)에서 이미 변경됨(root)</div></td></tr>
+<tr><th scope="row">de-fra-db-02.de.corp<div class="d" style="font-weight: 400">같은 서버: de-fra-db-02</div></th><td><span class="c ok">변경 · 검증됨</span></td><td class="d">—<div style="font-size: 12px; margin-top: 3px; color: #fde68a"><span class="c wa">확인</span> 다른 통로(de-fra-db-02)의 값이 맞지 않아 이 통로에서 바꿈(root) — 그 통로의 원장 값을 확인하세요</div></td></tr>
 </tbody>
 </table>
 </div>
