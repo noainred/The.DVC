@@ -48,7 +48,7 @@ before(async () => {
   TOK_LC = issueAgentToken('lc-local').token;
   DC.addDatacenter({ id: 'corp-pl', name: '폴란드 법인' });
 });
-after(() => { srv?.close(); fs.rmSync(COLLECTOR_DIR, { recursive: true, force: true }); });
+after(() => { srv?.close(); try { fs.rmSync(COLLECTOR_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const VCF = () => path.join(config.configDir, 'vcenters.json');
 const DEFF = () => path.join(config.configDir, 'edge-vc-defaults.json');

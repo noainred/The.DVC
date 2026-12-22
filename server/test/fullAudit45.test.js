@@ -22,7 +22,7 @@ after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } cat
 const DIR = tmpDir('fa45-');
 process.env.CONFIG_DIR = DIR;
 process.env.AUTH_ENABLED = 'false';
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const { store } = await import('../src/store.js');
 const alerts = await import('../src/alerts.js');

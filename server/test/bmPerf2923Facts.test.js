@@ -11,7 +11,7 @@ import { execFileSync, spawnSync, spawn } from 'node:child_process';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bm2923fa-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const F = await import('../src/bmusage/parse/linuxFacts.js');
 const O = await import('../src/bmusage/collectors/osSsh.js');

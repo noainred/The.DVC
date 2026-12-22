@@ -30,7 +30,7 @@ const AK = await import('../src/diskbad/agentKey.js');
 const ED = await import('../src/diskbad/edge.js');
 const ST = await import('../src/diskbad/settings.js');
 
-after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const mgr = { Members: [{ '@odata.id': '/redfish/v1/Managers/iDRAC.Embedded.1' }] };
 const lc = (id, created, msgId = 'IDRAC.2.9.LOG007', message = 'x') => ({ Id: String(id), Created: new Date(created).toISOString(), MessageId: msgId, Message: message });

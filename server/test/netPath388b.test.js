@@ -10,7 +10,8 @@ import './_isolateConfig.js';
  *   R5a  오래된 MAC 표 → macStale · R5b 법인 미지정 vCenter 서버는 붙이되 corpUnknown · R5c MAC 이 많은 포트는 transit
  *   점검 A N2 · B N1 채널이 상한 넘음이면 멤버 줄도 over · 점검 A N3 링크가 내려간 묶음 멤버는 down(판정에서 따로)
  * 기준 시각: 포트 표본 · 흐름 행은 라우트가 Date.now() 로 잡는 '최근 1시간' 창 안에 둔다(정시로 떨어뜨리면 창 밖으로 나간다 — 그래서 실제 시각 기준 ·
- *   흐름 행은 5분 칸 경계로 떨어뜨린다).
+ *   흐름 행은 5분 칸 경계로 떨어뜨린다). 법인 현황(⑥)은 그 표본을 '오늘 날 행' 으로 읽으므로, 하루 경계 근처에서는 이 파일의 시계를 통째로 떨어뜨린다
+ *   (_dayAnchor.js holdClockAwayFromDayEdge — '최근 1시간' 과 '오늘' 을 함께 만족하는 자리).
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +20,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
+import { holdClockAwayFromDayEdge } from './_dayAnchor.js';
 
+holdClockAwayFromDayEdge();
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'netpath387b-'));
 process.env.CONFIG_DIR = tmp;
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
@@ -128,6 +131,7 @@ async function seed() {
   if (!(await cdb.available())) return false;
   seedSnap();
   const now = Date.now();
+  { const { dayIndex } = await import('../src/util/dayKey.js'); assert.equal(dayIndex(now - 58 * MIN), dayIndex(now), '표본(58분 전까지)이 조회하는 날(오늘 날 행) 안에 있다 — 파일 맨 위 holdClockAwayFromDayEdge'); }
   for (let i = 0; i < 12; i++) {
     const ts = now - 58 * MIN + i * 5 * MIN;
     await cdb.saveDevices({ agent: 'edge-kr', cvpId: 'cvp-kr', samples: true, devices: [

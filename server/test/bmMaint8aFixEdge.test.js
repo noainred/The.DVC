@@ -41,7 +41,7 @@ before(async () => {
   srv = http.createServer(app);
   port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 });
-after(() => { try { srv?.close(); } catch { /* */ } for (const d of [DIR, EDIR_A, EDIR_B]) fs.rmSync(d, { recursive: true, force: true }); });
+after(() => { try { srv?.close(); } catch { /* */ } for (const d of [DIR, EDIR_A, EDIR_B]) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 function edge(name, token, dir, vc) {
   const code = `

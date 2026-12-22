@@ -15,7 +15,7 @@ import path from 'node:path';
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bm8asch-'));
 process.env.CONFIG_DIR = DIR;
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const S = await import('../src/bmusage/maint/schedule.js');
 const J = await import('../src/bmusage/maint/judge.js');
 const ST = await import('../src/bmusage/maint/store.js');

@@ -41,6 +41,7 @@ import { hostCfgStatus, syncVcConfigCaches } from './hostcfg/cache.js'; // v2.69
 import { contentionStatus } from './contention/cache.js'; // v2.706(C2·C3)
 import { dsCfgStatus } from './dscfg/collect.js'; // v2.700
 import { clusterCfgStatus } from './clustercfg/collect.js'; // v2.701
+import { followSnapshot } from './svctree/follow.js';
 import { envPositive } from './util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 const ledgerWarnLog = createChangeLogger({ windowMs: 3_600_000, maxKeys: 4 }); // v2.603: 같은 동기화 실패 사유는 1시간에 1줄
 // 수집 실패 시 마지막 정상 수집(lastGood)을 이월해 서빙하는 최대 시간(v2.279). 이 창 안에서는
@@ -350,6 +351,7 @@ class Store {
         this.snapshot = withRollups(applyAlarmMutes(withPower));
         this._merged = true;
         this.syncLedger();
+        followSnapshot(this.snapshot);
         return;
       }
 
@@ -593,6 +595,7 @@ class Store {
       this._merged = true;
       try { snapCacheSweep(this.snapshot.generatedAt); } catch { /* 캐시 정리 실패는 수집에 영향 없음 */ } // v2.617: 옛 세대 응답 캐시가 옛 스냅샷을 붙잡지 않게
       this.syncLedger();
+      followSnapshot(this.snapshot);   // 서비스 트리(고친 기록이 있는 vCenter 만)가 vCenter 의 폴더 이름 · 자리를 따라간다 — 기다리지 않는다
       this.lastError = null;
     } catch (err) {
       this.lastError = err.message;
@@ -1077,7 +1080,7 @@ function rollupsOf(snap, { scoped = false } = {}) {
   //   sites 의 tagInv 를 읽는 곳은 0건(웹 · 공개 API 투사 · /platform/summary · 엣지 · pyportal 전수 확인). 판정은 전부 원본 snap.vcenters[].tagInv 에서
   //   읽는다(태그 점검 · 서비스 인벤토리 · 검색 색인 · VM 내보내기 · 비용 · Veeam · 현장 점검) — 원본은 건드리지 않는다(v3.70.0 의 tagVms 만 빼기를 넓혔다).
   const sites = snap.vcenters.map((vc) => {
-    const { tagInv: _drop, ...rest } = vc;
+    const { tagInv: _drop, vmFolders: _drop2, ...rest } = vc;   // vmFolders(서비스 인벤토리 폴더 목록)도 같은 까닭으로 상시 폴링 응답에 싣지 않는다
     rest.metrics = vcMetrics.get(vc.id);
     return rest;
   });

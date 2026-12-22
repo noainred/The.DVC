@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>A안 — 본 화면(폴더 트리와 인프라 합계)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{padding:9px 8px;text-align:left;vertical-align:top}
+.t thead th,.t td{white-space:nowrap}
+.t tbody th,.t tbody td,.t tfoot th,.t tfoot td{border-top:1px solid #1f2a40}
+.t thead th{background:#0f1626;color:#8b9bb4;font-size:12px;font-weight:600}
+.t tfoot th,.t tfoot td{background:#0f1626;font-weight:700}
+.s{font-size:12px;color:#8b9bb4}
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:10px}
+.tn{display:flex;justify-content:space-between;gap:8px;align-items:center;border-radius:6px;color:#c8d6e8;text-decoration:none}
+.tn .n{color:#8b9bb4}
+.pt{padding:0 6px;border-radius:999px;background:rgba(45,212,191,.16);color:#5eead4;font-size:10px;font-weight:600;white-space:nowrap}
+.sub{padding:1px 7px;border-radius:999px;background:rgba(139,155,180,.18);color:#c8d6e8;border:0;font-size:11px}
+.kp{background:#141b2d;border:1px solid #243049;border-radius:12px;padding:10px 14px}
+.kp b{display:block;font-size:22px;font-weight:700}
+</style>
+</helmet>
+<div style="min-height: 1100px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 14px; padding: 24px 24px 40px">
+<div style="max-width: 1384px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+
+<div style="font-size: 12px; color: #8b9bb4">특수 기능 › 서비스 인벤토리</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">서비스 인벤토리</h1>
+<span style="font-size: 13px; color: #8b9bb4; flex: 1 1 320px; min-width: 0">vCenter 의 VM 폴더를 서비스로 보고, 폴더마다 할당된 인프라를 더합니다 · <a href="#">읽는 법</a></span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">새로고침 ▾</button>
+<button type="button" style="padding: 7px 12px; background: #1a2236; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px">CSV</button>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<div role="group" aria-label="보는 방식" style="display: inline-flex; background: #0f1626; border: 1px solid #243049; border-radius: 9px; padding: 3px">
+<button type="button" aria-pressed="true" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 6px; font-size: 13px; font-weight: 600">법인별</button>
+<button type="button" style="padding: 6px 12px; background: transparent; color: #8b9bb4; border: 0; border-radius: 6px; font-size: 13px">전 법인 묶어 보기</button>
+</div>
+<label style="flex: 1 1 240px; max-width: 340px; min-width: 0"><span style="position: absolute; left: -9999px">폴더 찾기</span><input type="search" placeholder="폴더 · 담당자 찾기" style="width: 100%; box-sizing: border-box; padding: 7px 10px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 8px; font-size: 13px"></label>
+<button type="button" style="padding: 5px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 999px; font-size: 12px">등급 1만</button>
+<button type="button" style="padding: 5px 10px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 999px; font-size: 12px">담당자 없음</button>
+<span style="flex: 1"></span>
+<span style="display: inline-flex; gap: 6px; align-items: center"><button type="button" style="padding: 7px 12px; background: #1a2236; color: #5eead4; border: 1px solid #243049; border-radius: 8px; font-size: 13px">바꾼 곳 10</button><span class="an">5</span></span>
+<span style="display: inline-flex; gap: 6px; align-items: center"><button type="button" style="padding: 7px 14px; background: #3b82f6; color: #fff; border: 0; border-radius: 8px; font-size: 13px; font-weight: 600">폴더 편집</button><span class="an">6</span></span>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px">
+<div class="kp"><span class="s" style="display: flex; gap: 6px; align-items: center">VM <span class="an">3</span></span><b>203</b><span class="s">켜짐 168 · 템플릿 제외</span></div>
+<div class="kp"><span class="s">vCPU</span><b>1,112</b><span class="s">할당 합계</span></div>
+<div class="kp"><span class="s">메모리</span><b>3,974 GB</b><span class="s">할당 합계</span></div>
+<div class="kp"><span class="s">디스크</span><b>62.8 TB</b><span class="s">사용 46.3 TB</span></div>
+<div class="kp"><span class="s">물리 서버</span><b>14</b><span class="s">폴더에 넣은 것 9</span></div>
+<div class="kp"><span class="s">호스트</span><b>24</b><span class="s">이 VM 들이 올라간 ESXi</span></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+<nav aria-label="법인 · 폴더" style="flex: 1 1 240px; max-width: 290px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px">
+<input type="search" aria-label="법인 · 폴더 찾기" placeholder="법인 · 폴더 찾기" style="margin-bottom: 6px; padding: 6px 9px; background: #111726; color: #e6edf6; border: 1px solid #243049; border-radius: 7px; font-size: 12px">
+<a href="#" class="tn" style="padding: 6px 8px">전체 법인<span class="n">5,940</span></a>
+<a href="#" class="tn" style="padding: 6px 8px">▸ ap-northeast-01<span class="n">572</span></a>
+<div class="tn" style="padding: 6px 8px; background: rgba(59,130,246,.16); color: #e6edf6; font-weight: 600"><a href="#" style="color: inherit; text-decoration: none; flex: 1 1 auto; min-width: 0">▾ ap-south-01</a><span class="an">1</span><span class="n" style="font-weight: 400">217</span></div>
+<a href="#" class="tn" style="padding: 5px 8px 5px 38px">DMZ<span class="n">23</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 38px">Dev<span class="n">22</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px">▸ Infrastructure<span class="n">48</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px">▾ Production<span class="n">74</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 54px">App<span class="n">14</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 54px">DB<span class="n">27</span></a>
+<div class="tn" style="padding: 5px 8px 5px 54px"><a href="#" style="color: inherit; text-decoration: none; display: inline-flex; gap: 6px; align-items: center; min-width: 0">ERP <span class="pt">포탈</span></a><span class="an">2</span><span class="n">10</span></div>
+<a href="#" class="tn" style="padding: 5px 8px 5px 54px">Web<span class="n">23</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 24px">▸ Test<span class="n">23</span></a>
+<a href="#" class="tn" style="padding: 5px 8px 5px 38px"><span style="display: inline-flex; gap: 6px; align-items: center; min-width: 0">자동 발견 <span class="pt">이름 바꿈</span></span><span class="n">22</span></a>
+<div class="tn" style="padding: 5px 8px 5px 38px; color: #f5b544"><a href="#" style="color: inherit; text-decoration: none; flex: 1 1 auto; min-width: 0">폴더 없는 물리 서버</a><span class="an">7</span><span>5</span></div>
+<a href="#" class="tn" style="padding: 6px 8px">▸ ap-southeast-01<span class="n">269</span></a>
+<a href="#" class="tn" style="padding: 6px 8px">▸ au-east-01<span class="n">175</span></a>
+<a href="#" class="tn" style="padding: 6px 8px">▸ br-sao-01<span class="n">145</span></a>
+<div style="padding: 6px 8px; color: #8b9bb4; font-size: 12px">… 법인 15곳 더</div>
+</nav>
+
+<section style="flex: 999 1 640px; min-width: 0; background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid #1f2a40">
+<span style="font-size: 13px; color: #8b9bb4">전체 법인 › <b style="color: #e6edf6">vcenter-ap-south-01</b></span>
+<span style="flex: 1"></span>
+<div role="tablist" style="display: inline-flex; flex-wrap: wrap; gap: 4px">
+<button type="button" role="tab" aria-selected="true" style="padding: 6px 12px; background: #3b82f6; color: #fff; border: 0; border-radius: 7px; font-size: 13px; font-weight: 600">하위 폴더 6</button>
+<button type="button" role="tab" aria-selected="false" style="padding: 6px 12px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 7px; font-size: 13px">VM 203</button>
+<button type="button" role="tab" aria-selected="false" style="padding: 6px 12px; background: transparent; color: #c8d6e8; border: 1px solid #243049; border-radius: 7px; font-size: 13px">물리 서버 14</button>
+</div>
+</div>
+<div style="overflow-x: auto">
+<table class="t" style="width: 100%; min-width: 900px; font-size: 13px">
+<thead><tr>
+<th scope="col" style="width: 23%">폴더(서비스) ↕</th>
+<th scope="col" style="width: 6%">등급 ↕</th>
+<th scope="col" style="width: 9%">VM ↕</th>
+<th scope="col" style="width: 7%">vCPU ↕</th>
+<th scope="col" style="width: 9%">메모리 ↕</th>
+<th scope="col" style="width: 12%">디스크 ↕</th>
+<th scope="col" style="width: 8%">물리 서버 ↕</th>
+<th scope="col" style="width: 7%">호스트 ↕</th>
+<th scope="col" style="width: 9%">CPU · 메모리 ↕</th>
+<th scope="col" style="width: 10%">장애 · 백업 24h ↕</th>
+</tr></thead>
+<tbody>
+<tr>
+<th scope="row" style="font-weight: 400"><b>DMZ</b><div class="s">정보보안팀</div></th>
+<td>2</td><td>23<div class="s">켜짐 19</div></td><td>146</td><td>570 GB</td><td>5.2 TB<div class="s">사용 2.8 TB</div></td><td>0</td><td>8</td><td>41% · 58%</td><td>0 · 실패 0</td>
+</tr>
+<tr>
+<th scope="row" style="font-weight: 400"><b>Dev</b><div class="s">개발팀</div></th>
+<td>3</td><td>22<div class="s">켜짐 16</div></td><td>125</td><td>316 GB</td><td>7.6 TB<div class="s">사용 4.5 TB</div></td><td>0</td><td>8</td><td>22% · 37%</td><td>0 · 실패 0</td>
+</tr>
+<tr>
+<th scope="row" style="font-weight: 400"><div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center"><b>Infrastructure</b><button type="button" class="sub">하위 2 ▸</button></div><div class="s">인프라팀</div></th>
+<td>3</td><td>45<div class="s">켜짐 35</div></td><td>216</td><td>984 GB</td><td>15.2 TB<div class="s">사용 9.7 TB</div></td><td>3</td><td>16</td><td>33% · 52%</td><td><span style="color: #fca5a5">1</span> · 실패 <span style="color: #fca5a5">1</span></td>
+</tr>
+<tr>
+<th scope="row" style="font-weight: 400"><div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center"><b>Production</b><button type="button" class="sub">하위 4 ▸</button><span class="an">4</span></div><div class="s">담당자 없음</div></th>
+<td><span style="padding: 1px 7px; border-radius: 999px; background: rgba(239,68,68,.18); color: #fca5a5; font-size: 12px">1</span></td><td>68<div class="s">켜짐 59</div></td><td>413</td><td>1,308 GB</td><td>22.5 TB<div class="s">사용 17.0 TB</div></td><td>6</td><td>24</td><td>47% · 63%</td><td><span style="color: #fca5a5">1</span> · 실패 0</td>
+</tr>
+<tr>
+<th scope="row" style="font-weight: 400"><div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center"><b>Test</b><button type="button" class="sub">하위 1 ▸</button></div><div class="s">QA팀</div></th>
+<td>3</td><td>23<div class="s">켜짐 20</div></td><td>104</td><td>510 GB</td><td>6.7 TB<div class="s">사용 6.7 TB</div></td><td>0</td><td>8</td><td>18% · 34%</td><td>0 · 실패 0</td>
+</tr>
+<tr>
+<th scope="row" style="font-weight: 400"><div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center"><b>자동 발견</b><span class="pt">이름 바꿈</span></div><div class="s">vCenter 이름 ‘Discovered virtual machine’ · 담당자 없음</div></th>
+<td>—</td><td>22<div class="s">켜짐 19</div></td><td>108</td><td>286 GB</td><td>5.7 TB<div class="s">사용 5.7 TB</div></td><td>0</td><td>8</td><td>29% · 44%</td><td>0 · 실패 0</td>
+</tr>
+<tr>
+<th scope="row" style="font-weight: 400; color: #f5b544"><b>폴더 없는 물리 서버</b><div class="s">아직 어느 폴더에도 넣지 않았습니다</div></th>
+<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td style="color: #f5b544">5</td><td>—</td><td>31% · 49%</td><td>0 · —</td>
+</tr>
+</tbody>
+<tfoot><tr>
+<th scope="row">vcenter-ap-south-01 합계</th>
+<td><br></td><td>203<div class="s" style="font-weight: 400">켜짐 168</div></td><td>1,112</td><td>3,974 GB</td><td>62.8 TB<div class="s" style="font-weight: 400">사용 46.3 TB</div></td><td>14</td><td>24<div class="s" style="font-weight: 400">중복 없이</div></td><td>36% · 54%</td><td><span style="color: #fca5a5">2</span> · 실패 <span style="color: #fca5a5">1</span></td>
+</tr></tfoot>
+</table>
+</div>
+<div style="padding: 8px 14px; font-size: 12px; color: #8b9bb4; border-top: 1px solid #1f2a40; line-height: 1.6">상위 폴더의 수는 하위 폴더 포함 · 호스트는 중복 없이 센 수라 줄을 더한 값과 다릅니다 · CPU · 메모리 = 용량 가중 평균(꺼진 VM · 못 읽은 서버 빠짐) · 줄을 누르면 그 폴더로 들어갑니다</div>
+</section>
+</div>
+
+<div class="anbox" style="padding: 12px 16px; font-size: 12px; line-height: 1.6; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 20px">
+<div style="display: flex; gap: 8px"><span class="an">1</span><span><b>트리 = 법인 › vCenter VM 폴더 그대로</b> — 깊이도 vCenter 가 가진 만큼. 오른쪽 수는 구성원(VM + 물리 서버, 하위 폴더 포함). 고른 곳이 오른쪽 전체의 기준입니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">2</span><span><b>청록 딱지 = 포탈에서 바꾼 곳</b>(A안에만) — ‘포탈’ 은 포탈에서 만든 폴더, ‘이름 바꿈’ 은 vCenter 이름과 다른 폴더. 딱지가 없는 폴더는 vCenter 와 같습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">3</span><span><b>합계 타일 6개</b> — 고른 법인 · 폴더에 할당된 인프라. 폴더를 고르면 그 폴더(하위 포함)의 값으로 바뀝니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">4</span><span><b>표 = 고른 곳의 바로 아래 폴더</b> — ‘하위 N ▸’ 이나 줄을 누르면 한 단계 들어갑니다. 맨 아래 합계 줄은 정렬해도 그 자리. 폴더가 없는 VM 이 있으면 ‘폴더 없는 VM’ 줄이 같은 모양으로 생깁니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">5</span><span><b>바꾼 곳 10</b> — 포탈에서 손댄 것(폴더 2 · VM 8)을 한 목록으로 보고 고른 것만 원래대로 돌립니다(A안 2 의 ⑩).</span></div>
+<div style="display: flex; gap: 8px"><span class="an">6</span><span><b>폴더 편집</b> — 켜면 트리에 손잡이 · ＋ · ••• 이 나타납니다(A안 2). 쓰기 권한이 없는 법인에서는 버튼이 보이지 않습니다.</span></div>
+<div style="display: flex; gap: 8px"><span class="an">7</span><span><b>폴더 없는 물리 서버</b> — 물리 서버는 vCenter 폴더가 없어 포탈에서 넣습니다. 넣지 않은 것은 이 줄에 모이고 법인 합계에는 들어갑니다.</span></div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

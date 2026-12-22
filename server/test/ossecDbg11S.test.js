@@ -44,7 +44,7 @@ const quiet = { log() {}, warn() {}, error() {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmps = [];
 const mkTmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg11s-')); tmps.push(d); return d; };
-test.after(() => { for (const d of tmps) fs.rmSync(d, { recursive: true, force: true }); });
+test.after(() => { for (const d of tmps) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 async function mkHandlers({ startedAt = T0 } = {}) {
   const d = mkTmp();

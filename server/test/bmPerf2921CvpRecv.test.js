@@ -30,7 +30,7 @@ before(async () => {
   central = http.createServer(app);
   port = await listen(central);
 });
-after(() => { central?.close(); fs.rmSync(process.env.CONFIG_DIR, { recursive: true, force: true }); });
+after(() => { central?.close(); try { fs.rmSync(process.env.CONFIG_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const post = (body) => fetch(`http://127.0.0.1:${port}/api/central/cvp-data`, {
   method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': 'ctok-2922', 'X-Agent-Name': 'edge-a' }, body: JSON.stringify({ agent: 'edge-a', ...body }),

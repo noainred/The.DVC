@@ -18,7 +18,7 @@ import { stripComments } from './_stripComments.js';
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'lb56-'));
 process.env.CONFIG_DIR = DIR;
 process.env.AUTH_ENABLED = 'false';
-after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const SRC = (p) => stripComments(fs.readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8'));
 const NOW = Date.UTC(2026, 10, 17, 1, 23);
 

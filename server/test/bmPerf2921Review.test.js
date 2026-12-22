@@ -13,7 +13,7 @@ import { openRawDb } from './_rawDb.js';
 
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bm2921rv-'));
 process.env.CONFIG_DIR = DIR;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const SRC_DIR = path.join(import.meta.dirname, '../src');
 const HOUR = 3_600_000; const DAY = 86_400_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR;

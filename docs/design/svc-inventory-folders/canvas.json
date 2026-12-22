@@ -1,0 +1,68 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-21T23:00:00Z" },
+  "title": "서비스 인벤토리 폴더 개편 시안",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": { "x": 0, "y": 0, "w": 1440, "h": 1730, "title": "개요 · 두 안 비교 · 결정 표", "expand": "fill" },
+    "A_Main.dc.html": { "x": 0, "y": 2130, "w": 1440, "h": 1100, "title": "A안 1 — 본 화면(폴더 트리 + 인프라 합계)", "expand": "fill" },
+    "A_Edit.dc.html": { "x": 1520, "y": 2130, "w": 1440, "h": 1860, "title": "A안 2 — 폴더 편집(추가 · 이름 · 이동 · 삭제 · VM 옮기기 · 원래대로)", "expand": "fill" },
+    "A_Totals.dc.html": { "x": 3040, "y": 2130, "w": 1440, "h": 2050, "title": "A안 3 — 전 법인 묶어 보기 · 폴더 안(VM · 물리 서버)", "expand": "fill" },
+    "A_Narrow.dc.html": { "x": 4560, "y": 2130, "w": 400, "h": 2410, "title": "A안 4 — 400px", "expand": "fill" },
+    "B_Import.dc.html": { "x": 0, "y": 5000, "w": 1440, "h": 1110, "title": "B안 1 — vCenter 폴더 가져오기", "expand": "fill" },
+    "B_Main.dc.html": { "x": 1520, "y": 5000, "w": 1440, "h": 1600, "title": "B안 2 — 본 화면 · 새로 들어온 VM · 다시 맞추기", "expand": "fill" },
+    "B_Narrow.dc.html": { "x": 3040, "y": 5000, "w": 400, "h": 1940, "title": "B안 3 — 400px", "expand": "fill" }
+  },
+  "order": [
+    "Main.dc.html",
+    "A_Main.dc.html",
+    "A_Edit.dc.html",
+    "A_Totals.dc.html",
+    "A_Narrow.dc.html",
+    "B_Import.dc.html",
+    "B_Main.dc.html",
+    "B_Narrow.dc.html"
+  ],
+  "notes": {
+    "tA": {
+      "x": 0,
+      "y": 1860,
+      "text": "A안(권장) — vCenter 폴더를 계속 따라가고 포탈 편집을 덧씌움",
+      "kind": "title1",
+      "maxW": 4960
+    },
+    "tB": {
+      "x": 0,
+      "y": 4710,
+      "text": "B안 — 한 번 가져와 포탈이 트리를 가짐",
+      "kind": "title1",
+      "maxW": 3440
+    },
+    "nRead": {
+      "x": 1520,
+      "y": 0,
+      "w": 400,
+      "text": "읽는 법\n· 분홍 점선 테두리 · 번호 딱지 = 시안 주석(구현하지 않는다)\n· 법인 · 폴더 · VM 이름과 VM · vCPU · 메모리 · 디스크 · 호스트 수, 법인별 물리 서버 대수는 목 데이터에서 계산한 값\n· 포탈 편집 예시(ERP 폴더 · 이름 바꿈 · 옮긴 VM), 물리 서버의 폴더별 배치, 사용률, 장애 · 백업 수, 등급 · 담당자는 예시\n· 근거와 확인하지 못한 것은 저장소 docs/design/svc-inventory-folders/README.md",
+      "fill": "pink",
+      "size": "s"
+    },
+    "nA": {
+      "x": 5040,
+      "y": 2130,
+      "w": 400,
+      "text": "A안 요약\n· 트리의 원본 = vCenter ‘VM 및 템플릿’ 폴더\n· 포탈 편집은 덧씌움 — 만든 폴더 · 바꾼 이름 · 옮긴 폴더 · 옮긴 VM 에 딱지가 붙고 ‘원래대로’ 로 지운다\n· vCenter 에서 폴더를 정리하면 다음 수집에 그대로 반영(손댄 곳만 포탈 값)\n· 새 VM 은 vCenter 폴더 자리에 바로 나타난다\n· vCenter 폴더는 지우지 못하고 ‘숨김’(내용물은 상위로)",
+      "fill": "blue",
+      "size": "s"
+    },
+    "nB": {
+      "x": 3520,
+      "y": 5000,
+      "w": 400,
+      "text": "B안 요약\n· 처음 한 번 vCenter 폴더를 복사 — 그 뒤 트리의 원본 = 포탈\n· 편집에 딱지 없음(포탈 트리가 정답)\n· 새 VM 은 ‘새로 들어온 VM’ 에 모이고 넣을 폴더를 정해야 폴더 합계에 들어간다\n· vCenter 에서 폴더를 바꿔도 따라가지 않는다 — ‘다시 맞추기’ 에서 골라 반영\n· 본 화면 · 합계 · 편집 흐름은 A안과 같고 다른 곳만 그렸다",
+      "fill": "orange",
+      "size": "s"
+    }
+  },
+  "designSystems": []
+}

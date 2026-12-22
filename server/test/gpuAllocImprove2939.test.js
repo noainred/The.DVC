@@ -16,7 +16,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'gpualloc2939-'));
 process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'mock';
 process.env.GPU_ALLOC_DB_PATH = path.join(DIR, 'gpu-alloc.db');
-after(() => { fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ON = 'POWERED_ON'; const OFF = 'POWERED_OFF';

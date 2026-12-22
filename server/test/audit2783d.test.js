@@ -30,7 +30,7 @@ const iso = (t) => new Date(t).toISOString();
 
 const { buildIncidents } = await import('../src/insights/incidents.js');
 
-after(() => { fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /* ── P-B1 ─────────────────────────────────────────────────────────── */
 test('P-B1 ① 쿨다운 재발송 24건(해소 없음)은 발생 1회 — 나머지는 재발송(notify)으로 타임라인에만', () => {

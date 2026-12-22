@@ -26,7 +26,7 @@ import path from 'node:path';
 
 const Q = await import('../src/util/queuedWrite.js');
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'qwrite-'));
-test.after(() => { Q._resetQueuedWriteForTest(); fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(() => { Q._resetQueuedWriteForTest(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const leftovers = (name) => fs.readdirSync(DIR).filter((f) => f.startsWith(`.${name}.`));
 
 test('① 주 스레드는 기다리지 않는다 · 잦은 저장은 마지막 본문만 · 내용은 마지막 본문', async () => {

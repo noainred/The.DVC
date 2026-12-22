@@ -16,7 +16,7 @@ process.env.CONFIG_DIR = tmp;
 process.env.DATA_DIR = tmp;
 process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = 'live';
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const VC_FILE = path.join(tmp, 'ipam-vcenter-ranges.json');
 const NOTE_FILE = path.join(tmp, 'ipam-subnet-notes.json');
 // 손상본(절단) — 모듈이 처음 읽기 전에 놓는다

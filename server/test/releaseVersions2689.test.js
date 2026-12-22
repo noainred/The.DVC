@@ -129,7 +129,7 @@ const NNP_STDERR = 'sudo: The "no new privileges" flag is set, which prevents su
   + 'sudo: If sudo is running in a container, you may need to adjust the container configuration to disable the flag.\n';
 
 let cfgTmp = null;
-after(() => { if (cfgTmp) fs.rmSync(cfgTmp, { recursive: true, force: true }); });
+after(() => { if (cfgTmp) try { fs.rmSync(cfgTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 async function engineWith(stderr) {
   if (!process.env.CONFIG_DIR) { cfgTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'relver2689-cfg-')); process.env.CONFIG_DIR = cfgTmp; }
   const S = await import('../src/hostaccess/service.js');

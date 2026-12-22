@@ -55,7 +55,7 @@ app.use('/api/admin', auth.authMiddleware, auth.requireEnrolled, adminRouter);
 app.use('/api', auth.authMiddleware, auth.requireEnrolled, api);
 app.use((err, _req, res, _n) => res.status(500).json({ err: String(err?.message || err) }));
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
-test.after(() => { try { srv.closeAllConnections?.(); srv.close(); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(() => { try { srv.closeAllConnections?.(); srv.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const base = `http://127.0.0.1:${srv.address().port}`;
 const call = async (who, method, p, body) => {
   const r = await fetch(base + p, { method, headers: { authorization: `Bearer ${TOK[who]}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30_000) });

@@ -372,7 +372,7 @@ test('DATA-04 Dell 센서 분류는 그대로다', () => {
   for (const n of ['DIMM Temp', 'PSU1 Temp', 'System Board Temp', 'Diode Bay']) assert.equal(room.classifySensor(n), 'other', n);
 });
 
-test.after(() => { fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 // v3.18.8: 정리 훅은 파일 끝에서 등록한다 — 시험 사이에 최상위 await 가 있으면 앞 시험이 끝난 시점에 루트 after 가 먼저 돌아
 //   뒤 시험이 쓸 폴더를 지운다(node 22 실측 — audit2590 이 그렇게 깨졌다).

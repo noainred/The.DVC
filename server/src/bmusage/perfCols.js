@@ -35,6 +35,8 @@ export const PERF_COLS = Object.freeze([
   { col: 'oom_kill_delta', res: 'mem', use: 'E', judged: true, unit: '건', label: 'OOM kill 증가' },
   // 디스크 — U 는 기존 disk_busy_pct · S 대기열/PSI(await 는 근거) · E 는 OS 경로에 없다(SMART — iDRAC)
   { col: 'disk_iops', res: 'disk', use: 'U', judged: false, unit: '/s', label: 'IOPS(최대 장치)' },
+  // 서비스 인벤토리 '추가 자료'(2026-12-22 사용자 결정 '모두 채운다'): 서버 전체의 읽기 + 쓰기 속도 — 물리 디스크 합(판정은 usage.js diskTotalBps)
+  { col: 'disk_bps', res: 'disk', use: 'U', judged: false, unit: 'B/s', label: '디스크 처리량(읽기 + 쓰기 · 서버 합)' },
   { col: 'disk_await_ms', res: 'disk', use: 'S', judged: false, unit: 'ms', label: 'await(최대 장치)' },
   { col: 'disk_inflight', res: 'disk', use: 'S', judged: false, unit: '', label: 'in-flight(순간값 · 최대 장치)' },
   { col: 'disk_aqu', res: 'disk', use: 'S', judged: true, unit: '', label: '평균 대기열(aqu-sz · 최대 장치)' },

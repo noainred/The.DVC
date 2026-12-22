@@ -14,7 +14,7 @@ process.env.AUTH_ENABLED = 'true';
 process.env.DATA_SOURCE = '';
 delete process.env.CENTRAL_URL;
 fs.writeFileSync(path.join(DIR, 'permissions.json'), JSON.stringify({ schemaVersion: 2, matrix: { operator: ['dashboard', 'tools'], viewer: ['dashboard'], toolsDenied: { operator: ['bm-usage'], viewer: [] } } }));
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('V14 — tools 권한 없는 역할 · bm-usage 도구 거부 역할은 성능 기록 라우트 403', async (t) => {
   const express = (await import('express')).default;

@@ -137,7 +137,7 @@ const ASIS = {
     'rma-agents.json', 'rma-settings.json', 'central-agent-users.json', 'central-agent-gpu-guest.json', 'focusmon-targets.json'],
   '사용자 데이터 — 글 · 이슈 · 표시(되돌리는 것이 복원의 목적)': [
     'board.json', 'notices.json', 'issues.json', 'issue-sprints.json', 'issue-filters.json', 'issue-inbox.json', 'wiki.json', 'wiki-user.json', 'attachments.json', 'backup-marks.json',
-    'service-map-pins.json', 'bm-folders-assign.json', 'release-notes.json', 'bm-perf-annotations.json'],
+    'service-map-pins.json', 'bm-folders-assign.json', 'svc-tree.json', 'release-notes.json', 'bm-perf-annotations.json'],
   '수집 사본 · 캐시 — 다음 수집 · 엣지 push 가 덮는다(수집 · 수신 시각이 함께 실려 지금 값으로 읽히지 않는다)': [
     'agent-results.json', 'central-agent-cvp.json', 'central-agent-sanswitch.json', 'central-agent-sanswitch-perf.json', 'central-agent-storage.json', 'central-fleet.json', 'central-pdu.json',
     'central-unsupported-servers.json', 'idrac-inventory.json', 'idrac-sensor-cache.json', 'os-inventory.json', 'sanswitch-latest.json', 'storage-latest.json', 'veeam-em-latest.json',

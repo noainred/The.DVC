@@ -31,7 +31,7 @@ const app = express();
 app.use(express.json());
 app.use('/api/central', centralRouter);
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
-after(() => { srv.close(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { srv.close(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const base = `http://127.0.0.1:${srv.address().port}/api/central`;
 const get = async (p, token) => { const r = await fetch(base + p, { headers: { 'X-Central-Token': token } }); await r.text(); return r.status; };
 const fileClaimed = () => JSON.parse(fs.readFileSync(FILE, 'utf8')).claimed;

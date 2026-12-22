@@ -26,7 +26,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-rebut83-'));
 process.env.CONFIG_DIR = DIR;
 process.env.BMUSAGE_ALERT_MAX = '1';   // 82 남긴 것 ② — 알림 주기 상한 1건(모듈 로드 때 읽는다)
 process.env.DATA_SOURCE = 'live';
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const F = (n) => path.join(DIR, n);
 const HOUR = 3_600_000; const DAY = 86_400_000;
@@ -239,7 +239,7 @@ test('80 F2 형제 — 스냅샷 ps 는 시한 안(8b S1) · 멈춘 ps 가 io ·
   assert.ok(waitsSum(SNAP.FOCUS_SNAPSHOT_COMMAND) * 1000 + 5_000 <= snapTmo, `집중 ${waitsSum(SNAP.FOCUS_SNAPSHOT_COMMAND)}초 + 5 ≤ ${snapTmo / 1000}`);
   if (!DASH || !HAS('timeout')) return t.skip('dash · timeout 없음');
   const bin = fakeBin({ ps: 'exec sleep 60' });   // ps 가 대상 프로세스의 /proc 읽기에서 멈춤 흉내
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   const t0 = Date.now();
   const out = execFileSync(DASH, ['-c', SNAP.SNAPSHOT_COMMAND], { encoding: 'utf8', timeout: 25_000, env, maxBuffer: 8 << 20 });
@@ -262,7 +262,7 @@ test('80 E2 — Top-N 후보 io 둘째 읽기가 시한에 끊기면 권한(p) �
   const mark = path.join(DIR, 'io-mark');
   // 첫 io 읽기(전 프로세스)는 진짜 · 후보 io 둘째 읽기만 멈춘다(커널 exec 잠금 대기 흉내)
   const bin = fakeBin({ grep: `case "$*" in *"/io"*) if [ -f '${mark}' ]; then exec sleep 60; fi; : > '${mark}';; esac; exec ${realGrep} "$@"` });
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   const run = (cmd) => { fs.rmSync(mark, { force: true }); return T.readTopOutput(spawnSync(DASH, ['-c', cmd], { encoding: 'utf8', timeout: 30_000, env }).stdout).value; };
   const cmd = T.topCommand({ forceProc: true });

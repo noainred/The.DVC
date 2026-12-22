@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const FX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'bmlogs');
 const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'bmlog7a-'));
-test.after(() => { try { execFileSync('chmod', ['-R', 'u+rwx', DIR]); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(() => { try { execFileSync('chmod', ['-R', 'u+rwx', DIR]); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const BIN = path.join(DIR, 'bin');
 fs.mkdirSync(BIN);
 // 가짜 journalctl: SYSLOG_IDENTIFIER= 인자가 있으면 JQFILE(보안 읽기), 없으면 JFILE. --after-cursor 의 i=(16진 = 이미 본 항목 수) 뒤만.

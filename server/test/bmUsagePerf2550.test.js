@@ -30,7 +30,7 @@ const PREV_CFG_DIR = process.env.CONFIG_DIR;
 process.env.CONFIG_DIR = FILE_CFG_DIR;
 test.after(() => {
   if (PREV_CFG_DIR === undefined) delete process.env.CONFIG_DIR; else process.env.CONFIG_DIR = PREV_CFG_DIR;
-  fs.rmSync(FILE_CFG_DIR, { recursive: true, force: true });
+  try { fs.rmSync(FILE_CFG_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ }
 });
 
 const SRC = (rel) => fs.readFileSync(path.join(import.meta.dirname, '../src', rel), 'utf8');

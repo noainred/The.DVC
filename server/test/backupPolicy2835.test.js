@@ -23,7 +23,7 @@ const WEB = await import('../../web/src/views/tools/backupViewText.js');
 const H = 3_600_000; const DAY = 24 * H;
 const NOW = Math.floor(Date.now() / H) * H;
 const closers = [];
-after(async () => { for (const c of closers) await c(); fs.rmSync(DIR, { recursive: true, force: true }); });
+after(async () => { for (const c of closers) await c(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('① 정책 범주 — 5범주 · 정하지 않음·예전 값(clone·config)은 확인 필요', () => {
   assert.deepEqual([...BP.POLICY_KEYS], ['veeam', 'bareos', 'ssh', 'none', 'check']);

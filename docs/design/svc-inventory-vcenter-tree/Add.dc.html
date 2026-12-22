@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>찾아서 넣기 — 물리 서버 · VM</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#b3d1ff}
+button{font-family:inherit;cursor:pointer;color:inherit}
+input{font-family:inherit}
+
+.an{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:#f472b6;color:#0a0e17;font-size:11px;font-weight:700;flex:0 0 18px;letter-spacing:0}
+.anbox{border:1px dashed #f472b6;background:rgba(244,114,182,.07);color:#f9a8d4;border-radius:12px}
+.sc{overflow-y:auto}
+.sc::-webkit-scrollbar{width:10px;height:10px}
+.sc::-webkit-scrollbar-thumb{background:#33466b;border-radius:999px;border:2px solid #0f1728}
+.sc::-webkit-scrollbar-track{background:transparent}
+.s{font-size:12.5px;color:#8b9bb4;line-height:1.5}
+.mono{font-family:'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;font-size:12.5px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.dlg{background:#0f1728;border:1px solid #2a3a5c;border-radius:16px;box-shadow:0 18px 48px rgba(0,0,0,.45);min-width:0;display:flex;flex-direction:column;box-sizing:border-box}
+.dlg h3{margin:0;font-size:16px;font-weight:700;letter-spacing:-.01em}
+.xb{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:transparent;border:1px solid transparent;color:#9fb0c9;flex:none}
+.scope{display:inline-flex;align-items:center;gap:6px;padding:4px 11px 4px 9px;border-radius:999px;background:rgba(59,130,246,.14);border:1px solid rgba(96,165,250,.4);color:#bfdbfe;font-size:12.5px;font-weight:600;white-space:nowrap}
+.q{display:flex;align-items:center;gap:8px;box-sizing:border-box;min-height:40px;padding:5px 10px 5px 12px;background:#0b1220;border:1px solid #2f4268;border-radius:10px;color:#e6edf6;min-width:0}
+.q.f{border-color:#60a5fa;box-shadow:0 0 0 3px rgba(59,130,246,.22)}
+.q input{flex:1 1 80px;min-width:0;background:transparent;border:0;outline:0;color:#e6edf6;font-size:14px;padding:4px 0}
+.q input::placeholder{color:#6f7f9c}
+.tk{display:inline-flex;align-items:center;gap:5px;padding:2px 6px 2px 9px;border-radius:7px;background:#1b2740;border:1px solid #2c3c5e;font-size:12.5px;white-space:nowrap}
+.tk.no{border-color:rgba(252,165,165,.5);color:#fecaca}
+.rt{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
+.rt th{position:sticky;top:0;z-index:1;background:#0f1728;text-align:left;font-size:12px;font-weight:600;color:#9fb0c9;padding:8px 10px;border-bottom:1px solid #22304d;white-space:nowrap}
+.rt td{padding:9px 10px;border-bottom:1px solid #18233a;white-space:nowrap;vertical-align:middle}
+.rt tr:last-child td{border-bottom:0}
+.rt tr.on td{background:rgba(59,130,246,.10)}
+.rt tr.dis td{color:#6f7f9c}
+.rt td.nm{font-weight:600}
+.rt tr.dis td.nm{font-weight:500}
+.hb{background:none;border:0;padding:0;font:inherit;color:inherit;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+mark{background:rgba(250,204,21,.22);color:#fde68a;border-radius:3px;padding:0 1px}
+input[type=checkbox]{accent-color:#3b82f6;width:15px;height:15px;margin:0;flex:none}
+input[type=checkbox]:disabled{opacity:.35}
+.pl{display:inline-flex;align-items:center;gap:5px;font-size:12.5px}
+.pl.none{color:#8b9bb4}
+.pl.here{color:#6f7f9c}
+.b1{padding:8px 15px;background:#2563eb;color:#fff;border:0;border-radius:9px;font-size:13.5px;font-weight:600;white-space:nowrap}
+.b2{padding:8px 15px;background:#1a2236;color:#e6edf6;border:1px solid #2a3a5c;border-radius:9px;font-size:13.5px;white-space:nowrap}
+.ft{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px 20px 16px;border-top:1px solid #1c2842}
+.cd{background:#101829;border:1px solid #1f2b45;border-radius:14px;padding:16px 18px;min-width:0;box-sizing:border-box;display:flex;flex-direction:column;gap:10px}
+.cd h3{margin:0;font-size:14px;font-weight:700}
+.nb{display:flex;gap:9px;align-items:flex-start;padding:9px 12px;border-radius:10px;background:rgba(59,130,246,.10);border:1px solid rgba(59,130,246,.32);font-size:12.5px;line-height:1.5;color:#c8d6e8}
+.it{display:flex;gap:10px;align-items:flex-start;padding:11px 2px;border-bottom:1px solid #18233a}
+.it:last-child{border-bottom:0}
+.it.on{background:rgba(59,130,246,.10);margin:0 -8px;padding:11px 10px;border-radius:8px;border-bottom-color:transparent}
+.it.dis{color:#6f7f9c}
+.it input{margin-top:2px}
+.it .ib{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px}
+.it .i1{display:flex;gap:8px;align-items:baseline;justify-content:space-between}
+.it .i1 b{font-size:13.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it .i2{display:flex;flex-wrap:wrap;gap:0 10px;color:#c8d6e8}
+.it.dis .i2{color:#6f7f9c}
+.it .i2 i{font-style:normal;color:#8b9bb4;font-family:inherit}
+.src{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
+.src th,.src td{padding:9px 12px;text-align:left;vertical-align:top;line-height:1.5}
+.src thead th{background:#0c1321;color:#9fb0c9;font-size:12px;font-weight:600;white-space:nowrap}
+.src tbody td{border-top:1px solid #1b2740}
+.ok{padding:1px 8px;border-radius:999px;background:rgba(34,197,94,.15);color:#86efac;font-size:11.5px;font-weight:600;white-space:nowrap}
+.todo{padding:1px 8px;border-radius:999px;background:rgba(245,181,68,.16);color:#f5b544;font-size:11.5px;font-weight:600;white-space:nowrap}
+
+</style>
+</helmet>
+<div style="min-height: 2677px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif; font-size: 14px; padding: 28px 48px 40px; -webkit-font-smoothing: antialiased">
+<div style="max-width: 1344px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+<div style="display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em">찾아서 넣기</h1>
+<span style="font-size: 13px; color: #8b9bb4">설정에서 ‘물리 서버 넣기…’ · ‘VM 찾아 넣기…’ 를 누르면 열리는 창입니다. 왼쪽은 넓은 화면, 오른쪽은 좁은 화면(400px)의 같은 창입니다.</span>
+</div>
+<div style="display: flex; gap: 24px; align-items: flex-start">
+<section class="dlg" role="dialog" aria-label="물리 서버 넣기" style="flex: 1 1 560px; max-width: 920px">
+<div style="display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 0">
+<span aria-hidden="true" style="display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: #18233a; color: #bfdbfe; flex: none"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+<div style="flex: 1 1 auto; min-width: 0">
+<h3>물리 서버 넣기</h3>
+<div class="s" style="margin-top: 2px">‘10.Backup’ 에 넣을 서버를 찾아서 고릅니다.</div>
+</div>
+<button type="button" class="xb" aria-label="닫기"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 20px 0">
+<span class="scope"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>US-East 법인 장비만</span><span class="an">1</span>
+<span class="s" style="flex: 1 1 240px; min-width: 0">넣을 곳: vcenter-us-east-01 › A.Platform › 10.Backup</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; padding: 14px 20px 0">
+<label class="q f" style="flex: 1 1 auto"><span style="position: absolute; left: -9999px">찾을 말</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: #8b9bb4"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" value="192.0.2.4" placeholder="iDRAC 주소 · 호스트 이름 · 서비스 IP"><button type="button" class="xb" aria-label="지우기" style="width: 26px; height: 26px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></button></label><span class="an">2</span>
+</div>
+<div class="s" style="padding: 7px 20px 0">iDRAC 주소 · 호스트 이름 · 서비스 IP · 서비스 태그 · 모델에서 찾습니다. 일부만 적어도 되고, 여러 개는 띄어쓰기 · 쉼표 · 줄바꿈으로 나눕니다.</div>
+<div style="display: flex; align-items: baseline; gap: 10px; padding: 14px 20px 4px">
+<span style="font-size: 13.5px; font-weight: 700">맞는 서버 <span style="color: #9fb0c9">5</span></span>
+<span class="s">2대 고름</span>
+</div>
+<div class="sc" style="margin: 0 10px; padding: 0 10px; max-height: 232px" tabindex="0" aria-label="찾은 서버">
+<table class="rt" style="min-width: 860px">
+<thead><tr><th style="width: 36px"><span style="position: absolute; left: -9999px">고르기</span></th><th style="width: 148px"><button type="button" class="hb">호스트 이름<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button></th><th style="width: 128px"><button type="button" class="hb">iDRAC 주소<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button> <span class="an">3</span></th><th style="width: 132px"><button type="button" class="hb">서비스 IP<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button></th><th style="width: 104px"><button type="button" class="hb">서비스 태그<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button></th><th style="width: 152px"><button type="button" class="hb">모델<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button></th><th><button type="button" class="hb">지금 폴더<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button> <span class="an">4</span></th></tr></thead>
+<tbody>
+<tr class="dis"><td><input type="checkbox" aria-label="bm-us-bk-02 고르기" disabled></td><td class="nm">bm-us-bk-02</td><td class="mono"><mark>192.0.2.4</mark>4</td><td class="mono">198.51.100.44</td><td class="mono">F3K9T12</td><td>PowerEdge R750xd</td><td><span class="pl here">이미 이 폴더에 있음</span></td></tr>
+<tr class="on"><td><input type="checkbox" aria-label="bm-us-bk-03 고르기" checked></td><td class="nm">bm-us-bk-03</td><td class="mono"><mark>192.0.2.4</mark>1</td><td class="mono">198.51.100.41</td><td class="mono">F3K9T21</td><td>PowerEdge R750xd</td><td><span class="pl none">폴더 없음</span></td></tr>
+<tr class="on"><td><input type="checkbox" aria-label="bm-us-db-01 고르기" checked></td><td class="nm">bm-us-db-01</td><td class="mono"><mark>192.0.2.4</mark>2</td><td class="mono">198.51.100.42</td><td class="mono">H7M2Q84</td><td>PowerEdge R760</td><td><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>B.Business › 02.DB</span></td></tr>
+<tr class=""><td><input type="checkbox" aria-label="bm-us-gpu-02 고르기"></td><td class="nm">bm-us-gpu-02</td><td class="mono"><mark>192.0.2.4</mark>3</td><td class="mono"><span style="color: #6f7f9c" title="OS 접속 주소 등록 없음">—</span></td><td class="mono">J4N8R55</td><td>PowerEdge XE9680</td><td><span class="pl none">폴더 없음</span></td></tr>
+<tr class=""><td><input type="checkbox" aria-label="bm-us-web-07 고르기"></td><td class="nm">bm-us-web-07</td><td class="mono"><mark>192.0.2.4</mark>7</td><td class="mono">198.51.100.47</td><td class="mono">K2P6V30</td><td>PowerEdge R660</td><td><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>B.Business › 01.Web</span></td></tr>
+</tbody>
+</table>
+</div>
+<div class="ft">
+<span class="s" style="flex: 1 1 320px; min-width: 0">다른 폴더에 든 서버를 고르면 그쪽에서 빠지고 이리로 옵니다 — 한 서버는 한 폴더에만 있습니다.</span>
+<span style="display: inline-flex; gap: 8px; align-items: center"><span class="an">5</span><button type="button" class="b2">취소</button><button type="button" class="b1">2대 넣기</button></span>
+</div>
+</section>
+<section class="dlg" role="dialog" aria-label="물리 서버 넣기 — 좁은 화면" style="flex: 0 0 400px; width: 400px; border-radius: 18px; align-self: flex-start">
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 16px 16px 4px">
+<div style="display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="display: inline-flex; color: #bfdbfe"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+<h3 style="flex: 1 1 auto; min-width: 0">물리 서버 넣기</h3><span class="an">7</span>
+<button type="button" class="xb" aria-label="닫기"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center">
+<span class="scope"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>US-East 법인 장비만</span>
+<span class="s" style="flex: 1 1 100%; min-width: 0">넣을 곳: A.Platform › 10.Backup</span>
+</div>
+<label class="q f"><span style="position: absolute; left: -9999px">찾을 말</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: #8b9bb4"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" value="192.0.2.4" placeholder="iDRAC 주소 · 호스트 이름 · 서비스 IP"><button type="button" class="xb" aria-label="지우기" style="width: 26px; height: 26px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></button></label>
+<div style="display: flex; align-items: baseline; gap: 10px; padding-top: 2px"><span style="font-size: 13.5px; font-weight: 700">맞는 서버 <span style="color: #9fb0c9">5</span></span><span class="s">2대 고름</span></div>
+<div class="sc" style="max-height: 344px; padding: 0 8px 0 0; margin-right: -6px" tabindex="0" aria-label="찾은 서버">
+<label class="it dis"><input type="checkbox" aria-label="bm-us-bk-02 고르기" disabled>
+<span class="ib"><span class="i1"><b>bm-us-bk-02</b><span class="pl here">이미 있음</span></span>
+<span class="i2 mono"><span><i>iDRAC</i> <mark>192.0.2.4</mark>4</span><span><i>서비스 IP</i> 198.51.100.44</span></span>
+<span class="s" style="font-size: 12px">PowerEdge R750xd · F3K9T12</span></span></label>
+<label class="it on"><input type="checkbox" aria-label="bm-us-bk-03 고르기" checked>
+<span class="ib"><span class="i1"><b>bm-us-bk-03</b><span class="pl none">폴더 없음</span></span>
+<span class="i2 mono"><span><i>iDRAC</i> <mark>192.0.2.4</mark>1</span><span><i>서비스 IP</i> 198.51.100.41</span></span>
+<span class="s" style="font-size: 12px">PowerEdge R750xd · F3K9T21</span></span></label>
+<label class="it on"><input type="checkbox" aria-label="bm-us-db-01 고르기" checked>
+<span class="ib"><span class="i1"><b>bm-us-db-01</b><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>B.Business › 02.DB</span></span>
+<span class="i2 mono"><span><i>iDRAC</i> <mark>192.0.2.4</mark>2</span><span><i>서비스 IP</i> 198.51.100.42</span></span>
+<span class="s" style="font-size: 12px">PowerEdge R760 · H7M2Q84</span></span></label>
+<label class="it"><input type="checkbox" aria-label="bm-us-gpu-02 고르기">
+<span class="ib"><span class="i1"><b>bm-us-gpu-02</b><span class="pl none">폴더 없음</span></span>
+<span class="i2 mono"><span><i>iDRAC</i> <mark>192.0.2.4</mark>3</span><span><i>서비스 IP</i> —</span></span>
+<span class="s" style="font-size: 12px">PowerEdge XE9680 · J4N8R55</span></span></label>
+</div>
+</div>
+<div class="ft" style="padding: 12px 16px 16px">
+<button type="button" class="b2" style="flex: 1 1 100px; padding: 11px 12px">취소</button><button type="button" class="b1" style="flex: 2 1 160px; padding: 11px 12px">2대 넣기</button>
+</div>
+</section>
+</div>
+<div style="display: flex; gap: 24px; align-items: flex-start">
+<section class="dlg" role="dialog" aria-label="VM 찾아 넣기" style="flex: 1 1 560px; max-width: 920px">
+<div style="display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 0">
+<span aria-hidden="true" style="display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: #18233a; color: #bfdbfe; flex: none"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
+<div style="flex: 1 1 auto; min-width: 0">
+<h3>VM 찾아 넣기</h3>
+<div class="s" style="margin-top: 2px">‘10.Backup’ 에 넣을 VM 을 찾아서 고릅니다.</div>
+</div>
+<button type="button" class="xb" aria-label="닫기"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 20px 0">
+<span class="scope"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>US-East 법인 장비만</span><span class="an">6</span>
+<span class="s" style="flex: 1 1 240px; min-width: 0">넣을 곳: vcenter-us-east-01 › A.Platform › 10.Backup</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; padding: 14px 20px 0">
+<label class="q f" style="flex: 1 1 auto"><span style="position: absolute; left: -9999px">찾을 말</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: #8b9bb4"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" value="backup" placeholder="VM 이름 · 호스트 이름 · IP"><button type="button" class="xb" aria-label="지우기" style="width: 26px; height: 26px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></button></label>
+</div>
+<div class="s" style="padding: 7px 20px 0">VM 이름 · 호스트 이름 · IP 에서 찾습니다. 일부만 적어도 되고, 여러 개는 띄어쓰기 · 쉼표 · 줄바꿈으로 나눕니다.</div>
+<div style="display: flex; align-items: baseline; gap: 10px; padding: 14px 20px 4px">
+<span style="font-size: 13.5px; font-weight: 700">맞는 VM <span style="color: #9fb0c9">5</span></span>
+<span class="s">3대 고름</span>
+</div>
+<div class="sc" style="margin: 0 10px; padding: 0 10px; max-height: 232px" tabindex="0" aria-label="찾은 VM">
+<table class="rt" style="min-width: 860px">
+<thead><tr><th style="width: 36px"><span style="position: absolute; left: -9999px">고르기</span></th><th style="width: 176px"><button type="button" class="hb">VM 이름<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button></th><th style="width: 170px"><button type="button" class="hb">호스트 이름<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button></th><th style="width: 168px"><button type="button" class="hb">IP<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button></th><th style="width: 86px"><button type="button" class="hb">전원<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button></th><th><button type="button" class="hb">지금 폴더<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="m7 10 5-5 5 5M7 14l5 5 5-5"/></svg></button></th></tr></thead>
+<tbody>
+<tr class=""><td><input type="checkbox" aria-label="backup-test-us-01 고르기"></td><td class="nm"><a href="#" style="color: inherit; text-decoration: none"><mark>backup</mark>-test-us-01</a></td><td><span style="color: #6f7f9c" title="게스트가 알려 주지 않음">—</span></td><td class="mono"><span style="color: #6f7f9c" title="IP 없음">—</span></td><td><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 999px; background: #6f7f9c"></span>Off</span></td><td><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>C.Lab</span></td></tr>
+<tr class="dis"><td><input type="checkbox" aria-label="backup-us-0001 고르기" disabled></td><td class="nm"><a href="#" style="color: inherit; text-decoration: none"><mark>backup</mark>-us-0001</a></td><td><mark>backup</mark>-us-0001</td><td class="mono">203.0.113.11</td><td><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 999px; background: #22c55e"></span>On</span></td><td><span class="pl here">이미 이 폴더에 있음</span></td></tr>
+<tr class="on"><td><input type="checkbox" aria-label="backup-us-0005 고르기" checked></td><td class="nm"><a href="#" style="color: inherit; text-decoration: none"><mark>backup</mark>-us-0005</a></td><td><mark>backup</mark>-us-0005</td><td class="mono">203.0.113.15</td><td><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 999px; background: #22c55e"></span>On</span></td><td><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>B.Business › 05.Batch</span></td></tr>
+<tr class="on"><td><input type="checkbox" aria-label="bk-proxy-us-01 고르기" checked></td><td class="nm"><a href="#" style="color: inherit; text-decoration: none">bk-proxy-us-01</a></td><td><mark>backup</mark>-proxy-01</td><td class="mono">203.0.113.31</td><td><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 999px; background: #22c55e"></span>On</span></td><td><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>A.Platform › 07.Proxy</span></td></tr>
+<tr class="on"><td><input type="checkbox" aria-label="repo-us-0002 고르기" checked></td><td class="nm"><a href="#" style="color: inherit; text-decoration: none">repo-us-0002</a></td><td><mark>backup</mark>-repo-02</td><td class="mono">203.0.113.42 외 1</td><td><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 999px; background: #22c55e"></span>On</span></td><td><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>C.Lab</span></td></tr>
+</tbody>
+</table>
+</div>
+<div class="ft">
+<span class="s" style="flex: 1 1 320px; min-width: 0">넣은 VM 은 포탈에서만 이 폴더로 옵니다 — vCenter 의 폴더는 그대로입니다. 설정의 ‘바꾼 곳’ 에 남아 되돌릴 수 있습니다.</span>
+<span style="display: inline-flex; gap: 8px; align-items: center"><button type="button" class="b2">취소</button><button type="button" class="b1">3대 넣기</button></span>
+</div>
+</section>
+<section class="dlg" role="dialog" aria-label="VM 찾아 넣기 — 좁은 화면" style="flex: 0 0 400px; width: 400px; border-radius: 18px; align-self: flex-start">
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 16px 16px 4px">
+<div style="display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="display: inline-flex; color: #bfdbfe"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
+<h3 style="flex: 1 1 auto; min-width: 0">VM 찾아 넣기</h3>
+<button type="button" class="xb" aria-label="닫기"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center">
+<span class="scope"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>US-East 법인 장비만</span>
+<span class="s" style="flex: 1 1 100%; min-width: 0">넣을 곳: A.Platform › 10.Backup</span>
+</div>
+<label class="q f"><span style="position: absolute; left: -9999px">찾을 말</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: #8b9bb4"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" value="backup" placeholder="VM 이름 · 호스트 이름 · IP"><button type="button" class="xb" aria-label="지우기" style="width: 26px; height: 26px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6 6 18"/></svg></button></label>
+<div style="display: flex; align-items: baseline; gap: 10px; padding-top: 2px"><span style="font-size: 13.5px; font-weight: 700">맞는 VM <span style="color: #9fb0c9">5</span></span><span class="s">3대 고름</span></div>
+<div class="sc" style="max-height: 300px; padding: 0 8px 0 0; margin-right: -6px" tabindex="0" aria-label="찾은 VM">
+<label class="it dis"><input type="checkbox" aria-label="backup-us-0001 고르기" disabled>
+<span class="ib"><span class="i1"><b><mark>backup</mark>-us-0001</b><span class="pl here">이미 있음</span></span>
+<span class="i2"><span><i>호스트 이름</i> <mark>backup</mark>-us-0001</span><span class="mono"><i>IP</i> 203.0.113.11</span></span></span></label>
+<label class="it on"><input type="checkbox" aria-label="backup-us-0005 고르기" checked>
+<span class="ib"><span class="i1"><b><mark>backup</mark>-us-0005</b><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>B.Business › 05.Batch</span></span>
+<span class="i2"><span><i>호스트 이름</i> <mark>backup</mark>-us-0005</span><span class="mono"><i>IP</i> 203.0.113.15</span></span></span></label>
+<label class="it on"><input type="checkbox" aria-label="bk-proxy-us-01 고르기" checked>
+<span class="ib"><span class="i1"><b>bk-proxy-us-01</b><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>A.Platform › 07.Proxy</span></span>
+<span class="i2"><span><i>호스트 이름</i> <mark>backup</mark>-proxy-01</span><span class="mono"><i>IP</i> 203.0.113.31</span></span></span></label>
+<label class="it on"><input type="checkbox" aria-label="repo-us-0002 고르기" checked>
+<span class="ib"><span class="i1"><b>repo-us-0002</b><span class="pl"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" style="flex: none; fill: #f5b544"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>C.Lab</span></span>
+<span class="i2"><span><i>호스트 이름</i> <mark>backup</mark>-repo-02</span><span class="mono"><i>IP</i> 203.0.113.42 외 1</span></span></span></label>
+</div>
+</div>
+<div class="ft" style="padding: 12px 16px 16px">
+<button type="button" class="b2" style="flex: 1 1 100px; padding: 11px 12px">취소</button><button type="button" class="b1" style="flex: 2 1 160px; padding: 11px 12px">3대 넣기</button>
+</div>
+</section>
+</div>
+<div style="display: flex; gap: 8px; align-items: baseline; margin-top: 4px"><h2 style="margin: 0; font-size: 15px; font-weight: 700">그 밖의 상태</h2><span class="s">물리 서버 창으로 그렸습니다. VM 창도 같습니다.</span></div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start">
+<div class="cd">
+<h3>글자를 적기 전</h3>
+<div class="q f" style="flex-wrap: wrap"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: #8b9bb4"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span style="color: #6f7f9c; font-size: 14px; padding: 4px 0">iDRAC 주소 · 호스트 이름 · 서비스 IP</span></div>
+<div class="s">찾을 말을 적으면 결과가 나옵니다. 창을 열자마자 서버 전체를 펼치지 않습니다 — 법인 하나에 서버가 수백 대일 수 있습니다.</div>
+</div>
+<div class="cd">
+<div style="display: flex; gap: 8px; align-items: center"><h3>여러 개를 한 번에</h3><span class="an">8</span></div>
+<div class="q" style="flex-wrap: wrap"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: #8b9bb4"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span class="tk mono">bm-us-bk-03<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="M6 6l12 12M18 6 6 18"/></svg></span><span class="tk mono">198.51.100.52<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="M6 6l12 12M18 6 6 18"/></svg></span><span class="tk no mono">192.0.2.77<svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none; opacity: .7"><path d="M6 6l12 12M18 6 6 18"/></svg></span></div>
+<div style="font-size: 13px"><b>2개 찾음</b> <span class="s">· 1개 못 찾음</span></div>
+<div>
+<label class="it on" style="padding: 8px 2px"><input type="checkbox" aria-label="bm-us-bk-03 고르기" checked>
+<span class="ib"><span class="i1"><b><mark>bm-us-bk-03</mark></b><span class="pl none">폴더 없음</span></span><span class="i2 mono" style="font-size: 12px"><span><i>iDRAC</i> 192.0.2.41</span><span><i>서비스 IP</i> 198.51.100.41</span></span></span></label>
+<label class="it on" style="padding: 8px 2px"><input type="checkbox" aria-label="bm-us-log-02 고르기" checked>
+<span class="ib"><span class="i1"><b>bm-us-log-02</b><span class="pl none">폴더 없음</span></span><span class="i2 mono" style="font-size: 12px"><span><i>iDRAC</i> 192.0.2.52</span><span><i>서비스 IP</i> <mark>198.51.100.52</mark></span></span></span></label>
+</div>
+<div class="nb" style="background: rgba(252,165,165,.08); border-color: rgba(252,165,165,.35); color: #fecaca"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; margin-top: 2px"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg><span>못 찾은 것 — <span class="mono">192.0.2.77</span>. US-East 법인에 그런 서버가 없습니다.</span></div>
+</div>
+<div class="cd">
+<h3>맞는 것이 없을 때</h3>
+<div class="q" style="flex-wrap: wrap"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: #8b9bb4"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span style="font-size: 14px; padding: 4px 0">gpu-kr</span></div>
+<div style="font-size: 13px; line-height: 1.5">‘gpu-kr’ 에 맞는 서버가 US-East 법인에 없습니다.</div>
+<div class="s">다른 법인의 서버는 여기에 나오지 않습니다. 이름이나 주소의 일부만 적어도 찾습니다.</div>
+</div>
+<div class="cd">
+<h3>결과가 많을 때</h3>
+<div class="q" style="flex-wrap: wrap"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: #8b9bb4"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span style="font-size: 14px; padding: 4px 0">bm-us</span></div>
+<div style="font-size: 13px; line-height: 1.5"><b>맞는 서버 86대</b> 중 50대를 보이고 있습니다.</div>
+<div class="s">말을 더 적어 좁혀 주세요. 한 번에 보이는 수는 서버가 정한 한도입니다(화면에 숫자를 박아 두지 않습니다).</div>
+</div>
+<div class="cd">
+<div style="display: flex; gap: 8px; align-items: center"><h3>다른 폴더에 든 것을 골랐을 때</h3><span class="an">5</span></div>
+<div class="nb"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; margin-top: 2px; color: #93c5fd"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span><b style="color: #e6edf6">bm-us-db-01</b> 은 지금 ‘B.Business › 02.DB’ 에 있습니다. 넣으면 그쪽에서 빠지고 ‘10.Backup’ 으로 옵니다.</span></div>
+<div class="s">확인 창을 따로 띄우지 않습니다 — 단추 위에 이 한 줄을 보이고, 넣은 뒤에는 ‘되돌리기’ 가 있습니다. VM 도 같습니다.</div>
+</div>
+<div class="cd">
+<div style="display: flex; gap: 8px; align-items: center"><h3>범위 계정일 때</h3><span class="an">9</span></div>
+<table class="rt" style="font-size: 12.5px">
+<thead><tr><th style="width: 28px"></th><th>이름</th><th>모델</th><th>지금 폴더</th></tr></thead>
+<tbody>
+<tr class="on"><td><input type="checkbox" checked aria-label="고르기"></td><td class="nm">bm-us-<mark>bk</mark>-03</td><td>PowerEdge R750xd</td><td><span class="pl none">폴더 없음</span></td></tr>
+<tr class="dis"><td><input type="checkbox" disabled aria-label="고르기"></td><td class="nm">bm-us-<mark>bk</mark>-02</td><td>PowerEdge R750xd</td><td><span class="pl here">이미 있음</span></td></tr>
+</tbody>
+</table>
+<div class="s">범위 계정에는 iDRAC 주소 · 서비스 IP · 서비스 태그 칸이 없고, 그 값으로는 찾을 수도 없습니다(값을 맞혀 보는 길이 되지 않게). 이름은 그 계정에 보이는 대로, 모델과 함께 찾습니다 — 지금 ‘Bare Metal Server’ 와 같은 규칙입니다.</div>
+</div>
+</div>
+<div class="anbox" style="padding: 14px 18px; font-size: 13px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 9px; align-items: flex-start"><span class="an" style="margin-top: 2px">1</span><span style="flex: 1 1 auto; min-width: 0"><b>찾는 범위는 이 폴더가 속한 법인으로 정해져 있습니다.</b> 바꿀 수 없습니다. 다른 법인의 장비는 결과에 나오지 않고 넣을 수도 없습니다 — 화면에서만 감추는 것이 아니라 서버에서도 막습니다(결정 36). 법인은 포탈에서 vCenter 를 묶어 둔 그 묶음입니다(결정 37).</span></div>
+<div style="display: flex; gap: 9px; align-items: flex-start"><span class="an" style="margin-top: 2px">2</span><span style="flex: 1 1 auto; min-width: 0"><b>찾는 칸은 하나입니다.</b> iDRAC 주소 · 호스트 이름 · 서비스 IP · 서비스 태그 · 모델 어디에 있든 찾습니다. ‘찾는 곳’ 을 고르는 단추는 두지 않았습니다. 글자 일부만 적어도 되고 대소문자를 가리지 않습니다. 적다가 잠깐 멈추면 찾습니다(결정 38).</span></div>
+<div style="display: flex; gap: 9px; align-items: flex-start"><span class="an" style="margin-top: 2px">3</span><span style="flex: 1 1 auto; min-width: 0">맞은 글자를 노랗게 표시합니다 — 어느 칸에서 맞았는지 바로 보입니다. 서비스 IP 가 ‘—’ 인 서버는 OS 접속 주소를 등록하지 않은 서버입니다(결정 40).</span></div>
+<div style="display: flex; gap: 9px; align-items: flex-start"><span class="an" style="margin-top: 2px">4</span><span style="flex: 1 1 auto; min-width: 0">‘지금 폴더’ — 폴더 없음 · 다른 폴더 · 이미 이 폴더. 이미 이 폴더에 있는 것은 흐리게 두고 고를 수 없습니다. 칸 제목을 누르면 정렬됩니다.</span></div>
+<div style="display: flex; gap: 9px; align-items: flex-start"><span class="an" style="margin-top: 2px">5</span><span style="flex: 1 1 auto; min-width: 0">여러 대를 골라 한 번에 넣습니다. 단추에 고른 수가 나옵니다. 결과가 많으면 표 안에서만 스크롤되고 단추는 늘 보입니다(결정 39).</span></div>
+<div style="display: flex; gap: 9px; align-items: flex-start"><span class="an" style="margin-top: 2px">6</span><span style="flex: 1 1 auto; min-width: 0"><b>VM 도 같은 창입니다.</b> VM 이름 · 호스트 이름(게스트가 알려 준 이름) · IP 로 찾습니다. 호스트 이름 · IP 가 ‘—’ 인 VM 은 게스트가 값을 알려 주지 않은 것입니다. 넣어도 vCenter 는 바뀌지 않습니다(결정 9 · 42).</span></div>
+<div style="display: flex; gap: 9px; align-items: flex-start"><span class="an" style="margin-top: 2px">7</span><span style="flex: 1 1 auto; min-width: 0">좁은 화면(400px)에서는 창이 화면 폭을 다 쓰고, 표 대신 두 줄 목록으로 보입니다. 단추는 창 아래에 붙어 있습니다.</span></div>
+<div style="display: flex; gap: 9px; align-items: flex-start"><span class="an" style="margin-top: 2px">8</span><span style="flex: 1 1 auto; min-width: 0">여러 말을 붙여 넣으면 하나라도 맞는 장비가 모두 나오고, 하나도 맞지 않은 말은 따로 알려 줍니다. 한 번에 찾을 수 있는 말의 수는 서버가 정한 한도까지입니다.</span></div>
+<div style="display: flex; gap: 9px; align-items: flex-start"><span class="an" style="margin-top: 2px">9</span><span style="flex: 1 1 auto; min-width: 0">iDRAC 주소 · 서비스 IP 로 찾기는 관리자 판본에서만 되고, 서비스 태그는 범위 계정에 가립니다(결정 41). 지금 포탈의 가림 규칙을 그대로 따른 것이라, 다르게 하시려면 보안 규칙을 함께 정해야 합니다.</span></div>
+<div style="display: flex; gap: 9px; align-items: flex-start"><span style="flex: 0 0 18px; text-align: center">·</span><span style="flex: 1 1 auto; min-width: 0">이름 · 주소 · 서비스 태그는 모두 예시입니다. 주소는 문서용 예시 대역(192.0.2.x · 198.51.100.x · 203.0.113.x)을 썼습니다.</span></div>
+</div>
+<div class="cd" style="padding: 0; overflow: hidden; gap: 0">
+<div style="padding: 14px 18px 10px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline"><h3>찾는 값이 어디서 오나</h3><span class="s">지금 포탈이 이미 갖고 있는 값과, 이 창을 위해 더 만들어야 하는 것입니다.</span></div>
+<table class="src">
+<thead><tr><th style="width: 9%">장비</th><th style="width: 14%">찾는 값</th><th style="width: 27%">뜻</th><th style="width: 22%">지금 포탈에</th><th style="width: 28%">누가 쓸 수 있나</th></tr></thead>
+<tbody>
+<tr><td style="white-space: nowrap; font-weight: 600">물리 서버</td><td style="white-space: nowrap">iDRAC 주소</td><td>그 서버의 관리 주소</td><td><span class="ok">지금 있음</span> 값 · 찾기 모두</td><td>관리자 판본만</td></tr>
+<tr><td style="white-space: nowrap; font-weight: 600"></td><td style="white-space: nowrap">호스트 이름</td><td>iDRAC 이 읽은 서버 이름</td><td><span class="ok">지금 있음</span> 값 · 찾기 모두</td><td>설정을 여는 계정 모두(그 계정에 보이는 이름으로)</td></tr>
+<tr><td style="white-space: nowrap; font-weight: 600"></td><td style="white-space: nowrap">서비스 IP</td><td>포탈에 OS 접속 주소로 등록한 주소</td><td><span class="ok">지금 있음</span> 값 · <span class="todo">구현에서 더함</span> 찾기</td><td>관리자 판본만 — 구현 전에 가림 규칙을 확인</td></tr>
+<tr><td style="white-space: nowrap; font-weight: 600"></td><td style="white-space: nowrap">서비스 태그 · 모델</td><td></td><td><span class="ok">지금 있음</span> 값 · 찾기 모두</td><td>태그는 범위 계정에 가림 · 모델은 모두</td></tr>
+<tr><td style="white-space: nowrap; font-weight: 600">VM</td><td style="white-space: nowrap">VM 이름 · IP</td><td>IP 는 그 VM 의 주소 전부</td><td><span class="ok">지금 있음</span> 값 · <span class="todo">구현에서 더함</span> 찾기</td><td>그 VM 이 보이는 계정</td></tr>
+<tr><td style="white-space: nowrap; font-weight: 600"></td><td style="white-space: nowrap">호스트 이름</td><td>게스트가 알려 준 이름 — 알려 주지 않으면 ‘—’</td><td><span class="ok">지금 있음</span> 값 · <span class="todo">구현에서 더함</span> 찾기</td><td>그 VM 이 보이는 계정</td></tr>
+<tr><td style="white-space: nowrap; font-weight: 600">둘 다</td><td style="white-space: nowrap">같은 법인</td><td>포탈에서 vCenter 를 묶어 둔 법인 묶음</td><td><span class="ok">지금 있음</span> 묶음 · <span class="todo">구현에서 더함</span> 이 창의 조건</td><td>서버에서 막음</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2677}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -29,7 +29,7 @@ const S = await import('../src/diskbad/summary.js');
 const VD = await import('../src/diskbad/verdict.js');
 const SC = await import('../src/diskbad/scan.js');
 
-after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { D._resetDiskBadDbForTest(); } catch { /* */ } try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const ID0 = 'Disk.Bay.0:Enclosure.Internal.0-1:RAID.Integrated.1-1';
 const ID2 = 'Disk.Bay.2:Enclosure.Internal.0-1:RAID.Integrated.1-1';

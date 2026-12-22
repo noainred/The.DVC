@@ -1286,7 +1286,7 @@ test('R6-3 손상된 데모 원장 — 열 때 옮기고 새로 만든다(재시
   try { await cap(); } finally { rs.setDataSource('live'); }
   assert.ok(await cursorOf('veeam', 'vc-us-east', true), '새 데모 원장에 다시 쌓았다');
   assert.equal(await obsOfVm('vc-us-east:vm1', true), 1, '같은 관측을 새 파일에 다시 넣었다(이미 넣음 기억을 버렸다)');
-  assert.ok((await conn(true)).prepare("SELECT targets FROM pr_bk_seen WHERE vc = 'vc-us-east' AND day = ? AND targets IS NOT NULL").get(dayIndex(t)), '같은 날 대상 목록도 다시 썼다(대상 목록 기억을 버렸다)');
+  assert.ok((await conn(true)).prepare("SELECT targets FROM pr_bk_seen WHERE vc = 'vc-us-east' AND day = ? AND targets IS NOT NULL").get(dayIndex(t - 60_000)), '같은 날 대상 목록도 다시 썼다(대상 목록 기억을 버렸다)');   // 날 = 마지막 관측 시각(runCaptures 의 at = t − 1분) — 하루의 첫 1분에는 어제다(2026-12-22 반증: 자정 + 30초에 실패)
   // 손상이 아닌 열기 실패(여기서는 파일 자리에 폴더) — 옮기지 않고, DEMO_RETRY_MS 안에는 다시 열지 않고, 그 뒤에는 다시 연다
   pdb.quarantineDemoLedger('시험 — 닫기');
   const fp = pdb.demoLedgerFile();

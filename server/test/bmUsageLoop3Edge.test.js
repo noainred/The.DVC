@@ -63,7 +63,7 @@ before(async () => {
   srv = http.createServer(app);
   port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 });
-after(() => { try { srv?.close(); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); fs.rmSync(EDIR, { recursive: true, force: true }); });
+after(() => { try { srv?.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } try { fs.rmSync(EDIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /** 한 문맥의 ⑤ 소비처 출력(중앙 · 엣지가 같은 코드 — 엣지 자식에 같은 글자로 넘긴다). */
 const CONSUMERS = `

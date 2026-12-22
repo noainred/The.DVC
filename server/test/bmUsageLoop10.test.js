@@ -14,7 +14,7 @@ process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'mock';
 process.env.AUTH_ENABLED = 'false';
 delete process.env.CENTRAL_URL;
-test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+test.after(() => { try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 test('K1 — 프로세스 행 가림 하나(scrubProcDeep): 집중 표본 꼴(세션 · 표본 · snap.cpuTop · ioTop) · 이름 안 주소 · 사용자 토큰 · 원본 그대로', async () => {
   const { scrubProcDeep, scrubProcRow } = await import('../src/routes/api/bmProcScrub.js');

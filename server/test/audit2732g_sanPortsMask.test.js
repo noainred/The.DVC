@@ -41,7 +41,7 @@ const get = async (base, p) => { const r = await fetch(base + p); const text = a
 
 const admin = await start(mk({ username: 'root', role: 'admin', scope: null }));
 const oper = await start(mk({ username: 'op', role: 'operator', scope: null }));
-test.after(() => { admin.s.close(); oper.s.close(); fs.rmSync(DIR, { recursive: true, force: true }); });
+test.after(() => { admin.s.close(); oper.s.close(); try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const HOST = '10.99.1.10';
 const PEER = '10.99.1.11';

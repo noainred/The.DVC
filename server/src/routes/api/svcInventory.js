@@ -465,7 +465,7 @@ async function gatherNowInner(snap, tagCategory) {
       key, keyKind, aliasKeys: bmAliasKeys(b, keyKind), kind: 'bm', corp: vc, name: t(b.name), nameIsAddr: isAddr(t(b.name)), serviceTag: t(b.serviceTag), source: t(b.source), remoteAgent: t(b.remoteAgent),
       ...(t(b.source) === 'edge' ? { edgeKey: edgeKeyOfRow(b) } : {}),   // v2.996(묶음 D): 엣지 쪽 키 — 물리서버 폴더 엣지 묶음만 쓴다(서비스 인벤토리 응답 memberRow 에는 싣지 않는다)
       scan, ...(scanWhy ? { scanWhy } : {}), ...(corpWhy ? { corpWhy } : {}), powered, cores: x?.cores ?? null, memGB: x?.memGB ?? null,
-      usage: x ? { state: x.state, cpuPct: x.cpuPct, memPct: x.memPct, src: x.src, ...(x.srcBy ? { srcBy: x.srcBy } : {}), ...(x.at ? { at: x.at } : {}) } : { state: 'unread' },
+      usage: x ? { state: x.state, cpuPct: x.cpuPct, memPct: x.memPct, src: x.src, ...(x.srcBy ? { srcBy: x.srcBy } : {}), ...(x.at ? { at: x.at } : {}), ...(x.io ? { io: x.io } : {}) } : { state: 'unread' },   // io = 디스크 · 네트워크 속도(서비스 트리 '추가 자료' 만 쓴다)
       faults: faultsOf(b.serviceTag, sid), corpRule: b.vcSource === 'corp-rule',
       // v2.984 물리서버 폴더(bmfolders)가 함께 쓰는 입력 — 서비스 인벤토리 응답에는 싣지 않는다(memberRow 가 고른다)
       model: t(b.model), watts: numOrNull(b.watts), collectorId: t(b.collectorId),
@@ -511,7 +511,7 @@ async function gatherNowInner(snap, tagCategory) {
   for (const v of vcenters) { const id = t(v?.id); if (!id) continue; if (v.status === 'pending') corpHold.set(id, 'corp-pending'); else if (v.status === 'disabled') corpHold.set(id, 'corp-disabled'); }
   const snapInitial = !snap || snap.initial === true;
   const bareosDirUnknown = new Set([...dirMemo].filter(([, v]) => !v.resultsKnown).map(([vc]) => vc));   // 8차 보강 D1: 결과를 모르는 법인(화면 안내)
-  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, bareosDirUnknown, sourceErrors, at: now };
+  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, bareosDirUnknown, sourceErrors, backupOfVm, at: now };   // backupOfVm — 서비스 트리(svcTree.js)가 템플릿까지 같은 판정으로 센다
 }
 
 // ───────── 권한 ─────────
@@ -541,7 +541,7 @@ function registryIds() {
  * ⚠ 스냅샷만 보면 안 된다(5차 1차 반증 1 — 재현): 등록 직후 스냅샷이 갱신되기 전(수 초~수십 초)과 mock 데이터 소스(등록부를 무시)에서
  *   등록된 vCenter 가 '등록 해제' 로 보이고 법인 항목 정리가 그 법인 서비스·규칙을 지웠다.
  */
-function knownCorpsOf(snap) {
+export function knownCorpsOf(snap) {
   const s = (snap?.vcenters || []).map((v) => t(v?.id)).filter(Boolean);
   const reg = registryIds();
   if (!s.length || !reg) return null;

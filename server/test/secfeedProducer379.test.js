@@ -46,7 +46,7 @@ const SIGN = await import(path.join(ROOT, 'scripts/secfeed-bundle-sign.mjs'));
 const RKG = await import(path.join(ROOT, 'scripts/release-keygen.mjs'));
 const RSIGN = await import(path.join(ROOT, 'scripts/release-sign.mjs'));
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'secfeedprod379-'));
-after(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const V = '1.20261204.7';
 const K = mkKey();

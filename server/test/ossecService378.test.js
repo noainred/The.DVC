@@ -164,7 +164,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-svc-'));
 const cfgDir = path.join(dir, 'cfg');
 let clock = NOW;
 const svc = await SVC.startService({ configDir: cfgDir, dbFile: path.join(dir, 'db', 'ossec.db'), now: () => clock, log: { log() {}, warn() {} } });
-test.after(async () => { await svc.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+test.after(async () => { await svc.close(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 const call = (c, a, o = {}) => CLI.ossecCall(c, a, { configDir: cfgDir, ...o });
 
 /** root 로 돌 때 시험 파일끼리 대상용 잠금 표지(/run)를 함께 쓰지 않게 — 시험 폴더로 바꾼 사본을 돌린다(병렬 시험이 서로 '겹침' 으로 본 간헐 실패). */

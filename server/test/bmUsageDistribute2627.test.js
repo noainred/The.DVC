@@ -44,7 +44,7 @@ before(async () => {
   config.agent.centralToken = 'ctok-2627';
   config.agent.name = 'Edge-2627';
 });
-after(() => { try { central?.close(); } catch { /* */ } fs.rmSync(DIR, { recursive: true, force: true }); });
+after(() => { try { central?.close(); } catch { /* */ } try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 /** 엣지 로컬 파일을 직접 쓴다(중앙 원본과 같은 파일이지만, 테스트는 사본 겹침만 본다 — 원본은 아래에서 따로 바꾼다). */
 function writeLocal(obj) { fs.writeFileSync(path.join(DIR, 'bmusage-settings.json'), JSON.stringify(obj)); S._resetForTest(); }
