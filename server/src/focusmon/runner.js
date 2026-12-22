@@ -2,7 +2,10 @@
  * focusmon/runner.js — 한 노드(중앙 또는 엣지) 안의 수집기 묶음(v2.976). **원하는 대상 목록**과 맞춘다 — 중앙과 엣지가 같은 파일을 쓴다.
  *
  *  · reconcile(desired): 없던 대상은 시작 · 빠진 대상은 끝 · 주소/포트/계정이 바뀐 대상은 끊고 새로 · 주기만 바뀐 대상은 명령만 바꾼다.
- *  · 노드당 동시 세션 상한 `MAX_STREAMS`(기본 40) — 넘는 대상은 시작하지 않고 상태 `limit` 으로 말한다(조용히 빼지 않는다).
+ *  · 노드당 동시 세션 상한 `MAX_STREAMS` 는 **기본 없음**(v3.118.0 — 예전 40). 운영자가 FOCUSMON_MAX_STREAMS 를 넣은 노드만 걸리고, 넘는 대상은
+ *    시작하지 않고 상태 `limit` 으로 말한다(조용히 빼지 않는다).
+ *  · 한 번의 조정에서 새로 여는 세션은 `START_BURST`(40 — 예전 상한과 같은 수)까지 — 수백 대를 한꺼번에 켤 때 SSH 핸드셰이크가 이벤트 루프를 막지 않게.
+ *    나머지는 'connecting' 으로 두고 다음 조정(중앙 1초 · 엣지 동기화마다)에서 연다. 동시 수를 줄이는 상한이 아니다.
  *  · 데모(mock) 대상은 SSH 없이 mock.js 표본을 같은 주기로 낸다 — 화면 · 묶음 · DB 경로가 실데이터와 같은 길을 탄다.
  *  · ‘다시 연결’ 은 대상마다 60초에 한 번 — 연타가 로그인 시도를 늘리지 않게.
  *  · sink: { sample(id, ts, sample, hello, ep), procs(id, ts, p, ep), status(id, st, ep), load?(id, load, ep) } — 중앙은 store 로, 엣지는 보낼 묶음으로 간다.
@@ -14,7 +17,10 @@ import { normInterval, normProcEvery } from './script.js';
 import { demoSample, demoProcs, demoHello, demoLoad, isDemoTarget, demoKmsg } from './mock.js';
 import { TOPO_EVERY_S } from './script.js';
 
-export const MAX_STREAMS = Math.max(1, Math.min(200, Number(process.env.FOCUSMON_MAX_STREAMS) || 40));
+/** 비었거나 0 이하 · 숫자가 아니면 상한 없음. */
+export const maxStreamsOf = (raw) => { const v = Math.floor(Number(raw)); return v >= 1 ? v : Infinity; };
+export const MAX_STREAMS = maxStreamsOf(process.env.FOCUSMON_MAX_STREAMS || 0);
+export const START_BURST = 40;
 export const RETRY_MIN_MS = 60_000;
 
 const sameEndpoint = (a, b) => a.host === b.host && Number(a.port) === Number(b.port) && a.username === b.username;
@@ -55,7 +61,7 @@ function createDemoCollector(t, { interval, procEvery, sink }) {
  */
 export function createRunner({ keys, sink, connect } = {}) {
   const live = new Map(); // id → { col, t, interval }
-  const limited = new Map(); // id → status(시작하지 못함)
+  const limited = new Map(); // id → status(시작하지 못함 — 노드 상한 'limit' · 다음 조정을 기다림 'connecting')
   const lastRetry = new Map();
 
   const make = (t, interval, procEvery) => (t.demo || isDemoTarget(t.id)
@@ -81,11 +87,14 @@ export function createRunner({ keys, sink, connect } = {}) {
     }
     const wasLimited = new Map(limited);
     limited.clear();
+    let started = 0;
     for (const [id, d] of want) {
       if (live.has(id)) continue;
-      if (live.size >= MAX_STREAMS) {
-        const prev = wasLimited.get(id);
-        const st = prev || { state: 'limit', since: Date.now(), error: `이 노드의 동시 수집 상한(${MAX_STREAMS}대)을 넘어 시작하지 않았습니다.`, interval: normInterval(d.interval) };
+      const capped = live.size >= MAX_STREAMS;
+      if (capped || started >= START_BURST) {
+        const was = wasLimited.get(id);
+        const prev = was && was.state === (capped ? 'limit' : 'connecting') ? was : null;
+        const st = prev || (!capped ? { state: 'connecting', since: Date.now(), error: '', interval: normInterval(d.interval) } : { state: 'limit', since: Date.now(), error: `이 노드의 동시 수집 상한(${MAX_STREAMS}대)을 넘어 시작하지 않았습니다.`, interval: normInterval(d.interval) });
         limited.set(id, st);
         // 전체 점검 29회차 F4(재현): limited 에만 넣고 sink 로 내보내지 않아 화면 · 엣지 본문에 'limit' 이 닿지 않았다(머리말 '조용히 빼지 않는다' 위반).
         //   새로 막힌 대상만 한 번 알린다(틱마다 다시 쓰지 않게).
@@ -96,6 +105,7 @@ export function createRunner({ keys, sink, connect } = {}) {
       const col = make(t, d.interval, d.procEvery);
       live.set(id, { col, t, interval: normInterval(d.interval), procEvery: normProcEvery(d.procEvery) });
       col.start();
+      started += 1;
     }
     // 30회차 D(재현): 상한으로 막혀 있다가 수집에서 빠진 대상은 'limit' 이 그대로 남아 카드가 '노드 상한' 이었다 — 멈춤으로 알린다
     //   (상한에서 풀려 시작한 대상은 수집기가 스스로 상태를 알린다).
