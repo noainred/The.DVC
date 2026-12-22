@@ -128,6 +128,7 @@ export async function markSent(opId, key, account) {
 
 /**
  * '보냄' 표시의 **동기** 판본(v3.118 점검 한계13) — 엣지 묶음의 시작 승인(`edgeOps` 의 `beforeStart`)이 승인을 내주기 **직전에 같은 틱에서** 부른다.
+ * 이 표시가 '남는다' 는 것은 **프로세스 재시작 기준**이다(전원 장애 · OS 중단은 제외 — pwrotate.db 는 WAL + synchronous=NORMAL 이라 마지막 커밋이 디스크에 닿기 전일 수 있다).
  * 부르는 쪽이 이미 연 db 를 넘기고 한 트랜잭션으로 묶는다. 표시하지 못한 계정(예정 값이 없다 · 다른 회차의 것)이 하나라도 있으면 **던진다** — 트랜잭션이 통째로 되돌려지고
  * 부르는 쪽은 승인을 주지 않는다('나갔는데 안 나갔다고 믿는' 길을 만들지 않는다 — 표시가 먼저 · 승인이 나중).
  */
@@ -221,10 +222,12 @@ export async function markStale(opId, key, account, { event = 'reverify-reject',
     return true;
   });
 }
-/** 낡음 표지를 남긴 까닭의 이력 이름(값 없음): 재검증 거부 · 시도에서 현재 값 거부(`recordAttempts`) · 짝 통로가 그 값을 거부당하고 다시 바꿈(v3.118). */
+/** 낡음 표지를 남긴 까닭의 이력 이름(값 없음): 재검증 거부 · 시도에서 현재 값 거부(`recordAttempts`) · 짝 통로가 그 계정을 다시 바꿈(v3.118 — 이름은 처음 그대로 `twin-reject`). */
 export const STALE_EVENTS = Object.freeze(['reverify-reject', 'cur-reject', 'twin-reject']);
 /**
- * 짝(같은 서버의 다른 통로)의 원장 값이 **이제 서버 값이 아니다**(v3.118 점검 결함4): 다른 통로가 그 값을 넣어 보고 거부당한 뒤 자기 예정 값으로 다시 바꿨다.
+ * 짝(같은 서버의 다른 통로)의 원장 값이 **이제 서버 값이 아니다**(v3.118 점검 결함4 · 2차 재설계): 다른 통로가 그 계정을 **스스로 바꿔 검증했다**
+ * (짝 값이 거부됐거나 · 확인할 수단이 없었거나 · 앞서 판정 불가였다 — 까닭과 무관하게 '그 통로가 바꿨다' 가 근거다. 부르는 쪽 `runner.staleTwin` 이 두 값의 지문이 다를 때만 부른다).
+ * 잘못 이어진 짝이면 이 표지는 거짓이다 — 그 서버를 **재검증**하면 지워진다(`applyVerify` 재검증 통과 → `clearStale` · 재검증 주기 설정과 무관하게 사람이 고른 재검증도 같다).
  * 짝 대상의 원장 값은 그대로 두되(사람이 가린다) `ledger_stale` 표지를 남겨 '끝난 서버 · 끝난 계정' 질의(같은 작전 건너뛰기 · 공통 값 갱신 · 짝 값 싣기)에서 뺀다.
  * 이력에는 회차 번호를 싣지 않는다(`recordAttempts` 의 `cur-reject` 와 같은 까닭 — 짝이 같은 회차의 대상이면 '이 회차의 마지막 이력' 판정에 끼어든다). 회차는 표지 행에 있다.
  * 짝의 원장이 그 사이 달라졌으면(검증 상태가 아님 · 예정 값이 걸림) 표지를 남기지 않는다(false).
@@ -266,7 +269,7 @@ export async function currentValue(key, account) {
 /**
  * 짝(같은 서버의 다른 통로 대상)이 **이 작전에서 검증한** 현재 값(메모리에서만 쓴다 — 실행 입력). 거부 표지가 있거나 못 연 값은 싣지 않는다(모르는 값을 넣지 않는다).
  * 다른 작전의 값 · 예정 값이 걸린 계정은 '방금 바꾼 값' 이 아니다 — 싣지 않는다.
- * `at` = 그 값을 검증한 시각(verified_at — 검증 입력이 '사전 점검 뒤에 바뀐 값인가' 를 가릴 때 쓴다 · 없으면 null).
+ * `at` = 그 값을 검증한 시각(verified_at · 없으면 null — 2차 재설계 뒤로는 판정에 쓰지 않는다. 검증 입력은 사전 점검의 지문과 같을 때만 짝 값을 쓴다).
  * @returns {Promise<Array<{account:string, value:string, fp:string, at:number|null}>>}
  */
 export async function twinValues(campaign, twinKey) {
@@ -427,7 +430,9 @@ export async function revealDropped(key, account, { by = '', histId = null } = {
 /* ── 시도 기록(예산 — 설계 §4-1 H4) ────────────────────────────────────── */
 
 /**
- * 로그인 시도 결과를 남긴다. result: 'ok' | 'reject'.
+ * 로그인 시도 결과를 남긴다. result: 'ok' | 'reject' | 'unsure'.
+ * `unsure`(v3.118 2차) = 짝 값의 변경 전 확인이 **판정 불가**였다(오류 · 닿지 못함 — 인증 거부가 아니다). 거부 수 · 거부 집합에 들어가지 않고(`attemptState` 가 따로 모은다),
+ *   거부 표지도 남기지 않는다. 쓰임은 하나 — 같은 (계정, 지문)의 짝 값 확인을 다음 실행에서 빼는 것(영구 정지 방지 · `runner.attachTwin`).
  * v3.116(점검 B4): **원장의 현재 값이 거부된 시도**면 그 계정에 '거부 표지'(ledger_stale — 재검증 거부와 같은 표)를 남긴다. 예전에는 거부가 시도 기록에만 남아,
  *   사람이 '미변경' 으로 정리한 뒤에도 그 값이 phase='verified' · 표지 없음으로 '끝난 서버' 질의(같은 작전 건너뛰기 · 공통 값 갱신)에 걸렸다.
  *   지우는 길은 그대로 새 값 검증 하나다. `su:root` 로 넣은 값은 root 의 값이다. 거부 수는 서버당 시도 상한 안이라 조회도 그만큼뿐이다.
@@ -435,10 +440,10 @@ export async function revealDropped(key, account, { by = '', histId = null } = {
 export async function recordAttempts(opId, rows) {
   if (!rows?.length) return 0;
   const db = await pwDb();
-  db.tx(() => { for (const r of rows) db.run('INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,?,?)', Number(r.ts) || now(), r.key, t(r.account, 64), t(r.fp, 40), r.result === 'ok' ? 'ok' : 'reject', opId); });
+  db.tx(() => { for (const r of rows) db.run('INSERT INTO attempts (ts, key, account, fp, result, op_id) VALUES (?,?,?,?,?,?)', Number(r.ts) || now(), r.key, t(r.account, 64), t(r.fp, 40), r.result === 'ok' ? 'ok' : r.result === 'unsure' ? 'unsure' : 'reject', opId); });
   const seen = new Set();
   for (const r of rows) {
-    if (r.result === 'ok' || typeof r.fp !== 'string' || !r.fp || typeof r.account !== 'string') continue;
+    if (r.result === 'ok' || r.result === 'unsure' || typeof r.fp !== 'string' || !r.fp || typeof r.account !== 'string') continue;
     const account = r.account.startsWith('su:') ? r.account.slice(3) : r.account;
     const id = `${r.key}\n${account}\n${r.fp}`;
     if (seen.has(id)) continue;
@@ -461,16 +466,20 @@ export async function recordAttempts(opId, rows) {
 
 /**
  * 한 서버의 시도 기록 요약 — 창 안의 거부 수(계정별 · 서버 합)와 지금까지 거부된 (계정, 지문) 집합.
- * @returns {Promise<{rejectsByAccount:Map<string,number>, rejectsTotal:number, rejected:Set<string>}>}
+ * `unsure` = 짝 값 확인이 판정 불가였던 (계정, 지문) 집합(그 뒤 같은 조합의 맞음 · 거부가 오면 빠진다 — 판정이 났다). 거부 수에는 들어가지 않는다.
+ * `lastOk` = 계정별로 **가장 최근에 맞은** 값의 지문(이 서버에서 그 계정으로 실제로 통한 값의 근거 — 검증의 경유 값을 고를 때 쓴다 · `runner.verifyInput`).
+ * @returns {Promise<{rejectsByAccount:Map<string,number>, rejectsTotal:number, rejected:Set<string>, unsure:Set<string>, lastOk:Map<string,string>}>}
  */
 export async function attemptState(key, { windowMs = 3_600_000, at = now() } = {}) {
   const db = await pwDb();
   const rows = db.all('SELECT ts, account, fp, result FROM attempts WHERE key = ? ORDER BY ts', key);
-  const rejectsByAccount = new Map(); let rejectsTotal = 0; const rejected = new Set();
+  const rejectsByAccount = new Map(); let rejectsTotal = 0; const rejected = new Set(); const unsure = new Set(); const lastOk = new Map();
   for (const r of rows) {
-    if (r.result !== 'reject') { rejected.delete(`${r.account}\n${r.fp}`); continue; }   // 나중에 그 조합이 맞았으면 '거부됨' 에서 뺀다(비밀번호가 그 값으로 바뀐 경우)
+    if (r.result === 'unsure') { unsure.add(`${r.account}\n${r.fp}`); continue; }   // 판정 불가 — 맞음도 거부도 아니다(거부 집합을 건드리지 않는다)
+    unsure.delete(`${r.account}\n${r.fp}`);
+    if (r.result !== 'reject') { rejected.delete(`${r.account}\n${r.fp}`); if (r.fp) lastOk.set(r.account, r.fp); continue; }   // 나중에 그 조합이 맞았으면 '거부됨' 에서 뺀다(비밀번호가 그 값으로 바뀐 경우)
     rejected.add(`${r.account}\n${r.fp}`);
     if (r.ts >= at - windowMs) { rejectsByAccount.set(r.account, (rejectsByAccount.get(r.account) || 0) + 1); rejectsTotal += 1; }
   }
-  return { rejectsByAccount, rejectsTotal, rejected };
+  return { rejectsByAccount, rejectsTotal, rejected, unsure, lastOk };
 }

@@ -699,44 +699,44 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/provision/jobs` | 역할 `admin` · `textFields` | [server/src/routes/admin/opsSettings.js:454](../server/src/routes/admin/opsSettings.js#L454) |
 | DELETE | `/provision/saved/:id` | 역할 `admin` | [server/src/routes/admin/opsSettings.js:500](../server/src/routes/admin/opsSettings.js#L500) |
 | PUT | `/provision/saved/:id` | 역할 `admin` | [server/src/routes/admin/opsSettings.js:495](../server/src/routes/admin/opsSettings.js#L495) |
-| GET | `/pwrotate/ad` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:553](../server/src/routes/admin/pwrotate.js#L553) |
-| DELETE | `/pwrotate/ad/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:564](../server/src/routes/admin/pwrotate.js#L564) |
-| PUT | `/pwrotate/ad/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:554](../server/src/routes/admin/pwrotate.js#L554) |
-| GET | `/pwrotate/ad/:id/computers` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:577](../server/src/routes/admin/pwrotate.js#L577) |
-| POST | `/pwrotate/ad/:id/sync` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:571](../server/src/routes/admin/pwrotate.js#L571) |
-| POST | `/pwrotate/campaigns/rejudge` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:457](../server/src/routes/admin/pwrotate.js#L457) |
-| GET | `/pwrotate/extra-targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:319](../server/src/routes/admin/pwrotate.js#L319) |
-| POST | `/pwrotate/extra-targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:320](../server/src/routes/admin/pwrotate.js#L320) |
-| DELETE | `/pwrotate/extra-targets/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:327](../server/src/routes/admin/pwrotate.js#L327) |
-| GET | `/pwrotate/ledger` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:468](../server/src/routes/admin/pwrotate.js#L468) |
-| GET | `/pwrotate/ledger/history` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:474](../server/src/routes/admin/pwrotate.js#L474) |
-| POST | `/pwrotate/ledger/offsite` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:523](../server/src/routes/admin/pwrotate.js#L523) |
-| POST | `/pwrotate/ledger/offsite-test` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:531](../server/src/routes/admin/pwrotate.js#L531) |
-| POST | `/pwrotate/ledger/rederive` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:493](../server/src/routes/admin/pwrotate.js#L493) |
-| POST | `/pwrotate/ledger/reveal` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:478](../server/src/routes/admin/pwrotate.js#L478) |
-| POST | `/pwrotate/marks` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:334](../server/src/routes/admin/pwrotate.js#L334) |
-| POST | `/pwrotate/ops` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:343](../server/src/routes/admin/pwrotate.js#L343) |
-| GET | `/pwrotate/ops/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:354](../server/src/routes/admin/pwrotate.js#L354) |
-| POST | `/pwrotate/ops/:id/approval-cancel` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:404](../server/src/routes/admin/pwrotate.js#L404) |
-| POST | `/pwrotate/ops/:id/approve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:398](../server/src/routes/admin/pwrotate.js#L398) |
-| POST | `/pwrotate/ops/:id/close` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:436](../server/src/routes/admin/pwrotate.js#L436) |
-| GET | `/pwrotate/ops/:id/close-preview` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:366](../server/src/routes/admin/pwrotate.js#L366) |
-| POST | `/pwrotate/ops/:id/plan` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:377](../server/src/routes/admin/pwrotate.js#L377) |
-| POST | `/pwrotate/ops/:id/precheck` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:370](../server/src/routes/admin/pwrotate.js#L370) |
-| POST | `/pwrotate/ops/:id/resolve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:429](../server/src/routes/admin/pwrotate.js#L429) |
-| POST | `/pwrotate/ops/:id/retry` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:423](../server/src/routes/admin/pwrotate.js#L423) |
-| POST | `/pwrotate/ops/:id/stop` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:410](../server/src/routes/admin/pwrotate.js#L410) |
-| GET | `/pwrotate/ops/:id/targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:360](../server/src/routes/admin/pwrotate.js#L360) |
-| POST | `/pwrotate/ops/:id/verify` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:416](../server/src/routes/admin/pwrotate.js#L416) |
-| POST | `/pwrotate/ops/:id/wave` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:391](../server/src/routes/admin/pwrotate.js#L391) |
-| GET | `/pwrotate/ops/:id/wave-preview` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:384](../server/src/routes/admin/pwrotate.js#L384) |
-| PUT | `/pwrotate/settings` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:276](../server/src/routes/admin/pwrotate.js#L276) |
-| POST | `/pwrotate/settings/approval-cancel` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:306](../server/src/routes/admin/pwrotate.js#L306) |
-| POST | `/pwrotate/settings/approve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:297](../server/src/routes/admin/pwrotate.js#L297) |
-| GET | `/pwrotate/status` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:261](../server/src/routes/admin/pwrotate.js#L261) |
-| GET | `/pwrotate/survey` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:541](../server/src/routes/admin/pwrotate.js#L541) |
-| GET | `/pwrotate/survey/export` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `csvPerm` · `pwSafe` | [server/src/routes/admin/pwrotate.js:542](../server/src/routes/admin/pwrotate.js#L542) |
-| GET | `/pwrotate/targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:314](../server/src/routes/admin/pwrotate.js#L314) |
+| GET | `/pwrotate/ad` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:565](../server/src/routes/admin/pwrotate.js#L565) |
+| DELETE | `/pwrotate/ad/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:576](../server/src/routes/admin/pwrotate.js#L576) |
+| PUT | `/pwrotate/ad/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:566](../server/src/routes/admin/pwrotate.js#L566) |
+| GET | `/pwrotate/ad/:id/computers` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:589](../server/src/routes/admin/pwrotate.js#L589) |
+| POST | `/pwrotate/ad/:id/sync` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:583](../server/src/routes/admin/pwrotate.js#L583) |
+| POST | `/pwrotate/campaigns/rejudge` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:469](../server/src/routes/admin/pwrotate.js#L469) |
+| GET | `/pwrotate/extra-targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:331](../server/src/routes/admin/pwrotate.js#L331) |
+| POST | `/pwrotate/extra-targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:332](../server/src/routes/admin/pwrotate.js#L332) |
+| DELETE | `/pwrotate/extra-targets/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:339](../server/src/routes/admin/pwrotate.js#L339) |
+| GET | `/pwrotate/ledger` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:480](../server/src/routes/admin/pwrotate.js#L480) |
+| GET | `/pwrotate/ledger/history` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:486](../server/src/routes/admin/pwrotate.js#L486) |
+| POST | `/pwrotate/ledger/offsite` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:535](../server/src/routes/admin/pwrotate.js#L535) |
+| POST | `/pwrotate/ledger/offsite-test` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:543](../server/src/routes/admin/pwrotate.js#L543) |
+| POST | `/pwrotate/ledger/rederive` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:505](../server/src/routes/admin/pwrotate.js#L505) |
+| POST | `/pwrotate/ledger/reveal` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:490](../server/src/routes/admin/pwrotate.js#L490) |
+| POST | `/pwrotate/marks` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:346](../server/src/routes/admin/pwrotate.js#L346) |
+| POST | `/pwrotate/ops` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:355](../server/src/routes/admin/pwrotate.js#L355) |
+| GET | `/pwrotate/ops/:id` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:366](../server/src/routes/admin/pwrotate.js#L366) |
+| POST | `/pwrotate/ops/:id/approval-cancel` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:416](../server/src/routes/admin/pwrotate.js#L416) |
+| POST | `/pwrotate/ops/:id/approve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:410](../server/src/routes/admin/pwrotate.js#L410) |
+| POST | `/pwrotate/ops/:id/close` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:448](../server/src/routes/admin/pwrotate.js#L448) |
+| GET | `/pwrotate/ops/:id/close-preview` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:378](../server/src/routes/admin/pwrotate.js#L378) |
+| POST | `/pwrotate/ops/:id/plan` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:389](../server/src/routes/admin/pwrotate.js#L389) |
+| POST | `/pwrotate/ops/:id/precheck` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:382](../server/src/routes/admin/pwrotate.js#L382) |
+| POST | `/pwrotate/ops/:id/resolve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:441](../server/src/routes/admin/pwrotate.js#L441) |
+| POST | `/pwrotate/ops/:id/retry` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:435](../server/src/routes/admin/pwrotate.js#L435) |
+| POST | `/pwrotate/ops/:id/stop` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:422](../server/src/routes/admin/pwrotate.js#L422) |
+| GET | `/pwrotate/ops/:id/targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:372](../server/src/routes/admin/pwrotate.js#L372) |
+| POST | `/pwrotate/ops/:id/verify` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:428](../server/src/routes/admin/pwrotate.js#L428) |
+| POST | `/pwrotate/ops/:id/wave` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:403](../server/src/routes/admin/pwrotate.js#L403) |
+| GET | `/pwrotate/ops/:id/wave-preview` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:396](../server/src/routes/admin/pwrotate.js#L396) |
+| PUT | `/pwrotate/settings` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:288](../server/src/routes/admin/pwrotate.js#L288) |
+| POST | `/pwrotate/settings/approval-cancel` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:318](../server/src/routes/admin/pwrotate.js#L318) |
+| POST | `/pwrotate/settings/approve` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `requireOwnOtp` · `pwSafe` | [server/src/routes/admin/pwrotate.js:309](../server/src/routes/admin/pwrotate.js#L309) |
+| GET | `/pwrotate/status` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:273](../server/src/routes/admin/pwrotate.js#L273) |
+| GET | `/pwrotate/survey` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:553](../server/src/routes/admin/pwrotate.js#L553) |
+| GET | `/pwrotate/survey/export` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `csvPerm` · `pwSafe` | [server/src/routes/admin/pwrotate.js:554](../server/src/routes/admin/pwrotate.js#L554) |
+| GET | `/pwrotate/targets` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `pwSafe` | [server/src/routes/admin/pwrotate.js:326](../server/src/routes/admin/pwrotate.js#L326) |
 | POST | `/release-notes` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/deployLlm.js:661](../server/src/routes/admin/deployLlm.js#L661) |
 | DELETE | `/release-notes/:version` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/deployLlm.js:665](../server/src/routes/admin/deployLlm.js#L665) |
 | GET | `/report/daily` | 역할 `admin` | [server/src/routes/admin/opsSettings.js:245](../server/src/routes/admin/opsSettings.js#L245) |

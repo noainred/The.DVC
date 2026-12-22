@@ -190,11 +190,11 @@ test('Y7 감사 상세 — 앞 줄 · 단독 소유자 표지가 잘리지 않�
   const head = '가'.repeat(245); const sole = ' · 단독 소유자';
   const d = RT.settingsAuditDetail(head, St.changedKeysText, a, b, sole);
   assert.ok(d.length <= 300, String(d.length));
-  assert.ok(d.startsWith(`${head} · 바뀐 칸 `)); assert.ok(d.endsWith(sole));
+  assert.ok(d.startsWith(`${head}${sole} · 바뀐 칸 `), '표지가 앞 · 바뀐 칸이 맨 뒤(v3.118 2차 R7 — 표지를 뒤에 두면 300자 절단에 잘린다)');
   // 라우트가 실제로 그 함수로 감사를 남긴다(저장 · 약화 요청 · 승인)
   const r = routeSrc();
   assert.match(r, /settingsAuditDetail\(head, S\.changedKeysText, before,/);
-  assert.ok((r.match(/S\.changedKeysText\(/g) || []).length >= 2, '승인 요청 · 승인 감사에도 바뀐 칸');
+  assert.ok((r.match(/S\.changedKeysText, before,/g) || []).length >= 3, '저장 · 승인 요청 · 승인 감사 모두 같은 함수로 바뀐 칸');
 });
 
 /* ══ Y9 — 허용 시간 창의 시각 꼴 ══ */

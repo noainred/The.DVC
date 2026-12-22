@@ -89,7 +89,7 @@ export default function PwTargets({ status, onNew }) {
                 <tr key={r.key}>
                   <td><input type="checkbox" aria-label={`${r.name} 선택`} checked={picked.has(r.key)} onChange={() => setPicked((p) => toggleIn(p, r.key))} /></td>
                   <td data-sort={r.name || ''} style={{ overflowWrap: 'anywhere' }}>{r.name}</td><td style={{ overflowWrap: 'anywhere' }}>{r.ip || '—'}</td><td>{r.corpName}</td><td>{labels.kind[r.kind] || r.kind}{r.marked ? <span title="게스트 OS 를 읽은 값이 아니라 사람이 지정한 종류입니다"> <Badge tone="amber">사람 지정</Badge></span> : null}</td>
-                  <td style={{ maxWidth: 190, overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
+                  <td data-pw-channel="" style={{ minWidth: 160, maxWidth: 190, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.channel === 'none' ? <span style={{ color: 'var(--amber)' }}>{r.noChannelText || '통로 없음'}</span> : <Badge tone="green">{CHANNEL_LABEL[r.channel] || r.channel}</Badge>}</td>
                   {/* 같은 서버(시안 ⑫ — 사용자 결정 '별도 열'): 짝이 있으면 배지 + 짝 이름, 없으면 '—'(정렬에서 항상 뒤) */}
                   {kind === 'os' ? <td data-pw-twin="" data-sort={r.twin?.key ? (r.twin.name || r.twin.key) : ''} style={{ minWidth: 200, maxWidth: 260, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.twin?.key ? <><Badge tone="blue" title={TWIN_HELP}>같은 서버</Badge> {r.twin.name || r.twin.key}</> : <span className="muted">—</span>}</td> : null}
                   <td>{AD_LABEL[r.ad] || '모름'}{r.adDc ? ' · DC' : ''}{r.laps ? ' · LAPS' : ''}</td>

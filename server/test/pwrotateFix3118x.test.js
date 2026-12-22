@@ -42,6 +42,8 @@ const chan = () => ({
       async trySudo() { return 'not-allowed'; },
       async trySu(a, pw) { (sv._su ||= []).push(`${t.key}|${a}|${sv[a] === pw ? 'ok' : 'reject'}`); return sv[a] === pw ? 'ok' : 'reject'; },
       async trySuDropped(a, pw) { return sv[a] === pw ? 'ok' : 'reject'; },
+      // 실제 SSH · Linux 게스트 통로와 같이: 거부를 분명히 말하는 확인(비밀번호를 명시한 su) — 짝 값의 변경 전 확인은 이 칸이 있을 때만 나간다(v3.118 2차)
+      async confirmStrict(a, pw, o) { return o?.root ? this.trySuDropped(a, pw) : this.trySu(a, pw); },
       async change(p) { (sv._changeLog ||= []).push(`${t.key}|${p.account}`); sv[p.account] = p.newValue; return { ok: true }; },
       rekey() {}, async close() {} } };
   },
@@ -144,6 +146,7 @@ function unitCh(vals, su) {
         async probe(accts) { return { uid: 1000, escalation: 'sudo-nopasswd', accounts: Object.fromEntries(accts.map((x) => [x, vals[x] != null ? 'local' : 'missing'])), uses: {} }; },
         async trySudo() { return 'ok'; },
         async trySu(a2, pw2) { log.push(`su:${a2}`); return su(a2, pw2); },
+        async confirmStrict(a2, pw2) { return this.trySu(a2, pw2); },   // 거부를 분명히 말하는 확인(실제 SSH 통로와 같이 — su)
         async change(p) { log.push(`change:${p.account}`); vals[p.account] = p.newValue; return { ok: true }; },
         rekey() {}, async close() {} } };
     },
@@ -202,7 +205,7 @@ test('X2 정제 — twinUnsure 는 계정 이름만 통과한다(값 · 모르�
   assert.deepEqual(out.get('k2').twinUnsure, []);
 });
 
-test('X2 종단 — 짝 값 확인이 한 번 오류로 끝나면 뒤 통로는 바꾸지 않고 멈춘다(메모) · 앞 통로의 원장은 서버 값 그대로 · 다시 대기로 돌리면 이미 변경됨으로 닫힌다', async () => {
+test('X2 종단 — 짝 값 확인이 한 번 오류로 끝나면 뒤 통로는 바꾸지 않고 멈춘다(메모) · 앞 통로의 원장은 서버 값 그대로 · 다시 대기로 돌리면 그 확인을 건너뛰고 이 통로에서 바꾼다(v3.118 2차 — 영구 정지 없음)', async () => {
   reset(); setSettings(BASE);
   const { a, b, sv } = pair('fb1', '10.7.2.1');
   let once = true;
@@ -219,12 +222,22 @@ test('X2 종단 — 짝 값 확인이 한 번 오류로 끝나면 뒤 통로는 
   assert.equal(await curOf(a.key, 'root'), sv.root, '앞 통로의 원장 = 서버 값(수정 전: 틀린 값으로 남았다)'); assert.equal(await curOf(a.key, 'admin'), sv.admin);
   assert.deepEqual(phases(b.key), { admin: 'planned', root: 'planned' }, '예정 값은 그대로 · 보냄 표시 없음');
   assert.deepEqual(staleOf(a.key), []);
-  // 사람이 다시 대기로 → 이번에는 확인이 되어 '이미 변경됨' 으로 닫힌다(다시 바꾸지 않는다)
+  assert.match(tb.detail, /다시 대기로 돌리면 그 확인을 건너뛰고 이 통로에서 바꿉니다/);
+  assert.deepEqual(db.all("SELECT account, result FROM attempts WHERE key = ? AND result = 'unsure'", b.key).map((r) => `${r.account}:${r.result}`), ['su:root:unsure'], '판정 불가는 시도 기록에 unsure 로(거부 수에 들지 않는다)');
+  assert.deepEqual(rejectsOf(b.key), []);
+  // 사람이 다시 대기로 → v3.118 2차(의도 변경): 한 번 판정 불가였던 (계정, 지문)은 **다시 확인하지 않고** 예전대로 이 통로에서 바꾼다.
+  //   (직전 판은 '다시 확인' 이었다 — 확인 수단이 계속 판정 불가면 그 서버는 영원히 바뀌지 않았다.) 로그인 계정은 짝 값으로 들어갔으므로 그대로 '이미 변경됨'.
   assert.equal((await R.retryTargets(op.id, [b.key])).reset, 1);
+  sv._su = [];
   await startW(op.id);
-  assert.equal(row(op.id, b.key).state, 'changed'); assert.equal(row(op.id, b.key).reason, 'twin-changed');
-  assert.deepEqual((sv._changeLog || []).filter((x) => x.startsWith(b.key)), []);
-  assert.equal(await curOf(b.key, 'root'), sv.root);
+  const t2 = row(op.id, b.key);
+  assert.equal(t2.state, 'changed');
+  assert.deepEqual((sv._changeLog || []).filter((x) => x.startsWith(b.key)), [`${b.key}|root`], 'root 만 이 통로에서 다시 바꿨다(admin 은 짝 값으로 로그인 — 이미 변경됨)');
+  assert.deepEqual((sv._su || []).filter((x) => x.includes('|root|') && x.endsWith('reject')), [], '짝 root 값을 su 로 다시 넣어 보지 않았다');
+  assert.deepEqual(JSON.parse(t2.accounts).map((x) => `${x.account}:${x.state}:${x.reason || '-'}:${x.twin || '-'}`).sort(), ['admin:changed:twin-changed:-', 'root:changed:-:miss']);
+  assert.match(t2.detail, /값을 확인하지 않고 이 통로에서 바꿈\(root\)/);
+  assert.equal(await curOf(b.key, 'root'), sv.root, '뒤 통로의 원장 = 서버 값');
+  assert.deepEqual(staleOf(a.key), ['root'], '앞 통로의 root 원장은 이제 서버 값이 아니다 — 낡음 표지');
   await R.closeOp(op.id);
 });
 
@@ -686,7 +699,7 @@ test('X6 — 닫는 회차가 직접 검증한 서버가 없어 못 보던 공�
   assert.equal(r.ok, true); assert.equal(r.code, undefined);
   assert.deepEqual([r.updated, r.skipped, r.failed, r.reasons], [1, 0, 0, {}]);
   assert.deepEqual(r.accounts, { updated: 1, stale: 0, failed: 0 }); assert.equal(r.ran, true);
-  assert.equal(r.note, '공통 계정 — 갱신 1 · 낡음 0');
+  assert.equal(r.note, '공통 계정 — 갱신 1 · 건너뜀 0');
   assert.deepEqual(Object.keys(r).sort(), SHAPE, 'syncSharedForOp 의 요약 + ok · 합계 · note');
   assert.equal(saved.length, 1); assert.deepEqual([saved[0].input.id, saved[0].input.password === NEW, saved[0].by], ['acc-1', true, 'bob']);
   const text = JSON.stringify(r);

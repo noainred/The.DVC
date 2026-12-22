@@ -5,7 +5,7 @@ import { ErrorBox } from '../../../components/ui.jsx';
 import { STable } from '../../../components/STable.jsx';
 import DeviceFacetBar from '../DeviceFacetBar.jsx';
 import { facetState, toggleIn } from '../deviceFacets.js';
-import { ALT_HELP, ALT_LABEL, METHOD_LABEL, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, reasonLabel, waveName } from './pwText.js';
+import { ALT_HELP, ALT_LABEL, METHOD_LABEL, SINGLE_SCOPE_LABEL, altTone, execLabel, fmtTs, nextHint, opSteps, pickOp, reasonLabel, waveName } from './pwText.js';
 import { ActMsg, Badge, ConfirmModal, Kpi, KvList, Note, NoteBox, OtpField, SecretInput, StaleNote, StateBadge, TwinNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const OP_STATUS = { idle: ['쉬는 중', 'gray'], running: ['도는 중', 'blue'], paused: ['멈춤', 'amber'], done: ['닫음', 'green'], cancelled: ['취소', 'gray'] };
@@ -36,6 +36,8 @@ function CloseConfirm({ id, op, cancel, status, otp, setOtp, busy, msg, onClose,
   }, [id, tick]);
   const n = (v) => (Number.isFinite(Number(v)) && v != null && v !== '' ? Number(v).toLocaleString() : '—');
   const each = (v) => (n(v) === '—' ? '—' : `${n(v)}개`);
+  // 머리줄의 '· 대상 N대' 는 수를 읽었을 때만(v3.118 2차 R3 — 읽는 중 · 읽기 실패에 '대상 —대' 로 단위만 남았다: 값이 없으면 단위를 붙이지 않는다)
+  const total = pv && n(pv.total) !== '—' ? n(pv.total) : '';
   const rows = !pv ? [] : cancel ? [
     { k: 'sent', label: '서버에 보낸 변경', hint: '취소는 변경을 시작하기 전의 회차에만 열립니다', value: n(pv.sentChanges) },
     { k: 'drop', label: '거두는 예정 값', hint: '만들어 둔 새 값을 모두 지웁니다', value: n(pv.dropValues), tone: 'amber' },
@@ -51,13 +53,15 @@ function CloseConfirm({ id, op, cancel, status, otp, setOtp, busy, msg, onClose,
   return (
     <ConfirmModal title={cancel ? '회차 취소 — 확인' : '회차 닫기 — 확인'} onClose={onClose} onConfirm={onConfirm} confirmLabel={cancel ? '회차 취소' : '회차 닫기'} ready={!!pv && !err} busy={busy} danger msg={msg}
       otp={otp} setOtp={setOtp} authEnabled={status.authEnabled}>
-      <div className="muted" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>회차 <b style={{ color: 'var(--text)' }}>{op.campaign}{op.title ? ` · ${op.title}` : ''}</b> · 대상 {n(pv ? pv.total : null)}대{cancel ? ' · 아직 변경을 시작하지 않음' : ''}</div>
+      <div className="muted" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>회차 <b style={{ color: 'var(--text)' }}>{op.campaign}{op.title ? ` · ${op.title}` : ''}</b>{total ? ` · 대상 ${total}대` : ''}{cancel ? ' · 아직 변경을 시작하지 않음' : ''}</div>
       {err ? (
         <>
           <div className="error-box" role="alert" style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>{err}</div>
           <div><button type="button" className="btn" onClick={() => setTick((x) => x + 1)}>다시 읽기</button></div>
         </>
       ) : !pv ? <div className="muted">닫을 때 일어나는 일을 읽는 중…</div> : <KvList data-pw-close-preview="" rows={rows} />}
+      {/* 거부(낡음) 표지가 남은 서버(v3.118 2차) — 시안 ⑪ 의 다섯 줄은 늘리지 않고, 0 이 아닐 때만 안내 상자 한 문장 */}
+      {!cancel && pv && Number(pv.staleLeft) > 0 ? <NoteBox tone="amber"><span data-pw-stale-left="">‘변경 · 검증됨’ 가운데 {n(pv.staleLeft)}대는 원장의 현재 값에 거부 표지(원장 탭의 ‘재검증 거부’)가 있습니다 — 닫아도 표지는 남으니 재검증으로 확인하세요.</span></NoteBox> : null}
       {cancel ? null : <NoteBox>저장 계정 갱신은 <b style={{ color: 'var(--text)' }}>같은 작전의 회차 전체</b>에서 그 계정이 모두 검증됐을 때만 합니다.</NoteBox>}
       <NoteBox>{cancel ? '취소한 회차는 다시 열 수 없습니다.' : '닫은 회차는 다시 열 수 없습니다 — 남은 서버는 새 회차로 바꿉니다.'}</NoteBox>
     </ConfirmModal>
@@ -73,19 +77,19 @@ function ResolveConfirm({ row, labels, status, otp, setOtp, busy, msg, onClose, 
   const facts = [row.ip, labels.kind?.[row.kind] || row.kind, row.loginAccount ? `계정 ${row.loginAccount}` : '', row.corpName].filter(Boolean);
   return (
     <ConfirmModal title="미변경으로 정리 — 확인" onClose={onClose} onConfirm={onConfirm} confirmLabel="미변경으로 정리" ready={checked} busy={busy} danger msg={msg}
-      otp={otp} setOtp={setOtp} authEnabled={status.authEnabled}>
-      <div data-pw-resolve="" style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px', background: 'var(--panel-2)', fontSize: 13, lineHeight: 1.6, overflowWrap: 'anywhere', minWidth: 0 }}>
+      otp={otp} setOtp={setOtp} authEnabled={status.authEnabled} below="체크하기 전에는 실행 버튼이 열리지 않습니다.">
+      <div data-pw-resolve="" style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px', background: 'var(--bg-soft)', fontSize: 13, lineHeight: 1.6, overflowWrap: 'anywhere', minWidth: 0 }}>
         <div style={{ fontWeight: 700 }}>{row.name || row.key} <StateBadge state={row.state} labels={labels.state} /></div>
         {facts.length ? <div className="muted" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12 }}>{facts.join(' · ')}</div> : null}
         {row.reason || row.sentAt || row.doneAt ? <div className="muted" style={{ marginTop: 4 }}>{row.reason ? reasonLabel(labels.reason, row.reason) : ''}{row.sentAt || row.doneAt ? `${row.reason ? ' ' : ''}(${fmtTs(row.sentAt || row.doneAt)})` : ''}</div> : null}
         <TwinNote twin={row.twin} />
       </div>
       <div className="muted" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>정리하면: 원장의 현재 값을 그대로 두고, 이 서버의 예정 값을 버립니다. 서버가 실제로는 바뀌어 있었다면 원장과 서버가 어긋납니다.</div>
-      <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start', border: '1px solid var(--amber)', background: 'var(--panel-2)', borderRadius: 10, padding: '10px 12px', color: 'var(--amber)' }}>
+      {/* 체크 상자 — 시안 ⑪ 의 어두운 주황 상자(테두리 #78350f · 배경 #2a1e08 · 글 #fde68a) */}
+      <label data-pw-resolve-check="" style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start', border: '1px solid #78350f', background: '#2a1e08', borderRadius: 10, padding: '10px 12px', minWidth: 0 }}>
         <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} style={{ marginTop: 3 }} />
-        <span><b>서버에서 직접 확인했습니다</b><br />예전 비밀번호로 로그인되는 것을 봤습니다.</span>
+        <span style={{ color: '#fde68a', minWidth: 0, overflowWrap: 'anywhere' }}><b>서버에서 직접 확인했습니다</b><br />예전 비밀번호로 로그인되는 것을 봤습니다.</span>
       </label>
-      <div className="muted" style={{ fontSize: 12, textAlign: 'right' }}>체크하기 전에는 실행 버튼이 열리지 않습니다.</div>
     </ConfirmModal>
   );
 }
@@ -98,7 +102,7 @@ function RejudgeConfirm({ op, status, otp, setOtp, busy, msg, onClose, onConfirm
     <ConfirmModal title="공통 계정 다시 판정 — 확인" onClose={onClose} onConfirm={onConfirm} confirmLabel="다시 판정" busy={busy} msg={msg} otp={otp} setOtp={setOtp} authEnabled={status.authEnabled}>
       <div className="muted" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>작전 <b style={{ color: 'var(--text)' }}>{op.campaign}</b></div>
       <div style={{ fontSize: 13, lineHeight: 1.7, overflowWrap: 'anywhere' }}>이 작전의 회차 전체를 놓고 포탈에 저장된 공통 계정을 다시 판정합니다. 그 계정을 쓰는 서버가 모두 같은 새 값으로 검증됐을 때만 저장 값을 갱신하고, 아니면 건드리지 않습니다.</div>
-      <NoteBox>이 작전에 아직 닫지 않은 회차가 있으면 판정하지 않습니다. 결과는 수만 보입니다(값 · 계정 이름 없음).</NoteBox>
+      <NoteBox>다시 판정은 로그인 확인이 되는 저장 계정(OS 공통 계정)만 갱신합니다. 이 작전에 아직 닫지 않은 회차가 있으면 판정하지 않습니다. 결과는 수만 보입니다(값 · 계정 이름 없음).</NoteBox>
     </ConfirmModal>
   );
 }
@@ -106,8 +110,13 @@ function RejudgeConfirm({ op, status, otp, setOtp, busy, msg, onClose, onConfirm
 export default function PwRun({ status, go, openOp, onOpened }) {
   const ops = status.ops || [];
   const [sel, setSel] = useState('');
+  // 닫기 · 취소 · 다시 판정의 결과 문구 — **회차 id 별로 여기(부모)에** 둔다(v3.118 2차 R1). 예전에는 OpPanel 안에 있어서, 줄을 누르지 않은 기본 선택 상태에서 닫으면
+  //   기본 선택이 '닫히지 않은 다음 회차' 로 넘어가며 OpPanel 이 새로 만들어져 결과 문구와 닫힌 회차의 상자가 사라졌다.
+  const [notes, setNotes] = useState({});   // { [회차 id]: { ok, text } }
+  const pin = (id) => setSel(id);           // 확인 창을 여는 순간 그 회차를 선택으로 고정한다(기본 선택이 목록 갱신으로 넘어가지 않게)
+  const setNote = (id, note) => { setSel(id); setNotes((p) => ({ ...p, [id]: note })); };
   useEffect(() => { if (openOp) { setSel(openOp); onOpened?.(); } }, [openOp]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const cur = sel || ops.find((o) => o.status !== 'done' && o.status !== 'cancelled')?.id || ops[0]?.id || '';
+  const cur = pickOp(sel, ops);
 
   if (!ops.length && !cur) {
     return (
@@ -145,7 +154,7 @@ export default function PwRun({ status, go, openOp, onOpened }) {
         </STable>
         {ops.length > 50 ? <Note>최근 50개만 보입니다(전체 {ops.length}개).</Note> : null}
       </div>
-      {cur ? <OpPanel key={cur} id={cur} status={status} /> : null}
+      {cur ? <OpPanel key={cur} id={cur} status={status} closeNote={notes[cur] || null} onPin={pin} onNote={setNote} /> : null}
     </div>
   );
 }
@@ -164,7 +173,7 @@ function TargetMemo({ row }) {
   );
 }
 
-function OpPanel({ id, status }) {
+function OpPanel({ id, status, closeNote = null, onPin, onNote }) {
   const { data, error } = usePolling(`/admin/pwrotate/ops/${id}`, {}, 4000);
   const op = data?.op || null;
   const labels = status.labels;
@@ -198,8 +207,9 @@ function OpPanel({ id, status }) {
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState(() => new Set());
   const [confirm, setConfirm] = useState(null);   // 확인 창 — { type:'close', cancel } | { type:'resolve', row } | { type:'rejudge' }
-  // 닫기 · 취소 · 다시 판정의 결과 문구 — 회차가 '닫음' 이 된 뒤에도 남긴다(v3.118 점검 결함 9: 동작 상자가 사라지면서 '확인 필요 N대 · 공통 계정 갱신' 문구도 함께 사라졌다)
-  const [closeNote, setCloseNote] = useState(null);   // { ok, text }
+  // 닫기 · 취소 · 다시 판정의 결과 문구(`closeNote` — { ok, text })는 부모가 회차 id 별로 갖는다 — 회차가 '닫음' 이 된 뒤에도, 이 상자가 새로 만들어져도 남는다
+  //   (v3.118 점검 결함 9: 동작 상자가 사라지면서 문구도 사라졌다 · 2차 R1: 기본 선택 상태에서 닫으면 다른 회차로 넘어가며 사라졌다)
+  const setCloseNote = (note) => onNote?.(id, note);
 
   const canWave = !!op && !running && (op.status === 'idle' || op.status === 'paused') && (op.phase === 'planned' || op.phase === 'wave');
   const corpsKey = [...corpSel].sort().join(',');
@@ -241,10 +251,11 @@ function OpPanel({ id, status }) {
     after();
   };
   // 확인 창에서 실행 — 성공하면 창을 닫고, 실패하면(OTP 틀림 · 409 등) 창을 연 채 사유를 보인다
-  const openConfirm = (c) => { act.setMsg(null); setConfirm(c); };
+  //   창을 여는 순간 이 회차를 선택으로 고정한다(R1 — 닫는 요청이 도는 사이 목록이 갱신돼도 다른 회차로 넘어가지 않는다)
+  const openConfirm = (c) => { act.setMsg(null); onPin?.(id); setConfirm(c); };
   const doClose = async () => {
     const cancel = confirm?.cancel === true;
-    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
+    const text = (x) => (cancel ? '회차를 취소했습니다.' : `회차를 닫았습니다${x.attentionLeft ? ` — 확인 필요 ${x.attentionLeft}대는 원장에 그대로 남습니다` : ''}.${Number(x.staleLeft) > 0 ? ` 변경된 서버 가운데 ${x.staleLeft}대는 원장의 현재 값에 거부 표지(원장 탭의 ‘재검증 거부’)가 남아 있습니다 — 재검증으로 확인하세요.` : ''}${x.sharedSync?.note ? ` ${x.sharedSync.note}` : ''}`);
     const r = await post('close', 'close', cancel ? { cancel: true } : {}, text);
     if (r?.ok) { setCloseNote({ ok: true, text: text(r) }); setConfirm(null); }
   };
@@ -403,10 +414,15 @@ function OpPanel({ id, status }) {
         <div data-pw-closed="" style={{ ...boxStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <b>{op.status === 'cancelled' ? '취소한 회차' : '닫은 회차'}</b>
           {closeNote ? <div role="status" data-pw-close-note="" style={{ fontSize: 12.5, color: closeNote.ok ? 'var(--green)' : 'var(--red)', overflowWrap: 'anywhere' }}>{closeNote.text}</div> : null}
-          <Note>포탈에 저장된 공통 계정은 회차를 닫을 때 그 회차만 보고 판정합니다 — 작전을 회차 여럿으로 나눠 돌렸다면, 회차를 모두 닫은 뒤 작전 전체를 놓고 다시 판정할 수 있습니다.</Note>
-          <div style={rowStyle}>
-            <button type="button" className="btn" disabled={!!act.busy} onClick={() => openConfirm({ type: 'rejudge' })}>공통 계정 다시 판정…</button>
-          </div>
+          {/* 저장처가 있는 종류(서버가 준 `sharedStore`)의 회차에서만 다시 판정을 연다(2차 R4 — ESXi 회차는 저장하는 곳이 없어 눌러도 늘 거절이었다) · 안내는 실제 조건대로(R5) */}
+          {op.sharedStore ? (
+            <>
+              <Note>포탈에 저장된 공통 계정은 회차를 닫을 때 <b>같은 작전의 회차 전체</b>를 놓고 판정합니다 — 그 계정을 쓰는 서버가 모두 검증됐을 때만 갱신하고, 닫는 회차가 직접 검증한 서버가 하나는 있는 계정만 봅니다. 닫은 뒤에 같은 작전의 다른 서버가 검증됐다면, 그 작전의 회차를 모두 닫은 뒤 다시 판정할 수 있습니다(다시 판정은 ‘닫는 회차가 직접 검증’ 조건 없이 작전 전체를 봅니다). 다시 판정은 로그인 확인이 되는 저장 계정(OS 공통 계정)만 갱신합니다 — 그 밖의 저장처는 회차를 닫을 때만 갱신합니다.</Note>
+              <div style={rowStyle}>
+                <button type="button" className="btn" disabled={!!act.busy} onClick={() => openConfirm({ type: 'rejudge' })}>공통 계정 다시 판정…</button>
+              </div>
+            </>
+          ) : <Note>이 종류의 회차는 포탈에 저장된 공통 계정이 없어 다시 판정할 것이 없습니다.</Note>}
         </div>
       ) : null}
 

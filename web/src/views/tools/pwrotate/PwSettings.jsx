@@ -5,7 +5,7 @@ import DataList from '../../../components/DataList.jsx';
 import { STable } from '../../../components/STable.jsx';
 import { fetchJson, postJson, putJson } from '../../../api.js';
 import { clockInWindow, fmtTs, tzClock, tzKnown, tzNames, tzRows } from './pwText.js';
-import { ActMsg, Badge, Note, OtpField, StaleNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
+import { ActMsg, Badge, Note, NoteBox, OtpField, StaleNote, boxStyle, fieldStyle, rowStyle, useAct } from './pwCommon.jsx';
 
 const numField = { width: 90 };
 
@@ -86,7 +86,8 @@ function TzByCorp({ win, vcs, vcErr, max, now, onChange }) {
         <button type="button" className="btn" disabled={!corp || !tz.trim() || full} onClick={add}>추가</button>
       </div>
       {full ? <Note tone="amber">법인별 시간대는 {max}곳까지 둘 수 있습니다.</Note> : null}
-      <Note>추가 · 수정 · 삭제는 아래 ‘설정 저장’ 을 눌러야 적용됩니다. 서버가 모르는 시간대 이름이면 저장을 거절하고, 이 확인은 OTP 를 쓰기 전에 합니다.</Note>
+      {/* 시안 ⑩ 의 테두리 상자(`.n`) */}
+      <NoteBox>추가 · 수정 · 삭제는 아래 ‘설정 저장’ 을 눌러야 적용됩니다. 서버가 모르는 시간대 이름이면 저장을 거절하고, 이 확인은 OTP 를 쓰기 전에 합니다.</NoteBox>
     </div>
   );
 }

@@ -195,7 +195,7 @@ test('큐 — 시작 확인 중에는 뒤 묶음의 인출 대기 시한이 멈�
 });
 
 // v3.118 점검(한계11) 뒤: 승인 **뒤**의 변경 묶음은 닫기는 하되 `afterGo` 를 싣는다(부른 쪽이 '결과 모름' 으로 남긴다 — pwrotateFix3118x). 점검 · 검증 묶음과 승인 전은 예전 그대로다.
-test('큐 — "시작하지 않았다" 회신(시작 확인 묶음)은 가져간 뒤든 승인 뒤든 닫는다(승인 뒤의 변경 묶음은 afterGo 표지) · 문구는 중앙의 고정 문구 · 옛 방식 묶음은 예전 그대로', async () => {
+test('큐 — "시작하지 않았다" 회신(시작 확인 묶음)은 가져간 뒤든 승인 뒤든 닫는다(승인 뒤의 변경 묶음은 afterGo 표지) · 문구는 중앙의 고정 문구 · 옛 방식 묶음도 변경이면 afterGo(v3.118 2차 S3)', async () => {
   E._resetForTest();
   for (const started of [false, true]) {
     const p = oneJob('edge-a');
@@ -210,11 +210,20 @@ test('큐 — "시작하지 않았다" 회신(시작 확인 묶음)은 가져간
     assert.equal(JSON.stringify(r).includes('EDGE-TEXT'), false, '엣지가 보낸 문구는 싣지 않는다');
     assert.equal(E._peekForTest().length, 0);
   }
-  // 옛 방식(표지 없는 인출) — 회신은 그대로 부른 쪽에 간다(러너가 notStarted 를 가린다 — 반증 D3)
+  // 옛 방식(표지 없는 인출)의 **변경** 묶음 — 인출 때 '보냄' 이 기록됐다. v3.118 2차 S3(의도 변경): 예전에는 회신을 그대로 넘겨 러너가 대기로 되돌렸다.
+  //   이제 승인 뒤와 같이 afterGo 로 닫는다(보내지 않았다고 단정하지 않는다 · 엣지 문구는 싣지 않는다).
   const p = oneJob('edge-a');
   const g = E.takeEdgeJobs('edge-a');
-  E.completeEdgeJob(g[0].id, 'edge-a', { ok: false, notStarted: true });
-  assert.deepEqual(await p, { ok: true, result: { ok: false, notStarted: true } });
+  E.completeEdgeJob(g[0].id, 'edge-a', { ok: false, notStarted: true, reason: `EDGE-TEXT ${SECRET}` });
+  const lr = await p;
+  assert.equal(lr.ok, false); assert.equal(lr.notSent, true); assert.equal(lr.afterGo, true);
+  assert.match(lr.reason, /요청을 가져간 뒤에 시작하지 않았다고 알렸습니다/); assert.doesNotMatch(lr.reason, /서버에는 아무것도 보내지 않았습니다/);
+  assert.equal(JSON.stringify(lr).includes('EDGE-TEXT'), false);
+  // 옛 방식의 점검 · 검증 묶음은 예전 그대로 회신이 부른 쪽에 간다(바꾸는 묶음이 아니다)
+  const pv = E.enqueueEdgeJob('edge-a', 'verify', { targets: [{ key: 'k1' }] }, { targets: {} });
+  const gv = E.takeEdgeJobs('edge-a');
+  E.completeEdgeJob(gv[0].id, 'edge-a', { ok: false, notStarted: true });
+  assert.deepEqual(await pv, { ok: true, result: { ok: false, notStarted: true } });
 });
 
 test('판본 혼재 ① 옛 엣지(표지 없는 인출) + 새 중앙 — 예전 그대로: 인출이 곧 시작 · 시작 요청 없이 회신을 받는다', async () => {

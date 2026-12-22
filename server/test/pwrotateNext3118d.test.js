@@ -226,7 +226,7 @@ test('① 닫기 · 취소 확인 창의 수 — 거둘 예정 값 · 남는 서
   db.run("UPDATE op_targets SET state = 'check' WHERE op_id = ? AND key = 'c:1'", op.id); db.run("UPDATE ledger SET phase = 'check' WHERE plan_op = ? AND key = 'c:1'", op.id);
   const r = await call('get /pwrotate/ops/:id/close-preview', { params: { id: op.id } });
   assert.equal(r.code, 200); assert.equal(r.headers['Cache-Control'], 'no-store');
-  assert.deepEqual(Object.keys(r.body).sort(), ['attentionLeft', 'candidates', 'changed', 'checkLeft', 'closed', 'dropServers', 'dropValues', 'id', 'ok', 'sentChanges', 'started', 'status', 'total', 'unknownLeft'], '수와 상태뿐 — 값 · 지문 · 계정 이름 · 서버 이름 없음');
+  assert.deepEqual(Object.keys(r.body).sort(), ['attentionLeft', 'candidates', 'changed', 'checkLeft', 'closed', 'dropServers', 'dropValues', 'id', 'ok', 'sentChanges', 'staleLeft', 'started', 'status', 'total', 'unknownLeft'], '수와 상태뿐 — 값 · 지문 · 계정 이름 · 서버 이름 없음');
   assert.equal(r.body.dropValues, plan.values - 2); assert.equal(r.body.dropServers, 2); assert.equal(r.body.attentionLeft, 2);
   const text = JSON.stringify(r.body);
   assert.equal(/Old#Pass1|root|srv-|c:0/.test(text), false);

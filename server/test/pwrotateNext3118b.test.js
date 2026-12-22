@@ -80,7 +80,7 @@ test('종단 — 같은 작전을 법인별 회차 둘로 나눠 닫으면 마�
   assert.deepEqual(Object.keys(r).sort(), ['accounts', 'errors', 'guestScans', 'guestShared', 'idracAccounts', 'ran', 'scanRanges']);
   for (const k of ['accounts', 'scanRanges', 'guestShared', 'guestScans', 'idracAccounts']) assert.deepEqual(Object.keys(r[k]).sort(), ['failed', 'stale', 'updated']);
   assert.equal(/bm:|acc-1|root/.test(JSON.stringify(r)), false);
-  assert.match(C.sharedSyncNote(r), /공통 계정 — 갱신 1 · 낡음 0/);
+  assert.match(C.sharedSyncNote(r), /공통 계정 — 갱신 1 · 건너뜀 0/);
 });
 
 test('종단 — 한 vCenter 의 VM 을 두 회차로 나눠 바꿔도(앞 회차가 닿지 못한 VM 을 다음 회차가 마저) 게스트 공용 계정이 갱신된다', async () => {

@@ -45,6 +45,8 @@ const chan = () => ({
       async trySudo() { return 'not-allowed'; },
       async trySu(a, pw) { (sv._su ||= []).push(`${t.key}|${a}|${sv[a] === pw ? 'ok' : 'reject'}`); return sv[a] === pw ? 'ok' : 'reject'; },
       async trySuDropped(a, pw) { return sv[a] === pw ? 'ok' : 'reject'; },
+      // 실제 SSH · Linux 게스트 통로와 같이: 거부를 분명히 말하는 확인(비밀번호를 명시한 su) — 짝 값의 변경 전 확인은 이 칸이 있을 때만 나간다(v3.118 2차)
+      async confirmStrict(a, pw, o) { return o?.root ? this.trySuDropped(a, pw) : this.trySu(a, pw); },
       async change(p) {
         (sv._changeLog ||= []).push(`${t.key}|${p.account}`);
         if (sv._policy) return { ok: false, code: 'policy-reject' };
@@ -316,7 +318,8 @@ test('엔진 — 짝 값은 tries 와 따로 온다(옛 엣지는 받지 못해 
   const sent = []; const r = await runTarget(chan(), { ...t, twin }, 'change', { onSent: (x) => { sent.push(x); } });
   assert.equal(r.state, 'changed'); assert.equal(r.reason, 'twin-changed'); assert.deepEqual(sent, [], '보낸 것이 없다');
   assert.deepEqual(r.accounts, [{ account: 'root', state: 'changed', reason: 'twin-changed', oldFp: null }, { account: 'admin', state: 'changed', reason: 'twin-changed', oldFp: null }]);
-  assert.deepEqual(r.attempts, [{ account: 'admin', fp: 'fpTwinAdmin0', result: 'ok' }]);
+  // v3.118 2차: 변경 전 확인(su)의 맞음도 로그인 후보와 똑같이 지문과 함께 시도 기록에 남는다
+  assert.deepEqual(r.attempts, [{ account: 'admin', fp: 'fpTwinAdmin0', result: 'ok' }, { account: 'su:root', fp: 'fpTwinRoot00', result: 'ok' }]);
   assert.equal('twinMiss' in r, false);
   assert.equal(JSON.stringify(r).includes('Twin#'), false, '결과에 값이 없다');
   // check 목록에 없는 계정은 확인하지 않고(예산) 예전대로 바꾼다 · root 짝 값이 틀리면 거부 1회를 남기고 바꾼다

@@ -119,7 +119,9 @@ export function createGuestChannel({ clientFor, _api = DEFAULT_API, pollMs = 100
       trySudo: (pw) => trySudo(sh, pw),
       trySu: (a, pw) => trySu(sh, a, pw),
       trySuDropped: (a, pw) => trySuDropped(sh, a, pw),
-      ...(isWindows ? {} : { verifyHash: (p) => verifyHash(sh, p) }),
+      // **거부를 분명히 말하는 확인**(v3.118 2차 — 짝 값의 변경 전 확인 전용 · chSsh 와 같은 규칙): Linux 게스트만. Windows 게스트는 그런 수단이 없다
+      //   (`validate` 는 거부를 '모름' 으로 돌려준다) — 칸을 두지 않는다(엔진은 확인을 보내지 않고 예전대로 바꾼다).
+      ...(isWindows ? {} : { verifyHash: (p) => verifyHash(sh, p), confirmStrict: (a, pw, { root = false } = {}) => (root ? trySuDropped(sh, a, pw) : trySu(sh, a, pw)) }),
       async change(p) {
         state.flip = null;
         if (!isWindows) {

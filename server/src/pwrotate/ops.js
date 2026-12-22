@@ -21,6 +21,11 @@ import { loadSettings, LIMITS } from './settings.js';
 import { loadTargets, filterTargets, OS_KINDS } from './targets.js';
 
 export const OP_KINDS = Object.freeze(['os', 'esxi', 'idrac']);
+/**
+ * 포탈에 **공통 계정 저장처가 있는** 회차 종류(v3.118 2차 R4) — 닫을 때의 갱신 · 작전 단위 다시 판정(`credsync`)이 보는 종류와 같다(ESXi 는 저장하는 곳이 없다 · 시험이 credsync 소스와 대조한다).
+ *   화면은 `opView().sharedStore` 로만 '공통 계정 다시 판정…' 을 연다(종류 이름을 화면에 박지 않는다).
+ */
+export const SHARED_STORE_KINDS = Object.freeze(['os', 'idrac']);
 export const MAX_CANDS = 5;
 export const MAX_TARGETS = 20_000;
 export const APPROVAL_TTL_MS = 30 * 60_000;
@@ -248,12 +253,14 @@ export function twinView(t) {
 /**
  * 짝(다른 통로) 메모의 **배지 재료**(v3.118 시안 ⑫ — 표시만 · 값 없음). 화면이 메모 문구를 파싱하지 않게 구조화된 칸으로 준다: `{ done:boolean, check:boolean } | null`.
  *  · done  = 이 대상의 계정 가운데 '다른 통로에서 이미 변경됨'(계정 결과 state changed · reason `twin-changed`)이 있다 → 파란 배지 '이미 변경됨'
- *  · check = 짝 값이 맞지 않아 이 통로에서 바꿨거나(`twin: 'miss'`) 짝 값을 확인하지 못해 바꾸지 않았다(`twin: 'unknown'`) → 주황 배지 '확인'.
+ *  · check = 짝 값이 맞지 않아 이 통로에서 바꿨거나(`twin: 'miss'`) 짝 값을 확인하지 못해 바꾸지 않았거나(`twin: 'unknown'`) 짝 통로가 다시 바꿔 이 원장 값이 낡았다(`twin: 'stale'`) → 주황 배지 '확인'.
  *    계정 결과의 `twin` 칸 · 계정 결과나 대상의 사유 코드(`TWIN_CHECK_REASONS`)로 읽는다 — 실행기가 그 칸을 대상 행(op_targets.reason · accounts)에 남길 때만 켜진다(없으면 거짓 — 메모 문구로 넘겨짚지 않는다).
  * 짝이 없는 대상(ref.twin 없음)이고 어느 표지도 없으면 null.
  */
-export const TWIN_CHECK_MARKS = Object.freeze(['miss', 'unknown']);
-export const TWIN_CHECK_REASONS = Object.freeze(['twin-miss', 'twin-unknown']);
+// 계정 결과의 `twin` 표지 — 러너의 `TWIN_MARKS` 와 같은 집합(시험이 소스와 대조): miss · unknown · stale(짝 통로가 이 값을 거부당해 다시 바꿔서 **이 원장 값이 낡았다** — v3.118 2차).
+export const TWIN_CHECK_MARKS = Object.freeze(['miss', 'unknown', 'stale']);
+// 사유 코드 — 실행기가 실제로 내는 것만(v3.118 2차: 'twin-miss' 는 어디서도 내지 않는 코드라 뺐다 — '맞지 않아 바꿈' 은 사유가 아니라 계정 결과의 표지 `twin: 'miss'` 로 온다).
+export const TWIN_CHECK_REASONS = Object.freeze(['twin-unknown']);
 export function twinMemoOf(accounts, twin = null, reason = '') {
   let done = false; let check = TWIN_CHECK_REASONS.includes(reason);   // 대상의 사유가 '짝 값을 확인하지 못해 바꾸지 않음' 이면 계정 결과가 없어도 '확인'
   for (const a of Array.isArray(accounts) ? accounts : []) {
@@ -298,7 +305,7 @@ export async function opView(id) {
   const stage = stageView(rows, waves);
   const { settings, ...cfgRest } = op.cfg;
   return {
-    id: op.id, campaign: op.campaign, kind: op.kind, scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
+    id: op.id, campaign: op.campaign, kind: op.kind, sharedStore: SHARED_STORE_KINDS.includes(op.kind), scope: op.scope, title: op.title || '', status: op.status, phase: op.phase, wave: op.wave, note: op.note || '',
     createdBy: op.created_by || '', createdAt: op.created_at, updatedAt: op.updated_at, finishedAt: op.finished_at ?? null,
     cfg: { ...cfgRest, secretFp: undefined, singleFps: undefined, hasSecretFp: !!op.cfg.secretFp },
     settings: { twoPerson: settings?.twoPerson !== false, waves, batchSize: settings?.batchSize, perAccountTries: settings?.perAccountTries, perTargetTries: settings?.perTargetTries, tryWindowMin: settings?.tryWindowMin, winMode: settings?.winMode, window: settings?.window, revert: settings?.revert !== false },
@@ -330,6 +337,7 @@ export const CLOSE_CHECK_STATES = Object.freeze(['check', 'reverted']);
  *  · attentionLeft = 닫은 뒤에도 '변경 보냄 · 확인 필요 · 검증 대기 · 되돌림' 으로 남는 서버 수(그 값은 원장에 그대로 남는다) = unknownLeft + checkLeft
  *  · candidates = 지울 기존 값 후보 수. **집계 함수는 문장마다 하나**(perf-db 규약 — 한 문장에 COUNT 둘을 넣지 않는다). 서버 이름 · 계정 이름 · 값 · 지문은 싣지 않는다.
  */
+export const CLOSE_STALE_SQL = "SELECT COUNT(*) AS n FROM op_targets t WHERE t.op_id = ? AND t.state = 'changed' AND EXISTS (SELECT 1 FROM ledger_stale st WHERE st.key = t.key)";
 export async function closePreview(id) {
   const op = await opRow(id);
   const db = await pwDb();
@@ -346,6 +354,8 @@ export async function closePreview(id) {
     attentionLeft: inStates(CLOSE_LEFT_STATES),
     unknownLeft: inStates(CLOSE_UNKNOWN_STATES),
     checkLeft: inStates(CLOSE_CHECK_STATES),
+    // '변경됨' 인데 원장 값에 낡음 표지가 있는 서버 수 — `runner.closeOp` 의 staleLeft 와 **같은 문장**(시험이 소스와 대조). 닫아도 표지는 남는다 — 사람이 재검증으로 가린다(v3.118 2차)
+    staleLeft: one(CLOSE_STALE_SQL, op.id),
     candidates: one('SELECT COUNT(*) AS n FROM op_cands WHERE op_id = ?', op.id),
   };
 }

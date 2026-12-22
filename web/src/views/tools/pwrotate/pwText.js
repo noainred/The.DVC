@@ -37,6 +37,16 @@ export const HIST_EVENT = {
 };
 export const histLabel = (event) => HIST_EVENT[event] || '기타 기록';
 
+/**
+ * 진행 탭이 보일 회차(순수) — **사람이 고른(또는 고정된) 회차가 먼저**이고, 없을 때만 기본 선택(닫히지 않은 첫 회차 → 없으면 목록의 첫 회차).
+ *   기본 선택은 목록이 갱신되면 움직인다(보던 회차를 닫으면 다음 열린 회차로) — 그래서 닫기 · 취소 · 다시 판정 확인 창을 여는 순간 그 회차를 `sel` 로 고정한다
+ *   (v3.118 2차 R1: 기본 선택 상태에서 닫으면 화면이 다른 회차로 넘어가 결과 문구가 사라졌다). 목록에서 사라진 `sel` 도 그대로 돌려준다(상자가 '없는 회차' 를 말한다 — 말없이 다른 회차를 보이지 않는다).
+ */
+export function pickOp(sel, ops) {
+  const list = Array.isArray(ops) ? ops : [];
+  return sel || list.find((o) => o && o.status !== 'done' && o.status !== 'cancelled')?.id || list[0]?.id || '';
+}
+
 /* ── 허용 시간 창 · 법인별 시간대(v3.118 — 설정 탭의 표시용. 저장 판정은 서버 `pwrotate/settings.js` 가 한다) ── */
 
 /** 시간대 이름을 이 브라우저가 아는가 — 서버 `validTz` 와 같은 규칙(이름 꼴 + Intl · 시험이 같은 입력으로 대조). 저장을 막는 데 쓰지 않는다(브라우저와 서버의 시간대 자료가 다를 수 있다 — 표시만). */

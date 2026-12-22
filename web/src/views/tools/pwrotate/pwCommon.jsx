@@ -84,10 +84,12 @@ export function Note({ children, tone }) {
   return <div className="muted" style={{ fontSize: 12, lineHeight: 1.6, color: tone === 'amber' ? 'var(--amber)' : tone === 'red' ? 'var(--red)' : undefined, overflowWrap: 'anywhere' }}>{children}</div>;
 }
 
-/** 테두리 있는 안내 상자(시안 ⑪ 확인 창의 안내 줄 — 본문과 구별되게). tone 'amber' 는 주의. */
+/**
+ * 테두리 있는 안내 상자(시안 ⑩ · ⑪ 의 `.n` — 본문과 구별되게). 색은 시안 그대로: 테두리 #243049(--border) · 배경 #111726(--bg-soft) · 글 #aab8cf. tone 'amber' 는 주의.
+ */
 export function NoteBox({ children, tone }) {
   const amber = tone === 'amber';
-  return <div style={{ border: `1px solid ${amber ? 'var(--amber)' : 'var(--border)'}`, background: 'var(--panel-2)', borderRadius: 10, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.6, color: amber ? 'var(--amber)' : 'var(--text-dim)', overflowWrap: 'anywhere', minWidth: 0 }}>{children}</div>;
+  return <div data-pw-notebox="" style={{ border: `1px solid ${amber ? 'var(--amber)' : 'var(--border)'}`, background: 'var(--bg-soft)', borderRadius: 10, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.6, color: amber ? 'var(--amber)' : '#aab8cf', overflowWrap: 'anywhere', minWidth: 0 }}>{children}</div>;
 }
 
 /**
@@ -111,9 +113,9 @@ export function KvList({ rows = [], ...rest }) {
  * 확인 창(v3.118 · 시안 ⑪ `docs/design/admin-password-rotation/Confirm.dc.html` — 공용 `Modal` 위에 얹은 것. `window.confirm` 을 쓰지 않는다):
  *   본문(무엇이 일어나는지 · 수)을 보인 뒤 **한 번 더 눌러야** 실행한다. 아래 줄은 시안대로 `본인 OTP [칸] [돌아가기] [실행]`.
  *   `ready` 가 거짓이면 실행 버튼이 잠긴다(읽는 중 · 읽기 실패 · 확인 체크 전). 돌아가기 · 닫기 · 배경 · ESC 는 아무것도 하지 않고 닫는다.
- *   `setOtp` 를 주면 OTP 칸을 아래 줄에 둔다(인증이 꺼진 데모 포탈은 묻지 않는다는 한 줄).
+ *   `setOtp` 를 주면 OTP 칸을 아래 줄에 둔다(인증이 꺼진 데모 포탈은 묻지 않는다는 한 줄). `below` 는 단추 줄 아래의 작은 한 줄(시안의 미변경 정리 창).
  */
-export function ConfirmModal({ title, onClose, onConfirm, confirmLabel = '실행', ready = true, busy = false, danger = false, msg = null, otp = '', setOtp = null, authEnabled = true, children }) {
+export function ConfirmModal({ title, onClose, onConfirm, confirmLabel = '실행', ready = true, busy = false, danger = false, msg = null, otp = '', setOtp = null, authEnabled = true, below = null, children }) {
   const off = !ready || busy;
   return (
     <Modal title={title} onClose={onClose} width={520}>
@@ -130,6 +132,8 @@ export function ConfirmModal({ title, onClose, onConfirm, confirmLabel = '실행
           <button type="button" className="btn" onClick={onClose}>돌아가기</button>
           <button type="button" className="btn" disabled={!ready || busy} onClick={onConfirm} style={danger ? { background: '#7f1d1d', borderColor: '#b91c1c', color: '#fff', fontWeight: 600, opacity: off ? 0.45 : 1 } : undefined}>{confirmLabel}</button>
         </div>
+        {/* 단추 줄 **아래**의 한 줄(시안 ⑪ 미변경 정리 창 — '체크하기 전에는 실행 버튼이 열리지 않습니다') */}
+        {below ? <div className="muted" data-pw-confirm-below="" style={{ fontSize: 12, textAlign: 'right', overflowWrap: 'anywhere' }}>{below}</div> : null}
       </div>
     </Modal>
   );

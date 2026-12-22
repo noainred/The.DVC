@@ -66,10 +66,14 @@ function auditFormatReject(req, e) {
   try { audit(req, `${label} — 형식 오류로 거절`, 'pwrotate', 'OTP 확인 전 · 요청 형식이 올바르지 않음(본문 값은 기록하지 않음)'); } catch { /* 감사 기록 실패가 응답을 막지 않는다 */ }
 }
 
-/** 설정 저장 감사 상세 — `앞 줄 · 바뀐 칸 이름 · 단독 소유자 표지` 를 300자 안에(바뀐 칸 목록이 남는 자리만큼 줄어든다 — 앞 줄과 표지는 잘리지 않게). */
-export function settingsAuditDetail(head, changedKeysText, before, next, sole = '') {
-  const room = Math.max(40, 300 - head.length - sole.length - 3);
-  return `${head} · ${changedKeysText(before, next, room)}${sole}`;
+/**
+ * 설정 저장 · 승인 요청 · 승인 감사 상세 — `앞 줄 · 표지(단독 소유자 · 약화 사유) · 바뀐 칸 이름` 순서로 300자 안에.
+ *   **바뀐 칸 목록이 맨 뒤**다(v3.118 2차 R7 — 재현: 표지를 맨 뒤에 두면 긴 칸 목록 뒤에서 `audit()` 의 300자 절단에 '단독 소유자 — 승인 없이 적용' 이 잘렸다).
+ *   칸 목록은 남는 자리만큼만 쓴다(앞 줄과 표지가 먼저 자리를 잡는다). `mark` 는 ' · ' 로 시작하는 글이거나 빈 글.
+ */
+export function settingsAuditDetail(head, changedKeysText, before, next, mark = '') {
+  const room = Math.max(40, 300 - head.length - mark.length - 3);
+  return `${head}${mark} · ${changedKeysText(before, next, room)}`;
 }
 
 /** 지속 503 의 응답 code — `util/persistent503.js persistent503Body`(웹 `serviceDownText.js` 와 같은 규칙)가 '다시 보내지 않는다 · 서버 사유를 보인다' 로 읽는 꼴. */
@@ -143,12 +147,20 @@ function need(v, max, name) {
   if (typeof v !== 'string' || !v) throw bad(`${name} 칸이 없거나 형식이 아닙니다 — 실행하지 않았습니다`);
   return v.slice(0, max);
 }
+/** 필수 글자 칸인데 **자르지 않는** 것 — 상한을 넘으면 400(v3.118 2차 R2: 작전 이름을 80자로 잘라 판정하면 요청한 것과 **다른 이름의 작전**을 다시 판정한다). 값은 문구에 싣지 않는다. */
+function needWhole(v, max, name) {
+  if (typeof v !== 'string' || !v) throw bad(`${name} 칸이 없거나 형식이 아닙니다 — 실행하지 않았습니다`);
+  if (v.length > max) throw bad(`${name} 칸이 너무 깁니다(${max}자까지) — 실행하지 않았습니다`);
+  return v;
+}
 /** 있을 때만 글자인지 본다(비밀 칸 — 없으면 빈 글자). 값은 문구에 싣지 않는다. */
 function optText(v, name) {
   if (v === undefined || v === null) return '';
   if (typeof v !== 'string') throw bad(`${name} 칸의 형식이 올바르지 않습니다(글자여야 합니다) — 실행하지 않았습니다`);
   return v;
 }
+/** 작전 이름 길이 상한 — 회차를 만들 때의 상한(`ops.createOpFormat` — 2~80자)과 같다(시험이 소스와 대조한다). */
+export const CAMPAIGN_MAX = 80;
 const REVEAL_WHICH = ['cur', 'prev', 'plan', 'dropped'];
 const routeKey = (req) => `${String(req.method || '').toLowerCase()} ${req.route?.path || ''}`;
 
@@ -222,7 +234,7 @@ export const PRE_OTP = Object.freeze({
     return null;
   },
   // 공통 계정 다시 판정(작전 단위 — v3.118 한계 12). 작전 이름만 받는다(회차 상태 · 원장을 읽는 판정은 OTP 뒤 — credsync.rejudgeShared)
-  'post /pwrotate/campaigns/rejudge': (req) => ({ campaign: need(body(req).campaign, 80, '작전 이름(campaign)') }),
+  'post /pwrotate/campaigns/rejudge': (req) => ({ campaign: needWhole(body(req).campaign, CAMPAIGN_MAX, '작전 이름(campaign)') }),
   'put /pwrotate/ad/:id': async (req) => {
     const A = await import('../../pwrotate/ad.js');
     need(idOf(req), 64, '법인');
@@ -284,12 +296,12 @@ export function registerPwRotate(adminRouter) {
     //   강화 · 무관한 변경은 지금처럼 즉시. 승인할 다른 소유자가 없는 설치(단독 소유자)는 잠기지 않게 적용하되 감사 · 응답에 남긴다.
     const r = S.proposeSettings(input, { by: who(req), approvers: otherApprovers(who(req)) });
     if (!r.applied) {
-      audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 요청', 'pwrotate', `아무것도 적용하지 않음 · ${S.changedKeysText(before, r.pending.settings, 120)} · ${r.pending.weak.map((w) => w.text).join(' · ')}`);
+      audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 요청', 'pwrotate', settingsAuditDetail('아무것도 적용하지 않음', S.changedKeysText, before, r.pending.settings, ` · ${r.pending.weak.map((w) => w.text).join(' · ')}`));
       return res.json({ ok: true, applied: false, needApproval: true, pending: r.pending, settings: before, reason: '안전장치를 약화하는 변경이라 다른 설정 소유자의 승인이 필요합니다 — 승인 전에는 아무것도 적용되지 않습니다(시한은 화면의 유효 시각).' });
     }
     const next = r.settings;
     const sole = r.soleOwner ? ` · 단독 소유자 — 승인 없이 적용(${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')})` : '';
-    // 감사 상세(300자)에 **바뀐 칸 이름**을 싣는다(v3.118 결함 8 — 허용 창 · 시간대 · 차단기만 바꾼 저장이 무엇을 바꿨는지 없이 남았다). 값은 싣지 않는다 · 앞의 고정 줄과 단독 소유자 표지를 뺀 자리만큼.
+    // 감사 상세(300자)에 **바뀐 칸 이름**을 싣는다(v3.118 결함 8 — 허용 창 · 시간대 · 차단기만 바꾼 저장이 무엇을 바꿨는지 없이 남았다). 값은 싣지 않는다 · 앞의 고정 줄과 단독 소유자 표지를 뺀 자리만큼 **맨 뒤에**.
     const head = `2인 승인 ${before.twoPerson ? '켬' : '끔'}→${next.twoPerson ? '켬' : '끔'} · 시도 상한 계정 ${next.perAccountTries}/서버 ${next.perTargetTries} · 단계 ${next.waves.join('/')}`;
     audit(req, r.soleOwner ? '비밀번호 일괄 변경 설정 저장(약화 · 단독 소유자 — 승인 없이 적용)' : '비밀번호 일괄 변경 설정 저장', 'pwrotate', settingsAuditDetail(head, S.changedKeysText, before, next, sole));
     res.json({ ok: true, applied: true, settings: next, ...(r.soleOwner ? { soleOwner: true, note: '단독 소유자 — 승인 없이 적용', weak: r.weak.map((code) => ({ code, text: S.WEAKEN_TEXT[code] || code })) } : {}) });
@@ -299,7 +311,7 @@ export function registerPwRotate(adminRouter) {
     const { digest } = PRE_OTP['post /pwrotate/settings/approve'](req);
     const before = S.loadSettings();
     const r = S.approveSettings({ by: who(req), digest });
-    audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 · 적용', 'pwrotate', `요청 ${String(r.requestedBy).slice(0, 64)} · 2인 승인 ${before.twoPerson ? '켬' : '끔'}→${r.settings.twoPerson ? '켬' : '끔'} · ${S.changedKeysText(before, r.settings, 120)} · ${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')}`);
+    audit(req, '비밀번호 일괄 변경 설정 약화 — 승인 · 적용', 'pwrotate', settingsAuditDetail(`요청 ${String(r.requestedBy).slice(0, 64)} · 2인 승인 ${before.twoPerson ? '켬' : '끔'}→${r.settings.twoPerson ? '켬' : '끔'}`, S.changedKeysText, before, r.settings, ` · ${r.weak.map((c) => S.WEAKEN_TEXT[c] || c).join(' · ')}`));
     res.json({ ok: true, applied: true, settings: r.settings });
   }));
   // 취소도 본인 OTP(멈추는 방향이지만 라우트 규약 — OTP 없는 쓰기를 늘리지 않는다). 승인할 사람이 다른 사람의 요청을 거절하는 길이기도 하다.
@@ -445,7 +457,7 @@ export function registerPwRotate(adminRouter) {
       shared = await C.syncSharedForOp(idOf(req), { by: who(req) });
       shared = { ...shared, note: C.sharedSyncNote(shared) };
     }
-    audit(req, cancel ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${shared?.note ? ` · ${shared.note}` : ''}`);
+    audit(req, cancel ? '비밀번호 변경 회차 취소' : '비밀번호 변경 회차 닫기', idOf(req), `확인 필요로 남은 서버 ${r.attentionLeft ?? 0}대${Number(r.staleLeft) > 0 ? ` · 낡음 표지가 남은 서버 ${r.staleLeft}대` : ''}${shared?.note ? ` · ${shared.note}` : ''}`);
     res.json({ ...r, ...(shared ? { sharedSync: shared } : {}) });
   }));
 

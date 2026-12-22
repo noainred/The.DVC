@@ -96,7 +96,8 @@ function finish(job, result) {
  * @param {'precheck'|'change'|'verify'|'ad'} kind
  * @param {object} args 비밀이 아닌 인자(대상의 주소 · 고유 번호 등)
  * @param {object} secret 비밀 인자(인출 때 한 번 넘기고 지운다)
- * @param {{concurrency?:number, tag?:string, guard?:()=>string|null, beforeStart?:()=>void|false}} [o] beforeStart = 실행이 시작되기 직전의 내구 표시(**동기** · 던지면 시작하지 않는다)
+ * @param {{concurrency?:number, tag?:string, guard?:()=>string|null, beforeStart?:()=>void|false}} [o] beforeStart = 실행이 시작되기 직전의 표시(**동기** · 던지면 시작하지 않는다 ·
+ *   프로세스 재시작 뒤에도 남는 기록 — 전원 장애 기준은 아니다: `ledger.markSentSync`)
  * @returns {Promise<{ok:true, result:any}|{ok:false, notSent?:true, afterGo?:true, unknown?:true, reason:string}>}
  */
 export function enqueueEdgeJob(agent, kind, args = {}, secret = null, { concurrency = 4, tag = '', guard = null, beforeStart = null } = {}) {
@@ -112,7 +113,7 @@ export function enqueueEdgeJob(agent, kind, args = {}, secret = null, { concurre
 }
 
 /**
- * 실행이 시작되기 직전의 내구 표시(부른 쪽의 `beforeStart` — 동기). 던지거나 Promise 를 돌려주면(동기가 아니다 — 표시가 끝났는지 알 수 없다) 실패다.
+ * 실행이 시작되기 직전의 표시(부른 쪽의 `beforeStart` — 동기 · 프로세스 재시작 기준으로 남는 기록). 던지거나 Promise 를 돌려주면(동기가 아니다 — 표시가 끝났는지 알 수 없다) 실패다.
  * 실패하면 부르는 쪽은 **승인하지 않고 · 비밀을 내주지 않는다**. 한 묶음에 한 번만 부른다(실행이 시작되는 곳은 묶음마다 한 곳이다).
  * @returns {boolean} 표시가 끝났다(또는 표시할 것이 없다)
  */
@@ -206,13 +207,17 @@ export function completeEdgeJob(id, agentName, result) {
   if (!job) return { ok: true, stale: true };
   if (lc(job.agent) !== lc(agentName)) return { ok: false, status: 403, reason: '이 작업의 대상 엣지가 아닙니다.' };
   // 시작 확인을 아는 엣지가 '시작하지 않았다' 고 알린 경우(시작 요청 실패 · 승인 응답 유실 · 시한 지남) — 엣지는 승인 없이는 실행하지 않으므로 보내지 않은 것으로 닫는다.
-  //   사유는 중앙의 고정 문구만(엣지가 보낸 문구는 싣지 않는다). 옛 방식 묶음(job.ack 아님)의 notStarted 는 예전 그대로 부른 쪽이 가린다.
-  const edgeNotStarted = job.ack && result && typeof result === 'object' && !Array.isArray(result) && result.ok === false && result.notStarted === true;
+  //   사유는 중앙의 고정 문구만(엣지가 보낸 문구는 싣지 않는다).
+  //   v3.118 2차 S3: **옛 방식 묶음(job.ack 아님)의 변경**도 같다 — 인출이 곧 시작이라 인출 때 '보냄' 이 이미 표시됐다(dispatched). 그 뒤의 '시작 안 함' 은 엣지의 말뿐이므로
+  //   승인 뒤와 똑같이 `afterGo` 로 닫는다(예전에는 결과로 넘겨 부른 쪽이 표시를 거두고 대기로 되돌렸다 — 실제로 나간 변경이 다시 나갈 수 있었다).
+  //   옛 방식의 점검 · 검증 · AD 묶음은 예전 그대로 부른 쪽이 가린다(아래 결과 회신 경로).
+  const saysNotStarted = result && typeof result === 'object' && !Array.isArray(result) && result.ok === false && result.notStarted === true;
+  const edgeNotStarted = saysNotStarted && (job.ack || (job.kind === 'change' && job.status === 'dispatched'));
   if (edgeNotStarted) {
     // 승인을 이미 내준(dispatched) 변경 묶음이면 `afterGo` 를 싣는다 — 부른 쪽이 '보내지 않음' 으로 단정하지 않게(승인이 나간 뒤의 일은 엣지의 말뿐이다).
     const afterGo = job.status === 'dispatched' && job.kind === 'change';
     finish(job, { ok: false, notSent: true, ...(afterGo ? { afterGo: true } : {}), reason: afterGo
-      ? `법인 엣지 ‘${job.agent}’ 가 중앙의 시작 승인 뒤에 시작하지 않았다고 알렸습니다 — 승인이 나간 뒤라 보내지 않았다고 단정하지 않습니다(검증으로 확인하세요).`
+      ? `법인 엣지 ‘${job.agent}’ 가 ${job.ack ? '중앙의 시작 승인 뒤에' : '요청을 가져간 뒤에'} 시작하지 않았다고 알렸습니다 — ${job.ack ? '승인이 나간' : '보냄을 기록하고 내준'} 뒤라 보내지 않았다고 단정하지 않습니다(검증으로 확인하세요).`
       : `법인 엣지 ‘${job.agent}’ 가 중앙의 시작 승인을 받지 못했거나 시한이 지나 실행하지 않았다고 알렸습니다 — 서버에는 아무것도 보내지 않았습니다(다시 시작하면 이어서 합니다).` });
     return { ok: true };
   }
